@@ -1,54 +1,54 @@
-# Phạm vi lồng nhau, che khuất ràng buộc và khôi phục ngữ cảnh khi thoát phạm vi
+# Nested Scopes, Binding Shadowing, and Context Restoration on Scope Exit
 
-## 1. Bối cảnh và mục tiêu
+## 1. Background and Objectives
 
-Trong một request, phần lớn xử lý có thể dùng ngôn ngữ `vi-VN`, nhưng một bước xuất tài liệu cần dùng `en-US`. Bước đó có thể gọi tiếp nhiều phương thức khác. Ta muốn mọi phương thức trong bước xuất tài liệu thấy `en-US`, rồi phần xử lý request tiếp tục thấy `vi-VN` ngay khi bước này kết thúc, kể cả khi có ngoại lệ.
+Within a request, most processing may use the `vi-VN` locale, while a document export step needs `en-US`. That step may call several other methods in turn. We want every method in the document export step to see `en-US`, and then request processing to immediately resume seeing `vi-VN` as soon as that step finishes, even if an exception occurs.
 
-`ScopedValue` giải quyết tình huống này bằng **ràng buộc có thời hạn theo luồng thực thi**. Bài học tập trung vào ba thao tác: mở phạm vi con, đọc ràng buộc gần nhất của cùng khóa và trở lại ngữ cảnh trước đó khi phạm vi con kết thúc.
+`ScopedValue` solves this situation with **time-bounded bindings tied to the execution flow**. This lesson focuses on three operations: opening a child scope, reading the nearest binding of the same key, and returning to the previous context when the child scope ends.
 
-Về phiên bản: Java 22 cung cấp Scoped Values ở lần preview thứ hai, JEP 464; đây không phải tính năng xuất hiện lần đầu trong Java 22. Từ Java 25, Scoped Values đã trở thành API chính thức theo JEP 506. Nội dung dưới đây giữ các nguyên lý còn áp dụng và dùng cú pháp `ScopedValue.where(...).run(...)` hoặc `.call(...)`. Các chương trình hoàn chỉnh lấy **JDK 25** làm mốc chạy, không cần bật preview chỉ để dùng `ScopedValue`. Xem [ghi chú phát hành JDK 22](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) và [ghi chú phát hành JDK 25](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html).
+Regarding versions: Java 22 provided Scoped Values in its second preview, JEP 464; this was not the first release where the feature appeared. Starting in Java 25, Scoped Values became a final API under JEP 506. The content below preserves the principles that still apply and uses the `ScopedValue.where(...).run(...)` or `.call(...)` syntax. Complete programs target **JDK 25** as the baseline runtime, requiring no preview flags just to use `ScopedValue`. See the [JDK 22 release notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) and [JDK 25 release notes](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html).
 
-Sau bài học, bạn cần giải thích được giá trị mà `get()` đọc tại từng điểm trong chuỗi gọi, vị trí khôi phục khi có `return` hoặc ngoại lệ, và giới hạn của việc khôi phục ngữ cảnh.
+After this lesson, you should be able to explain what value `get()` reads at each point in a call chain, where restoration happens on `return` or exceptions, and the limits of context restoration.
 
-## 2. Khóa, ràng buộc và phạm vi động
+## 2. Keys, Bindings, and Dynamic Scope
 
-Giả sử có một khóa:
+Suppose we have a key:
 
 ```java
 private static final ScopedValue<String> LANGUAGE = ScopedValue.newInstance();
 ```
 
-Cần tách ba khái niệm:
+Three concepts must be kept distinct:
 
-| Khái niệm | Trong ví dụ | Ý nghĩa |
+| Concept | In the Example | Meaning |
 | --- | --- | --- |
-| Khóa | Đối tượng `LANGUAGE` | Xác định dữ liệu ngữ cảnh cần đọc |
-| Ràng buộc | `LANGUAGE` gắn với `"vi-VN"` | Giá trị có hiệu lực trong một lần thực thi có phạm vi |
-| Phạm vi động | Quá trình thực thi tác vụ được truyền cho `run` hoặc `call`, cùng các lời gọi đồng bộ bên trong | Quyết định nơi ràng buộc có thể được đọc trên luồng hiện tại |
+| Key | The `LANGUAGE` object | Identifies which contextual data to read |
+| Binding | `LANGUAGE` associated with `"vi-VN"` | Value active during a single scoped execution |
+| Dynamic scope | The execution of the task passed to `run` or `call`, together with synchronous calls inside it | Determines where the binding can be read on the current thread |
 
-`static final` giữ cố định tham chiếu tới khóa. Nó không biến ngôn ngữ thành một giá trị chung cho mọi request.
+`static final` keeps the reference to the key fixed. It does not turn the language into a single shared value across all requests.
 
-### 2.1. Quy tắc đọc tại một thời điểm
+### 2.1. Rule for Reading at a Point in Time
 
-Với một khóa cụ thể, có thể suy luận theo trình tự:
+For a specific key, you can reason in sequence:
 
-1. Xét các ràng buộc đang có hiệu lực trên luồng hiện tại.
-2. Chọn ràng buộc gần nhất của **chính đối tượng khóa đó**.
-3. Nếu không có ràng buộc, khóa đang ở trạng thái *unbound*; gọi `get()` sẽ ném `NoSuchElementException`.
+1. Consider the bindings currently active on the current thread.
+2. Select the nearest binding of **that exact key object**.
+3. If there is no binding, the key is *unbound*; calling `get()` throws `NoSuchElementException`.
 
-Đây là mô hình suy luận theo các lớp phạm vi, không phải yêu cầu bạn tự xây dựng một ngăn xếp hay dựa vào chi tiết triển khai JVM.
+This is a reasoning model based on scope layers, not a requirement to build a stack yourself or rely on JVM implementation details.
 
-### 2.2. Phạm vi động không đồng nhất với dấu ngoặc nhọn
+### 2.2. Dynamic Scope Does Not Equal Curly Braces
 
-Một khối `{ ... }` hoặc một lời gọi phương thức thông thường không tự tạo ràng buộc mới. Ràng buộc tồn tại trong lúc tác vụ của `run` hoặc `call` thực thi. Những phương thức được tác vụ gọi trực tiếp hoặc gián tiếp có thể đọc ngữ cảnh nếu chúng truy cập được khóa.
+A `{ ... }` block or an ordinary method call does not create a new binding by itself. A binding exists while the task passed to `run` or `call` is executing. Methods called directly or indirectly by the task can read the context if they have access to the key.
 
-Một phương thức được khai báo ở cuối lớp vẫn thấy ràng buộc của phạm vi đang gọi nó. Nơi khai báo phương thức không quyết định giá trị mà nó đọc. Các quy tắc này được mô tả trong [API `ScopedValue` của Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html).
+A method declared at the bottom of a class still sees the binding of the scope calling it. Where a method is declared does not determine the value it reads. These rules are described in the [Java 25 `ScopedValue` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html).
 
-## 3. Ba cấp lồng nhau và việc che khuất ràng buộc
+## 3. Three Nesting Levels and Binding Shadowing
 
-**Rebinding**, hay ràng buộc lại, mở một phạm vi con dùng giá trị khác cho cùng khóa. Trong phạm vi con, ràng buộc mới **che khuất** ràng buộc ngoài. Khi phạm vi con kết thúc, ràng buộc ngoài lại được nhìn thấy.
+**Rebinding** opens a child scope using a different value for the same key. Inside the child scope, the new binding **shadows** the outer binding. When the child scope ends, the outer binding becomes visible again.
 
-Lưu chương trình sau thành `NestedScopesDemo.java` nếu muốn chạy thử:
+Save the following program as `NestedScopesDemo.java` if you want to try running it:
 
 ```java
 public class NestedScopesDemo {
@@ -95,14 +95,14 @@ public class NestedScopesDemo {
 }
 ```
 
-Chạy bằng JDK 25:
+Run with JDK 25:
 
 ```shell
 javac NestedScopesDemo.java
 java NestedScopesDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 0. before -> <unbound>
@@ -117,34 +117,34 @@ Kết quả dự kiến:
 9. after -> <unbound>
 ```
 
-Có thể theo dõi các lớp ngữ cảnh như sau:
+The context layers can be traced as follows:
 
 ```text
-Ngoài request: unbound
+Outside request: unbound
 └── LANGUAGE = vi-VN
     ├── LANGUAGE = en-US
     │   └── LANGUAGE = ja-JP
-    │       └── renderFooter() đọc ja-JP
-    │   Kết thúc appendix: đọc lại en-US
-    ├── Kết thúc export: đọc lại vi-VN
+    │       └── renderFooter() reads ja-JP
+    │   End appendix: reads en-US again
+    ├── End export: reads vi-VN again
     ├── LANGUAGE = fr-FR
-    └── Kết thúc sibling: đọc lại vi-VN
-Kết thúc request: unbound
+    └── End sibling: reads vi-VN again
+End request: unbound
 ```
 
-Ba điểm cần nhận ra từ ví dụ:
+Three points to notice from the example:
 
-- `renderFooter()` không tự tạo phạm vi nhưng vẫn thấy `ja-JP` vì được gọi trong phạm vi đó.
-- Phạm vi `fr-FR` bắt đầu sau khi phạm vi `en-US` đã kết thúc, nên khi nó thoát, giá trị trở lại `vi-VN`.
-- Bên ngoài phạm vi ngoài cùng, khóa trở lại trạng thái ban đầu là unbound. Chuỗi `"<unbound>"` chỉ là giá trị dự phòng do ví dụ truyền vào `orElse`, không phải giá trị được bind.
+- `renderFooter()` does not create its own scope, yet still sees `ja-JP` because it is called within that scope.
+- The `fr-FR` scope starts after the `en-US` scope has ended, so when it exits, the value returns to `vi-VN`.
+- Outside the outermost scope, the key returns to its initial unbound state. The string `"<unbound>"` is only the fallback value passed to `orElse` in the example, not a bound value.
 
-Không cần gọi thao tác gỡ ràng buộc bằng tay. Nếu khóa đã có một ràng buộc trước khi đoạn mã này chạy, khi kết thúc nó sẽ trở về ràng buộc trước đó, thay vì luôn trở thành unbound.
+There is no need to call an unbind operation manually. If the key already had a binding before this code ran, when it ends it reverts to that previous binding rather than always becoming unbound.
 
-## 4. `call`: trả kết quả ra ngoài mà vẫn kết thúc phạm vi
+## 4. `call`: Returning a Result While Still Ending the Scope
 
-Dùng `run` cho tác vụ không trả kết quả; dùng `call` khi cần một kết quả. Trong API chính thức của Java 25, tác vụ của `call` có kiểu đích `ScopedValue.CallableOp`, hỗ trợ trả giá trị và ném ngoại lệ. Lambda giúp cách gọi ngắn gọn; xem [API `CallableOp`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html).
+Use `run` for tasks that do not return a result; use `call` when a result is needed. In the final Java 25 API, the task for `call` has the target type `ScopedValue.CallableOp`, which supports returning a value and throwing exceptions. Lambdas keep the call concise; see the [`CallableOp` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html).
 
-Chương trình `ScopeResultDemo.java`:
+Program `ScopeResultDemo.java`:
 
 ```java
 public class ScopeResultDemo {
@@ -167,7 +167,7 @@ public class ScopeResultDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 result = en-US
@@ -175,17 +175,17 @@ current = vi-VN
 bound = false
 ```
 
-`return` trong lambda kết thúc tác vụ con và trả chuỗi đã đọc về cho `call`. Khi câu lệnh gán cho `selected` hoàn tất, ràng buộc con đã kết thúc. Việc biến `selected` còn giữ chuỗi `en-US` không kéo dài ràng buộc.
+`return` inside the lambda ends the child task and returns the read string to `call`. By the time the assignment to `selected` finishes, the child binding has already ended. The fact that the variable `selected` still holds the string `en-US` does not extend the binding.
 
-Với phương thức trả về một kết quả tính toán, nguyên tắc vẫn như vậy: dữ liệu kết quả có thể sống lâu hơn phạm vi tính toán; việc đọc `LANGUAGE.get()` về sau dựa trên ngữ cảnh tại lúc đọc.
+For a method returning a computed result, the same principle applies: the result data can outlive the computation scope; reading `LANGUAGE.get()` later depends on the context at the time of reading.
 
-## 5. Ngoại lệ và vị trí của `catch`, `finally`
+## 5. Exceptions and the Placement of `catch` and `finally`
 
-### 5.1. Khôi phục xảy ra khi tác vụ con thoát
+### 5.1. Restoration Occurs When the Child Task Exits
 
-Một ngoại lệ thoát khỏi tác vụ không làm ràng buộc con tiếp tục tồn tại trong phần xử lý bên ngoài. `run` và `call` khôi phục ràng buộc trước đó rồi truyền ngoại lệ ra ngoài. Đây là hành vi được quy định trong [API `ScopedValue.Carrier`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html#run(java.lang.Runnable)).
+An exception escaping a task does not keep the child binding alive in outer handling code. `run` and `call` restore the previous binding before propagating the exception outward. This is specified in the [`ScopedValue.Carrier` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html#run(java.lang.Runnable)).
 
-Chương trình `ExceptionScopeDemo.java` cố ý tạo lỗi để quan sát điều này:
+Program `ExceptionScopeDemo.java` intentionally throws an error to observe this:
 
 ```java
 public class ExceptionScopeDemo {
@@ -219,7 +219,7 @@ public class ExceptionScopeDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 inner = en-US
@@ -229,33 +229,33 @@ outer finally = vi-VN
 outside bound = false
 ```
 
-Trình tự này xuất phát từ hai ranh giới khác nhau:
+This sequence comes from two distinct boundaries:
 
-1. `finally` nằm **trong tác vụ con** chạy khi tác vụ con chưa hoàn tất, nên vẫn thấy `en-US`.
-2. Sau khi tác vụ con hoàn tất bằng ngoại lệ, lời gọi `run` con thoát. `catch` nằm trong tác vụ ngoài thấy `vi-VN` đã được khôi phục.
-3. `finally` của tác vụ ngoài vẫn chạy trong ràng buộc `vi-VN`.
-4. Ngoại lệ tiếp tục ra ngoài lời gọi `run` ngoài cùng; tại đây khóa đã unbound.
+1. `finally` inside **the child task** runs while the child task has not yet finished, so it still sees `en-US`.
+2. After the child task completes abruptly with an exception, the inner `run` call exits. The `catch` inside the outer task sees `vi-VN` already restored.
+3. The outer task's `finally` still runs under the `vi-VN` binding.
+4. The exception continues outside the outermost `run` call; here the key is already unbound.
 
-Thứ tự xử lý `try`, `catch`, `finally` tuân theo [JLS §14.20.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.2). Điều cần xác định khi đọc mã là `finally` nằm ở bên trong tác vụ nào.
+The processing order of `try`, `catch`, and `finally` follows [JLS §14.20.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.2). What matters when reading code is which task a `finally` block resides inside.
 
-### 5.2. Bắt ngoại lệ ngay trong tác vụ con chưa làm thoát phạm vi
+### 5.2. Catching an Exception Inside the Child Task Does Not Exit the Scope
 
-Nếu tác vụ `en-US` tự bắt lỗi rồi tiếp tục chạy, các câu lệnh tiếp theo trong tác vụ đó vẫn đọc `en-US`. Tương tự, `finally` của một `try` nhỏ bên trong tác vụ không tự kết thúc ràng buộc. Ranh giới khôi phục là khi tác vụ được `run` hoặc `call` thực thi thực sự hoàn tất.
+If the `en-US` task catches the error itself and continues running, subsequent statements in that task still read `en-US`. Likewise, the `finally` of a smaller `try` block inside the task does not end the binding by itself. The restoration boundary is when the task executed by `run` or `call` actually finishes.
 
-| Điểm thực thi | Ngữ cảnh trong ví dụ |
+| Execution Point | Context in the Example |
 | --- | --- |
-| Trong thân tác vụ con | `en-US` |
-| Trong `catch` hoặc `finally` còn thuộc tác vụ con | `en-US` |
-| Sau lời gọi `run` con, còn trong tác vụ ngoài | `vi-VN` |
-| Sau lời gọi `run` ngoài cùng | Unbound |
+| Inside the child task body | `en-US` |
+| Inside a `catch` or `finally` still belonging to the child task | `en-US` |
+| After the child `run` call, still inside the outer task | `vi-VN` |
+| After the outermost `run` call | Unbound |
 
-Việc khôi phục ràng buộc không có nghĩa là lỗi được bỏ qua. Tác vụ vẫn cần chính sách xử lý lỗi phù hợp với nghiệp vụ.
+Restoring a binding does not mean the error is ignored. Tasks still need error-handling policies appropriate to their business logic.
 
-## 6. Che khuất được áp dụng riêng cho từng khóa
+## 6. Shadowing Applies Separately Per Key
 
-Một request thường có nhiều dữ liệu ngữ cảnh, chẳng hạn mã request và ngôn ngữ. Phạm vi con có thể đổi ngôn ngữ mà vẫn giữ mã request.
+A request often has multiple contextual pieces of data, such as a request ID and a language. A child scope can change the language while keeping the request ID.
 
-Chương trình `MultipleKeysDemo.java`:
+Program `MultipleKeysDemo.java`:
 
 ```java
 public class MultipleKeysDemo {
@@ -284,7 +284,7 @@ public class MultipleKeysDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 request -> req-42 / vi-VN
@@ -292,15 +292,15 @@ export -> req-42 / en-US
 after export -> req-42 / vi-VN
 ```
 
-Ở phạm vi export, `LANGUAGE` được bind lại, còn `REQUEST_ID` vẫn được đọc từ phạm vi ngoài. Mô hình này hữu ích khi thư viện cần một tùy chọn tạm thời nhưng phần ghi log vẫn cần mã request ban đầu.
+In the export scope, `LANGUAGE` is rebound, while `REQUEST_ID` is still read from the outer scope. This pattern is useful when a library needs a temporary option while logging still needs the original request ID.
 
-Khóa được xác định bởi đối tượng `ScopedValue`, không phải tên biến Java. Nếu tạo một `ScopedValue.newInstance()` khác cũng có kiểu `String`, đó là khóa khác. Bind khóa mới không che khuất khóa cũ. Vì vậy, tạo khóa mới bên trong một phương thức không phải cách thay ngữ cảnh của khóa đã được các phương thức khác sử dụng.
+A key is identified by the `ScopedValue` object, not the Java variable name. Creating another `ScopedValue.newInstance()` that also has type `String` produces a different key. Binding the new key does not shadow the old key. Therefore, creating a new key inside a method is not a way to override the context of a key already used by other methods.
 
-## 7. Ứng dụng: thay một phần ngữ cảnh bằng đối tượng mới
+## 7. Application: Replacing Part of a Context with a New Object
 
-Khi nhiều thuộc tính cần đi cùng nhau, có thể gói chúng trong một record bất biến. Phạm vi con tạo một phiên bản mới có tùy chọn khác, còn các thuộc tính nhận diện request được giữ nguyên.
+When multiple properties need to travel together, they can be packaged in an immutable record. A child scope creates a new instance with a different option while preserving the request-identifying properties.
 
-Chương trình `RequestContextDemo.java`:
+Program `RequestContextDemo.java`:
 
 ```java
 public class RequestContextDemo {
@@ -341,7 +341,7 @@ public class RequestContextDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 start -> req-42 / vi-VN
@@ -350,59 +350,59 @@ render -> req-42 / en-US
 continue -> req-42 / vi-VN
 ```
 
-Ở đây, một record gồm hai chuỗi giúp tránh việc sửa dữ liệu ngữ cảnh tại chỗ. Nếu record chứa collection hoặc đối tượng có thể thay đổi, cần thiết kế thêm tính bất biến cho các thành phần đó; bản thân việc khai báo record không đóng băng toàn bộ đồ thị đối tượng.
+Here, a record of two strings avoids mutating context data in place. If the record contains collections or mutable objects, immutability must be designed separately for those components; declaring a record itself does not freeze the entire object graph.
 
-Cách gom dữ liệu thành một khóa cũng làm rõ đơn vị ngữ cảnh: khi bind lại `CONTEXT`, bạn chọn toàn bộ đối tượng ngữ cảnh cho phạm vi con. Bạn phải chủ động mang theo các thuộc tính cần giữ, như `requestId` trong ví dụ.
+Grouping data into a single key also clarifies the unit of context: when rebinding `CONTEXT`, you select the entire context object for the child scope. You must explicitly carry forward the properties that need to be preserved, such as `requestId` in the example.
 
-## 8. Tạo `Carrier` chưa mở phạm vi
+## 8. Creating a `Carrier` Does Not Open a Scope Yet
 
-Có hai thời điểm riêng biệt:
+There are two separate points in time:
 
 ```java
 var english = ScopedValue.where(LANGUAGE, "en-US");
 ```
 
-Câu lệnh này tạo một `Carrier` chứa ánh xạ. `LANGUAGE.get()` trên luồng hiện tại chưa bị thay đổi bởi việc tạo carrier.
+This statement creates a `Carrier` holding the mapping. `LANGUAGE.get()` on the current thread is not yet changed by creating the carrier.
 
 ```java
 english.run(() -> render());
 ```
 
-Lời gọi thứ hai mới chạy `render()` trong ràng buộc `en-US`. Khi lời gọi đó kết thúc, luồng trở lại ngữ cảnh có trước lời gọi.
+Only this second call runs `render()` under the `en-US` binding. When that call ends, the thread returns to the context that existed before the call.
 
-`Carrier` là bất biến: gọi `where` trên carrier trả về carrier mới. Với các khóa `LANGUAGE`, `REQUEST_ID` đã khai báo như ở ví dụ nhiều khóa:
+`Carrier` is immutable: calling `where` on a carrier returns a new carrier. With the `LANGUAGE` and `REQUEST_ID` keys declared as in the multiple-keys example:
 
 ```java
 var base = ScopedValue.where(LANGUAGE, "en-US");
 var forRequest = base.where(REQUEST_ID, "req-42");
 
 forRequest.run(() -> {
-    // Cả LANGUAGE và REQUEST_ID đều được bind trong tác vụ này.
+    // Both LANGUAGE and REQUEST_ID are bound in this task.
 });
 ```
 
-`base` vẫn giữ ánh xạ ban đầu của nó. Đây là thao tác chuẩn bị một nhóm ánh xạ, không phải mở hai lớp phạm vi động. Chi tiết về tính bất biến và cách tích lũy ánh xạ có trong [API `Carrier.where`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html#where(java.lang.ScopedValue,T)).
+`base` still retains its original mapping. This prepares a group of mappings, rather than opening two layers of dynamic scope. Details on immutability and accumulating mappings are in the [`Carrier.where` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html#where(java.lang.ScopedValue,T)).
 
-Phân biệt này đặc biệt hữu ích khi mã chuẩn bị một tác vụ ở một nơi và thực thi nó ở nơi khác: cần tìm lời gọi `run` hoặc `call` thực sự để xác định thời hạn ràng buộc.
+This distinction is especially useful when code prepares a task in one place and executes it elsewhere: you must look for the actual `run` or `call` invocation to determine the binding's lifetime.
 
-## 9. Giới hạn của việc khôi phục ngữ cảnh
+## 9. Limits of Context Restoration
 
-### 9.1. Khôi phục ràng buộc không hoàn tác tác dụng phụ
+### 9.1. Restoring a Binding Does Not Undo Side Effects
 
-Khi phạm vi con thoát, thứ được khôi phục là **ràng buộc mà lần đọc khóa nhìn thấy**. Các thao tác như ghi file, gửi request, cập nhật cơ sở dữ liệu hay sửa một collection không tự bị đảo ngược.
+When a child scope exits, what is restored is **the binding seen when reading the key**. Operations such as writing files, sending requests, updating a database, or mutating a collection are not automatically rolled back.
 
-Ví dụ, nếu phạm vi ngoài và phạm vi con cùng giữ tham chiếu tới một `ArrayList`, việc thêm phần tử vào list vẫn tồn tại sau khi phạm vi con kết thúc. Scoped Values không tạo bản sao của list và không cung cấp giao dịch để hoàn tác thay đổi.
+For example, if an outer scope and a child scope both hold a reference to the same `ArrayList`, adding an element to the list persists after the child scope ends. Scoped Values do not make copies of the list and do not provide transactions to undo changes.
 
-Vì vậy, để ngữ cảnh dễ suy luận, nên bind dữ liệu bất biến và tạo đối tượng mới khi cần biến thể tạm thời. Cần phân biệt:
+Therefore, to keep context easy to reason about, bind immutable data and create a new object when a temporary variation is needed. Distinguish:
 
-- **Ràng buộc có thời hạn:** khóa nhìn thấy một tham chiếu trong khoảng thực thi xác định.
-- **Đối tượng bất biến:** nội dung đối tượng không thể bị sửa qua các tham chiếu khác.
+- **Time-bounded binding:** the key resolves to a reference for a defined execution span.
+- **Immutable object:** the object's contents cannot be modified through other references.
 
-Hai đặc tính này hỗ trợ nhau, nhưng không thay thế nhau.
+These two properties complement each other, but do not replace each other.
 
-### 9.2. Lambda không tự chụp ràng buộc lúc được tạo
+### 9.2. A Lambda Does Not Capture Bindings When Created
 
-Đoạn sau là một phương thức đặt trong lớp có khóa `LANGUAGE` như các ví dụ trước:
+The following is a method placed in a class with the `LANGUAGE` key as in earlier examples:
 
 ```java
 private static Runnable createDeferredTask() {
@@ -412,41 +412,41 @@ private static Runnable createDeferredTask() {
 }
 ```
 
-Nếu gọi theo trình tự:
+If called in sequence:
 
 ```java
 Runnable task = createDeferredTask();
 task.run();
 ```
 
-và luồng không có ràng buộc khác, kết quả dự kiến là:
+and the thread has no other binding, the expected output is:
 
 ```text
 <unbound>
 ```
 
-Tác vụ trả về chỉ chứa hành vi đọc khóa khi nó chạy. Ràng buộc `en-US` đã kết thúc khi `createDeferredTask()` trả về. Nếu chạy cùng tác vụ đó trong một phạm vi `vi-VN`, nó sẽ đọc `vi-VN`.
+The returned task only contains the behavior of reading the key when it runs. The `en-US` binding already ended when `createDeferredTask()` returned. If that same task is run inside a `vi-VN` scope, it will read `vi-VN`.
 
-Nếu cần giữ một dữ liệu cho công việc về sau, hãy lấy dữ liệu cần dùng làm đầu vào rõ ràng, hoặc chủ động mở một phạm vi mới khi thực thi công việc. Việc giữ lại một đối tượng kết quả, một lambda hay một carrier không kéo dài lần ràng buộc đã kết thúc.
+If you need to retain a piece of data for later work, take the needed data as an explicit input, or intentionally open a new scope when executing the work. Holding onto a result object, a lambda, or a carrier does not extend a binding that has already ended.
 
-### 9.3. Chuyển sang luồng khác cần cơ chế truyền ngữ cảnh phù hợp
+### 9.3. Switching Threads Requires an Appropriate Context-Propagation Mechanism
 
-Các ví dụ trong bài theo dõi chuỗi gọi đồng bộ trên cùng luồng. Không nên suy ra rằng gửi tác vụ vào executor, dùng `CompletableFuture` hoặc tự tạo một thread sẽ tự mang theo ràng buộc của bên gửi.
+The examples in this article follow synchronous call chains on the same thread. Do not infer that submitting a task to an executor, using `CompletableFuture`, or creating a thread manually will automatically carry the sender's bindings.
 
-`StructuredTaskScope` có cơ chế kế thừa được quy định riêng: nó ghi nhận ràng buộc khi mở scope và các luồng chạy subtask kế thừa ngữ cảnh đó. Subtask có thể mở một phạm vi con để bind lại khóa; khi phạm vi con thoát, nó trở về giá trị đã kế thừa. Trên JDK 25, `StructuredTaskScope` vẫn là preview, dù `ScopedValue` đã chính thức. Xem phần [kế thừa scoped values trong `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#Inheritance).
+`StructuredTaskScope` has a dedicated inheritance mechanism: it captures bindings when opening the scope and threads running subtasks inherit that context. A subtask can open a child scope to rebind a key; when the child scope exits, it returns to the inherited value. On JDK 25, `StructuredTaskScope` is still in preview, even though `ScopedValue` is final. See [inheriting scoped values in `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#Inheritance).
 
-Khi chưa dùng cơ chế truyền ngữ cảnh được API hoặc framework xác định rõ, hãy coi việc đổi luồng là một ranh giới cần xử lý riêng. Không suy luận vòng đời của tác vụ bất đồng bộ chỉ từ vị trí các dấu ngoặc trong mã nguồn.
+When not using a context-propagation mechanism explicitly defined by an API or framework, treat crossing threads as a boundary that requires dedicated handling. Do not infer the lifetime of an asynchronous task solely from brace positions in source code.
 
-## 10. Cách áp dụng trong mã ứng dụng
+## 10. How to Apply This in Application Code
 
-Khi cần một ngữ cảnh tạm thời, hãy xác định lần lượt:
+When a temporary context is needed, determine in order:
 
-1. **Khóa nào cần thay?** Dùng lại chính đối tượng khóa mà các phương thức bên dưới đọc.
-2. **Phần xử lý nào cần thấy giá trị mới?** Đặt lời gọi đó trong tác vụ của `run` hoặc `call`.
-3. **Ngữ cảnh nào phải được giữ?** Với nhiều khóa, chỉ bind lại khóa cần thay; với một record ngữ cảnh, tạo bản mới và giữ các thuộc tính cần thiết.
-4. **Điểm đọc nằm trong hay ngoài tác vụ con?** Đặc biệt kiểm tra vị trí `catch`, `finally` và callback được gọi muộn.
-5. **Có tác dụng phụ hoặc chuyển luồng không?** Những việc này cần chính sách riêng ngoài cơ chế khôi phục ràng buộc.
+1. **Which key needs to change?** Reuse the exact key object that downstream methods read.
+2. **Which part of processing needs to see the new value?** Place that call inside the task passed to `run` or `call`.
+3. **Which context must be preserved?** With multiple keys, rebind only the key that needs changing; with a context record, create a new instance and keep the necessary properties.
+4. **Is the read point inside or outside the child task?** In particular, check the placement of `catch`, `finally`, and deferred callbacks.
+5. **Are there side effects or thread switches?** These require separate policies beyond the binding restoration mechanism.
 
-Ví dụ với bước xuất tài liệu, phạm vi `en-US` nên bao trọn quá trình dựng nội dung và các lời gọi hỗ trợ cần ngôn ngữ đó. Sau khi bước xuất hoàn tất, phần xử lý request tiếp tục trong `vi-VN`. Nếu có ngoại lệ, phần xử lý lỗi bên ngoài bước xuất đọc lại ngữ cảnh request đã được khôi phục.
+For example, in the document export step, the `en-US` scope should wrap the content generation process and helper calls requiring that language. Once the export step completes, request processing continues in `vi-VN`. If an exception occurs, error-handling code outside the export step reads the restored request context again.
 
-Khi đọc một lời gọi `get()`, câu hỏi quyết định là: **trên luồng đang thực thi, ràng buộc gần nhất còn hiệu lực của chính khóa này là gì?** Từ đó có thể xác định giá trị trong phạm vi con, khi quay về phạm vi cha và sau khi thoát toàn bộ chuỗi ràng buộc.
+When reading a `get()` call, the deciding question is: **on the currently executing thread, what is the nearest active binding for this exact key?** From there, you can determine the value inside the child scope, upon returning to the parent scope, and after exiting the entire binding chain.

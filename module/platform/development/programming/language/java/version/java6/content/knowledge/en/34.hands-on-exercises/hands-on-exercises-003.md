@@ -1,66 +1,66 @@
-# Pipeline có backpressure bằng LinkedBlockingDeque — Thực hành Java 17+
+# Pipeline with Backpressure Using LinkedBlockingDeque — Java 17+ Hands-On Practice
 
-## 1. Tình huống thực tế và mục tiêu
+## 1. Real-World Scenario and Goals
 
-Một service Java nhận dữ liệu từ HTTP, file hoặc message broker. Producer tạo công việc nhanh, nhưng consumers phải gọi database, xử lý ảnh hoặc gửi RPC chậm hơn. Nếu producer vẫn enqueue vô hạn, backlog có thể tăng mãi và gây:
+A Java service receives data from HTTP, files, or a message broker. Producers generate work quickly, while consumers must call a database, process images, or send slower RPCs. If producers continue enqueuing unboundedly, the backlog can grow indefinitely and cause:
 
-- Giữ hàng nghìn payloads trong heap, tăng thời gian GC và nguy cơ `OutOfMemoryError`.
-- Queue waiting latency lớn đến mức kết quả không còn hữu ích khi được xử lý.
-- Request upstream được xác nhận “accepted” nhưng thực tế không có khả năng phục vụ đúng deadline.
-- Các threads và futures tích tụ trước hoặc sau queue, che giấu tắc nghẽn thật.
+- Retaining thousands of payloads in heap, increasing GC time and risking `OutOfMemoryError`.
+- Queue waiting latency so large that results are no longer useful by the time they are processed.
+- Upstream requests acknowledged as "accepted" when there is actually no capacity to serve them within deadline.
+- Threads and futures piling up before or after the queue, masking the real bottleneck.
 
-**Backpressure** là cơ chế buộc upstream phải phản ứng trước năng lực xử lý của downstream: **chờ khi hết chỗ**, **từ chối có kiểm soát**, **giảm tốc** hoặc chuyển sang một durable channel được thiết kế phù hợp.
+**Backpressure** is the mechanism that forces upstream to react to downstream processing capacity: **wait when full**, **reject under control**, **throttle**, or hand off to an appropriately designed durable channel.
 
-Trong một JVM, `java.util.concurrent.LinkedBlockingDeque<E>` có constructor với **capacity hữu hạn** và các thao tác blocking/timed. Nó rất phù hợp cho pipeline producer–consumer đơn giản, kể cả pipeline hai tầng. Các API dưới đây thuộc `java.base`, còn được dùng trong **Java SE 25** và mã mẫu **biên dịch với Java 17**.
+Within a single JVM, `java.util.concurrent.LinkedBlockingDeque<E>` offers a **bounded-capacity** constructor and blocking/timed operations. It fits simple producer–consumer pipelines well, including two-stage pipelines. The APIs below belong to `java.base`, remain in use in **Java SE 25**, and the sample code **compiles with Java 17**.
 
-Sau bài học này, bạn có thể:
-1. Phân biệt `putLast`, `offerLast`, `offerLast(timeout)` và `takeFirst`.
-2. Tạo hàng đợi **bounded** và chứng minh được producer bị chặn khi queue đầy.
-3. Dùng timeout để phản hồi overload mà không âm thầm bỏ việc.
-4. Xây hai workers tiêu thụ jobs và shutdown sạch bằng STOP markers.
-5. Tạo hai bounded queues để thấy backpressure **lan ngược** qua nhiều stages.
-6. Xử lý interruption, race, lỗi worker, retry, idempotency và những giới hạn về durability.
-7. Quan sát queue depth, offer timeout, queue latency và downstream saturation.
+After this lesson, you can:
+1. Distinguish `putLast`, `offerLast`, `offerLast(timeout)`, and `takeFirst`.
+2. Create a **bounded** queue and prove that a producer blocks when the queue is full.
+3. Use timeouts to respond to overload without silently dropping work.
+4. Build two workers consuming jobs and shutting down cleanly using STOP markers.
+5. Chain two bounded queues to observe backpressure **propagating upstream** across multiple stages.
+6. Handle interruption, races, worker failures, retries, idempotency, and durability limits.
+7. Monitor queue depth, offer timeouts, queue latency, and downstream saturation.
 
-## 2. Cấu trúc của một pipeline bounded
+## 2. Structure of a Bounded Pipeline
 
 ~~~text
-   Producer (có thể nhanh hơn consumer)
+   Producer (may be faster than consumer)
       |
-      | putLast(job) hoặc offerLast(job, timeout)
+      | putLast(job) or offerLast(job, timeout)
       v
    +-------------------------------------+
    | LinkedBlockingDeque<Job>(capacity=2)|
    |    [Job 1]  [Job 2]                 |
    +-------------------------------------+
           |
-          | takeFirst() -> giải phóng 1 slot
+          | takeFirst() -> frees 1 slot
           v
    Consumer / bounded worker pool
           |
           v
    Database / file / API / output sink
 
-   Nếu deque đầy: producer phải chờ hoặc nhận false.
-   Nếu deque rỗng: consumer takeFirst() sẽ chờ.
+   If deque is full: producer must wait or receive false.
+   If deque is empty: consumer takeFirst() will wait.
 ~~~
 
-Cơ chế này làm chậm chính thread đang `putLast`, thay vì tạo thêm một in-memory buffer vô hạn. Nhưng **capacity chỉ giới hạn phần tử đang nằm trong deque**. Nó không bao gồm jobs đã được consumers lấy và đang xử lý, pending Futures trong một thread pool khác, HTTP requests hoặc các bytes do upstream giữ.
+This mechanism slows down the thread calling `putLast` itself rather than creating an unbounded in-memory buffer. However, **capacity only limits elements currently sitting in the deque**. It does not count jobs already taken and being processed by consumers, pending `Future`s in another thread pool, HTTP requests, or bytes buffered upstream.
 
-### Bounded khác unbounded
+### Bounded vs Unbounded
 
 ~~~java
 LinkedBlockingDeque<String> bounded = new LinkedBlockingDeque<>(128);
 LinkedBlockingDeque<String> riskyDefault = new LinkedBlockingDeque<>();
 ~~~
 
-Đây là **snippet trong method**, không phải file độc lập; cần import `LinkedBlockingDeque`. Constructor không đối số có capacity `Integer.MAX_VALUE`; về thực tế nó không ngăn queue mở rộng đến giới hạn heap. Hãy truyền **capacity ≥ 1** (capacity 0 hoặc âm làm constructor ném `IllegalArgumentException`), chọn dựa trên payload memory/latency/downstream budget.
+This is an **in-method snippet**, not a standalone file; it requires importing `LinkedBlockingDeque`. The no-arg constructor defaults to capacity `Integer.MAX_VALUE`; in practice it does not prevent the queue from growing until heap exhaustion. Always pass **capacity ≥ 1** (zero or negative throws `IllegalArgumentException`), chosen based on payload memory, latency, and downstream budget.
 
-Một slot chỉ chứa **một object reference tới job**: nếu job giữ một byte array 10 MB thì 128 slots có thể giữ object graphs cực lớn. Đừng coi hàng đợi “128 phần tử” là ngân sách 128 bytes.
+One slot holds **one object reference to a job**: if each job retains a 10 MB byte array, 128 slots can retain huge object graphs. Never treat a "128-element" queue as a 128-byte budget.
 
-## 3. Vì sao là Deque thay vì Queue?
+## 3. Why Deque Instead of Queue?
 
-`LinkedBlockingDeque` implements `BlockingDeque`, `BlockingQueue` và `Deque`; nó có **đầu** và **cuối**. Hướng mặc định cho pipeline FIFO:
+`LinkedBlockingDeque` implements `BlockingDeque`, `BlockingQueue`, and `Deque`; it has a **head** and a **tail**. The default direction for a FIFO pipeline:
 
 ~~~text
 putLast(A) -> [A]
@@ -72,59 +72,59 @@ takeFirst() -> B
 takeFirst() -> C
 ~~~
 
-Có thể dùng `putFirst` hoặc `offerFirst` để chèn gấp, và `takeLast` để lấy cuối, nhưng **những lựa chọn đó làm thay đổi thứ tự**. Một queue dùng hai đầu **vẫn chia sẻ một capacity duy nhất**; không có một quota riêng cho đầu và quota riêng cho cuối.
+You can use `putFirst` or `offerFirst` for urgent insertions, and `takeLast` to remove from the tail, but **those choices alter ordering**. A queue used at both ends **still shares a single capacity**; there is no separate quota for the head and separate quota for the tail.
 
-Nếu không cần hai đầu, `ArrayBlockingQueue` hoặc `LinkedBlockingQueue(capacity)` cũng có thể phù hợp. Sự khác biệt chính của bài là chọn `LinkedBlockingDeque` để vừa hỗ trợ FIFO, vừa có khả năng xây ưu tiên/retry có chủ đích khi cần.
+If both ends are not needed, `ArrayBlockingQueue` or `LinkedBlockingQueue(capacity)` can also fit. The key distinction here is choosing `LinkedBlockingDeque` to support FIFO while retaining the option for intentional priority/retry handling if required.
 
-## 4. Những thao tác gây backpressure
+## 4. Operations That Apply Backpressure
 
-Các hình thức xử lý khi **queue đầy**:
+Ways to handle a **full queue**:
 
-| Method | Nếu có chỗ | Nếu đầy |
+| Method | If space available | If full |
 | --- | --- | --- |
-| `addLast(e)` | Thêm ở cuối | Ném `IllegalStateException` |
-| `offerLast(e)` | Trả `true` | Trả `false` ngay |
-| `putLast(e)` | Thêm ở cuối | **Chờ** có chỗ hoặc bị interrupted |
-| `offerLast(e,t,unit)` | Trả `true` | Chờ tới deadline, rồi `false` |
-| `addFirst(e)` | Thêm ở đầu | Ném `IllegalStateException` |
-| `offerFirst(e)` | Trả `true` | Trả `false` ngay |
-| `putFirst(e)` | Thêm ở đầu | Chờ có chỗ hoặc bị interrupted |
-| `offerFirst(e,t,unit)` | Trả `true` | Chờ tới deadline, rồi `false` |
+| `addLast(e)` | Adds at tail | Throws `IllegalStateException` |
+| `offerLast(e)` | Returns `true` | Returns `false` immediately |
+| `putLast(e)` | Adds at tail | **Waits** for space or interruption |
+| `offerLast(e,t,unit)` | Returns `true` | Waits until deadline, then `false` |
+| `addFirst(e)` | Adds at head | Throws `IllegalStateException` |
+| `offerFirst(e)` | Returns `true` | Returns `false` immediately |
+| `putFirst(e)` | Adds at head | Waits for space or interruption |
+| `offerFirst(e,t,unit)` | Returns `true` | Waits until deadline, then `false` |
 
-Khi **queue rỗng**:
+When the **queue is empty**:
 
-| Method | Nếu có việc | Nếu rỗng |
+| Method | If work available | If empty |
 | --- | --- | --- |
-| `takeFirst()` | Lấy và xóa phần tử đầu | **Chờ** hoặc InterruptedException |
-| `pollFirst()` | Lấy/xóa | Trả `null` ngay |
-| `pollFirst(t,unit)` | Lấy/xóa | Chờ deadline, rồi `null` |
-| `removeFirst()` | Lấy/xóa | `NoSuchElementException` |
-| `peekFirst()` | Xem, không xóa | Trả `null` |
-| `takeLast()` | Lấy/xóa phần tử cuối | Chờ hoặc bị interrupted |
+| `takeFirst()` | Removes and returns head | **Waits** or throws `InterruptedException` |
+| `pollFirst()` | Removes/returns | Returns `null` immediately |
+| `pollFirst(t,unit)` | Removes/returns | Waits until deadline, then `null` |
+| `removeFirst()` | Removes/returns | `NoSuchElementException` |
+| `peekFirst()` | Inspects without removing | Returns `null` |
+| `takeLast()` | Removes and returns tail | Waits or interrupted |
 
-`put(e)` của `BlockingQueue` tương đương `putLast(e)`; `take()` tương đương `takeFirst()` khi dùng `BlockingDeque`. API **cấm null elements**; `putLast(null)` ném `NullPointerException`. Vì vậy `null` của `pollFirst(timeout)` có nghĩa “không có phần tử được lấy trong thời gian chờ”, không phải job null hợp lệ.
+`BlockingQueue.put(e)` is equivalent to `putLast(e)`; `take()` is equivalent to `takeFirst()` on a `BlockingDeque`. The API **forbids null elements**; `putLast(null)` throws `NullPointerException`. Consequently, `null` from `pollFirst(timeout)` means "no element became available within the timeout," not a valid null job.
 
-### Chọn API theo SLA
+### Choosing an API by SLA
 
-- **Background ETL** có thể chờ: `putLast` tạo tín hiệu backpressure rất rõ.
-- **HTTP ingress có deadline**: `offerLast(job,100,TimeUnit.MILLISECONDS)` để tránh treo thread quá lâu.
-- **Best-effort telemetry**: `offerLast(job)` và đếm dropped/rejected nếu policy cho phép.
-- **Critical transactions**: không ack thành công chỉ vì đã đặt vào deque trong RAM; cần durable commit/ack trước, hoặc durable broker.
+- **Background ETL** that can wait: `putLast` produces a clear backpressure signal.
+- **HTTP ingress with a deadline**: `offerLast(job,100,TimeUnit.MILLISECONDS)` avoids hanging threads for too long.
+- **Best-effort telemetry**: `offerLast(job)` and count dropped/rejected items if policy allows.
+- **Critical transactions**: do not acknowledge success merely because an item entered an in-memory deque; commit/ack durably first, or use a durable broker.
 
 ~~~java
 boolean accepted = queue.offerLast(job, 200, TimeUnit.MILLISECONDS);
 if (!accepted) {
-    // Từ chối quá tải hoặc chuyển sang durable queue theo policy.
+    // Reject overload or route to a durable queue per policy.
 }
 ~~~
 
-Đây là **snippet trong method** có biến `queue`/`job`, import `TimeUnit` và xử lý `InterruptedException`. `false` là overload có ý nghĩa, **không được im lặng bỏ job** rồi trả thành công cho bên gửi. Retry cũng phải có giới hạn và backoff, nếu không sẽ tạo retry storm.
+This is an **in-method snippet** assuming `queue`/`job`, importing `TimeUnit`, and handling `InterruptedException`. `false` is meaningful overload feedback; **never silently drop the job** and return success to the caller. Retries must also be bounded with backoff, otherwise they cause a retry storm.
 
-## 5. Thực hành số 1 — queue đầy, producer bị block, timeout và interrupt
+## 5. Exercise 1 — Full Queue, Blocked Producer, Timeout, and Interrupt
 
-Mục tiêu: chứng minh cơ chế `putLast` thật sự bị chặn khi không có capacity, rồi tự tiếp tục sau khi `takeFirst` giải phóng một slot. Đồng thời kiểm `offerLast` và interruption.
+Goal: prove that `putLast` actually blocks when capacity is exhausted and resumes once `takeFirst` frees a slot, while also testing `offerLast` and interruption.
 
-**File `DequeBackpressureBasics.java` — chương trình độc lập Java 17+:**
+**File `DequeBackpressureBasics.java` — standalone Java 17+ program:**
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -216,14 +216,14 @@ public final class DequeBackpressureBasics {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 DequeBackpressureBasics.java
 java DequeBackpressureBasics
 ~~~
 
-**Stdout chính xác** đã kiểm thử trên OpenJDK 24.0.2 với `javac --release 17`:
+**Exact stdout** verified on OpenJDK 24.0.2 with `javac --release 17`:
 
 ~~~text
 bounded queue full: true
@@ -238,34 +238,34 @@ blocked putLast handles interruption: true
 interrupted item was not inserted: true
 ~~~
 
-### Giải thích bằng timeline
+### Timeline Explanation
 
 ~~~text
 t0: queue capacity=1; putLast(first) -> [first]
-t1: offerLast(second) -> false, không thay queue
-t2: timed offerLast(second,100ms) -> false sau deadline
-t3: worker gọi putLast(second), phải chờ
-t4: main Future.get(100ms) -> TimeoutException, worker chưa hoàn tất
-t5: main takeFirst() -> first, giải phóng một slot
-t6: worker tiếp tục putLast(second) -> [second]
-t7: main takeFirst() -> second; queue rỗng
+t1: offerLast(second) -> false, queue unchanged
+t2: timed offerLast(second,100ms) -> false after deadline
+t3: worker calls putLast(second), must wait
+t4: main Future.get(100ms) -> TimeoutException, worker not finished yet
+t5: main takeFirst() -> first, frees one slot
+t6: worker resumes putLast(second) -> [second]
+t7: main takeFirst() -> second; queue empty
 ~~~
 
-`Future.get(timeout)` chỉ **hết thời gian chờ lấy kết quả**, **không tự hủy worker**. Trong test, sau khi lấy `first`, chúng ta vẫn gọi `future.get` để xác nhận producer hoàn tất. Đoạn interrupt ở cuối dùng một deque riêng, luôn đầy và không có consumer, nên thread bị ngắt đang đợi có chỗ; nó xử lý `InterruptedException` rồi kết thúc. Không dùng `Thread.stop()` hoặc spin-wait.
+`Future.get(timeout)` only **times out waiting for the result**; it **does not cancel the worker**. In the test, after taking `first`, we still call `future.get` to verify the producer finishes. The interrupt test at the end uses a separate deque that stays full with no consumer, so the interrupted thread is waiting for space; it handles `InterruptedException` and exits. Never use `Thread.stop()` or spin-waits.
 
-**Tính xác định của test:** các `CountDownLatch` tạo ranh giới hoạt động, queue full là trạng thái có chủ đích. Dù vậy một runtime quá chậm hoặc CI bị treo có thể ảnh hưởng timeout 100 ms; điều chỉnh test deadlines theo môi trường, tránh biến timing thành một lời hứa scheduler tuyệt đối.
+**Test determinism:** the `CountDownLatch` instances establish execution boundaries, and queue-full is an intentional state. Still, a very slow runtime or stalled CI host could affect a 100 ms timeout; adjust test deadlines for your environment rather than treating timings as absolute scheduler promises.
 
-## 6. Thực hành số 2 — nhiều consumers, overload có deadline, graceful shutdown
+## 6. Exercise 2 — Multiple Consumers, Deadline Overload, Graceful Shutdown
 
-Một pipeline thực tế có thể có một producer và hai consumers. Hàng đợi là `BlockingDeque<Job>` capacity 2; consumer threads được giữ chờ lúc đầu để thử overload rồi mới cho xử lý. Producer gửi đúng 6 jobs có ID 1..6.
+A realistic pipeline may have one producer and two consumers. The queue is a `BlockingDeque<Job>` of capacity 2; consumer threads are held back initially to exercise overload before being released to process. The producer submits exactly 6 jobs with IDs 1..6.
 
-**Giao thức chính:**
-1. Khởi chạy hai fixed consumers nhưng khóa ở `mayConsume.await()`.
-2. Enqueue 1,2, queue đầy; thử offer job3 trả false ngay và sau deadline.
-3. Thả `mayConsume`; enqueue 3..6 bằng timed offer, kiểm từng kết quả.
-4. Đợi `CountDownLatch completed` xác nhận 6 jobs đi hết processing logic demo.
-5. Enqueue **hai STOP markers không-null** ở **cuối** deque, mỗi consumer một marker.
-6. Đợi workers Future, shutdown executor và kiểm queue empty.
+**Main protocol:**
+1. Start two fixed consumers held at `mayConsume.await()`.
+2. Enqueue 1, 2, filling the queue; verify `offerLast` for job 3 returns `false` both immediately and after the deadline.
+3. Release `mayConsume`; enqueue 3..6 via timed `offerLast`, checking each result.
+4. Wait on `CountDownLatch completed` to confirm all 6 jobs pass through the demo processing logic.
+5. Enqueue **two non-null STOP markers** at the **tail** of the deque, one per consumer.
+6. Wait on worker `Future`s, shut down the executor, and verify the queue is empty.
 
 ### File BoundedPipelineDemo.java
 
@@ -378,14 +378,14 @@ public final class BoundedPipelineDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 17 BoundedPipelineDemo.java
 java BoundedPipelineDemo
 ~~~
 
-**Stdout chính xác** trên OpenJDK 24.0.2:
+**Exact stdout** on OpenJDK 24.0.2:
 
 ~~~text
 configured capacity: 2
@@ -400,21 +400,21 @@ queue empty after shutdown: true
 workers terminated: true
 ~~~
 
-### Giải thích kết quả
+### Result Explanation
 
-- `queue.size()==2` lúc consumers đang chờ chứng minh queue đã đầy.
-- Một lời gọi `offerLast` fail **không làm biến mất job đã nhận**: trong demo, job 3 chưa được chấp nhận ở lần thử đầu, rồi được gửi lại **đúng một lần** sau khi đã thả consumers.
-- `ConcurrentHashMap.newKeySet()` hỗ trợ hai consumers ghi nhận IDs an toàn; `AtomicInteger` đếm duplicate và số stop markers.
-- `CountDownLatch completed` được giảm sau khi mỗi job đi qua logic xử lý demo; production chỉ nên đánh dấu completed khi business operation đã có kết quả rõ ràng.
-- STOP là một `record Job(-1,true)`, không phải null; được enqueue sau khi cả 6 jobs đã hoàn tất và không còn producer gửi thêm.
-- `ExecutorService.shutdown()` được gọi sau khi đã gửi STOP; worker `takeFirst()` không tự thoát chỉ vì executor shutdown.
-- `shutdownNow()` trong `finally` là **emergency cleanup nếu bài test lỗi**, không phải lối shutdown bình thường đảm bảo không mất jobs.
+- `queue.size()==2` while consumers are waiting proves the queue is full.
+- A failed `offerLast` **does not lose an already-accepted job**: in the demo, job 3 is rejected on the first attempts and then submitted **exactly once** after releasing consumers.
+- `ConcurrentHashMap.newKeySet()` lets both consumers record IDs safely; `AtomicInteger` counts duplicates and stop markers.
+- `CountDownLatch completed` decrements after each job passes through the demo handler; production should only mark completion once the business operation has a clear outcome.
+- `STOP` is a `record Job(-1,true)`, not `null`, enqueued after all 6 jobs complete and no producer submits further work.
+- `ExecutorService.shutdown()` is called after sending `STOP`; a worker blocked in `takeFirst()` does not exit solely because the executor was shut down.
+- `shutdownNow()` inside `finally` is **emergency cleanup if the test fails**, not a normal shutdown path that guarantees no job loss.
 
-**Một chú ý quan trọng:** `takeFirst` chỉ đảm bảo một queue element được **một consumer** remove, **không** đảm bảo business side effect đúng một lần. Consumer có thể chết sau take trước DB commit; job đã bị remove và có thể mất. Nếu cần durable exactly-once-like behavior, phải dùng persistent broker/transactional outbox, acknowledgment, idempotent processing và reconciliation.
+**Important caveat:** `takeFirst` only ensures a queue element is removed by **one consumer**, **not** that its business side effect happens once. A consumer can crash after `takeFirst` before committing to the DB; the job is already removed and can be lost. Durable exactly-once-like behavior requires a persistent broker/transactional outbox, acknowledgments, idempotent processing, and reconciliation.
 
-## 7. Thực hành số 3 — Backpressure lan ngược qua hai tầng
+## 7. Exercise 3 — Backpressure Propagating Across Two Stages
 
-Một hàng đợi bounded đơn lẻ chưa phản ánh hết pipeline. Hãy nối **hai deque capacity 1**:
+A single bounded queue does not represent a multi-stage pipeline. Connect **two deques of capacity 1**:
 
 ~~~text
 Producer
@@ -423,23 +423,23 @@ Producer
 [Input queue, capacity=1]        [c]
    |
 Stage A: takeFirst -> transform -> output.putLast
-   |  đã lấy b, nhưng BLOCKED vì output full
+   |  took b, but BLOCKED because output is full
    v
 [Output queue, capacity=1]       [a]
    |
-Stage B bị giữ chờ
+Stage B held waiting
    |
    v
 Final consumer
 ~~~
 
-Trình tự có thể dựng deterministic bằng latches:
-- Stage A đưa `a` vào output.
-- Stage B chưa được phép consume, nên output vẫn đầy.
-- Stage A lấy `b`, cố đưa vào output nhưng **bị block**.
-- Producer đưa `c` vào input, làm input đầy.
-- Producer thứ hai cố đưa `d` vào input và **bị block**, dù nó không giao tiếp trực tiếp với Stage B.
-- Khi cho Stage B chạy, áp lực được giải phóng từ dưới lên, và cả bốn item được xử lý theo FIFO.
+The sequence is built deterministically with latches:
+- Stage A places `a` into `output`.
+- Stage B is not yet allowed to consume, so `output` stays full.
+- Stage A takes `b` and attempts to place it into `output`, becoming **blocked**.
+- The producer puts `c` into `input`, filling `input`.
+- A second producer attempts to put `d` into `input` and becomes **blocked**, even though it never interacts directly with Stage B.
+- Once Stage B is allowed to run, pressure drains from downstream upward, and all four items finish in FIFO order.
 
 ### File TwoStageBackpressureDemo.java
 
@@ -551,14 +551,14 @@ public final class TwoStageBackpressureDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 TwoStageBackpressureDemo.java
 java TwoStageBackpressureDemo
 ~~~
 
-**Stdout chính xác** đã xác minh trên OpenJDK 24.0.2, `javac --release 17`:
+**Exact stdout** verified on OpenJDK 24.0.2, `javac --release 17`:
 
 ~~~text
 downstream buffer full: true
@@ -570,314 +570,314 @@ both buffers drained: true
 all threads terminated: true
 ~~~
 
-Dòng `upstream blocked by downstream: true` chính là **bằng chứng lan truyền backpressure**: producer cuối không bị chặn bởi Stage B trực tiếp, mà do Stage B chậm → output queue đầy → Stage A không chuyển được `b` → input queue đầy → producer không đưa được `d`.
+The line `upstream blocked by downstream: true` is the **proof of backpressure propagation**: the last producer is not blocked by Stage B directly, but because Stage B is slow → `output` queue fills → Stage A cannot forward `b` → `input` queue fills → producer cannot insert `d`.
 
-**Chỉ một Stage A và một Stage B** nên ví dụ giữ FIFO đơn giản. Nếu nhiều consumers song song, **thứ tự lấy deque** có thể là FIFO nhưng **thứ tự hoàn tất** có thể khác. Cần per-key ordering/partition hoặc sequence-aware sink khi business đòi hỏi ordering.
+**Only one Stage A and one Stage B** run here, so the example keeps simple FIFO order. With multiple concurrent consumers, **dequeue order** may be FIFO while **completion order** can differ. Use per-key ordering/partitioning or a sequence-aware sink when business rules require ordering.
 
-## 8. Thiết kế shutdown cho pipeline chạy liên tục
+## 8. Designing Shutdown for Long-Running Pipelines
 
-`LinkedBlockingDeque` **không có close() để đánh dấu end-of-stream**; một worker `takeFirst()` có thể chờ vô hạn khi không còn jobs. Lệnh `ExecutorService.shutdown()` chỉ dừng nhận các **task submissions vào executor**, **không tự đánh thức** worker đang block trên một deque riêng.
+`LinkedBlockingDeque` **has no `close()` to mark end-of-stream**; a worker in `takeFirst()` can wait indefinitely when no more jobs arrive. Calling `ExecutorService.shutdown()` only stops accepting **new task submissions into the executor**; it **does not wake up** a worker blocked on a separate deque.
 
-Giao thức dừng an toàn khi dùng STOP markers:
+Safe shutdown protocol using STOP markers:
 
 ~~~text
 RUNNING
    |
-   +-> Ngừng nhận job mới (admission closed)
+   +-> Stop accepting new jobs (admission closed)
    |
-   +-> Đợi mọi producer không còn gửi queue
+   +-> Wait until all producers stop sending to the queue
    |
-   +-> Đợi hoặc bảo đảm những jobs đã nhận được xử lý/ack
+   +-> Wait for or ensure accepted jobs are processed/acked
    |
    +-> putLast(STOP) / offerLast(STOP, deadline)
-       một marker cho MỖI worker
+       one marker for EACH worker
    |
-   +-> Worker nhận STOP từ takeFirst và thoát
+   +-> Worker receives STOP from takeFirst and exits
    |
    +-> Future.get / executor.shutdown / awaitTermination
    |
-   +-> Kiểm remaining queue + outstanding business work
+   +-> Check remaining queue + outstanding business work
    v
 TERMINATED
 ~~~
 
-STOP marker còn được gọi là **poison pill** trong một số thiết kế producer–consumer. Đây **không phải null**; dùng một object/record sentinel có field rõ. Với hai consumers, đặt **hai markers ở tail** để hai workers đều có thể kết thúc. Không đẩy STOP lên đầu bằng `putFirst` khi còn jobs cần drain, vì STOP có thể vượt công việc.
+A STOP marker is also called a **poison pill** in some producer–consumer designs. It is **never `null`**; use a sentinel object/record with an explicit field. With two consumers, place **two markers at the tail** so both workers can terminate. Do not push STOP to the head with `putFirst` while jobs still need draining, because STOP could overtake pending work.
 
-**Không gửi STOP khi producer còn được phép ghi job mới**: một job có thể được enqueue sau marker, lúc đó workers đã rời đi. Cần barrier/lifecycle flag ngăn việc mới trước khi dừng. Khi deque đầy, gửi marker cũng có thể phải chờ; dùng bounded deadline và kế hoạch fallback.
+**Do not send STOP while producers are still allowed to write new jobs**: a job could be enqueued after the marker, after workers have already exited. Use a barrier/lifecycle flag to block new admissions before stopping. When the deque is full, sending a marker may also wait; use a bounded deadline and a fallback plan.
 
-Nếu worker chết trước khi nhận marker, hoặc một công việc đang xử lý bị treo, graceful shutdown có thể không hoàn tất trong deadline. `shutdownNow()` chỉ là best-effort interrupt: nó **không** cung cấp transactional rollback hay cam kết đã xử lý hết các jobs. Chỉ gọi “graceful” khi biết được trạng thái của tất cả công việc được nhận.
+If a worker dies before receiving a marker, or an in-progress job hangs, graceful shutdown may not finish within the deadline. `shutdownNow()` is only a best-effort interrupt: it provides **no** transactional rollback and no guarantee that all accepted jobs were processed. Only call it "graceful" when the status of every accepted job is accounted for.
 
-### Khi nào dùng pollFirst thay takeFirst?
+### When to Use `pollFirst` Instead of `takeFirst`?
 
 ~~~java
 while (!Thread.currentThread().isInterrupted()) {
     Job next = queue.pollFirst(250, TimeUnit.MILLISECONDS);
     if (next == null) {
-        // Không có phần tử trước deadline, kiểm shutdown flag rồi tiếp tục.
+        // No element before deadline; check shutdown flag and continue.
         continue;
     }
     process(next);
 }
 ~~~
 
-Đây là snippet trong method đã có `Job`, `queue` và `process`, cần xử lý `InterruptedException`. Ưu điểm: định kỳ kiểm lifecycle flag. Nhược điểm: có polling latency và phải xử lý race với producers. STOP markers hoặc đúng cancellation protocol thường rõ ràng hơn trong finite pipeline.
+This is an in-method snippet assuming `Job`, `queue`, and `process`, requiring handling of `InterruptedException`. Advantage: periodically checks lifecycle flags. Disadvantage: polling latency and races with producers must be handled. STOP markers or a proper cancellation protocol are usually clearer in finite pipelines.
 
-## 9. InterruptedException và cancellation đúng cách
+## 9. Handling InterruptedException and Cancellation Properly
 
-Các thao tác chặn như `putLast`, `takeFirst` và timed `offerLast` có thể ném `InterruptedException`. Nguyên tắc là **propagate** nếu method cho phép hoặc **đặt lại interrupt flag rồi dừng** nếu tầng hiện tại không thể ném tiếp:
+Blocking operations such as `putLast`, `takeFirst`, and timed `offerLast` can throw `InterruptedException`. The rule is to **propagate** if the method signature allows, or **restore the interrupt flag and exit** if the current layer cannot rethrow it:
 
 ~~~java
 try {
     queue.putLast(job);
 } catch (InterruptedException interrupted) {
     Thread.currentThread().interrupt();
-    return; // Dừng method, không tiếp tục vòng lặp bỏ qua interrupt.
+    return; // Exit method; do not keep looping and ignoring the interrupt.
 }
 ~~~
 
-Đây là snippet trong method trả void; `job`, `queue` có sẵn. Không dùng vòng `while(true)` bắt InterruptedException rồi bỏ qua: worker có thể không bao giờ dừng, khiến shutdown timeout.
+This is an in-method snippet in a `void` method where `job` and `queue` exist. Never catch `InterruptedException` in a `while(true)` loop and ignore it: the worker may never stop, causing shutdown timeouts.
 
-Interruption khi đang chờ chỗ và interruption **sau khi consumer đã lấy job** có hậu quả khác nhau. Nếu consumer đã take job nhưng bị gián đoạn giữa transaction, **deque không tự đưa job trở lại**. Cần quyết định rollback, idempotency, retry hoặc dead-letter ở lớp nghiệp vụ. Không coi việc deque thread-safe là exactly-once delivery.
+Interruption while waiting for space and interruption **after a consumer has already taken a job** have different consequences. If a consumer has taken a job and is interrupted mid-transaction, **the deque does not put the job back automatically**. Rollback, idempotency, retry, or dead-lettering must be decided at the business layer. Do not equate a thread-safe deque with exactly-once delivery.
 
-## 10. FIFO, priority, retry và starvation
+## 10. FIFO, Priority, Retries, and Starvation
 
-Đối với FIFO, producer **thêm ở tail** và consumer **lấy ở head**. Khi dùng `offerFirst` cho urgent job hoặc retry, bạn chèn phần tử vượt các jobs đang đợi. Điều này có thể hợp lý với ưu tiên nhỏ nhưng nguy hiểm:
+For FIFO, producers **insert at the tail** and consumers **take from the head**. When using `offerFirst` for urgent jobs or retries, you jump an element ahead of waiting jobs. That can work for small priority needs, but it carries risks:
 
-- Jobs bình thường có thể bị **starvation** nếu một luồng liên tục chèn retries vào head.
-- FIFO per-key có thể bị vi phạm, khiến business state update sai.
-- Retry ngay có thể lặp lỗi liên tục trong khi downstream chưa hồi phục.
-- `offerFirst` có thể false nếu queue đầy; code vẫn phải có fallback.
-- Requeue đã xử lý một phần có thể tạo duplicate side effects.
+- Normal jobs can suffer **starvation** if a stream keeps pushing retries to the head.
+- Per-key FIFO can be violated, causing out-of-order business state updates.
+- Immediate retries can fail repeatedly while downstream has not yet recovered.
+- `offerFirst` can return `false` if the queue is full; code still needs a fallback.
+- Requeuing partially processed work can create duplicate side effects.
 
-Thay vì retry vô hạn ở head, nên có `maxAttempts`, delayed retry scheduling/backoff, idempotency key, dead-letter và cơ chế kiểm soát tải. `LinkedBlockingDeque` **không phải delayed scheduler** và không có built-in retry semantics.
+Instead of infinite retries at the head, use `maxAttempts`, delayed retry scheduling/backoff, idempotency keys, dead-lettering, and load control. `LinkedBlockingDeque` is **not a delayed scheduler** and has no built-in retry semantics.
 
-`LinkedBlockingDeque` cũng **không có fairness constructor**; đừng hứa rằng producer bị block lâu nhất chắc chắn được cấp slot trước hoặc consumers luôn được phục vụ theo thứ tự đăng ký. FIFO của các **phần tử đã nhận** khác fairness giữa các **threads đang tranh capacity**.
+`LinkedBlockingDeque` also has **no fairness constructor**; never promise that the longest-waiting producer gets the next slot first or that consumers are served strictly in arrival order. FIFO of **accepted elements** differs from fairness among **threads contending for capacity**.
 
-## 11. Quan hệ happens-before và an toàn dữ liệu
+## 11. Happens-Before Relationships and Data Safety
 
-Theo Javadoc `BlockingDeque`, những hành động của thread trước khi đặt một object vào deque **happen-before** những hành động của consumer sau khi truy cập/lấy phần tử đó. Đây là công cụ **safe publication** cho producer–consumer.
+Per the `BlockingDeque` Javadoc, actions in a thread prior to placing an object into a deque **happen-before** actions in a consumer thread subsequent to accessing or removing that element. This is a **safe publication** tool for producer–consumer communication.
 
 ~~~java
 record Event(int id, String body) {}
 Event event = new Event(42, "ready");
 queue.putLast(event);
-// Thread consumer khác: Event received = queue.takeFirst();
+// Another consumer thread: Event received = queue.takeFirst();
 ~~~
 
-Đây là snippet minh họa trong method với biến queue kiểu phù hợp; `record` có trong Java 17. Tuy nhiên, queue chỉ đảm bảo việc đồng bộ khi bàn giao. Nếu producer tiếp tục **sửa mutable payload sau enqueue**, có thể có race; ưu tiên immutable records/DTOs hoặc explicit ownership transfer.
+This is an illustrative in-method snippet with a suitably typed `queue`; `record` is available in Java 17. However, the queue only synchronizes the handoff. If a producer continues **mutating a mutable payload after enqueuing**, data races can occur; prefer immutable records/DTOs or explicit ownership transfer.
 
-Thread-safe queue không tự làm thread-safe business objects, counters hoặc DB writes. Trong ví dụ 2, IDs nằm trong concurrent set, counters là atomic, và `CountDownLatch` quản lý completion signal. Trong ví dụ 3, một thread duy nhất ghi `ArrayList results`, còn main đọc sau `Future.get()` — đó là một synchronization boundary hợp lệ.
+A thread-safe queue does not automatically make business objects, counters, or DB writes thread-safe. In Example 2, IDs live in a concurrent set, counters are atomic, and `CountDownLatch` manages the completion signal. In Example 3, a single thread writes `ArrayList results`, and `main` reads it after `Future.get()` — a valid synchronization boundary.
 
-## 12. Capacity và đo lường tải
+## 12. Capacity and Load Measurement
 
-Một queue capacity `C` giới hạn **queued items**, không phải total in-flight:
+A queue of capacity `C` bounds **queued items**, not total in-flight work:
 
 ~~~text
-producer/pending HTTP request  [ngoài deque]
+producer/pending HTTP request  [outside deque]
                |
-         deque capacity 50     [tối đa 50 đang chờ]
+         deque capacity 50     [at most 50 waiting]
                |
-           8 consumers         [có thể thêm 8 đang chạy]
+           8 consumers         [up to 8 more running]
                |
-         DB connection pool    [giới hạn riêng]
+         DB connection pool    [separate limit]
 ~~~
 
-Cần tính cả những buffers/threads phía trước và phía sau. Nếu muốn một tổng in-flight cap, dùng `Semaphore` như admission permit được giữ tới khi job hoàn tất, hoặc thiết kế bounded pipeline xuyên các stages.
+You must account for buffers and threads both upstream and downstream. To enforce a total in-flight cap, use a `Semaphore` as an admission permit held until the job completes, or design a bounded pipeline across all stages.
 
-### Chọn capacity theo SLO, không đoán mò
+### Sizing Capacity by SLO, Not Guesswork
 
 - `queueCapacity`: memory budget, maximum payload size, burst characteristics.
-- `workerCount`: throughput và giới hạn downstream DB/RPC.
-- `maxQueueWait`: thời gian tối đa job được phép chờ trước khi trở nên stale.
-- `offerTimeout`: deadline upstream có thể chờ mà không gây timeout dây chuyền.
-- `rejectionPolicy`: fail fast, 429/503, bounded retry, durable handoff hoặc sampling/drop được định nghĩa.
-- `drainTimeout`: thời gian deploy/shutdown cho phép pipeline hoàn tất.
+- `workerCount`: throughput and downstream DB/RPC limits.
+- `maxQueueWait`: maximum time a job may wait before becoming stale.
+- `offerTimeout`: deadline upstream can wait without triggering cascading timeouts.
+- `rejectionPolicy`: fail fast, 429/503, bounded retry, durable handoff, or defined sampling/drop.
+- `drainTimeout`: time deploy/shutdown allows the pipeline to finish.
 
-Little’s law `L = λ × W` giúp ước tính mean in-flight count từ arrival/throughput và mean total time ở hệ thống ổn định. Ví dụ 200 jobs/s × 0,1 s ≈ 20 jobs trung bình trong hệ thống, **không có nghĩa phải đặt queue capacity chính xác 20**. Distribution tail latency, capacity và overload policy đều cần đo.
+Little's law `L = λ × W` estimates mean in-flight count from arrival/throughput rate and mean total time in a steady-state system. For example, 200 jobs/s × 0.1 s ≈ 20 average jobs in the system **does not mean queue capacity should be set to exactly 20**. Tail latency distributions, capacity, and overload policies must all be measured.
 
-### Metrics nên đo
+### Metrics to Measure
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `queue_depth`/`remaining_capacity` | Biết queue bão hòa |
-| `queue_wait_seconds` | Độ trễ từ enqueue tới dequeue |
-| `offer_wait_seconds` | Producer phải chờ bao lâu |
-| `offer_timeout_total`/`rejected_total` | Số jobs từ chối có chủ đích |
-| `processing_duration_seconds` | Thời gian thực thi và downstream latency |
-| `worker_active`/`worker_failed` | Sức khỏe consumers |
-| `job_success_total`/`job_failure_total` | Outcome sau commit, không phải sau take |
-| `retry_total`/`dead_letter_total` | Tải lỗi và giới hạn retries |
-| `shutdown_drain_seconds` | Khoảng thời gian ngừng nhận đến hoàn tất |
+| `queue_depth`/`remaining_capacity` | Detect queue saturation |
+| `queue_wait_seconds` | Latency from enqueue to dequeue |
+| `offer_wait_seconds` | How long producers wait |
+| `offer_timeout_total`/`rejected_total` | Intentionally rejected jobs |
+| `processing_duration_seconds` | Execution time and downstream latency |
+| `worker_active`/`worker_failed` | Consumer health |
+| `job_success_total`/`job_failure_total` | Outcome after commit, not after take |
+| `retry_total`/`dead_letter_total` | Failure load and retry bounds |
+| `shutdown_drain_seconds` | Time from closing admission to completion |
 
-`size()` và `remainingCapacity()` chỉ là snapshot; thread khác có thể thay đổi capacity ngay sau khi đọc. Không làm:
+`size()` and `remainingCapacity()` are only snapshots; another thread can change capacity right after reading. Never do:
 
 ~~~java
 if (queue.remainingCapacity() > 0) {
-    queue.addLast(job); // Race: slot có thể bị thread khác chiếm.
+    queue.addLast(job); // Race: the slot can be taken by another thread.
 }
 ~~~
 
-Đây là anti-pattern. Thay bằng `offerLast(job)` rồi kiểm boolean — quyết định nhận job nằm trong cùng operation.
+This is an anti-pattern. Replace it with `offerLast(job)` and check the boolean — the admission decision happens within the same operation.
 
-## 13. Hạn chế quan trọng: ThreadPoolExecutor có queue của riêng nó
+## 13. Important Limitation: ThreadPoolExecutor Has Its Own Queue
 
-Một bẫy thường gặp: người lập trình dùng `Executors.newFixedThreadPool(4)` rồi submit **hàng triệu** jobs trực tiếp. Default fixed pool sử dụng **unbounded work queue** trong implementation JDK, nên dù chỉ có 4 threads, pending Runnables/Futures vẫn có thể chiếm lượng RAM lớn.
+A common trap: developers create `Executors.newFixedThreadPool(4)` and submit **millions** of jobs directly. A default fixed pool uses an **unbounded work queue** in the JDK implementation, so even with only 4 threads, pending `Runnable`s/`Future`s can consume massive RAM.
 
 ~~~java
 ExecutorService pool = Executors.newFixedThreadPool(4);
 for (Job job : tooManyJobs) {
-    pool.submit(() -> process(job)); // Có thể dồn unbounded pending tasks.
+    pool.submit(() -> process(job)); // Can accumulate unbounded pending tasks.
 }
 ~~~
 
-Đây là anti-pattern **minh họa** (biến `Job`, `tooManyJobs`, `process` do ứng dụng cung cấp), không phải class độc lập. Trong các ví dụ runnable, executor chỉ nhận **2–3 worker tasks cố định**, còn các **business jobs** luôn đi qua bounded `LinkedBlockingDeque`.
+This is an **illustrative anti-pattern** (`Job`, `tooManyJobs`, `process` are application-supplied), not a standalone class. In the runnable examples, the executor only accepts **2–3 fixed worker tasks**, while **business jobs** always flow through the bounded `LinkedBlockingDeque`.
 
-Nếu cần giới hạn task submission trực tiếp, xem `ThreadPoolExecutor` với `ArrayBlockingQueue` và `RejectedExecutionHandler` có chính sách, hoặc kiểm soát bằng `Semaphore`. Không chỉ đặt deque bounded ở một tầng trong khi các tầng khác có unbounded executors hoặc retry buffers.
+If you need to bound direct task submissions, consider `ThreadPoolExecutor` with `ArrayBlockingQueue` and a policy-driven `RejectedExecutionHandler`, or gate with a `Semaphore`. Do not place a bounded deque at one tier while leaving other tiers with unbounded executors or retry buffers.
 
-Virtual threads trong Java 21+ giảm chi phí nhiều blocking operations nhưng **không** biến workload vô hạn thành bounded; vẫn cần admission control và downstream limits.
+Virtual threads in Java 21+ reduce the cost of many blocking operations, yet they **do not** make an unbounded workload bounded; admission control and downstream limits are still necessary.
 
-## 14. Không có durability hoặc exactly-once
+## 14. No Durability or Exactly-Once Guarantees
 
-In-memory queue không phải broker. Khi consumer `takeFirst` một job, phần tử đã **rời queue**. Nếu JVM crash ngay sau đó nhưng trước DB commit, job có thể mất. Nếu producer retry vì không chắc job đã được nhận hay chưa, có thể enqueue lại và xử lý duplicate.
+An in-memory queue is not a broker. Once a consumer calls `takeFirst`, the element has **left the queue**. If the JVM crashes right after that before committing to the DB, the job can be lost. If a producer retries because it is unsure whether a job was received, it may re-enqueue and cause duplicate processing.
 
-Với tác vụ không được mất:
-- Persist job trước khi trả accepted, hoặc dùng durable message broker.
-- Có ack sau commit kết quả; reconcile khi crash.
-- Thêm idempotency key vào business operation.
-- Có bounded retries, backoff và dead-letter.
-- Cân nhắc transaction/outbox nếu cần atomically phát event cùng state update.
+For work that must not be lost:
+- Persist the job before returning accepted, or use a durable message broker.
+- Acknowledge after committing results; reconcile on crash.
+- Add idempotency keys to business operations.
+- Use bounded retries, backoff, and dead-lettering.
+- Consider transactional outbox when events must be emitted atomically with state updates.
 
-`LinkedBlockingDeque` tự nó cung cấp **thread-safe queue operations**, **không** cung cấp delivery guarantees xuyên process failure.
+`LinkedBlockingDeque` itself provides **thread-safe queue operations**, **not** delivery guarantees across process failures.
 
-## 15. Các thao tác giám sát và batch: dùng đúng, tránh mất việc
+## 15. Monitoring and Batch Operations: Use Correctly to Avoid Job Loss
 
-`size()` là số elements tại thời điểm gọi; `remainingCapacity()` là số slots lý tưởng còn lại. Cả hai **không reserve capacity** và có thể stale ngay sau khi trả về.
+`size()` is the element count at the moment of the call; `remainingCapacity()` is the ideal remaining slots. Neither **reserves capacity**, and both can become stale immediately after returning.
 
-`drainTo(Collection,maxElements)` loại tối đa một số phần tử khỏi deque và đưa vào collection. Dùng để batch processing nhưng phải nhớ jobs **đã rời queue**:
+`drainTo(Collection,maxElements)` removes up to a limit of elements from the deque into a collection. Use it for batch processing, keeping in mind that jobs **have already left the queue**:
 
 ~~~java
 List<Job> batch = new ArrayList<>();
 int moved = queue.drainTo(batch, 100);
 if (moved > 0) {
-    // Chỉ ack sau khi xử lý batch thành công.
+    // Only acknowledge after the batch is processed successfully.
 }
 ~~~
 
-Đây là snippet trong method với queue/Job phù hợp, cần imports. Nếu batch xử lý lỗi, queue **không tự lấy lại jobs**. `clear()` cũng xóa toàn bộ jobs đang chờ; nó **không** phải graceful shutdown.
+This is an in-method snippet with suitable `queue`/`Job` and imports. If batch processing fails, the queue **does not automatically reclaim the jobs**. `clear()` likewise discards all waiting jobs; it is **not** a graceful shutdown.
 
-Iterator/spliterator của `LinkedBlockingDeque` là **weakly consistent**, không phải snapshot atomic khóa toàn queue. Đừng dựa vào việc duyệt iterator để khẳng định chắc chắn tất cả jobs đã được xử lý khi nhiều producers/consumers còn hoạt động.
+The iterator/spliterator of `LinkedBlockingDeque` is **weakly consistent**, not an atomic lock-the-world snapshot. Do not rely on iterating to assert that all jobs have finished while producers/consumers remain active.
 
-## 16. So sánh một số lựa chọn hiện hành
+## 16. Comparing Modern Alternatives
 
-| Cấu trúc | Giới hạn | Phù hợp |
+| Structure | Bound | Best Fit |
 | --- | --- | --- |
-| `LinkedBlockingDeque(capacity)` | Bounded rõ | Pipeline FIFO hoặc hai đầu, chặn/timeout |
-| `LinkedBlockingDeque()` | Max int | Không nên dùng khi cần memory backpressure |
-| `ArrayBlockingQueue(capacity)` | Bounded array | FIFO không cần hai đầu, footprint predictable |
-| `LinkedBlockingQueue(capacity)` | Bounded linked | FIFO một đầu |
-| `SynchronousQueue` | Không lưu buffer | Direct handoff tới consumer |
-| `ConcurrentLinkedDeque` | Không có blocking/capacity | Khi có admission khác |
-| `PriorityBlockingQueue` | Unbounded mặc định | Priority nhưng phải thêm giới hạn riêng |
-| `DelayQueue` | Unbounded mặc định | Delay scheduling với admission riêng |
-| `Semaphore` | Bounded permits | Giới hạn total in-flight resources |
-| `Flow.Publisher/Subscriber` | Request(n) demand | Reactive backpressure nếu toàn stream tôn trọng demand |
-| `ThreadPoolExecutor` + bounded queue | Tùy cấu hình | Bounded task submission |
-| `Executors.newVirtualThreadPerTaskExecutor()` | Không phải bounded queue | Java21+, cần backpressure riêng |
+| `LinkedBlockingDeque(capacity)` | Explicitly bounded | FIFO or two-ended pipeline, blocking/timeout |
+| `LinkedBlockingDeque()` | Max int | Avoid when memory backpressure is needed |
+| `ArrayBlockingQueue(capacity)` | Bounded array | Single-ended FIFO, predictable footprint |
+| `LinkedBlockingQueue(capacity)` | Bounded linked | Single-ended FIFO |
+| `SynchronousQueue` | Zero buffer | Direct handoff to consumer |
+| `ConcurrentLinkedDeque` | No blocking/capacity | When admission is controlled elsewhere |
+| `PriorityBlockingQueue` | Unbounded by default | Priority, but must add separate bound |
+| `DelayQueue` | Unbounded by default | Delay scheduling with separate admission |
+| `Semaphore` | Bounded permits | Bounding total in-flight resources |
+| `Flow.Publisher/Subscriber` | `request(n)` demand | Reactive backpressure when entire stream honors demand |
+| `ThreadPoolExecutor` + bounded queue | Configurable | Bounded task submission |
+| `Executors.newVirtualThreadPerTaskExecutor()` | Not a bounded queue | Java 21+, needs separate backpressure |
 
-**Chọn cấu trúc đơn giản nhất phù hợp semantics**. Nếu chỉ cần FIFO, `ArrayBlockingQueue` thường dễ lý giải. Nếu cần hai đầu hoặc muốn minh họa `putFirst/putLast`, `LinkedBlockingDeque` thích hợp.
+**Choose the simplest structure matching the required semantics.** If only FIFO is needed, `ArrayBlockingQueue` is often easier to reason about. If both ends are needed or to demonstrate `putFirst/putLast`, `LinkedBlockingDeque` fits.
 
-## 17. Lỗi thường gặp và cách sửa
+## 17. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không truyền capacity | Hàng đợi có thể phình gần giới hạn RAM | Constructor bounded |
-| Capacity 0/âm | IllegalArgumentException | Capacity ít nhất 1 |
-| `putLast` vô thời hạn ở HTTP thread | Request timeout/hung | Timed offer |
-| `offerLast` false nhưng bỏ qua | Mất job hoặc sai acknowledgment | Overload policy rõ |
-| Dùng null làm stop marker | NullPointerException | STOP object/record |
-| Gửi STOP trước khi producers dừng | Job nằm sau STOP không ai xử lý | Dừng admission trước |
-| Một STOP cho nhiều workers | Worker khác chờ mãi | Marker/worker hoặc khác protocol |
-| Dùng `putFirst(STOP)` | STOP vượt qua jobs | Đặt ở tail sau drain |
-| Gọi `shutdown` nhưng worker vẫn `takeFirst` | Không tự wake consumer | STOP/interrupt |
-| Lạm dụng `shutdownNow` | Có thể bỏ mất việc đang xử lý | Graceful drain khi cần |
-| Nuốt `InterruptedException` | Executor không stop | Propagate/restore flag |
-| `size()==0` nên exit | Producer có thể enqueue ngay sau | Lifecycle barrier |
-| `remainingCapacity>0` rồi add | Race | `offerLast` atomic |
-| FIFO dequeue = FIFO completion | Nhiều workers hoàn tất khác order | Partition/single consumer |
-| Dùng `offerFirst` cho mọi retry | Starvation/reorder | Bounded retry + scheduler |
-| Gắn mutable job rồi sửa sau enqueue | Data race | Immutable DTO |
-| Chỉ queue bounded nhưng futures unbounded | Memory vẫn tăng | Limit upstream/executor |
-| Nghĩ queue capacity là total in-flight | Jobs đang xử lý nằm ngoài | Semaphore/overall admission |
-| Nghĩ take = commit | Crash sau take mất job | Durable ack/idempotency |
-| `clear()` khi shutdown | Drop jobs | Drain/stop policy rõ |
-| `drainTo` rồi không xử lý batch | Jobs biến mất khỏi queue | Batch ack/retry rõ |
-| Producer không xử lý InterruptedException | Hủy không đúng | Cancellation semantics |
-| Worker exception không được giám sát | Producer chặn mãi | Monitor Future/health |
-| Queue full nhưng chỉ tăng capacity | Giấu overload, tăng latency | SLO sizing + overload policy |
-| Logging raw payloads | Lộ secrets/PII | Minimize/redact telemetry |
+| Omitting capacity | Queue can grow near RAM limit | Bounded constructor |
+| Capacity 0/negative | `IllegalArgumentException` | Capacity at least 1 |
+| Indefinite `putLast` on HTTP thread | Request timeout/hang | Timed `offer` |
+| Ignoring `offerLast` returning `false` | Job loss or false acknowledgment | Explicit overload policy |
+| Using `null` as stop marker | `NullPointerException` | `STOP` object/record |
+| Sending STOP before producers stop | Jobs after STOP go unprocessed | Close admission first |
+| One STOP for multiple workers | Other workers wait forever | One marker/worker or another protocol |
+| Using `putFirst(STOP)` | STOP overtakes pending jobs | Place at tail after drain |
+| Calling `shutdown` while workers are in `takeFirst` | Does not wake consumers | STOP/interrupt |
+| Abusing `shutdownNow` | Can drop in-flight work | Graceful drain when needed |
+| Swallowing `InterruptedException` | Executor fails to stop | Propagate/restore flag |
+| Exiting because `size()==0` | Producer may enqueue right after | Lifecycle barrier |
+| Checking `remainingCapacity>0` then `add` | Race | Atomic `offerLast` |
+| Assuming FIFO dequeue = FIFO completion | Multiple workers finish out of order | Partitioning/single consumer |
+| Using `offerFirst` for all retries | Starvation/reordering | Bounded retry + scheduler |
+| Attaching mutable job and editing after enqueue | Data race | Immutable DTO |
+| Bounded queue only, unbounded futures | Memory still grows | Limit upstream/executor |
+| Assuming queue capacity is total in-flight | Running jobs are outside queue | Semaphore/overall admission |
+| Treating take as commit | Crash after take loses job | Durable ack/idempotency |
+| Calling `clear()` on shutdown | Drops jobs | Explicit drain/stop policy |
+| Calling `drainTo` and failing to process batch | Jobs vanish from queue | Explicit batch ack/retry |
+| Producer ignoring `InterruptedException` | Improper cancellation | Cancellation semantics |
+| Unmonitored worker exception | Producer blocks forever | Monitor `Future`/health |
+| Only raising capacity when queue is full | Hides overload, raises latency | SLO sizing + overload policy |
+| Logging raw payloads | Leaks secrets/PII | Minimize/redact telemetry |
 
-## 18. Checklist kiểm thử và tự đánh giá
+## 18. Testing and Self-Assessment Checklist
 
-| Case | Kỳ vọng |
+| Case | Expected |
 | --- | --- |
-| `new LinkedBlockingDeque<>(1)` | Thành công |
-| Queue đầy, `offerLast` | False ngay |
-| Queue đầy, timed offer | False sau deadline |
-| Queue đầy, `putLast` | Block/interruptible |
-| Consumer lấy 1 phần tử | Producer đang chờ có thể tiếp tục |
-| FIFO `putLast/takeFirst` | Job cũ lấy trước |
-| Queue rỗng, `takeFirst` | Block |
-| Queue rỗng, `pollFirst(timeout)` | Null |
-| null element | NullPointerException |
-| Producer đang block bị interrupt | Thread kết thúc có kiểm soát |
-| Hai workers được khởi tạo | Không làm tăng số job queue |
-| Queue đầy trước thả gate | Timeout/rejection đúng |
-| 6 jobs accepted | 6 jobs xử lý |
-| 2 STOP markers | 2 workers dừng |
-| Future.get hết hạn | TimeoutException, không tự cancel |
-| Shutdown bình thường | Workers và queue sạch |
-| 2-stage output đầy | Stage A bị block |
-| 2-stage input đầy | Upstream producer bị block |
-| Thả downstream gate | Upstream producer tiếp tục |
-| Multiple consumers | Completion order có thể khác FIFO |
-| Failure sau dequeue | Không tự retry |
-| Concurrent size/remainingCapacity | Chỉ gauge, không reservation |
-| Executor queue unbounded | Bị phát hiện là backpressure gap |
-| Job payload lớn | Có memory/bytes budget |
-| Telemetry backend lỗi | Bounded logging/export policy |
-| JVM crash | Không giả queue có durability |
+| `new LinkedBlockingDeque<>(1)` | Succeeds |
+| Full queue, `offerLast` | `false` immediately |
+| Full queue, timed offer | `false` after deadline |
+| Full queue, `putLast` | Blocks/interruptible |
+| Consumer takes 1 item | Waiting producer can resume |
+| FIFO `putLast/takeFirst` | Older job taken first |
+| Empty queue, `takeFirst` | Blocks |
+| Empty queue, `pollFirst(timeout)` | `null` |
+| `null` element | `NullPointerException` |
+| Blocked producer interrupted | Thread exits cleanly |
+| Two workers started | Does not inflate queued job count |
+| Queue full before releasing gate | Timeout/rejection works properly |
+| 6 jobs accepted | 6 jobs processed |
+| 2 STOP markers | 2 workers stop |
+| `Future.get` expires | `TimeoutException`, does not auto-cancel |
+| Normal shutdown | Workers and queue clean |
+| 2-stage output full | Stage A blocks |
+| 2-stage input full | Upstream producer blocks |
+| Release downstream gate | Upstream producer resumes |
+| Multiple consumers | Completion order can differ from FIFO |
+| Failure after dequeue | Not automatically retried |
+| Concurrent `size`/`remainingCapacity` | Gauge only, not a reservation |
+| Unbounded executor queue | Flagged as a backpressure gap |
+| Large job payload | Has memory/bytes budget |
+| Telemetry backend failure | Bounded logging/export policy |
+| JVM crash | Never assume in-memory queue is durable |
 
-**Tự kiểm tra nhanh:**
-1. Vì sao constructor mặc định không phù hợp backpressure? — Capacity `Integer.MAX_VALUE`.
-2. `putLast` khi queue đầy? — Chờ đến khi có chỗ hoặc interrupted.
-3. `offerLast` khi queue đầy? — Trả `false`; phiên bản timed đợi tối đa deadline.
-4. `takeFirst` làm gì? — Chờ có job, lấy và xóa đầu deque.
-5. Tại sao không dùng `null` làm sentinel? — Queue cấm null.
-6. STOP markers được gửi khi nào? — Sau khi ngừng admission và có shutdown ordering rõ.
-7. Một STOP đủ cho hai workers không? — Không nếu cả hai dùng marker protocol.
-8. Vì sao không gửi STOP bằng `putFirst`? — Có thể vượt jobs đang chờ.
-9. Backpressure nhiều tầng xảy ra khi nào? — Downstream queue full làm stage trước block, rồi upstream queue full.
-10. Queue bound có giới hạn tổng memory không? — Chỉ giới hạn số queued elements; payload, running jobs và upstream ngoài.
-11. Đã `takeFirst` có nghĩa business đã commit không? — Không.
-12. Multiple consumers có bảo đảm FIFO completion không? — Không.
-13. `remainingCapacity` có reserve chỗ không? — Không.
-14. Virtual threads có tự giới hạn công việc không? — Không.
-15. Lựa chọn khi critical job không được mất? — Durable broker/outbox, ack và idempotency.
-16. Trước khi deploy cần metrics gì? — Queue depth/age, offer wait, reject, processing latency/failure và worker health.
+**Quick self-check:**
+1. Why is the default constructor unsuitable for backpressure? — Capacity is `Integer.MAX_VALUE`.
+2. What does `putLast` do when the queue is full? — Waits until space opens or interrupted.
+3. What does `offerLast` do when the queue is full? — Returns `false`; timed version waits up to the deadline.
+4. What does `takeFirst` do? — Waits for a job, retrieves and removes from the head of the deque.
+5. Why not use `null` as a sentinel? — The queue forbids `null`.
+6. When should STOP markers be sent? — After stopping admission and with explicit shutdown ordering.
+7. Is one STOP enough for two workers? — No, if both rely on the marker protocol.
+8. Why not send STOP using `putFirst`? — It could overtake waiting jobs.
+9. When does multi-stage backpressure occur? — A full downstream queue blocks the preceding stage, filling the upstream queue.
+10. Does a queue bound limit total memory? — It only limits queued element count; payloads, running jobs, and upstream are outside.
+11. Does `takeFirst` mean the business work is committed? — No.
+12. Do multiple consumers guarantee FIFO completion? — No.
+13. Does `remainingCapacity` reserve a slot? — No.
+14. Do virtual threads automatically bound work? — No.
+15. What is the choice when critical jobs must not be lost? — Durable broker/outbox, ack, and idempotency.
+16. Which metrics are needed before deploying? — Queue depth/age, offer wait, rejections, processing latency/failures, and worker health.
 
-## 19. Tài liệu chính thức còn áp dụng
+## 19. Current Official Documentation
 
-- [Java SE 25 — LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html): optional bound, constructor, queue/deque operations, remainingCapacity, drainTo, weakly consistent iterators.
-- [Java SE 25 — BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html): bốn cách xử lý queue full/empty, FIFO equivalents và memory consistency effects.
-- [Java SE 25 — BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html): chặn, timed operations, visibility/happens-before.
-- [Java SE 25 — ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle, shutdown/shutdownNow, awaitTermination và Future.
-- [Java SE 25 — Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): get timeout và task completion.
-- [Java SE 25 — CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): coordination trong unit/integration tests.
-- [Java SE 25 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): queue policy và rejection.
+- [Java SE 25 — LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html): optional bound, constructors, queue/deque operations, `remainingCapacity`, `drainTo`, weakly consistent iterators.
+- [Java SE 25 — BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html): four ways to handle full/empty queues, FIFO equivalents, and memory consistency effects.
+- [Java SE 25 — BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html): blocking, timed operations, visibility/happens-before.
+- [Java SE 25 — ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle, `shutdown/shutdownNow`, `awaitTermination`, and `Future`.
+- [Java SE 25 — Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): `get` timeout and task completion.
+- [Java SE 25 — CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): coordination in unit/integration tests.
+- [Java SE 25 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): queue policy and rejection.
 - [Java SE 25 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded FIFO alternative.
-- [Java SE 25 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): thread-safe set/counters.
+- [Java SE 25 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): thread-safe sets/counters.
 - [Java SE 25 — Semaphore](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Semaphore.html): total in-flight permits.
-- [Java SE 25 — Flow](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Flow.html): request(n) demand-based reactive API.
-- [Java SE 25 — Executors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html): workers và executors configuration.
+- [Java SE 25 — Flow](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Flow.html): `request(n)` demand-based reactive API.
+- [Java SE 25 — Executors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html): workers and executor configuration.
 
-**Kết luận:** `LinkedBlockingDeque<>(capacity)` triển khai backpressure trong một JVM khi **producer dùng `putLast` hoặc timed `offerLast`**, còn consumer dùng **`takeFirst`**. Bounded queues ở nhiều stages có thể truyền áp lực ngược upstream. Nhưng một queue thread-safe không tự đem đến exactly-once, durability, FIFO completion của nhiều workers hoặc giới hạn mọi outstanding requests. Một pipeline production cần chọn admission/rejection policy, stop/interrupt protocol, worker supervision, idempotency và metrics bên cạnh cấu hình capacity.
+**Conclusion:** `LinkedBlockingDeque<>(capacity)` implements in-JVM backpressure when **producers use `putLast` or timed `offerLast`**, and consumers use **`takeFirst`**. Bounded queues across multiple stages propagate pressure upstream. Yet a thread-safe queue alone does not provide exactly-once semantics, durability, FIFO completion across multiple workers, or bounds on all outstanding requests. A production pipeline must combine capacity sizing with an admission/rejection policy, stop/interrupt protocol, worker supervision, idempotency, and metrics.

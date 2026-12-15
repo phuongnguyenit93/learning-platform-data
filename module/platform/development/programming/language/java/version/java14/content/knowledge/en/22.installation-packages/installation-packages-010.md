@@ -1,28 +1,28 @@
-# Tái tạo gói cài đặt khi thư viện hoặc Java runtime cần bản vá
+# Rebuilding Installation Packages When Libraries or the Java Runtime Need Patches
 
-## 1. Vấn đề: cập nhật source chưa có nghĩa máy khách đã được vá
+## 1. The Problem: Updating Source Does Not Mean Client Machines Are Patched
 
-Ứng dụng Java được đóng gói bằng **`jpackage`** thường mang theo **mã ứng dụng**, các **JAR phụ thuộc**, **native launcher** và một **Java runtime image** trong cùng application image. Installer native (`.msi`/`.exe`, `.deb`/`.rpm` hoặc `.pkg`/`.dmg`) có thể được tạo từ image này để cài đặt trên hệ điều hành tương ứng.
+A Java application packaged with **`jpackage`** normally carries **application code**, **dependency JARs**, a **native launcher**, and a **Java runtime image** inside the same application image. Native installers (`.msi`/`.exe`, `.deb`/`.rpm`, or `.pkg`/`.dmg`) can be built from this image for installation on the corresponding OS.
 
-Khi một thư viện có lỗi được sửa hoặc Java runtime có security update, **không thể chỉ cập nhật `pom.xml`, `build.gradle` hoặc JDK cài trên máy phát triển rồi mặc định người dùng đã được bảo vệ**. Máy khách vẫn có thể dùng những byte cũ bên trong package đã phát hành.
+When a vulnerable library is fixed or the Java runtime receives a security update, **you cannot simply update `pom.xml`, `build.gradle`, or the JDK on a developer workstation and assume users are protected**. Client machines may still execute the old bytes inside the already-shipped package.
 
-**Quy trình đúng:** xác định bản vá cần thiết → chọn artifact/JDK đã sửa → build ứng dụng và dependencies → chuẩn bị staging sạch → tạo lại application image → xác minh launcher + runtime + dependency → tạo lại installer → kiểm thử nâng cấp/rollback → ký và phát hành bản mới.
+**Correct workflow:** identify required patches -> choose fixed artifact/JDK -> rebuild application and dependencies -> prepare clean staging -> recreate application image -> verify launcher + runtime + dependencies -> recreate installer -> test upgrade/rollback -> sign and release the new build.
 
-Bài này thuộc nhóm **Gói cài đặt** của module Java 14. `jpackage` đã trở thành công cụ chính thức trong **JDK 16 (JEP 392)** và vẫn được duy trì ở các JDK hiện đại. Ví dụ Java dùng **Java 17+**, không dùng preview/incubator hay hướng dẫn legacy. Các phiên bản số trong bài học chỉ là **ví dụ giả lập**; một release bảo mật thực tế phải được xác minh theo advisory và bản build của nhà cung cấp.
+This lesson belongs to the **Installation Packages** section of the Java 14 module. `jpackage` became an official tool in **JDK 16 (JEP 392)** and remains maintained in modern JDKs. Java examples use **Java 17+**, without preview/incubator features or legacy instructions. Version numbers in this lesson are **illustrative placeholders**; an actual security release must be verified against advisories and vendor builds.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Biết **vì sao phải tái tạo gói** khi dependency hoặc runtime đóng kèm thay đổi.
-- Phân biệt `app.jar`, dependency JAR, custom runtime, application image, installer và dữ liệu người dùng.
-- Biết thao tác build lại bằng `javac`, `jar`, `jlink` và `jpackage` theo đúng vai trò.
-- Có cách kiểm tra **thư viện và JDK thực sự nằm trong gói mới**, không chỉ trong source repo.
-- Hiểu versioning, nhận dạng nâng cấp của Windows/Linux/macOS, chữ ký, SBOM và rollback.
-- Chạy được một ví dụ Java 17+ tạo **hai app image** chứa hai phiên bản thư viện khác nhau.
+- Understand **why packages must be rebuilt** when dependencies or the bundled runtime change.
+- Distinguish `app.jar`, dependency JARs, custom runtimes, application images, installers, and user data.
+- Know how to rebuild with `javac`, `jar`, `jlink`, and `jpackage` in their proper roles.
+- Verify **which libraries and JDK actually reside inside the new package**, not merely in the source repo.
+- Understand versioning, Windows/Linux/macOS upgrade identities, signatures, SBOMs, and rollback.
+- Run a Java 17+ example building **two app images** containing two different library versions.
 
-## 2. Các tầng artifact có thể mang thành phần cũ
+## 2. Artifact Layers That Can Retain Old Components
 
 ~~~text
-           Mã nguồn + cấu hình build
+           Source code + build config
                      |
                      v
           Resolve dependency versions
@@ -40,7 +40,7 @@ Bài này thuộc nhóm **Gói cài đặt** của module Java 14. `jpackage` đ
        |                            |
        v                            v
  JAR payload                 Java runtime image
- (ứng dụng + lib)         (jlink hoặc --runtime-image)
+ (app + libs)             (jlink or --runtime-image)
        |                            |
        +-------------+--------------+
                      |
@@ -52,60 +52,60 @@ Bài này thuộc nhóm **Gói cài đặt** của module Java 14. `jpackage` đ
            Native installer/package
                      |
                      v
-          Cài đặt/nâng cấp tại máy khách
+          Install/upgrade on client machine
 ~~~
 
-| Thành phần | Nằm ở đâu? | Cần làm khi vá? |
+| Component | Where does it live? | What to do when patching? |
 |---|---|---|
-| Main JAR | Payload ứng dụng trong `--input` | Build mới nếu source/dependency interface thay đổi; xác minh main class |
-| Runtime dependency JAR | `--input` hoặc đóng trong fat JAR | Chọn phiên bản đã sửa, copy/build lại và kiểm tra không còn bản cũ |
-| Java runtime đóng kèm | Runtime trong app image | Dùng patched JDK để tạo runtime mới hoặc cung cấp custom runtime mới |
-| Native launcher | Thành phần OS-specific do `jpackage` tạo | Tạo image mới và chạy smoke test |
-| Native installer | `msi/exe/deb/rpm/pkg/dmg` | Tạo lại từ image đã kiểm tra, quản lý version và upgrade identity |
-| User data | Cấu hình, database, hồ sơ người dùng | Bảo toàn qua upgrade; đặt ngoài thư mục có thể bị installer thay thế |
+| Main JAR | App payload in `--input` | Rebuild if source/dependency interface changes; verify main class |
+| Runtime dependency JAR | `--input` or inside a fat JAR | Pick fixed version, copy/rebuild, and verify no old version remains |
+| Bundled Java runtime | Runtime inside the app image | Use a patched JDK to generate a new runtime or supply a new custom runtime |
+| Native launcher | OS-specific binary created by `jpackage` | Build a fresh image and run smoke tests |
+| Native installer | `msi/exe/deb/rpm/pkg/dmg` | Rebuild from verified image; manage version and upgrade identity |
+| User data | Configs, databases, user profiles | Preserve across upgrades; store outside folders overwritten by installer |
 
-**Điểm cốt lõi:** cập nhật một trong các tầng đầu vào **không tự thay đổi artifact đã phát hành**. Bất kỳ báo cáo nào nói “đã vá” phải nói rõ **gói nào**, **version nào**, **đã kiểm tra những byte nào** và **đã được cài trên những thiết bị nào**.
+**Core takeaway:** updating one upstream input **does not automatically alter released artifacts**. Any report claiming "patched" must state **which package**, **which version**, **which bytes were verified**, and **which devices received the update**.
 
-## 3. Khi dependency/library cần bản vá
+## 3. When a Dependency/Library Needs a Patch
 
-### 3.1. Xác định đúng thư viện và phiên bản được sửa
+### 3.1. Identify the Exact Vulnerable Library and Fixed Version
 
-Khi phát hiện lỗ hổng, hãy đối chiếu nguồn đáng tin cậy:
+When a vulnerability is discovered, cross-check trustworthy sources:
 
-1. **Tên artifact và tọa độ** (Maven group/artifact/version nếu có).
-2. Version bị ảnh hưởng và **version/build đã sửa** theo security advisory.
-3. Lỗ hổng có thể được kích hoạt trong cách ứng dụng thực sự sử dụng thư viện không.
-4. Thư viện là **direct dependency**, **transitive dependency**, nested JAR trong fat JAR, hay được copy thủ công vào folder.
-5. Thay đổi API/ABI có làm ứng dụng cần sửa source/recompile hoặc migrate dữ liệu không.
-6. Có nhiều bản của cùng thư viện trên classpath hoặc trong image không.
+1. **Artifact name and coordinates** (Maven group/artifact/version if applicable).
+2. Affected versions and **fixed version/build** per the security advisory.
+3. Whether the vulnerability is reachable in how the application uses the library.
+4. Whether the library is a **direct dependency**, **transitive dependency**, nested JAR inside a fat JAR, or manually copied into a folder.
+5. Whether API/ABI changes require source updates, recompilation, or data migration.
+6. Whether multiple versions of the same library exist on the classpath or inside the image.
 
-Không dùng quy tắc “version cao hơn luôn an toàn hơn” thay cho advisory: có thể bản mới chưa sửa đúng lỗi, hoặc một nhánh được hỗ trợ có bản vá backport riêng.
+Never substitute "higher version is always safer" for checking the advisory: a newer version might not contain the fix yet, or a supported branch might carry a dedicated backported patch.
 
-### 3.2. Cập nhật dependency và build lại
+### 3.2. Update Dependencies and Rebuild
 
-Với Maven/Gradle, sau khi thay dependency version trong build config hoặc lockfile, chạy dependency inventory và test phù hợp.
+With Maven/Gradle, after updating the dependency version in build configs or lockfiles, run dependency inventory and tests.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~bash
 mvn dependency:tree
 mvn clean verify
 ~~~
 
-Ví dụ Gradle Wrapper trên Linux/macOS:
+Gradle Wrapper example on Linux/macOS:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew clean test jar
 ~~~
 
-**Các lệnh này chỉ minh họa**, cần project có plugin/task tương ứng và quyền truy cập dependency repository. Chúng không mặc nhiên chuẩn bị đủ bộ `--input` cho `jpackage`; pipeline thường có bước tạo distribution/staging riêng.
+**These commands are illustrative** and assume the project has the corresponding plugins/tasks and dependency repository access. They do not automatically assemble the complete `--input` folder for `jpackage`; pipelines typically have a dedicated distribution/staging step.
 
-**Không chỉ xem `pom.xml` hoặc `build.gradle`.** Hãy kiểm tra **runtimeClasspath đã resolve**, SBOM và những file thực sự nằm trong app image. Một fat JAR hoặc file dependency copy sẵn có thể còn chứa bản cũ dù build configuration đã cập nhật.
+**Do not inspect only `pom.xml` or `build.gradle`.** Check the **resolved `runtimeClasspath`**, SBOM, and the actual files inside the app image. A fat JAR or pre-copied dependency file might still hold the old version even after build config changes.
 
-### 3.3. Dùng staging folder mới cho mỗi release
+### 3.3. Use a Fresh Staging Folder for Every Release
 
-Ví dụ:
+Example:
 
 ~~~text
 release-1.0.1/
@@ -117,169 +117,169 @@ release-1.0.1/
     └── PatchDemo/  (app image)
 ~~~
 
-`stage` là đầu vào `--input`, còn `out` là `--dest`. Đừng đặt output bên trong input; đừng dùng toàn bộ project root làm input vì có thể đưa source, test data, cache hoặc secrets vào installer.
+`stage` is the `--input` directory, while `out` is `--dest`. Never nest output inside input; never pass the whole project root as input, as that can pack source code, test data, caches, or secrets into the installer.
 
-**Vì sao nên dọn sạch?** Nếu cùng có `dependency-1.0.0.jar` và `dependency-1.0.1.jar` trong payload, launcher có thể nạp bản không mong muốn hoặc tạo xung đột classpath. Cách an toàn là **build staging sạch với những JAR đã duyệt**, không chỉ chép thêm file mới.
+**Why clean staging?** If both `dependency-1.0.0.jar` and `dependency-1.0.1.jar` sit in the payload, the launcher might load the wrong one or hit classpath conflicts. The safe practice is to **build a clean staging folder with approved JARs**, never merely copying new files over old ones.
 
-### 3.4. Tại sao không sửa JAR trực tiếp trong thư mục cài đặt?
+### 3.4. Why Not Patch JARs Directly Inside the Install Directory?
 
-Việc thay `library.jar` thủ công trong image đang dùng không bảo đảm:
+Manually swapping `library.jar` inside a deployed image does not guarantee:
 
-- Launcher thực sự nạp đúng file vừa thay.
-- Không còn bản cũ trong fat JAR, cache hoặc thư mục phụ.
-- Chữ ký và hash của image/installer vẫn hợp lệ.
-- Hệ thống quản lý package không khôi phục file cũ ở lần repair/update sau.
-- Có cách rollback và truy vết version được cài.
+- The launcher actually loads the replaced file.
+- No older version remains inside a fat JAR, cache, or secondary directory.
+- Signatures and hashes of the image/installer remain valid.
+- The package manager will not restore the old file during a future repair/update.
+- Clear rollback and tracking of the installed version.
 
-Với ứng dụng `jpackage` thông thường, **tái tạo image/installer từ staging sạch** là con đường phát hành mặc định. Các hệ thống cập nhật delta/hotpatch riêng cần cơ chế ký, xác thực, giao dịch, rollback và hỗ trợ rõ ràng; `jpackage` một mình không cung cấp hệ thống tự vá JAR đang cài.
+For typical `jpackage` applications, **rebuilding the image/installer from clean staging** is the standard release path. Custom delta/hotpatch systems require explicit signing, verification, transactions, rollback, and support; `jpackage` alone does not provide in-place JAR patching.
 
-## 4. Khi Java runtime cần bản vá
+## 4. When the Java Runtime Needs a Patch
 
-### 4.1. Runtime đóng kèm không tự nhận update từ hệ điều hành
+### 4.1. Bundled Runtimes Do Not Auto-Update from the OS
 
-Một **self-contained application image** có Java runtime của riêng nó. Người dùng cập nhật JDK trong `PATH` hoặc `JAVA_HOME` không có nghĩa launcher sẽ chuyển sang JDK đó.
+A **self-contained application image** carries its own Java runtime. A user updating the JDK in `PATH` or `JAVA_HOME` does not switch the launcher to that JDK.
 
-Theo tài liệu `jpackage`:
+Per `jpackage` documentation:
 
-- Nếu **không** truyền `--runtime-image`, `jpackage` dùng **`jlink`** để tạo runtime từ JDK/cấu hình packaging.
-- Nếu truyền `--runtime-image <directory>`, công cụ **copy runtime image đã chỉ định** vào application image.
-- Một runtime image đã tạo từ bản JDK cũ **vẫn là bản cũ** sau khi môi trường build cài JDK mới, nếu không tạo lại nó.
+- If `--runtime-image` is **omitted**, `jpackage` invokes **`jlink`** to build a runtime from the packaging JDK/configuration.
+- If `--runtime-image <directory>` is passed, the tool **copies the specified runtime image** into the application image.
+- A runtime image generated from an old JDK **stays old** even after the build environment installs a newer JDK, unless regenerated.
 
-Khi có JDK security update, phải chọn patched JDK hợp lệ, **rebuild Java runtime image** rồi rebuild app image/installer. Không sửa mỗi dòng version trong file metadata.
+When a JDK security update arrives, pick a valid patched JDK, **rebuild the Java runtime image**, and rebuild the app image/installer. Never just edit the version line in a metadata file.
 
-### 4.2. Phân biệt compiler target và runtime version
+### 4.2. Distinguish Compiler Target from Runtime Version
 
 ~~~bash
 javac --release 17 -d classes src/org/example/app/Main.java
 ~~~
 
-`--release 17` kiểm soát cú pháp/API và bytecode target **Java 17**. Nó **không ép runtime trong app image là Java 17**. Nếu chạy `jpackage` bằng JDK khác, runtime thường lấy từ JDK dùng packaging, trừ khi đã chỉ định `--runtime-image`.
+`--release 17` controls compile-time syntax/APIs and **Java 17** bytecode target. It **does not force the runtime inside the app image to be Java 17**. If you run `jpackage` with another JDK, the runtime typically comes from the packaging JDK unless `--runtime-image` is specified.
 
-Trong bài thử thực tế, mã Java được biên dịch bằng `--release 17` nhưng runtime đóng kèm do `jpackage` của **JDK 24.0.2** tạo có metadata:
+In an actual test run, Java code was compiled with `--release 17`, yet the bundled runtime generated by **JDK 24.0.2** `jpackage` had metadata:
 
 ~~~text
 JAVA_VERSION="24.0.2"
 ~~~
 
-Đây là **kết quả máy thử**, không phải khuyến nghị rằng JDK 24.0.2 hiện là bản vá mới nhất hay bản phù hợp cho phát hành. Trong production, hãy chọn nhánh JDK được vendor hỗ trợ và bản build đáp ứng advisory, rồi đọc version **từ image cuối**.
+This is a **test-machine observation**, not a recommendation that JDK 24.0.2 is the latest patched or production release. In production, choose a vendor-supported JDK branch and build satisfying the advisory, then read the version **from the final image**.
 
-### 4.3. Kiểm tra runtime đi kèm, không kiểm tra nhầm JDK của host
+### 4.3. Inspect the Bundled Runtime, Not the Host JDK
 
-Trên Windows, layout app image thông thường có `runtime/release`:
+On Windows, the typical app image layout has `runtime/release`:
 
 ~~~powershell
 Select-String -Path .\dist\PatchDemo\runtime\release -Pattern '^JAVA_VERSION='
 ~~~
 
-Trên Linux, layout app image có thể đặt runtime dưới `lib/runtime/release`:
+On Linux, the app image layout may place the runtime under `lib/runtime/release`:
 
 ~~~bash
 grep '^JAVA_VERSION=' dist/PatchDemo/lib/runtime/release
 ~~~
 
-Đường dẫn là **ví dụ**, cần xác nhận layout thực tế của OS/JDK đang dùng. `release` chứa version runtime image. Để chứng minh bản vá đã có, còn phải đối chiếu **vendor build/security advisory**, các module và kiểm thử thực tế. Đừng chỉ nhìn text version mà suy ra mọi CVE đã được khắc phục.
+These paths are **examples**; verify your actual OS/JDK layout. `release` holds the runtime image version. To prove a patch is present, also verify the **vendor build/security advisory**, included modules, and functional tests—never infer all CVEs are fixed merely from the version string.
 
-### 4.4. Custom runtime tạo bằng jlink
+### 4.4. Custom Runtime Created with `jlink`
 
-Ví dụ **minh họa** trên Bash:
+**Illustrative** Bash example:
 
 ~~~bash
 jlink --module-path "$JAVA_HOME/jmods" --add-modules java.base,java.logging --output runtime-patched
 jpackage --type app-image --name Demo --input stage --main-jar app.jar --runtime-image runtime-patched --dest dist
 ~~~
 
-Danh sách module trong ví dụ **không nhất thiết đủ** cho ứng dụng thật. Khi vá runtime, phải chạy lại `jlink` bằng JDK đã vá, bảo đảm đủ `java.sql`, `java.desktop`, TLS/crypto providers, native libraries hoặc những module khác mà app thực sự cần. Không chỉ dùng lại thư mục `runtime-patched` cũ vì tên của nó có chữ “patched”.
+The module list here is **not necessarily sufficient** for a real application. When patching the runtime, re-run `jlink` using the patched JDK and include `java.sql`, `java.desktop`, TLS/crypto providers, native libraries, or whatever modules the app genuinely needs. Never reuse an old `runtime-patched` directory just because its name says "patched."
 
-**Điểm cần cập nhật ở JDK mới:** từ **JDK 25**, `jpackage` không còn mặc định thêm service bindings vào runtime image do nó tạo, khác các JDK trước đó. Nếu ứng dụng dựa vào `ServiceLoader`/provider modules, hãy kiểm tra module graph khi đổi JDK. Chỉ thêm `--jlink-options` và `--bind-services` theo tài liệu đúng JDK khi có nhu cầu, không copy nguyên cờ cũ mà không thử nghiệm.
+**Important update in newer JDKs:** starting in **JDK 25**, `jpackage` no longer includes service bindings by default in auto-generated runtime images, unlike earlier JDKs. If your application depends on `ServiceLoader`/provider modules, inspect the module graph when upgrading JDKs. Only add `--jlink-options` and `--bind-services` per the target JDK's documentation when needed, rather than blindly copying old flags without testing.
 
-### 4.5. Không tự ý nâng major version
+### 4.5. Do Not Arbitrarily Bump Major Versions
 
-Bản vá có thể đến từ một nhánh JDK đang được hỗ trợ mà không yêu cầu nâng major. Chọn theo vendor support/security advisory và policy ứng dụng. Nâng major version cần kiểm thử thêm module access, runtime behavior, compatibility, service providers, TLS, locale/timezone và native integration. Nhưng cũng không nên giữ một runtime đã hết hỗ trợ khi không còn cách nhận bản vá cần thiết.
+Patches can come from a currently supported JDK branch without requiring a major upgrade. Choose per vendor support/security advisories and app policy. Upgrading major versions requires extra testing for module access, runtime behavior, compatibility, service providers, TLS, locale/timezone, and native integration. Equally, do not cling to an end-of-life runtime with no path to security patches.
 
-## 5. Tạo app image mới và tạo installer mới
+## 5. Building a New App Image and a New Installer
 
-### 5.1. Image mới từ staging đã vá
+### 5.1. New Image from Patched Staging
 
-Ví dụ PowerShell trên Windows:
+Windows PowerShell example:
 
 ~~~powershell
 jpackage --type app-image --name PatchDemo --app-version 1.0.1 --input .\stage-patched --main-jar app.jar --main-class org.example.app.Main --dest .\dist --win-console
 ~~~
 
-Lệnh là **ví dụ**: giả định `stage-patched` đã có main JAR và dependency đúng, công cụ `jpackage` của JDK bạn đã chọn có sẵn.
+This command is an **example**: it assumes `stage-patched` contains the main JAR and fixed dependencies, and your chosen JDK's `jpackage` is available.
 
-Nếu dùng runtime đã tự tạo:
+If supplying a pre-built runtime:
 
 ~~~powershell
 jpackage --type app-image --name PatchDemo --app-version 1.0.1 --input .\stage-patched --main-jar app.jar --main-class org.example.app.Main --runtime-image .\runtime-patched --dest .\dist --win-console
 ~~~
 
-Ở đây `--runtime-image` được chọn **khi tạo app image**. Thư mục runtime phải là image hợp lệ, đúng OS/architecture.
+Here `--runtime-image` is selected **when building the app image**. The runtime folder must be a valid image matching OS/architecture.
 
-### 5.2. Installer mới từ app image đã kiểm chứng
+### 5.2. New Installer from the Verified App Image
 
-Sau khi chạy smoke test image mới, có thể dùng nó để tạo installer:
+After smoke-testing the new image, build the installer from it:
 
 ~~~powershell
 jpackage --type msi --name PatchDemo --app-image .\dist\PatchDemo --dest .\installers
 ~~~
 
-Đây là **ví dụ Windows** chưa chạy trong bài thử; việc tạo MSI cần công cụ Windows installer phù hợp, thường gồm WiX. Trên Linux có `deb/rpm`, trên macOS có `pkg/dmg`, với điều kiện toolchain tương ứng.
+This is a **Windows example** not run in the lab; building an MSI requires compatible Windows installer tools, typically WiX. Linux uses `deb/rpm` and macOS uses `pkg/dmg` with their matching toolchains.
 
-**Giới hạn quan trọng:** Không truyền đồng thời `--app-image` và `--runtime-image` trong bước tạo installer từ image có sẵn. Tài liệu Oracle nêu rõ hai lựa chọn xung đột ở đây. Nếu cần vá Java runtime, **phải xây image mới bằng runtime mới trước**, không đợi đến bước tạo installer rồi thêm `--runtime-image`.
+**Critical limitation:** Never pass `--app-image` and `--runtime-image` together when building an installer from an existing image. Oracle documentation explicitly states those two options conflict here. To patch the Java runtime, **build a new image with the new runtime first**, instead of trying to pass `--runtime-image` at the installer step.
 
-### 5.3. Bảng phân biệt tùy chọn
+### 5.3. Option Distinction Table
 
-| Tùy chọn | Trỏ tới | Thời điểm dùng |
+| Option | Points to | When used |
 |---|---|---|
-| `--input` | Thư mục chứa JAR/resource payload | Khi tạo image cho ứng dụng non-modular |
-| `--main-jar` | Main JAR tương đối với input | Khi tạo launcher classpath |
-| `--main-class` | Fully qualified main class | Khi manifest chưa đủ hoặc muốn chỉ rõ main |
-| `--runtime-image` | Runtime image đã có | Khi cần runtime custom/đã vá lúc xây image |
-| `--type app-image` | Loại output app image | Khi muốn tạo image mới |
-| `--app-image` | Application image đã có | Khi tạo installer từ image đó |
-| `--app-version` | Version ứng dụng/package | Khi phát hành version mới |
-| `--dest` | Thư mục kết quả | Khi xuất image hoặc installer |
+| `--input` | Folder containing JAR/resource payload | When building an image for a non-modular app |
+| `--main-jar` | Main JAR relative to input | When building launcher classpath |
+| `--main-class` | Fully qualified main class | When manifest lacks it or to specify explicitly |
+| `--runtime-image` | Existing runtime image | When supplying a custom/patched runtime during image build |
+| `--type app-image` | App image output type | When creating a new image |
+| `--app-image` | Existing application image | When building an installer from that image |
+| `--app-version` | Application/package version | When releasing a new version |
+| `--dest` | Output folder | When writing image or installer |
 
-**Đừng nhầm `--type app-image` với `--app-image`**: một cái chọn loại output cần tạo, một cái nhận image đã tồn tại làm input.
+**Do not confuse `--type app-image` with `--app-image`**: one selects the output type to generate, the other accepts an already-built image as input.
 
-## 6. Quản lý phiên bản và danh tính nâng cấp theo hệ điều hành
+## 6. Versioning and Upgrade Identity by Operating System
 
-Bản vá thư viện dù không thêm tính năng mới vẫn phải có **app/package version mới** để người dùng và hệ thống quản lý package phân biệt bản cũ/bản đã sửa. Ví dụ:
+Even a library patch that adds no features must carry a **new app/package version** so users and package managers distinguish the old build from the fixed one. For example:
 
 ~~~text
-Ứng dụng:       PatchDemo 1.0.0 -> PatchDemo 1.0.1
-Thư viện:       library 1.0.0 -> library 1.0.1
-Java runtime:   kiểm chứng riêng theo JDK vendor/build
+Application:    PatchDemo 1.0.0 -> PatchDemo 1.0.1
+Library:        library 1.0.0 -> library 1.0.1
+Java runtime:   verified separately by JDK vendor/build
 ~~~
 
-Ba version này **không phải một**. `--app-version 1.0.1` không chỉ định phiên bản JDK. Chữ số thư viện ở ví dụ không nói rằng đã có bản vá CVE thật.
+These three versions are **not the same**. `--app-version 1.0.1` does not indicate the JDK version. The library numbers in the example do not claim an actual CVE patch.
 
 ### Windows
 
-`jpackage` hỗ trợ `--win-upgrade-uuid` cho các gói liên quan nâng cấp. Trong pipeline Windows, hãy giữ **UUID nâng cấp ổn định cho cùng một dòng sản phẩm**, tăng `--app-version` phù hợp và kiểm thử đường nâng cấp từ installer đã phát hành. Không phát sinh UUID ngẫu nhiên mới mỗi lần build rồi mặc định MSI/EXE sẽ nhận đây là bản update của cùng ứng dụng.
+`jpackage` supports `--win-upgrade-uuid` for upgrade-linked packages. In a Windows pipeline, maintain a **stable upgrade UUID for the same product line**, increment `--app-version` properly, and test the upgrade path from the previously released installer. Never generate a new random UUID on every build expecting MSI/EXE to recognize it as an update to the same app.
 
-`--win-update-url` chỉ cung cấp URL thông tin update; **nó không tự trở thành cơ chế tải/xác thực/cài đặt bản vá hoàn chỉnh**. Cần kênh cập nhật/triển khai riêng và chính sách rollback.
+`--win-update-url` only supplies an informational update URL; **it does not become a complete download/verification/patching mechanism**. You need a dedicated update/deployment channel and rollback plan.
 
 ### Linux
 
-Để package manager coi bản mới là bản nâng cấp cùng ứng dụng, cần giữ **package identity** nhất quán; tùy trường hợp dùng `--linux-package-name`, `--app-version` và `--linux-app-release` (release/revision trong `rpm/deb`). Thử nâng cấp trên bản phân phối đích và giữ đúng dependency metadata.
+For the package manager to recognize the new build as an upgrade of the same app, preserve a consistent **package identity**; as needed use `--linux-package-name`, `--app-version`, and `--linux-app-release` (release/revision in `rpm/deb`). Test upgrades on the target distro and maintain valid dependency metadata.
 
 ### macOS
 
-Với `.app`/`pkg`/`dmg`, giữ **bundle/package identifier** hợp lý và ổn định (ví dụ `--mac-package-identifier`), sử dụng version thích hợp, và **ký lại** sau khi thay JAR/runtime. Nếu quy trình phân phối yêu cầu Apple notarization, cần thực hiện theo chính sách của kênh phát hành. Bản `.dmg` mới có cùng tên không tự đảm bảo đã nâng cấp thành công app cũ.
+For `.app`/`pkg`/`dmg`, maintain a consistent, valid **bundle/package identifier** (e.g., `--mac-package-identifier`), bump version properly, and **re-sign** after replacing JARs/runtime. If distribution requires Apple notarization, complete it per channel policy. A new `.dmg` with the same name does not automatically guarantee a clean upgrade over the old app.
 
-### OS-specific
+### OS-Specific
 
-`jpackage` tạo native launcher/installer theo OS nơi chạy. Không đóng một `.exe` trên Windows rồi sao chép sang Linux mong nó hoạt động. Build và smoke test riêng cho OS/architecture được hỗ trợ.
+`jpackage` generates native launchers/installers for the host OS running it. Do not package an `.exe` on Windows and copy it to Linux expecting it to run. Build and smoke-test independently on each supported OS/architecture.
 
-## 7. Chương trình Java 17+ minh họa thay thư viện
+## 7. Java 17+ Program Illustrating Library Replacement
 
-Ví dụ dưới đây **không giả lập lỗ hổng bảo mật**. Nó thay một thư viện nhỏ giữ nguyên API nhưng thay giá trị version, rồi **tạo hai app image khác nhau** để chứng minh image mới chứa byte thư viện mới.
+The example below **does not simulate a real security vulnerability**. It replaces a small library keeping the same API while changing its version label, then **builds two different app images** to prove the new image carries the new library bytes.
 
-### 7.1. Thư viện VersionInfo.java
+### 7.1. Library `VersionInfo.java`
 
-Lưu tại `libsrc/org/example/lib/VersionInfo.java`:
+Save at `libsrc/org/example/lib/VersionInfo.java`:
 
 ~~~java
 package org.example.lib;
@@ -293,11 +293,11 @@ public final class VersionInfo {
 }
 ~~~
 
-Version mới sẽ dùng giá trị `"1.0.1"`. Đây là thay đổi implementation đơn giản; API `label()` giữ nguyên nên JAR app không phải đổi trong demo. Với thay đổi dependency thực tế, có thể cần recompile app và test nhiều hơn.
+The new version will return `"1.0.1"`. This is a simple implementation-only change; the `label()` API stays unchanged so the app JAR need not change in this demo. Real dependency updates may require recompiling the app and broader testing.
 
-### 7.2. Ứng dụng Main.java
+### 7.2. Application `Main.java`
 
-Lưu tại `appsrc/org/example/app/Main.java`:
+Save at `appsrc/org/example/app/Main.java`:
 
 ~~~java
 package org.example.app;
@@ -312,11 +312,11 @@ public class Main {
 }
 ~~~
 
-Main JAR chứa `org.example.app.Main`, phụ thuộc `org.example.lib.VersionInfo` nên cả `app.jar` và `library.jar` phải nằm trong staging.
+The main JAR contains `org.example.app.Main`, depending on `org.example.lib.VersionInfo`, so both `app.jar` and `library.jar` must be in staging.
 
-### 7.3. Script PowerShell hoàn chỉnh (Windows)
+### 7.3. Complete PowerShell Script (Windows)
 
-Script dùng các thư mục tạm riêng, tạo hai thư viện, một main JAR, hai app image, chạy launcher của mỗi image, so sánh SHA-256 JAR và đọc `runtime/release`. Sau khi chạy, tất cả file QA tạm được xóa. **Cần có `javac`, `jar`, `jpackage` trong PATH và quyền ghi `$env:TEMP`**.
+The script uses isolated temp folders, creates two library builds, one main JAR, two app images, runs each image's launcher, compares JAR SHA-256 hashes, and reads `runtime/release`. Afterward, all temporary QA files are removed. **Requires `javac`, `jar`, `jpackage` in PATH and write permission in `$env:TEMP`.**
 
 ~~~powershell
 $ErrorActionPreference = 'Stop'
@@ -402,11 +402,11 @@ public class Main {
 }
 ~~~
 
-Script này có mỗi lệnh chạy riêng trên một dòng, **không phụ thuộc PowerShell line continuation**. Trình biên dịch dùng `--release 17`. `jpackage` tạo image **Windows**, không phải MSI; mục tiêu của ví dụ là xác nhận bộ thư viện đã được thay đúng khi rebuild.
+Each command in this script runs on a single line, **without relying on PowerShell line continuation**. The compiler uses `--release 17`. `jpackage` creates a **Windows** image, not an MSI; the goal is to verify that the library was replaced cleanly upon rebuild.
 
-### 7.4. Kết quả stdout đã chạy thử thực tế
+### 7.4. Actual Tested Stdout Output
 
-Trên máy kiểm thử dùng JDK 24.0.2 cho `jpackage`:
+On a test machine using JDK 24.0.2 for `jpackage`:
 
 ~~~text
 BEFORE_PATCH
@@ -419,106 +419,106 @@ PATCHED_JAR_HASH_CHANGED=True
 BUNDLED_RUNTIME_RELEASE=JAVA_VERSION="24.0.2"
 ~~~
 
-**Lưu ý:** Dòng `BUNDLED_RUNTIME_RELEASE` phụ thuộc JDK và layout image của máy chạy. Trong môi trường khác, version có thể khác hoặc script có thể in `not-found` nếu vị trí file `release` khác. Các dòng còn lại xác nhận hai JAR và hai launcher có hành vi khác nhau sau khi thay library trong demo.
+**Note:** The `BUNDLED_RUNTIME_RELEASE` line depends on the machine's JDK and image layout. Elsewhere, the version may differ or the script may print `not-found` if `release` sits in another path. The remaining lines confirm the two JARs and two launchers behave differently after swapping the library in the demo.
 
-### 7.5. Phân tích từng bằng chứng
+### 7.5. Breakdown of Each Piece of Evidence
 
-1. `BEFORE_PATCH` và `library=1.0.0`: image thứ nhất thật sự nạp thư viện ban đầu.
-2. `AFTER_PATCH` và `library=1.0.1`: image thứ hai nạp thư viện được build lại trong staging khác.
-3. `PATCHED_JAR_HASH_CHANGED=True`: byte của hai thư viện khác nhau. **Hash khác không tự chứng minh một CVE đã được vá**.
-4. `BUNDLED_RUNTIME_RELEASE=...`: đọc metadata từ runtime **trong image mới**, không phải output `java -version` của host.
-5. Hai image đều dùng JDK packaging giống nhau: ví dụ chứng minh **vá thư viện**, không giả vờ đã vá JDK. Nếu cần vá JDK thì phải chọn build mới và lặp lại quy trình `jpackage/jlink`.
+1. `BEFORE_PATCH` and `library=1.0.0`: the first image genuinely loaded the original library.
+2. `AFTER_PATCH` and `library=1.0.1`: the second image loaded the library rebuilt in clean staging.
+3. `PATCHED_JAR_HASH_CHANGED=True`: the bytes of the two libraries differ. **Different hashes alone do not prove a CVE was fixed.**
+4. `BUNDLED_RUNTIME_RELEASE=...`: reads metadata from the runtime **inside the new image**, not the host's `java -version`.
+5. Both images used the same packaging JDK: the example proves **library patching**, without pretending to patch the JDK. To patch the JDK, select a new build and repeat the `jpackage/jlink` workflow.
 
-**Trong sản phẩm thật, không áp dụng việc copy nguyên app.jar như mặc định** nếu bản library mới thay đổi API/ABI, thay đổi behavior hoặc yêu cầu bản build khác. Nên build/test lại toàn ứng dụng, đặc biệt khi có dependency transitive.
+**In production, do not copy `app.jar` verbatim by default** if the new library alters APIs/ABIs, behavior, or requires a fresh build. Always rebuild and test the full application, especially with transitive dependencies.
 
-## 8. Kiểm chứng trên artifact cuối
+## 8. Verifying the Final Artifact
 
-Chỉ kiểm tra code hoặc dependency lockfile chưa đủ. Để khẳng định installer thực sự chứa bản vá, nên có ma trận kiểm tra:
+Checking code or dependency lockfiles alone is not enough. To confirm the installer actually contains the patch, use a verification matrix:
 
-| Mục | Cách xác minh | Điều không đủ |
+| Item | How to verify | What is insufficient |
 |---|---|---|
-| Dependency đã cập nhật | SBOM, runtime classpath, JAR hash/version bên trong image | Chỉ nhìn version trong `pom.xml` |
-| Bản JAR cũ đã được loại | Kiểm tra staging + image, fat JAR và dependency trùng | Chỉ xóa một file JAR được nhìn thấy |
-| Runtime đã cập nhật | `runtime/release`, vendor build id và advisory | Chỉ `java -version` trên build host |
-| App vẫn chạy | Smoke test launcher trong app image | Chỉ thấy `javac` PASS |
-| Installer chứa image mới | Kiểm tra package payload/version/provenance | Chỉ tạo installer thành công |
-| Phiên bản/nhận dạng upgrade | `--app-version`, package name, UUID/identifier tùy OS | Chỉ đổi tên file installer |
-| Ký và integrity | Kiểm tra chữ ký, SHA-256, SBOM, attestation | Chỉ hash source code |
-| Nâng cấp không mất dữ liệu | Test từ bản production trước đó có config/database mẫu | Chỉ fresh install |
-| Rollback khả thi | Thử quay lại bản trước với dữ liệu và migration phù hợp | Chỉ giữ installer cũ |
+| Dependency updated | SBOM, runtime classpath, JAR hash/version inside image | Looking only at version in `pom.xml` |
+| Old JAR eliminated | Inspect staging + image, fat JARs, duplicate dependencies | Deleting only one visible JAR file |
+| Runtime updated | `runtime/release`, vendor build ID, and advisory | Running `java -version` on the build host |
+| App still runs | Smoke test launcher in app image | Seeing only `javac` PASS |
+| Installer contains new image | Verify package payload/version/provenance | Simply having installer build succeed |
+| Version / upgrade identity | `--app-version`, package name, OS-specific UUID/identifier | Renaming only the installer file |
+| Signing and integrity | Verify signature, SHA-256, SBOM, attestation | Hashing only source code |
+| Zero data loss on upgrade | Test over real prior production version with sample config/DB | Testing fresh install only |
+| Rollback feasible | Test reverting to prior build with matching data and migrations | Keeping only the old installer binary |
 
-### Kiểm tra SHA-256 trước và sau package
+### Comparing SHA-256 Before and After Packaging
 
-PowerShell Windows:
+Windows PowerShell:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 .\stage-patched\library.jar
 Get-FileHash -Algorithm SHA256 .\dist\PatchDemo\app\library.jar
 ~~~
 
-Đường dẫn image trên là **layout Windows điển hình**, cần kiểm tra thực tế. Nếu JAR được copy nguyên vẹn, hash staged và hash trong image phải khớp. Nếu pipeline thay đổi artifact sau build, phải xác minh theo quy trình biến đổi đó, không suy từ tên file.
+The image path above is a **typical Windows layout**; inspect your actual layout. If the JAR is copied unmodified, staged hash and in-image hash match. If the pipeline transforms artifacts post-build, verify against that transformation rather than guessing from file names.
 
-**SBOM (Software Bill of Materials)** nên liệt kê những thành phần đi kèm, gồm thư viện Java trực tiếp/transitive và thông tin runtime. Để kiểm tra một CVE, phải đối chiếu advisory và quét **gói cuối**, không dùng hash khác nhau như bằng chứng duy nhất.
+An **SBOM (Software Bill of Materials)** should list bundled components, including direct/transitive Java libraries and runtime details. To confirm a CVE fix, cross-check advisories and scan the **final package**, rather than treating a changed hash as sole proof.
 
-### Dấu vết release tối thiểu
+### Minimum Release Provenance
 
-Lưu metadata:
+Record metadata:
 
-- Source revision/commit và CI build ID.
-- Version ứng dụng/package.
-- JDK vendor/version/build và OS/architecture dùng tạo runtime.
-- Dependency lockfile và SBOM có version thật.
-- SHA-256 của image/installer đã phát hành.
-- Kết quả unit/integration/smoke/upgrade tests.
-- Trạng thái ký số/notarization nếu áp dụng.
-- Advisory hoặc issue đã được xử lý, release notes và cách rollback.
+- Source revision/commit and CI build ID.
+- Application/package version.
+- JDK vendor/version/build and OS/architecture used to generate the runtime.
+- Dependency lockfile and SBOM with resolved real versions.
+- SHA-256 of the released image/installer.
+- Unit/integration/smoke/upgrade test results.
+- Code signing/notarization status if applicable.
+- Addressed advisory or issue, release notes, and rollback instructions.
 
-**Không đòi mọi build từ cùng source phải có hash giống nhau** khi chưa làm reproducible build: timestamps và metadata trong JAR/installer có thể khác. Nhưng cần bảo đảm **một artifact đã chọn phát hành** có hash xác định để đối chiếu ở từng điểm phân phối.
+**Do not expect every build from identical sources to share the same hash** without reproducible-build setup: timestamps and metadata inside JARs/installers can vary. Ensure **a chosen release artifact** has a deterministic hash tracked across distribution points.
 
-## 9. Thử nâng cấp và rollback trước khi rollout
+## 9. Testing Upgrades and Rollback Before Rollout
 
-Một app image chạy tốt chưa chứng minh bản cài đặt cũ có thể được nâng cấp an toàn. Test nên bao gồm:
+A healthy app image does not prove existing installations can upgrade safely. Testing should cover:
 
-1. **Cài mới:** installer mới trên hệ điều hành sạch.
-2. **Nâng cấp:** cài một version production cũ thật sự, thêm dữ liệu mẫu rồi cài version mới.
-3. **Giữ nguyên dữ liệu người dùng:** cấu hình, database và cache có giá trị không bị vô tình xóa.
-4. **Launcher/shortcut/service:** sau upgrade trỏ đúng ứng dụng và runtime mới.
-5. **Không còn thư viện cũ:** xác nhận không có JAR dễ tổn thương trong payload được nạp.
-6. **Runtime thật:** đọc file metadata trong bản đã cài, không chỉ trong build artifact.
-7. **Đường lỗi:** disk đầy, thiếu quyền, chương trình đang chạy, package rollback thất bại.
-8. **Migration:** nếu có thay đổi schema, ghi rõ khả năng đọc dữ liệu của bản trước.
-9. **Giám sát rollout:** tỷ lệ thiết bị đã nhận bản mới, crash/startup errors, kênh hỗ trợ.
+1. **Fresh install:** new installer on a clean OS.
+2. **Upgrade:** install an actual prior production version, add sample data, then install the new version.
+3. **Preserve user data:** valuable configs, databases, and caches are not wiped accidentally.
+4. **Launcher/shortcuts/services:** after upgrade, point to the new app and runtime.
+5. **No old library left behind:** confirm no vulnerable JAR loads in the deployed payload.
+6. **Real runtime:** read metadata inside the installed target, not only the build artifact.
+7. **Failure paths:** full disk, low permissions, running application, failed package rollback.
+8. **Migration:** if schema changed, explicitly address backward compatibility with prior version's data.
+9. **Rollout monitoring:** adoption rate, crash/startup errors, support channels.
 
-**Không mặc định downgrade luôn an toàn.** Nhiều installer có quy tắc không cho hạ version, và dữ liệu đã migrate lên schema mới có thể không tương thích với app cũ. Kế hoạch rollback phải bao gồm **cả code và dữ liệu**, đồng thời giữ artifact cũ đã được xác minh.
+**Never assume downgrades are always safe.** Many installers forbid version downgrades, and data migrated to a new schema may be unreadable by the older app. A rollback plan must cover **both code and data**, while retaining verified older artifacts.
 
-**Vị trí lưu dữ liệu:** không nên lưu dữ liệu người dùng cần bảo toàn trong folder `app`/`runtime` có thể bị installer thay thế. Dùng đường dẫn dữ liệu ứng dụng theo quy ước của OS/user profile hoặc database bên ngoài, có backup/migration phù hợp.
+**Data storage location:** never store persistent user data inside `app`/`runtime` folders that the installer can overwrite. Use OS/user-profile app data paths or external databases with proper backups and migrations.
 
-## 10. Những lỗi thường gặp và cách sửa
+## 10. Common Mistakes and Fixes
 
-| Sai lầm | Rủi ro | Biện pháp |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Cập nhật dependency ở source nhưng phát hành installer cũ | Máy khách vẫn dùng bản lỗi | Rebuild staging, image, installer |
-| Dùng staging còn JAR cũ | Classpath có thể nạp bản chưa vá | Staging sạch và kiểm tra runtime payload |
-| Dùng lại fat JAR có dependency dễ tổn thương | Vẫn chứa code cũ dù có JAR mới bên ngoài | Rebuild fat JAR, quét artifact cuối |
-| Đổi JDK trên máy build nhưng reuse `--runtime-image` cũ | Java runtime đóng kèm vẫn chưa sửa | Tạo lại custom runtime bằng patched JDK |
-| Dựa vào `javac --release 17` để xác định runtime version | Lẫn target bytecode với runtime | Đọc metadata runtime trong image |
-| Sửa mỗi file `runtime/release` | Không thay byte Java runtime | Rebuild bằng JDK đã sửa |
-| Dùng `--app-image` cùng `--runtime-image` trong một bước tạo installer | Lựa chọn xung đột | Thay runtime trước khi tạo image |
-| Chỉ tăng `--app-version` | Metadata mới nhưng payload có thể cũ | Kiểm tra JAR/runtime hash và launcher |
-| Không tăng package version | Nâng cấp không nhận version mới | Versioning hợp lệ và kiểm thử install |
-| Thay Windows Upgrade UUID mỗi lần | Gói có thể bị coi là sản phẩm khác | Dùng UUID ổn định và test upgrade |
-| Tin `--win-update-url` tự update phần mềm | Máy khách không tự nhận bản vá | Xây kênh update thực tế |
-| Tạo installer từ image trước khi patch | Installer vẫn mang runtime/lib cũ | Kiểm tra đường dẫn/provenance image |
-| Chỉ test trong IDE | Không phát hiện lỗi launcher/classpath/module | Chạy image đã đóng gói |
-| Không ký lại sau sửa file trong app image | Chữ ký có thể không còn hợp lệ | Ký hoàn chỉnh artifact sau rebuild |
-| Phát hành image Windows sang Linux/macOS | Native launcher không tương thích | Package riêng theo OS/architecture |
-| Bỏ kiểm tra ABI sau dependency update | `NoSuchMethodError`, lỗi runtime | Recompile/test và kiểm tra compatibility |
-| Ghi database vào installation folder | Dễ mất dữ liệu khi upgrade | Tách user data và thiết kế migration |
-| Không giữ rollback artifact | Khó phục hồi khi regression | Lưu bản trước, backup và quy trình phục hồi |
-| Xem hash khác là bằng chứng vá CVE | Kết luận không được hỗ trợ | Advisory + version/build + scan SBOM |
-| Dùng JDK không được hỗ trợ | Không có bản vá mới | Chọn nhánh/vendor có support theo policy |
+| Updating dependency in source while shipping old installer | Clients stay vulnerable | Rebuild staging, image, and installer |
+| Reusing staging with stale JARs | Classpath may load unpatched version | Clean staging and inspect runtime payload |
+| Reusing a fat JAR containing vulnerable dependencies | Still holds old code despite external JAR | Rebuild fat JAR and scan final artifact |
+| Updating build host JDK yet reusing old `--runtime-image` | Bundled Java runtime stays unpatched | Regenerate custom runtime with patched JDK |
+| Relying on `javac --release 17` to determine runtime version | Confuses bytecode target with runtime | Read runtime metadata inside the image |
+| Editing only `runtime/release` | Does not change Java runtime bytes | Rebuild using patched JDK |
+| Combining `--app-image` and `--runtime-image` in installer build | Mutually exclusive options | Update runtime before building image |
+| Bumping only `--app-version` | New metadata wrapping old payload | Verify JAR/runtime hashes and launcher |
+| Forgetting to bump package version | Upgrade fails to recognize newer version | Use valid versioning and test installs |
+| Changing Windows Upgrade UUID every build | Package may be treated as separate product | Use a stable UUID and test upgrades |
+| Assuming `--win-update-url` auto-updates software | Clients never automatically pull patches | Build a real update channel |
+| Building installer from pre-patch image | Installer still carries old runtime/libs | Verify image path and provenance |
+| Testing only inside the IDE | Misses launcher/classpath/module bugs | Run the packaged image |
+| Skipping re-signing after editing app image files | Signature becomes invalid | Sign complete artifact after rebuild |
+| Shipping Windows image to Linux/macOS | Native launcher is incompatible | Package separately per OS/architecture |
+| Skipping ABI checks after dependency update | `NoSuchMethodError`, runtime crashes | Recompile, test, and check compatibility |
+| Storing database inside install folder | Data lost during upgrades | Separate user data and design migrations |
+| Discarding rollback artifacts | Hard to recover from regressions | Retain prior build, backups, and restore steps |
+| Treating changed hash as CVE-fix proof | Unsupported conclusion | Advisory + version/build + SBOM scan |
+| Using an unsupported JDK | No new security patches available | Pick a vendor-supported branch per policy |
 
-## 11. Quy trình CI/CD khuyến nghị
+## 11. Recommended CI/CD Workflow
 
 ~~~text
 Security advisory / Bug fix
@@ -560,96 +560,84 @@ Release notes, rollout, monitoring
 Rollback if needed
 ~~~
 
-### Tối thiểu cần chốt trong CI
+### Minimum CI Controls
 
-- **JDK toolchain cố định** theo bản build được chọn, tránh thay đổi ngẫu nhiên giữa các lần chạy.
-- **Dependency version cố định/kiểm kê**, không âm thầm kéo thay đổi không được review.
-- **Staging mới mỗi release**, không mang file từ build trước.
-- **Artifact verification** ở đúng output image/installer.
-- **OS-specific runners** tương ứng target Windows/Linux/macOS.
-- **Ký sau khi đã hoàn thiện artifact**, tránh sửa nội dung sau ký.
-- **Cơ chế rollout và rollback**, không dừng ở `jpackage exit 0`.
+- **Pinned JDK toolchain** per selected build, avoiding silent drift between runs.
+- **Pinned/inventoried dependency versions**, preventing unreviewed transitive pulls.
+- **Fresh staging per release**, carrying nothing over from prior builds.
+- **Artifact verification** on the actual output image/installer.
+- **OS-specific runners** matching Windows/Linux/macOS targets.
+- **Signing after finalizing the artifact**, avoiding post-sign modifications.
+- **Rollout and rollback mechanisms**, never stopping at `jpackage exit 0`.
 
-Lưu ý khi đổi JDK mới: không chỉ quan sát mỗi compile PASS; các thay đổi runtime/module graph có thể ảnh hưởng `ServiceLoader`, TLS, JNI, locale hoặc native dependencies. Smoke test bằng launcher thật và thử chức năng quan trọng.
+Watch out when upgrading JDKs: never rely solely on compile PASS; runtime/module-graph changes can affect `ServiceLoader`, TLS, JNI, locale, or native dependencies. Smoke-test the real launcher and critical features.
 
-## 12. Checklist release bản vá
+## 12. Patch Release Checklist
 
-- [ ] Đã xác định rõ phiên bản thư viện/JDK lỗi và bản đã sửa qua advisory.
-- [ ] Mọi dependency trực tiếp, transitive, shaded/nested đã được kiểm tra.
-- [ ] Build và staging sạch, không có JAR lỗi còn sót.
-- [ ] Runtime đã được build từ JDK đã cập nhật hoặc custom runtime mới.
-- [ ] `runtime/release` trong image đúng vendor/build cần phát hành.
-- [ ] Image còn đủ module/provider/native capabilities của ứng dụng.
-- [ ] App JAR, library JAR và resource đúng đường dẫn/classpath.
-- [ ] `--app-version` của package mới hợp lệ.
-- [ ] Windows Upgrade UUID/Linux package identity/macOS identifier phù hợp nếu có upgrade.
-- [ ] Đã tạo lại app image và test native launcher.
-- [ ] Installer được tạo **từ image mới**, không phải bản cũ.
-- [ ] Có SBOM và SHA-256/provenance của artifact cuối.
-- [ ] Installer được ký và notarized nếu yêu cầu.
-- [ ] Cài mới, nâng cấp từ bản trước, bảo toàn dữ liệu được kiểm thử.
-- [ ] Có rollback artifact và kế hoạch database/config migration.
-- [ ] Có release notes và giám sát tỷ lệ cài đặt bản vá.
+- [ ] Vulnerable library/JDK version and fixed version confirmed against advisory.
+- [ ] All direct, transitive, shaded/nested dependencies checked.
+- [ ] Clean build and staging with zero stale vulnerable JARs left behind.
+- [ ] Runtime built from an updated JDK or regenerated custom runtime.
+- [ ] `runtime/release` inside the image matches target vendor/build.
+- [ ] Image retains all modules/providers/native capabilities needed by the app.
+- [ ] App JAR, library JARs, and resources placed in proper paths/classpath.
+- [ ] Package `--app-version` incremented validly.
+- [ ] Windows Upgrade UUID / Linux package identity / macOS identifier preserved for upgrades.
+- [ ] App image rebuilt and native launcher tested.
+- [ ] Installer generated **from the new image**, not an old one.
+- [ ] SBOM and final artifact SHA-256/provenance recorded.
+- [ ] Installer signed and notarized if required.
+- [ ] Fresh install, upgrade from prior build, and data retention tested.
+- [ ] Rollback artifact and database/config migration plan ready.
+- [ ] Release notes published and patch adoption monitored.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Đã cập nhật JDK trên Windows người dùng, nhưng ứng dụng chạy bằng app image chứa runtime. Runtime bên trong có tự được vá không?
+**Question 1.** You updated the JDK on a user's Windows machine, yet the app runs via an app image containing a bundled runtime. Is the bundled runtime patched automatically?  
+**Answer:** No. Self-contained launchers normally use their bundled runtime. You must rebuild the runtime/app image/installer with the patched JDK and distribute it to clients.
 
-**Đáp án:** Không. Self-contained launcher thường dùng runtime đi kèm. Cần rebuild runtime/app image/installer mới bằng JDK đã vá và phân phối đến máy khách.
+**Question 2.** Does `--app-version 1.0.1` mean the Java runtime is Java 1.0.1?  
+**Answer:** No. That is the application/package version. Dependency versions and the bundled Java runtime version are separate properties to verify independently.
 
-**Câu 2.** `--app-version 1.0.1` có nghĩa Java runtime là Java 1.0.1 không?
+**Question 3.** Does `javac --release 17` force `jpackage` to bundle a Java 17 runtime?  
+**Answer:** No. `--release` picks bytecode/API target, while the runtime comes from the packaging JDK or `--runtime-image`.
 
-**Đáp án:** Không. Đó là version ứng dụng/package. Dependency version và bundled Java runtime version là hai thông tin khác cần kiểm chứng riêng.
+**Question 4.** Why create fresh staging after updating a dependency?  
+**Answer:** To prevent an old JAR from sitting beside the patched JAR, getting accidentally packaged into the image, or loading onto the classpath unexpectedly.
 
-**Câu 3.** `javac --release 17` có ép `jpackage` dùng Java 17 runtime không?
+**Question 5.** To swap the Java runtime in an installer built from an existing app image, can you pass `--app-image old-image --runtime-image new-runtime` together?  
+**Answer:** No. Build a **new app image** containing the new runtime first, then build the installer from that image.
 
-**Đáp án:** Không. `--release` chọn target bytecode/API, còn runtime được lấy theo JDK dùng packaging hoặc `--runtime-image`.
+**Question 6.** In the demo, the app JAR did not change, yet the v2 launcher printed `library=1.0.1`. Why?  
+**Answer:** The library API stayed the same, while the library in `stage2/library.jar` held the new implementation. Image v2 carried the new library bytes. For real libraries with API/ABI changes, rebuild and retest the app.
 
-**Câu 4.** Vì sao phải tạo staging mới sau khi thay dependency?
+**Question 7.** Does a new hash differing from the old hash prove a CVE is fixed?  
+**Answer:** No. It only proves the binary bytes differ. Verify the fixed version against the advisory and scan the final artifact.
 
-**Đáp án:** Tránh JAR cũ còn tồn tại cạnh JAR đã vá, được đóng nhầm vào image hoặc được classpath nạp không mong muốn.
+**Question 8.** Why should `--win-upgrade-uuid` not change on every Windows release?  
+**Answer:** A stable UUID lets the system recognize packages as the same upgrade line. Changing it arbitrarily may prevent the installer from replacing the prior build; always test real upgrades.
 
-**Câu 5.** Muốn thay Java runtime trong installer xây từ app image sẵn, có thể dùng đồng thời `--app-image old-image --runtime-image new-runtime` không?
+**Question 9.** Why should user data not sit inside the app image directory?  
+**Answer:** Installers can replace the install directory during upgrades. User data belongs in a separate location with backup and migration policies.
 
-**Đáp án:** Không. Tạo **app image mới** chứa runtime mới trước, rồi build installer từ image ấy.
+**Question 10.** After a minor/patch JDK update, is running only unit tests enough?  
+**Answer:** No. Verify the actual runtime image, service/module providers, launcher, and platform-specific install/upgrade behavior.
 
-**Câu 6.** Trong ví dụ, app JAR không đổi nhưng launcher v2 hiển thị `library=1.0.1`. Vì sao?
+**Question 11.** If the app image was built with a patched JDK, yet the installer passed `--app-image` pointing to an old image, is the release patched?  
+**Answer:** You cannot conclude that. The installer may still carry the old runtime/JARs; the pipeline must verify provenance and final payload.
 
-**Đáp án:** Library API giữ nguyên, nhưng thư viện trong `stage2/library.jar` có implementation mới. Image v2 mang byte library mới. Với thư viện thật thay API/ABI, phải build/test lại app.
+**Question 12.** Why test rollback when a release is strictly a security patch?  
+**Answer:** Patches can still introduce regressions or incompatible migrations. Rollback planning must cover both installer behavior and modified data.
 
-**Câu 7.** Hash mới khác hash cũ có chứng minh một CVE đã vá không?
-
-**Đáp án:** Không. Chỉ chứng minh dữ liệu binary khác. Phải xác minh bản đã sửa theo advisory và kiểm tra artifact cuối.
-
-**Câu 8.** Tại sao không nên đổi `--win-upgrade-uuid` ở mỗi Windows release?
-
-**Đáp án:** UUID ổn định giúp hệ thống nhận các package là cùng dòng nâng cấp. Đổi tùy tiện có thể khiến installer không nhận bản mới là bản thay thế; phải test nâng cấp thật.
-
-**Câu 9.** Tại sao dữ liệu người dùng không nên nằm trong thư mục app image?
-
-**Đáp án:** Installer có thể thay thế thư mục cài đặt khi upgrade. User data cần nơi lưu riêng và chính sách backup/migration.
-
-**Câu 10.** Cập nhật JDK minor/patch rồi chỉ chạy unit tests có đủ không?
-
-**Đáp án:** Chưa đủ. Cần kiểm tra runtime image thật, service/module providers, launcher và test upgrade/installation theo nền tảng.
-
-**Câu 11.** Nếu app image được tạo bằng JDK đã vá nhưng installer lại lấy `--app-image` trỏ tới image cũ, bản phát hành có được vá không?
-
-**Đáp án:** Không thể kết luận vậy. Installer có thể vẫn chứa runtime/JAR cũ; pipeline phải kiểm tra provenance và payload đầu ra.
-
-**Câu 12.** Vì sao cần test rollback khi release chỉ nhằm bản vá security?
-
-**Đáp án:** Bản vá vẫn có thể gây regression hoặc migration không tương thích. Rollback phải xét cả installer behavior lẫn dữ liệu đã thay đổi.
-
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
 - [Oracle Java SE 25 — jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): `--app-version`, `--runtime-image`, `--app-image`, `--win-upgrade-uuid`, `--linux-app-release`.
-- [Oracle Java SE 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): Java runtime trong app image và thay đổi service binding từ JDK 25.
-- [Oracle Java SE 25 — Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html): tạo runtime bằng `jlink`, build installer từ app image và cặp option xung đột.
-- [Oracle Java SE 25 — Basic Packaging](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html): version app, output OS-specific và runtime đi kèm.
-- [Oracle Java SE 25 — Manage the Installation](https://docs.oracle.com/en/java/javase/25/jpackage/manage-installation.html): lựa chọn cài đặt và các tùy chọn installer.
-- [Oracle Java SE 26 — Packaging Tool User's Guide](https://docs.oracle.com/en/java/javase/26/jpackage/index.html): tài liệu tham khảo cho công cụ trên JDK mới hơn.
-- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` chính thức từ JDK 16.
-- [Oracle Java SE 17 — jlink](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html): cách tạo runtime image với module list.
+- [Oracle Java SE 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): Java runtime in app images and service binding changes starting in JDK 25.
+- [Oracle Java SE 25 — Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html): creating runtimes with `jlink`, building installers from app images, and conflicting option pairs.
+- [Oracle Java SE 25 — Basic Packaging](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html): app version, OS-specific outputs, and bundled runtime.
+- [Oracle Java SE 25 — Manage the Installation](https://docs.oracle.com/en/java/javase/25/jpackage/manage-installation.html): install choices and installer options.
+- [Oracle Java SE 26 — Packaging Tool User's Guide](https://docs.oracle.com/en/java/javase/26/jpackage/index.html): reference documentation for the tool on newer JDKs.
+- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` official since JDK 16.
+- [Oracle Java SE 17 — jlink](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html): creating a runtime image with an explicit module list.
 
-**Ghi nhớ:** **Chỉ khi dependency hoặc Java runtime đã được thay trong application image và installer mới thực sự đến máy người dùng, bản vá mới được phân phối.** Dùng staging sạch, JDK được hỗ trợ và đã cập nhật, verify JAR/runtime bên trong image, quản lý version/identity nâng cấp, ký và kiểm thử cài mới, nâng cấp, rollback trước khi phát hành.
+**Remember:** **A patch is only delivered when the updated dependency or Java runtime has been packaged inside a new application image and installer that actually reach user machines.** Use clean staging, a supported updated JDK, verify JARs/runtime inside the image, manage versions/upgrade identities, sign, and test fresh install, upgrade, and rollback before releasing.

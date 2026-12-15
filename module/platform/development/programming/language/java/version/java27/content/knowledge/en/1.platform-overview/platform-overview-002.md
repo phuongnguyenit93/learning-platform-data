@@ -1,24 +1,24 @@
-# Đọc phiên bản JDK, số build và chính sách hỗ trợ của nhà phân phối
+# Reading JDK Versions, Build Numbers, and Vendor Support Policies
 
-Khi kiểm tra một môi trường Java, chỉ biết máy đang chạy “Java 27” là chưa đủ. Cần xác định chính xác bản cập nhật, số build, nhà phân phối đã đóng gói JDK và thời hạn họ còn cung cấp bản vá. Các thông tin này giúp đối chiếu lỗi, chọn đúng bản tải về và lập kế hoạch cập nhật an toàn.
+When inspecting a Java environment, knowing only that a machine runs "Java 27" is not enough. You need to identify the exact update release, build number, the vendor that packaged the JDK, and how long they continue to provide patches. These details help cross-reference bugs, download the right artifact, and plan safe updates.
 
-Bài viết dùng JDK 27 làm ví dụ và lấy ngày 27-11-2026 làm mốc tra cứu. Lịch phát hành và hỗ trợ có thể thay đổi; khi áp dụng cho hệ thống thật, hãy kiểm tra lại trang chính thức của nhà phân phối đang sử dụng.
+This article uses JDK 27 as an example and uses November 27, 2026 as the reference date. Release and support schedules may change; when applying this to live systems, re-check the official page of the distribution you use.
 
-## 1. Phân biệt phiên bản Java, bản phân phối và số build
+## 1. Distinguishing Java Version, Distribution, and Build Number
 
-Một bản cài đặt JDK có nhiều lớp thông tin:
+A JDK installation carries several layers of information:
 
-- **Phiên bản nền tảng (feature release):** chẳng hạn Java 27. Đây là phiên bản Java SE mà JDK triển khai.
-- **Bản phân phối (distribution):** bộ JDK do một nhà cung cấp xây dựng, kiểm thử và phát hành, ví dụ Oracle JDK hoặc Eclipse Temurin. Các bản phân phối có thể dựa trên cùng mã nguồn OpenJDK nhưng có lịch phát hành, cách đóng gói, hỗ trợ nền tảng và chính sách hỗ trợ riêng.
-- **Phiên bản cập nhật:** cho biết JDK đã nhận những đợt sửa lỗi, cập nhật bảo mật và bản vá nào.
-- **Số build:** nhận diện một lần build cụ thể của bộ JDK. Hai bản build có thể cùng số phiên bản nhưng khác số build.
-- **Chính sách hỗ trợ:** xác định thời gian nhà phân phối tiếp tục phát hành cập nhật, loại hỗ trợ cung cấp và điều kiện để nhận hỗ trợ.
+- **Platform version (feature release):** for example, Java 27. This is the Java SE version that the JDK implements.
+- **Distribution:** the JDK package built, tested, and released by a vendor, such as Oracle JDK or Eclipse Temurin. Distributions may be built from the same OpenJDK source code yet have different release schedules, packaging, platform support, and support policies.
+- **Update version:** indicates which bug fixes, security updates, and patches the JDK has received.
+- **Build number:** identifies a specific build of the JDK package. Two builds can share the same version number while having different build numbers.
+- **Support policy:** defines how long the vendor continues releasing updates, the type of support provided, and the conditions for receiving support.
 
-Vì vậy, hai máy cùng báo Java 27 chưa chắc đang chạy cùng một bản JDK. Khi ghi nhận môi trường, nên lưu cả tên nhà phân phối, chuỗi phiên bản đầy đủ và số build.
+Therefore, two machines both reporting Java 27 are not necessarily running the same JDK build. When documenting an environment, record the vendor name, full version string, and build number.
 
-## 2. Kiểm tra JDK đang được dùng
+## 2. Checking Which JDK Is in Use
 
-Chạy các lệnh sau trong terminal:
+Run the following commands in a terminal:
 
 ```shell
 java -version
@@ -26,25 +26,25 @@ javac -version
 java -XshowSettings:properties -version
 ```
 
-`java -version` hiển thị phiên bản của runtime mà lệnh `java` tìm thấy qua `PATH`. `javac -version` hiển thị phiên bản của trình biên dịch mà lệnh `javac` tìm thấy. Hai lệnh có thể trỏ đến hai bản cài đặt khác nhau nếu máy có nhiều JDK hoặc cấu hình `PATH` chưa đồng nhất.
+`java -version` prints the version of the runtime found via `PATH` for the `java` command. `javac -version` prints the version of the compiler found for `javac`. The two commands may point to different installations if the machine has multiple JDKs or an inconsistent `PATH` configuration.
 
-Lệnh `java -XshowSettings:properties -version` in các system property của runtime. Tập trung vào những khóa sau:
+The command `java -XshowSettings:properties -version` prints the runtime's system properties. Focus on these keys:
 
-| System property | Ý nghĩa khi kiểm tra môi trường |
+| System property | Meaning when inspecting an environment |
 | --- | --- |
-| `java.version` | Chuỗi phiên bản của Java Runtime Environment đang chạy. Có thể chuyển thành `Runtime.Version` để đọc từng thành phần. |
-| `java.version.date` | Ngày phiên bản runtime, theo định dạng `YYYY-MM-DD`. |
-| `java.vendor` | Nhà cung cấp của Java Runtime Environment. |
-| `java.vendor.version` | Phiên bản riêng do nhà cung cấp công bố; thuộc tính này có thể không được cung cấp. |
-| `java.vm.vendor` | Nhà cung cấp của phần triển khai Java Virtual Machine. |
-| `java.vm.name` | Tên phần triển khai JVM. |
-| `java.vm.version` | Phiên bản phần triển khai JVM. |
-| `java.specification.version` | Phiên bản feature của đặc tả Java mà runtime triển khai, ví dụ `27`. |
-| `java.home` | Thư mục cài đặt runtime đang được tiến trình sử dụng. |
+| `java.version` | Version string of the running Java Runtime Environment. Can be parsed into `Runtime.Version` to read individual components. |
+| `java.version.date` | Release date of the runtime version, in `YYYY-MM-DD` format. |
+| `java.vendor` | Vendor of the Java Runtime Environment. |
+| `java.vendor.version` | Vendor-specific version string; this property may not be provided. |
+| `java.vm.vendor` | Vendor of the Java Virtual Machine implementation. |
+| `java.vm.name` | Name of the JVM implementation. |
+| `java.vm.version` | Version of the JVM implementation. |
+| `java.specification.version` | Feature version of the Java specification implemented by the runtime, for example `27`. |
+| `java.home` | Installation directory of the runtime used by the process. |
 
-`java.vendor` và `java.vm.vendor` trả lời hai câu hỏi gần nhau nhưng không đồng nghĩa: một thuộc tính mô tả nhà cung cấp runtime, thuộc tính còn lại mô tả nhà cung cấp phần triển khai JVM. `java.vendor.version` là tùy chọn nên không nên coi việc thiếu thuộc tính này là lỗi.
+`java.vendor` and `java.vm.vendor` answer closely related questions but are not synonymous: one describes the runtime vendor, while the other describes the JVM implementation vendor. `java.vendor.version` is optional, so its absence should not be treated as an error.
 
-Để biết terminal đang chọn tệp thực thi nào, có thể kiểm tra đường dẫn:
+To find out which executable the terminal is picking up, check the resolved paths:
 
 ```powershell
 # Windows PowerShell
@@ -53,51 +53,51 @@ Get-Command javac -All
 ```
 
 ```shell
-# Linux hoặc macOS
+# Linux or macOS
 command -v java
 command -v javac
 ```
 
-IDE, Gradle, Maven, container hoặc dịch vụ đang chạy có thể được cấu hình dùng một JDK khác với terminal hiện tại. Khi điều tra một ứng dụng cụ thể, hãy kiểm tra phiên bản ngay trong tiến trình đó hoặc trong cấu hình runtime của công cụ khởi chạy; kết quả từ terminal chỉ xác nhận JDK mà terminal đang tìm thấy.
+An IDE, Gradle, Maven, container, or running service may be configured to use a different JDK than the current terminal. When investigating a specific application, check the version inside that process itself or in the launcher's runtime configuration; terminal output only confirms the JDK that the terminal resolves.
 
-## 3. Đọc cấu trúc chuỗi phiên bản
+## 3. Reading the Version String Structure
 
-Với JDK 10 trở lên, chuỗi phiên bản tuân theo cấu trúc:
+For JDK 10 and later, the version string follows this structure:
 
 ```text
 FEATURE.INTERIM.UPDATE.PATCH
 ```
 
-| Thành phần | Cách hiểu |
+| Component | Interpretation |
 | --- | --- |
-| `FEATURE` | Bộ đếm feature release, tăng sau mỗi feature release. Java 27 có giá trị `27`. |
-| `INTERIM` | Bộ đếm interim release. Trong mô hình phát hành sáu tháng hiện tại, giá trị này là `0`; thành phần được giữ lại cho khả năng sử dụng trong tương lai. |
-| `UPDATE` | Bộ đếm update release, dành cho các bản cập nhật tương thích để sửa lỗ hổng bảo mật, hồi quy và lỗi. |
-| `PATCH` | Bộ đếm emergency patch, dùng khi cần phát hành bản vá khẩn cấp cho vấn đề nghiêm trọng. |
+| `FEATURE` | Feature-release counter, incremented on each feature release. Java 27 has the value `27`. |
+| `INTERIM` | Interim-release counter. Under the current six-month release model, this value is `0`; the component is reserved for potential future use. |
+| `UPDATE` | Update-release counter, used for compatible updates that fix security vulnerabilities, regressions, and bugs. |
+| `PATCH` | Emergency-patch counter, used when an emergency patch must be released for a critical issue. |
 
-Các thành phần bằng `0` ở cuối không được viết ra. Ví dụ, `27.0.1` đã thể hiện feature `27`, interim `0`, update `1`, patch `0`; không cần ghi thành `27.0.1.0`.
+Trailing `0` components are omitted. For example, `27.0.1` already represents feature `27`, interim `0`, update `1`, patch `0`; it does not need to be written as `27.0.1.0`.
 
-### Ví dụ: `27.0.1.1+4`
+### Example: `27.0.1.1+4`
 
-Oracle công bố chuỗi phiên bản đầy đủ `27.0.1.1+4` cho JDK 27.0.1.1 phát hành ngày 17-11-2026. Có thể đọc như sau:
+Oracle published the full version string `27.0.1.1+4` for JDK 27.0.1.1 released on November 17, 2026. It can be read as follows:
 
-| Phần | Giá trị | Ý nghĩa |
+| Part | Value | Meaning |
 | --- | --- | --- |
-| Feature | `27` | Dòng Java 27. |
-| Interim | `0` | Không có interim release riêng trong chu kỳ hiện tại. |
-| Update | `1` | Update release thứ nhất của dòng 27. |
-| Patch | `1` | Thành phần emergency patch có giá trị 1. |
-| Build | `4` sau dấu `+` | Số build của phiên bản được phát hành. |
+| Feature | `27` | Java 27 release family. |
+| Interim | `0` | No separate interim release in the current cycle. |
+| Update | `1` | First update release of the 27 family. |
+| Patch | `1` | Emergency patch component with value 1. |
+| Build | `4` after the `+` sign | Build number of the released version. |
 
-Dấu `+` phân tách số build khỏi số phiên bản. Vì thế, `27.0.1.1` và `27.0.1.1+4` không phải hai feature release khác nhau: phần đầu là số phiên bản, còn `+4` nhận diện build. Số build tăng theo các build được promote và được đặt lại khi một thành phần của số phiên bản thay đổi.
+The `+` sign separates the build number from the version number. Thus, `27.0.1.1` and `27.0.1.1+4` are not two different feature releases: the leading part is the version number, and `+4` identifies the build. The build number increments across promoted builds and resets when any version number component changes.
 
-Chuỗi phiên bản còn có thể chứa thông tin pre-release và thông tin build bổ sung. Ví dụ, hậu tố `-ea` biểu thị bản Early Access đang trong quá trình phát triển; không nên xem một bản có dấu hiệu pre-release là bản GA ổn định. Phần thông tin bổ sung do nhà triển khai cung cấp cũng có thể khác nhau giữa các bản phân phối.
+Version strings can also include pre-release information and additional build metadata. For example, the suffix `-ea` denotes an Early Access build under development; a build carrying a pre-release indicator should not be treated as a stable GA release. Additional vendor-supplied metadata may also differ across distributions.
 
-Không nên tự tách chuỗi phiên bản bằng cách giả định mọi phần sau dấu chấm đều có cùng ý nghĩa. Java cung cấp API `Runtime.Version` để phân tích và so sánh phiên bản theo đúng quy tắc của nền tảng.
+Do not split version strings manually under the assumption that every dot-separated segment means the same thing. Java provides the `Runtime.Version` API to parse and compare versions according to platform rules.
 
-### Đọc phiên bản từ bên trong chương trình
+### Reading the Version Programmatically
 
-`Runtime.version()` trả về phiên bản của runtime đang thực thi chương trình. Các phương thức `feature()`, `interim()`, `update()`, `patch()` và `build()` cho phép lấy từng thành phần:
+`Runtime.version()` returns the version of the runtime executing the program. The methods `feature()`, `interim()`, `update()`, `patch()`, and `build()` retrieve each component:
 
 ```java
 Runtime.Version version = Runtime.version();
@@ -118,100 +118,100 @@ System.out.println("VM version: " + System.getProperty("java.vm.version"));
 System.out.println("Java home: " + System.getProperty("java.home"));
 ```
 
-Giá trị `-1` ở ví dụ trên chỉ là giá trị thay thế để thể hiện rằng runtime không cung cấp số build. Trong chương trình thực tế, có thể xử lý trực tiếp `Optional<Integer>` do `build()` trả về.
+The value `-1` in the example above is simply a placeholder indicating that the runtime did not provide a build number. In real code, you can handle the `Optional<Integer>` returned by `build()` directly.
 
-Khi viết mã mới, dùng `feature()`, `interim()` và `update()` theo ý nghĩa hiện tại. Các phương thức `major()`, `minor()` và `security()` của `Runtime.Version` đã deprecated từ Java 10 vì tên cũ không còn mô tả đúng ý nghĩa các thành phần trong mô hình phát hành theo thời gian.
+When writing new code, use `feature()`, `interim()`, and `update()` with their current meanings. The `major()`, `minor()`, and `security()` methods on `Runtime.Version` have been deprecated since Java 10 because the old names no longer accurately describe the components in the time-based release model.
 
-## 4. Xác định nhà phân phối và bản build
+## 4. Identifying the Distribution and Build
 
-Không nên chỉ dựa vào dòng chữ `OpenJDK` hoặc số `27` để kết luận nguồn gốc của JDK. Hãy kết hợp các dấu hiệu:
+Do not rely solely on the text `OpenJDK` or the number `27` to determine the origin of a JDK. Combine these signals:
 
-1. Đọc `java.vendor`, `java.vendor.version`, `java.vm.vendor` và `java.vm.name` từ runtime.
-2. Đọc toàn bộ chuỗi phiên bản và build từ `java -version` hoặc `Runtime.version()`.
-3. Kiểm tra `java.home` để biết runtime đang chạy đến từ thư mục nào.
-4. Đối chiếu với trang phát hành chính thức của nhà phân phối, bao gồm tên gói, hệ điều hành, kiến trúc CPU và checksum của tệp tải về khi cần xác minh nguồn cài đặt.
+1. Read `java.vendor`, `java.vendor.version`, `java.vm.vendor`, and `java.vm.name` from the runtime.
+2. Read the full version and build string from `java -version` or `Runtime.version()`.
+3. Inspect `java.home` to see which directory the running runtime comes from.
+4. Cross-check against the vendor's official release page, including package name, operating system, CPU architecture, and download checksums when verifying the installation source.
 
-Các nhà phân phối có thể xây dựng từ cùng một dòng OpenJDK nhưng phát hành binary vào thời điểm khác nhau, bổ sung nhãn nhận diện riêng hoặc cung cấp build cho những hệ điều hành và kiến trúc khác nhau. Vì vậy, không mặc định số build của Oracle JDK sẽ giống số build của mọi bản phân phối khác, cũng không lấy một chuỗi phiên bản của nhà cung cấp này để kết luận trạng thái cập nhật của nhà cung cấp khác.
+Vendors may build from the same OpenJDK release line yet publish binaries at different times, add custom identifiers, or provide builds for different operating systems and architectures. Consequently, do not assume Oracle JDK's build number matches every other distribution's build number, nor use one vendor's version string to infer the patch status of another vendor.
 
-## 5. Đọc chính sách hỗ trợ của nhà phân phối
+## 5. Reading a Vendor's Support Policy
 
-**LTS là cam kết hỗ trợ của nhà phân phối đối với một dòng phát hành, không phải lời bảo đảm rằng mọi JDK mang cùng số phiên bản đều có cùng thời hạn hỗ trợ.** Khi đọc roadmap, cần phân biệt ít nhất các khái niệm sau:
+**LTS is a vendor's support commitment for a release line, not a guarantee that every JDK carrying the same version number has the same support duration.** When reading a roadmap, distinguish at least the following concepts:
 
-- **LTS (Long-Term Support):** dòng phát hành được nhà phân phối duy trì trong một khoảng thời gian dài hơn, thường có nhiều đợt cập nhật định kỳ.
-- **Non-LTS:** dòng phát hành có thời gian duy trì ngắn hơn. Khi feature release mới xuất hiện, dòng non-LTS trước đó có thể nhanh chóng bị thay thế.
-- **Community support:** người dùng báo lỗi qua cộng đồng hoặc dự án; việc xử lý thường theo quy trình phát triển và phát hành của dự án.
-- **Commercial support:** hỗ trợ theo hợp đồng, có thể bao gồm SLA, tư vấn, bản vá hoặc backport theo điều kiện của nhà cung cấp dịch vụ.
-- **End of Availability / End of Support Life:** mốc nhà phân phối ngừng cung cấp binary mới hoặc ngừng duy trì một dòng phát hành. Cần đọc định nghĩa của chính roadmap vì hai mốc này có thể không hoàn toàn giống nhau.
+- **LTS (Long-Term Support):** a release line maintained by a vendor over a longer period, typically with multiple scheduled update cycles.
+- **Non-LTS:** a release line with a shorter maintenance window. Once a new feature release appears, the previous non-LTS line may quickly be superseded.
+- **Community support:** users report issues through the community or project; resolution generally follows the project's development and release process.
+- **Commercial support:** support under a contract, which may include SLAs, advisory services, patches, or backports depending on the service provider's terms.
+- **End of Availability / End of Support Life:** milestones when a vendor stops providing new binaries or stops maintaining a release line. Read the roadmap's own definitions, as these two milestones may not be identical.
 
-### Ví dụ chính sách tại ngày 27-11-2026
+### Example Policies as of November 27, 2026
 
-| Nhà phân phối | Trạng thái Java 27 | Thông tin hỗ trợ cần lưu ý |
+| Vendor | Java 27 Status | Support Notes to Keep in Mind |
 | --- | --- | --- |
-| Oracle | Java 27 là non-LTS. Oracle ghi GA tháng 09-2026 và Premier Support đến tháng 03-2027; roadmap không có Extended Support cho dòng này. Java 25 là LTS mới nhất của Oracle tại thời điểm tra cứu. | Các mốc Premier/Extended trong bảng Oracle áp dụng cho các bản Oracle JDK được hỗ trợ thương mại dành cho Oracle Customers. Oracle xem các bản non-LTS trước đó là đã bị thay thế khi feature release mới xuất hiện. Quyền sử dụng theo giấy phép và quyền nhận hỗ trợ thương mại cần được kiểm tra riêng. |
-| Eclipse Adoptium (Eclipse Temurin) | Bảng phát hành hiện tại liệt kê Temurin 27 với bản mới nhất tháng 11-2026 là `jdk-27.0.1.1+4`, và dự kiến bản tiếp theo vào tháng 01-2027. Java 27 không được đánh dấu LTS trong bảng; Java 25 được đánh dấu LTS. | Adoptium cung cấp community support cho các binary phát hành; Eclipse không trực tiếp bán dịch vụ hỗ trợ thương mại. Người cần SLA có thể tìm nhà cung cấp thương mại trong danh sách Adoptium công bố. Adoptium cam kết hỗ trợ các dòng LTS ít nhất bốn năm. |
+| Oracle | Java 27 is non-LTS. Oracle lists GA in September 2026 and Premier Support until March 2027; the roadmap lists no Extended Support for this line. Java 25 is Oracle's latest LTS at the time of lookup. | Premier/Extended dates in Oracle's table apply to commercially supported Oracle JDK releases for Oracle Customers. Oracle treats prior non-LTS releases as superseded when a new feature release arrives. License usage rights and commercial support entitlements must be verified separately. |
+| Eclipse Adoptium (Eclipse Temurin) | The current release table lists Temurin 27 with its latest November 2026 release as `jdk-27.0.1.1+4`, and the next release projected for January 2027. Java 27 is not marked LTS in the table; Java 25 is marked LTS. | Adoptium provides community support for its released binaries; Eclipse does not directly sell commercial support services. Those needing an SLA can find commercial providers on Adoptium's published list. Adoptium commits to supporting LTS lines for at least four years. |
 
-Hai dòng trong bảng minh họa vì sao cần đọc đúng roadmap của nhà cung cấp đang dùng. Mốc Premier Support của Oracle không tự động áp dụng cho Temurin; cam kết LTS của Adoptium cũng không tạo ra quyền hỗ trợ thương mại từ Oracle. Các ngày trong roadmap có thể được cập nhật, nên hãy mở lại nguồn chính thức trước khi đưa ra quyết định vận hành.
+The two rows in the table illustrate why you must read the roadmap of the exact vendor you use. Oracle's Premier Support date does not automatically apply to Temurin; Adoptium's LTS commitment does not grant commercial support entitlements from Oracle. Dates on roadmaps can be updated, so revisit the official source before making operational decisions.
 
-Giấy phép sử dụng, thời gian phát hành bản cập nhật công khai và quyền được hỗ trợ có SLA là những vấn đề riêng. Một bản JDK có thể được tải miễn phí nhưng điều đó không tự động có nghĩa nhà phân phối cung cấp hỗ trợ thương mại miễn phí cho hệ thống production.
+Usage licensing, public update availability, and SLA-backed support entitlement are separate concerns. A JDK binary may be free to download, but that does not automatically mean the vendor provides free commercial support for production systems.
 
-### Cách đọc một roadmap
+### How to Read a Roadmap
 
-Khi đánh giá một dòng JDK cho hệ thống, hãy trả lời lần lượt:
+When evaluating a JDK line for a system, answer these questions in order:
 
-1. Nhà phân phối có đánh dấu đúng dòng phiên bản này là LTS không?
-2. Ngày GA, ngày phát hành bản cập nhật gần nhất và mốc kết thúc cập nhật là khi nào?
-3. Nhà phân phối còn phát hành bản vá bảo mật cho dòng đó không? Lịch cập nhật là hàng tháng, hàng quý hay theo chu kỳ riêng?
-4. Hỗ trợ là cộng đồng hay thương mại? Có SLA, thời gian phản hồi, bản vá backport và phạm vi nền tảng nào?
-5. Điều kiện giấy phép và entitlement nào áp dụng cho cách sử dụng của tổ chức?
-6. Các framework, thư viện, hệ điều hành, kiến trúc CPU và công cụ triển khai của hệ thống có hỗ trợ dòng JDK đó không?
+1. Does the vendor mark this exact version line as LTS?
+2. What are the GA date, the latest update release date, and the end-of-updates milestone?
+3. Does the vendor still release security patches for that line? Is the update cadence monthly, quarterly, or on a custom schedule?
+4. Is support community-based or commercial? What SLAs, response times, backported patches, and platform scopes apply?
+5. Which license terms and entitlements apply to your organization's usage?
+6. Do the system's frameworks, libraries, operating systems, CPU architectures, and deployment tools support that JDK line?
 
-Không suy ra thời hạn hỗ trợ chỉ từ chữ `LTS` hoặc từ số phiên bản. Hãy ghi nhận cả tên nhà phân phối, ngày tra cứu và liên kết roadmap để người vận hành có thể xác minh lại.
+Do not infer support duration solely from the word `LTS` or from the version number. Record the vendor name, lookup date, and roadmap link so operators can re-verify later.
 
-## 6. Đặt Java 27 vào đúng bối cảnh phát hành
+## 6. Putting Java 27 in Release Context
 
-Java sử dụng mô hình phát hành feature theo chu kỳ sáu tháng. JDK 27 phát hành GA ngày 15-09-2026. Tại mốc 27-11-2026, release notes của Oracle ghi nhận JDK 27.0.1.1 phát hành ngày 17-11-2026 với chuỗi đầy đủ `27.0.1.1+4`.
+Java uses a six-month feature-release cadence. JDK 27 reached GA on September 15, 2026. As of November 27, 2026, Oracle's release notes record JDK 27.0.1.1 released on November 17, 2026 with the full string `27.0.1.1+4`.
 
-Theo roadmap Oracle cập nhật ngày 20-10-2026:
+According to the Oracle roadmap updated on October 20, 2026:
 
-- Java 27 là non-LTS; Oracle Premier Support dự kiến kết thúc tháng 03-2027 và không có Extended Support trong bảng roadmap.
-- Java 25 là LTS mới nhất của Oracle, với Premier Support đến tháng 09-2030 và Extended Support đến tháng 09-2033.
-- Oracle dự kiến Java 29 là LTS tiếp theo vào tháng 09-2027; đây là kế hoạch được công bố tại thời điểm tra cứu và có thể thay đổi.
+- Java 27 is non-LTS; Oracle Premier Support is scheduled to end in March 2027, with no Extended Support listed in the roadmap table.
+- Java 25 is Oracle's latest LTS, with Premier Support until September 2030 and Extended Support until September 2033.
+- Oracle projects Java 29 as the next LTS in September 2027; this is the published plan at the time of lookup and is subject to change.
 
-Điều này có nghĩa JDK 27 phù hợp khi dự án cần dùng feature release mới và chấp nhận chu kỳ nâng cấp ngắn. Với hệ thống cần thời gian duy trì dài, hãy xem xét dòng LTS mà nhà phân phối cam kết hỗ trợ, đồng thời kiểm tra tương thích của ứng dụng và hạ tầng trước khi chọn phiên bản.
+This means JDK 27 is well suited when a project needs new feature releases and accepts a short upgrade cycle. For systems requiring long maintenance windows, evaluate an LTS line that your vendor commits to supporting, and check application and infrastructure compatibility before choosing a version.
 
-## 7. Quy trình kiểm tra trước khi đưa JDK vào sử dụng
+## 7. Verification Checklist Before Adopting a JDK
 
-Một quy trình kiểm tra ngắn có thể áp dụng cho máy phát triển, máy chủ và container:
+A short verification workflow can be applied to developer workstations, servers, and containers:
 
-1. Chạy `java -version` và `javac -version` để xác nhận runtime và compiler.
-2. Chạy `java -XshowSettings:properties -version` để ghi nhận vendor, vendor version, VM vendor, VM version, ngày phiên bản và `java.home`.
-3. Xác nhận đường dẫn thực thi và cấu hình JDK của IDE, build tool, service hoặc container đang chạy ứng dụng.
-4. So sánh chuỗi phiên bản đầy đủ và số build với security baseline/release notes của đúng nhà phân phối.
-5. Đối chiếu dòng phát hành với roadmap hỗ trợ, giấy phép và phạm vi hỗ trợ thương mại cần thiết.
-6. Ghi lại kết quả cùng ngày kiểm tra; đặt lịch rà soát lại trước mốc kết thúc hỗ trợ hoặc mỗi đợt cập nhật bảo mật.
+1. Run `java -version` and `javac -version` to confirm the runtime and compiler.
+2. Run `java -XshowSettings:properties -version` to record the vendor, vendor version, VM vendor, VM version, version date, and `java.home`.
+3. Verify the executable paths and JDK settings of the IDE, build tool, service, or container running the application.
+4. Compare the full version string and build number against the security baseline/release notes of that exact vendor.
+5. Cross-check the release line against the support roadmap, license, and required commercial support coverage.
+6. Record the findings along with the inspection date; schedule a review before the end-of-support date or at each security update cycle.
 
-Một bản ghi kiểm kê tối thiểu nên có dạng:
+A minimal inventory record should look like this:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Feature release | `27` |
-| Version đầy đủ | `27.0.1.1` |
+| Full version | `27.0.1.1` |
 | Build | `4` |
-| Nhà phân phối | Giá trị thực đọc từ `java.vendor` |
-| VM vendor | Giá trị thực đọc từ `java.vm.vendor` |
-| Version date | Giá trị thực đọc từ `java.version.date` |
-| Java home | Giá trị thực đọc từ `java.home` |
-| LTS / non-LTS | Theo roadmap của nhà phân phối |
-| Hỗ trợ đến | Ngày theo roadmap của đúng nhà phân phối |
-| Nguồn xác minh | Liên kết release notes và support roadmap |
+| Vendor | Actual value read from `java.vendor` |
+| VM vendor | Actual value read from `java.vm.vendor` |
+| Version date | Actual value read from `java.version.date` |
+| Java home | Actual value read from `java.home` |
+| LTS / non-LTS | Per the vendor's roadmap |
+| Supported until | Date per the exact vendor's roadmap |
+| Verification source | Links to release notes and support roadmap |
 
-Khi có đủ các trường này, nhóm phát triển có thể xác định chính xác môi trường đang chạy, so sánh hai bản build, kiểm tra trạng thái bản vá và quyết định thời điểm nâng cấp dựa trên cam kết hỗ trợ thực tế.
+With these fields captured, the development team can identify the exact running environment, compare two builds, verify patch status, and time upgrades based on actual support commitments.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — phiên bản và build JDK 27.0.1.1+4, ngày phát hành và security baseline.
-- [Version-String Format for JDK 27](https://docs.oracle.com/en/java/javase/27/install/version-string-format.html) — ý nghĩa các thành phần feature, interim, update và patch.
-- [Runtime.Version API (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.Version.html) — phân tích chuỗi phiên bản, build number và các phương thức hiện hành.
-- [System class (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#getProperties()) — định nghĩa các system property về phiên bản, nhà cung cấp và runtime.
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — phân loại LTS/non-LTS và thời hạn hỗ trợ của Oracle.
-- [Eclipse Temurin Support](https://adoptium.net/support) — community support, commercial support và roadmap phát hành Temurin.
+- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — JDK 27.0.1.1+4 version and build, release dates, and security baselines.
+- [Version-String Format for JDK 27](https://docs.oracle.com/en/java/javase/27/install/version-string-format.html) — meaning of the feature, interim, update, and patch components.
+- [Runtime.Version API (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.Version.html) — parsing version strings, build numbers, and current methods.
+- [System class (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#getProperties()) — definitions of system properties for version, vendor, and runtime.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — Oracle's LTS/non-LTS classification and support timelines.
+- [Eclipse Temurin Support](https://adoptium.net/support) — community support, commercial support, and Temurin release roadmap.

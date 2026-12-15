@@ -1,37 +1,37 @@
-# CharSequence.chars() với đơn vị UTF-16 trong Java
+# CharSequence.chars() with UTF-16 Units in Java
 
-**Chủ đề cha:** Chuỗi và Base64. **Trọng tâm bài học:** Hiểu chính xác kết quả của `CharSequence.chars()`: một `IntStream` có thứ tự, mỗi phần tử là giá trị số nguyên **không dấu mở rộng từ một `char` UTF-16**, **không phải** một code point Unicode hoàn chỉnh, một byte UTF-8 hay một ký tự người dùng nhìn thấy. Từ đó chọn đúng `chars()`, `codePoints()`, `codePointAt()`, `offsetByCodePoints()`, xử lý surrogate pairs, cắt chuỗi an toàn và phân biệt số code unit, code point, byte và grapheme.
+**Parent topic:** Strings and Base64. **Lesson focus:** Accurately understand the result of `CharSequence.chars()`: an ordered `IntStream` where each element is an **unsigned int zero-extended from a UTF-16 `char`**, **not** a complete Unicode code point, a UTF-8 byte, or a user-perceived character. From there, choose properly among `chars()`, `codePoints()`, `codePointAt()`, and `offsetByCodePoints()`, handle surrogate pairs, slice strings safely, and distinguish code units, code points, bytes, and graphemes.
 
-**Phiên bản:** `CharSequence.chars()` và `CharSequence.codePoints()` có từ **Java 8**, vẫn được hỗ trợ trong Java SE hiện hành. Những ví dụ hoàn chỉnh dưới đây dùng **Java 17+** và chỉ dựa vào standard library. Những tính năng mới hơn như `Stream.toList()` (Java 16+) được ghi rõ khi xuất hiện. Bài tránh API lỗi thời và tập trung vào hợp đồng Java vẫn áp dụng.
+**Version:** `CharSequence.chars()` and `CharSequence.codePoints()` have existed since **Java 8** and remain supported in current Java SE. The complete examples below use **Java 17+** and rely solely on the standard library. Newer features like `Stream.toList()` (Java 16+) are noted where they appear. The lesson avoids deprecated APIs and focuses on Java contracts that still apply.
 
-> **Điểm quan trọng nhất:** `"A😀ế".chars()` tạo **4 giá trị int**: `0x0041`, `0xD83D`, `0xDE00`, `0x1EBF`. `codePoints()` tạo **3 giá trị int**: `0x41`, `0x1F600`, `0x1EBF`. Cả hai đều không đếm chính xác "ký tự người dùng nhìn thấy" trong mọi ngôn ngữ/emoji. Khi chuẩn bị dữ liệu đưa vào Base64, phải mã hóa `String` thành **byte theo charset cụ thể**, thường là `UTF-8`, không lấy các phần tử `chars()` làm byte.
+> **Key takeaway:** `"A😀ế".chars()` produces **4 int values**: `0x0041`, `0xD83D`, `0xDE00`, `0x1EBF`. `codePoints()` produces **3 int values**: `0x41`, `0x1F600`, `0x1EBF`. Neither accurately counts "user-perceived characters" across all languages and emojis. When preparing data for Base64, encode the `String` into **bytes using an explicit charset**, typically `UTF-8`, rather than treating `chars()` elements as bytes.
 
-## 1. Phân biệt bốn lớp biểu diễn văn bản
+## 1. Distinguishing Four Layers of Text Representation
 
-Khi xử lý text, "độ dài chuỗi" có thể có **ít nhất bốn nghĩa**:
+When processing text, "string length" can have **at least four meanings**:
 
-| Đơn vị | Mô tả | Java API thường dùng |
+| Unit | Description | Commonly Used Java API |
 | --- | --- | --- |
-| **UTF-16 code unit** | Một giá trị 16-bit tương ứng với một `char` | `CharSequence.length()`, `charAt(i)`, `chars()` |
-| **Unicode code point** | Giá trị số thường biểu diễn một điểm mã Unicode; một supplementary code point dùng hai code units UTF-16 | `codePoints()`, `codePointCount(...)`, `codePointAt(...)` |
-| **Byte theo charset** | Chuỗi byte sau khi **mã hóa**, ví dụ UTF-8 | `getBytes(StandardCharsets.UTF_8)`, `CharsetEncoder` |
-| **Grapheme cluster** | Nhóm code point được người dùng thường cảm nhận như một ký tự, ví dụ ký tự có dấu kết hợp hoặc emoji ZWJ | Unicode text segmentation/`BreakIterator` với kiểm chứng theo Unicode/JDK, hoặc thư viện Unicode chuyên dụng |
+| **UTF-16 code unit** | A 16-bit value corresponding to one `char` | `CharSequence.length()`, `charAt(i)`, `chars()` |
+| **Unicode code point** | Numeric value generally representing one Unicode code point; a supplementary code point uses two UTF-16 code units | `codePoints()`, `codePointCount(...)`, `codePointAt(...)` |
+| **Charset-encoded byte** | Byte sequence after **encoding**, e.g., UTF-8 | `getBytes(StandardCharsets.UTF_8)`, `CharsetEncoder` |
+| **Grapheme cluster** | Group of code points typically perceived by a user as one character, e.g., combining accents or ZWJ emojis | Unicode text segmentation / `BreakIterator` verified against Unicode/JDK, or a dedicated Unicode library |
 
-**Không có phép đồng nhất phổ quát:** một code point có thể cần **hai** UTF-16 units; một ký tự nhìn thấy có thể gồm **nhiều** code points; mỗi code point có thể cần **một đến bốn byte UTF-8** khi dữ liệu hợp lệ.
+**There is no universal 1-to-1 identity:** one code point may need **two** UTF-16 units; one visible character may consist of **multiple** code points; and each code point may need **one to four UTF-8 bytes** when data is valid.
 
-Ví dụ:
+Examples:
 
-- `"A"`: một UTF-16 unit, một code point, một byte UTF-8.
-- `"ế"`: một UTF-16 unit, một code point và ba byte UTF-8 ở dạng Unicode đã tổ hợp này.
-- `"😀"`: **hai** UTF-16 units, một Unicode code point và bốn byte UTF-8.
-- `"e\u0301"` (ký tự e + dấu sắc kết hợp): **hai** UTF-16 units, **hai** code points và một cụm chữ nhìn thấy trong cách hiển thị thông thường; không giống `"é"` ở dạng dữ liệu thô.
-- `"👩🏽‍💻"`: **bảy** UTF-16 units, **bốn** code points và thường **một** emoji sequence hiển thị, tùy font/rendering.
+- `"A"`: one UTF-16 unit, one code point, one UTF-8 byte.
+- `"ế"`: one UTF-16 unit, one code point, and three UTF-8 bytes in this precomposed Unicode form.
+- `"😀"`: **two** UTF-16 units, one Unicode code point, and four UTF-8 bytes.
+- `"e\u0301"` (`e` + combining acute accent): **two** UTF-16 units, **two** code points, and one visible character cluster in typical rendering; not equal to `"é"` in raw data.
+- `"👩🏽‍💻"`: **seven** UTF-16 units, **four** code points, and typically **one** displayed emoji sequence, depending on font/rendering.
 
-Bởi vậy, yêu cầu nghiệp vụ phải ghi rõ đang đếm **UTF-16 units**, **code points**, **bytes** hay **grapheme clusters**. Chỉ nói "đếm ký tự" rất dễ dẫn đến bug.
+Therefore, business requirements must specify whether they are counting **UTF-16 units**, **code points**, **bytes**, or **grapheme clusters**. Saying only "count characters" easily leads to bugs.
 
-## 2. CharSequence là một chuỗi các `char` 16-bit
+## 2. CharSequence Is a Sequence of 16-bit `char` Values
 
-`java.lang.CharSequence` là interface biểu diễn một chuỗi các giá trị `char` có thể đọc. Các implementation quen thuộc gồm `String`, `StringBuilder`, `StringBuffer` và `CharBuffer`. Những phương thức cơ bản:
+`java.lang.CharSequence` is an interface representing a readable sequence of `char` values. Familiar implementations include `String`, `StringBuilder`, `StringBuffer`, and `CharBuffer`. Core methods:
 
 ```java
 int length();
@@ -40,29 +40,29 @@ CharSequence subSequence(int start, int end);
 String toString();
 ```
 
-Đây là **chữ ký interface minh họa**, không phải một chương trình Java độc lập. Từ Java 8, interface có thêm hai phương thức mặc định quan trọng:
+These are **illustrative interface signatures**, not a standalone Java program. Since Java 8, the interface has added two important default methods:
 
 ```java
 IntStream chars();
 IntStream codePoints();
 ```
 
-`chars()` là stream các **`char` values được mở rộng thành `int`**; `codePoints()` là stream theo **code points** sau khi kết hợp các surrogate pairs hợp lệ.
+`chars()` is a stream of **`char` values widened to `int`**; `codePoints()` is a stream of **code points** after combining valid surrogate pairs.
 
-### 2.1. Tại sao `char` của Java không tương đương một Unicode character?
+### 2.1. Why Java's `char` Is Not Equivalent to One Unicode Character
 
-`char` chứa đúng **16 bit**, trong khi Unicode hiện nay có các code points ngoài vùng Basic Multilingual Plane (BMP), tức lớn hơn `U+FFFF`. Để biểu diễn các code points từ `U+10000` đến `U+10FFFF` trong UTF-16, Java cần **hai `char`**, tạo thành một **surrogate pair**.
+`char` holds exactly **16 bits**, whereas modern Unicode includes code points outside the Basic Multilingual Plane (BMP), i.e., greater than `U+FFFF`. To represent code points from `U+10000` to `U+10FFFF` in UTF-16, Java needs **two `char` values**, forming a **surrogate pair**.
 
 - **High surrogate:** `U+D800–U+DBFF`.
 - **Low surrogate:** `U+DC00–U+DFFF`.
-- Một cặp high ngay sau là low hợp lệ đại diện cho một supplementary code point.
-- Một high hoặc low đứng lẻ là **unpaired surrogate**, tạo chuỗi UTF-16 không hợp lệ về mặt biểu diễn Unicode scalar values, nhưng các Java `String` vẫn có thể chứa các code unit như thế.
+- A valid high immediately followed by a low represents one supplementary code point.
+- An isolated high or low is an **unpaired surrogate**, producing UTF-16 that is ill-formed in terms of Unicode scalar values, though Java `String` objects can still contain such code units.
 
-**Không phân loại mọi giá trị int từ `chars()` là Unicode scalar value.** Với emoji, stream phát hai code unit `D83D` và `DE00` riêng biệt — từng giá trị đó nằm trong vùng surrogate và không biểu diễn hai ký tự riêng.
+**Do not classify every int emitted by `chars()` as a Unicode scalar value.** For an emoji, the stream emits two separate code units `D83D` and `DE00`—each lies in the surrogate range and does not represent two separate characters.
 
-### 2.2. `String.length()` tính gì?
+### 2.2. What Does `String.length()` Count?
 
-`String.length()` trả **số UTF-16 code units**. Vì `String` triển khai `CharSequence`, điều này tương ứng số phần tử của `String.chars()`:
+`String.length()` returns **the number of UTF-16 code units**. Because `String` implements `CharSequence`, this matches the element count of `String.chars()`:
 
 ```java
 String text = "A\uD83D\uDE00\u1EBF";
@@ -71,37 +71,37 @@ int units = text.length();            // 4
 long unitsFromStream = text.chars().count(); // 4
 ```
 
-Đây là **đoạn bên trong phương thức**. Trong chuỗi Java có `\uD83D\uDE00` (emoji 😀) và `\u1EBF` (chữ ế). Ký hiệu Java Unicode escape trong code nhằm làm ví dụ không phụ thuộc encoding của tệp nguồn hoặc terminal.
+This is a **snippet inside a method**. The Java string contains `\uD83D\uDE00` (emoji 😀) and `\u1EBF` (letter ế). Java Unicode escapes are used in code so the example does not depend on source file or terminal encoding.
 
-**Lưu ý:** `length()` là cách trực tiếp và rẻ hơn để lấy số code units của `String`. Không cần tạo stream chỉ để tính `chars().count()` khi chỉ cần `length()`.
+**Note:** `length()` is the direct and cheaper way to get a `String`'s code unit count. Do not create a stream just to compute `chars().count()` when `length()` is all you need.
 
-## 3. Hợp đồng chính xác của `CharSequence.chars()`
+## 3. Exact Contract of `CharSequence.chars()`
 
-Javadoc hiện hành mô tả `chars()` như sau:
+The current Javadoc describes `chars()` as follows:
 
-- Trả một `IntStream` tuần tự, có thứ tự, theo các `char` trong sequence.
-- Mỗi `char` được **zero-extend** thành `int`, nên giá trị nằm trong khoảng `0x0000–0xFFFF`.
-- Mọi code unit trong vùng surrogate được đưa ra **nguyên vẹn**; phương thức **không ghép** high/low surrogate thành code point.
-- Stream liên kết với sequence khi **terminal operation** bắt đầu (late-binding đối với mutable sequence).
-- **Sửa sequence trong lúc terminal operation đang duyệt** sẽ dẫn đến kết quả **không được xác định** theo contract; phải tránh.
+- Returns an ordered sequential `IntStream` over the `char` values in the sequence.
+- Each `char` is **zero-extended** to `int`, so values fall in the range `0x0000–0xFFFF`.
+- Any code unit in the surrogate range is passed through **untouched**; the method **does not combine** high/low surrogates into code points.
+- The stream binds to the sequence when the **terminal operation** begins (late-binding for mutable sequences).
+- **Mutating the sequence while a terminal operation is traversing it** yields **undefined** results per contract and must be avoided.
 
-### 3.1. Zero-extension khác sign-extension thế nào?
+### 3.1. How Does Zero-Extension Differ from Sign-Extension?
 
-`char` của Java là kiểu **16-bit không dấu**. Đưa `char` vào `int` sẽ tạo một giá trị không âm trong 0..65535; code unit `0xD83D` trở thành số nguyên `55357`, không bị âm như cách sign-extend từ `short` signed.
+Java's `char` is an **unsigned 16-bit** type. Widening `char` to `int` yields a non-negative value in 0..65535; code unit `0xD83D` becomes integer `55357`, never negative like sign-extending a signed `short`.
 
 ```java
 char high = '\uD83D';
 
-int fromChar = high;             // 55357, hay 0xD83D
+int fromChar = high;             // 55357, or 0xD83D
 int fromStream = "\uD83D".chars().findFirst().orElseThrow();
 // fromStream == 55357
 ```
 
-Đây là đoạn trong phương thức (sử dụng `OptionalInt.orElseThrow()` có trong Java 17+). Một giá trị `char` surrogate ở đây **không** phải emoji đầy đủ; chỉ là nửa đầu của một cặp.
+This is a method-body snippet (using `OptionalInt.orElseThrow()`, available in Java 17+). A surrogate `char` here is **not** a complete emoji; it is only the first half of a pair.
 
-### 3.2. Stream có thứ tự nhưng không phải kiểu `Stream<Character>`
+### 3.2. Ordered Stream, Not `Stream<Character>`
 
-`CharSequence.chars()` trả `IntStream`, tức **primitive stream of int**, giúp tránh boxing cho phần lớn thao tác.
+`CharSequence.chars()` returns `IntStream`, a **primitive stream of `int`**, avoiding boxing for most operations.
 
 ```java
 String ascii = "ABC";
@@ -111,19 +111,19 @@ long count = ascii.chars().count();                 // 3
 int sum = ascii.chars().sum();                      // 198
 ```
 
-Đây là đoạn trong phương thức. Tổng 198 là 65+66+67, **không phải** tổng code points có giá trị nghiệp vụ đặc biệt.
+This is a method-body snippet. The sum 198 is 65+66+67, **not** a code point sum with any special domain meaning.
 
-Nếu cần tạo `List<Integer>`, có thể gọi `boxed()` rồi `toList()` (Java 16+):
+If you need a `List<Integer>`, call `boxed()` then `toList()` (Java 16+):
 
 ```java
 List<Integer> units = ascii.chars().boxed().toList();
 ```
 
-Đây là đoạn trong phương thức, import `java.util.List`. Không box toàn bộ stream nếu chỉ cần `count`, `filter` hay `sum`; boxing gây overhead.
+This is a method-body snippet importing `java.util.List`. Do not box the entire stream if you only need `count`, `filter`, or `sum`; boxing adds overhead.
 
-### 3.3. `chars()` và `charAt` tương ứng nhau theo chỉ số code unit
+### 3.3. `chars()` and `charAt` Align by Code Unit Index
 
-Với chuỗi ổn định:
+For an immutable/stable string:
 
 ```java
 String input = "Hi";
@@ -133,11 +133,11 @@ int viaStream = input.chars().findFirst().orElseThrow();
 // c0 == viaStream == 72
 ```
 
-Đây là đoạn trong phương thức. Tương ứng này giữ với mỗi chỉ số UTF-16. Nhưng **một emoji ngoài BMP chiếm hai chỉ số**; `charAt(0)` của một emoji không phải code point Unicode đầy đủ.
+This is a method-body snippet. This alignment holds for every UTF-16 index. However, **an emoji outside the BMP occupies two indices**; `charAt(0)` of an emoji is not a full Unicode code point.
 
-## 4. Java 17+ runnable: `chars()` so với `codePoints()`
+## 4. Runnable Java 17+: `chars()` vs. `codePoints()`
 
-Tạo file **`Utf16CharStreamDemo.java`**:
+Create the file **`Utf16CharStreamDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -145,7 +145,7 @@ import java.util.stream.Collectors;
 
 public class Utf16CharStreamDemo {
     public static void main(String[] args) {
-        // A, emoji U+1F600, chữ ế U+1EBF.
+        // A, emoji U+1F600, letter ế U+1EBF.
         String text = "A\uD83D\uDE00\u1EBF";
 
         System.out.println("UTF-16 units: " + text.length());
@@ -171,14 +171,14 @@ public class Utf16CharStreamDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 Utf16CharStreamDemo.java
 java Utf16CharStreamDemo
 ```
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ```text
 UTF-16 units: 4
@@ -189,119 +189,119 @@ chars hex: 0041 D83D DE00 1EBF
 codePoints hex: 41 1F600 1EBF
 ```
 
-**Giải thích theo từng giá trị:**
+**Value-by-value explanation:**
 
-1. `0x0041` là code unit của chữ Latin `A`.
-2. `0xD83D` và `0xDE00` là high/low surrogate của `U+1F600`, được `chars()` phát **tách rời**.
-3. `0x1EBF` là chữ `ế` đã tổ hợp, thuộc BMP nên cần một code unit.
-4. `codePoints()` ghép `D83D DE00` thành `1F600`, do đó chỉ có ba phần tử.
-5. Dữ liệu UTF-8 tương ứng có 1+4+3 = 8 bytes.
-6. `String.format("%X",...)` in chữ số hex; giá trị nằm trong int nên không có vấn đề sign.
-7. Output in mã hex thay vì hiển thị emoji trực tiếp, giúp kết quả nhất quán giữa các terminal/font.
+1. `0x0041` is the code unit of Latin letter `A`.
+2. `0xD83D` and `0xDE00` are the high/low surrogates of `U+1F600`, emitted **separately** by `chars()`.
+3. `0x1EBF` is precomposed letter `ế`, in the BMP, needing one code unit.
+4. `codePoints()` combines `D83D DE00` into `1F600`, resulting in three elements.
+5. The corresponding UTF-8 data takes 1+4+3 = 8 bytes.
+6. `String.format("%X",...)` prints hex digits; values are in `int` so there is no sign issue.
+7. Output prints hex codes rather than displaying emoji directly, keeping results consistent across terminals and fonts.
 
-**Không dùng `chars().count()` để xác định có bao nhiêu emoji hay user-perceived characters trong input.** Nó chỉ biết số code units.
+**Do not use `chars().count()` to determine how many emojis or user-perceived characters are in input.** It only knows the code unit count.
 
-## 5. `codePoints()` làm gì khác?
+## 5. What Does `codePoints()` Do Differently?
 
-`CharSequence.codePoints()` cũng trả `IntStream` có thứ tự, nhưng xử lý UTF-16 như sau:
+`CharSequence.codePoints()` also returns an ordered `IntStream`, handling UTF-16 as follows:
 
-- Hai code units **high surrogate + low surrogate liên tiếp** được ghép thành **một** supplementary code point bằng quy tắc tương đương `Character.toCodePoint(high, low)`.
-- Code units BMP bình thường được zero-extend thành int.
-- **Unpaired surrogates** được phát thành **một giá trị int nằm trong vùng surrogate**. Phương thức **không tự từ chối** hoặc thay thế dữ liệu không hợp lệ.
-- Như `chars()`, stream có late binding đối với mutable sequence và không được sửa sequence trong khi terminal operation chạy.
+- Two consecutive **high surrogate + low surrogate** code units are combined into **one** supplementary code point using logic equivalent to `Character.toCodePoint(high, low)`.
+- Normal BMP code units are zero-extended to `int`.
+- **Unpaired surrogates** are emitted as **single `int` values in the surrogate range**. The method **does not automatically reject** or replace invalid data.
+- Like `chars()`, the stream is late-binding for mutable sequences, and the sequence must not be modified while a terminal operation runs.
 
-### 5.1. Không được hiểu codePoints là "luôn hợp lệ Unicode"
+### 5.1. Do Not Treat codePoints as "Always Valid Unicode"
 
-Đoạn dữ liệu:
+This data:
 
 ```java
 String invalid = "X\uD83DY\uDE00Z";
 ```
 
-có một high surrogate đứng trước `Y` và một low surrogate đứng trước `Z`, **không ghép thành pair**. `invalid.codePoints()` vẫn sẽ trả cả `0xD83D` và `0xDE00` như hai giá trị int riêng.
+has a high surrogate before `Y` and a low surrogate before `Z`, **not forming a pair**. `invalid.codePoints()` still emits both `0xD83D` and `0xDE00` as two separate `int` values.
 
-Vì vậy:
+Therefore:
 
-- `codePoints()` hợp với logic cần **đi từng code point** của một sequence.
-- Nhưng nếu ứng dụng cần **chuỗi Unicode well-formed**, phải **kiểm tra surrogate lẻ**.
-- `Character.isValidCodePoint(int)` chỉ kiểm tra trong phạm vi giá trị code point từ 0 đến `U+10FFFF`; **không tự loại mọi giá trị vùng surrogate**. Đây là bẫy dễ bỏ sót khi xác thực dữ liệu.
-- Unicode **scalar value** không bao gồm surrogate range `U+D800..U+DFFF`.
+- `codePoints()` fits logic that needs to **iterate code point by code point** over a sequence.
+- However, if an application requires **well-formed Unicode strings**, it must **check for unpaired surrogates**.
+- `Character.isValidCodePoint(int)` only checks whether a value lies in the code point range `0` to `U+10FFFF`; **it does not exclude surrogate-range values**. This is an easy trap to miss during data validation.
+- A Unicode **scalar value** excludes the surrogate range `U+D800..U+DFFF`.
 
-### 5.2. Khi nào dùng `chars()`?
+### 5.2. When to Use `chars()`?
 
-`chars()` là lựa chọn đúng khi bài toán thực sự nói về **UTF-16 units**:
+`chars()` is the right choice when the problem genuinely deals with **UTF-16 units**:
 
-- Đếm đơn vị mà `String.length()` biểu thị.
-- Kiểm tra từng `char` theo hợp đồng của parser/định dạng Java dùng code unit.
-- Tìm/số hóa các code unit, bao gồm phát hiện surrogate high/low.
-- Tính kích thước theo giới hạn **UTF-16 code units** của một ô, buffer hoặc giao thức đã quy định rõ.
-- Phân tích chính xác cấu trúc UTF-16 để nhận diện surrogate pairs và lỗi surrogate lẻ.
+- Counting the units represented by `String.length()`.
+- Inspecting individual `char` values under a Java parser/format contract using code units.
+- Searching or scanning code units, including detecting high/low surrogates.
+- Measuring size against a **UTF-16 code unit** limit of a cell, buffer, or explicitly specified protocol.
+- Analyzing exact UTF-16 structure to identify surrogate pairs and unpaired surrogate errors.
 
-Ngược lại, nếu cần xét **chữ cái Unicode ngoài BMP**, phân loại qua `Character.isLetter(int)` hoặc xử lý một mã điểm hoàn chỉnh, `codePoints()` thường phù hợp hơn.
+Conversely, if you need to inspect **Unicode letters outside the BMP**, classify via `Character.isLetter(int)`, or process whole code points, `codePoints()` is usually a better fit.
 
-### 5.3. Khi nào không nên chọn cả hai?
+### 5.3. When Should Neither Be Chosen?
 
-Nếu yêu cầu là **đếm, cắt hoặc đảo ký tự mà người dùng nhìn thấy**, `chars()` và `codePoints()` đều có thể không đủ do combining marks, emoji ZWJ, modifiers, regional indicators và những quy tắc grapheme phức tạp. Dùng Unicode grapheme segmentation phù hợp với ứng dụng và kiểm chứng với phiên bản Unicode/locale cần hỗ trợ.
+If the requirement is **counting, slicing, or reversing user-perceived characters**, both `chars()` and `codePoints()` may be insufficient due to combining marks, ZWJ emojis, modifiers, regional indicators, and complex grapheme rules. Use Unicode grapheme segmentation suited to your application and test against the target Unicode/locale version.
 
-Nếu yêu cầu là **giới hạn byte UTF-8**, sử dụng charset encoding và đếm byte thật; cả hai primitive streams không trực tiếp đo byte.
+If the requirement is a **UTF-8 byte limit**, perform charset encoding and count actual bytes; neither primitive stream measures bytes directly.
 
-## 6. Surrogate pair và các API Character liên quan
+## 6. Surrogate Pairs and Related Character APIs
 
-Một supplementary code point `cp >= 0x10000` (và `cp <= 0x10FFFF`) cần hai UTF-16 units.
+A supplementary code point `cp >= 0x10000` (and `cp <= 0x10FFFF`) needs two UTF-16 units.
 
-Các API có thể dùng:
+Available APIs:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| `Character.isHighSurrogate(char)` | Kiểm tra code unit ở vùng high surrogate |
-| `Character.isLowSurrogate(char)` | Kiểm tra code unit ở vùng low surrogate |
-| `Character.isSurrogate(char)` | Có thuộc cả hai vùng surrogate không |
-| `Character.isSurrogatePair(high, low)` | Hai units có ghép thành pair hợp lệ không |
-| `Character.toCodePoint(high, low)` | Ghép pair thành code point; **không tự validate pair** |
-| `Character.toChars(int)` | Chuyển code point hợp lệ sang một hoặc hai `char` |
-| `Character.charCount(int)` | Trả số units cần cho code point (thường 1/2); **không tự validate input** |
-| `Character.isSupplementaryCodePoint(int)` | Kiểm tra vùng supplementary |
-| `Character.codePointAt(CharSequence,index)` | Lấy code point bắt đầu ở **UTF-16 index** |
-| `Character.codePointBefore(CharSequence,index)` | Lấy code point trước **UTF-16 index** |
+| `Character.isHighSurrogate(char)` | Checks if code unit is in the high surrogate range |
+| `Character.isLowSurrogate(char)` | Checks if code unit is in the low surrogate range |
+| `Character.isSurrogate(char)` | Checks if code unit falls in either surrogate range |
+| `Character.isSurrogatePair(high, low)` | Checks if two units form a valid pair |
+| `Character.toCodePoint(high, low)` | Combines a pair into a code point; **does not validate the pair itself** |
+| `Character.toChars(int)` | Converts a valid code point into one or two `char`s |
+| `Character.charCount(int)` | Returns number of units needed for a code point (1 or 2); **does not validate input** |
+| `Character.isSupplementaryCodePoint(int)` | Checks supplementary range |
+| `Character.codePointAt(CharSequence,index)` | Gets code point starting at a **UTF-16 index** |
+| `Character.codePointBefore(CharSequence,index)` | Gets code point preceding a **UTF-16 index** |
 
-### 6.1. Code point là int, code unit là char
+### 6.1. Code Points Are `int`, Code Units Are `char`
 
-`int` đủ chứa `U+1F600` (số `128512`), `char` chỉ có 16 bit và **không** chứa nguyên giá trị 128512. Đừng viết:
+`int` can hold `U+1F600` (`128512`); `char` is only 16 bits and **cannot** hold the full value 128512. Do not write:
 
 ```java
-char emoji = (char) 0x1F600; // Sai về ý nghĩa: mất bit cao.
+char emoji = (char) 0x1F600; // Semantically wrong: truncates high bits.
 ```
 
-Đây là **phản ví dụ**, không dùng để lưu emoji. Dùng:
+This is a **counter-example**; do not use it to store emojis. Use:
 
 ```java
 int emoji = 0x1F600;
 String text = new String(Character.toChars(emoji));
 ```
 
-Hai dòng trên là đoạn trong phương thức; `text` là chuỗi hai UTF-16 code units nhưng một Unicode code point.
+Those two lines are a method-body snippet; `text` is a string of two UTF-16 code units representing one Unicode code point.
 
-### 6.2. Không gọi `Character.toCodePoint` khi chưa kiểm tra
+### 6.2. Do Not Call `Character.toCodePoint` Without Checking
 
-Nếu input không phải một cặp high/low đúng thứ tự, `Character.toCodePoint(high, low)` không bảo đảm kết quả có ý nghĩa; dùng `Character.isSurrogatePair` hoặc các hàm `codePointAt` vốn đã triển khai logic kết hợp.
+If the input is not a valid high/low pair in order, `Character.toCodePoint(high, low)` does not guarantee a meaningful result; use `Character.isSurrogatePair` or `codePointAt` methods, which already implement pairing logic.
 
-### 6.3. Các API theo code point vẫn sử dụng UTF-16 index
+### 6.3. Code-Point APIs Still Use UTF-16 Indices
 
-`String.codePointAt(index)` nhận **index tính theo UTF-16 code units**, không phải vị trí code point. Với `"A😀B"`:
+`String.codePointAt(index)` takes an **index measured in UTF-16 code units**, not a code-point ordinal. For `"A😀B"`:
 
 - `charAt(0)`: `A`.
-- `charAt(1)`: high surrogate của emoji.
+- `charAt(1)`: high surrogate of the emoji.
 - `charAt(2)`: low surrogate.
 - `charAt(3)`: `B`.
 - `codePointAt(1)`: `U+1F600`.
-- `codePointAt(2)`: low surrogate `0xDE00` đứng lẻ từ điểm nhìn của vị trí bắt đầu 2; vì không có high surrogate ngay tại 2 nên **không** cho ra lại U+1F600.
-- `offsetByCodePoints(0,2)`: trả **3**, tức vị trí UTF-16 ngay sau hai code points đầu là A và emoji.
+- `codePointAt(2)`: isolated low surrogate `0xDE00` from the perspective of starting index 2; because there is no high surrogate at 2, it **does not** return `U+1F600`.
+- `offsetByCodePoints(0,2)`: returns **3**, the UTF-16 position right after the first two code points A and emoji.
 
-**Quy tắc:** Nếu code đang đếm theo code points nhưng truy cập substring/charAt theo index, phải chuyển vị trí bằng `offsetByCodePoints`.
+**Rule:** If code counts in code points yet accesses `substring`/`charAt` by index, convert positions using `offsetByCodePoints`.
 
-## 7. Java 17+: Đếm code points và tránh cắt đôi surrogate
+## 7. Java 17+: Counting Code Points and Avoiding Splitting a Surrogate
 
-Tạo file **`CodePointIndexDemo.java`**:
+Create the file **`CodePointIndexDemo.java`**:
 
 ```java
 import java.util.stream.Collectors;
@@ -340,7 +340,7 @@ public class CodePointIndexDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 CodePointIndexDemo.java
@@ -361,20 +361,20 @@ Substring by points: 41 1F600
 Index 2 half-pair: true
 ```
 
-Phân tích:
+Analysis:
 
-1. `String.substring(0,2)` **không** có nghĩa lấy hai code points; nó lấy **hai UTF-16 units**. Với chuỗi này, kết quả gồm `A` và **một high surrogate lẻ**.
-2. `offsetByCodePoints(0,2)` trả 3, đủ để `substring(0,3)` chứa A và emoji **nguyên vẹn**.
-3. `codePointCount(0,length)` với dữ liệu well-formed đếm ba code points; không cần tạo stream khi chỉ muốn count trên `String`.
-4. Trong ứng dụng thực, vị trí index có thể đến từ cursor, API editor hoặc column trong protocol: phải biết index đó đo **code units** hay **grapheme clusters**. Không tự cộng 1 để đi qua supplementary code point.
+1. `String.substring(0,2)` **does not** mean take two code points; it takes **two UTF-16 units**. On this string, the result is `A` and **an isolated high surrogate**.
+2. `offsetByCodePoints(0,2)` returns 3, allowing `substring(0,3)` to contain A and the emoji **intact**.
+3. `codePointCount(0,length)` on well-formed data counts three code points; no need to create a stream when you only want the count on a `String`.
+4. In real applications, index positions may come from cursors, editor APIs, or protocol columns: know whether that index measures **code units** or **grapheme clusters**. Do not blindly add 1 to step past a supplementary code point.
 
-## 8. Unpaired surrogate: `codePoints()` không tự chữa dữ liệu hỏng
+## 8. Unpaired Surrogates: `codePoints()` Does Not Heal Corrupted Data
 
-Một Java `String` có thể chứa UTF-16 không well-formed, ví dụ khi data nhập qua một bước cắt/truncate sai hoặc API trả một high surrogate đứng lẻ. `chars()` và `codePoints()` chỉ báo lại nội dung theo contract, không tự sửa nó.
+A Java `String` can hold ill-formed UTF-16, such as when data comes through a buggy truncation step or an API returns an isolated high surrogate. `chars()` and `codePoints()` simply report content per contract without fixing it.
 
-### 8.1. Java 17+ runnable: Phát hiện surrogate lẻ
+### 8.1. Runnable Java 17+: Detecting Unpaired Surrogates
 
-Tạo file **`UnpairedSurrogateDemo.java`**:
+Create the file **`UnpairedSurrogateDemo.java`**:
 
 ```java
 import java.util.stream.Collectors;
@@ -415,7 +415,7 @@ public class UnpairedSurrogateDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 UnpairedSurrogateDemo.java
@@ -434,16 +434,16 @@ Deseret code point letter: true
 Deseret char letter: false
 ```
 
-**Tại sao code này quan trọng:**
+**Why this code matters:**
 
-- `malformed` có **hai surrogate lẻ**, không có cặp high-low liên tiếp. Vì vậy `codePoints()` vẫn trả năm giá trị, không nhất thiết giảm số phần tử so với `chars()`.
-- Bộ kiểm tra nhận diện **những code point values trong vùng surrogate** sau khi đã kết hợp tất cả pairs hợp lệ, nên chúng là các surrogate lẻ.
-- Ký tự U+10400 thuộc **Deseret alphabet** và được `Character.isLetter(int)` nhận diện là chữ cái. `charAt(0)` chỉ là high surrogate, nên `Character.isLetter(char)` trả false. Điều này chứng minh việc phân loại Unicode bằng từng code unit có thể sai.
-- Không kết luận “mọi code point đều sẽ biến thành một chữ cái hay emoji”. Code point có thể là dấu kết hợp, control, space, ZWJ và nhiều loại khác.
+- `malformed` has **two unpaired surrogates**, with no consecutive high-low pair. Hence `codePoints()` still emits five values, not necessarily fewer elements than `chars()`.
+- The check detects **code point values inside the surrogate range** after all valid pairs have been combined, so those remaining ones are unpaired surrogates.
+- Character `U+10400` belongs to the **Deseret alphabet** and is recognized as a letter by `Character.isLetter(int)`. `charAt(0)` is only the high surrogate, so `Character.isLetter(char)` returns false. This proves Unicode classification per code unit can be wrong.
+- Do not conclude "every code point turns into a letter or emoji." A code point may be a combining mark, control character, space, ZWJ, and many other categories.
 
-### 8.2. `Character.isValidCodePoint` không đủ để validate scalar value
+### 8.2. `Character.isValidCodePoint` Is Not Enough to Validate Scalar Values
 
-`Character.isValidCodePoint` kiểm tra liệu số nằm trong khoảng Unicode code point, nhưng vùng surrogate vẫn nằm trong khoảng này. Do đó nên kiểm tra thêm:
+`Character.isValidCodePoint` checks whether a number falls in the Unicode code point range, yet the surrogate range lies within that range. Therefore check additionally:
 
 ```java
 static boolean isUnicodeScalarValue(int cp) {
@@ -452,37 +452,37 @@ static boolean isUnicodeScalarValue(int cp) {
 }
 ```
 
-Đây là **method bên trong class**. Nếu dùng trên một stream codePoints từ String, các surrogate lẻ sẽ bị phát hiện. Đừng loại bỏ chúng âm thầm trong một giao thức cần roundtrip nguyên vẹn; hãy đưa ra chính sách rõ: từ chối input, thay `U+FFFD` hoặc báo lỗi có vị trí.
+This is a **method inside a class**. Used over a `codePoints()` stream from a `String`, unpaired surrogates will be caught. Do not silently strip them in a protocol requiring exact round-trips; define a clear policy: reject input, replace with `U+FFFD`, or report an error with position.
 
-## 9. Cắt chuỗi theo code point không giống cắt theo code unit
+## 9. Slicing Strings by Code Point Differs from Slicing by Code Unit
 
-Với API `substring(start,end)`:
+With the `substring(start,end)` API:
 
-- `start`/`end` là **UTF-16 indices**.
-- Nếu đặt ranh giới ở giữa high/low surrogate, phần bên trái/phải có thể chứa unpaired surrogate.
-- `String.offsetByCodePoints(index, n)` hỗ trợ chuyển n code points thành số units cần tiến.
-- `String.codePointCount(start,end)` đếm code points trong một **vùng code units**; unpaired surrogates được tính riêng.
-- `Character.charCount(cp)` cho biết một point cần bao nhiêu units, nhưng **không phân nhóm grapheme**.
+- `start`/`end` are **UTF-16 indices**.
+- Placing a boundary between a high and low surrogate leaves an unpaired surrogate in the left/right piece.
+- `String.offsetByCodePoints(index, n)` converts `n` code points into the number of units to advance.
+- `String.codePointCount(start,end)` counts code points in a **UTF-16 code unit range**; unpaired surrogates are counted individually.
+- `Character.charCount(cp)` tells how many units one point needs, but **does not group graphemes**.
 
-### 9.1. Ví dụ cắt hai code points
+### 9.1. Example: Slicing Two Code Points
 
 ```java
 String s = "A\uD83D\uDE00B";
 
 int end = s.offsetByCodePoints(0, 2);
 String twoPoints = s.substring(0, end);
-// twoPoints chứa A và emoji, end = 3.
+// twoPoints contains A and emoji, end = 3.
 ```
 
-Đây là đoạn trong phương thức.
+This is a method-body snippet.
 
-**Cảnh báo:** `twoPoints` có hai code points nhưng có thể vẫn không bằng hai ký tự người dùng thấy nếu có combining marks/emoji ZWJ. `offsetByCodePoints` giải quyết vấn đề **cắt đôi surrogate**, không tự giải quyết **grapheme clusters**.
+**Warning:** `twoPoints` has two code points, yet might still not equal two user-perceived characters if combining marks or ZWJ emojis are present. `offsetByCodePoints` solves **splitting a surrogate**, not **grapheme clusters**.
 
-### 9.2. Cắt theo giới hạn UTF-16 units
+### 9.2. Slicing by UTF-16 Unit Limit
 
-Một số hệ thống chỉ định giới hạn lưu trữ theo số UTF-16 units. Khi phải chia thành các phần không quá `maxUnits` nhưng vẫn bảo toàn surrogate pair, có thể điều chỉnh ranh giới **nếu nó nằm giữa high và low**.
+Some systems specify storage limits in UTF-16 units. When splitting into chunks of at most `maxUnits` while preserving surrogate pairs, adjust the boundary **if it falls between a high and low surrogate**.
 
-Ví dụ:
+Example:
 
 ```java
 int end = Math.min(start + maxUnits, text.length());
@@ -490,19 +490,19 @@ int end = Math.min(start + maxUnits, text.length());
 if (end < text.length()
         && Character.isHighSurrogate(text.charAt(end - 1))
         && Character.isLowSurrogate(text.charAt(end))) {
-    end--; // Lùi một unit để không cắt giữa pair.
+    end--; // Step back one unit to avoid splitting a pair.
 }
 ```
 
-Đây là **đoạn trong một phương thức**, có biến `start`/`maxUnits` hợp lệ và bảo đảm `end > start`. Nếu `maxUnits == 1` mà vị trí hiện tại là high surrogate, không thể chứa nguyên pair trong một part có capacity một unit; phải báo không thể phân chia theo ràng buộc đó hoặc thay đổi thiết kế. Với cap từ 2 trở lên, có thể phân mảnh chính xác mà không cắt pair.
+This is a **method-body snippet** with valid `start`/`maxUnits` ensuring `end > start`. If `maxUnits == 1` and the current position is a high surrogate, a whole pair cannot fit in a 1-unit chunk; you must report that splitting under that constraint is impossible or adjust the design. With a cap of 2 or more, chunks can be split cleanly without breaking pairs.
 
-### 9.3. Không chuẩn hóa đầu vào khi mục tiêu là roundtrip byte-for-byte
+### 9.3. Do Not Normalize Input When Byte-for-Byte Roundtrip Is Required
 
-Nếu yêu cầu lưu/ghép lại đúng chuỗi UTF-16 gốc, **không** tự gọi `Normalizer.normalize`, `trim`, `strip` hoặc thay unsupported char. Những phép đó có thể thay nội dung/dài ngắn và vi phạm đối chiếu nguyên văn. Khi cần normalize cho so sánh hoặc tìm kiếm, dùng một **giá trị dẫn xuất riêng**, giữ bản gốc nếu yêu cầu lưu trữ chính xác.
+If the requirement is storing/reassembling the exact original UTF-16 string, **do not** automatically call `Normalizer.normalize`, `trim`, `strip`, or replace unsupported characters. Those operations can alter content/length and break exact comparison. When normalization is needed for search or comparison, use a **separate derived value**, keeping the original if exact storage is required.
 
-## 10. Java 17+ runnable: Chia đoạn UTF-16 mà không xé surrogate pair
+## 10. Runnable Java 17+: Splitting UTF-16 Chunks Without Breaking Surrogate Pairs
 
-Tạo file **`Utf16SafeChunksDemo.java`**:
+Create the file **`Utf16SafeChunksDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -569,7 +569,7 @@ public class Utf16SafeChunksDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 Utf16SafeChunksDemo.java
@@ -587,24 +587,24 @@ Exact roundtrip: true
 Sizes fit: true
 ```
 
-Giải thích:
+Explanation:
 
-1. Chuỗi gốc có bốn units: A, high, low, B.
-2. Nếu cắt mỗi hai units một cách máy móc, phần đầu kết thúc ở **high surrogate**. Hàm nhận diện ranh giới này và **lùi về một unit**.
-3. Ba đoạn chứa A, emoji, B; emoji có hai units nên vừa maxUnits=2.
-4. Ghép bằng `String.join("", parts)` tái tạo nguyên văn chuỗi gốc, không thêm separator.
-5. Code này **không bảo vệ grapheme clusters** như dấu kết hợp hoặc emoji ZWJ; chỉ bảo vệ cặp surrogate.
-6. Nếu chuỗi gốc đã có surrogate lẻ, hàm không tự sửa nó. Muốn yêu cầu **UTF-16 well-formed** thì validate trước.
-7. Nếu input rỗng, trả list rỗng và ghép lại vẫn đúng. Nếu đầu vào null, phương thức sẽ ném NullPointerException; ứng dụng có thể xác thực rõ trước khi gọi.
+1. The original string has four units: A, high, low, B.
+2. Splitting blindly every two units would end the first chunk on the **high surrogate**. The function detects that boundary and **steps back one unit**.
+3. The three chunks contain A, emoji, and B; the emoji takes two units, fitting `maxUnits=2`.
+4. Joining with `String.join("", parts)` reproduces the original string verbatim without inserting separators.
+5. This code **does not protect grapheme clusters** such as combining marks or ZWJ emojis; it only protects surrogate pairs.
+6. If the original string already contains unpaired surrogates, the function does not fix them. To enforce **well-formed UTF-16**, validate beforehand.
+7. If input is empty, it returns an empty list and reassembly still succeeds. If input is null, the method throws `NullPointerException`; applications can validate explicitly before calling.
 
-## 11. UTF-16 vs UTF-8: Tại sao Base64 không bắt đầu bằng `chars()`?
+## 11. UTF-16 vs. UTF-8: Why Base64 Does Not Start with `chars()`
 
-Trong nhóm học *Chuỗi và Base64*, phải phân biệt hai tầng:
+In the *Strings and Base64* topic, distinguish two layers:
 
-1. **Text / String:** Dữ liệu ký tự bên trong Java biểu diễn qua UTF-16 code units.
-2. **Bytes:** Dữ liệu xuất ra file, HTTP, network và đầu vào cho Base64 phải được **encode theo charset cụ thể**, ví dụ UTF-8.
+1. **Text / String:** Character data inside Java is represented via UTF-16 code units.
+2. **Bytes:** Data written to files, HTTP, networks, and input to Base64 must be **encoded with an explicit charset**, such as UTF-8.
 
-**Base64 là mã hóa byte thành ký tự ASCII**, không phải phép biến mỗi Unicode character thành một Base64 character. Vì vậy quy trình chuẩn:
+**Base64 encodes bytes into ASCII characters**, not each Unicode character into a Base64 character. Therefore the standard pipeline is:
 
 ```text
 String (UTF-16 model in Java)
@@ -618,7 +618,7 @@ byte[] UTF-8
 ASCII Base64 text
 ```
 
-Giải mã làm theo chiều ngược:
+Decoding runs in reverse:
 
 ```text
 Base64 text
@@ -632,7 +632,7 @@ UTF-8 bytes
 String
 ```
 
-**Không** viết:
+**Do not** write:
 
 ```java
 byte[] wrong = text.chars()
@@ -640,28 +640,28 @@ byte[] wrong = text.chars()
         .collect(...);
 ```
 
-Đây là **phản ví dụ dạng pseudocode**, chưa có collector có kiểu phù hợp, và logic cắt bỏ bits cao là sai. Ép từng UTF-16 unit sang byte không tạo UTF-8. Với emoji `D83D DE00`, nếu cast thành byte, bạn sẽ mất thông tin và không thể roundtrip.
+This is a **pseudocode counter-example** without a properly typed collector, and the logic of truncating high bits is wrong. Casting each UTF-16 unit to `byte` does not produce UTF-8. For emoji `D83D DE00`, casting to byte loses data and breaks round-tripping.
 
-### 11.1. Byte count khác code unit count
+### 11.1. Byte Count Differs from Code Unit Count
 
-`"A😀ế"` ở dạng code points đã tổ hợp có:
+`"A😀ế"` in precomposed code points has:
 
 - UTF-16 units: **4**.
 - Unicode code points: **3**.
 - UTF-8 bytes: **8**.
-- Base64 output length: **12 ASCII characters** (8 bytes được Base64 encode với padding).
+- Base64 output length: **12 ASCII characters** (8 bytes Base64-encoded with padding).
 
-Không suy luận giới hạn byte database hoặc HTTP payload từ `String.length()` nếu protocol ghi rõ **UTF-8 bytes**.
+Do not infer database byte limits or HTTP payload sizes from `String.length()` when the protocol specifies **UTF-8 bytes**.
 
-### 11.2. Unpaired surrogate khi encode
+### 11.2. Unpaired Surrogates When Encoding
 
-Java `String` có thể chứa surrogate lẻ, nhưng UTF-8 chuẩn không thể biểu diễn surrogate code point như một Unicode scalar value hợp lệ. Các encoder thường có **replacement policy** cho input malformed; chúng có thể thay dữ liệu hỏng thay vì roundtrip chính xác.
+A Java `String` can contain unpaired surrogates, whereas standard UTF-8 cannot represent a surrogate code point as a valid Unicode scalar value. Encoders often apply a **replacement policy** to malformed input; they may replace corrupted data rather than round-tripping accurately.
 
-Nếu ứng dụng yêu cầu an toàn dữ liệu, dùng `CharsetEncoder` với `CodingErrorAction.REPORT` để **phát hiện malformed/unmappable input** và xử lý theo policy, hoặc kiểm tra surrogate lẻ trước khi encode. Không tin rằng `String.getBytes(UTF_8)` luôn bảo toàn code units malformed.
+If the application requires data integrity, use `CharsetEncoder` with `CodingErrorAction.REPORT` to **detect malformed/unmappable input** and handle it per policy, or check for unpaired surrogates before encoding. Do not trust `String.getBytes(UTF_8)` to always preserve malformed code units.
 
-## 12. Java 17+ runnable: UTF-8 và Base64 với emoji
+## 12. Runnable Java 17+: UTF-8 and Base64 with Emoji
 
-Tạo file **`Utf8Base64RoundTripDemo.java`**:
+Create the file **`Utf8Base64RoundTripDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -696,7 +696,7 @@ public class Utf8Base64RoundTripDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 Utf8Base64RoundTripDemo.java
@@ -713,57 +713,57 @@ UTF-16 units: 4
 UTF-8 byte count: 8
 ```
 
-**Điểm cần hiểu:**
+**Key points to understand:**
 
-- Byte `0x41` là A.
-- Dãy `F0 9F 98 80` mã hóa emoji `U+1F600` theo UTF-8.
-- Dãy `E1 BA BF` mã hóa chữ `ế` đã tổ hợp `U+1EBF`.
-- Base64 của **tám byte thực** được kiểm tra bằng roundtrip.
-- Toán tử `& 0xFF` dùng khi chuyển Java `byte` signed thành số 0..255 để in hex, khác với `char` vốn không dấu 16-bit.
-- Chuỗi Base64 có thể được chứa trong Java `String`, nhưng nó là **representation ASCII của bytes**, không phải representation gốc của văn bản Unicode.
-- Nếu charset encode/decode không khớp, các ký tự ngoài ASCII có thể bị lỗi dù Base64 encoder/decoder tự hoạt động chính xác.
+- Byte `0x41` is A.
+- Sequence `F0 9F 98 80` encodes emoji `U+1F600` in UTF-8.
+- Sequence `E1 BA BF` encodes precomposed letter `ế` `U+1EBF`.
+- Base64 of the **eight actual bytes** is verified by round-trip.
+- `& 0xFF` converts Java's signed `byte` into 0..255 for hex printing, unlike `char`, which is already unsigned 16-bit.
+- A Base64 string can be held in a Java `String`, yet it is an **ASCII representation of bytes**, not the native representation of Unicode text.
+- If encode/decode charsets mismatch, non-ASCII characters may break even though the Base64 encoder/decoder itself works correctly.
 
-## 13. Combining marks: Code point chưa chắc là một chữ người dùng thấy
+## 13. Combining Marks: A Code Point Is Not Necessarily One Visible Character
 
-Unicode cho phép cùng một nội dung nhìn giống nhau được biểu diễn bằng nhiều sequence khác nhau.
+Unicode allows visually similar text to be represented by different sequences.
 
-Ví dụ:
+Example:
 
 ```java
-String composed = "\u00E9";   // é đã tổ hợp, 1 code point.
+String composed = "\u00E9";   // precomposed é, 1 code point.
 String decomposed = "e\u0301"; // e + combining acute, 2 code points.
 ```
 
-Hai chuỗi thường hiển thị gần như giống nhau, nhưng:
+Both strings usually render nearly identically, yet:
 
-- `composed.equals(decomposed)` là **false**, vì các UTF-16 units khác nhau.
+- `composed.equals(decomposed)` is **false**, because UTF-16 units differ.
 - `composed.length() == 1`, `decomposed.length() == 2`.
 - `composed.codePoints().count() == 1`, `decomposed.codePoints().count() == 2`.
-- `Normalizer.normalize(..., Normalizer.Form.NFC)` có thể chuyển chúng về dạng chuẩn để so sánh theo một chính sách Unicode normalization.
-- Việc normalize thay đổi dữ liệu nên không dùng khi yêu cầu lưu/khôi phục nguyên văn.
+- `Normalizer.normalize(..., Normalizer.Form.NFC)` can convert them to canonical form for comparison under a Unicode normalization policy.
+- Normalization changes data, so do not use it when verbatim storage/recovery is required.
 
-### 13.1. Grapheme cluster còn phức tạp hơn dấu kết hợp
+### 13.1. Grapheme Clusters Are More Complex Than Combining Marks
 
-Emoji `👩🏽‍💻` gồm:
+Emoji `👩🏽‍💻` consists of:
 
 - `U+1F469` — woman.
 - `U+1F3FD` — skin tone modifier.
 - `U+200D` — zero-width joiner.
 - `U+1F4BB` — laptop.
 
-Có bốn code points và bảy UTF-16 units, nhưng thường render như một **emoji sequence duy nhất**. Tách sau bất kỳ code point nào cũng có thể làm ý nghĩa hiển thị thay đổi.
+It has four code points and seven UTF-16 units, yet typically renders as a **single emoji sequence**. Splitting after any code point can change the displayed meaning.
 
-Nếu ứng dụng có cursor, backspace, cắt tên hiển thị theo "ký tự", input method hoặc text editor, hãy nghiên cứu **extended grapheme clusters** theo Unicode UAX #29. Trong Java, `java.text.BreakIterator` hỗ trợ phân đoạn text, nhưng mức hỗ trợ các emoji ZWJ sequences cụ thể có thể phụ thuộc JDK/Unicode version; muốn tuân thủ quy tắc hiện đại cho đầy đủ trường hợp, cần kiểm thử dữ liệu thực hoặc dùng thư viện Unicode cập nhật tương ứng (chẳng hạn ICU4J nếu ứng dụng chấp nhận dependency).
+If an application handles cursors, backspace, truncating display names by "characters," input methods, or text editors, study **extended grapheme clusters** per Unicode UAX #29. In Java, `java.text.BreakIterator` supports text segmentation, though support for specific ZWJ emoji sequences can depend on JDK/Unicode version; for modern compliance across all cases, test with real data or use an up-to-date Unicode library (such as ICU4J if the application accepts the dependency).
 
-**Không** lấy `codePoints().count()` làm số "ký tự người dùng nhìn thấy" khi UI có emoji phức hợp.
+**Do not** treat `codePoints().count()` as the number of "user-perceived characters" when UI includes composite emojis.
 
-### 13.2. Normalize không phải transliterate
+### 13.2. Normalization Is Not Transliteration
 
-`Normalizer.normalize(text, Form.NFC)` **không** đồng nghĩa bỏ dấu tiếng Việt hay chuyển mọi ký tự thành ASCII. Nó giải quyết canonical/compatibility normalization theo form được chọn; hành vi tìm kiếm "không dấu" cần thiết kế khác, cẩn thận ngôn ngữ và nghiệp vụ. Với dữ liệu định danh, password, chữ ký số hoặc hash, normalization có thể thay bytes và vì vậy cần một policy đã được thống nhất trước.
+`Normalizer.normalize(text, Form.NFC)` **does not** strip Vietnamese diacritics or convert all characters to ASCII. It handles canonical/compatibility normalization according to the selected form; "accent-insensitive" search requires a separate design sensitive to language and domain rules. For identifiers, passwords, digital signatures, or hashes, normalization can alter bytes and therefore needs an agreed-upon policy upfront.
 
-## 14. Java 17+ runnable: Normalization và emoji sequence
+## 14. Runnable Java 17+: Normalization and Emoji Sequences
 
-Tạo file **`UnicodeNormalizationDemo.java`**:
+Create the file **`UnicodeNormalizationDemo.java`**:
 
 ```java
 import java.text.Normalizer;
@@ -799,7 +799,7 @@ public class UnicodeNormalizationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 UnicodeNormalizationDemo.java
@@ -816,28 +816,28 @@ Decomposed units/points: 2/2
 Emoji units/points: 7/4
 ```
 
-**Vì sao đáng chú ý:** Một pipeline thống kê dùng `chars().count()` hoặc `codePoints().count()` để giới hạn tên người dùng có thể đối xử khác nhau với hai chuỗi nhìn giống nhau; một trình soạn thảo dùng substring theo codepoint cũng có thể tách emoji ZWJ thành các thành phần không mong muốn. Phải xác định **đơn vị đo và chính sách normalization** theo nghiệp vụ trước khi chọn API.
+**Why this matters:** A statistics pipeline using `chars().count()` or `codePoints().count()` to cap username length can treat two visually identical strings differently; an editor using code-point substring can split a ZWJ emoji into unwanted pieces. Define **measurement units and normalization policy** per business rules before selecting an API.
 
-## 15. StringBuilder và CharSequence mutable: Late binding, không sửa khi đang duyệt
+## 15. StringBuilder and Mutable CharSequences: Late Binding, Do Not Mutate During Traversal
 
-`CharSequence.chars()` và `codePoints()` không buộc phải chụp snapshot nội dung ngay lúc gọi. Theo Javadoc, stream **liên kết khi terminal operation bắt đầu**. Với `StringBuilder` (mutable), điều này có nghĩa có thể thấy dữ liệu thêm **trước** khi terminal operation bắt đầu.
+`CharSequence.chars()` and `codePoints()` are not required to snapshot content at call time. Per the Javadoc, the stream **binds when the terminal operation starts**. With `StringBuilder` (mutable), this means data appended **before** the terminal operation starts can be seen.
 
-Ví dụ:
+Example:
 
 ```java
 StringBuilder builder = new StringBuilder("AB");
 
-IntStream pending = builder.chars(); // Chưa duyệt.
+IntStream pending = builder.chars(); // Not traversed yet.
 builder.append("C");
 
-long size = pending.count(); // Có thể thấy nội dung ABC.
+long size = pending.count(); // May observe ABC.
 ```
 
-Đây là đoạn trong phương thức; `IntStream` import từ `java.util.stream.IntStream`. Theo contract về late binding, việc append **trước terminal operation** là khác với việc thay đổi **trong khi đang duyệt**.
+This is a method-body snippet; `IntStream` is imported from `java.util.stream.IntStream`. Under late-binding semantics, appending **before the terminal operation** is different from modifying **while traversing**.
 
-### 15.1. Sửa trong terminal operation: Không có kết quả được đảm bảo
+### 15.1. Mutating Inside a Terminal Operation: No Guaranteed Result
 
-Đừng làm:
+Do not do:
 
 ```java
 StringBuilder builder = new StringBuilder("ABC");
@@ -845,11 +845,11 @@ StringBuilder builder = new StringBuilder("ABC");
 builder.chars().forEach(c -> builder.append('!'));
 ```
 
-Đây là **phản ví dụ nguy hiểm**, không chạy: callback sửa chính sequence đang bị duyệt. Javadoc ghi kết quả không được xác định. Nó có thể gây số phần tử tăng, vòng lặp bất thường hoặc hành vi khác theo implementation; không thể dựa vào một output mong muốn.
+This is a **dangerous counter-example**—do not run it: the callback mutates the very sequence being traversed. Javadoc specifies the result is undefined. It can grow element count, loop abnormally, or vary by implementation; you cannot rely on any expected output.
 
-### 15.2. Chụp snapshot cho dữ liệu mutable
+### 15.2. Taking a Snapshot for Mutable Data
 
-Khi muốn xử lý một giá trị ổn định:
+When you want to process a stable value:
 
 ```java
 String snapshot = builder.toString();
@@ -857,25 +857,25 @@ String snapshot = builder.toString();
 long count = snapshot.codePoints().count();
 ```
 
-Đây là đoạn trong phương thức. `String` là bất biến, nên những thay đổi về sau của builder không làm snapshot đổi theo.
+This is a method-body snippet. `String` is immutable, so later changes to `builder` do not affect `snapshot`.
 
-**Lưu ý concurrency:** Nếu thread khác đang sửa `StringBuilder` **đồng thời với việc gọi `toString()`**, quá trình tạo snapshot vẫn cần bảo vệ theo cơ chế đồng bộ/ownership; `StringBuilder` không thread-safe. `StringBuffer` có các phương thức synchronized nhưng vẫn phải hiểu compound operations và cách lấy snapshot đúng với ứng dụng.
+**Concurrency note:** If another thread modifies `StringBuilder` **concurrently with calling `toString()`**, creating the snapshot still requires synchronization/ownership protection; `StringBuilder` is not thread-safe. `StringBuffer` has synchronized methods, yet you still must understand compound operations and how to obtain a consistent snapshot for the application.
 
-### 15.3. Không reuse một stream
+### 15.3. Do Not Reuse a Stream
 
-`IntStream` là pipeline dùng **một lần** khi đã gọi terminal operation. Không viết:
+`IntStream` is a **single-use** pipeline once a terminal operation is invoked. Do not write:
 
 ```java
 IntStream stream = text.chars();
 long n = stream.count();
-int sum = stream.sum(); // IllegalStateException: stream đã dùng.
+int sum = stream.sum(); // IllegalStateException: stream already operated upon.
 ```
 
-Đây là phản ví dụ; `text` được khai báo ở scope ngoài. Khi cần nhiều phép thống kê, tạo stream mới hoặc dùng mảng/snapshot đã materialize. `chars()` rẻ đối với nhiều use case, nhưng không nên lặp qua text lớn rất nhiều lần khi một lượt duyệt có thể tính các chỉ số.
+This is a counter-example; `text` is declared in outer scope. When multiple metrics are needed, create a new stream or materialize an array/snapshot. `chars()` is cheap for many use cases, yet avoid scanning very large text repeatedly when one pass can compute the metrics.
 
-## 16. Java 17+: Late binding và snapshot
+## 16. Java 17+: Late Binding and Snapshot
 
-Tạo file **`MutableCharSequenceDemo.java`**:
+Create the file **`MutableCharSequenceDemo.java`**:
 
 ```java
 import java.util.stream.IntStream;
@@ -904,7 +904,7 @@ public class MutableCharSequenceDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 MutableCharSequenceDemo.java
@@ -919,17 +919,17 @@ Snapshot: ABC
 Current: ABCD
 ```
 
-Diễn giải:
+Interpretation:
 
-1. `pending` được tạo khi builder còn `AB`, nhưng terminal operation chạy **sau** append `C`.
-2. Chuỗi `observed` thu được là `ABC` vì stream late-binding.
-3. `snapshot` là `String` bất biến đại diện cho `ABC`; builder sau đó thay đổi thành `ABCD`, snapshot vẫn giữ nguyên.
-4. Demo thực hiện tất cả thay đổi **tuần tự trước hoặc sau khi terminal operation**, không cố gây concurrent modification không xác định.
-5. Nếu cần dữ liệu text nhất quán giữa nhiều thread, dùng đồng bộ/ownership hoặc copy được thực hiện tại một thời điểm hợp lệ; đừng dựa vào việc `chars()` tự lock sequence.
+1. `pending` was created while the builder held `AB`, yet the terminal operation ran **after** appending `C`.
+2. `observed` gets `ABC` due to late-binding.
+3. `snapshot` is an immutable `String` representing `ABC`; when the builder subsequently changes to `ABCD`, `snapshot` remains unchanged.
+4. The demo performs all changes **sequentially before or after the terminal operation**, avoiding undefined concurrent modification.
+5. If consistent text data is needed across threads, use synchronization/ownership or a copy taken at a valid point; do not rely on `chars()` to lock the sequence.
 
-## 17. Phân loại Unicode: `Character` nhận `int` hay `char`?
+## 17. Unicode Classification: Should `Character` Take `int` or `char`?
 
-Các phương thức `Character` có overload nhận `char` hoặc `int`. Với text có supplementary letters, overload `int` làm việc với **code point đầy đủ**:
+`Character` methods have overloads taking `char` or `int`. For text with supplementary letters, the `int` overload operates on the **full code point**:
 
 ```java
 String letter = "\uD801\uDC00"; // U+10400.
@@ -941,9 +941,9 @@ boolean byCodeUnit =
         Character.isLetter(letter.charAt(0)); // false
 ```
 
-Đây là đoạn trong phương thức. `Character.isLetter(char)` chỉ thấy high surrogate; nó không nhìn đủ hai code units để suy ra chữ cái ngoài BMP.
+This is a method-body snippet. `Character.isLetter(char)` sees only the high surrogate; it cannot see both code units to infer a non-BMP letter.
 
-**Khuyến nghị cho Unicode classification:**
+**Recommended for Unicode classification:**
 
 ```java
 long letters = text.codePoints()
@@ -951,18 +951,18 @@ long letters = text.codePoints()
         .count();
 ```
 
-Đây là đoạn trong phương thức; `text` là `String`. `Character.isLetter(int)` nhận code point, có thể phân loại supplementary letter tốt hơn.
+This is a method-body snippet; `text` is a `String`. `Character.isLetter(int)` accepts a code point and classifies supplementary letters properly.
 
-**Nhưng cũng phải hiểu giới hạn:**
+**Also understand the limitations:**
 
-- Dấu kết hợp có thể không được `Character.isLetter` phân loại là một letter độc lập.
-- `isLetter` không có nghĩa một grapheme, một từ hoặc một tên người hợp lệ.
-- Các quy tắc case mapping của cả chuỗi (ví dụ chuyển một ký tự thành nhiều ký tự tùy locale/case mapping) không được bảo đảm đầy đủ khi chỉ gọi `Character.toUpperCase(int)` cho từng code point.
-- Với biến đổi chuỗi người dùng theo ngôn ngữ, cân nhắc `String.toUpperCase(Locale.ROOT)` hoặc locale thích hợp và policy normalization/collation; không tự dựng đầy đủ Unicode case folding từ `chars().map(Character::toUpperCase)`.
+- Combining marks may not be classified as standalone letters by `Character.isLetter`.
+- `isLetter` does not imply a valid grapheme, word, or personal name.
+- Full-string case mapping rules (e.g., one character expanding into multiple characters depending on locale/case mapping) are not fully handled by calling `Character.toUpperCase(int)` code-point by code-point.
+- For language-aware string transformations, consider `String.toUpperCase(Locale.ROOT)` or an appropriate locale along with normalization/collation policies; do not attempt full Unicode case folding using `chars().map(Character::toUpperCase)`.
 
-### 17.1. Không filter từng surrogate như ký tự riêng
+### 17.1. Do Not Filter Individual Surrogates as Separate Characters
 
-Một đoạn:
+A snippet like:
 
 ```java
 String s = "\uD83D\uDE00";
@@ -970,24 +970,24 @@ s.chars()
         .filter(c -> !Character.isSurrogate((char) c));
 ```
 
-là **phản ví dụ** nếu mục tiêu là giữ emoji. Cả hai code units của emoji đều thuộc surrogate range nên phép filter này **loại bỏ toàn emoji**, trong khi `s.codePoints()` có một phần tử `0x1F600`.
+is a **counter-example** if the goal is preserving emojis. Both code units of an emoji lie in the surrogate range, so this filter **strips the entire emoji**, whereas `s.codePoints()` yields one element `0x1F600`.
 
-Khi muốn **xác thực** thay vì xóa dữ liệu, kiểm tra malformed surrogate và thông báo lỗi; không lọc vô điều kiện các code units vì có thể phá hủy những cặp hợp lệ.
+When you want to **validate** rather than silently delete data, check for malformed surrogates and report an error; never filter code units unconditionally, as that destroys valid pairs.
 
-### 17.2. `codePoints()` không thay thế normalization, grapheme hoặc tokenizer
+### 17.2. `codePoints()` Does Not Replace Normalization, Graphemes, or Tokenizers
 
-Tách mã điểm là bước đúng để xử lý Unicode code points, nhưng nếu cần:
-- tách **từ** theo ngôn ngữ,
-- phân biệt dấu phụ,
-- phân đoạn **emoji clusters**,
-- kiểm tra độ rộng hiển thị trên terminal,
-- so sánh văn bản có canonical equivalence,
+Splitting into code points is the right step for processing Unicode code points, yet if you need to:
+- split **words** by language,
+- distinguish diacritical marks,
+- segment **emoji clusters**,
+- measure terminal display width,
+- compare canonically equivalent text,
 
-thì vẫn phải dùng API/phương pháp phù hợp riêng. `codePoints().count()` không tự biết font, locale, grapheme segmentation hay collation.
+you still need dedicated APIs/methods. `codePoints().count()` knows nothing about fonts, locales, grapheme segmentation, or collation.
 
-## 18. Kiểm tra và cắt theo UTF-16 trong hệ thống có giới hạn lưu trữ
+## 18. Checking and Slicing by UTF-16 in Storage-Limited Systems
 
-Khi một API hoặc sheet cell giới hạn số **UTF-16 units**, Java có thể dùng:
+When an API or sheet cell limits the number of **UTF-16 units**, Java can use:
 
 ```java
 static int utf16Units(String value) {
@@ -995,96 +995,96 @@ static int utf16Units(String value) {
 }
 ```
 
-Đây là method trong class. Nếu app cần chia payload thành các mảnh và muốn **mỗi mảnh không chứa nửa surrogate pair hợp lệ**, dùng thuật toán điều chỉnh ranh giới đã minh họa. Không làm thay đổi dấu tiếng Việt, emoji, khoảng trắng hoặc newline khi mục tiêu là exact reconstruction.
+This is a method inside a class. If the app must split a payload into chunks and wants **no chunk to contain half of a valid surrogate pair**, use the boundary-adjustment algorithm demonstrated earlier. Do not alter Vietnamese accents, emojis, spaces, or newlines when exact reconstruction is the goal.
 
-### 18.1. Giá trị `char` và JavaScript đều thường dùng UTF-16 units
+### 18.1. Java `char` and JavaScript Often Both Use UTF-16 Units
 
-Java `String.length()` và JavaScript string `length` đều dựa trên UTF-16 code units đối với các chuỗi thông thường. Nhưng khi giao thức kết nối Java với hệ thống khác, hãy xác nhận rõ cách hệ thống đó **đếm capacity**: một vài API coi Unicode code point, vài API coi UTF-8 bytes và một số dùng UTF-16 units.
+Java `String.length()` and JavaScript string `length` both count UTF-16 code units for ordinary strings. Still, when a protocol connects Java to another system, verify explicitly how that system **counts capacity**: some APIs count Unicode code points, some count UTF-8 bytes, and some use UTF-16 units.
 
-Đừng áp quy tắc code unit của Java cho mọi cơ sở dữ liệu hay Google Sheet mà không kiểm tra tài liệu giới hạn thực tế. Khi có giới hạn theo bytes, đo `getBytes(UTF_8).length`; khi giới hạn theo grapheme, phải phân đoạn grapheme.
+Do not apply Java's code unit rule to every database or Google Sheet without checking actual limit documentation. When limited by bytes, measure `getBytes(UTF_8).length`; when limited by graphemes, segment graphemes.
 
-### 18.2. Newline và combining marks vẫn là code units
+### 18.2. Newlines and Combining Marks Are Still Code Units
 
-`'\n'` thường một code unit; `"\r\n"` hai code units. Dấu tổ hợp Unicode là code point riêng và thường một code unit đối với combining mark trong BMP. Vì vậy cùng một đoạn text hiển thị giống nhau có thể khác độ dài do newline convention, Unicode normalization hay style emoji.
+`'\n'` is one code unit; `"\r\n"` is two code units. A Unicode combining mark is its own code point and typically one code unit for combining marks in the BMP. Thus, visually identical text can differ in length due to newline conventions, Unicode normalization, or emoji style.
 
-Nếu ghép nhiều mảnh để so sánh nguyên văn, **không tự thêm separator** giữa các mảnh. Kiểm tra `String.join("", parts).equals(original)` để xác nhận không mất ký tự/code unit.
+If concatenating chunks for verbatim comparison, **do not insert separators** between chunks. Check `String.join("", parts).equals(original)` to verify no characters/code units were lost.
 
-## 19. Unicode code point và thứ tự so sánh
+## 19. Unicode Code Points and Comparison Order
 
-`String.compareTo` và một phép so sánh tuần tự trên từng `char` thường xét các **UTF-16 units**. Với supplementary code point, thứ tự code unit có thể khác thứ tự **giá trị số code point** đối với một số ký tự BMP.
+`String.compareTo` and sequential comparison over `char` values generally compare **UTF-16 units**. With supplementary code points, code-unit order can differ from **numeric code-point order** relative to certain BMP characters.
 
-Ví dụ `U+10000` biểu diễn high surrogate `D800`, và BMP `U+E000` có giá trị code unit E000. So `D800 < E000` theo UTF-16 units, nhưng `U+10000 > U+E000` khi so numeric code points. Nếu nghiệp vụ yêu cầu Unicode code point order hay collation theo ngôn ngữ, không suy luận từ `String.compareTo` rằng nó có cùng thứ tự.
+For example, `U+10000` has high surrogate `D800`, and BMP `U+E000` has code unit value `E000`. Comparing UTF-16 units gives `D800 < E000`, whereas comparing numeric code points gives `U+10000 > U+E000`. If business logic requires Unicode code point order or language-specific collation, do not assume `String.compareTo` shares that order.
 
-**Khi nào cần quan tâm?** Sort tên người theo locale, tìm kiếm không phân biệt hoa/thường, indexing văn bản nhiều ngôn ngữ và lexical protocol có định nghĩa rõ. Với collation, dùng `Collator` theo locale và kiểm thử Unicode version, không viết một comparator ngây thơ lấy `chars().sum()`.
+**When does this matter?** Locale-aware sorting of names, case-insensitive search, multilingual indexing, and explicitly defined lexical protocols. For collation, use `Collator` with a locale and test against the Unicode version, rather than writing a naive comparator using `chars().sum()`.
 
-### 19.1. Normalization trong so sánh
+### 19.1. Normalization in Comparisons
 
-Hai chuỗi nhìn giống nhau có thể có code units khác nhau. Nếu nghiệp vụ yêu cầu canonical equivalence, có thể normalize trước khi so sánh. Nhưng **không phải mọi biến đổi Unicode đều là canonical equivalence**: case folding, compatibility decomposition, dấu tiếng Việt và phân biệt ngôn ngữ có chính sách riêng.
+Two visually identical strings can have different code units. If business logic requires canonical equivalence, normalize before comparing. However, **not every Unicode transformation is canonical equivalence**: case folding, compatibility decomposition, Vietnamese accents, and language distinctions have separate policies.
 
-Trong dữ liệu an ninh, identifiers và chữ ký điện tử, thay đổi normalization **sau khi ký hoặc hash** sẽ thay bytes; policy phải được chốt từ đầu và áp dụng nhất quán.
+In security data, identifiers, and digital signatures, changing normalization **after signing or hashing** changes the bytes; the policy must be decided upfront and applied consistently.
 
-## 20. Bảng lỗi phổ biến và cách sửa
+## 20. Common Mistakes and Fixes Table
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| `chars().count()` để đếm "ký tự hiển thị" | Đếm UTF-16 units, emoji có thể cần hai units | Dùng grapheme segmentation nếu yêu cầu UI |
-| `chars().count()` để đếm Unicode points | Cặp surrogate được tính thành hai | Dùng `codePoints().count()` hoặc `codePointCount` |
-| `codePoints().count()` để đếm graphemes | ZWJ/combining marks có nhiều code points | Dùng Unicode grapheme segmentation |
-| `String.length()` để giới hạn UTF-8 bytes | Bytes khác units | Dùng `getBytes(UTF_8).length`/encoder |
-| `(byte) value` từ `chars()` rồi Base64 | Cắt bỏ bits cao, không phải UTF-8 | Encode text sang bytes trước |
-| `charAt(i)` để lấy emoji | Chỉ trả một UTF-16 unit | Dùng `codePointAt(index)` và offset |
-| `substring(0,n)` để lấy n code points | n đang là UTF-16 index | Dùng `offsetByCodePoints` |
-| `codePointAt(i+1)` để bước một code point | Bước có thể rơi giữa cặp | Dùng `Character.charCount(cp)`/`offsetByCodePoints` |
-| `Character.isLetter(char)` cho ký tự supplementary | char chứa một nửa pair | Dùng overload `isLetter(int)` |
-| Filter loại surrogate từ `chars` | Xóa cả emoji hợp lệ | Xác thực pair, không lọc tùy tiện |
-| Tin `codePoints()` luôn xuất valid scalar values | Unpaired surrogate vẫn xuất hiện | Kiểm tra range `D800..DFFF` |
-| `isValidCodePoint(cp)` để loại surrogate lẻ | Range check này không đồng nghĩa scalar check | Loại thêm surrogate range |
-| Dùng `Normalizer` cho exact roundtrip | Có thể đổi code units | Lưu bản gốc; normalize bản dẫn xuất |
-| Sửa `StringBuilder` khi terminal operation duyệt | Contract không xác định | Lấy snapshot ổn định |
-| Tạo `IntStream` rồi dùng hai terminal operations | Stream đã được consume | Tạo stream mới hoặc materialize |
-| Giả định UTF-16 code unit luôn là một glyph | Font/grapheme phức tạp | Tách logic rendering khỏi encoding |
-| Tin mã UTF-8 luôn từ 1 byte/code point | Ngoài ASCII có 2-4 bytes | Encode và đo bytes |
-| Dùng `chars().parallel()` cho parser trạng thái | Index/state theo sequence và side effects khó an toàn | Ưu tiên ordered/sequential, không mutate |
-| Đếm emoji ZWJ bằng `codePoints().count()` | Một emoji sequence có nhiều points | Sử dụng grapheme rules |
-| Tính hash/an ninh bằng code units rồi coi tương đương Unicode canonically | Khác representation | Quy định normalization/canonicalization |
-| Nhầm Java Unicode escapes với bytes nguồn | Escape là cú pháp mã nguồn Java, không phải encoding payload | Mã hóa text rõ bằng charset |
+| `chars().count()` to count "visible characters" | Counts UTF-16 units; emojis can take two units | Use grapheme segmentation for UI requirements |
+| `chars().count()` to count Unicode points | Surrogate pairs are counted as two | Use `codePoints().count()` or `codePointCount` |
+| `codePoints().count()` to count graphemes | ZWJ/combining marks have multiple code points | Use Unicode grapheme segmentation |
+| `String.length()` to bound UTF-8 bytes | Bytes differ from units | Use `getBytes(UTF_8).length` / encoder |
+| `(byte) value` from `chars()` then Base64 | Truncates high bits; not UTF-8 | Encode text to bytes first |
+| `charAt(i)` to retrieve an emoji | Returns only one UTF-16 unit | Use `codePointAt(index)` and offsets |
+| `substring(0,n)` to take `n` code points | `n` is a UTF-16 index | Use `offsetByCodePoints` |
+| `codePointAt(i+1)` to step one code point | Step may land in the middle of a pair | Use `Character.charCount(cp)` / `offsetByCodePoints` |
+| `Character.isLetter(char)` for supplementary chars | `char` holds only half of the pair | Use the `isLetter(int)` overload |
+| Filtering out surrogates from `chars` | Deletes valid emojis too | Validate pairs; do not filter blindly |
+| Assuming `codePoints()` always emits valid scalar values | Unpaired surrogates still appear | Check the `D800..DFFF` range |
+| `isValidCodePoint(cp)` to reject unpaired surrogates | Range check is not a scalar check | Also exclude the surrogate range |
+| Using `Normalizer` for exact roundtrip | Can change code units | Store the original; normalize a derived copy |
+| Mutating `StringBuilder` during terminal stream traversal | Contract is undefined | Take a stable snapshot |
+| Creating an `IntStream` and running two terminal ops | Stream is already consumed | Create a fresh stream or materialize |
+| Assuming a UTF-16 code unit is always one glyph | Complex fonts/graphemes exist | Separate rendering logic from encoding |
+| Assuming UTF-8 is always 1 byte/code point | Non-ASCII takes 2–4 bytes | Encode and measure bytes |
+| Using `chars().parallel()` for a stateful parser | Sequence indices/state and side effects are hard to keep safe | Prefer ordered/sequential, avoid mutation |
+| Counting ZWJ emojis with `codePoints().count()` | One emoji sequence spans multiple points | Use grapheme rules |
+| Hashing/security checks on code units assuming canonical Unicode equivalence | Different representations exist | Define normalization/canonicalization |
+| Confusing Java Unicode escapes with source bytes | Escapes are Java source syntax, not payload encoding | Encode text explicitly with a charset |
 
-## 21. Checklist kiểm thử cho `CharSequence.chars()`
+## 21. Testing Checklist for `CharSequence.chars()`
 
-Kiểm thử nên có ít nhất các trường hợp sau:
+Tests should include at least the following cases:
 
-- [ ] Chuỗi rỗng: `length == chars.count == codePoints.count == 0`.
-- [ ] ASCII thuần: từng code unit trùng từng code point, nhưng không suy ra quy luật cho Unicode nói chung.
-- [ ] Chữ Việt BMP đã tổ hợp: `é` hoặc `ế` thường một code unit/code point.
-- [ ] Supplementary emoji: `"😀"` có hai UTF-16 units và một code point.
-- [ ] Chuỗi pha trộn ASCII + emoji + tiếng Việt: các chỉ số và byte count khác nhau đúng.
-- [ ] High surrogate lẻ: `codePoints()` giữ mã surrogate, không biến thành emoji.
-- [ ] Low surrogate lẻ: vẫn là một int trong surrogate range.
-- [ ] High và low đứng liền nhau: `codePoints()` ghép thành một supplementary code point.
-- [ ] `Character.isLetter(int)` cho chữ supplementary và `isLetter(char)` trên high surrogate cho kết quả khác.
-- [ ] `String.offsetByCodePoints` trả chỉ số **UTF-16**, không phải số code points.
-- [ ] Cắt một cặp surrogate tại boundary bằng substring không bảo đảm text well-formed.
-- [ ] Cắt an toàn theo giới hạn UTF-16 units, roundtrip chính xác, không chèn separator.
-- [ ] Trường hợp maxUnits quá nhỏ để chứa pair: có policy từ chối hoặc thiết kế khác.
-- [ ] Combining mark: composed/decomposed có thể khác code point count.
-- [ ] Emoji ZWJ: code point count không là grapheme count.
-- [ ] Encode UTF-8 rồi Base64 và decode roundtrip với chuỗi well-formed.
-- [ ] Invalid UTF-16 khi encode phải có policy REPORT/REPLACE nhất quán.
-- [ ] `StringBuilder` thay đổi trước terminal operation có thể được thấy; thay đổi trong terminal operation là sai contract.
-- [ ] Stream không tái sử dụng cho hai terminal operations.
-- [ ] Không lấy `chars().sum()` làm checksum/bản mã Unicode hay thứ tự collation mà không có đặc tả.
-- [ ] Lưu code unit count và byte count riêng nếu một hệ thống có cả hai giới hạn.
-- [ ] Khi dùng Unicode version/BreakIterator khác nhau, kiểm thử các emoji/grapheme thực tế của UI.
+- [ ] Empty string: `length == chars.count == codePoints.count == 0`.
+- [ ] Pure ASCII: each code unit matches each code point, without generalizing that rule to Unicode overall.
+- [ ] Precomposed BMP Vietnamese letters: `é` or `ế` is typically one code unit/code point.
+- [ ] Supplementary emoji: `"😀"` has two UTF-16 units and one code point.
+- [ ] Mixed ASCII + emoji + Vietnamese string: counts and byte sizes differ accurately.
+- [ ] Isolated high surrogate: `codePoints()` preserves the surrogate value without turning it into an emoji.
+- [ ] Isolated low surrogate: remains an `int` in the surrogate range.
+- [ ] Adjacent high and low: `codePoints()` combines them into one supplementary code point.
+- [ ] `Character.isLetter(int)` for supplementary letters vs. `isLetter(char)` on the high surrogate yield different results.
+- [ ] `String.offsetByCodePoints` returns a **UTF-16 index**, not a code point count.
+- [ ] Splitting a surrogate pair at a boundary via `substring` does not ensure well-formed text.
+- [ ] Safe chunking by UTF-16 unit limit round-trips accurately without inserting separators.
+- [ ] `maxUnits` too small to hold a pair: explicit rejection policy or alternative design exists.
+- [ ] Combining marks: composed/decomposed forms can differ in code point count.
+- [ ] ZWJ emojis: code point count is not grapheme count.
+- [ ] UTF-8 then Base64 encode and roundtrip decode for well-formed strings.
+- [ ] Invalid UTF-16 during encoding has a consistent REPORT/REPLACE policy.
+- [ ] `StringBuilder` mutated before terminal operation can be observed; mutating during terminal operation violates contract.
+- [ ] Streams are not reused across two terminal operations.
+- [ ] `chars().sum()` is not used as a Unicode checksum/hash or collation order without a specification.
+- [ ] Code unit counts and byte counts are stored separately if a system enforces both limits.
+- [ ] Across Unicode versions/`BreakIterator` behaviors, test actual UI emojis/graphemes.
 
-### 21.1. Tại sao không chỉ kiểm thử một emoji?
+### 21.1. Why Not Test with Just One Emoji?
 
-Một phép thử chỉ với `U+1F600` xác minh surrogate pair nhưng **không** xác minh combining marks, ZWJ, variation selectors, skin-tone modifiers hoặc regional indicator flags. Một phép thử chỉ với tiếng Việt BMP có thể tình cờ khiến `length == codePoints.count` rồi làm người học kết luận sai rằng hai API luôn giống nhau.
+Testing only with `U+1F600` verifies surrogate pairs, yet **does not** test combining marks, ZWJ, variation selectors, skin-tone modifiers, or regional indicator flags. Testing only with BMP Vietnamese can accidentally make `length == codePoints.count` and mislead learners into thinking the two APIs are always identical.
 
-Kết hợp các test có **nhiều loại input** và mong đợi rõ số units/points/bytes. Tránh test dựa vào cách terminal render emoji vì font/OS có thể khác; so số hex/codepoint là ổn định hơn.
+Combine tests with **diverse inputs** and explicit expected unit/point/byte counts. Avoid tests depending on how a terminal renders emojis since fonts/OSes vary; comparing hex values or code points is far more stable.
 
-## 22. Java 17+: Bộ kiểm thử hợp đồng
+## 22. Java 17+: Contract Test Suite
 
-Tạo file **`CharSequenceBoundaryChecks.java`**. Đây là một chương trình kiểm thử **không phụ thuộc flag `-ea`**, vì mọi bất biến dùng `check` ném `AssertionError` nếu sai:
+Create the file **`CharSequenceBoundaryChecks.java`**. This test program **does not depend on the `-ea` flag**, because every invariant uses `check` throwing `AssertionError` on failure:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1159,7 +1159,7 @@ public class CharSequenceBoundaryChecks {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 CharSequenceBoundaryChecks.java
@@ -1178,45 +1178,45 @@ Character overload: PASS
 All checks: PASS
 ```
 
-Bộ test này xác nhận **hợp đồng nền của `chars()`**, cách ghép surrogate, index theo UTF-16 units, phát hiện dữ liệu không well-formed và Unicode normalization/case classification. Nó không xác nhận **grapheme segmentation** cho mọi Unicode version — đó là một bài toán khác, cần bộ dữ liệu kiểm thử thực tế và nguồn quy tắc tương ứng.
+This test suite verifies **the core contract of `chars()`**, surrogate pairing, UTF-16 indexing, ill-formed data detection, and Unicode normalization/case classification. It does not verify **grapheme segmentation** across every Unicode version—that is a separate concern requiring real test datasets and corresponding rule sources.
 
-## 23. Câu hỏi ôn tập
+## 23. Review Questions
 
-1. `CharSequence.chars()` trả `Stream<Character>`, `IntStream` hay `Stream<String>`?
-2. Mỗi phần tử `chars()` là một UTF-16 unit hay một Unicode code point?
-3. Tại sao `chars()` zero-extend từ `char` sang `int`?
-4. `"😀".chars().count()` và `"😀".codePoints().count()` khác nhau thế nào?
-5. `String.length()` có phải số ký tự người dùng nhìn thấy không?
-6. Khi `codePoints()` gặp high surrogate đứng lẻ, nó tự từ chối input hay phát giá trị riêng?
-7. `Character.isValidCodePoint(0xD800)` có thể dùng một mình để loại surrogate lẻ không?
-8. `String.codePointAt(index)` nhận index code point hay UTF-16?
-9. Nếu lấy `substring(0,2)` từ `"A😀B"`, phần cuối là gì?
-10. Muốn lấy hai code points đầu `"A😀B"` an toàn, nên dùng API nào?
-11. Vì sao `Character.isLetter(char)` có thể bỏ sót supplementary letters?
-12. `chars().count()` có bằng `getBytes(UTF_8).length` không?
-13. Muốn tạo Base64 từ String Unicode, nên làm bước nào trước?
-14. Một grapheme cluster có thể gồm nhiều code points không?
-15. `"é"` và `"e\u0301"` có bằng nhau theo `String.equals` không? Có thể normalize để so sánh không?
-16. Khi lấy stream từ `StringBuilder`, thay đổi builder **trước** terminal operation có thể xuất hiện trong stream không?
-17. Có thể sửa `StringBuilder` từ callback `chars().forEach` đang duyệt nó không?
-18. `LongAdder` có liên quan đến `CharSequence.chars()` không, hay là bài toán concurrency khác?
-19. Nếu giới hạn là 30.000 UTF-16 units, nên dùng code point count hay `length()`?
-20. Vì sao cần kiểm tra high+low surrogate khi chia chunk theo giới hạn code units?
-21. `StringBuilder.appendCodePoint` có giải quyết việc tính grapheme không?
-22. Khi kiểm tra tên hiển thị hoặc password, nên xác định rõ những đơn vị và chính sách nào?
+1. Does `CharSequence.chars()` return `Stream<Character>`, `IntStream`, or `Stream<String>`?
+2. Is each element of `chars()` a UTF-16 unit or a Unicode code point?
+3. Why does `chars()` zero-extend from `char` to `int`?
+4. How do `"😀".chars().count()` and `"😀".codePoints().count()` differ?
+5. Is `String.length()` the number of user-perceived characters?
+6. When `codePoints()` encounters an isolated high surrogate, does it reject input automatically or emit a separate value?
+7. Can `Character.isValidCodePoint(0xD800)` alone reject unpaired surrogates?
+8. Does `String.codePointAt(index)` take a code point index or a UTF-16 index?
+9. If you take `substring(0,2)` from `"A😀B"`, what is the trailing part?
+10. To safely take the first two code points of `"A😀B"`, which API should you use?
+11. Why can `Character.isLetter(char)` miss supplementary letters?
+12. Does `chars().count()` equal `getBytes(UTF_8).length`?
+13. To produce Base64 from a Unicode String, which step comes first?
+14. Can one grapheme cluster contain multiple code points?
+15. Are `"é"` and `"e\u0301"` equal under `String.equals`? Can you normalize to compare them?
+16. When obtaining a stream from `StringBuilder`, can mutations **before** the terminal operation appear in the stream?
+17. Can you mutate a `StringBuilder` from inside a `chars().forEach` callback traversing it?
+18. Is `LongAdder` related to `CharSequence.chars()`, or is it a separate concurrency topic?
+19. If the limit is 30,000 UTF-16 units, should you use code point count or `length()`?
+20. Why check high+low surrogates when splitting chunks by a code unit limit?
+21. Does `StringBuilder.appendCodePoint` solve grapheme counting?
+22. When validating display names or passwords, which units and policies must be specified clearly?
 
-**Gợi ý đáp án:** (1) `IntStream`. (2) UTF-16 code unit. (3) `char` là không dấu 16-bit, nên mở rộng int không âm. (4) Hai units, một code point. (5) Không. (6) Phát một giá trị surrogate riêng, không tự từ chối. (7) Không; phải kiểm tra thêm surrogate range. (8) UTF-16 units. (9) High surrogate lẻ sau A. (10) `offsetByCodePoints(0,2)` rồi `substring`. (11) Chỉ nhìn một nửa pair. (12) Không; encoding bytes theo charset. (13) `getBytes(StandardCharsets.UTF_8)` rồi Base64 encode. (14) Có, như dấu kết hợp và emoji ZWJ. (15) Raw false; NFC có thể cho cùng chuỗi chuẩn. (16) Có do late binding. (17) Không, contract không xác định. (18) Không liên quan trực tiếp; LongAdder dành cho thống kê concurrency. (19) `String.length()` và tránh cắt đôi surrogate. (20) Để bảo toàn một supplementary code point. (21) Không; chỉ bổ sung code point vào StringBuilder. (22) Units/points/bytes/graphemes, charset, normalization, Unicode version, locale và ranh giới input.
+**Suggested answers:** (1) `IntStream`. (2) UTF-16 code unit. (3) `char` is unsigned 16-bit, so it widens to a non-negative `int`. (4) Two units vs. one code point. (5) No. (6) Emits a separate surrogate value without rejecting input. (7) No; you must also check the surrogate range. (8) UTF-16 units. (9) An isolated high surrogate after A. (10) `offsetByCodePoints(0,2)` then `substring`. (11) It sees only half of the pair. (12) No; bytes depend on charset encoding. (13) `getBytes(StandardCharsets.UTF_8)` then Base64 encode. (14) Yes, such as combining marks and ZWJ emojis. (15) Raw is false; NFC can yield the same canonical string. (16) Yes, due to late binding. (17) No, the contract is undefined. (18) Not directly related; `LongAdder` is for concurrent accumulation/statistics. (19) `String.length()` while avoiding splitting surrogates. (20) To preserve supplementary code points intact. (21) No; it only appends a code point to `StringBuilder`. (22) Units/points/bytes/graphemes, charset, normalization, Unicode version, locale, and input boundaries.
 
-**Kết luận:** `CharSequence.chars()` là công cụ duyệt **các UTF-16 code units** được mở rộng thành int, không phải công cụ tổng quát để "duyệt mọi ký tự Unicode". Nếu cần một supplementary Unicode code point nguyên vẹn, dùng `codePoints()` hoặc `codePointAt`/`offsetByCodePoints`; nếu cần các ký tự người dùng nhìn thấy, xem xét **grapheme segmentation**; nếu cần Base64 hoặc giới hạn truyền tải, chuyển `String` sang **bytes theo charset rõ ràng** trước. Luôn xử lý cẩn thận surrogate pairs, dữ liệu malformed và mutable CharSequence đang được duyệt. Chọn đúng đơn vị sẽ tránh lỗi cắt emoji, đếm sai độ dài, phân loại sai Unicode hoặc làm hỏng dữ liệu khi encode.
+**Conclusion:** `CharSequence.chars()` is a tool for iterating **UTF-16 code units** widened to `int`, not a general tool to "iterate all Unicode characters." When intact supplementary Unicode code points are needed, use `codePoints()` or `codePointAt`/`offsetByCodePoints`; when user-perceived characters are needed, consider **grapheme segmentation**; when Base64 or transport limits are needed, convert `String` to **bytes with an explicit charset** first. Always handle surrogate pairs, malformed data, and mutable `CharSequence` instances under traversal carefully. Choosing the right unit prevents splitting emojis, miscounting lengths, misclassifying Unicode, or corrupting data during encoding.
 
-## Tài liệu tham khảo Java chính thức, vẫn còn áp dụng
+## Current Official Java References
 
-- `CharSequence`: hợp đồng `chars()`, `codePoints()`, late binding và unpaired surrogates — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/CharSequence.html
+- `CharSequence`: contract of `chars()`, `codePoints()`, late binding, and unpaired surrogates — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/CharSequence.html
 - `String`: `length`, `charAt`, `codePointAt`, `codePointCount`, `offsetByCodePoints`, `substring` — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html
 - `Character`: UTF-16 representation, surrogate pairs, `toCodePoint`, `toChars`, `isLetter(int)` — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Character.html
 - `StringBuilder`: mutable text, `appendCodePoint`, code-point access — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/StringBuilder.html
-- `StandardCharsets` và `CharsetEncoder`: UTF-8, malformed input và error policy — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html và https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetEncoder.html
-- `Base64`: encode/decode byte arrays và Base64 ASCII representation — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.html
+- `StandardCharsets` and `CharsetEncoder`: UTF-8, malformed input, and error policies — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html and https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetEncoder.html
+- `Base64`: encoding/decoding byte arrays and Base64 ASCII representation — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.html
 - `Normalizer`: Unicode normalization — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html
-- `BreakIterator`: text boundary analysis tùy ngôn ngữ/Unicode version — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/BreakIterator.html
-- `IntStream`: primitive stream/terminal operations — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html
+- `BreakIterator`: text boundary analysis depending on language/Unicode version — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/BreakIterator.html
+- `IntStream`: primitive stream and terminal operations — https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html

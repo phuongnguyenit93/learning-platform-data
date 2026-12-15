@@ -1,67 +1,67 @@
-# Xác định mức nguồn, thư viện và runtime cho ví dụ Java 15
+# Specifying Source Level, Libraries, and Runtime for Java 15 Examples
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể chọn và ghi rõ **phiên bản ngôn ngữ dùng để biên dịch**, **thư viện mà mã phụ thuộc**, và **JVM dùng để chạy** một ví dụ; kiểm tra ba lựa chọn có tương thích hay không; tái hiện kết quả trên máy khác hoặc trong CI.
+After this lesson, you will be able to select and specify **the language version used for compilation**, **the libraries that code depends on**, and **the JVM used to run** an example; verify whether those three choices are compatible; and reproduce the results on another machine or in CI.
 
-Java 15 là một bản phát hành **không LTS** và không còn là lựa chọn runtime được duy trì cho ứng dụng mới. Tuy vậy, quy tắc tương thích Java 15 vẫn hữu ích khi học những tính năng đã trở thành chính thức ở Java 15 hoặc khi kiểm tra một mã nguồn có cam kết chạy từ Java 15. Với môi trường học tập và vận hành hiện nay, hãy dùng bản JDK/JVM còn được nhà cung cấp hỗ trợ (chẳng hạn một bản LTS phù hợp như Java 21 hoặc 25), đồng thời đặt mức biên dịch một cách tường minh. **Không cần cài một JVM Java 15 đã hết hỗ trợ chỉ để học cú pháp Java 15.**
+Java 15 is a **non-LTS** release and is no longer a maintained runtime choice for new applications. Nevertheless, Java 15 compatibility rules remain useful when learning features that became finalized in Java 15 or when verifying source code that commits to running on Java 15+. For today's learning and operations environments, use a vendor-supported JDK/JVM (such as an appropriate LTS release like Java 21 or 25) while explicitly setting the compilation level. **You do not need to install an end-of-life Java 15 JVM just to learn Java 15 syntax.**
 
-## 1. Tách bốn thông số thường bị nhầm lẫn
+## 1. Separating Four Commonly Confused Parameters
 
-| Thông số | Trả lời câu hỏi | Ví dụ |
+| Parameter | Question Answered | Example |
 | --- | --- | --- |
-| **Source level** | Trình biên dịch cho phép cú pháp/tính năng ngôn ngữ đến bản Java nào? | Java 15 |
-| **API và thư viện** | Mã được phép gọi những API chuẩn nào và cần dependency bên ngoài nào? | API chuẩn có trong Java 15; không có dependency ngoài |
-| **Bytecode target** | File `.class` được tạo cho mức JVM tối thiểu nào? | Class file version **59** tương ứng Java 15 |
-| **Compiler JDK / Runtime JDK** | Dùng JDK nào để biên dịch, và dùng JVM nào để chạy? | Biên dịch bằng JDK 21; chạy bằng JVM 21 hoặc 25 |
+| **Source level** | Up to which Java version does the compiler allow language syntax/features? | Java 15 |
+| **APIs and libraries** | Which standard APIs may the code call, and which external dependencies are needed? | Standard APIs available in Java 15; no external dependencies |
+| **Bytecode target** | For which minimum JVM level are `.class` files generated? | Class file version **59**, corresponding to Java 15 |
+| **Compiler JDK / Runtime JDK** | Which JDK is used to compile, and which JVM is used to run? | Compile with JDK 21; run on JVM 21 or 25 |
 
-**Source level không phải phiên bản JDK đang cài.** JDK 21 có thể biên dịch mã theo mức Java 15 khi `javac` của nó hỗ trợ tùy chọn đó. Ngược lại, chỉ hạ bytecode target chưa chứng minh mã không gọi API mới hơn target.
+**Source level is not the installed JDK version.** JDK 21 can compile code targeting Java 15 when its `javac` supports that option. Conversely, lowering only the bytecode target does not prove the code avoids calling APIs newer than that target.
 
-Đối với ví dụ Java 15 có yêu cầu tương thích thật với Java 15, cách chuẩn là:
+For a Java 15 example with a genuine Java 15 compatibility requirement, the standard command is:
 
 ```bash
 javac --release 15 -encoding UTF-8 -d out Java15Example.java
 ```
 
-`--release 15` đồng thời ràng buộc **cú pháp Java 15**, **API của nền tảng Java 15 có thể truy cập công khai** và **định dạng bytecode Java 15**. Khác với việc chỉ ghép `-source 15 -target 15`, nó ngăn mã vô tình sử dụng API chuẩn chỉ xuất hiện ở các JDK mới hơn. Không kết hợp `--release` với `-source` hoặc `-target` trong cùng lời gọi. Kiểm tra các mức hỗ trợ trên máy bằng `javac --help`, bởi compiler chỉ hỗ trợ một số bản phát hành trước đó.
+`--release 15` simultaneously constrains **Java 15 syntax**, **publicly accessible Java 15 platform APIs**, and **the Java 15 bytecode format**. Unlike merely combining `-source 15 -target 15`, it prevents code from accidentally using standard APIs introduced only in newer JDKs. Do not combine `--release` with `-source` or `-target` in the same invocation. Check the levels supported on your machine with `javac --help`, as a compiler supports only a subset of previous releases.
 
-## 2. Chọn mức nguồn theo mục tiêu của ví dụ
+## 2. Choosing the Source Level Based on the Example's Goal
 
-Trước hết xác định ví dụ đang **minh họa điều gì** và **cam kết chạy ở đâu**:
+First determine what the example is **demonstrating** and where it **commits to running**:
 
-1. **Dạy tính năng chính thức của Java 15:** dùng `--release 15`, chỉ dùng cú pháp và API đã có trong Java 15. Ví dụ phù hợp: *text blocks* (chuỗi nhiều dòng) và `String.formatted(...)`; cả hai vẫn dùng được trong Java hiện đại.
-2. **Dạy API/thư viện cần Java mới hơn:** chọn mức `--release` bằng hoặc cao hơn mức tối thiểu mà API đó yêu cầu. Không gắn nhãn “tương thích Java 15” nếu mã cần API mới hơn.
-3. **Viết ứng dụng mới, không có yêu cầu Java 15:** chọn một bản Java LTS đang được duy trì và phù hợp môi trường triển khai, sau đó đặt mức nguồn, dependency và runtime theo quyết định đó. Không hạ về 15 chỉ vì ví dụ nằm trong một chương về Java 15.
+1. **Teaching finalized Java 15 features:** use `--release 15`, using only syntax and APIs already present in Java 15. Appropriate examples: *text blocks* (multi-line strings) and `String.formatted(...)`; both remain usable in modern Java.
+2. **Teaching APIs/libraries requiring newer Java:** choose a `--release` level equal to or higher than the minimum version that API requires. Do not label code "Java 15 compatible" if it needs newer APIs.
+3. **Writing a new application with no Java 15 requirement:** pick a maintained Java LTS release suited to the deployment environment, and align source level, dependencies, and runtime with that decision. Do not downgrade to 15 merely because the example sits in a chapter about Java 15.
 
-Một chi tiết quan trọng: ở Java 15, **text blocks là tính năng chính thức**, còn một số tính năng khác của thời kỳ Java 15 vẫn ở trạng thái *preview*. Với ví dụ có thể chạy và được duy trì lâu dài, ưu tiên tính năng đã chính thức ở mức nguồn đã chọn; không đưa mã preview Java 15 vào ví dụ Java 15 thông thường. Một cú pháp chỉ được chuẩn hóa ở bản Java sau thì cần source level của bản đó trở lên.
+An important detail: in Java 15, **text blocks are a finalized feature**, whereas several other features from the Java 15 era were still in *preview*. For runnable, long-lived examples, prefer finalized features at the chosen source level; do not include Java 15 preview code in ordinary Java 15 examples. Syntax standardized in a later Java release requires at least that release's source level.
 
-## 3. Chọn thư viện: bắt đầu từ Java SE, chỉ thêm dependency khi thật cần
+## 3. Choosing Libraries: Start from Java SE, Add Dependencies Only When Needed
 
-### Thư viện chuẩn
+### Standard Library
 
-Nếu bài toán chỉ xử lý chuỗi, danh sách, file, thời gian, luồng hoặc các thao tác cơ bản, hãy kiểm tra API Java SE trước. Ví dụ dưới đây chỉ dùng `java.lang` và `java.util` trong module chuẩn `java.base` nên không cần tải JAR, không cần repository, không cần khai báo dependency:
+If the task only handles strings, lists, files, dates/times, streams, or basic operations, check the Java SE API first. The example below uses only `java.lang` and `java.util` from the standard `java.base` module, requiring no JAR downloads, no repositories, and no dependency declarations:
 
-- `List.of(...)` đã có trước Java 15.
-- `String.formatted(...)` có từ Java 15.
-- Text blocks là cú pháp chính thức từ Java 15.
+- `List.of(...)` has existed since before Java 15.
+- `String.formatted(...)` was added in Java 15.
+- Text blocks became finalized syntax in Java 15.
 
-Không suy ra API có mặt trong “JDK cài trên máy” thì API đó thuộc Java 15. Ví dụ, `Stream.toList()` xuất hiện sau Java 15: mã gọi phương thức này sẽ không biên dịch khi đặt `--release 15`, dù compiler đang chạy trên JDK mới.
+Do not assume an API present in "the JDK installed on your machine" belongs to Java 15. For example, `Stream.toList()` appeared after Java 15: code calling that method will fail to compile under `--release 15`, even when the compiler itself runs on a newer JDK.
 
-### Thư viện bên ngoài
+### External Libraries
 
-Chỉ thêm một dependency khi nó giải quyết yêu cầu mà API chuẩn chưa đáp ứng hợp lý. Với mỗi dependency (kể cả dependency bắc cầu), kiểm tra:
+Only add a dependency when it solves a requirement that the standard API does not reasonably cover. For each dependency (including transitive dependencies), verify:
 
-- **Java tối thiểu:** thư viện và các dependency của nó có yêu cầu JVM cao hơn target của ví dụ không? Bản mới nhất của một thư viện không mặc nhiên hỗ trợ Java 15.
-- **Mục đích và phạm vi:** thư viện có thực sự cần cho ví dụ, hay chỉ khiến người học phải cấu hình thêm?
-- **Khả năng duy trì:** ưu tiên phiên bản còn nhận bản sửa lỗi và phù hợp runtime được hỗ trợ; dùng lockfile/BOM hoặc cơ chế cố định phiên bản của dự án khi cần tái lập build.
-- **Classpath/module path:** mã không modular có thể chạy qua `-cp`; nếu dự án có `module-info.java` thì phải khai báo và kiểm tra module path theo cấu trúc thực tế. Không chuyển sang module path chỉ vì đang dùng Java 15.
-- **Runtime classpath:** thư viện cần lúc chạy cũng phải hiện diện lúc chạy; `--release` chỉ kiểm tra API của nền tảng Java, **không xác nhận phiên bản bytecode hay tính tương thích của mọi JAR bên ngoài**.
+- **Minimum Java version:** do the library and its dependencies require a higher JVM than the example's target? The latest release of a library does not automatically support Java 15.
+- **Purpose and scope:** is the dependency genuinely needed for the example, or does it just force learners to add configuration?
+- **Maintainability:** prefer versions that still receive bug fixes and fit supported runtimes; use a lockfile/BOM or the project's version-pinning mechanism when reproducible builds are needed.
+- **Classpath/module path:** non-modular code can run via `-cp`; if a project has `module-info.java`, declare and verify the module path according to the actual structure. Do not switch to the module path just because you are using Java 15.
+- **Runtime classpath:** libraries required at runtime must also be present at runtime; `--release` only checks Java platform APIs and **does not verify the bytecode version or compatibility of external JARs**.
 
-Khi dùng build tool, kiểm tra cây dependency bằng `./gradlew dependencies --configuration runtimeClasspath` hoặc `mvn dependency:tree` (trên Windows dùng `gradlew.bat` thay cho `./gradlew`). Nếu hứa hỗ trợ JVM cũ, cần chạy thử với đúng JVM mục tiêu và các JAR đã khóa phiên bản.
+When using a build tool, inspect the dependency tree via `./gradlew dependencies --configuration runtimeClasspath` or `mvn dependency:tree` (on Windows, use `gradlew.bat` instead of `./gradlew`). If you promise support for an older JVM, test with that target JVM and the pinned JARs.
 
-## 4. Ví dụ Java 15 hoàn chỉnh, không có dependency ngoài
+## 4. Complete Java 15 Example with No External Dependencies
 
-Tạo file **`Java15Example.java`** với nội dung:
+Create the file **`Java15Example.java`** with the following content:
 
 ```java
 import java.util.List;
@@ -70,8 +70,8 @@ public class Java15Example {
     public static void main(String[] args) {
         List<String> topics = List.of("source", "libraries", "runtime");
         String message = """
-                Java 15: %d thanh phan
-                Thu vien: java.base
+                Java 15: %d components
+                Library: java.base
                 """.formatted(topics.size());
 
         System.out.print(message);
@@ -79,9 +79,9 @@ public class Java15Example {
 }
 ```
 
-Ở đây, `List.of` thuộc thư viện chuẩn, `"""..."""` là text block chính thức từ Java 15 và `formatted` điền số phần tử vào `%d`. Dòng đóng text block giữ quy tắc xử lý lề; nội dung in ra không có các khoảng trắng thụt lề của mã nguồn.
+Here, `List.of` comes from the standard library, `"""..."""` is a text block finalized in Java 15, and `formatted` substitutes the element count for `%d`. The closing line of the text block follows indentation-stripping rules; the printed output contains none of the source code's leading indentation spaces.
 
-Dùng **JDK có `javac` hỗ trợ `--release 15`** (ví dụ JDK 21) rồi chạy từ thư mục chứa file:
+Use a **JDK whose `javac` supports `--release 15`** (for example, JDK 21) and run from the directory containing the file:
 
 ```bash
 javac -version
@@ -90,41 +90,41 @@ javac --release 15 -encoding UTF-8 -d out Java15Example.java
 java -cp out Java15Example
 ```
 
-**Kết quả chuẩn trên stdout:**
+**Expected stdout:**
 
 ```text
-Java 15: 3 thanh phan
-Thu vien: java.base
+Java 15: 3 components
+Library: java.base
 ```
 
-Hai lệnh kiểm tra phiên bản ở đầu chỉ để biết bạn đang gọi compiler và runtime nào; chuỗi phiên bản hiển thị phụ thuộc môi trường. `javac` tạo `out/Java15Example.class`, còn `java -cp out Java15Example` chạy class theo tên lớp, **không** thêm `.class`. Không cần tham số `--enable-preview` vì ví dụ chỉ dùng tính năng chính thức.
+The first two version commands simply confirm which compiler and runtime you are invoking; the printed version strings depend on your environment. `javac` produces `out/Java15Example.class`, and `java -cp out Java15Example` runs the class by class name, **without** appending `.class`. `--enable-preview` is unnecessary because the example uses only finalized features.
 
-Muốn xem target class file:
+To inspect the class file target:
 
 ```bash
 javap -verbose -classpath out Java15Example
 ```
 
-Trong kết quả tìm `major version: 59`, tức bytecode nhắm Java 15. Chỉ số đó **không tự chứng minh** toàn bộ ứng dụng và thư viện ngoài sẽ chạy trên JVM Java 15: vẫn cần kiểm tra dependency, API và thử nghiệm runtime thực tế nếu dự án cam kết tương thích.
+Look for `major version: 59` in the output, which means the bytecode targets Java 15. That number alone **does not prove** the entire application and external libraries will run on a Java 15 JVM: you still need to check dependencies, APIs, and run real runtime tests if the project commits to compatibility.
 
-## 5. Chọn runtime phù hợp
+## 5. Choosing the Right Runtime
 
-Quy tắc nền tảng: **JVM phải hiểu bytecode của tất cả các lớp được tải**, bao gồm mã của bạn và thư viện. Class file Java 15 (major 59) không chạy trên JVM thấp hơn Java 15; JVM mới hơn thường chạy được bytecode cũ, nhưng còn phải xét các dependency và thay đổi hành vi/API khi triển khai.
+Fundamental rule: **the JVM must understand the bytecode of every loaded class**, including both your code and libraries. Java 15 class files (major 59) will not run on a JVM older than Java 15; newer JVMs can generally run older bytecode, though you still must check dependencies and behavioral/API changes when deploying.
 
-| Trường hợp | Lựa chọn phù hợp |
+| Scenario | Appropriate Choice |
 | --- | --- |
-| Học một cú pháp Java 15 đã chính thức | Biên dịch `--release 15` trên JDK được hỗ trợ; chạy trên một JVM LTS hiện đại mà build/test xác nhận |
-| Ứng dụng mới chỉ triển khai trên Java 21 | Đặt `--release 21` và runtime Java 21; không cần ép target 15 |
-| Ví dụ yêu cầu dependency chỉ hỗ trợ từ Java 17 | Chọn target/runtime từ Java 17 trở lên hoặc thay dependency; không tuyên bố hỗ trợ Java 15 |
-| Phải giữ cam kết chạy trên Java 15 | Biên dịch `--release 15`, kiểm tra **tất cả** JAR và thử trên đúng JVM đó trong môi trường kiểm thử cô lập; đối với môi trường sản xuất, lên kế hoạch nâng cấp sang Java còn được hỗ trợ |
+| Learning finalized Java 15 syntax | Compile with `--release 15` on a supported JDK; run on a modern LTS JVM validated by build/tests |
+| New application deploying only on Java 21 | Set `--release 21` and runtime Java 21; no need to force target 15 |
+| Example requires a dependency needing Java 17+ | Choose target/runtime Java 17 or higher, or replace the dependency; do not claim Java 15 support |
+| Must maintain commitment to run on Java 15 | Compile with `--release 15`, check **all** JARs, and test on that exact JVM in an isolated test environment; for production, plan an upgrade to a supported Java release |
 
-Phân biệt **JDK dùng để build** (có `javac`) với **runtime** dùng để chạy (có lệnh `java`). Trong ứng dụng được đóng gói hoặc container, phiên bản runtime còn phụ thuộc image và cách đóng gói, không nhất thiết trùng với JDK trên máy phát triển. Hãy chọn image/runtime còn nhận cập nhật bảo mật và cố định phiên bản theo chính sách dự án.
+Distinguish between the **JDK used to build** (includes `javac`) and the **runtime** used to run (provides `java`). In packaged applications or containers, the runtime version also depends on the base image and packaging, not necessarily matching the JDK on a developer's machine. Choose an image/runtime that still receives security updates and pin versions according to project policy.
 
-## 6. Cấu hình dự án để không phụ thuộc JDK của từng máy
+## 6. Configuring Projects Without Depending on Each Machine's Local JDK
 
-Nếu ví dụ lớn hơn một file, dùng build tool và ghi rõ mức phát hành.
+If an example spans more than one file, use a build tool and declare the release level explicitly.
 
-**Gradle, `build.gradle.kts` (ví dụ compiler JDK 21, mã tương thích API Java 15):**
+**Gradle, `build.gradle.kts` (example: JDK 21 compiler, Java 15 API-compatible code):**
 
 ```kotlin
 plugins {
@@ -143,9 +143,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Toolchain chọn **JDK biên dịch**; `options.release` mới giới hạn **ngôn ngữ/API/bytecode**. Việc Gradle chạy test bằng JDK 21 không thay thế phép thử trên JVM 15 nếu dự án có cam kết tương thích đến mức đó. Dùng phiên bản Gradle hỗ trợ JDK toolchain đã chọn và cấu hình nguồn cung toolchain khi môi trường chưa có JDK.
+The toolchain selects the **compiler JDK**; `options.release` is what constrains **language/APIs/bytecode**. Having Gradle run tests with JDK 21 does not substitute for testing on JVM 15 if the project promises compatibility at that level. Use a Gradle version that supports the chosen JDK toolchain and configure toolchain provisioning if environments lack that JDK.
 
-**Maven, phần `<properties>` trong `pom.xml`:**
+**Maven, `<properties>` section in `pom.xml`:**
 
 ```xml
 <properties>
@@ -154,38 +154,38 @@ Toolchain chọn **JDK biên dịch**; `options.release` mới giới hạn **ng
 </properties>
 ```
 
-Cấu hình này yêu cầu Maven Compiler Plugin phù hợp truyền mức `--release 15` cho `javac`; nó **không tự chọn** JDK chạy Maven. Cố định phiên bản plugin trong cấu hình build của dự án, dùng JDK hỗ trợ release 15 và kiểm tra kết quả bằng lệnh build/test thực tế.
+This configuration instructs a compatible Maven Compiler Plugin to pass `--release 15` to `javac`; it **does not automatically select** the JDK running Maven. Pin the plugin version in the project's build configuration, use a JDK supporting release 15, and verify the result with real build/test commands.
 
-Chọn **một** công cụ build theo dự án; ví dụ một file trong mục 4 không bắt buộc cần Gradle hoặc Maven.
+Choose **one** build tool per project; the single-file example in Section 4 does not require Gradle or Maven.
 
-## 7. Kiểm tra lỗi thường gặp
+## 7. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `release version 15 not supported` hoặc `invalid target release: 15` | `javac` đang dùng không hỗ trợ target 15 | Xem `javac -version`, `javac --help`; chọn JDK compiler có hỗ trợ |
-| `cannot find symbol` khi gọi API mới hơn Java 15 | API bị giới hạn bởi `--release 15` | Thay bằng API có trong Java 15 hoặc nâng target theo yêu cầu thực |
-| `UnsupportedClassVersionError` | JVM chạy không hiểu bytecode của một lớp, có thể thuộc dependency | Đọc class file version trong lỗi; kiểm tra cả mã ứng dụng và JAR; chọn runtime tương thích |
-| `NoClassDefFoundError` / `ClassNotFoundException` | Thiếu class/JAR trên runtime classpath hoặc module path | Kiểm tra cách đóng gói, dependency runtime, tên class/module |
-| `NoSuchMethodError` | Thư viện được biên dịch với API khác phiên bản nạp lúc chạy | Kiểm tra dependency tree và phiên bản JAR thực sự được nạp, đồng bộ compile/runtime |
-| Chạy được ở IDE nhưng lỗi trong CI/container | IDE, build và runtime chọn các JDK/classpath khác nhau | Ghi `javac -version`, `java -version`, cấu hình toolchain và dependency; kiểm tra lại trên môi trường triển khai |
+| `release version 15 not supported` or `invalid target release: 15` | The `javac` in use does not support target 15 | Check `javac -version`, `javac --help`; select a supporting compiler JDK |
+| `cannot find symbol` when calling an API newer than Java 15 | API is restricted by `--release 15` | Replace with an API available in Java 15, or raise the target if actually required |
+| `UnsupportedClassVersionError` | The running JVM does not understand a class's bytecode, possibly from a dependency | Read the class file version in the error; check both application code and JARs; pick a compatible runtime |
+| `NoClassDefFoundError` / `ClassNotFoundException` | Missing class/JAR on the runtime classpath or module path | Check packaging, runtime dependencies, and class/module names |
+| `NoSuchMethodError` | A library was compiled against a different API version than the one loaded at runtime | Inspect the dependency tree and actual JAR loaded; align compile and runtime versions |
+| Works in IDE but fails in CI/container | IDE, build tool, and runtime select different JDKs or classpaths | Log `javac -version`, `java -version`, toolchain config, and dependencies; re-verify in the deployment environment |
 
-Đừng xử lý các lỗi trên bằng cách bỏ `--release` hoặc tự ý bật preview. Trước tiên xác định chính xác compiler, target, dependency và JVM nào đang tham gia.
+Do not work around these errors by removing `--release` or turning on preview flags arbitrarily. First identify the exact compiler, target, dependencies, and JVM involved.
 
-## 8. Checklist trước khi công bố một ví dụ
+## 8. Pre-Publication Checklist for an Example
 
-1. **Mục tiêu:** Ví dụ dạy tính năng chính thức nào? Mức Java tối thiểu là bao nhiêu?
-2. **Source/API/bytecode:** `--release` đã đặt đúng chưa? Có API mới hơn target lọt vào không?
-3. **Dependencies:** Có thể dùng hoàn toàn Java SE không? Nếu không, các JAR có tương thích và được duy trì không?
-4. **Build:** Lưu phiên bản JDK compiler/toolchain, encoding và lệnh biên dịch; không phụ thuộc thiết lập ngầm của IDE.
-5. **Runtime:** Chỉ rõ bản JVM dùng để chạy, kiểm tra classpath/module path; test trên môi trường thực tế.
-6. **Kết quả:** Chạy lại từ thư mục sạch, xác nhận stdout, mã thoát và hành vi; không công bố kết quả phụ thuộc phiên bản như thể nó luôn cố định.
+1. **Goal:** Which finalized feature does the example teach? What is the minimum Java level?
+2. **Source/API/bytecode:** Is `--release` set accurately? Did any API newer than the target slip in?
+3. **Dependencies:** Can it use pure Java SE? If not, are the JARs compatible and maintained?
+4. **Build:** Record compiler/toolchain JDK version, encoding, and compilation commands; do not rely on implicit IDE settings.
+5. **Runtime:** Specify the JVM version used to run, verify classpath/module path, and test in a realistic environment.
+6. **Output:** Re-run from a clean directory, verify stdout, exit code, and behavior; do not publish version-dependent output as if it were invariant.
 
-**Cấu hình tham chiếu cho bài này:** `source/API/bytecode = Java 15` qua `--release 15`; `dependencies = Java SE`; `compiler = JDK 21 có hỗ trợ release 15`; `runtime = JVM 21 được duy trì`. Bộ ba này thể hiện đúng kiến thức Java 15 còn sử dụng được hôm nay và tạo ví dụ dễ tái lập.
+**Reference configuration for this lesson:** `source/API/bytecode = Java 15` via `--release 15`; `dependencies = Java SE`; `compiler = JDK 21 supporting release 15`; `runtime = maintained JVM 21`. This combination accurately represents Java 15 knowledge still applicable today and produces reproducible examples.
 
-## Tài liệu chính thức để tra cứu
+## Official References
 
-- Oracle, `javac` và ý nghĩa `--release`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
+- Oracle, `javac` and `--release` meaning: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
 - Oracle, Java SE 15 `String.formatted`: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/String.html
-- Oracle, hướng dẫn text blocks (Java 15 trở lên): https://docs.oracle.com/en/java/javase/17/text-blocks/index.html
-- Gradle, Java Toolchains và `options.release`: https://docs.gradle.org/current/userguide/toolchains.html
-- Apache Maven Compiler Plugin, cấu hình compiler release: https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/set-compiler-release.html
+- Oracle, Text Blocks guide (Java 15+): https://docs.oracle.com/en/java/javase/17/text-blocks/index.html
+- Gradle, Java Toolchains and `options.release`: https://docs.gradle.org/current/userguide/toolchains.html
+- Apache Maven Compiler Plugin, configuring compiler release: https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/set-compiler-release.html

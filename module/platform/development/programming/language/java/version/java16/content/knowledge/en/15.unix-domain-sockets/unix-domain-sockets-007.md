@@ -1,46 +1,46 @@
-# Bind địa chỉ và chấp nhận kết nối bằng accept
+# Binding an Address and Accepting Connections with accept
 
-> **Chương:** Unix-domain socket  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá các cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, đặc biệt là Unix-domain socket trong NIO. Bài này tập trung vào hai thao tác phía server: bind một socket path bằng `ServerSocketChannel.bind` và chấp nhận kết nối đến bằng `accept`.
+> **Chapter:** Unix-domain sockets  
+> **Module:** `JAVA_VERSION_JAVA16` — exploring improvements from Java 16 that remain useful in modern Java, especially Unix-domain sockets in NIO. This lesson focuses on two server-side operations: binding a socket path with `ServerSocketChannel.bind` and accepting incoming connections with `accept`.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Mở `ServerSocketChannel` với `StandardProtocolFamily.UNIX`.
-- Tạo `UnixDomainSocketAddress` từ socket path và bind server vào địa chỉ đó.
-- Hiểu vai trò của backlog khi bind.
-- Phân biệt server channel với channel đại diện cho từng client.
-- Giải thích hành vi blocking và non-blocking của `accept()`.
-- Xây dựng server chấp nhận một hoặc nhiều kết nối.
-- Quản lý vòng đời channel và socket path an toàn.
-- Xử lý các lỗi thường gặp khi bind và accept.
+- Open `ServerSocketChannel` with `StandardProtocolFamily.UNIX`.
+- Create a `UnixDomainSocketAddress` from a socket path and bind the server to that address.
+- Understand the role of backlog when binding.
+- Distinguish the server channel from channels representing individual clients.
+- Explain the blocking and non-blocking behavior of `accept()`.
+- Build a server that accepts one or multiple connections.
+- Safely manage channel and socket path lifecycles.
+- Handle common errors when binding and accepting.
 
-## 1. Vai trò của bind và accept
+## 1. The Role of bind and accept
 
-Một Unix-domain socket server cần thực hiện hai bước chính trước khi trao đổi dữ liệu:
+A Unix-domain socket server must perform two main steps before exchanging data:
 
-1. **Bind:** gắn `ServerSocketChannel` vào một địa chỉ UDS, thường được biểu diễn bằng socket path.
-2. **Accept:** chờ một client kết nối và nhận về `SocketChannel` riêng cho kết nối đó.
+1. **Bind:** attaches `ServerSocketChannel` to a UDS address, typically represented by a socket path.
+2. **Accept:** waits for a client to connect and receives a dedicated `SocketChannel` for that connection.
 
-Server channel là endpoint lắng nghe. Nó không trực tiếp mang dữ liệu ứng dụng của từng client. Mỗi lần `accept()` thành công, server nhận một connected channel mới để đọc và ghi dữ liệu với client tương ứng.
+The server channel is the listening endpoint. It does not directly carry application data for individual clients. Each successful `accept()` returns a new connected channel for reading and writing data with the corresponding client.
 
 ```mermaid
 flowchart TD
-    A["Mở ServerSocketChannel (UNIX)"] --> B["Tạo UnixDomainSocketAddress"]
+    A["Open ServerSocketChannel (UNIX)"] --> B["Create UnixDomainSocketAddress"]
     B --> C["bind(socket path)"]
-    C --> D["Server lắng nghe"]
+    C --> D["Server listening"]
     D --> E["accept()"]
-    E --> F["SocketChannel của client A"]
-    D --> G["accept() tiếp theo"]
-    G --> H["SocketChannel của client B"]
+    E --> F["SocketChannel for client A"]
+    D --> G["Next accept()"]
+    G --> H["SocketChannel for client B"]
 ```
 
-Server giữ `ServerSocketChannel` mở để tiếp tục nhận kết nối. Đóng một channel của client không làm server channel tự đóng.
+The server keeps `ServerSocketChannel` open to continue accepting connections. Closing a client's channel does not automatically close the server channel.
 
-## 2. Mở server channel cho UNIX protocol family
+## 2. Opening a Server Channel for the UNIX Protocol Family
 
-Java 16 hoàn thiện hỗ trợ Unix-domain socket trong NIO qua JEP 380. Mở server channel bằng overload nhận `ProtocolFamily`:
+Java 16 finalized Unix-domain socket support in NIO via JEP 380. Open a server channel using the overload that accepts a `ProtocolFamily`:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -50,15 +50,15 @@ ServerSocketChannel server =
         ServerSocketChannel.open(StandardProtocolFamily.UNIX);
 ```
 
-`StandardProtocolFamily.UNIX` yêu cầu provider tạo server channel cho Unix-domain socket. API này là API chuẩn, không phải preview feature.
+`StandardProtocolFamily.UNIX` asks the provider to create a server channel for Unix-domain sockets. This is a standard API, not a preview feature.
 
-Nếu provider hoặc môi trường không hỗ trợ thao tác được yêu cầu, việc mở channel có thể thất bại. Vì vậy, ứng dụng triển khai UDS cần kiểm tra khả năng hỗ trợ trên JDK và hệ điều hành mục tiêu.
+If the provider or environment does not support the requested operation, opening the channel may fail. Therefore, applications deploying UDS should verify support on the target JDK and operating system.
 
-Sau khi mở channel, server chưa lắng nghe tại một endpoint cụ thể. Cần bind channel vào địa chỉ trước khi gọi `accept()`.
+After opening the channel, the server is not yet listening at a specific endpoint. You must bind the channel to an address before calling `accept()`.
 
-## 3. Tạo địa chỉ từ socket path
+## 3. Creating an Address from a Socket Path
 
-UDS sử dụng `UnixDomainSocketAddress` để biểu diễn địa chỉ. Địa chỉ được tạo từ `Path`:
+UDS uses `UnixDomainSocketAddress` to represent addresses. The address is created from a `Path`:
 
 ```java
 import java.net.UnixDomainSocketAddress;
@@ -72,34 +72,34 @@ UnixDomainSocketAddress address =
         UnixDomainSocketAddress.of(socketPath);
 ```
 
-Một số nguyên tắc khi chọn path:
+Some rules when choosing a path:
 
-- Dùng path tuyệt đối để không phụ thuộc working directory.
-- Đảm bảo thư mục cha đã tồn tại trước khi bind.
-- Dùng thư mục runtime có quyền truy cập phù hợp.
-- Chọn tên riêng cho từng service hoặc instance.
-- Giữ path ngắn vì giới hạn độ dài phụ thuộc hệ điều hành.
-- Tránh thư mục mà user không tin cậy có thể thay thế endpoint.
+- Use an absolute path to avoid depending on the working directory.
+- Ensure the parent directory already exists before binding.
+- Use a runtime directory with appropriate access permissions.
+- Pick a distinct name per service or instance.
+- Keep the path short because length limits depend on the OS.
+- Avoid directories where untrusted users can replace the endpoint.
 
-`UnixDomainSocketAddress.of` chỉ tạo đối tượng địa chỉ. Việc tạo socket endpoint trên hệ điều hành diễn ra khi gọi `bind`.
+`UnixDomainSocketAddress.of` only creates an address object. Creating the socket endpoint on the OS takes place when `bind` is called.
 
-## 4. Bind server vào địa chỉ
+## 4. Binding the Server to an Address
 
-Phương thức bind cơ bản:
+Basic bind method:
 
 ```java
 server.bind(address);
 ```
 
-Sau khi bind thành công, server channel đã gắn với socket path và có thể chấp nhận kết nối. Có thể kiểm tra địa chỉ local đã bind:
+After binding succeeds, the server channel is attached to the socket path and can accept connections. You can inspect the bound local address:
 
 ```java
 System.out.println(server.getLocalAddress());
 ```
 
-Một server channel chỉ bind một lần trong vòng đời của nó. Gọi bind lại trên channel đã bind sẽ thất bại với `AlreadyBoundException`.
+A server channel can be bound only once in its lifecycle. Calling bind again on an already-bound channel fails with `AlreadyBoundException`.
 
-Ví dụ đầy đủ phần mở và bind:
+Complete open-and-bind example:
 
 ```java
 import java.io.IOException;
@@ -125,109 +125,109 @@ public class BindUnixSocket {
 
             System.out.println("Bound to: " + server.getLocalAddress());
 
-            // Server đã bind; có thể gọi accept() để nhận kết nối.
+            // Server is bound; can call accept() to receive connections.
         }
     }
 }
 ```
 
-Thư mục `/run/report-service` phải được chuẩn bị trước với quyền phù hợp. Đóng channel kết thúc endpoint đang lắng nghe, nhưng socket path có thể vẫn còn trong filesystem và cần được dọn theo chính sách của ứng dụng.
+The `/run/report-service` directory must be prepared beforehand with appropriate permissions. Closing the channel terminates the listening endpoint, though the socket path may remain in the filesystem and must be cleaned up per application policy.
 
-## 5. Bind với backlog
+## 5. Binding with a Backlog
 
-`ServerSocketChannel` cung cấp hai dạng bind:
+`ServerSocketChannel` provides two bind forms:
 
 ```java
 server.bind(address);
 server.bind(address, 64);
 ```
 
-Tham số `backlog` là số lượng kết nối đến đang chờ được chấp nhận mà hệ điều hành được yêu cầu duy trì. Nó liên quan đến hàng đợi kết nối pending, không phải số client đang được server xử lý đồng thời.
+The `backlog` parameter is the maximum number of incoming connections waiting to be accepted that the OS is requested to maintain. It applies to the pending connection queue, not the number of clients currently being processed concurrently by the server.
 
-Ví dụ:
+Example:
 
 ```java
 server.bind(address, 64);
 ```
 
-Ý nghĩa cần hiểu đúng:
+Proper understanding of its meaning:
 
-- Backlog là yêu cầu/hint gửi đến implementation của hệ điều hành.
-- Số lượng thực tế có thể bị hệ điều hành giới hạn hoặc điều chỉnh.
-- Giá trị backlog không tạo ra 64 worker và không có nghĩa server xử lý 64 request song song.
-- Nếu backlog nhỏ, kết nối đến trong lúc server không accept kịp có thể bị trì hoãn hoặc thất bại tùy hệ điều hành.
-- Giá trị bằng hoặc nhỏ hơn 0 yêu cầu implementation dùng giá trị mặc định của hệ thống.
+- Backlog is a request/hint passed to the OS implementation.
+- The actual number may be capped or adjusted by the operating system.
+- A backlog value does not create 64 workers and does not mean the server handles 64 requests in parallel.
+- If the backlog is small, connections arriving while the server cannot accept fast enough may be delayed or fail depending on the OS.
+- A value less than or equal to 0 asks the implementation to use the system default.
 
-Overload không có backlog:
+The overload without backlog:
 
 ```java
 server.bind(address);
 ```
 
-tương đương việc để implementation chọn backlog mặc định. Không nên chọn một con số lớn chỉ vì muốn server có vẻ chịu tải tốt hơn. Hãy đo số kết nối đến, tốc độ accept, thời gian xử lý và giới hạn của OS trong môi trường thực tế.
+is equivalent to letting the implementation choose the default backlog. Do not pick a huge number merely to make the server look higher-capacity. Measure incoming connection rates, accept speed, processing time, and OS limits in the actual environment.
 
-## 6. Điều kiện cần trước khi bind
+## 6. Prerequisites Before Binding
 
-Bind có thể thất bại dù đối tượng địa chỉ đã được tạo thành công. Trước khi bind, cần kiểm tra các điều kiện của endpoint:
+Binding can fail even when the address object was created successfully. Before binding, check endpoint prerequisites:
 
-| Điều kiện | Vì sao cần |
+| Condition | Why it is needed |
 | --- | --- |
-| Thư mục cha tồn tại | Hệ điều hành cần tạo socket path trong thư mục đó |
-| Process có quyền truy cập phù hợp | Bind có thể bị từ chối nếu thiếu quyền |
-| Socket path chưa bị endpoint khác chiếm | Không thể tùy tiện dùng lại path đang hoạt động |
-| Path nằm trong giới hạn nền tảng | OS có thể giới hạn độ dài pathname |
-| Runtime hỗ trợ UNIX family | Provider phải triển khai server channel tương ứng |
-| Thư mục được bảo vệ | Tránh user không tin cậy thay thế socket path |
+| Parent directory exists | The OS needs to create the socket path in that directory |
+| Process has proper permissions | Binding may be denied if permissions are lacking |
+| Socket path is not occupied by another endpoint | An active path cannot be arbitrarily reused |
+| Path is within platform limits | The OS may limit pathname length |
+| Runtime supports the UNIX family | The provider must implement the corresponding server channel |
+| Directory is protected | Prevents untrusted users from replacing the socket path |
 
-Không nên tự động xóa path trước khi bind. Path đang tồn tại có thể thuộc một server khác vẫn hoạt động. Hãy xác minh ownership và trạng thái process cũ trước khi dọn stale socket.
+Do not automatically delete the path before binding. An existing path may belong to another still-active server. Verify ownership and old process status before cleaning up a stale socket.
 
-## 7. Chấp nhận kết nối bằng accept()
+## 7. Accepting Connections with accept()
 
-Sau khi bind, server gọi:
+After binding, the server calls:
 
 ```java
 SocketChannel client = server.accept();
 ```
 
-`accept()` chờ một kết nối đến và trả về `SocketChannel` mới đại diện cho kết nối đã được chấp nhận. Client sử dụng channel của mình để trao đổi dữ liệu với channel này.
+`accept()` waits for an incoming connection and returns a new `SocketChannel` representing the accepted connection. The client uses its own channel to exchange data with this channel.
 
-Trong chế độ blocking mặc định:
+In default blocking mode:
 
-- Nếu chưa có kết nối pending, lời gọi `accept()` sẽ chờ.
-- Khi client kết nối, lời gọi trả về channel tương ứng.
-- Server có thể đọc/ghi dữ liệu qua channel mới.
-- Server channel vẫn mở để tiếp tục chấp nhận kết nối khác.
+- If no connection is pending, `accept()` blocks.
+- When a client connects, the call returns the corresponding channel.
+- The server can read/write data through the new channel.
+- The server channel remains open to continue accepting other connections.
 
-Ví dụ:
+Example:
 
 ```java
 try (SocketChannel client = server.accept()) {
     System.out.println("Accepted a client");
 
-    // Đọc/ghi dữ liệu qua client.
+    // Read/write data via client.
 }
 ```
 
-Đoạn code trên xử lý một client rồi đóng channel của client. Server channel vẫn có thể tiếp tục gọi `accept()` nếu chưa đóng.
+This snippet processes one client and then closes the client's channel. The server channel can keep calling `accept()` as long as it has not been closed.
 
-Trong chế độ blocking, `accept()` không trả về `null` khi đang chờ; nó chờ đến khi có kết nối hoặc xảy ra lỗi I/O.
+In blocking mode, `accept()` does not return `null` while waiting; it waits until a connection arrives or an I/O error occurs.
 
-## 8. Server channel và accepted channel là hai tài nguyên khác nhau
+## 8. The Server Channel and Accepted Channel Are Two Distinct Resources
 
-Sau khi accept thành công, ứng dụng có hai loại channel với vai trò riêng:
+After a successful accept, the application holds two channel types with distinct roles:
 
-| Channel | Vai trò | Đóng channel có tác động gì? |
+| Channel | Role | Effect of closing the channel? |
 | --- | --- | --- |
-| `ServerSocketChannel` | Lắng nghe kết nối mới trên socket path | Ngừng nhận kết nối mới |
-| `SocketChannel` được accept | Trao đổi dữ liệu với một client cụ thể | Đóng kết nối với client đó |
+| `ServerSocketChannel` | Listens for new connections on the socket path | Stops accepting new connections |
+| Accepted `SocketChannel` | Exchanges data with one specific client | Closes the connection with that client |
 
-Không dùng server channel để đọc payload. Dữ liệu được truyền qua `SocketChannel` trả về từ `accept()`.
+Do not use the server channel to read payloads. Data is transferred through the `SocketChannel` returned by `accept()`.
 
-Một server có thể giữ server channel mở trong thời gian dài, trong khi từng accepted channel được mở và đóng theo vòng đời request hoặc session.
+A server can keep the server channel open long-term while individual accepted channels are opened and closed per request or session lifecycle.
 
-## 9. Ví dụ server bind và accept một kết nối
+## 9. Example Server Binding and Accepting One Connection
 
-Ví dụ sau bind vào socket path, chấp nhận một client, đọc một dòng kết thúc bằng newline và gửi phản hồi. Thư mục runtime cần tồn tại trước khi chạy.
+The example below binds to a socket path, accepts one client, reads a newline-terminated line, and sends a response. The runtime directory must exist before running.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -277,7 +277,7 @@ public class OneClientUnixServer {
                 }
             }
         } finally {
-            // Chỉ dọn socket path nếu lần chạy này bind thành công.
+            // Only clean up the socket path if this run bound successfully.
             if (bound) {
                 Files.deleteIfExists(socketPath);
             }
@@ -321,19 +321,19 @@ public class OneClientUnixServer {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- Bind hoàn tất trước khi server gọi accept.
-- Backlog 32 là yêu cầu cho hàng đợi pending, không phải giới hạn số client tổng cộng.
-- Accepted channel được đóng bằng try-with-resources sau khi xử lý client.
-- Vòng lặp đọc tìm newline vì một lần read không nhất thiết nhận đủ một thông điệp.
-- Path chỉ được dọn nếu lần chạy này bind thành công.
+- Binding completes before the server calls accept.
+- A backlog of 32 is a request for the pending queue, not a limit on total clients.
+- The accepted channel is closed via try-with-resources after handling the client.
+- The read loop searches for a newline because one read does not necessarily receive a full message.
+- The path is cleaned up only if this run bound successfully.
 
-Ví dụ chỉ xử lý một client để minh họa vòng đời. Server thực tế thường accept trong vòng lặp.
+The example handles only one client to illustrate the lifecycle. Real servers typically accept in a loop.
 
-## 10. Chấp nhận nhiều kết nối tuần tự
+## 10. Accepting Multiple Connections Sequentially
 
-Để phục vụ nhiều client, server gọi `accept()` lặp lại:
+To serve multiple clients, the server calls `accept()` repeatedly:
 
 ```java
 try (ServerSocketChannel server =
@@ -351,15 +351,15 @@ try (ServerSocketChannel server =
 }
 ```
 
-Mỗi lần accept tạo một channel riêng. Trong ví dụ tuần tự, server chỉ xử lý client hiện tại xong rồi mới accept client tiếp theo.
+Each accept creates a distinct channel. In the sequential example, the server finishes handling the current client before accepting the next client.
 
-Cách này dễ hiểu và phù hợp với service có ít kết nối hoặc handler ngắn. Nếu handler chờ client gửi dữ liệu lâu, server có thể không accept kết nối mới trong khoảng thời gian đó, khiến hàng đợi pending tăng.
+This approach is easy to understand and fits services with few connections or short handlers. If a handler waits long for a client to send data, the server cannot accept new connections during that time, causing the pending queue to grow.
 
-Khi cần xử lý đồng thời, có thể giao accepted channel cho executor hoặc event loop. Cần giới hạn số worker, quản lý hàng đợi công việc và đóng channel nếu không thể chuyển giao xử lý.
+When concurrent processing is needed, you can hand accepted channels off to an executor or event loop. Bound the number of workers, manage work queues, and close the channel if handoff fails.
 
-## 11. Chấp nhận kết nối trong mô hình nhiều worker
+## 11. Accepting Connections in a Multi-Worker Model
 
-Ví dụ dưới đây minh họa việc chuyển mỗi accepted channel cho worker pool. Handler phải tự đóng channel của client và xử lý lỗi I/O.
+The example below illustrates handing each accepted channel to a worker pool. The handler must close the client's channel itself and handle I/O errors.
 
 ```java
 import java.io.IOException;
@@ -408,7 +408,7 @@ public class WorkerUnixServer {
 
     private static void handleAndClose(SocketChannel client) {
         try (client) {
-            // Đọc request và ghi response cho client này.
+            // Read requests and write responses for this client.
         } catch (IOException ex) {
             System.err.println("Client I/O failed: " + ex.getMessage());
         }
@@ -416,52 +416,52 @@ public class WorkerUnixServer {
 }
 ```
 
-Đây là khung minh họa mô hình worker, không phải server hoàn chỉnh có giao thức. Trong ứng dụng thực tế:
+This is a skeleton illustrating the worker model, not a complete server with a protocol. In real applications:
 
-- Handler phải giới hạn kích thước request và thời gian xử lý.
-- Không để một client giữ worker vô thời hạn.
-- Khi shutdown, cần ngừng nhận client mới rồi đóng hoặc hoàn tất các client đang xử lý theo policy.
-- Nếu executor từ chối task, accepted channel phải được đóng để tránh rò rỉ tài nguyên.
-- Dùng pool có giới hạn để tránh tạo số thread không kiểm soát khi tải tăng.
+- Handlers must bound request sizes and processing times.
+- Do not let a single client hold a worker indefinitely.
+- On shutdown, stop accepting new clients and then close or finish active clients per policy.
+- If the executor rejects a task, the accepted channel must be closed to avoid leaking resources.
+- Use bounded pools to prevent uncontrolled thread creation under rising load.
 
-Vòng lặp blocking ở ví dụ sẽ dừng khi server channel bị đóng hoặc có lỗi. Chỉ đặt cờ interrupt trên thread đang chờ trong `accept()` không bảo đảm đánh thức lời gọi đó. Bộ điều khiển vòng đời cần giữ tham chiếu đến server channel và đóng nó khi shutdown; khi đó `accept()` đang chờ sẽ kết thúc bằng lỗi đóng channel. Ứng dụng có thể nhận diện tín hiệu đóng dự kiến, chờ worker hoàn tất trong thời hạn quy định và đóng các client còn hoạt động.
+The blocking loop in the example stops when the server channel closes or encounters an error. Merely setting the interrupt flag on a thread blocked in `accept()` is not guaranteed to wake that call. The lifecycle controller should hold a reference to the server channel and close it on shutdown; the waiting `accept()` will then terminate with a channel-closed error. The application can recognize the expected shutdown signal, wait for workers to finish within a deadline, and close remaining active clients.
 
-## 12. Hành vi của accept trong non-blocking mode
+## 12. Behavior of accept in Non-Blocking Mode
 
-`ServerSocketChannel` có thể được chuyển sang non-blocking:
+`ServerSocketChannel` can be switched to non-blocking mode:
 
 ```java
 server.configureBlocking(false);
 ```
 
-Trong chế độ non-blocking, `accept()` không chờ kết nối. Nếu hiện chưa có kết nối pending, phương thức trả về `null`.
+In non-blocking mode, `accept()` does not wait for a connection. If no connection is currently pending, the method returns `null`.
 
-Ví dụ:
+Example:
 
 ```java
 SocketChannel client = server.accept();
 
 if (client == null) {
-    // Chưa có kết nối mới; tiếp tục công việc khác.
+    // No new connection yet; continue with other work.
 } else {
-    // Đã accept được client.
+    // Accepted a client.
 }
 ```
 
-Điều này khác với blocking mode:
+This differs from blocking mode:
 
-| Chế độ | Khi không có kết nối pending |
+| Mode | When no connection is pending |
 | --- | --- |
-| Blocking | `accept()` chờ |
-| Non-blocking | `accept()` trả về `null` |
+| Blocking | `accept()` blocks |
+| Non-blocking | `accept()` returns `null` |
 
-Non-blocking phù hợp khi server dùng `Selector` để theo dõi nhiều channel. Không nên viết vòng lặp quay liên tục gọi accept mà không có selector hoặc cơ chế chờ, vì có thể làm CPU tăng cao dù không có client.
+Non-blocking mode fits when a server uses a `Selector` to monitor multiple channels. Do not write a tight loop continuously calling accept without a selector or waiting mechanism, as it can spike CPU even when no clients exist.
 
-## 13. Kết hợp accept với Selector
+## 13. Combining accept with Selector
 
-Với NIO non-blocking, server có thể đăng ký `OP_ACCEPT` để selector thông báo khi có kết nối chờ.
+With non-blocking NIO, a server can register `OP_ACCEPT` so the selector notifies it when connections are pending.
 
-Ví dụ khung xử lý:
+Skeleton handler:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -498,7 +498,7 @@ try (ServerSocketChannel server =
 
                 if (client != null) {
                     client.configureBlocking(false);
-                    // Đăng ký client với OP_READ và quản lý buffer riêng.
+                    // Register client with OP_READ and manage its own buffer.
                 }
             }
         }
@@ -506,33 +506,33 @@ try (ServerSocketChannel server =
 }
 ```
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- Server channel phải ở non-blocking mode khi đăng ký với selector.
-- `OP_ACCEPT` báo server có thể chấp nhận kết nối.
-- Sau khi nhận readiness, vẫn cần gọi `accept()`; trong một số tình huống phương thức có thể trả về `null`.
-- Accepted `SocketChannel` mới ban đầu ở blocking mode, kể cả khi server channel là non-blocking. Nếu dùng selector cho client channel, hãy chuyển nó sang non-blocking trước khi đăng ký.
-- Sau accept, ứng dụng còn phải đăng ký `OP_READ`, quản lý buffer và xử lý `OP_WRITE` khi cần.
+- The server channel must be in non-blocking mode when registered with a selector.
+- `OP_ACCEPT` indicates the server can accept a connection.
+- After receiving readiness, you still need to call `accept()`; in some situations the method may return `null`.
+- A newly accepted `SocketChannel` starts in blocking mode, even when the server channel is non-blocking. If using a selector for the client channel, switch it to non-blocking before registering.
+- After accept, the application must also register `OP_READ`, manage buffers, and handle `OP_WRITE` when needed.
 
-Ví dụ là khung accept loop. Phần đọc/ghi non-blocking cần state machine riêng để không giả định một lần read hoặc write hoàn thành toàn bộ thông điệp.
+This example is an accept loop skeleton. Non-blocking read/write requires its own state machine so it does not assume one read or write completes an entire message.
 
-## 14. Quản lý shutdown và socket path
+## 14. Managing Shutdown and the Socket Path
 
-Server cần đóng channel và dọn socket path theo ownership.
+The server must close channels and clean up the socket path according to ownership.
 
-Trình tự thông thường:
+Typical sequence:
 
-1. Ngừng nhận kết nối mới.
-2. Đóng `ServerSocketChannel` để giải phóng endpoint lắng nghe.
-3. Hoàn tất hoặc đóng các accepted channel đang xử lý theo policy.
-4. Xóa socket path do chính instance đã bind.
-5. Giải phóng worker pool và tài nguyên liên quan.
+1. Stop accepting new connections.
+2. Close `ServerSocketChannel` to release the listening endpoint.
+3. Complete or close active accepted channels per policy.
+4. Delete the socket path bound by this specific instance.
+5. Release the worker pool and related resources.
 
-Nếu một thread khác đóng server channel trong lúc thread đang chờ ở `accept()`, lời gọi blocking có thể kết thúc bằng ngoại lệ đóng bất đồng bộ. Ứng dụng nên phân biệt tình huống shutdown dự kiến với lỗi I/O bất ngờ.
+If another thread closes the server channel while a thread is waiting in `accept()`, the blocking call may end with an asynchronous close exception. Applications should distinguish expected shutdown conditions from unexpected I/O errors.
 
-Không xóa socket path trước khi xác nhận instance hiện tại sở hữu path. Nếu bind thất bại vì path thuộc server khác, việc dọn path trong finally có thể làm gián đoạn endpoint của server đó.
+Do not delete the socket path before confirming the current instance owns the path. If binding failed because the path belonged to another server, deleting the path in `finally` can disrupt that server's endpoint.
 
-Ví dụ một biến cờ đơn giản:
+Example using a simple flag variable:
 
 ```java
 boolean bound = false;
@@ -543,7 +543,7 @@ try (ServerSocketChannel server =
     server.bind(address);
     bound = true;
 
-    // Accept và xử lý client.
+    // Accept and handle clients.
 } finally {
     if (bound) {
         Files.deleteIfExists(socketPath);
@@ -551,41 +551,41 @@ try (ServerSocketChannel server =
 }
 ```
 
-Trong mã production, cần bảo toàn ngoại lệ chính nếu thao tác cleanup cũng thất bại, ghi log lỗi dọn path và dùng thư mục runtime có quyền hạn chế để tránh race với process khác.
+In production code, preserve the primary exception if cleanup also fails, log path cleanup errors, and use a runtime directory with restricted permissions to avoid races with other processes.
 
-## 15. Các lỗi thường gặp khi bind và accept
+## 15. Common Errors When Binding and Accepting
 
-| Lỗi hoặc tình huống | Nguyên nhân có thể | Cách xử lý |
+| Error or situation | Possible cause | Resolution |
 | --- | --- | --- |
-| `UnsupportedOperationException` khi mở channel | Provider không hỗ trợ UNIX protocol family | Kiểm tra JDK và OS mục tiêu |
-| Bind thất bại vì path đã tồn tại | Stale socket hoặc server khác đang dùng endpoint | Xác minh ownership trước khi dọn |
-| Bind thất bại vì quyền | Process không có quyền truy cập thư mục cha hoặc socket path | Kiểm tra owner, group, ACL và runtime directory |
-| `AlreadyBoundException` | Gọi bind trên channel đã được bind | Chỉ bind một lần cho mỗi server channel |
-| `accept()` chờ lâu | Blocking mode và chưa có client pending | Đây là hành vi bình thường; dùng selector nếu cần non-blocking |
-| `accept()` trả về `null` | Server channel ở non-blocking mode và chưa có kết nối sẵn sàng | Chờ readiness qua selector hoặc tiếp tục xử lý việc khác |
-| `AsynchronousCloseException` | Channel bị đóng trong lúc thread đang chờ accept | Kiểm tra đây có phải tín hiệu shutdown dự kiến không |
-| Client kết nối được nhưng không có dữ liệu | Server chưa đọc accepted channel hoặc framing không khớp | Xử lý dữ liệu qua channel được accept và thống nhất giao thức |
-| Socket path còn sau shutdown | Process bị dừng đột ngột hoặc cleanup không chạy | Dùng quy trình stale-path có ownership rõ ràng |
+| `UnsupportedOperationException` when opening channel | Provider does not support the UNIX protocol family | Check target JDK and OS |
+| Bind fails because path already exists | Stale socket or another server is using the endpoint | Verify ownership before cleaning up |
+| Bind fails due to permissions | Process lacks access to parent directory or socket path | Check owner, group, ACL, and runtime directory |
+| `AlreadyBoundException` | Calling bind on an already-bound channel | Bind only once per server channel |
+| `accept()` blocks for a long time | Blocking mode and no pending client | Normal behavior; use selector if non-blocking is needed |
+| `accept()` returns `null` | Server channel is in non-blocking mode and no connection is ready | Wait for readiness via selector or proceed with other work |
+| `AsynchronousCloseException` | Channel closed while thread was waiting in accept | Check whether this is an expected shutdown signal |
+| Client connects yet no data arrives | Server has not read accepted channel or framing mismatches | Process data via accepted channel and align protocol |
+| Socket path remains after shutdown | Process terminated abruptly or cleanup did not run | Use a stale-path procedure with clear ownership |
 
-Không nên bắt mọi exception rồi tiếp tục vòng accept như thể không có lỗi. Hãy phân loại lỗi có thể phục hồi, lỗi cấu hình và tín hiệu shutdown để tránh vòng lặp lỗi liên tục.
+Do not catch every exception and keep looping accept as if no error occurred. Classify recoverable errors, configuration errors, and shutdown signals to avoid tight error loops.
 
-## 16. Kiểm thử bind và accept
+## 16. Testing bind and accept
 
-Test tích hợp nên dùng thư mục tạm riêng cho mỗi lần chạy và kiểm tra cả endpoint lẫn channel được accept.
+Integration tests should use a separate temporary directory per run and verify both the endpoint and the accepted channel.
 
-Các trường hợp hữu ích:
+Useful test cases:
 
-- Bind thành công vào socket path mới.
-- Không thể bind khi path đang được sử dụng.
-- Client connect và server accept thành công.
-- Server chấp nhận nhiều kết nối liên tiếp.
-- Accepted channel trao đổi dữ liệu độc lập với server channel.
-- Non-blocking accept trả về null khi chưa có kết nối.
-- Đóng server channel trong lúc accept đang chờ kết thúc vòng chờ theo đúng cách ứng dụng xử lý.
-- Socket path được dọn sau shutdown bình thường.
-- Lỗi xử lý client không làm rò rỉ accepted channel.
+- Binding succeeds to a new socket path.
+- Cannot bind when the path is already in use.
+- Client connects and server accepts successfully.
+- Server accepts multiple sequential connections.
+- Accepted channel exchanges data independently of the server channel.
+- Non-blocking accept returns null when no connection exists.
+- Closing the server channel while accept is waiting ends the wait cleanly per application handling.
+- Socket path is cleaned up after normal shutdown.
+- Client handling errors do not leak the accepted channel.
 
-Ví dụ test nhỏ cho trạng thái bind và địa chỉ local:
+Small test example for bind state and local address:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -626,17 +626,17 @@ class UnixServerBindTest {
 }
 ```
 
-Test trên xác nhận bind vào đúng địa chỉ. Integration test cho accept cần chạy server và client ở hai channel riêng, đồng bộ thời điểm connect/accept bằng latch hoặc executor thay vì dựa vào thời gian sleep cố định.
+This test verifies binding to the right address. Integration tests for `accept` should run server and client on separate channels, synchronizing connect/accept timing with a latch or executor instead of relying on fixed sleep durations.
 
-UDS có thể không được hỗ trợ trên một số runtime mục tiêu. Hãy chạy test tích hợp trên từng OS/JDK được sản phẩm hỗ trợ và chỉ skip có lý do trên nền tảng không nằm trong phạm vi hỗ trợ.
+UDS may not be supported on some target runtimes. Run integration tests on each OS/JDK supported by the product and only skip with justification on platforms outside the supported scope.
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-### Bài 1: Tạo địa chỉ và bind
+### Exercise 1: Creating an Address and Binding
 
-Viết đoạn mã mở server channel cho UNIX và bind vào `/run/report/report.sock`.
+Write code to open a server channel for UNIX and bind to `/run/report/report.sock`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 Path path = Path.of("/run/report/report.sock");
@@ -647,37 +647,37 @@ ServerSocketChannel server =
 server.bind(UnixDomainSocketAddress.of(path));
 ```
 
-Trong ứng dụng thực tế, đặt channel trong try-with-resources và chuẩn bị thư mục runtime với quyền phù hợp.
+In a real application, place the channel in try-with-resources and prepare the runtime directory with appropriate permissions.
 
-### Bài 2: Vai trò của backlog
+### Exercise 2: Role of Backlog
 
-Bind server với backlog 100 có nghĩa server xử lý đồng thời tối đa 100 client không?
+Does binding a server with backlog 100 mean the server processes at most 100 clients concurrently?
 
-**Đáp án:** Không. Backlog liên quan đến hàng đợi kết nối đang chờ accept. Số client được xử lý đồng thời phụ thuộc cách server xử lý accepted channel và giới hạn worker.
+**Answer:** No. Backlog applies to the queue of connections waiting to be accepted. The number of concurrently handled clients depends on how the server processes accepted channels and its worker limits.
 
-### Bài 3: Phân biệt server channel và client channel
+### Exercise 3: Distinguishing Server Channel and Client Channel
 
-Sau khi gọi `SocketChannel client = server.accept()`, channel nào dùng để đọc request?
+After calling `SocketChannel client = server.accept()`, which channel is used to read the request?
 
-**Đáp án:** Dùng `client`, tức accepted `SocketChannel`. `ServerSocketChannel` tiếp tục lắng nghe kết nối mới.
+**Answer:** Use `client`, the accepted `SocketChannel`. `ServerSocketChannel` continues listening for new connections.
 
-### Bài 4: Blocking và non-blocking
+### Exercise 4: Blocking and Non-Blocking
 
-Server channel ở non-blocking mode và chưa có kết nối pending. `accept()` trả về gì?
+The server channel is in non-blocking mode and no connection is pending. What does `accept()` return?
 
-**Đáp án:** Trả về `null`. Với blocking mode, accept chờ cho đến khi có kết nối hoặc xảy ra lỗi.
+**Answer:** It returns `null`. In blocking mode, accept waits until a connection arrives or an error occurs.
 
-### Bài 5: Dọn socket path
+### Exercise 5: Cleaning Up the Socket Path
 
-Bind thất bại vì socket path đã tồn tại. Có nên xóa path đó trong finally không?
+Binding failed because the socket path already existed. Should that path be deleted in `finally`?
 
-**Đáp án:** Không. Chỉ xóa path nếu instance hiện tại đã bind thành công và sở hữu endpoint. Nếu bind thất bại, path có thể thuộc server khác đang hoạt động.
+**Answer:** No. Only delete the path if the current instance bound successfully and owns the endpoint. If binding failed, the path may belong to another active server.
 
-## Ghi nhớ
+## Key Takeaways
 
-Server UDS mở `ServerSocketChannel` với `StandardProtocolFamily.UNIX`, tạo `UnixDomainSocketAddress` và bind vào socket path. Backlog điều chỉnh hàng đợi kết nối pending theo cách implementation của OS áp dụng; nó không quyết định số worker. `accept()` trả về một `SocketChannel` riêng cho mỗi client. Blocking accept chờ kết nối, còn non-blocking accept trả về `null` nếu chưa có kết nối pending. Hãy đóng accepted channel độc lập, quản lý shutdown và chỉ dọn socket path khi instance đã bind thành công. Khi cần nhiều client, chọn xử lý tuần tự, worker pool hoặc Selector theo tải và mô hình I/O của ứng dụng.
+A UDS server opens `ServerSocketChannel` with `StandardProtocolFamily.UNIX`, creates a `UnixDomainSocketAddress`, and binds to a socket path. Backlog tunes the pending connection queue as applied by the OS implementation; it does not determine the worker count. `accept()` returns a dedicated `SocketChannel` for each client. Blocking accept waits for a connection, whereas non-blocking accept returns `null` if no connection is pending. Close accepted channels independently, manage shutdown, and clean up the socket path only when the instance has bound successfully. When multiple clients are needed, choose sequential handling, a worker pool, or a Selector depending on the application's load and I/O model.
 
-## Tài liệu tham khảo
+## References
 
 - [Java API — ServerSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html).
 - [Java API — SocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html).

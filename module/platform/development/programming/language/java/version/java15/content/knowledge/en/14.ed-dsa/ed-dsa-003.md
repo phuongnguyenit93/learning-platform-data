@@ -1,109 +1,109 @@
-# Ed25519, Ed448 và lựa chọn thuật toán EdDSA trong Java 15+
+# Ed25519, Ed448, and EdDSA Algorithm Selection in Java 15+
 
-## 1. EdDSA giải quyết bài toán gì?
+## 1. What Problem Does EdDSA Solve?
 
-**EdDSA (Edwards-curve Digital Signature Algorithm)** là họ thuật toán **chữ ký số khóa công khai** được mô tả trong RFC 8032. Java 15 đưa EdDSA vào các API JCA/JCE chuẩn (JEP 339); các thuật toán **Ed25519** và **Ed448** vẫn là lựa chọn đang được hỗ trợ trong Java hiện hành.
+**EdDSA (Edwards-curve Digital Signature Algorithm)** is a **public-key digital signature** algorithm family specified in RFC 8032. Java 15 brought EdDSA into the standard JCA/JCE APIs (JEP 339); **Ed25519** and **Ed448** remain supported choices in current Java releases.
 
-Chữ ký số dùng để kiểm tra hai điều kiện: (1) dữ liệu được ký bằng **khóa riêng** tương ứng với khóa công khai đã biết; (2) nội dung dữ liệu **không bị thay đổi** so với lúc ký. Nó **không mã hóa/giấu nội dung** và không tự chứng minh người sở hữu khóa là ai. Ứng dụng phải có cách đáng tin để phân phối và ràng buộc **khóa công khai với danh tính**.
+Digital signatures verify two properties: (1) the data was signed using the **private key** corresponding to a known public key; (2) the content **has not been altered** since signing. They **do not encrypt or hide content** and do not inherently prove who owns the key. Applications must have a reliable mechanism to distribute and bind **public keys to identities**.
 
-Ví dụ luồng làm việc:
+Example workflow:
 
 ```text
-Bên ký:
-  PrivateKey (Ed25519 hoặc Ed448)
-  + bytes thông điệp đúng định dạng
+Signer:
+  PrivateKey (Ed25519 or Ed448)
+  + properly formatted message bytes
   └── Signature.initSign → update → sign
                              |
                              v
-                       bytes chữ ký
+                       signature bytes
 
-Bên kiểm tra:
-  PublicKey tin cậy của cùng thuật toán
-  + bytes thông điệp chính xác
-  + bytes chữ ký
+Verifier:
+  Trusted PublicKey of the same algorithm
+  + exact message bytes
+  + signature bytes
   └── Signature.initVerify → update → verify
                              |
                              v
                        true / false
 ```
 
-**Phân biệt:** Ed25519/Ed448 là thuật toán **ký/xác minh**. X25519/X448 có tên gần giống nhưng là thuật toán **thỏa thuận khóa** (XDH), dùng cho mục tiêu khác. Không tráo đổi khóa EdDSA với khóa XDH chỉ vì cùng họ đường cong.
+**Distinction:** Ed25519/Ed448 are **signing/verification** algorithms. X25519/X448 have similar names but are **key agreement** algorithms (XDH) used for a different purpose. Do not swap EdDSA keys with XDH keys merely because they belong to related curve families.
 
-## 2. Ed25519 và Ed448 khác nhau ở đâu?
+## 2. How Do Ed25519 and Ed448 Differ?
 
-Hai biến thể cùng dựa trên cấu trúc chữ ký EdDSA nhưng dùng các tham số và hàm băm nội bộ khác nhau. RFC 8032 đưa ra mức an toàn ước tính **trước máy tính lượng tử quy mô lớn** khoảng **128 bit đối với Ed25519** và **224 bit đối với Ed448**.
+Both variants share the EdDSA signature construction but use different parameters and internal hash functions. RFC 8032 estimates security levels **against non-large-scale quantum adversaries (pre-quantum)** at approximately **128 bits for Ed25519** and **224 bits for Ed448**.
 
-| Tiêu chí | Ed25519 | Ed448 |
+| Criterion | Ed25519 | Ed448 |
 |---|---|---|
-| Mức an toàn cổ điển danh nghĩa | Khoảng **128 bit** | Khoảng **224 bit** |
-| Kích thước khóa công khai **thô** theo RFC 8032 | **32 byte** | **57 byte** |
-| Kích thước seed khóa riêng thô theo RFC 8032 | **32 byte** | **57 byte** |
-| Chữ ký thuần (*pure variant*) | **64 byte** | **114 byte** |
-| Hàm băm nội bộ theo RFC 8032 | SHA-512 | SHAKE256 |
-| Kích thước và tốc độ | Thường nhỏ hơn, nhanh hơn | Chữ ký lớn hơn và thường tốn chi phí tính toán hơn |
-| Ưu tiên thường gặp | Dịch vụ có yêu cầu chuẩn hiện đại, ưu tiên hiệu năng/tương thích | Dịch vụ có yêu cầu **mức an toàn cổ điển cao hơn** và mọi bên đều hỗ trợ |
-| Hậu lượng tử | **Không** | **Không** |
+| Nominal classical security level | About **128 bits** | About **224 bits** |
+| **Raw** public key size per RFC 8032 | **32 bytes** | **57 bytes** |
+| Raw private seed size per RFC 8032 | **32 bytes** | **57 bytes** |
+| Pure signature (*pure variant*) | **64 bytes** | **114 bytes** |
+| Internal hash function per RFC 8032 | SHA-512 | SHAKE256 |
+| Size and speed | Typically smaller and faster | Larger signatures and typically higher computational cost |
+| Common preference | Services with modern standard requirements prioritizing performance/compatibility | Services requiring a **higher classical security level** where all parties support it |
+| Post-quantum | **No** | **No** |
 
-Cần đọc bảng chính xác: con số **25519** hoặc **448** trong tên đường cong **không** phải mức an toàn 255 hoặc 448 bit; “128/224 bit” là ước lượng an toàn mật mã cổ điển theo RFC. Cả Ed25519 và Ed448 đều có thể bị phá bởi một máy tính lượng tử đủ lớn; nếu mô hình đe dọa đòi hỏi chữ ký hậu lượng tử, phải xét **một họ chữ ký hậu lượng tử được chuẩn hóa** và mức hỗ trợ thực tế của hệ thống, không chỉ chọn Ed448.
+Read the table carefully: the numbers **25519** or **448** in the curve names do **not** mean 255-bit or 448-bit security; "128/224 bits" is the RFC's classical cryptographic security estimate. Both Ed25519 and Ed448 can be broken by a sufficiently large quantum computer; if your threat model requires post-quantum signatures, you must evaluate a **standardized post-quantum signature family** and real-world system support rather than simply picking Ed448.
 
-**Kích thước thô khác kích thước khóa đã mã hóa.** `PublicKey.getEncoded()` trong Java thường tạo **SubjectPublicKeyInfo (X.509)**, có metadata thuật toán, vì vậy mảng byte thường dài **hơn 32/57 byte**. `PrivateKey.getEncoded()` thường là cấu trúc **PKCS#8**, không đơn thuần là seed 32/57 byte. Đừng lấy độ dài của X.509/PKCS#8 rồi coi đó là sai đặc tả RFC 8032.
+**Raw size differs from encoded key size.** `PublicKey.getEncoded()` in Java typically produces **SubjectPublicKeyInfo (X.509)** with algorithm metadata, so the byte array is **longer than 32/57 bytes**. `PrivateKey.getEncoded()` is typically a **PKCS#8** structure, not simply a 32/57-byte seed. Do not inspect the X.509/PKCS#8 lengths and mistake them for an RFC 8032 spec mismatch.
 
-## 3. Chọn thuật toán theo tiêu chí thực tế
+## 3. Choosing an Algorithm by Practical Criteria
 
-### 3.1. Khi nào ưu tiên Ed25519?
+### 3.1. When to Prefer Ed25519
 
-**Ed25519 là lựa chọn đầu tiên hợp lý** trong nhiều hệ thống mới khi:
+**Ed25519 is a sensible first choice** in many new systems when:
 
-- Hợp đồng giao thức, đối tác, HSM, chứng chỉ và các thư viện đều hỗ trợ Ed25519.
-- Mức an toàn cổ điển xấp xỉ 128 bit đáp ứng thời hạn bảo vệ và chính sách bảo mật.
-- Chữ ký nhỏ gọn và chi phí ký/xác minh quan trọng với throughput, latency hoặc payload nhỏ.
-- Cần trao đổi chữ ký với hệ sinh thái đã chuẩn hóa Ed25519, ví dụ một định dạng/protocol cụ thể có khai báo thuật toán rõ ràng.
+- Protocol contracts, partners, HSMs, certificates, and libraries all support Ed25519.
+- Approximately 128-bit classical security meets the protection lifetime and security policy.
+- Compact signatures and signing/verification cost matter for throughput, latency, or small payloads.
+- You need to exchange signatures with an ecosystem standardized around Ed25519, such as a specific format/protocol with explicit algorithm identifiers.
 
-Điểm cộng **không có nghĩa** mọi giao thức đều tự hỗ trợ Ed25519. Phải kiểm tra **đúng phiên bản chuẩn và profile** của TLS, SSH, chứng chỉ, JWT/JOSE, COSE hoặc API đối tác. Một thư viện có Java `Signature` Ed25519 không đồng nghĩa hệ thống token hoặc chứng chỉ phía đối tác có thể sử dụng nó.
+These advantages **do not mean** every protocol automatically supports Ed25519. You must verify the **exact standard version and profile** of TLS, SSH, certificates, JWT/JOSE, COSE, or partner APIs. Just because Java `Signature` supports Ed25519 does not mean a partner's token or certificate system can consume it.
 
-### 3.2. Khi nào chọn Ed448?
+### 3.2. When to Choose Ed448
 
-Xét **Ed448** khi:
+Consider **Ed448** when:
 
-- Chính sách nghiệp vụ/tiêu chuẩn kỹ thuật yêu cầu mức an toàn cổ điển cao hơn Ed25519.
-- Các hệ thống ký, xác minh, key store, HSM, protocol/certificate profile đều hỗ trợ Ed448.
-- Ngân sách băng thông/CPU có thể chấp nhận chữ ký 114 byte cùng chi phí xử lý cao hơn.
+- Business policy or technical standards mandate a higher classical security level than Ed25519.
+- Signing systems, verifiers, key stores, HSMs, and protocol/certificate profiles all support Ed448.
+- Bandwidth and CPU budgets can accommodate 114-byte signatures and higher processing costs.
 
-**Không** chọn Ed448 chỉ vì “448 > 25519” — đây không phải phép so sánh có nghĩa. Không chọn Ed448 mà chưa kiểm chứng interoperability; độ mạnh lý thuyết không giúp ích nếu hệ thống phải dùng giải pháp chuyển đổi khóa hoặc thư viện không hỗ trợ chuẩn.
+**Do not** choose Ed448 simply because "448 > 25519" — that is not a meaningful comparison. Do not select Ed448 without verifying interoperability; theoretical strength is useless if the system ends up needing ad-hoc key conversions or libraries lack standard support.
 
-### 3.3. Tiêu chí ra quyết định
+### 3.3. Decision Matrix
 
-| Câu hỏi | Hành động |
+| Question | Action |
 |---|---|
-| Có yêu cầu tối thiểu của giao thức hoặc tiêu chuẩn không? | Chọn thuật toán **được cho phép**, đúng profile và chính sách phê duyệt |
-| Bên nhận và hạ tầng quản lý khóa có hỗ trợ Ed448 không? | Nếu không, ưu tiên Ed25519 hoặc giải pháp khác được giao thức cho phép |
-| Mức an toàn cổ điển khoảng 128 bit đã đủ chưa? | Nếu đủ, Ed25519 thường cân bằng kích thước và hiệu năng tốt |
-| Mục tiêu là chữ ký số hay trao đổi khóa? | **Ký**: Ed25519/Ed448; **thỏa thuận khóa**: X25519/X448 theo protocol |
-| Có yêu cầu chống đối thủ lượng tử không? | Cả hai đều không giải quyết; đánh giá chữ ký hậu lượng tử/hybrid theo hệ sinh thái |
-| Có bị ràng buộc môi trường FIPS/compliance không? | Kiểm chứng thuật toán, **provider/module được thẩm định**, cấu hình và quy định áp dụng; tên thuật toán không tự bảo đảm tuân thủ |
+| Is there a minimum requirement in the protocol or standard? | Choose an **allowed** algorithm matching the profile and approval policy |
+| Do the recipient and key management infrastructure support Ed448? | If not, prefer Ed25519 or another protocol-permitted solution |
+| Is roughly 128-bit classical security sufficient? | If so, Ed25519 usually balances size and performance well |
+| Is the goal digital signatures or key exchange? | **Signing**: Ed25519/Ed448; **key agreement**: X25519/X448 per protocol |
+| Is protection against quantum adversaries required? | Neither addresses this; evaluate post-quantum/hybrid signatures per ecosystem |
+| Are there FIPS/compliance constraints? | Verify the algorithm, **validated provider/module**, configuration, and applicable regulations; an algorithm name alone does not ensure compliance |
 
-Không có thuật toán “tốt nhất mọi nơi”. Quyết định đúng là **mức an toàn đủ + chuẩn trao đổi tương thích + nhà cung cấp có thể triển khai/vận hành đúng**.
+No single algorithm is "best everywhere." The right decision combines **adequate security level + interoperable standard + providers that can be deployed and operated correctly**.
 
-## 4. Java JCA: tên thuật toán và tham số chọn đường cong
+## 4. Java JCA: Algorithm Names and Curve Selection Parameters
 
-Trong Java, ba tên chuẩn quan trọng là:
+In Java, three important standard names are:
 
-- `"EdDSA"`: tên thuật toán tổng quát thuộc họ EdDSA.
-- `"Ed25519"`: chọn cụ thể biến thể đường cong Ed25519.
-- `"Ed448"`: chọn cụ thể biến thể đường cong Ed448.
+- `"EdDSA"`: general algorithm name for the EdDSA family.
+- `"Ed25519"`: specifically selects the Ed25519 curve variant.
+- `"Ed448"`: specifically selects the Ed448 curve variant.
 
-Ví dụ yêu cầu một bộ tạo cặp khóa đúng curve:
+Example requesting a key pair generator for a specific curve:
 
 ```java
-// Đoạn minh họa đặt trong method có imports phù hợp.
+// Illustrative snippet inside a method with appropriate imports.
 KeyPairGenerator generator = KeyPairGenerator.getInstance("EdDSA");
 generator.initialize(NamedParameterSpec.ED25519);
 KeyPair pair = generator.generateKeyPair();
 ```
 
-Đổi thành `NamedParameterSpec.ED448` sẽ yêu cầu đường cong Ed448. Có thể dùng trực tiếp `KeyPairGenerator.getInstance("Ed25519")` hoặc `"Ed448"` nếu provider hỗ trợ. Với code cần kết quả dự đoán được, nên **chọn tham số cụ thể**, thay vì dựa vào mặc định của một `KeyPairGenerator` tổng quát.
+Changing to `NamedParameterSpec.ED448` requests the Ed448 curve. You can also call `KeyPairGenerator.getInstance("Ed25519")` or `"Ed448"` directly if supported by the provider. For code requiring predictable behavior, **specify parameters explicitly** rather than relying on the default of a generic `KeyPairGenerator`.
 
-Để ký, ví dụ lựa chọn rõ ràng:
+For signing, an explicit choice example:
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
@@ -112,26 +112,26 @@ signer.update(messageBytes);
 byte[] signature = signer.sign();
 ```
 
-`messageBytes` là biến `byte[]` được chuẩn bị trước; ví dụ đầy đủ ở phần 6. Nếu `pair` được tạo bằng `ED448`, hãy dùng `Signature.getInstance("Ed448")` và đối tác phải xác minh theo cùng thuật toán. Không viết sai tên kiểu `"SHA256withEd25519"` rồi nghĩ rằng Java sẽ tự dùng Ed25519; tên thuật toán chuẩn EdDSA đã xác định cách băm nội bộ.
+`messageBytes` is a previously prepared `byte[]` variable; a complete example is in Section 6. If `pair` was generated with `ED448`, use `Signature.getInstance("Ed448")` and the partner must verify with the same algorithm. Do not misname it `"SHA256withEd25519"` assuming Java will use Ed25519; standard EdDSA algorithm names already define internal hashing.
 
-### Provider không phải điều hiển nhiên trên mọi Java runtime
+### Providers Are Not Guaranteed Across All Java Runtimes
 
-Oracle/OpenJDK cung cấp **SunEC** hỗ trợ `KeyPairGenerator`, `KeyFactory`, `Signature` cho Ed25519/Ed448/EdDSA. Nhưng JCA dùng các **security provider** có thể khác giữa các bản phân phối, image jlink tối giản, môi trường FIPS/HSM hoặc nhà cung cấp bên thứ ba. Vì vậy, luôn xử lý `NoSuchAlgorithmException`, `InvalidKeyException`, `InvalidAlgorithmParameterException` và lỗi provider thực tế.
+Oracle/OpenJDK provides **SunEC**, which supports `KeyPairGenerator`, `KeyFactory`, and `Signature` for Ed25519/Ed448/EdDSA. However, JCA uses **security providers** that may differ across distributions, minimal jlink images, FIPS/HSM environments, or third-party providers. Therefore, always handle `NoSuchAlgorithmException`, `InvalidKeyException`, `InvalidAlgorithmParameterException`, and actual provider errors.
 
-Các tên `"EdDSA"`, `"Ed25519"`, `"Ed448"` có trong **Java Security Standard Algorithm Names**, nhưng việc có tên chuẩn không đồng nghĩa mọi triển khai Java đều có provider thực thi thuật toán đó. Nên kiểm tra môi trường deploy thực thay vì giả định chỉ vì chương trình chạy trên máy phát triển.
+`"EdDSA"`, `"Ed25519"`, and `"Ed448"` appear in **Java Security Standard Algorithm Names**, but having a standard name does not mean every Java deployment includes a provider implementing that algorithm. Test in the actual target deployment environment rather than assuming it works just because it runs on a development machine.
 
-## 5. Quá trình ký/xác minh bằng `Signature`
+## 5. Signing/Verification Flow with `Signature`
 
-JCA `Signature` có ba bước nền tảng:
+JCA `Signature` follows three fundamental steps:
 
-1. **Lấy đối tượng và khởi tạo**: `Signature.getInstance(algorithm)`, rồi `initSign(privateKey)` hoặc `initVerify(publicKey)`.
-2. **Nạp đúng byte cần ký/xác minh**: `update(byte[])`, có thể nhiều lần; chữ ký ràng buộc vào **chuỗi byte**, không phải đối tượng Java hay văn bản trừu tượng.
-3. **Hoàn tất**: `sign()` trả byte chữ ký; `verify(signatureBytes)` kiểm tra và trả boolean khi xử lý bình thường.
+1. **Obtain instance and initialize**: `Signature.getInstance(algorithm)`, then `initSign(privateKey)` or `initVerify(publicKey)`.
+2. **Feed the exact bytes to sign/verify**: `update(byte[])`, potentially multiple times; the signature binds to a **byte sequence**, not a Java object or abstract text.
+3. **Finalize**: `sign()` returns the signature bytes; `verify(signatureBytes)` checks validity and returns a boolean under normal operation.
 
-Ví dụ ký/xác minh một thông điệp `UTF-8`:
+Example signing and verifying a `UTF-8` message:
 
 ```java
-// Minh họa trong phương thức đã có KeyPair pair; có thể cần throws GeneralSecurityException.
+// Illustrative snippet inside a method with an existing KeyPair pair; may need throws GeneralSecurityException.
 byte[] data = "Xin chào".getBytes(StandardCharsets.UTF_8);
 
 Signature signer = Signature.getInstance("Ed25519");
@@ -145,26 +145,26 @@ verifier.update(data);
 boolean valid = verifier.verify(signature);
 ```
 
-**Điều kiện:** `pair` phải là cặp khóa Ed25519. Một chữ ký hợp lệ chỉ cho biết rằng **đúng khóa riêng tương ứng** đã tham gia ký **đúng byte thông điệp**; nó không tự kiểm tra người chủ khóa, hạn sử dụng khóa, quyền ký, nonce, timestamp hoặc dữ liệu doanh nghiệp có hợp lệ không.
+**Condition:** `pair` must be an Ed25519 key pair. A valid signature only indicates that the **corresponding private key** signed the **exact message bytes**; it does not automatically validate key ownership, key expiration, signing permissions, nonces, timestamps, or business data validity.
 
-### Nội dung ký phải ổn định ở mức byte
+### Signed Content Must Be Stable at the Byte Level
 
-Hai chuỗi nhìn giống nhau đôi khi thành các byte khác nhau do:
+Two visually identical strings can produce different bytes due to:
 
-- UTF-8 so với charset khác.
-- Dấu xuống dòng LF so với CRLF.
-- Dạng Unicode tổ hợp/kết hợp khác nhau.
-- JSON khác thứ tự trường hoặc khoảng trắng.
-- Chuẩn hóa số/thời gian không thống nhất.
-- Bên gửi ký **payload gốc**, còn bên nhận lại parse rồi serialize payload trước khi verify.
+- UTF-8 versus another charset.
+- LF versus CRLF line endings.
+- Different Unicode composed/decomposed forms.
+- JSON with different field ordering or whitespace.
+- Inconsistent normalization of numbers or timestamps.
+- The sender signing the **original payload**, while the recipient parses and re-serializes the payload before verifying.
 
-**Quy tắc:** hai bên phải đồng ý một **biểu diễn byte chính xác**. Với JSON, dùng canonicalization/serialization được protocol quy định, hoặc ký trực tiếp những byte được truyền nếu giao thức cho phép. Không tự ý dùng `trim()`, `normalize()`, `replace()` trước verify khi hợp đồng không yêu cầu.
+**Rule:** both sides must agree on an **exact byte representation**. For JSON, use protocol-specified canonicalization/serialization, or sign the transmitted bytes directly if the protocol allows. Never call `trim()`, `normalize()`, or `replace()` arbitrarily before verification when the contract does not require it.
 
-## 6. Chương trình chạy được: Ed25519 và Ed448
+## 6. Runnable Program: Ed25519 and Ed448
 
-Ví dụ dưới đây chạy với **JDK 17+**, các API EdDSA dùng đều là API chính thức từ Java 15 trở đi. Kết quả được thiết kế cố định mặc dù cặp khóa tạo ra là **ngẫu nhiên**: ta chỉ in kích thước, trạng thái xác minh, tính lặp của chữ ký thuần và định dạng mã hóa khóa, không in chính các byte chữ ký/khóa.
+The example below runs on **JDK 17+**, and all EdDSA APIs used are official APIs from Java 15 onward. Output is designed to be deterministic even though generated key pairs are **random**: we only print sizes, verification booleans, determinism of pure signatures, and key encoding formats, without printing raw signature/key bytes.
 
-Lưu trong tệp **`EdDsaChoiceDemo.java`** (UTF-8):
+Save in file **`EdDsaChoiceDemo.java`** (UTF-8):
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -235,14 +235,14 @@ public class EdDsaChoiceDemo {
 }
 ```
 
-Lệnh chạy từ thư mục chứa tệp:
+Run from the directory containing the file:
 
 ```bash
 javac --release 17 -encoding UTF-8 EdDsaChoiceDemo.java
 java -cp . EdDsaChoiceDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 Ed25519: signatureBytes=64
@@ -259,29 +259,29 @@ Ed448: decodedKeys=true
 Ed448: keyFormats=X.509/PKCS#8
 ```
 
-### Giải thích kết quả
+### Explaining the Results
 
-- `signatureBytes=64` hoặc `114` là kích thước chữ ký thuần của đúng biến thể EdDSA.
-- `valid=true`: thông điệp gốc, chữ ký và khóa công khai đúng cặp.
-- `changedMessage=false`: chỉ đổi `status=paid` thành `status=void` đã làm chữ ký không còn hợp lệ trên nội dung bị sửa.
-- `deterministic=true`: **hai lần ký cùng bytes bằng cùng khóa và cùng biến thể pure EdDSA** cho cùng chữ ký. Cặp khóa mới được sinh ngẫu nhiên ở mỗi lần chạy, nên **byte chữ ký thực tế giữa hai lần chạy khác nhau**.
-- `decodedKeys=true`: `KeyFactory("EdDSA")` tái tạo khóa từ định dạng `X509EncodedKeySpec` và `PKCS8EncodedKeySpec` trong môi trường demo; chữ ký mới vẫn xác minh được.
-- `keyFormats=X.509/PKCS#8`: minh họa **container/định dạng khóa của provider**, không phải kích thước raw key. Không in private key hay giá trị seed trong log.
+- `signatureBytes=64` or `114` is the pure signature size for the corresponding EdDSA variant.
+- `valid=true`: original message, signature, and public key match.
+- `changedMessage=false`: merely changing `status=paid` to `status=void` invalidated the signature for the modified content.
+- `deterministic=true`: **signing the same bytes twice with the same key and pure EdDSA variant** yields the same signature. A new key pair is randomly generated on each run, so **actual signature bytes differ across runs**.
+- `decodedKeys=true`: `KeyFactory("EdDSA")` reconstructs keys from `X509EncodedKeySpec` and `PKCS8EncodedKeySpec` in the demo environment; the new signature still verifies.
+- `keyFormats=X.509/PKCS#8`: illustrates the **provider's key container/format**, not raw key sizes. Do not print private keys or seed values to logs.
 
-**Giới hạn quan trọng của demo:** chương trình chọn `Ed25519` hoặc `Ed448` tường minh và dùng SunEC của JDK đang chạy. Trong môi trường key store/HSM, `PrivateKey.getEncoded()` có thể **trả `null` do khóa không cho phép xuất**, hoặc provider không hỗ trợ cùng một cách import/export. Không sao chép đoạn export private key của demo vào code sản xuất mà không có yêu cầu/cơ chế bảo vệ khóa.
+**Important demo limitation:** the program explicitly selects `Ed25519` or `Ed448` and relies on SunEC in the running JDK. In key store/HSM environments, `PrivateKey.getEncoded()` may **return `null` because keys are non-exportable**, or the provider may not support the same import/export flow. Do not copy the demo's private key export code into production without proper key protection requirements and mechanisms.
 
-## 7. `EdDSA` tổng quát và tên thuật toán cụ thể
+## 7. Generic `EdDSA` vs. Specific Algorithm Names
 
-Có hai phong cách dùng API:
+There are two API usage styles:
 
-**Phong cách rõ đường cong:**
+**Explicit curve style:**
 
 ```java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
 Signature signer = Signature.getInstance("Ed25519");
 ```
 
-**Phong cách tổng quát nhưng chọn tham số:**
+**Generic family style with explicit parameters:**
 
 ```java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("EdDSA");
@@ -289,137 +289,137 @@ generator.initialize(NamedParameterSpec.ED448);
 Signature signer = Signature.getInstance("Ed448");
 ```
 
-Cả hai đoạn trên **chỉ là ví dụ khởi tạo** trong phạm vi đã import các API, không phải chương trình độc lập. Phong cách tổng quát có lợi khi viết một hàm chọn curve ở runtime. Tuy nhiên **đừng giả định** `"EdDSA"` luôn đồng nghĩa Ed25519: nếu không initialize bằng tham số rõ ràng, default phụ thuộc hợp đồng/provider. Trong một giao thức cần thuật toán cố định, **chỉ định curve ở cả bước tạo khóa và bước ký** để dễ kiểm tra.
+Both snippets above **are initialization examples only**, assuming the APIs are imported, not standalone programs. The generic style is useful when writing a function that selects a curve at runtime. However, **never assume** `"EdDSA"` always means Ed25519: if not initialized with explicit parameters, the default depends on the provider contract. In a protocol requiring a fixed algorithm, **specify the curve in both key generation and signing** for clarity and auditability.
 
-`NamedParameterSpec.ED25519` và `NamedParameterSpec.ED448` là các hằng chuẩn có từ Java 15. Đừng thay bằng tên `X25519`, `X448` vì đó là parameter set cho key agreement, không phải cặp khóa ký EdDSA.
+`NamedParameterSpec.ED25519` and `NamedParameterSpec.ED448` are standard constants available since Java 15. Do not substitute `X25519` or `X448`, as those are parameter sets for key agreement, not EdDSA signing key pairs.
 
-Có thể chọn `Signature.getInstance("EdDSA")` với provider hỗ trợ biến thể theo khóa, nhưng khi đặc tả giao thức yêu cầu `Ed25519` hoặc `Ed448` cụ thể, cách viết tên thuật toán cụ thể ít gây nhầm lẫn hơn. Nếu một provider chỉ hỗ trợ một subset, hãy xử lý lỗi thay vì âm thầm chuyển thuật toán.
+You may choose `Signature.getInstance("EdDSA")` with a provider that infers the variant from the key, but when a protocol specification mandates `Ed25519` or `Ed448`, writing the specific algorithm name is less error-prone. If a provider supports only a subset, handle the error rather than silently switching algorithms.
 
-## 8. Pure EdDSA, context và prehash không đồng nghĩa
+## 8. Pure EdDSA, Context, and Prehash Are Not Interchangeable
 
-RFC 8032 định nghĩa các chế độ:
+RFC 8032 defines the following modes:
 
-| Curve | Chế độ thường gặp | Ý nghĩa |
+| Curve | Common mode | Meaning |
 |---|---|---|
-| Ed25519 | **Ed25519** | Pure EdDSA, không dùng context |
-| Ed25519 | **Ed25519ctx** | Pure EdDSA có context để tách miền sử dụng (*domain separation*) |
-| Ed25519 | **Ed25519ph** | Chế độ prehash được RFC 8032 định nghĩa, không đồng nghĩa “tự SHA-256 rồi ký Ed25519” |
-| Ed448 | **Ed448** | Pure EdDSA; có thể dùng context theo đặc tả |
-| Ed448 | **Ed448ph** | Biến thể prehash |
+| Ed25519 | **Ed25519** | Pure EdDSA, no context |
+| Ed25519 | **Ed25519ctx** | Pure EdDSA with a context for *domain separation* |
+| Ed25519 | **Ed25519ph** | Prehash mode defined by RFC 8032; not equivalent to "SHA-256 manually then Ed25519" |
+| Ed448 | **Ed448** | Pure EdDSA; may use a context per specification |
+| Ed448 | **Ed448ph** | Prehash variant |
 
-Java có `java.security.spec.EdDSAParameterSpec` (từ Java 15), cho phép biểu diễn **prehash flag** và **context byte[]**. Theo Javadoc, `new EdDSAParameterSpec(true)` yêu cầu chế độ prehash; `new EdDSAParameterSpec(false, contextBytes)` yêu cầu chế độ có context. **Dùng chung lựa chọn ở bên ký và bên xác minh**, và phải đảm bảo protocol/provider hỗ trợ đúng biến thể.
+Java provides `java.security.spec.EdDSAParameterSpec` (since Java 15) to represent the **prehash flag** and **context `byte[]`**. Per the Javadoc, `new EdDSAParameterSpec(true)` requests prehash mode; `new EdDSAParameterSpec(false, contextBytes)` requests contextualized mode. **Use the same choice on both the signing and verifying sides**, and ensure the protocol and provider support that exact variant.
 
-**Bẫy tương thích:** **không context** và **context rỗng** không luôn tương đương về chế độ. Javadoc cảnh báo rằng chế độ không cung cấp context có thể khác chế độ cung cấp `new byte[0]`. Với Ed25519, cách chọn này có thể phân biệt pure Ed25519 và Ed25519ctx. Khi đưa vào giao thức, phải ghi rõ **mode, context, encoding**, không chỉ ghi mỗi “Ed25519”.
+**Compatibility trap:** **no context** and **an empty context** are not always equivalent modes. The Javadoc warns that omitting a context may differ from passing `new byte[0]`. For Ed25519, this distinction separates pure Ed25519 from Ed25519ctx. When specifying a protocol, explicitly state **mode, context, and encoding**, not just "Ed25519".
 
-### Không tự prehash rồi coi là Ed25519ph
+### Do Not Prehash Manually and Call It Ed25519ph
 
-Lệnh kiểu:
+Code like:
 
 ```java
-// ĐÂY LÀ MINH HỌA CÁCH KHÔNG ĐÚNG NẾU MUỐN Ed25519ph:
+// THIS DEMONSTRATES THE WRONG WAY IF YOU WANT Ed25519ph:
 byte[] digest = java.security.MessageDigest
         .getInstance("SHA-256").digest(messageBytes);
 signer.update(digest);
 ```
 
-Đây **không** phải thuật toán **Ed25519ph** theo RFC 8032: bộ ký plain Ed25519 đang ký **32 byte digest do ứng dụng tạo**, khác quy tắc prehash và domain separation của chế độ ph chuẩn. Dùng `EdDSAParameterSpec` và một protocol được thiết kế rõ, hoặc dùng chế độ pure khi phù hợp. Đoạn trên có biến giả định `messageBytes` và `signer`, chỉ để cảnh báo, không phải code hoàn chỉnh.
+This is **not** the **Ed25519ph** algorithm specified in RFC 8032: a plain Ed25519 signer is signing **32 digest bytes constructed by the application**, which differs from the prehashing rules and domain separation of standard `ph` mode. Use `EdDSAParameterSpec` with a well-specified protocol, or use pure mode when appropriate. The snippet above assumes `messageBytes` and `signer` exist and serves solely as a warning, not complete code.
 
-Với Ed25519, mã thuần thường không cần bạn gọi `SHA-512` ngoài JCA; với Ed448 cũng không cần tự thực hiện `SHAKE256`. Provider EdDSA xử lý các bước băm **nội bộ theo mode**.
+With standard Ed25519, you normally do not need to call `SHA-512` outside JCA; similarly with Ed448, you do not need to run `SHAKE256` yourself. The EdDSA provider performs internal hashing **according to the mode**.
 
-## 9. Xuất/nhập khóa và tương thích định dạng
+## 9. Key Import/Export and Format Compatibility
 
-Java thường biểu diễn khóa bằng các interface `PrivateKey`, `PublicKey`, còn việc mã hóa bằng các container có chuẩn:
+Java represents keys with the `PrivateKey` and `PublicKey` interfaces, while serialized bytes follow standard container formats:
 
-- **Public key:** `pair.getPublic().getEncoded()` thường là DER **SubjectPublicKeyInfo/X.509**. Dùng `new X509EncodedKeySpec(bytes)` khi import.
-- **Private key:** `pair.getPrivate().getEncoded()` thường là DER **PKCS#8**. Dùng `new PKCS8EncodedKeySpec(bytes)` khi import.
-- **`KeyFactory`** có thể dùng `KeyFactory.getInstance("EdDSA")`, hoặc thuật toán cụ thể khi provider hỗ trợ.
-- **PEM** là hình thức trình bày Base64 có header/footer cho một đối tượng DER; Java `getEncoded()` không tự tạo văn bản PEM. `X509EncodedKeySpec` không dùng để đọc một chứng chỉ X.509 nguyên vẹn.
-- **RFC 8410** quy định các algorithm identifiers của Ed25519/Ed448 trong một số cấu trúc X.509 và cách biểu diễn; metadata thuật toán phải được giữ, không tự đoán curve chỉ theo số byte.
+- **Public key:** `pair.getPublic().getEncoded()` is typically DER **SubjectPublicKeyInfo/X.509**. Use `new X509EncodedKeySpec(bytes)` when importing.
+- **Private key:** `pair.getPrivate().getEncoded()` is typically DER **PKCS#8**. Use `new PKCS8EncodedKeySpec(bytes)` when importing.
+- **`KeyFactory`** can be instantiated with `KeyFactory.getInstance("EdDSA")`, or the specific algorithm when supported by the provider.
+- **PEM** is a Base64 text presentation with headers/footers wrapping a DER object; Java's `getEncoded()` does not produce PEM text. `X509EncodedKeySpec` is not used to parse a full X.509 certificate.
+- **RFC 8410** defines algorithm identifiers for Ed25519/Ed448 in certain X.509 structures and encodings; algorithm metadata must be preserved rather than guessing the curve from byte length alone.
 
-**Bảo vệ private key:** PKCS#8 **không mặc nhiên được mã hóa khi lưu**. Trong production, ưu tiên KeyStore, HSM/KMS hoặc cơ chế bảo vệ bí mật phù hợp; hạn chế quyền truy cập, log, backup và export. Không hard-code private key trong source; không tái dùng cùng key pair cho **ký** và **thỏa thuận khóa** qua phép chuyển đổi tự tạo.
+**Private key protection:** PKCS#8 **is not encrypted by default when stored**. In production, prefer KeyStore, HSM/KMS, or suitable secret management; restrict access, logging, backups, and exports. Never hardcode private keys in source code; never reuse the same key pair for **signing** and **key agreement** via ad-hoc conversions.
 
-Public key được phân phối qua một nguồn **xác thực** (certificate chain, key registry đã ký, cấu hình pinning, API trust store…). Nếu kẻ tấn công có thể thay key công khai trong lúc verify, một chữ ký hợp lệ trên khóa do kẻ tấn công tạo **không chứng minh nội dung đến từ đối tượng tin cậy**.
+Public keys must be distributed via an **authenticated** source (certificate chain, signed key registry, pinned config, trusted store API, etc.). If an attacker can substitute the public key during verification, a valid signature under an attacker-created key **does not prove the content came from a trusted party**.
 
-## 10. Chữ ký số không giải quyết toàn bộ bảo mật ứng dụng
+## 10. Digital Signatures Do Not Solve All Application Security
 
-### 10.1. Xác minh chữ ký khác xác thực quyền
+### 10.1. Signature Verification Differs from Authorization
 
-Bên nhận không chỉ hỏi `verify(...) == true`. Còn phải kiểm tra:
+The recipient must not stop at `verify(...) == true`. It must also check:
 
-- Khóa công khai có gắn đúng **người ký/dịch vụ** không?
-- Khóa có được phép ký **loại thông điệp** này không?
-- Thuật toán được nhận có nằm trong **allowlist** của giao thức không?
-- Thông điệp có đúng **context, version, purpose** của giao dịch không?
-- Dữ liệu có còn hiệu lực, có bị phát lại (**replay**) hay không?
-- Nếu nhận certificate, chuỗi tin cậy, thời gian hiệu lực, chính sách và các kiểm tra liên quan có được xác minh không?
+- Is the public key bound to the right **signer/service**?
+- Is that key authorized to sign this **message type**?
+- Is the received algorithm in the protocol's **allowlist**?
+- Does the message match the expected **context, version, and purpose** of the transaction?
+- Is the data still valid (not expired) and not a **replay**?
+- If certificates are received, are the trust chain, validity period, policies, and related checks verified?
 
-Đừng cho caller chọn tự do tên thuật toán từ payload rồi dùng nó để verify mà không áp chính sách. Đây là nhóm lỗi **algorithm confusion/downgrade** ở tầng protocol, không phải lỗi của phép toán EdDSA.
+Do not let the caller freely pick an algorithm name from the payload and use it for verification without enforcing policy. That leads to protocol-level **algorithm confusion / downgrade** vulnerabilities, not flaws in EdDSA math.
 
-### 10.2. Đảm bảo domain separation và chống replay
+### 10.2. Ensuring Domain Separation and Replay Protection
 
-Một chữ ký trên `"42"` không nói rõ số 42 là gì. Một hệ thống có nhiều mục đích nên ký dữ liệu đã ràng buộc với **loại thông điệp, phiên bản giao thức, môi trường, đối tượng nhận và dữ liệu nghiệp vụ**. Có thể dùng context theo RFC nếu mọi bên hỗ trợ đúng mode, hoặc cấu trúc payload được phiên bản hóa/canonical hóa theo protocol. **Domain separation không tự động thay thế replay protection**: cần timestamp, nonce, request ID hay cơ chế nghiệp vụ phù hợp.
+A signature over `"42"` does not clarify what 42 means. A multi-purpose system should sign data bound to **message type, protocol version, environment, intended recipient, and business fields**. You can use RFC contexts if all parties support that mode, or use versioned/canonicalized payload structures per the protocol. **Domain separation does not automatically replace replay protection**: timestamps, nonces, request IDs, or appropriate business state checks are still needed.
 
-### 10.3. Deterministic signing không loại bỏ mọi yêu cầu ngẫu nhiên
+### 10.3. Deterministic Signing Does Not Eliminate All Randomness Needs
 
-Pure Ed25519/Ed448 tạo chữ ký xác định theo khóa và thông điệp, tránh phải tạo **nonce ngẫu nhiên mới cho mỗi lần ký** theo cách một số thuật toán chữ ký khác cần. Tuy nhiên:
+Pure Ed25519/Ed448 generate deterministic signatures per key and message, avoiding the need to generate a **fresh random nonce per signing operation** as some other signature schemes require. However:
 
-- Việc sinh khóa ban đầu vẫn phải dùng nguồn ngẫu nhiên mật mã đủ mạnh.
-- Chất lượng và bảo mật private key vẫn mang tính quyết định.
-- Cài đặt/provider và phần cứng cần được đánh giá về side-channel, lỗi thực thi và bảo vệ khóa.
-- Không lưu kết quả chữ ký/khóa riêng trong log chỉ để chứng minh tính lặp.
+- Initial key generation must still use a cryptographically strong random source.
+- Private key quality and protection remain decisive.
+- Implementations, providers, and hardware must be evaluated for side-channel resistance, implementation bugs, and key protection.
+- Do not log signatures or private keys merely to demonstrate determinism.
 
-### 10.4. Không mặc định hỗ trợ mọi protocol
+### 10.4. Do Not Assume Universal Protocol Support
 
-Ví dụ Ed25519/Ed448 trong JCA **không có nghĩa** mọi máy chủ TLS, JSON Web Signature, SSH key, X.509 certificate profile hoặc dịch vụ ký tài liệu đều sẽ chấp nhận một chữ ký JCA thô. Bên ngoài có thể yêu cầu **OID, canonicalized bytes, algorithm identifier, encoding, key usage hoặc cấu trúc container** cụ thể.
+Just because Ed25519/Ed448 exist in JCA **does not mean** every TLS server, JSON Web Signature library, SSH key parser, X.509 certificate profile, or document-signing service accepts raw JCA signatures. External systems may require specific **OIDs, canonicalized bytes, algorithm identifiers, encodings, key usage extensions, or container structures**.
 
-## 11. Các lỗi hay gặp trong Java
+## 11. Common Errors in Java
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `NoSuchAlgorithmException` | Runtime/provider không hỗ trợ `Ed25519`, `Ed448` hay `EdDSA` | Kiểm tra JDK/provider lúc deploy, chọn tên chuẩn, cấu hình hoặc báo không hỗ trợ |
-| `InvalidAlgorithmParameterException` khi `initialize` | Parameter set không phù hợp bộ tạo khóa/provider | Dùng `NamedParameterSpec.ED25519` hoặc `ED448` đúng cấu hình |
-| `InvalidKeyException` khi `initSign/initVerify` | Khóa không thuộc thuật toán/curve đúng, hoặc provider từ chối | Kiểm tra thuật toán, định dạng, nguồn khóa và provider |
-| `verify(...)` trả `false` | Dữ liệu, chữ ký, khóa hoặc biến thể không khớp | So sánh byte thông điệp, key ID, mode, context, version |
-| `SignatureException` khi verify | Chữ ký sai định dạng hoặc provider không thể xử lý | Phân biệt lỗi định dạng với chữ ký hợp lệ; bắt lỗi có ngữ cảnh |
-| Thông điệp nhìn giống nhưng verify sai | Khác UTF-8, LF/CRLF, JSON serialization hoặc Unicode normalization | Định nghĩa rõ canonicalization và kiểm tra **byte[] thực** |
-| Ed25519ph không tương thích bên kia | Một bên ký plain Ed25519 trên hash thủ công, bên kia chờ mode ph chuẩn | Dùng mode/prehash/context theo RFC 8032, kiểm thử test vector |
-| Key public có 44 byte thay vì 32 | Đang nhìn X.509/SPKI DER, không phải raw public key | Phân biệt container encoding và raw key; dùng `KeyFactory` |
-| `getEncoded()` của private key là `null` | Provider HSM/keystore không cho xuất khóa | Ký qua key handle/provider; không ép private key rời HSM |
-| Chữ ký Ed448 không bằng 64 byte | Ed448 dùng **114 byte** chữ ký thuần | Không hard-code 64 cho mọi EdDSA |
-| Thuật toán chấp nhận local nhưng đối tác từ chối | Protocol/profile phía đối tác không hỗ trợ curve/mode/encoding | Kiểm tra tiêu chuẩn và negotiate/allowlist trước khi triển khai |
-| Nhầm `X25519` với `Ed25519` | Trộn key agreement và chữ ký | Dùng riêng loại khóa/thuật toán theo nhiệm vụ |
+| `NoSuchAlgorithmException` | Runtime/provider does not support `Ed25519`, `Ed448`, or `EdDSA` | Check JDK/provider at deploy time, use standard names, configure or report unsupported |
+| `InvalidAlgorithmParameterException` on `initialize` | Parameter set incompatible with generator/provider | Use `NamedParameterSpec.ED25519` or `ED448` properly |
+| `InvalidKeyException` on `initSign`/`initVerify` | Key belongs to wrong algorithm/curve or rejected by provider | Check key algorithm, format, origin, and provider |
+| `verify(...)` returns `false` | Mismatched data, signature, key, or variant | Compare message bytes, key ID, mode, context, and version |
+| `SignatureException` on verify | Malformed signature or provider unable to process it | Distinguish format errors from valid/invalid signatures; handle with context |
+| Message looks identical but verify fails | Different UTF-8, LF/CRLF, JSON serialization, or Unicode normalization | Define canonicalization clearly and inspect **actual `byte[]`** |
+| Ed25519ph incompatible with peer | One side uses plain Ed25519 on manual hash; peer expects standard `ph` mode | Use RFC 8032 mode/prehash/context and test with vectors |
+| Public key is 44 bytes instead of 32 | Looking at X.509/SPKI DER rather than a raw public key | Distinguish container encoding from raw keys; use `KeyFactory` |
+| Private key `getEncoded()` returns `null` | HSM/keystore provider marks key non-exportable | Sign via key handle/provider; do not force key extraction from HSM |
+| Ed448 signature is not 64 bytes | Ed448 produces **114-byte** pure signatures | Do not hardcode 64 for all EdDSA |
+| Algorithm accepted locally but rejected by peer | Peer's protocol/profile lacks curve/mode/encoding support | Verify standards and negotiate/allowlist before deployment |
+| Confusing `X25519` with `Ed25519` | Mixing key agreement and signing | Use separate key types and algorithms per role |
 
-**Gợi ý xử lý lỗi:** các ngoại lệ từ `Signature` và `KeyFactory` nên được phân nhóm theo lỗi cấu hình, sai khóa, sai encoding hoặc dữ liệu sai; không bắt toàn bộ `GeneralSecurityException` rồi trả `true`, không fallback im lặng sang thuật toán khác.
+**Error handling guidance:** exceptions from `Signature` and `KeyFactory` should be categorized into configuration errors, wrong keys, bad encodings, or bad data; never catch `GeneralSecurityException` and return `true`, and never silently fall back to another algorithm.
 
-## 12. Kiểm thử cần có trước khi phát hành
+## 12. Tests Needed Before Release
 
-Bộ kiểm thử cho từng thuật toán/curve nên bao gồm:
+The test suite for each algorithm/curve should cover:
 
-1. **Positive:** cùng khóa, cùng byte thông điệp, cùng mode → `verify == true`.
-2. **Tampered message:** đổi một byte thông điệp → `verify == false` trong trường hợp chữ ký vẫn hợp lệ về định dạng.
-3. **Wrong key:** tạo cặp khóa khác cùng curve, dùng public key mới → không xác minh được chữ ký cũ.
-4. **Wrong curve/mode:** thử sai thuật toán, prehash hoặc context → không được xem là hợp lệ; lỗi có thể xuất hiện dưới dạng `InvalidKeyException`, `SignatureException`, `InvalidAlgorithmParameterException` hoặc kết quả false theo tình huống/provider.
-5. **Encoding:** chuyển public key X.509 và private key PKCS#8 qua `KeyFactory` nếu hệ thống cho phép export; kết quả vẫn dùng được.
-6. **Size:** kiểm tra chữ ký thuần Ed25519 đúng **64 byte**, Ed448 đúng **114 byte**, nhưng không nhầm kích thước **key container**.
-7. **Cross-provider/interoperability:** kiểm thử cả bên Java và thư viện/protocol ngoài Java, đặc biệt nếu phải ký/xác minh trên HSM, KMS hoặc JDK khác.
-8. **Version/metadata:** kiểm thử policy thuật toán/curve và key ID; từ chối thuật toán không được phép, mode không nhận diện được hoặc nội dung vượt chính sách.
-9. **Operational:** đảm bảo private key không bị ghi log và bảo vệ export/backup theo quy trình.
+1. **Positive:** matching key, exact message bytes, matching mode → `verify == true`.
+2. **Tampered message:** modify one byte of the message → `verify == false` when the signature remains structurally valid.
+3. **Wrong key:** generate another key pair on the same curve and use its public key → fails to verify the old signature.
+4. **Wrong curve/mode:** test mismatched algorithm, prehash, or context → must not be treated as valid; failures may surface as `InvalidKeyException`, `SignatureException`, `InvalidAlgorithmParameterException`, or `false` depending on scenario/provider.
+5. **Encoding:** roundtrip X.509 public keys and PKCS#8 private keys through `KeyFactory` when export is permitted; resulting keys remain usable.
+6. **Size:** verify pure Ed25519 signatures are **64 bytes** and Ed448 signatures are **114 bytes**, without confusing signature sizes with **key container** sizes.
+7. **Cross-provider/interoperability:** test between Java and external libraries/protocols, especially when signing/verifying on HSMs, KMS, or different JDKs.
+8. **Version/metadata:** test algorithm/curve and key ID policy; reject disallowed algorithms, unrecognized modes, or out-of-policy payloads.
+9. **Operational:** verify private keys are never logged and exports/backups are protected per procedure.
 
-Ví dụ ở phần 6 chứng minh được các bất biến xác định (độ dài, verify và key import), không dùng một chuỗi hex chữ ký cố định vì key pair sinh ngẫu nhiên mỗi lần. Khi cần test **test vectors cố định**, dùng các vector RFC 8032 với khóa/message chuẩn, hoặc bộ vector từ nguồn tin cậy tương thích đúng mode.
+The example in Section 6 verifies deterministic invariants (lengths, verification, and key import) without hardcoding a fixed hex signature because a fresh key pair is generated on each run. When testing **fixed test vectors**, use RFC 8032 vectors with standard keys and messages, or trusted vectors matching the exact mode.
 
-## 13. Kết luận: chọn đúng biến thể, không chỉ chọn tên thuật toán
+## 13. Conclusion: Choose the Right Variant, Not Just an Algorithm Name
 
-- **Ed25519**: lựa chọn cân bằng tốt khi yêu cầu **~128-bit an toàn cổ điển**, chữ ký 64 byte, hiệu năng và tương thích thực tế.
-- **Ed448**: phù hợp khi cần **~224-bit an toàn cổ điển**, chấp nhận chữ ký 114 byte và xác nhận mọi đầu cuối hỗ trợ.
-- **Cả hai**: chữ ký số EdDSA, không phải mã hóa, key agreement hoặc bảo vệ hậu lượng tử.
-- **Trong Java**: chọn rõ `NamedParameterSpec.ED25519/ED448`, tạo khóa đúng curve, ký và verify với `Signature` tương ứng; quản lý encoding/khóa bí mật đúng hợp đồng.
-- **Trong giao thức**: điều quan trọng không chỉ là toán học; **trusted public key**, đúng **message bytes**, đúng **mode/context**, allowlist thuật toán và khả năng interoperability quyết định một triển khai có an toàn và vận hành được hay không.
+- **Ed25519**: well-balanced choice when **~128-bit classical security**, 64-byte signatures, performance, and broad practical compatibility are desired.
+- **Ed448**: suitable when **~224-bit classical security** is required, 114-byte signatures are acceptable, and all endpoints confirm support.
+- **Both**: EdDSA digital signatures—not encryption, key agreement, or post-quantum protection.
+- **In Java**: explicitly specify `NamedParameterSpec.ED25519`/`ED448`, generate keys on the proper curve, sign and verify with the matching `Signature`, and manage encodings and secrets per contract.
+- **In protocols**: math alone is not enough; **trusted public keys**, exact **message bytes**, matching **mode/context**, algorithm allowlists, and verified interoperability determine whether a deployment is secure and operable.
 
-### Tài liệu chính thức còn áp dụng
+### Applicable Official Documentation
 
-- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032.html): Ed25519, Ed448, các mode và test vectors.
-- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, X448](https://www.rfc-editor.org/rfc/rfc8410.html): định dạng khóa/chứng chỉ và OID.
+- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032.html): Ed25519, Ed448, modes, and test vectors.
+- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, X448](https://www.rfc-editor.org/rfc/rfc8410.html): key/certificate formats and OIDs.
 - [Oracle Java SE 26 — `Signature`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html), [`KeyPairGenerator`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyPairGenerator.html), [`KeyFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyFactory.html).
 - [Oracle Java SE 26 — `NamedParameterSpec`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/NamedParameterSpec.html), [`EdDSAParameterSpec`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html).
-- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html): tên thuật toán JCA.
-- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): tính năng được đưa vào Java 15, vẫn được hỗ trợ hiện nay.
+- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html): JCA algorithm names.
+- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): feature introduced in Java 15, still supported today.

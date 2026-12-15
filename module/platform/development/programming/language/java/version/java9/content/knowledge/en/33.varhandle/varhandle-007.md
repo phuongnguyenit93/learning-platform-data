@@ -1,25 +1,25 @@
-# `compareAndSet()`, `compareAndExchange()` và giá trị quan sát được
+# `compareAndSet()`, `compareAndExchange()`, and the Observed Value
 
-`VarHandle` cung cấp các access mode nguyên tử để đọc, ghi và cập nhật biến mà không cần viết một lớp atomic riêng cho từng trường. Hai thao tác thường gặp là `compareAndSet(expected, newValue)` và `compareAndExchange(expected, newValue)`. Cả hai đều thực hiện phép so sánh và cập nhật nguyên tử: chỉ ghi giá trị mới khi giá trị hiện tại bằng giá trị kỳ vọng.
+`VarHandle` provides atomic access modes to read, write, and update variables without writing a separate atomic class for each field. Two commonly used operations are `compareAndSet(expected, newValue)` and `compareAndExchange(expected, newValue)`. Both perform an atomic compare-and-update: writing the new value only when the current value equals the expected value.
 
-Điểm khác biệt quan trọng nằm ở kết quả trả về. `compareAndSet()` trả về `boolean`, cho biết phép cập nhật có thành công hay không. `compareAndExchange()` trả về *witness value* — giá trị mà thao tác nguyên tử quan sát được tại đúng thời điểm so sánh. Giá trị này cho biết vì sao phép đổi không thành công và thường giúp viết vòng lặp cập nhật lock-free rõ ràng hơn.
+The key difference lies in the return value. `compareAndSet()` returns a `boolean` indicating whether the update succeeded. `compareAndExchange()` returns the *witness value*—the value observed by the atomic operation at the exact moment of comparison. This value reveals why the exchange failed and often makes lock-free update loops clearer to write.
 
-Các API này có từ Java 9 và vẫn là API hiện hành. Bài viết tập trung vào semantics của hai thao tác, cách đọc witness value, memory ordering, các lỗi thường gặp và cách chọn thao tác phù hợp.
+These APIs have existed since Java 9 and remain the current standard APIs. This article focuses on the semantics of both operations, how to interpret the witness value, memory ordering, common mistakes, and how to choose the right operation.
 
-## 1. VarHandle là gì?
+## 1. What is VarHandle?
 
-`VarHandle` là một tham chiếu có kiểu mạnh đến một biến hoặc một nhóm biến có cùng cấu trúc truy cập. Nó có thể trỏ đến:
+`VarHandle` is a strongly typed reference to a variable or a group of variables sharing the same access structure. It can point to:
 
-- Trường instance của một class.
-- Trường `static` của một class.
-- Phần tử trong mảng.
-- Một số cấu trúc dữ liệu được truy cập thông qua tọa độ (coordinate) phù hợp.
+- An instance field of a class.
+- A `static` field of a class.
+- An element in an array.
+- Certain data structures accessed through appropriate coordinates.
 
-Mỗi `VarHandle` có kiểu biến (`varType`) và danh sách kiểu tọa độ (`coordinateTypes`). Ví dụ, handle tới một trường instance cần đối tượng chứa trường làm tọa độ; handle tới trường static không cần tọa độ đối tượng.
+Each `VarHandle` has a variable type (`varType`) and a list of coordinate types (`coordinateTypes`). For example, a handle to an instance field requires the object holding the field as a coordinate; a handle to a static field requires no object coordinate.
 
-Khác với gọi getter/setter thông thường, `VarHandle` cho phép chọn access mode cho từng thao tác: plain, opaque, acquire, release, volatile hoặc atomic update. Các access mode xác định tính nguyên tử và quy tắc sắp xếp bộ nhớ của thao tác đó.
+Unlike calling ordinary getters/setters, `VarHandle` lets you select an access mode per operation: plain, opaque, acquire, release, volatile, or atomic update. Access modes determine the atomicity and memory ordering rules of that operation.
 
-Ví dụ tạo handle tới trường static kiểu `int`:
+Example of creating a handle to a `static` `int` field:
 
 ```java
 VarHandle VALUE = MethodHandles.lookup().findStaticVarHandle(
@@ -27,68 +27,68 @@ VarHandle VALUE = MethodHandles.lookup().findStaticVarHandle(
 );
 ```
 
-Việc tìm handle chịu kiểm tra quyền truy cập của `MethodHandles.Lookup`. Nếu trường không thể truy cập theo lookup hiện tại, thao tác tìm handle có thể thất bại bằng `IllegalAccessException`; nếu tên hoặc kiểu trường không đúng, có thể nhận `NoSuchFieldException`.
+Looking up a handle is subject to `MethodHandles.Lookup` access permission checks. If the field is not accessible via the current lookup, lookup can fail with `IllegalAccessException`; if the field name or type is incorrect, `NoSuchFieldException` may be thrown.
 
-## 2. Cơ chế compare-and-set
+## 2. How compare-and-set works
 
-`compareAndSet(expectedValue, newValue)` thực hiện một thao tác nguyên tử:
+`compareAndSet(expectedValue, newValue)` performs an atomic operation:
 
-1. Đọc giá trị hiện tại của biến theo memory semantics của volatile read.
-2. So sánh giá trị đó với `expectedValue`.
-3. Nếu bằng nhau, ghi `newValue` theo volatile write và trả về `true`.
-4. Nếu khác nhau, không thay đổi biến và trả về `false`.
+1. Reads the current value of the variable with volatile read memory semantics.
+2. Compares that value with `expectedValue`.
+3. If equal, writes `newValue` with volatile write semantics and returns `true`.
+4. If different, leaves the variable unchanged and returns `false`.
 
-Ví dụ:
+Example:
 
 ```java
 boolean updated = VALUE.compareAndSet(10, 20);
 ```
 
-Nếu giá trị tại thời điểm phép toán là `10`, biến được cập nhật thành `20` và kết quả là `true`. Nếu giá trị là `15`, biến vẫn là `15` và kết quả là `false`.
+If the value at the time of the operation is `10`, the variable is updated to `20` and the result is `true`. If the value is `15`, the variable remains `15` and the result is `false`.
 
-`compareAndSet()` chỉ trả lời câu hỏi “có cập nhật được không?”. Khi trả về `false`, nó không cung cấp trực tiếp giá trị đã làm phép so sánh thất bại. Nếu sau đó gọi `getVolatile()` để đọc lại, giá trị đọc được có thể đã thay đổi bởi thread khác sau thao tác compare-and-set.
+`compareAndSet()` only answers the question "did the update succeed?". When returning `false`, it does not directly provide the value that caused the comparison to fail. If `getVolatile()` is called afterward to re-read the variable, the value read may have already been modified by another thread after the compare-and-set operation.
 
-Đây là một thao tác strong compare-and-set: nếu giá trị quan sát tại thời điểm nguyên tử khác `expectedValue`, kết quả là `false`; nó không được phép thất bại giả tạo khi hai giá trị thực sự bằng nhau. Điều này khác với các access mode `weakCompareAndSet...`, vốn có thể thất bại giả tạo và thường được dùng trong vòng lặp retry được thiết kế phù hợp.
+This is a strong compare-and-set operation: if the value observed at the atomic instant differs from `expectedValue`, the result is `false`; it is not allowed to fail spuriously when the two values are actually equal. This differs from `weakCompareAndSet...` access modes, which can suffer spurious failures and are typically used in properly designed retry loops.
 
-## 3. Cơ chế compare-and-exchange
+## 3. How compare-and-exchange works
 
-`compareAndExchange(expectedValue, newValue)` cũng so sánh và cập nhật nguyên tử, nhưng trả về giá trị đã quan sát thay vì `boolean`.
+`compareAndExchange(expectedValue, newValue)` also compares and updates atomically, but returns the observed value instead of a `boolean`.
 
-- Nếu witness value bằng `expectedValue`, biến được cập nhật thành `newValue`.
-- Nếu witness value khác `expectedValue`, biến giữ nguyên giá trị tại thời điểm thao tác.
-- Trong cả hai trường hợp, phương thức trả về witness value đã được quan sát nguyên tử.
+- If the witness value equals `expectedValue`, the variable is updated to `newValue`.
+- If the witness value differs from `expectedValue`, the variable retains its value at the time of the operation.
+- In both cases, the method returns the atomically observed witness value.
 
-Ví dụ:
+Example:
 
 ```java
 int witness = (int) VALUE.compareAndExchange(10, 20);
 ```
 
-Nếu `witness == 10`, phép đổi đã thành công và giá trị mới được ghi là `20`. Nếu `witness == 15`, phép đổi không thành công; biến không bị thay đổi bởi thao tác này và `witness` cho biết giá trị thực tế đã khiến phép so sánh thất bại.
+If `witness == 10`, the exchange succeeded and the newly written value is `20`. If `witness == 15`, the exchange did not succeed; the variable was not changed by this operation and `witness` indicates the actual value that caused the comparison to fail.
 
-Điểm quan trọng là witness không phải một lần đọc riêng sau khi thất bại. Nó chính là giá trị được quan sát trong cùng thao tác nguyên tử. Vì vậy, nó mô tả chính xác trạng thái tại thời điểm compare-and-exchange thực hiện, dù một thread khác có thể cập nhật biến ngay sau đó.
+Crucially, the witness is not a separate read after failure. It is the exact value observed within the same atomic operation. Thus, it accurately describes the state at the instant compare-and-exchange executed, even though another thread might update the variable immediately afterward.
 
-## 4. So sánh trực tiếp hai phương thức
+## 4. Direct comparison of the two methods
 
-| Tiêu chí | `compareAndSet(expected, update)` | `compareAndExchange(expected, update)` |
+| Criterion | `compareAndSet(expected, update)` | `compareAndExchange(expected, update)` |
 | --- | --- | --- |
-| Điều kiện cập nhật | Giá trị hiện tại bằng expected | Giá trị hiện tại bằng expected |
-| Cập nhật | Ghi update nếu khớp | Ghi update nếu khớp |
-| Giá trị trả về | `boolean` | Witness value có kiểu của biến |
-| Khi thành công | `true` | Witness bằng expected |
-| Khi thất bại | `false` | Witness khác expected |
-| Có cung cấp giá trị quan sát được? | Không | Có |
-| Memory semantics mặc định | Volatile read + volatile write | Volatile read + volatile write |
+| Update condition | Current value equals expected | Current value equals expected |
+| Update | Writes update if matched | Writes update if matched |
+| Return value | `boolean` | Witness value of the variable's type |
+| On success | `true` | Witness equals expected |
+| On failure | `false` | Witness differs from expected |
+| Provides observed value? | No | Yes |
+| Default memory semantics | Volatile read + volatile write | Volatile read + volatile write |
 
-Nếu chỉ cần nhánh thành công/thất bại, `compareAndSet()` ngắn gọn và thể hiện đúng ý định. Nếu khi thất bại cần biết giá trị thực tế để tính giá trị cập nhật tiếp theo, `compareAndExchange()` thường tránh được một lần đọc riêng có thể đã lỗi thời.
+If only a success/failure branch is needed, `compareAndSet()` is concise and clearly expresses intent. If on failure you need the actual value to compute the next update value, `compareAndExchange()` typically avoids a separate read that may already be stale.
 
-Không được suy ra rằng witness value luôn là giá trị hiện tại khi phương thức trả về. Nó là giá trị được quan sát tại thời điểm nguyên tử; biến có thể thay đổi ngay sau thời điểm đó.
+Never assume the witness value is still the current value when the method returns. It is the value observed at the atomic point; the variable may change immediately afterward.
 
-## 5. Ví dụ Java hoàn chỉnh
+## 5. Complete Java example
 
-Ví dụ sau truy cập một trường static kiểu `int`. Trường không cần khai báo `volatile` để các access mode `compareAndSet`, `compareAndExchange` và `getVolatile` có memory semantics tương ứng với tên access mode. `VarHandle` xác định semantics cho từng lần truy cập.
+The following example accesses a `static` `int` field. The field does not need to be declared `volatile` for `compareAndSet`, `compareAndExchange`, and `getVolatile` access modes to have memory semantics matching their access mode names. `VarHandle` determines the semantics for each individual access.
 
-Tạo tệp `CompareAndExchangeDemo.java`:
+Create the file `CompareAndExchangeDemo.java`:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -131,14 +131,14 @@ public class CompareAndExchangeDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ```bash
 javac --release 9 -Xlint:all CompareAndExchangeDemo.java
 java CompareAndExchangeDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 CAS success: true
@@ -151,11 +151,11 @@ Exchange witness (mismatch): 40
 Value after mismatch: 40
 ```
 
-Lần `compareAndSet(10, 20)` đầu tiên thành công. Lần gọi tiếp theo vẫn kỳ vọng `10`, nhưng giá trị đã là `20`, nên kết quả là `false` và biến không đổi. `compareAndExchange(20, 40)` trả witness `20` và cập nhật thành `40`. Lần cuối kỳ vọng `20` nhưng quan sát được `40`, nên trả witness `40` và không ghi `50`.
+The first `compareAndSet(10, 20)` call succeeds. The next call still expects `10`, but the value is already `20`, so the result is `false` and the variable does not change. `compareAndExchange(20, 40)` returns witness `20` and updates to `40`. The final call expects `20` yet observes `40`, so it returns witness `40` and does not write `50`.
 
-## 6. Vì sao witness value hữu ích trong vòng lặp cập nhật?
+## 6. Why is the witness value useful in an update loop?
 
-Giả sử muốn tăng một biến nguyên tử lên một đơn vị. Với `compareAndSet()`, khi cập nhật thất bại, chương trình thường phải đọc lại giá trị rồi thử lại:
+Suppose you want to atomically increment a variable by one. With `compareAndSet()`, when an update fails, the program usually has to re-read the value and retry:
 
 ```java
 for (;;) {
@@ -167,9 +167,9 @@ for (;;) {
 }
 ```
 
-Nếu một thread khác thay đổi biến sau lần đọc `current`, CAS thất bại. Vòng lặp quay lại đọc lại rồi tính `next`.
+If another thread changes the variable after reading `current`, CAS fails. The loop cycles back to re-read and compute `next`.
 
-Với `compareAndExchange()`, witness value có thể trở thành đầu vào cho lần thử tiếp theo:
+With `compareAndExchange()`, the witness value can serve directly as the input for the next attempt:
 
 ```java
 int current = (int) VALUE.getVolatile();
@@ -183,103 +183,103 @@ for (;;) {
 }
 ```
 
-Nếu witness bằng `current`, phép cập nhật thành công. Nếu khác, witness chính là giá trị mà thao tác vừa quan sát; vòng lặp dùng nó làm giá trị đầu vào cho lần thử tiếp theo mà không cần một lần đọc riêng ngay sau thất bại.
+If `witness` equals `current`, the update succeeded. Otherwise, `witness` is the exact value the operation just observed; the loop uses it as the input for the next attempt without needing a separate read immediately after failure.
 
-Đây là mẫu retry phổ biến cho thao tác compare-and-exchange. Trong ứng dụng thực tế, cần kiểm tra overflow, điều kiện dừng, contention và khả năng starvation. Vòng lặp có thể thử nhiều lần khi nhiều thread cùng cập nhật; không nên giả định mỗi thread sẽ hoàn tất trong một số lần cố định.
+This is a common retry pattern for compare-and-exchange operations. In real-world applications, check for overflow, termination conditions, contention, and potential starvation. A loop may retry many times when multiple threads update concurrently; do not assume each thread will finish within a fixed number of attempts.
 
-## 7. Giá trị quan sát được và race condition
+## 7. Observed value and race conditions
 
-Giả sử biến đang là `5`. Thread A gọi `compareAndExchange(3, 9)` và nhận witness `5`. Kết quả cho biết tại điểm nguyên tử, biến không bằng `3`, nên thao tác không ghi `9`.
+Suppose the variable is currently `5`. Thread A calls `compareAndExchange(3, 9)` and receives witness `5`. The result shows that at the atomic point, the variable did not equal `3`, so the operation did not write `9`.
 
-Ngay sau đó, thread B có thể cập nhật biến thành `7`. Khi thread A đọc lại biến, nó có thể nhận `7`, không phải `5`. Điều này không làm witness sai: witness ghi lại trạng thái đúng tại thời điểm thao tác của A.
+Immediately afterward, Thread B may update the variable to `7`. When Thread A reads the variable again, it may see `7`, not `5`. This does not make the witness wrong: the witness recorded the true state at the instant of A's operation.
 
-Với `compareAndSet()`, nếu nhận `false` rồi gọi một getter, giá trị getter trả về có thể đã được một thread khác cập nhật. Vì thế, không được diễn giải getter sau thất bại như giá trị chính xác đã làm CAS thất bại.
+With `compareAndSet()`, if you receive `false` and then call a getter, the value returned by the getter may already have been updated by another thread. Therefore, do not interpret a post-failure getter read as the exact value that caused CAS to fail.
 
-Không dùng witness để giả định biến vẫn giữ nguyên sau khi phương thức trả về. Nếu logic tiếp theo cần bảo đảm một trạng thái khác không thay đổi, cần thực hiện thêm thao tác đồng bộ/kiểm tra phù hợp thay vì dựa vào một giá trị đã quan sát trước đó.
+Do not use the witness to assume the variable remains unchanged after the method returns. If subsequent logic needs to guarantee that another state has not changed, perform appropriate synchronization/checks rather than relying on a previously observed value.
 
-## 8. Memory semantics của các access mode
+## 8. Memory semantics of the access modes
 
-`compareAndSet()` và `compareAndExchange()` mặc định có memory semantics của volatile read và volatile write. Điều này cung cấp atomicity cho thao tác compare-and-update và các quy tắc visibility/ordering tương ứng của volatile access.
+`compareAndSet()` and `compareAndExchange()` default to volatile read and volatile write memory semantics. This provides atomicity for the compare-and-update operation along with the corresponding visibility/ordering rules of volatile accesses.
 
-`VarHandle` còn có các biến thể memory ordering cho compare-and-exchange:
+`VarHandle` also offers memory-ordering variants for compare-and-exchange:
 
-| Access mode | Phần đọc | Phần ghi |
+| Access mode | Read part | Write part |
 | --- | --- | --- |
 | `compareAndExchange()` | Volatile | Volatile |
 | `compareAndExchangeAcquire()` | Acquire | Plain |
 | `compareAndExchangeRelease()` | Plain | Release |
 
-Acquire đảm bảo các thao tác đọc/ghi sau access không bị sắp xếp trước access đó. Release đảm bảo các thao tác đọc/ghi trước access không bị sắp xếp sau access đó. Các biến thể acquire/release có thể hữu ích khi thuật toán chỉ cần thứ tự bộ nhớ yếu hơn volatile đầy đủ.
+Acquire ensures that reads/writes after the access are not reordered before that access. Release ensures that reads/writes before the access are not reordered after that access. Acquire/release variants can be useful when an algorithm only needs weaker memory ordering than full volatile.
 
-Chỉ dùng biến thể yếu hơn khi đã xác định rõ quan hệ happens-before và yêu cầu visibility của thuật toán. Không thay `compareAndExchange()` bằng acquire/release chỉ để tối ưu theo cảm tính; sai memory ordering có thể làm thread khác quan sát dữ liệu không đúng thứ tự mong muốn.
+Use a weaker variant only when you have clearly established the algorithm's happens-before relationships and visibility requirements. Do not replace `compareAndExchange()` with acquire/release merely as an intuitive optimization; incorrect memory ordering can cause other threads to observe data out of the intended order.
 
-Access mode của `VarHandle` quyết định semantics của lần truy cập. Không được giả định rằng khai báo trường là `volatile` sẽ làm cho mọi lần truy cập qua VarHandle tự động có cùng semantics; hãy chọn đúng access mode ở từng nơi.
+The `VarHandle` access mode determines the semantics of that access. Do not assume that declaring a field `volatile` automatically gives every VarHandle access the same semantics; choose the proper access mode at every site.
 
-## 9. Primitive, reference và phép so sánh
+## 9. Primitives, references, and comparison semantics
 
-Với biến primitive, expected value được so sánh theo giá trị của kiểu primitive tương ứng. Với biến reference, điều kiện khớp dùng reference identity (`==`), không gọi `equals()`.
+For primitive variables, the expected value is compared by the value of the corresponding primitive type. For reference variables, the match condition uses reference identity (`==`), not `equals()`.
 
-Ví dụ nếu hai object khác nhau nhưng `equals()` trả về `true`, `compareAndSet(expected, update)` vẫn thất bại nếu reference đang lưu không chính là object `expected`. Đây là hành vi cần thiết cho thao tác nguyên tử trên một biến tham chiếu.
+For example, if two distinct objects return `true` for `equals()`, `compareAndSet(expected, update)` still fails if the stored reference is not the exact `expected` object. This is the required behavior for atomic operations on a reference variable.
 
-Kiểu đối số tại call site phải tương thích chính xác với access mode type của VarHandle. Các phương thức VarHandle là signature-polymorphic; compiler dùng kiểu biểu thức gọi để tạo descriptor. Sai kiểu có thể dẫn đến `WrongMethodTypeException` hoặc `ClassCastException` khi chạy.
+Argument types at the call site must be strictly compatible with the VarHandle's access mode type. VarHandle methods are signature-polymorphic; the compiler uses the call expression's types to generate the descriptor. Type mismatches can cause `WrongMethodTypeException` or `ClassCastException` at runtime.
 
-Access mode không được hỗ trợ cho loại biến/handle cụ thể có thể ném `UnsupportedOperationException`. Hãy dùng đúng factory method và kiểm tra hợp đồng của loại biến mà handle truy cập.
+An access mode not supported for a specific variable kind or handle can throw `UnsupportedOperationException`. Use the right factory method and check the contract of the variable kind accessed by the handle.
 
-## 10. ABA problem
+## 10. The ABA problem
 
-Compare-and-set và compare-and-exchange chỉ kiểm tra giá trị hiện tại có bằng expected hay không. Chúng không tự phát hiện lịch sử thay đổi giữa hai lần quan sát.
+Compare-and-set and compare-and-exchange only check whether the current value equals `expected`. They do not automatically detect change history between two observations.
 
-Ví dụ một thread đọc giá trị `A`; thread khác thay đổi `A` thành `B`, rồi lại đổi về `A`. Thread đầu gọi `compareAndSet(A, C)` và có thể thành công vì giá trị hiện tại lại là `A`. Nó không biết biến đã từng đi qua `B`.
+For example, one thread reads `A`; another thread changes `A` to `B` and then changes it back to `A`. The first thread calls `compareAndSet(A, C)` and may succeed because the current value is `A` again. It does not know the variable ever went through `B`.
 
-Đây là ABA problem. Nếu việc thay đổi rồi quay lại cùng giá trị vẫn có ý nghĩa đối với thuật toán, hãy kết hợp version/stamp với dữ liệu, dùng một trạng thái có sequence number hoặc một cơ chế đồng bộ phù hợp. Với reference, có thể xem xét cấu trúc có version như `AtomicStampedReference` khi semantics của nó đáp ứng yêu cầu.
+This is the ABA problem. If changing and returning to the same value matters to the algorithm, combine a version/stamp with the data, use a state with a sequence number, or use an appropriate synchronization mechanism. For references, consider a versioned structure such as `AtomicStampedReference` when its semantics meet the requirements.
 
-Không phải mọi thuật toán đều bị ABA ảnh hưởng. Nếu chỉ quan tâm giá trị hiện tại và việc quay lại `A` là chấp nhận được, CAS có thể vẫn phù hợp. Hãy xác định invariant của dữ liệu trước khi thêm versioning.
+Not every algorithm is affected by ABA. If only the current value matters and returning to `A` is acceptable, CAS may still be appropriate. Determine the data invariants before adding versioning.
 
-## 11. Chọn compareAndSet hay compareAndExchange?
+## 11. Choosing compareAndSet or compareAndExchange?
 
-**Chọn `compareAndSet()` khi:**
+**Choose `compareAndSet()` when:**
 
-- Chỉ cần biết cập nhật có thành công hay không.
-- Khi thất bại, thuật toán có thể đọc lại và tính toán từ đầu.
-- Muốn code đơn giản, dễ đọc với một nhánh boolean.
+- You only need to know whether the update succeeded.
+- On failure, the algorithm can re-read and recompute from scratch.
+- You want concise, readable code with a single boolean branch.
 
-**Chọn `compareAndExchange()` khi:**
+**Choose `compareAndExchange()` when:**
 
-- Cần biết giá trị đã được quan sát trong thao tác nguyên tử.
-- Muốn dùng witness làm đầu vào cho lần retry tiếp theo.
-- Cần phân biệt chính xác expected mismatch tại thời điểm thao tác mà không thực hiện một lần đọc rời rạc sau thất bại.
+- You need to know the value observed during the atomic operation.
+- You want to use the witness as the input for the next retry iteration.
+- You need to accurately distinguish an expected mismatch at the instant of the operation without performing a separate read after failure.
 
-**Cả hai đều cần:**
+**Both require:**
 
-- Xác định đúng kiểu biến và coordinate của VarHandle.
-- Chọn memory ordering theo yêu cầu visibility/ordering của thuật toán.
-- Xử lý contention, retry, overflow và ABA nếu các vấn đề đó liên quan.
-- Không giả định thao tác là lock-free trên mọi nền tảng; API quy định tính nguyên tử và semantics, còn đặc tính hiệu năng phụ thuộc implementation/runtime/hardware.
+- Identifying the exact variable type and coordinates of the VarHandle.
+- Selecting memory ordering based on the algorithm's visibility/ordering requirements.
+- Handling contention, retries, overflow, and ABA when relevant.
+- Not assuming the operation is lock-free on every platform; the API specifies atomicity and semantics, while performance characteristics depend on implementation/runtime/hardware.
 
-## 12. Lỗi thường gặp
+## 12. Common mistakes
 
-- **Nghĩ `compareAndSet()` trả về giá trị mới:** phương thức chỉ trả `boolean`; dùng getter nếu cần đọc trạng thái sau đó.
-- **Nghĩ `compareAndExchange()` trả về giá trị mới:** nó trả witness value, tức giá trị quan sát trước khi cập nhật (hoặc giá trị mismatch).
-- **Đọc lại sau CAS thất bại rồi coi đó là witness:** lần đọc riêng có thể thấy một thay đổi mới hơn; chỉ compare-and-exchange trả witness trong chính thao tác nguyên tử.
-- **Coi witness là giá trị hiện tại vĩnh viễn:** thread khác có thể thay đổi biến ngay sau thao tác.
-- **Dùng `equals()` cho reference CAS:** phép so sánh reference dùng identity `==`.
-- **Nhầm strong và weak CAS:** các access mode `weakCompareAndSet...` có thể thất bại giả tạo; `compareAndSet()` là strong.
-- **Bỏ qua memory ordering:** chọn access mode acquire/release/plain không đúng có thể làm hỏng visibility và ordering giữa các thread.
-- **Quên ABA:** giá trị có thể thay đổi rồi quay lại expected mà CAS vẫn thành công.
-- **Không kiểm tra kiểu call site:** sai descriptor hoặc kiểu tọa độ có thể gây lỗi runtime.
+- **Thinking `compareAndSet()` returns the new value:** the method returns only a `boolean`; use a getter if you need to read state afterward.
+- **Thinking `compareAndExchange()` returns the new value:** it returns the witness value, i.e., the value observed before updating (or the mismatch value).
+- **Re-reading after CAS fails and treating it as a witness:** a separate read may see a newer change; only compare-and-exchange returns the witness from within the atomic operation itself.
+- **Treating the witness as the permanent current value:** another thread can modify the variable immediately after the operation.
+- **Using `equals()` for reference CAS:** reference comparison uses identity `==`.
+- **Confusing strong and weak CAS:** `weakCompareAndSet...` access modes can fail spuriously; `compareAndSet()` is strong.
+- **Ignoring memory ordering:** picking the wrong acquire/release/plain access mode can break cross-thread visibility and ordering.
+- **Forgetting ABA:** a value can change and revert to expected while CAS still succeeds.
+- **Not checking call-site types:** a wrong descriptor or coordinate type can cause runtime exceptions.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-1. Xác định biến cần cập nhật và tạo VarHandle bằng lookup/factory đúng loại.
-2. Kiểm tra access mode có được hỗ trợ và kiểu tại call site khớp chính xác.
-3. Dùng `compareAndSet()` nếu chỉ cần boolean; dùng `compareAndExchange()` nếu cần witness.
-4. Nếu retry, dùng witness làm trạng thái đầu vào mới khi phù hợp và bảo đảm điều kiện dừng rõ ràng.
-5. Chọn volatile/acquire/release theo yêu cầu Java Memory Model; ưu tiên semantics dễ chứng minh.
-6. Xem xét ABA, overflow, contention và starvation theo invariant của dữ liệu.
-7. Kiểm thử nhiều thread và đo hiệu năng trên runtime/hardware mục tiêu; không suy ra lock-free chỉ từ tên API.
+1. Identify the variable to update and create the VarHandle with the right lookup/factory.
+2. Verify the access mode is supported and the call-site types match exactly.
+3. Use `compareAndSet()` if only a boolean is needed; use `compareAndExchange()` if the witness is needed.
+4. When retrying, use the witness as the new input state where appropriate and ensure clear termination conditions.
+5. Choose volatile/acquire/release per Java Memory Model requirements; prefer semantics that are easy to reason about.
+6. Consider ABA, overflow, contention, and starvation according to data invariants.
+7. Test with multiple threads and benchmark on the target runtime/hardware; do not infer lock-freedom from the API name alone.
 
-`compareAndSet()` trả lời cập nhật có thành công hay không; `compareAndExchange()` còn cung cấp witness value được quan sát nguyên tử. Chọn phương thức theo thông tin thuật toán cần sau phép so sánh, đồng thời giữ đúng memory ordering và xử lý các race condition có thể xảy ra.
+`compareAndSet()` answers whether the update succeeded; `compareAndExchange()` also provides the atomically observed witness value. Choose the method based on what information the algorithm needs after the comparison, while maintaining proper memory ordering and handling potential race conditions.
 
-## Tài liệu tham khảo
+## References
 
 - [Java 9 API: `VarHandle`](https://docs.oracle.com/javase/9/docs/api/java/lang/invoke/VarHandle.html)

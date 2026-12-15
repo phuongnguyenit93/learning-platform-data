@@ -1,149 +1,149 @@
-# Chọn JDK hiện đại còn được hỗ trợ để thực hành các kiến thức của module
+# Choosing a Modern Supported JDK to Practice the Module's Topics
 
-> **Chương:** Phạm vi và nền tảng  
+> **Chapter:** Scope and Foundations  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu thực hành:** Chọn một JDK vẫn được cập nhật, cài và xác minh đúng bộ công cụ, sau đó học các thay đổi bền vững được đưa vào Java 18: UTF-8 mặc định, Simple Web Server, Javadoc snippet, Internet-address resolver SPI và cơ chế core reflection dùng method handles.  
-> **Mốc đối chiếu vòng đời:** 27/11/2026. Chính sách và bản vá của từng nhà phân phối có thể thay đổi; luôn kiểm tra lại nguồn của nhà phân phối trước khi cài cho dự án thực tế.
+> **Practical goal:** Choose a JDK that still receives updates, install and verify the full toolset, and then learn the durable changes introduced in Java 18: UTF-8 by default, Simple Web Server, Javadoc snippets, the Internet-address resolver SPI, and core reflection using method handles.  
+> **Lifecycle reference date:** 27/11/2026. Policies and patch releases from each distributor can change; always re-check your distributor's source before installing for a real project.
 
-## 1. Chọn môi trường cho bài học Java 18 theo mục tiêu hiện tại
+## 1. Choosing an Environment for Java 18 Lessons Based on Current Needs
 
-**Không cần cài JDK 18 để học các kiến thức còn hữu ích của Java 18.** Những cải tiến được phát hành chính thức trong Java 18 tiếp tục có thể được học và kiểm chứng trên JDK mới hơn. Dùng một bản JDK còn được cung cấp các bản vá bảo mật giúp tránh biến môi trường học tập thành một hệ thống đã hết cập nhật.
+**You do not need to install JDK 18 to learn the still-useful features of Java 18.** Improvements officially released in Java 18 can continue to be studied and verified on newer JDKs. Using a JDK that still receives security patches avoids turning your learning environment into an end-of-life system.
 
-Đề xuất mặc định tại thời điểm 27/11/2026:
+Default recommendations as of 27/11/2026:
 
-- **Học mới, không bị ràng buộc bởi dự án:** dùng **JDK 25 LTS**, bản vá mới nhất do nhà phân phối đang hỗ trợ cung cấp.
-- **Dự án hoặc lớp học đã chuẩn hóa Java 21:** dùng **JDK 21 LTS**, cập nhật bản vá hiện hành của nhà phân phối. Java 21 đã chứa những thay đổi ổn định từ Java 18.
-- **Cần đối chiếu hành vi trên bản feature release mới nhất:** có thể thêm **JDK 27** vào bộ test. Đây là bản feature release có chu kỳ hỗ trợ ngắn; quản lý việc chuyển lên bản tiếp theo.
-- **Chỉ còn JDK 17:** vẫn có nhà phân phối hỗ trợ JDK 17, nhưng đây **không phải** JDK thích hợp để chạy trọn bộ bài về các API/công cụ xuất hiện từ Java 18.
+- **Learning fresh, unconstrained by an existing project:** use **JDK 25 LTS**, the latest patch provided by a supported distributor.
+- **Project or class already standardized on Java 21:** use **JDK 21 LTS**, updated with the distributor's current patches. Java 21 already includes the stable changes from Java 18.
+- **Need to cross-check behavior on the newest feature release:** you can add **JDK 27** to the test matrix. This is a short-term feature release; plan the move to the next release.
+- **Only JDK 17 available:** some distributors still support JDK 17, but it is **not** an appropriate JDK for running the full set of lessons on APIs/tools introduced in Java 18.
 
-Cần phân biệt **phiên bản Java** (17, 18, 21, 25, 27) với **bản phân phối JDK** (Eclipse Temurin, Amazon Corretto, Oracle JDK, v.v.). Mốc LTS và thời gian cập nhật, điều khoản phân phối và mức hỗ trợ phụ thuộc nhà cung cấp; “chọn Java 25” mới là nửa đầu của quyết định.
+Distinguish **Java version** (17, 18, 21, 25, 27) from **JDK distribution** (Eclipse Temurin, Amazon Corretto, Oracle JDK, etc.). LTS status, update duration, distribution terms, and support level depend on the vendor; "pick Java 25" is only the first half of the decision.
 
-Sau bài này, người học có thể tự trả lời:
+After this lesson, you can answer on your own:
 
-1. Vì sao JDK 25 hoặc 21 đáp ứng tốt hơn JDK 18 cho môi trường thực hành hiện tại?
-2. Nhà phân phối nào cam kết cập nhật đến khi nào, trên đúng hệ điều hành/kiến trúc cần dùng?
-3. Cách kiểm chứng `java`, `javac`, `javadoc` và `jwebserver` cùng thuộc một JDK?
-4. Cách chứng minh một API xuất hiện từ Java 18 bằng `javac --release` và cách quan sát hành vi ở runtime?
-5. Khi thấy một khác biệt, cách tách lỗi cài đặt, cấu hình hệ điều hành, hợp đồng API và thay đổi nội bộ JDK?
+1. Why do JDK 25 or 21 serve today's practice environment better than JDK 18?
+2. Which distributor commits to updates until when, on the exact OS/architecture you need?
+3. How do you verify `java`, `javac`, `javadoc`, and `jwebserver` belong to the same JDK?
+4. How do you prove an API appeared in Java 18 using `javac --release` and observe runtime behavior?
+5. When a difference appears, how do you separate installation errors, OS configuration, API contracts, and internal JDK changes?
 
-## 2. Vòng đời Java: bản “mới nhất” và bản “còn được hỗ trợ” là hai tiêu chí
+## 2. Java Lifecycle: "Newest" and "Still Supported" Are Two Different Criteria
 
-### 2.1. Những lựa chọn phù hợp tại tháng 11/2026
+### 2.1. Appropriate Choices as of November 2026
 
-| Dòng JDK | Loại phát hành | Tình trạng và vai trò | Nên dùng cho module? |
+| JDK line | Release type | Status and role | Use for this module? |
 |---|---|---|---|
-| **18** | Feature release, phát hành 03/2022 | Đã bị các feature release sau thay thế; dòng phát hành cũ không còn được cập nhật thông thường | **Không chọn để thực hành hằng ngày** |
-| **17** | LTS, phát hành 09/2021 | Vẫn có nhà phân phối cung cấp bản vá, nhưng **thấp hơn mốc ra đời** của JEP 400/408/413/418/416 | Chỉ dùng khi **so sánh hành vi trước Java 18** |
-| **21** | LTS, phát hành 09/2023 | Được các nhà phân phối lớn tiếp tục hỗ trợ | **Phù hợp**, nhất là khi dự án đã dùng 21 |
-| **25** | LTS, phát hành 09/2025 | **LTS mới nhất** tính đến 27/11/2026; có vòng đời cập nhật dài | **Ưu tiên cho người học mới** |
-| **26** | Feature release, phát hành 03/2026 | Đã bị Java 27 thay thế trong chu kỳ phát hành sáu tháng | Không cần chọn thay 25/27 |
-| **27** | Feature release, phát hành 09/2026 | Bản Java mới nhất tại mốc đối chiếu; vẫn nhận cập nhật ngắn hạn | **Tùy chọn để kiểm thử chéo**, có kế hoạch nâng bản |
+| **18** | Feature release, released 03/2022 | Superseded by later feature releases; the old release line no longer receives regular updates | **Do not choose for daily practice** |
+| **17** | LTS, released 09/2021 | Still patched by distributors, but **below the introduction baseline** of JEP 400/408/413/418/416 | Use only when **comparing pre-Java 18 behavior** |
+| **21** | LTS, released 09/2023 | Continues to be supported by major distributors | **Suitable**, especially if your project already uses 21 |
+| **25** | LTS, released 09/2025 | **Latest LTS** as of 27/11/2026; long update lifecycle | **Preferred for new learners** |
+| **26** | Feature release, released 03/2026 | Superseded by Java 27 in the six-month release cadence | No reason to choose over 25/27 |
+| **27** | Feature release, released 09/2026 | Newest Java release at the reference date; still receives short-term updates | **Optional for cross-testing**, with an upgrade plan |
 
-Theo [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html), Java 21 và 25 thuộc dòng LTS; Java 27 là bản không phải LTS. [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/) xác nhận ở thời điểm đối chiếu Java 27 là bản phát hành mới nhất và Java 25 là LTS mới nhất. Lịch phát hành không phải cam kết rằng mọi bản phân phối JDK đều nhận các bản vá trong cùng khoảng thời gian.
+According to the [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html), Java 21 and 25 are LTS releases; Java 27 is a non-LTS release. [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/) confirms at the reference date that Java 27 is the latest release and Java 25 is the latest LTS. The release schedule is not a guarantee that every JDK distribution receives patches for the same duration.
 
-**Điểm cần nhớ:** JDK 17 còn được hỗ trợ không đồng nghĩa JDK 17 chứa `InetAddressResolverProvider` hoặc `jwebserver`. “Còn hỗ trợ” và “đủ khả năng chạy bài thực hành” phải được xét **đồng thời**.
+**Point to remember:** That JDK 17 is still supported does not mean JDK 17 contains `InetAddressResolverProvider` or `jwebserver`. "Still supported" and "capable of running the exercises" must be evaluated **together**.
 
-### 2.2. Ví dụ về thời gian hỗ trợ *theo nhà phân phối*
+### 2.2. Examples of Support Windows *by Distributor*
 
-Các mốc dưới đây là thông tin từ trang chính thức được kiểm tra tại 27/11/2026. Không dùng chúng làm lời bảo đảm vĩnh viễn cho một hợp đồng hoặc một phiên bản mới trong tương lai.
+The milestones below are from official pages checked on 27/11/2026. Do not treat them as permanent guarantees for a contract or a future version.
 
-| Nhà phân phối, dòng JDK | Mốc công bố | Ý nghĩa cần hiểu |
+| Distributor, JDK line | Published milestone | What to understand |
 |---|---|---|
-| **Eclipse Temurin 25 LTS** | Dự kiến hỗ trợ đến **ít nhất 09/2031** | Dòng build LTS được Adoptium cập nhật; cần dùng bản vá mới nhất và kiểm tra nền tảng được hỗ trợ |
-| **Eclipse Temurin 21 LTS** | Dự kiến hỗ trợ đến **ít nhất 12/2029** | Phù hợp với dự án chuẩn hóa 21 |
-| **Amazon Corretto 25 LTS** | Kết thúc vòng đời công bố **10/2032** | Nhà phân phối dự kiến phát hành bản vá đến mốc công bố |
-| **Amazon Corretto 21 LTS** | Kết thúc vòng đời công bố **10/2030** | Lựa chọn dài hạn cho ứng dụng đang dùng Java 21 |
-| **Oracle Java SE 25 LTS** | Premier Support đến **09/2030**, Extended Support đến **09/2033** | Đây là **hạng hỗ trợ sản phẩm Oracle**; quyền nhận hỗ trợ, cập nhật và giấy phép tùy điều kiện áp dụng |
-| **Oracle Java SE 21 LTS** | Premier Support đến **09/2028**, Extended Support đến **09/2031** | Cũng phải kiểm tra hạng dịch vụ và điều khoản giấy phép hiện hành |
-| **Java 27 non-LTS** | Trong lộ trình Oracle, Premier Support dự kiến đến **03/2027** | Mục đích là bắt kịp feature release; cần tính kế hoạch lên bản kế tiếp |
+| **Eclipse Temurin 25 LTS** | Expected support until **at least 09/2031** | LTS build line updated by Adoptium; use the latest patch and check supported platforms |
+| **Eclipse Temurin 21 LTS** | Expected support until **at least 12/2029** | Suitable for projects standardized on 21 |
+| **Amazon Corretto 25 LTS** | Published end of life **10/2032** | Distributor plans to publish patches through the published date |
+| **Amazon Corretto 21 LTS** | Published end of life **10/2030** | Long-term option for applications running Java 21 |
+| **Oracle Java SE 25 LTS** | Premier Support until **09/2030**, Extended Support until **09/2033** | These are **Oracle product support tiers**; rights to support, updates, and licensing depend on applicable terms |
+| **Oracle Java SE 21 LTS** | Premier Support until **09/2028**, Extended Support until **09/2031** | Must likewise check current service tiers and license terms |
+| **Java 27 non-LTS** | On Oracle's roadmap, Premier Support projected until **03/2027** | Intended for keeping up with feature releases; plan for moving to the next release |
 
-Nguồn trực tiếp: [Eclipse Temurin Support](https://adoptium.net/support), [Amazon Corretto FAQ / Support Calendar](https://aws.amazon.com/corretto/faqs/) và [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html).
+Direct sources: [Eclipse Temurin Support](https://adoptium.net/support), [Amazon Corretto FAQ / Support Calendar](https://aws.amazon.com/corretto/faqs/), and [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html).
 
-“LTS” không tự bảo đảm mọi kiểu hỗ trợ đều miễn phí, tồn tại vô hạn hoặc có chính sách giống nhau. Ví dụ, **Oracle JDK 21** đã chuyển cơ chế cấp phép cho một số bản cập nhật kể từ **20/10/2026**, theo thông báo trên Oracle support roadmap; điều khoản này không đồng nghĩa với điều khoản phát hành Eclipse Temurin hay Amazon Corretto. Khi cài JDK trong công ty, phải đọc giấy phép và chính sách hỗ trợ **đúng nhà phân phối, đúng bản build, đúng cách dùng**.
+"LTS" does not automatically guarantee every form of support is free, indefinite, or governed by identical policies. For example, **Oracle JDK 21** changed its licensing mechanism for certain updates starting **20/10/2026**, per the Oracle support roadmap notice; those terms are not the same as Eclipse Temurin or Amazon Corretto distribution terms. When installing a JDK at a company, read the license and support policy **for that exact distributor, build, and use case**.
 
-### 2.3. “Được hỗ trợ” cần được kiểm tra bằng điều gì?
+### 2.3. What Must Be Checked for "Supported"?
 
-Một lựa chọn JDK được xem là phù hợp khi cùng thỏa mãn:
+A JDK choice is appropriate when it simultaneously satisfies:
 
-- **Còn nhận bản vá:** dòng phát hành chưa hết vòng đời cập nhật theo nhà phân phối, có thông báo bảo mật/bản build mới.
-- **Hỗ trợ nền tảng:** có gói phù hợp hệ điều hành và kiến trúc CPU, ví dụ Windows x64, macOS ARM64, Linux x64/aarch64; không giả định mọi nhà phân phối đều có mọi tổ hợp.
-- **Cung cấp đủ công cụ:** phải là **JDK**, có `javac`, `javadoc` và công cụ/module cần cho bài, thay vì chỉ một JRE rút gọn.
-- **Phù hợp pháp lý/vận hành:** điều khoản giấy phép, cách nhận cập nhật, checksum/chữ ký và chính sách công ty.
-- **Phù hợp dự án thực tế:** build tool, framework, thư viện native, IDE, CI và production có thể sử dụng phiên bản đã chọn.
+- **Still receiving patches:** the release line has not reached end-of-updates for its distributor, with active security advisories/new builds.
+- **Platform support:** packages exist for your OS and CPU architecture, e.g., Windows x64, macOS ARM64, Linux x64/aarch64; do not assume every distributor ships every combination.
+- **Complete tooling:** must be a **JDK** containing `javac`, `javadoc`, and tools/modules needed for the lessons, rather than a stripped-down JRE.
+- **Legal/operational fit:** licensing terms, update delivery, checksums/signatures, and company policy.
+- **Real project fit:** build tools, frameworks, native libraries, IDEs, CI, and production can use the chosen version.
 
-Nếu máy dùng bản cài lâu năm nhưng dòng JDK vẫn còn được hỗ trợ, **bản build cũ chưa tự động an toàn**. Cần cập nhật về bản vá được nhà phân phối khuyến nghị. Tương tự, không lấy ngày phát hành “Java 25” làm bằng chứng máy đã có các bản vá mới trong năm 2026.
+If a machine has an old installation from years ago, even if the JDK line is still supported, **an old build is not automatically safe**. Update to the distributor's recommended patch. Likewise, do not treat "Java 25" release dates as proof the machine already has recent 2026 patches.
 
-## 3. Sơ đồ quyết định chọn JDK cho học viên
+## 3. Decision Flowchart for Learners Choosing a JDK
 
 ~~~text
-Bắt đầu
+Start
    |
    v
-Có yêu cầu JDK do dự án/đơn vị quy định?
+Is a JDK mandated by your project/organization?
    |
-   +-- Có --> JDK đó >= 18 và nhà phân phối vẫn cập nhật?
+   +-- Yes --> Is that JDK >= 18 and still updated by its distributor?
    |                    |
    |           +--------+--------+
    |           |                 |
-   |          Có                Không
+   |          Yes               No
    |           |                 |
-   |      Dùng đúng bản      Thống nhất phương án
-   |      được hỗ trợ        bổ sung JDK 21/25
+   |      Use that          Agree on adding
+   |      supported JDK     JDK 21/25
    |           |
-   +-- Không -+
+   +-- No ----+
               |
               v
-       Chọn JDK 25 LTS
-       + bản vá hiện hành
+       Choose JDK 25 LTS
+       + current patches
               |
               v
-  Có IDE/CI/production cần đối chiếu?
+  Do IDE/CI/production need cross-checking?
               |
        +------+------+
        |             |
-      Có           Không
+      Yes           No
        |             |
-  Bổ sung JDK 21   Bắt đầu thực hành
-  hay 27 tùy mục   với JDK 25
-  tiêu kiểm thử
+  Add JDK 21       Start practicing
+  or 27 per        with JDK 25
+  test goal
 ~~~
 
-**Khuyến nghị rõ ràng:**
+**Clear recommendations:**
 
-- **Môi trường học cá nhân mới:** Eclipse Temurin 25 LTS là một lựa chọn hợp lý vì có gói JDK phổ biến, tài liệu cài đặt và lịch cập nhật công khai.
-- **Học trong hệ thống đang dùng Corretto:** chọn Corretto 25 hoặc 21 tương ứng với runtime/CI của hệ thống; kiểm tra roadmap Corretto.
-- **Môi trường thương mại dùng Oracle JDK:** dùng phiên bản và bản vá phù hợp với điều khoản giấy phép/hỗ trợ của tổ chức.
-- **Cần phát hiện khác biệt phiên bản sớm:** xây dựng bài kiểm thử trên JDK LTS chính và chạy thêm trên JDK 27 như một job bổ trợ. Không yêu cầu người mới thay mọi công cụ sang feature release ngắn hạn.
+- **New personal learning environment:** Eclipse Temurin 25 LTS is a sensible choice because it offers widely used JDK packages, installation docs, and a public update schedule.
+- **Learning in a system already using Corretto:** pick Corretto 25 or 21 matching your runtime/CI; check the Corretto roadmap.
+- **Commercial environment using Oracle JDK:** use the version and patch level aligned with your organization's license/support terms.
+- **Need to catch version differences early:** build tests on the primary LTS JDK and run an additional job on JDK 27 as a secondary check. Do not force beginners to switch all tools to a short-lived feature release.
 
-Không có nhà phân phối “đúng nhất” cho mọi máy. Chọn **dòng Java**, rồi chọn **build được nhà phân phối hỗ trợ trên nền tảng thực**, sau đó ghi lại phiên bản cụ thể để tái hiện kết quả.
+There is no single "best" distributor for every machine. Choose the **Java line**, then choose a **build supported by a distributor on your real platform**, then record the exact version to reproduce results.
 
-## 4. Cài một bản JDK đầy đủ, có thể kiểm chứng
+## 4. Installing a Full, Verifiable JDK
 
-### 4.1. Lấy từ nguồn chính thức
+### 4.1. Obtain From Official Sources
 
-Các điểm tải và tài liệu cài đặt:
+Download pages and installation documentation:
 
-| Nhà phân phối | Tải hoặc cài đặt | Kiểm tra vòng đời |
+| Distributor | Download or install | Check lifecycle |
 |---|---|---|
 | **Eclipse Temurin** | [Temurin Releases](https://adoptium.net/temurin/releases/) · [Installation Guide](https://adoptium.net/installation) | [Temurin Support](https://adoptium.net/support) |
 | **Amazon Corretto** | [Amazon Corretto](https://aws.amazon.com/corretto/) · [Corretto Documentation](https://docs.aws.amazon.com/corretto/) | [Corretto FAQ](https://aws.amazon.com/corretto/faqs/) |
 | **Oracle JDK** | [Java Downloads](https://www.oracle.com/java/technologies/downloads/) | [Oracle Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) |
 
-Khi chọn trên trang tải, kiểm tra đủ **JDK 25 (hoặc 21)**, kiến trúc CPU, hệ điều hành, kiểu gói và bản vá mới nhất. Sử dụng checksum/chữ ký do nhà phân phối công bố khi quy trình bảo mật yêu cầu; tránh tải installer từ trang trung gian không rõ nguồn gốc.
+On the download page, verify **JDK 25 (or 21)**, CPU architecture, OS, package type, and latest patch. Verify checksums/signatures published by the distributor when security policy requires; avoid downloading installers from unverified third-party mirrors.
 
-Đối với **Windows có WinGet**, Adoptium hiện công bố ví dụ cài Temurin 25:
+For **Windows with WinGet**, Adoptium currently publishes an example to install Temurin 25:
 
 ~~~powershell
 winget install EclipseAdoptium.Temurin.25.JDK
 ~~~
 
-Chạy trên PowerShell/Terminal có WinGet và quyền cài đặt phù hợp. Sau khi cài, mở **terminal mới** để nạp lại biến môi trường, rồi kiểm tra theo phần tiếp theo. Nếu không dùng WinGet, tải gói JDK x64/ARM64 phù hợp trên trang Temurin và làm theo hướng dẫn của nhà phân phối.
+Run in PowerShell/Terminal with WinGet and appropriate install privileges. After installing, open a **new terminal** to reload environment variables, then check per the next section. If not using WinGet, download the matching x64/ARM64 JDK package from the Temurin site and follow the distributor's instructions.
 
-Đối với macOS và Linux, dùng gói chính thức tương ứng (`.pkg`, `.deb`, `.rpm`, `.tar.gz` ... tùy hệ điều hành) hoặc trình quản lý gói được nhà phân phối hướng dẫn. Tên package và kho cung cấp thay đổi theo phiên bản hệ điều hành, vì vậy nên theo [tài liệu cài đặt hiện hành](https://adoptium.net/installation) thay vì sao chép một câu lệnh chưa được kiểm tra trên máy đó.
+For macOS and Linux, use the corresponding official package (`.pkg`, `.deb`, `.rpm`, `.tar.gz`, etc., depending on OS) or the distributor-documented package manager. Package names and repositories change across OS versions, so follow the [current installation guide](https://adoptium.net/installation) rather than copying an untested command from another machine.
 
-### 4.2. Kiểm tra có đúng *JDK* và đúng bản vá
+### 4.2. Verify You Have a True *JDK* and the Right Patch
 
-Sau khi cài, mở một terminal mới và chạy:
+After installing, open a new terminal and run:
 
 ~~~shell
 java -version
@@ -152,17 +152,17 @@ javadoc --version
 jwebserver --version
 ~~~
 
-Ví dụ minh họa một máy dùng JDK 25 được cập nhật sẽ có số phiên bản thuộc dòng `25.0.x` ở `java`/`javac`; **số patch cụ thể không phải yêu cầu cố định của bài**, vì có bản vá mới theo chu kỳ. Các công cụ phải thuộc **cùng một bộ JDK mà bạn định sử dụng**. Nếu `java` cho thấy 25 nhưng `javac` cho thấy 17, hoặc không tìm thấy `javadoc`, môi trường đang bị lệch PATH/JAVA_HOME hoặc dùng runtime thiếu công cụ.
+As an illustration, a machine with an updated JDK 25 will show version numbers in the `25.0.x` line for `java`/`javac`; **the specific patch number is not a fixed requirement of the lesson**, as patches are released periodically. All tools must belong to **the same JDK installation you intend to use**. If `java` shows 25 while `javac` shows 17, or `javadoc` is not found, your environment has a mismatched `PATH`/`JAVA_HOME` or is using a runtime missing tools.
 
-Kiểm tra module phục vụ Simple Web Server:
+Check the module providing Simple Web Server:
 
 ~~~shell
 java --describe-module jdk.httpserver
 ~~~
 
-Nếu JDK cung cấp module này, lệnh mô tả module và các package liên quan. Nếu báo `Module jdk.httpserver not found`, cần kiểm tra bản phân phối/bộ runtime đang dùng. Không mặc định kết luận JDK “bị lỗi” nếu bạn đang chạy một **custom runtime image** đã chủ động loại module.
+If the JDK provides this module, the command describes the module and its packages. If it reports `Module jdk.httpserver not found`, inspect the distribution/runtime in use. Do not automatically conclude the JDK is "broken" if you are running a **custom runtime image** that intentionally omitted the module.
 
-### 4.3. Trên Windows: xác định lệnh nào thực sự được gọi
+### 4.3. On Windows: Determine Which Executable Is Actually Invoked
 
 PowerShell:
 
@@ -173,9 +173,9 @@ where.exe javac
 $env:JAVA_HOME
 ~~~
 
-`where.exe` và `Get-Command` giúp phát hiện nhiều JDK có trên `PATH`. Biến `JAVA_HOME` thường trỏ tới **thư mục gốc JDK**, không phải thư mục `bin`. Tùy công cụ, `JAVA_HOME` và `PATH` có thể được đọc theo cách khác nhau; cần kiểm tra cả hai.
+`where.exe` and `Get-Command` help uncover multiple JDKs on `PATH`. `JAVA_HOME` normally points to the **JDK root directory**, not the `bin` directory. Depending on the tool, `JAVA_HOME` and `PATH` may be read differently; check both.
 
-Một tình huống thường gặp:
+A common situation:
 
 ~~~text
 JAVA_HOME -> JDK 25
@@ -184,25 +184,25 @@ java -version  -> 17 ...
 javac -version -> 17 ...
 ~~~
 
-Cách xử lý là sửa thứ tự `PATH` hoặc cấu hình terminal/IDE để gọi chính xác JDK cần dùng; không dựa vào việc máy “đã cài Java 25” để kết luận các lệnh đang dùng đúng JDK 25.
+Fix this by adjusting `PATH` order or configuring the terminal/IDE to invoke the intended JDK; do not rely on "Java 25 is installed" to conclude commands are actually using JDK 25.
 
-**Không sửa biến môi trường hệ thống một cách mù quáng.** Với môi trường nhiều dự án, có thể cần cấu hình JDK riêng cho từng terminal, IDE, toolchain và pipeline CI.
+**Do not edit system environment variables blindly.** In multi-project environments, you may need separate JDK configurations per terminal, IDE, toolchain, and CI pipeline.
 
-### 4.4. IDE, build tool và CI phải đồng bộ
+### 4.4. IDE, Build Tools, and CI Must Be Consistent
 
-Tối thiểu kiểm tra ba nơi:
+Check at least three places:
 
-1. **IDE:** Project SDK/JDK và language level. Một số IDE có runtime riêng để chạy IDE, khác JDK dùng biên dịch dự án.
-2. **Build tool:** Maven/Gradle có thể dùng JDK khác terminal; kiểm tra cấu hình toolchain và lệnh báo version của chính công cụ.
-3. **CI/CD và production:** Pipeline phải ghi rõ phân phối và major JDK, lý tưởng có cơ chế lấy bản vá mới của dòng đang hỗ trợ; production có thể chạy trên runtime image riêng.
+1. **IDE:** Project SDK/JDK and language level. Some IDEs run on their own bundled runtime, different from the JDK used to compile the project.
+2. **Build tool:** Maven/Gradle may use a different JDK than the terminal; check toolchain configuration and the tool's own version output.
+3. **CI/CD and production:** Pipelines should explicitly specify the distribution and major JDK, ideally pulling current patches of the supported line; production may run on its own runtime image.
 
-Một dự án có thể **biên dịch bằng JDK 25 với `--release 18`** nhưng vẫn phải test trên runtime mà nó thực sự hỗ trợ. `--release` giới hạn source/bytecode/API của release đích, **không biến JDK 25 thành JVM Java 18**.
+A project can **compile with JDK 25 using `--release 18`** yet still must be tested on the runtime it actually supports. `--release` constrains source/bytecode/API to the target release; it **does not turn JDK 25 into a Java 18 JVM**.
 
-## 5. Kiểm thử tối thiểu: JDK đã chứa API Java 18 chưa?
+## 5. Minimal Test: Does the JDK Include Java 18 APIs?
 
-Thay vì dựa vào một màn hình “About Java”, hãy tạo ví dụ Java nhỏ sử dụng những thành phần đặc trưng. Bài kiểm thử dưới đây chỉ cần một tệp nguồn, không cần cấu hình DNS hoặc framework.
+Instead of relying on an "About Java" screen, write a small Java example using representative components. The test below needs only a single source file, with no DNS or framework setup.
 
-Tạo `Java18EnvironmentCheck.java`:
+Create `Java18EnvironmentCheck.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -226,19 +226,19 @@ public final class Java18EnvironmentCheck {
         System.out.println("UTF-8 available: "
                 + StandardCharsets.UTF_8.name());
 
-        // Lớp SPI xuất hiện trong Java 18 (JEP 418).
-        // Chỉ tham chiếu kiểu, không đăng ký provider hoặc đổi DNS.
+        // SPI class introduced in Java 18 (JEP 418).
+        // References the type only, without registering a provider or altering DNS.
         System.out.println("Resolver SPI: "
                 + InetAddressResolverProvider.class.getName());
 
-        // Reflection API tồn tại từ trước Java 18.
+        // Reflection API existed before Java 18.
         Method reflected = Java18EnvironmentCheck.class.getMethod(
                 "greet", String.class);
         String fromReflection =
                 (String) reflected.invoke(null, "Java");
 
-        // MethodHandle API tồn tại từ Java 7;
-        // JEP 416 thay cách JDK thực thi core reflection bên trong.
+        // MethodHandle API existed since Java 7;
+        // JEP 416 changed how the JDK executes core reflection internally.
         MethodHandle handle = MethodHandles.lookup().findStatic(
                 Java18EnvironmentCheck.class,
                 "greet",
@@ -246,21 +246,21 @@ public final class Java18EnvironmentCheck {
         String fromHandle = (String) handle.invokeExact("Java");
 
         if (!fromReflection.equals(fromHandle)) {
-            throw new AssertionError("Kết quả gọi không khớp");
+            throw new AssertionError("Invocation results do not match");
         }
         System.out.println("Invocation: " + fromHandle);
     }
 }
 ~~~
 
-Chạy bằng JDK 21 hoặc 25 đã cài:
+Run with the installed JDK 21 or 25:
 
 ~~~shell
 javac -encoding UTF-8 Java18EnvironmentCheck.java
 java Java18EnvironmentCheck
 ~~~
 
-Kết quả kỳ vọng trong cấu hình mặc định:
+Expected output under default configuration:
 
 ~~~text
 Java runtime: 25.0.x+...
@@ -270,48 +270,48 @@ Resolver SPI: java.net.spi.InetAddressResolverProvider
 Invocation: Xin chào, Java
 ~~~
 
-Dòng phiên bản có thể khác theo JDK và nhà phân phối. Nếu `Default charset` không là UTF-8, kiểm tra cấu hình JVM, đặc biệt `file.encoding`, thay vì kết luận JDK đang thiếu JEP 400. Console không hiển thị đúng dấu tiếng Việt cũng có thể là khác biệt encoding của terminal; cần phân biệt **byte của dữ liệu** với **cách thiết bị đầu cuối hiển thị**.
+The version line will vary by JDK and distributor. If `Default charset` is not UTF-8, inspect JVM configuration—especially `file.encoding`—rather than concluding the JDK lacks JEP 400. A console displaying Vietnamese accents incorrectly may also be due to terminal encoding; distinguish **data bytes** from **how the terminal renders characters**.
 
-**Phép thử này xác minh:**
+**This test verifies:**
 
-- JDK đủ hiện đại để **biên dịch và chạy** mã có API `InetAddressResolverProvider` của Java 18.
-- `Charset.defaultCharset()` cho thấy giá trị runtime được chọn.
-- Reflection và MethodHandle đều thực hiện lời gọi đơn giản.
+- The JDK is modern enough to **compile and run** code referencing Java 18's `InetAddressResolverProvider` API.
+- `Charset.defaultCharset()` reflects the runtime's selected value.
+- Both reflection and `MethodHandle` perform simple invocation.
 
-**Phép thử này không chứng minh:** nhà cung cấp JDK còn hỗ trợ bảo mật đến ngày nào, provider DNS đã được cài, mọi cấu hình charset đều là UTF-8, hay cơ chế tối ưu hóa reflection chạy nhanh hơn. Những điều đó cần nguồn và phép thử riêng.
+**This test does not prove:** how long the JDK vendor provides security updates, that a DNS provider is installed, that all charset setups are UTF-8, or that reflection optimizations run faster. Those require separate sources and tests.
 
-## 6. Dùng `--release` chứng minh giới hạn API theo phiên bản
+## 6. Using `--release` to Demonstrate Versioned API Boundaries
 
-Một kiểm tra hữu ích là biên dịch **chính cùng tệp `Java18EnvironmentCheck.java`** với hai mức API khác nhau trên JDK 21/25:
+A useful check is compiling **the exact same `Java18EnvironmentCheck.java` file** at two API levels on JDK 21/25:
 
 ~~~shell
 javac --release 17 -encoding UTF-8 Java18EnvironmentCheck.java
 javac --release 18 -encoding UTF-8 Java18EnvironmentCheck.java
 ~~~
 
-Lệnh `--release 17` **dự kiến thất bại** tại `java.net.spi.InetAddressResolverProvider` vì API này được giới thiệu ở Java 18. Lệnh `--release 18` **dự kiến thành công** nếu `javac` hiện hành hỗ trợ release 18. Có thể chạy `javac --help` để xem tập release được compiler đang dùng hỗ trợ.
+`--release 17` is **expected to fail** on `java.net.spi.InetAddressResolverProvider` because that API was introduced in Java 18. `--release 18` is **expected to succeed** if the current `javac` supports release 18. You can run `javac --help` to see the set of releases supported by your compiler.
 
-Từ phép thử trên, được kết luận:
+From this test, we can conclude:
 
-- `MethodHandle` có từ Java 7, nên sự hiện diện của nó **không** chứng minh chương trình cần Java 18.
-- `InetAddressResolverProvider` được thêm ở Java 18, nên `--release 17` không cho phép tham chiếu API đó.
-- Compile ở `--release 18` chứng minh **khả năng dùng API đã được đặc tả**, không tự động chứng minh JVM 18 còn được cập nhật hoặc test runtime của Java 18 đã chạy.
+- `MethodHandle` has existed since Java 7, so its presence **does not** prove the program requires Java 18.
+- `InetAddressResolverProvider` was added in Java 18, so `--release 17` forbids referencing that API.
+- Compiling with `--release 18` proves **specified API availability**, not that a Java 18 JVM is still updated or that Java 18 runtime tests have passed.
 
-Đọc [`javac` Tool Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) để biết `--release` giới hạn ngôn ngữ, class file đích và API platform. Không kết hợp `--release` với `--source` và `--target` trong cùng một lời gọi.
+Read the [`javac` Tool Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) to see how `--release` constrains language, target class file, and platform APIs. Do not combine `--release` with `--source` and `--target` in the same invocation.
 
-**Lưu ý cho JDK tương lai:** Một compiler chỉ hỗ trợ số lượng giới hạn các release cũ. Nếu `--release 18` không còn được hỗ trợ trong một JDK tương lai, đó là giới hạn của compiler đang dùng; hãy cập nhật cách kiểm chứng hoặc dùng môi trường test phù hợp. Không cố dùng JDK 18 hết hỗ trợ làm môi trường mặc định.
+**Note for future JDKs:** A compiler supports only a finite number of older releases. If `--release 18` is no longer supported in a future JDK, that is a limit of the compiler in use; update your verification approach or use an appropriate test environment. Do not cling to an unsupported JDK 18 as your default environment.
 
-## 7. Kiểm tra Javadoc snippet và Simple Web Server trên JDK đã chọn
+## 7. Checking Javadoc Snippets and Simple Web Server on the Chosen JDK
 
-Hai thành phần này giúp xác nhận bạn đã cài **JDK đầy đủ** và có công cụ Java 18 cần cho bài học.
+These two components confirm you have installed a **full JDK** with the Java 18 tools needed for the module.
 
-### 7.1. Tạo một trang Javadoc có snippet
+### 7.1. Generate a Javadoc Page with a Snippet
 
-Tạo `SnippetDemo.java`:
+Create `SnippetDemo.java`:
 
 ~~~java
 /**
- * Ví dụ Javadoc snippet có từ Java 18 (JEP 413).
+ * Javadoc snippet example available since Java 18 (JEP 413).
  *
  * {@snippet lang="java" :
  *     String result = "  Hello  ".strip();
@@ -327,207 +327,207 @@ public final class SnippetDemo {
 }
 ~~~
 
-Tạo tài liệu trên JDK 21 hoặc 25:
+Generate docs on JDK 21 or 25:
 
 ~~~shell
 javadoc -encoding UTF-8 -d api-docs SnippetDemo.java
 ~~~
 
-Mở HTML sinh ra và xác nhận snippet được trình bày đúng. `javadoc` **không tự chạy/test đoạn mã trong snippet**, nên khi ví dụ đại diện hành vi API quan trọng, phải có kiểm thử độc lập. Cú pháp `{@snippet}` là một phần của standard doclet, không phải API `MethodHandle` hay thay đổi compile của JVM.
+Open the generated HTML and confirm the snippet renders properly. `javadoc` **does not compile/test code inside snippets**, so when an example represents critical API behavior, maintain an independent test. `{@snippet}` syntax is part of the standard doclet, not a `MethodHandle` API or a JVM compile-time change.
 
-### 7.2. Phục vụ thư mục HTML trên loopback
+### 7.2. Serve the HTML Directory on Loopback
 
-Tại đúng thư mục chứa `api-docs` vừa tạo:
+From the directory containing the generated `api-docs`:
 
 ~~~shell
 jwebserver -d api-docs -p 8000 -b 127.0.0.1
 ~~~
 
-Mở `http://127.0.0.1:8000/` bằng trình duyệt, hoặc từ một terminal khác:
+Open `http://127.0.0.1:8000/` in a browser, or from another terminal:
 
 ~~~shell
 curl -I http://127.0.0.1:8000/
 ~~~
 
-`GET` và `HEAD` là những phương thức mà công cụ hỗ trợ để phục vụ nội dung tĩnh. Dừng server bằng `Ctrl+C`. Nếu cổng `8000` đã có ứng dụng chiếm dụng, chọn cổng khác, ví dụ `-p 8001`.
+`GET` and `HEAD` are the methods supported by the tool for serving static content. Stop the server with `Ctrl+C`. If port `8000` is occupied by another application, pick another port, e.g., `-p 8001`.
 
-Theo [`jwebserver` Tool Specification trên JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jwebserver.html), đây là máy chủ HTTP tối giản cho việc phát triển, thử nghiệm và gỡ lỗi, **không hỗ trợ HTTPS/HTTP/2** và không nhằm làm server production. Dùng loopback bảo đảm yêu cầu thử nghiệm không tự mở truy cập từ mạng khác tới thư mục học tập.
+According to the [`jwebserver` Tool Specification on JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jwebserver.html), this is a minimal HTTP server for development, testing, and debugging; it **does not support HTTPS/HTTP/2** and is not intended as a production server. Using loopback ensures test requests do not expose your study directory to other machines on the network.
 
-### 7.3. Có cần kiểm tra resolver SPI bằng DNS thật không?
+### 7.3. Do You Need to Test the Resolver SPI with Real DNS?
 
-Chưa cần trong bài kiểm tra cài đặt. Dòng `InetAddressResolverProvider.class.getName()` đã xác nhận class có mặt. **Hành vi provider tùy biến** là bài chuyên sâu khác: phải đăng ký provider qua `ServiceLoader` (module service declaration hoặc `META-INF/services`), tạo JVM mới để kiểm soát lần chọn resolver và chú ý cache `InetAddress`.
+Not yet in an installation-check exercise. The line `InetAddressResolverProvider.class.getName()` already confirms the class is present. **Custom provider behavior** is a separate deep-dive topic: you must register the provider via `ServiceLoader` (module service declaration or `META-INF/services`), launch a fresh JVM to control resolver selection, and account for `InetAddress` caching.
 
-Tự gọi `InetAddress.getByName("example.com")` chỉ kiểm tra đường phân giải tên đang hoạt động trong môi trường hiện tại; **không chứng minh** ứng dụng đã đăng ký hay sử dụng provider tùy biến của JEP 418. Đối với máy không có mạng hoặc proxy bị giới hạn, phép thử DNS ngoài còn dễ cho kết quả sai lệch.
+Simply calling `InetAddress.getByName("example.com")` only tests the active resolution path in the current environment; **it does not prove** the application registered or used a custom JEP 418 provider. On machines without network access or behind restrictive proxies, external DNS tests are also prone to misleading failures.
 
-### 7.4. Có cần tự kiểm tra implementation reflection của JEP 416 không?
+### 7.4. Do You Need to Inspect JEP 416's Reflection Implementation Directly?
 
-Không nhất thiết. Ví dụ trong phần 5 kiểm tra **hợp đồng công khai** của `Method.invoke` và `MethodHandle.invokeExact`. Việc JDK 18 tái triển khai core reflection trên nền tảng method handles là thông tin của [JEP 416](https://openjdk.org/jeps/416), không thể suy luận chỉ từ việc hai cách gọi cho cùng chuỗi đầu ra.
+Not necessarily. The example in Section 5 checks the **public contract** of `Method.invoke` and `MethodHandle.invokeExact`. That JDK 18 reimplemented core reflection on top of method handles comes from [JEP 416](https://openjdk.org/jeps/416), and cannot be inferred solely because both invocation paths produce the same output string.
 
-`MethodHandle` và `MethodHandles` đã có từ Java 7; Java 18 không tạo API này. Trên JDK mới, tiếp tục chọn reflection hoặc MethodHandle theo hợp đồng và nhu cầu của ứng dụng. Không cài cờ `jdk.reflect.useDirectMethodHandle=false` để “khôi phục cách cũ”: từ JDK 22, implementation core reflection cũ đã bị loại bỏ và cờ chuyển thành **no-op**, theo ghi chú phát hành của JDK 22.
+`MethodHandle` and `MethodHandles` existed since Java 7; Java 18 did not create this API. On modern JDKs, continue choosing reflection or `MethodHandle` according to their contracts and application needs. Do not set `jdk.reflect.useDirectMethodHandle=false` to "restore the old way": starting in JDK 22, the old core reflection implementation was removed and the flag became a **no-op**, per JDK 22 release notes.
 
-## 8. Làm việc với nhiều JDK mà không nhầm phiên bản
+## 8. Working with Multiple JDKs Without Confusing Versions
 
-Một máy phát triển có thể cần JDK 21 cho dự án đang vận hành, JDK 25 cho module học này và JDK 27 để kiểm tra tính tương thích sớm. Cách quản lý bền vững là **ghi rõ phiên bản ở nơi thực sự thực thi**.
+A developer's machine may need JDK 21 for a running project, JDK 25 for this learning module, and JDK 27 for early compatibility checks. A durable way to manage this is to **pin explicit versions wherever execution actually occurs**.
 
-| Nơi cấu hình | Điều nên ghim hoặc xác nhận | Phép kiểm |
+| Configuration site | What to pin or verify | Check |
 |---|---|---|
-| Terminal của học viên | `PATH`, `JAVA_HOME`, vị trí `java`/`javac` | `java -version`, `javac -version` |
-| IDE | Project SDK và compiler language level | Build/Run một class có API Java 18 |
-| Maven/Gradle | Toolchain/JDK chạy build và release target | Lệnh version của build tool; đối chiếu compiler thực |
-| CI | Nhà phân phối, major JDK và cơ chế lấy patch | Log version tại đầu pipeline |
-| Production | Runtime thật, vendor, patch, module có sẵn | Metadata image và kết quả smoke test có kiểm soát |
+| Learner's terminal | `PATH`, `JAVA_HOME`, location of `java`/`javac` | `java -version`, `javac -version` |
+| IDE | Project SDK and compiler language level | Build/run a class using a Java 18 API |
+| Maven/Gradle | Toolchain/JDK running the build and release target | Build tool version command; verify actual compiler |
+| CI | Distributor, major JDK, and patch update mechanism | Log versions at the start of the pipeline |
+| Production | Actual runtime, vendor, patch, available modules | Image metadata and controlled smoke test results |
 
-**Ví dụ chính sách dự án:**
+**Example project policy:**
 
 ~~~text
-JDK dùng để phát triển bài Java 18:
+JDK used for Java 18 exercises:
   Major: 25 (LTS)
   Distribution: Eclipse Temurin
-  Patch: bản mới nhất đã được đơn vị kiểm thử chấp nhận
-  OS/architecture: ghi từ môi trường thực
-  Build API target: theo yêu cầu bài hoặc dự án
-  Runtime test: JDK 25 cùng distribution đã chọn
-  Extra validation: JDK 21 khi dự án đòi hỏi; JDK 27 nếu kiểm tra chéo
-  Cập nhật: theo thông báo security/PSU của distribution
+  Patch: latest build approved by test team
+  OS/architecture: recorded from actual environment
+  Build API target: per exercise or project requirement
+  Runtime test: JDK 25 from the chosen distribution
+  Extra validation: JDK 21 when project requires; JDK 27 for cross-checks
+  Updates: per distribution security/PSU advisories
 ~~~
 
-Khi chạy CI, **không chỉ dùng** `--release` rồi coi công việc xong: một đoạn mã có thể biên dịch theo target cũ nhưng ứng dụng vẫn phụ thuộc hành vi runtime, charset hoặc thư viện bên thứ ba. Nên chạy integration/smoke test bằng runtime mục tiêu.
+In CI, **do not simply use** `--release` and consider the job finished: code can compile against an older target while the application still depends on runtime behavior, charsets, or third-party libraries. Run integration/smoke tests on the target runtime.
 
-Nếu có nhu cầu build artefact chạy trên nhiều JDK, đặc biệt cần **nhận thức rõ API giới thiệu ở Java 18**. Ví dụ artefact sử dụng `InetAddressResolverProvider` không thể yêu cầu chạy trên JDK 17 theo cách nguyên trạng chỉ vì đã đặt một cờ compiler.
+If you need to build an artifact running across multiple JDKs, stay especially **aware of APIs introduced in Java 18**. For instance, an artifact using `InetAddressResolverProvider` cannot be expected to run on JDK 17 as-is merely because a compiler flag was set.
 
-## 9. Quy trình đánh giá nhà phân phối trước khi quyết định
+## 9. Distributor Evaluation Workflow Before Deciding
 
-Đây là checklist dùng được về lâu dài, kể cả sau khi mốc Java 25/27 không còn là mới nhất.
+This checklist remains useful long-term, even after Java 25/27 are no longer the latest releases.
 
-| Câu hỏi | Lý do | Dấu hiệu đạt |
+| Question | Rationale | Pass sign |
 |---|---|---|
-| Dòng JDK tối thiểu để học đủ tính năng? | Các tính năng module bắt đầu từ Java 18 | JDK từ **18 trở lên** |
-| Dòng nào còn được cập nhật và phù hợp lâu dài? | Tránh nền tảng hết bản vá | Chọn LTS còn hỗ trợ, ví dụ 21/25 ở mốc hiện tại |
-| Nhà phân phối hỗ trợ OS/CPU của máy? | Không phải mọi gói đều có Windows ARM64, macOS ARM64, Linux khác nhau | Có gói tương thích và tài liệu chính thức |
-| Điều khoản sử dụng có phù hợp? | License và hỗ trợ là điều kiện của bản phân phối | Đã đọc chính sách đúng phiên bản |
-| Có lịch vá và kênh thông báo? | “LTS” không thay việc vận hành update | Có roadmap và bản build được cập nhật |
-| Bộ cài có đủ `javac`, `javadoc`, `jwebserver`? | Bài cần công cụ JDK, không chỉ runtime | Lệnh và `jdk.httpserver` xuất hiện |
-| IDE/CI dùng cùng major/vendor theo thiết kế? | Tránh “works on my machine” | Log version và cấu hình có thể tái hiện |
-| Có thể biên dịch/đọc API JDK 18? | Kiểm tra tính năng yêu cầu | `--release 18` và smoke test phù hợp |
-| Có ràng buộc bảo mật/vận hành đặc biệt? | Hệ thống công ty có thể cần quy chuẩn riêng | Được người quản trị/nhóm nền tảng chấp nhận |
+| Minimum JDK line to practice all features? | Module features start at Java 18 | JDK **18 or newer** |
+| Which line still receives updates and fits long-term? | Avoid unpatched platforms | Choose a supported LTS, e.g., 21/25 at the reference date |
+| Does the distributor support your OS/CPU? | Not every package supports Windows ARM64, macOS ARM64, various Linuxes | Compatible package and official docs exist |
+| Do the terms of use fit? | Licensing and support are conditions of the distribution | Reviewed policy for the exact version |
+| Is there a patch schedule and advisory channel? | "LTS" does not replace update operations | Roadmap and updated builds are available |
+| Does the installer include `javac`, `javadoc`, `jwebserver`? | Lessons need JDK tools, not just a runtime | Commands and `jdk.httpserver` are present |
+| Do IDE/CI use the designed major/vendor? | Avoid "works on my machine" | Reproducible version logs and configs |
+| Can it compile/read JDK 18 APIs? | Check required features | `--release 18` and appropriate smoke tests |
+| Are there special security/ops constraints? | Corporate systems may enforce specific rules | Approved by admin/platform team |
 
-Đối với ứng dụng thương mại, yêu cầu compliance hoặc hỗ trợ trả phí, kết luận cuối cùng cần dựa trên cam kết dịch vụ của nhà cung cấp và chính sách của tổ chức. Đối với bài học cá nhân, chỉ cần một JDK 25 LTS được cập nhật và hoạt động trên máy đã là nền tảng tốt.
+For commercial applications, compliance needs, or paid support, the final decision should rest on vendor SLAs and organizational policy. For personal learning, an up-to-date, working JDK 25 LTS on your machine is already a solid foundation.
 
-## 10. Các lỗi thường gặp và cách xử lý theo nguyên nhân
+## 10. Common Errors and Root-Cause Troubleshooting
 
-### Lỗi A — `javac` không được nhận diện
+### Error A — `javac` Is Not Recognized
 
-**Hiện tượng:** `java -version` hoạt động nhưng `javac -version` báo không tìm thấy.
+**Symptom:** `java -version` works, but `javac -version` reports command not found.
 
-**Nguyên nhân thường gặp:** Chỉ cài runtime/JRE, `PATH` thiếu thư mục `bin` của JDK, terminal chưa nạp cấu hình mới, hoặc dùng một runtime image rút gọn.
+**Common causes:** Only a runtime/JRE is installed, `PATH` is missing the JDK `bin` directory, the terminal has not reloaded new environment settings, or a trimmed runtime image is in use.
 
-**Cách kiểm:** Kiểm tra bộ cài là JDK đầy đủ, sử dụng `Get-Command`/`where.exe` hoặc cách tương đương của OS để biết đường dẫn thực, mở terminal mới rồi thử lại.
+**How to check:** Verify the install is a full JDK, use `Get-Command`/`where.exe` or OS equivalent to find the real path, open a new terminal, and retry.
 
-### Lỗi B — `--release 17` không biên dịch được lớp SPI
+### Error B — `--release 17` Fails to Compile the SPI Class
 
-**Hiện tượng:** `cannot find symbol` hoặc lỗi liên quan `java.net.spi.InetAddressResolverProvider`.
+**Symptom:** `cannot find symbol` or an error mentioning `java.net.spi.InetAddressResolverProvider`.
 
-**Kết luận:** Đây là **kết quả kỳ vọng** khi kiểm chứng giới hạn API, vì lớp SPI được giới thiệu từ Java 18. Đổi sang `--release 18` hoặc mức được dự án hỗ trợ nếu bài thực hành yêu cầu API đó.
+**Conclusion:** This is the **expected result** when verifying API boundaries, because the SPI class was introduced in Java 18. Switch to `--release 18` or a project-supported level if the exercise requires that API.
 
-### Lỗi C — `jwebserver` không tồn tại
+### Error C — `jwebserver` Does Not Exist
 
-**Hiện tượng:** `jwebserver: command not found` hoặc `'jwebserver' is not recognized`.
+**Symptom:** `jwebserver: command not found` or `'jwebserver' is not recognized`.
 
-**Hướng kiểm:** Kiểm tra JDK thực đang gọi, module `jdk.httpserver` có mặt hay không, và công cụ `bin` của JDK có trên `PATH` hay không. Không lấy việc `java -version` báo số lớn hơn 18 làm bảo đảm mọi custom runtime image đều có công cụ.
+**How to check:** Check which JDK is actually invoked, whether module `jdk.httpserver` is present, and whether the JDK's `bin` directory is on `PATH`. Do not treat `java -version` reporting a number above 18 as proof that every custom runtime image includes the tool.
 
-### Lỗi D — Terminal in sai tiếng Việt dù `Charset.defaultCharset()` là UTF-8
+### Error D — Terminal Prints Broken Vietnamese Even Though `Charset.defaultCharset()` Is UTF-8
 
-**Nguyên nhân có thể:** Encoding của console, font, terminal hoặc cách hiển thị byte khác mặc định charset của Java. Không kết luận vòng tròn rằng “JEP 400 sai” chỉ vì ký tự trên màn hình không đúng. Kiểm tra round-trip qua `Files.writeString`/`readString` với `StandardCharsets.UTF_8`, sau đó kiểm tra cấu hình terminal riêng.
+**Possible causes:** Console encoding, font, terminal settings, or byte rendering differs from Java's default charset. Do not jump to the circular conclusion that "JEP 400 is wrong" just because screen characters look garbled. Verify a round-trip via `Files.writeString`/`readString` with `StandardCharsets.UTF_8`, then inspect terminal configuration separately.
 
-### Lỗi E — Hai máy cùng Java 25 nhưng khác kết quả hoặc hiệu năng
+### Error E — Two Machines Both Run Java 25 Yet Differ in Output or Performance
 
-**Nguyên nhân có thể:** Patch, vendor, OS, CPU, JVM options, locale, classpath/module path, dữ liệu và ứng dụng khác nhau.
+**Possible causes:** Differences in patch level, vendor, OS, CPU, JVM options, locale, classpath/module path, data, and application state.
 
-**Hướng xử lý:** Ghi đủ version/vendor/configuration, kiểm thử bằng hợp đồng API, phân loại sự khác biệt đã được đặc tả và chi tiết triển khai. Benchmark MethodHandle/reflection chỉ có ý nghĩa khi chạy trên workload đại diện.
+**How to handle:** Record full version/vendor/configuration, test against the API contract, and classify specified differences vs. implementation details. MethodHandle/reflection benchmarks are meaningful only on representative workloads.
 
-### Lỗi F — JDK 27 mới hơn nên chắc chắn “tốt nhất” để học
+### Error F — JDK 27 Is Newer so It Must Be "Best" for Learning
 
-Java 27 là bản feature release mới nhất tại mốc đối chiếu, nhưng vòng đời cập nhật ngắn hơn LTS. Nếu mục tiêu là học và thực hành ổn định nhiều tháng/năm, JDK 25 LTS thường là lựa chọn phù hợp hơn. Dùng JDK 27 để **kiểm tra chéo**, có lịch nâng cấp theo feature release.
+Java 27 is the newest feature release at the reference date, yet its update window is shorter than an LTS. If the goal is stable study and practice over months or years, JDK 25 LTS is usually a better choice. Use JDK 27 for **cross-testing**, with a plan for feature-release upgrades.
 
-### Lỗi G — Dùng JDK 18 để giữ nguyên từng ví dụ lịch sử
+### Error G — Using JDK 18 to Keep Historical Examples Untouched
 
-Các API được phát hành chính thức trong Java 18 phần lớn vẫn còn trên bản mới. Chạy trên bản cũ đã hết cập nhật tạo thêm rủi ro và không đại diện cho cách ứng dụng hiện đại vận hành. Nếu một hành vi chỉ tồn tại trong bản cũ và đã bị loại bỏ, **đó không phải kiến thức nên đưa vào thực hành hiện tại**.
+Most officially released Java 18 APIs remain in newer releases. Running on an outdated, unsupported release adds risk and does not reflect how modern applications operate. If a behavior only existed in an old release and was later removed, **it is not knowledge you should carry into modern practice**.
 
-## 11. Bài thực hành có tiêu chí hoàn thành
+## 11. Practice Exercises with Completion Criteria
 
-### Thực hành 1 — Chọn bản JDK có lý do
+### Practice 1 — Choose a JDK with Rationale
 
-Tại ngày làm bài, tra cứu support roadmap của ít nhất một nhà phân phối mà bạn có thể sử dụng. Ghi rõ major, patch build, hệ điều hành, kiến trúc, license và mốc cập nhật dự kiến. So sánh JDK 21 LTS và 25 LTS; giải thích lựa chọn cuối cùng.
+As of the day you do the exercise, check the support roadmap of at least one distributor you can use. Record the major version, patch build, OS, architecture, license, and projected end-of-updates date. Compare JDK 21 LTS and 25 LTS; explain your final choice.
 
-**Đạt khi:** Phân biệt được chu kỳ hỗ trợ của nhà phân phối với “major Java đã phát hành”, và không chọn JDK 18 hết cập nhật làm môi trường mặc định.
+**Pass when:** You distinguish distributor support cycles from "Java major released," and do not pick an unsupported JDK 18 as your default environment.
 
-### Thực hành 2 — Audit công cụ được gọi
+### Practice 2 — Audit Invoked Tools
 
-Chạy `java -version`, `javac -version`, `javadoc --version`, `jwebserver --version` và `java --describe-module jdk.httpserver`. Trên Windows, thêm `where.exe java` và `where.exe javac`.
+Run `java -version`, `javac -version`, `javadoc --version`, `jwebserver --version`, and `java --describe-module jdk.httpserver`. On Windows, add `where.exe java` and `where.exe javac`.
 
-**Đạt khi:** Có thể chỉ ra chính xác bộ JDK cung cấp các lệnh cần thiết và sửa được hiện tượng PATH/JAVA_HOME trỏ sai phiên bản.
+**Pass when:** You can pinpoint the exact JDK installation providing the required commands and resolve any `PATH`/`JAVA_HOME` version mismatch.
 
-### Thực hành 3 — Phân biệt API availability với runtime
+### Practice 3 — Separate API Availability From Runtime
 
-Biên dịch `Java18EnvironmentCheck.java` với `--release 17` và `--release 18`, ghi thông báo tương ứng. Sau đó chạy bản biên dịch thành công trên JDK đã cài.
+Compile `Java18EnvironmentCheck.java` with `--release 17` and `--release 18`, recording the respective messages. Then run the successful build on your installed JDK.
 
-**Đạt khi:** Giải thích được vì sao lỗi `InetAddressResolverProvider` ở `--release 17` là kỳ vọng; không dùng kết quả compile để suy luận về hiệu năng reflection.
+**Pass when:** You explain why the `InetAddressResolverProvider` error under `--release 17` is expected; you do not use compile output to infer reflection performance.
 
-### Thực hành 4 — Tạo và phục vụ tài liệu
+### Practice 4 — Generate and Serve Documentation
 
-Chạy `javadoc` cho `SnippetDemo.java`, dùng `jwebserver` phục vụ thư mục HTML và mở trình duyệt trên loopback.
+Run `javadoc` on `SnippetDemo.java`, use `jwebserver` to serve the HTML directory, and open it in a browser over loopback.
 
-**Đạt khi:** Snippet xuất hiện đúng trong Javadoc; trình bày rõ `jwebserver` là công cụ dành cho tệp tĩnh và `{@snippet}` không tự chạy test.
+**Pass when:** The snippet renders properly in Javadoc; you clearly explain that `jwebserver` is for static files and `{@snippet}` does not run tests itself.
 
-### Thực hành 5 — So sánh hai JDK được hỗ trợ
+### Practice 5 — Compare Two Supported JDKs
 
-Nếu máy hoặc CI có JDK 21 và 25, chạy cùng một smoke test trên cả hai. Ghi đầy đủ version, vendor, OS, các JVM option quan trọng và kết quả; so sánh dựa trên API specification.
+If your machine or CI has both JDK 21 and 25, run the same smoke test on both. Record full versions, vendor, OS, important JVM options, and results; compare against the API specification.
 
-**Đạt khi:** Tách được phần được hợp đồng bảo đảm (ví dụ API hiện diện, kiểu ngoại lệ của `Method.invoke`) với quan sát phụ thuộc môi trường (độ trễ, thứ tự provider, charset console).
+**Pass when:** You separate contract-guaranteed behavior (e.g., API presence, `Method.invoke` exception type) from environment-dependent observations (latency, provider order, console charset).
 
-## 12. Mẫu “biên bản môi trường” để lưu cùng bài tập
+## 12. "Environment Record" Template to Save with Exercises
 
-Có thể điền vào báo cáo học tập hoặc issue nội bộ, không cần tạo thêm file cấu hình đặc biệt cho một bài ngắn:
+You can fill this into a study report or internal issue without needing special config files for a short exercise:
 
 ~~~text
-Ngày kiểm tra:
-Hệ điều hành / kiến trúc CPU:
+Verification date:
+OS / CPU architecture:
 JDK major / full version:
 Distribution / JVM vendor:
-Nguồn tải và cách kiểm tra tính xác thực:
-Support roadmap / thời điểm hết cập nhật:
-Điều khoản sử dụng liên quan:
-JAVA_HOME / vị trí java và javac:
-javac --release mục tiêu:
-Đã xác nhận jdk.httpserver:
+Download source and integrity check:
+Support roadmap / end-of-updates date:
+Relevant license terms:
+JAVA_HOME / location of java and javac:
+Target javac --release:
+Confirmed jdk.httpserver:
 Charset.defaultCharset():
-Javadoc snippet được tạo:
+Javadoc snippet generated:
 Simple Web Server GET/HEAD:
-Resolver SPI có mặt:
-Reflection và MethodHandle chạy:
-Những phần chưa được kiểm chứng:
+Resolver SPI present:
+Reflection and MethodHandle ran:
+Unverified aspects:
 ~~~
 
-Khi thay đổi JDK ở các lần học sau, so sánh hai biên bản để biết sự khác biệt đến từ bản vá, nhà phân phối, cấu hình, hay chính chương trình. Mẫu này hữu ích hơn một ảnh chụp `java -version` đơn lẻ.
+When switching JDKs in later lessons, compare two records to see whether a difference comes from a patch, distributor, configuration, or the program itself. This template is more useful than a lone screenshot of `java -version`.
 
-## 13. Nguồn chính thức để đối chiếu lại theo thời gian
+## 13. Official Sources for Ongoing Verification
 
-**Vòng đời và tải JDK**
+**JDK lifecycle and downloads**
 
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — LTS/non-LTS và mốc hỗ trợ của các sản phẩm Oracle; lưu ý riêng điều khoản cập nhật Oracle JDK.
-- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/) — bản Java mới nhất và LTS mới nhất được Oracle công bố.
-- [Eclipse Temurin Support](https://adoptium.net/support) — bảng vòng đời của Temurin; tại 27/11/2026 gồm Temurin 21 và 25.
-- [Eclipse Temurin Installation Guide](https://adoptium.net/installation) — gói cho Windows, macOS, Linux; công cụ quản lý package và CI.
-- [Amazon Corretto FAQs](https://aws.amazon.com/corretto/faqs/) — lịch cập nhật và kết thúc vòng đời theo dòng Corretto.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — LTS/non-LTS and support dates for Oracle products; note separate Oracle JDK update terms.
+- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/) — newest Java release and newest LTS published by Oracle.
+- [Eclipse Temurin Support](https://adoptium.net/support) — Temurin lifecycle table; as of 27/11/2026 includes Temurin 21 and 25.
+- [Eclipse Temurin Installation Guide](https://adoptium.net/installation) — packages for Windows, macOS, Linux; package managers and CI.
+- [Amazon Corretto FAQs](https://aws.amazon.com/corretto/faqs/) — update schedules and end-of-life dates per Corretto line.
 
-**API và công cụ liên quan trực tiếp đến bài Java 18**
+**APIs and tools directly relevant to Java 18 lessons**
 
 - [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400), [`Charset` API — Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html).
 - [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408), [`jwebserver` Tool Specification — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jwebserver.html).
 - [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413), [Javadoc Documentation Comment Specification — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html).
 - [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418), [`InetAddressResolverProvider` API — Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
 - [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416), [`Method` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html), [`MethodHandle` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html).
-- [`javac` Tool Specification — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — ý nghĩa và giới hạn `--release`.
-- [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) — loại bỏ implementation core reflection cũ của JDK.
+- [`javac` Tool Specification — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — meaning and limits of `--release`.
+- [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) — removal of the JDK's old core reflection implementation.
 
-**Kết quả cần đạt:** Có một JDK 25 LTS (hoặc JDK 21 LTS khi dự án yêu cầu), được nhà phân phối tiếp tục cập nhật, với `java`/`javac`/`javadoc`/`jwebserver` đúng phiên bản và các phép kiểm Java 18 chạy được. Từ đó người học có thể nghiên cứu **hành vi vẫn được bảo đảm trên JDK hiện đại**, đồng thời nhận biết ranh giới giữa API, cấu hình runtime và chi tiết triển khai.
+**Required outcome:** Have a JDK 25 LTS (or JDK 21 LTS when a project requires it) that continues receiving updates from its distributor, with matching `java`/`javac`/`javadoc`/`jwebserver` versions and passing Java 18 checks. From there, you can study **behavior still guaranteed on modern JDKs** while recognizing boundaries between APIs, runtime configuration, and implementation details.

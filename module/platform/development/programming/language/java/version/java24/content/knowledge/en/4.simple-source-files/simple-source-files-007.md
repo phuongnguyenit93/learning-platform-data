@@ -1,34 +1,34 @@
-# Chuyển chương trình nhỏ thành lớp tường minh có package
+# Converting a Small Program into an Explicit Class with a Package
 
-## 1. Vì sao cần chuyển từ simple/compact source file?
+## 1. Why Convert from a Simple/Compact Source File?
 
-Java hỗ trợ viết chương trình rất ngắn mà không phải khai báo lớp tường minh. Ví dụ, một tệp nguồn có thể chứa trực tiếp phương thức `void main()`, các trường dữ liệu và phương thức trợ giúp. Trình biên dịch tạo một **lớp khai báo ngầm** (*implicitly declared class*) cho toàn bộ nội dung đó. Cách viết này phù hợp để học Java, trình diễn thuật toán, làm công cụ thử nghiệm hoặc viết tiện ích nhỏ.
+Java supports writing very short programs without declaring an explicit class. For example, a source file can directly contain a `void main()` method, data fields, and helper methods. The compiler generates an **implicitly declared class** for all of that content. This style is well suited for learning Java, algorithm demonstrations, prototyping tools, or writing small utilities.
 
-Khi chương trình bắt đầu có nhiều tệp, cần được gọi từ ứng dụng khác, cần public API, tổ chức kiểm thử hoặc đóng gói thành JAR/service, ta thường muốn chuyển thành **lớp có tên tường minh trong một named package**. Đây là thay đổi về cấu trúc mã nguồn; phép tính và kết quả nghiệp vụ cần được giữ nguyên.
+When a program grows to multiple files, needs to be called from other applications, needs a public API, automated test organization, or packaging into a JAR/service, we usually want to convert it into an **explicitly named class inside a named package**. This is a structural change to the source code; business calculations and outputs should remain unchanged.
 
-**Phải phân biệt mốc phiên bản:**
+**Version milestones must be distinguished:**
 
-| Mốc JDK | Tên tính năng | Trạng thái và cách dùng |
+| JDK Milestone | Feature Name | Status and Usage |
 | --- | --- | --- |
-| **Java 24** | *Simple Source Files and Instance Main Methods*, [JEP 495](https://openjdk.org/jeps/495) | **Preview lần thứ tư**. Tệp dùng cú pháp khai báo lớp ngầm cần bật `--enable-preview` khi biên dịch/chạy bằng JDK 24. |
-| **Java 25 LTS** | *Compact Source Files and Instance Main Methods*, [JEP 512](https://openjdk.org/jeps/512) | **Đã final**, không cần `--enable-preview`. Đây là tên và trạng thái phù hợp khi mô tả chương trình nhỏ trên JDK hiện hành. |
-| **Java 26–27** | *Compact Source Files and Instance Main Methods* | Tiếp tục là cú pháp chuẩn, có thể dùng bình thường. Các ví dụ dùng tính năng final của JDK 25 áp dụng được trên JDK mới hơn. |
+| **Java 24** | *Simple Source Files and Instance Main Methods*, [JEP 495](https://openjdk.org/jeps/495) | **Fourth preview**. Files using implicit-class syntax require `--enable-preview` when compiling/running on JDK 24. |
+| **Java 25 LTS** | *Compact Source Files and Instance Main Methods*, [JEP 512](https://openjdk.org/jeps/512) | **Finalized**, no `--enable-preview` needed. This is the appropriate name and status when describing small programs on current JDKs. |
+| **Java 26–27** | *Compact Source Files and Instance Main Methods* | Remains standard syntax and works normally. Examples using finalized JDK 25 features apply to newer JDKs. |
 
-**Mốc cập nhật: 29/11/2026.** Bài học nằm trong module `JAVA_VERSION_JAVA24`, nhưng ưu tiên kết quả chuyển đổi có thể dùng trên **JDK 25 LTS hoặc JDK 27**, thay vì buộc ứng dụng mới phụ thuộc vào preview lịch sử của Java 24. Nếu chỉ cần một `main` chuẩn và các API có từ trước, lớp sau chuyển đổi thậm chí có thể biên dịch với `--release 21` để chạy trên JDK 21 LTS.
+**Update milestone: 29/11/2026.** This lesson sits in module `JAVA_VERSION_JAVA24`, but prioritizes conversion results usable on **JDK 25 LTS or JDK 27**, rather than forcing new applications to depend on Java 24's historical preview. If only standard `main` and pre-existing APIs are needed, the converted class can even be compiled with `--release 21` to run on JDK 21 LTS.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu vì sao lớp khai báo ngầm không thể được đặt trực tiếp vào named package bằng cách chỉ thêm dòng `package`.
-2. Chuyển các trường, phương thức trợ giúp và `main` sang lớp tường minh mà vẫn giữ nguyên hành vi.
-3. Bổ sung `import` vốn được tệp compact cung cấp tự động, xử lý khác biệt về `IO` giữa JDK 24 và JDK 25.
-4. Tổ chức thư mục theo package, biên dịch, chạy, đóng gói JAR và kiểm tra chương trình sau refactor.
-5. Chọn khi nào vẫn giữ compact source file và khi nào nên dùng lớp/package tường minh.
+1. Understand why an implicitly declared class cannot be placed directly into a named package merely by adding a `package` line.
+2. Move fields, helper methods, and `main` into an explicit class while preserving identical behavior.
+3. Add `import` statements previously provided automatically by compact files, and handle `IO` differences between JDK 24 and JDK 25.
+4. Organize directories by package, compile, run, package as a JAR, and verify the program after refactoring.
+5. Choose when to keep a compact source file and when to use an explicit class/package.
 
-## 2. Nhận diện hạn chế của lớp khai báo ngầm
+## 2. Recognizing the Limitations of an Implicitly Declared Class
 
-Một compact source file có thể viết như sau trên **JDK 25+**:
+A compact source file can be written like this on **JDK 25+**:
 
 ```java
 // QuickTasks.java — compact source file, JDK 25+
@@ -47,45 +47,45 @@ void main(String[] args) {
 }
 ```
 
-Lưu mã trên tại `QuickTasks.java`, sau đó chạy bằng **JDK 25 trở lên**:
+Save the code above as `QuickTasks.java`, then run on **JDK 25 or later**:
 
 ```bash
 java QuickTasks.java "Kế hoạch A"
 ```
 
-Ví dụ trên dùng `List` (`java.util`) và `LocalDate` (`java.time`) **không có câu lệnh `import`**. Điều này hợp lệ trong compact source file vì các public top-level type trong những package được `java.base` xuất ra được nhập tự động, tương đương hiệu ứng `import module java.base;`. Lớp khai báo ngầm cũng được tạo tự động, và `void main(String[] args)` là phương thức instance được trình khởi chạy gọi sau khi tạo đối tượng.
+The example uses `List` (`java.util`) and `LocalDate` (`java.time`) **without `import` statements**. This is valid in a compact source file because public top-level types in packages exported by `java.base` are imported automatically, equivalent to `import module java.base;`. An implicitly declared class is also generated automatically, and `void main(String[] args)` is an instance method invoked by the launcher after instantiating an object.
 
-Trên **đúng JDK 24**, cú pháp này là preview. Nếu cần chạy lại ví dụ với JDK 24:
+On **JDK 24 itself**, this syntax is preview. To reproduce the example on JDK 24:
 
 ```bash
 java --enable-preview --source 24 QuickTasks.java "Kế hoạch A"
 ```
 
-Đây là lệnh để **tái hiện hành vi JDK 24**. Với JDK 25+, không cần `--enable-preview` cho compact source files.
+This command is for **reproducing JDK 24 behavior**. On JDK 25+, `--enable-preview` is not needed for compact source files.
 
-Lớp khai báo ngầm có các đặc điểm cần nhớ:
+Characteristics of the implicitly declared class to keep in mind:
 
-- Nó là một lớp top-level `final` trong **unnamed package**, không có tên để mã nguồn Java khác tham chiếu trực tiếp như một lớp API thông thường.
-- Các trường/phương thức không nằm trong một lớp tường minh vẫn trở thành **thành viên** của lớp ngầm; trường và phương thức không ghi `static` là thành viên instance.
-- Nó có constructor không tham số được tạo ngầm, nhưng không cho phép tự khai báo constructor hoặc kế thừa/gắn `implements` cho chính lớp ngầm.
-- Nó phải có một phương thức `main` có thể khởi chạy; trong ứng dụng nhiều thành phần, cần có tên lớp và đường dẫn package rõ ràng để tích hợp thuận tiện.
+- It is a `final` top-level class in the **unnamed package**, with no name that other Java source code can reference directly as a normal API class.
+- Fields/methods outside an explicit class still become **members** of the implicit class; fields and methods without `static` are instance members.
+- It has an implicitly generated no-argument constructor, but does not allow explicit constructors or `extends`/`implements` clauses on the implicit class itself.
+- It must have a launchable `main` method; in multi-component applications, clear class names and package paths are needed for smooth integration.
 
-**Không thể biến một compact source file thành tệp trong package có tên chỉ bằng cách thêm `package com.example;` lên đầu**: theo đặc tả, lớp khai báo ngầm thuộc unnamed package. Trước tiên phải **bọc các thành viên vào một khai báo `class` tường minh**, sau đó mới đặt package.
+**You cannot turn a compact source file into a file in a named package simply by adding `package com.example;` at the top**: by specification, an implicitly declared class belongs to the unnamed package. You must first **wrap the members in an explicit `class` declaration**, and then add the package.
 
-## 3. Quy trình refactor: từ tệp nhỏ đến lớp tường minh
+## 3. Refactoring Workflow: From Small File to Explicit Class
 
-Giả sử ta muốn chuyển `QuickTasks.java` ở trên thành class `com.example.tasks.TaskApp`. Thực hiện lần lượt:
+Suppose we want to convert `QuickTasks.java` above into the class `com.example.tasks.TaskApp`. Proceed step by step:
 
-1. **Đặt tên trách nhiệm:** chọn `TaskApp` làm tên lớp và `com.example.tasks` làm namespace. Đây là quyết định của dự án, không phải tên bắt buộc của JDK.
-2. **Đưa các thành viên vào lớp:** giữ trường `tasks` và phương thức `printTasks()` như thành viên instance. Không tự động đổi mọi trường thành `static`, vì điều đó thay đổi cách quản lý trạng thái.
-3. **Tạo điểm vào tường minh:** dùng `public static void main(String[] args)` gọi `new TaskApp().run(args)`; chuyển logic cũ trong instance `main` sang `run`. Cách này dùng cú pháp Java ổn định từ lâu, không lệ thuộc instance-main feature của JDK 25.
-4. **Thêm imports:** `List` và `LocalDate` phải được nhập tường minh trong ordinary source file nếu muốn dùng tên ngắn mà không khai báo `import module java.base;`.
-5. **Thêm dòng `package` ở đầu** và đặt tệp trong thư mục khớp tên package.
-6. **Biên dịch/chạy bằng tên đầy đủ**, kiểm tra đầu ra và đối số dòng lệnh; sau đó mới cập nhật lệnh build, test, CI và tài liệu.
+1. **Name the responsibility:** choose `TaskApp` as the class name and `com.example.tasks` as the namespace. This is a project decision, not a JDK-mandated name.
+2. **Move members into the class:** keep the `tasks` field and `printTasks()` method as instance members. Do not automatically turn every field into `static`, as that changes state management.
+3. **Create an explicit entry point:** use `public static void main(String[] args)` calling `new TaskApp().run(args)`; move the old logic from instance `main` into `run`. This uses long-standing stable Java syntax, without relying on JDK 25's instance-main feature.
+4. **Add imports:** `List` and `LocalDate` must be explicitly imported in an ordinary source file if you want to use simple names without `import module java.base;`.
+5. **Add the `package` line at the top** and place the file in the directory matching the package name.
+6. **Compile and run by fully qualified name**, verify output and command-line arguments; only then update build commands, tests, CI, and documentation.
 
-### 3.1. Mã sau chuyển đổi
+### 3.1. Code After Conversion
 
-Tạo tệp `src/main/java/com/example/tasks/TaskApp.java`:
+Create the file `src/main/java/com/example/tasks/TaskApp.java`:
 
 ```java
 package com.example.tasks;
@@ -115,39 +115,39 @@ public final class TaskApp {
 }
 ```
 
-Điểm cần quan sát:
+Points to observe:
 
-- `TaskApp` có **tên Java hợp lệ**, nằm trong package `com.example.tasks`, nên các lớp khác có thể tham chiếu khi class được đưa vào classpath/module graph và truy cập cho phép.
-- `public final class TaskApp` giữ tính chất `final` của lớp ngầm nếu ta muốn bảo toàn ý định thiết kế; `final` **không bắt buộc** khi viết lớp tường minh.
-- Phương thức `main` chuẩn là `static`; nó tạo một đối tượng `TaskApp`. Các trường và trợ giúp giữ tính chất instance như trước.
-- Logic nghiệp vụ được chuyển vào `run(args)`, không thay nội dung điều kiện hay phép tính. Việc khởi tạo đối tượng xảy ra trước khi gọi `run`, tương tự trường hợp launcher tạo đối tượng cho instance `main` của lớp ngầm.
-- `private` chỉ là lựa chọn đóng gói hợp lý trong ví dụ. Nếu một phương thức cần được gọi từ lớp khác, phải thiết kế mức truy cập thích hợp; không máy móc biến tất cả thành `private`.
+- `TaskApp` has a **valid Java name** inside package `com.example.tasks`, so other classes can reference it once the class is on the classpath/module graph with permitted access.
+- `public final class TaskApp` preserves the `final` nature of the implicit class if you wish to keep that design intent; `final` is **not required** for explicit classes.
+- The standard `main` method is `static`; it creates a `TaskApp` object. Fields and helpers remain instance members as before.
+- Business logic moves into `run(args)` without altering conditions or computations. Object instantiation occurs before calling `run`, analogous to the launcher creating an instance for the implicit class's instance `main`.
+- `private` is simply a reasonable encapsulation choice in this example. If a method needs to be called by another class, design the access level appropriately; do not mechanically make everything `private`.
 
-### 3.2. Sơ đồ trước và sau
+### 3.2. Before and After Diagram
 
 ```mermaid
 flowchart LR
-    A["QuickTasks.java<br/>compact source file<br/>unnamed package"] --> B["Bọc class và khai báo package"]
+    A["QuickTasks.java<br/>compact source file<br/>unnamed package"] --> B["Wrap in class and declare package"]
     B --> C["com.example.tasks.TaskApp<br/>ordinary source file"]
     C --> D["public static main(args)"]
     D --> E["new TaskApp().run(args)"]
-    E --> F["Trường tasks + printTasks()"]
+    E --> F["tasks field + printTasks()"]
 ```
 
-### 3.3. Phân biệt chuyển cấu trúc với đổi logic
+### 3.3. Separating Structural Conversion from Logic Changes
 
-| Thành phần ở tệp compact | Trong lớp tường minh | Vì sao |
+| Component in compact file | In explicit class | Why |
 | --- | --- | --- |
-| Trường `List<String> tasks` | `private final List<String> tasks` | Giữ trạng thái của mỗi instance; `final` phù hợp vì không gán lại tham chiếu trong ví dụ. |
-| Phương thức `void printTasks()` | `private void printTasks()` | Vẫn được gọi trong cùng đối tượng. |
-| `void main(String[] args)` instance | `public static void main(String[] args)` + `run(args)` instance | Tạo launcher entry point truyền thống, tương thích cả các JDK được hỗ trợ lâu dài. |
-| `List`, `LocalDate` được nhập tự động | `import java.util.List;`, `import java.time.LocalDate;` | Ordinary source file không có implicit module import như compact source file. |
-| Unnamed package | `package com.example.tasks;` | Định danh lớp ổn định và cho phép dùng từ named package khác theo quy tắc truy cập. |
-| `java QuickTasks.java ...` | `java -cp build/classes com.example.tasks.TaskApp ...` | Chạy class đã biên dịch qua fully qualified name và classpath root. |
+| Field `List<String> tasks` | `private final List<String> tasks` | Preserves per-instance state; `final` fits since the reference is never reassigned in the example. |
+| Method `void printTasks()` | `private void printTasks()` | Still invoked on the same object. |
+| Instance `void main(String[] args)` | `public static void main(String[] args)` + instance `run(args)` | Provides a traditional launcher entry point compatible across long-term supported JDKs. |
+| `List`, `LocalDate` auto-imported | `import java.util.List;`, `import java.time.LocalDate;` | Ordinary source files lack the implicit module import of compact source files. |
+| Unnamed package | `package com.example.tasks;` | Gives the class a stable identity and allows use from other named packages per access rules. |
+| `java QuickTasks.java ...` | `java -cp build/classes com.example.tasks.TaskApp ...` | Runs the compiled class via fully qualified name and classpath root. |
 
-## 4. Tổ chức thư mục, biên dịch và chạy đúng package
+## 4. Directory Layout, Compiling, and Running with the Proper Package
 
-Cấu trúc tối thiểu:
+Minimal structure:
 
 ```text
 task-app/
@@ -160,19 +160,19 @@ task-app/
                         └── TaskApp.java
 ```
 
-Thư mục `src/main/java` là nguồn Java theo quy ước thường gặp ở Maven/Gradle; một dự án `javac` thuần không bắt buộc chọn đúng tên `src/main/java`. **Điều quan trọng** là cấu trúc package và classpath root được quản lý nhất quán.
+The `src/main/java` directory is a common Maven/Gradle Java source convention; a pure `javac` project is not strictly required to name it `src/main/java`. **What matters** is keeping package directories and the classpath root consistent.
 
-Tại thư mục gốc `task-app`, chạy:
+From the `task-app` root directory, run:
 
 ```bash
-# Biên dịch lớp thành tệp .class trong build/classes.
+# Compile the class into .class files under build/classes.
 javac -d build/classes src/main/java/com/example/tasks/TaskApp.java
 
-# Chạy bằng tên lớp có package, không thêm đuôi .java.
+# Run using the package-qualified class name, without the .java extension.
 java -cp build/classes com.example.tasks.TaskApp "Kế hoạch A"
 ```
 
-Kết quả có dạng (ngày phụ thuộc thời điểm chạy):
+Output looks like (date depends on when you run it):
 
 ```text
 Công việc Kế hoạch A - 2026-11-29
@@ -181,23 +181,23 @@ Công việc Kế hoạch A - 2026-11-29
 - Bàn giao
 ```
 
-Các dấu mốc về dữ liệu cần được giữ: cùng tiêu đề, đúng ba dòng công việc, đúng thứ tự và cùng ngày hệ thống trong cùng lần chạy. Đây là bằng chứng đơn giản cho thấy việc thêm package không làm đổi hành vi. Khi chạy vào ngày khác, phần `LocalDate.now()` đương nhiên đổi theo thời gian thực.
+Data invariants to preserve: the same title, exact three task lines, same order, and same system date during the same run. This is simple evidence that adding a package did not alter behavior. On another day, `LocalDate.now()` naturally reflects the current date.
 
-**Khi nhắm tới JDK 21 LTS** mà mã nguồn chỉ sử dụng API tương thích Java 21:
+**When targeting JDK 21 LTS** and the source uses only Java 21-compatible APIs:
 
 ```bash
-# Biên dịch bằng JDK 25/27 nhưng tạo bytecode/API target Java 21.
+# Compile with JDK 25/27 while generating bytecode/API targeting Java 21.
 javac --release 21 -d build/classes src/main/java/com/example/tasks/TaskApp.java
 java -cp build/classes com.example.tasks.TaskApp "Kế hoạch A"
 ```
 
-Lệnh thứ hai phải chạy trên runtime **JDK 21 trở lên**. Ví dụ này dùng `List.of`, `LocalDate`, vòng lặp for-each và classic `main`, nên có thể chọn target 21. Nếu chương trình dùng API chỉ xuất hiện từ JDK 24 như **Stream Gatherers** hoặc **Class-File API**, phải đặt baseline tương ứng; thêm package không khiến API JDK 24 chạy được trên JDK 21.
+The second command requires a **JDK 21 or later** runtime. This example uses `List.of`, `LocalDate`, a for-each loop, and classic `main`, so target 21 works. If a program uses APIs introduced in JDK 24 such as **Stream Gatherers** or the **Class-File API**, set the baseline accordingly; adding a package does not make JDK 24 APIs run on JDK 21.
 
-Không cần `--enable-preview` khi biên dịch/chạy **lớp đã chuyển đổi ở trên**, ngay cả với JDK 24, bởi nó dùng ordinary class và classic `main`. Cờ preview chỉ còn cần nếu các phần mã khác vẫn thực sự dùng preview của JDK đang chạy.
+`--enable-preview` is not needed to compile/run **the converted class above**, even on JDK 24, because it uses an ordinary class and classic `main`. Preview flags are only needed if other parts of the code actually use preview features of the active JDK.
 
-### 4.1. Đóng gói thành executable JAR
+### 4.1. Packaging as an Executable JAR
 
-Sau khi biên dịch, có thể tạo JAR với main class đã có tên đầy đủ:
+After compilation, you can create a JAR with the fully qualified main class:
 
 ```bash
 jar --create --file build/task-app.jar \
@@ -207,13 +207,13 @@ jar --create --file build/task-app.jar \
 java -jar build/task-app.jar "Kế hoạch A"
 ```
 
-Dấu `\` trong lệnh minh họa có tác dụng nối dòng trên shell POSIX; trên **PowerShell/Windows**, hãy viết lệnh `jar` thành **một dòng** hoặc dùng cú pháp nối dòng phù hợp với shell. Lệnh `java -jar` sẽ đọc `Main-Class` từ manifest do `jar --main-class` tạo ra.
+The `\` in the illustrative command is for line continuation in POSIX shells; on **PowerShell/Windows**, write the `jar` command on **one line** or use your shell's line-continuation syntax. `java -jar` reads `Main-Class` from the manifest generated by `jar --main-class`.
 
-Với ứng dụng phức tạp, JAR cần chứa hoặc khai báo đủ dependency. Ví dụ này chỉ dùng `java.base`, nên không cần thư viện ngoài.
+For complex applications, the JAR must include or declare all dependencies. This example uses only `java.base`, so no external libraries are needed.
 
-## 5. Khi nào có thể giữ `void main()` trong lớp tường minh?
+## 5. When Can You Keep `void main()` in an Explicit Class?
 
-Từ **JDK 25**, **instance main methods cũng đã final**. Vì thế, nếu project chỉ chạy JDK 25+ và muốn giữ cấu trúc gần với chương trình nhỏ ban đầu, có thể bọc class và giữ `void main`:
+Starting in **JDK 25**, **instance main methods are also final**. Thus, if a project runs solely on JDK 25+ and wants to stay close to the original small program structure, you can wrap it in a class and keep `void main`:
 
 ```java
 package com.example.demo;
@@ -225,63 +225,63 @@ public final class GreetingApp {
 }
 ```
 
-Biên dịch/chạy trên JDK 25+:
+Compile/run on JDK 25+:
 
 ```bash
 javac -d build/classes src/main/java/com/example/demo/GreetingApp.java
 java -cp build/classes com.example.demo.GreetingApp
 ```
 
-Đây là **cách dùng hợp lệ và hiện hành** trên JDK 25+, không phải kỹ thuật lỗi thời. Tuy nhiên, **nếu cần chạy trên JDK 21 hoặc không muốn phụ thuộc vào giao thức launcher mới**, hãy chọn `public static void main(String[] args)`. Với **JDK 24**, instance-main vẫn là preview, dù đã bọc nó trong một lớp có package; việc chuyển class không tự biến instance-main thành cú pháp đã final của JDK 24.
+This is **valid, current practice** on JDK 25+, not an outdated trick. However, **if you need to run on JDK 21 or avoid depending on the new launcher protocol**, choose `public static void main(String[] args)`. On **JDK 24**, instance `main` is still preview, even when wrapped in a packaged class; moving into a class does not turn instance `main` into a final feature in JDK 24.
 
-Khi mã có nhiều trường instance, có thể chọn classic `main` tĩnh chỉ làm điểm vào, còn phần nghiệp vụ nằm ở phương thức instance (`run`, `execute`, `start`...). Cách đó giảm nhu cầu biến hàng loạt trường thành `static`.
+When code has many instance fields, you can use a classic static `main` solely as the entry point while keeping business logic in instance methods (`run`, `execute`, `start`, etc.). That avoids turning numerous fields into `static`.
 
-## 6. Bẫy tương thích giữa JDK 24 preview và JDK 25 final
+## 6. Compatibility Pitfalls Between JDK 24 Preview and JDK 25 Final
 
-Một thay đổi đáng chú ý **không nên mang nguyên từ hướng dẫn Java 24 cũ sang JDK hiện hành** là API console I/O.
+One notable change that **should not be carried over verbatim from old Java 24 guides to current JDKs** is the console I/O API.
 
-Trong JDK 24, simple source files có implicit static import các phương thức của **`java.io.IO`** (preview), nên có thể viết:
+In JDK 24, simple source files had an implicit static import of **`java.io.IO`** (preview) methods, allowing:
 
 ```java
-// Chỉ minh họa cú pháp preview trên JDK 24.
+// Illustrating preview syntax on JDK 24 only.
 void main() {
     println("Xin chào!");
 }
 ```
 
-Từ JDK 25, tính năng đã final nhưng:
+From JDK 25 onward, the feature is final, but:
 
-- Lớp hỗ trợ I/O cơ bản được chuyển sang **`java.lang.IO`** (không còn là `java.io.IO`).
-- Các phương thức `IO.println`, `IO.print`, `IO.readln` **không còn được tự động static-import** vào compact source file.
-- Vì vậy, trên JDK 25+, viết rõ `IO.println("Xin chào!");` hoặc `System.out.println("Xin chào!");` thay vì phụ thuộc vào `println(...)` không có qualifier.
-- Khi chuyển thành **ordinary source file có package**, vẫn cần xem lại các tên được implicit import trong compact file, kể cả những lớp từ `java.util`, `java.time`, `java.io` và `java.nio.file`.
+- The basic I/O helper class moved to **`java.lang.IO`** (no longer `java.io.IO`).
+- Methods `IO.println`, `IO.print`, and `IO.readln` are **no longer implicitly static-imported** in compact source files.
+- Therefore, on JDK 25+, explicitly write `IO.println("Xin chào!");` or `System.out.println("Xin chào!");` rather than relying on unqualified `println(...)`.
+- When converting to an **ordinary source file with a package**, still review every name that was implicitly imported in the compact file, including classes from `java.util`, `java.time`, `java.io`, and `java.nio.file`.
 
-Ví dụ tương đương cho JDK 25+:
+Equivalent example for JDK 25+:
 
 ```java
-// Compact source file hiện hành trên JDK 25+.
+// Current compact source file on JDK 25+.
 void main() {
     IO.println("Xin chào!");
 }
 ```
 
-Khi chuyển thành lớp tường minh và muốn tương thích Java 21+, hãy chọn `System.out.println` như ở ví dụ chính; nó không dựa vào `IO` mới. Nếu cần I/O tương tác của `IO.readln` mà baseline là Java 21, hãy thiết kế phần nhập bằng các API đã có trong phiên bản đích (chẳng hạn `BufferedReader` hoặc `Scanner`) và kiểm thử lại việc xử lý đầu vào/EOF. Không đổi API theo kiểu thay tên package một cách máy móc mà bỏ qua hành vi.
+When converting to an explicit class and wanting Java 21+ compatibility, choose `System.out.println` as in the main example; it does not rely on the new `IO` class. If you need interactive input like `IO.readln` with a Java 21 baseline, write input handling using APIs available in the target version (such as `BufferedReader` or `Scanner`) and retest input/EOF handling. Do not mechanically swap package names without verifying behavior.
 
-### Vì sao cần import lại?
+### Why Must Imports Be Re-added?
 
-Trong tệp compact, trình biên dịch tự áp dụng hiệu ứng `import module java.base;`. Sau khi chuyển sang ordinary class, **chỉ `java.lang.*` vẫn được implicit import như Java thông thường**. Muốn dùng `List` và `LocalDate` bằng tên ngắn, bạn phải:
+In a compact file, the compiler automatically applies the effect of `import module java.base;`. Once converted to an ordinary class, **only `java.lang.*` remains implicitly imported as in standard Java**. To use `List` and `LocalDate` by their simple names, you must:
 
-- thêm các câu lệnh `import java.util.List;`, `import java.time.LocalDate;` (khuyến nghị khi muốn phụ thuộc rõ ràng và target JDK 21); hoặc
-- viết tên đầy đủ, ví dụ `java.util.List`; hoặc
-- nếu project yêu cầu JDK 25+, cân nhắc `import module java.base;` (đã final từ JDK 25 theo JEP 511), nhưng không cần thiết cho ví dụ này.
+- add `import java.util.List;` and `import java.time.LocalDate;` (recommended for explicit dependencies and targeting JDK 21); or
+- write fully qualified names, such as `java.util.List`; or
+- if the project requires JDK 25+, consider `import module java.base;` (finalized in JDK 25 via JEP 511), though unnecessary for this example.
 
-**Không dùng `--enable-preview` như một giải pháp tổng quát cho lỗi thiếu `import`**. Thiếu tên kiểu trong ordinary class là vấn đề phạm vi tên hoặc module/classpath, khác với việc bật tính năng preview.
+**Do not use `--enable-preview` as a blanket workaround for missing `import` errors**. Missing type names in an ordinary class are a name-resolution or module/classpath issue, separate from enabling preview features.
 
-## 7. Chuyển nhiều tệp sang package và tổ chức mã để mở rộng
+## 7. Moving Multiple Files into Packages and Scaling the Code
 
-Tệp compact là lựa chọn hợp lý cho một chương trình độc lập. Khi đã có nhiều loại trách nhiệm, package cho phép chia code thành các lớp và API có tên rõ ràng.
+A compact file is a good choice for a standalone program. Once multiple responsibilities emerge, packages let you organize code into named classes and APIs.
 
-Ví dụ tổ chức:
+Example organization:
 
 ```text
 src/main/java/
@@ -291,7 +291,7 @@ src/main/java/
     └── TaskReport.java
 ```
 
-Một lớp xử lý nghiệp vụ độc lập:
+An independent business-logic class:
 
 ```java
 package com.example.tasks;
@@ -305,72 +305,72 @@ public final class TaskReport {
 }
 ```
 
-`TaskApp` có thể tạo `TaskReport` để dùng chức năng đó; module khác cũng có thể sử dụng khi classpath/module path và quyền truy cập phù hợp. Đây là lợi ích của **tên lớp công khai, package và hợp đồng API rõ ràng**. Nếu muốn quản lý truy cập ở mức module (JPMS), có thể thêm `module-info.java` và `exports`/ `requires` theo kiến trúc dự án; **package có tên không đồng nghĩa ứng dụng đã là named module**, và bài chuyển đổi này không đòi hỏi JPMS.
+`TaskApp` can instantiate `TaskReport` to use this capability; other modules can also use it given proper classpath/module path and access permissions. That is the benefit of **public class names, packages, and clear API contracts**. If you want module-level access control (JPMS), you can add `module-info.java` with `exports`/`requires` per project architecture; **having a named package does not automatically make the app a named module**, and this conversion does not require JPMS.
 
-Khi chuyển tệp sang package:
+When moving files into packages:
 
-- Giữ tên file trùng với **public top-level class**, ví dụ `TaskApp.java` chứa `public class TaskApp`.
-- Đặt `package` trước các `import`, còn `import` trước khai báo class.
-- Dùng `public` cho những class thực sự cần API công khai; dùng package-private hoặc `private` cho các chi tiết nội bộ có phạm vi thích hợp.
-- Đổi đường dẫn nhập tài nguyên cẩn thận: `Class.getResourceAsStream("config.txt")` tìm theo **package của class hiện tại**, vì vậy kết quả có thể thay đổi sau khi thêm package. Với tài nguyên cố định, cân nhắc đường dẫn tuyệt đối theo classpath như `/com/example/tasks/config.txt` và thêm test.
-- `Path.of("data.csv")` lấy đường dẫn theo **working directory của tiến trình**, không tự động theo package. Nếu thay cách khởi chạy/working directory, cần xác nhận dữ liệu vẫn được tìm đúng.
-- Cập nhật mọi script, IDE run configuration, service entrypoint và test nào đang gọi tên class cũ hoặc giả định mã nằm ở unnamed package.
+- Keep the file name matching the **public top-level class**, e.g., `TaskApp.java` containing `public class TaskApp`.
+- Place `package` before `import` statements, and `import` statements before the class declaration.
+- Use `public` for classes that genuinely belong to the public API; use package-private or `private` for internal details with appropriate scope.
+- Update resource lookup paths carefully: `Class.getResourceAsStream("config.txt")` searches relative to the **current class's package**, so results can change after adding a package. For fixed resources, consider classpath-absolute paths like `/com/example/tasks/config.txt` and add tests.
+- `Path.of("data.csv")` resolves relative to the **process working directory**, not automatically relative to the package. If launch commands or working directories change, verify data files are still found properly.
+- Update every script, IDE run configuration, service entry point, and test referencing the old class name or assuming the unnamed package.
 
-## 8. Kiểm tra tính đúng sau chuyển đổi
+## 8. Verifying Correctness After Conversion
 
-Một kế hoạch kiểm tra nhỏ nhưng có ý nghĩa:
+A small yet meaningful verification plan:
 
-| Kiểm tra | Trước chuyển đổi | Sau chuyển đổi | Kỳ vọng |
+| Check | Before conversion | After conversion | Expectation |
 | --- | --- | --- | --- |
-| Không truyền đối số | `java QuickTasks.java` trên JDK 25+ | `java -cp build/classes com.example.tasks.TaskApp` | Tiêu đề mặc định là `Sprint`. |
-| Truyền một đối số | `java QuickTasks.java "Kế hoạch A"` | `java -cp build/classes com.example.tasks.TaskApp "Kế hoạch A"` | Tiêu đề được giữ nguyên, kể cả dấu cách khi được quote. |
-| Dữ liệu danh sách | Các phần tử `Phân tích`, `Kiểm thử`, `Bàn giao` | Cùng giá trị, cùng thứ tự | Đầu ra có đủ ba dòng; không phát sinh mục trùng/mất. |
-| Ngày hiện tại | `LocalDate.now()` | `LocalDate.now()` | Cùng ngày nếu chạy trong cùng bối cảnh múi giờ/thời điểm; đừng hardcode ngày trong test lâu dài. |
-| Tương thích phiên bản | JDK 24 cần preview, JDK 25+ final | `public static main` không cần preview | Build và chạy không cần flag preview nếu không còn tính năng preview khác. |
-| Tích hợp project | Không gọi trực tiếp được lớp ngầm bằng tên từ source khác | Có `com.example.tasks.TaskApp` và các class liên quan | Code khác truy cập được public API khi được cấu hình classpath/module đúng. |
+| No arguments | `java QuickTasks.java` on JDK 25+ | `java -cp build/classes com.example.tasks.TaskApp` | Default title is `Sprint`. |
+| One argument | `java QuickTasks.java "Kế hoạch A"` | `java -cp build/classes com.example.tasks.TaskApp "Kế hoạch A"` | Title is preserved, including spaces when quoted. |
+| List data | Items `Phân tích`, `Kiểm thử`, `Bàn giao` | Same values, same order | Output includes all three lines; no duplicates or missing items. |
+| Current date | `LocalDate.now()` | `LocalDate.now()` | Same date within the same timezone/run context; do not hardcode dates in long-term tests. |
+| Version compatibility | JDK 24 needs preview, JDK 25+ is final | `public static main` needs no preview | Builds and runs without preview flags if no other preview features are used. |
+| Project integration | Implicit class cannot be called by name from other sources | `com.example.tasks.TaskApp` and related classes exist | Other code accesses public API when classpath/modules are configured properly. |
 
-Nếu dự án cần kiểm thử tự động, nên tách logic tính toán khỏi `main` và I/O, rồi kiểm tra bằng unit test trên class/method phù hợp. Test thời gian nên dùng `Clock` có thể truyền vào (với phần logic phát triển thêm) để so sánh kết quả xác định, thay vì phụ thuộc `LocalDate.now()` trong test.
+If the project needs automated testing, separate computational logic from `main` and I/O, then cover the appropriate classes/methods with unit tests. Time-dependent tests should inject a `Clock` (as logic grows) for deterministic comparisons rather than relying on `LocalDate.now()` in tests.
 
-### Lỗi thường gặp
+### Common Errors
 
-| Lỗi/triệu chứng | Nguyên nhân thường gặp | Cách sửa |
+| Error / Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| `class, interface, enum, or record expected` | Di chuyển `void main` hoặc trường ra ngoài class trong ordinary source file. | Đưa toàn bộ thành viên vào cặp ngoặc của class tường minh. |
-| `cannot find symbol: class List` / `LocalDate` | Còn dựa vào import tự động dành riêng cho compact source file. | Thêm `import java.util.List;` và `import java.time.LocalDate;`. |
-| `non-static method ... cannot be referenced from a static context` | `public static main` gọi trực tiếp phương thức instance. | Tạo đối tượng `new TaskApp().run(args)` hoặc thiết kế lại nếu thật sự muốn static. |
-| `class TaskApp is public, should be declared in a file named TaskApp.java` | Không đổi tên file theo public class. | Đổi thành `TaskApp.java`. |
-| `Could not find or load main class TaskApp` | Chạy bằng tên ngắn sau khi thêm package hoặc đặt classpath root sai. | Dùng `-cp build/classes com.example.tasks.TaskApp`. |
-| `NoClassDefFoundError` hoặc lỗi không tìm lớp khi chạy JAR | Thiếu dependency hoặc đóng gói sai, không phải do bản thân câu lệnh package. | Kiểm tra classpath, cấu trúc JAR, manifest và các thư viện. |
-| `UnsupportedClassVersionError` | Biên dịch bằng release cao hơn runtime triển khai. | Chọn `--release` thích hợp và kiểm tra API đang dùng. |
-| `cannot find symbol: method println(...)` sau nâng JDK | Mã cũ dựa vào implicit static import từ `java.io.IO` preview trong JDK 24. | Dùng `IO.println` trên JDK 25+ hoặc `System.out.println` nếu cần tương thích rộng. |
-| Chạy được nhưng không tìm thấy file cấu hình | Resource lookup theo package hoặc working directory thay đổi. | Kiểm tra `getResourceAsStream`, `Path.of` và cách đóng gói resource. |
+| `class, interface, enum, or record expected` | Left `void main` or fields outside the class in an ordinary source file. | Move all members inside the explicit class's braces. |
+| `cannot find symbol: class List` / `LocalDate` | Still relying on auto-imports exclusive to compact source files. | Add `import java.util.List;` and `import java.time.LocalDate;`. |
+| `non-static method ... cannot be referenced from a static context` | `public static main` calls an instance method directly. | Instantiate `new TaskApp().run(args)` or redesign if `static` is truly intended. |
+| `class TaskApp is public, should be declared in a file named TaskApp.java` | Did not rename the file to match the public class. | Rename it to `TaskApp.java`. |
+| `Could not find or load main class TaskApp` | Ran with the short name after adding a package, or set the wrong classpath root. | Use `-cp build/classes com.example.tasks.TaskApp`. |
+| `NoClassDefFoundError` or class-not-found error when running JAR | Missing dependencies or incorrect packaging, not caused by the `package` statement itself. | Check classpath, JAR layout, manifest, and libraries. |
+| `UnsupportedClassVersionError` | Compiled with a higher release than the deployment runtime. | Choose an appropriate `--release` and verify APIs used. |
+| `cannot find symbol: method println(...)` after upgrading JDK | Legacy code relied on implicit static import from JDK 24 preview `java.io.IO`. | Use `IO.println` on JDK 25+ or `System.out.println` for broad compatibility. |
+| Runs, but fails to find configuration file | Package-relative resource lookup or working directory changed. | Check `getResourceAsStream`, `Path.of`, and resource packaging. |
 
-## 9. Khi nào giữ compact source file, khi nào chuyển?
+## 9. When to Keep a Compact Source File vs. When to Convert
 
-| Giữ compact source file (JDK 25+) | Chuyển sang ordinary class có package |
+| Keep compact source file (JDK 25+) | Convert to ordinary class with package |
 | --- | --- |
-| Bài tập, ví dụ học tập, script một tệp, ứng dụng không cần API bên ngoài. | Dự án nhiều file, cần namespace, công khai API, chia trách nhiệm, CI/test, build pipeline. |
-| Muốn gõ ít cú pháp; chương trình độc lập và không có nhu cầu tái sử dụng lớp ngầm từ nơi khác. | Cần lớp có tên để tham chiếu, cấu hình launcher cố định, tạo JAR/service hoặc tích hợp framework. |
-| Có thể sử dụng Java 25+ nơi tính năng đã final, hoặc đang cố ý dạy preview Java 24. | Cần baseline rộng hơn như Java 21, hoặc muốn loại bỏ phần phụ thuộc cú pháp instance-main. |
+| Exercises, learning examples, single-file scripts, apps needing no external API. | Multi-file projects needing namespaces, public APIs, separation of concerns, CI/tests, build pipelines. |
+| Want minimal boilerplate; standalone program with no need to reuse the implicit class elsewhere. | Need a named class to reference, fixed launcher configuration, JAR/service packaging, or framework integration. |
+| Can target Java 25+ where the feature is final, or intentionally teaching Java 24 preview. | Need a broader baseline like Java 21, or want to avoid depending on instance-main syntax. |
 
-Không có yêu cầu phải **luôn** chuyển mọi compact source file sang class dài. Compact source file đã là tính năng chuẩn từ JDK 25 và vẫn phù hợp cho chương trình nhỏ. Việc chuyển đổi có giá trị khi **nhu cầu tổ chức, tái sử dụng, kiểm thử, phát hành hoặc tương thích** đủ lớn.
+There is no rule requiring you to **always** convert every compact source file into a verbose class. Compact source files are a standard feature from JDK 25 onward and remain appropriate for small programs. Conversion pays off when **organization, reuse, testing, distribution, or compatibility** needs warrant it.
 
-### Bài tập thực hành
+### Practice Exercises
 
-1. Chuyển chương trình `void main()` chỉ in lời chào sang `public class GreetingApp` trong `package com.example.demo;` và chạy bằng fully qualified name.
-2. Thêm một trường đếm số công việc và một phương thức instance `countTasks()`; refactor sao cho không phải đổi trường thành `static`.
-3. Dùng `List`, `Map`, `LocalDate` trong compact source file JDK 25, rồi bọc thành ordinary class và bổ sung các imports cần thiết.
-4. Nếu có ví dụ JDK 24 dùng `println(...)` không qualifier, chuyển sang `System.out.println(...)`, sau đó thử biên dịch bản tường minh cho Java 21.
-5. Tạo JAR với `--main-class com.example.tasks.TaskApp`, chạy với hai giá trị đối số và đối chiếu kết quả với bản compact ban đầu.
+1. Convert a `void main()` program that just prints a greeting into `public class GreetingApp` inside `package com.example.demo;` and run it by fully qualified name.
+2. Add a task-count field and an instance method `countTasks()`; refactor without turning the field into `static`.
+3. Use `List`, `Map`, and `LocalDate` in a JDK 25 compact source file, then wrap it into an ordinary class and add the required imports.
+4. If you have a JDK 24 example using unqualified `println(...)`, convert it to `System.out.println(...)`, then try compiling the explicit version for Java 21.
+5. Package a JAR with `--main-class com.example.tasks.TaskApp`, run it with two different argument values, and compare the output with the original compact version.
 
-## 10. Tài liệu đối chiếu hiện hành
+## 10. Current Reference Sources
 
-- [OpenJDK JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495): trạng thái, cú pháp và phạm vi **riêng cho JDK 24**.
-- [Oracle Java 24 — Simple Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): đặc tả preview và cơ chế import tự động của JDK 24.
-- [OpenJDK JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): tính năng **final từ JDK 25** và mục tiêu hỗ trợ chương trình nhỏ.
-- [Oracle Java 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): hướng dẫn chính thức về implicit class, instance main, import module và cách mở rộng chương trình thành ordinary class.
-- [Oracle Java 25 — Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): xác nhận việc chuyển `IO` sang `java.lang.IO` và bỏ implicit static imports.
-- [Oracle Java 27 — Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): đối chiếu trạng thái final của Compact Source Files trên những JDK mới hơn.
-- [Oracle Java 25 — The `javac` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) và [The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cú pháp `--release`, `-d`, classpath và cách khởi chạy.
+- [OpenJDK JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495): status, syntax, and scope **specific to JDK 24**.
+- [Oracle Java 24 — Simple Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): preview specification and auto-import mechanics in JDK 24.
+- [OpenJDK JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): feature **finalized in JDK 25** and its goals for small programs.
+- [Oracle Java 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): official guide to implicit classes, instance main, module imports, and scaling programs into ordinary classes.
+- [Oracle Java 25 — Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): confirms moving `IO` to `java.lang.IO` and removing implicit static imports.
+- [Oracle Java 27 — Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): cross-reference for the final status of Compact Source Files in newer JDKs.
+- [Oracle Java 25 — The `javac` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) and [The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `--release`, `-d`, classpath, and launching options.
 
-**Ghi nhớ:** **Chuyển một chương trình nhỏ sang lớp tường minh có package** gồm bọc thành viên vào `class`, khai báo `package`, viết lại imports, xác định `main` phù hợp và cập nhật đường dẫn biên dịch/chạy. Nếu cần tương thích rộng và dễ tích hợp, `public static void main(String[] args)` gọi logic instance là cách chọn vững chắc. Còn compact source files là **tính năng chuẩn từ JDK 25**, nên vẫn có thể giữ nguyên khi ứng dụng thực sự chỉ cần một tệp nhỏ.
+**Remember:** **Converting a small program into an explicit class with a package** consists of wrapping members in `class`, declaring `package`, restoring imports, choosing an appropriate `main`, and updating compile/run paths. When broad compatibility and easy integration matter, `public static void main(String[] args)` delegating to instance logic is a solid choice. Meanwhile, compact source files are a **standard feature since JDK 25**, so you can keep them whenever a single small file is genuinely all the application needs.

@@ -1,34 +1,34 @@
-# Tác dụng phụ và giới hạn của khả năng quan sát pipeline trong Java Stream
+# Side Effects and Pipeline Observability Limits in Java Streams
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-**Stream pipeline** trong Java mô tả *cần tính toán kết quả nào* từ một nguồn dữ liệu thay vì chỉ rõ một vòng lặp phải chạy theo thứ tự bước nào. Cách tiếp cận này đem lại khả năng thực thi lazy, xử lý từng phần tử khi cần, tối ưu hóa và chạy song song. Nhưng cũng tạo ra một điểm khác biệt rất quan trọng với vòng lặp thông thường: **không được suy đoán hành vi bên trong pipeline bằng việc nhìn số lần một lambda có tác dụng phụ được gọi**.
+A **Stream pipeline** in Java describes *what result to compute* from a data source rather than specifying an explicit step-by-step loop execution order. This approach enables lazy evaluation, per-element processing as needed, optimizations, and parallel execution. However, it also creates a crucial difference from ordinary loops: **never infer what happens inside a pipeline by observing how many times a side-effecting lambda is invoked**.
 
-Trong bài này, *tác dụng phụ* (*side effect*) nghĩa là hành vi làm thay đổi hoặc quan sát trạng thái ngoài kết quả trả về của phép biến đổi, chẳng hạn:
+In this lesson, a *side effect* means behavior that alters or observes state outside the transformation's return value, such as:
 
-- Ghi log, in console, tăng bộ đếm.
-- Ghi dữ liệu vào `List`, `Map`, cơ sở dữ liệu hoặc file.
-- Gọi một HTTP API bên ngoài.
-- Thay đổi một đối tượng mutable nằm trong nguồn Stream.
-- Cập nhật shared state ở một thread khác.
+- Writing logs, printing to console, incrementing a counter.
+- Writing data to a `List`, `Map`, database, or file.
+- Calling an external HTTP API.
+- Mutating a mutable object inside the Stream source.
+- Updating shared state on another thread.
 
-*Khả năng quan sát pipeline* nghĩa là mức độ ta có thể tin vào các dấu vết như số lần gọi `map`, thứ tự các dòng in bởi `peek`, thread thực thi hay trạng thái bên ngoài để suy ra Stream đã làm những gì.
+*Pipeline observability* refers to how much we can trust traces such as `map` invocation counts, line order printed by `peek`, execution threads, or external state to deduce what the Stream did.
 
-Bạn sẽ học cách:
+You will learn how to:
 
-1. Phân biệt nguồn Stream, intermediate operations và terminal operations.
-2. Giải thích **lazy evaluation**, **short-circuiting** và khả năng **elide** (bỏ qua) các stage không cần thiết.
-3. Hiểu tại sao `peek` thường hữu ích để debug nhưng **không phải audit hook, event callback hay bộ đếm tin cậy**.
-4. Phân biệt *kết quả đầu ra được bảo đảm* với *thứ tự/số lần chạy các behavioral parameters không được bảo đảm*.
-5. Tránh vi phạm nguyên tắc **non-interference**, **statelessness** và thread-safety, đặc biệt trong `parallelStream()`.
-6. Thay side-effect accumulation bằng `collect`, `reduce`, `sum`, `count` hoặc cấu trúc điều khiển thích hợp.
-7. Viết test và cơ chế ghi log/metrics dựa trên hợp đồng API thực sự, không phụ thuộc một chi tiết thực thi của JDK.
+1. Distinguish Stream sources, intermediate operations, and terminal operations.
+2. Explain **lazy evaluation**, **short-circuiting**, and the ability to **elide** (skip) unnecessary stages.
+3. Understand why `peek` is often helpful for debugging yet **is not an audit hook, event callback, or reliable counter**.
+4. Distinguish *guaranteed output results* from *unguaranteed order/execution counts of behavioral parameters*.
+5. Avoid violating **non-interference**, **statelessness**, and thread safety, especially in `parallelStream()`.
+6. Replace side-effect accumulation with `collect`, `reduce`, `sum`, `count`, or appropriate control structures.
+7. Write tests and logging/metrics mechanisms grounded in actual API contracts rather than a specific JDK implementation detail.
 
-**Special Note — phạm vi hiện hành:** Tất cả cơ chế Stream nền tảng đều tiếp tục áp dụng trong Java hiện đại. Ví dụ chính biên dịch với Java 17+. Khi dùng API thêm sau Java 8, bài sẽ nêu rõ phiên bản.
+**Special Note — Current Scope:** All foundational Stream mechanisms continue to apply in modern Java. Main examples compile with Java 17+. Whenever an API introduced after Java 8 is used, the lesson notes the version explicitly.
 
-## 2. Mô hình của một Stream pipeline
+## 2. Model of a Stream Pipeline
 
-Một pipeline thông thường gồm:
+A typical pipeline consists of:
 
 ~~~java
 List<Integer> result = List.of(1, 2, 3, 4, 5).stream()
@@ -37,28 +37,28 @@ List<Integer> result = List.of(1, 2, 3, 4, 5).stream()
         .toList();
 ~~~
 
-Trong ví dụ:
+In this example:
 
-| Thành phần | Biểu thức | Vai trò |
+| Component | Expression | Role |
 | --- | --- | --- |
-| Source | `List.of(...).stream()` | Cung cấp các phần tử |
-| Intermediate | `filter(...)` | Giữ phần tử thỏa điều kiện |
-| Intermediate | `map(...)` | Chuyển đổi giá trị |
-| Terminal | `toList()` | Tạo kết quả cuối |
-| Kết quả | `[4, 16]` | Hợp đồng dữ liệu mà caller nhận |
+| Source | `List.of(...).stream()` | Provides elements |
+| Intermediate | `filter(...)` | Keeps elements matching condition |
+| Intermediate | `map(...)` | Transforms values |
+| Terminal | `toList()` | Produces final result |
+| Result | `[4, 16]` | Data contract received by caller |
 
-`List.of` có từ Java 9; `Stream.toList()` có từ Java 16. Trên Java 8, một số chương trình tương đương có thể dùng `Arrays.asList(...)` và `collect(Collectors.toList())`, nhưng **các kiểu List trả về có hợp đồng khác nhau** nên không được coi chúng giống nhau về mutability.
+`List.of` is from Java 9; `Stream.toList()` is from Java 16. On Java 8, equivalent programs might use `Arrays.asList(...)` and `collect(Collectors.toList())`, yet **the returned List types have different contracts**, so do not treat them as identical regarding mutability.
 
-Một Stream là một *description of computation*. Tạo Stream hay gắn `filter` và `map` **không mặc nhiên lặp qua toàn bộ nguồn ngay tại dòng khai báo**. Khi gọi terminal operation, pipeline mới được đánh giá theo nhu cầu của kết quả đó.
+A Stream is a *description of computation*. Creating a Stream or attaching `filter` and `map` **does not automatically iterate through the entire source at the declaration line**. Only when a terminal operation is called is the pipeline evaluated according to that result's needs.
 
-### Ví dụ về tính lazy
+### Example of Laziness
 
 ~~~java
 AtomicInteger calls = new AtomicInteger();
 
 Stream<Integer> pipeline = Stream.of(1, 2, 3)
         .map(n -> {
-            calls.incrementAndGet(); // Chỉ để quan sát trong ví dụ.
+            calls.incrementAndGet(); // For observation in this example only.
             return n * n;
         });
 
@@ -66,16 +66,16 @@ System.out.println(calls.get()); // 0
 
 List<Integer> result = pipeline.toList();
 System.out.println(result);      // [1, 4, 9]
-System.out.println(calls.get()); // 3 trong ví dụ cụ thể này
+System.out.println(calls.get()); // 3 in this specific example
 ~~~
 
-Mã cần import `AtomicInteger`, `Stream` và `List`, cũng xuất hiện trong chương trình hoàn chỉnh bên dưới. Vì kết quả `toList()` phải chứa các số bình phương, mapper của pipeline cụ thể này được dùng để tạo kết quả. Trước terminal operation, việc tạo intermediate stage chưa tính bình phương nào.
+The code requires imports `AtomicInteger`, `Stream`, and `List`, which also appear in the complete program below. Because the `toList()` result must hold the squared numbers, this specific pipeline's mapper is used to construct the result. Before the terminal operation, creating the intermediate stage computes no squares.
 
-**Không suy rộng** từ việc `map` được gọi ba lần ở ví dụ này thành quy luật “mọi mapper của mọi pipeline chắc chắn chạy đúng một lần cho mỗi phần tử nguồn”. Một số terminal operations có thể suy kết quả mà không chạy một số intermediate operations.
+**Do not generalize** from `map` being called three times here to a rule that "every mapper in every pipeline definitely runs once per source element." Certain terminal operations can deduce their result without executing some intermediate operations.
 
-## 3. Side effect khác kết quả Stream
+## 3. Side Effects Differ from Stream Results
 
-Xét:
+Consider:
 
 ~~~java
 List<Integer> doubled = numbers.stream()
@@ -83,9 +83,9 @@ List<Integer> doubled = numbers.stream()
         .toList();
 ~~~
 
-`n -> n * 2` là phép biến đổi giá trị. Nó không thay đổi nguồn và không cập nhật trạng thái bên ngoài. Ta có thể reasoning về **giá trị đầu ra** theo hợp đồng Stream.
+`n -> n * 2` is a value transformation. It neither mutates the source nor updates external state. We can reason about **output values** under the Stream contract.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 AtomicInteger seen = new AtomicInteger();
@@ -95,34 +95,34 @@ long count = numbers.stream()
         .count();
 ~~~
 
-Ta có hai việc độc lập:
-- **Kết quả chính thức** của terminal operation: `count` là số phần tử.
-- **Quan sát phụ**: `seen` đếm số lần `peek` thực sự được gọi.
+We have two independent things:
+- **Official result** of the terminal operation: `count` is the number of elements.
+- **Side observation**: `seen` counts how many times `peek` was actually invoked.
 
-Java Stream API cho phép tối ưu hóa mà **không thực thi một phần hoặc toàn bộ pipeline** khi vẫn giữ nguyên kết quả terminal. Vì vậy **không có bảo đảm chung** rằng `seen.get() == count`.
+The Java Stream API allows optimizations that **skip executing part or all of a pipeline** while preserving the terminal result. Thus **there is no general guarantee** that `seen.get() == count`.
 
-Một chương trình có thể trả `count == 4` nhưng `peek` không chạy lần nào nếu nguồn đã biết kích thước và pipeline không làm thay đổi số lượng phần tử. Đây là hành vi **được tài liệu Stream.count() cho phép**, không phải lỗi của Java.
+A program may return `count == 4` while `peek` ran zero times if the source size is known and the pipeline does not change element count. This behavior is **explicitly permitted by the `Stream.count()` documentation**, not a bug in Java.
 
-### Mô hình tư duy đúng
+### The Right Mental Model
 
-**Sản phẩm phải đúng:** dữ liệu trả về, tổng, giá trị boolean, tập phần tử được chọn hoặc tác dụng rõ ràng của terminal operation theo đặc tả.
+**The product must be right:** returned data, sums, booleans, selected element sets, or explicit terminal operation effects per specification.
 
-**Dấu vết trung gian không phải contract:** số lần chạy lambda, thread chạy lambda, thứ tự log của từng stage, hoặc những phần tử nào đã đi qua một `peek` trong quá trình đánh giá.
+**Intermediate traces are not a contract:** lambda invocation counts, threads executing lambdas, log order per stage, or which elements passed through a `peek` during evaluation.
 
-Đây là lý do không nên đặt cập nhật dữ liệu nghiệp vụ, gửi thông báo hay ghi audit quan trọng vào `peek` rồi giả định tất cả phần tử sẽ được xử lý đúng một lần.
+This is why you should never put business data updates, notifications, or critical audit writes inside `peek` assuming every element will be processed once.
 
-## 4. Lazy evaluation và khả năng không có traversal
+## 4. Lazy Evaluation and the Possibility of No Traversal
 
-Đoạn:
+The snippet:
 
 ~~~java
 Stream<String> pipeline = Stream.of("A", "B", "C")
         .peek(System.out::println);
 ~~~
 
-chỉ **tạo pipeline**. Vì chưa có terminal operation, thường sẽ không in `A`, `B`, `C` tại thời điểm này.
+only **builds a pipeline**. Because there is no terminal operation yet, `A`, `B`, and `C` will normally not print at this point.
 
-Khi thêm:
+When adding:
 
 ~~~java
 pipeline.forEach(x -> {
@@ -130,9 +130,9 @@ pipeline.forEach(x -> {
 });
 ~~~
 
-Stream bắt đầu được tiêu thụ. Nhưng điều này **không** có nghĩa mọi loại terminal operation đều cần thực thi các intermediate stages giống nhau.
+the Stream starts being consumed. However, this **does not** mean every type of terminal operation has to run intermediate stages identically.
 
-### Ví dụ nổi bật: count() tối ưu hóa kích thước
+### Prominent Example: `count()` Size Optimization
 
 ~~~java
 List<String> items = List.of("A", "B", "C", "D");
@@ -144,27 +144,27 @@ long total = items.stream()
 System.out.println("count=" + total);
 ~~~
 
-`count` phải bằng `4`. Tuy nhiên, việc in bốn dòng từ `peek` **không được bảo đảm**. Đối với nguồn `List` có kích thước biết trước và stage `peek` không thay đổi số lượng phần tử, một Stream implementation có thể tính `count` trực tiếp từ size, không cần traversing, không chạy `peek`.
+`count` must equal `4`. However, printing four lines from `peek` **is not guaranteed**. With a `List` source of known size and a `peek` stage that does not change element count, a Stream implementation can compute `count` directly from size without traversing or running `peek`.
 
-Trong các bản OpenJDK hiện đại, trường hợp này thường chỉ in:
+In modern OpenJDK releases, this case typically prints only:
 
 ~~~text
 count=4
 ~~~
 
-Đây là **đầu ra minh họa của một lựa chọn tối ưu hóa hợp lệ**, không phải cam kết mọi Java implementation bắt buộc cho output này. Nếu JDK khác thực hiện traversal, nó vẫn có thể hợp lệ miễn kết quả `count` đúng theo contract.
+This is an **illustrative output of one valid optimization choice**, not a promise that every Java implementation must produce this exact output. If another JDK traverses elements, that can also be valid as long as `count` returns the right result per contract.
 
-**Không “sửa” bằng cách chèn thêm một stage vô nghĩa** để ép `peek` chạy. Nếu một side effect thực sự bắt buộc, hãy đưa nó vào thiết kế xử lý rõ ràng, không phụ thuộc optimizer có bỏ qua stage không.
+**Do not "fix" this by inserting a meaningless stage** to force `peek` to run. If a side effect is truly mandatory, put it in an explicit processing design rather than fighting whether the optimizer skips a stage.
 
-### Vì sao count có thể bỏ qua peek nhưng không được trả sai?
+### Why Can `count` Skip `peek` Without Returning the Wrong Result?
 
-Stream API cho phép loại bỏ operations **nếu chứng minh được kết quả computation không thay đổi**. `peek` chỉ tác động bên ngoài; nó không biến phần tử thành nhiều hay ít phần tử. Với nguồn có số lượng xác định, terminal `count` chỉ cần con số này.
+The Stream API permits eliding operations **when it can prove the computation result is unchanged**. `peek` only affects external state; it does not turn elements into more or fewer elements. Given a known-size source, terminal `count` needs only that number.
 
-Ngược lại, với `filter` có predicate có thể loại phần tử, số lượng đầu ra nói chung **không thể tính trực tiếp chỉ từ kích thước nguồn**. Tuy nhiên, đừng tự dựng một quy tắc tổng quát rằng tất cả predicates luôn phải được gọi theo đúng số lượng; đặc tả vẫn cho phép tối ưu hóa hợp lệ trong bối cảnh cụ thể.
+By contrast, with a `filter` whose predicate can reject elements, the output count generally **cannot be computed directly from source size alone**. Still, do not invent a general rule that all predicates must always be called an exact number of times; the specification still permits valid optimizations in concrete contexts.
 
-## 5. peek(): hữu ích để debug, không phải nơi gắn logic bắt buộc
+## 5. `peek()`: Useful for Debugging, Not for Mandatory Logic
 
-`Stream.peek(Consumer)` là **intermediate operation**. Tài liệu chính thức mô tả công dụng chính là **hỗ trợ debug**, ví dụ xem phần tử ở một chặng pipeline:
+`Stream.peek(Consumer)` is an **intermediate operation**. Official documentation describes its primary purpose as **supporting debugging**, such as inspecting elements at a pipeline stage:
 
 ~~~java
 List<String> names = Stream.of("ann", "bob", "chris")
@@ -175,71 +175,71 @@ List<String> names = Stream.of("ann", "bob", "chris")
         .toList();
 ~~~
 
-Đây là **mã minh họa** trong ngữ cảnh imports thích hợp. Nó giúp quan sát khi các callbacks được chạy, nhưng:
+This is **illustrative code** with appropriate imports. It helps observe when callbacks run, yet:
 
-- Intermediate `peek` chỉ được gọi khi phần tử thực sự được xử lý qua stage đó.
-- Short-circuit có thể làm một số phần tử không đến `peek`.
-- Một optimizer có thể bỏ stage nếu kết quả chính không cần nó.
-- Trong parallel pipeline, action có thể chạy ở những threads khác nhau, không theo thứ tự nguồn.
-- Log được in ra **không nhất thiết phản ánh thứ tự hoàn tất hoặc thứ tự materialization của terminal result**.
-- Nếu nguồn/terminal khác nhau, hành vi log cũng có thể khác.
+- Intermediate `peek` is only called when an element actually passes through that stage.
+- Short-circuiting can prevent some elements from reaching `peek`.
+- An optimizer can elide the stage if the main result does not need it.
+- In a parallel pipeline, actions can run on different threads out of source order.
+- Printed logs **do not necessarily reflect completion order or materialization order of the terminal result**.
+- Different sources or terminals can change logging behavior.
 
-### Không dùng peek cho nghiệp vụ quan trọng
+### Do Not Use `peek` for Critical Business Logic
 
 ~~~java
-// Thiết kế rủi ro: ghi DB bên trong intermediate stage.
+// Risky design: writing to DB inside an intermediate stage.
 long count = orders.stream()
         .peek(order -> repository.save(order))
         .count();
 ~~~
 
-Dù `orders` chứa nhiều phần tử, không được dựa vào việc `repository.save` luôn được gọi. Nếu số lượng phần tử đầu ra đã biết, optimizer có thể không traverse stage `peek`. Ngoài ra, khi chạy parallel, gọi database không đồng bộ, lặp lại retry hoặc thất bại giữa chừng cần hợp đồng riêng.
+Even when `orders` contains many elements, do not rely on `repository.save` always being called. If output size is known, the optimizer can skip traversing the `peek` stage. Moreover, in parallel execution, unsynchronized DB calls, retries, or mid-stream failures require dedicated contracts.
 
-Nếu mục tiêu là **ghi mỗi order**, hãy dùng một quy trình xử lý rõ ràng với error handling, transaction và retry semantics tương ứng. Nếu pipeline chỉ cần **tính số order**, hãy giữ stream transformation thuần và để `count` làm việc của nó.
+If the goal is **saving each order**, use an explicit processing flow with proper error handling, transactions, and retry semantics. If the pipeline only needs to **count orders**, keep the stream transformation pure and let `count` do its job.
 
-## 6. Short-circuiting: không phải phần tử nào cũng đi qua mọi stage
+## 6. Short-Circuiting: Not Every Element Passes Through Every Stage
 
-Một số terminal operations có thể **dừng khi đủ thông tin**:
+Several terminal operations can **stop once sufficient information is found**:
 
-- `findFirst()`: trả phần tử đầu phù hợp theo encounter order của một ordered stream.
-- `findAny()`: có thể trả một phần tử bất kỳ; hữu ích cho parallel execution và không bảo đảm đó là phần tử đầu.
-- `anyMatch(predicate)`: trả true khi có phần tử thỏa, có thể không kiểm tra phần còn lại.
-- `allMatch(predicate)`: có thể dừng sớm khi gặp phần tử không thỏa.
-- `noneMatch(predicate)`: có thể dừng sớm khi gặp phần tử thỏa.
+- `findFirst()`: returns the first matching element in encounter order of an ordered stream.
+- `findAny()`: may return any matching element; useful for parallel execution and does not guarantee it is the first element.
+- `anyMatch(predicate)`: returns true as soon as a matching element is found, potentially skipping the rest.
+- `allMatch(predicate)`: can stop early when hitting a non-matching element.
+- `noneMatch(predicate)`: can stop early when hitting a matching element.
 
-Một số intermediate operations cũng giới hạn số phần tử cần cho downstream:
+Some intermediate operations also limit how many elements flow downstream:
 
-- `limit(n)`: chỉ lấy tối đa `n` phần tử.
-- `takeWhile(predicate)`: lấy prefix thỏa điều kiện đối với ordered stream (Java 9+).
-- `dropWhile(predicate)`: bỏ prefix đầu thỏa điều kiện đối với ordered stream (Java 9+).
+- `limit(n)`: takes at most `n` elements.
+- `takeWhile(predicate)`: takes the matching prefix on an ordered stream (Java 9+).
+- `dropWhile(predicate)`: drops the initial matching prefix on an ordered stream (Java 9+).
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean hasOdd = Stream.of(2, 4, 5, 8)
         .anyMatch(n -> n % 2 != 0);
 ~~~
 
-Kết quả là `true`. Pipeline **không cần thiết** kiểm tra phần tử `8` để biết có số lẻ. Nếu bạn đặt `peek(log)` ở trước `anyMatch`, đừng giả định mọi số đều được log.
+The result is `true`. The pipeline **does not need** to inspect `8` to know an odd number exists. If you place `peek(log)` before `anyMatch`, do not assume every number is logged.
 
-### Không dựa vào “đã gọi đúng bao nhiêu lần”
+### Do Not Rely on "Exactly How Many Times It Was Called"
 
-Có thể bạn thấy một lần chạy sequential dừng ngay khi gặp `5` và predicate được gọi ba lần. Nhưng không nên biến **số lần gọi predicate** thành cơ chế kiểm tra nghiệp vụ, đặc biệt khi thay bằng parallel stream.
+You may observe a sequential run stop immediately upon seeing `5` with the predicate called three times. Yet never turn **predicate call count** into a business check, especially when switching to parallel streams.
 
-Với parallel execution, nhiều tasks có thể đã được lên lịch và xử lý phần tử khác trước khi một task đưa ra kết quả short-circuit. Số lượng phần tử thực sự đã đi qua từng callback có thể thay đổi theo lịch thực thi, kích thước nguồn và optimizer.
+In parallel execution, multiple tasks may already be scheduled and processing other elements before one task yields the short-circuit result. The actual count of elements passing through each callback can vary by schedule, source size, and optimizer.
 
-**Contract được hứa là kết quả boolean/Optional**, không phải “đúng ba callbacks đã chạy”.
+**The guaranteed contract is the boolean/`Optional` result**, not "exactly three callbacks ran."
 
-## 7. Stateful intermediate operations và giới hạn quan sát
+## 7. Stateful Intermediate Operations and Observability Limits
 
-Một số intermediate operations cần thông tin của nhiều phần tử, ví dụ:
+Some intermediate operations require information across multiple elements, such as:
 
-- `sorted()` sắp xếp.
-- `distinct()` loại trùng.
-- `limit()`, `skip()` giữ/bỏ một phần của chuỗi.
-- `takeWhile()`, `dropWhile()` xử lý prefix tùy nguồn và encounter order.
+- `sorted()` for sorting.
+- `distinct()` for deduplicating.
+- `limit()`, `skip()` for retaining/dropping part of the sequence.
+- `takeWhile()`, `dropWhile()` for prefix handling depending on source and encounter order.
 
-Điều này ảnh hưởng **thứ tự và thời điểm** callbacks trước/sau stage có thể chạy. Ví dụ:
+This affects **the order and timing** in which callbacks before/after the stage execute. For example:
 
 ~~~java
 List<Integer> result = Stream.of(5, 1, 4, 2)
@@ -250,32 +250,32 @@ List<Integer> result = Stream.of(5, 1, 4, 2)
 // result: [2, 4]
 ~~~
 
-Kết quả đầu ra có thể khẳng định. Nhưng nếu cài `peek(System.out::println)` trước và sau `sorted`, việc suy ra một lịch chạy chính xác cho mọi stream implementation từ các dòng log là không an toàn.
+The output can be relied upon. Yet if you place `peek(System.out::println)` before and after `sorted`, inferring an exact execution schedule across all stream implementations from the log lines is unsafe.
 
-Với ordered parallel pipeline, các stage như `limit` và `skip` có thể tốn chi phí hơn vì phải tôn trọng encounter order. `unordered()` có thể giảm ràng buộc khi nghiệp vụ **không yêu cầu thứ tự**, nhưng điều này thay đổi hợp đồng và không phù hợp nếu bạn cần “đúng n phần tử đầu”.
+With ordered parallel pipelines, stages like `limit` and `skip` can be more expensive because they must preserve encounter order. `unordered()` can relax constraints when business logic **does not require order**, though this alters the contract and is inappropriate if you need "the exact first `n` elements."
 
-### Stream không phải vòng for ghép theo từng dòng mã
+### A Stream Is Not a Line-by-Line Chained `for` Loop
 
-Một vòng `for` thường có thứ tự chương trình cụ thể cho mỗi iteration. Stream mô tả các transformations có thể được kết hợp, phân hoạch, short-circuit, hoặc tối ưu. Do đó không thể suy nghĩ “bước filter chạy cho tất cả phần tử, xong bước map chạy cho tất cả phần tử” như một quy tắc tổng quát. Điều phải giữ là **semantics kết quả** theo đặc tả.
+A `for` loop normally has an explicit program order per iteration. A Stream describes transformations that can be fused, partitioned, short-circuited, or optimized. Therefore you cannot assume "filter runs across all elements, then map runs across all elements" as a universal rule. What must hold is **result semantics** per specification.
 
-## 8. Non-interference: không thay đổi nguồn trong pipeline
+## 8. Non-Interference: Do Not Mutate the Source Inside the Pipeline
 
-Các **behavioral parameters** (lambda, method reference, predicates, mappers) thông thường phải **non-interfering**: không sửa đổi nguồn Stream trong lúc pipeline đang được đánh giá, trừ những trường hợp nguồn được thiết kế cho concurrent modification và semantics của nó cho phép.
+**Behavioral parameters** (lambdas, method references, predicates, mappers) normally must be **non-interfering**: do not modify the Stream source while the pipeline is being evaluated, except when the source is designed for concurrent modification and its semantics permit it.
 
-Ví dụ dễ sai:
+Error-prone example:
 
 ~~~java
 List<Integer> values = new ArrayList<>(List.of(1, 2, 3, 4));
 
 values.stream()
-        .forEach(n -> values.add(n * 10)); // Không nên làm.
+        .forEach(n -> values.add(n * 10)); // Should not be done.
 ~~~
 
-Code này **sửa nguồn `values` đang được traverse**. Hành vi có thể sai, ném `ConcurrentModificationException` hoặc cho kết quả khó dự đoán. Không dựa vào exception như một cơ chế phát hiện mọi lần vi phạm: fail-fast detection là **best effort**, không phải một bảo đảm đầy đủ.
+This code **modifies the `values` source being traversed**. Behavior may be wrong, throw `ConcurrentModificationException`, or yield unpredictable results. Do not rely on exceptions to catch every violation: fail-fast detection is **best effort**, not a complete guarantee.
 
-Một số nguồn concurrent như `ConcurrentHashMap` được thiết kế cho truy cập/thay đổi đồng thời và có spliterator đặc trưng, nhưng điều đó **không** biến việc sửa collection tùy tiện thành an toàn cho mọi nguồn Stream.
+Some concurrent sources like `ConcurrentHashMap` are designed for concurrent access/modification and have a characteristic spliterator, yet that **does not** make arbitrary collection mutation safe for every Stream source.
 
-### Cách đúng: tạo collection kết quả riêng
+### Right Approach: Create a Separate Result Collection
 
 ~~~java
 List<Integer> values = List.of(1, 2, 3, 4);
@@ -288,17 +288,17 @@ List<Integer> extended = values.stream()
 // extended: [10, 20, 30, 40]
 ~~~
 
-Thao tác ánh xạ tạo giá trị mới mà không sửa nguồn. Đây là thiết kế dễ reasoning, dễ test và có khả năng parallelize tốt hơn.
+The mapping produces new values without mutating the source. This design is easy to reason about, easy to test, and parallelizes better.
 
-### Cẩn trọng với mutation của phần tử
+### Beware of Element Mutation
 
-Không sửa trực tiếp `List` không đồng nghĩa không có side effect. Ví dụ `map(user -> { user.setActive(true); return user; })` thay đổi **objects trong nguồn**, có thể gây tác động quan sát được từ nơi khác. Nếu nhiều threads chia sẻ các objects đó hoặc nếu callbacks phụ thuộc trạng thái mutable, pipeline có thể mất tính stateless.
+Not directly modifying the `List` does not mean there are no side effects. For example, `map(user -> { user.setActive(true); return user; })` mutates **objects in the source**, causing observable effects elsewhere. If multiple threads share those objects or callbacks depend on mutable state, the pipeline can lose statelessness.
 
-Khi cần cập nhật trạng thái thực thể, hãy xác định rõ boundary của mutation và transaction. Đừng mặc nhiên chọn `map` chỉ vì có thể trả chính object vừa sửa.
+When entity state must be updated, define mutation and transaction boundaries explicitly. Do not default to `map` just because it can return the mutated object.
 
-## 9. Statelessness: đừng để kết quả phụ thuộc shared mutable state
+## 9. Statelessness: Do Not Let Results Depend on Shared Mutable State
 
-Ví dụ có một bộ đếm dùng trong mapper:
+Example using a counter inside a mapper:
 
 ~~~java
 AtomicInteger nextId = new AtomicInteger();
@@ -308,16 +308,16 @@ List<String> labeled = source.parallelStream()
         .toList();
 ~~~
 
-`AtomicInteger` có thể bảo vệ việc tăng counter khỏi data race, nhưng **không bảo đảm element đầu tiên trong encounter order được ID 1, element thứ hai được ID 2**, vì các tasks có thể chạy bất kỳ thứ tự nào.
+`AtomicInteger` protects counter increments from data races, yet **does not guarantee the first element in encounter order gets ID 1 and the second gets ID 2**, because tasks can run in any order.
 
-Điều này minh họa hai vấn đề khác nhau:
+This illustrates two separate issues:
 
-1. **Thread safety**: thao tác tăng có bị lost update không?
-2. **Determinism của mapping**: giá trị ID gắn với từng element có ổn định theo encounter order không?
+1. **Thread safety**: can increments suffer lost updates?
+2. **Mapping determinism**: are assigned IDs stable with respect to encounter order?
 
-Atomic counter giúp vấn đề 1, nhưng **không giải quyết vấn đề 2**. Nếu ý nghĩa nghiệp vụ là chỉ số theo thứ tự, hãy tạo chỉ số bằng phương pháp bảo đảm đúng quan hệ index-to-element, ví dụ duyệt theo index trên một List hoặc xử lý tuần tự có chủ đích.
+An atomic counter addresses issue 1, yet **does not solve issue 2**. If business semantics require indices in order, generate indices using a method that guarantees the index-to-element relationship, such as iterating by index over a `List` or deliberate sequential processing.
 
-### Stateful predicates gây kết quả bất ổn
+### Stateful Predicates Cause Unstable Results
 
 ~~~java
 Set<Integer> seen = Collections.synchronizedSet(new HashSet<>());
@@ -327,13 +327,13 @@ List<Integer> result = source.parallelStream()
         .toList();
 ~~~
 
-Dù Set được synchronized, **phần tử nào được xét trước** vẫn phụ thuộc scheduling. Với phần tử trùng có dữ liệu gắn kèm, logic chọn bản đại diện có thể không ổn định. Không nên xem việc khóa Set là đủ để biến một predicate có state thành một phép biến đổi phù hợp với stream contract.
+Even though the `Set` is synchronized, **which element is examined first** still depends on scheduling. For duplicate elements carrying extra data, representative selection can be unstable. Do not assume locking a `Set` suffices to turn a stateful predicate into a Stream-contract-compliant transformation.
 
-Nếu mục tiêu là lấy các giá trị distinct, dùng `distinct()`; nếu cần chọn bản đại diện theo quy tắc nghiệp vụ rõ, sử dụng collector, grouping hoặc một cấu trúc thuật toán xác định.
+If the goal is distinct values, use `distinct()`; if you must pick a representative by an explicit business rule, use collectors, grouping, or a deterministic algorithm.
 
-## 10. Parallel streams: kết quả có thứ tự không có nghĩa callback chạy có thứ tự
+## 10. Parallel Streams: Ordered Results Do Not Mean Ordered Callback Execution
 
-Một stream có thể có **encounter order** bắt nguồn từ một `List`, mảng hoặc ordered range. Ví dụ:
+A stream may have an **encounter order** originating from a `List`, array, or ordered range. Example:
 
 ~~~java
 List<Integer> result = IntStream.rangeClosed(1, 5)
@@ -343,33 +343,33 @@ List<Integer> result = IntStream.rangeClosed(1, 5)
         .toList();
 ~~~
 
-Kết quả theo encounter order:
+Result in encounter order:
 
 ~~~text
 [1, 4, 9, 16, 25]
 ~~~
 
-Nhưng **không có lời hứa** rằng mapper đã chạy theo thứ tự `1,2,3,4,5` hay chạy trên một thread. Nó có thể thực thi theo chunks trên nhiều worker threads, sau đó terminal operation tổ hợp kết quả theo thứ tự cần thiết.
+Yet **there is no promise** that the mapper ran in order `1,2,3,4,5` or on a single thread. It can execute in chunks on multiple worker threads, after which the terminal operation combines results in the required order.
 
-Từ đó:
+Consequently:
 
-- Output `toList()` ổn định cho ordered source + transformations phù hợp.
-- `peek(System.out::println)` trong một parallel stage có thể in không theo encounter order.
-- `map(n -> { log(n); return ...; })` không bảo đảm logging order giống result order.
-- Một phần tử có thể trải qua các callbacks/stages ở những threads khác nhau tùy cách implementation tổ chức pipeline.
-- Việc một kết quả xuất hiện ở vị trí thứ ba **không chứng minh** callback tạo nó là callback thứ ba được chạy.
+- `toList()` output is deterministic for an ordered source + appropriate transformations.
+- `peek(System.out::println)` inside a parallel stage may print out of encounter order.
+- `map(n -> { log(n); return ...; })` does not guarantee log order matches result order.
+- One element may pass through callbacks/stages on different threads depending on how the implementation structures the pipeline.
+- Seeing a result at position three **does not prove** the callback producing it was the third callback invoked.
 
-### Không có bảo đảm về visibility của side effects tùy ý
+### No Guarantee on Visibility of Arbitrary Side Effects
 
-Tài liệu package `java.util.stream` nêu rõ, trừ khi được đặc tả riêng, không có bảo đảm chung về **visibility của side effects giữa threads**, thread nào xử lý các stages của cùng phần tử, hay liệu behavioral parameters có luôn được gọi không.
+The `java.util.stream` package documentation states that, unless specified otherwise, there is no general guarantee on **visibility of side effects across threads**, which thread executes stages for the same element, or whether behavioral parameters are always invoked.
 
-Nếu hai callbacks cùng đọc/ghi một biến mutable không có đồng bộ, chúng có thể tạo data race. Không nên dựa vào việc “kết quả in trên máy mình trông đúng” để kết luận thiết kế an toàn.
+If two callbacks read/write a mutable variable without synchronization, they can create a data race. Never conclude a design is safe just because "the printed output on my machine looked fine."
 
-## 11. forEach và forEachOrdered: giống nhau ở đâu, khác nhau ở đâu?
+## 11. `forEach` and `forEachOrdered`: Where Are They Alike, Where Do They Differ?
 
-`forEach(action)` và `forEachOrdered(action)` là **terminal operations** thực hiện actions để tạo side effects. Theo tài liệu Stream, đây là những trường hợp có cam kết riêng về việc thực thi actions, khác với một số intermediate operations có thể bị elide.
+`forEach(action)` and `forEachOrdered(action)` are **terminal operations** that execute actions to produce side effects. Per Stream documentation, these have explicit commitments to execute actions, unlike intermediate operations that can be elided.
 
-### forEach
+### `forEach`
 
 ~~~java
 List.of("A", "B", "C")
@@ -377,9 +377,9 @@ List.of("A", "B", "C")
         .forEach(System.out::println);
 ~~~
 
-Nó thực hiện action cho từng phần tử của stream được terminal xử lý, nhưng **không bảo đảm thứ tự action** với parallel stream. Các dòng có thể in không theo thứ tự A, B, C.
+It performs the action for each stream element processed by the terminal, yet **does not guarantee action order** on parallel streams. Lines can print out of A, B, C order.
 
-### forEachOrdered
+### `forEachOrdered`
 
 ~~~java
 List.of("A", "B", "C")
@@ -387,7 +387,7 @@ List.of("A", "B", "C")
         .forEachOrdered(System.out::println);
 ~~~
 
-Với ordered source như `List`, `forEachOrdered` thực hiện terminal action **theo encounter order**. Vì thế ta kỳ vọng chuỗi ba dòng:
+With an ordered source like `List`, `forEachOrdered` runs the terminal action **in encounter order**. Thus we expect the three-line sequence:
 
 ~~~text
 A
@@ -395,19 +395,19 @@ B
 C
 ~~~
 
-Tuy nhiên, **không suy ra** toàn bộ upstream pipeline chạy lần lượt A rồi B rồi C. `forEachOrdered` bảo đảm thứ tự **terminal action**, không đặt một quy tắc global về thread/scheduling của mọi `map`/`filter`/`peek` phía trước.
+However, **do not infer** that the entire upstream pipeline runs sequentially A, then B, then C. `forEachOrdered` guarantees **terminal action** ordering, not a global thread/scheduling rule for every preceding `map`/`filter`/`peek`.
 
-Theo Javadoc, action thực hiện trên một phần tử **happens-before** action của phần tử tiếp theo trong encounter order; nhưng action trên các phần tử khác nhau vẫn có thể được thực thi bởi threads khác nhau. Nếu cần tính toán song song rồi cập nhật tài nguyên ngoài có ordering, hãy cân nhắc hiệu năng và hợp đồng external system thay vì cho rằng `forEachOrdered` tự giải quyết transaction/retry.
+Per the Javadoc, the action executed on one element **happens-before** the action on the next element in encounter order; yet actions on different elements can still run on different threads. If you need parallel computation followed by ordered updates to an external resource, weigh performance and external system contracts rather than assuming `forEachOrdered` handles transactions/retries automatically.
 
-### Không có exactly-once delivery guarantee cho hệ thống bên ngoài
+### No Exactly-Once Delivery Guarantee for External Systems
 
-Một terminal `forEach` đang ghi DB có thể thất bại ở phần tử giữa chừng. Stream API không cung cấp transaction phân tán, retry semantics hay exactly-once delivery khi process bị dừng hoặc side effects một phần đã xảy ra.
+A terminal `forEach` writing to a DB may fail on an element midway through. The Stream API provides no distributed transactions, retry semantics, or exactly-once delivery if the process stops or partial side effects already occurred.
 
-Nếu việc ghi dữ liệu là nghiệp vụ quan trọng, bạn cần transaction boundaries, idempotency keys, error handling và cơ chế retry theo thiết kế ứng dụng. Đừng suy từ “terminal action sẽ được gọi” thành “mọi side effect đã commit chính xác một lần trong mọi tình huống”.
+If writing data is business-critical, you need transaction boundaries, idempotency keys, error handling, and retry mechanisms in application design. Do not jump from "the terminal action will be called" to "every side effect committed exactly once in all scenarios."
 
-## 12. Thu thập dữ liệu bằng collect/toList thay vì side-effect forEach
+## 12. Collecting Data with `collect`/`toList` Instead of Side-Effect `forEach`
 
-Một anti-pattern phổ biến:
+A common anti-pattern:
 
 ~~~java
 List<Integer> output = new ArrayList<>();
@@ -417,9 +417,9 @@ source.parallelStream()
         .forEach(output::add);
 ~~~
 
-`ArrayList` không an toàn để nhiều tasks thêm phần tử đồng thời. Có thể gặp lost updates, sai dữ liệu hoặc exception, và thứ tự thêm cũng không được bảo đảm bởi `forEach`.
+`ArrayList` is not safe for multiple tasks adding elements concurrently. Lost updates, corrupt data, or exceptions can occur, and insertion order is not guaranteed by `forEach`.
 
-### Cách dùng stream phù hợp
+### Appropriate Stream Usage
 
 ~~~java
 List<Integer> output = source.parallelStream()
@@ -427,14 +427,14 @@ List<Integer> output = source.parallelStream()
         .toList();
 ~~~
 
-Terminal `toList()` sẽ tự điều phối việc tạo kết quả theo hợp đồng Stream. Với ordered source và những operations bảo toàn encounter order, thứ tự phần tử trong kết quả phù hợp encounter order.
+The `toList()` terminal coordinates result creation per the Stream contract. With an ordered source and order-preserving operations, element order in the result matches encounter order.
 
-**Không đánh đồng mutability:**
-- `Stream.toList()` (Java 16+) trả về **unmodifiable List**. Không thể gọi `add` vào kết quả.
-- `collect(Collectors.toList())` tạo List nhưng đặc tả **không bảo đảm loại implementation, mutability, serializability hay thread-safety**.
-- Nếu thực sự cần một `ArrayList` có thể sửa, dùng `collect(Collectors.toCollection(ArrayList::new))`.
+**Do not equate mutability:**
+- `Stream.toList()` (Java 16+) returns an **unmodifiable List**. You cannot call `add` on the result.
+- `collect(Collectors.toList())` creates a List, yet the specification **makes no guarantee of implementation type, mutability, serializability, or thread safety**.
+- If you truly need a modifiable `ArrayList`, use `collect(Collectors.toCollection(ArrayList::new))`.
 
-Ví dụ:
+Example:
 
 ~~~java
 ArrayList<Integer> modifiable = source.stream()
@@ -444,22 +444,22 @@ ArrayList<Integer> modifiable = source.stream()
 modifiable.add(100);
 ~~~
 
-Chương trình trên là mã minh họa, giả định `source` là collection số nguyên. Collection được tạo và tích lũy **qua collector** thay vì để nhiều lambda bên ngoài cùng mutate một List.
+The code above is illustrative, assuming `source` is an integer collection. The collection is created and accumulated **through a collector** rather than having external lambdas concurrently mutate a `List`.
 
-## 13. reduce, sum, count và grouping: đầu ra là hợp đồng
+## 13. `reduce`, `sum`, `count`, and Grouping: Output Is the Contract
 
-Khi cần tính tổng, đừng tạo một biến mutable chung rồi cập nhật trong `map` hoặc `peek`:
+When you need a sum, do not create a shared mutable variable and update it inside `map` or `peek`:
 
 ~~~java
-// Thiết kế rủi ro nếu chạy song song.
+// Risky design if executed in parallel.
 int[] total = {0};
 numbers.parallelStream()
         .forEach(n -> total[0] += n);
 ~~~
 
-Tăng `total[0]` từ nhiều threads mà không đồng bộ gây data race.
+Incrementing `total[0]` from multiple threads without synchronization causes a data race.
 
-Cách đúng:
+Right way:
 
 ~~~java
 int total = numbers.stream()
@@ -467,60 +467,60 @@ int total = numbers.stream()
         .sum();
 ~~~
 
-Hoặc, với các giá trị phù hợp:
+Or, for appropriate values:
 
 ~~~java
 int total = numbers.stream()
         .reduce(0, Integer::sum);
 ~~~
 
-`reduce` cần một phép kết hợp **associative** và identity phù hợp để hoạt động tốt với parallel execution. Phép trừ hoặc phép toán phụ thuộc thứ tự thường không thích hợp làm accumulator cho reduction song song nếu không thỏa contract.
+`reduce` requires an **associative** combining operator and a matching identity to work properly with parallel execution. Subtraction or order-dependent operations are usually unsuitable as accumulators for parallel reduction if they break the contract.
 
-Một ví dụ grouping không dùng side effects từ client:
+A grouping example without client-side effects:
 
 ~~~java
 Map<Boolean, List<Integer>> groups = numbers.stream()
         .collect(Collectors.partitioningBy(n -> n % 2 == 0));
 ~~~
 
-Không cần tự tạo `HashMap` rồi cập nhật trong `peek`. Terminal `collect` cung cấp cơ chế accumulation/combining phù hợp, nhưng vẫn phải dùng collector đúng contract.
+There is no need to manually create a `HashMap` and update it inside `peek`. Terminal `collect` provides suitable accumulation/combining mechanics, provided you still use a contract-compliant collector.
 
-**Đừng khẳng định Map từ grouping/partitioning luôn có iteration order mong muốn** nếu API không hứa điều đó. Nếu output cần thứ tự trình bày nhất định, sắp xếp/truy vấn theo key hoặc chọn collector/map phù hợp.
+**Do not assert that Maps from grouping/partitioning always have a desired iteration order** if the API makes no such promise. If output needs a specific presentation order, sort/query by key or pick an appropriate collector/map.
 
-## 14. Stream nhiều lần duyệt: quan sát và reuse sai
+## 14. Multiple Stream Passes: Observation and Invalid Reuse
 
-Một Stream thường là **single-use abstraction**. Sau khi một terminal operation tiêu thụ stream, không được dùng lại pipeline đó cho terminal khác:
+A Stream is normally a **single-use abstraction**. Once a terminal operation consumes the stream, you cannot reuse that pipeline for another terminal:
 
 ~~~java
 Stream<Integer> stream = Stream.of(1, 2, 3);
 long count = stream.count();
 
-// Sai: cùng stream đã được consume.
+// Wrong: same stream already consumed.
 // List<Integer> values = stream.toList();
 ~~~
 
-Java Stream API có thể phát hiện reuse và ném `IllegalStateException`; không nên viết code dựa vào reuse dù một implementation ở trường hợp đặc biệt không phát hiện được.
+The Java Stream API may detect reuse and throw `IllegalStateException`; never write code relying on reuse even if an implementation fails to detect it in a special case.
 
-Nếu cần hai kết quả:
-- Tạo **hai Stream mới** từ một nguồn có thể duyệt lại an toàn.
-- Hoặc dùng một collector/summaryStatistics tùy mục đích.
-- Hoặc materialize dữ liệu một lần thành collection rồi tính tiếp.
+If two results are needed:
+- Create **two fresh Streams** from a safely re-traversable source.
+- Or use a collector/`summaryStatistics` depending on the goal.
+- Or materialize data once into a collection and compute further from there.
 
-Nhưng đừng dựa vào `peek` của lần duyệt đầu để làm nguồn dữ liệu cho lần duyệt sau.
+Never rely on `peek` during the first pass as a data source for a later pass.
 
-### Thói quen debug nguy hiểm
+### Dangerous Debugging Habit
 
 ~~~java
 Stream<Order> s = orders.stream();
 System.out.println(s.count());
-s.forEach(this::processOrder); // Không hợp lệ: stream reuse.
+s.forEach(this::processOrder); // Invalid: stream reuse.
 ~~~
 
-Cách sửa **không** phải cố reset Stream; dùng `orders.stream()` mới mỗi lần nếu nguồn có thể duyệt lại, hoặc xử lý trong một pass nếu dữ liệu tốn kém/không thể đọc lại. Đây là giới hạn Stream hiện đại, không phải lỗi thời của Java 8.
+The fix is **not** trying to reset the Stream; use a new `orders.stream()` each time if the source can be traversed again, or process in one pass if data is costly or non-replayable. This is a modern Stream boundary, not an obsolete Java 8 quirk.
 
-## 15. Side effects và xử lý resource ngoài Stream
+## 15. Side Effects and Resource Handling Outside Streams
 
-Một Stream có thể được tạo từ file hoặc channel:
+A Stream can be created from a file or channel:
 
 ~~~java
 try (Stream<String> lines = Files.lines(path)) {
@@ -529,23 +529,23 @@ try (Stream<String> lines = Files.lines(path)) {
 }
 ~~~
 
-Đây là **đoạn minh họa** với `path` có kiểu `Path` và nơi gọi xử lý `IOException`. `Files.lines` có từ Java 8; `String.isBlank()` có từ Java 11. Stream đọc file có thể cần đóng tài nguyên I/O.
+This is an **illustrative snippet** with `path` of type `Path` and the caller handling `IOException`. `Files.lines` is from Java 8; `String.isBlank()` is from Java 11. File-reading streams may require closing I/O resources.
 
-Điểm quan trọng:
+Key points:
 
-- Stream source được đọc **lazy** khi terminal operation cần dữ liệu.
-- `Files.lines(...)` trả stream có tài nguyên cần được đóng khi dùng xong; dùng `try-with-resources`.
-- Terminal operation như `count()` **không tự thay thế** hành động `close()` bắt buộc theo resource contract.
-- `onClose(action)` đăng ký handler **khi Stream được close**, không phải một callback “bảo đảm chạy sau mọi terminal operation” ngay cả khi caller quên close.
-- Nếu pipeline short-circuit, phần dữ liệu thực sự đọc có thể ít hơn toàn bộ file; cần đóng resource kể cả vậy.
+- Stream sources are read **lazily** when the terminal operation needs data.
+- `Files.lines(...)` returns a stream holding resources that must be closed when finished; use `try-with-resources`.
+- Terminal operations like `count()` **do not automatically replace** the `close()` required by the resource contract.
+- `onClose(action)` registers a handler to run **when the Stream is closed**, not a callback "guaranteed to run after every terminal operation" even if the caller forgets to close.
+- If the pipeline short-circuits, data actually read may be less than the whole file; resources still need closing even then.
 
-Không dùng `peek` như một cơ chế tự đóng file hoặc giải phóng transaction. Tài nguyên cần lifetime management tường minh và exception-safe.
+Do not use `peek` as a mechanism to auto-close files or release transactions. Resources require explicit, exception-safe lifetime management.
 
-## 16. Điều gì thực sự quan sát được trong production?
+## 16. What Is Actually Observable in Production?
 
-### A. Kết quả được tiêu thụ
+### A. Consumed Results
 
-Bạn có thể log/kiểm thử **sau terminal operation**:
+You can log/test **after the terminal operation**:
 
 ~~~java
 List<String> output = input.stream()
@@ -556,11 +556,11 @@ List<String> output = input.stream()
 logger.info("Created {} elements", output.size());
 ~~~
 
-Đây là **mã minh họa** với logger, input và import được cung cấp bởi dự án. Nó đo **kích thước kết quả đã materialize**, thay vì đếm số lần `peek` được gọi. `String.strip` có từ Java 11.
+This is **illustrative code** with logger, input, and imports provided by the project. It measures **the size of the materialized result** rather than counting `peek` invocations. `String.strip` is from Java 11.
 
-### B. Chi phí vận hành
+### B. Operational Cost
 
-Nếu cần đo thời gian truy vấn/pipeline, đo xung quanh **terminal operation**, không đo chỉ lúc tạo intermediate stream:
+To measure query/pipeline duration, measure around the **terminal operation**, not just creating the intermediate stream:
 
 ~~~java
 long start = System.nanoTime();
@@ -572,21 +572,21 @@ List<Integer> output = input.stream()
 long elapsedNanos = System.nanoTime() - start;
 ~~~
 
-Đây là mã minh họa trong class có `input` và `convert` phù hợp. `System.nanoTime()` phục vụ đo khoảng thời gian, không phải timestamp wall-clock. Chỉ đếm thời gian tạo `input.stream().map(...)` sẽ không đo phần lớn công việc thực hiện bởi terminal operation.
+This is illustrative code inside a class with suitable `input` and `convert`. `System.nanoTime()` measures elapsed intervals, not wall-clock timestamps. Timing only `input.stream().map(...)` misses most of the work performed by the terminal operation.
 
-### C. Đếm operations cụ thể
+### C. Counting Specific Operations
 
-Nếu mục đích là biết chính xác bao nhiêu **bản ghi đầu ra** được tạo thành công, đếm từ output đã được tạo hoặc dùng một terminal operation phù hợp. Nếu mục đích là đo mỗi **yêu cầu I/O** gửi ra ngoài, instrument tại **API thật sự gửi yêu cầu** với metrics có semantics rõ, không dùng `peek` để suy ngược.
+If the goal is knowing exactly how many **output records** were successfully created, count from the produced output or use an appropriate terminal operation. If the goal is measuring each outbound **I/O request**, instrument at the **API actually sending the request** with metrics having clear semantics, rather than inferring backward from `peek`.
 
-### D. Audit và transaction
+### D. Auditing and Transactions
 
-Nếu audit log phải ghi sau khi dữ liệu được commit, đặt instrumentation tại transaction boundary hoặc cơ chế audit được framework hỗ trợ. Việc `map` hoặc `forEach` gọi code không chứng minh transaction đã commit, đặc biệt nếu một exception xuất hiện ở phần tử sau.
+If an audit log must be recorded only after data commits, place instrumentation at the transaction boundary or use framework-supported audit mechanisms. Calling code inside `map` or `forEach` does not prove a transaction committed, especially if an exception happens on a later element.
 
-## 17. Chương trình Java 17+ hoàn chỉnh có stdout xác định
+## 17. Complete Java 17+ Program with Deterministic Stdout
 
-Chương trình này minh họa tính lazy, kết quả của các transformations thuần, short-circuit ở mức **kết quả logic**, parallel result giữ encounter order và cách dùng `AtomicInteger` an toàn trong **terminal `forEach`**. Đoạn dùng side effect để minh họa chỉ dùng trong ví dụ giảng dạy, không khuyến nghị lấy counter này làm logic nghiệp vụ.
+This program illustrates laziness, results of pure transformations, short-circuiting at the **logical result** level, parallel results preserving encounter order, and safe `AtomicInteger` usage inside **terminal `forEach`**. Side-effect usage for observation is purely for teaching and not recommended as business logic.
 
-Lưu tệp tên **`StreamSideEffectsDemo.java`**:
+Save as **`StreamSideEffectsDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -645,14 +645,14 @@ public class StreamSideEffectsDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 hoặc JDK mới hơn hỗ trợ mục tiêu `--release 17`:
+Compile and run on JDK 17 or a newer JDK supporting `--release 17`:
 
 ~~~bash
 javac --release 17 StreamSideEffectsDemo.java
 java StreamSideEffectsDemo
 ~~~
 
-**Stdout xác định đã kiểm tra bằng cách biên dịch và chạy Java 17-compatible code:**
+**Deterministic stdout verified by compiling and running Java 17-compatible code:**
 
 ~~~text
 before-terminal=0
@@ -666,23 +666,23 @@ sum=15
 forEach-count=6
 ~~~
 
-### Diễn giải từng kết quả
+### Result Breakdown
 
-1. `before-terminal=0`: `prepared` mới chỉ là mô tả; mapper chưa được yêu cầu chạy.
-2. `squares=[1, 4, 9]`: terminal `toList` cần những giá trị bình phương.
-3. `mapped=3`: ở pipeline cụ thể này, mapper tạo đúng ba giá trị cần thiết; đây **không** phải định luật về số lần gọi mọi mapper ở mọi pipeline.
-4. `evens=[2, 4, 6, 8]`: `filter` quyết định output; result là điều cần test.
-5. `anyDog=true`: tồn tại chuỗi bắt đầu bằng `d`; output boolean không tiết lộ đầy đủ predicate đã chạy bao nhiêu lần.
-6. `joined=JAVA/STREAM/API`: các phép ánh xạ chuỗi và joining tạo dữ liệu xác định theo encounter order.
-7. `parallel-squares=[1, 4, 9, 16, 25]`: ordered source có ordered result; **không khẳng định** thứ tự các threads chạy `map`.
-8. `sum=15`: terminal reduction tổng hợp kết quả, không cần biến mutable bên ngoài.
-9. `forEach-count=6`: terminal action `forEach` thực hiện trên sáu phần tử của `IntStream.range(0,6)`; `AtomicInteger` ngăn lost updates. **Không** đồng nghĩa `peek` ở một intermediate stage luôn được gọi sáu lần.
+1. `before-terminal=0`: `prepared` is only a description; the mapper has not been asked to run yet.
+2. `squares=[1, 4, 9]`: terminal `toList` needs the squared values.
+3. `mapped=3`: in this specific pipeline, the mapper produces the three needed values; this is **not** a universal law for mapper call counts across all pipelines.
+4. `evens=[2, 4, 6, 8]`: `filter` determines the output; the result is what should be tested.
+5. `anyDog=true`: a string starting with `d` exists; the boolean output does not reveal how many times the predicate ran.
+6. `joined=JAVA/STREAM/API`: string mappings and joining build deterministic data in encounter order.
+7. `parallel-squares=[1, 4, 9, 16, 25]`: an ordered source yields an ordered result; **do not assume** the order in which threads ran `map`.
+8. `sum=15`: terminal reduction aggregates the result without needing external mutable variables.
+9. `forEach-count=6`: terminal action `forEach` executes on six elements of `IntStream.range(0,6)`; `AtomicInteger` prevents lost updates. **Does not** imply `peek` at an intermediate stage is always called six times.
 
-Chương trình không in `Thread.currentThread().getName()` hoặc log từ parallel `map` vì thứ tự và tên threads không phải đầu ra xác định theo hợp đồng Java Stream. Nếu muốn quan sát chúng trong môi trường thử nghiệm, có thể thêm log riêng nhưng không dùng output ấy làm đáp án cố định.
+The program does not print `Thread.currentThread().getName()` or logs from parallel `map` because thread order and names are not deterministic outputs under the Java Stream contract. To observe them in experiments, you can add separate logs without treating that output as a fixed answer.
 
-## 18. Ví dụ quan sát tối ưu hóa count() — output phụ thuộc implementation
+## 18. Example Observing `count()` Optimization — Implementation-Dependent Output
 
-Đoạn sau được tách khỏi chương trình có stdout cố định:
+The following snippet is kept separate from programs with fixed stdout:
 
 ~~~java
 AtomicInteger peekCalls = new AtomicInteger();
@@ -695,63 +695,63 @@ System.out.println("count=" + n);
 System.out.println("peekCalls=" + peekCalls.get());
 ~~~
 
-Khi dùng nguồn `List` đã biết kích thước và không có stage đổi số lượng phần tử, một Stream implementation **được phép** không thực hiện `peek`. Một JDK có thể in:
+With a `List` source of known size and no stage changing element count, a Stream implementation **is allowed** to skip running `peek`. A JDK may print:
 
 ~~~text
 count=4
 peekCalls=0
 ~~~
 
-Nhưng **`peekCalls=0` không phải output bắt buộc của mọi implementation**. Đây là điểm mấu chốt của bài: nếu code cần `peekCalls` để quyết định xử lý tiếp, thiết kế ấy đã dựa vào một thuộc tính **không được contract bảo đảm**.
+However, **`peekCalls=0` is not required output for every implementation**. That is the central point of this lesson: if code depends on `peekCalls` to decide further processing, that design relies on an attribute **not guaranteed by contract**.
 
-Điều chắc chắn là `count=4`, miễn dữ liệu nguồn trong ví dụ ổn định và không vi phạm quy tắc sử dụng Stream. Những kết luận về side effects phải theo Javadoc, không theo một lần chạy tình cờ.
+What is guaranteed is `count=4`, assuming the source data is stable and Stream usage rules are respected. Conclusions about side effects must follow Javadoc, not a single coincidental run.
 
-## 19. Bộ lỗi phổ biến và cách sửa
+## 19. Common Errors and Fixes
 
-| Vấn đề | Vì sao sai? | Thay bằng |
+| Issue | Why Is It Wrong? | Replace With |
 | --- | --- | --- |
-| Dùng `peek` để lưu DB | Stage có thể bị bỏ qua hoặc không xử lý mọi phần tử | Phương thức xử lý nghiệp vụ/transaction rõ ràng |
-| Dùng `peek` để đo số event “đã xử lý” | `count` và short-circuit có thể không chạy `peek` | Đo tại boundary xử lý thật hoặc từ terminal result |
-| `forEach(list::add)` trên parallel stream | List mutable thường không thread-safe | `collect`/`toList` |
-| Dùng `AtomicInteger` làm index trong parallel `map` | Counter thread-safe nhưng thứ tự gán index bất định | Indexing có hợp đồng thứ tự hoặc xử lý tuần tự |
-| Sửa nguồn trong `filter`/`forEach` khi đang traverse | Vi phạm non-interference | Tạo kết quả mới rồi cập nhật theo boundary riêng |
-| Kỳ vọng log trong `map` đúng encounter order | Mapper có thể chạy trên threads bất kỳ | Log output sau terminal hoặc dùng terminal `forEachOrdered` cho thứ tự action |
-| Kỳ vọng `forEachOrdered` tuần tự hóa toàn bộ upstream | Chỉ bảo đảm thứ tự terminal action | Không dùng upstream side effects để suy thứ tự |
-| Kỳ vọng `anyMatch` kiểm tra tất cả phần tử | Short-circuit terminal | `forEach`/vòng lặp nếu cần xử lý thật mọi item, có error semantics rõ |
-| Kỳ vọng `count()` chạy toàn bộ `peek` | Có thể suy size trực tiếp | Không dùng intermediate side effects |
-| Dùng `reduce` với accumulator không associative | Parallel combination có thể đổi kết quả | Phép reduction associative và identity hợp lệ |
-| Dùng lại Stream sau terminal | Stream single-use | Tạo Stream mới hoặc materialize collection |
-| Quên close `Files.lines` | Stream có resource I/O | `try-with-resources` |
-| Dùng `onClose` như “after terminal callback” | Chạy khi close, không tự động ngay sau terminal | Gọi close trong scope phù hợp hoặc xử lý sau terminal tường minh |
-| So sánh chính xác thứ tự `peek` trong test | Thứ tự/callback count không phải API contract | Assert dữ liệu cuối và hợp đồng ordering thực sự |
-| Cho rằng `parallel()` luôn nhanh hơn | Phân hoạch/đồng bộ/ordering có chi phí | Benchmark thực tế trên workload phù hợp |
+| Using `peek` to save to DB | Stage may be elided or not process all elements | Explicit business/transaction method |
+| Using `peek` to count "processed" events | `count` and short-circuiting may skip `peek` | Measure at real processing boundary or from terminal result |
+| `forEach(list::add)` on parallel stream | Mutable lists are usually not thread-safe | `collect`/`toList` |
+| Using `AtomicInteger` as an index in parallel `map` | Thread-safe counter yet nondeterministic index assignment | Index with ordering contract or sequential processing |
+| Mutating source in `filter`/`forEach` while traversing | Violates non-interference | Produce new result then update at a separate boundary |
+| Expecting logs in `map` to match encounter order | Mapper may run on arbitrary threads | Log output after terminal, or use terminal `forEachOrdered` for action order |
+| Expecting `forEachOrdered` to serialize everything upstream | Only guarantees terminal action order | Do not rely on upstream side effects for order |
+| Expecting `anyMatch` to check all elements | Short-circuiting terminal | `forEach`/loop if every item must be handled, with clear error semantics |
+| Expecting `count()` to run all `peek` calls | Can deduce size directly | Avoid intermediate side effects |
+| Using `reduce` with a non-associative accumulator | Parallel combination can alter results | Associative reduction and valid identity |
+| Reusing Stream after terminal | Stream is single-use | Create a new Stream or materialize collection |
+| Forgetting to close `Files.lines` | Stream holds I/O resources | `try-with-resources` |
+| Using `onClose` as an "after terminal callback" | Runs on close, not automatically right after terminal | Close in proper scope or run post-terminal logic explicitly |
+| Asserting exact `peek` order in tests | Order/callback count is not an API contract | Assert final data and actual ordering contracts |
+| Assuming `parallel()` is always faster | Splitting/synchronization/ordering incur costs | Real benchmarks on representative workloads |
 
-## 20. Khi nào nên dùng vòng lặp thay cho Stream?
+## 20. When Should You Use a Loop Instead of a Stream?
 
-Stream phù hợp khi mục tiêu chính là **chuyển đổi, lọc, tổng hợp dữ liệu** theo cách declarative. Nhưng vòng lặp hoặc một service xử lý tường minh thường rõ hơn nếu yêu cầu chính là:
+Streams excel when the primary goal is **transforming, filtering, and aggregating data** declaratively. However, a loop or an explicit processing service is often clearer when the core requirement is:
 
-- Gửi một request cho từng phần tử và cần kiểm soát lỗi theo item.
-- Ghi mỗi record vào database với transaction/retry/idempotency chính xác.
-- Ghi audit theo thứ tự bắt buộc, phải biết request đã commit hay chưa.
-- Cập nhật tài nguyên mutable chung phải bảo đảm đồng bộ.
-- Cần dừng, rollback hoặc tiếp tục theo một chính sách exception chi tiết.
-- Mỗi lần xử lý phải tạo một side effect bên ngoài và **đó chính là mục tiêu**, không phải “dấu vết” của phép tính.
+- Sending a request per element with per-item error control.
+- Saving each record to a database with exact transaction/retry/idempotency rules.
+- Recording audits in mandatory order, knowing whether each request committed.
+- Updating shared mutable resources requiring guaranteed synchronization.
+- Needing to stop, roll back, or continue under a detailed exception policy.
+- Each step must create an external side effect and **that is the primary goal**, not a "trace" of a computation.
 
-Ví dụ vòng lặp minh bạch:
+Transparent loop example:
 
 ~~~java
 for (Order order : orders) {
-    processOrder(order); // Mỗi lượt xử lý được điều phối tường minh.
+    processOrder(order); // Each pass is orchestrated explicitly.
 }
 ~~~
 
-Đây là mã minh họa có `orders` và `processOrder` của ứng dụng. Nó không tự giải quyết failure/retry/transaction, nhưng ít nhất side effects là **mục đích trực tiếp của cấu trúc điều khiển**, không bị giấu trong intermediate stage mà Stream optimizer được phép loại bỏ.
+This is illustrative code with application-defined `orders` and `processOrder`. It does not automatically handle failure/retry/transactions, yet at least side effects are **the direct goal of the control structure**, not hidden inside an intermediate stage that a Stream optimizer is allowed to elide.
 
-Nếu việc xử lý rất lớn và cần song song, cân nhắc một mô hình concurrency với queue, executor, structured concurrency tương ứng baseline, hoặc batch processing framework có semantics rõ, thay vì mặc định `parallelStream().peek(repository::save)` là giải pháp đúng.
+If processing is huge and needs parallelism, consider a concurrency model using queues, executors, structured concurrency matching your baseline, or a batch-processing framework with explicit semantics, rather than assuming `parallelStream().peek(repository::save)` is the right solution.
 
-## 21. Thiết kế kiểm thử đúng contract
+## 21. Designing Contract-Accurate Tests
 
-Với một pipeline:
+For a pipeline:
 
 ~~~java
 List<Integer> output = List.of(1, 2, 3, 4, 5).stream()
@@ -760,7 +760,7 @@ List<Integer> output = List.of(1, 2, 3, 4, 5).stream()
         .toList();
 ~~~
 
-Unit test nên assert:
+A unit test should assert:
 
 ~~~java
 if (!output.equals(List.of(10, 30, 50))) {
@@ -768,70 +768,70 @@ if (!output.equals(List.of(10, 30, 50))) {
 }
 ~~~
 
-Không assert “filter đã được gọi đúng năm lần và map đúng ba lần” trừ khi ứng dụng tự đặt và bảo đảm một hợp đồng độc lập ở tầng cụ thể khác. Những invocation counts không phải sản phẩm chính của Stream pipeline và có thể nhạy cảm với implementation/short-circuit.
+Do not assert "filter was called exactly five times and map exactly three times" unless the application defines and guarantees an independent contract at another specific layer. Invocation counts are not the primary product of a Stream pipeline and can vary with implementation/short-circuiting.
 
-### Kiểm thử parallel
+### Testing Parallel Pipelines
 
-Khi chạy pipeline ở dạng parallel, kiểm tra:
-- Kết quả phần tử/tổng đúng.
-- Có hay không yêu cầu encounter order và terminal operation có giữ order theo contract không.
-- Mapper/predicate không phụ thuộc mutable shared state.
-- Không có mutation nguồn trong khi traversal.
-- Nếu có side effects bên ngoài, chúng đã được quản lý bằng cơ chế thích hợp, không dựa vào timing của các stages.
+When running a pipeline in parallel, verify:
+- Element/sum results are right.
+- Whether encounter order is required and whether the terminal operation preserves order per contract.
+- Mappers/predicates do not depend on mutable shared state.
+- No source mutation occurs during traversal.
+- If external side effects exist, they are managed appropriately without relying on stage timing.
 
-### Benchmark
+### Benchmarking
 
-Không benchmark chỉ bằng số lượng log hoặc thời gian khai báo `stream().map(...)`. Chạy workload qua terminal operation và đánh giá data size, allocation, contention, cost của `sorted`/`distinct`, ordered vs unordered semantics. Khi cần benchmark nghiêm túc, dùng phương pháp đo JIT warmup và công cụ như JMH được duy trì, thay vì suy luận từ một lần `System.nanoTime`.
+Never benchmark solely by log counts or time to declare `stream().map(...)`. Run the workload through a terminal operation and evaluate data size, allocations, contention, `sorted`/`distinct` cost, and ordered vs. unordered semantics. For serious benchmarking, use JIT warmup methodology and maintained tools like JMH rather than drawing conclusions from a single `System.nanoTime`.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**Bài 1 — Lười thực thi.** Tạo `Stream.of(1,2,3).map(...)` có bộ đếm `AtomicInteger` nhưng không có terminal. Dự đoán bộ đếm và giải thích vì sao.
+**Exercise 1 — Lazy execution.** Create `Stream.of(1,2,3).map(...)` with an `AtomicInteger` counter and no terminal. Predict the counter value and explain why.
 
-**Bài 2 — count và peek.** Với `List.of("A","B","C").stream().peek(System.out::println).count()`, vì sao không được cam kết ba dòng `peek` sẽ xuất hiện? Kết quả `count` phải là gì?
+**Exercise 2 — `count` and `peek`.** For `List.of("A","B","C").stream().peek(System.out::println).count()`, why can't you promise three `peek` lines will print? What must `count` return?
 
-**Bài 3 — Short-circuit.** Cho `anyMatch` tìm số âm trong `Stream.of(5,3,-1,8)`. Điều gì là contract của kết quả? Vì sao không nên assert chính xác số lần predicate được gọi trong mọi pipeline?
+**Exercise 3 — Short-circuit.** Use `anyMatch` to find a negative number in `Stream.of(5,3,-1,8)`. What is the result's contract? Why shouldn't you assert exact predicate call counts across all pipelines?
 
-**Bài 4 — Parallel map order.** Một ordered source được xử lý bằng `parallel().map(x -> x*2).toList()`. Hãy giải thích vì sao result có thứ tự nhưng log trong mapper có thể xuất hiện theo thứ tự khác.
+**Exercise 4 — Parallel map order.** An ordered source is processed by `parallel().map(x -> x*2).toList()`. Explain why the result is ordered yet logs inside the mapper can appear out of order.
 
-**Bài 5 — Non-interference.** Sửa đoạn `list.stream().forEach(x -> list.add(x))` để tạo một danh sách kết quả mới mà không đụng vào source trong traversal.
+**Exercise 5 — Non-interference.** Fix `list.stream().forEach(x -> list.add(x))` to produce a new result list without touching the source during traversal.
 
-**Bài 6 — Bộ đếm atomics.** Dùng `AtomicInteger` trong parallel `map` để đánh số element. Vì sao có thể không mất lượt tăng mà vẫn gắn số thứ tự sai so với encounter order?
+**Exercise 6 — Atomic counter.** Use `AtomicInteger` inside parallel `map` to number elements. Why might it lose no increments yet still assign indices inconsistent with encounter order?
 
-**Bài 7 — collect vs forEach.** Sửa `parallelStream().forEach(result::add)` với `result` là `ArrayList` thành pipeline trả về List kết quả. Nếu cần một mutable `ArrayList` đúng kiểu, dùng collector nào?
+**Exercise 7 — `collect` vs. `forEach`.** Replace `parallelStream().forEach(result::add)` where `result` is an `ArrayList` with a pipeline returning a result List. If you specifically need a mutable `ArrayList`, which collector do you use?
 
-**Bài 8 — Thứ tự terminal action.** So sánh `parallelStream().forEach(System.out::println)` và `parallelStream().forEachOrdered(System.out::println)`. Phần nào được bảo đảm thứ tự, phần nào không?
+**Exercise 8 — Terminal action order.** Compare `parallelStream().forEach(System.out::println)` and `parallelStream().forEachOrdered(System.out::println)`. Which parts have guaranteed order and which do not?
 
-**Bài 9 — I/O stream.** Viết `try-with-resources` cho `Files.lines(path)`; dùng terminal `count` rồi bảo đảm resource được đóng cả khi exception phát sinh.
+**Exercise 9 — I/O stream.** Write `try-with-resources` for `Files.lines(path)`; use terminal `count` and ensure the resource closes even if an exception occurs.
 
-**Bài 10 — Test đáng tin.** Viết test chỉ kiểm tra `output.equals(List.of(...))` cho pipeline filter/map. Giải thích vì sao số lần `peek` không phải điều kiện pass.
+**Exercise 10 — Reliable test.** Write a test asserting only `output.equals(List.of(...))` for a filter/map pipeline. Explain why `peek` counts are not a pass criterion.
 
-**Bài 11 — Công cụ quan sát.** Nếu cần đếm số request gửi sang remote API, bạn nên instrument ở `peek` hay tại boundary thực sự gửi request? Làm thế nào để phân biệt attempt, success và committed result?
+**Exercise 11 — Observability tools.** If you need to count requests sent to a remote API, should you instrument in `peek` or at the boundary actually sending the request? How do you distinguish attempts, successes, and committed results?
 
-**Bài 12 — Bài toán thiết kế.** Một hệ thống muốn chạy song song để tính tổng giá trị order và cập nhật DB cho từng order. Hãy tách phần calculation thuần bằng Stream từ phần persistence có transaction/retry rõ ràng. Vì sao gộp cả hai vào `map` hoặc `peek` dễ gây khó kiểm soát?
+**Exercise 12 — Design problem.** A system wants to run in parallel to sum order values and update a DB for each order. Separate the pure Stream calculation from the persistence step with clear transactions/retries. Why is merging both into `map` or `peek` hard to control?
 
-## 23. Tổng kết
+## 23. Summary
 
-- **Stream pipeline là mô tả tính toán lazy**, không phải bản ghi từng bước chắc chắn xảy ra.
-- Tài liệu Stream cho phép **tối ưu hóa và loại bỏ stages** khi giữ nguyên kết quả chính. `count()` trên nguồn biết kích thước là ví dụ quan trọng.
-- **`peek` dành chủ yếu cho debug**. Nó không là audit hook, validation hook hay cơ chế điều phối side effects đáng tin.
-- **Short-circuiting** có thể khiến các phần tử không được xử lý bởi callbacks phía sau; không dựa vào số lần gọi callback để xác định nghiệp vụ.
-- **Parallel streams** không bảo đảm thứ tự/thời điểm/thread chạy intermediate actions; kết quả có encounter order không biến side-effect logs thành ordered logs.
-- **`forEachOrdered` bảo đảm thứ tự terminal action** khi nguồn có encounter order, không bảo đảm mọi upstream side effects cùng thứ tự.
-- **Non-interference và statelessness** là yêu cầu nền tảng cho behavioral parameters. `AtomicInteger` không sửa được mọi sai lệch do thứ tự scheduling.
-- Dùng **`collect`, `toList`, `reduce`, `sum`, `count`** khi mục tiêu là dữ liệu; chọn vòng lặp hoặc quy trình xử lý tường minh khi side effect là mục tiêu chính.
-- Stream từ file/channel thường cần **try-with-resources**; terminal operation không thay thế quản lý resource.
-- Test **kết quả được API bảo đảm**, không test số dòng `peek` hay thread names như một phần contract.
-- Các khái niệm này vẫn là kiến thức Java hiện hành. Ví dụ dùng Java 17+; khi dùng `List.of`, `toList` hay `String.isBlank/strip`, cần giữ đúng baseline JDK.
+- **A Stream pipeline is a lazy computation description**, not a guaranteed step-by-step execution record.
+- Stream documentation permits **optimizing and eliding stages** when the primary result is unchanged. `count()` on sized sources is a prime example.
+- **`peek` is primarily for debugging**. It is not an audit hook, validation hook, or reliable side-effect orchestrator.
+- **Short-circuiting** can prevent elements from reaching downstream callbacks; do not rely on callback counts to drive business logic.
+- **Parallel streams** make no guarantees on order, timing, or threads for intermediate actions; an encounter-ordered result does not turn side-effect logs into ordered logs.
+- **`forEachOrdered` guarantees terminal action order** when the source has encounter order, not uniform ordering for all upstream side effects.
+- **Non-interference and statelessness** are foundational requirements for behavioral parameters. `AtomicInteger` does not fix scheduling-order discrepancies.
+- Use **`collect`, `toList`, `reduce`, `sum`, `count`** when data is the goal; choose a loop or explicit workflow when side effects are the primary objective.
+- Streams from files/channels normally require **try-with-resources**; terminal operations do not replace resource management.
+- Test **API-guaranteed results**, not `peek` line counts or thread names as part of a contract.
+- These concepts remain current Java knowledge. Examples use Java 17+; when using `List.of`, `toList`, or `String.isBlank/strip`, preserve the matching JDK baseline.
 
-## 24. Tài liệu chính thức còn áp dụng
+## 24. Authoritative Documentation Still Applicable
 
 1. Java SE 25 API — `Stream`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
-2. Java SE 25 API — `java.util.stream` package, mục **Non-interference**, **Stateless behaviors**, **Side-effects**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
-3. Java SE 17 API — `Stream.count()`, `Stream.peek()` và `forEachOrdered()`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html
+2. Java SE 25 API — `java.util.stream` package, sections **Non-interference**, **Stateless behaviors**, **Side-effects**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
+3. Java SE 17 API — `Stream.count()`, `Stream.peek()`, and `forEachOrdered()`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html
 4. Java SE 17 API — `Collectors`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html
 5. Java SE 17 API — `BaseStream`, `close()`, `onClose()`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/BaseStream.html
 6. Java SE 17 API — `Files.lines(Path)`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html
 7. Java SE 17 API — `AtomicInteger`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html
-8. Java SE 17 API — `List` và tính chất `Stream.toList()`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html
+8. Java SE 17 API — `List` and `Stream.toList()` properties: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html
 
-Khi xem xét một Stream pipeline thực tế, hãy xác định trước **điều gì thuộc kết quả/hành vi được API hứa** và **điều gì chỉ là dấu vết phụ của một kế hoạch thực thi**. Chính sự phân biệt này giúp code đúng, dễ bảo trì và ít bất ngờ khi đổi JDK, tăng dữ liệu hoặc chuyển sang parallel execution.
+When reviewing a real-world Stream pipeline, first identify **what belongs to the API-promised result/behavior** and **what is merely a side trace of an execution plan**. That distinction keeps code correct, maintainable, and free of surprises when upgrading JDKs, scaling data, or enabling parallel execution.

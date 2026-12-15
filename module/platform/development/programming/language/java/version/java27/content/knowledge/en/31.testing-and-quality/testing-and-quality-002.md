@@ -1,26 +1,26 @@
-# JUnit, assertion và vòng đời fixture
+# JUnit, Assertions, and Fixture Lifecycle
 
-Một bài kiểm thử tự động có giá trị khi nó **phát hiện hành vi sai**, mô tả đúng hợp đồng của chương trình và cho kết quả lặp lại được. Chỉ chạy một method rồi không có kiểm tra nào không chứng minh được tính đúng đắn. Ngược lại, một bộ kiểm thử phụ thuộc đồng hồ thật, dữ liệu được chia sẻ hoặc thứ tự chạy có thể thất bại ngẫu nhiên dù logic nghiệp vụ không đổi.
+An automated test is valuable when it **catches incorrect behavior**, accurately describes the program's contract, and produces repeatable results. Merely calling a method without any checks proves nothing about correctness. Conversely, a test suite that depends on the real clock, shared mutable data, or execution order can fail randomly even when business logic has not changed.
 
-Trong hệ sinh thái Java, **JUnit** là nền tảng phổ biến để viết và chạy kiểm thử. Bài học này tập trung vào ba thành phần gắn kết chặt chẽ:
+In the Java ecosystem, **JUnit** is the standard foundation for writing and running tests. This lesson focuses on three closely connected components:
 
-1. **JUnit Jupiter:** các annotation và API dùng để mô tả test, tổ chức quá trình thực thi và tích hợp công cụ build.
-2. **Assertions:** những phép xác nhận *kết quả thực tế* có khớp *kỳ vọng* hay không, kể cả ngoại lệ, thời gian chạy và trạng thái của đối tượng.
-3. **Test fixture lifecycle:** cách chuẩn bị, cách ly và dọn dẹp dữ liệu/tài nguyên trước và sau mỗi test hoặc mỗi nhóm test.
+1. **JUnit Jupiter:** the annotations and APIs used to describe tests, organize execution, and integrate with build tools.
+2. **Assertions:** checks verifying whether *actual results* match *expectations*, including exceptions, execution duration, and object state.
+3. **Test fixture lifecycle:** how data and resources are prepared, isolated, and cleaned up before and after each test or group of tests.
 
-Bài học thuộc chương **Kiểm thử và chất lượng** của module **JAVA_VERSION_JAVA27 – Java 27 và các kiến thức liên quan**. Nội dung sử dụng **JUnit Jupiter 6.1.3**, một bản phát hành ổn định hiện hành phù hợp với JDK 27 (JUnit 6 yêu cầu Java 17 trở lên), cùng API Java SE 27. JUnit là **thư viện bên ngoài JDK**: nó không xuất hiện chỉ vì dự án được cấu hình Java 27. Theo yêu cầu sử dụng kiến thức còn phù hợp, các ví dụ mới không dựa vào cơ chế JUnit 4 `@RunWith`, `@Before`, `@After` hay JUnit Vintage.
+This lesson belongs to the **Testing and Quality** chapter of the **JAVA_VERSION_JAVA27 – Java 27 and Related Knowledge** module. The content uses **JUnit Jupiter 6.1.3**, a current stable release compatible with JDK 27 (JUnit 6 requires Java 17 or later), alongside Java SE 27 APIs. JUnit is an **external library outside the JDK**: it does not appear simply because a project is configured for Java 27. Following the requirement to use relevant modern practices, new examples do not rely on JUnit 4 mechanisms such as `@RunWith`, `@Before`, `@After`, or JUnit Vintage.
 
-## 1. JUnit Platform, Jupiter và Vintage khác nhau như thế nào?
+## 1. How Do JUnit Platform, Jupiter, and Vintage Differ?
 
-JUnit hiện đại có ba thành phần thường thấy:
+Modern JUnit has three commonly seen components:
 
-| Thành phần | Vai trò | Nên dùng trong dự án Java 27 mới? |
+| Component | Role | Use in New Java 27 Projects? |
 | --- | --- | --- |
-| **JUnit Platform** | Phát hiện, điều phối và khởi chạy các test engines; tích hợp IDE, Maven, Gradle | **Có** |
-| **JUnit Jupiter** | API viết test (`@Test`, `@BeforeEach`, `Assertions`...) và Jupiter test engine | **Có** |
-| **JUnit Vintage** | Engine tương thích để chạy test JUnit 3/4 khi đang chuyển đổi | **Không dùng làm nền tảng test mới**; chỉ cân nhắc tạm thời khi migration |
+| **JUnit Platform** | Discovers, coordinates, and launches test engines; integrates with IDEs, Maven, and Gradle | **Yes** |
+| **JUnit Jupiter** | Test-writing API (`@Test`, `@BeforeEach`, `Assertions`, etc.) and the Jupiter test engine | **Yes** |
+| **JUnit Vintage** | Compatibility engine for running JUnit 3/4 tests during migration | **Do not use for new test foundations**; consider only temporarily during migration |
 
-Luồng chạy:
+Execution flow:
 
 ```text
     src/test/java (Jupiter tests)
@@ -45,17 +45,17 @@ Luồng chạy:
        Test results / reports
 ```
 
-Các import trong mã kiểm thử thường nằm trong `org.junit.jupiter.api`, không phải `org.junit.Test` hoặc `org.junit.Assert` của JUnit 4.
+Imports in test code typically come from `org.junit.jupiter.api`, not `org.junit.Test` or `org.junit.Assert` from JUnit 4.
 
-**Cần phân biệt:** JUnit 6.1.3 yêu cầu **Java 17+ khi chạy chính JUnit**, nhưng điều đó không bắt buộc application code phải sử dụng tính năng ngôn ngữ Java 17. Với module Java 27, chọn một JDK/toolchain hỗ trợ `--release 27` và cấu hình build tương ứng.
+**Distinction to keep in mind:** JUnit 6.1.3 requires **Java 17+ to run JUnit itself**, but that does not force application code to target Java 17 language features. For a Java 27 module, choose a JDK/toolchain that supports `--release 27` and configure the build accordingly.
 
-## 2. Cài đặt dependency và chạy test với Gradle hoặc Maven
+## 2. Installing Dependencies and Running Tests with Gradle or Maven
 
-Để mọi đoạn mã `@Test` được IDE và build tool nhận ra, phải có **JUnit Jupiter API và test engine** tương thích trên test classpath/module path.
+For `@Test` code to be recognized by IDEs and build tools, a compatible **JUnit Jupiter API and test engine** must be on the test classpath/module path.
 
 ### 2.1. Gradle Kotlin DSL (`build.gradle.kts`)
 
-Ví dụ dùng JUnit BOM để đồng bộ phiên bản artifacts:
+Example using the JUnit BOM to align artifact versions:
 
 ```kotlin
 plugins {
@@ -79,19 +79,19 @@ tasks.test {
 }
 ```
 
-`useJUnitPlatform()` giúp Gradle chạy tests trên JUnit Platform. BOM giữ các JUnit dependencies tương thích. `junit-jupiter` là artifact gộp API, engine và phần hỗ trợ cần thiết theo dependency metadata của JUnit; `junit-platform-launcher` hỗ trợ việc khởi chạy ổn định từ build tools/IDE.
+`useJUnitPlatform()` tells Gradle to run tests on the JUnit Platform. The BOM keeps JUnit dependencies compatible. `junit-jupiter` is the aggregator artifact pulling in the API, engine, and required support per JUnit dependency metadata; `junit-platform-launcher` supports reliable launching from build tools and IDEs.
 
-Chạy:
+Run:
 
 ```shell
 ./gradlew test
 ```
 
-Trên Windows, dùng wrapper phù hợp: `gradlew.bat test`. Đây là **lệnh dành cho người học**, không phải kết quả đã chạy trong bước biên soạn tài liệu.
+On Windows, use the appropriate wrapper: `gradlew.bat test`. This is a **command for learners**, not output executed while authoring this documentation.
 
 ### 2.2. Maven (`pom.xml`)
 
-Ví dụ khai báo BOM, JUnit Jupiter và Maven Surefire để test Java 27:
+Example declaring the BOM, JUnit Jupiter, and Maven Surefire for testing Java 27:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -145,15 +145,15 @@ Ví dụ khai báo BOM, JUnit Jupiter và Maven Surefire để test Java 27:
 </project>
 ```
 
-`Surefire` từ dòng 3.0.0 trở lên hỗ trợ JUnit 6 theo yêu cầu hiện hành; phiên bản 3.5.4 ở đây là **ví dụ cấu hình**, không phải tuyên bố bản Maven plugin mới nhất. Với Gradle/Maven hoặc framework có dependency management riêng, sử dụng versions tương thích được nhóm dự án duyệt. Không cần khai báo cả hai build systems trong cùng dự án.
+`Surefire` 3.0.0 and above supports JUnit 6 under current requirements; version 3.5.4 here is an **example configuration**, not a claim of being the latest Maven plugin release. In Gradle/Maven or frameworks with their own dependency management, use compatible versions approved by your project team. You do not declare both build systems in the same project.
 
-Chạy:
+Run:
 
 ```shell
 mvn test
 ```
 
-### 2.3. Cấu trúc source thông dụng
+### 2.3. Standard Source Layout
 
 ```text
 src/
@@ -164,14 +164,14 @@ src/
     java/
       example/pricing/InvoiceCalculatorTest.java
     resources/
-      ... dữ liệu kiểm thử riêng ...
+      ... dedicated test data ...
 ```
 
-Mã ứng dụng nằm trong `src/main/java`, mã test trong `src/test/java`; `@Test` thông thường không cần nằm trong artifact production. Khi chạy test trong IDE, bảo đảm IDE sử dụng cùng JDK và dependency resolution với build tool.
+Application code lives in `src/main/java` and test code in `src/test/java`; `@Test` code normally does not belong in production artifacts. When running tests in an IDE, make sure the IDE uses the same JDK and dependency resolution as the build tool.
 
-## 3. Một test nhỏ nhất và mô hình Arrange–Act–Assert
+## 3. A Minimal Test and the Arrange–Act–Assert Pattern
 
-`@Test` đánh dấu một method làm test case trong JUnit Jupiter:
+`@Test` marks a method as a test case in JUnit Jupiter:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -180,87 +180,87 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class ArithmeticTest {
     @Test
     void addingTwoNumbersProducesTheirSum() {
-        // Arrange: chuẩn bị đầu vào.
+        // Arrange: prepare inputs.
         int first = 2;
         int second = 3;
 
-        // Act: gọi mã cần kiểm tra.
+        // Act: invoke the code under test.
         int actual = Math.addExact(first, second);
 
-        // Assert: xác minh kết quả quan sát được.
+        // Assert: verify the observable result.
         assertEquals(5, actual);
     }
 }
 ```
 
-Ba bước thường dùng là **AAA**:
+The three common steps are **AAA**:
 
-1. **Arrange:** thiết lập fixture và đầu vào, chuẩn bị dependencies cần thiết.
-2. **Act:** kích hoạt một hành vi nghiệp vụ.
-3. **Assert:** kiểm tra kết quả, lỗi hoặc side effect được yêu cầu.
+1. **Arrange:** set up the fixture and inputs, and prepare required dependencies.
+2. **Act:** trigger one business behavior.
+3. **Assert:** verify the required result, error, or side effect.
 
-Không phải mọi test phải có ba comment AAA, nhưng tư duy tách ba bước giúp nhận ra test đang kiểm tra **điều gì**. Tên method nên mô tả hành vi, ví dụ `rejectsNegativeQuantity`, thay vì `test1`.
+Not every test needs three AAA comments, but thinking in terms of separating the three steps clarifies **what** the test is verifying. Method names should describe behavior, e.g., `rejectsNegativeQuantity` rather than `test1`.
 
-### 3.1. Assertions phải kiểm tra hợp đồng cụ thể
+### 3.1. Assertions Must Verify a Concrete Contract
 
-Ví dụ kém:
+Poor example:
 
 ```java
 @Test
 void badExample() {
     calculator.total(price, quantity, shipping);
-    // Không assertion, không kiểm tra hành vi hoặc kết quả.
+    // No assertion, no verification of behavior or outcome.
 }
 ```
 
-Test trên chỉ phát hiện một số exception không mong đợi. Nếu hợp đồng yêu cầu giá tiền chính xác, phải kiểm tra **giá trị**, hoặc nếu chỉ muốn khẳng định không ném exception thì dùng `assertDoesNotThrow(...)` và đặt tên test đúng ý nghĩa.
+The test above only catches certain unexpected exceptions. If the contract requires an exact monetary total, verify the **value**; or if you only intend to assert that no exception is thrown, use `assertDoesNotThrow(...)` and name the test accordingly.
 
-### 3.2. Lỗi assertion giúp xác định regression
+### 3.2. Assertion Failures Help Pinpoint Regressions
 
-`assertEquals(expected, actual)` thất bại khi hai giá trị không bằng nhau theo phép so sánh mà assertion áp dụng. Tổ chức thông thường là **expected trước, actual sau**; JUnit báo ra giá trị kỳ vọng/thực tế, thuận tiện đọc báo cáo CI.
+`assertEquals(expected, actual)` fails when the two values are not equal under the assertion's comparison rules. The standard convention is **expected first, actual second**; JUnit reports expected/actual values clearly for reading CI reports.
 
-## 4. Các assertion thông dụng trong JUnit Jupiter
+## 4. Common Assertions in JUnit Jupiter
 
-Các phương thức tập trung ở `org.junit.jupiter.api.Assertions`:
+Assertion methods are centered in `org.junit.jupiter.api.Assertions`:
 
-| Assertion | Dùng để kiểm tra | Ví dụ ngắn |
+| Assertion | Used to Verify | Short Example |
 | --- | --- | --- |
-| `assertEquals(expected, actual)` | Giá trị bằng nhau | `assertEquals(42, result)` |
-| `assertNotEquals(a, b)` | Giá trị khác nhau | `assertNotEquals("", name)` |
-| `assertTrue(condition)` | Điều kiện đúng | `assertTrue(total.signum() >= 0)` |
-| `assertFalse(condition)` | Điều kiện sai | `assertFalse(items.isEmpty())` |
-| `assertNull(value)` | Giá trị `null` | `assertNull(missing)` |
-| `assertNotNull(value)` | Giá trị khác `null` | `assertNotNull(customer)` |
-| `assertSame(expected, actual)` | Cùng **object identity** | `assertSame(singleton, resolved)` |
-| `assertNotSame(a, b)` | Khác **object identity** | `assertNotSame(first, second)` |
-| `assertArrayEquals(expected, actual)` | Nội dung mảng bằng nhau | `assertArrayEquals(new int[]{1}, values)` |
-| `assertIterableEquals(expected, actual)` | Phần tử theo thứ tự tương ứng | `assertIterableEquals(List.of(1, 2), result)` |
-| `assertInstanceOf(Type.class, value)` | Thuộc kiểu được mong đợi | `assertInstanceOf(Number.class, value)` |
-| `assertThrows(Type.class, code)` | Ném exception thuộc kiểu hoặc subtype mong đợi | `assertThrows(IllegalArgumentException.class, action)` |
-| `assertThrowsExactly(Type.class, code)` | Ném **đúng kiểu** exception | `assertThrowsExactly(IllegalStateException.class, action)` |
-| `assertDoesNotThrow(code)` | Không ném exception | `assertDoesNotThrow(service::refresh)` |
-| `assertAll(heading, executables...)` | Nhóm nhiều assertions | `assertAll("invoice", ...)` |
-| `assertTimeout(duration, executable)` | Thời gian thực thi không vượt mục tiêu | `assertTimeout(Duration.ofSeconds(2), action)` |
+| `assertEquals(expected, actual)` | Values are equal | `assertEquals(42, result)` |
+| `assertNotEquals(a, b)` | Values differ | `assertNotEquals("", name)` |
+| `assertTrue(condition)` | Condition is true | `assertTrue(total.signum() >= 0)` |
+| `assertFalse(condition)` | Condition is false | `assertFalse(items.isEmpty())` |
+| `assertNull(value)` | Value is `null` | `assertNull(missing)` |
+| `assertNotNull(value)` | Value is non-`null` | `assertNotNull(customer)` |
+| `assertSame(expected, actual)` | Same **object identity** | `assertSame(singleton, resolved)` |
+| `assertNotSame(a, b)` | Different **object identity** | `assertNotSame(first, second)` |
+| `assertArrayEquals(expected, actual)` | Array contents are equal | `assertArrayEquals(new int[]{1}, values)` |
+| `assertIterableEquals(expected, actual)` | Elements in matching order | `assertIterableEquals(List.of(1, 2), result)` |
+| `assertInstanceOf(Type.class, value)` | Instance of expected type | `assertInstanceOf(Number.class, value)` |
+| `assertThrows(Type.class, code)` | Throws exception of expected type or subtype | `assertThrows(IllegalArgumentException.class, action)` |
+| `assertThrowsExactly(Type.class, code)` | Throws **exact** exception type | `assertThrowsExactly(IllegalStateException.class, action)` |
+| `assertDoesNotThrow(code)` | Throws no exception | `assertDoesNotThrow(service::refresh)` |
+| `assertAll(heading, executables...)` | Groups multiple assertions | `assertAll("invoice", ...)` |
+| `assertTimeout(duration, executable)` | Execution time does not exceed target | `assertTimeout(Duration.ofSeconds(2), action)` |
 
-Các đoạn trong cột cuối là **snippets**; một số biến/method như `result` hay `action` phải được khai báo trong test thực tế.
+The expressions in the last column are **snippets**; variables/methods like `result` or `action` must be declared in real tests.
 
-### 4.1. Value equality khác identity
+### 4.1. Value Equality vs. Object Identity
 
-`assertEquals` dùng so sánh **giá trị** theo loại dữ liệu; `assertSame` kiểm tra hai tham chiếu trỏ vào **cùng đối tượng**.
+`assertEquals` checks **value** equality according to the data type; `assertSame` checks whether two references point to the **same object**.
 
 ```java
 String first = new String("hello");
 String second = new String("hello");
 
-assertEquals(first, second);     // PASS: nội dung bằng nhau.
-assertNotSame(first, second);    // PASS: hai object khác nhau.
+assertEquals(first, second);     // PASS: contents are equal.
+assertNotSame(first, second);    // PASS: two distinct objects.
 ```
 
-Không dùng `assertSame` để kiểm tra hai `record`/DTO có dữ liệu bằng nhau nếu nghiệp vụ không yêu cầu dùng chung instance.
+Do not use `assertSame` to check whether two `record`/DTO instances hold equal data unless business rules require sharing the same instance.
 
-### 4.2. So sánh `BigDecimal` và số thực
+### 4.2. Comparing `BigDecimal` and Floating-Point Numbers
 
-`BigDecimal.equals` xét cả **giá trị và scale**. Vì thế:
+`BigDecimal.equals` compares both **value and scale**. Therefore:
 
 ```java
 import java.math.BigDecimal;
@@ -268,23 +268,23 @@ import java.math.BigDecimal;
 BigDecimal a = new BigDecimal("10.0");
 BigDecimal b = new BigDecimal("10.00");
 
-assertNotEquals(a, b);                    // Khác scale.
-assertEquals(0, a.compareTo(b));          // Bằng nhau về giá trị số.
+assertNotEquals(a, b);                    // Different scale.
+assertEquals(0, a.compareTo(b));          // Numerically equal.
 ```
 
-Với tiền, cách kiểm tra phụ thuộc **hợp đồng scale**: nếu API yêu cầu luôn hai chữ số thập phân, `assertEquals` với `"10.00"` là hợp lý; nếu chỉ cần giá trị toán học, dùng `compareTo`.
+For money, the check depends on the **scale contract**: if the API promises always two decimal places, `assertEquals` with `"10.00"` makes sense; if only numeric value matters, use `compareTo`.
 
-Với `double`/`float` tính toán gần đúng, cân nhắc overload có **delta/tolerance**:
+For approximate `double`/`float` calculations, consider the overload with **delta/tolerance**:
 
 ```java
 assertEquals(0.3, 0.1 + 0.2, 1e-9);
 ```
 
-Không ép mọi phép tính số thực sang phép bằng tuyệt đối khi rounding là thành phần của thuật toán.
+Do not force every floating-point computation into exact equality when rounding is inherent to the algorithm.
 
-## 5. Kiểm thử ngoại lệ với `assertThrows` và `assertThrowsExactly`
+## 5. Testing Exceptions with `assertThrows` and `assertThrowsExactly`
 
-Kiểm thử đường lỗi là một phần quan trọng của hợp đồng:
+Testing failure paths is a vital part of the contract:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -309,7 +309,7 @@ class ValidationTest {
 }
 ```
 
-`assertThrows(IllegalArgumentException.class, ...)` chấp nhận `IllegalArgumentException` **hoặc subclass** của nó. Nếu hợp đồng yêu cầu **chính xác** kiểu exception:
+`assertThrows(IllegalArgumentException.class, ...)` accepts `IllegalArgumentException` **or any subclass** of it. If the contract requires the **exact** exception type:
 
 ```java
 IllegalArgumentException ex = assertThrowsExactly(
@@ -317,9 +317,9 @@ IllegalArgumentException ex = assertThrowsExactly(
         () -> validateQuantity(-1));
 ```
 
-Với JUnit 6/Jupiter, cả hai method **trả đối tượng exception** đã bắt để kiểm tra `message`, `cause` hoặc các thuộc tính nghiệp vụ.
+In JUnit 6/Jupiter, both methods **return the caught exception object** so you can inspect its `message`, `cause`, or domain properties.
 
-### 5.1. Không nhầm failure message với exception message
+### 5.1. Do Not Confuse the Failure Message with the Exception Message
 
 ```java
 assertThrows(
@@ -328,20 +328,20 @@ assertThrows(
         "Expected a validation failure");
 ```
 
-Chuỗi cuối là **message hiển thị nếu assertion thất bại**, không phải nội dung bắt buộc của exception. Muốn kiểm tra `exception.getMessage()`, dùng một assertion riêng.
+The trailing string is the **message displayed if the assertion fails**, not the required text of the thrown exception. To verify `exception.getMessage()`, use a separate assertion.
 
-### 5.2. Chỉ đặt thao tác dự kiến ném lỗi trong lambda
+### 5.2. Put Only the Operation Expected to Throw Inside the Lambda
 
-Không nên:
+Avoid:
 
 ```java
 assertThrows(IllegalArgumentException.class, () -> {
-    prepareExternalData();  // Có thể ném cùng loại lỗi.
-    validateQuantity(-1);  // Đối tượng cần kiểm tra.
+    prepareExternalData();  // Could throw the same exception type.
+    validateQuantity(-1);  // The operation actually under test.
 });
 ```
 
-Nếu phần chuẩn bị cũng có thể ném `IllegalArgumentException`, test có thể **pass vì lỗi sai vị trí**. Hãy đặt setup riêng và lambda ngắn:
+If setup can also throw `IllegalArgumentException`, the test may **pass because of an error in the wrong place**. Keep setup outside and the lambda short:
 
 ```java
 prepareExternalData();
@@ -350,11 +350,11 @@ assertThrowsExactly(
         () -> validateQuantity(-1));
 ```
 
-`prepareExternalData` là method minh họa. Trong unit test tốt, setup thường không cần phụ thuộc I/O ngoài nếu có thể thay bằng một fake/stub.
+`prepareExternalData` is an illustrative method. In good unit tests, setup usually does not need external I/O when a fake/stub can replace it.
 
-## 6. Grouped assertions, lazy messages và số liệu trả về
+## 6. Grouped Assertions, Lazy Messages, and Returned Values
 
-### 6.1. `assertAll` để biết nhiều lỗi trong một lần chạy
+### 6.1. `assertAll` to Report Multiple Failures in One Run
 
 ```java
 record Customer(String name, int age, boolean verified) {}
@@ -367,9 +367,9 @@ assertAll("customer",
         () -> assertTrue(customer.verified()));
 ```
 
-JUnit cố thực hiện các assertions trong nhóm và tổng hợp các failures thông thường thành `MultipleFailuresError`. Điều này hữu ích khi xác minh **một đối tượng kết quả có nhiều trường liên quan**. Không nhóm quá nhiều điều kiện nghiệp vụ độc lập chỉ để giảm số lượng test cases.
+JUnit attempts all assertions in the group and aggregates typical failures into a `MultipleFailuresError`. This is useful when verifying **a single result object with multiple related fields**. Do not lump unrelated business conditions together just to reduce test-case count.
 
-### 6.2. Failure message dạng Supplier
+### 6.2. Failure Messages via Supplier
 
 ```java
 assertEquals(
@@ -378,9 +378,9 @@ assertEquals(
         () -> "Unexpected result count: " + expensiveToFormat(results));
 ```
 
-`Supplier<String>` cho phép **tạo message khi cần**, tránh tính toán chuỗi đắt đỏ trên đường test pass. `expensiveToFormat` và `results` là thành phần giả định.
+`Supplier<String>` lets you **build the message only when needed**, avoiding expensive string formatting on the passing path. `expensiveToFormat` and `results` are hypothetical placeholders.
 
-### 6.3. `assertDoesNotThrow` không thay thế xác minh kết quả
+### 6.3. `assertDoesNotThrow` Does Not Replace Result Verification
 
 ```java
 String normalized = assertDoesNotThrow(
@@ -389,19 +389,19 @@ String normalized = assertDoesNotThrow(
 assertEquals("java", normalized);
 ```
 
-Nếu nghiệp vụ có kết quả quan trọng, nên assert nó, không chỉ xác nhận “không ném lỗi”.
+When a business operation has a meaningful return value, assert on it rather than merely checking that it "does not throw."
 
-## 7. Java `assert` và JUnit assertions là hai cơ chế khác nhau
+## 7. Java `assert` and JUnit Assertions Are Different Mechanisms
 
-Java có từ khóa `assert` của ngôn ngữ:
+Java has the language keyword `assert`:
 
 ```java
 assert count >= 0 : "count must not be negative";
 ```
 
-Java language assertions thường **bị tắt** khi không chạy JVM với `-ea`/`-enableassertions`. Vì vậy một test dùng mỗi `assert expression;` có thể không thực hiện kiểm tra như dự tính khi build/IDE thay đổi cấu hình JVM.
+Java language assertions are normally **disabled** unless the JVM is started with `-ea`/`-enableassertions`. Therefore, a test relying only on `assert expression;` may perform no check at all when build or IDE JVM flags change.
 
-JUnit assertions là các method được chạy khi test method chạy, không phụ thuộc vào cờ `-ea`:
+JUnit assertions are methods executed whenever the test method runs, independent of `-ea`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -409,24 +409,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 assertTrue(count >= 0, "count must not be negative");
 ```
 
-**Khuyến nghị:** Dùng Jupiter `Assertions` để kiểm tra test outcomes. Java `assert` có vai trò riêng trong mã ứng dụng khi nhóm đã chủ động bật và hiểu semantics, nhưng **không** thay thế test assertions trong bộ kiểm thử hiện đại.
+**Recommendation:** Use Jupiter `Assertions` to check test outcomes. Java `assert` has its own role in application code when a team explicitly enables it and understands its semantics, but it does **not** replace test assertions in modern test suites.
 
-## 8. Fixture là gì? Phân biệt chuẩn bị, sử dụng và cleanup
+## 8. What Is a Fixture? Separating Setup, Execution, and Cleanup
 
-**Test fixture** gồm những đối tượng, dữ liệu và tài nguyên cần có để test chạy được:
+A **test fixture** consists of the objects, data, and resources needed for a test to run:
 
-- Một instance service/repository cần kiểm tra.
-- In-memory fake database hoặc collection các bản ghi.
-- File tạm, thư mục tạm, test clock.
-- Mock/fake của HTTP gateway hoặc message publisher.
-- Với integration tests: container, database schema hoặc test server được quản lý.
+- An instance of the service/repository under test.
+- An in-memory fake database or record collection.
+- Temporary files, temporary directories, or a test clock.
+- A mock/fake HTTP gateway or message publisher.
+- For integration tests: a managed container, database schema, or test server.
 
-Một fixture tốt phải **dễ dựng, độc lập, có cơ chế dọn dẹp và không phụ thuộc thứ tự chạy**.
+A good fixture must be **easy to construct, independent, properly cleaned up, and independent of execution order**.
 
-Ví dụ vòng đời mong muốn:
+Example desired lifecycle:
 
 ```text
-         Trước nhóm tests
+         Before test group
              @BeforeAll
                  |
        +---------+-----------+
@@ -441,27 +441,27 @@ Ví dụ vòng đời mong muốn:
              @AfterAll
 ```
 
-Sơ đồ chỉ thể hiện **phạm vi lifecycle**, không phải cam kết hai test sẽ chạy song song hoặc A luôn chạy trước B. Thứ tự methods được JUnit quản lý và không nên trở thành một phụ thuộc nghiệp vụ.
+The diagram illustrates **lifecycle scope**, not a promise that two tests run in parallel or that A always runs before B. Method execution order is managed by JUnit and should never become a business dependency.
 
-## 9. Các annotation điều khiển vòng đời fixture
+## 9. Annotations Controlling Fixture Lifecycle
 
-JUnit Jupiter có bốn lifecycle annotations chính:
+JUnit Jupiter has four primary lifecycle annotations:
 
-| Annotation | Khi nào chạy? | Mục đích thường gặp |
+| Annotation | When Does It Run? | Common Purpose |
 | --- | --- | --- |
-| `@BeforeAll` | Trước các test methods của một test container/class | Chuẩn bị tài nguyên đắt đỏ dùng chung an toàn |
-| `@BeforeEach` | Trước mỗi test method hoặc invocation phù hợp | Tạo fixture **riêng** hoặc reset state |
-| `@AfterEach` | Sau mỗi test method hoặc invocation phù hợp | Đóng tài nguyên thuộc test, dọn side effects |
-| `@AfterAll` | Sau các test methods của container/class | Đóng tài nguyên dùng chung, giải phóng hạ tầng |
+| `@BeforeAll` | Before test methods of a test container/class | Prepare safely shared expensive resources |
+| `@BeforeEach` | Before each test method or matching invocation | Create an **isolated** fixture or reset state |
+| `@AfterEach` | After each test method or matching invocation | Close per-test resources, clean up side effects |
+| `@AfterAll` | After test methods of the container/class | Close shared resources, release infrastructure |
 
-Với `@ParameterizedTest`, mỗi lần chạy với bộ dữ liệu riêng được xem là **một invocation** cho lifecycle: `@BeforeEach` và `@AfterEach` chạy **cho từng bộ tham số**. Với `@RepeatedTest` cũng tương tự. Với `@TestFactory`, callback lifecycle gắn với **method factory**, không tự chạy riêng cho mỗi `DynamicTest` được factory tạo ra.
+With `@ParameterizedTest`, each run with a parameter row counts as **one invocation** for lifecycle purposes: `@BeforeEach` and `@AfterEach` run **for each parameter set**. The same applies to `@RepeatedTest`. With `@TestFactory`, lifecycle callbacks attach to the **factory method**, not automatically to each `DynamicTest` produced by the factory.
 
-### 9.1. Vòng đời điển hình
+### 9.1. Typical Lifecycle
 
 ```text
                   @BeforeAll
                       |
-            Tạo test instance #1
+            Create test instance #1
                       |
                   @BeforeEach
                       |
@@ -469,7 +469,7 @@ Với `@ParameterizedTest`, mỗi lần chạy với bộ dữ liệu riêng đ�
                       |
                   @AfterEach
                       |
-            Tạo test instance #2
+            Create test instance #2
                       |
                   @BeforeEach
                       |
@@ -480,9 +480,9 @@ Với `@ParameterizedTest`, mỗi lần chạy với bộ dữ liệu riêng đ�
                   @AfterAll
 ```
 
-Sơ đồ giả định lifecycle mặc định `PER_METHOD`, với hai test methods được JUnit chạy theo một thứ tự minh họa. Các test methods không được bảo đảm chạy theo thứ tự source code.
+The diagram assumes the default `PER_METHOD` lifecycle, with two test methods executed by JUnit in an illustrative order. Test methods are not guaranteed to execute in source-code order.
 
-### 9.2. `@BeforeAll`/`@AfterAll` mặc định phải là `static`
+### 9.2. `@BeforeAll`/`@AfterAll` Must Be `static` by Default
 
 ```java
 import org.junit.jupiter.api.*;
@@ -490,22 +490,22 @@ import org.junit.jupiter.api.*;
 class CatalogTest {
     @BeforeAll
     static void prepareSharedData() {
-        // Chỉ chuẩn bị dữ liệu immutable hoặc resource dùng chung an toàn.
+        // Prepare only immutable data or safely shared resources.
     }
 
     @AfterAll
     static void releaseSharedData() {
-        // Dọn resource ở mức class nếu đã tạo.
+        // Clean up class-level resources if created.
     }
 
     @BeforeEach
     void prepareEachTest() {
-        // Tạo/đặt lại fixture theo từng test.
+        // Create/reset fixture per test.
     }
 
     @AfterEach
     void cleanEachTest() {
-        // Dọn tài nguyên thuộc test hiện tại.
+        // Clean up resources belonging to the current test.
     }
 
     @Test
@@ -515,13 +515,13 @@ class CatalogTest {
 }
 ```
 
-Các callbacks `@BeforeAll`/`@AfterAll` có thể là **instance methods** nếu test class dùng `@TestInstance(TestInstance.Lifecycle.PER_CLASS)`; quy tắc này được giải thích ở mục 12.
+`@BeforeAll`/`@AfterAll` callbacks can be **instance methods** if the test class uses `@TestInstance(TestInstance.Lifecycle.PER_CLASS)`; this rule is explained in section 12.
 
-Các lifecycle methods không được `private`; JUnit có những quy tắc visibility/parameters riêng. Đối với tests thông thường, nên dùng **package-private** như trên và để framework phát hiện.
+Lifecycle methods must not be `private`; JUnit has specific visibility and parameter rules. For normal tests, use **package-private** visibility as shown above and let the framework discover them.
 
-## 10. Fixture per-test: dùng `@BeforeEach` để reset dữ liệu
+## 10. Per-Test Fixtures: Using `@BeforeEach` to Reset Data
 
-Trong nhiều dự án, mỗi test cần một phiên bản service và bộ dữ liệu độc lập. Ví dụ:
+In many projects, each test needs its own service instance and dataset. Example:
 
 ```java
 import java.util.ArrayList;
@@ -551,22 +551,22 @@ class ShoppingListTest {
 }
 ```
 
-Mỗi test bắt đầu bằng một `ArrayList` mới. Test thứ hai **không** phụ thuộc việc test thứ nhất đã thêm bao nhiêu phần tử, hay thứ tự runner đã chạy chúng.
+Each test starts with a fresh `ArrayList`. The second test **does not** depend on how many items the first test added, or on the order in which the runner executed them.
 
-### 10.1. Khi nào cần `@AfterEach`?
+### 10.1. When Is `@AfterEach` Needed?
 
-Nếu fixture chỉ là `ArrayList` không nắm tài nguyên ngoài, có thể **không cần** `@AfterEach`: GC xử lý object khi không còn reachable. `@AfterEach` hữu ích khi test tạo:
+If a fixture is only an `ArrayList` holding no external resources, you may **not need** `@AfterEach`: GC reclaims the object once unreachable. `@AfterEach` is useful when a test creates:
 
-- File hoặc thư mục do ứng dụng tự quản lý.
-- Socket, server, HTTP client, process hoặc executor cần đóng.
-- Database transaction cần rollback và connection cần trả về pool.
-- Global properties, system clock abstraction hoặc registry có thay đổi phải khôi phục.
+- Application-managed files or directories.
+- Sockets, servers, HTTP clients, processes, or executors that must be closed.
+- Database transactions that need rollback and connections returned to a pool.
+- Global properties, system clock abstractions, or registries whose mutations must be restored.
 
-**Không tạo teardown rỗng chỉ để đủ bốn annotation.** Dọn đúng tài nguyên thực tế, không tự gọi `System.gc()` hoặc chờ thời gian bất kỳ trong cleanup.
+**Do not add empty teardown methods just to include all four annotations.** Clean up real resources only; never call `System.gc()` or insert arbitrary waits in cleanup.
 
-## 11. `PER_METHOD`: lifecycle mặc định và tính độc lập
+## 11. `PER_METHOD`: Default Lifecycle and Independence
 
-JUnit Jupiter mặc định tạo **một test class instance mới trước mỗi test method** (`TestInstance.Lifecycle.PER_METHOD`). Điều này giúp instance fields không tự rò trạng thái từ test này sang test khác:
+By default, JUnit Jupiter creates **a new test class instance before each test method** (`TestInstance.Lifecycle.PER_METHOD`). This keeps instance fields from leaking state from one test to another:
 
 ```java
 import java.util.ArrayList;
@@ -590,31 +590,31 @@ class PerMethodExample {
 }
 ```
 
-Hai tests trên chạy độc lập vì hai giá trị `events` thuộc **hai test instances khác nhau**. Với tài nguyên mutable được cấp từ `static` fields, singleton, database thật hoặc external service, mặc định `PER_METHOD` **không tự cách ly** các đối tượng đó.
+The two tests above run independently because the two `events` lists belong to **two different test instances**. However, for mutable resources held in `static` fields, singletons, real databases, or external services, the default `PER_METHOD` lifecycle **does not automatically isolate** them.
 
-### 11.1. Instance mới có xóa được mọi side effect không?
+### 11.1. Does a New Instance Erase All Side Effects?
 
-Không. Những thứ sau có thể vẫn được chia sẻ:
+No. The following can still be shared:
 
-- `static` state, cache/singleton trong application code.
-- Filesystem, biến môi trường, JVM system properties, locale/timezone mặc định.
-- Database hoặc message broker có dữ liệu chung.
-- Network ports, thread pools, shared external service.
+- `static` state and caches/singletons in application code.
+- The filesystem, environment variables, JVM system properties, and default locale/timezone.
+- A database or message broker containing shared data.
+- Network ports, thread pools, and shared external services.
 
-Thiết kế test isolation phải xét **tài nguyên ở ngoài test instance**, không chỉ annotation lifecycle.
+Test isolation design must account for **resources outside the test instance**, not only lifecycle annotations.
 
-## 12. `PER_CLASS`: một instance cho nhiều tests
+## 12. `PER_CLASS`: One Instance for Multiple Tests
 
-Khi chọn:
+When selected:
 
 ```java
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SharedFixtureTest {
-    // Một instance của SharedFixtureTest phục vụ các tests trong class.
+    // One instance of SharedFixtureTest serves the tests in the class.
 }
 ```
 
-JUnit dùng **cùng một test class instance** cho các test methods trong container đó. Điều này có ích nếu fixture tạo đắt đỏ và được dùng chung an toàn, hoặc muốn khai báo `@BeforeAll`/`@AfterAll` là instance methods:
+JUnit reuses the **same test class instance** across test methods in that container. This helps when a fixture is expensive to create and safe to share, or when you want `@BeforeAll`/`@AfterAll` to be instance methods:
 
 ```java
 import java.util.ArrayList;
@@ -634,7 +634,7 @@ class PerClassExample {
 
     @BeforeEach
     void resetWorkingData() {
-        workingData.clear(); // Rất quan trọng vì instance được dùng lại.
+        workingData.clear(); // Crucial because the instance is reused.
     }
 
     @Test
@@ -656,35 +656,35 @@ class PerClassExample {
 }
 ```
 
-**Đánh đổi:** Nếu test A thay đổi instance fields và test B nhìn thấy state đó, test B có thể phụ thuộc thứ tự chạy. Vì vậy `PER_CLASS` không nên trở thành mặc định toàn dự án chỉ để tránh tạo object rẻ.
+**Trade-off:** If test A mutates instance fields and test B observes that state, test B becomes order-dependent. Therefore `PER_CLASS` should not become a project-wide default just to save cheap object allocations.
 
-### 12.1. Thay đổi default ở cấp dự án
+### 12.1. Changing the Project-Wide Default
 
-JUnit Jupiter cho phép cấu hình:
+JUnit Jupiter supports configuration:
 
 ```properties
 # src/test/resources/junit-platform.properties
 junit.jupiter.testinstance.lifecycle.default = per_method
 ```
 
-`per_method` cũng là mặc định chuẩn; ví dụ chỉ làm rõ ý nghĩa. Có thể đổi thành `per_class`, nhưng nếu IDE và CI dùng defaults khác nhau, tests dễ hoạt động không nhất quán. Nếu cần đổi, cấu hình qua `junit-platform.properties` được quản lý chung trong repository và kiểm tra parallel safety.
+`per_method` is already the standard default; the example simply clarifies the key. You can switch to `per_class`, but if IDEs and CI use different defaults, tests may behave inconsistently. If you change it, manage `junit-platform.properties` in the repository and verify parallel safety.
 
-### 12.2. Parallel execution và shared mutable state
+### 12.2. Parallel Execution and Shared Mutable State
 
-Khi kích hoạt chạy song song, tests `PER_CLASS` có thể cùng nhìn vào mutable instance fields; tests có `static` shared state cũng chịu vấn đề tương tự. Cần chọn một trong những cách:
+When parallel execution is enabled, `PER_CLASS` tests can concurrently access mutable instance fields; tests with `static` shared state suffer the same issue. Choose one of the following strategies:
 
-1. Ưu tiên state bất biến hoặc fixture riêng cho test.
-2. Dùng cơ chế phân tách tài nguyên theo test ID.
-3. Sử dụng cấu hình execution/resource locking của JUnit khi thực sự cần serial hóa.
-4. Chỉ dùng đồng bộ hóa khi test đang kiểm tra concurrency hoặc hạ tầng bắt buộc chia sẻ.
+1. Prefer immutable state or per-test fixtures.
+2. Partition resources by test ID.
+3. Use JUnit's execution/resource locking configuration when serialization is genuinely needed.
+4. Use synchronization only when the test is verifying concurrency or infrastructure requires sharing.
 
-Không giải quyết test race bằng cách thêm `Thread.sleep(...)` để “đợi chắc đã”.
+Never "fix" test races by adding `Thread.sleep(...)` to "wait until it is probably done."
 
-## 13. Cleanup hiện đại: `@TempDir`, `@AutoClose` và `try-with-resources`
+## 13. Modern Cleanup: `@TempDir`, `@AutoClose`, and `try-with-resources`
 
-### 13.1. `@TempDir` tạo thư mục riêng phục vụ test
+### 13.1. `@TempDir` Creates an Isolated Directory per Test
 
-JUnit Jupiter có built-in extension `@TempDir`, có thể cấp `Path`:
+JUnit Jupiter provides the built-in `@TempDir` extension, which can inject a `Path`:
 
 ```java
 import java.nio.file.Files;
@@ -707,13 +707,13 @@ class ExportTest {
 }
 ```
 
-`@TempDir` tạo thư mục tạm cho phạm vi được annotate và **mặc định dọn khi hoàn tất**. Với injection ở test method parameter như trên, mỗi test có thư mục riêng. `@TempDir` cũng có thể dùng ở một số lifecycle parameters và fields; scope có thể rộng hơn khi khai báo chung ở mức class.
+`@TempDir` creates a temporary directory for the annotated scope and **cleans it up automatically by default**. When injected as a test method parameter as above, each test gets its own directory. `@TempDir` can also be used on certain lifecycle parameters and fields; its scope widens when declared at the class level.
 
-Không sử dụng các đường dẫn cố định như `/tmp/shared-test-output` cho mọi tests: file có thể bị xóa hoặc ghi đè khi chạy song song. Không giữ lại các file nhạy cảm trong temporary directory chỉ vì môi trường CI sẽ tự dọn.
+Do not hardcode paths like `/tmp/shared-test-output` across tests: files can be deleted or overwritten during parallel runs. Do not leave sensitive files inside temporary directories merely assuming CI will wipe them later.
 
-### 13.2. `@AutoClose` cho field chứa resource
+### 13.2. `@AutoClose` for Resource Fields
 
-JUnit Jupiter có `@AutoClose` để tự gọi `close()` trên field sau vòng đời phù hợp:
+JUnit Jupiter offers `@AutoClose` to automatically invoke `close()` on a field at the end of the appropriate lifecycle:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -734,13 +734,13 @@ class ExecutorTest {
 }
 ```
 
-Với fixture theo `PER_METHOD`, resource trên được tạo cho một test instance và đóng khi vòng đời của instance đó kết thúc. Field `static` với `@AutoClose` thường có phạm vi class và đóng tại lifecycle tương ứng.
+With a `PER_METHOD` fixture, this resource is created for a single test instance and closed when that instance's lifecycle ends. A `static` field annotated with `@AutoClose` typically has class scope and closes at the matching lifecycle phase.
 
-Không để nhiều resources phụ thuộc nhau mà lại giả định thứ tự đóng của nhiều `@AutoClose` fields trong cùng class là một thứ tự tùy ý do mình mong muốn. Khi phải đóng có thứ tự, hãy viết cleanup có trình tự rõ ràng hoặc đóng trong cùng một `try-with-resources`.
+Do not let multiple dependent resources rely on an arbitrary assumed closing order among multiple `@AutoClose` fields in the same class. When closing order matters, write explicit ordered cleanup or manage them within a single `try-with-resources`.
 
-### 13.3. `try-with-resources` ngay trong test
+### 13.3. `try-with-resources` Directly Inside the Test
 
-Nếu resource chỉ dùng trong một test body, có thể không cần lifecycle callback:
+If a resource is only needed within a single test body, you may not need lifecycle callbacks at all:
 
 ```java
 @Test
@@ -752,11 +752,11 @@ void readsFromStream() throws Exception {
 }
 ```
 
-Một test độc lập tự quản lý resource có phạm vi sử dụng rất rõ; không nên “đẩy hết tài nguyên vào `@BeforeAll`” chỉ vì có lifecycle annotation.
+An independent test that manages its own resource keeps usage scope crystal clear; do not "shove every resource into `@BeforeAll`" just because lifecycle annotations exist.
 
-## 14. `@Nested` và fixture theo bối cảnh
+## 14. `@Nested` and Context-Based Fixtures
 
-`@Nested` cho phép nhóm tests theo bối cảnh nghiệp vụ. Một nested test class (non-static inner class) có thể dùng fixture của outer class và thêm fixture riêng:
+`@Nested` lets you group tests by business context. A nested test class (non-static inner class) shares the outer class's fixture and can add its own setup:
 
 ```java
 import java.util.ArrayList;
@@ -797,13 +797,13 @@ class CartTest {
 }
 ```
 
-Ở nested test, `CartTest.createEmptyCart()` chạy trước callback `addFirstItem()` thuộc inner class. Hai nested tests vẫn có fixture per-method độc lập; không phải test `countIsOne()` thêm phần tử để `firstItemIsTea()` dùng lại.
+In a nested test, `CartTest.createEmptyCart()` runs before the inner class's `addFirstItem()` callback. Both nested tests still receive independent per-method fixtures; `countIsOne()` does not add an item for `firstItemIsTea()` to reuse.
 
-**Không** chọn `@Nested` để tạo chuỗi tests phụ thuộc nhau kiểu “đăng ký → đăng nhập → thanh toán” nếu mỗi bước phải dựa vào side effect của test trước. Với workflow integration thật, gộp các bước thành **một test scenario** với setup/cleanup minh bạch hoặc thiết kế state độc lập.
+**Do not** use `@Nested` to build chained dependent test workflows like "register → login → checkout" where each step relies on side effects from the previous test. For real integration workflows, combine the steps into **one test scenario** with explicit setup/cleanup or design independent state.
 
-## 15. `@ParameterizedTest` và vòng đời mỗi lần gọi
+## 15. `@ParameterizedTest` and Per-Invocation Lifecycle
 
-Parameterized tests giảm việc lặp lại cấu trúc khi cùng một hành vi cần kiểm tra nhiều bộ dữ liệu:
+Parameterized tests reduce duplication when the same behavior must be tested across multiple datasets:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -832,20 +832,20 @@ class QuantityValidationTest {
 }
 ```
 
-JUnit thực thi `@BeforeEach` cho **mỗi invocation** tương ứng từng row; trong lifecycle mặc định `PER_METHOD`, mỗi invocation còn có test instance riêng. Không để một bộ dữ liệu thay đổi `static` cache rồi khiến row tiếp theo phụ thuộc vào nó.
+JUnit executes `@BeforeEach` for **each invocation** corresponding to each row; under the default `PER_METHOD` lifecycle, each invocation also gets its own test instance. Do not allow one parameter row to mutate a `static` cache and make subsequent rows depend on it.
 
-Những nguồn tham số thông dụng:
+Common argument sources:
 
-- `@ValueSource`: các giá trị cùng kiểu như `ints`, `strings`.
-- `@CsvSource`: nhiều giá trị cho một invocation.
-- `@MethodSource`: factory cung cấp arguments, thích hợp với case phức tạp.
-- `@NullSource` và `@EmptySource`: bổ sung case `null` hoặc tập rỗng theo kiểu phù hợp.
+- `@ValueSource`: single values of the same type such as `ints`, `strings`.
+- `@CsvSource`: multiple values per invocation.
+- `@MethodSource`: factory providing arguments, suitable for complex cases.
+- `@NullSource` and `@EmptySource`: add `null` or empty-collection/string cases for compatible types.
 
-JUnit 6 cũng hỗ trợ **parameterized classes**, nhưng phần này tập trung vào API `@ParameterizedTest` đã ổn định; không cần dùng các tính năng thử nghiệm chỉ để có tests tham số hóa.
+JUnit 6 also supports **parameterized classes**, though this section focuses on the established `@ParameterizedTest` API; there is no need to use experimental features simply to parameterize tests.
 
-## 16. Dependency injection sẵn có của JUnit Jupiter
+## 16. Built-In Dependency Injection in JUnit Jupiter
 
-JUnit Jupiter có cơ chế giải quyết tham số cho một số kiểu, ví dụ `TestInfo` và `TestReporter`, hoặc `@TempDir Path`. Không nên suy rằng mọi tham số constructor/test method được Jupiter tự động tạo từ dependency injection container của ứng dụng.
+JUnit Jupiter has built-in parameter resolution for specific types such as `TestInfo` and `TestReporter`, or `@TempDir Path`. Do not assume Jupiter automatically constructs arbitrary constructor or test-method parameters from an application DI container.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -866,13 +866,13 @@ class MetadataTest {
 }
 ```
 
-Để inject repository, HTTP client fake, clock hoặc các dependencies nghiệp vụ, nhiều dự án dùng **constructor/manual wiring** trong fixture hoặc một JUnit `Extension`/framework test integration được cấu hình cụ thể. Không bắt buộc đưa toàn bộ unit tests vào Spring/container chỉ để tạo một object Java thông thường.
+To inject repositories, fake HTTP clients, clocks, or domain dependencies, projects commonly use **constructor/manual wiring** in the fixture or an explicitly configured JUnit `Extension`/integration test framework. You do not need to put every unit test inside Spring or a container just to instantiate ordinary Java objects.
 
-## 17. Kiểm thử thời gian: `assertTimeout`, `@Timeout` và đồng hồ giả lập
+## 17. Testing Time: `assertTimeout`, `@Timeout`, and Simulated Clocks
 
-Có hai nhu cầu **khác nhau**: kiểm tra logic sử dụng thời gian và kiểm tra thời gian thực thi.
+There are two **distinct** needs: testing logic that uses time, and bounding test execution duration.
 
-### 17.1. `assertTimeout` đo thời gian chạy, không ngắt trước hạn
+### 17.1. `assertTimeout` Measures Elapsed Time Without Preemption
 
 ```java
 import java.time.Duration;
@@ -890,15 +890,15 @@ class TimeoutExample {
 }
 ```
 
-`assertTimeout` chạy đoạn code trong **cùng thread gọi assertion**, rồi đánh giá thời gian hoàn thành. Nếu code bị treo quá hạn, nó **không tự động dừng ngay** ở thời điểm timeout; vì vậy vẫn cần timeout thật ở network/database client nếu test thao tác với I/O.
+`assertTimeout` executes the code on the **same thread calling the assertion**, then evaluates the elapsed duration. If the code hangs past the limit, it **does not stop immediately** at the timeout; therefore, real timeouts on network/database clients are still needed when tests perform I/O.
 
-### 17.2. `assertTimeoutPreemptively` có cảnh báo về thread
+### 17.2. `assertTimeoutPreemptively` Comes with Thread Caveats
 
-`assertTimeoutPreemptively` có thể thực thi đoạn cần kiểm tra trên **thread khác** để có timeout sớm hơn. Điều đó nguy hiểm khi test dựa vào `ThreadLocal`, transaction context, request context hoặc framework có state gắn thread. Sau timeout, công việc được gọi có thể không dừng ngay nếu nó không hợp tác với interruption.
+`assertTimeoutPreemptively` can run the code under test on **another thread** to fail sooner when the timeout expires. This is hazardous when tests rely on `ThreadLocal`, transaction contexts, request contexts, or frameworks with thread-bound state. After timing out, the invoked work might still keep running if it does not cooperate with interruption.
 
-Đặc biệt, trong tests sử dụng transaction managed bằng `ThreadLocal`, chạy code trên thread khác có thể khiến thao tác ngoài transaction test và dẫn tới side effects thật. Đừng chọn preemptive timeout chỉ vì “nhanh hơn” mà không xét cách quản lý context.
+Specifically, in tests using `ThreadLocal`-managed transactions, executing on another thread can run operations outside the test transaction and cause real side effects. Do not pick preemptive timeouts just because they "fail faster" without checking how contexts are managed.
 
-### 17.3. `@Timeout` áp dụng ở cấp method
+### 17.3. `@Timeout` at Method Scope
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -909,16 +909,16 @@ class DeadlineTest {
     @Test
     @Timeout(value = 500, unit = TimeUnit.MILLISECONDS)
     void completesWithinDeadline() {
-        // Logic cần kiểm tra.
+        // Logic under test.
     }
 }
 ```
 
-Mặc định `@Timeout` dùng **giây** nếu không khai báo `unit`. Có thể cấu hình thread mode và timeout defaults theo User Guide. Nếu cần deadline cho I/O, chỉ thêm annotation là chưa đủ để bảo đảm connection/query đã bị hủy thành công.
+By default, `@Timeout` uses **seconds** if `unit` is omitted. Thread mode and timeout defaults can be configured per the User Guide. For I/O deadlines, adding the annotation alone does not guarantee that underlying connections or queries are cancelled cleanly.
 
-### 17.4. Với logic ngày giờ, dùng `Clock.fixed` thay vì `Thread.sleep`
+### 17.4. For Date/Time Logic, Use `Clock.fixed` Instead of `Thread.sleep`
 
-Test logic hết hạn nên kiểm soát **thời điểm**, không nên đợi đồng hồ thật nhảy qua ngưỡng:
+Tests for expiration logic should control **the instant in time**, rather than waiting for the real clock to tick past a threshold:
 
 ```java
 import java.time.Clock;
@@ -940,11 +940,11 @@ class ExpirationTest {
 }
 ```
 
-Trong code production, inject `Clock` vào service cần kiểm tra và so sánh thời điểm theo hợp đồng. Đừng mock thời gian bằng cách thay toàn bộ timezone mặc định của JVM nếu chỉ một service cần biết `Instant.now()`.
+In production code, inject `Clock` into the service under test and compare instants per the contract. Do not fake time by changing the JVM's global default timezone when only a single service needs `Instant.now()`.
 
-## 18. `Assumptions`, `@Disabled` và `@Tag`: phân biệt skipped với failed
+## 18. `Assumptions`, `@Disabled`, and `@Tag`: Distinguishing Skipped from Failed
 
-### 18.1. Assumption khiến test bị aborted
+### 18.1. Assumptions Cause a Test to Be Aborted
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -958,15 +958,15 @@ class EnvironmentTest {
                 "true".equals(System.getenv("RUN_INTEGRATION_TESTS")),
                 "Integration environment not enabled");
 
-        // Chỉ chạy khi điều kiện phù hợp.
+        // Runs only when the condition is satisfied.
         assertTrue(true);
     }
 }
 ```
 
-Nếu assumption sai, invocation được xem là **aborted**, không phải assertion failure thông thường. Không dùng assumption để che lỗi nghiệp vụ: ví dụ “nếu kết quả sai thì skip” khiến test không còn chứng minh đúng/sai.
+When an assumption is false, the invocation is reported as **aborted**, not a normal assertion failure. Never use assumptions to mask business failures: e.g., "if the result is wrong, skip the test," which renders the test incapable of proving correctness.
 
-### 18.2. `@Disabled` và `@Tag`
+### 18.2. `@Disabled` and `@Tag`
 
 ```java
 import org.junit.jupiter.api.Disabled;
@@ -977,43 +977,43 @@ class TestCategories {
     @Test
     @Tag("unit")
     void fastLogicTest() {
-        // Chạy trong bộ unit tests.
+        // Runs in the unit test suite.
     }
 
     @Test
     @Tag("integration")
     void databaseIntegrationTest() {
-        // Cần môi trường integration đã cấu hình.
+        // Requires a configured integration environment.
     }
 
     @Test
-    @Disabled("Issue TEST-123: đang sửa fixture theo hợp đồng mới")
+    @Disabled("Issue TEST-123: updating fixture for the new contract")
     void temporarilyUnavailableTest() {
-        // Phải được bật lại theo kế hoạch, không để bị quên.
+        // Must be re-enabled per plan, not forgotten.
     }
 }
 ```
 
-`@Tag` giúp chọn nhóm tests ở build/CI; nó **không tự bảo đảm** test có/không có side effects. `@Disabled` nên có **lý do và kế hoạch xử lý**, không phải công cụ mặc định để làm pipeline xanh khi test đang thất bại.
+`@Tag` helps filter test groups in builds/CI; it **does not by itself guarantee** whether a test has side effects. `@Disabled` should include a **reason and a resolution plan**, not be used as a default way to keep a failing pipeline green.
 
-## 19. Thứ tự thực thi và parallel tests: đừng dựa vào “test A chạy trước”
+## 19. Execution Order and Parallel Tests: Do Not Rely on "Test A Runs First"
 
-Theo JUnit Jupiter, thứ tự test methods mặc định được xác định bởi một thuật toán **ổn định nhưng cố tình không hiển nhiên**. Không coi thứ tự viết method trong source là thứ tự chạy.
+In JUnit Jupiter, default test method ordering uses an algorithm that is **deterministic yet intentionally non-obvious**. Do not assume source-code order is execution order.
 
-**Thiết kế tốt:**
+**Good design:**
 
-- Mỗi test tự chuẩn bị dữ liệu cần thiết.
-- Không có test nào đòi test trước tạo bản ghi cho mình.
-- Không dùng state `static` mutable làm nguồn dữ liệu duy nhất.
-- Khi integration tests dùng cùng DB, tạo namespace/transaction riêng, cleanup và kiểm soát xung đột.
-- Khi chạy song song, resource được chia sẻ phải thread-safe hoặc được điều phối rõ ràng.
+- Each test prepares its own required data.
+- No test expects an earlier test to create records for it.
+- Do not use `static` mutable state as a single shared data source.
+- When integration tests share a DB, create isolated namespaces/transactions, clean up, and prevent conflicts.
+- Under parallel execution, shared resources must be thread-safe or explicitly coordinated.
 
-JUnit cung cấp `@TestMethodOrder` và `@Order` cho những trường hợp **thực sự cần thứ tự**, nhưng trong unit tests thông thường, **loại bỏ phụ thuộc thứ tự** giúp test bền vững và dễ chạy độc lập.
+JUnit offers `@TestMethodOrder` and `@Order` for cases that **genuinely require ordering**, but in ordinary unit tests, **eliminating order dependencies** makes tests resilient and runnable in isolation.
 
-### 19.1. Một nguồn flaky test thường gặp
+### 19.1. A Common Source of Flaky Tests
 
 ```java
-// Anti-pattern: mutable shared state xuyên suốt các test methods.
+// Anti-pattern: mutable shared state across test methods.
 static final List<String> shared = new ArrayList<>();
 
 @Test
@@ -1027,44 +1027,44 @@ void stepTwo() {
 }
 ```
 
-Nếu test `stepTwo()` chạy riêng, nó thất bại. Nếu chạy cùng suite, nó có thể pass hoặc fail tùy thứ tự. Cách khắc phục là **chuyển việc chuẩn bị state vào fixture của chính test**, không thêm `@Order(1)`/`@Order(2)` để che quan hệ phụ thuộc không cần thiết.
+If `stepTwo()` runs alone, it fails. In a full suite run, it may pass or fail depending on execution order. The fix is to **move state preparation into each test's own fixture**, rather than slapping `@Order(1)`/`@Order(2)` on them to paper over unnecessary coupling.
 
-### 19.2. Parallel execution không phải miễn phí
+### 19.2. Parallel Execution Is Not Free
 
-JUnit Jupiter có khả năng parallel execution có thể cấu hình. Việc bật parallel làm lộ các vấn đề:
+JUnit Jupiter supports configurable parallel execution. Enabling parallelism exposes issues such as:
 
-- Test viết chung một đường dẫn file.
-- Dữ liệu cùng một DB table không có khóa phân vùng.
-- Global system properties/locale/timezone bị đổi rồi không khôi phục.
-- Dùng singleton/mock có mutable state giữa các tests.
+- Tests writing to the same file path.
+- Data in the same DB table without partitioning keys.
+- Global system properties, locale, or timezone altered and left unrestored.
+- Singletons or mocks holding mutable state across tests.
 
-Đừng bật parallel cho cả suite chỉ vì số cores tăng; trước hết bảo đảm fixture isolation và resource constraints. Nên chia rõ **unit tests nhanh, độc lập** với **integration tests có môi trường ngoài**.
+Do not turn on parallel execution suite-wide simply because core counts increased; verify fixture isolation and resource constraints first. Separate **fast, independent unit tests** from **integration tests with external state**.
 
-## 20. Biên giới unit test, integration test và thư viện mocking
+## 20. Boundary Between Unit Tests, Integration Tests, and Mocking Libraries
 
-JUnit Jupiter quyết định **phát hiện, chạy test và assertions/lifecycle**, không tự tạo một mock cho mọi dependency. Thư viện như Mockito (nếu dự án lựa chọn) là **dependency khác**, không mặc nhiên có chỉ vì khai báo `junit-jupiter`.
+JUnit Jupiter handles **test discovery, execution, assertions, and lifecycle**; it does not automatically create mocks for dependencies. Libraries such as Mockito (if a project chooses to use one) are **separate dependencies**, not bundled merely by declaring `junit-jupiter`.
 
-| Kiểu test | Mục tiêu | Fixture thường gặp |
+| Test Type | Purpose | Typical Fixture |
 | --- | --- | --- |
-| **Unit test** | Hành vi một unit nghiệp vụ và các edge cases | Object mới, fake/stub, `Clock.fixed`, in-memory collections |
-| **Integration test** | Tương tác với database, HTTP, filesystem hoặc framework | Test database/service/container, fixture cleanup và timeout |
-| **End-to-end test** | Kịch bản qua nhiều thành phần | Môi trường test riêng, dữ liệu có thể dọn, điều phối workflow |
+| **Unit test** | Behavior of a business unit and edge cases | Fresh objects, fakes/stubs, `Clock.fixed`, in-memory collections |
+| **Integration test** | Interaction with a database, HTTP, filesystem, or framework | Test database/service/container, fixture cleanup, and timeouts |
+| **End-to-end test** | Scenario spanning multiple components | Dedicated test environment, cleanable data, workflow coordination |
 
-Không cần mock `List`, `BigDecimal` hoặc các value objects đơn giản chỉ để “test đúng chuẩn”. Stub/mock có ý nghĩa khi cần **kiểm soát external dependency hoặc quan sát interaction là một phần của hợp đồng**.
+Do not mock `List`, `BigDecimal`, or simple value objects just to follow a "pure testing rule." Stubs/mocks make sense when you need to **control an external dependency or observe a contract-significant interaction**.
 
-### 20.1. Đừng assert implementation details không cần thiết
+### 20.1. Do Not Assert Unnecessary Implementation Details
 
-Nếu nghiệp vụ chỉ yêu cầu tổng hóa đơn chính xác, một test assert số lần gọi method private hoặc thứ tự các bước tính toán bên trong khiến refactoring vô hại cũng làm test fail. Ưu tiên **đầu ra và side effects công khai**; chỉ kiểm tra interaction khi đó thực sự là hợp đồng, ví dụ chỉ gọi gateway **một lần** để tránh thanh toán trùng.
+If the business requirement only asks for the right invoice total, asserting private-method call counts or internal calculation step order makes harmless refactoring break the test. Prefer **public outputs and side effects**; check interactions only when they are truly part of the contract, such as calling a payment gateway **once** to prevent duplicate charges.
 
-### 20.2. Reset fixture không có nghĩa reset toàn bộ hệ thống
+### 20.2. Resetting a Fixture Does Not Reset the Whole System
 
-Một `@BeforeEach` tạo mới service không tự rollback dữ liệu DB. Integration tests cần chiến lược phù hợp: transaction/rollback, schema riêng, dữ liệu định danh duy nhất hoặc cleanup đáng tin cậy. Khi sử dụng container/service thật, phải đặt timeout và tránh làm rò tài nguyên qua các trường hợp exception.
+Creating a new service in `@BeforeEach` does not roll back database rows. Integration tests require an appropriate strategy: transactions/rollbacks, isolated schemas, unique test identifiers, or reliable cleanup. When using real containers or services, configure timeouts and prevent resource leaks across exception paths.
 
-## 21. Ví dụ dự án hoàn chỉnh: tính tổng hóa đơn
+## 21. Complete Project Example: Invoice Total Calculation
 
-Ví dụ sau dùng Java 27 và **JUnit Jupiter 6.1.3** như `pom.xml` ở mục 2. Có hai file Java: một lớp sản phẩm và một lớp test. Bài kiểm thử minh họa `@BeforeEach`, assertions, exception checking, `@ParameterizedTest` và `@TempDir`.
+The following example uses Java 27 and **JUnit Jupiter 6.1.3** as shown in `pom.xml` in section 2. There are two Java files: a production class and a test class. The test suite demonstrates `@BeforeEach`, assertions, exception checking, `@ParameterizedTest`, and `@TempDir`.
 
-### 21.1. Mã ứng dụng: `src/main/java/example/pricing/InvoiceCalculator.java`
+### 21.1. Application Code: `src/main/java/example/pricing/InvoiceCalculator.java`
 
 ```java
 package example.pricing;
@@ -1101,9 +1101,9 @@ public final class InvoiceCalculator {
 }
 ```
 
-**Hợp đồng minh họa:** số lượng là số nguyên không âm; đơn giá và phí vận chuyển không âm; kết quả luôn có **scale 2**, làm tròn `HALF_UP`. Không trộn `double` vào bài toán tiền vì làm mất tính chính xác thập phân được định nghĩa bởi `BigDecimal`.
+**Illustrative contract:** quantity is a non-negative integer; unit price and shipping are non-negative; the result always has **scale 2**, rounded `HALF_UP`. Do not mix `double` into monetary math, as it loses the decimal precision defined by `BigDecimal`.
 
-### 21.2. Mã test: `src/test/java/example/pricing/InvoiceCalculatorTest.java`
+### 21.2. Test Code: `src/test/java/example/pricing/InvoiceCalculatorTest.java`
 
 ```java
 package example.pricing;
@@ -1208,24 +1208,24 @@ class InvoiceCalculatorTest {
 }
 ```
 
-Kết quả kỳ vọng khi chạy `mvn test`: những tests trong class `InvoiceCalculatorTest` và nested class đều pass. Số lần chạy bao gồm nhiều invocations của parameterized test; **không mặc định một method tương đương đúng một test case trong report**.
+Expected outcome when running `mvn test`: tests in `InvoiceCalculatorTest` and its nested class pass. The execution count includes multiple invocations of the parameterized test; **do not assume one method corresponds to exactly one test case in the report**.
 
-### 21.3. Những nguyên tắc minh họa trong ví dụ
+### 21.3. Principles Demonstrated in the Example
 
-1. `@BeforeEach` tạo `InvoiceCalculator` riêng cho từng invocation, tránh giữ state giữa các tests.
-2. `assertEquals` kiểm tra **cả giá trị và scale** theo hợp đồng `BigDecimal`.
-3. `assertAll` báo nhiều lỗi liên quan đến một kết quả nếu cần.
-4. `assertThrowsExactly` và kiểm tra `message` chứng minh đúng đường validation.
-5. `@ParameterizedTest` kiểm tra nhiều số lượng với ít đoạn logic trùng lặp; fixture vẫn chạy mỗi lần.
-6. `@Nested` nhóm các tình huống invalid inputs mà không phụ thuộc thứ tự.
-7. `@TempDir` cung cấp directory riêng và cleanup, tránh file path cố định.
-8. Không cần `@AfterEach` trong demo vì `InvoiceCalculator` không giữ tài nguyên cần đóng và temp dir đã được JUnit quản lý.
+1. `@BeforeEach` creates a fresh `InvoiceCalculator` per invocation, avoiding retained state between tests.
+2. `assertEquals` checks **both value and scale** per the `BigDecimal` contract.
+3. `assertAll` reports multiple failures related to a single result when needed.
+4. `assertThrowsExactly` and checking `message` prove the exact validation path.
+5. `@ParameterizedTest` checks multiple quantities with minimal duplication; the fixture still runs each time.
+6. `@Nested` groups invalid-input scenarios without order dependencies.
+7. `@TempDir` provides an isolated directory with cleanup, avoiding hardcoded file paths.
+8. `@AfterEach` is not needed in the demo because `InvoiceCalculator` holds no closeable resources and JUnit manages the temp dir.
 
-**Giới hạn:** `mvn test`/`./gradlew test` chỉ chạy được khi môi trường đã có JDK 27, build tool/dependencies tương thích và có thể resolve artifacts. Ví dụ không sử dụng các tính năng preview của Java 27.
+**Limitation:** `mvn test`/`./gradlew test` can only run in an environment with JDK 27, compatible build tools/dependencies, and artifact resolution available. The example uses no Java 27 preview features.
 
-## 22. Fixture nâng cao: cleanup thất bại và thứ tự lifecycle
+## 22. Advanced Fixtures: Failed Cleanup and Lifecycle Order
 
-Trong tests tích hợp có tài nguyên thật, hãy nghĩ tới **quá trình setup mới hoàn thành một phần**. Ví dụ, test tạo thư mục tạm thành công nhưng việc khởi tạo database connection thất bại. Cleanup phải chịu được trạng thái chưa khởi tạo, thay vì ném `NullPointerException` và che nguyên nhân đầu tiên.
+In integration tests using real resources, consider **partially completed setup**. For example, a test creates a temporary file successfully, but opening a database connection fails. Cleanup must tolerate uninitialized state instead of throwing `NullPointerException` and masking the original cause.
 
 ```java
 import java.io.IOException;
@@ -1240,7 +1240,7 @@ class SafeCleanupExample {
     @BeforeEach
     void prepare() throws IOException {
         temporaryFile = Files.createTempFile("fixture-", ".txt");
-        // Nếu còn bước setup sau đó thất bại, file vẫn cần được dọn.
+        // If a subsequent setup step fails, the file still needs cleanup.
     }
 
     @AfterEach
@@ -1252,23 +1252,23 @@ class SafeCleanupExample {
 }
 ```
 
-Đây là ví dụ **chỉ minh họa lifecycle**, không chứa `@Test`. Với test filesystem mới, `@TempDir` ở mục 13 thường tốt hơn cách tự tạo file như trên. Khi cleanup cho resource cần đúng thứ tự, đóng trong một method có thứ tự tường minh.
+This example **illustrates lifecycle only** and contains no `@Test`. For new filesystem tests, `@TempDir` from section 13 is usually better than creating temporary files manually. When resource cleanup requires a specific order, close them inside a single explicitly ordered method.
 
-### 22.1. Nhiều lifecycle methods trong cùng một class
+### 22.1. Multiple Lifecycle Methods in the Same Class
 
-JUnit Jupiter **không bảo đảm** thứ tự do bạn tưởng tượng giữa nhiều methods cùng được đánh dấu `@BeforeEach` trong **một class**. Tương tự, thứ tự nhiều `@AfterEach` không phải lời hứa “đảo ngược các `@BeforeEach` có cùng tên”.
+JUnit Jupiter **does not guarantee** an intuitive execution order among multiple `@BeforeEach` methods in **the same class**. Likewise, the order of multiple `@AfterEach` methods is not guaranteed to be the "reverse of `@BeforeEach` methods with similar names."
 
-**Không viết** các callbacks phụ thuộc nhau theo cách này:
+**Do not write** mutually dependent callbacks like this:
 
 ```java
 @BeforeEach
 void createConnection() { /* ... */ }
 
 @BeforeEach
-void prepareSchema() { /* Phụ thuộc createConnection(). */ }
+void prepareSchema() { /* Depends on createConnection(). */ }
 ```
 
-Thay bằng một callback có trình tự rõ:
+Instead, use a single callback with explicit ordering:
 
 ```java
 @BeforeEach
@@ -1278,103 +1278,103 @@ void prepareDatabaseFixture() {
 }
 ```
 
-Các methods `createConnection`, `prepareSchema` chỉ là minh họa. Trong integration test thực tế, cần bảo đảm close/rollback hoặc reset schema ở phạm vi tương ứng.
+`createConnection` and `prepareSchema` are illustrative. In real integration tests, ensure appropriate closing, rollback, or schema reset at the corresponding scope.
 
-### 22.2. Kế thừa lifecycle từ class cha
+### 22.2. Lifecycle Inheritance from Superclasses
 
-Khi test kế thừa một base test class, callback `@BeforeEach` từ superclass được chạy **trước** callback ở subclass theo quy tắc JUnit; `@AfterEach` của subclass chạy **trước** callback cleanup ở superclass. Dù vậy, không nên xây cây kế thừa fixture sâu chỉ để tái sử dụng vài dòng setup: điều đó khiến lifecycle khó đọc.
+When a test extends a base test class, `@BeforeEach` callbacks from the superclass run **before** subclass callbacks per JUnit rules; subclass `@AfterEach` callbacks run **before** superclass cleanup callbacks. Even so, avoid deep fixture inheritance hierarchies just to reuse a few setup lines: it makes lifecycle flow harder to follow.
 
-Composition, helper methods, `@TempDir`, `@AutoClose` và extensions thường dễ hiểu hơn khi fixtures bắt đầu phức tạp.
+Composition, helper methods, `@TempDir`, `@AutoClose`, and extensions are usually clearer once fixtures grow complex.
 
-### 22.3. Assertions trong fixture
+### 22.3. Assertions Inside Fixtures
 
-Không phải mọi assertion đều nên nằm trong `@Test`; fixture có thể kiểm tra một tiền điều kiện cần thiết. Nhưng nếu `@BeforeEach` chứa cả **logic nghiệp vụ cần kiểm tra**, một lỗi setup khiến nhiều tests cùng fail mà không phản ánh từng hành vi riêng.
+Not every assertion must live in `@Test`; a fixture may verify a necessary precondition. However, if `@BeforeEach` contains **business logic under test**, a single setup failure causes many tests to fail together without isolating individual behaviors.
 
-Ưu tiên:
+Prefer:
 
-- Setup để dữ liệu có trạng thái được kiểm soát.
-- Test body để xác nhận contract đang được kiểm tra.
-- Teardown để giải phóng đúng resource.
+- Setup to put data into a controlled state.
+- Test body to verify the contract under test.
+- Teardown to release the exact resources acquired.
 
-## 23. Các lỗi thường gặp và cách sửa
+## 23. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vấn đề | Cách xử lý |
+| Mistake | Problem | Solution |
 | --- | --- | --- |
-| Chỉ gọi method rồi không assert gì | Test có thể pass dù kết quả sai | Kiểm tra giá trị, lỗi hoặc side effect thật |
-| Dùng Java `assert` thay Jupiter Assertions | Bị tắt khi không bật `-ea` | Dùng `org.junit.jupiter.api.Assertions` |
-| Đảo `expected` và `actual` trong `assertEquals` | Báo lỗi khó hiểu, gây nhầm khi debug | `assertEquals(expected, actual)` |
-| Dùng `assertSame` khi chỉ muốn so nội dung | So identity thay vì value | `assertEquals` |
-| So `BigDecimal` bằng `equals` khi chỉ cần cùng giá trị số | `10.0` khác `10.00` về scale | `compareTo` hoặc chuẩn hóa scale đúng contract |
-| Assert `double` bằng tuyệt đối khi phép tính có rounding | Test có thể flaky hoặc sai kỳ vọng | Dùng tolerance thích hợp |
-| `assertThrows` lambda chứa cả bước setup có thể ném cùng lỗi | Test pass bởi exception sai nguồn | Lambda chỉ bao đoạn dự kiến ném lỗi |
-| Nhầm message cuối của `assertThrows` là exception message | Không kiểm tra nội dung lỗi thực | Assert `ex.getMessage()` riêng |
-| Cho rằng `assertTimeout` sẽ hủy task ngay | Thực thi cùng thread, không preempt | Timeouts I/O thật và lựa chọn timeout strategy |
-| Dùng `assertTimeoutPreemptively` với transaction `ThreadLocal` | Test chạy thread khác, mất transaction context | Dùng timeout không preemptive hoặc điều phối context đúng |
-| Dùng `@BeforeAll` non-static dưới lifecycle mặc định | Không đúng hợp đồng của callback thông thường | Dùng `static` hoặc `@TestInstance(PER_CLASS)` |
-| Bật `PER_CLASS` rồi để state mutable giữa tests | Test bị phụ thuộc thứ tự, race khi parallel | Reset ở `@BeforeEach` hoặc giữ `PER_METHOD` |
-| Tưởng `PER_METHOD` cách ly luôn database và `static` state | Shared external state vẫn còn | Dùng test data riêng, transaction, cleanup |
-| Tạo hai `@BeforeEach` có phụ thuộc thứ tự | JUnit không hứa thứ tự như mong muốn | Gộp thành một method setup |
-| Dùng `@TempDir` nhưng viết vào file cố định bên ngoài | Có thể va chạm/rò dữ liệu giữa tests | Đặt file bên trong `tempDir.resolve(...)` |
-| Quên đóng socket/client/executor | Resource leak khiến tests khác lỗi | `@AutoClose`, `@AfterEach` hoặc try-with-resources |
-| Dùng `Thread.sleep` để chờ async work | Flaky do scheduler và load | Future/completion condition với deadline |
-| Giữ `static` mutable collections làm input giữa tests | Test phụ thuộc thứ tự chạy | Fixture riêng, immutable reference data |
-| Bật song song với DB schema/file path chung | Race và data corruption | Isolation/resource coordination |
-| Bỏ qua integration error bằng `assumeTrue(false)` | Che lỗi thật thành skipped | Assumptions chỉ cho yêu cầu môi trường hợp lệ |
-| `@Disabled` không có lý do hoặc không theo dõi | Suite xanh giả tạo lâu dài | Có issue/lý do và kế hoạch bật lại |
-| Dùng `org.junit.Test` cùng Jupiter rồi mong mọi annotation được nhận | Trộn APIs/engines khác nhau | Import `org.junit.jupiter.api.Test` |
-| Tin `junit-jupiter` đã nằm trong JDK 27 | Thiếu dependency và test engine | Cấu hình Maven/Gradle và JUnit Platform |
-| Dùng JUnit Vintage làm nền tảng test mới | Vintage chỉ hỗ trợ chuyển đổi test cũ | Viết mới bằng Jupiter |
-| Hardcode fixtures cần network/DB production | Test không độc lập, rủi ro thay đổi dữ liệu | Dùng test environment và fake/stub phù hợp |
-| Chạy đúng một lần rồi kết luận test không flaky | Không kiểm tra sự phụ thuộc tải hoặc order | Chạy lại, random hóa thứ tự khi cần, xem race/clock |
+| Calling a method with no assertions | Test can pass even on wrong output | Check real values, errors, or side effects |
+| Using Java `assert` instead of Jupiter Assertions | Disabled when `-ea` is not passed | Use `org.junit.jupiter.api.Assertions` |
+| Swapping `expected` and `actual` in `assertEquals` | Confusing failure messages when debugging | `assertEquals(expected, actual)` |
+| Using `assertSame` when comparing content | Checks identity instead of value | `assertEquals` |
+| Comparing `BigDecimal` with `equals` when only numeric value matters | `10.0` differs from `10.00` in scale | `compareTo` or normalize scale per contract |
+| Asserting exact `double` equality when rounding occurs | Test can be flaky or have wrong expectations | Use an appropriate tolerance |
+| `assertThrows` lambda includes setup that can throw the same error | Test passes from an exception in the wrong place | Wrap only the call expected to throw |
+| Mistaking the trailing argument of `assertThrows` for the exception message | Fails to verify actual error text | Assert `ex.getMessage()` separately |
+| Assuming `assertTimeout` aborts a task immediately | Executes on the same thread without preemption | Real I/O timeouts and deliberate timeout strategy |
+| Using `assertTimeoutPreemptively` with `ThreadLocal` transactions | Runs on another thread, losing transaction context | Use non-preemptive timeouts or proper context coordination |
+| Declaring non-static `@BeforeAll` under default lifecycle | Violates normal callback contract | Use `static` or `@TestInstance(PER_CLASS)` |
+| Enabling `PER_CLASS` and leaving mutable state between tests | Tests become order-dependent and race under parallel runs | Reset in `@BeforeEach` or keep `PER_METHOD` |
+| Assuming `PER_METHOD` isolates databases and `static` state | Shared external state persists | Use isolated test data, transactions, and cleanup |
+| Creating two order-dependent `@BeforeEach` methods | JUnit does not guarantee your assumed order | Merge into one setup method |
+| Using `@TempDir` while writing to an external fixed path | Collisions and data leaks across tests | Place files under `tempDir.resolve(...)` |
+| Forgetting to close sockets/clients/executors | Resource leaks break subsequent tests | `@AutoClose`, `@AfterEach`, or try-with-resources |
+| Using `Thread.sleep` to wait for async work | Flaky due to scheduling and load | Bounded futures/completion conditions |
+| Keeping `static` mutable collections as shared input | Tests depend on execution order | Per-test fixtures, immutable reference data |
+| Enabling parallel runs with shared DB schemas/file paths | Races and data corruption | Isolation/resource coordination |
+| Skipping integration failures via `assumeTrue(false)` | Hides real defects as skipped | Use assumptions only for valid environment requirements |
+| `@Disabled` without a reason or tracking | Leaves suite falsely green indefinitely | Include an issue/reason and plan to re-enable |
+| Using `org.junit.Test` with Jupiter expecting all annotations to work | Mixes different APIs/engines | Import `org.junit.jupiter.api.Test` |
+| Assuming `junit-jupiter` is included in JDK 27 | Missing dependency and test engine | Configure Maven/Gradle and JUnit Platform |
+| Using JUnit Vintage for new test suites | Vintage only bridges legacy tests | Write new tests in Jupiter |
+| Hardcoding fixtures needing production network/DB | Non-isolated tests, risk of mutating live data | Use test environments and suitable fakes/stubs |
+| Running once and concluding tests are not flaky | Fails to test load or order sensitivity | Re-run, randomize order when needed, audit races/clocks |
 
-## 24. Checklist review chất lượng kiểm thử
+## 24. Test Quality Review Checklist
 
-1. **Tên test có diễn đạt hành vi và kỳ vọng không?** Đọc tên có hiểu trường hợp được bảo vệ?
-2. **Có Arrange–Act–Assert rõ ràng không?** Đâu là hành động chính và assertion cốt lõi?
-3. **Test có thể fail khi contract bị vi phạm không?** Thử sửa đầu ra sai có bị phát hiện?
-4. **Expected và actual có đúng thứ tự không?** Kiểu so sánh là value, identity hay numerical tolerance?
-5. **Có kiểm tra các giá trị biên, input `null`/rỗng và đường exception không?**
-6. **`assertThrows` có lambda đủ hẹp không?** Cần `assertThrowsExactly` hay kiểm tra `cause/message`?
-7. **Các assertions có xác nhận kết quả quan sát được không?** Tránh chỉ test method không ném lỗi.
-8. **Fixture per-test có độc lập không?** Không phụ thuộc test nào chạy trước.
-9. **`@BeforeEach` và `@AfterEach` có trách nhiệm rõ ràng không?** Setup và cleanup có phạm vi tương ứng?
-10. **Dùng `@BeforeAll` chỉ với resource có thể chia sẻ an toàn?** Có teardown phù hợp?
-11. **Nếu dùng `PER_CLASS`, shared mutable state đã được reset hoặc bảo vệ chưa?**
-12. **Có nhiều lifecycle methods phụ thuộc thứ tự trong cùng class không?** Nên gom lại khi cần thứ tự.
-13. **Tài nguyên file/network/executor được đóng bằng `@TempDir`, `@AutoClose` hay try-with-resources chưa?**
-14. **Parameterized test có dữ liệu đọc được và assertions độc lập cho từng invocation không?**
-15. **Nested tests có thêm bối cảnh rõ thay vì tạo workflow phụ thuộc test trước không?**
-16. **Có phụ thuộc thời gian thực, timezone, locale hoặc random không?** Inject `Clock`/seed khi thích hợp.
-17. **Test timeout có thể làm hỏng transaction context hoặc để task chạy sau khi báo fail không?**
-18. **Có tách unit/integration/end-to-end và các dependencies cần thiết không?**
-19. **JUnit Platform/Jupiter dependencies có đồng bộ phiên bản và tương thích Java 27 không?**
-20. **`@Disabled`/assumption có làm ẩn một lỗi sản phẩm đáng lẽ phải fail không?**
-21. **Tests có thể chạy riêng một test class/method và chạy trong CI mà không cần dữ liệu từ lần trước không?**
-22. **Khi bật parallel, có tài nguyên toàn cục hay file/DB dùng chung gây race không?**
-23. **Thông báo lỗi assertion có đủ cụ thể để debug, không lộ dữ liệu nhạy cảm không?**
-24. **Build thực sự chạy tests và báo fail đúng khi assertion sai không?** Kiểm tra Surefire/Gradle test report.
+1. **Does the test name express behavior and expectation?** Can a reader tell which case is protected?
+2. **Is Arrange–Act–Assert clear?** What is the main action and the core assertion?
+3. **Can the test fail when the contract is violated?** Would returning a wrong value be caught?
+4. **Are `expected` and `actual` in the right order?** Is the comparison value, identity, or numeric tolerance?
+5. **Are boundary values, `null`/empty inputs, and exception paths tested?**
+6. **Is the `assertThrows` lambda narrow enough?** Should you use `assertThrowsExactly` or inspect `cause/message`?
+7. **Do assertions verify observable outcomes?** Avoid merely checking that a method does not throw.
+8. **Are per-test fixtures independent?** No reliance on any prior test.
+9. **Do `@BeforeEach` and `@AfterEach` have clear responsibilities?** Are setup and cleanup scoped appropriately?
+10. **Is `@BeforeAll` used only for safely shareable resources?** Is teardown handled properly?
+11. **If using `PER_CLASS`, is shared mutable state reset or guarded?**
+12. **Are there multiple order-dependent lifecycle methods in one class?** Combine them when order matters.
+13. **Are file/network/executor resources closed with `@TempDir`, `@AutoClose`, or try-with-resources?**
+14. **Do parameterized tests have readable data and independent assertions per invocation?**
+15. **Do nested tests add clear context rather than creating a sequential dependency on previous tests?**
+16. **Are there dependencies on real time, timezone, locale, or randomness?** Inject `Clock`/seeds where appropriate.
+17. **Could test timeouts break transaction contexts or leave tasks running after failure?**
+18. **Are unit/integration/end-to-end tests and their dependencies properly separated?**
+19. **Are JUnit Platform/Jupiter dependencies version-aligned and compatible with Java 27?**
+20. **Do `@Disabled` or assumptions hide a product bug that ought to fail?**
+21. **Can tests run individually by class/method and in CI without data left over from prior runs?**
+22. **When parallel execution is enabled, do shared globals, files, or DB state cause races?**
+23. **Are assertion failure messages specific enough to debug without leaking sensitive data?**
+24. **Does the build actually execute the tests and fail when assertions fail?** Verify Surefire/Gradle test reports.
 
-## 25. Tổng kết
+## 25. Summary
 
-**JUnit Jupiter** cung cấp mô hình kiểm thử hiện đại cho Java 27, với `@Test` để biểu diễn hành vi cần kiểm tra, `Assertions` để đối chiếu kết quả và các lifecycle annotations để quản lý fixtures. Dùng JUnit Platform với Gradle/Maven được cấu hình nhất quán; không nhầm JUnit (dependency ngoài) với API tích hợp sẵn trong JDK.
+**JUnit Jupiter** provides a modern testing model for Java 27, with `@Test` to express behaviors under test, `Assertions` to check outcomes, and lifecycle annotations to manage fixtures. Use JUnit Platform with consistently configured Gradle/Maven builds; do not confuse JUnit (an external dependency) with APIs built into the JDK.
 
-Đối với assertions, hãy so **giá trị** khi hợp đồng nói về giá trị, so **identity** khi hợp đồng nói về cùng instance, và kiểm tra rõ **exception type/message** khi thử đường lỗi. `assertAll` và parameterized tests giúp tăng độ phủ có tổ chức; chúng không thay thế việc chọn kịch bản có ý nghĩa.
+For assertions, compare **values** when the contract concerns values, compare **identity** when the contract concerns the same instance, and explicitly verify **exception types/messages** on error paths. `assertAll` and parameterized tests improve structured coverage; they do not replace selecting meaningful scenarios.
 
-Với fixtures, **`PER_METHOD` là lựa chọn mặc định giúp cách ly instance state**. `@BeforeEach` tạo/reset dữ liệu cho từng test, `@AfterEach` giải phóng tài nguyên thuộc test; `@BeforeAll`/`@AfterAll` quản lý phạm vi rộng hơn, còn `PER_CLASS` yêu cầu cẩn trọng với state dùng chung. Ưu tiên `@TempDir`, `@AutoClose` và `try-with-resources` khi phù hợp; đừng phụ thuộc thứ tự test methods hoặc sleep để đồng bộ.
+For fixtures, **`PER_METHOD` is the default choice for isolating instance state**. `@BeforeEach` creates/resets data per test and `@AfterEach` releases per-test resources; `@BeforeAll`/`@AfterAll` manage wider scopes, while `PER_CLASS` requires care with shared state. Prefer `@TempDir`, `@AutoClose`, and `try-with-resources` where fitting; never rely on test method order or sleeps for synchronization.
 
-Một bộ kiểm thử đáng tin cậy là bộ kiểm thử **độc lập, có thể lặp lại, có khả năng phát hiện lỗi thực sự và cung cấp thông tin đủ để sửa lỗi**. Đây là nền tảng để mở rộng sang mocking, integration tests, mutation testing và quy trình chất lượng ở những bài tiếp theo.
+A reliable test suite is **independent, repeatable, capable of catching real bugs, and informative enough to guide fixes**. It provides the foundation for mocking, integration tests, mutation testing, and quality workflows in subsequent lessons.
 
-## Tài liệu tham khảo
+## References
 
-- [JUnit 6.1.3 — Overview](https://docs.junit.org/6.1.3/overview.html) — JUnit Platform, Jupiter, Vintage, phiên bản Java được hỗ trợ.
-- [JUnit 6.1.3 — User Guide (full)](https://docs.junit.org/6.1.3/_exports/junit-user-guide-6.1.3.html) — annotations, assertions, fixtures, nested tests, lifecycle và extensions.
-- [JUnit 6.1.3 — Build Support](https://docs.junit.org/6.1.3/running-tests/build-support.html) — Gradle, Maven, BOM, Surefire và JUnit Platform launcher.
-- [JUnit 6.1.3 — Test Instance Lifecycle](https://docs.junit.org/6.1.3/writing-tests/test-instance-lifecycle.html) — `PER_METHOD` mặc định, `PER_CLASS`, cấu hình lifecycle.
-- [JUnit 6.1.3 — Parameterized Classes and Tests](https://docs.junit.org/6.1.3/writing-tests/parameterized-classes-and-tests.html) — sources và lifecycle mỗi invocation.
-- [JUnit 6.1.3 — Assertions API](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html) — `assertThrowsExactly`, `assertAll`, timeout và các phép xác minh.
-- [JUnit 6.1.3 — Test API](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/Test.html) — test methods và quy tắc execution order.
-- [JUnit 6.1.3 — AutoClose API](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/AutoClose.html) — quản lý tự động tài nguyên field.
-- [JUnit 6.1.3 — Release Notes](https://docs.junit.org/6.1.3/release-notes.html) — thay đổi và tình trạng phiên bản ổn định.
-- [Java SE 27 — Objects](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html) — `requireNonNull` trong mã ứng dụng minh họa.
-- [Java SE 27 — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html) — đồng hồ có thể inject/test deterministically.
-- [Java SE 27 — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html) — phép tính tiền chính xác, scale và rounding.
+- [JUnit 6.1.3 — Overview](https://docs.junit.org/6.1.3/overview.html) — JUnit Platform, Jupiter, Vintage, and supported Java versions.
+- [JUnit 6.1.3 — User Guide (full)](https://docs.junit.org/6.1.3/_exports/junit-user-guide-6.1.3.html) — annotations, assertions, fixtures, nested tests, lifecycle, and extensions.
+- [JUnit 6.1.3 — Build Support](https://docs.junit.org/6.1.3/running-tests/build-support.html) — Gradle, Maven, BOM, Surefire, and JUnit Platform launcher.
+- [JUnit 6.1.3 — Test Instance Lifecycle](https://docs.junit.org/6.1.3/writing-tests/test-instance-lifecycle.html) — default `PER_METHOD`, `PER_CLASS`, lifecycle configuration.
+- [JUnit 6.1.3 — Parameterized Classes and Tests](https://docs.junit.org/6.1.3/writing-tests/parameterized-classes-and-tests.html) — sources and per-invocation lifecycle.
+- [JUnit 6.1.3 — Assertions API](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html) — `assertThrowsExactly`, `assertAll`, timeouts, and verification methods.
+- [JUnit 6.1.3 — Test API](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/Test.html) — test methods and execution ordering rules.
+- [JUnit 6.1.3 — AutoClose API](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/AutoClose.html) — automatic field resource management.
+- [JUnit 6.1.3 — Release Notes](https://docs.junit.org/6.1.3/release-notes.html) — changes and stable release status.
+- [Java SE 27 — Objects](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html) — `requireNonNull` in illustrative application code.
+- [Java SE 27 — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html) — injectable/deterministically testable clock.
+- [Java SE 27 — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html) — exact monetary arithmetic, scale, and rounding.

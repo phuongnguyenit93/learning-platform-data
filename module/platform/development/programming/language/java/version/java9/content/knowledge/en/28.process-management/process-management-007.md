@@ -1,19 +1,19 @@
-# Phân biệt hoàn tất theo dõi với mã thoát thành công
+# Distinguishing Observation Completion from Successful Exit Code
 
-## 1. Tiến trình kết thúc và tiến trình thành công là hai trạng thái khác nhau
+## 1. Process Termination and Process Success Are Two Different States
 
-Khi Java khởi chạy chương trình bên ngoài bằng `ProcessBuilder`, đối tượng `Process` đại diện cho tiến trình con. Có hai câu hỏi riêng biệt cần trả lời:
+When Java launches an external program with `ProcessBuilder`, the `Process` object represents the child process. There are two separate questions to answer:
 
-1. **Tiến trình đã kết thúc chưa?** Đây là câu hỏi về vòng đời và việc theo dõi tiến trình.
-2. **Tiến trình kết thúc với kết quả thành công hay thất bại?** Đây là câu hỏi về mã thoát mà chương trình con trả về.
+1. **Has the process terminated?** This is a question about lifecycle and process observation.
+2. **Did the process terminate with success or failure?** This is a question about the exit code returned by the child program.
 
-Một tiến trình có thể kết thúc bình thường về mặt vòng đời nhưng trả mã thoát khác 0 để báo lỗi. Vì vậy, việc một future hoàn tất, `waitFor` trả về hoặc `isAlive()` trở thành false không tự chứng minh tác vụ thành công.
+A process can terminate normally in terms of its lifecycle while returning a non-zero exit code to signal an error. Therefore, a completed future, `waitFor` returning, or `isAlive()` becoming `false` does not by itself prove the task succeeded.
 
-Theo quy ước phổ biến trên hệ điều hành, mã thoát 0 biểu thị thành công và mã khác 0 biểu thị một dạng thất bại. Tuy nhiên, ý nghĩa cụ thể của từng mã do chương trình con và hợp đồng của ứng dụng định nghĩa. Java cung cấp mã thoát; mã gọi phải diễn giải nó theo quy ước mà hai bên thống nhất.
+By common operating system convention, exit code `0` indicates success and a non-zero code indicates some form of failure. However, the specific meaning of each code is defined by the child program and the application's contract. Java supplies the exit code; the caller must interpret it according to the convention agreed upon by both sides.
 
-## 2. Process.onExit(): hoàn tất theo dõi khi tiến trình đã kết thúc
+## 2. Process.onExit(): Observation Completes When the Process Terminates
 
-Từ Java 9, `Process.onExit()` trả về một `CompletableFuture<Process>`. Future này hoàn tất khi tiến trình con kết thúc. Nó cho phép đăng ký callback hoặc kết hợp với các thao tác bất đồng bộ thay vì phải chặn một thread bằng `waitFor()`.
+Since Java 9, `Process.onExit()` returns a `CompletableFuture<Process>`. This future completes when the child process terminates. It allows registering callbacks or composing with asynchronous operations instead of blocking a thread with `waitFor()`.
 
 ```java
 Process process = new ProcessBuilder(command).start();
@@ -26,14 +26,14 @@ completion.thenAccept(terminated -> {
 });
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Future hoàn tất khi tiến trình đã kết thúc, bất kể mã thoát là 0 hay khác 0.
-- Future hoàn tất bình thường không đồng nghĩa với tiến trình con thành công.
-- Sau khi future hoàn tất, có thể lấy mã thoát bằng `exitValue()`.
-- `onExit()` không tự khởi chạy, dừng hoặc hủy tiến trình; nó cung cấp tín hiệu theo dõi vòng đời.
+- The future completes when the process has terminated, regardless of whether the exit code is 0 or non-zero.
+- Normal completion of the future does not mean the child process succeeded.
+- After the future completes, the exit code can be obtained with `exitValue()`.
+- `onExit()` does not itself start, stop, or cancel the process; it provides a lifecycle observation signal.
 
-Nếu cần xác định thành công, callback phải đọc mã thoát và áp dụng quy tắc của ứng dụng:
+If success needs to be determined, the callback must read the exit code and apply the application's rule:
 
 ```java
 completion.thenAccept(terminated -> {
@@ -47,19 +47,19 @@ completion.thenAccept(terminated -> {
 });
 ```
 
-Tên callback như `thenAccept` hoặc trạng thái `isDone()` chỉ nói về future. Chúng không thay thế việc kiểm tra mã thoát.
+Callback names like `thenAccept` or states like `isDone()` only describe the future. They do not replace checking the exit code.
 
-## 3. waitFor(): chờ kết thúc và nhận trực tiếp mã thoát
+## 3. waitFor(): Waiting for Termination and Directly Receiving the Exit Code
 
-Phương thức không tham số:
+The parameterless method:
 
 ```java
 int exitCode = process.waitFor();
 ```
 
-chặn thread gọi cho đến khi tiến trình kết thúc, rồi trả về mã thoát. Đây là điểm khác biệt quan trọng so với `onExit()`: `waitFor()` không chỉ xác nhận tiến trình kết thúc mà còn trả ngay giá trị mã thoát.
+blocks the calling thread until the process terminates, then returns the exit code. This is an important difference compared to `onExit()`: `waitFor()` not only confirms that the process terminated, it also immediately returns the exit code value.
 
-Mã gọi vẫn phải diễn giải mã đó:
+The caller still must interpret that code:
 
 ```java
 int exitCode = process.waitFor();
@@ -71,33 +71,33 @@ if (exitCode == 0) {
 }
 ```
 
-Nếu mã thoát là 7, `waitFor()` vẫn trả về 7 bình thường. Việc phương thức hoàn tất và không ném ngoại lệ không có nghĩa chương trình con thành công.
+If the exit code is 7, `waitFor()` still returns 7 normally. The method completing without throwing an exception does not mean the child program succeeded.
 
-### waitFor(timeout, unit) trả về boolean
+### waitFor(timeout, unit) Returns a boolean
 
-Overload có timeout:
+The timeout overload:
 
 ```java
 boolean terminated = process.waitFor(10, TimeUnit.SECONDS);
 ```
 
-có ý nghĩa:
+means:
 
-- `true`: tiến trình đã kết thúc trong khoảng thời gian chờ.
-- `false`: hết thời gian chờ mà tiến trình vẫn chưa kết thúc.
+- `true`: the process terminated within the waiting period.
+- `false`: the waiting period expired while the process had still not terminated.
 
-Giá trị boolean này không phải mã thoát và cũng không phải kết quả thành công/thất bại. Nếu trả về `true`, gọi `exitValue()` hoặc `waitFor()` để lấy mã thoát. Nếu trả về `false`, tiến trình vẫn có thể tiếp tục chạy.
+This `boolean` value is neither the exit code nor a success/failure outcome. If it returns `true`, call `exitValue()` or `waitFor()` to retrieve the exit code. If it returns `false`, the process may still continue running.
 
-Timeout chỉ kết thúc lần chờ. Nó không tự động gửi tín hiệu dừng tiến trình. Nếu ứng dụng quyết định hủy tiến trình, có thể gọi `destroy()` hoặc `destroyForcibly()`, rồi tiếp tục chờ xác nhận tiến trình thực sự kết thúc.
+A timeout only ends the wait. It does not automatically send a stop signal to the process. If the application decides to abort the process, it can call `destroy()` or `destroyForcibly()`, then continue waiting to confirm the process actually terminates.
 
-## 4. isAlive() và exitValue()
+## 4. isAlive() and exitValue()
 
-Hai phương thức này trả lời hai câu hỏi khác nhau:
+These two methods answer two different questions:
 
-- `process.isAlive()` trả về `true` nếu tiến trình chưa kết thúc và `false` nếu tiến trình đã kết thúc.
-- `process.exitValue()` trả về mã thoát nếu tiến trình đã kết thúc. Nếu tiến trình vẫn đang chạy, phương thức ném `IllegalThreadStateException`.
+- `process.isAlive()` returns `true` if the process has not terminated and `false` if the process has terminated.
+- `process.exitValue()` returns the exit code if the process has terminated. If the process is still running, the method throws `IllegalThreadStateException`.
 
-Ví dụ:
+Example:
 
 ```java
 if (!process.isAlive()) {
@@ -105,29 +105,29 @@ if (!process.isAlive()) {
 }
 ```
 
-Kiểm tra `isAlive()` chỉ xác định trạng thái vòng đời. Một tiến trình đã kết thúc với mã 1 vẫn có `isAlive() == false). Để đánh giá thành công, phải kiểm tra mã thoát theo hợp đồng ứng dụng.
+Checking `isAlive()` only determines lifecycle state. A process that terminated with code 1 still has `isAlive() == false`. To evaluate success, you must check the exit code according to the application contract.
 
-Không nên dùng `exitValue()` như cách thăm dò liên tục khi tiến trình đang chạy. Nếu cần chờ, dùng `waitFor()`, overload có timeout hoặc `onExit()`.
+Do not use `exitValue()` as a continuous polling mechanism while the process is running. If you need to wait, use `waitFor()`, its timeout overload, or `onExit()`.
 
-## 5. Phân biệt các kết quả thường gặp
+## 5. Distinguishing Common Outcomes
 
-| Quan sát | Ý nghĩa | Có chứng minh thành công không? |
+| Observation | Meaning | Does It Prove Success? |
 |---|---|---|
-| `onExit()` future hoàn tất | Tiến trình đã kết thúc | Không |
-| `waitFor()` trả về | Tiến trình đã kết thúc và có mã thoát | Chỉ khi mã thoát đáp ứng quy ước thành công |
-| `waitFor(timeout, unit)` trả `true` | Tiến trình kết thúc trong thời gian chờ | Không |
-| `waitFor(timeout, unit)` trả `false` | Tiến trình chưa kết thúc trước timeout | Không |
-| `isAlive() == false` | Tiến trình không còn chạy | Không |
-| `exitValue() == 0` | Mã thoát bằng 0 | Thường là có, nếu chương trình con dùng quy ước 0 = thành công |
-| `exitValue() != 0` | Mã thoát khác 0 | Thường biểu thị lỗi theo quy ước chương trình con |
+| `onExit()` future completes | Process has terminated | No |
+| `waitFor()` returns | Process has terminated and exit code is available | Only if the exit code satisfies the success convention |
+| `waitFor(timeout, unit)` returns `true` | Process terminated within the wait time | No |
+| `waitFor(timeout, unit)` returns `false` | Process did not terminate before timeout | No |
+| `isAlive() == false` | Process is no longer running | No |
+| `exitValue() == 0` | Exit code equals 0 | Usually yes, if the child program uses the `0 = success` convention |
+| `exitValue() != 0` | Non-zero exit code | Usually indicates an error per the child program's convention |
 
-Một ngoại lệ khác cần tách riêng là lỗi khởi chạy: `ProcessBuilder.start()` có thể ném `IOException` nếu không thể tạo tiến trình, chẳng hạn executable không tồn tại hoặc không thể khởi chạy. Khi đó chưa có một tiến trình con hợp lệ để theo dõi mã thoát. Lỗi khởi chạy khác với một tiến trình đã chạy rồi tự kết thúc bằng mã khác 0.
+Another exception to keep separate is a launch failure: `ProcessBuilder.start()` may throw `IOException` if the process cannot be created, for example if the executable does not exist or cannot be launched. In that case, there is no valid child process whose exit code can be observed. A launch failure is different from a process that ran and exited with a non-zero code.
 
-## 6. Ví dụ Java chạy được: future hoàn tất nhưng exit code khác nhau
+## 6. Runnable Java Example: Completed Future with Different Exit Codes
 
-Chương trình sau tự khởi chạy hai tiến trình con bằng chính Java runtime hiện tại. Một tiến trình thoát với mã 0, tiến trình còn lại thoát với mã 7. Cả hai future từ `onExit()` đều hoàn tất; chỉ mã thoát cho biết kết quả thành công hay thất bại.
+The following program launches two child processes using the current Java runtime. One process exits with code 0, and the other exits with code 7. Both futures from `onExit()` complete; only the exit code reveals whether the outcome is success or failure.
 
-Ví dụ cũng kiểm tra `waitFor(timeout, unit)`: tiến trình con chờ 250 ms nên lần chờ 1 ms đầu tiên hết hạn, nhưng tiến trình vẫn chạy và sau đó kết thúc với mã 0.
+The example also tests `waitFor(timeout, unit)`: the child process sleeps for 250 ms so the initial 1 ms wait expires, yet the process continues running and later exits with code 0.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -207,14 +207,14 @@ public class ProcessOutcomeDemo {
 }
 ```
 
-Lưu mã nguồn trong `ProcessOutcomeDemo.java`, sau đó biên dịch và chạy với Java 17 trở lên:
+Save the source code in `ProcessOutcomeDemo.java`, then compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all ProcessOutcomeDemo.java
 java ProcessOutcomeDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 mode = success
@@ -233,13 +233,13 @@ terminated within 1 ms = false
 later exit code = 0
 ```
 
-Hai lần `onExit()` đều hoàn tất và `isAlive()` đều là false. Tuy nhiên, tiến trình thứ nhất trả mã 0 còn tiến trình thứ hai trả mã 7. Dòng timeout cũng cho thấy `false` chỉ nói rằng lần chờ 1 ms không đủ; tiến trình vẫn tiếp tục và sau đó kết thúc với mã 0.
+Both `onExit()` calls complete and `isAlive()` is `false` for both. However, the first process returns code 0 while the second returns code 7. The timeout line also shows that `false` only means the 1 ms wait was insufficient; the process continued and later exited with code 0.
 
-Ví dụ đã được biên dịch với `javac --release 17 -Xlint:all` và chạy thành công. Nó dùng đường dẫn Java từ `java.home`, nên không phụ thuộc tên executable `java` có sẵn trong PATH; tên file được chọn theo hệ điều hành.
+The example was compiled with `javac --release 17 -Xlint:all` and ran successfully. It uses the Java path from `java.home`, so it does not depend on having a `java` executable in `PATH`; the filename is chosen based on the operating system.
 
-## 7. Timeout, hủy tiến trình và xác nhận kết thúc
+## 7. Timeout, Aborting the Process, and Confirming Termination
 
-Khi timeout xảy ra, ứng dụng cần quyết định có tiếp tục chờ hay hủy tiến trình. Một quy trình thường dùng:
+When a timeout occurs, the application must decide whether to continue waiting or abort the process. A commonly used sequence:
 
 ```java
 if (!process.waitFor(5, TimeUnit.SECONDS)) {
@@ -254,42 +254,42 @@ if (!process.waitFor(5, TimeUnit.SECONDS)) {
 int exitCode = process.exitValue();
 ```
 
-`destroy()` yêu cầu tiến trình kết thúc theo cơ chế của nền tảng. Tiến trình có thể không dừng ngay hoặc có thể không phản hồi yêu cầu đó. `destroyForcibly()` yêu cầu dừng mạnh hơn, nhưng vẫn cần chờ để xác nhận vòng đời đã kết thúc.
+`destroy()` requests the process to terminate according to the platform's mechanism. The process might not stop immediately or might not respond to that request. `destroyForcibly()` requests stronger termination, yet waiting is still required to confirm the lifecycle has ended.
 
-Sau khi tiến trình bị hủy, mã thoát thường không bằng 0; ứng dụng nên phân biệt trạng thái timeout/cancellation với lỗi nghiệp vụ do chương trình con báo. Nếu cần giữ lý do hủy, lưu trạng thái đó riêng thay vì chỉ dựa vào mã thoát.
+After a process is aborted, the exit code is usually non-zero; the application should distinguish timeout/cancellation status from a business error reported by the child program. If you need to preserve the cancellation reason, store that status separately rather than relying solely on the exit code.
 
-Lưu ý: `waitFor()` và `CompletableFuture.get()` có thể bị ngắt hoặc hết timeout. `InterruptedException` biểu thị thread đang chờ bị ngắt; nó không chứng minh tiến trình con đã kết thúc. Nếu bắt và không ném tiếp ngoại lệ, thường cần khôi phục cờ interrupt bằng `Thread.currentThread().interrupt()`.
+Note: `waitFor()` and `CompletableFuture.get()` can be interrupted or time out. `InterruptedException` indicates the waiting thread was interrupted; it does not prove the child process terminated. If caught and not rethrown, it is usually necessary to restore the interrupt flag with `Thread.currentThread().interrupt()`.
 
-## 8. Đọc stdout và stderr mà không gây deadlock
+## 8. Reading stdout and stderr Without Deadlocking
 
-Một tiến trình con có thể ghi dữ liệu vào stdout hoặc stderr. Nếu bộ đệm pipe đầy mà tiến trình cha chỉ chờ `waitFor()` hoặc `onExit()` trước khi đọc output, tiến trình con có thể bị chặn khi ghi và không bao giờ kết thúc. Khi đó tiến trình cha cũng chờ mãi.
+A child process can write data to stdout or stderr. If the pipe buffer fills up while the parent process only waits on `waitFor()` or `onExit()` before reading output, the child process may block on write and never terminate. Then the parent process will also wait forever.
 
-Ví dụ ở trên chỉ ghi một dòng ngắn nên dữ liệu không làm đầy pipe. Trong ứng dụng thực tế, nếu output có thể lớn, hãy chọn một cách xử lý phù hợp:
+The example above only writes a single short line so the data does not fill the pipe. In real applications, if output can be large, choose an appropriate handling method:
 
-- Dùng `redirectOutput(...)` và `redirectError(...)` để ghi ra file.
-- Dùng `inheritIO()` nếu muốn tiến trình con dùng trực tiếp các luồng I/O của tiến trình cha.
-- Đọc stdout và stderr đồng thời trong các tác vụ riêng khi cần xử lý output trong bộ nhớ.
-- Dùng `redirectErrorStream(true)` nếu có thể gộp stderr vào stdout.
+- Use `redirectOutput(...)` and `redirectError(...)` to write to files.
+- Use `inheritIO()` if you want the child process to use the parent process's I/O streams directly.
+- Read stdout and stderr concurrently in separate tasks when output needs to be processed in memory.
+- Use `redirectErrorStream(true)` if stderr can be merged into stdout.
 
-Theo dõi vòng đời và tiêu thụ output là hai trách nhiệm riêng. Hoàn tất future không giúp giải phóng một pipe đang đầy nếu tiến trình con bị chặn trước khi thoát.
+Lifecycle observation and output consumption are two separate responsibilities. Completing a future does not unblock a full pipe if the child process is blocked before exiting.
 
-## 9. ProcessHandle và tiến trình ngoài
+## 9. ProcessHandle and External Processes
 
-Java 9 bổ sung `ProcessHandle` để truy vấn và quản lý tiến trình ở cấp hệ điều hành. `Process.toHandle()` cung cấp handle của tiến trình con; `ProcessHandle.onExit()` cũng trả về `CompletableFuture<ProcessHandle>` hoàn tất khi tiến trình tương ứng kết thúc.
+Java 9 added `ProcessHandle` to query and manage processes at the operating system level. `Process.toHandle()` provides the handle of the child process; `ProcessHandle.onExit()` also returns a `CompletableFuture<ProcessHandle>` that completes when the corresponding process terminates.
 
-`ProcessHandle` hữu ích khi cần PID, thông tin tiến trình, cây tiến trình hoặc theo dõi tiến trình không được tạo trực tiếp bởi đối tượng `Process`. Tuy nhiên, `ProcessHandle.onExit()` cũng chỉ xác nhận tiến trình kết thúc. Muốn biết mã thoát của một tiến trình được khởi chạy bằng `Process`, hãy lấy mã từ đối tượng `Process` sau khi nó kết thúc.
+`ProcessHandle` is useful when you need the PID, process information, process tree, or to monitor a process not created directly by a `Process` object. However, `ProcessHandle.onExit()` also only confirms that the process terminated. To know the exit code of a process launched via `Process`, retrieve the code from the `Process` object after it terminates.
 
-Không phải mọi tiến trình hệ điều hành đều có mã thoát mà ứng dụng có thể đọc thông qua cùng một API. Với tiến trình con do `ProcessBuilder` tạo, dùng `Process.exitValue()` hoặc `waitFor()` để nhận exit status.
+Not every operating system process has an exit status readable through the same API. For child processes created by `ProcessBuilder`, use `Process.exitValue()` or `waitFor()` to obtain the exit status.
 
-## 10. Checklist khi review mã nguồn
+## 10. Code Review Checklist
 
-1. Mã đang cần biết tiến trình đã kết thúc hay cần biết tác vụ thành công?
-2. Nếu dùng `onExit()`, callback có đọc và kiểm tra `exitValue()` không?
-3. Nếu dùng `waitFor(timeout, unit)`, mã có hiểu `false` là hết thời gian chờ chứ không phải exit code không?
-4. Có gọi `exitValue()` trước khi tiến trình kết thúc không?
-5. Khi exit code khác 0, ứng dụng có xử lý lỗi theo hợp đồng của chương trình con không?
-6. Khi timeout, chính sách tiếp tục chờ, `destroy()` hay `destroyForcibly()` đã rõ chưa?
-7. stdout/stderr có được tiêu thụ để tránh pipe deadlock không?
-8. Lỗi khởi chạy, lỗi chờ bị interrupt, timeout và mã thoát khác 0 có được phân biệt không?
+1. Does the code need to know whether the process terminated or whether the task succeeded?
+2. If using `onExit()`, does the callback read and check `exitValue()`?
+3. If using `waitFor(timeout, unit)`, does the code treat `false` as wait timeout expiration rather than an exit code?
+4. Is `exitValue()` ever called before the process terminates?
+5. When the exit code is non-zero, does the application handle the failure according to the child program's contract?
+6. Upon timeout, is the policy for continuing to wait, calling `destroy()`, or calling `destroyForcibly()` clear?
+7. Are stdout/stderr consumed to prevent pipe deadlocks?
+8. Are launch errors, interrupted waits, timeouts, and non-zero exit codes distinguished?
 
-`onExit()`, `waitFor()` và `isAlive()` mô tả vòng đời tiến trình. Mã thoát mô tả kết quả mà chương trình con báo lại. Chỉ kết luận thành công sau khi đã có mã thoát và kiểm tra nó theo hợp đồng của ứng dụng.
+`onExit()`, `waitFor()`, and `isAlive()` describe process lifecycle. The exit code describes the outcome reported by the child program. Conclude success only after obtaining the exit code and verifying it against the application's contract.

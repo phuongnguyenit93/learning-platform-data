@@ -1,61 +1,61 @@
-# Encounter order và nhu cầu truy cập hai đầu collection
+# Encounter order and the need for two-ended collection access
 
-Khi làm việc với collection, thứ tự phần tử có thể là một phần quan trọng của nghiệp vụ. Danh sách công việc cần giữ thứ tự thực hiện, tập người dùng cần duy trì thứ tự thêm vào, còn hàng đợi cần xử lý phần tử ở đầu và cuối. Trước Java 21, các kiểu collection có thứ tự cung cấp những cách truy cập hai đầu khác nhau, khiến mã dùng chung khó diễn đạt bằng một abstraction thống nhất.
+When working with a collection, element order can be an important part of the business logic. A task list needs to preserve execution order, a user set needs to maintain insertion order, and a queue needs to process elements at both ends. Before Java 21, ordered collection types provided different ways to access both ends, making shared code difficult to express through a unified abstraction.
 
-Java 21 bổ sung `SequencedCollection` và các interface liên quan để mô hình hóa collection có encounter order xác định và hỗ trợ thao tác ở hai đầu. Thiết kế này giúp mã nguồn nói rõ rằng thứ tự phần tử có ý nghĩa, đồng thời cung cấp một bộ thao tác chung để đọc, thêm, xóa và xem collection theo chiều ngược lại.
+Java 21 adds `SequencedCollection` and related interfaces to model collections that have a well-defined encounter order and support operations at both ends. This design makes it explicit in source code that element order is meaningful, while providing a common set of operations to read, add, remove, and view a collection in reverse order.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích encounter order và phân biệt nó với thứ tự sắp xếp hoặc thứ tự ngẫu nhiên.
-- Nhận diện loại collection phù hợp với `SequencedCollection`.
-- Hiểu vì sao cần một abstraction chung cho thao tác ở đầu và cuối collection.
-- Sử dụng các thao tác truy cập hai đầu và view đảo chiều trong ví dụ Java 21.
-- Nhận biết giới hạn của collection bất biến và collection có thứ tự do comparator quyết định.
+- Explain encounter order and distinguish it from sorted order or arbitrary order.
+- Identify collection types that fit `SequencedCollection`.
+- Understand why a common abstraction is needed for operations at the beginning and end of a collection.
+- Use two-ended access operations and reversed views in Java 21 examples.
+- Recognize the limitations of unmodifiable collections and collections whose order is determined by a comparator.
 
-## 1. Encounter order là gì?
+## 1. What is encounter order?
 
-Encounter order là thứ tự mà các phần tử được duyệt khi chương trình đi qua collection, chẳng hạn bằng enhanced `for`, iterator hoặc các thao tác stream có bảo toàn encounter order như `forEachOrdered`. Với một collection có encounter order xác định, chương trình có thể dự đoán phần tử nào được gặp trước và phần tử nào được gặp sau.
+Encounter order is the order in which elements are traversed when a program iterates over a collection, such as with an enhanced `for` loop, an iterator, or stream operations that preserve encounter order such as `forEachOrdered`. For a collection with a defined encounter order, the program can predict which element is encountered earlier and which is encountered later.
 
-Encounter order không nhất thiết là thứ tự phần tử được thêm vào. Nó phụ thuộc vào hợp đồng của kiểu collection:
+Encounter order is not necessarily the order in which elements were added. It depends on the contract of the collection type:
 
-| Loại collection | Encounter order | Ví dụ |
+| Collection type | Encounter order | Examples |
 |---|---|---|
-| List | Thứ tự vị trí của phần tử trong danh sách | `ArrayList`, `LinkedList` |
-| Deque | Từ đầu deque đến cuối deque | `ArrayDeque`, `LinkedList` |
-| Linked hash set | Thứ tự liên kết mà set duy trì khi thêm phần tử | `LinkedHashSet` |
-| Sorted set | Thứ tự do natural ordering hoặc comparator xác định | `TreeSet` |
-| Hash set thông thường | Không cam kết encounter order ổn định | `HashSet` |
+| List | Positional order of elements in the list | `ArrayList`, `LinkedList` |
+| Deque | From the front of the deque to the back of the deque | `ArrayDeque`, `LinkedList` |
+| Linked hash set | Linked order maintained by the set upon insertion | `LinkedHashSet` |
+| Sorted set | Order determined by natural ordering or a comparator | `TreeSet` |
+| Standard hash set | No guarantee of a stable encounter order | `HashSet` |
 
-Ví dụ, `LinkedHashSet` duy trì thứ tự thêm vào, trong khi `TreeSet` duy trì thứ tự sắp xếp. Cả hai đều có thứ tự duyệt xác định, nhưng ý nghĩa của thứ tự khác nhau. Với `HashSet`, chương trình không nên dựa vào thứ tự iterator trả về vì hợp đồng của kiểu này không bảo đảm một encounter order cụ thể.
+For example, `LinkedHashSet` maintains insertion order, whereas `TreeSet` maintains sorted order. Both have a well-defined traversal order, but the meaning of that order differs. With `HashSet`, a program should not rely on the order returned by its iterator because the contract of this type does not guarantee a specific encounter order.
 
-Encounter order có ích khi thứ tự duyệt ảnh hưởng đến kết quả hoặc trải nghiệm người dùng, ví dụ:
+Encounter order is useful when traversal order affects results or user experience, for example:
 
-- Hiển thị các bước xử lý theo đúng trình tự.
-- Duyệt các sự kiện theo thứ tự đã ghi nhận.
-- Lấy phần tử đầu tiên hoặc cuối cùng của một tập hợp có thứ tự.
-- Xử lý hàng đợi từ đầu hoặc cuối tùy chiến lược.
-- Tạo view đảo chiều mà không phải tự sao chép và đảo từng phần tử.
+- Displaying processing steps in the exact sequence.
+- Traversing events in the order they were recorded.
+- Retrieving the first or last element of an ordered collection.
+- Processing a queue from the front or the back depending on the strategy.
+- Creating a reversed view without manually copying and reversing each element.
 
-## 2. Vì sao cần abstraction cho hai đầu collection?
+## 2. Why do we need an abstraction for both ends of a collection?
 
-Các kiểu collection có encounter order đã tồn tại từ trước, nhưng khả năng thao tác hai đầu không đồng nhất. `Deque` có các phương thức như `addFirst`, `addLast`, `getFirst` và `removeLast`; `List` có truy cập theo chỉ số; `SortedSet` có phương thức lấy phần tử nhỏ nhất và lớn nhất theo thứ tự sắp xếp. Các abstraction này giải quyết những nhu cầu gần nhau bằng những API khác nhau.
+Collection types with encounter order already existed, but their capabilities for operating on both ends were inconsistent. `Deque` had methods such as `addFirst`, `addLast`, `getFirst`, and `removeLast`; `List` had index-based access; `SortedSet` had methods to get the smallest and largest elements according to sorted order. These abstractions addressed closely related needs with different APIs.
 
-Điều đó gây bất tiện khi một phương thức muốn nhận nhiều kiểu collection có thứ tự nhưng chỉ cần các thao tác chung như:
+This caused inconvenience when a method wanted to accept multiple ordered collection types but only needed common operations such as:
 
-- Đọc phần tử đầu và cuối.
-- Thêm phần tử ở đầu hoặc cuối khi kiểu cụ thể hỗ trợ.
-- Loại bỏ phần tử đầu hoặc cuối khi collection có thể thay đổi.
-- Duyệt theo chiều ngược lại.
+- Reading the first and last elements.
+- Adding an element at the beginning or end when supported by the concrete type.
+- Removing the first or last element when the collection is modifiable.
+- Traversing in the reverse direction.
 
-Nếu tham số chỉ có kiểu `Collection<E>`, hợp đồng kiểu không cho phép gọi trực tiếp các thao tác hai đầu. Nếu dùng `List<E>`, phương thức không thể nhận một `LinkedHashSet<E>` dù set đó cũng có encounter order. Nếu dùng `Deque<E>`, phương thức lại giới hạn vào các cấu trúc deque.
+If a parameter only has type `Collection<E>`, the type contract does not allow calling two-ended operations directly. If `List<E>` is used, the method cannot accept a `LinkedHashSet<E>` even though that set also has an encounter order. If `Deque<E>` is used, the method is restricted to deque structures.
 
-`SequencedCollection<E>` giải quyết vấn đề này bằng cách biểu diễn đúng đặc tính chung: collection có encounter order xác định và có các thao tác chuẩn để làm việc với hai đầu. Nó không yêu cầu collection phải hỗ trợ truy cập ngẫu nhiên theo chỉ số.
+`SequencedCollection<E>` solves this problem by directly representing the shared characteristic: a collection with a defined encounter order and standard operations for working with both ends. It does not require the collection to support random access by index.
 
-## 3. Hệ thống interface Sequenced Collections trong Java 21
+## 3. The Sequenced Collections interface hierarchy in Java 21
 
-Java 21 bổ sung ba interface sequenced trọng tâm:
+Java 21 adds three core sequenced interfaces:
 
 ```mermaid
 classDiagram
@@ -77,37 +77,37 @@ classDiagram
     }
 ```
 
-Các quan hệ quan trọng:
+Key relationships:
 
-- `List<E>` mở rộng `SequencedCollection<E>`, vì danh sách có thứ tự vị trí.
-- `Deque<E>` mở rộng `SequencedCollection<E>`, vì deque có đầu và cuối.
-- `SequencedSet<E>` mở rộng cả `SequencedCollection<E>` và `Set<E>`, vì set có encounter order và không chứa phần tử trùng theo quy tắc của Set.
-- `SortedSet<E>` mở rộng `SequencedSet<E>`, vì thứ tự sắp xếp cũng là một encounter order xác định.
-- `SequencedMap<K, V>` là abstraction tương ứng cho map có encounter order của các ánh xạ; nó được trình bày riêng với các thao tác của collection.
+- `List<E>` extends `SequencedCollection<E>`, because lists have positional order.
+- `Deque<E>` extends `SequencedCollection<E>`, because deques have a front and a back.
+- `SequencedSet<E>` extends both `SequencedCollection<E>` and `Set<E>`, because a sequenced set has an encounter order and contains no duplicate elements according to `Set` rules.
+- `SortedSet<E>` extends `SequencedSet<E>`, because sorted order is also a well-defined encounter order.
+- `SequencedMap<K, V>` is the corresponding abstraction for maps with a defined encounter order of entries; it is presented separately from collection operations.
 
-Không phải mọi `Collection<E>` đều là `SequencedCollection<E>`. Ví dụ, `HashSet` không cam kết thứ tự duyệt và không thể được gán cho biến `SequencedCollection` chỉ vì nó triển khai `Collection`.
+Not every `Collection<E>` is a `SequencedCollection<E>`. For example, `HashSet` does not guarantee traversal order and cannot be assigned to a `SequencedCollection` variable merely because it implements `Collection`.
 
-Các lớp cụ thể quen thuộc như `ArrayList`, `LinkedList`, `ArrayDeque`, `LinkedHashSet` và `TreeSet` có quan hệ với các interface sequenced tương ứng. Khi viết mã dùng abstraction, nên khai báo biến hoặc tham số bằng interface thể hiện đúng hợp đồng mà thuật toán cần.
+Familiar concrete classes such as `ArrayList`, `LinkedList`, `ArrayDeque`, `LinkedHashSet`, and `TreeSet` relate to the corresponding sequenced interfaces. When writing code against an abstraction, declare variables or parameters using the interface that expresses the exact contract the algorithm requires.
 
-## 4. Bộ thao tác chung của SequencedCollection
+## 4. Common operations of SequencedCollection
 
-`SequencedCollection<E>` định nghĩa các thao tác ở hai đầu:
+`SequencedCollection<E>` defines operations at both ends:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `addFirst(E)` | Thêm phần tử vào vị trí đầu theo encounter order |
-| `addLast(E)` | Thêm phần tử vào vị trí cuối theo encounter order |
-| `getFirst()` | Lấy phần tử đầu mà không xóa |
-| `getLast()` | Lấy phần tử cuối mà không xóa |
-| `removeFirst()` | Lấy và loại bỏ phần tử đầu |
-| `removeLast()` | Lấy và loại bỏ phần tử cuối |
-| `reversed()` | Trả về view có encounter order đảo ngược |
+| `addFirst(E)` | Adds an element at the first position in encounter order |
+| `addLast(E)` | Adds an element at the last position in encounter order |
+| `getFirst()` | Retrieves the first element without removing it |
+| `getLast()` | Retrieves the last element without removing it |
+| `removeFirst()` | Retrieves and removes the first element |
+| `removeLast()` | Retrieves and removes the last element |
+| `reversed()` | Returns a view with reversed encounter order |
 
-Các phương thức này bổ sung một cách diễn đạt thống nhất cho hai đầu collection. Mã nguồn không cần biết collection bên dưới là list, deque hay sequenced set để gọi `getFirst()` hoặc `getLast()`.
+These methods provide a unified way to express operations on both ends of a collection. Source code does not need to know whether the underlying collection is a list, deque, or sequenced set in order to call `getFirst()` or `getLast()`.
 
-### 4.1. Ví dụ với List
+### 4.1. Example with List
 
-Vì `List` mở rộng `SequencedCollection`, một list có thể được tham chiếu qua interface mới:
+Because `List` extends `SequencedCollection`, a list can be referenced through the new interface:
 
 ```java
 import java.util.ArrayList;
@@ -129,11 +129,11 @@ sequence.removeLast();
 System.out.println(sequence); // [compile, test]
 ```
 
-Biến `sequence` dùng abstraction chung, còn đối tượng thực tế vẫn là `ArrayList`. Các thao tác hai đầu được thể hiện rõ ràng mà không cần truy cập chỉ số `0` hoặc `size() - 1`.
+The variable `sequence` uses the common abstraction, while the actual object remains an `ArrayList`. Operations at both ends are expressed clearly without needing to access index `0` or `size() - 1`.
 
-### 4.2. Ví dụ với LinkedHashSet
+### 4.2. Example with LinkedHashSet
 
-`LinkedHashSet` duy trì encounter order và triển khai `SequencedSet`, vì vậy có thể dùng cùng API:
+`LinkedHashSet` maintains encounter order and implements `SequencedSet`, so it can use the same API:
 
 ```java
 import java.util.LinkedHashSet;
@@ -150,11 +150,11 @@ System.out.println(names.getFirst()); // Chi
 System.out.println(names.getLast());  // Dung
 ```
 
-Đoạn mã có thể thao tác hai đầu set mà không cần chuyển set thành list. Quy tắc không trùng phần tử của `Set` vẫn được giữ. Với `SequencedSet`, nếu phần tử đã có trong set, `addFirst` hoặc `addLast` sẽ đưa phần tử đó đến vị trí đầu hoặc cuối tương ứng thay vì tạo phần tử trùng.
+The code can manipulate both ends of the set without converting the set into a list. The no-duplicates rule of `Set` is still preserved. With `SequencedSet`, if an element is already in the set, `addFirst` or `addLast` moves that element to the corresponding first or last position instead of creating a duplicate element.
 
-### 4.3. Ví dụ với Deque
+### 4.3. Example with Deque
 
-`Deque` đã có các thao tác hai đầu và nay cũng là một `SequencedCollection`:
+`Deque` already had two-ended operations and is now also a `SequencedCollection`:
 
 ```java
 import java.util.ArrayDeque;
@@ -172,11 +172,11 @@ System.out.println(sequence.getFirst()); // urgent
 System.out.println(sequence.getLast());  // job-2
 ```
 
-Ví dụ cho thấy `SequencedCollection` có thể là kiểu tham chiếu chung cho các cấu trúc khác nhau, dù cách chúng lưu trữ phần tử bên trong không giống nhau.
+This example shows that `SequencedCollection` can serve as a common reference type for different structures, even though their internal element storage differs.
 
-## 5. Xem collection theo chiều ngược lại
+## 5. Viewing a collection in reverse order
 
-Phương thức `reversed()` trả về một view có encounter order ngược với collection gốc. View này cho phép duyệt từ cuối về đầu mà không cần tạo một collection mới chỉ để đảo thứ tự.
+The `reversed()` method returns a view whose encounter order is the reverse of the original collection. This view allows iterating from the end to the beginning without creating a new collection just to reverse the order.
 
 ```java
 import java.util.ArrayList;
@@ -191,7 +191,7 @@ for (String event : newestFirst) {
 }
 ```
 
-Kết quả duyệt là:
+The traversal output is:
 
 ```text
 saved
@@ -199,11 +199,11 @@ validated
 created
 ```
 
-`reversed()` tạo view, không phải bản sao độc lập. Với collection có thể thay đổi và view hỗ trợ thay đổi, thay đổi qua view được phản ánh vào collection gốc và ngược lại. Vì vậy, nếu chỉ cần duyệt theo chiều ngược lại, không cần tạo `new ArrayList<>(...)` rồi gọi `Collections.reverse(...)`.
+`reversed()` creates a view, not an independent copy. For a modifiable collection and a view that supports modification, changes made through the view are reflected in the original collection and vice versa. Therefore, if you only need to traverse in reverse order, you do not need to create `new ArrayList<>(...)` and then call `Collections.reverse(...)`.
 
-### 5.1. Thao tác trên view đảo chiều
+### 5.1. Operating on the reversed view
 
-View đảo chiều vẫn là một sequenced collection. Đầu và cuối của view được xác định theo encounter order đã đảo:
+The reversed view is still a sequenced collection. The first and last elements of the view are determined according to the reversed encounter order:
 
 ```java
 List<String> steps = new ArrayList<>(List.of("one", "two", "three"));
@@ -216,22 +216,22 @@ reverse.addFirst("zero-in-reverse");
 System.out.println(steps); // [one, two, three, zero-in-reverse]
 ```
 
-Thêm phần tử vào đầu view đảo chiều tương ứng với thêm phần tử vào cuối collection gốc. Điều này giúp thao tác trên view giữ nguyên ý nghĩa theo góc nhìn mà view đang trình bày.
+Adding an element to the beginning of the reversed view corresponds to adding an element to the end of the original collection. This keeps operations on the view consistent with the perspective the view presents.
 
-### 5.2. Khi nào không nên dùng reversed view?
+### 5.2. When should you not use a reversed view?
 
-View đảo chiều rất hữu ích khi cần đọc hoặc thao tác trên cùng một collection theo chiều ngược lại. Tuy nhiên, hãy lưu ý:
+A reversed view is very useful when you need to read or manipulate the same collection in reverse order. However, keep the following in mind:
 
-- Nếu cần một snapshot độc lập để lưu trữ hoặc chuyển cho thành phần khác, hãy tạo bản sao tường minh.
-- Nếu collection gốc không hỗ trợ sửa đổi, view cũng không trở thành collection có thể sửa đổi.
-- Nếu implementation không hỗ trợ một thao tác cụ thể, gọi thao tác đó qua view vẫn có thể ném `UnsupportedOperationException`.
-- Không nên vừa thay đổi collection vừa duyệt view nếu implementation không bảo đảm cách xử lý concurrent modification mà chương trình đang cần.
+- If you need an independent snapshot to store or pass to another component, create an explicit copy.
+- If the original collection does not support modification, the view does not become modifiable either.
+- If the implementation does not support a specific operation, calling that operation through the view can still throw `UnsupportedOperationException`.
+- Do not modify the collection while iterating over the view if the implementation does not guarantee the concurrent modification behavior your program requires.
 
-## 6. Collection có thứ tự nhưng không nhất thiết cho phép đặt tùy ý ở hai đầu
+## 6. Ordered collections do not necessarily allow arbitrary placement at both ends
 
-Encounter order xác định thứ tự duyệt; nó không có nghĩa mọi collection đều cho phép người gọi tùy ý quyết định phần tử nào đứng đầu hoặc cuối.
+Encounter order defines the traversal order; it does not mean every collection lets callers arbitrarily decide which element goes first or last.
 
-Ví dụ, `TreeSet` duy trì thứ tự dựa trên natural ordering hoặc comparator. Vị trí của một phần tử được quyết định bởi quy tắc sắp xếp. Do đó, dù `SortedSet` là một `SequencedSet`, thao tác yêu cầu chèn trực tiếp vào đầu hoặc cuối như `addFirst` và `addLast` không phù hợp với hợp đồng sắp xếp và implementation có thể ném `UnsupportedOperationException`.
+For example, `TreeSet` maintains order based on natural ordering or a comparator. An element's position is determined by the sorting rule. Therefore, even though `SortedSet` is a `SequencedSet`, operations that require inserting directly at the beginning or end—such as `addFirst` and `addLast`—do not fit the sorting contract, and the implementation may throw `UnsupportedOperationException`.
 
 ```java
 import java.util.SequencedSet;
@@ -246,31 +246,31 @@ System.out.println(scores.getFirst()); // 10
 System.out.println(scores.getLast());  // 30
 ```
 
-`getFirst()` và `getLast()` vẫn có ý nghĩa vì thứ tự sắp xếp xác định rõ hai đầu. Nhưng không nên kỳ vọng có thể ép một giá trị bất kỳ thành phần tử đầu bằng `addFirst()` trên một sorted set.
+`getFirst()` and `getLast()` still make sense because sorted order clearly defines both ends. However, you should not expect to force an arbitrary value to become the first element using `addFirst()` on a sorted set.
 
-Đây là khác biệt giữa hai nhu cầu:
+This highlights the difference between two needs:
 
-- **Đọc hai đầu:** cần biết phần tử đang đứng đầu hoặc cuối theo encounter order.
-- **Điều khiển vị trí hai đầu:** cần có khả năng chủ động thêm hoặc chuyển phần tử đến đầu hoặc cuối.
+- **Reading both ends:** needing to know which element is currently first or last in encounter order.
+- **Controlling placement at both ends:** needing the ability to actively add or move an element to the beginning or end.
 
-Một abstraction chung có thể cung cấp tên phương thức thống nhất, nhưng implementation vẫn phải tuân thủ các ràng buộc về thứ tự và khả năng thay đổi của chính nó.
+A common abstraction can provide unified method names, but implementations must still abide by their own ordering and mutability constraints.
 
-## 7. Collection rỗng và collection không hỗ trợ sửa đổi
+## 7. Empty collections and collections that do not support modification
 
-Các phương thức truy cập và xóa ở hai đầu có hành vi khi collection rỗng:
+The access and removal methods at both ends behave as follows when the collection is empty:
 
-| Phương thức | Khi collection rỗng |
+| Method | When the collection is empty |
 |---|---|
-| `getFirst()` | Ném `NoSuchElementException` |
-| `getLast()` | Ném `NoSuchElementException` |
-| `removeFirst()` | Ném `NoSuchElementException` |
-| `removeLast()` | Ném `NoSuchElementException` |
+| `getFirst()` | Throws `NoSuchElementException` |
+| `getLast()` | Throws `NoSuchElementException` |
+| `removeFirst()` | Throws `NoSuchElementException` |
+| `removeLast()` | Throws `NoSuchElementException` |
 
-Nếu collection có thể rỗng, hãy kiểm tra `isEmpty()` trước khi gọi hoặc xử lý ngoại lệ tại nơi phù hợp. Không giả định các phương thức này trả về `null` hay `Optional`.
+If a collection can be empty, check `isEmpty()` before calling these methods or handle the exception at an appropriate place. Do not assume these methods return `null` or `Optional`.
 
-Các phương thức thay đổi collection như `addFirst`, `addLast`, `removeFirst` và `removeLast` có thể không được hỗ trợ bởi một collection bất biến hoặc view không cho phép sửa đổi. Khi đó, implementation ném `UnsupportedOperationException` theo hợp đồng của thao tác không được hỗ trợ.
+Mutating methods such as `addFirst`, `addLast`, `removeFirst`, and `removeLast` may not be supported by an unmodifiable collection or a view that disallows modification. In that case, the implementation throws `UnsupportedOperationException` according to the unsupported operation contract.
 
-Ví dụ, `List.of(...)` tạo list không thể thay đổi:
+For example, `List.of(...)` creates an unmodifiable list:
 
 ```java
 import java.util.List;
@@ -285,22 +285,22 @@ System.out.println(fixed.reversed()); // [c, b, a]
 // fixed.addFirst("start"); // UnsupportedOperationException
 ```
 
-Các thao tác đọc và tạo view vẫn hữu ích dù collection không sửa đổi được. Khả năng có encounter order và khả năng sửa đổi là hai đặc tính riêng biệt.
+Reading operations and creating views remain useful even when the collection is unmodifiable. Having an encounter order and being modifiable are two distinct properties.
 
-## 8. Chọn abstraction phù hợp trong API
+## 8. Choosing the right abstraction in an API
 
-Khi thiết kế phương thức nhận collection, hãy chọn kiểu tham số theo đúng hành vi mà phương thức cần:
+When designing a method that accepts a collection, choose the parameter type that matches the exact behavior the method requires:
 
-| Nhu cầu | Kiểu tham số nên cân nhắc |
+| Need | Parameter type to consider |
 |---|---|
-| Chỉ duyệt và thao tác tổng quát trên tập phần tử | `Collection<E>` |
-| Cần encounter order và thao tác hai đầu | `SequencedCollection<E>` |
-| Cần thứ tự và bảo đảm không có phần tử trùng | `SequencedSet<E>` |
-| Cần hành vi hàng đợi hai đầu cụ thể | `Deque<E>` |
-| Cần truy cập theo chỉ số và các thao tác đặc thù của list | `List<E>` |
-| Cần thứ tự được xác định bởi comparator | `SortedSet<E>` hoặc `NavigableSet<E>` |
+| Only iterating and performing general collection operations | `Collection<E>` |
+| Requiring encounter order and operations at both ends | `SequencedCollection<E>` |
+| Requiring order and guaranteeing no duplicate elements | `SequencedSet<E>` |
+| Requiring specific double-ended queue behavior | `Deque<E>` |
+| Requiring index-based access and list-specific operations | `List<E>` |
+| Requiring order determined by a comparator | `SortedSet<E>` or `NavigableSet<E>` |
 
-Ví dụ, một hàm chỉ cần đọc phần tử đầu và cuối có thể nhận `SequencedCollection`:
+For example, a function that only needs to read the first and last elements can accept `SequencedCollection`:
 
 ```java
 static <E> void printEnds(SequencedCollection<E> values) {
@@ -314,37 +314,37 @@ static <E> void printEnds(SequencedCollection<E> values) {
 }
 ```
 
-Hàm có thể nhận `ArrayList`, `LinkedList`, `ArrayDeque` hoặc `LinkedHashSet` mà không cần overload riêng, miễn là kiểu cụ thể đáp ứng hợp đồng `SequencedCollection`.
+This function can accept `ArrayList`, `LinkedList`, `ArrayDeque`, or `LinkedHashSet` without separate overloads, as long as the concrete type satisfies the `SequencedCollection` contract.
 
-Nếu phương thức chỉ đọc, nên khai báo rõ rằng nó không thay đổi đầu vào trong tài liệu API. Kiểu `SequencedCollection` tự nó không có nghĩa collection bất biến hoặc mutable; khả năng sửa đổi vẫn phụ thuộc đối tượng thực tế.
+If a method is read-only, clearly document in the API docs that it does not mutate its input. The `SequencedCollection` type itself does not imply that a collection is immutable or mutable; modifiability still depends on the actual object.
 
-## 9. Quy trình lựa chọn và sử dụng
+## 9. Selection and usage workflow
 
-Khi cần làm việc với một collection có thứ tự, hãy xác định lần lượt:
+When working with an ordered collection, determine the following in order:
 
-1. **Thứ tự có ý nghĩa gì?** Là thứ tự thêm vào, vị trí trong list, thứ tự comparator hay thứ tự xử lý của deque?
-2. **Có cần thao tác ở hai đầu không?** Nếu chỉ cần duyệt, `Collection` hoặc abstraction hiện có có thể đã đủ. Nếu cần hai đầu, cân nhắc `SequencedCollection`.
-3. **Có cần bảo đảm không trùng không?** Nếu có, dùng `SequencedSet` hoặc một subtype phù hợp.
-4. **Có cần thay đổi vị trí không?** Kiểm tra implementation có hỗ trợ `addFirst` và `addLast`; sorted collection có thể không cho phép đặt vị trí tùy ý.
-5. **Collection có thể rỗng hoặc bất biến không?** Xác định cách xử lý `NoSuchElementException` và `UnsupportedOperationException`.
-6. **Có cần view hay snapshot?** Dùng `reversed()` khi cần góc nhìn ngược trên cùng collection; tạo bản sao khi cần dữ liệu độc lập.
+1. **What does the order mean?** Is it insertion order, list position, comparator order, or deque processing order?
+2. **Do you need operations at both ends?** If you only need traversal, `Collection` or an existing abstraction may already suffice. If you need both ends, consider `SequencedCollection`.
+3. **Do you need to guarantee no duplicates?** If so, use `SequencedSet` or an appropriate subtype.
+4. **Do you need to change positions?** Check whether the implementation supports `addFirst` and `addLast`; sorted collections may not allow arbitrary positioning.
+5. **Can the collection be empty or unmodifiable?** Decide how to handle `NoSuchElementException` and `UnsupportedOperationException`.
+6. **Do you need a view or a snapshot?** Use `reversed()` when you need a reverse view of the same collection; create a copy when you need independent data.
 
-## 10. Nguyên tắc thiết kế
+## 10. Design principles
 
-- Dùng `SequencedCollection` khi thuật toán cần encounter order và các thao tác hai đầu.
-- Không suy ra encounter order từ kết quả quan sát ngẫu nhiên của một implementation như `HashSet`.
-- Phân biệt thứ tự thêm vào với thứ tự do comparator quyết định.
-- Dùng `reversed()` để xem cùng collection theo chiều ngược lại; nhớ rằng đây là view.
-- Kiểm tra collection rỗng trước khi gọi `getFirst`, `getLast`, `removeFirst` hoặc `removeLast` nếu đầu vào có thể rỗng.
-- Kiểm tra khả năng sửa đổi trước khi gọi các thao tác thêm hoặc xóa.
-- Chỉ chọn abstraction rộng hơn khi hợp đồng của thuật toán thực sự cần nó; dùng `List`, `Deque` hoặc `SequencedSet` khi cần hành vi riêng của các kiểu đó.
+- Use `SequencedCollection` when an algorithm requires encounter order and operations at both ends.
+- Do not infer encounter order from incidental observations of an implementation like `HashSet`.
+- Distinguish insertion order from comparator-determined order.
+- Use `reversed()` to view the same collection in reverse order; remember that it is a view.
+- Check for an empty collection before calling `getFirst`, `getLast`, `removeFirst`, or `removeLast` if the input may be empty.
+- Check modifiability before calling add or remove operations.
+- Only choose a broader abstraction when the algorithm's contract truly needs it; use `List`, `Deque`, or `SequencedSet` when behaviors specific to those types are required.
 
-Sequenced Collections giúp biểu diễn encounter order và thao tác hai đầu bằng một bộ API thống nhất. Khi chọn đúng abstraction, thuật toán có thể làm việc với nhiều cấu trúc collection khác nhau mà vẫn giữ rõ ý nghĩa thứ tự, giới hạn sửa đổi và hành vi của từng implementation.
+Sequenced Collections allow encounter order and two-ended operations to be expressed through a unified API. When the right abstraction is chosen, algorithms can work with multiple collection structures while keeping the meaning of order, mutability limits, and each implementation's behavior clear.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): encounter order, các thao tác hai đầu và reverse-ordered view.
-- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): hợp đồng sequenced dành cho Set.
-- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): quan hệ giữa List và SequencedCollection.
-- [Java SE 21 API — `Deque`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Deque.html): collection hai đầu và thứ tự từ đầu đến cuối deque.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): mục tiêu thiết kế và các interface sequenced được đưa vào Java 21.
+- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): encounter order, two-ended operations, and reverse-ordered view.
+- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): sequenced contract for `Set`.
+- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): relationship between `List` and `SequencedCollection`.
+- [Java SE 21 API — `Deque`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Deque.html): double-ended collection and front-to-back deque order.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): design goals and sequenced interfaces introduced in Java 21.

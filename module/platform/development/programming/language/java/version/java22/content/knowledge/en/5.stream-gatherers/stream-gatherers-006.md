@@ -1,28 +1,28 @@
-# `Gatherers.fold` để tích lũy và phát kết quả khi hoàn tất
+# `Gatherers.fold` for Accumulating and Emitting Results Upon Completion
 
-`Gatherers.fold` là một gatherer có trạng thái, dùng để đọc các phần tử của stream theo thứ tự encounter, cập nhật một giá trị tích lũy và chỉ phát kết quả sau khi upstream đã hoàn tất. Nó phù hợp khi cần biến nhiều phần tử đầu vào thành một kết quả duy nhất nhưng muốn giữ thao tác đó bên trong pipeline `Stream`, để có thể tiếp tục nối các intermediate operation phía sau.
+`Gatherers.fold` is a stateful gatherer used to read stream elements in encounter order, update an accumulated value, and emit the result only after upstream completes. It fits when you need to turn many input elements into a single result while keeping that operation inside the `Stream` pipeline so subsequent intermediate operations can still be chained afterward.
 
-Stream Gatherers được giới thiệu dưới dạng preview trong Java 22 và được hoàn thiện thành API chính thức từ Java 24 qua JEP 485. `Gatherers.fold` hiện thuộc `java.util.stream.Gatherers`, có mốc `Since: 24`; vì vậy ví dụ trong bài dùng API chuẩn từ JDK 24 trở lên, không cần bật preview feature.
+Stream Gatherers was introduced as a preview feature in Java 22 and finalized as an official API starting in Java 24 via JEP 485. `Gatherers.fold` currently belongs to `java.util.stream.Gatherers` with `Since: 24`; therefore, the examples in this lesson use the standard API from JDK 24 onward without enabling preview features.
 
-## 1. `fold` giải quyết bài toán nào?
+## 1. What Problem Does `fold` Solve?
 
-Một stream có thể chứa nhiều phần tử, trong khi ứng dụng chỉ cần một kết quả tổng hợp sau khi đọc hết dữ liệu. Ví dụ:
+A stream can contain many elements while an application needs only a single aggregated result after reading all the data. Examples:
 
-- Ghép toàn bộ mã giao dịch thành một chuỗi báo cáo.
-- Tích lũy các sự kiện theo thứ tự để tạo trạng thái cuối cùng.
-- Duyệt các bản ghi và xây dựng một đối tượng tổng hợp có nhiều trường.
-- Tạo kết quả từ một phép gộp phụ thuộc thứ tự, không có combiner phù hợp để chia nhỏ và ghép các phần kết quả.
+- Joining all transaction IDs into a report string.
+- Accumulating events in order to produce a final state.
+- Iterating through records and building a multi-field summary object.
+- Producing a result from an order-dependent fold that has no suitable combiner for splitting and merging partial results.
 
-Các terminal operation như `reduce` và `collect` đã giải quyết nhiều bài toán tổng hợp. Điểm khác biệt của `fold` là nó tạo ra một **intermediate operation**: đầu ra vẫn là một `Stream`, thường chứa đúng một phần tử kết quả. Vì vậy có thể nối `map`, `filter`, `flatMap` hoặc một gatherer khác sau khi fold hoàn tất.
+Terminal operations like `reduce` and `collect` already solve many aggregation tasks. The difference with `fold` is that it produces an **intermediate operation**: its output is still a `Stream`, usually containing a single result element. Consequently, you can chain `map`, `filter`, `flatMap`, or another gatherer after the fold completes.
 
-Ví dụ, `reduce` trả về trực tiếp một giá trị terminal:
+For instance, `reduce` returns a terminal value directly:
 
 ```java
 int total = Stream.of(10, 20, 30)
     .reduce(0, Integer::sum);
 ```
 
-Trong khi `fold` biến kết quả tích lũy thành một stream để tiếp tục xử lý:
+Whereas `fold` turns the accumulated result into a stream for continued processing:
 
 ```java
 long total = Stream.of(10, 20, 30)
@@ -31,11 +31,11 @@ long total = Stream.of(10, 20, 30)
     .orElseThrow();
 ```
 
-Với ví dụ trên, kết quả cuối là `60L`.
+In this example, the final result is `60L`.
 
-## 2. Cấu trúc và cách hoạt động của `Gatherers.fold`
+## 2. Structure and Operation of `Gatherers.fold`
 
-Chữ ký phương thức trong Java SE hiện hành:
+Method signature in current Java SE:
 
 ```java
 public static <T, R> Gatherer<T, ?, R> fold(
@@ -44,39 +44,39 @@ public static <T, R> Gatherer<T, ?, R> fold(
 )
 ```
 
-Hai tham số có ý nghĩa:
+Meaning of the two parameters:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `initial` | `Supplier` tạo giá trị tích lũy ban đầu cho mỗi lần thực thi gatherer. |
-| `folder` | Hàm nhận giá trị tích lũy hiện tại và phần tử đầu vào tiếp theo, sau đó trả về giá trị tích lũy mới. |
+| `initial` | `Supplier` that creates the initial accumulated value for each gatherer execution. |
+| `folder` | Function that takes the current accumulated value and the next input element, and returns the new accumulated value. |
 
-`T` là kiểu phần tử đầu vào, còn `R` là kiểu kết quả tích lũy và cũng là kiểu phần tử đầu ra. Hai kiểu này không cần giống nhau. Ví dụ, stream đầu vào có thể là `Stream<Order>` nhưng kết quả fold là `SalesSummary`.
+`T` is the input element type, while `R` is both the accumulated result type and the output element type. These two types do not need to be the same. For example, the input stream can be `Stream<Order>` while the fold result is `SalesSummary`.
 
-Quá trình xử lý diễn ra theo trình tự:
+Processing proceeds sequentially:
 
-1. Khi pipeline được thực thi, `initial.get()` tạo trạng thái ban đầu.
-2. Với mỗi phần tử upstream, `folder` nhận trạng thái hiện tại và phần tử đó.
-3. Giá trị `R` do `folder` trả về trở thành trạng thái cho lần xử lý tiếp theo.
-4. Khi upstream kết thúc, fold phát trạng thái cuối cùng xuống operation tiếp theo.
+1. When the pipeline executes, `initial.get()` creates the initial state.
+2. For each upstream element, `folder` receives the current state and that element.
+3. The `R` value returned by `folder` becomes the state for the next step.
+4. When upstream ends, `fold` emits the final state to the next operation.
 
 ```mermaid
 flowchart TD
-    Start[Bắt đầu thực thi pipeline] --> Init[initial.get tạo trạng thái R]
-    Init --> Next[Nhận phần tử T tiếp theo]
-    Next --> Folder[folder áp dụng R hiện tại và T]
-    Folder --> State[Cập nhật trạng thái R mới]
-    State --> More{Còn phần tử upstream?}
-    More -->|Có| Next
-    More -->|Không| Emit[Phát một kết quả R cuối cùng]
-    Emit --> Downstream[Operation downstream tiếp tục xử lý]
+    Start[Start pipeline execution] --> Init[initial.get creates state R]
+    Init --> Next[Receive next element T]
+    Next --> Folder[folder applies current R and T]
+    Folder --> State[Update new state R]
+    State --> More{More upstream elements?}
+    More -->|Yes| Next
+    More -->|No| Emit[Emit one final result R]
+    Emit --> Downstream[Downstream operation continues processing]
 ```
 
-Điểm quan trọng là fold không phát trạng thái trung gian sau từng phần tử. Nó giữ trạng thái trong suốt quá trình duyệt và chỉ phát một kết quả khi upstream hoàn tất. Nếu không có exception trong quá trình xử lý, gatherer này phát đúng một phần tử, kể cả khi upstream rỗng (khi đó phần tử là giá trị ban đầu).
+Crucially, `fold` does not emit intermediate states after each element. It holds state throughout traversal and emits only one result when upstream finishes. Assuming no exceptions occur during processing, this gatherer emits exactly one element, even when upstream is empty (in which case the element is the initial value).
 
-## 3. Ví dụ cơ bản: tích lũy tổng
+## 3. Basic Example: Accumulating a Sum
 
-Ví dụ sau cộng các số nguyên thành một giá trị `long`:
+The following example sums integers into a `long` value:
 
 ```java
 import java.util.stream.Gatherers;
@@ -97,18 +97,18 @@ public class FoldSumExample {
 }
 ```
 
-Trong đó:
+In this code:
 
-- `() -> 0L` tạo giá trị ban đầu.
-- `(sum, value) -> sum + value` cập nhật tổng sau mỗi phần tử.
-- `gather(...)` đưa kết quả fold trở lại pipeline dưới dạng `Stream<Long>`.
-- `findFirst()` lấy phần tử duy nhất do fold phát ra.
+- `() -> 0L` creates the initial value.
+- `(sum, value) -> sum + value` updates the sum after each element.
+- `gather(...)` puts the fold result back into the pipeline as a `Stream<Long>`.
+- `findFirst()` retrieves the single element emitted by `fold`.
 
-Nếu chỉ cần một tổng số học đơn giản, `mapToLong(...).sum()` hoặc `reduce(...)` thường ngắn gọn hơn. Ví dụ này giúp thấy rõ mô hình tích lũy của fold; lợi ích của fold xuất hiện rõ hơn khi kết quả cần được giữ trong pipeline hoặc phép gộp có trạng thái và phụ thuộc thứ tự.
+If you only need a simple arithmetic sum, `mapToLong(...).sum()` or `reduce(...)` is usually more concise. This example illustrates `fold`'s accumulation model; the benefits of `fold` become clearer when the result must stay inside the pipeline or the fold is stateful and order-dependent.
 
-## 4. Ví dụ thực tế: tạo báo cáo chuỗi sau khi đọc hết dữ liệu
+## 4. Practical Example: Building a String Report After Reading All Data
 
-Giả sử ứng dụng cần tạo một dòng báo cáo từ các mã đơn hàng theo thứ tự xuất hiện. Có thể dùng `StringBuilder` làm trạng thái tích lũy:
+Suppose an application needs to build a report line from order IDs in their order of appearance. A `StringBuilder` can be used as the accumulated state:
 
 ```java
 import java.util.stream.Gatherers;
@@ -136,13 +136,13 @@ public class FoldReportExample {
 }
 ```
 
-`StringBuilder::new` tạo một builder mới cho lần thực thi. `folder` thêm mã đơn hàng vào builder và trả lại chính builder đó làm trạng thái kế tiếp. Vì builder chỉ được phát xuống downstream sau khi upstream hoàn tất, `map(StringBuilder::toString)` có thể chuyển nó thành chuỗi bất biến để sử dụng tiếp.
+`StringBuilder::new` creates a new builder for the execution. `folder` appends the order ID to the builder and returns the same builder as the next state. Because the builder is emitted downstream only after upstream finishes, `map(StringBuilder::toString)` can convert it to an immutable string for further use.
 
-Không nên viết `result + element` để ghép chuỗi lặp lại với dữ liệu lớn: mỗi lần ghép có thể tạo chuỗi mới và sao chép nội dung đã tích lũy. Một accumulator có thể thay đổi như `StringBuilder` giúp tránh việc tạo chuỗi mới ở mỗi bước.
+Avoid writing `result + element` for repeated string concatenation on large datasets: each concatenation can allocate a new string and copy the accumulated content. A mutable accumulator such as `StringBuilder` avoids allocating new strings at every step.
 
-## 5. Stream rỗng và giá trị ban đầu
+## 5. Empty Streams and the Initial Value
 
-`initial` không chỉ là trạng thái trước phần tử đầu tiên. Nếu upstream rỗng, giá trị do `initial` tạo ra chính là kết quả fold được phát xuống downstream.
+`initial` is not merely the state before the first element. If upstream is empty, the value produced by `initial` is itself the fold result emitted downstream.
 
 ```java
 String result = Stream.<String>empty()
@@ -156,24 +156,24 @@ String result = Stream.<String>empty()
 System.out.println(result); // NO DATA
 ```
 
-Vì vậy, với `Gatherers.fold`, stream đầu ra có một phần tử chứa giá trị ban đầu khi upstream rỗng, miễn là quá trình thực thi không ném exception. Điều này khác với `Stream.empty().reduce(BinaryOperator)`, vốn trả về `Optional.empty()`.
+Therefore, with `Gatherers.fold`, the output stream contains one element holding the initial value when upstream is empty, provided execution does not throw an exception. This differs from `Stream.empty().reduce(BinaryOperator)`, which returns `Optional.empty()`.
 
-Hãy chọn `initial` phù hợp với ý nghĩa nghiệp vụ. Với phép cộng, `0` thường là giá trị đơn vị. Với phép ghép chuỗi, có thể dùng chuỗi rỗng hoặc một builder rỗng. Với một báo cáo, có thể dùng một đối tượng summary biểu diễn trạng thái chưa có dữ liệu.
+Choose an `initial` value that fits the business meaning. For addition, `0` is typically the identity value. For string concatenation, you can use an empty string or an empty builder. For a report, you might use a summary object representing the no-data state.
 
-`initial` là `Supplier` vì mỗi lần thực thi cần có trạng thái riêng. Nếu accumulator có thể thay đổi, hãy tạo một instance mới trong supplier; không trả về một object mutable dùng chung giữa nhiều lần thực thi pipeline.
+`initial` is a `Supplier` because each execution requires its own state. If the accumulator is mutable, create a new instance inside the supplier; do not return a shared mutable object across multiple pipeline executions.
 
-## 6. `fold` chỉ phát kết quả cuối, khác `scan`
+## 6. `fold` Emits Only the Final Result, Unlike `scan`
 
-`Gatherers.fold` và `Gatherers.scan` đều nhận một supplier ban đầu và một hàm cập nhật trạng thái, nhưng cách phát kết quả khác nhau:
+Both `Gatherers.fold` and `Gatherers.scan` accept an initial supplier and a state-update function, but their emission behavior differs:
 
-| Đặc điểm | `Gatherers.fold` | `Gatherers.scan` |
+| Characteristic | `Gatherers.fold` | `Gatherers.scan` |
 | --- | --- | --- |
-| Mục đích | Tạo kết quả tổng hợp cuối cùng | Tạo các kết quả tích lũy theo từng bước (prefix scan) |
-| Thời điểm phát | Khi upstream kết thúc | Sau mỗi phần tử đầu vào |
-| Số kết quả | Một kết quả, kể cả khi upstream rỗng (giá trị initial) | Một kết quả cho mỗi phần tử đầu vào |
-| Ví dụ với `1, 2, 3` và phép cộng | `6` | `1, 3, 6` |
+| Purpose | Produce the final aggregated result | Produce step-by-step cumulative results (prefix scan) |
+| Emission timing | When upstream finishes | After each input element |
+| Number of results | One result, even when upstream is empty (the initial value) | One result per input element |
+| Example with `1, 2, 3` and addition | `6` | `1, 3, 6` |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.stream.Gatherers;
@@ -191,11 +191,11 @@ System.out.println(finalTotal);   // [6]
 System.out.println(runningTotals); // [1, 3, 6]
 ```
 
-Chọn `fold` khi downstream chỉ cần kết quả cuối cùng. Chọn `scan` khi cần quan sát từng trạng thái tích lũy, chẳng hạn số dư sau mỗi giao dịch hoặc tổng doanh thu tăng dần theo từng bản ghi.
+Choose `fold` when downstream needs only the final result. Choose `scan` when you need to observe each intermediate accumulated state, such as balances after each transaction or running revenue totals per record.
 
-## 7. Kết hợp fold với các operation khác
+## 7. Combining fold with Other Operations
 
-Vì `gather` là intermediate operation, có thể tiếp tục xử lý kết quả sau fold:
+Because `gather` is an intermediate operation, you can continue processing the result after `fold`:
 
 ```java
 String summary = Stream.of("java", "stream", "gatherer")
@@ -212,7 +212,7 @@ String summary = Stream.of("java", "stream", "gatherer")
 System.out.println(summary); // JAVA STREAM GATHERER
 ```
 
-Có thể kết hợp nhiều gatherer bằng `andThen` hoặc gọi `gather` liên tiếp. Ví dụ, nếu một gatherer trước đó tạo ra các giá trị tích lũy trung gian bằng `scan`, một `fold` phía sau có thể tổng hợp các giá trị đó thành một kết quả cuối:
+You can combine multiple gatherers using `andThen` or consecutive `gather` calls. For example, if a preceding gatherer produces intermediate cumulative values via `scan`, a subsequent `fold` can aggregate those values into a final result:
 
 ```java
 var cumulativeSummary = Stream.of(1, 2, 3, 4)
@@ -228,36 +228,36 @@ var cumulativeSummary = Stream.of(1, 2, 3, 4)
 System.out.println(cumulativeSummary.strip()); // 1 3 6 10
 ```
 
-Kết quả của gatherer trước là `1, 3, 6, 10`; fold nhận lần lượt các giá trị này và chỉ phát chuỗi tổng hợp sau khi upstream kết thúc.
+The output of the preceding gatherer is `1, 3, 6, 10`; `fold` receives these values one by one and emits the combined string only after upstream ends.
 
-## 8. Thứ tự xử lý, parallel stream và giới hạn
+## 8. Processing Order, Parallel Streams, and Limitations
 
-`Gatherers.fold` được thiết kế cho phép gộp có thứ tự, đặc biệt khi không thể cung cấp combiner để ghép hai trạng thái tích lũy độc lập. Hàm `folder` được áp dụng theo encounter order của upstream. Vì vậy, với stream có thứ tự, kết quả phản ánh đúng thứ tự phần tử nguồn.
+`Gatherers.fold` is designed for ordered folds, especially when no combiner can be provided to merge two independent accumulated states. The `folder` function is applied in the upstream's encounter order. Thus, for ordered streams, the result accurately reflects source element order.
 
-Fold không cung cấp combiner để hợp nhất các accumulator từng phần. Do đó không nên kỳ vọng `parallel()` sẽ chia phép fold thành các phần độc lập để tăng tốc như một phép reduction có combiner phù hợp. Nếu cần tính toán song song, hãy cân nhắc `reduce` hoặc `collect` với accumulator và combiner có tính kết hợp đúng theo yêu cầu bài toán.
+`fold` does not supply a combiner to merge partial accumulators. Therefore, do not expect `parallel()` to split the fold into independent parts for speedup like a reduction with an appropriate combiner. If parallel computation is needed, consider `reduce` or `collect` with an associative accumulator and combiner suited to the problem.
 
-Một hệ quả quan trọng là fold phải đợi upstream kết thúc mới phát kết quả. Nếu dùng nó trên một stream vô hạn hoặc một stream không bao giờ hoàn tất, downstream sẽ không nhận được kết quả cuối cùng. Ngay cả khi phía sau có `findFirst()`, fold vẫn phải đọc hết upstream trước khi có thể phát phần tử đầu tiên của chính nó.
+An important consequence is that `fold` must wait for upstream to finish before emitting a result. If used on an infinite stream or a stream that never completes, downstream will never receive the final result. Even if followed by `findFirst()`, `fold` still must consume all of upstream before it can emit its own first element.
 
-Nếu hàm `folder` ném exception, quá trình xử lý stream kết thúc bằng exception và không có kết quả fold hoàn chỉnh được phát. Supplier và folder cũng không được là `null`; nếu một trong các tham số này là `null`, factory method ném `NullPointerException`.
+If the `folder` function throws an exception, stream processing terminates with that exception and no complete fold result is emitted. Both `initial` and `folder` must not be `null`; if either parameter is `null`, the factory method throws `NullPointerException`.
 
-## 9. Khi nào nên dùng `Gatherers.fold`?
+## 9. When Should You Use `Gatherers.fold`?
 
-Dùng `Gatherers.fold` khi:
+Use `Gatherers.fold` when:
 
-- Cần tích lũy nhiều phần tử thành một kết quả duy nhất.
-- Cần kết quả vẫn nằm trong pipeline để nối thêm các operation.
-- Phép gộp phụ thuộc thứ tự encounter hoặc không có combiner hợp lệ.
-- Cần giữ một trạng thái tích lũy có cấu trúc, chẳng hạn builder hoặc đối tượng summary.
+- You need to accumulate multiple elements into a single result.
+- The result needs to remain inside the pipeline to chain additional operations.
+- The fold depends on encounter order or lacks a valid combiner.
+- You need to maintain a structured accumulated state, such as a builder or summary object.
 
-Ưu tiên `reduce` hoặc `collect` khi chúng mô tả bài toán rõ ràng hơn, đặc biệt với các phép gộp có tính kết hợp và cần hỗ trợ parallel. Dùng `scan` nếu cần phát trạng thái sau mỗi phần tử thay vì chỉ kết quả cuối.
+Prefer `reduce` or `collect` when they describe the task more clearly, especially for associative folds that need parallel support. Use `scan` if you need to emit state after each element instead of only the final result.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-`Gatherers.fold(initial, folder)` tạo một gatherer stateful, có thứ tự, nhận từng phần tử upstream để cập nhật trạng thái `R`. Khi upstream kết thúc, nó phát một kết quả tổng hợp duy nhất. Nếu stream đầu vào rỗng, kết quả được phát chính là giá trị do `initial` tạo ra.
+`Gatherers.fold(initial, folder)` creates a stateful, ordered gatherer that receives each upstream element to update state `R`. When upstream completes, it emits a single aggregated result. If the input stream is empty, the emitted result is the value produced by `initial`.
 
-Khác với `reduce`, fold là intermediate operation và cho phép tiếp tục pipeline sau khi tích lũy. Khác với `scan`, fold không phát các trạng thái trung gian. Vì không có combiner để ghép accumulator, hãy dùng nó cho phép gộp có thứ tự và tránh kỳ vọng khả năng tăng tốc bằng parallel stream. API `Gatherers.fold` là API chuẩn từ Java 24 trở đi.
+Unlike `reduce`, `fold` is an intermediate operation and lets the pipeline continue after accumulation. Unlike `scan`, `fold` does not emit intermediate states. Because it has no combiner to merge accumulators, use it for ordered folds and avoid expecting parallel stream speedups. The `Gatherers.fold` API is standard from Java 24 onward.
 
-## Tài liệu tham khảo
+## References
 
 - [Gatherers — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherers.html)
 - [Gatherer — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html)

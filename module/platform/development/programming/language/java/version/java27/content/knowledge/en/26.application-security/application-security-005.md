@@ -1,132 +1,132 @@
-# KeyStore, chứng thư, TLS và xác minh danh tính máy chủ
+# KeyStore, Certificates, TLS, and Server Identity Verification
 
-Trong ứng dụng Java 27, **HTTPS/TLS** giúp bảo vệ kết nối mạng trước hành vi nghe lén và can thiệp dữ liệu. Nhưng mã hóa đường truyền **chỉ có ý nghĩa khi ứng dụng thật sự kết nối đến đúng máy chủ đáng tin cậy**. Nếu một chương trình chấp nhận mọi chứng thư hoặc bỏ qua kiểm tra tên máy chủ để làm cho kết nối “hết lỗi SSL”, nó có thể trao dữ liệu nhạy cảm cho bên giả mạo.
+In Java 27 applications, **HTTPS/TLS** protects network connections against eavesdropping and data tampering. However, transport encryption **is meaningful only when the application actually connects to the intended trusted server**. If a program accepts every certificate or skips hostname verification just to make a connection “stop throwing SSL errors,” it may hand sensitive data to an impersonator.
 
-Bài này thuộc chương **Bảo mật ứng dụng Java**, trình bày cách Java quản lý khóa và chứng thư qua **KeyStore**, thiết lập mối tin cậy qua **TrustManager**, triển khai TLS qua **JSSE** và xác minh danh tính endpoint qua HTTPS. Ví dụ dùng API chính thức còn áp dụng trong Java 27; không sử dụng cách cấu hình cũ yếu bảo mật hoặc thao tác vô hiệu hóa xác minh chứng thư.
+This lesson belongs to the **Java Application Security** chapter and explains how Java manages keys and certificates via **KeyStore**, establishes trust via **TrustManager**, implements TLS via **JSSE**, and verifies endpoint identity over HTTPS. Examples use official APIs current in Java 27; outdated weak configurations or code that disables certificate verification are avoided.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt private key, public key, chứng thư X.509, CA, trust anchor, certificate chain.
-- Phân biệt *keystore chứa danh tính* và *truststore chứa căn cứ tin cậy*.
-- Sử dụng **PKCS12** và **keytool** để tạo, kiểm tra, xuất, nhập chứng thư phục vụ môi trường thực hành.
-- Hiểu quá trình xác thực máy chủ, bao gồm chuỗi chứng thư và **Subject Alternative Name (SAN)**.
-- Dùng **HttpClient** với **SSLContext** và **TrustManagerFactory** mà vẫn giữ hostname verification.
-- Cấu hình **KeyManagerFactory** khi cần trình bày chứng thư client trong **mTLS**.
-- Hiểu khác biệt giữa HTTPS client cấp cao và **SSLSocket/SSLEngine** cấp thấp.
-- Phân loại lỗi TLS, áp dụng các bước khắc phục an toàn và kiểm thử kết nối.
+- Distinguish private keys, public keys, X.509 certificates, CAs, trust anchors, and certificate chains.
+- Distinguish an *identity keystore* from a *truststore containing trust anchors*.
+- Use **PKCS12** and **keytool** to create, inspect, export, and import certificates for practice environments.
+- Understand server authentication, including certificate chains and **Subject Alternative Name (SAN)**.
+- Use **HttpClient** with **SSLContext** and **TrustManagerFactory** while preserving hostname verification.
+- Configure **KeyManagerFactory** when client certificates must be presented in **mTLS**.
+- Understand the difference between high-level HTTPS clients and low-level **SSLSocket/SSLEngine**.
+- Classify TLS errors, apply safe remediation steps, and test connections.
 
-## 1. TLS bảo vệ những gì?
+## 1. What Does TLS Protect?
 
-TLS (*Transport Layer Security*) là giao thức tạo kênh truyền được bảo vệ giữa hai đầu kết nối. Trong HTTPS, HTTP chạy phía trên TLS.
+TLS (*Transport Layer Security*) is a protocol that establishes a protected communication channel between two endpoints. In HTTPS, HTTP runs on top of TLS.
 
-Ba mục tiêu chính:
+Three primary goals:
 
-| Mục tiêu | Diễn giải | Điều kiện |
+| Goal | Explanation | Condition |
 |---|---|---|
-| **Bí mật** (*confidentiality*) | Bên không có khóa phiên không đọc được dữ liệu đang truyền | Thuật toán và tham số TLS được cấu hình an toàn |
-| **Toàn vẹn** (*integrity*) | Can thiệp làm thay đổi thông điệp được phát hiện | Cơ chế bảo vệ tính xác thực/toàn vẹn bản ghi |
-| **Xác thực đối tác** (*authentication*) | Client có bằng chứng rằng endpoint đáp ứng danh tính mong đợi | **Chứng thư đáng tin** và **hostname phù hợp** |
+| **Confidentiality** | Parties lacking session keys cannot read data in transit | TLS algorithms and parameters are securely configured |
+| **Integrity** | Tampering that alters messages is detected | Record authentication/integrity protection mechanisms |
+| **Peer authentication** | The client has proof that the endpoint matches the expected identity | **Trusted certificate** and **matching hostname** |
 
-TLS **không** tự quyết định một người dùng có quyền xem hóa đơn nào. Xác thực người dùng và phân quyền nghiệp vụ vẫn cần được giải quyết ở tầng ứng dụng.
+TLS **does not** decide by itself which invoice a user is allowed to view. User authentication and business authorization must still be solved at the application layer.
 
-TLS cũng không đảm bảo dữ liệu không bị lộ tại chính máy client/server, trong log, bộ nhớ, cơ sở dữ liệu hay một reverse proxy đã được cho phép giải mã kết nối.
+TLS also does not prevent data from leaking on the client/server host itself, in logs, memory, databases, or a reverse proxy authorized to terminate the connection.
 
-### 1.1. Hình dung luồng HTTPS
+### 1.1. Visualizing the HTTPS Flow
 
 ~~~mermaid
 flowchart LR
     C["Java HttpClient"] --> H["TLS handshake"]
-    H --> V["Kiểm tra chuỗi chứng thư"]
-    V --> N["Kiểm tra hostname / SAN"]
-    N --> K["Xác lập khóa phiên an toàn"]
-    K --> A["Gửi HTTP trong kênh TLS"]
+    H --> V["Verify certificate chain"]
+    V --> N["Verify hostname / SAN"]
+    N --> K["Establish secure session keys"]
+    K --> A["Send HTTP inside TLS channel"]
     A --> S["HTTPS server"]
 ~~~
 
-Trình tự trong thực tế có thể đan xen các bước của giao thức TLS 1.3; sơ đồ mô tả **các trách nhiệm bảo mật**, không phải toàn bộ thông điệp wire-level.
+In reality, steps may interleave under the TLS 1.3 protocol; the diagram illustrates **security responsibilities**, not every wire-level message.
 
-## 2. Phân biệt khóa, chứng thư và CA
+## 2. Distinguishing Keys, Certificates, and CAs
 
-### 2.1. Khóa bất đối xứng
+### 2.1. Asymmetric Keys
 
-Một cặp khóa bao gồm:
+A key pair consists of:
 
-- **Private key**: bí mật; chủ thể phải bảo vệ và không gửi ra ngoài chỉ để chứng minh danh tính.
-- **Public key**: có thể công bố; dùng trong các cơ chế xác minh chữ ký hoặc thỏa thuận bảo mật tương ứng.
+- **Private key**: secret; the subject must protect it and never send it out just to prove identity.
+- **Public key**: can be published; used in signature verification or corresponding security agreement mechanisms.
 
-Đối tác không nên chỉ tin public key vì ai đó tự gửi tới. Nó cần cách xác minh public key đó thuộc về chủ thể mong đợi.
+A peer should not trust a public key merely because someone sent it over. It needs a way to verify that the public key belongs to the expected subject.
 
-### 2.2. Chứng thư X.509
+### 2.2. X.509 Certificates
 
-Một **X.509 certificate** liên kết public key với thông tin về chủ thể, bên phát hành và các ràng buộc sử dụng. Chứng thư thường mang:
+An **X.509 certificate** binds a public key to information about its subject, issuer, and usage constraints. Certificates typically carry:
 
-| Trường/extension | Ý nghĩa |
+| Field/Extension | Meaning |
 |---|---|
-| **Subject** | Danh tính mô tả chủ thể của chứng thư |
-| **Issuer** | Bên phát hành/ký chứng thư |
-| **Validity (Not Before / Not After)** | Khoảng thời gian chứng thư có hiệu lực |
-| **Subject Public Key Info** | Public key và thuật toán liên quan |
-| **Subject Alternative Name (SAN)** | Tên DNS/IP mà chứng thư đại diện |
-| **Basic Constraints** | Thông tin chứng thư có thể là CA hay không |
-| **Key Usage / Extended Key Usage** | Các mục đích sử dụng khóa, ví dụ **serverAuth** |
-| **Signature Algorithm** | Thuật toán dùng để ký chứng thư |
+| **Subject** | Identity describing the certificate subject |
+| **Issuer** | The entity that issued/signed the certificate |
+| **Validity (Not Before / Not After)** | Time window during which the certificate is valid |
+| **Subject Public Key Info** | Public key and associated algorithm |
+| **Subject Alternative Name (SAN)** | DNS names/IPs the certificate represents |
+| **Basic Constraints** | Indicates whether the certificate can act as a CA |
+| **Key Usage / Extended Key Usage** | Key usage purposes, e.g., **serverAuth** |
+| **Signature Algorithm** | Algorithm used to sign the certificate |
 
-Chứng thư **không chứa private key**. Một file **.pem/.crt/.cer** chỉ chứa chứng thư công khai không phải là file có private key tương ứng.
+A certificate **does not contain the private key**. A **.pem/.crt/.cer** file holding only a public certificate does not contain the corresponding private key.
 
-### 2.3. CA và certificate chain
+### 2.3. CAs and Certificate Chains
 
-Trong mô hình PKI thông thường:
+In a typical PKI model:
 
 ~~~text
-Root CA (trust anchor được cấu hình tin cậy)
+Root CA (configured trust anchor)
     |
     v
-Intermediate CA (chứng thư CA trung gian)
+Intermediate CA (intermediate CA certificate)
     |
     v
 Server certificate (leaf/end-entity)
     |
     v
-Máy chủ chứng minh sở hữu private key tương ứng
+Server proves possession of the corresponding private key
 ~~~
 
-Máy chủ thường gửi **leaf** và các **intermediate** cần thiết; root CA **không bắt buộc** phải xuất hiện trong chuỗi gửi qua mạng. Bên client xác thực đường dẫn chứng thư đến một **trust anchor** mà nó đã chấp nhận trước.
+The server typically sends the **leaf** and necessary **intermediate** certificates; the root CA **does not have to** be sent over the network. The client validates the certificate path up to a **trust anchor** it already trusts.
 
-Một chứng thư tự ký (*self-signed*) không tự trở thành đáng tin chỉ vì chữ ký của nó hợp lệ. Để dùng trong môi trường thực hành kín, client phải tin chứng thư/CA đó một cách **có chủ đích và đã xác minh**.
+A *self-signed* certificate does not become trustworthy merely because its own signature validates. For closed lab use, the client must trust that certificate/CA **deliberately and after verification**.
 
-## 3. Trust và hostname là hai phép kiểm tra độc lập
+## 3. Trust and Hostname Are Two Independent Checks
 
-Khi client kết nối đến:
+When a client connects to:
 
 ~~~text
 https://api.example.com/orders
 ~~~
 
-Nó cần trả lời hai câu hỏi riêng:
+It must answer two separate questions:
 
-1. **Có tin chuỗi chứng thư này không?** Đường dẫn xác thực tới một CA/trust anchor được chấp nhận, chứng thư còn hiệu lực và đáp ứng các ràng buộc liên quan hay không?
-2. **Chứng thư có đại diện cho api.example.com không?** Danh tính endpoint được kiểm tra theo tên host trong URL và thông tin định danh phù hợp trên chứng thư hay không?
+1. **Is this certificate chain trusted?** Does the path validate to an accepted CA/trust anchor, is the certificate within its validity window, and does it satisfy relevant constraints?
+2. **Does the certificate represent `api.example.com`?** Does endpoint identity match the host in the URL against appropriate identity fields on the certificate?
 
-Có thể xảy ra:
+Possible outcomes:
 
-| Chuỗi chứng thư | Hostname | Kết quả phù hợp |
+| Certificate Chain | Hostname | Correct Outcome |
 |---|---|---|
-| Đáng tin | Khớp | Có thể thiết lập TLS nếu các kiểm tra khác đạt |
-| Đáng tin | **Không khớp** | **Từ chối** |
-| **Không đáng tin** | Khớp | **Từ chối** |
-| **Không đáng tin** | Không khớp | **Từ chối** |
+| Trusted | Matches | TLS can succeed if other checks pass |
+| Trusted | **Mismatch** | **Reject** |
+| **Untrusted** | Matches | **Reject** |
+| **Untrusted** | Mismatch | **Reject** |
 
-Ví dụ chứng thư hợp lệ cho **payments.example.com** không phải chứng thư hợp lệ cho **api.example.com** chỉ vì cả hai cùng được một public CA cấp.
+For example, a valid certificate for **payments.example.com** is not a valid certificate for **api.example.com** simply because both were issued by the same public CA.
 
-**Nhập CA vào truststore không sửa được lỗi hostname mismatch.** Cách giải quyết đúng là cấp/sử dụng chứng thư có SAN phù hợp, hoặc kết nối bằng một hostname thực sự có trong danh tính được chứng thư cấp phép.
+**Importing the CA into the truststore does not fix a hostname mismatch.** The proper fix is issuing/using a certificate with the right SAN, or connecting to a hostname actually authorized in the certificate's identities.
 
-## 4. SAN, DNS, IP, CN và SNI
+## 4. SAN, DNS, IP, CN, and SNI
 
 ### 4.1. Subject Alternative Name
 
-Một chứng thư HTTPS hiện đại nên có extension **SAN** với các tên được hệ thống truy cập thực tế.
+A modern HTTPS certificate should include the **SAN** extension listing the names by which the system is actually accessed.
 
-Ví dụ cấu hình hợp lệ về mặt ý nghĩa:
+Example of semantically valid entries:
 
 ~~~text
 DNS:api.internal.example
@@ -134,39 +134,39 @@ DNS:api-backup.internal.example
 IP:192.0.2.10
 ~~~
 
-Nếu client truy cập bằng hostname **api.internal.example**, certificate phải có danh tính DNS phù hợp.
+If clients connect using hostname **api.internal.example**, the certificate must contain a matching DNS identity.
 
-Nếu truy cập theo địa chỉ IP, chứng thư cần có **iPAddress SAN** phù hợp, không nên cho rằng một DNS SAN hoặc trường **CN** là đủ. Địa chỉ **192.0.2.10** ở ví dụ thuộc dải dành cho tài liệu, không phải một máy chủ cần truy cập.
+If connecting by IP address, the certificate needs a matching **iPAddress SAN**; never assume a DNS SAN or **CN** field is sufficient. The address **192.0.2.10** in this example belongs to a documentation range, not a real host to connect to.
 
-Với tên miền quốc tế hoặc wildcard, có các quy tắc chuẩn riêng; không tự viết phép so sánh **String.contains()**, regex tùy ý hoặc “trùng đuôi domain là đạt”. Hãy để TLS/HTTPS implementation kiểm tra tên theo tiêu chuẩn.
+Internationalized domain names and wildcards follow specific standard rules; never write custom **String.contains()**, ad-hoc regex, or “matching domain suffix is good enough” checks. Let the standard TLS/HTTPS implementation verify names per standards.
 
-### 4.2. CN không thay thế SAN
+### 4.2. CN Does Not Replace SAN
 
-**Common Name (CN)** là một phần của Subject DN. Với chứng thư máy chủ mới, phải cấu hình **SAN** thích hợp cho hostname thực tế; không thiết kế chứng thư chỉ có **CN** rồi phụ thuộc vào khả năng fallback không nhất quán giữa các client/provider.
+**Common Name (CN)** is part of the Subject DN. For new server certificates, always configure an appropriate **SAN** for the real hostname; never create CN-only certificates and rely on inconsistent fallback behavior across clients/providers.
 
-### 4.3. SNI khác hostname verification
+### 4.3. SNI Differs from Hostname Verification
 
-**Server Name Indication (SNI)** cho phép client gửi tên máy chủ dự kiến trong quá trình thiết lập TLS để server có thể chọn chứng thư phù hợp khi phục vụ nhiều website trên một địa chỉ.
+**Server Name Indication (SNI)** lets the client send the intended hostname during TLS setup so the server can select the right certificate when hosting multiple sites on one address.
 
-**SNI không phải kiểm tra danh tính.** Client vẫn phải xác minh chứng thư được trả về có đại diện cho hostname mà nó định kết nối hay không.
+**SNI is not identity verification.** The client must still verify that the returned certificate actually represents the hostname it intended to reach.
 
-## 5. KeyStore là gì?
+## 5. What Is a KeyStore?
 
-Trong Java, **java.security.KeyStore** cung cấp API lưu và truy cập một tập các mục liên quan đến khóa và chứng thư. Nó là một **abstraction**; việc lưu trên file, token phần cứng hay nhà cung cấp bảo mật khác tùy theo kiểu keystore và provider.
+In Java, **java.security.KeyStore** provides an API for storing and accessing a collection of key and certificate entries. It is an **abstraction**; backing storage in a file, hardware token, or another security provider depends on keystore type and provider.
 
-Các loại entry phổ biến:
+Common entry types:
 
-| Loại entry | Nội dung | Ví dụ |
+| Entry Type | Contents | Example |
 |---|---|---|
-| **PrivateKeyEntry** | Private key và certificate chain tương ứng | Danh tính HTTPS server hoặc client mTLS |
-| **TrustedCertificateEntry** | Chứng thư được lưu làm đầu vào cho quyết định trust | CA riêng được phép tin |
-| **SecretKeyEntry** | Symmetric secret key | Một số nhu cầu lưu khóa bí mật khác TLS danh tính |
+| **PrivateKeyEntry** | Private key and corresponding certificate chain | HTTPS server or mTLS client identity |
+| **TrustedCertificateEntry** | Certificate stored as input to trust decisions | Approved private CA |
+| **SecretKeyEntry** | Symmetric secret key | Secret storage needs outside TLS identity |
 
-KeyStore còn có các method như **aliases()**, **containsAlias()**, **isKeyEntry()**, **isCertificateEntry()**, **getCertificate()** và **getCertificateChain()** để kiểm tra cấu trúc lưu trữ.
+`KeyStore` also provides methods such as **aliases()**, **containsAlias()**, **isKeyEntry()**, **isCertificateEntry()**, **getCertificate()**, and **getCertificateChain()** to inspect storage structure.
 
-### 5.1. PKCS12 là lựa chọn hiện hành
+### 5.1. PKCS12 Is the Current Standard Choice
 
-Với JDK 27, **PKCS12** là định dạng keystore mặc định và được khuyến nghị trong tài liệu JCA hiện hành.
+In JDK 27, **PKCS12** is the default keystore format and is recommended in current JCA documentation.
 
 ~~~java
 import java.security.KeyStore;
@@ -175,27 +175,27 @@ System.out.println(KeyStore.getDefaultType());
 KeyStore store = KeyStore.getInstance("PKCS12");
 ~~~
 
-Trong cấu hình JDK tiêu chuẩn, **getDefaultType()** thông thường là **pkcs12**, nhưng mã không nên giả định giá trị này bất biến khi một môi trường đã thay đổi security property **keystore.type**.
+In standard JDK configurations, **getDefaultType()** is typically **pkcs12**, though code should not assume this is immutable if an environment has changed the **keystore.type** security property.
 
-**JKS** là định dạng độc quyền cũ; hướng dẫn Java 27 khuyến nghị chuyển sang **PKCS12** cho file keystore/truststore mới. Chỉ giữ JKS nếu một hệ thống tương thích cũ bắt buộc phải dùng và có kế hoạch chuyển đổi được kiểm soát.
+**JKS** is an older proprietary format; Java 27 guidance recommends migrating to **PKCS12** for new keystore/truststore files. Retain JKS only if a legacy compatibility requirement forces it and maintain a controlled migration plan.
 
-Không nhầm:
+Do not confuse:
 
-- **PKCS12**: định dạng container cho key/certificate entries.
-- **X.509**: định dạng/chính sách chứng thư công khai.
-- **PEM**: cách biểu diễn dữ liệu được mã hóa Base64 có header/footer.
-- **PKCS11**: giao diện tới token/HSM, không phải cùng định dạng file PKCS12.
+- **PKCS12**: container format for key/certificate entries.
+- **X.509**: public certificate format/profile.
+- **PEM**: Base64-encoded representation with header/footer lines.
+- **PKCS11**: interface to tokens/HSMs, not the same as the PKCS12 file format.
 
-## 6. Keystore danh tính và truststore
+## 6. Identity Keystores vs. Truststores
 
-Trong JSSE, hai vai trò thường được nói đến như sau:
+In JSSE, two roles are commonly distinguished:
 
-| Vai trò | Mục đích | Entry phổ biến | Ai sử dụng |
+| Role | Purpose | Common Entry | Used By |
 |---|---|---|---|
-| **Identity keystore** | Cung cấp chứng thư **và private key** để chứng minh danh tính của chính mình | **PrivateKeyEntry** | **KeyManager** |
-| **Truststore** | Cung cấp những căn cứ chứng thư/CA được phép tin để kiểm tra đối tác | **TrustedCertificateEntry** | **TrustManager** |
+| **Identity keystore** | Supplies certificate **and private key** to prove one's own identity | **PrivateKeyEntry** | **KeyManager** |
+| **Truststore** | Supplies trusted certificates/CAs used to verify peers | **TrustedCertificateEntry** | **TrustManager** |
 
-**Keystore** và **truststore** không phải hai lớp Java khác nhau. Cả hai thường được nạp bằng **KeyStore**, nhưng được truyền cho hai nhà máy quản lý có nhiệm vụ khác nhau.
+**Keystore** and **truststore** are not two different Java classes. Both are usually loaded using **KeyStore**, then passed to different factory managers with distinct responsibilities.
 
 ~~~mermaid
 flowchart LR
@@ -203,31 +203,31 @@ flowchart LR
     T["Trust PKCS12: CA / trusted certificates"] --> TM["TrustManagerFactory"]
     KM --> SSL["SSLContext"]
     TM --> SSL
-    SSL --> C["TLS client hoặc server"]
+    SSL --> C["TLS client or server"]
 ~~~
 
-### 6.1. Khi nào cần keystore phía client?
+### 6.1. When Is a Client Keystore Needed?
 
-Với HTTPS **một chiều** thông thường:
+For ordinary **one-way** HTTPS:
 
-- Server trình bày chứng thư và chứng minh nó có private key tương ứng.
-- Client xác minh danh tính và độ tin cậy của server.
-- Client **không bắt buộc** phải có chứng thư riêng.
+- The server presents its certificate and proves possession of the corresponding private key.
+- The client verifies the server's identity and trust chain.
+- The client **does not need** its own certificate.
 
-Với **mutual TLS (mTLS)**:
+For **mutual TLS (mTLS)**:
 
-- Server vẫn phải xác thực đối với client.
-- Server yêu cầu client trình bày chứng thư.
-- Client cần có private key/certificate chain phù hợp.
-- Server phải có chính sách trust dành cho chứng thư client và kiểm tra quyền ứng dụng sau khi xác thực.
+- The server still authenticates to the client.
+- The server requests a client certificate.
+- The client needs an appropriate private key and certificate chain.
+- The server must have a trust policy for client certificates and check application permissions after authentication.
 
-Không thêm client keystore vào mọi HttpClient nếu hệ thống không dùng mTLS.
+Do not attach a client keystore to every `HttpClient` if the system does not use mTLS.
 
-## 7. Truststore mặc định của Java
+## 7. Java's Default Truststore
 
-Một Java HTTPS client bình thường thường **không cần tự cấu hình truststore** khi kết nối tới server có chứng thư hợp lệ được cấp bởi public CA mà JDK đã tin cậy.
+An ordinary Java HTTPS client typically **does not need to configure a truststore manually** when connecting to a server with a valid certificate issued by a public CA already trusted by the JDK.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.net.URI;
@@ -249,111 +249,111 @@ try (HttpClient client = HttpClient.newHttpClient()) {
 }
 ~~~
 
-Trong môi trường có mạng, lệnh này dựa trên **SSLContext mặc định** của JDK và vẫn giữ các phép kiểm tra bảo mật chuẩn.
+In a networked environment, this relies on the JDK's **default SSLContext** and preserves all standard security checks.
 
-Trong SunJSSE, việc tìm truststore mặc định có thể dựa theo thứ tự:
+In SunJSSE, locating the default truststore generally follows this order:
 
-1. File được chỉ định bởi system property **javax.net.ssl.trustStore** (nếu được cấu hình).
-2. **java.home/lib/security/jssecacerts** nếu có.
-3. **java.home/lib/security/cacerts** nếu có.
+1. The file specified by the system property **javax.net.ssl.trustStore** (if configured).
+2. **java.home/lib/security/jssecacerts** if present.
+3. **java.home/lib/security/cacerts** if present.
 
-Cần chú ý:
+Keep in mind:
 
-- Nếu cấu hình **javax.net.ssl.trustStore** trỏ tới file **không tồn tại**, JSSE có thể dùng tập trust rỗng thay vì âm thầm quay lại **cacerts**.
-- Truststore có thể khác nhau giữa các JDK, container image hoặc môi trường chạy.
-- Không nên chỉnh sửa trực tiếp **cacerts** của JDK để giải quyết nhu cầu riêng của từng ứng dụng: nó làm khó quản lý cấu hình, nâng cấp và kiểm soát phạm vi trust.
+- If **javax.net.ssl.trustStore** points to a **nonexistent** file, JSSE may use an empty trust set instead of silently falling back to **cacerts**.
+- Truststores can differ across JDK distributions, container images, or runtime environments.
+- Avoid editing the JDK's **cacerts** directly for individual application needs: it complicates configuration management, upgrades, and trust scoping.
 
-Khi phải kết nối tới nội bộ dùng private CA, hãy quản lý truststore riêng của ứng dụng hoặc cơ chế trust tương đương được duyệt.
+When connecting to internal services using a private CA, manage an application-specific truststore or an approved equivalent trust mechanism.
 
-## 8. keytool trên Java 27
+## 8. keytool on Java 27
 
-**keytool** là tiện ích chính thức của JDK để tạo khóa, CSR, kiểm tra, nhập và xuất chứng thư. Những thao tác sau chỉ là **lệnh mẫu cho người học**; chúng không được chạy trong quá trình soạn tài liệu này.
+**keytool** is the JDK's official utility for generating keys, CSRs, inspecting, importing, and exporting certificates. The following commands are **sample commands for learners**; they were not executed while authoring this document.
 
-### 8.1. Kiểm tra một chứng thư nhận được
+### 8.1. Inspecting a Received Certificate
 
-Giả sử tổ chức cung cấp file **company-ca.crt** chứa chứng thư CA.
+Suppose the organization provides **company-ca.crt** containing the CA certificate:
 
 ~~~bash
 keytool -printcert -file company-ca.crt
 ~~~
 
-Quan sát thông tin:
+Inspect:
 
 - **SHA-256 fingerprint**
-- Subject và Issuer.
-- Thời hạn hiệu lực.
-- Key Usage, Basic Constraints và các extension liên quan.
+- Subject and Issuer.
+- Validity period.
+- Key Usage, Basic Constraints, and relevant extensions.
 
-**Bước bắt buộc về tin cậy:** đối chiếu SHA-256 fingerprint với giá trị được tổ chức cung cấp qua **kênh xác thực độc lập**, không chỉ với chính email hoặc đường link có thể bị giả mạo.
+**Mandatory trust step:** verify the SHA-256 fingerprint against the value provided by the organization over an **independent authenticated channel**, not solely from the same email or link that could be spoofed.
 
-Một chứng thư có thể parse được và “trông hợp lý” không đồng nghĩa nguồn phát hành đã được xác thực.
+A certificate that parses cleanly and “looks reasonable” does not prove its issuer was authenticated.
 
-### 8.2. Tạo truststore PKCS12 riêng
+### 8.2. Creating a Dedicated PKCS12 Truststore
 
-Sau khi **đã xác minh** rằng chứng thư CA đúng là trust anchor mà ứng dụng được phép tin:
+After **verifying** that the CA certificate is indeed a trust anchor the application is authorized to trust:
 
 ~~~bash
 keytool -importcert -alias company-ca -file company-ca.crt -keystore app-trust.p12 -storetype PKCS12
 ~~~
 
-**Không** dùng **-noprompt** trong quá trình tiếp nhận chứng thư chưa được kiểm chứng. Hãy đọc fingerprint được công cụ hiển thị, đối chiếu và chỉ xác nhận nhập khi chính xác.
+**Do not** use **-noprompt** when onboarding an unverified certificate. Read the displayed fingerprint, compare it, and confirm import only when exact.
 
-Khi keytool yêu cầu password, nhập tương tác để tránh đặt bí mật trong shell history hoặc process arguments.
+When `keytool` prompts for a password, enter it interactively to avoid putting secrets in shell history or process arguments.
 
-Kiểm tra nội dung sau khi nhập:
+Verify contents after import:
 
 ~~~bash
 keytool -list -v -keystore app-trust.p12 -storetype PKCS12
 ~~~
 
-Truststore này chỉ có các CA/certificates mà bạn đã nhập. **Nó không tự động gộp toàn bộ public roots của JDK**.
+This truststore contains only the CAs/certificates you imported. **It does not automatically include the JDK's public roots.**
 
-### 8.3. Tạo self-signed certificate chỉ cho môi trường thực hành
+### 8.3. Creating a Self-Signed Certificate Only for Lab Environments
 
-Để học TLS với máy chủ **localhost**, có thể tạo một chứng thư tự ký có SAN chính xác:
+To practice TLS with a **localhost** server, you can generate a self-signed certificate with an exact SAN:
 
 ~~~bash
 keytool -genkeypair -alias localhost -keyalg EC -groupname secp256r1 -sigalg SHA256withECDSA -validity 30 -dname "CN=localhost" -ext "SAN=DNS:localhost,IP:127.0.0.1" -ext "EKU=serverAuth" -keystore dev-server.p12 -storetype PKCS12
 ~~~
 
-Lệnh tạo **dev-server.p12** chứa private key và chứng thư self-signed, dùng đúng cho mục đích **lab/test cục bộ**, không phải phương thức cấp chứng thư production.
+This creates **dev-server.p12** containing a private key and self-signed certificate, strictly for **local lab/testing**, not production certificate issuance.
 
-Xuất **chứng thư công khai** (không xuất private key):
+Export the **public certificate** (without exporting the private key):
 
 ~~~bash
 keytool -exportcert -rfc -alias localhost -keystore dev-server.p12 -storetype PKCS12 -file dev-server.crt
 ~~~
 
-Kiểm tra chứng thư:
+Inspect the certificate:
 
 ~~~bash
 keytool -printcert -file dev-server.crt
 ~~~
 
-Với lab này, nếu bạn đã xác minh file xuất ra từ đúng keystore vừa tạo và kiểm soát được vòng đời file, có thể nhập chứng thư này vào một truststore **riêng cho lab**:
+For this lab, once you have verified the exported file came from the keystore you just created and control its lifecycle, you can import it into a **lab-only** truststore:
 
 ~~~bash
 keytool -importcert -alias dev-localhost -file dev-server.crt -keystore dev-trust.p12 -storetype PKCS12
 ~~~
 
-Không sao chép truststore lab vào production. Không dùng việc tin một chứng thư tự ký tùy ý lấy trên mạng làm cách “sửa SSL”.
+Never copy a lab truststore into production. Never trust arbitrary self-signed certificates pulled from the network as a way to “fix SSL.”
 
-### 8.4. Kiểm tra alias và entry type
+### 8.4. Checking Aliases and Entry Types
 
 ~~~bash
 keytool -list -v -keystore dev-server.p12 -storetype PKCS12
 keytool -list -v -keystore dev-trust.p12 -storetype PKCS12
 ~~~
 
-Ở keystore server, mong đợi alias **localhost** là loại **PrivateKeyEntry** với certificate chain tương ứng.
+In the server keystore, expect alias **localhost** to be a **PrivateKeyEntry** with its certificate chain.
 
-Ở truststore lab, mong đợi alias **dev-localhost** là loại **trustedCertEntry**.
+In the lab truststore, expect alias **dev-localhost** to be a **trustedCertEntry**.
 
-Nếu nhầm hai file, client có thể không tìm thấy trust anchor hoặc server không có private key để chứng minh danh tính.
+Mixing up the two files causes the client to miss its trust anchor or the server to lack a private key to prove identity.
 
-## 9. Đọc PKCS12 KeyStore bằng Java
+## 9. Loading a PKCS12 KeyStore in Java
 
-Ví dụ đọc tệp được bảo vệ bằng password:
+Example loading a password-protected file:
 
 ~~~java
 import java.io.InputStream;
@@ -374,39 +374,39 @@ static KeyStore loadPkcs12(
 }
 ~~~
 
-**KeyStore.getInstance(...)** mới chỉ tạo abstraction; **load(...)** nạp nội dung tệp thực tế. Nếu cần tạo một keystore rỗng mới, Java cho phép **load(null, password)** theo quy tắc của implementation.
+**KeyStore.getInstance(...)** only creates the abstraction; **load(...)** reads the actual file contents. If you need a new empty keystore, Java allows **load(null, password)** per implementation rules.
 
-### 9.1. Đừng nhầm password với quyền truy cập
+### 9.1. Do Not Confuse Passwords with Access Control
 
-Password của PKCS12 giúp bảo vệ hoặc kiểm tra dữ liệu theo tính năng của provider/định dạng, nhưng còn cần:
+A PKCS12 password protects or integrity-checks data per provider/format features, but you also need:
 
-- Phân quyền đọc/ghi file tại hệ điều hành và môi trường triển khai.
-- Kho lưu bí mật thích hợp (secret manager, HSM/KMS khi phù hợp).
-- Quản lý vòng đời và thay đổi khóa/chứng thư.
-- Không ghi tệp **.p12** chứa private key vào repository hoặc artefact công khai.
+- File read/write permissions at the OS and deployment environment level.
+- Appropriate secret storage (secrets manager, HSM/KMS where suitable).
+- Lifecycle management and rotation for keys/certificates.
+- Never committing **.p12** files containing private keys into repositories or public artifacts.
 
-### 9.2. char[] và quản lý bí mật
+### 9.2. `char[]` and Secret Handling
 
-Trong ví dụ bảo mật, password được truyền bằng **char[]** để caller có thể xóa nội dung mảng sau khi dùng:
+In security examples, passwords are passed as **char[]** so the caller can clear the array after use:
 
 ~~~java
 char[] password = console.readPassword("Keystore password: ");
 
 try {
     KeyStore store = loadPkcs12(path, password);
-    // Sử dụng store theo yêu cầu.
+    // Use store as needed.
 } finally {
     java.util.Arrays.fill(password, '\0');
 }
 ~~~
 
-Đoạn này giả định **console != null**, **password != null** và **path** đã được xác định. Ở môi trường IDE hoặc service không có terminal, **System.console()** có thể trả **null**. Khi đó lấy secret từ cơ chế bảo mật của môi trường, không hard-code vào mã nguồn.
+This snippet assumes **console != null**, **password != null**, and **path** is resolved. In IDEs or services without a terminal, **System.console()** may return **null**. In that case, obtain secrets from the environment's secure provisioning mechanism—never hardcode them in source.
 
-Việc xóa **char[]** giảm thời gian bí mật còn nằm trong mảng do ứng dụng sở hữu, nhưng **không bảo đảm** mọi bản sao tạm trong provider/heap đã bị xóa.
+Zeroing **char[]** shortens how long the secret remains in the application-owned array, though it **does not guarantee** that every temporary copy inside providers or the heap has been erased.
 
-## 10. TrustManagerFactory và KeyManagerFactory
+## 10. TrustManagerFactory and KeyManagerFactory
 
-JSSE dùng các **manager** để tách hai trách nhiệm.
+JSSE uses **managers** to separate the two responsibilities.
 
 ### 10.1. TrustManagerFactory
 
@@ -425,9 +425,9 @@ TrustManagerFactory tmf = TrustManagerFactory.getInstance(
 tmf.init(trustedRoots);
 ~~~
 
-Sau đó **tmf.getTrustManagers()** cung cấp những manager kiểm tra chứng thư remote theo cấu hình.
+Then **tmf.getTrustManagers()** supplies managers that check remote certificates per configuration.
 
-Trong bản cài JDK SunJSSE, **PKIX** là thuật toán trust manager mặc định thông thường, nhưng việc dùng **getDefaultAlgorithm()** tránh hard-code provider-specific choice.
+In SunJSSE JDK installations, **PKIX** is the typical default trust manager algorithm, but calling **getDefaultAlgorithm()** avoids hardcoding a provider-specific choice.
 
 ### 10.2. KeyManagerFactory
 
@@ -445,24 +445,24 @@ KeyManagerFactory kmf = KeyManagerFactory.getInstance(
 kmf.init(identity, privateKeyPassword);
 ~~~
 
-**kmf.getKeyManagers()** hỗ trợ chọn private key và certificate chain mà endpoint của bạn trình bày khi cần xác thực.
+**kmf.getKeyManagers()** helps select the private key and certificate chain your endpoint presents when authentication is required.
 
-**storePassword** và **privateKeyPassword** có thể bằng nhau trong một số keystore nhưng là hai khái niệm khác nhau; đừng giả định mọi hệ thống đều dùng cùng password.
+**storePassword** and **privateKeyPassword** may be identical in some keystores, yet they are two distinct concepts; never assume every system uses the same password for both.
 
-### 10.3. Bảng tóm tắt
+### 10.3. Summary Table
 
-| Thành phần | Trách nhiệm | Thông tin nguồn |
+| Component | Responsibility | Source Input |
 |---|---|---|
-| **KeyStore** | Nạp/lưu entries | PKCS12 file hoặc provider khác |
-| **KeyManagerFactory** | Tạo KeyManager | Identity keystore |
-| **TrustManagerFactory** | Tạo TrustManager | Truststore hoặc trust mặc định |
-| **SSLContext** | Ghép key manager, trust manager, nguồn ngẫu nhiên cho TLS | JSSE configuration |
-| **SSLParameters** | Thông số TLS từng connection, gồm endpoint identification | Socket/engine hoặc client config |
-| **HttpClient** | Thực hiện HTTPS và quản lý HTTP request/response | SSLContext và chính sách HTTP |
+| **KeyStore** | Load/store entries | PKCS12 file or another provider |
+| **KeyManagerFactory** | Create KeyManagers | Identity keystore |
+| **TrustManagerFactory** | Create TrustManagers | Truststore or default trust |
+| **SSLContext** | Combine key managers, trust managers, and randomness for TLS | JSSE configuration |
+| **SSLParameters** | Per-connection TLS settings, including endpoint identification | Socket/engine or client config |
+| **HttpClient** | Perform HTTPS and manage HTTP requests/responses | SSLContext and HTTP policy |
 
-## 11. SSLContext và cấu hình TLS an toàn
+## 11. SSLContext and Secure TLS Configuration
 
-**javax.net.ssl.SSLContext** là nơi ghép thành phần xác thực và cấu hình thuật toán.
+**javax.net.ssl.SSLContext** brings together authentication components and algorithm configuration.
 
 ~~~java
 import javax.net.ssl.SSLContext;
@@ -476,42 +476,42 @@ context.init(
 );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Tham số **KeyManager[] = null**: không cung cấp client identity riêng; phù hợp với HTTPS một chiều.
-- Tham số **TrustManager[]**: sử dụng truststore đã kiểm chứng.
-- Tham số **SecureRandom = null**: dùng nguồn mặc định được provider chọn.
+- **KeyManager[] = null**: provides no client identity; suited for one-way HTTPS.
+- **TrustManager[]**: uses the verified truststore.
+- **SecureRandom = null**: uses the provider-selected default source.
 
-Tên **"TLS"** cho phép provider chọn những phiên bản được cấu hình và cho phép theo chính sách hiện hành. Không nên chỉ định **"SSL"**, **"SSLv3"**, **"TLSv1"** hoặc **"TLSv1.1"** để cố tương thích hệ thống cũ.
+The name **"TLS"** lets the provider choose versions configured and permitted by current policy. Never specify **"SSL"**, **"SSLv3"**, **"TLSv1"**, or **"TLSv1.1"** to accommodate legacy systems.
 
-Trong Java SE 27, TLS 1.2 và TLS 1.3 là các phiên bản được hỗ trợ. **TLS 1.3** thường là ưu tiên nếu các endpoint và chính sách tương thích; **TLS 1.2** vẫn là lựa chọn hiện hành trong những hệ thống cần nó. Đừng tắt các security properties **jdk.tls.disabledAlgorithms** để bật lại cipher hoặc protocol yếu.
+In Java SE 27, TLS 1.2 and TLS 1.3 are the supported versions. **TLS 1.3** is usually preferred when endpoints and policies allow; **TLS 1.2** remains current where required. Never disable **jdk.tls.disabledAlgorithms** security properties to re-enable weak ciphers or protocols.
 
-### 11.1. Không viết trust-all
+### 11.1. Never Write a Trust-All Manager
 
-Một triển khai TrustManager mà mọi **checkServerTrusted** đều trả về bình thường sẽ phá bỏ mục tiêu xác thực server của TLS.
+A `TrustManager` implementation whose **checkServerTrusted** returns normally for everything defeats TLS server authentication.
 
-**Không** dùng cách đó trong mã ứng dụng, kể cả khi một chứng thư self-signed khiến kết nối thất bại. Giải pháp đúng là xác minh và cấu hình trust anchor thích hợp **đồng thời giữ hostname verification**.
+**Never** use that in application code, even when a self-signed certificate causes a connection failure. The proper fix is verifying and configuring an appropriate trust anchor **while keeping hostname verification enabled**.
 
-### 11.2. Không gộp truststore không kiểm soát
+### 11.2. Do Not Merge Truststores Uncontrolled
 
-Khi khởi tạo **TrustManagerFactory** bằng một **KeyStore cụ thể**, bộ trust manager tạo ra dựa trên tập đó. Nó không tự động cộng thêm trust mặc định của JDK.
+When initializing **TrustManagerFactory** with a **specific KeyStore**, the resulting trust managers rely exclusively on that set. It does not automatically append the JDK's default trust anchors.
 
-Nếu ứng dụng cần vừa tin public CA vừa tin một private CA:
+If an application needs to trust both public CAs and a private CA:
 
-1. Thiết kế tập trust anchors theo hợp đồng và chính sách bảo mật.
-2. Tạo một truststore được quản lý chứa các CA được phép tin, hoặc dùng cơ chế composite trust manager được kiểm chứng.
-3. Không mở rộng vô điều kiện để chấp nhận mọi certificate.
-4. Viết kiểm thử cho cả public endpoint và private endpoint đúng nhu cầu.
+1. Design the trust anchor set per contract and security policy.
+2. Build a managed truststore containing approved CAs, or use a vetted composite trust manager mechanism.
+3. Never widen it unconditionally to accept arbitrary certificates.
+4. Write tests for both public endpoints and private endpoints as required.
 
-## 12. Ví dụ đầy đủ: HTTPS client dùng truststore riêng
+## 12. Complete Example: HTTPS Client Using a Custom Truststore
 
-Tạo tệp **TrustedHttpsClient.java**. Ví dụ này:
+Create **TrustedHttpsClient.java**. This example:
 
-- Nhận đường dẫn truststore PKCS12 và URI HTTPS từ tham số dòng lệnh.
-- Đọc password tương tác qua console, không hard-code.
-- Dùng **TrustManagerFactory** và **SSLContext** với những CA/certificate đã xác minh.
-- Tạo **java.net.http.HttpClient** và **không vô hiệu hóa hostname verification**.
-- Không ghi nội dung body hay token ra log.
+- Accepts a PKCS12 truststore path and HTTPS URI from command-line arguments.
+- Reads the password interactively via console, without hardcoding.
+- Uses **TrustManagerFactory** and **SSLContext** with verified CAs/certificates.
+- Builds **java.net.http.HttpClient** and **does not disable hostname verification**.
+- Never logs body contents or tokens.
 
 ~~~java
 import java.io.Console;
@@ -566,7 +566,7 @@ public final class TrustedHttpsClient {
         if (!"https".equalsIgnoreCase(uri.getScheme())
                 || uri.getHost() == null) {
             throw new IllegalArgumentException(
-                "Phải cung cấp URI HTTPS có hostname"
+                "Must provide an HTTPS URI with a hostname"
             );
         }
 
@@ -574,7 +574,7 @@ public final class TrustedHttpsClient {
 
         if (console == null) {
             throw new IllegalStateException(
-                "Cần terminal tương tác để nhập password"
+                "Interactive terminal required to enter password"
             );
         }
 
@@ -583,7 +583,7 @@ public final class TrustedHttpsClient {
         );
 
         if (password == null) {
-            throw new IllegalStateException("Không nhận được password");
+            throw new IllegalStateException("No password received");
         }
 
         SSLContext tls;
@@ -617,37 +617,37 @@ public final class TrustedHttpsClient {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac TrustedHttpsClient.java
 ~~~
 
-Với lab HTTPS của bạn tại **localhost:8443** và truststore đã xác minh:
+With your HTTPS lab at **localhost:8443** and verified truststore:
 
 ~~~bash
 java TrustedHttpsClient dev-trust.p12 https://localhost:8443/
 ~~~
 
-Nếu server thật không chạy ở địa chỉ này, kết nối sẽ thất bại; chương trình không tự khởi động server. Ví dụ **không** chạy thử mạng hoặc đọc file ngoài phạm vi được giao khi biên soạn bài.
+If no real server is running at that address, the connection fails; the program does not start a server itself. The example **did not** make network calls or read external files during lesson authoring.
 
-### 12.1. Vì sao ví dụ vẫn kiểm tra hostname?
+### 12.1. Why Does the Example Still Check Hostname?
 
-**TrustManagerFactory** trả về trust manager dựa trên chuỗi chứng thư đáng tin; **HttpClient** mặc định triển khai HTTPS/TLS với kiểm tra danh tính endpoint. Việc chỉ thay **SSLContext** để thêm trust anchors **không phải** yêu cầu tắt xác minh tên máy chủ.
+**TrustManagerFactory** returns trust managers backed by trusted certificate chains; **HttpClient** enforces HTTPS/TLS with endpoint identity verification by default. Replacing **SSLContext** merely to supply custom trust anchors **does not** disable hostname verification.
 
-Để thử tình huống sai danh tính trong lab, hãy thiết lập chứng thư chỉ có **DNS:localhost** nhưng cố truy cập bằng một host không nằm trong SAN. Client phải từ chối, dù chứng thư được nhập vào truststore.
+To test an identity mismatch in the lab, configure a certificate with only **DNS:localhost** and try connecting with a host not listed in SAN. The client must reject it even though the certificate is in the truststore.
 
-**Không** dùng các công tắc nội bộ của JDK như **jdk.internal.httpclient.disableHostnameVerification** trong ứng dụng. Đây không phải phương án sửa truststore hoặc kết nối an toàn.
+**Do not** use internal JDK switches such as **jdk.internal.httpclient.disableHostnameVerification** in applications. That is not a way to fix a truststore or secure a connection.
 
-### 12.2. Lưu ý về truststore riêng
+### 12.2. Note on Custom Truststores
 
-**dev-trust.p12** chỉ phục vụ endpoint đã xác minh bằng file/cert trong truststore ấy. Nếu dùng nó để gọi một website public khác, website có thể bị báo không đáng tin vì root CA công khai **không nằm trong file này**. Đó là giới hạn dự kiến của việc dùng truststore riêng, không phải lý do bật trust-all.
+**dev-trust.p12** only trusts endpoints verified against the file/cert inside that truststore. If you use it to call another public website, that site may be reported untrusted because public root CAs **are not in that file**. That is the expected boundary of a custom truststore, not a reason to turn on trust-all.
 
-## 13. Lab server TLS cục bộ (tùy chọn)
+## 13. Local TLS Server Lab (Optional)
 
-Để có một endpoint thử nghiệm cho đoạn code trên, có thể dựng HTTPS server đơn giản bằng **jdk.httpserver** của JDK. Nó phù hợp học tập và test tích hợp nhỏ, **không tự thay thế cấu hình production HTTPS gateway/server**.
+To provide a test endpoint for the code above, you can stand up a simple HTTPS server using the JDK's **jdk.httpserver**. It is suitable for learning and small integration tests, **not as a drop-in replacement for production HTTPS gateway/server setups**.
 
-Tạo **LocalHttpsServer.java**:
+Create **LocalHttpsServer.java**:
 
 ~~~java
 import com.sun.net.httpserver.HttpsConfigurator;
@@ -671,7 +671,7 @@ public final class LocalHttpsServer {
 
         if (console == null) {
             throw new IllegalStateException(
-                "Hãy chạy từ terminal có console tương tác"
+                "Run from a terminal with an interactive console"
             );
         }
 
@@ -680,7 +680,7 @@ public final class LocalHttpsServer {
         );
 
         if (password == null) {
-            throw new IllegalStateException("Thiếu password");
+            throw new IllegalStateException("Missing password");
         }
 
         KeyManagerFactory kmf;
@@ -732,45 +732,45 @@ public final class LocalHttpsServer {
 }
 ~~~
 
-Do lớp **HttpsServer** thuộc module **jdk.httpserver**, ví dụ có thể biên dịch/chạy rõ module:
+Because `HttpsServer` belongs to module **jdk.httpserver**, compile and run with the module explicitly added:
 
 ~~~bash
 javac --add-modules jdk.httpserver LocalHttpsServer.java
 java --add-modules jdk.httpserver LocalHttpsServer
 ~~~
 
-Chạy **TrustedHttpsClient** ở một terminal khác trong lúc server còn hoạt động.
+Run **TrustedHttpsClient** in another terminal while the server is running.
 
-Điều kiện:
+Prerequisites:
 
-- Tệp **dev-server.p12** đã được tạo ở phần 8.3.
-- Mật khẩu nhập phù hợp với keystore và private key trong lab.
-- File **dev-trust.p12** đã nhập chứng thư **dev-server.crt** hợp lệ.
-- Tên **localhost** có SAN phù hợp; **127.0.0.1** cũng có SAN IP trong ví dụ.
-- Port **8443** chưa bị chương trình khác dùng.
+- **dev-server.p12** was created in section 8.3.
+- The entered password matches the lab keystore and private key.
+- **dev-trust.p12** has imported the valid **dev-server.crt** certificate.
+- The name **localhost** has a matching SAN; **127.0.0.1** also has an IP SAN in the example.
+- Port **8443** is not already in use by another program.
 
-Khi hoàn thành, dừng tiến trình lab server từ terminal. Mã lab cố ý đơn giản hóa quản trị thread và lifecycle; không dùng làm HTTPS server production khi chưa thiết kế đầy đủ về giới hạn tài nguyên, logging và shutdown.
+When finished, stop the lab server process from the terminal. The lab code intentionally simplifies thread and lifecycle management; do not use it as a production HTTPS server without proper resource limits, logging, and shutdown design.
 
-## 14. mTLS: khi client cũng phải có chứng thư
+## 14. mTLS: When the Client Must Also Present a Certificate
 
-**Mutual TLS** yêu cầu xác thực **hai phía**:
+**Mutual TLS** requires **two-way** authentication:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Java client
     participant S as TLS server
     C->>S: ClientHello
-    S-->>C: Server certificate và yêu cầu client certificate (khi cấu hình mTLS)
-    Note over C: Xác minh trust chain + hostname server
-    C->>S: Client certificate và chứng minh sở hữu private key
-    Note over S: Xác minh certificate chain/danh tính client
-    S-->>C: Hoàn tất handshake nếu hợp lệ
-    C->>S: HTTP request trong TLS session
+    S-->>C: Server certificate and client certificate request (when mTLS configured)
+    Note over C: Verify server trust chain + hostname
+    C->>S: Client certificate and proof of private key possession
+    Note over S: Verify client certificate chain/identity
+    S-->>C: Complete handshake if valid
+    C->>S: HTTP request inside TLS session
 ~~~
 
-Đây là sơ đồ khái niệm; thứ tự thông điệp TLS 1.3 thực tế chi tiết hơn.
+This is a conceptual diagram; actual TLS 1.3 message ordering is more detailed.
 
-Để client trình bày chứng thư, cần một **identity keystore** chứa **PrivateKeyEntry**. Khi tạo SSLContext:
+For the client to present a certificate, it needs an **identity keystore** containing a **PrivateKeyEntry**. When building `SSLContext`:
 
 ~~~java
 KeyStore clientIdentity = loadPkcs12(
@@ -802,9 +802,9 @@ mtlsContext.init(
 );
 ~~~
 
-Đoạn code trên là một phần của method ứng dụng (các biến password đã được nạp an toàn), không phải tệp Java độc lập.
+The snippet above is part of an application method (password variables already loaded securely), not a standalone Java file.
 
-Sau đó:
+Then:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -812,26 +812,26 @@ HttpClient client = HttpClient.newBuilder()
     .build();
 ~~~
 
-Với mTLS:
+With mTLS:
 
-- **KeyManager** phía client xác định private key/certificate chain dùng để xác thực với server.
-- **TrustManager** phía client vẫn xác minh **server**.
-- Server cần cấu hình yêu cầu client certificate, trust CA cấp certificate của client và ánh xạ danh tính đó sang quyền truy cập.
-- mTLS **không tự thay thế authorization**. Một client có certificate hợp lệ vẫn có thể không được quyền gọi một endpoint cụ thể.
+- The client's **KeyManager** determines the private key/certificate chain used to authenticate to the server.
+- The client's **TrustManager** still verifies the **server**.
+- The server must be configured to require a client certificate, trust the CA issuing client certificates, and map that identity to access permissions.
+- mTLS **does not replace authorization**. A client with a valid certificate may still lack permission to call a particular endpoint.
 
-### 14.1. Certificate identity khác tài khoản ứng dụng
+### 14.1. Certificate Identity Differs from Application Account
 
-Trong hệ thống nội bộ, certificate có thể được gắn với workload/service hoặc tổ chức. Server phải định nghĩa chính sách nhận dạng dựa trên chứng thư và xác thực theo trust chain, EKU, các extension và identity fields thích hợp.
+In internal systems, a certificate may represent a workload/service or organization. The server must define an identity policy based on certificates and validate trust chains, EKUs, extensions, and appropriate identity fields.
 
-Đừng lấy **CN** tùy ý trong một chứng thư được cấp bởi bất kỳ CA nào rồi coi nó có toàn quyền. Cần giới hạn CA, danh tính, thời hạn và quyền truy cập theo hợp đồng ứng dụng.
+Never extract an arbitrary **CN** from a certificate issued by any CA and grant full privileges. Scope CAs, identities, validity windows, and access permissions per the application contract.
 
-## 15. HTTPS khác với raw SSLSocket
+## 15. HTTPS vs. Raw SSLSocket
 
-Với **HttpClient** HTTPS, JDK thực hiện nhiều việc cấp cao, gồm các quy tắc xác minh endpoint trong quá trình tạo kết nối HTTPS. Bạn thường **không phải tự viết mã so sánh SAN**.
+With **HttpClient** over HTTPS, the JDK handles high-level behavior, including endpoint verification rules during HTTPS connection setup. You normally **do not write SAN-matching code yourself**.
 
-Với **SSLSocket** hoặc **SSLEngine** sử dụng trực tiếp, JSSE **không mặc định bảo đảm hostname verification tương tự HTTPS ở tầng ứng dụng**. Vì thế cần cấu hình rõ endpoint identification.
+With **SSLSocket** or **SSLEngine** directly, JSSE **does not enforce HTTPS-style hostname verification by default**. You must configure endpoint identification explicitly.
 
-Ví dụ **raw SSLSocket** cho client:
+Example **raw SSLSocket** client:
 
 ~~~java
 import javax.net.ssl.SSLContext;
@@ -856,24 +856,24 @@ try (SSLSocket socket = (SSLSocket)
 }
 ~~~
 
-**Quan trọng:**
+**Important:**
 
-- Chọn đúng **hostname dự kiến** khi tạo socket.
-- Gọi **setSSLParameters** **trước** khi bắt đầu TLS handshake.
-- **"HTTPS"** là tên thuật toán endpoint identification chuẩn mà JSSE hỗ trợ.
-- Nếu server dùng private CA, cần SSLContext đã cấu hình trust đúng như các ví dụ trước.
-- Đoạn code trên chỉ trình diễn handshake; nó chưa gửi yêu cầu HTTP đúng cấu trúc.
+- Supply the exact **expected hostname** when creating the socket.
+- Call **setSSLParameters** **before** starting the TLS handshake.
+- **"HTTPS"** is the standard endpoint identification algorithm name supported by JSSE.
+- If the server uses a private CA, configure `SSLContext` trust as in earlier examples.
+- The snippet only demonstrates the handshake; it does not send a structured HTTP request.
 
-**SSLSocket.getSession()** có thể cho biết giao thức/cipher suite sau handshake, nhưng bản thân việc nhận một session **không phải giấy chứng nhận** rằng ứng dụng đã làm mọi kiểm tra danh tính đúng. Trên raw socket, bạn phải bật endpoint identification thích hợp trước.
+**SSLSocket.getSession()** can report the negotiated protocol/cipher suite after handshake, but receiving a session **is not a guarantee** that the application performed all identity checks properly. On raw sockets, you must enable appropriate endpoint identification beforehand.
 
-## 16. SSLParameters, TLS versions và hostname checking
+## 16. SSLParameters, TLS Versions, and Hostname Checking
 
-**SSLParameters** cho phép đặt:
+**SSLParameters** lets you configure:
 
-- Danh sách giao thức và cipher suites được phép theo policy.
+- Allowed protocol and cipher suite lists per policy.
 - Endpoint identification algorithm.
 - SNI server names.
-- Một số chính sách khác cho SSLSocket, SSLEngine và các môi trường thích hợp.
+- Other policies for `SSLSocket`, `SSLEngine`, and applicable environments.
 
 ~~~java
 SSLParameters parameters = socket.getSSLParameters();
@@ -881,30 +881,30 @@ parameters.setEndpointIdentificationAlgorithm("HTTPS");
 socket.setSSLParameters(parameters);
 ~~~
 
-Với **HttpClient.Builder.sslParameters(...)**, JDK ghi rõ một số parameters do HTTP client quản lý nội bộ có thể bị bỏ qua. Vì vậy, **đừng lấy việc gọi sslParameters() làm cơ chế duy nhất để thay đổi hoặc chứng minh chính sách hostname verification của HttpClient**. Mặc định HTTPS đúng và trust manager hợp lệ vẫn là hướng ưu tiên.
+With **HttpClient.Builder.sslParameters(...)**, the JDK documents that certain parameters managed internally by the HTTP client may be ignored. Therefore, **do not treat calling `sslParameters()` as the sole mechanism for changing or proving `HttpClient`'s hostname verification policy**. Proper HTTPS defaults and valid trust managers remain the primary path.
 
-### 16.1. Không bật lại giao thức lỗi thời
+### 16.1. Never Re-Enable Deprecated Protocols
 
-Trên Java 27, JSSE áp dụng những ràng buộc an toàn thông qua các security properties, đặc biệt **jdk.tls.disabledAlgorithms**.
+On Java 27, JSSE enforces security restrictions via security properties, notably **jdk.tls.disabledAlgorithms**.
 
-Nếu server bắt buộc dùng một thuật toán/chứng thư bị JDK từ chối, cách sửa đúng là **nâng cấp cấu hình và chứng thư của server**. Không tháo các ràng buộc về thuật toán yếu chỉ để kết nối thành công.
+If a server forces an algorithm or certificate rejected by the JDK, the right fix is **upgrading the server's configuration and certificate**. Never remove weak-algorithm restrictions just to make a connection succeed.
 
-### 16.2. Một handshake thành công không thay mọi kiểm soát bảo mật
+### 16.2. A Successful Handshake Does Not Replace Other Security Controls
 
-Cần đánh giá thêm:
+Also evaluate:
 
-- Chính sách certificate revocation/OCSP/CRL nếu hệ thống yêu cầu.
-- Cơ chế luân chuyển và thu hồi certificate.
-- Chính sách giới hạn TLS phiên bản/ciphers phù hợp với tổ chức.
-- Cấu hình trust anchors và certificate issuance.
-- Kiểm soát DNS/redirect khi URL do bên ngoài cung cấp.
-- Xác thực và phân quyền ứng dụng sau TLS.
+- Certificate revocation policies (OCSP/CRL) if required by the system.
+- Certificate rotation and revocation mechanisms.
+- TLS version/cipher restrictions aligned with organizational policy.
+- Trust anchor configuration and certificate issuance controls.
+- DNS/redirect controls when URLs are supplied externally.
+- Application-layer authentication and authorization after TLS.
 
-Không khẳng định mọi cấu hình JSSE sẽ tự kiểm tra thu hồi chứng thư. Trong cấu hình PKIX phổ biến dùng **TrustManagerFactory.init(KeyStore)**, tài liệu JSSE ghi nhận kiểm tra revocation bị tắt mặc định; muốn bảo đảm kiểm tra thu hồi, cần thiết kế và cấu hình PKIX/CRL/OCSP phù hợp, rồi kiểm chứng bằng test.
+Do not assume every JSSE configuration automatically checks certificate revocation. In the common PKIX setup using **TrustManagerFactory.init(KeyStore)**, JSSE documentation notes that revocation checking is disabled by default; to ensure revocation checking, design and configure PKIX/CRL/OCSP appropriately and verify with tests.
 
-## 17. Kiểm tra chứng thư bằng X509Certificate
+## 17. Inspecting Certificates with X509Certificate
 
-Java cung cấp **java.security.cert.X509Certificate** để đọc những thuộc tính của chứng thư.
+Java provides **java.security.cert.X509Certificate** to read certificate attributes.
 
 ~~~java
 import java.io.InputStream;
@@ -939,207 +939,207 @@ static void inspectCertificate(Path path) throws Exception {
 }
 ~~~
 
-**checkValidity()** chỉ kiểm tra rằng thời điểm hiện tại nằm trong khoảng hiệu lực của certificate. Nó **không** tự động xác minh đường dẫn đến CA đáng tin, chữ ký của certificate chain, key usage, identity hostname hoặc chính sách revocation.
+**checkValidity()** only checks whether the current time falls within the certificate's validity period. It **does not** automatically verify the chain to a trusted CA, certificate chain signatures, key usage, hostname identity, or revocation policy.
 
-Cũng không nên tự viết hàm “xác minh TLS” bằng vài lần gọi **getSubjectAlternativeNames()** và **checkValidity()**. Hãy dùng JSSE TrustManager + endpoint identification chuẩn khi thiết lập kết nối thật.
+Also do not build a custom “TLS verifier” out of a few calls to **getSubjectAlternativeNames()** and **checkValidity()**. Use standard JSSE `TrustManager` + endpoint identification when establishing real connections.
 
-## 18. Các lỗi TLS thường gặp
+## 18. Common TLS Errors
 
-| Lỗi/dấu hiệu | Nguyên nhân có thể | Cách xử lý đúng |
+| Error / Symptom | Possible Causes | Proper Remediation |
 |---|---|---|
-| **PKIX path building failed** | Thiếu trust anchor phù hợp hoặc intermediate/chain cấu hình sai | Kiểm tra chain, issuer, truststore, CA qua kênh đáng tin |
-| **unable to find valid certification path** | Trust manager không xây được đường dẫn hợp lệ | Xác minh root/intermediate và trust anchors |
-| **No subject alternative DNS name matching ...** | SAN không chứa hostname yêu cầu | Cấp certificate có SAN phù hợp hoặc dùng hostname đúng |
-| **No subject alternative names present** | Certificate thiếu SAN phù hợp | Cấp chứng thư mới với SAN |
-| **CertificateExpiredException** | Quá **NotAfter** | Thay/luân chuyển certificate đúng hạn |
-| **CertificateNotYetValidException** | Trước **NotBefore** hoặc đồng hồ sai | Kiểm tra ngày cấp và clock của hệ thống |
-| **bad_certificate / certificate_unknown** | Peer từ chối certificate/chain | Kiểm tra CA, EKU, chain, client-auth policy |
-| **handshake_failure** | Không khớp thuật toán/chứng thư/cipher/policy hoặc thiếu client certificate | Đối chiếu TLS config, mTLS và logs an toàn |
-| **protocol_version** | Không có phiên bản giao thức cùng được phép | Nâng cấp peer để hỗ trợ TLS hiện hành |
-| **UnrecoverableKeyException** | Password private key sai hoặc entry không thể nạp | Kiểm tra alias, keystore/key password |
-| **KeyStoreException / IOException khi load** | Định dạng file, password, quyền truy cập hoặc file sai | Kiểm tra PKCS12, path, ACL và secret provisioning |
-| Chạy được ở laptop nhưng lỗi trong container | JDK truststore khác, clock/CA/image khác | So sánh runtime và trust configuration thực tế |
-| Có CA trong truststore nhưng vẫn sai hostname | Trust chain và hostname là hai phép kiểm tra riêng | Sửa SAN/hostname, không tắt hostname checking |
+| **PKIX path building failed** | Missing trust anchor or misconfigured intermediate/chain | Inspect chain, issuer, truststore, and CA via trusted channel |
+| **unable to find valid certification path** | Trust manager cannot build a valid path | Verify root/intermediate certificates and trust anchors |
+| **No subject alternative DNS name matching ...** | SAN does not include requested hostname | Issue certificate with matching SAN or connect to the right hostname |
+| **No subject alternative names present** | Certificate lacks appropriate SAN | Issue a new certificate with SAN |
+| **CertificateExpiredException** | Past **NotAfter** | Replace/rotate certificate on time |
+| **CertificateNotYetValidException** | Before **NotBefore** or skewed system clock | Check issuance date and system clock |
+| **bad_certificate / certificate_unknown** | Peer rejected certificate/chain | Check CA, EKU, chain, client-auth policy |
+| **handshake_failure** | Algorithm/cert/cipher/policy mismatch or missing client certificate | Cross-check TLS configs, mTLS, and safe logs |
+| **protocol_version** | No mutually permitted protocol version | Upgrade peer to support current TLS |
+| **UnrecoverableKeyException** | Wrong private key password or unloadable entry | Verify alias, keystore password, and key password |
+| **KeyStoreException / IOException on load** | Wrong file format, password, permissions, or path | Check PKCS12, path, ACLs, and secret provisioning |
+| Works on laptop but fails in container | Different JDK truststore, clock, CA, or base image | Compare actual runtime and trust configuration |
+| CA in truststore yet hostname still fails | Trust chain and hostname are separate checks | Fix SAN/hostname; never disable hostname checking |
 
-### 18.1. PKIX path building failed không đồng nghĩa “chỉ việc import leaf”
+### 18.1. `PKIX path building failed` Does Not Mean “Just Import the Leaf”
 
-Nguyên nhân có thể là:
+Possible causes include:
 
-- Chứng thư được ký bởi CA mà client chưa được cấu hình tin.
-- Server gửi thiếu intermediate certificate.
-- Chuỗi có certificate hết hạn hoặc không hợp lệ theo policy.
-- Thuật toán khóa/chữ ký bị JDK security policy loại bỏ.
-- Truststore cấu hình nhầm file, nhầm password hoặc rỗng.
+- The certificate was signed by a CA the client is not configured to trust.
+- The server omitted a required intermediate certificate.
+- The chain contains an expired certificate or one invalid under policy.
+- Key/signature algorithms are blocked by JDK security policy.
+- Truststore misconfigured to the wrong file, wrong password, or empty store.
 
-Chỉ nhập **một leaf certificate** nhận từ mạng vào truststore không phải giải pháp chung. Điều đó có thể biến chứng thư do attacker cung cấp thành một identity đáng tin trong cấu hình tương lai.
+Blindly importing a **leaf certificate** received over the network into a truststore is not a general solution. Doing so can turn an attacker-supplied certificate into a trusted identity in future configurations.
 
-## 19. Chẩn đoán an toàn với keytool và JSSE debug
+## 19. Safe Diagnostics with keytool and JSSE Debug
 
-### 19.1. Xem certificate từ endpoint
+### 19.1. Inspecting Endpoint Certificates
 
 ~~~bash
 keytool -printcert -sslserver api.example.com:443
 ~~~
 
-Lệnh này giúp quan sát chứng thư mà endpoint trình bày tại thời điểm kết nối. **Nó không thay thế quy trình xác minh trust và hostname trong ứng dụng**.
+This command inspects the certificate presented by the endpoint at connection time. **It does not replace trust and hostname verification in the application.**
 
-Kiểm tra file của chính ứng dụng:
+Inspect the application's own truststore file:
 
 ~~~bash
 keytool -list -v -keystore app-trust.p12 -storetype PKCS12
 ~~~
 
-Đối chiếu:
+Cross-check:
 
-1. Có đúng trust anchor mong muốn không?
-2. Chứng thư của server có SAN cho hostname thật không?
-3. Thời gian hiệu lực và certificate chain có đúng không?
-4. Key usage, CA basic constraints và thuật toán có hợp lệ không?
-5. Có vô tình dùng truststore lab hoặc cấu hình cũ không?
+1. Is the intended trust anchor present?
+2. Does the server certificate have a SAN for the real hostname?
+3. Are validity dates and the certificate chain accurate?
+4. Are key usage, CA basic constraints, and algorithms valid?
+5. Was a lab truststore or stale config accidentally used?
 
-### 19.2. JSSE debug
+### 19.2. JSSE Debug
 
-Để điều tra vấn đề handshake trong **môi trường kiểm thử được kiểm soát**, có thể bật:
+To investigate handshake issues in a **controlled test environment**, you can enable:
 
 ~~~bash
 java -Djavax.net.debug=ssl,handshake,trustmanager TrustedHttpsClient app-trust.p12 https://api.example.com/
 ~~~
 
-Hoặc khi cần chẩn đoán certificate path:
+Or when diagnosing certificate paths:
 
 ~~~bash
 java -Djava.security.debug=certpath TrustedHttpsClient app-trust.p12 https://api.example.com/
 ~~~
 
-**Không bật log handshake chi tiết mặc định trong production.** Debug output có thể chứa thông tin certificate, endpoint, metadata kết nối hoặc dữ liệu phục vụ điều tra không nên xuất hiện trong log công khai.
+**Never enable verbose handshake debugging by default in production.** Debug output may expose certificate details, endpoints, connection metadata, or diagnostic data unsuitable for public logs.
 
-Không ghi password, private key, giá trị token hoặc full request/response nhạy cảm chỉ để gỡ lỗi TLS.
+Never log passwords, private keys, token values, or full sensitive requests/responses solely to debug TLS.
 
-## 20. Kiểm thử các trường hợp thành công và thất bại
+## 20. Testing Both Success and Failure Cases
 
-Đối với một HTTPS client có cấu hình trust riêng, cần kiểm thử cả những gì **phải bị từ chối**.
+For an HTTPS client with custom trust configuration, test everything that **must be rejected**:
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 |---|---|---|
-| 1 | Chứng thư còn hạn, chain hợp lệ, SAN đúng, CA được phép tin | TLS thành công |
-| 2 | Chứng thư do CA chưa được tin cậy cấp | TLS thất bại |
-| 3 | CA được tin nhưng SAN sai hostname | TLS thất bại |
-| 4 | Chứng thư hết hạn | TLS thất bại |
-| 5 | Server gửi thiếu intermediate cần thiết | Thất bại nếu client không xây được path |
-| 6 | Server dùng thuật toán bị policy cấm | TLS thất bại |
-| 7 | mTLS server yêu cầu client certificate nhưng client không có | Handshake bị từ chối theo cấu hình |
-| 8 | Client certificate hợp lệ về trust nhưng không được phép thực hiện API | Tầng authorization từ chối |
-| 9 | Truststore path sai/không tồn tại | Không khởi tạo được trust config hợp lệ |
-| 10 | HTTPS endpoint chuyển sang một tên khác qua redirect | Kiểm tra lại identity và policy đích |
+| 1 | Unexpired cert, valid chain, matching SAN, trusted CA | TLS succeeds |
+| 2 | Certificate issued by untrusted CA | TLS fails |
+| 3 | Trusted CA but SAN mismatches hostname | TLS fails |
+| 4 | Expired certificate | TLS fails |
+| 5 | Server omits required intermediate | Fails if client cannot build path |
+| 6 | Server uses policy-prohibited algorithm | TLS fails |
+| 7 | mTLS server requires client cert but client lacks one | Handshake rejected per configuration |
+| 8 | Client cert passes trust check but lacks API permission | Authorization layer rejects |
+| 9 | Wrong/missing truststore path | Valid trust config cannot initialize |
+| 10 | HTTPS endpoint redirects to a different name | Re-verify identity and target policy |
 
-Nên dùng một **HTTPS test server kiểm soát được**, certificate lab riêng và đồng hồ/CA fixtures thích hợp. Không xây test dựa trên việc truy cập website công cộng với certificate có thể đổi bất kỳ lúc nào.
+Use a **controlled HTTPS test server**, dedicated lab certificates, and appropriate clock/CA fixtures. Never build tests relying on public websites whose certificates can change at any time.
 
-### 20.1. Phân biệt unit test và integration test
+### 20.1. Distinguishing Unit Tests from Integration Tests
 
-**Unit test** có thể kiểm tra logic xác thực URI, lựa chọn truststore, kiểm tra configuration và các quy tắc nghiệp vụ.
+**Unit tests** can verify URI validation logic, truststore selection, configuration parsing, and business rules.
 
-**Integration test** cần thực hiện TLS handshake thật để chứng minh:
+**Integration tests** must execute a real TLS handshake to prove:
 
-- JSSE trust manager thực sự từ chối certificate không đáng tin.
-- Hostname verification thực sự phát hiện SAN không khớp.
-- mTLS thực sự yêu cầu private key và certificate chain phù hợp.
-- Cấu hình timeout, identity và HTTP request làm việc đúng với server.
+- The JSSE trust manager actually rejects untrusted certificates.
+- Hostname verification actually catches SAN mismatches.
+- mTLS actually requires a matching private key and certificate chain.
+- Timeouts, identity, and HTTP requests work properly with the server.
 
-Đừng mock mọi thành phần TLS rồi kết luận chắc chắn rằng chương trình đã xác thực máy chủ đúng.
+Never mock away all TLS components and conclude the program verifies servers properly.
 
-## 21. Quản lý chứng thư trong production
+## 21. Certificate Management in Production
 
-Một thiết kế hoạt động lâu dài cần chính sách thay vì chỉ file password bảo vệ.
+A long-lived operational design requires policy rather than just password-protected files.
 
-### 21.1. Tách trách nhiệm
+### 21.1. Separation of Responsibilities
 
-- **Nhóm PKI / hạ tầng:** cấp phát, luân chuyển, thu hồi CA/leaf certificate.
-- **Nhóm ứng dụng:** chọn trust anchors, cấu hình endpoint và kiểm tra quyền.
-- **Nhóm vận hành:** bảo vệ private key, phân quyền file/secret và theo dõi hết hạn.
-- **Nhóm an ninh:** quy định TLS version, cipher suites, revocation và audit.
+- **PKI / infrastructure team:** issues, rotates, and revokes CA/leaf certificates.
+- **Application team:** selects trust anchors, configures endpoints, and enforces permissions.
+- **Operations team:** protects private keys, manages file/secret permissions, and monitors expiration.
+- **Security team:** sets TLS version, cipher suite, revocation, and audit policies.
 
-### 21.2. Luân chuyển
+### 21.2. Rotation
 
-Không chờ đến khi **NotAfter** mới đổi certificate. Lập kế hoạch cấp lại, cập nhật certificate chain và kiểm tra client interoperability trước thời hạn.
+Never wait until **NotAfter** to replace a certificate. Plan re-issuance, certificate chain updates, and client interoperability checks well ahead of expiry.
 
-Không giả định việc ghi đè file **.p12** sẽ tự động cập nhật mọi **SSLContext/HttpClient** đã được tạo. Tùy cách nạp và cache, ứng dụng có thể cần tạo lại context/client hoặc cơ chế reload do framework cung cấp.
+Do not assume overwriting a **.p12** file automatically updates every already-created **SSLContext/HttpClient**. Depending on loading and caching, the application may need to recreate contexts/clients or use framework-provided reload hooks.
 
-### 21.3. Bảo vệ private key
+### 21.3. Protecting Private Keys
 
-- Giữ private key trong kho bí mật hoặc HSM thích hợp.
-- Hạn chế ACL của file chứa private key.
-- Không commit **.p12**, **.key**, private PEM hoặc password vào git.
-- Không nhúng password thực vào CLI, container image hoặc log.
-- Khi có dấu hiệu lộ khóa, xử lý thu hồi/luân chuyển theo quy trình sự cố.
+- Keep private keys in a suitable secrets store or HSM.
+- Restrict ACLs on files containing private keys.
+- Never commit **.p12**, **.key**, private PEMs, or passwords to Git.
+- Never embed real passwords in CLI arguments, container images, or logs.
+- On signs of key compromise, follow revocation/rotation incident procedures.
 
-### 21.4. Không mở rộng trust quá mức
+### 21.4. Do Not Over-Expand Trust
 
-Thêm một CA mới vào truststore có nghĩa client có thể tin những chứng thư phù hợp mà CA đó được phép cấp theo cơ chế xác thực.
+Adding a new CA to a truststore means the client can trust valid certificates that CA is permitted to issue under verification rules.
 
-Vì vậy, một truststore dành cho private service nên được thiết kế **ít quyền và có phạm vi rõ ràng**. Việc tin tất cả CA trên toàn mạng nội bộ không mặc định là chính sách tối thiểu.
+Therefore, truststores for private services should be **least-privilege and tightly scoped**. Trusting every CA across an entire internal network is not a minimal policy by default.
 
-## 22. Checklist bảo mật TLS
+## 22. TLS Security Checklist
 
-Trước khi phát hành một ứng dụng Java gọi HTTPS, hãy kiểm tra:
+Before releasing a Java application that calls HTTPS, check:
 
-- [ ] Sử dụng URI **https://** và hostname mong đợi.
-- [ ] Chứng thư server có **SAN** đúng theo hostname/IP truy cập.
-- [ ] Chain được xác thực tới trust anchor đã được phê duyệt.
-- [ ] Không có code **trust-all**, HostnameVerifier trả **true** vô điều kiện hay tùy chọn tắt hostname verification.
-- [ ] Chứng thư còn hạn và phù hợp key usage/EKU.
-- [ ] TLS version/algorithm tuân thủ chính sách Java 27 và tổ chức.
-- [ ] Nếu dùng private CA, truststore riêng có fingerprint được kiểm tra độc lập.
-- [ ] Nếu dùng mTLS, client có private key và server xác thực/ủy quyền danh tính client.
-- [ ] Password và private key được cung cấp qua cơ chế bảo mật, không hard-code.
-- [ ] Có chính sách rotation, certificate expiry alert và revocation khi cần.
-- [ ] HTTP client có timeout, redirect policy và kiểm soát URI khi đầu vào không đáng tin.
-- [ ] Integration tests kiểm tra cả chứng thư hợp lệ **và** các trường hợp phải thất bại.
-- [ ] Log gỡ lỗi TLS được kiểm soát quyền truy cập và tắt sau khi điều tra.
+- [ ] Uses **https://** URIs and expected hostnames.
+- [ ] Server certificates have **SANs** matching accessed hostnames/IPs.
+- [ ] Chain validates to an approved trust anchor.
+- [ ] No **trust-all** code, unconditional `true` `HostnameVerifier`, or flags disabling hostname verification.
+- [ ] Certificates are within validity and match key usage/EKU.
+- [ ] TLS versions/algorithms comply with Java 27 and organizational policy.
+- [ ] If using a private CA, custom truststore CA fingerprints were independently verified.
+- [ ] If using mTLS, clients hold private keys and the server authenticates/authorizes client identity.
+- [ ] Passwords and private keys are supplied securely, never hardcoded.
+- [ ] Policies exist for rotation, certificate expiry alerts, and revocation where needed.
+- [ ] HTTP client enforces timeouts, redirect policies, and URI validation for untrusted inputs.
+- [ ] Integration tests cover both valid certificates **and** failure cases that must be rejected.
+- [ ] TLS debug logging is access-controlled and disabled after investigation.
 
-## 23. Bài thực hành
+## 23. Practice Lab
 
-Xây dựng một lab gồm **HTTPS server localhost**, **truststore lab** và **HttpClient**:
+Build a lab consisting of a **localhost HTTPS server**, **lab truststore**, and **HttpClient**:
 
-1. Tạo keystore **dev-server.p12** chứa private key và certificate có **SAN=DNS:localhost,IP:127.0.0.1**.
-2. Xuất chứng thư công khai và kiểm tra **SHA-256 fingerprint**.
-3. Nhập certificate vào **dev-trust.p12** sau khi xác minh.
-4. Chạy **LocalHttpsServer** ở loopback port 8443.
-5. Dùng **TrustedHttpsClient** gọi **https://localhost:8443/** và xác nhận kết nối.
-6. Thử một hostname không nằm trong SAN (được lab map về server) và xác nhận TLS từ chối dù truststore không đổi.
-7. Thử một truststore trống/không có certificate phù hợp và quan sát lỗi PKIX.
-8. Tạo certificate mới với thời hạn và SAN khác để luyện đọc **keytool -printcert**, **-list -v**.
-9. So sánh **HttpClient** với **SSLSocket** khi bật endpoint identification **HTTPS**.
-10. Viết báo cáo phân biệt lý do **chain untrusted**, **hostname mismatch**, **certificate expired** và **mTLS client certificate missing**.
+1. Create keystore **dev-server.p12** containing a private key and certificate with **SAN=DNS:localhost,IP:127.0.0.1**.
+2. Export the public certificate and verify its **SHA-256 fingerprint**.
+3. Import the certificate into **dev-trust.p12** after verification.
+4. Run **LocalHttpsServer** on loopback port 8443.
+5. Call **https://localhost:8443/** with **TrustedHttpsClient** and confirm the connection succeeds.
+6. Try a hostname absent from SAN (mapped to the lab server) and confirm TLS rejects it even though the truststore did not change.
+7. Try an empty truststore or one missing the matching certificate and observe the PKIX error.
+8. Generate a new certificate with a different validity and SAN to practice reading **keytool -printcert** and **-list -v**.
+9. Compare **HttpClient** against **SSLSocket** with endpoint identification **HTTPS** enabled.
+10. Write a report distinguishing **chain untrusted**, **hostname mismatch**, **certificate expired**, and **mTLS client certificate missing**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Một truststore có private key hay chỉ có chứng thư tin cậy? Có ngoại lệ nào theo từng loại KeyStore entry?
-2. Vì sao một CA đã được tin vẫn không cho phép chứng thư của website A đại diện cho website B?
-3. SAN và CN khác nhau như thế nào trong chứng thư HTTPS mới?
-4. Khác biệt giữa **KeyManagerFactory** và **TrustManagerFactory** là gì?
-5. Client cần keystore private key trong trường hợp HTTPS nào?
-6. Vì sao import bất kỳ certificate tải từ mạng là một ý tưởng nguy hiểm?
-7. SSLContext được nạp với custom truststore có tự giữ các public root mặc định không?
-8. Khi dùng raw **SSLSocket**, cần bật cơ chế gì trước handshake để kiểm tra hostname?
-9. Vì sao **X509Certificate.checkValidity()** chưa đủ để xác minh một HTTPS endpoint?
-10. Khi JVM báo **PKIX path building failed**, bạn cần điều tra những thành phần nào?
+1. Does a truststore hold private keys or only trusted certificates? Are there exceptions by `KeyStore` entry type?
+2. Why does trusting a CA still prevent website A's certificate from representing website B?
+3. How do SAN and CN differ in modern HTTPS certificates?
+4. What is the difference between **KeyManagerFactory** and **TrustManagerFactory**?
+5. In which HTTPS scenario does a client need a private key keystore?
+6. Why is importing arbitrary certificates downloaded from the network dangerous?
+7. Does an `SSLContext` loaded with a custom truststore automatically retain default public roots?
+8. When using raw **SSLSocket**, what mechanism must be enabled before handshake to verify hostnames?
+9. Why is **X509Certificate.checkValidity()** insufficient to verify an HTTPS endpoint?
+10. When the JVM reports **PKIX path building failed**, which components should you investigate?
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **TLS** cung cấp kênh truyền bảo mật; **xác minh danh tính máy chủ** đòi hỏi cả chuỗi chứng thư đáng tin và hostname phù hợp.
-- **X.509 certificate** mang public key và các thông tin đã được ký; **private key** phải được giữ riêng.
-- **SAN** là nơi khai báo DNS/IP mà chứng thư phục vụ; không dựa vào CN như phương án thay thế cho cấu hình mới.
-- **PKCS12** là định dạng keystore được khuyến nghị trên Java 27; tránh tạo file JKS mới nếu không có yêu cầu tương thích rõ ràng.
-- **KeyStore** là abstraction có thể chứa **PrivateKeyEntry**, **TrustedCertificateEntry** và các loại entry khác.
-- **KeyManagerFactory** sử dụng danh tính của chính endpoint; **TrustManagerFactory** kiểm tra độ tin cậy của phía bên kia.
-- **SSLContext** ghép key managers, trust managers và cấu hình TLS.
-- **HttpClient** mặc định có kiểm tra HTTPS hostname; việc cấu hình custom truststore không có nghĩa được tắt hostname verification.
-- **SSLSocket/SSLEngine** cấp thấp cần cấu hình endpoint identification khi muốn xác minh tên máy chủ theo HTTPS.
-- **mTLS** dùng thêm client certificate/private key và yêu cầu xác thực ở server, nhưng không tự thay thế authorization.
-- Không chấp nhận mọi chứng thư, tắt hostname verification hoặc bật lại giao thức/thuật toán yếu để “chữa” lỗi TLS.
-- Trong production, bảo vệ private key, kiểm chứng fingerprint của CA, quản lý vòng đời chứng thư và viết test cho các trường hợp phải bị từ chối.
+- **TLS** provides a secure transport channel; **server identity verification** requires both a trusted certificate chain and a matching hostname.
+- **X.509 certificates** carry public keys and signed metadata; **private keys** must stay separate.
+- **SAN** declares the DNS/IP names a certificate serves; never rely on CN as a substitute in new configurations.
+- **PKCS12** is the recommended keystore format on Java 27; avoid creating new JKS files unless explicit compatibility demands it.
+- **KeyStore** is an abstraction that can store **PrivateKeyEntry**, **TrustedCertificateEntry**, and other entry types.
+- **KeyManagerFactory** supplies the endpoint's own identity; **TrustManagerFactory** verifies the remote peer's trustworthiness.
+- **SSLContext** wires together key managers, trust managers, and TLS configuration.
+- **HttpClient** verifies HTTPS hostnames by default; configuring a custom truststore does not mean turning off hostname verification.
+- Low-level **SSLSocket/SSLEngine** requires configuring endpoint identification explicitly to verify hostnames per HTTPS.
+- **mTLS** adds client certificate/private key authentication and requires server-side validation, but does not replace authorization.
+- Never accept all certificates, disable hostname verification, or re-enable weak protocols/algorithms to “fix” TLS errors.
+- In production, protect private keys, verify CA fingerprints, manage certificate lifecycles, and write tests for cases that must be rejected.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 — Java Secure Socket Extension (JSSE) Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html)
 - [Java SE 27 — Java Cryptography Architecture (JCA) Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html)

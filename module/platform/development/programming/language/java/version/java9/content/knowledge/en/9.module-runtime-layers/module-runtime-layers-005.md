@@ -1,46 +1,46 @@
-# Phân giải bằng Configuration và lựa chọn mô-đun gốc
+# Resolving with Configuration and Selecting Root Modules
 
-## 1. Configuration nằm ở đâu trong JPMS?
+## 1. Where Does Configuration Fit in JPMS?
 
-Java Platform Module System (JPMS) chia quá trình khởi tạo mô-đun thành các bước có trách nhiệm riêng:
+The Java Platform Module System (JPMS) splits module initialization into steps with distinct responsibilities:
 
-1. **ModuleFinder** tìm các mô-đun có thể quan sát được từ module path hoặc runtime image.
-2. **Root modules** xác định những mô-đun bắt đầu quá trình phân giải.
-3. **Configuration** chứa đồ thị mô-đun đã phân giải: các root và những phụ thuộc bắt buộc được tìm thấy theo module descriptor.
-4. **ModuleLayer** tạo lớp mô-đun lúc chạy, gắn các mô-đun trong Configuration với class loader.
+1. **ModuleFinder** discovers observable modules from the module path or runtime image.
+2. **Root modules** determine the modules that begin the resolution process.
+3. **Configuration** holds the resolved module graph: the roots and the required dependencies found according to module descriptors.
+4. **ModuleLayer** creates the runtime module layer, binding the modules in the Configuration to class loaders.
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 flowchart TD
-    A["ModuleFinder: tìm mô-đun"] --> B["Chọn root module names"]
+    A["ModuleFinder: find modules"] --> B["Select root module names"]
     B --> C["Configuration.resolve / resolveAndBind"]
-    C --> D["Configuration: đồ thị đã phân giải"]
-    D --> E["ModuleLayer: tạo lớp mô-đun"]
-    E --> F["ClassLoader và truy cập mô-đun lúc chạy"]
+    C --> D["Configuration: resolved graph"]
+    D --> E["ModuleLayer: create module layer"]
+    E --> F["ClassLoader and runtime module access"]
 ~~~
 
-**Configuration không tự tải hoặc khởi tạo class.** Nó mô tả kết quả phân giải và các quan hệ phụ thuộc. Muốn dùng các mô-đun trong một lớp chạy mới, ứng dụng tiếp tục tạo ModuleLayer từ Configuration đó.
+**Configuration does not load or initialize classes on its own.** It describes the resolution result and dependency relationships. To use those modules in a new runtime layer, the application proceeds to create a ModuleLayer from that Configuration.
 
-Các API trong bài vẫn là API JPMS hiện hành. Ví dụ dùng cú pháp Java 17+, nhưng phần phân giải bằng Configuration và ModuleLayer áp dụng từ Java 9 trở lên.
+The APIs in this article remain current JPMS APIs. Examples use Java 17+ syntax, though resolution with Configuration and ModuleLayer applies from Java 9 onward.
 
-## 2. ModuleFinder: tìm mô-đun ở đâu?
+## 2. ModuleFinder: Where to Find Modules?
 
-ModuleFinder là nguồn tra cứu các mô-đun. Nó không quyết định mô-đun nào sẽ trở thành root.
+ModuleFinder is a lookup source for modules. It does not decide which modules become roots.
 
-Các cách tạo finder thường dùng:
+Common ways to create a finder:
 
-- **ModuleFinder.of(Path...)**: tìm mô-đun trong các đường dẫn được chỉ định. Đường dẫn có thể là modular JAR hoặc thư mục chứa các mô-đun.
-- **ModuleFinder.ofSystem()**: tìm các mô-đun thuộc runtime image của JDK.
-- **ModuleFinder.of()**: tạo finder rỗng, không tìm thấy mô-đun nào.
-- **ModuleFinder.compose(finders...)**: kết hợp nhiều finder thành một nguồn tra cứu.
+- **ModuleFinder.of(Path...)**: searches for modules in the specified paths. Paths can be modular JARs or directories containing modules.
+- **ModuleFinder.ofSystem()**: searches for modules belonging to the JDK's runtime image.
+- **ModuleFinder.of()**: creates an empty finder that finds no modules.
+- **ModuleFinder.compose(finders...)**: combines multiple finders into a single lookup source.
 
-Hai phương thức hữu ích để kiểm tra finder:
+Two useful methods for inspecting a finder:
 
-- **find(moduleName)** trả về Optional<ModuleReference> cho tên mô-đun được yêu cầu.
-- **findAll()** trả về tập các ModuleReference mà finder tìm thấy.
+- **find(moduleName)** returns an Optional<ModuleReference> for the requested module name.
+- **findAll()** returns the set of ModuleReference objects found by the finder.
 
-Ví dụ:
+Example:
 
 ~~~java
 ModuleFinder finder = ModuleFinder.of(Path.of("mlib"));
@@ -51,19 +51,19 @@ Optional<ModuleReference> reference =
 System.out.println(reference.isPresent());
 ~~~
 
-Tên truyền vào find là tên mô-đun trong module descriptor, không phải tên package hay tên tệp JAR. Với explicit module, tên được khai báo trong module-info.java. Với automatic module, tên được suy ra theo quy tắc đặt tên của module path hoặc thuộc tính Automatic-Module-Name.
+The name passed to find is the module name in the module descriptor, not a package name or JAR filename. For explicit modules, the name is declared in module-info.java. For automatic modules, the name is derived according to module path naming rules or the Automatic-Module-Name attribute.
 
-## 3. Root module là gì?
+## 3. What Is a Root Module?
 
-Root module là mô-đun được chọn làm điểm bắt đầu để resolver xây dựng đồ thị phụ thuộc. Root được chỉ định bằng **tên mô-đun**, ví dụ:
+A root module is a module chosen as a starting point for the resolver to build the dependency graph. Roots are specified by **module name**, for example:
 
 ~~~java
 Set<String> roots = Set.of("com.acme.orders");
 ~~~
 
-Nếu orders khai báo requires com.acme.common, resolver sẽ tìm và đưa common vào Configuration khi tìm thấy mô-đun đó ở các nguồn hợp lệ. Không cần đưa mọi dependency vào roots.
+If orders declares requires com.acme.common, the resolver locates and includes common in the Configuration when that module is found in valid sources. You do not need to place every dependency into roots.
 
-Có thể chọn nhiều root cùng lúc:
+Multiple roots can be selected at once:
 
 ~~~java
 Set<String> roots = Set.of(
@@ -72,19 +72,19 @@ Set<String> roots = Set.of(
 );
 ~~~
 
-Mỗi root được phân giải cùng các phụ thuộc cần thiết. Một mô-đun được thêm làm root dù không được root khác yêu cầu trực tiếp vẫn có thể xuất hiện trong Configuration.
+Each root is resolved along with its required dependencies. A module added as a root can appear in the Configuration even if no other root requires it directly.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Root**: điểm khởi đầu do ứng dụng hoặc launcher chọn.
-- **Dependency**: mô-đun được resolver tìm thấy vì một mô-đun khác khai báo requires.
-- **Observable module**: mô-đun nằm trong phạm vi các nguồn mà resolver được phép tra cứu.
+- **Root**: a starting point chosen by the application or launcher.
+- **Dependency**: a module found by the resolver because another module declares requires.
+- **Observable module**: a module within the scope of sources the resolver is permitted to search.
 
-Một tên root không tìm thấy trong các nguồn có thể quan sát sẽ làm quá trình phân giải thất bại. Chọn root không có nghĩa là ép resolver bỏ qua dependency bị thiếu hoặc xung đột.
+A root name not found in the observable sources causes resolution to fail. Selecting a root does not force the resolver to ignore missing or conflicting dependencies.
 
-## 4. Configuration.resolve() phân giải đồ thị như thế nào?
+## 4. How Does Configuration.resolve() Resolve the Graph?
 
-Configuration là đối tượng bất biến đại diện cho kết quả phân giải. API thường dùng khi tạo một lớp mô-đun con là phương thức instance:
+Configuration is an immutable object representing the resolution result. The API commonly used when creating a child module layer is the instance method:
 
 ~~~java
 Configuration parentConfiguration =
@@ -99,39 +99,39 @@ Configuration configuration =
         parentConfiguration.resolve(before, after, roots);
 ~~~
 
-Ba tham số có ý nghĩa:
+The three parameters mean:
 
-- **before**: finder được ưu tiên tra cứu trước các parent Configuration.
-- **after**: finder được tra cứu sau các parent Configuration.
-- **roots**: tập tên mô-đun bắt đầu quá trình phân giải.
+- **before**: finder searched with priority before the parent Configurations.
+- **after**: finder searched after the parent Configurations.
+- **roots**: set of module names starting the resolution process.
 
-Thứ tự tra cứu cho một mô-đun là: finder before, các parent Configuration, rồi finder after. Cách sắp xếp này hữu ích khi tạo lớp mô-đun con: đặt mô-đun mới trong before, dùng boot layer làm parent, và để after rỗng nếu không có nguồn dự phòng.
+The lookup order for a module is: the before finder, the parent Configurations, and then the after finder. This arrangement is useful when creating a child module layer: place new modules in before, use the boot layer as parent, and leave after empty if there is no fallback source.
 
-Khi gọi resolve, resolver thực hiện các công việc chính:
+When resolve is called, the resolver performs these main tasks:
 
-1. Tìm các root trong các nguồn có thể quan sát.
-2. Đọc module descriptor của từng mô-đun đã tìm thấy.
-3. Theo các khai báo requires để tìm phụ thuộc đệ quy.
-4. Kiểm tra tính nhất quán của đồ thị mô-đun.
-5. Trả về Configuration nếu đồ thị hợp lệ.
+1. Finds the roots in observable sources.
+2. Reads the module descriptor of each discovered module.
+3. Follows requires declarations recursively to find dependencies.
+4. Verifies the consistency of the module graph.
+5. Returns the Configuration if the graph is valid.
 
-Các khai báo trong module descriptor ảnh hưởng trực tiếp đến đồ thị:
+Declarations in module descriptors directly affect the graph:
 
-- **requires X**: X là dependency bắt buộc ở runtime.
-- **requires transitive X**: X vẫn là dependency; đồng thời các mô-đun đọc mô-đun khai báo này cũng được hưởng khả năng đọc X theo quy tắc readability.
-- **requires static X**: dependency được yêu cầu lúc biên dịch nhưng có thể vắng mặt khi chạy. Nếu X không có ở runtime, resolver không bắt buộc phải tìm thấy X; ứng dụng vẫn phải tránh sử dụng trực tiếp các kiểu của X khi X vắng mặt.
-- **exports** và **opens** điều khiển khả năng truy cập package; chúng không chọn root.
-- **uses** và **provides** khai báo quan hệ dịch vụ; chúng liên quan đến service binding được trình bày ở phần sau.
+- **requires X**: X is a mandatory dependency at runtime.
+- **requires transitive X**: X remains a dependency; additionally, modules that read the declaring module also gain readability to X under readability rules.
+- **requires static X**: a dependency required at compile time that may be absent at runtime. If X is absent at runtime, the resolver does not require finding X; the application must still avoid directly using X's types when X is absent.
+- **exports** and **opens** control package accessibility; they do not select roots.
+- **uses** and **provides** declare service relationships; they relate to service binding covered in the next section.
 
-Nếu có nhiều parent Configuration, có thể dùng overload static của Configuration.resolve và truyền danh sách parent. Trường hợp phổ biến chỉ có một parent thì phương thức instance dễ đọc và thể hiện rõ Configuration cha đang được mở rộng.
+If there are multiple parent Configurations, you can use the static overload of Configuration.resolve and pass a list of parents. In the common case with a single parent, the instance method is easy to read and clearly shows which parent Configuration is being extended.
 
-## 5. resolve() và resolveAndBind() khác nhau thế nào?
+## 5. How Do resolve() and resolveAndBind() Differ?
 
-**Configuration.resolve()** giải quyết các root cùng dependency theo requires. Nó không tự thêm một mô-đun provider chỉ vì mô-đun khác khai báo uses một service mà provider đó triển khai.
+**Configuration.resolve()** resolves roots and their dependencies via requires. It does not automatically include a provider module just because another module declares uses for a service that the provider implements.
 
-**Configuration.resolveAndBind()** thực hiện phân giải dependency và thêm bước service binding. Resolver tìm các mô-đun provider có khai báo provides tương ứng với service được các mô-đun trong đồ thị sử dụng. Provider được tìm thấy có thể kéo theo dependency riêng của nó; các dependency đó tiếp tục được phân giải.
+**Configuration.resolveAndBind()** performs dependency resolution and adds a service binding step. The resolver finds provider modules with provides declarations matching services used by modules in the graph. Discovered providers may pull in their own dependencies; those dependencies are resolved in turn.
 
-Ví dụ module descriptor của mô-đun sử dụng service:
+Example module descriptor of a module consuming a service:
 
 ~~~java
 module com.acme.app {
@@ -140,7 +140,7 @@ module com.acme.app {
 }
 ~~~
 
-Module descriptor của provider:
+Module descriptor of the provider:
 
 ~~~java
 module com.acme.provider {
@@ -150,9 +150,9 @@ module com.acme.provider {
 }
 ~~~
 
-Nếu provider nằm trong các finder có thể quan sát, resolveAndBind có thể đưa provider vào Configuration dù app không khai báo requires com.acme.provider.
+If the provider resides in the observable finders, resolveAndBind can include the provider in the Configuration even if app does not declare requires com.acme.provider.
 
-Ví dụ gọi API:
+Example API call:
 
 ~~~java
 Configuration configuration =
@@ -164,27 +164,27 @@ Configuration configuration =
                 );
 ~~~
 
-Khi tạo layer và tải provider, có thể dùng ServiceLoader với layer đó:
+After creating the layer and loading providers, you can use ServiceLoader with that layer:
 
 ~~~java
 ServiceLoader<GreetingProvider> providers =
         ServiceLoader.load(layer, GreetingProvider.class);
 ~~~
 
-Service binding hữu ích khi muốn chọn provider theo module path và service contract. Nếu ứng dụng không dùng cơ chế service hoặc provider đã là dependency trực tiếp, resolve thường là đủ.
+Service binding is useful when you want to select providers based on the module path and service contract. If the application does not use services or the provider is already a direct dependency, resolve is usually sufficient.
 
-## 6. Chọn root từ Java launcher
+## 6. Selecting Roots from the Java Launcher
 
-Khi chạy ứng dụng theo module, launcher chọn mô-đun chính làm root:
+When running a modular application, the launcher selects the main module as a root:
 
 ~~~bash
 java --module-path mlib \
      -m com.acme.orders/com.acme.orders.Main
 ~~~
 
-Phần trước dấu gạch chéo là tên mô-đun; phần sau là tên lớp main. Nếu bỏ phần lớp main, launcher dùng quy tắc xác định main class của mô-đun khi có khai báo phù hợp.
+The part before the slash is the module name; the part after is the main class name. If the main class part is omitted, the launcher uses rules to determine the module's main class when appropriately declared.
 
-Có thể thêm root độc lập với mô-đun chính bằng **--add-modules**:
+Additional roots can be added independently of the main module using **--add-modules**:
 
 ~~~bash
 java --module-path mlib \
@@ -192,17 +192,17 @@ java --module-path mlib \
      -m com.acme.orders/com.acme.orders.Main
 ~~~
 
-Các giá trị đặc biệt thường dùng của --add-modules:
+Common special values for --add-modules:
 
-- **ALL-DEFAULT**: các mô-đun hệ thống thuộc tập mặc định của launcher.
-- **ALL-SYSTEM**: tất cả mô-đun hệ thống có thể quan sát.
-- **ALL-MODULE-PATH**: tất cả mô-đun tìm thấy trên module path.
+- **ALL-DEFAULT**: system modules belonging to the launcher's default set.
+- **ALL-SYSTEM**: all observable system modules.
+- **ALL-MODULE-PATH**: all modules found on the module path.
 
-Các root bổ sung vẫn phải có mặt trong phạm vi mô-đun có thể quan sát. Resolver sẽ đưa dependency của chúng vào đồ thị theo quy tắc thông thường.
+Additional roots must still be within the scope of observable modules. The resolver includes their dependencies in the graph according to standard rules.
 
-**--limit-modules** có mục đích khác: giới hạn tập mô-đun có thể quan sát và các dependency được phép xem xét. Nó không phải cách thay thế trực tiếp cho việc chọn root bằng -m hoặc --add-modules.
+**--limit-modules** serves a different purpose: it limits the set of observable modules and dependencies allowed to be considered. It is not a direct replacement for selecting roots with -m or --add-modules.
 
-Khi cần xem launcher đang phân giải mô-đun nào, có thể bật:
+When you need to see which modules the launcher is resolving, you can enable:
 
 ~~~bash
 java --show-module-resolution \
@@ -210,11 +210,11 @@ java --show-module-resolution \
      -m com.acme.orders/com.acme.orders.Main
 ~~~
 
-Thông tin hiển thị giúp xác định root và các dependency được phân giải trong lần chạy đó.
+The displayed output helps identify the roots and resolved dependencies in that run.
 
-## 7. Tạo ModuleLayer từ Configuration
+## 7. Creating a ModuleLayer from Configuration
 
-Sau khi có Configuration hợp lệ, ứng dụng có thể tạo một lớp mô-đun con. Với một parent layer:
+Once you have a valid Configuration, the application can create a child module layer. With a single parent layer:
 
 ~~~java
 ModuleLayer parent = ModuleLayer.boot();
@@ -228,15 +228,15 @@ ModuleLayer.Controller controller =
 ModuleLayer layer = controller.layer();
 ~~~
 
-Một số lựa chọn tạo layer:
+Options for creating a layer:
 
-- **defineModulesWithOneLoader**: các mô-đun mới dùng chung một class loader.
-- **defineModulesWithManyLoaders**: mỗi mô-đun mới có class loader riêng.
-- **defineModules**: cung cấp hàm ánh xạ tên mô-đun sang class loader để kiểm soát cách phân bổ loader.
+- **defineModulesWithOneLoader**: new modules share a single class loader.
+- **defineModulesWithManyLoaders**: each new module gets its own class loader.
+- **defineModules**: supplies a mapping function from module name to class loader to control loader assignment.
 
-Đối số parent loader là loader cha của các loader được tạo cho layer mới. Chọn chiến lược loader theo yêu cầu cô lập, khả năng nạp lớp và tương tác giữa các mô-đun.
+The parent loader argument is the parent of the loaders created for the new layer. Choose a loader strategy based on isolation requirements, class loading capabilities, and interactions between modules.
 
-Có thể kiểm tra layer sau khi tạo:
+You can inspect the layer after creation:
 
 ~~~java
 Optional<Module> appModule =
@@ -249,15 +249,15 @@ System.out.println(appModule.isPresent());
 System.out.println(appLoader);
 ~~~
 
-**ModuleLayer.Controller** là đối tượng điều khiển layer vừa tạo. Ngoài việc lấy layer qua layer(), controller còn cung cấp các thao tác có chủ đích để bổ sung quan hệ đọc, export hoặc open ở runtime. Chỉ nên dùng các thao tác này khi kiến trúc thực sự cần quyền truy cập động; thiết kế module descriptor rõ ràng thường dễ bảo trì hơn.
+**ModuleLayer.Controller** is the control object for the newly created layer. In addition to retrieving the layer via layer(), the controller provides deliberate operations to add read, export, or open relationships at runtime. Only use these operations when the architecture genuinely needs dynamic access; a clear module descriptor design is usually easier to maintain.
 
-Tạo Configuration và tạo ModuleLayer là hai bước riêng. Configuration có thể được kiểm tra trước; nếu chỉ cần phân tích đồ thị phụ thuộc thì chưa cần tạo layer hoặc tải class.
+Creating a Configuration and creating a ModuleLayer are two separate steps. A Configuration can be inspected beforehand; if you only need to analyze the dependency graph, there is no need to create a layer or load classes yet.
 
-## 8. Ví dụ hoàn chỉnh: chọn một root và tự động phân giải dependency
+## 8. Complete Example: Selecting a Root and Automatically Resolving Dependencies
 
-Ví dụ tạo hai mô-đun. Mô-đun app là root; mô-đun API được đưa vào Configuration vì app khai báo requires.
+The example creates two modules. The app module is the root; the API module is brought into the Configuration because app declares requires.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 project/
@@ -271,9 +271,9 @@ project/
 └── ResolveModules.java
 ~~~
 
-**Mô-đun API**
+**API Module**
 
-Tệp src/com.acme.greet.api/module-info.java:
+File src/com.acme.greet.api/module-info.java:
 
 ~~~java
 module com.acme.greet.api {
@@ -281,7 +281,7 @@ module com.acme.greet.api {
 }
 ~~~
 
-Tệp src/com.acme.greet.api/com/acme/greet/api/Greeter.java:
+File src/com.acme.greet.api/com/acme/greet/api/Greeter.java:
 
 ~~~java
 package com.acme.greet.api;
@@ -293,9 +293,9 @@ public final class Greeter {
 }
 ~~~
 
-**Mô-đun ứng dụng**
+**Application Module**
 
-Tệp src/com.acme.greet.app/module-info.java:
+File src/com.acme.greet.app/module-info.java:
 
 ~~~java
 module com.acme.greet.app {
@@ -303,7 +303,7 @@ module com.acme.greet.app {
 }
 ~~~
 
-Tệp src/com.acme.greet.app/com/acme/greet/app/Main.java:
+File src/com.acme.greet.app/com/acme/greet/app/Main.java:
 
 ~~~java
 package com.acme.greet.app;
@@ -318,28 +318,28 @@ public final class Main {
 }
 ~~~
 
-**Biên dịch và đóng gói**
+**Compiling and Packaging**
 
-Từ thư mục project, tạo thư mục mods và mlib. Trên Linux/macOS:
+From the project directory, create the mods and mlib directories. On Linux/macOS:
 
 ~~~bash
 mkdir -p mods mlib
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force mods, mlib
 ~~~
 
-Biên dịch hai mô-đun:
+Compile both modules:
 
 ~~~bash
 javac --module-source-path src -d mods \
       -m com.acme.greet.api,com.acme.greet.app
 ~~~
 
-Đóng gói từng mô-đun thành modular JAR:
+Package each module into a modular JAR:
 
 ~~~bash
 jar --create --file mlib/com.acme.greet.api.jar \
@@ -349,9 +349,9 @@ jar --create --file mlib/com.acme.greet.app.jar \
     -C mods/com.acme.greet.app .
 ~~~
 
-**Chương trình phân giải và tạo layer**
+**Resolution and Layer Creation Program**
 
-Tệp ResolveModules.java nằm ngoài hai mô-đun, trong unnamed module của classpath. Chương trình chọn duy nhất app làm root. API được resolver tìm thấy nhờ khai báo requires của app.
+The ResolveModules.java file resides outside both modules, in the classpath's unnamed module. The program selects only app as the root. API is found by the resolver through app's requires declaration.
 
 ~~~java
 import java.lang.module.Configuration;
@@ -396,7 +396,7 @@ public class ResolveModules {
 }
 ~~~
 
-Biên dịch và chạy chương trình phân giải:
+Compile and run the resolution program:
 
 ~~~bash
 javac ResolveModules.java
@@ -411,7 +411,7 @@ App in child layer: true
 API in child layer: true
 ~~~
 
-Có thể chạy ứng dụng trực tiếp bằng launcher để kiểm tra main class và dependency:
+You can run the application directly using the launcher to verify the main class and dependency:
 
 ~~~bash
 java --module-path mlib \
@@ -424,53 +424,53 @@ Stdout:
 Hello, JPMS!
 ~~~
 
-Kết quả cho thấy chỉ cần chọn com.acme.greet.app làm root; resolver tự tìm com.acme.greet.api vì quan hệ requires. Configuration con chỉ liệt kê các mô-đun được phân giải trong cấu hình con. java.base thuộc boot layer cha nên không xuất hiện trong danh sách này.
+The output shows that only com.acme.greet.app needs to be selected as the root; the resolver automatically locates com.acme.greet.api due to the requires relationship. The child Configuration lists only the modules resolved in the child configuration. java.base belongs to the parent boot layer, so it does not appear in this list.
 
-## 9. Kiểm tra Configuration khi debug
+## 9. Inspecting Configuration During Debugging
 
-Một số API giúp quan sát kết quả:
+Several APIs help observe results:
 
-- **configuration.modules()**: tập ResolvedModule thuộc Configuration hiện tại.
-- **configuration.parents()**: các Configuration cha.
-- **configuration.findModule(name)**: tìm một ResolvedModule theo tên.
-- **ResolvedModule.name()**: tên mô-đun đã phân giải.
-- **ResolvedModule.reference()**: ModuleReference tương ứng, có thể dùng để đọc descriptor.
-- **ModuleLayer.modules()**: các Module đã được định nghĩa trong layer.
-- **ModuleLayer.findModule(name)**: tìm Module trong layer.
-- **ModuleLayer.findLoader(name)**: lấy class loader của mô-đun trong layer.
+- **configuration.modules()**: set of ResolvedModule instances belonging to the current Configuration.
+- **configuration.parents()**: parent Configurations.
+- **configuration.findModule(name)**: looks up a ResolvedModule by name.
+- **ResolvedModule.name()**: name of the resolved module.
+- **ResolvedModule.reference()**: corresponding ModuleReference, which can be used to read the descriptor.
+- **ModuleLayer.modules()**: Modules defined in the layer.
+- **ModuleLayer.findModule(name)**: finds a Module in the layer.
+- **ModuleLayer.findLoader(name)**: gets the class loader of a module in the layer.
 
-Khi debug, nên kiểm tra theo thứ tự:
+When debugging, check in order:
 
-1. Finder có tìm thấy đúng tên mô-đun không?
-2. Tên root có đúng với tên trong module descriptor không?
-3. Các khai báo requires có được đáp ứng từ finder hoặc parent Configuration không?
-4. Có package bị chia sẻ xung đột giữa các mô-đun trong cùng đồ thị không?
-5. Nếu dùng service, mô-đun client đã khai báo uses và provider đã khai báo provides chưa?
-6. Configuration đã hợp lệ nhưng lỗi chỉ xuất hiện khi tạo layer hay tải class? Khi đó cần kiểm tra lựa chọn class loader, parent layer và quy tắc truy cập package.
+1. Does the finder locate the correct module name?
+2. Does the root name match the name in the module descriptor?
+3. Are requires declarations satisfied from the finder or parent Configuration?
+4. Is there a conflicting split package shared between modules in the same graph?
+5. If using services, has the client module declared uses and has the provider declared provides?
+6. Is Configuration valid while errors only occur when creating the layer or loading classes? In that case, check class loader selection, parent layer, and package access rules.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| FindException | Finder không tìm thấy mô-đun, đường dẫn sai hoặc mô-đun không hợp lệ | Kiểm tra module path, tên mô-đun và module descriptor |
-| ResolutionException | Dependency bắt buộc không được tìm thấy hoặc đồ thị có xung đột | Kiểm tra requires, các parent Configuration và các mô-đun trùng package |
-| Root không xuất hiện trong Configuration | Chọn nhầm tên hoặc root không thuộc nguồn có thể quan sát | So sánh root với tên mô-đun trong descriptor và kiểm tra finder |
-| Provider không được đưa vào đồ thị | Chỉ gọi resolve, thiếu uses/provides hoặc provider không nằm trong nguồn tra cứu | Kiểm tra service descriptor và cân nhắc resolveAndBind |
-| Module có trong Configuration nhưng không tìm thấy class | Chưa tạo layer, dùng sai layer/loader hoặc class không thuộc mô-đun mong muốn | Kiểm tra ModuleLayer, findModule và findLoader |
-| Lỗi khi tạo layer | Cấu hình loader hoặc quan hệ giữa các mô-đun không phù hợp | Kiểm tra API defineModules được chọn và parent loader |
+| FindException | Finder cannot find the module, invalid path, or invalid module | Check module path, module name, and module descriptor |
+| ResolutionException | Mandatory dependency not found or conflicting graph | Check requires, parent Configurations, and modules with duplicate packages |
+| Root does not appear in Configuration | Wrong name selected or root not in observable sources | Compare root against module name in descriptor and check finder |
+| Provider not included in graph | Called resolve only, missing uses/provides, or provider not in lookup sources | Check service descriptor and consider resolveAndBind |
+| Module is in Configuration but class not found | Layer not created yet, wrong layer/loader used, or class does not belong to expected module | Check ModuleLayer, findModule, and findLoader |
+| Error when creating layer | Inappropriate loader configuration or relationships between modules | Check selected defineModules API and parent loader |
 
-Không nên xử lý lỗi bằng cách thêm tất cả mô-đun vào roots một cách tùy tiện. Việc đó có thể che khuất root thực sự, làm đồ thị lớn hơn và kéo thêm dependency không cần thiết. Hãy xác định mô-đun khởi đầu theo chức năng ứng dụng, sau đó để resolver xử lý dependency theo module descriptor.
+You should not work around errors by arbitrarily adding all modules to roots. Doing so can obscure the true roots, bloat the graph, and pull in unnecessary dependencies. Identify starting modules according to application functionality, and let the resolver handle dependencies based on module descriptors.
 
-## 11. Quy trình lựa chọn root trong thực tế
+## 11. Practical Workflow for Selecting Roots
 
-Khi dùng API JPMS để tạo lớp mô-đun động:
+When using JPMS APIs to create dynamic module layers:
 
-1. Xác định chức năng cần chạy và chọn đúng tên mô-đun làm root.
-2. Tạo ModuleFinder cho các mô-đun của ứng dụng.
-3. Chọn parent Configuration phù hợp, thường là Configuration của boot layer.
-4. Gọi resolve hoặc resolveAndBind tùy ứng dụng có cần service binding hay không.
-5. Kiểm tra danh sách ResolvedModule để xác nhận đồ thị.
-6. Tạo ModuleLayer với chiến lược class loader phù hợp.
-7. Dùng layer để tìm mô-đun, tải lớp hoặc nạp service provider.
+1. Identify the functionality to run and choose the exact module names as roots.
+2. Create a ModuleFinder for the application's modules.
+3. Choose an appropriate parent Configuration, usually the boot layer's Configuration.
+4. Call resolve or resolveAndBind depending on whether the application requires service binding.
+5. Inspect the ResolvedModule list to confirm the graph.
+6. Create a ModuleLayer with an appropriate class loader strategy.
+7. Use the layer to look up modules, load classes, or load service providers.
 
-Root xác định phạm vi bắt đầu; requires xác định dependency thông thường; resolveAndBind bổ sung provider cho service; ModuleLayer biến đồ thị đã phân giải thành môi trường mô-đun lúc chạy. Nắm rõ ranh giới của bốn thành phần này giúp kiểm soát module path, dependency và việc nạp mô-đun động một cách có chủ đích.
+Roots define the starting scope; requires defines regular dependencies; resolveAndBind adds service providers; ModuleLayer turns the resolved graph into a runtime module environment. Understanding the boundaries of these four components helps you control the module path, dependencies, and dynamic module loading deliberately.

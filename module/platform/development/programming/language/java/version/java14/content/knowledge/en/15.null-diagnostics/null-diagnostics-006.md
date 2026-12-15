@@ -1,19 +1,19 @@
-# NPE do JVM tạo và NPE được tạo tường minh: hiểu đúng thông báo lỗi trong Java
+# JVM-Generated NPEs vs. Explicitly Created NPEs: Understanding Error Messages Properly in Java
 
-## 1. Hai con đường dẫn đến `NullPointerException`
+## 1. Two Paths Leading to a `NullPointerException`
 
-`java.lang.NullPointerException` (NPE) cho biết mã đã sử dụng một tham chiếu `null` trong thao tác không chấp nhận `null`. Tuy cùng loại ngoại lệ, **nguồn phát sinh** ảnh hưởng đáng kể đến nội dung `getMessage()` và cách chẩn đoán:
+`java.lang.NullPointerException` (NPE) indicates that code used a `null` reference in an operation that does not accept `null`. Even though the exception type is the same, **the source of origin** significantly affects the contents of `getMessage()` and how you diagnose it:
 
-1. **NPE do JVM trực tiếp tạo và ném:** thường xuất hiện khi bytecode thực hiện thao tác như gọi phương thức, đọc trường hoặc truy cập mảng thông qua một tham chiếu `null`. Với tính năng **Helpful NullPointerExceptions** (JEP 358), JVM có thể phân tích bytecode để mô tả *thao tác nào thất bại* và *biểu thức nào có giá trị null*.
-2. **NPE được mã Java tạo/ném tường minh:** ví dụ `throw new NullPointerException("customer ID is required");`, hoặc kiểm tra đầu vào bằng `Objects.requireNonNull(value, "value")`. Trong trường hợp này, **thông báo được quyết định bởi lời gọi tạo ngoại lệ**, không được tính năng Helpful NPE tự động viết lại thành thông báo mô tả biểu thức null.
+1. **NPE directly created and thrown by the JVM:** typically occurs when bytecode executes an operation such as invoking a method, reading a field, or accessing an array through a `null` reference. With **Helpful NullPointerExceptions** (JEP 358), the JVM can analyze bytecode to describe *which operation failed* and *which expression had the value null*.
+2. **NPE explicitly constructed/thrown by Java code:** for example `throw new NullPointerException("customer ID is required");`, or validating input with `Objects.requireNonNull(value, "value")`. In this case, **the message is determined by the exception construction call**, and is not rewritten by Helpful NPE into a null-expression description.
 
-Hai cách đều có thể hợp lý: JVM phát hiện lỗi dereference lúc thực thi; mã ứng dụng có thể chủ động kiểm tra đầu vào ngay tại ranh giới API để báo lỗi sớm, dễ hiểu hơn.
+Both approaches can be appropriate: the JVM detects dereference errors at runtime; application code can proactively validate inputs right at API boundaries to fail earlier with clearer messages.
 
-**Liên hệ Java 14 và hiện tại:** Helpful NullPointerExceptions xuất hiện ở **Java 14** qua JEP 358; ở Java 14 tùy chọn chi tiết chưa được bật mặc định. Từ **JDK 15**, `ShowCodeDetailsInExceptionMessages` được bật mặc định trên HotSpot và các JDK hiện đại thường có cơ chế này. Các ví dụ sử dụng cú pháp Java 17+ ổn định, không có preview/legacy. Tùy VM, cấu hình và nguồn gốc ngoại lệ, một NPE vẫn có thể có thông báo `null`.
+**Connection between Java 14 and today:** Helpful NullPointerExceptions appeared in **Java 14** via JEP 358; in Java 14 the detail option was not enabled by default. From **JDK 15** onward, `ShowCodeDetailsInExceptionMessages` is enabled by default on HotSpot, and modern JDKs generally include this mechanism. The examples use stable Java 17+ syntax with no preview or legacy features. Depending on the VM, configuration, and exception origin, an NPE can still have a `null` message.
 
-## 2. JVM tạo NPE khi nào?
+## 2. When Does the JVM Create an NPE?
 
-Ví dụ một đường truy cập lồng nhau:
+Example of a nested access path:
 
 ```java
 class Address {
@@ -24,41 +24,41 @@ class Customer {
     Address address;
 }
 
-// Trong một phương thức Java:
+// Inside a Java method:
 Customer customer = new Customer();
 int length = customer.address.city.length();
 ```
 
-Đoạn này **cố ý phát sinh ngoại lệ khi chạy**: `customer.address` mặc định là `null`, nên máy ảo không thể đọc trường `city` từ tham chiếu đó. JVM trực tiếp tạo và ném NPE cho thao tác bytecode tương ứng.
+This snippet **intentionally triggers an exception at runtime**: `customer.address` defaults to `null`, so the virtual machine cannot read field `city` from that reference. The JVM directly creates and throws an NPE for the corresponding bytecode operation.
 
-Khi Helpful NPE được bật, một thông báo **minh họa** có thể trông giống:
+When Helpful NPE is enabled, an **illustrative** message might look like:
 
 ```text
 Cannot read field "city" because "customer.address" is null
 ```
 
-Phần thứ nhất, `Cannot read field "city"`, là thao tác bị lỗi; phần sau `because ... is null` chỉ ra đường biểu thức tạo ra tham chiếu `null`. **Tên biến trong thông báo không được bảo đảm luôn đúng như mã nguồn:** nếu tệp lớp không có thông tin debug tên biến cục bộ, JVM có thể dùng một cách gọi đại diện như `<local1>` hoặc `<parameter1>`. Chữ ký phương thức và cách trình bày có thể khác theo mã biên dịch và VM.
+The first part, `Cannot read field "city"`, is the failing operation; the part after `because ... is null` indicates the expression path that produced the `null` reference. **Variable names in the message are not guaranteed to always match source code:** if the class file lacks local variable debug info, the JVM may use a placeholder such as `<local1>` or `<parameter1>`. Method signatures and formatting may vary by compiled code and VM.
 
-Các hoạt động thường có thể làm JVM tạo NPE gồm:
+Operations that commonly cause the JVM to create an NPE include:
 
-| Thao tác trên giá trị `null` | Ví dụ minh họa | Điều thất bại |
+| Operation on a `null` Value | Illustrative Example | What Fails |
 | --- | --- | --- |
-| Gọi phương thức instance | `String s = null; s.length();` | Không thể gọi `String.length()` |
-| Đọc trường instance | `customer.address.city` khi `address == null` | Không thể đọc trường `city` |
-| Gán trường instance | `customer.address.city = "Hà Nội";` khi `address == null` | Không thể ghi trường `city` |
-| Đọc độ dài mảng | `String[] items = null; int n = items.length;` | Không thể lấy độ dài mảng |
-| Đọc/ghi phần tử mảng | `items[0]` với `items == null` | Không thể truy cập mảng |
-| Tự động unboxing | `Integer n = null; int x = n;` | Không thể gọi phương thức unboxing như `intValue()` trên `null` |
-| `synchronized` trên tham chiếu `null` | `synchronized (lock) { ... }` với `lock == null` | Không thể lấy monitor của đối tượng |
-| Ném tham chiếu ngoại lệ `null` | `throw (RuntimeException) null;` | Không có đối tượng `Throwable` để ném |
+| Calling an instance method | `String s = null; s.length();` | Cannot invoke `String.length()` |
+| Reading an instance field | `customer.address.city` when `address == null` | Cannot read field `city` |
+| Assigning an instance field | `customer.address.city = "Hà Nội";` when `address == null` | Cannot write field `city` |
+| Reading array length | `String[] items = null; int n = items.length;` | Cannot read array length |
+| Reading/writing array elements | `items[0]` with `items == null` | Cannot access array |
+| Auto-unboxing | `Integer n = null; int x = n;` | Cannot invoke unboxing method such as `intValue()` on `null` |
+| `synchronized` on a `null` reference | `synchronized (lock) { ... }` with `lock == null` | Cannot acquire object monitor |
+| Throwing a `null` exception reference | `throw (RuntimeException) null;` | No `Throwable` object to throw |
 
-Các ví dụ trong bảng là **mã minh họa từng trường hợp**, không phải một chương trình chạy tuần tự. Không phải lúc nào toàn bộ các tình huống đều có cùng cách trình bày thông báo: cơ chế chi tiết phụ thuộc bytecode và việc VM có thể phân tích nguồn gốc tham chiếu hay không.
+The examples in the table are **illustrative snippets for each case**, not a sequential runnable program. Not all cases always display the exact same message style: the exact details depend on bytecode and whether the VM can analyze the reference's origin.
 
-**Ranh giới quan trọng:** NPE do JVM trực tiếp tạo khác với một NPE mà một phương thức Java tự tạo bằng `new NullPointerException(...)`, kể cả khi cùng phát sinh sau khi truyền tham chiếu `null` vào phương thức đó.
+**Important boundary:** An NPE directly created by the JVM differs from an NPE that a Java method explicitly creates with `new NullPointerException(...)`, even when both occur after passing a `null` reference into that method.
 
-## 3. NPE được tạo tường minh với `throw new`
+## 3. Explicitly Created NPEs with `throw new`
 
-Người lập trình có thể kiểm tra điều kiện và ném ngoại lệ chủ động:
+A programmer can check a condition and proactively throw an exception:
 
 ```java
 static String requireId(String id) {
@@ -69,27 +69,27 @@ static String requireId(String id) {
 }
 ```
 
-Nếu gọi `requireId(null)`, `getMessage()` có giá trị **chính xác** là `"customer ID is required"`. Đây là thông báo được truyền vào constructor của ngoại lệ, không phải do Helpful NPE phân tích chuỗi biểu thức ở nơi lỗi.
+When `requireId(null)` is called, `getMessage()` has the **exact** value `"customer ID is required"`. This is the message passed to the exception constructor, not produced by Helpful NPE analyzing an expression chain at the failure site.
 
-Có thể tạo NPE không có thông báo:
+You can also create an NPE without a message:
 
 ```java
 throw new NullPointerException();
 ```
 
-Thông thường `getMessage() == null` trong trường hợp này, kể cả khi bật `-XX:+ShowCodeDetailsInExceptionMessages`. Tính năng Helpful NPE **không tự thêm** đường biểu thức vào NPE mà mã đã chủ động tạo/ném như vậy.
+Normally `getMessage() == null` in this case, even with `-XX:+ShowCodeDetailsInExceptionMessages` enabled. Helpful NPE **does not automatically append** an expression path to an NPE explicitly created and thrown like this.
 
-Hai trường hợp còn được phân biệt qua **stack trace**:
+Both cases can also be distinguished via the **stack trace**:
 
-- NPE tự động do JVM thường có frame đầu trỏ đến dòng thực hiện thao tác bytecode bị lỗi.
-- NPE tạo tường minh thường có frame đầu tại chỗ `throw new ...` (hoặc trong phương thức thư viện chủ động tạo ngoại lệ).
-- Frame có tên phương thức, file và số dòng nếu thông tin tương ứng còn trong class file; dùng nó cùng với `getMessage()` để chẩn đoán thay vì chỉ nhìn loại ngoại lệ.
+- Automatic JVM-generated NPEs usually have their top frame pointing to the line executing the failing bytecode operation.
+- Explicitly constructed NPEs usually have their top frame at the `throw new ...` site (or inside the library method that explicitly constructed the exception).
+- Frames carry method name, file, and line number if the corresponding metadata remains in the class file; use them alongside `getMessage()` for diagnosis instead of looking only at the exception type.
 
-**Không nên lạm dụng NPE:** Theo hợp đồng Java, `NullPointerException` thích hợp để thông báo một tham chiếu bắt buộc không được `null`. Nếu chuỗi không `null` nhưng sai định dạng, tuổi ngoài biên hoặc giá trị không hợp lệ về nghiệp vụ, có thể thích hợp hơn với `IllegalArgumentException` hoặc kiểu lỗi miền đã quy định.
+**Do not overuse NPEs:** By Java convention, `NullPointerException` is appropriate to signal that a required reference must not be `null`. If a string is non-null but malformed, an age is out of range, or a value is business-invalid, `IllegalArgumentException` or a defined domain error type may be more appropriate.
 
-## 4. `Objects.requireNonNull`: kiểm tra đầu vào ngay tại ranh giới
+## 4. `Objects.requireNonNull`: Validating Inputs Right at the Boundary
 
-`java.util.Objects.requireNonNull` là công cụ Java SE được dùng rộng rãi để khẳng định tham chiếu phải khác `null`:
+`java.util.Objects.requireNonNull` is a standard Java SE utility widely used to assert that a reference must be non-`null`:
 
 ```java
 import java.util.Objects;
@@ -99,46 +99,46 @@ static String normalizeName(String name) {
 }
 ```
 
-Đây là đoạn nằm trong một lớp; khi `name == null`, phương thức ném NPE với `getMessage()` bằng `"name"`. Khi tên hợp lệ, `requireNonNull` trả lại **chính tham chiếu đó**, sau đó `strip()` được thực hiện.
+This snippet belongs inside a class; when `name == null`, the method throws an NPE with `getMessage()` equal to `"name"`. When the name is valid, `requireNonNull` returns **that same reference**, and `strip()` executes afterward.
 
-Có ba dạng thường gặp:
+There are three common overloads:
 
-| Cách gọi | Khi đối số khác `null` | Khi đối số bằng `null` |
+| Invocation | When Argument Is Non-`null` | When Argument Is `null` |
 | --- | --- | --- |
-| `Objects.requireNonNull(value)` | Trả lại `value` | Ném NPE, thông thường không có thông báo |
-| `Objects.requireNonNull(value, "field")` | Trả lại `value` | Ném NPE có thông báo `"field"` |
-| `Objects.requireNonNull(value, () -> "field must be present")` | Trả lại `value` | Ném NPE, thông báo từ `Supplier<String>` khi cần |
+| `Objects.requireNonNull(value)` | Returns `value` | Throws NPE, normally without a message |
+| `Objects.requireNonNull(value, "field")` | Returns `value` | Throws NPE with message `"field"` |
+| `Objects.requireNonNull(value, () -> "field must be present")` | Returns `value` | Throws NPE, message obtained lazily from `Supplier<String>` when needed |
 
-Dạng `Supplier<String>` hữu ích nếu việc tạo thông báo tương đối tốn công và muốn trì hoãn đến nhánh lỗi. Với thông báo đơn giản như `"field"`, overload nhận `String` thường rõ ràng hơn.
+The `Supplier<String>` overload is useful if building the message is relatively expensive and should be deferred to the failure branch. For simple messages like `"field"`, the `String` overload is usually clearer.
 
-**Chú ý bản chất:** `Objects.requireNonNull` kiểm tra `null` và ném ngoại lệ **từ mã của thư viện**. NPE đó không được sinh ra do JVM phát hiện thao tác đọc trường/call trên `null` ở biểu thức của người gọi, vì vậy không được kỳ vọng có thông báo Helpful NPE dạng `Cannot invoke ... because ... is null`. Muốn báo tên trường thì hãy truyền tên trường vào `requireNonNull`.
+**Key nature to note:** `Objects.requireNonNull` checks `null` and throws the exception **from library code**. That NPE is not generated by the JVM detecting a field read/method call on `null` in the caller's expression, so you should not expect a Helpful NPE message like `Cannot invoke ... because ... is null`. To report a field name, pass that field name into `requireNonNull`.
 
-Một bẫy thường gặp là đánh giá biểu thức **trước** khi gọi `requireNonNull`:
+A common pitfall is evaluating an expression **before** calling `requireNonNull`:
 
 ```java
-// Có thể lỗi JVM trước khi requireNonNull được gọi:
+// Can fail in the JVM before requireNonNull is called:
 Objects.requireNonNull(customer.address, "customer.address");
 ```
 
-Nếu chính `customer == null`, việc đọc `customer.address` đã có thể ném NPE tự động, và chuỗi `"customer.address"` chưa kịp được dùng. Để nhận thông báo rõ cho từng mức:
+If `customer == null` itself, reading `customer.address` can throw an automatic NPE before the string `"customer.address"` is ever used. To receive a clear message for each level:
 
 ```java
 Objects.requireNonNull(customer, "customer");
 Objects.requireNonNull(customer.address, "customer.address");
 ```
 
-Các dòng trên là minh họa trong phương thức có biến `customer` thuộc kiểu phù hợp. Phân biệt **đối tượng cha null** với **trường con null** giúp kiểm tra đúng ở biên hệ thống.
+These lines illustrate code inside a method with a `customer` variable of the appropriate type. Distinguishing a **null parent object** from a **null child field** helps validate properly at system boundaries.
 
-## 5. Helpful NPE (JEP 358) hoạt động như thế nào?
+## 5. How Does Helpful NPE (JEP 358) Work?
 
-Trong bytecode Java, thao tác như `getfield`, `invokevirtual`, `arraylength` hoặc các lệnh truy cập mảng thường sử dụng tham chiếu đã được tính trước. Khi tham chiếu ấy là `null`, VM có đủ thông tin để biết bytecode nào không thể tiếp tục.
+In Java bytecode, operations like `getfield`, `invokevirtual`, `arraylength`, or array access instructions normally consume a previously computed reference. When that reference is `null`, the VM has enough information to know which bytecode instruction cannot proceed.
 
-JEP 358 cho phép VM phân tích các lệnh có liên quan để dựng thông điệp gồm hai phần:
+JEP 358 enables the VM to analyze the relevant instructions to assemble a two-part message:
 
-1. **Consequence** — thao tác không thực hiện được, ví dụ `Cannot invoke "String.length()"`.
-2. **Reason** — biểu thức trước đó cung cấp tham chiếu `null`, ví dụ `because "user.name" is null` hoặc `because the return value of "getName()" is null`.
+1. **Consequence** — the operation that could not be performed, e.g. `Cannot invoke "String.length()"`.
+2. **Reason** — the preceding expression that supplied the `null` reference, e.g. `because "user.name" is null` or `because the return value of "getName()" is null`.
 
-Ví dụ:
+Example:
 
 ```java
 static int length(String text) {
@@ -146,23 +146,23 @@ static int length(String text) {
 }
 ```
 
-Khi gọi `length(null)`, một NPE tự động có thể mô tả việc không thể gọi `String.length()` do tham số `text` bằng `null`. Đây là **thông điệp chẩn đoán về thao tác gần nơi lỗi**, không nhất thiết xác định được vì sao đầu vào trở thành `null` từ trước đó. Muốn tìm nguyên nhân gốc phải lần theo dữ liệu, các lời gọi liên quan và invariant.
+When calling `length(null)`, an automatic NPE can describe that `String.length()` could not be called because parameter `text` is `null`. This is a **diagnostic message about the operation near the failure site**, not necessarily identifying why the input became `null` earlier. Finding the root cause requires tracing data, related calls, and invariants.
 
-### Khi nào không có mô tả chi tiết?
+### When Is a Detailed Description Missing?
 
-Không nên xây logic ứng dụng dựa trên việc `getMessage()` bắt buộc luôn chứa “because ... is null”:
+Do not build application logic assuming `getMessage()` will always contain `"because ... is null"`:
 
-- Có thể không bật tùy chọn của VM hoặc đang chạy một VM/cấu hình khác.
-- NPE được tạo/ném rõ ràng bởi mã Java hoặc thư viện chứ không phải JVM trực tiếp tạo trong thao tác bytecode.
-- Thông tin tên biến cục bộ trong class file không đầy đủ, khiến cách gọi tên trong thông báo thay đổi.
-- Một số ngữ cảnh JVM đặc biệt hoặc loại mã được sinh ra không cung cấp đủ thông tin chi tiết cho message.
-- Thông báo là thông tin hỗ trợ chẩn đoán, không phải hợp đồng API ổn định để phân tích bằng `split` hoặc regular expression.
+- The VM option may be disabled, or a different VM/configuration may be running.
+- The NPE was explicitly constructed/thrown by Java or library code rather than directly generated by the JVM during a bytecode operation.
+- Local variable name info in the class file is incomplete, changing how names appear in the message.
+- Certain special JVM contexts or generated code types do not provide enough detail for the message.
+- The message is a diagnostic aid, not a stable API contract to parse with `split` or regular expressions.
 
-**Khuyến nghị:** Dùng loại ngoại lệ, vị trí lỗi, hợp đồng đầu vào, dữ liệu kiểm thử và stack trace để phân tích; xem Helpful NPE là một lợi ích bổ sung chứ không phải thay thế validation.
+**Recommendation:** Use exception type, failure location, input contracts, test data, and stack traces for analysis; treat Helpful NPE as an extra aid rather than a replacement for validation.
 
-## 6. Chương trình Java 17+ hoàn chỉnh so sánh hai loại NPE
+## 6. Complete Java 17+ Program Comparing Both Kinds of NPEs
 
-Lưu toàn bộ chương trình sau vào **`Main.java`**. Chương trình cố ý tạo từng lỗi, **bắt riêng** để in kết quả kiểm chứng rồi tiếp tục, tránh một lỗi làm dừng các ca sau.
+Save the entire program below as **`Main.java`**. The program deliberately triggers each error and **catches each one separately** to print verification results and continue, preventing one error from stopping subsequent cases.
 
 ```java
 import java.util.Objects;
@@ -244,16 +244,16 @@ public class Main {
 }
 ```
 
-**Biên dịch và chạy (JDK 17 trở lên):**
+**Compile and run (JDK 17 or later):**
 
 ```bash
 javac --release 17 -encoding UTF-8 Main.java
 java -XX:+ShowCodeDetailsInExceptionMessages Main
 ```
 
-Tùy chọn `-XX:+ShowCodeDetailsInExceptionMessages` được ghi rõ trong lệnh để phép kiểm tra message có ý nghĩa nhất quán trên HotSpot với Java hiện đại. Trong JDK 15+ thông thường, cấu hình này đã được bật mặc định, nhưng dùng flag giúp ý đồ kiểm thử rõ ràng. Chương trình đã được biên dịch với `--release 17` và chạy thành công.
+The `-XX:+ShowCodeDetailsInExceptionMessages` option is written explicitly in the command so the message checks behave consistently on HotSpot in modern Java. In typical JDK 15+, this setting is already enabled by default, yet passing the flag makes test intent explicit. The program has been compiled with `--release 17` and executed successfully.
 
-**Stdout chính xác của chương trình đã kiểm chứng trên JVM hỗ trợ JEP 358:**
+**Exact stdout of the program verified on a JVM supporting JEP 358:**
 
 ```text
 JVM_TYPE=NullPointerException
@@ -266,59 +266,59 @@ REQUIRE_NO_MESSAGE=true
 UNBOX_HELPFUL=true
 ```
 
-### Phân tích từng kết quả
+### Analyzing Each Output
 
-- **`JVM_TYPE=NullPointerException`:** đọc `customer.address.city` trong `readCityLength` khi `address == null`. NPE phát sinh tự động tại thao tác đọc trường `city`.
-- **`JVM_HELPFUL=true`:** thông báo bắt đầu bằng `Cannot read field "city"` và chứa `because`. Chương trình **không so sánh nguyên văn cả chuỗi**, vì tên biểu thức có thể thay đổi theo tùy chọn debug và bytecode.
-- **`JVM_TOP_FRAME=readCityLength`:** frame đầu của stack trace là phương thức nơi JVM phát hiện truy cập null, không phải `main` là nơi tạo `Customer(null)`.
-- **`EXPLICIT_MESSAGE=customer ID is required`:** mã tự `throw new NullPointerException("...")`; thông báo đến từ chuỗi được cung cấp.
-- **`EXPLICIT_EMPTY=true`:** `throw new NullPointerException()` không truyền thông báo; JEP 358 không tự sinh message chi tiết cho ngoại lệ tường minh này.
-- **`REQUIRE_MESSAGE=user.name`:** `Objects.requireNonNull(null, "user.name")` sinh NPE với message chủ động chọn.
-- **`REQUIRE_NO_MESSAGE=true`:** overload `Objects.requireNonNull(null)` không cung cấp message rõ ràng.
-- **`UNBOX_HELPFUL=true`:** việc gán `Integer` null vào `int` khiến bytecode gọi phương thức unboxing như `Integer.intValue()` trên null; đây là NPE do JVM tạo. Chi tiết hiển thị cũng phụ thuộc VM và flag.
+- **`JVM_TYPE=NullPointerException`:** reads `customer.address.city` in `readCityLength` when `address == null`. The NPE is automatically thrown at the field read for `city`.
+- **`JVM_HELPFUL=true`:** the message starts with `Cannot read field "city"` and contains `because`. The program **does not compare the whole string verbatim**, because expression names may vary with debug options and bytecode.
+- **`JVM_TOP_FRAME=readCityLength`:** the top frame of the stack trace is the method where the JVM detected the null access, not `main` where `Customer(null)` was created.
+- **`EXPLICIT_MESSAGE=customer ID is required`:** code explicitly executed `throw new NullPointerException("...")`; the message comes from the provided string.
+- **`EXPLICIT_EMPTY=true`:** `throw new NullPointerException()` passed no message; JEP 358 does not auto-generate a detailed message for this explicit exception.
+- **`REQUIRE_MESSAGE=user.name`:** `Objects.requireNonNull(null, "user.name")` throws an NPE with an intentionally chosen message.
+- **`REQUIRE_NO_MESSAGE=true`:** the `Objects.requireNonNull(null)` overload provides no explicit message.
+- **`UNBOX_HELPFUL=true`:** assigning a null `Integer` to `int` causes bytecode to invoke an unboxing method such as `Integer.intValue()` on null; this is a JVM-generated NPE. Exact display details also depend on VM and flags.
 
-**Không nhầm kết quả so sánh `getMessage()` với loại ngoại lệ:** tất cả các ca là `NullPointerException`, nhưng nguồn gốc và thông báo khác nhau. Sự khác biệt được giải thích bằng *nơi và cách ngoại lệ được tạo*, không phải do NPE có các subtype riêng cho Helpful và Explicit.
+**Do not confuse `getMessage()` differences with exception types:** all cases are `NullPointerException`, yet their origins and messages differ. The difference is explained by *where and how the exception was created*, not by NPE having separate subtypes for Helpful and Explicit.
 
-## 7. Tùy chọn JVM và lịch sử Java 14
+## 7. JVM Options and Java 14 History
 
-Tùy chọn HotSpot:
+HotSpot option:
 
 ```bash
 java -XX:+ShowCodeDetailsInExceptionMessages Main
 ```
 
-Bật thông tin chi tiết cho những NPE do VM hỗ trợ. Để tắt phục vụ thử nghiệm so sánh:
+Enables detailed information for VM-supported NPEs. To disable for comparative testing:
 
 ```bash
 java -XX:-ShowCodeDetailsInExceptionMessages Main
 ```
 
-Với lệnh tắt, các biểu thức kiểm tra `JVM_HELPFUL` và `UNBOX_HELPFUL` trong `Main.java` trên sẽ có thể in `false`, vì mã đã kiểm tra `message != null`. Trong khi đó, `EXPLICIT_MESSAGE` vẫn là chuỗi do lập trình viên chỉ định và `REQUIRE_MESSAGE` vẫn là `"user.name"` — tùy chọn không viết lại thông báo của NPE được tạo tường minh.
+With the flag turned off, `JVM_HELPFUL` and `UNBOX_HELPFUL` in `Main.java` above will likely print `false`, because the code checks `message != null`. Meanwhile, `EXPLICIT_MESSAGE` remains the developer-specified string and `REQUIRE_MESSAGE` remains `"user.name"` — the option does not rewrite messages of explicitly constructed NPEs.
 
-**Mốc phiên bản cần nhớ:**
+**Version milestones to remember:**
 
-| Phiên bản | Trạng thái Helpful NPE |
+| Version | Helpful NPE Status |
 | --- | --- |
-| Java 14 | JEP 358 giới thiệu thông báo mô tả NPE do JVM tạo; tùy chọn `ShowCodeDetailsInExceptionMessages` thường **chưa bật mặc định** |
-| Java 15 trở đi (HotSpot/JDK phổ biến) | Thông báo chi tiết **được bật mặc định**, vẫn có thể điều chỉnh bằng tùy chọn JVM |
-| Java 17/21+ | Cơ chế đã ổn định, hữu ích khi chẩn đoán; không phải tính năng preview cần mở bằng `--enable-preview` |
+| Java 14 | JEP 358 introduced descriptive messages for JVM-generated NPEs; `ShowCodeDetailsInExceptionMessages` was normally **disabled by default** |
+| Java 15 onward (common HotSpot/JDKs) | Detailed messages **enabled by default**, still configurable via JVM option |
+| Java 17/21+ | Stable mechanism, useful for diagnostics; not a preview feature requiring `--enable-preview` |
 
-Với hệ thống triển khai thực tế, kiểm tra JVM và JVM options thực tế thay vì suy ra hoàn toàn từ mức `--release` dùng lúc biên dịch. **`--release 17` quyết định API/ngữ nghĩa biên dịch mục tiêu; tùy chọn Helpful NPE là hành vi runtime của JVM.**
+In real deployments, inspect the actual JVM and JVM options in use instead of inferring everything from the `--release` level used at compile time. **`--release 17` determines target compilation APIs/semantics; the Helpful NPE flag is a runtime JVM behavior.**
 
-### Lưu ý an toàn khi log
+### Security Note When Logging
 
-Helpful NPE có thể đưa vào thông báo những tên trường, tên phương thức, đường truy cập dữ liệu và cấu trúc nội bộ của ứng dụng. Đó là thông tin tốt cho lập trình viên nhưng có thể không thích hợp để trả nguyên văn cho người dùng qua HTTP, giao diện công khai hoặc error response.
+Helpful NPEs can include field names, method names, data access paths, and internal application structure in messages. That is valuable for developers, yet may be inappropriate to return verbatim to users via HTTP, public UIs, or error responses.
 
-- Ghi log exception trong hệ thống quan sát lỗi có phân quyền thích hợp.
-- Không phản hồi đầy đủ stack trace hoặc chi tiết cấu trúc nội bộ cho client không tin cậy.
-- Tạo thông báo lỗi nghiệp vụ an toàn, có thể kèm mã lỗi/correlation ID để đối chiếu ở backend.
-- Không đưa thông tin bí mật hoặc dữ liệu người dùng nhạy cảm vào thông báo NPE tường minh.
+- Log exceptions in an error-observability system with appropriate access controls.
+- Do not return full stack traces or internal structure details to untrusted clients.
+- Produce safe business error messages, optionally accompanied by an error code or correlation ID to cross-reference in backend logs.
+- Do not put secrets or sensitive user data into explicit NPE messages.
 
-Tính năng có ích cho debug không đồng nghĩa thông tin debug nên được công khai.
+A feature useful for debugging does not mean debug details should be made public.
 
-## 8. Vì sao NPE của thư viện có thể không giống NPE tự động?
+## 8. Why Might Library NPEs Differ from Automatic NPEs?
 
-Xét hai cách kiểm tra tham số ở phần đầu phương thức:
+Consider two ways of checking a parameter at the start of a method:
 
 ```java
 import java.util.Objects;
@@ -333,28 +333,28 @@ static int checkedLength(String value) {
 }
 ```
 
-Khi gọi với `null`:
+When called with `null`:
 
-- `autoLength(null)`: việc gọi `length()` trên null dẫn tới **NPE trực tiếp của JVM**; nếu được bật, Helpful NPE có thể giải thích thao tác gọi phương thức và tham chiếu null.
-- `checkedLength(null)`: `Objects.requireNonNull` từ chối trước khi gọi `length()`; ngoại lệ mang chuỗi `"value must not be null"` do ta chỉ định.
-- Nếu `checkedLength("Java")`: kiểm tra qua được, `length()` trả `4`.
+- `autoLength(null)`: invoking `length()` on null triggers a **direct JVM NPE**; if enabled, Helpful NPE can explain the method call and null reference.
+- `checkedLength(null)`: `Objects.requireNonNull` rejects it before `length()` is called; the exception carries the string `"value must not be null"` we specified.
+- With `checkedLength("Java")`: validation passes, and `length()` returns `4`.
 
-Đây là các **phương thức đặt trong một lớp**; không tự chạy nếu thiếu `main` hoặc mã gọi. Ví dụ cho thấy một chỗ dùng `null` có thể gây các thông điệp khác nhau chỉ vì thứ tự kiểm tra.
+These are **methods inside a class**; they do not run on their own without `main` or caller code. The example shows how a single `null` usage can yield different messages simply because of validation ordering.
 
-Cũng không nên kết luận **mọi** ngoại lệ ném từ thư viện đều có message tường minh. Một phương thức thư viện có thể tự dereference null rồi JVM tạo NPE ngay trong mã thư viện; hoặc thư viện có thể chủ động ném NPE không message. Muốn biết hãy nhìn **stack trace, source hoặc API contract** tương ứng.
+Nor should you conclude that **every** exception thrown by a library has an explicit message. A library method might dereference null itself and let the JVM generate an NPE right inside library code; or the library might explicitly throw an NPE with no message. To know which, look at the **stack trace, source, or corresponding API contract**.
 
-## 9. Chẩn đoán khi gặp NPE trong ứng dụng
+## 9. Diagnosing NPEs in an Application
 
-Quy trình thực tế:
+Practical workflow:
 
-1. **Đọc frame đầu và đường gọi liên quan trong stack trace.** Nó cho biết nơi NPE được ghi nhận, không nhất thiết nơi dữ liệu null được tạo ra.
-2. **Đọc `getMessage()` nhưng không parse theo định dạng cố định.** Với JVM-generated NPE, Helpful NPE thường chỉ ra thao tác/đường null; với explicit NPE, thông điệp do mã ném quy định.
-3. **Xác định hợp đồng tham số:** tham số có được phép null không? Nếu không, thêm validation ở biên phù hợp bằng `Objects.requireNonNull` và thông báo rõ.
-4. **Lần theo nguồn gốc dữ liệu:** constructor, dữ liệu đọc từ database, API, map lookup, parser hoặc nhánh logic nào tạo ra null.
-5. **Kiểm thử đúng ca thiếu dữ liệu:** test cả đầu vào không hợp lệ và luồng nghiệp vụ hợp lệ. Nếu thiếu dữ liệu là tình huống hợp lệ, thiết kế API thể hiện rõ bằng kết quả tùy chọn, giá trị mặc định thích hợp hoặc kiểu kết quả riêng thay vì vô tình dereference.
-6. **Sửa nguyên nhân, không che triệu chứng:** tránh bắt NPE trên diện rộng để trả về `null`/chuỗi rỗng rồi làm mất dấu lỗi thiết kế.
+1. **Read the top frame and relevant call path in the stack trace.** It tells you where the NPE was recorded, not necessarily where the null data was created.
+2. **Read `getMessage()`, but do not parse it as a fixed format.** For JVM-generated NPEs, Helpful NPE usually points to the failing operation/null path; for explicit NPEs, the throwing code determines the message.
+3. **Determine parameter contracts:** is the parameter allowed to be null? If not, add validation at the right boundary with `Objects.requireNonNull` and a clear message.
+4. **Trace the data origin:** constructor, database read, API, map lookup, parser, or logic branch that produced null.
+5. **Test missing-data cases properly:** test both invalid inputs and valid business flows. If missing data is a valid case, design the API to express it explicitly via an optional result, appropriate default, or dedicated result type instead of accidentally dereferencing.
+6. **Fix the root cause, not the symptom:** avoid broadly catching NPEs to return `null` or empty strings and masking design flaws.
 
-Ví dụ một API nhận tên bắt buộc:
+Example of an API expecting a required name:
 
 ```java
 static String displayName(String name) {
@@ -364,7 +364,7 @@ static String displayName(String name) {
 }
 ```
 
-Việc kiểm tra không thể tự bảo đảm chuỗi sau `strip()` khác rỗng. Nếu hợp đồng không chấp nhận chuỗi blank, cần thêm kiểm tra miền và ngoại lệ phù hợp:
+This check alone cannot guarantee the string after `strip()` is non-empty. If the contract rejects blank strings, add domain validation and an appropriate exception:
 
 ```java
 static String displayName(String name) {
@@ -376,11 +376,11 @@ static String displayName(String name) {
 }
 ```
 
-Hai phương thức cùng chữ ký ở trên là **hai phương án thay thế**, không đặt chung vào một lớp. Ví dụ thứ hai thể hiện khác biệt giữa **thiếu tham chiếu null** và **giá trị không đạt quy tắc nghiệp vụ**.
+These two methods with the same signature are **two alternatives**, not placed together in the same class. The second example shows the difference between a **missing null reference** and a **value failing a business rule**.
 
-## 10. Kiểm thử NPE nên khẳng định điều gì?
+## 10. What Should NPE Tests Assert?
 
-Nếu dự án dùng JUnit Jupiter, một số kiểm tra thích hợp:
+If a project uses JUnit Jupiter, appropriate checks include:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -404,63 +404,63 @@ class NullChecksTest {
 }
 ```
 
-Đây là **lớp test** phụ thuộc JUnit Jupiter đã được cấu hình trong dự án, không phải chương trình Java SE độc lập chạy chỉ với `javac`. Với kiểm tra hợp đồng của `Objects.requireNonNull`, việc assert message tường minh có ý nghĩa vì ta tự quyết định thông báo đó.
+This is a **test class** depending on JUnit Jupiter configured in the project, not a standalone Java SE program runnable with `javac` alone. When testing the contract of `Objects.requireNonNull`, asserting the explicit message makes sense because you control that message.
 
-Ngược lại, **không nên assert nguyên văn toàn bộ Helpful NPE của JVM** trong unit test thông thường. Văn bản chi tiết có thể phụ thuộc compiler, thông tin debug, VM hoặc các tùy chọn. Nếu mục đích kiểm thử là xử lý dữ liệu null đúng đắn, hãy assert loại ngoại lệ hoặc hành vi của API; nếu mục đích là kiểm thử cụ thể tính năng JVM, cấu hình và môi trường chạy phải được kiểm soát chặt.
+Conversely, **do not assert the full verbatim JVM Helpful NPE message** in ordinary unit tests. Detailed text can depend on compiler, debug info, VM, or options. If the test's goal is verifying proper null handling, assert the exception type or API behavior; if the goal is specifically testing the JVM feature, the runtime configuration and environment must be tightly controlled.
 
-### Checklist ngắn
+### Short Checklist
 
-| Trường hợp kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 | --- | --- |
-| Đối số bắt buộc bằng `null` | Có từ chối rõ, đúng loại ngoại lệ theo API contract |
-| Đối số đúng | Không bị từ chối, kết quả và giá trị chuẩn hóa đúng |
-| `throw new NullPointerException("...")` | Thông điệp tường minh đúng chuỗi được tạo |
-| `throw new NullPointerException()` | Không kỳ vọng Helpful NPE tự tạo message |
-| `Objects.requireNonNull(null, "x")` | NPE có message `"x"` |
-| Dereference `null` trong môi trường Helpful NPE đã bật | Thông tin chi tiết hỗ trợ chẩn đoán; không phụ thuộc nguyên văn |
-| Log lỗi ra ngoài hệ thống | Không làm lộ stack trace hoặc thông tin nhạy cảm cho client |
+| Required argument is `null` | Explicitly rejected with the exception type per API contract |
+| Valid argument | Accepted, result and normalized value are correct |
+| `throw new NullPointerException("...")` | Explicit message matches the created string |
+| `throw new NullPointerException()` | Do not expect Helpful NPE to auto-generate a message |
+| `Objects.requireNonNull(null, "x")` | NPE has message `"x"` |
+| `null` dereference with Helpful NPE enabled | Details assist diagnostics; do not depend on exact wording |
+| Errors logged/sent externally | Does not expose stack traces or sensitive details to clients |
 
-## 11. Những nhầm lẫn phổ biến
+## 11. Common Misconceptions
 
-| Nhận định sai | Điều đúng |
+| Wrong Assumption | What Is True |
 | --- | --- |
-| “Mọi NPE trên Java 17 đều có message `Cannot ... because ...`” | Chỉ những NPE phù hợp do JVM trực tiếp tạo mới có thể nhận Helpful NPE; explicit NPE dùng message riêng hoặc `null` |
-| “`throw new NullPointerException()` sẽ có message tự động khi bật flag” | Không; message không được dựng từ bytecode cho NPE tự tạo/tự ném như vậy |
-| “`Objects.requireNonNull` và `someObject.method()` trên null cho message giống nhau” | `requireNonNull` thực hiện kiểm tra chủ động; dereference có thể sinh Helpful NPE |
-| “Có message chi tiết là biết ngay lý do dữ liệu bị null” | Nó chỉ ra thao tác/đường biểu thức bị null gần nơi lỗi, chưa phải nguyên nhân đầu nguồn |
-| “Bật Helpful NPE sẽ sửa lỗi null” | Đây chỉ là cải thiện chẩn đoán, không tự phòng tránh NPE |
-| “Java 14 luôn bật Helpful NPE theo mặc định” | Java 14 giới thiệu tính năng nhưng mặc định chưa bật; Java 15+ bật mặc định trong HotSpot |
-| “Có thể dựa vào nội dung `getMessage()` như giao thức API ổn định” | Không nên parse nguyên văn thông điệp VM; dùng contract, loại ngoại lệ và logging |
-| “Mọi trường hợp null đều nên ném NPE” | Thiếu tham chiếu bắt buộc có thể dùng NPE; sai định dạng/giá trị miền nên được xử lý theo hợp đồng tương ứng |
-| “Có stack trace thì có thể gửi nguyên bản cho client” | Thông tin kỹ thuật có thể tiết lộ nội bộ; cần tách lỗi công khai và log bảo mật |
+| "Every NPE on Java 17 has a `Cannot ... because ...` message" | Only eligible NPEs directly created by the JVM can get Helpful NPE; explicit NPEs use their own message or `null` |
+| "`throw new NullPointerException()` gets an automatic message when the flag is on" | No; messages are not synthesized from bytecode for manually created/thrown NPEs |
+| "`Objects.requireNonNull` and `someObject.method()` on null give the same message" | `requireNonNull` performs an explicit check; dereference can produce a Helpful NPE |
+| "Having a detailed message tells you immediately why the data was null" | It only points out the failing operation/null expression path near the error, not the upstream root cause |
+| "Enabling Helpful NPE prevents null errors" | It is only a diagnostic improvement, not automatic NPE prevention |
+| "Java 14 always enables Helpful NPE by default" | Java 14 introduced the feature disabled by default; Java 15+ enabled it by default on HotSpot |
+| "You can rely on `getMessage()` contents as a stable API protocol" | Do not parse exact VM messages; use contracts, exception types, and logging |
+| "Every null case should throw an NPE" | Missing required references can use NPE; malformed/invalid domain values should follow the appropriate contract |
+| "If you have a stack trace, you can send it verbatim to clients" | Technical info can reveal internals; separate public errors from secure logs |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1:** Vì sao hai đoạn sau cùng nhận `null` nhưng có thể khác `getMessage()`?
+**Question 1:** Why can these two snippets both receive `null` yet differ in `getMessage()`?
 
 ```java
 String text = null;
-// text.length(); // JVM trực tiếp phát hiện dereference null.
-// throw new NullPointerException("text required"); // Mã tạo ngoại lệ.
+// text.length(); // JVM directly detects null dereference.
+// throw new NullPointerException("text required"); // Code constructs the exception.
 ```
 
-**Đáp án:** Dòng `text.length()` sẽ để JVM tạo NPE cho thao tác invoke trên null, nên có thể có Helpful NPE; dòng `throw new` tạo ngoại lệ tường minh và `getMessage()` bằng `"text required"`. Hai dòng được comment để tránh dừng chương trình ví dụ.
+**Answer:** `text.length()` lets the JVM create an NPE for invoking on null, so it can have a Helpful NPE; `throw new` creates an explicit exception whose `getMessage()` equals `"text required"`. Both lines are commented out to avoid halting an example program.
 
-**Câu 2:** `Objects.requireNonNull(null, "email")` trả về gì?
+**Question 2:** What does `Objects.requireNonNull(null, "email")` return?
 
-**Đáp án:** Không trả về giá trị; ném `NullPointerException` với message `"email"`.
+**Answer:** It returns no value; it throws `NullPointerException` with message `"email"`.
 
-**Câu 3:** Dùng `-XX:-ShowCodeDetailsInExceptionMessages` có khiến một `new NullPointerException("explicit")` mất message không?
+**Question 3:** Does using `-XX:-ShowCodeDetailsInExceptionMessages` cause `new NullPointerException("explicit")` to lose its message?
 
-**Đáp án:** Không. Tùy chọn kiểm soát nội dung Helpful NPE do JVM sinh, không xóa thông điệp do constructor của ngoại lệ được cung cấp.
+**Answer:** No. The option controls JVM-generated Helpful NPE content and does not strip messages supplied to an exception's constructor.
 
-**Câu 4:** Tại sao NPE có message `Cannot invoke ... because ... is null` chưa đủ để sửa triệt để bug?
+**Question 4:** Why is an NPE with `Cannot invoke ... because ... is null` not enough on its own to fix a bug thoroughly?
 
-**Đáp án:** Nó thường cho biết biểu thức nào null tại thao tác gây lỗi, nhưng không giải thích dữ liệu đó bị null do nhánh code, service, database hay hợp đồng đầu vào nào. Cần điều tra nguồn gốc và viết kiểm thử phù hợp.
+**Answer:** It usually indicates which expression was null at the failing operation, but does not explain which code branch, service, database, or input contract caused the data to be null. You need to investigate the origin and write appropriate tests.
 
-**Ghi nhớ:** Phân biệt **nơi tạo ngoại lệ** là chìa khóa: NPE do JVM trực tiếp tạo có thể được Helpful NPE phân tích bytecode để tạo thông điệp giàu ngữ cảnh, còn NPE được ném tường minh hoặc bởi `Objects.requireNonNull` sử dụng thông báo do mã chọn. Trên Java hiện đại, dùng Helpful NPE để debug, dùng validation để thể hiện hợp đồng dữ liệu, và không biến văn bản thông báo JVM thành một API bắt buộc.
+**Key takeaway:** Distinguishing **where the exception is created** is the key: JVM-created NPEs can leverage Helpful NPE bytecode analysis for rich contextual messages, while explicitly thrown NPEs or `Objects.requireNonNull` use code-chosen messages. In modern Java, use Helpful NPEs to debug, use validation to express data contracts, and never turn JVM diagnostic text into a required API.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [JEP 358 — Helpful NullPointerExceptions](https://openjdk.org/jeps/358).
 - [JDK 15 Release Notes — Enable ShowCodeDetailsInExceptionMessages by default](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html).

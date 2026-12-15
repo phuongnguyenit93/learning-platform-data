@@ -1,251 +1,251 @@
-# Bật Native Memory Tracking và đối chiếu VM.native_memory
+# Enabling Native Memory Tracking and Comparing VM.native_memory
 
-Khi ứng dụng Java tăng mức dùng RAM, chỉ nhìn Java heap thường không đủ để tìm nguyên nhân. Process còn dùng native memory cho class metadata, thread stack, code cache, cấu trúc garbage collector và nhiều thành phần nội bộ của JVM. **Native Memory Tracking (NMT)** là tính năng của HotSpot giúp theo dõi các nhóm bộ nhớ nội bộ đó. Lệnh chẩn đoán **jcmd VM.native_memory** đọc số liệu NMT và cho phép so sánh với một baseline đã tạo trước đó.
+When a Java application increases RAM usage, looking at the Java heap alone is rarely enough to find the cause. The process also uses native memory for class metadata, thread stacks, code cache, garbage collector structures, and many internal JVM components. **Native Memory Tracking (NMT)** is a HotSpot feature that tracks these internal memory groups. The diagnostic command **jcmd VM.native_memory** reads NMT metrics and allows comparing against a previously created baseline.
 
-Trong Java 16, NMT đã có thể dùng cùng các cải tiến Elastic Metaspace để quan sát nhóm bộ nhớ Class. Cách dùng này vẫn áp dụng trong các JDK HotSpot hiện đại. Bài học tập trung vào bật đúng chế độ, tạo baseline sau warm-up, đọc **summary.diff** và **detail.diff**, rồi đối chiếu kết quả với Metaspace, RSS và giới hạn bộ nhớ của hệ điều hành.
+In Java 16, NMT can be used alongside Elastic Metaspace improvements to observe the Class memory category. This usage remains applicable in modern HotSpot JDKs. This lesson focuses on enabling the right mode, creating a baseline after warm-up, reading **summary.diff** and **detail.diff**, and correlating results with Metaspace, RSS, and operating system memory limits.
 
-## 1. NMT và VM.native_memory là gì?
+## 1. What Are NMT and VM.native_memory?
 
-NMT là tính năng chẩn đoán của **Java HotSpot VM**. Nó ghi nhận mức dùng bộ nhớ nội bộ do HotSpot quản lý và tổng hợp theo subsystem hoặc theo allocation call site.
+NMT is a diagnostic feature of the **Java HotSpot VM**. It records internal memory usage managed by HotSpot and aggregates it by subsystem or by allocation call site.
 
-**VM.native_memory** là diagnostic command mà **jcmd** gửi tới JVM để đọc dữ liệu NMT. Hai tên này không phải hai hệ thống theo dõi độc lập:
+**VM.native_memory** is the diagnostic command that **jcmd** sends to the JVM to read NMT data. These two names are not two independent tracking systems:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Native Memory Tracking | Cơ chế ghi nhận các nhóm native memory nội bộ của HotSpot. |
-| **-XX:NativeMemoryTracking** | Tùy chọn JVM chọn mức tracking khi khởi động. |
-| jcmd | Công cụ gửi lệnh chẩn đoán tới JVM đang chạy. |
-| VM.native_memory | Lệnh trong JVM để in báo cáo, tạo baseline và xem chênh lệch. |
+| Native Memory Tracking | Mechanism recording HotSpot's internal native memory categories. |
+| **-XX:NativeMemoryTracking** | JVM option selecting the tracking level at startup. |
+| jcmd | Tool sending diagnostic commands to a running JVM. |
+| VM.native_memory | JVM command to print reports, create baselines, and view diffs. |
 
-NMT chỉ có trong HotSpot và các bản phân phối JDK dựa trên HotSpot có hỗ trợ tính năng này. Đây không phải API bắt buộc của Java SE; không giả định mọi JVM vendor đều cung cấp cùng cờ hoặc cùng output.
+NMT is only present in HotSpot and HotSpot-based JDK distributions that support this feature. It is not a mandatory Java SE API; do not assume every JVM vendor provides the same flags or output.
 
-## 2. NMT giúp quan sát những vùng nhớ nào?
+## 2. Which Memory Regions Does NMT Help Observe?
 
-NMT nhóm memory theo subsystem. Các nhóm thường gặp gồm:
+NMT groups memory by subsystem. Common categories include:
 
-| Nhóm | Nội dung điển hình |
+| Category | Typical Contents |
 |---|---|
-| Java Heap | Vùng địa chỉ và bộ nhớ đã commit dành cho heap. |
-| Class | Class metadata, Metaspace và class space. |
-| Thread | Cấu trúc thread, stack và các vùng nhớ liên quan. |
-| Code | Code cache và mã máy được sinh ra. |
-| GC | Cấu trúc dữ liệu và vùng nhớ phục vụ garbage collector. |
-| Compiler | Bộ nhớ nội bộ của compiler. |
-| Internal | Bộ nhớ JVM không thuộc các nhóm riêng khác. |
-| Symbol | Symbol và dữ liệu liên quan. |
-| Native Memory Tracking | Bộ nhớ dùng chính NMT để theo dõi. |
-| Module, Logging, Arguments, Arena Chunk | Bộ nhớ phục vụ các subsystem tương ứng. |
+| Java Heap | Address space and committed memory dedicated to the heap. |
+| Class | Class metadata, Metaspace, and class space. |
+| Thread | Thread structures, stacks, and related memory regions. |
+| Code | Code cache and generated machine code. |
+| GC | Data structures and memory regions serving the garbage collector. |
+| Compiler | Internal memory of the compiler. |
+| Internal | JVM memory not belonging to other separate categories. |
+| Symbol | Symbols and related data. |
+| Native Memory Tracking | Memory used by NMT itself to perform tracking. |
+| Module, Logging, Arguments, Arena Chunk | Memory serving the corresponding subsystems. |
 
-Danh sách category có thể thay đổi theo JDK release và cấu hình. Một số bản có thêm **GCCardSet**; đây là nhóm liên quan remembered set của G1. Hãy đọc category thực tế trong output của JVM đang vận hành.
+The category list can vary by JDK release and configuration. Some builds add **GCCardSet**, which is a category related to G1's remembered set. Read the actual categories in the output of the running JVM.
 
-NMT đặc biệt hữu ích khi:
+NMT is especially useful when:
 
-- Heap tương đối ổn định nhưng RSS hoặc memory của container tiếp tục tăng.
-- Muốn biết nhóm Class, Thread, Code hay GC đang tăng.
-- Cần so sánh native memory trước và sau một workload.
-- Điều tra mức dùng Metaspace hoặc Compressed Class Space trong ứng dụng có nhiều class loader.
-- Muốn tìm allocation call site của các vùng nhớ nội bộ HotSpot khi bật detail tracking.
+- Heap is relatively stable yet RSS or container memory keeps climbing.
+- You want to know whether Class, Thread, Code, or GC is growing.
+- You need to compare native memory before and after a workload.
+- Investigating Metaspace or Compressed Class Space usage in applications with many class loaders.
+- You want to locate allocation call sites of internal HotSpot regions when detail tracking is enabled.
 
-## 3. NMT không đo toàn bộ RAM của process
+## 3. NMT Does Not Measure Total Process RAM
 
-Đây là giới hạn quan trọng nhất khi đọc báo cáo. NMT theo dõi bộ nhớ nội bộ của HotSpot, không phải công cụ đo mọi allocation native trên process.
+This is the most important limitation when reading reports. NMT tracks HotSpot's internal memory, not every native allocation in the process.
 
-NMT không theo dõi đầy đủ:
+NMT does not fully track:
 
-- Native memory do mã bên ngoài JVM cấp phát, chẳng hạn thư viện JNI hoặc thư viện C/C++ của bên thứ ba.
-- Allocation do JDK class libraries thực hiện.
-- Toàn bộ bộ nhớ liên quan Class Data Sharing (CDS archive).
-- Mọi phần RSS, shared mapping, page cache hoặc memory được hệ điều hành tính vào container.
+- Native memory allocated by code outside the JVM, such as JNI or third-party C/C++ libraries.
+- Allocations made by JDK class libraries.
+- All memory associated with Class Data Sharing (CDS) archives.
+- All components of RSS, shared mappings, page cache, or memory charged to the container by the OS.
 
-Do đó, tổng **committed** trong NMT không nhất thiết bằng RSS của process hoặc **memory.current** trong cgroup. Nếu RSS tăng mà NMT gần như không đổi, cần kiểm tra native library, JNI, direct/mapped buffer, memory mapping và các số liệu của hệ điều hành.
+Therefore, total **committed** in NMT does not necessarily equal process RSS or cgroup **memory.current**. If RSS increases while NMT stays nearly flat, check native libraries, JNI, direct/mapped buffers, memory mappings, and operating system metrics.
 
-NMT cũng không phải heap profiler. Dù báo cáo có category Java Heap, nó không cho biết object Java nào đang giữ nhiều heap nhất. Dùng heap dump, JFR hoặc công cụ phân tích heap khi câu hỏi nằm ở object retention.
+NMT is also not a heap profiler. Although reports contain a Java Heap category, it does not show which Java objects retain the most heap. Use heap dumps, JFR, or heap analysis tools when the question involves object retention.
 
-## 4. Chọn summary hay detail
+## 4. Choosing summary or detail
 
-HotSpot cung cấp ba mode:
+HotSpot provides three modes:
 
-| Mode | Cách thu thập | Khi nên dùng |
+| Mode | How Data Is Collected | When to Use |
 |---|---|---|
-| off | Tắt NMT; đây là mặc định. | Khi không cần tracking. |
-| summary | Tổng hợp bộ nhớ theo subsystem/category. | Theo dõi xu hướng và xác định nhóm đang tăng. |
-| detail | Bổ sung thông tin allocation theo call site và virtual memory region. | Điều tra sâu sau khi đã xác định nhóm đáng nghi. |
+| off | NMT disabled; this is the default. | When tracking is not needed. |
+| summary | Aggregates memory by subsystem/category. | Tracking trends and identifying growing categories. |
+| detail | Adds allocation info by call site and virtual memory regions. | Deeper investigation after identifying a suspicious category. |
 
-Ví dụ bật summary:
+Example enabling summary:
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary -jar inventory-service.jar
 ~~~
 
-Bật detail:
+Enabling detail:
 
 ~~~bash
 java -XX:NativeMemoryTracking=detail -jar inventory-service.jar
 ~~~
 
-**summary** thường là điểm bắt đầu hợp lý vì báo cáo dễ đọc hơn. **detail** tạo thêm dữ liệu về call site và virtual memory map, hữu ích khi cần xác định vị trí cấp phát nhưng cũng làm tăng lượng thông tin cần xử lý.
+**summary** is usually a sensible starting point because reports are easier to read. **detail** generates additional data about call sites and virtual memory maps, useful when pinpointing allocation locations, though it also increases the volume of data to process.
 
-## 5. Bật NMT lúc khởi động JVM
+## 5. Enabling NMT at JVM Startup
 
-NMT phải được bật bằng JVM option **trước khi ứng dụng chạy**. Không thể bật hoặc khởi động lại NMT bằng **jcmd** trên một JVM vốn khởi động khi NMT đang tắt.
+NMT must be enabled via a JVM option **before the application starts**. You cannot enable or restart NMT via **jcmd** on a JVM that launched with NMT disabled.
 
-Nếu process đã chạy mà chưa bật NMT:
+If a process is already running without NMT enabled:
 
-1. Lên lịch restart theo quy trình vận hành.
-2. Thêm **-XX:NativeMemoryTracking=summary** hoặc **detail** vào cấu hình khởi động.
-3. Khởi động lại ứng dụng.
-4. Xác nhận JVM mới đã nhận option.
-5. Dùng **jcmd** để lấy báo cáo.
+1. Schedule a restart per operational procedures.
+2. Add **-XX:NativeMemoryTracking=summary** or **detail** to the startup configuration.
+3. Restart the application.
+4. Confirm the new JVM received the option.
+5. Use **jcmd** to retrieve reports.
 
-Không nhầm việc chạy **jcmd <pid> VM.native_memory** với thao tác bật NMT. Lệnh này chỉ truy vấn dữ liệu mà JVM đã thu thập.
+Do not confuse running **jcmd <pid> VM.native_memory** with enabling NMT. That command only queries data the JVM has already collected.
 
-### 5.1. Xác nhận option đang có hiệu lực
+### 5.1. Confirming the Option Is Effective
 
-Có thể kiểm tra các flag của JVM:
+You can inspect JVM flags:
 
 ~~~bash
 jcmd 12345 VM.flags
 ~~~
 
-Hoặc xem command line của process:
+Or view the process command line:
 
 ~~~bash
 jcmd 12345 VM.command_line
 ~~~
 
-Thay **12345** bằng PID thực tế. Dùng **jcmd <pid> help VM.native_memory** để xem cú pháp command được hỗ trợ bởi đúng runtime.
+Replace **12345** with the actual PID. Use **jcmd <pid> help VM.native_memory** to inspect command syntax supported by the exact runtime.
 
-### 5.2. Cấu hình service hoặc container
+### 5.2. Configuring Services or Containers
 
-Đặt option trong đúng cấu hình khởi động của ứng dụng:
+Place the option in the application's exact startup configuration:
 
-- systemd service: thêm vào ExecStart hoặc file cấu hình JVM mà service đọc.
-- Container: thêm vào command/entrypoint hoặc biến cấu hình JVM của image.
-- Script: thêm vào danh sách JVM options trước -jar, -m hoặc main class.
-- Launcher jpackage: cấu hình Java options cho launcher của ứng dụng.
+- systemd service: add to `ExecStart` or the JVM config file read by the service.
+- Container: add to command/entrypoint or the image's JVM configuration variable.
+- Script: add to the JVM options list before `-jar`, `-m`, or main class.
+- jpackage launcher: configure Java options for the application launcher.
 
-Không đặt option vào môi trường toàn cục nếu chỉ một service cần NMT. Ghi lại mode đang dùng trong cấu hình triển khai để người vận hành biết process có chịu overhead của tracking hay không.
+Do not set the option globally in the environment if only one service needs NMT. Document the active mode in the deployment configuration so operators know whether the process carries tracking overhead.
 
-## 6. Hiểu chi phí khi bật NMT
+## 6. Understanding the Cost of Enabling NMT
 
-Tài liệu Oracle ghi nhận bật NMT có thể làm hiệu năng JVM giảm khoảng **5–10%**, tùy workload và mức tracking. NMT còn thêm hai machine words vào header của các allocation qua malloc; bộ nhớ do chính NMT sử dụng cũng được NMT theo dõi.
+Oracle documentation notes that enabling NMT can reduce JVM performance by roughly **5–10%**, depending on workload and tracking level. NMT also adds two machine words to the header of allocations made via malloc; memory used by NMT itself is also tracked by NMT.
 
-Vì vậy:
+Therefore:
 
-- Đo hiệu năng trước và sau khi bật NMT trên workload đại diện.
-- Bắt đầu với **summary** nếu mục tiêu chỉ là theo dõi category.
-- Dùng **detail** trong giai đoạn điều tra cần call site.
-- Không bật **detail** đại trà trên toàn bộ fleet nếu chưa đánh giá overhead và chi phí lưu trữ output.
-- Khi điều tra production, chọn canary hoặc một nhóm instance có thể quan sát và so sánh.
+- Measure performance before and after enabling NMT on a representative workload.
+- Start with **summary** if the goal is simply tracking categories.
+- Use **detail** during investigation phases requiring call sites.
+- Do not enable **detail** broadly across the entire fleet without evaluating overhead and output storage cost.
+- When investigating production, pick a canary or small group of observable instances for comparison.
 
-Không nên diễn giải 5–10% như một con số cố định cho mọi ứng dụng. Tác động thực tế phụ thuộc JVM, workload, mức allocation và môi trường.
+Do not interpret 5–10% as a fixed number for all applications. Actual impact depends on JVM, workload, allocation rate, and environment.
 
-## 7. Dùng jcmd để tìm JVM và đọc báo cáo
+## 7. Using jcmd to Find the JVM and Read Reports
 
-**jcmd** nằm trong thư mục bin của JDK. Liệt kê các JVM có thể truy cập:
+**jcmd** resides in the JDK's `bin` directory. List accessible JVMs:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Sau khi xác định PID, đọc báo cáo summary:
+After identifying the PID, read the summary report:
 
 ~~~bash
 jcmd 12345 VM.native_memory summary
 ~~~
 
-Đọc báo cáo detail:
+Read the detail report:
 
 ~~~bash
 jcmd 12345 VM.native_memory detail
 ~~~
 
-Có thể chọn đơn vị:
+You can choose the unit:
 
 ~~~bash
 jcmd 12345 VM.native_memory summary scale=MB
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 jcmd 12345 VM.native_memory detail scale=MB
 ~~~
 
-**jcmd** phải chạy trên cùng máy với JVM và bằng effective user/group phù hợp với process đã khởi chạy JVM. Trong môi trường container, thường cần chạy lệnh trong đúng container hoặc PID namespace để thấy và attach được process.
+**jcmd** must run on the same machine as the JVM and under an effective user/group matching the process that launched the JVM. In container environments, it is usually necessary to run the command inside the exact container or PID namespace to see and attach to the process.
 
-Nếu **jcmd** không thấy process hoặc không attach được, kiểm tra PID namespace, user, quyền truy cập, container boundary và JDK tool đang dùng. Đừng kết luận NMT không hoạt động chỉ từ một lỗi attach.
+If **jcmd** does not see the process or cannot attach, check PID namespace, user, permissions, container boundaries, and the JDK tool being used. Do not conclude NMT is broken solely from an attach error.
 
-## 8. Tạo baseline và so sánh với summary.diff
+## 8. Creating a Baseline and Comparing with summary.diff
 
-Baseline là ảnh chụp số liệu tại một thời điểm. NMT dùng baseline gần nhất để tính chênh lệch cho những lần truy vấn tiếp theo.
+A baseline is a snapshot of metrics at a point in time. NMT uses the latest baseline to compute differences for subsequent queries.
 
-Quy trình nên dùng:
+Recommended workflow:
 
-1. Khởi động JVM với NMT đã bật.
-2. Chờ ứng dụng hoàn tất startup và warm-up.
-3. Chạy workload đại diện ở trạng thái ổn định.
-4. Tạo baseline.
-5. Chạy workload cần điều tra.
-6. Lấy **summary.diff**.
-7. Lặp lại theo nhiều khoảng thời gian để phân biệt tăng trưởng ngắn hạn với xu hướng kéo dài.
+1. Start the JVM with NMT enabled.
+2. Wait for the application to complete startup and warm-up.
+3. Run a representative steady-state workload.
+4. Create a baseline.
+5. Run the workload under investigation.
+6. Retrieve **summary.diff**.
+7. Repeat across multiple intervals to distinguish short-term growth from sustained trends.
 
-Tạo baseline:
+Create baseline:
 
 ~~~bash
 jcmd 12345 VM.native_memory baseline
 ~~~
 
-Đọc chênh lệch tổng hợp:
+Read summary diff:
 
 ~~~bash
 jcmd 12345 VM.native_memory summary.diff scale=MB
 ~~~
 
-**summary.diff** hiển thị thay đổi so với baseline gần nhất. Dấu **+** biểu thị tăng và dấu **-** biểu thị giảm. Hãy so sánh từng category, đặc biệt là **committed**, thay vì chỉ nhìn dòng Total.
+**summary.diff** displays changes relative to the latest baseline. A **+** indicates growth and a **-** indicates reduction. Compare each category, especially **committed**, rather than looking only at the Total line.
 
-### 8.1. Vì sao nên tạo baseline sau warm-up?
+### 8.1. Why Create the Baseline After Warm-Up?
 
-Trong startup, JVM còn nạp class, tạo thread, khởi tạo compiler, GC, logging và các subsystem khác. Nếu tạo baseline ngay khi process vừa chạy, phần tăng tự nhiên trong warm-up sẽ xuất hiện trong diff và có thể làm nhiễu kết quả.
+During startup, the JVM still loads classes, creates threads, initializes compilers, GC, logging, and other subsystems. Creating a baseline immediately when the process starts will cause natural warm-up growth to appear in the diff and obscure the results.
 
-Với hệ thống plugin hoặc ứng dụng có tác vụ định kỳ, baseline nên được tạo sau khi:
+For plugin systems or applications with periodic jobs, the baseline should be created after:
 
-- Startup hoàn tất.
-- Cache và connection pool đã đạt trạng thái vận hành đại diện.
-- Các class và framework chính đã được nạp.
-- Workload nền đã ổn định.
+- Startup completes.
+- Caches and connection pools have reached representative operating state.
+- Core classes and frameworks have been loaded.
+- Background workload has stabilized.
 
-Ghi lại thời điểm, workload và trạng thái ứng dụng khi tạo baseline để người khác có thể tái hiện phép đo.
+Record the timestamp, workload, and application state when creating the baseline so others can reproduce the measurement.
 
-## 9. Dùng detail.diff để tìm allocation call site
+## 9. Using detail.diff to Find Allocation Call Sites
 
-Nếu **summary.diff** cho thấy một category tăng bất thường nhưng chưa chỉ ra nguyên nhân, có thể dùng detail tracking.
+If **summary.diff** shows a category growing abnormally without revealing the cause, detail tracking can be used.
 
-JVM phải được khởi động với:
+The JVM must have been started with:
 
 ~~~bash
 java -XX:NativeMemoryTracking=detail -jar inventory-service.jar
 ~~~
 
-Tạo baseline:
+Create baseline:
 
 ~~~bash
 jcmd 12345 VM.native_memory baseline
 ~~~
 
-Sau workload:
+After the workload:
 
 ~~~bash
 jcmd 12345 VM.native_memory detail.diff scale=MB
 ~~~
 
-Detail báo cáo các allocation site và vùng virtual memory mà NMT theo dõi. Nó giúp định hướng tới code path nội bộ HotSpot đang cấp phát bộ nhớ.
+Detail reports allocation sites and virtual memory regions tracked by NMT. It points toward internal HotSpot code paths allocating memory.
 
-Detail không phải stack trace của mọi object Java và cũng không xác định trực tiếp dòng code ứng dụng đã làm rò rỉ. Nếu call site dẫn tới một subsystem của JVM, cần kết hợp workload, JFR, log GC và công cụ chuyên biệt để tìm nguyên nhân cấp cao hơn.
+Detail is not a stack trace for every Java object, nor does it directly pinpoint the line of application code that leaked. If a call site leads into a JVM subsystem, combine workload analysis, JFR, GC logs, and specialized tools to find the higher-level cause.
 
-## 10. Đọc cấu trúc output của VM.native_memory
+## 10. Reading the Output Structure of VM.native_memory
 
-Một báo cáo NMT thường có dạng rút gọn như sau:
+An NMT report typically has an abbreviated shape like this:
 
 ~~~text
 Native Memory Tracking:
@@ -264,70 +264,70 @@ Total: reserved=...KB, committed=...KB
 - Native Memory Tracking (reserved=...KB, committed=...KB)
 ~~~
 
-Đây là sơ đồ minh họa các trường thường thấy, không phải output cố định cho mọi JDK. Category và cấu trúc chi tiết có thể thay đổi.
+This is an illustration of commonly seen fields, not a fixed output for every JDK. Categories and exact layout may change.
 
-Các trường quan trọng:
+Important fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| reserved | Không gian địa chỉ ảo JVM đã reserve cho subsystem. |
-| committed | Phần bộ nhớ JVM đã commit để subsystem sử dụng. |
-| malloc | Phần allocation thông qua malloc được ghi nhận. |
-| mmap | Phần vùng nhớ được ánh xạ qua memory mapping. |
-| classes # | Số class được nạp tại thời điểm báo cáo, kèm phân loại nếu có. |
-| used | Số liệu dùng trong một số phần báo cáo chi tiết, ví dụ metadata hoặc class space. |
-| free | Phần dung lượng còn trống trong vùng hoặc chunk được báo cáo. |
-| tracking overhead | Bộ nhớ NMT tự sử dụng để thu thập số liệu. |
+| reserved | Virtual address space the JVM has reserved for the subsystem. |
+| committed | Portion of memory the JVM has committed for the subsystem to use. |
+| malloc | Allocations made via malloc recorded by NMT. |
+| mmap | Memory regions mapped via memory mapping. |
+| classes # | Number of loaded classes at report time, with breakdowns if available. |
+| used | Usage metric shown in certain detail sections, such as metadata or class space. |
+| free | Remaining free capacity in the reported region or chunk. |
+| tracking overhead | Memory used by NMT itself to collect metrics. |
 
-## 11. Phân biệt reserved và committed
+## 11. Distinguishing reserved and committed
 
-Hai số này thường bị nhầm lẫn:
+These two numbers are often confused:
 
-- **Reserved** là không gian địa chỉ ảo đã được JVM dành trước. Nó không đồng nghĩa toàn bộ vùng đó đang chiếm RAM vật lý.
-- **Committed** là phần vùng nhớ đã được JVM commit để sử dụng. Đây là chỉ số quan trọng khi đánh giá mức tăng native memory do JVM quản lý.
+- **Reserved** is virtual address space set aside by the JVM. It does not mean the entire region occupies physical RAM.
+- **Committed** is the portion committed by the JVM for use. This is the primary metric when assessing native memory growth managed by the JVM.
 
-Ví dụ, JVM có thể reserve một vùng heap lớn theo **-Xmx**, nhưng chỉ commit một phần theo nhu cầu hiện tại. Vì vậy, reserved cao không tự động là lỗi.
+For example, the JVM may reserve a large heap region per **-Xmx**, yet commit only part of it based on current demand. Thus, high reserved memory is not automatically an error.
 
-Committed cũng không phải phép đo RSS chính xác từng byte. RSS phản ánh các trang memory đang resident theo cách hệ điều hành tính; NMT mô tả các vùng bộ nhớ JVM quản lý. Hai công cụ nhìn memory ở hai lớp khác nhau.
+Committed is also not a byte-accurate measurement of RSS. RSS reflects memory pages resident according to how the operating system accounts for them; NMT describes memory regions managed by the JVM. The two tools observe memory at different layers.
 
-Khi điều tra:
+When investigating:
 
-1. So sánh committed theo category giữa các baseline.
-2. Kiểm tra reserved tăng hay chỉ committed tăng.
-3. Đối chiếu RSS hoặc memory của cgroup.
-4. Nếu RSS tăng nhiều hơn NMT, tìm allocation ngoài phạm vi NMT.
+1. Compare committed per category across baselines.
+2. Check whether reserved grew or only committed grew.
+3. Cross-check RSS or cgroup memory.
+4. If RSS increased much more than NMT, search for allocations outside NMT's scope.
 
-## 12. Đọc category Class trong bối cảnh Elastic Metaspace
+## 12. Reading the Class Category in the Context of Elastic Metaspace
 
-Với Elastic Metaspace, category **Class** là phần cần quan sát đầu tiên. Báo cáo có thể hiển thị:
+With Elastic Metaspace, the **Class** category is the first section to inspect. Reports may display:
 
-- Số class đã nạp.
-- **Metadata**: vùng metadata của class.
-- **Class space**: vùng Compressed Class Space nếu cơ chế tương ứng được bật.
-- reserved, committed, used, free và các allocation liên quan.
+- Number of loaded classes.
+- **Metadata**: class metadata region.
+- **Class space**: Compressed Class Space region if the corresponding mechanism is enabled.
+- reserved, committed, used, free, and related allocations.
 
-Ví dụ diễn giải:
+Interpretation examples:
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 |---|---|
-| Số class và Class committed cùng tăng | Ứng dụng có thể đang nạp class mới; kiểm tra workload, plugin, proxy và class loader. |
-| Số class ổn định nhưng Class committed tăng | Xem chunk, allocator và các thay đổi nội bộ; đối chiếu thêm VM.metaspace. |
-| Class used tăng qua từng chu kỳ deploy | Kiểm tra class loader cũ có còn reachable hoặc class động có được tạo lặp lại không. |
-| Class used giảm nhưng committed chưa giảm | Có thể JVM giữ vùng đã commit để tái sử dụng; chưa đủ để kết luận leak. |
-| Compressed Class Space tăng nhanh | Kiểm tra số class, compressed class pointers và vùng class space. |
+| Class count and Class committed rise together | Application may be loading new classes; check workload, plugins, proxies, and class loaders. |
+| Class count is stable while Class committed grows | Check chunks, allocator, and internal changes; cross-check with `VM.metaspace`. |
+| Class used grows across deploy cycles | Check whether old class loaders remain reachable or dynamic classes are generated repeatedly. |
+| Class used drops while committed has not dropped | JVM may retain committed regions for reuse; insufficient to conclude a leak. |
+| Compressed Class Space grows quickly | Check class count, compressed class pointers, and the class space region. |
 
-NMT giúp nhìn category Class trong tổng thể native memory. Để đọc allocator và class loader chi tiết hơn, có thể đối chiếu với:
+NMT helps view the Class category within overall native memory. To inspect the allocator and class loaders in more detail, cross-check with:
 
 ~~~bash
 jcmd 12345 VM.metaspace
 jcmd 12345 VM.classloader_stats
 ~~~
 
-**VM.metaspace** tập trung vào trạng thái Metaspace của HotSpot; **VM.classloader_stats** cho biết số liệu theo class loader. Kết hợp ba báo cáo giúp phân biệt class metadata tăng hợp lệ với class loader bị giữ ngoài ý muốn.
+**VM.metaspace** focuses on HotSpot's Metaspace state; **VM.classloader_stats** provides per-class-loader metrics. Combining all three reports helps distinguish legitimate class metadata growth from unintentionally retained class loaders.
 
-## 13. Ví dụ đối chiếu baseline qua hai giai đoạn
+## 13. Example Comparing Baselines Across Two Phases
 
-Giả sử service chạy một tác vụ tạo và hủy plugin. Sau warm-up, nhóm vận hành tạo baseline. Sau 30 phút, **summary.diff** cho kết quả minh họa:
+Suppose a service runs a job that creates and destroys plugins. After warm-up, the operations team takes a baseline. After 30 minutes, **summary.diff** shows an illustrative result:
 
 ~~~text
 Total: committed=620MB +48MB
@@ -339,100 +339,100 @@ Total: committed=620MB +48MB
 - Internal: committed=18MB +1MB
 ~~~
 
-Số liệu trên chỉ là ví dụ giả định. Cách đọc:
+The numbers above are hypothetical examples only. How to read them:
 
-1. Tổng committed tăng 48 MB.
-2. Category Class chiếm phần tăng lớn nhất.
-3. Kiểm tra số class và **VM.classloader_stats**.
-4. Nếu mỗi chu kỳ plugin tạo thêm class loader mà loader cũ không biến mất, điều tra reference giữ loader.
-5. Nếu số loader ổn định và workload thực sự nạp thêm class, mức tăng có thể là hợp lệ.
-6. Lặp lại phép đo với cùng workload để xác nhận xu hướng.
+1. Total committed grew by 48 MB.
+2. The Class category accounts for the largest increase.
+3. Check class count and **VM.classloader_stats**.
+4. If each plugin cycle creates another class loader without old loaders disappearing, investigate references holding loaders.
+5. If loader count is stable and the workload legitimately loaded more classes, the increase may be valid.
+6. Repeat the measurement under the same workload to confirm the trend.
 
-Không kết luận leak từ một diff duy nhất. Một đợt tăng có thể đến từ warm-up chưa hoàn tất, tải tăng, plugin mới hoặc cache nội bộ.
+Do not conclude a leak from a single diff. One increase may stem from incomplete warm-up, higher traffic, new plugins, or internal caches.
 
-## 14. Dùng nhiều baseline để phân tích xu hướng
+## 14. Using Multiple Baselines to Analyze Trends
 
-NMT cho phép tạo baseline mới sau khi đã đọc diff. Có thể dùng chu kỳ đo:
+NMT allows creating a new baseline after reading a diff. You can use a measurement cycle:
 
 ~~~bash
-# Sau warm-up và khi ứng dụng ổn định
+# After warm-up and when the application stabilizes
 jcmd 12345 VM.native_memory baseline
 
-# Sau workload thứ nhất
+# After the first workload
 jcmd 12345 VM.native_memory summary.diff scale=MB
 
-# Tạo baseline mới cho giai đoạn tiếp theo
+# Create a new baseline for the next phase
 jcmd 12345 VM.native_memory baseline
 
-# Sau workload thứ hai
+# After the second workload
 jcmd 12345 VM.native_memory summary.diff scale=MB
 ~~~
 
-Mỗi lần gọi **baseline** sẽ tạo mốc so sánh mới. Ghi lại timestamp và workload cho từng mốc; nếu không, người đọc có thể nhầm diff đang so sánh với baseline nào.
+Each call to **baseline** sets a new comparison point. Record timestamp and workload for each baseline; otherwise, readers can confuse which baseline a diff is comparing against.
 
-Với leak nhỏ, cần quan sát đủ lâu và lặp nhiều chu kỳ. Oracle lưu ý lượng leak nhỏ có thể mất thời gian mới thể hiện rõ trong báo cáo.
+For small leaks, observe long enough and repeat multiple cycles. Oracle notes that small leaks may take time to show up clearly in reports.
 
-## 15. Phân biệt tăng trưởng bình thường với native memory leak
+## 15. Distinguishing Normal Growth from a Native Memory Leak
 
-NMT giúp xác định nhóm memory tăng, nhưng không tự kết luận nguyên nhân. Cần tìm xu hướng có thể tái hiện:
+NMT helps pinpoint which memory category grew, though it does not determine the root cause on its own. Look for reproducible trends:
 
-**Dấu hiệu đáng điều tra:**
+**Signs worth investigating:**
 
-- Committed của một category tăng đều qua các chu kỳ workload tương đương.
-- Sau khi tác vụ kết thúc, committed hoặc allocation count không ổn định lại.
-- Detail diff liên tục cho thấy cùng call site tạo allocation mới.
-- Tăng trưởng tiếp tục sau warm-up và không giải thích được bằng thay đổi tải.
+- Committed of a category rises steadily across equivalent workload cycles.
+- After the task ends, committed or allocation counts fail to stabilize.
+- Detail diff repeatedly shows the same call site creating new allocations.
+- Growth continues post-warm-up and cannot be explained by traffic changes.
 
-**Dấu hiệu chưa đủ để kết luận leak:**
+**Signs insufficient to conclude a leak:**
 
-- Reserved tăng nhưng committed không tăng tương ứng.
-- Một category tăng trong startup rồi ổn định.
-- Committed tăng trong thời gian tải tăng và giảm/ổn định sau đó.
-- NMT tracking overhead tăng sau khi bật NMT.
-- Một lần summary.diff có số tăng nhưng chưa lặp lại.
+- Reserved grows while committed does not rise correspondingly.
+- A category grows during startup and then stabilizes.
+- Committed grows during heavy load and drops/stabilizes afterward.
+- NMT tracking overhead increases after enabling NMT.
+- A single `summary.diff` shows an increase that does not repeat.
 
-Để kết luận, cần so sánh nhiều baseline, kiểm soát workload và đối chiếu với công cụ khác.
+To conclude, compare multiple baselines, control the workload, and cross-check with other tools.
 
-## 16. Giới hạn và cách kết hợp công cụ khác
+## 16. Limitations and How to Combine Other Tools
 
-| Công cụ | Phù hợp để trả lời |
+| Tool | Best Suited to Answer |
 |---|---|
-| NMT summary | Subsystem HotSpot nào đang tăng committed memory? |
-| NMT detail | Allocation call site hoặc virtual memory region nào đang tăng? |
-| jcmd VM.metaspace | Metaspace và class space đang có trạng thái allocator nào? |
-| jcmd VM.classloader_stats | Class loader nào đang giữ nhiều class metadata? |
-| JFR/JDK Mission Control | Class loading, GC, thread và hoạt động ứng dụng diễn ra theo thời gian ra sao? |
-| Heap dump | Object hoặc reference nào đang giữ class loader hay cấu trúc Java? |
-| OS tools | RSS, mapping, native allocation và memory của process/container đang thay đổi thế nào? |
+| NMT summary | Which HotSpot subsystem is increasing committed memory? |
+| NMT detail | Which allocation call site or virtual memory region is growing? |
+| jcmd VM.metaspace | What allocator state are Metaspace and class space in? |
+| jcmd VM.classloader_stats | Which class loader holds substantial class metadata? |
+| JFR/JDK Mission Control | How do class loading, GC, threads, and application activity unfold over time? |
+| Heap dump | Which objects or references retain class loaders or Java structures? |
+| OS tools | How are RSS, mappings, native allocations, and process/container memory changing? |
 
-Ví dụ, nếu RSS tăng 300 MB nhưng NMT committed chỉ tăng 20 MB:
+For example, if RSS increases by 300 MB while NMT committed only increases by 20 MB:
 
-1. Kiểm tra cgroup hoặc RSS theo hệ điều hành.
-2. Xem NMT category nào thay đổi.
-3. Kiểm tra thư viện JNI/native và allocation ngoài HotSpot.
-4. Kiểm tra direct/mapped buffer bằng số liệu buffer pool phù hợp.
-5. Kiểm tra memory mapping, CDS và vùng shared memory.
-6. Dùng profiler hoặc công cụ native phù hợp nếu NMT không bao quát allocation đang tăng.
+1. Check cgroup or OS RSS.
+2. Inspect which NMT categories changed.
+3. Check JNI/native libraries and allocations outside HotSpot.
+4. Check direct/mapped buffers using appropriate buffer pool metrics.
+5. Inspect memory mappings, CDS, and shared memory regions.
+6. Use native profilers or tools if NMT does not cover the growing allocations.
 
-Không cố ép tổng NMT phải bằng RSS. Chúng đo phạm vi khác nhau.
+Do not try to force total NMT to equal RSS. They measure different scopes.
 
-## 17. NMT trong môi trường container
+## 17. NMT in Container Environments
 
-Giới hạn memory của container áp dụng cho tổng memory được cgroup tính, không chỉ Java heap và không chỉ các category NMT theo dõi.
+Container memory limits apply to total memory accounted by cgroups, not just the Java heap and not just the categories tracked by NMT.
 
-Khi đối chiếu:
+When correlating:
 
-- Ghi nhận NMT committed theo category.
-- Ghi nhận RSS của process hoặc **memory.current** của cgroup.
-- Ghi lại heap, số thread, workload và thời điểm lấy số liệu.
-- Kiểm tra native library và allocation bên ngoài HotSpot.
-- Không dùng riêng NMT để dự báo chính xác container còn bao nhiêu memory.
+- Record NMT committed per category.
+- Record process RSS or cgroup **memory.current**.
+- Record heap, thread count, workload, and measurement timestamp.
+- Inspect native libraries and allocations outside HotSpot.
+- Do not rely on NMT alone to accurately predict how much memory the container has left.
 
-Nếu NMT ổn định nhưng cgroup memory tăng, tiếp tục điều tra những vùng NMT không theo dõi. Đây là một kết quả hữu ích vì nó thu hẹp phạm vi tìm kiếm.
+If NMT is stable while cgroup memory rises, investigate regions NMT does not track. That is a useful result because it narrows down the search space.
 
-## 18. In báo cáo NMT khi JVM thoát
+## 18. Printing an NMT Report on JVM Exit
 
-Có thể yêu cầu HotSpot in thống kê NMT cuối cùng khi JVM thoát:
+You can ask HotSpot to print final NMT statistics when the JVM exits:
 
 ~~~bash
 java \
@@ -442,64 +442,64 @@ java \
   -jar inventory-service.jar
 ~~~
 
-**-XX:+PrintNMTStatistics** in số liệu cuối cùng khi NMT đã được bật. Tùy chọn này hữu ích khi cần lưu báo cáo lúc process kết thúc; nó không thay thế baseline/diff trong thời gian ứng dụng đang chạy.
+**-XX:+PrintNMTStatistics** prints final metrics when NMT was enabled. This option is useful when you need to save a report at process termination; it does not replace baseline/diff while the application is running.
 
-## 19. Dừng NMT và các giới hạn vòng đời
+## 19. Stopping NMT and Lifecycle Limitations
 
-Có thể dừng tracking bằng:
+Tracking can be stopped with:
 
 ~~~bash
 jcmd 12345 VM.native_memory shutdown
 ~~~
 
-Sau khi shutdown, NMT không tiếp tục thu thập. **jcmd** không thể start hoặc restart NMT trên cùng process. Muốn theo dõi lại, phải khởi động JVM mới với **-XX:NativeMemoryTracking=summary** hoặc **detail**.
+After shutdown, NMT stops collecting data. **jcmd** cannot start or restart NMT on the same process. To track again, a new JVM must be started with **-XX:NativeMemoryTracking=summary** or **detail**.
 
-Vì vậy, không chạy **shutdown** trong lúc còn cần các baseline tiếp theo. Trong quy trình điều tra, chỉ dừng khi đã thu thập đủ dữ liệu hoặc chuẩn bị kết thúc process.
+Therefore, do not run **shutdown** while further baselines are still needed. During an investigation workflow, only shut it down once sufficient data is collected or when preparing to terminate the process.
 
-## 20. Lỗi thường gặp khi bật và đọc NMT
+## 20. Common Pitfalls When Enabling and Reading NMT
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| VM.native_memory báo NMT chưa bật | JVM khởi động mà không có option tracking | Restart JVM với summary hoặc detail. |
-| Thêm option vào môi trường nhưng không thấy hiệu lực | Service/container không đọc biến hoặc file cấu hình vừa sửa | Kiểm tra command line thực tế và restart đúng process. |
-| jcmd không tìm thấy JVM | Khác PID namespace, user hoặc máy | Chạy trong đúng host/container và đúng effective user/group. |
-| summary.diff không có chênh lệch đáng kể | Workload chưa tạo thêm allocation hoặc baseline đặt sai thời điểm | Xác nhận workload, tạo baseline sau warm-up và đo lại. |
-| Class committed tăng sau redeploy | Class loader cũ còn sống hoặc ứng dụng nạp class hợp lệ | Đối chiếu class count, classloader stats và Metaspace. |
-| RSS tăng nhưng NMT không tăng | Allocation nằm ngoài phạm vi NMT hoặc do OS mapping | Dùng OS tools và profiler native. |
-| Detail report quá nhiều dữ liệu | Bật detail trong thời gian dài hoặc workload có nhiều allocation | Dùng summary trước; bật detail trong giai đoạn cần điều tra. |
-| Kết quả NMT khác giữa hai JDK | Category hoặc cách quản lý nội bộ thay đổi theo release | So sánh đúng JDK/vendor/build và không giả định output cố định. |
-| NMT shutdown rồi không bật lại được | NMT không thể restart bằng jcmd | Khởi động JVM mới với option tracking. |
+| `VM.native_memory` reports NMT not enabled | JVM started without the tracking option | Restart JVM with summary or detail. |
+| Added option to environment but has no effect | Service/container did not read the edited variable or config file | Verify actual command line and restart the right process. |
+| `jcmd` does not find JVM | Different PID namespace, user, or host | Run in the exact host/container and exact effective user/group. |
+| `summary.diff` shows no notable difference | Workload created no extra allocations or baseline placed at wrong time | Verify workload, take baseline after warm-up, and re-measure. |
+| Class committed rises after redeploy | Old class loaders still alive or application loaded legitimate classes | Cross-check class count, classloader stats, and Metaspace. |
+| RSS rises while NMT does not | Allocations outside NMT scope or OS mappings | Use OS tools and native profilers. |
+| Detail report has too much data | Detail enabled too long or workload has many allocations | Use summary first; enable detail during targeted investigation phases. |
+| NMT output differs between two JDKs | Categories or internal management changed across releases | Compare within the same JDK/vendor/build and avoid assuming fixed output. |
+| NMT cannot be re-enabled after shutdown | NMT cannot be restarted via jcmd | Start a new JVM with the tracking option. |
 
-## 21. Quy trình điều tra đề xuất
+## 21. Recommended Investigation Workflow
 
-1. Xác định JDK vendor, version, build và PID của JVM.
-2. Kiểm tra NMT đã bật ở summary hay detail.
-3. Xác nhận workload và memory baseline trước khi đo.
-4. Tạo baseline sau warm-up.
-5. Chạy workload có thể lặp lại.
-6. Đọc summary.diff để tìm category tăng.
-7. Nếu cần, dùng detail mode và detail.diff để xem call site.
-8. Với category Class, đối chiếu VM.metaspace và VM.classloader_stats.
-9. Với RSS tăng ngoài số liệu NMT, dùng công cụ hệ điều hành và profiler native.
-10. Lặp lại nhiều chu kỳ để xác nhận xu hướng.
-11. Ghi lại mode, overhead, thời gian baseline, workload và kết quả.
-12. Chỉ kết luận leak khi xu hướng tăng có thể tái hiện và đã loại trừ warm-up/tải hợp lệ.
+1. Identify the JVM's JDK vendor, version, build, and PID.
+2. Verify whether NMT is enabled at summary or detail.
+3. Confirm workload and memory baseline before measuring.
+4. Create a baseline after warm-up.
+5. Run a repeatable workload.
+6. Read `summary.diff` to find growing categories.
+7. If needed, use detail mode and `detail.diff` to inspect call sites.
+8. For the Class category, cross-check `VM.metaspace` and `VM.classloader_stats`.
+9. For RSS growth beyond NMT metrics, use OS tools and native profilers.
+10. Repeat multiple cycles to confirm trends.
+11. Record mode, overhead, baseline time, workload, and results.
+12. Only conclude a leak when the growth trend is reproducible and warm-up/valid load has been ruled out.
 
-## 22. Cách áp dụng trong Java hiện đại
+## 22. How to Apply in Modern Java
 
-- Dùng NMT trên HotSpot để theo dõi bộ nhớ nội bộ của JVM; không coi đây là phép đo toàn bộ off-heap hoặc RSS.
-- Bật **-XX:NativeMemoryTracking=summary** hoặc **detail** khi JVM khởi động; không kỳ vọng có thể bật lại bằng **jcmd**.
-- Bắt đầu bằng **summary**, tạo baseline sau warm-up và so sánh bằng **summary.diff**.
-- Chuyển sang **detail** và **detail.diff** khi cần xác định allocation call site.
-- Đọc **reserved** và **committed** riêng biệt; không xem reserved là RAM đang dùng.
-- Quan sát category **Class** khi điều tra Elastic Metaspace, rồi đối chiếu với **VM.metaspace** và **VM.classloader_stats**.
-- Tính overhead 5–10% được Oracle ghi nhận vào quyết định bật NMT, nhất là trong production.
-- Kết hợp NMT với JFR, heap dump và công cụ hệ điều hành khi memory tăng nằm ngoài phạm vi tracking.
-- Ghi rõ JDK vendor/build và category thực tế vì output có thể thay đổi theo release.
+- Use NMT on HotSpot to monitor internal JVM memory; do not treat it as a measurement of all off-heap or RSS.
+- Enable **-XX:NativeMemoryTracking=summary** or **detail** at JVM startup; do not expect to turn it back on via **jcmd**.
+- Start with **summary**, create a baseline after warm-up, and compare using **summary.diff**.
+- Switch to **detail** and **detail.diff** when allocation call sites need identifying.
+- Read **reserved** and **committed** separately; do not treat reserved as RAM in use.
+- Observe the **Class** category when investigating Elastic Metaspace, then cross-check with **VM.metaspace** and **VM.classloader_stats**.
+- Factor the 5–10% overhead noted by Oracle into decisions to enable NMT, especially in production.
+- Combine NMT with JFR, heap dumps, and OS tools when memory growth lies outside tracking scope.
+- Document the exact JDK vendor/build and observed categories because output can change across releases.
 
-NMT giúp chuyển câu hỏi “process Java đang dùng thêm RAM ở đâu?” thành các phép đo có thể so sánh theo subsystem và call site. Khi bật đúng từ đầu, tạo baseline có kiểm soát và đọc chênh lệch qua nhiều chu kỳ, nhóm vận hành có thể xác định liệu native memory tăng đến từ Class, Thread, Code, GC hay nằm ngoài phạm vi HotSpot mà cần công cụ khác.
+NMT turns the question “where is the Java process using extra RAM?” into comparable measurements by subsystem and call site. When enabled properly from the start, with controlled baselines and diffs read across multiple cycles, operations teams can determine whether growing native memory stems from Class, Thread, Code, GC, or lies outside HotSpot's scope requiring different tools.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 16 — The java Command: NativeMemoryTracking](https://docs.oracle.com/en/java/javase/16/docs/specs/man/java.html)
 - [Oracle JDK 16 — Java Virtual Machine Guide: Native Memory Tracking](https://docs.oracle.com/en/java/javase/16/vm/java-virtual-machine-guide.pdf)

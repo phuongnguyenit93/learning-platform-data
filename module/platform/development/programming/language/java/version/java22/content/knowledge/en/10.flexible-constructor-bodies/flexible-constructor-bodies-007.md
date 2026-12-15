@@ -1,76 +1,76 @@
-# Thứ tự khởi tạo trường, instance initializer và chuỗi constructor
+# Field Initialization Order, Instance Initializers, and Constructor Chains
 
-Khi tạo một object Java, JVM không chạy ngay phần thân constructor của lớp cụ thể nhất. Trước hết, vùng nhớ cho object được cấp phát và các instance field nhận giá trị mặc định. Sau đó các constructor được gọi theo chuỗi kế thừa; khi constructor của superclass hoàn tất, field initializer và instance initializer của từng lớp lần lượt chạy, rồi phần còn lại của constructor lớp đó mới được thực thi.
+When creating a Java object, the JVM does not immediately execute the body of the most specific constructor. First, memory for the object is allocated and instance fields receive default values. Next, constructors are invoked along the inheritance chain; once a superclass constructor finishes, field initializers and instance initializers of each class run in turn, and then the rest of that class's constructor executes.
 
-Từ Java 25, Flexible Constructor Bodies (JEP 513) cho phép đặt một số câu lệnh trước lời gọi constructor tường minh `super(...)` hoặc `this(...)`. Điều này hữu ích khi cần kiểm tra tham số, chuẩn bị đối số cho superclass hoặc gán một số field trước khi constructor của superclass chạy. Các quy tắc khởi tạo field và instance initializer vẫn cần được hiểu chính xác để tránh ghi đè giá trị hoặc để superclass gọi nhầm trạng thái mặc định của subclass.
+Since Java 25, Flexible Constructor Bodies (JEP 513) allow placing certain statements before an explicit `super(...)` or `this(...)` constructor invocation. This is useful when validating parameters, preparing arguments for a superclass, or assigning certain fields before the superclass constructor runs. Field initialization and instance initializer rules must still be understood accurately to avoid overwriting values or letting a superclass inadvertently observe subclass default state.
 
-## 1. Phiên bản hiện hành của Flexible Constructor Bodies
+## 1. Current Version of Flexible Constructor Bodies
 
-Flexible Constructor Bodies có lịch sử preview trước khi trở thành ngôn ngữ Java chính thức:
+Flexible Constructor Bodies went through a preview history before becoming an official part of Java:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
-| Java 22 | JEP 447 — Statements before `super(...)` | Preview lần đầu |
-| Java 23 | JEP 482 — Flexible Constructor Bodies | Preview lần hai |
-| Java 24 | JEP 492 — Flexible Constructor Bodies | Preview lần ba |
-| Java 25 | JEP 513 — Flexible Constructor Bodies | Final, không còn preview |
+| Java 22 | JEP 447 — Statements before `super(...)` | First preview |
+| Java 23 | JEP 482 — Flexible Constructor Bodies | Second preview |
+| Java 24 | JEP 492 — Flexible Constructor Bodies | Third preview |
+| Java 25 | JEP 513 — Flexible Constructor Bodies | Final, no longer in preview |
 
-Tại ngày 25-11-2026, JDK 27 đã GA ngày 15-09-2026 và là feature release mới nhất; JDK 25 là bản LTS mới nhất. Flexible Constructor Bodies là tính năng ngôn ngữ final từ JDK 25 và tiếp tục dùng trực tiếp trên JDK 27. Không cần `--enable-preview` hoặc `--release` đặc biệt để sử dụng cú pháp này.
+As of 25-11-2026, JDK 27 reached GA on 15-09-2026 and is the latest feature release; JDK 25 is the latest LTS release. Flexible Constructor Bodies are a final language feature as of JDK 25 and continue to be used directly on JDK 27. No `--enable-preview` or special `--release` flag is needed to use this syntax.
 
-Vì module này học các tính năng Java 22 còn hữu ích trên Java hiện đại, cần phân biệt nguồn gốc với cách dùng hiện nay: Java 22 chỉ có bản preview đầu tiên; ví dụ trong bài dùng cú pháp final của JDK 25 trở lên.
+Because this module covers Java 22 features that remain useful in modern Java, it is important to distinguish their origin from current usage: Java 22 only had the first preview; the examples in this article use the final syntax from JDK 25 onward.
 
-## 2. Thứ tự khởi tạo object trong Java
+## 2. Object Initialization Order in Java
 
-### 2.1. Giá trị mặc định được gán trước
+### 2.1. Default Values Are Assigned First
 
-Khi một object được tạo, bộ nhớ dành cho tất cả instance field của lớp và các superclass được cấp phát. Trước khi bất kỳ constructor hoặc instance initializer nào chạy, mỗi field nhận giá trị mặc định theo kiểu:
+When an object is created, memory for all instance fields of the class and its superclasses is allocated. Before any constructor or instance initializer runs, each field receives a default value according to its type:
 
-| Kiểu field | Giá trị mặc định |
+| Field Type | Default Value |
 | --- | --- |
 | `byte`, `short`, `int`, `long` | `0` |
 | `float`, `double` | `0.0` |
 | `char` | `\u0000` |
 | `boolean` | `false` |
-| Kiểu tham chiếu | `null` |
+| Reference type | `null` |
 
-Đây là bước khởi tạo bộ nhớ của object. Nó xảy ra trước các giá trị được gán bởi field initializer, instance initializer block hoặc constructor.
+This is the memory initialization step for the object. It occurs before values assigned by field initializers, instance initializer blocks, or constructors.
 
-### 2.2. Constructor của superclass chạy trước initializer của subclass
+### 2.2. Superclass Constructors Run Before Subclass Initializers
 
-Với một lớp thông thường không khai báo lời gọi constructor tường minh, Java tự chèn lời gọi `super()` không tham số. Khi constructor của superclass kết thúc bình thường, Java mới chạy các instance field initializer và instance initializer block của lớp hiện tại theo thứ tự xuất hiện trong mã nguồn. Sau đó các câu lệnh còn lại trong constructor của lớp hiện tại mới chạy.
+For an ordinary class that does not declare an explicit constructor invocation, Java automatically inserts a no-argument `super()` call. Once the superclass constructor completes normally, Java executes the instance field initializers and instance initializer blocks of the current class in the order they appear in source code. Only after that do the remaining statements in the current class's constructor run.
 
-Với chuỗi kế thừa `Child extends Parent extends Grandparent`, thứ tự tổng quát là:
+With an inheritance chain `Child extends Parent extends Grandparent`, the general order is:
 
-1. Prologue của constructor `Child` chạy trước lời gọi lên `Parent`.
-2. Prologue của constructor `Parent` chạy trước lời gọi lên `Grandparent`.
-3. Chuỗi constructor tiếp tục đi lên đến `Object`.
-4. Khi chuỗi superclass trả về, initializer của `Grandparent` chạy theo thứ tự văn bản, rồi epilogue của `Grandparent`.
-5. Initializer của `Parent` chạy theo thứ tự văn bản, rồi epilogue của `Parent`.
-6. Initializer của `Child` chạy theo thứ tự văn bản, rồi epilogue của `Child`.
+1. The prologue of `Child`'s constructor runs before invoking `Parent`.
+2. The prologue of `Parent`'s constructor runs before invoking `Grandparent`.
+3. The constructor chain continues up to `Object`.
+4. As the superclass chain returns, `Grandparent`'s initializers run in textual order, followed by `Grandparent`'s epilogue.
+5. `Parent`'s initializers run in textual order, followed by `Parent`'s epilogue.
+6. `Child`'s initializers run in textual order, followed by `Child`'s epilogue.
 
-Nói cách khác, lời gọi đi từ subclass lên superclass; khi constructor superclass trả về, quá trình khởi tạo instance quay trở lại theo chiều superclass xuống subclass.
+In other words, invocations proceed from subclass up to superclass; as superclass constructors return, instance initialization proceeds back down from superclass to subclass.
 
 ```mermaid
 flowchart TD
-    A[Khởi tạo bộ nhớ object: field nhận giá trị mặc định] --> B[Prologue constructor Child]
-    B --> C[Prologue constructor Parent]
-    C --> D[Prologue constructor Grandparent]
-    D --> E[Constructor Object]
-    E --> F[Initializer Grandparent]
-    F --> G[Epilogue Grandparent]
-    G --> H[Initializer Parent]
-    H --> I[Epilogue Parent]
-    I --> J[Initializer Child]
-    J --> K[Epilogue Child]
+    A[Object memory initialization: fields receive default values] --> B[Child constructor prologue]
+    B --> C[Parent constructor prologue]
+    C --> D[Grandparent constructor prologue]
+    D --> E[Object constructor]
+    E --> F[Grandparent initializers]
+    F --> G[Grandparent epilogue]
+    G --> H[Parent initializers]
+    H --> I[Parent epilogue]
+    I --> J[Child initializers]
+    J --> K[Child epilogue]
 ```
 
-Sơ đồ mô tả trường hợp các constructor đi theo chuỗi `super(...)`. Nếu một constructor gọi constructor khác trong cùng lớp bằng `this(...)`, quy tắc delegation được trình bày riêng ở phần sau.
+The diagram illustrates the case where constructors follow a `super(...)` chain. If a constructor invokes another constructor in the same class using `this(...)`, the delegation rules are presented separately later.
 
-### 2.3. Field initializer và instance initializer block chạy theo thứ tự văn bản
+### 2.3. Field Initializers and Instance Initializer Blocks Run in Textual Order
 
-Field initializer là biểu thức gán giá trị ngay tại khai báo instance field. Instance initializer block là block không có từ khóa `static` nằm trực tiếp trong thân lớp.
+A field initializer is an assignment expression directly at an instance field declaration. An instance initializer block is a block without the `static` keyword placed directly inside a class body.
 
-Hai loại initializer này được thực thi theo thứ tự văn bản của chúng trong lớp, như thể chúng là các bước khởi tạo được xếp nối tiếp nhau. Chúng chạy sau khi constructor của superclass hoàn tất và trước phần epilogue của constructor lớp hiện tại.
+These two kinds of initializers execute in their textual order within the class, as if they were sequential initialization steps. They run after the superclass constructor completes and before the epilogue of the current class's constructor.
 
 ```java
 class Parent {
@@ -111,7 +111,7 @@ public class InitializationOrder {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Parent field initializer
@@ -123,30 +123,30 @@ Child second field initializer
 Child constructor body
 ```
 
-Constructor `Child()` không viết `super()`, nên Java tự chèn lời gọi đó. Constructor `Parent` và initializer của `Parent` hoàn tất trước khi initializer của `Child` chạy. Trong `Child`, `first`, instance initializer block và `second` chạy theo đúng thứ tự khai báo.
+The `Child()` constructor does not write `super()`, so Java inserts that call automatically. `Parent`'s constructor and `Parent`'s initializers finish before `Child`'s initializers run. Inside `Child`, `first`, the instance initializer block, and `second` execute in exact declaration order.
 
-### 2.4. Static initializer là một quy trình riêng
+### 2.4. Static Initializers Are a Separate Process
 
-Static field initializer và static initializer block chạy khi class được khởi tạo, không chạy lại cho mỗi object. Trong một chuỗi kế thừa, superclass được khởi tạo trước subclass; bên trong mỗi class, static field initializer và static initializer block chạy theo thứ tự văn bản.
+Static field initializers and static initializer blocks run when the class is initialized, not repeatedly for each object. In an inheritance chain, superclasses are initialized before subclasses; within each class, static field initializers and static initializer blocks run in textual order.
 
-Vì vậy, không nên gộp static initialization vào chuỗi instance constructor. Static initialization thiết lập trạng thái của class; instance initialization thiết lập trạng thái riêng của từng object.
+Therefore, static initialization should not be conflated with the instance constructor chain. Static initialization sets up class state; instance initialization sets up the individual state of each object.
 
-## 3. Constructor chaining với `this(...)` và `super(...)`
+## 3. Constructor Chaining with `this(...)` and `super(...)`
 
-Java có hai kiểu constructor invocation tường minh:
+Java has two kinds of explicit constructor invocations:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 | --- | --- |
-| `this(...)` | Gọi một constructor overload khác trong cùng class. |
-| `super(...)` | Gọi constructor của direct superclass. |
+| `this(...)` | Invokes another overloaded constructor in the same class. |
+| `super(...)` | Invokes a constructor of the direct superclass. |
 
-Mỗi constructor chỉ có tối đa một constructor invocation tường minh. Một constructor không thể vừa gọi `this(...)` vừa gọi `super(...)`. Chuỗi `this(...)` cũng không được tạo vòng lặp trực tiếp hoặc gián tiếp.
+Each constructor has at most one explicit constructor invocation. A constructor cannot call both `this(...)` and `super(...)`. A `this(...)` chain must also not form a direct or indirect cycle.
 
-Trước Java 25, lời gọi `this(...)` hoặc `super(...)` phải là câu lệnh đầu tiên trong constructor. Nếu không viết lời gọi tường minh, Java tự chèn `super()` trước phần thân constructor. Từ Java 25, có thể viết prologue trước lời gọi tường minh.
+Before Java 25, a `this(...)` or `super(...)` call had to be the first statement in a constructor. If no explicit call was written, Java inserted `super()` before the constructor body. Since Java 25, a prologue can be written before the explicit call.
 
-### 3.1. `this(...)` dùng để gom logic khởi tạo
+### 3.1. `this(...)` Is Used to Consolidate Initialization Logic
 
-Constructor gọi `this(...)` chuyển việc khởi tạo chính sang constructor được chọn. Các initializer của instance chỉ chạy một lần trong constructor chain, tại constructor thực hiện lời gọi lên superclass; chúng không chạy lại cho mỗi constructor trung gian gọi bằng `this(...)`.
+A constructor calling `this(...)` delegates primary initialization to the selected constructor. Instance initializers run only once in the constructor chain, on the constructor that invokes the superclass; they do not re-run for each intermediate constructor called via `this(...)`.
 
 ```java
 import java.util.Objects;
@@ -161,7 +161,7 @@ class User {
             throw new IllegalArgumentException("name must not be blank");
         }
 
-        // Prologue: chuẩn hóa và kiểm tra trước khi delegate.
+        // Prologue: normalize and validate before delegating.
         this(normalizedName, 0);
     }
 
@@ -176,11 +176,11 @@ class User {
 }
 ```
 
-Constructor một tham số kiểm tra và chuẩn hóa dữ liệu trong prologue, rồi gọi constructor hai tham số bằng `this(...)`. Constructor hai tham số là nơi hoàn tất việc khởi tạo object. Cách tổ chức này tránh lặp lại logic gán field.
+The single-parameter constructor validates and normalizes data in the prologue, then invokes the two-parameter constructor via `this(...)`. The two-parameter constructor is where object initialization completes. This structure avoids duplicating field-assignment logic.
 
-### 3.2. Constructor không viết lời gọi tường minh
+### 3.2. Constructors Without an Explicit Invocation
 
-Với class thông thường, nếu constructor không chứa `this(...)` hoặc `super(...)`, Java tự chèn `super()` và xem toàn bộ các câu lệnh đã viết là phần epilogue. Vì vậy, muốn chạy câu lệnh trước constructor của superclass, hãy viết lời gọi `super(...)` tường minh sau các câu lệnh prologue.
+For an ordinary class, if a constructor contains neither `this(...)` nor `super(...)`, Java automatically inserts `super()` and treats all written statements as the epilogue. Therefore, to run statements before the superclass constructor, write an explicit `super(...)` call after the prologue statements.
 
 ```java
 class Base {
@@ -202,20 +202,20 @@ class Derived extends Base {
 }
 ```
 
-Kết quả với `new Derived("42")`:
+Output for `new Derived("42")`:
 
 ```text
 Base value = 42
 Derived constructor body
 ```
 
-Việc phân tích và kiểm tra tham số xảy ra trước `super(value)`. Nếu dữ liệu không hợp lệ, constructor ném exception trước khi chạy constructor của superclass.
+Parameter parsing and validation occur before `super(value)`. If the data is invalid, the constructor throws an exception before running the superclass constructor.
 
-## 4. Flexible Constructor Bodies từ Java 25
+## 4. Flexible Constructor Bodies from Java 25
 
-### 4.1. Prologue và epilogue
+### 4.1. Prologue and Epilogue
 
-Khi một constructor chứa lời gọi `this(...)` hoặc `super(...)`, các câu lệnh đứng trước lời gọi đó được gọi là **prologue**. Các câu lệnh đứng sau lời gọi là **epilogue**.
+When a constructor contains a `this(...)` or `super(...)` call, the statements before that call are called the **prologue**. The statements after the call are the **epilogue**.
 
 ```java
 class Parent {
@@ -226,40 +226,40 @@ class Parent {
 
 class Child extends Parent {
     Child(String input) {
-        // Prologue: chạy trước lời gọi constructor.
+        // Prologue: runs before the constructor invocation.
         String normalized = input.strip();
 
         super(normalized);
 
-        // Epilogue: chạy sau khi constructor Parent hoàn tất
-        // và các initializer của Child đã chạy.
+        // Epilogue: runs after Parent constructor completes
+        // and Child's initializers have run.
         System.out.println("Child is ready");
     }
 }
 ```
 
-Prologue có thể chứa các câu lệnh Java thông thường, chẳng hạn khai báo biến cục bộ, kiểm tra điều kiện, gọi static method, tính toán giá trị, ghi log hoặc ném exception. Kết quả của prologue có thể được dùng làm đối số cho `super(...)` hoặc `this(...)`.
+The prologue can contain ordinary Java statements such as local variable declarations, conditional checks, static method calls, value computations, logging, or throwing exceptions. Results from the prologue can be used as arguments to `super(...)` or `this(...)`.
 
-### 4.2. Early construction context giới hạn việc truy cập object
+### 4.2. Early Construction Context Restricts Object Access
 
-Prologue và các biểu thức đối số của lời gọi constructor thuộc **early construction context**. Ở thời điểm này, object đang được xây dựng chưa hoàn tất. Java vì vậy giới hạn cách truy cập instance hiện tại.
+The prologue and the argument expressions of the constructor invocation belong to an **early construction context**. At this point, the object under construction is incomplete. Java therefore restricts how the current instance may be accessed.
 
-Trong early construction context, không được:
+In an early construction context, you cannot:
 
-- Đọc instance field của object đang xây dựng, dù viết `this.field` hay chỉ viết tên field.
-- Gọi instance method của object đang xây dựng, dù viết `this.method()` hay chỉ viết `method()`.
-- Dùng biểu thức `this` để truyền hoặc đọc object đang xây dựng.
-- Truy cập field, gọi method hoặc method reference của superclass thông qua `super`.
-- Tạo inner class cần chính object đang xây dựng làm enclosing instance.
+- Read instance fields of the object under construction, whether written as `this.field` or simply `field`.
+- Call instance methods of the object under construction, whether written as `this.method()` or simply `method()`.
+- Use the `this` expression to pass or read the object under construction.
+- Access fields, call methods, or create method references of the superclass via `super`.
+- Instantiate an inner class that needs the object under construction as its enclosing instance.
 
-Có thể dùng:
+You can use:
 
-- Constructor parameters, local variables và các giá trị được tính từ chúng.
-- Static field, static method và các API độc lập với object đang xây dựng.
-- Điều kiện kiểm tra và `throw` để từ chối dữ liệu không hợp lệ.
-- Phép gán trực tiếp cho blank instance field được khai báo trong chính class đó, theo các giới hạn ở phần tiếp theo.
+- Constructor parameters, local variables, and values computed from them.
+- Static fields, static methods, and APIs independent of the object under construction.
+- Validation checks and `throw` to reject invalid data.
+- Direct assignments to blank instance fields declared in the same class, subject to the restrictions in the next section.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```java
 class Parent {
@@ -270,8 +270,8 @@ class Example extends Parent {
     int count;
 
     Example() {
-        count++;          // Lỗi: đọc instance field trước super(...).
-        printStatus();    // Lỗi: gọi instance method trước super(...).
+        count++;          // Error: reading instance field before super(...).
+        printStatus();    // Error: calling instance method before super(...).
         super();
     }
 
@@ -281,7 +281,7 @@ class Example extends Parent {
 }
 ```
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 class Example extends Parent {
@@ -296,11 +296,11 @@ class Example extends Parent {
 }
 ```
 
-Ở ví dụ hợp lệ, prologue chỉ sử dụng tham số và biến cục bộ, không truy cập object đang xây dựng.
+In the valid example, the prologue uses only parameters and local variables, without accessing the object under construction.
 
-### 4.3. Gán blank instance field trước `super(...)`
+### 4.3. Assigning Blank Instance Fields Before `super(...)`
 
-Một điểm quan trọng của JEP 513 là prologue được phép gán một instance field của chính class đang xây dựng trước khi gọi constructor superclass. Field được gán phải là field không có initializer tại khai báo. Đây là trường hợp đặc biệt được cho phép để khởi tạo sớm một phần trạng thái object; nó không cho phép đọc field hoặc gọi instance method trước `super(...)`.
+A key feature of JEP 513 is that the prologue is allowed to assign an instance field of the class under construction before calling the superclass constructor. The assigned field must have no initializer at its declaration. This is a special permitted case for early initialization of part of the object's state; it does not allow reading fields or calling instance methods before `super(...)`.
 
 ```java
 class Parent {
@@ -322,7 +322,7 @@ class Child extends Parent {
             throw new IllegalArgumentException("label must not be blank");
         }
 
-        // Gán blank final field trước khi Parent constructor chạy.
+        // Assign blank final field before Parent constructor runs.
         this.label = normalized;
         super();
     }
@@ -340,19 +340,19 @@ public class EarlyFieldInitialization {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Child label = Java
 ```
 
-Khi `Parent()` gọi method `describe()`, dynamic dispatch chọn phiên bản override trong `Child`. Field `label` đã được gán trong prologue, nên method không nhìn thấy giá trị mặc định `null`.
+When `Parent()` calls `describe()`, dynamic dispatch selects the overridden version in `Child`. The `label` field was already assigned in the prologue, so the method does not observe the default value `null`.
 
-Điều này hữu ích trong tình huống superclass constructor gọi một method có thể bị override. Tuy nhiên, gọi instance method có thể override từ constructor vẫn là thiết kế cần cân nhắc kỹ: object subclass chưa hoàn tất toàn bộ field initializer và instance initializer. Nếu có thể, nên tránh gọi method có thể override từ constructor superclass. Flexible Constructor Bodies giúp khởi tạo sớm các field cần thiết, nhưng không biến object đang xây dựng thành object đã hoàn tất.
+This is helpful when a superclass constructor calls an overridable method. However, calling overridable instance methods from constructors remains a design choice requiring careful consideration: the subclass object has not yet completed all its field initializers and instance initializers. Whenever possible, avoid calling overridable methods from a superclass constructor. Flexible Constructor Bodies help initialize necessary fields early, but do not turn an object under construction into a complete object.
 
-### 4.4. Vì sao field có initializer không được gán sớm?
+### 4.4. Why Cannot Fields with Initializers Be Assigned Early?
 
-Field initializer và instance initializer block của class vẫn chạy sau khi constructor superclass hoàn tất. Vì thế, nếu cho phép gán sớm field có initializer, giá trị vừa gán có thể bị initializer ghi đè. Java không cho phép phép gán trong prologue vào field có initializer tại khai báo.
+A class's field initializers and instance initializer blocks still run after the superclass constructor finishes. Thus, if early assignment to fields with initializers were allowed, the newly assigned value could be overwritten by the initializer. Java does not allow assignments in the prologue to fields that have an initializer at their declaration.
 
 ```java
 class Parent {
@@ -363,13 +363,13 @@ class Counter extends Parent {
     private int count = 0;
 
     Counter(int initialCount) {
-        this.count = initialCount; // Lỗi: field đã có initializer.
+        this.count = initialCount; // Error: field already has an initializer.
         super();
     }
 }
 ```
 
-Nếu cần gán `count` trước khi superclass constructor chạy, hãy bỏ initializer khỏi khai báo và gán field trong prologue:
+If `count` needs to be assigned before the superclass constructor runs, remove the initializer from the declaration and assign the field in the prologue:
 
 ```java
 class Counter extends Parent {
@@ -385,22 +385,22 @@ class Counter extends Parent {
 }
 ```
 
-Field `count` là blank final field: nó chưa có initializer và được gán đúng một lần. Sau khi constructor superclass kết thúc, các field initializer và instance initializer block của `Counter` vẫn chạy theo thứ tự văn bản. Những initializer đó không thể dùng để gán lại một blank final field đã được gán trong prologue.
+The `count` field is a blank `final` field: it has no initializer and is assigned exactly once. After the superclass constructor ends, `Counter`'s field initializers and instance initializer blocks still execute in textual order. Those initializers cannot be used to reassign a blank `final` field already assigned in the prologue.
 
-## 5. Thứ tự thực thi chi tiết khi có Flexible Constructor Bodies
+## 5. Detailed Execution Order with Flexible Constructor Bodies
 
-Với một constructor subclass có prologue và gọi `super(...)`, thứ tự đáng chú ý là:
+For a subclass constructor with a prologue calling `super(...)`, the notable order is:
 
-1. Bộ nhớ object được cấp phát; tất cả instance field nhận giá trị mặc định.
-2. Prologue của constructor subclass chạy. Nó có thể kiểm tra tham số, tính toán đối số và gán blank instance field hợp lệ của chính subclass.
-3. Các đối số của `super(...)` được tính theo thứ tự từ trái sang phải.
-4. Constructor superclass chạy theo quy tắc tương tự. Chuỗi tiếp tục đến `Object`.
-5. Khi constructor superclass trực tiếp trả về, field initializer và instance initializer block của subclass chạy theo thứ tự văn bản.
-6. Epilogue của constructor subclass chạy.
+1. Object memory is allocated; all instance fields receive default values.
+2. The subclass constructor's prologue runs. It can validate parameters, compute arguments, and assign eligible blank instance fields of the subclass itself.
+3. The arguments to `super(...)` are evaluated from left to right.
+4. The superclass constructor runs according to the same rules. The chain continues up to `Object`.
+5. When the direct superclass constructor returns, field initializers and instance initializer blocks of the subclass run in textual order.
+6. The epilogue of the subclass constructor runs.
 
-Với constructor gọi `this(...)`, prologue của constructor hiện tại chạy trước, sau đó constructor được delegate thực hiện. Initializer của class không chạy lại trong từng constructor gọi `this(...)`; chúng chạy một lần trong nhánh constructor cuối cùng gọi lên superclass. Khi constructor được delegate hoàn tất, epilogue của constructor gọi `this(...)` mới tiếp tục.
+For a constructor calling `this(...)`, the current constructor's prologue runs first, and then the delegated constructor executes. Class initializers do not re-run in each constructor calling `this(...)`; they run once in the final constructor branch that calls up to the superclass. Once the delegated constructor completes, the epilogue of the constructor that called `this(...)` continues.
 
-Một ví dụ rút gọn cho chuỗi `this(...)`:
+A concise example for a `this(...)` chain:
 
 ```java
 class Order {
@@ -425,38 +425,38 @@ class Order {
 }
 ```
 
-Constructor một tham số có prologue để chuẩn hóa dữ liệu rồi delegate sang constructor hai tham số. Constructor hai tham số là constructor thực hiện chuỗi khởi tạo superclass và gán các field. Không có hai lần chạy instance initializer cho cùng một object.
+The one-parameter constructor has a prologue to normalize data and then delegates to the two-parameter constructor. The two-parameter constructor executes the superclass initialization chain and assigns the fields. Instance initializers do not run twice for the same object.
 
-## 6. Những trường hợp cần nhớ
+## 6. Cases to Remember
 
-| Trường hợp | Điều xảy ra |
+| Case | What Happens |
 | --- | --- |
-| Constructor không có `this(...)`/`super(...)` | Java chèn `super()`; các câu lệnh trong constructor là epilogue. |
-| Constructor có prologue rồi `super(...)` | Prologue chạy trước superclass; initializer của class chạy sau khi superclass hoàn tất. |
-| Constructor có prologue rồi `this(...)` | Prologue chạy trước constructor được delegate; initializer chỉ chạy một lần trong chuỗi constructor. |
-| Superclass constructor gọi method bị override | Method subclass có thể chạy trước initializer của subclass; blank field được gán trong prologue có thể giúp tránh giá trị mặc định. |
-| Gán field có initializer trong prologue | Lỗi biên dịch vì initializer vẫn chạy sau superclass và có thể ghi đè giá trị. |
-| Đọc field hoặc gọi instance method trong prologue | Lỗi biên dịch do object đang xây dựng chưa ở late construction context. |
-| Constructor của record không canonical | Có thể kiểm tra/chuyển đổi tham số trước khi gọi canonical constructor bằng `this(...)`. |
+| Constructor without `this(...)`/`super(...)` | Java inserts `super()`; statements in the constructor form the epilogue. |
+| Constructor with prologue then `super(...)` | Prologue runs before the superclass; class initializers run after the superclass finishes. |
+| Constructor with prologue then `this(...)` | Prologue runs before the delegated constructor; initializers run only once in the constructor chain. |
+| Superclass constructor calls an overridden method | Subclass method may run before subclass initializers; a blank field assigned in the prologue can prevent observing a default value. |
+| Assigning a field with an initializer in the prologue | Compile error because the initializer still runs after the superclass and could overwrite the value. |
+| Reading a field or calling an instance method in the prologue | Compile error because the object under construction is not yet in a late construction context. |
+| Non-canonical record constructor | Can validate/convert parameters before calling the canonical constructor with `this(...)`. |
 
-## 7. Thực hành tốt
+## 7. Best Practices
 
-- Dùng prologue để xác thực dữ liệu và tính toán đối số cho `super(...)` hoặc `this(...)`.
-- Nếu cần gán field trước superclass constructor, chỉ dùng blank instance field của chính class đang xây dựng; không khai báo initializer cho field đó.
-- Không cố đọc `this`, instance field hoặc gọi instance method trong early construction context.
-- Giữ logic constructor đơn giản. Đưa phép tính độc lập vào static method hoặc helper nhận tham số rõ ràng.
-- Tránh gọi method có thể override từ constructor superclass. Nếu không thể thay đổi thiết kế đó, chỉ gán sớm những field mà method override thực sự cần.
-- Giữ field initializer và instance initializer block cho trạng thái cần thiết lập sau khi superclass constructor hoàn tất.
-- Dùng `this(...)` để gom logic khởi tạo vào một constructor chính và tránh lặp lại thao tác gán field.
-- Không bật preview flag cho Flexible Constructor Bodies trên JDK 25 hoặc JDK 27; tính năng đã final.
+- Use the prologue to validate data and compute arguments for `super(...)` or `this(...)`.
+- If a field needs to be assigned before the superclass constructor, use only a blank instance field of the class under construction; do not declare an initializer on that field.
+- Do not attempt to read `this`, instance fields, or call instance methods in an early construction context.
+- Keep constructor logic simple. Move independent computations into static methods or helpers taking explicit parameters.
+- Avoid calling overridable methods from superclass constructors. If that design cannot be changed, only early-assign the fields that the overridden method genuinely needs.
+- Reserve field initializers and instance initializer blocks for state that needs to be established after the superclass constructor completes.
+- Use `this(...)` to consolidate initialization logic into a primary constructor and avoid duplicating field assignments.
+- Do not enable preview flags for Flexible Constructor Bodies on JDK 25 or JDK 27; the feature is final.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-Thứ tự khởi tạo instance trong Java bắt đầu bằng giá trị mặc định cho mọi field. Constructor chain sau đó gọi từ subclass lên superclass; khi superclass constructor hoàn tất, field initializer và instance initializer block của từng class chạy theo thứ tự văn bản, rồi epilogue của constructor class đó mới chạy. Constructor gọi `this(...)` delegate sang constructor khác trong cùng class và không làm initializer chạy lặp lại.
+Instance initialization in Java begins with default values for every field. The constructor chain then calls from subclass up to superclass; once the superclass constructor finishes, each class's field initializers and instance initializer blocks execute in textual order, and then that class's constructor epilogue executes. Constructors calling `this(...)` delegate to another constructor in the same class and do not cause initializers to run repeatedly.
 
-Flexible Constructor Bodies cho phép viết prologue trước `super(...)` hoặc `this(...)`. Prologue có thể kiểm tra tham số, tính toán đối số và gán blank instance field hợp lệ của class hiện tại. Nó không được đọc instance field, gọi instance method hoặc sử dụng object đang xây dựng như một object đã hoàn chỉnh. JEP 513 đã final từ Java 25 và dùng ổn định trên JDK 27.
+Flexible Constructor Bodies allow writing a prologue before `super(...)` or `this(...)`. The prologue can validate parameters, compute arguments, and assign eligible blank instance fields of the current class. It cannot read instance fields, call instance methods, or use the object under construction as a complete object. JEP 513 has been final since Java 25 and works stably on JDK 27.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 513: Flexible Constructor Bodies](https://openjdk.org/jeps/513)
 - [Flexible Constructor Bodies — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/flexible-constructor-bodies.html)

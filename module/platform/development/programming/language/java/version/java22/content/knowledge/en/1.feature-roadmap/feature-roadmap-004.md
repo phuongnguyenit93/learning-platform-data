@@ -1,54 +1,54 @@
-# Các tính năng chính thức của Java 22: FFM, biến không tên, chạy nguồn nhiều tệp và G1 region pinning
+# Final Features of Java 22: FFM, Unnamed Variables, Multi-File Source Launch, and G1 Region Pinning
 
-Java 22 bổ sung nhiều cải tiến cho ngôn ngữ, thư viện, công cụ chạy chương trình và máy ảo. Bài học này tập trung vào bốn tính năng đã trở thành chính thức trong Java 22 và vẫn có ích khi phát triển với JDK hiện đại:
+Java 22 adds several improvements across the language, libraries, program launcher, and virtual machine. This lesson focuses on four features that became final in Java 22 and remain useful when developing with modern JDKs:
 
-- **Foreign Function & Memory API (FFM)** – kết nối Java với hàm native và vùng nhớ ngoài heap.
-- **Unnamed Variables & Patterns** – bỏ tên biến hoặc thành phần pattern không được sử dụng.
-- **Launch Multi-File Source-Code Programs** – chạy chương trình gồm nhiều file `.java` trực tiếp bằng lệnh `java`.
-- **Region Pinning for G1** – cho phép G1 tiếp tục thu gom rác khi mã native đang giữ tham chiếu cần được cố định.
+- **Foreign Function & Memory API (FFM)** – connects Java with native functions and off-heap memory.
+- **Unnamed Variables & Patterns** – omits names for unused variables or pattern components.
+- **Launch Multi-File Source-Code Programs** – runs programs consisting of multiple `.java` files directly using the `java` command.
+- **Region Pinning for G1** – lets G1 continue garbage collection while native code holds references that must stay pinned.
 
-Đây đều là tính năng chính thức, không cần bật preview. Các ví dụ hướng đến API ổn định từ Java 22 trở đi; khi triển khai ứng dụng, hãy dùng một JDK còn được nhà cung cấp hỗ trợ.
+All of these are final features and do not require enabling preview. The examples target stable APIs from Java 22 onward; when deploying applications, use a JDK that is still supported by a vendor.
 
-## 1. Bản đồ bốn tính năng
+## 1. Map of the Four Features
 
-| JEP | Tính năng | Phạm vi | Giá trị trong Java hiện đại |
+| JEP | Feature | Scope | Value in Modern Java |
 |---|---|---|---|
-| [454](https://openjdk.org/jeps/454) | Foreign Function & Memory API | Thư viện và native interop | Dùng `java.lang.foreign` để gọi hàm native và thao tác vùng nhớ ngoài heap có kiểm soát vòng đời. |
-| [456](https://openjdk.org/jeps/456) | Unnamed Variables & Patterns | Ngôn ngữ Java | Làm rõ ý định bỏ qua dữ liệu không cần dùng trong vòng lặp, lambda, `catch` và record pattern. |
-| [458](https://openjdk.org/jeps/458) | Launch Multi-File Source-Code Programs | Java launcher | Chạy chương trình nhiều file nguồn trực tiếp khi học, thử nghiệm hoặc viết tiện ích nhỏ. |
-| [423](https://openjdk.org/jeps/423) | Region Pinning for G1 | Garbage collector | Giảm thời gian G1 phải chờ khi JNI giữ con trỏ tới dữ liệu Java trong critical region. |
+| [454](https://openjdk.org/jeps/454) | Foreign Function & Memory API | Libraries and native interop | Uses `java.lang.foreign` to call native functions and manipulate off-heap memory with lifecycle control. |
+| [456](https://openjdk.org/jeps/456) | Unnamed Variables & Patterns | Java language | Clarifies intent to ignore unused data in loops, lambdas, `catch`, and record patterns. |
+| [458](https://openjdk.org/jeps/458) | Launch Multi-File Source-Code Programs | Java launcher | Runs multi-file source programs directly when learning, experimenting, or writing small utilities. |
+| [423](https://openjdk.org/jeps/423) | Region Pinning for G1 | Garbage collector | Reduces G1 pause delays when JNI holds pointers to Java data inside critical regions. |
 
-Các tính năng phục vụ những nhu cầu khác nhau. FFM và unnamed variables/patterns tác động trực tiếp đến cách viết mã. Multi-file source launch giúp rút ngắn vòng lặp thử nghiệm. Region pinning là cải tiến bên trong JVM; ứng dụng thường không cần thay đổi mã để nhận lợi ích này.
+These features address different needs. FFM and unnamed variables/patterns directly affect how code is written. Multi-file source launch shortens the experimentation loop. Region pinning is an internal JVM improvement; applications typically need no code changes to benefit from it.
 
 ## 2. Foreign Function & Memory API – JEP 454
 
-### Khi nào cần FFM?
+### When Is FFM Needed?
 
-Ứng dụng Java đôi khi cần gọi thư viện C/C++, dùng thư viện hệ điều hành, trao đổi dữ liệu với thiết bị hoặc đọc vùng nhớ do mã native quản lý. Trước đây, JNI là một cơ chế phổ biến cho việc này, nhưng nó đòi hỏi phần mã native và quy trình tích hợp riêng.
+Java applications sometimes need to call C/C++ libraries, use operating system libraries, exchange data with devices, or read memory managed by native code. Previously, JNI was a common mechanism for this, but it required native code and a separate integration workflow.
 
-FFM cung cấp API Java để thực hiện hai nhóm công việc:
+FFM provides a Java API for two categories of tasks:
 
-- **Foreign function**: gọi hàm nằm ngoài JVM (*downcall*) hoặc cho phép mã native gọi ngược vào Java (*upcall*).
-- **Foreign memory**: đọc và ghi vùng nhớ ngoài heap, chẳng hạn bộ đệm do thư viện native cấp phát hoặc dữ liệu ánh xạ từ file.
+- **Foreign function**: calling functions outside the JVM (*downcall*) or allowing native code to call back into Java (*upcall*).
+- **Foreign memory**: reading and writing off-heap memory, such as buffers allocated by a native library or file-mapped data.
 
-FFM được chuẩn hóa trong JDK 22 qua JEP 454. API chính thức nằm trong package `java.lang.foreign`. Với các dự án hiện đại, hãy học API này thay vì những API FFM thử nghiệm cũ thuộc module `jdk.incubator.foreign`.
+FFM was standardized in JDK 22 via JEP 454. The final API resides in the `java.lang.foreign` package. For modern projects, learn this API rather than older experimental FFM APIs from the `jdk.incubator.foreign` module.
 
-### Các khái niệm chính
+### Key Concepts
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `MemorySegment` | Đại diện cho một vùng nhớ liên tục, có thể nằm trong heap hoặc ngoài heap. |
-| `Arena` | Quản lý vòng đời vùng nhớ được cấp phát. Khi arena đóng, các segment gắn với arena đó không còn được truy cập. |
-| `MemoryLayout` / `ValueLayout` | Mô tả cấu trúc, kích thước và kiểu dữ liệu tại các vị trí trong vùng nhớ. |
-| `Linker` | Tạo liên kết giữa Java và hàm native theo calling convention của nền tảng. |
-| `SymbolLookup` | Tìm địa chỉ của hàm native trong các thư viện đã nạp hoặc trong lookup mặc định. |
-| `FunctionDescriptor` | Mô tả kiểu trả về và các tham số của hàm native. |
+| `MemorySegment` | Represents a contiguous region of memory, which may reside on-heap or off-heap. |
+| `Arena` | Manages the lifecycle of allocated memory. When the arena closes, segments tied to that arena can no longer be accessed. |
+| `MemoryLayout` / `ValueLayout` | Describes the structure, size, and data types at positions in memory. |
+| `Linker` | Creates links between Java and native functions according to the platform calling convention. |
+| `SymbolLookup` | Looks up the address of a native function in loaded libraries or in the default lookup. |
+| `FunctionDescriptor` | Describes the return type and parameters of a native function. |
 
-`Arena` giúp xác định rõ thời điểm giải phóng vùng nhớ. `MemorySegment` cung cấp các thao tác có kiểm tra phạm vi và vòng đời, nhờ vậy mã Java có thể quản lý bộ nhớ native có cấu trúc hơn. Tuy nhiên, gọi native code vẫn là một ranh giới tin cậy: khai báo sai chữ ký hàm hoặc truyền địa chỉ không hợp lệ vẫn có thể làm hỏng tiến trình.
+`Arena` helps define precisely when memory is released. `MemorySegment` provides bounds-checked and lifetime-checked operations, allowing Java code to manage native memory in a more structured way. However, calling native code remains a trust boundary: declaring an incorrect function signature or passing an invalid address can still crash the process.
 
-### Ví dụ: gọi hàm `strlen` của C
+### Example: Calling C's `strlen` Function
 
-Ví dụ sau gọi hàm `strlen` trong thư viện C tiêu chuẩn để lấy độ dài chuỗi UTF-8 đã cấp phát ngoài heap. Chữ ký `size_t` dùng `JAVA_LONG` trong ví dụ Linux/x64 này; kiểu layout cần khớp ABI của nền tảng thực tế.
+The following example calls the `strlen` function in the standard C library to obtain the length of a UTF-8 string allocated off-heap. The `size_t` signature uses `JAVA_LONG` in this Linux/x64 example; layout types must match the actual platform ABI.
 
 ```java
 import java.lang.foreign.Arena;
@@ -81,32 +81,32 @@ public class FfmDemo {
 }
 ```
 
-Các bước chính:
+Key steps:
 
-1. Lấy `Linker` của nền tảng và tìm symbol `strlen`.
-2. Mô tả hàm C bằng `FunctionDescriptor`: trả về số nguyên 64-bit trong ví dụ này và nhận một địa chỉ.
-3. Tạo `MethodHandle` bằng `downcallHandle`.
-4. Mở `Arena`, cấp phát chuỗi C có ký tự kết thúc null, gọi hàm native rồi đóng arena.
+1. Obtain the platform's `Linker` and look up the `strlen` symbol.
+2. Describe the C function using `FunctionDescriptor`: returns a 64-bit integer in this example and takes one address.
+3. Create a `MethodHandle` via `downcallHandle`.
+4. Open an `Arena`, allocate a null-terminated C string, invoke the native function, and close the arena.
 
-Khi chạy ứng dụng trên classpath, các thao tác như tạo downcall handle là restricted operations và cần cấp quyền native access. Ví dụ có thể chạy trên JDK hiện đại bằng:
+When running an application on the classpath, operations such as creating a downcall handle are restricted operations and require native access permission. The example can be run on a modern JDK with:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED FfmDemo.java
 ```
 
-Với ứng dụng dạng module, chỉ định tên module cần quyền native access thay vì cấp cho toàn bộ classpath. Hãy chỉ cấp quyền cho module thực sự cần gọi native code. Trên JDK 24 trở đi, native access không được bật sẽ phát cảnh báo theo mặc định khi thực hiện restricted operation; chính sách này được thiết kế để siết chặt hơn trong các bản JDK tương lai.
+For modular applications, specify the module name needing native access rather than granting it to the entire classpath. Grant access only to modules that genuinely need to call native code. Starting in JDK 24, unenabled native access emits a warning by default when performing a restricted operation; this policy is designed to tighten further in future JDK releases.
 
-FFM phù hợp khi cần tích hợp thư viện native hoặc quản lý vùng nhớ ngoài heap. Nó không tự động chuyển mọi thư viện JNI sang FFM và cũng không làm cho mọi thao tác native trở nên an toàn tuyệt đối. Cần hiểu ABI, quyền sở hữu bộ nhớ, vòng đời segment và hợp đồng của thư viện được gọi.
+FFM is suitable when integrating native libraries or managing off-heap memory. It does not automatically migrate every JNI library to FFM, nor does it make every native operation completely safe. You still need to understand the ABI, memory ownership, segment lifecycles, and the contract of the called library.
 
 ## 3. Unnamed Variables & Patterns – JEP 456
 
-### Bỏ tên khi giá trị không được sử dụng
+### Omitting Names When Values Are Unused
 
-Trong một số đoạn mã, Java yêu cầu khai báo biến vì cấu trúc cú pháp cần một biến, nhưng logic không cần đọc giá trị đó. Trước Java 22, lập trình viên thường đặt tên như `ignored`, `unused` hoặc `ignoredException`. Những tên này vẫn tạo ra một biến có thể được tham chiếu dù chương trình không cần đến nó.
+In certain code constructs, Java requires a variable declaration because the syntax demands one, even though the logic does not need to read that value. Before Java 22, developers commonly used names like `ignored`, `unused`, or `ignoredException`. Those names still created a variable that could be referenced even when the program did not need it.
 
-Java 22 cho phép dùng dấu gạch dưới `_` làm tên biến không định danh (*unnamed variable*) hoặc pattern không định danh (*unnamed pattern*). Vì `_` là từ khóa dành riêng, không thể dùng nó làm tên biến thông thường rồi đọc giá trị.
+Java 22 allows using the underscore `_` as an *unnamed variable* or *unnamed pattern*. Because `_` is a reserved keyword, it cannot be used as a regular variable name to read a value.
 
-Ví dụ, vòng lặp chỉ cần đếm số phần tử:
+For example, a loop that only counts elements:
 
 ```java
 int[] orderIds = {34, 45, 23, 27, 15};
@@ -119,9 +119,9 @@ for (int _ : orderIds) {
 System.out.println(total); // 5
 ```
 
-Biến vòng lặp được khai báo nhưng không có tên để sử dụng trong thân vòng lặp. Ý định bỏ qua từng giá trị được thể hiện trực tiếp trong mã.
+The loop variable is declared, but has no name to use inside the loop body. The intent to ignore each value is expressed directly in the code.
 
-Unnamed variables cũng hữu ích trong `catch`, lambda và try-with-resources:
+Unnamed variables are also useful in `catch`, lambdas, and try-with-resources:
 
 ```java
 try {
@@ -139,11 +139,11 @@ try (var _ = new java.io.FileReader("input.txt")) {
 }
 ```
 
-Trong ví dụ lambda, tham số đầu vào không cần thiết cho thân lambda. Trong try-with-resources, tài nguyên vẫn được đóng tự động khi thoát khối lệnh dù không cần tham chiếu tới biến tài nguyên. Đoạn try-with-resources là một mảnh mã trong phương thức có khai báo xử lý `IOException`.
+In the lambda example, the input parameter is unnecessary for the lambda body. In try-with-resources, the resource is still closed automatically upon exiting the block even without needing a reference to a resource variable. The try-with-resources snippet is a code fragment inside a method that declares handling for `IOException`.
 
-### Bỏ qua thành phần của record pattern
+### Ignoring Components of a Record Pattern
 
-Unnamed pattern giúp khớp một thành phần của record mà không tạo biến cho thành phần đó. Ví dụ sau chỉ cần tọa độ của `Point`, không cần màu của `ColoredPoint`:
+An unnamed pattern helps match a component of a record without creating a variable for that component. The following example only needs the coordinates of `Point`, not the color of `ColoredPoint`:
 
 ```java
 class PatternDemo {
@@ -159,9 +159,9 @@ class PatternDemo {
 }
 ```
 
-Pattern `ColoredPoint(Point point, _)` yêu cầu đối tượng khớp với record `ColoredPoint`, đồng thời khớp thành phần `point`. Thành phần `color` vẫn được kiểm tra theo cấu trúc record nhưng không tạo biến để sử dụng. Cách viết này làm rõ rằng màu sắc không tham gia vào phép tính.
+The pattern `ColoredPoint(Point point, _)` requires the object to match the `ColoredPoint` record while also matching the `point` component. The `color` component is still checked against the record structure, but no variable is created for use. This style makes it clear that color does not participate in the computation.
 
-Unnamed pattern cũng có thể dùng trong `switch` khi chỉ cần phân biệt kiểu mà không cần giá trị:
+Unnamed patterns can also be used in `switch` when only type discrimination is needed without the value:
 
 ```java
 sealed interface Employee permits Salaried, Freelancer {}
@@ -178,21 +178,21 @@ class EmployeeDemo {
 }
 ```
 
-### Khi nào nên dùng
+### When to Use
 
-- Dùng `_` khi biến được khai báo chỉ vì cú pháp yêu cầu và giá trị của nó không cần thiết.
-- Dùng unnamed pattern khi cần khớp cấu trúc hoặc kiểu của dữ liệu nhưng không cần giữ một thành phần để xử lý tiếp.
-- Giữ tên có ý nghĩa cho mọi giá trị sẽ được đọc, truyền tiếp hoặc dùng trong điều kiện. `_` không phải cách viết tắt cho một biến mà sau đó vẫn cần truy cập.
+- Use `_` when a variable is declared solely because syntax requires it and its value is unnecessary.
+- Use an unnamed pattern when matching the structure or type of data without needing to retain a component for further processing.
+- Keep meaningful names for any value that will be read, passed along, or used in conditions. `_` is not a shorthand for a variable you still intend to access later.
 
-Tính năng này đã là một phần chính thức của ngôn ngữ từ Java 22, vì vậy không cần `--enable-preview`.
+This feature is a final part of the language as of Java 22, so `--enable-preview` is not required.
 
 ## 4. Launch Multi-File Source-Code Programs – JEP 458
 
-### Chạy nhiều file nguồn trực tiếp
+### Running Multiple Source Files Directly
 
-Java đã hỗ trợ chạy một file nguồn trực tiếp bằng `java` từ JDK 11. JEP 458 mở rộng chế độ đó trong JDK 22 để launcher có thể tìm, biên dịch và nạp các file nguồn khác mà file chính phụ thuộc vào.
+Java has supported running a single source file directly with `java` since JDK 11. JEP 458 extends that mode in JDK 22 so the launcher can locate, compile, and load other source files that the main file depends on.
 
-Giả sử thư mục có cấu trúc:
+Suppose a directory has the following structure:
 
 ```text
 demo/
@@ -225,78 +225,78 @@ public class Main {
 }
 ```
 
-Chạy tại thư mục `demo`:
+Run from inside the `demo` directory:
 
 ```bash
 java Main.java
 ```
 
-Launcher nhận ra `Main.java` là file nguồn, biên dịch file chính cùng những file nguồn cần thiết mà nó tham chiếu, rồi chạy chương trình. Các file phụ phải nằm đúng đường dẫn tương ứng với package để launcher tìm được chúng.
+The launcher recognizes `Main.java` as a source file, compiles the main file along with the necessary referenced source files, and runs the program. Secondary files must reside at paths matching their packages so the launcher can locate them.
 
-Nếu chương trình dùng thư viện bên ngoài, hãy cung cấp JAR qua classpath:
+If the program uses external libraries, provide JARs via the classpath:
 
 ```bash
 java --class-path "lib/*" Main.java
 ```
 
-### Giới hạn và trường hợp sử dụng
+### Limitations and Use Cases
 
-Chế độ chạy nguồn nhiều file phù hợp để học Java, tạo ví dụ có nhiều lớp, thử API hoặc viết tiện ích nội bộ nhỏ. Nó giúp người học chia lớp ra nhiều file mà chưa cần thiết lập bước biên dịch thủ công.
+Multi-file source-code launch mode is well-suited for learning Java, creating multi-class examples, trying out APIs, or writing small internal utilities. It lets learners split classes across multiple files without needing to set up a manual compilation step yet.
 
-Đây vẫn là source-file mode của launcher. Với ứng dụng cần quản lý dependency, kiểm thử, đóng gói, xử lý annotation processor, cấu hình nhiều source set hoặc phát hành artifact, hãy tiếp tục dùng quy trình build phù hợp như Maven hoặc Gradle. Tính năng này không tự tìm và tải thư viện bên thứ ba; classpath hoặc module path vẫn phải được cấu hình.
+This remains the launcher's source-file mode. For applications requiring dependency management, testing, packaging, annotation processing, multiple source sets, or artifact publishing, continue using an appropriate build workflow such as Maven or Gradle. This feature does not automatically search for or download third-party libraries; the classpath or module path still must be configured.
 
 ## 5. Region Pinning for G1 – JEP 423
 
-### Vì sao cần pinning?
+### Why Is Pinning Needed?
 
-Garbage collector có thể di chuyển đối tượng trong heap để gom vùng nhớ trống. Tuy nhiên, khi mã native đang giữ con trỏ trực tiếp tới một mảng Java trong JNI critical region, JVM phải bảo đảm đối tượng được trỏ tới không bị di chuyển cho đến khi con trỏ được trả lại.
+A garbage collector can move objects on the heap to compact free memory. However, when native code holds a direct pointer to a Java array inside a JNI critical region, the JVM must guarantee that the pointed-to object is not moved until the pointer is released.
 
-JNI cung cấp các cặp hàm như `GetPrimitiveArrayCritical()` và `ReleasePrimitiveArrayCritical()` để lấy và giải phóng quyền truy cập này. Đoạn mã giữa hai lời gọi là critical region; mã native phải tuân thủ các giới hạn nghiêm ngặt và kết thúc vùng này sớm.
+JNI provides function pairs such as `GetPrimitiveArrayCritical()` and `ReleasePrimitiveArrayCritical()` to acquire and release this access. The code between the two calls is a critical region; native code must obey strict restrictions and exit this region promptly.
 
-Trước khi G1 hỗ trợ region pinning, việc giữ con trỏ trong critical region có thể buộc G1 trì hoãn hoạt động thu gom rác. JEP 423 cho phép G1 tiếp tục thu gom các vùng khác trong heap trong khi vẫn giữ những đối tượng cần thiết ở vị trí ổn định.
+Before G1 supported region pinning, holding a pointer inside a critical region could force G1 to delay garbage collection. JEP 423 lets G1 continue collecting other regions of the heap while keeping the necessary objects in stable locations.
 
-### Cách hoạt động và ảnh hưởng
+### How It Works and Its Impact
 
-G1 chia heap thành nhiều region. Khi JNI cần giữ một đối tượng không được di chuyển, G1 pin region chứa đối tượng đó. Trong lúc thu gom rác, G1 có thể tiếp tục xử lý các vùng phù hợp khác; vùng có đối tượng bị pin sẽ không được di chuyển theo cách làm mất hiệu lực con trỏ native.
+G1 divides the heap into many regions. When JNI needs to keep an object from moving, G1 pins the region containing that object. During garbage collection, G1 can continue processing other eligible regions; the region with pinned objects will not be evacuated in a way that invalidates native pointers.
 
-Điều này giúp giảm thời gian chờ và độ trễ trong ứng dụng có sử dụng JNI critical regions. Một số hệ quả cần hiểu:
+This helps reduce wait times and latency in applications using JNI critical regions. Several consequences to understand:
 
-- Đây là thay đổi bên trong G1, không phải API Java mà ứng dụng phải gọi.
-- Tính năng chỉ liên quan đến G1; không nên suy rộng hành vi này sang mọi garbage collector.
-- Đối tượng đang bị pin không thể được di chuyển trong lần thu gom tương ứng. Nhật ký GC hiện đại vẫn có thể ghi nhận `Evacuation Failure: Pinned`; vùng đó có thể được xem xét thu gom lại ở chu kỳ sau.
-- Mã JNI vẫn phải giải phóng con trỏ đúng cách và không được giữ critical region lâu. Region pinning không loại bỏ các ràng buộc của JNI.
+- This is an internal change in G1, not a Java API that applications call.
+- The feature applies only to G1; do not generalize this behavior to all garbage collectors.
+- Pinned objects cannot be moved during the corresponding collection. Modern GC logs may still record `Evacuation Failure: Pinned`; that region can be reconsidered for collection in a later cycle.
+- JNI code must still release pointers properly and must not hold critical regions for long. Region pinning does not remove JNI's constraints.
 
-Nếu đang phân tích độ trễ của ứng dụng dùng G1 và native code, có thể bật log GC để quan sát các sự kiện evacuation:
+If you are analyzing latency in an application using G1 and native code, you can enable GC logging to observe evacuation events:
 
 ```bash
 java -Xlog:gc -jar application.jar
 ```
 
-Không cần thêm cờ để bật region pinning. Khi JVM sử dụng G1, cơ chế này được áp dụng tự động cho những tình huống pinning phù hợp.
+No extra flag is needed to enable region pinning. When the JVM uses G1, this mechanism applies automatically in eligible pinning scenarios.
 
-## 6. Chọn tính năng phù hợp với công việc
+## 6. Choosing the Right Feature for the Job
 
-| Nhu cầu | Tính năng nên tìm hiểu | Lý do |
+| Need | Feature to Learn | Reason |
 |---|---|---|
-| Gọi thư viện C/C++, truy cập vùng nhớ native | FFM | Cung cấp API Java chính thức cho foreign functions và foreign memory. |
-| Viết vòng lặp, lambda hoặc pattern có dữ liệu không dùng | Unnamed Variables & Patterns | Giảm biến giả như `ignored` và thể hiện rõ phần dữ liệu bị bỏ qua. |
-| Chia ví dụ thành nhiều file nhưng muốn chạy nhanh | Multi-File Source-Code Launch | Launcher tự biên dịch các file nguồn phụ theo cấu trúc package. |
-| Phân tích độ trễ GC của ứng dụng dùng JNI với G1 | Region Pinning for G1 | Giải thích cách G1 xử lý đối tượng phải đứng yên trong critical region. |
+| Call C/C++ libraries, access native memory | FFM | Provides the official Java API for foreign functions and foreign memory. |
+| Write loops, lambdas, or patterns with unused data | Unnamed Variables & Patterns | Eliminates dummy variables like `ignored` and clearly expresses ignored data. |
+| Split an example into multiple files while running quickly | Multi-File Source-Code Launch | The launcher automatically compiles secondary source files following package structure. |
+| Analyze GC latency in apps using JNI with G1 | Region Pinning for G1 | Explains how G1 handles objects that must stay stationary during critical regions. |
 
-Hai tính năng ngôn ngữ và FFM là kiến thức có thể áp dụng trực tiếp trong mã nguồn. Multi-file launch là công cụ hỗ trợ quá trình phát triển. Region pinning quan trọng khi phân tích tương tác giữa JVM và native code; phần lớn ứng dụng Java thuần không cần cấu hình hay gọi trực tiếp tính năng này.
+The two language features and FFM are knowledge you can apply directly in source code. Multi-file launch is a tool supporting the development workflow. Region pinning matters when analyzing JVM and native code interaction; most pure-Java applications do not need to configure or directly invoke this feature.
 
-## 7. Tính tương thích và cách học trong JDK hiện đại
+## 7. Compatibility and Learning in Modern JDKs
 
-| Tính năng | Phiên bản đầu tiên | Cần bật preview? | Ghi chú khi dùng hiện nay |
+| Feature | First Version | Preview Required? | Notes for Current Use |
 |---|---:|---|---|
-| FFM API | Java 22 | Không | Dùng package `java.lang.foreign`; cấp native access cho module gọi restricted methods. |
-| Unnamed Variables & Patterns | Java 22 | Không | `_` là từ khóa dành riêng cho khai báo không định danh và unnamed pattern. |
-| Multi-File Source-Code Launch | Java 22 | Không | Dùng `java Main.java`; bảo đảm file nguồn phụ khớp cấu trúc package. |
-| G1 Region Pinning | Java 22 | Không | Cơ chế tự động của G1 khi xử lý JNI critical regions. |
+| FFM API | Java 22 | No | Uses package `java.lang.foreign`; grant native access to modules calling restricted methods. |
+| Unnamed Variables & Patterns | Java 22 | No | `_` is a reserved keyword for unnamed declarations and unnamed patterns. |
+| Multi-File Source-Code Launch | Java 22 | No | Use `java Main.java`; ensure secondary source files match package structure. |
+| G1 Region Pinning | Java 22 | No | Automatic G1 mechanism when handling JNI critical regions. |
 
-Khi đọc tài liệu Java 22, cần phân biệt các tính năng chính thức trong bài với những đề xuất khác từng xuất hiện ở dạng preview hoặc incubator trong cùng bản phát hành. Bốn nội dung ở đây đã có trạng thái chính thức từ Java 22 và tiếp tục được tài liệu JDK hiện đại mô tả. Đối với dự án mới, hãy dùng phiên bản JDK còn được hỗ trợ và kiểm tra tài liệu đúng phiên bản đó, nhất là khi tích hợp native code hoặc phụ thuộc vào hành vi của garbage collector.
+When reading Java 22 documentation, distinguish the final features in this lesson from other proposals that appeared as preview or incubator in the same release. The four items here achieved final status in Java 22 and continue to be documented in modern JDKs. For new projects, use a still-supported JDK version and check the documentation for that exact version, especially when integrating native code or relying on garbage collector behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 454 – Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [JEP 456 – Unnamed Variables & Patterns](https://openjdk.org/jeps/456)

@@ -1,62 +1,62 @@
-# Đọc Javadoc hiện hành và thông tin `Since` (Java 11)
+# Reading Current Javadoc and `Since` Information (Java 11)
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể tra cứu API Java từ nguồn chính thức, đọc chữ ký và hợp đồng sử dụng của phương thức, hiểu nhãn `Since`, phân biệt thời điểm API xuất hiện với thời điểm bị deprecated và xác nhận liệu API đang xem có dùng được trên Java 11 hay không.
+After this lesson, you will be able to look up Java APIs from official sources, read method signatures and usage contracts, interpret `Since` tags, distinguish when an API was introduced from when it was deprecated, and verify whether an API is available on Java 11.
 
-## 1. Chọn đúng tài liệu Javadoc
+## 1. Choosing the Right Javadoc Documentation
 
-**Javadoc** là công cụ sinh tài liệu từ chú thích mã Java và cũng là cách gọi tài liệu tham chiếu API. Tài liệu Java SE/JDK mô tả những gì người dùng API có thể dựa vào: chức năng, chữ ký, kiểu tham số và kết quả, ngoại lệ, điều kiện đặc biệt, tình trạng deprecated và phiên bản xuất hiện.
+**Javadoc** is both the tool that generates documentation from Java doc comments and the common name for the resulting API reference. Java SE/JDK documentation specifies what API consumers may rely on: functionality, signatures, parameter and return types, exceptions, special conditions, deprecation status, and the version in which it appeared.
 
-Luôn xác định **hai phiên bản**:
+Always identify **two versions**:
 
-- **Bản JDK mới nhất để cập nhật kiến thức:** [Java SE/JDK 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/) là bản hiện hành tại thời điểm 07/11/2026. Ở thời điểm khác, kiểm tra phiên bản phát hành mới nhất thay vì mặc định mãi là 27.
-- **Bản Java phải hỗ trợ:** [Java SE/JDK 11 API Specification](https://docs.oracle.com/en/java/javase/11/docs/api/) khi dự án có baseline Java 11. Đây là nguồn để đối chiếu tập API đã có ở Java 11.
+- **Latest JDK for staying current:** [Java SE/JDK 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/) is the current release as of 07/11/2026. At other dates, check the latest released version rather than assuming it is always 27.
+- **Target Java version to support:** [Java SE/JDK 11 API Specification](https://docs.oracle.com/en/java/javase/11/docs/api/) when a project has a Java 11 baseline. This is the source of truth for cross-checking APIs available in Java 11.
 
-Hai trang có mục đích khác nhau: tài liệu hiện hành cho biết API, cảnh báo và thay đổi mới; tài liệu Java 11 giúp kết luận API có mặt trong baseline Java 11. Một API tìm thấy trên Java 27 **chưa chắc** có thể biên dịch và chạy trên Java 11.
+These two sites serve different purposes: current docs show modern APIs, warnings, and recent changes; Java 11 docs confirm whether an API exists in a Java 11 baseline. An API found in Java 27 **is not guaranteed** to compile and run on Java 11.
 
-Kiểm tra môi trường bằng:
+Check your local environment with:
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-Cũng cần xem phiên bản Java được cấu hình trong Maven/Gradle và JDK chạy thật ở môi trường triển khai. JDK dùng để biên dịch, mức tương thích của chương trình và JDK chạy ứng dụng có thể khác nhau.
+Also check the Java version configured in Maven/Gradle and the JDK actually running in your deployment environment. The JDK used to compile, the program's compatibility target, and the runtime JDK may all differ.
 
-## 2. Cách đọc một trang API chính thức
+## 2. How to Read an Official API Page
 
-Ví dụ cần hiểu `String.isBlank()`:
+Suppose you need to understand `String.isBlank()`:
 
-1. Tại trang API của phiên bản cần tra, sử dụng ô **Search** để tìm `java.lang.String`; hoặc đi theo **module `java.base` → package `java.lang` → class `String`**. Tên đầy đủ gồm package giúp tránh nhầm các lớp trùng tên.
-2. Ở đầu trang lớp, đọc mô tả, quan hệ kế thừa, các interface liên quan và mục `Since` của **lớp**.
-3. Tại **Method Summary**, tìm `isBlank()` rồi mở **Method Details**. Nếu có overload, xác định đúng **danh sách tham số**: `Files.readString(Path)` và `Files.readString(Path, Charset)` là hai chữ ký khác nhau.
-4. Xem chữ ký chính xác: phạm vi truy cập, `static` hay phương thức instance, kiểu trả về, generic, tham số và `throws`.
-5. Đọc mô tả hành vi, điều kiện biên, `Parameters`, `Returns`, `Throws`, `Since`, `See Also`; để ý **Deprecated**, **For Removal**, **Preview** hoặc **Incubating** nếu có.
-6. Đối chiếu với Javadoc Java 11 nếu sản phẩm phải hỗ trợ Java 11; xác nhận bằng chương trình nhỏ và trình biên dịch.
+1. On the API site for the target version, use the **Search** box to find `java.lang.String`; or navigate via **module `java.base` → package `java.lang` → class `String`**. Full package-qualified names prevent confusing similarly named classes.
+2. At the top of the class page, read the description, inheritance hierarchy, implemented interfaces, and the **class** `Since` tag.
+3. In **Method Summary**, find `isBlank()` and open **Method Details**. If overloads exist, verify the exact **parameter list**: `Files.readString(Path)` and `Files.readString(Path, Charset)` are two distinct signatures.
+4. Inspect the exact signature: access modifier, `static` vs. instance method, return type, generics, parameters, and `throws` clause.
+5. Read the behavior description, boundary conditions, `Parameters`, `Returns`, `Throws`, `Since`, and `See Also`; watch for **Deprecated**, **For Removal**, **Preview**, or **Incubating** notices if present.
+6. Cross-check against Java 11 Javadoc if your product must support Java 11; verify with a minimal program and the compiler.
 
-| Phần trong Javadoc | Câu hỏi phải trả lời |
+| Javadoc Section | Question It Must Answer |
 | --- | --- |
-| **Description / Method Details** | API làm gì, xử lý đầu vào và các trường hợp đặc biệt như thế nào? |
-| **Parameters / Returns** | Tham số, kết quả có kiểu gì? `null` có được cho phép không? |
-| **Throws** | Ngoại lệ nào có thể xuất hiện, ngoại lệ checked nào phải xử lý/khai báo? |
-| **Since** | Phần tử được đưa vào đặc tả API từ bản nào? |
-| **Deprecated / For Removal** | Còn nên dùng API này không? Có API thay thế hoặc kế hoạch loại bỏ không? |
-| **API Note** | Ghi chú dành cho người dùng, cách áp dụng hợp lý. |
-| **Implementation Requirements / Notes** | Các yêu cầu hoặc ghi chú riêng về triển khai, không thay thế mô tả hợp đồng API. |
-| **See Also** | Các API và hướng dẫn liên quan cần tìm tiếp. |
+| **Description / Method Details** | What does the API do, and how does it handle inputs and special cases? |
+| **Parameters / Returns** | What types are parameters and return values? Is `null` allowed? |
+| **Throws** | Which exceptions can occur, and which checked exceptions must be handled or declared? |
+| **Since** | In which specification version was this element added to the API? |
+| **Deprecated / For Removal** | Should this API still be used? Is there a replacement or planned removal? |
+| **API Note** | Notes for consumers on appropriate usage. |
+| **Implementation Requirements / Notes** | Implementation-specific requirements or notes; do not replace the API contract description. |
+| **See Also** | Related APIs and guides to explore next. |
 
-**Một ví dụ đọc ngữ nghĩa:** `String.isBlank()` trả `true` nếu chuỗi rỗng hoặc chỉ gồm các ký tự khoảng trắng theo `Character.isWhitespace`. Trong khi đó `String.isEmpty()` chỉ trả `true` khi độ dài chuỗi bằng 0. Vì vậy `" ".isBlank()` là `true` còn `" ".isEmpty()` là `false`. Đọc `Returns` sẽ tránh suy đoán sai từ tên phương thức.
+**Semantic reading example:** `String.isBlank()` returns `true` if the string is empty or contains only whitespace characters according to `Character.isWhitespace`. Meanwhile, `String.isEmpty()` returns `true` only when the string length is 0. Thus `" ".isBlank()` is `true` whereas `" ".isEmpty()` is `false`. Reading `Returns` prevents making wrong guesses from method names alone.
 
-## 3. Hiểu đúng `Since` và `@since`
+## 3. Understanding `Since` and `@since` Correctly
 
-Trong mã nguồn Java, chú thích tài liệu `@since` được công cụ Javadoc hiển thị thành **Since**. Với API nền tảng Java, nhãn này chỉ **phiên bản đặc tả Java lần đầu có phần tử API đó**; nó không nhất thiết là thời điểm một bản triển khai thử nghiệm nội bộ được tạo ra.
+In Java source code, the `@since` doc tag is rendered as **Since** by the Javadoc tool. For Java platform APIs, this label indicates **the Java specification version in which that API element first appeared**; it does not necessarily represent when an internal prototype was created.
 
-Ví dụ cú pháp trong một thư viện tự viết:
+Syntax example in a custom library:
 
 ~~~java
 /**
- * Chuẩn hóa chuỗi đầu vào.
+ * Normalizes an input string.
  *
  * @since 2.1
  */
@@ -65,35 +65,35 @@ public static String normalize(String text) {
 }
 ~~~
 
-Đây chỉ là **đoạn minh họa phương thức**, chưa phải chương trình độc lập. `2.1` ở ví dụ chỉ phiên bản của thư viện giả định, không phải Java 2.1. Với các thư viện ngoài JDK, phải xem tài liệu đúng **phiên bản dependency** để hiểu quy ước `@since`.
+This is only a **method snippet**, not a standalone program. `2.1` in this example denotes the version of a hypothetical library, not Java 2.1. For third-party libraries outside the JDK, consult the documentation for the **exact dependency version** to understand its `@since` convention.
 
-Năm quy tắc đọc `Since`:
+Five rules for reading `Since`:
 
-1. **`Since: 11` nghĩa là API được giới thiệu từ Java 11**, không phải API chỉ hoạt động trên Java 11. Ở các bản sau, API có thể tiếp tục được duy trì, deprecated hoặc trong trường hợp đặc biệt bị loại bỏ; hãy xem tài liệu mới.
-2. **Đọc nhãn của chính thành viên đang gọi.** Lớp có thể rất cũ nhưng phương thức mới được bổ sung. Không dùng `Since` ở đầu lớp để kết luận mọi phương thức đều có từ cùng phiên bản.
-3. **Không thấy nhãn `Since` không đủ chứng minh API ra mắt từ rất sớm.** Thành viên được thêm cùng lúc với lớp thường không có nhãn riêng; mặt khác tài liệu cũng có thể thiếu thẻ hoặc được tạo với tùy chọn ẩn. Khi quan trọng, đối chiếu trực tiếp trang của bản Java đích.
-4. **`@since` khác `@Deprecated(since = "...")`:** thẻ Javadoc `@since` ghi phiên bản được thêm vào API; tham số `since` của annotation `@Deprecated` ghi phiên bản bắt đầu bị deprecated. `forRemoval = true` là ý định loại bỏ trong tương lai, không nói rõ chính xác bản nào sẽ xóa.
-5. **`Since` không bảo đảm tính phù hợp với bài toán.** Cần xem thêm ngoại lệ, ngữ nghĩa, trạng thái deprecated, yêu cầu module, khả năng hỗ trợ của nền tảng và API đang được khuyến nghị.
+1. **`Since: 11` means the API was introduced in Java 11**, not that it only works on Java 11. In later releases, the API may continue to be maintained, become deprecated, or in special cases be removed; always check newer documentation.
+2. **Read the tag on the specific member you are calling.** A class may be very old while a method was added much later. Never use the class-level `Since` at the top to assume every method originated in that same version.
+3. **The absence of a `Since` tag alone does not prove an API existed from the very beginning.** Members introduced alongside the class typically omit a separate tag; additionally, documentation might omit tags or be generated with tags hidden. When certainty matters, check the target Java version's page directly.
+4. **`@since` differs from `@Deprecated(since = "...")`:** the `@since` Javadoc tag records when the API was added; the `since` attribute of `@Deprecated` records when deprecation began. `forRemoval = true` indicates intent to remove in the future without specifying the exact removal release.
+5. **`Since` does not guarantee suitability for your task.** You still must check exceptions, semantics, deprecation status, module requirements, platform support, and currently recommended APIs.
 
-### Các ví dụ có thể tự kiểm tra
+### Examples You Can Verify Yourself
 
-| API/thành viên | `Since` | Có trong Java 11? |
+| API / Member | `Since` | Present in Java 11? |
 | --- | --- | --- |
-| `String.isBlank()` | 11 | Có; kiểm tra chuỗi trắng theo `Character.isWhitespace`. |
-| `String.strip()` và `String.repeat(int)` | 11 | Có. |
-| `Optional.isEmpty()` | 11 | Có; `Optional` là lớp được giới thiệu trước Java 11. |
-| `Files.readString(Path)` | 11 | Có; đọc toàn bộ tệp với UTF-8, có thể ném `IOException`. |
-| `java.net.http.HttpClient` | 11 | Có; HTTP Client chuẩn được giới thiệu ở Java 11. |
-| `String.stripIndent()` | 15 | **Không** có trong Java 11. |
-| `List.getFirst()` | 21 | **Không** có trong Java 11. |
+| `String.isBlank()` | 11 | Yes; checks for whitespace strings per `Character.isWhitespace`. |
+| `String.strip()` and `String.repeat(int)` | 11 | Yes. |
+| `Optional.isEmpty()` | 11 | Yes; `Optional` itself was introduced prior to Java 11. |
+| `Files.readString(Path)` | 11 | Yes; reads the entire file as UTF-8, may throw `IOException`. |
+| `java.net.http.HttpClient` | 11 | Yes; standard HTTP Client introduced in Java 11. |
+| `String.stripIndent()` | 15 | **No**, not present in Java 11. |
+| `List.getFirst()` | 21 | **No**, not present in Java 11. |
 
-Các trường hợp đặc biệt đáng chú ý: lớp `Files` có từ Java 7, còn phương thức `Files.readString(Path)` chỉ được thêm ở Java 11; `String` đã có từ lâu, nhưng `String.isBlank()` mới có từ Java 11. Đó là lý do phải tìm **đúng thành viên và overload**.
+Notable edge cases: the `Files` class has existed since Java 7, yet `Files.readString(Path)` was only added in Java 11; `String` has existed since the start, yet `String.isBlank()` arrived in Java 11. That is why you must verify the **exact member and overload**.
 
-Tài liệu kiểm chứng: [String Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html), [Optional Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Optional.html), [Files Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html), [HttpClient Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html), [List Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html).
+Verification links: [String Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html), [Optional Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Optional.html), [Files Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html), [HttpClient Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html), [List Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html).
 
-## 4. Thực hành với ví dụ Java 11 biên dịch được
+## 4. Hands-On with a Compilable Java 11 Example
 
-Tạo tệp **ApiSinceDemo.java**:
+Create **`ApiSinceDemo.java`**:
 
 ~~~java
 import java.util.Optional;
@@ -108,16 +108,16 @@ public class ApiSinceDemo {
 }
 ~~~
 
-Đây là **chương trình Java hoàn chỉnh**, không cần thư viện ngoài, tệp dữ liệu hoặc mạng. Cả bốn phương thức đều được ghi `Since: 11` trong Javadoc.
+This is a **complete Java program**, requiring no external libraries, data files, or network access. All four methods carry `Since: 11` in Javadoc.
 
-Biên dịch và chạy trên JDK 11 hoặc JDK mới hơn có hỗ trợ target Java 11:
+Compile and run on JDK 11 or a newer JDK supporting the Java 11 target:
 
 ~~~bash
 javac --release 11 ApiSinceDemo.java
 java ApiSinceDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 true
@@ -126,11 +126,11 @@ Javadoc
 true
 ~~~
 
-Lý do: chuỗi chỉ chứa dấu cách và tab nên `isBlank()` là `true`; `repeat(2)` ghép hai bản sao không tự chèn dấu cách; `strip()` bỏ khoảng trắng ở hai đầu; `Optional.empty()` không chứa giá trị nên `isEmpty()` trả `true`.
+Reasoning: the string contains only spaces and a tab, so `isBlank()` is `true`; `repeat(2)` concatenates two copies without inserting a space; `strip()` removes whitespace from both ends; `Optional.empty()` holds no value, so `isEmpty()` returns `true`.
 
-**Tại sao cần `--release 11`?** Trên JDK mới, `javac --release 11` kiểm tra nguồn và tập API công khai của bản Java 11, đồng thời tạo mã đích tương ứng. Chỉ đặt `-source 11` hoặc `-target 11` không bảo đảm rằng bạn không vô tình gọi phương thức được thêm sau Java 11. Xác nhận thêm bằng chạy thử trên runtime Java 11 nếu đó là môi trường phải hỗ trợ.
+**Why is `--release 11` needed?** On newer JDKs, `javac --release 11` checks source code against the Java 11 public API set while emitting compatible target bytecode. Setting only `-source 11` or `-target 11` does not prevent accidentally calling methods added after Java 11. Verify further by running tests on an actual Java 11 runtime if that is your supported environment.
 
-Thử một ví dụ **không tương thích Java 11**:
+Try an example **incompatible with Java 11**:
 
 ~~~java
 public class TooNewFor11 {
@@ -140,50 +140,50 @@ public class TooNewFor11 {
 }
 ~~~
 
-`String.stripIndent()` có `Since: 15`. Chạy `javac --release 11 TooNewFor11.java` trên JDK hỗ trợ `--release 11` sẽ báo không tìm được phương thức `stripIndent()` theo bộ API Java 11. Đây là lỗi **tương thích API**, không đơn thuần là cú pháp. Khi cần Java 11, tìm phương án thay thế thực sự đáp ứng cùng **ngữ nghĩa**, không hoán đổi hai phương thức có tên giống nhau một cách máy móc.
+`String.stripIndent()` has `Since: 15`. Running `javac --release 11 TooNewFor11.java` on a JDK supporting `--release 11` reports that `stripIndent()` cannot be found in the Java 11 API. This is an **API compatibility** error, not merely a syntax issue. When Java 11 is required, find an alternative that genuinely matches the **same semantics** rather than mechanically swapping similarly named methods.
 
-## 5. Quy trình ra quyết định thực tế: `Files.readString(Path)`
+## 5. Practical Decision Workflow: `Files.readString(Path)`
 
-Bài toán: ứng dụng Java 11 cần đọc toàn bộ một tệp cấu hình nhỏ thành chuỗi. Mở trang `java.nio.file.Files` của Javadoc Java 11, tìm đúng overload `readString(Path)` và ghi lại:
+Scenario: a Java 11 application needs to read an entire small configuration file as a string. Open `java.nio.file.Files` in the Java 11 Javadoc, locate the exact `readString(Path)` overload, and note:
 
-- **Chữ ký:** `public static String readString(Path path) throws IOException`. Đầu vào là `Path`; kết quả là `String`; mã gọi phải xử lý hoặc khai báo `IOException`.
-- **Hành vi:** đọc toàn bộ tệp, giải mã UTF-8 khi dùng overload một tham số; có overload `readString(Path, Charset)` khi cần chỉ định charset.
-- **Giới hạn:** tài liệu khuyến cáo dùng với tệp có kích thước phù hợp để đọc toàn bộ vào bộ nhớ; đối với tệp lớn, cân nhắc API đọc dòng/stream và đóng tài nguyên đúng cách.
-- **Phiên bản:** `Since: 11` ở **phương thức**, dù lớp `Files` đã tồn tại trước đó.
-- **Kết luận:** dùng được nếu baseline là Java 11+, tệp phù hợp về kích thước và có xử lý lỗi I/O. Nếu phải chạy Java 8, API này không tồn tại: cần thiết kế lại cách đọc bằng API có trong Java 8.
+- **Signature:** `public static String readString(Path path) throws IOException`. Input is `Path`; output is `String`; callers must handle or declare `IOException`.
+- **Behavior:** reads the entire file and decodes using UTF-8 with the single-parameter overload; a `readString(Path, Charset)` overload exists when specifying another charset.
+- **Limitations:** documentation advises using it for files sized appropriately to fit entirely in memory; for large files, prefer line/stream reading APIs and close resources properly.
+- **Version:** `Since: 11` on the **method**, even though the `Files` class existed earlier.
+- **Conclusion:** usable if your baseline is Java 11+, the file size is appropriate, and I/O errors are handled. If you must run on Java 8, this API does not exist: redesign the file read using APIs available in Java 8.
 
-Đây là cách biến Javadoc thành quyết định kỹ thuật: phải kiểm tra **chữ ký + ngữ nghĩa + ngoại lệ + giới hạn + phiên bản**, không chỉ nhìn tên phương thức hay một dòng `Since`.
+This is how Javadoc turns into an engineering decision: check **signature + semantics + exceptions + limitations + version**, rather than just glancing at a method name or a single `Since` line.
 
-## 6. Cập nhật kiến thức mà không lệ thuộc API lỗi thời
+## 6. Staying Current Without Depending on Obsolete APIs
 
-- Mở **Javadoc hiện hành** để kiểm tra API có còn được hỗ trợ, bị đánh dấu **Deprecated/For Removal** hay không; đọc gợi ý thay thế và **Release Notes/Migration Guide** khi chuẩn bị nâng JDK. Không mặc định rằng API từng tồn tại sẽ mãi tồn tại.
-- Với ứng dụng Java 11, luôn tra Javadoc **Java 11** và thử `javac --release 11`. API mới xuất hiện trong bản hiện hành nhưng có `Since` lớn hơn 11 không đáp ứng mục tiêu tương thích.
-- Phân biệt API Java SE công khai như `java.base` và `java.net.http` với API triển khai riêng hoặc package nội bộ như `jdk.internal.*`. Tránh phụ thuộc vào API nội bộ; các tính năng đánh dấu **Preview/Incubating** có điều kiện khác API ổn định.
-- `Since: 11` chỉ phiên bản nền tảng, không phải số bản vá `11.0.x`. Thông tin về sửa lỗi, bảo mật và thay đổi của từng bản cập nhật nằm trong release notes tương ứng.
-- Với thư viện ngoài JDK, tra **đúng phiên bản thư viện** đang khai báo trong dự án. `@since` ở tài liệu thư viện nói về phiên bản của thư viện theo quy ước tác giả, không tự động nói về Java.
-- Một trang tài liệu không hiển thị `Since` hoặc ghi mô tả thiếu rõ ràng không nên trở thành cơ sở để đoán. Hãy tra Javadoc của bản mục tiêu và kiểm chứng bằng mã tối thiểu trước khi đưa vào hệ thống.
+- Open **current Javadoc** to check whether an API is still supported or marked **Deprecated/For Removal**; read suggested replacements and **Release Notes/Migration Guides** before upgrading your JDK. Never assume an existing API will remain available forever.
+- For Java 11 applications, always check **Java 11** Javadoc and verify with `javac --release 11`. APIs present in current releases with `Since` greater than 11 do not satisfy compatibility goals.
+- Distinguish public Java SE APIs such as `java.base` and `java.net.http` from vendor-specific implementation APIs or internal packages like `jdk.internal.*`. Avoid relying on internal APIs; features marked **Preview/Incubating** carry different stability guarantees than standard APIs.
+- `Since: 11` identifies the platform feature release, not patch numbers like `11.0.x`. Bug fixes, security patches, and update-specific changes appear in the corresponding update release notes.
+- For third-party libraries, consult the **exact library version** declared in your project. `@since` in library docs refers to the library's versioning convention, not Java's.
+- A documentation page missing a `Since` tag or having unclear wording should never be a basis for guessing. Check the target version's Javadoc and verify with a minimal test before adopting it in production.
 
-## 7. Bài tự kiểm tra kèm đáp án
+## 7. Self-Check Questions with Answers
 
-**Câu 1.** Dự án chạy Java 11 nhưng một ví dụ ở tài liệu JDK 27 sử dụng `List.getFirst()`. Có dùng ngay được không?
+**Question 1.** A project runs on Java 11, but an example in JDK 27 documentation uses `List.getFirst()`. Can it be used directly?
 
-**Đáp án:** Không. `List.getFirst()` có `Since: 21`, nên không nằm trong API Java 11. Chọn thao tác tương thích Java 11 và xem kỹ cách xử lý danh sách rỗng; chạy kiểm tra `javac --release 11`.
+**Answer:** No. `List.getFirst()` has `Since: 21`, so it is not in the Java 11 API. Pick a Java 11-compatible operation, handle empty lists carefully, and verify with `javac --release 11`.
 
-**Câu 2.** Lớp `Files` có `Since: 1.7`. Có suy ra `Files.readString(Path)` chạy trên Java 8 không?
+**Question 2.** The `Files` class has `Since: 1.7`. Can we infer that `Files.readString(Path)` runs on Java 8?
 
-**Đáp án:** Không. Thành viên `Files.readString(Path)` có `Since: 11`. Cần so sánh phiên bản ở **phương thức**, không chỉ lớp.
+**Answer:** No. The member `Files.readString(Path)` has `Since: 11`. Versions must be compared at the **method** level, not only at the class level.
 
-**Câu 3.** Nếu một API có `@since 11` và `@Deprecated(since = "25", forRemoval = true)` thì có mâu thuẫn không?
+**Question 3.** Is there a contradiction if an API has `@since 11` and `@Deprecated(since = "25", forRemoval = true)`?
 
-**Đáp án:** Không. Đây là tình huống **giả định**: API được thêm ở Java 11, bắt đầu deprecated ở Java 25, đồng thời có ý định loại bỏ sau đó. Phải đọc lý do và phương án thay thế; `forRemoval` không cam kết bản loại bỏ chính xác.
+**Answer:** No. In this **hypothetical** scenario, the API was added in Java 11, deprecated starting in Java 25, and marked with intent for future removal. Read the rationale and replacement; `forRemoval` does not specify the exact removal version.
 
-**Tiêu chí hoàn thành bài:** Với một phương thức chưa biết, bạn tìm được tên đầy đủ, đúng overload, chữ ký, `Parameters/Returns/Throws`, `Since` ở cấp phù hợp, tình trạng deprecated/preview, phiên bản Java cần hỗ trợ, và kiểm chứng được qua `javac --release 11`.
+**Lesson completion criterion:** For an unfamiliar method, you can locate its fully qualified name, exact overload, signature, `Parameters/Returns/Throws`, member-level `Since`, deprecation/preview status, supported Java version, and verify it with `javac --release 11`.
 
-## Tài liệu chính thức
+## Official References
 
-- [Java SE/JDK 27 API Specification (hiện hành ngày 07/11/2026)](https://docs.oracle.com/en/java/javase/27/docs/api/)
+- [Java SE/JDK 27 API Specification (current as of 07/11/2026)](https://docs.oracle.com/en/java/javase/27/docs/api/)
 - [Java SE/JDK 11 API Specification](https://docs.oracle.com/en/java/javase/11/docs/api/)
-- [Đặc tả tài liệu `@since` trong Javadoc](https://docs.oracle.com/en/java/javase/22/docs/specs/javadoc/doc-comment-spec.html)
-- [`javac` và tùy chọn `--release`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html)
-- [`@Deprecated`, `since` và `forRemoval`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Deprecated.html)
+- [Javadoc `@since` Specification](https://docs.oracle.com/en/java/javase/22/docs/specs/javadoc/doc-comment-spec.html)
+- [`javac` and the `--release` option](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html)
+- [`@Deprecated`, `since`, and `forRemoval`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Deprecated.html)
 - [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html)

@@ -1,24 +1,24 @@
-# Thứ tự List và giới hạn bảo đảm thứ tự của Set, Map
+# List Ordering and Ordering Guarantees of Set and Map
 
-## 1. Thứ tự là một phần của hợp đồng kiểu dữ liệu
+## 1. Ordering Is Part of the Data Type Contract
 
-Các collection trong Java không có cùng một cam kết về thứ tự lặp qua phần tử.
+Collections in Java do not share the same guarantee regarding iteration order over elements.
 
-- **List** biểu diễn một dãy có thứ tự. Mỗi phần tử có vị trí, truy cập được bằng chỉ số và có thể xuất hiện nhiều lần.
-- **Set** biểu diễn tập hợp phần tử không trùng lặp. Interface `Set` không cam kết một thứ tự lặp chung cho mọi implementation.
-- **Map** ánh xạ key sang value. Interface `Map` không cam kết thứ tự lặp chung cho các key, value hoặc entry; thứ tự phụ thuộc implementation cụ thể.
+- **List** represents an ordered sequence. Each element has a position, can be accessed by index, and can appear multiple times.
+- **Set** represents a collection of unique elements. The `Set` interface does not guarantee a common iteration order across all implementations.
+- **Map** maps keys to values. The `Map` interface does not guarantee a common iteration order for keys, values, or entries; ordering depends on the concrete implementation.
 
-Cần phân biệt ba khái niệm:
+Three concepts should be distinguished:
 
-1. **Encounter order:** thứ tự mà iterator hoặc thao tác duyệt collection đưa phần tử ra.
-2. **Insertion order:** thứ tự các phần tử hoặc key được thêm lần đầu.
-3. **Sorted order:** thứ tự được xác định bởi thứ tự tự nhiên hoặc một `Comparator`.
+1. **Encounter order:** the order in which an iterator or traversal operation yields elements.
+2. **Insertion order:** the order in which elements or keys were first added.
+3. **Sorted order:** the order determined by natural ordering or a `Comparator`.
 
-Một collection có thể giữ thứ tự thêm vào, sắp xếp theo comparator hoặc không đưa ra bất kỳ bảo đảm thứ tự nào. Không suy luận thứ tự chỉ từ kết quả một lần chạy.
+A collection may preserve insertion order, sort via a comparator, or offer no ordering guarantee at all. Do not infer ordering merely from the output of a single run.
 
-## 2. List: luôn có thứ tự theo vị trí
+## 2. List: Always Ordered by Position
 
-Hợp đồng của `List` xác định một dãy có thứ tự. Phần tử được truy cập bằng chỉ số từ 0 đến `size() - 1`; các thao tác thêm, xóa hoặc sắp xếp có thể làm thay đổi vị trí. List cho phép phần tử trùng lặp.
+The `List` contract defines an ordered sequence. Elements are accessed by index from 0 to `size() - 1`; adding, removing, or sorting operations can change positions. Lists allow duplicate elements.
 
 ```java
 List<String> colors = List.of("red", "blue", "red");
@@ -27,36 +27,36 @@ System.out.println(colors.get(0));
 System.out.println(colors);
 ```
 
-Kết quả:
+Output:
 
 ```text
 red
 [red, blue, red]
 ```
 
-`List.of` được bổ sung từ Java 9. Nó tạo list không sửa được, giữ nguyên thứ tự đối số truyền vào và cho phép phần tử trùng lặp; nó từ chối `null`. Tính không sửa được không làm mất thứ tự của List.
+`List.of` was added in Java 9. It creates an unmodifiable list, preserves the exact order of passed arguments, and permits duplicate elements; it rejects `null`. Unmodifiability does not eliminate List ordering.
 
-Các implementation phổ biến:
+Common implementations:
 
-- `ArrayList` giữ thứ tự theo chỉ số và thường phù hợp khi cần truy cập ngẫu nhiên nhanh.
-- `LinkedList` cũng giữ thứ tự theo vị trí, nhưng truy cập theo chỉ số phải đi qua các node.
-- `List.of` và `List.copyOf` tạo list không sửa được, giữ thứ tự phần tử theo nguồn hoặc đối số.
+- `ArrayList` maintains order by index and is generally suitable when fast random access is needed.
+- `LinkedList` also maintains positional order, though index access requires traversing nodes.
+- `List.of` and `List.copyOf` create unmodifiable lists preserving element order from the source or arguments.
 
-Khi cần sắp xếp, dùng `List.sort(comparator)` hoặc `Collections.sort(list, comparator)`. Phép sort của List là ổn định: các phần tử được comparator xem là bằng nhau giữ nguyên thứ tự tương đối trước khi sắp xếp. Việc gọi sort chủ động thay đổi thứ tự của list có thể sửa được.
+When sorting is needed, use `List.sort(comparator)` or `Collections.sort(list, comparator)`. List sorting is stable: elements considered equal by the comparator retain their relative order from before sorting. Calling sort actively changes the order of a mutable list.
 
-## 3. Set: interface không bảo đảm thứ tự chung
+## 3. Set: Interface Does Not Guarantee a General Order
 
-`Set` không cho phép hai phần tử bằng nhau theo quy tắc `equals` của Set cùng tồn tại. Tuy nhiên, interface này không quy định thứ tự lặp chung. Muốn có thứ tự cụ thể, phải chọn implementation có hợp đồng phù hợp.
+`Set` does not allow two elements equal under the Set's `equals` rule to coexist. However, this interface does not prescribe a general iteration order. To get a specific order, choose an implementation with an appropriate contract.
 
-### HashSet: không có thứ tự lặp được bảo đảm
+### HashSet: no guaranteed iteration order
 
-`HashSet` dùng bảng băm để lưu phần tử. Nó không bảo đảm thứ tự lặp; thứ tự có thể thay đổi khi cấu trúc bảng thay đổi, khi thêm/xóa phần tử hoặc giữa các lần chạy. Một kết quả có vẻ ổn định trong thử nghiệm không phải cam kết API.
+`HashSet` uses a hash table to store elements. It does not guarantee iteration order; the order may change when the table structure changes, when elements are added/removed, or across runs. Output that appears stable during testing is not an API guarantee.
 
-Dùng `HashSet` khi cần tập hợp không trùng lặp và không phụ thuộc thứ tự. Không viết test hoặc logic nghiệp vụ giả định phần tử đầu tiên của iterator là một giá trị cố định.
+Use `HashSet` when you need a deduplicated set and do not depend on ordering. Do not write tests or business logic assuming the first element of the iterator is a fixed value.
 
-### LinkedHashSet: giữ thứ tự thêm vào
+### LinkedHashSet: preserves insertion order
 
-`LinkedHashSet` duy trì thứ tự lặp theo thứ tự phần tử được thêm lần đầu. Khi thêm lại một phần tử đã có, phần tử đó không chuyển đến cuối. Nếu xóa phần tử rồi thêm lại, nó được thêm ở vị trí cuối của thứ tự mới.
+`LinkedHashSet` maintains iteration order according to the order elements were first added. Re-adding an existing element does not move it to the end. If an element is removed and then re-added, it is added at the end of the new order.
 
 ```java
 Set<String> names = new LinkedHashSet<>();
@@ -68,17 +68,17 @@ names.add("green");
 System.out.println(names);
 ```
 
-Kết quả:
+Output:
 
 ```text
 [blue, red, green]
 ```
 
-Dùng `LinkedHashSet` khi cần loại bỏ trùng lặp nhưng vẫn muốn duyệt theo thứ tự chèn.
+Use `LinkedHashSet` when you need to remove duplicates while still iterating in insertion order.
 
-### TreeSet: giữ thứ tự sắp xếp
+### TreeSet: maintains sorted order
 
-`TreeSet` duy trì phần tử theo thứ tự tự nhiên hoặc theo `Comparator` được cung cấp. Iterator duyệt theo thứ tự tăng dần của quy tắc đó.
+`TreeSet` maintains elements according to natural ordering or a provided `Comparator`. The iterator traverses in ascending order of that rule.
 
 ```java
 Set<String> names = new TreeSet<>(
@@ -88,35 +88,35 @@ Set<String> names = new TreeSet<>(
 System.out.println(names);
 ```
 
-Kết quả:
+Output:
 
 ```text
 [blue, green, red]
 ```
 
-Với `TreeSet`, kết quả `compare(a, b) == 0` được xem là hai phần tử trùng nhau theo thứ tự của set, kể cả khi `a.equals(b)` không trả về `true`. Comparator nên nhất quán với `equals` nếu muốn tuân thủ đầy đủ hợp đồng tổng quát của Set.
+With `TreeSet`, a result of `compare(a, b) == 0` treats two elements as duplicates according to the set's ordering, even if `a.equals(b)` does not return `true`. The Comparator should be consistent with `equals` if full compliance with the general `Set` contract is desired.
 
-### Các Set factory và implementation khác
+### Other Set factories and implementations
 
-- `Set.of` (Java 9) tạo set không sửa được, từ chối `null` và phần tử trùng lặp. Thứ tự lặp của set tạo bởi factory method không được bảo đảm.
-- `Set.copyOf` (Java 10) tạo set không sửa được; không nên dựa vào thứ tự lặp của kết quả.
-- `EnumSet` duyệt phần tử theo thứ tự khai báo của các hằng enum, không theo thứ tự thêm vào.
+- `Set.of` (Java 9) creates an unmodifiable set and rejects `null` and duplicate elements. Iteration order of sets created by the factory method is not guaranteed.
+- `Set.copyOf` (Java 10) creates an unmodifiable set; do not rely on the iteration order of the result.
+- `EnumSet` iterates elements in the declaration order of the enum constants, not insertion order.
 
-## 4. Map: thứ tự phụ thuộc implementation
+## 4. Map: Ordering Depends on Implementation
 
-`Map` không phải là một List các cặp key-value. Interface `Map` không cam kết thứ tự lặp chung. Thứ tự quan sát được qua `keySet()`, `values()` và `entrySet()` đi theo quy tắc lặp của map cụ thể.
+`Map` is not a List of key-value pairs. The `Map` interface does not guarantee a general iteration order. The order observed through `keySet()`, `values()`, and `entrySet()` follows the iteration rules of the specific map.
 
-### HashMap: không có thứ tự key được bảo đảm
+### HashMap: no guaranteed key order
 
-`HashMap` không cam kết thứ tự lặp của key hoặc entry. Không dựa vào thứ tự hiện ra khi in map, kể cả khi dữ liệu nhỏ hoặc thứ tự có vẻ không đổi qua vài lần chạy.
+`HashMap` does not guarantee iteration order of keys or entries. Do not rely on the order that appears when printing a map, even when data is small or the order seems unchanged across a few runs.
 
-Dùng `HashMap` khi cần tra cứu theo key và không cần thứ tự duyệt cụ thể.
+Use `HashMap` when key lookup is needed and no specific iteration order is required.
 
-### LinkedHashMap: thứ tự chèn hoặc thứ tự truy cập
+### LinkedHashMap: insertion order or access order
 
-Mặc định, `LinkedHashMap` giữ thứ tự key được chèn lần đầu. Cập nhật value của key đã tồn tại không làm key đó chuyển vị trí.
+By default, `LinkedHashMap` preserves the order in which keys were first inserted. Updating the value of an existing key does not change that key's position.
 
-Constructor có tham số `accessOrder = true` chuyển map sang chế độ thứ tự truy cập. Những lần truy cập phù hợp, chẳng hạn `get`, đưa entry được truy cập về cuối thứ tự. Chế độ này hữu ích khi xây dựng cache kiểu least-recently-used (LRU).
+The constructor with `accessOrder = true` switches the map to access-order mode. Eligible accesses, such as `get`, move the accessed entry to the end of the order. This mode is useful when building least-recently-used (LRU) caches.
 
 ```java
 Map<String, Integer> cache =
@@ -131,17 +131,17 @@ cache.get("A");
 System.out.println(cache.keySet());
 ```
 
-Kết quả:
+Output:
 
 ```text
 [B, C, A]
 ```
 
-Entry A được truy cập sau B và C nên chuyển về cuối. Nếu chỉ cần thứ tự chèn, dùng constructor mặc định của `LinkedHashMap`.
+Entry A was accessed after B and C, so it moved to the end. If only insertion order is needed, use the default constructor of `LinkedHashMap`.
 
-### TreeMap: sắp xếp theo key
+### TreeMap: sorted by key
 
-`TreeMap` duy trì các key theo thứ tự tự nhiên hoặc `Comparator`. Các view `keySet()` và `entrySet()` duyệt theo thứ tự key đó.
+`TreeMap` maintains keys according to natural ordering or a `Comparator`. The `keySet()` and `entrySet()` views iterate in that key order.
 
 ```java
 Map<String, Integer> scores = new TreeMap<>();
@@ -152,25 +152,25 @@ scores.put("second", 2);
 System.out.println(scores);
 ```
 
-Kết quả:
+Output:
 
 ```text
 {first=1, second=2, third=3}
 ```
 
-Tương tự `TreeSet`, comparator trả về 0 cho hai key khiến TreeMap xem chúng là cùng một vị trí key. Comparator không nhất quán với `equals` có thể khiến hành vi của map khác kỳ vọng thông thường của hợp đồng `Map`.
+Similar to `TreeSet`, a comparator returning 0 for two keys causes TreeMap to treat them as the same key slot. A comparator inconsistent with `equals` can cause map behavior to differ from typical expectations of the `Map` contract.
 
-### EnumMap và các factory method
+### EnumMap and factory methods
 
-- `EnumMap` duyệt key theo thứ tự khai báo của các hằng enum.
-- `Map.of` và `Map.ofEntries` (Java 9) tạo map không sửa được. Thứ tự lặp không được bảo đảm.
-- `Map.copyOf` (Java 10) tạo map không sửa được; thứ tự lặp của kết quả cũng không được bảo đảm.
+- `EnumMap` iterates keys in the declaration order of the enum constants.
+- `Map.of` and `Map.ofEntries` (Java 9) create unmodifiable maps. Iteration order is not guaranteed.
+- `Map.copyOf` (Java 10) creates an unmodifiable map; iteration order of the result is likewise not guaranteed.
 
-Không dùng `Map.of`, `Map.ofEntries` hoặc `Map.copyOf` khi logic cần thứ tự chèn hay thứ tự sắp xếp. Hãy chọn `LinkedHashMap` hoặc `TreeMap` theo yêu cầu.
+Do not use `Map.of`, `Map.ofEntries`, or `Map.copyOf` when business logic requires insertion order or sorted order. Choose `LinkedHashMap` or `TreeMap` as needed.
 
-## 5. Ví dụ tổng hợp có kết quả xác định
+## 5. Comprehensive Example with Deterministic Output
 
-Chương trình sau minh họa List, các Set và các Map có thứ tự cụ thể. Với `HashSet`, ví dụ chỉ kiểm tra số lượng và khả năng chứa phần tử; nó không in thứ tự iterator vì thứ tự đó không được bảo đảm.
+The following program demonstrates List, Sets, and Maps with concrete ordering. For `HashSet`, the example only checks size and membership; it does not print iterator order because that order is not guaranteed.
 
 ```java
 import java.util.HashSet;
@@ -223,14 +223,14 @@ public class CollectionOrderDemo {
 }
 ```
 
-Lưu mã nguồn trong `CollectionOrderDemo.java`, sau đó biên dịch và chạy với Java 17 trở lên:
+Save the source code in `CollectionOrderDemo.java`, then compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all CollectionOrderDemo.java
 java CollectionOrderDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 List = [red, blue, red]
@@ -243,17 +243,17 @@ TreeMap = {first=1, second=2, third=3}
 Access-order keys = [B, C, A]
 ```
 
-## 6. Sequenced Collections từ Java 21
+## 6. Sequenced Collections in Java 21
 
-Từ Java 21, Java bổ sung các interface `SequencedCollection`, `SequencedSet` và `SequencedMap` để mô tả collection có thứ tự gặp phần tử rõ ràng và cung cấp thao tác ở hai đầu.
+Since Java 21, Java has added the `SequencedCollection`, `SequencedSet`, and `SequencedMap` interfaces to describe collections with a well-defined encounter order and provide operations at both ends.
 
-Các interface này bổ sung những thao tác như:
+These interfaces add operations such as:
 
-- `getFirst()` và `getLast()` để đọc phần tử đầu/cuối.
-- `addFirst(...)` và `addLast(...)` ở các kiểu hỗ trợ thay đổi.
-- `reversed()` để lấy view theo chiều ngược của thứ tự gặp phần tử.
+- `getFirst()` and `getLast()` to read the first/last elements.
+- `addFirst(...)` and `addLast(...)` on types that support modification.
+- `reversed()` to obtain a view in the reverse of the encounter order.
 
-`List` là một `SequencedCollection`; `SequencedSet` mô tả Set có encounter order; `SequencedMap` mô tả Map có thứ tự và các view tương ứng. `LinkedHashSet` và `LinkedHashMap` triển khai các interface sequenced này trong Java 21 trở lên.
+`List` is a `SequencedCollection`; `SequencedSet` describes a Set with an encounter order; `SequencedMap` describes an ordered Map and its corresponding views. `LinkedHashSet` and `LinkedHashMap` implement these sequenced interfaces in Java 21 and later.
 
 ```java
 import java.util.LinkedHashSet;
@@ -273,14 +273,14 @@ public class SequencedCollectionsDemo {
 }
 ```
 
-Biên dịch với Java 21 trở lên:
+Compile with Java 21 or later:
 
 ```bash
 javac --release 21 -Xlint:all SequencedCollectionsDemo.java
 java SequencedCollectionsDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Ada
@@ -288,39 +288,39 @@ Linus
 [Linus, Grace, Ada]
 ```
 
-Sequenced Collections chuẩn hóa cách thao tác với đầu, cuối và view đảo thứ tự. Chúng không làm cho mọi Set hoặc Map bất kỳ tự nhiên có thứ tự; implementation vẫn phải cung cấp encounter order để triển khai hợp đồng sequenced.
+Sequenced Collections standardize how to operate on the front, back, and reversed view. They do not make any arbitrary Set or Map inherently ordered; an implementation must still provide an encounter order to implement the sequenced contract.
 
-## 7. Thứ tự trong Stream và khi nào cần kiểm soát nó
+## 7. Ordering in Streams and When to Control It
 
-Stream có thể mang encounter order từ nguồn dữ liệu. Stream tạo từ List thông thường có encounter order theo thứ tự List. Stream từ một nguồn không bảo đảm thứ tự, chẳng hạn HashSet, không tự tạo ra một thứ tự ổn định.
+A Stream can carry an encounter order from its data source. A Stream created from a typical List has an encounter order matching the List's order. A Stream from a source without guaranteed order, such as HashSet, does not create a stable order on its own.
 
-Với stream có encounter order, `forEachOrdered` yêu cầu xử lý theo thứ tự đó, kể cả khi pipeline chạy song song. `forEach` không cam kết giữ thứ tự encounter trong xử lý song song. Nếu thứ tự là yêu cầu nghiệp vụ, hãy chọn nguồn và terminal operation phù hợp thay vì dựa vào lịch chạy thread.
+For a stream with an encounter order, `forEachOrdered` requires processing in that order, even when the pipeline runs in parallel. `forEach` does not guarantee preserving encounter order during parallel processing. If ordering is a business requirement, choose an appropriate source and terminal operation instead of relying on thread scheduling.
 
-Nếu cần thứ tự cụ thể cho kết quả, có thể sắp xếp rõ ràng bằng `sorted()` hoặc `sorted(comparator)`. Sắp xếp stream tạo thứ tự cho các phần tử đi qua bước đó; nó không thay đổi collection nguồn.
+If a specific order is needed for the result, you can sort explicitly using `sorted()` or `sorted(comparator)`. Sorting a stream establishes order for elements passing through that step; it does not alter the source collection.
 
-## 8. Chọn implementation theo yêu cầu
+## 8. Choosing an Implementation by Requirement
 
-| Yêu cầu | Kiểu phù hợp | Bảo đảm |
+| Requirement | Suitable type | Guarantee |
 |---|---|---|
-| Dãy theo chỉ số, cho phép trùng lặp | `List` / `ArrayList` | Thứ tự vị trí |
-| Không trùng lặp, không cần thứ tự | `HashSet` | Không bảo đảm thứ tự lặp |
-| Không trùng lặp, giữ thứ tự thêm | `LinkedHashSet` | Thứ tự chèn |
-| Không trùng lặp, cần sắp xếp | `TreeSet` | Thứ tự tự nhiên/comparator |
-| Tra cứu key, không cần thứ tự | `HashMap` | Không bảo đảm thứ tự lặp |
-| Map giữ thứ tự thêm | `LinkedHashMap` | Thứ tự chèn |
-| Map giữ thứ tự truy cập | `LinkedHashMap` với `accessOrder=true` | Thứ tự truy cập |
-| Map sắp xếp theo key | `TreeMap` | Thứ tự key |
-| Key/phần tử là enum | `EnumMap` / `EnumSet` | Thứ tự khai báo enum |
+| Indexed sequence, duplicates allowed | `List` / `ArrayList` | Positional order |
+| No duplicates, no ordering needed | `HashSet` | No guaranteed iteration order |
+| No duplicates, preserve insertion order | `LinkedHashSet` | Insertion order |
+| No duplicates, sorting needed | `TreeSet` | Natural/comparator order |
+| Key lookup, no ordering needed | `HashMap` | No guaranteed iteration order |
+| Map preserving insertion order | `LinkedHashMap` | Insertion order |
+| Map preserving access order | `LinkedHashMap` with `accessOrder=true` | Access order |
+| Map sorted by key | `TreeMap` | Key order |
+| Keys/elements are enums | `EnumMap` / `EnumSet` | Enum declaration order |
 
-## 9. Checklist khi review mã nguồn
+## 9. Code Review Checklist
 
-1. Logic có thực sự phụ thuộc vào thứ tự duyệt không, hay chỉ cần membership/tra cứu?
-2. Nếu cần thứ tự, hợp đồng của interface hay implementation cụ thể bảo đảm điều đó?
-3. Có đang vô tình dựa vào thứ tự hiện tại của HashSet hoặc HashMap không?
-4. Yêu cầu là thứ tự chèn, thứ tự truy cập hay thứ tự sắp xếp?
-5. Với TreeSet/TreeMap, comparator có nhất quán với `equals` và có thứ tự tổng hợp lệ không?
-6. Factory method `Set.of` hoặc `Map.of` có bị dùng ở nơi cần thứ tự không?
-7. Stream có encounter order không và có cần `forEachOrdered` hoặc `sorted` không?
-8. Nếu dùng Sequenced Collections, môi trường chạy có Java 21 trở lên không?
+1. Does the logic genuinely depend on iteration order, or does it only need membership/lookup?
+2. If ordering is needed, does the contract of the interface or concrete implementation guarantee it?
+3. Is the code accidentally relying on the current output order of HashSet or HashMap?
+4. Is the requirement insertion order, access order, or sorted order?
+5. For TreeSet/TreeMap, is the comparator consistent with `equals` and does it define a valid total ordering?
+6. Are `Set.of` or `Map.of` factory methods being used where ordering is required?
+7. Does the Stream have an encounter order, and are `forEachOrdered` or `sorted` needed?
+8. If using Sequenced Collections, is the runtime environment Java 21 or later?
 
-Hãy dựa vào hợp đồng của interface và implementation đang dùng. List có thứ tự theo vị trí; Set và Map chỉ có thứ tự cụ thể khi implementation hoặc API được chọn cam kết điều đó.
+Rely on the contract of the interface and implementation in use. List has positional ordering; Set and Map only have a specific order when the chosen implementation or API guarantees it.

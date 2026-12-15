@@ -1,20 +1,20 @@
-# Khối lệnh sau mũi tên (`->`) và câu lệnh `yield` trong `switch` expression (Java 14+)
+# Statement Blocks After Arrows (`->`) and the `yield` Statement in `switch` Expressions (Java 14+)
 
-> Mục tiêu: biết khi nào dùng một biểu thức sau `->`, khi nào cần khối `{ ... }` và cách dùng `yield` để tạo giá trị của `switch` expression sau khi thực hiện nhiều câu lệnh. Nội dung tập trung vào cú pháp đã chính thức từ Java 14 và vẫn áp dụng trong Java hiện đại; ví dụ chạy bằng JDK 17 trở lên.
+> Goal: know when to use a single expression after `->`, when a block `{ ... }` is needed, and how to use `yield` to produce a `switch` expression's value after executing multiple statements. The content focuses on syntax standardized since Java 14 that still applies in modern Java; examples run on JDK 17 or later.
 
-## 1. Tại sao cần khối sau mũi tên?
+## 1. Why Are Blocks Needed After Arrows?
 
-`switch` có thể dùng như một **biểu thức** để tạo ra giá trị và gán cho biến, truyền vào hàm hoặc trả về từ phương thức. Với nhánh `case ... ->`, Java chỉ thực hiện vế phải của nhánh phù hợp; không có hiện tượng tự động chạy tiếp sang `case` sau (fall-through).
+`switch` can be used as an **expression** to produce a value and assign it to a variable, pass it to a function, or return it from a method. With a `case ... ->` branch, Java executes only the right-hand side of the matching branch; there is no automatic fall-through to the next `case`.
 
-Vế phải của một quy tắc `case ... ->` có ba dạng chính:
+The right-hand side of a `case ... ->` rule has three main forms:
 
-| Dạng | Cú pháp | Khi dùng trong `switch` expression |
+| Form | Syntax | When to use in a `switch` expression |
 |---|---|---|
-| **Biểu thức trực tiếp** | `case "A" -> 10;` | Kết quả của biểu thức chính là giá trị nhánh; không cần `yield` |
-| **Khối lệnh** | `case "B" -> { int x = 5; yield x * 2; }` | Cần nhiều bước: khai báo biến, tính toán, điều kiện, ghi log... rồi tạo giá trị bằng `yield` |
-| **Ném ngoại lệ** | `default -> throw new IllegalArgumentException("...");` | Không có giá trị hợp lệ để trả, nên nhánh kết thúc bằng ngoại lệ |
+| **Direct expression** | `case "A" -> 10;` | The expression's result is the branch value; no `yield` needed |
+| **Statement block** | `case "B" -> { int x = 5; yield x * 2; }` | Multiple steps are needed: variable declarations, calculations, conditionals, logging, etc., then producing a value with `yield` |
+| **Throwing an exception** | `default -> throw new IllegalArgumentException("...");` | No valid value can be returned, so the branch terminates with an exception |
 
-Ví dụ minh họa đặt **bên trong một phương thức** có biến `mode` kiểu `String`:
+Illustrative example placed **inside a method** with a `String` variable `mode`:
 
 ```java
 String result = switch (mode) {
@@ -28,22 +28,22 @@ String result = switch (mode) {
 };
 ```
 
-Ở `BASIC`, một biểu thức `"basic"` là đủ. Ở `CUSTOM`, các lệnh trong `{}` chuẩn bị biến trung gian; `yield label;` trả giá trị `"custom-2"` cho **toàn bộ switch expression**. Với `default`, không tạo kết quả giả cho chế độ không hỗ trợ.
+In `BASIC`, a single expression `"basic"` is enough. In `CUSTOM`, statements inside `{}` prepare intermediate variables; `yield label;` returns `"custom-2"` for **the entire switch expression**. In `default`, no dummy result is returned for an unsupported mode.
 
-**Phân biệt quan trọng:** `case -> { ... }` còn dùng được trong **switch statement** chỉ để thực thi câu lệnh, nhưng một `switch` **expression** cần tạo ra giá trị hoặc ném ngoại lệ trên mọi đường thực thi. Khối của statement có thể kết thúc bình thường; khối của expression không thể đi đến `}` mà chưa trả giá trị hoặc ném lỗi.
+**Important distinction:** `case -> { ... }` can also be used in a **switch statement** purely to execute statements, whereas a `switch` **expression** must produce a value or throw an exception along every execution path. A statement block may finish normally; an expression block cannot reach `}` without yielding a value or throwing an error.
 
-## 2. `yield` hoạt động như thế nào?
+## 2. How Does `yield` Work?
 
-Cú pháp là `yield biểu_thức;`, ví dụ `yield total;`, `yield base + tax;`, `yield "UNKNOWN";`. Các bước diễn ra theo thứ tự:
+The syntax is `yield expression;`, such as `yield total;`, `yield base + tax;`, `yield "UNKNOWN";`. Execution proceeds in order:
 
-1. Biểu thức lựa chọn của `switch` được đánh giá, sau đó Java chọn một `case` phù hợp.
-2. Với nhánh `-> { ... }`, chương trình chạy các câu lệnh trong khối từ trên xuống; có thể khai báo biến cục bộ, kiểm tra điều kiện hoặc ném ngoại lệ.
-3. Khi đến `yield expr;`, Java đánh giá `expr`. Nếu thành công, giá trị được chuyển tới **switch expression bao ngoài gần nhất**, nhánh kết thúc và `switch` tạo ra giá trị đó.
-4. Câu lệnh bao ngoài (chẳng hạn phép gán `int cost = switch (...) { ... };` hoặc `return switch (...) { ... };`) tiếp tục theo ngữ nghĩa bình thường của nó. Nếu biểu thức tại `yield` ném ngoại lệ, ngoại lệ được lan truyền thay vì tạo giá trị.
+1. The `switch` selector expression is evaluated, and Java selects a matching `case`.
+2. For a `-> { ... }` branch, the program runs the statements inside the block from top to bottom; it may declare local variables, check conditions, or throw exceptions.
+3. Upon reaching `yield expr;`, Java evaluates `expr`. If successful, the value is delivered to **the innermost enclosing switch expression**, the branch ends, and the `switch` produces that value.
+4. The enclosing statement (such as `int cost = switch (...) { ... };` or `return switch (...) { ... };`) continues with its normal semantics. If evaluating the expression in `yield` throws an exception, that exception propagates instead of producing a value.
 
-`yield` **không phải** cơ chế tạm dừng chương trình, generator hay `Thread.yield()`. Đây là câu lệnh điều khiển luồng dành riêng cho việc tạo giá trị từ `switch` expression.
+`yield` is **not** a mechanism for pausing execution, a generator, or `Thread.yield()`. It is a control-flow statement dedicated to producing a value from a `switch` expression.
 
-Ví dụ cần xử lý điều kiện trong khối (đoạn đặt trong phương thức có `member` và `plan`):
+Example requiring conditional logic inside a block (snippet placed inside a method with `member` and `plan`):
 
 ```java
 int price = switch (plan) {
@@ -59,13 +59,13 @@ int price = switch (plan) {
 };
 ```
 
-- `plan = "PRO"` và `member = true`: kết quả `180`; câu `yield standardPrice;` bên dưới **không chạy**.
-- `plan = "PRO"` và `member = false`: đi qua `if`, kết quả `200`.
-- Tất cả đường đi hợp lệ của nhánh `PRO` đều gặp `yield`, nên không có đường nào kết thúc khối mà không tạo giá trị.
+- `plan = "PRO"` and `member = true`: result is `180`; the `yield standardPrice;` statement below **does not run**.
+- `plan = "PRO"` and `member = false`: skips the `if`, result is `200`.
+- Every valid path in the `PRO` branch hits a `yield`, so no path finishes the block without producing a value.
 
-## 3. Quy tắc luồng điều khiển và phạm vi biến
+## 3. Control-Flow Rules and Variable Scope
 
-**(a) Mỗi đường đi trong khối phải kết thúc thích hợp.** Với `switch` expression, khối `case -> { ... }` không được kết thúc bình thường mà thiếu `yield` hoặc `throw`. Có thể dùng hai nhánh `if/else` cùng `yield`, hoặc dùng một `yield` chung sau phần tính toán. Trong trường hợp có lỗi đầu vào, `throw` là kết thúc hợp lệ.
+**(a) Every path through the block must terminate appropriately.** In a `switch` expression, a `case -> { ... }` block cannot finish normally without `yield` or `throw`. You can use two `if/else` branches that both `yield`, or use a single shared `yield` after computing the result. When input is invalid, `throw` is a valid termination.
 
 ```java
 case "EXPRESS" -> {
@@ -77,15 +77,15 @@ case "EXPRESS" -> {
 }
 ```
 
-**(b) `yield` khác `return` và `break`.** `yield value;` làm cho `switch` expression tạo giá trị. `return value;` trả về từ phương thức hoặc lambda phù hợp; không thể đặt `return` trực tiếp trong thân `switch` expression để thay `yield`. `break` không tạo giá trị cho `switch` expression. Đừng dùng cú pháp `break value;` để trả giá trị: đó không phải cú pháp của Java 14+ chính thức.
+**(b) `yield` differs from `return` and `break`.** `yield value;` makes the `switch` expression produce a value. `return value;` returns from the enclosing method or lambda; `return` cannot be placed directly inside a `switch` expression body in place of `yield`. `break` does not produce a value for a `switch` expression. Do not use `break value;` syntax to return a value: that is not valid standard Java 14+ syntax.
 
-**(c) Khối `{}` giới hạn phạm vi biến.** Biến khai báo trong nhánh `case -> { ... }` chỉ tồn tại trong khối đó; nhánh khác không truy cập được. Hai nhánh có thể dùng cùng tên biến cục bộ mà không xung đột, bởi mỗi nhánh có phạm vi riêng.
+**(c) Blocks `{}` restrict variable scope.** Variables declared inside a `case -> { ... }` branch exist only within that block; other branches cannot access them. Two branches may use the same local variable name without conflict because each branch has its own scope.
 
-**(d) Kiểu của giá trị phải tương thích.** Nếu `switch` được dùng như `int cost = switch (...) { ... };`, các kết quả được chọn phải tương thích với kiểu `int`. `yield "hello";` không thể thay thế cho giá trị số. `yield` cũng không nhận biểu thức kiểu `void`; muốn in thông báo rồi trả kết quả, hãy viết hai câu lệnh riêng.
+**(d) The value type must be compatible.** If `switch` is used as `int cost = switch (...) { ... };`, the selected results must be compatible with type `int`. `yield "hello";` cannot substitute for a numeric value. `yield` also cannot take a `void`-typed expression; to print a message and then return a result, write two separate statements.
 
-**(e) `yield` hướng tới switch expression bao ngoài gần nhất.** Khi lồng nhiều switch expression, `yield` bên trong switch con trả giá trị cho switch con; cần một `yield` khác để trả giá trị từ khối switch cha. `yield` không thể nhảy xuyên ra khỏi thân phương thức hoặc lambda lồng bên trong.
+**(e) `yield` targets the innermost enclosing switch expression.** When nesting multiple switch expressions, a `yield` inside the inner switch returns a value to the inner switch; another `yield` is required to produce a value from the outer switch block. `yield` cannot jump out of an enclosing method body or nested lambda.
 
-Ví dụ **phương thức minh họa độc lập về cú pháp**, có thể thêm vào một class Java:
+Example of a **syntactically standalone illustrative method**, which can be added to a Java class:
 
 ```java
 static int nestedValue(int category, int level) {
@@ -94,21 +94,21 @@ static int nestedValue(int category, int level) {
             int inner = switch (level) {
                 case 0 -> 2;
                 default -> {
-                    yield 4; // Trả về switch của level.
+                    yield 4; // Returns to the level switch.
                 }
             };
-            yield inner * 10; // Trả về switch của category.
+            yield inner * 10; // Returns to the category switch.
         }
         default -> 0;
     };
 }
 ```
 
-`nestedValue(1, 0)` trả `20`; `nestedValue(1, 3)` trả `40`. Mỗi `yield` tác động đến đúng switch expression trực tiếp bao ngoài nó.
+`nestedValue(1, 0)` returns `20`; `nestedValue(1, 3)` returns `40`. Each `yield` affects the exact switch expression that immediately encloses it.
 
-## 4. Chương trình hoàn chỉnh: tính phí bằng khối và `yield`
+## 4. Complete Program: Computing Fees with Blocks and `yield`
 
-Tạo tệp `ArrowYieldDemo.java` (tên tệp phải trùng tên public class):
+Create the file `ArrowYieldDemo.java` (the file name must match the public class name):
 
 ```java
 public class ArrowYieldDemo {
@@ -123,7 +123,7 @@ public class ArrowYieldDemo {
         }
 
         return switch (service) {
-            case "PICKUP" -> 0; // Biểu thức trực tiếp, không cần yield.
+            case "PICKUP" -> 0; // Direct expression, no yield needed.
 
             case "STANDARD" -> {
                 int baseFee = 20;
@@ -183,14 +183,14 @@ public class ArrowYieldDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+ (cũng dùng đúng cú pháp switch expression ổn định từ Java 14):
+Compile and run with JDK 17+ (also uses the standard switch expression syntax stabilized since Java 14):
 
 ```bash
 javac -encoding UTF-8 ArrowYieldDemo.java
 java ArrowYieldDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 PICKUP=0
@@ -202,59 +202,59 @@ EXPRESS(5): EXPRESS supports at most 4 items
 SAME_DAY: Unsupported service: SAME_DAY
 ```
 
-Giải thích kết quả:
+Output explanation:
 
-- `PICKUP`: nhánh biểu thức trực tiếp tạo `0`.
-- `STANDARD`: khối tạo hai biến cục bộ, rồi `yield 20 + 2 * 5`, tức `30`.
-- `EXPRESS` với 2 mặt hàng: giá gốc `40 + 2 * 10 = 60`. Thành viên nhận `yield 60 - 15`, tức `45`; khách thường đi tới `yield 60`.
-- `EXPRESS` với 5 mặt hàng: `throw` xảy ra trước `yield`; biểu thức không tạo kết quả và ngoại lệ được `catch` ở lời gọi.
-- `Stage` là `enum` và cả hai hằng `NEW`, `VERIFIED` đều có nhánh, nên `switch` expression bao phủ hết enum mà không cần `default`. Khi thêm hằng enum và biên dịch lại, trình biên dịch sẽ yêu cầu xử lý hằng mới.
-- `SAME_DAY` không phù hợp nhánh nào, nên `default -> throw` từ chối mã chưa hỗ trợ.
+- `PICKUP`: direct-expression branch produces `0`.
+- `STANDARD`: block declares two local variables, then executes `yield 20 + 2 * 5`, yielding `30`.
+- `EXPRESS` with 2 items: base price `40 + 2 * 10 = 60`. Members take `yield 60 - 15`, which is `45`; guests fall through past the `if` to `yield 60`.
+- `EXPRESS` with 5 items: `throw` occurs before `yield`; the expression produces no result and the exception is caught at the call site.
+- `Stage` is an `enum` and both constants `NEW` and `VERIFIED` have branches, so the `switch` expression is exhaustive over the enum without `default`. When a new enum constant is added and recompiled, the compiler will require handling the new constant.
+- `SAME_DAY` matches no branch, so `default -> throw` rejects the unsupported code.
 
-## 5. Những lỗi biên dịch phổ biến và cách sửa
+## 5. Common Compile Errors and How to Fix Them
 
-Các đoạn dưới đây cố ý **không biên dịch được**; chỉ minh họa lỗi, không ghép vào chương trình ở mục 4.
+The snippets below **intentionally fail to compile**; they only illustrate errors and should not be merged into the program in section 4.
 
-### Lỗi 1: khối có đường đi hết mà chưa `yield`
+### Error 1: a block has a path that finishes without `yield`
 
 ```java
 int result = switch (mode) {
     case "A" -> {
         int value = 10;
         System.out.println(value);
-        // Thiếu yield: có thể chạm đến dấu } cuối khối.
+        // Missing yield: execution can reach the closing } of the block.
     }
     default -> 0;
 };
 ```
 
-Sửa bằng cách thêm `yield value;` sau `System.out.println(value);`. Nếu một `if` có nhánh `yield` nhưng nhánh còn lại không có `yield`, `throw` hoặc đường đi tới `yield` chung, đó cũng là lỗi.
+Fix by adding `yield value;` after `System.out.println(value);`. If an `if` branch has `yield` while the other branch has no `yield`, `throw`, or path to a shared `yield`, that is also an error.
 
-### Lỗi 2: dùng `return` hoặc `break` để tạo giá trị
+### Error 2: using `return` or `break` to produce a value
 
 ```java
 int result = switch (mode) {
     case "A" -> {
-        return 10; // Sai: return trực tiếp trong switch expression.
+        return 10; // Invalid: return directly inside a switch expression.
     }
     default -> 0;
 };
 ```
 
-Sửa `return 10;` thành `yield 10;`. Nếu muốn cả phương thức trả giá trị, hãy viết `return switch (mode) { ... };` **bên ngoài** các nhánh, như chương trình ở mục 4. `break;` không thay được `yield 10;`.
+Change `return 10;` to `yield 10;`. If you want the whole method to return the value, write `return switch (mode) { ... };` **outside** the branches, as in the program in section 4. `break;` cannot replace `yield 10;`.
 
-### Lỗi 3: `yield` một biểu thức trả về `void`
+### Error 3: `yield`ing an expression that returns `void`
 
 ```java
 int result = switch (mode) {
     case "A" -> {
-        yield System.out.println("A"); // Sai: println trả về void.
+        yield System.out.println("A"); // Invalid: println returns void.
     }
     default -> 0;
 };
 ```
 
-Phải tách tác dụng phụ và kết quả:
+You must separate side effects from the result:
 
 ```java
 int result = switch (mode) {
@@ -266,25 +266,25 @@ int result = switch (mode) {
 };
 ```
 
-### Lỗi 4: kiểu `yield` không phù hợp ngữ cảnh
+### Error 4: `yield` type incompatible with the context
 
 ```java
 int result = switch (mode) {
     case "A" -> {
-        yield "ten"; // Sai: không thể tạo String cho kết quả int.
+        yield "ten"; // Invalid: cannot produce a String for an int result.
     }
     default -> 0;
 };
 ```
 
-Thay `"ten"` bằng giá trị `int` thích hợp hoặc đổi kiểu đích nếu hợp đồng bài toán thực sự cần `String`.
+Replace `"ten"` with an appropriate `int` value, or change the target type if the problem's contract genuinely requires a `String`.
 
-### Lỗi 5: dùng `yield` mà không có switch expression nhận giá trị
+### Error 5: using `yield` without a switch expression to receive the value
 
 ```java
-switch (mode) { // Đây là switch statement.
+switch (mode) { // This is a switch statement.
     case "A" -> {
-        yield 1; // Sai: không có switch expression nhận yield.
+        yield 1; // Invalid: no switch expression to receive yield.
     }
     default -> {
         System.out.println("Other");
@@ -292,33 +292,33 @@ switch (mode) { // Đây là switch statement.
 }
 ```
 
-Nếu chỉ muốn thực thi hành động, bỏ `yield` và giữ switch statement. Nếu muốn giá trị, đổi thành `int value = switch (mode) { ... };` với các nhánh tạo giá trị. `yield` không thể tự đứng ngoài switch expression.
+If you only want to perform actions, remove `yield` and keep the switch statement. If you want a value, change it to `int value = switch (mode) { ... };` with value-producing branches. `yield` cannot stand outside a switch expression.
 
-## 6. Kiểm tra tính đầy đủ, `null` và chính sách lỗi
+## 6. Exhaustiveness Checks, `null`, and Error Policy
 
-- `switch` **expression** phải bao phủ các giá trị selector có thể có. Với `String`, thông thường cần `default`; với `enum` đã liệt kê mọi hằng, có thể bỏ `default` để nhận cảnh báo lỗi biên dịch khi enum mở rộng.
-- `default` không có nhiệm vụ tự xử lý `null` trong cách dùng Java 14/JDK 17. Nếu selector tham chiếu bằng `null` đi vào `switch`, thường sẽ phát sinh `NullPointerException`; vì vậy ví dụ kiểm tra `service == null` tường minh trước khi switch. Java 21+ có cú pháp `case null` cho các switch hỗ trợ; chỉ dùng khi mức JDK mục tiêu cho phép.
-- Một nhánh `throw` không phải `yield` thất bại: đó là lựa chọn hợp lệ khi không có giá trị để trả. Tuy nhiên, kiểu ngoại lệ phải đúng hợp đồng API; dữ liệu đầu vào lỗi thường phù hợp với `IllegalArgumentException`.
-- `yield null;` có thể hợp lệ với một số kiểu tham chiếu nếu được cho phép bởi ngữ cảnh kiểu, nhưng dễ khiến code sau phải xử lý `null`; chỉ làm vậy nếu hợp đồng kết quả yêu cầu.
-- Đừng thêm `default -> 0` hoặc `yield 0` chỉ để làm mã biên dịch nếu `0` không có nghĩa nghiệp vụ. Có thể `throw` để lộ trạng thái bất thường và tránh tạo kết quả thành công giả.
-- `case X ->` không fall-through nên không cần `break` chống rơi nhánh; tránh pha lẫn tư duy của `switch` statement dùng nhãn dấu `:` với `switch` expression.
+- A `switch` **expression** must cover all possible selector values. For `String`, `default` is normally required; for an `enum` where all constants are listed, omitting `default` lets the compiler warn/error when the enum grows.
+- `default` is not responsible for automatically handling `null` in Java 14/JDK 17 usage. If a `null` reference selector enters a `switch`, a `NullPointerException` is normally thrown; that is why the example explicitly checks `service == null` before switching. Java 21+ provides `case null` syntax for supported switches; use it only when the target JDK level allows it.
+- A `throw` branch is not a failed `yield`: it is a valid choice when there is no value to return. However, the exception type must match the API contract; invalid input data typically suits `IllegalArgumentException`.
+- `yield null;` can be valid for certain reference types when permitted by the target type context, but it forces downstream code to handle `null`; do so only if the result contract calls for it.
+- Do not add `default -> 0` or `yield 0` merely to make code compile when `0` has no business meaning. You can `throw` to surface abnormal states and avoid producing a fake success value.
+- `case X ->` does not fall through, so no `break` is needed to prevent fall-through; avoid mixing the mindset of `switch` statements using `:` labels with `switch` expressions.
 
-## 7. Bảng tự kiểm tra trước khi dùng
+## 7. Pre-Use Self-Check Table
 
-| Tình huống | Cần kiểm tra |
+| Situation | What to check |
 |---|---|
-| Nhánh chỉ có một phép tính | Có thể viết trực tiếp `case X -> expression;` mà không cần khối/`yield`? |
-| Nhánh có nhiều lệnh/biến tạm | Đã dùng `{ ... yield value; }` với phạm vi cục bộ rõ ràng chưa? |
-| Nhánh có `if`, `try`, điều kiện sớm | Mọi đường đi có `yield` hoặc kết thúc bằng `throw` hay không? |
-| Nhánh phải từ chối đầu vào | Có ném ngoại lệ phù hợp, không trả giá trị giả không? |
-| Biểu thức gán cho `int`, `String`, kiểu miền... | Giá trị tạo ra ở mọi nhánh có tương thích kiểu đích không? |
-| Có `enum` | Mọi hằng đã được xử lý riêng; có nên tránh `default` để phát hiện hằng mới? |
-| Đầu vào tham chiếu có thể `null` | Chính sách `null` đã rõ cho phiên bản JDK mục tiêu chưa? |
-| Đã thử chạy chương trình | Đã kiểm tra giá trị bình thường, điều kiện thành viên, nhánh `throw`, `default`, `null` và kiểu dữ liệu? |
+| Branch has only a single computation | Can it be written directly as `case X -> expression;` without a block/`yield`? |
+| Branch has multiple statements/temp variables | Did you use `{ ... yield value; }` with clear local scope? |
+| Branch has `if`, `try`, or early conditions | Does every path `yield` a value or end with `throw`? |
+| Branch must reject input | Does it throw an appropriate exception rather than returning a dummy value? |
+| Expression assigned to `int`, `String`, domain type, etc. | Are the values produced in all branches compatible with the target type? |
+| Using an `enum` | Are all constants handled individually; should `default` be avoided to catch new constants? |
+| Reference input can be `null` | Is the `null`-handling policy clear for the target JDK version? |
+| Program tested by running | Have you tested normal values, member condition, `throw` branches, `default`, `null`, and types? |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - Oracle Dev.java, *Branching with Switch Expressions*: https://dev.java/learn/branching-with-switch-expressions/
 - Oracle, *Switch Expressions* (Java 14): https://docs.oracle.com/en/java/javase/14/language/switch-expressions.html
-- Java Language Specification hiện hành, mục `yield` statement: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.21
-- Java Language Specification hiện hành, mục `switch` expression: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.28
+- Current Java Language Specification, `yield` statement section: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.21
+- Current Java Language Specification, `switch` expression section: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.28

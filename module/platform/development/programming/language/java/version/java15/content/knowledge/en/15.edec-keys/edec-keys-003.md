@@ -1,10 +1,10 @@
-# EdECKey và tham số đường cong trong Java 15+: Ed25519, Ed448
+# EdECKey and Curve Parameters in Java 15+: Ed25519, Ed448
 
-## 1. EdECKey là gì?
+## 1. What Is EdECKey?
 
-**`java.security.interfaces.EdECKey`** là interface chuẩn của Java cho khóa công khai hoặc khóa riêng thuộc họ **Edwards-curve cryptography theo RFC 8032**, dùng chủ yếu trong chữ ký số **EdDSA**. Nó được bổ sung vào Java 15 theo JEP 339 và **vẫn được hỗ trợ trong Java hiện hành**. `EdECKey` không phải một loại khóa bí mật chung và không đại diện cho toàn bộ mọi đường cong elliptic của Java.
+**`java.security.interfaces.EdECKey`** is Java's standard interface for public or private keys belonging to the **Edwards-curve cryptography family per RFC 8032**, used primarily in **EdDSA** digital signatures. It was added in Java 15 under JEP 339 and **remains supported in current Java**. `EdECKey` is not a general secret key type and does not represent all elliptic curves in Java.
 
-Chức năng cốt lõi của interface rất gọn:
+The core functionality of the interface is concise:
 
 ~~~java
 import java.security.interfaces.EdECKey;
@@ -13,9 +13,9 @@ import java.security.spec.NamedParameterSpec;
 NamedParameterSpec params = edecKey.getParams();
 ~~~
 
-Đây là **đoạn minh họa**, `edecKey` là một đối tượng triển khai `EdECKey` đã được cung cấp. Phương thức `getParams()` mô tả **bộ tham số đã đặt tên** gắn với khóa, ví dụ **Ed25519** hoặc **Ed448**. Nó **không trả về từng hệ số phương trình đường cong**, không trả về private seed, và không trả về nguyên một chữ ký.
+This is an **illustrative snippet**, where `edecKey` is a provided object implementing `EdECKey`. The `getParams()` method describes the **named parameter set** attached to the key, such as **Ed25519** or **Ed448**. It **does not return individual curve equation coefficients**, does not return a private seed, and does not return a complete signature.
 
-Những interface liên quan:
+Related interfaces:
 
 ~~~text
                      EdECKey
@@ -28,41 +28,41 @@ Những interface liên quan:
          PublicKey         PrivateKey
 ~~~
 
-Cả `EdECPublicKey` và `EdECPrivateKey` đều có từ **Java 15**. Chúng khác với `ECPublicKey`/`ECPrivateKey` của họ EC dùng trong những API như ECDSA, và khác `XECPublicKey`/`XECPrivateKey` dùng cho X25519/X448 trong cơ chế thỏa thuận khóa XDH.
+Both `EdECPublicKey` and `EdECPrivateKey` have been available since **Java 15**. They differ from `ECPublicKey`/`ECPrivateKey` of the EC family used in APIs like ECDSA, and differ from `XECPublicKey`/`XECPrivateKey` used for X25519/X448 in the XDH key agreement mechanism.
 
-**Phân biệt rõ mục tiêu:** bài này tập trung vào **tham số đường cong được mang theo khóa, cách truy cập biểu diễn khóa EdEC và khôi phục khóa đúng kiểu**; chữ ký EdDSA chỉ được dùng để kiểm tra khóa sau chuyển đổi còn hoạt động.
+**Clear focus distinction:** this article focuses on **the curve parameters carried by keys, accessing EdEC key representations, and restoring keys with the right types**; EdDSA signatures are used only to verify that keys still work after conversion.
 
-## 2. Các bộ tham số đường cong được đặt tên
+## 2. Named Curve Parameter Sets
 
-`java.security.spec.NamedParameterSpec` chứa tên bộ tham số chuẩn. Đối với EdEC, hai hằng số quan trọng là:
+`java.security.spec.NamedParameterSpec` holds standard parameter set names. For EdEC, the two key constants are:
 
 ~~~java
 NamedParameterSpec.ED25519; // getName() == "Ed25519"
 NamedParameterSpec.ED448;   // getName() == "Ed448"
 ~~~
 
-Hai bộ tham số này gắn với đường cong và quy tắc của RFC 8032. Java không yêu cầu ứng dụng tự định nghĩa lại từng hằng số đường cong.
+These two parameter sets are tied to the curves and rules of RFC 8032. Java does not require applications to redefine individual curve constants manually.
 
-| Thuộc tính | Ed25519 | Ed448 |
+| Property | Ed25519 | Ed448 |
 | --- | --- | --- |
-| Tên chuẩn Java | `"Ed25519"` | `"Ed448"` |
+| Java standard name | `"Ed25519"` | `"Ed448"` |
 | `NamedParameterSpec` | `ED25519` | `ED448` |
-| Đường cong dùng trong EdDSA | edwards25519 | edwards448 |
-| Mức bảo mật thiết kế xấp xỉ | 128 bit | 224 bit |
-| Public key **raw** theo RFC 8032 | 32 byte | 57 byte |
-| Private **seed** raw theo RFC 8032 | 32 byte | 57 byte |
-| Chữ ký EdDSA raw | 64 byte | 114 byte |
+| Curve used in EdDSA | edwards25519 | edwards448 |
+| Approximate design security level | 128 bits | 224 bits |
+| **Raw** public key per RFC 8032 | 32 bytes | 57 bytes |
+| Raw private **seed** per RFC 8032 | 32 bytes | 57 bytes |
+| Raw EdDSA signature | 64 bytes | 114 bytes |
 
-**Không nhầm độ dài raw với `Key.getEncoded()`.** Public key do provider mã hóa theo X.509/`SubjectPublicKeyInfo` thường dài hơn 32/57 byte vì có phần ASN.1/DER. Private key mã hóa theo PKCS#8 cũng không phải mảng seed raw 32/57 byte.
+**Do not confuse raw lengths with `Key.getEncoded()`.** A public key encoded by a provider in X.509/`SubjectPublicKeyInfo` is typically longer than 32/57 bytes due to ASN.1/DER overhead. A private key encoded in PKCS#8 is likewise not a 32/57-byte raw seed array.
 
-### 2.1. `getName()` là cách đọc tên tham số
+### 2.1. `getName()` Is How to Read the Parameter Name
 
 ~~~java
 NamedParameterSpec expected = NamedParameterSpec.ED25519;
 String curveName = expected.getName();  // "Ed25519"
 ~~~
 
-`NamedParameterSpec` là một **đối tượng mô tả bộ tham số bằng tên**, chứ không phải enum. Có thể tạo:
+`NamedParameterSpec` is an **object describing a parameter set by name**, not an enum. You can construct:
 
 ~~~java
 NamedParameterSpec alsoEd25519 = new NamedParameterSpec("Ed25519");
@@ -71,21 +71,21 @@ boolean namesMatch = alsoEd25519.getName()
         .equals(NamedParameterSpec.ED25519.getName()); // true
 ~~~
 
-**So sánh bằng `getName().equals(...)`**, không dựa vào `==` giữa hai đối tượng `NamedParameterSpec`. Đối tượng tạo bằng `new` không phải chính hằng số static và không có lý do để kỳ vọng đồng nhất về tham chiếu.
+**Compare using `getName().equals(...)`**, rather than relying on `==` between two `NamedParameterSpec` objects. An object created with `new` is not the same static constant instance, and there is no reason to expect reference identity.
 
-Tên tham số phải được provider biết và hỗ trợ: gọi `new NamedParameterSpec("ten-khong-co")` chỉ tạo đối tượng mô tả tên, **không chứng minh** provider có thể tạo/đọc khóa cho tên đó. Khi truyền vào `KeyPairGenerator.initialize(...)` hoặc `KeyFactory`, API/provider sẽ áp dụng các kiểm tra tham số thực tế.
+The parameter name must be known and supported by the provider: calling `new NamedParameterSpec("nonexistent-name")` only constructs a name-descriptor object; it **does not prove** the provider can generate/read keys for that name. When passed to `KeyPairGenerator.initialize(...)` or `KeyFactory`, the API/provider applies actual parameter validation.
 
-### 2.2. `getParams()` khác `getAlgorithm()`
+### 2.2. `getParams()` Differs from `getAlgorithm()`
 
-`EdECKey.getParams().getName()` là cách rõ ràng để xem **tham số Ed25519 hay Ed448** gắn với khóa, khi provider cung cấp chúng. `Key.getAlgorithm()` phản ánh tên thuật toán mà đối tượng khóa trình bày; tùy provider có thể mang tên họ thuật toán `"EdDSA"` hoặc tên cụ thể. Vì thế không thiết kế logic bảo mật chỉ dựa trên giả định mọi `getAlgorithm()` luôn trả đúng tên đường cong.
+`EdECKey.getParams().getName()` is the clear way to check **whether Ed25519 or Ed448 parameters** are attached to a key, when provided by the provider. `Key.getAlgorithm()` reflects the algorithm name presented by the key object; depending on the provider, it may carry the family name `"EdDSA"` or a specific name. Therefore, do not design security logic based solely on the assumption that every `getAlgorithm()` always returns the exact curve name.
 
-Một số implementation có thể không cung cấp tham số từ một phương thức `getParams()` mặc định/khả dụng; khi nhận khóa từ provider hoặc phần cứng không quen thuộc, **kiểm tra kết quả trước khi gọi `getName()`**. Ví dụ hoàn chỉnh dùng provider trong JDK 24, nơi hai khóa sinh ra đều trả tham số không rỗng, đã được kiểm chứng.
+Some implementations might not supply parameters from a default/available `getParams()` method; when receiving keys from an unfamiliar provider or hardware, **check the result before calling `getName()`**. The complete example uses the JDK 24 provider, where both generated keys return non-null parameters and has been verified.
 
-## 3. Tạo cặp khóa với đúng bộ tham số
+## 3. Generating Key Pairs with the Right Parameter Set
 
-### 3.1. Nêu đích danh thuật toán cụ thể
+### 3.1. Naming the Specific Algorithm Directly
 
-Cách ngắn gọn nhất khi giao thức quy định Ed25519:
+The shortest approach when the protocol specifies Ed25519:
 
 ~~~java
 import java.security.KeyPair;
@@ -95,11 +95,11 @@ KeyPair pair = KeyPairGenerator.getInstance("Ed25519")
         .generateKeyPair();
 ~~~
 
-`KeyPair` chứa `PublicKey` và `PrivateKey`. Trong JDK có provider EdDSA tương thích, chúng có thể được truy cập thông qua `EdECPublicKey` và `EdECPrivateKey`.
+`KeyPair` contains `PublicKey` and `PrivateKey`. In a JDK with a compatible EdDSA provider, they can be accessed through `EdECPublicKey` and `EdECPrivateKey`.
 
-**Không tự chọn seed cố định cho khóa sản xuất.** `KeyPairGenerator` dùng nguồn ngẫu nhiên mật mã thích hợp của provider. Ví dụ tạo khóa mới khi chạy để tránh dùng một private key đã công khai.
+**Do not choose a fixed seed yourself for production keys.** `KeyPairGenerator` uses the provider's appropriate cryptographic randomness source. The example generates fresh keys at runtime to avoid using a publicly exposed private key.
 
-### 3.2. Dùng bộ tạo EdDSA chung nhưng đặt tham số tường minh
+### 3.2. Using the Generic EdDSA Generator with Explicit Parameters
 
 ~~~java
 import java.security.KeyPairGenerator;
@@ -110,11 +110,11 @@ generator.initialize(NamedParameterSpec.ED448);
 KeyPair ed448Pair = generator.generateKeyPair();
 ~~~
 
-Trong ví dụ này, `"EdDSA"` chọn họ chữ ký, còn `NamedParameterSpec.ED448` chọn **bộ tham số Ed448**. Nếu không có chính sách lựa chọn mặc định rõ ràng, **không nên phụ thuộc vào bộ tham số mặc định của `"EdDSA"`**; hãy khởi tạo tường minh hoặc dùng `"Ed25519"`/`"Ed448"` trực tiếp.
+In this example, `"EdDSA"` selects the signature family, while `NamedParameterSpec.ED448` selects the **Ed448 parameter set**. Without a clear default-selection policy, **you should not depend on the default parameter set of `"EdDSA"`**; initialize explicitly or use `"Ed25519"`/`"Ed448"` directly.
 
-Cũng có thể dùng `generator.initialize(NamedParameterSpec.ED25519)` để chọn Ed25519. Đây là những tham số đã có trong Java 15; không cần preview feature.
+You can also use `generator.initialize(NamedParameterSpec.ED25519)` to select Ed25519. These parameters have been available since Java 15; no preview feature is required.
 
-### 3.3. Kiểm tra tham số của hai khóa trong cặp
+### 3.3. Checking the Parameters of Both Keys in a Pair
 
 ~~~java
 EdECPublicKey publicKey = (EdECPublicKey) pair.getPublic();
@@ -125,72 +125,72 @@ String privateCurve = privateKey.getParams().getName();
 boolean sameCurve = publicCurve.equals(privateCurve);
 ~~~
 
-Đây là **mã minh họa** có các import `java.security.interfaces.*`, sử dụng `pair` ở ví dụ trước. `sameCurve` phải là `true` cho cặp khóa nhất quán được tạo đúng cách. Trong code tiếp nhận khóa từ nguồn bên ngoài, đừng chỉ kiểm tra cùng tên rồi coi cặp khóa đã chắc chắn tương ứng: muốn chứng minh khóa riêng và khóa công khai khớp nhau, phải có một phép kiểm tra mật mã như **ký rồi xác minh**, hoặc cơ chế tương đương phù hợp.
+This is an **illustrative snippet** with `java.security.interfaces.*` imported, using `pair` from the previous example. `sameCurve` must be `true` for a properly generated, consistent key pair. In code accepting keys from external sources, do not just check matching names and assume the key pair definitely corresponds: to prove a private key and public key match, you need a cryptographic check such as **signing and verifying**, or an appropriate equivalent mechanism.
 
-## 4. Cấu trúc `EdECPublicKey` và `EdECPoint`
+## 4. Structure of `EdECPublicKey` and `EdECPoint`
 
-`EdECPublicKey` cung cấp:
+`EdECPublicKey` provides:
 
 ~~~java
 NamedParameterSpec params = publicKey.getParams();
 EdECPoint point = publicKey.getPoint();
 ~~~
 
-Đây là đoạn minh họa dùng `java.security.interfaces.EdECPublicKey` và `java.security.spec.EdECPoint`.
+This is an illustrative snippet using `java.security.interfaces.EdECPublicKey` and `java.security.spec.EdECPoint`.
 
-`EdECPoint` chứa đúng hai thành phần cần để thể hiện điểm công khai theo quy tắc RFC 8032:
+`EdECPoint` contains the exact two components needed to represent a public point per RFC 8032 rules:
 
-| Phương thức | Kết quả |
+| Method | Result |
 | --- | --- |
-| `getY()` | Tọa độ y ở dạng `BigInteger` không âm |
-| `isXOdd()` | `boolean` cho biết tọa độ x có tính lẻ hay không |
-| `getParams()` trên `EdECPublicKey` | Tên bộ tham số đường cong, **không nằm trong `EdECPoint`** |
+| `getY()` | The y-coordinate as a non-negative `BigInteger` |
+| `isXOdd()` | `boolean` indicating whether the x-coordinate is odd |
+| `getParams()` on `EdECPublicKey` | Curve parameter set name, **not contained inside `EdECPoint`** |
 
-Với cách nén điểm được RFC 8032 mô tả, không cần xuất trực tiếp cả x và y theo một cấu trúc EC chung: dùng **y và parity của x** là đủ để thể hiện điểm nén theo định dạng đường cong tương ứng. Tuy nhiên, một `EdECPoint` của JCA **không phải** dãy byte public key nén của RFC.
+With the point compression described by RFC 8032, there is no need to directly export both x and y in a generic EC structure: using **y and the parity of x** is sufficient to represent the compressed point according to the corresponding curve format. However, a JCA `EdECPoint` **is not** the compressed public key byte array of the RFC.
 
-### 4.1. Dạng raw RFC khác dạng đối tượng Java
+### 4.1. Raw RFC Format Differs from Java Objects
 
-- Public key Ed25519 raw dài **32 byte**; Ed448 raw dài **57 byte**.
-- RFC mã hóa tọa độ theo **little-endian** cùng bit chỉ tính lẻ của x tại vị trí được quy định.
-- `BigInteger` trong Java sử dụng biểu diễn số nguyên theo quy tắc của API; nếu tự ghép/parse byte array, rất dễ sai **endianness, bit dấu, chiều dài, padding**.
-- Không cast `EdECPoint` thành `ECPoint`: đây là **hai kiểu khác nhau** dành cho những họ API khác nhau.
-- Không tự tạo `EdECPoint` từ các số tùy ý rồi coi đó là public key hợp lệ. Hãy để `KeyFactory` hoặc provider kiểm tra dữ liệu theo đúng curve và tiêu chuẩn.
+- A raw Ed25519 public key is **32 bytes**; a raw Ed448 public key is **57 bytes**.
+- The RFC encodes coordinates in **little-endian** with the bit indicating x's parity at the specified position.
+- Java's `BigInteger` uses integer representation per its API rules; if you manually assemble/parse byte arrays, it is very easy to get **endianness, sign bits, length, and padding** wrong.
+- Do not cast `EdECPoint` to `ECPoint`: these are **two different types** for different API families.
+- Do not construct an `EdECPoint` from arbitrary numbers and assume it is a valid public key. Let `KeyFactory` or the provider validate the data according to the proper curve and standard.
 
-**Ưu tiên `KeyFactory.getKeySpec(...)` để lấy cấu trúc hợp lệ từ một khóa đã có**, thay vì tự sửa byte đầu vào. Phần 6 minh họa cách này.
+**Prefer `KeyFactory.getKeySpec(...)` to extract a valid structure from an existing key**, instead of manually modifying raw input bytes. Section 6 illustrates this.
 
-## 5. `EdECPrivateKey`: private seed có thể không được phép xuất
+## 5. `EdECPrivateKey`: The Private Seed May Not Be Exportable
 
-`EdECPrivateKey` có hai khả năng:
+`EdECPrivateKey` offers two capabilities:
 
 ~~~java
 NamedParameterSpec params = privateKey.getParams();
 Optional<byte[]> seed = privateKey.getBytes();
 ~~~
 
-Đây là đoạn minh họa sử dụng `java.util.Optional` và `java.security.interfaces.EdECPrivateKey`. `getBytes()` trả **`Optional<byte[]>`**, không phải `byte[]` trực tiếp:
+This is an illustrative snippet using `java.util.Optional` and `java.security.interfaces.EdECPrivateKey`. `getBytes()` returns **`Optional<byte[]>`**, not `byte[]` directly:
 
-- Khi provider cho phép, `Optional` chứa **bản sao byte của private key theo biểu diễn EdEC**, thường là private seed theo RFC 8032.
-- Khi provider **không cho phép xuất private material**, `Optional` có thể **rỗng**. Không coi đây là lỗi thuật toán.
-- Dữ liệu trả về là **bí mật**; không in thành hex, không commit, không đưa lên dịch vụ logging/analytics hay gửi trong lỗi HTTP.
-- Việc `getBytes()` trả mảng **không có nghĩa** cùng nội dung với `getEncoded()`. `getEncoded()` nếu hỗ trợ thường thuộc một **container PKCS#8**, không phải seed raw.
-- `getEncoded()` cũng có thể trả `null` khi key không có định dạng xuất; việc key tồn tại không bảo đảm private material có thể xuất.
+- When the provider permits it, the `Optional` contains **a byte copy of the private key in EdEC representation**, typically the private seed per RFC 8032.
+- When the provider **does not permit exporting private material**, the `Optional` may be **empty**. Do not treat this as an algorithm error.
+- The returned data is **secret**; do not print it as hex, commit it, send it to logging/analytics services, or return it in HTTP errors.
+- `getBytes()` returning an array **does not mean** it has the same content as `getEncoded()`. When supported, `getEncoded()` typically belongs to a **PKCS#8 container**, not the raw seed.
+- `getEncoded()` can also return `null` when the key has no exportable format; a key's existence does not guarantee private material can be exported.
 
-Với môi trường HSM hoặc keystore quản lý khóa, thông thường nên **ký ngay trong provider/thiết bị** thay vì cố lấy seed ra bộ nhớ ứng dụng. Nếu cần copy dữ liệu bí mật vào mảng tạm, giảm số bản sao, giới hạn vòng đời và xóa mảng tạm khi xong; việc xóa mảng **không thể bảo đảm** mọi bản sao trong runtime/GC đều đã được xóa ngay.
+In HSM environments or managed keystores, you should typically **sign directly inside the provider/device** rather than attempting to pull the seed into application memory. If you must copy secret data into a temporary array, minimize copies, limit its lifetime, and clear the temporary array when done; clearing an array **cannot guarantee** all runtime/GC copies have been wiped immediately.
 
-`NamedParameterSpec` của private key là **tham số đường cong**, không phải private seed. Nhầm hai khái niệm này có thể gây lỗi khi xây dựng `KeySpec` hoặc lưu trữ khóa.
+A private key's `NamedParameterSpec` is the **curve parameter**, not the private seed. Confusing these two concepts can cause errors when building a `KeySpec` or storing keys.
 
-## 6. Chuyển đổi khóa qua `KeyFactory` và các `KeySpec`
+## 6. Converting Keys via `KeyFactory` and `KeySpec` Implementations
 
-`java.security.KeyFactory` hoạt động với những định dạng khóa khác nhau. Đối với EdEC, bốn lớp spec rất dễ bị nhầm:
+`java.security.KeyFactory` works with different key formats. For EdEC, four spec classes are easily confused:
 
-| Dạng | API | Biểu diễn |
+| Form | API | Representation |
 | --- | --- | --- |
-| Public key cấu trúc EdEC | `EdECPublicKeySpec(params, point)` | Bộ tham số + `EdECPoint` |
-| Private key cấu trúc EdEC | `EdECPrivateKeySpec(params, bytes)` | Bộ tham số + byte private EdEC |
-| Public key encode theo X.509/SPKI | `X509EncodedKeySpec(der)` | Mảng DER của SubjectPublicKeyInfo |
-| Private key encode theo PKCS#8 | `PKCS8EncodedKeySpec(der)` | Mảng DER của PrivateKeyInfo |
+| EdEC structured public key | `EdECPublicKeySpec(params, point)` | Parameter set + `EdECPoint` |
+| EdEC structured private key | `EdECPrivateKeySpec(params, bytes)` | Parameter set + EdEC private bytes |
+| X.509/SPKI encoded public key | `X509EncodedKeySpec(der)` | DER array of SubjectPublicKeyInfo |
+| PKCS#8 encoded private key | `PKCS8EncodedKeySpec(der)` | DER array of PrivateKeyInfo |
 
-### 6.1. Public key: chuyển thành `EdECPublicKeySpec` rồi khôi phục
+### 6.1. Public Key: Convert to `EdECPublicKeySpec` and Restore
 
 ~~~java
 KeyFactory factory = KeyFactory.getInstance("Ed25519");
@@ -200,18 +200,18 @@ EdECPublicKeySpec spec =
 PublicKey restored = factory.generatePublic(spec);
 ~~~
 
-Đây là đoạn minh họa; `publicKey` thuộc Ed25519. Provider lấy bộ tham số và điểm công khai đã được biểu diễn bằng các kiểu đúng của Java. Nếu chỉ cần chuyển **cấu trúc public key** trong cùng môi trường Java, đây là cách tránh lỗi parse raw byte.
+This is an illustrative snippet; `publicKey` is Ed25519. The provider retrieves the parameter set and public point already represented in the proper Java types. If you only need to pass a **public key structure** within the same Java environment, this avoids raw byte parsing bugs.
 
-Cũng có thể tạo `EdECPublicKeySpec` trực tiếp:
+You can also construct `EdECPublicKeySpec` directly:
 
 ~~~java
 EdECPublicKeySpec spec = new EdECPublicKeySpec(
         NamedParameterSpec.ED25519, publicKey.getPoint());
 ~~~
 
-Nhưng phải chắc chắn `publicKey` dùng **Ed25519** và điểm thực sự hợp lệ trên đường cong đó. **Không** lấy điểm của Ed448 rồi gắn nhãn `ED25519` hay ngược lại.
+However, you must be certain `publicKey` uses **Ed25519** and the point is actually valid on that curve. Do **not** take an Ed448 point and label it `ED25519`, or vice versa.
 
-### 6.2. Private key: dùng `EdECPrivateKeySpec` với byte private nếu xuất được
+### 6.2. Private Key: Use `EdECPrivateKeySpec` with Private Bytes If Exportable
 
 ~~~java
 Optional<byte[]> maybeSeed = privateKey.getBytes();
@@ -221,18 +221,18 @@ if (maybeSeed.isPresent()) {
         EdECPrivateKeySpec spec = new EdECPrivateKeySpec(
                 privateKey.getParams(), seed);
         PrivateKey rebuilt = factory.generatePrivate(spec);
-        // Chỉ sử dụng rebuilt cho mục đích tin cậy, tránh ghi lại seed.
+        // Use rebuilt only for trusted purposes; avoid logging the seed.
     } finally {
         java.util.Arrays.fill(seed, (byte) 0);
     }
 }
 ~~~
 
-Đây là mã minh họa, `factory` phải phù hợp với curve của `privateKey`. **Không gọi `orElseThrow()` vô điều kiện** nếu provider có quyền từ chối xuất seed. Nếu `getParams()` không được cung cấp, cần một nguồn thông tin tham số **đáng tin cậy** và phù hợp với key; không tự đoán curve từ chiều dài mảng rồi coi đó là kiểm chứng mật mã.
+This is illustrative code; `factory` must match the curve of `privateKey`. **Do not call `orElseThrow()` unconditionally** if a provider is allowed to refuse exporting the seed. If `getParams()` is not provided, you need a **trusted** parameter source matching the key; do not guess the curve from array length and treat that as cryptographic validation.
 
-`EdECPrivateKeySpec` dùng byte của private key theo RFC/`EdECPrivateKey`, **không nhận PKCS#8 DER**. Đưa nguyên `privateKey.getEncoded()` vào constructor này là nhầm định dạng.
+`EdECPrivateKeySpec` uses the private key bytes per the RFC/`EdECPrivateKey` and **does not accept PKCS#8 DER**. Passing `privateKey.getEncoded()` directly into this constructor mixes up formats.
 
-### 6.3. X.509/PKCS#8 khi trao đổi khóa đã encode
+### 6.3. X.509/PKCS#8 When Exchanging Encoded Keys
 
 ~~~java
 byte[] spki = publicKey.getEncoded();
@@ -242,21 +242,21 @@ PublicKey p = factory.generatePublic(new X509EncodedKeySpec(spki));
 PrivateKey s = factory.generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
 ~~~
 
-Đoạn này giả định provider **cho phép xuất** và hai byte array khác `null`. Đây là định dạng Java/provider thường dùng; public key raw 32/57 byte của RFC 8032 **không tự động là** X.509/SPKI, và private seed 32/57 byte **không tự động là** PKCS#8.
+This snippet assumes the provider **allows export** and both byte arrays are non-`null`. These are formats commonly used by Java/providers; RFC 8032's 32/57-byte raw public keys **are not automatically** X.509/SPKI, and 32/57-byte raw private seeds **are not automatically** PKCS#8.
 
-Trong thực tế, giao thức có thể yêu cầu OpenSSH, JWK/JOSE, COSE, PEM hoặc định dạng khác. `KeyFactory` không tự diễn dịch mọi định dạng khóa mà không có bước chuyển đổi phù hợp. **Định dạng khóa là hợp đồng**, phải được thống nhất cùng tên curve.
+In practice, a protocol may require OpenSSH, JWK/JOSE, COSE, PEM, or another format. `KeyFactory` does not automatically interpret arbitrary key formats without a proper conversion step. **Key format is a contract** that must be agreed upon alongside the curve name.
 
-## 7. Phân biệt EdEC, XEC/XDH và EC thông thường
+## 7. Distinguishing EdEC, XEC/XDH, and Traditional EC
 
-Ba họ interface gần tên nhau nhưng **không hoán đổi**:
+Three similarly named interface families are **not interchangeable**:
 
-| Họ khóa | Interface tiêu biểu | Mục đích phổ biến |
+| Key Family | Representative Interfaces | Common Purpose |
 | --- | --- | --- |
-| EdEC | `EdECPublicKey`, `EdECPrivateKey` | Ed25519/Ed448, **chữ ký số EdDSA** (RFC 8032) |
-| XEC | `XECPublicKey`, `XECPrivateKey` | X25519/X448, **thỏa thuận khóa XDH** (RFC 7748) |
-| EC | `ECPublicKey`, `ECPrivateKey` | Các API đường cong Weierstrass, ví dụ ECDSA/ECDH tùy thuật toán |
+| EdEC | `EdECPublicKey`, `EdECPrivateKey` | Ed25519/Ed448, **EdDSA digital signatures** (RFC 8032) |
+| XEC | `XECPublicKey`, `XECPrivateKey` | X25519/X448, **XDH key agreement** (RFC 7748) |
+| EC | `ECPublicKey`, `ECPrivateKey` | Weierstrass curve APIs, e.g., ECDSA/ECDH depending on algorithm |
 
-`NamedParameterSpec` có cả `ED25519`, `ED448`, `X25519`, `X448`; **chúng không cùng họ chỉ vì tên giống nhau**. Public key Ed25519 không thể lấy ra rồi dùng trực tiếp như public key X25519 qua cast hoặc `KeyFactory` khác thuật toán.
+`NamedParameterSpec` includes `ED25519`, `ED448`, `X25519`, and `X448`; **they do not belong to the same family just because their names look similar**. An Ed25519 public key cannot be extracted and used directly as an X25519 public key via casting or a different `KeyFactory` algorithm.
 
 ~~~java
 KeyPair xdhPair = KeyPairGenerator.getInstance("X25519")
@@ -264,21 +264,21 @@ KeyPair xdhPair = KeyPairGenerator.getInstance("X25519")
 boolean isEdEC = xdhPair.getPublic() instanceof EdECKey; // false
 ~~~
 
-Đừng nhầm `"EdDSA"` với `"XDH"`: EdDSA dùng `Signature` còn XDH dùng `KeyAgreement`; hai chức năng mật mã phục vụ mục đích khác nhau. Cũng không nên dùng `ECGenParameterSpec("secp256r1")` thay cho `NamedParameterSpec.ED25519`: đó là một họ tham số khác.
+Do not confuse `"EdDSA"` with `"XDH"`: EdDSA uses `Signature` while XDH uses `KeyAgreement`; the two cryptographic functions serve different purposes. Also, do not use `ECGenParameterSpec("secp256r1")` in place of `NamedParameterSpec.ED25519`: that is a different parameter family.
 
-## 8. Chương trình đầy đủ: xem curve, chuyển đổi spec, ký và xác minh
+## 8. Complete Program: Inspecting Curves, Converting Specs, Signing, and Verifying
 
-Chương trình dưới đây chạy **offline** trên Java 15+. Nó kiểm tra:
+The program below runs **offline** on Java 15+. It tests:
 
-1. Ed25519 tạo bằng `KeyPairGenerator.getInstance("Ed25519")`.
-2. Ed448 tạo bằng `KeyPairGenerator.getInstance("EdDSA")` và `initialize(ED448)`.
-3. Tham số curve của hai khóa và `EdECPoint`.
-4. Round-trip bằng `EdECPublicKeySpec`, `X509EncodedKeySpec` và `PKCS8EncodedKeySpec`.
-5. `EdECPrivateKey.getBytes()`: nếu provider cho xuất seed, kiểm tra round-trip bằng `EdECPrivateKeySpec`; nếu không, bỏ qua thay vì làm lộ khóa.
-6. Ký/verify thực sự bằng `Signature` trên đúng thuật toán và phát hiện thông điệp bị sửa.
-7. Chứng minh `NamedParameterSpec` là object có tên và `X25519` không phải `EdECKey`.
+1. Ed25519 generated via `KeyPairGenerator.getInstance("Ed25519")`.
+2. Ed448 generated via `KeyPairGenerator.getInstance("EdDSA")` and `initialize(ED448)`.
+3. Curve parameters of both keys and `EdECPoint`.
+4. Round-trip via `EdECPublicKeySpec`, `X509EncodedKeySpec`, and `PKCS8EncodedKeySpec`.
+5. `EdECPrivateKey.getBytes()`: if the provider allows seed export, tests round-trip via `EdECPrivateKeySpec`; otherwise skips rather than exposing keys.
+6. Actual signing/verifying with `Signature` on the right algorithm and detecting tampered messages.
+7. Proving `NamedParameterSpec` is a named object and `X25519` is not an `EdECKey`.
 
-Lưu tệp đúng tên **`EdECParametersDemo.java`** và dùng encoding UTF-8.
+Save the file as **`EdECParametersDemo.java`** using UTF-8 encoding.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -290,7 +290,7 @@ import java.util.Optional;
 
 public class EdECParametersDemo {
     public static void main(String[] args) throws Exception {
-        byte[] message = "Dữ liệu thử nghiệm 🌱".getBytes(StandardCharsets.UTF_8);
+        byte[] message = "Test data 🌱".getBytes(StandardCharsets.UTF_8);
 
         KeyPair ed25519 = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         test("Ed25519", ed25519, message, 64);
@@ -398,14 +398,14 @@ public class EdECParametersDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and Running
 
 ~~~bash
 javac --release 17 -encoding UTF-8 EdECParametersDemo.java
 java EdECParametersDemo
 ~~~
 
-Đây là chương trình Java 15+; đã biên dịch thành công với `javac --release 15` và `--release 17` trên JDK 24. Đầu ra **đã kiểm chứng khi dùng provider mặc định của JDK 24**:
+Output **verified with the default JDK 24 provider**:
 
 ~~~text
 Ed25519.publicCurve=Ed25519
@@ -439,98 +439,98 @@ distinctSpecObjects=true
 xdhIsEdEC=false
 ~~~
 
-**Cách hiểu kết quả:**
+**How to interpret the output:**
 
-- `publicCurve/privateCurve`: tên curve được đọc từ `EdECKey.getParams().getName()`, không đoán từ độ dài chữ ký.
-- `pointRoundTrip=true`: `EdECPublicKeySpec` giữ nguyên `y` và `xOdd`, cho phép phục dựng public key tương đương.
-- `signatureBytes=64/114`: khớp kích thước chữ ký Ed25519/Ed448 theo RFC 8032; đây **không phải kích thước `getEncoded()` của khóa**.
-- `encodedKeysWork=true`: các khóa SPKI/PKCS#8 được provider JDK kiểm chứng đọc lại và ký/verify.
-- `publicSpecWorks=true`: public key được tạo lại từ `EdECPublicKeySpec` xác minh chữ ký gốc.
-- `seedExportable=true` trong **provider mặc định của JDK dùng để kiểm chứng**. Với hardware key hay provider khác có thể nhận `false`; chương trình sẽ in `privateSpecWorks=not-exportable`. Đó là khả năng hợp lệ, không phải vi phạm RFC.
-- `tamperedValid=false`: thay đổi một byte làm chữ ký không còn hợp lệ đối với message mới.
-- `curveNameMatches=true` đồng thời `distinctSpecObjects=true`: hai mô tả có cùng tên chuẩn nhưng là **hai đối tượng khác nhau**.
-- `xdhIsEdEC=false`: cặp khóa tạo bằng X25519 không thuộc interface EdEC.
-- `checks=true` ở mỗi curve chứng thực những điều kiện quan trọng: curve đúng, point round-trip, signature đúng kích thước và verifier từ chối byte bị sửa.
+- `publicCurve/privateCurve`: curve names read from `EdECKey.getParams().getName()`, not guessed from signature length.
+- `pointRoundTrip=true`: `EdECPublicKeySpec` preserves `y` and `xOdd`, allowing an equivalent public key to be reconstructed.
+- `signatureBytes=64/114`: matches Ed25519/Ed448 signature sizes per RFC 8032; this is **not the `getEncoded()` size** of the keys.
+- `encodedKeysWork=true`: SPKI/PKCS#8 keys are decoded and can sign/verify under the tested JDK provider.
+- `publicSpecWorks=true`: the public key reconstructed from `EdECPublicKeySpec` verifies the original signature.
+- `seedExportable=true` under the **default JDK provider used for verification**. With hardware keys or other providers, this may be `false`; the program will print `privateSpecWorks=not-exportable`. That is a valid possibility, not an RFC violation.
+- `tamperedValid=false`: changing a single byte invalidates the signature for the new message.
+- `curveNameMatches=true` alongside `distinctSpecObjects=true`: two descriptors share the same standard name yet are **two distinct objects**.
+- `xdhIsEdEC=false`: a key pair generated with X25519 does not implement the EdEC interface.
+- `checks=true` for each curve confirms key conditions: correct curve, point round-trip, matching signature size, and verifier rejecting altered bytes.
 
-`Signature` trong chương trình dùng Ed25519/Ed448 **pure mode**, không thêm context hoặc prehash; nếu protocol dùng Ed25519ctx, Ed25519ph hay Ed448ph, hai phía phải cấu hình `EdDSAParameterSpec` tương ứng. Việc chọn curve qua `NamedParameterSpec` **khác** việc chọn context/prehash của một chữ ký; không trộn hai lớp cấu hình.
+`Signature` in this program uses **pure Ed25519/Ed448 mode**, without context or prehash; if a protocol uses Ed25519ctx, Ed25519ph, or Ed448ph, both sides must configure `EdDSAParameterSpec` accordingly. Selecting a curve via `NamedParameterSpec` is **distinct from** selecting context/prehash for a signature; do not mix those two configuration layers.
 
-## 9. Những ranh giới và lỗi thường gặp
+## 9. Boundaries and Common Pitfalls
 
-### 9.1. Không xem tên curve là kiểm chứng toàn bộ khóa
+### 9.1. Do Not Treat Curve Name as Full Key Validation
 
-`getParams().getName().equals("Ed25519")` chỉ cho biết đối tượng khóa khai báo gắn với curve Ed25519. Nó **không xác thực danh tính chủ sở hữu public key**, không khẳng định private và public key tương ứng với nhau và không thay thế kiểm tra bytecode/serialization khi nhập từ nguồn không đáng tin. Nếu đang thiết lập khóa tin cậy cho giao thức, cần xác thực public key/certificate theo chính sách ứng dụng.
+`getParams().getName().equals("Ed25519")` only indicates that the key object declares an Ed25519 curve. It **does not authenticate the public key owner's identity**, does not guarantee that the private and public keys correspond to each other, and does not replace bytecode/serialization checks when importing from untrusted sources. When establishing trusted keys for a protocol, validate the public key/certificate according to application policy.
 
-### 9.2. Không parse thẳng seed raw thành PKCS#8
+### 9.2. Do Not Parse Raw Seed Directly as PKCS#8
 
 ~~~text
-Private seed raw (Ed25519: 32 byte)  ≠  PKCS#8 DER
-Public point raw (Ed25519: 32 byte)  ≠  X.509/SPKI DER
+Raw private seed (Ed25519: 32 bytes)  ≠  PKCS#8 DER
+Raw public point (Ed25519: 32 bytes)  ≠  X.509/SPKI DER
 ~~~
 
-Chọn đúng `EdECPrivateKeySpec` hoặc `EdECPublicKeySpec` khi làm với cấu trúc EdEC; chọn `PKCS8EncodedKeySpec`/`X509EncodedKeySpec` khi mảng byte **thực sự thuộc container tương ứng**. Không dùng length=32/57 làm quy tắc nhận dạng duy nhất của định dạng.
+Choose `EdECPrivateKeySpec` or `EdECPublicKeySpec` when working with EdEC structures; choose `PKCS8EncodedKeySpec`/`X509EncodedKeySpec` when the byte array **genuinely belongs to the corresponding container**. Do not use length=32/57 as the sole format-identification rule.
 
-### 9.3. Không lẫn EdEC với ECPublicKey hoặc XEC
+### 9.3. Do Not Mix EdEC with ECPublicKey or XEC
 
-Một khóa `X25519` có `NamedParameterSpec.X25519` nhưng **không thể** cast nó thành `EdECKey`. Đối với XDH, dùng `XECKey` và `KeyAgreement`; đối với EdDSA, dùng `EdECKey` và `Signature`. Không sử dụng lời hứa “chuyển đổi Ed25519 thành X25519” như một phép cast/rename trong Java.
+An `X25519` key has `NamedParameterSpec.X25519` but **cannot** be cast to `EdECKey`. For XDH, use `XECKey` and `KeyAgreement`; for EdDSA, use `EdECKey` and `Signature`. Do not make promises like "converting Ed25519 to X25519" via a Java cast/rename.
 
-### 9.4. Không xem private seed luôn có thể xuất
+### 9.4. Do Not Assume the Private Seed Is Always Exportable
 
-`EdECPrivateKey.getBytes()` là `Optional`. Provider có thể từ chối trả raw seed; phần mềm vẫn có thể ký bằng private key qua `Signature.initSign(privateKey)` mà không cần biết seed. Khi `getEncoded()` trả `null`, không tự phát minh byte thay thế.
+`EdECPrivateKey.getBytes()` is `Optional`. A provider may refuse to return the raw seed; software can still sign with the private key via `Signature.initSign(privateKey)` without knowing the seed. When `getEncoded()` returns `null`, do not invent replacement bytes.
 
-### 9.5. Không tự tin vào tham số thiếu hoặc không rõ nguồn
+### 9.5. Do Not Trust Missing or Unclear Parameter Sources
 
-Với API nhận dữ liệu untrusted, cần kiểm tra curve theo giao thức, định dạng key, cách parse, độ dài, điểm công khai, các ngoại lệ của `KeyFactory` và hỗ trợ provider. Nếu `getParams()` là `null` ở một implementation, cần xác định đúng curve từ metadata/protocol đáng tin trước khi tạo `KeySpec`; không suy đoán từ tên class hay chuyển kiểu mù quáng.
+For APIs accepting untrusted data, you must verify the curve per the protocol, key format, parsing method, length, public point, `KeyFactory` exceptions, and provider support. If `getParams()` is `null` in some implementation, determine the exact curve from trusted metadata/protocol before creating a `KeySpec`; do not infer from class names or cast blindly.
 
-### 9.6. Hệ sinh thái có thể khác nhau
+### 9.6. Ecosystems May Differ
 
-SunEC/JDK provider có hỗ trợ JCA EdDSA thông thường, nhưng HSM, provider tùy biến, môi trường tuân thủ và thư viện đối tác có thể giới hạn thuật toán, khả năng export key hoặc kiểu `KeySpec`. Những trường hợp như `NoSuchAlgorithmException`, `InvalidKeySpecException` và `InvalidKeyException` cần được xử lý như **lỗi cấu hình hoặc dữ liệu**. Không biến lỗi này thành `verify(...) == false` một cách tùy tiện.
+SunEC/JDK providers support standard JCA EdDSA, yet HSMs, custom providers, compliance environments, and partner libraries may restrict algorithms, key export capabilities, or `KeySpec` types. Cases like `NoSuchAlgorithmException`, `InvalidKeySpecException`, and `InvalidKeyException` must be handled as **configuration or data errors**. Do not arbitrarily turn these errors into `verify(...) == false`.
 
-### 9.7. Đừng nhầm tên tham số với mức độ an toàn tuyệt đối
+### 9.7. Do Not Confuse Parameter Names with Absolute Security Guarantees
 
-Ed25519/Ed448 là thuật toán ký dựa trên đường cong elliptic hiện hành, **không phải chữ ký hậu lượng tử**. Quyết định lựa chọn curve còn phụ thuộc yêu cầu bảo mật, hỗ trợ hệ sinh thái, chính sách, thời gian sống của khóa và tương thích giao thức. Không chọn Ed448 chỉ vì số 448 lớn hơn; phải đánh giá nhu cầu và khả năng triển khai thực tế.
+Ed25519/Ed448 are current elliptic-curve signature algorithms, **not post-quantum signatures**. Choosing a curve also depends on security requirements, ecosystem support, policies, key lifetimes, and protocol compatibility. Do not pick Ed448 simply because 448 is a larger number; evaluate real needs and deployment feasibility.
 
-## 10. Checklist khi thiết kế API quản lý khóa EdEC
+## 10. Checklist When Designing an EdEC Key Management API
 
-| Câu hỏi | Quy tắc |
+| Question | Rule |
 | --- | --- |
-| Đầu vào thật sự là EdDSA? | Kiểm tra đúng họ `EdECKey` và thuật toán được giao thức cho phép |
-| Curve nào? | Ưu tiên `NamedParameterSpec.ED25519`/`ED448`, dùng `getParams().getName()` để xác nhận |
-| Hai khóa cùng curve? | Kiểm tra tham số, rồi kiểm chứng mối quan hệ bằng ký/verify nếu cần |
-| Chỉ cần dùng public key? | Giữ `EdECPublicKey` hoặc đổi sang `EdECPublicKeySpec` / SPKI hợp lệ |
-| Muốn lấy private seed? | Kiểm tra `Optional`, cân nhắc nguy cơ xuất bí mật; ưu tiên ký trong provider |
-| Dữ liệu là raw hay DER? | Xác nhận định dạng trước khi chọn `EdEC...Spec` hay `X509/PKCS8...Spec` |
-| Có điểm công khai tự nhập? | Kiểm tra curve, point, bit xOdd/y và để provider kiểm tra đầu vào |
-| Giao thức dùng Ed25519ctx/ph? | Phân biệt **curve** với **mode chữ ký**; cấu hình `EdDSAParameterSpec` riêng |
-| Provider không có tham số hoặc export? | Xử lý tình huống thay vì ép cast, tự đoán curve hoặc in private material |
-| Cần tích hợp với X25519? | Đây là họ **XDH**, không hoán đổi khóa/chữ ký qua cast |
+| Is the input truly EdDSA? | Verify the `EdECKey` family and protocol-permitted algorithms |
+| Which curve? | Prefer `NamedParameterSpec.ED25519`/`ED448`, use `getParams().getName()` to confirm |
+| Do both keys share the same curve? | Check parameters, then verify key pairing via sign/verify if needed |
+| Need only the public key? | Keep `EdECPublicKey` or convert to valid `EdECPublicKeySpec` / SPKI |
+| Want to retrieve the private seed? | Check `Optional`, weigh secret-export risk; prefer signing inside the provider |
+| Is the data raw or DER? | Confirm format before choosing `EdEC...Spec` or `X509/PKCS8...Spec` |
+| Manually supplied public point? | Check curve, point, xOdd/y bits, and let the provider validate input |
+| Does the protocol use Ed25519ctx/ph? | Separate **curve** from **signature mode**; configure `EdDSAParameterSpec` separately |
+| Provider lacks parameters or export? | Handle the condition rather than casting, guessing curves, or printing private material |
+| Need integration with X25519? | That belongs to the **XDH** family; do not swap keys/signatures via casts |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** `EdECKey.getParams()` trả về private seed hay tên tham số đường cong?  
-**Đáp án:** đối tượng `NamedParameterSpec` cho tham số đường cong, chẳng hạn Ed25519 hoặc Ed448. Private seed là một khái niệm khác.
+**Question 1.** Does `EdECKey.getParams()` return the private seed or the curve parameter name?  
+**Answer:** a `NamedParameterSpec` object for the curve parameter, such as Ed25519 or Ed448. The private seed is a separate concept.
 
-**Câu 2.** Với `NamedParameterSpec p = new NamedParameterSpec("Ed25519");`, biểu thức `p == NamedParameterSpec.ED25519` có đúng không?  
-**Đáp án:** không. So sánh tên bằng `p.getName().equals(NamedParameterSpec.ED25519.getName())`.
+**Question 2.** Given `NamedParameterSpec p = new NamedParameterSpec("Ed25519");`, is `p == NamedParameterSpec.ED25519` true?  
+**Answer:** no. Compare names using `p.getName().equals(NamedParameterSpec.ED25519.getName())`.
 
-**Câu 3.** `EdECPublicKey.getPoint()` mang dữ liệu gì?  
-**Đáp án:** `EdECPoint` với tọa độ `y` và bit `xOdd`; cần kết hợp curve và quy tắc mã hóa RFC để chuyển thành raw key bytes.
+**Question 3.** What data does `EdECPublicKey.getPoint()` carry?  
+**Answer:** an `EdECPoint` with the `y` coordinate and `xOdd` bit; converting to raw key bytes requires applying the curve and RFC encoding rules.
 
-**Câu 4.** Nếu `EdECPrivateKey.getBytes()` trả `Optional.empty()`, phải chăng khóa không dùng để ký được?  
-**Đáp án:** không. Một provider có thể cấm xuất seed nhưng vẫn cho dùng `Signature.initSign(key)`.
+**Question 4.** If `EdECPrivateKey.getBytes()` returns `Optional.empty()`, does that mean the key cannot be used for signing?  
+**Answer:** no. A provider can prohibit seed export while still allowing `Signature.initSign(key)`.
 
-**Câu 5.** Có thể dùng `X509EncodedKeySpec` trên dãy 32 byte raw Ed25519 lấy từ RFC 8032 không?  
-**Đáp án:** không trực tiếp. Spec đó đòi byte trong container X.509/SPKI đúng chuẩn, không phải raw point.
+**Question 5.** Can `X509EncodedKeySpec` be used on a 32-byte raw Ed25519 array taken from RFC 8032?  
+**Answer:** not directly. That spec expects bytes in a proper X.509/SPKI container, not a raw point.
 
-**Câu 6.** Vì sao `KeyPairGenerator.getInstance("EdDSA").initialize(NamedParameterSpec.ED448)` tốt hơn việc dựa vào default trong chương trình cần Ed448?  
-**Đáp án:** vì tên tham số thể hiện **rõ đường cong theo hợp đồng**, không phụ thuộc lựa chọn mặc định của provider.
+**Question 6.** Why is `KeyPairGenerator.getInstance("EdDSA").initialize(NamedParameterSpec.ED448)` better than relying on defaults in a program that requires Ed448?  
+**Answer:** because the parameter name explicitly declares **the curve per contract**, without depending on a provider's default choice.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
 - Oracle Java SE 25, **`EdECKey`** (Since: 15, `getParams`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/interfaces/EdECKey.html
 - Oracle Java SE 25, **`EdECPublicKey`** (`getPoint`, `getParams`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/interfaces/EdECPublicKey.html
-- Oracle Java SE 25, **`EdECPrivateKey`** (`getBytes` trả Optional, `getParams`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html
+- Oracle Java SE 25, **`EdECPrivateKey`** (`getBytes` returning Optional, `getParams`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html
 - Oracle Java SE 25, **`NamedParameterSpec`** (`ED25519`, `ED448`, `getName`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/NamedParameterSpec.html
-- Oracle Java SE 25, **`EdECPoint`** (tọa độ y, `xOdd`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPoint.html
-- Oracle Java SE 25, **`EdECPublicKeySpec` / `EdECPrivateKeySpec`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPublicKeySpec.html và https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html
-- OpenJDK, **JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)**, chính thức từ Java 15: https://openjdk.org/jeps/339
-- IETF, **RFC 8032 — EdDSA**, Ed25519 và Ed448: https://www.rfc-editor.org/rfc/rfc8032
+- Oracle Java SE 25, **`EdECPoint`** (y-coordinate, `xOdd`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPoint.html
+- Oracle Java SE 25, **`EdECPublicKeySpec` / `EdECPrivateKeySpec`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPublicKeySpec.html and https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html
+- OpenJDK, **JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)**, official since Java 15: https://openjdk.org/jeps/339
+- IETF, **RFC 8032 — EdDSA**, Ed25519 and Ed448: https://www.rfc-editor.org/rfc/rfc8032

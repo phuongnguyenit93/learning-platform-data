@@ -1,28 +1,28 @@
-# Đọc GC log, heap usage và thông tin cấp phát
+# Reading GC Logs, Heap Usage, and Allocation Information
 
-Để hiểu garbage collection (GC) đang ảnh hưởng thế nào đến một ứng dụng Java, cần kết hợp ba nhóm dữ liệu: **GC log** cho biết collector đã làm gì và mất bao lâu, **heap usage** cho biết bộ nhớ heap đang được sử dụng ra sao, còn **allocation information** cho biết ứng dụng tạo object với tốc độ nào và ở những vị trí nào.
+To understand how garbage collection (GC) affects a Java application, you need to combine three groups of data: **GC logs** show what the collector did and how long it took, **heap usage** shows how heap memory is being utilized, and **allocation information** shows at what rate and in which locations the application creates objects.
 
-Không nên kết luận ứng dụng thiếu heap chỉ vì mức sử dụng heap tăng, hoặc đổi garbage collector chỉ vì thấy một pause dài. Hãy đối chiếu thời điểm GC với latency, throughput, CPU, allocation rate và trạng thái bộ nhớ sau GC. Trong Java 21, các công cụ chính để thực hiện việc này là unified logging qua `-Xlog`, `jcmd`, Java Flight Recorder (JFR), JDK Mission Control (JMC) và các MXBean trong Java Management API.
+Do not conclude an application lacks heap simply because heap usage increases, or switch garbage collectors just because you observe a single long pause. Correlate GC timing with latency, throughput, CPU, allocation rate, and post-GC memory state. In Java 21, the primary tools for doing this are unified logging via `-Xlog`, `jcmd`, Java Flight Recorder (JFR), JDK Mission Control (JMC), and MXBeans in the Java Management API.
 
-## 1. Ba nhóm dữ liệu cần quan sát
+## 1. Three data groups to observe
 
-| Nhóm dữ liệu | Trả lời câu hỏi | Công cụ thường dùng |
+| Data group | Question answered | Common tools |
 |---|---|---|
-| GC log và GC events | GC chạy khi nào, vì sao, pause bao lâu, thu hồi được bao nhiêu? | Unified logging, JFR |
-| Heap usage | Heap đã dùng, đã commit và giới hạn tối đa là bao nhiêu? | `jcmd GC.heap_info`, MemoryMXBean, MemoryPoolMXBean |
-| Allocation information | Object được tạo nhiều ở đâu, loại nào, tốc độ cấp phát ra sao? | JFR allocation events, JMC |
+| GC logs and GC events | When did GC run, why, how long were pauses, how much was reclaimed? | Unified logging, JFR |
+| Heap usage | How much heap is used, committed, and what is the maximum limit? | `jcmd GC.heap_info`, MemoryMXBean, MemoryPoolMXBean |
+| Allocation information | Where are many objects created, which types, at what allocation rate? | JFR allocation events, JMC |
 
-Ba nhóm dữ liệu bổ trợ cho nhau:
+The three data groups complement each other:
 
-- GC log cho thấy thời điểm heap pressure hoặc collection tăng.
-- Heap usage cho thấy mức dùng bộ nhớ trước và sau collection.
-- Allocation profile giúp tìm code tạo ra lượng object lớn hoặc nhiều object sống lâu.
+- GC logs show when heap pressure or collection activity increases.
+- Heap usage shows memory consumption before and after collections.
+- Allocation profiles help locate code creating large volumes of objects or many long-lived objects.
 
-Cần quan sát cùng khoảng thời gian và cùng workload. Một allocation profile thu trong lúc khởi động không nhất thiết đại diện cho workload steady-state của production.
+Observe the same time window and the same workload. An allocation profile captured during startup does not necessarily represent the steady-state production workload.
 
-## 2. Bật GC log bằng unified logging
+## 2. Enabling GC logs with unified logging
 
-Java 21 sử dụng unified logging để cấu hình log của JVM. Có thể bật log GC và thông tin heap bằng tùy chọn `-Xlog`:
+Java 21 uses unified logging to configure JVM logs. You can enable GC logs and heap information with the `-Xlog` option:
 
 ```bash
 java \
@@ -31,18 +31,18 @@ java \
   -jar application.jar
 ```
 
-Ý nghĩa các phần chính:
+Meaning of the main parts:
 
-- `gc*=info`: ghi các log có tag bắt đầu bằng `gc` ở mức info.
-- `gc+heap=debug`: ghi chi tiết hơn về trạng thái heap ở các log có tag `gc` và `heap`.
-- `safepoint=info`: ghi thông tin safepoint liên quan đến thời điểm JVM dừng các application thread.
-- `file=gc.log`: ghi ra file thay vì chỉ xuất ra console.
-- `time,uptime,level,tags`: thêm thời gian thực, thời gian JVM đã chạy, mức log và tag.
-- `filecount` và `filesize`: giới hạn số file và kích thước mỗi file khi xoay vòng log.
+- `gc*=info`: writes logs with tags starting with `gc` at the info level.
+- `gc+heap=debug`: writes more detail about heap state for logs tagged `gc` and `heap`.
+- `safepoint=info`: writes safepoint information related to when the JVM pauses application threads.
+- `file=gc.log`: writes to a file instead of printing only to the console.
+- `time,uptime,level,tags`: adds wall-clock time, JVM uptime, log level, and tags.
+- `filecount` and `filesize`: limits the number of files and size of each file during log rotation.
 
-Có thể dùng cùng cấu hình log khi thử G1 hoặc Generational ZGC. Tên tag và nội dung chi tiết phụ thuộc collector, nên cần đọc log theo collector đang chạy.
+You can use the same log configuration when testing G1 or Generational ZGC. Tag names and detailed content depend on the collector, so read logs according to the active collector.
 
-Ví dụ bật G1:
+Example enabling G1:
 
 ```bash
 java -XX:+UseG1GC \
@@ -51,7 +51,7 @@ java -XX:+UseG1GC \
   -jar application.jar
 ```
 
-Ví dụ bật Generational ZGC trên Java 21:
+Example enabling Generational ZGC on Java 21:
 
 ```bash
 java -XX:+UseZGC -XX:+ZGenerational \
@@ -60,98 +60,98 @@ java -XX:+UseZGC -XX:+ZGenerational \
   -jar application.jar
 ```
 
-Trên Java 21, Generational ZGC cần được bật tường minh bằng `-XX:+UseZGC -XX:+ZGenerational`. Khi chạy trên JDK mới hơn, hãy kiểm tra mặc định của đúng phiên bản runtime; chế độ generational đã trở thành mặc định của ZGC từ JDK 23.
+On Java 21, Generational ZGC must be enabled explicitly with `-XX:+UseZGC -XX:+ZGenerational`. When running on newer JDKs, check the defaults of that exact runtime version; generational mode became the default for ZGC in JDK 23.
 
-Không nên bật mức log chi tiết nhất trong thời gian dài nếu chưa đánh giá dung lượng log và overhead. Hãy bắt đầu với mức info, tăng độ chi tiết trong một lần chẩn đoán ngắn khi cần tìm nguyên nhân.
+Do not leave the most verbose logging level enabled for long periods without evaluating log volume and overhead. Start at the info level, and increase verbosity during a short diagnostic session when investigating root causes.
 
-## 3. Đọc cấu trúc một dòng GC log
+## 3. Reading the structure of a GC log line
 
-Với G1, một dòng pause thường có dạng tương tự:
+With G1, a pause line typically looks like:
 
 ```text
 [12.345s][info][gc] GC(18) Pause Young (Normal) (G1 Evacuation Pause) 512M->128M(2048M) 8.7ms
 ```
 
-Có thể đọc các thành phần như sau:
+The components can be read as follows:
 
-- `12.345s`: thời gian kể từ khi JVM khởi động.
-- `GC(18)`: định danh của chu kỳ hoặc sự kiện GC trong log.
-- `Pause Young`: loại collection, ở đây là young collection.
-- `512M->128M`: mức heap được báo cáo trước và sau collection trong dòng log.
-- `(2048M)`: dung lượng heap được commit/hiển thị trong ngữ cảnh log đó.
-- `8.7ms`: thời gian pause được ghi nhận cho sự kiện.
+- `12.345s`: time elapsed since JVM startup.
+- `GC(18)`: identifier of the GC cycle or event in the log.
+- `Pause Young`: collection type, here a young collection.
+- `512M->128M`: reported heap level before and after the collection in that log line.
+- `(2048M)`: committed/displayed heap capacity in that log context.
+- `8.7ms`: pause duration recorded for the event.
 
-Định dạng cụ thể thay đổi theo collector và phiên bản JDK. Không nên áp đặt cách đọc `before -> after (capacity)` của một dòng G1 lên mọi dòng ZGC. Hãy xem tag, tên phase và tài liệu của collector tương ứng.
+Exact formats vary by collector and JDK version. Do not mechanically apply the `before -> after (capacity)` reading of a G1 line to every ZGC line. Inspect tags, phase names, and the corresponding collector's documentation.
 
-Các tên sự kiện thường gặp khi đọc log G1:
+Common event names when reading G1 logs:
 
-- **Pause Young:** thu gom các vùng young.
-- **Pause Mixed:** thu gom young cùng một số region thuộc old generation.
-- **Concurrent Mark Cycle:** chu kỳ đánh dấu concurrent phục vụ việc xác định object còn sống ở old generation.
-- **Pause Full:** full garbage collection; nếu xuất hiện thường xuyên, cần tìm nguyên nhân và áp lực bộ nhớ liên quan.
+- **Pause Young:** collects young regions.
+- **Pause Mixed:** collects young regions along with some regions from the old generation.
+- **Concurrent Mark Cycle:** concurrent marking cycle used to identify live objects in the old generation.
+- **Pause Full:** full garbage collection; if it occurs frequently, investigate the cause and related memory pressure.
 
-Một dòng pause đơn lẻ chưa cho biết GC có phải nguyên nhân làm request chậm hay không. Cần so thời điểm pause với latency của ứng dụng và số lượng request đang xử lý.
+A single pause line does not tell whether GC caused slow requests. Compare pause timestamps against application latency and active request counts.
 
-## 4. Đọc log của Generational ZGC
+## 4. Reading Generational ZGC logs
 
-Generational ZGC cũng ghi các sự kiện GC và thông tin heap, nhưng cách thể hiện phase khác G1. Log có thể mô tả chu kỳ collection, các pha pause ngắn, các pha concurrent và dung lượng heap theo cách riêng của ZGC.
+Generational ZGC also logs GC events and heap information, but presents phases differently from G1. Logs may describe collection cycles, short pause phases, concurrent phases, and heap capacity in ZGC's own format.
 
-Khi đọc log ZGC, tập trung vào:
+When reading ZGC logs, focus on:
 
-- Thời điểm bắt đầu và kết thúc mỗi chu kỳ GC.
-- Collection thuộc young generation hay old generation nếu log cung cấp thông tin đó.
-- Thời gian các pha pause và tổng thời gian chu kỳ.
-- Heap capacity, mức dùng bộ nhớ và dung lượng thu hồi.
-- Allocation stall hoặc dấu hiệu ứng dụng phải chờ GC cung cấp thêm vùng cấp phát.
-- Các dấu hiệu bộ nhớ tăng liên tục hoặc không đủ headroom.
+- Start and end timestamps of each GC cycle.
+- Whether the collection belongs to the young generation or old generation, if the log provides that information.
+- Duration of pause phases and total cycle duration.
+- Heap capacity, memory usage, and reclaimed amount.
+- Allocation stalls or signs that the application had to wait for GC to provide more allocation space.
+- Signs of continuously growing memory or insufficient headroom.
 
-ZGC thực hiện phần lớn công việc thu gom đồng thời với ứng dụng, nhưng không có nghĩa là không có pause. Cũng không nên so sánh tổng thời gian một chu kỳ concurrent của ZGC với thời gian pause stop-the-world của G1 như thể đó là cùng một chỉ số. Hãy so sánh pause time với pause time, đồng thời đánh giá CPU, throughput và latency đầu cuối.
+ZGC performs most collection work concurrently with the application, which does not mean there are zero pauses. Nor should you compare the total duration of a concurrent ZGC cycle with the stop-the-world pause duration of G1 as if they were the same metric. Compare pause time to pause time, while also evaluating CPU, throughput, and end-to-end latency.
 
-## 5. Phân biệt heap used, committed và max
+## 5. Distinguishing heap used, committed, and max
 
-Heap usage thường được biểu diễn bằng ba giá trị:
+Heap usage is usually represented by three values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `used` | Dung lượng heap hiện đang được sử dụng |
-| `committed` | Dung lượng heap JVM đã commit và sẵn sàng sử dụng |
-| `max` | Giới hạn heap tối đa mà JVM có thể sử dụng; có thể không xác định |
+| `used` | Amount of heap currently in use |
+| `committed` | Amount of heap the JVM has committed and made ready for use |
+| `max` | Maximum heap limit the JVM can use; may be undefined |
 
-Ví dụ, nếu heap có:
+For example, if the heap has:
 
 - used = 900 MB
 - committed = 1.5 GB
 - max = 2 GB
 
-thì JVM đang dùng khoảng 900 MB trong vùng heap đã commit 1.5 GB, và có thể mở rộng vùng commit tới giới hạn 2 GB nếu điều kiện runtime cho phép.
+then the JVM is using about 900 MB out of 1.5 GB of committed heap, and can expand the committed region up to the 2 GB limit if runtime conditions permit.
 
-Không đồng nhất committed heap với RSS (resident set size) của process. RSS còn bao gồm các vùng bộ nhớ ngoài heap như metaspace, code cache, thread stack, direct buffer và native allocation. Ngược lại, committed heap cũng không nhất thiết đồng nghĩa toàn bộ vùng đó đang nằm trong RAM vật lý tại cùng thời điểm.
+Do not equate committed heap with the process's RSS (resident set size). RSS also includes off-heap regions such as metaspace, code cache, thread stacks, direct buffers, and native allocations. Conversely, committed heap does not necessarily mean the entire region resides in physical RAM at the same time.
 
-Giá trị `max` có thể là `-1` nếu runtime không xác định được giới hạn. Khi phân tích, hãy kiểm tra cả heap usage lẫn memory limit của container hoặc máy chủ.
+The `max` value can be `-1` if the runtime cannot determine a limit. When analyzing, check both heap usage and the container or host memory limit.
 
-## 6. Xem heap usage trực tiếp bằng jcmd
+## 6. Inspecting heap usage directly with jcmd
 
-Lệnh `jcmd` có thể yêu cầu JVM đang chạy cung cấp thông tin heap:
+The `jcmd` command can ask a running JVM for heap information:
 
 ```bash
 jcmd <pid> GC.heap_info
 ```
 
-Trong đó `<pid>` là process ID của JVM. Kết quả thường cho biết loại heap, dung lượng đã dùng/đã commit và một số thông tin riêng của collector. Với G1, output có thể có region size và số region theo trạng thái; với ZGC, output thể hiện thông tin heap theo cơ chế của ZGC.
+Where `<pid>` is the JVM's process ID. Output typically shows heap type, used/committed sizes, and collector-specific details. With G1, output may include region size and region counts by state; with ZGC, output shows heap info according to ZGC's mechanics.
 
-Có thể xem các lệnh diagnostic mà JVM hỗ trợ:
+You can list diagnostic commands supported by the JVM:
 
 ```bash
 jcmd <pid> help
 ```
 
-Khi cần kiểm tra một snapshot, hãy ghi lại thời điểm lấy mẫu và tải đang chạy. Heap usage có thể thay đổi ngay sau khi lệnh trả kết quả vì ứng dụng vẫn tiếp tục cấp phát và GC vẫn tiếp tục hoạt động.
+When taking a snapshot, record the sampling time and current load. Heap usage can change immediately after the command returns because the application keeps allocating and GC keeps running.
 
-Không nên lấy một lần `GC.heap_info` làm kết luận về xu hướng. Hãy lấy nhiều mẫu theo chu kỳ hoặc dùng JFR/MXBean để quan sát theo thời gian.
+Do not take a single `GC.heap_info` output as a conclusion about trends. Take multiple samples periodically or use JFR/MXBeans to observe over time.
 
-## 7. Theo dõi heap bằng MemoryMXBean
+## 7. Tracking heap with MemoryMXBean
 
-Java Management API cung cấp `MemoryMXBean` để đọc thông tin bộ nhớ từ trong ứng dụng. Có thể dùng `getHeapMemoryUsage()` để lấy used, committed, init và max:
+The Java Management API provides `MemoryMXBean` to read memory information from inside the application. You can use `getHeapMemoryUsage()` to get used, committed, init, and max:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -177,9 +177,9 @@ class HeapMetrics {
 }
 ```
 
-`MemoryUsage` cũng có `getInit()`. Các giá trị có thể là `-1` nếu runtime không xác định được một mức cụ thể. Không nên giả định mọi trường đều luôn có giá trị dương.
+`MemoryUsage` also has `getInit()`. Values can be `-1` if the runtime does not define a specific level. Do not assume all fields are always positive.
 
-Nếu cần theo dõi từng memory pool, dùng `MemoryPoolMXBean`:
+If you need to track individual memory pools, use `MemoryPoolMXBean`:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -212,192 +212,192 @@ class PoolMetrics {
 }
 ```
 
-Tên và số lượng memory pool phụ thuộc collector và JDK. Không nên hard-code tên pool của G1 rồi giả định chúng tồn tại khi đổi sang ZGC. Hãy đọc danh sách pool tại runtime và sử dụng tên, loại pool cùng collector đang hoạt động để diễn giải.
+Memory pool names and counts depend on the collector and JDK. Do not hard-code G1 pool names and assume they exist when switching to ZGC. Read the pool list at runtime and use pool names, types, and the active collector for interpretation.
 
-## 8. Heap usage sau GC và live set
+## 8. Post-GC heap usage and live set
 
-Mức heap used trước GC thường gồm cả object còn sống lẫn object đã không còn được tham chiếu nhưng chưa được thu hồi. Vì vậy, used cao trước GC không tự động có nghĩa ứng dụng bị memory leak.
+Pre-GC heap used typically includes both live objects and objects that are no longer referenced but have not yet been collected. Therefore, high pre-GC used does not automatically mean the application has a memory leak.
 
-Mức used sau một collection phù hợp có thể giúp ước lượng live set, tức lượng object còn cần giữ lại. Tuy nhiên, đây chỉ là một chỉ báo:
+The used level after an appropriate collection can help estimate the live set, i.e., the amount of objects that still need to be retained. However, this is only an indicator:
 
-- Young collection chỉ xử lý phạm vi generation tương ứng, không đại diện toàn bộ live set.
-- Với collector concurrent, heap usage có thể thay đổi trong lúc GC đang chạy.
-- Object có thể tiếp tục được cấp phát trong khi GC xử lý.
-- Kết quả phụ thuộc loại collection, collector và thời điểm lấy số liệu.
+- Young collections only process their corresponding generation scope and do not represent the full live set.
+- With concurrent collectors, heap usage can change while GC is running.
+- Objects can continue to be allocated while GC is processing.
+- Results depend on collection type, collector, and measurement timing.
 
-Nếu mức used sau các chu kỳ collection đầy đủ liên tục tăng trong cùng workload, hãy điều tra object retention, cache không giới hạn, listener hoặc collection giữ tham chiếu ngoài dự kiến. Cần dùng heap dump hoặc phân tích object graph để xác nhận nguyên nhân; không kết luận memory leak chỉ từ một đường biểu diễn heap.
+If post-collection used continuously rises across full collection cycles under the same workload, investigate object retention, unbounded caches, listeners, or collections holding unexpected references. Use heap dumps or object graph analysis to confirm the cause; do not conclude a memory leak from a heap graph alone.
 
-## 9. Xem class histogram và heap dump
+## 9. Viewing class histograms and heap dumps
 
-Khi cần biết loại object nào chiếm nhiều heap, có thể dùng class histogram:
+When you need to know which object types occupy the most heap, you can use a class histogram:
 
 ```bash
 jcmd <pid> GC.class_histogram
 ```
 
-Histogram cung cấp số lượng instance và tổng dung lượng ước tính theo class. Nó giúp tìm các class có số lượng lớn hoặc chiếm nhiều bộ nhớ, chẳng hạn byte array, String, DTO hoặc node của collection.
+The histogram provides instance counts and estimated total size per class. It helps find classes with high counts or large memory footprints, such as byte arrays, Strings, DTOs, or collection nodes.
 
-Đây là thao tác có thể gây ảnh hưởng đáng kể tới ứng dụng và có thể yêu cầu GC/safepoint tùy tùy chọn và runtime. Không nên chạy lặp lại thường xuyên trên production mà chưa đánh giá tác động.
+This operation can significantly impact the application and may trigger a GC/safepoint depending on options and runtime. Do not run it repeatedly on production without assessing its impact.
 
-Khi cần phân tích sâu object graph, có thể tạo heap dump:
+When deep object graph analysis is needed, you can generate a heap dump:
 
 ```bash
 jcmd <pid> GC.heap_dump /path/to/application.hprof
 ```
 
-Heap dump có thể rất lớn, tiêu tốn I/O và gây pause hoặc kích hoạt collection tùy tùy chọn. Hãy bảo đảm đủ dung lượng lưu trữ, quyền truy cập file và chính sách bảo vệ dữ liệu trước khi thực hiện. Heap dump có thể chứa dữ liệu nhạy cảm đang nằm trong bộ nhớ của ứng dụng.
+Heap dumps can be very large, consume significant I/O, and cause pauses or trigger collections depending on options. Ensure adequate storage, file permissions, and data protection policies before running. A heap dump can contain sensitive data residing in application memory.
 
-Histogram cho biết class nào chiếm dung lượng; heap dump cho phép phân tích đường tham chiếu và lý do object vẫn còn sống. Hai công cụ phục vụ mức độ điều tra khác nhau.
+Histograms show which classes occupy space; heap dumps allow analyzing reference paths and why objects remain alive. The two tools serve different levels of investigation.
 
-## 10. Đọc allocation information bằng JFR
+## 10. Reading allocation information with JFR
 
-JFR có thể ghi nhận các mẫu cấp phát object cùng stack trace. Trên Java 21, có thể bắt đầu recording ngắn bằng `jcmd`:
+JFR can record object allocation samples along with stack traces. On Java 21, you can start a short recording using `jcmd`:
 
 ```bash
 jcmd <pid> JFR.start name=AllocationProfile settings=profile duration=60s filename=allocation.jfr
 ```
 
-Sau khi recording kết thúc, xem tổng quan:
+After the recording completes, view the summary:
 
 ```bash
 jfr summary allocation.jfr
 ```
 
-In các mẫu cấp phát:
+Print allocation samples:
 
 ```bash
 jfr print --events jdk.ObjectAllocationSample allocation.jfr
 ```
 
-Event `jdk.ObjectAllocationSample` cung cấp thông tin về class được cấp phát, thread, stack trace và trọng số mẫu (`weight`). Trọng số giúp ước lượng lượng bộ nhớ được cấp phát tương ứng với mẫu; đây là dữ liệu sampling, không phải danh sách chính xác mọi object được tạo ra.
+The `jdk.ObjectAllocationSample` event provides information about the allocated class, thread, stack trace, and sample weight (`weight`). Weight helps estimate the allocated memory corresponding to the sample; this is sampled data, not an exact list of every object created.
 
-Trong JMC, có thể xem allocation theo class, thread hoặc call stack để tìm vị trí tạo object đáng chú ý. Hãy chú ý những stack trace lặp lại và tổng trọng số lớn, sau đó xác minh bằng profiling hoặc benchmark có kiểm soát.
+In JMC, you can view allocations by class, thread, or call stack to find notable allocation sites. Look for repeated stack traces and large total weights, then verify through profiling or controlled benchmarks.
 
-## 11. Phân biệt allocation sampling và allocation events chi tiết
+## 11. Distinguishing allocation sampling from detailed allocation events
 
-JFR có một số event liên quan tới cấp phát:
+JFR has several allocation-related events:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| `jdk.ObjectAllocationSample` | Lấy mẫu cấp phát để ước lượng hoạt động allocation với overhead phù hợp cho profiling |
-| `jdk.ObjectAllocationInNewTLAB` | Ghi nhận sự kiện cấp phát liên quan tới việc cấp một TLAB mới |
-| `jdk.ObjectAllocationOutsideTLAB` | Ghi nhận cấp phát object nằm ngoài TLAB |
+| `jdk.ObjectAllocationSample` | Samples allocations to estimate allocation activity with overhead suitable for profiling |
+| `jdk.ObjectAllocationInNewTLAB` | Records allocation events associated with allocating a new TLAB |
+| `jdk.ObjectAllocationOutsideTLAB` | Records object allocations occurring outside a TLAB |
 
-TLAB (Thread-Local Allocation Buffer) là vùng cấp phát riêng cho từng thread, giúp nhiều lần cấp phát object nhỏ diễn ra nhanh mà không cần tranh chấp một điểm cấp phát chung.
+A TLAB (Thread-Local Allocation Buffer) is a thread-private allocation area that allows many small object allocations to proceed quickly without contending on a shared allocation point.
 
-Các event TLAB không nên được hiểu là một bản ghi cho mọi object được cấp phát bên trong TLAB. `ObjectAllocationInNewTLAB` gắn với việc cấp TLAB mới; `ObjectAllocationOutsideTLAB` ghi nhận cấp phát ngoài TLAB. Bật các event chi tiết có thể làm tăng overhead và lượng dữ liệu ghi, vì vậy nên dùng khi cần điều tra sâu trong một khoảng thời gian ngắn.
+TLAB events should not be interpreted as a record of every object allocated inside a TLAB. `ObjectAllocationInNewTLAB` is tied to allocating a new TLAB; `ObjectAllocationOutsideTLAB` records allocations outside a TLAB. Enabling detailed events can increase overhead and recorded data volume, so use them when deep investigation is needed over a short period.
 
-Để bắt đầu phân tích allocation trong production, thường nên dùng cấu hình JFR profile và `ObjectAllocationSample`. Chỉ chuyển sang event chi tiết hơn khi sampling chưa đủ để xác định nguyên nhân.
+To start allocation analysis in production, usually use the JFR `profile` configuration and `ObjectAllocationSample`. Switch to more detailed events only when sampling is insufficient to identify the cause.
 
-## 12. Ước lượng allocation rate
+## 12. Estimating allocation rate
 
-Allocation rate biểu thị lượng bộ nhớ ứng dụng cấp phát trong một đơn vị thời gian, thường dùng MB/s hoặc GB/s. Có thể ước lượng từ tổng trọng số allocation sample trong một khoảng thời gian chia cho độ dài khoảng đó:
+Allocation rate expresses how much memory an application allocates per unit of time, usually in MB/s or GB/s. It can be estimated from the sum of allocation sample weights over an interval divided by the interval length:
 
 `Allocation rate ≈ estimated allocated bytes / elapsed seconds`
 
-Đây là ước lượng dựa trên sampling, không phải phép đếm chính xác từng byte. Cần dùng cùng cấu hình recording và workload khi so sánh trước/sau thay đổi.
+This is a sampling-based estimate, not an exact byte-by-byte count. Use the same recording configuration and workload when comparing before and after changes.
 
-Ví dụ, nếu JFR ước lượng ứng dụng cấp phát khoảng 3 GB trong 60 giây, allocation rate trung bình xấp xỉ 51.2 MB/s theo đơn vị nhị phân. Một số công cụ hiển thị MB theo hệ thập phân; hãy kiểm tra đơn vị trước khi so sánh.
+For example, if JFR estimates the application allocated about 3 GB in 60 seconds, the average allocation rate is roughly 51.2 MB/s in binary units. Some tools display MB in decimal units; check units before comparing.
 
-Allocation rate cao không tự động là vấn đề. Nếu phần lớn object chết nhanh và collector xử lý tốt, ứng dụng vẫn có thể hoạt động ổn định. Ngược lại, allocation rate vừa phải nhưng nhiều object được giữ lại lâu có thể làm live set tăng và gây áp lực heap.
+A high allocation rate is not automatically a problem. If most objects die young and the collector handles them well, the application can still run stably. Conversely, a moderate allocation rate where many objects are retained long-term can grow the live set and put pressure on the heap.
 
-## 13. Kết hợp GC log, heap usage và allocation profile
+## 13. Combining GC logs, heap usage, and allocation profiles
 
-Các nguồn dữ liệu cần được ghép theo cùng timeline:
+Data sources must be aligned on the same timeline:
 
-1. GC log cho biết thời điểm collection, loại collection, pause và mức heap được báo cáo.
-2. Heap metrics cho biết used/committed/max theo chu kỳ.
-3. Allocation profile cho biết class và call stack tạo nhiều object.
-4. Application metrics cho biết latency, throughput và số request đang xử lý.
+1. GC logs show collection timestamps, collection types, pauses, and reported heap levels.
+2. Heap metrics show used/committed/max over intervals.
+3. Allocation profiles show classes and call stacks creating many objects.
+4. Application metrics show latency, throughput, and in-flight requests.
 
-Ví dụ cách diễn giải:
+Example interpretations:
 
-| Quan sát | Giả thuyết cần kiểm tra |
+| Observation | Hypothesis to test |
 |---|---|
-| Heap used tăng nhanh giữa các lần GC, giảm mạnh sau GC | Allocation rate cao, nhiều object ngắn hạn |
-| Heap used sau collection tăng dần qua nhiều chu kỳ | Object retention tăng, cache hoặc cấu trúc dữ liệu giữ tham chiếu |
-| G1 có pause tăng đồng thời p99 tăng | GC pause có thể góp phần vào tail latency |
-| ZGC pause thấp nhưng CPU tăng | Concurrent GC có thể đang tiêu thụ thêm CPU |
-| Allocation sample tập trung vào một method tạo nhiều byte array | Buffer hoặc chuyển đổi dữ liệu có thể tạo allocation pressure |
-| Heap ổn định nhưng RSS tăng | Kiểm tra native memory, direct buffer, thread stack và các vùng ngoài heap |
-| Allocation rate cao nhưng live set ổn định | Nhiều object ngắn hạn; tối ưu allocation chỉ khi có lợi ích đo được |
+| Heap used rises rapidly between GCs, drops sharply after GC | High allocation rate, many short-lived objects |
+| Post-collection heap used rises steadily across cycles | Increasing object retention; caches or data structures holding references |
+| G1 pauses increase alongside p99 spikes | GC pauses may be contributing to tail latency |
+| ZGC pauses low but CPU increases | Concurrent GC may be consuming additional CPU |
+| Allocation samples concentrated in a method creating many byte arrays | Buffers or data conversions may be creating allocation pressure |
+| Heap stable but RSS growing | Check native memory, direct buffers, thread stacks, and off-heap regions |
+| High allocation rate but stable live set | Many short-lived objects; optimize allocation only when benefits are measurable |
 
-Đây là các giả thuyết, không phải kết luận tự động. Hãy đối chiếu stack trace, thời điểm và workload trước khi thay đổi code hoặc collector.
+These are hypotheses, not automatic conclusions. Cross-check stack traces, timestamps, and workloads before modifying code or collector settings.
 
-## 14. Heap và native memory là hai phạm vi khác nhau
+## 14. Heap and native memory are two different scopes
 
-Heap chứa object Java được quản lý bởi garbage collector. Process memory còn có các vùng ngoài heap:
+The heap holds Java objects managed by the garbage collector. Process memory also includes off-heap regions:
 
-- Metaspace lưu metadata của class.
-- Code cache lưu mã máy được JIT compiler tạo ra.
-- Thread stack dùng cho các thread.
-- Direct buffer và native allocation có thể nằm ngoài heap.
-- Thư viện native và runtime có thể cấp phát bộ nhớ riêng.
+- Metaspace stores class metadata.
+- Code cache stores machine code generated by the JIT compiler.
+- Thread stacks are used by threads.
+- Direct buffers and native allocations may reside outside the heap.
+- Native libraries and the runtime may allocate their own memory.
 
-Nếu heap used ổn định nhưng process RSS tiếp tục tăng, không nên mặc định đó là Java heap leak. Có thể cần quan sát native memory.
+If heap used is stable while process RSS continues to grow, do not assume it is a Java heap leak. You may need to inspect native memory.
 
-Native Memory Tracking (NMT) có thể được bật khi khởi động JVM:
+Native Memory Tracking (NMT) can be enabled at JVM startup:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar application.jar
 ```
 
-Sau đó xem tổng quan:
+Then view the summary:
 
 ```bash
 jcmd <pid> VM.native_memory summary
 ```
 
-Có thể lấy baseline và so sánh thay đổi:
+You can capture a baseline and diff changes:
 
 ```bash
 jcmd <pid> VM.native_memory baseline
 jcmd <pid> VM.native_memory summary.diff
 ```
 
-NMT theo dõi nhiều nhóm native memory do JVM quản lý, nhưng không phải công cụ đo mọi byte RSS hoặc mọi allocation do thư viện native bên ngoài thực hiện. NMT cũng có overhead và cần bật từ lúc JVM khởi động; không thể bật hồi tố cho một process đang chạy mà chưa cấu hình.
+NMT tracks many native memory categories managed by the JVM, but it is not a tool that measures every byte of RSS or every allocation made by external native libraries. NMT also has overhead and must be enabled at JVM startup; it cannot be enabled retroactively on an already running process without prior configuration.
 
-## 15. Quy trình quan sát runtime thực tế
+## 15. Practical runtime observation workflow
 
-Một quy trình cơ bản có thể triển khai như sau:
+A basic workflow can be carried out as follows:
 
-1. Bật unified GC logging với mức info và file rotation phù hợp.
-2. Ghi JFR trong khoảng thời gian đại diện cho workload.
-3. Thu thập heap usage bằng `jcmd GC.heap_info` hoặc MemoryMXBean theo chu kỳ.
-4. Dùng JFR `ObjectAllocationSample` để tìm class và stack trace có allocation lớn.
-5. Đối chiếu GC pause, heap trend, allocation rate và p95/p99 latency.
-6. Nếu nghi ngờ object retention, lấy class histogram hoặc heap dump trong cửa sổ điều tra có kiểm soát.
-7. Nếu RSS tăng mà heap không tăng tương ứng, xem xét NMT và các vùng native.
-8. Sau khi thay đổi, chạy lại cùng workload và so sánh cùng bộ chỉ số.
+1. Enable unified GC logging at info level with appropriate file rotation.
+2. Record JFR during a time window representative of the workload.
+3. Collect heap usage periodically via `jcmd GC.heap_info` or MemoryMXBean.
+4. Use JFR `ObjectAllocationSample` to find classes and stack traces with high allocations.
+5. Correlate GC pauses, heap trends, allocation rate, and p95/p99 latency.
+6. If object retention is suspected, capture a class histogram or heap dump within a controlled investigation window.
+7. If RSS grows while heap does not grow correspondingly, inspect NMT and native areas.
+8. After making changes, rerun the same workload and compare the same set of metrics.
 
-Đừng thay đổi heap size hoặc collector trước khi có baseline. Nếu thay nhiều biến cùng lúc, sẽ khó xác định yếu tố nào tạo ra khác biệt.
+Do not change heap size or collector before establishing a baseline. Changing multiple variables at once makes it hard to determine which factor caused the difference.
 
-## 16. Các lỗi thường gặp khi đọc dữ liệu GC và memory
+## 16. Common mistakes when reading GC and memory data
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to fix |
 |---|---|---|
-| Coi heap used cao là memory leak | Used có thể gồm object chưa được thu gom | So sánh mức sau collection và kiểm tra object retention |
-| Coi committed là RSS | Hai số đo phạm vi bộ nhớ khác nhau | Theo dõi heap, process RSS và native memory riêng |
-| So sánh pause G1 với tổng thời gian concurrent cycle của ZGC | Không cùng loại thời gian | So sánh pause với pause; đánh giá CPU và throughput riêng |
-| Cho rằng JFR allocation sample đếm chính xác mọi object | Đây là dữ liệu sampling có trọng số | Dùng để tìm xu hướng và stack đáng chú ý, không coi là số đếm tuyệt đối |
-| Chạy heap dump thường xuyên trên production | Có thể gây pause, I/O lớn và chứa dữ liệu nhạy cảm | Chỉ thực hiện khi có kế hoạch và kiểm soát tác động |
-| Hard-code tên memory pool của một collector | Tên và số pool phụ thuộc runtime | Liệt kê pool qua MemoryPoolMXBean |
-| Bật log/event chi tiết liên tục | Tăng overhead và dung lượng dữ liệu | Bắt đầu bằng cấu hình vừa phải, tăng chi tiết trong thời gian ngắn |
-| Đổi collector chỉ vì một pause dài | Có thể latency đến từ I/O, lock hoặc CPU | Tương quan GC với application metrics và profile |
+| Treating high heap used as a memory leak | Used may include uncollected dead objects | Compare post-collection levels and inspect object retention |
+| Treating committed as RSS | The two numbers measure different memory scopes | Track heap, process RSS, and native memory separately |
+| Comparing G1 pauses with ZGC concurrent cycle total time | Not the same type of duration | Compare pause to pause; evaluate CPU and throughput separately |
+| Assuming JFR allocation samples count every object exactly | It is weighted sampling data | Use it to find trends and notable stacks, not absolute counts |
+| Taking heap dumps frequently in production | Can cause pauses, heavy I/O, and contain sensitive data | Only execute with a plan and controlled impact |
+| Hard-coding memory pool names of one collector | Pool names and counts depend on the runtime | Enumerate pools via MemoryPoolMXBean |
+| Leaving verbose logs/events enabled continuously | Increases overhead and data volume | Start with moderate settings; increase detail for short periods |
+| Changing collector because of one long pause | Latency might come from I/O, locks, or CPU | Correlate GC with application metrics and profiles |
 
-## 17. Nguyên tắc áp dụng trong Java 21
+## 17. Principles for applying in Java 21
 
-Khi quan sát runtime Java 21, hãy dùng unified logging để ghi GC và safepoint, JFR để thu thập GC/allocation events, `jcmd` để truy vấn trạng thái heap và MXBean nếu cần xuất metric từ trong ứng dụng.
+When observing a Java 21 runtime, use unified logging to record GC and safepoints, JFR to collect GC/allocation events, `jcmd` to query heap state, and MXBeans when exporting metrics from inside the application.
 
-Luôn phân biệt ba khái niệm:
+Always distinguish three concepts:
 
-- **Heap usage** cho biết lượng heap đang được sử dụng, đã commit và giới hạn.
-- **Allocation rate** cho biết tốc độ tạo object, thường được ước lượng từ JFR sampling.
-- **Live set/retained objects** cho biết lượng object thực sự còn được giữ lại và cần phân tích object graph để xác nhận.
+- **Heap usage** shows how much heap is currently used, committed, and limited.
+- **Allocation rate** shows the rate of object creation, usually estimated from JFR sampling.
+- **Live set/retained objects** shows the amount of objects actually retained and requires object graph analysis to confirm.
 
-Khi kết hợp các dữ liệu trên với latency và throughput của ứng dụng, có thể xác định GC đang là nguyên nhân chính, chỉ là một yếu tố phụ hay hoàn toàn không liên quan tới vấn đề hiệu năng. Đây là cơ sở để quyết định tối ưu allocation, điều chỉnh heap, thay đổi cấu trúc dữ liệu hoặc benchmark collector khác.
+Combining these data sources with application latency and throughput lets you determine whether GC is a primary cause, a secondary factor, or completely unrelated to the performance issue. This provides the basis for deciding whether to optimize allocations, adjust heap sizing, change data structures, or benchmark another collector.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-performance-issues-using-jfr.html)
 - [Oracle Java SE 21 — The jcmd Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)

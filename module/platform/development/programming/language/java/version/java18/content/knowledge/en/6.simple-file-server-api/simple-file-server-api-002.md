@@ -1,49 +1,49 @@
-# Ba thành phần của `SimpleFileServer`: `HttpServer`, `HttpHandler` và `Filter`
+# The Three Components of `SimpleFileServer`: `HttpServer`, `HttpHandler`, and `Filter`
 
-> **Chương:** API SimpleFileServer  
-> **Phạm vi:** `JAVA_VERSION_JAVA18`, tập trung vào chức năng được đưa vào Java 18 và vẫn có hiệu lực trên JDK hiện đại.  
-> **Mục tiêu:** Hiểu sự phối hợp của ba thành phần, lựa chọn factory method phù hợp, ghép HTTP endpoint với file server và sử dụng logging filter đúng hợp đồng API.
+> **Chapter:** SimpleFileServer API  
+> **Scope:** `JAVA_VERSION_JAVA18`, focusing on functionality introduced in Java 18 that remains valid on modern JDKs.  
+> **Goal:** Understand how the three components work together, choose the right factory method, combine custom HTTP endpoints with the file server, and use the logging filter according to the API contract.
 
-## 1. Mô hình ba thành phần
+## 1. The three-component model
 
-`SimpleFileServer` thuộc package `com.sun.net.httpserver`, nằm trong module `jdk.httpserver`. Từ Java 18, lớp này cung cấp một file server HTTP tối giản để thử nghiệm, phát triển và gỡ lỗi. Theo Javadoc hiện hành, file server được cấu thành từ **ba thành phần**:
+`SimpleFileServer` belongs to the `com.sun.net.httpserver` package in the `jdk.httpserver` module. Starting in Java 18, this class provides a minimal HTTP file server for testing, development, and debugging. According to the current Javadoc, the file server is composed of **three components**:
 
-| Thành phần | Trách nhiệm | API nhà máy tương ứng |
+| Component | Responsibility | Corresponding factory API |
 | --- | --- | --- |
-| **`HttpServer`** | Gắn với địa chỉ IP/cổng, nhận kết nối, chọn `HttpContext` và quản lý vòng đời server. | `SimpleFileServer.createFileServer(addr, root, level)` |
-| **`HttpHandler`** | Nhận một `HttpExchange`, tra cứu tài nguyên trong thư mục gốc, trả về nội dung tệp hoặc danh sách thư mục. | `SimpleFileServer.createFileHandler(root)` |
-| **`Filter` (tùy chọn)** | Ghi thông tin trao đổi HTTP sau khi handler xử lý; có thể kết hợp với những filter khác. | `SimpleFileServer.createOutputFilter(out, level)` |
+| **`HttpServer`** | Binds to an IP address/port, accepts connections, selects an `HttpContext`, and manages the server lifecycle. | `SimpleFileServer.createFileServer(addr, root, level)` |
+| **`HttpHandler`** | Receives an `HttpExchange`, looks up resources under the root directory, and returns file contents or a directory listing. | `SimpleFileServer.createFileHandler(root)` |
+| **`Filter` (optional)** | Logs HTTP exchange details after the handler runs; can be combined with other filters. | `SimpleFileServer.createOutputFilter(out, level)` |
 
-`SimpleFileServer` là một **lớp `final` chứa các static factory method**. Nó **không** là một kiểu server riêng để `new SimpleFileServer()`; đối tượng nhận được vẫn là `HttpServer`, `HttpHandler` hoặc `Filter` trong HTTP Server API của JDK.
+`SimpleFileServer` is a **`final` class containing static factory methods**. It is **not** a distinct server type for `new SimpleFileServer()`; the returned objects remain `HttpServer`, `HttpHandler`, or `Filter` from the JDK's HTTP Server API.
 
-`HttpContext` đóng vai trò **liên kết** giữa ba thành phần: server chọn context theo request path; context chứa handler và danh sách filter. `HttpExchange` đại diện cho một yêu cầu và phản hồi HTTP cụ thể.
+`HttpContext` acts as the **link** between the three components: the server selects a context by request path, and the context holds a handler and a list of filters. `HttpExchange` represents one specific HTTP request and response.
 
 ```text
-Client gửi HTTP request
+Client sends HTTP request
         │
         ▼
-HttpServer (địa chỉ, cổng, vòng đời)
-        │ chọn HttpContext phù hợp
+HttpServer (address, port, lifecycle)
+        │ selects matching HttpContext
         ▼
 HttpContext (URI path + handler + filters)
         │
-        ├── Filter trước handler (nếu được gắn)
+        ├── Pre-handler Filter (if attached)
         │
         ▼
 HttpHandler.handle(HttpExchange)
-        │ đọc request, gửi status / headers / body
+        │ reads request, sends status / headers / body
         ▼
-Filter sau handler (nếu được gắn)
+Post-handler Filter (if attached)
         │
         ▼
-HTTP response đến client
+HTTP response to client
 ```
 
-Ba thành phần **không phải ba server độc lập**. Việc tạo một `HttpHandler` hoặc `Filter` chỉ tạo đối tượng có thể tái sử dụng; muốn nhận yêu cầu HTTP, ứng dụng vẫn cần một `HttpServer` đang chạy và context gắn với handler.
+The three components are **not three independent servers**. Creating an `HttpHandler` or `Filter` only produces a reusable object; to receive HTTP requests, an application still needs a running `HttpServer` and a context bound to the handler.
 
-## 2. Thành phần thứ nhất: `HttpServer` tạo bằng `createFileServer`
+## 2. First component: `HttpServer` created via `createFileServer`
 
-Chữ ký công khai:
+Public signature:
 
 ```java
 static HttpServer createFileServer(
@@ -53,13 +53,13 @@ static HttpServer createFileServer(
 )
 ```
 
-Factory trả về một `HttpServer` đã được cấu hình để phục vụ nội dung từ `rootDirectory`. Nó tạo sẵn `HttpContext` tại path `/`, với file handler tương đương kết quả của `createFileHandler(rootDirectory)`. Server **chưa chạy**: phải gọi `start()` để bắt đầu nhận kết nối.
+The factory returns an `HttpServer` configured to serve content from `rootDirectory`. It pre-creates an `HttpContext` at path `/`, with a file handler equivalent to the result of `createFileHandler(rootDirectory)`. The server is **not yet running**: you must call `start()` to begin accepting connections.
 
-`addr` chỉ định địa chỉ IP và cổng lắng nghe. `rootDirectory` phải là **đường dẫn tuyệt đối**, trỏ đến thư mục **đã tồn tại và có quyền đọc**. `outputLevel` quyết định việc ghi log ra `System.out`.
+`addr` specifies the listening IP address and port. `rootDirectory` must be an **absolute path** pointing to an **existing, readable directory**. `outputLevel` controls logging to `System.out`.
 
-### Ví dụ 1: phục vụ thư mục `public` với ít mã nhất
+### Example 1: serving a `public` directory with minimal code
 
-Chuẩn bị thư mục `public` trong working directory của chương trình và đặt `hello.txt` chứa một dòng văn bản vào đó. Lưu mã sau thành `QuickFileServer.java`:
+Prepare a `public` directory in the program's working directory and place a `hello.txt` file containing a line of text inside it. Save the following code as `QuickFileServer.java`:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -74,7 +74,7 @@ public class QuickFileServer {
     public static void main(String[] args) {
         Path root = Path.of("public").toAbsolutePath().normalize();
         if (!Files.isDirectory(root) || !Files.isReadable(root)) {
-            throw new IllegalArgumentException("Thư mục public chưa sẵn sàng: " + root);
+            throw new IllegalArgumentException("public directory is not ready: " + root);
         }
 
         InetSocketAddress address =
@@ -83,20 +83,20 @@ public class QuickFileServer {
         HttpServer server = SimpleFileServer.createFileServer(
                 address, root, OutputLevel.INFO);
 
-        server.start(); // Bắt buộc: factory chỉ tạo server.
-        System.out.println("Đang phục vụ tệp tại http://localhost:8000/");
+        server.start(); // Required: the factory only creates the server.
+        System.out.println("Serving files at http://localhost:8000/");
     }
 }
 ```
 
-Biên dịch/chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ```bash
 javac QuickFileServer.java
 java QuickFileServer
 ```
 
-Trong terminal khác, gửi request:
+In another terminal, send requests:
 
 ```bash
 curl -i http://localhost:8000/hello.txt
@@ -104,45 +104,45 @@ curl -I http://localhost:8000/hello.txt
 curl -i -X POST http://localhost:8000/hello.txt
 ```
 
-`GET` lấy nội dung; `HEAD` lấy metadata phản hồi mà không tải phần body; `POST` nhận mã **405 Method Not Allowed** vì file handler chỉ hỗ trợ `GET` và `HEAD`. Server vẫn chạy sau khi `main` kết thúc; dùng `Ctrl+C` để dừng tiến trình thử nghiệm.
+`GET` retrieves the content; `HEAD` retrieves response metadata without downloading the body; `POST` receives **405 Method Not Allowed** because the file handler only supports `GET` and `HEAD`. The server continues running after `main` returns; use `Ctrl+C` to stop the test process.
 
-Mỗi `HttpServer` cần quản lý vòng đời bằng `start()` và `stop(int delay)`. Có thể tạo thêm context hoặc gán `Executor` trước khi gọi `start()`. Server đã `stop` không được khởi động lại; muốn chạy tiếp thì tạo server mới.
+Every `HttpServer` must manage its lifecycle with `start()` and `stop(int delay)`. You can create additional contexts or assign an `Executor` before calling `start()`. A stopped server cannot be restarted; to run again, create a new server.
 
-> **Chú ý về cổng:** Ví dụ sử dụng cổng `8000` để dễ thử nghiệm. Nếu bị chiếm, đổi sang cổng khác. `InetAddress.getLoopbackAddress()` giữ phạm vi truy cập trong máy cục bộ; khi cố tình bind ra mọi giao diện mạng, cần hiểu rằng người khác có thể truy cập các tệp được phục vụ.
+> **Port note:** The example uses port `8000` for easy testing. If it is in use, switch to another port. `InetAddress.getLoopbackAddress()` keeps access local to the machine; when intentionally binding to all network interfaces, understand that others can access the served files.
 
-## 3. Thành phần thứ hai: `HttpHandler` tạo bằng `createFileHandler`
+## 3. Second component: `HttpHandler` created via `createFileHandler`
 
-Chữ ký công khai:
+Public signature:
 
 ```java
 static HttpHandler createFileHandler(Path rootDirectory)
 ```
 
-Factory này chỉ trả về **handler**, không tự mở cổng, không tự tạo server hoặc context. Điều này hữu ích khi ứng dụng đã có `HttpServer` và cần ghép file server với các endpoint khác, ví dụ `/health`.
+This factory returns only a **handler**; it does not open a port, create a server, or create a context. This is useful when an application already has an `HttpServer` and needs to combine the file server with other endpoints, such as `/health`.
 
-Hợp đồng quan trọng của file handler:
+Key contract of the file handler:
 
-| Yêu cầu | Hành vi |
+| Request | Behavior |
 | --- | --- |
-| `GET /hello.txt`, tệp tồn tại | Trả nội dung tệp và `Content-Type` được suy đoán từ cơ chế MIME của hệ thống. |
-| `HEAD /hello.txt` | Trả metadata của phản hồi tương ứng, không gửi body. |
-| `GET /`, path tương ứng với thư mục | Trả **danh sách thư mục định dạng HTML**; không nên giả định có cơ chế tự chọn `index.html` kiểu web framework. |
-| `GET /missing.txt`, tài nguyên không tồn tại | Trả phản hồi lỗi tương ứng, thông thường `404 Not Found`. |
-| `POST`, `PUT`, `DELETE` hoặc phương thức khác `GET`/`HEAD` | Trả `405 Method Not Allowed`. |
+| `GET /hello.txt`, file exists | Returns the file contents and a `Content-Type` inferred from the system's MIME mechanism. |
+| `HEAD /hello.txt` | Returns the corresponding response metadata without sending a body. |
+| `GET /`, path corresponds to a directory | Returns an **HTML-formatted directory listing**; do not assume automatic `index.html` selection like a web framework. |
+| `GET /missing.txt`, resource does not exist | Returns the corresponding error response, typically `404 Not Found`. |
+| `POST`, `PUT`, `DELETE`, or any method other than `GET`/`HEAD` | Returns `405 Method Not Allowed`. |
 
-Path `rootDirectory` cũng phải tuyệt đối, tồn tại, là thư mục và đọc được. Truyền path tương đối hoặc path không đáp ứng yêu cầu sẽ gây `IllegalArgumentException`; truyền `null` gây `NullPointerException`. Tránh xây dựng đường dẫn phục vụ tệp bằng cách nối chuỗi URI chưa kiểm soát: hãy dùng handler có sẵn, đồng thời chỉ định đúng thư mục được phép công khai.
+The `rootDirectory` path must also be absolute, exist, be a directory, and be readable. Passing a relative path or one that fails these requirements throws `IllegalArgumentException`; passing `null` throws `NullPointerException`. Avoid constructing file-serving paths by concatenating unvalidated URI strings: use the built-in handler while specifying the exact directory permitted to be public.
 
-### `HttpHandler` là điểm mở rộng
+### `HttpHandler` as an extension point
 
-`HttpHandler` là functional interface có phương thức `handle(HttpExchange)`. Trong một server, context `/health` có thể dùng một handler tĩnh, trong khi context `/` dùng file handler.
+`HttpHandler` is a functional interface with the method `handle(HttpExchange)`. Within one server, the `/health` context can use a static handler, while the `/` context uses the file handler.
 
-Quy tắc chọn context của `HttpServer` là **tiền tố path khớp dài nhất**, so khớp phân biệt chữ hoa/chữ thường. Vì thế, một request đến `/health` được định tuyến vào context `/health` thay vì `/`; nhưng path `/healthcheck` cũng bắt đầu bằng `/health`, nên nếu cần so khớp chính xác, handler phải tự kiểm tra URI path.
+`HttpServer` selects a context by **longest matching path prefix**, matched case-sensitively. Thus, a request to `/health` is routed to the `/health` context instead of `/`; however, the path `/healthcheck` also starts with `/health`, so if exact matching is required, the handler must inspect the URI path itself.
 
-Java 18 cũng cung cấp `HttpHandlers.of(status, headers, body)` để tạo phản hồi tĩnh và `HttpHandlers.handleOrElse(predicate, first, fallback)` để chọn handler theo điều kiện. Các API này có thể phối hợp với `createFileHandler` mà không cần thay đổi chính file handler.
+Java 18 also provides `HttpHandlers.of(status, headers, body)` to create static responses and `HttpHandlers.handleOrElse(predicate, first, fallback)` to choose a handler conditionally. These APIs can be combined with `createFileHandler` without modifying the file handler itself.
 
-## 4. Thành phần thứ ba: `Filter` tạo bằng `createOutputFilter`
+## 4. Third component: `Filter` created via `createOutputFilter`
 
-Chữ ký công khai:
+Public signature:
 
 ```java
 static Filter createOutputFilter(
@@ -151,31 +151,31 @@ static Filter createOutputFilter(
 )
 ```
 
-Factory trả về **filter hậu xử lý** ghi thông tin về các `HttpExchange` đã được xử lý, sử dụng **UTF-8** để ghi vào `out`. Filter chỉ hoạt động khi được gắn vào một `HttpContext` qua `context.getFilters().add(filter)` (hoặc truyền khi tạo server/context bằng API hỗ trợ filter).
+The factory returns a **post-processing filter** that writes information about processed `HttpExchange` instances to `out` using **UTF-8**. A filter only runs when attached to an `HttpContext` via `context.getFilters().add(filter)` (or passed when creating a server/context through an API that accepts filters).
 
-Các mức log thuộc enum `SimpleFileServer.OutputLevel`:
+Log levels belong to the `SimpleFileServer.OutputLevel` enum:
 
-| Giá trị | Khi truyền vào `createFileServer` | Khi truyền vào `createOutputFilter` |
+| Value | When passed to `createFileServer` | When passed to `createOutputFilter` |
 | --- | --- | --- |
-| `NONE` | Server không tạo log tự động. | **Không hợp lệ:** ném `IllegalArgumentException`. Nếu không muốn log, đừng gắn filter. |
-| `INFO` | Ghi thông tin cơ bản về trao đổi HTTP ra `System.out`. | Ghi thông tin trao đổi HTTP ra `OutputStream` chỉ định. |
-| `VERBOSE` | Ghi log chi tiết hơn ra `System.out`. | Ghi log chi tiết hơn, có thể bao gồm header và đường dẫn tài nguyên tuyệt đối. |
+| `NONE` | Server does not produce automatic logs. | **Invalid:** throws `IllegalArgumentException`. If no logging is wanted, do not attach the filter. |
+| `INFO` | Writes basic HTTP exchange information to `System.out`. | Writes HTTP exchange information to the specified `OutputStream`. |
+| `VERBOSE` | Writes more detailed logs to `System.out`. | Writes more detailed logs, which may include headers and absolute resource paths. |
 
-Khác biệt cần nhớ: `createFileServer(..., OutputLevel.INFO)` **đã tích hợp cơ chế log**; khi bạn tự tạo `HttpServer` và dùng `createFileHandler`, hãy gắn `createOutputFilter` nếu cần log. Gắn thêm logging filter trùng chức năng vào server đã có log có thể làm thông tin bị ghi lặp.
+Key difference to remember: `createFileServer(..., OutputLevel.INFO)` **already has built-in logging**; when you create an `HttpServer` manually and use `createFileHandler`, attach `createOutputFilter` if logging is needed. Attaching a duplicate logging filter to a server that already logs can produce duplicated output.
 
-`Filter` là API rộng hơn việc ghi log. Những factory được hỗ trợ trên JDK hiện đại gồm:
+`Filter` is a broader API than logging. The factories supported on modern JDKs include:
 
-- `Filter.beforeHandler(description, operation)`: chạy một thao tác **trước** các filter tiếp theo hoặc handler; ví dụ thêm response header.
-- `Filter.afterHandler(description, operation)`: chạy thao tác **sau** khi handler hoặc chuỗi kế tiếp hoàn tất; phù hợp quan sát status, không nên gửi response mới ở thời điểm này.
-- `Filter.adaptRequest(description, operator)`: điều chỉnh góc nhìn `Request` trước khi xử lý tiếp, chẳng hạn bổ sung request header cho chuỗi handler phía sau.
+- `Filter.beforeHandler(description, operation)`: runs an operation **before** subsequent filters or the handler; for example, adding response headers.
+- `Filter.afterHandler(description, operation)`: runs an operation **after** the handler or rest of the chain completes; suitable for observing status, and should not send a new response at this point.
+- `Filter.adaptRequest(description, operator)`: adapts the `Request` view before further processing, such as adding a request header for downstream handlers.
 
-Filter gắn theo **context**, không mặc nhiên áp dụng cho mọi route của cùng server. Thứ tự trong danh sách filter ảnh hưởng đến thứ tự thực thi: những thao tác `beforeHandler` chạy theo thứ tự được gắn khi chuỗi đi vào; những thao tác `afterHandler` chạy theo chiều ngược lại khi chuỗi quay về.
+Filters are attached **per context** and do not automatically apply to every route on the same server. Order in the filter list affects execution order: `beforeHandler` operations run in attachment order as the chain enters; `afterHandler` operations run in reverse order as the chain unwinds.
 
-## 5. Ví dụ 2: ghép đủ `HttpServer`, `HttpHandler` và `Filter`
+## 5. Example 2: composing `HttpServer`, `HttpHandler`, and `Filter`
 
-Ví dụ sau tạo server bằng `HttpServer.create`, gắn file handler vào `/`, thêm một response header trước khi phục vụ tệp, gắn logging filter sau khi phục vụ, và tạo endpoint `/health`. Không chạy ví dụ này đồng thời với `QuickFileServer` nếu cả hai dùng cổng `8000`.
+The following example creates a server with `HttpServer.create`, attaches a file handler at `/`, adds a response header before serving files, attaches a logging filter after serving, and creates a `/health` endpoint. Do not run this example simultaneously with `QuickFileServer` if both use port `8000`.
 
-Lưu dưới tên `ComposedFileServer.java`:
+Save as `ComposedFileServer.java`:
 
 ```java
 import com.sun.net.httpserver.Filter;
@@ -196,28 +196,28 @@ public class ComposedFileServer {
     public static void main(String[] args) throws IOException {
         Path root = Path.of("public").toAbsolutePath().normalize();
         if (!Files.isDirectory(root) || !Files.isReadable(root)) {
-            throw new IllegalArgumentException("Thư mục public chưa sẵn sàng: " + root);
+            throw new IllegalArgumentException("public directory is not ready: " + root);
         }
 
         InetSocketAddress address =
                 new InetSocketAddress(InetAddress.getLoopbackAddress(), 8000);
         HttpServer server = HttpServer.create(address, 0);
 
-        // HttpHandler: chịu trách nhiệm đọc và phục vụ tệp.
+        // HttpHandler: responsible for reading and serving files.
         HttpHandler fileHandler = SimpleFileServer.createFileHandler(root);
         HttpContext fileContext = server.createContext("/", fileHandler);
 
-        // Filter trước handler: áp dụng header cho response phục vụ tệp.
+        // Pre-handler filter: applies a header to file-serving responses.
         fileContext.getFilters().add(
                 Filter.beforeHandler("Add nosniff header",
                         exchange -> exchange.getResponseHeaders()
                                 .set("X-Content-Type-Options", "nosniff")));
 
-        // Filter sau handler: ghi log exchange ra stdout.
+        // Post-handler filter: logs exchanges to stdout.
         fileContext.getFilters().add(
                 SimpleFileServer.createOutputFilter(System.out, OutputLevel.INFO));
 
-        // Một context riêng: handler trả phản hồi tĩnh cho health check.
+        // A separate context: handler returning a static response for health checks.
         HttpHandler healthHandler = HttpHandlers.handleOrElse(
                 request -> request.getRequestMethod().equals("GET"),
                 HttpHandlers.of(200,
@@ -227,19 +227,19 @@ public class ComposedFileServer {
         server.createContext("/health", healthHandler);
 
         server.start();
-        System.out.println("Server đang chạy tại http://localhost:8000/");
+        System.out.println("Server is running at http://localhost:8000/");
     }
 }
 ```
 
-Chạy bằng JDK 18 trở lên:
+Run with JDK 18 or later:
 
 ```bash
 javac ComposedFileServer.java
 java ComposedFileServer
 ```
 
-Thử các yêu cầu sau trong terminal khác:
+Try the following requests in another terminal:
 
 ```bash
 curl -i http://localhost:8000/hello.txt
@@ -249,49 +249,49 @@ curl -i http://localhost:8000/health
 curl -i -X POST http://localhost:8000/health
 ```
 
-| Request | Context được chọn | Kết quả cần quan sát |
+| Request | Selected context | Expected observation |
 | --- | --- | --- |
-| `GET /hello.txt` | `/` | Nhận nội dung tệp, `X-Content-Type-Options: nosniff`, có log ở stdout. |
-| `HEAD /hello.txt` | `/` | Có header phản hồi, không có body. |
-| `POST /hello.txt` | `/` | File handler trả `405`; logging filter của context `/` ghi trao đổi. |
-| `GET /health` | `/health` | Trả `200` và `OK`, không đi qua hai filter của `/`. |
-| `POST /health` | `/health` | Trả `405` với `Allow: GET`; vẫn không đi qua các filter của `/`. |
+| `GET /hello.txt` | `/` | Receives file contents, `X-Content-Type-Options: nosniff`, logged to stdout. |
+| `HEAD /hello.txt` | `/` | Receives response headers, no body. |
+| `POST /hello.txt` | `/` | File handler returns `405`; the `/` context's logging filter logs the exchange. |
+| `GET /health` | `/health` | Returns `200` and `OK`, does not pass through the two filters on `/`. |
+| `POST /health` | `/health` | Returns `405` with `Allow: GET`; still does not pass through the filters on `/`. |
 
-Ở đây, `server.createContext("/health", healthHandler)` tạo context riêng. `/health` khớp cụ thể hơn `/`; danh sách filter của `fileContext` không áp dụng lên context `/health`. Đó là lý do vì sao log filter chỉ ghi những request được xử lý bởi file handler, không ghi toàn bộ traffic của server.
+Here, `server.createContext("/health", healthHandler)` creates a separate context. `/health` matches more specifically than `/`; `fileContext`'s filter list does not apply to the `/health` context. That is why the logging filter records only requests handled by the file handler, not all traffic to the server.
 
-**Lưu ý về đường dẫn:** vì `/health` là một *tiền tố*, request đến `/healthcheck` cũng có thể được định tuyến vào context `/health`. Ví dụ ưu tiên minh họa cách ghép thành phần; hệ thống cần route chính xác phải kiểm tra `exchange.getRequestURI().getPath()` trong handler.
+**Path note:** because `/health` is a *prefix*, requests to `/healthcheck` can also be routed into the `/health` context. The example prioritizes illustrating component composition; a system requiring exact routes must check `exchange.getRequestURI().getPath()` inside the handler.
 
-## 6. Phân tích một lượt request
+## 6. Walkthrough of a single request
 
-Với `GET /hello.txt` trong `ComposedFileServer`:
+For `GET /hello.txt` in `ComposedFileServer`:
 
-1. `HttpServer` nhận request đến cổng `8000` và chọn context `/`.
-2. `Filter.beforeHandler` đặt `X-Content-Type-Options: nosniff` trong response header, **trước khi header được gửi**.
-3. Logging filter chuyển tiếp request đến `fileHandler`.
-4. `fileHandler` lấy nội dung `public/hello.txt`, gửi HTTP status, header và body.
-5. Khi handler trả về, logging filter ghi thông tin exchange ra `System.out`.
-6. Client nhận phản hồi; vòng đời server tiếp tục cho những request khác.
+1. `HttpServer` receives the request on port `8000` and selects the `/` context.
+2. `Filter.beforeHandler` sets `X-Content-Type-Options: nosniff` in the response headers, **before headers are sent**.
+3. The logging filter forwards the request to `fileHandler`.
+4. `fileHandler` reads the contents of `public/hello.txt` and sends the HTTP status, headers, and body.
+5. When the handler returns, the logging filter writes exchange details to `System.out`.
+6. The client receives the response; the server lifecycle continues for subsequent requests.
 
-Trong ví dụ này, filter ghi log là một **post-processing filter**. Nó không tạo response và không thay thế `HttpHandler`. Nếu tự triển khai một `Filter` bằng `doFilter(exchange, chain)`, ứng dụng phải gọi `chain.doFilter(exchange)` để chuyển tiếp. Nếu cố ý dừng chuỗi và không gọi tiếp, chính filter phải gửi một phản hồi hợp lệ cho client.
+In this example, the logging filter is a **post-processing filter**. It does not produce a response and does not replace `HttpHandler`. If you implement a `Filter` manually via `doFilter(exchange, chain)`, the application must call `chain.doFilter(exchange)` to proceed. If it intentionally halts the chain and does not call forward, the filter itself must send a valid response to the client.
 
-Một phân biệt thực tế:
+Practical distinctions:
 
-- **Lỗi trong handler** có thể khiến response không được gửi đầy đủ; không nên phụ thuộc vào logging filter để tự xử lý mọi ngoại lệ.
-- **Header response** nên đặt trước khi handler gửi status/header. `Filter.afterHandler` dùng tốt cho quan sát, nhưng thường đã quá muộn để sửa phản hồi.
-- **Log có dữ liệu nhạy cảm:** mức `VERBOSE` có thể ghi headers và đường dẫn tuyệt đối. Chỉ bật khi phục vụ dữ liệu thử nghiệm và kiểm soát nơi lưu log.
+- **Errors inside a handler** can leave a response incomplete; do not rely on a logging filter to handle all exceptions by itself.
+- **Response headers** should be set before the handler sends status/headers. `Filter.afterHandler` is useful for observation, but is usually too late to modify the response.
+- **Logs with sensitive data:** `VERBOSE` level can log headers and absolute paths. Enable it only when serving test data and control where logs are stored.
 
-## 7. Lựa chọn factory theo yêu cầu thực tế
+## 7. Choosing a factory for real requirements
 
-| Nhu cầu | Chọn API | Lý do |
+| Need | Choose API | Reason |
 | --- | --- | --- |
-| Phục vụ nhanh một thư mục tệp trong máy phát triển | `createFileServer(addr, root, INFO)` | Nhận ngay server đã cấu hình context `/` và logging. |
-| Đã có server với các route riêng và muốn thêm phục vụ tệp | `createFileHandler(root)` | Có thể gắn handler vào một `HttpContext` trên server hiện có. |
-| Muốn log request của một route nhất định | `createOutputFilter(out, INFO)` | Chỉ cần gắn filter vào context tương ứng. |
-| Không cần log | `createFileServer(..., NONE)` hoặc không gắn output filter | `createOutputFilter(..., NONE)` không hợp lệ. |
-| Muốn thêm header, đo phản hồi hoặc điều chỉnh request | `Filter.beforeHandler`, `afterHandler`, `adaptRequest` | Có thể dùng filter tùy biến bên cạnh file handler hoặc handler khác. |
-| Muốn xử lý `POST`/`PUT` hợp lệ | Viết `HttpHandler` riêng hoặc ghép qua `HttpHandlers.handleOrElse` | File handler có sẵn chỉ phục vụ `GET` và `HEAD`. |
+| Quickly serve a file directory on a dev machine | `createFileServer(addr, root, INFO)` | Immediately get a server preconfigured with `/` context and logging. |
+| Existing server with custom routes needs file serving | `createFileHandler(root)` | Can attach the handler to an `HttpContext` on the existing server. |
+| Log requests for one specific route | `createOutputFilter(out, INFO)` | Just attach the filter to the corresponding context. |
+| No logging needed | `createFileServer(..., NONE)` or omit the output filter | `createOutputFilter(..., NONE)` is invalid. |
+| Add headers, measure responses, or adapt requests | `Filter.beforeHandler`, `afterHandler`, `adaptRequest` | Custom filters can run alongside the file handler or other handlers. |
+| Handle valid `POST`/`PUT` requests | Write a custom `HttpHandler` or compose via `HttpHandlers.handleOrElse` | The built-in file handler serves only `GET` and `HEAD`. |
 
-Khi dùng **named module**, ứng dụng khai báo:
+When using a **named module**, the application declares:
 
 ```java
 module example.files {
@@ -299,39 +299,39 @@ module example.files {
 }
 ```
 
-Hai package `com.sun.net.httpserver` và `com.sun.net.httpserver.spi` được `jdk.httpserver` export công khai. Chúng là API đặc thù của JDK, không phải API HTTP của Java SE độc lập với mọi bản triển khai JDK. Trong ứng dụng Java thông thường dùng classpath, có thể biên dịch và sử dụng trực tiếp khi runtime có module `jdk.httpserver`.
+Both `com.sun.net.httpserver` and `com.sun.net.httpserver.spi` are publicly exported by `jdk.httpserver`. They are JDK-specific APIs, not Java SE HTTP APIs guaranteed across every JDK implementation. In standard classpath-based Java applications, they can be compiled and used directly when the runtime includes the `jdk.httpserver` module.
 
-## 8. Những sai lầm phổ biến
+## 8. Common mistakes
 
-1. **Quên `server.start()`:** factory chỉ tạo và cấu hình server, chưa bắt đầu phục vụ request.
-2. **Truyền `Path.of("public")` trực tiếp:** đây thường là path tương đối; cần `toAbsolutePath()` và bảo đảm thư mục tồn tại, đọc được.
-3. **Tưởng `HttpHandler` tự lắng nghe cổng:** handler chỉ thực thi khi được gắn vào context của server đang chạy.
-4. **Tưởng filter áp dụng cho toàn bộ server:** filter được gắn vào danh sách của một context cụ thể.
-5. **Dùng `OutputLevel.NONE` để tạo output filter:** factory filter ném `IllegalArgumentException`; hãy bỏ filter.
-6. **Tưởng file handler nhận mọi HTTP method:** chỉ có `GET` và `HEAD`; các phương thức khác trả `405`.
-7. **Cố ghi response mới trong post-processing filter:** tại thời điểm đó response đã có thể được gửi; chỉ nên quan sát.
-8. **Đưa file server vào production như web server hoàn chỉnh:** `SimpleFileServer` được thiết kế cho test, development và debug, không cung cấp sẵn bộ tính năng bảo vệ, xác thực, giám sát và vận hành của hệ thống production.
+1. **Forgetting `server.start()`:** the factory only creates and configures the server; it has not started serving requests yet.
+2. **Passing `Path.of("public")` directly:** this is usually a relative path; call `toAbsolutePath()` and ensure the directory exists and is readable.
+3. **Assuming `HttpHandler` listens on a port by itself:** a handler executes only when attached to a context on a running server.
+4. **Assuming filters apply to the whole server:** filters are attached to a specific context's filter list.
+5. **Using `OutputLevel.NONE` to create an output filter:** the filter factory throws `IllegalArgumentException`; omit the filter instead.
+6. **Assuming the file handler accepts all HTTP methods:** only `GET` and `HEAD` are supported; other methods return `405`.
+7. **Trying to write a new response in a post-processing filter:** by that time the response may already have been sent; use it only for observation.
+8. **Deploying the file server to production as a full web server:** `SimpleFileServer` is designed for testing, development, and debugging, and does not provide production-grade protection, authentication, monitoring, and operations out of the box.
 
-Đặc biệt, không trỏ `rootDirectory` tới thư mục chứa source code nội bộ, khóa riêng, token hoặc tệp nhạy cảm. Handler có thể trả danh sách thư mục dạng HTML, vì vậy chỉ chia sẻ đúng thư mục dành cho nội dung thử nghiệm. Để thử nội bộ, ưu tiên bind vào địa chỉ loopback.
+In particular, never point `rootDirectory` to a directory containing internal source code, private keys, tokens, or sensitive files. The handler can serve HTML directory listings, so share only a directory dedicated to test content. For local testing, prefer binding to a loopback address.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-check exercises
 
-1. Mô tả chính xác nhiệm vụ của `HttpServer`, `HttpHandler`, `Filter` và vai trò trung gian của `HttpContext`.
-2. `createFileServer(..., OutputLevel.INFO)` trả về kiểu gì? Nó có tự khởi động không? Context mặc định là path nào?
-3. Vì sao dùng `createFileHandler(root)` tiện hơn `createFileServer(...)` khi cần thêm endpoint `/health`?
-4. `OutputLevel.NONE` có ý nghĩa gì ở mỗi factory? Vì sao có thể dùng ở một factory nhưng không thể dùng ở factory kia?
-5. Khi `GET /hello.txt` được xử lý trong ví dụ, filter thêm header chạy trước hay sau file handler? Logging filter ghi log khi nào?
-6. Vì sao `GET /health` không đi qua filter gắn ở context `/`? Nếu muốn log cả hai context, cần làm gì?
-7. Nếu `POST /hello.txt` trả `405`, thành phần nào quyết định status này?
-8. Vì sao không nên bật `VERBOSE` hoặc bind mọi giao diện mạng trên thư mục có dữ liệu nhạy cảm?
+1. Describe the exact responsibilities of `HttpServer`, `HttpHandler`, `Filter`, and the mediating role of `HttpContext`.
+2. What type does `createFileServer(..., OutputLevel.INFO)` return? Does it start automatically? What path is the default context?
+3. Why is `createFileHandler(root)` more convenient than `createFileServer(...)` when you need to add a `/health` endpoint?
+4. What does `OutputLevel.NONE` mean in each factory? Why is it allowed in one factory but not the other?
+5. When `GET /hello.txt` is processed in the example, does the header-adding filter run before or after the file handler? When does the logging filter log?
+6. Why does `GET /health` not pass through the filters attached to the `/` context? If you want to log both contexts, what must you do?
+7. If `POST /hello.txt` returns `405`, which component decides this status?
+8. Why should you not enable `VERBOSE` or bind to all network interfaces on a directory with sensitive data?
 
-**Thực hành mở rộng:** thay `OutputLevel.INFO` trong `ComposedFileServer` thành `VERBOSE`, quan sát khác biệt log của `GET` và `HEAD`. Tiếp đó thêm một `Filter.beforeHandler` vào context `/health` để thấy rõ tính độc lập của chuỗi filter mỗi context. Chỉ dùng dữ liệu giả lập khi thử logging chi tiết.
+**Extended practice:** change `OutputLevel.INFO` in `ComposedFileServer` to `VERBOSE` and observe the log differences between `GET` and `HEAD`. Next, add a `Filter.beforeHandler` to the `/health` context to clearly see the independence of each context's filter chain. Use mock data only when testing verbose logging.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): ba thành phần, factory method, hợp đồng file handler và log filter.
-- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): vòng đời server, `HttpContext` và quy tắc chọn context.
-- [Oracle JDK 27 — `HttpContext`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): quan hệ context-handler-filter, danh sách filter.
+- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): three components, factory methods, file handler and log filter contracts.
+- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): server lifecycle, `HttpContext`, and context-selection rules.
+- [Oracle JDK 27 — `HttpContext`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): context-handler-filter relationship, filter list.
 - [Oracle JDK 27 — `Filter`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/Filter.html): `doFilter`, `beforeHandler`, `afterHandler`, `adaptRequest`.
-- [Oracle JDK 27 — `HttpHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandlers.html): phản hồi tĩnh và handler có điều kiện.
-- [Oracle JDK 27 — module `jdk.httpserver`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): phạm vi module và các package được export.
+- [Oracle JDK 27 — `HttpHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandlers.html): static responses and conditional handlers.
+- [Oracle JDK 27 — `jdk.httpserver` module](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module scope and exported packages.

@@ -1,37 +1,37 @@
-# Định dạng LocalTime bằng locale tường minh
+# Formatting LocalTime with an explicit locale
 
-> **Chương:** Định dạng day period  
-> **Phạm vi:** Dùng `DateTimeFormatter` để trình bày `LocalTime` theo locale người dùng đã chọn. Bài học phân biệt formatter theo kiểu địa phương hóa với pattern tự định nghĩa, cách chọn `FormatStyle`, và giới hạn khi dữ liệu chỉ có giờ mà không có ngày hoặc múi giờ.
+> **Chapter:** Day period formatting  
+> **Scope:** Using `DateTimeFormatter` to present `LocalTime` according to the user's selected locale. This lesson distinguishes localized-style formatters from custom patterns, how to choose `FormatStyle`, and the limitations when data has only a time without a date or time zone.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao cần truyền `Locale` tường minh khi định dạng giờ.
-2. Tạo formatter bằng `ofLocalizedTime()` và `withLocale()`.
-3. Chọn `FormatStyle` phù hợp với không gian và mức chi tiết của giao diện.
-4. Dùng `ofPattern()` khi sản phẩm cần cấu trúc hiển thị cụ thể.
-5. Phân biệt `Locale` với `ZoneId` và hiểu giới hạn của `LocalTime`.
-6. Viết test format/parse ổn định cho nhiều locale.
+1. Explain why an explicit `Locale` must be passed when formatting times.
+2. Create formatters using `ofLocalizedTime()` and `withLocale()`.
+3. Choose a `FormatStyle` suited to the UI's space and level of detail.
+4. Use `ofPattern()` when the product requires a specific display layout.
+5. Distinguish `Locale` from `ZoneId` and understand the limits of `LocalTime`.
+6. Write stable format/parse tests for multiple locales.
 
-## 1. Vì sao phải chọn locale tường minh?
+## 1. Why must a locale be chosen explicitly?
 
-`LocalTime` lưu giờ, phút, giây và nano giây. Bản thân nó không chứa ngôn ngữ, khu vực hay cách trình bày. Cùng một giá trị `15:30` có thể được hiển thị theo nhiều quy ước:
+`LocalTime` stores hours, minutes, seconds, and nanoseconds. By itself, it contains no language, region, or presentation style. The same value `15:30` can be displayed under various conventions:
 
-- Giao diện dùng đồng hồ 24 tiếng có thể hiển thị `15:30`.
-- Giao diện dùng đồng hồ 12 tiếng có thể hiển thị `3:30 PM`.
-- Một locale có thể thêm day period như buổi chiều.
-- Dấu phân cách, thứ tự thành phần và văn bản có thể thay đổi theo locale.
+- A UI using a 24-hour clock may display `15:30`.
+- A UI using a 12-hour clock may display `3:30 PM`.
+- A locale may add a day period such as afternoon.
+- Separators, component order, and text may vary by locale.
 
-Nếu ứng dụng để formatter tự lấy locale mặc định của máy, kết quả có thể phụ thuộc cấu hình máy chủ, container hoặc máy của người dùng. Điều này gây khó kiểm thử và có thể tạo giao diện không nhất quán.
+If an application lets the formatter pick up the machine's default locale automatically, results can depend on the server, container, or user machine configuration. This makes testing difficult and can create an inconsistent UI.
 
-Với ứng dụng đa ngôn ngữ, hãy lấy locale từ lựa chọn người dùng hoặc cấu hình giao diện, sau đó truyền locale đó cho formatter. Không thay đổi locale mặc định toàn JVM chỉ để định dạng cho một request.
+For multilingual applications, obtain the locale from user preferences or UI configuration, then pass that locale to the formatter. Do not change the JVM-wide default locale just to format for a single request.
 
-## 2. Locale là gì và chọn như thế nào?
+## 2. What is Locale and how do you choose it?
 
-`Locale` mô tả ngôn ngữ và có thể bao gồm khu vực, script hoặc biến thể. Java hỗ trợ tạo locale từ language tag theo chuẩn BCP 47.
+`Locale` describes a language and can include a region, script, or variant. Java supports creating locales from BCP 47 language tags.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Locale;
@@ -42,22 +42,22 @@ Locale englishUK = Locale.UK;
 Locale french = Locale.forLanguageTag("fr-FR");
 ```
 
-Các locale này đại diện cho lựa chọn ngôn ngữ/khu vực. Chúng không tự xác định múi giờ. Ví dụ `vi-VN` không bắt buộc thời điểm phải nằm ở `Asia/Ho_Chi_Minh`; người dùng nói tiếng Việt có thể đang ở một múi giờ khác.
+These locales represent language/region choices. They do not automatically determine a time zone. For instance, `vi-VN` does not require the time to be in `Asia/Ho_Chi_Minh`; a Vietnamese-speaking user may be in a different time zone.
 
-Nên:
+You should:
 
-- Dùng language tag đã được sản phẩm hỗ trợ.
-- Giữ lựa chọn locale của người dùng trong cấu hình hồ sơ hoặc request.
-- Có locale dự phòng được xác định rõ khi đầu vào thiếu hoặc không hợp lệ.
-- Kiểm thử từng locale mà sản phẩm cam kết hỗ trợ.
+- Use language tags supported by the product.
+- Keep the user's locale selection in profile configuration or the request.
+- Have a well-defined fallback locale when input is missing or invalid.
+- Test each locale that the product commits to supporting.
 
-Tránh tự tạo locale bằng cách nối chuỗi không chuẩn hoặc suy ra ngôn ngữ từ múi giờ.
+Avoid constructing locales via non-standard string concatenation or inferring language from a time zone.
 
-## 3. Dùng ofLocalizedTime với locale tường minh
+## 3. Using ofLocalizedTime with an explicit locale
 
-`DateTimeFormatter.ofLocalizedTime(FormatStyle)` tạo formatter dựa trên quy ước thời gian của locale. Formatter tạo trực tiếp sẽ dùng default FORMAT locale; có thể chọn locale rõ ràng bằng `withLocale(Locale)`.
+`DateTimeFormatter.ofLocalizedTime(FormatStyle)` creates a formatter based on the locale's time conventions. A formatter created directly uses the default FORMAT locale; you can select a locale explicitly with `withLocale(Locale)`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.LocalTime;
@@ -79,29 +79,29 @@ System.out.println(vietnameseTime.format(meetingTime));
 System.out.println(usTime.format(meetingTime));
 ```
 
-Hai formatter nhận cùng một `LocalTime`, nhưng cách hiển thị có thể khác vì locale áp dụng quy ước riêng. Ví dụ minh họa không khẳng định chuỗi đầu ra cố định cho mọi bản dựng JDK.
+Both formatters receive the same `LocalTime`, yet the display can differ because each locale applies its own conventions. This illustrative example does not assert a fixed output string across all JDK builds.
 
-### Vì sao dùng withLocale?
+### Why use withLocale?
 
-- Làm rõ locale mà giao diện cần sử dụng.
-- Tránh phụ thuộc vào locale mặc định của tiến trình.
-- Dùng cùng một formatter cho tất cả request có cùng locale.
-- Dễ viết test cho từng locale mà không thay đổi cấu hình toàn JVM.
+- Makes explicit which locale the UI intends to use.
+- Avoids depending on the process's default locale.
+- Uses the same formatter for all requests sharing a locale.
+- Makes it easy to write per-locale tests without changing JVM-wide configuration.
 
-`DateTimeFormatter` là immutable và thread-safe. Sau khi tạo formatter với locale và style cần thiết, có thể tái sử dụng nó giữa các luồng.
+`DateTimeFormatter` is immutable and thread-safe. After creating a formatter with the required locale and style, it can be reused across threads.
 
-## 4. Chọn FormatStyle phù hợp
+## 4. Choosing an appropriate FormatStyle
 
-`FormatStyle` có bốn mức:
+`FormatStyle` has four levels:
 
-| Style | Mức chi tiết | Khi thường dùng |
+| Style | Level of detail | Common use |
 | --- | --- | --- |
-| `SHORT` | Ngắn gọn, thường chỉ giờ và phút | Danh sách, lịch, nhãn nhỏ |
-| `MEDIUM` | Thường có thêm giây | Màn hình cần độ chính xác cao hơn |
-| `LONG` | Có thể thêm thông tin múi giờ | Ngữ cảnh hiển thị có vùng thời gian |
-| `FULL` | Chi tiết nhất, thường có tên múi giờ | Văn bản đầy đủ khi có ngữ cảnh múi giờ |
+| `SHORT` | Concise, usually only hour and minute | Lists, calendars, small labels |
+| `MEDIUM` | Usually includes seconds | Screens needing higher precision |
+| `LONG` | May include time zone information | Display contexts with a time zone |
+| `FULL` | Most detailed, usually includes time zone name | Full prose when time zone context exists |
 
-Ví dụ tạo các formatter:
+Example creating the formatters:
 
 ```java
 Locale locale = Locale.US;
@@ -120,21 +120,21 @@ DateTimeFormatter fullTime =
                 .withLocale(locale);
 ```
 
-Không phải mọi style đều phù hợp với mọi kiểu temporal. `LONG` và `FULL` thường yêu cầu thông tin múi giờ. Nếu formatter được áp dụng cho `LocalTime` không có zone, thao tác format có thể ném `UnsupportedTemporalTypeException` tùy pattern locale được tra cứu.
+Not every style suits every temporal type. `LONG` and `FULL` typically require time zone information. If a formatter is applied to a `LocalTime` without a zone, formatting may throw `UnsupportedTemporalTypeException` depending on the locale pattern looked up.
 
-Với `LocalTime`, thường nên bắt đầu từ `SHORT` hoặc `MEDIUM`. Nếu yêu cầu `LONG`/`FULL` có tên múi giờ, hãy định dạng một giá trị có ngữ cảnh vùng thời gian như `ZonedDateTime`, hoặc gắn zone vào formatter khi dữ liệu đầu vào và ý nghĩa nghiệp vụ cho phép.
+With `LocalTime`, you should usually start with `SHORT` or `MEDIUM`. If `LONG`/`FULL` with a time zone name is required, format a value with time zone context such as `ZonedDateTime`, or attach a zone to the formatter when input data and business semantics allow.
 
-### Style không phải pattern cố định
+### Style is not a fixed pattern
 
-`SHORT` không có nghĩa mọi locale đều dùng `h:mm a`; có locale dùng đồng hồ 24 tiếng, locale khác dùng 12 tiếng. `MEDIUM`, `LONG` và `FULL` cũng có cấu trúc khác nhau.
+`SHORT` does not mean every locale uses `h:mm a`; some locales use a 24-hour clock, others use a 12-hour clock. `MEDIUM`, `LONG`, and `FULL` also have varying structures.
 
-Formatter tra pattern địa phương hóa một cách lazy theo locale. Vì vậy, không nên giả định `toString()` hoặc một chuỗi pattern cụ thể của formatter là hợp đồng đầu ra cho mọi locale.
+Formatters look up localized patterns lazily by locale. Therefore, you should not treat `toString()` or a specific pattern string of a formatter as an output contract across all locales.
 
-## 5. Dùng pattern tự định nghĩa khi cần kiểm soát bố cục
+## 5. Using custom patterns when layout control is needed
 
-Nếu sản phẩm yêu cầu cấu trúc cụ thể, dùng `DateTimeFormatter.ofPattern(pattern, locale)`.
+If the product requires a specific structure, use `DateTimeFormatter.ofPattern(pattern, locale)`.
 
-Ví dụ dùng giờ 24 tiếng:
+Example using a 24-hour clock:
 
 ```java
 DateTimeFormatter twentyFourHour =
@@ -143,7 +143,7 @@ DateTimeFormatter twentyFourHour =
 System.out.println(twentyFourHour.format(LocalTime.of(15, 30)));
 ```
 
-Ví dụ dùng giờ 12 tiếng với AM/PM:
+Example using a 12-hour clock with AM/PM:
 
 ```java
 DateTimeFormatter twelveHour =
@@ -152,7 +152,7 @@ DateTimeFormatter twelveHour =
 System.out.println(twelveHour.format(LocalTime.of(15, 30)));
 ```
 
-Ví dụ dùng day period từ Java 16:
+Example using day periods from Java 16:
 
 ```java
 DateTimeFormatter dayPeriod =
@@ -164,34 +164,34 @@ DateTimeFormatter dayPeriod =
 System.out.println(dayPeriod.format(LocalTime.of(15, 30)));
 ```
 
-Pattern `B` dùng dữ liệu day period theo locale. Bản dịch và ranh giới khoảng trong ngày không phải hằng số do ứng dụng tự định nghĩa.
+Pattern `B` uses locale-based day-period data. Translations and day-period boundaries are not constants defined by the application.
 
-### So sánh hai cách tạo formatter
+### Comparing the two ways to create a formatter
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| Muốn tuân theo toàn bộ quy ước giờ của locale | `ofLocalizedTime(style).withLocale(locale)` |
-| Cần luôn hiển thị giờ 24 tiếng `HH:mm` | `ofPattern("HH:mm", locale)` |
-| Cần AM/PM | `ofPattern("h:mm a", locale)` |
-| Cần day period linh hoạt | `ofPattern("h:mm B", locale)` |
-| Cần cấu trúc nhiều phần tùy chọn | `DateTimeFormatterBuilder` |
+| Want to follow all time conventions of a locale | `ofLocalizedTime(style).withLocale(locale)` |
+| Need to always display 24-hour time `HH:mm` | `ofPattern("HH:mm", locale)` |
+| Need AM/PM | `ofPattern("h:mm a", locale)` |
+| Need flexible day periods | `ofPattern("h:mm B", locale)` |
+| Need a structure with multiple optional parts | `DateTimeFormatterBuilder` |
 
-Chọn localized style khi giao diện nên tuân theo quy ước locale. Chọn pattern tường minh khi sản phẩm có yêu cầu bố cục cụ thể và đã xác định rõ ý nghĩa hiển thị.
+Choose localized style when the UI should follow locale conventions. Choose an explicit pattern when the product has a specific layout requirement and clearly defined display semantics.
 
-## 6. LocalTime không chứa ngày hoặc múi giờ
+## 6. LocalTime does not contain a date or time zone
 
-`LocalTime` chỉ mô tả giờ trên đồng hồ. Nó không cho biết:
+`LocalTime` only describes a wall-clock time. It does not indicate:
 
-- Ngày cụ thể mà giờ đó xảy ra.
-- Múi giờ hoặc độ lệch UTC.
-- Thời điểm tuyệt đối trên trục thời gian.
-- Quy tắc giờ mùa hè (DST) của một khu vực.
+- The specific date on which that time occurs.
+- A time zone or UTC offset.
+- An absolute point on the timeline.
+- Daylight Saving Time (DST) rules for a region.
 
-Vì vậy, không thể dùng riêng `LocalTime` để xác định một sự kiện xảy ra lúc nào trên toàn cầu. Kiểu này phù hợp với giờ mở cửa lặp hằng ngày, giờ bắt đầu ca làm hoặc một thời điểm trong ngày chưa gắn ngày/múi giờ.
+Therefore, `LocalTime` alone cannot determine when an event occurs globally. This type fits recurring daily opening hours, shift start times, or a time of day not yet bound to a date/time zone.
 
-### Lấy giờ hiện tại theo múi giờ cụ thể
+### Getting the current time in a specific time zone
 
-Nếu cần giờ đồng hồ tại một khu vực, truyền `ZoneId` rõ ràng:
+If you need the wall-clock time in a region, pass an explicit `ZoneId`:
 
 ```java
 import java.time.LocalTime;
@@ -201,11 +201,11 @@ ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 LocalTime localTime = LocalTime.now(zone);
 ```
 
-`LocalTime.now()` không có tham số sử dụng múi giờ mặc định của hệ thống. Khi kết quả cần đại diện cho người dùng hoặc một địa điểm cụ thể, nên truyền zone rõ ràng.
+`LocalTime.now()` with no arguments uses the system's default time zone. When the result needs to represent a specific user or location, pass the zone explicitly.
 
-### Định dạng một sự kiện có Instant
+### Formatting an event with an Instant
 
-Nếu dữ liệu gốc là `Instant`, chuyển sang múi giờ người dùng trước khi định dạng:
+If the source data is an `Instant`, convert it to the user's time zone before formatting:
 
 ```java
 import java.time.Instant;
@@ -228,28 +228,28 @@ DateTimeFormatter formatter =
 System.out.println(formatter.format(localEvent));
 ```
 
-Ở đây `ZonedDateTime` cung cấp thông tin vùng thời gian mà style `FULL` thường cần. Cùng một `Instant` có thể được hiển thị thành giờ và day period khác nhau ở các zone khác nhau.
+Here `ZonedDateTime` supplies the time zone information that the `FULL` style usually requires. The same `Instant` can be displayed as different times and day periods in different zones.
 
-Nếu chỉ có `LocalTime`, đừng tự gán zone để biến nó thành một sự kiện tuyệt đối khi chưa có ngày và quy tắc xử lý DST. Hãy xác định rõ nghiệp vụ cần giờ địa phương lặp lại hay một thời điểm cụ thể.
+If you only have a `LocalTime`, do not arbitrarily attach a zone to turn it into an absolute event without a date and DST handling rules. Clarify whether the business domain needs a recurring local time or a specific instant.
 
-## 7. Phân biệt locale và zone
+## 7. Distinguishing locale and zone
 
-`Locale` quyết định ngôn ngữ, quy ước văn bản và cách diễn đạt day period. `ZoneId` quyết định giờ địa phương tương ứng với một thời điểm.
+`Locale` determines language, text conventions, and day-period wording. `ZoneId` determines the local time corresponding to an instant.
 
-| Thành phần | Ví dụ | Tác động |
+| Component | Example | Effect |
 | --- | --- | --- |
-| Locale | `vi-VN`, `en-US`, `fr-FR` | Cách viết, nhãn thời gian, day period |
-| ZoneId | `Asia/Ho_Chi_Minh`, `Europe/Paris` | Chuyển thời điểm thành giờ địa phương |
-| LocalTime | `15:30` | Chỉ giờ trên đồng hồ, không chứa locale/zone |
-| Instant | `2026-11-27T08:30:00Z` | Một thời điểm tuyệt đối |
+| Locale | `vi-VN`, `en-US`, `fr-FR` | Spelling, time labels, day periods |
+| ZoneId | `Asia/Ho_Chi_Minh`, `Europe/Paris` | Converts an instant into local time |
+| LocalTime | `15:30` | Wall-clock time only, contains no locale/zone |
+| Instant | `2026-11-27T08:30:00Z` | An absolute point in time |
 
-Ví dụ, người dùng có thể chọn locale `vi-VN` nhưng đang ở Paris. Khi đó, ứng dụng dùng locale tiếng Việt để trình bày và `Europe/Paris` để xác định giờ địa phương. Không suy ra zone từ locale.
+For example, a user may choose the `vi-VN` locale while located in Paris. In that case, the application uses the Vietnamese locale for presentation and `Europe/Paris` to determine local time. Do not infer the zone from the locale.
 
-## 8. Parse LocalTime với locale tương ứng
+## 8. Parsing LocalTime with the matching locale
 
-Formatter dùng để hiển thị cũng có thể dùng để phân tích chuỗi. Hãy dùng cùng locale và cùng kiểu pattern mà chuỗi được tạo ra.
+A formatter used for display can also be used to parse strings. Use the same locale and the same pattern style that generated the string.
 
-Ví dụ localized style:
+Localized style example:
 
 ```java
 import java.time.LocalTime;
@@ -268,23 +268,23 @@ LocalTime parsed = LocalTime.parse(text, formatter);
 System.out.println(parsed);
 ```
 
-Với localized style, cấu trúc văn bản phụ thuộc locale. Không parse chuỗi đã định dạng bằng một formatter có locale khác rồi kỳ vọng kết quả luôn đúng.
+With localized styles, text structure depends on the locale. Do not parse a formatted string using a formatter with a different locale and expect the result to always be right.
 
-### Độ chính xác khi round-trip
+### Precision during round-trip
 
-Round-trip chỉ khôi phục được các trường mà pattern biểu diễn. Nếu `SHORT` chỉ chứa giờ và phút, giây và nano giây ban đầu sẽ không được giữ lại.
+Round-trip parsing only recovers fields represented by the pattern. If `SHORT` contains only hours and minutes, the original seconds and nanoseconds are not preserved.
 
-Ví dụ:
+Example:
 
-- Giá trị gốc: `15:30:45`.
-- Pattern chỉ hiển thị giờ/phút: văn bản không chứa `45` giây.
-- Parse lại: kết quả không thể khôi phục phần giây đã mất.
+- Original value: `15:30:45`.
+- Pattern displaying only hours/minutes: text does not contain `45` seconds.
+- Parsing back: the result cannot recover the lost seconds.
 
-Nếu cần giữ giây, chọn style hoặc pattern có trường giây, rồi xác minh trên locale mục tiêu. Nếu cần giữ toàn bộ độ chính xác để lưu trữ hoặc trao đổi, dùng định dạng máy như `ISO_LOCAL_TIME`.
+If seconds must be preserved, choose a style or pattern that includes the seconds field, then verify on the target locale. If full precision must be preserved for storage or exchange, use a machine format such as `ISO_LOCAL_TIME`.
 
-### Parse với pattern tường minh
+### Parsing with an explicit pattern
 
-Khi pattern do ứng dụng kiểm soát, truyền locale vào cả lúc tạo formatter:
+When the pattern is controlled by the application, pass the locale when creating the formatter as well:
 
 ```java
 DateTimeFormatter parser =
@@ -294,13 +294,13 @@ LocalTime parsed =
         LocalTime.parse("3:30 in the afternoon", parser);
 ```
 
-Văn bản day period phải khớp dữ liệu locale của parser. Với đầu vào do người dùng nhập, cần xác định resolver style và xử lý `DateTimeParseException` để phản hồi lỗi dễ hiểu.
+The day-period text must match the parser's locale data. For user-entered input, define the resolver style and handle `DateTimeParseException` to provide clear error feedback.
 
-## 9. Dùng ISO_LOCAL_TIME cho dữ liệu máy
+## 9. Using ISO_LOCAL_TIME for machine data
 
-Localized style phục vụ hiển thị. Khi cần dữ liệu có thể trao đổi ổn định giữa hệ thống, ưu tiên định dạng ISO thay vì chuỗi dịch theo locale.
+Localized styles serve display purposes. When stable data exchange between systems is needed, prefer ISO formats over locale-translated strings.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.LocalTime;
@@ -315,15 +315,15 @@ LocalTime restored = LocalTime.parse(
 );
 ```
 
-ISO local time có thể chứa phần giây và phần thập phân khi cần. Nó không mang múi giờ hoặc offset; nếu dữ liệu là thời điểm tuyệt đối, dùng `Instant`/ISO instant hoặc định dạng có offset phù hợp.
+ISO local time can include seconds and fractional seconds when needed. It does not carry a time zone or offset; if the data represents an absolute instant, use `Instant`/ISO instant or an appropriate offset format.
 
-Không lưu chuỗi như `3:30 in the afternoon` làm timestamp trong database hoặc message queue. Chuỗi này phụ thuộc locale và không xác định được một thời điểm duy nhất nếu thiếu ngày/zone.
+Do not store strings like `3:30 in the afternoon` as timestamps in a database or message queue. Such strings depend on the locale and do not identify a unique point in time without a date/zone.
 
-## 10. Kiểm thử ổn định với Locale và Clock
+## 10. Stable testing with Locale and Clock
 
-Test nên chọn locale tường minh và kiểm soát thời gian đầu vào. Tránh dùng `LocalTime.now()` trực tiếp trong assertion vì kết quả thay đổi theo thời điểm chạy.
+Tests should choose an explicit locale and control the input time. Avoid using `LocalTime.now()` directly in assertions because the result changes depending on when the test runs.
 
-### Test format/parse với localized style
+### Format/parse testing with localized styles
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -353,9 +353,9 @@ class LocalTimeLocaleTest {
 }
 ```
 
-Test dùng giá trị không có giây vì `SHORT` thường chỉ hiển thị giờ và phút. Không so sánh chuỗi đầu ra cố định nếu sản phẩm không cam kết chính xác dấu phân cách, AM/PM hoặc bản dịch.
+The test uses a value without seconds because `SHORT` typically displays only hours and minutes. Do not assert a fixed output string if the product does not commit to exact separators, AM/PM, or translations.
 
-### Test giờ hiện tại bằng Clock cố định
+### Testing the current time with a fixed Clock
 
 ```java
 import java.time.Clock;
@@ -371,38 +371,38 @@ Clock fixedClock = Clock.fixed(
 LocalTime stableTime = LocalTime.now(fixedClock);
 ```
 
-`Clock.fixed()` giúp test có cùng kết quả mỗi lần chạy. Khi kiểm thử lịch hoặc giờ theo zone, truyền `Clock` vào lớp nghiệp vụ thay vì đọc trực tiếp đồng hồ hệ thống.
+`Clock.fixed()` ensures tests yield the same result on every run. When testing schedules or zoned times, inject `Clock` into business classes instead of reading the system clock directly.
 
-### Ma trận locale nên kiểm tra
+### Locale matrix to test
 
-| Nhóm test | Điều cần xác minh |
+| Test group | What to verify |
 | --- | --- |
-| Locale chính của sản phẩm | Formatter tạo được văn bản và parse được theo hợp đồng |
-| Locale có đồng hồ 12 tiếng | AM/PM hoặc day period được hiển thị đúng |
-| Locale có đồng hồ 24 tiếng | Không xuất hiện marker AM/PM ngoài mong muốn |
-| Locale dùng ngôn ngữ khác | Văn bản không rỗng, không lỗi parse |
-| Locale sau khi nâng JDK | Snapshot hoặc kết quả giao diện được xem lại |
+| Primary product locale | Formatter produces text and parses according to contract |
+| 12-hour clock locale | AM/PM or day period is displayed appropriately |
+| 24-hour clock locale | No unintended AM/PM marker appears |
+| Other language locales | Non-empty text, no parse errors |
+| Locales after JDK upgrade | Snapshots or UI results are reviewed |
 
-Không bắt buộc mọi locale phải tạo cùng một kiểu giờ. Chính sự khác biệt đó là lý do cần kiểm thử theo locale.
+Not all locales are required to produce the same clock format. That very difference is why per-locale testing is necessary.
 
-## 11. Những lỗi thường gặp
+## 11. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Kết quả khác giữa máy phát triển và production | Formatter dùng default FORMAT locale khác nhau | Gọi `withLocale(locale)` hoặc `ofPattern(pattern, locale)` |
-| Gọi `withLocale()` nhưng kết quả không đổi | Không gán lại formatter được trả về | Dùng formatter mới do `withLocale()` trả về |
-| `UnsupportedTemporalTypeException` khi format | Pattern localized yêu cầu trường mà `LocalTime` không có, thường là zone | Dùng style phù hợp hoặc định dạng `ZonedDateTime` |
-| Parse thất bại với chuỗi đã nhận từ nơi khác | Chuỗi được tạo bằng locale/style khác | Trao đổi dữ liệu chuẩn hóa hoặc truyền locale/pattern đúng |
-| Round-trip mất giây | Pattern `SHORT` không chứa giây | Chọn pattern có giây hoặc giữ dữ liệu ISO |
-| Giờ hiển thị sai khu vực | Dùng zone mặc định của máy thay vì zone người dùng | Chuyển `Instant` bằng `atZone(userZone)` |
-| Test thỉnh thoảng thất bại | Dùng `LocalTime.now()` và so sánh kết quả chính xác | Dùng `Clock.fixed()` hoặc thời gian đầu vào cố định |
-| Chuỗi hiển thị thay đổi sau khi nâng JDK | Dữ liệu locale/CLDR hoặc nhà cung cấp JDK được cập nhật | Kiểm tra lại locale và cập nhật snapshot có chủ đích |
+| Output differs between dev machine and production | Formatter uses different default FORMAT locales | Call `withLocale(locale)` or `ofPattern(pattern, locale)` |
+| Calling `withLocale()` does not change output | Return value of the new formatter was not reassigned | Use the new formatter returned by `withLocale()` |
+| `UnsupportedTemporalTypeException` when formatting | Localized pattern requires a field missing from `LocalTime`, usually zone | Use an appropriate style or format `ZonedDateTime` |
+| Parsing fails on a string received elsewhere | String was created with a different locale/style | Exchange standardized data or pass the right locale/pattern |
+| Round-trip loses seconds | `SHORT` pattern does not include seconds | Choose a pattern with seconds or keep ISO data |
+| Time displays in the wrong region | Used machine default zone instead of user's zone | Convert `Instant` with `atZone(userZone)` |
+| Tests fail intermittently | Used `LocalTime.now()` and asserted exact results | Use `Clock.fixed()` or fixed input times |
+| Displayed string changes after upgrading JDK | Locale/CLDR data or JDK vendor was updated | Retest locales and update snapshots intentionally |
 
-### Không thay đổi default locale toàn JVM
+### Do not change the JVM-wide default locale
 
-Không dùng `Locale.setDefault()` để định dạng riêng cho một người dùng. Đây là cấu hình toàn tiến trình; trong server xử lý nhiều request, một request có thể làm ảnh hưởng request khác.
+Do not use `Locale.setDefault()` to format for a single user. It is a process-wide setting; in a server handling multiple requests, one request can affect others.
 
-Thay vào đó, truyền locale theo từng formatter:
+Instead, pass the locale per formatter:
 
 ```java
 DateTimeFormatter formatter =
@@ -410,84 +410,84 @@ DateTimeFormatter formatter =
                 .withLocale(userLocale);
 ```
 
-Đồng thời lưu formatter theo locale nếu cần tái sử dụng. Không cần tạo formatter mới cho mọi lần format nếu locale và style đã cố định.
+Also cache formatters by locale if reuse is needed. There is no need to create a new formatter for every format call if the locale and style are fixed.
 
-## 12. Quy trình chọn formatter
+## 12. Formatter selection workflow
 
 ```mermaid
 flowchart TD
-    A["Có LocalTime cần hiển thị"] --> B["Xác định locale người dùng"]
-    B --> C{"Muốn theo quy ước locale?"}
-    C -->|Có| D["ofLocalizedTime(style).withLocale(locale)"]
-    C -->|Không, cần bố cục cố định| E["ofPattern(pattern, locale)"]
-    D --> F{"Style có thể cần zone?"}
-    F -->|SHORT / MEDIUM| G["Format LocalTime và kiểm thử"]
-    F -->|LONG / FULL| H["Cung cấp ZoneId qua ZonedDateTime hoặc formatter"]
-    E --> I["Kiểm tra pattern và các trường thời gian"]
-    G --> J["Test format/parse với locale mục tiêu"]
+    A["Have a LocalTime to display"] --> B["Determine user's locale"]
+    B --> C{"Follow locale conventions?"}
+    C -->|Yes| D["ofLocalizedTime(style).withLocale(locale)"]
+    C -->|No, need fixed layout| E["ofPattern(pattern, locale)"]
+    D --> F{"Could style need a zone?"}
+    F -->|SHORT / MEDIUM| G["Format LocalTime and test"]
+    F -->|LONG / FULL| H["Provide ZoneId via ZonedDateTime or formatter"]
+    E --> I["Check pattern and temporal fields"]
+    G --> J["Test format/parse with target locale"]
     H --> J
     I --> J
-    J --> K["Dùng ISO cho dữ liệu trao đổi"]
+    J --> K["Use ISO for data exchange"]
 ```
 
-Thực hiện theo thứ tự:
+Follow in order:
 
-1. Xác định dữ liệu là giờ địa phương lặp lại (`LocalTime`) hay thời điểm tuyệt đối (`Instant`).
-2. Chọn locale từ hồ sơ hoặc request.
-3. Chọn localized style nếu muốn tuân theo quy ước của locale.
-4. Chọn pattern tường minh nếu sản phẩm cần bố cục cụ thể.
-5. Xác định style/pattern có yêu cầu zone hoặc trường ngày hay không.
-6. Kiểm thử format/parse và độ chính xác các trường.
-7. Dùng định dạng ISO hoặc kiểu thời gian phù hợp khi trao đổi/lưu dữ liệu.
+1. Determine whether the data is a recurring local time (`LocalTime`) or an absolute instant (`Instant`).
+2. Select the locale from the profile or request.
+3. Choose a localized style if you want to follow the locale's conventions.
+4. Choose an explicit pattern if the product needs a specific layout.
+5. Determine whether the style/pattern requires a zone or date field.
+6. Test format/parse and field precision.
+7. Use an ISO format or appropriate temporal type when exchanging/storing data.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-release checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Question to confirm |
 | --- | --- |
-| Locale | Locale được lấy từ người dùng hay default của server? |
-| Formatter | Đã dùng `withLocale()` hoặc overload có locale chưa? |
-| Style | `SHORT`, `MEDIUM`, `LONG`, `FULL` có phù hợp với dữ liệu temporal không? |
-| Zone | Nếu style cần zone, đã cung cấp zone phù hợp chưa? |
-| LocalTime | Dữ liệu có thực sự chỉ là giờ địa phương hay cần ngày và zone? |
-| Pattern | Các ký hiệu giờ/phút/AM-PM/day period đúng mục tiêu chưa? |
-| Parse | Parser dùng đúng locale và resolver style chưa? |
-| Precision | Pattern có giữ đủ giây/nano giây mà nghiệp vụ cần không? |
-| Test | Test dùng dữ liệu cố định và bao phủ locale sản phẩm hỗ trợ chưa? |
-| Wire format | Dữ liệu trao đổi có dùng ISO/kiểu thời gian thay vì chuỗi bản địa hóa không? |
+| Locale | Is the locale taken from the user or the server default? |
+| Formatter | Are `withLocale()` or locale-taking overloads used? |
+| Style | Are `SHORT`, `MEDIUM`, `LONG`, `FULL` appropriate for the temporal data? |
+| Zone | If the style needs a zone, is an appropriate zone provided? |
+| LocalTime | Is the data truly local time only, or does it need a date and zone? |
+| Pattern | Do hour/minute/AM-PM/day-period symbols match the goal? |
+| Parse | Does the parser use the right locale and resolver style? |
+| Precision | Does the pattern retain enough seconds/nanoseconds needed by business logic? |
+| Test | Do tests use fixed data and cover product-supported locales? |
+| Wire format | Does exchanged data use ISO/temporal types rather than localized strings? |
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercises
 
-### Bài 1 — So sánh localized time
+### Exercise 1 — Compare localized time
 
-Tạo formatter `SHORT` cho `Locale.US` và `vi-VN`. Định dạng cùng một `LocalTime` và ghi nhận sự khác biệt về đồng hồ 12/24 tiếng.
+Create a `SHORT` formatter for `Locale.US` and `vi-VN`. Format the same `LocalTime` and note differences in 12/24-hour clocks.
 
-### Bài 2 — So sánh style
+### Exercise 2 — Compare styles
 
-Thử `SHORT`, `MEDIUM`, `LONG` và `FULL` trên một giá trị `ZonedDateTime`. Quan sát mức chi tiết và thông tin zone. Sau đó thử `LocalTime` để nhận biết style nào cần thêm thông tin.
+Try `SHORT`, `MEDIUM`, `LONG`, and `FULL` on a `ZonedDateTime` value. Observe the level of detail and zone information. Then try `LocalTime` to identify which styles require additional information.
 
-### Bài 3 — Pattern cố định
+### Exercise 3 — Fixed patterns
 
-Tạo formatter `HH:mm` và `h:mm a` với locale tường minh. Chọn kiểu phù hợp cho một giao diện cụ thể và giải thích lý do.
+Create `HH:mm` and `h:mm a` formatters with an explicit locale. Choose the suitable style for a specific UI and explain why.
 
-### Bài 4 — Day period
+### Exercise 4 — Day periods
 
-Tạo formatter `h:mm B` với hai locale khác nhau. Định dạng một giờ buổi chiều và giải thích vì sao không hard-code bản dịch hoặc ranh giới.
+Create an `h:mm B` formatter with two different locales. Format an afternoon hour and explain why translations or boundaries should not be hard-coded.
 
-### Bài 5 — Test Clock
+### Exercise 5 — Clock tests
 
-Dùng `Clock.fixed()` để tạo `LocalTime` có thể lặp lại trong test. Viết test format/parse và kiểm tra không phụ thuộc đồng hồ hệ thống.
+Use `Clock.fixed()` to create a repeatable `LocalTime` in tests. Write format/parse tests and verify independence from the system clock.
 
-### Bài 6 — Dữ liệu trao đổi
+### Exercise 6 — Data exchange
 
-Định dạng một `LocalTime` bằng localized style và `ISO_LOCAL_TIME`. Giải thích vì sao chuỗi localized phù hợp với giao diện còn ISO phù hợp hơn cho dữ liệu máy.
+Format a `LocalTime` using a localized style and `ISO_LOCAL_TIME`. Explain why the localized string suits the UI while ISO is better suited for machine data.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 16 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html) — `ofLocalizedTime`, `ofPattern`, `withLocale` và các formatter theo locale.
-- [Java SE 16 — `FormatStyle`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/FormatStyle.html) — bốn mức `FULL`, `LONG`, `MEDIUM`, `SHORT`.
-- [Java SE 16 — `LocalTime`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/LocalTime.html) — phạm vi dữ liệu giờ địa phương và các trường được hỗ trợ.
-- [Java SE 16 — `Clock`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/Clock.html) — đồng hồ có thể thay thế để kiểm thử thời gian.
-- [Java SE 25 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html) — xác nhận API locale formatting tiếp tục được hỗ trợ trong JDK hiện đại.
-- [Unicode CLDR — Dates and Times](https://www.unicode.org/reports/tr35/tr35-dates.html) — quy ước định dạng ngày giờ và dữ liệu locale.
+- [Java SE 16 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html) — `ofLocalizedTime`, `ofPattern`, `withLocale`, and locale-based formatters.
+- [Java SE 16 — `FormatStyle`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/FormatStyle.html) — the four levels `FULL`, `LONG`, `MEDIUM`, `SHORT`.
+- [Java SE 16 — `LocalTime`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/LocalTime.html) — local time data range and supported fields.
+- [Java SE 16 — `Clock`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/Clock.html) — replaceable clock for testing time.
+- [Java SE 25 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html) — confirms locale formatting APIs remain supported in modern JDKs.
+- [Unicode CLDR — Dates and Times](https://www.unicode.org/reports/tr35/tr35-dates.html) — date/time formatting conventions and locale data.
 
-**Nguyên tắc áp dụng:** Chọn locale tường minh cho từng formatter, dùng localized style khi muốn tuân theo quy ước địa phương và pattern cố định khi sản phẩm cần bố cục xác định. Giữ riêng `Locale` và `ZoneId`, hiểu giới hạn của `LocalTime`, kiểm thử bằng thời gian cố định và dùng ISO cho dữ liệu trao đổi.
+**Guiding principle:** Choose an explicit locale for each formatter, use localized styles when you want to follow local conventions, and fixed patterns when the product requires a deterministic layout. Keep `Locale` and `ZoneId` separate, understand `LocalTime` limitations, test with fixed times, and use ISO for data exchange.

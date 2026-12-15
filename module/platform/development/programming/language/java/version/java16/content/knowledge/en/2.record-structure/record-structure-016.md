@@ -1,32 +1,32 @@
-# Dùng javap để đối chiếu component, constructor và thành viên được sinh
+# Using `javap` to Inspect Components, Constructors, and Generated Members
 
-## 1. Vì sao cần dùng javap khi học record?
+## 1. Why Use `javap` When Learning Records?
 
-Khi khai báo một record, mã nguồn thường ngắn hơn class thông thường vì Java tự cung cấp nhiều thành viên dựa trên record header. Để hiểu compiler đã đưa những gì vào file bytecode, có thể dùng công cụ `javap` đi kèm JDK.
+When declaring a record, source code is usually shorter than a regular class because Java automatically provides many members based on the record header. To see what the compiler placed into the bytecode file, you can use the `javap` tool bundled with the JDK.
 
-`javap` là công cụ disassemble class file. Nó đọc file `.class` và hiển thị thông tin về class, field, constructor, method, descriptor, attribute và bytecode. Khi dùng với record, công cụ giúp đối chiếu:
+`javap` is a class file disassembler. It reads `.class` files and displays information about classes, fields, constructors, methods, descriptors, attributes, and bytecode. When used with records, the tool helps inspect and cross-check:
 
-- Component được khai báo trong record header.
-- Field instance tương ứng với component.
-- Canonical constructor.
-- Accessor cho từng component.
-- Các method giá trị mặc định như `equals(Object)`, `hashCode()` và `toString()`.
-- Các method, field static hoặc constructor do lập trình viên tự khai báo.
+- Components declared in the record header.
+- Instance fields corresponding to components.
+- The canonical constructor.
+- Accessors for each component.
+- Default value methods such as `equals(Object)`, `hashCode()`, and `toString()`.
+- Methods, static fields, or constructors explicitly declared by the developer.
 
-Record được hoàn thiện trong Java 16. Các thông tin class file và cách dùng `javap` trong bài này vẫn áp dụng với Java hiện đại.
+Records were finalized in Java 16. The class file information and `javap` usage in this lesson still apply to modern Java.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Biên dịch record thành class file để kiểm tra.
-- Chọn tùy chọn `javap` phù hợp cho từng loại thông tin.
-- Đọc `Record` attribute và descriptor của component.
-- Đối chiếu field, canonical constructor, accessor và method giá trị.
-- Nhận biết phần do compiler sinh và phần do lập trình viên khai báo.
-- Hiểu giới hạn của bytecode inspection và tránh phụ thuộc vào chi tiết triển khai.
+- Compile a record into a class file for inspection.
+- Choose appropriate `javap` options for each kind of information.
+- Read the `Record` attribute and component descriptors.
+- Cross-check fields, canonical constructor, accessors, and value methods.
+- Distinguish compiler-generated parts from developer-declared parts.
+- Understand the limits of bytecode inspection and avoid depending on implementation details.
 
-## 2. Chuẩn bị một record để kiểm tra
+## 2. Preparing a Record for Inspection
 
-Tạo file `src/demo/Person.java`:
+Create the file `src/demo/Person.java`:
 
 ~~~java
 package demo;
@@ -53,89 +53,89 @@ public record Person(String name, int age) {
 }
 ~~~
 
-Record có hai component:
+The record has two components:
 
-- `name` có kiểu `String`.
-- `age` có kiểu `int`.
+- `name` of type `String`.
+- `age` of type `int`.
 
-Ngoài các thành viên được sinh tự động, mã nguồn còn khai báo:
+In addition to auto-generated members, the source code declares:
 
-- Compact canonical constructor để chuẩn hóa và xác thực dữ liệu.
+- A compact canonical constructor to normalize and validate data.
 - Instance method `isAdult()`.
 - Static final constant `ADULT_AGE`.
 
-Biên dịch bằng JDK 16 trở lên:
+Compile using JDK 16 or later:
 
 ~~~bash
 javac --release 16 -d out src/demo/Person.java
 ~~~
 
-Ý nghĩa tùy chọn:
+Meaning of options:
 
-- `--release 16` yêu cầu compiler biên dịch theo nền tảng Java 16, bao gồm mức ngôn ngữ, API và định dạng class file tương ứng.
-- `-d out` đặt file class đầu ra vào thư mục `out` theo cấu trúc package.
-- `src/demo/Person.java` là file nguồn.
+- `--release 16` tells the compiler to compile targeting the Java 16 platform, including corresponding language level, APIs, and class file format.
+- `-d out` places output class files into the `out` directory following package structure.
+- `src/demo/Person.java` is the source file.
 
-Sau khi biên dịch, file cần kiểm tra nằm tại `out/demo/Person.class`.
+After compilation, the file to inspect is at `out/demo/Person.class`.
 
-Có thể xác nhận phiên bản công cụ:
+You can confirm tool versions:
 
 ~~~bash
 javac --version
 javap --version
 ~~~
 
-Dùng `javap` thuộc JDK đang sử dụng để tránh nhầm lẫn giữa compiler và công cụ disassemble từ những JDK khác nhau.
+Use the `javap` from the JDK in use to avoid mismatches between compilers and disassembly tools from different JDKs.
 
-## 3. Các tùy chọn javap thường dùng
+## 3. Commonly Used `javap` Options
 
-`javap` có nhiều tùy chọn. Những tùy chọn sau hữu ích nhất khi kiểm tra record:
+`javap` has many options. The following are most useful when inspecting records:
 
-| Tùy chọn | Ý nghĩa | Khi nên dùng |
+| Option | Meaning | When to Use |
 | --- | --- | --- |
-| `-p` hoặc `-private` | Hiển thị cả thành viên private. | Xem field component private và các thành viên không public. |
-| `-s` | Hiển thị internal type signature/descriptor. | Đối chiếu kiểu JVM của field và method. |
-| `-c` | Disassemble bytecode của method. | Xem constructor và method thực thi như thế nào. |
-| `-v` hoặc `-verbose` | Hiển thị thông tin class file chi tiết. | Xem Record attribute, flags, descriptor, bootstrap metadata. |
-| `-constants` | Hiển thị giá trị hằng số static final phù hợp. | Kiểm tra constant variable. |
-| `-l` | Hiển thị line number và local variable tables nếu có. | Liên hệ bytecode với mã nguồn khi debug. |
-| `-classpath` | Chỉ định nơi tìm class. | Kiểm tra class trong thư mục build riêng. |
+| `-p` or `-private` | Shows private members as well. | View private component fields and non-public members. |
+| `-s` | Shows internal type signatures/descriptors. | Cross-check JVM types of fields and methods. |
+| `-c` | Disassembles method bytecode. | See how constructors and methods execute. |
+| `-v` or `-verbose` | Displays detailed class file information. | View the `Record` attribute, flags, descriptors, and bootstrap metadata. |
+| `-constants` | Displays values of eligible `static final` constants. | Inspect constant variables. |
+| `-l` | Displays line number and local variable tables if present. | Correlate bytecode with source code while debugging. |
+| `-classpath` | Specifies where to locate classes. | Inspect classes in a separate build directory. |
 
-Xem cấu trúc công khai và private:
+View public and private structure:
 
 ~~~bash
 javap -classpath out -p demo.Person
 ~~~
 
-Xem descriptor:
+View descriptors:
 
 ~~~bash
 javap -classpath out -p -s demo.Person
 ~~~
 
-Xem bytecode:
+View bytecode:
 
 ~~~bash
 javap -classpath out -p -c demo.Person
 ~~~
 
-Xem đầy đủ metadata:
+View complete metadata:
 
 ~~~bash
 javap -classpath out -p -v demo.Person
 ~~~
 
-Có thể kết hợp các tùy chọn, ví dụ `-p -c -v`. Với lần kiểm tra đầu tiên, lệnh `javap -classpath out -p -v demo.Person` thường cung cấp đủ thông tin để tìm component và các method.
+You can combine options, such as `-p -c -v`. For an initial inspection, `javap -classpath out -p -v demo.Person` usually provides enough information to locate components and methods.
 
-## 4. Đọc danh sách field và method
+## 4. Reading the Field and Method List
 
-Chạy:
+Run:
 
 ~~~bash
 javap -classpath out -p demo.Person
 ~~~
 
-Kết quả rút gọn có dạng tương tự:
+The abbreviated output looks similar to:
 
 ~~~text
 Compiled from "Person.java"
@@ -153,104 +153,104 @@ public final class demo.Person extends java.lang.Record {
 }
 ~~~
 
-Thứ tự hiển thị và modifier chi tiết có thể thay đổi theo compiler hoặc JDK. Hãy tập trung vào cấu trúc và chữ ký:
+Display order and detailed modifiers may vary across compilers or JDKs. Focus on the structure and signatures:
 
-### Field tương ứng với component
+### Fields Corresponding to Components
 
-Hai dòng:
+The two lines:
 
 ~~~text
 private final java.lang.String name;
 private final int age;
 ~~~
 
-cho thấy record có field instance private final tương ứng với component `name` và `age`.
+show that the record has `private final` instance fields corresponding to components `name` and `age`.
 
-Không có field instance bổ sung nào trong ví dụ. Hằng số `ADULT_AGE` là field static final, không phải component.
+There are no extra instance fields in the example. The constant `ADULT_AGE` is a `static final` field, not a component.
 
-### Canonical constructor
+### Canonical Constructor
 
-Dòng:
+The line:
 
 ~~~text
 public demo.Person(java.lang.String, int);
 ~~~
 
-là canonical constructor, nhận đúng các tham số tương ứng với component theo thứ tự trong header.
+is the canonical constructor, accepting the exact parameters corresponding to components in header order.
 
-Vì record khai báo compact canonical constructor, compiler vẫn tạo constructor với danh sách tham số đầy đủ và thực thi phần xác thực/chuẩn hóa đã viết trong body. Compact syntax chỉ rút gọn cách viết ở mã nguồn; nó không loại bỏ constructor khỏi class file.
+Because the record declared a compact canonical constructor, the compiler still generates a constructor with the full parameter list and executes the validation/normalization written in the body. Compact syntax only shortens the source code; it does not remove the constructor from the class file.
 
-### Accessor
+### Accessors
 
-Hai method:
+The two methods:
 
 ~~~text
 public java.lang.String name();
 public int age();
 ~~~
 
-là accessor của component. Tên accessor trùng tên component và không có tiền tố `get`.
+are the component accessors. Accessor names match component names and have no `get` prefix.
 
-### Method giá trị của record
+### Record Value Methods
 
-Các method `equals(Object)`, `hashCode()` và `toString()` có mặt dù không được khai báo trong mã nguồn ví dụ. Đây là các method record cung cấp ngầm định khi lập trình viên không tự khai báo chúng.
+`equals(Object)`, `hashCode()`, and `toString()` are present even though they were not declared in the example source code. These are the methods records provide implicitly when the developer does not declare them explicitly.
 
-### Method do người viết khai báo
+### Developer-Declared Members
 
-`isAdult()` xuất hiện vì mã nguồn khai báo phương thức này. `ADULT_AGE` là thành viên static được khai báo tường minh.
+`isAdult()` appears because the source declares this method. `ADULT_AGE` is an explicitly declared static member.
 
-`javap` cho biết method nào tồn tại trong class file; để xác định một method là implicit hay explicit, cần đối chiếu class file với mã nguồn và quy tắc ngôn ngữ Java.
+`javap` tells you which methods exist in the class file; to determine whether a method is implicit or explicit, cross-check the class file against the source code and Java language rules.
 
-## 5. Đọc descriptor bằng tùy chọn -s
+## 5. Reading Descriptors with the `-s` Option
 
-JVM dùng descriptor để biểu diễn kiểu của field và method trong class file. Descriptor không giống cú pháp kiểu Java ở mã nguồn.
+The JVM uses descriptors to represent field and method types in class files. Descriptors do not look like Java type syntax in source code.
 
-Chạy:
+Run:
 
 ~~~bash
 javap -classpath out -p -s demo.Person
 ~~~
 
-Các descriptor quan trọng trong ví dụ:
+Important descriptors in the example:
 
-| Thành viên | Kiểu Java | Descriptor |
+| Member | Java Type | Descriptor |
 | --- | --- | --- |
 | Field `name` | `String` | `Ljava/lang/String;` |
 | Field `age` | `int` | `I` |
-| Constructor `Person(String, int)` | Không có kiểu trả về trong Java source | `(Ljava/lang/String;I)V` |
+| Constructor `Person(String, int)` | No return type in Java source | `(Ljava/lang/String;I)V` |
 | Accessor `name()` | `String` | `()Ljava/lang/String;` |
 | Accessor `age()` | `int` | `()I` |
 | Method `isAdult()` | `boolean` | `()Z` |
 | Method `equals(Object)` | `boolean` | `(Ljava/lang/Object;)Z` |
 
-Một số ký hiệu descriptor thường gặp:
+Common descriptor notations:
 
-| Descriptor | Kiểu |
+| Descriptor | Type |
 | --- | --- |
 | `I` | `int` |
 | `Z` | `boolean` |
 | `J` | `long` |
 | `D` | `double` |
 | `V` | `void` |
-| `Ljava/lang/String;` | Kiểu tham chiếu `java.lang.String` |
-| `[I` | Mảng `int[]` |
-| `[Ljava/lang/String;` | Mảng `String[]` |
+| `Ljava/lang/String;` | Reference type `java.lang.String` |
+| `[I` | Array `int[]` |
+| `[Ljava/lang/String;` | Array `String[]` |
 
-Constructor có descriptor kết thúc bằng `V` vì constructor không trả về giá trị trong JVM descriptor. Tên constructor trong class file là `<init>`; khi trình bày theo cú pháp Java, `javap` hiển thị tên class.
+Constructor descriptors end with `V` because constructors do not return a value in JVM descriptors. The constructor's name in the class file is `<init>`; when presenting in Java syntax, `javap` displays the class name.
 
-Descriptor hữu ích khi đọc bytecode, kiểm tra overload hoặc phân tích API ở cấp JVM. Trong sử dụng Java hằng ngày, không cần tự viết descriptor khi khai báo record.
+Descriptors are useful when reading bytecode, checking overloads, or analyzing APIs at the JVM level. In everyday Java usage, you never write descriptors manually when declaring records.
 
-## 6. Tìm Record attribute bằng -v
+## 6. Finding the `Record` Attribute with `-v`
 
-Record component không chỉ xuất hiện dưới dạng field và accessor. Class file của record còn có `Record` attribute lưu metadata của các component.
+Record components do not appear only as fields and accessors. A record's class file also contains a `Record` attribute storing component metadata.
 
-Chạy:
+Run:
 
 ~~~bash
 javap -classpath out -p -v demo.Person
 ~~~
 
-Tìm phần có tiêu đề:
+Look for the section headed:
 
 ~~~text
 Record:
@@ -260,59 +260,59 @@ Record:
     descriptor: I
 ~~~
 
-Đây là phần quan trọng để đối chiếu record header:
+This is the key section for cross-checking the record header:
 
-- Tên component được lưu trong Record attribute.
-- Kiểu component được lưu dưới dạng descriptor.
-- Thứ tự component được giữ theo record header.
-- Metadata này cho phép công cụ và reflection nhận diện cấu trúc record.
+- Component names are stored in the `Record` attribute.
+- Component types are stored as descriptors.
+- Component order is preserved according to the record header.
+- This metadata allows tools and reflection to recognize record structure.
 
-Cần phân biệt ba thứ liên quan nhưng khác nhau:
+Distinguish three related yet different things:
 
-1. **Record component:** phần tử trong record header và metadata của class file.
-2. **Field component:** field private final tương ứng được lưu trong class.
-3. **Accessor:** method công khai đọc component.
+1. **Record component:** an entry in the record header and class file metadata.
+2. **Component field:** the corresponding `private final` field stored in the class.
+3. **Accessor:** the public method reading the component.
 
-Chúng có quan hệ với nhau nhưng không phải cùng một thành viên. `javap -v` giúp nhìn thấy Record attribute bên cạnh field và method trong class file.
+They are related, yet not the same member. `javap -v` lets you see the `Record` attribute alongside fields and methods in the class file.
 
-## 7. Đối chiếu canonical constructor bằng -c
+## 7. Inspecting the Canonical Constructor with `-c`
 
-Dùng:
+Use:
 
 ~~~bash
 javap -classpath out -p -c demo.Person
 ~~~
 
-Trong phần constructor, có thể thấy bytecode thực hiện các thao tác tương ứng với mã nguồn:
+In the constructor section, you can see bytecode performing operations corresponding to the source code:
 
-- Gọi constructor của superclass `java.lang.Record`.
-- Kiểm tra `name` không null.
-- Gọi `strip()` để chuẩn hóa chuỗi.
-- Kiểm tra tên không rỗng và tuổi không âm.
-- Gán giá trị cuối cùng vào các field component bằng lệnh bytecode ghi field.
+- Invoking the superclass constructor `java.lang.Record`.
+- Checking `name` is non-null.
+- Calling `strip()` to normalize the string.
+- Checking that name is non-empty and age is non-negative.
+- Assigning final values to component fields using field-write bytecode instructions.
 
-Các lệnh JVM thường gặp khi đọc constructor:
+Common JVM instructions when reading constructors:
 
-| Lệnh | Ý nghĩa khái quát |
+| Instruction | General Meaning |
 | --- | --- |
-| `aload_0` | Đưa tham chiếu `this` lên operand stack. |
-| `aload_1`, `iload_2` | Nạp tham số hoặc local variable tương ứng. |
-| `invokespecial` | Gọi constructor hoặc một số method đặc biệt. |
-| `invokevirtual` | Gọi instance method. |
-| `invokestatic` | Gọi static method. |
-| `putfield` | Ghi field instance. |
-| `getfield` | Đọc field instance. |
-| `if...` | Nhảy có điều kiện. |
-| `athrow` | Ném exception. |
-| `return` | Kết thúc method void/constructor. |
+| `aload_0` | Pushes `this` reference onto the operand stack. |
+| `aload_1`, `iload_2` | Loads corresponding parameter or local variable. |
+| `invokespecial` | Invokes a constructor or certain special methods. |
+| `invokevirtual` | Invokes an instance method. |
+| `invokestatic` | Invokes a static method. |
+| `putfield` | Writes an instance field. |
+| `getfield` | Reads an instance field. |
+| `if...` | Conditional branch. |
+| `athrow` | Throws an exception. |
+| `return` | Returns from a void method/constructor. |
 
-Với compact canonical constructor, compiler bổ sung phép gán component sau phần thân constructor khi constructor hoàn tất bình thường. Do đó, khi đọc bytecode có thể thấy các lệnh `putfield` dù trong mã nguồn compact constructor không viết `this.name = name` hoặc `this.age = age`.
+With a compact canonical constructor, the compiler appends component assignments after the body when the constructor completes normally. Therefore, when reading bytecode, you can observe `putfield` instructions even though the compact constructor source code did not write `this.name = name` or `this.age = age`.
 
-Không nên kết luận một chuỗi bytecode cụ thể là bắt buộc cho mọi JDK. Compiler có thể thay đổi cách sắp xếp lệnh, dùng local slot khác hoặc tối ưu hóa, miễn tuân thủ semantics của Java.
+Do not conclude that one exact bytecode sequence is mandatory across all JDKs. Compilers may rearrange instructions, use different local slots, or optimize, provided Java semantics are preserved.
 
-## 8. Đối chiếu accessor và method được sinh
+## 8. Inspecting Accessors and Generated Methods
 
-Accessor mặc định của component thường đọc field tương ứng. Với `name()`, bytecode có thể có dạng khái quát:
+A component's default accessor normally reads the corresponding field. For `name()`, bytecode may look roughly like:
 
 ~~~text
 public java.lang.String name();
@@ -322,37 +322,37 @@ public java.lang.String name();
      4: areturn
 ~~~
 
-Accessor `age()` tương tự nhưng đọc field kiểu primitive `int`.
+The `age()` accessor is similar, reading a primitive `int` field.
 
-Nếu record tự khai báo accessor tường minh, `javap` sẽ hiển thị method đã biên dịch từ implementation đó. Vì vậy, chỉ nhìn thấy method `name()` trong output không đủ để khẳng định nó do compiler sinh; cần đối chiếu mã nguồn.
+If a record explicitly declares an accessor, `javap` will show the method compiled from that implementation. Therefore, merely seeing a `name()` method in output is not enough to assert it was compiler-generated; check the source code.
 
-Các method `equals()`, `hashCode()` và `toString()` mặc định có thể dùng invokedynamic cùng bootstrap method dành cho record. Trong output verbose, có thể thấy `BootstrapMethods` và tham chiếu đến `java.lang.runtime.ObjectMethods.bootstrap`.
+Default `equals()`, `hashCode()`, and `toString()` methods may use `invokedynamic` with a bootstrap method dedicated to records. In verbose output, you may see `BootstrapMethods` and a reference to `java.lang.runtime.ObjectMethods.bootstrap`.
 
-Đây là chi tiết triển khai class file của compiler/JDK. Khi học Java, cần nắm semantics: method mặc định của record dựa trên các component theo quy tắc record. Không viết code phụ thuộc vào số thứ tự constant pool, chỉ số bootstrap hoặc chuỗi bytecode cụ thể.
+This is a compiler/JDK class file implementation detail. When learning Java, focus on semantics: default record methods are based on components under record rules. Do not write code depending on constant pool indices, bootstrap indices, or specific bytecode sequences.
 
-## 9. Phân biệt thành viên implicit và explicit
+## 9. Distinguishing Implicit and Explicit Members
 
-Bảng dưới đây dùng record `Person` ở đầu bài:
+The table below uses the `Person` record from the start of the lesson:
 
-| Thành viên | Có khai báo trong source? | Có trong class file? | Ghi chú |
+| Member | Declared in Source? | Present in Class File? | Notes |
 | --- | --- | --- | --- |
-| Field `name` | Không khai báo riêng; component tạo ra | Có | Private final field tương ứng component. |
-| Field `age` | Không khai báo riêng; component tạo ra | Có | Private final field tương ứng component. |
-| Canonical constructor | Có dạng compact | Có | Compiler tạo constructor đầy đủ theo header. |
-| Accessor `name()` | Không | Có | Compiler cung cấp vì không override. |
-| Accessor `age()` | Không | Có | Compiler cung cấp vì không override. |
-| `equals(Object)` | Không | Có | Method giá trị mặc định. |
-| `hashCode()` | Không | Có | Method giá trị mặc định. |
-| `toString()` | Không | Có | Method giá trị mặc định. |
-| `isAdult()` | Có | Có | Method do người viết khai báo. |
-| `ADULT_AGE` | Có | Có | Field static final do người viết khai báo. |
-| Record attribute | Không viết trực tiếp | Có | Metadata component trong class file. |
+| Field `name` | Not declared separately; created by component | Yes | `private final` field matching component. |
+| Field `age` | Not declared separately; created by component | Yes | `private final` field matching component. |
+| Canonical constructor | Present in compact form | Yes | Compiler generates full constructor matching header. |
+| Accessor `name()` | No | Yes | Provided by compiler since not overridden. |
+| Accessor `age()` | No | Yes | Provided by compiler since not overridden. |
+| `equals(Object)` | No | Yes | Default value method. |
+| `hashCode()` | No | Yes | Default value method. |
+| `toString()` | No | Yes | Default value method. |
+| `isAdult()` | Yes | Yes | Developer-declared method. |
+| `ADULT_AGE` | Yes | Yes | Developer-declared `static final` field. |
+| `Record` attribute | Not written directly | Yes | Component metadata in class file. |
 
-Nếu record tự override `equals`, `hashCode` hoặc `toString`, class file sẽ chứa implementation tương ứng với mã nguồn. Nếu tự viết accessor, method accessor cũng xuất hiện nhưng bytecode phản ánh implementation tùy chỉnh.
+If a record overrides `equals`, `hashCode`, or `toString`, the class file will contain the implementation matching the source code. If an accessor is written manually, the accessor method still appears, with bytecode reflecting the custom implementation.
 
-## 10. Kiểm tra record lồng hoặc generic record
+## 10. Inspecting Nested or Generic Records
 
-`javap` cũng dùng được với nested record. Ví dụ:
+`javap` can also be used with nested records. Example:
 
 ~~~java
 package demo;
@@ -362,25 +362,25 @@ public class Order {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 16 -d out src/demo/Order.java
 ~~~
 
-Tên binary của nested record dùng dấu `$`:
+The binary name of a nested record uses `$`:
 
 ~~~bash
 javap -classpath out -p -v 'demo.Order$Line'
 ~~~
 
-Đặt tên class trong dấu nháy đơn để ký tự `$` không bị shell diễn giải như biến:
+Enclose the class name in single quotes so the `$` character is not interpreted as a variable by the shell:
 
 ~~~powershell
 javap -classpath out -p -v 'demo.Order$Line'
 ~~~
 
-Generic record cũng có thể được kiểm tra:
+Generic records can also be inspected:
 
 ~~~java
 package demo;
@@ -388,29 +388,29 @@ package demo;
 public record Box<T>(T value) {}
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 16 -d out src/demo/Box.java
 javap -classpath out -p -v demo.Box
 ~~~
 
-Trong class file, descriptor field có thể phản ánh kiểu đã erasure; phần `Signature` lưu generic signature khi có. Vì vậy, khi kiểm tra generic record, hãy phân biệt descriptor dùng ở cấp JVM với generic Signature attribute dành cho metadata kiểu tổng quát.
+In the class file, field descriptors reflect the erased type; the `Signature` attribute stores the generic signature when present. Therefore, when inspecting generic records, distinguish JVM-level descriptors from the generic `Signature` attribute used for generic type metadata.
 
-## 11. Quy trình kiểm tra thực tế
+## 11. Practical Inspection Workflow
 
-Khi cần xác minh một record trong dự án, có thể đi theo trình tự:
+When verifying a record in a project, you can follow this sequence:
 
-1. Xác định file nguồn record và package.
-2. Biên dịch bằng JDK phù hợp với phiên bản source/target dự án.
-3. Xác định thư mục chứa class file đã biên dịch.
-4. Dùng `javap -p` để xem danh sách field, constructor và method.
-5. Dùng `javap -s` để xem descriptor.
-6. Dùng `javap -v` để kiểm tra Record attribute, flags và generic Signature.
-7. Dùng `javap -c` để đọc bytecode của constructor, accessor hoặc method cần phân tích.
-8. Đối chiếu output với source và JLS; không xem chi tiết bytecode là cam kết API.
+1. Locate the record source file and package.
+2. Compile using a JDK matching the project's source/target version.
+3. Locate the directory containing compiled class files.
+4. Use `javap -p` to list fields, constructors, and methods.
+5. Use `javap -s` to check descriptors.
+6. Use `javap -v` to inspect the `Record` attribute, flags, and generic `Signature`.
+7. Use `javap -c` to read bytecode of constructors, accessors, or methods under analysis.
+8. Cross-check output against source and the JLS; do not treat bytecode details as an API promise.
 
-Các lệnh mẫu:
+Sample commands:
 
 ~~~bash
 javac --release 16 -d out src/demo/Person.java
@@ -420,40 +420,40 @@ javap -classpath out -p -c demo.Person
 javap -classpath out -p -v demo.Person
 ~~~
 
-Trong dự án Maven hoặc Gradle, class file thường nằm trong thư mục build output của dự án. Chỉ cần trỏ `-classpath` đến thư mục gốc chứa package tương ứng; không cần chạy một quy trình build mới nếu class file đã có và đúng phiên bản.
+In Maven or Gradle projects, class files usually sit in the project's build output directory. Simply point `-classpath` to the root directory containing the corresponding package; there is no need to run a fresh build if up-to-date class files of the right version already exist.
 
-## 12. Những giới hạn và lỗi thường gặp
+## 12. Limitations and Common Mistakes
 
-1. **Chạy javap trên file source:** `javap` kiểm tra class file; trước tiên phải biên dịch source thành `.class`.
-2. **Quên package khi gọi class:** dùng tên đầy đủ như `demo.Person` và trỏ đúng `-classpath`.
-3. **Không dùng `-p`:** field private có thể không hiện trong danh sách mặc định; thêm `-p` để xem.
-4. **Chỉ dùng `-c` rồi tìm Record attribute:** bytecode disassembly không thay thế phần metadata verbose; dùng `-v` để xem Record attribute.
-5. **Nhầm component với field:** component có metadata riêng trong Record attribute, đồng thời có field và accessor tương ứng.
-6. **Cho rằng mọi method xuất hiện đều do compiler sinh:** method người viết cũng có trong class file; đối chiếu mã nguồn để phân loại.
-7. **Phụ thuộc bytecode cụ thể của equals/hashCode/toString:** compiler có thể dùng invokedynamic/ObjectMethods hoặc cách triển khai khác phù hợp đặc tả.
-8. **Nhầm descriptor với generic type:** descriptor phản ánh kiểu JVM sau erasure; xem thêm Signature attribute khi kiểm tra generic.
-9. **Dùng javap từ JDK không phù hợp:** dùng công cụ có khả năng đọc class file của phiên bản đang kiểm tra.
-10. **Coi output javap là hợp đồng ngôn ngữ:** dùng JLS và Java API để xác định semantics; javap chỉ là công cụ quan sát artifact đã biên dịch.
+1. **Running `javap` on a source file:** `javap` inspects class files; compile source to `.class` first.
+2. **Omitting the package when naming the class:** use the fully qualified name such as `demo.Person` and point `-classpath` accurately.
+3. **Omitting `-p`:** private fields may not appear in the default listing; add `-p` to view them.
+4. **Using only `-c` while looking for the `Record` attribute:** bytecode disassembly does not replace verbose metadata; use `-v` to inspect the `Record` attribute.
+5. **Confusing components with fields:** components have their own metadata in the `Record` attribute, alongside corresponding fields and accessors.
+6. **Assuming every shown method is compiler-generated:** developer-written methods are also in the class file; cross-check source code to classify them.
+7. **Depending on specific bytecode of `equals`/`hashCode`/`toString`:** compilers may use `invokedynamic`/`ObjectMethods` or other spec-compliant implementations.
+8. **Confusing descriptors with generic types:** descriptors reflect JVM types after erasure; also check the `Signature` attribute when inspecting generics.
+9. **Using `javap` from an incompatible JDK:** use a tool capable of reading the class file version under inspection.
+10. **Treating `javap` output as a language contract:** rely on the JLS and Java API for semantics; `javap` is only an observation tool for compiled artifacts.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Biên dịch record `Person(String name, int age)` bằng `javac --release 16`. Dùng `javap -p` để liệt kê field và method.
-2. Dùng `javap -v` và tìm `Record` attribute. Ghi lại tên, kiểu và thứ tự component.
-3. Dùng `javap -s` để ghi descriptor của constructor và hai accessor.
-4. Dùng `javap -c` để tìm các lệnh `putfield` trong canonical constructor. Giải thích chúng liên quan đến component nào.
-5. Thêm một instance method vào record, biên dịch lại và đối chiếu method mới trong output.
-6. Tự khai báo accessor cho một component, sau đó dùng `javap -c` để xem implementation đã biên dịch.
-7. Khai báo generic record `Box<T>(T value)`. So sánh descriptor và Signature attribute.
-8. Khai báo nested record `Order.Line` và tìm class file tương ứng bằng tên binary có dấu `$`.
-9. Giải thích vì sao thứ tự bytecode hoặc chỉ số constant pool không nên được dùng làm cam kết tương thích giữa các JDK.
+1. Compile `record Person(String name, int age)` with `javac --release 16`. Use `javap -p` to list fields and methods.
+2. Use `javap -v` and locate the `Record` attribute. Note the component names, types, and order.
+3. Use `javap -s` to record descriptors of the constructor and both accessors.
+4. Use `javap -c` to locate `putfield` instructions in the canonical constructor. Explain which components they relate to.
+5. Add an instance method to the record, recompile, and verify the new method in the output.
+6. Explicitly declare an accessor for one component, then use `javap -c` to view the compiled implementation.
+7. Declare generic record `Box<T>(T value)`. Compare its descriptor and `Signature` attribute.
+8. Declare nested record `Order.Line` and inspect the corresponding class file using its `$` binary name.
+9. Explain why bytecode order or constant pool indices should not be relied upon as compatibility guarantees across JDKs.
 
-## Ghi nhớ
+## Key Takeaways
 
-`javap` là công cụ JDK để kiểm tra class file sau khi biên dịch. Dùng `-p` để xem cả thành viên private, `-s` để xem descriptor, `-c` để disassemble bytecode và `-v` để đọc metadata chi tiết. Với record, `Record` attribute cho thấy component metadata; field private final, canonical constructor và accessor cho thấy cấu trúc được ánh xạ vào class file; `equals`, `hashCode` và `toString` mặc định cũng xuất hiện dù không viết trực tiếp trong source. Hãy đối chiếu class file với mã nguồn và JLS để phân biệt thành viên implicit với explicit. Descriptor, constant pool và bytecode giúp hiểu cách compiler biểu diễn record, nhưng chi tiết triển khai có thể thay đổi giữa các JDK; semantics của record mới là hợp đồng cần dựa vào.
+`javap` is the JDK tool for inspecting compiled class files. Use `-p` to view private members as well, `-s` to view descriptors, `-c` to disassemble bytecode, and `-v` to read detailed metadata. For records, the `Record` attribute reveals component metadata; `private final` fields, the canonical constructor, and accessors show how the structure maps into the class file; default `equals`, `hashCode`, and `toString` also appear even when not written directly in source. Cross-check class files with source code and the JLS to distinguish implicit from explicit members. Descriptors, constant pools, and bytecode help you understand how compilers represent records, yet implementation details can vary across JDKs; record semantics are the contract to rely on.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Java Development Kit Tools Specification – javap](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javap.html)
-- [Java Language Specification – Record Classes, mục 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
+- [Java Language Specification – Record Classes, Section 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
 - [Java Virtual Machine Specification – The Record Attribute](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-4.html#jvms-4.7.30)
-- [Java Virtual Machine Specification – Descriptors, mục 4.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-4.html#jvms-4.3)
+- [Java Virtual Machine Specification – Descriptors, Section 4.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-4.html#jvms-4.3)

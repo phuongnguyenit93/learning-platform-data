@@ -1,41 +1,41 @@
-# Tránh xóa nhầm endpoint khi nhiều tiến trình cùng khởi động
+# Avoiding Accidental Endpoint Deletion When Multiple Processes Start Simultaneously
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Vận hành socket  
-**Áp dụng:** Java 16 trở lên; ví dụ pathname và metadata socket tập trung vào Linux/POSIX hiện đại.
+**Chapter:** Socket Operations  
+**Applies to:** Java 16 and later; pathname and socket metadata examples focus on modern Linux/POSIX.
 
-Unix-domain socket dùng pathname trong filesystem để client tìm thấy server. Khi nhiều instance cùng khởi động, chúng có thể đồng thời thấy pathname tồn tại, cùng kết luận đó là socket cũ rồi xóa nó. Một instance có thể vô tình xóa endpoint mà instance khác vừa bind hoặc đang phục vụ.
+Unix-domain sockets use a filesystem pathname for clients to locate the server. When multiple instances start simultaneously, they may all see that the pathname exists, conclude it is an old socket, and delete it. One instance can accidentally delete the endpoint that another instance just bound or is currently serving.
 
-Đây là race condition giữa các bước kiểm tra, xóa và bind (*check-then-act*). Chỉ kiểm tra PID, chỉ gọi `Files.exists()` hoặc chỉ bắt lỗi bind không đủ để xác định ai sở hữu pathname.
+This is a race condition between the check, delete, and bind steps (*check-then-act*). Merely checking a PID, calling `Files.exists()`, or catching bind errors is not enough to determine who owns the pathname.
 
-Một thiết kế an toàn cần có quy tắc sở hữu rõ ràng:
+A safe design needs clear ownership rules:
 
-1. Mọi instance của cùng service phải lấy cùng một exclusive lock trước khi kiểm tra hoặc thay đổi socket pathname.
-2. Instance giữ lock mới được kiểm tra stale path, bind, phục vụ và cleanup.
-3. Lock được giữ suốt vòng đời listener, không chỉ trong vài dòng startup.
-4. Chỉ xóa pathname mà instance đã bind thành công hoặc stale socket đã được xác minh theo chính sách nền tảng.
-5. Thư mục runtime phải do service quản lý và không cho tiến trình không tin cậy thay thế entry.
+1. Every instance of the same service must acquire the same exclusive lock before inspecting or modifying the socket pathname.
+2. Only the instance holding the lock may inspect stale paths, bind, serve, and clean up.
+3. The lock must be held for the entire lifecycle of the listener, not just during a few lines of startup.
+4. Only delete a pathname that the instance itself successfully bound or a stale socket verified according to platform policy.
+5. The runtime directory must be managed by the service and must not allow untrusted processes to replace entries.
 
-## 1. Vì sao kiểm tra rồi xóa có thể phá endpoint đang chạy?
+## 1. Why can check-then-delete break a running endpoint?
 
-Giả sử hai instance A và B cùng dùng `/run/myapp/service.sock`:
+Suppose two instances A and B both use `/run/myapp/service.sock`:
 
-| Thời điểm | Instance A | Instance B |
+| Time | Instance A | Instance B |
 | --- | --- | --- |
-| T1 | Kiểm tra pathname thấy tồn tại | |
-| T2 | | Kiểm tra cùng pathname thấy tồn tại |
-| T3 | Kết luận file cũ và xóa | |
-| T4 | Bind pathname thành công, bắt đầu listen | |
-| T5 | | Xóa pathname dựa trên kết quả kiểm tra cũ |
-| T6 | Listener A vẫn mở nhưng pathname đã mất | Bind pathname mới thành công |
+| T1 | Checks pathname, sees it exists | |
+| T2 | | Checks the same pathname, sees it exists |
+| T3 | Concludes it is an old file and deletes it | |
+| T4 | Binds pathname successfully, starts listening | |
+| T5 | | Deletes pathname based on stale check result |
+| T6 | Listener A is still open, but pathname is gone | Binds new pathname successfully |
 
-Sau T5, A có thể vẫn giữ channel đang mở, nhưng client mới không còn tìm thấy A bằng pathname. B lại tạo một endpoint khác cùng tên. Client sẽ kết nối tới endpoint nào phụ thuộc trạng thái filesystem tại thời điểm kết nối.
+After T5, A may still keep its channel open, but new clients can no longer find A via the pathname. Meanwhile, B creates another endpoint with the same name. Which endpoint a client connects to depends on the filesystem state at the time of connection.
 
-Vấn đề nằm ở chỗ thao tác kiểm tra và xóa không phải một giao dịch nguyên tử. Một instance không được quyền xóa pathname chỉ vì nó đã tồn tại khi instance đó kiểm tra.
+The problem lies in the fact that check and delete do not form an atomic transaction. An instance does not have the right to delete a pathname merely because it existed when that instance checked.
 
-## 2. Dùng một lock file chung cho mọi instance
+## 2. Use a shared lock file for all instances
 
-Java NIO cung cấp `FileChannel` và `FileLock` để các process phối hợp quyền sở hữu một file hoặc vùng byte. Với service dùng một pathname cố định, có thể tạo lock file riêng trong thư mục runtime:
+Java NIO provides `FileChannel` and `FileLock` for processes to coordinate ownership of a file or byte region. For a service using a fixed pathname, you can create a separate lock file in the runtime directory:
 
 ```java
 import java.io.IOException;
@@ -71,33 +71,33 @@ static void runWithLock(Path runtimeDir) throws IOException {
          )) {
         FileLock lock = acquireInstanceLock(lockChannel);
         try (lock) {
-            // Chỉ thực hiện startup/cleanup socket khi đang giữ lock.
+            // Only perform socket startup/cleanup while holding the lock.
             runSocketLifecycle(runtimeDir);
         }
     }
 }
 
 static void runSocketLifecycle(Path runtimeDir) throws IOException {
-    // Kiểm tra stale path, bind, phục vụ và cleanup tại đây.
+    // Check stale path, bind, serve, and clean up here.
 }
 ```
 
-Mọi instance phải dùng cùng một `service.lock` và cùng quy ước khóa. Nếu một instance bỏ qua lock, lock không thể ngăn instance đó thay đổi pathname.
+Every instance must use the same `service.lock` and the same locking convention. If an instance bypasses the lock, the lock cannot prevent that instance from modifying the pathname.
 
-`tryLock()` trả về `null` khi một process khác đang giữ vùng khóa tương ứng. Nếu cùng JVM đã giữ một vùng khóa chồng lấn, lời gọi có thể ném `OverlappingFileLockException`; vì vậy cần xử lý cả hai trường hợp. Không coi `null` là tín hiệu để xóa socket cũ: đó là tín hiệu instance hiện tại không có quyền tiếp tục startup.
+`tryLock()` returns `null` when another process holds the corresponding lock region. If the same JVM already holds an overlapping lock region, the call can throw `OverlappingFileLockException`; therefore, both cases must be handled. Do not treat `null` as a signal to delete the old socket: it is a signal that the current instance does not have permission to continue startup.
 
-## 3. Giữ lock trong toàn bộ vòng đời socket
+## 3. Hold the lock throughout the entire socket lifecycle
 
-Không nhả lock ngay sau khi bind. Nếu A bind xong rồi nhả lock, B có thể lấy lock, thấy pathname tồn tại và xóa endpoint mà A vẫn đang dùng.
+Do not release the lock immediately after binding. If A binds and then releases the lock, B can acquire the lock, see that the pathname exists, and delete the endpoint A is still using.
 
-Lock cần bao trùm cả:
+The lock must cover:
 
-- Xác minh hoặc dọn pathname cũ.
-- Bind server channel.
-- Toàn bộ thời gian listener đang hoạt động.
-- Đóng channel và xóa pathname của instance hiện tại.
+- Verifying or cleaning up an old pathname.
+- Binding the server channel.
+- The entire time the listener is active.
+- Closing the channel and deleting the current instance's pathname.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```java
 import java.io.IOException;
@@ -140,84 +140,84 @@ static void runSingleInstance(Path runtimeDir) throws IOException {
 }
 
 static void serve(ServerSocketChannel server) throws IOException {
-    // Vòng lặp accept và xử lý request.
+    // Accept loop and request processing.
 }
 
 static void removeVerifiedStaleSocket(Path socketPath)
         throws IOException {
-    // Chỉ xóa sau khi đã xác minh theo chính sách của nền tảng.
+    // Only delete after verifying according to platform policy.
 }
 ```
 
-Thứ tự đóng tài nguyên là: server channel đóng trước, pathname được cleanup trong `finally`, sau đó lock được nhả khi thoát khỏi `try (lock)`. Instance khác chỉ lấy được lock sau khi cleanup của instance hiện tại đã hoàn tất.
+The resource closing order is: the server channel closes first, the pathname is cleaned up in `finally`, and then the lock is released when exiting `try (lock)`. Another instance can only acquire the lock after the current instance's cleanup has completed.
 
-Nếu `bind()` thất bại, `bound` vẫn là `false`, nên `finally` không xóa pathname mà instance hiện tại không tạo. Đây là điều kiện quan trọng để tránh xóa endpoint của process khác khi startup thất bại.
+If `bind()` fails, `bound` remains `false`, so `finally` does not delete a pathname that the current instance did not create. This is a critical condition to avoid deleting another process's endpoint when startup fails.
 
-Trong production, hãy bảo đảm lỗi cleanup không che mất exception chính. Nếu xử lý server đã thất bại và xóa pathname cũng lỗi, gắn lỗi cleanup vào exception chính bằng `addSuppressed()` và ghi log để vận hành xử lý.
+In production, ensure cleanup errors do not mask the primary exception. If server processing has already failed and deleting the pathname also fails, attach the cleanup error to the primary exception via `addSuppressed()` and log it for operations to handle.
 
-## 4. Lock file còn lại sau crash không phải stale lock
+## 4. A lock file left after a crash is not a stale lock
 
-Một file `service.lock` có thể vẫn tồn tại sau khi process kết thúc. Điều này bình thường:
+A `service.lock` file may still exist after a process terminates. This is normal:
 
-- `FileLock` là trạng thái khóa do hệ điều hành quản lý, không phải nội dung đánh dấu trong file.
-- Khi process hoặc channel giữ lock kết thúc, hệ điều hành giải phóng lock theo cơ chế của nền tảng.
-- File pathname `service.lock` có thể vẫn tồn tại và được instance sau mở lại để lấy cùng lock.
+- `FileLock` is a lock state managed by the operating system, not marker content inside the file.
+- When the process or channel holding the lock terminates, the operating system releases the lock according to platform mechanisms.
+- The pathname `service.lock` may still exist and be reopened by the next instance to acquire the same lock.
 
-Không xóa lock file sau khi nhả lock. Nếu A đang khóa file object cũ, một process xóa pathname rồi tạo file mới cho B khóa, A và B có thể đang khóa hai file object khác nhau dù tên pathname giống nhau. Khi đó cơ chế single-instance bị chia đôi.
+Do not delete the lock file after releasing the lock. If A is locking the old file object, and a process deletes the pathname and creates a new file for B to lock, A and B may end up locking two different file objects despite having the same pathname. At that point, the single-instance mechanism is split in two.
 
-Giữ lock file ổn định trong thư mục runtime. Chỉ dọn cả thư mục khi chắc chắn không còn instance hoặc process nào có thể sử dụng nó.
+Keep the lock file stable in the runtime directory. Only clean up the entire directory when certain no instance or process can use it.
 
-## 5. FileLock là cơ chế phối hợp, không phải ranh giới bảo mật tuyệt đối
+## 5. FileLock is a coordination mechanism, not an absolute security boundary
 
-File lock thường được dùng như cơ chế advisory trên các hệ điều hành phổ biến: những process tuân thủ cùng giao thức lock sẽ phối hợp với nhau. Nó không tự ngăn một process không hợp tác xóa hoặc thay pathname socket.
+File locks are typically advisory on common operating systems: processes following the same lock protocol coordinate with one another. It does not automatically prevent an uncooperative process from deleting or replacing the socket pathname.
 
-Các giới hạn cần hiểu:
+Limitations to understand:
 
-- Mọi instance của service phải khóa đúng cùng file và cùng vùng khóa.
-- Một process bỏ qua lock vẫn có thể thay đổi socket path nếu quyền filesystem cho phép.
-- Filesystem hoặc môi trường triển khai có thể có giới hạn về hỗ trợ file lock; kiểm tra lỗi khi lấy lock.
-- `OverlappingFileLockException` có thể xuất hiện giữa các thread trong cùng JVM.
-- Không dùng file lock trên một file bị xóa và tạo lại trong lúc các instance đang phối hợp.
+- Every instance of the service must lock the exact same file and lock region.
+- A process that ignores the lock can still modify the socket path if filesystem permissions allow.
+- The filesystem or deployment environment may have limitations regarding file lock support; check for errors when acquiring the lock.
+- `OverlappingFileLockException` can occur between threads within the same JVM.
+- Do not use file locks on a file that gets deleted and recreated while instances are coordinating.
 
-Nếu filesystem không hỗ trợ lock đáng tin cậy, hoặc service chạy qua nhiều host/volume có semantics không phù hợp, hãy dùng cơ chế điều phối singleton do service manager hoặc hệ thống orchestration cung cấp. Không chuyển sang xóa pathname không khóa như một phương án dự phòng.
+If the filesystem does not support reliable locking, or if the service runs across multiple hosts/volumes with unsuitable semantics, use a singleton coordination mechanism provided by a service manager or orchestration system. Do not fall back to unlocked pathname deletion.
 
-## 6. Bảo vệ thư mục runtime để giảm race ngoài giao thức lock
+## 6. Protect the runtime directory to reduce out-of-protocol races
 
-Lock chỉ có tác dụng nếu các process khác không thể thay lock file hoặc socket pathname ngoài giao thức. Hãy đặt cả hai trong thư mục runtime riêng:
+A lock is only effective if other processes cannot replace the lock file or socket pathname outside the protocol. Place both in a dedicated runtime directory:
 
-- Thư mục do service account sở hữu.
-- Chỉ service account hoặc quản trị viên tin cậy có quyền ghi thư mục.
-- Client group chỉ có quyền traverse nếu cần kết nối qua pathname đã biết.
-- User không liên quan không có quyền tạo, xóa, đổi tên hoặc thay thế entry.
-- Mọi instance dùng cùng runtime directory và cùng lock file.
+- The directory is owned by the service account.
+- Only the service account or trusted administrators have directory write permission.
+- The client group only has traverse permission if it needs to connect via a known pathname.
+- Unrelated users have no permission to create, delete, rename, or replace entries.
+- All instances use the same runtime directory and the same lock file.
 
-Ví dụ Linux:
+Linux example:
 
 ```sh
 sudo install -d -o appsvc -g appclients -m 2710 /run/myapp
 ```
 
-Trong ví dụ này, owner `appsvc` có toàn quyền quản lý entry. Group `appclients` chỉ có quyền traverse, không có quyền ghi thư mục. File `service.lock` nên chỉ cho service account ghi; socket file được cấp quyền kết nối theo chính sách group/ACL riêng.
+In this example, the owner `appsvc` has full permission to manage entries. The `appclients` group only has traverse permission, with no directory write permission. The `service.lock` file should only be writable by the service account; the socket file is granted connect permissions per a separate group/ACL policy.
 
-Đừng cấp `w+x` trên thư mục chứa socket cho client chỉ vì họ cần kết nối. Quyền ghi thư mục cho phép thay đổi entry và có thể phá cơ chế sở hữu endpoint.
+Do not grant `w+x` on the socket directory to clients just because they need to connect. Directory write permission allows modifying entries and can break endpoint ownership.
 
-## 7. Chỉ dọn stale socket sau khi lấy được lock
+## 7. Only clean up stale sockets after acquiring the lock
 
-Sau khi lấy exclusive lock, instance biết rằng không có instance hợp tác nào khác đang giữ lock. Nếu socket pathname vẫn còn, đó có thể là entry do lần chạy trước bị crash để lại.
+After acquiring an exclusive lock, the instance knows that no other cooperative instance holds the lock. If the socket pathname still exists, it may be an entry left behind by a crashed previous run.
 
-Quy trình an toàn cần có các điều kiện:
+A safe procedure requires the following conditions:
 
-1. Đã lấy lock thành công.
-2. Thư mục runtime là thư mục riêng của service và không cho user không tin cậy ghi.
-3. Pathname nằm đúng trong thư mục runtime đã cấu hình, không nhận tùy tiện từ request.
-4. Entry hiện tại là socket file theo metadata của nền tảng.
-5. Owner là service account mong đợi.
-6. Chính sách triển khai bảo đảm mọi instance cùng service đều tuân thủ lock.
-7. Nếu không xác minh được một điều kiện, dừng startup và yêu cầu xử lý vận hành; không xóa.
+1. The lock was acquired successfully.
+2. The runtime directory is dedicated to the service and is not writable by untrusted users.
+3. The pathname is inside the configured runtime directory, not arbitrarily received from a request.
+4. The existing entry is a socket file according to platform metadata.
+5. The owner is the expected service account.
+6. Deployment policy ensures every instance of the same service obeys the lock.
+7. If any condition cannot be verified, halt startup and require operational intervention; do not delete.
 
-Java NIO portable cung cấp `BasicFileAttributes.isOther()`, nhưng phương thức này chỉ cho biết entry không phải regular file, directory hoặc symbolic link. Nó không xác nhận entry là Unix socket; FIFO và special file khác cũng có thể được phân loại là `other`.
+Portable Java NIO provides `BasicFileAttributes.isOther()`, but this method only indicates that the entry is not a regular file, directory, or symbolic link. It does not confirm the entry is a Unix socket; FIFOs and other special files can also be classified as `other`.
 
-Trên Linux, có thể kiểm tra loại file bằng thuộc tính Unix-specific `unix:mode`. Ví dụ dưới đây chỉ dành cho filesystem Linux/Unix hỗ trợ thuộc tính này:
+On Linux, you can check the file type using the Unix-specific attribute `unix:mode`. The example below is only for Linux/Unix filesystems that support this attribute:
 
 ```java
 import java.io.IOException;
@@ -254,89 +254,89 @@ static void removeVerifiedStaleSocketLinux(
 
         Files.delete(socketPath);
     } catch (NoSuchFileException alreadyAbsent) {
-        // Không có stale entry; có thể tiếp tục bind.
+        // No stale entry; safe to proceed with bind.
     }
 }
 ```
 
-Các hằng số `0170000` và `0140000` là bit mask/file type của Unix mode trên Linux: mask lấy phần loại file, giá trị socket biểu thị Unix socket. Đây là kiểm tra đặc thù nền tảng, không phải API Java portable. Cần xác nhận quyền sở hữu thư mục và lock trước khi gọi; kiểm tra metadata riêng lẻ không loại bỏ TOCTOU trong thư mục mà process khác có thể ghi.
+The constants `0170000` and `0140000` are Unix mode bit masks/file types on Linux: the mask extracts the file type portion, and the socket value denotes a Unix socket. This is a platform-specific check, not a portable Java API. Verify directory ownership and acquire the lock before calling; checking metadata alone does not eliminate TOCTOU in a directory writable by other processes.
 
-Trên hệ điều hành khác, dùng cơ chế quản trị/metadata tương ứng. Nếu không có cách xác minh đáng tin cậy loại socket và owner, không tự động xóa entry chỉ dựa trên `isOther()`.
+On other operating systems, use the corresponding administrative/metadata mechanism. If there is no reliable way to verify socket type and owner, do not automatically delete an entry based solely on `isOther()`.
 
-## 8. PID file và health check không thay thế lock
+## 8. PID files and health checks do not replace locks
 
-PID file hữu ích cho vận hành, nhưng không phải bằng chứng đầy đủ về quyền sở hữu pathname:
+PID files are useful for operations, but they are not sufficient proof of pathname ownership:
 
-- PID có thể được tái sử dụng sau khi process cũ kết thúc.
-- PID trong container hoặc namespace có thể khác PID nhìn từ host.
-- PID file có thể còn lại sau crash hoặc bị ghi dở.
-- Kiểm tra process còn tồn tại không chứng minh process đó đang giữ socket pathname mong đợi.
+- A PID can be reused after the old process terminates.
+- A PID inside a container or namespace can differ from the PID visible from the host.
+- A PID file can be left behind after a crash or partially written.
+- Checking that a process is still alive does not prove that process holds the expected socket pathname.
 
-Health check bằng cách kết nối tới socket có thể xác nhận có endpoint phản hồi tại thời điểm kiểm tra. Nhưng kết nối thất bại không luôn chứng minh socket stale: server có thể đang khởi động, backlog đầy, quyền truy cập bị từ chối hoặc endpoint tạm thời không sẵn sàng. Kết nối thành công cũng chưa xác định endpoint thuộc đúng instance nếu giao thức không xác thực danh tính.
+A health check by connecting to the socket can confirm there is a responding endpoint at the time of the check. However, a failed connection does not always prove the socket is stale: the server may be starting up, the backlog may be full, access may be denied, or the endpoint may be temporarily unavailable. Even a successful connection does not identify whether the endpoint belongs to the right instance if the protocol does not authenticate identity.
 
-Hãy dùng lock làm cơ chế điều phối các instance hợp tác; dùng PID, health check và log như dữ liệu chẩn đoán bổ sung. Không dùng chúng làm lý do duy nhất để xóa pathname.
+Use a lock as the coordination mechanism for cooperative instances; use PIDs, health checks, and logs as supplementary diagnostic data. Do not use them as the sole reason to delete a pathname.
 
-## 9. Xử lý nhiều instance trong cùng JVM
+## 9. Handling multiple instances in the same JVM
 
-Nếu ứng dụng khởi động nhiều server instance trong cùng JVM, `FileChannel.tryLock()` trên vùng đã bị thread khác trong JVM khóa có thể ném `OverlappingFileLockException` thay vì trả `null`.
+If an application starts multiple server instances in the same JVM, `FileChannel.tryLock()` on a region already locked by another thread in the JVM can throw `OverlappingFileLockException` instead of returning `null`.
 
-Điều này không nên bị bỏ qua. Có hai lựa chọn thiết kế:
+This should not be ignored. There are two design options:
 
-- Chỉ cho phép một server instance trong JVM và báo lỗi rõ khi instance thứ hai khởi động.
-- Dùng một cơ chế điều phối cấp JVM, chẳng hạn `synchronized`, `ReentrantLock` hoặc singleton lifecycle manager, kết hợp với `FileLock` để phối hợp cả process khác.
+- Allow only one server instance in the JVM and report a clear error when a second instance starts.
+- Use a JVM-level coordination mechanism, such as `synchronized`, `ReentrantLock`, or a singleton lifecycle manager, combined with `FileLock` to coordinate across other processes as well.
 
-Không chỉ bắt exception rồi tiếp tục bind. Nếu thread thứ hai bỏ qua lỗi lock, chính ứng dụng đã phá quy tắc single-instance của mình.
+Do not simply catch the exception and continue binding. If a second thread ignores a lock failure, the application itself breaks its own single-instance rule.
 
-## 10. Khi nào dùng service manager hoặc orchestration?
+## 10. When to use a service manager or orchestration?
 
-Với service production, cơ chế quản lý instance bên ngoài có thể đơn giản và đáng tin cậy hơn:
+For production services, an external instance management mechanism can be simpler and more reliable:
 
-| Môi trường | Cơ chế phù hợp |
+| Environment | Suitable mechanism |
 | --- | --- |
-| Linux service đơn trên một host | systemd unit đơn nhất, runtime directory và quyền owner/group rõ ràng. |
-| Nhiều bản sao container trên một node | Orchestrator quản lý replica; mỗi instance có socket path/runtime directory riêng nếu cùng host namespace. |
-| Nhiều host | Không chia sẻ pathname Unix socket qua mạng; dùng IPC/network abstraction phù hợp hoặc một dịch vụ điều phối. |
-| Nhiều instance cùng JVM | Lifecycle manager cấp JVM cộng với lock liên process nếu cần. |
+| Single Linux service on one host | A single systemd unit, runtime directory, and clear owner/group permissions. |
+| Multiple container replicas on one node | Orchestrator manages replicas; each instance has its own socket path/runtime directory if sharing the host namespace. |
+| Multiple hosts | Do not share Unix socket pathnames over the network; use an appropriate IPC/network abstraction or a coordination service. |
+| Multiple instances in the same JVM | JVM-level lifecycle manager plus inter-process lock if needed. |
 
-Không để hai replica cùng dùng một socket pathname trong shared volume mà không có thiết kế ownership/locking rõ ràng. Unix-domain socket là endpoint cục bộ của kernel và filesystem namespace; không nên coi file socket như một file dữ liệu bình thường có thể chia sẻ giữa host.
+Do not let two replicas share one socket pathname in a shared volume without a clear ownership/locking design. Unix-domain sockets are local endpoints of the kernel and filesystem namespace; do not treat a socket file like an ordinary data file that can be shared across hosts.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Common misconceptions to avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| Kiểm tra `Files.exists()` rồi xóa là đủ an toàn. | **Sai** | Process khác có thể bind hoặc thay pathname giữa hai thao tác. |
-| Instance lấy được lock mới được dọn stale socket. | **Đúng** | Lock là điểm điều phối chung của các instance hợp tác. |
-| Chỉ cần giữ lock trong lúc bind. | **Sai** | Instance khác có thể xóa endpoint trong lúc listener vẫn chạy. |
-| Lock file còn sau crash chứng minh lock vẫn đang bị giữ. | **Sai** | File có thể tồn tại; trạng thái khóa do OS quản lý và được giải phóng khi process kết thúc. |
-| Có thể xóa lock file sau mỗi lần shutdown. | **Sai** | Xóa/tạo lại file có thể khiến các process khóa những file object khác nhau. |
-| `FileLock` ngăn cả process không hợp tác thay pathname. | **Sai** | File lock thường là advisory; cần bảo vệ thư mục filesystem. |
-| PID file đủ để chứng minh server đang sở hữu socket. | **Sai** | PID có thể stale, tái sử dụng hoặc thuộc namespace khác. |
-| `BasicFileAttributes.isOther()` chứng minh entry là socket. | **Sai** | Nó chỉ phân loại entry special, không xác định riêng Unix socket. |
-| Không lấy được lock thì nên xóa socket cũ để thử lại. | **Sai** | Instance hiện tại chưa có quyền thay đổi endpoint. |
+| Checking `Files.exists()` and then deleting is safe enough. | **False** | Another process can bind or replace the pathname between the two operations. |
+| Only the instance that acquires the lock may clean up a stale socket. | **True** | The lock is the shared coordination point for cooperative instances. |
+| Holding the lock only during binding is sufficient. | **False** | Another instance could delete the endpoint while the listener is still running. |
+| A lock file remaining after a crash proves the lock is still held. | **False** | The file can exist; the lock state is managed by the OS and released when the process ends. |
+| You can delete the lock file after each shutdown. | **False** | Deleting/recreating the file can cause processes to lock different file objects. |
+| `FileLock` prevents even uncooperative processes from altering the pathname. | **False** | File locks are typically advisory; filesystem directory protection is required. |
+| A PID file is enough to prove a server owns the socket. | **False** | PIDs can be stale, reused, or belong to another namespace. |
+| `BasicFileAttributes.isOther()` proves an entry is a socket. | **False** | It only classifies special entries, not specifically Unix sockets. |
+| Failing to acquire the lock means you should delete the old socket and retry. | **False** | The current instance does not have the right to alter the endpoint. |
 
-## 12. Checklist startup nhiều tiến trình
+## 12. Multi-process startup checklist
 
-1. Tất cả instance có dùng cùng một lock file trong cùng runtime directory không?
-2. Lock được lấy trước khi kiểm tra, xóa hoặc bind socket pathname chưa?
-3. Lock có được giữ đến sau khi server channel đóng và cleanup hoàn tất không?
-4. `tryLock()` đã xử lý cả `null` và `OverlappingFileLockException` chưa?
-5. Lock file có được giữ ổn định, không xóa/tạo lại trong khi service chạy không?
-6. Filesystem đích có hỗ trợ semantics lock mà ứng dụng cần không?
-7. Runtime directory có chỉ cho service account hoặc quản trị viên tin cậy ghi không?
-8. Stale path có được xác minh loại file và owner theo OS không?
-9. Có tránh coi `isOther()`, PID file hoặc health check là bằng chứng duy nhất không?
-10. Nếu không thể xác minh pathname, service có dừng an toàn và báo lỗi rõ ràng không?
-11. Chỉ cleanup pathname nếu bind của instance hiện tại thành công chưa?
-12. Service manager/orchestrator có thể quản lý singleton hoặc cấp path riêng cho từng replica không?
+1. Do all instances use the same lock file in the same runtime directory?
+2. Is the lock acquired before checking, deleting, or binding the socket pathname?
+3. Is the lock held until after the server channel is closed and cleanup completes?
+4. Does `tryLock()` handle both `null` and `OverlappingFileLockException`?
+5. Is the lock file kept stable, without being deleted/recreated while the service runs?
+6. Does the target filesystem support the locking semantics the application requires?
+7. Is the runtime directory writable only by the service account or trusted administrators?
+8. Is a stale path verified for file type and owner according to the OS?
+9. Do you avoid treating `isOther()`, PID files, or health checks as sole proof?
+10. If the pathname cannot be verified, does the service fail safely and report a clear error?
+11. Is the pathname cleaned up only if the current instance's bind succeeded?
+12. Can a service manager/orchestrator manage singletons or assign separate paths per replica?
 
-**Ghi nhớ:** Để tránh xóa nhầm endpoint khi nhiều tiến trình khởi động, hãy lấy exclusive lock chung trước khi đụng tới socket pathname và giữ lock đến hết cleanup. Chỉ instance giữ lock mới được xác minh stale path, bind và xóa pathname mà nó sở hữu. Kết hợp lock với runtime directory riêng, kiểm tra owner/file type theo nền tảng và quy tắc single-instance. PID, health check và `Files.exists()` chỉ là tín hiệu bổ sung; không dùng chúng để quyết định xóa endpoint.
+**Key takeaway:** To avoid accidentally deleting an endpoint when multiple processes start, acquire a shared exclusive lock before touching the socket pathname and hold the lock until cleanup finishes. Only the instance holding the lock may verify stale paths, bind, and delete the pathname it owns. Combine locking with a dedicated runtime directory, platform-specific owner/file-type checks, and a single-instance rule. PIDs, health checks, and `Files.exists()` are only supplementary signals; do not use them to decide endpoint deletion.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Java SE 26 API — `FileChannel.tryLock`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileChannel.html#tryLock()).
-- [Java SE 26 API — `FileLock`, phạm vi và semantics khóa file](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileLock.html).
+- [Java SE 26 API — `FileLock`, scope and file locking semantics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileLock.html).
 - [Java SE 26 API — `OverlappingFileLockException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/OverlappingFileLockException.html).
-- [Java SE 26 API — `Files.getAttribute` và `LinkOption.NOFOLLOW_LINKS`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#getAttribute(java.nio.file.Path,java.lang.String,java.nio.file.LinkOption...)).
+- [Java SE 26 API — `Files.getAttribute` and `LinkOption.NOFOLLOW_LINKS`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#getAttribute(java.nio.file.Path,java.lang.String,java.nio.file.LinkOption...)).
 - [Java SE 26 API — `BasicFileAttributes.isOther`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html#isOther()).
 - [Java SE 26 API — `ServerSocketChannel.bind`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html#bind(java.net.SocketAddress,int)).
 - [JEP 380 — Unix-Domain Socket Channels, Java 16](https://openjdk.org/jeps/380).

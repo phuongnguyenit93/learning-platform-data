@@ -1,46 +1,46 @@
-# Duyệt cây tệp trong Java: Xử lý tệp lỗi, bỏ qua nhánh hoặc kết thúc sớm
+# Walking File Trees in Java: Handling Failing Files, Skipping Branches, or Stopping Early
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Khi duyệt một thư mục có hàng nghìn tệp hoặc nhiều thư mục con, ứng dụng thường không muốn “đọc hết mọi thứ bằng mọi giá”. Những tình huống hay gặp:
+When traversing a directory with thousands of files or many subdirectories, an application usually does not want to "read everything at all costs". Common scenarios include:
 
-- Một tệp không còn tồn tại đúng lúc tiến trình định đọc thuộc tính của nó.
-- Một thư mục không thể mở vì quyền truy cập hoặc lỗi I/O.
-- Một nhánh chứa cache, dữ liệu tạm hoặc thông tin ngoài phạm vi cần tìm nên phải **bỏ qua toàn bộ nhánh**.
-- Khi gặp một tệp đủ điều kiện, chương trình chỉ muốn bỏ qua **những tệp cùng cấp còn lại**.
-- Khi đã tìm thấy kết quả đầu tiên hoặc đạt giới hạn xử lý, cần **dừng toàn bộ việc duyệt**.
-- Người vận hành cần biết một lượt quét đã **hoàn tất** hay **bị bỏ bớt/thất bại/dừng có chủ đích**.
+- A file no longer exists right when the process tries to read its attributes.
+- A directory cannot be opened due to access permissions or an I/O error.
+- A branch contains cache, temporary data, or out-of-scope information and must be **skipped as a whole subtree**.
+- Upon encountering a qualifying file, the program only wants to skip **the remaining sibling files at the same level**.
+- Once the first match is found or a processing limit is reached, **the entire traversal must stop**.
+- Operators need to know whether a scan **completed** or **was partially skipped/failed/stopped intentionally**.
 
-Từ **Java 7**, Java NIO.2 cung cấp API:
+Since **Java 7**, Java NIO.2 provides the API:
 
 ```java
 Files.walkFileTree(start, visitor);
 ```
 
-trong đó `start` là một đối tượng `Path` và `visitor` triển khai `FileVisitor<Path>`. Với đa số nhu cầu, ta có thể kế thừa `SimpleFileVisitor<Path>` và override các callback cần thiết.
+where `start` is a `Path` object and `visitor` implements `FileVisitor<Path>`. For most needs, you can extend `SimpleFileVisitor<Path>` and override only the required callbacks.
 
-Điểm cốt lõi của bài học là phân biệt **ba nhóm quyết định**:
+The core of this lesson is distinguishing **three groups of decisions**:
 
-1. **Tiếp tục hoặc bỏ qua trong quá trình duyệt:** trả về `FileVisitResult.CONTINUE`, `SKIP_SUBTREE` hoặc `SKIP_SIBLINGS`.
-2. **Kết thúc có chủ đích:** trả về `FileVisitResult.TERMINATE`.
-3. **Báo thất bại thật sự:** ném hoặc truyền tiếp `IOException`, thay vì nuốt lỗi rồi âm thầm báo rằng việc quét đã thành công.
+1. **Continuing or skipping during traversal:** returning `FileVisitResult.CONTINUE`, `SKIP_SUBTREE`, or `SKIP_SIBLINGS`.
+2. **Intentional termination:** returning `FileVisitResult.TERMINATE`.
+3. **Reporting real failure:** throwing or propagating `IOException`, instead of swallowing errors and silently reporting that the scan succeeded.
 
-Các API trên **vẫn được hỗ trợ và sử dụng trong Java 17+ và Java hiện đại**. Ví dụ chạy đầy đủ của bài dùng JDK 17; không dựa vào kỹ thuật đã legacy.
+These APIs **remain supported and used in Java 17+ and modern Java**. The complete runnable example in this lesson uses JDK 17; it does not rely on legacy techniques.
 
-## 2. Vòng đời callback của `FileVisitor`
+## 2. Callback Lifecycle of `FileVisitor`
 
-`FileVisitor<T>` có bốn phương thức quan trọng khi `T` là `Path`:
+`FileVisitor<T>` has four important methods when `T` is `Path`:
 
-| Callback | Khi nào được gọi | Giá trị hay thông tin quan trọng |
+| Callback | When Called | Key Value or Information |
 | --- | --- | --- |
-| `preVisitDirectory(Path dir, BasicFileAttributes attrs)` | Trước khi duyệt nội dung một thư mục | Quyết định có đi vào nhánh hay không |
-| `visitFile(Path file, BasicFileAttributes attrs)` | Khi thăm một mục được xử lý như file | Đọc metadata, ghi nhận tệp, tiếp tục/dừng/bỏ anh em |
-| `visitFileFailed(Path file, IOException exc)` | Khi không thể thăm một mục vì lỗi I/O trong quy trình duyệt | Chính sách lỗi: bỏ qua có kiểm soát, bỏ các anh em, dừng hoặc ném lỗi |
-| `postVisitDirectory(Path dir, IOException exc)` | Sau khi kết thúc việc duyệt thư mục, hoặc khi có lỗi khi duyệt các entry bên trong | `exc` có thể là `null` hoặc một `IOException` cần xử lý |
+| `preVisitDirectory(Path dir, BasicFileAttributes attrs)` | Before traversing a directory's contents | Decides whether to enter the branch |
+| `visitFile(Path file, BasicFileAttributes attrs)` | When visiting an entry treated as a file | Reads metadata, records file, continues/stops/skips siblings |
+| `visitFileFailed(Path file, IOException exc)` | When an entry cannot be visited due to an I/O error during traversal | Error policy: controlled skip, skip siblings, stop, or throw |
+| `postVisitDirectory(Path dir, IOException exc)` | After finishing directory traversal, or upon an error iterating entries inside | `exc` can be `null` or an `IOException` to handle |
 
-**Không nên hình dung một thư mục luôn có đủ cặp `preVisitDirectory`/`postVisitDirectory`.** Nếu `preVisitDirectory` trả `SKIP_SUBTREE` hoặc `SKIP_SIBLINGS` thì callback `postVisitDirectory` cho chính thư mục đó **không được gọi**. Nếu trả `TERMINATE`, việc duyệt kết thúc mà không có các callback hoàn tất tiếp theo. Nếu một callback ném exception, quá trình duyệt có thể bị hủy.
+**Do not assume a directory always has a matching `preVisitDirectory`/`postVisitDirectory` pair.** If `preVisitDirectory` returns `SKIP_SUBTREE` or `SKIP_SIBLINGS`, `postVisitDirectory` is **not called** for that directory. If `TERMINATE` is returned, traversal ends without subsequent completion callbacks. If a callback throws an exception, traversal can abort.
 
-Hình dung một cây thư mục:
+Picture a directory tree:
 
 ```text
 root/
@@ -54,37 +54,37 @@ root/
 └── config.json
 ```
 
-Với chính sách “không đi vào `archive`”, khi `preVisitDirectory(archive, ...)` trả `SKIP_SUBTREE`, tệp `old.log`, thư mục `images` và `old.png` **không được thăm**. Các entry ngoài `archive` vẫn có thể được duyệt, trừ khi một lỗi hoặc quyết định khác dừng việc quét.
+With a policy of "do not enter `archive`", when `preVisitDirectory(archive, ...)` returns `SKIP_SUBTREE`, the file `old.log`, the directory `images`, and `old.png` are **not visited**. Entries outside `archive` can still be traversed unless another error or decision stops the scan.
 
-**Thứ tự liệt kê file trong cùng một thư mục không được dùng làm cam kết nghiệp vụ.** Không viết test giả định `2025.csv` luôn được thăm trước `2026.csv` chỉ vì tên đứng trước theo thứ tự chữ cái.
+**Listing order within the same directory must not be relied upon as a business guarantee.** Do not write tests assuming `2025.csv` is always visited before `2026.csv` just because its name comes earlier alphabetically.
 
-## 3. Bốn giá trị `FileVisitResult` và phạm vi ảnh hưởng
+## 3. The Four `FileVisitResult` Values and Their Scope of Impact
 
-`FileVisitResult` là enum chứa bốn giá trị:
+`FileVisitResult` is an enum containing four values:
 
-| Kết quả | Ý nghĩa trọng tâm | Dùng điển hình |
+| Result | Core Meaning | Typical Use |
 | --- | --- | --- |
-| `CONTINUE` | Tiếp tục duyệt theo tiến trình bình thường | Xử lý xong một tệp, hoặc chấp nhận bỏ qua một lỗi cụ thể đã được ghi nhận |
-| `SKIP_SUBTREE` | Không duyệt các mục bên dưới **thư mục hiện tại** | Trả từ `preVisitDirectory` khi cần bỏ qua một nhánh |
-| `SKIP_SIBLINGS` | Bỏ qua **những entry anh em còn lại** trong thư mục cha tương ứng | Đã đạt mục tiêu ở một cấp, không cần xét các mục cùng cấp khác |
-| `TERMINATE` | Chấm dứt toàn bộ việc duyệt | Đã tìm thấy kết quả đầu tiên, vượt quota hoặc nhận yêu cầu hủy có chủ đích |
+| `CONTINUE` | Continue traversal along the normal path | Finished processing a file, or agreed to skip a specific recorded error |
+| `SKIP_SUBTREE` | Do not traverse entries under **the current directory** | Returned from `preVisitDirectory` when skipping a branch |
+| `SKIP_SIBLINGS` | Skip **the remaining sibling entries** in the corresponding parent directory | Achieved goal at a level; no need to inspect other entries at the same level |
+| `TERMINATE` | Terminate the entire traversal | Found first result, exceeded quota, or received an intentional cancel request |
 
-Sự khác biệt quan trọng:
+Important distinctions:
 
-- **`SKIP_SUBTREE`** chủ yếu có ý nghĩa trong `preVisitDirectory`, khi đang quyết định có đi vào một thư mục hay không. Nó **không** có nghĩa “dừng chương trình” hoặc “bỏ mọi nhánh khác”.
-- **`SKIP_SIBLINGS`** tác động đến các entry **cùng cấp còn lại**; nếu callback được gọi trong một thư mục con, các nhánh ngoài phạm vi cấp đó có thể vẫn được duyệt.
-- **`TERMINATE`** dừng **toàn bộ** lời gọi `walkFileTree`. Trả về bình thường bằng giá trị này khác với ném một ngoại lệ I/O, và người gọi phải lưu trạng thái nếu cần phân biệt “hoàn tất” với “dừng sớm”.
-- **`CONTINUE` sau lỗi** không làm lỗi biến mất về mặt nghiệp vụ: nếu việc thiếu một file ảnh hưởng tính đầy đủ, phải lưu số lượng lỗi, thông báo quét không đầy đủ hoặc chọn fail-fast.
+- **`SKIP_SUBTREE`** primarily has meaning in `preVisitDirectory`, when deciding whether to enter a directory. It does **not** mean "stop the program" or "skip every other branch".
+- **`SKIP_SIBLINGS`** affects **remaining entries at the same level**; if called inside a subdirectory, branches outside that level's scope can still be traversed.
+- **`TERMINATE`** stops the **entire** `walkFileTree` call. Returning normally with this value differs from throwing an I/O exception, and the caller must track state if it needs to distinguish "completed" from "stopped early".
+- **`CONTINUE` after an error** does not make the error disappear at the business level: if missing a file affects completeness, you must track an error count, report an incomplete scan, or choose fail-fast.
 
-### Lưu ý về callback đang chạy
+### Note on the Currently Executing Callback
 
-Nếu chương trình ở trong `visitFile` thì callback nhận một file; trả `SKIP_SIBLINGS` không có nghĩa chỉ bỏ các file “cùng phần mở rộng”. Nếu muốn chọn theo loại, phải thiết kế điều kiện và tập cần xét trước đó.
+If the program is inside `visitFile`, the callback receives one file; returning `SKIP_SIBLINGS` does not mean skipping only files "with the same extension". If you want to select by type, design the condition and target set beforehand.
 
-Không trả `null` từ `FileVisitor`. API chờ một giá trị `FileVisitResult`; trả `null` có thể gây `NullPointerException` và không phải cách dừng duyệt.
+Never return `null` from `FileVisitor`. The API expects a `FileVisitResult` value; returning `null` can throw `NullPointerException` and is not a way to stop traversal.
 
-## 4. Bắt đầu bằng `SimpleFileVisitor` và chiến lược mặc định
+## 4. Starting with `SimpleFileVisitor` and the Default Strategy
 
-`SimpleFileVisitor<Path>` cung cấp implementation mặc định để ứng dụng chỉ override các callback liên quan:
+`SimpleFileVisitor<Path>` provides default implementations so applications only override relevant callbacks:
 
 ```java
 import java.io.IOException;
@@ -106,27 +106,27 @@ static void scan(Path start) throws IOException {
 }
 ```
 
-Đây là **phương thức hoàn chỉnh để đặt trong một lớp**, không yêu cầu thư viện bên ngoài. `SimpleFileVisitor` mặc định tiếp tục đối với các trường hợp thông thường và **không âm thầm nuốt lỗi I/O**: `visitFileFailed` mặc định truyền ngoại lệ; `postVisitDirectory` cũng truyền ngoại lệ nhận được khi `exc != null`.
+This is a **complete method to place inside a class**, requiring no external libraries. `SimpleFileVisitor` continues for normal cases by default and **does not silently swallow I/O errors**: `visitFileFailed` rethrows the exception by default, and `postVisitDirectory` also propagates the received exception when `exc != null`.
 
-**Vì sao đây là cơ sở tốt?** Nếu người viết chỉ cần đọc tên tệp, mặc định fail-fast trước lỗi I/O giúp tránh một kết quả “thành công” nhưng bỏ sót nhiều file vì permission hoặc lỗi đọc thư mục. Khi có nhu cầu bỏ lỗi có chọn lọc, override rõ những callback và trường hợp được phép.
+**Why is this a good baseline?** If an author only needs to read filenames, failing fast on I/O errors by default avoids reporting a "successful" result that silently missed many files due to permissions or directory read failures. When selective error-skipping is needed, explicitly override the permitted callbacks and cases.
 
-## 5. Xử lý một tệp thất bại với `visitFileFailed`
+## 5. Handling a Failing File with `visitFileFailed`
 
-Chữ ký:
+Signature:
 
 ```java
 @Override
 public FileVisitResult visitFileFailed(Path file, IOException exc)
         throws IOException {
-    // Chọn chính sách.
+    // Choose policy.
 }
 ```
 
-`file` cho biết đường dẫn mà bộ duyệt đang cố thăm; `exc` là lỗi I/O liên quan. Lỗi có thể đến từ việc đọc thông tin entry, truy cập một thư mục hoặc các tình huống khác của traversal.
+`file` identifies the path the walker was attempting to visit; `exc` is the associated I/O error. The error can arise from reading entry metadata, accessing a directory, or other traversal situations.
 
-### 5.1. Bỏ qua có chọn lọc, không nuốt mọi lỗi
+### 5.1. Selective Skipping, Not Swallowing Every Error
 
-Giả sử ứng dụng lập danh sách các file **không bắt buộc**. Một file có thể biến mất vì tiến trình khác dọn dẹp đúng lúc quét. Nếu nghiệp vụ cho phép bỏ qua, ta có thể xử lý riêng `NoSuchFileException`:
+Suppose an application lists **optional** files. A file might disappear because another process cleaned it up right during the scan. If business rules allow skipping it, you can handle `NoSuchFileException` specifically:
 
 ```java
 @Override
@@ -141,34 +141,34 @@ public FileVisitResult visitFileFailed(Path file, IOException exc)
 }
 ```
 
-Đoạn này là **phương thức override đặt trong `SimpleFileVisitor<Path>`**.
+This snippet is an **override method placed inside `SimpleFileVisitor<Path>`**.
 
-**Ý nghĩa chính xác:**
+**Exact meaning:**
 
-- Khi `NoSuchFileException` phù hợp với chính sách “entry tùy chọn có thể biến mất”, ta **ghi nhận** và trả `CONTINUE` để tiếp tục duyệt.
-- Khi gặp `AccessDeniedException`, `FileSystemLoopException` hoặc `IOException` không được cho phép, ta **ném lại `exc`** để caller biết việc quét thất bại.
-- Đối với một lần quét buộc phải đầy đủ, ngay cả `NoSuchFileException` cũng có thể phải được truyền tiếp.
-- Không nhận diện loại lỗi bằng cách dò chuỗi `exc.getMessage().contains("not found")`; thông điệp không ổn định theo OS/provider/ngôn ngữ.
+- When `NoSuchFileException` fits the policy "optional entries may vanish", we **record it** and return `CONTINUE` to keep traversing.
+- When encountering `AccessDeniedException`, `FileSystemLoopException`, or an unpermitted `IOException`, we **rethrow `exc`** so the caller knows the scan failed.
+- For a scan required to be strictly complete, even `NoSuchFileException` may have to be propagated.
+- Do not identify error types by checking `exc.getMessage().contains("not found")`; messages are unstable across OS, provider, and language settings.
 
-**Đừng nói chung chung rằng trả `CONTINUE` biến tệp lỗi thành tệp đã xử lý thành công.** Việc duyệt có thể tiến tiếp nhưng bản ghi lỗi vẫn chưa được đọc; cần phân biệt số file đã thăm và số file bị bỏ qua.
+**Never loosely say that returning `CONTINUE` turns a failed file into a successfully processed one.** Traversal may proceed, yet the failed entry was still not read; distinguish the number of visited files from the number of skipped files.
 
-### 5.2. Bỏ qua các file anh em sau một lỗi
+### 5.2. Skipping Sibling Files After an Error
 
-Nếu chính sách thực sự là “khi một entry ở thư mục hiện tại lỗi, dừng xử lý các entry khác của **chính thư mục đó**”, có thể trả:
+If the policy genuinely is "when an entry in the current directory fails, stop processing other entries of **that directory**", you can return:
 
 ```java
 @Override
 public FileVisitResult visitFileFailed(Path file, IOException exc) {
-    recordFailure(file, exc); // Hàm ứng dụng tự định nghĩa.
+    recordFailure(file, exc); // Application-defined method.
     return FileVisitResult.SKIP_SIBLINGS;
 }
 ```
 
-Đây là đoạn **minh họa**, chưa độc lập vì `recordFailure` cần được tự định nghĩa. `SKIP_SIBLINGS` không chấm dứt toàn bộ traversal; vì vậy khi quét dữ liệu đòi đầy đủ, chính sách này cần đặc biệt thận trọng: nó có thể bỏ qua những file hoàn toàn hợp lệ cùng cấp.
+This is an **illustrative** snippet, not standalone because `recordFailure` must be defined yourself. `SKIP_SIBLINGS` does not stop the entire traversal; therefore, when scanning data that requires completeness, this policy requires extra caution: it can skip completely valid files at the same level.
 
-### 5.3. Nếu gặp lỗi bắt buộc phải thất bại
+### 5.3. When an Error Must Fail the Operation
 
-Khi mất quyền đọc một directory quan trọng, giải pháp đơn giản thường là:
+When read permission is missing for a critical directory, the straightforward solution is usually:
 
 ```java
 @Override
@@ -178,22 +178,22 @@ public FileVisitResult visitFileFailed(Path file, IOException exc)
 }
 ```
 
-Ném lỗi giúp caller nhận được `IOException`, ghi log đúng tầng và quyết định có retry, báo cáo hoặc hủy tác vụ. `TERMINATE` cũng dừng duyệt, nhưng **không tự mang ra ngoài một `IOException`**; nếu trả `TERMINATE` mà không lưu trạng thái lỗi, caller có thể hiểu nhầm là hoàn tất.
+Throwing the error lets the caller receive the `IOException`, log it at the right layer, and decide whether to retry, report, or abort the task. `TERMINATE` also stops traversal, yet **does not automatically carry an `IOException` outward**; if you return `TERMINATE` without storing error state, the caller might mistake it for completion.
 
-### 5.4. Không dựa vào việc cố tình thay quyền tệp khi viết test chạy mọi OS
+### 5.4. Do Not Rely on Intentionally Altering File Permissions in Cross-OS Tests
 
-Muốn kiểm thử `AccessDeniedException` bằng cách chỉnh ACL thư mục thường làm test phụ thuộc quyền tài khoản, hệ điều hành, filesystem và môi trường CI. Một test đơn vị có thể **gọi trực tiếp callback `visitFileFailed` với một `IOException` được tạo có chủ đích** để kiểm tra quyết định chính sách; nhưng phải nói rõ đó là **mô phỏng callback**, không phải bằng chứng bộ duyệt thật đã gặp lỗi permission.
+Trying to test `AccessDeniedException` by modifying directory ACLs often ties tests to account privileges, operating systems, filesystems, and CI environments. A unit test can **invoke the `visitFileFailed` callback directly with an intentionally constructed `IOException`** to verify policy decisions; just state clearly that it is a **callback simulation**, not proof that the real walker encountered a filesystem permission error.
 
-Chương trình ở mục 14 kết hợp **duyệt tệp thật** cho các quyết định bỏ nhánh/dừng sớm và **gọi callback mô phỏng** để kiểm tra phân loại lỗi một cách ổn định.
+The program in Section 14 combines **real file-tree traversal** for branch-skipping/early-stop decisions with **simulated callback invocations** to test error classification deterministically.
 
-## 6. `postVisitDirectory(dir, exc)`: lỗi khi duyệt nội dung thư mục
+## 6. `postVisitDirectory(dir, exc)`: Errors When Traversing Directory Contents
 
-Callback này được gọi **sau khi kết thúc xử lý một thư mục**. Tham số `exc` có thể:
+This callback is called **after finishing processing a directory**. The `exc` parameter can be:
 
-- Là `null` khi việc duyệt nội dung thư mục kết thúc bình thường.
-- Là một `IOException` nếu xảy ra lỗi I/O trong quá trình liệt kê/duyệt các entry của thư mục.
+- `null` when traversing the directory's contents finished normally.
+- An `IOException` if an I/O error occurred while listing/iterating the directory's entries.
 
-Mẫu xử lý fail-fast rõ ràng:
+Clear fail-fast handling pattern:
 
 ```java
 @Override
@@ -206,34 +206,34 @@ public FileVisitResult postVisitDirectory(Path dir, IOException exc)
 }
 ```
 
-Đây là **phương thức override** trong visitor.
+This is an **override method** inside a visitor.
 
-### Phân biệt lỗi của một file và lỗi liệt kê directory
+### Distinguishing a Single File Error from a Directory Listing Error
 
-| Tình huống | Callback liên quan | Quyết định thường cần |
+| Situation | Relevant Callback | Typical Decision Needed |
 | --- | --- | --- |
-| Không thể đọc metadata/mở entry để thăm | `visitFileFailed(file, exc)` | Tiếp tục có điều kiện hay truyền lỗi |
-| Đang xử lý danh sách entry của directory thì có lỗi I/O | `postVisitDirectory(dir, exc)` | Thường báo lỗi nếu cần tính đầy đủ |
-| Không muốn duyệt directory ngay từ đầu | `preVisitDirectory(dir, attrs)` | `SKIP_SUBTREE` |
-| Tìm thấy kết quả mong muốn và không cần đi tiếp | `visitFile(file, attrs)` hoặc callback phù hợp | `TERMINATE` |
-| Thân callback do ứng dụng viết tự ném `IOException` | Lỗi truyền ra từ `walkFileTree` | Caller catch; không tự động biến thành `visitFileFailed` |
+| Unable to read metadata/open entry to visit | `visitFileFailed(file, exc)` | Conditionally continue or propagate error |
+| I/O error while iterating a directory's entry list | `postVisitDirectory(dir, exc)` | Usually fail if completeness is required |
+| Do not want to traverse a directory at all | `preVisitDirectory(dir, attrs)` | `SKIP_SUBTREE` |
+| Found desired match and no need to go further | `visitFile(file, attrs)` or appropriate callback | `TERMINATE` |
+| Application-written callback body throws `IOException` | Error propagates out of `walkFileTree` | Caller catches; does not automatically route to `visitFileFailed` |
 
-**Điều dễ bị bỏ sót:** nếu override `postVisitDirectory` mà luôn trả `CONTINUE` bất chấp `exc != null`, ta có thể vô tình bỏ qua lỗi đọc thư mục và công bố kết quả không đầy đủ là đầy đủ.
+**Easy to miss:** if you override `postVisitDirectory` and always return `CONTINUE` regardless of `exc != null`, you can accidentally ignore directory read errors and report an incomplete result as complete.
 
-### Nếu chủ đích chấp nhận thư mục lỗi thì sao?
+### What If Intentionally Accepting a Failing Directory?
 
-Một bộ quét “best effort” có thể ghi nhận lỗi và trả `CONTINUE` để tiếp tục phần có thể truy cập. Nhưng khi đó cần:
+A "best effort" scanner can record the error and return `CONTINUE` to continue with accessible parts. When doing so, you must:
 
-1. Đánh dấu **quét không đầy đủ**.
-2. Ghi lại file/path và loại lỗi trong báo cáo kỹ thuật phù hợp.
-3. Không đưa thông báo “đã quét tất cả” nếu đã bỏ sót directory.
-4. Để tầng nghiệp vụ quyết định có được phép sử dụng kết quả một phần hay không.
+1. Mark the scan as **incomplete**.
+2. Record the file/path and error type in an appropriate technical report.
+3. Never emit a message saying "scanned all files" if a directory was skipped.
+4. Let the business layer decide whether partial results may be used.
 
-Một câu lệnh `CONTINUE` chỉ biểu diễn **đi tiếp trong traversal**, không phải một lời bảo đảm thành công.
+A `CONTINUE` statement only expresses **moving forward in traversal**, not a guarantee of success.
 
-## 7. `SKIP_SUBTREE`: bỏ qua nội dung một nhánh
+## 7. `SKIP_SUBTREE`: Skipping the Contents of a Branch
 
-Đây là kết quả thích hợp khi biết một directory không cần được xét, ví dụ thư mục cache hoặc thư mục được loại trừ theo cấu hình.
+This is the right result when knowing a directory does not need inspection, such as a cache directory or one excluded by configuration.
 
 ```java
 @Override
@@ -246,16 +246,16 @@ public FileVisitResult preVisitDirectory(Path dir,
 }
 ```
 
-Đây là **phương thức minh họa đặt trong visitor**. Việc kiểm tra tên `cache` chỉ hợp lý nếu quy tắc nghiệp vụ loại mọi thư mục mang tên đó. Khi cần loại đúng **một nhánh cụ thể**, hãy so sánh `Path` đã được xác định, chẳng hạn `dir.equals(ignoredPath)`, thay vì trùng tên tình cờ.
+This is an **illustrative method placed inside a visitor**. Checking the name `cache` only makes sense if business rules exclude every directory with that name. When needing to exclude **one specific branch**, compare the identified `Path`, such as `dir.equals(ignoredPath)`, rather than matching coincidental names.
 
-**Hành vi:**
+**Behavior:**
 
-- Không duyệt các file/thư mục con bên trong nhánh bị loại.
-- Những nhánh khác có thể tiếp tục được duyệt.
-- Không có lời gọi `postVisitDirectory` cho chính thư mục bị bỏ qua do `preVisitDirectory` trả `SKIP_SUBTREE`.
-- Không tự xóa hoặc sửa nội dung thư mục; đây chỉ là điều khiển **traversal**, không phải thao tác `Files.delete`.
+- Does not traverse files or subdirectories inside the excluded branch.
+- Other branches can continue to be traversed.
+- No `postVisitDirectory` call occurs for the directory skipped because `preVisitDirectory` returned `SKIP_SUBTREE`.
+- Does not delete or alter directory contents; this controls **traversal** only, not a `Files.delete` operation.
 
-### Ví dụ mô hình
+### Model Example
 
 ```text
 root/
@@ -266,66 +266,66 @@ root/
 └── root.txt
 ```
 
-Nếu `preVisitDirectory(ignored)` trả `SKIP_SUBTREE`, visitor của phần tìm file sẽ chỉ ghi nhận `kept/visible.txt` và `root.txt`. Vì thứ tự liệt kê cùng cấp không bảo đảm, nên khi hiển thị kết quả trong unit test cần sắp xếp danh sách **sau traversal** trước khi so với danh sách dự kiến.
+If `preVisitDirectory(ignored)` returns `SKIP_SUBTREE`, the file-finding visitor records only `kept/visible.txt` and `root.txt`. Because sibling listing order is not guaranteed, sort the list **after traversal** before comparing against expected output in unit tests.
 
-### Vì sao không dùng `return TERMINATE` ở đây?
+### Why Not Use `return TERMINATE` Here?
 
-`TERMINATE` sẽ **dừng toàn bộ việc duyệt**, làm mất cả `kept/visible.txt` và `root.txt` nếu các tệp đó chưa được xử lý. `SKIP_SUBTREE` giới hạn ảnh hưởng **chỉ một nhánh**, đúng với yêu cầu bỏ qua directory được loại.
+`TERMINATE` would **stop the entire traversal**, losing `kept/visible.txt` and `root.txt` if those files had not been processed yet. `SKIP_SUBTREE` scopes the effect to **just one branch**, matching the requirement to skip an excluded directory.
 
-## 8. `SKIP_SIBLINGS`: bỏ những entry cùng cấp còn lại
+## 8. `SKIP_SIBLINGS`: Skipping Remaining Entries at the Same Level
 
-Giả sử ta duyệt một directory chỉ để lấy **một entry bất kỳ** đáp ứng điều kiện; khi đã gặp một file, có thể bỏ qua những file cùng cấp còn lại:
+Suppose we traverse a directory only to pick **any single qualifying entry**; once we encounter one file, we can skip the remaining files at the same level:
 
 ```java
 @Override
 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-    results.add(file); // Danh sách results do ứng dụng quản lý.
+    results.add(file); // Application-managed results list.
     return FileVisitResult.SKIP_SIBLINGS;
 }
 ```
 
-Đây là **đoạn minh họa có danh sách `results` được khai báo bên ngoài**. Khi thư mục hiện tại có ba file cùng cấp, kết quả là xử lý **một file** rồi bỏ qua những file còn lại. **Không dựa vào thứ tự tên tệp**: file đầu tiên có thể là `a.txt` hoặc tên khác tùy provider.
+This is an **illustrative snippet with an externally declared `results` list**. When the current directory has three sibling files, the result is processing **one file** and skipping the rest. **Do not rely on filename order**: the first file visited could be `a.txt` or another name depending on the provider.
 
-### `SKIP_SIBLINGS` khác `SKIP_SUBTREE`
+### `SKIP_SIBLINGS` vs. `SKIP_SUBTREE`
 
-- `SKIP_SUBTREE` trong `preVisitDirectory` không đi vào **nội dung của directory hiện tại** nhưng vẫn có thể thăm các entry cùng cấp của directory đó.
-- `SKIP_SIBLINGS` từ `visitFile` dừng xử lý **những file/entry cùng cha** ở cấp hiện tại; không có nghĩa bỏ toàn bộ cây ngoài cấp đó.
-- `SKIP_SIBLINGS` từ `preVisitDirectory` cũng có thể khiến directory hiện tại và các entry anh em còn lại không được duyệt; nó không giống “chỉ bỏ nội dung directory hiện tại”.
+- `SKIP_SUBTREE` in `preVisitDirectory` avoids entering **the contents of the current directory**, yet can still visit sibling entries of that directory.
+- `SKIP_SIBLINGS` from `visitFile` stops processing **remaining files/entries with the same parent** at the current level; it does not skip the rest of the tree outside that level.
+- `SKIP_SIBLINGS` from `preVisitDirectory` also prevents traversing the current directory and remaining sibling entries; it is not the same as "only skipping the current directory's contents".
 
-Một chiến lược “lấy một file trong **mỗi** thư mục” có thể dùng `SKIP_SIBLINGS` ở đúng cấp, nhưng cần cân nhắc xử lý thư mục con và tính đầy đủ. Nếu yêu cầu là “tìm kết quả đầu tiên của **cả cây**”, `TERMINATE` thường diễn đạt rõ hơn.
+A strategy like "pick one file from **each** directory" can use `SKIP_SIBLINGS` at the right level, though subdirectories and completeness must be considered. If the requirement is "find the first match across the **entire tree**", `TERMINATE` usually expresses that more clearly.
 
-### Ảnh hưởng tới callback hậu duyệt
+### Impact on the Post-Visit Callback
 
-Khi `visitFile` trả `SKIP_SIBLINGS`, việc duyệt các sibling file còn lại bị bỏ. Nhưng thư mục cha vẫn có thể được **kết thúc bình thường** và callback `postVisitDirectory` của cha vẫn được gọi. Trong ví dụ kiểm thử của bài, ba file cùng một directory tạo kết quả **`visitFile` đúng một lần, `postVisitDirectory` cho directory đó đúng một lần**.
+When `visitFile` returns `SKIP_SIBLINGS`, visiting remaining sibling files is skipped. However, the parent directory can still **finish normally**, and the parent's `postVisitDirectory` callback is still invoked. In the lesson's test example, three files in one directory result in **exactly one `visitFile` and exactly one `postVisitDirectory` for that directory**.
 
-## 9. `TERMINATE`: kết thúc sớm toàn bộ quá trình duyệt
+## 9. `TERMINATE`: Stopping the Entire Traversal Early
 
-Nếu chương trình đang tìm một file theo điều kiện và **chỉ cần kết quả đầu tiên**, có thể dừng toàn bộ traversal:
+If a program is searching for a file matching a condition and **only needs the first result**, it can stop the entire traversal:
 
 ```java
 @Override
 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
     if (file.getFileName() != null
             && file.getFileName().toString().endsWith(".json")) {
-        found.set(file); // Một holder do ứng dụng định nghĩa.
+        found.set(file); // An application-defined holder.
         return FileVisitResult.TERMINATE;
     }
     return FileVisitResult.CONTINUE;
 }
 ```
 
-Đây là **đoạn minh họa**, chưa độc lập vì `found` cần được triển khai và gắn với loại phù hợp. Khi sử dụng thật, tránh lưu kết quả vào biến không an toàn nếu caller chạy đồng thời nhiều lượt quét.
+This is an **illustrative snippet**, not standalone because `found` must be declared with an appropriate type. In real code, avoid storing results in unsafe variables if the caller runs multiple scans concurrently.
 
-**Hai điều phải hiểu:**
+**Two things you must understand:**
 
-1. `TERMINATE` khiến `Files.walkFileTree` **kết thúc bình thường** sau quyết định dừng. Nó không mặc định ném ngoại lệ hay trả một enum trạng thái cho caller. Vì vậy cần một biến/hệ thống kết quả riêng để biết đã tìm thấy file hay hủy do giới hạn.
-2. Không mong callback `postVisitDirectory` được gọi để “dọn dẹp nghiệp vụ” khi traversal bị terminate. Đừng chỉ đặt hành động bắt buộc trong `postVisitDirectory`.
+1. `TERMINATE` causes `Files.walkFileTree` to **return normally** after the stop decision. It does not throw an exception by default or return a status enum to the caller. Therefore, use a separate variable or result structure to know whether a file was found or cancelled due to a limit.
+2. Do not expect `postVisitDirectory` to be called for "business cleanup" when traversal is terminated. Never place mandatory actions solely in `postVisitDirectory`.
 
-### Dừng sớm có nghĩa quét không đầy đủ
+### Early Termination Means an Incomplete Scan
 
-Khi dùng `TERMINATE` để tìm **một** file, điều đó là **thành công có chủ đích** nếu hợp đồng chỉ cần một file. Nhưng khi dùng `TERMINATE` do một lỗi nghiêm trọng, kết quả là **thất bại có chủ đích**, không được hiển thị cùng trạng thái “tìm đủ tất cả tệp”.
+When using `TERMINATE` to find **one** file, that is an **intentional success** if the contract only required one file. When using `TERMINATE` due to a critical error, however, the outcome is an **intentional failure**, which must not be displayed under the same status as "found all files".
 
-Nếu ứng dụng có báo cáo thống kê, nên lưu:
+If the application produces a summary report, record:
 
 ```text
 status = COMPLETED | STOPPED_EARLY | FAILED
@@ -335,19 +335,19 @@ visitFailures = ...
 stopReason = ...
 ```
 
-Đây là **mẫu trạng thái nghiệp vụ minh họa**, không phải kiểu Java dựng sẵn. `Files.walkFileTree` không tự tính và trả những con số này.
+This is an **illustrative business status template**, not a built-in Java type. `Files.walkFileTree` does not compute or return these numbers itself.
 
-### `TERMINATE` không phải cơ chế hủy bất đồng bộ
+### `TERMINATE` Is Not an Asynchronous Cancellation Mechanism
 
-Một giá trị `TERMINATE` chỉ được trả **từ một callback** đang chạy. Nếu thread đang mắc kẹt trong lời gọi I/O tại provider, chương trình không thể kỳ vọng việc đặt một biến boolean ở thread khác sẽ ngay lập tức gọi callback. Cơ chế cancellation, interrupt, timeout và đóng resource cần được thiết kế riêng cho môi trường thực tế.
+A `TERMINATE` value can only be returned **from a currently executing callback**. If the thread is blocked inside a provider I/O call, the program cannot expect setting a boolean flag on another thread to immediately invoke the callback. Cancellation, interruption, timeouts, and resource closing must be designed explicitly for real environments.
 
-## 10. Ném `IOException` từ callback: khác với `visitFileFailed`
+## 10. Throwing `IOException` from a Callback: Different from `visitFileFailed`
 
-Một nhầm lẫn thường gặp: “Nếu `visitFile` do mình viết ném `IOException`, `walkFileTree` sẽ gọi `visitFileFailed` để hỏi có tiếp tục không.”
+A common misconception: "If my `visitFile` throws an `IOException`, `walkFileTree` will call `visitFileFailed` to ask whether to continue."
 
-**Không nên dựa vào giả định đó.** Lỗi từ **mã callback ứng dụng** được truyền ra khỏi `walkFileTree`; `visitFileFailed` chủ yếu phục vụ **lỗi của traversal khi cố thăm mục file system**.
+**Do not rely on that assumption.** Errors from **application callback code** propagate out of `walkFileTree`; `visitFileFailed` is primarily for **traversal errors when attempting to visit filesystem entries**.
 
-Ví dụ cố ý dừng bằng lỗi:
+Example of intentionally stopping with an error:
 
 ```java
 Files.walkFileTree(start, new SimpleFileVisitor<Path>() {
@@ -359,26 +359,26 @@ Files.walkFileTree(start, new SimpleFileVisitor<Path>() {
 });
 ```
 
-Đây là đoạn minh họa trong phương thức khai báo `throws IOException`. Ở tầng caller, `IOException` sẽ được truyền lên; không cần `visitFileFailed` tự động nuốt lỗi.
+This is an illustrative snippet inside a method declaring `throws IOException`. At the caller layer, `IOException` propagates upward; `visitFileFailed` does not automatically swallow it.
 
-### Chọn giữa `TERMINATE` và `throw`
+### Choosing Between `TERMINATE` and `throw`
 
-| Mục tiêu | Lựa chọn thường đúng | Vì sao |
+| Goal | Usually Correct Choice | Why |
 | --- | --- | --- |
-| Đã tìm thấy đủ một kết quả | `TERMINATE` | Dừng có chủ đích, không phải lỗi I/O |
-| Đã đạt giới hạn số lượng kết quả theo cấu hình | `TERMINATE` cùng trạng thái | Dừng hợp lệ theo chính sách |
-| Một file tùy chọn biến mất, quét vẫn được phép thiếu file đó | `visitFileFailed` + `CONTINUE` và ghi nhận | Không dừng cả cây vì một entry không bắt buộc |
-| Không có quyền đọc directory bắt buộc | Ném tiếp `IOException`/`AccessDeniedException` | Caller biết không thể bảo đảm dữ liệu đầy đủ |
-| Gặp lỗi khi xử lý nội dung tệp do ứng dụng tự thực hiện | Throw hoặc chuyển lỗi có cause phù hợp | Không biến lỗi dữ liệu thật thành “đã duyệt xong” |
-| Người dùng hủy thao tác và ứng dụng chọn dừng ở callback kế tiếp | `TERMINATE` + trạng thái cancel | Phân biệt hủy với quét hoàn tất |
+| Found the single needed result | `TERMINATE` | Intentional stop, not an I/O error |
+| Reached configured result count limit | `TERMINATE` with status | Valid stop per policy |
+| Optional file vanished; scan allowed to omit it | `visitFileFailed` + `CONTINUE` and record | Do not halt whole tree for an optional entry |
+| Lacking permission to read a required directory | Propagate `IOException`/`AccessDeniedException` | Caller knows completeness cannot be guaranteed |
+| Error occurred while app processed file contents | Throw or wrap with appropriate cause | Do not turn real data errors into "scan finished" |
+| User cancelled operation and app stops at next callback | `TERMINATE` + cancelled status | Distinguishes cancellation from full completion |
 
-Một phương thức ở tầng cao có thể catch `IOException` để gắn ngữ cảnh nhiệm vụ, nhưng nên giữ **cause** và không phân loại mọi lỗi thành “file not found”.
+A higher-level method can catch `IOException` to attach task context, yet should preserve the **cause** and avoid classifying every error as "file not found".
 
-## 11. Cây tệp có symbolic link và vòng liên kết
+## 11. File Trees with Symbolic Links and Link Cycles
 
-Theo mặc định, `Files.walkFileTree(start, visitor)` **không theo symbolic link** như khi yêu cầu `FOLLOW_LINKS`. Khi không theo liên kết, một symbolic link thường được thăm như một entry file theo metadata tương ứng.
+By default, `Files.walkFileTree(start, visitor)` **does not follow symbolic links** the way `FOLLOW_LINKS` does. When not following links, a symbolic link is normally visited as a file entry with corresponding metadata.
 
-Nếu muốn theo symbolic link:
+To follow symbolic links:
 
 ```java
 import java.nio.file.FileVisitOption;
@@ -386,45 +386,45 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
 
-// Đoạn minh họa trong phương thức có visitor được định nghĩa.
+// Illustrative snippet inside a method with visitor defined.
 Files.walkFileTree(start,
         EnumSet.of(FileVisitOption.FOLLOW_LINKS),
         20,
         visitor);
 ```
 
-Đây là minh họa dùng `maxDepth = 20`. Số `20` là lựa chọn **nghiệp vụ**, không phải giới hạn bắt buộc của Java. Việc đi theo symlink làm thay đổi phạm vi dữ liệu được duyệt và có thể tạo vòng liên kết.
+This illustrates using `maxDepth = 20`. The number `20` is a **business choice**, not a mandatory Java limit. Following symlinks changes the scope of traversed data and can introduce link cycles.
 
-Khi phát hiện vòng, traversal có thể đưa `FileSystemLoopException` vào `visitFileFailed`. Chúng ta cần một chính sách rõ:
+When a cycle is detected, traversal can deliver `FileSystemLoopException` to `visitFileFailed`. We need a clear policy:
 
-- Nếu mục tiêu là inventory của **các entry đường dẫn bên trong một root**, thường nên bắt đầu bằng chế độ không theo links để tránh vô tình bước sang cây khác.
-- Nếu mục tiêu thật sự yêu cầu theo links, phải quyết định cách xử lý vòng, độ sâu, quyền và tệp ngoài root.
-- Không mặc định `SKIP_SUBTREE` sau khi đã đi vào một symlink sẽ luôn giữ được phạm vi bảo mật; nó chỉ điều khiển traversal theo những entry đã được nhận diện.
-- Không coi việc bắt và bỏ qua toàn bộ `FileSystemLoopException` là an toàn cho mọi nghiệp vụ: dữ liệu quét có thể không đầy đủ.
+- If the goal is inventorying **path entries inside a root**, usually start in no-follow mode to avoid accidentally stepping into other trees.
+- If the goal truly requires following links, decide how to handle cycles, depth, permissions, and files outside the root.
+- Do not assume `SKIP_SUBTREE` after entering a symlink always preserves security scope; it only controls traversal among already-resolved entries.
+- Do not assume catching and ignoring all `FileSystemLoopException`s is safe for every business case: scan data can be incomplete.
 
-### `maxDepth` không phải số file được duyệt
+### `maxDepth` Is Not the Number of Visited Files
 
-Overload:
+The overload:
 
 ```java
 Files.walkFileTree(start, options, maxDepth, visitor);
 ```
 
-giới hạn **độ sâu nhánh**, không giới hạn số lượng file. Khi đạt `maxDepth`, một directory ở mức độ sâu giới hạn có thể được xử lý như một file visit thay vì tiếp tục đi sâu; không suy ra rằng `preVisitDirectory` sẽ luôn chạy cho mọi directory nhìn thấy. Nếu muốn giới hạn **số file xử lý**, cần một bộ đếm nghiệp vụ và trả `TERMINATE` khi đủ điều kiện.
+limits **branch depth**, not file count. When `maxDepth` is reached, a directory at the depth boundary can be processed as a file visit instead of descending further; do not assume `preVisitDirectory` always runs for every visible directory. To limit the **number of processed files**, maintain a business counter and return `TERMINATE` when reached.
 
-### Không theo symlink không thay thế kiểm soát quyền
+### Not Following Symlinks Does Not Replace Access Control
 
-Ngay cả trong chế độ không theo links, người dùng đối kháng có thể thay đổi file system giữa các thao tác. Khi quét một cây không tin cậy, cần chính sách xác minh root, quyền, symbolic link, giới hạn tài nguyên và mô hình đe dọa. Các phép `startsWith`/`normalize` trên `Path` chỉ là kiểm tra **giá trị đường dẫn**, không phải sandbox bảo mật toàn diện.
+Even in no-follow mode, an adversarial actor can alter the filesystem between operations. When scanning an untrusted tree, you need policies verifying roots, permissions, symbolic links, resource limits, and threat models. Operations like `startsWith`/`normalize` on `Path` are **lexical path-value** checks, not a comprehensive security sandbox.
 
-## 12. Duyệt theo “best effort” hay “fail fast”?
+## 12. Traversing via "Best Effort" vs. "Fail Fast"?
 
-Hai chiến lược đều có chỗ dùng nhưng không nên trộn một cách mơ hồ.
+Both strategies have their place, yet should not be mixed ambiguously.
 
-### 12.1. Fail fast: ưu tiên kết quả đầy đủ hoặc báo thất bại
+### 12.1. Fail Fast: Prioritize Complete Results or Fail
 
-Phù hợp cho quét phục vụ kiểm kê tài sản, sao lưu bắt buộc, đối soát dữ liệu hoặc xử lý tuân thủ, nơi bỏ sót một file có thể làm sai kết quả.
+Suited for asset inventories, mandatory backups, data reconciliation, or compliance scans where missing even one file invalidates the result.
 
-Phương án:
+Approach:
 
 ```java
 @Override
@@ -441,57 +441,57 @@ public FileVisitResult postVisitDirectory(Path dir, IOException exc)
 }
 ```
 
-Hai phương thức thuộc `FileVisitor<Path>`. Việc ném giúp caller nhận biết lỗi thật, thay vì xem một lượt quét thiếu dữ liệu là bình thường.
+Both methods belong to `FileVisitor<Path>`. Throwing lets the caller recognize real failures rather than treating an incomplete scan as normal.
 
-### 12.2. Best effort: chấp nhận một phần nhưng báo rõ
+### 12.2. Best Effort: Accept Partial Results While Reporting Clearly
 
-Phù hợp cho chỉ mục tìm kiếm có thể xây dựng lại, gợi ý UI hoặc quét phục vụ chẩn đoán không đòi bao phủ tuyệt đối.
+Suited for rebuildable search indexes, UI suggestions, or diagnostic scans not requiring absolute coverage.
 
-Có thể làm:
+You can write:
 
 ```java
 @Override
 public FileVisitResult visitFileFailed(Path file, IOException exc) {
-    failures.add(file); // Danh sách failures của ứng dụng.
+    failures.add(file); // Application's failures list.
     return FileVisitResult.CONTINUE;
 }
 ```
 
-Đây là **đoạn minh họa cần có danh sách `failures` bên ngoài**. Kết thúc traversal, kết quả nên mang:
+This is an **illustrative snippet needing an external `failures` list**. Upon completing traversal, the result should carry:
 
-- Danh sách kết quả đã đọc được.
-- Số entry thất bại, loại lỗi và thông tin an toàn cho log.
-- Trạng thái `PARTIAL` nếu số lỗi lớn hơn 0.
-- Chính sách retry hoặc thông báo người dùng tùy độ quan trọng.
+- The list of successfully read results.
+- The number of failed entries, error types, and log-safe details.
+- A `PARTIAL` status if the failure count is greater than 0.
+- Retry policy or user warning depending on criticality.
 
-**Không báo `COMPLETED` với nghĩa “đã bao phủ mọi file” nếu lỗi thực tế bị bỏ qua.** Mọi ngoại lệ có thể chứa thông tin đường dẫn nhạy cảm; khi log hoặc hiển thị cần xử lý theo quyền, không đưa absolute path của server cho tất cả người dùng.
+**Never report `COMPLETED` meaning "covered all files" if errors were actually skipped.** Any exception may contain sensitive path details; when logging or displaying, filter according to permissions rather than exposing server absolute paths to all users.
 
-### 12.3. Chính sách tùy lỗi và tùy nhánh
+### 12.3. Error-Specific and Branch-Specific Policies
 
-Một phương án hiện đại là định nghĩa các nhóm:
+A clean modern approach defines groups:
 
-| Nhóm | Ví dụ | Chính sách có thể chọn |
+| Group | Example | Possible Policy Choice |
 | --- | --- | --- |
-| Tệp tùy chọn bị biến mất | `NoSuchFileException` dưới nhánh cache | Ghi nhận và `CONTINUE` |
-| File bắt buộc không đọc được | `AccessDeniedException` trong dữ liệu chính | Throw, thất bại |
-| Nhánh có chủ đích loại trừ | `preVisitDirectory` khớp `ignored` | `SKIP_SUBTREE`, không tính là lỗi |
-| Không cần các file cùng cấp còn lại | Đã lấy một đại diện trong directory | `SKIP_SIBLINGS` |
-| Đủ kết quả của toàn bộ tác vụ | Đã tìm một file hợp lệ | `TERMINATE`, trạng thái dừng có chủ đích |
-| Directory bị lỗi khi liệt kê | `postVisitDirectory(exc != null)` | Thường throw, hoặc partial có ghi nhận |
-| Symlink loop trong chế độ FOLLOW_LINKS | `FileSystemLoopException` | Theo chính sách vòng và phạm vi; không nuốt vô thức |
+| Optional file vanished | `NoSuchFileException` under a cache branch | Record and `CONTINUE` |
+| Required file unreadable | `AccessDeniedException` in primary data | Throw and fail |
+| Intentionally excluded branch | `preVisitDirectory` matches `ignored` | `SKIP_SUBTREE`, not counted as an error |
+| Remaining sibling files unneeded | Already picked one representative in directory | `SKIP_SIBLINGS` |
+| Enough results for the entire task | Found one valid file | `TERMINATE`, intentional stop status |
+| Directory listing failed | `postVisitDirectory(exc != null)` | Usually throw, or explicitly recorded `PARTIAL` |
+| Symlink loop in `FOLLOW_LINKS` mode | `FileSystemLoopException` | Per loop and scope policy; never swallow blindly |
 
-**Tránh gắn policy với tên exception một cách máy móc.** `NoSuchFileException` của tệp bắt buộc là một lỗi nghiêm trọng; `AccessDeniedException` của nhánh tùy chọn có thể cho phép bỏ qua trong một bài toán không cần đầy đủ. Hợp đồng nghiệp vụ quyết định.
+**Avoid tying policies mechanically to exception class names.** `NoSuchFileException` on a required file is a critical error; `AccessDeniedException` on an optional branch might be skippable in a non-exhaustive task. Business contracts decide.
 
-## 13. Điều kiện kết thúc sớm không có nghĩa kết quả đầy đủ
+## 13. Early Termination Does Not Mean Complete Results
 
-Giả sử phần mềm quét một cây để tìm **bản sao cấu hình đầu tiên**. Khi gặp tệp hợp lệ và trả `TERMINATE`, lời gọi `walkFileTree` kết thúc mà **không ném lỗi**; tuy nhiên chưa thăm toàn bộ cây.
+Suppose software scans a tree to find **the first configuration copy**. Upon encountering a valid file and returning `TERMINATE`, `walkFileTree` returns **without throwing an error**, yet has not visited the entire tree.
 
-Cần phân biệt hai loại “thành công”:
+Distinguish two kinds of "success":
 
-1. **Tìm thấy một kết quả đủ dùng**, không cần duyệt tiếp: trạng thái `FOUND`, số file còn lại không quan trọng.
-2. **Thu thập tất cả kết quả** theo hợp đồng: chỉ thành công đầy đủ khi mọi nhánh cần thiết đã được duyệt và không còn lỗi không được phép.
+1. **Found one sufficient result**, no need to scan further: status `FOUND`, remaining file count irrelevant.
+2. **Collect all results** per contract: fully successful only when every required branch was traversed with no unpermitted errors.
 
-Mẫu trạng thái Java:
+Java status template:
 
 ```java
 enum ScanStatus {
@@ -502,31 +502,31 @@ enum ScanStatus {
 }
 ```
 
-Đây là **enum minh họa để đặt trong lớp hoặc tệp riêng**. Tùy nghiệp vụ có thể thay bằng kiểu kết quả mang số file được thăm, số file lỗi, các nhánh đã bỏ qua có chủ đích và lý do dừng.
+This is an **illustrative enum to place in a class or separate file**. Depending on business needs, replace it with a result type carrying visited file count, failed file count, intentionally skipped branches, and stop reason.
 
-### Vì sao không chỉ dựa vào giá trị trả về của `walkFileTree`?
+### Why Not Rely Solely on `walkFileTree`'s Return Value?
 
-`Files.walkFileTree` trả một `Path` biểu diễn đường dẫn bắt đầu theo hợp đồng, **không trả** `FileVisitResult` cuối cùng hoặc danh sách file. Nếu một callback trả `TERMINATE`, caller vẫn có thể nhận kết quả trả bình thường. Hãy lưu **trạng thái dừng** trong visitor hoặc một cấu trúc kết quả do ứng dụng quản lý.
+`Files.walkFileTree` returns a `Path` representing the start path by contract; it **does not return** the final `FileVisitResult` or a list of files. If a callback returns `TERMINATE`, the caller still receives the normal return value. Store the **stop status** in the visitor or an application-managed result object.
 
-### Callback kết thúc thư mục không phải `finally`
+### Directory Completion Callback Is Not `finally`
 
-Nếu bạn cần giải phóng tài nguyên ứng dụng **trong mọi trường hợp**, không đặt tất cả hành động đó chỉ trong `postVisitDirectory`; vì callback này có thể không được gọi khi skip/terminate/throw. Dùng `try/finally` hoặc `try-with-resources` tại đúng phạm vi sở hữu tài nguyên.
+If you need to release application resources **in all cases**, do not put all cleanup solely inside `postVisitDirectory`, because that callback may not run upon skip, terminate, or thrown exceptions. Use `try/finally` or `try-with-resources` at the appropriate resource-ownership scope.
 
-## 14. Ví dụ Java 17+ hoàn chỉnh: kiểm soát ba kiểu dừng và chính sách lỗi
+## 14. Complete Java 17+ Example: Controlling Three Stop Modes and Error Policies
 
-Ví dụ dưới đây tạo cấu trúc tệp tạm, kiểm tra các ý nghĩa khác nhau một cách **không phụ thuộc thứ tự liệt kê file**:
+The example below creates a temporary file structure and tests distinct semantics **independently of file enumeration order**:
 
-- `SKIP_SUBTREE` loại `ignored` và `siblings` khỏi một lượt inventory, nhưng vẫn giữ các file cần xem.
-- `SKIP_SIBLINGS` làm một lượt riêng trên directory ba file: xử lý đúng một file bất kỳ rồi bỏ hai file cùng cấp còn lại.
-- `TERMINATE` dừng một lượt riêng khi thăm file đầu tiên, không gọi `postVisitDirectory` cho thư mục đang duyệt.
-- Kiểm thử trực tiếp `visitFileFailed` với lỗi được tạo có chủ đích: cho qua `NoSuchFileException`, nhưng truyền `AccessDeniedException`.
-- Kiểm thử trực tiếp `postVisitDirectory` khi nhận một `IOException` giả lập để xác nhận không nuốt lỗi directory.
-- Kiểm chứng `IOException` do `visitFile` tự ném sẽ truyền ra khỏi `walkFileTree`.
-- Dọn tệp và thư mục tạm ở cuối.
+- `SKIP_SUBTREE` excludes `ignored` and `siblings` from an inventory pass while keeping the files to inspect.
+- `SKIP_SIBLINGS` runs a separate pass on a three-file directory: processes any one file and skips the remaining two siblings.
+- `TERMINATE` stops a separate pass upon visiting the first file, without invoking `postVisitDirectory` for the directory being walked.
+- Directly tests `visitFileFailed` with intentionally constructed errors: allows `NoSuchFileException`, yet propagates `AccessDeniedException`.
+- Directly tests `postVisitDirectory` receiving a simulated `IOException` to confirm directory errors are not swallowed.
+- Verifies that an `IOException` thrown by `visitFile` itself propagates out of `walkFileTree`.
+- Cleans up temporary files and directories at the end.
 
-**Phân biệt rõ:** ba nhóm `SKIP_*` và `TERMINATE` chạy trên cây tệp thật; các dòng có tiền tố `simulated` là **unit test gọi callback trực tiếp**, không phải lỗi quyền hoặc directory iterator thực trên hệ thống tệp.
+**Clear distinction:** the three `SKIP_*` and `TERMINATE` groups run on a real file tree; the lines prefixed with `simulated` are **unit tests calling callbacks directly**, not real filesystem permission or directory-iterator errors.
 
-Tạo tệp **`WalkFailurePolicyDemo.java`**:
+Create the file **`WalkFailurePolicyDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -744,14 +744,14 @@ public final class WalkFailurePolicyDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 WalkFailurePolicyDemo.java
 java WalkFailurePolicyDemo
 ```
 
-**Stdout chính xác đã kiểm thử với hệ thống tệp mặc định trên Windows:**
+**Exact stdout verified on the default Windows filesystem:**
 
 ```text
 skip subtree files = [kept/visible.txt, root.txt]
@@ -767,118 +767,118 @@ callback IOException propagated = true
 cleanup = done
 ```
 
-### 14.1. Vì sao kết quả của `SKIP_SUBTREE` ổn định?
+### 14.1. Why Is the `SKIP_SUBTREE` Output Deterministic?
 
-Visitor chỉ ghi nhận file dưới `kept` và file `root.txt`; nhánh `ignored` bị loại theo đúng `Path` và nhánh `siblings` bị loại trong lượt inventory này. Danh sách sau đó được **`Collections.sort`** để không dựa vào thứ tự traversal mà hệ điều hành cung cấp. Các tên được biểu diễn với `/` để hiển thị thống nhất Windows/Unix, nhưng tất cả thao tác đường dẫn thật đều dùng `Path`.
+The visitor records only files under `kept` and `root.txt`; the `ignored` branch is excluded by exact `Path`, and `siblings` is excluded during this inventory pass. The list is then sorted with **`Collections.sort`** so it does not depend on the traversal order provided by the operating system. Names are formatted with `/` for consistent Windows/Unix display, while all actual path operations use `Path`.
 
-### 14.2. Vì sao `SKIP_SIBLINGS` cho đúng một file?
+### 14.2. Why Does `SKIP_SIBLINGS` Yield Exactly One File?
 
-Lượt thứ hai chỉ duyệt một thư mục `siblings` chứa ba file. `visitFile` của file đầu tiên trả `SKIP_SIBLINGS`, khiến hai entry còn lại không được thăm. Code **không in tên file đầu tiên** vì thứ tự file không được bảo đảm. `postVisitDirectory` vẫn được gọi cho directory đang duyệt và đếm `1` trong tình huống này.
+The second pass traverses only the `siblings` directory containing three files. `visitFile` on the first file returns `SKIP_SIBLINGS`, preventing the remaining two entries from being visited. The code **does not print the first filename** because file order is not guaranteed. `postVisitDirectory` is still invoked for the directory being walked and counts `1` here.
 
-### 14.3. Vì sao `TERMINATE` khác `SKIP_SIBLINGS`?
+### 14.3. Why Does `TERMINATE` Differ from `SKIP_SIBLINGS`?
 
-Lượt thứ ba gặp một file thì trả `TERMINATE`. Vì toàn bộ traversal ngừng ngay, callback `postVisitDirectory` không chạy, nên bộ đếm hậu duyệt là `0`. Đây là khác biệt quan trọng nếu code định cập nhật một bộ đếm hoặc giải phóng tài nguyên trong `postVisitDirectory`.
+The third pass returns `TERMINATE` upon encountering one file. Because the entire traversal stops immediately, `postVisitDirectory` does not run, so the post-visit counter is `0`. This is a critical difference if your code plans to update a counter or release resources inside `postVisitDirectory`.
 
-### 14.4. Phần kiểm thử callback mô phỏng
+### 14.4. Simulated Callback Testing Section
 
-Các dòng `simulated missing`, `simulated denied propagated` và `simulated directory failure propagated` được tạo bằng cách **trực tiếp gọi các phương thức của visitor với exception được dựng trong test**. Lý do: test này không cần thay quyền thư mục, xóa tệp giữa các luồng hoặc tạo một lỗi I/O không ổn định để ép callback.
+The lines `simulated missing`, `simulated denied propagated`, and `simulated directory failure propagated` are produced by **calling the visitor's methods directly with test-constructed exceptions**. Reason: this test does not need to alter directory permissions, delete files across threads, or manufacture a flaky I/O failure to force the callbacks.
 
-Nó kiểm chứng **đúng nhánh điều kiện và hành vi trả/throw của callback**; nó không chứng minh mọi provider sẽ phát sinh đúng ngoại lệ đó trong cùng hoàn cảnh. Phần giao tiếp thật với filesystem cần integration test theo môi trường khi ứng dụng có yêu cầu cụ thể.
+It verifies **the exact conditional branches and return/throw behavior of the callbacks**; it does not prove every provider raises those exact exceptions under identical circumstances. Real filesystem interaction needs environment-specific integration tests when applications have strict requirements.
 
-### 14.5. Bước cuối: lỗi do callback tự ném
+### 14.5. Final Step: Exception Thrown by the Callback Itself
 
-Lượt cuối trực tiếp ném `IOException("visitor callback stopped")` từ `visitFile`. `walkFileTree` truyền lỗi lên caller, sau đó mã kiểm tra thông điệp do **chính chương trình tạo** để xác nhận luồng. Trong production, logic không nên phân loại **lỗi hệ điều hành** bằng chuỗi message; ở đây message tự tạo chỉ dùng xác minh một điều kiện test nội bộ.
+The final pass directly throws `IOException("visitor callback stopped")` from `visitFile`. `walkFileTree` propagates the error to the caller, and the code checks the **program-constructed** message to verify the flow. In production, logic should not classify **OS errors** by message text; here, the self-created message merely verifies an internal test condition.
 
-### 14.6. Cleanup không phụ thuộc việc traversal thử nghiệm hoàn tất
+### 14.6. Cleanup Does Not Depend on the Test Traversal Completing
 
-Khối `finally` gọi `deleteFixture(root)` để dọn sạch cây thử nghiệm. Đây là **cây tệp do chính test tạo trong thư mục tạm**, không phải lời khuyên xóa đệ quy một thư mục tùy ý của người dùng. Phương thức dọn xóa file ở `visitFile` rồi xóa directory ở `postVisitDirectory`, ném lại lỗi directory nếu có.
+The `finally` block calls `deleteFixture(root)` to clean up the test tree. This is **a file tree created by the test inside a temp directory**, not a recommendation to recursively delete arbitrary user directories. The cleanup helper deletes files in `visitFile` and directories in `postVisitDirectory`, rethrowing directory errors if any occur.
 
-Nếu môi trường từ chối tạo/xóa thư mục tạm hoặc có tác nhân bên ngoài thay đổi cây, chương trình vẫn có thể gặp `IOException`. Các kết quả stdout trên được kiểm chứng trong môi trường kiểm thử đã nêu, không phải lời cam kết cho mọi file-system provider.
+If the environment denies creating/deleting temp directories or an external actor modifies the tree, the program can still throw `IOException`. The stdout above was verified in the stated test environment, not promised across every file-system provider.
 
-## 15. Thiết kế test để không phụ thuộc thứ tự và quyền của hệ điều hành
+## 15. Designing Tests Independent of OS Ordering and Permissions
 
-Một bộ test về điều khiển traversal nên tập trung vào **bất biến**:
+A test suite for traversal control should focus on **invariants**:
 
-| Chính sách | Fixture / input | Điều cần xác minh |
+| Policy | Fixture / Input | What to Verify |
 | --- | --- | --- |
-| `CONTINUE` bình thường | Một cây nhỏ | Những entry nằm trong phạm vi đều được xử lý |
-| `SKIP_SUBTREE` | Một nhánh bị loại và một nhánh giữ lại | Không có file nào trong nhánh bị loại xuất hiện; nhánh khác vẫn có kết quả |
-| `SKIP_SIBLINGS` | Directory có nhiều file cùng cấp | Chỉ một file được thăm sau điều kiện dừng sibling, không buộc tên file nào |
-| `TERMINATE` | Có ít nhất một file | Trả về sau một file; không gọi hậu duyệt ở nhánh đang dừng |
-| `visitFileFailed` bỏ qua lỗi cho phép | Gọi trực tiếp với `NoSuchFileException` mô phỏng | `CONTINUE` và bộ đếm lỗi tăng |
-| `visitFileFailed` trên lỗi không được phép | Gọi trực tiếp với `AccessDeniedException` | Exception được truyền tiếp |
-| `postVisitDirectory` có `exc != null` | Gọi trực tiếp với `IOException` mô phỏng | Không nuốt lỗi directory |
-| Callback tự ném exception | `visitFile` ném `IOException` | Caller nhận lỗi; traversal ngừng |
-| FOLLOW_LINKS | Fixture symlink kiểm soát được | Không treo; áp dụng chính sách loop/rủi ro |
-| Max depth | Cây có nhiều cấp | Không xử lý dữ liệu sâu quá ngưỡng mong muốn |
+| Normal `CONTINUE` | A small tree | All in-scope entries are processed |
+| `SKIP_SUBTREE` | One excluded branch and one kept branch | Zero files from excluded branch appear; other branch has results |
+| `SKIP_SIBLINGS` | Directory with multiple sibling files | Only one file visited after sibling-stop condition, without requiring a specific filename |
+| `TERMINATE` | At least one file | Returns after one file; no post-visit called on stopped branch |
+| `visitFileFailed` skipping permitted error | Direct call with simulated `NoSuchFileException` | `CONTINUE` and error counter increments |
+| `visitFileFailed` on disallowed error | Direct call with `AccessDeniedException` | Exception propagates |
+| `postVisitDirectory` with `exc != null` | Direct call with simulated `IOException` | Directory error is not swallowed |
+| Callback throws exception | `visitFile` throws `IOException` | Caller receives error; traversal halts |
+| `FOLLOW_LINKS` | Controlled symlink fixture | Does not hang; applies loop/risk policy |
+| Max depth | Multi-level tree | Does not process entries deeper than desired threshold |
 
-**Không nên tạo test ép lỗi permission bằng cách xóa ACL hệ thống hoặc thay quyền những thư mục thật.** Dùng test mô phỏng cho chính sách callback; dành integration test filesystem cho môi trường được cấu hình và cho phép.
+**Do not write tests forcing permission errors by modifying system ACLs or real directory permissions.** Use simulated callbacks to test callback policies; keep filesystem integration tests in controlled, authorized environments.
 
-### Test “thất bại một phần” cần kiểm tra chất lượng kết quả
+### "Partial Failure" Tests Must Verify Result Quality
 
-Giả sử visitor bỏ qua lỗi file để thu thập danh sách file có thể truy cập. Khi kết thúc, test không nên chỉ kiểm tra danh sách có vài phần tử. Nó phải xác nhận:
+Suppose a visitor skips file errors to collect a list of accessible files. Upon completion, tests should not only verify that the list has a few elements. They must verify:
 
-- Có bao nhiêu file được thăm.
-- Có bao nhiêu lỗi bị cho phép bỏ qua.
-- Những lỗi không được phép đã được truyền ra.
-- Có bao nhiêu nhánh bị bỏ qua có chủ đích.
-- Trạng thái cuối phản ánh **partial/complete/stopped** đúng hợp đồng.
+- How many files were visited.
+- How many errors were permitted to be skipped.
+- That disallowed errors were propagated.
+- How many branches were intentionally skipped.
+- That the final status accurately reflects **partial/complete/stopped** per contract.
 
-Nếu một công cụ backup chỉ trả `CONTINUE` cho mọi lỗi rồi in “sao lưu thành công”, đó là **lỗi nghiệp vụ** ngay cả khi API Java được gọi đúng cú pháp.
+If a backup tool returns `CONTINUE` for every error and then prints "backup succeeded", that is a **business bug** even if the Java API was invoked syntactically correctly.
 
-## 16. Độ tin cậy, hiệu năng và an toàn dữ liệu
+## 16. Reliability, Performance, and Data Safety
 
-### 16.1. Giới hạn phạm vi và số entry
+### 16.1. Bounding Scope and Entry Counts
 
-Một cây có thể rất sâu hoặc rất rộng, và directory entries có thể thay đổi khi đang duyệt. `maxDepth` giới hạn **độ sâu**, còn đếm số file và trả `TERMINATE` có thể giới hạn **số entry đã thăm**. Nếu cần timeout hoặc quota tài nguyên, thiết kế thêm hạn mức theo số file, byte đọc, thời gian và số lỗi cho phép.
+A tree can be very deep or very wide, and directory entries can change during traversal. `maxDepth` bounds **depth**, while counting files and returning `TERMINATE` can bound **the number of visited entries**. When timeouts or resource quotas are needed, add limits on file count, bytes read, duration, and allowed errors.
 
-Không suy ra rằng việc duyệt có thể hoàn thành ngay tức thì chỉ vì `FileVisitor` dùng callback. Nó vẫn cần filesystem I/O và có thể tốn thời gian với ổ đĩa mạng hoặc ổ đĩa chứa nhiều entry.
+Do not assume traversal completes instantaneously just because `FileVisitor` uses callbacks. It still performs filesystem I/O and can take significant time on network drives or drives with huge entry counts.
 
-### 16.2. Duyệt và đọc nội dung là hai công việc khác nhau
+### 16.2. Traversing and Reading File Contents Are Two Separate Tasks
 
-`walkFileTree` đưa các entry và `BasicFileAttributes` đến visitor; nếu trong `visitFile` bạn còn đọc file bằng `Files.readAllBytes`, thao tác đó có thể phát sinh **một lỗi riêng ở mức nội dung** sau khi entry đã được thăm thành công.
+`walkFileTree` delivers entries and `BasicFileAttributes` to the visitor; if inside `visitFile` you also read the file with `Files.readAllBytes`, that operation can raise **a separate content-level error** after the entry itself was visited successfully.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
         throws IOException {
     byte[] bytes = Files.readAllBytes(file);
-    inspect(bytes); // Hàm xử lý nội dung do ứng dụng định nghĩa.
+    inspect(bytes); // Application-defined content handler.
     return FileVisitResult.CONTINUE;
 }
 ```
 
-Đây là **đoạn minh họa**, không độc lập vì `inspect` cần được định nghĩa. Nếu `Files.readAllBytes` ném `IOException`, lỗi truyền ra khỏi callback; `visitFileFailed` không tự động xử lý lỗi logic của chính callback.
+This is an **illustrative snippet**, not standalone because `inspect` must be defined. If `Files.readAllBytes` throws `IOException`, the error propagates out of the callback; `visitFileFailed` does not automatically handle errors from the callback's own logic.
 
-Nếu thực sự muốn bỏ qua lỗi đọc nội dung có chọn lọc, hãy bắt **ngay trong `visitFile`** và trả `CONTINUE` theo chính sách, đồng thời ghi nhận phần dữ liệu bị bỏ qua. Đối với file lớn, không dùng `readAllBytes` vô hạn; chọn stream/buffer và giới hạn số byte.
+If you genuinely want to skip content-read errors selectively, catch **right inside `visitFile`** and return `CONTINUE` per policy while recording the skipped item. For large files, avoid unbounded `readAllBytes`; use streams/buffers and byte limits.
 
-### 16.3. Tránh giả định tính nhất quán của snapshot
+### 16.3. Avoid Assuming Snapshot Consistency
 
-File có thể bị đổi tên, xóa, tạo mới hoặc sửa nội dung ngay trong lúc traversal. `BasicFileAttributes` được cung cấp cho một entry **không phải khóa file** và không bảo đảm trạng thái sẽ còn như vậy khi mở file sau đó.
+Files can be renamed, deleted, created, or modified mid-traversal. `BasicFileAttributes` provided for an entry **is not a file lock** and does not guarantee the state remains the same when the file is opened afterward.
 
-Đối với bản sao lưu hoặc kiểm kê cần dữ liệu nhất quán, phải cân nhắc filesystem snapshot, cơ chế sở hữu/khóa ứng dụng hoặc quy trình kiểm chứng sau quét. Một lượt `walkFileTree` bình thường không tự tạo snapshot transaction.
+For backups or inventories requiring consistent data, consider filesystem snapshots, application locking/ownership mechanisms, or post-scan verification. A normal `walkFileTree` pass does not automatically create a transactional snapshot.
 
-### 16.4. Quyền truy cập và log an toàn
+### 16.4. Access Permissions and Safe Logging
 
-`IOException` và `FileSystemException` có thể chứa đường dẫn tuyệt đối hoặc chi tiết hệ thống. Đừng đưa trực tiếp stack trace, tên thư mục người dùng hoặc đường dẫn server trong response công khai. Log kỹ thuật có thể chứa loại lỗi, operation, đường dẫn đã được lọc và correlation ID, được bảo vệ theo chính sách truy cập.
+`IOException` and `FileSystemException` can contain absolute paths or system details. Do not expose raw stack traces, user directory names, or server paths directly in public responses. Technical logs may include error type, operation, sanitized path, and correlation ID, protected under access policies.
 
-Trả `SKIP_SUBTREE` hoặc `CONTINUE` sau lỗi permission **không làm tăng quyền truy cập**. Nó chỉ tránh duyệt những entry không thể hoặc không nên truy cập.
+Returning `SKIP_SUBTREE` or `CONTINUE` after a permission error **does not escalate permissions**. It merely avoids traversing entries that cannot or should not be accessed.
 
-## 17. So sánh `walkFileTree` với `Files.walk` và `Files.find`
+## 17. Comparing `walkFileTree` with `Files.walk` and `Files.find`
 
-Java có những API duyệt cây khác:
+Java has other tree-traversal APIs:
 
-| API | Kiểu giao diện | Kiểm soát lỗi và bỏ nhánh |
+| API | Interface Style | Error and Branch-Skipping Control |
 | --- | --- | --- |
-| `Files.walkFileTree` (Java 7+) | Callback `FileVisitor` | Trực tiếp có `visitFileFailed`/`postVisitDirectory`, `SKIP_SUBTREE`/`SKIP_SIBLINGS`/`TERMINATE` |
-| `Files.walk` (Java 8+) | `Stream<Path>` | Tiện pipeline, nhưng không trả `FileVisitResult` cho từng callback; có thể phát sinh `UncheckedIOException` khi duyệt |
-| `Files.find` (Java 8+) | `Stream<Path>` với predicate nhận `BasicFileAttributes` | Phù hợp lọc trong pipeline; không thay thế các nhánh điều khiển tùy loại lỗi của visitor |
+| `Files.walkFileTree` (Java 7+) | `FileVisitor` callbacks | Direct `visitFileFailed`/`postVisitDirectory`, `SKIP_SUBTREE`/`SKIP_SIBLINGS`/`TERMINATE` |
+| `Files.walk` (Java 8+) | `Stream<Path>` | Convenient for pipelines, yet no per-callback `FileVisitResult`; can raise `UncheckedIOException` during traversal |
+| `Files.find` (Java 8+) | `Stream<Path>` with predicate receiving `BasicFileAttributes` | Suited for pipeline filtering; does not replace visitor error-specific branch control |
 
-Nếu yêu cầu là “khi file lỗi thì chọn skip/dừng, bỏ nhánh ngay từ `preVisitDirectory`”, `walkFileTree` thường là lựa chọn rõ ràng hơn. Nếu chỉ cần pipeline lọc danh sách Path thông thường, `Files.walk` hoặc `Files.find` có thể gọn hơn.
+If the requirement is "when a file fails, choose skip/stop, and skip branches right in `preVisitDirectory`", `walkFileTree` is usually the clearer choice. If only a standard `Path`-filtering pipeline is needed, `Files.walk` or `Files.find` can be more concise.
 
-**Khác biệt quản lý tài nguyên:** stream trả về từ `Files.walk`/`Files.find` cần được đóng, ví dụ bằng `try-with-resources`; bản thân `walkFileTree` thực hiện vòng đời traversal trong lời gọi phương thức và không trả một stream để caller đóng.
+**Resource management difference:** streams returned by `Files.walk`/`Files.find` must be closed, e.g., with `try-with-resources`; `walkFileTree` itself executes the traversal lifecycle within the method call and returns no stream for the caller to close.
 
 ```java
 try (java.util.stream.Stream<Path> paths = Files.walk(start)) {
@@ -887,125 +887,125 @@ try (java.util.stream.Stream<Path> paths = Files.walk(start)) {
 }
 ```
 
-Đây là **đoạn minh họa** có biến `start` kiểu `Path` và xử lý `IOException`, cần kiểm soát kết quả theo filesystem thực tế. `Files.walk` không cho bạn quyền trả `SKIP_SUBTREE` từ lambda `filter`; việc filter kết quả **không đồng nghĩa** với ngăn quá trình đi sâu vào directory đó.
+This is an **illustrative snippet** with `start` of type `Path` and `IOException` handling, requiring verification against the real filesystem. `Files.walk` does not let you return `SKIP_SUBTREE` from a `filter` lambda; filtering results **does not equal** preventing the walker from descending into that directory.
 
-## 18. Những sai lầm phổ biến
+## 18. Common Mistakes
 
-| Sai lầm | Vì sao gây lỗi | Cách khắc phục |
+| Mistake | Why It Causes Bugs | How to Fix |
 | --- | --- | --- |
-| Trả `CONTINUE` cho mọi `IOException` mà không ghi nhận | Kết quả quét thiếu dữ liệu nhưng bị báo đầy đủ | Chỉ bỏ qua lỗi được cho phép, lưu số lỗi và trạng thái PARTIAL |
-| Nghĩ `SKIP_SUBTREE` dừng toàn bộ cây | Nhánh khác vẫn có thể được thăm | Dùng `TERMINATE` nếu muốn kết thúc toàn bộ |
-| Nghĩ `SKIP_SIBLINGS` chỉ bỏ file cùng đuôi | Bỏ những entry anh em còn lại, không xét phần mở rộng | Xác định phạm vi sibling và điều kiện đúng |
-| Dùng `TERMINATE` để báo lỗi mà không lưu trạng thái | Caller thấy `walkFileTree` trả bình thường | Rethrow `IOException` hoặc lưu trạng thái FAILED rõ ràng |
-| Mong `postVisitDirectory` luôn chạy cho mọi directory | Bị skip/terminate/throw có thể không có callback | Dùng `finally` cho cleanup bắt buộc |
-| Override `postVisitDirectory` rồi bỏ qua `exc` | Nuốt lỗi liệt kê directory | Nếu `exc != null`, throw hoặc ghi nhận partial có chủ đích |
-| Nghĩ `visitFileFailed` bắt lỗi do mã `visitFile` tự ném | Exception callback có thể truyền lên caller ngay | Bắt trong callback nếu chính sách cho phép |
-| Đoán thứ tự file theo tên | Directory iteration order không được bảo đảm | Sắp xếp kết quả sau duyệt khi cần |
-| Đếm `SKIP_SIBLINGS` như quét đầy đủ | Những sibling còn lại chưa được xử lý | Ghi trạng thái bỏ qua có chủ đích |
-| Theo symlink mà không xử lý vòng | Có thể gặp `FileSystemLoopException` hoặc vượt phạm vi | Chọn FOLLOW_LINKS có chủ đích, giới hạn độ sâu và policy vòng |
-| Coi `maxDepth` là số lượng file tối đa | Chỉ giới hạn độ sâu | Tự đếm file và kết thúc theo quota |
-| Xem `BasicFileAttributes` là trạng thái bất biến | File có thể thay đổi trong lúc duyệt | Xử lý I/O thật và lỗi/race |
-| Dùng `readAllBytes` trên mọi file trong `visitFile` | Rủi ro bộ nhớ khi file lớn | Dùng stream/buffer/quota khi cần |
-| In raw absolute paths trong log công khai | Có thể lộ thông tin hệ thống | Log có kiểm soát và thông báo an toàn |
-| Chỉ bắt `NoSuchFileException` và coi mọi quyền truy cập đều ổn | Provider có thể phát sinh subclass khác | Có nhánh `IOException` dự phòng |
-| Dùng `Files.walk` rồi tưởng `filter` ngăn đi xuống nhánh | Stream filter không có ý nghĩa skip subtree | Dùng `walkFileTree` với `preVisitDirectory` |
-| Coi trả `null` là một giá trị visit hợp lệ | Có thể ném lỗi | Luôn trả enum `FileVisitResult` |
-| Dùng directory thật của người dùng trong test xóa | Có nguy cơ mất dữ liệu | Dùng fixture tạo trong temp directory và dọn đúng phạm vi |
-| Test quyền bằng cách sửa ACL toàn hệ thống | Test phụ thuộc OS/quyền, không an toàn | Test policy bằng callback mô phỏng, integration test tách biệt |
+| Returning `CONTINUE` for all `IOException`s without recording | Incomplete scan reported as complete | Skip only allowed errors, record error count and `PARTIAL` status |
+| Thinking `SKIP_SUBTREE` stops the entire tree | Other branches can still be visited | Use `TERMINATE` to stop everything |
+| Thinking `SKIP_SIBLINGS` only skips files with the same extension | Skips remaining sibling entries regardless of extension | Define sibling scope and conditions accurately |
+| Using `TERMINATE` to signal an error without saving state | Caller sees `walkFileTree` return normally | Rethrow `IOException` or explicitly record `FAILED` status |
+| Expecting `postVisitDirectory` to run for every directory | Skipped/terminated/thrown paths may omit the callback | Use `finally` for mandatory cleanup |
+| Overriding `postVisitDirectory` and ignoring `exc` | Swallows directory-enumeration errors | If `exc != null`, throw or intentionally record partial |
+| Thinking `visitFileFailed` catches exceptions thrown by `visitFile` | Callback exceptions can propagate straight to caller | Catch inside the callback if policy allows |
+| Assuming filename order | Directory iteration order is not guaranteed | Sort results after traversal when needed |
+| Counting `SKIP_SIBLINGS` as a complete scan | Remaining siblings were not processed | Record intentional skip status |
+| Following symlinks without cycle handling | May hit `FileSystemLoopException` or escape scope | Choose `FOLLOW_LINKS` intentionally with depth and loop policies |
+| Treating `maxDepth` as max file count | Limits depth only | Count files yourself and stop per quota |
+| Treating `BasicFileAttributes` as immutable state | Files can change during traversal | Handle real I/O, errors, and races |
+| Calling `readAllBytes` on every file in `visitFile` | Memory risk on large files | Use streams/buffers/quotas when needed |
+| Printing raw absolute paths in public logs | May leak system information | Log controlled details and safe messages |
+| Catching only `NoSuchFileException` and assuming all access is fine | Providers can throw other subclasses | Include an `IOException` fallback branch |
+| Using `Files.walk` thinking `filter` blocks descending into a branch | Stream filter does not skip subtrees | Use `walkFileTree` with `preVisitDirectory` |
+| Treating `null` as a valid visit return value | Can throw an error | Always return a `FileVisitResult` enum value |
+| Using real user directories in deletion tests | Risk of data loss | Use fixtures created in temp directories and clean within scope |
+| Testing permissions by altering system ACLs | OS/privilege-dependent and unsafe | Test policies with simulated callbacks; isolate integration tests |
 
-## 19. Bài tập và đáp án
+## 19. Exercises and Answers
 
-### Bài 1 — Bỏ qua nhánh cache
+### Exercise 1 — Skipping a Cache Branch
 
-Một chương trình quét `root`, khi tới thư mục `root/cache` thì không cần bất kỳ file nào bên dưới, nhưng vẫn muốn duyệt các nhánh còn lại. Trả kết quả gì, từ callback nào?
+A program scans `root`; upon reaching `root/cache`, it needs zero files underneath, yet still wants to traverse remaining branches. What should be returned, and from which callback?
 
-**Đáp án:** Tại `preVisitDirectory` khi `dir.equals(cachePath)`, trả `FileVisitResult.SKIP_SUBTREE`. Các nhánh khác vẫn được duyệt; `postVisitDirectory` không được gọi cho chính directory vừa bỏ.
+**Answer:** In `preVisitDirectory` when `dir.equals(cachePath)`, return `FileVisitResult.SKIP_SUBTREE`. Other branches continue traversing; `postVisitDirectory` is not called for the skipped directory itself.
 
-### Bài 2 — Tìm một file đầu tiên trong toàn bộ cây
+### Exercise 2 — Finding the First Match Across the Entire Tree
 
-Ứng dụng chỉ cần tìm **một** file khớp điều kiện; không cần quét tiếp bất kỳ nhánh nào. Dùng `SKIP_SIBLINGS` hay `TERMINATE`?
+An application only needs to find **one** matching file and does not need to scan any more branches. Use `SKIP_SIBLINGS` or `TERMINATE`?
 
-**Đáp án:** `TERMINATE`, vì muốn dừng **toàn bộ** lượt duyệt. Lưu `Path` đã tìm thấy trong một cấu trúc kết quả riêng trước khi trả `TERMINATE`.
+**Answer:** `TERMINATE`, because you want to stop the **entire** traversal. Save the found `Path` in a separate result structure before returning `TERMINATE`.
 
-### Bài 3 — Chỉ lấy một entry trong mỗi directory
+### Exercise 3 — Picking Only One Entry per Directory
 
-Nếu `visitFile` trả `SKIP_SIBLINGS` sau file đầu tiên, chương trình có đang đảm bảo đã đọc một **file có tên nhỏ nhất theo thứ tự chữ cái** không?
+If `visitFile` returns `SKIP_SIBLINGS` after the first file, is the program guaranteed to have read **the alphabetically smallest filename**?
 
-**Đáp án:** Không. Thứ tự duyệt các sibling entry không được bảo đảm. Muốn file có tên nhỏ nhất, phải thu thập và so sánh theo quy tắc của ứng dụng, hoặc chọn chiến lược sắp xếp phù hợp; `SKIP_SIBLINGS` chỉ bỏ qua những entry còn lại, không chọn theo tên.
+**Answer:** No. Sibling traversal order is not guaranteed. To pick the smallest name, collect and compare per application rules or choose an appropriate sorting strategy; `SKIP_SIBLINGS` simply skips remaining entries rather than selecting by name.
 
-### Bài 4 — Lỗi file tùy chọn
+### Exercise 4 — Optional File Error
 
-Một file có thể bị tiến trình khác xóa khi quét cây cache, và ứng dụng cho phép mất file đó. `visitFileFailed` nhận `NoSuchFileException` thì nên làm gì?
+A file may be deleted by another process while scanning a cache tree, and the application permits missing that file. What should `visitFileFailed` do when receiving `NoSuchFileException`?
 
-**Đáp án:** Nếu chính sách cho phép, ghi nhận file bị bỏ qua, tăng bộ đếm lỗi/thay đổi và trả `CONTINUE`. Các lỗi không được cho phép nên ném tiếp. Nếu quét yêu cầu đầy đủ tuyệt đối, kể cả lỗi thiếu file cũng phải làm lượt quét thất bại.
+**Answer:** If policy permits, record the skipped file, increment an error/change counter, and return `CONTINUE`. Disallowed errors should be rethrown. If the scan requires absolute completeness, even missing-file errors must fail the scan.
 
-### Bài 5 — Thư mục lỗi trong `postVisitDirectory`
+### Exercise 5 — Failing Directory in `postVisitDirectory`
 
-`postVisitDirectory(dir, exc)` nhận `exc != null`. Trả `CONTINUE` mà không ghi nhận gì có vấn đề gì?
+`postVisitDirectory(dir, exc)` receives `exc != null`. What is wrong with returning `CONTINUE` without recording anything?
 
-**Đáp án:** Có thể che lỗi khi liệt kê directory và làm kết quả không đầy đủ bị báo là đầy đủ. Thông thường cần ném `exc`; nếu cho phép partial, phải ghi nhận lỗi và phản ánh trong trạng thái kết quả.
+**Answer:** It can mask a directory listing error and cause an incomplete result to be reported as complete. Normally `exc` should be thrown; if partial results are allowed, record the error and reflect it in the result status.
 
-### Bài 6 — Lỗi do chính callback
+### Exercise 6 — Error Thrown by Callback Itself
 
-Trong `visitFile`, ứng dụng gọi một API đọc nội dung và API đó ném `IOException`. Có thể tin rằng `walkFileTree` sẽ tự gọi `visitFileFailed` cho lỗi nội dung này không?
+Inside `visitFile`, the application calls a content-reading API that throws `IOException`. Can you rely on `walkFileTree` automatically calling `visitFileFailed` for this content error?
 
-**Đáp án:** Không. Exception từ callback có thể truyền trực tiếp ra khỏi `walkFileTree`. Nếu muốn xử lý nội bộ, phải đặt `try/catch` trong `visitFile` theo chính sách, hoặc để caller catch khi thất bại.
+**Answer:** No. Exceptions from callbacks can propagate directly out of `walkFileTree`. To handle it internally, put a `try/catch` inside `visitFile` per policy, or let the caller catch it on failure.
 
-### Bài 7 — Tại sao không dùng `postVisitDirectory` để đóng tài nguyên chính?
+### Exercise 7 — Why Not Use `postVisitDirectory` to Close Primary Resources?
 
-Ứng dụng trả `TERMINATE` từ `visitFile` nhưng lại chỉ đóng tệp output trong `postVisitDirectory`. Điều gì có thể xảy ra?
+An application returns `TERMINATE` from `visitFile` yet closes its output file only in `postVisitDirectory`. What can happen?
 
-**Đáp án:** Callback hậu duyệt có thể không chạy sau `TERMINATE`, khiến tài nguyên không được đóng như mong đợi. Quản lý tài nguyên bằng `try-with-resources` hoặc `finally` trong phạm vi sở hữu tương ứng.
+**Answer:** The post-visit callback may not run after `TERMINATE`, leaving the resource unclosed as expected. Manage resources with `try-with-resources` or `finally` at the proper ownership scope.
 
-### Bài 8 — Hạn chế độ sâu
+### Exercise 8 — Limiting Depth
 
-Muốn không đi sâu quá 5 cấp, nên dùng `maxDepth = 5` hay `SKIP_SIBLINGS`?
+To avoid descending more than 5 levels deep, should you use `maxDepth = 5` or `SKIP_SIBLINGS`?
 
-**Đáp án:** `maxDepth = 5` trong overload `Files.walkFileTree(start, options, maxDepth, visitor)` khi mong muốn chỉ giới hạn độ sâu. `SKIP_SIBLINGS` bỏ các entry cùng cấp, không tự biểu diễn giới hạn độ sâu.
+**Answer:** `maxDepth = 5` in the `Files.walkFileTree(start, options, maxDepth, visitor)` overload when the goal is strictly limiting depth. `SKIP_SIBLINGS` skips entries at the same level and does not express depth limits.
 
-### Bài 9 — Symlink loop
+### Exercise 9 — Symlink Loop
 
-Một lượt duyệt bật `FOLLOW_LINKS` và gặp `FileSystemLoopException`. Nên xử lý thế nào?
+A traversal enables `FOLLOW_LINKS` and encounters `FileSystemLoopException`. How should it be handled?
 
-**Đáp án:** Xem yêu cầu nghiệp vụ: nếu bắt buộc đầy đủ, báo lỗi; nếu cho phép bỏ qua vòng, ghi nhận thiếu nhánh và áp dụng chính sách tiếp tục phù hợp. Không tự động theo link trong mọi tình huống và không coi việc bỏ lỗi là quét đầy đủ.
+**Answer:** Follow business requirements: if completeness is mandatory, report an error; if loops may be skipped, record the missed branch and apply the appropriate continuation policy. Do not follow links blindly in all cases and do not treat skipped errors as a complete scan.
 
-### Bài 10 — Kết thúc sớm không có exception
+### Exercise 10 — Early Termination Without an Exception
 
-Sau khi `visitFile` trả `TERMINATE`, `Files.walkFileTree` trả bình thường. Có thể suy ra đã quét toàn bộ cây không?
+After `visitFile` returns `TERMINATE`, `Files.walkFileTree` returns normally. Can you infer that the entire tree was scanned?
 
-**Đáp án:** Không. `TERMINATE` là một quyết định dừng có chủ đích, không phải ngoại lệ. Caller phải đọc trạng thái do visitor/tầng ứng dụng quản lý để biết đã dừng sớm.
+**Answer:** No. `TERMINATE` is an intentional stop decision, not an exception. The caller must inspect state managed by the visitor or application layer to know it stopped early.
 
-### Bài 11 — Kiểm thử không phụ thuộc OS
+### Exercise 11 — OS-Independent Testing
 
-Vì sao bài thực hành gọi trực tiếp `policy.visitFileFailed(path, new AccessDeniedException(...))`, thay vì thay đổi quyền thư mục tạm để ép access denied?
+Why does the practice example call `policy.visitFileFailed(path, new AccessDeniedException(...))` directly instead of changing temp directory permissions to force access denied?
 
-**Đáp án:** Mục tiêu unit test là kiểm tra **nhánh chính sách của callback**, có thể được xác minh bằng exception mô phỏng không cần quyền đặc biệt. Lỗi permission thật phụ thuộc OS/provider/quyền CI và nên được test riêng trong môi trường có kiểm soát.
+**Answer:** The unit test's goal is verifying **the callback's policy branches**, which can be verified with simulated exceptions requiring no special privileges. Real permission errors depend on OS/provider/CI privileges and should be tested separately in a controlled environment.
 
-### Bài 12 — Khi nào `Files.walk` không thay thế được `walkFileTree`?
+### Exercise 12 — When `Files.walk` Cannot Replace `walkFileTree`
 
-Một tác vụ cần bỏ cả thư mục khi `preVisitDirectory` phát hiện nằm trong danh sách loại trừ, đồng thời xử lý riêng lỗi từng entry. Chọn API nào?
+A task needs to skip an entire directory when `preVisitDirectory` detects it is on an exclusion list, while also handling per-entry errors individually. Which API should you choose?
 
-**Đáp án:** `Files.walkFileTree` kết hợp `SimpleFileVisitor`, vì nó cho phép trả `SKIP_SUBTREE` trước khi vào nhánh và override `visitFileFailed`/`postVisitDirectory`. `Files.walk` trả stream để lọc kết quả nhưng `filter` không phải lệnh ngăn filesystem walker đi sâu vào nhánh.
+**Answer:** `Files.walkFileTree` combined with `SimpleFileVisitor`, because it lets you return `SKIP_SUBTREE` before entering a branch and override `visitFileFailed`/`postVisitDirectory`. `Files.walk` returns a stream for filtering results, yet `filter` is not a directive preventing the filesystem walker from descending into a branch.
 
-## 20. Checklist thực hành
+## 20. Practice Checklist
 
-- [ ] Đã xác định mục tiêu quét là **đầy đủ**, **best effort**, **tìm một kết quả** hay **giới hạn số file**.
-- [ ] Dùng đúng callback cho từng quyết định: `preVisitDirectory` để bỏ nhánh; `visitFileFailed` cho lỗi thăm entry; `postVisitDirectory` cho lỗi duyệt directory.
-- [ ] Phân biệt phạm vi `SKIP_SUBTREE`, `SKIP_SIBLINGS` và `TERMINATE`.
-- [ ] Không mặc định `postVisitDirectory` sẽ chạy sau skip/terminate/throw.
-- [ ] Không trả `CONTINUE` khi lỗi nghiêm trọng chưa được ghi nhận hoặc chưa được phép bỏ qua.
-- [ ] Nếu chấp nhận kết quả partial, có bộ đếm lỗi, danh sách lỗi phù hợp và trạng thái **PARTIAL**.
-- [ ] Nếu dừng sớm, có trạng thái **STOPPED_EARLY** hoặc lý do dừng rõ ràng.
-- [ ] Lỗi của callback ứng dụng được xử lý tại callback hoặc ném ra caller; không trông chờ `visitFileFailed` tự hứng toàn bộ.
-- [ ] Đã phân biệt chế độ không theo symbolic link với `FOLLOW_LINKS`; có giới hạn độ sâu và policy vòng nếu cần.
-- [ ] Không hardcode thứ tự directory entries vào unit test.
-- [ ] Dùng `try-with-resources`/`finally` đúng phạm vi cho tài nguyên ứng dụng.
-- [ ] Có test cho thiếu file tùy chọn, quyền bị từ chối, lỗi directory, skip nhánh, skip siblings, terminate và lỗi từ callback.
-- [ ] Không dùng thư mục thật có dữ liệu người dùng cho bài test xóa.
-- [ ] Đã ghi rõ kiến thức hiện hành: `Files.walkFileTree`, `FileVisitor`, `SimpleFileVisitor`, `FileVisitResult` có từ Java 7; `Files.writeString`/`Path.of` trong chương trình có từ Java 11 và chạy trên Java 17+.
+- [ ] Determined whether the scan goal is **complete**, **best effort**, **find one result**, or **file-count bounded**.
+- [ ] Used the right callback for each decision: `preVisitDirectory` to skip branches; `visitFileFailed` for entry-visit errors; `postVisitDirectory` for directory-traversal errors.
+- [ ] Distinguished the scopes of `SKIP_SUBTREE`, `SKIP_SIBLINGS`, and `TERMINATE`.
+- [ ] Did not assume `postVisitDirectory` runs after skip/terminate/throw.
+- [ ] Did not return `CONTINUE` when serious errors went unrecorded or unpermitted.
+- [ ] If partial results are accepted, included an error counter, appropriate error list, and **`PARTIAL`** status.
+- [ ] If stopped early, included a **`STOPPED_EARLY`** status or explicit stop reason.
+- [ ] Handled application callback errors inside callbacks or propagated to caller without expecting `visitFileFailed` to catch everything.
+- [ ] Distinguished no-follow symlink mode from `FOLLOW_LINKS`, with depth limits and loop policies if needed.
+- [ ] Did not hardcode directory entry order into unit tests.
+- [ ] Used `try-with-resources`/`finally` at the proper scope for application resources.
+- [ ] Tested missing optional files, access denied, directory errors, skipped branches, skipped siblings, `TERMINATE`, and callback-thrown errors.
+- [ ] Never used real user data directories for deletion tests.
+- [ ] Clearly distinguished current APIs: `Files.walkFileTree`, `FileVisitor`, `SimpleFileVisitor`, and `FileVisitResult` from Java 7; `Files.writeString`/`Path.of` in the program from Java 11 running on Java 17+.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Trong Java NIO.2, **`Files.walkFileTree`** cho phép kiểm soát quá trình duyệt một cây tệp qua các callback của `FileVisitor`. `SKIP_SUBTREE` bỏ **nội dung của một nhánh**, `SKIP_SIBLINGS` bỏ **những entry cùng cấp còn lại**, còn `TERMINATE` dừng **toàn bộ traversal**. Lỗi file được xử lý qua `visitFileFailed`; lỗi liệt kê nội dung thư mục có thể đến qua `postVisitDirectory(dir,exc)`; lỗi do **chính callback ứng dụng** ném cần được xử lý tại chỗ hoặc truyền tới caller.
+In Java NIO.2, **`Files.walkFileTree`** gives fine-grained control over walking a file tree via `FileVisitor` callbacks. `SKIP_SUBTREE` skips **the contents of a branch**, `SKIP_SIBLINGS` skips **remaining entries at the same level**, and `TERMINATE` stops **the entire traversal**. File errors are handled via `visitFileFailed`; directory-enumeration errors arrive via `postVisitDirectory(dir, exc)`; and errors thrown by **application callback code itself** must be handled locally or propagated to the caller.
 
-Quan trọng nhất là **giữ đúng ngữ nghĩa kết quả**: bỏ qua một file không đồng nghĩa xử lý file đó thành công; dừng sớm không đồng nghĩa đã quét toàn bộ cây; trả `CONTINUE` sau lỗi phải đi kèm chính sách báo cáo tính đầy đủ. Những nguyên tắc Java 7 này vẫn áp dụng trong các hệ thống Java hiện đại, giúp viết các công cụ tìm tệp, lập chỉ mục, sao lưu và quét thư mục an toàn hơn, dễ kiểm thử hơn.
+Most importantly, **preserve exact result semantics**: skipping a file does not mean processing it succeeded; stopping early does not mean the whole tree was scanned; returning `CONTINUE` after an error must be paired with completeness-reporting policies. These Java 7 principles still apply in modern Java systems, making file-search, indexing, backup, and directory-scanning tools safer and easier to test.

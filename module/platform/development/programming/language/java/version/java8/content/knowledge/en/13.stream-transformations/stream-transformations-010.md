@@ -1,26 +1,26 @@
-# Xử lý phần tử null, lỗi chuyển đổi và dữ liệu không hợp lệ trong Stream (Java 8)
+# Handling Null Elements, Conversion Errors, and Invalid Data in Streams (Java 8)
 
-Bài này thuộc **Biến đổi Stream**. Khi biến đổi dữ liệu từ danh sách, tệp CSV, biểu mẫu hoặc phản hồi API, một phần tử có thể là `null`, có chuỗi không chuyển được sang kiểu đích, hoặc chuyển được nhưng vi phạm quy tắc nghiệp vụ. Cần chọn rõ chính sách: **dừng khi có lỗi**, **bỏ qua bản ghi không hợp lệ**, hay **giữ cả kết quả lẫn lý do lỗi**. Các kỹ thuật bên dưới dùng API có từ Java 8 và vẫn áp dụng trên JDK hiện hành.
+This lesson belongs to **Stream Transformations**. When transforming data from lists, CSV files, forms, or API responses, an element might be `null`, contain a string that cannot be parsed into the target type, or parse successfully yet violate business rules. You must choose a clear policy: **stop on error**, **skip invalid records**, or **keep both valid results and error reasons**. The techniques below use APIs available since Java 8 and still apply on current JDKs.
 
-## 1. Phân biệt đúng ba nhóm vấn đề
+## 1. Distinguishing the Three Problem Categories
 
-| Tình huống | Ví dụ | Rủi ro khi biến đổi Stream | Cách xử lý đúng |
+| Situation | Example | Risk During Stream Transformation | Proper Handling |
 | --- | --- | --- | --- |
-| Nguồn dữ liệu là `null` | `List<String> items = null` | Gọi `items.stream()` gây `NullPointerException` trước khi tạo pipeline | Xác định nguồn vắng mặt là lỗi hay có thể coi là tập rỗng; kiểm tra trước `stream()` |
-| **Phần tử** trong nguồn là `null` | `Arrays.asList("A", null, "B")` | `map(String::trim)` hoặc gọi phương thức trên phần tử gây `NullPointerException` | `filter(Objects::nonNull)` **trước** bước cần dereference; hoặc biểu diễn `null` thành một kết quả lỗi |
-| Chuyển đổi kiểu thất bại | `"abc"`, `"2147483648"` khi chuyển sang `int` | `Integer.parseInt` ném `NumberFormatException` | Bắt ngoại lệ **cụ thể** trong hàm chuyển đổi; quyết định dừng, bỏ qua, hay trả kết quả lỗi |
-| Chuyển đổi được nhưng **sai quy tắc** | ID `0` hoặc `1001` khi miền cho phép là 1–1000 | Dữ liệu có kiểu hợp lệ nhưng không được phép dùng | Kiểm tra miền giá trị **sau** parse; không đồng nhất lỗi cú pháp với lỗi nghiệp vụ |
-| Mapper trả về `null` | Tra cứu tên không tìm thấy | Toán tử phía sau có thể không chấp nhận `null` | Lọc `null` sau `map` nếu chính sách là bỏ qua, hoặc dùng kiểu kết quả biểu đạt sự thiếu vắng |
+| The data source itself is `null` | `List<String> items = null` | Calling `items.stream()` throws `NullPointerException` before creating the pipeline | Decide whether a missing source is an error or can be treated as an empty set; check before calling `stream()` |
+| An **element** in the source is `null` | `Arrays.asList("A", null, "B")` | `map(String::trim)` or calling a method on the element throws `NullPointerException` | `filter(Objects::nonNull)` **before** any step that dereferences it; or represent `null` as an error result |
+| Type conversion fails | `"abc"`, `"2147483648"` when converting to `int` | `Integer.parseInt` throws `NumberFormatException` | Catch the **specific** exception inside the conversion function; decide whether to fail, skip, or return an error result |
+| Conversion succeeds but **violates rules** | ID `0` or `1001` when the allowed range is 1–1000 | Data has a valid type but is not permitted | Validate the value range **after** parsing; do not conflate syntax errors with business errors |
+| Mapper returns `null` | Lookup by name finds no match | Downstream operators may not accept `null` | Filter `null` after `map` if the policy is to skip, or use a result type that represents absence |
 
-`Stream<T>` không tự động loại `null`. `filter` chỉ giữ phần tử làm predicate trả về `true`; `map` biến đổi từng phần tử nhưng **không tự bắt exception**. Các thao tác trung gian này có tính *lazy*: việc xử lý thường xảy ra khi gọi terminal operation như `collect`, `count` hoặc `findFirst`. Vì thế một lỗi trong `map` có thể chỉ xuất hiện tại dòng `collect`.
+`Stream<T>` does not automatically strip `null`. `filter` only retains elements for which the predicate returns `true`; `map` transforms each element but **does not catch exceptions automatically**. These intermediate operations are *lazy*: processing usually occurs when a terminal operation such as `collect`, `count`, or `findFirst` is called. Therefore, an error inside `map` may only surface at the `collect` line.
 
-**Quy tắc thiết kế:** phân biệt `null` (không có giá trị), chuỗi trắng (có chuỗi nhưng không có nội dung hữu ích), sai cú pháp, và sai nghiệp vụ. Việc gộp hết thành `0`, `null` hoặc một chuỗi rỗng thường làm mất thông tin cần thiết để sửa lỗi đầu vào.
+**Design rule:** distinguish between `null` (no value), blank strings (a string exists but has no meaningful content), syntax errors, and business rule violations. Collapsing all of them into `0`, `null`, or an empty string usually destroys information needed to fix bad input.
 
-## 2. Tránh null trước khi gọi phương thức trên phần tử
+## 2. Guarding Against Null Before Calling Methods on Elements
 
-Với dữ liệu mà `null` và chuỗi trống được phép bỏ qua, thứ tự an toàn là **lọc null → chuẩn hóa → lọc rỗng → tiếp tục xử lý**.
+For data where `null` and blank strings may be skipped, the safe order is **filter null → normalize → filter empty → continue processing**.
 
-Tệp `NullFilterDemo.java` (mã độc lập, biên dịch được với Java 8):
+File `NullFilterDemo.java` (standalone, compiles with Java 8):
 
 ```java
 import java.util.Arrays;
@@ -43,64 +43,64 @@ public class NullFilterDemo {
 }
 ```
 
-Chạy với JDK có `javac` và `java`:
+Run with a JDK providing `javac` and `java`:
 
 ```bash
 javac -encoding UTF-8 NullFilterDemo.java
 java NullFilterDemo
 ```
 
-Kết quả:
+Result:
 
 ```text
 [Ana, Binh]
 ```
 
-- `Objects::nonNull` kiểm tra phần tử khác `null`; nó **không** sửa `null` thành chuỗi.
-- `String::trim` chỉ được gọi sau bước kiểm tra null. Với ứng dụng cần xử lý đầy đủ các kiểu khoảng trắng Unicode, phải định nghĩa chính sách chuẩn hóa phù hợp; `trim()` không nhận diện mọi khoảng trắng Unicode.
-- `filter(s -> !s.isEmpty())` đặt **sau** chuẩn hóa, vì `" "` trước `trim()` chưa phải chuỗi rỗng.
-- `Collectors.toList()` thu các giá trị thành danh sách; đừng dựa vào một kiểu danh sách hay khả năng chỉnh sửa cụ thể mà tài liệu collector không bảo đảm.
+- `Objects::nonNull` checks that an element is not `null`; it **does not** turn `null` into a string.
+- `String::trim` is only called after the null check. For applications that need to handle all Unicode whitespace characters, define an appropriate normalization policy; `trim()` does not recognize all Unicode whitespace.
+- `filter(s -> !s.isEmpty())` is placed **after** normalization, because `" "` before `trim()` is not yet an empty string.
+- `Collectors.toList()` gathers the values into a list; do not rely on a specific list implementation or mutability that the collector documentation does not guarantee.
 
-**Sai thứ tự:** `raw.stream().map(String::trim).filter(Objects::nonNull)` vẫn có thể ném `NullPointerException` tại `map`. Nếu chính **kết quả của mapper** có thể là null, khi đó có thể dùng `.map(...).filter(Objects::nonNull)`, với điều kiện mapper tự xử lý đầu vào null một cách an toàn.
+**Wrong order:** `raw.stream().map(String::trim).filter(Objects::nonNull)` can still throw `NullPointerException` at `map`. If the **mapper's return value itself** may be null, then `.map(...).filter(Objects::nonNull)` can be used, provided the mapper handles null input safely on its own.
 
-Nếu **bản thân danh sách** có thể null, kiểm tra nguồn trước:
+If the **list itself** might be null, check the source first:
 
 ```java
-// Chỉ dùng cách này khi hợp đồng nghiệp vụ coi nguồn null như danh sách rỗng.
+// Use this only when the business contract treats a null source as an empty list.
 java.util.stream.Stream<String> source =
     raw == null ? java.util.stream.Stream.empty() : raw.stream();
 ```
 
-Không âm thầm coi một nguồn đáng lẽ bắt buộc phải có là rỗng: trong trường hợp đó nên báo lỗi tại biên đầu vào.
+Do not silently treat a source that is supposed to be mandatory as empty: in that case, fail at the input boundary.
 
-## 3. Lỗi chuyển đổi nằm ở đâu trong pipeline?
+## 3. Where Do Conversion Errors Occur in the Pipeline?
 
-Ví dụ ngắn:
+Short example:
 
 ```java
-// Không an toàn khi dữ liệu từ bên ngoài chưa được kiểm tra.
+// Unsafe when external data has not been validated.
 List<Integer> numbers = Arrays.asList("12", "oops").stream()
     .map(Integer::parseInt)
     .collect(Collectors.toList());
 ```
 
-Đây là đoạn minh họa, cần các import `java.util.*` và `java.util.stream.*`. Khi terminal `collect` duyệt đến `"oops"`, `Integer.parseInt` ném `NumberFormatException` và lời gọi terminal không hoàn tất bình thường. Việc thêm `filter(Objects::nonNull)` **không** xử lý được chuỗi `"oops"` hay số vượt miền `int`.
+This is an illustrative snippet requiring `java.util.*` and `java.util.stream.*` imports. When the terminal `collect` reaches `"oops"`, `Integer.parseInt` throws `NumberFormatException` and the terminal call does not complete normally. Adding `filter(Objects::nonNull)` **does not** handle strings like `"oops"` or numbers exceeding the `int` range.
 
-`Integer.parseInt` diễn giải số nguyên thập phân có dấu tùy chọn. Nó không tự bỏ khoảng trắng: `" 12 "` cần chuẩn hóa trước khi parse. Ngoài văn bản không phải số, số nằm ngoài giới hạn `int` cũng gây `NumberFormatException`. Sau khi parse, giá trị như `-1` vẫn có thể hợp lệ về mặt kiểu nhưng không hợp lệ với quy tắc “ID từ 1 đến 1000”.
+`Integer.parseInt` interprets a decimal integer with an optional sign. It does not strip whitespace automatically: `" 12 "` must be normalized before parsing. Besides non-numeric text, numbers outside the `int` range also cause `NumberFormatException`. After parsing, a value like `-1` may be type-valid yet invalid under a rule such as "ID from 1 to 1000."
 
-Có ba chính sách xử lý, không nên trộn lẫn chúng một cách vô tình:
+There are three handling policies, which should not be mixed accidentally:
 
-| Chính sách | Hành vi | Phù hợp khi |
+| Policy | Behavior | Appropriate When |
 | --- | --- | --- |
-| **Fail fast** | Ngoại lệ hoặc kết quả thất bại chấm dứt thao tác; tầng gọi chịu trách nhiệm phản hồi | Dữ liệu phải chính xác tuyệt đối; sai một bản ghi khiến toàn lô không thể dùng |
-| **Skip invalid** | Biến đầu vào sai thành **0 phần tử đầu ra** | Dữ liệu không hợp lệ có thể bỏ qua theo yêu cầu rõ ràng; không bắt buộc thống kê lý do |
-| **Collect results** | Biến mỗi đầu vào thành một kết quả hợp lệ hoặc một lỗi có lý do | Import, đối soát, báo cáo chất lượng dữ liệu, phản hồi lỗi cho người dùng |
+| **Fail fast** | An exception or failure result terminates the operation; the caller is responsible for responding | Data must be strictly accurate; one bad record makes the whole batch unusable |
+| **Skip invalid** | Turns invalid input into **0 output elements** | Invalid data may be skipped under an explicit requirement; tracking failure reasons is not required |
+| **Collect results** | Turns each input into either a valid result or an error with a reason | Imports, reconciliation, data quality reports, user-facing error feedback |
 
-## 4. Bỏ qua phần tử không hợp lệ bằng flatMap
+## 4. Skipping Invalid Elements Using `flatMap`
 
-Nếu yêu cầu được phép bỏ dữ liệu sai, hãy đưa logic chuyển đổi vào một hàm chỉ trả về `Stream.of(value)` khi thành công và `Stream.empty()` khi thất bại. Sau đó `flatMap` ghép các stream con thành một luồng giá trị hợp lệ. Không cần cho `null` hay sentinel `0` chảy tới phần sau.
+If requirements allow discarding invalid data, put the conversion logic into a function that returns `Stream.of(value)` on success and `Stream.empty()` on failure. Then `flatMap` combines the sub-streams into a single stream of valid values. No `null` or sentinel `0` needs to flow downstream.
 
-Tệp `KeepOnlyValidDemo.java` (độc lập, Java 8):
+File `KeepOnlyValidDemo.java` (standalone, Java 8):
 
 ```java
 import java.util.Arrays;
@@ -146,15 +146,15 @@ java KeepOnlyValidDemo
 [12, 7]
 ```
 
-Một đầu vào tạo **một** phần tử khi thành công và **không** tạo phần tử khi thất bại. `flatMap` thích hợp vì số phần tử đầu ra có thể là 0 hoặc 1. Đây là lựa chọn có chủ đích: số bản ghi bị bỏ và lý do bị bỏ **không còn trong danh sách kết quả**. Nếu cần các thông tin đó, dùng cách ở mục 5.
+One input produces **one** element on success and **zero** elements on failure. `flatMap` fits because the output cardinality per element can be 0 or 1. This is a deliberate choice: the count of dropped records and the reasons for dropping them **are no longer in the result list**. If that information is needed, use the approach in Section 5.
 
-Có thể biểu diễn “có thể có một kết quả” bằng `Optional<Integer>` trong Java 8. Tuy nhiên, `Optional.ofNullable(input).map(Integer::parseInt)` **vẫn ném** `NumberFormatException` nếu chuỗi không chuyển được; `Optional` biểu diễn sự có/vắng mặt, không tự động bắt lỗi. Java 8 cũng chưa có `Optional.stream()`, vì vậy ví dụ dùng `Stream.of/empty` để giữ đúng mức API của module.
+You can represent "possibly having one result" with `Optional<Integer>` in Java 8. However, `Optional.ofNullable(input).map(Integer::parseInt)` **still throws** `NumberFormatException` if the string cannot be parsed; `Optional` represents presence or absence, not automatic exception handling. Java 8 also did not yet have `Optional.stream()`, so the example uses `Stream.of/empty` to stay within the module's API level.
 
-## 5. Giữ lại mọi lỗi thay vì âm thầm loại bản ghi
+## 5. Keeping Every Error Instead of Silently Dropping Records
 
-Khi nạp dữ liệu thật, bỏ qua hàng sai có thể dẫn tới thiếu dữ liệu mà không ai biết. Thiết kế rõ ràng hơn là **một đầu vào → một đối tượng kết quả**, mang giá trị hợp lệ hoặc lý do lỗi. Phần biến đổi không ghi vào danh sách lỗi dùng chung, nhờ vậy pipeline đơn giản, dễ kiểm thử và không có side effect trong `map`.
+When ingesting real data, dropping bad rows can lead to silent data loss. A clearer design is **one input → one result object**, carrying either a valid value or an error reason. The transformation does not write into a shared error list, keeping the pipeline simple, easy to test, and free of side effects inside `map`.
 
-Tệp `ParseAuditDemo.java` (độc lập, Java 8):
+File `ParseAuditDemo.java` (standalone, Java 8):
 
 ```java
 import java.util.Arrays;
@@ -211,12 +211,12 @@ public class ParseAuditDemo {
         List<String> inputs =
             Arrays.asList(" 12 ", null, "abc", "0", "1001", "7", "");
 
-        // Mỗi hàng đầu vào sinh một kết quả, kể cả khi lỗi.
+        // Each input row produces a result, even on error.
         List<ParseResult> checked = inputs.stream()
             .map(ParseAuditDemo::parseId)
             .collect(Collectors.toList());
 
-        // Chỉ lấy dữ liệu đã được xác nhận hợp lệ.
+        // Keep only confirmed valid data.
         List<Integer> accepted = checked.stream()
             .filter(ParseResult::isValid)
             .map(r -> r.value)
@@ -224,7 +224,7 @@ public class ParseAuditDemo {
 
         System.out.println("Accepted: " + accepted);
 
-        // Demo in lỗi; forEachOrdered giữ thứ tự gặp trong nguồn.
+        // Demo error printing; forEachOrdered preserves source encounter order.
         checked.stream()
             .filter(r -> !r.isValid())
             .forEachOrdered(r ->
@@ -247,85 +247,85 @@ Rejected [1001]: out of range 1..1000
 Rejected []: blank value
 ```
 
-Giải thích:
+Explanation:
 
-1. `parseId` kiểm tra null, chuẩn hóa chuỗi, bắt **riêng** `NumberFormatException`, rồi xác minh miền 1–1000.
-2. `map(ParseAuditDemo::parseId)` không bỏ phần tử. Dù hợp lệ hay không, mỗi đầu vào trở thành một `ParseResult`.
-3. Danh sách `checked` là một “ảnh chụp” kết quả để đọc lại cho nhiều mục đích; một `Stream` đã dùng terminal operation không được sử dụng lại, nhưng có thể tạo stream mới từ `checked`.
-4. `filter(ParseResult::isValid)` bảo đảm `r.value` có giá trị theo bất biến do `ParseResult` tạo ra. Nếu ứng dụng phức tạp, hãy đóng gói kết quả hợp lệ và lỗi bằng các kiểu riêng để ngăn trạng thái không nhất quán.
-5. `forEachOrdered` ở bước in giữ thứ tự với nguồn có encounter order. In là terminal side effect minh họa; quy trình nghiệp vụ nên ưu tiên trả về danh sách kết quả/lỗi để tầng gọi xử lý.
+1. `parseId` checks for null, normalizes the string, catches **specifically** `NumberFormatException`, and then verifies the 1–1000 range.
+2. `map(ParseAuditDemo::parseId)` does not drop any elements. Whether valid or not, each input becomes a `ParseResult`.
+3. The `checked` list is a "snapshot" of results to read back for multiple purposes; a `Stream` that has run a terminal operation cannot be reused, but new streams can be created from `checked`.
+4. `filter(ParseResult::isValid)` ensures `r.value` has a value under the invariant established by `ParseResult`. For complex applications, encapsulate valid and error results in separate types to prevent inconsistent states.
+5. `forEachOrdered` in the printing step preserves order for a source with encounter order. Printing is an illustrative terminal side effect; business workflows should prefer returning result/error lists for the calling layer to handle.
 
-Khi cần biết **dòng nguồn nào sai**, hãy giữ chỉ số từ trước khi biến đổi, ví dụ dùng `IntStream.range(0, inputs.size()).mapToObj(i -> ...)` để mang `i` cùng kết quả. Đừng chỉ lưu văn bản lỗi vì nhiều hàng có thể có cùng giá trị. Khi ghi log, tránh đưa dữ liệu cá nhân hoặc bí mật thô vào thông báo; mô tả lỗi có mã, vị trí và thông tin đủ để sửa.
+When you need to know **which source row failed**, preserve the index before transforming—for example using `IntStream.range(0, inputs.size()).mapToObj(i -> ...)` to carry `i` along with the result. Do not store only error text, because multiple rows may share the same value. When logging, avoid putting raw personal data or secrets into messages; describe errors with codes, positions, and enough information to fix them.
 
-## 6. Hợp đồng chuẩn hóa và validation phải được định nghĩa
+## 6. Normalization and Validation Contracts Must Be Defined
 
-Việc “chuyển được thành `int`” không đồng nghĩa “hợp lệ cho ứng dụng”. Với ví dụ ID trong khoảng 1–1000, ma trận sau thể hiện kỳ vọng:
+"Being convertible to `int`" is not the same as "being valid for the application." For the 1–1000 ID example, the following matrix shows expectations:
 
-| Đầu vào | Sau `trim()` | Kết quả |
+| Input | After `trim()` | Result |
 | --- | --- | --- |
-| `null` | Không chuẩn hóa | Thiếu giá trị |
-| `""` hoặc `" "` | `""` | Chuỗi rỗng |
-| `" 12 "` | `"12"` | Chấp nhận ID 12 |
-| `"abc"` hoặc `"10.5"` | Không phải số nguyên | Lỗi cú pháp |
-| `"2147483648"` | Vượt `Integer.MAX_VALUE` | Lỗi chuyển kiểu |
-| `"0"` hoặc `"-1"` | Parse thành công | Sai miền 1–1000 |
-| `"1001"` | Parse thành công | Sai miền 1–1000 |
-| `"7"` hoặc `"1000"` | Parse thành công | Hợp lệ |
-| `"+7"` hoặc `"0007"` | Parse thành công | Hợp lệ **nếu** hợp đồng cho phép dấu cộng/số 0 dẫn đầu |
+| `null` | Not normalized | Missing value |
+| `""` or `" "` | `""` | Empty string |
+| `" 12 "` | `"12"` | Accepted ID 12 |
+| `"abc"` or `"10.5"` | Not an integer | Syntax error |
+| `"2147483648"` | Exceeds `Integer.MAX_VALUE` | Type conversion error |
+| `"0"` or `"-1"` | Parsed successfully | Out of range 1–1000 |
+| `"1001"` | Parsed successfully | Out of range 1–1000 |
+| `"7"` or `"1000"` | Parsed successfully | Valid |
+| `"+7"` or `"0007"` | Parsed successfully | Valid **if** the contract allows plus signs / leading zeros |
 
-Nếu yêu cầu chỉ chấp nhận **chữ số ASCII, không dấu, không số 0 dẫn đầu**, cần kiểm tra cú pháp bổ sung *trước* khi parse, chẳng hạn bằng regex tương ứng với hợp đồng. `Integer.parseInt` không tự áp những quy tắc nghiệp vụ đó. Regex cũng **không** thay thế xử lý tràn `int`: một chuỗi toàn chữ số quá dài vẫn có thể gây `NumberFormatException`.
+If requirements only allow **ASCII digits, no sign, no leading zeros**, additional syntax checking must be done *before* parsing, such as with a regex matching the contract. `Integer.parseInt` does not enforce those business rules automatically. A regex also **does not** replace `int` overflow handling: a very long all-digit string can still cause `NumberFormatException`.
 
-Đối với số thập phân, ngày tháng hoặc tiền tệ, hãy dùng parser và kiểu dữ liệu phù hợp cho miền đó; không biến lỗi thành `0`, `Double.NaN` hay ngày mặc định nếu các giá trị ấy có thể bị hiểu là dữ liệu hợp lệ. Việc chuẩn hóa chữ hoa/thường, khoảng trắng, locale, dấu phân cách và timezone phải có quy tắc rõ ràng.
+For decimals, dates, or currency, use parsers and data types appropriate for that domain; do not turn errors into `0`, `Double.NaN`, or a default date if those values could be misinterpreted as valid data. Rules for case normalization, whitespace, locale, separators, and timezones must be explicitly defined.
 
-## 7. Những bẫy thường gặp khi kết hợp các toán tử Stream
+## 7. Common Traps When Combining Stream Operators
 
-| Cách làm có vấn đề | Vì sao sai | Hướng sửa |
+| Problematic Pattern | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| `map(String::trim).filter(Objects::nonNull)` | Dereference null **trước** khi lọc | Lọc null trước `map` |
-| `filter(Objects::nonNull).map(Integer::parseInt)` với dữ liệu thô | Chỉ loại null, không loại ký tự sai hoặc tràn số | Dùng hàm parse có chính sách lỗi |
-| `Optional.ofNullable(s).map(Integer::parseInt)` | `Optional.map` không xử lý ngoại lệ parse | Parse trong helper bắt ngoại lệ cụ thể và trả kết quả có nghĩa |
-| `map(parseOrNull).mapToInt(Integer::intValue)` | Unbox null gây lỗi | Dùng kết quả hợp lệ, lọc trước khi `mapToInt`, hoặc ánh xạ `IntStream` an toàn |
-| `orElse(0)` cho mọi trường hợp lỗi | Trộn “không có/không hợp lệ” với số 0 thật | Dùng `Optional`, kết quả phân loại hoặc lỗi riêng |
-| `catch (Exception e) { return null; }` | Che lỗi lập trình/hạ tầng thành lỗi dữ liệu | Bắt ngoại lệ cụ thể; để lỗi bất thường nổi lên |
-| `peek(list::add)` để ghi lỗi dùng chung | Side effect khó dự đoán, đặc biệt với parallel/short-circuit | `map` thành đối tượng kết quả rồi `collect` |
-| Xem `null` là an toàn trong mọi terminal/collector | Một số API không chấp nhận null; `findFirst`/`findAny` có thể ném NPE nếu phần tử chọn là null | Chuẩn hóa/lọc hoặc dùng kiểu kết quả trước terminal |
-| Dùng `parallelStream()` để xử lý/log lỗi theo thứ tự | Thứ tự chạy và side effect có thể thay đổi; lỗi trong nhánh song song khó truy vết | Ưu tiên hàm chuyển đổi thuần, kết quả có vị trí; song song khi đã chứng minh an toàn |
+| `map(String::trim).filter(Objects::nonNull)` | Dereferences null **before** filtering | Filter null before `map` |
+| `filter(Objects::nonNull).map(Integer::parseInt)` on raw data | Only removes null, not invalid characters or numeric overflow | Use a parse function with an explicit error policy |
+| `Optional.ofNullable(s).map(Integer::parseInt)` | `Optional.map` does not handle parse exceptions | Parse inside a helper that catches specific exceptions and returns a meaningful result |
+| `map(parseOrNull).mapToInt(Integer::intValue)` | Unboxing null throws an error | Use valid results, filter before `mapToInt`, or map safely to `IntStream` |
+| `orElse(0)` for all error cases | Mixes "missing/invalid" with a real 0 | Use `Optional`, a classified result, or an explicit error |
+| `catch (Exception e) { return null; }` | Masks programming/infrastructure bugs as data errors | Catch specific exceptions; let unexpected errors surface |
+| `peek(list::add)` to record shared errors | Unpredictable side effects, especially with parallel/short-circuiting | `map` to a result object and then `collect` |
+| Assuming `null` is safe in every terminal/collector | Some APIs reject null; `findFirst`/`findAny` can throw NPE if the chosen element is null | Normalize/filter or use a result type before the terminal |
+| Using `parallelStream()` to process/log errors in order | Execution order and side effects can vary; errors in parallel branches are harder to trace | Prefer pure transformation functions and indexed results; parallelize only when proven safe |
 
-Không nên dựa vào việc `collect(Collectors.toList())` có thể lưu null trong một số tình huống để suy luận rằng mọi collector đều chấp nhận null. Ví dụ, việc tạo bản đồ với `Collectors.toMap` còn có ràng buộc về khóa trùng; null trong đầu ra collector cũng cần được kiểm tra theo đúng API. Ưu tiên giữ pipeline với các giá trị có hợp đồng rõ ràng.
+Do not infer from `collect(Collectors.toList())` being able to hold `null` in some cases that all collectors accept `null`. For example, building a map with `Collectors.toMap` also has constraints on duplicate keys; null handling in collector outputs must be checked against the specific API. Prefer keeping pipelines working on values with clear contracts.
 
-**Lưu ý về lazy/short-circuit:** một pipeline kết thúc bằng `findFirst`, `anyMatch` hay `limit` có thể không duyệt mọi phần tử, nên không thể dùng nó làm phép kiểm tra **tất cả** lỗi đầu vào. Muốn tổng hợp lỗi của toàn lô, duyệt hết nguồn bằng một terminal phù hợp và lưu kết quả. Ngoại lệ ném ra giữa lúc duyệt không tự trở thành “một hàng lỗi” để Stream tiếp tục.
+**Note on laziness/short-circuiting:** a pipeline ending with `findFirst`, `anyMatch`, or `limit` may not traverse every element, so it cannot be used to validate **all** input errors. To aggregate errors across an entire batch, traverse the full source with an appropriate terminal and store the results. An exception thrown mid-traversal does not automatically turn into "an error row" allowing the Stream to continue.
 
-## 8. Cách chọn chiến lược trong ứng dụng
+## 8. Choosing a Strategy in an Application
 
-- **Dữ liệu nội bộ đã được bảo đảm sạch:** phép `map` thông thường có thể là đủ, nhưng bất biến dữ liệu phải rõ ràng và được kiểm thử.
-- **Dữ liệu bên ngoài, cho phép bỏ qua:** helper trả `Stream.empty()/Stream.of(value)` hoặc một kiểu `Optional` rồi `flatMap`; đo số hàng bỏ nếu nghiệp vụ cần.
-- **Nhập liệu hàng loạt hoặc cần phản hồi người dùng:** biến từng hàng thành kết quả hợp lệ/lỗi, giữ vị trí và lý do; xử lý danh sách kết quả ở tầng điều phối.
-- **Một hàng sai phải chặn toàn lô:** parse/validate và để lỗi có ngữ cảnh đi tới tầng quản lý giao dịch; không âm thầm đổi lỗi thành dữ liệu mặc định.
+- **Internal data already guaranteed clean:** a regular `map` may suffice, but data invariants must be clear and tested.
+- **External data, skipping allowed:** a helper returning `Stream.empty()/Stream.of(value)` or an `Optional` followed by `flatMap`; measure dropped row counts if required by business logic.
+- **Batch imports or user feedback required:** turn each row into a valid/error result keeping position and reason; handle the result list at the orchestration layer.
+- **One bad row must abort the whole batch:** parse/validate and let contextual errors propagate to the transaction management layer; do not silently replace errors with default data.
 
-Đặt ranh giới trách nhiệm rõ: *parser* giải thích cú pháp, *validator* kiểm tra quy tắc miền, *pipeline* quyết định lọc/biến đổi/thu gom, còn tầng ứng dụng quyết định trả lỗi, tiếp tục hay rollback. Điều này giữ cho các hàm trong `map` dễ kiểm thử và tái sử dụng.
+Establish clear boundaries of responsibility: the *parser* interprets syntax, the *validator* checks domain rules, the *pipeline* handles filtering/transformation/collection, and the application layer decides whether to return errors, continue, or roll back. This keeps functions inside `map` easy to test and reuse.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Vì sao `filter(Objects::nonNull)` không giải quyết được đầu vào `"oops"` khi dùng `Integer.parseInt`?  
-**Đáp án:** `"oops"` không null, nhưng không thể parse thành `int`.
+**Question 1.** Why does `filter(Objects::nonNull)` not solve the input `"oops"` when using `Integer.parseInt`?  
+**Answer:** `"oops"` is not null, yet it cannot be parsed into an `int`.
 
-**Câu 2.** Vì sao nên phân biệt `"0"` với `"abc"` trong ví dụ ID 1–1000?  
-**Đáp án:** `"0"` parse thành công nhưng sai quy tắc miền; `"abc"` sai cú pháp.
+**Question 2.** Why should `"0"` be distinguished from `"abc"` in the ID 1–1000 example?  
+**Answer:** `"0"` parses successfully but violates the range rule; `"abc"` has a syntax error.
 
-**Câu 3.** Khi nào dùng `flatMap` trả `Stream.empty()`?  
-**Đáp án:** Khi hợp đồng cho phép biến đầu vào không hợp lệ thành **không có** phần tử đầu ra, và không cần giữ chi tiết lỗi trong kết quả đó.
+**Question 3.** When should `flatMap` return `Stream.empty()`?  
+**Answer:** When the contract allows turning an invalid input into **no** output element, and error details do not need to be retained in that result.
 
-**Câu 4.** Làm thế nào giữ đủ thông tin để báo từng dòng import sai?  
-**Đáp án:** `map` từng hàng thành kết quả có giá trị hoặc lỗi, giữ chỉ số hàng, rồi `collect` toàn bộ kết quả; chỉ sau đó phân loại thành công/thất bại.
+**Question 4.** How can you retain enough information to report every invalid import row?  
+**Answer:** `map` each row into a result holding a value or error, preserve the row index, and `collect` all results; only afterward separate successes from failures.
 
-**Câu 5.** Vì sao `map(...).findFirst()` không thích hợp để “kiểm tra hết dữ liệu”?  
-**Đáp án:** `findFirst` là terminal short-circuit, có thể dừng ngay khi tìm được phần tử đầu tiên.
+**Question 5.** Why is `map(...).findFirst()` unsuitable for "validating all data"?  
+**Answer:** `findFirst` is a short-circuiting terminal operation that can stop as soon as it finds the first element.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 8 — Stream API](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html): `filter`, `map`, `flatMap`, `findFirst`, `forEachOrdered`.
-- [Java SE 8 — package java.util.stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html): pipeline, lazy evaluation, terminal operation và quy tắc side effect.
-- [Java SE 8 — Integer](https://docs.oracle.com/javase/8/docs/api/java/lang/Integer.html): `parseInt` và `NumberFormatException`.
-- [Java SE 8 — Optional](https://docs.oracle.com/javase/8/docs/api/java/util/Optional.html): biểu diễn giá trị có thể vắng mặt; không thay thế quản lý ngoại lệ.
+- [Java SE 8 — package java.util.stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html): pipeline, lazy evaluation, terminal operations, and side-effect rules.
+- [Java SE 8 — Integer](https://docs.oracle.com/javase/8/docs/api/java/lang/Integer.html): `parseInt` and `NumberFormatException`.
+- [Java SE 8 — Optional](https://docs.oracle.com/javase/8/docs/api/java/util/Optional.html): representing possibly absent values; not a substitute for exception handling.
 
-**Điểm cần nhớ:** bảo vệ null **trước dereference**, tách **chuyển kiểu** khỏi **validation**, và chọn có chủ đích giữa **dừng**, **bỏ qua**, hoặc **trả kết quả kèm lỗi**.
+**Key takeaway:** guard against null **before dereferencing**, separate **type conversion** from **validation**, and choose deliberately between **failing**, **skipping**, or **returning results with errors**.

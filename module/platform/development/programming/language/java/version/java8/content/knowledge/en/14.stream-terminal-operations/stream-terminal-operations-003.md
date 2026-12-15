@@ -1,26 +1,26 @@
-# Stream.toArray() và kiểu mảng kết quả (Java 8+)
+# Stream.toArray() and Result Array Types (Java 8+)
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Objectives and Use Cases
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao **Stream<T>.toArray()** trả về **Object[]**, dù các phần tử trong stream đều là String, Integer hay kiểu đối tượng cụ thể khác.
-- Dùng **toArray(String[]::new)** hoặc một array constructor tương ứng để nhận mảng tham chiếu đúng kiểu; phân biệt kiểu ở thời điểm biên dịch và kiểu thật của mảng khi chạy.
-- Chọn **IntStream/LongStream/DoubleStream.toArray()** khi cần mảng nguyên thủy **int[]/long[]/double[]** để tránh boxing không cần thiết.
-- Nhận biết các lỗi thường gặp về ép kiểu, phần tử không tương thích, stream đã tiêu thụ, thứ tự, tính hữu hạn và bộ nhớ.
+- Explain why **Stream<T>.toArray()** returns **Object[]**, even when all elements in the stream are String, Integer, or another concrete object type.
+- Use **toArray(String[]::new)** or an equivalent array constructor to obtain a properly typed reference array; distinguish compile-time type from the array's runtime type.
+- Choose **IntStream/LongStream/DoubleStream.toArray()** when primitive arrays **int[]/long[]/double[]** are needed to avoid unnecessary boxing.
+- Recognize common errors involving casting, incompatible elements, consumed streams, ordering, finiteness, and memory.
 
-**toArray** là một *terminal operation* (phép toán kết thúc): nó kích hoạt việc xử lý pipeline, lấy toàn bộ các phần tử sau các bước lọc/biến đổi và tạo mảng kết quả. Nó hữu ích khi API nhận mảng, khi cần truy cập theo chỉ số, khi kích thước cố định là phù hợp hoặc khi phải giao tiếp với thư viện yêu cầu một kiểu mảng cụ thể. Các API dưới đây xuất hiện từ Java 8 và vẫn phù hợp với Java hiện đại.
+**toArray** is a *terminal operation*: it triggers pipeline processing, collects all elements after filtering/transformation stages, and creates the resulting array. It is useful when an API accepts an array, when indexed access is required, when a fixed size is appropriate, or when interfacing with a library requiring a specific array type. The APIs below have existed since Java 8 and remain applicable in modern Java.
 
-## 2. Bốn dạng toArray cần phân biệt
+## 2. Four Forms of toArray to Distinguish
 
-| Nguồn stream | Lời gọi | Kiểu trả về ở Java | Kiểu phần tử của mảng lúc chạy |
+| Stream source | Call | Java return type | Runtime element type of array |
 | --- | --- | --- | --- |
 | Stream<T> | toArray() | Object[] | Object |
-| Stream<T> | toArray(IntFunction<A[]> generator) | A[] | Kiểu mảng do generator tạo, ví dụ String[] hoặc Number[] |
+| Stream<T> | toArray(IntFunction<A[]> generator) | A[] | Array type created by generator, e.g., String[] or Number[] |
 | IntStream | toArray() | int[] | int |
 | LongStream / DoubleStream | toArray() | long[] / double[] | long / double |
 
-Ví dụ nhanh:
+Quick example:
 
 ~~~java
 Object[] objects = Stream.of("An", "Binh").toArray();
@@ -30,27 +30,27 @@ long[] longs = java.util.stream.LongStream.of(1L, 2L).toArray();
 double[] doubles = java.util.stream.DoubleStream.of(1.5, 2.5).toArray();
 ~~~
 
-**Mấu chốt:** Kiểu tổng quát **Stream<String>** mô tả phần tử trong pipeline, không biến kết quả của phiên bản **toArray()** không tham số thành String[]. Muốn String[] thực sự, hãy truyền hàm tạo mảng.
+**Key point:** The generic type **Stream<String>** describes elements inside the pipeline; it does not turn the return type of the no-arg **toArray()** into String[]. If you actually want String[], pass an array generator function.
 
-## 3. Cơ chế hoạt động của terminal operation
+## 3. How the Terminal Operation Works
 
-Một pipeline có thể gồm nguồn dữ liệu, các bước trung gian như **filter**, **map**, **sorted**, và bước cuối **toArray**:
+A pipeline may consist of a data source, intermediate stages such as **filter**, **map**, **sorted**, and the terminal stage **toArray**:
 
 ~~~text
-Danh sách / mảng / nguồn Stream
+List / array / Stream source
         -> filter(...) -> map(...) -> toArray(...)
                                           |
                                           v
-                               Mảng chứa kết quả đã xử lý
+                               Array holding processed results
 ~~~
 
-Các bước trung gian thông thường được đánh giá theo nhu cầu (*lazy*). Khi gọi **toArray**, Java duyệt các phần tử cần thiết để xây dựng mảng; kết quả được vật hóa vào bộ nhớ, khác với một Stream còn có thể xử lý từng phần tử. Với nguồn có encounter order xác định, mảng phản ánh thứ tự đó, sau khi áp dụng các phép trung gian.
+Normal intermediate steps are evaluated on demand (*lazy*). When **toArray** is called, Java traverses the required elements to construct the array; the result is materialized in memory, unlike a Stream that can still process elements one by one. For a source with a defined encounter order, the array reflects that order after intermediate operations are applied.
 
-Sau phép toán kết thúc, **không được tái sử dụng cùng đối tượng Stream**. Nếu cần cả Object[] và String[] từ một List, hãy gọi **list.stream()** hai lần để tạo hai pipeline riêng. Không có giả định rằng có thể gọi **toArray** hai lần trên một stream đã dùng.
+After a terminal operation, **the same Stream object must not be reused**. If you need both Object[] and String[] from a List, call **list.stream()** twice to build two separate pipelines. Never assume you can call **toArray** twice on a used stream.
 
-## 4. Ví dụ đầy đủ, chạy được bằng Java 17+
+## 4. Complete Example, Runnable on Java 17+
 
-Tạo tệp **StreamToArrayDemo.java**:
+Create the file **StreamToArrayDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -101,14 +101,14 @@ public class StreamToArrayDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac StreamToArrayDemo.java
 java StreamToArrayDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 Object[]: [Binh, Bao]
@@ -122,49 +122,49 @@ empty length: 0
 parallel: [A, B, C]
 ~~~
 
-Đoạn ví dụ sử dụng các Stream API có từ Java 8 nên cũng có thể chạy trên JDK 8. Việc ghi Java 17+ ở đây phản ánh môi trường thực hành hiện đại; API đang học không phụ thuộc tính năng cũ đã bị loại bỏ.
+This example uses Stream APIs available since Java 8 and can also run on JDK 8. Mentioning Java 17+ here reflects a modern practice environment; the APIs being learned do not depend on removed legacy features.
 
-Phân tích:
+Analysis:
 
-1. **objects** có kiểu Object[] ở cả compile time và runtime. Các phần tử bên trong vẫn là String, nhưng kiểu mảng thực tế là Object[].
-2. **strings** có kiểu String[] ở cả compile time và runtime vì **String[]::new** tạo ra mảng String.
-3. **upper** chứng minh lambda **size -> new String[size]** tương đương array constructor reference **String[]::new** cho mục đích này.
-4. **squares** là **int[]** nhờ pipeline nguyên thủy **IntStream**; **boxed** là **Integer[]**, chứa object wrapper.
-5. **empty** trả về mảng String[] dài 0. **parallel** vẫn có thứ tự A, B, C do Stream.of có encounter order; việc xử lý có thể diễn ra trên nhiều luồng nhưng kết quả của toArray với nguồn có thứ tự phải giữ thứ tự đó.
+1. **objects** has type Object[] at both compile time and runtime. The elements inside are still String, but the actual array type is Object[].
+2. **strings** has type String[] at both compile time and runtime because **String[]::new** constructs a String array.
+3. **upper** demonstrates that the lambda **size -> new String[size]** is equivalent to the array constructor reference **String[]::new** for this purpose.
+4. **squares** is an **int[]** thanks to the primitive **IntStream** pipeline; **boxed** is an **Integer[]**, containing wrapper objects.
+5. **empty** returns a String[] of length 0. **parallel** still maintains the order A, B, C because Stream.of has an encounter order; processing may occur on multiple threads, but the result of toArray on an ordered source must preserve that order.
 
-## 5. Vì sao toArray() không tham số trả về Object[]?
+## 5. Why Does No-Arg toArray() Return Object[]?
 
-Chữ **T** của **Stream<T>** là tham số generic. Generic của Java dùng *type erasure*; thư viện không thể tự suy ra một kiểu mảng runtime cụ thể chỉ dựa vào chữ T cho phiên bản không tham số. Hợp đồng API vì thế quy định rõ **Object[] toArray()** và mảng kết quả có thành phần runtime là Object.
+The **T** in **Stream<T>** is a generic type parameter. Java generics use *type erasure*; the library cannot automatically infer a concrete runtime array type from T alone for the no-arg overload. The API contract therefore specifies **Object[] toArray()**, and the resulting array has runtime component type Object.
 
 ~~~java
-Object[] a = Stream.of("x", "y").toArray(); // Đúng
-// String[] b = Stream.of("x", "y").toArray(); // Không biên dịch
+Object[] a = Stream.of("x", "y").toArray(); // Valid
+// String[] b = Stream.of("x", "y").toArray(); // Does not compile
 ~~~
 
-Không sửa lỗi bằng cách ép kiểu trực tiếp:
+Do not fix this error with a direct cast:
 
 ~~~java
-// Có thể biên dịch nhưng sẽ ném ClassCastException khi chạy:
+// Compiles, but throws ClassCastException at runtime:
 String[] wrong = (String[]) Stream.of("x", "y").toArray();
 ~~~
 
-Giải thích: **Object[]** chứa các đối tượng String không đồng nghĩa bản thân object mảng đó là **String[]**. Java kiểm tra kiểu runtime của mảng khi ép kiểu. Muốn kết quả typed, tạo đúng mảng ngay từ đầu:
+Explanation: an **Object[]** containing String instances does not mean the array object itself is a **String[]**. Java checks the runtime type of the array when casting. For a typed result, create the right array from the start:
 
 ~~~java
 String[] correct = Stream.of("x", "y").toArray(String[]::new);
 ~~~
 
-Nếu đã có Object[] và cần sao chép các phần tử tương thích sang String[], bạn có thể dùng **Arrays.copyOf(objects, objects.length, String[].class)**; tuy nhiên với pipeline mới, **toArray(String[]::new)** đơn giản và rõ nghĩa hơn.
+If you already have an Object[] and need to copy compatible elements into a String[], you can use **Arrays.copyOf(objects, objects.length, String[].class)**; however, for a new pipeline, **toArray(String[]::new)** is simpler and clearer.
 
-## 6. Generator: kiểu, kích thước và trách nhiệm của hàm tạo mảng
+## 6. Generator: Type, Size, and Responsibility of the Array Constructor
 
-Chữ ký của phiên bản typed:
+Signature of the typed overload:
 
 ~~~java
 <A> A[] toArray(java.util.function.IntFunction<A[]> generator)
 ~~~
 
-**IntFunction<A[]>** là hàm nhận một giá trị **int** chỉ kích thước mảng được yêu cầu và trả về mảng **A[]** có kích thước đó. Cách viết thông dụng:
+**IntFunction<A[]>** is a function that takes an **int** representing the requested array length and returns an array **A[]** of that length. Common ways to write it:
 
 ~~~java
 String[] first = Stream.of("a", "b").toArray(String[]::new);
@@ -172,9 +172,9 @@ String[] second = Stream.of("a", "b")
         .toArray(length -> new String[length]);
 ~~~
 
-Hai dòng trên có cùng kiểu và nội dung kết quả. **String[]::new** ngắn gọn, thể hiện rõ kiểu runtime của mảng, và thường là lựa chọn ưu tiên.
+Both lines produce the same result type and contents. **String[]::new** is concise, clearly states the array's runtime type, and is usually preferred.
 
-Kiểu **A** không bắt buộc viết giống hệt chữ **T** trong **Stream<T>**, miễn mọi phần tử thực tế gán được vào mảng do generator tạo:
+Type **A** does not have to be written identically to **T** in **Stream<T>**, as long as every actual element is assignable to the array created by the generator:
 
 ~~~java
 CharSequence[] texts = Stream.of("a", "b")
@@ -184,15 +184,15 @@ Number[] numbers = Stream.of(10, 20, 30)
         .toArray(Number[]::new);
 ~~~
 
-- Stream<String> có thể tạo **CharSequence[]** vì String thực hiện giao diện CharSequence.
-- Stream<Integer> có thể tạo **Number[]** vì Integer kế thừa Number.
-- Khả năng gán tương thích áp dụng cho từng phần tử ở runtime, không phải phép chuyển đổi nội dung tự động: không thể yêu cầu **String[]** để Java tự biến số nguyên thành chuỗi.
+- Stream<String> can produce **CharSequence[]** because String implements the CharSequence interface.
+- Stream<Integer> can produce **Number[]** because Integer extends Number.
+- Assignment compatibility applies per element at runtime, not automatic content conversion: you cannot request **String[]** expecting Java to convert integers to strings automatically.
 
-**Lưu ý về cách gọi generator:** Trong quá trình thực thi phân đoạn hoặc phải cấp phát thêm, hệ thống có thể gọi generator nhiều lần với các kích thước khác nhau. Vì vậy, generator nên là hàm đơn giản, tạo một mảng mới đúng loại và đúng độ dài; không dựa vào việc nó chỉ chạy đúng một lần, không dùng side effect để đếm phần tử và không trả về một mảng dùng chung.
+**Note on generator invocations:** During partitioned execution or resizing, the runtime may invoke the generator multiple times with different sizes. Therefore, the generator should be a simple function creating a fresh array of the right type and exact requested length; do not rely on it running only once, do not use side effects to count elements, and do not return a shared array.
 
-## 7. Mảng nguyên thủy và tránh boxing không cần thiết
+## 7. Primitive Arrays and Avoiding Unnecessary Boxing
 
-Khi dữ liệu là số nguyên thủy, ưu tiên dùng đúng specialized stream:
+When data consists of primitive numbers, prefer the corresponding specialized stream:
 
 ~~~java
 int[] scores = IntStream.of(7, 8, 9)
@@ -206,16 +206,16 @@ double[] averages = java.util.stream.DoubleStream.of(2.0, 3.5)
         .toArray(); // double[]
 ~~~
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Pipeline | Kết quả | Đặc điểm |
+| Pipeline | Result | Characteristics |
 | --- | --- | --- |
-| IntStream.of(1, 2).toArray() | int[] | Phần tử nguyên thủy |
-| IntStream.of(1, 2).boxed().toArray(Integer[]::new) | Integer[] | Đóng hộp mỗi int thành Integer |
-| Stream.of(1, 2).toArray() | Object[] | Pipeline tham chiếu, mảng Object |
-| Stream.of(1, 2).toArray(Integer[]::new) | Integer[] | Pipeline tham chiếu, kiểu mảng rõ ràng |
+| IntStream.of(1, 2).toArray() | int[] | Primitive elements |
+| IntStream.of(1, 2).boxed().toArray(Integer[]::new) | Integer[] | Boxes each int into Integer |
+| Stream.of(1, 2).toArray() | Object[] | Reference pipeline, Object array |
+| Stream.of(1, 2).toArray(Integer[]::new) | Integer[] | Reference pipeline, explicit array type |
 
-Không thể đổi **Integer[]** sang **int[]** chỉ bằng ép kiểu; đây là hai kiểu mảng khác nhau. Nếu đang có **Stream<Integer>** và muốn **int[]**, chuyển sang **IntStream** bằng **mapToInt**:
+You cannot convert **Integer[]** to **int[]** simply by casting; they are two different array types. If you have a **Stream<Integer>** and want an **int[]**, convert to **IntStream** using **mapToInt**:
 
 ~~~java
 List<Integer> values = Arrays.asList(3, 5, 8);
@@ -224,21 +224,21 @@ int[] primitive = values.stream()
         .toArray();
 ~~~
 
-Cách này giúp tránh mảng wrapper không cần thiết. **mapToInt(Integer::intValue)** sẽ ném NullPointerException nếu một phần tử Integer bằng null; nếu nguồn có thể chứa null, cần xác định quy tắc loại bỏ hoặc thay thế trước.
+This avoids creating an unnecessary wrapper array. **mapToInt(Integer::intValue)** will throw NullPointerException if any Integer element is null; if the source may contain nulls, define a rule to filter or replace them beforehand.
 
-## 8. Những trường hợp lỗi phải nhận diện
+## 8. Error Cases You Must Recognize
 
-### 8.1. Yêu cầu kiểu mảng không chứa được mọi phần tử
+### 8.1. Requesting an Array Type That Cannot Hold Every Element
 
 ~~~java
-// Ví dụ cố ý gây lỗi runtime:
+// Deliberate runtime error example:
 Object[] source = {"a", 123};
 String[] invalid = Arrays.stream(source).toArray(String[]::new);
 ~~~
 
-**Kết quả:** ném **ArrayStoreException** vì Integer không gán được vào phần tử của String[]. Trong phiên bản typed, generics không phải là bảo đảm tự động chuyển đổi dữ liệu sang kiểu A. Muốn String[], hãy map dữ liệu trước một cách có chủ đích, chẳng hạn **map(String::valueOf)**, nếu yêu cầu nghiệp vụ là biểu diễn mọi giá trị dưới dạng chuỗi.
+**Result:** throws **ArrayStoreException** because Integer cannot be stored into an element of String[]. In the typed overload, generics do not guarantee automatic data conversion to type A. If you want String[], map the data deliberately beforehand, such as **map(String::valueOf)**, when business logic calls for representing all values as strings.
 
-### 8.2. Nhầm toArray của Stream với toArray của Collection
+### 8.2. Confusing Stream.toArray with Collection.toArray
 
 ~~~java
 List<String> values = Arrays.asList("a", "b");
@@ -246,34 +246,34 @@ String[] fromList = values.toArray(new String[0]); // Collection API
 String[] fromStream = values.stream().toArray(String[]::new); // Stream API
 ~~~
 
-**List.toArray(T[] a)** và **Stream.toArray(IntFunction<A[]> generator)** là hai overload thuộc hai API khác nhau. Trên Stream, tham số phải là hàm tạo mảng; viết **stream.toArray(new String[0])** sẽ không biên dịch. Khi muốn dùng cú pháp giống nhau ở ví dụ, phải nhìn đúng kiểu biến và chữ ký phương thức.
+**List.toArray(T[] a)** and **Stream.toArray(IntFunction<A[]> generator)** are two overloads from two different APIs. On Stream, the argument must be an array generator function; writing **stream.toArray(new String[0])** will not compile. When trying to write similar syntax, pay attention to the variable type and method signature.
 
-### 8.3. Cố dùng lại stream đã kết thúc
+### 8.3. Trying to Reuse a Terminated Stream
 
 ~~~java
 Stream<String> once = Stream.of("a", "b");
 String[] first = once.toArray(String[]::new);
-// Object[] second = once.toArray(); // Sai: stream đã tiêu thụ
+// Object[] second = once.toArray(); // Wrong: stream already consumed
 ~~~
 
-Một stream được thiết kế để xử lý một lần. Hãy tạo stream mới từ nguồn khi cần thao tác tiếp. Một số implementation phát hiện tái sử dụng và ném **IllegalStateException**; không dựa vào khả năng phát hiện này như cơ chế quản lý luồng.
+A stream is designed for single-use processing. Create a new stream from the source when another operation is needed. Some implementations detect reuse and throw **IllegalStateException**; do not rely on that detection as a control-flow mechanism.
 
-### 8.4. Mong chờ mảng luôn có phần tử hoặc không có null
+### 8.4. Assuming the Array Always Has Elements or Contains No Nulls
 
 ~~~java
 String[] noMatches = Stream.of("a", "b")
         .filter(s -> s.startsWith("z"))
-        .toArray(String[]::new); // Mảng dài 0
+        .toArray(String[]::new); // Length-0 array
 
 String[] nullable = Stream.of("a", null, "b")
-        .toArray(String[]::new); // Giữ phần tử null
+        .toArray(String[]::new); // Preserves null element
 ~~~
 
-**toArray** không tự loại null, không tự bỏ phần tử trùng lặp, cũng không tự sắp xếp. Các thay đổi đó phải được biểu diễn qua **filter**, **distinct**, **sorted**... trước terminal operation nếu thực sự cần.
+**toArray** does not automatically strip nulls, remove duplicates, or sort elements. Those transformations must be expressed via **filter**, **distinct**, **sorted**, etc., before the terminal operation if actually needed.
 
-## 9. Thứ tự dữ liệu và parallel stream
+## 9. Data Ordering and Parallel Streams
 
-**Encounter order** là thứ tự mà nguồn và pipeline định nghĩa; ví dụ **List**, mảng và **Stream.of** là các nguồn có thứ tự. Đối với stream có encounter order, **toArray** trả phần tử theo thứ tự đó, kể cả khi pipeline dùng **parallel()**:
+**Encounter order** is the order defined by the source and pipeline; for example, **List**, arrays, and **Stream.of** are ordered sources. For a stream with an encounter order, **toArray** returns elements in that order, even when the pipeline uses **parallel()**:
 
 ~~~java
 String[] ordered = Stream.of("a", "b", "c", "d")
@@ -283,20 +283,20 @@ String[] ordered = Stream.of("a", "b", "c", "d")
 // ["a", "c", "d"]
 ~~~
 
-Đừng nhầm thứ tự của **toArray** với thứ tự thực thi của từng thao tác: khi xử lý song song, các lambda có thể chạy trên các thread khác nhau, không theo thứ tự dễ quan sát. Không đặt logic phụ thuộc thứ tự side effect trong **map**, **filter** hoặc generator.
+Do not confuse the output order of **toArray** with the execution order of individual operations: during parallel execution, lambdas may run on different threads in an unpredictable order. Do not put logic relying on side-effect ordering inside **map**, **filter**, or the generator.
 
-Một nguồn không có encounter order, chẳng hạn một số Set, hoặc pipeline chủ động gọi **unordered()**, không đảm bảo thứ tự phần tử trong mảng. Nếu cần thứ tự cụ thể, xác định tiêu chí và sử dụng **sorted(comparator)**, hoặc giữ nguồn vốn có thứ tự. Tránh phụ thuộc vào thứ tự tình cờ khi chạy thử.
+A source without encounter order, such as certain Sets, or a pipeline that explicitly calls **unordered()**, does not guarantee element order in the array. If a specific order is required, define criteria and use **sorted(comparator)**, or keep an inherently ordered source. Avoid relying on accidental order observed in test runs.
 
-Parallel stream không mặc nhiên nhanh hơn; hiệu quả phụ thuộc kích thước dữ liệu, chi phí xử lý, chi phí phân chia/gộp và môi trường. Chỉ dùng song song khi đã có lý do hoặc đo đạc phù hợp; **toArray** vẫn cần lưu toàn bộ kết quả cuối cùng.
+Parallel streams are not automatically faster; efficiency depends on data size, processing cost, splitting/merging overhead, and environment. Use parallelism only with sound reason or proper measurement; **toArray** still needs to store the entire final result.
 
-## 10. Kích thước, bộ nhớ và nguồn vô hạn
+## 10. Size, Memory, and Infinite Sources
 
-- Mảng kết quả có **length** bằng số phần tử thực sự đi qua toàn bộ các phép trung gian, không nhất thiết bằng kích thước nguồn. Ví dụ filter có thể loại nhiều phần tử.
-- Mảng có kích thước cố định sau khi được tạo. Nếu cần thêm/xóa phần tử linh hoạt, **List** thường phù hợp hơn; nếu cần mảng thì **toArray** là đích đến trực tiếp.
-- **toArray** lưu toàn bộ kết quả vào bộ nhớ, tốn lượng bộ nhớ theo số phần tử; các mảng trung gian, boxing hoặc việc tính kích thước có thể tạo thêm chi phí. Đừng gọi nó trên tập dữ liệu quá lớn chỉ để xử lý lần lượt từng phần tử.
-- Với stream vô hạn hoặc không kết thúc, terminal operation **toArray** không thể hoàn thành bình thường; giới hạn dữ liệu trước bằng **limit(n)** hoặc thiết kế nguồn hữu hạn.
+- The resulting array's **length** equals the number of elements that actually pass through all intermediate stages, not necessarily the source size. For instance, filter may drop many elements.
+- An array has a fixed size once created. If flexible additions/removals are needed, **List** is usually more suitable; if an array is required, **toArray** is the direct destination.
+- **toArray** stores the entire result in memory, consuming memory proportional to the element count; intermediate arrays, boxing, or sizing can add extra overhead. Do not call it on huge datasets merely to process elements one by one.
+- On an infinite or non-terminating stream, the terminal operation **toArray** cannot finish normally; bound the data beforehand with **limit(n)** or design a finite source.
 
-Ví dụ có giới hạn:
+Bounded example:
 
 ~~~java
 int[] firstFive = IntStream.iterate(1, n -> n + 1)
@@ -304,13 +304,13 @@ int[] firstFive = IntStream.iterate(1, n -> n + 1)
         .toArray(); // [1, 2, 3, 4, 5]
 ~~~
 
-**limit** đảm bảo tối đa 5 phần tử ở ví dụ trên. Với nguồn đã có thứ tự, việc chọn phần tử cũng ổn định. Không bao giờ dùng **toArray** trên một pipeline vô hạn mà không có điều kiện kết thúc hữu hiệu.
+**limit** guarantees at most 5 elements in the example above. With an ordered source, element selection is also deterministic. Never call **toArray** on an infinite pipeline without an effective termination condition.
 
-## 11. Dùng toArray trong tình huống thực tế
+## 11. Using toArray in Practical Scenarios
 
-### 11.1. Chuẩn bị tham số cho API nhận String[]
+### 11.1. Preparing Arguments for an API Accepting String[]
 
-Giả sử ứng dụng nhận các mã định danh dưới dạng List<String> và API đích yêu cầu String[]:
+Suppose an application receives identifiers as List<String> and the target API requires String[]:
 
 ~~~java
 List<String> rawIds = Arrays.asList(" a01 ", "", " b02 ", "c03");
@@ -321,9 +321,9 @@ String[] ids = rawIds.stream()
 // ["a01", "b02", "c03"]
 ~~~
 
-Pipeline làm rõ quy tắc dữ liệu trước khi chuyển kiểu. Giá trị phần tử vẫn là String, kết quả là **String[]** đúng chuẩn API cần nhận.
+The pipeline enforces data rules before type conversion. Elements remain String, and the result is a **String[]** matching the target API.
 
-### 11.2. Biến đổi sang kiểu mới rồi tạo mảng kiểu mới
+### 11.2. Transforming to a New Type Then Creating the New Type's Array
 
 ~~~java
 List<String> digits = Arrays.asList("10", "20", "30");
@@ -333,41 +333,41 @@ Integer[] numbers = digits.stream()
 // [10, 20, 30]
 ~~~
 
-**map(Integer::parseInt)** chuyển phần tử String thành Integer; **toArray(Integer[]::new)** quyết định kiểu mảng cuối. Nếu cần **int[]** và muốn dùng primitive stream, có thể thay hai bước cuối bằng **mapToInt(Integer::parseInt).toArray()**.
+**map(Integer::parseInt)** converts String elements to Integer; **toArray(Integer[]::new)** determines the final array type. If an **int[]** is needed and you want a primitive stream, replace the last two steps with **mapToInt(Integer::parseInt).toArray()**.
 
-### 11.3. Khi nào chọn List thay cho array?
+### 11.3. When to Choose List Instead of Array?
 
-- Chọn **String[]/int[]** khi hợp đồng API, thuật toán hoặc yêu cầu lưu trữ cần mảng kiểu cụ thể.
-- Chọn **List<String>** khi cần giao diện Collection, các phương thức thao tác tập hợp, hoặc cần chuyển giao một danh sách hơn là mảng.
-- Trên **Java 16+**, **stream.toList()** trả List không hỗ trợ các thao tác sửa đổi như add/remove/set; muốn List có thể sửa, có thể dùng **collect(Collectors.toCollection(ArrayList::new))**. Không coi **toList()** là cách tạo mảng.
-- Tránh chuyển **Stream -> List -> array** nếu bạn chỉ cần một mảng: hãy gọi **toArray(generator)** trực tiếp.
+- Choose **String[]/int[]** when an API contract, algorithm, or storage requirement specifically calls for a typed array.
+- Choose **List<String>** when you need the Collection interface, collection manipulation methods, or to pass a list rather than an array.
+- On **Java 16+**, **stream.toList()** returns a List that does not support mutating operations like add/remove/set; if a mutable List is needed, use **collect(Collectors.toCollection(ArrayList::new))**. Do not treat **toList()** as a way to create an array.
+- Avoid converting **Stream -> List -> array** if you only need an array: call **toArray(generator)** directly.
 
-## 12. Các nhầm lẫn phổ biến và cách chọn đúng
+## 12. Common Misconceptions and How to Choose Properly
 
-| Tình huống | Cách làm đúng | Lý do |
+| Situation | Right approach | Reason |
 | --- | --- | --- |
-| Cần Object[] để chuyển giao các object bất kỳ | stream.toArray() | Phiên bản không tham số thực sự tạo Object[] |
-| Cần String[] từ Stream<String> | stream.toArray(String[]::new) | Giữ đúng kiểu runtime của mảng |
-| Cần Number[] từ các Integer | stream.toArray(Number[]::new) | Kiểu mảng cha chứa được Integer |
-| Cần int[] từ các số nguyên | intStream.toArray() | Không tạo Integer[] |
-| Cần int[] từ Stream<Integer> | stream.mapToInt(Integer::intValue).toArray() | Chuyển sang primitive stream |
-| Cần phần tử xếp theo quy tắc | stream.sorted(...).toArray(...) | Xác định thứ tự trước terminal |
-| Cần dữ liệu từ stream vô hạn | stream.limit(n).toArray(...) | Giới hạn số phần tử |
-| Cần dùng lại dữ liệu cho phép toán khác | tạo một Stream mới từ nguồn | Stream đã kết thúc không dùng lại |
+| Need Object[] to pass arbitrary objects | stream.toArray() | No-arg version actually creates Object[] |
+| Need String[] from Stream<String> | stream.toArray(String[]::new) | Preserves the exact runtime type of the array |
+| Need Number[] from Integers | stream.toArray(Number[]::new) | Supertype array can hold Integer |
+| Need int[] from primitive ints | intStream.toArray() | Avoids creating Integer[] |
+| Need int[] from Stream<Integer> | stream.mapToInt(Integer::intValue).toArray() | Converts to a primitive stream |
+| Need elements ordered by a rule | stream.sorted(...).toArray(...) | Establishes order before terminal stage |
+| Need data from an infinite stream | stream.limit(n).toArray(...) | Bounds the number of elements |
+| Need to reuse data for another operation | create a new Stream from the source | Terminated stream cannot be reused |
 
-**Không nên:** ép **(String[]) stream.toArray()**; giả định **toArray(String[]::new)** tự chuyển mọi kiểu dữ liệu thành chuỗi; cho rằng **parallel()** làm thay đổi thứ tự của một ordered stream; tạo generator có side effect hoặc trả mảng sai độ dài.
+**Avoid:** casting **(String[]) stream.toArray()**; assuming **toArray(String[]::new)** automatically converts all data types to strings; thinking **parallel()** alters the order of an ordered stream; writing a generator with side effects or returning an array of the wrong length.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Đoạn sau cho kết quả kiểu gì? Vì sao?
+**Question 1.** What is the result type of the following snippet? Why?
 
 ~~~java
 var result = Stream.of("a", "b").toArray();
 ~~~
 
-**Đáp án:** **Object[]**, cả kiểu suy luận cho biến **result** lẫn kiểu runtime của mảng. **var** không thay đổi chữ ký **Object[] toArray()**. Từ khóa **var** có từ Java 10; nếu viết mã thuần Java 8, khai báo biến là **Object[] result**.
+**Answer:** **Object[]**, both for the inferred type of variable **result** and the array's runtime type. **var** does not change the **Object[] toArray()** signature. The **var** keyword was introduced in Java 10; in pure Java 8 code, declare the variable as **Object[] result**.
 
-**Câu 2.** Có List<Integer> gồm [2, 4, 6]. Hãy tạo int[] với mỗi phần tử gấp đôi.
+**Question 2.** Given List<Integer> containing [2, 4, 6]. Create an int[] with each element doubled.
 
 ~~~java
 int[] doubled = Arrays.asList(2, 4, 6).stream()
@@ -377,26 +377,26 @@ int[] doubled = Arrays.asList(2, 4, 6).stream()
 // [4, 8, 12]
 ~~~
 
-**Câu 3.** Tại sao đoạn sau không đảm bảo chạy thành công?
+**Question 3.** Why is the following snippet not guaranteed to run successfully?
 
 ~~~java
 Stream<Object> mixed = Stream.of("ready", 42);
 String[] values = mixed.toArray(String[]::new);
 ~~~
 
-**Đáp án:** **toArray** phải chèn một Integer vào mảng String[] và sẽ ném **ArrayStoreException**. Nếu muốn chỉ lấy String, có thể dùng **filter(String.class::isInstance).map(String.class::cast).toArray(String[]::new)**; nếu muốn chuyển toàn bộ phần tử thành biểu diễn String, dùng phép chuyển đổi rõ ràng theo yêu cầu nghiệp vụ.
+**Answer:** **toArray** has to insert an Integer into a String[] array and will throw **ArrayStoreException**. If you only want Strings, use **filter(String.class::isInstance).map(String.class::cast).toArray(String[]::new)**; if you want to convert every element to its String representation, apply an explicit conversion matching your business requirements.
 
-## 14. Tóm tắt cần nhớ
+## 14. Key Takeaways to Remember
 
-1. **toArray() trên Stream<T> -> Object[]**; kiểu T không quyết định kiểu mảng runtime.
-2. **toArray(Type[]::new) -> Type[]**; generator nhận kích thước, có thể được gọi thêm khi xử lý phân đoạn, và mọi phần tử phải tương thích với Type.
-3. **IntStream/LongStream/DoubleStream.toArray()** lần lượt cho **int[]/long[]/double[]**.
-4. **toArray** kết thúc và tiêu thụ Stream; với ordered stream, kết quả giữ encounter order ngay cả khi chạy song song.
-5. Mảng lưu toàn bộ kết quả, cần nguồn hữu hạn và đủ bộ nhớ; kết quả rỗng là mảng dài 0, phần tử null không tự bị loại.
-6. Không ép kiểu Object[] thành String[]; hãy tạo đúng mảng ngay từ pipeline.
+1. **toArray() on Stream<T> -> Object[]**; type T does not determine the runtime array type.
+2. **toArray(Type[]::new) -> Type[]**; the generator receives the size, may be invoked extra times during partitioned processing, and every element must be compatible with Type.
+3. **IntStream/LongStream/DoubleStream.toArray()** yield **int[]/long[]/double[]**, respectively.
+4. **toArray** terminates and consumes the Stream; on an ordered stream, the result preserves encounter order even when running in parallel.
+5. The array stores the entire result, requiring a finite source and sufficient memory; an empty result is a length-0 array, and null elements are not automatically removed.
+6. Do not cast Object[] to String[]; construct the proper array directly from the pipeline.
 
-### Tài liệu API chính thức
+### Official API Documentation
 
-- Java Stream, gồm hai chữ ký toArray và ngoại lệ ArrayStoreException: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html
+- Java Stream, including both toArray signatures and ArrayStoreException: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html
 - Java IntStream: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/IntStream.html
-- Java package java.util.stream, về tính lazy, encounter order và sử dụng stream một lần: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/package-summary.html
+- Java package java.util.stream, on laziness, encounter order, and single-use streams: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/package-summary.html

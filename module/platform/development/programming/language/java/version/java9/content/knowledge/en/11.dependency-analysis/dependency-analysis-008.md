@@ -1,123 +1,123 @@
-# Đối chiếu kết quả phân tích tĩnh với kiểm thử lúc chạy
+# Comparing Static Analysis Results with Runtime Testing
 
-Trong dự án JPMS, phân tích tĩnh và kiểm thử lúc chạy trả lời hai nhóm câu hỏi khác nhau. Phân tích tĩnh cho biết bytecode và module descriptor khai báo hoặc tham chiếu những phụ thuộc nào. Kiểm thử lúc chạy cho biết JVM có phân giải được module graph, tìm được provider, nạp được lớp và thực thi đúng hành vi trong cấu hình triển khai hay không.
+In a JPMS project, static analysis and runtime testing answer two distinct sets of questions. Static analysis tells you which dependencies bytecode and module descriptors declare or reference. Runtime testing tells you whether the JVM can resolve the module graph, discover providers, load classes, and execute the expected behavior under the deployment configuration.
 
-Hai kết quả cần được đối chiếu trước khi phát hành. Một đồ thị phụ thuộc tĩnh hợp lệ chưa chứng minh mọi luồng chạy đều hoạt động. Ngược lại, một bài kiểm thử chạy thành công cũng chưa chứng minh descriptor gọn, không có phụ thuộc thừa hoặc không tham chiếu API nội bộ của JDK.
+Both results should be compared before release. A valid static dependency graph does not prove that every execution path works. Conversely, a passing test run does not prove that descriptors are lean, free of redundant dependencies, or free of references to JDK internal APIs.
 
-Trong Java 9 trở lên, **jdeps** là công cụ chính để phân tích phụ thuộc bytecode và module descriptor. Các lệnh chạy Java, đặc biệt **--show-module-resolution**, cùng integration test giúp kiểm chứng đồ thị thực tế và hành vi ứng dụng.
+In Java 9 and later, **jdeps** is the primary tool for analyzing bytecode and module descriptor dependencies. Java launcher flags—especially **--show-module-resolution**—along with integration tests help verify the actual graph and application behavior.
 
-## 1. Phân biệt phân tích tĩnh và kiểm thử lúc chạy
+## 1. Distinguishing Static Analysis from Runtime Testing
 
-### 1.1. Phân tích tĩnh
+### 1.1. Static Analysis
 
-Phân tích tĩnh xem xét artifact đã biên dịch và thông tin mô-đun mà không thực thi luồng nghiệp vụ. Với dự án modular, nó có thể giúp trả lời:
+Static analysis inspects compiled artifacts and module information without executing business logic. For modular projects, it helps answer:
 
-- Lớp trong mô-đun tham chiếu package hoặc kiểu nào?
-- Mô-đun đang khai báo những quan hệ **requires** nào?
-- Có phụ thuộc module nào bị thiếu trong phạm vi artifact và module path được cung cấp cho công cụ phân tích không?
-- Module descriptor có khai báo phụ thuộc chưa cần thiết hoặc qualified export không được dùng không?
-- Mô-đun có tham chiếu API nội bộ của JDK không?
-- Có thể rút gọn danh sách module dependency để hỗ trợ đóng gói runtime image không?
+- Which packages or types do classes in a module reference?
+- Which **requires** relationships does a module currently declare?
+- Are any module dependencies missing within the artifacts and module path supplied to the analysis tool?
+- Does a module descriptor declare unnecessary dependencies or unused qualified exports?
+- Does a module reference JDK internal APIs?
+- Can the module dependency list be reduced to support packaging a runtime image?
 
-Phân tích tĩnh hữu ích trong code review, CI và khi nâng cấp JDK hoặc thư viện. Nó giúp phát hiện vấn đề trước khi chạy ứng dụng.
+Static analysis is useful during code reviews, in CI, and when upgrading the JDK or libraries. It helps catch problems before running the application.
 
-### 1.2. Kiểm thử lúc chạy
+### 1.2. Runtime Testing
 
-Kiểm thử lúc chạy khởi động JVM bằng cấu hình triển khai thật hoặc gần với cấu hình đó. Nó kiểm tra những gì xảy ra khi JVM phân giải mô-đun, liên kết service, nạp lớp và gọi mã.
+Runtime testing launches the JVM with the real deployment configuration or one closely matching it. It checks what happens when the JVM resolves modules, binds services, loads classes, and invokes code.
 
-Các tình huống runtime cần quan tâm:
+Runtime scenarios to pay attention to:
 
-- Mô-đun có mặt trên module path và được phân giải đúng không?
-- Provider được khai báo qua **provides ... with ...** có được tìm thấy không?
-- Constructor hoặc provider method có khởi tạo thành công không?
-- Reflection, cấu hình, tài nguyên và các lớp được nạp động có hoạt động không?
-- Hành vi trả về có đúng với yêu cầu nghiệp vụ không?
-- Ứng dụng có hoạt động trên đúng JDK, module path, JVM options và môi trường triển khai không?
+- Are the modules present on the module path and resolved properly?
+- Are providers declared via **provides ... with ...** discovered?
+- Do constructors or provider methods initialize cleanly?
+- Do reflection, configuration, resources, and dynamically loaded classes work?
+- Does the returned behavior match business requirements?
+- Does the application work on the right JDK, module path, JVM options, and deployment environment?
 
-Một chương trình chỉ chạy được trên classpath chưa chắc đã chạy đúng trên module path. Hãy chạy integration test theo đúng cách ứng dụng sẽ được khởi động khi triển khai.
+A program that only runs on the classpath is not guaranteed to run properly on the module path. Run integration tests using the exact startup setup the application will use in deployment.
 
-### 1.3. Vì sao phải dùng cả hai?
+### 1.3. Why Must Both Be Used?
 
-Phân tích tĩnh có thể xác nhận mô-đun ứng dụng chỉ đọc một API module cần thiết, nhưng không chứng minh mọi service provider đều có mặt. Kiểm thử runtime có thể xác nhận một provider chạy được, nhưng không tự chỉ ra rằng module descriptor đang khai báo một dependency dư thừa.
+Static analysis can confirm that an application module only reads a required API module, yet it does not prove that all service providers are present. Runtime testing can confirm that a provider executes, yet it does not automatically reveal that a module descriptor declares a redundant dependency.
 
-Cần đọc hai kết quả cùng nhau để phân biệt:
+Read both results together to distinguish:
 
-- Phụ thuộc được tham chiếu trực tiếp trong bytecode.
-- Phụ thuộc được khai báo trong module descriptor.
-- Provider được tìm thấy qua cơ chế service binding.
-- Thành phần chỉ xuất hiện ở một nhánh runtime hoặc được nạp động.
+- Dependencies directly referenced in bytecode.
+- Dependencies declared in the module descriptor.
+- Providers discovered through service binding.
+- Components appearing only on a runtime branch or loaded dynamically.
 
-## 2. Dùng jdeps để phân tích phụ thuộc tĩnh
+## 2. Using jdeps for Static Dependency Analysis
 
-**jdeps** phân tích phụ thuộc ở cấp package, class và module. Với dự án JPMS, đặt các mô-đun cần phân tích trên module path và chỉ định mô-đun gốc.
+**jdeps** analyzes dependencies at the package, class, and module levels. For JPMS projects, place the modules to analyze on the module path and specify the root module.
 
-### 2.1. Kiểm tra module descriptor với --check
+### 2.1. Checking Module Descriptors with --check
 
 ~~~bash
 jdeps --module-path mods --check com.example.app
 ~~~
 
-Tùy chọn **--check** phân tích phụ thuộc của mô-đun được chỉ định. Kết quả có thể gồm module descriptor hiện tại, descriptor được đề xuất dựa trên phụ thuộc tìm thấy, đồ thị phụ thuộc sau khi rút gọn các cạnh readability đã được suy ra và qualified export không được sử dụng nếu có.
+The **--check** option analyzes the specified module's dependencies. Output may include the current module descriptor, a suggested descriptor based on detected dependencies, the dependency graph after removing implied readability edges, and unused qualified exports if any.
 
-Đối chiếu descriptor hiện tại với descriptor được đề xuất. Nếu công cụ chỉ ra một **requires** không cần thiết, hãy kiểm tra lại ý định kiến trúc trước khi xóa. Một phụ thuộc có thể được giữ lại có chủ đích để cung cấp API cho consumer hoặc để thể hiện ranh giới mô-đun rõ ràng.
+Compare the current descriptor with the suggested descriptor. If the tool flags an unnecessary **requires**, verify the architectural intent before removing it. A dependency might be kept intentionally to expose APIs to consumers or to express explicit module boundaries.
 
-### 2.2. Liệt kê module dependencies
+### 2.2. Listing Module Dependencies
 
 ~~~bash
 jdeps --module-path mods --list-deps --module com.example.app
 ~~~
 
-Lệnh này liệt kê các module dependencies được công cụ suy ra từ phạm vi phân tích. Có thể dùng **--no-recursive** nếu chỉ muốn xem phụ thuộc không đệ quy theo yêu cầu cụ thể.
+This command lists the module dependencies inferred by the tool within the analysis scope. You can use **--no-recursive** if you only want non-recursive dependencies for a specific target.
 
-Kết quả giúp phát hiện mô-đun hoặc thư viện mà bytecode tham chiếu. Nó không phải danh sách đầy đủ mọi thành phần có thể được nạp trong tất cả tình huống runtime.
+The result helps identify modules or libraries referenced by bytecode. It is not a complete list of every component that may be loaded across all runtime situations.
 
-### 2.3. In danh sách module để đóng gói
+### 2.3. Printing Module Lists for Packaging
 
 ~~~bash
 jdeps --module-path mods --print-module-deps --module com.example.app
 ~~~
 
-**--print-module-deps** in danh sách module dependency dạng phân tách bằng dấu phẩy. Kết quả có thể được dùng làm đầu vào khi xây dựng runtime image với **jlink**.
+**--print-module-deps** prints a comma-separated list of module dependencies. The result can be used as input when building a runtime image with **jlink**.
 
-Nếu ứng dụng sử dụng ServiceLoader hoặc plugin, hãy kiểm tra riêng các mô-đun provider. Một provider được liên kết qua service binding không nhất thiết xuất hiện như một cạnh **requires** trực tiếp của mô-đun tiêu thụ.
+If the application uses `ServiceLoader` or plugins, inspect provider modules separately. A provider linked via service binding does not necessarily appear as a direct **requires** edge of the consuming module.
 
-### 2.4. Tìm phụ thuộc bị thiếu
+### 2.4. Finding Missing Dependencies
 
 ~~~bash
 jdeps --module-path mods --missing-deps --module com.example.app
 ~~~
 
-**--missing-deps** tìm các phụ thuộc mà công cụ không giải quyết được trong phạm vi phân tích. Khi có kết quả, kiểm tra module path, class path và các artifact đã cung cấp cho jdeps.
+**--missing-deps** finds dependencies the tool cannot resolve within the analysis scope. When findings appear, check the module path, class path, and artifacts supplied to `jdeps`.
 
-Không nên coi kết quả không có cảnh báo là bằng chứng mọi lớp được nạp động đều tồn tại. Tên lớp được ghép từ chuỗi, reflection hoặc plugin được cài thêm lúc chạy có thể không xuất hiện như một tham chiếu bytecode thông thường.
+Do not treat warning-free output as proof that every dynamically loaded class exists. Class names constructed from strings, reflection, or plugins installed at runtime may not appear as ordinary bytecode references.
 
-### 2.5. Kiểm tra tham chiếu API nội bộ của JDK
+### 2.5. Checking References to JDK Internal APIs
 
 ~~~bash
 jdeps --jdk-internals --module-path mods --module com.example.app
 ~~~
 
-Tùy chọn **--jdk-internals** giúp tìm tham chiếu tới API nội bộ của JDK trong phạm vi phân tích. Những API này không phải hợp đồng tương thích công khai. Nếu có kết quả, nên tìm API được hỗ trợ thay thế và kiểm thử lại trên JDK mục tiêu.
+The **--jdk-internals** option helps locate references to JDK internal APIs within the analysis scope. These APIs are not public compatibility contracts. If any are reported, look for supported replacement APIs and re-test on the target JDK.
 
-Không dùng kết quả jdeps như một chứng nhận tương thích hoàn chỉnh. Nó là một nguồn bằng chứng tĩnh để hướng dẫn việc kiểm tra và sửa dependency.
+Do not treat `jdeps` results as a complete compatibility certification. It is a source of static evidence guiding investigation and dependency fixes.
 
-## 3. Kiểm tra module graph khi JVM khởi chạy
+## 3. Inspecting the Module Graph at JVM Startup
 
 ### 3.1. --show-module-resolution
 
-Có thể yêu cầu launcher hiển thị quá trình phân giải mô-đun:
+You can instruct the launcher to display module resolution progress:
 
 ~~~bash
 java --show-module-resolution --module-path mods -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả giúp quan sát các mô-đun gốc được đưa vào cấu hình chạy, các quan hệ **requires** được phân giải, các mô-đun provider được liên kết qua service binding và các mô-đun nền tảng được bind theo module graph.
+The output lets you observe root modules added to the runtime configuration, resolved **requires** relationships, provider modules linked through service binding, and platform modules bound into the module graph.
 
-Đầu ra này là thông tin chẩn đoán runtime. Nó không thay thế assertion hoặc integration test để xác nhận kết quả nghiệp vụ.
+This output is runtime diagnostic information. It does not replace assertions or integration tests to verify business outcomes.
 
-### 3.2. Service binding có thể làm runtime graph khác danh sách requires
+### 3.2. Service Binding Can Make the Runtime Graph Differ from the requires List
 
-Giả sử mô-đun ứng dụng khai báo:
+Suppose an application module declares:
 
 ~~~java
 module com.example.app {
@@ -126,7 +126,7 @@ module com.example.app {
 }
 ~~~
 
-Mô-đun provider khai báo:
+A provider module declares:
 
 ~~~java
 module com.example.provider {
@@ -136,23 +136,23 @@ module com.example.provider {
 }
 ~~~
 
-Ứng dụng chỉ có **requires com.example.spi**. Nó không cần khai báo **requires com.example.provider** để tham chiếu trực tiếp implementation. Khi mô-đun ứng dụng đã được phân giải và khai báo **uses**, cơ chế service binding có thể đưa mô-đun provider quan sát được trên module path vào cấu hình runtime.
+The application only has **requires com.example.spi**. It does not need to declare **requires com.example.provider** to reference the implementation directly. Once the application module is resolved and declares **uses**, service binding can bring observable provider modules on the module path into the runtime configuration.
 
-Vì vậy, **jdeps --list-deps** trên riêng mô-đun ứng dụng có thể chỉ liệt kê **com.example.spi** và **java.base**, trong khi **java --show-module-resolution** cho thấy **com.example.provider** được bind cho service.
+Consequently, **jdeps --list-deps** on the application module alone may list only **com.example.spi** and **java.base**, whereas **java --show-module-resolution** shows **com.example.provider** bound for the service.
 
-Đây là một trường hợp điển hình mà việc đối chiếu tĩnh và runtime giúp tránh kết luận sai về dependency graph.
+This is a classic case where comparing static and runtime results prevents incorrect conclusions about the dependency graph.
 
-## 4. Ví dụ hoàn chỉnh: jdeps và ServiceLoader
+## 4. Complete Example: jdeps and ServiceLoader
 
-Ví dụ gồm ba mô-đun:
+The example consists of three modules:
 
-- **com.example.spi** định nghĩa service interface.
-- **com.example.app** sử dụng service.
-- **com.example.provider** cung cấp implementation.
+- **com.example.spi** defines the service interface.
+- **com.example.app** consumes the service.
+- **com.example.provider** provides the implementation.
 
-Ứng dụng chỉ biết interface **Task**. Implementation được tìm qua ServiceLoader.
+The application only knows the **Task** interface. The implementation is discovered via `ServiceLoader`.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -167,9 +167,9 @@ src/
     └── com/example/provider/UppercaseTask.java
 ~~~
 
-### 4.1. Mô-đun service API
+### 4.1. Service API Module
 
-Tệp **src/com.example.spi/module-info.java**:
+File **src/com.example.spi/module-info.java**:
 
 ~~~java
 module com.example.spi {
@@ -177,7 +177,7 @@ module com.example.spi {
 }
 ~~~
 
-Tệp **src/com.example.spi/com/example/spi/Task.java**:
+File **src/com.example.spi/com/example/spi/Task.java**:
 
 ~~~java
 package com.example.spi;
@@ -187,9 +187,9 @@ public interface Task {
 }
 ~~~
 
-### 4.2. Mô-đun ứng dụng
+### 4.2. Application Module
 
-Tệp **src/com.example.app/module-info.java**:
+File **src/com.example.app/module-info.java**:
 
 ~~~java
 module com.example.app {
@@ -198,7 +198,7 @@ module com.example.app {
 }
 ~~~
 
-Tệp **src/com.example.app/com/example/app/Main.java**:
+File **src/com.example.app/com/example/app/Main.java**:
 
 ~~~java
 package com.example.app;
@@ -225,11 +225,11 @@ public final class Main {
 }
 ~~~
 
-**uses** khai báo service mà mô-đun ứng dụng tìm qua ServiceLoader. Phần kiểm tra kết quả trong Main là một assertion runtime đơn giản: ứng dụng xác nhận provider đã thực hiện đúng hành vi mong đợi.
+**uses** declares the service the application module looks up via `ServiceLoader`. The result check in `Main` is a simple runtime assertion: the application verifies that the provider produced the expected behavior.
 
-### 4.3. Mô-đun provider
+### 4.3. Provider Module
 
-Tệp **src/com.example.provider/module-info.java**:
+File **src/com.example.provider/module-info.java**:
 
 ~~~java
 module com.example.provider {
@@ -240,7 +240,7 @@ module com.example.provider {
 }
 ~~~
 
-Tệp **src/com.example.provider/com/example/provider/UppercaseTask.java**:
+File **src/com.example.provider/com/example/provider/UppercaseTask.java**:
 
 ~~~java
 package com.example.provider;
@@ -259,27 +259,27 @@ public final class UppercaseTask implements Task {
 }
 ~~~
 
-Constructor in một dòng log để kiểm tra provider thực sự được khởi tạo. **Locale.ROOT** giúp phép chuyển chữ hoa không phụ thuộc locale của máy chạy.
+The constructor logs a line to verify that the provider is actually instantiated. **Locale.ROOT** keeps uppercase conversion independent of the host machine's locale.
 
-## 5. Biên dịch, phân tích tĩnh và chạy kiểm thử
+## 5. Compiling, Running Static Analysis, and Testing
 
-Thực hiện từ thư mục chứa **src**.
+Execute from the directory containing **src**.
 
-### 5.1. Biên dịch cả ba mô-đun
+### 5.1. Compiling All Three Modules
 
 ~~~bash
 javac -d mods --module-source-path src -m com.example.spi,com.example.app,com.example.provider
 ~~~
 
-Lệnh này kiểm tra cú pháp, kiểu và các quan hệ mô-đun cần thiết cho quá trình biên dịch. Biên dịch thành công chưa xác nhận provider có được tìm thấy khi chạy.
+This command checks syntax, types, and module relationships needed for compilation. Successful compilation does not verify that a provider will be found at runtime.
 
-### 5.2. Phân tích mô-đun ứng dụng bằng jdeps
+### 5.2. Analyzing the Application Module with jdeps
 
 ~~~bash
 jdeps --module-path mods --check com.example.app
 ~~~
 
-Một phần kết quả trên JDK 24:
+Partial output on JDK 24:
 
 ~~~text
 [Module descriptor]
@@ -293,40 +293,40 @@ Một phần kết quả trên JDK 24:
     requires mandated java.base;
 ~~~
 
-Tiếp tục liệt kê dependencies:
+Next, list dependencies:
 
 ~~~bash
 jdeps --module-path mods --list-deps --module com.example.app
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
    com.example.spi
    java.base
 ~~~
 
-Và danh sách rút gọn dạng một dòng:
+And the compact single-line list:
 
 ~~~bash
 jdeps --module-path mods --print-module-deps --module com.example.app
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 com.example.spi,java.base
 ~~~
 
-**com.example.provider** không xuất hiện trong danh sách **requires** tĩnh của ứng dụng. Đó là kết quả phù hợp với thiết kế: ứng dụng phụ thuộc vào service API và tìm implementation qua service binding.
+**com.example.provider** does not appear in the application's static **requires** list. That matches the design: the application depends on the service API and finds implementations through service binding.
 
-### 5.3. Chạy ứng dụng và xem module resolution
+### 5.3. Running the Application and Viewing Module Resolution
 
 ~~~bash
 java --show-module-resolution --module-path mods -m com.example.app/com.example.app.Main
 ~~~
 
-Trong phần log module resolution, chú ý các dòng có ý nghĩa:
+In the module resolution log, pay attention to these meaningful lines:
 
 ~~~text
 root com.example.app ...
@@ -335,9 +335,9 @@ com.example.app binds com.example.provider ...
 com.example.provider requires com.example.spi ...
 ~~~
 
-Các đường dẫn artifact và những mô-đun nền tảng khác được runtime in ra tùy JDK và môi trường.
+Artifact paths and other platform modules printed by the runtime vary by JDK and environment.
 
-Kết quả stdout của chương trình:
+Program stdout:
 
 ~~~text
 provider-constructor
@@ -345,114 +345,114 @@ provider-created-and-verified
 result=STATIC AND RUNTIME
 ~~~
 
-Kết quả cho thấy JVM đã tìm thấy provider, khởi tạo implementation và thực thi đúng hành vi. Runtime graph có mô-đun provider được bind, dù mô-đun ứng dụng không khai báo **requires com.example.provider**.
+The output confirms the JVM found the provider, instantiated the implementation, and executed the expected behavior. The runtime graph contains the bound provider module even though the application module does not declare **requires com.example.provider**.
 
-### 5.4. Kiểm tra tình huống thiếu provider
+### 5.4. Testing the Missing Provider Scenario
 
-Để xác nhận kiểm thử có thể phát hiện lỗi triển khai, tạo một module path chỉ chứa **com.example.spi** và **com.example.app**, không có artifact **com.example.provider**, rồi chạy lại:
+To verify that tests can catch deployment mistakes, create a module path containing only **com.example.spi** and **com.example.app**, without the **com.example.provider** artifact, and re-run:
 
 ~~~bash
 java --module-path mods-without-provider -m com.example.app/com.example.app.Main
 ~~~
 
-Ứng dụng sẽ dừng tại lời gọi **orElseThrow()** với lỗi:
+The application stops at the **orElseThrow()** call with the error:
 
 ~~~text
 Exception in thread "main" java.lang.IllegalStateException: No Task provider
 ~~~
 
-Đây là lỗi runtime mà kết quả phân tích tĩnh trên hai mô-đun ứng dụng và SPI không thể loại trừ. Mô-đun ứng dụng có thể biên dịch và jdeps có thể phân tích thành công, nhưng cấu hình triển khai vẫn thiếu provider cần thiết.
+This is a runtime failure that static analysis on the application and SPI modules alone cannot rule out. The application module can compile and `jdeps` can analyze it cleanly, yet the deployment configuration still lacks the required provider.
 
-## 6. Đối chiếu kết quả tĩnh và runtime
+## 6. Comparing Static and Runtime Results
 
-Từ ví dụ trên, có thể lập bảng đối chiếu:
+From the example above, we can build a comparison table:
 
-| Nội dung cần xác minh | Phân tích tĩnh | Kiểm thử lúc chạy |
+| Aspect to verify | Static analysis | Runtime testing |
 |---|---|---|
-| App đọc service API | jdeps liệt kê **com.example.spi** | JVM phân giải **requires** |
-| Provider có trong danh sách requires của app | Không; đây không phải requires trực tiếp | Service binding có thể bind provider |
-| Provider artifact có sẵn | Phân tích riêng module path/artifact | ServiceLoader tìm được provider |
-| Constructor provider hợp lệ | Không thực thi constructor | Constructor chạy thành công |
-| Hành vi của implementation | Không xác nhận kết quả nghiệp vụ | Assertion xác nhận kết quả |
-| Thiếu provider ở môi trường triển khai | Có thể không phát hiện từ dependency tĩnh của app | Test thất bại với **No Task provider** |
-| Module descriptor có dependency thừa | jdeps có thể đề xuất descriptor gọn hơn | Test runtime không tự phát hiện dependency thừa |
+| App reads the service API | `jdeps` lists **com.example.spi** | JVM resolves **requires** |
+| Provider appears in app's requires list | No; it is not a direct requires | Service binding can bind the provider |
+| Provider artifact is available | Analyze module path/artifacts separately | `ServiceLoader` finds the provider |
+| Provider constructor is valid | Does not execute constructors | Constructor runs successfully |
+| Implementation behavior | Does not verify business output | Assertions verify output |
+| Missing provider in deployment environment | May not be caught from app's static dependencies | Test fails with **No Task provider** |
+| Module descriptor has redundant dependencies | `jdeps` can suggest a leaner descriptor | Runtime tests do not detect redundant dependencies on their own |
 
-Không nên yêu cầu hai công cụ phải in ra cùng một danh sách. Chúng quan sát những khía cạnh khác nhau của hệ thống.
+Do not demand that both tools print the exact same list. They observe different aspects of the system.
 
-Khi kết quả không khớp kỳ vọng:
+When results do not match expectations:
 
-1. Xác định module dependency xuất phát từ **requires**, tham chiếu bytecode hay service binding.
-2. Kiểm tra module path và artifact thực tế.
-3. Đọc **--show-module-resolution** để xác định mô-đun nào được phân giải và bind.
-4. Chạy test trên đúng launcher command và đúng JDK.
-5. Sửa descriptor hoặc cấu hình triển khai theo nguyên nhân đã xác minh, sau đó chạy lại cả phân tích tĩnh lẫn test.
+1. Determine whether a module dependency originates from **requires**, a bytecode reference, or service binding.
+2. Inspect the actual module path and artifacts.
+3. Read **--show-module-resolution** to identify which modules were resolved and bound.
+4. Run tests with the exact launcher command and exact JDK.
+5. Fix the descriptor or deployment configuration based on the verified root cause, then re-run both static analysis and tests.
 
-## 7. Những giới hạn cần nhớ
+## 7. Limitations to Keep in Mind
 
-### 7.1. Phân tích tĩnh không thực thi mã động
+### 7.1. Static Analysis Does Not Execute Dynamic Code
 
-Các trường hợp sau có thể không xuất hiện như dependency thông thường trong bytecode:
+The following cases may not appear as ordinary dependencies in bytecode:
 
-- Tên lớp được tạo từ chuỗi và nạp bằng reflection.
-- Provider hoặc plugin được cài thêm sau khi build.
-- ModuleLayer được tạo động từ một thư mục plugin.
-- Lớp được nạp qua class loader tùy chỉnh.
-- Tên tài nguyên, cấu hình hoặc script được quyết định lúc chạy.
+- Class names constructed from strings and loaded via reflection.
+- Providers or plugins installed after the build.
+- A `ModuleLayer` created dynamically from a plugin directory.
+- Classes loaded via custom class loaders.
+- Resource names, configurations, or scripts determined at runtime.
 
-Với những trường hợp này, hãy bổ sung kiểm thử runtime và kiểm tra artifact/configuration thực tế.
+For these cases, add runtime tests and inspect actual artifacts and configurations.
 
-### 7.2. Kiểm thử runtime chỉ bao phủ luồng đã chạy
+### 7.2. Runtime Testing Covers Only Executed Paths
 
-Một bài test thành công chỉ xác nhận đường đi đã được thực thi trong môi trường test. Nó không chứng minh mọi provider, mọi cấu hình hoặc mọi nhánh điều kiện đều hoạt động.
+A passing test confirms only the path exercised in the test environment. It does not prove that all providers, all configurations, or all conditional branches work.
 
-Nên bổ sung test cho provider thay thế, thiếu provider, sai cấu hình, module path không đầy đủ và các nhánh nghiệp vụ quan trọng.
+Add tests for alternative providers, missing providers, misconfigurations, incomplete module paths, and critical business branches.
 
-### 7.3. Không nhầm service binding với requires
+### 7.3. Do Not Confuse Service Binding with requires
 
-**uses** và **provides** mô tả quan hệ dịch vụ. Chúng không giống một câu lệnh **requires** thông thường. Vì vậy, không nên tự thêm **requires** trực tiếp tới từng plugin chỉ để làm danh sách jdeps trông giống runtime graph, trừ khi ứng dụng thực sự cần phụ thuộc API của mô-đun đó.
+**uses** and **provides** describe service relationships. They are not the same as a standard **requires** statement. Therefore, do not manually add direct **requires** to every plugin merely to make the `jdeps` list match the runtime graph, unless the application truly needs an API dependency on that module.
 
-Nếu tạo custom runtime image, hãy kiểm tra rằng các provider cần thiết được đưa vào image. Danh sách **--print-module-deps** của mô-đun consumer có thể không bao gồm mọi provider được bind ở runtime. Có thể chỉ định provider làm root của image hoặc cấu hình bước tạo image để liên kết service provider, sau đó chạy test trên image đã tạo.
+When creating a custom runtime image, verify that required providers are included in the image. The **--print-module-deps** list of the consuming module may not include every provider bound at runtime. You can specify providers as roots of the image or configure image creation to bind service providers, then test against the resulting image.
 
-### 7.4. Phân biệt lỗi phân giải với lỗi thực thi
+### 7.4. Distinguishing Resolution Errors from Execution Errors
 
-Một số lỗi thường gặp:
+Common errors:
 
-- **FindException** hoặc **ResolutionException**: artifact/module descriptor hoặc dependency graph không phân giải được.
-- **LayerInstantiationException**: việc định nghĩa layer thất bại.
-- **ServiceConfigurationError**: cấu hình/provider service không hợp lệ hoặc quá trình tìm/khởi tạo provider thất bại.
-- **ClassNotFoundException** hoặc **NoClassDefFoundError**: lớp cần thiết không được tìm thấy trong ngữ cảnh nạp lớp.
-- **IllegalAccessError**: mã đã biên dịch nhưng quyền truy cập tại runtime không đáp ứng.
-- **AssertionError** hoặc lỗi nghiệp vụ: mã đã chạy nhưng kết quả không đúng kỳ vọng.
+- **FindException** or **ResolutionException**: artifact/module descriptor or dependency graph cannot be resolved.
+- **LayerInstantiationException**: defining the layer failed.
+- **ServiceConfigurationError**: service configuration/provider is invalid, or discovering/instantiating the provider failed.
+- **ClassNotFoundException** or **NoClassDefFoundError**: required class was not found in the class-loading context.
+- **IllegalAccessError**: code compiled, but runtime access permissions are not satisfied.
+- **AssertionError** or business logic error: code executed, but the result does not match expectations.
 
-Đọc loại lỗi và stack trace trước khi sửa module descriptor. Không phải mọi lỗi runtime đều là lỗi **requires**.
+Read the exception type and stack trace before editing a module descriptor. Not every runtime error is a **requires** error.
 
-## 8. Quy trình áp dụng trong CI
+## 8. Applying This Workflow in CI
 
-Một pipeline kiểm tra mô-đun có thể sắp xếp theo thứ tự:
+A module verification pipeline can follow this sequence:
 
-1. **Compile:** biên dịch các mô-đun bằng module source path hoặc build tool đã cấu hình.
-2. **Static dependency analysis:** chạy **jdeps --check**, **--list-deps**, **--missing-deps** và **--jdk-internals** khi phù hợp.
-3. **Review descriptor:** đối chiếu dependency được phát hiện với **requires**, **exports**, **uses** và **provides**.
-4. **Runtime resolution:** chạy ứng dụng với **--show-module-resolution** ở bước chẩn đoán khi cần.
-5. **Integration test:** chạy trên module path thực tế, kiểm tra provider, reflection, tài nguyên và hành vi nghiệp vụ.
-6. **Packaging test:** nếu phát hành runtime image hoặc plugin bundle, chạy test trên đúng artifact đã đóng gói.
-7. **Regression test:** chạy lại sau khi nâng JDK, cập nhật thư viện hoặc thay đổi module descriptor.
+1. **Compile:** compile modules using the module source path or configured build tool.
+2. **Static dependency analysis:** run **jdeps --check**, **--list-deps**, **--missing-deps**, and **--jdk-internals** as appropriate.
+3. **Review descriptor:** compare discovered dependencies against **requires**, **exports**, **uses**, and **provides**.
+4. **Runtime resolution:** run the application with **--show-module-resolution** in a diagnostic step when needed.
+5. **Integration test:** run on the real module path, verifying providers, reflection, resources, and business behavior.
+6. **Packaging test:** if releasing a runtime image or plugin bundle, run tests on the exact packaged artifact.
+7. **Regression test:** re-run after JDK upgrades, library updates, or module descriptor changes.
 
-Để kết quả có thể tái lập, lưu lại JDK version, lệnh **javac**/**jdeps**/**java**, module path, danh sách artifact và kết quả test. Không chỉ chạy test qua IDE nếu sản phẩm được triển khai bằng module path riêng.
+To keep results reproducible, record the JDK version, **javac**/**jdeps**/**java** commands, module path, artifact list, and test outputs. Do not rely solely on running tests inside an IDE if the product is deployed with a separate module path.
 
-## 9. Checklist nghiệm thu
+## 9. Acceptance Checklist
 
-- [ ] Các mô-đun biên dịch thành công trên JDK mục tiêu.
-- [ ] **jdeps --check** đã được xem xét và không còn dependency bất ngờ.
-- [ ] **jdeps --list-deps** và **--print-module-deps** phù hợp với mục tiêu phân tích.
-- [ ] **--missing-deps** không báo thiếu dependency trong phạm vi artifact được kiểm tra.
-- [ ] Không có tham chiếu JDK internal API chưa được xử lý.
-- [ ] **uses** và **provides** khai báo đúng service type.
-- [ ] Provider cần thiết có mặt trên module path hoặc trong layer tương ứng.
-- [ ] Runtime module resolution cho thấy các mô-đun cần thiết đã được phân giải/bind.
-- [ ] Integration test gọi được provider và xác nhận kết quả nghiệp vụ.
-- [ ] Đã thử tình huống thiếu provider hoặc cấu hình runtime không đầy đủ.
-- [ ] Runtime image/plugin bundle đã được kiểm tra sau đóng gói.
-- [ ] Kết quả được kiểm tra lại sau thay đổi JDK, thư viện hoặc module descriptor.
+- [ ] Modules compile cleanly on the target JDK.
+- [ ] **jdeps --check** has been reviewed and has no unexpected dependencies.
+- [ ] **jdeps --list-deps** and **--print-module-deps** match the analysis goals.
+- [ ] **--missing-deps** reports no missing dependencies within the inspected artifact scope.
+- [ ] No unresolved references to JDK internal APIs remain.
+- [ ] **uses** and **provides** declare the exact service type.
+- [ ] Required providers are present on the module path or in the corresponding layer.
+- [ ] Runtime module resolution shows required modules are resolved/bound.
+- [ ] Integration tests invoke the provider and assert business results.
+- [ ] Tested missing provider or incomplete runtime configuration scenarios.
+- [ ] Runtime image/plugin bundle verified after packaging.
+- [ ] Results re-verified after JDK, library, or module descriptor changes.
 
-**Nguyên tắc áp dụng:** dùng **jdeps** để hiểu phụ thuộc tĩnh và chất lượng module descriptor; dùng **--show-module-resolution** để quan sát module graph khi JVM khởi chạy; dùng integration test để xác nhận provider và hành vi thực tế. Khi ba nguồn bằng chứng được đối chiếu trên cùng artifact và cấu hình triển khai, nhóm phát triển có thể phân biệt rõ dependency tĩnh, service binding và lỗi chỉ xuất hiện lúc chạy.
+**Guiding principle:** use **jdeps** to understand static dependencies and module descriptor quality; use **--show-module-resolution** to observe the module graph at JVM startup; use integration tests to verify providers and real behavior. When these three sources of evidence are compared across the same artifacts and deployment configuration, the team can clearly separate static dependencies, service binding, and runtime-only failures.

@@ -1,12 +1,12 @@
-# Kiểm thử đồng thời mà không phụ thuộc sleep hoặc lịch chạy cụ thể
+# Testing Concurrency Without Relying on Sleep or Specific Schedules
 
-Kiểm thử concurrent code cần xác minh kết quả vẫn đúng khi nhiều thread cùng thực hiện công việc. Một test đáng tin cậy phải điều khiển sự phối hợp bằng primitive đồng bộ hóa và kiểm tra các invariant của chương trình; nó không nên giả định thread nào chạy trước, thread nào chạy sau hoặc một khoảng Thread.sleep đủ để một tác vụ hoàn tất.
+Testing concurrent code requires verifying that outcomes remain correct when multiple threads execute work simultaneously. A reliable test must coordinate execution using synchronization primitives and assert program invariants; it should not assume which thread runs first, which runs second, or that a `Thread.sleep` duration is enough for an operation to finish.
 
-Trong Java 21, có thể dùng CountDownLatch, CyclicBarrier, Phaser, BlockingQueue, Future và CompletableFuture để phối hợp test. Timeout có vai trò giới hạn thời gian chờ và báo lỗi khi hệ thống không tiến triển; timeout không phải cách tạo thứ tự thực thi.
+In Java 21, you can use `CountDownLatch`, `CyclicBarrier`, `Phaser`, `BlockingQueue`, `Future`, and `CompletableFuture` to coordinate tests. Timeouts serve to bound waiting and report errors when progress stalls; timeouts are not a mechanism for ordering execution.
 
-## 1. Vì sao Thread.sleep làm test concurrent thiếu tin cậy?
+## 1. Why Does Thread.sleep Make Concurrent Tests Unreliable?
 
-Một test thường bắt đầu bằng cách chạy tác vụ nền rồi ngủ một khoảng thời gian trước khi kiểm tra:
+A test often starts by submitting a background task and sleeping for some time before checking:
 
 ~~~java
 executor.submit(() -> service.process());
@@ -16,27 +16,27 @@ Thread.sleep(500);
 assertTrue(service.isCompleted());
 ~~~
 
-Cách này không xác nhận tác vụ đã bắt đầu hoặc hoàn tất. Nó chỉ làm thread kiểm thử tạm ngừng trong 500 ms.
+This does not prove the task started or finished. It merely pauses the test thread for 500 ms.
 
-Kết quả có thể khác nhau giữa máy local và CI:
+Results can vary between local machines and CI:
 
-- Trên máy nhanh, tác vụ hoàn tất trước khi test thức dậy.
-- Trên CI đang tải cao, tác vụ vẫn chưa chạy hoặc chưa hoàn tất.
-- Khi thay đổi số CPU, garbage collection hoặc tải hệ thống, lịch chạy thay đổi.
-- Tăng thời gian sleep chỉ làm test chậm hơn; nó không tạo ra một bảo đảm đồng bộ hóa.
+- On a fast machine, the task finishes before the test wakes up.
+- On heavily loaded CI, the task has not started or finished yet.
+- Changes in CPU count, garbage collection, or system load alter scheduling.
+- Increasing sleep duration only slows down tests; it creates no synchronization guarantee.
 
-Thread.sleep không thiết lập quan hệ happens-before giữa các thread và không bảo đảm thread khác đã thực hiện một hành động cụ thể. Thread.yield cũng không phải primitive đồng bộ hóa và không bảo đảm thread nào sẽ được chạy tiếp.
+`Thread.sleep` does not establish a happens-before relationship between threads and does not guarantee another thread performed a given action. `Thread.yield` is not a synchronization primitive either and does not guarantee which thread runs next.
 
-Hãy chờ một tín hiệu có ý nghĩa như latch được mở, phần tử xuất hiện trong queue hoặc Future hoàn tất.
+Wait on a meaningful signal instead, such as a latch opening, an item appearing in a queue, or a `Future` completing.
 
-## 2. Tách điều kiện đồng bộ khỏi giới hạn thời gian
+## 2. Separating Synchronization Conditions from Time Limits
 
-Một test concurrent thường cần hai cơ chế khác nhau:
+A concurrent test typically needs two distinct mechanisms:
 
-- **Synchronization:** xác định khi nào một thread được phép tiếp tục, hoặc xác nhận một sự kiện đã xảy ra.
-- **Timeout:** giới hạn thời gian chờ để test thất bại rõ ràng nếu sự kiện không xảy ra.
+- **Synchronization:** determines when a thread may proceed or confirms an event occurred.
+- **Timeout:** limits waiting time so the test fails clearly if the event does not occur.
 
-Ví dụ với CountDownLatch:
+Example with `CountDownLatch`:
 
 ~~~java
 CountDownLatch completed = new CountDownLatch(1);
@@ -51,33 +51,33 @@ Future<?> task = executor.submit(() -> {
 
 assertTrue(
     completed.await(5, TimeUnit.SECONDS),
-    "Tác vụ không hoàn tất trong thời hạn kiểm thử"
+    "Task did not finish within the test deadline"
 );
 
-task.get(5, TimeUnit.SECONDS); // Truyền exception của worker về test.
+task.get(5, TimeUnit.SECONDS); // Propagate worker exceptions to the test.
 ~~~
 
-Thread kiểm thử chờ đúng tín hiệu countDown. Năm giây chỉ là giới hạn để phát hiện deadlock hoặc tác vụ bị kẹt; test không phụ thuộc việc tác vụ phải hoàn thành trong một khoảng sleep cố định.
+The test thread waits for the exact `countDown` signal. Five seconds is only a bound to detect deadlocks or stalled tasks; the test does not depend on the task finishing within a fixed sleep window.
 
-Nếu await trả về false, test phải thất bại. Không tiếp tục assertion như thể tác vụ đã hoàn thành.
+If `await` returns `false`, the test must fail. Do not proceed with assertions as though the task had completed.
 
-## 3. Các primitive đồng bộ hữu ích trong test
+## 3. Useful Synchronization Primitives in Tests
 
-| Primitive | Cách dùng trong test | Khi phù hợp |
+| Primitive | Usage in tests | When appropriate |
 |---|---|---|
-| CountDownLatch | Chờ một hoặc nhiều sự kiện; mở cổng để nhiều worker bắt đầu | Chờ task sẵn sàng, chờ xử lý hoàn tất |
-| CyclicBarrier | Đợi một nhóm thread cùng đến một điểm | Đồng bộ các actor tại cùng một pha |
-| Phaser | Điều phối nhiều pha với số party có thể thay đổi | Test workflow nhiều bước hoặc nhóm task động |
-| BlockingQueue | Worker gửi kết quả/sự kiện; test dùng poll(timeout) để nhận | Consumer, producer, message handler |
-| Semaphore | Kiểm tra giới hạn số thao tác đồng thời | Connection limit, admission control |
-| Future | Lấy kết quả và chờ task hoàn tất có timeout | Task submit qua ExecutorService |
-| CompletableFuture | Phối hợp kết quả bất đồng bộ và chờ có giới hạn | API async hoặc pipeline nhiều bước |
+| `CountDownLatch` | Wait for one or more events; open a gate for multiple workers to start | Waiting for tasks to be ready, waiting for processing to finish |
+| `CyclicBarrier` | Wait for a fixed group of threads to reach a point together | Synchronizing actors at the same phase |
+| `Phaser` | Coordinate multiple phases with dynamic party counts | Testing multi-step workflows or dynamic task groups |
+| `BlockingQueue` | Workers send results/events; test calls `poll(timeout)` to receive | Consumers, producers, message handlers |
+| `Semaphore` | Verify limits on concurrent operations | Connection limits, admission control |
+| `Future` | Retrieve results and wait for task completion with timeout | Tasks submitted via `ExecutorService` |
+| `CompletableFuture` | Coordinate asynchronous results and perform bounded waits | Async APIs or multi-step pipelines |
 
-Chọn primitive phản ánh đúng sự kiện cần kiểm tra. Không tạo một latch chỉ để thay một sleep nếu latch không gắn với trạng thái hoặc mốc thực tế trong luồng xử lý.
+Choose the primitive that accurately models the event under test. Do not introduce a latch merely to replace a sleep if the latch does not correspond to a real state or milestone in the flow.
 
-## 4. CountDownLatch: chờ task sẵn sàng rồi mới cho bắt đầu
+## 4. CountDownLatch: Waiting for Tasks to Be Ready Before Starting
 
-Một start gate giúp nhiều worker cùng đợi trước khi test cho phép chúng thực hiện thao tác cạnh tranh.
+A start gate makes multiple workers wait together before the test lets them execute competing operations.
 
 ~~~java
 int workers = 4;
@@ -92,7 +92,7 @@ try {
             ready.countDown();
 
             if (!start.await(5, TimeUnit.SECONDS)) {
-                throw new TimeoutException("Không nhận được tín hiệu bắt đầu");
+                throw new TimeoutException("Did not receive start signal");
             }
 
             service.performConcurrentOperation();
@@ -109,21 +109,21 @@ for (Future<?> task : tasks) {
 }
 ~~~
 
-Luồng kiểm thử chỉ mở start sau khi các worker đã báo sẵn sàng. Nhờ đó, các lời gọi được phát hành gần nhau và có cơ hội cạnh tranh trên cùng trạng thái.
+The test thread opens `start` only after all workers report ready. Calls are thus released close together and get a chance to contend on the same state.
 
-Start gate không bảo đảm mọi worker chạy cùng một CPU cycle hoặc một thứ tự cụ thể. Scheduler vẫn quyết định thread nào được chạy trước. Đây là điều mong muốn: test xác minh invariant qua các interleaving hợp lệ thay vì dựa vào một lịch chạy được giả định.
+A start gate does not guarantee every worker runs on the same CPU cycle or in a specific order. The scheduler still decides which thread runs first. This is desirable: the test verifies invariants across valid interleavings rather than relying on an assumed schedule.
 
-Gate luôn được mở trong finally để worker không bị kẹt nếu assertion trước đó thất bại. Future.get ở cuối cũng giúp exception từ worker được chuyển về thread kiểm thử.
+The gate is always opened in `finally` so workers are not left stuck if an earlier assertion fails. Calling `Future.get` at the end also propagates worker exceptions back to the test thread.
 
-## 5. Ví dụ Java 21: kiểm tra không bán vượt số lượng tồn kho
+## 5. Java 21 Example: Verifying Inventory Is Never Oversold
 
-Giả sử một mặt hàng chỉ còn 10 đơn vị nhưng có 100 request đồng thời muốn đặt hàng. Invariant cần giữ là:
+Suppose an item has only 10 units in stock while 100 concurrent requests attempt to reserve it. The invariants to maintain are:
 
-- Số lần đặt thành công không vượt quá số lượng ban đầu.
-- Số lượng tồn kho không âm.
-- Nếu tất cả request đều được xử lý, tổng số lần đặt thành công bằng đúng số lượng ban đầu.
+- The number of successful reservations does not exceed initial stock.
+- Available stock never becomes negative.
+- If all requests are processed, total successful reservations equal the initial stock.
 
-Có thể triển khai thao tác giữ hàng bằng AtomicInteger và compare-and-set:
+Reservation can be implemented using `AtomicInteger` and compare-and-set:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -158,7 +158,7 @@ final class Inventory {
 }
 ~~~
 
-Test dùng virtual thread per task của Java 21:
+Test using Java 21's virtual-thread-per-task executor:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -200,7 +200,7 @@ class InventoryConcurrencyTest {
 
                         if (!start.await(5, TimeUnit.SECONDS)) {
                             throw new TimeoutException(
-                                "Không nhận được start signal"
+                                "Did not receive start signal"
                             );
                         }
 
@@ -210,10 +210,10 @@ class InventoryConcurrencyTest {
 
                 assertTrue(
                     ready.await(5, TimeUnit.SECONDS),
-                    "Không phải tất cả worker đều sẵn sàng"
+                    "Not all workers became ready"
                 );
             } finally {
-                // Luôn giải phóng worker, kể cả khi assertion thất bại.
+                // Always release workers, even if assertions fail.
                 start.countDown();
             }
 
@@ -232,15 +232,15 @@ class InventoryConcurrencyTest {
 }
 ~~~
 
-Test không yêu cầu request nào phải thắng hoặc thread nào phải chạy đầu tiên. Nó chỉ kiểm tra kết quả cuối cùng theo invariant nghiệp vụ.
+The test does not demand which request wins or which thread runs first. It checks only the final outcome against the business invariants.
 
-Executors.newVirtualThreadPerTaskExecutor phù hợp để mô phỏng nhiều task độc lập trên Java 21. try-with-resources đóng executor sau khi các Future đã hoàn tất. @Timeout của JUnit là watchdog ở cấp test; các latch và Future vẫn có timeout riêng để xác định điểm chờ nào bị kẹt.
+`Executors.newVirtualThreadPerTaskExecutor` is well suited for simulating many independent tasks in Java 21. Try-with-resources closes the executor after the Futures finish. JUnit's `@Timeout` acts as a test-level watchdog; individual latches and Futures still have their own timeouts to pinpoint which wait stalled.
 
-Start gate làm các request cạnh tranh gần nhau hơn, nhưng không chứng minh mọi interleaving có thể xảy ra. Với thuật toán lock-free, cấu trúc dữ liệu concurrent hoặc lỗi phụ thuộc một interleaving rất hẹp, cần bổ sung stress test hoặc công cụ chuyên biệt.
+A start gate increases contention among requests, though it does not prove every possible interleaving. For lock-free algorithms, concurrent data structures, or bugs triggered only by very narrow interleavings, supplement with stress tests or specialized tools.
 
-## 6. Dùng Future.get thay vì giả định task đã hoàn tất
+## 6. Using Future.get Instead of Assuming a Task Has Finished
 
-Khi submit một task qua ExecutorService, giữ lại Future để chờ kết quả:
+When submitting a task through `ExecutorService`, keep the `Future` to wait for the result:
 
 ~~~java
 Future<Integer> result = executor.submit(() -> {
@@ -252,20 +252,19 @@ int value = result.get(5, TimeUnit.SECONDS);
 assertEquals(42, value);
 ~~~
 
-Future.get(timeout, unit) có ba kết quả quan trọng:
+`Future.get(timeout, unit)` has three key outcomes:
 
-- Trả về giá trị nếu task hoàn tất trong thời hạn.
-- Ném TimeoutException nếu task chưa hoàn tất.
-- Ném ExecutionException nếu task kết thúc bằng exception.
+- Returns the value if the task completes within the deadline.
+- Throws `TimeoutException` if the task has not completed.
+- Throws `ExecutionException` if the task ended with an exception.
 
-Không gọi get() không timeout trong test có nguy cơ deadlock. Khi cần biết nguyên nhân task thất bại, hãy giữ nguyên ExecutionException để JUnit hiển thị cause.
+Calling `get()` without a timeout in tests risks deadlocks. When diagnosing why a task failed, preserve `ExecutionException` so JUnit displays the underlying cause.
 
-Việc một thread submit task xảy ra trước khi task bắt đầu; các hành động trong task xảy ra trước khi thread khác lấy kết quả thành công qua Future.get(). Quan hệ happens-before này giúp test đọc kết quả sau khi task hoàn tất một cách an toàn.
+Submitting a task happens-before the task starts; actions inside the task happen-before another thread successfully retrieves the result via `Future.get()`. This happens-before relationship lets the test read results safely once the task finishes.
 
+## 7. Using BlockingQueue to Wait for Events
 
-## 7. Dùng BlockingQueue để chờ sự kiện
-
-Với producer/consumer hoặc message handler, queue thường biểu diễn đúng điều kiện cần kiểm tra hơn là cờ boolean kèm sleep.
+For producers/consumers or message handlers, a queue often expresses the condition under test better than a boolean flag paired with sleep.
 
 ~~~java
 BlockingQueue<String> events = new LinkedBlockingQueue<>();
@@ -281,20 +280,20 @@ String result = events.poll(5, TimeUnit.SECONDS);
 assertEquals("processed:order-42", result);
 ~~~
 
-poll(timeout, unit) trả về null nếu hết thời hạn mà queue vẫn rỗng. Hãy assert kết quả không null hoặc so sánh trực tiếp như ví dụ; đừng tiếp tục kiểm tra nội dung nếu chưa nhận được sự kiện.
+`poll(timeout, unit)` returns `null` if the deadline expires while the queue remains empty. Assert that the result is non-null or compare directly as shown; do not inspect contents before confirming an event arrived.
 
-Cách này hữu ích khi test:
+This pattern helps when testing that:
 
-- Message consumer xử lý xong một message.
-- Background worker phát ra event.
-- Một callback gửi kết quả về test.
-- Pipeline bất đồng bộ tạo output sau nhiều bước.
+- A message consumer finished processing a message.
+- A background worker emitted an event.
+- A callback delivered a result to the test.
+- An asynchronous pipeline produced output after multiple steps.
 
-Nếu event có thể đến nhiều lần hoặc không đúng thứ tự, hãy kiểm tra correlation ID và nội dung thay vì chỉ đợi phần tử bất kỳ.
+If events can arrive multiple times or out of order, check correlation IDs and payloads instead of expecting an arbitrary item.
 
-## 8. CyclicBarrier và Phaser cho nhiều pha đồng bộ
+## 8. CyclicBarrier and Phaser for Multi-Phase Synchronization
 
-CyclicBarrier phù hợp khi một số lượng party cố định phải cùng đến một điểm trước khi tiếp tục:
+`CyclicBarrier` fits when a fixed number of parties must all reach a point before proceeding:
 
 ~~~java
 CyclicBarrier barrier = new CyclicBarrier(3);
@@ -306,18 +305,18 @@ Callable<String> task = () -> {
 };
 ~~~
 
-Mỗi task chuẩn bị trạng thái riêng rồi chờ các party còn lại. Khi đủ party đến, tất cả được giải phóng để thực hiện pha tiếp theo.
+Each task prepares its local state and waits for the other parties. Once all parties arrive, all are released to execute the next phase.
 
-Nếu một party timeout hoặc bị interrupt, barrier có thể chuyển sang trạng thái broken và các party còn lại nhận BrokenBarrierException. Test cần coi đó là lỗi phối hợp, không cố tiếp tục dùng barrier đã hỏng như thể nó vẫn bình thường.
+If one party times out or is interrupted, the barrier may enter a broken state and remaining parties receive `BrokenBarrierException`. Tests should treat that as a coordination failure rather than continuing to reuse a broken barrier as if it were intact.
 
-Phaser linh hoạt hơn khi số task tham gia thay đổi hoặc cần nhiều pha:
+`Phaser` is more flexible when the number of participating tasks changes or multiple phases are needed:
 
 ~~~java
-Phaser phaser = new Phaser(1); // Test thread là party đầu tiên.
+Phaser phaser = new Phaser(1); // Test thread is the first party.
 
 try (ExecutorService executor =
          Executors.newVirtualThreadPerTaskExecutor()) {
-    phaser.register(); // Đăng ký party cho worker.
+    phaser.register(); // Register party for the worker.
 
     Future<Integer> worker = executor.submit(() -> {
         return phaser.arriveAndAwaitAdvance();
@@ -334,11 +333,11 @@ try (ExecutorService executor =
 }
 ~~~
 
-Worker và test thread đến phase theo thứ tự bất kỳ; phase chỉ tiến lên khi cả hai đã arrive. Khi viết test thực tế, cần xác định rõ party nào đăng ký, party nào deregister và ai chịu trách nhiệm kết thúc phase. Nếu số party không khớp, test có thể chờ mãi; hãy dùng các biến thể có timeout và dọn trạng thái trong finally.
+The worker and test thread reach the phase in either order; the phase advances only when both have arrived. In real tests, explicitly define which party registers, which deregisters, and who completes the phase. If party counts mismatch, tests can wait forever; use timeout-bounded variants and clean up state in `finally`.
 
-## 9. Kiểm tra giới hạn concurrency bằng Semaphore
+## 9. Testing Concurrency Limits with Semaphore
 
-Nếu service phải giới hạn tối đa N thao tác đồng thời, có thể kiểm tra invariant bằng bộ đếm active và Semaphore:
+If a service must cap concurrent operations at N, you can check the invariant using an active counter and `Semaphore`:
 
 ~~~java
 Semaphore permits = new Semaphore(3);
@@ -365,22 +364,22 @@ Callable<Void> task = () -> {
 };
 ~~~
 
-Sau khi tất cả Future hoàn tất, kiểm tra:
+After all Futures complete, assert:
 
 ~~~java
 assertTrue(maxObserved.get() <= 3);
 assertEquals(0, active.get());
 ~~~
 
-Trong test hoàn chỉnh, cần dùng latch hoặc barrier để nhiều task cùng cạnh tranh permit và dùng Future có timeout để chờ tất cả kết thúc.
+In a complete test, use a latch or barrier so multiple tasks contend for permits together, and use `Future` with timeouts to wait for all tasks to finish.
 
-Đặt release() trong finally để một exception không làm mất permit. Nếu quên release, các task sau có thể chờ mãi và test chỉ kết thúc nhờ timeout.
+Put `release()` inside `finally` so an exception does not leak a permit. Forgetting `release()` can leave subsequent tasks waiting forever until the test times out.
 
-## 10. Kiểm tra happens-before và visibility
+## 10. Verifying Happens-Before and Visibility
 
-Một lỗi concurrent phổ biến là thread ghi dữ liệu nhưng thread khác đọc mà không có quan hệ đồng bộ phù hợp.
+A common concurrency bug occurs when one thread writes data and another reads it without proper synchronization.
 
-Các primitive trong java.util.concurrent cung cấp memory consistency guarantees. Ví dụ, hành động trước countDown() xảy ra-before hành động sau một await() thành công trên cùng latch.
+Primitives in `java.util.concurrent` provide memory consistency guarantees. For instance, actions before `countDown()` happen-before actions following a successful `await()` on the same latch.
 
 ~~~java
 final class SharedState {
@@ -401,69 +400,69 @@ assertEquals(42, state.value);
 writer.get(5, TimeUnit.SECONDS);
 ~~~
 
-Ở đây, test đọc value sau khi latch được mở. Quan hệ happens-before bảo đảm write được công bố tới thread kiểm thử. Ví dụ này minh họa visibility qua synchronization; trong ứng dụng thật, hãy dùng field volatile, lock, atomic hoặc concurrent collection theo đúng invariant và quyền sở hữu dữ liệu.
+Here, the test reads `value` after the latch opens. The happens-before relationship ensures the write is visible to the test thread. This example illustrates visibility via synchronization; in real applications, use `volatile` fields, locks, atomics, or concurrent collections aligned with data ownership and invariants.
 
-Không dùng sleep hoặc yield để "chờ visibility". Chúng không tạo ra memory barrier theo hợp đồng của Java Memory Model.
+Do not use sleep or yield to "wait for visibility." They do not create a memory barrier under the Java Memory Model contract.
 
-## 11. Kiểm tra nhiều kết quả hợp lệ thay vì ép một thứ tự
+## 11. Verifying Multiple Valid Outcomes Instead of Forcing One Order
 
-Khi hai task độc lập có thể chạy theo nhiều thứ tự, test nên kiểm tra các kết quả được phép theo đặc tả.
+When two independent tasks can run in multiple orders, tests should validate all outcomes permitted by the specification.
 
-Ví dụ, nếu hai worker ghi hai event độc lập vào concurrent collection, test có thể xác minh:
+For example, if two workers record two independent events into a concurrent collection, the test can verify:
 
-- Cả hai event đều xuất hiện.
-- Mỗi event chỉ xuất hiện một lần.
-- Không có trạng thái trung gian sai.
-- Nếu đặc tả không quy định thứ tự, không assert thứ tự tuyệt đối.
+- Both events are present.
+- Each event appears only once.
+- No invalid intermediate state exists.
+- If the specification does not mandate an order, do not assert a strict order.
 
-Chỉ assert thứ tự khi có một cơ chế hoặc hợp đồng thực sự bảo đảm thứ tự đó, chẳng hạn cùng một single-thread executor, sequence number được cấp nguyên tử hoặc một barrier được đặt rõ ràng.
+Assert order only when a mechanism or contract truly guarantees that order, such as the same single-thread executor, an atomically assigned sequence number, or an explicit barrier.
 
-Tránh assertion như "thread A phải chạy trước thread B" chỉ vì test local đã quan sát được thứ tự đó một lần. Scheduler không cam kết một thứ tự cố định cho các thread độc lập.
+Avoid assertions like "thread A must run before thread B" merely because a local test run happened to observe that order once. The scheduler makes no fixed-order guarantee across independent threads.
 
-## 12. Tạo interleaving cụ thể khi cần bắt race condition
+## 12. Creating Specific Interleavings When Needed to Catch Race Conditions
 
-Start gate giúp các task cạnh tranh cùng lúc, nhưng không buộc chúng dừng ở một instruction cụ thể. Khi cần tái hiện một race condition hẹp, hãy tạo điểm đồng bộ tại ranh giới nghiệp vụ hoặc dùng test seam có thể kiểm soát.
+A start gate encourages tasks to contend together, but does not force them to pause at a specific instruction. When reproducing a narrow race condition, introduce synchronization checkpoints at business boundaries or use controllable test seams.
 
-Ví dụ, với thao tác read-modify-write:
+For example, for a read-modify-write operation:
 
-1. Actor A đọc giá trị hiện tại.
-2. Actor B đọc cùng giá trị đó.
-3. Test chờ tín hiệu xác nhận cả hai đã đọc.
-4. Test mở gate cho cả hai tiếp tục ghi.
-5. Test kiểm tra invariant sau khi cả hai hoàn tất.
+1. Actor A reads the current value.
+2. Actor B reads that same value.
+3. The test waits for signals confirming both have read.
+4. The test opens a gate allowing both to proceed with writing.
+5. The test checks invariants after both finish.
 
-Có thể biểu diễn bước 3–4 bằng hai CountDownLatch: một latch đếm số actor đã tới điểm sau khi đọc, một latch cho phép tiếp tục. Hook nên nằm trong collaborator hoặc seam dành cho test, không nên thêm Thread.sleep vào production code.
+Steps 3–4 can be expressed with two `CountDownLatch` instances: one counting how many actors reached the post-read point, and one allowing them to continue. Hooks should live in collaborators or test seams rather than adding `Thread.sleep` to production code.
 
-Cách này giúp kiểm soát interleaving cụ thể và làm lỗi có thể tái hiện. Tuy nhiên, test seam phải phản ánh đúng ranh giới của thao tác thực tế; nếu hook thay đổi ngữ nghĩa hoặc khóa ngoài ý muốn, test có thể không còn mô tả race trong production.
+This makes specific interleavings controllable and bugs reproducible. However, test seams must reflect true boundaries of the real operation; if a hook changes semantics or introduces unintended locking, the test may no longer model the production race.
 
-## 13. JUnit timeout là watchdog, không phải công cụ đồng bộ
+## 13. JUnit Timeout Is a Watchdog, Not a Synchronization Tool
 
-JUnit Jupiter cung cấp @Timeout để giới hạn thời gian chạy của test hoặc lifecycle method:
+JUnit Jupiter provides `@Timeout` to bound the runtime of a test or lifecycle method:
 
 ~~~java
 @Test
 @Timeout(value = 5, unit = TimeUnit.SECONDS)
 void asynchronousOperationCompletes() throws Exception {
-    // Dùng latch/Future/queue để chờ sự kiện cụ thể.
+    // Use latches/Futures/queues to wait for concrete events.
 }
 ~~~
 
-Dùng timeout ở hai cấp:
+Apply timeouts at two levels:
 
-- Timeout cục bộ cho await, Future.get, poll hoặc barrier để xác định điểm chờ bị kẹt.
-- @Timeout ở cấp test để bảo vệ suite khỏi một test deadlock hoặc không kết thúc.
+- Local timeouts on `await`, `Future.get`, `poll`, or barriers to identify which wait stalled.
+- Test-level `@Timeout` to protect the suite from a deadlocked or non-terminating test.
 
-Đặt timeout đủ rộng để CI chậm không tạo false failure. Giá trị cần dựa trên thời gian thực tế của test và môi trường chạy; không dùng timeout để suy ra thứ tự thread.
+Set timeouts generously enough that slow CI does not produce false failures. Base values on realistic test duration and execution environment; never use timeouts to infer thread ordering.
 
-Timeout cũng không tự dọn mọi worker. Khi test thất bại, hãy mở các gate trong finally, cancel Future nếu phù hợp, gọi shutdownNow() hoặc đóng executor và chờ termination có giới hạn. Task cần phản hồi interruption; không được nuốt InterruptedException rồi tiếp tục chạy vô hạn.
+A timeout also does not clean up workers automatically. When a test fails, open gates in `finally`, cancel Futures if appropriate, call `shutdownNow()`, or close the executor and await bounded termination. Tasks must respond to interruption rather than swallowing `InterruptedException` and running forever.
 
-## 14. Dọn executor và xử lý interruption
+## 14. Cleaning Up Executors and Handling Interruption
 
-Test tạo thread phải có trách nhiệm kết thúc chúng, kể cả khi assertion thất bại.
+A test that creates threads is responsible for terminating them, even when assertions fail.
 
-Với Java 21, ExecutorService hỗ trợ AutoCloseable, vì vậy có thể dùng try-with-resources. Khi rời khỏi block, close() khởi động orderly shutdown và chờ task hoàn tất. Hãy bảo đảm các task có đường thoát và không bị kẹt trên latch chưa mở.
+With Java 21, `ExecutorService` implements `AutoCloseable`, allowing try-with-resources. On block exit, `close()` starts an orderly shutdown and waits for tasks to finish. Ensure tasks have exit paths and are not stuck on unreleased latches.
 
-Nếu cần chủ động hủy task, có thể dùng:
+When tasks must be actively cancelled, use:
 
 ~~~java
 future.cancel(true);
@@ -472,41 +471,41 @@ boolean terminated =
     executor.awaitTermination(5, TimeUnit.SECONDS);
 ~~~
 
-cancel(true) và shutdownNow() yêu cầu interrupt; chúng không thể buộc một task bỏ qua interruption hoặc đang mắc trong native call phải kết thúc ngay lập tức. Task nên truyền tiếp InterruptedException hoặc khôi phục interrupt status nếu không thể truyền tiếp.
+`cancel(true)` and `shutdownNow()` request interruption; they cannot force a task that ignores interrupts or is blocked in a non-interruptible native call to stop immediately. Tasks should propagate `InterruptedException` or restore the interrupt status if they cannot propagate it.
 
-Không để thread test kết thúc trong khi worker vẫn sửa shared state. Điều đó khiến test sau bị ảnh hưởng và tạo lỗi không ổn định.
+Never let a test method return while workers are still mutating shared state. Doing so corrupts subsequent tests and causes intermittent failures.
 
-## 15. Khi nào dùng jcstress?
+## 15. When to Use jcstress?
 
-JUnit phù hợp cho test nghiệp vụ và integration test có thể phối hợp rõ ràng bằng latch, barrier, queue hoặc Future. Nhưng một số lỗi phụ thuộc Java Memory Model, CPU reordering hoặc interleaving rất hiếm, khó tái hiện bằng một lần chạy unit test.
+JUnit works well for business tests and integration tests that can be coordinated cleanly via latches, barriers, queues, or Futures. Yet some bugs stem from the Java Memory Model, CPU reordering, or extremely rare interleavings that are hard to trigger in a single unit test run.
 
-OpenJDK jcstress là harness chuyên biệt để nghiên cứu tính đúng đắn của concurrency trong JVM, class library và phần cứng. Một jcstress test định nghĩa state, các actor chạy đồng thời, kết quả quan sát được và những outcome được phép hoặc bị cấm.
+OpenJDK `jcstress` is a specialized harness for studying concurrency correctness across the JVM, class libraries, and hardware. A `jcstress` test defines state, concurrent actors, observed outcomes, and permitted versus forbidden outcomes.
 
-Nên cân nhắc jcstress khi phát triển:
+Consider `jcstress` when developing:
 
-- Lock-free algorithm hoặc cấu trúc dữ liệu concurrent.
-- Mã dùng volatile, VarHandle hoặc compare-and-set với invariant tinh vi.
-- Thư viện nền tảng có hợp đồng memory-ordering quan trọng.
-- Bug chỉ xuất hiện dưới một số interleaving hoặc kiến trúc CPU.
+- Lock-free algorithms or concurrent data structures.
+- Code using `volatile`, `VarHandle`, or compare-and-set with subtle invariants.
+- Foundational libraries with critical memory-ordering contracts.
+- Bugs appearing only under certain interleavings or CPU architectures.
 
-jcstress chạy nhiều lần và mang tính xác suất: không thấy outcome sai trong một lần chạy không chứng minh outcome đó không thể xảy ra. Nó bổ sung cho unit/integration test, không thay thế kiểm tra nghiệp vụ thông thường.
+`jcstress` runs many iterations probabilistically: observing no forbidden outcome in one run does not prove an outcome is impossible. It complements unit/integration tests rather than replacing standard business verification.
 
-## 16. Checklist viết test concurrent ổn định
+## 16. Checklist for Writing Stable Concurrent Tests
 
-- [ ] Xác định invariant hoặc outcome được phép trước khi viết test.
-- [ ] Dùng latch, barrier, phaser, queue hoặc Future để phối hợp.
-- [ ] Dùng start gate để phát hành nhiều thao tác cạnh tranh gần nhau.
-- [ ] Dùng timeout để test thất bại rõ ràng khi chờ không tiến triển.
-- [ ] Không dùng Thread.sleep hoặc Thread.yield làm cơ chế đồng bộ.
-- [ ] Không assert thứ tự chạy nếu hợp đồng không quy định thứ tự.
-- [ ] Dùng test seam để điều khiển interleaving cụ thể khi thật sự cần.
-- [ ] Chờ Future hoàn tất trước khi kiểm tra shared state.
-- [ ] Kiểm tra visibility qua quan hệ happens-before đã được API bảo đảm.
-- [ ] Mở gate và dọn executor trong mọi nhánh kết thúc.
-- [ ] Đảm bảo task phản hồi interruption và không để worker chạy sót.
-- [ ] Dùng jcstress cho các primitive/algorithm cần khảo sát sâu về Java Memory Model.
+- [ ] Define invariants or permitted outcomes before writing the test.
+- [ ] Use latches, barriers, phasers, queues, or Futures to coordinate.
+- [ ] Use a start gate to launch competing operations closely together.
+- [ ] Use timeouts so tests fail clearly when waits make no progress.
+- [ ] Do not use `Thread.sleep` or `Thread.yield` as synchronization mechanisms.
+- [ ] Do not assert execution order unless the contract guarantees order.
+- [ ] Use test seams to steer specific interleavings only when truly needed.
+- [ ] Wait for Futures to finish before inspecting shared state.
+- [ ] Verify visibility through API-guaranteed happens-before relationships.
+- [ ] Open gates and clean up executors in all exit paths.
+- [ ] Ensure tasks respond to interruption and leave no lingering workers.
+- [ ] Use `jcstress` for primitives/algorithms requiring deep Java Memory Model analysis.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 API — java.util.concurrent package summary and memory consistency](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html)
 - [Java SE 21 API — CountDownLatch](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
@@ -515,4 +514,3 @@ jcstress chạy nhiều lần và mang tính xác suất: không thấy outcome 
 - [Java SE 21 API — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html)
 - [JUnit Jupiter — Timeout](https://docs.junit.org/5.13.0/api/org.junit.jupiter.api/org/junit/jupiter/api/Timeout.html)
 - [OpenJDK jcstress — Java Concurrency Stress](https://github.com/openjdk/jcstress)
-

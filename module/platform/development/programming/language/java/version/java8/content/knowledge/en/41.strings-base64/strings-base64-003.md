@@ -1,96 +1,96 @@
-# StringJoiner.merge và kết hợp kết quả trong Java 8
+# StringJoiner.merge and Combining Results in Java 8
 
-## 1. Vì sao cần merge thay vì tự nối chuỗi?
+## 1. Why Use merge Instead of Manual Concatenation?
 
-Khi xây dựng một chuỗi có **delimiter** (dấu phân cách), **prefix** (tiền tố) và **suffix** (hậu tố), `java.util.StringJoiner` giúp loại bỏ việc phải tự kiểm tra “đây có phải phần tử đầu tiên không?”. Chẳng hạn `new StringJoiner(", ", "[", "]")` tạo ra danh sách dạng `[A, B, C]`.
+When building a string with a **delimiter**, **prefix**, and **suffix**, `java.util.StringJoiner` eliminates the need to manually check "is this the first element?". For example, `new StringJoiner(", ", "[", "]")` produces a list like `[A, B, C]`.
 
-Nhưng một chương trình thực tế không phải lúc nào cũng gom dữ liệu ở cùng một chỗ. Có thể một phương thức xử lý nhóm A, phương thức khác xử lý nhóm B, hoặc một luồng `Stream` chia dữ liệu thành các phần rồi kết hợp kết quả. Khi đó ta có **nhiều StringJoiner đã chứa dữ liệu**, cần gộp chúng mà vẫn chỉ có **một cặp prefix/suffix ở bên ngoài**.
+However, real-world programs do not always collect data in one place. One method might process group A, another method processes group B, or a `Stream` splits data into parts and then combines the results. In that situation, we have **multiple populated StringJoiners** that need to be combined while still having **only one outer prefix/suffix pair**.
 
-Phương thức `StringJoiner.merge(StringJoiner other)` giải quyết nhu cầu đó. Theo hợp đồng Java 8:
+The `StringJoiner.merge(StringJoiner other)` method solves that need. Per the Java 8 contract:
 
-> Khi nguồn `other` không rỗng, `merge` thêm **phần nội dung của nguồn, không có prefix/suffix nguồn**, làm **một phần tử kế tiếp** của StringJoiner đích. Nếu nguồn rỗng, lời gọi không thay đổi đích.
+> When the source `other` is non-empty, `merge` adds **the source's content, without the source's prefix/suffix**, as **the next element** of the destination StringJoiner. If the source is empty, the call leaves the destination unchanged.
 
-Điều này tạo ra khác biệt quan trọng với `String.concat`, `String.join` hay việc gọi `add(other.toString())`:
+This creates an important difference compared to `String.concat`, `String.join`, or calling `add(other.toString())`:
 
 ```text
-Đích:   StringJoiner(", ", "[", "]")   -> [Java, 8]
-Nguồn:  StringJoiner(" | ", "{", "}")  -> {Stream | Lambda}
+Destination: StringJoiner(", ", "[", "]")   -> [Java, 8]
+Source:      StringJoiner(" | ", "{", "}")  -> {Stream | Lambda}
 
-Đích.merge(Nguồn)                   -> [Java, 8, Stream | Lambda]
-Đích.add(Nguồn.toString())          -> [Java, 8, {Stream | Lambda}]
+Destination.merge(Source)                   -> [Java, 8, Stream | Lambda]
+Destination.add(Source.toString())          -> [Java, 8, {Stream | Lambda}]
 ```
 
-Cách thứ nhất **loại wrapper nguồn** và đưa nội dung của nó vào đích. Cách thứ hai **giữ nguyên chuỗi đã format của nguồn như một phần tử**. Cả hai đều có thể có ích, nhưng chúng **không tương đương**.
+The first approach **strips the source wrapper** and brings its content into the destination. The second approach **keeps the source's formatted string intact as a single element**. Both can be useful, but they are **not equivalent**.
 
-Bài Knowledge này tập trung vào đúng đề tài **“StringJoiner.merge và kết hợp kết quả”** thuộc nhóm **Chuỗi và Base64**, module **Java 8**. Bài trình bày hợp đồng API, trạng thái rỗng, dấu phân cách khác nhau, tính thay đổi được của đối tượng, nguồn và đích, ghép các kết quả theo nhóm, combiner trong Stream Collector, các lỗi thường gặp khi xử lý song song, các giới hạn về escape/CSV/JSON, kiểm thử và bài tập. Tất cả mã dùng API Java 8 vẫn được hỗ trợ hiện nay. Sáu chương trình Java độc lập đã được biên dịch với `javac --release 8` và chạy để đối chiếu stdout.
+This Knowledge article focuses specifically on **"StringJoiner.merge and combining results"** in the **Strings and Base64** group, **Java 8** module. It covers the API contract, empty state, different delimiters, object mutability, source and destination independence, merging grouped results, combiners in Stream Collectors, common parallel-processing mistakes, escaping/CSV/JSON limitations, testing, and exercises. All code uses Java 8 APIs that remain supported today. Six standalone Java programs were compiled with `javac --release 8` and run to verify stdout.
 
-**Mục tiêu cuối:** biết chính xác khi nào `merge` gộp được kết quả mong muốn, khi nào phải giữ nguyên cấu trúc nhóm bằng `add(other.toString())`, vì sao delimiter của nguồn không bị thay thế, và cách dùng `StringJoiner::merge` đúng trong bộ gom dữ liệu có thể chạy song song.
+**End goal:** know precisely when `merge` combines results as desired, when group structure must be preserved via `add(other.toString())`, why the source delimiter is not replaced, and how to use `StringJoiner::merge` properly in a collector that may run in parallel.
 
-## 2. Nhắc lại StringJoiner: delimiter, prefix và suffix
+## 2. Review of StringJoiner: Delimiter, Prefix, and Suffix
 
-`StringJoiner` có hai constructor Java 8:
+`StringJoiner` has two Java 8 constructors:
 
 ```java
 StringJoiner plain = new StringJoiner(", ");
 StringJoiner wrapped = new StringJoiner(", ", "[", "]");
 ```
 
-Constructor thứ nhất không thêm prefix/suffix; constructor thứ hai sử dụng ba thành phần:
+The first constructor adds no prefix/suffix; the second uses three components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `delimiter` | Chuỗi được đặt **giữa các phần tử** được thêm | `", "` |
-| `prefix` | Chuỗi đứng **đầu** biểu diễn của joiner | `"["` |
-| `suffix` | Chuỗi đứng **cuối** biểu diễn của joiner | `"]"` |
-| `add(CharSequence)` | Thêm một phần tử (có thể là chuỗi rỗng) | `add("A")` |
-| `toString()` | Tạo biểu diễn hiện tại | `"[A, B]"` |
-| `length()` | Độ dài biểu diễn hiện tại | Bằng `toString().length()` |
-| `setEmptyValue(CharSequence)` | Biểu diễn khi chưa thêm phần tử | `"EMPTY"` |
-| `merge(StringJoiner)` | Thêm nội dung nguồn (không wrapper) vào đích | Phương thức trọng tâm |
+| `delimiter` | String placed **between** added elements | `", "` |
+| `prefix` | String at the **start** of the joiner's representation | `"["` |
+| `suffix` | String at the **end** of the joiner's representation | `"]"` |
+| `add(CharSequence)` | Adds an element (may be an empty string) | `add("A")` |
+| `toString()` | Produces the current representation | `"[A, B]"` |
+| `length()` | Length of the current representation | Equals `toString().length()` |
+| `setEmptyValue(CharSequence)` | Representation when no elements have been added | `"EMPTY"` |
+| `merge(StringJoiner)` | Appends source content (without wrapper) to destination | Focus method |
 
-Ví dụ ngắn:
+Short example:
 
 ```java
-// Snippet dùng khi đã import java.util.StringJoiner.
+// Snippet assuming java.util.StringJoiner is already imported.
 StringJoiner parts = new StringJoiner(" / ", "<", ">");
 parts.add("A").add("B");
 System.out.println(parts); // <A / B>
 ```
 
-Hai quy tắc cần giữ:
+Two rules to keep in mind:
 
-1. `delimiter` nằm **giữa các lần add/merge có nội dung thực**, không phải ở trước phần tử đầu hay sau phần tử cuối.
-2. `prefix` và `suffix` thuộc **biểu diễn của joiner**, không được coi là nội dung phần tử để khi gộp joiner có thể tự động có nhiều lớp wrapper.
+1. `delimiter` sits **between non-empty add/merge operations**, never before the first element or after the last element.
+2. `prefix` and `suffix` belong to the **joiner's representation**, not to element content, so merging joiners does not automatically nest multiple wrapper layers.
 
-Phần tử được thêm không được parse hoặc escape theo một định dạng đặc biệt: nếu phần tử chứa chính dấu phân cách, StringJoiner **giữ nguyên ký tự đó**. Đây là công cụ định dạng/ghép chuỗi, không phải parser hay bộ mã hóa dữ liệu.
+Added elements are not parsed or escaped for any special format: if an element contains the delimiter itself, `StringJoiner` **keeps that character intact**. It is a formatting/joining tool, not a parser or data encoder.
 
-## 3. Chữ ký và hợp đồng của merge
+## 3. Signature and Contract of merge
 
-Chữ ký Java 8:
+Java 8 signature:
 
 ```java
 public StringJoiner merge(StringJoiner other)
 ```
 
-Ba điều quan trọng:
+Three key points:
 
-- Phương thức **thay đổi đối tượng đích `this`**, không tạo một StringJoiner đích mới.
-- Nó **trả về chính `this`**, cho phép chaining: `a.merge(b).merge(c)`.
-- Tham số `other` phải khác `null`; truyền null ném `NullPointerException`.
+- The method **mutates the destination `this`**, rather than creating a new destination StringJoiner.
+- It **returns `this`**, enabling chaining: `a.merge(b).merge(c)`.
+- Parameter `other` must be non-null; passing null throws `NullPointerException`.
 
-Về nội dung:
+Regarding content:
 
-- Nếu `other` đã có phần tử, phần bên trong prefix/suffix của nó được đưa vào đích thành **một đơn vị nội dung**.
-- Nếu `other` rỗng theo định nghĩa của StringJoiner, đích không thay đổi.
-- Prefix và suffix của nguồn **không được lồng** vào prefix/suffix của đích.
-- Delimiter của **đích** dùng để ngăn cách nội dung đã có với khối được merge.
-- Delimiter **bên trong nguồn** tiếp tục xuất hiện giữa các phần tử nguồn; không tự bị thay bằng delimiter của đích.
-- Source StringJoiner vẫn được dùng tiếp; `merge` không phải thao tác rút hết hoặc tiêu thụ nguồn.
-- Nếu đã merge xong rồi chỉnh sửa nguồn, biểu diễn đã ghép của đích không tự động cập nhật theo nguồn.
+- If `other` already has elements, the part inside its prefix/suffix is added to the destination as **one unit of content**.
+- If `other` is empty by StringJoiner's definition, the destination is unchanged.
+- The source's prefix and suffix are **not nested** inside the destination's prefix/suffix.
+- The **destination's** delimiter separates existing content from the merged block.
+- The delimiter **inside the source** continues to appear between the source elements; it is not automatically replaced with the destination's delimiter.
+- The source StringJoiner remains usable; `merge` does not drain or consume the source.
+- Modifying the source after merging does not automatically update the destination's previously merged representation.
 
-### Mô hình chuỗi kết quả
+### Resulting String Model
 
-Giả sử `target` đã chứa `T1,T2` và `other` chứa `U1|U2`:
+Suppose `target` contains `T1,T2` and `other` contains `U1|U2`:
 
 ```text
 target:
@@ -108,11 +108,11 @@ target:
   = [T1,T2,U1|U2]
 ```
 
-Chú ý `"U1|U2"` được thêm vào đích như **một khối**, không phải hai lần `target.add("U1"); target.add("U2");`. Từ biểu diễn `[T1,T2,U1|U2]`, người đọc không thể tự kết luận có bốn phần tử cùng cấp nếu delimiter khác nhau.
+Notice `"U1|U2"` is added to `target` as **one block**, not two calls `target.add("U1"); target.add("U2");`. From the representation `[T1,T2,U1|U2]`, a reader cannot automatically conclude there are four peer-level elements when delimiters differ.
 
-## 4. Chương trình 1 — merge bỏ wrapper nguồn, giữ nội dung và trả lại đích
+## 4. Program 1 — merge Strips Source Wrapper, Keeps Content, and Returns Destination
 
-Tệp **`MergeBasicsDemo.java`** dùng prefix/suffix khác nhau cho hai StringJoiner. Mã kiểm tra chuỗi đích, trạng thái nguồn, object identity của kết quả trả về và tính nhất quán của length.
+File **`MergeBasicsDemo.java`** uses different prefix/suffix values for two StringJoiners. The code verifies the destination string, source state, object identity of the return value, and length consistency.
 
 ```java
 import java.util.StringJoiner;
@@ -152,21 +152,21 @@ public class MergeBasicsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 8:
+Compile and run with JDK 8:
 
 ```bash
 javac -encoding UTF-8 MergeBasicsDemo.java
 java MergeBasicsDemo
 ```
 
-Nếu dùng JDK mới và muốn chắc chắn chỉ phụ thuộc Java 8:
+If using a newer JDK and wanting to ensure only Java 8 dependencies:
 
 ```bash
 javac --release 8 -encoding UTF-8 MergeBasicsDemo.java
 java MergeBasicsDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 merged=[Java, 8, Stream | Lambda]
@@ -176,30 +176,30 @@ lengthMatches=true
 PASS
 ```
 
-**Giải thích kết quả:**
+**Explanation of results:**
 
-1. Đích giữ dấu ngoặc vuông `[ ]` của chính nó.
-2. Ngoặc nhọn `{ }` của nguồn bị loại khỏi phần được merge.
-3. Dấu `" | "` bên trong nguồn giữ nguyên, nên thành `"Stream | Lambda"`.
-4. Đích dùng `", "` để ngăn khối nguồn với phần tử đích trước đó.
-5. Nguồn vẫn có biểu diễn `{Stream | Lambda}`, không bị clear.
-6. `returned == destination` xác nhận merge trả chính đích, giúp chaining.
-7. `length()` khớp độ dài của biểu diễn `toString()`.
+1. The destination retains its own square brackets `[ ]`.
+2. The source's curly braces `{ }` are stripped from the merged portion.
+3. The `" | "` inside the source stays intact, becoming `"Stream | Lambda"`.
+4. The destination uses `", "` to separate the source block from prior destination elements.
+5. The source still has the representation `{Stream | Lambda}` and is not cleared.
+6. `returned == destination` confirms `merge` returns the destination itself, enabling chaining.
+7. `length()` matches the length of the `toString()` representation.
 
-**Lưu ý:** không phải cứ source có hai phần tử thì target sẽ có đúng hai lời gọi add độc lập. Khi khác delimiter, hai phần tử nguồn được gắn dưới dạng một khối văn bản chứa dấu phân cách nguồn.
+**Note:** A source having two elements does not imply the target receives two independent `add` calls. When delimiters differ, the two source elements are attached as a single text block containing the source delimiter.
 
-## 5. Rỗng nghĩa là chưa có phần tử, không phải “chuỗi biểu diễn dài bằng 0”
+## 5. Empty Means No Elements Added, Not "Representation Length Zero"
 
-Đây là phần rất dễ nhầm khi gộp các kết quả.
+This is a very common point of confusion when combining results.
 
-Một StringJoiner được coi là **empty** nếu **chưa gọi `add()`** và chưa từng `merge()` với một StringJoiner nguồn **không rỗng**.
+A StringJoiner is considered **empty** if **`add()` has never been called** and **`merge()` has never been called with a non-empty source StringJoiner**.
 
-Biểu diễn của joiner rỗng:
+Representation of an empty joiner:
 
-- Mặc định: `prefix + suffix` (có thể là chuỗi rỗng nếu không có wrapper).
-- Nếu gọi `setEmptyValue("...")`: dùng chuỗi custom này trước khi có phần tử.
+- Default: `prefix + suffix` (which may be an empty string if there are no wrappers).
+- If `setEmptyValue("...")` was called: uses this custom string before any element is added.
 
-Ví dụ:
+Example:
 
 ```java
 StringJoiner a = new StringJoiner(",", "(", ")");
@@ -209,23 +209,23 @@ a.setEmptyValue("EMPTY");
 System.out.println(a); // EMPTY
 ```
 
-Nếu nguồn có `setEmptyValue("NO_SOURCE")` nhưng **chưa thêm phần tử**, merge nguồn đó không đưa chữ `NO_SOURCE` vào đích. Empty value là **biểu diễn trong trường hợp empty**, không phải dữ liệu phần tử.
+If the source has `setEmptyValue("NO_SOURCE")` but **no elements added yet**, merging that source does not insert the text `NO_SOURCE` into the destination. Empty value is the **representation when empty**, not element data.
 
-### Tại sao merge với nguồn rỗng không có tác dụng?
+### Why Does Merging an Empty Source Have No Effect?
 
-Mục tiêu là hỗ trợ ghép các nhóm dữ liệu, trong đó một nhóm có thể không có bản ghi. Nếu mọi nhóm rỗng tự thêm chuỗi `"[]"` hoặc `"EMPTY"` vào kết quả, chuỗi tổng sẽ chứa nhiều đoạn biểu diễn rỗng không mong muốn.
+The goal is to support merging data groups where one group may have zero records. If every empty group automatically appended `"[]"` or `"EMPTY"` into the result, the combined string would contain unwanted empty-group markers.
 
 ```text
 target = "A"
-other  = empty StringJoiner với toString() = "NO_SOURCE"
+other  = empty StringJoiner with toString() = "NO_SOURCE"
 
 target.merge(other) -> "A"
-                        (không thêm "NO_SOURCE")
+                        (does not add "NO_SOURCE")
 ```
 
-### Nhưng `add("")` khiến StringJoiner không còn rỗng
+### However, `add("")` Makes StringJoiner Non-Empty
 
-Đây là điều khác hẳn với “chưa add”.
+This is completely different from "never called add."
 
 ```java
 StringJoiner sj = new StringJoiner(",", "(", ")");
@@ -234,13 +234,13 @@ sj.add("");
 System.out.println(sj); // ()
 ```
 
-Sau `add("")`, joiner **đã nhận một phần tử** dù độ dài nội dung phần tử bằng 0. Biểu diễn chuyển từ `EMPTY` về `()`. Nếu thêm tiếp `"X"`, kết quả là `(,X)`, bởi dấu phân cách xuất hiện giữa phần tử rỗng và phần tử X.
+After `add("")`, the joiner **has received an element** even though the element's content length is 0. Its representation switches from `EMPTY` to `()`. If `"X"` is added next, the result is `(,X)`, because the delimiter appears between the empty element and X.
 
-**Quy tắc nghiệp vụ:** “không có phần tử” khác “có một phần tử có nội dung chuỗi rỗng”. Khi dữ liệu có giá trị rỗng thật, phải quyết định rõ có bỏ qua nó hay giữ lại, trước khi gọi `add` hoặc `merge`.
+**Business rule:** "having no elements" is distinct from "having one element whose content is an empty string." When data contains real empty-string values, decide explicitly whether to skip or keep them before calling `add` or `merge`.
 
-## 6. Chương trình 2 — nguồn rỗng, emptyValue và phần tử chuỗi rỗng
+## 6. Program 2 — Empty Source, emptyValue, and Empty-String Elements
 
-Tệp **`MergeEmptyDemo.java`** chủ động phân biệt hai trạng thái “empty joiner” và “joiner đã add một chuỗi rỗng”.
+File **`MergeEmptyDemo.java`** explicitly distinguishes the two states "empty joiner" and "joiner that added an empty string."
 
 ```java
 import java.util.StringJoiner;
@@ -292,7 +292,7 @@ javac -encoding UTF-8 MergeEmptyDemo.java
 java MergeEmptyDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 before=EMPTY
@@ -303,18 +303,18 @@ afterAddX=(,X)
 PASS
 ```
 
-**Đọc lần lượt:**
+**Reading step by step:**
 
-- Ban đầu đích chưa thêm gì nên `toString()` trả emptyValue riêng là `EMPTY`.
-- Nguồn cũng chưa có phần tử nên dù biểu diễn của nó là `NO_SOURCE`, `merge` vẫn **không thay đổi đích**.
-- Gọi `source.add("")` làm nguồn không còn empty theo API. Merge lúc này thêm một **phần tử có nội dung rỗng** vào đích, khiến đích chuyển sang biểu diễn mặc định `()`.
-- Sau khi `destination.add("X")`, có delimiter `","` giữa phần tử rỗng và X: `(,X)`.
+- Initially, the destination has nothing added, so `toString()` returns its custom emptyValue `EMPTY`.
+- The source also has no elements, so even though its representation is `NO_SOURCE`, `merge` **leaves the destination unchanged**.
+- Calling `source.add("")` makes the source non-empty per the API. Merging now adds an **empty-content element** to the destination, switching the destination to its default `()` representation.
+- After `destination.add("X")`, a `","` delimiter sits between the empty element and X: `(,X)`.
 
-Một bài kiểm thử chỉ nhìn thấy `toString()` của nguồn sau `add("")` có thể không đủ để biết nguồn **có phần tử nhưng rỗng về chữ**. Hãy kiểm semantics qua cách nguồn được xây dựng, không suy ngược số phần tử từ biểu diễn chuỗi.
+A test that only inspects the source's `toString()` after `add("")` may not tell whether the source **has an element that happens to be empty text**. Verify semantics through how the source was constructed, rather than inferring element counts backwards from string representations.
 
-## 7. Delimiter của nguồn khác delimiter của đích
+## 7. Source Delimiter Differing from Destination Delimiter
 
-Khi hai joiner cùng delimiter, kết quả merge **trông như** một danh sách các phần tử cùng cấp:
+When two joiners share the same delimiter, the merged result **looks like** a single flat list of peer elements:
 
 ```text
 target(","; [ ]) = [A,B]
@@ -322,7 +322,7 @@ other (","; { }) = {C,D}
 target.merge(other) = [A,B,C,D]
 ```
 
-Nhưng với delimiter khác nhau, merge không “tách lại” nội dung nguồn:
+With different delimiters, however, `merge` does not "re-split" the source content:
 
 ```text
 target("/") = north
@@ -331,24 +331,24 @@ other (";") = east;west
 target.merge(other) = north/east;west
 ```
 
-Dấu `";"` của nguồn vẫn nằm trong phần nội dung đã merge. Lý do là JavaDoc định nghĩa “nội dung nguồn được thêm như **một phần tử kế tiếp** của đích” khi delimiter khác nhau.
+The source's `";"` remains inside the merged content. This is because the JavaDoc defines that "the source content is added as **the next element** of the destination" when delimiters differ.
 
-Điều này cực quan trọng khi kết hợp:
+This is critical when combining:
 
-- Nhiều nhóm có format separator khác nhau.
-- Kết quả từ nhiều thành phần/service.
-- Các định dạng có cấu trúc phân cấp, ví dụ đường dẫn hoặc danh sách lồng.
-- Dữ liệu đã chứa delimiter trong chính text.
+- Groups with different separator formats.
+- Results from multiple components or services.
+- Hierarchical formats such as paths or nested lists.
+- Data that already contains delimiters within its text.
 
-### Merge không phải parser
+### Merge Is Not a Parser
 
-`StringJoiner.merge` **không đọc nguồn theo từng phần tử semantic rồi add từng phần tử vào đích**. Nó không có API truy xuất danh sách phần tử nguồn hoặc bảo đảm phân biệt dấu separator là ký tự dữ liệu hay separator thật.
+`StringJoiner.merge` **does not read the source element-by-element semantically and call add for each one on the destination**. It exposes no API to retrieve the source's list of elements or distinguish whether a separator character is data or a real separator.
 
-Nếu bạn cần “mọi phần tử của mọi nguồn phải có cùng delimiter mới”, hãy giữ **dữ liệu thô** dưới dạng `List<String>`, collection hoặc stream và nối lại bằng một delimiter thống nhất. Không cố split chuỗi đã format của StringJoiner một cách mù quáng, vì phần tử có thể chứa delimiter.
+If you need "all elements from all sources to use the same new delimiter," keep the **raw data** in a `List<String>`, collection, or stream and join them using one unified delimiter. Do not blindly split a formatted StringJoiner string, because elements themselves may contain the delimiter.
 
-## 8. Chương trình 3 — khác delimiter và tính độc lập của nguồn sau merge
+## 8. Program 3 — Different Delimiters and Source Independence After Merge
 
-Tệp **`MergeDelimitersDemo.java`** dùng `"/"` cho đích, `";"` cho nguồn, rồi thay đổi nguồn sau merge. Chương trình kiểm tra rằng kết quả đã merge của đích không tự động cập nhật theo nguồn.
+File **`MergeDelimitersDemo.java`** uses `"/"` for the destination and `";"` for the source, then mutates the source after merging. The program verifies that the destination's merged result does not automatically update with the source.
 
 ```java
 import java.util.StringJoiner;
@@ -405,7 +405,7 @@ javac -encoding UTF-8 MergeDelimitersDemo.java
 java MergeDelimitersDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 merged=(north/east;west/south)
@@ -415,24 +415,24 @@ mergeReparsedElements=false
 PASS
 ```
 
-Kết quả chỉ rõ:
+The output clearly shows:
 
-1. Đích vẫn có `"("` và `")"`.
-2. Cặp `"<"` và `">"` của nguồn không bị đưa vào đích.
-3. Delimiter `";"` giữa east và west **không bị thay thành "/"**.
-4. Các phần tử đích thêm sau merge tiếp tục dùng `"/"`, nên có `"/south"`.
-5. `source.add("later")` không sửa lại nội dung đã merge trong đích.
-6. Nếu thật sự muốn bốn phần tử cùng cấp ngăn cách bởi `"/"`, kết quả phải là `elementWise`, được xây từ dữ liệu riêng từng phần tử.
+1. The destination still has `"("` and `")"`.
+2. The source's `"<"` and `">"` pair is not brought into the destination.
+3. The `";"` delimiter between `east` and `west` **is not replaced with `"/"`**.
+4. Destination elements added after merging continue using `"/"`, producing `"/south"`.
+5. `source.add("later")` does not alter content already merged into the destination.
+6. If you truly want four peer elements separated by `"/"`, the result must be `elementWise`, built from individual element data.
 
-**Lỗi thường gặp:** nghĩ `merge` sẽ áp lại delimiter của đích cho từng phần tử nguồn. Không có bước re-tokenize đó.
+**Common mistake:** assuming `merge` reapplies the destination's delimiter to each source element. No such re-tokenization step exists.
 
-## 9. Merge theo nhóm: có muốn giữ cấu trúc lồng hay không?
+## 9. Group Merging: Keep Nested Structure or Flatten?
 
-Một trường hợp quan trọng trong thiết kế output là **sự khác nhau giữa gộp phẳng và lồng nhóm**.
+An important output-design distinction is **the difference between flat merging and nested grouping**.
 
-Giả sử bạn muốn hiển thị một danh sách gồm phần tử A và nhóm B,C.
+Suppose you want to display a list consisting of element A and group B,C.
 
-**Cách A — merge nội dung, bỏ wrapper nhóm:**
+**Approach A — merge content, dropping the group wrapper:**
 
 ```java
 StringJoiner inner = new StringJoiner(",", "[", "]");
@@ -441,10 +441,10 @@ inner.add("B").add("C");
 StringJoiner outer = new StringJoiner(",", "(", ")");
 outer.add("A").merge(inner);
 
-// outer.toString() là "(A,B,C)"
+// outer.toString() is "(A,B,C)"
 ```
 
-**Cách B — add biểu diễn đầy đủ của nhóm như một phần tử:**
+**Approach B — add the group's full representation as one element:**
 
 ```java
 StringJoiner inner = new StringJoiner(",", "[", "]");
@@ -453,22 +453,22 @@ inner.add("B").add("C");
 StringJoiner outer = new StringJoiner(",", "(", ")");
 outer.add("A").add(inner.toString());
 
-// outer.toString() là "(A,[B,C])"
+// outer.toString() is "(A,[B,C])"
 ```
 
-Khi cần **bỏ wrapper** để tạo một chuỗi liền, chọn merge. Khi cần **hiển thị wrapper của nhóm**, chọn add(inner.toString()) hoặc giữ cấu trúc dữ liệu và dùng serializer phù hợp.
+When you need to **strip the wrapper** to form one continuous list, choose `merge`. When you need to **display the group's wrapper**, choose `add(inner.toString())` or preserve the data structure and use an appropriate serializer.
 
-### Không có “merge lồng nhóm” tự động
+### No Automatic "Nested Merge"
 
-`StringJoiner` chỉ xây biểu diễn văn bản. Nó không duy trì một cây phần tử để bạn hỏi “có bao nhiêu nhóm con?”, “nhóm nào chứa các phần tử này?”, hay “dấu ngoặc nào là metadata của nhóm”. Nếu cấu trúc nhóm quan trọng về nghiệp vụ, nên giữ model (List/List, Map, DTO) cho đến bước xuất dữ liệu cuối.
+`StringJoiner` only builds a text representation. It does not maintain an element tree where you can ask "how many subgroups exist?", "which group holds these elements?", or "which brackets are group metadata?". If group structure matters to business logic, keep a model (`List`/`List`, `Map`, DTO) until the final output step.
 
-### Base64 có thay thế việc escape delimiters không?
+### Does Base64 Replace Escaping Delimiters?
 
-Không trực tiếp. Base64 là **cách mã hóa byte thành ký tự**, không phải quy tắc parse một StringJoiner. Một payload Base64 chuẩn có thể chứa các ký tự `+`, `/` và `=`; nếu bạn chọn `"/"` làm delimiter rồi nối các payload Base64, ký tự `"/"` có thể đồng thời thuộc payload và delimiter. Khi cần một giao thức dữ liệu đáng tin cậy, dùng framing rõ ràng, độ dài, escape/encoding được xác định hoặc định dạng serialization phù hợp thay vì dựa vào merge để phân cách dữ liệu tùy ý.
+Not directly. Base64 is a **byte-to-character encoding**, not a rule for parsing a `StringJoiner`. A standard Base64 payload can contain `+`, `/`, and `=`; if you pick `"/"` as a delimiter and join Base64 payloads, `"/"` can belong to both the payload and the delimiter. When a reliable data protocol is needed, use explicit framing, length prefixes, defined escaping/encoding, or a proper serialization format rather than relying on `merge` to separate arbitrary data.
 
-## 10. Chương trình 4 — merge làm phẳng, add giữ nested và thứ tự nhóm ảnh hưởng kết quả
+## 10. Program 4 — merge Flattens, add Keeps Nesting, and Grouping Order Affects Output
 
-Tệp **`MergeGroupsDemo.java`** so sánh hai cách xây output và minh họa việc kết hợp các nguồn có **delimiter khác nhau** theo những cấu trúc nhóm khác nhau.
+File **`MergeGroupsDemo.java`** compares the two ways of building output and illustrates combining sources with **different delimiters** under different grouping structures.
 
 ```java
 import java.util.StringJoiner;
@@ -535,7 +535,7 @@ javac -encoding UTF-8 MergeGroupsDemo.java
 java MergeGroupsDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 flattened=(A,B,C)
@@ -546,26 +546,26 @@ groupingsEqual=false
 PASS
 ```
 
-**Bài học ngữ nghĩa:**
+**Semantic lessons:**
 
-- `merge` loại wrapper của nhóm nguồn, tạo `(A,B,C)`.
-- `add(source.toString())` bảo toàn wrapper của nhóm, tạo `(A,[B,C])`.
-- Với các delimiter `","`, `"|"` và `"~"` khác nhau, **cấu trúc merge** ảnh hưởng chuỗi output vì các nội dung nguồn được thêm thành từng khối.
-- Do đó, đừng coi phép merge của các StringJoiner có cấu hình delimiter bất kỳ là phép toán giao hoán/kết hợp trên **các phần tử nguyên bản** theo một nghĩa tùy tiện.
-- Khi dùng merge làm combiner của collector, các accumulator cần có **cùng quy tắc định dạng**, và thứ tự kết hợp phải tuân contract của stream/collector để tạo output dự kiến.
+- `merge` drops the source group's wrapper, producing `(A,B,C)`.
+- `add(source.toString())` preserves the group's wrapper, producing `(A,[B,C])`.
+- With different delimiters `","`, `"|"`, and `"~"`, **the merge grouping structure** affects the output string because source contents are appended as blocks.
+- Therefore, do not treat `merge` across `StringJoiner` instances with arbitrary delimiter configurations as a commutative or associative operation on **individual primitive elements**.
+- When using `merge` as a collector's combiner, accumulators must share **the same formatting configuration**, and combining order must follow the stream/collector contract to produce deterministic output.
 
-## 11. Dùng merge làm combiner trong Stream Collector
+## 11. Using merge as a Combiner in a Stream Collector
 
-Một ứng dụng rất quan trọng của `StringJoiner.merge` là **gộp kết quả tích lũy từ nhiều phần của luồng**.
+A very important application of `StringJoiner.merge` is **combining accumulated results from multiple segments of a stream**.
 
-Java 8 `Stream.collect` có thể sử dụng một collector gồm:
+Java 8's `Stream.collect` can use a collector consisting of:
 
-1. **supplier**: tạo accumulator mới.
-2. **accumulator**: nhận từng phần tử và cập nhật accumulator của phần việc đó.
-3. **combiner**: ghép hai accumulators khi luồng được xử lý theo nhiều phần.
-4. **finisher**: biến accumulator thành kết quả cuối cùng.
+1. **supplier**: creates a new accumulator.
+2. **accumulator**: accepts each element and updates that chunk's accumulator.
+3. **combiner**: merges two accumulators when the stream is processed in parts.
+4. **finisher**: transforms the accumulator into the final result.
 
-Với StringJoiner:
+With StringJoiner:
 
 ```java
 Collector<String, StringJoiner, String> collector =
@@ -577,39 +577,39 @@ Collector<String, StringJoiner, String> collector =
     );
 ```
 
-Các method references tương ứng:
+Corresponding method references:
 
-| Vai trò | Biểu thức | Ý nghĩa |
+| Role | Expression | Meaning |
 | --- | --- | --- |
-| Supplier | `() -> new StringJoiner(", ", "[", "]")` | Mỗi accumulator mới dùng chung cấu hình |
-| Accumulator | `StringJoiner::add` | Thêm một phần tử vào accumulator |
-| Combiner | `StringJoiner::merge` | Gộp nội dung accumulator phải vào trái |
-| Finisher | `StringJoiner::toString` | Tạo String kết quả |
+| Supplier | `() -> new StringJoiner(", ", "[", "]")` | Each new accumulator shares the same configuration |
+| Accumulator | `StringJoiner::add` | Adds an element to an accumulator |
+| Combiner | `StringJoiner::merge` | Merges the right accumulator's content into the left |
+| Finisher | `StringJoiner::toString` | Produces the resulting String |
 
-### Tại sao merge phù hợp cho combiner?
+### Why Does merge Fit as a Combiner?
 
-- Các accumulator được tạo với **cùng delimiter, prefix và suffix**, nên khi merge một phần bên phải, chỉ nội dung cần được thêm; wrapper không bị lặp.
-- Accumulator nguồn rỗng là trường hợp thường gặp khi một nhánh không có phần tử; merge bỏ qua nó, giúp giữ đúng empty behavior.
-- Chaining/mutation của combiner phù hợp với API yêu cầu combiner trả accumulator đã kết hợp.
-- Với stream có **encounter order** và collector không tuyên bố UNORDERED, kết quả ghép cần tương thích với thứ tự các phần tử theo hợp đồng Stream. Không suy rằng scheduler thực thi từng task theo thứ tự 1→N; hệ thống thu kết quả theo cơ chế collector.
+- Accumulators are created with the **same delimiter, prefix, and suffix**, so when merging a right-side segment, only content is appended; wrappers are never duplicated.
+- An empty source accumulator is common when a branch has no elements; `merge` ignores it, preserving proper empty behavior.
+- Mutating/returning `this` aligns with the API requirement that the combiner returns the combined accumulator.
+- For streams with **encounter order** and a collector not marked `UNORDERED`, combined output conforms to element order under the Stream contract. Do not assume the scheduler runs tasks sequentially 1→N; the framework collects results according to collector semantics.
 
-### Điều không nên làm
+### What Not to Do
 
-Không viết:
+Do not write:
 
 ```java
-// Anti-pattern: nhiều thread có thể gọi add trên cùng joiner.
+// Anti-pattern: multiple threads may call add on the same joiner.
 StringJoiner shared = new StringJoiner(",");
 items.parallelStream().forEach(shared::add);
 ```
 
-`StringJoiner` **không có bảo đảm thread-safe** cho việc nhiều thread đồng thời gọi `add`/`merge` trên cùng một instance. Cách trên có thể sinh race, mất phần tử, sai thứ tự hoặc trạng thái không xác định.
+`StringJoiner` **has no thread-safety guarantee** for concurrent `add`/`merge` calls on the same instance. The code above can cause data races, lost elements, wrong order, or undefined state.
 
-Dùng `collect` với supplier/accumulator/combiner như trên: mỗi phần tích lũy có thể được xử lý riêng, rồi combiner ghép theo hợp đồng. **Không đánh dấu collector là CONCURRENT** khi accumulator của nó không an toàn cho nhiều thread cùng ghi.
+Use `collect` with supplier/accumulator/combiner as shown above: each partition can accumulate independently, and the combiner merges them per contract. **Do not mark a collector as `CONCURRENT`** when its accumulator is not safe for concurrent writes by multiple threads.
 
-## 12. Chương trình 5 — Stream tuần tự, song song và Collectors.joining
+## 12. Program 5 — Sequential Stream, Parallel Stream, and Collectors.joining
 
-Tệp **`MergeCollectorDemo.java`** tạo collector tùy biến với `StringJoiner::merge`, chạy trên stream tuần tự và stream song song có encounter order, rồi so với `Collectors.joining` sẵn có.
+File **`MergeCollectorDemo.java`** creates a custom collector with `StringJoiner::merge`, runs it on sequential and parallel streams with encounter order, and compares against built-in `Collectors.joining`.
 
 ```java
 import java.util.*;
@@ -681,7 +681,7 @@ javac -encoding UTF-8 MergeCollectorDemo.java
 java MergeCollectorDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 sequential=[1, 2, 3, 4, 5, 6, 7, 8]
@@ -692,66 +692,66 @@ twentyParallelRunsMatched=true
 PASS
 ```
 
-**Vì sao parallel ở đây vẫn giữ thứ tự 1..8?**
+**Why does parallel preserve the order 1..8 here?**
 
-- `IntStream.rangeClosed(1,8)` có encounter order.
-- Collector được tạo bằng `Collector.of` thông thường không được đánh dấu UNORDERED hay CONCURRENT.
-- Các accumulator dùng cùng cấu hình, kết quả từ mỗi phân đoạn được merge theo contract của pipeline có thứ tự.
-- Việc gọi 20 lần kiểm tính nhất quán của ví dụ, **không phải phép chứng minh mọi collector do người dùng tự viết đều đúng**.
+- `IntStream.rangeClosed(1,8)` has an encounter order.
+- A collector created with standard `Collector.of` is not marked `UNORDERED` or `CONCURRENT`.
+- Accumulators share the same configuration, and results from each segment are merged per the ordered pipeline contract.
+- Running 20 times checks consistency for this example, **not a proof that arbitrary custom collectors are correct**.
 
-Nếu nguồn là một stream không có encounter order hoặc chính bạn gọi `unordered()`, không nên yêu cầu kết quả giữ thứ tự giống ví dụ. Khi cần thứ tự theo một trường nghiệp vụ, hãy sắp xếp dữ liệu trước hoặc thu kết quả theo index phù hợp.
+If the source is a stream without encounter order or if you call `unordered()`, do not expect the output to preserve order like this example. When ordering by a business field is needed, sort the data beforehand or collect by an appropriate index.
 
-### Khi nào không cần tự viết collector?
+### When Do You Not Need a Custom Collector?
 
-Nếu chỉ muốn tạo String với delimiter/prefix/suffix từ một stream, dùng:
+If you just want to build a String with delimiter/prefix/suffix from a stream, use:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 String text = stream.collect(
     Collectors.joining(", ", "[", "]"));
 ```
 
-`Collectors.joining` có sẵn trong Java 8, diễn đạt ý định đơn giản hơn và tránh lỗi tự viết accumulator/combiner/finisher.
+`Collectors.joining` has existed since Java 8, expresses intent more simply, and avoids mistakes in writing accumulator/combiner/finisher manually.
 
-Tự viết collector có ý nghĩa khi cần thêm logic vào quá trình tích lũy, muốn kiểm soát kết quả trung gian hoặc phục vụ một thuật toán ghép có contract riêng. Nhưng ngay cả khi custom, nên dùng `StringJoiner::merge` chỉ khi cấu hình joiner và cách chia/ghép phù hợp.
+Writing a custom collector makes sense when extra logic is needed during accumulation, intermediate results must be controlled, or a custom merge algorithm has its own contract. Even when writing a custom one, use `StringJoiner::merge` only when joiner configuration and split/merge rules align.
 
-## 13. Asssociativity, identity và tính đúng của collector
+## 13. Associativity, Identity, and Collector Correctness
 
-Một collector dùng trong stream song song cần tính đúng với việc dữ liệu được chia ra và gộp lại theo nhiều cách. Hai quy tắc nền tảng:
+A collector used in a parallel stream must remain correct regardless of how data is split and recombined. Two foundational rules:
 
-**Identity:** gộp một accumulator **rỗng** được tạo bởi supplier vào một accumulator đã chứa dữ liệu không được làm thay đổi kết quả hiển thị.
+**Identity:** merging an **empty** accumulator created by the supplier into a populated accumulator must not change the displayed result.
 
-**Associativity:** với dữ liệu và cùng cấu hình joiner, các cách chia tập đầu vào thành các phần rồi ghép lại hợp lệ phải tạo ra kết quả tương đương cách tích lũy tuần tự theo encounter order.
+**Associativity:** given data and a uniform joiner configuration, any valid way of splitting the input into partitions and merging them must yield a result equivalent to sequential accumulation in encounter order.
 
-`StringJoiner.merge` hỗ trợ các quy tắc này trong cách dùng như `Collectors.joining`, với supplier nhất quán và các dữ liệu phần tử được tích lũy bởi `add`.
+`StringJoiner.merge` satisfies these rules in usage like `Collectors.joining`, with a consistent supplier and element data accumulated via `add`.
 
-### Vì sao delimiter khác nhau làm vấn đề phức tạp?
+### Why Do Different Delimiters Complicate Things?
 
-Ví dụ chương trình `MergeGroupsDemo` đã cho:
+The `MergeGroupsDemo` program demonstrated:
 
 ```text
-Gộp theo nhóm trái:  (A,B|C,D~E)
-Gộp theo nhóm phải: (A,B|C|D~E)
+Left-grouped:  (A,B|C,D~E)
+Right-grouped: (A,B|C|D~E)
 ```
 
-Khi b và c có delimiter khác nhau, cách nhóm merge thay đổi chỗ xuất hiện của delimiter, nên hai kết quả không bằng nhau.
+When `b` and `c` use different delimiters, merge grouping changes where delimiters appear, so the two results are unequal.
 
-**Bởi vậy, đừng lấy nhiều accumulator được tạo với delimiter thay đổi theo dữ liệu rồi mặc định áp `StringJoiner::merge` làm combiner parallel.** Nếu output phải có một delimiter chuẩn, hãy chuẩn hóa tại nơi **tạo accumulator và thêm từng phần tử**, không chờ đến merge để “sửa” delimiter nguồn.
+**Therefore, do not create accumulators with data-dependent delimiters and blindly pass `StringJoiner::merge` as a parallel combiner.** If the output requires one standard delimiter, standardize at the point where **accumulators are created and elements are added**, rather than waiting until `merge` to "fix" the source delimiter.
 
-### Kết hợp thứ tự và luật nghiệp vụ
+### Combining Order and Business Rules
 
-Ngay cả cùng delimiter, nối A rồi B sẽ tạo chuỗi khác nối B rồi A:
+Even with the same delimiter, joining A then B differs from B then A:
 
 ```text
 [A] + [B] -> [A,B]
 [B] + [A] -> [B,A]
 ```
 
-Tính chất này không phải lỗi của StringJoiner; chuỗi là một cấu trúc **có thứ tự**. Nếu bạn muốn thứ tự đầu ra độc lập scheduling, cần giữ encounter order hoặc sort. Nếu chỉ cần một tập không có thứ tự, đừng dùng thứ tự chữ trong output như một invariant bắt buộc khi dữ liệu đầu vào vốn unordered.
+This property is not a flaw in `StringJoiner`; strings are **ordered** structures. If you want output order independent of scheduling, preserve encounter order or sort. If only an unordered set is needed, do not treat textual output order as a strict invariant when the input itself is unordered.
 
-## 14. Merge thay đổi đích nhưng không “ăn mất” nguồn
+## 14. Merge Mutates the Destination Without "Consuming" the Source
 
-Hai biến:
+Two variables:
 
 ```java
 StringJoiner left = new StringJoiner(",");
@@ -763,30 +763,30 @@ right.add("B").add("C");
 left.merge(right);
 ```
 
-Sau đó:
+Afterward:
 
-- `left.toString()` là `A,B|C`.
-- `right.toString()` vẫn là `B|C`.
-- Nếu sau đó `right.add("D")`, left **không tự biến thành** `A,B|C|D`.
-- Nếu sau đó `left.add("E")`, left thành `A,B|C,E`, dùng delimiter `","` của chính left.
+- `left.toString()` is `A,B|C`.
+- `right.toString()` is still `B|C`.
+- If `right.add("D")` is called later, `left` **does not automatically become** `A,B|C|D`.
+- If `left.add("E")` is called later, `left` becomes `A,B|C,E`, using `left`'s own `","` delimiter.
 
-Điều này phù hợp khi một nhóm trung gian cần được tái sử dụng ở nhiều output. Tuy nhiên StringJoiner là **mutable object**: nếu nhiều thread cùng giữ reference và sửa nó, bạn vẫn phải có cách đồng bộ riêng. Việc `merge` không thay đổi nguồn trong use case được kiểm thử **không** có nghĩa có thể gọi các mutation đồng thời lên nguồn/đích bất kỳ và vẫn an toàn.
+This works well when an intermediate group needs to be reused across multiple outputs. However, `StringJoiner` is a **mutable object**: if multiple threads hold references and modify it, you still need proper synchronization. The fact that `merge` leaves the source unchanged in tested single-threaded cases **does not** mean concurrent mutations on arbitrary sources/destinations are safe.
 
-### Có cần clone StringJoiner không?
+### Do You Need to Clone a StringJoiner?
 
-`StringJoiner` không cung cấp API copy constructor/clone công khai cho mục đích deep copy logical elements. Nếu bạn cần nhiều biến thể output cùng một danh sách phần tử, hãy giữ **list dữ liệu gốc** rồi tạo mỗi StringJoiner từ list. Nếu chỉ cần kết quả text hiện tại, gọi `toString()` để lấy một String bất biến.
+`StringJoiner` does not provide a public copy constructor or `clone` API to deep-copy logical elements. If you need multiple output variants from the same list of elements, keep the **original data list** and build each `StringJoiner` from the list. If you only need the current text result, call `toString()` to obtain an immutable `String`.
 
-### Đừng dùng toString để “khôi phục” phần tử gốc
+### Do Not Use toString to "Recover" Original Elements
 
-Khi output đã chứa dấu phân cách giống nội dung phần tử, không thể split nó để khôi phục chính xác mọi phần tử nếu chưa có quy tắc escape. Ví dụ một phần tử `"a,b"` được add vào joiner delimiter `","` sẽ tạo chuỗi có dấu phẩy, nhưng dấu phẩy đó **thuộc dữ liệu**, không phải separator. Merge không làm mất delimiter trong dữ liệu nhưng cũng không giúp bạn phân biệt chúng.
+Once output contains delimiters matching element content, it cannot be split to recover every original element accurately without an escaping rule. For example, adding `"a,b"` into a joiner with delimiter `","` produces a string with commas, yet that comma **belongs to the data**, not a separator. `merge` does not lose delimiters inside data, nor does it help distinguish them.
 
-## 15. add(null), merge(null), chuỗi rỗng và CharSequence mutable
+## 15. add(null), merge(null), Empty Strings, and Mutable CharSequences
 
-Hai phương thức có hành vi **khác nhau** với null.
+The two methods behave **differently** with null.
 
 ### add(null)
 
-Theo JavaDoc Java 8, `add(null)` **thêm chuỗi chữ `"null"`**. Nó không bỏ qua phần tử và không ném NullPointerException.
+Per the Java 8 JavaDoc, `add(null)` **adds the literal string `"null"`**. It neither skips the element nor throws `NullPointerException`.
 
 ```java
 StringJoiner j = new StringJoiner(",");
@@ -794,43 +794,43 @@ j.add(null);
 System.out.println(j); // null
 ```
 
-Nếu dữ liệu thực sự là `null` và chính sách nghiệp vụ muốn **bỏ qua**, bạn phải kiểm tra trước khi add:
+If a value is genuinely `null` and business policy wants to **skip it**, check before calling `add`:
 
 ```java
-// Snippet minh họa.
+// Illustrative snippet.
 if (value != null) {
     joiner.add(value);
 }
 ```
 
-Nếu muốn một biểu diễn khác, hãy map giá trị theo domain trước. Không để chữ `null` xuất hiện tình cờ trong báo cáo người dùng nếu nó không có ý nghĩa.
+If you want a different representation, map the value per domain rules beforehand. Do not let the text `null` appear accidentally in user reports if it is meaningless.
 
 ### merge(null)
 
-`merge(null)` ném `NullPointerException`; nó không được định nghĩa như “bỏ qua joiner null”.
+`merge(null)` throws `NullPointerException`; it is not defined as "ignore a null joiner."
 
 ```java
-// Snippet minh họa.
+// Illustrative snippet.
 if (source != null) {
     destination.merge(source);
 }
 ```
 
-Tùy hợp đồng, source null có thể là lỗi cần báo thay vì bỏ qua. Đừng nuốt NullPointerException vô điều kiện.
+Depending on the contract, a null source might be an error to report rather than ignore. Do not unconditionally swallow `NullPointerException`.
 
-### add("") không giống joiner rỗng
+### add("") Is Not an Empty Joiner
 
-`add("")` thêm một phần tử có nội dung 0 ký tự. Delimiter vẫn xuất hiện trước/sau nó khi có phần tử kế bên. Đó là lý do ví dụ `MergeNullAndCharSequenceDemo` có hai dấu `"|"` liên tiếp.
+`add("")` adds an element with zero characters. Delimiters still appear before/after it when adjacent elements exist. That is why `MergeNullAndCharSequenceDemo` produces two consecutive `"|"` characters.
 
-### CharSequence được sao chép khi add
+### CharSequence Is Copied Upon add
 
-`StringJoiner.add(CharSequence)` thêm một **bản sao nội dung ký tự**. Nếu truyền `StringBuilder` mutable rồi sửa builder, giá trị đã add không tự đổi.
+`StringJoiner.add(CharSequence)` adds a **copy of the character content**. If a mutable `StringBuilder` is passed and later modified, the already-added value does not change.
 
-Đây là khác biệt với việc lưu trực tiếp một reference mutable trong List. Nhưng StringJoiner vẫn mutable đối với các lời gọi add/merge tiếp theo trên chính nó.
+This differs from storing a mutable reference directly in a `List`. Yet `StringJoiner` itself remains mutable for subsequent `add`/`merge` calls on it.
 
-## 16. Chương trình 6 — null, chuỗi rỗng và snapshot của CharSequence
+## 16. Program 6 — null, Empty Strings, and CharSequence Snapshots
 
-Tệp **`MergeNullAndCharSequenceDemo.java`** kiểm `add(null)`, `add("")`, một phần tử chứa delimiter, nội dung StringBuilder được sao chép và `merge(null)` bị từ chối.
+File **`MergeNullAndCharSequenceDemo.java`** tests `add(null)`, `add("")`, an element containing a delimiter, copied `StringBuilder` content, and rejection of `merge(null)`.
 
 ```java
 import java.util.StringJoiner;
@@ -880,7 +880,7 @@ javac -encoding UTF-8 MergeNullAndCharSequenceDemo.java
 java MergeNullAndCharSequenceDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 joined=[null||a,b]
@@ -890,22 +890,22 @@ nullMergeRejected=true
 PASS
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `add(null)` thêm chữ `null`.
-2. `add("")` thêm phần tử chuỗi rỗng nên kết quả có hai separator `"|"` liên tiếp.
-3. Phần tử `"a,b"` chứa dấu phẩy, nhưng delimiter của joiner là `"|"`, do đó nội dung được giữ nguyên.
-4. Chuỗi `first` được sao chép khi add StringBuilder; sửa builder thành `first-changed` không sửa giá trị đã add.
-5. `merge(null)` ném NullPointerException, được test ghi nhận.
+1. `add(null)` adds the text `null`.
+2. `add("")` adds an empty-string element, producing two consecutive `"|"` separators.
+3. Element `"a,b"` contains a comma, while the joiner's delimiter is `"|"`, so its content stays intact.
+4. `"first"` was copied when the `StringBuilder` was added; changing the builder to `first-changed` does not modify the already-added value.
+5. `merge(null)` throws `NullPointerException`, captured by the test.
 
-Đây là hành vi của API Java 8, không phải quy tắc domain để chấp nhận mọi giá trị null. Trong hệ thống thật, việc bỏ qua hoặc định dạng null phải do nghiệp vụ quyết định.
+This is the behavior of the Java 8 API, not a domain rule accepting arbitrary null values. In real systems, skipping or formatting nulls must be decided by business logic.
 
-## 17. Dùng merge để kết hợp kết quả nhiều hàm
+## 17. Using merge to Combine Results from Multiple Methods
 
-Một pattern dễ áp dụng là mỗi hàm nhỏ trả một StringJoiner cho phần dữ liệu mình xử lý:
+An easy-to-apply pattern has each helper method return a `StringJoiner` for the slice of data it handles:
 
 ```java
-// Snippet minh họa, không phải chương trình standalone.
+// Illustrative snippet, not a standalone program.
 static StringJoiner joinNames(List<String> names) {
     StringJoiner result = new StringJoiner(", ", "[", "]");
     for (String name : names) {
@@ -915,7 +915,7 @@ static StringJoiner joinNames(List<String> names) {
 }
 ```
 
-Gộp:
+Combining:
 
 ```java
 StringJoiner output = new StringJoiner(", ", "[", "]");
@@ -924,33 +924,33 @@ output.merge(joinNames(groupB));
 String text = output.toString();
 ```
 
-Lợi thế:
+Advantages:
 
-- Mỗi hàm xử lý nhóm và có thể được unit test độc lập.
-- Merge không lặp wrapper `[ ]` của từng nhóm.
-- Nhóm rỗng bị bỏ qua tự nhiên.
-- Chỉ stringify một lần ở bước cuối, thay vì ghép kết quả đã có wrapper rồi phải trim thủ công.
+- Each method processes a group and can be unit-tested independently.
+- `merge` avoids repeating `[ ]` wrappers for each group.
+- Empty groups are skipped naturally.
+- Stringification happens once at the end instead of concatenating wrapped strings and manually trimming them.
 
-**Điều kiện:** các nhóm nên dùng **cùng delimiter và cùng ý nghĩa phần tử**, nếu output cần một danh sách phẳng đồng nhất. Nếu một nhóm có dấu phân cách khác hoặc chứa dữ liệu có thể tạo mơ hồ, nên gộp **dữ liệu thô** trước khi format.
+**Precondition:** groups should share the **same delimiter and element semantics** if the output needs a uniform flat list. If a group has a different separator or contains data that introduces ambiguity, combine **raw data** before formatting.
 
-### Nếu các nhóm được xử lý theo thứ tự khác nhau?
+### What If Groups Are Processed in a Different Order?
 
-Tự thực thi hàm cho các nhóm A, B, C và gọi merge theo thứ tự C, A, B sẽ tạo output theo C, A, B, không tự sắp xếp lại. Khi nhóm đại diện cho khoảng dữ liệu cần đúng thứ tự, hãy giữ index nhóm và thực hiện merge theo index, hoặc sử dụng stream có encounter order và collector đúng. Fork/Join hay CompletableFuture không tự đưa output StringJoiner về thứ tự dữ liệu gốc nếu bạn chỉ merge ngay khi task hoàn thành.
+Running the helper for groups A, B, C and calling `merge` in order C, A, B produces output in order C, A, B—it does not automatically sort them back. When groups represent data ranges that require strict order, track group indices and merge in index order, or use a stream with encounter order and a proper collector. `ForkJoin` or `CompletableFuture` will not restore original data order on a `StringJoiner` if you merge as soon as each task finishes.
 
-## 18. Khi nào nên dùng Collectors.joining thay vì StringJoiner trực tiếp?
+## 18. When Should You Use Collectors.joining Instead of StringJoiner Directly?
 
-Có ba mức thao tác với chuỗi thường gặp:
+There are three common levels of string operations:
 
-| Bài toán | API thường hợp lý |
+| Task | Typically Appropriate API |
 | --- | --- |
-| Ghép một vài String literal thành một chuỗi | `String.join(delimiter, parts...)` |
-| Xây chuỗi dần, có prefix/suffix và thêm phần tử theo nhánh if/loop | `StringJoiner` |
-| Chuyển Stream thành chuỗi có delimiter/prefix/suffix | `Collectors.joining(delimiter,prefix,suffix)` |
-| Gộp nhiều accumulator StringJoiner độc lập | `StringJoiner.merge` |
-| Format văn bản có quy tắc phức tạp, escape, indentation | `StringBuilder` hoặc formatter/serializer phù hợp |
-| Tạo CSV/JSON/XML đúng quy chuẩn | Thư viện serializer/encoder đúng định dạng |
+| Join a few String literals into one string | `String.join(delimiter, parts...)` |
+| Build a string incrementally with prefix/suffix and conditional if/loop adds | `StringJoiner` |
+| Convert a Stream into a string with delimiter/prefix/suffix | `Collectors.joining(delimiter,prefix,suffix)` |
+| Combine multiple independent StringJoiner accumulators | `StringJoiner.merge` |
+| Format text with complex rules, escaping, indentation | `StringBuilder` or an appropriate formatter/serializer |
+| Produce standard-compliant CSV/JSON/XML | A format-appropriate serializer/encoder library |
 
-Ví dụ tiện lợi:
+Convenient examples:
 
 ```java
 List<String> names = Arrays.asList("Ada", "Lin", "Ken");
@@ -963,22 +963,22 @@ String b = names.stream()
 // <Ada / Lin / Ken>
 ```
 
-Những snippet trên giả định import `java.util.*` và `java.util.stream.Collectors`, chưa phải class độc lập. Cả hai API đều có trong Java 8.
+These snippets assume `import java.util.*` and `import java.util.stream.Collectors`, and are not standalone classes. Both APIs exist in Java 8.
 
-**Khi chỉ muốn xuất output của Stream**, dùng Collectors.joining sẽ gọn và rõ hơn custom collector với merge. Khi đang có nhiều đối tượng StringJoiner thực sự chứa kết quả trung gian, merge là lựa chọn trực tiếp và tránh lặp prefix/suffix.
+**When you simply want to output a Stream**, `Collectors.joining` is cleaner and clearer than a custom collector with `merge`. When you genuinely have multiple `StringJoiner` objects holding intermediate results, `merge` is direct and avoids duplicating prefix/suffix.
 
-## 19. Không hiểu nhầm merge với concatenate, flatten, tokenization và escaping
+## 19. Do Not Confuse merge with Concatenation, Flattening, Tokenization, and Escaping
 
-Bốn hành vi khác nhau:
+Four distinct behaviors:
 
-1. **Concatenation thô:** `a.toString() + b.toString()` nối hai biểu diễn hoàn chỉnh, thường lặp prefix/suffix.
-2. **Merge nội dung:** `a.merge(b)` chỉ đưa nội dung không wrapper của b vào a.
-3. **Tokenize rồi join lại:** lấy từng phần tử nguyên bản, add vào một joiner đích với delimiter mới. StringJoiner không cung cấp API iterating original elements.
-4. **Escape/serialize:** bảo đảm dữ liệu chứa separator/ký tự đặc biệt vẫn có thể được parse ngược theo định dạng; cần encoder phù hợp.
+1. **Raw concatenation:** `a.toString() + b.toString()` joins two complete representations, usually duplicating prefix/suffix.
+2. **Content merge:** `a.merge(b)` adds only `b`'s unwrapped content into `a`.
+3. **Tokenize then rejoin:** extracts each original element and adds it into a target joiner with a new delimiter. `StringJoiner` provides no API to iterate original elements.
+4. **Escape/serialize:** ensures data containing separators or special characters can be parsed back accurately per format; requires an appropriate encoder.
 
 ### CSV
 
-Ví dụ:
+Example:
 
 ```java
 new StringJoiner(",")
@@ -987,297 +987,297 @@ new StringJoiner(",")
     .toString();
 ```
 
-sẽ tạo một chuỗi có dấu phẩy trong dữ liệu mà không tự thêm dấu ngoặc kép theo quy tắc CSV. Một CSV parser có thể đọc thành **ba cột** thay vì hai nếu bạn dùng output này làm CSV trực tiếp. Dùng CSV library với quy tắc quote/escape đúng.
+produces a string with an unquoted comma inside the data, without applying CSV quoting rules. A CSV parser could read **three columns** instead of two if you use this output directly as CSV. Use a CSV library with proper quoting/escaping rules.
 
 ### JSON
 
-`new StringJoiner(",", "[", "]").add("hello")` tạo `[hello]`, không phải JSON array string hợp lệ vì thiếu dấu quote quanh string. Merge không tự tạo JSON syntax. Dùng JSON serializer; không cố ghép JSON bằng StringJoiner khi dữ liệu tùy ý.
+`new StringJoiner(",", "[", "]").add("hello")` produces `[hello]`, which is not a valid JSON array string because string quotes are missing. `merge` does not generate JSON syntax. Use a JSON serializer; do not build JSON with `StringJoiner` on arbitrary data.
 
-### URL và Base64
+### URLs and Base64
 
-StringJoiner không URL-encode, không Base64-encode và không escape. Khi nối các payload Base64, URL segments hoặc query parameters, cần chọn định dạng phân tách có thể parse ngược và áp encoding tương ứng. Dấu `"/"` trong Base64 chuẩn là một ví dụ khiến delimiter `"/"` không còn đơn nghĩa.
+`StringJoiner` does not URL-encode, Base64-encode, or escape. When joining Base64 payloads, URL segments, or query parameters, choose a separable framing format and apply the proper encoding. The `"/"` character in standard Base64 is an example that makes `"/"` ambiguous as a delimiter.
 
-### Hierarchical text
+### Hierarchical Text
 
-Nếu muốn hiển thị `[root,[leaf1,leaf2]]`, dùng add(inner.toString()) để giữ dấu ngoặc của inner, nhưng với nội dung chứa dấu ngoặc/dấu phẩy, output vẫn chỉ là text. Với dữ liệu cấu trúc thật, hãy dùng object tree và serializer thay vì phụ thuộc cách biểu diễn.
+If you want `[root,[leaf1,leaf2]]`, use `add(inner.toString())` to keep `inner`'s brackets, though with data containing brackets or commas the output is still plain text. For real structured data, use an object tree and serializer rather than relying on display formatting.
 
-## 20. Tính biến đổi được và an toàn luồng
+## 20. Mutability and Thread Safety
 
-`StringJoiner` là một **mutable builder**. Các phương thức `add` và `merge` làm biến đổi joiner nhận lời gọi. Nó **không được định nghĩa là concurrent accumulator thread-safe**.
+`StringJoiner` is a **mutable builder**. Both `add` and `merge` mutate the receiving joiner. It is **not defined as a thread-safe concurrent accumulator**.
 
-Các pattern nên dùng:
+Recommended patterns:
 
-- Một StringJoiner chỉ thuộc một phương thức/luồng hoặc giai đoạn xử lý cụ thể.
-- Nếu cần gộp các kết quả từ nhiều thread, mỗi thread xây joiner **riêng**, sau đó dùng một giai đoạn phối hợp có quyền sở hữu rõ ràng để merge.
-- Trong Stream song song, để **Collector** quản lý accumulator tách biệt và gọi combiner phù hợp.
-- Khi kết quả đã ổn định và muốn chia sẻ, công bố `String` từ `toString()` thay vì tiếp tục chia sẻ builder mutable.
+- Keep each `StringJoiner` owned by a single method, thread, or processing phase.
+- If combining results from multiple threads, let each thread build its **own** joiner, then merge in a coordinated phase with clear ownership.
+- In parallel Streams, let a **Collector** manage separate accumulators and call the combiner appropriately.
+- Once the result is finalized and ready to share, publish the `String` from `toString()` rather than continuing to share the mutable builder.
 
-**Không làm:**
+**Do not do:**
 
 ```java
-// Anti-pattern, không phải ví dụ runnable an toàn.
+// Anti-pattern, not a safe runnable example.
 StringJoiner shared = new StringJoiner(",");
 parallelStream.forEach(shared::add);
 ```
 
-Đoạn trên có thể làm nhiều worker gọi add đồng thời trên cùng object. Không có bảo đảm correctness và thứ tự output.
+This allows multiple workers to call `add` concurrently on the same object. There is no guarantee of correctness or output order.
 
-### Có cần synchronized quanh StringJoiner không?
+### Should You Put synchronized Around StringJoiner?
 
-Nếu thật sự phải chia sẻ một joiner mutable, có thể đồng bộ mọi thao tác sửa và đọc theo một lock thống nhất, nhưng việc giữ thứ tự output vẫn là bài toán riêng. Nhiều trường hợp **không chia sẻ joiner** và dùng collect/reduction sẽ đơn giản hơn. Đừng tự giả định đồng bộ chỉ khi merge là đủ nếu nơi khác vẫn gọi add/toString không theo cùng protocol.
+If a mutable joiner truly must be shared, you can synchronize every read and write under a single consistent lock, though preserving output order remains a separate problem. In most cases, **not sharing the joiner** and using `collect`/reduction is simpler. Do not assume synchronizing only around `merge` is sufficient if other code calls `add` or `toString` without the same lock protocol.
 
-### Thread-safe khác deterministic ordering
+### Thread Safety Is Different from Deterministic Ordering
 
-Ngay cả nếu một shared accumulator được bảo vệ bằng lock, kết quả có thể theo **thứ tự đến của thread** chứ không phải thứ tự dữ liệu ban đầu. Muốn kết quả ổn định, giữ index/encounter order hoặc sắp xếp trước giai đoạn xuất chuỗi. Tính thread-safe của mutation không tự tạo tính deterministic cho nghiệp vụ.
+Even when a shared accumulator is guarded by a lock, the result may reflect **thread arrival order** rather than original data order. For stable results, preserve indices/encounter order or sort before string generation. Thread-safe mutation does not automatically yield business determinism.
 
-## 21. Trạng thái source sau merge và việc tái sử dụng kết quả
+## 21. Source State After Merge and Result Reuse
 
-Một số câu hỏi thường gặp:
+Common questions:
 
-**Nếu merge từ A vào B, A có bị xóa không?**  
-Không theo hành vi quan sát của API trong trường hợp hợp lệ; A vẫn có thể `toString()`/`add()` sau merge, và B giữ nội dung đã gộp tại thời điểm merge.
+**If B merges A (`B.merge(A)`), is A cleared?**  
+No, per observed API behavior in valid usage; A can still be used with `toString()`/`add()` after merging, and B retains the content merged at that moment.
 
-**Có nên reuse một StringJoiner trong nhiều kết quả khác nhau không?**  
-Có thể nếu kiểm soát biến đổi và thứ tự sử dụng. Tuy nhiên nếu các kết quả phải độc lập và được xử lý cạnh tranh, nên tạo accumulator riêng để tránh shared mutable state.
+**Should one StringJoiner be reused across different results?**  
+Possible if mutation and usage lifecycle are tightly controlled. However, if results must remain independent or are processed concurrently, allocate separate accumulators to avoid shared mutable state.
 
-**Có thể giữ StringJoiner để merge lại cùng source nhiều lần không?**  
-Có thể gọi merge nhiều lần, nhưng **nội dung sẽ được thêm lặp** nếu source không rỗng. API không ghi nhận “nguồn này đã merge một lần rồi”. Trong quy trình tổng hợp cần tránh duplicate, dùng ID/đánh dấu dữ liệu ở tầng nghiệp vụ.
+**Can you keep a StringJoiner and merge the same source multiple times?**  
+You can call `merge` multiple times, though **its content will be added repeatedly** if the source is non-empty. The API does not track "this source was already merged." In aggregation pipelines requiring deduplication, deduplicate by ID/key in the business layer.
 
-**Nếu source rỗng và setEmptyValue khác rỗng, merge có thêm emptyValue không?**  
-Không. Đây là biểu diễn rỗng, không phải phần tử.
+**If the source is empty and has a non-empty `setEmptyValue`, does `merge` add `emptyValue`?**  
+No. That is an empty representation, not an element.
 
-**Nếu source chỉ có add("") thì sao?**  
-Source đã không rỗng; merge tạo ra một phần tử nội dung rỗng ở đích, có thể làm thay đổi trạng thái biểu diễn của đích.
+**What if the source only called `add("")`?**  
+The source is no longer empty; merging creates an empty-content element in the destination, which can change the destination's empty-state representation.
 
-**Nếu source có prefix/suffix giống đích thì sao?**  
-Merge vẫn bỏ wrapper của source, nên kết quả thường không có wrapper lồng. Điều này đúng khi muốn một danh sách phẳng.
+**What if the source has the same prefix/suffix as the destination?**  
+`merge` still strips the source's wrappers, so no nested wrappers appear. This is what you want for a flat list.
 
-**Nếu source có delimiter khác đích thì sao?**  
-Delimiter trong source giữ nguyên bên trong khối được merge, không được chuẩn hóa thành delimiter đích.
+**What if the source has a different delimiter from the destination?**  
+The source's delimiter stays intact inside the merged block rather than being normalized to the destination's delimiter.
 
-## 22. length() đếm gì?
+## 22. What Does length() Count?
 
-`StringJoiner.length()` trả độ dài của **chuỗi biểu diễn hiện tại**, tương đương `toString().length()`.
+`StringJoiner.length()` returns the length of the **current string representation**, equivalent to `toString().length()`.
 
-Điều này có nghĩa:
+This means:
 
-- Bao gồm prefix/suffix khi joiner đã có phần tử.
-- Bao gồm delimiters và nội dung đã add/merge.
-- Khi joiner empty, có thể là độ dài `prefix+suffix` hoặc `emptyValue` tùy cấu hình.
-- Dùng cách đếm `String.length()` của Java: **số UTF-16 code units**, không nhất thiết là số grapheme clusters hoặc số ký tự người đọc thấy.
+- Includes prefix/suffix once the joiner has elements.
+- Includes delimiters and added/merged content.
+- When the joiner is empty, may be the length of `prefix+suffix` or `emptyValue` depending on configuration.
+- Uses Java's `String.length()` counting: **number of UTF-16 code units**, not necessarily grapheme clusters or visible characters.
 
-Vì vậy `length()` không phải “số phần tử đã add” hoặc “số kết quả đã merge”. `StringJoiner` không có phương thức public `size()` trả số phần tử. Nếu cần đếm số phần tử để báo cáo/kiểm tra, hãy tự đếm ở dữ liệu đầu vào hoặc duy trì counter đúng ngữ nghĩa.
+Hence `length()` is neither "number of added elements" nor "number of merged results." `StringJoiner` has no public `size()` method returning element count. If element counts are needed for reporting or checks, count from the input data or maintain a semantically accurate counter.
 
-**Ví dụ Unicode:** một emoji ngoài BMP có thể chiếm hai UTF-16 code units trong Java. Đừng dùng length() để khẳng định số ký tự hiển thị hoặc chiều rộng trên UI. Nếu cần giới hạn byte của network payload, hãy dùng số byte sau khi mã hóa Charset thích hợp, không dùng StringJoiner.length.
+**Unicode example:** an emoji outside the BMP can occupy two UTF-16 code units in Java. Do not use `length()` to assert visible character count or UI width. If a network payload byte limit is needed, measure byte count after encoding with the appropriate `Charset`, not `StringJoiner.length()`.
 
-## 23. Kiểm thử merge như một đơn vị nghiệp vụ
+## 23. Testing merge as a Business Unit
 
-Một bộ test tốt cần bao phủ:
+A thorough test suite should cover:
 
-| Ca kiểm thử | Input | Kết quả quan trọng |
+| Test Case | Input | Key Expected Result |
 | --- | --- | --- |
-| Merge thông thường | Đích và nguồn đều có nội dung | Wrapper của đích, nội dung nguồn không wrapper |
-| Source prefix/suffix khác | `[A]` + `{B}` | Không tự lồng `{ }` |
-| Source delimiter khác | Đích `"/"`, nguồn `";"` | Delimiter nguồn giữ nguyên |
-| Source trống | Chưa gọi add vào nguồn | Đích không đổi |
-| Source có setEmptyValue | Nguồn emptyValue="N/A" | Không merge chữ N/A |
-| Source đã `add("")` | Một phần tử chuỗi rỗng | Đích thay đổi trạng thái empty |
-| Target empty, source nonempty | `merge` vào joiner chưa có phần tử | Có nội dung nguồn, dùng wrapper đích |
-| Null source | `merge(null)` | NullPointerException |
-| Null phần tử | `add(null)` | Thêm chữ "null" |
-| CharSequence mutable | add StringBuilder rồi sửa builder | Nội dung đã add giữ bản sao |
-| Source dùng lại | `source.add(...)` sau merge | Destination không tự đổi |
-| Merge lặp cùng source | `merge(source)` hai lần | Có nội dung nguồn hai lần |
-| Destination object identity | `returned == target` | true |
-| Chaining | `a.merge(b).add("X")` | Trả đích, có thể chain |
-| `add(inner.toString())` vs merge | Có wrapper nguồn | Hai kết quả khác nhau |
-| Khác grouping khi delimiter khác nhau | Merge b/c theo hai cây | Kết quả có thể khác |
-| Collector tuần tự | Stream có thứ tự | Output khớp mong đợi |
-| Collector song song | Stream ordered, non-CONCURRENT collector | Output khớp mô hình tuần tự |
-| Stream empty | Không có phần tử | Có prefix+suffix hoặc empty value theo contract |
-| Chia stream thành partitions | Gộp các accumulators cùng cấu hình | Wrapper không lặp |
-| Concurrent shared joiner | Nhiều thread gọi add cùng object | Không được giả định thread-safe |
-| Dữ liệu chứa delimiter | `"a,b"` với separator "," | Không tự escape |
-| Định dạng CSV/JSON | Dữ liệu có quote/separator | Không phải serializer |
-| Length | `length` và `toString().length` | Bằng nhau, không phải element count |
+| Normal merge | Both destination and source have content | Destination's wrappers, source content without wrappers |
+| Different source prefix/suffix | `[A]` + `{B}` | No nested `{ }` |
+| Different source delimiter | Destination `"/"`, source `";"` | Source delimiter preserved |
+| Vacant source | `add` never called on source | Destination unchanged |
+| Source with `setEmptyValue` | Source `emptyValue="N/A"` | `"N/A"` is not merged |
+| Source called `add("")` | One empty-string element | Destination exits empty state |
+| Empty target, non-empty source | `merge` into joiner with no elements | Gets source content using target's wrappers |
+| Null source | `merge(null)` | `NullPointerException` |
+| Null element | `add(null)` | Appends text `"null"` |
+| Mutable `CharSequence` | Add `StringBuilder`, then mutate builder | Added content keeps snapshot copy |
+| Reused source | `source.add(...)` after merge | Destination does not automatically change |
+| Repeated merge of same source | `merge(source)` twice | Source content appears twice |
+| Destination object identity | `returned == target` | `true` |
+| Chaining | `a.merge(b).add("X")` | Returns destination, chainable |
+| `add(inner.toString())` vs `merge` | Source has wrappers | Two distinct outputs |
+| Grouping difference with differing delimiters | Merge b/c in two tree structures | Results can differ |
+| Sequential collector | Ordered stream | Output matches expected |
+| Parallel collector | Ordered stream, non-CONCURRENT collector | Output matches sequential model |
+| Empty stream | Zero elements | Produces `prefix+suffix` or empty value per contract |
+| Partitioned stream | Merging similarly configured accumulators | No duplicated wrappers |
+| Concurrent shared joiner | Multiple threads calling `add` on one object | Never assumed thread-safe |
+| Data containing delimiter | `"a,b"` with separator `","` | Not auto-escaped |
+| CSV/JSON formatting | Data containing quotes/separators | Not a serializer |
+| Length | `length` and `toString().length` | Equal; not element count |
 
-Một lưu ý khi chạy test song song: kết quả đúng sau 20 lần chạy không chứng minh một thuật toán custom thread-safe trong mọi tình huống, nhưng giúp kiểm tính ổn định cho ví dụ. Với ứng dụng thật, cần kiểm quy tắc collector, đặc biệt associativity/identity, encounter order và các side effects.
+One note on running parallel tests: getting the right output across 20 runs does not prove an arbitrary custom algorithm is thread-safe in all situations, though it verifies consistency for the example. In real applications, verify collector invariants—especially associativity/identity, encounter order, and absence of side effects.
 
-## 24. Các lỗi thiết kế thường gặp
+## 24. Common Design Mistakes
 
-| Lỗi | Nguyên nhân | Hướng sửa |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Gộp bằng `target.add(source.toString())` rồi mong wrapper nguồn mất | add thêm toàn bộ biểu diễn như một phần tử | Dùng merge nếu muốn bỏ wrapper |
-| Dùng merge nhưng muốn giữ nested group | merge bỏ prefix/suffix nguồn | add(source.toString()) hoặc serializer |
-| Nghĩ source delimiter sẽ thành target delimiter | merge giữ text bên trong source | Gộp từ danh sách phần tử gốc |
-| Nghĩ merge là phép split + add từng phần tử | Source không cung cấp API element list | Giữ data model trước định dạng |
-| Merge một source rỗng và mong emptyValue xuất hiện | Empty source bị bỏ qua | Add emptyValue có chủ đích nếu business muốn |
-| Nghĩ `add("")` vẫn empty | Một add đã làm joiner nonempty | Phân biệt empty element và no element |
-| Truyền `merge(null)` | Hợp đồng không cho null | Validate source |
-| Truyền `add(null)` và mong bị bỏ qua | API thêm chữ "null" | Filter/map null theo domain |
-| Gọi `parallelStream().forEach(shared::add)` | StringJoiner không thread-safe | Dùng Collector hoặc per-task joiner |
-| Khai báo collector CONCURRENT với StringJoiner | Nhiều thread có thể dùng chung accumulator không an toàn | Không đặt CONCURRENT |
-| Trộn delimiter khác nhau trong collector | Grouping thay đổi output | Supplier nhất quán, normalized input |
-| Mong parallel callbacks chạy theo thứ tự dữ liệu | Scheduler không bảo đảm thứ tự xử lý | Giữ encounter order/sort |
-| Dùng merge để tạo CSV/JSON | Không tự escape/quote | Dùng serializer đúng chuẩn |
-| Dùng StringJoiner.length() để đếm phần tử | Length là độ dài text | Đếm từ input |
-| Dùng length() làm byte-size | Java String.length đếm UTF-16 | Encode rồi đếm byte |
-| Tạo nhiều lần `toString()` trong vòng lặp lớn | Tạo chuỗi trung gian không cần thiết | Tích lũy rồi stringify một lần |
-| Nghĩ merge xóa nguồn | Source vẫn dùng được | Quản lý lifecycle rõ |
-| Nghĩ nguồn sửa sau merge sẽ sửa đích | Merge không giữ liên kết live với nguồn | Merge lại khi cần output mới |
-| Gộp lặp cùng source nhưng không muốn duplicate | Merge không deduplicate | Dedup tại tầng dữ liệu |
-| Lấy output đã format rồi split để parse ngược | Delimiter có thể nằm trong dữ liệu | Giữ structured data/escape scheme |
-| Dùng StringJoiner như thư viện Base64 | Joiner chỉ ghép text | Dùng Base64.Encoder/Decoder khi cần mã hóa |
+| Merging via `target.add(source.toString())` expecting wrappers gone | `add` inserts the whole representation as one element | Use `merge` to strip wrappers |
+| Using `merge` while wanting nested group preserved | `merge` drops source prefix/suffix | Use `add(source.toString())` or a serializer |
+| Assuming source delimiter becomes target delimiter | `merge` keeps source text intact | Combine from the raw element list |
+| Thinking `merge` splits and adds elements individually | Source exposes no element-list API | Keep data model before formatting |
+| Merging an empty source expecting `emptyValue` to appear | Empty source is ignored | Add `emptyValue` explicitly if business wants it |
+| Assuming `add("")` stays empty | One `add` marks joiner non-empty | Distinguish empty element from zero elements |
+| Passing `merge(null)` | Contract forbids null | Validate source |
+| Passing `add(null)` expecting it to be skipped | API appends `"null"` | Filter/map null per domain |
+| Calling `parallelStream().forEach(shared::add)` | `StringJoiner` is not thread-safe | Use Collector or per-task joiner |
+| Marking a `StringJoiner` collector `CONCURRENT` | Multiple threads may mutate one accumulator unsafely | Do not set `CONCURRENT` |
+| Mixing different delimiters in a collector | Grouping alters output | Consistent supplier, normalized input |
+| Expecting parallel callbacks to run in data order | Scheduler does not guarantee execution order | Rely on encounter order or sort |
+| Using `merge` to generate CSV/JSON | Does not auto-escape/quote | Use a standard serializer |
+| Using `StringJoiner.length()` to count elements | `length` is text length | Count from input |
+| Using `length()` as byte size | Java `String.length` counts UTF-16 | Encode and count bytes |
+| Calling `toString()` repeatedly in a large loop | Creates unnecessary intermediate strings | Accumulate first, stringify once |
+| Thinking `merge` clears the source | Source remains usable | Manage lifecycle clearly |
+| Thinking mutating source after merge updates destination | `merge` keeps no live link to source | Re-merge when fresh output is needed |
+| Merging the same source twice expecting no duplicates | `merge` does not deduplicate | Deduplicate in the data layer |
+| Splitting formatted output to parse it back | Delimiters can exist inside data | Keep structured data or use an escape scheme |
+| Using `StringJoiner` like a Base64 library | Joiner only joins text | Use `Base64.Encoder`/`Decoder` for encoding |
 
-## 25. Bài tập thực hành có đáp án
+## 25. Practice Exercises with Answers
 
-### Bài 1 — wrapper của ai?
+### Exercise 1 — Whose Wrappers?
 
-**Đề:** A = `new StringJoiner(",", "[", "]").add("x")`, B = `new StringJoiner("|", "{", "}").add("y").add("z")`. Sau `A.merge(B)`, `A.toString()` là gì?
+**Prompt:** A = `new StringJoiner(",", "[", "]").add("x")`, B = `new StringJoiner("|", "{", "}").add("y").add("z")`. After `A.merge(B)`, what is `A.toString()`?
 
-**Đáp án:** `[x,y|z]`. Đích giữ `[ ]`, bỏ `{ }`, giữ delimiter `|` nằm trong nội dung nguồn.
+**Answer:** `[x,y|z]`. Destination keeps `[ ]`, drops `{ }`, and keeps delimiter `|` inside source content.
 
-### Bài 2 — đích hay nguồn bị thay đổi?
+### Exercise 2 — Destination or Source Mutated?
 
-**Đề:** `StringJoiner x = a.merge(b)`. `x == a` đúng hay sai?
+**Prompt:** `StringJoiner x = a.merge(b)`. Is `x == a` true or false?
 
-**Đáp án:** đúng. `merge` trả `this`, tức a; a được cập nhật. b không bị rút hết nội dung.
+**Answer:** true. `merge` returns `this`, i.e., `a`; `a` is updated, while `b` is not drained.
 
-### Bài 3 — nguồn rỗng tùy biến
+### Exercise 3 — Custom Empty Source
 
-**Đề:** B mới được tạo, gọi `B.setEmptyValue("EMPTY")` nhưng không add. `A.merge(B)` có thêm chữ EMPTY vào A không?
+**Prompt:** B was just created, `B.setEmptyValue("EMPTY")` was called, and nothing was added. Does `A.merge(B)` add `EMPTY` to A?
 
-**Đáp án:** không. B vẫn empty theo định nghĩa API, merge không có tác dụng.
+**Answer:** no. B is still empty by API definition, so `merge` has no effect.
 
-### Bài 4 — phần tử chuỗi rỗng
+### Exercise 4 — Empty-String Element
 
-**Đề:** B đã gọi `add("")`; B còn được xem là empty không?
+**Prompt:** B called `add("")`; is B still considered empty?
 
-**Đáp án:** không. Dù biểu diễn nội dung phần tử rỗng, B đã được thêm một phần tử, nên merge có thể làm A thay đổi.
+**Answer:** no. Even though the element's content is empty, B received an element, so merging can mutate A.
 
-### Bài 5 — hai delimiter
+### Exercise 5 — Two Delimiters
 
-**Đề:** A dùng `"/"`, có `"east"`. B dùng `";"`, có `"north"` và `"south"`. A.merge(B) có thay dấu ; bằng / không?
+**Prompt:** A uses `"/"` and holds `"east"`. B uses `";"` and holds `"north"` and `"south"`. Does `A.merge(B)` replace `;` with `/`?
 
-**Đáp án:** không. Kết quả biểu diễn là `east/north;south`.
+**Answer:** no. The resulting representation is `east/north;south`.
 
-### Bài 6 — định dạng nhóm lồng
+### Exercise 6 — Nested Group Formatting
 
-**Đề:** muốn `(root,[child1,child2])`, nên `outer.merge(inner)` hay `outer.add(inner.toString())`?
+**Prompt:** To get `(root,[child1,child2])`, should you use `outer.merge(inner)` or `outer.add(inner.toString())`?
 
-**Đáp án:** `outer.add(inner.toString())` nếu muốn giữ `[ ]` của inner. Merge sẽ bỏ wrapper nguồn.
+**Answer:** `outer.add(inner.toString())` if you want to keep `inner`'s `[ ]`. `merge` drops source wrappers.
 
-### Bài 7 — combiner của Collector
+### Exercise 7 — Collector Combiner
 
-**Đề:** một Collector tạo StringJoiner mới qua supplier, thêm mỗi phần tử bằng add. Combiner nên dùng gì?
+**Prompt:** A Collector supplies a new `StringJoiner` and adds each element with `add`. What should the combiner be?
 
-**Đáp án:** thường là `StringJoiner::merge` nếu mọi accumulator dùng cùng cấu hình và đáp ứng quy tắc identity/associativity của collector.
+**Answer:** typically `StringJoiner::merge` if all accumulators share the same configuration and satisfy the collector's identity/associativity rules.
 
-### Bài 8 — thread safety
+### Exercise 8 — Thread Safety
 
-**Đề:** dùng một StringJoiner chung rồi gọi `parallelStream().forEach(joiner::add)`. Có an toàn mặc định không?
+**Prompt:** Share one `StringJoiner` and call `parallelStream().forEach(joiner::add)`. Is this safe by default?
 
-**Đáp án:** không. StringJoiner không phải concurrent accumulator. Dùng `collect(Collectors.joining(...))` hoặc custom collector có accumulator độc lập và combiner đúng.
+**Answer:** no. `StringJoiner` is not a concurrent accumulator. Use `collect(Collectors.joining(...))` or a custom collector with independent accumulators and a proper combiner.
 
-### Bài 9 — thứ tự khi song song
+### Exercise 9 — Parallel Ordering
 
-**Đề:** fork nhiều task, mỗi task hoàn tất rồi merge ngay vào một joiner đích. Có chắc output theo thứ tự index task không?
+**Prompt:** Fork multiple tasks and merge each directly into a destination joiner as soon as it finishes. Is output guaranteed to follow task index order?
 
-**Đáp án:** không nếu chỉ theo completion order. Cần giữ index/encounter order, sắp xếp hoặc dùng collector với contract thứ tự phù hợp.
+**Answer:** no, if merging by completion order. Keep index/encounter order, sort, or use a collector with an appropriate ordering contract.
 
-### Bài 10 — null
+### Exercise 10 — null
 
-**Đề:** `add(null)` và `merge(null)` có cùng kết quả không?
+**Prompt:** Do `add(null)` and `merge(null)` have the same outcome?
 
-**Đáp án:** không. `add(null)` thêm chữ `null`; `merge(null)` ném NullPointerException.
+**Answer:** no. `add(null)` appends `"null"`; `merge(null)` throws `NullPointerException`.
 
-### Bài 11 — source sau merge
+### Exercise 11 — Source After Merge
 
-**Đề:** A.merge(B), sau đó B.add("new"). A có tự thêm "new" không?
+**Prompt:** `A.merge(B)`, then `B.add("new")`. Does A automatically gain `"new"`?
 
-**Đáp án:** không. A đã nhận nội dung B tại thời điểm merge, không giữ liên kết live tới builder B.
+**Answer:** no. A received B's content at merge time and keeps no live link to builder B.
 
-### Bài 12 — CSV
+### Exercise 12 — CSV
 
-**Đề:** dữ liệu gồm hai field `"Alice"` và `"New York, USA"`. Dùng StringJoiner(",") có đủ để xuất CSV hai cột đúng chuẩn không?
+**Prompt:** Data has two fields `"Alice"` and `"New York, USA"`. Is `StringJoiner(",")` enough to export valid two-column CSV?
 
-**Đáp án:** không. Field thứ hai chứa dấu phẩy, cần quote/escape CSV. StringJoiner không phải CSV serializer.
+**Answer:** no. The second field contains a comma and requires CSV quoting/escaping. `StringJoiner` is not a CSV serializer.
 
-### Bài 13 — Base64
+### Exercise 13 — Base64
 
-**Đề:** hai Base64 payload chuẩn có thể chứa dấu `/`. Nối bằng delimiter `/` có dễ tách ngược không?
+**Prompt:** Two standard Base64 payloads may contain `/`. Is joining them with delimiter `/` easy to split back cleanly?
 
-**Đáp án:** không chắc, vì delimiter có thể xuất hiện trong payload. Dùng framing hoặc encoding/serialization có quy tắc tách rõ.
+**Answer:** not reliably, because the delimiter can appear inside payloads. Use framing or an encoding/serialization format with unambiguous separation rules.
 
-### Bài 14 — độ dài
+### Exercise 14 — Length
 
-**Đề:** joiner có hai phần tử nhưng prefix/suffix dài. `length()` có trả 2 không?
+**Prompt:** A joiner has two elements and long prefix/suffix. Does `length()` return 2?
 
-**Đáp án:** không. Nó trả số UTF-16 code units trong `toString()`, bao gồm wrapper, delimiter và nội dung.
+**Answer:** no. It returns the number of UTF-16 code units in `toString()`, including wrappers, delimiters, and content.
 
-### Bài 15 — giống delimiter nhưng nguồn có nhiều phần tử
+### Exercise 15 — Same Delimiter, Multiple Source Elements
 
-**Đề:** A dùng dấu phẩy, B cũng dùng dấu phẩy. A.merge(B) trông như nhiều phần tử được add riêng. Điều đó có nghĩa merge đã trả một danh sách phần tử B để duyệt không?
+**Prompt:** A uses comma, B also uses comma. `A.merge(B)` looks like multiple elements added individually. Does that mean `merge` makes B's element list iterable later?
 
-**Đáp án:** không. Đây chỉ là cách biểu diễn text; API không cung cấp iterable gốc sau merge. Để xử lý logic trên từng phần tử, phải giữ collection gốc.
+**Answer:** no. That is purely a text representation; the API exposes no original element iterable after merging. To process individual elements logically, keep the original collection.
 
-### Bài 16 — thay đổi grouping
+### Exercise 16 — Changing Grouping
 
-**Đề:** hai cách `a.merge(b).merge(c)` và `a.merge(b.merge(c))` có chắc bằng nhau với mọi delimiter tùy ý không?
+**Prompt:** Are `a.merge(b).merge(c)` and `a.merge(b.merge(c))` guaranteed equal for arbitrary delimiters?
 
-**Đáp án:** không. Khi các nguồn dùng delimiter khác, cách lồng khối được merge có thể làm output khác nhau. Ví dụ đã kiểm chứng trong `MergeGroupsDemo`.
+**Answer:** no. When sources use different delimiters, how merged blocks are nested can change the output, as verified in `MergeGroupsDemo`.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Check Questions
 
-**1.** `StringJoiner.merge` thêm gì từ nguồn? — Nội dung không có prefix/suffix, như một phần tử tiếp theo nếu nguồn nonempty.
+**1.** What does `StringJoiner.merge` add from the source? — Content without prefix/suffix, as one next element if the source is non-empty.
 
-**2.** `merge` có thay đổi source không? — Không trong cách sử dụng API đã minh họa; source vẫn dùng được.
+**2.** Does `merge` modify the source? — No in demonstrated API usage; the source remains usable.
 
-**3.** `merge` trả gì? — Chính StringJoiner đích, để chaining.
+**3.** What does `merge` return? — The destination `StringJoiner` itself, for chaining.
 
-**4.** Source empty và có `setEmptyValue("N/A")` có đưa N/A vào target không? — Không.
+**4.** If the source is empty and has `setEmptyValue("N/A")`, does `merge` put `N/A` into the target? — No.
 
-**5.** Source đã `add("")` còn empty không? — Không.
+**5.** Is a source that called `add("")` still empty? — No.
 
-**6.** Delimiter của source khác target có bị viết lại không? — Không; nó vẫn nằm trong nội dung khối source.
+**6.** Is a source delimiter differing from the target's rewritten? — No; it stays inside the source block's content.
 
-**7.** Khi muốn giữ ngoặc nhóm source, dùng gì? — `add(source.toString())` thay vì merge.
+**7.** When you want to keep the source group's brackets, what do you use? — `add(source.toString())` instead of `merge`.
 
-**8.** Khi muốn bỏ ngoặc source, dùng gì? — `merge(source)`.
+**8.** When you want to drop the source's brackets, what do you use? — `merge(source)`.
 
-**9.** Có dùng merge để parse JSON/CSV không? — Không.
+**9.** Should `merge` be used to parse JSON/CSV? — No.
 
-**10.** `StringJoiner` có thread-safe cho nhiều thread cùng add không? — Không có bảo đảm đó.
+**10.** Is `StringJoiner` thread-safe for concurrent `add` calls from multiple threads? — No such guarantee exists.
 
-**11.** Trong Collector, combiner có thể dùng gì? — `StringJoiner::merge` với supplier nhất quán và contract đúng.
+**11.** In a Collector, what can be used as the combiner? — `StringJoiner::merge` with a consistent supplier and valid contract.
 
-**12.** Cách gọn nhất để join Stream với prefix/suffix? — `Collectors.joining(delimiter,prefix,suffix)`.
+**12.** What is the most concise way to join a Stream with prefix/suffix? — `Collectors.joining(delimiter,prefix,suffix)`.
 
-**13.** `add(null)` làm gì? — Thêm chuỗi chữ `null`.
+**13.** What does `add(null)` do? — Appends the literal string `null`.
 
-**14.** `merge(null)` làm gì? — Ném NullPointerException.
+**14.** What does `merge(null)` do? — Throws `NullPointerException`.
 
-**15.** `length()` đo gì? — Số UTF-16 code units của biểu diễn `toString()`.
+**15.** What does `length()` measure? — The number of UTF-16 code units in the `toString()` representation.
 
-**16.** Merge một source hai lần có tự loại trùng không? — Không.
+**16.** Does merging the same source twice deduplicate it automatically? — No.
 
-**17.** Merge đã format có tự biến delimiter dữ liệu thành delimiter target không? — Không.
+**17.** Does merging formatted joiners convert delimiters inside element data into the target delimiter? — No.
 
-**18.** StringJoiner dùng để tạo Base64 không? — Không; Base64 encoding là API khác.
+**18.** Is `StringJoiner` used to produce Base64? — No; Base64 encoding is a separate API.
 
-**19.** Parallel stream có bắt buộc theo thứ tự kết thúc worker không? — Không; encounter order và collector contract mới quan trọng.
+**19.** Must a parallel stream output follow worker completion order? — No; encounter order and the collector contract govern the order.
 
-**20.** Nếu business cần xử lý từng phần tử sau merge nên giữ gì? — Collection/structured model gốc, không chỉ chuỗi đã nối.
+**20.** If business logic needs individual elements after merging, what should be kept? — The original collection/structured model, not just the joined string.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 8 — StringJoiner](https://docs.oracle.com/javase/8/docs/api/java/util/StringJoiner.html): constructor, add, merge, setEmptyValue, length, toString và định nghĩa trạng thái empty.
-- [Java SE 26 — StringJoiner](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/StringJoiner.html): xác nhận StringJoiner và merge vẫn là API hiện hành.
-- [Java SE 8 — Collectors](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collectors.html): `joining` có delimiter/prefix/suffix.
-- [Java SE 8 — Collector](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collector.html): supplier, accumulator, combiner, finisher, identity và associativity.
+- [Java SE 8 — StringJoiner](https://docs.oracle.com/javase/8/docs/api/java/util/StringJoiner.html): constructors, `add`, `merge`, `setEmptyValue`, `length`, `toString`, and empty-state definition.
+- [Java SE 26 — StringJoiner](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/StringJoiner.html): confirms `StringJoiner` and `merge` remain current APIs.
+- [Java SE 8 — Collectors](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collectors.html): `joining` with delimiter/prefix/suffix.
+- [Java SE 8 — Collector](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collector.html): supplier, accumulator, combiner, finisher, identity, and associativity.
 - [Java SE 8 — Stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html): collect, parallel, encounter order.
-- [Java SE 8 — String](https://docs.oracle.com/javase/8/docs/api/java/lang/String.html): `String.join` và `String.length`.
-- [Java SE 8 — CharSequence](https://docs.oracle.com/javase/8/docs/api/java/lang/CharSequence.html): hợp đồng giao diện dữ liệu chuỗi.
-- [Java SE 8 — Base64](https://docs.oracle.com/javase/8/docs/api/java/util/Base64.html): API mã hóa/giải mã bytes bằng Base64, độc lập với StringJoiner.
+- [Java SE 8 — String](https://docs.oracle.com/javase/8/docs/api/java/lang/String.html): `String.join` and `String.length`.
+- [Java SE 8 — CharSequence](https://docs.oracle.com/javase/8/docs/api/java/lang/CharSequence.html): character sequence interface contract.
+- [Java SE 8 — Base64](https://docs.oracle.com/javase/8/docs/api/java/util/Base64.html): Base64 byte encoding/decoding API, independent of `StringJoiner`.
 
-**Ghi nhớ:** `StringJoiner.merge(other)` **sửa joiner đích**, giữ prefix/suffix và delimiter của đích, loại prefix/suffix của nguồn, đồng thời thêm phần nội dung nguồn theo một khối nếu nguồn nonempty. Nó **không phân tích lại từng phần tử**, không thay delimiter bên trong nguồn, không dùng emptyValue của một nguồn trống và không tự làm output có cấu trúc thành CSV/JSON hợp lệ. Trong Stream, `StringJoiner::merge` là combiner hữu ích khi các accumulator có cấu hình nhất quán và collector tuân quy tắc thứ tự/identity/associativity; để join Stream đơn giản, ưu tiên `Collectors.joining`. Giữ StringJoiner private trong giai đoạn tích lũy, không chia sẻ mutable joiner cho các luồng song song mà thiếu đồng bộ.
+**Remember:** `StringJoiner.merge(other)` **mutates the destination joiner**, keeps the destination's prefix/suffix and delimiter, strips the source's prefix/suffix, and adds the source's content as one block if the source is non-empty. It **does not re-parse individual elements**, does not rewrite internal source delimiters, does not use an empty source's `emptyValue`, and does not automatically make structured output valid CSV/JSON. In Streams, `StringJoiner::merge` is a useful combiner when accumulators share a consistent configuration and the collector obeys ordering/identity/associativity rules; for simple Stream joining, prefer `Collectors.joining`. Keep each `StringJoiner` private to its accumulation phase and never share a mutable joiner across parallel threads without synchronization.

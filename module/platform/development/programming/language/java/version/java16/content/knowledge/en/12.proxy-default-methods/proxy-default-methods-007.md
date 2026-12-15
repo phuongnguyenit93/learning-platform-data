@@ -1,12 +1,12 @@
-# Default method kế thừa, bị override và tác động khi interface thay đổi
+# Inherited and overridden default methods, and impact of interface evolution
 
-Default method cho phép interface cung cấp phần triển khai dùng chung. Khi một lớp triển khai interface hoặc một interface con kế thừa interface cha, Java áp dụng các quy tắc xác định phần thân nào được dùng. Nắm được thứ tự ưu tiên giữa phương thức của class, default method cụ thể hơn và các interface độc lập giúp tránh xung đột khi thiết kế API.
+Default methods allow an interface to provide a shared implementation. When a class implements an interface or a subinterface extends a superinterface, Java applies resolution rules to determine which body is used. Understanding the precedence order among class methods, more-specific default methods, and independent interfaces helps avoid conflicts when designing APIs.
 
-Các quy tắc kế thừa và ghi đè default method vẫn áp dụng trên các JDK hiện đại. Từ Java 16, dynamic proxy còn có `InvocationHandler.invokeDefault` để handler chọn và gọi một default method cụ thể thuộc hệ interface mà proxy triển khai.
+These default method inheritance and overriding rules continue to apply on modern JDKs. Starting with Java 16, dynamic proxies also provide `InvocationHandler.invokeDefault` so a handler can select and invoke a specific default method within the proxy's interface hierarchy.
 
-## 1. Default method được kế thừa từ interface cha
+## 1. Default methods inherited from a superinterface
 
-Một interface con kế thừa default method từ interface cha nếu không khai báo phương thức ghi đè cùng chữ ký.
+A subinterface inherits a default method from a superinterface if it does not declare an overriding method with the same signature.
 
 ```java
 public interface BaseMessage {
@@ -16,28 +16,28 @@ public interface BaseMessage {
 }
 
 public interface UserMessage extends BaseMessage {
-    // Kế thừa message() từ BaseMessage.
+    // Inherits message() from BaseMessage.
 }
 
 public class UserMessageImpl implements UserMessage {
-    // Không cần triển khai message().
+    // No need to implement message().
 }
 ```
 
-Khi gọi:
+When invoked:
 
 ```java
 UserMessage user = new UserMessageImpl();
 System.out.println(user.message());
 ```
 
-Kết quả:
+Output:
 
 ```text
 Message from Base
 ```
 
-Phương thức được kế thừa vẫn là default method do `BaseMessage` khai báo. Có thể dùng reflection để xác định interface khai báo phương thức:
+The inherited method remains a default method declared by `BaseMessage`. Reflection can be used to determine the declaring interface:
 
 ```java
 import java.lang.reflect.Method;
@@ -47,11 +47,11 @@ System.out.println(method.isDefault());
 System.out.println(method.getDeclaringClass().getSimpleName());
 ```
 
-Kết quả là `true` và `BaseMessage`. `getDeclaringClass()` cho biết nơi khai báo phương thức, không nhất thiết là interface mà client đang dùng làm kiểu tham chiếu.
+The output is `true` and `BaseMessage`. `getDeclaringClass()` identifies where the method is declared, which is not necessarily the interface type the client uses as a reference.
 
-## 2. Default method ở interface con ghi đè phương thức của interface cha
+## 2. Subinterface default method overriding a superinterface method
 
-Interface con có thể định nghĩa default method cùng chữ ký để thay thế hành vi kế thừa. Phương thức ở interface con cụ thể hơn nên được chọn khi một lớp triển khai interface con.
+A subinterface can define a default method with the same signature to replace the inherited behavior. Because the subinterface's method is more specific, it is selected when a class implements the subinterface.
 
 ```java
 public interface BaseFormatter {
@@ -71,26 +71,26 @@ public class HtmlFormatterImpl implements HtmlFormatter {
 }
 ```
 
-Lời gọi:
+Invocation:
 
 ```java
 HtmlFormatter formatter = new HtmlFormatterImpl();
 System.out.println(formatter.format("Java"));
 ```
 
-Kết quả:
+Output:
 
 ```text
 <strong>Java</strong>
 ```
 
-`HtmlFormatter.format` ghi đè `BaseFormatter.format`. Lớp `HtmlFormatterImpl` kế thừa hành vi mới từ interface con mà không cần tự triển khai phương thức.
+`HtmlFormatter.format` overrides `BaseFormatter.format`. The `HtmlFormatterImpl` class inherits the new behavior from the subinterface without implementing the method itself.
 
-Nên dùng `@Override` khi ghi đè default method. Annotation này giúp compiler xác nhận chữ ký thực sự ghi đè một phương thức được kế thừa; nếu viết sai tên hoặc sai tham số, lỗi sẽ được phát hiện khi biên dịch.
+Use `@Override` when overriding a default method. This annotation lets the compiler verify that the signature actually overrides an inherited method; if the name or parameters are mistyped, the error is caught at compile time.
 
-## 3. Interface con có thể loại bỏ default implementation
+## 3. A subinterface can remove a default implementation
 
-Interface con có thể khai báo lại một default method dưới dạng phương thức abstract. Cách này giữ lại hợp đồng phương thức nhưng yêu cầu lớp triển khai cụ thể tự cung cấp phần thân.
+A subinterface can redeclare a default method as an abstract method. This preserves the method contract while requiring concrete implementing classes to supply the body themselves.
 
 ```java
 public interface BaseConnection {
@@ -105,7 +105,7 @@ public interface ManagedConnection extends BaseConnection {
 }
 ```
 
-`ManagedConnection` không còn cung cấp phần thân mặc định cho `state()`. Lớp cụ thể triển khai interface này phải định nghĩa phương thức:
+`ManagedConnection` no longer provides a default body for `state()`. A concrete class implementing this interface must define the method:
 
 ```java
 public class DatabaseConnection implements ManagedConnection {
@@ -116,11 +116,11 @@ public class DatabaseConnection implements ManagedConnection {
 }
 ```
 
-Nếu một class cụ thể không triển khai `state()`, compiler báo lỗi vì class chưa thực hiện đầy đủ hợp đồng abstract. Quy tắc này hữu ích khi interface con muốn buộc các implementation cung cấp hành vi phù hợp với ngữ cảnh chuyên biệt hơn.
+If a concrete class does not implement `state()`, the compiler reports an error because the class has not fulfilled the abstract contract. This rule is useful when a subinterface wants to force implementations to provide behavior suited to a more specialized context.
 
-## 4. Phương thức của class được ưu tiên hơn default method
+## 4. Class methods take precedence over default methods
 
-Khi một lớp kế thừa phương thức instance phù hợp từ superclass và đồng thời triển khai interface có default method cùng chữ ký, phương thức của class hoặc superclass được ưu tiên.
+When a class inherits a matching instance method from a superclass and also implements an interface with a default method of the same signature, the method from the class or superclass takes precedence.
 
 ```java
 public interface Greeting {
@@ -139,24 +139,24 @@ public class GreetingService extends BaseService implements Greeting {
 }
 ```
 
-Khi gọi:
+When invoked:
 
 ```java
 GreetingService service = new GreetingService();
 System.out.println(service.greet());
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello from superclass
 ```
 
-Quy tắc này thường được mô tả là class wins: phương thức kế thừa từ class có ưu tiên so với default method của interface. Điều này cũng áp dụng khi superclass khai báo phương thức abstract cùng chữ ký: default method của interface không tự lấp phần triển khai abstract mà class hierarchy yêu cầu. Một lớp con cụ thể vẫn phải thực hiện phương thức abstract đó.
+This rule is often described as "class wins": a method inherited from a class takes priority over an interface default method. This also applies when the superclass declares an abstract method with the same signature: an interface default method does not automatically fill in an abstract implementation required by the class hierarchy. A concrete subclass must still implement that abstract method.
 
-## 5. Hai interface độc lập cùng khai báo default method
+## 5. Two independent interfaces declaring the same default method
 
-Nếu một class triển khai hai interface độc lập và cả hai cùng cung cấp default method trùng chữ ký, compiler không thể tự chọn phần thân nào. Class phải override phương thức để giải quyết xung đột.
+If a class implements two independent interfaces and both provide default methods with matching signatures, the compiler cannot choose a body automatically. The class must override the method to resolve the conflict.
 
 ```java
 public interface JsonLabel {
@@ -172,7 +172,7 @@ public interface XmlLabel {
 }
 ```
 
-Lớp triển khai phải đưa ra lựa chọn:
+The implementing class must make a choice:
 
 ```java
 public class DocumentLabel implements JsonLabel, XmlLabel {
@@ -183,31 +183,31 @@ public class DocumentLabel implements JsonLabel, XmlLabel {
 }
 ```
 
-`JsonLabel.super.label()` gọi trực tiếp phần thân default method của interface được chỉ định. Lớp cũng có thể gọi `XmlLabel.super.label()` hoặc kết hợp kết quả của cả hai theo nghiệp vụ.
+`JsonLabel.super.label()` directly invokes the default method body of the specified interface. The class can also call `XmlLabel.super.label()` or combine the results of both according to business logic.
 
-Cú pháp `InterfaceName.super.method()` dùng để gọi default method của một direct superinterface hợp lệ của class hoặc interface hiện tại. Nó giúp thể hiện rõ lựa chọn khi có nhiều phần thân mặc định có thể áp dụng.
+The `InterfaceName.super.method()` syntax is used to invoke the default method of a valid direct superinterface of the current class or interface. It makes the choice explicit when multiple default bodies could apply.
 
-## 6. Thứ tự ưu tiên khi xác định phần triển khai
+## 6. Precedence order when resolving implementations
 
-Có thể dùng bảng sau để nhớ các trường hợp phổ biến:
+The following table summarizes the common cases:
 
-| Tình huống | Kết quả |
+| Situation | Outcome |
 |---|---|
-| Interface con không ghi đè default method của cha | Kế thừa default method từ interface cha. |
-| Interface con ghi đè bằng default method mới | Dùng default method ở interface con cụ thể hơn. |
-| Interface con khai báo lại phương thức dưới dạng abstract | Implementation cụ thể phải tự triển khai phương thức. |
-| Superclass có phương thức instance cùng chữ ký | Phương thức của class hierarchy được ưu tiên. |
-| Hai interface độc lập có default method trùng chữ ký | Class triển khai phải override để giải quyết xung đột. |
+| Subinterface does not override superinterface's default method | Inherits the default method from the superinterface. |
+| Subinterface overrides with a new default method | Uses the more specific subinterface's default method. |
+| Subinterface redeclares the method as abstract | Concrete implementations must implement the method themselves. |
+| Superclass has an instance method with the same signature | The method from the class hierarchy takes precedence. |
+| Two independent interfaces have default methods with the same signature | The implementing class must override to resolve the conflict. |
 
-Với nhiều interface trong một hệ kế thừa, phương thức được khai báo ở interface con cụ thể hơn sẽ ưu tiên phương thức tương ứng ở interface cha. Trường hợp các interface không có quan hệ kế thừa và đều cung cấp default method cạnh tranh, cần có một implementation rõ ràng ở class.
+With multiple interfaces in an inheritance hierarchy, a method declared on a more specific subinterface takes precedence over the corresponding method on a superinterface. When interfaces have no inheritance relationship and provide competing default methods, an explicit implementation in the class is required.
 
-## 7. Tác động khi interface thay đổi theo thời gian
+## 7. Impact when interfaces evolve over time
 
-Default method được đưa vào Java để interface có thể bổ sung hành vi mà không buộc mọi lớp triển khai cũ phải viết lại ngay. Tuy vậy, thay đổi interface vẫn cần được đánh giá về tương thích nguồn, tương thích nhị phân và hành vi runtime.
+Default methods were introduced into Java so interfaces could add behavior without forcing every existing implementing class to be rewritten immediately. Still, interface changes must be evaluated for source compatibility, binary compatibility, and runtime behavior.
 
-### Thêm default method mới
+### Adding a new default method
 
-Giả sử phiên bản đầu của API có:
+Suppose the first version of an API has:
 
 ```java
 public interface Report {
@@ -215,7 +215,7 @@ public interface Report {
 }
 ```
 
-Một ứng dụng đã có lớp triển khai:
+An application already has an implementing class:
 
 ```java
 public class MonthlyReport implements Report {
@@ -226,7 +226,7 @@ public class MonthlyReport implements Report {
 }
 ```
 
-Phiên bản sau bổ sung default method:
+A later version adds a default method:
 
 ```java
 public interface Report {
@@ -238,33 +238,33 @@ public interface Report {
 }
 ```
 
-`MonthlyReport` có thể kế thừa `format()` mà không cần sửa mã nguồn. Đây là lợi ích tương thích quan trọng của default method khi mở rộng interface đã được nhiều class triển khai.
+`MonthlyReport` can inherit `format()` without modifying its source code. This is a major compatibility benefit of default methods when extending interfaces already implemented by many classes.
 
-### Thêm default method có thể tạo xung đột
+### Adding a default method can introduce conflicts
 
-Giả sử class đã triển khai hai interface độc lập. Ban đầu chỉ một interface có default method `label()`. Sau đó phiên bản mới của interface còn lại cũng thêm default method cùng chữ ký. Khi biên dịch lại, class có thể gặp xung đột và phải override để chọn hành vi. Với binary cũ chạy cùng phiên bản interface mới, việc phân giải lời gọi trong trường hợp có nhiều default method cụ thể cạnh tranh có thể thất bại tại runtime bằng `IncompatibleClassChangeError`.
+Suppose a class already implements two independent interfaces. Initially only one interface has a default `label()` method. Later, a new version of the other interface also adds a default method with the same signature. When recompiled, the class can encounter a conflict and must override to choose the behavior. With older compiled binaries running against the new interface version, method resolution when competing concrete default methods exist can fail at runtime with `IncompatibleClassChangeError`.
 
-Vì vậy, thêm default method thường giúp mở rộng interface tương thích hơn việc thêm phương thức abstract, nhưng không có nghĩa là mọi thay đổi đều an toàn trong mọi hệ thống kế thừa.
+Therefore, adding a default method generally makes extending an interface more compatible than adding an abstract method, but it does not mean every change is safe across all inheritance hierarchies.
 
-### Thêm phương thức abstract
+### Adding an abstract method
 
-Nếu phiên bản mới thêm một phương thức abstract vào interface, các class triển khai cần cung cấp phương thức đó để mã nguồn biên dịch lại thành công. Binary cũ chưa có implementation vẫn có thể được nạp, nhưng khi lời gọi đi đến phương thức chưa được triển khai, runtime có thể ném `AbstractMethodError`.
+If a new version adds an abstract method to an interface, implementing classes must provide that method for source code to recompile successfully. Older binaries lacking the implementation can still load, but when a call reaches the unimplemented method, the runtime can throw `AbstractMethodError`.
 
-### Thay đổi phần thân default method hiện có
+### Changing the body of an existing default method
 
-Sửa phần thân default method thường không làm thay đổi chữ ký nhị phân của interface, nhưng có thể thay đổi hành vi của các class đang kế thừa nó. Các implementation không override phương thức sẽ nhận hành vi mới sau khi chạy với phiên bản interface mới. Đây là thay đổi hành vi cần kiểm thử như một thay đổi API.
+Modifying a default method's body typically does not change the interface's binary signature, but it can alter the behavior of classes inheriting it. Implementations that do not override the method will pick up the new behavior when running with the new interface version. This is a behavioral change that should be tested as an API change.
 
-### Chuyển default method thành abstract
+### Converting a default method to abstract
 
-Xóa phần thân `default` và biến phương thức thành abstract làm thay đổi yêu cầu đối với các implementation. Mã nguồn cần được cập nhật; binary cũ không có implementation tương ứng có thể gặp `AbstractMethodError` khi phương thức được gọi. Không nên xem đây là thay đổi tương thích thông thường.
+Removing the `default` body and making the method abstract changes the requirements on implementations. Source code must be updated; older binaries without a corresponding implementation can encounter `AbstractMethodError` when the method is called. This should not be treated as a routine compatible change.
 
-## 8. Tương tác với dynamic proxy
+## 8. Interaction with dynamic proxies
 
-Dynamic proxy xử lý lời gọi theo `InvocationHandler`, nên việc chọn default method cần được xem xét riêng với quy tắc kế thừa của class thông thường.
+Dynamic proxies dispatch calls to `InvocationHandler`, so default method selection must be considered separately from ordinary class inheritance rules.
 
-Khi proxy triển khai nhiều interface có phương thức trùng chữ ký, thứ tự interface truyền vào `Proxy.newProxyInstance` ảnh hưởng đến đối tượng `Method` được chuyển cho handler. Vì vậy `method.isDefault()` chỉ phản ánh `Method` mà handler đang nhận; nó không tự tìm kiếm default method trùng chữ ký trong các interface còn lại.
+When a proxy implements multiple interfaces with duplicate method signatures, the order of interfaces passed to `Proxy.newProxyInstance` affects the `Method` object passed to the handler. Consequently, `method.isDefault()` reflects only the `Method` the handler currently holds; it does not search for matching default methods in the remaining interfaces.
 
-Nếu cần chọn một default method cụ thể, handler có thể lấy `Method` từ interface mong muốn rồi gọi `InvocationHandler.invokeDefault`:
+To select a specific default method, the handler can retrieve `Method` from the desired interface and call `InvocationHandler.invokeDefault`:
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -285,15 +285,15 @@ InvocationHandler handler = (proxy, method, args) -> {
 };
 ```
 
-`Report` phải thuộc hệ interface mà proxy triển khai, và `selected` phải là default method hợp lệ. API `invokeDefault` có từ Java 16. Nếu proxy dùng nhiều interface, handler nên xác định chính sách lựa chọn rõ ràng thay vì phụ thuộc ngầm vào thứ tự interface.
+`Report` must belong to the interface hierarchy implemented by the proxy, and `selected` must be a valid default method. The `invokeDefault` API has been available since Java 16. If a proxy uses multiple interfaces, the handler should define an explicit selection policy rather than implicitly depending on interface order.
 
-## 9. Nguyên tắc khi thiết kế interface có default method
+## 9. Guidelines for designing interfaces with default methods
 
-- Chỉ thêm default method khi có một hành vi mặc định hợp lý cho phần lớn implementation hiện tại.
-- Chọn tên phương thức tránh trùng với các phương thức phổ biến mà implementation có thể đã khai báo.
-- Kiểm tra các interface cha và các interface thường được triển khai cùng nhau để phát hiện default method trùng chữ ký.
-- Dùng `@Override` khi thay thế default method; dùng `InterfaceName.super.method()` khi cần chọn rõ một phần thân từ direct superinterface.
-- Khi phát hành phiên bản API mới, kiểm thử cả class triển khai trực tiếp, class kế thừa superclass và class triển khai nhiều interface.
-- Đánh giá riêng tương thích nguồn, tương thích nhị phân và thay đổi hành vi; việc thêm `default` giảm công sức cập nhật implementation nhưng không loại bỏ mọi xung đột.
+- Only add a default method when there is a reasonable default behavior for most existing implementations.
+- Choose method names that avoid colliding with common methods implementations might already declare.
+- Inspect superinterfaces and interfaces commonly implemented together to detect default methods with matching signatures.
+- Use `@Override` when replacing a default method; use `InterfaceName.super.method()` when you need to explicitly select a body from a direct superinterface.
+- When releasing a new API version, test direct implementing classes, classes extending a superclass, and classes implementing multiple interfaces.
+- Evaluate source compatibility, binary compatibility, and behavioral changes separately; adding `default` reduces the effort to update implementations, though it does not eliminate all conflicts.
 
-Hiểu đúng quy tắc kế thừa, override và xung đột giúp default method trở thành công cụ mở rộng interface ổn định. Khi API thay đổi, cần kiểm tra toàn bộ hệ interface và class liên quan để bảo đảm implementation tiếp tục chọn đúng hành vi trên các JDK hiện đại.
+Understanding inheritance, overriding, and conflict rules makes default methods a stable tool for interface evolution. When an API changes, inspect the entire related interface and class hierarchy to ensure implementations continue selecting the right behavior on modern JDKs.

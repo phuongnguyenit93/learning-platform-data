@@ -1,46 +1,46 @@
-# Kiểm thử annotation processor bằng Java Compiler API
+# Testing Annotation Processors with the Java Compiler API
 
-## 1. Vì sao phải thử processor qua một lần biên dịch thật?
+## 1. Why Test a Processor Through an Actual Compilation?
 
-Annotation processor là mã Java chạy **trong tác vụ biên dịch**, thường để xác thực quy tắc annotation hoặc tạo source, class và resource mới. Kiểm thử một processor chỉ bằng cách gọi phương thức `process(...)` trực tiếp **không mô phỏng đầy đủ** môi trường mà `javac` cung cấp: `ProcessingEnvironment`, `RoundEnvironment`, `Element`, `TypeMirror`, `Filer` và `Messager` có các hợp đồng riêng.
+An annotation processor is Java code executing **inside a compilation task**, typically to validate annotation rules or generate new sources, classes, and resources. Testing a processor solely by calling its `process(...)` method directly **does not faithfully simulate** the environment `javac` provides: `ProcessingEnvironment`, `RoundEnvironment`, `Element`, `TypeMirror`, `Filer`, and `Messager` each enforce their own contracts.
 
-**Java Compiler API** trong module `java.compiler` cho phép một chương trình Java tạo một tác vụ biên dịch ngay trong JVM kiểm thử. Ta có thể truyền source fixture, bật đúng annotation processor, thu diagnostics và kiểm tra những artifact do processor tạo ra. Đây là cách kiểm thử tích hợp ở mức **compiler invocation**, không phải cách gọi reflection lên lớp annotation tại runtime.
+The **Java Compiler API** in module `java.compiler` lets a Java program launch a compilation task right inside the test JVM. You can supply fixture sources, enable the exact annotation processor, capture diagnostics, and inspect artifacts produced by the processor. This is integration testing at the **compiler invocation** level, not runtime reflection on annotation classes.
 
-Một bài test processor đáng tin cần kiểm tra đủ ba lớp kết quả:
+A reliable processor test must verify all three result layers:
 
-1. **Kết quả biên dịch:** `JavaCompiler.CompilationTask.call()` trả về `true` hay `false`?
-2. **Chẩn đoán:** những `Diagnostic` nào được phát ra? Có `Diagnostic.Kind.ERROR` khi cấu hình annotation không hợp lệ không?
-3. **Đầu ra của processor:** file `.java` được sinh đúng tên/nội dung không? Source sinh ra có tiếp tục biên dịch thành `.class` không?
+1. **Compilation outcome:** Did `JavaCompiler.CompilationTask.call()` return `true` or `false`?
+2. **Diagnostics:** Which `Diagnostic`s were emitted? Is there a `Diagnostic.Kind.ERROR` when annotation configuration is invalid?
+3. **Processor outputs:** Were `.java` files generated with the right names and contents? Did generated sources successfully compile into `.class` files?
 
-Ngoài hai kịch bản thành công và thất bại, nên có một **đối chứng tắt processor** bằng `-proc:none`. Một lớp có annotation hợp lệ có thể compile thành công **ngay cả khi processor không chạy**. Do đó chỉ khẳng định `call() == true` chưa chứng minh rằng annotation processor được thực thi.
+In addition to success and failure scenarios, include a **disabled-processor control** using `-proc:none`. A class with a valid annotation compiles cleanly **even when the processor never runs**. Therefore, asserting `call() == true` alone does not prove the annotation processor executed.
 
-### Kết quả mong đợi trong bài thực hành
+### Expected Results in This Lab
 
-| Kịch bản | Đầu vào | Processor | `call()` | Diagnostics | Generated file |
+| Scenario | Input | Processor | `call()` | Diagnostics | Generated File |
 | --- | --- | --- | --- | --- | --- |
-| Annotation hợp lệ | `@RequiredId("alpha")` | Bật tường minh | `true` | Không có ERROR | Có `ValidCaseIdInfo.java` và `ValidCaseIdInfo.class` |
-| Annotation sai | `@RequiredId("")` | Bật tường minh | `false` | Có ERROR từ `Messager` | Không sinh `InvalidCaseIdInfo.java` |
-| Đối chứng không chạy processor | `@RequiredId("alpha")` | `-proc:none` | `true` | Không có ERROR | Không sinh `DisabledCaseIdInfo.java` |
+| Valid annotation | `@RequiredId("alpha")` | Explicitly enabled | `true` | No ERROR | `ValidCaseIdInfo.java` and `ValidCaseIdInfo.class` exist |
+| Invalid annotation | `@RequiredId("")` | Explicitly enabled | `false` | ERROR from `Messager` | `InvalidCaseIdInfo.java` not created |
+| Disabled-processor control | `@RequiredId("alpha")` | `-proc:none` | `true` | No ERROR | `DisabledCaseIdInfo.java` not created |
 
-Kịch bản thứ ba là **negative control** để phát hiện bài test hoặc cấu hình build đang vô tình dựa vào annotation processing mặc định.
+The third scenario is a **negative control** that catches tests or build setups that accidentally rely on default annotation processing.
 
-## 2. Các API hiện hành cần hiểu
+## 2. Current APIs to Understand
 
-| API | Vai trò trong test |
+| API | Role in Testing |
 | --- | --- |
-| `ToolProvider.getSystemJavaCompiler()` | Lấy compiler triển khai trong môi trường JDK hiện tại; có thể trả `null` nếu runtime image không có compiler |
-| `JavaCompiler` | Tạo compilation task |
-| `JavaCompiler.CompilationTask` | Đại diện cho một lần compile; gọi `call()` để thực thi; một task chỉ dùng một lần |
-| `StandardJavaFileManager` | Chuyển `Path` thành `JavaFileObject` và quản lý nguồn/đích của compiler |
-| `JavaFileObject` | Đối tượng mô tả đơn vị source để compiler xử lý |
-| `DiagnosticCollector<JavaFileObject>` | Thu chẩn đoán do compiler và processor phát |
-| `Diagnostic.Kind.ERROR` | Nhận diện lỗi build có ý nghĩa |
-| `AbstractProcessor` | Lớp nền cho processor được thử |
-| `ProcessingEnvironment.getFiler()` | Tạo generated source |
-| `ProcessingEnvironment.getMessager()` | Báo lỗi annotation gắn vào `Element` |
-| `RoundEnvironment` | Liệt kê phần tử có annotation trong một processing round |
+| `ToolProvider.getSystemJavaCompiler()` | Obtains the compiler implementation in the current JDK environment; may return `null` if the runtime image lacks a compiler |
+| `JavaCompiler` | Creates compilation tasks |
+| `JavaCompiler.CompilationTask` | Represents one compilation run; invoke `call()` to execute; a task is single-use |
+| `StandardJavaFileManager` | Converts `Path`s to `JavaFileObject`s and manages compiler inputs/outputs |
+| `JavaFileObject` | Abstraction for a source unit processed by the compiler |
+| `DiagnosticCollector<JavaFileObject>` | Collects diagnostics emitted by the compiler and processors |
+| `Diagnostic.Kind.ERROR` | Identifies meaningful build failures |
+| `AbstractProcessor` | Base class for the processor under test |
+| `ProcessingEnvironment.getFiler()` | Creates generated sources |
+| `ProcessingEnvironment.getMessager()` | Reports annotation errors attached to `Element`s |
+| `RoundEnvironment` | Lists annotated elements within a processing round |
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
 Java fixture source (.java)
@@ -48,46 +48,46 @@ Java fixture source (.java)
      v
 JavaCompiler + StandardJavaFileManager + compiler options
      |
-     +--> processor path chứa lớp processor đã biên dịch
+     +--> processor path holds compiled processor classes
      |
      v
 CompilationTask.call()
      |
-     +--> javac gọi processor qua RoundEnvironment
+     +--> javac invokes processor via RoundEnvironment
      |       |
-     |       +--> Messager phát ERROR nếu input sai
-     |       +--> Filer tạo generated .java nếu input hợp lệ
+     |       +--> Messager emits ERROR if input is invalid
+     |       +--> Filer creates generated .java if input is valid
      |
-     +--> compiler xử lý generated source ở vòng kế tiếp
+     +--> compiler processes generated source in next round
      |
      v
-Kết quả Boolean + DiagnosticCollector + output directories
+Boolean result + DiagnosticCollector + output directories
      |
      v
 Assertions: compile status / errors / generated .java / generated .class / content
 ~~~
 
-**Tách hai đường classpath:** `-classpath` là nơi compiler tìm các type mà source fixture dùng; `-processorpath` là nơi compiler tìm **code của processor** để chạy. Ở bài lab cả hai cùng trỏ tới một thư mục đã build để dễ thực hành, nhưng trong dự án thật chúng thường là hai dependency sets khác nhau.
+**Keep the two classpaths distinct:** `-classpath` is where the compiler finds types referenced by fixture sources; `-processorpath` is where the compiler finds **processor code** to execute. In the lab both point to the same build directory for convenience, whereas real projects usually keep them as separate dependency sets.
 
-## 3. Nguyên tắc bảo đảm test không tự báo đạt sai
+## 3. Rules to Prevent False-Positive Tests
 
-Trước khi viết mã, chọn các điều kiện sau:
+Before writing code, adopt these safeguards:
 
-- Dùng **tác vụ compile thực sự** qua `JavaCompiler.getTask(...)` và `call()`, không chỉ khởi tạo `Processor` rồi gọi `process` bằng đối tượng giả.
-- Mỗi test có thư mục source, classes và generated source **riêng**, tránh file sinh từ test trước ảnh hưởng test sau.
-- **Bật tường minh processor** bằng `-processor demo.apt.RequiredIdProcessor` và cung cấp `-processorpath`. Kể từ JDK 23, `javac` không còn tự động kích hoạt processing chỉ vì có processor trên classpath nếu không có cấu hình annotation processing tường minh.
-- Trong test đối chứng, dùng `-proc:none`. Nếu compiler vẫn tạo file tương ứng thì fixture bị lẫn artifact hoặc có code tạo file ngoài dự kiến.
-- Mọi `StandardJavaFileManager` phải đóng sau compile để giải phóng tài nguyên, nhất là trên Windows.
-- Khẳng định lỗi dựa trên **`Diagnostic.Kind.ERROR`**, không so sánh nguyên văn thông báo lỗi theo locale và phiên bản JDK.
-- Kiểm tra **cả source và class file do processor sinh**. Chỉ có source chưa chứng minh generated source đã biên dịch được.
-- Kiểm tra **nội dung có ý nghĩa**, ví dụ hằng `ID_LENGTH = 5` của `"alpha"`. Không chỉ kiểm tra một file rỗng tồn tại.
-- Khi `call()` trả `false`, không nạp/thực thi artifact đầu ra như thể build thành công.
+- Run a **real compilation task** via `JavaCompiler.getTask(...)` and `call()`, rather than instantiating `Processor` and calling `process` with mock objects.
+- Give each test **isolated** source, classes, and generated-source directories so files from an earlier test cannot affect later tests.
+- **Enable the processor explicitly** with `-processor demo.apt.RequiredIdProcessor` and provide `-processorpath`. Starting in JDK 23, `javac` no longer automatically enables processing merely because a processor sits on the classpath without explicit annotation processing configuration.
+- In the control test, pass `-proc:none`. If the compiler still produces the generated file, the fixture is polluted with stale artifacts or unexpected file generation.
+- Close every `StandardJavaFileManager` after compilation to release resources, especially on Windows.
+- Assert errors based on **`Diagnostic.Kind.ERROR`**, not exact localized error message text across JDK versions.
+- Check **both generated source and generated class files**. Having source alone does not prove the generated source compiled cleanly.
+- Assert **meaningful content**, such as the constant `ID_LENGTH = 5` for `"alpha"`, rather than merely checking that a non-empty file exists.
+- Whenever `call()` returns `false`, never load or execute output artifacts as though the build succeeded.
 
-Ví dụ chọn `@Retention(SOURCE)`, vì processor xử lý annotation ở compile time; runtime reflection **không cần** đọc annotation ấy.
+The example chooses `@Retention(SOURCE)` because the processor handles the annotation at compile time; runtime reflection **does not need** to read it.
 
-## 4. Cấu trúc dự án chạy được với JDK 17+
+## 4. Runnable Project Structure for JDK 17+
 
-Tạo cấu trúc:
+Create the layout:
 
 ~~~text
 processor-test/
@@ -99,11 +99,11 @@ processor-test/
     └── ProcessorTestHarness.java
 ~~~
 
-Bài này không cần JUnit, Maven, Gradle hoặc thư viện bên ngoài để chạy. Kiểm thử dùng **Java standard library** và các assertion có chủ đích ném `AssertionError` khi kết quả không đúng.
+This lesson requires no JUnit, Maven, Gradle, or external libraries to run. Testing uses the **Java standard library** and explicit assertions throwing `AssertionError` on unexpected results.
 
-### 4.1. Annotation của source fixture
+### 4.1. Fixture Source Annotation
 
-Tệp `src/demo/apt/RequiredId.java`:
+File `src/demo/apt/RequiredId.java`:
 
 ~~~java
 package demo.apt;
@@ -117,13 +117,13 @@ public @interface RequiredId {
 }
 ~~~
 
-`@RequiredId("alpha")` là input hợp lệ; `@RequiredId("")` là input không hợp lệ theo quy tắc nghiệp vụ **không được để mã định danh rỗng**.
+`@RequiredId("alpha")` is valid input; `@RequiredId("")` is invalid under the domain rule **identifier must not be blank**.
 
-Annotation retention `SOURCE` là có chủ đích: processor đọc annotation bằng `Element.getAnnotation(...)` **khi biên dịch**; annotation không cần xuất hiện trong bytecode ứng dụng. Việc dùng `SOURCE` không làm processor “không nhìn thấy” annotation.
+`SOURCE` retention is intentional: the processor reads the annotation via `Element.getAnnotation(...)` **during compilation**; the annotation does not need to survive into application bytecode. Choosing `SOURCE` never hides the annotation from a processor.
 
-### 4.2. Processor có cả nhánh thành công và nhánh lỗi
+### 4.2. Processor with Both Success and Error Branches
 
-Tệp `src/demo/apt/RequiredIdProcessor.java`:
+File `src/demo/apt/RequiredIdProcessor.java`:
 
 ~~~java
 package demo.apt;
@@ -178,24 +178,24 @@ public final class RequiredIdProcessor extends AbstractProcessor {
 }
 ~~~
 
-**Đọc processor theo thứ tự:**
+**Reading the processor step by step:**
 
-1. `@SupportedAnnotationTypes("demo.apt.RequiredId")` khai báo annotation type được hỗ trợ, không tự kích hoạt việc chạy processor.
-2. `getSupportedSourceVersion()` công bố phiên bản source hỗ trợ. `SourceVersion.latestSupported()` là API chuẩn; lệnh build dưới đây kiểm tra kết quả theo `--release 17`.
-3. `round.processingOver()` giúp processor không cố sinh file trong final round.
-4. `round.getElementsAnnotatedWith(RequiredId.class)` lấy các `Element` annotate `@RequiredId` thuộc vòng xử lý hiện tại.
-5. `element instanceof TypeElement` bảo đảm đang xét khai báo kiểu, đúng với `@Target(TYPE)`.
-6. `type.getAnnotation(RequiredId.class)` trên **compiler model `Element`** đọc giá trị annotation; không phải `Class.getAnnotation` của runtime reflection.
-7. `id.isBlank()` kiểm tra rỗng/khoảng trắng. Nếu sai, `Messager.printMessage(Diagnostic.Kind.ERROR, ..., element)` phát diagnostic có vị trí nguồn và **không sinh file** cho type ấy.
-8. Nếu đúng, `Filer.createSourceFile(...)` tạo type `<TênClass>IdInfo` cùng package với type input. Writer được đóng trong `try-with-resources` để generated source được xét ở vòng sau.
-9. Source sinh ra khai báo hằng `ID_LENGTH` bằng độ dài `id`. Với `"alpha"`, số đó là `5`.
-10. `return true` chỉ có nghĩa processor **claim** annotation types mà nó hỗ trợ; nó **không** trực tiếp có nghĩa compile thành công.
+1. `@SupportedAnnotationTypes("demo.apt.RequiredId")` declares the supported annotation type; it does not activate the processor on its own.
+2. `getSupportedSourceVersion()` announces the supported source level. `SourceVersion.latestSupported()` is standard API; the build commands below test output targeting `--release 17`.
+3. `round.processingOver()` keeps the processor from generating files in the final round.
+4. `round.getElementsAnnotatedWith(RequiredId.class)` retrieves `@RequiredId`-annotated `Element`s in the current round.
+5. `element instanceof TypeElement` ensures we are inspecting a type declaration, matching `@Target(TYPE)`.
+6. `type.getAnnotation(RequiredId.class)` on the **compiler model `Element`** reads the annotation value; this is not runtime reflection's `Class.getAnnotation`.
+7. `id.isBlank()` detects empty or whitespace-only values. If invalid, `Messager.printMessage(Diagnostic.Kind.ERROR, ..., element)` emits a source-located diagnostic and **generates no file** for that type.
+8. If valid, `Filer.createSourceFile(...)` creates `<ClassName>IdInfo` in the same package as the input type. The `Writer` is closed via `try-with-resources` so the generated source enters the next round.
+9. The generated source defines constant `ID_LENGTH` equal to `id`'s length. For `"alpha"`, that value is `5`.
+10. Returning `true` only means the processor **claims** its supported annotation types; it does **not** directly mean compilation succeeded.
 
-Trong code generation production, khi muốn đưa trực tiếp chuỗi chưa tin cậy vào Java source cần escape chuỗi đúng cách và xử lý tên type/package phức tạp. Ví dụ chỉ sinh một **số nguyên** từ độ dài annotation để tránh làm phân tâm khỏi mục tiêu test compiler.
+In production code generation, embedding untrusted strings directly into Java source requires proper string escaping and careful handling of complex type/package names. The example generates only an **integer** derived from annotation length to avoid distracting from compiler-testing goals.
 
-## 5. Test harness: tạo fixture, gọi JavaCompiler và assert kết quả
+## 5. Test Harness: Creating Fixtures, Invoking JavaCompiler, and Asserting Results
 
-Tệp `src/ProcessorTestHarness.java`:
+File `src/ProcessorTestHarness.java`:
 
 ~~~java
 import java.net.URL;
@@ -310,42 +310,42 @@ public final class ProcessorTestHarness {
 }
 ~~~
 
-**Đây là một chương trình Java độc lập, chạy được**, không phải pseudocode. Các record, `var` và `String.isBlank` đều được hỗ trợ trong Java 17. Nó cần một JDK có compiler triển khai (thông thường `jdk.compiler`); một runtime image tối giản có thể không có `ToolProvider.getSystemJavaCompiler()`.
+**This is a standalone, runnable Java program**, not pseudocode. Records, `var`, and `String.isBlank` are all supported in Java 17. It requires a JDK containing a compiler implementation (typically `jdk.compiler`); a stripped-down runtime image might lack `ToolProvider.getSystemJavaCompiler()`.
 
-### 5.1. Vì sao harness tạo ba thư mục riêng?
+### 5.1. Why Does the Harness Create Three Separate Directories?
 
-- `valid`: có `src/demo/app/ValidCase.java`, `classes/` và `generated/` riêng.
-- `invalid`: có `InvalidCase.java` và hai output directories riêng; file từ test hợp lệ **không thể** khiến test lỗi đạt sai.
-- `disabled`: có `DisabledCase.java` và output riêng, dùng để chứng minh tác động của `-proc:none`.
+- `valid`: gets its own `src/demo/app/ValidCase.java`, `classes/`, and `generated/`.
+- `invalid`: gets `InvalidCase.java` and two separate output directories; files from the passing test **cannot** cause the error test to falsely pass.
+- `disabled`: gets `DisabledCase.java` and separate outputs to verify the effect of `-proc:none`.
 
-Các đường dẫn do chương trình tạo dưới một thư mục tạm từ `Files.createTempDirectory(...)` và được xóa trong `finally`. Dùng fixture mới mỗi lần chạy giúp tránh generated source/class file cũ từ lần biên dịch trước.
+All directories are created under a temporary root via `Files.createTempDirectory(...)` and cleaned up in `finally`. Using fresh fixtures on every run avoids stale generated sources/classes from prior compilations.
 
-### 5.2. Hàm compile không “chạy Java class vừa biên dịch”
+### 5.2. `compile` Does Not "Run the Compiled Java Class"
 
-`compile(...)` chỉ tạo source, cấu hình compiler, gọi `CompilationTask.call()` rồi trả kết quả kiểm thử. Processor có thể thực thi code của **chính processor** trong môi trường compiler, nhưng chương trình không khởi chạy `ValidCase` hay `InvalidCase`. Điều đang thử là **pipeline compile + annotation processing**.
+`compile(...)` writes the source, configures the compiler, invokes `CompilationTask.call()`, and returns the test outcome. The processor runs **its own** code inside the compiler environment, yet the harness never executes `ValidCase` or `InvalidCase`. What is under test is the **compile + annotation processing pipeline**.
 
-Đối với một test khác cần xác nhận runtime behavior của generated class, có thể tạo `ClassLoader` độc lập và nạp output `.class` sau khi compile thành công. Việc nạp/chạy là **giai đoạn bổ sung**, không nên nhập nhằng với kết quả `call()`.
+For a separate test verifying runtime behavior of generated classes, you can create an isolated `ClassLoader` and load `.class` outputs after compilation succeeds. Loading and execution are an **additional phase**, not to be conflated with the result of `call()`.
 
-### 5.3. Đọc các compiler options
+### 5.3. Understanding the Compiler Options
 
-| Option trong `getTask(...)` | Tác dụng |
+| Option in `getTask(...)` | Effect |
 | --- | --- |
-| `--release 17` | Biên dịch theo API, source và bytecode Java 17, dù compiler đang chạy trên JDK mới |
-| `-encoding UTF-8` | Đọc file source với UTF-8 |
-| `-classpath <processorClasses>` | Cho compiler tìm thấy type `demo.apt.RequiredId` được source dùng |
-| `-processorpath <processorClasses>` | Cho compiler tìm thấy implementation `RequiredIdProcessor` để chạy |
-| `-processor demo.apt.RequiredIdProcessor` | Chỉ định **đúng** processor cần chạy, không phụ thuộc auto-discovery |
-| `-d <classes>` | Ghi class files của source ban đầu và source được sinh |
-| `-s <generated>` | Ghi `.java` do `Filer.createSourceFile` sinh |
-| `-proc:none` | Biên dịch mà **không thực hiện** annotation processing |
+| `--release 17` | Compile targeting Java 17 API/source/bytecode even when running on a newer JDK |
+| `-encoding UTF-8` | Read source files as UTF-8 |
+| `-classpath <processorClasses>` | Expose `demo.apt.RequiredId` to compiled fixture sources |
+| `-processorpath <processorClasses>` | Expose `RequiredIdProcessor` implementation to the compiler for execution |
+| `-processor demo.apt.RequiredIdProcessor` | Specify the **exact** processor to run without relying on auto-discovery |
+| `-d <classes>` | Write class files for original and generated sources |
+| `-s <generated>` | Write `.java` sources generated by `Filer.createSourceFile` |
+| `-proc:none` | Compile **without** running annotation processing |
 
-Trong harness, `-processorpath` và `-processor` được thêm **chỉ với hai bài test bật processing**. Với đối chứng tắt processing, nguồn vẫn compile nhờ annotation type trên `-classpath`, nhưng processor không chạy và không có generated source.
+In the harness, `-processorpath` and `-processor` are added **only for the two tests enabling processing**. In the disabled control, sources still compile because the annotation type is on `-classpath`, yet the processor never executes and no generated source appears.
 
-**Chú ý:** compiler API nhận options dưới dạng **`List<String>` tách từng token**, không phải một chuỗi command line đã nối chung. Ví dụ đúng là `List.of("-d", output.toString())`, không phải `List.of("-d " + output)`.
+**Note:** the Compiler API takes options as a **token-separated `List<String>`**, not a single concatenated command-line string. Pass `List.of("-d", output.toString())`, never `List.of("-d " + output)`.
 
-### 5.4. Kiểm thử diagnostics
+### 5.4. Checking Diagnostics
 
-`DiagnosticCollector.getDiagnostics()` trả danh sách chẩn đoán từ compiler trong tác vụ này. Harness lọc `Diagnostic.Kind.ERROR`:
+`DiagnosticCollector.getDiagnostics()` returns diagnostics collected during the task. The harness filters `Diagnostic.Kind.ERROR`:
 
 ~~~java
 long errors = diagnostics.getDiagnostics().stream()
@@ -353,49 +353,49 @@ long errors = diagnostics.getDiagnostics().stream()
         .count();
 ~~~
 
-Đây là **đoạn trích** của chương trình ở mục 5. Trong negative test, processor thấy `@RequiredId("")` và phát ERROR bằng `Messager`, nên bài test đòi `!invalid.success && invalid.errors > 0`. Việc `invalid=FAIL_EXPECTED` **không phải lỗi của harness**; đó là dấu hiệu harness đã chứng minh compiler từ chối input sai theo thiết kế.
+This is an **excerpt** from the Section 5 program. In the negative test, the processor sees `@RequiredId("")` and emits `ERROR` via `Messager`, so the test asserts `!invalid.success && invalid.errors > 0`. `invalid=FAIL_EXPECTED` **is not a harness failure**; it confirms the harness proved the compiler rejected invalid input as designed.
 
-Không phụ thuộc nguyên văn `"RequiredId must not be blank"` trong assertion tích hợp nếu không thật sự cần contract về nội dung thông báo. Thông báo, cách trình bày source location, locale và các diagnostic phụ có thể thay đổi; hợp đồng bền vững hơn là **kind, source, line, và điều kiện business được mô tả**.
+Do not assert exact literal wording `"RequiredId must not be blank"` in integration assertions unless you genuinely need a message-text contract. Message text, location formatting, locale, and secondary diagnostics can vary; stronger contracts check **kind, source, line, and the enforced business condition**.
 
-## 6. Biên dịch và chạy bài lab
+## 6. Compiling and Running the Lab
 
-Di chuyển terminal vào thư mục `processor-test` chứa `src`.
+Navigate in a terminal to the `processor-test` directory containing `src`.
 
-Trên Linux/macOS (Bash), tạo output cho annotation và processor:
+On Linux/macOS (Bash), create the output directory for annotation and processor:
 
 ~~~bash
 mkdir -p classes
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force classes | Out-Null
 ~~~
 
-**Bước 1 — build annotation và processor trước:**
+**Step 1 — build the annotation and processor first:**
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -proc:none -d classes src/demo/apt/RequiredId.java src/demo/apt/RequiredIdProcessor.java
 ~~~
 
-`-proc:none` ở đây có chủ đích: đang biên dịch **chính processor** và không muốn processor vô tình kích hoạt ngay trong bước bootstrap.
+`-proc:none` here is deliberate: we are compiling the **processor itself** and do not want processors accidentally activated during bootstrapping.
 
-**Bước 2 — biên dịch harness:**
+**Step 2 — compile the harness:**
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -proc:none -classpath classes -d classes src/ProcessorTestHarness.java
 ~~~
 
-**Bước 3 — chạy test trong JVM:**
+**Step 3 — run the tests in the JVM:**
 
 ~~~bash
 java -classpath classes ProcessorTestHarness classes
 ~~~
 
-Toàn bộ thư mục tạm của ba case được harness tạo và xóa tự động. Không cần nhập tên `ValidCase.java` hoặc `InvalidCase.java` khi chạy lệnh: harness tự ghi file source fixture bằng `Files.writeString(...)`.
+All temporary directories for the three cases are created and deleted automatically by the harness. You do not manually create `ValidCase.java` or `InvalidCase.java` beforehand: the harness writes the fixture sources via `Files.writeString(...)`.
 
-### Stdout đã kiểm chứng
+### Verified Stdout
 
 ~~~text
 valid=PASS
@@ -408,15 +408,15 @@ proc-none=PASS
 proc-none-generated=false
 ~~~
 
-Đã kiểm chứng lệnh và stdout trên **OpenJDK 24**, biên dịch với `--release 17`. Khi một assertion thất bại, `require(...)` ném `AssertionError`, chương trình kết thúc không thành công thay vì chỉ in kết quả có vẻ hợp lệ.
+Commands and stdout were verified on **OpenJDK 24**, compiling with `--release 17`. If any assertion fails, `require(...)` throws `AssertionError`, terminating the program with failure rather than printing deceptive output.
 
-Lưu ý: `invalid=FAIL_EXPECTED` nghĩa là source lỗi **bị compiler từ chối đúng như kỳ vọng**. Toàn bộ harness chỉ đạt khi cả ba case qua assertion.
+Note: `invalid=FAIL_EXPECTED` means the invalid source **was rejected by the compiler as expected**. The harness passes only when all three scenarios pass their assertions.
 
-## 7. Hiểu chính xác ba kịch bản test
+## 7. Understanding the Three Test Scenarios Precisely
 
-### 7.1. Positive test: processor có chạy và sinh Java hợp lệ
+### 7.1. Positive Test: Processor Runs and Generates Valid Java
 
-Với source:
+With source:
 
 ~~~java
 package demo.app;
@@ -427,7 +427,7 @@ import demo.apt.RequiredId;
 public final class ValidCase {}
 ~~~
 
-Processor tạo `demo.app.ValidCaseIdInfo` với một hằng:
+The processor generates `demo.app.ValidCaseIdInfo` with one constant:
 
 ~~~java
 package demo.app;
@@ -438,18 +438,18 @@ public final class ValidCaseIdInfo {
 }
 ~~~
 
-Đó là source **được sinh**, không cần tạo file thủ công. Test kiểm tra:
+This is **generated** source, not hand-written. The test asserts:
 
-- `call() == true` và không có ERROR;
-- `generated/demo/app/ValidCaseIdInfo.java` tồn tại;
-- `classes/demo/app/ValidCaseIdInfo.class` tồn tại;
-- Nội dung source có `ID_LENGTH = 5`.
+- `call() == true` and zero `ERROR`s;
+- `generated/demo/app/ValidCaseIdInfo.java` exists;
+- `classes/demo/app/ValidCaseIdInfo.class` exists;
+- Generated source contains `ID_LENGTH = 5`.
 
-Điều kiện file `.class` là bằng chứng compilation đã xử lý generated source ở round tiếp theo và tạo bytecode; không chỉ chạy processor rồi dừng.
+Checking the `.class` file proves compilation processed the generated source in the next round and emitted bytecode, rather than stopping after processing.
 
-### 7.2. Negative test: processor báo lỗi nghiệp vụ
+### 7.2. Negative Test: Processor Reports a Business Error
 
-Với source:
+With source:
 
 ~~~java
 package demo.app;
@@ -460,19 +460,19 @@ import demo.apt.RequiredId;
 public final class InvalidCase {}
 ~~~
 
-Processor đọc annotation `SOURCE` từ compiler model, thấy chuỗi trống bằng `id.isBlank()` và phát `Diagnostic.Kind.ERROR` qua `Messager`. Nó không tạo `InvalidCaseIdInfo.java`.
+The processor reads the `SOURCE` annotation from the compiler model, detects the blank string with `id.isBlank()`, and emits `Diagnostic.Kind.ERROR` via `Messager`. It does not create `InvalidCaseIdInfo.java`.
 
-Assertion yêu cầu **cả ba**:
+Assertions require **all three**:
 
-- `call() == false`: full compilation không thành công.
-- `errors > 0`: có diagnostic mức ERROR.
-- `!Files.exists(generatedPath)`: nhánh sai không sinh file.
+- `call() == false`: full compilation failed.
+- `errors > 0`: an `ERROR`-level diagnostic was emitted.
+- `!Files.exists(generatedPath)`: the invalid branch generated no file.
 
-**Không suy ra rằng mọi compilation lỗi đều không tạo ra bất kỳ artifact nào.** Compiler có thể đã ghi một số file trước khi phát lỗi. Ta chỉ khẳng định không có **file cụ thể** mà processor bị cấm sinh trong nhánh invalid; và chỉ nạp/chạy artifact khi toàn bộ tác vụ được xác nhận thành công.
+**Do not assume every failing compilation produces zero artifacts.** The compiler may already have written earlier files before encountering an error. Assert specifically that **forbidden files** for the invalid branch do not exist, and never load/execute artifacts unless the entire task succeeded.
 
-### 7.3. Negative control: annotation có nhưng processor tắt
+### 7.3. Negative Control: Annotation Present, Processor Disabled
 
-Với source:
+With source:
 
 ~~~java
 package demo.app;
@@ -483,57 +483,57 @@ import demo.apt.RequiredId;
 public final class DisabledCase {}
 ~~~
 
-Source hoàn toàn hợp lệ theo cú pháp Java và annotation type vẫn nằm trên compile classpath. Nhưng compiler options có `-proc:none`. Kết quả **biên dịch thành công** mà **không có `DisabledCaseIdInfo.java`**.
+The source is completely valid Java syntax, and the annotation type is present on the compile classpath. However, compiler options include `-proc:none`. Consequently **compilation succeeds** with **no `DisabledCaseIdInfo.java`**.
 
-Đây là lý do một test chỉ viết “processor compile test passed” dựa trên `call() == true` rất dễ báo đạt sai. Cần kiểm tra artifact hoặc diagnostic mà processor **thật sự chịu trách nhiệm** tạo ra.
+This demonstrates why a test asserting only `call() == true` ("processor compile test passed") easily yields false positives. Always assert the artifacts or diagnostics the processor **is actually responsible for producing**.
 
-## 8. Những điểm tinh tế của Java Compiler API
+## 8. Subtleties of the Java Compiler API
 
-### 8.1. getTask(...) tạo task; call() mới thực hiện
+### 8.1. `getTask(...)` Creates a Task; `call()` Executes It
 
-`JavaCompiler.getTask(out, fileManager, diagnosticListener, options, classes, compilationUnits)` nhận một số thành phần tùy chọn. Trong lab:
+`JavaCompiler.getTask(out, fileManager, diagnosticListener, options, classes, compilationUnits)` takes several optional arguments. In the lab:
 
-- `out = null`: compiler dùng output writer mặc định cho thông tin bổ sung;
-- `fileManager = manager`: quản lý các `JavaFileObject` và output locations;
-- `diagnosticListener = diagnostics`: thu warnings/errors;
-- `options = List<String>`: điều khiển compiler và annotation processing;
-- `classes = null`: không yêu cầu xử lý thêm tên class nào;
-- `compilationUnits`: source Java cần biên dịch.
+- `out = null`: the compiler uses its default writer for supplemental output;
+- `fileManager = manager`: manages `JavaFileObject`s and output locations;
+- `diagnosticListener = diagnostics`: collects warnings and errors;
+- `options = List<String>`: controls compiler and annotation processing flags;
+- `classes = null`: no extra class names requested for processing;
+- `compilationUnits`: Java sources to compile.
 
-`getTask(...)` trả một `CompilationTask`. Gọi `task.call()` chạy compile; một task **không thể gọi `call()` lần hai** để “thử lại”. Muốn thử kịch bản khác, tạo task mới, tốt nhất có fixture, diagnostics và file manager riêng.
+`getTask(...)` returns a `CompilationTask`. Calling `task.call()` runs compilation; a task **cannot have `call()` invoked a second time** to "retry." To test another scenario, create a fresh task, ideally with isolated fixtures, diagnostics, and file manager.
 
-`Boolean.TRUE.equals(task.call())` làm logic kiểm tra rõ ràng, tránh xử lý `Boolean` như primitive không chủ ý. Trong harness, task được tạo và gọi trong phạm vi `try-with-resources` của file manager.
+`Boolean.TRUE.equals(task.call())` keeps the check explicit and avoids accidental null-unboxing on `Boolean`. In the harness, each task is created and invoked within the file manager's `try-with-resources` block.
 
-### 8.2. File manager phải được đóng
+### 8.2. File Manager Must Be Closed
 
-`StandardJavaFileManager` triển khai `Closeable`. Với biên dịch lặp trong cùng JVM, tài nguyên/handle JAR và các file có thể được cache. Nên dùng:
+`StandardJavaFileManager` implements `Closeable`. Across repeated compilations in one JVM, JAR handles and file caches may remain open. Use:
 
 ~~~java
 try (StandardJavaFileManager manager =
         compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8)) {
-    // Tạo JavaFileObject, lấy task và gọi task.call() ở đây.
+    // Obtain JavaFileObjects, create task, and invoke task.call() here.
 }
 ~~~
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập; `compiler` và `diagnostics` là các biến đã tạo. Việc đóng file manager trước khi kiểm tra output và dọn temp directory giúp tránh các vấn đề khóa file trên Windows.
+This is an **illustrative snippet**, not a standalone program; `compiler` and `diagnostics` are already created. Closing the file manager before inspecting outputs and deleting temporary directories prevents file-locking failures on Windows.
 
-Đối với một build pipeline muốn tối ưu nhiều compilation liên tiếp, API cho phép **tái sử dụng file manager** có chủ đích; khi đó quản lý caching, isolation, dependency và đóng tài nguyên ở ranh giới vòng đời phù hợp. Bài test có ít case ưu tiên isolation hơn tối ưu tốc độ.
+For a build pipeline optimizing many consecutive compilations, the API permits **reusing a file manager** deliberately; when doing so, manage caching, isolation, dependencies, and resource closing at proper lifecycle boundaries. Small test suites should prioritize isolation over micro-optimization.
 
-### 8.3. Diagnostic có source và vị trí nhưng đừng giả định luôn có đủ
+### 8.3. Diagnostics Carry Sources and Positions, Though Not Guaranteed Always Complete
 
-`Diagnostic<? extends JavaFileObject>` có `getKind()`, `getCode()`, `getMessage(Locale)`, `getSource()`, `getLineNumber()`, `getColumnNumber()`. Một số diagnostic có thể không gắn được source hoặc vị trí cụ thể (ví dụ lỗi option/build), nên `getSource()` có thể `null` và line/column có thể là `Diagnostic.NOPOS`.
+`Diagnostic<? extends JavaFileObject>` exposes `getKind()`, `getCode()`, `getMessage(Locale)`, `getSource()`, `getLineNumber()`, and `getColumnNumber()`. Some diagnostics lack an associated source or exact position (such as option or build-level errors), so `getSource()` can be `null` and line/column can be `Diagnostic.NOPOS`.
 
-Một test xác nhận vị trí của lỗi từ `@RequiredId("")` có thể kiểm tra khi nguồn/line thực sự có mặt, nhưng không nên viết một utility tổng quát giả định mọi diagnostic đều có line > 0.
+A test asserting the error location for `@RequiredId("")` can check source/line when present, but never write a general helper assuming every diagnostic always has `line > 0`.
 
-### 8.4. Kiểm tra generated source và generated class là hai điều kiện khác nhau
+### 8.4. Checking Generated Source vs. Generated Class Are Distinct Assertions
 
-Processor dùng `Filer.createSourceFile` để viết `.java`. Khi thực hiện full compilation, javac có thể tiếp tục biên dịch generated source thành `.class`. Tùy chọn `-s` và `-d` điều khiển **hai nơi đầu ra khác nhau**.
+A processor calls `Filer.createSourceFile` to write `.java`. During full compilation, `javac` compiles generated sources into `.class`. Options `-s` and `-d` control **two separate output destinations**.
 
-Nếu thay cấu hình bằng `-proc:only`, compiler chỉ xử lý annotation mà **không thực hiện full compilation tiếp theo**. Khi ấy generated source có thể tồn tại nhưng không thể dùng sự có mặt của generated `.class` làm assertion chung. Bài lab cố ý chọn **full compile với `-processor`**, không dùng `-proc:only`.
+If you switch to `-proc:only`, the compiler runs annotation processing and **skips subsequent full compilation**. In that mode, generated `.java` exists while generated `.class` cannot be used as a general assertion. The lab intentionally uses **full compilation with `-processor`**, not `-proc:only`.
 
-### 8.5. Thêm processor trực tiếp qua API thay vì processor path
+### 8.5. Supplying Processors Directly via API vs. Processor Path
 
-`JavaCompiler.CompilationTask` có phương thức `setProcessors(Iterable<? extends Processor>)` để truyền **instance processor** trực tiếp. Cách này hữu ích khi processor class đã được test harness load trong JVM. Ví dụ minh họa:
+`JavaCompiler.CompilationTask` provides `setProcessors(Iterable<? extends Processor>)` to pass **processor instances** directly. This is convenient when the processor class is already loaded in the test harness JVM. Illustrative example:
 
 ~~~java
 JavaCompiler.CompilationTask task =
@@ -542,152 +542,152 @@ task.setProcessors(List.of(new RequiredIdProcessor()));
 boolean ok = Boolean.TRUE.equals(task.call());
 ~~~
 
-**Đoạn trên không phải tệp chạy độc lập.** Nó giả định đã import `RequiredIdProcessor`, có các biến `compiler`, `manager`, `diagnostics`, `options` và `units`. Đây là một **cách cấu hình thay thế**, không phải lời khuyên dùng đồng thời cùng `-processor ...` cho một task. Trong demo chính, chúng ta kiểm tra luôn cơ chế tìm processor từ compiler options `-processorpath`/`-processor`, gần với thực tế khi processor nằm trong artifact build.
+**This snippet is not a standalone runnable file.** It assumes `RequiredIdProcessor` is imported and `compiler`, `manager`, `diagnostics`, `options`, and `units` already exist. This is an **alternative configuration approach**, not meant to be mixed casually with `-processor ...` on the same task. The main demo explicitly tests processor lookup via `-processorpath`/`-processor`, matching real builds where processors live in build artifacts.
 
-**Lưu ý về kiểm thử:** khi dùng `setProcessors`, test có thể bỏ qua một số lỗi đóng gói/khám phá processor do chạy cùng JVM. Nếu mục tiêu là bảo đảm artifact processor được build đúng và compiler có thể tìm thấy nó ở dependency path thực, dùng cách cấu hình qua `-processor`/`-processorpath` như bài lab.
+**Testing note:** using `setProcessors` can bypass packaging and discovery issues because it runs directly inside the test JVM. When your goal is verifying that the processor artifact is packaged properly and discoverable by the compiler on a real dependency path, use `-processor`/`-processorpath` as in the lab.
 
-### 8.6. JDK 23+ không tự chạy processor theo cách cũ
+### 8.6. JDK 23+ Does Not Run Processors the Legacy Way
 
-Từ **JDK 23**, `javac` yêu cầu một lựa chọn annotation processing tường minh; việc tình cờ có processor trên classpath **không đủ** để bảo đảm nó chạy. Những cách bật hiện hành bao gồm:
+Starting in **JDK 23**, `javac` requires an explicit annotation-processing option; merely having a processor on the classpath **is not sufficient** to guarantee execution. Current ways to enable processing include:
 
-- `-processor demo.apt.RequiredIdProcessor` để nêu đích danh processor;
-- `-processorpath <path>` hoặc `--processor-path <path>` để khai báo đường tìm processor;
-- `--processor-module-path <path>` đối với processor modular;
-- `-proc:full` để cho phép annotation processing kèm compilation (với cơ chế khám phá thích hợp);
-- `-proc:only` để chỉ xử lý annotation;
-- `-proc:none` để tắt processing, như negative control.
+- `-processor demo.apt.RequiredIdProcessor` to name the processor explicitly;
+- `-processorpath <path>` or `--processor-path <path>` to declare the processor search path;
+- `--processor-module-path <path>` for modular processors;
+- `-proc:full` to enable annotation processing with compilation (paired with appropriate discovery);
+- `-proc:only` to run annotation processing only;
+- `-proc:none` to disable processing, as in the negative control.
 
-Bài lab không dựa vào default auto-discovery. Processor được chỉ định rõ tên, giảm nguy cơ chạy processor ngoài ý muốn trong dependencies.
+The lab does not rely on default auto-discovery. Specifying the processor explicitly reduces the risk of executing unintended processors from dependencies.
 
-Không dùng `-J...` trong `JavaCompiler.getTask(...)` như cách truyền option trực tiếp cho lệnh `javac`: `-J` là tùy chọn của launcher command-line cho JVM chạy javac, **không phải một compiler option chuẩn của `getTask`**. Nếu cần cấu hình JVM chứa compiler API, cấu hình chính JVM chạy harness.
+Never pass `-J...` into `JavaCompiler.getTask(...)` thinking it configures `javac` options: `-J` is a CLI launcher flag for the JVM hosting `javac`, **not a valid compiler option for `getTask`**. To configure the JVM running the Compiler API, configure the JVM executing the test harness itself.
 
-## 9. Mở rộng test theo hướng có ý nghĩa
+## 9. Extending Tests Meaningfully
 
-### 9.1. Test nhiều nguồn, nhiều rounds
+### 9.1. Testing Multiple Sources and Multiple Rounds
 
-Processor có thể tạo generated source chứa annotation được xử lý ở **round tiếp theo**. Với fixture phù hợp, test thêm:
+A processor can generate source containing annotations processed in a **subsequent round**. With an appropriate fixture, also test:
 
-- Source generated ở round 1 được compiler nhìn thấy ở round 2.
-- `RoundEnvironment.processingOver()` được nhận ở final round.
-- Processor không gọi `Filer.createSourceFile(...)` trùng tên nhiều lần trong một build.
-- Không sinh file mới vô hạn vì code generation tự kích hoạt annotation tiếp.
-- Nếu phát `Messager.printMessage(ERROR, ...)` ở một round, toàn tác vụ compile thất bại.
+- Sources generated in round 1 are visible to the compiler in round 2.
+- `RoundEnvironment.processingOver()` is observed in the final round.
+- The processor never calls `Filer.createSourceFile(...)` with duplicate names within one build.
+- Generation terminates instead of looping infinitely on self-triggering annotations.
+- Emitting `Messager.printMessage(ERROR, ...)` in any round causes the whole compilation task to fail.
 
-Dùng output sạch để phân biệt generated files từ build này với file tồn dư. Nếu muốn kiểm tra số vòng chính xác, hãy dựng fixture có số bước xác định và kiểm tra output observable, không dựa vào log nội bộ `javac` có thể đổi dạng trình bày.
+Use clean output directories to separate current generated files from leftovers. To test exact round behavior, build a deterministic multi-step fixture and inspect observable outputs rather than relying on internal `javac` debug logs whose format may change.
 
-### 9.2. Test generated code sai cú pháp
+### 9.2. Testing Syntactically Invalid Generated Code
 
-Một processor có thể chạy không lỗi nhưng **sinh source Java không hợp lệ**. Test quan trọng là: `Filer` đã tạo file, song `CompilationTask.call()` trả `false` và `DiagnosticCollector` chứa ERROR gắn với generated source.
+A processor might run without throwing exceptions yet **emit invalid Java source**. An important test verifies that `Filer` created the file while `CompilationTask.call()` returns `false` and `DiagnosticCollector` reports an `ERROR` attached to the generated source.
 
-Đừng coi `File.exists(generatedSource) == true` là điều kiện đủ của processor tốt. Nếu compile tiếp generated code là mục tiêu production, bắt buộc test kết quả compilation và nội dung quan trọng của file.
+Never treat `Files.exists(generatedSource)` as sufficient proof of a healthy processor. When compiling generated code is part of production usage, you must test compilation outcome and key generated contents.
 
-### 9.3. Test duplicate output và FilerException
+### 9.3. Testing Duplicate Outputs and FilerException
 
-Trong cùng một compilation, `Filer` không cho tạo lặp cùng file/path/type name. Nếu nhiều annotated inputs dẫn tới cùng generated fully-qualified name, processor phải báo diagnostic phù hợp hoặc test có thể nhận `FilerException`/lỗi task.
+Within one compilation, `Filer` forbids creating the same file/path/type name twice. If multiple annotated inputs map to the same generated fully qualified name, the processor must emit a diagnostic or the test should see `FilerException`/task failure.
 
-Test nên dựng **hai input cùng gây trùng tên**, rồi assert build không thành công với báo lỗi có ngữ cảnh. Không bắt `IOException` rồi lặng lẽ coi là thành công như thể output đã được tạo.
+Tests should construct **two inputs causing a name collision** and assert the build fails with a contextual error. Never catch `IOException` and silently pretend output was created.
 
-### 9.4. Kiểm thử bản processor đã đóng gói
+### 9.4. Testing the Packaged Processor Artifact
 
-Bài lab dùng các `.class` đã build trong `classes`. Khi phát hành processor theo JAR, bổ sung integration test:
+The lab runs against compiled `.class` files in `classes`. When distributing a processor as a JAR, add an integration test:
 
-1. Build JAR processor chứa `RequiredIdProcessor.class` và dependency thích hợp.
-2. Đặt JAR trên processor path.
-3. Dùng JavaCompiler API compile fixture với `-processor` cụ thể.
-4. Kiểm tra diagnostics, source/class được sinh và mã dùng được từ artifact cuối.
-5. Nếu dùng service discovery, kiểm tra resource `META-INF/services/javax.annotation.processing.Processor` **thật sự tồn tại trong JAR**; đừng chỉ kiểm tra ở source resources.
+1. Build the processor JAR containing `RequiredIdProcessor.class` and its dependencies.
+2. Put the JAR on the processor path.
+3. Invoke the `JavaCompiler` API on a fixture with an explicit `-processor`.
+4. Assert diagnostics, generated sources/classes, and usability of the resulting artifacts.
+5. If using service discovery, verify `META-INF/services/javax.annotation.processing.Processor` **actually exists inside the JAR**, not just in source resources.
 
-Processor viết bằng Java code chạy trong compiler process. Chỉ dùng processor đáng tin cậy và hạn chế đường tìm kiếm; JavaCompiler API **không tạo sandbox** để compile code hoặc processor không tin cậy.
+Processors run Java code inside the compiler process. Use only trusted processors and restrict search paths; the `JavaCompiler` API **does not sandbox** untrusted sources or processors.
 
-### 9.5. Đối chiếu với thư viện test bên ngoài
+### 9.5. Comparing with External Testing Libraries
 
-Các thư viện compile-testing của hệ sinh thái Java có thể làm fixture/diagnostic/generated-source assertions tiện hơn, nhưng **không phải một phần của JDK**. Với mục tiêu hiểu Compiler API gốc, harness ở đây đầy đủ mà không cần dependency ngoài.
+Ecosystem compile-testing libraries can make fixture, diagnostic, and generated-source assertions more concise, yet **they are not part of the JDK**. For understanding the core Compiler API, the harness here is complete without external dependencies.
 
-JUnit Jupiter có thể bọc các kịch bản dưới dạng test method và dùng `assertTrue`, `assertFalse`, `assertEquals`, nhưng test vẫn cần chạy **compiler thật**. Không viết mock `RoundEnvironment` trừ khi muốn unit-test một thuật toán rất nhỏ tách biệt khỏi vòng đời JSR 269.
+JUnit Jupiter can wrap these scenarios as test methods using `assertTrue`, `assertFalse`, and `assertEquals`, while still running the **real compiler**. Never mock `RoundEnvironment` unless unit-testing a tiny pure-Java helper isolated from the JSR 269 lifecycle.
 
-## 10. Các lỗi thường gặp khi viết test processor
+## 10. Common Mistakes When Writing Processor Tests
 
-| Hiện tượng | Nguyên nhân cần xem xét | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| `ToolProvider.getSystemJavaCompiler() == null` | JDK runtime image không có implementation của system compiler | Chạy test trên JDK có module `jdk.compiler`; kiểm tra runtime modules |
-| `Cannot find symbol RequiredId` | Source fixture không thấy annotation type trên compile classpath | Soát `-classpath`/module path, package, output |
-| `Annotation processor not found` | Sai tên đầy đủ, processor chưa compile, sai processor path | Kiểm tra `-processor` và `-processorpath` |
-| `call() == true` nhưng generated file không có | Processor chưa bật, không thấy annotation, nhầm output directory | Kiểm tra explicit processing options và `-s` |
-| Compiler báo ERROR cho valid source | Processor sinh mã lỗi hoặc validation quá chặt, dependency sai | Xem `DiagnosticCollector`, cả source input và generated source |
-| Negative test `call() == false` nhưng không có ERROR | Compilation failure kiểu khác, assertion/test harness sai | Thu cả diagnostics và kiểm tra nguyên nhân thực tế |
-| Negative test có file đã sinh dù logic sai | Output cũ hoặc generator sinh trước khi phát hiện lỗi | Cách ly thư mục theo test, kiểm tra thứ tự validation/generation |
-| `FilerException` | Tạo trùng name/path trong một task hoặc đụng input type | Theo dõi FQN đã sinh, không tạo hai lần |
-| `getTask(...)` ném lỗi option | Option truyền sai dạng hoặc không được hỗ trợ | Truyền từng token trong `List<String>`, kiểm tra compiler version |
-| Output test khác nhau giữa các JDK | Dựa vào message/diagnostic ordering không được bảo đảm | Khẳng định `Kind.ERROR`, paths, generated content và trạng thái compile |
-| File manager gây khóa JAR/temp dir | Chưa đóng `StandardJavaFileManager` hoặc class loader | Đóng tài nguyên trong `try-with-resources` |
-| Test đạt dù processor không chạy | Chỉ kiểm tra compile success hoặc dùng output đã tạo trước | Thêm negative control `-proc:none` và assert artifact cụ thể |
+| `ToolProvider.getSystemJavaCompiler() == null` | JDK runtime image lacks the system compiler implementation | Run tests on a JDK containing `jdk.compiler`; inspect runtime modules |
+| `Cannot find symbol RequiredId` | Fixture source cannot see annotation type on compile classpath | Check `-classpath`/module path, package, and outputs |
+| `Annotation processor not found` | Wrong full name, processor uncompiled, or wrong processor path | Check `-processor` and `-processorpath` |
+| `call() == true` yet generated file is missing | Processor not enabled, annotation unseen, or wrong output dir | Check explicit processing options and `-s` |
+| Compiler reports ERROR on valid source | Processor generated invalid code, validation too strict, or missing dependency | Inspect `DiagnosticCollector` for both input and generated sources |
+| Negative test has `call() == false` but no ERROR | Different compilation failure or test harness bug | Print all diagnostics to find the actual cause |
+| Negative test produced a generated file despite invalid input | Stale output or generator ran before validation | Isolate per-test directories and check validation-before-generation order |
+| `FilerException` | Recreated same name/path within a task or collided with input type | Track generated FQNs; never create twice |
+| `getTask(...)` throws option error | Malformed or unsupported option | Pass individual tokens in `List<String>`; check compiler version |
+| Test results vary across JDKs | Relied on unguaranteed diagnostic text or ordering | Assert `Kind.ERROR`, paths, generated content, and compile status |
+| File manager locks JAR/temp dir | Failed to close `StandardJavaFileManager` or class loader | Close resources in `try-with-resources` |
+| Test passes even when processor never ran | Only asserted compile success or reused pre-existing output | Add `-proc:none` negative control and assert exact artifacts |
 
-**Không kiểm thử processor bằng runtime reflection trên annotation type `SOURCE`**: nó không tồn tại để JVM đọc bằng `Class.getAnnotation(...)`. Test compiler phải dùng mô hình annotation đang được compiler xử lý và xác minh artifact/diagnostic tương ứng.
+**Do not test a processor via runtime reflection on `SOURCE`-retention annotations**: they do not exist for the JVM to read with `Class.getAnnotation(...)`. Compiler tests must inspect the compile-time model and verify generated artifacts and diagnostics.
 
-## 11. Thiết kế bộ test cho CI và production
+## 11. Designing Test Suites for CI and Production
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-1. **Ghim toolchain/source release:** dùng một JDK được hỗ trợ cho processor và `--release` phù hợp với source ứng dụng; nhớ rằng processor **chạy trên JDK thực tế của compiler**, trong khi source input có thể target release thấp hơn.
-2. **Cấu hình processor công khai:** dùng processor path/plugin dependency riêng và liệt kê processor cần chạy; từ JDK 23 đừng dựa vào implicit activation.
-3. **Đầu vào test tách biệt:** mỗi test có source/output riêng hoặc ít nhất dọn sạch thư mục trước mỗi run.
-4. **Kiểm tra generated artifact ổn định:** tên type, package, nội dung contract, compiler diagnostics và class output; tránh assertion phụ thuộc thứ tự log hoặc warning không liên quan.
-5. **Phát lỗi qua Messager:** processor nên dùng `Diagnostic.Kind.ERROR` khi annotation vi phạm quy tắc, không `System.out.println` rồi tiếp tục báo thành công.
-6. **Giữ file manager sạch:** đóng ngay sau test và không giữ references tới compilation units/output ngoài phạm vi cần thiết.
-7. **Test lỗi âm tính có nghĩa:** không chỉ assert happy path; thêm input sai, processor tắt, dependency vắng mặt và generated source lỗi.
-8. **Không chạy generated code vô tình:** annotation processors có thể thực thi trong compile; runtime loading/invocation là bước test độc lập có chủ đích.
-9. **Không thực thi mã không tin cậy trong JVM chính:** compiler in-process và processor path đều có quyền của tiến trình kiểm thử. Nếu phải test source/processor từ bên ngoài, dùng process isolation và hạn mức/kiểm soát thích hợp.
+1. **Pin toolchain and source release:** use a supported JDK for the processor and `--release` matching application sources; remember the processor **runs on the compiler's actual JVM**, while input sources can target an older release.
+2. **Configure processors explicitly:** use dedicated processor paths/plugin dependencies and list active processors; starting in JDK 23, never rely on implicit activation.
+3. **Isolate test inputs:** give each test separate source/output directories or clean directories before each run.
+4. **Assert stable generated artifacts:** type names, packages, contract content, compiler diagnostics, and class outputs; avoid assertions tied to log ordering or unrelated warnings.
+5. **Report errors via `Messager`:** emit `Diagnostic.Kind.ERROR` on rule violations rather than printing to `System.out` and reporting success.
+6. **Keep file managers clean:** close immediately after each test and do not retain references to compilation units or outputs beyond needed scope.
+7. **Write meaningful negative tests:** do not assert only the happy path; test invalid inputs, disabled processors, missing dependencies, and invalid generated sources.
+8. **Avoid executing generated code unintentionally:** annotation processors run during compilation; runtime loading/invocation is a separate intentional test step.
+9. **Never run untrusted code in the main JVM:** an in-process compiler and processor path inherit the test process's privileges. When testing external sources or processors, use process isolation and appropriate limits/controls.
 
-Mức độ kiểm thử có thể phân tầng: unit-test logic tạo tên/validation thuần Java, compile-test với JavaCompiler cho JSR 269 behavior, rồi integration-test artifact processor cuối cùng trong Maven/Gradle/CI. **Không** thay compile-test bằng một unit-test mock đơn thuần khi mục tiêu là bảo đảm tích hợp compiler.
+Testing can be layered: pure-Java unit tests for naming/validation helpers, `JavaCompiler` compile tests for JSR 269 behavior, and integration tests on the final packaged processor artifact in Maven/Gradle/CI. **Never** replace compile tests with pure mocks when verifying compiler integration.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Khi một source Java có `@RequiredId("alpha")` compile thành công, có chắc processor đã chạy không?
+**Question 1.** If a Java source bearing `@RequiredId("alpha")` compiles cleanly, did the processor definitely run?
 
-**Đáp án:** Không. Annotation type hợp lệ vẫn được compiler chấp nhận khi `-proc:none`. Phải kiểm tra generated files hoặc diagnostics mà processor tạo, như kịch bản đối chứng.
+**Answer:** No. A valid annotation type is still accepted by the compiler under `-proc:none`. You must verify generated files or diagnostics emitted by the processor, as in the control scenario.
 
-**Câu 2.** `process(...)` của `AbstractProcessor` trả `true` có nghĩa `CompilationTask.call()` cũng trả `true` không?
+**Question 2.** Does `AbstractProcessor.process(...)` returning `true` mean `CompilationTask.call()` also returns `true`?
 
-**Đáp án:** Không. `process(...)` trả `true` để claim các annotation types; lỗi source/processor/generated code vẫn có thể khiến toàn tác vụ compile thất bại.
+**Answer:** No. `process(...)` returns `true` to claim annotation types; errors in source, processor, or generated code can still cause the overall compilation task to fail.
 
-**Câu 3.** Processor dùng `Messager.printMessage(ERROR, ...)`. Test nên khẳng định gì?
+**Question 3.** A processor calls `Messager.printMessage(ERROR, ...)`. What should the test assert?
 
-**Đáp án:** `call() == false` và `DiagnosticCollector` chứa ít nhất một diagnostic có `getKind() == Diagnostic.Kind.ERROR`; thêm assertion về source/line hoặc nội dung lỗi khi cần contract cụ thể.
+**Answer:** `call() == false` and that `DiagnosticCollector` contains at least one diagnostic with `getKind() == Diagnostic.Kind.ERROR`, plus assertions on source/line or message content when a specific contract requires it.
 
-**Câu 4.** Vì sao phải kiểm tra generated `.class`, không chỉ generated `.java`?
+**Question 4.** Why assert generated `.class` files in addition to generated `.java` files?
 
-**Đáp án:** Để chứng minh compiler đã biên dịch source do processor tạo ra trong full compile. `.java` có thể tồn tại dù source sinh lỗi cú pháp hoặc task dừng ở `-proc:only`.
+**Answer:** To prove the compiler actually compiled the processor-generated source during full compilation. A `.java` file can exist even if generated code has syntax errors or the task stopped at `-proc:only`.
 
-**Câu 5.** Bài test chạy với JDK 24 và `--release 17`. Processor đang chạy trên JVM nào, bytecode target là gì?
+**Question 5.** A test runs on JDK 24 with `--release 17`. Which JVM executes the processor, and what is the target bytecode level?
 
-**Đáp án:** Processor chạy trong JVM của JDK 24 đang thực hiện compiler; source và class của đối tượng được biên dịch target Java 17 theo `--release 17`. Hai bối cảnh không đồng nhất.
+**Answer:** The processor runs inside the JDK 24 JVM executing the compiler; compiled sources and generated classes target Java 17 per `--release 17`. These are two distinct contexts.
 
-**Câu 6.** `StandardJavaFileManager` có thể để mở đến hết JVM không?
+**Question 6.** Can `StandardJavaFileManager` be left open for the lifetime of the JVM?
 
-**Đáp án:** Không nên. Nó quản lý tài nguyên I/O và có thể giữ cache/handle; dùng `try-with-resources` và đóng sau lần compile.
+**Answer:** No, it shouldn't be. It manages I/O resources and can retain caches and file handles; use `try-with-resources` and close it after compilation.
 
-**Câu 7.** Trên JDK 23+, chỉ để JAR processor trên classpath thông thường có đủ bảo đảm annotation processing chạy không?
+**Question 7.** On JDK 23+, is putting a processor JAR on the regular classpath sufficient to guarantee annotation processing runs?
 
-**Đáp án:** Không. Cấu hình processing rõ ràng, như `-processor`, processor path/module path hoặc `-proc:full` theo cơ chế được tài liệu hỗ trợ.
+**Answer:** No. Configure processing explicitly using `-processor`, processor path/module path, or `-proc:full` per documented mechanisms.
 
-**Bài tập.** Mở rộng `RequiredIdProcessor` để từ chối ID chứa khoảng trắng và phát ERROR gắn với `Element`. Thêm vào `ProcessorTestHarness` ba test:
-- `@RequiredId("a b")` phải bị từ chối;
-- `@RequiredId("xyz")` phải sinh `ID_LENGTH = 3`;
-- Processor tắt `-proc:none` phải không sinh file dù source hợp lệ.
+**Exercise.** Extend `RequiredIdProcessor` to reject IDs containing whitespace and emit an `ERROR` attached to the `Element`. Add three tests to `ProcessorTestHarness`:
+- `@RequiredId("a b")` must be rejected;
+- `@RequiredId("xyz")` must generate `ID_LENGTH = 3`;
+- Disabling the processor with `-proc:none` must generate no files even for valid source.
 
-Mỗi test cần có output riêng và kiểm tra cùng lúc compilation status, diagnostics và generated output.
+Each test must use isolated outputs and check compilation status, diagnostics, and generated output together.
 
-## 13. Tài liệu Java chính thức còn được hỗ trợ
+## 13. Currently Supported Official Java Documentation
 
 - [Java SE 26 — JavaCompiler](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, file manager, diagnostics, compilation lifecycle.
 - [Java SE 26 — JavaCompiler.CompilationTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.CompilationTask.html): `call`, `setProcessors`.
 - [Java SE 26 — ToolProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ToolProvider.html): `getSystemJavaCompiler`.
-- [Java SE 26 — DiagnosticCollector](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): thu diagnostics.
-- [Java SE 26 — StandardJavaFileManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): tạo compilation units và quản lý I/O.
-- [Java SE 26 — AbstractProcessor](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): lifecycle của processor.
-- [Java SE 26 — Filer](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Filer.html): sinh source và các vòng xử lý tiếp theo.
-- [Java SE 26 — Messager](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Messager.html): báo lỗi gắn vào compiler model.
+- [Java SE 26 — DiagnosticCollector](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): collecting diagnostics.
+- [Java SE 26 — StandardJavaFileManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): creating compilation units and managing I/O.
+- [Java SE 26 — AbstractProcessor](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): processor lifecycle.
+- [Java SE 26 — Filer](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Filer.html): source generation and subsequent rounds.
+- [Java SE 26 — Messager](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Messager.html): reporting errors attached to the compiler model.
 - [Java SE 26 — javac command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `-processor`, `-processorpath`, `-proc:none`, `-proc:only`, `-proc:full`.
-- [Oracle JDK 23 release notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): annotation processing được tắt theo mặc định khi không có lựa chọn kích hoạt rõ ràng.
+- [Oracle JDK 23 release notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): annotation processing disabled by default when no explicit enabling option is present.
 
-**Ghi nhớ:** để kiểm thử annotation processor, hãy **cho nó chạy qua một tác vụ `JavaCompiler` thực sự**. Một test tốt không dừng ở `call() == true`: nó xác nhận `Diagnostic`, generated `.java`, generated `.class`, nội dung output và cả trường hợp processor **không chạy**.
+**Remember:** to test an annotation processor, **run it through an actual `JavaCompiler` task**. A solid test does not stop at `call() == true`: it verifies `Diagnostic`s, generated `.java`, generated `.class`, output contents, and the case where the processor **does not run**.

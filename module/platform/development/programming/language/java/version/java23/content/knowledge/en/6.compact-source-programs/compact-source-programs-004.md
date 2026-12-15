@@ -1,52 +1,52 @@
-# Trường, phương thức và lớp được khai báo ngầm
+# Fields, Methods, and Implicitly Declared Classes
 
-> **Chương: Chương trình gọn — Java 23.** Java 23 giới thiệu vòng preview thứ ba của **Implicitly Declared Classes and Instance Main Methods (JEP 477)**: có thể đặt **trường, phương thức và kiểu thành viên** trực tiếp trong một tệp Java mà không tự viết vỏ `class ... { ... }`. Compiler vẫn tạo một **lớp Java thực sự** để chứa các thành viên này. Từ **Java 25**, cơ chế đã **chính thức theo JEP 512**, mang tên **Compact Source Files and Instance Main Methods**. Vì yêu cầu của module là chỉ dùng kiến thức còn áp dụng đến **29/11/2026**, bài ưu tiên **ngữ nghĩa JDK 25+ đã final** và chỉ nhắc Java 23 preview để giải thích thay đổi cần di trú.
+> **Chapter: Compact Source Programs — Java 23.** Java 23 introduced the third preview round of **Implicitly Declared Classes and Instance Main Methods (JEP 477)**: **fields, methods, and member types** can be placed directly in a Java file without writing a `class ... { ... }` wrapper. The compiler still creates a **real Java class** to hold these members. Starting in **Java 25**, the mechanism became **official under JEP 512**, titled **Compact Source Files and Instance Main Methods**. Because the module requires using only knowledge still applicable as of **29/11/2026**, this lesson prioritizes **finalized JDK 25+ semantics** and mentions Java 23 preview only to explain changes needed for migration.
 
-## 1. Mục tiêu học tập và kết quả kiểm chứng
+## 1. Learning Objectives and Verification Outcomes
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt **compact source file**, **compact compilation unit** và **implicitly declared class** — không nhầm Java với ngôn ngữ script có phương thức thực sự tồn tại ngoài lớp.
-2. Khai báo **instance field, static field, instance method, static method, nested record/class/interface** bên ngoài một class declaration tường minh nhưng vẫn ở trong lớp được compiler khai báo ngầm.
-3. Giải thích **default zero-argument constructor**, thứ tự **field initialization → instance main** và cách dùng `this`/`this::helper`.
-4. Biết lớp ngầm **có tên do host xác định nhưng tên không được đưa vào source scope**; không thể dùng tên tệp để viết `new GeneratedClass()` trong chính compact source.
-5. Xác định những thứ **không được khai báo** trong compact unit: constructor, static/instance initializer block, `package` declaration, explicit extends/implements của lớp ngầm hoặc thiếu candidate `main`.
-6. Phân biệt `void main()`, `void main(String[] args)` và `static void main()`; hiểu quy tắc lựa chọn entry point.
-7. Dùng `IO.println(...)` và automatic imports của `java.base` **đúng với JDK 25+**, tránh sao chép các lời gọi `println(...)` implicit từ Java 23.
-8. Chạy bằng `java File.java` hoặc `javac --release 25 File.java` rồi `java File`, có kết quả expected và negative tests.
-9. Biết thời điểm chuyển sang **lớp tường minh, named package/module và các APIs dễ tái sử dụng** khi ứng dụng phát triển.
+1. Distinguish **compact source file**, **compact compilation unit**, and **implicitly declared class** — without confusing Java with scripting languages where methods truly exist outside classes.
+2. Declare **instance fields, static fields, instance methods, static methods, and nested records/classes/interfaces** outside an explicit class declaration while still residing in the compiler's implicitly declared class.
+3. Explain the **default zero-argument constructor**, the **field initialization → instance main** order, and how `this`/`this::helper` work.
+4. Know that the implicit class **has a host-determined name that is not placed in source scope**; you cannot use the filename to write `new GeneratedClass()` in the compact source itself.
+5. Identify what **cannot be declared** in a compact unit: constructors, static/instance initializer blocks, `package` declarations, explicit extends/implements on the implicit class, or missing a `main` candidate.
+6. Distinguish `void main()`, `void main(String[] args)`, and `static void main()`; understand entry-point selection rules.
+7. Use `IO.println(...)` and automatic imports from `java.base` **correctly for JDK 25+**, avoiding copying implicit `println(...)` calls from Java 23.
+8. Run with `java File.java` or `javac --release 25 File.java` then `java File`, with expected results and negative tests.
+9. Know when to transition to **explicit classes, named packages/modules, and reusable APIs** as the application grows.
 
-### Checklist kết quả bài thực hành
+### Practice Verification Checklist
 
-| Kiểm chứng | Expected |
+| Verification | Expected |
 | --- | --- |
-| Hello trên JDK 25 | `void main() { IO.println("..."); }` chạy **không bật preview** |
-| Field và helper | `count` tăng theo số phần tử hợp lệ, helper dùng chung state của implicit object |
-| Static member | `static final` constant và static helper được dùng hợp lệ |
-| Member type | `record`/`interface` trực tiếp trong compact source là **nested types** của implicit class |
-| Class visibility | Compiler tạo runnable class nhưng source **không thể trỏ tới implicit class bằng tên** |
-| Errors | Code thiếu main, khai báo constructor/block initializer bị compiler từ chối |
-| Migration | Cách dùng `java.io.IO` hoặc `println(...)` cũ được chuyển sang `java.lang.IO`/`IO.println(...)` |
-| Compiler release | `--release 21` từ chối compact source syntax của Java 25 |
+| Hello on JDK 25 | `void main() { IO.println("..."); }` runs **without enabling preview** |
+| Fields and helpers | `count` increments per valid element; helpers share the implicit object's state |
+| Static members | `static final` constants and static helpers work validly |
+| Member types | `record`/`interface` directly in compact source are **nested types** of the implicit class |
+| Class visibility | Compiler generates a runnable class, but source **cannot reference the implicit class by name** |
+| Errors | Code missing `main`, declaring a constructor, or using initializer blocks is rejected by the compiler |
+| Migration | Legacy `java.io.IO` or `println(...)` usage is migrated to `java.lang.IO`/`IO.println(...)` |
+| Compiler release | `--release 21` rejects Java 25 compact source syntax |
 
-## 2. Timeline từ Java 21 đến JDK hiện hành
+## 2. Timeline From Java 21 to Current JDKs
 
-| JDK | JEP | Tên và trạng thái | Thay đổi đáng nhớ |
+| JDK | JEP | Name and Status | Notable Changes |
 | --- | --- | --- | --- |
-| **21** | **JEP 445** | *Unnamed Classes and Instance Main Methods* — first preview | Cho phép entry point đơn giản, chưa có hợp đồng final |
-| **22** | **JEP 463** | *Implicitly Declared Classes and Instance Main Methods* — second preview | Tên lớp do host lựa chọn |
-| **23** | **JEP 477** | Cùng tên — **third preview** | Tự import các public types của `java.base` và static methods của `java.io.IO` |
-| **24** | **JEP 495** | *Simple Source Files and Instance Main Methods* — fourth preview | Điều chỉnh thuật ngữ, vẫn chưa final |
-| **25 LTS** | **JEP 512** | *Compact Source Files and Instance Main Methods* — **final** | `java.lang.IO`; **không còn tự static-import IO methods** |
-| **26–27** | Tiếp tục cơ chế final | Không phải preview nữa | Dùng JLS/Javadoc của JDK đích |
+| **21** | **JEP 445** | *Unnamed Classes and Instance Main Methods* — first preview | Allowed simplified entry point; no final contract yet |
+| **22** | **JEP 463** | *Implicitly Declared Classes and Instance Main Methods* — second preview | Class name chosen by host |
+| **23** | **JEP 477** | Same name — **third preview** | Auto-imported public types of `java.base` and static methods of `java.io.IO` |
+| **24** | **JEP 495** | *Simple Source Files and Instance Main Methods* — fourth preview | Adjusted terminology; still not final |
+| **25 LTS** | **JEP 512** | *Compact Source Files and Instance Main Methods* — **final** | `java.lang.IO`; **no longer auto static-imports IO methods** |
+| **26–27** | Continues final mechanism | No longer preview | Use JLS/Javadoc of the target JDK |
 
-**Phân biệt tên:** Java 23 mô tả *simple compilation unit*, Java 25 final gọi *compact compilation unit*. Cả hai đều chỉ source file chứa thành viên của một lớp được tạo ngầm. **Không phải tất cả semantics của preview thứ ba đều được giữ nguyên**, đặc biệt cách sử dụng `IO`.
+**Distinguishing names:** Java 23 described a *simple compilation unit*, while Java 25 final calls it a *compact compilation unit*. Both refer to a source file containing members of an implicitly created class. **Not all semantics from the third preview were preserved**, especially how `IO` is used.
 
-**Hướng sử dụng hiện nay:** viết code mới với **JDK 25 LTS hoặc một JDK còn hỗ trợ có tính năng final**; khi vẫn hỗ trợ Java 21, giữ một entry point/ordinary class tương thích hoặc phân tách source theo release. Không mang class file preview Java 23 sang JVM Java 25/27 mà không biên dịch lại.
+**Current guidance:** write new code with **JDK 25 LTS or another supported JDK with the final feature**; when still supporting Java 21, keep a compatible entry point/ordinary class or split sources by release. Do not carry Java 23 preview class files onto Java 25/27 JVMs without recompiling.
 
-## 3. Chương trình gọn đầu tiên: có lớp dù không viết `class`
+## 3. First Compact Program: There Is a Class Even Without Writing `class`
 
-Tệp **`Hello25.java`**:
+File **`Hello25.java`**:
 
 ```java
 String greeting = "Xin chào từ Java 25!";
@@ -56,7 +56,7 @@ void main() {
 }
 ```
 
-Chạy trực tiếp với JDK 25+:
+Run directly with JDK 25+:
 
 ```sh
 java --version
@@ -69,14 +69,14 @@ Output:
 Xin chào từ Java 25!
 ```
 
-Không có dòng khai báo class tường minh, nhưng compiler hiểu tệp này tương tự một lớp có:
+There is no explicit class declaration line, yet the compiler interprets this file similarly to a class having:
 
-- Field `greeting` là **instance field**.
-- Method `main()` là **instance method**.
-- **Default constructor không tham số** do compiler cung cấp.
-- Tính chất thông thường của một class Java như kế thừa `java.lang.Object`.
+- Field `greeting` as an **instance field**.
+- Method `main()` as an **instance method**.
+- A **default no-argument constructor** provided by the compiler.
+- Normal properties of a Java class such as extending `java.lang.Object`.
 
-Để hình dung, đây là **bản minh họa semantics**, **không phải source do compiler tự ghi**:
+To visualize, this is a **semantic illustration**, **not source written out by the compiler**:
 
 ```java
 final class Hello25 {
@@ -88,31 +88,31 @@ final class Hello25 {
 }
 ```
 
-**Chú ý:** trong compact source thật, tên lớp ngầm **không nằm trong lexical scope**. Việc launcher có thể tạo/chạy file `Hello25.class` không làm `new Hello25()` hoặc `Hello25::main` trở thành cú pháp hợp lệ để tham chiếu lớp ấy trong source.
+**Note:** in actual compact source, the implicit class name **is not in lexical scope**. That the launcher may generate/run `Hello25.class` does not make `new Hello25()` or `Hello25::main` valid syntax for referencing that class in source.
 
-### Hình dung từ source tới chương trình
+### Visualizing From Source to Program
 
 ```mermaid
 flowchart TD
-    A["Hello25.java: field và void main()"] --> B["JDK 25 javac / source launcher"]
+    A["Hello25.java: field and void main()"] --> B["JDK 25 javac / source launcher"]
     B --> C["Implicitly declared final top-level class"]
     C --> D["Implicit no-arg constructor"]
-    D --> E["Tạo instance, chạy field initializers"]
-    E --> F["Gọi instance main()"]
+    D --> E["Create instance, run field initializers"]
+    E --> F["Call instance main()"]
     F --> G["IO.println(greeting)"]
 ```
 
-`java File.java` là **source-file launcher**: bên trong vẫn biên dịch nguồn rồi chạy chương trình, không phải trình thông dịch bỏ qua Java class semantics.
+`java File.java` is the **source-file launcher**: internally it still compiles the source and then runs the program, rather than an interpreter bypassing Java class semantics.
 
-## 4. JLS final: loại thành viên và các giới hạn
+## 4. Final JLS: Member Kinds and Restrictions
 
-Theo **Java SE 25 JLS §7.3 và §8.1.8**, compact compilation unit gồm các **class member declarations**, có **ít nhất một method declaration** và phải khai báo **ít nhất một candidate `main`**.
+Per **Java SE 25 JLS §7.3 and §8.1.8**, a compact compilation unit consists of **class member declarations**, has **at least one method declaration**, and must declare **at least one `main` candidate**.
 
-### 4.1. Những khai báo hợp lệ
+### 4.1. Valid Declarations
 
-| Mã ở cấp compact file | Ý nghĩa |
+| Code at Compact File Level | Meaning |
 | --- | --- |
-| `int count = 0;` | Instance field; tồn tại trên một instance lớp ngầm |
+| `int count = 0;` | Instance field; lives on an instance of the implicit class |
 | `private final List<String> names = new ArrayList<>();` | Private final instance field |
 | `static final int LIMIT = 10;` | Static field |
 | `String normalized(String text) { ... }` | Instance method |
@@ -120,45 +120,44 @@ Theo **Java SE 25 JLS §7.3 và §8.1.8**, compact compilation unit gồm các *
 | `private void helper() { ... }` | Private instance method |
 | `record Result(int count) {}` | Nested record |
 | `interface Formatter { ... }` | Nested interface |
-| `class Helper { ... }` | **Nested member class**, không phải class top-level thứ hai |
-| `void main() { ... }` | Candidate instance main |
+| `class Helper { ... }` | **Nested member class**, not a second top-level class |
+| `void main() { ... }` | Instance main candidate |
 
-Thành viên có thể mang modifiers `private`, `static`, `final` phù hợp quy tắc Java bình thường. Không được nhầm chúng với modifiers của **lớp ngầm**.
+Members may carry modifiers such as `private`, `static`, `final` per normal Java rules. Do not confuse them with modifiers of the **implicit class** itself.
 
-### 4.2. Đặc điểm của lớp được khai báo ngầm
+### 4.2. Characteristics of the Implicitly Declared Class
 
-- Là **top-level class, final, non-abstract, package-access**.
-- Thuộc **unnamed package** và **unnamed module**.
-- Kế thừa `Object`, **không có direct superinterfaces**.
-- Chứa các fields, methods và nested types của tệp.
-- Chỉ có một **default no-arg constructor được compiler cung cấp**, không có constructor khai báo tường minh.
-- Có tên hợp lệ do host system chọn; tên này **không ở trong scope Java source**.
-- Phải khai báo ít nhất một candidate `main` để trở thành compact source hợp lệ.
+- Is a **top-level class, final, non-abstract, package-access**.
+- Belongs to the **unnamed package** and **unnamed module**.
+- Extends `Object`, **has no direct superinterfaces**.
+- Contains the fields, methods, and nested types of the file.
+- Has only a **compiler-supplied default no-arg constructor**, with no explicitly declared constructors.
+- Has a valid name chosen by the host system; this name **is not in Java source scope**.
+- Must declare at least one `main` candidate to be a valid compact source.
 
-**Không gọi lớp này là một biến hoặc một instance được “khai báo ngầm”.** Lớp là **type**; instance chỉ được tạo khi launcher cần gọi **instance main**. Field tĩnh thuộc class, field instance thuộc object.
+**Do not call this class a variable or an “implicitly declared instance”.** A class is a **type**; an instance is only created when the launcher needs to invoke an **instance main**. Static fields belong to the class; instance fields belong to the object.
 
-### 4.3. Những khai báo không hợp lệ ở mức ngoài
+### 4.3. Invalid Declarations at the Outer Level
 
-| Ví dụ / ý định | Vì sao sai? |
+| Example / Intent | Why Is It Invalid? |
 | --- | --- |
-| `package com.example;` cùng với methods nằm ngoài lớp tường minh | Compact compilation unit không có package declaration |
-| Constructor `Hello25() { ... }` | Không được tự khai báo constructor của lớp ngầm |
-| Initializer block `{ ... }` | Không cho instance initializer block tại cấp compact file |
-| Static initializer block `static { ... }` | Không cho static initializer block tại cấp compact file |
-| Cố thêm `extends Base` hay `implements X` cho lớp ngầm | Không có header của lớp ngầm để thay superclass/interfaces |
-| Chỉ khai báo fields và nested types, không có method | Không phù hợp grammar compact compilation unit |
-| Có helpers nhưng thiếu candidate `main` | Compiler từ chối lớp ngầm không có điểm chạy |
-| Gọi `new Hello25()` trong compact source | Tên lớp ngầm không ở trong scope |
-| Chỉ khai báo `private void main()` | Private main **không** phải candidate để launcher gọi |
+| `package com.example;` with methods outside an explicit class | A compact compilation unit cannot have a package declaration |
+| Constructor `Hello25() { ... }` | Cannot explicitly declare a constructor for the implicit class |
+| Initializer block `{ ... }` | Instance initializer blocks are disallowed at compact file level |
+| Static initializer block `static { ... }` | Static initializer blocks are disallowed at compact file level |
+| Attempting to add `extends Base` or `implements X` to implicit class | There is no implicit class header to alter superclass/interfaces |
+| Declaring only fields and nested types, no methods | Does not satisfy the compact compilation unit grammar |
+| Having helpers but missing a `main` candidate | Compiler rejects an implicit class with no entry point |
+| Calling `new Hello25()` inside compact source | Implicit class name is not in scope |
+| Declaring only `private void main()` | Private main **is not** a candidate for the launcher to call |
 
-**Field initializer vẫn hợp lệ**, ví dụ `int count = initialValue();` hoặc `static final int LIMIT = 10;`. Chỉ **initializer blocks riêng biệt** bị cấm ở cấp lớp ngầm; không nên hiểu lầm là cấm mọi khởi tạo fields.
+**Field initializers remain valid**, such as `int count = initialValue();` or `static final int LIMIT = 10;`. Only **standalone initializer blocks** are prohibited at the implicit class level; do not misinterpret this as prohibiting all field initialization.
 
+## 5. Fields and Methods: Real State of the Implicit Object
 
-## 5. Trường và phương thức: trạng thái thực của implicit object
+### 5.1. Complete Example: `Counter25.java`
 
-### 5.1. Ví dụ hoàn chỉnh: `Counter25.java`
-
-Chương trình này giữ một **danh sách trong instance field** và gọi **instance helper** nhiều lần. Tệp chỉ có khai báo fields và methods; không có vỏ class.
+This program keeps a **list in an instance field** and calls **instance helpers** multiple times. The file contains only field and method declarations; there is no class wrapper.
 
 ```java
 // Counter25.java
@@ -193,49 +192,49 @@ void main(String[] args) {
 }
 ```
 
-Lệnh với **JDK 25+**:
+Commands with **JDK 25+**:
 
 ```sh
 java Counter25.java
 
-# Hoặc biên dịch tường minh và chạy lớp được launcher tìm:
+# Or compile explicitly and run the class found by the launcher:
 javac --release 25 -d out Counter25.java
 java -cp out Counter25
 ```
 
-Kết quả mặc định:
+Default result:
 
 ```text
 count=2
 names=[An, Binh]
 ```
 
-Lệnh có đối số:
+Command with arguments:
 
 ```sh
 java Counter25.java "  A  " "" " B "
 ```
 
-Kết quả:
+Result:
 
 ```text
 count=2
 names=[A, B]
 ```
 
-**Phân tích thành viên:**
+**Member breakdown:**
 
-- `accepted` và `count` là **instance fields**. Khi launcher chọn instance main, nó tạo object lớp ngầm bằng default constructor và khởi tạo fields của object đó.
-- `MAX_LENGTH` là **static final field**, thuộc lớp ngầm, không phải một biến cục bộ.
-- `normalize` và `add` là **instance methods**; `main` gọi trực tiếp mà không cần `static`.
-- `inputs`, `input` và `name` là **local variables**. Scope của chúng vẫn theo khối method/vòng lặp thông thường.
-- `List`, `ArrayList`, `Arrays` có thể dùng tên ngắn nhờ **automatic import-on-demand `java.base`** trong compact compilation unit.
+- `accepted` and `count` are **instance fields**. When the launcher selects instance main, it instantiates the implicit class via the default constructor and initializes that object's fields.
+- `MAX_LENGTH` is a **static final field**, belonging to the implicit class, not a local variable.
+- `normalize` and `add` are **instance methods**; `main` calls them directly without `static`.
+- `inputs`, `input`, and `name` are **local variables**. Their scope follows normal method/loop block rules.
+- `List`, `ArrayList`, and `Arrays` can be used by simple name thanks to **automatic `java.base` import-on-demand** in a compact compilation unit.
 
-**Khác biệt về biến:** thay đổi `count` trong `add` vẫn được thấy ở `main` vì hai method cùng thao tác trên **một instance**. Ngược lại, biến cục bộ `String name` trong `add` không thể được truy cập trực tiếp bởi `main`.
+**Variable distinction:** modifying `count` in `add` is visible in `main` because both methods operate on the **same instance**. Conversely, the local variable `String name` in `add` cannot be accessed directly by `main`.
 
-### 5.2. Có thể dùng `private` và `this` không?
+### 5.2. Can `private` and `this` Be Used?
 
-Có. Đây là một lớp Java thực, nên vẫn có instance identity và member access.
+Yes. This is a real Java class, so instance identity and member access still exist.
 
 ```java
 // ThisDemo25.java
@@ -261,16 +260,16 @@ Output:
 [Xin chào, An, Xin chào, Binh]
 ```
 
-Ở đây:
+Here:
 
-- `this` chỉ **instance** do launcher tạo để chạy instance `main`.
-- `this::decorate` là **method reference tới instance method**.
-- `private` giới hạn quyền truy cập thành viên theo Java rules.
-- Không thể viết `ThisDemo25::decorate` để tham chiếu lớp ngầm bằng tên file trong Java source.
+- `this` refers to the **instance** created by the launcher to run instance `main`.
+- `this::decorate` is a **method reference to an instance method**.
+- `private` restricts member access per Java rules.
+- You cannot write `ThisDemo25::decorate` to reference the implicit class by filename in Java source.
 
-**Không hiểu sai:** có thể dùng `this` **không** đồng nghĩa có thể dùng tên của implicit class. JLS còn quy định **scope của implicit class declaration là rỗng**.
+**Do not misunderstand:** being able to use `this` **does not** mean you can use the implicit class's name. The JLS specifically states that **the scope of an implicitly declared class declaration is empty**.
 
-### 5.3. Static members và instance members khác gì?
+### 5.3. How Do Static Members and Instance Members Differ?
 
 ```java
 // StaticMembers25.java
@@ -297,14 +296,14 @@ Output:
 N=10
 ```
 
-- `PREFIX` và `twice` là static members; một **static method** không được tự tham chiếu `lastValue` như một instance field nếu không có object.
-- `remember` và `main` là instance methods; có thể dùng field `lastValue`.
-- Muốn giữ chương trình nhỏ dễ dạy, thường nên bắt đầu bằng instance methods. Nhưng **không có quy định cấm static members** ở compact source.
-- Không dùng tên lớp ngầm để gọi `StaticMembers25.twice(...)` trong source; có thể gọi `twice(...)` từ methods cùng tệp.
+- `PREFIX` and `twice` are static members; a **static method** cannot directly reference `lastValue` as an instance field without an object.
+- `remember` and `main` are instance methods; they can use the `lastValue` field.
+- To keep small programs easy to teach, starting with instance methods is usually preferable. However, **there is no rule prohibiting static members** in compact source.
+- Do not use the implicit class name to call `StaticMembers25.twice(...)` in source; call `twice(...)` from methods in the same file.
 
-### 5.4. Field initializer khác initializer block
+### 5.4. Field Initializers Differ From Initializer Blocks
 
-**Hợp lệ:**
+**Valid:**
 
 ```java
 int start = 1;
@@ -316,12 +315,12 @@ void main() {
 }
 ```
 
-**Không hợp lệ ở cấp ngoài compact file:**
+**Invalid at the outer level of a compact file:**
 
 ```java
 int value = 1;
 
-// Lỗi: instance initializer block của lớp ngầm không được phép.
+// Error: instance initializer block of the implicit class is disallowed.
 {
     value++;
 }
@@ -331,19 +330,19 @@ void main() {
 }
 ```
 
-Cũng không thể đặt `static { ... }` làm khối khởi tạo riêng ở cấp ngoài. Nếu cần logic setup, dùng **field initializer**, **helper method được main gọi**, hoặc chuyển sang lớp tường minh để thiết kế lifecycle rõ.
+Likewise, `static { ... }` cannot be placed as a standalone initializer block at the outer level. If setup logic is needed, use a **field initializer**, a **helper method called by main**, or switch to an explicit class to design a clear lifecycle.
 
-### 5.5. Không biến instance field thành state toàn ứng dụng một cách vô tình
+### 5.5. Do Not Accidentally Turn Instance Fields Into App-Wide State
 
-Lớp ngầm **không tự cung cấp dependency injection, scope theo request, transaction context hay thread-safety**. Trong một chương trình console nhỏ, một instance được tạo khi launcher chọn instance main là đủ. Trong dịch vụ dài hạn nhiều phiên, giữ mutable fields như `List` hoặc `int count` trên một object dùng chung đòi **thiết kế concurrency và ownership** riêng.
+The implicit class **does not automatically provide dependency injection, request scoping, transaction context, or thread safety**. In a small console program, a single instance created when the launcher selects instance main suffices. In a long-running multi-session service, keeping mutable fields like `List` or `int count` on a shared object demands dedicated **concurrency and ownership design**.
 
-**Quy tắc thực tế:** dùng compact files để dạy phương thức, dữ liệu, luồng điều khiển và tạo một entrypoint ngắn; khi cần nhiều objects, public APIs, packages hoặc lifecycle phức tạp, chuyển sang class tường minh.
+**Practical rule:** use compact files to teach methods, data, control flow, and create a short entry point; when needing multiple objects, public APIs, packages, or complex lifecycles, move to explicit classes.
 
-## 6. Nested classes, records và interfaces trong compact source
+## 6. Nested Classes, Records, and Interfaces in Compact Source
 
-Một compact source file có thể chứa **member type declarations**. Chúng là **nested types của lớp ngầm**, không phải các public top-level classes độc lập.
+A compact source file may contain **member type declarations**. They are **nested types of the implicit class**, not independent public top-level classes.
 
-### 6.1. Ví dụ record và instance helper
+### 6.1. Record and Instance Helper Example
 
 ```java
 // Scores25.java
@@ -370,12 +369,12 @@ Output:
 total=15
 ```
 
-- `Score` là **nested record** (record classes là static member types theo Java rules).
-- `total` là **private instance method** của lớp ngầm.
-- `new Score(...)` hợp lệ vì **tên Score được khai báo tường minh**.
-- `new Scores25()` vẫn không hợp lệ **ngay trong compact source** vì `Scores25` chỉ là tên file/host-class implementation detail, không phải tên source của implicit class.
+- `Score` is a **nested record** (record classes are static member types per Java rules).
+- `total` is a **private instance method** of the implicit class.
+- `new Score(...)` is valid because **the name `Score` is explicitly declared**.
+- `new Scores25()` remains invalid **even within the compact source** because `Scores25` is only a filename/host-class implementation detail, not the source name of the implicit class.
 
-### 6.2. Nested interface và class
+### 6.2. Nested Interface and Class
 
 ```java
 // NestedTypes25.java
@@ -401,13 +400,13 @@ Output:
 -> Hello
 ```
 
-`Formatter` và `PrefixFormatter` ở đây đều là **member types** của implicit class. **Không nên dùng chúng làm public library API** vì enclosing implicit class không thể được đặt tên trực tiếp từ source bên ngoài.
+`Formatter` and `PrefixFormatter` here are both **member types** of the implicit class. **They should not be used as public library APIs** because the enclosing implicit class cannot be named directly from external source.
 
-Nếu cần các types tồn tại độc lập ở package/module có tên, hãy chuyển chúng thành **top-level classes/interfaces/records trong các tệp riêng**.
+If types must exist independently in a named package/module, move them into **top-level classes/interfaces/records in separate files**.
 
-### 6.3. Không nhầm member class với second top-level class
+### 6.3. Do Not Mistake a Member Class for a Second Top-Level Class
 
-Ví dụ:
+Example:
 
 ```java
 class Helper {
@@ -419,9 +418,9 @@ void main() {
 }
 ```
 
-Đây vẫn là **một compact compilation unit** vì có method ở mức ngoài. `Helper` trở thành **member class** của implicit class.
+This is still **a compact compilation unit** because there is an outer-level method. `Helper` becomes a **member class** of the implicit class.
 
-Ngược lại, nếu tệp chỉ chứa:
+Conversely, if the file only contains:
 
 ```java
 class Helper {
@@ -429,28 +428,28 @@ class Helper {
 }
 ```
 
-nó là **ordinary compilation unit** với một top-level class tường minh; **không có implicit class**, không có entry point. **Không phải chỉ cần bỏ `public` là sẽ có chương trình gọn.**
+it is an **ordinary compilation unit** with one explicit top-level class; **there is no implicit class**, and no entry point. **Simply omitting `public` does not make a compact program.**
 
-## 7. Quy tắc chọn `main` và lifecycle của chương trình
+## 7. `main` Selection Rules and Program Lifecycle
 
-### 7.1. Những dạng candidate main được hỗ trợ
+### 7.1. Supported `main` Candidate Forms
 
-Từ JDK 25, các method tên `main` có thể là **static hoặc instance**, access **public/protected/package** (nhưng không private), trả `void` và nhận **không tham số hoặc một `String[]`**.
+Starting in JDK 25, methods named `main` can be **static or instance**, have **public/protected/package** access (but not private), return `void`, and take **no parameters or one `String[]`**.
 
-| Khai báo | Có thể được launcher chọn? | Ghi chú |
+| Declaration | Selectable by Launcher? | Notes |
 | --- | --- | --- |
-| `void main()` | Có | Instance, package access |
-| `void main(String[] args)` | Có | Instance, nhận tham số command line |
-| `static void main()` | Có | Static, không tạo instance để gọi main |
-| `public static void main(String[] args)` | Có | Dạng truyền thống |
-| `protected void main(String... args)` | Có | Varargs tương đương array parameter |
-| `private void main()` | **Không** | Private không là candidate |
-| `int main()` | **Không** | Return type phải `void` |
-| `void main(int number)` | **Không** | Tham số không phải `String[]` |
+| `void main()` | Yes | Instance, package access |
+| `void main(String[] args)` | Yes | Instance, accepts command-line parameters |
+| `static void main()` | Yes | Static, no object created to call main |
+| `public static void main(String[] args)` | Yes | Traditional form |
+| `protected void main(String... args)` | Yes | Varargs equivalent to array parameter |
+| `private void main()` | **No** | Private is not a candidate |
+| `int main()` | **No** | Return type must be `void` |
+| `void main(int number)` | **No** | Parameter is not `String[]` |
 
-**Chọn một dạng main cho bài học nếu có thể.** Việc khai báo nhiều overload khác nhau có thể gây bất ngờ khi chọn entry point.
+**Pick one form of `main` per lesson whenever possible.** Declaring multiple different overloads can cause surprises in entry-point selection.
 
-### 7.2. Nếu có cả `main(String[] args)` và `main()`
+### 7.2. When Both `main(String[] args)` and `main()` Exist
 
 ```java
 // WhichMain25.java
@@ -463,7 +462,7 @@ void main(String[] args) {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 java WhichMain25.java
@@ -477,46 +476,45 @@ args version, size=0
 args version, size=2
 ```
 
-Theo launcher protocol **candidate main nhận `String[]` được ưu tiên** so với candidate không tham số, kể cả khi argv rỗng. Nếu candidate được chọn là **instance method**, launcher tạo object bằng default constructor rồi gọi method. Nếu candidate được chọn là **static**, không cần tạo object chỉ để gọi main.
+Per the launcher protocol, **a `main` candidate accepting `String[]` takes priority** over a parameterless candidate, even when argv is empty. If the chosen candidate is an **instance method**, the launcher instantiates the object via the default constructor and calls the method. If the chosen candidate is **static**, no object needs to be created just to invoke main.
 
-### 7.3. Thứ tự thực hiện khi chọn instance main
+### 7.3. Execution Order When Instance `main` Is Selected
 
 ```mermaid
 flowchart TD
-    A["Launcher chọn candidate main"] --> B{"Main được chọn là static?"}
-    B -->|Có| C["Gọi static main; khởi tạo class khi cần"]
-    B -->|Không| D["Dùng implicit default no-arg constructor"]
-    D --> E["Tạo implicit instance"]
-    E --> F["Thực hiện instance field initializers"]
-    F --> G["Gọi instance main trên object"]
-    C --> H["Chương trình thực thi"]
+    A["Launcher selects main candidate"] --> B{"Is selected main static?"}
+    B -->|Yes| C["Invoke static main; initialize class as needed"]
+    B -->|No| D["Use implicit default no-arg constructor"]
+    D --> E["Create implicit instance"]
+    E --> F["Execute instance field initializers"]
+    F --> G["Invoke instance main on object"]
+    C --> H["Program executes"]
     G --> H
 ```
 
-Các **static field initializers** vẫn tuân quy tắc khởi tạo lớp của JVM. **Không nói tất cả fields luôn phải khởi tạo trước mọi static main** — phân biệt class initialization với object instantiation. Nếu một static main không tạo object, các instance fields **không được khởi tạo thành một object** chỉ vì field declarations tồn tại.
+**Static field initializers** still follow JVM class initialization rules. **Do not claim all fields must always initialize before any static main** — distinguish class initialization from object instantiation. If a static main does not instantiate an object, instance fields **are not initialized into an object** merely because field declarations exist.
 
-### 7.4. Vì sao không dùng constructor tường minh cho lớp ngầm?
+### 7.4. Why No Explicit Constructor for the Implicit Class?
 
-Không có **source-level type name** của implicit class, cũng không có header lớp để định nghĩa constructors. Điều này là **giới hạn thiết kế có chủ ý**: lập trình viên học fields và methods trước khi học cấu trúc class/constructor. Khi cần dependency injection hoặc tạo nhiều instances với parameters, hãy chuyển sang **ordinary class**.
+There is no **source-level type name** for the implicit class, nor a class header to define constructors. This is an **intentional design constraint**: programmers learn fields and methods before learning class/constructor structures. When needing dependency injection or creating multiple parameterized instances, move to an **ordinary class**.
 
-### 7.5. Ngoại lệ có thể xảy ra trước khi vào `main`
+### 7.5. Exceptions Can Occur Before Entering `main`
 
-- Một **static field initializer** có thể ném exception trong class initialization.
-- Một **instance field initializer** có thể ném exception trong lúc gọi implicit default constructor cho instance main.
-- Helper được gọi trong `main` có thể ném exception như Java method bình thường.
-- **Compact syntax không bỏ qua Java exceptions, type checking hoặc initialization order**.
+- A **static field initializer** can throw an exception during class initialization.
+- An **instance field initializer** can throw an exception while running the implicit default constructor for instance main.
+- Helpers called inside `main` can throw exceptions like normal Java methods.
+- **Compact syntax does not bypass Java exceptions, type checking, or initialization order**.
 
-Khi test negative cases, lưu stack trace nhưng không nhầm lỗi ứng dụng với lỗi cú pháp JEP 512.
+When testing negative cases, save the stack trace and do not confuse application errors with JEP 512 syntax errors.
 
+## 8. `java.lang.IO`: The Most Error-Prone Difference When Upgrading Java 23 → 25
 
-## 8. `java.lang.IO`: khác biệt dễ sai nhất khi nâng Java 23 → 25
+### 8.1. Java 23 Preview Used to Allow Calling `println(...)` Directly
 
-### 8.1. Java 23 preview từng cho phép gọi `println(...)` trực tiếp
-
-**Chỉ để hiểu lịch sử Java 23/JEP 477:**
+**Solely for understanding Java 23/JEP 477 history:**
 
 ```java
-// Legacy23.java — VÍ DỤ PREVIEW LỊCH SỬ, không dùng nguyên ở JDK 25.
+// Legacy23.java — HISTORICAL PREVIEW EXAMPLE, do not use as-is on JDK 25.
 String greeting = "Xin chào";
 
 void main() {
@@ -524,14 +522,14 @@ void main() {
 }
 ```
 
-Trong Java 23, compact/simple compilation unit tự nhập **static methods của `java.io.IO`**, nên `println(greeting)` hoạt động trong preview khi có flags thích hợp.
+In Java 23, compact/simple compilation units auto-imported **static methods of `java.io.IO`**, so `println(greeting)` worked in preview with appropriate flags.
 
-**Cảnh báo:** không đem snippet preview này thành hướng dẫn code Java 25. Java 25 đã thay đổi cả **package của IO** và **quy tắc tự import static methods**.
+**Warning:** do not turn this preview snippet into a Java 25 coding guide. Java 25 changed both the **package of `IO`** and the **auto-import rule for static methods**.
 
-### 8.2. Cách viết đã final từ Java 25
+### 8.2. Final Style Starting in Java 25
 
 ```java
-// Modern25.java — JDK 25+, không preview.
+// Modern25.java — JDK 25+, no preview.
 String greeting = "Xin chào";
 
 void main() {
@@ -539,44 +537,44 @@ void main() {
 }
 ```
 
-**Theo JEP 512:**
+**Under JEP 512:**
 
-- `IO` nằm ở **`java.lang.IO`**, không còn là `java.io.IO` như bản preview Java 23.
-- Java tự import các public types của `java.lang` vào **mọi** compilation unit, không riêng compact files.
-- Nhưng **static methods của `IO` không được tự import ngầm** vào compact source nữa.
-- Vì vậy viết **`IO.println(value)`**, hoặc chọn `System.out.println(value)` đã quen thuộc.
-- Nếu thực sự cần tên ngắn, có thể **explicit `import static java.lang.IO.println;`**, nhưng không cần làm vậy cho bài nhập môn.
-- `IO.readln(String prompt)` là phương thức đọc input từ console; phải thiết kế test tránh block nếu không có input tương tác.
+- `IO` resides in **`java.lang.IO`**, no longer `java.io.IO` as in the Java 23 preview.
+- Java implicitly imports public types of `java.lang` into **every** compilation unit, not only compact files.
+- However, **static methods of `IO` are no longer implicitly imported** into compact source.
+- Therefore write **`IO.println(value)`**, or choose the familiar `System.out.println(value)`.
+- If a short name is truly wanted, you can **explicitly `import static java.lang.IO.println;`**, though that is unnecessary for introductory exercises.
+- `IO.readln(String prompt)` is the console input method; tests must be designed to avoid blocking when interactive input is absent.
 
-Cùng một method call `println(...)` đã từng hợp lệ trong JDK 23 preview **có thể không biên dịch trên Java 25 final** nếu không thêm import thích hợp. **Đây là khác biệt migration thực**, không chỉ thay tên JEP.
+The exact same `println(...)` method call that was valid in JDK 23 preview **may fail to compile on Java 25 final** without adding an appropriate import. **This is a real migration difference**, not just a JEP rename.
 
-### 8.3. Mã mới nên dùng gì?
+### 8.3. What Should New Code Use?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| Console exercise JDK 25+ | `IO.println("hello")` |
-| Chương trình cần Java 21 LTS compatibility | `System.out.println("hello")` |
-| Đọc từng dòng input cho bài học JDK 25+ | `IO.readln("Tên: ")`, có kiểm soát input |
-| Thư viện production | Logging framework/structured logging phù hợp, không in secrets qua console |
-| Di trú preview JDK 23 | Đổi `java.io.IO` sang `java.lang.IO`, thay `println(...)` bằng `IO.println(...)` khi cần |
-| Ví dụ Java 25 compact | Không thêm `--enable-preview` chỉ để dùng `IO` hoặc instance main |
+| JDK 25+ console exercise | `IO.println("hello")` |
+| Program requiring Java 21 LTS compatibility | `System.out.println("hello")` |
+| Reading line input for JDK 25+ lessons | `IO.readln("Tên: ")`, with input validation |
+| Production library | Appropriate logging framework / structured logging; do not print secrets to console |
+| Migrating JDK 23 preview | Change `java.io.IO` to `java.lang.IO`, replace `println(...)` with `IO.println(...)` as needed |
+| Java 25 compact example | Do not add `--enable-preview` just to use `IO` or instance main |
 
-**Không coi `IO` là cơ chế nhập/xuất mọi file hoặc HTTP**. Đây là tiện ích line-oriented console I/O; ứng dụng thực còn cần error handling, encoding, logging và input validation.
+**Do not treat `IO` as an I/O mechanism for arbitrary files or HTTP**. It is a line-oriented console I/O utility; real applications still require error handling, encoding, logging, and input validation.
 
-## 9. Automatic imports của `java.base` và giới hạn
+## 9. Automatic Imports of `java.base` and Their Limits
 
-Một compact compilation unit trên JDK 25 **tự import on demand các public top-level classes và interfaces từ packages mà `java.base` export**, như thể có:
+A compact compilation unit on JDK 25 **automatically imports on demand public top-level classes and interfaces from packages exported by `java.base`**, as if it had:
 
 ```java
 import module java.base;
 ```
 
-Điều đó cho phép dùng các types từ nhiều packages của java.base, ví dụ `java.util.List`, `java.util.Map`, `java.util.function.Function` và `java.util.stream.Stream` mà không viết imports cho từng type.
+That allows using types from many `java.base` packages—such as `java.util.List`, `java.util.Map`, `java.util.function.Function`, and `java.util.stream.Stream`—without writing per-type imports.
 
-### 9.1. Chương trình không cần một import nào
+### 9.1. A Program Requiring Zero Imports
 
 ```java
-// Frequency25.java — JDK 25+, file compact source.
+// Frequency25.java — JDK 25+, compact source file.
 void main() {
     Map<String, Long> counts = Stream.of("an", "binh", "an")
             .collect(Collectors.groupingBy(
@@ -594,14 +592,14 @@ Expected:
 {an=2, binh=1}
 ```
 
-`Map`, `Stream`, `Collectors`, `Function`, `TreeMap` đều thuộc exported packages trong module `java.base`. Không có implicit import cho **mọi** Java/JDK module.
+`Map`, `Stream`, `Collectors`, `Function`, and `TreeMap` all belong to exported packages in the `java.base` module. There is no implicit import for **every** Java/JDK module.
 
-### 9.2. Ngoài `java.base` vẫn phải import
+### 9.2. Outside `java.base` Still Requires Imports
 
-Ví dụ client HTTP thuộc **`java.net.http`**, không thuộc `java.base`. Compact source file muốn dùng `HttpClient` cần import:
+For instance, the HTTP client resides in **`java.net.http`**, not in `java.base`. A compact source file using `HttpClient` must import it:
 
 ```java
-// HttpType25.java — bài tập chỉ kiểm tra type, không gửi network request.
+// HttpType25.java — exercise only checks the type, sends no network request.
 import java.net.http.HttpClient;
 
 void main() {
@@ -609,88 +607,88 @@ void main() {
 }
 ```
 
-Có thể thay bằng **`import module java.net.http;`** theo **JEP 511 final JDK 25** nếu đã hiểu module imports và module readability. Nhưng **compact source mặc định không tự nhập mọi module có trong runtime image**.
+This can be replaced with **`import module java.net.http;`** under **JDK 25 final JEP 511** once module imports and module readability are understood. However, **compact source by default does not auto-import every module present in the runtime image**.
 
-### 9.3. Automatic import có thể gây tên nhập nhằng
+### 9.3. Automatic Import Can Cause Ambiguous Names
 
-Nếu file compact còn nhập một module/package khác có public type trùng simple name, compiler sẽ áp dụng **quy tắc shadowing và ambiguity** của Java 25. Ví dụ `java.util.List` trong `java.base` và `java.awt.List` trong `java.desktop`.
+If a compact file also imports another module/package having a public type with the same simple name, the compiler applies Java 25 **shadowing and ambiguity rules**. For example, `java.util.List` in `java.base` and `java.awt.List` in `java.desktop`.
 
-Khi lỗi, **dùng `java.util.List` dạng fully qualified** hoặc **import kiểu cụ thể**. Đừng coi “import tự động” đồng nghĩa luôn có một lựa chọn type đúng duy nhất. Cũng không dùng `--add-exports` tùy tiện để sửa lỗi tên.
+On error, **use fully qualified `java.util.List`** or **import the specific type**. Do not assume “automatic import” means there is always a single unambiguous type choice. Likewise, do not carelessly use `--add-exports` to fix naming errors.
 
-## 10. Chạy, biên dịch và kiểm tra artifact
+## 10. Running, Compiling, and Inspecting Artifacts
 
-### 10.1. Source-file launcher, đường ngắn nhất
+### 10.1. Source-File Launcher, the Shortest Path
 
-Từ thư mục chứa `Hello25.java`:
+From the directory containing `Hello25.java`:
 
 ```sh
 java --version
 javac --version
 
-# Trình chạy source sẽ biên dịch tạm theo compiler của chính JDK.
+# The source launcher temporarily compiles using the JDK's own compiler.
 java Hello25.java
 ```
 
-Không cần classpath hay IDE phức tạp cho một file chỉ dùng Java SE APIs sẵn có.
+No classpath or complex IDE is needed for a single file using built-in Java SE APIs.
 
-### 10.2. Biên dịch rõ ràng
+### 10.2. Explicit Compilation
 
 ```sh
 javac --release 25 -d out Hello25.java
 java -cp out Hello25
 
-# Xem metadata lớp được tạo: tên file là chi tiết host/compiler.
+# View generated class metadata: filename is a host/compiler detail.
 javap -p -classpath out Hello25
 ```
 
-**Bằng chứng cần kiểm tra:**
+**Evidence to verify:**
 
-- Class file được tạo và có field/method theo khai báo.
-- Không có source-level class declaration trong tệp `Hello25.java`.
-- `void main()` có thể được launcher chọn trên JDK 25.
-- Dùng `--release 25` (hoặc JDK đích tương ứng), không bật preview.
-- `javap` là công cụ xem bytecode/class metadata; sự xuất hiện tên `Hello25` **không cấp quyền dùng tên lớp ngầm trong source code**.
+- The class file is generated and has the declared fields/methods.
+- No source-level class declaration exists in `Hello25.java`.
+- `void main()` can be selected by the launcher on JDK 25.
+- `--release 25` (or corresponding target JDK) is used, without enabling preview.
+- `javap` is a bytecode/class metadata viewer; seeing the name `Hello25` **does not grant permission to use the implicit class name in source code**.
 
-### 10.3. JDK mới hơn, source target và class-file version
+### 10.3. Newer JDKs, Source Targets, and Class-File Versions
 
-Trên **JDK 27**, có thể biên dịch code final theo release 27 hoặc (nếu compiler còn hỗ trợ target) 25:
+On **JDK 27**, final code can be compiled targeting release 27 or (if the compiler still supports the target) 25:
 
 ```sh
 javac --release 25 -d out Hello25.java
 java -cp out Hello25
 ```
 
-Lớp biên dịch theo Java 25 thông thường có **class-file major 69, minor 0**. Preview class files tạo từ JDK 23 có thể dùng **major 67, minor 65535** và **không thể được JVM Java 25/27 load như preview tương thích**. Phải **biên dịch lại source sau khi sửa những thay đổi preview → final**.
+Classes compiled for Java 25 normally have **class-file major 69, minor 0**. Preview class files built by JDK 23 may use **major 67, minor 65535** and **cannot be loaded by a Java 25/27 JVM as compatible previews**. You must **recompile the source after migrating preview → final changes**.
 
-### 10.4. Điều gì xảy ra với target Java 21?
+### 10.4. What Happens With Target Java 21?
 
-Thử một **negative test** trên compiler JDK 25:
+Try a **negative test** on the JDK 25 compiler:
 
 ```sh
 javac --release 21 Hello25.java
 ```
 
-**Expected: compiler error** vì source có field và method ở cấp compact file, một dạng ngữ pháp chưa là tính năng Java 21 ổn định. **`--release` kiểm soát syntax, APIs và class-file target**, không chỉ version bytecode.
+**Expected: compiler error** because the source contains a field and method at compact file level, a grammar form that was not a stable Java 21 feature. **`--release` governs syntax, APIs, and class-file target**, not only the bytecode version.
 
-Tương tự, dù `void main()` đã có trong bản final Java 25, không nên copy mã đó vào codebase cần compiler Java 21 mà không nâng minimum source level.
+Similarly, even though `void main()` is in Java 25 final, do not copy that code into a codebase requiring a Java 21 compiler without raising the minimum source level.
 
-### 10.5. Cờ preview cũ chỉ dành cho việc tái hiện lịch sử
+### 10.5. Old Preview Flags Are Only for Historical Reproduction
 
-Nếu chủ động học JEP 477 bằng **JDK 23**:
+If intentionally studying JEP 477 with **JDK 23**:
 
 ```sh
-# Chỉ trên JDK 23 và dùng source phù hợp preview của 23.
+# Only on JDK 23 and using source matching 23 preview.
 javac --enable-preview --release 23 Legacy23.java
 java --enable-preview Legacy23
 ```
 
-Đây là **thí nghiệm lịch sử**. **Đừng** dùng `javac --enable-preview --release 23` trên JDK 25: preview chỉ được bật cho release hiện tại của compiler. Không tiếp tục duy trì class files preview 23 trong artifact dài hạn.
+This is a **historical experiment**. **Do not** run `javac --enable-preview --release 23` on JDK 25: previews can only be enabled for the compiler's current release. Do not keep maintaining Java 23 preview class files in long-term artifacts.
 
-## 11. Khi chương trình lớn lên: chuyển sang lớp tường minh
+## 11. As the Program Grows: Moving to an Explicit Class
 
-Một compact file phù hợp cho chương trình ngắn, prototype và nhập môn. Khi cần **cấu trúc API có tên, package, testable services hoặc dependency injection**, việc chuyển sang ordinary class rất thẳng thắn.
+A compact file suits short programs, prototypes, and introductions. When needing **named API structures, packages, testable services, or dependency injection**, moving to an ordinary class is straightforward.
 
-### 11.1. Từ compact source
+### 11.1. From Compact Source
 
 ```java
 // Counter25.java
@@ -706,7 +704,7 @@ void main() {
 }
 ```
 
-### 11.2. Sang lớp tường minh
+### 11.2. To an Explicit Class
 
 ```java
 // src/com/example/CounterApp.java
@@ -730,79 +728,78 @@ public final class CounterApp {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```sh
 javac --release 25 -d out src/com/example/CounterApp.java
 java -cp out com.example.CounterApp
 ```
 
-**Tại sao dùng dạng truyền thống trong ví dụ?**
+**Why use the traditional form in the example?**
 
-- Lớp có **tên tường minh** `com.example.CounterApp`, có thể tham chiếu trong source.
-- Có thể **thêm constructor**, constructor injection, interfaces và khai báo API công khai.
-- Có thể đưa logic vào service classes và viết unit tests độc lập.
-- `System.out.println` hoạt động ở cả JDK cũ, nếu ứng dụng cần target tương thích thấp hơn.
-- Khi chuyển thành ordinary source, automatic module import `java.base` của **compact unit không còn áp dụng**; nếu dùng `List`/`Stream`, cần các imports thông thường hoặc `import module java.base;` trên JDK 25+.
+- The class has an **explicit name** `com.example.CounterApp`, referenceable in source.
+- Can **add constructors**, constructor injection, interfaces, and declare public APIs.
+- Can move logic into service classes and write standalone unit tests.
+- `System.out.println` works on older JDKs as well, if the app needs a lower compatibility target.
+- When moving to ordinary source, the automatic `java.base` module import of **compact units no longer applies**; if using `List`/`Stream`, standard imports or `import module java.base;` on JDK 25+ are required.
 
-**Điểm mấu chốt:** không cần giữ implicit class một cách miễn cưỡng. Compact files là bước học tập và tiện ích cho chương trình nhỏ, không phải yêu cầu viết toàn bộ ứng dụng lớn ở dạng này.
+**Key takeaway:** do not cling reluctantly to the implicit class. Compact files are a learning step and utility for small programs, not a requirement to write entire large applications in that form.
 
-### 11.3. Khi nào nên giữ compact source?
+### 11.3. When Should You Keep Compact Source?
 
-| Tình huống | Chọn compact source? |
+| Situation | Choose Compact Source? |
 | --- | --- |
-| Một ví dụ về loops, conditions, methods/fields | **Có**, giúp người học tập trung vào logic |
-| Một script Java CLI ngắn dùng Java 25+ | **Có thể**, khi quản lý runtime và dependencies rõ |
-| Công cụ prototyping chỉ cần single-file main | **Có thể** |
-| Framework backend với nhiều public endpoints và DI | **Không phù hợp làm cấu trúc chính** |
-| Thư viện công khai cần API docs và packages | **Không**, nên dùng explicit classes |
-| Code bắt buộc biên dịch bằng JDK 21 | **Không**, syntax chưa final ở target đó |
-| Module JPMS có exports/requires cụ thể | **Không dùng compact file làm thay cho module-info.java** |
-| Tổ chức cần binary/API compatibility ổn định lâu dài | Ưu tiên explicit classes và contract tests |
+| An example of loops, conditions, methods/fields | **Yes**, helps learners focus on logic |
+| A short Java CLI script using Java 25+ | **Possible**, when runtime and dependencies are clearly managed |
+| Prototyping tool needing only a single-file main | **Possible** |
+| Backend framework with many public endpoints and DI | **Not suitable as primary structure** |
+| Public library needing API docs and packages | **No**, use explicit classes |
+| Code required to compile with JDK 21 | **No**, syntax not final at that target |
+| JPMS module with specific exports/requires | **Do not use compact file as a substitute for module-info.java** |
+| Organization needing long-term binary/API stability | Prefer explicit classes and contract tests |
 
+## 12. Test Matrix for Source, Scope, and Lifecycle
 
-## 12. Ma trận kiểm thử source, scope và lifecycle
+To avoid false conclusions, separate **positive tests** (must compile/run) and **negative tests** (must be rejected by the compiler for the right reason). A negative test **PASSES when the compiler returns the expected error**, not when the process always exits 0.
 
-Để tránh các kết luận sai, tách **positive tests** (phải compile/run) và **negative tests** (phải bị compiler từ chối với lý do đúng). Một negative test **PASS khi compiler trả lỗi mong đợi**, không phải khi process luôn exit 0.
-
-| Test ID | Tình huống | Expected | Cấp kiểm chứng |
+| Test ID | Scenario | Expected | Verification Level |
 | --- | --- | --- | --- |
-| **SRC-01** | `Hello25.java`, JDK 25, `void main()` | Chạy không cần preview | Final syntax |
-| **SRC-02** | `Counter25.java` có instance fields/helpers | `count=2`, `names=[An, Binh]` | State |
-| **SRC-03** | `static final` field + static method | `N=10` theo ví dụ | Static members |
-| **SRC-04** | `this::decorate` trong instance main | Danh sách tên trang trí đúng | Instance method reference |
+| **SRC-01** | `Hello25.java`, JDK 25, `void main()` | Runs without preview | Final syntax |
+| **SRC-02** | `Counter25.java` with instance fields/helpers | `count=2`, `names=[An, Binh]` | State |
+| **SRC-03** | `static final` field + static method | `N=10` per example | Static members |
+| **SRC-04** | `this::decorate` in instance main | Decorated name list matches | Instance method reference |
 | **SRC-05** | Nested `record Score` | `total=15` | Member type |
-| **SRC-06** | Nested `class Helper` + `void main()` | Khởi tạo được `new Helper()` | Member class |
-| **SRC-07** | Chỉ `class Helper {}`, không có top-level method | Ordinary source, **không** compact source | Grammar |
-| **SRC-08** | Compact source không có candidate `main` | Compiler từ chối | Entry point |
-| **SRC-09** | Chỉ có `private void main()` | Compiler từ chối | Main visibility |
-| **SRC-10** | Constructor có tên file ở cấp compact | Compiler từ chối | No constructor |
-| **SRC-11** | `static { ... }` ở cấp compact | Compiler từ chối | No initializer blocks |
-| **SRC-12** | `{ ... }` ở cấp compact | Compiler từ chối | No initializer blocks |
-| **SRC-13** | `package com.example;` + top-level compact main | Compiler từ chối | Unnamed package |
-| **SRC-14** | `new Hello25()` trong compact file | Compiler từ chối type name | Implicit-class scope |
-| **MAIN-01** | Chỉ có `void main()` | Launcher tạo object và gọi instance main | Launch protocol |
-| **MAIN-02** | Chỉ có `static void main()` | Launcher gọi static main | Launch protocol |
-| **MAIN-03** | Cả `main()` và `main(String[] args)` | **Chọn bản String[]** | Overload priority |
-| **IMP-01** | Compact `Frequency25.java` dùng Map/Stream không imports | Biên dịch trên JDK 25 | Automatic java.base import |
-| **IMP-02** | Compact code dùng `HttpClient` mà không import | Compiler lỗi | Outside java.base |
-| **IMP-03** | Thêm `import java.net.http.HttpClient;` | Biên dịch | Explicit import |
-| **IO-01** | `IO.println(...)` JDK 25 | Hợp lệ | java.lang.IO |
-| **IO-02** | `println(...)` không import tĩnh ở JDK 25 | Không resolve method | Preview → final delta |
-| **IO-03** | `import java.io.IO;` trên JDK 25 | Không dùng được như API `IO` final | Package migration |
-| **MIG-01** | `javac --release 21 Hello25.java` | Compiler từ chối cú pháp compact | Source compatibility |
-| **MIG-02** | `javac --release 25 Hello25.java` | Compiler thành công | Source compatibility |
-| **MIG-03** | Di trú code preview Java 23, biên dịch lại JDK 25 | Không còn phụ thuộc preview class 67.65535 | Bytecode migration |
-| **OPS-01** | Source launcher `java Hello25.java` | Chạy được không cần bước javac thủ công | Tooling |
-| **OPS-02** | Build `javac -d out` rồi `java -cp out Hello25` | Chạy cùng behavior | Tooling |
-| **OPS-03** | Refactor sang `com.example.CounterApp` | Behavior được giữ, có tên type rõ ràng | Design |
+| **SRC-06** | Nested `class Helper` + `void main()` | Can instantiate `new Helper()` | Member class |
+| **SRC-07** | Only `class Helper {}`, no top-level method | Ordinary source, **not** compact source | Grammar |
+| **SRC-08** | Compact source without a `main` candidate | Compiler rejects | Entry point |
+| **SRC-09** | Only `private void main()` | Compiler rejects | Main visibility |
+| **SRC-10** | Constructor named after file at compact level | Compiler rejects | No constructor |
+| **SRC-11** | `static { ... }` at compact level | Compiler rejects | No initializer blocks |
+| **SRC-12** | `{ ... }` at compact level | Compiler rejects | No initializer blocks |
+| **SRC-13** | `package com.example;` + top-level compact main | Compiler rejects | Unnamed package |
+| **SRC-14** | `new Hello25()` inside compact file | Compiler rejects type name | Implicit-class scope |
+| **MAIN-01** | Only `void main()` | Launcher creates object and calls instance main | Launch protocol |
+| **MAIN-02** | Only `static void main()` | Launcher calls static main | Launch protocol |
+| **MAIN-03** | Both `main()` and `main(String[] args)` | **Selects `String[]` version** | Overload priority |
+| **IMP-01** | Compact `Frequency25.java` using Map/Stream without imports | Compiles on JDK 25 | Automatic java.base import |
+| **IMP-02** | Compact code using `HttpClient` without import | Compiler error | Outside java.base |
+| **IMP-03** | Add `import java.net.http.HttpClient;` | Compiles | Explicit import |
+| **IO-01** | `IO.println(...)` JDK 25 | Valid | java.lang.IO |
+| **IO-02** | Unqualified `println(...)` on JDK 25 | Fails to resolve method | Preview → final delta |
+| **IO-03** | `import java.io.IO;` on JDK 25 | Cannot be used as final `IO` API | Package migration |
+| **MIG-01** | `javac --release 21 Hello25.java` | Compiler rejects compact syntax | Source compatibility |
+| **MIG-02** | `javac --release 25 Hello25.java` | Compiler succeeds | Source compatibility |
+| **MIG-03** | Migrate Java 23 preview code, recompile JDK 25 | No longer depends on preview class 67.65535 | Bytecode migration |
+| **OPS-01** | Source launcher `java Hello25.java` | Runs without manual javac step | Tooling |
+| **OPS-02** | Build `javac -d out` then `java -cp out Hello25` | Runs with identical behavior | Tooling |
+| **OPS-03** | Refactor to `com.example.CounterApp` | Behavior preserved, clear type name | Design |
 
-**Chạy tests có tổ chức:** đừng đặt các snippet cố tình lỗi trong cùng một thư mục/batch compile sản phẩm rồi coi mọi build error là pass. Tạo từng case với expected exit code và compiler diagnostics; chỉ tích hợp các mã **hợp lệ** vào artifact ứng dụng.
+**Run tests in an organized way:** do not place intentionally broken snippets in the same production build directory/batch and treat every build failure as a pass. Run each case with expected exit codes and compiler diagnostics; only integrate **valid** code into application artifacts.
 
-### 12.1. Ví dụ negative test: thiếu candidate main
+### 12.1. Negative Test Example: Missing Main Candidate
 
 ```java
-// MissingMain25.java — KHÔNG HỢP LỆ.
+// MissingMain25.java — INVALID.
 int count = 0;
 
 void increase() {
@@ -810,29 +807,29 @@ void increase() {
 }
 ```
 
-**Expected:** compiler từ chối compact class vì không có method `main` được launcher chấp nhận. Việc có `increase()` làm tệp thỏa điều kiện **có ít nhất một method**, nhưng **không thỏa điều kiện candidate main**.
+**Expected:** the compiler rejects the compact class because there is no launcher-accepted `main` method. Having `increase()` satisfies the **at least one method** rule, but **fails the main candidate requirement**.
 
-### 12.2. Ví dụ negative test: cố gọi lớp ngầm bằng tên file
+### 12.2. Negative Test Example: Attempting to Reference Implicit Class by Filename
 
 ```java
-// NameIsNotInScope25.java — KHÔNG HỢP LỆ.
+// NameIsNotInScope25.java — INVALID.
 void main() {
     new NameIsNotInScope25();
 }
 ```
 
-**Expected:** compiler báo không tìm được type `NameIsNotInScope25` trong source. Đừng nhầm với việc `java -cp out NameIsNotInScope25` có thể dùng tên do compiler lưu trong class file để launcher tìm entry point.
+**Expected:** the compiler reports that type `NameIsNotInScope25` cannot be found in source. Do not confuse this with `java -cp out NameIsNotInScope25` being able to use the name stored by the compiler in the class file for the launcher to locate the entry point.
 
-### 12.3. Ví dụ negative test: gọi static IO không tường minh
+### 12.3. Negative Test Example: Implicit Static IO Call
 
 ```java
-// MissingIOImport25.java — KHÔNG HỢP LỆ nếu không import static.
+// MissingIOImport25.java — INVALID without import static.
 void main() {
     println("Không còn implicit static import từ JDK 25");
 }
 ```
 
-**Sửa thành:**
+**Fix to:**
 
 ```java
 void main() {
@@ -840,128 +837,128 @@ void main() {
 }
 ```
 
-**Không sửa bằng `--enable-preview`:** vấn đề ở đây là **quy tắc import tĩnh đã thay đổi**, không phải thiếu preview flag.
+**Do not fix with `--enable-preview`:** the issue here is that **static import rules changed**, not a missing preview flag.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `javac: class, interface, enum, or record expected` tại field/method đầu file | Compiler/source target cũ | Dùng compiler/JDK 25+ final hoặc viết ordinary class |
-| `java` báo không tìm thấy `main` | Thiếu candidate hoặc main `private`/sai params/return type | Dùng `void main()` hoặc `void main(String[] args)` hợp lệ |
-| `println` không resolve sau nâng Java 23 lên 25 | JDK 25 không implicit static-import IO | Dùng `IO.println(...)` hay `System.out.println(...)` |
-| `java.io.IO` không có như code preview cũ | `IO` đã ở `java.lang` từ JDK 25 | Sửa code, biên dịch lại theo final API |
-| `List` resolve được mà không import | Compact unit tự import `java.base` | Không suy điều này có trong ordinary class Java 21 |
-| `HttpClient` không resolve bằng simple name | Không thuộc `java.base` | Thêm `import java.net.http.HttpClient;` |
-| Dùng `this` trong static main gây lỗi | Static context không có implicit object reference | Đổi sang instance main hoặc tạo object của **type tường minh** |
-| Method helper không thấy field | Helper static nhưng field instance | Chuyển helper sang instance hoặc thiết kế state rõ |
-| Gõ constructor `FileName() { ... }` không biên dịch | Implicit class không có source-level name/constructor tường minh | Dùng field initializer/helper, hoặc chuyển explicit class |
-| Khối `static { ... }`/`{ ... }` ở mức file lỗi | Compact unit cấm initializer blocks | Refactor thành field initializer/helper |
-| Một file chỉ có nested class không tự chạy | Nó là ordinary compilation unit, không phải compact | Thêm method `main` cấp compact hoặc entrypoint trong explicit class |
-| Tạo `new FileName()` trong compact file không resolve | Tên host-class không có scope Java source | Dùng `this` trong instance method, nested type hoặc explicit class |
-| Preview class Java 23 không chạy JVM 25 | Preview binary version gắn với release | Di trú source và biên dịch lại |
-| `javac --release 21` không nhận compact syntax | Ngôn ngữ Java 21 chưa final feature này | Giữ ordinary class target 21 hoặc nâng minimum source |
-| JavaDoc không tạo public API docs mong muốn | Implicit class không là type có public source name | Dùng explicit class để xây API tài liệu dài hạn |
-| Project nhiều package/modules khó quản lý | Compact unit nằm trong unnamed package | Tách thành named packages/JPMS modules với ordinary classes |
-| IDE tô đỏ trong khi compiler 25 chạy được | Language level/plugin chưa cập nhật | Chọn JDK 25+ và nâng IDE syntax support |
-| Output thay đổi giữa Java 23 preview và 25 | IO import và console implementation thay đổi | Dùng IO final API và test hành vi, không giữ bản preview |
+| `javac: class, interface, enum, or record expected` at first field/method | Old compiler/source target | Use JDK 25+ final compiler or write an ordinary class |
+| `java` reports `main` not found | Missing candidate or `private`/wrong params/return type | Use valid `void main()` or `void main(String[] args)` |
+| `println` fails to resolve after upgrading Java 23 to 25 | JDK 25 does not implicitly static-import IO | Use `IO.println(...)` or `System.out.println(...)` |
+| `java.io.IO` missing unlike old preview code | `IO` moved to `java.lang` in JDK 25 | Update code and recompile against final API |
+| `List` resolves without import | Compact unit auto-imports `java.base` | Do not assume this works in a Java 21 ordinary class |
+| `HttpClient` fails to resolve by simple name | Not in `java.base` | Add `import java.net.http.HttpClient;` |
+| Using `this` inside static main causes error | Static context has no implicit object reference | Switch to instance main or create an object of an **explicit type** |
+| Helper method cannot see field | Helper is static while field is instance | Make helper instance or design state explicitly |
+| Typing constructor `FileName() { ... }` fails to compile | Implicit class has no source-level name/explicit constructor | Use field initializer/helper, or convert to explicit class |
+| File-level `static { ... }` / `{ ... }` blocks error | Compact unit forbids initializer blocks | Refactor into field initializer/helper |
+| A file with only a nested class does not auto-run | It is an ordinary compilation unit, not compact | Add a compact-level `main` method or entry point in explicit class |
+| Creating `new FileName()` inside compact file fails to resolve | Host-class name is not in Java source scope | Use `this` in instance methods, nested types, or explicit class |
+| Java 23 preview class fails on JVM 25 | Preview binary version is tied to its release | Migrate source and recompile |
+| `javac --release 21` rejects compact syntax | Java 21 language did not finalize this feature | Keep ordinary class targeting 21 or raise minimum source |
+| JavaDoc does not produce expected public API docs | Implicit class is not a type with a public source name | Use an explicit class to build long-term documented APIs |
+| Multi-package/module project becomes hard to manage | Compact unit lives in unnamed package | Split into named packages/JPMS modules with ordinary classes |
+| IDE shows red errors while compiler 25 succeeds | Language level/plugin not updated | Select JDK 25+ and upgrade IDE syntax support |
+| Output changed between Java 23 preview and 25 | IO import and console implementation changed | Use final IO API and test behavior, do not retain preview |
 
-**Không chữa mọi lỗi bằng JVM flags.** Trước hết phân biệt **compiler syntax**, **JLS scope**, **entrypoint selection**, **IO API migration** và **runtime packaging**.
+**Do not fix every error with JVM flags.** First distinguish **compiler syntax**, **JLS scope**, **entry-point selection**, **IO API migration**, and **runtime packaging**.
 
-## 14. Câu hỏi ôn tập có đáp án
+## 14. Review Questions With Answers
 
-**1. Một field trong compact source có thật là biến ở cấp file không?**
+**1. Is a field in a compact source file truly a file-level variable?**
 
-Không. Compiler đặt field thành **thành viên của lớp ngầm**. Field không có `static` là **instance field**; static field thuộc lớp như trong Java thường.
+No. The compiler places the field as a **member of the implicit class**. A field without `static` is an **instance field**; a static field belongs to the class just like in regular Java.
 
-**2. Vì sao `void main()` có thể gọi `add()` trực tiếp?**
+**2. Why can `void main()` call `add()` directly?**
 
-Vì cả hai là **instance methods của cùng lớp ngầm**, và launcher tạo instance để gọi instance `main`. Không cần tạm đổi tất cả helpers thành static.
+Because both are **instance methods of the same implicit class**, and the launcher creates an instance to call instance `main`. There is no need to temporarily turn all helpers into static methods.
 
-**3. Có thể khai báo `static final` constant trong compact source không?**
+**3. Can `static final` constants be declared in compact source?**
 
-Có. Các class members tuân Java rules thông thường; `static final int MAX = 10;` hợp lệ.
+Yes. Class members follow normal Java rules; `static final int MAX = 10;` is valid.
 
-**4. Lớp ngầm có phải không có tên ở runtime không?**
+**4. Is the implicit class nameless at runtime?**
 
-Không. Host chọn một tên cho representation và compiled class; chỉ là **tên đó không ở trong Java source scope**. Có thể dùng `this` nhưng không thể dùng tên file để tham chiếu implicit class như một type.
+No. The host chooses a name for representation and the compiled class; it is just that **the name is not in Java source scope**. You can use `this` but cannot use the filename to reference the implicit class as a type.
 
-**5. Tại sao `new Score(...)` hợp lệ nhưng `new Scores25()` không?**
+**5. Why is `new Score(...)` valid while `new Scores25()` is not?**
 
-`Score` được **khai báo tường minh như nested record**. `Scores25` chỉ là tên file/host-chosen class, không có source-level declaration của implicit class.
+`Score` is **explicitly declared as a nested record**. `Scores25` is only the filename/host-chosen class, with no source-level declaration for the implicit class.
 
-**6. Có thể viết constructor hoặc initializer block cho implicit class không?**
+**6. Can constructors or initializer blocks be written for the implicit class?**
 
-Không. JLS chỉ cho **implicit default constructor**. Có thể khởi tạo fields bằng expression và dùng helper được main gọi, hoặc chuyển sang explicit class.
+No. The JLS allows only the **implicit default constructor**. You can initialize fields via expressions and use helpers called by main, or convert to an explicit class.
 
-**7. Hai overload `main()` và `main(String[] args)` được ưu tiên ra sao?**
+**7. How are two overloads `main()` and `main(String[] args)` prioritized?**
 
-Launcher ưu tiên **candidate main có String[] parameter**. Khi không có candidate dạng đó, mới chọn candidate không tham số.
+The launcher prioritizes the **`main` candidate with a `String[]` parameter**. Only when no such candidate exists is the parameterless candidate chosen.
 
-**8. Vì sao `println("hi")` trong blog Java 23 có thể lỗi trên Java 25?**
+**8. Why might `println("hi")` in a Java 23 blog post fail on Java 25?**
 
-Java 23 preview tự import static methods từ `java.io.IO`; Java 25 final đã chuyển `IO` sang `java.lang` và **không tự import static methods**. Dùng `IO.println("hi")`.
+Java 23 preview auto-imported static methods from `java.io.IO`; Java 25 final moved `IO` to `java.lang` and **no longer auto-imports static methods**. Use `IO.println("hi")`.
 
-**9. Compact source có thay thế được JPMS `module-info.java` không?**
+**9. Can compact source replace JPMS `module-info.java`?**
 
-Không. Compact class ở **unnamed package/module**, dành cho single-file learning/prototyping. Nó không cung cấp một mô-đun API với `requires`/`exports` như một named module.
+No. A compact class lives in the **unnamed package/module**, intended for single-file learning/prototyping. It does not provide an API module with `requires`/`exports` like a named module.
 
-**10. `javac --release 21` có biên dịch được compact source Java 25 không?**
+**10. Can `javac --release 21` compile Java 25 compact source?**
 
-Không. `--release` kiểm soát **source language level và API/class-file target**, không chỉ bytecode version. Cần ordinary class phù hợp Java 21 hoặc nâng release target.
+No. `--release` controls the **source language level and API/class-file target**, not only the bytecode version. You need an ordinary class compatible with Java 21 or a higher release target.
 
-## 15. Checklist để không dùng kiến thức preview đã lỗi thời
+## 15. Checklist to Avoid Using Outdated Preview Knowledge
 
-- [ ] Biết Java 23 dùng **JEP 477 third preview**, không nhầm với Java 25 final.
-- [ ] Khi viết code mới, theo **JEP 512/JLS SE25+**.
-- [ ] Không bật `--enable-preview` chỉ để dùng compact files trên JDK 25.
-- [ ] Dùng JDK/vendor còn được hỗ trợ, không giữ JDK 23 non-LTS làm chuẩn production.
-- [ ] Nhớ compact file vẫn tạo **một implicitly declared Java class**.
-- [ ] Lớp ngầm là top-level, final, package-access, trong unnamed package/module.
-- [ ] Không đặt `package ...;` trong compact compilation unit.
-- [ ] Biết compiler tạo **default no-arg constructor**, không tự viết constructor.
-- [ ] Không dùng static/instance initializer blocks ở cấp compact.
-- [ ] Có ít nhất **một method declaration và một candidate main**.
-- [ ] Phân biệt instance và static fields/methods như trong Java thường.
-- [ ] Có thể dùng `this`/`this::helper` ở instance methods.
-- [ ] Không dùng tên host-chosen/generated class trong Java source.
-- [ ] Nested `record`, `class`, `interface` là thành viên của implicit class.
-- [ ] Không nhầm nested class với một public top-level library class.
-- [ ] Hiểu thứ tự ưu tiên `main(String[] args)` trước `main()`.
-- [ ] Biết static main không tự cần tạo instance để chạy.
-- [ ] Field initializers hợp lệ; khác initializer blocks bị cấm.
-- [ ] Dùng `IO.println(...)` của `java.lang.IO` trên JDK 25+.
-- [ ] Không copy `println(...)` implicit của Java 23 vào source final.
-- [ ] Biết automatic imports chỉ bao phủ exported packages của `java.base`.
-- [ ] Với `java.net.http.HttpClient`, khai báo import phù hợp.
-- [ ] Kiểm tra `java File.java` và `javac --release 25` riêng.
-- [ ] Không mang class file preview **67.65535** sang JVM mới.
-- [ ] Không dùng `--release 21` với cú pháp compact source final ở 25.
-- [ ] Negative tests báo compile errors **có chủ đích** và được kiểm tra.
-- [ ] Khi ứng dụng lớn lên, chuyển thành explicit classes, packages và API contracts.
-- [ ] CI có kiểm tra compiler version, runtime, scope, main selection và IO migration.
+- [ ] Know Java 23 used **JEP 477 third preview**, not confusing it with Java 25 final.
+- [ ] When writing new code, follow **JEP 512/JLS SE25+**.
+- [ ] Do not enable `--enable-preview` just to use compact files on JDK 25.
+- [ ] Use a still-supported JDK/vendor; do not treat non-LTS JDK 23 as a production baseline.
+- [ ] Remember a compact file still creates an **implicitly declared Java class**.
+- [ ] The implicit class is top-level, final, package-access, in the unnamed package/module.
+- [ ] Do not put `package ...;` inside a compact compilation unit.
+- [ ] Know the compiler generates a **default no-arg constructor**; do not write a constructor manually.
+- [ ] Do not use static/instance initializer blocks at compact level.
+- [ ] Have at least **one method declaration and one `main` candidate**.
+- [ ] Distinguish instance and static fields/methods as in regular Java.
+- [ ] `this`/`this::helper` can be used in instance methods.
+- [ ] Do not use the host-chosen/generated class name in Java source.
+- [ ] Nested `record`, `class`, `interface` are members of the implicit class.
+- [ ] Do not mistake a nested class for a public top-level library class.
+- [ ] Understand the priority order: `main(String[] args)` before `main()`.
+- [ ] Know static main does not require instantiating an object to run.
+- [ ] Field initializers are valid; standalone initializer blocks are prohibited.
+- [ ] Use `IO.println(...)` from `java.lang.IO` on JDK 25+.
+- [ ] Do not copy Java 23 implicit `println(...)` into final source.
+- [ ] Know automatic imports cover only exported packages of `java.base`.
+- [ ] For `java.net.http.HttpClient`, declare an appropriate import.
+- [ ] Test `java File.java` and `javac --release 25` separately.
+- [ ] Do not carry preview class files **67.65535** into newer JVMs.
+- [ ] Do not use `--release 21` with final compact source syntax from 25.
+- [ ] Negative tests report **intentional** compile errors and are verified.
+- [ ] As the app grows, convert into explicit classes, packages, and API contracts.
+- [ ] CI verifies compiler version, runtime, scope, main selection, and IO migration.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Điểm tiến hóa bền vững của Java 23 không phải “Java không còn lớp”, mà là “người viết chương trình nhỏ không phải khai báo lớp ngay từ đầu”.** Các fields, methods, nested types trong compact source vẫn là các members của một **implicitly declared final class**, tuân theo **field initialization, method invocation, modifiers và type safety** của Java. Java 25 đã đưa cơ chế này thành tính năng chuẩn theo **JEP 512**, đi kèm **`java.lang.IO`**, automatic import-on-demand của `java.base` và khả năng gọi instance main.
+**The lasting evolution from Java 23 is not “Java has no classes anymore”, but “writers of small programs do not have to declare a class from the very start”.** Fields, methods, and nested types in compact source remain members of an **implicitly declared final class**, obeying Java's **field initialization, method invocation, modifiers, and type safety**. Java 25 made this mechanism standard under **JEP 512**, accompanied by **`java.lang.IO`**, automatic import-on-demand of `java.base`, and instance main invocation.
 
-Đối với code hiện hành, hãy dùng **JDK 25+ final syntax**, **`IO.println(...)` hoặc `System.out.println(...)`**, viết tests cho trạng thái, entry points và inputs. Khi cần public API, nhiều objects, named packages/modules hoặc tích hợp framework, **chuyển sang explicit class**. Những ví dụ preview Java 23 chỉ hữu ích như bối cảnh để hiểu sự thay đổi; không nên khóa dự án mới vào source/class files preview cũ.
+For current code, use **JDK 25+ final syntax**, **`IO.println(...)` or `System.out.println(...)`**, and write tests for state, entry points, and inputs. When needing public APIs, multiple objects, named packages/modules, or framework integration, **switch to an explicit class**. Java 23 preview examples are only useful as context to understand the changes; new projects should not be locked to legacy preview source/class files.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JEP 445 — Unnamed Classes and Instance Main Methods (Preview)](https://openjdk.org/jeps/445) — first preview JDK 21.
 - [JEP 463 — Implicitly Declared Classes and Instance Main Methods (Second Preview)](https://openjdk.org/jeps/463) — Java 22.
 - [JEP 477 — Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477) — Java 23.
 - [JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495) — Java 24.
 - [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) — **final Java 25**.
-- [Oracle Java 23 — Implicitly Declared Classes and Instance Main Methods](https://docs.oracle.com/en/java/javase/23/language/implicitly-declared-classes-and-instance-main-methods.html) — cú pháp, `java.io.IO` và automatic imports của bản preview.
-- [Oracle Java 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — mô hình lớp ngầm, `java.lang.IO`, launch protocol và chuyển sang explicit class.
-- [Oracle Java 25 — Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — lịch sử preview → final.
-- [Oracle Java 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — các khác biệt IO giữa preview và final.
-- [Java SE 25 JLS §7.3 — Compilation Units](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3) — grammar compact compilation unit.
-- [Java SE 25 JLS §8.1.8 — Implicitly Declared Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8) — class properties, fields/methods/member types và constructor restriction.
-- [Java SE 25 JLS §12.1.4 — Invoke a main Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4) — main candidates, selection và instance invocation.
+- [Oracle Java 23 — Implicitly Declared Classes and Instance Main Methods](https://docs.oracle.com/en/java/javase/23/language/implicitly-declared-classes-and-instance-main-methods.html) — syntax, `java.io.IO`, and automatic imports of the preview release.
+- [Oracle Java 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — implicit class model, `java.lang.IO`, launch protocol, and migrating to explicit classes.
+- [Oracle Java 25 — Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — history from preview → final.
+- [Oracle Java 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — IO differences between preview and final.
+- [Java SE 25 JLS §7.3 — Compilation Units](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3) — compact compilation unit grammar.
+- [Java SE 25 JLS §8.1.8 — Implicitly Declared Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8) — class properties, fields/methods/member types, and constructor restriction.
+- [Java SE 25 JLS §12.1.4 — Invoke a main Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4) — main candidates, selection, and instance invocation.
 - [Oracle Java 25 — java.lang.IO](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html) — console print/println/readln.
-- [Oracle Java 25 — javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release` và source compatibility.
-- [Oracle Java 25 — java Launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — source-file mode và entry points.
-- [Oracle Java 27 — Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — trạng thái final còn áp dụng ở JDK hiện hành.
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — lựa chọn dòng JDK còn được cập nhật bảo mật.
+- [Oracle Java 25 — javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release` and source compatibility.
+- [Oracle Java 25 — java Launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — source-file mode and entry points.
+- [Oracle Java 27 — Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — final status still applicable in current JDK.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — choosing a JDK line still receiving security updates.

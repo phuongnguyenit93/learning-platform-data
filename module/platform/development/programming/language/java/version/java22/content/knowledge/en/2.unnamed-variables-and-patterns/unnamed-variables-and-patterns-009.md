@@ -1,30 +1,30 @@
-# Dùng biến mẫu không tên trong switch và instanceof khi chỉ cần kiểm tra kiểu
+# Using Unnamed Pattern Variables in switch and instanceof When Only a Type Check Is Needed
 
-Khi kiểm tra kiểu của một giá trị, đôi khi chương trình chỉ cần biết giá trị đó có thuộc một kiểu nhất định hay không. Nếu không cần sử dụng chính giá trị đã khớp, việc đặt tên cho biến pattern sẽ tạo ra một biến mà phần thân xử lý không dùng đến.
+When checking the type of a value, a program sometimes only needs to know whether that value belongs to a certain type. If the matched value itself does not need to be used, naming the pattern variable creates a variable that the handling body leaves unused.
 
-Java 22 hoàn thiện tính năng **Unnamed Variables & Patterns** theo JEP 456. Ký hiệu `_` cho phép biểu thị rằng một biến pattern hoặc thành phần pattern được cố ý bỏ qua. Cách viết này đặc biệt hữu ích trong `switch` pattern và trong các pattern lồng nhau của `instanceof`.
+Java 22 finalized the **Unnamed Variables & Patterns** feature under JEP 456. The `_` symbol makes it possible to express that a pattern variable or pattern component is intentionally ignored. This style is especially useful in pattern `switch` statements/expressions and in nested patterns of `instanceof`.
 
-Tính năng đã **final từ Java 22**, có thể dùng mà không cần bật preview. Nội dung dưới đây tập trung vào cú pháp vẫn dùng được trong Java hiện đại.
+The feature has been **final since Java 22** and can be used without enabling preview. The content below focuses on syntax that remains usable in modern Java.
 
-## 1. Biến pattern có tên và biến pattern không tên
+## 1. Named Pattern Variables and Unnamed Pattern Variables
 
-Pattern matching cho phép kiểm tra kiểu và, nếu khớp, ràng buộc giá trị vào một biến để sử dụng tiếp.
+Pattern matching allows checking a type and, if matched, binding the value to a variable for further use.
 
-Ví dụ với biến pattern có tên:
+Example with a named pattern variable:
 
 ```java
 static String describe(Object value) {
     if (value instanceof String text) {
-        return "Chuỗi có " + text.length() + " ký tự";
+        return "String with " + text.length() + " characters";
     }
 
-    return "Không phải chuỗi";
+    return "Not a string";
 }
 ```
 
-Ở đây, `text` được tạo khi điều kiện `instanceof` khớp và có thể được sử dụng trong nhánh `if`. Cách viết này phù hợp khi chương trình cần gọi phương thức hoặc đọc dữ liệu từ đối tượng đã khớp.
+Here, `text` is created when the `instanceof` condition matches and can be used inside the `if` branch. This form is appropriate when the program needs to call methods or read data from the matched object.
 
-Nếu chỉ cần xác nhận kiểu, có thể viết pattern với `_`:
+If you only need to confirm the type, you can write the pattern with `_`:
 
 ```java
 static boolean isString(Object value) {
@@ -32,94 +32,94 @@ static boolean isString(Object value) {
 }
 ```
 
-`String _` vẫn kiểm tra giá trị có phải là một `String` hay không, nhưng không tạo tên biến để sử dụng. `_` thể hiện rõ rằng chương trình chủ ý bỏ qua giá trị đã khớp.
+`String _` still checks whether the value is a `String`, without creating a variable name to use. `_` clearly expresses that the program intentionally ignores the matched value.
 
-Với phép kiểm tra kiểu đơn giản ở cấp cao nhất, `value instanceof String` vốn đã là cú pháp ngắn gọn và hợp lệ. Dạng `value instanceof String _` hữu ích khi muốn thể hiện một type pattern không cần binding, đặc biệt khi pattern đó nằm bên trong một pattern lớn hơn.
+For a simple type check at the top level, `value instanceof String` is already concise and valid syntax. The `value instanceof String _` form is useful when you want to express a type pattern without binding, especially when that pattern sits inside a larger pattern.
 
-## 2. Dùng unnamed pattern trong switch
+## 2. Using Unnamed Patterns in switch
 
-Pattern switch cho phép chọn nhánh theo kiểu của giá trị. Khi chỉ cần phân loại kiểu và không cần dùng đối tượng trong nhánh, hãy dùng `case Type _` thay cho `case Type name`.
+Pattern switch lets you select a branch by the type of a value. When you only need to classify types without using the object in the branch, use `case Type _` instead of `case Type name`.
 
 ```java
 static String category(Object value) {
     return switch (value) {
-        case String _  -> "Dữ liệu văn bản";
-        case Integer _ -> "Số nguyên";
-        case Number _  -> "Kiểu số khác";
-        case null      -> "Giá trị null";
-        default        -> "Kiểu dữ liệu khác";
+        case String _  -> "Text data";
+        case Integer _ -> "Integer";
+        case Number _  -> "Other numeric type";
+        case null      -> "Null value";
+        default        -> "Other data type";
     };
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `case String _` chọn nhánh khi giá trị là một chuỗi.
-- `case Integer _` chọn nhánh khi giá trị là một số nguyên dạng `Integer`.
-- `case Number _` xử lý những kiểu con khác của `Number` chưa được nhánh trước xử lý.
-- `case null` xử lý riêng giá trị `null`.
-- `default` xử lý các giá trị còn lại.
+- `case String _` selects the branch when the value is a string.
+- `case Integer _` selects the branch when the value is an integer of type `Integer`.
+- `case Number _` handles other subtypes of `Number` not handled by preceding branches.
+- `case null` handles the `null` value separately.
+- `default` handles the remaining values.
 
-Các nhánh chỉ trả về thông tin phân loại, vì vậy không cần binding đối tượng vào một biến. Nếu nhánh cần đọc dữ liệu, hãy dùng biến pattern có tên:
+The branches only return classification info, so there is no need to bind the object to a variable. If a branch needs to read data, use a named pattern variable:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case String text  -> "Chuỗi: " + text;
-        case Integer number -> "Số nguyên: " + number;
-        case null -> "Không có giá trị";
-        default -> "Kiểu khác";
+        case String text  -> "String: " + text;
+        case Integer number -> "Integer: " + number;
+        case null -> "No value";
+        default -> "Other type";
     };
 }
 ```
 
-### 2.1. Thứ tự nhánh và tính bao phủ
+### 2.1. Branch Order and Coverage
 
-Các type pattern có quan hệ bao phủ. `Integer` là kiểu con của `Number`, nên nhánh `case Integer _` phải đứng trước `case Number _`. Nếu đặt `case Number _` trước, nhánh `Integer` phía sau sẽ không thể được chọn và trình biên dịch báo pattern bị chi phối (dominated pattern).
+Type patterns have dominance/subtyping relationships. `Integer` is a subtype of `Number`, so the `case Integer _` branch must appear before `case Number _`. If `case Number _` is placed first, the subsequent `Integer` branch can never be selected and the compiler reports a dominated pattern.
 
 ```java
 return switch (value) {
-    case Number _  -> "Một giá trị số";
-    // case Integer _ -> "Số nguyên"; // Không hợp lệ: đã bị Number bao phủ
-    default -> "Giá trị khác";
+    case Number _  -> "A numeric value";
+    // case Integer _ -> "Integer"; // Invalid: already dominated by Number
+    default -> "Other value";
 };
 ```
 
-Một pattern type không khớp với `null`. Với switch pattern, nếu selector có thể là `null`, hãy quyết định rõ cách xử lý bằng `case null` hoặc bảo đảm đầu vào không null trước khi switch. Không nên giả định `default` tự động thay thế cho `case null`.
+A type pattern does not match `null`. In a pattern switch, if the selector can be `null`, decide explicitly how to handle it using `case null` or ensure the input is non-null before switching. Do not assume `default` automatically substitutes for `case null`.
 
-## 3. Dùng unnamed pattern trong instanceof
+## 3. Using Unnamed Patterns in instanceof
 
-`instanceof` thường được dùng để kiểm tra kiểu trước khi thực hiện một thao tác. Khi chỉ cần biết kiểu mà không cần đối tượng đã khớp, có thể dùng unnamed type pattern:
+`instanceof` is often used to check a type before performing an action. When you only need to know the type without needing the matched object, an unnamed type pattern can be used:
 
 ```java
 static void logValue(Object value) {
     if (value instanceof String _) {
-        System.out.println("Đã nhận một chuỗi");
+        System.out.println("Received a string");
     } else if (value instanceof Number _) {
-        System.out.println("Đã nhận một giá trị số");
+        System.out.println("Received a numeric value");
     } else {
-        System.out.println("Kiểu dữ liệu khác");
+        System.out.println("Other data type");
     }
 }
 ```
 
-Không có biến có tên `String` hoặc `Number` để tham chiếu trong thân nhánh. Cách viết này giúp người đọc nhận ra mục đích của điều kiện chỉ là phân loại kiểu.
+There is no variable named `String` or `Number` to reference inside the branch body. This style helps readers recognize that the purpose of the condition is purely type classification.
 
-Tuy nhiên, với phép kiểm tra kiểu độc lập, Java đã hỗ trợ cú pháp không binding từ trước:
+However, for standalone type checks, Java has long supported non-binding syntax:
 
 ```java
 if (value instanceof String) {
-    System.out.println("Đã nhận một chuỗi");
+    System.out.println("Received a string");
 }
 ```
 
-Hai cách đều kiểm tra cùng một điều kiện. Vì vậy, hãy chọn cú pháp trực tiếp `instanceof String` cho phép kiểm tra đơn giản; unnamed type pattern phát huy tác dụng rõ hơn khi nó là một thành phần của record pattern hoặc cấu trúc pattern khác.
+Both forms test the same condition. Therefore, choose the direct `instanceof String` syntax for simple checks; unnamed type patterns shine more clearly when they are a component of a record pattern or another pattern structure.
 
-## 4. Bỏ qua thành phần không cần dùng trong record pattern
+## 4. Ignoring Unused Components in Record Patterns
 
-Một trường hợp hữu ích của unnamed pattern là kiểm tra kiểu của một thành phần trong record mà không cần giữ giá trị thành phần đó.
+A useful case of unnamed patterns is checking the type of a component inside a record without needing to keep that component's value.
 
-Giả sử hệ thống nhận một phong bì dữ liệu có payload thuộc nhiều kiểu:
+Suppose the system receives a data envelope whose payload can have various types:
 
 ```java
 record Envelope(Object payload) {}
@@ -129,12 +129,12 @@ static boolean containsText(Object value) {
 }
 ```
 
-Pattern `Envelope(String _)` kiểm tra đồng thời hai điều kiện:
+The pattern `Envelope(String _)` checks two conditions simultaneously:
 
-1. `value` là một đối tượng `Envelope`.
-2. Thành phần `payload` của record là một `String`.
+1. `value` is an `Envelope` object.
+2. The `payload` component of the record is a `String`.
 
-Chương trình không cần đọc nội dung chuỗi, nên thành phần được biểu diễn bằng `_`. Nếu cần sử dụng nội dung payload, hãy đặt tên cho pattern:
+The program does not need to read the string contents, so the component is represented by `_`. If you need to use the payload contents, name the pattern:
 
 ```java
 static String extractText(Object value) {
@@ -146,7 +146,7 @@ static String extractText(Object value) {
 }
 ```
 
-Ví dụ kết hợp giữ một thành phần và bỏ qua thành phần khác:
+Example combining keeping one component and ignoring another:
 
 ```java
 record Response(int status, Object body) {}
@@ -158,33 +158,33 @@ static boolean isSuccessfulTextResponse(Object value) {
 }
 ```
 
-`status` được đặt tên vì chương trình cần kiểm tra mã trạng thái; `String _` chỉ xác nhận body là chuỗi mà không cần giữ nội dung. Đây là cách dùng điển hình của unnamed pattern trong `instanceof`.
+`status` is named because the program needs to check the status code; `String _` merely confirms that body is a string without keeping its contents. This is a typical use of an unnamed pattern in `instanceof`.
 
-## 5. Khi nào nên dùng `_` và khi nào nên đặt tên?
+## 5. When to Use `_` and When to Name It?
 
-| Nhu cầu | Cách viết phù hợp | Lý do |
+| Need | Appropriate Form | Reason |
 | --- | --- | --- |
-| Chỉ phân loại kiểu trong switch | `case String _` | Nhánh không cần đọc đối tượng |
-| Kiểm tra kiểu đơn giản bằng instanceof | `value instanceof String` | Cú pháp type test trực tiếp đã đủ |
-| Kiểm tra một thành phần record nhưng bỏ qua giá trị | `Envelope(String _)` | Xác nhận kiểu mà không tạo binding không cần thiết |
-| Cần gọi phương thức hoặc đọc dữ liệu sau khi khớp | `instanceof String text` | Có biến để sử dụng trong nhánh |
-| Vừa kiểm tra một thành phần, vừa sử dụng thành phần khác | `Response(int status, String _)` | Chỉ đặt tên cho dữ liệu thực sự cần dùng |
+| Only classifying types in switch | `case String _` | The branch does not need to read the object |
+| Simple type check with instanceof | `value instanceof String` | Direct type test syntax already suffices |
+| Checking a record component while ignoring its value | `Envelope(String _)` | Confirms the type without creating an unnecessary binding |
+| Needing to call methods or read data after matching | `instanceof String text` | Provides a variable to use in the branch |
+| Checking one component while using another | `Response(int status, String _)` | Names only the data actually needed |
 
-Một nguyên tắc dễ áp dụng là: **chỉ đặt tên cho pattern variable khi phần xử lý cần tham chiếu đến giá trị đó**. Nếu pattern chỉ đóng vai trò xác nhận kiểu hoặc cấu trúc, `_` diễn đạt đúng ý định hơn.
+An easy rule of thumb to apply is: **only name a pattern variable when the handling logic needs to reference that value**. If the pattern only serves to verify a type or structure, `_` expresses the intent more accurately.
 
-## 6. Các quy tắc cần nhớ
+## 6. Rules to Remember
 
-### 6.1. Không thể đọc giá trị qua `_`
+### 6.1. Cannot Read Values via `_`
 
-Underscore là ký hiệu bỏ qua, không phải tên biến thông thường. Đoạn mã sau không hợp lệ:
+The underscore is an ignore symbol, not an ordinary variable name. The following code is invalid:
 
 ```java
 if (value instanceof String _) {
-    // System.out.println(_); // Lỗi: không thể tham chiếu unnamed pattern
+    // System.out.println(_); // Error: cannot reference unnamed pattern
 }
 ```
 
-Nếu cần truy cập đối tượng, hãy khai báo biến có tên:
+If you need to access the object, declare a named variable:
 
 ```java
 if (value instanceof String text) {
@@ -192,30 +192,30 @@ if (value instanceof String text) {
 }
 ```
 
-### 6.2. Unnamed pattern không bỏ qua điều kiện khớp
+### 6.2. Unnamed Patterns Do Not Skip Matching Conditions
 
-Trong `String _`, phần `String` vẫn được kiểm tra. `_` chỉ bỏ qua việc lưu giá trị vào một biến có tên; nó không làm pattern khớp với mọi kiểu.
+In `String _`, the `String` part is still checked. `_` only omits storing the value into a named variable; it does not make the pattern match every type.
 
-Tương tự, trong `Envelope(String _)`, record vẫn phải là `Envelope` và thành phần `payload` vẫn phải là `String`. Nếu payload là `Integer` hoặc `null`, pattern này không khớp.
+Similarly, in `Envelope(String _)`, the record must still be an `Envelope` and the `payload` component must still be a `String`. If payload is an `Integer` or `null`, this pattern does not match.
 
-### 6.3. Không nhầm với default hoặc pattern tổng quát
+### 6.3. Do Not Confuse with default or a Universal Pattern
 
-`case String _` chỉ khớp với giá trị thuộc kiểu `String`, còn `default` xử lý các trường hợp chưa được nhánh khác xử lý. Dùng `_` không có nghĩa là bỏ qua toàn bộ phép kiểm tra kiểu.
+`case String _` only matches values of type `String`, whereas `default` handles cases not handled by other branches. Using `_` does not mean skipping the entire type check.
 
-### 6.4. Tính năng đã final từ Java 22
+### 6.4. Feature Is Final Since Java 22
 
-Unnamed Variables & Patterns được chuẩn hóa trong Java 22 theo JEP 456. Khi biên dịch bằng JDK 22 trở lên, không cần `--enable-preview` cho tính năng này. Có thể chỉ định Java 22 làm phiên bản đích khi dùng JDK mới hơn:
+Unnamed Variables & Patterns was standardized in Java 22 under JEP 456. When compiling with JDK 22 or later, `--enable-preview` is not needed for this feature. You can target Java 22 when using a newer JDK:
 
 ```bash
 javac --release 22 -d out Main.java
 java -cp out Main
 ```
 
-Lệnh trên minh họa việc biên dịch mã nguồn theo API và quy tắc ngôn ngữ của Java 22. Nếu dự án dùng phiên bản đích khác, hãy chọn `--release` tương ứng và bảo đảm runtime triển khai hỗ trợ phiên bản đó.
+The command above illustrates compiling source code against the APIs and language rules of Java 22. If the project uses a different target version, choose the corresponding `--release` and ensure the deployment runtime supports that version.
 
-## 7. Ví dụ tổng hợp
+## 7. Comprehensive Example
 
-Ví dụ sau kết hợp switch pattern, `instanceof` và record pattern để phân loại thông điệp mà chỉ giữ những thành phần thực sự cần dùng:
+The following example combines pattern switch, `instanceof`, and record patterns to classify messages while keeping only the components actually needed:
 
 ```java
 public class Main {
@@ -223,19 +223,19 @@ public class Main {
 
     static String classify(Object input) {
         if (input instanceof Message(String _, String source)) {
-            return "Thông điệp văn bản từ " + source;
+            return "Text message from " + source;
         }
 
         return switch (input) {
-            case String _  -> "Chuỗi độc lập";
-            case Integer _ -> "Số nguyên độc lập";
-            case null      -> "Không có dữ liệu";
-            default        -> "Thông điệp không được hỗ trợ";
+            case String _  -> "Standalone string";
+            case Integer _ -> "Standalone integer";
+            case null      -> "No data";
+            default        -> "Unsupported message";
         };
     }
 
     public static void main(String[] args) {
-        System.out.println(classify(new Message("Xin chào", "API")));
+        System.out.println(classify(new Message("Hello", "API")));
         System.out.println(classify("Java"));
         System.out.println(classify(22));
         System.out.println(classify(null));
@@ -243,9 +243,9 @@ public class Main {
 }
 ```
 
-Ở nhánh đầu, `body` phải là chuỗi nhưng nội dung không được sử dụng, vì vậy pattern dùng `_`. `source` được đặt tên vì kết quả trả về cần thông tin này. Trong switch, các nhánh chỉ cần xác định kiểu nên dùng unnamed pattern.
+In the first branch, `body` must be a string but its contents are not used, so the pattern uses `_`. `source` is named because the return result needs that information. In the switch, the branches only need to determine the type, so they use unnamed patterns.
 
-## 8. Tài liệu tham khảo
+## 8. References
 
 - [JEP 456 — Unnamed Variables & Patterns](https://openjdk.org/jeps/456)
 - [Java 22 Language Changes — Oracle](https://docs.oracle.com/en/java/javase/22/language/java-language-changes.html)

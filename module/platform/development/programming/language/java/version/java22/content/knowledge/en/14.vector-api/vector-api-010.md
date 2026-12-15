@@ -1,96 +1,96 @@
-# Đánh giá hỗ trợ phần cứng, biên dịch JIT và đường thực thi dự phòng
+# Evaluating Hardware Support, JIT Compilation, and Fallback Execution Paths
 
-## 1. Phạm vi và mục tiêu
+## 1. Scope and Objectives
 
-Bài học thuộc chương **Vector API** trong module Java 22. Mục tiêu là đánh giá một phép tính vector có chạy đúng trên môi trường triển khai, được JIT chuyển thành lệnh SIMD và mang lại lợi ích thực tế hay không.
+This lesson belongs to the **Vector API** chapter in the Java 22 module. The objective is to evaluate whether a vector computation runs correctly on the target deployment environment, gets compiled by the JIT into SIMD instructions, and delivers practical benefits.
 
-Java 22 cung cấp vòng incubator thứ bảy của Vector API theo JEP 460; API đã xuất hiện từ các phiên bản Java trước đó. Tại thời điểm đối chiếu **25/11/2026**, tài liệu phát hành JDK 27 vẫn ghi nhận Vector API ở vòng incubator thứ mười hai, JEP 537. Vì vậy, các nguyên tắc về SIMD, chọn species, JIT và fallback vẫn hữu ích ở Java hiện đại; không nên mô tả API này là API đã chuẩn hóa. Nguồn: [Release notes JDK 22](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html), [Release notes JDK 27](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html).
+Java 22 provides the seventh incubator round of the Vector API under JEP 460; the API had already appeared in earlier Java releases. As of the reference date **November 25, 2026**, JDK 27 release notes still record the Vector API in its twelfth incubator round, JEP 537. Consequently, the principles regarding SIMD, species selection, JIT compilation, and fallbacks remain useful in modern Java; this API should not be described as a finalized standard API. Sources: [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html), [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html).
 
-Các ví dụ dùng những API có trong JDK 22: `FloatVector`, `VectorSpecies`, `SPECIES_PREFERRED`, `loopBound` và các phép toán theo lane. Khi chuyển sang JDK mới, cần biên dịch lại và kiểm tra hợp đồng API trên phiên bản đích vì đây vẫn là module incubator.
+The examples use APIs available in JDK 22: `FloatVector`, `VectorSpecies`, `SPECIES_PREFERRED`, `loopBound`, and lane-wise operations. When moving to a newer JDK, recompile and re-verify API contracts on the target version since it remains an incubator module.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt khả năng chạy đúng, khả năng sinh lệnh SIMD và hiệu năng của ứng dụng.
-- Giải thích ảnh hưởng của CPU, môi trường thực thi và trình biên dịch JIT.
-- Thiết kế vòng lặp không cố định số lane và xử lý đúng phần dữ liệu còn dư.
-- Phân biệt fallback của thư viện với lựa chọn thuật toán do ứng dụng quản lý.
-- Thu thập bằng chứng từ log biên dịch, mã máy và phép đo có kiểm soát.
+- Distinguish correctness, SIMD instruction generation, and application performance.
+- Explain the impact of CPU, execution environment, and the JIT compiler.
+- Design loops without hardcoding lane counts and safely handle trailing elements.
+- Distinguish library-level fallback from application-managed algorithmic selection.
+- Gather evidence from compilation logs, machine code, and controlled measurements.
 
-## 2. “Có hỗ trợ Vector API” gồm những câu hỏi nào?
+## 2. What Questions Are Involved in "Vector API Support"?
 
-SIMD, viết đầy đủ là *Single Instruction, Multiple Data*, cho phép một lệnh thực hiện cùng loại phép toán trên nhiều phần tử dữ liệu. Ví dụ, một vector gồm tám lane `float` có thể biểu diễn tám phép nhân độc lập. Các lane không phải tám luồng Java hay tám lõi CPU; Vector API cũng không tự chuyển phép tính sang GPU.
+SIMD, short for *Single Instruction, Multiple Data*, allows a single instruction to perform the same operation across multiple data elements. For example, a vector of eight `float` lanes can express eight independent multiplications. Lanes are not eight Java threads or eight CPU cores; nor does the Vector API automatically offload computation to a GPU.
 
-Để đánh giá một môi trường, nên tách bốn câu hỏi sau:
+To evaluate an environment, separate the following four questions:
 
-| Câu hỏi | Cần kiểm tra | Kết luận có thể rút ra |
+| Question | What to check | Conclusion you can draw |
 | --- | --- | --- |
-| Chương trình có nạp được API không? | Runtime có module `jdk.incubator.vector` và module được resolve | Có thể sử dụng các lớp của API |
-| Phép tính có đúng không? | Đầu vào, giới hạn mảng, kiểu phần tử, quy tắc số học | Thuật toán đáp ứng yêu cầu kết quả |
-| Kernel có được thực thi bằng SIMD không? | Phép toán, species, trình biên dịch, mã máy sinh ra | Có sử dụng lệnh vector tại đoạn mã quan tâm |
-| Ứng dụng có nhanh hơn không? | Benchmark đại diện và đo toàn luồng xử lý | Có lợi ích hiệu năng trong điều kiện đã đo |
+| Can the program load the API? | Runtime includes `jdk.incubator.vector` and the module is resolved | API classes can be used |
+| Is the computation correct? | Inputs, array bounds, element types, arithmetic rules | Algorithm satisfies output requirements |
+| Is the kernel executed with SIMD? | Operations, species, compiler, generated machine code | Vector instructions are used in the code section of interest |
+| Is the application faster? | Representative benchmarks and end-to-end measurement | Performance gain exists under measured conditions |
 
-**Kernel** ở đây là đoạn tính toán nhỏ được gọi nhiều lần, chẳng hạn biến đổi các phần tử trong một mảng.
+**Kernel** here refers to a small computational routine invoked repeatedly, such as transforming elements in an array.
 
-Ví dụ, một JVM có thể nạp Vector API và tính đúng toàn bộ kết quả nhưng sử dụng triển khai scalar cho một phép toán. Ngược lại, một kernel có thể chứa lệnh SIMD mà tổng thời gian xử lý request gần như không đổi nếu request chủ yếu chờ cơ sở dữ liệu.
+For example, a JVM can load the Vector API and compute all results accurately while using a scalar implementation for an operation. Conversely, a kernel might emit SIMD instructions while total request latency barely changes if the request spends most of its time waiting on a database.
 
-Thiết kế API cho phép thực thi đúng ngay cả khi nền tảng không có phần cứng SIMD chuyên dụng; không thể từ đó suy ra rằng nền tảng ấy sẽ có lợi ích hiệu năng. Nguồn: [Vector — phụ thuộc phần cứng](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html#hardware-platform-dependencies-and-limitations).
+The API is designed to execute correctly even when the platform lacks dedicated SIMD hardware; you cannot deduce from correctness alone that the platform will see performance gains. Source: [Vector — Hardware Platform Dependencies](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html#hardware-platform-dependencies-and-limitations).
 
-## 3. Đánh giá phần cứng và môi trường triển khai
+## 3. Evaluating Hardware and Deployment Environments
 
-### 3.1. Đánh giá theo tổ hợp, không chỉ theo tên CPU
+### 3.1. Evaluate the Combination, Not Just the CPU Name
 
-Đơn vị cần đánh giá là một tổ hợp:
+The unit to evaluate is a combination:
 
-`CPU + hệ điều hành hoặc máy ảo + bản JDK + cấu hình JVM + kiểu dữ liệu + phép toán + species`.
+`CPU + OS or VM + JDK build + JVM flags + data type + operation + species`.
 
-Các họ lệnh AVX trên x64 và NEON trên AArch64 là những ví dụ điển hình về phần cứng SIMD mà Vector API hướng tới. Tuy nhiên, việc tên CPU có một tính năng SIMD không chứng minh rằng mọi phép toán của API đều có ánh xạ phần cứng trực tiếp. Nguồn: [Mô tả module jdk.incubator.vector trong JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html).
+Instruction families such as AVX on x64 and NEON on AArch64 are typical examples of SIMD hardware targeted by the Vector API. However, having a SIMD feature in a CPU's name does not prove every API operation maps directly to hardware. Source: [jdk.incubator.vector module description in JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html).
 
-Khi lập hồ sơ triển khai, nên ghi lại:
+When documenting a deployment profile, record:
 
-| Thông tin | Lý do cần ghi |
+| Information | Reason to record |
 | --- | --- |
-| Model CPU và kiến trúc | Hai máy cùng kiến trúc có thể khác tính năng và đặc tính thực thi |
-| Hệ điều hành, hypervisor và môi trường container | Môi trường khách có thể được cung cấp tập tính năng CPU hoặc hạn mức tài nguyên khác |
-| Nhà cung cấp, phiên bản và build JDK | Cùng mã nguồn có thể được tối ưu khác nhau giữa các build |
-| Loại JVM và các cờ khởi chạy | Cờ giới hạn biên dịch hoặc thay đổi tính năng có thể ảnh hưởng kernel |
-| Số phần tử, kiểu dữ liệu và cách bố trí dữ liệu | Chi phí thực tế phụ thuộc lượng dữ liệu và cách truy cập |
-| Số luồng, giới hạn CPU và tải đồng thời | Kết quả khi chạy đơn lẻ có thể khác tải dịch vụ |
+| CPU model and architecture | Two machines of the same architecture can differ in features and execution behavior |
+| OS, hypervisor, and container environment | Guest environments may expose a different CPU feature set or resource limits |
+| JDK vendor, version, and build | Identical source code can optimize differently across builds |
+| JVM mode and startup flags | Flags restricting compilation or altering features can affect the kernel |
+| Element count, data type, and data layout | Actual cost depends on data volume and access patterns |
+| Thread count, CPU quotas, and concurrent load | Isolated run results can differ from service load |
 
-Đây là hồ sơ để tái lập phép đo. Nó không thay thế việc xem mã máy hoặc benchmark.
+This profile enables reproducible measurements. It does not replace inspecting machine code or running benchmarks.
 
-### 3.2. Chọn species phù hợp
+### 3.2. Choosing an Appropriate Species
 
-Một `VectorSpecies<Float>` mô tả kiểu phần tử và hình dạng vector. Cách bắt đầu thông dụng là:
+A `VectorSpecies<Float>` describes element type and vector shape. The common starting point is:
 
 ```java
 private static final VectorSpecies<Float> SPECIES =
         FloatVector.SPECIES_PREFERRED;
 ```
 
-`SPECIES_PREFERRED` biểu diễn lựa chọn ưu tiên của nền tảng. `VectorSpecies.ofPreferred` chọn hình dạng chung hỗ trợ các loại lane; API còn có khái niệm species lớn nhất cho một kiểu phần tử cụ thể. Vì vậy, “preferred” không đồng nghĩa với mọi hình dạng lớn hơn đều không tồn tại. Nguồn: [VectorSpecies.ofPreferred trong JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#ofPreferred(java.lang.Class)).
+`SPECIES_PREFERRED` represents the platform's preferred choice. `VectorSpecies.ofPreferred` selects a shared shape supporting the lane types; the API also defines the largest shape for a specific element type. Thus, "preferred" does not mean larger shapes do not exist. Source: [VectorSpecies.ofPreferred in JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#ofPreferred(java.lang.Class)).
 
-Với lane `float` có 32 bit, quan hệ kích thước là:
+With 32-bit `float` lanes, the size relationship is:
 
-| Kích thước logic của vector | Số lane `float` |
+| Logical vector size | Number of `float` lanes |
 | ---: | ---: |
-| 128 bit | 4 |
-| 256 bit | 8 |
-| 512 bit | 16 |
+| 128 bits | 4 |
+| 256 bits | 8 |
+| 512 bits | 16 |
 
-Bảng này chỉ thể hiện quan hệ giữa số bit và số lane. Nó không cho biết máy của bạn chọn kích thước nào hay tốc độ tăng bao nhiêu lần.
+This table shows only the relationship between bit width and lane count. It does not indicate which size your machine selects or how many times faster execution will be.
 
-Những hệ quả thực hành:
+Practical consequences:
 
-- Dùng `SPECIES.length()` làm bước nhảy của vòng lặp.
-- Dùng `SPECIES.loopBound(n)` xác định phần dữ liệu đủ một vector.
-- Không cố định bước nhảy là 8 hoặc 16 chỉ vì máy phát triển hiện tại trả về giá trị đó.
-- Giữ species ổn định trong kernel; `static final` giúp thể hiện rõ lựa chọn này.
+- Use `SPECIES.length()` as the loop step.
+- Use `SPECIES.loopBound(n)` to identify the full-vector data range.
+- Do not hardcode a stride of 8 or 16 just because your current development machine returns that value.
+- Keep the species constant within a kernel; `static final` makes that choice explicit.
 
-Không nên mặc định rằng chọn `SPECIES_512` trên máy chỉ tối ưu vector 256 bit sẽ tự được tách thành hai lệnh 256 bit. Phần ghi chú hiệu năng của API mô tả trường hợp hình dạng không phù hợp phải dùng triển khai scalar. Dùng preferred species là điểm xuất phát thích hợp cho mã nguồn cần chạy trên nhiều nền tảng. Nguồn: [Ghi chú hiệu năng của Vector API JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html#performance-notes).
+Do not assume that picking `SPECIES_512` on a machine optimized only for 256-bit vectors will automatically split into two 256-bit instructions. The API's performance notes describe cases where unsuitable shapes fall back to scalar execution. Using the preferred species is an appropriate starting point for code targeting multiple platforms. Source: [Vector API Performance Notes JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html#performance-notes).
 
-### 3.3. Thông tin species không phải bảng chứng nhận hiệu năng
+### 3.3. Species Metadata Is Not a Performance Certificate
 
-Những biểu thức sau hữu ích cho chẩn đoán:
+These diagnostic expressions are useful:
 
 ```java
 System.out.println("VM: " + System.getProperty("java.vm.name"));
@@ -101,59 +101,59 @@ System.out.println("Bits: " + SPECIES.vectorBitSize());
 System.out.println("Lanes: " + SPECIES.length());
 ```
 
-Nếu thấy `Lanes: 8`, bạn biết cách chia mảng cho species đó. Bạn chưa biết phép toán cụ thể có được intrinsic hóa, kernel đã đủ nóng hay truy cập bộ nhớ có đang chiếm phần lớn thời gian hay không.
+Seeing `Lanes: 8` tells you how arrays are partitioned for that species. It does not tell you whether a specific operation is intrinsified, whether the kernel is hot enough, or whether memory access dominates execution time.
 
-Tương tự, kiểm tra `os.arch` bằng chuỗi chỉ cho biết kiến trúc mà JVM báo cáo. Không nên dùng nó làm điều kiện duy nhất để quyết định chạy một kernel cần hiệu năng.
+Similarly, checking `os.arch` as a string only reveals the architecture reported by the JVM. It should not be used as the sole condition for deciding whether to run a performance-critical kernel.
 
-## 4. JIT chuyển phép tính vector thành mã máy như thế nào?
+## 4. How Does the JIT Turn Vector Computations into Machine Code?
 
-### 4.1. Vai trò của javac và JIT
+### 4.1. Roles of `javac` and the JIT
 
-`javac` biên dịch mã Java thành bytecode. Việc bạn viết `va.mul(scale).add(vb)` không có nghĩa file `.class` đã chứa lệnh AVX hay NEON cố định.
+`javac` compiles Java source code into bytecode. Writing `va.mul(scale).add(vb)` does not mean the `.class` file already contains fixed AVX or NEON instructions.
 
-Trong HotSpot thông thường, đoạn mã có thể đi qua thông dịch và các mức biên dịch có thu thập profile trước khi đạt mức tối ưu cao hơn. Cơ chế tiered compilation kết hợp giai đoạn khởi động với việc tối ưu những đoạn được thực thi nhiều. Nguồn: [HotSpot — Tiered Compilation](https://docs.oracle.com/en/java/javase/22/vm/java-hotspot-virtual-machine-performance-enhancements.html#GUID-95603844-3F33-444C-AF3E-22868D3C97F9).
+In standard HotSpot, code may pass through interpretation and profiling compilation tiers before reaching higher optimization levels. Tiered compilation combines fast startup with deep optimization of frequently executed code. Source: [HotSpot — Tiered Compilation](https://docs.oracle.com/en/java/javase/22/vm/java-hotspot-virtual-machine-performance-enhancements.html#GUID-95603844-3F33-444C-AF3E-22868D3C97F9).
 
-Đối với triển khai HotSpot trong JDK 22, phần xử lý intrinsic của Vector API nằm trong nhánh trình biên dịch tối ưu C2. Mã nguồn kiểm tra theo tổ hợp phép toán, số phần tử và kiểu lane trước khi tạo biểu diễn vector tương ứng. Đây là lý do cần xem xét kernel cụ thể thay vì một cờ “máy hỗ trợ vector” chung. Nguồn: [OpenJDK 22 — vectorIntrinsics.cpp](https://raw.githubusercontent.com/openjdk/jdk/jdk-22-ga/src/hotspot/share/opto/vectorIntrinsics.cpp).
+In the HotSpot implementation in JDK 22, Vector API intrinsics reside in the C2 optimizing compiler branch. The source checks the combination of operation, element count, and lane type before generating the corresponding vector representation. That is why you must examine specific kernels rather than relying on a single global "machine supports vectors" flag. Source: [OpenJDK 22 — vectorIntrinsics.cpp](https://raw.githubusercontent.com/openjdk/jdk/jdk-22-ga/src/hotspot/share/opto/vectorIntrinsics.cpp).
 
-Một cách hình dung quá trình là:
+One way to visualize the pipeline is:
 
 ```text
-Mã Java sử dụng Vector API
+Java code using Vector API
              |
              v
           Bytecode
              |
              v
-Thông dịch / mã biên dịch có profile
+Interpreter / profiled compiled code
              |
              v
-JIT tối ưu kernel khi đủ điều kiện
+JIT optimizes kernel when eligible
              |
-             +--> Ánh xạ phép toán phù hợp sang SIMD
+             +--> Maps supported operations to SIMD
              |
-             +--> Giữ hoặc sử dụng triển khai dự phòng
+             +--> Keeps or uses fallback implementation
 ```
 
-Đây là sơ đồ khái niệm. Không phải mọi method đều bắt buộc đi qua từng ô theo cùng một thứ tự; JVM có thể biên dịch lại hoặc tiếp tục thực thi một vòng lặp bằng mã đã tối ưu.
+This is a conceptual diagram. Not every method strictly passes through every box in the same sequence; the JVM can recompile or continue executing a loop in already-optimized code.
 
-### 4.2. Cold start và trạng thái đã ổn định
+### 4.2. Cold Start vs. Steady State
 
-Hai câu hỏi hiệu năng khác nhau là:
+Two different performance questions are:
 
-- **Cold start:** tác vụ hoàn thành trong bao lâu khi JVM vừa khởi động?
-- **Steady state:** kernel đạt tốc độ nào sau khi JVM đã thu thập profile và tối ưu?
+- **Cold start:** how quickly does a task finish right after the JVM starts?
+- **Steady state:** what speed does the kernel achieve after the JVM has gathered profiles and optimized it?
 
-Một công cụ chạy một lần trên vài kilobyte dữ liệu có thể kết thúc trước khi chi phí tối ưu được bù lại. Một dịch vụ xử lý hàng triệu mảng có thể hưởng lợi rõ hơn từ cùng kernel.
+A CLI tool running once over a few kilobytes of data may finish before optimization costs are amortized. A service processing millions of arrays may see clear benefits from the same kernel.
 
-Chạy một lần rồi đo bằng `System.nanoTime()` khó tách các chi phí như nạp lớp, khởi tạo, biên dịch và tính toán. Hãy lựa chọn phép đo theo đặc điểm sử dụng thực tế; warmup dài chỉ trả lời câu hỏi về steady state.
+Running once and timing with `System.nanoTime()` struggles to separate class loading, initialization, compilation, and computation costs. Choose measurements matching real usage patterns; long warmups only answer steady-state questions.
 
-Với HotSpot dùng C1/C2, cấu hình như `-Xint` hoặc `-XX:TieredStopAtLevel=1` làm thay đổi điều kiện đánh giá JIT tối ưu. Có thể dùng cấu hình riêng để khảo sát, nhưng kết quả của nó không đại diện cho dịch vụ chạy cấu hình mặc định.
+With HotSpot C1/C2, flags like `-Xint` or `-XX:TieredStopAtLevel=1` alter conditions for JIT optimization. You can use custom flags for investigation, yet their numbers do not represent a service running under default settings.
 
-### 4.3. Cấu trúc mã hỗ trợ JIT
+### 4.3. Code Structure That Helps the JIT
 
-Nên giữ vòng lặp tính toán ngắn, dùng kiểu vector cụ thể và đưa kiểm tra đầu vào ra ngoài vòng lặp. Đặt dữ liệu chính trong mảng primitive; giữ các giá trị vector trung gian trong biến cục bộ.
+Keep computation loops tight, use concrete vector types, and hoist input validation outside the loop. Store primary data in primitive arrays; keep intermediate vector values in local variables.
 
-Ví dụ:
+Example:
 
 ```java
 var input = FloatVector.fromArray(SPECIES, values, offset);
@@ -161,75 +161,75 @@ var result = input.mul(scale);
 result.intoArray(output, offset);
 ```
 
-Với chuỗi xử lý như vậy, JIT có cơ hội tối ưu các giá trị trung gian trong cùng kernel. Nếu đưa từng vector qua nhiều lớp trừu tượng, lưu vào `List<FloatVector>` hoặc giữ trong các trường đối tượng, cần đánh giá lại chi phí vật thể hóa và khả năng tối ưu. Ghi chú của API lưu ý rằng lưu vector trong field hoặc phần tử mảng có thể phát sinh rủi ro hiệu năng. Nguồn: [Ghi chú hiệu năng của Vector API JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html#performance-notes).
+With a chain like this, the JIT has an opportunity to optimize intermediate values within the kernel. If vectors are passed across many abstraction layers, stored in `List<FloatVector>`, or held in object fields, re-evaluate boxing/materialization overhead and optimization behavior. The API notes warn that storing vectors in fields or array elements can incur performance risks. Source: [Vector API Performance Notes JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html#performance-notes).
 
-Đây là định hướng để thiết kế kernel dễ đo và dễ quan sát. Nó không bảo đảm JIT sẽ loại bỏ mọi cấp phát trong mọi trường hợp.
+This is guidance for designing measurable, observable kernels. It does not guarantee the JIT will eliminate every allocation in every scenario.
 
-## 5. Ba loại đường thực thi dự phòng
+## 5. Three Kinds of Fallback Execution Paths
 
-### 5.1. Fallback của triển khai API
+### 5.1. API Implementation Fallback
 
-Khi một phép toán không được biên dịch thành lệnh vector, triển khai mặc định có thể thực hiện phép toán theo scalar. Cơ chế này nằm bên dưới lời gọi API, giúp duy trì khả năng thực thi của chương trình. Tài liệu package xác định có triển khai scalar mặc định cho từng phép toán. Nguồn: [Performance notes của Vector API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html#performance-notes).
+When an operation is not compiled into vector instructions, the default implementation can execute the operation in scalar code. This mechanism sits beneath the API call, preserving program execution. The package documentation states that default scalar implementations exist for every operation. Source: [Vector API Performance Notes](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html#performance-notes).
 
-Cần hiểu đúng phạm vi:
+Understand the exact scope:
 
-- Một kernel có nhiều phép toán có thể có những phần được tối ưu khác nhau.
-- Không phải một lời gọi API luôn tương ứng đúng một lệnh máy.
-- Fallback giữ ngữ nghĩa của phép toán theo hợp đồng API; nó không bảo đảm chi phí bằng một vòng lặp scalar tự viết.
-- Lỗi đầu vào như mảng không hợp lệ hoặc truy cập vượt giới hạn vẫn là lỗi cần sửa.
+- A kernel with multiple operations may have different parts optimized differently.
+- One API call does not always correspond to one machine instruction.
+- The fallback preserves operation semantics per the API contract; it does not guarantee identical cost to a hand-written scalar loop.
+- Input errors such as invalid arrays or out-of-bounds accesses remain bugs to fix.
 
-Một phép `mul` được tối ưu tốt không chứng minh một phép shuffle, chuyển kiểu hoặc hàm toán học khác cũng có cùng chất lượng ánh xạ.
+A well-optimized `mul` does not prove that a shuffle, conversion, or math function has the same mapping quality.
 
-### 5.2. Scalar tail của thuật toán
+### 5.2. Algorithmic Scalar Tail
 
-Giả sử một species có tám lane và mảng có 19 phần tử:
+Suppose a species has eight lanes and an array has 19 elements:
 
 ```text
-Chỉ số:        0 ... 7 | 8 ... 15 | 16 17 18
-Phần xử lý:    vector  | vector   | scalar tail
+Indices:        0 ... 7 | 8 ... 15 | 16 17 18
+Processing:     vector  | vector   | scalar tail
 ```
 
-Ba phần tử cuối không đủ một vector đầy. Xử lý chúng bằng scalar là quyết định của thuật toán, ngay cả khi máy hỗ trợ SIMD rất tốt. Đây không phải dấu hiệu phần cứng thất bại.
+The last three elements do not fill a full vector. Processing them with scalar code is an algorithmic design choice, even when hardware SIMD support is strong. It is not a sign of hardware failure.
 
-Một lựa chọn khác là dùng mask cho nhóm cuối. Khi đó, mask phải được áp dụng cho những thao tác đọc và ghi cần bảo vệ giới hạn; chỉ mask phép ghi không làm phép đọc vượt mảng trở nên hợp lệ.
+Another option is using a mask for the final chunk. In that case, the mask must be applied to the loads and stores requiring bounds protection; masking only the store does not make an out-of-bounds read valid.
 
-Không có quy tắc mọi nền tảng đều ưu tiên masked tail. Với kernel đơn giản, vòng chính không mask và scalar tail là cấu trúc dễ bắt đầu; sau đó so sánh với biến thể dùng mask nếu có nhu cầu. Tài liệu package minh họa cả hai cách và lưu ý chi phí khi dùng mask ở mọi vòng. Nguồn: [Ví dụ vòng lặp và phần tử đuôi trong Vector API JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
+There is no rule that every platform prefers a masked tail. For simple kernels, an unmasked main loop with a scalar tail is easy to start with; compare against a masked variant if needed. The package documentation illustrates both approaches and notes the cost of using masks in every iteration. Source: [Loops and Tail Elements in Vector API JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
 
-### 5.3. Fallback do ứng dụng lựa chọn
+### 5.3. Application-Selected Fallback
 
-Ứng dụng có thể giữ hai implementation và chọn trước khi vào vòng lặp:
+An application can maintain two implementations and select one before entering the loop:
 
-- Dùng scalar khi mảng nhỏ hơn ngưỡng đã đo.
-- Dùng vector khi workload và môi trường phù hợp.
-- Cho phép tắt nhánh vector bằng cấu hình vận hành khi cần điều tra hoặc rollback.
+- Use scalar when the array is smaller than a measured threshold.
+- Use vector when the workload and environment are suitable.
+- Allow disabling the vector branch via operational configuration for investigation or rollback.
 
-Ngưỡng này là **chính sách hiệu năng của ứng dụng**. Nó không phải phép phát hiện phần cứng và cũng không có giá trị cố định đúng cho mọi CPU.
+This threshold is an **application performance policy**. It is not hardware detection, and there is no fixed constant valid across all CPUs.
 
-Ví dụ, `minVectorLength = 256` chỉ có ý nghĩa khi phép đo trên workload đích hỗ trợ lựa chọn đó. Không nên sao chép con số từ một máy khác rồi xem là đặc tính của Vector API.
+For instance, `minVectorLength = 256` is meaningful only when measurements on the target workload support that choice. Do not copy a number from another machine and treat it as a property of the Vector API.
 
-### 5.4. Thiếu module không phải fallback số học
+### 5.4. Missing Module Is Not an Arithmetic Fallback
 
-Phải phân biệt việc không sinh được lệnh SIMD với việc runtime không có module `jdk.incubator.vector`.
+Distinguish failing to emit SIMD instructions from a runtime lacking the `jdk.incubator.vector` module.
 
-Nếu JVM không resolve được module được yêu cầu, chương trình có thể không khởi động được. Nếu một lớp tham chiếu trực tiếp các kiểu vector không nạp được, một nhánh `if` trong lớp đó không tự tạo ra module còn thiếu.
+If the JVM cannot resolve a required module, the program may fail to start. If a class directly references vector types that cannot be loaded, an `if` branch inside that class cannot materialize the missing module.
 
-Muốn cung cấp ứng dụng chạy cả trên runtime có và không có module vector, cần thiết kế phần scalar độc lập với các kiểu của Vector API và tách vector implementation thành thành phần tùy chọn. Việc lựa chọn thành phần phải xảy ra trước khi nạp lớp phụ thuộc vector. Đây là vấn đề đóng gói và nạp lớp, cần được thiết kế riêng với chính sách chọn kernel theo kích thước mảng.
+To ship an application that runs on runtimes both with and without the vector module, keep the scalar path independent of Vector API types and isolate the vector implementation as an optional component. Component selection must occur before loading vector-dependent classes. This is a packaging and class-loading concern, separate from choosing a kernel by array size.
 
-## 6. Ví dụ hoàn chỉnh: biến đổi hai mảng float
+## 6. Complete Example: Transforming Two `float` Arrays
 
-Xét phép tính độc lập theo phần tử:
+Consider the element-wise computation:
 
 ```text
 out[i] = a[i] * scale + b[i]
 ```
 
-Ví dụ dưới đây có ba đường gọi:
+The example below provides three entry points:
 
-1. `affineScalar`: implementation tham chiếu bằng vòng lặp thông thường.
-2. `affineVector`: vòng chính dùng Vector API, phần đuôi dùng scalar.
-3. `affine`: lựa chọn theo cấu hình và ngưỡng do người gọi truyền vào.
+1. `affineScalar`: reference implementation using a standard loop.
+2. `affineVector`: main loop using Vector API, scalar tail.
+3. `affine`: dispatches based on configuration and caller-supplied threshold.
 
-Lưu ví dụ học tập với tên `VectorReadinessDemo.java`:
+Save the learning example as `VectorReadinessDemo.java`:
 
 ```java
 package demo;
@@ -328,7 +328,7 @@ public final class VectorReadinessDemo {
             throw new AssertionError("Vector result differs from scalar");
         }
 
-        // Ngưỡng 0 để minh họa chọn nhánh, không phải khuyến nghị tuning.
+        // Threshold 0 illustrates branch selection, not a tuning recommendation.
         affine(a, b, actual, scale, true, 0);
         if (!Arrays.equals(expected, actual)) {
             throw new AssertionError("Selected vector result differs");
@@ -346,58 +346,58 @@ public final class VectorReadinessDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK đang đánh giá:
+Compile and run with the JDK being evaluated:
 
 ```powershell
 javac --add-modules jdk.incubator.vector -d out VectorReadinessDemo.java
 java --add-modules jdk.incubator.vector -cp out demo.VectorReadinessDemo
 ```
 
-Các lệnh này dành cho người học chạy ví dụ trong thư mục thực hành. Chỉ riêng việc sử dụng Vector API incubator không yêu cầu `--enable-preview`; cờ quan trọng ở đây là `--add-modules`. Nếu chương trình có thêm tính năng preview khác thì phải cấu hình theo tính năng đó.
+These commands are for running the example in a practice directory. Using the incubating Vector API alone does not require `--enable-preview`; the key flag here is `--add-modules`. If the program uses other preview features, configure them accordingly.
 
-Với ứng dụng dùng Java Module System, khai báo phụ thuộc tương ứng trong module descriptor:
+For applications using the Java Module System, declare the corresponding dependency in the module descriptor:
 
 ```java
 requires jdk.incubator.vector;
 ```
 
-### 6.1. Những điểm cần đọc từ ví dụ
+### 6.1. Key Takeaways from the Example
 
-`loopBound` chia phạm vi thành phần đầy vector và phần còn dư. Mã không giả định số lane cố định. Với mảng rỗng, hai vòng lặp đều không thực hiện lần nào; với mảng ngắn hơn một vector, toàn bộ công việc nằm ở scalar tail.
+`loopBound` partitions the range into full-vector chunks and remaining elements. The code assumes no fixed lane count. For an empty array, neither loop executes; for an array shorter than one vector, all work falls in the scalar tail.
 
-Ví dụ cố ý tạo số phần tử bằng `3 * số lane + 1` để có dữ liệu đuôi. Kích thước nhỏ này phù hợp minh họa kết quả, không thích hợp để kết luận về tốc độ.
+The example deliberately uses `3 * lanes + 1` elements to exercise tail data. This small size demonstrates correctness; it is not suitable for drawing speed conclusions.
 
-Biến `vectorEnabled` thể hiện một lựa chọn vận hành. Dù truyền `false`, lớp ví dụ vẫn phụ thuộc vào Vector API do có field `SPECIES`; nó không phải implementation cho runtime thiếu module.
+`vectorEnabled` illustrates an operational toggle. Even when `false` is passed, the example class still depends on the Vector API via the `SPECIES` field; it is not an implementation for runtimes lacking the module.
 
-Phép so sánh bằng `Arrays.equals` chỉ xác nhận ví dụ hữu hạn cụ thể. Nó không chứng minh tất cả đầu vào của một thuật toán số đều cho kết quả giống nhau.
+Checking with `Arrays.equals` verifies only these specific finite examples. It does not prove every input of a numeric algorithm yields bit-identical results.
 
-### 6.2. Giữ rõ hợp đồng số học
+### 6.2. Keep the Arithmetic Contract Explicit
 
-Ví dụ dùng `mul(...).add(...)` để phản ánh phép nhân rồi phép cộng của implementation scalar. Không tùy tiện thay bằng `fma` nếu yêu cầu là giữ cách làm tròn của hai phép toán riêng.
+The example uses `mul(...).add(...)` to mirror the multiply-then-add sequence of the scalar implementation. Do not arbitrarily substitute `fma` if the requirement is preserving the rounding of two separate operations.
 
-Với thuật toán khác, trước khi so sánh hiệu năng cần xác định:
+For other algorithms, before comparing performance, determine:
 
-- Kết quả phải giống từng bit hay chỉ cần sai số trong một giới hạn?
-- Có cần xử lý riêng `NaN`, vô cực và số không có dấu không?
-- Có phép reduction làm thay đổi cách nhóm phép cộng hay không?
+- Must results match bit-for-bit or stay within an error tolerance?
+- Is special handling needed for `NaN`, infinities, and signed zeros?
+- Is there a reduction that changes addition grouping?
 
-Ví dụ, cộng dồn nhiều phần tử theo nhóm vector có thể có thứ tự kết hợp khác vòng lặp scalar. Khi đề bài cho phép sai số, cần mô tả rõ tiêu chí chấp nhận; khi đề bài yêu cầu chính xác từng bit, tiêu chí đó ràng buộc cách chọn thuật toán.
+For instance, accumulating across vector lanes can have a different association order from a scalar loop. When tolerance is allowed, state the acceptance criteria explicitly; when bit-exactness is required, that requirement constrains algorithm selection.
 
-## 7. Đo hiệu năng bằng JMH
+## 7. Measuring Performance with JMH
 
-### 7.1. So sánh trên cùng một công việc
+### 7.1. Comparing Equal Workloads
 
-Baseline “scalar” trong mã Java chỉ có nghĩa là không viết Vector API trực tiếp. JIT vẫn có thể tự vector hóa một vòng lặp phù hợp. Vì vậy, câu hỏi thực tế là:
+A "scalar" baseline in Java code merely means not writing the Vector API directly. The JIT can still auto-vectorize a suitable loop. Therefore, the practical question is:
 
-> Viết Vector API trực tiếp có cải thiện kết quả so với implementation thông thường dưới cùng JVM và cùng cấu hình triển khai không?
+> Does writing the Vector API explicitly improve results over the ordinary implementation on the same JVM and deployment configuration?
 
-Không nên tắt tối ưu của baseline rồi dùng kết quả đó để khẳng định lợi ích vận hành.
+Do not disable baseline optimizations and use those numbers to claim operational gains.
 
-Để phép đo hữu ích, hãy dùng dữ liệu từ state của benchmark, có warmup, có nhiều tiến trình JVM độc lập và bảo đảm đầu ra được quan sát. Các mẫu chính thức của JMH giải thích nguy cơ loại bỏ công việc không dùng kết quả, constant folding và ảnh hưởng profile khi nhiều benchmark chạy chung một JVM. Nguồn: [JMH — DeadCode](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java), [JMH — ConstantFold](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_10_ConstantFold.java), [JMH — Forking](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java).
+To make measurements meaningful, draw data from benchmark state, include warmup, run multiple independent JVM forks, and ensure outputs are observed. Official JMH samples explain the hazards of dead-code elimination, constant folding, and profile pollution across benchmarks sharing a JVM. Sources: [JMH — DeadCode](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java), [JMH — ConstantFold](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_10_ConstantFold.java), [JMH — Forking](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java).
 
-### 7.2. Benchmark minh họa
+### 7.2. Illustrative Benchmark
 
-Trong một project JMH đã cấu hình `jmh-core` và annotation processor `jmh-generator-annprocess`, thêm lớp dưới đây. Project cần có lớp `demo.VectorReadinessDemo` ở phần trước và bật module vector khi biên dịch.
+In a JMH project configured with `jmh-core` and the `jmh-generator-annprocess` annotation processor, add the class below. The project needs `demo.VectorReadinessDemo` from the previous section and the vector module enabled at compile time.
 
 ```java
 package bench;
@@ -453,167 +453,167 @@ public class VectorKernelBenchmark {
 }
 ```
 
-Đầu ra là mảng nằm trong benchmark state và được truyền cho `Blackhole`. Phần cấp phát, sinh dữ liệu nằm ngoài vùng đo. Việc kiểm tra kết quả nên thực hiện riêng trước khi đo, không đặt phép so sánh toàn bộ mảng trong mỗi lần gọi benchmark.
+The output array resides in benchmark state and is passed to `Blackhole`. Allocation and data generation sit outside the measured path. Output verification should be performed separately beforehand, not by comparing entire arrays inside every benchmark invocation.
 
-Các giá trị 15, 16 và 17 chỉ là bộ dữ liệu minh họa. Trên máy đích, bổ sung các độ dài `L - 1`, `L`, `L + 1`, `3L + 1` với `L = SPECIES.length()`, cùng kích thước thực tế của ứng dụng.
+The sizes 15, 16, and 17 are merely an illustrative dataset. On the target machine, include lengths `L - 1`, `L`, `L + 1`, `3L + 1` with `L = SPECIES.length()`, along with actual application sizes.
 
-Nếu project đóng gói benchmark thành `target/benchmarks.jar`, có thể chạy:
+If the project packages the benchmark into `target/benchmarks.jar`, run:
 
 ```powershell
 java --add-modules jdk.incubator.vector -jar target/benchmarks.jar "bench.VectorKernelBenchmark.*"
 ```
 
-`@Fork` truyền module vào các JVM con dùng để đo. Không chỉ cấu hình JVM khởi chạy bên ngoài rồi bỏ quên các tiến trình fork.
+`@Fork` passes the module to the child measurement JVMs. Do not configure only the outer launcher JVM and forget the forked processes.
 
-Benchmark trên gọi một kernel xử lý cả mảng. Số `ns/op` là thời gian một lần xử lý mảng, không phải một phần tử. Muốn quy đổi về thời gian mỗi phần tử, chia cho `size` tương ứng.
+This benchmark invokes a kernel over the whole array. The `ns/op` figure is the time per full-array invocation, not per element. To convert to time per element, divide by the corresponding `size`.
 
-Không cần thêm vòng lặp gọi kernel hàng nghìn lần bên trong method benchmark chỉ để làm con số nhỏ hơn. JMH đã quản lý quá trình lặp; vòng lặp tự thêm có thể thay đổi cách JIT tối ưu công việc. Nguồn: [JMH — Loops](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_11_Loops.java).
+Do not wrap the kernel in thousands of inner loop iterations inside the benchmark method just to shrink numbers. JMH already manages invocation loops; manual loops can alter how the JIT optimizes the work. Source: [JMH — Loops](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_11_Loops.java).
 
-### 7.3. Ma trận đo nên bao phủ gì?
+### 7.3. What Should the Measurement Matrix Cover?
 
-| Chiều đánh giá | Các trường hợp cần xem xét |
+| Evaluation dimension | Cases to consider |
 | --- | --- |
-| Kích thước | Mảng nhỏ, sát biên số lane, kích thước thường gặp, mảng lớn |
-| Giai đoạn thực thi | JVM mới khởi động và trạng thái đã warmup |
-| Môi trường | Các nhóm CPU và JDK thực sự dùng khi triển khai |
-| Số luồng | Một luồng và tải đồng thời đại diện |
-| Bộ nhớ | Lặp lại cùng dữ liệu và xử lý nhiều vùng dữ liệu khác nhau |
-| Implementation | Vòng lặp thông thường, vector, chính sách chọn nhánh nếu có |
-| Độ ổn định | Nhiều fork, độ phân tán và sai số của kết quả |
+| Size | Small arrays, lane-count boundaries, common sizes, large arrays |
+| Execution phase | Newly started JVM vs. warmed-up steady state |
+| Environment | CPU classes and JDKs actually used in deployment |
+| Thread count | Single thread and representative concurrent load |
+| Memory | Reusing the same data vs. processing many distinct memory regions |
+| Implementation | Standard loop, vector version, dispatch policy if any |
+| Stability | Multiple forks, variance, and error bounds of results |
 
-Lặp lại cùng một mảng có thể phản ánh trạng thái dữ liệu nằm trong cache. Workload sản xuất đọc những mảng mới liên tục có thể khác đáng kể; cần thiết kế thêm phép đo phù hợp thay vì suy rộng từ một trường hợp.
+Reusing the exact same array may reflect cache-resident data. Production workloads streaming new arrays continuously can behave substantially differently; design corresponding measurements rather than extrapolating from a single case.
 
-Với benchmark throughput, xem xét số lần xử lý mỗi giây. Với latency, so sánh thời gian và phân bố phù hợp. Không dùng hai metric khác nhau để tính một tỷ lệ speedup.
+For throughput benchmarks, inspect operations per second. For latency, compare durations and appropriate distributions. Never mix two different metrics to compute a speedup ratio.
 
-## 8. Thu thập bằng chứng về JIT và mã máy
+## 8. Gathering Evidence on JIT and Machine Code
 
-### 8.1. Log biên dịch là bước quan sát ban đầu
+### 8.1. Compilation Logs Are the Initial Observation Step
 
-Có thể chạy một phiên chẩn đoán riêng của benchmark và truyền cờ vào các JVM đo:
+You can run a separate diagnostic pass of the benchmark and pass flags to the measurement JVMs:
 
 ```powershell
 java --add-modules jdk.incubator.vector -jar target/benchmarks.jar "bench.VectorKernelBenchmark.vector" -p size=1048576 -jvmArgsAppend "--add-modules=jdk.incubator.vector -XX:+UnlockDiagnosticVMOptions -XX:+PrintCompilation -XX:+PrintInlining"
 ```
 
-Trong HotSpot:
+In HotSpot:
 
-- `PrintCompilation` hiển thị hoạt động biên dịch method.
-- `PrintInlining` cung cấp quyết định inline.
-- `UnlockDiagnosticVMOptions` mở các tùy chọn chẩn đoán yêu cầu nó.
+- `PrintCompilation` prints method compilation activity.
+- `PrintInlining` reports inlining decisions.
+- `UnlockDiagnosticVMOptions` enables diagnostic options that require it.
 
-Các tùy chọn được mô tả trong [Tài liệu lệnh java của JDK 22](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html).
+These options are described in the [JDK 22 `java` command documentation](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html).
 
-Hãy tìm kernel hoặc method của benchmark chứa kernel sau khi inline. Khi dùng HotSpot C1/C2 với tiered compilation, mức 4 là dấu hiệu về biên dịch tối ưu C2; tuy nhiên, thấy method được biên dịch chưa đủ kết luận vòng lặp đã dùng SIMD.
+Look for the kernel or the benchmark method containing the kernel after inlining. When using HotSpot C1/C2 with tiered compilation, tier 4 indicates C2 optimizing compilation; however, seeing a method compiled is not sufficient proof that the loop used SIMD.
 
-Các log này giúp định hướng điều tra. Chạy phép đo hiệu năng cuối cùng riêng với cấu hình log phù hợp để chi phí ghi log không lẫn vào kết quả.
+These logs guide investigation. Run final performance measurements separately with clean logging settings so log-printing overhead does not taint results.
 
-### 8.2. Mã máy cho biết vòng lặp thực sự làm gì
+### 8.2. Machine Code Shows What the Loop Actually Does
 
-Muốn quan sát sâu hơn, có thể yêu cầu HotSpot in mã máy của method quan tâm, ví dụ:
+To inspect further, ask HotSpot to print assembly for the method of interest, for example:
 
 ```text
 -XX:+UnlockDiagnosticVMOptions
 -XX:CompileCommand=print,demo.VectorReadinessDemo::affineVector
 ```
 
-Khi dùng JMH, truyền các cờ ấy cho JVM fork như ở ví dụ trên. Việc in assembly dễ đọc cần disassembler phù hợp với JVM và kiến trúc, thường là thư viện `hsdis`; trên Windows x64, tài liệu nêu tên `hsdis-amd64.dll`. Nguồn: [java — PrintAssembly và CompileCommand](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html).
+When using JMH, pass these flags to the forked JVMs as shown above. Printing readable assembly requires a disassembler compatible with the JVM and architecture, usually the `hsdis` library; on Windows x64, the documentation names `hsdis-amd64.dll`. Source: [java — PrintAssembly and CompileCommand](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html).
 
-Nếu kernel bị inline, mã tối ưu có thể nằm trong method gọi nó. Vì vậy, không tìm thấy một bản biên dịch độc lập của `affineVector` chưa có nghĩa kernel không được tối ưu.
+If the kernel is inlined, the optimized code may reside inside its caller. Therefore, not seeing a standalone compilation of `affineVector` does not mean the kernel was unoptimized.
 
-Khi đọc mã máy, cần xem vòng lặp đang xử lý mấy phần tử mỗi bước, lệnh nạp/ghi, phép nhân/cộng vector và đường đi của phần đuôi. Một vài lệnh SIMD ở đoạn khởi tạo hoặc sao chép không chứng minh toàn bộ vòng tính toán đã được vector hóa.
+When reading machine code, inspect how many elements the loop processes per step, vector load/store instructions, vector multiply/add instructions, and the tail path. A few SIMD instructions in setup or copying do not prove the main computation loop was vectorized.
 
-Không dùng `javap -c` để chứng minh có AVX hoặc NEON: công cụ đó hiển thị bytecode, còn mã máy của JIT được sinh trong quá trình chạy.
+Do not use `javap -c` to prove AVX or NEON usage: that tool displays bytecode, whereas JIT machine code is generated at runtime.
 
-### 8.3. Mức độ mạnh của bằng chứng
+### 8.3. Strength of Evidence
 
-| Bằng chứng | Có thể xác nhận | Chưa thể xác nhận |
+| Evidence | What it confirms | What it does not yet confirm |
 | --- | --- | --- |
-| Chương trình nạp và chạy | Module, lớp và các đầu vào đã dùng hoạt động | Có SIMD hay có lợi ích tốc độ |
-| Kết quả khớp baseline | Những ca đã kiểm tra đáp ứng tiêu chí | Toàn bộ miền đầu vào đều đúng |
-| Species có nhiều lane | Cấu hình chia dữ liệu của vector | Mọi operator dùng lệnh phần cứng |
-| Log JIT có kernel hoặc caller | Đoạn mã đã được biên dịch | Vòng lặp chính có SIMD tối ưu |
-| Assembly có vòng lặp SIMD | Lệnh vector hiện diện ở kernel quan tâm | Ứng dụng sẽ nhanh hơn bao nhiêu |
-| Benchmark đại diện | Lợi ích và độ ổn định trong điều kiện đo | Mọi máy và mọi tải đều có cùng kết quả |
+| Program loads and runs | Module, classes, and tested inputs work | Whether SIMD was used or speed improved |
+| Output matches baseline | Tested cases satisfy criteria | Correctness across the entire input domain |
+| Species has multiple lanes | Vector data-partitioning configuration | Whether every operator uses hardware instructions |
+| JIT log includes kernel or caller | Code section was compiled | Whether the main loop has optimal SIMD |
+| Assembly shows SIMD loop | Vector instructions present in target kernel | How much faster the application will be |
+| Representative benchmark | Gains and stability under measured conditions | Identical results on all machines and loads |
 
-## 9. Khi đã có SIMD nhưng hiệu năng vẫn thấp
+## 9. When SIMD Is Emitted Yet Performance Remains Low
 
-### 9.1. Kernel có thể bị giới hạn bởi bộ nhớ
+### 9.1. The Kernel May Be Memory-Bound
 
-Với phép `out[i] = a[i] * scale + b[i]`, mỗi phần tử cần đọc hai giá trị `float` và ghi một giá trị `float`. Đó là tối thiểu **12 byte dữ liệu logic** cho một phép nhân và một phép cộng, chưa tính các chi tiết lưu lượng cache và bộ nhớ.
+For `out[i] = a[i] * scale + b[i]`, each element requires reading two `float` values and writing one `float` value. That is at least **12 bytes of logical data** per single multiplication and single addition, before accounting for cache and memory-bus traffic.
 
-Suy ra từ chính cấu trúc phép tính: nếu kernel đã bị giới hạn bởi tốc độ cung cấp dữ liệu, giảm số lệnh số học không bảo đảm thời gian giảm tương ứng.
+From the computation's own structure: if a kernel is already limited by data delivery speed, reducing arithmetic instructions does not guarantee proportional runtime reduction.
 
-Các hướng thử nghiệm hợp lý là xử lý nhiều bước liên tiếp trong cùng lượt duyệt, tránh mảng trung gian không cần thiết và bố trí dữ liệu để truy cập thuận lợi. Chỉ áp dụng khi vẫn giữ hợp đồng thuật toán và phép đo cho thấy có lợi.
+Reasonable experiments include fusing consecutive steps into a single pass, avoiding unnecessary intermediate arrays, and organizing data for favorable access patterns. Apply these only when preserving the algorithm contract and when measurements confirm a gain.
 
-### 9.2. Số lane không bằng hệ số tăng tốc
+### 9.2. Lane Count Does Not Equal Speedup Factor
 
-Giả sử một kernel chiếm 20% thời gian của request và phần kernel đó được tăng tốc gấp bốn lần. Nếu các phần còn lại giữ nguyên, tỷ lệ thời gian mới là:
+Suppose a kernel accounts for 20% of request time and that kernel speeds up fourfold. If everything else remains unchanged, the new time ratio is:
 
 ```text
-0,80 + 0,20 / 4 = 0,85
+0.80 + 0.20 / 4 = 0.85
 ```
 
-Hệ số tăng tốc toàn request chỉ khoảng:
+The whole-request speedup factor is only about:
 
 ```text
-1 / 0,85 ≈ 1,18 lần
+1 / 0.85 ≈ 1.18x
 ```
 
-Đây là ví dụ tính toán, không phải số đo của Vector API. Nó cho thấy cần xác định phần việc có thể cải thiện trước khi đầu tư tối ưu kernel.
+This is a back-of-the-envelope illustration, not a Vector API measurement. It highlights the need to quantify the improvable share of work before investing in kernel optimization.
 
-### 9.3. Bảng định hướng điều tra
+### 9.3. Investigation Guide
 
-| Hiện tượng | Giả thuyết cần xem xét | Bước tiếp theo |
+| Symptom | Hypothesis to check | Next step |
 | --- | --- | --- |
-| Chậm trong lần chạy đầu | Nạp lớp, khởi tạo hoặc JIT chiếm tỷ trọng lớn | Tách phép đo cold start và steady state |
-| Mảng nhỏ chậm hơn baseline | Chi phí cố định và phần đuôi lớn so với công việc | Đo ngưỡng chọn nhánh scalar |
-| Chỉ một nhóm CPU chậm | Khác build JDK, feature khả dụng hoặc đặc tính CPU | Ghi lại môi trường và xem mã máy trên nhóm đó |
-| Một operator làm giảm tốc rõ | Ánh xạ không thuận lợi hoặc fallback của operator đó | Đo kernel nhỏ hơn chứa phần cần khảo sát |
-| Có SIMD nhưng ít tăng tốc | Bộ nhớ hoặc phần khác của ứng dụng chiếm ưu thế | Xem profile toàn luồng xử lý |
-| Độ phân tán giữa các fork lớn | Tải hệ thống hoặc điều kiện tài nguyên biến động | Kiểm soát môi trường rồi đo lại |
-| Kết quả vector khác scalar | Thay đổi thứ tự số học, FMA hoặc lỗi phạm vi | Xác định hợp đồng kết quả trước khi tuning |
-| Không tìm thấy module | Runtime hoặc cấu hình resolve module chưa phù hợp | Kiểm tra đóng gói và lệnh khởi chạy |
+| Slow on initial run | Class loading, initialization, or JIT dominates | Separate cold-start and steady-state measurements |
+| Small arrays slower than baseline | Fixed overhead and tail are large relative to work | Measure threshold for scalar branch selection |
+| Slow on only one CPU group | Different JDK build, available features, or CPU behavior | Record environment and inspect assembly on that group |
+| One operator sharply slows down execution | Unfavorable mapping or fallback for that operator | Benchmark a smaller kernel isolating the suspect operation |
+| SIMD emitted yet little speedup | Memory or other application components dominate | Profile the end-to-end processing flow |
+| High variance across forks | System load or fluctuating resource conditions | Stabilize the environment and re-measure |
+| Vector output differs from scalar | Arithmetic reordering, FMA, or bounds error | Clarify result contract before tuning |
+| Module not found | Runtime or module-resolution configuration mismatch | Inspect packaging and launch commands |
 
-Các hàng là giả thuyết để kiểm tra, không phải chẩn đoán chắc chắn từ một triệu chứng duy nhất.
+Rows represent hypotheses to test, not definitive diagnoses from a single symptom.
 
-## 10. Quy trình đưa kernel vào ứng dụng
+## 10. Workflow for Adopting a Kernel in an Application
 
-Một quy trình thực hành có thể đi theo thứ tự:
+A practical workflow can follow this order:
 
-1. **Định nghĩa kết quả đúng.** Mô tả đầu vào, số học, sai số và quyền ghi dữ liệu.
-2. **Giữ baseline rõ ràng.** Có implementation thông thường để đối chiếu kết quả và hiệu năng.
-3. **Viết kernel thích nghi số lane.** Dùng preferred species, vòng chính rõ ràng và phần đuôi an toàn.
-4. **Đánh giá trên môi trường đích.** Ghi build JDK, CPU, cờ JVM và dữ liệu đại diện.
-5. **Đo riêng và đo toàn luồng.** Xác nhận lợi ích của kernel có chuyển thành lợi ích cho ứng dụng.
-6. **Chọn chính sách vận hành.** Chỉ thêm ngưỡng hoặc công tắc chọn scalar khi có nhu cầu và bằng chứng phù hợp.
-7. **Đánh giá lại khi môi trường thay đổi.** Thay JDK, CPU hoặc phân bố kích thước dữ liệu có thể thay đổi lựa chọn tốt nhất.
+1. **Define correctness.** Specify inputs, arithmetic, error tolerances, and write permissions.
+2. **Maintain a clear baseline.** Keep a standard implementation to verify results and compare performance.
+3. **Write a lane-count-adaptive kernel.** Use preferred species, a clean main loop, and a safe tail.
+4. **Evaluate on target environments.** Record JDK build, CPU, JVM flags, and representative data.
+5. **Measure in isolation and end-to-end.** Confirm kernel gains translate into application gains.
+6. **Choose an operational policy.** Add size thresholds or scalar toggles only when warranted by data.
+7. **Re-evaluate when environments change.** Changing JDKs, CPUs, or data-size distributions can shift the best choice.
 
-Ví dụ, một dịch vụ xử lý hàng loạt số liệu có hai nhóm máy triển khai. Nếu kernel chỉ cải thiện rõ trên một nhóm, chính sách có thể cấu hình theo nhóm đã đo, thay vì tự suy đoán từ tên kiến trúc. Khi đổi JDK, cần xem lại cả kết quả đúng lẫn hiệu năng trên các nhóm đó.
+For example, a batch-processing service runs across two server classes. If the kernel clearly improves only one class, policy can be configured per measured class instead of guessing from architecture names. When upgrading JDKs, re-verify both correctness and performance across those classes.
 
-## 11. Những ngộ nhận cần tránh
+## 11. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Vector API được giới thiệu lần đầu ở Java 22 | Java 22 cung cấp vòng incubator thứ bảy |
-| CPU có AVX là mọi phép toán đều nhanh | Cần đánh giá kiểu lane, operator, species và JIT |
-| Preferred species là điểm hiệu năng tối ưu cho mọi thuật toán | Đây là lựa chọn nền tảng hữu ích để bắt đầu; workload vẫn cần đo |
-| Vector 512 bit luôn tốt hơn vector 256 bit | Lợi ích phụ thuộc môi trường, kernel và nút thắt |
-| Số lane bằng hệ số tăng tốc | Chi phí bộ nhớ, phần đuôi và phần việc khác vẫn tồn tại |
-| Scalar tail cho thấy máy không hỗ trợ SIMD | Đó là cách xử lý số phần tử không đủ một vector |
-| Tắt nhánh vector giúp chạy được khi thiếu module | Cần giải quyết phụ thuộc module và nạp lớp riêng |
-| Một lần chạy ra kết quả đúng chứng minh có SIMD | Cần thêm bằng chứng từ JIT hoặc mã máy |
-| Baseline viết bằng vòng for chắc chắn chỉ dùng scalar | JIT có thể tự vector hóa vòng lặp đó |
-| Incubator đồng nghĩa kiến thức đã lỗi thời | Cần phân biệt trạng thái ổn định của API với giá trị của kỹ thuật |
+| Vector API was first introduced in Java 22 | Java 22 provides the seventh incubator round |
+| A CPU with AVX makes every operation fast | Evaluate lane type, operator, species, and JIT together |
+| Preferred species is optimal for every algorithm | It is a useful platform-adaptive starting point; workloads still need measurement |
+| 512-bit vectors are always better than 256-bit vectors | Benefit depends on environment, kernel, and bottlenecks |
+| Lane count equals speedup multiplier | Memory costs, tails, and non-vector work still exist |
+| A scalar tail shows the machine lacks SIMD support | It is simply how elements fewer than a full vector are handled |
+| Disabling the vector branch lets code run without the module | Module dependency and class loading must be isolated separately |
+| One correct run proves SIMD execution | Requires evidence from JIT logs or machine code |
+| A `for`-loop baseline is guaranteed to be scalar-only | The JIT can auto-vectorize such loops |
+| Incubator means the knowledge is obsolete | Distinguish API stability status from the value of the technique |
 
-## 12. Thực hành củng cố
+## 12. Consolidation Practice
 
-Dùng ví dụ trong bài để thực hiện các hoạt động sau trong môi trường học tập:
+Use the lesson's examples to carry out the following activities in a learning environment:
 
-1. Ghi lại build JDK, VM, kiến trúc, số bit và số lane của preferred species.
-2. Thử mảng rỗng, mảng ngắn hơn một vector, mảng vừa đủ một vector và mảng có phần đuôi; xác định mỗi vòng lặp xử lý bao nhiêu phần tử.
-3. So sánh scalar với vector bằng JMH trên kích thước thường gặp của một ứng dụng cụ thể.
-4. Thu thập log biên dịch và, khi có công cụ phù hợp, xem vòng lặp trong mã máy.
-5. Giải thích kết quả theo ba lớp: tính đúng, lệnh thực thi và hiệu năng.
-6. Đề xuất giữ một implementation hay cần chính sách chọn nhánh; dùng số đo của chính môi trường đó để lập luận.
+1. Record the JDK build, VM, architecture, bit width, and lane count of the preferred species.
+2. Test empty arrays, arrays shorter than one vector, exact single-vector arrays, and arrays with tails; determine how many elements each loop processes.
+3. Compare scalar against vector using JMH at sizes typical for a specific application.
+4. Collect compilation logs and, when appropriate tools are available, inspect the loop in machine code.
+5. Explain results across three layers: correctness, executed instructions, and performance.
+6. Recommend either keeping a single implementation or adding a branch-selection policy, backing the argument with measurements from that environment.
 
-Đầu ra hữu ích của bài thực hành là một bảng môi trường và kết quả đo, kèm kết luận có giới hạn rõ ràng, chẳng hạn: “Với build JDK này, trên nhóm CPU này và mảng kích thước này, kernel vector cải thiện thời gian trung bình ở steady state; mảng nhỏ tiếp tục dùng baseline theo ngưỡng đã đo.”
+A useful outcome of this exercise is an environment-and-measurement table accompanied by a clearly scoped conclusion, such as: "On this JDK build, this CPU class, and these array sizes, the vector kernel improves steady-state mean time; small arrays continue using the baseline per the measured threshold."

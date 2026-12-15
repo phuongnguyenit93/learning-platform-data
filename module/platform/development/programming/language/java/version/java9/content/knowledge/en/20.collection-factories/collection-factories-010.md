@@ -1,20 +1,20 @@
-# Kiểm tra tính bất biến của cả đồ thị dữ liệu
+# Verifying Immutability Across the Entire Object Graph
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt một collection không cho sửa với một đồ thị đối tượng thực sự bất biến.
-- Giải thích vì sao \`List.of\`, \`Set.of\`, \`Map.of\` và wrapper không sửa được không tự động làm bất biến các phần tử bên trong.
-- Phân biệt unmodifiable view với defensive snapshot.
-- Thiết kế các object lồng nhau sao cho mọi trạng thái có thể truy cập đều không bị thay đổi từ bên ngoài.
-- Kiểm tra tính bất biến bằng các phép thử ở cả container, collection lồng nhau và object được tham chiếu.
+- Distinguish an unmodifiable collection from a truly immutable object graph.
+- Explain why `List.of`, `Set.of`, `Map.of`, and unmodifiable wrappers do not automatically make inner elements immutable.
+- Distinguish an unmodifiable view from a defensive snapshot.
+- Design nested objects so that all reachable state cannot be modified from outside.
+- Verify immutability using tests across the container, nested collections, and referenced objects.
 
-## 1. Bất biến của collection và bất biến của đồ thị dữ liệu
+## 1. Collection Immutability and Object Graph Immutability
 
-Một **collection không sửa được** ngăn caller thay đổi cấu trúc collection thông qua các thao tác như \`add\`, \`remove\`, \`put\` hoặc \`clear\`. Tuy nhiên, collection có thể đang chứa những object vẫn thay đổi được.
+An **unmodifiable collection** prevents the caller from changing the collection structure through operations such as `add`, `remove`, `put`, or `clear`. However, the collection may contain objects that can still be mutated.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<StringBuilder> names = List.of(new StringBuilder("An"));
@@ -28,23 +28,23 @@ Output:
 An Binh
 ~~~
 
-Không thể thêm hoặc xóa phần tử của list, nhưng vẫn sửa được nội dung của \`StringBuilder\`. Vì vậy, list không sửa được chưa đồng nghĩa với toàn bộ dữ liệu mà nó tham chiếu đều bất biến.
+You cannot add or remove elements of the list, yet you can still modify the contents of the `StringBuilder`. Therefore, an unmodifiable list does not mean all the data it references is immutable.
 
-**Đồ thị dữ liệu (object graph)** là object gốc cùng toàn bộ object có thể đi tới thông qua các tham chiếu từ nó. Nếu một object gốc chứa collection, collection chứa object con, và object con lại chứa collection khác, tất cả những object đó nằm trong cùng đồ thị.
+An **object graph** is the root object together with all objects reachable from it via references. If a root object contains a collection, the collection contains child objects, and a child object contains another collection, all those objects belong to the same graph.
 
-Một đồ thị chỉ thực sự bất biến khi caller không thể thay đổi trạng thái quan sát được của bất kỳ object nào có thể truy cập từ gốc. Điều này đòi hỏi kiểm soát cả:
+A graph is only truly immutable when the caller cannot change the observable state of any object reachable from the root. This requires controlling all of the following:
 
-- Cấu trúc collection ở mọi cấp.
-- Trạng thái của từng object phần tử.
-- Các tham chiếu mutable được giữ từ bên ngoài.
-- Các giá trị mutable bị trả ra qua accessor.
-- Các mảng hoặc cấu trúc mutable được lồng bên trong object.
+- Collection structure at every level.
+- State of each element object.
+- Mutable references retained externally.
+- Mutable values returned via accessors.
+- Arrays or mutable structures nested inside objects.
 
-Không có thao tác chung của JDK có thể tự động biến mọi object graph bất kỳ thành immutable. Ứng dụng phải thiết kế các kiểu dữ liệu và ranh giới sở hữu sao cho bất biến được duy trì từ lúc tạo object.
+There is no general JDK operation that can automatically turn any arbitrary object graph into an immutable one. Applications must design data types and ownership boundaries so that immutability is maintained from object creation.
 
-## 2. Java 9 collection factory tạo collection không sửa được
+## 2. Java 9 Collection Factories Create Unmodifiable Collections
 
-Java 9 bổ sung các factory method cho collection:
+Java 9 added factory methods for collections:
 
 ~~~java
 List<String> names = List.of("An", "Binh");
@@ -55,23 +55,23 @@ Map<String, Integer> scores = Map.of(
 );
 ~~~
 
-Các factory này trả về collection không sửa được. Những điểm cần nhớ:
+These factories return unmodifiable collections. Key points to remember:
 
-- \`List.of(...)\` giữ thứ tự và cho phép phần tử trùng nhau.
-- \`Set.of(...)\` không cho phép phần tử trùng nhau; nếu có phần tử trùng, lời gọi ném \`IllegalArgumentException\`.
-- \`Map.of(...)\` không cho phép key trùng; key hoặc value là \`null\` sẽ làm lời gọi thất bại.
-- Các factory trên không chấp nhận phần tử \`null\`.
-- Các collection tạo ra không hỗ trợ thao tác thay đổi; gọi mutator như \`add\`, \`remove\`, \`put\` hoặc \`clear\` sẽ ném \`UnsupportedOperationException\`.
+- `List.of(...)` preserves order and allows duplicate elements.
+- `Set.of(...)` disallows duplicate elements; if duplicates are present, the call throws `IllegalArgumentException`.
+- `Map.of(...)` disallows duplicate keys; a `null` key or value causes the call to fail.
+- These factories do not accept `null` elements.
+- Created collections do not support mutating operations; calling mutators like `add`, `remove`, `put`, or `clear` throws `UnsupportedOperationException`.
 
-Có thể tạo map với nhiều entry bằng \`Map.ofEntries(...)\` và \`Map.entry(key, value)\`, cũng được bổ sung trong Java 9.
+You can create maps with many entries using `Map.ofEntries(...)` and `Map.entry(key, value)`, also added in Java 9.
 
-Các factory method này bảo vệ cấu trúc collection. Chúng không deep-copy hoặc đóng băng trạng thái mutable của từng phần tử. Ví dụ \`List.of(new StringBuilder("An"))\` vẫn chứa một \`StringBuilder\` có thể bị sửa.
+These factory methods protect the collection structure. They do not deep-copy or freeze the mutable state of individual elements. For example, `List.of(new StringBuilder("An"))` still contains a mutable `StringBuilder`.
 
-## 3. Phân biệt view không sửa được và defensive snapshot
+## 3. Distinguishing an Unmodifiable View and a Defensive Snapshot
 
 ### 3.1. Unmodifiable view
 
-\`Collections.unmodifiableList(source)\` tạo một wrapper không cho caller sửa list thông qua wrapper. Wrapper vẫn nhìn thấy thay đổi được thực hiện trực tiếp trên list gốc:
+`Collections.unmodifiableList(source)` creates a wrapper that prevents the caller from modifying the list through the wrapper. The wrapper still sees changes made directly to the original list:
 
 ~~~java
 List<String> source = new ArrayList<>(List.of("An"));
@@ -87,11 +87,11 @@ Output:
 [An, Binh]
 ~~~
 
-Caller không thể gọi \`view.add(...)\`, nhưng code còn giữ \`source\` vẫn có thể thay đổi dữ liệu mà view quan sát được. Vì thế, unmodifiable view không phải một snapshot độc lập.
+The caller cannot invoke `view.add(...)`, but code still holding `source` can modify the data observed by the view. Thus, an unmodifiable view is not an independent snapshot.
 
 ### 3.2. Defensive snapshot
 
-Nếu cần ngăn thay đổi từ collection đầu vào ảnh hưởng đến object mới, hãy copy trước rồi mới bọc:
+If you need to prevent changes to the input collection from affecting the new object, copy first and then wrap:
 
 ~~~java
 List<String> snapshot = Collections.unmodifiableList(
@@ -99,31 +99,31 @@ List<String> snapshot = Collections.unmodifiableList(
 );
 ~~~
 
-Wrapper ở đây bao quanh một bản copy riêng. Thay đổi cấu trúc của \`source\` sau đó không làm thay đổi \`snapshot\`.
+Here the wrapper encloses a separate copy. Subsequent structural changes to `source` do not alter `snapshot`.
 
-Java 10+ cung cấp \`List.copyOf\`, \`Set.copyOf\` và \`Map.copyOf\` để tạo collection không sửa được từ collection đầu vào. Các method này không thuộc Java 9. Chúng cũng chỉ tạo snapshot ở cấp container: các object mutable bên trong vẫn được dùng chung tham chiếu.
+Java 10+ provides `List.copyOf`, `Set.copyOf`, and `Map.copyOf` to create unmodifiable collections from an input collection. These methods are not part of Java 9. They also only create a container-level snapshot: mutable objects inside still share references.
 
-**Snapshot nông (shallow snapshot)** copy các phần tử hoặc tham chiếu ở cấp container. **Copy sâu (deep copy)** phải tạo bản sao phù hợp cho các object con có thể thay đổi. Với thiết kế immutable, thường nên làm cho object con vốn đã bất biến để không cần sao chép tùy tiện toàn bộ graph.
+A **shallow snapshot** copies elements or references at the container level. A **deep copy** must create appropriate copies for mutable child objects. In immutable design, it is usually better to make child objects inherently immutable so there is no need to arbitrarily copy the entire graph.
 
-## 4. Điều kiện để cả đồ thị bất biến
+## 4. Conditions for the Entire Graph to Be Immutable
 
-Một object gốc có thể được xem là deeply immutable khi mọi đường đi từ object đó đều dẫn tới trạng thái không thể bị caller thay đổi. Một thiết kế thường dùng các nguyên tắc sau:
+A root object can be considered deeply immutable when every path from that object leads to state that cannot be modified by the caller. Such a design typically follows these principles:
 
-1. **Dùng kiểu value bất biến khi có thể.** Ví dụ \`String\`, primitive và các value object được thiết kế không có mutator.
-2. **Giữ trạng thái trong field private final.** Không cung cấp setter hoặc phương thức thay đổi trạng thái sau khi constructor hoàn tất.
-3. **Copy collection đầu vào.** Không giữ trực tiếp một list, set hoặc map mutable mà caller vẫn sở hữu.
-4. **Bảo vệ collection khi trả ra.** Accessor không trả về tham chiếu tới collection mutable nội bộ.
-5. **Kiểm tra các phần tử.** Nếu phần tử mutable, wrapper collection không đủ; cần chuyển sang immutable representation hoặc tạo bản sao phù hợp.
-6. **Bảo vệ mảng và cấu trúc mutable.** Copy khi nhận dữ liệu và không trả trực tiếp mảng nội bộ.
-7. **Áp dụng đệ quy cho object con.** Nếu object con chứa collection hoặc object mutable khác, chính object con cũng phải duy trì các điều kiện tương tự.
+1. **Use immutable value types whenever possible.** For example `String`, primitives, and value objects designed without mutators.
+2. **Hold state in private final fields.** Do not provide setters or methods that mutate state after the constructor completes.
+3. **Copy input collections.** Do not directly retain a mutable list, set, or map that the caller still owns.
+4. **Protect collections when returning them.** Accessors must not return references to internal mutable collections.
+5. **Inspect elements.** If elements are mutable, a collection wrapper is not enough; convert to an immutable representation or create appropriate copies.
+6. **Protect arrays and mutable structures.** Copy when receiving data and do not directly return internal arrays.
+7. **Apply recursively to child objects.** If a child object contains another collection or mutable object, the child object itself must also uphold the same conditions.
 
-Tính bất biến có tính bắc cầu: object cha không thể bảo đảm toàn bộ graph bất biến nếu nó chứa một object con vẫn cho phép thay đổi trạng thái có thể quan sát.
+Immutability is transitive: a parent object cannot guarantee the entire graph is immutable if it contains a child object that still allows observable state changes.
 
-## 5. Ví dụ Java 9: xây dựng một cây dữ liệu bất biến
+## 5. Java 9 Example: Building an Immutable Data Tree
 
-Ví dụ sau tạo một object \`Node\` chứa danh sách các node con. Mỗi node là \`final\`, giữ field \`private final\`, không có setter và copy danh sách con trước khi bọc bằng \`Collections.unmodifiableList\`.
+The following example creates a `Node` object holding a list of child nodes. Each node is `final`, keeps `private final` fields, has no setters, and copies the child list before wrapping it with `Collections.unmodifiableList`.
 
-Tạo file **ImmutableGraphDemo.java**:
+Create file **ImmutableGraphDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -165,21 +165,21 @@ public class ImmutableGraphDemo {
 
         Node root = new Node("root", input);
 
-        // Sửa collection đầu vào sau khi tạo root.
+        // Modify input collection after creating root.
         input.clear();
 
-        // Root vẫn giữ snapshot đã nhận ở constructor.
+        // Root still keeps the snapshot received in the constructor.
         System.out.println(root.getChildren().size());
         System.out.println(root.getChildren().get(0).getName());
 
-        // Không thể thay đổi cấu trúc collection con.
+        // Cannot change structure of the child collection.
         try {
             root.getChildren().add(new Node("other", List.of()));
         } catch (UnsupportedOperationException ex) {
             System.out.println("children: blocked");
         }
 
-        // Ví dụ collection snapshot nhưng phần tử vẫn mutable.
+        // Example of a collection snapshot where elements remain mutable.
         List<StringBuilder> mutableItems = new ArrayList<>();
         StringBuilder item = new StringBuilder("before");
         mutableItems.add(item);
@@ -199,14 +199,14 @@ public class ImmutableGraphDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 9:
+Compile and run with Java 9:
 
 ~~~bash
 javac --release 9 -Xlint:all -d out ImmutableGraphDemo.java
 java -cp out ImmutableGraphDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 1
@@ -216,83 +216,82 @@ before-after
 container: blocked
 ~~~
 
-### 5.1. Vì sao cây Node này bất biến?
+### 5.1. Why is this Node tree immutable?
 
-- \`Node\` là class \`final\`, nên không thể tạo subclass ghi đè hành vi để thêm trạng thái mutable.
-- \`name\` là \`String\`, một kiểu bất biến.
-- \`name\` và \`children\` là field \`private final\`; không có setter.
-- Constructor kiểm tra null và copy toàn bộ danh sách con sang list mới.
-- List mới được bọc bằng \`Collections.unmodifiableList\`; caller không thể thay đổi cấu trúc qua getter.
-- Các phần tử của danh sách là \`Node\` cũng tuân theo cùng invariant, nên tính bất biến được duy trì đệ quy qua cây.
+- `Node` is a `final` class, so no subclass can be created to override behavior and add mutable state.
+- `name` is a `String`, an immutable type.
+- `name` and `children` are `private final` fields; there are no setters.
+- The constructor checks for null and copies the entire child list into a new list.
+- The new list is wrapped with `Collections.unmodifiableList`; callers cannot modify its structure through the getter.
+- The elements of the list are `Node` instances that also obey the same invariants, so immutability is maintained recursively through the tree.
 
-Ví dụ mô hình một cây có cấu trúc không đổi sau khi khởi tạo. Nếu ứng dụng cần graph có chu trình hoặc chia sẻ node theo định danh, cần thiết kế cách xây dựng và quản lý identity riêng; không nên thêm các tham chiếu mutable sau khi object đã được công bố.
+The example models a tree whose structure does not change after initialization. If the application requires graphs with cycles or sharing nodes by identity, design separate construction and identity management; do not add mutable references after the object has been published.
 
-### 5.2. Vì sao shallow snapshot vẫn thấy thay đổi?
+### 5.2. Why does the shallow snapshot still see changes?
 
-Phần \`StringBuilder\` cho thấy \`shallowSnapshot\` đã copy container và chặn thao tác thêm phần tử, nhưng nó vẫn giữ tham chiếu đến chính object \`item\`. Khi \`item.append(...)\` chạy, giá trị quan sát qua snapshot cũng thay đổi.
+The `StringBuilder` part shows that `shallowSnapshot` copied the container and blocked element additions, yet it still holds a reference to the `item` object itself. When `item.append(...)` runs, the value observed through the snapshot also changes.
 
-Đây là bằng chứng rằng kiểm tra \`add\` bị chặn mới chỉ xác nhận container không sửa được. Muốn kết luận cả graph bất biến, phải kiểm tra cả object được tham chiếu.
+This proves that verifying `add` is blocked only confirms the container is unmodifiable. To conclude that the entire graph is immutable, you must also inspect referenced objects.
 
-## 6. Kiểm tra tính bất biến của toàn bộ graph
+## 6. Verifying Immutability of the Entire Graph
 
-Không nên chỉ viết một assertion rằng \`list.add\` ném \`UnsupportedOperationException\` rồi kết luận cả graph bất biến. Hãy xác định invariant của mô hình và kiểm tra từng ranh giới sở hữu.
+Do not merely write an assertion that `list.add` throws `UnsupportedOperationException` and conclude the whole graph is immutable. Identify the model's invariants and test every ownership boundary.
 
-Một bộ kiểm tra nên bao gồm:
+A test suite should include:
 
-| Vị trí cần kiểm tra | Phép thử | Kết quả mong đợi |
+| Location to verify | Test | Expected result |
 |---|---|---|
-| Collection gốc | Thử thêm, xóa, clear | Bị chặn |
-| Collection lồng nhau | Thử thay đổi từng collection con | Bị chặn |
-| Đầu vào constructor | Sửa collection nguồn sau khi tạo object | Object không đổi |
-| Accessor | Thử sửa collection nhận từ getter | Bị chặn |
-| Object phần tử | Thử gọi mutator hoặc thay đổi field có thể truy cập | Không có đường thay đổi trạng thái |
-| Mảng nội bộ | Sửa mảng đầu vào hoặc mảng được trả ra | Object không đổi |
-| Map value | Thử sửa object nằm trong value | Không thay đổi trạng thái graph |
+| Root collection | Attempt add, remove, clear | Blocked |
+| Nested collections | Attempt to modify each child collection | Blocked |
+| Constructor input | Modify source collection after creating object | Object unchanged |
+| Accessor | Attempt to modify collection returned by getter | Blocked |
+| Element objects | Attempt to call mutators or modify accessible fields | No path to mutate state |
+| Internal arrays | Modify input array or returned array | Object unchanged |
+| Map values | Attempt to modify object inside value | Graph state unchanged |
 
-Khi kiểm thử một graph phức tạp, cần duyệt các node có thể truy cập và áp dụng kiểm tra phù hợp với từng kiểu. Có thể dùng identity set để tránh duyệt lặp khi nhiều node cùng tham chiếu một object hoặc khi graph có chu trình. Tuy nhiên, reflection không thể tự chứng minh mọi hành vi bất biến: method có thể thay đổi trạng thái bên ngoài object, gọi native code hoặc tác động đến tài nguyên khác. Thiết kế kiểu dữ liệu và kiểm thử hành vi vẫn là bằng chứng chính.
+When testing a complex graph, traverse reachable nodes and apply checks appropriate for each type. An identity set can be used to avoid repeated traversal when multiple nodes reference the same object or when the graph has cycles. However, reflection alone cannot prove all immutability behavior: a method might mutate external state, call native code, or affect other resources. Type design and behavioral testing remain the primary proof.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-### Chỉ bọc collection bằng unmodifiable wrapper
+### Only wrapping a collection with an unmodifiable wrapper
 
-Wrapper chặn thao tác qua wrapper, nhưng nếu code khác giữ collection gốc thì vẫn có thể sửa nội dung. Hãy copy trước khi bọc nếu cần snapshot.
+The wrapper blocks operations through the wrapper, but if other code retains the original collection, it can still modify the contents. Copy before wrapping if a snapshot is needed.
 
-### Nghĩ rằng \`List.of\` làm phần tử bất biến
+### Thinking `List.of` makes elements immutable
 
-\`List.of\` bảo vệ cấu trúc list. Một phần tử như \`StringBuilder\`, object domain mutable hoặc collection lồng nhau vẫn có thể thay đổi.
+`List.of` protects the list structure. An element like `StringBuilder`, a mutable domain object, or a nested collection can still be changed.
 
-### Copy collection nhưng không copy hoặc kiểm soát phần tử
+### Copying a collection without copying or controlling elements
 
-\`new ArrayList<>(source)\` chỉ copy các tham chiếu phần tử. Nếu phần tử mutable và vẫn được chia sẻ, trạng thái bên trong vẫn thay đổi được.
+`new ArrayList<>(source)` only copies element references. If elements are mutable and still shared, internal state can still be modified.
 
-### Trả trực tiếp mảng hoặc collection nội bộ
+### Returning internal arrays or collections directly
 
-Field \`private\` không đủ nếu getter trả ra tham chiếu mutable. Hãy trả view không sửa được cho collection hoặc defensive copy phù hợp; với mảng, copy cả khi nhận và khi trả.
+A `private` field is not enough if a getter returns a mutable reference. Return an unmodifiable view for collections or an appropriate defensive copy; for arrays, copy both upon receipt and upon return.
 
-### Chỉ kiểm tra node gốc
+### Checking only the root node
 
-Một node gốc không có setter vẫn có thể tham chiếu đến child mutable. Kiểm tra phải đi theo các tham chiếu và xác nhận invariant ở mọi cấp.
+A root node without setters can still reference a mutable child. Verification must follow references and confirm invariants at every level.
 
-### Nhầm snapshot với deep copy
+### Confusing snapshot with deep copy
 
-Snapshot bảo vệ trạng thái cấu trúc ở thời điểm copy. Nó không tự tạo bản sao độc lập cho mọi object con.
+A snapshot protects structural state at copy time. It does not automatically create independent copies of all child objects.
 
-## 8. Khi nào nên dùng?
+## 8. When to Use?
 
-- Dùng \`List.of\`, \`Set.of\`, \`Map.of\` khi cần collection hằng, không sửa được và các phần tử đã đáp ứng yêu cầu sở hữu.
-- Dùng defensive copy kết hợp unmodifiable wrapper khi cần snapshot độc lập trên Java 9.
-- Dùng \`List.copyOf\`, \`Set.copyOf\`, \`Map.copyOf\` từ Java 10+ khi cần snapshot không sửa được ở cấp container.
-- Thiết kế value object bất biến cho phần tử và node con để bảo đảm tính bất biến xuyên suốt graph.
-- Dùng copy sâu khi phải tiếp nhận các phần tử mutable mà ứng dụng không thể kiểm soát hoặc chuyển đổi sang immutable representation.
+- Use `List.of`, `Set.of`, `Map.of` when constant, unmodifiable collections are needed and elements already satisfy ownership requirements.
+- Use defensive copying combined with an unmodifiable wrapper when an independent snapshot is needed on Java 9.
+- Use `List.copyOf`, `Set.copyOf`, `Map.copyOf` on Java 10+ when a container-level unmodifiable snapshot is needed.
+- Design immutable value objects for elements and child nodes to guarantee immutability throughout the graph.
+- Use deep copying when forced to accept mutable elements that the application cannot control or convert to an immutable representation.
 
 ## 9. Checklist
 
-- [ ] Collection gốc không cho caller thay đổi cấu trúc.
-- [ ] Collection lồng nhau cũng được bảo vệ.
-- [ ] Constructor không giữ trực tiếp tham chiếu tới collection mutable do caller sở hữu.
-- [ ] Accessor không làm lộ collection hoặc mảng mutable nội bộ.
-- [ ] Các object phần tử đều bất biến hoặc được copy/chuyển đổi phù hợp.
-- [ ] Không có setter hoặc đường gọi nào làm thay đổi trạng thái reachable.
-- [ ] Đã kiểm thử sửa đầu vào, sửa đầu ra và sửa các object con.
-- [ ] Đã phân biệt rõ unmodifiable view, snapshot nông và deep immutability.
-
+- [ ] Root collection does not allow the caller to modify its structure.
+- [ ] Nested collections are also protected.
+- [ ] Constructor does not directly retain references to caller-owned mutable collections.
+- [ ] Accessors do not expose internal mutable collections or arrays.
+- [ ] Element objects are all immutable or properly copied/converted.
+- [ ] No setters or call paths mutate reachable state.
+- [ ] Tested modifying inputs, modifying outputs, and modifying child objects.
+- [ ] Clearly distinguished unmodifiable view, shallow snapshot, and deep immutability.

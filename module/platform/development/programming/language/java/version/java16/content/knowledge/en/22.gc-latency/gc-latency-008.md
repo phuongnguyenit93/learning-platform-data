@@ -1,48 +1,48 @@
-# Đánh đổi CPU, throughput và footprint khi chọn collector
+# CPU, Throughput, and Footprint Trade-offs When Choosing a Collector
 
-Không có garbage collector nào đồng thời tối ưu mọi mục tiêu. Collector dừng ứng dụng lâu hơn có thể đạt throughput cao vì dành ít CPU cho công việc concurrent; collector giảm pause thường phải chạy thêm công việc song song với ứng dụng, dùng CPU và có thể cần thêm khoảng trống trong heap. Một collector phù hợp phải đáp ứng cả yêu cầu độ trễ, năng lực CPU, giới hạn bộ nhớ và đặc điểm workload.
+No garbage collector optimizes every goal simultaneously. Collectors that pause the application longer can achieve higher throughput because they spend less CPU on concurrent work; collectors that reduce pauses usually must perform extra work alongside the application, using CPU and potentially requiring more space in the heap. A suitable collector must satisfy latency requirements, CPU capacity, memory limits, and workload characteristics together.
 
-Trên JDK hiện đại, G1 là lựa chọn mặc định phù hợp cho nhiều ứng dụng server. Parallel GC vẫn hữu ích khi throughput quan trọng và có thể chấp nhận pause dài hơn. ZGC và Shenandoah hướng tới độ trễ thấp bằng cách thực hiện nhiều công việc GC đồng thời với ứng dụng; Serial GC phù hợp với ứng dụng nhỏ hoặc môi trường hạn chế tài nguyên. Bài học này tập trung vào các collector còn được hỗ trợ, cách so sánh công bằng và cách chọn theo số liệu vận hành.
+On modern JDKs, G1 is a sensible default choice for many server applications. Parallel GC remains useful when throughput matters and longer pauses are acceptable. ZGC and Shenandoah target low latency by executing much of the GC work concurrently with the application; Serial GC suits small applications or resource-constrained environments. This lesson focuses on currently supported collectors, how to compare them fairly, and how to choose based on operational metrics.
 
-## 1. Ba mục tiêu cần phân biệt
+## 1. Three Goals to Distinguish
 
-### CPU dành cho GC
+### CPU for GC
 
-GC sử dụng CPU để tìm object còn sống, xử lý reference, di chuyển object hoặc thu hồi vùng nhớ. CPU dành cho GC có thể chạy:
+GC uses CPU to find live objects, process references, move objects, or reclaim memory regions. GC CPU work can run:
 
-- Trong các pause stop-the-world, khi thread ứng dụng tạm dừng và GC dùng nhiều worker thread.
-- Concurrent với ứng dụng, khi thread GC và thread ứng dụng cùng tranh chấp CPU.
+- During stop-the-world pauses, when application threads pause and GC uses multiple worker threads.
+- Concurrently with the application, when GC threads and application threads contend for CPU.
 
-Một collector có pause ngắn vẫn có thể tiêu thụ nhiều CPU tổng thể. Khi CPU bị giới hạn bởi container hoặc máy đang tải cao, công việc concurrent có thể lấy mất thời gian chạy của request handler, compiler, background job hoặc thread xử lý nghiệp vụ.
+A collector with short pauses can still consume significant overall CPU. When CPU is constrained by a container or a heavily loaded machine, concurrent work can take execution time away from request handlers, compilers, background jobs, or business logic threads.
 
-### Throughput của ứng dụng
+### Application Throughput
 
-Throughput là tỷ lệ thời gian JVM thực hiện công việc ứng dụng thay vì thực hiện GC trong một khoảng thời gian đủ dài. Khi so sánh hệ thống, nên đo cả thông lượng nghiệp vụ như request/second, message/second hoặc batch records/second.
+Throughput is the proportion of time the JVM spends executing application work rather than GC over a sufficiently long window. When comparing systems, also measure business throughput such as requests/second, messages/second, or batch records/second.
 
-Throughput không chỉ phụ thuộc GC. Nó còn bị ảnh hưởng bởi allocation rate, lock contention, I/O, JIT compilation, CPU quota, độ lớn live set và thời gian ứng dụng chờ bên ngoài JVM.
+Throughput does not depend on GC alone. It is also affected by allocation rate, lock contention, I/O, JIT compilation, CPU quota, live set size, and time the application spends waiting outside the JVM.
 
-### Footprint bộ nhớ
+### Memory Footprint
 
-Footprint là working set bộ nhớ mà tiến trình thực sự giữ và sử dụng trên hệ thống. Trong môi trường container, chỉ số quan trọng thường là RSS hoặc memory working set được nền tảng container báo cáo.
+Footprint is the memory working set that a process actually holds and uses on the system. In container environments, the important metric is usually RSS or the memory working set reported by the container platform.
 
-Không đồng nhất các số liệu sau:
+Do not conflate these metrics:
 
-| Số liệu | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `-Xmx` | Giới hạn trên của Java heap |
-| Heap reserved | Vùng địa chỉ ảo JVM dành trước cho heap |
-| Heap committed | Phần heap đã được commit để sử dụng |
-| Heap used | Phần heap đang chứa object theo cách thống kê của collector |
-| RSS/working set | Bộ nhớ vật lý đang được tiến trình sử dụng theo cách đo của hệ điều hành/container |
-| Native memory | Bộ nhớ ngoài Java heap như thread stack, metaspace, code cache và cấu trúc GC |
+| `-Xmx` | Upper limit of the Java heap |
+| Heap reserved | Virtual address space reserved in advance by the JVM for the heap |
+| Heap committed | Portion of the heap committed for use |
+| Heap used | Portion of the heap containing objects as accounted for by the collector |
+| RSS/working set | Physical memory currently used by the process as measured by the OS/container |
+| Native memory | Memory outside the Java heap such as thread stacks, metaspace, code cache, and GC structures |
 
-Một ứng dụng có `-Xmx` lớn không nhất thiết luôn dùng lượng RAM vật lý bằng giá trị đó. Ngược lại, chỉ nhìn heap used cũng không cho biết toàn bộ footprint của process.
+An application with a large `-Xmx` does not necessarily use that exact amount of physical RAM at all times. Conversely, looking only at heap used does not tell you the process's total footprint.
 
-## 2. Vì sao ba mục tiêu thường xung đột?
+## 2. Why Do These Three Goals Often Conflict?
 
-Một collector stop-the-world có thể dùng nhiều worker thread để hoàn tất một đợt thu gom nhanh. Trong khoảng pause, ứng dụng không chạy; sau khi GC xong, CPU được trả lại cho ứng dụng. Cách này có thể đạt throughput cao nhưng làm tăng tail latency nếu pause xảy ra đúng lúc xử lý request quan trọng.
+A stop-the-world collector can use multiple worker threads to finish a collection quickly. During the pause, the application does not run; once GC finishes, CPU is returned to the application. This approach can achieve high throughput but increases tail latency if a pause occurs right while processing an important request.
 
-Collector concurrent thực hiện một phần công việc khi ứng dụng vẫn chạy. Pause có thể ngắn hơn, nhưng GC và ứng dụng cùng sử dụng CPU. Collector cũng cần đủ heap headroom để ứng dụng tiếp tục cấp phát trong khi GC đang xử lý object.
+A concurrent collector performs part of its work while the application keeps running. Pauses may be shorter, but GC and the application share CPU usage. The collector also needs enough heap headroom so the application can keep allocating while GC processes objects.
 
 ~~~text
 Stop-the-world collector
@@ -52,221 +52,221 @@ GC:                   COLLECT
 Concurrent collector
 Application:  RUN -------- RUN -------- RUN --------
 GC:                 MARK/EVACUATE/RECLAIM
-                    (chạy đồng thời một phần)
+                    (runs partially concurrently)
 ~~~
 
-Sơ đồ chỉ minh họa nguyên tắc. Mỗi collector vẫn có các pha stop-the-world; “concurrent” không có nghĩa là không bao giờ dừng ứng dụng.
+The diagram illustrates the principle only. Every collector still has stop-the-world phases; "concurrent" does not mean the application never pauses.
 
-## 3. So sánh các collector còn dùng trên JDK hiện đại
+## 3. Comparing Collectors Still Used on Modern JDKs
 
-| Collector | Đặc điểm chính | Điểm mạnh | Chi phí cần cân nhắc |
+| Collector | Main Characteristics | Strengths | Costs to Weigh |
 |---|---|---|---|
-| Serial GC | Thu gom bằng một GC thread, chủ yếu stop-the-world | Đơn giản, overhead thấp, phù hợp workload nhỏ | Pause có thể dài khi heap hoặc live set lớn; không tận dụng nhiều CPU |
-| Parallel GC | Nhiều GC thread làm việc song song, chủ yếu stop-the-world | Throughput cao khi có nhiều CPU; phù hợp batch và workload chấp nhận pause | Pause có thể dài; CPU tăng mạnh trong đợt GC |
-| G1 GC | Generational, parallel và mostly concurrent; mặc định trên server-class machine ở HotSpot | Cân bằng latency và throughput, điều khiển pause theo mục tiêu | Công việc concurrent và remembered sets tạo overhead CPU/bộ nhớ |
-| ZGC | Collector concurrent hướng tới pause rất thấp; generational từ JDK 24 | Giảm ảnh hưởng pause tới request latency, phù hợp heap lớn và SLO nghiêm ngặt | Cần CPU headroom và heap headroom; throughput có thể thấp hơn collector thiên throughput |
-| Shenandoah | Collector concurrent hướng tới pause thấp | Có thể phù hợp ứng dụng nhạy latency | Chi phí concurrent và native overhead; availability/tính năng phụ thuộc JDK distribution và nền tảng |
+| Serial GC | Collects with a single GC thread, mostly stop-the-world | Simple, low overhead, suited for small workloads | Pauses can be long when heap or live set is large; does not leverage multiple CPUs |
+| Parallel GC | Multiple GC threads working in parallel, mostly stop-the-world | High throughput with multiple CPUs; fits batch and pause-tolerant workloads | Pauses can be long; CPU spikes sharply during GC |
+| G1 GC | Generational, parallel, and mostly concurrent; default on server-class HotSpot machines | Balances latency and throughput, controls pauses toward a goal | Concurrent work and remembered sets add CPU/memory overhead |
+| ZGC | Concurrent collector targeting very low pauses; generational from JDK 24 | Reduces pause impact on request latency, fits large heaps and strict SLOs | Needs CPU headroom and heap headroom; throughput may be lower than throughput-focused collectors |
+| Shenandoah | Concurrent collector targeting low pauses | Can fit latency-sensitive applications | Concurrent cost and native overhead; availability/features depend on JDK distribution and platform |
 
-Không phải mọi nhà cung cấp JDK đều đóng gói cùng một tập collector trên mọi hệ điều hành. Trước khi chọn Shenandoah hoặc một collector đặc thù, kiểm tra tài liệu và khả năng hỗ trợ của đúng runtime sẽ triển khai.
+Not every JDK vendor packages the same set of collectors across every operating system. Before choosing Shenandoah or a specific collector, check the documentation and support status of the exact runtime you will deploy.
 
-## 4. Serial GC: overhead thấp cho ứng dụng nhỏ
+## 4. Serial GC: Low Overhead for Small Applications
 
-Serial GC dùng một thread để thực hiện công việc thu gom. Vì không phải điều phối nhiều GC worker, nó có overhead tương đối thấp và có thể là lựa chọn hợp lý cho:
+Serial GC uses a single thread to perform collection work. Because it does not coordinate multiple GC workers, it has relatively low overhead and can be a reasonable choice for:
 
-- Ứng dụng command-line chạy ngắn.
-- Công cụ nhỏ có heap và live set thấp.
-- Môi trường chỉ có một CPU hoặc bị giới hạn CPU nghiêm ngặt.
-- Ứng dụng không có yêu cầu pause-time chặt.
+- Short-lived command-line applications.
+- Small tools with small heaps and live sets.
+- Environments with a single CPU or strict CPU limits.
+- Applications without tight pause-time requirements.
 
-Bật tường minh:
+Enable explicitly:
 
 ~~~text
 java -XX:+UseSerialGC -jar small-tool.jar
 ~~~
 
-Serial GC không phải lựa chọn mặc định cho mọi ứng dụng ít người dùng. Một service có heap nhỏ nhưng yêu cầu phản hồi ổn định vẫn cần đo pause và tail latency. Khi workload tăng, một thread GC có thể trở thành giới hạn.
+Serial GC is not the default choice for every low-traffic application. A service with a small heap that still requires steady response times must measure pauses and tail latency. As workload grows, a single GC thread can become a bottleneck.
 
-## 5. Parallel GC: ưu tiên throughput
+## 5. Parallel GC: Prioritizing Throughput
 
-Parallel GC còn được gọi là throughput collector. Nó dùng nhiều GC worker thread để thu gom song song, giúp giảm thời gian hoàn tất công việc GC so với một thread trên máy nhiều CPU.
+Parallel GC is also known as the throughput collector. It uses multiple GC worker threads to collect in parallel, reducing the time to complete GC work compared to a single thread on multi-CPU machines.
 
-Phù hợp khi:
+Suitable when:
 
-- Công việc chạy theo batch hoặc job nền.
-- Throughput tổng quan quan trọng hơn pause của từng request.
-- Ứng dụng có thể chấp nhận pause dài hơn.
-- Máy có CPU đủ để cấp cho nhiều GC worker.
+- Work runs in batches or background jobs.
+- Aggregate throughput matters more than individual request pauses.
+- The application can tolerate longer pauses.
+- The machine has enough CPUs to feed multiple GC workers.
 
-Bật tường minh:
+Enable explicitly:
 
 ~~~text
 java -XX:+UseParallelGC -jar batch-worker.jar
 ~~~
 
-Parallel GC có thể đạt throughput tốt vì phần lớn công việc thu gom diễn ra trong các pause; ứng dụng không phải chia CPU liên tục với các pha concurrent dài. Tuy nhiên, trong pause, các thread ứng dụng dừng. Một đợt GC lớn có thể làm latency tăng mạnh hoặc khiến các request chờ phía sau.
+Parallel GC can achieve strong throughput because most collection work occurs during pauses; the application does not continuously share CPU with long concurrent phases. However, during pauses, application threads stop. A large GC can sharply spike latency or queue up requests behind it.
 
-Không nên chọn Parallel chỉ vì benchmark micro đo được throughput cao hơn. Nếu ứng dụng phục vụ tương tác trực tiếp, hãy đo p95/p99 latency và số request timeout trong cùng workload.
+Do not choose Parallel solely because a microbenchmark measures higher throughput. If the application serves interactive traffic directly, measure p95/p99 latency and request timeouts under the same workload.
 
-## 6. G1: lựa chọn cân bằng và mặc định phổ biến
+## 6. G1: Balanced Choice and Common Default
 
-G1 chia heap thành region, thu gom theo từng collection set và thực hiện một số pha concurrent. Nó hướng tới việc đáp ứng mục tiêu pause-time với xác suất cao trong khi vẫn giữ throughput tốt.
+G1 divides the heap into regions, collects by collection set, and executes several concurrent phases. It aims to meet pause-time goals with high probability while maintaining good throughput.
 
-G1 là collector mặc định trên các cấu hình HotSpot server-class thông dụng. Khi không có yêu cầu đặc biệt, nên bắt đầu bằng mặc định của JVM và đo trước khi đổi collector.
+G1 is the default collector on common HotSpot server-class configurations. When there are no special requirements, start with the JVM default and measure before switching collectors.
 
-G1 thường phù hợp khi:
+G1 is typically suitable when:
 
-- Ứng dụng server cần cân bằng throughput và latency.
-- Heap vừa đến lớn, live set và allocation rate thay đổi theo tải.
-- Pause cần tương đối ngắn và có thể dự đoán.
-- Nhóm vận hành muốn bắt đầu từ một collector có ergonomics tốt.
+- Server applications need a balance of throughput and latency.
+- Heap is medium to large, and live set and allocation rate vary with load.
+- Pauses need to be relatively short and predictable.
+- Operations teams want to start from a collector with good ergonomics.
 
-Bật tường minh nếu cần cố định cấu hình benchmark:
+Enable explicitly if fixing benchmark configuration:
 
 ~~~text
 java -XX:+UseG1GC -jar service.jar
 ~~~
 
-### G1 dùng CPU và bộ nhớ ở đâu?
+### Where Does G1 Use CPU and Memory?
 
-G1 thực hiện một phần công việc marking và refinement đồng thời với ứng dụng. Các thread này tiêu thụ CPU trong lúc request handler vẫn chạy. G1 cũng duy trì remembered sets để theo dõi tham chiếu giữa các region; cấu trúc này tạo thêm native memory và công việc cập nhật.
+G1 performs part of its marking and refinement concurrently with the application. Those threads consume CPU while request handlers are running. G1 also maintains remembered sets to track cross-region references; those structures add native memory and update work.
 
-Đổi lại, G1 có thể thu gom từng phần heap qua nhiều pause thay vì chờ một lần thu gom toàn bộ old generation. Điều này thường giúp tránh các pause rất dài, nhưng không bảo đảm mọi pause đều ngắn.
+In return, G1 can collect portions of the heap across multiple pauses instead of waiting for a full old-generation collection. This often avoids very long pauses, though it does not guarantee every pause is short.
 
-### Pause-time goal không phải cam kết cứng
+### Pause-Time Goal Is Not a Hard Guarantee
 
-Có thể đặt mục tiêu pause:
+You can set a pause goal:
 
 ~~~text
 -XX:MaxGCPauseMillis=200
 ~~~
 
-Đây là mục tiêu hướng dẫn cho ergonomics, không phải giới hạn thời gian tuyệt đối. Nếu heap, live set, allocation rate hoặc CPU không cho phép, G1 có thể vượt mục tiêu. Ép mục tiêu quá thấp có thể làm GC thực hiện nhiều công việc hơn, ảnh hưởng throughput hoặc khiến heap cần lớn hơn.
+This is an ergonomic guidance target, not an absolute time limit. If heap, live set, allocation rate, or CPU do not allow it, G1 can exceed the goal. Pushing the target too low can make GC perform more work, hurting throughput or requiring a larger heap.
 
-Tránh cố định young generation bằng các tùy chọn như `-Xmn` khi chưa có bằng chứng. G1 cần linh hoạt điều chỉnh young generation để cân bằng pause và hiệu quả thu gom.
+Avoid fixing the young generation size with options like `-Xmn` without evidence. G1 needs flexibility to size the young generation to balance pauses and collection efficiency.
 
-### Cải thiện G1 trên JDK 26
+### G1 Improvement in JDK 26
 
-JDK 26 có thay đổi G1 nhằm tăng throughput bằng cách giảm lượng synchronization giữa application thread và GC thread theo JEP 522. Đây là cải thiện của runtime; mức lợi ích thực tế vẫn phụ thuộc workload, CPU và cấu hình. Khi so sánh collector, cần ghi rõ JDK build vì kết quả trên các JDK khác nhau có thể khác.
+JDK 26 includes a G1 change aimed at increasing throughput by reducing synchronization between application threads and GC threads under JEP 522. This is a runtime improvement; actual benefit still depends on workload, CPU, and configuration. When comparing collectors, state the exact JDK build because results across different JDKs can vary.
 
-## 7. ZGC: ưu tiên latency rất thấp
+## 7. ZGC: Prioritizing Very Low Latency
 
-ZGC thực hiện phần lớn công việc nặng concurrent với ứng dụng và hướng tới pause rất thấp, không tăng tuyến tính theo kích thước heap. Đây là lựa chọn cần cân nhắc khi latency là yêu cầu quan trọng của sản phẩm, chẳng hạn:
+ZGC performs most heavy work concurrently with the application and targets very low pauses that do not scale linearly with heap size. It is an option to consider when latency is a critical product requirement, such as:
 
-- API có SLO p99 nghiêm ngặt.
-- Hệ thống giao dịch hoặc xử lý tương tác cần giảm pause spikes.
-- Heap lớn nhưng không muốn pause tăng tương ứng với kích thước heap.
+- APIs with strict p99 SLOs.
+- Trading or interactive processing systems needing reduced pause spikes.
+- Large heaps where pauses must not scale with heap size.
 
-Bật ZGC:
+Enable ZGC:
 
 ~~~text
 java -XX:+UseZGC -jar latency-service.jar
 ~~~
 
-Từ JDK 24, ZGC là generational collector; tùy chọn cũ `ZGenerational` đã bị loại bỏ. Khi dùng JDK hiện đại, không sao chép các hướng dẫn cũ yêu cầu bật chế độ generational bằng flag riêng.
+Starting in JDK 24, ZGC is a generational collector; the old `ZGenerational` option has been removed. When using modern JDKs, do not copy old instructions requiring a separate flag to enable generational mode.
 
-### CPU và heap headroom
+### CPU and Heap Headroom
 
-Vì ZGC làm nhiều việc concurrent, GC cần CPU trong khi ứng dụng tiếp tục chạy. Nếu CPU quota quá thấp hoặc máy đã bão hòa, concurrent GC có thể không theo kịp allocation rate.
+Because ZGC does heavy work concurrently, GC needs CPU while the application keeps running. If CPU quota is too low or the machine is saturated, concurrent GC may fail to keep up with the allocation rate.
 
-ZGC cũng cần đủ heap headroom cho live set và object mới được cấp phát trong khi GC đang chạy. Nếu đặt `-Xmx` sát live set, ứng dụng có thể gặp allocation stall hoặc hết bộ nhớ dù pause của collector thấp.
+ZGC also needs enough heap headroom for the live set plus new objects allocated while GC runs. Setting `-Xmx` right against the live set can trigger allocation stalls or out-of-memory errors even if collector pauses remain low.
 
 ~~~text
 Heap capacity
 +--------------------------------------+
 | Live set | GC headroom | Free margin |
 +--------------------------------------+
-          ^ ứng dụng vẫn cấp phát
-            trong khi GC chạy concurrent
+          ^ application keeps allocating
+            while GC runs concurrently
 ~~~
 
-Kích thước headroom cần thiết phụ thuộc allocation rate, live set, thời gian một chu kỳ GC và tải hệ thống. Không có một tỷ lệ cố định đúng cho mọi ứng dụng.
+Required headroom depends on allocation rate, live set, GC cycle time, and system load. There is no single fixed ratio right for every application.
 
-### Footprint và uncommit
+### Footprint and Uncommit
 
-ZGC có thể uncommit heap memory không còn dùng để trả lại bộ nhớ cho hệ điều hành. Hành vi này giúp giảm footprint ở môi trường cần chia sẻ RAM với nhiều process. Tuy nhiên, commit/uncommit trong lúc ứng dụng chạy có thể ảnh hưởng latency.
+ZGC can uncommit unused heap memory to return it to the operating system. This behavior helps reduce footprint in environments sharing RAM across multiple processes. However, committing/uncommitting while the application runs can affect latency.
 
-Nếu ưu tiên latency rất thấp và đã biết nhu cầu heap ổn định, có thể cân nhắc cấu hình `-Xms` và `-Xmx` bằng nhau cùng `-XX:+AlwaysPreTouch` để xử lý việc backing memory sớm hơn lúc startup. Cách này có thể tăng footprint và thời gian khởi động, nên chỉ dùng khi benchmark chứng minh có lợi.
+If very low latency is the top priority and heap demand is known to be steady, you can consider setting `-Xms` and `-Xmx` equal along with `-XX:+AlwaysPreTouch` to handle memory backing earlier at startup. This can increase footprint and startup time, so use it only when benchmarks prove it beneficial.
 
-## 8. Shenandoah: lựa chọn low-pause khi runtime hỗ trợ
+## 8. Shenandoah: Low-Pause Option When Supported by the Runtime
 
-Shenandoah là collector concurrent hướng tới pause thấp, với thời gian pause không tỷ lệ trực tiếp với kích thước heap. Một số JDK distribution cung cấp Shenandoah, nhưng khả năng hỗ trợ phụ thuộc nhà cung cấp, nền tảng và build.
+Shenandoah is a concurrent collector targeting low pauses whose pause times do not scale directly with heap size. Some JDK distributions ship Shenandoah, though support depends on vendor, platform, and build.
 
-Kiểm tra đúng runtime trước khi đưa vào cấu hình:
+Verify on the exact runtime before putting it in configuration:
 
 ~~~text
 java -XX:+UseShenandoahGC -version
 ~~~
 
-Nếu runtime không hỗ trợ, JVM sẽ báo lỗi khi nhận tùy chọn. Không giả định một JDK vendor có Shenandoah chỉ vì tài liệu OpenJDK mô tả collector này.
+If the runtime does not support it, the JVM reports an error on the option. Do not assume a JDK vendor includes Shenandoah solely because OpenJDK documentation describes it.
 
-Shenandoah cũng thực hiện nhiều công việc concurrent nên cần CPU headroom và có thể làm giảm throughput so với collector thiên throughput. Khi so sánh với ZGC, cần dùng cùng workload, JDK distribution đã xác nhận hỗ trợ và cùng giới hạn tài nguyên.
+Shenandoah also performs heavy concurrent work, so it needs CPU headroom and can reduce throughput compared to throughput-oriented collectors. When comparing against ZGC, use the same workload, a JDK distribution verified to support both, and identical resource limits.
 
-## 9. CPU, throughput và footprint: nhìn theo tình huống
+## 9. CPU, Throughput, and Footprint: Scenario View
 
-| Tình huống | Collector đáng thử trước | Lý do | Điều cần đo |
+| Scenario | Collector Worth Testing First | Reason | What to Measure |
 |---|---|---|---|
-| CLI nhỏ, chạy ngắn, heap nhỏ | Serial | Overhead thấp, không cần nhiều GC worker | Startup, tổng thời gian chạy, RSS |
-| Batch xử lý dữ liệu, chấp nhận pause | Parallel | Tập trung throughput và tận dụng nhiều CPU | Records/second, GC CPU, thời gian pause dài nhất |
-| Backend server thông thường | G1 mặc định | Cân bằng latency và throughput | p95/p99, throughput, GC CPU, committed heap |
-| API có SLO tail latency rất nghiêm ngặt | ZGC hoặc Shenandoah nếu hỗ trợ | Giảm ảnh hưởng pause tới request | p99/p99.9, CPU headroom, allocation stalls, RSS |
-| Container có memory limit chặt | Đo G1, ZGC và collector phù hợp workload | Cách giữ/uncommit heap và native overhead khác nhau | RSS/working set, heap committed, native memory, OOM |
-| CPU quota rất thấp | Đo G1 mặc định và Serial/Parallel tùy workload | Concurrent GC có thể tranh CPU với ứng dụng | CPU throttling, GC CPU, throughput, tail latency |
+| Small CLI, short-lived, small heap | Serial | Low overhead, no need for many GC workers | Startup, total runtime, RSS |
+| Data batch processing, pause-tolerant | Parallel | Focuses on throughput and leverages multiple CPUs | Records/second, GC CPU, longest pause time |
+| General backend server | Default G1 | Balances latency and throughput | p95/p99, throughput, GC CPU, committed heap |
+| API with very strict tail-latency SLO | ZGC or Shenandoah if supported | Reduces pause impact on requests | p99/p99.9, CPU headroom, allocation stalls, RSS |
+| Container with tight memory limit | Measure G1, ZGC, and workload-appropriate collectors | Heap hold/uncommit behavior and native overhead differ | RSS/working set, committed heap, native memory, OOM |
+| Very low CPU quota | Measure default G1 and Serial/Parallel depending on workload | Concurrent GC can contend for CPU with the app | CPU throttling, GC CPU, throughput, tail latency |
 
-Đây là điểm bắt đầu để thử nghiệm, không phải quy tắc chọn collector chỉ dựa vào loại ứng dụng. Cấu trúc object, live set, allocation rate và phần cứng có thể làm kết quả thay đổi.
+This is a starting point for experimentation, not a rule for picking a collector solely by application type. Object structure, live set, allocation rate, and hardware can alter outcomes.
 
-## 10. Footprint không chỉ là kích thước heap
+## 10. Footprint Is Not Just Heap Size
 
-Khi collector cần thêm cấu trúc để quản lý heap hoặc thực hiện concurrent work, native memory của process có thể tăng. G1 có remembered sets; các collector concurrent khác có metadata, barrier và worker state riêng.
+When a collector needs additional structures to manage the heap or perform concurrent work, native memory of the process can increase. G1 has remembered sets; other concurrent collectors have their own metadata, barriers, and worker state.
 
-Khi đánh giá memory footprint, ghi nhận ít nhất:
+When evaluating memory footprint, record at least:
 
-- RSS hoặc container working set.
-- Heap used, committed và max.
-- Metaspace và compressed class space nếu có.
-- Số thread và thread stack.
+- RSS or container working set.
+- Heap used, committed, and max.
+- Metaspace and compressed class space if present.
+- Thread count and thread stacks.
 - Code cache.
-- Direct buffer và native allocation do thư viện sử dụng.
-- Memory limit và CPU quota của container.
+- Direct buffers and native allocations used by libraries.
+- Container memory limit and CPU quota.
 
-Một collector có heap committed thấp hơn vẫn có thể có RSS cao hơn nếu native overhead hoặc thread count lớn. Ngược lại, RSS có thể chưa giảm ngay sau GC vì JVM giữ vùng committed để tái sử dụng.
+A collector with lower committed heap can still have higher RSS if native overhead or thread count is large. Conversely, RSS may not drop immediately after GC because the JVM retains committed regions for reuse.
 
-## 11. Thiết kế benchmark so sánh công bằng
+## 11. Designing a Fair Comparative Benchmark
 
-Đổi collector chỉ có ý nghĩa khi so sánh trên workload đại diện. Một benchmark chỉ cấp phát object trong vòng lặp nhỏ có thể không phản ánh hành vi production.
+Switching collectors only makes sense when compared on a representative workload. A benchmark that only allocates objects in a tight loop may not reflect production behavior.
 
-### Cố định điều kiện
+### Hold Conditions Constant
 
-Trong lượt so sánh đầu:
+In the initial comparison pass:
 
-1. Dùng cùng phiên bản JDK và cùng vendor/build.
-2. Dùng cùng máy hoặc cùng loại instance.
-3. Giữ nguyên CPU quota, memory limit và số worker của ứng dụng.
-4. Dùng cùng dataset, request mix, concurrency và thời gian chạy.
-5. Giữ cấu hình heap tương đương để so sánh collector trước; sau đó mới tinh chỉnh riêng theo từng collector.
-6. Chạy warm-up trước khi đo để giảm ảnh hưởng JIT compilation và cache lạnh.
-7. Lặp lại nhiều lần và so sánh median cùng percentile, không chọn một lần chạy thuận lợi.
+1. Use the same JDK version and same vendor/build.
+2. Use the same machine or same instance type.
+3. Keep CPU quota, memory limit, and application worker count identical.
+4. Use the same dataset, request mix, concurrency, and run duration.
+5. Keep heap settings comparable first to compare collectors; tune collector-specific flags later.
+6. Run warm-up before measuring to reduce JIT compilation and cold-cache effects.
+7. Repeat multiple times and compare medians plus percentiles, rather than picking one favorable run.
 
-Nếu đang đo footprint, không nên ép giá trị `-Xms` và `-Xmx` bằng nhau cho mọi collector một cách máy móc. Hãy tách hai phép thử: một phép thử cố định heap để so sánh GC behavior; một phép thử cấu hình vận hành thực tế để đo RSS và memory limit.
+If measuring footprint, do not mechanically force `-Xms` equal to `-Xmx` for every collector. Separate two tests: one fixed-heap test to compare GC behavior; one realistic operational test to measure RSS and memory limits.
 
-### Đo các chỉ số giống nhau
+### Measure the Same Metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Application throughput | Số request/record xử lý mỗi giây |
-| p50/p95/p99/p99.9 latency | Độ trễ trung vị và tail latency |
-| GC pause count và duration | Tần suất và thời gian dừng ứng dụng |
-| GC CPU time | CPU dành cho công việc GC |
-| CPU utilization/throttling | Mức tranh chấp CPU và giới hạn container |
-| Allocation rate | Lượng object được cấp phát theo thời gian |
-| Live set/heap occupancy | Lượng dữ liệu còn sống và áp lực lên heap |
-| Heap committed và RSS | Bộ nhớ heap và footprint tiến trình |
-| Full GC/allocation stall/OOM | Dấu hiệu collector không theo kịp workload |
+| Application throughput | Requests/records processed per second |
+| p50/p95/p99/p99.9 latency | Median and tail latency |
+| GC pause count and duration | Frequency and duration of application pauses |
+| GC CPU time | CPU spent on GC work |
+| CPU utilization/throttling | CPU contention and container limits |
+| Allocation rate | Rate of object allocation over time |
+| Live set/heap occupancy | Amount of live data and heap pressure |
+| Heap committed and RSS | Heap memory and process footprint |
+| Full GC/allocation stall/OOM | Signs the collector cannot keep up with workload |
 
-Không chỉ nhìn pause trung bình. Một hệ thống có average pause thấp nhưng p99.9 cao vẫn có thể vi phạm SLO.
+Do not look only at average pauses. A system with low average pauses yet high p99.9 can still violate its SLO.
 
-## 12. Bật unified GC logging trên JDK hiện đại
+## 12. Enabling Unified GC Logging on Modern JDKs
 
-Unified logging là cách hiện hành để thu thập GC log:
+Unified logging is the current way to collect GC logs:
 
 ~~~text
 java \
@@ -274,21 +274,21 @@ java \
     -jar service.jar
 ~~~
 
-Trên PowerShell hoặc Windows command prompt, có thể viết lệnh trên một dòng và điều chỉnh dấu phân cách đường dẫn theo hệ điều hành.
+In PowerShell or Windows Command Prompt, write the command on one line and adjust path separators for the OS.
 
-Các tag thường hữu ích:
+Commonly useful tags:
 
-| Tag | Thông tin |
+| Tag | Information |
 |---|---|
-| `gc` | Sự kiện GC và pause |
-| `gc+heap` | Trạng thái heap trước/sau các sự kiện |
-| `gc+cpu` | User, system và real time của GC pause |
-| `gc+ergo` | Quyết định ergonomics của JVM |
-| `gc+phases` | Các pha chi tiết của GC |
+| `gc` | GC events and pauses |
+| `gc+heap` | Heap state before/after events |
+| `gc+cpu` | User, system, and real time of GC pauses |
+| `gc+ergo` | JVM ergonomics decisions |
+| `gc+phases` | Detailed GC phases |
 
-Không bật mọi mức debug trong production nếu chưa đánh giá lượng log và overhead. Bắt đầu bằng `gc*` và thêm tag chi tiết khi cần điều tra.
+Do not enable debug levels across everything in production without evaluating log volume and overhead. Start with `gc*` and add detailed tags when investigating.
 
-Có thể xác minh collector và flags thực tế:
+You can verify active collector and flags:
 
 ~~~text
 jcmd <pid> VM.version
@@ -296,125 +296,125 @@ jcmd <pid> VM.flags
 jcmd <pid> GC.heap_info
 ~~~
 
-`VM.flags` giúp xem các cờ đang có hiệu lực; `GC.heap_info` cung cấp thông tin heap theo collector. Output phụ thuộc phiên bản JVM, vì vậy cần đọc cùng GC log và tài liệu của runtime đích.
+`VM.flags` shows active flags; `GC.heap_info` provides collector-specific heap info. Output depends on JVM version, so read it alongside GC logs and target runtime documentation.
 
-## 13. Đọc GC log để biết collector đang trả giá ở đâu
+## 13. Reading GC Logs to See Where the Collector Pays Costs
 
-Một quy trình phân tích:
+An analysis workflow:
 
-1. Xác định tên collector và JDK build từ startup log hoặc `VM.flags`.
-2. Đếm số pause theo loại và thời gian của từng pause.
-3. Xem p95/p99 của pause, không chỉ average.
-4. Đối chiếu `gc+cpu` để biết GC tiêu thụ bao nhiêu CPU và thời gian real có bị kéo dài bởi CPU scheduling hay không.
-5. Xem heap before/after và allocation rate để hiểu áp lực cấp phát.
-6. Đối chiếu timestamp với application latency, throughput và CPU throttling.
-7. Kiểm tra Full GC, evacuation failure, allocation stall hoặc concurrent cycle không hoàn tất kịp.
+1. Identify collector name and JDK build from startup logs or `VM.flags`.
+2. Count pauses by type and duration of each pause.
+3. Inspect p95/p99 of pauses, not just averages.
+4. Check `gc+cpu` to see how much CPU GC consumes and whether `real` time is stretched by CPU scheduling.
+5. Check heap before/after and allocation rate to understand allocation pressure.
+6. Correlate timestamps with application latency, throughput, and CPU throttling.
+7. Check for Full GCs, evacuation failures, allocation stalls, or concurrent cycles not finishing in time.
 
-Nếu pause ngắn nhưng throughput giảm và CPU tăng, có thể collector đang dùng nhiều CPU cho công việc concurrent. Nếu GC CPU thấp nhưng pause dài, có thể workload thiên stop-the-world, heap/live set lớn hoặc GC không có đủ worker/CPU. Nếu RSS cao dù heap used thấp, kiểm tra committed heap, native memory và chính sách uncommit.
+If pauses are short while throughput drops and CPU rises, the collector may be spending heavy CPU on concurrent work. If GC CPU is low while pauses are long, the workload may be stop-the-world heavy, have a large heap/live set, or lack enough GC workers/CPU. If RSS is high despite low heap used, inspect committed heap, native memory, and uncommit policies.
 
-## 14. Ví dụ benchmark ba cấu hình
+## 14. Example Benchmarking Three Configurations
 
-Giả sử một API service có yêu cầu p99 dưới 100 ms. Có thể tạo ba application run giống nhau:
+Suppose an API service requires p99 under 100 ms. You can create three identical application runs:
 
 ~~~text
-# Baseline: G1 mặc định
+# Baseline: default G1
 java -Xms2g -Xmx4g \
     -Xlog:gc*:file=logs/g1.log:time,uptime,level,tags \
     -jar service.jar
 
-# Thử Parallel khi muốn biết throughput tối đa
+# Try Parallel to gauge maximum throughput
 java -XX:+UseParallelGC -Xms2g -Xmx4g \
     -Xlog:gc*:file=logs/parallel.log:time,uptime,level,tags \
     -jar service.jar
 
-# Thử ZGC khi p99 latency là ưu tiên
+# Try ZGC when p99 latency is the priority
 java -XX:+UseZGC -Xms2g -Xmx4g \
     -Xlog:gc*:file=logs/zgc.log:time,uptime,level,tags \
     -jar service.jar
 ~~~
 
-Các con số heap chỉ là ví dụ. Trong thực tế cần xác định live set, allocation rate và memory limit trước khi chọn `-Xms`/`-Xmx`. ZGC cần đủ headroom để thu gom concurrent; cùng một `-Xmx` không bảo đảm mọi collector có điều kiện hoạt động tối ưu.
+The heap numbers are examples only. In practice, determine live set, allocation rate, and memory limits before choosing `-Xms`/`-Xmx`. ZGC needs enough headroom to collect concurrently; the same `-Xmx` does not guarantee optimal conditions for every collector.
 
-Chạy cùng kịch bản tải và ghi lại:
+Run the same load scenario and record:
 
-| Kết quả | G1 | Parallel | ZGC |
+| Result | G1 | Parallel | ZGC |
 |---|---:|---:|---:|
-| Requests/second | Đo thực tế | Đo thực tế | Đo thực tế |
-| p99 latency | Đo thực tế | Đo thực tế | Đo thực tế |
-| p99 GC pause | Đo thực tế | Đo thực tế | Đo thực tế |
-| GC CPU time | Đo thực tế | Đo thực tế | Đo thực tế |
-| Peak RSS | Đo thực tế | Đo thực tế | Đo thực tế |
-| Allocation stalls | Đo thực tế | Đo thực tế | Đo thực tế |
+| Requests/second | Measured | Measured | Measured |
+| p99 latency | Measured | Measured | Measured |
+| p99 GC pause | Measured | Measured | Measured |
+| GC CPU time | Measured | Measured | Measured |
+| Peak RSS | Measured | Measured | Measured |
+| Allocation stalls | Measured | Measured | Measured |
 
-Chọn cấu hình đạt SLO và giới hạn tài nguyên trong tải bình thường lẫn tải đỉnh. Nếu hai cấu hình đều đạt SLO, ưu tiên cấu hình có throughput tốt hơn và footprint/CPU phù hợp hơn với chi phí vận hành.
+Pick the configuration that meets SLOs and resource limits under both normal and peak load. If two configurations both meet SLOs, prefer the one with better throughput and footprint/CPU suited to operational costs.
 
-## 15. Các lỗi chọn và tuning collector thường gặp
+## 15. Common Collector Selection and Tuning Mistakes
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Approach |
 |---|---|---|
-| Chọn collector chỉ vì pause trung bình thấp | Có thể bỏ qua p99, throughput hoặc CPU cost | Đo tail latency, throughput và GC CPU cùng lúc |
-| Chọn ZGC cho mọi service | CPU và heap headroom có thể trở thành chi phí không cần thiết | Chỉ chọn khi SLO latency chứng minh lợi ích |
-| Chọn Parallel cho API có SLO chặt | Pause dài có thể làm tăng timeout và tail latency | Benchmark G1 và collector low-pause |
-| Tăng `-Xmx` mà không đo live set | RSS có thể vượt memory limit | Đo live set, committed heap và native footprint |
-| Đặt `MaxGCPauseMillis` quá thấp | G1 có thể tăng công việc GC hoặc cần thêm heap | Điều chỉnh sau khi có GC log và SLO thực tế |
-| Cố định young generation quá sớm | Cản trở ergonomics của G1 | Để G1 tự điều chỉnh trước |
-| So sánh collector trên JDK khác nhau | Nhầm cải thiện runtime với khác biệt collector | Dùng cùng JDK build trong lượt benchmark |
-| Benchmark không có warm-up | JIT và cache làm sai kết quả | Tách warm-up khỏi giai đoạn đo |
-| Chỉ nhìn heap used | Bỏ qua native memory và RSS | Theo dõi toàn bộ process/container footprint |
-| Ép `-Xms` và `-Xmx` bằng nhau cho mọi bài đo footprint | Có thể làm tăng RSS và không phản ánh cấu hình vận hành thực tế | Có lượt so sánh kiểm soát và lượt đo cấu hình production |
-| Dùng flag cũ từ bài viết không rõ phiên bản | Flag có thể bị loại bỏ hoặc thay đổi ý nghĩa | Kiểm tra `java -XX:+PrintFlagsFinal -version` và docs của JDK đang chạy |
+| Choosing a collector purely for low average pauses | Can miss p99, throughput, or CPU costs | Measure tail latency, throughput, and GC CPU together |
+| Choosing ZGC for every service | CPU and heap headroom can become unnecessary cost | Choose only when latency SLOs justify the benefit |
+| Choosing Parallel for APIs with strict SLOs | Long pauses can increase timeouts and tail latency | Benchmark G1 and low-pause collectors |
+| Raising `-Xmx` without measuring live set | RSS may exceed memory limits | Measure live set, committed heap, and native footprint |
+| Setting `MaxGCPauseMillis` too low | G1 may increase GC work or need more heap | Adjust after inspecting GC logs and real SLOs |
+| Fixing young generation too early | Hinders G1 ergonomics | Let G1 auto-tune first |
+| Comparing collectors across different JDKs | Confuses runtime improvements with collector differences | Use the same JDK build in benchmark runs |
+| Benchmarking without warm-up | JIT and cold caches skew results | Separate warm-up from measurement phase |
+| Looking only at heap used | Misses native memory and RSS | Track full process/container footprint |
+| Forcing `-Xms` equal to `-Xmx` for all footprint tests | Can inflate RSS and misrepresent operational config | Run both controlled comparisons and production-config measurements |
+| Using old flags from unversioned blog posts | Flags may be removed or behave differently | Check `java -XX:+PrintFlagsFinal -version` and docs for the running JDK |
 
-## 16. Quy trình chọn collector trong thực tế
+## 16. Practical Collector Selection Workflow
 
-1. Xác định SLO latency, throughput tối thiểu, CPU quota và memory limit.
-2. Đo allocation rate, live set và thời gian pause của cấu hình hiện tại.
-3. Bắt đầu với collector mặc định của JDK, thường là G1 trên server-class machine.
-4. Bật GC logging ở mức phù hợp và thu thập số liệu trong workload đại diện.
-5. Nếu throughput là ưu tiên và pause có thể chấp nhận, benchmark Parallel.
-6. Nếu tail latency là ưu tiên và pause hiện tại vi phạm SLO, benchmark ZGC hoặc Shenandoah khi runtime hỗ trợ.
-7. Nếu workload nhỏ và tài nguyên hạn chế, thử Serial khi có lý do đo được.
-8. So sánh CPU, throughput, pause percentiles, RSS và allocation stalls.
-9. Điều chỉnh heap trước khi thêm nhiều tuning flag chuyên sâu.
-10. Triển khai canary, quan sát production và giữ phương án rollback.
+1. Define latency SLO, minimum throughput, CPU quota, and memory limit.
+2. Measure allocation rate, live set, and pause times of the current configuration.
+3. Start with the JDK's default collector, typically G1 on server-class machines.
+4. Enable appropriate GC logging and collect metrics under a representative workload.
+5. If throughput is primary and pauses are acceptable, benchmark Parallel.
+6. If tail latency is primary and current pauses violate SLOs, benchmark ZGC or Shenandoah when supported by the runtime.
+7. If the workload is small and resources are constrained, test Serial when measurable evidence supports it.
+8. Compare CPU, throughput, pause percentiles, RSS, and allocation stalls.
+9. Adjust heap before adding numerous advanced tuning flags.
+10. Deploy canary, monitor production, and keep a rollback plan.
 
-## 17. Checklist review
+## 17. Review Checklist
 
-- [ ] Đã định nghĩa rõ latency SLO và throughput mục tiêu.
-- [ ] Đã ghi nhận CPU quota, memory limit và loại máy.
-- [ ] Đã đo allocation rate và live set.
-- [ ] Đã xác minh collector thực tế trên JVM đích.
-- [ ] Đã bắt đầu từ mặc định trước khi đổi collector.
-- [ ] Đã dùng cùng JDK build, workload và điều kiện tải để so sánh.
-- [ ] Đã đo p95/p99/p99.9 latency và pause, không chỉ average.
-- [ ] Đã đo GC CPU time và CPU throttling.
-- [ ] Đã đo heap committed, RSS và native footprint.
-- [ ] Đã kiểm tra headroom cho collector concurrent.
-- [ ] Đã xem GC log trước khi thay nhiều tuning flag.
-- [ ] Đã benchmark trên tải đỉnh và workload gần production.
-- [ ] Đã thử canary và có rollback plan.
-- [ ] Đã xác minh collector được hỗ trợ bởi JDK vendor/platform thực tế.
+- [ ] Clearly defined latency SLO and throughput targets.
+- [ ] Recorded CPU quota, memory limit, and machine type.
+- [ ] Measured allocation rate and live set.
+- [ ] Verified the actual collector on the target JVM.
+- [ ] Started from defaults before changing collectors.
+- [ ] Used the same JDK build, workload, and load conditions for comparison.
+- [ ] Measured p95/p99/p99.9 latency and pauses, not just averages.
+- [ ] Measured GC CPU time and CPU throttling.
+- [ ] Measured committed heap, RSS, and native footprint.
+- [ ] Verified headroom for concurrent collectors.
+- [ ] Inspected GC logs before adding multiple tuning flags.
+- [ ] Benchmarked under peak load and production-like workloads.
+- [ ] Ran canary testing and prepared a rollback plan.
+- [ ] Verified the collector is supported by the actual JDK vendor/platform.
 
-## 18. Ghi nhớ
+## 18. Summary
 
-- CPU, throughput và footprint là các mục tiêu liên quan nhưng không thể tối ưu độc lập.
-- Serial có overhead thấp cho workload nhỏ; Parallel ưu tiên throughput và chấp nhận pause dài hơn.
-- G1 là lựa chọn cân bằng và mặc định phổ biến trên HotSpot server-class machine.
-- ZGC và Shenandoah hướng tới pause thấp bằng công việc concurrent, đổi lại cần CPU và heap headroom.
-- ZGC là generational từ JDK 24; không dùng lại tùy chọn generational cũ đã bị loại bỏ.
-- Shenandoah chỉ nên chọn sau khi xác minh runtime distribution và nền tảng hỗ trợ.
-- G1 có remembered-set và concurrent-work overhead; JDK 26 cải thiện throughput G1 qua JEP 522.
-- `-XX:MaxGCPauseMillis` là mục tiêu hướng dẫn, không phải cam kết pause-time.
-- `-Xmx` không phải footprint; cần xem heap committed, RSS và native memory.
-- Dùng unified GC logging, `jcmd` và benchmark đại diện để ra quyết định.
-- Không có collector tốt nhất cho mọi workload; chọn theo SLO và số liệu trên môi trường thực tế.
+- CPU, throughput, and footprint are interrelated goals that cannot be optimized independently.
+- Serial has low overhead for small workloads; Parallel prioritizes throughput and accepts longer pauses.
+- G1 is a balanced choice and common default on HotSpot server-class machines.
+- ZGC and Shenandoah target low pauses via concurrent work, in exchange for CPU and heap headroom.
+- ZGC is generational from JDK 24; do not reuse old removed generational options.
+- Shenandoah should only be chosen after verifying runtime distribution and platform support.
+- G1 has remembered-set and concurrent-work overhead; JDK 26 improves G1 throughput via JEP 522.
+- `-XX:MaxGCPauseMillis` is a guidance goal, not a pause-time guarantee.
+- `-Xmx` is not footprint; inspect committed heap, RSS, and native memory.
+- Use unified GC logging, `jcmd`, and representative benchmarks to make decisions.
+- No collector is best for all workloads; choose based on SLOs and metrics in your real environment.
 
-Chọn collector là một quyết định vận hành dựa trên trade-off. Hãy bắt đầu với mặc định phù hợp của JDK, đo pause, throughput, CPU và footprint trên cùng workload, rồi chỉ đổi collector khi số liệu cho thấy cấu hình mới giải quyết được một giới hạn cụ thể mà không vượt quá ngân sách tài nguyên.
+Choosing a collector is an operational decision grounded in trade-offs. Start with an appropriate JDK default, measure pauses, throughput, CPU, and footprint on the same workload, and switch collectors only when data shows the new configuration solves a specific constraint without exceeding resource budgets.
 
-## Tài liệu tham khảo
+## References
 
-- [Available Collectors — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/available-collectors.html) — đặc điểm và hướng dẫn chọn Serial, Parallel, G1 và ZGC.
-- [Garbage-First (G1) Garbage Collector — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html) — mục tiêu latency/throughput, overhead concurrent và remembered sets.
-- [Garbage Collection Tuning Guide — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/introduction-garbage-collection-tuning.html) — định nghĩa throughput, latency, footprint và chiến lược tuning.
-- [The java Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — các tùy chọn bật collector và cấu hình runtime.
-- [The Z Garbage Collector — Java SE 24](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html) — generational ZGC, heap headroom và uncommit.
-- [JEP 522: G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522) — thay đổi throughput của G1 trong JDK 26.
+- [Available Collectors — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/available-collectors.html) — characteristics and guidance for choosing Serial, Parallel, G1, and ZGC.
+- [Garbage-First (G1) Garbage Collector — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html) — latency/throughput goals, concurrent overhead, and remembered sets.
+- [Garbage Collection Tuning Guide — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/introduction-garbage-collection-tuning.html) — definitions of throughput, latency, footprint, and tuning strategy.
+- [The java Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — options to enable collectors and configure runtime behavior.
+- [The Z Garbage Collector — Java SE 24](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html) — generational ZGC, heap headroom, and uncommit.
+- [JEP 522: G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522) — G1 throughput change in JDK 26.

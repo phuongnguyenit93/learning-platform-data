@@ -1,61 +1,61 @@
-# Đọc lỗi bằng --verbose và giữ thư mục chẩn đoán bằng --temp
+# Reading Errors with --verbose and Keeping Diagnostic Directories with --temp
 
-> **Chương:** jpackage cơ bản  
-> **Học phần:** `JAVA_VERSION_JAVA16` — tìm hiểu cách đóng gói ứng dụng Java bằng công cụ jpackage đã được hoàn thiện trong Java 16, đồng thời sử dụng các tùy chọn chẩn đoán vẫn hữu ích trong JDK hiện đại. Bài này tập trung vào việc đọc log, xác định bước đóng gói thất bại và giữ lại dữ liệu trung gian để điều tra.
+> **Chapter:** jpackage Basics  
+> **Module:** `JAVA_VERSION_JAVA16` — learn how to package Java applications using the jpackage tool finalized in Java 16, while using diagnostic options that remain useful in modern JDKs. This lesson focuses on reading logs, identifying which packaging step failed, and preserving intermediate data for investigation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `--verbose` và `--temp` trong jpackage.
-- Chạy lại lệnh đóng gói với log chi tiết và thư mục trung gian riêng.
-- Phân biệt thư mục tạm chẩn đoán với thư mục kết quả `--dest`.
-- Đọc log để xác định bước jpackage, jlink hoặc công cụ native gặp lỗi.
-- Kiểm tra tài nguyên và file trung gian được tạo trong quá trình đóng gói.
-- Phân biệt lỗi application image với lỗi tạo installer native.
-- Dùng `--resource-dir` để tùy chỉnh tài nguyên sau khi đã kiểm tra bản mặc định.
-- Thu thập thông tin đủ để tái hiện lỗi trên máy phát triển hoặc CI.
-- Dọn dữ liệu chẩn đoán an toàn sau khi hoàn tất điều tra.
+- Explain the roles of `--verbose` and `--temp` in jpackage.
+- Re-run packaging commands with detailed logs and a dedicated intermediate directory.
+- Distinguish the diagnostic temp directory from the `--dest` output directory.
+- Read logs to pinpoint whether jpackage, jlink, or a native tool failed.
+- Inspect resources and intermediate files created during packaging.
+- Separate application image errors from native installer creation errors.
+- Use `--resource-dir` to customize resources after inspecting the defaults.
+- Gather enough information to reproduce issues on a developer machine or CI.
+- Clean up diagnostic data safely after completing an investigation.
 
-## 1. jpackage và nhu cầu chẩn đoán
+## 1. jpackage and the Need for Diagnostics
 
-`jpackage` là công cụ đóng gói ứng dụng Java thành application image hoặc gói cài đặt native phù hợp với nền tảng, chẳng hạn EXE/MSI trên Windows, DEB/RPM trên Linux hoặc PKG/DMG trên macOS.
+`jpackage` is a tool for packaging Java applications into an application image or a platform-native installation package, such as EXE/MSI on Windows, DEB/RPM on Linux, or PKG/DMG on macOS.
 
-Công cụ được hoàn thiện trong Java 16 qua JEP 392. Khi đóng gói, jpackage có thể phối hợp với `jlink` để tạo runtime image, xử lý tài nguyên launcher và gọi các công cụ đóng gói riêng của hệ điều hành.
+The tool was finalized in Java 16 via JEP 392. During packaging, jpackage may coordinate with `jlink` to create a runtime image, process launcher resources, and invoke operating-system-specific packaging tools.
 
-Một lệnh đóng gói có thể đi qua nhiều bước:
+A packaging command can pass through multiple steps:
 
-- Đọc JAR, module và các tài nguyên đầu vào.
-- Tạo runtime image bằng jlink nếu không cung cấp runtime image có sẵn.
-- Tạo application image và launcher.
-- Chuẩn bị metadata, icon, template và cấu hình installer.
-- Gọi công cụ native để tạo định dạng gói của hệ điều hành.
-- Ghi sản phẩm cuối vào thư mục đích.
+- Reading input JARs, modules, and resources.
+- Creating a runtime image with jlink if no pre-built runtime image is supplied.
+- Creating the application image and launcher.
+- Preparing metadata, icons, templates, and installer configuration.
+- Invoking native tools to generate the OS package format.
+- Writing the final product to the destination directory.
 
-Nếu lệnh thất bại, thông báo cuối cùng đôi khi chỉ nói thao tác đóng gói không thành công. Cần biết chính xác bước nào thất bại và tài nguyên nào được dùng. Hai tùy chọn hữu ích là:
+When a command fails, the final message sometimes merely states that the packaging operation failed. You need to know which exact step failed and which resources were used. Two helpful options are:
 
-- `--verbose`: tăng thông tin được in trong quá trình thực thi.
-- `--temp`: chỉ định thư mục giữ lại các file trung gian để kiểm tra.
+- `--verbose`: increases information printed during execution.
+- `--temp`: specifies a directory to retain intermediate files for inspection.
 
-Hai tùy chọn bổ trợ cho nhau: log cho biết tiến trình và lệnh đã chạy; thư mục tạm cho phép kiểm tra một phần dữ liệu được tạo trong quá trình đó.
+These two options complement each other: logs show the progress and commands executed; the temp directory lets you inspect artifacts produced along the way.
 
-## 2. Phân biệt --verbose, --temp và --dest
+## 2. Distinguishing --verbose, --temp, and --dest
 
-Ba tùy chọn này có vai trò khác nhau:
+These three options have different roles:
 
-| Tùy chọn | Vai trò | Dữ liệu nhận được |
+| Option | Role | Resulting Data |
 | --- | --- | --- |
-| `--verbose` | Hiển thị thông tin chi tiết hơn về quá trình đóng gói | Log trên console hoặc logger tùy phiên bản JDK |
-| `--temp <directory>` | Chỉ định thư mục dùng cho file trung gian và giữ thư mục đó sau khi tác vụ kết thúc | Cấu hình, tài nguyên và sản phẩm trung gian tùy nền tảng |
-| `--dest <directory>` | Chỉ định nơi đặt sản phẩm đóng gói cuối cùng | Application image hoặc installer |
+| `--verbose` | Displays more detailed information about packaging progress | Console or logger output depending on JDK version |
+| `--temp <directory>` | Specifies a directory for intermediate files and preserves it after the task ends | Configurations, resources, and intermediate artifacts depending on platform |
+| `--dest <directory>` | Specifies where to place the final packaged product | Application image or installer |
 
-`--temp` không phải thư mục output cuối cùng. Nó phục vụ điều tra quá trình đóng gói. `--dest` mới là nơi chứa artifact mà người dùng hoặc pipeline phát hành.
+`--temp` is not the final output directory. It exists for investigating the packaging process. `--dest` is where the artifact for users or release pipelines belongs.
 
-Nếu không chỉ định `--temp`, jpackage tự tạo thư mục tạm và xóa thư mục đó sau khi tác vụ hoàn tất. Khi chỉ định `--temp`, thư mục phải là thư mục mới hoặc thư mục đang rỗng; jpackage giữ lại thư mục sau khi tác vụ kết thúc và bạn cần tự dọn thủ công.
+If `--temp` is omitted, jpackage creates a temporary directory itself and deletes it after the task completes. When `--temp` is specified, the directory must be new or currently empty; jpackage retains the directory after the task finishes and you must clean it up manually.
 
-## 3. Chạy với --verbose để xem quá trình đóng gói
+## 3. Running with --verbose to Observe Packaging Progress
 
-Ví dụ đóng gói một ứng dụng không modular thành application image:
+Example packaging a non-modular application into an application image:
 
 ```bash
 jpackage \
@@ -68,49 +68,21 @@ jpackage \
   --verbose
 ```
 
-Log chi tiết giúp quan sát các bước jpackage thực hiện. Tùy phiên bản JDK và nền tảng, log có thể cho biết:
+Detailed logs let you observe the steps jpackage performs. Depending on the JDK version and platform, logs may show:
 
-- Tài nguyên mặc định nào đang được sử dụng.
-- Tên file cần đặt trong resource directory nếu muốn override tài nguyên.
-- Công cụ native nào được gọi.
-- Tham số hoặc command line được chuyển cho công cụ đó.
-- Giai đoạn nào kết thúc thành công và giai đoạn nào thất bại.
+- Which default resources are being used.
+- Which filename to place in the resource directory if you want to override a resource.
+- Which native tool is being invoked.
+- Arguments or command lines passed to that tool.
+- Which phase finished successfully and which phase failed.
 
-Khi gặp lỗi, hãy đọc log từ vị trí đầu tiên có cảnh báo hoặc lỗi liên quan, rồi lần theo command ngay trước thông báo thất bại. Dòng lỗi cuối cùng có thể chỉ là kết quả tổng hợp của một lệnh con đã thất bại trước đó.
+When an error occurs, read the log starting from the first relevant warning or error, then trace back to the command immediately preceding the failure notice. The last error line may simply be a summary of an earlier sub-command failure.
 
-Không nên kết luận rằng JAR lỗi chỉ vì lệnh jpackage trả về mã thoát khác 0. Lỗi có thể đến từ jlink, resource template, quyền filesystem hoặc công cụ native của hệ điều hành.
+Do not conclude the JAR is broken just because jpackage returns a non-zero exit code. The failure might come from jlink, a resource template, filesystem permissions, or an OS native tool.
 
-## 4. Giữ file trung gian bằng --temp
+## 4. Retaining Intermediate Files with --temp
 
-Để giữ dữ liệu trung gian, chỉ định một thư mục mới hoặc rỗng:
-
-```bash
-jpackage \
-  --type app-image \
-  --input input \
-  --name ReportDesk \
-  --main-jar report-desk.jar \
-  --main-class com.example.report.Main \
-  --dest build/package \
-  --temp build/jpackage-debug-001 \
-  --verbose
-```
-
-Thư mục `build/jpackage-debug-001` được dùng làm nơi tạo file tạm. Khi có `--temp`, jpackage không xóa thư mục này sau khi tác vụ kết thúc.
-
-Một số lưu ý:
-
-- Mỗi lần điều tra nên dùng một thư mục riêng, ví dụ `jpackage-debug-001`, `jpackage-debug-002`.
-- Nếu dùng lại một thư mục đã có nội dung, jpackage có thể từ chối; hãy dùng thư mục mới hoặc dọn thư mục cũ sau khi đã lưu dữ liệu cần thiết.
-- Dùng đường dẫn tuyệt đối nếu working directory của build agent có thể thay đổi.
-- Đảm bảo process đóng gói có quyền tạo và ghi file trong thư mục.
-- Thư mục tạm có thể chiếm dung lượng đáng kể, nhất là khi có runtime image và tài nguyên installer.
-
-Nếu không chỉ định `--temp`, thư mục tạm do jpackage tự tạo sẽ được xóa khi tác vụ hoàn tất. Vì vậy, hãy thêm tùy chọn này khi cần điều tra một lỗi có thể tái hiện.
-
-## 5. Kết hợp --verbose và --temp trong một lần chạy
-
-Khi cần chẩn đoán đầy đủ, hãy dùng cả hai tùy chọn:
+To preserve intermediate data, specify a new or empty directory:
 
 ```bash
 jpackage \
@@ -124,38 +96,66 @@ jpackage \
   --verbose
 ```
 
-Quy trình quan sát:
+The `build/jpackage-debug-001` directory is used to store temporary files. With `--temp`, jpackage does not delete this directory after the task ends.
+
+Notes:
+
+- Use a separate directory for each investigation, such as `jpackage-debug-001`, `jpackage-debug-002`.
+- If you reuse a directory that already has contents, jpackage may reject it; use a fresh directory or clear the old one after saving what you need.
+- Use absolute paths if the build agent's working directory might change.
+- Ensure the packaging process has permission to create and write files in that directory.
+- The temp directory can consume significant disk space, especially when it holds a runtime image and installer resources.
+
+If `--temp` is not specified, the temporary directory created by jpackage is deleted upon completion. Therefore, add this option whenever investigating a reproducible failure.
+
+## 5. Combining --verbose and --temp in a Single Run
+
+When full diagnostics are needed, use both options:
+
+```bash
+jpackage \
+  --type app-image \
+  --input input \
+  --name ReportDesk \
+  --main-jar report-desk.jar \
+  --main-class com.example.report.Main \
+  --dest build/package \
+  --temp build/jpackage-debug-001 \
+  --verbose
+```
+
+Observation workflow:
 
 ```mermaid
 flowchart TD
-    A["Chạy jpackage với --verbose và --temp"] --> B["Đọc log theo thứ tự thực thi"]
-    B --> C["Xác định bước hoặc command thất bại"]
-    C --> D["Mở thư mục trung gian được giữ lại"]
-    D --> E["Kiểm tra config, resource và artifact trung gian"]
-    E --> F["Đối chiếu với input, JDK và công cụ native"]
-    F --> G["Tạo lần chạy mới sau khi sửa nguyên nhân"]
-    G --> H["Xác nhận artifact cuối trong --dest"]
+    A["Run jpackage with --verbose and --temp"] --> B["Read log in execution order"]
+    B --> C["Identify failing step or command"]
+    C --> D["Open retained temp directory"]
+    D --> E["Inspect config, resources, and intermediate artifacts"]
+    E --> F["Cross-check inputs, JDK, and native tools"]
+    F --> G["Run again after fixing root cause"]
+    G --> H["Verify final artifact in --dest"]
 ```
 
-Log và thư mục tạm có mục đích khác nhau:
+Logs and the temp directory serve different purposes:
 
-- Log cho biết jpackage đã làm gì và gọi công cụ nào.
-- Thư mục tạm cho biết dữ liệu trung gian đã được tạo hoặc chuẩn bị.
-- Thư mục đích cho biết sản phẩm cuối có được tạo hay không.
+- Logs tell you what jpackage did and which tools it invoked.
+- The temp directory shows the intermediate data generated or staged.
+- The destination directory shows whether the final product was produced.
 
-Không phải mọi file trung gian đều tồn tại trên mọi nền tảng hoặc mọi kiểu package. Cấu trúc thực tế phụ thuộc JDK, hệ điều hành và loại artifact.
+Not every intermediate file exists on every platform or for every package type. Actual layouts depend on the JDK, operating system, and artifact type.
 
-## 6. Đọc log để tìm đúng bước thất bại
+## 6. Reading Logs to Find the Exact Failing Step
 
-Khi xem log verbose, nên đọc theo thứ tự:
+When reviewing verbose logs, read in sequence:
 
-1. **Thông tin đầu vào:** tên JAR, module, main class, resource directory và destination.
-2. **Runtime image:** jpackage có gọi jlink hay sử dụng runtime image được cung cấp.
-3. **Application image:** launcher, thư viện, runtime và tài nguyên có được chuẩn bị không.
-4. **Native packaging:** công cụ installer của nền tảng có được gọi không.
-5. **Kết quả:** file cuối đã được ghi vào destination hay chưa.
+1. **Input information:** JAR names, modules, main class, resource directory, and destination.
+2. **Runtime image:** whether jpackage invoked jlink or used a supplied runtime image.
+3. **Application image:** whether launcher, libraries, runtime, and resources were prepared.
+4. **Native packaging:** whether the platform's installer tool was invoked.
+5. **Result:** whether the final file was written to the destination.
 
-Ví dụ log giả định:
+Hypothetical log example:
 
 ```text
 Creating app package...
@@ -164,30 +164,30 @@ Running [native-packager, ...]
 Error: native-packager exited with code 1
 ```
 
-Trong tình huống này, hãy điều tra lệnh native packager và tài nguyên installer trước. Chạy lại ứng dụng JAR bằng java không đủ để xác nhận công cụ tạo installer hoạt động.
+In this situation, investigate the native packager command and installer resources first. Re-running the application JAR with java is not enough to prove the installer tool works.
 
-Một log khác có thể cho thấy jlink thất bại khi tạo runtime image. Khi đó, cần kiểm tra module path, danh sách module và các tùy chọn runtime image thay vì tập trung vào icon hoặc template installer.
+Another log might show jlink failing while creating the runtime image. In that case, check the module path, module list, and runtime image options instead of focusing on icons or installer templates.
 
-## 7. Kiểm tra file trong thư mục --temp
+## 7. Inspecting Files in the --temp Directory
 
-Nội dung thư mục tạm phụ thuộc loại package và nền tảng.
+Contents of the temp directory depend on the package type and platform.
 
-Có thể gặp:
+You may see:
 
-- Thư mục `config` chứa tài nguyên và template được dùng trong quá trình đóng gói.
-- Thư mục `images` chứa dữ liệu hình ảnh hoặc các bước chuẩn bị application image.
-- Các file trung gian của công cụ đóng gói native, ví dụ object hoặc project file.
-- Metadata và cấu hình phục vụ tạo installer.
+- A `config` directory containing resources and templates used during packaging.
+- An `images` directory containing image data or application image preparation steps.
+- Intermediate files from native packaging tools, such as object or project files.
+- Metadata and configuration for building the installer.
 
-Trên Windows, tài liệu đóng gói có thể minh họa các file như `main.wxs`, `overrides.wxi` hoặc file properties của launcher. Trên Linux và macOS, cấu trúc file khác theo định dạng package.
+On Windows, packaging docs may illustrate files like `main.wxs`, `overrides.wxi`, or launcher properties files. On Linux and macOS, file layouts vary by package format.
 
-Không giả định mọi thư mục hoặc tên file trong ví dụ tài liệu đều xuất hiện trên mọi JDK. Hãy xem cấu trúc thực tế của lần chạy và đối chiếu với log verbose.
+Do not assume every directory or filename shown in documentation examples appears on every JDK. Inspect the actual structure of your run and compare it with the verbose log.
 
-## 8. Dùng log để tìm tài nguyên mặc định đang được sử dụng
+## 8. Using Logs to Discover Which Default Resources Are Used
 
-jpackage hỗ trợ resource directory để thay thế một số tài nguyên mặc định như icon, launcher properties hoặc installer template.
+jpackage supports a resource directory to replace certain default resources such as icons, launcher properties, or installer templates.
 
-Khi cần biết tài nguyên nào đang được dùng, hãy chạy với `--verbose` và xem thông báo resource. Ví dụ minh họa:
+When you need to know which resources are being used, run with `--verbose` and check the resource messages. Illustrative example:
 
 ```text
 Using default package resource WinLauncher.template
@@ -197,9 +197,9 @@ Using default package resource main.wxs
 (add main.wxs to the resource-dir to customize).
 ```
 
-Tên file cụ thể tùy nền tảng, launcher và loại installer. Thông báo verbose giúp xác định tên tài nguyên override mà jpackage mong đợi.
+Exact filenames depend on the platform, launcher, and installer type. Verbose messages help identify the override resource names expected by jpackage.
 
-Nếu cần tùy chỉnh, hãy dùng `--resource-dir`:
+If customization is needed, use `--resource-dir`:
 
 ```bash
 jpackage \
@@ -212,15 +212,15 @@ jpackage \
   --verbose
 ```
 
-`--resource-dir` là nơi cung cấp tài nguyên tùy chỉnh. `--temp` là nơi giữ file trung gian để xem xét. Không sửa trực tiếp file trong thư mục tạm rồi kỳ vọng jpackage dùng lại chúng ở lần chạy kế tiếp.
+`--resource-dir` is where custom resources are supplied. `--temp` is where intermediate files are kept for inspection. Do not edit files directly inside the temp directory expecting jpackage to reuse them on the next run.
 
-Khi override một template hoặc properties file, hãy bảo đảm file tùy chỉnh có đầy đủ nội dung và thuộc tính cần thiết của tài nguyên mặc định. Việc chỉ sao chép một phần có thể làm hỏng quá trình tạo installer.
+When overriding a template or properties file, make sure the custom file contains all required content and properties of the default resource. Copying only a fragment can break installer generation.
 
-## 9. Tách lỗi application image khỏi lỗi installer
+## 9. Separating Application Image Errors from Installer Errors
 
-Một cách chẩn đoán hữu ích là thử tạo application image trước, rồi mới tạo installer native.
+A useful diagnostic technique is building the application image first, then building the native installer.
 
-Ví dụ:
+Example:
 
 ```bash
 jpackage \
@@ -234,9 +234,9 @@ jpackage \
   --temp build/jpackage-image-debug
 ```
 
-Nếu application image được tạo thành công, có thể kiểm tra launcher và runtime độc lập với bước đóng gói installer.
+If the application image is created successfully, you can test the launcher and runtime independently of the installer packaging step.
 
-Sau đó, dùng application image đã tạo để xây dựng package:
+Next, use the created application image to build the package:
 
 ```bash
 jpackage \
@@ -248,25 +248,25 @@ jpackage \
   --temp build/jpackage-installer-debug
 ```
 
-`<installer-type-for-host>` là placeholder cho loại package phù hợp với host, chẳng hạn `msi` hoặc `exe` trên Windows, `deb` hoặc `rpm` trên Linux, `pkg` hoặc `dmg` trên macOS. Thay placeholder bằng giá trị hợp lệ trước khi chạy.
+`<installer-type-for-host>` is a placeholder for a package type valid on the host, such as `msi` or `exe` on Windows, `deb` or `rpm` on Linux, and `pkg` or `dmg` on macOS. Replace the placeholder with a valid value before running.
 
-Cách tách này giúp xác định lỗi nằm ở việc tạo application image hay ở bước tạo installer. Mỗi lần chạy dùng thư mục temp riêng để không trộn dữ liệu trung gian.
+This separation helps identify whether the failure is in building the application image or in building the installer. Use a separate temp directory for each run so intermediate data does not mix.
 
-jpackage không hỗ trợ tạo native installer cho một nền tảng khác từ host hiện tại. Hãy build loại package native trên nền tảng đích tương ứng.
+jpackage does not support creating a native installer for another platform from the current host. Build native package types on the corresponding target platform.
 
-## 10. Chẩn đoán khi jpackage dùng jlink
+## 10. Diagnosing When jpackage Uses jlink
 
-Nếu không chỉ định `--runtime-image`, jpackage sử dụng jlink để tạo Java runtime image theo module cần thiết và các tùy chọn liên quan.
+If `--runtime-image` is not specified, jpackage uses jlink to create the Java runtime image according to required modules and related options.
 
-Khi log cho thấy lỗi xảy ra ở jlink:
+When logs show the error occurred in jlink:
 
-- Kiểm tra module path có chứa module cần thiết không.
-- Kiểm tra main module và các dependency module.
-- Kiểm tra ứng dụng có tham chiếu module không được resolve không.
-- Xem các tùy chọn jlink mà jpackage nhận hoặc dùng mặc định.
-- Nếu đã có runtime image được tạo và kiểm thử riêng, thử cung cấp bằng `--runtime-image` để cô lập bước tạo runtime.
+- Check whether the module path contains the required modules.
+- Check the main module and dependency modules.
+- Check whether the application references an unresolved module.
+- Review the jlink options passed to jpackage or used by default.
+- If you already have a separately built and tested runtime image, try supplying it via `--runtime-image` to isolate the runtime creation step.
 
-Ví dụ dùng runtime image đã chuẩn bị:
+Example using a prepared runtime image:
 
 ```bash
 jpackage \
@@ -281,148 +281,148 @@ jpackage \
   --temp build/jpackage-debug-runtime
 ```
 
-Nếu lần chạy với runtime image có sẵn thành công trong khi lần chạy để jpackage gọi jlink thất bại, hãy tập trung điều tra cấu hình hoặc module graph của bước jlink.
+If the run with a pre-built runtime image succeeds while the run letting jpackage invoke jlink fails, focus your investigation on the configuration or module graph of the jlink step.
 
-## 11. Lỗi công cụ native theo nền tảng
+## 11. Platform-Specific Native Tool Errors
 
-jpackage tạo installer bằng cách phối hợp với công cụ của hệ điều hành. Log verbose có thể cho biết lệnh nào được gọi và lỗi trả về từ công cụ đó.
+jpackage creates installers by coordinating with operating system tools. Verbose logs can show which command was invoked and what error was returned by that tool.
 
-| Nền tảng | Loại package thường gặp | Hướng điều tra |
+| Platform | Common Package Types | Investigation Direction |
 | --- | --- | --- |
-| Windows | EXE, MSI | Kiểm tra công cụ đóng gói Windows mà JDK yêu cầu, quyền ghi và file WiX/resource liên quan |
-| Linux | DEB, RPM | Kiểm tra công cụ tạo package của distro, quyền và metadata package |
-| macOS | PKG, DMG | Kiểm tra công cụ tạo package/disk image, signing identity và entitlements nếu có ký |
+| Windows | EXE, MSI | Check Windows packaging tools required by the JDK, write permissions, and related WiX/resource files |
+| Linux | DEB, RPM | Check distribution package creation tools, permissions, and package metadata |
+| macOS | PKG, DMG | Check package/disk image creation tools, signing identity, and entitlements if signing |
 
-Yêu cầu công cụ ngoài có thể thay đổi theo JDK và loại package. Không cài một phiên bản toolchain theo hướng dẫn cũ mà chưa đối chiếu với tài liệu của JDK đang dùng.
+External tool requirements can change across JDKs and package types. Do not install a toolchain version from an old guide without checking the documentation of the active JDK.
 
-Nếu log có dòng chạy một executable ngoài rồi báo mã thoát khác 0, hãy:
+If the log shows an external executable running and exiting with a non-zero code:
 
-1. Xác định executable và tham số được gọi.
-2. Kiểm tra executable có trong PATH hoặc đúng vị trí mà JDK mong đợi không.
-3. Chạy kiểm tra phiên bản theo tài liệu công cụ đó.
-4. Đọc output của chính công cụ con trong log.
-5. Kiểm tra resource và project file liên quan trong thư mục temp.
-6. Tái hiện trên host cùng hệ điều hành và kiến trúc.
+1. Identify the executable and arguments invoked.
+2. Check whether the executable is on `PATH` or in the exact location expected by the JDK.
+3. Run a version check according to that tool's documentation.
+4. Read the sub-tool's own output in the log.
+5. Inspect related resources and project files inside the temp directory.
+6. Reproduce on a host with the same operating system and architecture.
 
-## 12. Khác biệt cú pháp --verbose giữa JDK 16 và JDK mới hơn
+## 12. Differences in --verbose Syntax Between JDK 16 and Newer JDKs
 
-Trong JDK 16 và nhiều bản JDK tiếp theo, cách dùng cơ bản là:
-
-```bash
-jpackage --verbose [các tùy chọn đóng gói khác]
-```
-
-Ở các bản JDK mới hơn, tài liệu jpackage có thể hỗ trợ chọn nhóm thông điệp verbose. Ví dụ tài liệu JDK 27 mô tả các nhóm như `resources`, `summary`, `tools`, `trace` và `errors`.
-
-Ví dụ trên JDK 27:
+In JDK 16 and many subsequent JDKs, the basic usage is:
 
 ```bash
-jpackage --verbose resources,summary,tools [các tùy chọn đóng gói khác]
+jpackage --verbose [other packaging options]
 ```
 
-Hoặc bật thông tin chi tiết về trace và lệnh công cụ:
+In newer JDK releases, jpackage documentation may support selecting verbose message categories. For example, JDK 27 documentation describes categories such as `resources`, `summary`, `tools`, `trace`, and `errors`.
+
+Example on JDK 27:
 
 ```bash
-jpackage --verbose trace,tools [các tùy chọn đóng gói khác]
+jpackage --verbose resources,summary,tools [other packaging options]
 ```
 
-Ý nghĩa tổng quát:
+Or enable details on trace and tool commands:
 
-- `resources`: thông tin về tài nguyên được sử dụng.
-- `summary`: thuộc tính bundle và phiên bản công cụ.
-- `tools`: command line của các công cụ được gọi.
-- `trace`: chi tiết thực thi và stack trace của lỗi bị lược bỏ.
-- `errors`: thông tin lỗi.
+```bash
+jpackage --verbose trace,tools [other packaging options]
+```
 
-Cú pháp nhóm log là khác biệt theo phiên bản. Khi chạy trên JDK 16, dùng tùy chọn `--verbose` cơ bản. Trên JDK mới hơn, kiểm tra `jpackage --help` của đúng JDK đang dùng trước khi thêm danh sách category; không sao chép cú pháp mới vào build chạy bằng JDK 16.
+General meaning:
 
-## 13. Ghi lại môi trường và lệnh để tái hiện lỗi
+- `resources`: information about resources used.
+- `summary`: bundle properties and tool versions.
+- `tools`: command lines of invoked tools.
+- `trace`: execution details and stack traces of suppressed errors.
+- `errors`: error information.
 
-Log chỉ hữu ích khi có thể liên kết với đúng môi trường tạo ra nó. Khi lỗi xảy ra, hãy lưu:
+Message category syntax differs by version. When running on JDK 16, use the basic `--verbose` option. On newer JDKs, check `jpackage --help` of the exact JDK in use before adding a category list; do not copy new syntax into builds running on JDK 16.
 
-- Lệnh jpackage đầy đủ và thứ tự tham số.
-- Phiên bản JDK và đường dẫn executable jpackage.
-- Hệ điều hành, phiên bản OS và kiến trúc.
+## 13. Recording Environment and Command to Reproduce Errors
+
+Logs are only useful when tied to the exact environment that produced them. When an error occurs, save:
+
+- The full jpackage command and argument order.
+- JDK version and path to the jpackage executable.
+- Operating system, OS version, and architecture.
 - Working directory.
-- Loại package đang tạo.
-- Đường dẫn input, resource directory, runtime image và destination.
-- Log stdout/stderr và exit code.
-- Đường dẫn thư mục temp được giữ lại.
-- Phiên bản công cụ native được gọi nếu log cho thấy có sử dụng.
+- Package type being created.
+- Paths for input, resource directory, runtime image, and destination.
+- Stdout/stderr logs and exit code.
+- Path to the retained temp directory.
+- Versions of invoked native tools if logs show they were used.
 
-Không chỉ lưu dòng cuối cùng như `Error: package failed`. Cần giữ phần log trước đó để thấy command hoặc bước đầu tiên thất bại.
+Do not save only the last line such as `Error: package failed`. Keep the preceding log output to see the first failing command or step.
 
-Trước khi gửi log cho người khác, hãy kiểm tra và che thông tin nhạy cảm như username trong đường dẫn, token, thông tin ký số, vị trí file riêng tư hoặc metadata nội bộ.
+Before sharing logs with others, review and redact sensitive information such as usernames in paths, tokens, signing details, private file locations, or internal metadata.
 
-## 14. Quy trình chẩn đoán có thể lặp lại
+## 14. Repeatable Diagnostic Workflow
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Chạy lệnh đóng gói gốc và lưu nguyên command cùng môi trường.
-2. Thêm `--verbose` để xác định bước đang thất bại.
-3. Thêm `--temp` với một thư mục mới hoặc rỗng để giữ dữ liệu trung gian.
-4. Đọc log từ đầu đến lỗi đầu tiên có ý nghĩa.
-5. Xác định lỗi thuộc input, jlink, application image, resource hay công cụ native.
-6. Kiểm tra file liên quan trong thư mục temp.
-7. Thay đổi một nguyên nhân tại một thời điểm.
-8. Chạy lại với thư mục temp mới để có bằng chứng sạch.
-9. Xác minh artifact trong `--dest` và chạy thử launcher/package.
-10. Sau khi hoàn tất điều tra, lưu bằng chứng cần thiết rồi xóa dữ liệu temp không còn dùng.
+1. Run the original packaging command and save the exact command and environment.
+2. Add `--verbose` to identify the failing step.
+3. Add `--temp` with a new or empty directory to preserve intermediate data.
+4. Read the log from top to the first meaningful error.
+5. Determine whether the error belongs to inputs, jlink, application image, resources, or native tools.
+6. Inspect the relevant files inside the temp directory.
+7. Change one suspected cause at a time.
+8. Re-run with a new temp directory for clean evidence.
+9. Verify the artifact in `--dest` and test-run the launcher/package.
+10. After completing the investigation, save necessary evidence and delete unused temp data.
 
-Không sửa nhiều cấu hình cùng lúc nếu chưa biết nguyên nhân. Nếu một lần chạy mới dùng temp folder khác và một thay đổi duy nhất, việc so sánh log và artifact sẽ dễ hơn.
+Do not change multiple settings simultaneously before knowing the root cause. If each new run uses a fresh temp folder and a single change, comparing logs and artifacts becomes much easier.
 
-## 15. Các lỗi thường gặp khi dùng --verbose và --temp
+## 15. Common Errors When Using --verbose and --temp
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không thấy thông tin chi tiết | Chưa bật verbose hoặc đang xem thiếu phần log | Chạy lại với `--verbose` và lưu toàn bộ stdout/stderr |
-| Không tìm thấy thư mục temp | Không chỉ định `--temp` hoặc đang kiểm tra sai working directory | Dùng path rõ ràng và xác định đúng thư mục đã truyền |
-| jpackage từ chối temp directory | Thư mục đã tồn tại và không rỗng | Dùng thư mục mới hoặc làm rỗng thư mục đã chọn |
-| Temp folder không tự xóa | Đây là hành vi dự kiến khi chỉ định `--temp` | Xóa thủ công sau khi đã kiểm tra và lưu dữ liệu cần thiết |
-| Log cho thấy jlink thất bại | Module path, dependency hoặc tùy chọn runtime image sai | Kiểm tra module graph và thử runtime image đã tạo riêng |
-| App image thành công nhưng installer thất bại | Công cụ native, template hoặc metadata package có lỗi | Kiểm tra command native và file trung gian |
-| Không biết template mặc định nào được dùng | Chưa xem thông tin resource trong log | Bật verbose resource phù hợp với phiên bản JDK |
-| Sửa file trong temp nhưng lần sau không thay đổi | Temp folder là dữ liệu của lần chạy trước | Dùng `--resource-dir` để cung cấp override chính thức |
-| Build local thành công nhưng CI thất bại | Khác JDK, OS, PATH, quyền hoặc công cụ native | Thu thập môi trường và tái hiện trên runner tương ứng |
-| Log chứa đường dẫn nội bộ | Verbose phản ánh môi trường và command thực tế | Redact trước khi chia sẻ log |
+| No detailed output shown | Verbose not enabled or viewing an incomplete portion of the log | Re-run with `--verbose` and capture full stdout/stderr |
+| Temp directory not found | `--temp` not specified or checking the wrong working directory | Use an explicit path and verify the exact directory passed |
+| jpackage rejects temp directory | Directory already exists and is not empty | Use a new directory or empty the chosen directory |
+| Temp folder is not auto-deleted | Expected behavior when `--temp` is specified | Delete manually after inspecting and saving needed data |
+| Log shows jlink failure | Wrong module path, dependencies, or runtime image options | Check module graph and test with a separately built runtime image |
+| App image succeeds but installer fails | Native tool, template, or package metadata error | Check native command and intermediate files |
+| Unsure which default template is used | Have not inspected resource info in logs | Enable verbose resource output suited to the JDK version |
+| Edited file in temp but next run unchanged | Temp folder contains data from the previous run | Use `--resource-dir` to supply official overrides |
+| Local build succeeds but CI fails | Different JDK, OS, PATH, permissions, or native tools | Capture environment details and reproduce on the matching runner |
+| Logs contain internal paths | Verbose reflects the actual environment and command | Redact before sharing logs |
 
-## 16. Bài tập tự luyện
+## 16. Practice Exercises
 
-### Bài 1: Khi nào cần --temp?
+### Exercise 1: When Is --temp Needed?
 
-Một lệnh jpackage thất bại và thư mục tạm mặc định không còn sau khi lệnh kết thúc. Nên làm gì ở lần chạy chẩn đoán tiếp theo?
+A jpackage command fails and the default temporary directory is gone after the command exits. What should you do on the next diagnostic run?
 
-**Đáp án:** Thêm `--temp` và chỉ định một thư mục mới hoặc đang rỗng. jpackage sẽ giữ lại thư mục đó sau khi tác vụ kết thúc để kiểm tra dữ liệu trung gian.
+**Answer:** Add `--temp` and specify a new or empty directory. jpackage will preserve that directory after the task finishes so you can inspect intermediate data.
 
-### Bài 2: --temp có phải nơi chứa installer cuối cùng không?
+### Exercise 2: Is --temp Where the Final Installer Goes?
 
-Giải thích sự khác nhau giữa `--temp` và `--dest`.
+Explain the difference between `--temp` and `--dest`.
 
-**Đáp án:** `--temp` chứa dữ liệu trung gian dùng trong quá trình đóng gói và được giữ lại để chẩn đoán. `--dest` chứa application image hoặc installer cuối cùng.
+**Answer:** `--temp` holds intermediate data used during packaging and is preserved for diagnostics. `--dest` holds the final application image or installer.
 
-### Bài 3: Log chỉ ra lỗi từ công cụ native
+### Exercise 3: Logs Show an Error from a Native Tool
 
-Application image đã tạo được nhưng bước tạo installer thất bại khi gọi công cụ của hệ điều hành. Nên điều tra đâu?
+The application image built successfully, but the installer step fails when invoking an OS tool. Where should you investigate?
 
-**Đáp án:** Kiểm tra command và output của công cụ native trong verbose log, phiên bản toolchain, quyền và resource/template trong thư mục temp. Không cần tập trung lại vào code ứng dụng nếu application image đã được tạo thành công.
+**Answer:** Check the native tool's command and output in the verbose log, toolchain version, permissions, and resources/templates inside the temp directory. No need to focus back on application code if the application image already built cleanly.
 
-### Bài 4: Có thể dùng cú pháp verbose mới trên JDK 16 không?
+### Exercise 4: Can New Verbose Syntax Be Used on JDK 16?
 
-Một hướng dẫn cho JDK 27 dùng `--verbose trace,tools`. Có thể sao chép nguyên lệnh vào môi trường JDK 16 không?
+A guide for JDK 27 uses `--verbose trace,tools`. Can that command be copied verbatim into a JDK 16 environment?
 
-**Đáp án:** Không nên. JDK 16 dùng dạng `--verbose` cơ bản. Danh sách category là cú pháp được tài liệu JDK mới hơn mô tả; hãy kiểm tra `jpackage --help` của đúng phiên bản.
+**Answer:** No. JDK 16 uses the basic `--verbose` flag. Category lists are syntax documented for newer JDKs; check `jpackage --help` for the exact version.
 
-### Bài 5: Sửa tài nguyên trong temp folder
+### Exercise 5: Editing Resources in the Temp Folder
 
-Bạn tìm thấy template installer trong thư mục temp và muốn thay đổi nó cho lần build sau. Nên chỉnh trực tiếp file đó không?
+You find an installer template inside the temp directory and want to modify it for future builds. Should you edit that file directly?
 
-**Đáp án:** Không. Dùng `--resource-dir` và đặt file override theo tên mà log verbose chỉ ra. Temp folder là dữ liệu chẩn đoán của lần chạy, không phải thư mục cấu hình đầu vào cho lần chạy kế tiếp.
+**Answer:** No. Use `--resource-dir` and place an override file using the name indicated by verbose logs. The temp folder holds diagnostic data from a run, not an input configuration directory for the next run.
 
-## Ghi nhớ
+## Key Takeaways
 
-`--verbose` giúp xem quá trình jpackage, tài nguyên và công cụ được gọi; `--temp` giữ lại file trung gian để điều tra sau khi tác vụ kết thúc. `--dest` vẫn là nơi đặt application image hoặc installer cuối cùng. Khi chẩn đoán, hãy dùng một temp directory mới hoặc rỗng, lưu toàn bộ log và xác định bước đầu tiên thất bại. Nếu cần tùy chỉnh template hoặc icon, dùng `--resource-dir` thay vì sửa file trung gian. Cú pháp verbose có thể mở rộng theo JDK; kiểm tra `jpackage --help` của đúng runtime và chỉ dùng nhóm log mới trên phiên bản hỗ trợ.
+`--verbose` helps inspect jpackage progress, resources, and invoked tools; `--temp` preserves intermediate files for investigation after the task finishes. `--dest` remains the location for the final application image or installer. When diagnosing issues, use a new or empty temp directory, save the full log, and identify the first failing step. If you need to customize templates or icons, use `--resource-dir` instead of editing intermediate files. Verbose syntax can expand across JDK releases; check `jpackage --help` of the active runtime and only use log categories on versions that support them.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392).
 - [The jpackage Command — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html).

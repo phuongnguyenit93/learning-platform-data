@@ -1,22 +1,22 @@
-# Tránh đọc accessor trước khi compact constructor hoàn tất
+# Avoid Calling Accessors Before the Compact Constructor Finishes
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — tìm hiểu những cải tiến từ Java 16 vẫn còn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này giải thích lỗi gọi accessor khi compact constructor vẫn đang chạy và component field chưa được gán.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still useful in modern Java, especially `record`. This lesson explains the mistake of calling an accessor while a compact constructor is still running and component fields have not been assigned yet.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tham số ngầm với component field trong compact constructor.
-- Giải thích vì sao accessor được gọi quá sớm có thể trả về `null`, `0` hoặc `false`.
-- Nhận diện lỗi khi gọi accessor hoặc phương thức instance phụ thuộc component trước khi constructor hoàn tất.
-- Dùng tham số ngầm để kiểm tra, chuẩn hóa và so sánh dữ liệu.
-- Tránh gọi `toString()`, `hashCode()` hoặc công bố `this` khi record chưa khởi tạo xong.
-- Tổ chức logic phức tạp bằng helper `static` hoặc canonical constructor dạng đầy đủ.
+- Distinguish implicit parameters from component fields inside a compact constructor.
+- Explain why an accessor called too early can return `null`, `0`, or `false`.
+- Recognize errors when calling accessors or instance methods that depend on components before the constructor completes.
+- Use implicit parameters to validate, normalize, and compare data.
+- Avoid calling `toString()`, `hashCode()`, or publishing `this` before record initialization finishes.
+- Organize complex logic using `static` helpers or a full canonical constructor.
 
-## 1. Vấn đề: accessor chưa phản ánh giá trị đầu vào
+## 1. The Problem: Accessors Do Not Reflect Input Values Yet
 
-Xét record:
+Consider the record:
 
 ```java
 public record Customer(String name, int age) {
@@ -30,23 +30,23 @@ public record Customer(String name, int age) {
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 new Customer("  An  ", 28);
 ```
 
-Bạn có thể nghĩ `name()` trả về `"An"` và `age()` trả về `28`. Nhưng trong thân compact constructor, accessor được compiler sinh tự động vẫn có thể trả về `null` và `0`.
+You might expect `name()` to return `"An"` and `age()` to return `28`. Yet inside the compact constructor body, the compiler-generated accessors can still return `null` and `0`.
 
-Lý do: `name` và `age` là **tham số ngầm** của compact constructor. Accessor `name()` và `age()` đọc **component field** của đối tượng. Compiler chỉ gán các field đó sau khi toàn bộ thân compact constructor kết thúc bình thường.
+The reason: `name` and `age` are **implicit parameters** of the compact constructor. The accessors `name()` and `age()` read the object's **component fields**. The compiler assigns those fields only after the entire compact constructor body completes normally.
 
-Vì vậy, giá trị tham số và giá trị field chưa giống nhau trong thời gian thân constructor đang chạy.
+Therefore, parameter values and field values are not yet the same while the constructor body is running.
 
-Java không tự chuyển lời gọi accessor thành việc đọc tham số ngầm. Lời gọi `name()` là một method invocation bình thường và có thể biên dịch thành công; accessor được sinh tự động vẫn đọc field. Vì thế lỗi thường chỉ bộc lộ khi chương trình chạy.
+Java does not rewrite accessor calls into reads of implicit parameters. Calling `name()` is a normal method invocation and compiles cleanly; the generated accessor still reads the field. As a result, the bug typically surfaces only at runtime.
 
-## 2. Trình tự khởi tạo
+## 2. Initialization Sequence
 
-Với khai báo:
+Given the declaration:
 
 ```java
 public record Customer(String name, int age) {
@@ -59,25 +59,25 @@ public record Customer(String name, int age) {
 }
 ```
 
-Quá trình khởi tạo diễn ra theo trình tự:
+Initialization proceeds in this sequence:
 
-1. Java nhận đối số và khởi tạo các tham số ngầm `name`, `age`.
-2. Thân compact constructor bắt đầu chạy.
-3. Các câu lệnh trong thân kiểm tra hoặc gán lại tham số.
-4. Nếu thân kết thúc bình thường, compiler gán giá trị cuối cùng của từng tham số vào component field tương ứng, theo thứ tự khai báo trong record header.
-5. Sau khi constructor hoàn tất, accessor đọc các field đã được gán.
+1. Java receives the arguments and initializes the implicit parameters `name` and `age`.
+2. The compact constructor body begins executing.
+3. Statements in the body validate or reassign parameters.
+4. If the body completes normally, the compiler assigns the final value of each parameter to its corresponding component field, in the order declared in the record header.
+5. After the constructor completes, accessors read the assigned fields.
 
-Ví dụ, sau bước 3, tham số `name` có thể là `"An"` trong khi field `this.name` vẫn chưa nhận giá trị đó. Khi bước 4 diễn ra, field mới nhận `"An"`.
+For example, after step 3, parameter `name` may be `"An"` while field `this.name` has not yet received that value. Only when step 4 occurs does the field receive `"An"`.
 
-Đây là hành vi được quy định trong Java Language Specification, mục `8.10.4.2`. Compact constructor được thiết kế để phần thân tập trung xác thực hoặc chuẩn hóa tham số; compiler đảm nhiệm việc gán component field sau đó.
+This behavior is specified in the Java Language Specification, Section `8.10.4.2`. A compact constructor is designed so its body focuses on validating or normalizing parameters; the compiler takes care of assigning component fields afterward.
 
-## 3. Vì sao accessor trả về giá trị mặc định?
+## 3. Why Do Accessors Return Default Values?
 
-Mỗi record component tương ứng với một field. Trước khi được gán, field có giá trị mặc định theo quy tắc của Java:
+Each record component corresponds to a field. Before assignment, a field holds its Java default value:
 
-| Kiểu component | Giá trị mặc định trước khi gán |
+| Component type | Default value before assignment |
 | --- | --- |
-| Kiểu tham chiếu, ví dụ `String`, `List` | `null` |
+| Reference types, e.g. `String`, `List` | `null` |
 | `byte`, `short`, `int` | `0` |
 | `long` | `0L` |
 | `float` | `0.0f` |
@@ -85,9 +85,9 @@ Mỗi record component tương ứng với một field. Trước khi được g�
 | `char` | `'\u0000'` |
 | `boolean` | `false` |
 
-Accessor được compiler sinh tự động trả về component field tương ứng. Do field chưa nhận giá trị từ tham số ngầm, accessor quan sát giá trị mặc định của field.
+The compiler-generated accessor returns the corresponding component field. Because the field has not yet received the value from the implicit parameter, the accessor observes the field's default value.
 
-Ví dụ:
+Example:
 
 ```java
 public record Defaults(String text, int count, boolean enabled) {
@@ -99,11 +99,11 @@ public record Defaults(String text, int count, boolean enabled) {
 }
 ```
 
-Lời gọi `new Defaults("ready", 5, true)` không làm cho các accessor trả về dữ liệu đầu vào ngay trong thân compact constructor. Chúng chỉ đọc field sau khi field được compiler gán ở cuối thân.
+Calling `new Defaults("ready", 5, true)` does not make the accessors return the input data inside the compact constructor body. They only read the fields after the compiler assigns them at the end of the body.
 
-## 4. Lỗi thường gặp: dùng accessor để xác thực
+## 4. Common Bug: Using an Accessor for Validation
 
-Ví dụ sau có lỗi:
+The following example has a bug:
 
 ```java
 import java.util.Objects;
@@ -119,9 +119,9 @@ public record UserName(String value) {
 }
 ```
 
-Lệnh `value().isEmpty()` gọi accessor `value()`. Accessor được sinh tự động đọc field `this.value`, nhưng field chưa được compiler gán. Kết quả `value()` là `null`, do đó lời gọi `isEmpty()` ném `NullPointerException`.
+`value().isEmpty()` calls the `value()` accessor. The generated accessor reads `this.value`, which has not been assigned by the compiler yet. `value()` returns `null`, so calling `isEmpty()` throws `NullPointerException`.
 
-Cách sửa là dùng tham số ngầm `value`:
+The fix is to use the implicit parameter `value`:
 
 ```java
 import java.util.Objects;
@@ -137,15 +137,15 @@ public record UserName(String value) {
 }
 ```
 
-Ở đây, `value` là tham số đã được kiểm tra null và chuẩn hóa. Điều kiện `value.isEmpty()` kiểm tra chính giá trị sẽ được compiler gán vào field khi thân constructor kết thúc bình thường.
+Here, `value` is the parameter that has been null-checked and normalized. `value.isEmpty()` checks the exact value that the compiler will assign to the field when the constructor body completes normally.
 
-**Quy tắc thực hành:** trong compact constructor, hãy dùng tên component trực tiếp để đọc và xử lý giá trị. Không gọi accessor của chính record để lấy dữ liệu đầu vào.
+**Practical rule:** inside a compact constructor, use component names directly to read and process values. Do not call the record's own accessors to obtain input data.
 
-## 5. Phương thức instance cũng có thể đọc trạng thái chưa hoàn chỉnh
+## 5. Instance Methods Can Also Read Unfinished State
 
-Vấn đề không giới hạn ở accessor. Bất kỳ phương thức instance nào đọc component field đều có thể quan sát giá trị mặc định nếu được gọi trong thân compact constructor.
+The issue is not limited to accessors. Any instance method that reads component fields can observe default values if called inside a compact constructor body.
 
-Ví dụ:
+Example:
 
 ```java
 public record Account(String owner, int balance) {
@@ -161,9 +161,9 @@ public record Account(String owner, int balance) {
 }
 ```
 
-`isOverdrawn()` gọi `balance()`. Trong thân compact constructor, accessor có thể trả về `0` dù tham số `balance` là số âm. Vì thế điều kiện có thể không phát hiện dữ liệu sai.
+`isOverdrawn()` calls `balance()`. Inside the compact constructor body, the accessor can return `0` even if the `balance` parameter is negative. Thus, the check may fail to catch invalid data.
 
-Sửa bằng cách kiểm tra trực tiếp tham số:
+Fix by checking the parameter directly:
 
 ```java
 public record Account(String owner, int balance) {
@@ -179,11 +179,11 @@ public record Account(String owner, int balance) {
 }
 ```
 
-Sau khi đối tượng được tạo xong, phương thức `isOverdrawn()` hoạt động bình thường vì field đã được gán. Chỉ cần tránh gọi nó trong quá trình compact constructor đang chạy.
+Once the object is constructed, `isOverdrawn()` works normally because the field has been assigned. Simply avoid calling it while the compact constructor is still executing.
 
-## 6. Tách logic sang helper static
+## 6. Extract Logic to a Static Helper
 
-Khi quy tắc kiểm tra phức tạp, có thể tách ra helper `static` và truyền các tham số cần thiết:
+When validation rules are complex, you can extract them into a `static` helper and pass the needed parameters:
 
 ```java
 public record DateRange(
@@ -210,16 +210,16 @@ public record DateRange(
 }
 ```
 
-`validate(start, end)` là phương thức static. Nó nhận dữ liệu từ tham số ngầm và không cần đọc component field thông qua `this` hoặc accessor.
+`validate(start, end)` is a static method. It receives data from the implicit parameters and does not need to read component fields through `this` or accessors.
 
-Cách tổ chức này giúp:
+This structure helps:
 
-- Không phụ thuộc trạng thái instance chưa khởi tạo.
-- Kiểm thử logic xác thực độc lập.
-- Tái sử dụng quy tắc ở nơi khác.
-- Giữ thân compact constructor ngắn và rõ ràng.
+- Avoid depending on uninitialized instance state.
+- Test validation logic independently.
+- Reuse rules elsewhere.
+- Keep the compact constructor body short and clear.
 
-Nếu helper cần chuẩn hóa dữ liệu và trả về kết quả, hãy gán kết quả trở lại tham số ngầm:
+If a helper needs to normalize data and return the result, assign the result back to the implicit parameter:
 
 ```java
 public record ProductCode(String value) {
@@ -243,13 +243,13 @@ public record ProductCode(String value) {
 }
 ```
 
-Sau khi `normalize(value)` trả về, tham số `value` mang giá trị chuẩn hóa. Compiler dùng giá trị cuối cùng đó để gán field ở cuối constructor.
+After `normalize(value)` returns, the parameter `value` holds the normalized value. The compiler uses that final value to assign the field at the end of the constructor.
 
-## 7. Không gọi các phương thức biểu diễn đối tượng quá sớm
+## 7. Do Not Call Object Representation Methods Too Early
 
-Record cung cấp các phương thức `toString()`, `equals()` và `hashCode()` dựa trên component field. Các triển khai được sinh tự động sử dụng trực tiếp giá trị field; chúng không thay thế bằng tham số ngầm trong compact constructor.
+Records provide `toString()`, `equals()`, and `hashCode()` based on component fields. The automatically generated implementations use field values directly; they do not substitute implicit parameters inside a compact constructor.
 
-Ví dụ:
+Example:
 
 ```java
 public record Message(String text, int priority) {
@@ -262,9 +262,9 @@ public record Message(String text, int priority) {
 }
 ```
 
-Trong thân constructor, `toString()` có thể biểu diễn `text=null` và `priority=0`. `hashCode()` cũng được tính từ các field chưa nhận giá trị đầu vào.
+Inside the constructor body, `toString()` may display `text=null` and `priority=0`. `hashCode()` is also computed from fields that have not yet received the input values.
 
-Vì vậy, không nên dùng các phương thức này để log hoặc kiểm tra trạng thái record trong compact constructor. Nếu cần ghi log dữ liệu đầu vào, hãy log tham số:
+Therefore, do not use these methods to log or inspect record state inside a compact constructor. If you need to log input data, log the parameters:
 
 ```java
 public record Message(String text, int priority) {
@@ -278,14 +278,14 @@ public record Message(String text, int priority) {
 }
 ```
 
-Cách này thể hiện đúng dữ liệu hiện có mà không đọc component field trước khi khởi tạo xong.
+This displays the available data accurately without reading component fields before initialization completes.
 
-## 8. Tránh công bố this trước khi constructor hoàn tất
+## 8. Avoid Publishing `this` Before the Constructor Completes
 
-Một trường hợp rủi ro khác là công bố tham chiếu `this` trước khi constructor hoàn tất:
+Another risky case is publishing the `this` reference before the constructor completes:
 
 ```java
-// Không nên: registry có thể giữ lại đối tượng chưa khởi tạo xong.
+// Avoid: the registry may retain an incompletely initialized object.
 public record EventConfig(String topic) {
     public EventConfig {
         EventRegistry.register(this);
@@ -294,9 +294,9 @@ public record EventConfig(String topic) {
 }
 ```
 
-Nếu `register` lưu đối tượng hoặc chuyển nó cho callback chạy ngay, mã bên ngoài có thể gọi accessor trong lúc field vẫn mang giá trị mặc định.
+If `register` stores the object or passes it to a callback that runs immediately, external code can call accessors while fields still hold default values.
 
-Hãy hoàn tất việc tạo record trước rồi mới đăng ký:
+Finish creating the record first, then register it:
 
 ```java
 public record EventConfig(String topic) {
@@ -309,16 +309,16 @@ public record EventConfig(String topic) {
     }
 }
 
-// Tạo xong rồi mới công bố đối tượng.
+// Publish only after construction finishes.
 EventConfig config = new EventConfig("orders");
 EventRegistry.register(config);
 ```
 
-Đây là nguyên tắc chung về an toàn khởi tạo: không để đối tượng bị quan sát từ bên ngoài trước khi trạng thái của nó hoàn chỉnh.
+This is a general rule of safe initialization: do not let an object be observed from outside before its state is complete.
 
-## 9. Khi nào canonical constructor đầy đủ có ích?
+## 9. When Is a Full Canonical Constructor Useful?
 
-Compact constructor trì hoãn việc gán field đến cuối thân. Canonical constructor dạng đầy đủ cho phép bạn kiểm soát thứ tự gán:
+A compact constructor defers field assignment until the end of the body. A full canonical constructor lets you control assignment order:
 
 ```java
 public record Rectangle(int width, int height) {
@@ -330,7 +330,7 @@ public record Rectangle(int width, int height) {
         this.width = width;
         this.height = height;
 
-        // Field đã được gán, accessor đọc được giá trị component.
+        // Fields are now assigned; accessors read component values.
         validateArea();
     }
 
@@ -342,39 +342,39 @@ public record Rectangle(int width, int height) {
 }
 ```
 
-Trong ví dụ này, cả hai field được gán trước khi `validateArea()` gọi accessor. Nếu kiểm tra thất bại, constructor vẫn ném ngoại lệ và đối tượng không được trả về cho bên gọi.
+In this example, both fields are assigned before `validateArea()` calls the accessors. If the check fails, the constructor still throws an exception and no object is returned to the caller.
 
-Tuy nhiên, nếu chỉ cần kiểm tra đầu vào, cách đơn giản hơn vẫn là dùng trực tiếp tham số constructor hoặc helper static. Đừng chuyển sang dạng đầy đủ chỉ để gọi accessor khi một biểu thức trên tham số đã đủ rõ.
+However, if you only need to check inputs, the simpler approach is still to use constructor parameters or a static helper directly. Do not switch to the full form merely to call accessors when an expression on the parameters is already clear enough.
 
-## 10. So sánh thời điểm đọc tham số và accessor
+## 10. Comparing When Parameters vs. Accessors Are Read
 
-| Vị trí trong compact constructor | `name` | `name()` |
+| Point in compact constructor | `name` | `name()` |
 | --- | --- | --- |
-| Ngay khi thân bắt đầu | Giá trị đối số được truyền vào | Đọc field chưa được gán |
-| Sau `name = name.strip()` | Giá trị đã chuẩn hóa | Vẫn đọc field chưa được gán |
-| Sau khi thân kết thúc bình thường và compiler gán field | Thân constructor đã kết thúc | Accessor ở mã bên ngoài đọc giá trị đã lưu |
-| Nếu thân ném ngoại lệ | Có thể đã được kiểm tra/biến đổi trước khi lỗi | Không có đối tượng được tạo thành công để bên gọi truy cập |
+| As soon as the body begins | Input argument value passed in | Reads unassigned field |
+| After `name = name.strip()` | Normalized value | Still reads unassigned field |
+| After body completes normally and compiler assigns fields | Constructor body has finished | Accessor in external code reads stored value |
+| If body throws an exception | May have been checked/transformed before failure | No object is successfully constructed for callers to access |
 
-Bảng này áp dụng cho accessor được sinh tự động. Nếu bạn khai báo accessor tường minh với logic riêng, kết quả của phương thức phụ thuộc vào phần triển khai đó; nhưng vẫn không nên gọi nó để thay thế tham số ngầm trong compact constructor.
+This table applies to compiler-generated accessors. If you declare an explicit accessor with custom logic, the method's result depends on that implementation; even then, you should not call it in place of implicit parameters inside a compact constructor.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `name()` trong compact constructor | Có thể nhận `null` thay vì tham số đầu vào. | Dùng `name`. |
-| Gọi `age()` để kiểm tra giới hạn | Có thể nhận `0` thay vì tuổi được truyền. | Dùng `age`. |
-| Gọi phương thức instance đọc accessor | Phương thức có thể xử lý giá trị mặc định của field. | Dùng helper static nhận tham số. |
-| Log `this` hoặc gọi `toString()` | Log có thể chứa component mặc định. | Log trực tiếp tham số. |
-| Dùng `hashCode()` trước khi field được gán | Hash code được tính từ trạng thái chưa hoàn chỉnh. | Chỉ dùng sau khi constructor hoàn tất. |
-| Đưa `this` vào registry hoặc callback | Mã khác có thể quan sát đối tượng chưa hoàn chỉnh. | Công bố đối tượng sau khi tạo xong. |
-| Cho rằng tham số và accessor là cùng một biến | Nhầm giá trị tham số với giá trị field. | Phân biệt tên component với phương thức accessor. |
-| Dùng compact constructor nhưng cần điều khiển thứ tự gán field | Compact constructor không cho phép tự gán field. | Cân nhắc canonical constructor dạng đầy đủ. |
+| Calling `name()` in a compact constructor | May receive `null` instead of the input parameter. | Use `name`. |
+| Calling `age()` to check bounds | May receive `0` instead of the passed-in age. | Use `age`. |
+| Calling an instance method that reads accessors | The method may operate on default field values. | Use a static helper taking parameters. |
+| Logging `this` or calling `toString()` | Logs may contain default component values. | Log parameters directly. |
+| Calling `hashCode()` before fields are assigned | Hash code is computed from incomplete state. | Only use after the constructor completes. |
+| Passing `this` into a registry or callback | Other code may observe an incomplete object. | Publish the object after construction finishes. |
+| Assuming parameter and accessor are the same variable | Confuses parameter value with field value. | Distinguish component names from accessor methods. |
+| Using a compact constructor while needing control over field assignment order | Compact constructors forbid manual field assignment. | Consider a full canonical constructor. |
 
-## 12. Bài tập tự luyện
+## 12. Practice Exercises
 
-### Bài 1: Dự đoán kết quả
+### Exercise 1: Predict the output
 
-Cho record:
+Given the record:
 
 ```java
 public record User(String name, int age) {
@@ -388,11 +388,11 @@ public record User(String name, int age) {
 }
 ```
 
-Khi gọi `new User("  Mai  ", 21)`, ba dòng được in ra là gì?
+When calling `new User("  Mai  ", 21)`, what are the three lines printed?
 
-**Đáp án:** `Mai`, `null`, `0`. Dòng đầu đọc tham số đã chuẩn hóa; hai dòng sau gọi accessor đọc component field trước khi compiler gán.
+**Answer:** `Mai`, `null`, `0`. The first line reads the normalized parameter; the next two lines call accessors that read component fields before the compiler assigns them.
 
-### Bài 2: Sửa lỗi validation
+### Exercise 2: Fix the validation bug
 
 ```java
 public record Email(String value) {
@@ -406,13 +406,13 @@ public record Email(String value) {
 }
 ```
 
-**Đáp án:** Thay `value().isEmpty()` bằng `value.isEmpty()`. Tham số `value` mới là giá trị cần xác thực trong thân compact constructor.
+**Answer:** Replace `value().isEmpty()` with `value.isEmpty()`. Parameter `value` is the value to validate inside the compact constructor body.
 
-### Bài 3: Tách helper
+### Exercise 3: Extract a helper
 
-Viết compact constructor cho `record Range(int min, int max)` và dùng helper static để từ chối `min > max`.
+Write a compact constructor for `record Range(int min, int max)` and use a static helper to reject `min > max`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 public record Range(int min, int max) {
@@ -428,22 +428,22 @@ public record Range(int min, int max) {
 }
 ```
 
-Helper nhận trực tiếp tham số ngầm và không đọc accessor.
+The helper receives the implicit parameters directly and does not read accessors.
 
-### Bài 4: Khi nào gọi accessor được?
+### Exercise 4: When can accessors be called?
 
-Trong canonical constructor dạng đầy đủ, sau khi đã gán mọi component field, có thể gọi accessor để thực hiện một kiểm tra bổ sung không?
+In a full canonical constructor, after all component fields have been assigned, can you call an accessor to perform an additional check?
 
-**Đáp án:** Có thể, vì field đã được gán trước thời điểm gọi. Dù vậy, hãy ưu tiên dùng tham số hoặc helper phù hợp nếu cách đó đơn giản hơn và không cần phụ thuộc trạng thái instance.
+**Answer:** Yes, because the fields have already been assigned before the call. Still, prefer using parameters or an appropriate helper if that is simpler and does not need to depend on instance state.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong compact constructor, tên component là tham số ngầm còn accessor là phương thức đọc component field. Compiler chỉ gán field sau khi thân constructor kết thúc bình thường. Vì vậy, gọi accessor hoặc phương thức instance phụ thuộc field quá sớm có thể trả về `null`, `0` hoặc `false` thay vì dữ liệu đầu vào. Hãy dùng tham số ngầm để xác thực và chuẩn hóa, tách logic phức tạp sang helper static, tránh log hoặc công bố `this` trước khi khởi tạo xong, và chỉ dùng accessor sau khi các field đã được gán.
+In a compact constructor, component names are implicit parameters while accessors are methods reading component fields. The compiler assigns fields only after the constructor body completes normally. Therefore, calling accessors or field-dependent instance methods too early can return `null`, `0`, or `false` instead of input data. Use implicit parameters for validation and normalization, extract complex logic to static helpers, avoid logging or publishing `this` before initialization completes, and only use accessors after fields have been assigned.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — Java SE 16, `8.10.4.2 Compact Canonical Constructors](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html#jls-8.10.4.2).
 - [Java Language Specification — Java SE 16, `4.12.5 Initial Values of Variables](https://docs.oracle.com/javase/specs/jls/se16/html/jls-4.html#jls-4.12.5).
 - [Java Language Specification — Java SE 26, `8.10.4.2 Compact Canonical Constructors](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10.4.2).
 - [Error Prone — RecordAccessorInCompactConstructor](https://errorprone.info/bugpattern/RecordAccessorInCompactConstructor).
-- [JEP 395 — Records (được hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

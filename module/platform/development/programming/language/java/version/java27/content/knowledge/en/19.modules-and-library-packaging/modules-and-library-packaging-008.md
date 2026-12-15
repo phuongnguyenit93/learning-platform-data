@@ -1,28 +1,28 @@
-# Phân tích phụ thuộc bằng jdeps và kiểm soát split package trong Java 27
+# Dependency analysis with `jdeps` and controlling split packages in Java 27
 
-Khi một ứng dụng gồm nhiều JAR, việc biên dịch thành công chưa bảo đảm nó sẽ khởi chạy đúng trên **module path**. Một thư viện có thể tham chiếu module không khai báo, kéo theo JDK internal API, thiếu dependency lúc triển khai hoặc chia sẻ cùng một package với một thư viện khác. Các lỗi này liên quan tới **kiến trúc đóng gói**, không chỉ tới nội dung từng class.
+When an application consists of multiple JARs, successful compilation does not guarantee it will start properly on the **module path**. A library may reference an undeclared module, pull in JDK internal APIs, lack a dependency at deployment time, or share the exact same package with another library. These errors stem from **packaging architecture**, not merely individual class contents.
 
-Trong **Java SE 27**, hai chủ đề cần được xem xét cùng nhau:
+In **Java SE 27**, two topics should be examined together:
 
-- `jdeps` (*Java class dependency analyzer*) là công cụ đi kèm JDK để **phân tích phụ thuộc tĩnh** từ các class đã biên dịch, thư mục class, JAR và named module.
-- **Split package** là trường hợp một package Java cùng tên xuất hiện trong nhiều nguồn đóng gói/module khác nhau. Trên module path, các package chồng lấn có thể làm **module resolution, biên dịch hoặc khởi tạo module layer thất bại**.
+- `jdeps` (*Java class dependency analyzer*) is a JDK tool for **static dependency analysis** across compiled classes, class directories, JARs, and named modules.
+- A **split package** occurs when a Java package with the same name appears in multiple packaging units/modules. On the module path, overlapping packages can cause **module resolution, compilation, or module layer initialization to fail**.
 
-Bài thuộc chương **Module và đóng gói thư viện**. Mục tiêu là biết phân tích dependency bằng công cụ JDK 27, đọc được bản chất xung đột và áp dụng cách khắc phục bền vững. Không dùng API nội bộ đã không còn được hỗ trợ làm phương án thiết kế mới.
+This lesson belongs to the **Modules and Library Packaging** chapter. The goal is to know how to analyze dependencies with JDK 27 tools, read the nature of conflicts, and apply durable fixes. Unsupported internal APIs are not used as new design recommendations.
 
-## 1. Phân biệt package, JAR và module
+## 1. Distinguishing package, JAR, and module
 
-Ba khái niệm liên quan nhưng không đồng nghĩa:
+Related concepts that are not synonymous:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Java package | Không gian tên của các class/interface | `com.acme.orders.api` |
-| JAR | Artifact lưu class và tài nguyên | `orders.jar` |
-| Named module | Đơn vị JPMS có tên, dependency và chính sách xuất/mở package | `com.acme.orders` |
-| Modular JAR | JAR chứa `module-info.class` thích hợp | `orders.jar` đóng gói module thật |
-| Automatic module | JAR thường được đặt trên module path, tên module được suy ra hoặc lấy từ manifest | Một dependency chưa có descriptor |
-| Unnamed module | Code được nạp từ classpath theo cách tương thích | Một ứng dụng chưa modularize |
+| Java package | Namespace of classes/interfaces | `com.acme.orders.api` |
+| JAR | Artifact storing classes and resources | `orders.jar` |
+| Named module | JPMS unit with a name, dependencies, and export/open policy | `com.acme.orders` |
+| Modular JAR | JAR containing an appropriate `module-info.class` | `orders.jar` packaging a real module |
+| Automatic module | Regular JAR placed on the module path, whose module name is derived or read from the manifest | A dependency without a descriptor |
+| Unnamed module | Code loaded from the classpath for compatibility | An unmodularized application |
 
-Ví dụ `module-info.java` của một named module:
+Example `module-info.java` of a named module:
 
 ```java
 module com.acme.orders {
@@ -31,86 +31,86 @@ module com.acme.orders {
 }
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-1. `requires java.sql` cho phép module hiện tại **đọc** module `java.sql`.
-2. `exports com.acme.orders.api` cho phép module khác truy cập các kiểu public đủ điều kiện của package API.
-3. Một class có khai báo `public` trong package **không được export** vẫn không tự nhiên truy cập được từ module khác.
-4. `java.base` được mọi module đọc ngầm định.
-5. `com.acme.orders` và `com.acme.orders.internal` là **hai package độc lập**. Cùng tiền tố không đồng nghĩa là cùng package.
+1. `requires java.sql` lets the current module **read** module `java.sql`.
+2. `exports com.acme.orders.api` lets other modules access eligible public types in the API package.
+3. A class declared `public` in an **unexported** package is still not automatically accessible from other modules.
+4. `java.base` is implicitly read by every module.
+5. `com.acme.orders` and `com.acme.orders.internal` are **two independent packages**. Sharing a prefix does not make them the same package.
 
-Khái niệm *module readability* và *package accessibility* phải được tách biệt. Một module có thể đọc module khác, nhưng chỉ sử dụng trực tiếp các package được module kia xuất phù hợp cho nó.
+*Module readability* and *package accessibility* must be kept distinct. One module can read another module, yet only directly use packages that the other module appropriately exports to it.
 
-## 2. Classpath và module path ảnh hưởng đến xung đột như thế nào?
+## 2. How do classpath and module path affect conflicts?
 
-JDK 27 vẫn hỗ trợ cả classpath và module path:
+JDK 27 continues to support both classpath and module path:
 
-| Đặc điểm | Classpath (`--class-path`) | Module path (`--module-path`) |
+| Characteristic | Classpath (`--class-path`) | Module path (`--module-path`) |
 | --- | --- | --- |
-| JAR không có `module-info.class` | Nằm trong unnamed module | Có thể trở thành automatic module |
-| Kiểm soát truy cập package theo descriptor | Không hoạt động như named module | Có quy tắc `requires`, `exports`, `opens` |
-| Hai JAR chứa class thuộc cùng package | Có thể cùng tồn tại, nhưng dễ xảy ra shadowing/xung đột phiên bản | Có thể phá vỡ tính nhất quán JPMS |
-| Thứ tự duyệt/phân giải class | Phụ thuộc vào cơ chế class loader/classpath | Dựa trên module graph và class loader |
-| Kiểm chứng cấu hình module | Không có descriptor cho code classpath | Có thể dùng `--validate-modules` và module resolution |
+| JAR without `module-info.class` | Resides in the unnamed module | Can become an automatic module |
+| Descriptor-based package access control | Does not operate like a named module | Enforces `requires`, `exports`, `opens` rules |
+| Two JARs containing classes in the same package | Can coexist, though prone to shadowing/version conflicts | Can break JPMS consistency |
+| Class lookup/resolution order | Depends on class loader/classpath mechanism | Driven by module graph and class loaders |
+| Module configuration validation | No descriptor for classpath code | Can use `--validate-modules` and module resolution |
 
-Không nên nói rằng “cứ hai JAR có cùng package thì JVM luôn lập tức báo lỗi”. Hệ quả phụ thuộc việc chúng thuộc **module nào, module nào được resolve, quan hệ đọc/xuất package và cách gán module vào class loader**.
+Do not claim that "whenever two JARs share a package, the JVM immediately throws an error." The outcome depends on **which modules they belong to, which modules are resolved, read/export relationships, and how modules are mapped to class loaders**.
 
-Tuy vậy, khi thiết kế named modules trên module path, nguyên tắc an toàn là **mỗi package phải có chủ sở hữu rõ ràng**, không phân tán class của cùng package giữa nhiều module.
+Nevertheless, when designing named modules on the module path, the safe rule is that **every package must have a clear single owner**, rather than scattering classes of the same package across multiple modules.
 
-## 3. jdeps phân tích được gì và giới hạn ở đâu?
+## 3. What can `jdeps` analyze, and what are its limits?
 
-`jdeps` dựa trên thông tin tĩnh của class file. Nó hữu ích để:
+`jdeps` relies on static information in class files. It is useful for:
 
-- Xem class/package nào phụ thuộc class/package khác.
-- Nhận diện module JDK được dùng như `java.sql` hoặc `java.xml`.
-- Phân tích đường phụ thuộc ở mức class, package, archive và module.
-- Tìm tham chiếu tới **JDK internal API** với `--jdk-internals`.
-- Tìm **missing dependencies** với `--missing-deps`.
-- Đánh giá module graph và descriptor với `--check`.
-- Sinh danh sách module để hỗ trợ packaging/runtime image bằng `--print-module-deps`.
-- Xuất sơ đồ dependency dạng DOT.
+- Seeing which classes/packages depend on which other classes/packages.
+- Identifying used JDK modules such as `java.sql` or `java.xml`.
+- Analyzing dependency paths at class, package, archive, and module levels.
+- Detecting references to **JDK internal APIs** with `--jdk-internals`.
+- Finding **missing dependencies** with `--missing-deps`.
+- Evaluating the module graph and descriptors with `--check`.
+- Generating module lists to assist packaging/runtime images with `--print-module-deps`.
+- Exporting dependency graphs in DOT format.
 
-Nhưng `jdeps` **không thực thi mã** và không thể tự động phát hiện chính xác mọi phụ thuộc sinh động như:
+However, `jdeps` **does not execute code** and cannot reliably auto-detect dynamic dependencies such as:
 
-- `Class.forName(...)` khi tên class lấy từ file cấu hình.
-- Reflection, dependency injection, runtime proxy hoặc bytecode sinh động.
-- Service provider chỉ được phát hiện lúc chạy nếu không được biểu diễn qua các tham chiếu/descriptor có thể phân tích tĩnh.
-- Tài nguyên không phải class, file cấu hình và quy tắc nạp plugin bên ngoài.
+- `Class.forName(...)` when class names come from configuration files.
+- Reflection, dependency injection, runtime proxies, or dynamically generated bytecode.
+- Service providers discovered only at runtime if not represented via statically analyzable references/descriptors.
+- Non-class resources, configuration files, and external plugin loading rules.
 
-**Không có cạnh trong kết quả jdeps không có nghĩa dependency runtime hoàn toàn không tồn tại.** Cũng không có nghĩa các JAR không có split package. Việc kiểm tra package chồng lấn cần thêm bước kiểm kê nội dung JAR và kiểm chứng module graph.
+**No edge in `jdeps` output does not mean no runtime dependency exists.** Nor does it mean JARs have no split packages. Checking for overlapping packages requires inventorying JAR contents and validating the module graph.
 
-## 4. Những tùy chọn jdeps đáng nhớ trong Java 27
+## 4. Essential `jdeps` options in Java 27
 
-| Tùy chọn hoặc ví dụ | Ý nghĩa | Dùng khi |
+| Option or example | Meaning | When to use |
 | --- | --- | --- |
-| `jdeps -s app.jar` | Tóm tắt dependency | Quan sát nhanh |
-| `jdeps --verbose:package app.jar` | Phụ thuộc theo package | Kiểm tra coupling giữa package |
-| `jdeps --verbose:class app.jar` | Phụ thuộc theo class | Xác định class gây ra dependency |
-| `jdeps --api-only app.jar` | Phụ thuộc trong API public/protected liên quan | Review API thư viện |
-| `jdeps --class-path lib/dependency.jar app.jar` | Bổ sung classpath để phân giải | Phân tích JAR chưa modular |
-| `jdeps --module-path dist --module com.acme.app` | Phân tích một named module | Đánh giá JPMS |
-| `jdeps --list-deps app.jar` | Danh sách module dependencies và package JDK internal được tham chiếu | Kiểm kê module |
-| `jdeps --list-reduced-deps app.jar` | Bỏ các cạnh đọc được suy ra | Làm gọn đồ thị |
-| `jdeps --print-module-deps app.jar` | Xuất module list ngăn bằng dấu phẩy | Đầu vào tham khảo cho `jlink` |
-| `jdeps --module-path dist --check com.acme.app` | Review descriptor và đồ thị module | Đánh giá requires/exports |
-| `jdeps --jdk-internals app.jar` | Tìm JDK internal API | Kiểm tra khả năng nâng cấp JDK |
-| `jdeps --missing-deps app.jar` | Tìm những dependency chưa phân giải | Kiểm tra input phân tích |
-| `jdeps --multi-release 27 library.jar` | Chọn lớp phù hợp mức Java 27 của multi-release JAR | Thư viện hỗ trợ nhiều release |
-| `jdeps --dot-output graphs app.jar` | Xuất tệp đồ thị `.dot` | Trực quan hóa |
-| `jdeps --generate-module-info generated library.jar` | Sinh gợi ý `module-info.java` | Lập kế hoạch modularize |
+| `jdeps -s app.jar` | Dependency summary | Quick overview |
+| `jdeps --verbose:package app.jar` | Package-level dependencies | Inspect coupling between packages |
+| `jdeps --verbose:class app.jar` | Class-level dependencies | Pinpoint the class causing a dependency |
+| `jdeps --api-only app.jar` | Dependencies in relevant public/protected APIs | Review library APIs |
+| `jdeps --class-path lib/dependency.jar app.jar` | Supplement classpath for resolution | Analyze unmodularized JARs |
+| `jdeps --module-path dist --module com.acme.app` | Analyze a named module | Evaluate JPMS setup |
+| `jdeps --list-deps app.jar` | List module dependencies and referenced JDK internal packages | Module inventory |
+| `jdeps --list-reduced-deps app.jar` | Omit implied read edges | Simplify graph view |
+| `jdeps --print-module-deps app.jar` | Print comma-separated module list | Reference input for `jlink` |
+| `jdeps --module-path dist --check com.acme.app` | Review descriptor and module graph | Evaluate `requires`/`exports` |
+| `jdeps --jdk-internals app.jar` | Find JDK internal APIs | Assess JDK upgrade readiness |
+| `jdeps --missing-deps app.jar` | Find unresolved dependencies | Check analysis inputs |
+| `jdeps --multi-release 27 library.jar` | Select classes matching Java 27 in a multi-release JAR | Libraries supporting multiple releases |
+| `jdeps --dot-output graphs app.jar` | Output `.dot` graph files | Visualization |
+| `jdeps --generate-module-info generated library.jar` | Generate suggested `module-info.java` | Plan modularization |
 
-Một số tùy chọn **không kết hợp được** theo hướng dẫn công cụ. Ví dụ `--generate-module-info` không dùng cùng `--class-path` hoặc `--dot-output`. Chạy `jdeps --help` để kiểm tra trước khi ghép nhiều cờ.
+Some options **cannot be combined** per tool documentation. For example, `--generate-module-info` cannot be used together with `--class-path` or `--dot-output`. Run `jdeps --help` to check before combining multiple flags.
 
-`--ignore-missing-deps` chỉ cho phép bỏ qua những dependency chưa tìm thấy trong một số kiểu phân tích. **Nó không thêm dependency còn thiếu và không chứng minh application đã đóng gói đúng.**
+`--ignore-missing-deps` only ignores unfound dependencies during certain analyses. **It does not supply missing dependencies and does not prove the application is packaged properly.**
 
-## 5. Ví dụ có thể tái tạo: hai named modules hợp lệ
+## 5. Reproducible example: two valid named modules
 
-Xây hai module:
+Build two modules:
 
-- `com.example.greetings` cung cấp lớp `Greeter`.
-- `com.example.app` dùng `Greeter` từ package đã export.
+- `com.example.greetings` provides class `Greeter`.
+- `com.example.app` uses `Greeter` from the exported package.
 
-Cấu trúc:
+Layout:
 
 ```text
 example/
@@ -123,7 +123,7 @@ example/
         └── com/example/app/Main.java
 ```
 
-Tệp `src/com.example.greetings/module-info.java`:
+File `src/com.example.greetings/module-info.java`:
 
 ```java
 module com.example.greetings {
@@ -131,7 +131,7 @@ module com.example.greetings {
 }
 ```
 
-Tệp `src/com.example.greetings/com/example/greetings/api/Greeter.java`:
+File `src/com.example.greetings/com/example/greetings/api/Greeter.java`:
 
 ```java
 package com.example.greetings.api;
@@ -145,7 +145,7 @@ public final class Greeter {
 }
 ```
 
-Tệp `src/com.example.app/module-info.java`:
+File `src/com.example.app/module-info.java`:
 
 ```java
 module com.example.app {
@@ -153,7 +153,7 @@ module com.example.app {
 }
 ```
 
-Tệp `src/com.example.app/com/example/app/Main.java`:
+File `src/com.example.app/com/example/app/Main.java`:
 
 ```java
 package com.example.app;
@@ -167,9 +167,9 @@ public final class Main {
 }
 ```
 
-### 5.1. Biên dịch và đóng gói bằng lệnh JDK 27
+### 5.1. Compiling and packaging with JDK 27 commands
 
-Từ thư mục `example`, các lệnh **PowerShell**:
+From the `example` directory, **PowerShell** commands:
 
 ```powershell
 javac --module-source-path src -d out --module com.example.greetings,com.example.app
@@ -182,34 +182,34 @@ jar --create --file dist/com.example.app.jar -C out/com.example.app .
 java --module-path dist --module com.example.app/com.example.app.Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Java 27!
 ```
 
-`--module-source-path src` cho `javac` biết thư mục gốc chứa mã nguồn module. `-d out` tạo output được phân theo module. Lệnh `jar` đưa `module-info.class` vào từng JAR để tạo **modular JAR**. Lệnh `java --module-path dist` phân giải dependency của `com.example.app` từ hai artifact.
+`--module-source-path src` tells `javac` the root directory holding module sources. `-d out` organizes output by module. `jar` includes `module-info.class` in each JAR to create **modular JARs**. `java --module-path dist` resolves `com.example.app`'s dependencies from the two artifacts.
 
-Có thể chạy ứng dụng dưới dạng **exploded modules** từ thư mục `out` thay vì đóng JAR, nhưng cách dùng JAR ở đây gần với quy trình phát hành thư viện hơn.
+You could run the application as **exploded modules** from `out` instead of building JARs, though using JARs here matches library release workflows more closely.
 
-### 5.2. Kiểm tra descriptor của từng JAR
+### 5.2. Inspecting each JAR's descriptor
 
 ```powershell
 jar --describe-module --file dist/com.example.greetings.jar
 jar --describe-module --file dist/com.example.app.jar
 ```
 
-Ý nghĩa mong đợi:
+Expected meaning:
 
-- `com.example.greetings` export `com.example.greetings.api`.
+- `com.example.greetings` exports `com.example.greetings.api`.
 - `com.example.app` requires `com.example.greetings`.
-- `java.base` được đọc ngầm định.
+- `java.base` is implicitly read.
 
-Không nên suy ra module name chỉ từ tên file JAR. Với automatic module, tên có thể do `Automatic-Module-Name` trong manifest cung cấp hoặc do công cụ suy từ tên file.
+Do not infer a module name solely from the JAR filename. For automatic modules, the name may come from `Automatic-Module-Name` in the manifest or be derived from the filename by the tool.
 
-## 6. Phân tích hai module bằng jdeps
+## 6. Analyzing the two modules with `jdeps`
 
-Các lệnh sau dùng chính hai JAR đã đóng gói trong `dist`:
+The following commands use the same two JARs packaged in `dist`:
 
 ```powershell
 jdeps --module-path dist --module com.example.app
@@ -218,36 +218,36 @@ jdeps --module-path dist --module com.example.app --print-module-deps
 jdeps --module-path dist --check com.example.app
 ```
 
-Mỗi lệnh trả lời một câu hỏi khác nhau:
+Each command answers a different question:
 
-1. `--module-path` giúp công cụ tìm module và các dependency.
-2. `--module com.example.app` chọn module cần phân tích.
-3. `--list-deps` hiển thị danh sách module dependencies được phân tích.
-4. `--print-module-deps` xuất danh sách module gọn, ngăn bằng dấu phẩy; không phải danh sách các package trùng.
-5. `--check` phân tích descriptor, đồ thị dependencies sau khi giảm bớt cạnh suy ra và có thể nêu **unused qualified exports**.
+1. `--module-path` lets the tool locate modules and their dependencies.
+2. `--module com.example.app` selects the module to analyze.
+3. `--list-deps` displays the list of analyzed module dependencies.
+4. `--print-module-deps` outputs a compact comma-separated list of modules; it is not a list of overlapping packages.
+5. `--check` analyzes the descriptor, the dependency graph after reducing implied read edges, and can report **unused qualified exports**.
 
-Muốn thấy cạnh tham chiếu cụ thể, chuyển sang:
+To see concrete reference edges, switch to:
 
 ```powershell
 jdeps --module-path dist --verbose:package --module com.example.app
 jdeps --module-path dist --verbose:class --module com.example.app
 ```
 
-Quan hệ trọng tâm cần tìm là class `com.example.app.Main` sử dụng `com.example.greetings.api.Greeter`. Định dạng đầu ra thực tế phụ thuộc cờ jdeps; không nên coi một đoạn kết quả rút gọn viết trong tài liệu là output cố định của mọi môi trường.
+The key relationship to look for is class `com.example.app.Main` using `com.example.greetings.api.Greeter`. Exact output formatting depends on `jdeps` flags; do not treat an abbreviated output snippet in documentation as fixed across every environment.
 
-### 6.1. API dependency khác implementation dependency
+### 6.1. API dependencies differ from implementation dependencies
 
 ```powershell
 jdeps --api-only --verbose:package dist/com.example.greetings.jar
 ```
 
-`--api-only` tập trung vào dependency xuất hiện trong chữ ký API công khai hoặc protected phù hợp (tham số, kiểu trả về, trường, checked exception), thay vì toàn bộ implementation.
+`--api-only` focuses on dependencies appearing in eligible public or protected API signatures (parameters, return types, fields, checked exceptions), rather than all implementation code.
 
-Đây là góc nhìn hữu ích khi quyết định `requires transitive`: nếu API công khai của thư viện A dùng kiểu từ module B, module đọc A cũng có thể cần đọc B. **Không biến mọi requires thành requires transitive**; chỉ dùng khi đúng trách nhiệm API và mô hình module graph.
+This view helps when deciding on `requires transitive`: if library A's public API uses types from module B, modules reading A may also need to read B. **Do not turn every `requires` into `requires transitive`**; use it only when appropriate for API responsibility and module graph design.
 
-## 7. Phân tích JAR chưa modular và phụ thuộc thiếu
+## 7. Analyzing unmodularized JARs and missing dependencies
 
-Một JAR thông thường có thể được kiểm tra cùng các dependency đã biết:
+An ordinary JAR can be inspected alongside its known dependencies:
 
 ```powershell
 jdeps --class-path "lib/support.jar" "dist/legacy-library.jar"
@@ -255,50 +255,50 @@ jdeps --class-path "lib/support.jar" --verbose:class "dist/legacy-library.jar"
 jdeps --class-path "lib/support.jar" --missing-deps "dist/legacy-library.jar"
 ```
 
-Các tên file này **chỉ minh họa cho một thư viện khác**, không phải file được tạo trong bài thực hành ở mục 5. Thay bằng đúng các artifact của dự án.
+These filenames are **illustrative of another library**, not files created in section 5's exercise. Substitute your project's actual artifacts.
 
-Nếu `jdeps` báo `not found` hoặc missing dependency, trước tiên kiểm tra:
+If `jdeps` reports `not found` or missing dependencies, check first:
 
-- Input phân tích đã bao gồm đúng các JAR cần thiết chưa?
-- Đã khai báo đường dẫn ở `--class-path` hay `--module-path` đúng vị trí chưa?
-- Có nhiều phiên bản cùng tên hoặc artifact không tương thích không?
-- Dependency có được nạp ở runtime theo cách mà jdeps không quan sát được không?
+- Do the analysis inputs include all necessary JARs?
+- Were paths placed in `--class-path` or `--module-path` appropriately?
+- Are there multiple versions with the same name or incompatible artifacts?
+- Is the dependency loaded at runtime in a way `jdeps` cannot observe?
 
-Cần phân biệt **thiếu khi phân tích** với **thiếu khi triển khai thực tế**. Cả hai đều đáng kiểm tra, nhưng không có nghĩa giống nhau.
+Distinguish **missing during analysis** from **missing in actual deployment**. Both are worth checking, yet they do not mean the same thing.
 
-### 7.1. Tìm JDK internal API
+### 7.1. Finding JDK internal APIs
 
 ```powershell
 jdeps --jdk-internals dist/legacy-library.jar
 ```
 
-Công cụ có thể chỉ ra class phụ thuộc API nội bộ JDK. Thiết kế thư viện mới nên ưu tiên **API Java SE được hỗ trợ công khai**, thay vì dựa trên những kiểu nội bộ có khả năng thay đổi hoặc bị hạn chế truy cập.
+The tool can pinpoint classes depending on JDK internal APIs. New library designs should prefer **publicly supported Java SE APIs** rather than relying on internal types that may change or have restricted access.
 
-Nếu phát hiện:
+If detected:
 
-1. Xác định class của thư viện gây ra dependency.
-2. Tìm API Java SE công khai thay thế.
-3. Sửa mã nguồn hoặc nâng phiên bản dependency.
-4. Kiểm thử và chạy lại jdeps.
+1. Identify the library class causing the dependency.
+2. Find a public Java SE API replacement.
+3. Update the source code or upgrade the dependency version.
+4. Test and re-run `jdeps`.
 
-`--add-exports` hoặc `--add-opens` có thể phục vụ một số tình huống tương thích có chủ đích, nhưng không nên được xem như cách sửa chuẩn cho thư viện mới phụ thuộc JDK internals.
+`--add-exports` or `--add-opens` may serve specific intentional compatibility cases, but should not be treated as a standard fix for new libraries depending on JDK internals.
 
-### 7.2. Multi-release JAR
+### 7.2. Multi-release JARs
 
-Multi-release JAR có thể mang class phiên bản khác nhau trong `META-INF/versions/<version>`. Một phân tích chỉ nhìn phần gốc có thể bỏ sót dependency của lớp mà JDK 27 sẽ chọn:
+A multi-release JAR can carry different class versions under `META-INF/versions/<version>`. An analysis looking only at the root may miss dependencies in classes that JDK 27 will select:
 
 ```powershell
 jdeps --multi-release base dist/example-mr.jar
 jdeps --multi-release 27 dist/example-mr.jar
 ```
 
-Hai lệnh là ví dụ cho **JAR multi-release đã tồn tại** tên `example-mr.jar`, không phải JAR được tạo ở mục 5. Khi phân phối thư viện cho nhiều phiên bản Java, phân tích theo đúng các runtime được hỗ trợ; không nên lấy kết quả Java 27 làm bảo đảm rằng thư viện chạy đúng trên JDK thấp hơn.
+These two commands are examples for an **existing multi-release JAR** named `example-mr.jar`, not the JAR built in section 5. When distributing a library for multiple Java versions, analyze against each supported runtime; do not treat Java 27 results as a guarantee that the library runs properly on older JDKs.
 
-## 8. Split package: tên package bị chia giữa nhiều JAR/module
+## 8. Split packages: a package name split across multiple JARs/modules
 
-**Split package** xảy ra khi hai hoặc nhiều artifact chứa class thuộc **chính cùng một package Java**.
+A **split package** occurs when two or more artifacts contain classes belonging to the **exact same Java package**.
 
-Ví dụ:
+Example:
 
 ```text
 alpha.jar
@@ -308,40 +308,40 @@ beta.jar
 └── com/acme/shared/Beta.class
 ```
 
-Giả sử hai class có cùng khai báo:
+Suppose both classes have the same declaration:
 
 ```java
 package com.acme.shared;
 ```
 
-Dù class tên `Alpha` và `Beta` **khác nhau**, hai JAR vẫn cùng đóng góp vào package `com.acme.shared`. Không cần trùng tên class mới là split package.
+Even though the class names `Alpha` and `Beta` are **different**, both JARs contribute to package `com.acme.shared`. Class names do not need to collide for a split package to exist.
 
-Ngược lại:
+Conversely:
 
 ```text
 com/acme/shared/Alpha.class
 com/acme/shared/internal/Beta.class
 ```
 
-không thuộc cùng package: `com.acme.shared` và `com.acme.shared.internal` là hai package riêng. Java không cho rằng một package là thành viên của package cha chỉ vì có tiền tố giống nhau.
+do not belong to the same package: `com.acme.shared` and `com.acme.shared.internal` are two separate packages. Java does not consider one package a member of a parent package just because they share a prefix.
 
-### 8.1. Hai dạng xung đột đáng phân biệt
+### 8.1. Two kinds of conflicts to distinguish
 
-**Xung đột khi module resolution:** JPMS không chấp nhận cấu hình mà một module **đọc hai module export cùng package** cho nó. Một module vừa chứa package `p`, vừa đọc module khác export `p` cho nó cũng có thể vi phạm quy tắc resolution.
+**Module resolution conflict:** JPMS rejects configurations where a module **reads two modules that both export the same package** to it. A module that itself contains package `p` while reading another module exporting `p` to it can also violate resolution rules.
 
-**Xung đột khi tạo module layer:** dù không xảy ra điều kiện export nêu trên, việc **nhiều module có package chồng nhau được ánh xạ vào cùng class loader** vẫn có thể làm việc tạo layer thất bại.
+**Module layer creation conflict:** even without the export condition above, **multiple modules with overlapping packages mapped to the same class loader** can cause layer creation to fail.
 
-Vì thế lỗi có thể được báo tại những giai đoạn khác nhau:
+Consequently, errors may be reported at different stages:
 
-- `javac` báo package được đọc từ nhiều module.
-- Module resolution báo `java.lang.module.ResolutionException`.
-- Module layer báo `java.lang.LayerInstantiationException`, có thể kèm tên package và hai module.
+- `javac` reports that a package is read from multiple modules.
+- Module resolution throws `java.lang.module.ResolutionException`.
+- Module layer creation throws `java.lang.LayerInstantiationException`, typically naming the package and both modules.
 
-Không nên viết quy tắc cực đoan “mọi split package ở mọi hoàn cảnh đều gây đúng một exception”. Quan hệ readable, exported package, loader, module nào thực sự được resolve và cách chạy khác nhau đều quan trọng.
+Do not state an absolute rule that "every split package in every circumstance throws the exact same exception." Readability edges, exported packages, loaders, which modules are actually resolved, and launch mode all matter.
 
-### 8.2. Minh họa module graph không hợp lệ
+### 8.2. Illustrating an invalid module graph
 
-Giả sử có hai modular JAR độc lập:
+Suppose there are two independent modular JARs:
 
 ```text
 com.acme.alpha.jar
@@ -355,7 +355,7 @@ com.acme.beta.jar
     contains com.acme.shared.Beta
 ```
 
-Module ứng dụng khai báo:
+The application module declares:
 
 ```java
 module com.acme.app {
@@ -364,141 +364,141 @@ module com.acme.app {
 }
 ```
 
-Sơ đồ:
+Diagram:
 
 ```text
                          ┌─ com.acme.alpha ─ exports com.acme.shared
 com.acme.app ─ requires ─┤
                          └─ com.acme.beta  ─ exports com.acme.shared
                                                     ↑
-                                  cùng tên package với alpha
+                                  same package name as alpha
 ```
 
-Ứng dụng cần đọc hai module đều export `com.acme.shared`, nên đồ thị không hợp lệ. **Đổi tên class `Alpha` thành `FirstAlpha` không sửa được vấn đề**, vì package vẫn bị chia giữa hai module.
+The application needs to read two modules both exporting `com.acme.shared`, making the graph invalid. **Renaming class `Alpha` to `FirstAlpha` does not fix the problem**, because the package is still split across two modules.
 
-Đây là minh họa về cấu hình sai; không phải hướng dẫn để lắp hai module đó thành ứng dụng chạy được.
+This illustrates an invalid configuration, not instructions to assemble those two modules into a runnable application.
 
-## 9. Vì sao jdeps một mình không kiểm soát hết split package?
+## 9. Why `jdeps` alone cannot control all split packages
 
-`jdeps` trả lời chủ yếu câu hỏi **“class/module nào tham chiếu tới class/module nào?”**. Nhưng để phát hiện split package, cần hỏi **“artifact nào đang sở hữu package này?”**.
+`jdeps` primarily answers **"which class/module references which class/module?"** However, detecting split packages requires asking **"which artifacts own this package?"**
 
-Hai câu hỏi khác nhau:
+These are two different questions:
 
-- Nếu một JAR chứa package `com.acme.shared` nhưng chưa có class nào của ứng dụng tham chiếu nó, `jdeps` có thể không hiển thị một cạnh từ ứng dụng tới package đó.
-- Nếu module graph đã không thể resolve vì split package, `jdeps` có thể thất bại trước khi sinh báo cáo dependency chi tiết.
-- `--print-module-deps` sinh danh sách module, không phải bảng package trùng.
-- `--check` đánh giá module descriptor/graph, nhưng không thay thế việc rà soát **mọi artifact** trong dependency set.
+- If a JAR contains package `com.acme.shared` yet no application class references it yet, `jdeps` may show no edge from the application to that package.
+- If the module graph already fails to resolve due to a split package, `jdeps` may fail before producing a detailed dependency report.
+- `--print-module-deps` outputs a module list, not a duplicate-package table.
+- `--check` evaluates module descriptors/graphs, but does not replace scanning **all artifacts** in the dependency set.
 
-Do đó, cần ba lớp kiểm chứng bổ sung cho nhau:
+Therefore, three complementary layers of verification are needed:
 
-1. **Kiểm kê artifact/package:** xem chính xác những class nằm trong mỗi JAR.
-2. **Phân tích dependency:** jdeps giúp giải thích vì sao module/library được dùng.
-3. **Validation trên module path thật:** xác nhận module graph có thể được phân giải và khởi tạo.
+1. **Artifact/package inventory:** inspect the exact classes inside every JAR.
+2. **Dependency analysis:** `jdeps` helps explain why modules/libraries are used.
+3. **Validation on the real module path:** confirm the module graph can be resolved and instantiated.
 
-## 10. Kiểm kê split package theo artifact
+## 10. Inventorying split packages by artifact
 
-### 10.1. Xác định module name
+### 10.1. Identifying module names
 
-Với hai JAR có dấu hiệu chồng package:
+For two JARs showing signs of package overlap:
 
 ```powershell
 jar --describe-module --file lib/alpha.jar
 jar --describe-module --file lib/beta.jar
 ```
 
-Đọc kỹ:
+Check carefully:
 
-- Đây là **explicit modular JAR** hay JAR đang được xem như **automatic module**?
-- Module name thực tế là gì?
-- Package nào được export/opened?
-- Module nào cần đọc các JAR này?
+- Is this an **explicit modular JAR** or a JAR treated as an **automatic module**?
+- What is the actual module name?
+- Which packages are exported/opened?
+- Which modules need to read these JARs?
 
-Tên module là thông tin từ descriptor hoặc cơ chế automatic module, **không đơn thuần là tên file JAR**.
+The module name comes from the descriptor or automatic-module mechanism, **not merely the JAR filename**.
 
-### 10.2. Liệt kê các class để tìm package thật
+### 10.2. Listing classes to find actual packages
 
 ```powershell
 jar --list --file lib/alpha.jar
 jar --list --file lib/beta.jar
 ```
 
-Ví dụ các entry:
+Example entries:
 
 ```text
 com/acme/shared/Alpha.class
 com/acme/shared/Beta.class
 ```
 
-Đường dẫn package ở cả hai là `com/acme/shared`. Khi kiểm kê nhiều JAR, có thể xây dựng bảng:
+The package path in both is `com/acme/shared`. When inventorying multiple JARs, you can build a table:
 
-| Package | Artifact chứa class | Cần xử lý? |
+| Package | Artifacts containing classes | Action needed? |
 | --- | --- | --- |
-| `com.acme.shared` | `alpha.jar`, `beta.jar` | Có, cùng một package ở hai nơi |
-| `com.acme.alpha.api` | `alpha.jar` | Không có dấu hiệu split trong bảng này |
-| `com.acme.beta.api` | `beta.jar` | Không có dấu hiệu split trong bảng này |
+| `com.acme.shared` | `alpha.jar`, `beta.jar` | Yes, same package in two places |
+| `com.acme.alpha.api` | `alpha.jar` | No sign of split in this table |
+| `com.acme.beta.api` | `beta.jar` | No sign of split in this table |
 
-Quy trình quét tự động nên dựa trên **entry `.class`**, chuyển đường dẫn thư mục thành tên package. Có một số ngoại lệ phải xử lý đúng:
+Automated scanning should inspect **`.class` entries**, converting directory paths into package names. Several exceptions must be handled properly:
 
-- `module-info.class` ở gốc JAR không phải một type thuộc package ứng dụng.
-- Các thư mục `META-INF/versions/<n>` trong multi-release JAR cần được diễn giải theo package **sau phần tiền tố phiên bản**.
-- Tài nguyên không phải class không mặc nhiên là một package Java.
-- Class trong unnamed/default package cần được xem xét riêng; thư viện phân phối nên khai báo package có tên rõ ràng.
-- Nếu tìm cùng tên class fully qualified ở hai JAR, đây còn là **duplicate class**, không chỉ split package.
+- `module-info.class` at the JAR root is not a type belonging to an application package.
+- `META-INF/versions/<n>` directories in multi-release JARs must be interpreted by the package **following the version prefix**.
+- Non-class resources do not automatically define a Java package.
+- Classes in the unnamed/default package must be reviewed separately; distributed libraries should declare named packages explicitly.
+- Finding the exact same fully qualified class name in two JARs is also a **duplicate class**, not only a split package.
 
-Không nên xác định split package bằng cách so chuỗi tiền tố `com.acme`: như vậy sẽ báo nhầm cho nhiều package khác nhau có cùng miền tên.
+Do not detect split packages by prefix-matching strings like `com.acme`: that falsely flags distinct packages sharing the same domain prefix.
 
-### 10.3. Dùng Java launcher kiểm chứng module path
+### 10.3. Using the Java launcher to validate the module path
 
-Khi đã có artifact dự kiến chạy:
+Once the target runtime artifacts are gathered:
 
 ```powershell
 java --module-path lib --validate-modules
 ```
 
-`--validate-modules` hỗ trợ phát hiện xung đột và lỗi trong các module quan sát được trên module path. Đây là bước kiểm tra hữu ích trong quy trình build/release.
+`--validate-modules` helps detect conflicts and errors across observable modules on the module path. This is a useful verification step in build/release workflows.
 
-Tiếp theo kiểm tra **root module thật** mà ứng dụng sẽ sử dụng:
+Next, test the **actual root module** the application will launch:
 
 ```powershell
 java --module-path lib --dry-run --module com.acme.app/com.acme.app.Main
 ```
 
-`--dry-run` kiểm tra cấu hình khởi chạy mà không thực thi `main`. Lệnh chỉ mang tính minh họa: thay module và class bằng tên thật, đồng thời bảo đảm chúng có trong đường dẫn module.
+`--dry-run` checks the launch configuration without executing `main`. This command is illustrative: substitute real module and class names and ensure they exist on the module path.
 
-Không dùng hai lệnh trên để khẳng định “mọi runtime configuration đều an toàn” nếu ứng dụng có **plugin/module layer do chương trình tự tạo**, class loader đặc biệt hoặc dependency runtime không hiện diện khi phân tích.
+Do not use these two commands to assert "every runtime configuration is safe" if the application creates **custom plugin/module layers**, uses custom class loaders, or loads runtime dependencies absent during analysis.
 
-### 10.4. Quay lại jdeps để xác định nguyên nhân phụ thuộc
+### 10.4. Returning to `jdeps` to trace dependency causes
 
 ```powershell
 jdeps --module-path lib --module com.acme.app --verbose:class
-jdeps --module-path lib --check com.acme.app
+jdeps --module-path lib --check com.example.app
 ```
 
-Khi phân tích thành công, các cạnh phụ thuộc và module descriptor giúp tìm **vì sao các thư viện này nằm cùng một module graph**.
+When analysis succeeds, dependency edges and module descriptors reveal **why these libraries ended up in the same module graph**.
 
-Nếu module không resolve được nên `jdeps` báo lỗi, hãy đọc **lỗi đầu tiên** và kết hợp kết quả kiểm kê JAR. Không thêm `--ignore-missing-deps` hay bỏ một JAR khỏi module path chỉ để làm cho lệnh jdeps “chạy xanh” nếu cấu hình đó khác môi trường phát hành thật.
+If modules fail to resolve and `jdeps` errors out, read the **first error** and combine it with JAR inventory results. Do not pass `--ignore-missing-deps` or omit a JAR from the module path just to make `jdeps` "pass" if that configuration differs from production deployment.
 
-## 11. Cách sửa split package có thể duy trì lâu dài
+## 11. Sustainable ways to fix split packages
 
-### 11.1. Tạo một chủ sở hữu cho mỗi package
+### 11.1. Establish one owner per package
 
-Phương án ưu tiên là bảo đảm một package Java có **một module sở hữu rõ ràng** trong cấu hình ứng dụng:
+The preferred approach is ensuring every Java package has **one clear owning module** in the application configuration:
 
-Trước:
+Before:
 
 ```text
 com.acme.alpha  -> com.acme.shared.Alpha
 com.acme.beta   -> com.acme.shared.Beta
 ```
 
-Sau:
+After:
 
 ```text
 com.acme.alpha  -> com.acme.alpha.api.Alpha
 com.acme.beta   -> com.acme.beta.api.Beta
 ```
 
-Hoặc đưa các kiểu **thật sự dùng chung** vào một module:
+Or move **genuinely shared** types into one module:
 
 ```text
 com.acme.common   exports com.acme.common.api
@@ -506,81 +506,81 @@ com.acme.alpha    requires com.acme.common
 com.acme.beta     requires com.acme.common
 ```
 
-Khi đó chỉ `com.acme.common` chứa bytecode của package chung. Hai module sử dụng nó qua dependency chứ **không đóng gói lại bản sao class**.
+Then only `com.acme.common` contains the bytecode for the shared package. Both modules consume it as a dependency rather than **repackaging duplicate copies of the classes**.
 
-Một lần đổi package cần cập nhật:
+A package rename requires updating:
 
-- Lệnh `package`, import và các định nghĩa `exports`/`opens`.
-- Các API có chữ ký tham chiếu tên class/package cũ.
-- Cấu hình reflection, service descriptor, serialization, manifest và tài nguyên.
-- Mã người dùng thư viện, kiểm thử và phiên bản artifact.
+- `package` declarations, imports, and `exports`/`opens` directives.
+- APIs whose signatures reference the old class/package names.
+- Reflection configurations, service descriptors, serialization, manifests, and resources.
+- Library consumer code, tests, and artifact versions.
 
-Đổi package công khai là một **thay đổi tương thích** cần kế hoạch migration, không phải chỉ là thay đường dẫn tệp.
+Renaming a public package is a **compatibility-breaking change** requiring a migration plan, not merely moving file paths.
 
-### 11.2. Loại artifact trùng do dependency hoặc “fat JAR”
+### 11.2. Removing duplicate artifacts from dependencies or "fat JARs"
 
-Đôi khi một thư viện đã **nhúng sẵn bytecode của thư viện khác** nhưng dự án vẫn kéo cả JAR gốc:
+Sometimes one library **already embeds bytecode from another library**, yet the project also pulls in the original JAR:
 
 ```text
 vendor-bundle.jar  -> com/vendor/api/Client.class
 vendor-api.jar     -> com/vendor/api/Client.class
 ```
 
-Cách xử lý:
+How to handle:
 
-1. Xác định bản nào phải là nguồn sở hữu class.
-2. Kiểm tra dependency graph trong công cụ build để hiểu dependency nào kéo bản còn lại vào.
-3. Loại bản sao hoặc chọn đúng biến thể artifact (bundle **hoặc** thư viện rời, tùy cách phân phối).
-4. Đóng gói lại và quét JAR cuối cùng; không chỉ sửa dependency ở source.
-5. Kiểm thử trên module path thật để chắc các class cần thiết vẫn tồn tại.
+1. Determine which artifact should be the authoritative source of those classes.
+2. Inspect the dependency graph in the build tool to see which dependency brings in the extra copy.
+3. Exclude the duplicate or pick the right artifact variant (bundle **or** standalone libraries, depending on distribution).
+4. Repackage and re-scan the final JARs; do not only adjust source dependencies.
+5. Test on the actual module path to ensure all required classes are still present.
 
-Loại trừ một dependency mà không xác minh nội dung JAR có thể làm mất class cần ở runtime. Vì vậy mục tiêu là **một nguồn bytecode đúng**, không phải cắt bỏ ngẫu nhiên.
+Excluding a dependency without verifying JAR contents can drop classes needed at runtime. The goal is **one authoritative bytecode source**, not arbitrary exclusions.
 
-### 11.3. Shading/relocation khi không kiểm soát được mã nguồn
+### 11.3. Shading/relocation when you do not control the source
 
-Một số bộ công cụ đóng gói hỗ trợ đổi tên package trong JAR (relocation). Đây là phương án có điều kiện, cần đánh giá:
+Some packaging tools support renaming packages inside a JAR (relocation). This is a conditional option that requires evaluating:
 
-- Tên class trong reflection và configuration.
-- File `META-INF/services/...`, service provider lookup và annotation metadata.
-- Resource path, serialization, chữ ký JAR và license.
-- Ảnh hưởng tới API công khai và các ứng dụng tiêu thụ thư viện.
+- Class names in reflection and configuration.
+- `META-INF/services/...` files, service provider lookups, and annotation metadata.
+- Resource paths, serialization, JAR signatures, and licenses.
+- Impact on public APIs and consuming applications.
 
-Relocation phải được áp dụng có chủ đích vào **artifact kết quả**, có kiểm thử và kiểm kê lại. Không coi đó là phép biến đổi miễn phí.
+Relocation must be applied deliberately to the **output artifact**, with testing and re-inventorying. Do not treat it as a zero-cost transformation.
 
-### 11.4. Không lấy cờ runtime để thay thế thiết kế
+### 11.4. Do not use runtime flags to replace design
 
-`--patch-module` có thể được dùng trong các tình huống kiểm thử, debug hoặc tương thích đặc biệt để bổ sung/thay class trong module. Nhưng không nên dùng nó như giải pháp kiến trúc mặc định cho hai thư viện đang sở hữu cùng package.
+`--patch-module` can be used in specialized testing, debugging, or compatibility scenarios to add/replace classes inside a module. However, it should not be used as the default architectural fix for two libraries owning the same package.
 
-`--add-exports` và `--add-opens` giải quyết **quyền truy cập**, không phải quyền sở hữu package. Chúng không thay thế công việc bỏ split package.
+`--add-exports` and `--add-opens` solve **access permissions**, not package ownership. They do not replace eliminating split packages.
 
-Chuyển toàn bộ JAR về classpath có thể tránh một số kiểm tra JPMS, nhưng **không xóa được duplicate classes hoặc shadowing**. Đây là lựa chọn mô hình triển khai, không phải sửa tận gốc.
+Moving all JARs back to the classpath may avoid certain JPMS checks, yet **does not eliminate duplicate classes or shadowing**. That is a deployment model choice, not a root-cause fix.
 
-## 12. Automatic module và tên module ổn định
+## 12. Automatic modules and stable module names
 
-Một JAR chưa có descriptor trên module path có thể được xử lý như **automatic module**. Đây là cơ chế chuyển đổi được hỗ trợ trong Java 27, không phải tính năng đã bị gỡ bỏ.
+A JAR without a descriptor on the module path can be treated as an **automatic module**. This is a supported transition mechanism in Java 27, not a removed feature.
 
-Nhưng cần hiểu những điểm sau:
+Keep these points in mind:
 
-- Tên module có thể lấy từ `Automatic-Module-Name` trong manifest hoặc được suy ra từ tên file JAR.
-- Automatic module xuất các package của nó theo quy tắc JPMS.
-- Automatic module có chính sách readability rộng hơn explicit module, nhằm giúp phối hợp dependency trong thời kỳ chuyển đổi.
-- Hai automatic/named modules cùng mang một package có thể tạo xung đột khi được resolve/khởi tạo.
+- The module name may come from `Automatic-Module-Name` in the manifest or be derived from the JAR filename.
+- Automatic modules export their packages per JPMS rules.
+- Automatic modules have broader readability policies than explicit modules to help bridge dependencies during migration.
+- Two automatic/named modules carrying the same package can conflict during resolution/instantiation.
 
-Vì vậy trước khi chuyển thư viện từ classpath sang module path, **kiểm kê tên module, package và dependencies của toàn bộ tập JAR**. Đừng để một automatic module bị đổi tên chỉ do cập nhật file JAR dẫn tới việc ứng dụng không thể khai báo `requires` đúng như trước.
+Therefore, before moving libraries from classpath to module path, **inventory module names, packages, and dependencies across the entire JAR set**. Avoid letting an automatic module change its name just because a JAR file was updated, breaking existing `requires` declarations in the application.
 
-Khi có quyền bảo trì thư viện, một explicit module descriptor được thiết kế cẩn thận giúp ranh giới API và dependency có thể kiểm chứng rõ hơn.
+When you maintain a library, a carefully designed explicit module descriptor makes API boundaries and dependencies clearly verifiable.
 
-## 13. Rà soát module descriptor với jdeps --check
+## 13. Reviewing module descriptors with `jdeps --check`
 
-Lệnh:
+The command:
 
 ```powershell
 jdeps --module-path dist --check com.example.app
 ```
 
-theo tài liệu JDK 27 sẽ in descriptor, các dependency sau phân tích, đồ thị sau khi giảm các cạnh đọc suy ra, và phát hiện **unused qualified exports**. Nó phù hợp để review module graph, nhưng không đảm bảo mọi vấn đề runtime hoặc split package ở JAR không tham gia phân tích đều được tìm thấy.
+per JDK 27 documentation prints the descriptor, analyzed dependencies, the graph after reducing implied read edges, and reports **unused qualified exports**. It is well suited for reviewing module graphs, though it does not guarantee finding every runtime issue or split packages in JARs excluded from analysis.
 
-### 13.1. Phân biệt requires, requires transitive và requires static
+### 13.1. Distinguishing `requires`, `requires transitive`, and `requires static`
 
 ```java
 module com.acme.report {
@@ -590,99 +590,99 @@ module com.acme.report {
 }
 ```
 
-- `requires M`: module hiện tại đọc `M`.
-- `requires transitive M`: các module đọc module hiện tại cũng đọc `M` theo quan hệ readability được suy ra; phù hợp khi API của module hiện tại lộ kiểu thuộc `M`.
-- `requires static M`: dependency được yêu cầu tại thời điểm biên dịch nhưng có thể vắng trong quá trình chạy theo hợp đồng module; không dùng tùy tiện để bỏ qua dependency thực sự bắt buộc.
+- `requires M`: the current module reads `M`.
+- `requires transitive M`: modules reading the current module also read `M` via implied readability; appropriate when the current module's API exposes types from `M`.
+- `requires static M`: dependency required at compile time but allowed to be absent at runtime per module contract; do not use casually to omit genuinely mandatory dependencies.
 
-`--list-reduced-deps` lược đi những cạnh đọc module có thể suy ra bởi `requires transitive`. **Không** diễn giải việc một cạnh bị lược bỏ trong báo cáo thành “module có thể được xóa khỏi runtime mà không ảnh hưởng gì”.
+`--list-reduced-deps` omits read edges implied by `requires transitive`. **Do not** interpret an omitted edge in that report as meaning "that module can be deleted from runtime without impact."
 
-Các directive `opens`, `uses`, `provides` và dependency của reflection/service loading cũng cần được xem xét; không thể thay chúng bằng một danh sách static bytecode references.
+`opens`, `uses`, `provides`, and reflection/service-loading dependencies must also be reviewed; they cannot be replaced by a list of static bytecode references.
 
-## 14. Phân biệt các công cụ phát hiện vấn đề đóng gói
+## 14. Distinguishing tools for detecting packaging issues
 
-| Vấn đề | Công cụ/góc nhìn đúng | Điều không nên suy diễn |
+| Issue | Right tool/perspective | What not to infer |
 | --- | --- | --- |
-| Hai JAR cùng một package | `jar --list` cho **tất cả** artifact liên quan; so tên package | Chỉ nhìn danh sách module jdeps là đủ |
-| Hai JAR chứa cùng tên class | So đường dẫn `.class` giữa các JAR | Hai class tên khác nhau thì không có split |
-| Entry trùng **bên trong một JAR** | `jar --validate --file file.jar` | `jar --validate` tự tìm split giữa mọi JAR |
-| Two modules export same package to a reader | Module resolution, compiler, `java --validate-modules` | Chỉ cần đổi tên một class là hết xung đột |
-| Module layer có package chồng nhau trong cùng loader | Thực thi/layer validation, đọc `LayerInstantiationException` | Mọi lỗi layer giống lỗi compile-time |
-| Missing class dependency | `jdeps --missing-deps` và kiểm tra paths | Tự động coi là lỗi runtime dù input thiếu |
-| Dùng JDK internal API | `jdeps --jdk-internals` | Dùng `--add-exports` sẽ sửa kiến trúc vĩnh viễn |
-| Dependency sinh động qua reflection/SPI | Cấu hình framework, module descriptor, integration tests | jdeps không thấy nghĩa là không tồn tại |
-| Trùng module name | `jar --describe-module` và validate module path | Tên file đủ để biết tên module |
+| Two JARs share a package | `jar --list` on **all** involved artifacts; compare package names | Looking only at `jdeps` module lists is enough |
+| Two JARs contain the same class name | Compare `.class` paths across JARs | Different class names mean no split package |
+| Duplicate entries **within a single JAR** | `jar --validate --file file.jar` | `jar --validate` finds split packages across all JARs |
+| Two modules export the same package to a reader | Module resolution, compiler, `java --validate-modules` | Renaming one class eliminates the conflict |
+| Module layer has overlapping packages in same loader | Execution/layer validation, reading `LayerInstantiationException` | All layer errors look like compile-time errors |
+| Missing class dependency | `jdeps --missing-deps` and path inspection | Automatically a runtime bug even if analysis inputs were incomplete |
+| Using JDK internal API | `jdeps --jdk-internals` | `--add-exports` fixes the architecture permanently |
+| Dynamic dependencies via reflection/SPI | Framework configs, module descriptors, integration tests | Absent from `jdeps` means nonexistent |
+| Colliding module names | `jar --describe-module` and validate module path | Filename alone reveals the module name |
 
-`jar --validate` là kiểm tra **tính toàn vẹn từng JAR**, gồm duplicate entry path và một số quy tắc đối với multi-release JAR. Nó không phải công cụ so sánh tên package giữa mọi JAR trong hệ thống.
+`jar --validate` checks **per-JAR integrity**, including duplicate entry paths and certain multi-release JAR rules. It is not a tool for comparing package names across all JARs in a system.
 
-## 15. Quy trình kiểm soát split package trong CI
+## 15. Controlling split packages in CI
 
-Một pipeline build có thể kiểm tra theo thứ tự sau:
+A build pipeline can verify in the following order:
 
-1. **Chốt tập artifact cuối cùng** để phân tích: những JAR thực sự được dùng trong deployment, không chỉ những JAR nằm trong source.
-2. **Khóa JDK và phiên bản công cụ**: ghi `java --version` và `jdeps --version` để có khả năng tái lập kết quả.
-3. **Đọc module name/descriptor**: `jar --describe-module`, phát hiện named/automatic module và trùng tên.
-4. **Quét package ownership**: liệt kê class trong mỗi JAR, xử lý multi-release đúng, tổng hợp `package -> các artifacts`.
-5. **Chặn overlap có rủi ro**: package cùng tên ở nhiều named/automatic modules dự kiến cùng chạy cần được giải quyết trước phát hành.
-6. **Chạy phân tích jdeps**: `--list-deps`, `--verbose:class` khi cần, `--missing-deps`, `--jdk-internals`.
-7. **Xác thực module graph**: `java --validate-modules` và `--dry-run --module` với root module thật.
-8. **Chạy integration tests**: đặc biệt những đường đi dùng reflection, service loading, serialization và framework plugin.
-9. **So sánh kết quả sau mỗi thay đổi dependency**: một phiên bản JAR mới có thể thêm package, thay module name hoặc thay API dependency.
-10. **Ghi nhận quyết định kiến trúc**: nếu chấp nhận ngoại lệ classpath/relocation, cần lý do, phạm vi và kế hoạch kiểm soát.
+1. **Lock down the final artifact set** to analyze: the exact JARs used in deployment, not just source outputs.
+2. **Pin JDK and tool versions**: record `java --version` and `jdeps --version` for reproducible results.
+3. **Read module names/descriptors**: `jar --describe-module`, detecting named/automatic modules and name collisions.
+4. **Scan package ownership**: list classes in every JAR, handle multi-release paths properly, aggregate `package -> artifacts`.
+5. **Block risky overlaps**: identical packages across multiple named/automatic modules intended to run together must be resolved before release.
+6. **Run `jdeps` analysis**: `--list-deps`, `--verbose:class` when needed, `--missing-deps`, `--jdk-internals`.
+7. **Validate module graph**: `java --validate-modules` and `--dry-run --module` with real root modules.
+8. **Run integration tests**: especially paths exercising reflection, service loading, serialization, and plugin frameworks.
+9. **Compare results after each dependency change**: a new JAR version can add packages, change module names, or alter API dependencies.
+10. **Record architectural decisions**: if accepting a classpath/relocation exception, document rationale, scope, and control plan.
 
-Gợi ý mức xử lý:
+Suggested enforcement levels:
 
-- **Fail build** khi các module sẽ dùng cùng nhau không thể resolve/khởi chạy, có duplicate class nguy hiểm hoặc split package được xác nhận ở ranh giới named modules.
-- **Yêu cầu review** khi phát sinh JDK internal dependency, automatic module mới, hoặc thay đổi package/API của thư viện.
-- **Thông tin** khi dependency module hợp lệ thay đổi mà không gây xung đột; đánh giá impact nếu cần.
+- **Fail build** when modules meant to run together fail to resolve/start, have dangerous duplicate classes, or have confirmed split packages across named-module boundaries.
+- **Require review** when new JDK internal dependencies, new automatic modules, or library package/API changes appear.
+- **Informational** when valid module dependencies change without conflicts; assess impact if needed.
 
-Không nên chặn build chỉ vì hai package chia sẻ tiền tố `com.acme`; phải so sánh tên **package chính xác**.
+Do not fail builds merely because two packages share the prefix `com.acme`; compare **exact package names**.
 
-## 16. Checklist khắc phục lỗi “Package ... in both module ...”
+## 16. Checklist for fixing "Package ... in both module ..."
 
-Khi gặp lỗi có nội dung tương tự:
+When encountering an error similar to:
 
 ```text
 Package com.acme.shared in both module com.acme.alpha
 and module com.acme.beta
 ```
 
-hãy thực hiện tuần tự:
+proceed step by step:
 
-1. **Ghi nhận lỗi đầy đủ**: lệnh `java`/`javac`, module path, root module, tên package và hai module được nêu.
-2. **Tìm artifact thật**: xác nhận JAR nào định nghĩa hai module bằng `jar --describe-module`.
-3. **Kiểm tra class trong package**: dùng `jar --list` ở cả hai JAR; tránh nhầm “trùng class” với “trùng package”.
-4. **Đọc dependency graph**: tìm vì sao cả hai artifact được kéo vào ứng dụng, kể cả từ dependency transitively.
-5. **Sửa đúng chủ sở hữu**: bỏ bản sao, tách package theo module, trích module chung hoặc relocation có kiểm thử.
-6. **Build lại artifact cuối**: bảo đảm module descriptor, service/resource metadata và API của consumer đã cập nhật.
-7. **Kiểm chứng**: quét package lại, `java --validate-modules`, jdeps, rồi thực hiện integration tests.
-8. **Ngăn tái diễn**: bổ sung bước kiểm kê package ownership ở CI và thống nhất chính sách packaging.
+1. **Capture the full error**: `java`/`javac` command, module path, root module, package name, and both named modules.
+2. **Locate actual artifacts**: confirm which JARs define the two modules with `jar --describe-module`.
+3. **Inspect classes in the package**: run `jar --list` on both JARs; avoid confusing "duplicate class" with "duplicate package".
+4. **Read the dependency graph**: find why both artifacts were pulled into the application, including transitively.
+5. **Fix ownership cleanly**: remove duplicates, separate packages per module, extract a shared module, or apply tested relocation.
+6. **Rebuild final artifacts**: ensure module descriptors, service/resource metadata, and consumer APIs are updated.
+7. **Verify**: re-scan packages, run `java --validate-modules`, `jdeps`, and integration tests.
+8. **Prevent recurrence**: add package-ownership checks in CI and standardize packaging policies.
 
-Quan trọng nhất là **xác định package thuộc về module nào**. Một lần chạy không còn báo lỗi sau khi tùy chỉnh module/classpath tạm thời chưa chứng minh kiến trúc đã được sửa.
+Most importantly, **establish which module owns each package**. A single run stopping errors after a temporary module/classpath tweak does not prove the architecture is fixed.
 
-## 17. Checklist khi thiết kế một thư viện Java 27
+## 17. Checklist when designing a Java 27 library
 
-Trước khi phát hành hoặc thêm JAR lên module path, nên hỏi:
+Before releasing or placing a JAR onto the module path, ask:
 
-- JAR có `module-info.class` không; tên module thực tế là gì?
-- Những package nào được JAR định nghĩa, và có artifact khác định nghĩa **đúng cùng tên package** không?
-- Module nào cần `requires`; trường hợp nào đúng nghĩa cần `requires transitive`?
-- API có để lộ kiểu từ dependency không; kết quả `jdeps --api-only` cho thấy gì?
-- Có `opens`/`uses`/`provides` hay runtime reflection mà jdeps tĩnh không thể thấy đầy đủ không?
-- Có missing dependencies hoặc JDK internal API không?
-- Artifact có là multi-release JAR không, và kết quả trên runtime cần hỗ trợ có khác nhau không?
-- `java --validate-modules` và ứng dụng với root module thật có khởi chạy được không?
-- Đổi package có phá vỡ khả năng tương thích của consumer/serialization/service metadata không?
-- CI đã có kiểm tra split package giữa **artifacts cuối**, không chỉ kiểm tra một JAR riêng lẻ, chưa?
+- Does the JAR contain `module-info.class`; what is the actual module name?
+- Which packages does the JAR define, and does any other artifact define the **exact same package name**?
+- Which modules need `requires`; which cases genuinely require `requires transitive`?
+- Does the API expose types from dependencies; what does `jdeps --api-only` reveal?
+- Are there `opens`/`uses`/`provides` or runtime reflection paths that static `jdeps` cannot fully see?
+- Are there missing dependencies or JDK internal APIs?
+- Is the artifact a multi-release JAR, and do results differ across supported runtimes?
+- Do `java --validate-modules` and the application with its real root module start cleanly?
+- Would renaming packages break consumer compatibility, serialization, or service metadata?
+- Does CI check for split packages across **final artifacts**, not just individual JARs in isolation?
 
-**Ghi nhớ:** `jdeps` cho biết **mã đã biên dịch phụ thuộc vào đâu**; kiểm kê JAR cho biết **package do artifact nào sở hữu**; validation JPMS cho biết **module graph có phù hợp để sử dụng không**. Cần phối hợp cả ba góc nhìn khi đóng gói thư viện hiện đại.
+**Remember:** `jdeps` shows **what compiled code depends on**; JAR inventory shows **which artifact owns which package**; JPMS validation shows **whether the module graph is valid to use**. Coordinate all three perspectives when packaging modern libraries.
 
-## 18. Nguồn tham khảo chính thức Java SE 27
+## 18. Official Java SE 27 references
 
-- [The `jdeps` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): các chế độ phân tích và giới hạn của `--check`, `--list-deps`, `--print-module-deps`, `--jdk-internals`, `--missing-deps`, `--generate-module-info`.
+- [The `jdeps` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): analysis modes and limitations of `--check`, `--list-deps`, `--print-module-deps`, `--jdk-internals`, `--missing-deps`, `--generate-module-info`.
 - [The `java` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--module-path`, `--module`, `--validate-modules`, `--dry-run`.
-- [The `javac` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--module-source-path`, `--module` và biên dịch đa module.
-- [The `jar` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): modular JAR, `--describe-module`, `--list`, `--validate` và multi-release JAR.
-- [Java Language Specification 27 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html): quy tắc `requires`/`exports`, package và module.
-- [`java.lang.module` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/package-summary.html): resolution/readability và các điều kiện hợp lệ của module graph.
-- [`java.lang.module.Configuration` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/Configuration.html): lý do resolution thất bại, bao gồm xung đột exported package.
-- [`java.lang.ModuleLayer` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ModuleLayer.html): các vấn đề khi module có package chồng nhau được nạp bằng cùng class loader.
+- [The `javac` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--module-source-path`, `--module`, and multi-module compilation.
+- [The `jar` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): modular JARs, `--describe-module`, `--list`, `--validate`, and multi-release JARs.
+- [Java Language Specification 27 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html): `requires`/`exports` rules, packages, and modules.
+- [`java.lang.module` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/package-summary.html): resolution/readability and module graph validity conditions.
+- [`java.lang.module.Configuration` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/Configuration.html): resolution failure reasons, including exported package conflicts.
+- [`java.lang.ModuleLayer` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ModuleLayer.html): issues when modules with overlapping packages are loaded by the same class loader.

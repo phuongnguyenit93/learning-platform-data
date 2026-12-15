@@ -1,19 +1,19 @@
-# Refactor mã bằng biến không tên mà vẫn giữ rõ ý định và xử lý lỗi có ích
+# Refactoring Code with Unnamed Variables While Preserving Clear Intent and Useful Error Handling
 
-Biến không tên (*unnamed variable*) và mẫu không tên (*unnamed pattern*) dùng ký tự gạch dưới `_` để thể hiện rằng một giá trị được khai báo hoặc được kiểm tra nhưng chương trình không cần giữ tên để sử dụng nó về sau. Tính năng này giúp mã nguồn bớt những tên giả như `ignored`, `unused` hoặc `unusedColor`, đồng thời cho người đọc biết rõ phần dữ liệu nào không tham gia vào logic.
+Unnamed variables and unnamed patterns use the underscore character `_` to express that a value is declared or checked without the program needing to keep a name to use it later. This feature helps eliminate dummy names like `ignored`, `unused`, or `unusedColor` from source code, while clearly informing readers which parts of the data do not participate in the logic.
 
-Tính năng được chuẩn hóa trong Java 22 theo JEP 456. Nó đã là một phần chính thức của ngôn ngữ từ Java 22, không phải preview feature; các ví dụ trong bài không cần `--enable-preview`. Tính năng vẫn có trong tài liệu ngôn ngữ Java SE 27 tại thời điểm 24/11/2026.
+The feature was standardized in Java 22 under JEP 456. It has been an official part of the language since Java 22, not a preview feature; examples in this article do not require `--enable-preview`. The feature remains in the Java SE 27 language documentation as of 24/11/2026.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng vị trí dùng `_` cho biến cục bộ, vòng lặp, tài nguyên, ngoại lệ và tham số lambda.
-- Phân biệt biến không tên với mẫu không tên trong record pattern và type pattern.
-- Refactor mã mà không làm thay đổi hành vi của biểu thức khởi tạo hoặc logic xử lý lỗi.
-- Nhận biết trường hợp vẫn cần một tên biến để ghi log, phân tích nguyên nhân hoặc sử dụng giá trị.
+- Choose the right positions to use `_` for local variables, loops, resources, exceptions, and lambda parameters.
+- Distinguish unnamed variables from unnamed patterns in record patterns and type patterns.
+- Refactor code without changing the behavior of initializer expressions or error-handling logic.
+- Recognize cases where a variable name is still needed for logging, cause analysis, or using the value.
 
-## 1. Vì sao nên dùng biến không tên?
+## 1. Why Should You Use Unnamed Variables?
 
-Trong mã cũ, một biến thường được đặt tên `ignored` dù không bao giờ được đọc:
+In legacy code, a variable was often named `ignored` even though it was never read:
 
 ```java
 int total = 0;
@@ -22,7 +22,7 @@ for (Order ignored : orders) {
 }
 ```
 
-Tên `ignored` cho biết biến không được dùng, nhưng vẫn tạo ra một định danh mà người đọc có thể tưởng rằng nó có vai trò trong logic. Với Java 22, có thể viết:
+The name `ignored` indicates the variable is unused, yet still creates an identifier that readers might think plays a role in the logic. With Java 22, you can write:
 
 ```java
 int total = 0;
@@ -31,43 +31,43 @@ for (Order _ : orders) {
 }
 ```
 
-Vòng lặp vẫn duyệt từng phần tử và tăng `total` đúng một lần cho mỗi phần tử. Biến `_` thể hiện rằng giá trị của phần tử hiện tại không cần thiết.
+The loop still iterates over each element and increments `total` exactly once per element. The `_` variable expresses that the current element's value is unnecessary.
 
-Biến không tên vẫn được khởi tạo như biến thông thường. Biểu thức khởi tạo vẫn được đánh giá, các lời gọi phương thức và tác dụng phụ vẫn xảy ra, và ngoại lệ vẫn được ném nếu biểu thức thất bại. Điểm khác biệt là chương trình không có tên để đọc giá trị đó.
+Unnamed variables are still initialized like normal variables. Initializer expressions are still evaluated, method calls and side effects still occur, and exceptions are still thrown if an expression fails. The difference is that the program has no name to read that value.
 
-Ví dụ, lời gọi `queue.remove()` vẫn lấy và loại bỏ phần tử khỏi hàng đợi khi viết `Order _ = queue.remove();`. `_` không làm cho lời gọi bị bỏ qua và cũng không tự xử lý ngoại lệ do `remove()` có thể ném.
+For example, calling `queue.remove()` still retrieves and removes the element from the queue when writing `Order _ = queue.remove();`. `_` does not cause the call to be skipped and does not automatically handle exceptions that `remove()` may throw.
 
-## 2. Những vị trí có thể khai báo biến không tên
+## 2. Positions Where Unnamed Variables Can Be Declared
 
-Java 22 cho phép `_` trong một số ngữ cảnh khai báo cụ thể. Bảng dưới đây tóm tắt các vị trí thường gặp.
+Java 22 allows `_` in several specific declaration contexts. The table below summarizes common positions.
 
-| Vị trí | Ví dụ | Ý nghĩa |
+| Position | Example | Meaning |
 |---|---|---|
-| Biến cục bộ trong block | `int _ = validateAndGetVersion(config);` | Đánh giá biểu thức nhưng không giữ tên để dùng kết quả. |
-| Phần khởi tạo của `for` cơ bản | `for (int i = 0, _ = startTimer(); i < limit; i++)` | Chạy biểu thức khởi tạo một lần, bỏ qua giá trị trả về. |
-| Enhanced `for` | `for (Order _ : orders)` | Duyệt các phần tử nhưng không đọc phần tử hiện tại. |
-| Tài nguyên của try-with-resources | `try (FileLock _ = channel.lock())` | Chỉ cần vòng đời của tài nguyên để tự động đóng hoặc giải phóng. |
-| Tham số `catch` | `catch (FileAlreadyExistsException _)` | Xử lý loại ngoại lệ đã biết mà không cần đọc đối tượng ngoại lệ. |
-| Tham số lambda | `(sku, _) -> refreshCatalogEntry(sku)` | Lambda chỉ cần một trong các đối số. |
+| Local variable in a block | `int _ = validateAndGetVersion(config);` | Evaluates the expression without keeping a name to use the result. |
+| Initialization section of a basic `for` | `for (int i = 0, _ = startTimer(); i < limit; i++)` | Runs the initialization expression once, ignoring the return value. |
+| Enhanced `for` | `for (Order _ : orders)` | Iterates over elements without reading the current element. |
+| Resource of try-with-resources | `try (FileLock _ = channel.lock())` | Only needs the resource lifecycle for automatic closing or release. |
+| `catch` parameter | `catch (FileAlreadyExistsException _)` | Handles a known exception type without reading the exception object. |
+| Lambda parameter | `(sku, _) -> refreshCatalogEntry(sku)` | The lambda only needs one of the arguments. |
 
-### Biến cục bộ và `var`
+### Local Variables and `var`
 
-Biến không tên trong một khai báo cục bộ phải có biểu thức khởi tạo:
+An unnamed variable in a local declaration must have an initializer expression:
 
 ```java
-int _ = validateAndGetVersion(config); // Hợp lệ
-var _ = loadAndValidate(config);        // Hợp lệ
+int _ = validateAndGetVersion(config); // Valid
+var _ = loadAndValidate(config);        // Valid
 
-// int _; // Lỗi: biến không tên trong block cần initializer.
+// int _; // Error: unnamed variable in a block requires an initializer.
 ```
 
-Khi dùng `var`, khai báo vẫn phải tuân thủ quy tắc suy luận kiểu: cần initializer và chỉ có một declarator. Không thể khai báo nhiều biến bằng `var` trong cùng một câu lệnh như `var first = ..., second = ...`.
+When using `var`, the declaration must still follow type inference rules: it requires an initializer and only one declarator. You cannot declare multiple variables with `var` in the same statement such as `var first = ..., second = ...`.
 
-Không nên tạo một biến không tên chỉ để thay thế một lời gọi phương thức vốn có thể đứng độc lập thành expression statement. Chẳng hạn, nếu chỉ cần gọi `refreshCache()`, hãy viết `refreshCache();`. Dùng `_` khi cấu trúc khai báo thực sự cần một biến hoặc khi cách viết đó giúp diễn đạt rõ rằng giá trị trả về được cố ý bỏ qua.
+Do not create an unnamed variable just to replace a method call that can stand alone as an expression statement. For instance, if you only need to call `refreshCache()`, write `refreshCache();`. Use `_` when the declaration construct genuinely requires a variable or when that style clearly conveys that the return value is intentionally discarded.
 
 ### Enhanced `for`
 
-Đây là trường hợp dễ áp dụng nhất khi vòng lặp chỉ quan tâm đến số lần duyệt hoặc tác dụng phụ của mỗi lượt:
+This is the easiest case to apply when a loop only cares about the iteration count or each iteration's side effect:
 
 ```java
 static int countOrders(List<Order> orders) {
@@ -79,11 +79,11 @@ static int countOrders(List<Order> orders) {
 }
 ```
 
-Mỗi phần tử vẫn được lấy từ `Iterable` hoặc mảng và gán vào biến không tên ở lượt tương ứng. Nếu thân vòng lặp cần đọc `order.id()`, `order.amount()` hoặc bất kỳ thuộc tính nào của phần tử, hãy dùng một tên có ý nghĩa thay cho `_`.
+Each element is still retrieved from the `Iterable` or array and assigned to the unnamed variable on the corresponding iteration. If the loop body needs to read `order.id()`, `order.amount()`, or any property of the element, use a meaningful name instead of `_`.
 
-### Tài nguyên try-with-resources
+### Try-with-Resources Resources
 
-Một số tài nguyên chỉ cần tồn tại trong một phạm vi để `close()` được gọi tự động. Ví dụ, `FileLock` được giải phóng khi khối `try` kết thúc:
+Some resources only need to exist within a scope so that `close()` is called automatically. For example, `FileLock` is released when the `try` block exits:
 
 ```java
 try (FileLock _ = channel.lock()) {
@@ -91,13 +91,13 @@ try (FileLock _ = channel.lock()) {
 }
 ```
 
-Không cần đặt tên cho đối tượng khóa nếu thân khối chỉ cần bảo đảm khóa được giữ trong thời gian ghi index. Tài nguyên vẫn được khởi tạo và đóng theo quy tắc try-with-resources; nếu việc lấy khóa hoặc đóng tài nguyên phát sinh lỗi, quy tắc xử lý ngoại lệ của Java vẫn được áp dụng.
+There is no need to name the lock object if the block body only needs to ensure the lock is held while writing the index. The resource is still initialized and closed per try-with-resources rules; if acquiring the lock or closing the resource produces an error, Java's exception handling rules still apply.
 
-Một khai báo tài nguyên không tên vẫn phải có initializer và kiểu của tài nguyên phải triển khai `AutoCloseable`. Một resource specification có thể chứa nhiều tài nguyên không tên nếu mỗi tài nguyên có khai báo riêng.
+An unnamed resource declaration must still have an initializer and the resource's type must implement `AutoCloseable`. A resource specification can contain multiple unnamed resources if each resource has its own declaration.
 
-### Tham số lambda
+### Lambda Parameters
 
-Khi lambda nhận nhiều đối số nhưng chỉ sử dụng một số đối số, `_` làm rõ phần nào được bỏ qua:
+When a lambda receives multiple arguments yet uses only some of them, `_` clarifies which part is ignored:
 
 ```java
 Map<String, BigDecimal> priceBySku = loadPrices();
@@ -105,13 +105,13 @@ Map<String, BigDecimal> priceBySku = loadPrices();
 priceBySku.forEach((sku, _) -> refreshCatalogEntry(sku));
 ```
 
-`Map.forEach` truyền cả key và value cho lambda. Đoạn mã chỉ dùng `sku`, vì vậy tham số thứ hai không cần tên. Các tham số trong ví dụ đều dùng kiểu suy luận; không trộn cú pháp khai báo kiểu tường minh với kiểu suy luận trong cùng danh sách tham số.
+`Map.forEach` passes both key and value to the lambda. The code only uses `sku`, so the second parameter needs no name. All parameters in the example use inferred types; do not mix explicit type declarations and inferred types in the same parameter list.
 
-`_` chỉ được hỗ trợ cho tham số lambda, không phải tham số của phương thức hay constructor. Nếu cần bỏ qua tham số trong một method declaration, Java không cho viết `void process(String _)`; hãy giữ một tên có ý nghĩa hoặc thiết kế lại API nếu việc đó phù hợp.
+`_` is only supported for lambda parameters, not method or constructor parameters. If you need to ignore a parameter in a method declaration, Java does not allow writing `void process(String _)`; keep a meaningful name or redesign the API if appropriate.
 
-## 3. Dùng `_` trong `catch` mà vẫn xử lý lỗi đúng cách
+## 3. Using `_` in `catch` While Still Handling Errors Properly
 
-Tham số `catch` không tên hữu ích khi loại ngoại lệ đã nói đủ thông tin để quyết định cách xử lý. Ví dụ, khi tạo file cấu hình mặc định, file đã tồn tại có thể là trạng thái bình thường: ứng dụng nên giữ cấu hình hiện có và chỉ tạo file khi chưa có.
+An unnamed `catch` parameter is useful when the exception type already conveys enough information to decide how to handle it. For example, when creating a default config file, an already existing file may be a normal state: the application should keep the existing configuration and only create the file when missing.
 
 ```java
 import java.io.IOException;
@@ -131,17 +131,17 @@ class ConfigFiles {
                     StandardOpenOption.CREATE_NEW,
                     StandardOpenOption.WRITE);
         } catch (FileAlreadyExistsException _) {
-            // File đã tồn tại: giữ nguyên cấu hình hiện có.
+            // File already exists: keep the existing configuration.
         }
     }
 }
 ```
 
-`CREATE_NEW` yêu cầu tạo file mới và báo `FileAlreadyExistsException` nếu đường dẫn đã tồn tại. Ứng dụng xử lý riêng tình huống đã biết này bằng cách giữ file hiện tại. Những lỗi `IOException` khác vẫn truyền lên caller vì phương thức khai báo `throws IOException`.
+`CREATE_NEW` requests creating a new file and reports `FileAlreadyExistsException` if the path already exists. The application handles this known situation specifically by preserving the current file. Other `IOException` errors still propagate to the caller because the method declares `throws IOException`.
 
-Đây là điểm quan trọng khi refactor: `_` chỉ bỏ tên của đối tượng ngoại lệ, không bỏ nhánh xử lý. Thân `catch` vẫn phải thể hiện hành vi đúng với nghiệp vụ. Trong ví dụ trên, hành vi là giữ cấu hình hiện có; trong trường hợp khác, hành vi có thể là trả về giá trị dự phòng, thử lại theo chính sách hoặc chuyển sang một luồng xử lý khác.
+This is an important point when refactoring: `_` only omits the name of the exception object, not the handling branch. The `catch` body must still reflect the correct business behavior. In the example above, that behavior is keeping the existing configuration; in other cases, the behavior might be returning a fallback value, retrying per policy, or switching to an alternate flow.
 
-Nếu cần ghi log, giữ nguyên nguyên nhân, phân biệt mã lỗi hoặc đưa ngoại lệ vào thông báo cho người dùng, hãy tiếp tục dùng một tên:
+If you need to log, preserve the cause, distinguish error codes, or include the exception in user messages, continue using a name:
 
 ```java
 catch (IOException ex) {
@@ -150,11 +150,11 @@ catch (IOException ex) {
 }
 ```
 
-Không đổi `catch (Exception ex)` thành `catch (Exception _)` chỉ để làm mất cảnh báo biến không dùng. Bắt một loại ngoại lệ quá rộng rồi bỏ qua có thể che giấu lỗi quyền truy cập, lỗi thiết bị lưu trữ hoặc lỗi lập trình. Chỉ dùng tham số không tên khi loại ngoại lệ đã được chọn có chủ đích và hành động xử lý không cần nội dung của đối tượng ngoại lệ.
+Do not change `catch (Exception ex)` to `catch (Exception _)` solely to silence an unused variable warning. Catching an overly broad exception type and ignoring it can hide permission errors, storage device errors, or programming bugs. Only use an unnamed parameter when the exception type has been chosen intentionally and the handling action does not need the exception object's contents.
 
-## 4. Mẫu không tên trong record pattern
+## 4. Unnamed Patterns in Record Patterns
 
-Mẫu không tên xuất hiện trong danh sách thành phần của một record pattern. Nó khớp với thành phần tương ứng nhưng không tạo biến để chương trình sử dụng.
+An unnamed pattern appears in the component list of a record pattern. It matches the corresponding component without creating a variable for the program to use.
 
 ```java
 record Point(double x, double y) {}
@@ -169,9 +169,9 @@ static double distanceFromOrigin(Object value) {
 }
 ```
 
-Logic chỉ cần `point` để tính khoảng cách. Thành phần `color` vẫn thuộc record và vẫn được xét trong quá trình khớp record pattern, nhưng không cần khai báo một biến như `Color color` nếu giá trị đó không được sử dụng.
+The logic only needs `point` to calculate the distance. The `color` component still belongs to the record and is still considered during record pattern matching, yet there is no need to declare a variable like `Color color` if that value is unused.
 
-Có hai cách viết khi cần bỏ tên biến nhưng vẫn muốn nêu rõ kiểu của thành phần:
+There is another way to write it when you want to omit the variable name while still specifying the component's type:
 
 ```java
 if (value instanceof ColoredPoint(Point point, Color _)) {
@@ -179,15 +179,15 @@ if (value instanceof ColoredPoint(Point point, Color _)) {
 }
 ```
 
-`Color _` vẫn là một type pattern: nó giữ điều kiện kiểm tra kiểu `Color` nhưng không cung cấp tên để đọc giá trị. Trong khi đó, dấu `_` đứng riêng trong danh sách thành phần là unnamed pattern, khớp với thành phần tương ứng mà không nêu kiểu hay tên.
+`Color _` is still a type pattern: it preserves the `Color` type check without providing a name to read the value. Meanwhile, a standalone `_` in the component list is an unnamed pattern, matching the corresponding component without specifying a type or name.
 
-Mẫu không tên chỉ được dùng làm thành phần của record pattern. Viết `value instanceof _` là không hợp lệ vì `_` không phải mẫu cấp cao nhất. Nếu muốn kiểm tra một giá trị thuộc một kiểu mà không cần giữ biến, dùng type pattern như `value instanceof String _` hoặc dùng phép kiểm tra kiểu thông thường khi không cần pattern matching.
+An unnamed pattern can only be used as a component of a record pattern. Writing `value instanceof _` is invalid because `_` is not a top-level pattern. If you want to check that a value belongs to a type without keeping a variable, use a type pattern such as `value instanceof String _` or use a regular type check when pattern matching is unnecessary.
 
-Một chi tiết cần nhớ: record pattern vẫn lấy các thành phần thông qua accessor tương ứng của record. `_` bỏ việc ràng buộc giá trị vào biến, chứ không bảo đảm accessor của thành phần đó không được gọi. Nếu accessor được tùy biến và ném ngoại lệ, quá trình khớp mẫu có thể thất bại bằng `MatchException`. Record accessor nên có hành vi đơn giản, ổn định và tránh tác dụng phụ.
+One detail to remember: a record pattern still retrieves components through the record's corresponding accessors. `_` omits binding the value to a variable, rather than guaranteeing that the component's accessor will not be invoked. If an accessor is customized and throws an exception, pattern matching can fail with `MatchException`. Record accessors should have simple, stable behavior and avoid side effects.
 
-## 5. Kết hợp mẫu không tên với `switch`
+## 5. Combining Unnamed Patterns with `switch`
 
-Pattern matching for `switch` và record patterns đã trở thành tính năng chính thức trước Java 22. JEP 456 bổ sung khả năng bỏ tên biến trong các pattern này.
+Pattern matching for `switch` and record patterns became official features prior to Java 22. JEP 456 adds the ability to omit variable names in these patterns.
 
 ```java
 sealed interface Employee permits Salaried, Freelancer, Intern {}
@@ -204,9 +204,9 @@ static String describe(Employee employee) {
 }
 ```
 
-Hai nhánh `Freelancer` và `Intern` không cần đọc thành phần nào, vì vậy mỗi type pattern dùng `_`. Java cho phép gộp nhiều pattern vào cùng một nhãn `case` khi chúng không khai báo pattern variable. Điều này hữu ích khi nhiều loại dữ liệu có cùng hành vi xử lý.
+The `Freelancer` and `Intern` branches do not need to read any components, so each type pattern uses `_`. Java allows combining multiple patterns into the same `case` label when they do not declare named pattern variables. This is useful when multiple data types share the same handling behavior.
 
-Với record pattern, có thể lấy đúng thành phần cần dùng và bỏ các thành phần còn lại:
+With record patterns, you can extract the exact components needed and discard the remaining components:
 
 ```java
 record Order(String id, Customer customer, BigDecimal total) {}
@@ -221,42 +221,42 @@ static String orderLabel(Object value) {
 }
 ```
 
-Ở đây, chương trình chỉ lấy `id`; `customer` và `total` không cần biến. `case null` được viết rõ vì `switch` trên một giá trị `null` sẽ ném `NullPointerException` nếu không có nhãn xử lý `null`.
+Here, the program only extracts `id`; `customer` and `total` need no variables. `case null` is written explicitly because `switch` on a `null` value throws `NullPointerException` if there is no label handling `null`.
 
-Phân biệt hai hình thức sau:
+Distinguish the two forms below:
 
 ```java
-case String _       -> "A string"; // Type pattern: kiểm tra kiểu String.
-case Order(String id, _, _) -> id;  // Record pattern: bỏ qua hai thành phần.
+case String _       -> "A string"; // Type pattern: checks type String.
+case Order(String id, _, _) -> id;  // Record pattern: ignores two components.
 ```
 
-`String _` là type pattern có pattern variable không tên. Hai dấu `_` trong `Order(...)` là unnamed patterns dành cho các thành phần record. Cả hai đều không cung cấp giá trị để tham chiếu trong thân nhánh `case`.
+`String _` is a type pattern with an unnamed pattern variable. The two `_` tokens in `Order(...)` are unnamed patterns for the record components. Neither provides a value to reference in the `case` branch body.
 
-## 6. Cách refactor an toàn
+## 6. How to Refactor Safely
 
-Khi gặp biến có tên `ignored`, `unused`, `unusedValue` hoặc tên tương tự, hãy kiểm tra vì sao nó được khai báo trước khi thay bằng `_`.
+When encountering variables named `ignored`, `unused`, `unusedValue`, or similar names, check why they were declared before replacing them with `_`.
 
-1. **Xác định mục đích của khai báo.** Nếu biến chỉ tồn tại vì cú pháp cần một binding, hoặc giá trị trả về được cố ý bỏ qua, `_` có thể thể hiện ý định rõ hơn.
-2. **Giữ nguyên biểu thức khởi tạo.** Không xóa lời gọi phương thức, phép lấy phần tử hoặc thao tác mở tài nguyên chỉ vì biến không được sử dụng. Các biểu thức đó có thể có tác dụng phụ hoặc ném ngoại lệ.
-3. **Giữ nguyên điều kiện khớp mẫu.** Với `Color _`, điều kiện kiểm tra kiểu `Color` vẫn còn. Với `_` trong record component list, thành phần được chấp nhận mà không cần nêu kiểu hay tên.
-4. **Giữ hành vi của `catch`.** Chỉ bỏ tên ngoại lệ khi thân `catch` không cần thông tin của nó. Không biến một nhánh xử lý có log, phân loại lỗi hoặc rethrow thành một nhánh rỗng.
-5. **Đọc lại toàn bộ biểu thức xung quanh.** Nếu giá trị thật sự cần cho logic, giữ một tên mô tả. Nếu chỉ cần kiểm tra kiểu, dùng type pattern không tên. Nếu không cần ràng buộc thành phần record, dùng unnamed pattern.
+1. **Identify the declaration's purpose.** If the variable only exists because syntax requires a binding, or the return value is intentionally discarded, `_` can express intent more clearly.
+2. **Preserve the initializer expression.** Do not delete method calls, element extractions, or resource-opening operations simply because the variable is unused. Those expressions may have side effects or throw exceptions.
+3. **Preserve pattern matching conditions.** With `Color _`, the `Color` type check remains. With `_` in a record component list, the component is accepted without specifying a type or name.
+4. **Preserve `catch` behavior.** Only drop the exception name when the `catch` body does not need its information. Do not turn a handling branch that logs, classifies errors, or rethrows into an empty branch.
+5. **Re-read the surrounding expression.** If the value is genuinely needed for logic, keep a descriptive name. If only a type check is needed, use an unnamed type pattern. If no record component binding is needed, use an unnamed pattern.
 
-Ví dụ, thay đổi sau là tương đương về mục đích nếu biến `ignored` thực sự không được đọc:
+For example, the following change is equivalent in intent if the `ignored` variable is genuinely unread:
 
 ```java
-// Trước
+// Before
 for (Order ignored : orders) {
     processed++;
 }
 
-// Sau
+// After
 for (Order _ : orders) {
     processed++;
 }
 ```
 
-Ngược lại, không được đổi đoạn mã sau nếu logic cần `ex` để ghi log:
+Conversely, you must not change the following snippet if the logic needs `ex` for logging:
 
 ```java
 catch (IOException ex) {
@@ -265,30 +265,30 @@ catch (IOException ex) {
 }
 ```
 
-Ở đây, biến có tên là cần thiết để truyền đối tượng ngoại lệ vào logger và ném lại đúng đối tượng. Thay bằng `_` sẽ làm mất khả năng truy cập đó và khiến mã không biên dịch.
+Here, the named variable is required to pass the exception object to the logger and rethrow that exact object. Replacing it with `_` removes that access and causes the code not to compile.
 
-## 7. Những giới hạn và lỗi thường gặp
+## 7. Limitations and Common Mistakes
 
-| Trường hợp | Kết quả |
+| Case | Result |
 |---|---|
-| Đọc `_` như một biểu thức, ví dụ `System.out.println(_)` | Không hợp lệ: `_` không phải tên biến có thể tham chiếu. |
-| Khai báo `int _;` trong block | Không hợp lệ: biến cục bộ không tên cần initializer. |
-| Dùng `_` làm tên field, record component hoặc tham số method/constructor | Không hợp lệ: các vị trí này không nằm trong danh sách được hỗ trợ. |
-| Viết `value instanceof _` hoặc `case _ ->` | Không hợp lệ như một pattern cấp cao nhất. Dùng type pattern có kiểu hoặc `default` tùy mục đích. |
-| Dùng `catch (Exception _)` rồi bỏ qua mọi lỗi | Có thể che giấu lỗi nghiêm trọng; hãy bắt loại ngoại lệ cụ thể và xử lý theo nghiệp vụ. |
-| Dùng `_` cho giá trị cần log, trả về hoặc dùng ở bước tiếp theo | Không phù hợp: hãy giữ tên mô tả. |
+| Reading `_` as an expression, e.g. `System.out.println(_)` | Invalid: `_` is not a referenceable variable name. |
+| Declaring `int _;` in a block | Invalid: unnamed local variables require an initializer. |
+| Using `_` as a field name, record component, or method/constructor parameter | Invalid: these positions are not in the supported list. |
+| Writing `value instanceof _` or `case _ ->` | Invalid as a top-level pattern. Use a typed pattern or `default` depending on intent. |
+| Using `catch (Exception _)` and ignoring all errors | Can hide serious errors; catch a specific exception type and handle per business logic. |
+| Using `_` for a value that needs to be logged, returned, or used in the next step | Inappropriate: keep a descriptive name. |
 
-Ký tự `_` đã là keyword từ Java 9 nên không thể dùng như tên biến thông thường. Java 22 mở ra các vị trí khai báo đặc biệt cho unnamed variables và unnamed patterns; nó không biến `_` thành identifier có thể đọc hoặc ghi như một biến bình thường.
+The `_` character has been a keyword since Java 9 and therefore cannot be used as an ordinary variable name. Java 22 opens up special declaration positions for unnamed variables and unnamed patterns; it does not turn `_` into an identifier that can be read or written like an ordinary variable.
 
-Không cần bật preview để dùng JEP 456. Tuy nhiên, cần phân biệt tính năng này với primitive type patterns như `case int _`: primitive types trong `instanceof` và `switch` là một hướng phát triển riêng, được đưa vào dưới dạng preview từ Java 23 và vẫn ở trạng thái preview trong Java 27. Các ví dụ của bài dùng cú pháp ổn định có trong Java 22.
+No preview flag is needed to use JEP 456. However, distinguish this feature from primitive type patterns such as `case int _`: primitive types in `instanceof` and `switch` are a separate evolution introduced as a preview feature in Java 23 and still in preview status in Java 27. The examples in this article use stable syntax available in Java 22.
 
-## 8. Kết luận
+## 8. Conclusion
 
-`_` là cách thể hiện có chủ đích rằng một binding hoặc một thành phần dữ liệu không cần tên để dùng về sau. Biến không tên phù hợp với local variable, enhanced `for`, try-with-resources, `catch` và tham số lambda. Mẫu không tên giúp record pattern và pattern matching trong `switch` chỉ tập trung vào các thành phần có ý nghĩa với logic.
+`_` is an intentional way to indicate that a binding or a data component does not need a name for later use. Unnamed variables suit local variables, enhanced `for`, try-with-resources, `catch`, and lambda parameters. Unnamed patterns help record patterns and pattern matching in `switch` focus solely on components meaningful to the logic.
 
-Khi refactor, hãy giữ nguyên việc đánh giá biểu thức, điều kiện khớp mẫu và hành vi xử lý ngoại lệ. Dùng `_` khi giá trị thực sự không cần được tham chiếu; giữ tên khi cần log, phân tích lỗi hoặc sử dụng dữ liệu. JEP 456 là tính năng chính thức từ Java 22 và vẫn là cú pháp Java hiện hành.
+When refactoring, preserve expression evaluation, pattern matching conditions, and exception handling behavior. Use `_` when the value genuinely does not need to be referenced; keep a name when logging, analyzing errors, or using the data is required. JEP 456 has been an official feature since Java 22 and remains current Java syntax.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 456: Unnamed Variables & Patterns](https://openjdk.org/jeps/456)
 - [Oracle Java SE 22: Unnamed Variables and Patterns](https://docs.oracle.com/en/java/javase/22/language/unnamed-variables-and-patterns.html)

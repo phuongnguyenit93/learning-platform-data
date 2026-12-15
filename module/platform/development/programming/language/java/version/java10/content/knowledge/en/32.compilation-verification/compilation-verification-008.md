@@ -1,10 +1,10 @@
-# Đánh giá thời gian sống tham chiếu trong for-each theo phạm vi sử dụng
+# Evaluating Reference Lifetime in For-Each Loops by Usage Scope
 
-*Chủ đề Java 10 — Biên dịch và kiểm chứng. Bài Knowledge tập trung vào biến phần tử trong vòng lặp **enhanced `for` / for-each**, đặc biệt cú pháp `for (var element : source)` được Java 10 hỗ trợ qua JEP 286. Mục tiêu là phân biệt **phạm vi tên biến trong mã nguồn (lexical scope)**, **thời gian còn cần giá trị tham chiếu để tính toán (liveness)**, **khả năng truy cập đối tượng bằng chuỗi tham chiếu mạnh (strong reachability)** và **thời điểm GC có thể thu hồi**. Các chương trình chính được biên dịch bằng Java 17 và kiểm thử trên HotSpot JDK 24; cơ chế còn áp dụng ở JDK hiện đại.*
+*Topic: Java 10 — Compilation and Verification. This Knowledge lesson focuses on the element variable in an **enhanced `for` / for-each** loop, especially the `for (var element : source)` syntax supported since Java 10 via JEP 286. The goal is to distinguish **source-code variable lexical scope**, **how long a reference value is still needed for computation (liveness)**, **reachability of an object via strong reference chains (strong reachability)**, and **when the GC can reclaim it**. Primary programs are compiled with Java 17 and tested on HotSpot JDK 24; these mechanisms remain applicable in modern JDKs.*
 
-## 1. Câu trả lời cốt lõi
+## 1. The Core Answer
 
-Đoạn mã:
+The code:
 
 ~~~java
 for (var item : items) {
@@ -12,22 +12,22 @@ for (var item : items) {
 }
 ~~~
 
-có một biến cục bộ `item` được **khai báo trong phần đầu vòng for-each**. Theo Java Language Specification (JLS `6.3 và `14.14.2), phạm vi của tên `item` là **statement thân vòng lặp**. Mỗi lượt duyệt gán cho biến phần tử của lượt ấy. Tên `item` **không còn dùng được sau vòng lặp**.
+has a local variable `item` **declared in the enhanced for header**. According to the Java Language Specification (JLS §6.3 and §14.14.2), the scope of the name `item` is the **loop body statement**. Each iteration assigns the current element to that variable. The name `item` **cannot be used after the loop**.
 
-Nhưng có bốn khẳng định rất khác nhau:
+However, four very different claims must be kept apart:
 
-1. **Tên biến hết scope:** không thể viết `System.out.println(item)` ở ngoài vòng lặp vì không còn định danh hợp lệ ở vị trí đó.
-2. **Giá trị biến không còn được cần đến:** JVM/JIT có thể xác định một tham chiếu không cần cho việc tính toán tiếp theo ngay cả **trước khi kết thúc scope**.
-3. **Đối tượng không còn strong references:** điều này phụ thuộc mọi đường tham chiếu từ các GC roots, không chỉ một biến `item`.
-4. **Đối tượng đã được GC thu hồi:** không được suy ngay từ ba câu trên; thời điểm và quyết định thu gom thuộc JVM/GC.
+1. **Variable name leaves scope:** you cannot write `System.out.println(item)` outside the loop because the identifier is no longer valid there.
+2. **Variable value is no longer needed:** the JVM/JIT can determine a reference is no longer needed for subsequent computation even **before scope ends**.
+3. **Object has no remaining strong references:** this depends on every reference path from GC roots, not just the single `item` variable.
+4. **Object has already been reclaimed by GC:** this cannot be deduced directly from the previous three points; reclamation timing and decisions belong to the JVM/GC.
 
-**Nguyên tắc đúng:** scope của biến lặp là một đặc tính **biên dịch và khả năng truy cập theo tên**, **không** là bảo đảm “đối tượng sống đến hết dấu `}`” hoặc “GC thu hồi ngay khi sang vòng tiếp theo”.
+**Accurate rule:** loop-variable scope is a **compile-time and identifier-accessibility property**, **not** a guarantee that "the object stays alive until the closing `}`" or "GC reclaims it immediately on the next iteration."
 
-Đặc biệt, nếu `items` là `List<Item>` hoặc mảng `Item[]` đang giữ các phần tử bằng tham chiếu mạnh, thì đối tượng vẫn có thể được truy cập qua cấu trúc chứa **dù biến `item` đã hết scope**.
+In particular, if `items` is a `List<Item>` or an `Item[]` array still holding elements via strong references, the objects remain reachable through that container **even after `item` has left scope**.
 
-## 2. Liên hệ Java 10: `var` trong enhanced for
+## 2. Java 10 Connection: `var` in Enhanced For
 
-JEP 286 của Java 10 cho phép suy luận kiểu biến cục bộ và biến phần tử trong enhanced for:
+Java 10's JEP 286 allows type inference for local variables and enhanced-for element variables:
 
 ~~~java
 List<String> names = List.of("Lan", "Minh");
@@ -36,9 +36,9 @@ for (var name : names) {
 }
 ~~~
 
-Compiler biết kiểu của `names` là `List<String>`, vì vậy kiểu biên dịch của `name` là `String`. Chữ `var` không tạo kiểu động và cũng không tạo tham chiếu yếu.
+The compiler knows `names` has type `List<String>`, so the compile-time type of `name` is `String`. The `var` token creates neither dynamic typing nor weak references.
 
-Đây tương đương về **kiểu biến** với:
+This is equivalent in **variable type** to:
 
 ~~~java
 for (String name : names) {
@@ -46,31 +46,31 @@ for (String name : names) {
 }
 ~~~
 
-`var` chỉ giúp lược bớt phần khai báo kiểu khi ngữ cảnh đủ rõ. Nó **không** sửa vòng đời đối tượng, chính sách GC, cách giữ tham chiếu của collection hay phạm vi hợp lệ của tên biến.
+`var` merely omits the explicit type declaration when context makes it clear. It **does not** alter object lifetime, GC policy, how a collection holds references, or identifier scope.
 
-### 2.1. `var` là suy luận kiểu tại biên dịch
+### 2.1. `var` Is Compile-Time Type Inference
 
-| Biểu thức sau dấu `:` | Kiểu biến suy luận thông thường | Hệ quả |
+| Expression After `:` | Typical Inferred Variable Type | Consequence |
 | --- | --- | --- |
-| `List<String>` | `String` | Có thể gọi `String` methods |
-| `List<Person>` | `Person` | Có thể truy cập API `Person` |
-| `Iterable<? extends Number>` | Một kiểu thích hợp dựa trên phần tử và wildcard | Dùng an toàn như `Number` trong code minh họa |
-| `List<?>` | Kiểu suy luận với upper bound thích hợp | Chỉ các thao tác cho phép trên kiểu đó |
-| Raw `Iterable` | Thông thường là `Object` | Có thể cần kiểm tra/cast |
-| `int[]` | `int` | Là biến primitive, **không có object reference** |
-| `String[]` | `String` | Là biến tham chiếu tới phần tử mảng |
+| `List<String>` | `String` | Can call `String` methods |
+| `List<Person>` | `Person` | Can access `Person` API |
+| `Iterable<? extends Number>` | Appropriate type based on element and wildcard | Safe to use as `Number` in illustrative code |
+| `List<?>` | Inferred type with appropriate upper bound | Only operations permitted on that type |
+| Raw `Iterable` | Typically `Object` | May require checks/casts |
+| `int[]` | `int` | Primitive variable, **no object reference** |
+| `String[]` | `String` | Reference variable pointing to array element |
 
-Đừng viết một bài giảng về “reference lifetime” rồi ngầm cho rằng `for (var n : intArray)` cũng là vòng đời tham chiếu. Với primitive array, giá trị phần tử được sao chép vào biến kiểu primitive và GC reachability của object không liên quan trực tiếp tới biến `n`.
+Never write a lesson on "reference lifetime" and implicitly treat `for (var n : intArray)` as a reference lifetime. With a primitive array, element values are copied into a primitive variable, and object GC reachability is not directly tied to `n`.
 
-### 2.2. `var` không cần initializer ở chính tên biến for-each
+### 2.2. `var` Takes No Initializer on the For-Each Variable Name
 
-Với local-variable statement thông thường:
+In an ordinary local-variable statement:
 
 ~~~java
 var label = "done";
 ~~~
 
-compiler suy luận kiểu từ initializer. Trong enhanced for:
+the compiler infers the type from the initializer. In an enhanced for loop:
 
 ~~~java
 for (var label : labels) {
@@ -78,11 +78,11 @@ for (var label : labels) {
 }
 ~~~
 
-kiểu được suy từ **kiểu phần tử của mảng/Iterable** ở vế phải dấu `:`. Không viết thêm `= ...` sau `label`: cú pháp for-each không cho initializer riêng ở variable declarator như for thông thường.
+the type is inferred from the **element type of the array/`Iterable`** on the right side of `:`. Do not write `= ...` after `label`: for-each syntax does not permit a separate initializer on the variable declarator like a traditional `for`.
 
-### 2.3. `final var` có được không?
+### 2.3. Is `final var` Allowed?
 
-Có. Ví dụ:
+Yes. Example:
 
 ~~~java
 for (final var person : people) {
@@ -90,30 +90,30 @@ for (final var person : people) {
 }
 ~~~
 
-`final` cấm **gán lại biến `person`** trong thân vòng lặp, nhưng nếu đối tượng `Person` mutable thì code có thể đổi trạng thái của nó. `final` **không biến tham chiếu mạnh thành yếu** và **không biến đối tượng thành immutable**.
+`final` forbids **reassigning `person`** inside the loop body, yet if the `Person` object is mutable, code can still mutate its state. `final` **does not turn a strong reference into a weak one** and **does not make the object immutable**.
 
-## 3. Scope của biến lặp: quy tắc JLS chính xác
+## 3. Loop Variable Scope: Exact JLS Rules
 
-JLS `6.3 quy định phạm vi của local variable khai báo ở header enhanced for là **contained Statement**. Trường hợp thân vòng lặp là block `{...}`, ta dùng biến bên trong block:
+JLS §6.3 specifies that the scope of a local variable declared in an enhanced-for header is the **contained Statement**. When the body is a block `{...}`, the variable is in scope inside that block:
 
 ~~~java
 for (var item : items) {
-    System.out.println(item); // hợp lệ
+    System.out.println(item); // valid
 }
 ~~~
 
-Nhưng đoạn sau **không biên dịch**:
+However, the following **does not compile**:
 
 ~~~java
 for (var item : items) {
     System.out.println(item);
 }
-System.out.println(item); // lỗi: item không còn trong scope
+System.out.println(item); // error: item is out of scope
 ~~~
 
-Đây là đoạn **cố ý sai để minh họa scope**, không phải chương trình chạy độc lập. Thông báo diagnostic của `javac` thường thuộc nhóm `cannot find symbol` nhưng có thể khác theo bối cảnh và release.
+This snippet is **intentionally invalid to illustrate scope**, not a standalone runnable program. `javac` diagnostics typically report `cannot find symbol`, though exact wording varies by context and release.
 
-### 3.1. Phân biệt với biến khai báo bên ngoài
+### 3.1. Distinguishing from Variables Declared Outside
 
 ~~~java
 String last = null;
@@ -123,41 +123,41 @@ for (var element : List.of("A", "B")) {
 System.out.println(last); // B
 ~~~
 
-`last` khai báo **ngoài** vòng lặp, có scope dài hơn và nhận tham chiếu đến phần tử cuối. Việc `element` không tồn tại sau vòng lặp **không khiến đối tượng cuối vô hình**: `last` vẫn giữ tham chiếu.
+`last` is declared **outside** the loop, has a wider scope, and receives a reference to the last element. The fact that `element` ceases to be in scope after the loop **does not make the last object vanish**: `last` still holds a reference.
 
-Nếu cần duy trì một kết quả sau for-each, hãy khai báo **biến kết quả có chủ đích** ngoài loop hoặc trả về từ method. Tránh chuyển tất cả biến phần tử ra ngoài loop chỉ vì muốn truy cập tên sau đó.
+If you need a result after a for-each loop, declare an **explicit result variable** outside the loop or return from the method. Avoid hoisting every element variable outside the loop merely to reuse its name afterward.
 
-### 3.2. Tên biến trong biểu thức nguồn
+### 3.2. Variable Name Inside the Source Expression
 
-Không thể sử dụng tên `element` vừa khai báo ở header để tự định nghĩa iterable ở bên phải:
+You cannot use the `element` name being declared in the header to refer to itself in the iterable expression on the right:
 
 ~~~java
 for (var element : element) {
-    // Không phải cách tham chiếu tới biến lặp đang khởi tạo.
+    // Not a way to reference the loop variable being initialized.
 }
 ~~~
 
-JLS đặt scope của biến ở **contained Statement**, không bao trùm **Expression** phía sau dấu `:`. Nếu ngữ cảnh bên ngoài có một biến cũng tên `element`, việc tìm tên trong expression được xử lý theo luật scope/shadowing của ngữ cảnh ấy; đừng viết dạng khó đọc này.
+The JLS defines the variable's scope as the **contained Statement**, excluding the **Expression** after `:`. If an outer scope happens to declare another variable named `element`, lookup inside the expression follows outer scope/shadowing rules; avoid writing such confusing code.
 
-### 3.3. Không thể khai báo lại cùng tên trong block thân
+### 3.3. Cannot Redeclare the Same Name in the Body Block
 
 ~~~java
 for (var item : items) {
-    var item = "another"; // lỗi biên dịch: trùng tên local variable
+    var item = "another"; // compile error: duplicate local variable name
 }
 ~~~
 
-Đây là đoạn **cố ý sai**. Hãy dùng tên khác, hoặc một block/method riêng có phạm vi độc lập phù hợp. Khả năng tái sử dụng tên `item` ở **vòng for-each khác sau vòng đầu** là chuyện khác, vì các scope không chồng lên nhau.
+This snippet is **intentionally invalid**. Use a different name, or a separate block/method with a non-overlapping scope. Reusing the name `item` in a **subsequent for-each loop after the first finishes** is a different case because their scopes do not overlap.
 
-### 3.4. `break`, `continue` và exception
+### 3.4. `break`, `continue`, and Exceptions
 
-Khi `break`, `return` hoặc exception làm rời vòng lặp, code không thể tiếp tục truy cập tên `item` ngoài scope. Điều đó vẫn **không** cam kết dọn tất cả objects ngay lúc rẽ nhánh: nguồn, iterator, các biến khác, closures và GC roots có thể còn giữ references.
+When `break`, `return`, or an exception exits the loop, code can no longer access `item` outside its scope. Even then, this **does not** guarantee all objects are cleaned up immediately upon exit: the source, iterator, other variables, closures, and GC roots may still hold references.
 
-## 4. Mỗi iteration nhận phần tử như thế nào?
+## 4. How Does Each Iteration Receive an Element?
 
-Theo JLS `14.14.2, enhanced for được định nghĩa qua phép dịch tương đương sang for cơ bản. Có hai trường hợp quan trọng:
+Per JLS §14.14.2, enhanced `for` is defined via translation to an equivalent basic `for` loop. There are two important cases:
 
-### 4.1. Với `Iterable<E>`: có iterator bên trong
+### 4.1. With `Iterable<E>`: An Iterator Under the Hood
 
 ~~~java
 List<Item> items = ...;
@@ -166,7 +166,7 @@ for (var item : items) {
 }
 ~~~
 
-Ở mức ý nghĩa, tương ứng với cấu trúc kiểu:
+Semantically, this corresponds to a structure like:
 
 ~~~java
 for (Iterator<Item> iterator = items.iterator();
@@ -176,17 +176,17 @@ for (Iterator<Item> iterator = items.iterator();
 }
 ~~~
 
-Đây là **minh họa phép dịch**. Tên `iterator` ở đoạn minh họa không nhất thiết xuất hiện trong source code thật; compiler có thể tạo biến ẩn và áp dụng ép kiểu/kiểm tra tương ứng theo JLS.
+This is an **illustrative translation**. The name `iterator` does not literally appear in source code; the compiler generates synthetic variables and applies appropriate casts/checks per the JLS.
 
-Các chi tiết quan trọng:
+Key details:
 
-1. Biểu thức `items` được **đánh giá một lần** để tạo iterator, không được đánh giá lại tùy tiện ở mỗi vòng.
-2. `iterator.hasNext()` và `iterator.next()` cung cấp các phần tử.
-3. Ở mỗi lượt, biến `item` nhận phần tử vừa lấy.
-4. Iterator hoặc collection backing nó **có thể giữ những references** mà chương trình vẫn cần.
-5. Biến `item` không được dùng sau loop, nhưng `items`/iterator/các nơi khác có thể giữ element objects.
+1. The expression `items` is **evaluated once** to obtain the iterator, not re-evaluated on every iteration.
+2. `iterator.hasNext()` and `iterator.next()` yield the elements.
+3. On each pass, `item` receives the newly retrieved element.
+4. The iterator or its backing collection **may retain references** the program still needs.
+5. `item` cannot be referenced after the loop, yet `items`/the iterator/other holders may retain the element objects.
 
-### 4.2. Với mảng: có chỉ số và mảng được lưu trong biến ẩn
+### 4.2. With Arrays: Index Variable and Hidden Array Variable
 
 ~~~java
 Item[] array = ...;
@@ -195,7 +195,7 @@ for (var item : array) {
 }
 ~~~
 
-Ở mức ý nghĩa tương ứng:
+Semantically corresponds to:
 
 ~~~java
 Item[] storedArray = array;
@@ -205,26 +205,26 @@ for (int i = 0; i < storedArray.length; i++) {
 }
 ~~~
 
-Nếu `array` là mảng object, mỗi `item` là **bản sao giá trị tham chiếu** ở ô mảng tương ứng (đều trỏ tới cùng object khi chưa đổi tham chiếu). Nếu `array` là mảng primitive, phần tử primitive được sao chép theo giá trị.
+If `array` is an object array, each `item` is a **copy of the reference value** in that array slot (pointing to the same object until reassigned). If `array` is a primitive array, the primitive element is copied by value.
 
-Phép dịch này giúp hiểu vì sao gán lại biến `item` **không** sửa slot mảng ban đầu.
+This translation explains why reassigning `item` **does not** modify the original array slot.
 
-### 4.3. Mảng và Iterable có cơ chế giữ phần tử khác nhau
+### 4.3. Arrays and `Iterable` Hold Elements Differently
 
-| Cấu trúc nguồn | Cách lấy phần tử | Tham chiếu còn ở đâu ngoài biến `item`? |
+| Source Structure | How Elements Are Fetched | Where References Remain Besides `item` |
 | --- | --- | --- |
-| `List<Item>` | `Iterator<Item>` | Danh sách backing, các alias/copy/snapshot, iterator tùy implementation |
-| `Set<Item>` | Iterator của Set | Tập và các references khác |
-| `Map<K,V>.entrySet()` | Iterator qua entries | Map/backing entries, keys/values |
-| `Item[]` | Mảng + index | Chính các slot mảng |
-| `int[]` | Mảng + index | Không có reference ở biến lặp primitive |
-| Custom `Iterable<Item>` | Iterator do implementation cung cấp | Phụ thuộc implementation của Iterator/Iterable |
+| `List<Item>` | `Iterator<Item>` | Backing list, aliases/copies/snapshots, iterator depending on implementation |
+| `Set<Item>` | Set's iterator | The set and other references |
+| `Map<K,V>.entrySet()` | Iterator over entries | Map/backing entries, keys/values |
+| `Item[]` | Array + index | The array slots themselves |
+| `int[]` | Array + index | No reference in the primitive loop variable |
+| Custom `Iterable<Item>` | Implementation-supplied iterator | Depends on `Iterator`/`Iterable` implementation |
 
-**Cần tránh suy luận quá mức:** việc có một iterator không có nghĩa mọi implementation luôn giữ toàn bộ collection bằng cùng một cấu trúc. Cần xem implementation thực. Nhưng loại bỏ biến `item` **không đủ** để chứng minh phần tử đã trở nên unreachable.
+**Avoid overgeneralizing:** having an iterator does not mean every implementation stores the entire collection in the same structure. Inspect the actual implementation. Still, eliminating `item` is **insufficient** to prove elements are unreachable.
 
-## 5. Gán lại reference và sửa đối tượng là hai thao tác khác nhau
+## 5. Reassigning a Reference vs. Mutating an Object Are Different Operations
 
-Xét:
+Consider:
 
 ~~~java
 class Item {
@@ -243,9 +243,9 @@ for (var item : items) {
 }
 ~~~
 
-Sau loop, phần tử thứ hai trong `items` **vẫn là object có `name="B"`**. Vì sao? Biến `item` chỉ giữ một giá trị tham chiếu cục bộ. Câu `item = new Item(...)` gán cho biến đó một tham chiếu **khác**, không thay slot trong List.
+After the loop, the second element in `items` **still has `name="B"`**. Why? `item` only holds a local reference value. `item = new Item(...)` assigns that variable a **different** reference without updating the slot in `List`.
 
-Trong code tương tự với mảng object:
+Similarly with an object array:
 
 ~~~java
 for (var item : array) {
@@ -253,9 +253,9 @@ for (var item : array) {
 }
 ~~~
 
-cũng không đổi tham chiếu chứa ở `array[i]`.
+this does not alter the reference stored at `array[i]`.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 for (var item : items) {
@@ -265,40 +265,40 @@ for (var item : items) {
 }
 ~~~
 
-làm thay đổi trạng thái của **object được List tham chiếu**, vì `item.name` ghi trực tiếp vào object cùng identity.
+mutates the state of **the object referenced by the `List`**, because `item.name` writes directly to the same object identity.
 
-### 5.1. Bảng dự đoán thay đổi
+### 5.1. Predicting Mutation Effects
 
-| Thao tác trong for-each | Có đổi phần tử trong collection? | Giải thích |
+| Operation Inside For-Each | Changes Element in Collection? | Explanation |
 | --- | --- | --- |
-| `item = new Item("X")` | **Không** | Chỉ gán lại local alias |
-| `item = null` | **Không** | Không xóa slot List/array |
-| `item.name = "X"` | **Có thể thấy** nếu object mutable | Cùng object được nhiều tham chiếu trỏ tới |
-| `item.setValue("X")` | **Có thể thấy** nếu method đổi object | Method có tác dụng trên instance |
-| `array[index] = new Item("X")` | **Có** | Ghi trực tiếp slot mảng khi có index hợp lệ |
-| `list.set(index, new Item("X"))` | **Có** | Dùng API List để thay element |
-| `list.removeIf(predicate)` | **Có** trên mutable collection phù hợp | Thay cấu trúc collection qua API |
-| `list.clear()` sau loop | **Có** | Xóa references do List lưu giữ, nhưng không xóa references khác |
+| `item = new Item("X")` | **No** | Rebinds only local alias |
+| `item = null` | **No** | Does not clear `List`/array slot |
+| `item.name = "X"` | **Visible** if object is mutable | Multiple references point to the same object |
+| `item.setValue("X")` | **Visible** if method mutates object | Method modifies the shared instance |
+| `array[index] = new Item("X")` | **Yes** | Writes directly to array slot when index is valid |
+| `list.set(index, new Item("X"))` | **Yes** | Uses `List` API to replace element |
+| `list.removeIf(predicate)` | **Yes** on suitable mutable collection | Alters collection structure via API |
+| `list.clear()` after loop | **Yes** | Clears references held by `List`, not other references |
 
-Trường hợp collection immutable/unmodifiable hoặc array read-only qua API khác phải đánh giá theo contract cụ thể. `List.copyOf` tạo danh sách **không cho sửa cấu trúc**, nhưng vẫn giữ references đến các object (shallow copy), không deep clone objects.
+Immutable/unmodifiable collections or read-only array views must be evaluated against their specific contracts. `List.copyOf` produces a **structurally unmodifiable** list while still holding references to the same objects (shallow copy), not deep-cloning them.
 
-### 5.2. Đánh giá vòng đời sau một phép gán lại
+### 5.2. Evaluating Lifetime After Reassignment
 
-Nếu `item = null` trong thân loop, có thể làm giá trị mà **local alias** đang giữ không còn trỏ object đó. Nhưng object có thể vẫn được List, array, iterator, callback hoặc field giữ. **Không thể dùng `item=null` như bảo đảm thu hồi object hay cắt memory leak.**
+Setting `item = null` inside the loop body clears what the **local alias** points to. However, the object may still be held by the `List`, array, iterator, callback, or field. **You cannot rely on `item = null` as a guarantee of object reclamation or memory-leak prevention.**
 
-## 6. Ba thuật ngữ cần luôn phân biệt
+## 6. Three Terms That Must Always Be Distinguished
 
-### 6.1. Lexical scope — phạm vi của tên
+### 6.1. Lexical Scope — Scope of the Name
 
-JLS `6.3 trả lời: “Ở vị trí nào trong source code, tên `item` có thể được dùng để tham chiếu tới local variable?”. Với for-each, là **contained Statement**.
+JLS §6.3 answers: "Where in source code may the name `item` be used to refer to this local variable?" For enhanced `for`, that is the **contained Statement**.
 
-Đây là quy tắc **biên dịch**, được kiểm tra ngay cả khi chương trình chưa chạy.
+This is a **compile-time** rule, enforced even before the program runs.
 
-### 6.2. Liveness — giá trị còn cần cho phần tính toán tiếp theo?
+### 6.2. Liveness — Is the Value Needed for Subsequent Computation?
 
-Một compiler/JIT có thể biết rằng một local reference đã có **last use**, dù source scope vẫn tiếp tục. Liveness của giá trị và hình thái bytecode local slot/JIT register có thể khác cách người đọc tưởng tượng từ dấu `{ }`.
+A compiler/JIT can determine a local reference has reached its **last use**, even while source scope continues. Value liveness and bytecode local-slot or JIT-register usage can differ from what a reader imagines from `{ }` braces.
 
-Ví dụ:
+Example:
 
 ~~~java
 for (var item : items) {
@@ -307,15 +307,15 @@ for (var item : items) {
 }
 ~~~
 
-Nếu `expensiveCalculationThatDoesNotUse` thực sự không cần tham chiếu `item`, VM được phép tối ưu theo ngữ nghĩa Java. **Không nên tự động suy item được giữ mạnh đến hết method chỉ vì tên vẫn hợp lệ về mặt scope**.
+If `expensiveCalculationThatDoesNotUse` genuinely does not need the `item` reference, the VM may optimize within Java semantics. **Do not assume `item` is strongly retained until the end of the method merely because the name remains lexically in scope.**
 
-Ngược lại, liveness của biến `items`, iterator, array hoặc các captures có thể kéo dài hơn phần thân một iteration.
+Conversely, the liveness of `items`, the iterator, the array, or captured variables can extend well beyond one iteration's body.
 
-### 6.3. Reachability — đối tượng vẫn có đường tham chiếu mạnh?
+### 6.3. Reachability — Does the Object Still Have a Strong Reference Path?
 
-Một object được coi là **strongly reachable** khi còn có thể tiếp cận từ các roots bằng chuỗi references mạnh phù hợp, không cần đi qua referent của `SoftReference`/`WeakReference`/`PhantomReference`.
+An object is **strongly reachable** if it can be reached from GC roots through a chain of strong references without traversing the referent of a `SoftReference`/`WeakReference`/`PhantomReference`.
 
-GC roots có thể gồm những references trong stack/thread state, static fields, JNI handles và các roots mà VM quản lý. Hệ quy chiếu chính xác phụ thuộc runtime và collector. Mỗi object có thể được giữ bởi **nhiều đường**:
+GC roots include stack/thread-state references, static fields, JNI handles, and VM-managed roots; exact root sets depend on the runtime and collector. An object can be retained along **multiple paths**:
 
 ~~~text
 GC roots
@@ -325,27 +325,27 @@ GC roots
    └─ static cache → Item B
 ~~~
 
-Khi local `item` hết scope, các đường khác vẫn có thể tồn tại.
+Once local `item` leaves scope, those other paths can persist.
 
-### 6.4. Reclamation — khi nào GC thật sự dọn?
+### 6.4. Reclamation — When Does GC Actually Collect It?
 
-Đối tượng không còn cần và có thể được thu gom **không đồng nghĩa** JVM sẽ thu gom ngay lập tức. JVM có thể trì hoãn GC; cũng có thể không chạy GC trước khi tiến trình kết thúc. `System.gc()` chỉ là một yêu cầu/nỗ lực theo API, không phải cam kết dọn một object cụ thể.
+An object becoming eligible for collection **does not mean** the JVM reclaims it immediately. The JVM may defer GC or exit before running GC. `System.gc()` is only an API request/best effort, not a guarantee to collect a specific object.
 
-**Không viết test như sau:**
+**Do not write tests like this:**
 
 ~~~java
 WeakReference<Item> ref = ...;
 System.gc();
-assert ref.get() == null; // kiểm thử sai: GC không bảo đảm đúng ngay
+assert ref.get() == null; // flawed test: GC timing is not guaranteed immediately
 ~~~
 
-Đoạn là ví dụ **cố ý không nên dùng**: có thể fail ngẫu nhiên giữa JVMs, GC algorithms và thời điểm thực thi. Test reference lifetime nên ưu tiên xác minh **đồ thị tham chiếu/ownership** và các hành vi xác định được; dùng heap profiling nếu cần kiểm chứng memory retention.
+This snippet is **intentionally an anti-pattern**: it can fail flakily across JVMs, GC algorithms, and execution timings. Reference-lifetime tests should verify **reference graphs/ownership** and deterministic behaviors; use heap profiling to inspect memory retention.
 
-## 7. Khi nào biến for-each có thể “thoát” khỏi iteration?
+## 7. When Can a For-Each Variable "Escape" Its Iteration?
 
-Bản thân tên biến lặp không thoát scope, nhưng **giá trị tham chiếu mà nó đang giữ có thể được lưu ra ngoài**.
+The loop variable's name never escapes scope, yet **the reference value it holds can be stored outside**.
 
-### 7.1. Lưu vào collection khác
+### 7.1. Storing Into Another Collection
 
 ~~~java
 List<Item> selected = new ArrayList<>();
@@ -356,11 +356,11 @@ for (var item : items) {
 }
 ~~~
 
-Đây là đoạn logic trong method, với `isImportant` là method của ứng dụng. `selected` giữ những references được thêm vào. Ngay cả khi `items.clear()`, các object trong `selected` vẫn được giữ.
+This is a snippet inside a method, where `isImportant` is an application method. `selected` retains the added references. Even if `items.clear()` is called, objects in `selected` remain retained.
 
-Nếu muốn snapshot **giá trị** không giữ object gốc, hãy sao chép dữ liệu cần dùng sang DTO/record immutable khi thích hợp, thay vì chỉ sao chép references.
+To snapshot **values** without holding the original objects, copy the needed fields into an immutable DTO/record when appropriate rather than copying object references.
 
-### 7.2. Capture qua lambda
+### 7.2. Capturing via a Lambda
 
 ~~~java
 List<Supplier<String>> callbacks = new ArrayList<>();
@@ -369,24 +369,24 @@ for (var item : items) {
 }
 ~~~
 
-Mỗi lambda có thể giữ tham chiếu đến `item` của iteration tương ứng nếu được capture. Sau khi loop kết thúc, callback còn được lưu trong `callbacks` và có thể truy cập object mà nó tham chiếu.
+Each lambda can retain a reference to that iteration's `item` if captured. After the loop finishes, the callbacks sit in `callbacks` and can still access their referenced objects.
 
-**Quan trọng:** biến `item` dùng trong lambda phải là `final` hoặc **effectively final**. Việc vòng lặp chuyển sang phần tử khác ở iteration tiếp theo **không làm vi phạm** điều này; mỗi iteration được mô tả bằng một local variable được khởi tạo riêng về mặt ngữ nghĩa.
+**Important:** a variable `item` captured by a lambda must be `final` or **effectively final**. Advancing the loop to the next element **does not violate** this rule; semantically each iteration has its own freshly initialized local variable.
 
-### 7.3. Capture bị lỗi nếu biến bị gán lại
+### 7.3. Capture Fails If the Variable Is Reassigned
 
-Đoạn này **không biên dịch**:
+This **does not compile**:
 
 ~~~java
 for (var item : items) {
     Runnable action = () -> System.out.println(item);
-    item = anotherItem; // item không còn effectively final
+    item = anotherItem; // item is no longer effectively final
 }
 ~~~
 
-Java không cho lambda capture một local variable bị reassign theo quy tắc effectively final. Đây không phải cơ chế “giữ object an toàn cho GC”; nó là quy tắc biên dịch giúp capture ổn định.
+Java does not permit a lambda to capture a reassigned local variable under the effectively-final rule. This is not a mechanism to "keep objects safe for GC"; it is a compile-time rule ensuring capture stability.
 
-Sửa bằng cách **không gán lại** biến được capture, hoặc tạo một biến snapshot có ý nghĩa rõ:
+Fix by **not reassigning** the captured variable, or by introducing a clearly named snapshot variable:
 
 ~~~java
 for (var item : items) {
@@ -396,9 +396,9 @@ for (var item : items) {
 }
 ~~~
 
-`enqueue` ở đây là method do ứng dụng cung cấp, chưa định nghĩa trong đoạn nên **không phải chương trình độc lập**. `selected` vẫn giữ **cùng object reference**, không deep copy.
+Here `enqueue` is an application method not defined in the snippet, so **this is not a standalone program**. `selected` still holds the **same object reference**, not a deep copy.
 
-### 7.4. Async tasks có thể kéo dài vòng đời object
+### 7.4. Async Tasks Can Extend Object Lifetime
 
 ~~~java
 for (var item : items) {
@@ -406,19 +406,19 @@ for (var item : items) {
 }
 ~~~
 
-Đây là đoạn minh họa với `executor` và `process` do ứng dụng định nghĩa. Executor giữ task cho đến khi xử lý; task có thể capture `item` và kéo dài mạnh tham chiếu **sau khi for-each đã kết thúc**. Với queue backlog lớn, lượng object retained có thể rất cao.
+This snippet assumes application-defined `executor` and `process`. The executor retains the task until execution; the task captures `item` and keeps a strong reference **long after the for-each loop finishes**. With a large queue backlog, retained memory can grow rapidly.
 
-Các hành động phù hợp:
+Appropriate practices:
 
-- Giới hạn queue/task concurrency và áp dụng backpressure.
-- Không truyền cả object graph lớn khi chỉ cần một ID hoặc các trường nhỏ.
-- Không để `Future`, callback hoặc completed task list tồn tại vô hạn.
-- Quản lý shutdown/cancel và lifecycle theo contract của Executor.
-- Nếu object là resource cần đóng, định nghĩa ownership và việc đóng sau khi task hoàn thành.
+- Bound queue/task concurrency and apply backpressure.
+- Avoid passing a large object graph when only an ID or small fields are needed.
+- Do not let `Future` objects, callbacks, or completed task lists accumulate unboundedly.
+- Manage shutdown/cancellation and lifecycle per the `Executor` contract.
+- If an object is a closeable resource, define ownership and close it after task completion.
 
-**Không** coi việc khép `}` của for-each là cơ chế giải phóng native resources cho async tasks.
+**Do not** treat the closing `}` of a for-each loop as releasing native resources for async tasks.
 
-### 7.5. Method return và static field cũng có thể tạo escape
+### 7.5. Method Returns and Static Fields Also Cause Escapes
 
 ~~~java
 for (var item : items) {
@@ -426,11 +426,11 @@ for (var item : items) {
 }
 ~~~
 
-`cache` có thể giữ object lâu hơn cả method. Tương tự, nếu method trả về `item` hay đưa vào field của một object dài hạn, thời gian tham chiếu sẽ theo **container/owner đó**, không theo scope tên ban đầu.
+`cache` can hold objects longer than the enclosing method. Likewise, returning `item` or storing it in a field of a long-lived object ties retention to **that container/owner**, not the original loop variable's scope.
 
-## 8. Source collection vẫn giữ object sau vòng lặp
+## 8. The Source Collection Still Holds Objects After the Loop
 
-Nhiều ví dụ sai về memory leak chỉ nhìn:
+Many mistaken memory-leak explanations look only at:
 
 ~~~java
 for (var item : largeList) {
@@ -438,11 +438,11 @@ for (var item : largeList) {
 }
 ~~~
 
-rồi nói “GC sẽ giải phóng mỗi item sau mỗi iteration”. Đây là lời hứa **không chính xác** khi `largeList` vẫn giữ references đến toàn bộ items.
+and claim "GC frees each item after each iteration." That promise is **false** when `largeList` still holds references to all items.
 
-Mặc dù `item` của iteration trước không còn được dùng theo tên ở iteration sau, `largeList` vẫn tham chiếu đến mọi element (trừ khi collection/producer tự thay đổi).
+Although the previous iteration's `item` name is no longer active on the next pass, `largeList` still references every element (unless the collection/producer itself mutates or drops them).
 
-### 8.1. `List.clear` và ownership
+### 8.1. `List.clear` and Ownership
 
 ~~~java
 List<Item> items = loadBatch();
@@ -455,41 +455,41 @@ try {
 }
 ~~~
 
-Đây là đoạn trong method với `loadBatch`/`consume` là API ứng dụng. Nếu `items` là mutable List và ứng dụng đã xử lý xong, `clear()` bỏ references mà List đang giữ. Nhưng:
+This snippet assumes application APIs `loadBatch` and `consume`. If `items` is a mutable `List` and processing is complete, `clear()` removes the references held by `List`. However:
 
-- References đã được capture trong callbacks còn tồn tại.
-- Một `List.copyOf(items)` tạo trước đó vẫn giữ elements.
-- Field/static cache khác vẫn có thể giữ objects.
-- Iterator hoặc thread khác có thể vẫn giữ references tùy implementation.
-- Chỉ vì clear không có nghĩa GC ngay lập tức dọn mọi Item.
+- References captured in callbacks still exist.
+- Any `List.copyOf(items)` created earlier still retains elements.
+- Other fields/static caches can still hold the objects.
+- An iterator or another thread may still hold references depending on implementation.
+- Clearing alone does not force GC to collect every `Item` immediately.
 
-Không gọi `clear` bừa bãi trên collection được **shared** giữa thread hoặc được module khác sở hữu. Cần đánh giá ownership và synchronization; với collection không cho sửa, `clear` ném exception.
+Do not call `clear` arbitrarily on a collection **shared** across threads or owned by another module. Evaluate ownership and synchronization; on unmodifiable collections, `clear` throws an exception.
 
-### 8.2. `List.copyOf` không deep copy
+### 8.2. `List.copyOf` Does Not Deep Copy
 
 ~~~java
 List<Item> snapshot = List.copyOf(items);
 ~~~
 
-Phương thức này tồn tại từ Java 10. Nó tạo danh sách **unmodifiable** chứa các element references, không clone trạng thái sâu của từng Item.
+This method exists since Java 10. It creates an **unmodifiable** list containing the element references without deep-cloning each `Item`'s state.
 
-Nếu `item.setName("changed")`, cả `items` và `snapshot` có thể thấy object đã đổi. Nếu `items.clear()`, `snapshot` vẫn giữ tham chiếu tới các objects mà nó chứa.
+If `item.setName("changed")` runs, both `items` and `snapshot` observe the mutated object. If `items.clear()` runs, `snapshot` still holds references to those objects.
 
-Đừng chọn `List.copyOf` như giải pháp tự động rút ngắn lifetime của elements; nó có thể **kéo dài** lifetime nếu snapshot được lưu lâu.
+Never adopt `List.copyOf` expecting it to shorten element lifetimes; it can **extend** lifetimes if the snapshot is retained.
 
-### 8.3. `Stream.toList` cũng có thể giữ references
+### 8.3. `Stream.toList` Also Retains References
 
 ~~~java
 var selected = items.stream().filter(this::important).toList();
 ~~~
 
-`Stream.toList()` từ Java 16 tạo list unmodifiable theo contract, nhưng các phần tử là references của objects đã được chọn; nó không deep copy object graph. Biến `selected` có thể giữ objects sau loop ban đầu.
+`Stream.toList()` (Java 16+) creates an unmodifiable list per contract, whose elements are references to the selected objects; it does not deep-copy object graphs. `selected` can retain objects after the initial loop.
 
-`this::important` minh họa method instance của ứng dụng; không phải chương trình độc lập.
+`this::important` illustrates an application instance method, not a standalone program.
 
-## 9. Mảng: thay slot khác sửa object
+## 9. Arrays: Replacing a Slot vs. Mutating an Object
 
-Mảng object:
+Object array:
 
 ~~~java
 StringBuilder[] builders = {
@@ -500,15 +500,15 @@ for (var builder : builders) {
 }
 ~~~
 
-Sau loop:
+After the loop:
 
 ~~~text
 [X, Y]
 ~~~
 
-Bởi `builder` chỉ là local variable được gán lại.
+because `builder` was only a local variable being reassigned.
 
-Nhưng:
+However:
 
 ~~~java
 for (var builder : builders) {
@@ -516,15 +516,15 @@ for (var builder : builders) {
 }
 ~~~
 
-sau đó kết quả:
+yields:
 
 ~~~text
 [X!, Y!]
 ~~~
 
-vì object `StringBuilder` cũ đã thay đổi.
+because the existing `StringBuilder` objects were mutated.
 
-Muốn **thay phần tử mảng**, phải ghi vào slot theo index, ví dụ:
+To **replace array elements**, assign to the slot by index, for example:
 
 ~~~java
 for (int i = 0; i < builders.length; i++) {
@@ -532,9 +532,9 @@ for (int i = 0; i < builders.length; i++) {
 }
 ~~~
 
-**Memory caveat:** khi thay slot, reference cũ có thể không còn trong mảng; nhưng nó vẫn có thể được giữ ở nơi khác. Không suy GC tức thì.
+**Memory caveat:** replacing a slot drops that array's reference to the old object, yet other holders may still reference it. Do not assume immediate GC.
 
-### 9.1. Mảng primitive
+### 9.1. Primitive Arrays
 
 ~~~java
 int[] numbers = {1, 2, 3};
@@ -543,17 +543,17 @@ for (var number : numbers) {
 }
 ~~~
 
-Kết quả `Arrays.toString(numbers)` là:
+`Arrays.toString(numbers)` prints:
 
 ~~~text
 [1, 2, 3]
 ~~~
 
-vì `number` là bản sao giá trị `int`, không phải reference tới một ô mảng có thể thay bằng phép gán vào biến.
+because `number` is a copy of the `int` value, not a reference to an array slot that reassignment would modify.
 
-### 9.2. Phần tử `null`
+### 9.2. `null` Elements
 
-Với `List<String>` cho phép `null`, biến for-each `var element` có kiểu `String` nhưng giá trị runtime có thể là `null`:
+With a `List<String>` allowing `null`, the loop variable `var element` has static type `String`, yet its runtime value may be `null`:
 
 ~~~java
 for (var element : nullableList) {
@@ -563,13 +563,13 @@ for (var element : nullableList) {
 }
 ~~~
 
-Đừng nhầm “var cần initializer không-null trong local statement thông thường” với việc biến for-each không thể mang giá trị `null`. Java `var` suy luận kiểu **tại compile time** dựa trên collection element type, còn phần tử runtime có thể là `null` nếu loại collection cho phép.
+Do not confuse "local `var` needs a non-null initializer" with thinking a for-each variable cannot hold `null`. Java `var` infers type **at compile time** from the collection's element type, whereas runtime elements may be `null` if the collection permits them.
 
-Nếu **chính biểu thức source** là `null`, for-each không có iterable/array để duyệt và thường gây `NullPointerException` khi bắt đầu loop; đây là lỗi nguồn, không phải phần tử null hợp lệ.
+If **the source expression itself** is `null`, for-each has no iterable/array to traverse and throws `NullPointerException` when starting the loop; that is a null-source error, not a valid null element.
 
-## 10. Chương trình hoàn chỉnh: biến lặp, bản sao tham chiếu và resource scope
+## 10. Complete Program: Loop Variables, Reference Copies, and Resource Scope
 
-Ví dụ này biên dịch bằng Java 17, chạy trên Java 17+, chỉ dùng Java SE và cố ý tránh assertions phụ thuộc timing của GC.
+This example compiles with Java 17, runs on Java 17+, uses only Java SE, and intentionally avoids GC-timing assertions.
 
 ### 10.1. File `ForEachReferenceLifetimeDemo.java`
 
@@ -641,7 +641,7 @@ public final class ForEachReferenceLifetimeDemo {
         var items = new ArrayList<>(
                 List.of(new Item("A"), new Item("B"), new Item("C")));
 
-        // (1) Rebind local alias: KHÔNG sửa slot List.
+        // (1) Rebind local alias: DOES NOT alter List slot.
         for (var item : items) {
             if ("B".equals(item.name())) {
                 item = new Item("TEMP");
@@ -649,7 +649,7 @@ public final class ForEachReferenceLifetimeDemo {
         }
         System.out.println("list after alias rebinding = " + items);
 
-        // (2) final var cấm rebind nhưng cho phép đổi object mutable.
+        // (2) final var forbids rebinding but allows mutating mutable object.
         for (final var item : items) {
             if ("B".equals(item.name())) {
                 item.rename("B*");
@@ -657,7 +657,7 @@ public final class ForEachReferenceLifetimeDemo {
         }
         System.out.println("list after object mutation = " + items);
 
-        // (3) Các owner khác giữ cùng object references.
+        // (3) Other owners hold the same object references.
         var snapshot = List.copyOf(items);
         var tasks = new ArrayList<Supplier<String>>();
         for (var item : items) {
@@ -670,7 +670,7 @@ public final class ForEachReferenceLifetimeDemo {
         System.out.println("closures still see = "
                 + tasks.stream().map(Supplier::get).toList());
 
-        // (4) Biểu thức Iterable tạo iterator một lần cho một loop.
+        // (4) Iterable expression creates an iterator once per loop.
         var calls = new AtomicInteger();
         Iterable<String> values = () -> {
             calls.incrementAndGet();
@@ -683,7 +683,7 @@ public final class ForEachReferenceLifetimeDemo {
         System.out.println("iterable visited = " + visited);
         System.out.println("iterator() calls = " + calls.get());
 
-        // (5) Rebind trên array khác với mutate element object.
+        // (5) Rebinding on an array vs. mutating element object.
         StringBuilder[] array = {
                 new StringBuilder("X"), new StringBuilder("Y")
         };
@@ -700,7 +700,7 @@ public final class ForEachReferenceLifetimeDemo {
         System.out.println("array after mutation = "
                 + Arrays.toString(array));
 
-        // (6) Primitive values được sao chép.
+        // (6) Primitive values are copied.
         int[] numbers = {1, 2, 3};
         for (var value : numbers) {
             value = 99;
@@ -708,7 +708,7 @@ public final class ForEachReferenceLifetimeDemo {
         System.out.println("primitive array after loop = "
                 + Arrays.toString(numbers));
 
-        // (7) Resource được đóng deterministically từng iteration.
+        // (7) Resource closed deterministically per iteration.
         var events = new ArrayList<String>();
         for (var id : List.of("r1", "r2")) {
             try (var resource = new TrackedResource(id, events)) {
@@ -717,27 +717,27 @@ public final class ForEachReferenceLifetimeDemo {
         }
         System.out.println("resources = " + events);
 
-        // (8) Weak refs được tạo, KHÔNG assert thời điểm GC.
+        // (8) Weak refs created; DO NOT assert GC timing.
         var weak = buildWeakReferences();
         System.out.println("weak references created = " + weak.size());
 
-        // Đảm bảo snapshot còn strongly reachable tới đây nếu cần.
+        // Ensure snapshot stays strongly reachable until here if needed.
         Reference.reachabilityFence(snapshot);
         System.out.println("completed = true");
     }
 }
 ~~~
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compile and Run
 
 ~~~bash
 javac --release 17 ForEachReferenceLifetimeDemo.java
 java ForEachReferenceLifetimeDemo
 ~~~
 
-Nếu dùng file `.java` ở một thư mục khác, hãy điều chỉnh `-cp` tương ứng. Chương trình không yêu cầu library/JVM flags đặc biệt. `Stream.toList()` dùng trong demo có sẵn ở Java 17.
+If the `.java` file is in another folder, adjust `-cp` accordingly. The program requires no special libraries or JVM flags. `Stream.toList()` used in the demo is available in Java 17.
 
-### 10.3. Stdout chính xác từ lượt kiểm thử trên HotSpot JDK 24
+### 10.3. Exact Stdout Verified on HotSpot JDK 24
 
 ~~~text
 list after alias rebinding = [A, B, C]
@@ -755,35 +755,35 @@ weak references created = 2
 completed = true
 ~~~
 
-Những dòng này cố tình **không báo GC đã thu hồi** bất kỳ object nào, vì đó là trạng thái không xác định theo thời gian nếu không có cơ chế đồng bộ/đảm bảo riêng.
+These lines intentionally **do not claim GC reclaimed** any object, since reclamation timing is non-deterministic without explicit synchronization or guarantees.
 
-### 10.4. Ý nghĩa từng nhóm kết quả
+### 10.4. Meaning of Each Output Group
 
-**Gán lại alias:** sau `item = new Item("TEMP")`, List vẫn là `[A, B, C]`. Không có `list.set(...)`, vì vậy object cũ vẫn được list giữ.
+**Rebinding alias:** after `item = new Item("TEMP")`, `List` remains `[A, B, C]`. Without `list.set(...)`, the list keeps the original object.
 
-**Sửa trạng thái object:** `final var item` vẫn gọi `rename("B*")` trên object B; List cho thấy `[A, B*, C]`. `final` áp dụng cho biến, không phải mọi field của object.
+**Mutating object state:** `final var item` still calls `rename("B*")` on object B; `List` reflects `[A, B*, C]`. `final` applies to the variable, not the object's fields.
 
-**Snapshot và closures:** `items.clear()` đưa source size về 0, nhưng `snapshot` và các `Supplier` giữ tham chiếu đến ba Item; do đó vẫn xem được `[A, B*, C]`. Đây là bằng chứng có thể lặp lại về **references còn giữ**, không cần chờ GC.
+**Snapshot and closures:** `items.clear()` drops source size to 0, yet `snapshot` and the `Supplier`s still hold references to the three `Item`s, so they print `[A, B*, C]`. This provides repeatable evidence of **retained references** without waiting on GC.
 
-**Iterable:** `iterator() calls = 1` xác nhận implementation của Iterable được hỏi một lần trong run mẫu. JLS `14.14.2` xác định phép dịch qua iterator.
+**Iterable:** `iterator() calls = 1` confirms the `Iterable` implementation is queried once in the sample run. JLS `14.14.2` specifies translation via an iterator.
 
-**Arrays:** local rebind không sửa slot; gọi method của object thay đổi object mà slot trỏ tới.
+**Arrays:** local rebinding does not alter array slots; calling a method on the object mutates the object the slot points to.
 
-**Resource:** có cặp `open/use/close` tương ứng từng iteration vì `try-with-resources`. Không phải do end-of-scope tự đóng tài nguyên.
+**Resources:** each iteration records `open/use/close` because of `try-with-resources`, not because end-of-scope closes resources automatically.
 
-**Weak references:** tạo 2 weak refs, nhưng không giả định chúng bị clear vào thời điểm nào.
+**Weak references:** creates 2 weak references without assuming when they are cleared.
 
-**Reachability fence:** `Reference.reachabilityFence(snapshot)` đảm bảo snapshot vẫn mạnh tới điểm đó, khi đúng nhu cầu ngữ nghĩa cần giữ object cho xử lý resource. Không dùng nó như cơ chế thu hồi memory.
+**Reachability fence:** `Reference.reachabilityFence(snapshot)` ensures `snapshot` remains strongly reachable through that point when semantics require keeping an object alive for resource handling. Never use it as a memory-reclamation mechanism.
 
-## 11. Xem bytecode để hiểu iterator và mảng
+## 11. Inspecting Bytecode to See Iterator and Array Handling
 
-Bên cạnh compile/run, ta có thể dùng:
+Alongside compile and run, you can run:
 
 ~~~bash
 javap -c -p ForEachReferenceLifetimeDemo
 ~~~
 
-Trong bản `javac --release 17` đã kiểm thử, phần bytecode tương ứng có các instruction/call liên quan tới:
+In the tested `javac --release 17` build, the relevant bytecode includes instructions/calls for:
 
 ~~~text
 java/util/Iterator.hasNext
@@ -792,43 +792,43 @@ arraylength
 java/lang/ref/Reference.reachabilityFence
 ~~~
 
-**Điều này có nghĩa:**
+**What this means:**
 
-- Đường duyệt `Iterable` có các lời gọi Iterator.
-- Đường duyệt mảng sử dụng chiều dài mảng và index.
-- `reachabilityFence` xuất hiện khi đã gọi rõ trong source.
+- The `Iterable` traversal emits `Iterator` calls.
+- The array traversal uses array length and indexing.
+- `reachabilityFence` appears because it was explicitly invoked in source.
 
-Đừng lấy số local slot, line offset hoặc tên synthetic variable do một phiên bản compiler tạo ra để định nghĩa hợp đồng sống của object. JVM/JIT có thể tái sử dụng slot, inline method và tối ưu register/stack liveness khác với bytecode.
+Never treat local slot numbers, line offsets, or synthetic variable names emitted by one compiler version as an object-lifetime contract. The JVM/JIT can reuse slots, inline methods, and optimize register/stack liveness independently of bytecode.
 
-### 11.1. Phân biệt bytecode local slot và object identity
+### 11.1. Distinguishing Bytecode Local Slots from Object Identity
 
-Một slot có thể chứa các references khác nhau qua iterations. Điều đó **không** đồng nghĩa các Item khác nhau trở thành “cùng một object”, cũng không đồng nghĩa slot ấy là GC root mạnh cho mọi bước chạy về sau.
+One slot can hold different references across iterations. That does **not** make distinct `Item`s "the same object," nor does it make that slot a permanent strong GC root across subsequent execution.
 
-Các lớp phân tích:
+Layers of analysis:
 
 ~~~text
 Java source lexical scope
        ↓ javac
 bytecode / local variable slots / stack maps
        ↓ runtime/JIT
-liveness/reachability được collector và optimized code sử dụng
+liveness/reachability used by the collector and optimized code
        ↓
-điều kiện GC có thể reclaim objects khi không còn reachable
+conditions where GC may reclaim objects once unreachable
 ~~~
 
-Từng lớp có quy tắc và vai trò riêng; tránh suy một cách máy móc từ một tầng sang tầng khác.
+Each layer has its own rules and role; avoid mechanically projecting one layer onto another.
 
-### 11.2. LocalVariableTable có thể không xuất hiện đầy đủ
+### 11.2. `LocalVariableTable` May Be Incomplete
 
-Thông tin debug như `LocalVariableTable` phụ thuộc compiler flags và class file. Việc debugger có thể hiển thị hoặc không hiển thị một local variable ở một điểm dừng không phải bằng chứng object đã được thu hồi hoặc còn strongly reachable.
+Debug info like `LocalVariableTable` depends on compiler flags and class-file generation. Whether a debugger displays or hides a local variable at a breakpoint is no proof of whether the object has been reclaimed or remains strongly reachable.
 
-**Đừng** đặt invariant sản phẩm dựa trên vị trí bytecode/local slot của một bản HotSpot cụ thể.
+**Never** base product invariants on bytecode/local slot numbers of a specific HotSpot build.
 
-## 12. GC reachability và tối ưu JIT: tại sao cuối dấu `}` không phải đồng hồ
+## 12. GC Reachability and JIT Optimization: Why Closing `}` Is Not a Clock
 
-Theo JLS `12.6.1, compiler/JVM được phép áp dụng các tối ưu khiến số object còn reachable **ít hơn trực giác nhìn source** trong giới hạn được chuẩn cho phép. Chẳng hạn local variable không còn được sử dụng có thể được coi là không còn giữ object dù block chứa nó chưa kết thúc.
+Per JLS §12.6.1, compilers/JVMs may apply optimizations that make fewer objects reachable **than source intuition suggests** within specification limits. For example, a local variable that is no longer used may stop retaining its object even before its enclosing block ends.
 
-Ví dụ:
+Example:
 
 ~~~java
 void handle(Item item) {
@@ -837,70 +837,70 @@ void handle(Item item) {
 }
 ~~~
 
-`handle` ở đây là minh họa trong một class có `Item.id()`, `doWorkUsingOnly` chưa định nghĩa, **không phải chương trình độc lập**. Nếu JVM không còn cần object `item` sau khi lấy `code`, optimizer có thể thay đổi thời gian strong reachability phù hợp luật Java. Nhưng nếu `item` được giữ trong list/static field hoặc captured task khác, object còn có thể reachable.
+`handle` here is illustrative inside a class with `Item.id()` and undefined `doWorkUsingOnly` — **not a standalone program**. If the JVM no longer needs `item` after reading `code`, the optimizer may shorten strong reachability within Java rules. However, if `item` is also held by a list, static field, or captured task, the object stays reachable.
 
-### 12.1. Điều gì làm object “không thể GC” trong một thời điểm?
+### 12.1. What Makes an Object "Uncollectable" at a Given Moment?
 
-Không thể kết luận chỉ từ lexical scope. Hãy xem **đồ thị GC roots** và việc object còn cần cho các hành động tiếp theo.
+You cannot determine this from lexical scope alone. Inspect the **GC roots graph** and whether the object is needed for subsequent actions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Root 1:  appController → cachedList → Item B
 Root 2:  taskQueue → Runnable capture → Item B
 Root 3:  pendingResult → ResultDTO → Item B
 
-Kết thúc một iteration:
-  local item B không còn được dùng → vẫn còn Root 1/2/3.
+End of one iteration:
+  local item B is no longer used → Roots 1/2/3 still remain.
 ~~~
 
-Đến khi những đường này không còn, object mới có thể trở nên eligible. Sự thu hồi vật lý vẫn theo lịch GC.
+Only after all such paths disappear does the object become eligible. Physical collection still follows GC scheduling.
 
-### 12.2. Trường hợp đặc biệt: native handles/`Cleaner`
+### 12.2. Special Case: Native Handles / `Cleaner`
 
-Có những tình huống resource được cleanup khi Java object không còn reachable, nhưng native operation vẫn cần resource sống cho tới một điểm. JIT có thể xác định object không còn cần sớm hơn ý định của người lập trình.
+Sometimes a resource is cleaned up when its Java wrapper becomes unreachable, while a native operation still needs the resource alive up to a certain point. The JIT can determine the Java object is no longer needed earlier than the programmer expected.
 
-Java cung cấp:
+Java provides:
 
 ~~~java
 Reference.reachabilityFence(resource);
 ~~~
 
-để **đảm bảo `resource` strongly reachable ít nhất đến sau invocation đó**. Đây là API được đưa vào từ Java 9 và còn hoạt động trên JDK 17+.
+to **keep `resource` strongly reachable at least past that invocation**. This API was introduced in Java 9 and works on JDK 17+.
 
-Dùng `reachabilityFence` có ý nghĩa khi **liveness object ảnh hưởng tới resource cleanup** (ví dụ `Cleaner`/native handle), không phải lựa chọn mặc định cho mọi vòng lặp. Nếu quản lý resource qua `AutoCloseable`/`try-with-resources` đúng cách, cơ chế đóng tường minh thường dễ hiểu hơn.
+`reachabilityFence` is useful when **object liveness affects resource cleanup** (such as `Cleaner` or native handles), not as a default for every loop. When managing resources via `AutoCloseable`/`try-with-resources`, explicit closing is normally clearer.
 
-### 12.3. `reachabilityFence` không ép GC
+### 12.3. `reachabilityFence` Does Not Force GC
 
-API `Reference.reachabilityFence(x)`:
+`Reference.reachabilityFence(x)`:
 
-- Kéo dài strong reachability của `x` đến sau điểm gọi.
-- **Không** trigger garbage collection.
-- **Không** tự đóng stream/socket/direct buffer.
-- **Không** giải quyết references bị lưu lâu ngoài ý muốn trong cache.
-- Không thay thế ownership/lifecycle của resource.
+- Extends strong reachability of `x` past the call site.
+- **Does not** trigger garbage collection.
+- **Does not** close streams, sockets, or direct buffers.
+- **Does not** fix references accidentally retained in caches.
+- Does not replace resource ownership/lifecycle management.
 
-Cũng không nên gọi `reachabilityFence(null)` để “dọn” gì đó: tài liệu xác nhận với `null` phương thức không có tác dụng.
+Do not call `reachabilityFence(null)` expecting it to "clean up" anything: documentation confirms calling it with `null` has no effect.
 
-### 12.4. Tránh giải pháp dựa vào finalization
+### 12.4. Avoid Solutions Based on Finalization
 
-Các mẫu trông chờ `Object.finalize()` chạy đúng lúc là di sản **đã bị deprecated for removal** trên Java hiện đại. Không dùng finalizer làm chủ sở hữu tài nguyên trong bài tập về lifetime. Ưu tiên `AutoCloseable`, `try-with-resources`, và `Cleaner` chỉ khi phù hợp với thư viện/native resource, tuân thủ các hợp đồng reachability.
+Patterns relying on `Object.finalize()` running on time are a legacy mechanism **deprecated for removal** in modern Java. Never use finalizers to manage resource ownership in lifetime exercises. Prefer `AutoCloseable`, `try-with-resources`, and `Cleaner` only where suitable for library/native resources, obeying reachability contracts.
 
-## 13. Thời gian sống resource không nên phụ thuộc biến lặp
+## 13. Resource Lifetimes Must Not Rely on Loop Variables
 
-### 13.1. Sai: chỉ dựa vào dấu `}`
+### 13.1. Wrong: Relying on the Closing `}`
 
 ~~~java
 for (var stream : streams) {
     process(stream);
-} // Không bảo đảm stream đã được close!
+} // Does NOT guarantee stream was closed!
 ~~~
 
-Đây là đoạn logic với `streams`/`process` thuộc ứng dụng, không phải chương trình độc lập. `stream` ra khỏi lexical scope **không gọi `stream.close()`**. Tài nguyên file descriptor/socket có thể bị giữ lâu nếu không có owner đóng.
+This logic assumes application-defined `streams` and `process`, not a standalone program. `stream` leaving lexical scope **does not invoke `stream.close()`**. File descriptors or sockets can stay open if no owner closes them.
 
-### 13.2. Đúng: xác định ownership và đóng tường minh
+### 13.2. Right: Define Ownership and Close Explicitly
 
-Một pattern khi **vòng lặp tạo resource riêng cho mỗi iteration**:
+Pattern when **each iteration creates its own resource**:
 
 ~~~java
 for (var path : paths) {
@@ -910,11 +910,11 @@ for (var path : paths) {
 }
 ~~~
 
-Đây là đoạn bên trong method, cần `import java.nio.file.Files`, biến `paths` và hàm `consume`. Mỗi `input` đóng **khi rời try block**, bao gồm đường exception theo semantics try-with-resources.
+This snippet sits inside a method and requires `import java.nio.file.Files`, `paths`, and `consume`. Each `input` closes **upon exiting the `try` block**, including exception paths, per `try-with-resources` semantics.
 
-Nếu vòng lặp duyệt **danh sách resource đã được tạo từ trước**, phải xác định liệu loop có **sở hữu quyền đóng** từng resource hay không. Không tự đóng resource do caller chia sẻ chỉ vì bạn thấy nó trong for-each.
+If the loop iterates over **a list of pre-existing resources**, determine whether the loop **owns closing** each resource. Never close resources shared by callers simply because they appear in a for-each loop.
 
-### 13.3. Asynchronous use phải giữ resource tới khi task hoàn tất
+### 13.3. Asynchronous Use Must Keep Resources Alive Until Task Completion
 
 ~~~java
 for (var task : tasks) {
@@ -922,19 +922,19 @@ for (var task : tasks) {
 }
 ~~~
 
-Nếu task tham chiếu resource sẽ được đóng ở vòng lặp ngoài, cần bảo đảm lifecycle phù hợp. **Không** đóng resource khi tác vụ còn đang dùng nó, và cũng không giữ toàn bộ task/resource trong một queue không giới hạn.
+If a task uses a resource closed by an outer loop, ensure lifecycles align. **Never** close a resource while tasks still use it, and never let tasks/resources pile up in an unbounded queue.
 
-Một kiến trúc tốt có thể:
+Better designs include:
 
-- Để task tự sở hữu và đóng resource trong `try-with-resources`.
-- Hoặc bảo vệ resource shared bằng cơ chế reference counting/lifecycle đã được thiết kế.
-- Hoặc chờ các `Future` hoàn tất và đóng ở đúng điểm bảo đảm.
+- Let the task own and close the resource inside `try-with-resources`.
+- Or manage shared resources with explicit reference counting/lifecycle management.
+- Or await `Future` completion and close at the right guaranteed point.
 
-Chọn theo contract, không theo việc biến `task` có scope ngắn.
+Design from contracts, not from a `task` variable having a short scope.
 
-## 14. Memory retention do dữ liệu lớn: chiến lược đúng
+## 14. Memory Retention from Large Data: Right Strategies
 
-### 14.1. Đọc toàn bộ dữ liệu rồi for-each
+### 14.1. Reading All Data Before For-Each
 
 ~~~java
 var records = Files.readAllLines(path);
@@ -943,11 +943,11 @@ for (var record : records) {
 }
 ~~~
 
-Đây là đoạn trong method; `path` và `consume` phải được định nghĩa. `Files.readAllLines` đưa **toàn bộ dữ liệu** vào List trước khi duyệt. Dù `record` chỉ sống trong source body, `records` vẫn giữ tất cả strings cho tới khi List không còn giữ chúng.
+This snippet sits inside a method with `path` and `consume` defined. `Files.readAllLines` loads **all lines** into a `List` before iterating. Even though `record` lives only inside the loop body, `records` retains every string until the `List` itself is released.
 
-Với file lớn, vấn đề bộ nhớ có thể nằm ở **cấu trúc load-all**, không phải tên `record`.
+For large files, memory pressure comes from the **load-all structure**, not the `record` variable.
 
-### 14.2. Đọc từng dòng với stream và try-with-resources
+### 14.2. Streaming Line by Line with `try-with-resources`
 
 ~~~java
 try (var lines = Files.lines(path)) {
@@ -955,9 +955,9 @@ try (var lines = Files.lines(path)) {
 }
 ~~~
 
-Đây là đoạn ở instance method với `path` và `consume` hợp lệ. `Files.lines` trả về stream chứa resource I/O, nên cần đóng stream qua try-with-resources. Tuy nhiên, `Stream.forEach` **không phải enhanced-for syntax** và có semantics riêng (có thể khác về parallelism/order), không dùng nó làm bằng chứng scope của `for (var x : iterable)`.
+This snippet sits in an instance method with valid `path` and `consume`. `Files.lines` returns an I/O-backed stream that must be closed via `try-with-resources`. However, `Stream.forEach` **is not enhanced-for syntax** and has different semantics (e.g., parallelism/ordering), so do not treat it as evidence for `for (var x : iterable)` scope rules.
 
-Nếu cần loop syntax duyệt từ reader:
+To use a loop reading from a reader:
 
 ~~~java
 try (var reader = Files.newBufferedReader(path)) {
@@ -968,58 +968,58 @@ try (var reader = Files.newBufferedReader(path)) {
 }
 ~~~
 
-Đoạn này không tự giữ toàn bộ file dưới dạng List, nhưng `consume`/cache có thể vẫn làm dữ liệu bị retained.
+This does not buffer the entire file as a `List`, though `consume` or a cache could still retain data.
 
-### 14.3. Producer/iterator lazy cũng có thể giữ references
+### 14.3. Lazy Producers/Iterators Can Still Hold References
 
-Một custom `Iterable` có thể sinh phần tử theo nhu cầu thay vì giữ mọi phần tử trong List. Nhưng cần kiểm tra:
+A custom `Iterable` can generate elements on demand rather than keeping all elements in a `List`. Still, verify:
 
-- Iterator có prefetch/buffer không?
-- Nó có giữ resource/connection đến hết iteration không?
-- Có cần đóng resource khi thoát do `break`/exception không?
-- Các callbacks/task queues có giữ phần tử không?
-- Có phát sinh object graph lớn mỗi iteration không?
+- Does the iterator prefetch or buffer?
+- Does it hold a resource/connection until iteration completes?
+- Does the resource close on early exit via `break` or exception?
+- Do callbacks/task queues retain elements?
+- Does each iteration allocate large object graphs?
 
-**Không** nói “Iterable luôn memory O(1)”: `Iterable` chỉ quy định khả năng cung cấp iterator, không ràng buộc dung lượng backing structure hoặc resource lifecycle.
+**Never** claim "`Iterable` always uses O(1) memory": `Iterable` promises only an iterator, not bounded backing storage or resource lifecycles.
 
-### 14.4. Thay đổi nguồn trong lúc duyệt
+### 14.4. Modifying the Source During Iteration
 
-Với một mutable `ArrayList`, làm:
+On a mutable `ArrayList`, doing:
 
 ~~~java
 for (var item : items) {
-    items.remove(item); // tránh: sửa cấu trúc trong khi Iterator đang duyệt
+    items.remove(item); // avoid: structural modification during Iterator traversal
 }
 ~~~
 
-có thể gây `ConcurrentModificationException` hoặc hành vi không đáng dựa vào; fail-fast detection chỉ là **best effort** theo collection contract. Nếu cần xóa phần tử dựa vào predicate, dùng:
+can throw `ConcurrentModificationException` or behave unpredictably; fail-fast detection is only **best effort** per collection contract. To remove elements matching a predicate, use:
 
 ~~~java
 items.removeIf(item -> shouldRemove(item));
 ~~~
 
-hoặc explicit `Iterator.remove()` khi iterator của collection hỗ trợ. `shouldRemove` thuộc ứng dụng; các ví dụ là đoạn logic, không phải file biên dịch độc lập.
+or explicit `Iterator.remove()` when supported by the collection's iterator. `shouldRemove` is application-defined; these snippets are logic fragments, not standalone files.
 
-Với concurrent collections, iterator có thể có semantics yếu nhất quán hoặc snapshot khác, cần đọc contract của collection cụ thể.
+For concurrent collections, iterators may offer weakly consistent or snapshot semantics; check the specific collection's contract.
 
-## 15. Cách thử và đo “lifetime” mà không viết test GC mong manh
+## 15. How to Test and Measure "Lifetime" Without Fragile GC Tests
 
-### 15.1. Bắt đầu từ điều chắc chắn ở compile time
+### 15.1. Start with What Is Certain at Compile Time
 
-Viết một chương trình `javac --release 17` kiểm tra:
+Write a `javac --release 17` program verifying:
 
-- `for (var item : items)` được chấp nhận.
-- `for (final var item : items)` được chấp nhận.
-- `item` ngoài statement thân vòng lặp bị từ chối theo JLS.
-- Capture trong lambda hợp lệ khi `item` effectively final.
-- Capture + reassign `item` không hợp lệ.
-- Gán lại `item` không sửa List/array.
+- `for (var item : items)` is accepted.
+- `for (final var item : items)` is accepted.
+- `item` outside the loop body statement is rejected per JLS.
+- Lambda capture works when `item` is effectively final.
+- Capture + reassignment of `item` is rejected.
+- Reassigning `item` does not modify the `List`/array.
 
-Đây là các **thuộc tính ngôn ngữ** đáng kiểm chứng bằng compiler.
+These are **language properties** well suited to compiler verification.
 
-### 15.2. Kiểm tra identity và dữ liệu, không đoán GC
+### 15.2. Verify Identity and Data Instead of Guessing GC
 
-Thay vì dự đoán khi nào object chết, ta có thể kiểm:
+Rather than predicting when an object dies, verify:
 
 ~~~java
 var item = new Item("A");
@@ -1031,41 +1031,41 @@ for (var current : list) {
 }
 ~~~
 
-Đây là đoạn trong method và class `Item` tương ứng; phép `==` trên object refs kiểm **cùng identity**. Để kiểm thử tại runtime không phụ thuộc cờ `-ea`, có thể dùng điều kiện if + `AssertionError` hoặc test framework.
+This sits in a method with matching `Item`; `==` on object references checks **same identity**. For runtime tests independent of `-ea`, use an `if` check throwing `AssertionError` or a test framework.
 
-Dù sau đó `list.clear()`, biến `item` bên ngoài vẫn giữ strong reference. **Không** đoán GC dựa trên mỗi `list.size()`.
+Even after `list.clear()`, the outer `item` variable still holds a strong reference. **Do not** guess GC from `list.size()` alone.
 
-### 15.3. WeakReference dùng để quan sát, không thay đảm bảo lifecycle
+### 15.3. `WeakReference` Observes Reachability; It Does Not Replace Lifecycle Management
 
 ~~~java
 WeakReference<Item> weak = new WeakReference<>(item);
 ~~~
 
-Nếu object chỉ còn weakly reachable, collector **có thể** clear referent trong quá trình xử lý GC theo contract. Nhưng:
+If an object becomes only weakly reachable, the collector **may** clear the referent during GC per contract. However:
 
-- `weak.get() != null` ở một thời điểm không chứng minh object sẽ sống lâu.
-- `weak.get() == null` nói referent đã bị clear, không nói chính xác thời gian object “ra khỏi scope”.
-- Nếu vẫn có List/snapshot/lambda giữ mạnh, referent có thể tiếp tục được giữ.
-- Không thể dùng `System.gc()` làm đồng hồ đảm bảo clear weak ref sau một số milliseconds.
-- Reference objects và queue bản thân chúng cũng cần được giữ reachable để ứng dụng quan sát events.
+- `weak.get() != null` at a moment does not prove the object will stay alive long.
+- `weak.get() == null` shows the referent was cleared, not the exact moment it "left scope."
+- If a `List`/snapshot/lambda still holds a strong reference, the referent stays retained.
+- `System.gc()` cannot act as a stopwatch guaranteeing weak refs clear after N milliseconds.
+- `Reference` objects and queues themselves must stay reachable for the application to observe events.
 
-Trong production, `WeakReference`/`ReferenceQueue` có use cases rõ như caches/metadata; không dùng chúng thay cho việc giới hạn cache, đóng tài nguyên hoặc quản lý ownership.
+In production, `WeakReference`/`ReferenceQueue` have clear uses like caches/metadata; never substitute them for bounded caches, explicit closing, or ownership design.
 
-### 15.4. Dùng heap dump và profiler khi có leak thật
+### 15.4. Use Heap Dumps and Profilers for Real Leaks
 
-Nếu ứng dụng tăng bộ nhớ sau mỗi batch, các câu hỏi hữu ích:
+If memory grows after each batch, ask:
 
-1. Những object nào retained sau khi batch hoàn tất?
-2. Dominator nào giữ chúng: List, static Map, async queue, ThreadLocal, listener, stream?
-3. Có references từ `List.copyOf`/closures/Futures không?
-4. Bản thân source collection còn giữ data không?
-5. Có resource native chưa đóng dù object heap nhỏ không?
+1. Which objects remain retained after the batch finishes?
+2. Which dominator holds them: a `List`, static `Map`, async queue, `ThreadLocal`, listener, or stream?
+3. Are references held by `List.copyOf`, closures, or `Future`s?
+4. Does the source collection itself still retain data?
+5. Are unclosed native resources leaking even if Java heap objects are small?
 
-Dùng JFR, heap dump/histogram hoặc profiler phù hợp với môi trường. Đừng ép `System.gc()` trong request path như một cách “giải phóng reference sau for-each”.
+Use JFR, heap dumps/histograms, or an environment-appropriate profiler. Never put `System.gc()` on a request path to "free references after for-each."
 
-## 16. Các trường hợp biên về phạm vi
+## 16. Edge Cases Around Scope
 
-### 16.1. Vòng lặp lồng nhau
+### 16.1. Nested Loops
 
 ~~~java
 for (var outer : groups) {
@@ -1075,9 +1075,9 @@ for (var outer : groups) {
 }
 ~~~
 
-Tên `inner` chỉ trong thân vòng trong, `outer` chỉ trong thân vòng ngoài. Liveness của group/iterator/element vẫn phụ thuộc object graph. Chỉ có thêm dấu ngoặc không tạo deep-freeze hay auto-GC.
+`inner` is scoped to the inner body, `outer` to the outer body. Liveness of groups/iterators/elements still depends on the object graph. Extra braces do not create deep-freezes or automatic GC.
 
-### 16.2. Cùng tên ở hai vòng loop nối tiếp
+### 16.2. Same Name in Sequential Loops
 
 ~~~java
 for (var item : firstList) {
@@ -1088,9 +1088,9 @@ for (var item : secondList) {
 }
 ~~~
 
-Hợp lệ khi tên `item` trong hai contained statements không chồng scope. Compiler có thể tái sử dụng slot trong bytecode, nhưng điều đó không ảnh hưởng object identity hoặc quyền sở hữu của hai Lists.
+Valid because `item` in the two contained statements has non-overlapping scopes. The compiler may reuse the bytecode slot, which does not merge object identities or ownership between the two lists.
 
-### 16.3. `final var` trong loop
+### 16.3. `final var` Inside a Loop
 
 ~~~java
 for (final var item : items) {
@@ -1098,7 +1098,7 @@ for (final var item : items) {
 }
 ~~~
 
-Mỗi iteration nhận một giá trị được gán khi khai báo, sau đó biến ấy không được gán lại trong body. `final` không khiến collection immutable. Nếu `use(item)` sửa object, những nơi khác có cùng object ref vẫn thấy kết quả theo quy tắc memory model/concurrency tương ứng.
+Each iteration receives an element value at declaration and cannot reassign that variable inside the body. `final` does not make the collection immutable. If `use(item)` mutates the object, other holders of that reference observe the change per memory-model/concurrency rules.
 
 ### 16.4. `continue`
 
@@ -1111,9 +1111,9 @@ for (var item : items) {
 }
 ~~~
 
-Một iteration bị bỏ qua phần xử lý sau `continue`, nhưng nguồn List/iterator có thể vẫn giữ Item. Không vì `continue` mà GC ngay lập tức được phép thu mọi object thuộc iteration đó.
+That iteration skips processing after `continue`, yet the source `List`/iterator can still hold the `Item`. `continue` does not grant immediate GC reclamation of that iteration's object.
 
-### 16.5. Labelled break
+### 16.5. Labeled `break`
 
 ~~~java
 outer:
@@ -1126,9 +1126,9 @@ for (var group : groups) {
 }
 ~~~
 
-Kết thúc sớm loop không tự đóng custom iterator/resource. Nếu `groups` được đọc từ file/database, dùng ownership/try-with-resources thích hợp.
+Early exit does not automatically close a custom iterator or resource. If `groups` reads from files or databases, use explicit ownership/`try-with-resources`.
 
-### 16.6. Null source và null element khác nhau
+### 16.6. Null Source vs. Null Element
 
 ~~~java
 List<String> values = new ArrayList<>();
@@ -1138,77 +1138,77 @@ for (var value : values) {
 }
 ~~~
 
-Hợp lệ vì ArrayList cho phép null. Trái lại, nếu `values == null`, evaluation source for-each sẽ thất bại khi cố gọi iterator. Cả hai hiện tượng không làm biến `value` đổi kiểu tĩnh từ `String` sang dynamic `null type`.
+Valid because `ArrayList` allows `null`. Conversely, if `values == null`, evaluating the for-each source fails when invoking `iterator()`. Neither case changes `value`'s static type from `String` to a dynamic `null` type.
 
-## 17. “Biên dịch và kiểm chứng” — quy trình review kết hợp source, bytecode, runtime
+## 17. "Compilation and Verification" — Combined Source, Bytecode, and Runtime Review Flow
 
-Một reviewer nên kiểm tra lần lượt:
+A reviewer should verify step by step:
 
-### 17.1. Tầng source/JLS
+### 17.1. Source / JLS Layer
 
-- Vòng lặp ở dạng enhanced for thật hay `Stream.forEach`?
-- `var` suy luận kiểu nào: reference hay primitive?
-- Scope chính xác của item variable?
-- Có reassign item, sửa object, hay sửa container?
-- Có lambda/method reference/async capture?
-- Có biến kết quả nằm ngoài loop hoặc static field?
-- Có resource cần deterministic close không?
+- Is the loop a real enhanced `for` or `Stream.forEach`?
+- Which type does `var` infer: reference or primitive?
+- What is the exact scope of the item variable?
+- Does code reassign `item`, mutate the object, or mutate the container?
+- Are there lambda/method-reference/async captures?
+- Are results saved into outer variables or static fields?
+- Are there resources needing deterministic closing?
 
-### 17.2. Tầng build/bytecode
+### 17.2. Build / Bytecode Layer
 
-- Biên dịch bằng đúng `--release` mà ứng dụng hỗ trợ.
-- Dùng `javap -c` xem iterator/array translation nếu hành vi gây nghi ngờ.
-- Không khẳng định số stack-slot/local-slot cố định giữa các JDK/compiler.
-- Đảm bảo “compile negative cases” là cố ý sai, không để trong demo chính.
+- Compiled with the exact `--release` supported by the application.
+- Inspected with `javap -c` for iterator/array translation if behavior is in doubt.
+- No assumptions of fixed stack-slot or local-slot numbers across JDKs/compilers.
+- Compile-negative cases kept intentionally isolated from main demos.
 
-### 17.3. Tầng runtime
+### 17.3. Runtime Layer
 
-- Dùng deterministic output để xác nhận alias vs mutation, capture/retention.
-- Xem heap retention graph thay vì đoán từ lexical braces.
-- Đối chiếu số lượng objects và ownership sau batch.
-- Nếu dùng native resource, xác định điểm `close()`/`reachabilityFence` có ý nghĩa.
-- Không dùng weak ref/GC timing làm điều kiện logic.
+- Deterministic output confirms aliasing vs. mutation and capture/retention.
+- Heap retention graphs inspected rather than guessing from lexical braces.
+- Object counts and ownership audited after batches.
+- If using native resources, meaningful `close()` / `reachabilityFence` points verified.
+- No application logic relying on weak-ref/GC timing.
 
-### 17.4. Tầng concurrency
+### 17.4. Concurrency Layer
 
-- Element object mutable có được chia sẻ giữa nhiều threads không?
-- Lambda capture đưa reference vào queue có giới hạn không?
-- Có happens-before/visibility đúng khi các threads sửa fields không?
-- Các tasks dùng resource sau khi loop/owner đóng không?
-- Có cơ chế cancel/timeout/cleanup khi execution thất bại không?
+- Are mutable element objects shared across threads?
+- Do lambda captures feed a bounded queue?
+- Is proper happens-before/visibility enforced when threads mutate fields?
+- Can tasks touch resources after the loop or owner closes them?
+- Are cancellation/timeout/cleanup paths defined on failure?
 
-**Một biến có scope ngắn không tự tạo thread safety.** Nếu nhiều threads dùng cùng object, Java Memory Model vẫn áp dụng đầy đủ.
+**A short variable scope does not create thread safety.** If multiple threads share an object, the Java Memory Model applies in full.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “`var` trong for-each là kiểu động.” | Kiểu được suy luận tại compile time theo phần tử source. |
-| “Biến hết scope nghĩa object được GC ngay.” | Scope, liveness, reachability và reclamation khác nhau. |
-| “Biến còn scope nghĩa object chắc chắn sống đến dấu `}`.” | JIT có thể xem local ref không còn cần trước đó theo chuẩn. |
-| “`for (var e : list)` tạo deep copy của từng phần tử.” | `e` nhận giá trị tham chiếu, vẫn cùng object identity. |
-| “`e = new E()` thay phần tử List.” | Chỉ thay local alias; dùng `List.set`/API phù hợp để thay container. |
-| “`e = null` xóa object khỏi collection.” | Không xóa slot List/array hoặc references khác. |
-| “`final var` khiến object immutable.” | Cấm gán lại biến, không cấm sửa trạng thái object. |
-| “Sau vòng lặp, object trong list tự hết reachable.” | List/iterator/captures có thể giữ chúng. |
-| “`List.copyOf` sao chép sâu từng object.” | Shallow unmodifiable list, giữ element references. |
-| “Lambda không thể capture biến for-each.” | Capture được khi local variable effectively final. |
-| “Capture + reassign trong cùng iteration vẫn biên dịch.” | Không, vì biến không còn effectively final. |
-| “Các callback chạy sau loop không thể dùng Item.” | Callback có thể giữ Item reference ngoài scope tên lặp. |
-| “`break` tự đóng Iterator/resource.” | Không có bảo đảm auto-close. |
-| “Hết block tự đóng `InputStream`.” | Cần `close` hoặc try-with-resources/ownership. |
-| “`System.gc` bảo đảm weak refs được clear.” | Không, GC timing không được cam kết. |
-| “Bytecode local slot là GC root giữ object suốt method.” | Runtime liveness có thể khác; JIT tối ưu theo ngữ nghĩa. |
-| “Mảng primitive cũng giữ object reference ở biến phần tử.” | Primitive values không phải object references. |
-| “`Iterable` luôn bộ nhớ O(1).” | Không, backing iterable/iterator có thể giữ nhiều objects. |
-| “Xóa trực tiếp List trong for-each luôn an toàn.” | Iterator semantics có thể bị vi phạm; dùng API thích hợp. |
-| “`WeakReference` là cách đóng socket/file.” | Weak ref không quản resource lifetime; dùng AutoCloseable. |
-| “JDK mới loại bỏ quy tắc scope for-each từ Java 10.” | Quy tắc JLS về contained statement và `var` vẫn áp dụng. |
-| “Scope ngắn tự làm code đa luồng an toàn.” | Shared mutable objects vẫn cần synchronization/memory visibility. |
+| "`var` in for-each is a dynamic type." | Type is inferred at compile time from source element type. |
+| "Variable leaving scope means object is GC'd immediately." | Scope, liveness, reachability, and reclamation are distinct. |
+| "Variable still in scope guarantees object lives until `}`." | JIT can treat a local ref as dead earlier within spec rules. |
+| "`for (var e : list)` deep-copies each element." | `e` receives a reference copy to the same object identity. |
+| "`e = new E()` replaces the element in `List`." | Replaces only the local alias; use `List.set`/container APIs. |
+| "`e = null` removes the object from the collection." | Does not clear `List`/array slots or other references. |
+| "`final var` makes the object immutable." | Forbids reassigning the variable, not mutating object state. |
+| "After the loop, objects in the list become unreachable." | List, iterator, and captures may still retain them. |
+| "`List.copyOf` deep-copies every object." | Shallow unmodifiable list retaining element references. |
+| "Lambdas cannot capture for-each variables." | Capture works whenever the local variable is effectively final. |
+| "Capture + reassignment in the same iteration compiles." | No, because the variable is no longer effectively final. |
+| "Callbacks running after the loop cannot use `Item`." | Callbacks can retain `Item` references outside loop-name scope. |
+| "`break` auto-closes `Iterator`/resources." | There is no automatic close guarantee. |
+| "Exiting a block auto-closes `InputStream`." | Needs explicit `close`, `try-with-resources`, or clear ownership. |
+| "`System.gc` guarantees weak refs are cleared." | No; GC timing is never guaranteed. |
+| "Bytecode local slot is a GC root retaining the object all method." | Runtime liveness can differ; JIT optimizes within semantics. |
+| "Primitive arrays hold object references in the loop variable." | Primitive values are not object references. |
+| "`Iterable` always uses O(1) memory." | No; backing iterables/iterators can retain many objects. |
+| "Removing directly from a `List` inside for-each is always safe." | Can violate iterator semantics; use appropriate APIs. |
+| "`WeakReference` closes sockets/files." | Weak refs do not manage resource lifecycles; use `AutoCloseable`. |
+| "Newer JDKs removed Java 10 for-each scope rules." | JLS rules for contained statements and `var` still apply. |
+| "Short scope makes multithreaded code safe." | Shared mutable objects still need synchronization/visibility. |
 
-## 19. Bài tập và lời giải
+## 19. Exercises and Solutions
 
-### Bài 1 — Scope biến
+### Exercise 1 — Variable Scope
 
 ~~~java
 for (var text : List.of("A")) {
@@ -1217,23 +1217,23 @@ for (var text : List.of("A")) {
 System.out.println(text);
 ~~~
 
-**Hỏi:** Biên dịch được không?
+**Question:** Does it compile?
 
-**Đáp án:** Không. `text` chỉ có scope trong contained Statement của enhanced for; dòng sau loop dùng tên không còn in scope.
+**Answer:** No. `text` is only in scope within the contained `Statement` of the enhanced `for`; the line after the loop references an out-of-scope identifier.
 
-### Bài 2 — `var` với List
+### Exercise 2 — `var` with `List`
 
-**Hỏi:** `List<String> strings` được duyệt bằng `for (var s : strings)` thì `s` có kiểu tĩnh nào?
+**Question:** If `List<String> strings` is traversed via `for (var s : strings)`, what is the static type of `s`?
 
-**Đáp án:** `String`; `var` suy luận từ element type, không biến Java thành dynamic typing.
+**Answer:** `String`; `var` infers from the element type without making Java dynamically typed.
 
-### Bài 3 — `var` với mảng
+### Exercise 3 — `var` with Arrays
 
-**Hỏi:** `for (var n : new int[]{1,2})` biến `n` là gì?
+**Question:** In `for (var n : new int[]{1,2})`, what is `n`?
 
-**Đáp án:** `int` primitive, không phải một reference tới object `Integer`.
+**Answer:** Primitive `int`, not an `Integer` object reference.
 
-### Bài 4 — Reassign local alias
+### Exercise 4 — Reassigning a Local Alias
 
 ~~~java
 for (var builder : builders) {
@@ -1241,158 +1241,158 @@ for (var builder : builders) {
 }
 ~~~
 
-**Hỏi:** Mảng `builders` có đổi các slots không?
+**Question:** Do the slots of `builders` change?
 
-**Đáp án:** Không. `builder` là local variable; array slots vẫn giữ references trước đó.
+**Answer:** No. `builder` is a local variable; the array slots retain their previous references.
 
-### Bài 5 — Mutation
+### Exercise 5 — Mutation
 
-**Hỏi:** Nếu thay phép gán ở bài 4 bằng `builder.append("!")` thì sao?
+**Question:** What if the assignment in Exercise 4 is replaced with `builder.append("!")`?
 
-**Đáp án:** Chính object `StringBuilder` được mảng trỏ tới thay đổi; mảng vẫn giữ object ấy.
+**Answer:** The `StringBuilder` object referenced by the array mutates; the array still holds that same object.
 
-### Bài 6 — `final var`
+### Exercise 6 — `final var`
 
-**Hỏi:** Trong `for (final var person : people)` có được gọi `person.rename("X")` không?
+**Question:** In `for (final var person : people)`, can you call `person.rename("X")`?
 
-**Đáp án:** Có nếu `rename` là method hợp lệ và `Person` mutable. `final` cấm `person = anotherPerson`, không đóng băng object.
+**Answer:** Yes, if `rename` is a valid method and `Person` is mutable. `final` forbids `person = anotherPerson`, not mutating the object.
 
-### Bài 7 — Hết scope có GC ngay không?
+### Exercise 7 — Does Leaving Scope Mean Immediate GC?
 
-**Đáp án:** Không. GC cần xét strong reachability qua toàn bộ graph, và không có cam kết thu hồi object ngay sau loop.
+**Answer:** No. GC considers strong reachability across the whole graph, with no guarantee of immediate reclamation after a loop.
 
-### Bài 8 — Copy list
+### Exercise 8 — Copying a List
 
-**Hỏi:** Sau `var snapshot = List.copyOf(items)` rồi `items.clear()`, snapshot còn giữ elements không?
+**Question:** After `var snapshot = List.copyOf(items)` and `items.clear()`, does `snapshot` still retain the elements?
 
-**Đáp án:** Có, nó vẫn chứa element references trong snapshot. `copyOf` không deep copy object state.
+**Answer:** Yes, it still holds the element references in `snapshot`. `copyOf` does not deep-copy object state.
 
-### Bài 9 — Lambda capture
+### Exercise 9 — Lambda Capture
 
-**Hỏi:** Tại sao `callbacks.add(() -> item.name())` trong enhanced for có thể biên dịch?
+**Question:** Why does `callbacks.add(() -> item.name())` compile inside an enhanced `for`?
 
-**Đáp án:** Mỗi iteration có biến phần tử được khởi tạo và có thể effectively final; lambda capture reference của iteration đó.
+**Answer:** Each iteration has a freshly initialized element variable that can be effectively final; the lambda captures that iteration's reference.
 
-### Bài 10 — Lambda + reassign
+### Exercise 10 — Lambda + Reassignment
 
-**Hỏi:** Nếu trong cùng body có `item = null` sau khi tạo lambda capture item, chuyện gì xảy ra?
+**Question:** If the same body adds `item = null` after creating a lambda capturing `item`, what happens?
 
-**Đáp án:** Compile-time error theo quy tắc effectively final. Không phải chỉ “lambda nhìn thấy null”; compiler từ chối.
+**Answer:** Compile-time error per the effectively-final rule. It does not merely make the lambda see `null`; the compiler rejects it.
 
-### Bài 11 — Async tasks
+### Exercise 11 — Async Tasks
 
-**Hỏi:** 10.000 tasks giữ reference tới payload lớn trong queue; loop đã xong. Payload được GC ngay không?
+**Question:** 10,000 tasks hold references to large payloads in a queue after the loop ends. Are payloads GC'd right away?
 
-**Đáp án:** Không nếu tasks/queue vẫn giữ strongly reachable object graph. Giới hạn queue/capture data và lifecycle.
+**Answer:** No, if tasks/queue keep the object graph strongly reachable. Bound queues, captured data, and lifecycles.
 
-### Bài 12 — Source List
+### Exercise 12 — Source `List`
 
-**Hỏi:** `largeList` có 1 triệu Item, for-each dùng từng Item. Có thể nói mỗi Item được giải phóng ngay sau lượt xử lý?
+**Question:** `largeList` holds 1 million `Item`s, and a for-each processes each `Item`. Can you say each `Item` is freed right after its turn?
 
-**Đáp án:** Không. `largeList` có thể giữ toàn bộ references đến khi list bị clear/không còn reachable, và còn có các owners khác.
+**Answer:** No. `largeList` keeps all references until cleared or unreachable, and other owners may exist.
 
-### Bài 13 — Arrays vs Iterable
+### Exercise 13 — Arrays vs. `Iterable`
 
-**Hỏi:** Source là `Item[]` thì for-each dùng `Iterator<Item>` không?
+**Question:** If the source is `Item[]`, does for-each use `Iterator<Item>`?
 
-**Đáp án:** Theo phép dịch JLS, mảng dùng index/length; `Iterable` dùng `Iterator`.
+**Answer:** Per JLS translation, arrays use index/length; `Iterable` uses `Iterator`.
 
-### Bài 14 — Mỗi iteration có source evaluation mới?
+### Exercise 14 — Does Each Iteration Re-Evaluate the Source?
 
-**Hỏi:** Custom Iterable có `iterator()` đếm số lần; for-each chạy hai phần tử trong một loop. Method đó thường được gọi mấy lần trong ví dụ chuẩn?
+**Question:** A custom `Iterable` counts `iterator()` calls; for-each iterates over two elements in one loop. How many times is `iterator()` called in a standard run?
 
-**Đáp án:** Một lần để lấy iterator, sau đó `hasNext/next` cho từng phần tử. Demo xác nhận count=1.
+**Answer:** Once to obtain the iterator, followed by `hasNext`/`next` per element. The demo verified `count=1`.
 
-### Bài 15 — Weak refs
+### Exercise 15 — Weak Refs
 
-**Hỏi:** Gọi `System.gc()` rồi `weak.get()==null` có luôn đúng không?
+**Question:** Does calling `System.gc()` guarantee `weak.get()==null`?
 
-**Đáp án:** Không, timing và việc thu hồi/clear references không được bảo đảm theo số lần gọi GC.
+**Answer:** No; GC timing and clearing of references are not guaranteed per GC call.
 
-### Bài 16 — Resource
+### Exercise 16 — Resources
 
-**Hỏi:** Vì sao try-with-resources được ưu tiên hơn việc hy vọng biến `stream` tự mất sau mỗi iteration?
+**Question:** Why is `try-with-resources` preferred over hoping a `stream` variable vanishes after each iteration?
 
-**Đáp án:** Try-with-resources gọi `close()` deterministically khi rời block theo contract, không phụ thuộc GC.
+**Answer:** `try-with-resources` invokes `close()` deterministically upon exiting the block per contract, independent of GC.
 
-### Bài 17 — Reachability fence
+### Exercise 17 — Reachability Fence
 
-**Hỏi:** `Reference.reachabilityFence(resource)` dùng để làm gì?
+**Question:** What is `Reference.reachabilityFence(resource)` used for?
 
-**Đáp án:** Đảm bảo `resource` strongly reachable ít nhất đến sau lời gọi, có ích khi native/Cleaner cleanup có thể quan sát; nó không trigger GC hoặc close resource.
+**Answer:** Keeping `resource` strongly reachable at least past that call, useful when native/`Cleaner` cleanup could otherwise observe early collection; it does not trigger GC or close resources.
 
-### Bài 18 — Iterator remove
+### Exercise 18 — Iterator Removal
 
-**Hỏi:** Muốn xóa các phần tử matching predicate khỏi mutable List, nên xóa trực tiếp trong for-each không?
+**Question:** To delete elements matching a predicate from a mutable `List`, should you remove directly inside for-each?
 
-**Đáp án:** Không nên. Dùng `removeIf` hoặc explicit Iterator.remove với collection hỗ trợ và kiểm tra semantics.
+**Answer:** No. Use `removeIf` or explicit `Iterator.remove()` on supporting collections, and check semantics.
 
-### Bài 19 — Tên biến lặp được tái sử dụng
+### Exercise 19 — Reusing Loop Variable Names
 
-**Hỏi:** Hai vòng `for (var item : first)` và `for (var item : second)` đứng nối tiếp có được dùng cùng tên không?
+**Question:** Can two sequential loops `for (var item : first)` and `for (var item : second)` use the same variable name?
 
-**Đáp án:** Được khi scopes không chồng nhau. Việc trùng tên không làm hai vòng chia sẻ object identity hay data.
+**Answer:** Yes, because their scopes do not overlap. Reusing the name does not share object identity or data between loops.
 
-### Bài 20 — Object có nhiều owners
+### Exercise 20 — Object with Multiple Owners
 
-**Hỏi:** Một Item được giữ bởi List, static cache và một lambda. Bỏ List và rời scope của for-each đã đủ eligible để GC chưa?
+**Question:** An `Item` is held by a `List`, a static cache, and a lambda. Is clearing the `List` and leaving for-each scope enough for GC eligibility?
 
-**Đáp án:** Chưa, nếu static cache/lambda còn reachable thì Item vẫn có đường strong reference.
+**Answer:** No; as long as the static cache or lambda remains reachable, `Item` still has strong reference paths.
 
-### Bài 21 — Thread safety
+### Exercise 21 — Thread Safety
 
-**Hỏi:** Mỗi thread có biến for-each riêng nhưng tham chiếu tới cùng một object mutable. Có thể bỏ synchronization không?
+**Question:** Each thread has its own for-each variable pointing to the same mutable object. Can synchronization be omitted?
 
-**Đáp án:** Không. Scope local riêng không tránh data race trên object chung; cần contract immutability/thread-safe operations hoặc synchronization thích hợp.
+**Answer:** No. Separate local scopes do not prevent data races on a shared object; immutability, thread-safe contracts, or proper synchronization are still needed.
 
-### Bài 22 — Kiểm chứng bytecode
+### Exercise 22 — Bytecode Verification
 
-**Hỏi:** `javap -c` thấy Iterator.next và arraylength thì kết luận gì?
+**Question:** If `javap -c` shows `Iterator.next` and `arraylength`, what can you conclude?
 
-**Đáp án:** Có hai phép duyệt tương ứng với source Iterable và array. Không thể kết luận thời điểm GC reclaim chính xác từ số local slot ở bytecode.
+**Answer:** There are two traversal paths corresponding to an `Iterable` source and an array source. Exact GC reclamation times cannot be deduced from bytecode local slots.
 
-## 20. Checklist đọc và review code Java hiện đại
+## 20. Checklist for Reading and Reviewing Modern Java Code
 
-- [ ] Đã xác định rõ code dùng **enhanced for** thay vì `Stream.forEach` chưa?
-- [ ] Có hiểu `for (var item : items)` vẫn có static inferred type không?
-- [ ] Có biết tên `item` chỉ thuộc contained Statement theo JLS `6.3` không?
-- [ ] Có phân biệt lexical scope, liveness, reachability, reclamation không?
-- [ ] Có tránh khẳng định object được GC ngay khi kết thúc iteration không?
-- [ ] Có xem source List/array/Iterable còn giữ item references không?
-- [ ] Có xem object có được lưu vào field/static cache/return value không?
-- [ ] Có xem lambda/method reference/async queue giữ element không?
-- [ ] Có tránh hiểu `List.copyOf` là deep copy không?
-- [ ] Có phân biệt gán lại `item` với mutation của object/slot container không?
-- [ ] Có hiểu `final var` cấm rebind nhưng không cấm object mutable methods không?
-- [ ] Có phân biệt primitive array và reference array không?
-- [ ] Có hiểu Iterable tạo Iterator, array được duyệt qua length/index theo JLS không?
-- [ ] Có không viết logic phụ thuộc chính xác GC timing hoặc `System.gc()` không?
-- [ ] Có sử dụng `Reference.reachabilityFence` chỉ khi có lý do native/Cleaner rõ không?
-- [ ] Có dùng try-with-resources để bảo đảm close khi application sở hữu resource không?
-- [ ] Có kiểm tra ownership trước khi clear/close collection được chia sẻ không?
-- [ ] Có dùng `removeIf`/Iterator API đúng khi sửa cấu trúc collection không?
-- [ ] Có xem task queue, futures, listeners và callback storage không bị unbounded không?
-- [ ] Có hạn chế capture nguyên object graph nếu async chỉ cần ID/DTO không?
-- [ ] Có xem bytecode bằng `javap` khi cần nhưng không suy sai GC từ local slots không?
-- [ ] Có dùng heap dump/profiler cho memory leaks thay vì dự đoán từ dấu `}` không?
-- [ ] Có giữ ví dụ compile-negative tách khỏi chương trình runnable không?
-- [ ] Có kiểm tra code với `javac --release 17` hoặc runtime release mục tiêu không?
-- [ ] Có áp dụng quy tắc đồng bộ/memory visibility khi objects được nhiều threads dùng không?
+- [ ] Identified clearly whether the code uses **enhanced `for`** rather than `Stream.forEach`?
+- [ ] Understood that `for (var item : items)` still has a statically inferred type?
+- [ ] Known that `item` is scoped strictly to the contained `Statement` per JLS `6.3`?
+- [ ] Distinguished lexical scope, liveness, reachability, and reclamation?
+- [ ] Avoided claiming objects are GC'd immediately upon finishing an iteration?
+- [ ] Checked whether the source `List`/array/`Iterable` still holds item references?
+- [ ] Checked whether objects were stored into fields, static caches, or return values?
+- [ ] Checked whether lambdas, method references, or async queues retain elements?
+- [ ] Avoided treating `List.copyOf` as a deep copy?
+- [ ] Distinguished reassigning `item` from mutating an object or container slot?
+- [ ] Understood `final var` forbids rebinding but not mutating object state?
+- [ ] Distinguished primitive arrays from reference arrays?
+- [ ] Understood `Iterable` creates an `Iterator` while arrays iterate via length/index per JLS?
+- [ ] Avoided writing logic dependent on exact GC timing or `System.gc()`?
+- [ ] Used `Reference.reachabilityFence` only when there is a clear native/`Cleaner` need?
+- [ ] Used `try-with-resources` to guarantee closing when the application owns the resource?
+- [ ] Verified ownership before clearing/closing shared collections?
+- [ ] Used `removeIf`/proper `Iterator` APIs when structurally modifying collections?
+- [ ] Checked that task queues, futures, listeners, and callback stores are bounded?
+- [ ] Avoided capturing whole object graphs when async work needs only an ID or DTO?
+- [ ] Inspected bytecode via `javap` when needed without misinterpreting local slots as GC rules?
+- [ ] Used heap dumps/profilers for memory leaks instead of guessing from `}` braces?
+- [ ] Kept compile-negative examples separate from runnable demos?
+- [ ] Checked code with `javac --release 17` or the target runtime release?
+- [ ] Applied synchronization/memory visibility rules whenever objects are shared across threads?
 
-## 21. Nguồn chính thức, còn áp dụng
+## 21. Official, Currently Applicable Sources
 
-- [JLS 25 — `6.3 Scope of a Declaration`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3): phạm vi local variable trong enhanced for là contained Statement.
-- [JLS 25 — `14.14.2 The Enhanced `for` Statement`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2): quy tắc khởi tạo phần tử ở mỗi lượt, kiểu biến và phép dịch qua Iterator/array.
-- [JEP 286 — Local-Variable Type Inference (Java 10)](https://openjdk.org/jeps/286): dùng `var` cho enhanced for và suy luận kiểu tĩnh.
-- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): `var` trong for-each còn được hỗ trợ ở Java 17+.
-- [JLS 25 — `12.6.1 Reachability Optimizations`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.6.1): compiler có thể rút ngắn object reachability khi local value không còn cần.
-- [Java SE 25 — `java.lang.ref.Reference.reachabilityFence`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Reference.html#reachabilityFence(java.lang.Object)): đảm bảo strong reachability qua điểm cần thiết, không khởi động GC.
-- [Java SE 25 — `java.lang.ref` package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/package-summary.html): phân loại strong/soft/weak/phantom references và reachability.
-- [Java SE 25 — `WeakReference`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/WeakReference.html): weak references không ngăn GC trong điều kiện referent chỉ weakly reachable.
-- [Java SE 25 — `Iterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html): `hasNext`, `next`, optional `remove`, điều kiện thay đổi backing collection.
-- [Java SE 25 — `Collection.removeIf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html#removeIf(java.util.function.Predicate)): xóa phần tử qua iterator theo contract.
-- [Java SE 17 — `List.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): danh sách unmodifiable, shallow element references.
-- [Java SE 25 — `AutoCloseable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html): tài nguyên được đóng qua `try-with-resources`.
-- [Java SE 25 — `Runtime.gc`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html#gc()): gọi GC không bảo đảm thu hồi một object cụ thể.
+- [JLS 25 — `6.3 Scope of a Declaration`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3): enhanced-for local variable scope is the contained `Statement`.
+- [JLS 25 — `14.14.2 The Enhanced `for` Statement`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2): per-iteration element initialization, variable type, and `Iterator`/array translation.
+- [JEP 286 — Local-Variable Type Inference (Java 10)](https://openjdk.org/jeps/286): using `var` in enhanced `for` and static type inference.
+- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): `var` in for-each remains supported in Java 17+.
+- [JLS 25 — `12.6.1 Reachability Optimizations`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.6.1): compilers may shorten object reachability when local values are no longer needed.
+- [Java SE 25 — `java.lang.ref.Reference.reachabilityFence`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Reference.html#reachabilityFence(java.lang.Object)): keeps strong reachability past a point without triggering GC.
+- [Java SE 25 — `java.lang.ref` package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/package-summary.html): classification of strong/soft/weak/phantom references and reachability.
+- [Java SE 25 — `WeakReference`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/WeakReference.html): weak references do not prevent GC when a referent is only weakly reachable.
+- [Java SE 25 — `Iterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html): `hasNext`, `next`, optional `remove`, backing collection modification conditions.
+- [Java SE 25 — `Collection.removeIf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html#removeIf(java.util.function.Predicate)): removing elements via iterator per contract.
+- [Java SE 17 — `List.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): unmodifiable list with shallow element references.
+- [Java SE 25 — `AutoCloseable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html): deterministic closing via `try-with-resources`.
+- [Java SE 25 — `Runtime.gc`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html#gc()): calling GC does not guarantee collection of a specific object.
 
-**Kết luận:** Với `for (var item : items)` từ Java 10, **tên biến `item` chỉ có scope trong thân vòng lặp**; mỗi lượt lấy một giá trị phần tử theo phép dịch Iterator hoặc array. Nhưng **scope không quyết định thời điểm object bị GC**: source collection, array slots, snapshots, lambdas, async tasks và nhiều owners khác có thể giữ tham chiếu mạnh lâu hơn, trong khi JIT có thể xác định local value không còn cần trước dấu `}`. Đánh giá lifetime theo **đồ thị tham chiếu, quyền sở hữu và last use**; dùng deterministic closing cho resources, tránh kiểm thử dựa vào GC timing.
+**Conclusion:** With `for (var item : items)` since Java 10, **the variable name `item` is scoped strictly to the loop body**; each pass obtains an element value via `Iterator` or array translation. However, **scope does not dictate when GC reclaims objects**: source collections, array slots, snapshots, lambdas, async tasks, and other owners can maintain strong references much longer, while the JIT can also determine a local value is no longer needed before `}`. Evaluate lifetime by **reference graphs, ownership, and last use**; use deterministic closing for resources and avoid tests dependent on GC timing.

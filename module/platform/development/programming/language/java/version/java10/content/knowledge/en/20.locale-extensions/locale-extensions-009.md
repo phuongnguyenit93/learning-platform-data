@@ -1,76 +1,76 @@
-# Quan hệ giữa các khóa `ca` và `nu` trong Unicode Locale Extensions (Java 10+)
+# Relationship Between the `ca` and `nu` Keys in Unicode Locale Extensions (Java 10+)
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`java.util.Locale` không chỉ lưu mã ngôn ngữ và vùng lãnh thổ như `vi-VN`, `ja-JP` hay `th-TH`. Theo chuẩn **IETF BCP 47** và **Unicode Locale Data Markup Language (UTS #35/LDML)**, một thẻ ngôn ngữ có thể chứa các **Unicode locale keyword** để mô tả cách ứng dụng mong muốn xử lý lịch, chữ số, tiền tệ, vùng áp dụng quy tắc hoặc múi giờ.
+`java.util.Locale` does more than store language and territory codes such as `vi-VN`, `ja-JP`, or `th-TH`. According to **IETF BCP 47** and **Unicode Locale Data Markup Language (UTS #35/LDML)**, a language tag can include **Unicode locale keywords** to describe how an application prefers to handle calendars, digits, currencies, regional rule overrides, or time zones.
 
-Trong nhóm này, hai khóa nền tảng là:
+Within this group, two foundational keys are:
 
-- **`ca` — calendar**: hệ lịch, ví dụ `buddhist`, `japanese`, `gregory`.
-- **`nu` — numbering system**: hệ chữ số dùng khi định dạng, ví dụ `thai`, `latn`, `arab`.
+- **`ca` — calendar**: calendar system, e.g., `buddhist`, `japanese`, `gregory`.
+- **`nu` — numbering system**: digit numbering system used during formatting, e.g., `thai`, `latn`, `arab`.
 
-Hai khóa **độc lập nhưng có thể phối hợp**. Một locale có thể yêu cầu **lịch Phật giáo** và **chữ số Thái** cùng lúc: `th-TH-u-ca-buddhist-nu-thai`.
+The two keys are **independent yet composable**. A single locale can request both the **Buddhist calendar** and **Thai digits** simultaneously: `th-TH-u-ca-buddhist-nu-thai`.
 
-Điểm lịch sử quan trọng: **`ca` và `nu` đã được Java hỗ trợ trước Java 10**, cụ thể tài liệu quốc tế hóa của Oracle ghi nhận Java SE 9 đã hỗ trợ hai khóa này. Java 10 mở rộng hỗ trợ thêm **`cu`** (currency), **`fw`** (first day of week), **`rg`** (region override), **`tz`** (time zone), đồng thời giới thiệu **`DateTimeFormatter.localizedBy(Locale)`** để áp dụng các lựa chọn bản địa hóa có trong locale. Không nên trình bày `ca` và `nu` như tính năng lần đầu xuất hiện ở Java 10.
+Important historical point: **`ca` and `nu` were already supported in Java before Java 10**; specifically, Oracle's internationalization documentation notes that Java SE 9 already supported these two keys. Java 10 expanded support for **`cu`** (currency), **`fw`** (first day of week), **`rg`** (region override), and **`tz`** (time zone), and also introduced **`DateTimeFormatter.localizedBy(Locale)`** to apply localization preferences contained in a locale. `ca` and `nu` should not be presented as features introduced for the first time in Java 10.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Đọc và tạo BCP 47 tag có các cặp `ca`/`nu`.
-2. Phân biệt chức năng của hai khóa và hiểu chúng không thay thế nhau.
-3. Dùng `Locale.forLanguageTag`, `Locale.Builder`, `getUnicodeLocaleType` và `toLanguageTag`.
-4. Kiểm tra tác động lên `Calendar`, `Chronology`, `NumberFormat` và đặc biệt `DateTimeFormatter.localizedBy`.
-5. Biết giới hạn của `withLocale`, sự phụ thuộc dữ liệu/provider của runtime, cùng các lỗi i18n thường gặp.
-6. Chạy ví dụ Java 17+ có stdout đã được kiểm chứng.
+1. Read and construct BCP 47 tags containing `ca`/`nu` pairs.
+2. Distinguish the roles of both keys and understand that they do not replace each other.
+3. Use `Locale.forLanguageTag`, `Locale.Builder`, `getUnicodeLocaleType`, and `toLanguageTag`.
+4. Verify their effects on `Calendar`, `Chronology`, `NumberFormat`, and especially `DateTimeFormatter.localizedBy`.
+5. Understand the limitations of `withLocale`, runtime data/provider dependencies, and common i18n pitfalls.
+6. Run a Java 17+ example with verified stdout.
 
-## 1. Đọc cú pháp `-u-ca-...-nu-...`
+## 1. Reading the `-u-ca-...-nu-...` Syntax
 
-Một BCP 47 language tag thông dụng có dạng:
+A typical BCP 47 language tag has the form:
 
 ~~~text
-ngôn-ngữ [-Script] [-Vùng] -u-[khóa-loại]...
+language [-Script] [-Region] -u-[key-type]...
 ~~~
 
-Đoạn **`-u-`** mở đầu *Unicode locale extension*. Phần sau chứa các keyword gồm **khóa hai ký tự** và **loại (type)**:
+The **`-u-`** segment opens the *Unicode locale extension*. The following part holds keywords consisting of a **two-character key** and a **type**:
 
 ~~~text
 th-TH-u-ca-buddhist-nu-thai
 │  │  │ │           │
-│  │  │ │           └─ nu=thai: dùng hệ chữ số Thái khi service hỗ trợ
-│  │  │ └───────────── ca=buddhist: yêu cầu hệ lịch Phật giáo
+│  │  │ │           └─ nu=thai: use Thai digits when the service supports it
+│  │  │ └───────────── ca=buddhist: request the Buddhist calendar system
 │  │  └─────────────── u: Unicode locale extension
-│  └────────────────── vùng TH (Thái Lan)
-└───────────────────── ngôn ngữ th (tiếng Thái)
+│  └────────────────── region TH (Thailand)
+└───────────────────── language th (Thai)
 ~~~
 
-Ví dụ khác:
+More examples:
 
-| Language tag | `ca` | `nu` | Ý nghĩa |
+| Language tag | `ca` | `nu` | Meaning |
 | --- | --- | --- | --- |
-| `ja-JP-u-ca-japanese` | `japanese` | Không chỉ định | Nhật ngữ/Japan, ưu tiên lịch Nhật |
-| `th-TH-u-nu-thai` | Không chỉ định | `thai` | Chọn chữ số Thái khi định dạng số |
-| `th-TH-u-ca-buddhist-nu-thai` | `buddhist` | `thai` | Phối hợp lịch Phật giáo và chữ số Thái |
-| `ja-JP-u-ca-japanese-nu-latn` | `japanese` | `latn` | Lịch Nhật, chữ số Latin `0–9` |
-| `en-US-u-ca-gregory-nu-thai` | `gregory` | `thai` | Tiếng Anh/Mỹ, lịch Gregory, chữ số Thái |
-| `en-US` | Không chỉ định | Không chỉ định | Dùng mặc định theo locale/provider |
+| `ja-JP-u-ca-japanese` | `japanese` | Unspecified | Japanese/Japan, prefers Japanese calendar |
+| `th-TH-u-nu-thai` | Unspecified | `thai` | Selects Thai digits when formatting numbers |
+| `th-TH-u-ca-buddhist-nu-thai` | `buddhist` | `thai` | Combines Buddhist calendar and Thai digits |
+| `ja-JP-u-ca-japanese-nu-latn` | `japanese` | `latn` | Japanese calendar, Latin digits `0–9` |
+| `en-US-u-ca-gregory-nu-thai` | `gregory` | `thai` | English/US, Gregorian calendar, Thai digits |
+| `en-US` | Unspecified | Unspecified | Uses locale/provider defaults |
 
-Các cặp được biểu diễn bằng chữ thường trong language tag chuẩn hóa. Trong dạng serialization, các khóa Unicode được sắp xếp theo **thứ tự chữ cái** (ví dụ `ca` trước `nu`), không phải theo thứ tự lời gọi API khi xây dựng đối tượng.
+Pairs appear in lowercase in the canonicalized language tag. During serialization, Unicode keys are sorted in **alphabetical order** (for instance, `ca` before `nu`), not the order of API setter calls when constructing the object.
 
-**Không được nhầm:**
+**Do not confuse:**
 
-- `-u-` là **extension singleton**, không phải một keyword giống `ca`/`nu`.
-- `ca` là **loại lịch**, không phải mã quốc gia như `CA` (Canada).
-- `nu` không phải ngôn ngữ, vùng hay mã tiền tệ; nó chỉ định numbering system.
-- `th` và `TH` là hai thành phần cơ bản; `ca`/`nu` là các **ưu tiên bổ sung** của dịch vụ bản địa hóa.
+- `-u-` is an **extension singleton**, not a keyword like `ca`/`nu`.
+- `ca` is **calendar type**, not a country code such as `CA` (Canada).
+- `nu` is not a language, region, or currency code; it specifies the numbering system.
+- `th` and `TH` are the base components; `ca`/`nu` are **additional preferences** for localization services.
 
-## 2. `ca` điều khiển điều gì?
+## 2. What Does `ca` Control?
 
-`ca` viết tắt cho **calendar**, xác định hệ lịch mong muốn của các thành phần xử lý ngày tháng phù hợp. Một số loại có ý nghĩa:
+`ca` stands for **calendar**, specifying the preferred calendar system for components that handle dates appropriately. Common meaningful types include:
 
-- `gregory`: lịch Gregory.
-- `buddhist`: hệ lịch Phật giáo Thái Lan.
-- `japanese`: hệ lịch Nhật với các niên hiệu (*era*).
+- `gregory`: Gregorian calendar.
+- `buddhist`: Thai Buddhist calendar.
+- `japanese`: Japanese calendar with eras.
 
-Ví dụ:
+Example:
 
 ~~~java
 Locale calendarLocale =
@@ -80,95 +80,95 @@ System.out.println(calendarLocale.getUnicodeLocaleType("ca"));
 // buddhist
 ~~~
 
-Khi đưa locale này cho một API có hỗ trợ khóa `ca`, nó có thể dùng hệ lịch được yêu cầu. Trong Java:
+When this locale is passed to an API supporting the `ca` key, it can adopt the requested calendar system. In Java:
 
 ~~~java
 Calendar cal = Calendar.getInstance(calendarLocale);
-System.out.println(cal.getCalendarType()); // buddhist trên JDK hỗ trợ
+System.out.println(cal.getCalendarType()); // buddhist on a supporting JDK
 ~~~
 
-`Calendar.getInstance(Locale)` có thể nhận biết `ca`. Với `java.time`, có thể kiểm tra trực tiếp:
+`Calendar.getInstance(Locale)` recognizes `ca`. With `java.time`, you can inspect directly:
 
 ~~~java
 Chronology chronology = Chronology.ofLocale(calendarLocale);
 System.out.println(chronology.getId()); // ThaiBuddhist
 ~~~
 
-Ở đây `Chronology.ofLocale` chọn một **hệ lịch**. Tuy nhiên, `LocalDate` thường vẫn là ngày ISO; chỉ đặt locale không có nghĩa đối tượng `LocalDate` gốc được đổi kiểu hoặc thay đổi giá trị ngày.
+Here `Chronology.ofLocale` selects a **calendar system**. However, `LocalDate` normally remains an ISO date; merely creating a locale does not convert an existing `LocalDate` object's type or date value.
 
-**Cần phân biệt hệ lịch với múi giờ:** `ca=japanese` nói về hệ lịch/era, **không** có nghĩa múi giờ Japan/Tokyo. Múi giờ là khái niệm độc lập, có thể được điều khiển bằng `ZoneId`, `TimeZone` hoặc Unicode key `tz` ở API hỗ trợ.
+**Distinguish calendar system from time zone:** `ca=japanese` specifies a calendar/era system; it does **not** mean the Japan/Tokyo time zone. Time zone is an independent concept controlled by `ZoneId`, `TimeZone`, or the Unicode key `tz` in supporting APIs.
 
-### Hệ lịch không chỉ là cách in năm
+### A Calendar System Is Not Just How the Year Is Printed
 
-Một hệ lịch có thể có cách đánh số năm, niên hiệu và quy tắc xác định ngày khác. Vì vậy đừng nghĩ `ca` luôn chỉ cộng/trừ một hằng số vào năm ISO. Ví dụ `japanese` liên quan đến **era Nhật**, còn `buddhist` có cách biểu diễn năm Phật lịch. Với xử lý ngày tháng nghiệp vụ, cần chọn `Chronology` phù hợp, không tự biến đổi số năm bằng công thức tùy ý.
+A calendar system can have different year numbering, eras, and date-determination rules. Therefore, do not think `ca` simply adds or subtracts a constant from the ISO year. For instance, `japanese` involves **Japanese eras**, whereas `buddhist` has Buddhist-era year representation. For date business logic, choose the appropriate `Chronology` rather than transforming year numbers with ad-hoc arithmetic.
 
-## 3. `nu` điều khiển điều gì?
+## 3. What Does `nu` Control?
 
-`nu` là khóa **numbering system**: nó biểu thị kiểu chữ số hoặc hệ số được một số dịch vụ định dạng hỗ trợ. Các loại thường gặp:
+`nu` is the **numbering system** key: it specifies the digit style or numeral system supported by certain formatting services. Common types:
 
-| Giá trị `nu` | Ý nghĩa điển hình |
+| `nu` Value | Typical Meaning |
 | --- | --- |
-| `latn` | Chữ số Latin/ASCII `0 1 2 ... 9` |
-| `thai` | Chữ số Thái `๐ ๑ ๒ ... ๙` |
-| `arab` | Chữ số Arabic-Indic trong các locale/provider phù hợp |
+| `latn` | Latin/ASCII digits `0 1 2 ... 9` |
+| `thai` | Thai digits `๐ ๑ ๒ ... ๙` |
+| `arab` | Arabic-Indic digits in appropriate locales/providers |
 
-Ví dụ:
+Example:
 
 ~~~java
 Locale thaiDigits = Locale.forLanguageTag("th-TH-u-nu-thai");
 NumberFormat formatter = NumberFormat.getIntegerInstance(thaiDigits);
 
 String localizedNumber = formatter.format(12345);
-// Trên JDK có dữ liệu locale tương ứng: "๑๒,๓๔๕"
+// On a JDK with corresponding locale data: "๑๒,๓๔๕"
 ~~~
 
-Giá trị số nguyên `12345` **không thay đổi**. Chỉ **biểu diễn dạng văn bản** được bản địa hóa. `nu` không biến `int`, `long`, `BigDecimal` hay các phép tính của Java thành một hệ số học khác.
+The integer value `12345` **does not change**. Only the **text representation** is localized. `nu` does not convert `int`, `long`, `BigDecimal`, or Java arithmetic into another numeric system.
 
-Một cách kiểm tra ký tự số không dựa vào dấu phân tách hàng nghìn:
+A way to inspect the digit character without depending on the thousands separator:
 
 ~~~java
 char zero = DecimalFormatSymbols.getInstance(thaiDigits)
         .getZeroDigit();
-// Trên JDK hỗ trợ nu=thai, zero là ký tự '๐'.
+// On a JDK supporting nu=thai, zero is the character '๐'.
 ~~~
 
-Tuy nhiên, `nu` không phải mệnh lệnh tuyệt đối đối với **mọi** thư viện:
+However, `nu` is not an absolute mandate for **every** library:
 
-- API locale-sensitive như `NumberFormat` có thể áp dụng numbering system.
-- `String.valueOf(12345)` hoặc `Integer.toString(12345)` không tự nhận một `Locale` và không đổi sang chữ số Thái.
-- `DecimalFormatSymbols` và `DateTimeFormatter` có cơ chế điều chỉnh chữ số riêng.
-- Mức hỗ trợ của một tổ hợp khóa/loại có thể phụ thuộc CLDR, provider và runtime.
+- Locale-sensitive APIs such as `NumberFormat` can apply the numbering system.
+- `String.valueOf(12345)` or `Integer.toString(12345)` takes no `Locale` and will not convert to Thai digits.
+- `DecimalFormatSymbols` and `DateTimeFormatter` have their own digit-configuration mechanisms.
+- Support for a given key/type combination can depend on CLDR, providers, and runtime.
 
-Đừng dùng kết quả của `String.valueOf` để kiểm tra liệu `nu` đã được một `Locale` lưu hay chưa. Hãy dùng đúng dịch vụ định dạng có nhận Locale.
+Do not use `String.valueOf` output to check whether `nu` was stored in a `Locale`. Use an appropriate formatting service that accepts a Locale.
 
-## 4. Quan hệ thực sự giữa `ca` và `nu`
+## 4. The Actual Relationship Between `ca` and `nu`
 
-Hai khóa biểu diễn **hai chiều bản địa hóa độc lập**:
+The two keys represent **two independent localization dimensions**:
 
-| Thành phần | `ca` | `nu` |
+| Aspect | `ca` | `nu` |
 | --- | --- | --- |
-| Điều khiển | Hệ lịch/chronology | Hệ chữ số/numbering |
-| Phạm vi điển hình | `Calendar`, `Chronology`, formatter ngày có hỗ trợ | `NumberFormat`, `DecimalFormatSymbols`, formatter số/ngày có hỗ trợ |
-| Có thể tồn tại riêng? | Có | Có |
-| Có thể kết hợp? | Có | Có |
-| Tác động trực tiếp lên phép tính số? | Không | Không |
-| Tự đặt múi giờ? | Không | Không |
-| Có thay đổi `Locale.getLanguage()/getCountry()`? | Không | Không |
+| Controls | Calendar system / chronology | Digit style / numbering system |
+| Typical scope | `Calendar`, `Chronology`, supporting date formatters | `NumberFormat`, `DecimalFormatSymbols`, supporting number/date formatters |
+| Can exist alone? | Yes | Yes |
+| Can be combined? | Yes | Yes |
+| Direct effect on numeric arithmetic? | No | No |
+| Automatically sets time zone? | No | No |
+| Changes `Locale.getLanguage()/getCountry()`? | No | No |
 
-Do độc lập, cùng một locale có thể:
+Because they are independent, the same locale can:
 
-- Dùng hệ lịch **Phật giáo**, nhưng số biểu diễn bằng **chữ số Latin**: `th-TH-u-ca-buddhist-nu-latn`.
-- Dùng hệ lịch **ISO/Gregory** phù hợp và chữ số **Thái**: `th-TH-u-ca-gregory-nu-thai`.
-- Dùng hệ lịch **Nhật** và số thông thường bằng **Latin**: `ja-JP-u-ca-japanese-nu-latn`.
-- Dùng đồng thời lịch Phật giáo và chữ số Thái: `th-TH-u-ca-buddhist-nu-thai`.
+- Use the **Buddhist** calendar while formatting numbers in **Latin digits**: `th-TH-u-ca-buddhist-nu-latn`.
+- Use the appropriate **ISO/Gregorian** calendar with **Thai** digits: `th-TH-u-ca-gregory-nu-thai`.
+- Use the **Japanese** calendar with ordinary **Latin** digits: `ja-JP-u-ca-japanese-nu-latn`.
+- Use both the Buddhist calendar and Thai digits together: `th-TH-u-ca-buddhist-nu-thai`.
 
-Với ngày ISO `2024-04-13`, cách hiển thị với Thai Buddhist chronology có thể biểu diễn năm **2567**; khi chọn `nu=thai`, các chữ số hiển thị có thể là `๒๕๖๗`. Hai thay đổi không mâu thuẫn: một thay đổi **giá trị trường năm của hệ lịch khi biểu diễn**, một thay đổi **glyph chữ số**.
+For ISO date `2024-04-13`, rendering with the Thai Buddhist chronology can display year **2567**; when `nu=thai` is also selected, the rendered digits can be `๒๕๖๗`. The two changes do not conflict: one changes **the calendar system's year field during presentation**, and the other changes **the digit glyphs**.
 
-**Không được khẳng định** `ca` luôn tự áp `nu`, hoặc `nu` luôn tự chọn lịch tương ứng. Thái Lan có mặc định văn hóa trong một số API, nhưng đó là **quy ước mặc định/compatibility**, không phải quan hệ logic bắt buộc giữa hai Unicode keyword.
+**Never assert** that `ca` always implies `nu`, or that `nu` always picks a matching calendar. Thailand has cultural defaults in certain APIs, but those are **default/compatibility conventions**, not a mandatory logical link between the two Unicode keywords.
 
-## 5. Tạo và đọc Locale chứa hai khóa
+## 5. Creating and Reading a Locale Containing Both Keys
 
-### 5.1. Dùng `Locale.forLanguageTag`
+### 5.1. Using `Locale.forLanguageTag`
 
 ~~~java
 Locale locale =
@@ -181,9 +181,9 @@ System.out.println(locale.getUnicodeLocaleType("ca")); // buddhist
 System.out.println(locale.getUnicodeLocaleType("nu")); // thai
 ~~~
 
-`forLanguageTag` là API hiện hành để tạo `Locale` từ BCP 47 language tag. `toLanguageTag()` là cách phù hợp để **serialize** Locale theo BCP 47; không dùng `Locale.toString()` thay cho tag trao đổi giữa các hệ thống vì cú pháp của nó được thiết kế cho debugging/compatibility.
+`forLanguageTag` is the current API for creating a `Locale` from a BCP 47 language tag. `toLanguageTag()` is the right way to **serialize** a Locale per BCP 47; do not use `Locale.toString()` as an interchange tag across systems because its syntax is designed for debugging/compatibility.
 
-### 5.2. Dùng `Locale.Builder`
+### 5.2. Using `Locale.Builder`
 
 ~~~java
 Locale locale = new Locale.Builder()
@@ -197,11 +197,11 @@ System.out.println(locale.toLanguageTag());
 // en-US-u-ca-japanese-nu-thai
 ~~~
 
-Dù gọi `setUnicodeLocaleKeyword("nu",...)` trước `setUnicodeLocaleKeyword("ca",...)`, tag chuẩn hóa vẫn hiển thị **`ca` trước `nu`** theo thứ tự khóa.
+Even though `setUnicodeLocaleKeyword("nu",...)` was called before `setUnicodeLocaleKeyword("ca",...)`, the canonicalized tag still shows **`ca` before `nu`** in alphabetical key order.
 
-Builder hữu ích khi các lựa chọn đến từ form cấu hình tách rời, thay vì phải nối thủ công một language tag.
+Builder is useful when choices arrive from separate configuration form fields rather than manually concatenating a language tag.
 
-### 5.3. Phân biệt extension `u` với từng keyword
+### 5.3. Distinguishing the `u` Extension from Individual Keywords
 
 ~~~java
 String extension = locale.getExtension(Locale.UNICODE_LOCALE_EXTENSION);
@@ -214,26 +214,26 @@ String numberingType = locale.getUnicodeLocaleType("nu");
 // "thai"
 ~~~
 
-`getExtension('u')` trả về **toàn bộ nội dung của extension `u`**, không phải một giá trị `ca` riêng. Khi cần một loại cụ thể, dùng `getUnicodeLocaleType("ca")` hoặc `getUnicodeLocaleType("nu")`.
+`getExtension('u')` returns the **entire content of the `u` extension**, not a single `ca` value. When you need a specific type, call `getUnicodeLocaleType("ca")` or `getUnicodeLocaleType("nu")`.
 
-`getUnicodeLocaleKeys()` trả tập các khóa Unicode của Locale. Nếu bạn cần kiểm tra có cả hai khóa, dùng `contains("ca")` và `contains("nu")`, không dựa vào **thứ tự duyệt** của một `Set`.
+`getUnicodeLocaleKeys()` returns the set of Unicode keys on the Locale. If you need to check for both keys, use `contains("ca")` and `contains("nu")`, without relying on the **iteration order** of a `Set`.
 
-### 5.4. Nếu khóa không có mặt thì sao?
+### 5.4. What If a Key Is Absent?
 
 ~~~java
 Locale simple = Locale.forLanguageTag("en-US");
 String value = simple.getUnicodeLocaleType("ca"); // null
 ~~~
 
-- **`null`**: khóa không được định nghĩa trong Locale.
-- **Chuỗi rỗng `""`**: khóa có mặt nhưng không chỉ định type trong các trường hợp cú pháp cho phép.
-- **Chuỗi type** như `"japanese"`: keyword được khai báo.
+- **`null`**: the key is not defined in the Locale.
+- **Empty string `""`**: the key is present without a specified type in syntactically valid cases.
+- **Type string** such as `"japanese"`: the keyword is declared.
 
-Đừng nhầm `null` (không có keyword) với `"gregory"` hay `"latn"`: nếu không khai báo, dịch vụ có thể chọn **mặc định** theo locale/provider thay vì một type cố định như bạn tự đoán.
+Do not confuse `null` (absent keyword) with `"gregory"` or `"latn"`: when undeclared, a service may select a **default** based on locale/provider rather than a fixed type you assumed.
 
-Builder và Locale có kiểm tra **cú pháp**, nhưng việc một type có được **dịch vụ cụ thể hỗ trợ** hay không là câu hỏi khác. Một tag hợp cú pháp không tự bảo đảm formatter/chronology hiểu mọi type mà người dùng đưa vào.
+Builder and Locale check **syntax**, whereas whether a type is **supported by a specific service** is a separate question. A syntactically valid tag does not guarantee a formatter/chronology understands every user-supplied type.
 
-## 6. Tác động lên `Calendar` và `Chronology`
+## 6. Impact on `Calendar` and `Chronology`
 
 ### `java.util.Calendar`
 
@@ -244,10 +244,10 @@ Locale thai =
 Calendar calendar = Calendar.getInstance(thai);
 
 System.out.println(calendar.getCalendarType());
-// buddhist trong JDK hỗ trợ
+// buddhist on a supporting JDK
 ~~~
 
-`Calendar.getInstance` nhận locale và có khả năng lựa chọn calendar type thông qua Unicode key `ca`. Tuy nhiên `Calendar` cũng có **múi giờ**, **thời điểm hiện tại** và các quy tắc hệ lịch khác. Nếu chỉ muốn kiểm tra type, dùng `getCalendarType()`, tránh in nguyên đối tượng (vốn chứa dữ liệu hiện thời và phụ thuộc timezone).
+`Calendar.getInstance` accepts a locale and can pick the calendar type via the `ca` Unicode key. However, `Calendar` also carries a **time zone**, the **current instant**, and other calendar rules. If you only want to inspect the type, call `getCalendarType()` instead of printing the entire object (which includes current time data and depends on time zone).
 
 ### `java.time.chrono.Chronology`
 
@@ -256,22 +256,22 @@ Chronology chronology = Chronology.ofLocale(thai);
 System.out.println(chronology.getId()); // ThaiBuddhist
 ~~~
 
-`Chronology.ofLocale` có thể chọn hệ lịch tương ứng với `ca`. Khác biệt quan trọng là:
+`Chronology.ofLocale` can select the chronology corresponding to `ca`. An important difference is:
 
 ~~~java
 Locale onlyNu = Locale.forLanguageTag("th-TH-u-nu-thai");
 
 System.out.println(Chronology.ofLocale(onlyNu).getId());
-// ISO — vì không chỉ định ca
+// ISO — because ca was not specified
 ~~~
 
-Trong `java.time`, nếu không có `ca`, `Chronology.ofLocale` theo hợp đồng thường trả về ISO chronology. Đừng dựa vào thói quen của một API cũ chọn Thai Buddhist Calendar cho locale vùng Thái mà suy ra mọi API `java.time` cũng chọn giống hệt.
+In `java.time`, when `ca` is absent, `Chronology.ofLocale` normally returns the ISO chronology per its contract. Do not rely on a legacy API habit of picking the Thai Buddhist Calendar for a Thai locale and assume every `java.time` API behaves identically.
 
-Khi cần một hệ lịch được hỗ trợ rõ ràng, có thể dùng `ThaiBuddhistChronology.INSTANCE` hoặc `JapaneseChronology.INSTANCE` trong `java.time.chrono`. Việc tạo chronology và định dạng văn bản nên được thiết kế có chủ ý, không dựa vào đối chiếu tên quốc gia một cách ngầm định.
+When you need an explicit supported calendar system, you can use `ThaiBuddhistChronology.INSTANCE` or `JapaneseChronology.INSTANCE` in `java.time.chrono`. Chronology creation and text formatting should be designed deliberately rather than relying implicitly on country matching.
 
-## 7. Tác động lên `NumberFormat` và `DecimalFormatSymbols`
+## 7. Impact on `NumberFormat` and `DecimalFormatSymbols`
 
-`NumberFormat.getInstance(Locale)` và các factory tương ứng có thể sử dụng **`nu`** để xác định chữ số:
+`NumberFormat.getInstance(Locale)` and corresponding factories can use **`nu`** to determine digits:
 
 ~~~java
 Locale thai =
@@ -280,16 +280,16 @@ Locale thai =
 NumberFormat nf = NumberFormat.getIntegerInstance(thai);
 String result = nf.format(12345);
 
-// Với dữ liệu CLDR của JDK kiểm chứng: "๑๒,๓๔๕"
+// With the CLDR data of the verified JDK: "๑๒,๓๔๕"
 ~~~
 
-Lưu ý ba điểm:
+Note three points:
 
-1. `NumberFormat` quan tâm đến **numbering system**: `ca=buddhist` không tự làm `12345` thành `12988` hay một giá trị khác.
-2. Dấu phân tách số (như dấu phẩy) vẫn có thể phụ thuộc locale/provider; không giả định cùng một dấu nhóm trên mọi cấu hình.
-3. `NumberFormat` là formatter có trạng thái mutable, không nên chia sẻ không đồng bộ giữa nhiều thread chỉ vì `Locale` là bất biến.
+1. `NumberFormat` cares about the **numbering system**: `ca=buddhist` does not turn `12345` into `12988` or another value.
+2. Digit grouping separators (such as commas) can still depend on locale/provider; do not assume the same grouping separator across all configurations.
+3. `NumberFormat` is a stateful mutable formatter and should not be shared unsynchronized across multiple threads simply because `Locale` is immutable.
 
-Để kiểm tra biến thể chữ số Latin:
+To verify the Latin-digits variant:
 
 ~~~java
 Locale japaneseWithLatin =
@@ -298,40 +298,40 @@ Locale japaneseWithLatin =
 String number = NumberFormat.getIntegerInstance(japaneseWithLatin)
         .format(12345);
 
-// Ví dụ được kiểm chứng trong JDK: "12,345".
+// Example verified in the JDK: "12,345".
 ~~~
 
-Hệ lịch Nhật được chọn bởi `ca`, còn chữ số Latin bởi `nu`. Hai lựa chọn không “triệt tiêu” nhau.
+The Japanese calendar is selected by `ca`, and Latin digits by `nu`. The two preferences do not "cancel" each other out.
 
-**Không đưa `nu` vào nơi không hỗ trợ rồi kết luận Java sai.** `String.format`, `NumberFormat`, `DecimalFormat`, `DateTimeFormatter` và serializer JSON có hợp đồng khác nhau. Đọc Javadoc của API định dạng thực sự được gọi.
+**Do not pass `nu` to an API that does not support it and blame Java.** `String.format`, `NumberFormat`, `DecimalFormat`, `DateTimeFormatter`, and JSON serializers have different contracts. Read the Javadoc of the formatting API actually called.
 
-## 8. Trọng tâm Java 10: `DateTimeFormatter.localizedBy(Locale)`
+## 8. Java 10 Spotlight: `DateTimeFormatter.localizedBy(Locale)`
 
-Từ **Java 10**, `java.time.format.DateTimeFormatter` có phương thức:
+Since **Java 10**, `java.time.format.DateTimeFormatter` provides the method:
 
 ~~~java
 public DateTimeFormatter localizedBy(Locale locale)
 ~~~
 
-Phương thức này tạo **một formatter mới** áp dụng các lựa chọn bản địa hóa của Locale tới **calendar/chronology**, **numbering/decimal style**, và những thuộc tính như region/timezone khi có hỗ trợ. Các khóa `ca` và `nu` có thể được áp dụng **cùng một lần**.
+This method creates **a new formatter** applying the Locale's localization preferences to **calendar/chronology**, **numbering/decimal style**, and attributes like region/time zone where supported. The `ca` and `nu` keys can be applied **in a single call**.
 
-Đây là cầu nối trực tiếp giữa chủ đề mở rộng Locale và API được bổ sung ở Java 10.
+This is the direct bridge between Locale extensions and the API added in Java 10.
 
-### `localizedBy` khác `withLocale` ở đâu?
+### Where Does `localizedBy` Differ from `withLocale`?
 
-Hai lời gọi trông gần giống:
+The two calls look similar:
 
 ~~~java
 DateTimeFormatter byLocale = base.withLocale(thai);
 DateTimeFormatter fullyLocalized = base.localizedBy(thai);
 ~~~
 
-Nhưng **không nên coi là alias**:
+However, **they must not be treated as aliases**:
 
-- **`withLocale(locale)`**: thay Locale của formatter; có ảnh hưởng tới bản địa hóa text/pattern, nhưng không tự lấy mọi Unicode keyword để thay chronology/decimal style đã có của formatter.
-- **`localizedBy(locale)`**: áp dụng các phần bản địa hóa phù hợp gồm `ca` → chronology và `nu` → decimal style, cùng vùng/múi giờ nếu được yêu cầu và hỗ trợ.
+- **`withLocale(locale)`**: changes the formatter's Locale; affects text/pattern localization, without automatically pulling every Unicode keyword to replace the formatter's existing chronology/decimal style.
+- **`localizedBy(locale)`**: applies relevant localization components including `ca` → chronology and `nu` → decimal style, as well as region/time zone if requested and supported.
 
-Xét ngày ISO cố định **13/04/2024**:
+Consider the fixed ISO date **2024-04-13**:
 
 ~~~java
 Locale thai = Locale.forLanguageTag(
@@ -350,17 +350,17 @@ System.out.println(base.withLocale(thai).format(isoDate));
 // 2024-04-13
 
 System.out.println(base.localizedBy(thai).format(isoDate));
-// ๒๕๖๗-๐๔-๑๓ trên JDK kiểm chứng
+// ๒๕๖๗-๐๔-๑๓ on the verified JDK
 ~~~
 
-Lý do:
+Why:
 
-- Formatter gốc dùng ISO chronology/decimal style như được cấu hình.
-- `withLocale(thai)` thay locale, nhưng với pattern số thuần ở đây không chuyển năm ISO thành năm Phật lịch hay đổi glyph chữ số.
-- `localizedBy(thai)` áp dụng **cả hệ lịch Phật giáo** lẫn **chữ số Thái**, nên năm hiển thị là 2567 theo Phật lịch và các glyph số là chữ số Thái.
-- Đối tượng `isoDate` **không bị thay đổi**. Thay đổi xảy ra ở **cách formatter biểu diễn ngày**.
+- The base formatter uses the ISO chronology/decimal style as configured.
+- `withLocale(thai)` swaps the locale, yet with a pure numeric pattern here it neither converts the ISO year to a Buddhist year nor changes digit glyphs.
+- `localizedBy(thai)` applies **both the Buddhist calendar** and **Thai digits**, so the year is displayed as 2567 in the Buddhist era and numeric glyphs are Thai digits.
+- The `isoDate` object itself **is unchanged**. The change occurs in **how the formatter renders the date**.
 
-Có thể kiểm tra ý định định dạng bằng API thay vì chỉ so chuỗi:
+You can verify formatting intent via API instead of only comparing strings:
 
 ~~~java
 DateTimeFormatter localized = base.localizedBy(thai);
@@ -369,16 +369,16 @@ System.out.println(localized.getChronology().getId());
 // ThaiBuddhist
 
 System.out.println(localized.getDecimalStyle().getZeroDigit());
-// '๐' trên JDK hỗ trợ nu=thai
+// '๐' on a JDK supporting nu=thai
 ~~~
 
-**Lưu ý về thứ tự gọi:** `localizedBy` có thể ghi đè chronology/decimal style/zone từng được cấu hình bởi các phương thức `withXXXX` tùy thứ tự chaining. Nếu ứng dụng chủ động đặt `withChronology`, `withZone` hoặc `withDecimalStyle`, cần xác định rõ lệnh nào có quyền ưu tiên và kiểm tra formatter cuối cùng. Javadoc của `localizedBy` ghi rõ thứ tự gọi có thể tạo kết quả khác.
+**Note on call order:** `localizedBy` can overwrite chronology/decimal style/zone previously set by `withXXXX` methods depending on chaining order. If an application explicitly sets `withChronology`, `withZone`, or `withDecimalStyle`, specify clearly which call takes precedence and verify the final formatter. The `localizedBy` Javadoc explicitly notes that call order can produce different results.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Ví dụ sau dùng **ngày cố định**, không phụ thuộc thời gian hiện tại. Các phép kiểm tra trong chương trình đã được chạy trên JDK của môi trường thực nghiệm có dữ liệu locale phù hợp.
+The following example uses **a fixed date**, independent of the current clock. The checks in the program were executed on a JDK in the test environment with matching locale data.
 
-Lưu toàn bộ mã vào tệp **LocaleCaNuDemo.java**:
+Save all code into **LocaleCaNuDemo.java**:
 
 ~~~java
 import java.text.DecimalFormatSymbols;
@@ -467,14 +467,14 @@ public class LocaleCaNuDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac LocaleCaNuDemo.java
 java LocaleCaNuDemo
 ~~~
 
-**Stdout đã xác minh trên JDK có dữ liệu locale tương ứng:**
+**Verified stdout on a JDK with matching locale data:**
 
 ~~~text
 thai tag: th-TH-u-ca-buddhist-nu-thai
@@ -503,41 +503,41 @@ no ca: ISO
 no thai digits: 12,345
 ~~~
 
-**Giải thích vì sao đầu ra đúng:**
+**Why the outputs are right:**
 
-1. `toLanguageTag` trả về BCP 47 tag chuẩn hóa với `ca` và `nu` theo thứ tự khóa.
-2. `getUnicodeLocaleType` đọc type của từng keyword một cách độc lập.
-3. `getExtension(Locale.UNICODE_LOCALE_EXTENSION)` trả phần `u` không kèm prefix `u-`.
-4. `Calendar.getInstance(thai)` chọn `buddhist`; `Chronology.ofLocale(thai)` chọn `ThaiBuddhist`.
-5. `NumberFormat` dùng chữ số Thái khi `nu=thai`, nhưng chữ số Latin khi `nu=latn`.
-6. Builder cho tag chuẩn hóa giống cấu trúc yêu cầu, dù gọi `nu` trước `ca`.
-7. `DateTimeFormatter.withLocale` không tự áp dụng hai thay đổi chronology/decimal style của `localizedBy`; `localizedBy` đưa năm ISO 2024 sang năm Phật lịch 2567 và in chữ số Thái.
-8. `Chronology.ofLocale` với một Locale **chỉ có `nu`** trả ISO chronology, chứng minh `nu` không tự chọn `ca`.
+1. `toLanguageTag` returns a canonicalized BCP 47 tag with `ca` and `nu` in alphabetical key order.
+2. `getUnicodeLocaleType` reads each keyword's type independently.
+3. `getExtension(Locale.UNICODE_LOCALE_EXTENSION)` returns the `u` segment without the `u-` prefix.
+4. `Calendar.getInstance(thai)` selects `buddhist`; `Chronology.ofLocale(thai)` selects `ThaiBuddhist`.
+5. `NumberFormat` uses Thai digits when `nu=thai`, and Latin digits when `nu=latn`.
+6. Builder yields the canonicalized tag matching the requested structure even though `nu` was set before `ca`.
+7. `DateTimeFormatter.withLocale` does not apply the chronology/decimal style changes of `localizedBy`; `localizedBy` renders ISO year 2024 as Buddhist year 2567 in Thai digits.
+8. `Chronology.ofLocale` with a Locale carrying **only `nu`** returns the ISO chronology, proving `nu` does not automatically select `ca`.
 
-**Giới hạn tái lập:** ký hiệu số, mẫu ngày, dấu phân tách và một số loại lịch còn phụ thuộc locale provider/CLDR và cách cấu hình runtime. Phần stdout nêu trên là kết quả thực đã kiểm chứng trong JDK với dữ liệu tương ứng; nếu môi trường dùng provider hoặc runtime image tối giản không có dữ liệu locale, có thể xuất hiện khác biệt. Phần **type/tag** nên được dùng để kiểm thử việc tạo Locale; phần **format** nên kiểm thử trên môi trường mục tiêu.
+**Reproducibility limits:** digit glyphs, date patterns, separators, and certain calendar types also depend on locale provider/CLDR and runtime configuration. The stdout shown above is the actual result verified on a JDK with matching data; if an environment uses another provider or a minimized runtime image lacking locale data, differences may occur. Use **types/tags** to test Locale creation; test **formatting** on the target environment.
 
-## 10. Liên hệ Java 10 với `cu`, `fw`, `rg` và `tz`
+## 10. Relating Java 10 to `cu`, `fw`, `rg`, and `tz`
 
-Để hiểu chính xác vị trí của `ca` và `nu` trong Java 10, cần đặt chúng bên cạnh các extension bổ sung ở phiên bản đó:
+To situate `ca` and `nu` accurately in Java 10, place them alongside the extensions added in that release:
 
-| Khóa | Đã hỗ trợ trong JDK trước Java 10? | JDK 10 bổ sung? | Vai trò chính |
+| Key | Supported in JDK Before Java 10? | Added in JDK 10? | Primary Role |
 | --- | --- | --- | --- |
-| `ca` | Có | Không | Lựa chọn calendar/chronology |
-| `nu` | Có | Không | Lựa chọn numbering system |
-| `cu` | — | **Có** | Loại tiền tệ, ví dụ `cu-eur`, `cu-jpy` |
-| `fw` | — | **Có** | Ngày đầu tuần, ví dụ `fw-mon` |
-| `rg` | — | **Có** | Override vùng áp dụng dữ liệu bản địa hóa |
-| `tz` | — | **Có** | Lựa chọn timezone ở dịch vụ hỗ trợ |
+| `ca` | Yes | No | Calendar/chronology selection |
+| `nu` | Yes | No | Numbering system selection |
+| `cu` | — | **Yes** | Currency type, e.g., `cu-eur`, `cu-jpy` |
+| `fw` | — | **Yes** | First day of week, e.g., `fw-mon` |
+| `rg` | — | **Yes** | Region override for localization data |
+| `tz` | — | **Yes** | Time-zone preference in supporting services |
 
-**Quan hệ giữa các khóa:**
+**Relationships among keys:**
 
-- `ca` và `nu` là hai lựa chọn **tường minh**, có thể kết hợp với các khóa mới.
-- `fw` liên quan đến ngày bắt đầu tuần; nó **không phải** cách chọn hệ lịch. Có thể dùng `ca` và `fw` đồng thời để diễn đạt hai ý định.
-- `cu` chọn **đồng tiền** được định dạng ở dịch vụ hỗ trợ; `nu` chọn **hệ chữ số**. Ví dụ mong muốn Euro không đồng nghĩa phải đổi chữ số Latin sang Thái.
-- `rg` có thể ảnh hưởng mặc định bản địa hóa theo vùng; khi **`nu` được khai báo tường minh**, dịch vụ `NumberFormat` ưu tiên chữ số từ `nu` so với lựa chọn số ngầm định theo `rg`. Với `DateTimeFormatter.localizedBy`, tài liệu cũng nêu `ca`/`nu` tường minh ưu tiên so với các mặc định tương ứng rút ra từ `rg`.
-- `tz` điều khiển múi giờ ở các API hỗ trợ; không thay thế `ca` hoặc `nu`.
+- `ca` and `nu` are two **explicit** choices that can be combined with the newer keys.
+- `fw` concerns the first day of week; it is **not** a way to select a calendar system. You can use `ca` and `fw` simultaneously to express two distinct intents.
+- `cu` selects the **currency** formatted by supporting services; `nu` selects the **digit numbering system**. Wanting Euro does not imply switching Latin digits to Thai.
+- `rg` can influence region-based localization defaults; when **`nu` is explicitly declared**, `NumberFormat` prioritizes digits from `nu` over the implicit numbering implied by `rg`. For `DateTimeFormatter.localizedBy`, the documentation also states that explicit `ca`/`nu` take precedence over corresponding defaults derived from `rg`.
+- `tz` controls the time zone in supporting APIs; it does not replace `ca` or `nu`.
 
-Ví dụ cấu trúc kết hợp nhiều khóa:
+Example multi-key structures:
 
 ~~~text
 en-US-u-ca-japanese-nu-latn
@@ -545,47 +545,47 @@ th-TH-u-ca-buddhist-nu-thai
 en-US-u-ca-gregory-fw-mon-nu-latn
 ~~~
 
-Không phải mọi service đều tiêu thụ tất cả các khóa có trong cùng tag. Một `Locale` chỉ **lưu thông tin yêu cầu**; tác động thực tế là việc của từng API và locale provider.
+Not every service consumes all keys present in the same tag. A `Locale` simply **stores requested preferences**; actual behavior belongs to each API and locale provider.
 
-### Tại sao Java 10 đặc biệt đáng nhớ ở phần này?
+### Why Is Java 10 Particularly Notable Here?
 
-Một thay đổi dễ thấy ở JDK 10 là phương thức **`DateTimeFormatter.localizedBy(Locale)`**, cho phép formatter đọc và sử dụng cùng lúc các lựa chọn có trong Unicode Locale, bao gồm **`ca` và `nu`**. Nhờ vậy một tag có thể vừa chọn chronology vừa chọn cách hiển thị chữ số mà không bắt buộc ứng dụng phải cấu hình từng thuộc tính bằng các lời gọi `withChronology`/`withDecimalStyle` riêng lẻ.
+One prominent addition in JDK 10 is **`DateTimeFormatter.localizedBy(Locale)`**, allowing a formatter to read and apply Unicode Locale preferences simultaneously, including **`ca` and `nu`**. As a result, a single tag can specify both chronology and digit display without forcing the application to configure each property via separate `withChronology`/`withDecimalStyle` calls.
 
-Tuy nhiên, nếu hợp đồng nghiệp vụ cần cài đặt cụ thể, việc chỉ định chronology/decimal style/zone tường minh vẫn hoàn toàn hợp lệ và nhiều khi rõ ràng hơn.
+However, if a business contract requires fixed settings, explicitly setting chronology/decimal style/zone remains completely valid and often clearer.
 
-## 11. Chú ý sự khác nhau giữa `Calendar` và `java.time`
+## 11. Note the Differences Between `Calendar` and `java.time`
 
-`Calendar` của `java.util` vẫn được hỗ trợ; không cần gọi nó là API đã bị loại bỏ. Tuy nhiên, với code ngày giờ mới, các kiểu của `java.time` thường có mô hình bất biến rõ ràng hơn.
+`java.util.Calendar` remains supported; there is no need to label it a removed API. For new date-time code, however, `java.time` types provide a clearer immutable model.
 
-**Cùng là `th-TH`, nhưng khi không chỉ định `ca`, các API có thể dùng mặc định khác nhau.** Theo tài liệu `Chronology.ofLocale`, khi không có khóa `ca`, kết quả thường là **ISO**, dù một `Calendar.getInstance` dùng quy ước văn hóa/compatibility và có thể chọn hệ lịch khác cho vùng Thái.
+**With the same `th-TH`, when `ca` is omitted, APIs can use different defaults.** According to `Chronology.ofLocale` documentation, when `ca` is absent the result is normally **ISO**, even though `Calendar.getInstance` follows cultural/compatibility conventions and may pick a different calendar for Thailand.
 
-Để tránh suy đoán:
+To avoid guesswork:
 
 ~~~java
 Locale explicit = Locale.forLanguageTag("th-TH-u-ca-buddhist");
 Chronology chronology = Chronology.ofLocale(explicit);
-// ThaiBuddhist khi được hỗ trợ
+// ThaiBuddhist when supported
 ~~~
 
-Trong hệ thống lưu ngày tháng, ưu tiên giữ giá trị ngày theo **chuẩn nội bộ rõ ràng** (thường ISO `LocalDate` hoặc thời điểm `Instant`), rồi áp dụng lịch/numbering tại tầng trình bày. Đừng chuyển đổi dữ liệu lõi sang chuỗi số theo locale và sau đó giả định mọi consumer đều hiểu.
+In systems storing dates, prefer keeping date values in a **clear internal standard** (usually ISO `LocalDate` or an `Instant`), then applying calendar/numbering at the presentation layer. Do not convert core data into locale-formatted numeral strings and assume every consumer understands them.
 
-Một ví dụ sai lầm:
+A common mistake:
 
 ~~~java
-// Dữ liệu nghiệp vụ vẫn là số 2024:
+// Business data is still the number 2024:
 int year = 2024;
 
-// Một formatter bản địa hóa có thể hiển thị năm là 2567,
-// nhưng không có nghĩa biến year trên tự đổi thành 2567.
+// A localized formatter may display the year as 2567,
+// but that does not mean the year variable above changed to 2567.
 ~~~
 
-Việc hiển thị số năm theo một hệ lịch có thể đi kèm era, ngày tháng và quy tắc chuyển đổi; không tự cộng 543 cho mọi đối tượng ngày hoặc mọi hệ lịch.
+Displaying a year in another calendar system can involve eras, month/day shifts, and conversion rules; never blindly add 543 to arbitrary date objects or calendars.
 
-## 12. Lưu ý về hỗ trợ provider và tính hợp lệ của Locale
+## 12. Notes on Provider Support and Locale Validity
 
-Các keyword BCP 47 là một **giao thức mô tả ưu tiên**, không phải cam kết mọi runtime/formatter sẽ đáp ứng được mọi giá trị.
+BCP 47 keywords are a **preference-description protocol**, not a guarantee that every runtime/formatter honors every value.
 
-### 12.1. Cú pháp hợp lệ không có nghĩa type được hỗ trợ
+### 12.1. Valid Syntax Does Not Mean Supported Type
 
 ~~~java
 Locale locale = Locale.forLanguageTag(
@@ -593,73 +593,73 @@ Locale locale = Locale.forLanguageTag(
 );
 ~~~
 
-Tag trên hợp cú pháp. Nhưng nếu ứng dụng cho phép nhập type tùy ý từ cấu hình hoặc request, cần xác minh nó có nằm trong tập giá trị/chronology mà hệ thống mục tiêu hỗ trợ.
+The tag above is syntactically valid. However, if an application accepts arbitrary types from config or requests, verify that they fall within the set of values/chronologies supported by the target system.
 
-`Locale.Builder` giúp kiểm tra cú pháp và có thể ném `IllformedLocaleException` với input sai dạng. Nó **không phải validator** đảm bảo mọi calendar/numbering type thực sự hoạt động ở mọi service. Đối với lựa chọn calendar, có thể kiểm tra `Calendar.getAvailableCalendarTypes()` hoặc lựa chọn chronology theo các API thích hợp.
+`Locale.Builder` validates syntax and can throw `IllformedLocaleException` on malformed input. It is **not a validator** guaranteeing every calendar/numbering type actually works in every service. For calendar choices, you can check `Calendar.getAvailableCalendarTypes()` or resolve chronologies via the appropriate APIs.
 
-### 12.2. Runtime image và locale provider
+### 12.2. Runtime Images and Locale Providers
 
-Với các bản dựng JDK tùy biến bằng `jlink`, dữ liệu locale có thể được cắt giảm. Locale provider cũng có thể khác nhau theo môi trường. Kết quả định dạng hiển thị trong các ví dụ cần được kiểm thử trên đúng runtime mà ứng dụng triển khai.
+In custom JDK builds created with `jlink`, locale data can be trimmed. Locale providers can also differ by environment. Formatting results shown in examples should be tested on the exact runtime where the application deploys.
 
-Ngay cả khi `getUnicodeLocaleType("nu")` trả `"thai"`, điều đó chỉ chứng minh **Locale chứa yêu cầu**, chưa chứng minh tất cả thư viện bên thứ ba hoặc tất cả formatter đều dùng đúng glyph chữ số Thái.
+Even when `getUnicodeLocaleType("nu")` returns `"thai"`, that only proves **the Locale holds the request**, not that every third-party library or formatter emits Thai digit glyphs.
 
-### 12.3. Không bỏ qua Locale của từng operation
+### 12.3. Do Not Omit Per-Operation Locale
 
 ~~~java
 Locale locale = Locale.forLanguageTag(
         "th-TH-u-ca-buddhist-nu-thai"
 );
 
-// Locale của operation phải được truyền vào dịch vụ được dùng:
+// The operation's Locale must be passed to the service used:
 NumberFormat numbers = NumberFormat.getIntegerInstance(locale);
 DateTimeFormatter dates = DateTimeFormatter
         .ofPattern("yyyy-MM-dd", Locale.US)
         .localizedBy(locale);
 ~~~
 
-Đặt `Locale` vào một biến **không làm thay đổi tự động** toàn bộ định dạng của ứng dụng. Các API không nhận `Locale` thường vẫn hoạt động theo hợp đồng riêng của chúng.
+Assigning a `Locale` to a variable **does not automatically change** all formatting across the application. APIs that take no `Locale` continue operating under their own contracts.
 
-Nếu dùng `Locale.setDefault`, bạn thay đổi trạng thái mặc định toàn JVM và có thể ảnh hưởng các luồng/khối code khác. Không đổi default toàn cục chỉ để in một giá trị bản địa hóa; hãy truyền Locale tường minh khi phù hợp.
+Calling `Locale.setDefault` mutates JVM-wide default state and can affect other threads/code blocks. Never change the global default just to print one localized value; pass Locale explicitly where needed.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi hoặc hiểu nhầm | Vì sao sai | Hướng sửa |
+| Mistake or Misconception | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “Java 10 lần đầu hỗ trợ `ca` và `nu`.” | Theo hướng dẫn Oracle, hai khóa này đã được hỗ trợ trước Java 10. | Nêu rõ Java 10 mở rộng `cu/fw/rg/tz` và thêm `DateTimeFormatter.localizedBy`. |
-| Dùng `ca` để yêu cầu chữ số Thái | `ca` chọn calendar, không chọn numbering. | Dùng `nu=thai`. |
-| Dùng `nu` để đổi niên đại Phật lịch | `nu` chọn glyph chữ số, không đổi chronology. | Dùng `ca=buddhist`, rồi dùng API lịch hỗ trợ. |
-| Nghĩ `ca` và `nu` không thể kết hợp | Chúng là hai keyword Unicode độc lập. | Dùng tag `-u-ca-...-nu-...`. |
-| Viết `ca-TH` thay vì type hợp lệ | `TH` là mã vùng, không phải calendar type. | Dùng `ca-buddhist`, `ca-japanese`, `ca-gregory` tùy nhu cầu. |
-| Dùng `Locale.toString()` làm tag trao đổi | `toString` có cú pháp debug/compatibility. | Dùng `toLanguageTag()`. |
-| Nghĩ `withLocale` luôn giống `localizedBy` | `localizedBy` có thể áp dụng chronology/decimal style theo keyword. | Dùng đúng API và xem formatter cuối. |
-| Giả định `th-TH` luôn là Thai Buddhist trong mọi API | `Calendar` và `Chronology.ofLocale` có mặc định khác nhau. | Khai báo `ca` tường minh khi nghiệp vụ cần. |
-| Kiểm tra chữ số bằng `Integer.toString` | Không phải formatter locale-sensitive. | Dùng `NumberFormat` hoặc formatter được cấu hình. |
-| Nghĩ `nu=thai` làm thay đổi giá trị số | Chỉ biểu diễn/định dạng, không thay số học. | Lưu/so sánh dữ liệu lõi độc lập locale. |
-| Nghĩ `Locale.Builder` bảo đảm mọi type được hỗ trợ | Builder chủ yếu kiểm tra cú pháp. | Kiểm tra runtime/service và có fallback rõ ràng. |
-| Hard-code một mẫu ngày/chuỗi output cho mọi provider | CLDR/provider và runtime có thể khác. | Kiểm thử theo môi trường triển khai; kiểm tra đặc tính cần thiết. |
-| Dùng `Locale.setDefault` tùy tiện | Thay trạng thái mặc định toàn JVM. | Truyền Locale theo request/operation. |
-| Nhầm `ca` với timezone | Hệ lịch và múi giờ là hai lựa chọn riêng. | Chỉ định `ZoneId`/`tz` nếu cần. |
+| “Java 10 first supported `ca` and `nu`.” | Per Oracle's guide, those two keys were supported before Java 10. | State clearly that Java 10 expanded `cu/fw/rg/tz` and added `DateTimeFormatter.localizedBy`. |
+| Using `ca` to request Thai digits | `ca` chooses calendar, not numbering. | Use `nu=thai`. |
+| Using `nu` to switch to the Buddhist era | `nu` chooses digit glyphs, not chronology. | Use `ca=buddhist` with a supporting calendar API. |
+| Thinking `ca` and `nu` cannot be combined | They are two independent Unicode keywords. | Use a `-u-ca-...-nu-...` tag. |
+| Writing `ca-TH` instead of a valid type | `TH` is a region code, not a calendar type. | Use `ca-buddhist`, `ca-japanese`, `ca-gregory` as needed. |
+| Using `Locale.toString()` as an interchange tag | `toString` uses debugging/compatibility syntax. | Use `toLanguageTag()`. |
+| Thinking `withLocale` always equals `localizedBy` | `localizedBy` applies chronology/decimal style from keywords. | Call the right API and inspect the final formatter. |
+| Assuming `th-TH` always means Thai Buddhist in all APIs | `Calendar` and `Chronology.ofLocale` have different defaults. | Declare `ca` explicitly when business logic needs it. |
+| Testing digits with `Integer.toString` | Not a locale-sensitive formatter. | Use `NumberFormat` or a configured formatter. |
+| Thinking `nu=thai` changes numeric values | Presentation/formatting only, not arithmetic. | Store/compare core values independently of locale. |
+| Thinking `Locale.Builder` guarantees every type is supported | Builder primarily checks syntax. | Check runtime/services and have a clear fallback. |
+| Hardcoding one date pattern/output string across all providers | CLDR/providers and runtimes can differ. | Test in the deployment environment; check needed properties. |
+| Calling `Locale.setDefault` arbitrarily | Mutates JVM-wide default state. | Pass Locale per request/operation. |
+| Confusing `ca` with time zone | Calendar system and time zone are separate choices. | Specify `ZoneId`/`tz` when needed. |
 
-## 14. Chọn API đúng theo mục đích
+## 14. Choosing the Right API by Purpose
 
-| Tình huống | API nên dùng | Vai trò của `ca`/`nu` |
+| Situation | API to Use | Role of `ca`/`nu` |
 | --- | --- | --- |
-| Lưu hoặc truyền sở thích locale của người dùng | `Locale.forLanguageTag`, `toLanguageTag`, `Locale.Builder` | Lưu cặp `ca`/`nu` trong BCP 47 |
-| Muốn biết một locale chọn loại lịch nào | `getUnicodeLocaleType("ca")` | Đọc yêu cầu `ca` |
-| Muốn biết locale chọn numbering nào | `getUnicodeLocaleType("nu")` | Đọc yêu cầu `nu` |
-| Muốn một `Calendar` theo locale | `Calendar.getInstance(locale)` | `ca` có thể quyết định loại Calendar |
-| Muốn hệ lịch theo `java.time` | `Chronology.ofLocale(locale)` | `ca` chọn chronology |
-| Định dạng số theo chữ số locale | `NumberFormat.getInstance(locale)` | `nu` có thể quyết định numbering |
-| Định dạng ngày với cả lịch và chữ số | `DateTimeFormatter.localizedBy(locale)` | Áp dụng `ca` và `nu` cùng lúc (Java 10+) |
-| Cần chronology luôn cố định | `withChronology(...)` hoặc `ThaiBuddhistChronology` | Không phụ thuộc chỉ vào sở thích từ locale |
-| Cần định dạng chữ số luôn cố định | `withDecimalStyle(...)` hoặc `DecimalFormatSymbols` | Có thể đặt tường minh với kiểm soát rõ |
-| Lưu ngày giờ/số trong giao thức máy đọc | `LocalDate`, `Instant`, định dạng ISO cụ thể | Không để locale hiển thị làm đổi hợp đồng dữ liệu máy |
+| Store or pass user locale preferences | `Locale.forLanguageTag`, `toLanguageTag`, `Locale.Builder` | Stores `ca`/`nu` pairs in BCP 47 |
+| Query which calendar type a locale requests | `getUnicodeLocaleType("ca")` | Reads the `ca` preference |
+| Query which numbering system a locale requests | `getUnicodeLocaleType("nu")` | Reads the `nu` preference |
+| Obtain a `Calendar` for a locale | `Calendar.getInstance(locale)` | `ca` can determine Calendar type |
+| Obtain a calendar system in `java.time` | `Chronology.ofLocale(locale)` | `ca` selects chronology |
+| Format numbers with locale digits | `NumberFormat.getInstance(locale)` | `nu` can determine numbering |
+| Format dates with both calendar and digits | `DateTimeFormatter.localizedBy(locale)` | Applies `ca` and `nu` together (Java 10+) |
+| Require an invariant chronology | `withChronology(...)` or `ThaiBuddhistChronology` | Does not rely solely on locale preference |
+| Require invariant digit formatting | `withDecimalStyle(...)` or `DecimalFormatSymbols` | Can be set explicitly with tight control |
+| Store date/time/numbers in machine-readable protocols | `LocalDate`, `Instant`, explicit ISO formats | Prevents display locale from altering machine contracts |
 
-Nguyên tắc thiết kế: **Locale mô tả ưu tiên; formatter/chronology thực hiện ưu tiên đó nếu hợp đồng cho phép.** Khi cần định dạng máy đọc bất biến theo locale, không dùng kết quả của một localized formatter làm chuẩn lưu trữ giao thức.
+Design principle: **Locale expresses preferences; formatters/chronologies apply those preferences if their contracts permit.** When machine-readable formats must be invariant across locales, never use the output of a localized formatter as a protocol storage standard.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-### Bài 1 — xác định hai keyword
+### Exercise 1 — Identifying Two Keywords
 
 ~~~java
 Locale x = Locale.forLanguageTag(
@@ -667,32 +667,32 @@ Locale x = Locale.forLanguageTag(
 );
 ~~~
 
-Hỏi: `x.getUnicodeLocaleType("ca")` và `x.getUnicodeLocaleType("nu")` trả gì?
+Question: What do `x.getUnicodeLocaleType("ca")` and `x.getUnicodeLocaleType("nu")` return?
 
-**Đáp án:** lần lượt là `"japanese"` và `"latn"`. Đây là lựa chọn **lịch Nhật** và **chữ số Latin**. Hai sở thích không loại trừ nhau.
+**Answer:** `"japanese"` and `"latn"`, respectively. This requests the **Japanese calendar** and **Latin digits**. The two preferences are not mutually exclusive.
 
-### Bài 2 — chỉ có `nu`
+### Exercise 2 — Only `nu`
 
 ~~~java
 Locale x = Locale.forLanguageTag("th-TH-u-nu-thai");
 Chronology chronology = Chronology.ofLocale(x);
 ~~~
 
-Hỏi: `chronology.getId()` là gì theo hợp đồng `Chronology.ofLocale`?
+Question: What is `chronology.getId()` per `Chronology.ofLocale`'s contract?
 
-**Đáp án:** `ISO`, vì Locale không có `ca`. `nu=thai` không tự chọn Buddhist chronology.
+**Answer:** `ISO`, because the Locale has no `ca`. `nu=thai` does not select the Buddhist chronology on its own.
 
-### Bài 3 — chỉ có `ca`
+### Exercise 3 — Only `ca`
 
 ~~~java
 Locale x = Locale.forLanguageTag("th-TH-u-ca-buddhist");
 ~~~
 
-Hỏi: có thể khẳng định mọi `NumberFormat` phải dùng chữ số Thái chỉ vì `ca=buddhist` không?
+Question: Can you assert that every `NumberFormat` must use Thai digits just because `ca=buddhist`?
 
-**Đáp án:** **không**. `ca` là khóa calendar. Nếu ứng dụng cần số Latin hoặc Thái cụ thể, khai báo `nu` và dùng dịch vụ định dạng hỗ trợ.
+**Answer:** **No**. `ca` is the calendar key. If the application requires Latin or Thai digits specifically, declare `nu` and use a supporting formatting service.
 
-### Bài 4 — `DateTimeFormatter` của Java 10
+### Exercise 4 — Java 10's `DateTimeFormatter`
 
 ~~~java
 Locale x = Locale.forLanguageTag(
@@ -703,41 +703,41 @@ DateTimeFormatter fmt = DateTimeFormatter
         .localizedBy(x);
 ~~~
 
-Hỏi: hai lựa chọn nào của `fmt` được áp dụng từ Locale?
+Question: Which two settings on `fmt` are applied from the Locale?
 
-**Đáp án:** chronology Phật giáo (`ca=buddhist`) và decimal/numbering style Thái (`nu=thai`). Formatter có thể hiển thị ngày ISO `2024-04-13` thành `๒๕๖๗-๐๔-๑๓` trên runtime có dữ liệu tương ứng.
+**Answer:** Buddhist chronology (`ca=buddhist`) and Thai decimal/numbering style (`nu=thai`). The formatter can display ISO date `2024-04-13` as `๒๕๖๗-๐๔-๑๓` on a runtime with matching data.
 
-### Bài 5 — phân biệt lịch sử phiên bản
+### Exercise 5 — Distinguishing Version History
 
-Hỏi: Java 10 đã giới thiệu lần đầu `ca`, `nu` hay mở rộng các khóa khác?
+Question: Did Java 10 first introduce `ca` and `nu`, or did it expand other keys?
 
-**Đáp án:** `ca`/`nu` **đã có trước**. Java 10 bổ sung hỗ trợ `cu`, `fw`, `rg`, `tz` trong những class liên quan và cung cấp `DateTimeFormatter.localizedBy(Locale)`, giúp áp dụng các lựa chọn lịch/numbering từ Unicode locale extension dễ dàng hơn.
+**Answer:** `ca`/`nu` **already existed earlier**. Java 10 added support for `cu`, `fw`, `rg`, and `tz` in relevant classes and introduced `DateTimeFormatter.localizedBy(Locale)`, making it easier to apply calendar/numbering choices from Unicode locale extensions.
 
-### Bài 6 — kiểm tra lỗi cấu hình
+### Exercise 6 — Checking Configuration Errors
 
-Một hệ thống nhận tag tùy ý từ người dùng rồi chỉ dùng `getUnicodeLocaleType("ca")` để xác nhận calendar hợp lệ. Điều này đủ chưa?
+A system accepts arbitrary tags from users and checks only `getUnicodeLocaleType("ca")` to validate the calendar. Is this sufficient?
 
-**Đáp án:** chưa. Lời gọi đó chỉ đọc **type được ghi trong Locale**, không bảo đảm type được calendar/chronology provider cụ thể hỗ trợ. Cần xác thực theo tập calendar được phép và thử cấu hình dịch vụ thật, có fallback hoặc lỗi rõ ràng.
+**Answer:** Not yet. That call only reads **the type recorded in the Locale**, without guaranteeing that a given calendar/chronology provider supports it. Validate against the allowed calendar set and test actual service configuration, with an explicit fallback or error.
 
-## 16. Tóm tắt và tài liệu chính thức
+## 16. Summary and Official Documentation
 
-- **`ca` chọn hệ lịch; `nu` chọn hệ chữ số.** Chúng là hai Unicode locale keyword độc lập, có thể đồng thời xuất hiện trong `-u-`.
-- Cú pháp ví dụ: **`th-TH-u-ca-buddhist-nu-thai`**.
-- `Locale.forLanguageTag`, `Locale.Builder`, `getUnicodeLocaleType`, `toLanguageTag` giúp tạo, đọc và trao đổi Locale một cách tường minh.
-- `Calendar` và `Chronology` có thể đọc `ca`; `NumberFormat` và `DecimalFormatSymbols` có thể sử dụng `nu`.
-- **`DateTimeFormatter.localizedBy(Locale)` từ Java 10** là API quan trọng để áp dụng đồng thời hệ lịch và kiểu chữ số của locale; **`withLocale` không tương đương**.
-- `ca` và `nu` không mới ở Java 10; phiên bản này mở rộng thêm **`cu/fw/rg/tz`** trong các dịch vụ thích hợp.
-- Locale mô tả ưu tiên, còn formatter/provider quyết định mức độ thực thi. Không có bảo đảm mọi type đều được hỗ trợ trên mọi runtime.
-- Không trộn định dạng hiển thị với dữ liệu lõi; số học và giá trị ngày giờ không bị biến đổi chỉ vì chọn một Locale.
+- **`ca` selects the calendar system; `nu` selects the numbering system.** They are two independent Unicode locale keywords that can appear together inside `-u-`.
+- Example syntax: **`th-TH-u-ca-buddhist-nu-thai`**.
+- `Locale.forLanguageTag`, `Locale.Builder`, `getUnicodeLocaleType`, and `toLanguageTag` help create, inspect, and exchange Locales explicitly.
+- `Calendar` and `Chronology` can read `ca`; `NumberFormat` and `DecimalFormatSymbols` can use `nu`.
+- **`DateTimeFormatter.localizedBy(Locale)` from Java 10** is the key API to apply a locale's calendar and numbering system together; **`withLocale` is not equivalent**.
+- `ca` and `nu` were not new in Java 10; that release expanded support for **`cu/fw/rg/tz`** in appropriate services.
+- Locale expresses preferences, while formatters/providers decide execution. There is no guarantee every type is supported on every runtime.
+- Do not mix display formatting with core data; arithmetic and date/time values are not transformed merely by picking a Locale.
 
-Tài liệu tham khảo:
+References:
 
-- [Oracle — Internationalization Enhancements in JDK 10](https://docs.oracle.com/en/java/javase/17/intl/internationalization-enhancements1.html): phân biệt `ca/nu` đã có trước và `cu/fw/rg/tz` thêm trong Java 10.
-- [Java SE 17 — `Locale` và Unicode locale extensions](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)
+- [Oracle — Internationalization Enhancements in JDK 10](https://docs.oracle.com/en/java/javase/17/intl/internationalization-enhancements1.html): distinguishes pre-existing `ca/nu` from `cu/fw/rg/tz` added in Java 10.
+- [Java SE 17 — `Locale` and Unicode locale extensions](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)
 - [Java SE 17 — `Locale.Builder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html)
 - [Java SE 17 — `DateTimeFormatter.localizedBy(Locale)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html#localizedBy(java.util.Locale))
 - [Java SE 17 — `Chronology.ofLocale(Locale)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/chrono/Chronology.html#ofLocale(java.util.Locale))
 - [Java SE 17 — `NumberFormat`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/NumberFormat.html)
 - [Java SE 17 — `Calendar.getCalendarType()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Calendar.html#getCalendarType())
 
-**Kết luận:** Trong mở rộng Locale, **`ca` là hệ lịch, `nu` là hệ chữ số**. Chúng bổ sung cho nhau và có thể phối hợp trong một BCP 47 tag. Điểm cần nhớ của Java 10 là **`DateTimeFormatter.localizedBy` và hỗ trợ các khóa Unicode bổ sung**; muốn định dạng đáng tin cậy, hãy dùng Locale tường minh, kiểm tra API tiêu thụ extension và chạy kiểm thử trên runtime mục tiêu.
+**Conclusion:** In Locale extensions, **`ca` is the calendar system and `nu` is the numbering system**. They complement one another and can be combined inside a single BCP 47 tag. The key Java 10 takeaway is **`DateTimeFormatter.localizedBy` and expanded support for additional Unicode keys**; for reliable formatting, pass Locale explicitly, verify which APIs consume the extensions, and test on the target runtime.

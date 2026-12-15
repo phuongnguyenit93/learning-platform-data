@@ -1,79 +1,79 @@
-# ShowCodeDetailsInExceptionMessages và cấu hình JVM hiện dùng
+# `ShowCodeDetailsInExceptionMessages` and the Active JVM Configuration
 
-## 1. Vì sao cần biết tùy chọn JVM này?
+## 1. Why Do You Need to Know This JVM Option?
 
-Trong Java, `NullPointerException` (NPE) xảy ra khi chương trình cố sử dụng `null` tại vị trí cần một đối tượng, ví dụ gọi phương thức instance, đọc field, truy cập mảng hoặc lấy độ dài mảng. Stack trace thông thường cho biết **class, method và dòng mã** phát sinh lỗi. Tuy nhiên một dòng có nhiều bước truy cập thì chỉ số dòng có thể chưa đủ để biết chính xác **tham chiếu nào đang null**.
+In Java, a `NullPointerException` (NPE) occurs when a program tries to use `null` where an object is required—such as invoking an instance method, reading a field, accessing an array, or reading an array's length. A standard stack trace tells you the **class, method, and line number** where the error occurred. However, if a single line contains multiple access steps, the line number alone may not suffice to know exactly **which reference is null**.
 
-Từ **JDK 14**, JEP 358 (*Helpful NullPointerExceptions*) bổ sung khả năng tạo thông điệp giải thích lỗi chi tiết hơn. HotSpot có thể phân tích bytecode ở vị trí phát sinh NPE để mô tả:
+Starting in **JDK 14**, JEP 358 (*Helpful NullPointerExceptions*) added the ability to produce more detailed error explanations. HotSpot can analyze the bytecode at the NPE site to describe:
 
-1. **Thao tác nào thất bại**: không thể gọi một phương thức, đọc field, truy cập phần tử mảng…
-2. **Vì tham chiếu nào đang null**: ví dụ một field hoặc giá trị trả về của lời gọi trước đó.
+1. **Which operation failed**: could not invoke a method, read a field, access an array element…
+2. **Because which reference was null**: for example, a field or the return value of a preceding call.
 
-Ví dụ thông điệp minh họa:
+Illustrative message example:
 
 ~~~text
 java.lang.NullPointerException:
 Cannot invoke "String.length()" because "person.name" is null
 ~~~
 
-Thông điệp trên chỉ là **minh họa hình dạng**; đường biểu thức `"person.name"`, tên biến cục bộ và dấu vết có thể khác theo bytecode/JDK. Không viết kiểm thử phụ thuộc toàn bộ câu tiếng Anh này.
+The message above is only a **shape illustration**; the expression path `"person.name"`, local variable names, and trace can vary by bytecode/JDK. Do not write tests depending on this exact English sentence.
 
-Cờ cấu hình HotSpot là:
+The HotSpot configuration flag is:
 
 ~~~text
 -XX:+ShowCodeDetailsInExceptionMessages
 ~~~
 
-Dấu `+` là **bật**, dấu `-` là **tắt**. Đây là tùy chọn của **JVM khi khởi chạy chương trình**, không phải cú pháp Java source và không phải tham số của `javac`.
+The `+` sign **enables**, and `-` **disables**. This is a **JVM startup option**, not Java source syntax and not a `javac` argument.
 
-**Điểm quan trọng nhất về hiện trạng:** tính năng có mặt từ **Java 14**, nhưng từ **JDK 15**, HotSpot **bật theo mặc định**. Tài liệu lệnh `java` của các JDK hiện đại (ví dụ Java 17/21/25) vẫn mô tả cờ này và cho biết mặc định bật. Vì vậy **không nên yêu cầu mọi dự án Java hiện nay luôn thêm cờ `+` mới có Helpful NPE**. Cần kiểm tra JVM thực tế của ứng dụng trước.
+**Most important point about current status:** the feature has been present since **Java 14**, but starting in **JDK 15**, HotSpot **enables it by default**. The `java` command documentation for modern JDKs (e.g., Java 17/21/25) still describes this flag and states it is enabled by default. Therefore **you should not tell every modern Java project they must always add the `+` flag to get Helpful NPEs**. Inspect the application's actual JVM first.
 
-## 2. Phân biệt sự xuất hiện của tính năng với mặc định hiện tại
+## 2. Distinguishing Feature Introduction from Today's Default
 
-| JDK | Trạng thái của Helpful NPE trên HotSpot | Cách hiểu đúng |
+| JDK | Helpful NPE Status on HotSpot | Accurate Understanding |
 | --- | --- | --- |
-| Java 14 | Tính năng được đưa vào, nhưng **mặc định tắt** | Đây là thông tin lịch sử của bản phát hành; muốn thử trên JDK 14 cần bật `-XX:+ShowCodeDetailsInExceptionMessages` |
-| Java 15 | Mặc định được đổi sang **bật** | Không cần thêm cờ `+` cho cấu hình HotSpot thông thường |
-| Java 17 / 21 / 25 | Tài liệu HotSpot hiện hành ghi **bật mặc định** | Có thể ghi đè bằng cờ `+` hoặc `-`; đừng suy từ số phiên bản rằng một tiến trình bất kỳ chắc chắn đang bật |
-| JVM triển khai khác HotSpot | Phụ thuộc nhà cung cấp và phiên bản | Tùy chọn `-XX` không phải cam kết portable của mọi JVM; đọc tài liệu nhà cung cấp và kiểm tra thực tế |
+| Java 14 | Feature introduced, but **disabled by default** | This is historical release context; testing on JDK 14 requires `-XX:+ShowCodeDetailsInExceptionMessages` |
+| Java 15 | Default changed to **enabled** | No need to add `+` for standard HotSpot setups |
+| Java 17 / 21 / 25 | Current HotSpot docs list **enabled by default** | Can be overridden with `+` or `-`; do not assume from version number alone that an arbitrary process definitely has it on |
+| Non-HotSpot JVM implementations | Depends on vendor and version | `-XX` options are not a portable guarantee across all JVMs; read vendor docs and verify in practice |
 
-Như vậy, bài học vẫn có giá trị đối với Java đang dùng hiện nay, nhưng câu “Java 14 phải bật flag” **không được dùng làm kết luận chung cho Java 17+**.
+Thus, this lesson remains valuable for Java in use today, but "Java 14 requires enabling the flag" **must not be used as a general conclusion for Java 17+**.
 
-**Từ khóa:** `enabled by default` nghĩa là *giá trị mặc định khi không bị ghi đè*. Nó không khẳng định một tiến trình JVM được deploy trong Docker, IDE, service manager, pipeline CI hay hệ thống production đã dùng giá trị mặc định.
+**Key phrase:** `enabled by default` means *the default value when not overridden*. It does not guarantee that a JVM process deployed in Docker, an IDE, a service manager, a CI pipeline, or production uses that default.
 
-## 3. Cú pháp bật/tắt khi chạy bằng lệnh java
+## 3. Enable/Disable Syntax When Running with `java`
 
-Chạy một class đã được biên dịch:
+Running a compiled class:
 
 ~~~bash
 java -XX:+ShowCodeDetailsInExceptionMessages HelpfulNpeDemo
 ~~~
 
-Tắt chi tiết của NPE do HotSpot tự sinh:
+Disabling details for HotSpot-generated NPEs:
 
 ~~~bash
 java -XX:-ShowCodeDetailsInExceptionMessages HelpfulNpeDemo
 ~~~
 
-Chạy ứng dụng đóng gói dạng JAR:
+Running an application packaged as a JAR:
 
 ~~~bash
 java -XX:+ShowCodeDetailsInExceptionMessages -jar app.jar
 java -XX:-ShowCodeDetailsInExceptionMessages -jar app.jar
 ~~~
 
-Cần đặt tùy chọn JVM **trước tên main class hoặc trước `-jar`**. Nếu đưa flag sau tên class hoặc sau `app.jar`, nó có thể trở thành **đối số của chương trình** chứ không phải tùy chọn JVM.
+You must place JVM options **before the main class name or before `-jar`**. If you put the flag after the class name or after `app.jar`, it can become a **program argument** rather than a JVM option.
 
-- `-XX:+ShowCodeDetailsInExceptionMessages`: bật khả năng bổ sung thông điệp chi tiết cho NPE thích hợp.
-- `-XX:-ShowCodeDetailsInExceptionMessages`: vô hiệu hóa phần chi tiết do cơ chế này tạo ra.
-- Không có dạng chuẩn `--ShowCodeDetailsInExceptionMessages`; `-XX:+` và `-XX:-` là cú pháp HotSpot.
-- Các cờ `-XX` thuộc nhóm **tùy chọn triển khai JVM**. Khi đổi vendor hoặc JVM implementation, phải xem lại khả năng hỗ trợ.
+- `-XX:+ShowCodeDetailsInExceptionMessages`: enables adding detailed messages to eligible NPEs.
+- `-XX:-ShowCodeDetailsInExceptionMessages`: disables details generated by this mechanism.
+- There is no standard `--ShowCodeDetailsInExceptionMessages` form; `-XX:+` and `-XX:-` are HotSpot syntax.
+- `-XX` flags belong to **JVM implementation options**. When switching vendors or JVM implementations, re-check support.
 
-**Lưu ý triển khai:** trên Java 17+ thông thường, thêm `+` là cách **khẳng định rõ** yêu cầu hoặc chẩn đoán một môi trường bị ghi đè, chứ không phải bước bắt buộc để có tính năng. Cờ `-` là một lựa chọn chính sách vận hành, không phải cách sửa nguyên nhân NPE.
+**Deployment note:** on standard Java 17+, adding `+` is a way to **explicitly assert** the setting or diagnose an overridden environment, not a prerequisite to obtain the feature. The `-` flag is an operational policy choice, not a fix for NPE causes.
 
-## 4. Helpful NPE hoạt động như thế nào?
+## 4. How Does Helpful NPE Work?
 
-Giả sử một phương thức có chuỗi truy cập:
+Suppose a method has an access chain:
 
 ~~~java
 static class Person {
@@ -89,70 +89,70 @@ static void printCityLength(Person person) {
 }
 ~~~
 
-Đoạn trên là **mảnh mã minh họa**, chưa phải class chạy độc lập. Nếu `person.address` là null, NPE xuất hiện khi Java cố đọc field `city` trên null. Nếu `person.address` khác null nhưng `city` là null, NPE xuất hiện khi gọi `length()` trên null.
+This is an **illustrative code snippet**, not yet a standalone runnable class. If `person.address` is null, an NPE occurs when Java tries to read field `city` on null. If `person.address` is non-null but `city` is null, an NPE occurs when calling `length()` on null.
 
-Khi tính năng bật và lỗi thuộc trường hợp hỗ trợ, HotSpot phân tích **bytecode tại vị trí NPE** để tìm hành động thất bại và đường truy cập tạo ra null. Ví dụ, nó có thể biểu diễn khác nhau cho:
+When the feature is enabled and the error is a supported case, HotSpot analyzes the **bytecode at the NPE site** to find the failing action and the access path that produced null. For example, it can express differently:
 
 ~~~text
 Cannot read field "city" because ... is null
 Cannot invoke "String.length()" because ... is null
 ~~~
 
-Không nên diễn giải rằng JVM “đọc nguyên văn mọi câu lệnh source”. Nó dựa trên bytecode; một số tên hiển thị được lấy từ thông tin class, method, field và bảng debug nếu có.
+Do not interpret this as the JVM "reading every source statement verbatim." It relies on bytecode; displayed names are derived from class, method, field metadata, and debug tables if available.
 
-### Vai trò của thông tin debug
+### Role of Debug Information
 
-Với các biến cục bộ, JVM có thể không biết **tên nguồn** của biến nếu class file không có bảng `LocalVariableTable`. Khi đó thông điệp có thể dùng tên dạng `"<local1>"` hoặc `"<parameter1>"` thay vì tên bạn viết trong source.
+For local variables, the JVM may not know the variable's **source name** if the class file lacks a `LocalVariableTable`. In that case, the message may use names like `"<local1>"` or `"<parameter1>"` instead of the name written in source.
 
-Khi biên dịch phục vụ tái hiện lỗi, có thể dùng:
+When compiling to reproduce a bug, you can use:
 
 ~~~bash
 javac -g HelpfulNpeDemo.java
 ~~~
 
-`-g` tạo thêm debug information, bao gồm tên biến cục bộ. Với `javac`, mặc định thường chỉ có thông tin **dòng và tên source file**, không có đầy đủ tên biến local. Tuy nhiên:
+`-g` generates extra debug information, including local variable names. With `javac`, the default normally includes only **line numbers and source file name**, without full local variable names. However:
 
-- `-g` **không tự bật** Helpful NPE nếu JVM đã tắt cờ.
-- Cờ Helpful NPE **không tự tạo lại** tên biến đã thiếu trong class file.
-- Không nên yêu cầu hệ thống phát hành thêm thông tin debug nếu điều đó mâu thuẫn chính sách bảo mật và kích thước artifact; đánh giá nhu cầu chẩn đoán thực tế.
-- Không cam kết mọi thông điệp sẽ chứa tên biến dễ hiểu, kể cả khi có debug metadata.
+- `-g` **does not enable** Helpful NPE if the JVM has disabled the flag.
+- The Helpful NPE flag **cannot recreate** variable names missing from the class file.
+- Do not require release builds to include debug info if doing so conflicts with security or artifact size policies; evaluate real diagnostic needs.
+- There is no guarantee every message will contain human-readable variable names, even when debug metadata is present.
 
-### Thời điểm tạo message
+### When Is the Message Generated?
 
-Với NPE do JVM sinh, phần mô tả hữu ích được xác định khi cần lấy thông điệp (ví dụ `getMessage()` hoặc in stack trace), dựa vào thông tin lỗi JVM còn giữ được. Không nên xem nó là một định dạng dữ liệu ổn định để ứng dụng tự phân tích.
+For JVM-generated NPEs, the helpful description is determined when the message is requested (e.g., `getMessage()` or printing a stack trace), based on the error info the JVM retained. Do not treat it as a stable data format for applications to parse.
 
-## 5. Khi nào tùy chọn có hiệu lực, khi nào không?
+## 5. When Does the Option Take Effect, and When Does It Not?
 
-Điểm rất dễ nhầm: **bật flag không làm mọi NullPointerException đều có câu giải thích dài**.
+A very common misconception: **enabling the flag makes every `NullPointerException` have a long explanation**.
 
-| Cách tạo NPE | Đặc điểm thông điệp |
+| How the NPE Was Created | Message Characteristics |
 | --- | --- |
-| JVM tự phát sinh NPE do gọi phương thức trên null | Có thể có Helpful NPE detail nếu cờ bật và bytecode đủ thông tin |
-| JVM tự phát sinh NPE do đọc field/mảng trên null | Cũng thuộc nhóm có thể được giải thích |
-| `throw new NullPointerException("invalid user")` | Thông điệp `"invalid user"` là thông điệp do ứng dụng cung cấp; flag không thay nó bằng mô tả bytecode |
-| `throw new NullPointerException()` | Không có message tường minh; không vì thế mà mọi NPE thủ công được VM bổ sung thông tin |
-| `Objects.requireNonNull(value, "value required")` | Ném NPE có message chủ động do code truyền; message này không phụ thuộc Helpful NPE flag |
-| NPE được deserialize từ byte | Thông tin nội bộ để dựng Helpful NPE detail có thể không tồn tại; Javadoc cảnh báo không bảo đảm có message |
-| NPE từ JVM khác hoặc trường hợp đặc thù | Tùy khả năng hỗ trợ/triển khai; không dựa vào nội dung message như một hợp đồng API |
+| JVM automatically throws NPE on method call on null | Can have Helpful NPE details if flag is on and bytecode has enough info |
+| JVM automatically throws NPE on field/array access on null | Also eligible to be explained |
+| `throw new NullPointerException("invalid user")` | `"invalid user"` is an application-supplied message; the flag does not replace it with a bytecode description |
+| `throw new NullPointerException()` | No explicit message; manual NPEs are not automatically supplemented with VM details |
+| `Objects.requireNonNull(value, "value required")` | Throws an NPE with a code-supplied message; this message does not depend on the Helpful NPE flag |
+| Deserialized NPE from bytes | Internal info to construct Helpful NPE details may be absent; Javadoc warns a message is not guaranteed |
+| NPE from another JVM or special cases | Depends on implementation/support; do not rely on message contents as an API contract |
 
-Ví dụ:
+Example:
 
 ~~~java
 Object object = null;
-object.toString();  // JVM sinh NPE, có thể có detail.
+object.toString();  // JVM generates NPE, may have detail.
 
-throw new NullPointerException("missing object"); // Có message do người viết.
+throw new NullPointerException("missing object"); // Has author-written message.
 ~~~
 
-Hai dòng trên chỉ là **ví dụ riêng biệt**, không đặt liên tiếp thành mã chạy vì dòng đầu sẽ ném lỗi trước dòng sau.
+These two lines are **separate examples**, not placed back-to-back as runnable code because the first line throws before the second.
 
-**Không nhầm:** NPE sinh bởi `Objects.requireNonNull` không có Helpful NPE detail kiểu “Cannot invoke…” vì helper chủ động ném exception có message riêng. Đây là một chiến lược kiểm tra điều kiện đầu vào có chủ đích, không phải lỗi của JVM.
+**Do not confuse:** an NPE thrown by `Objects.requireNonNull` does not have Helpful NPE details like `"Cannot invoke..."` because the helper explicitly throws an exception with its own message. This is an intentional input precondition check strategy, not a JVM failure.
 
-## 6. Chương trình Java 17+ hoàn chỉnh để thử flag
+## 6. Complete Java 17+ Program to Test the Flag
 
-Ví dụ sau tránh phụ thuộc **toàn bộ câu message** hoặc số dòng stack trace. Nó phân biệt NPE do JVM sinh với NPE tự tạo và một NPE có thông điệp từ `Objects.requireNonNull`.
+The following example avoids relying on **the entire message sentence** or stack trace line numbers. It distinguishes a JVM-generated NPE from a manually constructed NPE and an NPE with a message from `Objects.requireNonNull`.
 
-Lưu thành **`HelpfulNpeDemo.java`**:
+Save as **`HelpfulNpeDemo.java`**:
 
 ~~~java
 import java.util.Objects;
@@ -166,7 +166,7 @@ public class HelpfulNpeDemo {
     static Profile profile = new Profile();
 
     static void triggerVmNpe() {
-        // profile tồn tại nhưng field name đang là null.
+        // profile exists, while field name is null.
         System.out.println(profile.name.length());
     }
 
@@ -219,19 +219,19 @@ public class HelpfulNpeDemo {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac -encoding UTF-8 HelpfulNpeDemo.java
 ~~~
 
-### 6.1. Chạy với cờ bật
+### 6.1. Run with the Flag Enabled
 
 ~~~bash
 java -XX:+ShowCodeDetailsInExceptionMessages HelpfulNpeDemo
 ~~~
 
-Đầu ra dự kiến trên **HotSpot Java 17+**, với ví dụ này:
+Expected output on **HotSpot Java 17+**, for this example:
 
 ~~~text
 vm-message-present=true
@@ -241,13 +241,13 @@ manual-empty-message=true
 require-non-null=required value
 ~~~
 
-### 6.2. Chạy với cờ tắt
+### 6.2. Run with the Flag Disabled
 
 ~~~bash
 java -XX:-ShowCodeDetailsInExceptionMessages HelpfulNpeDemo
 ~~~
 
-Đầu ra dự kiến trên **HotSpot Java 17+**:
+Expected output on **HotSpot Java 17+**:
 
 ~~~text
 vm-message-present=false
@@ -257,184 +257,184 @@ manual-empty-message=true
 require-non-null=required value
 ~~~
 
-### 6.3. Phân tích kết quả
+### 6.3. Analyzing the Output
 
-- `profile.name.length()` tạo ra **NPE bởi JVM**: field `name` của đối tượng `profile` là null, nên không thể gọi `String.length()`. Khi bật flag, HotSpot dựng message bắt đầu bằng một hành động như `Cannot invoke ...`. Khi tắt, NPE do JVM phát sinh trong ví dụ không có thông điệp chi tiết.
-- `new NullPointerException("manual reason")` luôn mang message tường minh; flag không thay nội dung này.
-- `new NullPointerException()` được tạo bằng code, không đi qua cơ chế null-dereference tại điểm tạo. `getMessage()` trong ví dụ là null.
-- `Objects.requireNonNull(null, "required value")` chủ động tạo message `required value`; kết quả không đổi giữa hai chế độ.
+- `profile.name.length()` produces a **JVM-generated NPE**: field `name` of object `profile` is null, so `String.length()` cannot be called. When the flag is on, HotSpot builds a message starting with an action like `Cannot invoke ...`. When off, the JVM-generated NPE in the example has no detailed message.
+- `new NullPointerException("manual reason")` always carries its explicit message; the flag does not alter this text.
+- `new NullPointerException()` is created by code without going through a null-dereference mechanism at the creation site. `getMessage()` in the example is null.
+- `Objects.requireNonNull(null, "required value")` intentionally produces message `required value`; the output does not change between modes.
 
-Các dòng đầu ra trên nhằm kiểm tra **tác động của flag** chứ không kiểm tra chính xác câu tiếng Anh của JVM. Vào JVM khác hoặc bản triển khai có chi tiết khác, hãy kiểm tra tài liệu và quan sát hành vi trước khi suy ra nguyên nhân.
+These output lines test **the effect of the flag**, not HotSpot's exact English sentence. On another JVM or implementation with different details, check documentation and observe behavior before drawing conclusions.
 
-**Chú ý:** mã mẫu không nhằm khuyên bắt và nuốt NPE trong ứng dụng thật. Bắt NPE ở đây chỉ để đo message của hai chế độ. Trong sản phẩm thực, nên sửa nguyên nhân null, xây dựng hợp đồng đầu vào và xử lý exception ở ranh giới phù hợp.
+**Note:** the sample code is not meant to advise catching and swallowing NPEs in real applications. Catching NPEs here is solely to measure messages in the two modes. In production software, fix the cause of null, define input contracts, and handle exceptions at appropriate boundaries.
 
-## 7. Kiểm tra cấu hình JVM hiện dùng
+## 7. Inspecting the Active JVM Configuration
 
-Một ứng dụng có thể chạy JDK 17/21/25 nhưng đã được cấu hình bằng flag `-`, biến môi trường, thiết lập IDE, Docker, script khởi động hoặc cấu hình máy chủ. Vì vậy phải phân biệt **mặc định của JDK** và **giá trị thực tế tại tiến trình**.
+An application may run on JDK 17/21/25 yet be configured via a `-` flag, environment variable, IDE setting, Docker, startup script, or server configuration. Therefore distinguish **the JDK default** from **the actual value in the process**.
 
-### 7.1. Kiểm tra một JVM mới chạy với bộ options hiện tại
+### 7.1. Checking a New JVM Launched with Current Options
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version 2>&1 | grep ShowCodeDetailsInExceptionMessages
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java -XX:+PrintFlagsFinal -version 2>&1 |
     Select-String "ShowCodeDetailsInExceptionMessages"
 ~~~
 
-Ở một bản HotSpot hiện đại, đầu ra có một mục tương tự:
+On a modern HotSpot build, the output includes an entry similar to:
 
 ~~~text
 bool ShowCodeDetailsInExceptionMessages = true {product} {default}
 ~~~
 
-**Không chép nguyên mẫu trên để đoán trạng thái:** định dạng, nhãn nguồn giá trị và trạng thái thực tế có thể khác tùy bản JDK, lệnh chạy và options đã được đưa vào. Cột quan trọng là giá trị cuối **`true` hoặc `false`**.
+**Do not copy the template above to guess status:** formatting, value-source labels, and actual state can differ depending on JDK build, launch command, and supplied options. The important column is the final value **`true` or `false`**.
 
-Lệnh này khởi chạy **một JVM mới** để in cấu hình của chính JVM đó. Nó **không chứng minh** tiến trình web/service đang chạy khác đã dùng cùng flags.
+This command launches **a new JVM** to print that JVM's own configuration. It **does not prove** that another running web/service process uses the same flags.
 
-Nếu muốn đo tác động của một override cụ thể, có thể gọi:
+To measure the effect of a specific override, you can run:
 
 ~~~bash
 java -XX:-ShowCodeDetailsInExceptionMessages \
      -XX:+PrintFlagsFinal -version
 ~~~
 
-Kiểm tra dòng `ShowCodeDetailsInExceptionMessages`. Chạy lệnh trên là kiểm tra **JVM mới với cờ `-`**, không phải thay đổi JVM đang chạy.
+Check the `ShowCodeDetailsInExceptionMessages` line. Running the command above tests **a new JVM with the `-` flag**, rather than modifying a running JVM.
 
-### 7.2. Kiểm tra một tiến trình JVM đang chạy bằng jcmd
+### 7.2. Checking a Running JVM Process with `jcmd`
 
-Với HotSpot/JDK có `jcmd` và quyền attach phù hợp, có thể tìm tiến trình:
+On HotSpot/JDK with `jcmd` and appropriate attach permissions, you can list processes:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Sau đó thay `12345` bằng PID thực (không tự giả định PID của người dùng):
+Then replace `12345` with the actual PID (never assume a user's PID):
 
 ~~~bash
 jcmd 12345 VM.flags -all
 ~~~
 
-Kết quả rất dài; có thể lọc riêng flag:
+The output is long; you can filter for the specific flag:
 
 ~~~bash
 jcmd 12345 VM.flags -all | grep ShowCodeDetailsInExceptionMessages
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 jcmd 12345 VM.flags -all |
     Select-String "ShowCodeDetailsInExceptionMessages"
 ~~~
 
-Khác với `PrintFlagsFinal -version`, lệnh `jcmd PID VM.flags -all` yêu cầu **tiến trình Java đang chạy** xuất các giá trị flags được JVM của chính nó sử dụng. Đây là hướng kiểm tra phù hợp khi điều tra một dịch vụ cụ thể.
+Unlike `PrintFlagsFinal -version`, `jcmd PID VM.flags -all` asks **the running Java process** to output the flag values used by its own JVM. This is the right approach when investigating a specific service.
 
-Giới hạn cần nhớ:
+Limitations to keep in mind:
 
-- `jcmd` có thể yêu cầu cùng máy, người dùng/quyền truy cập thích hợp và khả năng attach. Trong container hoặc môi trường bị cô lập PID, cần xác định đúng PID và namespace.
-- Tiến trình dùng runtime tối giản không đi kèm `jcmd` thì có thể chạy công cụ từ một JDK tương thích bên ngoài container, nếu chính sách vận hành cho phép.
-- Cú pháp và danh sách diagnostic commands tùy JVM. Hãy dùng `jcmd PID help` để xem có `VM.flags` hay không, thay vì suy đoán.
-- Việc đọc flags không yêu cầu sửa JVM. Đừng vô tình gọi diagnostic commands có tác dụng thay đổi trạng thái trong môi trường production.
+- `jcmd` may require running on the same host, appropriate user/access permissions, and attach capability. In containers or PID-isolated environments, identify the right PID and namespace.
+- If a process uses a minimal runtime without `jcmd`, you can run the tool from a compatible JDK outside the container if operational policy permits.
+- Syntax and available diagnostic commands depend on the JVM. Use `jcmd PID help` to check whether `VM.flags` is available instead of guessing.
+- Reading flags does not require modifying the JVM. Do not accidentally invoke state-mutating diagnostic commands in production.
 
-### 7.3. Kiểm tra dòng lệnh và nguồn cờ
+### 7.3. Checking the Command Line and Flag Sources
 
-Có thể tham khảo:
+You can also inspect:
 
 ~~~bash
 jcmd 12345 VM.command_line
 ~~~
 
-Lệnh này cho biết cách tiến trình JVM được khởi chạy, giúp phát hiện cờ được truyền qua launcher hoặc một số nguồn cấu hình. Cần rà soát cả:
+This command shows how the JVM process was launched, helping spot flags passed via launchers or configuration sources. Check all of:
 
-- Script khởi động và lệnh `java -XX:...`.
-- Biến môi trường `JAVA_TOOL_OPTIONS` hoặc `JDK_JAVA_OPTIONS` khi môi trường có dùng chúng.
-- Thiết lập **VM options** trong IDE, test runner, Gradle/Maven hoặc application server.
-- `Dockerfile`, Kubernetes Deployment, Helm values, service manager hoặc launcher do đơn vị vận hành cấu hình.
+- Startup scripts and `java -XX:...` commands.
+- `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS` environment variables if used in the environment.
+- **VM options** settings in IDEs, test runners, Gradle/Maven, or application servers.
+- `Dockerfile`, Kubernetes Deployment, Helm values, service managers, or operator-configured launchers.
 
-**Không thể suy ra đầy đủ cấu hình chỉ từ `java -version`.** Lệnh đó cho biết phiên bản của JVM đang được gọi, nhưng một ứng dụng đang chạy có thể dùng binary JDK hoặc biến môi trường khác.
+**You cannot infer the full configuration from `java -version` alone.** That command shows the version of the invoked JVM, while a running application might use a different JDK binary or environment variables.
 
-### 7.4. Phân biệt VM options với program arguments
+### 7.4. Distinguishing VM Options from Program Arguments
 
-Đúng:
+Correct:
 
 ~~~bash
 java -XX:+ShowCodeDetailsInExceptionMessages -jar service.jar
 ~~~
 
-Không có tác dụng thiết lập VM option cho JVM khởi chạy:
+Does not set a VM option for the launched JVM:
 
 ~~~bash
 java -jar service.jar -XX:+ShowCodeDetailsInExceptionMessages
 ~~~
 
-Trong lệnh thứ hai, phần cuối được chuyển thành **đối số sau JAR**, có thể được chương trình nhận tại `String[] args`. Nó không bật tùy chọn HotSpot cho JVM đã được tạo trước đó.
+In the second command, the trailing token is passed as an **argument after the JAR**, which the program can receive in `String[] args`. It does not enable the HotSpot option for the JVM created beforehand.
 
-## 8. Bảng xử lý khi message không xuất hiện
+## 8. Troubleshooting Table When Messages Do Not Appear
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Bước tiếp theo |
+| Symptom | Causes to Check | Next Step |
 | --- | --- | --- |
-| NPE của code mình nhưng `getMessage() == null` | JVM đang tắt flag; NPE được tạo thủ công; thông tin nội bộ không còn | Kiểm tra cách NPE được tạo, chạy ví dụ ở mục 6, kiểm tra VM.flags trên PID |
-| Dùng JDK 17 nhưng không thấy Helpful NPE | Cờ `-` bị truyền qua launcher/IDE/service; không phải HotSpot; logger không in message | Xem Java runtime thực tế, JVM vendor, flags, cách logger format exception |
-| Có stack trace nhưng không có câu “because … is null” | Message có thể thiếu/không thể dựng đầy đủ hoặc NPE không do JVM tạo | Đọc stack trace, kiểm tra type/call site và mã tại dòng lỗi |
-| Thông điệp có `<local1>` thay vì tên biến | Thiếu thông tin debug về biến cục bộ | Xem tùy chọn `javac -g` và cấu hình build; không coi là lỗi của flag |
-| `new NullPointerException("x")` in `x` ngay cả khi tắt flag | Message do code cung cấp | Đây là hành vi đúng, không chứng minh flag vẫn bật |
-| `Objects.requireNonNull(null, "x")` vẫn có `x` | Helper tự cung cấp message | Phân biệt NPE thủ công và NPE do VM phát sinh |
-| Nhìn log thấy `null` nhưng IDE trình diễn tooltip chi tiết | Logger, IDE và runtime có thể diễn đạt khác nhau | Kiểm tra trực tiếp `e.getMessage()` trong chương trình thử nghiệm |
-| Tiến trình khác có giá trị flag khác | Không chạy cùng options/JDK/vendor | Kiểm tra đúng PID, JVM và môi trường riêng của từng tiến trình |
-| Sau khi đổi flag mà service vẫn như cũ | Chưa restart hoặc đã đặt flag ở program arguments | Xác nhận lệnh khởi chạy thực tế, kiểm tra flags của tiến trình mới |
+| NPE in your code, but `getMessage() == null` | JVM has flag off; manually created NPE; internal info unavailable | Check how the NPE was created, run the section 6 demo, check `VM.flags` on the PID |
+| Using JDK 17, but no Helpful NPE visible | `-` flag passed by launcher/IDE/service; not HotSpot; logger omits message | Check actual Java runtime, JVM vendor, flags, and how the logger formats exceptions |
+| Has stack trace, but no `"because … is null"` clause | Message may be missing/cannot be fully built or NPE wasn't JVM-created | Read the stack trace, check exception type/call site and code at the failing line |
+| Message shows `<local1>` instead of variable name | Missing debug info for local variables | Check `javac -g` and build config; do not treat as a flag failure |
+| `new NullPointerException("x")` prints `x` even with flag disabled | Code-supplied message | Expected behavior; does not prove the flag is still on |
+| `Objects.requireNonNull(null, "x")` still prints `x` | Helper supplies its own message | Distinguish manual NPEs from VM-generated NPEs |
+| Logs show `null`, while IDE tooltip shows details | Logger, IDE, and runtime may render differently | Inspect `e.getMessage()` directly in a small test program |
+| Another process has a different flag value | Not running with the same options/JDK/vendor | Check the exact PID, JVM, and environment of each process |
+| After changing flag, service behaves identically | Not restarted, or flag placed in program arguments | Verify actual launch command and check flags of the new process |
 
-**Không tạo ra “bộ bắt NPE toàn cục” chỉ để sinh helpful messages.** Mục tiêu của tính năng là hỗ trợ chẩn đoán. Với lỗi null bất thường, cần sửa dữ liệu, invariant, hợp đồng API hoặc kiểm tra biên thích hợp.
+**Do not build a "global NPE catcher" just to generate helpful messages.** The goal of this feature is diagnostic assistance. For unexpected null errors, fix data, invariants, API contracts, or boundary checks appropriately.
 
-## 9. Chi tiết hơn không đồng nghĩa an toàn hơn
+## 9. More Detail Does Not Mean Safer
 
-JDK 15 release notes đã cảnh báo: thông điệp Helpful NPE có thể cho biết **field, phương thức và cấu trúc đường truy cập**, tức cung cấp nhiều chi tiết nội bộ hơn cho người đọc lỗi.
+JDK 15 release notes warned: Helpful NPE messages can reveal **fields, methods, and access path structures**, providing more internal details to anyone reading the error.
 
-Ví dụ, một thông điệp có thể vô tình tiết lộ tên field mô tả dữ liệu nội bộ hoặc một chuỗi thao tác mà API công khai không nên bộc lộ. Do đó:
+For example, a message might inadvertently expose an internal field name describing private data or a call chain that a public API should not disclose. Therefore:
 
-1. **Đừng trả thẳng `exception.getMessage()` hoặc stack trace cho người dùng bên ngoài** qua JSON/HTML API chỉ vì message hữu ích cho developer.
-2. **Tách thông điệp công khai và log nội bộ:** API trả mã lỗi/phản hồi phù hợp, trong khi log có thể giữ stack trace với quyền xem hạn chế.
-3. **Giảm dữ liệu nhạy cảm trong logs:** chú ý field names, metadata, request IDs, dữ liệu đầu vào và chính sách retention; không gửi thông tin bí mật vào logger một cách tùy tiện.
-4. **Không tin tắt flag sẽ giải quyết mọi rò rỉ:** stack trace và các message do ứng dụng tự tạo vẫn có thể tiết lộ nội dung; chính sách xử lý lỗi ở API vẫn cần đúng.
-5. **Chỉ thay đổi flag theo quyết định vận hành đã xét tác động:** việc tắt Helpful NPE có thể làm mất thông tin chẩn đoán đáng giá và không ngăn NPE xảy ra.
+1. **Do not return `exception.getMessage()` or stack traces directly to external users** via JSON/HTML APIs just because the message is helpful to developers.
+2. **Separate public messages from internal logs:** APIs return appropriate error codes/responses, while logs can retain stack traces with restricted access.
+3. **Minimize sensitive data in logs:** watch field names, metadata, request IDs, input data, and retention policies; never send secrets to loggers indiscriminately.
+4. **Do not assume disabling the flag stops all leaks:** stack traces and application-defined messages can still expose content; API error handling policy still needs to be right.
+5. **Only change the flag via an operational decision weighing impact:** disabling Helpful NPE loses valuable diagnostic information and does not stop NPEs from happening.
 
-Mặc định hiện hành bật vì hỗ trợ debug; nhưng cách dùng log và quyền truy cập mới quyết định phần lớn rủi ro lộ thông tin.
+The current default is enabled to aid debugging; how you handle logs and access permissions determines most exposure risks.
 
-## 10. Giới hạn của Helpful NPE khi điều tra lỗi thật
+## 10. Limitations of Helpful NPE When Investigating Real Bugs
 
-### 10.1. Không thay thế stack trace
+### 10.1. Does Not Replace Stack Traces
 
-Một message dạng “Cannot invoke … because … is null” cho biết biểu thức null gần vị trí xảy ra lỗi. Bạn vẫn cần:
+A message like `"Cannot invoke … because … is null"` tells you the null expression near the failure site. You still need:
 
-- **Dòng stack trace** để tìm class/method và luồng gọi.
-- **Giá trị đầu vào** được thu thập hợp pháp, an toàn và phù hợp bảo mật.
-- **Invariant của chương trình**: vì sao trường đó được phép null hoặc ai đã cung cấp nó.
-- **Bản phát hành/build đúng**: tên source và line number có thể không còn khớp nếu dùng sai artifact.
+- **Stack trace lines** to find the class/method and call flow.
+- **Input values** collected legally, safely, and securely.
+- **Program invariants**: why that field was allowed to be null or who supplied it.
+- **The exact build/release**: source names and line numbers may not match if you inspect the wrong artifact.
 
-Thông điệp bổ sung giúp khoanh vùng vị trí, không giải thích chắc chắn **nguyên nhân nghiệp vụ** tạo ra null.
+The extra message helps narrow down the location; it does not definitively explain the **business root cause** that created null.
 
-### 10.2. Không phải lời hứa về nội dung message ổn định
+### 10.2. Not a Promise of Stable Message Contents
 
-Nội dung có thể khác giữa HotSpot versions, compiler, bytecode shape và thông tin debug. Vì vậy **không** nên:
+Contents can differ across HotSpot versions, compilers, bytecode shapes, and debug info. Therefore **do not**:
 
 ~~~java
-// Ví dụ không nên dựa vào trong production test:
+// Example not to rely on in production tests:
 assert error.getMessage().equals(
     "Cannot invoke ... because \"local\" is null");
 ~~~
 
-Nếu cần kiểm thử mã ứng dụng, kiểm tra **loại exception và hành vi**; nếu muốn kiểm tra flag, dùng chương trình nhỏ riêng (như mục 6), không biến câu tiếng Anh của HotSpot thành public API.
+To test application code, verify **exception type and behavior**; to test the flag, use a small dedicated program (like section 6), rather than turning HotSpot's English sentence into a public API.
 
-### 10.3. Những NPE không được VM tạo tự động
+### 10.3. NPEs Not Generated Automatically by the VM
 
-NPE có thể được tạo bởi code ứng dụng hoặc thư viện. Một error message do người lập trình cung cấp vẫn có thể hữu ích và rõ ràng hơn, nhưng đó là một cơ chế **khác**.
+NPEs can be constructed by application code or libraries. A programmer-supplied error message can still be useful and clearer, yet that is a **different** mechanism.
 
-Ví dụ kiểm tra đầu vào:
+Example input check:
 
 ~~~java
 static String normalizeName(String name) {
@@ -443,77 +443,77 @@ static String normalizeName(String name) {
 }
 ~~~
 
-Đây là **mảnh phương thức**, cần import `java.util.Objects` hoặc dùng tên đầy đủ. Khi `name == null`, message `"name must not be null"` được xác định bởi chính chương trình; việc bật/tắt Helpful NPE không làm đổi message đó.
+This is a **method snippet**, requiring `import java.util.Objects` or a fully qualified name. When `name == null`, the message `"name must not be null"` is determined by the program itself; toggling Helpful NPE does not change that message.
 
-**Chọn thông điệp tường minh tại biên API** nếu cần giải thích hợp đồng đầu vào cho caller; dùng Helpful NPE để chẩn đoán lỗi dereference bất ngờ ở bên trong.
+**Choose explicit messages at API boundaries** when you need to explain input contracts to callers; use Helpful NPE to diagnose unexpected internal dereferences.
 
-### 10.4. Bảo toàn thông tin khi truyền lỗi giữa hệ thống
+### 10.4. Preserving Information When Passing Errors Between Systems
 
-Javadoc `NullPointerException.getMessage()` cho biết thông tin nội bộ để dựng mô tả có thể không có, đặc biệt với **NPE được deserialize**. Vì vậy truyền một object NPE qua serialization không đồng nghĩa rằng hệ thống nhận sẽ tự tái dựng được Helpful NPE message giống hệt.
+The `NullPointerException.getMessage()` Javadoc states that internal info to build descriptions may be absent, especially for **deserialized NPEs**. Thus sending an NPE object over serialization does not mean the receiving system can reconstruct an identical Helpful NPE message.
 
-Không dùng serialization của `Throwable` như phương án mặc định để truyền lỗi giữa microservices. Thường nên truyền **mã lỗi và các trường được lựa chọn an toàn** theo hợp đồng API; giữ thông tin nội bộ trong log/trace của hệ thống phát sinh lỗi.
+Do not use `Throwable` serialization as a default mechanism to pass errors between microservices. Usually, transfer **error codes and safely chosen fields** per an API contract; keep internal info in the logs/traces of the originating system.
 
-## 11. Chọn chế độ cấu hình cho từng môi trường
+## 11. Choosing Configuration Modes by Environment
 
-| Môi trường | Gợi ý | Lý do |
+| Environment | Recommendation | Reason |
 | --- | --- | --- |
-| Máy developer / unit test | Thường **giữ mặc định bật** trên JDK hiện đại | Giúp xác định dereference null và đọc log |
-| CI | Thường giữ bật; capture stack trace trong artifact có kiểm soát | Hữu ích khi test thất bại không tái hiện dễ dàng |
-| Staging | Bật theo chính sách logging của đội ngũ | Có thông tin chẩn đoán mà vẫn cần giới hạn quyền truy cập |
-| Production | Đánh giá chính sách bảo mật/logging; thường có thể giữ bật nếu log được bảo vệ | Thông tin có giá trị, nhưng không được trả trực tiếp cho client |
-| Hệ thống yêu cầu tránh tiết lộ tối đa chi tiết lỗi | Có thể cân nhắc `-XX:-ShowCodeDetailsInExceptionMessages` | Phải cân bằng khả năng debug và vẫn kiểm soát mọi error response khác |
+| Developer machine / unit tests | Usually **keep enabled by default** on modern JDKs | Helps pinpoint null dereferences and read logs |
+| CI | Usually keep enabled; capture stack traces in controlled artifacts | Useful when test failures do not reproduce easily |
+| Staging | Enable per team logging policy | Provides diagnostic info while still requiring restricted access |
+| Production | Review security/logging policy; can usually stay enabled if logs are protected | Valuable information, but must never be returned directly to clients |
+| Systems requiring minimal error detail disclosure | Can consider `-XX:-ShowCodeDetailsInExceptionMessages` | Must balance debuggability and still control all other error responses |
 
-Không có một cờ nào thay thế được quy tắc **không expose stack trace/message nội bộ cho client**. Nếu muốn dùng cấu hình khác nhau, ghi nhận lý do và có test chẩn đoán sau deploy.
+No single flag can replace the rule **do not expose stack traces/internal messages to clients**. If you choose different configurations, document why and run post-deploy diagnostic checks.
 
-## 12. Những lỗi cấu hình phổ biến
+## 12. Common Configuration Mistakes
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Java 17 muốn Helpful NPE luôn phải bật `+`.” | HotSpot đã bật theo mặc định từ JDK 15; chỉ cần override khi có lý do. |
-| “Java 14 và Java 21 có cùng default.” | Không: JDK 14 mặc định tắt; JDK 15+ HotSpot mặc định bật. |
-| “Thêm flag sau `-jar app.jar` cũng là VM option.” | Không: thường là đối số của ứng dụng. |
-| “`javac -g` sẽ bật Helpful NPE.” | Không: nó thêm debug metadata, không thay JVM flag. |
-| “Flag `-` ngăn mọi NPE.” | Không: chỉ tắt chi tiết message của cơ chế này, NPE vẫn phát sinh. |
-| “Tắt flag sẽ xóa message do app tự tạo.” | Không: `new NullPointerException("x")` vẫn có message `x`. |
-| “Có JDK 21 là biết service đang bật.” | Không: service có thể dùng JDK, options và vendor khác với terminal. |
-| “Mọi NPE đều có đường truy cập chi tiết.” | Không: phụ thuộc cách NPE được tạo và metadata còn tồn tại. |
-| “Message luôn có đúng tên biến local.” | Không: có thể thấy `<local1>` khi thiếu `LocalVariableTable`. |
-| “Chỉ cần ghi log đầy đủ message ra ngoài HTTP response.” | Không: Helpful NPE có thể tiết lộ chi tiết triển khai. |
-| “`PrintFlagsFinal -version` đo được flag của mọi process trên máy.” | Không: chỉ đo JVM mới chạy bằng chính lệnh đó. |
-| “`-XX` là cờ portable của mọi JVM.” | Không: phụ thuộc implementation, dù một số JVM khác có hỗ trợ tương thích. |
+| "Java 17 requires always turning on `+` to get Helpful NPE." | HotSpot has enabled it by default since JDK 15; override only with reason. |
+| "Java 14 and Java 21 have the same default." | No: JDK 14 defaults to off; JDK 15+ HotSpot defaults to on. |
+| "Putting the flag after `-jar app.jar` is also a VM option." | No: that is usually a program argument. |
+| "`javac -g` enables Helpful NPE." | No: it adds debug metadata without changing JVM flags. |
+| "The `-` flag prevents all NPEs." | No: it only disables detailed messages from this mechanism; NPEs still occur. |
+| "Disabling the flag erases app-created messages." | No: `new NullPointerException("x")` still has message `x`. |
+| "Having JDK 21 installed means the service has it on." | No: the service may run a different JDK, options, or vendor than your terminal. |
+| "Every NPE has a detailed access path." | No: depends on how the NPE was created and remaining metadata. |
+| "Messages always have exact local variable names." | No: `<local1>` can appear when `LocalVariableTable` is absent. |
+| "Printing the full message in HTTP responses is fine." | No: Helpful NPE can expose implementation details. |
+| "`PrintFlagsFinal -version` checks flags of all processes on the machine." | No: it only checks the new JVM launched by that command. |
+| "`-XX` is a portable flag across every JVM." | No: implementation-dependent, though some other JVMs support compatible flags. |
 
-## 13. Quy trình chẩn đoán có thể áp dụng trong dự án
+## 13. Practical Diagnostic Workflow for Projects
 
-1. **Xác định sự cố:** có phải `NullPointerException`? Có stack trace đầy đủ? Có đang bắt NPE và chỉ log mỗi class name?
-2. **Xác định JVM đang chạy:** dùng công cụ runtime, PID và phiên bản/vendor thật, không dựa duy nhất vào JDK cài trên máy developer.
-3. **Kiểm tra flag thực tế:** ưu tiên `jcmd PID VM.flags -all` nếu hỗ trợ; phân biệt với kiểm tra JVM mới qua `-XX:+PrintFlagsFinal -version`.
-4. **Tìm cách NPE được tạo:** VM tự dereference null, hay code ném NPE tường minh/`Objects.requireNonNull`?
-5. **Tái hiện bằng chương trình nhỏ:** đối chiếu hai lần chạy có `-XX:+` và `-XX:-`, không thay đổi nhiều cấu hình cùng lúc.
-6. **Đọc thêm stack trace và dữ liệu hợp lệ:** hiểu vì sao đường truy cập chứa null; không dừng ở câu message.
-7. **Sửa hợp đồng dữ liệu:** kiểm tra null ở biên, khởi tạo đúng đối tượng, xử lý dữ liệu tùy chọn bằng API phù hợp; không chỉ bật cờ và đóng issue.
-8. **Kiểm tra chính sách log:** debug logs được giới hạn quyền, không lộ đường truy cập nội bộ trong error response công khai.
-9. **Bổ sung test hồi quy:** chứng minh đường xử lý thực tế không còn NPE ngoài dự kiến; chỉ assert loại exception/message cụ thể khi message đó do code của mình chủ động định nghĩa.
+1. **Identify the incident:** is it a `NullPointerException`? Is there a full stack trace? Is code catching NPEs and logging only the class name?
+2. **Identify the running JVM:** use runtime tools, the real PID, and actual version/vendor, rather than relying solely on the JDK on a developer's laptop.
+3. **Check the actual flag:** prefer `jcmd PID VM.flags -all` if supported; distinguish it from checking a new JVM via `-XX:+PrintFlagsFinal -version`.
+4. **Find how the NPE was created:** did the VM hit a null dereference, or did code throw an explicit NPE/`Objects.requireNonNull`?
+5. **Reproduce with a small program:** compare runs with `-XX:+` and `-XX:-`, changing only one configuration at a time.
+6. **Read the stack trace and valid data as well:** understand why the access path contained null; do not stop at the message sentence.
+7. **Fix the data contract:** validate nulls at boundaries, initialize objects properly, handle optional data with suitable APIs; do not just flip a flag and close the issue.
+8. **Check logging policy:** debug logs have restricted access, and internal access paths are not exposed in public error responses.
+9. **Add regression tests:** prove the real execution path no longer suffers unexpected NPEs; only assert exact exception/message strings when your own code explicitly defines that message.
 
-## 14. Bài tập và đáp án
+## 14. Exercises and Answers
 
-### Bài 1 — Mặc định hiện hành
+### Exercise 1 — Current Default
 
-**Câu hỏi:** Dự án đang dùng HotSpot Java 21, không truyền cờ liên quan. Có cần thêm `-XX:+ShowCodeDetailsInExceptionMessages` mới xem được Helpful NPE?
+**Question:** A project runs on HotSpot Java 21 without passing related flags. Do you need to add `-XX:+ShowCodeDetailsInExceptionMessages` to see Helpful NPEs?
 
-**Đáp án:** thông thường **không**. Trên HotSpot hiện đại, mặc định bật. Nếu không thấy message, trước hết kiểm tra cờ thực của tiến trình, cách NPE được tạo và cách logging hiển thị exception.
+**Answer:** normally **no**. On modern HotSpot, it is enabled by default. If no message appears, first check the process's actual flags, how the NPE was created, and how logging formats exceptions.
 
-### Bài 2 — Nhận diện flag đúng
+### Exercise 2 — Recognizing Proper Flag Placement
 
-**Câu hỏi:** Hai lệnh khác nhau thế nào?
+**Question:** How do these two commands differ?
 
 ~~~bash
 java -XX:-ShowCodeDetailsInExceptionMessages -jar app.jar
 java -jar app.jar -XX:-ShowCodeDetailsInExceptionMessages
 ~~~
 
-**Đáp án:** lệnh đầu tắt chi tiết Helpful NPE trong JVM dùng để chạy JAR; lệnh sau đặt chuỗi đó trong program arguments sau JAR, **không phải VM option** của launcher.
+**Answer:** the first command disables Helpful NPE details in the JVM running the JAR; the second puts that string in the program arguments after the JAR, **not as a VM option** for the launcher.
 
-### Bài 3 — Vì sao tắt flag mà NPE vẫn có message?
+### Exercise 3 — Why Does an NPE Still Have a Message When the Flag Is Off?
 
 ~~~java
 try {
@@ -523,31 +523,31 @@ try {
 }
 ~~~
 
-**Đáp án:** in `Missing user` trên cả hai chế độ vì message đến từ constructor, không phải do JVM phân tích bytecode null-dereference.
+**Answer:** prints `Missing user` in both modes because the message comes from the constructor, not from JVM bytecode null-dereference analysis.
 
-### Bài 4 — Tên biến bị thay bằng local slot
+### Exercise 4 — Variable Name Replaced by a Local Slot
 
-**Câu hỏi:** Vì sao log có `"<local1>"` thay vì `user`?
+**Question:** Why do logs show `"<local1>"` instead of `user`?
 
-**Đáp án:** class file có thể thiếu thông tin debug về tên biến cục bộ. Có thể dùng `javac -g` khi cần debug; vẫn phải bật flag nếu runtime đang tắt. Không khẳng định mọi tên biến sẽ khôi phục được.
+**Answer:** the class file may lack local variable debug info. You can use `javac -g` when debugging is needed; the flag still must be on if disabled at runtime. Do not assume every variable name can always be recovered.
 
-### Bài 5 — Đo cấu hình của service
+### Exercise 5 — Measuring a Service's Configuration
 
-**Bài tập:** người dùng chạy `java -XX:+PrintFlagsFinal -version` trên máy và thấy `true`, nhưng service khác chạy trong container không hiển thị message. Hãy nêu ba bước điều tra.
+**Exercise:** a user runs `java -XX:+PrintFlagsFinal -version` locally and sees `true`, yet another service running in a container shows no message. List three investigation steps.
 
-**Gợi ý:** (1) xác định JDK/vendor và PID thật của service; (2) dùng `jcmd PID VM.flags -all` trong đúng môi trường nếu có quyền hoặc xem command line; (3) xác nhận đó là NPE do VM sinh và kiểm tra logger/error handler có giữ message không. Kết quả JVM mới trên host **không** đại diện tự động cho service trong container.
+**Hint:** (1) identify the service's actual JDK/vendor and PID; (2) run `jcmd PID VM.flags -all` in the right environment if permitted or inspect the command line; (3) verify it is a VM-generated NPE and check whether the logger/error handler preserves the message. Output from a new JVM on the host **does not** automatically represent the service inside the container.
 
-### Bài 6 — Có thể thay hoàn toàn kiểm tra null không?
+### Exercise 6 — Can This Completely Replace Null Checks?
 
-**Câu hỏi:** Vì có helpful message, có nên bỏ mọi `Objects.requireNonNull` và validation của API?
+**Question:** Because helpful messages exist, should we remove all `Objects.requireNonNull` and API validation?
 
-**Đáp án:** không. Helpful NPE là công cụ **chẩn đoán lỗi phát sinh**; `Objects.requireNonNull(value, "value required")` và validation giúp làm rõ hợp đồng ở biên đầu vào, tạo thông điệp ổn định do ứng dụng kiểm soát.
+**Answer:** no. Helpful NPE is a tool for **diagnosing errors that occurred**; `Objects.requireNonNull(value, "value required")` and validation clarify contracts at input boundaries and produce stable application-controlled messages.
 
-## 15. Tài liệu chính thức còn áp dụng
+## 15. Applicable Official Sources
 
-- [OpenJDK JEP 358 — Helpful NullPointerExceptions](https://openjdk.org/jeps/358): cơ chế diễn giải null-dereference dựa trên bytecode, phạm vi và giới hạn.
-- [Oracle JDK 15 Release Notes — Enable ShowCodeDetailsInExceptionMessages by default](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): xác nhận mặc định được chuyển thành bật từ JDK 15 và cảnh báo khả năng lộ thông tin trong thông điệp.
-- [Oracle Java 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cú pháp `-XX:+ShowCodeDetailsInExceptionMessages` và mặc định bật của HotSpot hiện đại.
-- [Oracle Java 17 — The jcmd Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): công cụ kiểm tra flags trên JVM thực tế qua `VM.flags -all` và yêu cầu quyền truy cập.
-- [Oracle Java 26 API — NullPointerException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/NullPointerException.html): `getMessage()`, mô tả chi tiết nếu có metadata và giới hạn với NPE được deserialize.
-- [Oracle javac — Debugging Information](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `-g` tạo thông tin debug bao gồm biến cục bộ, khác với tùy chọn của JVM.
+- [OpenJDK JEP 358 — Helpful NullPointerExceptions](https://openjdk.org/jeps/358): bytecode-based null-dereference explanation mechanism, scope, and limitations.
+- [Oracle JDK 15 Release Notes — Enable ShowCodeDetailsInExceptionMessages by default](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): confirms changing default to enabled from JDK 15 and warns about potential information disclosure in messages.
+- [Oracle Java 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:+ShowCodeDetailsInExceptionMessages` syntax and modern HotSpot enabled-by-default behavior.
+- [Oracle Java 17 — The jcmd Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): tool for inspecting flags on live JVMs via `VM.flags -all` and access permission requirements.
+- [Oracle Java 26 API — NullPointerException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/NullPointerException.html): `getMessage()`, detailed descriptions when metadata exists, and limits on deserialized NPEs.
+- [Oracle javac — Debugging Information](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `-g` generates debug info including local variables, distinct from JVM options.

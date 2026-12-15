@@ -1,12 +1,12 @@
-# Tạo `Optional` thay thế bằng `or` và `Supplier`
+# Providing an Alternative `Optional` with `or` and `Supplier`
 
-Từ Java 9, `Optional<T>` có phương thức `or(Supplier<? extends Optional<? extends T>> supplier)`. Phương thức này cho phép cung cấp một `Optional` thay thế khi `Optional` hiện tại rỗng. Vì supplier chỉ được gọi khi cần fallback, ta có thể nối nhiều nguồn tra cứu mà không phải tự kiểm tra `isPresent()` ở từng bước.
+Since Java 9, `Optional<T>` provides the `or(Supplier<? extends Optional<? extends T>> supplier)` method. This method allows supplying an alternative `Optional` when the current `Optional` is empty. Because the supplier is only invoked when a fallback is needed, you can chain multiple lookup sources without manually checking `isPresent()` at each step.
 
-Ý tưởng chính: mỗi nguồn tra cứu trả về `Optional<T>`. Ta gọi `.or(...)` để chuyển sang nguồn tiếp theo khi nguồn trước không có giá trị. Cuối chuỗi, kết quả vẫn là một `Optional<T>` để chương trình quyết định cách xử lý.
+The main idea: each lookup source returns an `Optional<T>`. You call `.or(...)` to move to the next source when the previous one has no value. At the end of the chain, the result is still an `Optional<T>` so the program can decide how to handle it.
 
-## 1. `Supplier` là gì?
+## 1. What Is `Supplier`?
 
-`Supplier<T>` là functional interface trong `java.util.function`. Nó đại diện cho một tác vụ không nhận đối số và cung cấp một giá trị kiểu `T` khi gọi `get()`.
+`Supplier<T>` is a functional interface in `java.util.function`. It represents an operation that takes no arguments and provides a value of type `T` when `get()` is called.
 
 ```java
 @FunctionalInterface
@@ -15,22 +15,22 @@ public interface Supplier<T> {
 }
 ```
 
-Trong thực tế, ta thường truyền lambda hoặc method reference:
+In practice, you usually pass a lambda or a method reference:
 
 ```java
-Supplier<String> messageSupplier = () -> "Giá trị dự phòng";
-Supplier<Optional<String>> optionalSupplier = () -> Optional.of("Giá trị dự phòng");
+Supplier<String> messageSupplier = () -> "Fallback value";
+Supplier<Optional<String>> optionalSupplier = () -> Optional.of("Fallback value");
 ```
 
-Hai supplier trên có kiểu trả về khác nhau. Supplier thứ nhất trả về `String`; supplier thứ hai trả về `Optional<String>`. Sự khác biệt này quyết định nên dùng `orElseGet(...)` hay `or(...)`.
+The two suppliers above have different return types. The first supplier returns `String`; the second supplier returns `Optional<String>`. This difference determines whether to use `orElseGet(...)` or `or(...)`.
 
-## 2. Cú pháp và ý nghĩa của `Optional.or`
+## 2. Syntax and Semantics of `Optional.or`
 
 ```java
 Optional<T> alternative = optional.or(supplier);
 ```
 
-Kiểu chữ ký tổng quát trong Java là:
+The generic signature in Java is:
 
 ```java
 public Optional<T> or(
@@ -38,17 +38,17 @@ public Optional<T> or(
 );
 ```
 
-Quy tắc thực thi:
+Execution rules:
 
-1. Nếu `optional` đang có giá trị, `or` trả về chính `Optional` hiện tại; supplier không được gọi.
-2. Nếu `optional` rỗng, `or` gọi `supplier.get()` và trả về `Optional` do supplier cung cấp.
-3. Supplier phải trả về một `Optional` khác null. Nếu `get()` trả về null, phương thức ném `NullPointerException`.
-4. Đối tượng supplier truyền vào cũng phải khác null; truyền supplier null sẽ ném `NullPointerException`.
-5. Nếu supplier ném exception, exception đó được truyền ra nơi gọi.
+1. If `optional` holds a value, `or` returns the current `Optional` itself; the supplier is not called.
+2. If `optional` is empty, `or` calls `supplier.get()` and returns the `Optional` provided by the supplier.
+3. The supplier must return a non-null `Optional`. If `get()` returns `null`, the method throws `NullPointerException`.
+4. The passed supplier object itself must also be non-null; passing a `null` supplier throws `NullPointerException`.
+5. If the supplier throws an exception, that exception propagates to the caller.
 
-`or` không lấy giá trị bên trong Optional. Kết quả của nó vẫn là `Optional<T>`, vì vậy có thể tiếp tục gọi `or(...)`, `map(...)`, `flatMap(...)`, `orElse(...)` hoặc các phương thức Optional phù hợp khác.
+`or` does not unwrap the value inside the `Optional`. Its result remains an `Optional<T>`, so you can continue calling `or(...)`, `map(...)`, `flatMap(...)`, `orElse(...)`, or other appropriate `Optional` methods.
 
-## 3. Ví dụ cơ bản
+## 3. Basic Example
 
 ```java
 Optional<String> username = Optional.empty();
@@ -60,15 +60,15 @@ Optional<String> result = username.or(
 System.out.println(result.orElse("unknown"));
 ```
 
-Kết quả:
+Output:
 
 ```text
 guest
 ```
 
-`username` rỗng nên lambda được thực thi. Lambda trả về `Optional.of("guest")`, vì vậy `result` chứa giá trị `guest`.
+`username` is empty, so the lambda executes. The lambda returns `Optional.of("guest")`, so `result` contains the value `guest`.
 
-Nếu Optional ban đầu đã có giá trị:
+If the initial `Optional` already has a value:
 
 ```java
 Optional<String> username = Optional.of("alice");
@@ -80,17 +80,17 @@ Optional<String> result = username.or(
 System.out.println(result.orElse("unknown"));
 ```
 
-Kết quả:
+Output:
 
 ```text
 alice
 ```
 
-Supplier không được gọi vì `username` đã có giá trị. Đây là đặc điểm lazy của fallback trong `or`.
+The supplier is not called because `username` already has a value. This is the lazy fallback characteristic of `or`.
 
-## 4. Nối nhiều nguồn tra cứu bằng `or`
+## 4. Chaining Multiple Lookup Sources with `or`
 
-Một ứng dụng có thể tra cứu dữ liệu từ nhiều nguồn theo thứ tự ưu tiên: bộ nhớ đệm, cơ sở dữ liệu chính, rồi nguồn dự phòng. Mỗi hàm tra cứu trả về `Optional<T>`; nếu không tìm thấy, hàm trả về `Optional.empty()`.
+An application may look up data from multiple sources in priority order: cache, primary database, and then a backup source. Each lookup function returns an `Optional<T>`; if not found, the function returns `Optional.empty()`.
 
 ```java
 Optional<User> user = findInCache(id)
@@ -98,41 +98,41 @@ Optional<User> user = findInCache(id)
     .or(() -> findInBackup(id));
 ```
 
-Cách viết này diễn đạt rõ thứ tự ưu tiên:
+This style clearly expresses the priority order:
 
-1. Dùng kết quả từ cache nếu có.
-2. Nếu cache rỗng, mới tra cơ sở dữ liệu.
-3. Nếu cơ sở dữ liệu cũng rỗng, mới tra nguồn dự phòng.
-4. Nếu cả ba đều rỗng, kết quả cuối cùng là `Optional.empty()`.
+1. Use the result from the cache if available.
+2. If the cache is empty, query the database.
+3. If the database is also empty, query the backup source.
+4. If all three are empty, the final result is `Optional.empty()`.
 
-Supplier cho mỗi bước chỉ được gọi khi tất cả bước trước đó chưa cung cấp giá trị. Nhờ vậy, nguồn có chi phí cao không bị truy cập khi đã tìm thấy kết quả ở nguồn ưu tiên cao hơn.
+The supplier for each step is only invoked when all previous steps have failed to provide a value. As a result, expensive sources are not accessed when a result has already been found in a higher-priority source.
 
-### Vì sao supplier phải trả về Optional?
+### Why Must the Supplier Return an `Optional`?
 
-`or` được thiết kế để thay thế một Optional rỗng bằng một Optional khác. Do đó supplier phải có kiểu trả về Optional. Nếu hàm dự phòng chỉ trả về `User`, dùng `orElseGet(...)` để lấy một `User` thay thế sau khi Optional rỗng.
+`or` is designed to replace an empty `Optional` with another `Optional`. Therefore, the supplier must have an `Optional` return type. If the fallback function only returns a `User`, use `orElseGet(...)` to obtain a replacement `User` after the `Optional` is empty.
 
-Ví dụ:
+Example:
 
 ```java
 Optional<User> user = findUser(id)
     .or(() -> findUserInArchive(id));
 ```
 
-Trong ví dụ này, cả `findUser` và `findUserInArchive` đều trả về `Optional<User>`. Không cần tự bọc thêm `Optional.of(...)` nếu hàm tra cứu đã trả về Optional.
+In this example, both `findUser` and `findUserInArchive` return `Optional<User>`. There is no need to wrap with `Optional.of(...)` manually if the lookup function already returns an `Optional`.
 
-## 5. Phân biệt `or`, `orElse` và `orElseGet`
+## 5. Distinguishing `or`, `orElse`, and `orElseGet`
 
-Ba phương thức đều có thể xử lý trường hợp Optional rỗng, nhưng kiểu dữ liệu trả về và cách cung cấp fallback khác nhau.
+All three methods can handle an empty `Optional`, but their return types and how they provide the fallback differ.
 
-| Phương thức | Supplier/đối số | Kiểu kết quả | Khi nào tính fallback? |
+| Method | Supplier/Argument | Return type | When is the fallback evaluated? |
 | --- | --- | --- | --- |
-| `or(...)` | `Supplier<? extends Optional<? extends T>>` | `Optional<T>` | Chỉ gọi `get()` khi Optional hiện tại rỗng |
-| `orElse(value)` | Một giá trị `T` | `T` | Biểu thức đối số được tính trước khi gọi phương thức |
-| `orElseGet(supplier)` | `Supplier<? extends T>` | `T` | Chỉ gọi `get()` khi Optional hiện tại rỗng |
+| `or(...)` | `Supplier<? extends Optional<? extends T>>` | `Optional<T>` | Calls `get()` only when the current `Optional` is empty |
+| `orElse(value)` | A value of type `T` | `T` | The argument expression is evaluated before the method call |
+| `orElseGet(supplier)` | `Supplier<? extends T>` | `T` | Calls `get()` only when the current `Optional` is empty |
 
 ### `or`
 
-Dùng khi nguồn thay thế cũng trả về Optional và ta muốn tiếp tục xử lý chuỗi Optional:
+Use when the alternative source also returns an `Optional` and you want to continue processing the `Optional` chain:
 
 ```java
 Optional<String> value = findPrimary()
@@ -142,39 +142,39 @@ Optional<String> value = findPrimary()
 
 ### `orElse`
 
-Dùng khi đã có sẵn giá trị mặc định:
+Use when a default value is already available:
 
 ```java
 String value = findPrimary().orElse("default");
 ```
 
-Đối số của `orElse` được đánh giá trước khi lời gọi `orElse` diễn ra. Nếu biểu thức tạo giá trị mặc định tốn chi phí hoặc có side effect, công việc đó vẫn xảy ra ngay cả khi Optional đang có giá trị.
+The argument to `orElse` is evaluated before the `orElse` call happens. If the expression that produces the default value is expensive or has side effects, that work still runs even when the `Optional` has a value.
 
 ### `orElseGet`
 
-Dùng khi supplier trả về trực tiếp giá trị cần lấy, thay vì một Optional:
+Use when the supplier directly returns the value to retrieve, rather than an `Optional`:
 
 ```java
 String value = findPrimary().orElseGet(() -> loadDefaultValue());
 ```
 
-`loadDefaultValue()` chỉ được gọi khi Optional rỗng. Supplier của `orElseGet` có kiểu trả về `T`, còn supplier của `or` phải trả về `Optional`.
+`loadDefaultValue()` is only called when the `Optional` is empty. The supplier for `orElseGet` has return type `T`, whereas the supplier for `or` must return an `Optional`.
 
-### Chọn phương thức nào?
+### Which Method Should You Choose?
 
-- Cần chuyển sang một hàm tra cứu khác trả về Optional: dùng `or`.
-- Cần giá trị mặc định đã có sẵn: dùng `orElse`.
-- Cần tạo giá trị mặc định một cách lazy: dùng `orElseGet`.
-- Cần giữ kết quả dưới dạng Optional để tiếp tục `map`, `flatMap` hoặc `or`: dùng `or`.
+- Need to fall back to another lookup function that returns an `Optional`: use `or`.
+- Need an already available default value: use `orElse`.
+- Need to produce a default value lazily: use `orElseGet`.
+- Need to keep the result as an `Optional` for further `map`, `flatMap`, or `or` calls: use `or`.
 
-## 6. Phân biệt `or` với `flatMap`
+## 6. Distinguishing `or` from `flatMap`
 
-`or` và `flatMap` đều có thể nhận hàm trả về Optional, nhưng chúng giải quyết hai tình huống khác nhau:
+Both `or` and `flatMap` can accept a function returning an `Optional`, but they solve two different situations:
 
-- `flatMap` chạy khi Optional **có giá trị** và chuyển giá trị đó qua một hàm có thể trả về Optional khác.
-- `or` chạy supplier khi Optional **rỗng** để cung cấp một Optional thay thế.
+- `flatMap` runs when the `Optional` **has a value** and passes that value through a function that may return another `Optional`.
+- `or` runs the supplier when the `Optional` is **empty** to supply an alternative `Optional`.
 
-Ví dụ:
+Example:
 
 ```java
 Optional<Address> address = findUser(id)
@@ -182,13 +182,13 @@ Optional<Address> address = findUser(id)
     .or(() -> findDefaultAddress());
 ```
 
-Ở đây `flatMap` tìm địa chỉ từ người dùng nếu tìm thấy người dùng. Nếu không có địa chỉ, hoặc không có người dùng, Optional kết quả rỗng và `or` mới gọi `findDefaultAddress()`.
+Here `flatMap` finds the address from the user if the user is found. If there is no address, or no user, the resulting `Optional` is empty and `or` then invokes `findDefaultAddress()`.
 
-Không dùng `or` để biến đổi giá trị đang có; dùng `map` hoặc `flatMap` cho mục đích đó.
+Do not use `or` to transform an existing value; use `map` or `flatMap` for that purpose.
 
-## 7. Ví dụ hoàn chỉnh chạy với Java 9 trở lên
+## 7. Complete Example Runnable on Java 9 or Later
 
-Chương trình sau mô phỏng ba nguồn dữ liệu theo thứ tự ưu tiên. Mỗi nguồn trả về Optional, và `or` chỉ gọi nguồn tiếp theo khi nguồn trước rỗng. Phần cuối còn kiểm tra supplier có được gọi khi Optional đã có giá trị hay không.
+The following program simulates three data sources in priority order. Each source returns an `Optional`, and `or` invokes the next source only when the previous one is empty. The final section also checks whether the supplier is invoked when the `Optional` already holds a value.
 
 ```java
 import java.util.Map;
@@ -231,14 +231,14 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, biên dịch và chạy với JDK 9 trở lên:
+Save as `Main.java`, compile, and run with JDK 9 or later:
 
 ```bash
 javac --release 9 Main.java
 java Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 primary
@@ -249,26 +249,26 @@ existing
 0
 ```
 
-Giải thích:
+Explanation:
 
-1. `alpha` có ngay trong nguồn chính nên kết quả là `primary`.
-2. `beta` không có trong nguồn chính, supplier của nguồn phụ được gọi và trả về `secondary`.
-3. `gamma` chỉ có trong nguồn mặc định nên hai supplier trước đó được gọi trước khi tìm thấy `default`.
-4. `delta` không có ở cả ba nguồn nên chuỗi `or` vẫn trả về Optional rỗng; `orElse("missing")` cung cấp chuỗi hiển thị.
-5. Optional `present` đã có `existing`; supplier fallback không được gọi, vì vậy bộ đếm vẫn là `0`.
+1. `alpha` is found immediately in the primary source, so the result is `primary`.
+2. `beta` is not in the primary source; the secondary source's supplier is called and returns `secondary`.
+3. `gamma` is only in the default source, so both earlier suppliers are called before `default` is found.
+4. `delta` is not in any of the three sources, so the `or` chain still returns an empty `Optional`; `orElse("missing")` supplies the display string.
+5. The `present` `Optional` already contains `existing`; the fallback supplier is not called, so the counter remains `0`.
 
-## 8. Quy tắc null, exception và tính lazy
+## 8. Null Rules, Exceptions, and Laziness
 
-`Optional` được thiết kế để biểu diễn có hoặc không có giá trị, vì vậy các phương thức fallback cần tuân theo hợp đồng rõ ràng:
+`Optional` is designed to represent the presence or absence of a value, so fallback methods must follow a clear contract:
 
-- Không truyền supplier null cho `or`; lời gọi sẽ ném `NullPointerException`.
-- Supplier được gọi khi Optional hiện tại rỗng. Supplier phải trả về một Optional không null.
-- Nếu supplier trả về `Optional.empty()`, kết quả vẫn rỗng và một lời gọi `or` tiếp theo có thể tiếp tục thử nguồn khác.
-- Nếu supplier trả về null thay vì Optional, `or` ném `NullPointerException`.
-- Nếu supplier ném exception, exception được truyền ra ngoài; `or` không tự bắt hoặc chuyển exception thành Optional rỗng.
-- Không dùng supplier để sửa đổi nguồn dữ liệu đang được xử lý hoặc tạo side effect khó kiểm soát.
+- Do not pass a `null` supplier to `or`; the call will throw `NullPointerException`.
+- The supplier is invoked when the current `Optional` is empty. The supplier must return a non-null `Optional`.
+- If the supplier returns `Optional.empty()`, the result remains empty and a subsequent `or` call can continue trying another source.
+- If the supplier returns `null` instead of an `Optional`, `or` throws `NullPointerException`.
+- If the supplier throws an exception, the exception propagates outward; `or` does not automatically catch or convert exceptions into an empty `Optional`.
+- Do not use the supplier to mutate the data source being processed or create hard-to-control side effects.
 
-Ví dụ supplier tiếp tục trả về rỗng:
+Example of a supplier returning empty and continuing the chain:
 
 ```java
 Optional<String> result = Optional.<String>empty()
@@ -276,26 +276,26 @@ Optional<String> result = Optional.<String>empty()
     .or(() -> Optional.of("last resort"));
 ```
 
-Kết quả cuối cùng chứa `last resort` vì supplier đầu tiên trả về Optional rỗng, nên bước `or` tiếp theo được thực hiện.
+The final result contains `last resort` because the first supplier returned an empty `Optional`, so the next `or` step was executed.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-1. **Supplier trả về giá trị thường thay vì Optional.** `or` yêu cầu supplier trả về Optional; nếu chỉ cần trả về `String`, hãy dùng `orElseGet`.
-2. **Nhầm `or` với `orElse`.** `or` trả về Optional, còn `orElse` lấy giá trị bên trong hoặc giá trị thay thế.
-3. **Nhầm kiểu Supplier.** `or` nhận `Supplier<Optional<T>>` theo dạng tổng quát; `orElseGet` nhận supplier trả về `T`.
-4. **Gọi `Optional.of(supplier.get())` khi supplier có thể trả null.** `Optional.of(null)` ném `NullPointerException`; nếu đang chuyển giá trị có thể null thành Optional, dùng `Optional.ofNullable(...)`.
-5. **Supplier trả về null.** Với `or`, kết quả supplier phải là một Optional không null; dùng `Optional.empty()` khi không tìm thấy.
-6. **Cho rằng supplier luôn được gọi.** Supplier chỉ được thực thi khi Optional hiện tại rỗng; nếu Optional có giá trị, fallback không chạy.
-7. **Dùng `or` để biến đổi giá trị đã có.** Dùng `map` hoặc `flatMap` để biến đổi; `or` chỉ cung cấp lựa chọn thay thế khi rỗng.
-8. **Đặt công việc tốn chi phí trong đối số `orElse`.** Đối số được tính trước lời gọi; dùng `orElseGet` nếu cần trì hoãn tạo một giá trị thường, hoặc `or` nếu cần trì hoãn một Optional thay thế.
-9. **Bắt exception trong mọi supplier rồi trả Optional.empty mà không cân nhắc nghiệp vụ.** Chỉ chuyển lỗi thành trạng thái không có kết quả khi đó thật sự là quy tắc nghiệp vụ; lỗi hệ thống hoặc lỗi lập trình cần được xử lý riêng.
+1. **Supplier returns a plain value instead of an `Optional`.** `or` requires the supplier to return an `Optional`; if you only need to return a `String`, use `orElseGet`.
+2. **Confusing `or` with `orElse`.** `or` returns an `Optional`, whereas `orElse` retrieves the inner value or a replacement value.
+3. **Confusing the `Supplier` type.** `or` accepts a `Supplier<Optional<T>>` in general; `orElseGet` accepts a supplier returning `T`.
+4. **Calling `Optional.of(supplier.get())` when the supplier may return `null`.** `Optional.of(null)` throws `NullPointerException`; if converting a possibly null value to an `Optional`, use `Optional.ofNullable(...)`.
+5. **Supplier returning `null`.** With `or`, the supplier's result must be a non-null `Optional`; use `Optional.empty()` when nothing is found.
+6. **Assuming the supplier is always called.** The supplier executes only when the current `Optional` is empty; if the `Optional` has a value, the fallback does not run.
+7. **Using `or` to transform an existing value.** Use `map` or `flatMap` for transformations; `or` only provides an alternative when empty.
+8. **Putting expensive work in the `orElse` argument.** The argument is evaluated before the call; use `orElseGet` if you need to defer creating a plain value, or `or` if you need to defer an alternative `Optional`.
+9. **Catching exceptions in every supplier and returning `Optional.empty` without considering business rules.** Only convert errors into an absent result when that is genuinely a business rule; system errors or programming bugs should be handled separately.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-1. `Optional.or(...)` được bổ sung từ Java 9.
-2. `or` nhận `Supplier` trả về Optional và trả về một Optional.
-3. Supplier chỉ được gọi khi Optional hiện tại rỗng; supplier truyền vào phải khác null.
-4. Supplier phải trả về Optional khác null; có thể trả `Optional.empty()` để cho phép thử nguồn tiếp theo.
-5. Nối nhiều lời gọi `or` giúp tạo chuỗi fallback theo thứ tự ưu tiên mà không cần lặp lại `isPresent()`.
-6. `orElse` trả về giá trị và nhận đối số được tính trước; `orElseGet` trả về giá trị từ Supplier được gọi lazy; `or` trả về Optional thay thế.
-7. Dùng `flatMap` để biến đổi giá trị đang có thành Optional; dùng `or` để tìm lựa chọn thay thế khi không có giá trị.
+1. `Optional.or(...)` was added in Java 9.
+2. `or` accepts a `Supplier` returning an `Optional` and returns an `Optional`.
+3. The supplier is called only when the current `Optional` is empty; the passed supplier must be non-null.
+4. The supplier must return a non-null `Optional`; it may return `Optional.empty()` to allow trying the next source.
+5. Chaining multiple `or` calls builds a prioritized fallback chain without repeating `isPresent()`.
+6. `orElse` returns a value and accepts an eagerly evaluated argument; `orElseGet` returns a value from a lazily invoked `Supplier`; `or` returns an alternative `Optional`.
+7. Use `flatMap` to transform a present value into an `Optional`; use `or` to find an alternative when no value is present.

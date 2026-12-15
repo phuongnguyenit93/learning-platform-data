@@ -1,8 +1,8 @@
-# Varargs an toàn trong Java: Phân biệt bảo đảm an toàn với che cảnh báo
+# Safe Varargs in Java: Distinguishing Safety Guarantees from Silencing Warnings
 
-## 1. Trọng tâm: compiler im lặng không có nghĩa chương trình đã an toàn
+## 1. Core point: a silent compiler does not mean the program is safe
 
-Khi khai báo phương thức nhận một số lượng đối số thay đổi (*varargs*), Java sử dụng cú pháp `...`:
+When declaring a method that takes a variable number of arguments (*varargs*), Java uses the `...` syntax:
 
 ```java
 static void printNames(String... names) {
@@ -12,9 +12,9 @@ static void printNames(String... names) {
 }
 ```
 
-Trong phương thức, `names` có kiểu `String[]`. Đối với kiểu phần tử thông thường như `String`, mảng có thể kiểm tra được kiểu phần tử ở runtime (*reifiable type*), nên không có nguy cơ đặc thù từ việc kết hợp varargs với generic như `List<String>` hay `T`.
+Inside the method, `names` has type `String[]`. For an ordinary element type such as `String`, the array can check element types at runtime (*reifiable type*), so there is no special risk from combining varargs with generics like `List<String>` or `T`.
 
-Tình huống cần chú ý xuất hiện khi type của phần tử varargs **không reifiable**:
+The situation needing attention arises when the varargs element type is **non-reifiable**:
 
 ```java
 static void process(List<String>... groups) {
@@ -24,22 +24,22 @@ static void process(List<String>... groups) {
 }
 ```
 
-Compiler có thể cảnh báo `possible heap pollution from parameterized vararg type` ở khai báo và `unchecked generic array creation for varargs parameter` tại lời gọi, vì generic type arguments không thể được kiểm chứng đầy đủ trên mảng ở runtime.
+The compiler may warn `possible heap pollution from parameterized vararg type` at the declaration and `unchecked generic array creation for varargs parameter` at the call site, because generic type arguments cannot be fully verified on the array at runtime.
 
-Có hai annotation thường bị nhầm với nhau:
+Two annotations are commonly confused:
 
-- **`@SafeVarargs`:** người viết phương thức/constructor **cam kết** thân mã sử dụng tham số varargs theo cách không gây thao tác không an toàn. Annotation này làm giảm những cảnh báo unchecked đặc thù cho khai báo và **các lời gọi** phương thức/constructor varargs được chú thích. Compiler **không chứng minh hộ** lời cam kết đó.
-- **`@SuppressWarnings("unchecked")`:** yêu cầu compiler **không hiển thị một nhóm cảnh báo** trong phạm vi phần tử được chú thích. Nó không cam kết bản thân thao tác đã an toàn, cũng không sửa code hay thay đổi cơ chế runtime.
+- **`@SafeVarargs`:** the method/constructor author **promises** that the body uses the varargs parameter in a way that performs no unsafe operations. This annotation suppresses specific unchecked warnings at the declaration and **call sites** of the annotated varargs method/constructor. The compiler **does not prove** that promise on your behalf.
+- **`@SuppressWarnings("unchecked")`:** instructs the compiler **not to display a category of warnings** within the scope of the annotated element. It does not promise that the operation itself is safe, nor does it fix code or alter runtime mechanisms.
 
-**Câu kết luận cần nhớ: `@SafeVarargs` chỉ nên dùng sau khi đã chứng minh việc xử lý varargs an toàn; `@SuppressWarnings` chỉ có ý nghĩa khi bạn hiểu rõ một cảnh báo cụ thể và có bằng chứng bảo đảm cho trường hợp đó. Cả hai đều không biến thao tác sai thành thao tác đúng.**
+**Takeaway conclusion: `@SafeVarargs` should only be used after proving varargs handling is safe; `@SuppressWarnings` only makes sense when you understand a specific warning and have evidence guaranteeing that case. Neither turns an invalid operation into a valid one.**
 
-Nội dung này áp dụng trên Java hiện đại, gồm Java 17+. `@SafeVarargs` được giới thiệu từ Java 7 và hiện vẫn được hỗ trợ.
+This content applies to modern Java, including Java 17+. `@SafeVarargs` was introduced in Java 7 and remains supported today.
 
-## 2. Vì sao generic varargs có thể gây `heap pollution`?
+## 2. Why can generic varargs cause `heap pollution`?
 
-### 2.1. Varargs thực chất nhận một mảng
+### 2.1. Varargs actually receives an array
 
-Khi viết:
+When writing:
 
 ```java
 static <T> void accept(T... values) {
@@ -47,28 +47,28 @@ static <T> void accept(T... values) {
 }
 ```
 
-về mô hình lời gọi, compiler có thể tạo một mảng chứa những đối số truyền vào. Tham số `values` được xử lý như `T[]` trong thân phương thức. Với kiểu như `List<String>...`, phần tử được yêu cầu ở mức source là `List<String>`, trong khi JVM chỉ biết mảng của một kiểu runtime không mang đầy đủ type argument `String`.
+in the call model, the compiler can create an array holding the passed arguments. The `values` parameter is treated as `T[]` in the method body. For a type such as `List<String>...`, the element required at the source level is `List<String>`, whereas the JVM only knows an array of a runtime type that does not carry the full `String` type argument.
 
 ```java
 static void acceptLists(List<String>... values) {
-    // values có kiểu source: List<String>[]
+    // values has source type: List<String>[]
 }
 ```
 
-Ở runtime, mảng tương ứng không thể kiểm tra từng phần tử có thực sự là `List<String>`; type erasure loại bỏ type argument `String` khỏi kiểu runtime của `List`.
+At runtime, the corresponding array cannot check whether each element is truly a `List<String>`; type erasure removes the `String` type argument from the runtime type of `List`.
 
-### 2.2. Non-reifiable type và reifiable type
+### 2.2. Non-reifiable types and reifiable types
 
-- **Reifiable:** kiểu có thể kiểm tra đủ thông tin cần thiết ở runtime; ví dụ `String`, `String[]`, `int[]` và các kiểu raw/parameterized với wildcard không giới hạn thích hợp theo JLS.
-- **Non-reifiable:** kiểu có thông tin generic bị xóa và không thể xác minh hoàn chỉnh ở runtime; ví dụ `List<String>`, `List<Integer>` và kiểu biến `T` của generic method.
+- **Reifiable:** a type for which sufficient checking information is available at runtime per the JLS; for example, `String`, `String[]`, `int[]`, and appropriate raw or unbounded-wildcard parameterized types under the JLS.
+- **Non-reifiable:** a type whose generic information is erased and cannot be completely verified at runtime; for example, `List<String>`, `List<Integer>`, and a type variable `T` of a generic method.
 
-Java không cho tạo trực tiếp `new List<String>[3]`. Tuy nhiên lời gọi phương thức varargs với `List<String>...` có thể tạo mảng dạng runtime tương ứng và đưa nó qua API generic, vì vậy compiler đưa ra cảnh báo ở nơi nó không thể khẳng định tính an toàn.
+Java does not allow directly creating `new List<String>[3]`. However, a varargs method call with `List<String>...` can create the corresponding runtime array and pass it through a generic API, so the compiler issues warnings wherever it cannot assert safety.
 
-### 2.3. Heap pollution là gì?
+### 2.3. What is heap pollution?
 
-**Heap pollution** xảy ra khi một biến của kiểu có tham số generic lại tham chiếu tới giá trị không phù hợp với tham số kiểu ấy. Ví dụ, một vị trí được chương trình hiểu là `List<String>` thực tế bị thay bằng `List<Integer>`.
+**Heap pollution** occurs when a variable of a parameterized generic type refers to a value that does not match that type parameter. For example, a slot treated by the program as `List<String>` is actually replaced with a `List<Integer>`.
 
-Xét đoạn **minh họa cố ý nguy hiểm**:
+Consider an **intentionally dangerous illustrative snippet**:
 
 ```java
 static void unsafe(List<String>... lists) {
@@ -80,40 +80,40 @@ static void unsafe(List<String>... lists) {
 }
 ```
 
-Giả sử caller gọi `unsafe(List.of("hello"))`:
+Suppose the caller invokes `unsafe(List.of("hello"))`:
 
-1. Tham số `lists` là mảng có kiểu phần tử generic ở source; nó có thể được xem qua tham chiếu `Object[]` vì mảng Java có quan hệ subtype với `Object[]`.
-2. Phép gán `alias[0] = List.of(42)` có thể vượt qua kiểm tra runtime của mảng: đối tượng `List<Integer>` **vẫn là một `List`** ở runtime.
-3. Nhưng chương trình vẫn **tin rằng** `lists[0]` là `List<String>`.
-4. `lists[0].get(0)` trả về `Integer`, compiler chèn phép ép kiểu cần thiết để gán cho `String`.
-5. Khi chạy, phép ép kiểu ấy gây **`ClassCastException`**.
+1. The `lists` parameter is an array with a generic element type at source level; it can be viewed through an `Object[]` reference because Java arrays have a subtype relationship with `Object[]`.
+2. The assignment `alias[0] = List.of(42)` passes the array's runtime check: the `List<Integer>` object **is still a `List`** at runtime.
+3. Yet the program still **believes** `lists[0]` is a `List<String>`.
+4. `lists[0].get(0)` returns an `Integer`, and the compiler inserts the cast needed to assign it to `String`.
+5. At runtime, that cast throws **`ClassCastException`**.
 
-Vấn đề không phải `List.of(42)` tự nguy hiểm, cũng không phải mảng bất kỳ đều gây heap pollution. Vấn đề là **việc dùng một alias kiểu rộng hơn để sửa nội dung mảng varargs không reifiable**, khiến kỳ vọng generic ở source không còn đúng.
+The issue is not that `List.of(42)` is inherently dangerous, nor that any array causes heap pollution. The issue is **using a broader-typed alias to mutate the contents of a non-reifiable varargs array**, invalidating the source-level generic expectation.
 
-Một cảnh báo unchecked cho lời gọi có thể giúp lập trình viên chú ý rằng phương thức chứa thao tác như vậy. **Che cảnh báo khi thân phương thức thực sự không an toàn làm mất tín hiệu cảnh báo mà không loại bỏ lỗi runtime.**
+An unchecked warning at the call can alert the developer that the method contains such an operation. **Hiding warnings when the method body is actually unsafe removes the warning signal without removing the runtime error.**
 
-## 3. `@SafeVarargs` là lời cam kết về thân phương thức, không phải giấy chứng nhận của compiler
+## 3. `@SafeVarargs` is a promise about the method body, not a compiler certificate
 
-### 3.1. Khi nào được áp dụng?
+### 3.1. When can it be applied?
 
-`@SafeVarargs` có thể áp dụng cho **constructor hoặc phương thức varargs đủ điều kiện**, không phải cho một phương thức fixed-arity thông thường.
+`@SafeVarargs` can be applied to **eligible constructors or varargs methods**, not to an ordinary fixed-arity method.
 
-Trong Java hiện đại:
+In modern Java:
 
-| Vị trí khai báo | Dùng `@SafeVarargs`? | Lý do |
+| Declaration location | Use `@SafeVarargs`? | Reason |
 | --- | --- | --- |
-| `static` varargs method | Có | Không bị override theo cơ chế instance |
-| `final` instance varargs method | Có | Không thể override |
-| `private` instance varargs method | Có (Java 9+) | Không thể override |
-| Generic/non-generic constructor có varargs | Có | Constructor không bị override |
-| Instance varargs method có thể override, không `final`/`private` | Không | Override có thể thay thân xử lý, làm lời cam kết không còn đúng |
-| Phương thức không có `...` | Không | Annotation không áp dụng cho fixed-arity |
+| `static` varargs method | Yes | Not overridden via instance dispatch |
+| `final` instance varargs method | Yes | Cannot be overridden |
+| `private` instance varargs method | Yes (Java 9+) | Cannot be overridden |
+| Generic/non-generic constructor with varargs | Yes | Constructors cannot be overridden |
+| Overridable instance varargs method, neither `final` nor `private` | No | An override could change the body, invalidating the promise |
+| Method without `...` | No | The annotation does not apply to fixed-arity declarations |
 
-Java 7 cho phép trên `static`, `final` varargs methods và constructors. Java 9 bổ sung khả năng áp dụng cho **`private` instance method**. Đây vẫn là những quy tắc được duy trì trong Java 17+.
+Java 7 permitted it on `static`, `final` varargs methods, and constructors. Java 9 added applicability to **`private` instance methods**. These rules remain in force in Java 17+.
 
-**Không đánh dấu `@SafeVarargs` chỉ vì method varargs được phép chú thích.** Tính hợp lệ về mặt cú pháp là một việc; tính an toàn thật của phần thân là việc khác.
+**Do not mark `@SafeVarargs` merely because a varargs method is syntactically eligible.** Syntactic validity is one thing; genuine safety of the body is another.
 
-### 3.2. Mẫu thực sự an toàn: chỉ đọc và sao chép sang một cấu trúc có kiểu
+### 3.2. Genuinely safe pattern: read-only and copying into a typed structure
 
 ```java
 @SafeVarargs
@@ -126,19 +126,19 @@ static <T> List<T> copy(T... elements) {
 }
 ```
 
-Đây là **phương thức đặt trong lớp có import `java.util.List` và `java.util.ArrayList`**, không phải tệp Java độc lập.
+This is a **method placed in a class importing `java.util.List` and `java.util.ArrayList`**, not a standalone Java file.
 
-Tại sao cách viết này an toàn **đối với chính tham số varargs**?
+Why is this implementation safe **for the varargs parameter itself**?
 
-- Chỉ **đọc** từng phần tử từ mảng `elements`.
-- Không dùng `Object[]` hoặc raw type để gán một phần tử trái kiểu vào mảng.
-- Không đưa mảng `elements` ra bên ngoài bằng cách trả về, lưu vào trường, truyền cho mã không được chứng minh an toàn hoặc tạo alias có thể sửa.
-- Sao chép từng phần tử vào `ArrayList<T>` mới; caller không nhận tham chiếu trực tiếp đến mảng varargs.
-- Không thực hiện ép kiểu unchecked hoặc tác vụ khiến caller tin vào một type argument sai.
+- Only **reads** each element from the `elements` array.
+- Does not use `Object[]` or raw types to assign a wrongly typed element into the array.
+- Does not expose the `elements` array externally by returning it, storing it in a field, passing it to code not proven safe, or creating a mutable alias.
+- Copies each element into a new `ArrayList<T>`; callers do not receive a direct reference to the varargs array.
+- Performs no unchecked casts or actions causing callers to trust an incorrect type argument.
 
-`ArrayList<T>` vẫn là danh sách **mutable**; phương thức trên không tuyên bố dữ liệu bất biến, chỉ bảo vệ việc dùng mảng varargs khỏi thao tác không an toàn. Nếu phần tử `T` là đối tượng có thể thay đổi, việc sao chép cũng không biến chúng thành immutable.
+`ArrayList<T>` is still a **mutable** list; the method above does not claim data immutability, only that it protects the varargs array from unsafe operations. If elements of `T` are mutable objects, copying does not turn them into immutable ones either.
 
-### 3.3. Mẫu an toàn với nested generics
+### 3.3. Safe pattern with nested generics
 
 ```java
 @SafeVarargs
@@ -153,14 +153,14 @@ static <T> List<T> flatten(List<? extends T>... groups) {
 }
 ```
 
-Trong ví dụ này, mảng varargs chứa tham chiếu tới các danh sách đầu vào; phương thức:
+In this example, the varargs array holds references to the input lists; the method:
 
-- Không thay phần tử của mảng bằng danh sách khác kiểu.
-- Không đưa mảng ra ngoài hay lưu nó vào trạng thái có thể bị sửa sau đó.
-- Chỉ đọc những phần tử từ các danh sách và đưa vào một danh sách kết quả mới.
-- Tôn trọng bound `? extends T` khi đọc; không ghi phần tử vào các danh sách đầu vào.
+- Does not replace array elements with lists of another type.
+- Does not expose the array externally or store it in state that could be mutated later.
+- Only reads elements from the lists and places them into a new result list.
+- Respects the `? extends T` bound when reading; does not write elements into the input lists.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 List<String> combined =
@@ -168,20 +168,20 @@ List<String> combined =
 System.out.println(combined); // [A, B, C]
 ```
 
-Chữ ký có `@SafeVarargs` giúp các lời gọi thông thường không bị báo cảnh báo unchecked **do việc tạo mảng varargs non-reifiable**. Nhưng vẫn phải xem thân method với cùng một tiêu chuẩn kỹ thuật như khi không có annotation.
+The `@SafeVarargs` signature keeps normal calls from triggering unchecked warnings **caused by creating a non-reifiable varargs array**. Yet you must still review the method body with the same engineering rigor as if the annotation were absent.
 
-### 3.4. "Chỉ đọc" là gợi ý hữu ích, không phải công thức chứng minh tổng quát
+### 3.4. "Read-only" is a helpful heuristic, not a general proof
 
-Việc một method không có dòng `values[i] = ...` chưa đủ để chứng minh an toàn. Ngay cả khi method chỉ đưa mảng `T[]` cho một API khác hoặc lưu mảng lại, **API hoặc mã chạy sau đó** có thể có đường thao tác không an toàn. Cần kiểm tra **toàn bộ đường truyền tham chiếu mảng**, bao gồm callback, field, helper và bất kỳ biến alias nào.
+The absence of `values[i] = ...` in a method is not enough to prove safety. Even if a method only passes the `T[]` array to another API or stores it, **that API or subsequent code** might perform an unsafe operation. You must inspect the **entire path of the array reference**, including callbacks, fields, helpers, and any alias variables.
 
-Ngược lại, hành vi thêm phần tử `T` hợp lệ vào một collection mới thường không phải nguyên nhân gây heap pollution của mảng varargs. Phải đánh giá **cách dữ liệu được sử dụng**, không chỉ đếm số dòng trong thân.
+Conversely, adding valid `T` elements into a new collection is usually not a cause of varargs-array heap pollution. You must evaluate **how data is used**, not merely count lines in the body.
 
-## 4. Chứng minh `@SafeVarargs` giả vẫn có thể làm chương trình lỗi
+## 4. Proving a false `@SafeVarargs` can still make the program fail
 
-Phương thức dưới đây **cố ý không an toàn**, nhưng có đặt `@SafeVarargs`:
+The method below is **intentionally unsafe**, yet bears `@SafeVarargs`:
 
 ```java
-@SafeVarargs // CỐ Ý SAI: annotation không làm thân method an toàn
+@SafeVarargs // INTENTIONALLY WRONG: annotation does not make the body safe
 static void falselyCertified(List<String>... lists) {
     Object[] alias = lists;
     alias[0] = List.of(42);
@@ -191,23 +191,23 @@ static void falselyCertified(List<String>... lists) {
 }
 ```
 
-Lời gọi:
+Call:
 
 ```java
 falselyCertified(List.of("text"));
 ```
 
-Vẫn có thể ném `ClassCastException` do heap pollution. Compiler có thể không đưa ra những cảnh báo unchecked vốn xuất hiện tại khai báo/call site của generic varargs, vì chính người viết đã **khẳng định** phương thức an toàn bằng annotation.
+This can still throw `ClassCastException` due to heap pollution. The compiler may omit the unchecked warnings that would normally appear at the generic varargs declaration/call site, because the author explicitly **asserted** the method is safe with the annotation.
 
-**Điểm tinh tế:** `javac -Xlint:varargs` có thể phát hiện và cảnh báo **một số** thao tác nghi ngờ trong thân method có `@SafeVarargs`. Điều này không biến cảnh báo thành một cơ chế chứng minh hoàn chỉnh: một số trường hợp heap pollution qua aliasing vẫn có thể lọt qua kiểm tra mà không có cảnh báo hữu ích. Quy tắc của Java **không đòi compiler chứng minh** rằng một phương thức có `@SafeVarargs` chắc chắn type-safe.
+**Subtle point:** `javac -Xlint:varargs` can detect and warn about **some** suspicious operations inside the body of a `@SafeVarargs` method. That does not make the warning a complete proof mechanism: some heap pollution paths via aliasing can still slip past checks without helpful warnings. Java's rules **do not require the compiler to prove** that a `@SafeVarargs` method is definitely type-safe.
 
-Bởi vậy không dùng cách thử “thêm `@SafeVarargs`, compile hết cảnh báo, vậy là xong”. Chứng minh dựa trên **luồng dữ liệu thực tế** và kiểm thử, không dựa trên việc warning counter trở về 0.
+Therefore, never use the trial-and-error approach "add `@SafeVarargs`, compile with zero warnings, done." Proof rests on **actual data flow** and testing, not on driving the warning counter to zero.
 
-## 5. `@SuppressWarnings("unchecked")`: che một loại cảnh báo trong phạm vi cụ thể
+## 5. `@SuppressWarnings("unchecked")`: hiding a warning category within a specific scope
 
-### 5.1. Annotation này có ý nghĩa gì?
+### 5.1. What does this annotation mean?
 
-`@SuppressWarnings("unchecked")` yêu cầu compiler bỏ qua những cảnh báo unchecked **phát sinh trong phạm vi được chú thích** (ví dụ method hoặc một biến cục bộ thích hợp). Nó không tự động biến một generic cast không kiểm chứng thành cast có kiểm chứng.
+`@SuppressWarnings("unchecked")` tells the compiler to ignore unchecked warnings **emitted within the annotated scope** (e.g., a method or an appropriate local variable). It does not automatically turn an unverified generic cast into a checked cast.
 
 ```java
 @SuppressWarnings("unchecked")
@@ -216,53 +216,53 @@ static <T> T[] uncheckedArray(int length) {
 }
 ```
 
-Đoạn này **cố ý không an toàn**: cast từ `Object[]` sang `T[]` chỉ vượt qua kiểm tra compile-time do **type erasure**. Khi caller cần kiểu mảng cụ thể, ví dụ `String[]`, JVM có thể gặp một mảng thực tế là `Object[]` và ném `ClassCastException`.
+This snippet is **intentionally unsafe**: casting from `Object[]` to `T[]` only passes compile-time checks due to **type erasure**. When the caller expects a concrete array type, such as `String[]`, the JVM may encounter an actual `Object[]` array and throw `ClassCastException`.
 
 ```java
 String[] values = SafeVarargsWarningsDemo.<String>uncheckedArray(2);
-// Có thể ném ClassCastException: runtime object thật là Object[], không phải String[].
+// May throw ClassCastException: actual runtime object is Object[], not String[].
 ```
 
-Annotation chỉ che warning ở nơi được đặt; runtime type của mảng **không thay đổi**. Ngay cả khi compiler không báo dòng cast unchecked, caller vẫn có thể thất bại.
+The annotation only hides the warning where it is placed; the array's runtime type **does not change**. Even when the compiler does not flag the unchecked cast line, the caller can still fail.
 
-### 5.2. Phạm vi của hai annotation khác nhau
+### 5.2. The two annotations have different scopes
 
-| Khía cạnh | `@SafeVarargs` | `@SuppressWarnings("unchecked")` |
+| Aspect | `@SafeVarargs` | `@SuppressWarnings("unchecked")` |
 | --- | --- | --- |
-| Bản chất | Cam kết của người viết API rằng thân sử dụng varargs an toàn | Yêu cầu ẩn cảnh báo unchecked trong phạm vi phần tử chú thích |
-| Mục đích chính | Giảm cảnh báo đặc thù generic varargs ở khai báo **và call sites** | Giảm cảnh báo unchecked **tại nơi annotation có hiệu lực** |
-| Áp dụng cho | Varargs method/constructor đủ điều kiện | Các phần tử khai báo phù hợp với annotation này |
-| Tác dụng với caller bên ngoài | Có thể triệt tiêu cảnh báo tạo mảng varargs tại call site của API | Annotation chỉ ở **method khai báo** không tự ẩn warning trong caller độc lập |
-| Bảo đảm an toàn lúc chạy? | **Không**; đòi programmer thật sự đảm bảo | **Không**; chỉ thay đổi cảnh báo |
-| Có sửa type erasure? | Không | Không |
-| Có tạo cast/runtime check mới? | Không | Không |
-| Có thể che vấn đề thật? | Có nếu gắn cho method không an toàn | Có nếu dùng rộng, nhất là chặn warning chưa phân tích |
+| Nature | API author's promise that the body uses varargs safely | Request to hide unchecked warnings within the annotated element's scope |
+| Primary purpose | Suppress generic varargs-specific warnings at the declaration **and call sites** | Suppress unchecked warnings **where the annotation takes effect** |
+| Applies to | Eligible varargs methods/constructors | Declaration elements valid for this annotation |
+| Effect on external callers | Can suppress varargs array creation warnings at API call sites | Annotation solely on the **declared method** does not hide warnings in independent callers |
+| Guarantees runtime safety? | **No**; requires the programmer to genuinely ensure it | **No**; only changes warnings |
+| Fixes type erasure? | No | No |
+| Generates new casts/runtime checks? | No | No |
+| Can hide real bugs? | Yes, if applied to an unsafe method | Yes, if used broadly, especially blocking unanalyzed warnings |
 
-Một điểm cần diễn đạt chính xác: nếu `@SuppressWarnings("unchecked")` được đặt **trực tiếp ở method caller**, nó **có thể** che một warning phát sinh tại lời gọi nằm trong scope ấy. Tuy nhiên, **đặt nó ở khai báo method được gọi** không phải cơ chế gửi lời cam kết đến mọi caller như `@SafeVarargs`.
+One point to state precisely: if `@SuppressWarnings("unchecked")` is placed **directly on the calling method**, it **can** hide a warning emitted at a call inside that scope. However, **placing it on the called method's declaration** is not a mechanism for broadcasting a promise to all callers like `@SafeVarargs`.
 
-Tương tự, `@SuppressWarnings("varargs")` là tên cảnh báo được các phiên bản `javac` hỗ trợ cho một số cảnh báo liên quan varargs. Nó vẫn là **cơ chế che cảnh báo**, không phải chứng nhận an toàn, và không có tác dụng thay thế việc phân tích thân method.
+Likewise, `@SuppressWarnings("varargs")` is a warning name supported by `javac` versions for certain varargs-related warnings. It remains a **warning-suppression mechanism**, not a safety certification, and does not replace analyzing the method body.
 
-### 5.3. Khi nào `@SuppressWarnings` có thể chấp nhận?
+### 5.3. When can `@SuppressWarnings` be acceptable?
 
-Đôi khi có một unchecked cast không tránh được tại ranh giới với một API generic, nhưng chương trình **tự kiểm chứng toàn bộ điều kiện hợp lệ** bên ngoài khả năng của type checker. Khi đó:
+Occasionally an unchecked cast is unavoidable at the boundary with a generic API, yet the program **independently verifies all validity conditions** beyond the type checker's reach. In that case:
 
-1. Đặt annotation vào **phạm vi nhỏ nhất** có thể.
-2. Giải thích bằng một comment **bất biến nào** đảm bảo thao tác đúng.
-3. Có test cho trường hợp đúng và trường hợp dữ liệu sai.
-4. Không dùng annotation làm cách bỏ qua warning chưa hiểu nguyên nhân.
-5. Ưu tiên thiết kế lại API để không cần unchecked cast nếu khả thi.
+1. Place the annotation on the **narrowest possible scope**.
+2. Explain in a comment **which invariant** guarantees the operation is valid.
+3. Have tests for both valid cases and malformed data cases.
+4. Never use the annotation to ignore a warning whose cause you do not understand.
+5. Prefer redesigning the API to eliminate the unchecked cast if feasible.
 
-Ví dụ với một biến nhận từ một API cũ, chỉ được suppress sau khi đã xác nhận ràng buộc kiểu của nguồn và contract của library. Không thể coi `@SuppressWarnings("unchecked")` là bằng chứng độc lập về an toàn.
+For example, with a variable received from a legacy API, suppress only after verifying the source's type constraints and library contract. `@SuppressWarnings("unchecked")` can never be treated as standalone proof of safety.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: hai ví dụ an toàn và hai cách che lỗi
+## 6. Complete Java 17+ program: two safe examples and two ways of masking bugs
 
-Chương trình sau được thiết kế để **chạy hoàn chỉnh** và làm nổi bật sự khác biệt:
+The following program is designed to **run cleanly end-to-end** and highlight the differences:
 
-- `copy` và `flatten`: có `@SafeVarargs`, thao tác trên mảng varargs được thiết kế an toàn.
-- `falselyCertified`: có `@SafeVarargs` **sai**, dùng alias `Object[]` làm heap pollution rồi gây `ClassCastException`.
-- `uncheckedArray`: có `@SuppressWarnings("unchecked")`, cast mảng không kiểm chứng gây `ClassCastException` tại caller.
+- `copy` and `flatten`: have `@SafeVarargs`, with varargs array operations designed safely.
+- `falselyCertified`: has an **incorrect** `@SafeVarargs`, using an `Object[]` alias to cause heap pollution and then `ClassCastException`.
+- `uncheckedArray`: has `@SuppressWarnings("unchecked")`, with an unchecked array cast causing `ClassCastException` at the caller.
 
-Lưu thành tệp **`SafeVarargsWarningsDemo.java`**:
+Save as **`SafeVarargsWarningsDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -292,7 +292,7 @@ public final class SafeVarargsWarningsDemo {
         return result;
     }
 
-    // CỐ Ý KHÔNG AN TOÀN: annotation không sửa hành vi Java.
+    // INTENTIONALLY UNSAFE: annotation does not fix Java behavior.
     @SafeVarargs
     static void falselyCertified(List<String>... lists) {
         Object[] alias = lists;
@@ -302,7 +302,7 @@ public final class SafeVarargsWarningsDemo {
         System.out.println(value);
     }
 
-    // CỐ Ý KHÔNG AN TOÀN: chỉ che warning unchecked cast.
+    // INTENTIONALLY UNSAFE: only hides the unchecked cast warning.
     @SuppressWarnings("unchecked")
     static <T> T[] uncheckedArray(int length) {
         return (T[]) new Object[length];
@@ -335,14 +335,14 @@ public final class SafeVarargsWarningsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac SafeVarargsWarningsDemo.java
 java SafeVarargsWarningsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 copy=[A, B]
@@ -351,87 +351,87 @@ falseSafe=ClassCastException
 suppressedCast=ClassCastException
 ```
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-1. `copy=[A, B]`: `copy` đã chép từng phần tử vào một `ArrayList` mới. Sau khi `inputs[0]` được đổi thành `"changed"`, danh sách sao chép vẫn có phần tử `"A"`. Đó là bằng chứng mảng đầu vào không bị lộ qua giá trị trả về trong ví dụ này.
-2. `flatten=[x, y, z]`: phương thức chỉ đọc các `List<? extends T>` rồi đưa phần tử vào danh sách mới; không gán vào mảng varargs.
-3. `falseSafe=ClassCastException`: annotation `@SafeVarargs` không làm code có alias `Object[]` thành an toàn. Exception được bắt để chương trình tiếp tục; nếu bỏ `catch`, lời gọi có thể dừng chương trình.
-4. `suppressedCast=ClassCastException`: `@SuppressWarnings("unchecked")` ẩn cảnh báo ở cast bên trong method nhưng caller vẫn có thể không cast được `Object[]` thành `String[]`.
+1. `copy=[A, B]`: `copy` copied each element into a new `ArrayList`. After `inputs[0]` was changed to `"changed"`, the copied list still has `"A"`. That is evidence the input array was not exposed through the return value in this example.
+2. `flatten=[x, y, z]`: the method only reads the `List<? extends T>` inputs and puts elements into a new list; it never assigns into the varargs array.
+3. `falseSafe=ClassCastException`: the `@SafeVarargs` annotation does not make code with an `Object[]` alias safe. The exception is caught so the program continues; without `catch`, the call would terminate the program.
+4. `suppressedCast=ClassCastException`: `@SuppressWarnings("unchecked")` hides the warning at the cast inside the method, yet the caller still cannot cast `Object[]` to `String[]`.
 
-Cả hai ví dụ **cố ý sai** chỉ nhằm minh họa mối nguy. Không dùng các method này làm API trong ứng dụng sản xuất.
+Both **intentionally broken** examples exist solely to illustrate the hazard. Do not use these methods as APIs in production applications.
 
-### 6.1. Vì sao hai ví dụ xấu đều biên dịch được?
+### 6.1. Why did both bad examples compile?
 
-Java generics có **type erasure**, còn annotation điều chỉnh cảnh báo chứ không thay đổi những phép kiểm tra được JVM áp dụng. Cụ thể:
+Java generics have **type erasure**, and annotations control warnings without altering the runtime checks enforced by the JVM. Specifically:
 
-- `falselyCertified` trả phần tử `Integer` trong nơi source code mong đợi `String`, nên phép ép kiểu khi đọc thất bại.
-- `uncheckedArray` trả một mảng runtime `Object[]` trong khi caller mong đợi `String[]`, nên phép ép kiểu về đúng loại mảng thất bại.
+- `falselyCertified` returns an `Integer` element where source code expects a `String`, so the cast on read fails.
+- `uncheckedArray` returns a runtime `Object[]` array while the caller expects `String[]`, so the cast to the concrete array type fails.
 
-Với `javac -Xlint:varargs -Xlint:unchecked`, **một số** compiler có thể đưa thêm cảnh báo cho code không an toàn trong thân `falselyCertified` dù annotation đã có mặt. Đó là tín hiệu tốt để điều tra, nhưng **không** phải bằng chứng compiler có thể phát hiện mọi đường dẫn heap pollution.
+With `javac -Xlint:varargs -Xlint:unchecked`, **some** compilers may emit an extra warning for unsafe code inside the body of `falselyCertified` even with the annotation present. That is a good signal to investigate, yet **not** proof that the compiler can detect every heap pollution path.
 
-## 7. Cách kiểm tra cảnh báo bằng compiler
+## 7. How to check warnings using the compiler
 
-Để thấy thông tin cảnh báo phù hợp với code đang biên dịch, có thể chạy:
+To see warning details relevant to the code being compiled, you can run:
 
 ```bash
 javac -Xlint:unchecked -Xlint:varargs SafeVarargsWarningsDemo.java
 java SafeVarargsWarningsDemo
 ```
 
-Lưu ý:
+Notes:
 
-- Tùy phiên bản và cấu hình của `javac`, **nội dung và vị trí cảnh báo có thể khác nhau**, nhất là đối với phương thức được đặt `@SafeVarargs` nhưng thân có thao tác nguy hiểm. Bởi vậy bài không gán một đoạn stderr cố định cho `javac -Xlint`.
-- `-Xlint:unchecked` giúp kiểm tra các chuyển đổi generic không được compiler xác minh.
-- `-Xlint:varargs` giúp kiểm tra một số thao tác tiềm ẩn rủi ro liên quan varargs và các annotation.
-- `-Werror` (khi được dự án lựa chọn) có thể làm bản build thất bại nếu còn warning. Nhưng nó **không chứng minh an toàn** khi người viết đã che một cảnh báo cần thiết.
+- Depending on the `javac` version and configuration, **warning wording and locations can vary**, especially for methods annotated with `@SafeVarargs` whose bodies perform risky operations. Therefore, this lesson does not hardcode a fixed stderr block for `javac -Xlint`.
+- `-Xlint:unchecked` checks generic conversions that the compiler cannot verify.
+- `-Xlint:varargs` checks certain potentially risky operations involving varargs and annotations.
+- `-Werror` (when chosen by a project) fails the build if warnings remain. However, it **does not prove safety** if the author has silenced a necessary warning.
 
-Khi mã ví dụ cố ý chứa thao tác không an toàn, có thể nhận thêm warning do `-Xlint`. Đừng xóa annotation hay che thêm warning chỉ để đầu ra của bài minh họa “sạch”; hãy hiểu chúng đại diện cho nguy cơ nào.
+When example code intentionally contains unsafe operations, extra warnings may appear due to `-Xlint`. Do not remove the annotation or add further suppressions just to make the demo output "clean"; understand what risk each warning represents.
 
-### 7.1. Tự kiểm chứng an toàn trước khi thêm annotation
+### 7.1. Self-verifying safety before adding the annotation
 
-Đối với method `@SafeVarargs`, rà soát:
+For a `@SafeVarargs` method, audit:
 
-- Mọi cách ghi vào tham số `T...` hoặc `List<T>...`.
-- Có gán qua `Object[]`, raw array hoặc cast unchecked không?
-- Tham chiếu mảng varargs có thoát ra ngoài thông qua `return`, field, callback, lambda, thread hoặc phương thức khác không?
-- Phương thức được gọi tiếp có thể sửa hoặc giữ lại array không?
-- Type arguments có bị suy luận sai vì raw types hoặc unchecked casts ở nơi khác không?
-- Có đường chạy nào khiến một phần tử không đúng kiểu được đưa vào mảng rồi đọc như kiểu mong đợi không?
-- Có test đọc đúng kiểu sau những biến đổi được thực hiện không?
+- Every write to the `T...` or `List<T>...` parameter.
+- Are there assignments via `Object[]`, raw arrays, or unchecked casts?
+- Does the varargs array reference escape via `return`, fields, callbacks, lambdas, threads, or other methods?
+- Could any downstream called method mutate or retain the array?
+- Could type arguments be inferred wrongly due to raw types or unchecked casts elsewhere?
+- Is there any execution path where a wrongly typed element enters the array and is later read as the expected type?
+- Are there tests reading the proper types after the transformations are executed?
 
-Khi không thể chứng minh, **đừng gắn `@SafeVarargs`**. Có thể sửa thiết kế: nhận `List<T>` thay vì varargs, sao chép vào container riêng, hoặc tránh tạo/chia sẻ mảng generic.
+When it cannot be proven, **do not add `@SafeVarargs`**. You can fix the design: accept `List<T>` instead of varargs, copy into an owned container, or avoid creating/sharing generic arrays.
 
-## 8. So sánh cách tiếp cận “sửa nguyên nhân” và “che triệu chứng”
+## 8. Comparing "fix the root cause" and "mask the symptom"
 
-### Tình huống A: đang sửa mảng varargs bằng alias kiểu rộng
+### Scenario A: mutating a varargs array via a wider alias
 
 ```java
 Object[] alias = values;
 alias[0] = someOtherObject;
 ```
 
-Nếu `values` là mảng của kiểu phần tử generic non-reifiable, thao tác này có thể làm hỏng hợp đồng generic.
+If `values` is an array of a non-reifiable generic element type, this operation can break the generic contract.
 
-**Sửa nguyên nhân:** không dùng alias `Object[]` để thay phần tử trái kiểu; thay đổi API hoặc thao tác lên collection có kiểm tra kiểu phù hợp.
+**Fix the root cause:** do not use an `Object[]` alias to substitute incompatible elements; change the API or operate on a properly type-checked collection.
 
-**Che triệu chứng:** thêm `@SafeVarargs` vào method không an toàn. Điều này chỉ khiến warning tại caller ít hơn, **không loại bỏ heap pollution**.
+**Mask the symptom:** add `@SafeVarargs` to the unsafe method. This only reduces warnings at callers and **does not eliminate heap pollution**.
 
-### Tình huống B: generic cast không có cơ sở
+### Scenario B: unfounded generic cast
 
 ```java
 @SuppressWarnings("unchecked")
 T[] array = (T[]) new Object[expectedLength];
 ```
 
-Cast này **không thể tạo ra một mảng runtime có đúng class của `T`** chỉ nhờ annotation.
+This cast **cannot create a runtime array of the true class of `T`** merely because of the annotation.
 
-**Sửa nguyên nhân:** sử dụng `List<T>` nếu không cần array, hoặc nhận thông tin runtime về component type theo hợp đồng (ví dụ `IntFunction<T[]>` hay `Class<T>` và factory được kiểm soát) khi thực sự cần tạo mảng `T[]`.
+**Fix the root cause:** use `List<T>` if an array is unnecessary, or accept runtime component-type information per contract (such as `IntFunction<T[]>` or `Class<T>` and a controlled factory) when creating a `T[]` array is genuinely required.
 
-Nếu dùng `Array.newInstance(componentClass, n)` trong một thiết kế generic, cần bảo đảm component class đúng với kiểu mà caller yêu cầu; compiler vẫn có thể cần một unchecked cast trong phần triển khai, nên phải giới hạn phạm vi và chứng minh invariant thay vì suppress toàn bộ class.
+If using `Array.newInstance(componentClass, n)` in a generic design, ensure the component class matches the type the caller expects; the compiler may still require an unchecked cast in the implementation, so keep the scope minimal and document the invariant rather than suppressing the entire class.
 
-### Tình huống C: wrapper/forwarder cho varargs
+### Scenario C: varargs wrapper/forwarder
 
-Một method chỉ chuyển mảng varargs sang method khác không tự động an toàn:
+A method that merely forwards a varargs array to another method is not automatically safe:
 
 ```java
 static <T> void forwarding(T... values) {
@@ -439,11 +439,11 @@ static <T> void forwarding(T... values) {
 }
 ```
 
-Đây là đoạn **minh họa** với `otherMethod` do ứng dụng định nghĩa. Nếu `otherMethod` lưu mảng hoặc thay phần tử qua raw/`Object[]` alias, lời gọi chuyển tiếp có thể góp phần làm mảng escape và gây heap pollution. Muốn khai báo `@SafeVarargs` cho `forwarding` cần kiểm tra cả **hành vi của bên nhận**.
+This is an **illustrative** snippet with an application-defined `otherMethod`. If `otherMethod` stores the array or swaps elements via a raw/`Object[]` alias, forwarding can contribute to array escape and heap pollution. To declare `@SafeVarargs` on `forwarding`, you must also inspect **the behavior of the callee**.
 
-### Tình huống D: API chỉ cần một collection
+### Scenario D: API only needs a collection
 
-Nếu mục đích là nhận danh sách các danh sách, thay vì `List<T>...` có thể thiết kế:
+If the purpose is to accept a list of lists, instead of `List<T>...` you can design:
 
 ```java
 static <T> List<T> flattenLists(
@@ -456,11 +456,11 @@ static <T> List<T> flattenLists(
 }
 ```
 
-Đoạn này là **phương thức minh họa** với `java.util.List`, `java.util.ArrayList`. Nó tránh việc phải tạo mảng generic varargs, làm rõ số lượng và cấu trúc đầu vào. Khi người dùng API đã có collection, đây có thể là lựa chọn phù hợp. Ngược lại, `@SafeVarargs` vẫn hợp lý cho API varargs ngắn gọn **khi thân code thực sự an toàn**.
+This snippet is an **illustrative method** with `java.util.List` and `java.util.ArrayList`. It avoids creating a generic varargs array and clarifies input cardinality and structure. When API users already have collections, this can be a fitting option. Conversely, `@SafeVarargs` remains sensible for concise varargs APIs **when the body is genuinely safe**.
 
-## 9. Khi nào không cần `@SafeVarargs`?
+## 9. When is `@SafeVarargs` not needed?
 
-Không phải mọi varargs cần annotation này.
+Not every varargs method needs this annotation.
 
 ```java
 static void printTexts(String... messages) {
@@ -478,106 +478,106 @@ static int sum(int... numbers) {
 }
 ```
 
-`String` và `int` là các kiểu phần tử reifiable; compiler không phải tạo mảng của kiểu như `List<String>` hoặc `T`. Trên các trường hợp này, `@SafeVarargs` thường không mang lại giá trị; compiler thậm chí có thể cảnh báo annotation thừa.
+`String` and `int` are reifiable element types; the compiler does not have to create an array of a type like `List<String>` or `T`. In these cases, `@SafeVarargs` usually adds no value; the compiler may even warn about a redundant annotation.
 
-Ngoài ra, `@SafeVarargs` **không cho phép** áp dụng lên một phương thức instance overridable bình thường:
+Additionally, `@SafeVarargs` **is not allowed** on an ordinary overridable instance method:
 
 ```java
 class Parent {
-    // @SafeVarargs // Sai nếu method có thể override.
+    // @SafeVarargs // Invalid if the method can be overridden.
     public <T> void collect(T... values) {
         System.out.println(values.length);
     }
 }
 ```
 
-Một method muốn dùng annotation phải đáp ứng quy tắc của Java về loại khai báo được phép, **và** nội dung an toàn thật. Đừng thêm `final`/`private` chỉ để hợp thức hóa annotation cho một method chứa thao tác rủi ro.
+A method wishing to use the annotation must satisfy Java's rules for eligible declaration kinds **and** be genuinely safe inside. Never add `final`/`private` merely to make an annotation compile on a method containing risky operations.
 
-## 10. Kiểm thử và code review: điều gì mới tạo thành “bảo đảm”?
+## 10. Testing and code review: what actually constitutes a "guarantee"?
 
-Một lời cam kết đáng tin phải gắn với **lập luận có thể kiểm tra**, ví dụ:
+A trustworthy commitment must rest on **verifiable reasoning**, such as:
 
-1. **Xác định đầu vào và type arguments.** Chữ ký generic, bounds và các ràng buộc với caller có nhất quán?
-2. **Xem thân xử lý toàn bộ mảng.** Có write/alias/escape/unchecked cast không?
-3. **Theo dõi các lời gọi phụ.** Nếu mảng được truyền sang helper, helper có làm biến đổi hoặc giữ tham chiếu không?
-4. **Kiểm thử trường hợp nguy hiểm.** Dùng `List<String>` và `List<Integer>` để thấy các thao tác raw/`Object[]` có làm người dùng đọc sai kiểu không.
-5. **Kiểm chứng mảng không bị lộ.** Nếu API tuyên bố “copy” thì mutate mảng đầu vào sau lời gọi và kiểm tra kết quả không bị thay đổi ngoài ý muốn.
-6. **Bật cảnh báo compiler khi rà soát.** Dùng `-Xlint:unchecked`, `-Xlint:varargs`; đọc nguyên nhân thay vì chỉ đặt annotation để triệt warning.
-7. **Giữ test hồi quy.** Sau khi thêm callback, cache hoặc tối ưu tránh copy, có thể vô tình biến method từng an toàn thành không an toàn.
-8. **Chỉ suppress cục bộ khi có giải thích.** Đừng đặt `@SuppressWarnings("unchecked")` ở cả lớp/package để làm mất hàng loạt tín hiệu.
+1. **Identify inputs and type arguments.** Are generic signatures, bounds, and caller constraints consistent?
+2. **Inspect how the body handles the entire array.** Are there any writes, aliases, escapes, or unchecked casts?
+3. **Trace secondary calls.** If the array is passed to a helper, does the helper mutate or retain the reference?
+4. **Test hazardous cases.** Use `List<String>` and `List<Integer>` to test whether raw/`Object[]` operations cause callers to read the wrong type.
+5. **Verify the array is not exposed.** If the API claims to "copy," mutate the input array after the call and verify the result does not change unexpectedly.
+6. **Enable compiler warnings during review.** Use `-Xlint:unchecked`, `-Xlint:varargs`; inspect the cause instead of merely adding annotations to suppress warnings.
+7. **Keep regression tests.** Later adding a callback, cache, or copy-avoiding optimization can accidentally turn a once-safe method into an unsafe one.
+8. **Suppress only locally with an explanation.** Do not place `@SuppressWarnings("unchecked")` on an entire class/package to silence warnings en masse.
 
-Một giới hạn cần hiểu: **test không chứng minh đầy đủ mọi đường thực thi trong chương trình tùy ý**. Bằng chứng đáng tin là kết hợp quy tắc kiểu, phân tích đường đi của dữ liệu và test có chủ đích. `@SafeVarargs` chính là cam kết của người viết dựa trên những bằng chứng đó, không phải một tính năng tự sửa code của compiler.
+One limitation to understand: **tests do not prove every execution path in an arbitrary program**. Reliable evidence combines type rules, data-flow analysis, and targeted tests. `@SafeVarargs` is the author's commitment backed by that evidence, not an automatic compiler code-fixing feature.
 
-### 10.1. Mẫu code review trước khi duyệt `@SafeVarargs`
+### 10.1. Code review template before approving `@SafeVarargs`
 
-| Câu hỏi | Kết quả mong đợi |
+| Question | Expected answer |
 | --- | --- |
-| Method có đủ điều kiện `static`/`final`/`private` hoặc constructor không? | Có |
-| Tham số thực sự là varargs (`...`) không? | Có |
-| Có chứa loại phần tử non-reifiable khiến warning có ý nghĩa không? | Có hoặc giải thích nếu annotation không cần |
-| Có thao tác `Object[]`, raw type, cast unchecked hay không? | Không hoặc có lập luận an toàn chặt chẽ |
-| Mảng có bị đưa ra ngoài và có thể bị sửa sau đó không? | Không |
-| Có helper được gọi với mảng và hành vi helper đã được kiểm tra không? | Có |
-| Có test với loại phần tử generic khác nhau và aliasing không? | Có khi phù hợp |
-| Cảnh báo đã được giải thích và xử lý nguyên nhân chưa? | Có |
-| Phần annotation có mô tả đúng hành vi thực tế không? | Có |
+| Is the method an eligible `static`/`final`/`private` method or constructor? | Yes |
+| Is the parameter genuinely varargs (`...`)? | Yes |
+| Does it contain a non-reifiable element type making the warning meaningful? | Yes, or explain if the annotation is unnecessary |
+| Are there any `Object[]`, raw type, or unchecked cast operations? | No, or backed by a rigorous safety argument |
+| Does the array escape externally where it could be mutated later? | No |
+| Are any helpers called with the array and have their behaviors been audited? | Yes |
+| Are there tests with differing generic element types and aliasing? | Yes, where applicable |
+| Have warnings been explained and addressed at the root cause? | Yes |
+| Does the annotation accurately describe actual behavior? | Yes |
 
-**Code review nên từ chối `@SafeVarargs` không an toàn ngay cả khi build sạch cảnh báo.** Trường hợp cố ý đánh dấu an toàn sai có thể khiến người gọi mất đi cảnh báo vốn có thể giúp phát hiện lỗi.
+**Code review should reject unsafe `@SafeVarargs` even on a warning-free build.** Mislabeling unsafe code can strip callers of warnings that might have helped detect a bug.
 
-## 11. Những nhầm lẫn phổ biến
+## 11. Common misunderstandings
 
-1. **“`@SafeVarargs` buộc compiler chứng minh type safety.”** Sai. Nó là programmer assertion, không phải formal proof.
-2. **“Không còn warning nghĩa là không thể `ClassCastException`.”** Sai. Ví dụ `falselyCertified` cho thấy điều ngược lại.
-3. **“`@SuppressWarnings("unchecked")` sửa unchecked cast.”** Sai. Nó chỉ yêu cầu ẩn cảnh báo, runtime cast vẫn có thể thất bại.
-4. **“`@SuppressWarnings` ở method khai báo tự che warning cho mọi caller.”** Sai. Phạm vi của annotation này cục bộ; chỉ `@SafeVarargs` có tác dụng đặc thù đến call site generic varargs.
-5. **“Không ghi vào mảng trong chính method là đủ an toàn.”** Chưa chắc. Nếu mảng escape sang helper lưu/sửa mảng, nguy cơ vẫn còn.
-6. **“Mọi `T...` hoặc `List<T>...` đều bắt buộc nguy hiểm.”** Không đúng. Nguy cơ có thể được kiểm soát bằng thiết kế và sử dụng mảng đúng cách.
-7. **“`@SafeVarargs` là cách để sửa mọi unchecked warning.”** Sai. Nó chỉ giải quyết nhóm cảnh báo liên quan varargs non-reifiable trong phạm vi được đặc tả; cảnh báo unchecked khác phải được xem riêng.
-8. **“Có `@SafeVarargs` thì `javac` không bao giờ cảnh báo bất kỳ điều gì trong thân method.”** Sai. Trình biên dịch vẫn có thể cảnh báo thao tác nghi ngờ trong thân, tùy loại warning và tùy chọn lint.
-9. **“Phương thức overridable cũng được annotation miễn là code hiện tại an toàn.”** Sai. Java đặt giới hạn hợp lệ lên loại method vì subclass có thể thay đổi hành vi.
-10. **“Đặt `@SuppressWarnings` toàn lớp sẽ tốt hơn chú thích đúng một dòng.”** Không nên. Scope rộng có thể che luôn warning mới không liên quan.
-11. **“Phần tử varargs kiểu `List<String>` được JVM kiểm tra như `List<String>`.”** Sai. Type argument `String` không tồn tại dưới dạng runtime check đầy đủ cho mảng ấy.
-12. **“Nếu compiler có warning thì chỉ còn cách tắt nó.”** Sai. Có thể đổi sang collection, copy an toàn hoặc sửa helper để loại bỏ nguyên nhân.
+1. **"`@SafeVarargs` forces the compiler to prove type safety."** False. It is a programmer assertion, not a formal proof.
+2. **"Zero warnings means `ClassCastException` is impossible."** False. The `falselyCertified` example proves otherwise.
+3. **"`@SuppressWarnings("unchecked")` fixes an unchecked cast."** False. It only asks to hide the warning; the runtime cast can still fail.
+4. **"`@SuppressWarnings` on a declared method automatically hides warnings for all callers."** False. Its scope is local; only `@SafeVarargs` has that specialized effect on generic varargs call sites.
+5. **"Not writing to the array inside the method itself is safe enough."** Not necessarily. If the array escapes to a helper that stores/mutates it, the risk remains.
+6. **"Every `T...` or `List<T>...` is inherently dangerous."** Incorrect. The risk can be controlled through proper design and array handling.
+7. **"`@SafeVarargs` is the way to fix all unchecked warnings."** False. It only addresses warnings tied to non-reifiable varargs within its specified scope; other unchecked warnings must be handled separately.
+8. **"With `@SafeVarargs`, `javac` will never warn about anything inside the method body."** False. The compiler can still warn about suspicious operations in the body, depending on warning types and lint flags.
+9. **"Overridable methods can be annotated as long as current code is safe."** False. Java restricts eligible method kinds because subclasses can alter behavior.
+10. **"Class-wide `@SuppressWarnings` is better than annotating a single line."** Not recommended. Broad scope can silently hide newly added unrelated warnings.
+11. **"Varargs elements of type `List<String>` are checked by the JVM as `List<String>`."** False. The `String` type argument does not exist as a full runtime check on that array.
+12. **"If the compiler emits a warning, the only option is to silence it."** False. You can switch to a collection, copy safely, or fix helpers to remove the cause.
 
-## 12. Câu hỏi ôn tập
+## 12. Review questions
 
-**Câu 1.** `@SafeVarargs` có phải chứng nhận an toàn do compiler cấp không?  
-**Đáp án:** Không. Đó là cam kết của lập trình viên về việc dùng tham số varargs; compiler không tự chứng minh cam kết.
+**Question 1.** Is `@SafeVarargs` a safety certification granted by the compiler?  
+**Answer:** No. It is a developer's promise about using the varargs parameter; the compiler does not prove the promise on its own.
 
-**Câu 2.** `@SuppressWarnings("unchecked")` khác gì về tác dụng lên call site?  
-**Đáp án:** Annotation này che cảnh báo trong phạm vi được gắn; đặt trên method được gọi không tự che warning tại caller. `@SafeVarargs` chuyên biệt có thể triệt cảnh báo unchecked liên quan tạo mảng varargs non-reifiable ở các lời gọi.
+**Question 2.** How does `@SuppressWarnings("unchecked")` differ in its effect on call sites?  
+**Answer:** This annotation hides warnings within the annotated scope; placing it on a called method does not automatically hide warnings at callers. `@SafeVarargs` specifically can suppress unchecked warnings tied to creating non-reifiable varargs arrays at call sites.
 
-**Câu 3.** Tại sao `Object[] alias = lists; alias[0] = List.of(42);` có thể nguy hiểm khi `lists` được khai báo là `List<String>...`?  
-**Đáp án:** Vì runtime kiểm tra phần tử mảng như một `List`, không kiểm tra đầy đủ `List<String>`; đọc phần tử sau có thể gây `ClassCastException`.
+**Question 3.** Why can `Object[] alias = lists; alias[0] = List.of(42);` be dangerous when `lists` is declared as `List<String>...`?  
+**Answer:** Because the runtime checks the array element as a `List`, not fully as `List<String>`; reading elements afterward can throw `ClassCastException`.
 
-**Câu 4.** Method chỉ sao chép `T...` vào `List<T>` mới rồi trả danh sách có thể an toàn không?  
-**Đáp án:** Có, nếu không làm mảng bị heap pollution, không lộ mảng cho code khác sửa, và mọi helper liên quan được kiểm chứng.
+**Question 4.** Can a method that only copies `T...` into a new `List<T>` and returns that list be safe?  
+**Answer:** Yes, provided it causes no heap pollution in the array, does not expose the array to other code for mutation, and any involved helpers are verified.
 
-**Câu 5.** Có thể dùng `@SafeVarargs` cho instance method công khai, không `final` và có thể override không?  
-**Đáp án:** Không. Trong Java hiện đại chỉ các varargs methods `static`, `final`, `private`, và constructors là những vị trí hợp lệ theo quy tắc của annotation.
+**Question 5.** Can `@SafeVarargs` be used on a public, non-`final`, overridable instance method?  
+**Answer:** No. In modern Java, only `static`, `final`, `private` varargs methods and constructors are valid targets under the annotation's rules.
 
-**Câu 6.** Trong ví dụ `uncheckedArray`, tại sao caller vẫn nhận `ClassCastException`?  
-**Đáp án:** Vì mảng thực tế vẫn là `Object[]`; compiler che warning ở cast generic nhưng JVM vẫn kiểm tra cast thành `String[]` khi caller yêu cầu.
+**Question 6.** In the `uncheckedArray` example, why does the caller still get `ClassCastException`?  
+**Answer:** Because the actual array is still `Object[]`; the compiler hid the warning at the generic cast, yet the JVM still checks the cast to `String[]` when the caller requires it.
 
-**Câu 7.** Nếu có cảnh báo generic varargs, nên làm gì trước khi thêm `@SafeVarargs`?  
-**Đáp án:** Phân tích mảng có bị ghi bậy, alias hay escape không; kiểm tra helper, thử những trường hợp rủi ro và sửa thiết kế nếu không đủ cơ sở chứng minh an toàn.
+**Question 7.** If there is a generic varargs warning, what should you do before adding `@SafeVarargs`?  
+**Answer:** Analyze whether the array is miswritten, aliased, or escaped; audit helpers, test risky cases, and redesign if safety cannot be firmly established.
 
-## 13. Tóm tắt và tài liệu chuẩn
+## 13. Summary and standard references
 
-| Nếu mục tiêu là... | Thì nên... |
+| If your goal is... | Then you should... |
 | --- | --- |
-| Có API generic varargs, thân thật sự type-safe | Dùng `@SafeVarargs` ở khai báo đủ điều kiện sau khi rà soát |
-| Có generic array bị sửa qua `Object[]` hoặc raw alias | Sửa thao tác/thiết kế; **không** dùng annotation để che |
-| Có unchecked cast tại một ranh giới được chứng minh hợp lệ | Hạn chế cast, comment invariant; nếu bắt buộc, suppress ở phạm vi nhỏ nhất |
-| Không cần varargs, đã có collection | Cân nhắc tham số `List<T>` hoặc `Collection<T>` |
-| Đang review warning | Bật `javac -Xlint:unchecked -Xlint:varargs` và xem nguyên nhân |
-| Thấy build sạch warning | **Không** suy ra bằng chứng an toàn runtime nếu có suppressions |
+| A generic varargs API whose body is genuinely type-safe | Apply `@SafeVarargs` on an eligible declaration after auditing |
+| A generic array mutated via `Object[]` or raw aliases | Fix the operation/design; **never** use the annotation to mask it |
+| An unchecked cast at a boundary proven valid | Minimize the cast, comment the invariant; if unavoidable, suppress at the smallest scope |
+| No need for varargs, already have a collection | Consider a `List<T>` or `Collection<T>` parameter |
+| Reviewing warnings | Enable `javac -Xlint:unchecked -Xlint:varargs` and inspect root causes |
+| Seeing a warning-free build | **Never** infer runtime safety if suppressions are present |
 
-**Chốt kiến thức:** **An toàn thật là tính chất của mã và luồng dữ liệu**, còn **ẩn cảnh báo là một hành động lên trình biên dịch**. `@SafeVarargs` mô tả một lời cam kết **phải đúng** về phương thức varargs; `@SuppressWarnings("unchecked")` đơn thuần giảm thông báo ở phạm vi chú thích. Khi cam kết sai hoặc unchecked cast sai, cả hai đều không ngăn `heap pollution` và `ClassCastException`.
+**Core synthesis:** **True safety is a property of the code and data flow**, whereas **hiding warnings is an instruction to the compiler**. `@SafeVarargs` states a promise about a varargs method **that must hold true**; `@SuppressWarnings("unchecked")` merely quiets notices within the annotated scope. When the promise is false or the unchecked cast is wrong, neither prevents `heap pollution` or `ClassCastException`.
 
-Nguồn tham khảo chính thức (đều còn hiệu lực):
+Official reference sources (all still applicable):
 
-- [Java Language Specification 17, `9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html#jls-9.6.4.7): programmer assertion, hiệu ứng tại khai báo/call site, giới hạn khai báo.
-- [Java Language Specification 17, `4.12.2 — Heap Pollution](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.12.2): bản chất không tương thích giữa biến generic và giá trị runtime.
-- [Java SE 17 API — `java.lang.SafeVarargs`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/SafeVarargs.html): cảnh báo compiler, điều kiện dùng annotation và ví dụ heap pollution.
-- [Java SE 17 API — `java.lang.SuppressWarnings`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/SuppressWarnings.html): phạm vi triệt cảnh báo; khuyến nghị đặt annotation ở phạm vi nhỏ nhất.
+- [Java Language Specification 17, §9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html#jls-9.6.4.7): programmer assertion, declaration/call-site effects, declaration restrictions.
+- [Java Language Specification 17, §4.12.2 — Heap Pollution](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.12.2): nature of incompatibility between generic variables and runtime values.
+- [Java SE 17 API — `java.lang.SafeVarargs`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/SafeVarargs.html): compiler warnings, annotation applicability rules, and heap pollution example.
+- [Java SE 17 API — `java.lang.SuppressWarnings`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/SuppressWarnings.html): suppression scope; recommendation to apply the annotation to the smallest scope.

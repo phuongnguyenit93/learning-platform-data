@@ -1,62 +1,62 @@
-# Ngăn gọi API mới ngoài nền tảng đích
+# Preventing Calls to Newer APIs Outside the Target Platform
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Khi một dự án được biên dịch bằng JDK mới nhưng phải chạy trên JDK cũ hơn, mã nguồn có thể vô tình gọi API chỉ xuất hiện ở JDK mới. Compiler vẫn có thể tạo class file mang phiên bản bytecode cũ nếu chỉ dùng -source và -target, nhưng chương trình vẫn có thể lỗi khi chạy trên nền tảng đích.
+When a project is compiled with a newer JDK yet must run on an older JDK, source code can accidentally call APIs that only exist in the newer JDK. The compiler may still produce class files stamped with an older bytecode version if only `-source` and `-target` are used, yet the program can still fail when running on the target platform.
 
-Ví dụ, JDK 24 có phương thức List.getFirst() được bổ sung trong Java 21 thông qua SequencedCollection. Nếu biên dịch mã gọi phương thức này bằng -source 17 -target 17 trên JDK 24, compiler vẫn nhìn thấy API của JDK 24 và có thể chấp nhận lời gọi. Class file tạo ra mang phiên bản Java 17, nhưng JDK 17 không có phương thức đó. Khi chạy, chương trình có thể ném NoSuchMethodError.
+For example, JDK 24 provides the `List.getFirst()` method added in Java 21 via `SequencedCollection`. If code calling this method is compiled with `-source 17 -target 17` on JDK 24, the compiler still sees JDK 24 APIs and may accept the call. The generated class file carries the Java 17 version, yet JDK 17 lacks that method. At runtime, the program may throw `NoSuchMethodError`.
 
-Cách phù hợp để giới hạn cả cú pháp, phiên bản bytecode và Java platform API là dùng tùy chọn javac --release.
+The proper way to restrict syntax, bytecode version, and Java platform APIs together is to use the `javac --release` option.
 
-## 2. --release làm gì?
+## 2. What Does --release Do?
 
---release được đưa vào javac từ JDK 9. Nó kết hợp ba yêu cầu khi biên dịch:
+`--release` was introduced into `javac` in JDK 9. It combines three requirements during compilation:
 
-1. Giới hạn cú pháp ngôn ngữ Java theo release được chọn.
-2. Tạo class file tương thích với phiên bản bytecode của release đó.
-3. Giới hạn Java SE API và API JDK được tài liệu hóa theo phiên bản release đó.
+1. Restricts Java language syntax to the selected release.
+2. Produces class files compatible with that release's bytecode version.
+3. Restricts Java SE APIs and documented JDK APIs to that release.
 
-Ví dụ:
+For example:
 
 ~~~bash
 javac --release 17 -d out src/com/acme/App.java
 ~~~
 
-Lệnh này biên dịch mã theo nền tảng Java 17. Nếu mã gọi một API chỉ được bổ sung sau Java 17, compiler sẽ báo lỗi ngay ở bước build.
+This command compiles code against the Java 17 platform. If code calls an API added only after Java 17, the compiler reports an error right at the build step.
 
-Khi build bằng JDK 24 nhưng đặt --release 17, compiler dùng thông tin API của Java 17 thay vì toàn bộ API có trong JDK 24. Vì vậy, --release ngăn lỗi gọi nhầm API mới ngay cả khi máy build đã cài JDK mới hơn máy chạy.
+When building with JDK 24 while setting `--release 17`, the compiler uses Java 17 API information instead of the full set of APIs in JDK 24. Therefore, `--release` prevents accidental calls to newer APIs even when the build machine has a newer JDK installed than the target machine.
 
-Không ghép --release với -source hoặc -target trong cùng lệnh. --release đã quản lý cả source level và target bytecode.
+Do not combine `--release` with `-source` or `-target` in the same command. `--release` already manages both source level and target bytecode.
 
-## 3. Vì sao chỉ dùng -source và -target là chưa đủ?
+## 3. Why Are -source and -target Alone Not Enough?
 
-Hai tùy chọn này giải quyết hai vấn đề riêng:
+Those two options solve two separate concerns:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| -source 17 | Chỉ chấp nhận cú pháp ngôn ngữ Java 17 |
-| -target 17 | Tạo class file có định dạng bytecode Java 17 |
-| --release 17 | Giới hạn cú pháp, bytecode và Java platform API ở Java 17 |
+| -source 17 | Accepts only Java 17 language syntax |
+| -target 17 | Generates class files in Java 17 bytecode format |
+| --release 17 | Restricts syntax, bytecode, and Java platform APIs to Java 17 |
 
-Nếu dùng JDK 24:
+If using JDK 24:
 
 ~~~bash
 javac -source 17 -target 17 -d out src/NewPlatformApi.java
 ~~~
 
-Compiler vẫn dùng API của JDK 24 để kiểm tra tên lớp, phương thức và trường. Nó có thể chấp nhận API chưa tồn tại trong Java 17. Kết quả chỉ bảo đảm định dạng class file ở mức Java 17, không bảo đảm các API được gọi có mặt ở Java 17.
+The compiler still uses JDK 24 APIs to check class, method, and field names. It can accept APIs that did not exist in Java 17. The result only guarantees the class-file format at the Java 17 level, not that the called APIs exist in Java 17.
 
-Với --release:
+With `--release`:
 
 ~~~bash
 javac --release 17 -d out src/NewPlatformApi.java
 ~~~
 
-Compiler vừa tạo bytecode Java 17 vừa kiểm tra mã nguồn dựa trên API Java 17. Đây là khác biệt quyết định khi build bằng JDK mới cho runtime cũ.
+The compiler both produces Java 17 bytecode and validates source code against Java 17 APIs. This is the decisive difference when building with a newer JDK for an older runtime.
 
-## 4. Ví dụ: ngăn gọi List.getFirst() khi target Java 17
+## 4. Example: Preventing Calls to List.getFirst() When Targeting Java 17
 
-List.getFirst() là API được bổ sung trong Java 21 thông qua SequencedCollection. Một chương trình sử dụng phương thức này:
+`List.getFirst()` is an API added in Java 21 through `SequencedCollection`. A program using this method:
 
 ~~~java
 import java.util.List;
@@ -68,13 +68,13 @@ public final class NewPlatformApi {
 }
 ~~~
 
-Biên dịch với target Java 17:
+Compile targeting Java 17:
 
 ~~~bash
 javac --release 17 -d out17 src/NewPlatformApi.java
 ~~~
 
-Compiler báo lỗi vì List trong Java 17 chưa có getFirst():
+The compiler reports an error because `List` in Java 17 does not yet have `getFirst()`:
 
 ~~~text
 src/NewPlatformApi.java:5: error: cannot find symbol
@@ -85,9 +85,9 @@ src/NewPlatformApi.java:5: error: cannot find symbol
 1 error
 ~~~
 
-Lỗi được phát hiện ngay lúc build. Không cần chờ ứng dụng được triển khai lên máy Java 17.
+The error is caught right at build time. There is no need to wait until the application is deployed onto a Java 17 machine.
 
-Nếu ứng dụng thực sự yêu cầu Java 21, đổi target sang 21:
+If the application actually requires Java 21, change the target to 21:
 
 ~~~bash
 javac --release 21 -d out21 src/NewPlatformApi.java
@@ -100,62 +100,62 @@ Output:
 alpha
 ~~~
 
-Kết quả kiểm thử trên OpenJDK 24.0.2:
+Test results on OpenJDK 24.0.2:
 
-| Cách biên dịch | Kết quả |
+| Compilation Command | Result |
 |---|---|
-| javac --release 17 | Compile fail vì List.getFirst() không có trong Java 17 |
-| javac --release 21 | Compile pass |
-| javac -source 17 -target 17 | Compile pass trên JDK 24, dù dùng API Java 21 |
+| javac --release 17 | Compile fails because `List.getFirst()` does not exist in Java 17 |
+| javac --release 21 | Compile passes |
+| javac -source 17 -target 17 | Compile passes on JDK 24, even though a Java 21 API is used |
 
-Đây là ví dụ điển hình cho thấy class file version cũ không đồng nghĩa với việc mọi API được gọi đều có sẵn trên runtime cũ.
+This is a classic demonstration that an older class-file version does not imply every called API is available on the older runtime.
 
-## 5. Hiểu lỗi ở thời điểm chạy
+## 5. Understanding Runtime Errors
 
-Nếu biên dịch mã gọi API mới bằng -source và -target, class file có thể được tạo thành công nhưng runtime cũ không cung cấp phương thức đó.
+If code calling a newer API is compiled using `-source` and `-target`, class files may be generated successfully, yet the older runtime does not provide that method.
 
-Một số lỗi thường gặp:
+Common errors:
 
-- NoSuchMethodError: lớp có tồn tại nhưng không có phương thức mà bytecode yêu cầu.
-- NoSuchFieldError: lớp có tồn tại nhưng không có trường được tham chiếu.
-- NoClassDefFoundError: runtime không tìm thấy class cần thiết.
-- UnsupportedClassVersionError: runtime quá cũ để đọc phiên bản class file.
+- `NoSuchMethodError`: the class exists, but it lacks the method required by the bytecode.
+- `NoSuchFieldError`: the class exists, but it lacks the referenced field.
+- `NoClassDefFoundError`: the runtime cannot find a required class.
+- `UnsupportedClassVersionError`: the runtime is too old to read the class-file version.
 
-Cần phân biệt hai nhóm:
+Distinguish two categories:
 
-- API không có trên runtime: thường dẫn tới lỗi liên kết như NoSuchMethodError hoặc NoSuchFieldError khi đường chạy đó được thực thi.
-- Bytecode mới hơn runtime hỗ trợ: có thể dẫn tới UnsupportedClassVersionError khi JVM nạp class.
+- API missing on runtime: typically leads to linkage errors such as `NoSuchMethodError` or `NoSuchFieldError` when that execution path runs.
+- Bytecode newer than runtime support: can lead to `UnsupportedClassVersionError` when the JVM loads the class.
 
---release xử lý đồng thời hai giới hạn của Java platform: API có sẵn và định dạng bytecode. Nó giúp phát hiện nhiều lỗi trước khi phát hành.
+`--release` handles both constraints of the Java platform at once: available APIs and bytecode format. It helps catch many errors prior to release.
 
-## 6. Chọn release theo runtime thấp nhất được hỗ trợ
+## 6. Choosing a Release Based on the Lowest Supported Runtime
 
-Trước khi cấu hình build, xác định phiên bản Java thấp nhất mà sản phẩm cam kết hỗ trợ.
+Before configuring the build, identify the lowest Java version the product commits to support.
 
-Ví dụ:
+For example:
 
-| Chính sách runtime | Cấu hình compile |
+| Runtime Policy | Compile Configuration |
 |---|---|
-| Chỉ hỗ trợ Java 17 trở lên | --release 17 |
-| Chỉ hỗ trợ Java 21 trở lên | --release 21 |
-| Hỗ trợ Java 17 và các JDK mới hơn | --release 17 |
-| Chỉ hỗ trợ Java 24 | --release 24 |
+| Supports Java 17 and above only | --release 17 |
+| Supports Java 21 and above only | --release 21 |
+| Supports Java 17 and newer JDKs | --release 17 |
+| Supports Java 24 only | --release 24 |
 
-Nếu hỗ trợ nhiều phiên bản JDK mới hơn, target nên là phiên bản thấp nhất mà sản phẩm cần chạy. Mã được biên dịch theo release thấp hơn có thể chạy trên JDK mới hơn theo chính sách tương thích của Java, miễn là dependency và môi trường runtime cũng tương thích.
+If supporting multiple newer JDK versions, the target should be the lowest version the product must run on. Code compiled against a lower release can run on newer JDKs under Java's compatibility policy, provided dependencies and the runtime environment are also compatible.
 
-Không chọn target theo JDK đang cài trên máy lập trình viên. Hãy chọn theo hợp đồng hỗ trợ runtime của sản phẩm.
+Do not pick the target based on the JDK installed on a developer's machine. Choose it based on the product's runtime support contract.
 
-Kiểm tra các release mà compiler đang dùng hỗ trợ:
+Check the releases supported by the current compiler:
 
 ~~~bash
 javac --help
 ~~~
 
---release chỉ hỗ trợ các phiên bản nền tảng mà JDK compiler hiện tại cung cấp thông tin API tương ứng. Nếu cần target một release mới hơn compiler đang dùng, phải nâng JDK build.
+`--release` supports only the platform versions for which the current JDK compiler provides corresponding API information. If you need to target a release newer than the compiler in use, upgrade the build JDK.
 
-## 7. Cấu hình Maven
+## 7. Maven Configuration
 
-Với Maven Compiler Plugin hiện đại, cấu hình maven.compiler.release trong pom.xml:
+With modern Maven Compiler Plugin, configure `maven.compiler.release` in `pom.xml`:
 
 ~~~xml
 <properties>
@@ -174,19 +174,19 @@ Với Maven Compiler Plugin hiện đại, cấu hình maven.compiler.release tr
 </build>
 ~~~
 
-Sau đó build:
+Then build:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Maven Compiler Plugin chuyển thuộc tính release thành tùy chọn --release của javac. Hãy dùng phiên bản plugin có hỗ trợ thuộc tính này và kiểm tra log build để xác nhận compiler thực sự nhận release mong muốn.
+Maven Compiler Plugin translates the `release` property into `javac`'s `--release` option. Use a plugin version that supports this property and inspect build logs to verify that the compiler actually receives the expected release.
 
-Không cấu hình riêng maven.compiler.source và maven.compiler.target để thay thế --release khi build bằng JDK mới cho runtime cũ.
+Do not configure `maven.compiler.source` and `maven.compiler.target` alone as a substitute for `--release` when building with a newer JDK for an older runtime.
 
-## 8. Cấu hình Gradle
+## 8. Gradle Configuration
 
-Với Gradle Kotlin DSL, có thể khai báo toolchain và release:
+With Gradle Kotlin DSL, you can declare both toolchain and release:
 
 ~~~kotlin
 plugins {
@@ -204,16 +204,16 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Toolchain chọn JDK 24 để chạy compiler.
-- options.release = 17 giới hạn API, cú pháp và bytecode ở Java 17.
+- The toolchain selects JDK 24 to run the compiler.
+- `options.release = 17` restricts APIs, syntax, and bytecode to Java 17.
 
-Cấu hình này cho phép build bằng compiler mới nhưng vẫn kiểm tra tương thích với Java 17.
+This setup allows building with a newer compiler while still checking compatibility with Java 17.
 
-Nếu muốn dùng JDK 17 làm compiler toolchain, đổi languageVersion thành 17. Dù chọn cách nào, nên cấu hình release rõ ràng để mục tiêu tương thích được thể hiện trong build.
+If you want to use JDK 17 as the compiler toolchain, change `languageVersion` to 17. Either way, explicitly configure `release` so the compatibility target is clear in the build.
 
-Với Groovy DSL, cấu hình tương đương:
+With Groovy DSL, the equivalent configuration is:
 
 ~~~groovy
 plugins {
@@ -231,68 +231,68 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-## 9. --release không kiểm soát mọi dependency
+## 9. --release Does Not Control All Dependencies
 
---release giới hạn Java platform API mà compiler dùng để biên dịch mã nguồn hiện tại. Nó không tự xác minh mọi thư viện bên thứ ba có tương thích với runtime đích hay không.
+`--release` restricts the Java platform APIs used by the compiler when compiling the current source code. It does not automatically verify whether all third-party libraries are compatible with the target runtime.
 
-Ví dụ, dự án target Java 17 nhưng thêm thư viện chỉ hỗ trợ Java 21. Mã ứng dụng có thể compile thành công nếu các kiểu và phương thức public của thư viện vẫn tương thích ở thời điểm biên dịch, nhưng lúc chạy trên Java 17 thư viện có thể gặp lỗi do bytecode hoặc API mới.
+For example, a project targets Java 17 yet adds a library that only supports Java 21. Application code may compile if the library's public types and methods look compatible at compile time, yet at runtime on Java 17 the library may fail due to newer bytecode or APIs.
 
-Cần kiểm tra riêng:
+Check separately:
 
-- Phiên bản Java tối thiểu mà từng dependency hỗ trợ.
-- Phiên bản bytecode của dependency.
-- Dependency bắc cầu và dependency runtime.
-- API JDK mới được dependency gọi.
-- Thư viện dùng reflection, MethodHandle, Class.forName hoặc service loading.
-- Native library và thành phần phụ thuộc hệ điều hành.
+- Minimum Java version supported by each dependency.
+- Bytecode version of dependencies.
+- Transitive dependencies and runtime dependencies.
+- Newer JDK APIs called by dependencies.
+- Libraries using reflection, `MethodHandle`, `Class.forName`, or service loading.
+- Native libraries and OS-dependent components.
 
-Nếu class file của dependency có phiên bản cao hơn JVM đích hỗ trợ, runtime có thể ném UnsupportedClassVersionError. Nếu dependency gọi API không có trên runtime đích, lỗi liên kết có thể xuất hiện khi đường chạy đó được thực thi.
+If a dependency's class file has a version higher than the target JVM supports, the runtime may throw `UnsupportedClassVersionError`. If a dependency calls an API missing on the target runtime, linkage errors may appear when that execution path runs.
 
-Hãy đọc metadata/release notes của dependency, quản lý phiên bản bằng dependency management và chạy test trên đúng JDK thấp nhất được hỗ trợ.
+Read dependency metadata/release notes, manage versions via dependency management, and run tests on the exact lowest supported JDK.
 
-## 10. Các trường hợp --release không thể phát hiện đầy đủ
+## 10. Cases --release Cannot Fully Detect
 
-Một số API được sử dụng theo cách không thể kiểm tra chỉ bằng phân tích kiểu tĩnh của compiler:
+Some APIs are used in ways that cannot be verified solely by the compiler's static type analysis:
 
-- Tên class hoặc method được ghép thành chuỗi rồi nạp qua reflection.
-- Method được tìm bằng MethodHandles hoặc reflection.
-- Provider được phát hiện qua ServiceLoader và module layer.
-- Class hoặc resource được tải theo cấu hình ngoài.
-- Code được sinh và biên dịch ở runtime.
-- Native code gọi ngược vào Java hoặc sử dụng API hệ điều hành.
+- Class or method names constructed as strings and loaded via reflection.
+- Methods looked up via `MethodHandles` or reflection.
+- Providers discovered via `ServiceLoader` and module layers.
+- Classes or resources loaded from external configuration.
+- Code generated and compiled at runtime.
+- Native code calling back into Java or using OS APIs.
 
-Ví dụ:
+For example:
 
 ~~~java
 Class<?> type = Class.forName("com.acme.runtime.NewFeature");
 ~~~
 
-Compiler không thể biết chuỗi tên class này có tồn tại trên runtime đích hay không. Khi chạy trên Java cũ, ClassNotFoundException có thể xảy ra.
+The compiler cannot know whether this class-name string exists on the target runtime. When running on an older Java version, `ClassNotFoundException` may occur.
 
-Với các trường hợp đó, cần test tích hợp trên runtime đích, kiểm tra cấu hình và bổ sung kiểm tra dependency/API bằng công cụ phù hợp.
+For these cases, perform integration tests on the target runtime, check configurations, and add dependency/API checks with appropriate tools.
 
-## 11. Preview features và release
+## 11. Preview Features and Releases
 
-Preview language feature được bật bằng --enable-preview. Preview chỉ được hỗ trợ theo release của JDK compiler tương ứng; không thể dùng preview của một JDK mới để tạo cam kết tương thích với runtime cũ hơn.
+Preview language features are enabled with `--enable-preview`. Preview features are supported only for the matching JDK compiler release; preview features from a newer JDK cannot be used to build a compatibility commitment for an older runtime.
 
-Ví dụ, khi thử preview feature trên JDK 24:
+For example, when trying a preview feature on JDK 24:
 
 ~~~bash
 javac --release 24 --enable-preview -d out src/PreviewExample.java
 java --enable-preview -cp out PreviewExample
 ~~~
 
-Không dùng preview feature trong artifact cần tương thích rộng nếu runtime đích không đúng release preview tương ứng. Preview API và ngôn ngữ có thể thay đổi hoặc bị loại bỏ trước khi trở thành tính năng chính thức.
+Do not use preview features in artifacts requiring broad compatibility if the target runtime is not the matching preview release. Preview APIs and language features may change or be removed before becoming finalized.
 
-## 12. Kiểm tra bytecode và dependency sau build
+## 12. Inspecting Bytecode and Dependencies After Build
 
-Có thể dùng javap để xem phiên bản class file:
+You can use `javap` to view the class-file version:
 
 ~~~bash
 javap -verbose out/com/acme/App.class
 ~~~
 
-Tìm dòng major version. Một số giá trị thường gặp:
+Look for the `major version` line. Common values:
 
 | Java release | Class file major version |
 |---|---:|
@@ -301,67 +301,67 @@ Tìm dòng major version. Một số giá trị thường gặp:
 | Java 21 | 65 |
 | Java 24 | 68 |
 
-Kiểm tra major version chỉ xác nhận định dạng bytecode. Nó không chứng minh API được tham chiếu đều tồn tại trên runtime đích. Vì vậy, dùng --release ở bước compile và dùng runtime test để kiểm tra hành vi thực tế.
+Checking the major version only confirms bytecode format. It does not prove that all referenced APIs exist on the target runtime. Therefore, use `--release` at compile time and runtime tests to verify actual behavior.
 
-Có thể dùng jdeps để phân tích dependency và tìm tham chiếu tới JDK internal API:
+You can use `jdeps` to analyze dependencies and find references to JDK internal APIs:
 
 ~~~bash
 jdeps --jdk-internals path/to/application.jar
 ~~~
 
-jdeps bổ sung thông tin về dependency; nó không thay thế --release và cũng không tự chứng minh thư viện bên thứ ba hỗ trợ runtime nào.
+`jdeps` provides additional dependency information; it does not replace `--release` and does not by itself prove which runtimes a third-party library supports.
 
-## 13. Quy trình CI khuyến nghị
+## 13. Recommended CI Workflow
 
-Một pipeline kiểm tra tương thích có thể thực hiện:
+A compatibility verification pipeline can perform:
 
-1. Chọn JDK build được dự án hỗ trợ.
-2. Compile tất cả source set bằng --release của runtime thấp nhất.
-3. Build dependency và kiểm tra phiên bản Java tối thiểu của chúng.
-4. Chạy unit test trên JDK thấp nhất được hỗ trợ.
-5. Chạy integration test trên các JDK runtime mục tiêu.
-6. Kiểm tra các đường chạy reflection, ServiceLoader, JNI và cấu hình động.
-7. Kiểm tra class file version của artifact khi có dependency bên ngoài.
-8. Phát hành artifact cùng thông tin runtime tối thiểu đã kiểm thử.
+1. Select a build JDK supported by the project.
+2. Compile all source sets with `--release` set to the lowest runtime.
+3. Build dependencies and check their minimum Java versions.
+4. Run unit tests on the lowest supported JDK.
+5. Run integration tests on target runtime JDKs.
+6. Test execution paths involving reflection, `ServiceLoader`, JNI, and dynamic configuration.
+7. Check class-file versions of artifacts when external dependencies are included.
+8. Publish the artifact along with the tested minimum runtime information.
 
-Ví dụ ma trận kiểm thử:
+Example test matrix:
 
-| Build | Runtime test | Mục đích |
+| Build | Runtime Test | Purpose |
 |---|---|---|
-| JDK 24 với --release 17 | JDK 17 | Xác nhận mức tương thích tối thiểu |
-| JDK 24 với --release 17 | JDK 21 | Xác nhận chạy trên runtime mới hơn |
-| JDK 24 với --release 17 | JDK 24 | Kiểm tra môi trường build/runtime hiện tại |
+| JDK 24 with --release 17 | JDK 17 | Confirm minimum compatibility level |
+| JDK 24 with --release 17 | JDK 21 | Confirm execution on a newer runtime |
+| JDK 24 with --release 17 | JDK 24 | Verify current build/runtime environment |
 
-Không chỉ chạy test trên JDK mới nhất. Nếu sản phẩm cam kết Java 17, test trên Java 17 là bước bắt buộc để phát hiện dependency hoặc hành vi runtime chưa được --release kiểm tra.
+Do not run tests only on the latest JDK. If the product commits to Java 17, testing on Java 17 is mandatory to catch dependency or runtime behavior not checked by `--release`.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Code gọi API mới vẫn compile | Chỉ dùng -source và -target | Chuyển sang --release |
-| --release báo cannot find symbol | API chưa tồn tại ở release được chọn | Dùng API cũ hơn hoặc nâng runtime tối thiểu |
-| --release không được nhận diện | Đang dùng compiler JDK 8 hoặc cũ hơn | Dùng JDK 9+ để build |
-| Dependency gây UnsupportedClassVersionError | Bytecode dependency mới hơn runtime | Chọn dependency tương thích hoặc nâng runtime |
-| NoSuchMethodError trên máy khách | Dependency hoặc code gọi API không có trên runtime | Compile bằng --release và test trên runtime tối thiểu |
-| Code reflection lỗi dù compile pass | Tên class/method được nạp động, compiler không kiểm tra được | Bổ sung integration test và kiểm tra cấu hình |
-| Build local pass nhưng CI fail | Toolchain hoặc release cấu hình khác nhau | Khóa toolchain và cấu hình release trong build |
-| API preview không chạy trên runtime khác | Preview gắn với release cụ thể | Không phát hành preview feature như API tương thích ổn định |
+| Code calling newer API still compiles | Only `-source` and `-target` were used | Switch to `--release` |
+| `--release` reports `cannot find symbol` | API does not exist in the selected release | Use an older API or raise the minimum runtime |
+| `--release` not recognized | Using a JDK 8 or older compiler | Use JDK 9+ to build |
+| Dependency causes `UnsupportedClassVersionError` | Dependency bytecode is newer than runtime | Pick a compatible dependency or upgrade runtime |
+| `NoSuchMethodError` on customer machine | Dependency or code calls API missing on runtime | Compile with `--release` and test on minimum runtime |
+| Reflection code fails despite compile passing | Class/method names loaded dynamically; compiler cannot check | Add integration tests and verify configuration |
+| Local build passes but CI fails | Toolchain or release configuration differs | Pin toolchain and release configuration in the build |
+| Preview API fails on another runtime | Preview is tied to a specific release | Do not ship preview features as stable compatible APIs |
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-Release Checklist
 
-- [ ] Đã xác định runtime thấp nhất được hỗ trợ.
-- [ ] Đã cấu hình javac --release theo runtime đó.
-- [ ] Không dùng riêng -source và -target để thay thế kiểm tra API.
-- [ ] Build tool truyền đúng tùy chọn release.
-- [ ] Không gọi API được bổ sung sau release mục tiêu.
-- [ ] Dependency bên thứ ba hỗ trợ runtime tối thiểu.
-- [ ] Đã kiểm tra reflection, MethodHandle, ServiceLoader và code tải động.
-- [ ] Đã kiểm tra class file version của artifact khi cần.
-- [ ] Đã chạy test trên JDK thấp nhất được hỗ trợ.
-- [ ] Không phụ thuộc preview feature nếu cần tương thích rộng.
-- [ ] Toolchain và cấu hình CI được thống nhất.
+- [ ] Lowest supported runtime has been determined.
+- [ ] `javac --release` configured according to that runtime.
+- [ ] `-source` and `-target` alone are not used in place of API checking.
+- [ ] Build tool passes the proper release option.
+- [ ] No calls to APIs added after the target release.
+- [ ] Third-party dependencies support the minimum runtime.
+- [ ] Reflection, `MethodHandle`, `ServiceLoader`, and dynamically loaded code have been tested.
+- [ ] Artifact class-file versions checked where needed.
+- [ ] Tests executed on the lowest supported JDK.
+- [ ] No reliance on preview features where broad compatibility is needed.
+- [ ] Toolchain and CI configuration are aligned.
 
-## Tài liệu tham khảo
+## References
 
 - [javac Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html)
 - [Java Compiler API and --release — JEP 247](https://openjdk.org/jeps/247)

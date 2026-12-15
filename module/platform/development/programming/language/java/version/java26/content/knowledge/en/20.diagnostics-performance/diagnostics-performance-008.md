@@ -1,150 +1,150 @@
-# Kiểm tra sai số, biến động và chi phí công cụ quan sát
+# Checking Error, Variance, and Observation Tool Overhead
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt sai số đo lường, biến động ngẫu nhiên và thay đổi hiệu năng thật.
-- Thiết kế phép đo có thể lặp lại khi so sánh hai phiên bản JDK hoặc hai cách triển khai.
-- Dùng JMH để đo microbenchmark và tránh các lỗi thường gặp khi tự đo bằng đồng hồ trong code.
-- Đọc số liệu JFR theo đúng bản chất thống kê của sampling và duration events.
-- Chọn cấu hình JFR phù hợp giữa continuous recording và profiling recording.
-- Ước lượng chi phí do profiler, instrumentation, heap statistics và diagnostic command gây ra.
-- Dùng các cải tiến JFR có trong JDK 26 đúng phạm vi và phân biệt tính năng ổn định với tính năng experimental.
-- Kết luận từ dữ liệu có độ tin cậy, không quy kết mọi thay đổi nhỏ cho một tối ưu hóa.
+- Distinguish measurement error, random variation, and real performance changes.
+- Design repeatable measurements when comparing two JDK versions or two implementations.
+- Use JMH for microbenchmarks and avoid common mistakes when timing manually in code.
+- Read JFR metrics according to the statistical nature of sampling and duration events.
+- Choose the right JFR configuration between continuous recordings and profiling recordings.
+- Estimate overhead caused by profilers, instrumentation, heap statistics, and diagnostic commands.
+- Use JFR improvements available in JDK 26 within their proper scope and distinguish stable features from experimental ones.
+- Draw conclusions from reliable data without attributing every minor fluctuation to an optimization.
 
-## 1. Vì sao một kết quả benchmark có thể sai lệch?
+## 1. Why Can a Benchmark Result Be Skewed?
 
-Một lần đo hiệu năng không phải lúc nào cũng phản ánh chính xác chi phí của chương trình. Kết quả có thể thay đổi do nhiều yếu tố không liên quan đến thay đổi code đang được kiểm tra:
+A single performance measurement does not always accurately reflect a program's cost. Results can vary due to many factors unrelated to the code change under test:
 
-- JVM chưa hoàn tất warmup hoặc JIT compiler đang biên dịch method.
-- Garbage collection xảy ra trong một lần chạy nhưng không xảy ra ở lần khác.
-- CPU thay đổi tần số, bị thermal throttling hoặc chia sẻ với process khác.
-- Container bị giới hạn CPU hoặc bị scheduler của host cấp thời gian không đều.
-- Dữ liệu đầu vào, cache state, connection pool hoặc tải nền khác nhau.
-- Công cụ quan sát thêm CPU, allocation, lock hoặc I/O.
-- Benchmark bị tối ưu loại bỏ vì kết quả không được sử dụng.
-- Chỉ đo một lần hoặc đo quá ngắn nên biến động ngẫu nhiên chi phối kết quả.
+- The JVM has not finished warm-up or the JIT compiler is still compiling methods.
+- Garbage collection occurs during one run but not another.
+- CPU changes frequency, hits thermal throttling, or shares time with other processes.
+- A container is CPU-throttled or receives uneven scheduling from the host.
+- Input data, cache state, connection pools, or background loads differ.
+- Observation tools add CPU, allocation, locks, or I/O.
+- The benchmark is optimized away because its result is unused.
+- Measuring only once or too briefly lets random variation dominate results.
 
-Ví dụ, hai lần chạy có kết quả:
+For example, two runs yield:
 
-| Lần chạy | Thời gian xử lý trung bình |
+| Run | Average Processing Time |
 |---|---:|
-| A | 10,1 ms |
-| B | 9,8 ms |
+| A | 10.1 ms |
+| B | 9.8 ms |
 
-Chênh lệch 0,3 ms chưa đủ để kết luận B nhanh hơn. Nếu độ biến động tự nhiên của workload là ±0,5 ms, kết quả có thể chỉ là nhiễu đo.
+A 0.3 ms difference is insufficient to conclude B is faster. If the workload's natural variance is ±0.5 ms, the difference may simply be measurement noise.
 
-Khi đo hiệu năng, cần trả lời ba câu hỏi riêng:
+When measuring performance, answer three separate questions:
 
-1. Phép đo có chính xác và cùng điều kiện không?
-2. Kết quả có ổn định qua nhiều lần chạy không?
-3. Công cụ đo có làm thay đổi workload hay không?
+1. Is the measurement accurate under identical conditions?
+2. Are results stable across multiple runs?
+3. Did measurement tools alter the workload?
 
-## 2. Phân biệt sai số hệ thống và biến động ngẫu nhiên
+## 2. Distinguish Systematic Error from Random Variation
 
-Có hai nhóm vấn đề cần nhận diện.
+Two categories of issues must be identified.
 
-**Sai số hệ thống (systematic error)** làm kết quả lệch theo một hướng tương đối ổn định. Ví dụ:
+**Systematic error** shifts results consistently in one direction. For example:
 
-- Đo thời gian bằng wall clock trong khi đồng hồ hệ thống bị điều chỉnh.
-- Chỉ đo phiên bản mới trên máy mạnh hơn phiên bản cũ.
-- Benchmark dùng dữ liệu cố định khiến JIT constant-fold hoặc tối ưu theo một trường hợp đặc biệt.
-- Load generator không đủ tải, khiến throughput đo được thấp hơn khả năng thật của server.
-- Profiler bật ở một bên nhưng tắt ở bên còn lại.
+- Measuring duration with wall-clock time while the system clock is adjusted.
+- Measuring only the new version on a faster machine than the old version.
+- Benchmark uses fixed data, letting JIT constant-fold or specialize for one case.
+- Load generator lacks capacity, making measured throughput lower than true server capacity.
+- Profiler is enabled on one side but disabled on the other.
 
-**Biến động ngẫu nhiên (random variation)** làm kết quả dao động giữa các lần chạy. Ví dụ:
+**Random variation** causes results to fluctuate between runs. For example:
 
-- Scheduler phân bổ CPU khác nhau.
-- Một GC cycle rơi vào một iteration.
-- Network latency thay đổi.
-- Thread khác chiếm CPU hoặc lock.
-- Cache CPU, filesystem page cache hoặc trạng thái kết nối khác nhau.
+- The scheduler allocates CPU differently.
+- A GC cycle falls inside one iteration.
+- Network latency varies.
+- Other threads contend for CPU or locks.
+- CPU caches, filesystem page caches, or connection states differ.
 
-Sai số hệ thống không tự biến mất khi chạy benchmark nhiều lần. Nếu luôn dùng hai cấu hình máy khác nhau, tăng số lần chạy không làm phép so sánh trở nên công bằng.
+Systematic error does not disappear by running a benchmark many times. If you always use two different machine configurations, increasing run counts will not make the comparison fair.
 
-Biến động ngẫu nhiên có thể được ước lượng bằng nhiều lần chạy độc lập. Hãy báo cáo phân bố và độ không chắc chắn, thay vì chỉ lấy một con số đẹp nhất.
+Random variation can be estimated using multiple independent runs. Report the distribution and uncertainty rather than picking only the best-looking number.
 
-## 3. Chọn đúng đại lượng cần đo
+## 3. Choose the Right Quantities to Measure
 
-Không có một metric duy nhất mô tả toàn bộ hiệu năng.
+No single metric describes all aspects of performance.
 
-| Đại lượng | Trả lời câu hỏi | Đơn vị thường dùng |
+| Quantity | Answers the Question | Common Units |
 |---|---|---|
-| Latency | Một request mất bao lâu? | ms, µs |
-| Throughput | Hệ thống xử lý được bao nhiêu request trong một khoảng? | requests/s, operations/s |
-| CPU time | Thread/process tiêu thụ bao nhiêu thời gian CPU? | ms, s |
-| Allocation rate | Ứng dụng cấp phát bao nhiêu bộ nhớ mỗi giây? | MB/s |
-| GC pause | Ứng dụng bị dừng bao lâu vì GC? | ms |
-| GC CPU time | GC tiêu thụ bao nhiêu CPU? | ms, s |
-| Memory footprint | Process/heap/native memory sử dụng bao nhiêu? | MB, GB |
-| Queue depth | Công việc đang chờ xử lý bao nhiêu? | số item |
+| Latency | How long does one request take? | ms, µs |
+| Throughput | How many requests does the system handle in an interval? | requests/s, operations/s |
+| CPU time | How much CPU time did a thread/process consume? | ms, s |
+| Allocation rate | How much memory does the application allocate per second? | MB/s |
+| GC pause | How long is the application stopped due to GC? | ms |
+| GC CPU time | How much CPU does GC consume? | ms, s |
+| Memory footprint | How much process/heap/native memory is used? | MB, GB |
+| Queue depth | How much work is waiting to be processed? | item count |
 
-Latency và throughput không thể thay thế nhau. Khi hệ thống bị bão hòa, throughput có thể gần như không tăng nhưng latency tăng mạnh do queueing.
+Latency and throughput cannot substitute for each other. When a system reaches saturation, throughput may plateau while latency rises steeply due to queueing.
 
-CPU time cũng khác wall-clock time. Một request mất 100 ms nhưng chỉ tiêu thụ 5 ms CPU có thể dành phần lớn thời gian chờ I/O hoặc lock. Ngược lại, một tác vụ chạy song song trên nhiều core có tổng CPU time lớn hơn elapsed time.
+CPU time also differs from wall-clock time. A request taking 100 ms while consuming 5 ms of CPU may spend most of its time waiting on I/O or locks. Conversely, a task executing in parallel across multiple cores has total CPU time greater than elapsed time.
 
-Chọn metric theo mục tiêu:
+Choose metrics by goal:
 
-- Tối ưu API: đo p50, p95, p99 latency cùng throughput và error rate.
-- Tối ưu batch: đo thời gian hoàn tất, records/s, CPU và allocation.
-- Tối ưu GC: đo pause distribution, GC CPU, allocation rate và live set.
-- Tối ưu CPU: đo process/thread CPU, sampling profile và thời gian chạy.
-- Tối ưu startup: đo startup-to-ready và thời gian warmup đến ngưỡng throughput mục tiêu.
+- Optimizing an API: measure p50, p95, p99 latency alongside throughput and error rate.
+- Optimizing batch jobs: measure completion time, records/s, CPU, and allocation.
+- Optimizing GC: measure pause distribution, GC CPU, allocation rate, and live set.
+- Optimizing CPU: measure process/thread CPU, sampling profile, and runtime.
+- Optimizing startup: measure startup-to-ready and warm-up time to target throughput threshold.
 
-## 4. Thiết kế phép so sánh có kiểm soát
+## 4. Design Controlled Comparisons
 
-Khi so sánh hai phiên bản JDK, hai thuật toán hoặc hai cấu hình, giữ nguyên các yếu tố không thuộc phạm vi thử nghiệm:
+When comparing two JDK versions, two algorithms, or two configurations, keep everything outside the test scope constant:
 
-- Cùng commit hoặc artifact ứng dụng.
-- Cùng dependency và dữ liệu đầu vào.
-- Cùng CPU model, số core, RAM và hệ điều hành.
-- Cùng CPU quota, memory limit và container runtime.
-- Cùng heap size, GC, JVM flags và agent, trừ yếu tố đang cần kiểm tra.
-- Cùng phiên bản database, cache, message broker và dịch vụ phụ thuộc.
-- Cùng mức tải, phân bố request, concurrency và thời lượng.
-- Cùng phiên bản load generator và cách sinh dữ liệu.
+- Same commit or application artifact.
+- Same dependencies and input data.
+- Same CPU model, core count, RAM, and operating system.
+- Same CPU quota, memory limit, and container runtime.
+- Same heap size, GC, JVM flags, and agents, except for the variable being tested.
+- Same database, cache, message broker, and dependent service versions.
+- Same load level, request distribution, concurrency, and duration.
+- Same load generator version and data generation method.
 
-Nếu mục tiêu là kiểm tra tác động của JDK 26, không đồng thời đổi GC, heap, framework và thư viện. Khi nhiều biến cùng thay đổi, không thể xác định yếu tố nào tạo ra khác biệt.
+If the goal is testing JDK 26's impact, do not simultaneously change GC, heap, frameworks, and libraries. When multiple variables change together, you cannot isolate which factor produced a difference.
 
-Nên ghi lại metadata của mỗi lần đo:
+Record metadata for every measurement run:
 
-- JDK vendor, version, build và JVM arguments.
-- OS/kernel, CPU model, core count và container quota.
-- Commit, artifact hash và dependency lock.
-- GC, heap min/max và các tùy chọn runtime.
-- Dataset, request mix, concurrency và thời điểm chạy.
-- Trạng thái profiler, JFR template và diagnostic flags.
+- JDK vendor, version, build, and JVM arguments.
+- OS/kernel, CPU model, core count, and container quota.
+- Commit, artifact hash, and dependency lock.
+- GC, min/max heap, and runtime options.
+- Dataset, request mix, concurrency, and run timestamp.
+- Profiler state, JFR template, and diagnostic flags.
 
-Nếu load generator chạy cùng máy với server, CPU của generator có thể cạnh tranh với ứng dụng. Với phép đo tải thực tế, ưu tiên tách load generator sang máy riêng hoặc xác minh generator còn dư CPU.
+If the load generator runs on the same machine as the server, generator CPU can compete with the application. For realistic load tests, prefer placing the load generator on a separate machine or verifying the generator has ample spare CPU.
 
-## 5. Warmup và JIT ảnh hưởng đến kết quả
+## 5. Warm-Up and JIT Affect Results
 
-HotSpot là JVM tối ưu động. Code có thể được thực thi ở interpreter trước, sau đó được biên dịch bởi JIT khi method đủ nóng. Hiệu năng trong những lần gọi đầu không nhất thiết đại diện cho steady state.
+HotSpot is a dynamically optimizing JVM. Code may execute in the interpreter first, then be compiled by JIT once methods become hot enough. Performance during early invocations does not necessarily represent steady state.
 
-Một benchmark ngắn có thể đo lẫn:
+A short benchmark can mix together:
 
-- Class loading và linking.
-- Khởi tạo static state.
+- Class loading and linking.
+- Static state initialization.
 - JIT compilation.
 - Deoptimization.
-- Cache lạnh.
-- Kết nối database hoặc connection pool chưa sẵn sàng.
-- GC và allocation trong giai đoạn khởi tạo.
+- Cold caches.
+- Uninitialized database connections or connection pools.
+- GC and allocations during initialization.
 
-Cần tách hai mục tiêu:
+Separate two goals:
 
-**Startup benchmark:** đo từ lúc khởi chạy đến readiness hoặc đến khi tác vụ đầu tiên hoàn tất. Không loại bỏ startup nếu đó là đại lượng cần tối ưu.
+**Startup benchmark:** measure from launch until readiness or completion of the first task. Do not exclude startup if that is the quantity you are optimizing.
 
-**Steady-state benchmark:** warmup trước, sau đó mới đo khi code và hệ thống đạt trạng thái ổn định. Không trộn thời gian startup vào phép đo này.
+**Steady-state benchmark:** warm up first, then measure once code and system reach a stable state. Do not mix startup time into this measurement.
 
-Không chọn warmup chỉ theo một con số cố định. Quan sát throughput/latency qua từng iteration; nếu số liệu vẫn tăng hoặc giảm rõ rệt, benchmark có thể chưa ổn định.
+Do not choose warm-up using only a fixed number. Observe throughput/latency across each iteration; if numbers are still trending noticeably upward or downward, the benchmark may not have stabilized yet.
 
-## 6. Dùng JMH thay vì tự viết vòng lặp nanoTime
+## 6. Use JMH Instead of Hand-Rolled nanoTime Loops
 
-JMH là harness benchmark dành cho JVM. Nó xử lý các vấn đề như warmup, measurement iteration, fork, tiêu thụ kết quả và đồng bộ thời gian.
+JMH is a benchmark harness for the JVM. It handles issues such as warm-up, measurement iterations, forks, result consumption, and timing synchronization.
 
-Một microbenchmark tối thiểu:
+A minimal microbenchmark:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -182,142 +182,142 @@ public class SumBenchmark {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Warmup có 5 iteration, mỗi iteration 1 giây.
-- Measurement có 10 iteration, mỗi iteration 1 giây.
-- Fork chạy benchmark trong 3 JVM process độc lập.
-- @Param kiểm tra nhiều kích thước dữ liệu.
-- Kết quả được trả về để harness tiêu thụ, tránh dead-code elimination.
+- Warm-up has 5 iterations of 1 second each.
+- Measurement has 10 iterations of 1 second each.
+- Fork runs the benchmark in 3 independent JVM processes.
+- `@Param` tests multiple data sizes.
+- The result is returned so the harness consumes it, avoiding dead-code elimination.
 
-Khi benchmark nhiều thuật toán, giữ cùng input và cùng điều kiện. Không tạo dữ liệu ngẫu nhiên trong mỗi lần gọi nếu mục tiêu là đo thuật toán xử lý dữ liệu; tạo dữ liệu ở @Setup và đo riêng chi phí chuẩn bị nếu đó cũng là một phần của workload thật.
+When benchmarking multiple algorithms, keep identical inputs and conditions. Do not generate random data inside every invocation if the goal is timing the data-processing algorithm; build data in `@Setup` and benchmark preparation cost separately if that is also part of the real workload.
 
-Chạy benchmark bằng JMH runner hoặc build profile được cấu hình đúng. Không chạy method benchmark trực tiếp từ IDE rồi dùng thời gian của một lần gọi làm kết luận.
+Run benchmarks using the JMH runner or a properly configured build profile. Do not run a benchmark method directly from an IDE and treat a single invocation's timing as a conclusion.
 
-### Những lỗi microbenchmark thường gặp
+### Common Microbenchmark Pitfalls
 
-| Lỗi | Vì sao sai | Cách khắc phục |
+| Mistake | Why It Is Wrong | Fix |
 |---|---|---|
-| Dùng System.nanoTime() quanh một lời gọi | Chi phí timer, JIT và scheduler có thể lớn hơn tác vụ | Dùng JMH |
-| Kết quả không được sử dụng | JIT có thể loại bỏ phép tính | Trả kết quả hoặc dùng Blackhole |
-| Input là hằng số | JIT có thể constant-fold hoặc tối ưu theo dữ liệu cố định | Dùng state và @Param |
-| Chỉ chạy một fork | Kết quả phụ thuộc trạng thái JVM/process | Dùng nhiều fork |
-| Không warmup | Đo lẫn interpreter và JIT compilation | Thiết lập warmup riêng |
-| Đặt setup trong method benchmark | Đo cả tạo dữ liệu thay vì phần cần so sánh | Dùng @Setup hoặc benchmark setup riêng |
-| Chạy nhiều benchmark đồng thời | Các benchmark cạnh tranh CPU và memory | Chạy tuần tự, kiểm soát tải nền |
-| Chỉ báo cáo best score | Che giấu biến động và outlier | Xem toàn bộ iteration và phân bố |
+| Wrapping one call in `System.nanoTime()` | Timer, JIT, and scheduler costs can exceed the operation | Use JMH |
+| Result goes unused | JIT may eliminate the computation | Return the result or use `Blackhole` |
+| Constant inputs | JIT may constant-fold or specialize for fixed data | Use state and `@Param` |
+| Running only one fork | Results depend on one JVM/process layout | Use multiple forks |
+| Skipping warm-up | Mixes interpreter and JIT compilation | Configure separate warm-up |
+| Putting setup inside benchmark method | Measures data creation instead of target logic | Use `@Setup` or benchmark setup separately |
+| Running multiple benchmarks simultaneously | Benchmarks contend for CPU and memory | Run sequentially and control background load |
+| Reporting only the best score | Hides variance and outliers | Inspect all iterations and distribution |
 
-## 7. Đọc độ biến động và độ tin cậy
+## 7. Reading Variance and Reliability
 
-Một báo cáo benchmark nên có nhiều hơn một giá trị trung bình.
+A benchmark report should include more than a single average.
 
-Ví dụ:
+For example:
 
-| Lần chạy | Latency trung bình |
+| Run | Average Latency |
 |---|---:|
-| 1 | 10,2 ms |
-| 2 | 10,0 ms |
-| 3 | 10,1 ms |
-| 4 | 10,4 ms |
-| 5 | 9,9 ms |
+| 1 | 10.2 ms |
+| 2 | 10.0 ms |
+| 3 | 10.1 ms |
+| 4 | 10.4 ms |
+| 5 | 9.9 ms |
 
-Có thể báo cáo median, mean, standard deviation, min/max và confidence interval tùy công cụ. Median ít bị một outlier đơn lẻ chi phối hơn mean, nhưng không thay thế việc tìm nguyên nhân outlier.
+Report median, mean, standard deviation, min/max, and confidence intervals depending on the tool. Median is less skewed by a single outlier than mean, though it does not replace investigating why the outlier occurred.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng nhiều fork và iteration độc lập.
-- Xem phân bố của từng iteration, không chỉ giá trị gộp.
-- So sánh chênh lệch với độ biến động nền.
-- Nếu confidence interval của hai kết quả chồng lấn mạnh, chưa có bằng chứng rõ về khác biệt.
-- Không loại outlier chỉ vì nó làm kết quả xấu; chỉ loại khi có nguyên nhân bên ngoài được ghi nhận và quy tắc loại đã xác định trước.
-- Lặp lại phép đo vào thời điểm khác nếu môi trường có tải nền biến động.
-- Khi kiểm tra latency service, báo cáo p50/p95/p99 thay vì chỉ mean.
+- Use multiple independent forks and iterations.
+- Inspect the distribution across iterations, not just aggregate values.
+- Compare the difference against background variance.
+- If two confidence intervals overlap heavily, there is no strong evidence of a real difference.
+- Never discard an outlier merely because it makes results look bad; exclude only with a documented external cause and pre-defined exclusion rules.
+- Repeat measurements at another time if the environment has fluctuating background load.
+- When testing service latency, report p50/p95/p99 instead of only the mean.
 
-Ví dụ mức cải thiện throughput:
+Example throughput improvement formula:
 
 ~~~text
 Improvement (%) =
     ((Throughput_new - Throughput_base) / Throughput_base) * 100
 ~~~
 
-Ví dụ mức tăng latency:
+Example latency change formula:
 
 ~~~text
 LatencyChange (%) =
     ((Latency_new - Latency_base) / Latency_base) * 100
 ~~~
 
-Nếu throughput tăng 1% nhưng độ biến động tự nhiên là 3%, chưa thể kết luận cải thiện. Nếu p99 latency tăng dù mean giảm, thay đổi có thể làm trải nghiệm của nhóm request chậm hơn.
+If throughput rises 1% while natural variance is 3%, you cannot yet conclude an improvement. If p99 latency rises even as mean drops, the change may worsen the experience for slower requests.
 
-## 8. Observer effect: công cụ quan sát cũng tiêu thụ tài nguyên
+## 8. Observer Effect: Observation Tools Also Consume Resources
 
-Profiler, tracing agent, logging và diagnostic command đều chạy trong cùng môi trường với ứng dụng. Chúng có thể tiêu thụ CPU, memory, I/O, thêm event allocation hoặc tạo pause.
+Profilers, tracing agents, logging, and diagnostic commands run in the same environment as the application. They can consume CPU, memory, I/O, add allocations, or induce pauses.
 
-Chi phí có thể đến từ:
+Overhead can come from:
 
-- Lấy mẫu stack trace.
-- Thu thập event và ghi buffer.
-- Serialize event ra file.
-- Instrument bytecode khi method được gọi.
-- Thu thập allocation stack trace.
-- Tính heap statistics.
-- Tạo heap dump hoặc class histogram.
-- Ghi log ở mức debug/trace.
-- Gửi metric qua network hoặc export dữ liệu quá thường xuyên.
+- Sampling stack traces.
+- Collecting events and writing buffers.
+- Serializing events to files.
+- Bytecode instrumentation when methods are invoked.
+- Capturing allocation stack traces.
+- Computing heap statistics.
+- Generating heap dumps or class histograms.
+- Writing debug/trace-level logs.
+- Sending metrics over the network or exporting data too frequently.
 
-Một công cụ có thể hữu ích để tìm bottleneck nhưng làm thay đổi mức độ bottleneck. Ví dụ, method timing instrumentation có thể tăng chi phí của method ngắn được gọi hàng triệu lần. Nếu chỉ bật instrumentation ở một phiên bản benchmark, kết quả đó không thể so sánh trực tiếp với baseline không instrumentation.
+A tool can help locate a bottleneck while changing that bottleneck's severity. For instance, method timing instrumentation can inflate the cost of short methods called millions of times. If instrumentation is enabled on only one benchmark version, those results cannot be directly compared to an uninstrumented baseline.
 
-### Ước lượng overhead
+### Estimating Overhead
 
-Đo cùng workload trong hai cấu hình:
+Measure the same workload under two configurations:
 
-- Baseline: không bật công cụ quan sát bổ sung.
-- Observed: bật cấu hình quan sát cần đánh giá.
+- Baseline: no extra observation tools enabled.
+- Observed: observation configuration under evaluation enabled.
 
-Với elapsed time:
+For elapsed time:
 
 ~~~text
 Overhead (%) =
     ((T_observed - T_baseline) / T_baseline) * 100
 ~~~
 
-Với throughput:
+For throughput:
 
 ~~~text
 ThroughputLoss (%) =
     ((Q_baseline - Q_observed) / Q_baseline) * 100
 ~~~
 
-Ví dụ baseline xử lý 10.000 request/s, khi bật profiler còn 9.800 request/s:
+For example, baseline handles 10,000 requests/s and drops to 9,800 requests/s with the profiler enabled:
 
 ~~~text
 ThroughputLoss = ((10000 - 9800) / 10000) * 100 = 2%
 ~~~
-Đây là overhead quan sát được trong workload và môi trường đã thử. Không coi overhead là một hằng số có thể trừ khỏi mọi phép đo; chi phí công cụ phụ thuộc tần suất event, số thread, stack depth, I/O và hành vi ứng dụng.
+This is the observed overhead for the tested workload and environment. Do not treat overhead as a constant you can subtract from any measurement; tool cost depends on event frequency, thread count, stack depth, I/O, and application behavior.
 
-## 9. Chọn đúng JFR recording template
+## 9. Choosing the Right JFR Recording Template
 
-JDK 26 cung cấp các cấu hình JFR thường dùng trong thư mục JDK_HOME/lib/jfr:
+JDK 26 ships common JFR configurations in `JDK_HOME/lib/jfr`:
 
-| Template | Mục tiêu | Chi phí tương đối |
+| Template | Goal | Relative Cost |
 |---|---|---|
-| default.jfc | Continuous recording và giám sát dài hạn | Thấp |
-| profile.jfc | Điều tra bottleneck với nhiều event hơn | Cao hơn, nên dùng trong khoảng ngắn |
+| `default.jfc` | Continuous recording and long-term monitoring | Low |
+| `profile.jfc` | Bottleneck investigation with more events | Higher; best used for short intervals |
 
-Theo tài liệu Oracle JDK 26:
+According to Oracle JDK 26 documentation:
 
-- Continuous recording với cấu hình mặc định thường không tạo ra ảnh hưởng hiệu năng đo được.
-- Time-fixed profiling recording dùng cấu hình mặc định có overhead dưới 2% với phần lớn ứng dụng.
-- Các con số trên không phải cam kết cho mọi workload; hãy đo lại trên ứng dụng thực tế.
-- Heap Statistics bị tắt mặc định vì có thể gây overhead đáng kể.
+- Continuous recordings with default settings typically produce no measurable performance impact.
+- Time-fixed profiling recordings using default settings have under 2% overhead for most applications.
+- These figures are not guarantees for every workload; re-measure on your actual application.
+- Heap Statistics is disabled by default because it can incur significant overhead.
 
-Heap Statistics kích hoạt một old garbage collection ở đầu và cuối lần recording. Hai GC bổ sung này có thể tạo pause không thuộc hành vi tự nhiên của workload. Nếu đang đo latency hoặc GC pause, không bật Heap Statistics trừ khi mục tiêu là điều tra live set/memory leak và đã chấp nhận tác động.
+Heap Statistics triggers an old garbage collection at the start and end of the recording. Those two extra GCs can create pauses not belonging to the workload's natural behavior. When measuring latency or GC pauses, do not enable Heap Statistics unless investigating live set/memory leaks and accepting that impact.
 
-Continuous recording với default template không thu thập heap statistics hoặc allocation profiling đầy đủ. Khi cần dữ liệu đó, hãy dùng một recording profiling ngắn và phân biệt rõ kết quả với baseline.
+Continuous recordings with the `default` template do not collect heap statistics or full allocation profiling. When that data is needed, take a short profiling recording and clearly distinguish those runs from baseline runs.
 
-## 10. Bắt đầu, kiểm tra và đọc JFR bằng jcmd
+## 10. Starting, Checking, and Reading JFR with jcmd
 
-Có thể bắt đầu recording khi JVM đang chạy:
+You can start a recording on a running JVM:
 
 ~~~bash
 jcmd -l
@@ -326,13 +326,13 @@ jcmd <pid> JFR.check
 jcmd <pid> JFR.dump name=continuous filename=continuous.jfr
 ~~~
 
-Với một profiling recording ngắn:
+For a short profiling recording:
 
 ~~~bash
 jcmd <pid> JFR.start name=profile settings=profile duration=60s filename=profile.jfr
 ~~~
 
-Sau khi có file:
+Once you have the file:
 
 ~~~bash
 jfr summary profile.jfr
@@ -340,115 +340,115 @@ jfr print --categories GC profile.jfr
 jfr print --events jdk.CPULoad,jdk.ThreadCPULoad profile.jfr
 ~~~
 
-JFR recording chứa event có timestamp. Dùng JDK Mission Control (JMC) để xem Code, Memory, GC, Threads và I/O; dùng lệnh jfr để lọc hoặc xuất event phục vụ phân tích tự động.
+JFR recordings contain timestamped events. Use JDK Mission Control (JMC) to view Code, Memory, GC, Threads, and I/O; use the `jfr` command to filter or export events for automated analysis.
 
-JMC không nằm trong bộ cài JDK thông thường, cần cài riêng. JFR là framework tích hợp trong JDK và có thể điều khiển bằng jcmd hoặc API.
+JMC is not part of a standard JDK installation and must be installed separately. JFR is built into the JDK and can be controlled via `jcmd` or APIs.
 
-### Không nhầm vắng event với không có bottleneck
+### Do Not Mistake Missing Events for No Bottleneck
 
-Nhiều Java Application duration events có threshold mặc định 20 ms. Nếu một thao tác lock hoặc I/O chỉ kéo dài 1 ms, event có thể không được ghi. Việc không thấy event trong recording không chứng minh rằng ứng dụng không có chờ đợi ngắn.
+Many Java Application duration events have a default 20 ms threshold. If a lock or I/O operation lasts only 1 ms, no event may be recorded. Seeing no events in a recording does not prove the application has no short waits.
 
-Có thể hạ threshold cho event cần kiểm tra, nhưng số event sẽ tăng và chi phí recording có thể tăng. Chỉ hạ threshold cho một nhóm event và trong khoảng thời gian đủ ngắn để trả lời câu hỏi cụ thể.
+You can lower thresholds for events under investigation, though event volume and recording cost may increase. Lower thresholds only for a targeted group of events over a duration short enough to answer a specific question.
 
-## 11. JFR sampling là dữ liệu thống kê, không phải trace từng lệnh
+## 11. JFR Sampling Is Statistical Data, Not Per-Instruction Tracing
 
-Method sampling định kỳ quan sát stack của thread đang chạy code. Method có nhiều sample thường là nơi tiêu thụ nhiều CPU hơn, nhưng sample count không phải số lần gọi chính xác hoặc thời gian chạy chính xác của method.
+Method sampling periodically observes the stack of threads executing code. Methods with many samples typically consume more CPU, yet sample counts are neither exact invocation counts nor exact method execution times.
 
-Cần hiểu các giới hạn:
+Understand the limitations:
 
-- Thread đang chờ I/O, ngủ hoặc chờ lock thường không xuất hiện trong execution samples vì chúng không chạy code.
-- Sample count thấp làm ước lượng kém ổn định.
-- Sampling interval và cách lấy stack ảnh hưởng khả năng nhìn thấy method ngắn.
-- Một method có thể bị bỏ qua giữa hai lần lấy mẫu.
-- Kết quả thể hiện xu hướng CPU, không tự cung cấp latency end-to-end.
+- Threads waiting on I/O, sleeping, or waiting on locks generally do not appear in execution samples because they are not running code.
+- Low sample counts make estimates unstable.
+- Sampling intervals and stack walking affect visibility into short methods.
+- A method can be missed between two sampling ticks.
+- Results show CPU trends, not end-to-end latency directly.
 
-Để điều tra thread stall, xem các duration events như socket/file I/O, monitor wait, thread park hoặc sleep. Để điều tra CPU-bound code, xem execution samples, CPU load và thread CPU load. Không dùng một biểu đồ hot methods để kết luận toàn bộ request latency.
+To investigate thread stalls, check duration events such as socket/file I/O, monitor waits, thread parks, or sleeps. To investigate CPU-bound code, check execution samples, CPU load, and thread CPU load. Do not use one hot-methods chart to explain overall request latency.
 
-## 12. Những cải tiến JFR có trong JDK 26
+## 12. JFR Improvements Available in JDK 26
 
-JDK 26 bao gồm các cải tiến JFR được đưa vào từ những JDK gần đây. Cần phân biệt phiên bản xuất hiện đầu tiên và trạng thái hiện tại:
+JDK 26 includes JFR improvements introduced in recent JDK releases. Distinguish the release where a feature first appeared from its current status:
 
-| Cải tiến | Phiên bản đầu tiên | Ý nghĩa và trạng thái trong JDK 26 |
+| Improvement | First Release | Meaning and Status in JDK 26 |
 |---|---:|---|
-| JEP 509 – JFR CPU-Time Profiling | JDK 25 | Thu thập CPU-time profiling chính xác hơn trên Linux; vẫn là experimental |
-| JEP 518 – JFR Cooperative Sampling | JDK 25 | Cải thiện độ ổn định khi lấy stack, chỉ walk stack tại safepoint và giảm safepoint bias |
-| JEP 520 – JFR Method Timing & Tracing | JDK 25 | Dùng bytecode instrumentation để đo thời gian và trace method invocation |
-| JFR default/profile templates | Có từ các JDK trước | Tiếp tục là cách cấu hình recording tiêu chuẩn trong JDK 26 |
+| JEP 509 – JFR CPU-Time Profiling | JDK 25 | More accurate CPU-time profiling on Linux; remains experimental |
+| JEP 518 – JFR Cooperative Sampling | JDK 25 | Improves stack sampling stability, walks stacks only at safepoints, and reduces safepoint bias |
+| JEP 520 – JFR Method Timing & Tracing | JDK 25 | Uses bytecode instrumentation to time and trace method invocations |
+| JFR default/profile templates | Earlier JDKs | Remains the standard way to configure recordings in JDK 26 |
 
-JEP 509 là experimental feature, không phải Java preview feature. Chỉ dùng để thử nghiệm trên nền tảng Linux được hỗ trợ; không coi kết quả là metric portable giữa mọi OS hoặc mọi JVM vendor.
+JEP 509 is an experimental feature, not a Java preview feature. Use it only for testing on supported Linux platforms; do not treat its output as a portable metric across all OSes or JVM vendors.
 
-JEP 518 cải thiện cơ chế sampling của JFR. Nó không biến sampling thành trace toàn bộ lệnh và không loại bỏ sai số thống kê.
+JEP 518 improves JFR's sampling mechanism. It does not turn sampling into full instruction tracing and does not eliminate statistical error.
 
-JEP 520 bổ sung method timing và tracing thông qua bytecode instrumentation. Tính năng này hữu ích khi cần thời gian invocation cụ thể hoặc call trace của một nhóm method, nhưng có thể tạo chi phí cao nếu instrument quá rộng.
+JEP 520 adds method timing and tracing via bytecode instrumentation. This is useful when specific invocation timings or call traces for a group of methods are needed, though it can create high overhead if instrumented too broadly.
 
-Các cải tiến JFR này không yêu cầu bật --enable-preview. Khi dùng tính năng experimental, cần đọc tài liệu JDK mục tiêu và xác nhận trạng thái trên đúng vendor/build.
+These JFR improvements do not require `--enable-preview`. When using experimental features, read the target JDK documentation and confirm status on the exact vendor/build.
 
-## 13. Dùng Method Timing và Method Trace có chọn lọc
+## 13. Using Method Timing and Method Trace Selectively
 
-JFR Method Timing và Method Trace cho phép theo dõi invocation của method thông qua bytecode instrumentation. JDK 26 hỗ trợ event jdk.MethodTiming và jdk.MethodTrace; có thể lọc theo class, method hoặc annotation.
+JFR Method Timing and Method Trace enable tracking method invocations via bytecode instrumentation. JDK 26 supports `jdk.MethodTiming` and `jdk.MethodTrace` events; you can filter by class, method, or annotation.
 
-Ví dụ tạo cấu hình chỉ theo dõi một method:
+Example creating a configuration tracking only one method:
 
 ~~~bash
 jfr configure --input profile.jfc --output methods.jfc jdk.MethodTiming#enabled=true jdk.MethodTiming#filter=com.example.OrderService::calculate
 ~~~
 
-Sau đó chạy recording ngắn:
+Then run a short recording:
 
 ~~~bash
 jcmd <pid> JFR.start name=method-timing settings=methods.jfc duration=30s filename=method-timing.jfr
 jfr print --events jdk.MethodTiming method-timing.jfr
 ~~~
 
-Cú pháp filter hỗ trợ class, class-method, method name hoặc annotation. Có thể lọc nhiều target bằng dấu chấm phẩy.
+Filter syntax supports classes, class-methods, method names, or annotations. Multiple targets can be separated by semicolons.
 
-Không bật method timing cho toàn bộ package lớn trong production nếu chưa đánh giá overhead. Hãy bắt đầu từ một method nghi ngờ, một nhóm endpoint hoặc annotation cụ thể; tăng phạm vi khi dữ liệu chưa đủ.
+Do not enable method timing for entire large packages in production before evaluating overhead. Start with a suspected method, endpoint group, or specific annotation; widen scope only if data is insufficient.
 
-Method Timing/Trace trả lời câu hỏi khác với sampling:
+Method Timing/Trace answers different questions than sampling:
 
-- Sampling: method nào chiếm tỷ trọng CPU lớn trong các sample?
-- Method Timing: invocation được instrument mất bao lâu?
-- Method Trace: method nào được gọi và theo chuỗi nào trong phạm vi instrumentation?
+- Sampling: which methods take the largest share of CPU across samples?
+- Method Timing: how long do instrumented invocations take?
+- Method Trace: which methods are called and in what sequence within the instrumented scope?
 
-Một method có thời gian mỗi lần gọi nhỏ nhưng được gọi rất nhiều lần có thể tạo overhead instrumentation đáng kể. Hãy kiểm tra chi phí profiler bằng phép đo A/B trước khi dùng kết quả để so sánh hiệu năng.
+A method with tiny per-call duration that is invoked millions of times can create substantial instrumentation overhead. Measure profiler cost with an A/B test before using results for performance comparisons.
 
-## 14. JFR CPU-Time Profiling và giới hạn experimental
+## 14. JFR CPU-Time Profiling and Experimental Limits
 
-JEP 509 cải thiện khả năng thu thập CPU-time profiling trên Linux. Oracle JDK 26 ghi rõ tính năng này vẫn experimental.
+JEP 509 improves CPU-time profiling collection on Linux. Oracle JDK 26 explicitly marks this feature as experimental.
 
-Điều cần nhớ:
+Points to remember:
 
-- Chỉ áp dụng trên nền tảng được hỗ trợ, không suy rộng sang Windows hoặc macOS.
-- Experimental feature có thể thay đổi giữa các release.
-- Không dùng dữ liệu experimental làm hợp đồng API hoặc SLA portable.
-- So sánh kết quả với CPU metrics của hệ điều hành và các JFR event khác.
-- Ghi lại JDK build, kernel, CPU và cấu hình profiler trong báo cáo.
+- Applies only on supported platforms; do not generalize to Windows or macOS.
+- Experimental features may change between releases.
+- Do not treat experimental data as a portable API contract or SLA.
+- Cross-check results with OS CPU metrics and other JFR events.
+- Record JDK build, kernel, CPU, and profiler configuration in reports.
 
-CPU-time profiling khác wall-clock profiling. Một thread có thể mất nhiều thời gian wall-clock do chờ I/O nhưng chỉ dùng ít CPU. Khi tìm bottleneck, phải xác định đang tối ưu thời gian CPU hay thời gian người dùng chờ.
+CPU-time profiling differs from wall-clock profiling. A thread may take substantial wall-clock time waiting on I/O while consuming little CPU. When finding bottlenecks, clarify whether you are optimizing CPU time or user wait time.
 
-## 15. Những diagnostic command có thể làm lệch phép đo
+## 15. Diagnostic Commands That Can Skew Measurements
 
-jcmd công bố mức impact của nhiều lệnh. Không phải lệnh nào cũng phù hợp để chạy liên tục trong khi benchmark latency.
+`jcmd` documents the impact level of many commands. Not every command is safe to run repeatedly during latency benchmarks.
 
-| Lệnh | Mức impact được tài liệu JDK 26 mô tả | Lưu ý |
+| Command | Impact Level Described in JDK 26 Docs | Notes |
 |---|---|---|
-| JFR.start | Low | Chọn template và event phù hợp |
-| JFR.dump | Low | Ghi file có thể tạo I/O |
-| JFR.check | Low | Kiểm tra trạng thái recording |
-| Thread.print | Medium | Phụ thuộc số thread |
-| GC.heap_info | Medium | Đọc thông tin heap |
-| GC.class_histogram | High | Phụ thuộc kích thước và nội dung heap |
-| GC.heap_dump | High | Có thể yêu cầu full GC nếu không dùng tùy chọn phù hợp |
-| path-to-gc-roots khi dump JFR | Có thể tốn thời gian và gây pause ngắn | Chỉ bật khi điều tra memory leak |
-| Compiler.memory | Medium | Pause phụ thuộc số compiled methods |
+| `JFR.start` | Low | Choose appropriate template and events |
+| `JFR.dump` | Low | Writing files can create I/O |
+| `JFR.check` | Low | Checks recording status |
+| `Thread.print` | Medium | Depends on thread count |
+| `GC.heap_info` | Medium | Reads heap information |
+| `GC.class_histogram` | High | Depends on heap size and contents |
+| `GC.heap_dump` | High | Can require a full GC unless appropriate options are used |
+| `path-to-gc-roots` on JFR dump | Can be time-consuming and cause brief pauses | Enable only when investigating memory leaks |
+| `Compiler.memory` | Medium | Pause depends on compiled method count |
 
-Nếu đang đo p99 latency, tránh gọi heap dump, class histogram hoặc path-to-GC-roots trong cửa sổ đo trừ khi chính thao tác đó là mục tiêu điều tra. Thu thập heap dump có thể làm thay đổi đáng kể hành vi runtime.
+When measuring p99 latency, avoid invoking heap dumps, class histograms, or `path-to-gc-roots` during the measurement window unless that operation itself is under investigation. Capturing a heap dump can significantly alter runtime behavior.
 
-Tài liệu JDK 26 khuyến nghị dùng jcmd thay cho các tiện ích cũ jstack, jinfo và jmap trong nhiều tình huống chẩn đoán. Đây là hướng ưu tiên cho diagnostic command, không có nghĩa mọi tiện ích cũ biến mất hoặc không còn dùng được trong mọi môi trường.
+JDK 26 documentation recommends `jcmd` over legacy utilities like `jstack`, `jinfo`, and `jmap` in many diagnostic scenarios. This is a preferred direction for diagnostic commands, not a statement that all legacy utilities have disappeared or stopped working everywhere.
 
-## 16. Ghi event JFR tùy chỉnh mà không tạo chi phí không cần thiết
+## 16. Recording Custom JFR Events Without Unnecessary Cost
 
-Ứng dụng có thể định nghĩa custom JFR event để đo một giai đoạn nghiệp vụ:
+Applications can define custom JFR events to measure a business phase:
 
 ~~~java
 import jdk.jfr.Event;
@@ -466,7 +466,7 @@ class OrderCalculationEvent extends Event {
 }
 ~~~
 
-Dùng event trong code:
+Using the event in code:
 
 ~~~java
 OrderCalculationEvent event = new OrderCalculationEvent();
@@ -487,99 +487,99 @@ if (event.isEnabled()) {
 }
 ~~~
 
-isEnabled() tránh tạo và điền payload khi không có recording quan tâm đến event. shouldCommit() kiểm tra event có thực sự được ghi theo setting và threshold hay không; nếu false, có thể tránh phần thu thập payload tốn kém.
+`isEnabled()` avoids creating and populating payloads when no active recording cares about the event. `shouldCommit()` checks whether the event will actually be recorded per active recording settings and thresholds; if false, expensive payload collection can be skipped.
 
-Custom event nên chứa metadata có ích như operation name, size hoặc result category. Không ghi password, token, PII, payload nhạy cảm hoặc dữ liệu có thể làm lộ thông tin khách hàng vào recording.
+Custom events should include useful metadata such as operation name, size, or result category. Never record passwords, tokens, PII, sensitive payloads, or customer-identifying data in recordings.
 
-Không phát event cho mọi vòng lặp nhỏ nếu tần suất quá cao. Có thể gom thống kê theo batch, lấy mẫu ở tầng ứng dụng hoặc tăng threshold để giảm chi phí.
+Do not emit events inside tight loops if frequency is excessive. Aggregate statistics in batches, sample at the application layer, or raise thresholds to lower cost.
 
-## 17. Đo chi phí của chính công cụ quan sát
+## 17. Measuring the Cost of Observation Tools Themselves
 
-Trước khi dùng profiler làm bằng chứng, hãy chạy một phép đo overhead riêng:
+Before using profiler output as evidence, run a dedicated overhead measurement:
 
-1. Chọn workload và dataset cố định.
-2. Chạy baseline không có profiler bổ sung.
-3. Chạy cùng workload với JFR default.
-4. Chạy cùng workload với JFR profile.
-5. Nếu cần method tracing, chạy một lần riêng với filter hẹp.
-6. So sánh throughput, p50/p95/p99, CPU, allocation, GC pause và recording size.
-7. Lặp lại đủ số lần để xác định độ biến động.
-8. Ghi rõ cấu hình nào được dùng khi thu thập dữ liệu điều tra.
+1. Select a fixed workload and dataset.
+2. Run a baseline without extra profilers.
+3. Run the same workload with JFR `default`.
+4. Run the same workload with JFR `profile`.
+5. If method tracing is needed, run a separate pass with a narrow filter.
+6. Compare throughput, p50/p95/p99, CPU, allocation, GC pauses, and recording size.
+7. Repeat enough times to determine variance.
+8. Record which configuration was used when collecting investigative data.
 
-Không bật đồng thời JFR profile, heap statistics, method tracing toàn package, debug logging và heap histogram rồi kết luận ứng dụng chậm vì một nguyên nhân cụ thể. Khi nhiều công cụ cùng hoạt động, chi phí của chúng có thể cộng hưởng và khó tách riêng.
+Do not simultaneously enable JFR `profile`, heap statistics, package-wide method tracing, debug logging, and heap histograms and then conclude the app is slow for a single specific reason. When multiple tools run together, their costs compound and become hard to separate.
 
-## 18. Quy trình chẩn đoán từ nhẹ đến sâu
+## 18. Escalating Diagnostics from Light to Deep
 
-Có thể đi theo quy trình tăng dần mức quan sát:
+Follow a progression of increasing observation depth:
 
 ~~~text
-1. Xác nhận triệu chứng bằng application metrics
+1. Confirm symptoms with application metrics
                 |
                 v
-2. Kiểm tra CPU, memory, GC và container metrics
+2. Check CPU, memory, GC, and container metrics
                 |
                 v
-3. Thu thập JFR default/continuous recording
+3. Collect a JFR default/continuous recording
                 |
                 v
-4. Phân loại bottleneck: CPU, I/O, lock, GC, allocation
+4. Classify bottleneck: CPU, I/O, locks, GC, allocation
                 |
                 v
-5. Dùng JFR profile ngắn với event phù hợp
+5. Take a short JFR profile with targeted events
                 |
                 v
-6. Chỉ instrument method nghi ngờ bằng MethodTiming/Trace
+6. Instrument only suspected methods with MethodTiming/Trace
                 |
                 v
-7. Chạy benchmark JMH hoặc load test có kiểm soát
+7. Run controlled JMH benchmarks or load tests
                 |
                 v
-8. Đo overhead công cụ và xác nhận lại trên baseline
+8. Measure tool overhead and re-verify against baseline
 ~~~
 
-Bắt đầu bằng metric của ứng dụng để biết người dùng đang gặp vấn đề gì. Sau đó dùng JFR để tìm vùng nghi ngờ. Khi đã có giả thuyết cụ thể, mới bật event sâu hoặc method instrumentation.
+Start with application metrics to learn what users are experiencing. Then use JFR to narrow down suspect areas. Only once a concrete hypothesis exists should you enable deep events or method instrumentation.
 
-Nếu JFR cho thấy thread chờ socket nhiều, tối ưu CPU loop có thể không giúp. Nếu CPU cao và execution samples tập trung vào một method, mới nên benchmark method đó bằng JMH hoặc dùng Method Timing để kiểm tra invocation.
+If JFR shows threads waiting heavily on sockets, optimizing a CPU loop may not help. Only if CPU is high and execution samples cluster in a method should you benchmark that method with JMH or use Method Timing to inspect invocations.
 
-## 19. Checklist trước khi kết luận một tối ưu hóa có hiệu quả
+## 19. Checklist Before Concluding an Optimization Worked
 
-- [ ] Xác định rõ metric cần cải thiện: latency, throughput, CPU, allocation hay GC.
-- [ ] Baseline và candidate dùng cùng artifact, data, JDK settings và tài nguyên.
-- [ ] Workload và load generator không phải bottleneck.
-- [ ] Có warmup phù hợp với mục tiêu startup hoặc steady state.
-- [ ] Chạy nhiều fork/iteration độc lập.
-- [ ] Báo cáo mean/median, độ biến động và percentile cần thiết.
-- [ ] Không loại outlier nếu chưa xác định nguyên nhân.
-- [ ] Không dùng một lần chạy hoặc best score làm kết luận.
-- [ ] Ghi lại JFR template và event settings.
-- [ ] Đo overhead của JFR/profiler so với baseline.
-- [ ] Tránh Heap Statistics khi đo latency/GC pause.
-- [ ] Dùng Method Timing/Trace với filter hẹp.
-- [ ] Không coi sample count là thời gian CPU chính xác.
-- [ ] Phân biệt experimental JFR CPU-Time Profiling với tính năng ổn định.
-- [ ] Không chạy heap dump hoặc class histogram trong cửa sổ benchmark latency.
-- [ ] Xác nhận kết quả trên môi trường production-like.
+- [ ] Clearly defined the target metric to improve: latency, throughput, CPU, allocation, or GC.
+- [ ] Baseline and candidate use identical artifacts, data, JDK settings, and resources.
+- [ ] Workload and load generator are not bottlenecks.
+- [ ] Appropriate warm-up applied for startup or steady-state goals.
+- [ ] Ran multiple independent forks/iterations.
+- [ ] Reported mean/median, variance, and required percentiles.
+- [ ] Did not discard outliers without identifying root causes.
+- [ ] Did not base conclusions on a single run or best score.
+- [ ] Recorded JFR template and event settings.
+- [ ] Measured JFR/profiler overhead against baseline.
+- [ ] Avoided Heap Statistics when measuring latency/GC pauses.
+- [ ] Used Method Timing/Trace with narrow filters.
+- [ ] Did not treat sample counts as exact CPU time.
+- [ ] Distinguished experimental JFR CPU-Time Profiling from stable features.
+- [ ] Did not run heap dumps or class histograms during latency benchmark windows.
+- [ ] Verified results in a production-like environment.
 
-## 20. Trạng thái công cụ và tính năng trong JDK 26
+## 20. Tool and Feature Status in JDK 26
 
-| Thành phần | Trạng thái | Cách dùng |
+| Component | Status | Usage |
 |---|---|---|
-| JFR framework và JFR API | Có sẵn trong JDK | Thu thập event, điều khiển recording |
-| default.jfc / profile.jfc | Cấu hình JFR đi kèm JDK | Chọn theo mức chi tiết và chi phí |
-| jcmd / jfr | Công cụ JDK | Điều khiển và phân tích recording |
-| JEP 509 CPU-Time Profiling | Experimental, Linux | Chỉ dùng khi xác nhận môi trường hỗ trợ |
-| JEP 518 Cooperative Sampling | Có từ JDK 25, tiếp tục trong JDK 26 | Cải thiện độ ổn định và giảm safepoint bias |
-| JEP 520 Method Timing & Tracing | Có từ JDK 25, tiếp tục trong JDK 26 | Instrument method có chọn lọc |
-| JDK Mission Control | Công cụ riêng, không nằm trong bộ cài JDK thông thường | Phân tích recording trực quan |
-| JMH | Dự án benchmark độc lập | Microbenchmark có warmup, measurement và fork |
+| JFR framework and JFR API | Included in JDK | Collect events, control recordings |
+| `default.jfc` / `profile.jfc` | JFR configs bundled with JDK | Choose by detail and cost |
+| `jcmd` / `jfr` | JDK tools | Control and analyze recordings |
+| JEP 509 CPU-Time Profiling | Experimental, Linux | Use only when supported environment is verified |
+| JEP 518 Cooperative Sampling | Since JDK 25, continues in JDK 26 | Improves stability and reduces safepoint bias |
+| JEP 520 Method Timing & Tracing | Since JDK 25, continues in JDK 26 | Selective method instrumentation |
+| JDK Mission Control | Separate tool, not in standard JDK installer | Visual recording analysis |
+| JMH | Standalone benchmark project | Microbenchmarks with warm-up, measurement, and forks |
 
-Các JEP 518 và 520 không phải tính năng mới được giới thiệu lần đầu trong JDK 26; chúng đã xuất hiện từ JDK 25 và tiếp tục được sử dụng trong JDK 26. JEP 509 vẫn là experimental trong tài liệu JDK 26. Không cần --enable-preview để dùng JFR thông thường hoặc Method Timing/Tracing; experimental CPU-Time Profiling có trạng thái riêng và không nên được mô tả là preview API.
+JEPs 518 and 520 are not brand-new features first introduced in JDK 26; they arrived in JDK 25 and continue in use in JDK 26. JEP 509 remains experimental in JDK 26 documentation. No `--enable-preview` is required for standard JFR or Method Timing/Tracing; experimental CPU-Time Profiling has its own status and should not be described as a preview API.
 
-## Kết luận
+## Conclusion
 
-Một kết quả hiệu năng đáng tin cậy cần kiểm soát sai số hệ thống, ước lượng biến động ngẫu nhiên và đo chi phí của chính công cụ quan sát. Dùng JMH cho microbenchmark, tách startup khỏi steady state, chạy nhiều fork và báo cáo phân bố thay vì chỉ một con số. JFR là lựa chọn phù hợp để quan sát runtime với chi phí thấp, nhưng default.jfc và profile.jfc có mức overhead khác nhau; Heap Statistics, heap dump, class histogram và method instrumentation có thể làm thay đổi đáng kể phép đo. Trong JDK 26, JFR tiếp tục có cooperative sampling và method timing/tracing từ JDK 25, còn CPU-Time Profiling theo JEP 509 vẫn experimental trên Linux. Hãy đi từ quan sát nhẹ đến sâu, đo overhead từng công cụ và chỉ kết luận khi chênh lệch lớn hơn mức biến động của phép đo.
+Reliable performance results require controlling systematic error, estimating random variation, and measuring the cost of observation tools themselves. Use JMH for microbenchmarks, separate startup from steady state, run multiple forks, and report distributions instead of single numbers. JFR is well suited for low-cost runtime observation, yet `default.jfc` and `profile.jfc` differ in overhead; Heap Statistics, heap dumps, class histograms, and method instrumentation can substantially shift measurements. In JDK 26, JFR continues offering cooperative sampling and method timing/tracing from JDK 25, while JEP 509 CPU-Time Profiling remains experimental on Linux. Escalate from light to deep observation, measure each tool's overhead, and draw conclusions only when differences exceed measurement variance.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 26 – Diagnostic Tools](https://docs.oracle.com/en/java/javase/26/troubleshoot/diagnostic-tools.html)
 - [Oracle JDK 26 – Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html)

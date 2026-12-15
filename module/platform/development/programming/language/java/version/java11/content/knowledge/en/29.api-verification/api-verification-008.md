@@ -1,150 +1,150 @@
-# Kiểm chứng API: Kiểm tra lỗi startup, linkage và nạp tài nguyên trong Java 11+
+# API Verification: Checking Startup, Linkage, and Resource Loading Errors in Java 11+
 
-## 1. Vì sao chương trình biên dịch thành công nhưng không chạy được?
+## 1. Why can a successfully compiled program fail to run?
 
-Một dịch vụ Java có thể **biên dịch và pass unit test** nhưng thất bại ở môi trường triển khai với thông báo như:
+A Java service can **compile and pass unit tests** yet fail in deployment with messages such as:
 
-- `Could not find or load main class` ngay khi chạy lệnh `java`.
-- `NoClassDefFoundError` do thiếu class/dependency khi runtime cần dùng nó.
-- `NoSuchMethodError` hoặc `NoSuchFieldError` do class được nạp có **API binary khác** so với class mà ứng dụng đã biên dịch.
-- `ExceptionInInitializerError` khi khởi tạo static state thất bại.
-- `IllegalStateException: missing ...` khi code bắt buộc đọc một resource mà JAR không đóng gói.
-- `ServiceConfigurationError` vì file `META-INF/services/...` không có, sai nội dung hoặc lớp provider không hợp lệ.
-- `FindException`/`ResolutionException` khi dùng module path và module graph không hợp lệ.
+- `Could not find or load main class` immediately upon invoking `java`.
+- `NoClassDefFoundError` due to a missing class/dependency when runtime needs it.
+- `NoSuchMethodError` or `NoSuchFieldError` because the loaded class has a **different binary API** from what the application compiled against.
+- `ExceptionInInitializerError` when static state initialization fails.
+- `IllegalStateException: missing ...` when code requires a resource that the JAR failed to package.
+- `ServiceConfigurationError` because `META-INF/services/...` is missing, malformed, or the provider class is invalid.
+- `FindException`/`ResolutionException` when using module path with an invalid module graph.
 
-**Các lỗi này không cùng nguyên nhân.** Từ góc nhìn **kiểm chứng API**, phải phân biệt ít nhất ba câu hỏi:
+**These errors do not share a single cause.** From an **API verification** perspective, at least three questions must be separated:
 
-1. **Startup:** Launcher tìm đúng entry point và dựng được môi trường chạy chưa?
-2. **Linkage/binary compatibility:** JVM có tải, xác minh, phân giải và gọi được **class, method, field thật** trong artifact cuối không?
-3. **Resource/service loading:** File cấu hình, template, service-provider descriptor, module resource có thật và **được tìm thấy bởi loader/module phù hợp** không?
+1. **Startup:** Did the launcher locate the entry point and build the runtime environment?
+2. **Linkage/binary compatibility:** Can the JVM load, verify, resolve, and invoke the **actual class, method, and field** inside the final artifact?
+3. **Resource/service loading:** Do config files, templates, service-provider descriptors, and module resources exist and **get found by the proper loader/module**?
 
-Bài dùng cơ chế **Java 11+ còn được hỗ trợ hiện nay**. Ví dụ được biên dịch với `javac --release 11` và chạy thử bằng OpenJDK 21; không dựa vào endorsed/ext directories, boot-classpath hacks, cơ chế tải lớp lỗi thời hay cờ JVM đã bị loại bỏ.
+This lesson uses **currently supported Java 11+ mechanisms**. Examples were compiled with `javac --release 11` and tested on OpenJDK 21; they do not rely on endorsed/ext directories, boot-classpath hacks, obsolete class-loading mechanisms, or removed JVM flags.
 
-### Một nguyên tắc cần nhớ
+### A principle to remember
 
-**“Compile PASS” không bằng “Runtime PASS”.** Compiler chỉ thấy các dependency/class files được cung cấp lúc compile. Lúc runtime, classpath/module path, JAR content, phiên bản dependency, loader identity, quyền truy cập tài nguyên và môi trường có thể khác. Đôi khi JVM chỉ phân giải một method khi code path thật sự được thực thi; vì vậy **ứng dụng có thể in startup banner rồi mới lỗi**.
+**"Compile PASS" does not equal "Runtime PASS".** The compiler sees only the dependencies/class files provided at compile time. At runtime, classpath/module path, JAR contents, dependency versions, loader identities, resource access permissions, and the environment may differ. Sometimes the JVM only resolves a method when that code path actually executes; thus **an application can print its startup banner and fail later**.
 
-## 2. Hình dung các giai đoạn có thể phát sinh lỗi
+## 2. Visualizing the stages where errors can occur
 
-Một cách nhìn phù hợp với Java Virtual Machine Specification (JVMS):
+A view aligned with the Java Virtual Machine Specification (JVMS):
 
 ~~~text
-Lệnh launch (java / -jar / -m)
+Launch command (java / -jar / -m)
        |
        v
-Chọn main class và xây dựng classpath/module graph
+Select main class and build classpath/module graph
        |
-       +--> Lỗi launcher: main class/JAR/module không tồn tại
-       |
-       v
-Loading: tìm bytes class theo binary name và defining ClassLoader
-       |
-       +--> ClassNotFoundException hoặc NoClassDefFoundError tùy ngữ cảnh
+       +--> Launcher error: main class/JAR/module does not exist
        |
        v
-Linking: verify, prepare, resolve các tham chiếu khi cần
+Loading: find class bytes by binary name and defining ClassLoader
+       |
+       +--> ClassNotFoundException or NoClassDefFoundError depending on context
+       |
+       v
+Linking: verify, prepare, resolve references as needed
        |
        +--> VerifyError, NoSuchMethodError, IllegalAccessError,
        |    IncompatibleClassChangeError, NoSuchFieldError, ...
        |
        v
-Initialization: chạy static initializer / static field initialization
+Initialization: run static initializer / static field initialization
        |
-       +--> ExceptionInInitializerError; lần dùng tiếp có thể
-       |    gặp NoClassDefFoundError: Could not initialize class ...
+       +--> ExceptionInInitializerError; subsequent uses may hit
+       |    NoClassDefFoundError: Could not initialize class ...
        |
        v
-main(...) / chương trình / reflection / ServiceLoader
+main(...) / program / reflection / ServiceLoader
        |
        +--> Missing resources, ServiceConfigurationError,
-       |    lỗi runtime config hoặc linkage phát sinh muộn
+       |    runtime config errors, or late linkage failures
 ~~~
 
-**Sơ đồ mang tính hướng dẫn**, không khẳng định JVM bắt buộc eager-resolve mọi reference theo một lịch cố định. Thời điểm class được load, reference được resolve hoặc verifier chạy phụ thuộc hành vi hợp lệ của JVM. Vì vậy test **chỉ khởi động main** chưa đủ để bảo đảm mọi API path sẽ hoạt động.
+**The diagram is illustrative** and does not claim the JVM must eagerly resolve every reference on a fixed schedule. Exactly when a class is loaded, a reference is resolved, or the verifier runs depends on permitted JVM behavior. Therefore, testing **only main startup** is insufficient to guarantee every API path works.
 
-### Phân biệt “chưa tìm được class” và “class đã từng khởi tạo thất bại”
+### Distinguishing "class not found" from "class previously failed initialization"
 
-`NoClassDefFoundError` thường liên quan tới thiếu class lúc runtime, nhưng cũng có thể xuất hiện vì **class đã bị đánh dấu khởi tạo lỗi** trước đó. Đọc cả **message, cause chain và lỗi đầu tiên trong logs**, đừng dựa vào tên error duy nhất.
+`NoClassDefFoundError` often relates to a class missing at runtime, yet can also appear because **the class was previously marked as failed initialization**. Read both the **message, cause chain, and first error in logs** rather than relying solely on the error name.
 
-## 3. Bảng nhận diện lỗi startup, linkage và resource
+## 3. Diagnostic table for startup, linkage, and resource errors
 
-| Triệu chứng | Nhóm | Nghi vấn chính | Bước kiểm chứng |
+| Symptom | Category | Primary suspect | Verification step |
 | --- | --- | --- | --- |
-| `Could not find or load main class` | Launcher/startup | Sai binary name, classpath không chứa main | `jar --list`, `java -cp ... fully.qualified.Main` |
-| `no main manifest attribute` | Executable JAR | JAR thiếu `Main-Class` | `jar --describe-module` không thay manifest; xem `META-INF/MANIFEST.MF` |
-| `ClassNotFoundException` | Dynamic class lookup | `Class.forName`/loader không tìm thấy name | Kiểm class name, loader và artifact |
-| `NoClassDefFoundError` | Loading/linkage | Thiếu class runtime hoặc failed initialization | Đọc cause, `jdeps --missing-deps`, JAR entries |
-| `NoSuchMethodError` | Binary API linkage | Compile v1, runtime v2 thiếu method descriptor | `javap -p -s` trên **runtime JAR** |
-| `NoSuchFieldError` | Binary API linkage | Runtime class không có field được bytecode tham chiếu | `javap -p -s`, dependency version |
-| `IncompatibleClassChangeError` | Binary incompatibility | Ví dụ API đổi static/instance hoặc class/interface shape | Đối chiếu binaries và JVM linkage |
-| `AbstractMethodError` | Binary compatibility | Class implementation thiếu method cần được gọi | Kiểm interface/implementation versions |
-| `IllegalAccessError` | Access/linkage | Quyền truy cập bytecode/package/nest/module không hợp lệ | `javap` và runtime/module/class loader |
-| `UnsupportedClassVersionError` | Classfile version | Bytecode target mới hơn JVM chạy | `java -version`, `javap -verbose`, `javac --release` |
-| `VerifyError` / `ClassFormatError` | Verify/classfile | Class bytecode hỏng hoặc transformer sai | Rebuild sạch, kiểm obfuscator/shading |
-| `ExceptionInInitializerError` | Class initialization | Static initializer ném exception | Tìm `getCause()` và lỗi gốc |
-| `UnsatisfiedLinkError` | Native linkage | JNI library không tìm thấy hoặc native symbol mismatch | Kiểm platform, binary architecture, library path |
-| `getResourceAsStream(...) == null` | Resource loading | Sai path, thiếu file trong JAR, module encapsulation | `jar --list`, Class vs ClassLoader semantics |
-| `ServiceConfigurationError` | SPI/provider | `META-INF/services` sai hoặc provider không tạo được | Kiểm descriptor/`uses`/`provides` |
-| Module resolution error | JPMS startup | Sai `--module-path`, thiếu `requires`/module, split package | `--show-module-resolution`, `jar --describe-module` |
+| `Could not find or load main class` | Launcher/startup | Wrong binary name, classpath missing main | `jar --list`, `java -cp ... fully.qualified.Main` |
+| `no main manifest attribute` | Executable JAR | JAR missing `Main-Class` | `jar --describe-module` does not replace manifest; inspect `META-INF/MANIFEST.MF` |
+| `ClassNotFoundException` | Dynamic class lookup | `Class.forName`/loader could not find name | Check class name, loader, and artifact |
+| `NoClassDefFoundError` | Loading/linkage | Missing runtime class or failed initialization | Read cause, `jdeps --missing-deps`, JAR entries |
+| `NoSuchMethodError` | Binary API linkage | Compiled against v1, runtime v2 lacks method descriptor | `javap -p -s` on **runtime JAR** |
+| `NoSuchFieldError` | Binary API linkage | Runtime class lacks field referenced in bytecode | `javap -p -s`, dependency version |
+| `IncompatibleClassChangeError` | Binary incompatibility | E.g. API changed static/instance or class/interface shape | Compare binaries and JVM linkage |
+| `AbstractMethodError` | Binary compatibility | Implementation class lacks method being called | Check interface/implementation versions |
+| `IllegalAccessError` | Access/linkage | Invalid bytecode/package/nest/module access | `javap` and runtime/module/class loader |
+| `UnsupportedClassVersionError` | Classfile version | Bytecode target newer than running JVM | `java -version`, `javap -verbose`, `javac --release` |
+| `VerifyError` / `ClassFormatError` | Verify/classfile | Corrupted bytecode or broken transformer | Clean rebuild; inspect obfuscator/shading |
+| `ExceptionInInitializerError` | Class initialization | Static initializer threw an exception | Inspect `getCause()` and root error |
+| `UnsatisfiedLinkError` | Native linkage | JNI library missing or native symbol mismatch | Check platform, binary architecture, library path |
+| `getResourceAsStream(...) == null` | Resource loading | Wrong path, missing file in JAR, module encapsulation | `jar --list`, Class vs ClassLoader semantics |
+| `ServiceConfigurationError` | SPI/provider | Invalid `META-INF/services` or provider instantiation failed | Check descriptor/`uses`/`provides` |
+| Module resolution error | JPMS startup | Wrong `--module-path`, missing `requires`/module, split package | `--show-module-resolution`, `jar --describe-module` |
 
-**Không nên catch mọi `LinkageError` rồi bỏ qua để server tiếp tục chạy**. LinkageError thường có nghĩa chương trình đang chạy với artifact/API không tương thích. Cần sửa dependency/deployment, không “tự chữa” bằng việc nuốt lỗi hoặc mở quyền truy cập bừa bãi. Có thể catch Error trong **test có chủ đích** để xác minh triệu chứng, nhưng không coi đó là chiến lược phục hồi production.
+**Do not catch all `LinkageError` instances and ignore them to keep a server running.** A `LinkageError` usually means the program is running with incompatible artifacts/APIs. Fix the dependency/deployment rather than "self-healing" by swallowing errors or blindly opening access. Catching `Error` in **intentional tests** to assert symptoms is fine, never as a production recovery strategy.
 
-## 4. Startup: `java -cp`, `java -jar` và `java -m` không giống nhau
+## 4. Startup: `java -cp`, `java -jar`, and `java -m` are not the same
 
-Ba chế độ launch chính của Java 11:
+Three main launch modes in Java 11:
 
 ~~~bash
-# Main class trên classpath
+# Main class on classpath
 java -cp 'app.jar:lib-v1.jar' demo.app.ApiProbe
 
-# Executable JAR có Main-Class trong manifest
+# Executable JAR with Main-Class in manifest
 java -jar app.jar
 
-# Main class của một named module
+# Main class of a named module
 java --module-path mods -m demo.resource/demo.resource.Resources
 ~~~
 
-Các lệnh trên là **mẫu**, cần artifacts tương ứng. Trên Windows, dấu phân cách classpath thường là **`;`** thay cho **`:`** trên Linux/macOS.
+These commands are **patterns** requiring matching artifacts. On Windows, the classpath separator is typically **`;`** instead of **`:`** on Linux/macOS.
 
-### `java -jar` và classpath của application
+### `java -jar` and the application classpath
 
-Oracle Java 11 launcher docs nêu rõ: khi chạy `java -jar app.jar`, những cài đặt classpath ngoài như `-cp`/`CLASSPATH` **không được dùng như trong chế độ main class**. Nếu app.jar chỉ chứa application classes mà dependency nằm ở `lib-v1.jar` riêng, chạy `java -jar app.jar` có thể thiếu dependency.
+Oracle Java 11 launcher docs state clearly: when running `java -jar app.jar`, external classpath settings like `-cp`/`CLASSPATH` **are not used as in main-class mode**. If `app.jar` contains only application classes while dependencies sit in a separate `lib-v1.jar`, running `java -jar app.jar` will miss dependencies.
 
-Những cách phân phối hợp lệ gồm:
+Valid distribution approaches include:
 
-- Đóng dependencies trong một executable/fat JAR bằng công cụ build hỗ trợ đúng metadata.
-- Dùng `Main-Class` cùng **manifest `Class-Path`** trỏ tới các thư viện cạnh JAR bằng **đường dẫn tương đối** hợp lệ.
-- Chạy main class với một classpath được thiết lập **rõ ràng**.
-- Dùng module path và module metadata hợp lệ nếu ứng dụng là JPMS module.
+- Bundling dependencies into an executable/fat JAR using build tools that preserve metadata properly.
+- Using `Main-Class` with **manifest `Class-Path`** pointing to adjacent library JARs via valid **relative paths**.
+- Launching the main class with an **explicitly** configured classpath.
+- Using module path and valid module metadata if the app is a JPMS module.
 
-**Không có một cờ `-cp` đặt cạnh `-jar` khiến `-jar` tự động nạp tất cả dependencies bạn muốn**. Không mặc định JAR cùng thư mục được tải nếu thiếu launcher/manifest config.
+**There is no `-cp` flag alongside `-jar` that makes `-jar` load arbitrary dependencies you want.** Do not assume JARs in the same directory get loaded without proper launcher/manifest config.
 
-### Tên class khi launch là binary name
+### Launch class name is a binary name
 
-Nếu file `ApiProbe.java` khai báo `package demo.app;`, lệnh chạy phải dùng **`demo.app.ApiProbe`**, không phải tên file `ApiProbe.java` hoặc đường dẫn `demo/app/ApiProbe.class` trong chế độ main class. Đảm bảo entry point có chữ ký:
+If `ApiProbe.java` declares `package demo.app;`, the launch command must use **`demo.app.ApiProbe`**, not filename `ApiProbe.java` or path `demo/app/ApiProbe.class` in main-class mode. Ensure the entry point has the signature:
 
 ~~~java
 public static void main(String[] args)
 ~~~
 
-Trên JDK 11, đây là dạng entry point phổ biến và tương thích. Không lấy những thay đổi cách launch trên JDK rất mới áp vào Java 11 mà không kiểm tương thích.
+On JDK 11, this is the standard compatible entry point form. Do not apply launcher changes from much newer JDKs to Java 11 without checking compatibility.
 
-## 5. Dựng tình huống API v1/v2 để kiểm binary compatibility
+## 5. Building an API v1/v2 scenario to test binary compatibility
 
-Ví dụ chạy thật sử dụng **hai phiên bản của cùng một API class** và một app client:
+A real runnable example uses **two versions of the same API class** and a client app:
 
 ~~~text
-src-v1/demo/lib/Greeting.java         <-- phiên bản API được dùng khi compile
-src-v2/demo/lib/Greeting.java         <-- phiên bản runtime thiếu method
-src-app/demo/app/ApiProbe.java        <-- app client
-src-app/demo/app/banner.txt           <-- resource cần đóng gói
+src-v1/demo/lib/Greeting.java         <-- API version used at compile time
+src-v2/demo/lib/Greeting.java         <-- runtime version missing the method
+src-app/demo/app/ApiProbe.java        <-- client app
+src-app/demo/app/banner.txt           <-- resource to package
 
 build/v1/...    --> lib-v1.jar
 build/v2/...    --> lib-v2.jar
 build/app/...   --> app.jar
 ~~~
 
-**Ý tưởng:** `app.jar` được compile với `Greeting.greet()` của v1. V2 vẫn cung cấp class `demo.lib.Greeting` nhưng **đã bỏ `greet()` và đổi sang `salute()`**. JVM không báo compile error cho app được xây từ v1, nhưng khi runtime dùng v2, bytecode `invokestatic` tới `greet()` không thể resolve: **`NoSuchMethodError`**.
+**Idea:** `app.jar` compiles against v1's `Greeting.greet()`. V2 still supplies `demo.lib.Greeting`, yet **removed `greet()` and replaced it with `salute()`**. The JVM reports no compile error for the v1-built app, yet when runtime uses v2, the bytecode `invokestatic` to `greet()` fails to resolve: **`NoSuchMethodError`**.
 
 ### API v1 — `src-v1/demo/lib/Greeting.java`
 
@@ -174,9 +174,9 @@ public final class Greeting {
 }
 ~~~
 
-**Đây là một thay đổi cố ý làm hỏng binary compatibility**, không phải khuyến nghị thiết kế API. Đổi hoặc xóa method được client cũ dùng mà không hỗ trợ tương thích sẽ làm client đã biên dịch thất bại, ngay cả khi class cùng tên vẫn tồn tại.
+**This is a deliberately binary-breaking change**, not API design advice. Renaming or deleting a method used by existing clients without compatibility support breaks precompiled clients even when the class name remains.
 
-### Ứng dụng — `src-app/demo/app/ApiProbe.java`
+### Application — `src-app/demo/app/ApiProbe.java`
 
 ~~~java
 package demo.app;
@@ -211,19 +211,19 @@ public final class ApiProbe {
 }
 ~~~
 
-Tệp **`src-app/demo/app/banner.txt`** có đúng nội dung:
+File **`src-app/demo/app/banner.txt`** has exact content:
 
 ~~~text
 ready
 ~~~
 
-Chương trình này cố ý **đọc resource trước khi gọi API**. Nhờ vậy cùng một client có thể chứng minh lỗi resource packaging và lỗi API linkage là **hai nhóm khác nhau**: bản app thiếu resource hỏng trước khi chạm tới `Greeting.greet()`; bản app có resource nhưng chạy với API v2 hỏng khi gọi method.
+This program intentionally **reads resources before calling the API**. Thus the same client demonstrates that resource packaging errors and API linkage errors are **two separate categories**: the app missing its resource fails before touching `Greeting.greet()`; the app with its resource running against API v2 fails when calling the method.
 
-`InputStream.readAllBytes()` đã có từ Java 9, `StandardCharsets.UTF_8` là API chuẩn; code chạy được với `--release 11` và không cần thư viện ngoài Java.
+`InputStream.readAllBytes()` exists since Java 9 and `StandardCharsets.UTF_8` is standard; the code compiles with `--release 11` and needs no external Java libraries.
 
-## 6. Biên dịch và đóng JAR chính xác
+## 6. Compiling and packaging JARs accurately
 
-Trong Bash trên Linux/macOS, từ thư mục chứa ba `src-*` ở trên:
+In Bash on Linux/macOS, from the directory holding the three `src-*` folders above:
 
 ~~~bash
 mkdir -p build/v1 build/v2 build/app
@@ -234,11 +234,11 @@ javac --release 11 -d build/v1 \
 javac --release 11 -d build/v2 \
   src-v2/demo/lib/Greeting.java
 
-# App compile against v1, NOT v2.
+# App compiles against v1, NOT v2.
 javac --release 11 -cp build/v1 -d build/app \
   src-app/demo/app/ApiProbe.java
 
-# javac KHONG tu copy .txt resources; packaging phai copy rieng.
+# javac does NOT automatically copy .txt resources; packaging must copy separately.
 cp src-app/demo/app/banner.txt build/app/demo/app/banner.txt
 
 jar --create --file lib-v1.jar -C build/v1 .
@@ -247,9 +247,9 @@ jar --create --file app.jar --main-class demo.app.ApiProbe \
   -C build/app .
 ~~~
 
-**Cần phân biệt compile dependencies với runtime dependencies.** `javac -cp build/v1` chỉ cho compiler thấy API v1 lúc xây app. Nó **không nhúng `Greeting.class` vào `app.jar`**. Runtime phải có đúng library bạn quyết định phân phối.
+**Distinguish compile dependencies from runtime dependencies.** `javac -cp build/v1` only exposes v1 APIs to the compiler when building the app. It **does not embed `Greeting.class` into `app.jar`**. The runtime must receive the exact library you intend to distribute.
 
-**Stdout chính xác đã kiểm chứng bằng OpenJDK 21, compiler target 11:**
+**Exact stdout verified on OpenJDK 21, compiler target 11:**
 
 ~~~bash
 java -cp 'app.jar:lib-v1.jar' demo.app.ApiProbe
@@ -262,9 +262,9 @@ resourceLoader=ready
 api=hello-v1
 ~~~
 
-Như vậy class, resource và method v1 đều được nạp thành công. Chương trình không có output khác trừ lỗi môi trường nếu path/JAR sai.
+Thus the class, resource, and v1 method all loaded successfully. The program emits no other output unless paths/JARs are misconfigured.
 
-### Kiểm inventory của JAR
+### Checking JAR inventory
 
 ~~~bash
 jar --list --file app.jar
@@ -272,7 +272,7 @@ jar --list --file lib-v1.jar
 jar --list --file lib-v2.jar
 ~~~
 
-Những entries phải hiện diện:
+Entries that must appear:
 
 ~~~text
 app.jar:
@@ -286,17 +286,17 @@ lib-v2.jar:
   demo/lib/Greeting.class
 ~~~
 
-**Cùng tên entry không chứng minh cùng binary API**. Hai JAR v1/v2 đều có `demo/lib/Greeting.class` nhưng method signatures bên trong khác. `jar --list` là kiểm tra **có tệp hay không**, không thay `javap` hoặc runtime smoke test.
+**Identical entry names do not prove identical binary APIs.** Both v1 and v2 JARs contain `demo/lib/Greeting.class`, yet the method signatures inside differ. `jar --list` is a **file presence check**, not a substitute for `javap` or runtime smoke tests.
 
-## 7. Tái hiện bốn kiểu lỗi mà compile-time test có thể bỏ lỡ
+## 7. Reproducing four failure modes that compile-time tests can miss
 
-### Trường hợp A — runtime API v2, lỗi `NoSuchMethodError`
+### Case A — runtime API v2, `NoSuchMethodError`
 
 ~~~bash
 java -cp 'app.jar:lib-v2.jar' demo.app.ApiProbe
 ~~~
 
-**Phần output quan trọng thực tế:**
+**Actual key output:**
 
 ~~~text
 resourceRelative=ready
@@ -306,15 +306,15 @@ Exception in thread "main" java.lang.NoSuchMethodError:
   'java.lang.String demo.lib.Greeting.greet()'
 ~~~
 
-Thông báo đã được **xuống dòng/rút gọn** để dễ đọc. Ứng dụng đọc đủ ba resource nhưng hỏng khi JVM resolve method đã compile với v1. **Cách sửa:** runtime phải cung cấp một `Greeting` có đúng **binary descriptor** mà client cần, hoặc phải rebuild và kiểm chứng client với API v2 phù hợp; không đổi classpath ngẫu nhiên đến khi may mắn chạy được.
+The message was **wrapped/shortened** for readability. The app read all three resources yet crashed when the JVM resolved the method compiled against v1. **Fix:** the runtime must supply a `Greeting` with the exact **binary descriptor** expected by the client, or the client must be rebuilt and verified against the compatible v2 API; never shuffle the classpath randomly until it happens to work.
 
-### Trường hợp B — thiếu library hoàn toàn
+### Case B — completely missing library
 
 ~~~bash
 java -cp app.jar demo.app.ApiProbe
 ~~~
 
-**Phần output thực tế có ý nghĩa:**
+**Actual meaningful output:**
 
 ~~~text
 resourceRelative=ready
@@ -324,13 +324,13 @@ java.lang.NoClassDefFoundError: demo/lib/Greeting
 Caused by: java.lang.ClassNotFoundException: demo.lib.Greeting
 ~~~
 
-Ứng dụng vẫn vào `main()` và đọc resource, nhưng khi gọi `Greeting.greet()` JVM không tìm được định nghĩa class. Đây là một **linkage/loading failure** sau startup, không phải “main class không tồn tại”.
+The app still enters `main()` and reads resources, yet upon calling `Greeting.greet()` the JVM cannot locate the class definition. This is a post-startup **linkage/loading failure**, not "main class does not exist".
 
-Chạy **`java -jar app.jar`** trong ví dụ này cũng thiếu library vì JAR chưa có manifest `Class-Path` để chỉ ra `lib-v1.jar`. Không suy rằng mọi `java -jar` đều thất bại với thư viện ngoài: manifest Class-Path hợp lệ hoặc launcher đóng gói đặc thù có thể giải quyết dependencies.
+Running **`java -jar app.jar`** in this example also lacks the library because the JAR has no manifest `Class-Path` pointing to `lib-v1.jar`. Do not infer that every `java -jar` fails with external libraries: valid manifest `Class-Path` entries or specialized launcher packaging can resolve dependencies.
 
-### Trường hợp C — thiếu resource trong JAR
+### Case C — missing resource in JAR
 
-Tạo một JAR cố ý chỉ đóng gói class mà không chứa `banner.txt`:
+Create a JAR intentionally packaging only the class without `banner.txt`:
 
 ~~~bash
 jar --create --file app-no-resource.jar \
@@ -340,52 +340,52 @@ jar --create --file app-no-resource.jar \
 java -cp 'app-no-resource.jar:lib-v1.jar' demo.app.ApiProbe
 ~~~
 
-**Đoạn lỗi đã kiểm chứng:**
+**Verified error excerpt:**
 
 ~~~text
 Exception in thread "main" java.lang.IllegalStateException:
   missing demo/app/banner.txt
 ~~~
 
-Đây là **fail-fast error do chính code đưa ra** khi `getResourceAsStream(...)` trả `null`; Java không tự ném `IllegalStateException` cho mọi resource miss. Nếu không kiểm `null` và dùng stream trực tiếp, lỗi có thể biến thành `NullPointerException` muộn hơn và khó chẩn đoán hơn.
+This is a **fail-fast error raised by our own code** when `getResourceAsStream(...)` returns `null`; Java does not automatically throw `IllegalStateException` for every missing resource. Without a `null` check before using the stream, the failure can turn into a `NullPointerException` later and become harder to diagnose.
 
-### Trường hợp D — launcher không tìm được main class
+### Case D — launcher cannot find main class
 
 ~~~bash
 java -cp lib-v1.jar demo.app.ApiProbe
 ~~~
 
-**Kết quả thực tế:**
+**Actual result:**
 
 ~~~text
 Error: Could not find or load main class demo.app.ApiProbe
 Caused by: java.lang.ClassNotFoundException: demo.app.ApiProbe
 ~~~
 
-`lib-v1.jar` có `Greeting.class` nhưng **không có `demo/app/ApiProbe.class`**. Đây là lỗi **entry point/classpath**, khác với trường hợp B (main đã chạy rồi nhưng thiếu một dependency tại callsite).
+`lib-v1.jar` contains `Greeting.class` yet **does not contain `demo/app/ApiProbe.class`**. This is an **entry-point/classpath** error, unlike Case B (where main ran and then failed on a dependency at a call site).
 
-### Bảng đối chiếu kết quả
+### Result comparison table
 
-| Runtime setup | Resource | API call | Kết quả |
+| Runtime setup | Resource | API call | Result |
 | --- | --- | --- | --- |
-| `app.jar + lib-v1.jar` | Có | `Greeting.greet` có | PASS, `api=hello-v1` |
-| `app.jar + lib-v2.jar` | Có | Thiếu `greet` trong v2 | `NoSuchMethodError` |
-| Chỉ `app.jar` | Có | Thiếu `Greeting` | `NoClassDefFoundError` |
-| `app-no-resource.jar + lib-v1.jar` | Thiếu | Chưa gọi | `IllegalStateException` của app |
-| Chỉ `lib-v1.jar` với main `ApiProbe` | Không có main class | Không tới app | Launcher không tìm main |
+| `app.jar + lib-v1.jar` | Present | `Greeting.greet` present | PASS, `api=hello-v1` |
+| `app.jar + lib-v2.jar` | Present | `greet` missing in v2 | `NoSuchMethodError` |
+| `app.jar` only | Present | `Greeting` missing | `NoClassDefFoundError` |
+| `app-no-resource.jar + lib-v1.jar` | Missing | Not reached | App's `IllegalStateException` |
+| `lib-v1.jar` only with main `ApiProbe` | No main class | Never reaches app | Launcher cannot find main |
 
-**Lỗi có thể xuất hiện muộn.** JVM có thể không resolve một tham chiếu tới method/class cho tới khi thực thi đường code đó. Để kiểm chứng API, test phải **thực sự gọi các endpoints/methods cần bảo đảm** chứ không chỉ xem `java -version`, start container hoặc health-check nông.
+**Errors can surface late.** The JVM may defer resolving a method/class reference until that code path executes. To verify APIs, tests must **actually invoke the endpoints/methods to be guaranteed** rather than checking `java -version`, starting a container, or running a shallow health check.
 
-## 8. Kiểm binary API bằng `javap` và phụ thuộc bằng `jdeps`
+## 8. Checking binary APIs with `javap` and dependencies with `jdeps`
 
-### `javap`: thấy class có member nào thật
+### `javap`: see which members a class actually has
 
 ~~~bash
 javap -p -s -classpath lib-v1.jar demo.lib.Greeting
 javap -p -s -classpath lib-v2.jar demo.lib.Greeting
 ~~~
 
-Hai phiên bản đều có binary name `demo.lib.Greeting`, nhưng chữ ký khác:
+Both versions share the binary name `demo.lib.Greeting`, yet signatures differ:
 
 ~~~text
 v1:
@@ -397,56 +397,56 @@ v2:
   descriptor: ()Ljava/lang/String;
 ~~~
 
-Điều cần kiểm là **tên + parameter types + return type ở descriptor bytecode**, cộng với static/instance kind và access level. `javap -s` cho descriptor; `-p` in cả các thành viên không phải public để chẩn đoán. **`NoSuchMethodError`** xảy ra khi reference tới method descriptor cần dùng không có ở class runtime. Một thay đổi field/method static thành instance hoặc thay class/interface shape có thể thuộc nhóm **`IncompatibleClassChangeError`** thay vì chỉ `NoSuchMethodError`.
+Check **name + parameter types + return type in the bytecode descriptor**, plus static/instance kind and access level. `javap -s` prints descriptors; `-p` prints non-public members too for diagnostics. **`NoSuchMethodError`** occurs when the referenced method descriptor is absent from the runtime class. Changing a field/method from static to instance or changing class/interface shape can trigger **`IncompatibleClassChangeError`** instead of just `NoSuchMethodError`.
 
-### `jdeps`: tìm dependencies class-level bị thiếu
+### `jdeps`: find missing class-level dependencies
 
 ~~~bash
 jdeps --missing-deps app.jar
 ~~~
 
-**Kết quả đã kiểm chứng, rút gọn:**
+**Verified result, shortened:**
 
 ~~~text
 app.jar -> not found
 demo.app.ApiProbe -> demo.lib.Greeting   not found
 ~~~
 
-Kết quả này chỉ ra `app.jar` tham chiếu `demo.lib.Greeting` mà **`jdeps` không tìm thấy trong các module/classpath đưa cho nó**. Khi cung cấp đúng v1:
+This output indicates `app.jar` references `demo.lib.Greeting`, which **`jdeps` could not find in the modules/classpath given to it**. When supplying v1 properly:
 
 ~~~bash
 jdeps --class-path lib-v1.jar app.jar
 ~~~
 
-`jdeps` phân tích dependencies ở mức class/module, nhưng **không phải trình kiểm tra toàn bộ binary compatibility hoặc mọi đường reflection/resource**. Nếu v2 cung cấp `Greeting.class` cùng tên, `jdeps` có thể không đánh dấu missing class dù method `greet()` đã biến mất. Cần **`javap` hoặc một binary compatibility checker phù hợp**, và quan trọng nhất là **runtime smoke test**.
+`jdeps` analyzes dependencies at the class/module level, yet **is not a full binary compatibility checker or detector of all reflection/resource paths**. If v2 supplies `Greeting.class` with the same name, `jdeps` may report no missing classes even though `greet()` vanished. You need **`javap` or an appropriate binary compatibility checker**, and above all a **runtime smoke test**.
 
-### Kiểm version bytecode
+### Checking bytecode version
 
 ~~~bash
 javap -verbose -classpath app.jar demo.app.ApiProbe
 java -version
 ~~~
 
-Trong output `javap -verbose`, Java 11 class files có **`major version: 55`**. Nếu bạn build trên JDK 21 mà quên `--release 11`, classfile target có thể mới hơn runtime mục tiêu. `UnsupportedClassVersionError` nghĩa JVM không hỗ trợ class file version được nạp — **không sửa bằng cách đổi Java source package**. Build với `--release 11` khi Java 11 là runtime contract, đồng thời chạy test bằng **runtime thấp nhất được hỗ trợ**.
+In `javap -verbose` output, Java 11 class files have **`major version: 55`**. If you build on JDK 21 and forget `--release 11`, the classfile target may be newer than the target runtime. `UnsupportedClassVersionError` means the JVM does not support the loaded class file version — **not fixed by renaming Java source packages**. Build with `--release 11` when Java 11 is the runtime contract, and run tests on the **lowest supported runtime**.
 
-### Xem class được load từ đâu
+### Seeing where classes are loaded from
 
-Có thể bật Unified Logging:
+You can enable Unified Logging:
 
 ~~~bash
 java -Xlog:class+load=info:file=class-load.log:uptime,level,tags \
   -cp 'app.jar:lib-v2.jar' demo.app.ApiProbe
 ~~~
 
-File `class-load.log` giúp xác định class được nạp từ JAR/module nào trong môi trường cụ thể. Cần kiểm **thứ tự classpath**, các JAR bị nhân bản, plugin/custom classloaders và fat-JAR relocation. Class log thường lớn, có thông tin về nội bộ hệ thống; chỉ bật trong chẩn đoán được cho phép và có chính sách cleanup.
+`class-load.log` helps pinpoint which JAR/module loaded a class in a given environment. Check **classpath order**, duplicate JARs, plugins/custom classloaders, and fat-JAR relocations. Class logs can be large and reveal internal layout; enable only during authorized diagnostics with a cleanup policy.
 
-**Không coi việc tên class giống nhau là class identity giống nhau** trong hệ thống custom ClassLoader: identity dựa trên binary name **và defining class loader**. Classpath collision trong một loader và cùng class name do nhiều loaders định nghĩa là hai trường hợp cần phân biệt.
+**Do not treat identical class names as identical class identity** under custom ClassLoaders: identity is defined by binary name **and defining class loader**. Classpath collisions within one loader and the same class name defined by multiple loaders are two distinct cases to separate.
 
-## 9. Class loading khác class initialization: lỗi static đầu tiên và những lần sau
+## 9. Class loading vs class initialization: the first static error and subsequent ones
 
-Một số `NoClassDefFoundError` xuất hiện **không phải vì thiếu tệp `.class`**, mà vì class đã thất bại trong static initialization.
+Some `NoClassDefFoundError` occurrences happen **not because a `.class` file is missing**, but because the class failed during static initialization.
 
-Tạo **`InitProbe.java`**:
+Create **`InitProbe.java`**:
 
 ~~~java
 public class InitProbe {
@@ -475,14 +475,14 @@ public class InitProbe {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 11 InitProbe.java
 java InitProbe
 ~~~
 
-**Stdout đã kiểm chứng trên OpenJDK 21:**
+**Verified stdout on OpenJDK 21:**
 
 ~~~text
 attempt1=ExceptionInInitializerError
@@ -491,44 +491,44 @@ attempt2=NoClassDefFoundError
 cause2=ExceptionInInitializerError
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Ở lần đầu, `Broken.DATA` kích hoạt initialization; phương thức `load()` ném `IllegalStateException`, JVM báo **`ExceptionInInitializerError`**.
-- Class bị đánh dấu initialization failed. Lần cố sử dụng tiếp trong cùng JVM dẫn đến **`NoClassDefFoundError`** mang thông tin “Could not initialize class”, với nguyên nhân liên quan `ExceptionInInitializerError`.
-- Đọc **lỗi đầu tiên** mới thấy cấu hình nguyên nhân. Nếu chỉ nhìn log `NoClassDefFoundError` lần thứ hai rồi bổ sung JAR, bạn có thể sửa sai chỗ.
+- On the first attempt, `Broken.DATA` triggers initialization; `load()` throws `IllegalStateException`, and the JVM reports **`ExceptionInInitializerError`**.
+- The class is marked as initialization-failed. Subsequent usage attempts in the same JVM yield **`NoClassDefFoundError`** with a message like "Could not initialize class", tied to `ExceptionInInitializerError`.
+- Reading the **first error** reveals the config root cause. If you look only at the second `NoClassDefFoundError` log and start adding JARs, you will be fixing the wrong problem.
 
-Đoạn catch `LinkageError` chỉ để **minh họa trong test**. Trong server production, không nên nuốt lỗi khởi tạo quan trọng và tiếp tục phục vụ request như không có gì xảy ra. Sửa nguyên nhân rồi khởi động lại tiến trình theo quy trình quản trị.
+Catching `LinkageError` here is solely for **test illustration**. In a production server, never swallow critical initialization failures and continue serving requests as if nothing happened. Fix the root cause and restart the process per operational procedures.
 
-## 10. Nạp resource: `Class.getResourceAsStream` khác `ClassLoader.getResourceAsStream`
+## 10. Loading resources: `Class.getResourceAsStream` vs `ClassLoader.getResourceAsStream`
 
-Với package `demo.app` và resource `demo/app/banner.txt`:
+Given package `demo.app` and resource `demo/app/banner.txt`:
 
 ~~~java
-// Tương đối so với package của ApiProbe:
+// Relative to ApiProbe's package:
 ApiProbe.class.getResourceAsStream("banner.txt");
 
-// Tuyệt đối từ gốc classpath/module:
+// Absolute from classpath/module root:
 ApiProbe.class.getResourceAsStream("/demo/app/banner.txt");
 
-// ClassLoader nhận path tương đối từ classpath root, KHÔNG có slash đầu:
+// ClassLoader accepts path relative to classpath root, WITHOUT leading slash:
 ApiProbe.class.getClassLoader()
         .getResourceAsStream("demo/app/banner.txt");
 ~~~
 
-**Ba cách đều tìm `ready` trong fixture classpath đã kiểm chứng.**
+**All three approaches found `ready` in the verified classpath fixture.**
 
-### Quy tắc path quan trọng
+### Crucial path rules
 
-- `Class.getResourceAsStream("banner.txt")`: nếu không có `/` đầu, tìm **tương đối package** của class.
-- `Class.getResourceAsStream("/demo/app/banner.txt")`: nếu có `/` đầu, tìm **absolute resource name**.
-- `ClassLoader.getResourceAsStream("demo/app/banner.txt")`: nhận path dạng `/`-separated **từ root**, không dùng leading slash như cơ chế `Class`.
-- Các hàm có thể trả **`null`** nếu không tìm được/không được phép truy cập; **phải kiểm null** trước khi đọc.
-- Dùng **`InputStream` + UTF-8** hoặc reader đúng encoding. Không dùng `File`/`Paths.get(resourceUrl.toURI())` cho mọi resource trong JAR vì resource URL có thể dùng scheme `jar:` và **không phải file OS bình thường**.
-- Dùng `try-with-resources` để đóng stream.
-- Kiểm **case sensitivity**, dấu `/` và cả đường dẫn entry thực trong JAR. File tồn tại trong project không đủ nếu chưa được copy vào artifact.
-- Tránh file resource trùng tên trong nhiều JAR; lookup order trong một số cấu hình không được quy định như bạn mong đợi.
+- `Class.getResourceAsStream("banner.txt")`: without a leading `/`, searches **relative to the class's package**.
+- `Class.getResourceAsStream("/demo/app/banner.txt")`: with a leading `/`, uses an **absolute resource name**.
+- `ClassLoader.getResourceAsStream("demo/app/banner.txt")`: accepts a `/`-separated path **from the root**, without a leading slash unlike `Class`.
+- These methods can return **`null`** if not found/not permitted; **always check for null** before reading.
+- Use **`InputStream` + UTF-8** or an appropriately encoded reader. Do not use `File`/`Paths.get(resourceUrl.toURI())` for arbitrary resources inside JARs because resource URLs can use the `jar:` scheme and are **not regular OS files**.
+- Use `try-with-resources` to close streams.
+- Check **case sensitivity**, `/` separators, and actual entry paths inside the JAR. Existing in the project tree is insufficient unless copied into the artifact.
+- Avoid duplicate resource filenames across multiple JARs; lookup order in some configurations may not be what you expect.
 
-### Mã fail-fast khi thiếu resource
+### Fail-fast helper for missing resources
 
 ~~~java
 static String requiredText(Class<?> owner, String relativeName)
@@ -543,26 +543,26 @@ static String requiredText(Class<?> owner, String relativeName)
 }
 ~~~
 
-Đây là **đoạn minh họa cần đặt trong class và thêm imports**; không phải chương trình chạy độc lập. Nếu tài nguyên là cấu hình bắt buộc, nên fail startup rõ nguyên nhân. Với resource optional, xử lý fallback có chủ đích, không che các lỗi permission hoặc schema hỏng.
+This is an **illustrative snippet to place inside a class with imports**; it is not a standalone runnable program. If a resource is required configuration, fail startup with a clear cause. For optional resources, handle fallbacks deliberately without hiding permission errors or corrupted schemas.
 
-### File config có trong `src/main/resources` nhưng thiếu trong JAR?
+### Config file exists in `src/main/resources` yet is missing from the JAR?
 
-Maven/Gradle thường copy resources khi dùng đúng conventions, nhưng custom assembly/shading/exclude rules có thể làm mất chúng. **Kiểm file artifact cuối**:
+Maven/Gradle normally copy resources when following standard conventions, yet custom assembly/shading/exclude rules can omit them. **Inspect the final artifact**:
 
 ~~~bash
 jar --list --file app.jar
 jar --list --file app.jar | grep 'demo/app/banner.txt'
 ~~~
 
-Đừng chỉ nhìn file ở local source tree hoặc output IDE. Test cả **JAR phân phối thực tế** bằng cùng lệnh/launcher production.
+Do not rely solely on files in the local source tree or IDE output. Test the **actual distributed JAR** with the same command/launcher used in production.
 
-## 11. Named modules (JPMS): tìm được class nhưng không thấy resource
+## 11. Named modules (JPMS): class found, resource invisible
 
-Từ Java 9 và vẫn áp dụng ở Java 11+, **named modules** có thêm cơ chế encapsulation. Với resource **không có đuôi `.class`** trong package của named module, `ClassLoader.getResourceAsStream(...)` nói chung chỉ tìm được nếu package đó **được `opens` unconditionally**; còn `Class.getResourceAsStream(...)` tìm trong module và tuân theo quyền truy cập dựa trên caller.
+Since Java 9 and still applicable in Java 11+, **named modules** enforce resource encapsulation. For non-`.class` resources inside a named module's package, `ClassLoader.getResourceAsStream(...)` generally finds them only if that package is **unconditionally `opens`-ed**; whereas `Class.getResourceAsStream(...)` searches within the module subject to caller-based access rules.
 
-**Điều này có thể gây trường hợp trông kỳ lạ:** cùng một file trong module, code của module đọc được qua `Class.getResourceAsStream` nhưng `ClassLoader.getResourceAsStream` trả `null`.
+**This can create a seemingly baffling case:** for the same file in a module, module code reads it via `Class.getResourceAsStream` yet `ClassLoader.getResourceAsStream` returns `null`.
 
-Ví dụ **đã kiểm chứng bằng `javac --release 11` trên OpenJDK 21**:
+Example **verified with `javac --release 11` on OpenJDK 21**:
 
 ~~~text
 modsrc/
@@ -580,7 +580,7 @@ module demo.resource {
 }
 ~~~
 
-Package `demo.resource` chỉ được `exports`, **không được `opens`**. `exports` cấp quyền truy cập public types theo JPMS, **không đồng nghĩa mở mọi non-class resource cho tìm kiếm chung qua ClassLoader**.
+Package `demo.resource` is only `exports`-ed, **not `opens`-ed**. `exports` grants access to public types under JPMS; **it does not open non-class resources for general ClassLoader lookup**.
 
 ### `modsrc/demo.resource/demo/resource/Resources.java`
 
@@ -614,13 +614,13 @@ public class Resources {
 }
 ~~~
 
-`config.txt` có nội dung:
+`config.txt` contains:
 
 ~~~text
 module-ready
 ~~~
 
-### Biên dịch và chạy với module path
+### Compiling and running with module path
 
 ~~~bash
 mkdir -p mods
@@ -635,7 +635,7 @@ cp modsrc/demo.resource/demo/resource/config.txt \
 java --module-path mods -m demo.resource/demo.resource.Resources
 ~~~
 
-**Stdout chính xác từ test:**
+**Exact stdout from the test:**
 
 ~~~text
 namedModule=true
@@ -644,18 +644,18 @@ loaderLookup=missing
 moduleLookup=module-ready
 ~~~
 
-### Kết luận đúng từ kết quả
+### Accurate conclusions from the output
 
-- Class nằm trong named module và có thể đọc resource của **chính mình** bằng `Class.getResourceAsStream`.
-- ClassLoader resource lookup không nhìn thấy non-class resource trong package không `opens` unconditionally, dù file ở đúng output path.
-- `Module.getResourceAsStream` từ code nằm trong cùng module tìm được resource.
-- **Không phải thiếu file**: cùng file tồn tại và Class/Module lookup đọc được.
+- The class resides in a named module and can read **its own** resource via `Class.getResourceAsStream`.
+- ClassLoader resource lookup cannot see non-class resources in a package that is not unconditionally `opens`-ed, even though the file sits at the exact output path.
+- `Module.getResourceAsStream` called from code inside the same module locates the resource.
+- **It is not a missing file**: the same file exists and Class/Module lookups read it.
 
-**Không tự thêm `opens` toàn bộ packages chỉ để làm biến mất `null`.** Nếu code sở hữu chính module, dùng cách lookup của `Class`/`Module` phù hợp, hoặc thiết kế vị trí resource và exports/opens theo nhu cầu hợp lệ. `opens package` mở đường cho deep reflection và resource access ở mức module, có tác động encapsulation cần cân nhắc.
+**Do not blindly add `opens` to all packages just to make `null` disappear.** If the code owns the module, use the appropriate `Class`/`Module` lookup, or design resource placement and exports/opens per legitimate needs. `opens package` enables deep reflection and module-level resource access, carrying encapsulation impacts to weigh carefully.
 
-### Module startup khác classpath startup
+### Module startup differs from classpath startup
 
-Trong JPMS có các lỗi như module không tìm được/graph không resolve được, split packages, module không `requires` dependency hoặc provider không được khai báo đúng. Dùng:
+In JPMS, errors include unresolvable modules/graphs, split packages, missing `requires`, or misdeclared providers. Use:
 
 ~~~bash
 java --show-module-resolution \
@@ -666,15 +666,15 @@ jar --describe-module --file some-module.jar
 jdeps --module-path mods --module demo.resource
 ~~~
 
-Đây là **mẫu chẩn đoán**; `some-module.jar` phải được thay bằng file có thật. `--show-module-resolution` giúp nhìn module graph được lựa chọn; `jar --describe-module` xem module descriptor. **ClassLoader search trên module path không giống classpath scanning** và JPMS có quy tắc đọc/đóng gói riêng.
+These are **diagnostic patterns**; `some-module.jar` must be replaced with an actual file. `--show-module-resolution` shows the resolved module graph; `jar --describe-module` inspects module descriptors. **ClassLoader search on the module path is not like classpath scanning**, and JPMS enforces its own reading/encapsulation rules.
 
-## 12. `ServiceLoader`: descriptor hoặc provider có thể mất khi đóng JAR
+## 12. `ServiceLoader`: descriptors or providers can disappear during JAR packaging
 
-Ngoài resource cấu hình, một lỗi đóng gói phổ biến là **Service Provider Interface (SPI)** không được khám phá.
+Besides config resources, a common packaging failure is an undiscovered **Service Provider Interface (SPI)**.
 
-### Trên classpath
+### On the classpath
 
-Ví dụ interface `demo.spi.Greeter`, implementation `demo.impl.GreeterImpl`:
+Example interface `demo.spi.Greeter`, implementation `demo.impl.GreeterImpl`:
 
 ~~~java
 // demo/spi/Greeter.java
@@ -714,23 +714,23 @@ public final class ServiceProbe {
 }
 ~~~
 
-Đặt descriptor trong JAR tại **`META-INF/services/demo.spi.Greeter`**, nội dung:
+Place the descriptor in the JAR at **`META-INF/services/demo.spi.Greeter`**, contents:
 
 ~~~text
 demo.impl.GreeterImpl
 ~~~
 
-**Đã kiểm chứng:**
+**Verified:**
 
-- Nếu class, provider **và descriptor** đều trong cùng JAR: `provider=service-ready`, `providerCount=1`.
-- Nếu bỏ **descriptor** nhưng class implementation vẫn còn: `providerCount=0`. Đây không phải lỗi class loading; provider **không được khám phá**.
-- Nếu descriptor trỏ tới `missing.impl.DoesNotExist`: `ServiceConfigurationError: Provider missing.impl.DoesNotExist not found` khi ServiceLoader cố lấy provider.
+- If the class, provider, **and descriptor** are in the JAR: `provider=service-ready`, `providerCount=1`.
+- If the **descriptor** is omitted while the implementation class remains: `providerCount=0`. This is not a class loading error; the provider **was simply not discovered**.
+- If the descriptor points to `missing.impl.DoesNotExist`: `ServiceConfigurationError: Provider missing.impl.DoesNotExist not found` when `ServiceLoader` attempts to load the provider.
 
-**ServiceConfigurationError extends `Error`, không đồng nghĩa `LinkageError`.** Không bắt chung mọi lỗi SPI dưới `ClassNotFoundException`. Các providers còn có thể hỏng khi instantiate/initialize hoặc không thỏa điều kiện API; cần xem cause và tên provider thực tế.
+**`ServiceConfigurationError` extends `Error` and is not synonymous with `LinkageError`.** Do not lump all SPI failures under `ClassNotFoundException`. Providers can also fail during instantiation/initialization or violate API contracts; inspect the cause and exact provider name.
 
-### Trong named modules
+### In named modules
 
-JPMS ưu tiên khai báo trong `module-info.java`:
+JPMS favors declarations inside `module-info.java`:
 
 ~~~java
 module example.services {
@@ -739,24 +739,24 @@ module example.services {
 }
 ~~~
 
-Đây là **snippet minh họa** về cú pháp, không phải một module mẫu độc lập hoàn chỉnh vì cần source classes đúng module. Với provider ở module khác, việc khai báo `uses`, `provides` và `requires`/exports phù hợp phải được thiết kế theo module graph. Không cố dùng một descriptor classpath cũ để thay cho việc xác định module graph khi đã chạy trong named-module mode.
+This is an **illustrative syntax snippet**, not a complete standalone sample module since source classes for the module are required. When providers reside in other modules, `uses`, `provides`, and `requires`/exports must be designed along the module graph. Do not rely on an old classpath descriptor instead of defining the module graph when running in named-module mode.
 
-**Sau shading/fat-JAR build:** nhiều JAR có thể có `META-INF/services/*`. Một công cụ merge không đúng có thể chỉ giữ descriptor của provider cuối, xóa providers khác hoặc không rewrite tên class sau relocation. Kiểm **JAR cuối** và thực sự gọi `ServiceLoader.load` trong integration test.
+**After shading/fat-JAR builds:** multiple JARs may contain `META-INF/services/*`. A misconfigured merge tool can keep only the last provider's descriptor, drop other providers, or fail to rewrite class names after relocation. Inspect the **final JAR** and actually call `ServiceLoader.load` in integration tests.
 
-## 13. Công cụ chẩn đoán: nên dùng theo thứ tự nào?
+## 13. Diagnostic tools: in what order should they be used?
 
-### Bước 1 — lưu lại điều kiện chạy thật
+### Step 1 — capture the exact execution environment
 
-Thu **full command** (`java`, `-cp`/`-jar`/`-m`, JVM flags), working directory, JDK vendor/build, OS/architecture, environment/container image, artifact SHA-256 và dependency lockfile. Không log password/token nằm trong JVM command-line hoặc environment.
+Record the **full command** (`java`, `-cp`/`-jar`/`-m`, JVM flags), working directory, JDK vendor/build, OS/architecture, environment/container image, artifact SHA-256, and dependency lockfile. Never log passwords/tokens present in JVM command lines or environment variables.
 
 ~~~bash
 java -version
 java --list-modules
 ~~~
 
-`java --list-modules` cho biết modules có trong runtime hiện tại; với custom `jlink` image, module cần dùng có thể bị bỏ. Một application compile trên full JDK không chắc chạy được trên runtime image rút gọn nếu module bắt buộc vắng mặt.
+`java --list-modules` reveals modules available in the current runtime; in custom `jlink` images, needed modules may have been omitted. An application compiled on a full JDK is not guaranteed to run on a stripped runtime image if a required module is absent.
 
-### Bước 2 — xác minh artifact
+### Step 2 — verify the artifact
 
 ~~~bash
 jar --list --file app.jar
@@ -764,135 +764,135 @@ jar --list --file lib-v1.jar
 javap -p -s -classpath lib-v1.jar demo.lib.Greeting
 ~~~
 
-Kiểm main, `META-INF/MANIFEST.MF`, resource entries, service descriptors, API class/method/field. Không suy đoán từ tên file/JAR; có thể JAR v2 bị đổi tên thành “v1” hoặc trùng dependency khác.
+Verify main class, `META-INF/MANIFEST.MF`, resource entries, service descriptors, and API classes/methods/fields. Never infer from filenames/JAR names; a v2 JAR might have been renamed "v1" or collided with another dependency.
 
-### Bước 3 — phân tích phụ thuộc
+### Step 3 — analyze dependencies
 
 ~~~bash
 jdeps --missing-deps app.jar
 jdeps --class-path lib-v1.jar app.jar
 ~~~
 
-`jdeps` tìm tham chiếu class/module tĩnh, nhưng **không biết mọi tên class do reflection tạo từ string**, resource path hay provider chỉ xuất hiện ở runtime. Nếu `jdeps` báo ổn mà `ServiceLoader` thất bại, tiếp tục kiểm descriptor và class initialization.
+`jdeps` detects static class/module references, yet **cannot know every class name built via string reflection**, resource paths, or providers emerging only at runtime. If `jdeps` looks clean yet `ServiceLoader` fails, continue inspecting descriptors and class initialization.
 
-### Bước 4 — xem class loading và API linkage
+### Step 4 — trace class loading and API linkage
 
 ~~~bash
 java -Xlog:class+load=info:file=classes.log:uptime,level,tags \
   -cp 'app.jar:lib-v1.jar' demo.app.ApiProbe
 ~~~
 
-Nếu phát sinh `NoSuchMethodError`, đối chiếu **runtime class origin và signature** bằng `javap -s`. Nếu có `NoClassDefFoundError`, kiểm nguyên nhân đầu tiên và distinguishing error message như `Could not initialize class`.
+If `NoSuchMethodError` occurs, compare the **runtime class origin and signature** using `javap -s`. If `NoClassDefFoundError` occurs, inspect the initial cause and distinguishing error messages like `Could not initialize class`.
 
-### Bước 5 — chạy resource/SPI checks bằng chính launcher sẽ triển khai
+### Step 5 — run resource/SPI checks using the exact deployment launcher
 
-Đọc một **required config** với đường dẫn đúng của `Class`/`ClassLoader`; trả lỗi rõ path nếu null. Gọi `ServiceLoader.load(...).iterator()` và kiểm ít nhất một provider khi provider bắt buộc. Chạy sau build shading, packaging và qua final artifact — không chỉ từ IDE.
+Read a **required config** via the proper `Class`/`ClassLoader` path; fail clearly with the path if null. Call `ServiceLoader.load(...).iterator()` and assert at least one provider when required. Run after shading, packaging, and against the final artifact — not just from the IDE.
 
-### Bước 6 — thử trên runtime thấp nhất được hỗ trợ
+### Step 6 — verify on the lowest supported runtime
 
-Nếu module đặt mục tiêu Java 11:
+If the module targets Java 11:
 
 ~~~bash
 javac --release 11 -d build/app src-app/demo/app/ApiProbe.java
 ~~~
 
-Lệnh này cần thêm `-cp build/v1` như phần 6 vì client có external API dependency; đây là **mẫu chưa đủ compile dependency**. Cấu hình build thực phải luôn cung cấp đầy đủ compile dependencies khi dùng `--release 11`, rồi **run integration tests bằng Java 11** nếu Java 11 nằm trong support matrix.
+This command needs `-cp build/v1` as in section 6 because the client has an external API dependency; this is an **incomplete compile-dependency sample**. Real build configurations must always provide complete compile dependencies alongside `--release 11`, and then **run integration tests on Java 11** if Java 11 is in the support matrix.
 
-`javac --release 11` kiểm API và bytecode target của compilation, **không thay kiểm thử trên runtime thực**. Native libraries, module resolution, class loaders, metadata và version-skew có thể chỉ lỗi lúc chạy.
+`javac --release 11` checks compilation APIs and target bytecode, **without replacing tests on the real runtime**. Native libraries, module resolution, class loaders, metadata, and version skew may fail only at runtime.
 
-## 14. Kiểm thử tự động nên có những trường hợp nào?
+## 14. What cases should automated tests cover?
 
-| Ca kiểm thử | Điều kiện PASS | Lỗi cần bắt |
+| Test case | PASS condition | Error to catch |
 | --- | --- | --- |
-| Main class trên runtime classpath | Process exit code 0 | Classpath/main sai |
-| Executable JAR | `java -jar` và dependencies đúng | Manifest/main/Classpath sai |
-| Named module | `java -m` resolve đúng graph | Missing module/`requires`/split packages |
-| API v1 expected | Gọi method/field thật thành công | NoSuchMethodError/NoSuchFieldError |
-| API v2 incompatible | Negative test thất bại như mong đợi | Bộ kiểm không phát hiện binary break |
-| Runtime thiếu dependency | Phát hiện NoClassDefFoundError | Silent missing dependency |
-| Resource required | Load được UTF-8 content từ **JAR cuối** | Resource bị exclude/sai path |
-| Resource intentionally omitted | Bị fail-fast với message rõ | NPE mơ hồ hoặc silently default |
-| Service descriptor | `ServiceLoader` thấy đúng providers | SPI metadata mất sau shading |
-| Broken provider | Test phát hiện ServiceConfigurationError | Provider không được kiểm |
-| Static initializer failure | Phát hiện original exception chain | Chỉ nhìn NoClassDefFoundError lần sau |
-| Java 11 bytecode | `major version 55` khi target 11 | UnsupportedClassVersionError |
-| Custom runtime image | Module cần thiết có trong image | Startup/module resolution failure |
-| Real launcher/container | Same classpath/module path/user/workdir | IDE works, deployment fails |
+| Main class on runtime classpath | Process exit code 0 | Wrong classpath/main |
+| Executable JAR | `java -jar` and dependencies valid | Wrong manifest/main/Class-Path |
+| Named module | `java -m` resolves graph cleanly | Missing module/`requires`/split packages |
+| Expected API v1 | Real method/field calls succeed | `NoSuchMethodError`/`NoSuchFieldError` |
+| Incompatible API v2 | Negative test fails as expected | Test suite misses binary break |
+| Runtime missing dependency | Detects `NoClassDefFoundError` | Silent missing dependency |
+| Required resource | UTF-8 content loads from **final JAR** | Excluded resource/wrong path |
+| Intentionally omitted resource | Fails fast with clear message | Vague NPE or silent fallback |
+| Service descriptor | `ServiceLoader` finds right providers | SPI metadata lost after shading |
+| Broken provider | Test catches `ServiceConfigurationError` | Unverified provider |
+| Static initializer failure | Captures original exception chain | Seeing only subsequent `NoClassDefFoundError` |
+| Java 11 bytecode | `major version 55` for target 11 | `UnsupportedClassVersionError` |
+| Custom runtime image | Needed modules present in image | Startup/module resolution failure |
+| Real launcher/container | Same classpath/module path/user/workdir | Works in IDE, fails in deployment |
 
-**Không nên cố tình gây lỗi production để “kiểm thử”.** Các negative cases trên chạy ở build/CI/staging với JAR cố ý thiếu tài nguyên/đổi API. Pipeline phải xác nhận process exit status và lỗi dự kiến; đừng so một dòng stderr mong manh từ mọi JDK vendor/version.
+**Never intentionally break production to "test".** Run these negative cases in build/CI/staging using JARs intentionally stripped of resources or given mismatched APIs. Pipelines must assert process exit status and expected error kinds; avoid matching brittle stderr text across all JDK vendors/versions.
 
-### Đề xuất smoke test tối thiểu
+### Minimal smoke test proposal
 
-1. Kiểm JAR entries và manifest trong artifact cuối.
-2. Khởi động bằng **đúng command production** trong container image tương ứng.
-3. Nạp **required configuration** và thực hiện một lời gọi thật tới critical API.
-4. Khám phá **SPI providers bắt buộc**, kiểm name/type/version.
-5. Thực hiện health/functional checks đảm bảo endpoint chính thực sự trả đúng output.
-6. Nếu module path, xác minh module resolution và Class/Module resource access.
-7. Fail build/deploy khi thiếu resource/dependency hoặc có runtime linkage error.
-8. Log đủ exception cause chain để điều tra, không lộ secrets hay thông tin khách hàng.
+1. Verify JAR entries and manifest in the final artifact.
+2. Boot using the **exact production command** inside the corresponding container image.
+3. Load **required configuration** and perform a real call to a critical API.
+4. Discover **mandatory SPI providers** and check name/type/version.
+5. Run health/functional checks ensuring core endpoints return accurate output.
+6. If using the module path, verify module resolution and Class/Module resource access.
+7. Fail the build/deploy on missing resources/dependencies or runtime linkage errors.
+8. Log sufficient exception cause chains for investigation without leaking secrets or customer data.
 
-**Một `200 OK` ở endpoint health nông không chứng minh** database drivers, crypto provider, serialization adapter hoặc API path ít dùng sẽ không bị lỗi binary compatibility về sau. Có thể cần test các luồng nghiệp vụ quan trọng để kích hoạt loading/initialization sớm trong staging.
+**A `200 OK` on a shallow health endpoint does not prove** database drivers, crypto providers, serialization adapters, or rarely used API paths will avoid binary compatibility errors later. Exercise critical business flows in staging to trigger loading/initialization early.
 
-## 15. Những nhầm lẫn làm tăng thời gian debug
+## 15. Misconceptions that lengthen debugging time
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Compile thành công nghĩa là deploy được.” | Runtime dependencies và resources có thể khác compile path. |
-| “Tên class có trong JAR thì method chắc có.” | Class v1/v2 cùng binary name có thể khác descriptors. |
-| “NoClassDefFoundError luôn do thiếu file.” | Có thể do lần class initialization trước đã hỏng. |
-| “ClassNotFoundException và NoClassDefFoundError là một.” | Checked dynamic lookup khác LinkageError khi JVM resolve compiled reference. |
-| “`java -jar` vẫn dùng `-cp` như mode main class.” | `-jar` dùng JAR manifest/distribution semantics, bỏ thiết lập classpath bên ngoài. |
-| “File có trong project nên getResourceAsStream tìm được.” | Build phải đóng gói resource vào JAR/runtime view đúng. |
-| “Class.getResourceAsStream có slash và không slash giống nhau.” | Relative package lookup khác absolute name. |
-| “ClassLoader.getResourceAsStream nhận slash đầu.” | ClassLoader dùng root-relative name không có leading slash. |
-| “Module exports có nghĩa resources luôn public.” | JPMS resource encapsulation/opens có quy tắc riêng. |
-| “Không thấy provider tức code không có implementation.” | Có thể thiếu hoặc sai `META-INF/services`/module provides. |
-| “jdeps sạch đồng nghĩa mọi reflection/resource đều đủ.” | `jdeps` không khám phá hết dynamic strings/runtime service lookup. |
-| “Bật `-Xlog:class+load` rồi copy logs công khai cũng được.” | Logs có thể lộ nội bộ, cần phân quyền/cleanup. |
-| “Thêm `--add-opens` mọi packages sẽ sửa mọi lỗi startup.” | Không thay classpath, binary ABI, missing resources hoặc module graph; giảm encapsulation. |
-| “Nuốt mọi LinkageError để tiếp tục server.” | Che một artifact/runtime không tương thích, gây lỗi khó dự đoán. |
-| “Shading chỉ cần rename file path.” | Phải xử lý bytecode references, service descriptors, resource relocation nhất quán. |
+| "Compile succeeded means it can deploy." | Runtime dependencies and resources can differ from compile paths. |
+| "Class name is in the JAR so the method must exist." | v1/v2 classes sharing a binary name can have different descriptors. |
+| "`NoClassDefFoundError` always means a missing file." | It may mean a prior class initialization failed. |
+| "`ClassNotFoundException` and `NoClassDefFoundError` are identical." | Checked dynamic lookup differs from `LinkageError` when the JVM resolves a compiled reference. |
+| "`java -jar` still uses `-cp` like main-class mode." | `-jar` uses JAR manifest/distribution semantics and ignores external classpath settings. |
+| "File is in the project so `getResourceAsStream` will find it." | The build must package the resource into the right JAR/runtime view. |
+| "`Class.getResourceAsStream` behaves identically with and without a slash." | Package-relative lookup differs from absolute names. |
+| "`ClassLoader.getResourceAsStream` accepts a leading slash." | `ClassLoader` uses root-relative names without a leading slash. |
+| "Module exports make resources public." | JPMS resource encapsulation/`opens` follows separate rules. |
+| "No provider found means the implementation code is missing." | `META-INF/services`/module `provides` may be missing or wrong. |
+| "Clean `jdeps` means all reflection/resources are covered." | `jdeps` misses dynamic strings and runtime service lookups. |
+| "Turning on `-Xlog:class+load` and sharing logs publicly is fine." | Logs can expose internal structure; require access control/cleanup. |
+| "Adding `--add-opens` to every package fixes all startup errors." | It does not fix classpaths, binary ABI, missing resources, or module graphs, and weakens encapsulation. |
+| "Swallowing every `LinkageError` keeps the server alive." | Masks incompatible artifacts/runtimes, causing unpredictable failures. |
+| "Shading just renames file paths." | Bytecode references, service descriptors, and resource relocations must all be updated consistently. |
 
-## 16. Checklist khi xác nhận API/package cho Java 11+
+## 16. Checklist for verifying APIs/packages on Java 11+
 
-- [ ] Dùng cùng **source commit và artifact checksum** cho test và deployment.
-- [ ] Compile với `--release 11` khi Java 11 là baseline; test trên runtime thấp nhất hỗ trợ.
-- [ ] Classpath, module path và launcher `-cp/-jar/-m` đúng theo mô hình triển khai.
-- [ ] JAR có main class và manifest entry phù hợp nếu chạy `-jar`.
-- [ ] API classes ở đúng runtime JAR; không có version skew hoặc duplicate class nguy hiểm.
-- [ ] Kiểm **method/field descriptors** bằng `javap`, không chỉ có `.class`.
-- [ ] `jdeps --missing-deps` không báo missing dependencies tĩnh; dynamic references test riêng.
-- [ ] Critical API thực sự được **invoke trong integration test**, không chỉ load main.
-- [ ] Static initializer đọc config/khởi tạo dependencies có error handling và cause logging phù hợp.
-- [ ] Required resources nằm trong JAR cuối, path/case/encoding đúng và được fail-fast nếu thiếu.
-- [ ] `Class.getResourceAsStream`/`ClassLoader`/`Module` dùng đúng resource lookup semantics.
-- [ ] Named modules có module graph, `requires`/`uses`/`provides` và quyền resource access phù hợp.
-- [ ] `META-INF/services` được merge/relocate hợp lệ khi tạo fat JAR.
-- [ ] Có smoke test trong môi trường container/runtime tương đương production.
-- [ ] Dùng `-Xlog:class+load` có giới hạn khi debug, giữ log tránh lộ thông tin nhạy cảm.
-- [ ] Không dùng workaround mở tất cả packages hoặc bỏ qua `LinkageError` để che lỗi binary.
-- [ ] Negative tests missing class/resource/API/provider được thực hiện **trong CI/staging**, không tác động production.
+- [ ] Use the exact same **source commit and artifact checksum** for testing and deployment.
+- [ ] Compile with `--release 11` when Java 11 is the baseline; test on the lowest supported runtime.
+- [ ] Classpath, module path, and launcher `-cp/-jar/-m` match the deployment model.
+- [ ] JAR includes main class and proper manifest entries when running `-jar`.
+- [ ] API classes reside in the right runtime JAR; no dangerous version skew or duplicate classes.
+- [ ] Inspect **method/field descriptors** with `javap`, not just `.class` presence.
+- [ ] `jdeps --missing-deps` reports no static missing dependencies; dynamic references tested separately.
+- [ ] Critical APIs are actually **invoked in integration tests**, not just loading `main`.
+- [ ] Static initializers reading config/initializing dependencies have proper error handling and cause logging.
+- [ ] Required resources sit inside the final JAR with right path/case/encoding and fail fast if missing.
+- [ ] `Class.getResourceAsStream`/`ClassLoader`/`Module` follow exact resource lookup semantics.
+- [ ] Named modules have proper module graph, `requires`/`uses`/`provides`, and resource access permissions.
+- [ ] `META-INF/services` properly merged/relocated when creating fat JARs.
+- [ ] Smoke tests run inside a container/runtime equivalent to production.
+- [ ] Use `-Xlog:class+load` selectively when debugging, keeping logs free of sensitive leaks.
+- [ ] Avoid workarounds opening all packages or ignoring `LinkageError` to hide binary breaks.
+- [ ] Negative tests for missing classes/resources/APIs/providers run **in CI/staging**, never impacting production.
 
-**Kết luận:** Kiểm chứng API Java 11+ phải vượt qua ba lớp: **launcher tìm đúng entry point**, **JVM liên kết đúng binary API** và **class/module loader tìm được resources/providers cần thiết**. Hãy kiểm chính **artifact cuối** bằng `jar`, `javap`, `jdeps`, runtime smoke tests và resource checks. **Lỗi startup**, **linkage** và **nạp tài nguyên** có thể có biểu hiện gần nhau nhưng cần những phép kiểm khác nhau; phân loại đúng giúp sửa nguyên nhân thay vì thay cờ JVM hoặc version dependency mò mẫm.
+**Conclusion:** Java 11+ API verification must pass three layers: **the launcher finds the entry point**, **the JVM links the binary API**, and **the class/module loader locates required resources and providers**. Inspect the **final artifact** directly with `jar`, `javap`, `jdeps`, runtime smoke tests, and resource checks. **Startup**, **linkage**, and **resource loading** errors can show similar symptoms yet need distinct checks; accurate classification fixes the root cause instead of blindly tweaking JVM flags or dependency versions.
 
-## Tài liệu chính thức và hiện hành
+## Official and current documentation
 
-- [Oracle Java SE 11 — java launcher](https://docs.oracle.com/en/java/javase/11/tools/java.html): `-cp`, `-jar`, `-m` và cách chọn entry point.
-- [Java SE 11 JVMS `5 — Loading, Linking, Initializing](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html): thời điểm và lỗi class loading/linking/initialization.
-- [Oracle Java SE 11 — LinkageError](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/LinkageError.html): phân loại lỗi binary incompatibility.
-- [Oracle Java SE 11 — NoClassDefFoundError](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/NoClassDefFoundError.html): missing definition khi JVM/class loader cần.
-- [Oracle Java SE 11 — ExceptionInInitializerError](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/ExceptionInInitializerError.html): static initializer failed và cause.
-- [Oracle Java SE 11 — Class](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html): `getResourceAsStream` và class-scoped lookup.
-- [Oracle Java SE 11 — ClassLoader](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/ClassLoader.html): class/resource lookup và tên path.
-- [Oracle Java SE 11 — Module](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Module.html): `getResourceAsStream` và JPMS resource encapsulation.
-- [Oracle Java SE 11 — ServiceLoader](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/ServiceLoader.html): provider discovery qua descriptor/module.
+- [Oracle Java SE 11 — java launcher](https://docs.oracle.com/en/java/javase/11/tools/java.html): `-cp`, `-jar`, `-m`, and entry point selection.
+- [Java SE 11 JVMS `5 — Loading, Linking, Initializing](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html): timing and errors of class loading/linking/initialization.
+- [Oracle Java SE 11 — LinkageError](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/LinkageError.html): binary incompatibility error hierarchy.
+- [Oracle Java SE 11 — NoClassDefFoundError](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/NoClassDefFoundError.html): missing definition when needed by JVM/class loader.
+- [Oracle Java SE 11 — ExceptionInInitializerError](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/ExceptionInInitializerError.html): failed static initializer and cause.
+- [Oracle Java SE 11 — Class](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html): `getResourceAsStream` and class-scoped lookup.
+- [Oracle Java SE 11 — ClassLoader](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/ClassLoader.html): class/resource lookup and path naming.
+- [Oracle Java SE 11 — Module](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Module.html): `getResourceAsStream` and JPMS resource encapsulation.
+- [Oracle Java SE 11 — ServiceLoader](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/ServiceLoader.html): provider discovery via descriptors/modules.
 - [Oracle Java SE 11 — JAR File Specification](https://docs.oracle.com/en/java/javase/11/docs/specs/jar/jar.html): manifest `Main-Class`/`Class-Path`, resource/JAR structure.
-- [Oracle Java SE 11 — jdeps](https://docs.oracle.com/en/java/javase/11/tools/jdeps.html): phân tích dependencies tĩnh.
+- [Oracle Java SE 11 — jdeps](https://docs.oracle.com/en/java/javase/11/tools/jdeps.html): static dependency analysis.
 - [Oracle Java SE 11 — javap](https://docs.oracle.com/en/java/javase/11/tools/javap.html): signatures/descriptors/bytecode inspection.
 - [Oracle Java SE 11 — jar](https://docs.oracle.com/en/java/javase/11/tools/jar.html): `--list`/`--create`/`--describe-module`.
-- [Oracle Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): module resource encapsulation vẫn áp dụng.
-- [Oracle Java SE 25 — ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): SPI còn là API được hỗ trợ.
-- [Oracle Java SE 25 — java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): behavior của classpath, JAR và modules trên JDK hiện hành.
+- [Oracle Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): module resource encapsulation still applies.
+- [Oracle Java SE 25 — ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): SPI remains a supported API.
+- [Oracle Java SE 25 — java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): behavior of classpath, JARs, and modules in current JDKs.
 
-Bài chỉ dùng **kiến thức Java 11+ còn áp dụng hiện nay**. Ba nhóm kiểm chứng đã được chạy trên OpenJDK 21 với `javac --release 11`: executable JAR cùng API v1/v2 và resource thiếu, static initialization failure, JPMS resource visibility; thêm thử nghiệm ServiceLoader descriptor chuẩn/thiếu/sai. Những error excerpts trong bài được rút gọn khi cần để dễ học, còn stdout của các chương trình thành công là kết quả thực tế đã kiểm.
+This lesson uses only **currently applicable Java 11+ knowledge**. Three verification groups were executed on OpenJDK 21 with `javac --release 11`: executable JAR with API v1/v2 and missing resource, static initialization failure, and JPMS resource visibility; plus ServiceLoader tests with valid/missing/invalid descriptors. Error excerpts in the lesson were shortened where helpful for readability, while stdout from passing programs reflects actual observed test output.

@@ -1,45 +1,45 @@
-# Math.nextAfter và giá trị biểu diễn liền kề
+# Math.nextAfter and Adjacent Representable Values
 
-## 1. Khái niệm: số thực trong chương trình không tạo thành một trục liên tục
+## 1. Concept: Floating-Point Numbers in a Program Do Not Form a Continuous Line
 
-Về toán học, giữa hai số thực khác nhau luôn có thêm số thực khác. Nhưng một kiểu hữu hạn như `float` hoặc `double` chỉ biểu diễn được một tập hữu hạn các giá trị.
+Mathematically, between any two distinct real numbers there is always another real number. However, a finite type like `float` or `double` can represent only a finite set of values.
 
-Do đó, với một giá trị máy cụ thể, có thể hỏi:
+Therefore, given a specific machine value, you can ask:
 
-> Số biểu diễn được nằm sát nó nhất ở phía lớn hơn hoặc nhỏ hơn là số nào?
+> What is the closest representable number on the larger or smaller side?
 
-`Math.nextAfter` trả lời câu hỏi này bằng cách chọn giá trị liền kề theo hướng được chỉ định.
+`Math.nextAfter` answers this question by selecting the adjacent value in the specified direction.
 
-Mô hình đơn giản:
+Simple model:
 
 ```text
-... → giá trị trước → start → giá trị sau → ...
+... → previous value → start → next value → ...
 
-nextAfter(start, hướng nhỏ hơn) → giá trị trước
-nextAfter(start, hướng lớn hơn) → giá trị sau
+nextAfter(start, smaller direction) → previous value
+nextAfter(start, larger direction)  → next value
 ```
 
-Đây là **một bước trên tập số của kiểu dữ liệu**, không phải cộng một lượng thập phân cố định, không phải làm tròn tới một số chữ số sau dấu phẩy và không phải đi thẳng tới giá trị đích.
+This is **one step on the data type's number set**, not adding a fixed decimal amount, not rounding to a number of decimal places, and not jumping straight to the target value.
 
-Hai overload `nextAfter` có từ Java 6 và vẫn được sử dụng trên Java hiện đại. Bài dùng ví dụ JDK 17+ và đối chiếu hợp đồng hiện hành.
+Both `nextAfter` overloads have existed since Java 6 and are still used in modern Java. This lesson uses JDK 17+ examples and checks against the current contract.
 
-## 2. Hai overload: kiểu của start quyết định tập số kết quả
+## 2. Two Overloads: The Type of `start` Determines the Result Set
 
 ```java
 public static double nextAfter(double start, double direction)
 public static float nextAfter(float start, double direction)
 ```
 
-Điểm dễ bỏ sót là overload thứ hai nhận `start` kiểu float nhưng `direction` vẫn là double.
+An easily overlooked detail is that the second overload accepts a `float` for `start`, while `direction` is still `double`.
 
-| Lời gọi | Kiểu kết quả | Giá trị liền kề được xét trong tập nào? |
+| Call | Return type | Which value set is searched for the neighbor? |
 | --- | --- | --- |
-| `Math.nextAfter(1.0, 2.0)` | double | Tập giá trị double |
-| `Math.nextAfter(1.0f, 2.0)` | float | Tập giá trị float |
+| `Math.nextAfter(1.0, 2.0)` | `double` | The set of `double` values |
+| `Math.nextAfter(1.0f, 2.0)` | `float` | The set of `float` values |
 
-Kết quả float có bước liền kề thường lớn hơn kết quả double quanh cùng giá trị, do độ chính xác của hai định dạng khác nhau.
+A `float` result typically has a larger adjacent step than a `double` result around the same value because the two formats have different precisions.
 
-Không nên đổi kiểu start một cách vô tình:
+Avoid accidentally changing the type of `start`:
 
 ```java
 float x = 1.0f;
@@ -48,171 +48,171 @@ float a = Math.nextAfter(x, Double.POSITIVE_INFINITY);
 double b = Math.nextAfter((double) x, Double.POSITIVE_INFINITY);
 ```
 
-Đây là đoạn minh họa, không phải chương trình độc lập. a là float kế tiếp; b là double kế tiếp sau giá trị double được chuyển từ x. Chúng không cùng một số.
+This is an illustrative snippet, not a standalone program. `a` is the next `float`; `b` is the next `double` after the `double` converted from `x`. They are not the same number.
 
-## 3. direction chọn phía, không chọn độ dài bước
+## 3. `direction` Chooses the Side, Not the Step Length
 
-Với các giá trị hữu hạn thông thường, không phải NaN:
+For ordinary finite values other than NaN:
 
-- Nếu direction lớn hơn start, chọn số liền kề về phía lớn hơn.
-- Nếu direction nhỏ hơn start, chọn số liền kề về phía nhỏ hơn.
-- Nếu hai đối số so sánh bằng nhau, trả direction; với overload float là giá trị float tương ứng.
+- If `direction` is greater than `start`, select the adjacent number in the larger direction.
+- If `direction` is less than `start`, select the adjacent number in the smaller direction.
+- If the two arguments compare equal, return `direction`; for the `float` overload, return the corresponding `float` value.
 
-Ví dụ:
+Examples:
 
 ```java
 Math.nextAfter(1.0, 2.0)
 Math.nextAfter(1.0, 100.0)
 ```
 
-Hai lời gọi cho cùng kết quả vì cả 2 và 100 đều nằm về phía lớn hơn 1. Nó không trả 2 hoặc 100 chỉ vì các số đó là tham số thứ hai.
+Both calls return the same result because both 2 and 100 lie on the side greater than 1. It does not return 2 or 100 just because those numbers were passed as the second parameter.
 
-Thường dùng vô cực để biểu đạt hướng rõ ràng:
+Infinity is commonly used to state the direction clearly:
 
 ```java
 double higher = Math.nextAfter(x, Double.POSITIVE_INFINITY);
 double lower = Math.nextAfter(x, Double.NEGATIVE_INFINITY);
 ```
 
-Còn nếu dùng:
+By contrast, using:
 
 ```java
 Math.nextAfter(x, 0.0)
 ```
 
-thì đang đi **về phía 0**, không phải luôn đi xuống theo giá trị số. Với x dương, kết quả nhỏ hơn; với x âm, kết quả lớn hơn, trừ những trường hợp đặc biệt cần xét theo hợp đồng.
+moves **toward 0**, not always downward in numeric value. When `x` is positive, the result is smaller; when `x` is negative, the result is larger, aside from special cases governed by the contract.
 
-Hướng được quyết định bằng tương quan giữa hai giá trị, không chỉ bằng dấu của direction.
+Direction is determined by the relation between the two values, not solely by the sign of `direction`.
 
-## 4. Vì sao không dùng một epsilon cố định?
+## 4. Why Not Use a Fixed Epsilon?
 
-Một cách thử tạo giá trị “nhỉnh hơn” là:
+One common attempt to produce a "slightly larger" value is:
 
 ```java
 double y = x + 1.0e-12;
 ```
 
-Nhưng lượng này không thích ứng với độ lớn của x:
+However, this amount does not adapt to the magnitude of `x`:
 
-- Ở một vùng, nó có thể đi qua nhiều giá trị biểu diễn được.
-- Ở vùng có x lớn, nó có thể quá nhỏ để làm thay đổi kết quả sau làm tròn.
-- Ở một vùng khác, nó không đại diện đúng yêu cầu sai số của bài toán.
+- In one range, it may jump across many representable values.
+- In a range with large `x`, it may be too small to change the result after rounding.
+- In another range, it does not accurately represent the problem's tolerance requirement.
 
-Ví dụ trong chương trình kiểm chứng:
+Example in the verification program:
 
 ```text
 1.0e20 + 1.0e-12 > 1.0e20 → false
 ```
 
-Không phải phép cộng bị bỏ qua tùy tiện. Kết quả chính xác của phép cộng quá gần x so với khoảng cách biểu diễn ở vùng đó, nên được làm tròn về cùng giá trị.
+The addition is not arbitrarily ignored. The exact sum is too close to `x` relative to the spacing of representable numbers in that range, so it rounds back to the same value.
 
-`nextAfter` dành cho câu hỏi **giá trị máy liền kề**, còn epsilon dùng trong một quy tắc sai số cần được thiết kế theo bài toán. Hai công cụ không thay thế nhau cho mọi mục tiêu.
+`nextAfter` answers the question of the **adjacent machine value**, whereas epsilon is used in a tolerance rule designed for a specific problem. The two tools do not replace each other for all purposes.
 
-## 5. Khoảng cách liền kề không đồng đều
+## 5. Adjacent Spacing Is Not Uniform
 
-Quanh 1.0 kiểu double:
-
-```text
-Số ngay dưới: 1 - 2^-53
-Điểm giữa:   1
-Số ngay trên:1 + 2^-52
-```
-
-Khoảng trên lớn gấp đôi khoảng dưới. Đây là ranh giới giữa các vùng có số mũ khác nhau của định dạng nhị phân.
-
-Vì vậy, không nên viết một quy tắc tổng quát rằng:
+Around `1.0` in `double`:
 
 ```text
-nextAfter(x, hướng bất kỳ) luôn bằng x ± cùng một lượng cố định
+Value immediately below: 1 - 2^-53
+Midpoint:                1
+Value immediately above: 1 + 2^-52
 ```
 
-Khoảng cách giữa các số chuẩn hóa thay đổi theo vùng độ lớn; trong vùng subnormal, cấu trúc khoảng cách có đặc điểm khác.
+The gap above is twice as large as the gap below. This is a boundary between regions with different exponents in the binary format.
 
-### Liên hệ với ulp
+Therefore, do not write a general rule claiming:
 
-`Math.ulp(x)` mô tả kích thước một đơn vị ở vị trí có trọng số thấp nhất theo hợp đồng của API. Nó hữu ích để hiểu độ phân giải quanh một giá trị.
+```text
+nextAfter(x, any direction) always equals x ± the same fixed amount
+```
 
-Nhưng tại ranh giới như 1.0:
+The spacing between normalized numbers changes by magnitude region; in the subnormal region, the spacing structure has different characteristics.
+
+### Relation to `ulp`
+
+`Math.ulp(x)` describes the size of one unit in the least significant place according to the API contract. It is useful for understanding resolution around a value.
+
+However, at a boundary such as `1.0`:
 
 ```text
 Math.ulp(1.0) = 2^-52
-Khoảng từ 1.0 tới số ngay dưới = 2^-53
+Distance from 1.0 to the value immediately below = 2^-53
 ```
 
-Do đó, `x - Math.ulp(x)` không luôn là số liền kề phía dưới x. Nếu mục tiêu là đúng hàng xóm theo hướng, dùng API nextAfter/nextUp/nextDown phù hợp.
+Therefore, `x - Math.ulp(x)` is not always the adjacent number below `x`. If the goal is the exact directional neighbor, use the appropriate `nextAfter`/`nextUp`/`nextDown` API.
 
-Không cần tự sửa bit hoặc tự suy ra quy tắc số mũ để làm công việc mà API đã quy định.
+There is no need to manipulate bits manually or re-derive exponent rules to perform work already specified by the API.
 
-## 6. Các trường hợp đặc biệt phải biết
+## 6. Special Cases You Must Know
 
-### 6.1. Hai đối số bằng nhau
+### 6.1. Both Arguments Equal
 
-`Math.nextAfter(1.0, 1.0)` trả 1.0. Không có quy tắc bắt buộc phải dịch chuyển khi đã ở đúng giá trị direction.
+`Math.nextAfter(1.0, 1.0)` returns `1.0`. There is no rule forcing a step when already at the exact `direction` value.
 
-Trường hợp hai số 0 có dấu làm quy tắc này đặc biệt quan trọng.
+The case of the two signed zeros makes this rule especially important.
 
-### 6.2. +0.0 và -0.0
+### 6.2. `+0.0` and `-0.0`
 
-Java có hai số 0 dấu khác nhau. Chúng so sánh bằng nhau với toán tử `==`, nhưng có biểu diễn và một số tác động tính toán khác nhau.
+Java has two zeros with opposite signs. They compare equal under the `==` operator, yet have distinct representations and some distinct computational effects.
 
-Vì vậy:
+Therefore:
 
-| Lời gọi double | Kết quả |
+| `double` call | Result |
 | --- | --- |
-| `nextAfter(+0.0, -0.0)` | -0.0 |
-| `nextAfter(-0.0, +0.0)` | +0.0 |
-| `nextAfter(0.0, 1.0)` | Double.MIN_VALUE |
-| `nextAfter(0.0, -1.0)` | -Double.MIN_VALUE |
+| `nextAfter(+0.0, -0.0)` | `-0.0` |
+| `nextAfter(-0.0, +0.0)` | `+0.0` |
+| `nextAfter(0.0, 1.0)` | `Double.MIN_VALUE` |
+| `nextAfter(0.0, -1.0)` | `-Double.MIN_VALUE` |
 
-Hai dòng đầu trả hướng vì các đối số so sánh bằng nhau. Hai dòng sau bước ra khỏi 0 theo phía được chọn.
+The first two rows return `direction` because the arguments compare equal. The next two rows step away from zero in the chosen direction.
 
-Một phép kiểm chỉ dùng `result == 0.0` sẽ không xác minh được dấu zero. Có thể kiểm biểu diễn bit hoặc dùng biểu diễn hex như chương trình dưới đây.
+A check using only `result == 0.0` will not verify the sign of zero. You can inspect the bit pattern or use hex representation as in the program below.
 
-### 6.3. MIN_VALUE không phải số âm nhỏ nhất
+### 6.3. `MIN_VALUE` Is Not the Smallest Negative Number
 
-`Double.MIN_VALUE` là số dương khác 0 nhỏ nhất kiểu double; nó thuộc vùng subnormal. Tương tự với Float.MIN_VALUE.
+`Double.MIN_VALUE` is the smallest nonzero positive `double`; it lies in the subnormal region. The same applies to `Float.MIN_VALUE`.
 
-Khi bước từ giá trị này về phía có độ lớn nhỏ hơn:
+When stepping from this value toward smaller magnitude:
 
 ```text
 nextAfter(+Double.MIN_VALUE, 0.0) → +0.0
 nextAfter(-Double.MIN_VALUE, 0.0) → -0.0
 ```
 
-Dấu zero được giữ theo start trong trường hợp này.
+The sign of zero follows `start` in this case.
 
-Không nhầm MIN_VALUE với MIN_NORMAL, là số dương chuẩn hóa nhỏ nhất. Tập double vẫn còn các số subnormal dương nhỏ hơn MIN_NORMAL trước khi về 0.
+Do not confuse `MIN_VALUE` with `MIN_NORMAL`, which is the smallest positive normal number. The `double` set still contains positive subnormal numbers smaller than `MIN_NORMAL` before reaching `0`.
 
-### 6.4. Vô cực và giới hạn hữu hạn
+### 6.4. Infinity and Finite Limits
 
-| Tình huống | Kết quả |
+| Situation | Result |
 | --- | --- |
-| Từ +MAX_VALUE ra phía lớn hơn | +Infinity |
-| Từ -MAX_VALUE ra phía nhỏ hơn | -Infinity |
-| Từ +Infinity về phía hữu hạn | +MAX_VALUE |
-| Từ -Infinity về phía hữu hạn | -MAX_VALUE |
-| Từ +Infinity hướng +Infinity | +Infinity |
-| Từ -Infinity hướng -Infinity | -Infinity |
+| From `+MAX_VALUE` toward larger values | `+Infinity` |
+| From `-MAX_VALUE` toward smaller values | `-Infinity` |
+| From `+Infinity` toward a finite value | `+MAX_VALUE` |
+| From `-Infinity` toward a finite value | `-MAX_VALUE` |
+| From `+Infinity` toward `+Infinity` | `+Infinity` |
+| From `-Infinity` toward `-Infinity` | `-Infinity` |
 
-Những kết quả này được trả như giá trị số thực đặc biệt, không phải một `ArithmeticException` vì “đã bước quá giới hạn”.
+These results are returned as special floating-point values, not as an `ArithmeticException` for "stepping past the limit".
 
 ### 6.5. NaN
 
-Nếu một trong hai đối số là NaN, kết quả là NaN.
+If either argument is NaN, the result is NaN.
 
-Kiểm bằng:
+Check using:
 
 ```java
 Double.isNaN(result)
 ```
 
-không kiểm bằng `result == Double.NaN`, vì NaN không bằng chính nó theo toán tử số học `==`.
+Do not check using `result == Double.NaN`, because NaN is not equal to itself under the arithmetic `==` operator.
 
-Không coi NaN như một điểm nằm trước hoặc sau các số trong quy tắc hướng của nextAfter.
+Do not treat NaN as a point located before or after numbers in `nextAfter`'s direction rules.
 
-## 7. Điểm riêng của overload float: có thể bước qua direction
+## 7. A Subtlety of the `float` Overload: It Can Step Past `direction`
 
-Xét:
+Consider:
 
 ```java
 float start = 1.0f;
@@ -220,21 +220,21 @@ double direction = 1.0 + 0x1.0p-40;
 float result = Math.nextAfter(start, direction);
 ```
 
-Direction là một double lớn hơn 1 nhưng rất gần 1. Khi ép direction về float, nó được làm tròn về 1.0f.
+`direction` is a `double` greater than 1 but very close to 1. When `direction` is cast to `float`, it rounds to `1.0f`.
 
-Tuy nhiên, overload không yêu cầu ép direction sang float trước khi xét hướng. Nó vẫn nhận ra hướng lớn hơn start và trả số float liền kề phía trên.
+However, the overload does not require casting `direction` to `float` before determining direction. It still recognizes that `direction` is greater than `start` and returns the next `float` above.
 
-Vì không có số float nằm giữa start và direction, kết quả có thể **lớn hơn direction**.
+Because there is no `float` between `start` and `direction`, the result can be **greater than `direction`**.
 
-Do đó, câu “mỗi bước tiến về direction và không bao giờ đi quá direction” không đúng một cách tổng quát cho overload float nhận hướng double.
+Hence, the claim "each step moves toward `direction` and never goes past `direction`" is not generally true for the `float` overload taking a `double` direction.
 
-Điều API bảo đảm là chọn hàng xóm của **start trong tập float** theo phía của direction. Nó không bảo đảm mọi direction double đều là đích mà float có thể chạm chính xác.
+What the API guarantees is selecting the neighbor of **`start` in the `float` set** on the side of `direction`. It does not guarantee that every `double` `direction` is a target `float` can hit exactly.
 
-Nếu direction được tạo bằng một phép tính đã làm tròn về đúng start ngay từ đầu, API không biết “ý định toán học” trước khi làm tròn; nó chỉ thấy hai giá trị đối số thực sự được truyền vào.
+If `direction` was computed by an expression that already rounded to `start` beforehand, the API does not know the "mathematical intent" prior to rounding; it only sees the two argument values actually passed in.
 
-## 8. Ví dụ chạy được với biểu diễn hex
+## 8. Runnable Example with Hex Representation
 
-Tệp `NextAfterDemo.java`:
+File `NextAfterDemo.java`:
 
 ```java
 public final class NextAfterDemo {
@@ -291,14 +291,14 @@ public final class NextAfterDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```powershell
 javac --release 17 -d out NextAfterDemo.java
 java -cp out NextAfterDemo
 ```
 
-Chỉ chạy sau khi biên dịch thành công.
+Run only after compilation succeeds.
 
 Stdout:
 
@@ -328,28 +328,28 @@ nanDirection=true
 boundary=true,true,false
 ```
 
-Ví dụ đã được biên dịch với `--release 17` và chạy kiểm tra trên JDK 24.0.2.
+This example was compiled with `--release 17` and tested on JDK 24.0.2.
 
-### Cách đọc dạng hex
+### How to Read Hex Format
 
-Trong chuỗi `0x1.0p-52`:
+In the string `0x1.0p-52`:
 
-- `0x` biểu thị phần chữ số ở hệ 16.
-- `p-52` biểu thị nhân với 2 mũ -52, không phải 10 mũ -52.
+- `0x` denotes the digits in base 16.
+- `p-52` denotes multiplying by 2 to the power -52, not 10 to the power -52.
 
-Dạng này giúp nhìn trực tiếp cấu trúc nhị phân và tránh việc định dạng thập phân với quá ít chữ số làm hai giá trị liền kề trông như cùng một số.
+This format makes the binary structure directly visible and prevents decimal formatting with too few digits from making two adjacent values look like the same number.
 
-Các dòng up/down cho thấy hai hàng xóm của 1.0. Các dòng gap cho thấy độ dài hai bước. Các dòng zero cho thấy dấu 0 và bước subnormal, còn NaN được kiểm bằng isNaN.
+The `up`/`down` lines show the two neighbors of `1.0`. The `gap` lines show the lengths of both steps. The zero lines show zero signs and subnormal steps, while NaN is checked with `isNaN`.
 
-## 9. Ứng dụng: tạo dữ liệu kiểm thử sát ngưỡng
+## 9. Application: Generating Test Data Right at a Threshold
 
-Giả sử mã ứng dụng dùng điều kiện:
+Suppose application code uses the condition:
 
 ```java
 value <= limit
 ```
 
-Một bộ ba kiểm thử hữu ích là:
+A useful test triplet is:
 
 ```java
 double below = Math.nextAfter(limit, Double.NEGATIVE_INFINITY);
@@ -357,100 +357,100 @@ double equal = limit;
 double above = Math.nextAfter(limit, Double.POSITIVE_INFINITY);
 ```
 
-Với limit hữu hạn thông thường, ta kiểm được:
+For an ordinary finite `limit`, we can verify:
 
-| Đầu vào | Kỳ vọng cho `value <= limit` |
+| Input | Expected for `value <= limit` |
 | --- | --- |
-| below | true |
-| equal | true |
-| above | false |
+| `below` | `true` |
+| `equal` | `true` |
+| `above` | `false` |
 
-Điều này giúp phát hiện lỗi dùng `<` thay cho `<=`, xử lý sai giá trị ngay bên ngưỡng hoặc làm tròn trung gian ngoài ý muốn.
+This helps catch bugs such as using `<` instead of `<=`, mishandling values right at the threshold, or unintended intermediate rounding.
 
-Trong chương trình, limit là giá trị double được literal `0.3` biểu diễn. Bộ ba kiểm tra ranh giới quanh **giá trị double đó**, không biến nó thành số thập phân 0.3 chính xác theo toán học.
+In the program, `limit` is the `double` value represented by the literal `0.3`. The triplet tests the boundary around **that `double` value**, without turning it into the exact mathematical decimal 0.3.
 
-Nếu yêu cầu nghiệp vụ định nghĩa ngưỡng theo một đơn vị thập phân chính xác, cần chọn mô hình biểu diễn và quy tắc tính phù hợp. Di chuyển một bước double không tự giải quyết yêu cầu đó.
+If a business requirement defines the threshold in an exact decimal unit, choose an appropriate representation model and calculation rules. Moving one `double` step does not solve that requirement on its own.
 
-### Không tự nới ngưỡng để che lỗi
+### Do Not Arbitrarily Loosen Thresholds to Hide Bugs
 
-Có thể tạo một ngưỡng nhỉnh hơn bằng nextAfter, nhưng chỉ làm vậy khi đặc tả thật sự yêu cầu nới đúng một bước biểu diễn.
+You can construct a slightly looser threshold with `nextAfter`, but only do so when the specification genuinely calls for relaxing by one representable step.
 
-Không dùng nó như một cách “sửa” chung khi hai phép tính số thực không bằng nhau. Sai số có thể lớn hơn một bước, phụ thuộc thuật toán hoặc xuất phát từ điều kiện không phù hợp. Cần phân tích nguyên nhân và tiêu chí chấp nhận.
+Do not use it as a generic "fix" when two floating-point computations disagree. Error may exceed one step, depend on the algorithm, or stem from an inappropriate condition. Analyze the root cause and acceptance criteria.
 
-### Tạo điểm nằm sát phía trong một miền
+### Generating a Point Just Inside a Domain
 
-Trong một số thử nghiệm số học, muốn tạo giá trị máy ngay bên trong miền có biên hữu hạn. Có thể dùng hướng về phía trong, ví dụ điểm dưới 1.0 nhưng gần nó nhất bằng `nextAfter(1.0, NEGATIVE_INFINITY)`.
+In some numerical tests, you want a machine value right inside a domain with a finite boundary. You can move inward, for instance getting the point below `1.0` closest to it via `nextAfter(1.0, NEGATIVE_INFINITY)`.
 
-Tuy nhiên, “chỉ dịch một bước để nằm trong miền” không tự bảo đảm một thuật toán số học ổn định. Đây là công cụ tạo dữ liệu/cận theo số máy, không phải một chứng minh sai số của toàn bộ phép tính.
+However, "shifting one step to stay inside the domain" does not automatically guarantee a numerically stable algorithm. It is a tool for constructing machine-level test data or bounds, not an error proof for the entire computation.
 
-## 10. Phân biệt với các API gần giống
+## 10. Distinguishing Related APIs
 
-| API/cách làm | Mục đích |
+| API / approach | Purpose |
 | --- | --- |
-| `nextAfter(x, direction)` | Chọn hàng xóm theo phía của một giá trị chỉ hướng |
-| `nextUp(x)` | Chọn hàng xóm theo phía dương vô cực |
-| `nextDown(x)` | Chọn hàng xóm theo phía âm vô cực |
-| `ulp(x)` | Tìm kích thước ulp theo định nghĩa của API |
-| `floor/ceil/rint` | Làm tròn về những giá trị nguyên theo quy tắc riêng |
-| `x + epsilon` | Thực hiện phép cộng với epsilon đã chọn, không bảo đảm hàng xóm |
-| Làm tròn thập phân | Áp quy tắc số chữ số/đơn vị thập phân, là nhu cầu khác |
+| `nextAfter(x, direction)` | Selects the neighbor toward a directional value |
+| `nextUp(x)` | Selects the neighbor toward positive infinity |
+| `nextDown(x)` | Selects the neighbor toward negative infinity |
+| `ulp(x)` | Finds the ulp size as defined by the API |
+| `floor`/`ceil`/`rint` | Rounds to integer values according to specific rules |
+| `x + epsilon` | Performs addition with a chosen epsilon; does not guarantee the neighbor |
+| Decimal rounding | Applies decimal digit/unit rules; a different need |
 
-`nextUp` có từ Java 6, còn `nextDown` được bổ sung từ Java 8. Các API này đều dùng được trên JDK 17+; không gán mốc của cả nhóm theo một thành viên.
+`nextUp` has existed since Java 6, while `nextDown` was added in Java 8. All of these APIs work on JDK 17+; do not assign a single version milestone to the whole group based on one member.
 
-Nếu chỉ muốn đi một phía cố định, nextUp/nextDown giúp thể hiện ý định ngắn hơn. Nếu phía phụ thuộc một giá trị mục tiêu, nextAfter biểu đạt trực tiếp hơn.
+If you only want to move in a fixed direction, `nextUp`/`nextDown` express the intent more concisely. If the direction depends on a target value, `nextAfter` expresses it more directly.
 
-Không suy từ dòng mô tả tổng quan của Math rằng mọi phương thức có sai số xấp xỉ như nhau. nextAfter có hợp đồng chọn giá trị biểu diễn liền kề cụ thể; cần đọc hợp đồng của chính phương thức.
+Do not infer from an overview description of `Math` that every method has the same approximate error bound. `nextAfter` has a specific contract to select the adjacent representable value; read the contract of the method itself.
 
-## 11. Cách kiểm thử và những lỗi thường gặp
+## 11. How to Test and Common Mistakes
 
-### Kiểm hàng xóm bằng expected độc lập khi phù hợp
+### Verify Neighbors with Independent Expected Values When Appropriate
 
-Quanh 1.0, có thể dùng literal nhị phân hoặc biểu diễn hex đã biết làm expected. Nếu chỉ dùng nextAfter để tạo expected rồi lại so với một hàm gọi nextAfter tương tự, test có thể không kiểm được giả định của chính nó.
+Around `1.0`, you can use known binary literals or hex representations as expected values. If you only use `nextAfter` to build the expected value and then compare it against another function calling `nextAfter` the same way, the test may fail to validate its own assumption.
 
-Khi kiểm một điều kiện nghiệp vụ, dùng nextAfter tạo đầu vào sát biên, còn expected nên đến từ đặc tả điều kiện.
+When testing a business condition, use `nextAfter` to generate boundary inputs, while deriving expected results from the condition's specification.
 
-### Chú ý dấu zero và NaN
+### Pay Attention to Zero Sign and NaN
 
-- Dùng kiểm bit hoặc biểu diễn phù hợp để phân biệt +0.0/-0.0 khi cần.
-- Dùng isNaN cho NaN.
-- Không dùng một assertion khoảng sai số lớn tới mức nó coi hai hàng xóm là “đủ giống” khi mục tiêu đang là phân biệt chính các hàng xóm.
+- Use bit checks or appropriate representations to distinguish `+0.0`/`-0.0` when needed.
+- Use `isNaN` for NaN.
+- Do not use a tolerance assertion so large that it considers two neighbors "close enough" when the goal is to distinguish the neighbors themselves.
 
-### Không tự tăng bit một cách ngây thơ
+### Do Not Naively Increment Bits
 
-Tăng một bit pattern bằng 1 không đồng nghĩa luôn tăng giá trị số: số âm, zero và NaN có cấu trúc riêng. API nextAfter tồn tại để diễn đạt đúng thao tác theo giá trị mà không bắt người gọi tự làm mọi trường hợp.
+Incrementing a bit pattern by 1 does not always increase the numeric value: negative numbers, zero, and NaN have distinct bit structures. The `nextAfter` API exists to express value-based stepping cleanly without forcing callers to implement every case manually.
 
-### Không biến nextAfter thành bước lặp thông thường
+### Do Not Turn `nextAfter` into a General Loop Step
 
-Giữa hai giá trị gần nhau theo đơn vị con người vẫn có thể có rất nhiều số máy. Lặp qua từng hàng xóm có thể cực kỳ chậm.
+Between two values that are close in human units, there can still be vastly many machine numbers. Iterating neighbor by neighbor can be extremely slow.
 
-Ngoài ra:
+Additionally:
 
-- Nếu start và direction so sánh bằng nhau, kết quả không tiến thêm.
-- Tại vô cực cùng hướng, nó không tiến nữa.
-- NaN không thể kiểm kết thúc bằng phép so sánh bằng thông thường.
-- Với hướng double không biểu diễn được bằng float, vòng lặp float yêu cầu bằng đích có thể không kết thúc như mong muốn.
+- If `start` and `direction` compare equal, the result stops advancing.
+- At infinity in the same direction, it stops advancing.
+- NaN cannot be checked for termination using ordinary equality comparisons.
+- With a `double` direction not representable as `float`, a `float` loop checking equality against the target may not terminate as expected.
 
-Nếu thật sự duyệt một đoạn số biểu diễn, cần giới hạn số bước và điều kiện dừng được thiết kế cho kiểu/miền đang dùng.
+If you truly iterate across a range of representable numbers, enforce a step limit and a termination condition designed for the type and domain in use.
 
-### Không nhầm “liền kề” với “khác nhau nhìn thấy khi in”
+### Do Not Confuse "Adjacent" with "Visibly Different When Printed"
 
-In bằng vài chữ số thập phân có thể làm hai số khác nhau hiện giống nhau. Khi cần kiểm cấu trúc số máy, dùng đủ chữ số, dạng hex hoặc biểu diễn bit.
+Printing with only a few decimal digits can make two different numbers look identical. When verifying machine-number structure, use full precision, hex format, or bit representations.
 
-## 12. Bài tập tự kiểm chứng
+## 12. Self-Check Exercises
 
-1. Thay start 1.0 bằng 2.0 và tính khoảng về phía trên/dưới bằng nextAfter. Giải thích vai trò ranh giới số mũ, thay vì chỉ ghi hai số thập phân.
-2. Với start âm, so sánh hướng về 0 và hướng âm vô cực. Hướng nào làm giá trị lớn hơn? Hướng nào làm độ lớn tăng?
-3. Kiểm `nextAfter(+0.0,-0.0)` bằng `==0.0` rồi bằng biểu diễn bit. Phép nào xác minh được dấu zero?
-4. Tạo direction double lớn hơn 1.0 nhưng chưa tới float kế tiếp. Chứng minh kết quả float có thể vượt direction.
-5. Dùng bộ ba below/equal/above để kiểm một hàm chấp nhận khoảng đóng `[a,b]`, với a và b là các giá trị hữu hạn thông thường. Tách rõ ca NaN/vô cực theo hợp đồng hàm.
-6. Giải thích vì sao `x-Math.ulp(x)` tại x=1.0 không phải cách đúng để lấy số double liền kề phía dưới.
-7. Nêu một trường hợp cần sai số nghiệp vụ thay vì đúng một bước số máy. Giải thích vì sao nextAfter chưa đủ để xác định sai số đó.
+1. Replace `start` `1.0` with `2.0` and compute the upward and downward gaps using `nextAfter`. Explain the role of the exponent boundary rather than merely listing two decimal numbers.
+2. For a negative `start`, compare moving toward `0` and moving toward negative infinity. Which direction makes the value larger? Which direction increases magnitude?
+3. Check `nextAfter(+0.0,-0.0)` with `==0.0` and then with its bit representation. Which check verifies the sign of zero?
+4. Construct a `double` direction greater than `1.0` but not yet reaching the next `float`. Demonstrate that the `float` result can overshoot `direction`.
+5. Use the `below`/`equal`/`above` triplet to test a function accepting a closed interval `[a,b]`, where `a` and `b` are ordinary finite values. Separate the NaN/infinity cases according to the function's contract.
+6. Explain why `x-Math.ulp(x)` at `x=1.0` is not the right way to get the adjacent `double` below.
+7. Give a scenario that requires a domain tolerance rather than exactly one machine step. Explain why `nextAfter` is not enough to define that tolerance.
 
-Điều cần nắm là **nextAfter chọn đúng một giá trị biểu diễn kế bên theo hướng, còn độ dài bước phụ thuộc kiểu và vị trí trên tập số**. Nó đặc biệt hữu ích để khám phá biểu diễn nhị phân và tạo kiểm thử sát biên khi dùng đúng hợp đồng.
+The key takeaway is that **`nextAfter` selects the exact adjacent representable value in a given direction, while the step size depends on the type and position on the number line**. It is especially helpful for exploring binary representation and creating tight boundary tests when used according to its contract.
 
-## Tài liệu đối chiếu
+## References
 
-- [Math.nextAfter(double, double)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html#nextAfter(double,double)): quy tắc chọn hàng xóm và các trường hợp đặc biệt.
-- [Math.nextAfter(float, double)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html#nextAfter(float,double)): kiểu hướng và tập kết quả float.
-- [Double](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Double.html): zero có dấu, NaN, giới hạn và biểu diễn hex.
-- [Float](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Float.html): độ chính xác và các giới hạn của float.
+- [Math.nextAfter(double, double)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html#nextAfter(double,double)): neighbor selection rules and special cases.
+- [Math.nextAfter(float, double)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html#nextAfter(float,double)): direction type and `float` result set.
+- [Double](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Double.html): signed zero, NaN, limits, and hex representation.
+- [Float](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Float.html): `float` precision and limits.

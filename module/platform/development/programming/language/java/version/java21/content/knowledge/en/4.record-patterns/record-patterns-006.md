@@ -1,16 +1,16 @@
-# Khai báo component pattern bằng kiểu tường minh hoặc `var`
+# Declaring Component Patterns with Explicit Types or `var`
 
-## 1. Record pattern và component pattern
+## 1. Record Patterns and Component Patterns
 
-Trong Java 21, **record pattern** cho phép kiểm tra một giá trị có thuộc một record class hay không, đồng thời tách các component của record thành những pattern variable để sử dụng trực tiếp. Tính năng này đã trở thành tính năng chính thức trong Java 21 theo JEP 440; khi biên dịch mã Java 21, không cần bật preview feature.
+In Java 21, a **record pattern** lets you test whether a value belongs to a record class while extracting the record's components into pattern variables for direct use. This feature became a standard feature in Java 21 under JEP 440; when compiling Java 21 code, preview features do not need to be enabled.
 
-Ví dụ, khai báo một record biểu diễn tọa độ:
+For example, declare a record representing coordinates:
 
 ```java
 record Point(double x, double y) {}
 ```
 
-Ta có thể kiểm tra và lấy hai component bằng record pattern:
+You can test and extract both components using a record pattern:
 
 ```java
 static void printPoint(Object value) {
@@ -20,19 +20,19 @@ static void printPoint(Object value) {
 }
 ```
 
-`Point(double x, double y)` là record pattern. Hai pattern nằm trong dấu ngoặc là **component pattern**. Java kiểm tra giá trị bên ngoài có phải `Point` hay không, sau đó lấy từng component thông qua accessor tương ứng và kiểm tra component theo pattern đã khai báo.
+`Point(double x, double y)` is a record pattern. The two patterns inside the parentheses are **component patterns**. Java checks whether the outer value is a `Point`, then retrieves each component via its corresponding accessor and tests it against the declared pattern.
 
-Component pattern có thể là:
+A component pattern can be:
 
-- **Type pattern với kiểu tường minh**: ghi kiểu dữ liệu và tên biến, ví dụ `String name`, `double x`.
-- **Type pattern dùng `var`**: chỉ ghi `var` và tên biến, ví dụ `var name`, để compiler suy luận kiểu từ component tương ứng.
-- **Record pattern lồng nhau**: dùng một record pattern làm component pattern để tiếp tục tách một record con.
+- **A type pattern with an explicit type**: specifies a data type and a variable name, such as `String name` or `double x`.
+- **A type pattern using `var`**: specifies only `var` and a variable name, such as `var name`, letting the compiler infer the type from the corresponding component.
+- **A nested record pattern**: uses another record pattern as a component pattern to further deconstruct a child record.
 
-Danh sách component pattern phải có đúng số lượng và đúng thứ tự như các record component trong khai báo record. Mỗi component được xử lý theo vị trí tương ứng.
+The component pattern list must have the exact same count and order as the record components in the record declaration. Each component is processed by its corresponding position.
 
-## 2. Khai báo component pattern bằng kiểu tường minh
+## 2. Declaring Component Patterns with Explicit Types
 
-Với kiểu tường minh, ta ghi kiểu của biến ngay trong component pattern. Kiểu này có thể là kiểu nguyên thủy hoặc kiểu tham chiếu, miễn là pattern phù hợp với kiểu component tương ứng.
+With explicit types, you write the variable's type directly inside the component pattern. This type can be a primitive type or a reference type, provided the pattern matches the corresponding component type.
 
 ```java
 record Point(double x, double y) {}
@@ -40,122 +40,122 @@ record Person(String name, int age) {}
 
 static void printDetails(Object value) {
     if (value instanceof Point(double x, double y)) {
-        // x và y có kiểu double
+        // x and y have type double
         System.out.println(Math.hypot(x, y));
     }
 
     if (value instanceof Person(String name, int age)) {
-        // name có kiểu String, age có kiểu int
+        // name has type String, age has type int
         System.out.println(name + " - " + age);
     }
 }
 ```
 
-Ở đây, `double x`, `double y`, `String name` và `int age` đều là khai báo pattern variable trong vị trí component. Java 21 cho phép type pattern với kiểu nguyên thủy trong component pattern khi kiểu đó khớp với kiểu component, ví dụ `double` với component `double`. Quy tắc này thuộc ngữ cảnh record pattern; không nên suy ra rằng có thể dùng `value instanceof int number` như một type pattern độc lập.
+Here, `double x`, `double y`, `String name`, and `int age` are all pattern variable declarations in component positions. Java 21 allows primitive type patterns in component positions when the type matches the component type, such as `double` for a `double` component. This rule applies in the context of record patterns; do not infer that `value instanceof int number` can be used as a standalone type pattern.
 
-Kiểu tường minh đặc biệt hữu ích khi component được khai báo bằng một kiểu tổng quát hơn nhưng chương trình chỉ muốn xử lý một kiểu con cụ thể:
+Explicit types are especially useful when a component is declared with a more general type, but the program only wants to handle a specific subtype:
 
 ```java
 record Message(Object payload, String source) {}
 
 static void handle(Object value) {
     if (value instanceof Message(String text, String source)) {
-        // Chỉ vào nhánh này khi payload là String.
+        // Enters this branch only when payload is a String.
         System.out.println(source + ": " + text.toUpperCase());
     }
 }
 ```
 
-Component `payload` được khai báo là `Object`, nhưng pattern `String text` yêu cầu giá trị thực tế có thể được ép kiểu sang `String`. Nếu `payload` là một `Integer` hoặc một kiểu không tương thích, toàn bộ record pattern không khớp và thân `if` không chạy.
+The `payload` component is declared as `Object`, but the `String text` pattern requires the runtime value to be castable to `String`. If `payload` is an `Integer` or an incompatible type, the entire record pattern does not match and the `if` body does not run.
 
-Kiểu tường minh giúp thể hiện rõ ý định và thu hẹp kiểu của biến ngay tại nơi sử dụng. Khi cần kiểm tra kiểu con, đây thường là lựa chọn dễ đọc hơn việc nhận một biến `Object` rồi ép kiểu thủ công.
+Explicit types make intent clear and narrow the variable's type right at the point of use. When checking a subtype is needed, this is usually more readable than receiving an `Object` variable and casting manually.
 
-## 3. Khai báo component pattern bằng `var`
+## 3. Declaring Component Patterns with `var`
 
-Nếu kiểu của component đã rõ từ khai báo record hoặc từ kiểu tham số hóa của record pattern, có thể dùng `var` để compiler tự suy luận kiểu pattern variable.
+If a component's type is already clear from the record declaration or from the parameterized type of the record pattern, `var` can be used so the compiler infers the pattern variable's type.
 
 ```java
 record Point(double x, double y) {}
 
 static void printPoint(Object value) {
     if (value instanceof Point(var x, var y)) {
-        // Compiler suy luận x và y đều có kiểu double.
+        // The compiler infers both x and y to have type double.
         System.out.println(Math.hypot(x, y));
     }
 }
 ```
 
-`Point(var x, var y)` có cùng mục đích tách dữ liệu như `Point(double x, double y)`. Khác biệt là kiểu của biến được suy luận từ kiểu component thay vì được lặp lại trong mã nguồn.
+`Point(var x, var y)` serves the same deconstruction purpose as `Point(double x, double y)`. The difference is that the variable types are inferred from the component types instead of being repeated in the source code.
 
-Với record có component kiểu tham chiếu, `var` cũng lấy kiểu khai báo của component:
+For records with reference-type components, `var` also takes the declared component type:
 
 ```java
 record Person(String name, int age) {}
 
 static void printPerson(Object value) {
     if (value instanceof Person(var name, var age)) {
-        // name có kiểu String; age có kiểu int.
+        // name has type String; age has type int.
         System.out.println(name + " - " + age);
     }
 }
 ```
 
-Kiểu được suy luận từ kiểu component sau khi áp dụng kiểu của record pattern. `var` không đợi đến runtime để suy ra kiểu cụ thể của object đang chứa. Ví dụ, nếu component khai báo là `Object`, biến được khai báo bằng `var` vẫn có kiểu tĩnh `Object`, kể cả khi object thực tế là một `String`.
+The type is inferred from the component type after applying the type of the record pattern. `var` does not wait until runtime to deduce the concrete type of the contained object. For example, if a component is declared as `Object`, a variable declared with `var` still has static type `Object`, even when the actual runtime object is a `String`.
 
-Trong Java 21, `var` ở đây được dùng trực tiếp trong danh sách component của record pattern. Nó không phải cách viết type pattern độc lập như `value instanceof var result`.
+In Java 21, `var` here is used directly inside the component list of a record pattern. It is not a standalone type pattern syntax like `value instanceof var result`.
 
-## 4. So sánh kiểu tường minh và `var`
+## 4. Comparing Explicit Types and `var`
 
-| Tiêu chí | Kiểu tường minh | `var` |
+| Criterion | Explicit Type | `var` |
 |---|---|---|
-| Cách viết | `String text`, `double x` | `var text`, `var x` |
-| Nguồn xác định kiểu | Kiểu ghi trực tiếp trong pattern | Kiểu component tương ứng sau khi suy luận kiểu record pattern |
-| Thu hẹp kiểu component tổng quát | Có thể, ví dụ `String` từ component `Object` | Không; giữ kiểu được suy luận từ component |
-| Mức độ thể hiện kiểu trong mã nguồn | Rõ ràng ngay tại vị trí khai báo | Gọn hơn khi kiểu đã hiển nhiên từ record |
-| Tình huống phù hợp | Cần kiểm tra kiểu con hoặc muốn nhấn mạnh kiểu sử dụng | Component có kiểu đã rõ, nhất là record có nhiều component |
+| Syntax | `String text`, `double x` | `var text`, `var x` |
+| Type source | Type written directly in the pattern | Corresponding component type after record pattern type inference |
+| Narrowing a general component type | Possible, e.g., `String` from an `Object` component | No; keeps the type inferred from the component |
+| Type visibility in source code | Explicit right at the declaration site | More concise when the type is already obvious from the record |
+| Suitable situations | Need to check a subtype or want to emphasize the target type | Component type is already clear, especially for records with many components |
 
-Chọn `var` để giảm lặp lại khi kiểu component đã đủ rõ. Chọn kiểu tường minh khi cần kiểm tra một kiểu con, khi muốn người đọc nhận ra kiểu đích ngay tại chỗ, hoặc khi kiểu component là `Object`/interface nhưng logic chỉ chấp nhận một kiểu cụ thể.
+Choose `var` to reduce repetition when the component type is clear enough. Choose an explicit type when you need to check a subtype, when you want readers to see the target type immediately in place, or when the component type is `Object`/an interface while the logic accepts only a specific type.
 
-Không nên dùng `var` với suy nghĩ rằng nó tự động biến một component `Object` thành kiểu runtime thực tế. Nếu cần một `String` từ component `Object`, hãy dùng `String text` để pattern thực hiện kiểm tra kiểu.
+Do not use `var` assuming it automatically converts an `Object` component to its actual runtime type. If you need a `String` from an `Object` component, use `String text` so the pattern performs the type check.
 
-## 5. Khác biệt khi component có thể là `null`
+## 5. Differences When a Component Can Be `null`
 
-Đây là một quy tắc quan trọng khi chọn kiểu pattern. Cần phân biệt giá trị của record bên ngoài với giá trị của từng component:
+This is an important rule when choosing a component pattern type. Distinguish between the outer record value and each individual component value:
 
-- **Record bên ngoài bằng `null`**: không khớp với bất kỳ record pattern nào.
-- **Component có kiểu tham chiếu**: một type pattern trực tiếp trong danh sách component có thể khớp `null` nếu pattern đó là *unconditional* đối với kiểu component.
-- **Pattern kiểu con**: nếu kiểu pattern hẹp hơn kiểu component và không unconditional, `null` không khớp pattern đó.
+- **Outer record is `null`**: does not match any record pattern.
+- **Reference-type component**: a direct type pattern in the component list can match `null` if that pattern is *unconditional* for the component's declared type.
+- **Subtype pattern**: if the pattern type is narrower than the component type and is not unconditional, `null` does not match that pattern.
 
-Ví dụ:
+Example:
 
 ```java
 record Person(String name, Object note) {}
 
 static void inspect(Object value) {
     if (value instanceof Person(String name, var note)) {
-        // String name là pattern unconditional cho component String.
-        // var note có kiểu Object.
+        // String name is an unconditional pattern for the String component.
+        // var note has type Object.
         System.out.println(name);
         System.out.println(note);
     }
 
     if (value instanceof Person(String name, String note)) {
-        // Component note có kiểu Object.
-        // Pattern String note chỉ khớp khi note là String khác null.
+        // The note component has type Object.
+        // Pattern String note matches only when note is a non-null String.
         System.out.println(name + ": " + note);
     }
 }
 ```
 
-Trong pattern đầu tiên, `String name` là unconditional đối với component khai báo `String`, nên pattern variable `name` có thể được khởi tạo bằng `null`. `var note` được suy luận thành `Object`, cũng có thể nhận `null`.
+In the first pattern, `String name` is unconditional for the component declared as `String`, so the pattern variable `name` can be initialized with `null`. `var note` is inferred as `Object`, which can also receive `null`.
 
-Trong pattern thứ hai, component `note` được khai báo là `Object`, còn pattern yêu cầu `String`. Đây là kiểm tra kiểu có điều kiện: `null` không khớp `String note`, và một giá trị không phải `String` cũng không khớp. Do đó, toàn bộ record pattern thất bại nếu `note` là `null` hoặc không phải `String`.
+In the second pattern, the `note` component is declared as `Object`, while the pattern requires `String`. This is a conditional type check: `null` does not match `String note`, and a non-`String` value does not match either. Consequently, the entire record pattern fails if `note` is `null` or not a `String`.
 
-Quy tắc này được đặc tả tại JLS 21, mục 14.30.1 đến 14.30.3. Khi thiết kế dữ liệu, hãy xác định rõ component nào cho phép `null` và chọn pattern phù hợp; đừng giả định mọi type pattern trong component đều xử lý `null` giống nhau.
+This rule is specified in JLS 21, sections 14.30.1 through 14.30.3. When designing data structures, clearly determine which components allow `null` and choose appropriate patterns; do not assume every type pattern in a component list handles `null` the same way.
 
-## 6. Suy luận kiểu với generic record
+## 6. Type Inference with Generic Records
 
-Với generic record, kiểu component có thể phụ thuộc vào type argument của record. Java 21 có thể suy luận type argument của record pattern và kiểu biến được khai báo bằng `var`.
+With a generic record, component types can depend on the record's type arguments. Java 21 can infer the type arguments of a record pattern and the types of variables declared with `var`.
 
 ```java
 record Box<T>(T value) {}
@@ -166,19 +166,19 @@ static void printBox(Box<String> box) {
     }
 
     if (box instanceof Box(var text)) {
-        // Compiler suy luận pattern thành Box<String>(String text).
+        // The compiler infers the pattern as Box<String>(String text).
         System.out.println(text.toUpperCase());
     }
 }
 ```
 
-Trong ví dụ thứ hai, kiểu `Box<String>` của biểu thức `box` cung cấp thông tin để compiler suy luận type argument `String`. Vì vậy, `text` có kiểu tĩnh `String`, không phải `Object`.
+In the second example, the `Box<String>` type of the expression `box` provides the information for the compiler to infer the type argument `String`. Therefore, `text` has static type `String`, not `Object`.
 
-Kiểm tra generic vẫn phải an toàn. Java không cho phép dùng một record pattern tham số hóa nếu việc kiểm tra đòi hỏi unchecked conversion. Chẳng hạn, từ một biến raw `Box`, không thể tùy tiện khẳng định giá trị đó là `Box<String>` bằng record pattern `Box<String>(var text)`. Hãy giữ kiểu generic chính xác ở API và biến trung gian để compiler có đủ thông tin kiểm tra.
+Generic checks must still be safe. Java does not allow a parameterized record pattern if the check requires an unchecked conversion. For instance, from a raw `Box` variable, you cannot arbitrarily assert that the value is a `Box<String>` with the record pattern `Box<String>(var text)`. Keep accurate generic types in APIs and intermediate variables so the compiler has sufficient information to check.
 
-## 7. Kết hợp component pattern lồng nhau
+## 7. Combining Nested Component Patterns
 
-Khi một record chứa record khác, có thể đặt record pattern trực tiếp ở component tương ứng. Cách này giúp truy cập dữ liệu nhiều tầng mà không cần gọi chuỗi accessor thủ công.
+When one record contains another record, you can place a record pattern directly in the corresponding component position. This approach lets you access multi-level data without writing manual chains of accessor calls.
 
 ```java
 record Point(double x, double y) {}
@@ -197,15 +197,15 @@ static void printCustomerLocation(Object value) {
 }
 ```
 
-Pattern trên kiểm tra `Customer`, sau đó lần lượt kiểm tra component `name`, record `Address` và record `Point`. Các biến `city`, `postalCode`, `x` và `y` chỉ được khởi tạo khi tất cả component pattern đều khớp.
+The pattern above checks `Customer`, then sequentially checks the `name` component, the `Address` record, and the `Point` record. The variables `city`, `postalCode`, `x`, and `y` are initialized only when all component patterns match.
 
-Nếu `address` hoặc `location` bằng `null`, record pattern lồng nhau tương ứng không khớp và toàn bộ pattern bên ngoài thất bại. Nếu `city` là `null`, `var city` có thể nhận `null`; còn `String postalCode` là unconditional đối với component `String`, nên cũng có thể nhận `null`. Nếu nghiệp vụ yêu cầu các giá trị này bắt buộc khác `null`, cần validation ở nơi tạo record hoặc thêm điều kiện kiểm tra rõ ràng.
+If `address` or `location` is `null`, the corresponding nested record pattern does not match and the entire outer pattern fails. If `city` is `null`, `var city` can receive `null`; and `String postalCode` is unconditional for the `String` component, so it can also receive `null`. If business logic requires these values to be strictly non-null, add validation where the record is constructed or add explicit check conditions.
 
-## 8. Dùng record pattern trong `instanceof` và `switch`
+## 8. Using Record Patterns in `instanceof` and `switch`
 
-Record pattern có thể được sử dụng trong biểu thức `instanceof`, `switch` statement và `switch` expression. Pattern variable chỉ có thể được sử dụng trong phạm vi mà compiler xác định pattern đã khớp.
+Record patterns can be used in `instanceof` expressions, `switch` statements, and `switch` expressions. Pattern variables can be used only within the scope where the compiler determines that the pattern has matched.
 
-Với `instanceof`, có thể kết hợp pattern với điều kiện bằng `&&`:
+With `instanceof`, you can combine a pattern with conditions using `&&`:
 
 ```java
 record Point(double x, double y) {}
@@ -217,9 +217,9 @@ static boolean isInFirstQuadrant(Object value) {
 }
 ```
 
-`x` và `y` chỉ được sử dụng ở vế phải của `&&` sau khi record pattern khớp. Nếu pattern không khớp, các điều kiện phía sau không được đánh giá.
+`x` and `y` are used on the right-hand side of `&&` only after the record pattern matches. If the pattern does not match, the subsequent conditions are not evaluated.
 
-Trong `switch`, mỗi nhánh có thể khai báo component pattern riêng:
+In `switch`, each branch can declare its own component patterns:
 
 ```java
 record Point(double x, double y) {}
@@ -234,39 +234,39 @@ static String describe(Object value) {
 }
 ```
 
-Record pattern không khớp selector `null`. Nếu `switch` cần xử lý `null`, hãy khai báo `case null` riêng. `default` không tự động thay thế nhánh `case null`.
+A record pattern does not match a `null` selector. If a `switch` needs to handle `null`, declare a separate `case null`. `default` does not automatically replace a `case null` branch.
 
-## 9. Cơ chế khớp pattern và các giới hạn cần nhớ
+## 9. Pattern Matching Mechanism and Limitations to Remember
 
-Khi runtime kiểm tra một record pattern, Java thực hiện các bước chính:
+When checking a record pattern at runtime, Java performs the main steps:
 
-1. Giá trị bên ngoài phải khác `null` và có thể được ép kiểu an toàn sang record type trong pattern.
-2. Java gọi accessor tương ứng của từng record component để lấy giá trị.
-3. Mỗi giá trị component được kiểm tra với component pattern cùng vị trí.
-4. Chỉ khi tất cả component pattern khớp, các pattern variable trong danh sách mới được khởi tạo và sử dụng.
+1. The outer value must be non-null and safely castable to the record type in the pattern.
+2. Java invokes each record component's corresponding accessor to obtain its value.
+3. Each component value is tested against the component pattern at the same position.
+4. Only when all component patterns match are the pattern variables in the list initialized and usable.
 
-Việc tách component dựa trên accessor method. Nếu accessor hoàn tất bất thường do ném exception, quá trình pattern matching kết thúc bằng `MatchException`, với nguyên nhân được giữ trong cause. Vì vậy, accessor của record nên tuân thủ hợp đồng component và tránh side effect khó dự đoán.
+Component extraction relies on accessor methods. If an accessor completes abruptly by throwing an exception, pattern matching completes abruptly by throwing `MatchException`, with the original cause preserved as its cause. Therefore, record accessors should honor the component contract and avoid unpredictable side effects.
 
-Một số giới hạn thực tế:
+Some practical limitations:
 
-- Số lượng component pattern phải bằng số record component; không thể tự ý bỏ qua vị trí giữa danh sách.
-- Không khai báo trùng tên pattern variable trong cùng một record pattern.
-- `var` trong pattern chỉ dùng trực tiếp tại vị trí component của record pattern.
-- Với generic record, type argument phải được suy luận hoặc kiểm tra mà không cần unchecked conversion.
-- Record pattern bên ngoài và record pattern lồng nhau đều không khớp giá trị `null` của chính record tương ứng.
+- The number of component patterns must equal the number of record components; you cannot arbitrarily skip positions in the middle of the list.
+- Duplicate pattern variable names cannot be declared within the same record pattern.
+- `var` in patterns is used directly only at component positions of a record pattern.
+- For generic records, type arguments must be inferred or checked without requiring an unchecked conversion.
+- Both outer record patterns and nested record patterns do not match a `null` value for their respective record.
 
-## 10. Chọn cách khai báo phù hợp
+## 10. Choosing the Appropriate Declaration Style
 
-Hãy ưu tiên kiểu tường minh khi cần kiểm tra component có kiểu tổng quát, ví dụ `Object`, có thực sự chứa một kiểu con cụ thể hay không. Cách này vừa thực hiện kiểm tra kiểu vừa cung cấp biến có kiểu đích để sử dụng an toàn.
+Prefer explicit types when you need to check whether a component with a general type, such as `Object`, actually holds a specific subtype. This both performs the type check and provides a variable of the target type for safe use.
 
-Hãy ưu tiên `var` khi kiểu component đã được định nghĩa rõ trong record hoặc được suy luận từ generic type argument. Cách viết này giảm lặp lại kiểu và giúp pattern tập trung vào cấu trúc dữ liệu.
+Prefer `var` when component types are already clearly defined in the record or inferred from generic type arguments. This style reduces type repetition and keeps the pattern focused on data structure.
 
-Với record lồng nhau, có thể kết hợp cả hai: dùng record pattern để đi sâu vào cấu trúc, dùng kiểu tường minh ở nơi cần thu hẹp kiểu, và dùng `var` ở nơi kiểu component đã rõ. Dù chọn cách nào, hãy xác định chính sách `null` và generic trước khi dựa vào kết quả pattern.
+With nested records, you can combine both: use record patterns to traverse into the structure, use explicit types where type narrowing is needed, and use `var` where component types are already clear. Whichever style you choose, determine your `null` and generics policies before relying on pattern results.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [Java SE 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): cú pháp, `var`, generic record và record pattern lồng nhau.
-- [Java Language Specification, Java SE 21 — Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): quy tắc component pattern, suy luận kiểu, null matching và quá trình pattern matching.
-- [JEP 440 — Record Patterns](https://openjdk.org/jeps/440): thiết kế và trạng thái chính thức của record patterns trong Java 21.
+- [Java SE 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): syntax, `var`, generic records, and nested record patterns.
+- [Java Language Specification, Java SE 21 — Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): component pattern rules, type inference, null matching, and the pattern matching process.
+- [JEP 440 — Record Patterns](https://openjdk.org/jeps/440): design and standard status of record patterns in Java 21.
 
-Khi đọc ví dụ record pattern, hãy luôn xác định kiểu khai báo của từng component, kiểu pattern variable sau suy luận và điều kiện để component khớp. Ba yếu tố này giúp chọn đúng giữa kiểu tường minh và `var`, đồng thời tránh lỗi khi dữ liệu có thể chứa `null` hoặc generic type.
+When reading record pattern examples, always identify the declared type of each component, the inferred type of each pattern variable, and the matching conditions for each component. These three factors help you choose properly between explicit types and `var`, while avoiding bugs when data may contain `null` or generic types.

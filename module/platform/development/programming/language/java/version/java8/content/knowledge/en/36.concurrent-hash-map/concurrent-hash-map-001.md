@@ -1,33 +1,33 @@
-# ConcurrentHashMap: compute, computeIfAbsent và merge theo khóa
+# ConcurrentHashMap: compute, computeIfAbsent, and merge by Key
 
-**Chủ đề cha:** `ConcurrentHashMap`. **Đề bài:** Sử dụng `compute`, `computeIfAbsent` và `merge` khi nhiều thread cùng tạo/cập nhật ánh xạ của một khóa; phân biệt khi nào callback được gọi, giá trị trả về `null` có nghĩa gì, mức nguyên tử được bảo đảm và giới hạn thực tế của việc cập nhật nhiều khóa hoặc giá trị mutable. Các ví dụ tập trung vào cơ chế **nguyên tử theo ánh xạ của khóa**, tránh lối viết `get` rồi `put` gây lost update.
+**Parent topic:** `ConcurrentHashMap`. **Problem statement:** Using `compute`, `computeIfAbsent`, and `merge` when multiple threads concurrently create/update a key's mapping; distinguishing when the callback is invoked, what a `null` return value means, the level of atomicity guaranteed, and the practical limits of updating multiple keys or mutable values. The examples focus on **per-key mapping atomicity**, avoiding the `get`-then-`put` style that causes lost updates.
 
-**Phiên bản:** `ConcurrentHashMap` đã có từ Java trước Java 8, còn các phương thức compute/merge theo hàm được bổ sung vào bộ Map/ConcurrentMap ở **Java 8** và vẫn là API hiện hành. `LongAdder` cũng có từ Java 8. Những chương trình độc lập dùng **JDK 17+**, lệnh `javac --release 17` và stdout kiểm chứng được; không cần kỹ thuật đồng bộ hoặc thư viện đã lỗi thời.
+**Version:** `ConcurrentHashMap` has existed since Java versions prior to Java 8, while the functional compute/merge methods were added to the Map/ConcurrentMap family in **Java 8** and remain current APIs. `LongAdder` has also been available since Java 8. Standalone programs use **JDK 17+**, the `javac --release 17` command, and verifiable stdout; no obsolete synchronization techniques or deprecated libraries are needed.
 
-> **Nguyên tắc:** `ConcurrentHashMap.compute(key, fn)`, `computeIfAbsent(key, fn)` và `merge(key, value, fn)` thực hiện **việc tính toán/cập nhật ánh xạ tương ứng một cách nguyên tử**. Trong bản triển khai `ConcurrentHashMap`, callback compute được gọi một lần cho mỗi lời gọi, còn callback computeIfAbsent chỉ được gọi khi khóa vắng mặt ở lúc thực thi thao tác. Nhưng tính nguyên tử **không kéo dài sang toàn map, các khóa khác hoặc nội dung mutable được lấy ra**. Callback phải **ngắn, đơn giản, không tự cập nhật map này**, vì một số thao tác cập nhật khác có thể phải chờ khi callback đang chạy.
+> **Principle:** `ConcurrentHashMap.compute(key, fn)`, `computeIfAbsent(key, fn)`, and `merge(key, value, fn)` perform **the computation/update of the corresponding mapping atomically**. In the `ConcurrentHashMap` implementation, the `compute` callback is invoked once per invocation, whereas the `computeIfAbsent` callback is only invoked when the key is absent at the time the operation executes. However, atomicity **does not extend to the entire map, other keys, or retrieved mutable contents**. The callback must be **short, simple, and must not update this map itself**, because some other update operations may have to wait while the callback is running.
 
-## 1. Bài toán: get rồi put không phải một thao tác nguyên tử
+## 1. The problem: get then put is not an atomic operation
 
-Tưởng tượng nhiều request cùng tăng số lượt xem cho khóa `"article-7"`:
+Imagine multiple requests concurrently incrementing the view count for the key `"article-7"`:
 
 ```java
 ConcurrentHashMap<String, Integer> counters =
         new ConcurrentHashMap<>();
 counters.put("article-7", 0);
 
-// Phản ví dụ khi nhiều thread cùng chạy:
+// Anti-pattern when multiple threads run concurrently:
 Integer old = counters.get("article-7");
 counters.put("article-7", old + 1);
 ```
 
-Đây là **đoạn mã minh họa bên trong phương thức**, không phải một demo chạy đa luồng độc lập. Dù cả `get` và `put` của `ConcurrentHashMap` đều thread-safe, tổ hợp `get -> cộng -> put` **không nguyên tử**. Hai thread có thể cùng đọc 0, rồi cùng ghi 1, khiến kết quả cuối là 1 thay vì 2 (*lost update*).
+This is an **illustrative snippet inside a method**, not a standalone multithreaded demo. Even though both `get` and `put` on `ConcurrentHashMap` are thread-safe, the `get -> increment -> put` sequence is **not atomic**. Two threads can both read 0, and then both write 1, resulting in a final value of 1 instead of 2 (*lost update*).
 
-Đây là sự khác biệt giữa:
+This is the difference between:
 
-- **An toàn cho từng lời gọi map:** không làm hỏng cấu trúc nội bộ khi nhiều thread đọc/ghi.
-- **Nguyên tử của toàn bộ phép đọc–sửa–ghi:** không thread nào chen vào giữa lúc một khóa được tính giá trị mới.
+- **Safety for each individual map call:** not corrupting the internal data structure when multiple threads read/write.
+- **Atomicity of the entire read–modify–write operation:** no other thread interleaves while a key's new value is being computed.
 
-`compute` và `merge` cho phép diễn đạt *read–modify–write* của một ánh xạ trong **một lời gọi nguyên tử**:
+`compute` and `merge` let you express a *read–modify–write* on a single mapping in **one atomic call**:
 
 ```java
 counters.compute(
@@ -37,50 +37,50 @@ counters.compute(
 counters.merge("article-7", 1, Integer::sum);
 ```
 
-Trong ví dụ hai lời gọi được thực hiện **liên tiếp**, sau đó số đếm là 2. Nếu nhiều thread cùng thực thi, mỗi lần cập nhật có ý nghĩa tuần tự trên khóa đích, tránh mất lượt tăng như chuỗi `get/put`.
+In the example, the two calls are executed **sequentially**, after which the count is 2. If multiple threads execute concurrently, each update takes effect sequentially on the target key, avoiding lost increments like a `get/put` sequence.
 
-**Cần phân biệt:** Việc tạo giá trị mới `Integer` và gán nó vào map là nguyên tử theo khóa. Nếu giá trị map là một `ArrayList` và thread tự gọi `list.add(...)` ngoài hàm map, CHM **không tự biến ArrayList thành thread-safe**.
+**Distinction to make:** Creating a new `Integer` value and assigning it into the map is atomic per key. If the map value is an `ArrayList` and threads call `list.add(...)` outside the map method, CHM **does not automatically make ArrayList thread-safe**.
 
-## 2. ConcurrentHashMap không chứa null: Nền tảng ngữ nghĩa compute
+## 2. ConcurrentHashMap does not contain null: The foundation of compute semantics
 
-`ConcurrentHashMap` **không chấp nhận khóa null hoặc giá trị null**. Nó được thiết kế để việc `get(key) == null` có ý nghĩa đáng tin là **không có ánh xạ hiện tại**.
+`ConcurrentHashMap` **does not accept null keys or null values**. It is designed so that `get(key) == null` reliably means **there is currently no mapping**.
 
-Ví dụ:
+Example:
 
 ```java
 ConcurrentHashMap<String, Integer> map =
         new ConcurrentHashMap<>();
 
-map.put("ok", 10);   // Hợp lệ.
-// map.put("bad", null); // Ném NullPointerException.
-// map.put(null, 20);   // Ném NullPointerException.
+map.put("ok", 10);   // Valid.
+// map.put("bad", null); // Throws NullPointerException.
+// map.put(null, 20);   // Throws NullPointerException.
 ```
 
-Đây là đoạn **trong phương thức**; các dòng bị comment cố ý là các lời gọi không hợp lệ.
+This is a **method-body snippet**; the commented-out lines are intentionally invalid calls.
 
-Nhưng `null` **bên trong callback** có ngữ nghĩa đặc biệt:
+However, `null` **inside a callback** has special semantics:
 
-- Trong `compute`, nếu callback trả `null` → **xóa ánh xạ nếu đang có**, còn nếu vắng mặt thì vẫn vắng mặt.
-- Trong `computeIfAbsent`, nếu callback trả `null` → **không tạo ánh xạ**.
-- Trong `merge`, nếu hàm gộp được gọi cho khóa đã có và trả `null` → **xóa ánh xạ**.
-- Trong `computeIfPresent`, nếu callback trả `null` → **xóa ánh xạ**.
+- In `compute`, if the callback returns `null` → **removes the mapping if present**, or leaves it absent if absent.
+- In `computeIfAbsent`, if the callback returns `null` → **creates no mapping**.
+- In `merge`, if the merge function is called for an existing key and returns `null` → **removes the mapping**.
+- In `computeIfPresent`, if the callback returns `null` → **removes the mapping**.
 
-`null` ở đây **không được lưu vào map**. Nó là **tín hiệu điều khiển thao tác**, chứ không phải một trạng thái giá trị `key -> null`.
+Here `null` is **not stored in the map**. It is an **operation control signal**, not a `key -> null` value state.
 
-Chú ý riêng: `merge(key, value, fn)` đòi **`value` tham số là non-null**. Truyền `null` làm giá trị đến `merge` sẽ ném `NullPointerException`; khác với việc hàm remapping được gọi và *trả* `null` để xóa ánh xạ.
+Note specifically: `merge(key, value, fn)` requires the **`value` argument to be non-null**. Passing `null` as the value to `merge` throws `NullPointerException`; this differs from when the remapping function is called and *returns* `null` to remove the mapping.
 
-## 3. Bốn phép thường được so sánh
+## 3. Four commonly compared operations
 
-| Phương thức | Gọi callback khi khóa absent? | Gọi callback khi khóa present? | Callback nhận gì? | Khi callback trả null |
+| Method | Calls callback when key is absent? | Calls callback when key is present? | What does callback receive? | When callback returns null |
 | --- | --- | --- | --- | --- |
-| `compute(key, f)` | **Có** | **Có** | `(key, oldValue)`, oldValue là null nếu absent | Không tạo hoặc xóa mapping |
-| `computeIfAbsent(key, f)` | **Có** | **Không** | `(key)` | Không tạo mapping |
-| `computeIfPresent(key, f)` | **Không** | **Có** | `(key, oldValue)`, oldValue non-null | Xóa mapping |
-| `merge(key, value, f)` | **Không**; chèn ngay tham số value | **Có** | `(oldValue, incomingValue)` | Xóa mapping nếu callback được gọi |
+| `compute(key, f)` | **Yes** | **Yes** | `(key, oldValue)`, `oldValue` is null if absent | Creates no mapping or removes mapping |
+| `computeIfAbsent(key, f)` | **Yes** | **No** | `(key)` | Creates no mapping |
+| `computeIfPresent(key, f)` | **No** | **Yes** | `(key, oldValue)`, `oldValue` non-null | Removes mapping |
+| `merge(key, value, f)` | **No**; inserts parameter value directly | **Yes** | `(oldValue, incomingValue)` | Removes mapping if callback is called |
 
-Mỗi hàng mô tả `ConcurrentHashMap` khi **không có concurrent update nào khác chen vào ngoài ngữ nghĩa nguyên tử của chính lời gọi**. Với nhiều thread, sự hiện diện của một khóa có thể thay đổi trước khi phương thức thực hiện thao tác; các điều kiện trên được xét **ở điểm thực thi nguyên tử**, không phải từ kết quả `containsKey` mà caller từng đọc trước đó.
+Each row describes `ConcurrentHashMap` when **no other concurrent update interleaves outside the atomic semantics of the call itself**. With multiple threads, a key's presence can change before the method executes the operation; the conditions above are evaluated **at the point of atomic execution**, not based on a `containsKey` result the caller read earlier.
 
-### 3.1. Chữ ký API thực tế
+### 3.1. Actual API signatures
 
 ```java
 V compute(
@@ -101,25 +101,25 @@ V merge(
         BiFunction<? super V, ? super V, ? extends V> fn);
 ```
 
-Đây là **chữ ký minh họa bằng generics** lấy từ API, không phải một khai báo Java độc lập (K/V phải là tham số type của class/interface). `compute` và `computeIfPresent` truyền **key + old value**; `merge` truyền **old value + incoming value**, **không truyền key** vào callback. Lẫn lộn thứ tự này sẽ làm tính toán sai ngay cả khi chương trình biên dịch được.
+These are **illustrative signatures using generics** taken from the API, not a standalone Java declaration (`K`/`V` must be type parameters of a class/interface). `compute` and `computeIfPresent` pass **key + old value**; `merge` passes **old value + incoming value**, **without passing the key** into the callback. Mixing up this order will produce wrong calculations even though the program compiles.
 
-### 3.2. Giá trị trả về của cả phương thức
+### 3.2. Return value of the whole method
 
-Các phương thức trả **giá trị hiện tại hoặc mới sau thao tác**, hoặc `null` nếu không còn mapping. Không phải lúc nào chúng cũng trả **giá trị cũ** giống `put`.
+These methods return **the current or new value after the operation**, or `null` if no mapping remains. They do not always return the **old value** like `put`.
 
-Ví dụ `map.merge("count", 1, Integer::sum)` khi khóa absent trả **1** và lưu 1. Lần sau nếu giá trị cũ là 1, nó trả **2** và lưu 2. `map.compute("count", ..., null)` có thể trả `null` vì xóa ánh xạ.
+For example, `map.merge("count", 1, Integer::sum)` when the key is absent returns **1** and stores 1. Next time, if the old value is 1, it returns **2** and stores 2. `map.compute("count", ..., null)` can return `null` because it removes the mapping.
 
-Nếu caller muốn biết một thao tác business có thật sự cấp quyền cho request cụ thể hay không, cần thiết kế dữ liệu/trạng thái trả về phù hợp, không suy đoán từ kết quả `compute` trả 0.
+If the caller needs to know whether a business operation actually granted permission for a specific request, an appropriate return data/state must be designed rather than inferring it from `compute` returning 0.
 
-## 4. `compute`: Cập nhật bất kể khóa đã có hay chưa
+## 4. `compute`: Updating regardless of whether the key exists
 
-`compute(key, remappingFunction)` chạy callback với:
+`compute(key, remappingFunction)` runs the callback with:
 
-- `key`: khóa đang cập nhật.
-- `oldValue`: giá trị hiện có, hoặc `null` nếu khóa absent (vì CHM không hỗ trợ null values).
-- Giá trị callback trả về: sẽ là mapping mới nếu non-null; nếu null thì mapping bị xóa hoặc vẫn absent.
+- `key`: the key being updated.
+- `oldValue`: the existing value, or `null` if the key is absent (since CHM does not support null values).
+- The value returned by the callback: becomes the new mapping if non-null; if null, the mapping is removed or remains absent.
 
-Công thức tăng một đơn vị:
+Recipe for incrementing by one:
 
 ```java
 map.compute(
@@ -128,48 +128,48 @@ map.compute(
                 oldValue == null ? 1 : oldValue + 1);
 ```
 
-Đây là đoạn **trong phương thức**; `map` là `ConcurrentHashMap<String,Integer>`. Nếu không có mapping, tạo `"hits" -> 1`; nếu đang có 7, trở thành 8. Hàm được thực thi một lần cho mỗi invocation của CHM.compute theo hợp đồng API.
+This is a **method-body snippet**; `map` is `ConcurrentHashMap<String,Integer>`. If there is no mapping, it creates `"hits" -> 1`; if it currently holds 7, it becomes 8. The function is executed once per invocation of `CHM.compute` per the API contract.
 
-### 4.1. Trả null để xóa
+### 4.1. Returning null to remove
 
 ```java
 map.compute("hits", (key, oldValue) -> null);
 ```
 
-Nếu `"hits"` tồn tại, mapping bị **xóa**. Nếu chưa tồn tại, map vẫn không có khóa đó. Điều này **không** tạo ánh xạ `"hits" -> null`.
+If `"hits"` exists, the mapping is **removed**. If it does not exist, the map still does not contain that key. This does **not** create a `"hits" -> null` mapping.
 
-### 4.2. Giữ nguyên nếu không thỏa điều kiện
+### 4.2. Keeping unchanged when a condition is not met
 
-Có thể trả `oldValue` để không đổi mapping khi điều kiện không thỏa:
+You can return `oldValue` to leave the mapping unchanged when a condition is not met:
 
 ```java
 map.compute("balance", (key, old) -> {
     if (old == null) {
-        return null; // Không tự tạo số dư mới.
+        return null; // Do not create a new balance automatically.
     }
     return old >= 10 ? old - 10 : old;
 });
 ```
 
-Đây là đoạn trong phương thức. Nếu absent thì vẫn absent; nếu old=5 thì giữ 5; nếu old=15 thì giảm còn 5. **Không đặt blocking I/O, sleep hoặc retry dài bên trong callback**, vì update khác trên cùng map có thể bị ảnh hưởng khi chờ khóa nội bộ.
+This is a method-body snippet. If absent, it stays absent; if `old=5`, it stays 5; if `old=15`, it decreases to 5. **Do not place blocking I/O, sleep, or long retries inside the callback**, because other updates on the same map may be affected while waiting on internal locks.
 
-### 4.3. Tránh NullPointerException khi unboxing
+### 4.3. Avoiding NullPointerException on unboxing
 
-Đây là **phản ví dụ**:
+This is an **anti-pattern**:
 
 ```java
 map.compute("new", (key, old) -> old + 1);
 ```
 
-Nếu `"new"` absent, `old == null`, phép `old + 1` unbox Integer sẽ gây `NullPointerException`. Nên dùng điều kiện `old == null ? initial : old + delta` hoặc `merge` với incoming value khi logic chỉ là cộng/gộp.
+If `"new"` is absent, `old == null`, and `old + 1` unboxing `Integer` will cause a `NullPointerException`. Use `old == null ? initial : old + delta`, or `merge` with an incoming value when the logic is purely addition/combining.
 
-### 4.4. Bất biến của value vẫn quan trọng
+### 4.4. Value immutability still matters
 
-Nếu map lưu `Integer`, mỗi update tính một Integer mới và thay mapping. Nếu map lưu một object mutable, callback trả lại **cùng reference** sau khi sửa object có thể không bảo vệ các thay đổi đó khỏi thread khác đang giữ reference. Với một state gồm nhiều field phải cập nhật đồng thời theo khóa, thường nên lưu **value bất biến** rồi tạo value mới trong callback.
+If the map stores `Integer`, each update computes a new `Integer` and replaces the mapping. If the map stores a mutable object, having the callback return the **same reference** after mutating the object may not protect those changes from other threads holding that reference. For state with multiple fields that must be updated together per key, you should generally store an **immutable value** and create a new value inside the callback.
 
-## 5. `computeIfAbsent`: Khởi tạo khi thiếu ánh xạ
+## 5. `computeIfAbsent`: Initializing when a mapping is missing
 
-`computeIfAbsent(key, mappingFunction)` phù hợp khi một khóa **chưa có giá trị** và ta muốn tạo **một giá trị khởi đầu**:
+`computeIfAbsent(key, mappingFunction)` fits when a key **does not yet have a value** and you want to create **an initial value**:
 
 ```java
 ConcurrentHashMap<String, String> cache =
@@ -181,32 +181,32 @@ String first = cache.computeIfAbsent(
 
 String second = cache.computeIfAbsent(
         "language", key -> "WRONG");
-// Vẫn là "LANGUAGE"; callback thứ hai không được gọi.
+// Still "LANGUAGE"; the second callback is not invoked.
 ```
 
-Đây là đoạn trong phương thức. Nếu khóa có mapping non-null, phương thức trả giá trị sẵn có **mà không chạy factory**.
+This is a method-body snippet. If the key has a non-null mapping, the method returns the existing value **without running the factory**.
 
-### 5.1. Tính nguyên tử của quá trình khởi tạo
+### 5.1. Atomicity of initialization
 
-`ConcurrentHashMap` override phương thức này: toàn invocation được thực hiện nguyên tử. Nếu khóa absent, hàm ánh xạ được gọi **đúng một lần trong invocation đó**; nếu khóa present thì không gọi. Khi nhiều thread cùng cố tạo **một khóa vắng mặt**, và một callback trả giá trị non-null để cài vào map, các lời gọi khác có thể đợi và đọc mapping đã tạo, thay vì ghi đè hoặc tạo nhiều giá trị đã lưu.
+`ConcurrentHashMap` overrides this method: the entire invocation is performed atomically. If the key is absent, the mapping function is invoked **exactly once within that invocation**; if the key is present, it is not invoked. When multiple threads concurrently try to create **an absent key**, and one callback returns a non-null value to install into the map, the other calls may wait and read the created mapping instead of overwriting it or creating multiple stored values.
 
-**Đừng diễn giải quá mức thành “factory được gọi nhiều nhất một lần trong suốt đời khóa”:**
+**Do not over-interpret this as "the factory is called at most once during the lifetime of the key":**
 
-- Nếu factory trả `null`, không có mapping, lời gọi sau vẫn có thể chạy factory lần nữa.
-- Nếu factory ném exception, mapping chưa được tạo; lần sau có thể thử lại.
-- Nếu một thread xóa mapping sau khi tạo, lần `computeIfAbsent` tiếp theo có thể tạo lại.
-- Nếu value thay đổi theo một logic khác, factory hiện tại có thể không bao giờ chạy vì khóa chưa absent.
-- Đây là hợp đồng cụ thể của **ConcurrentHashMap**, không tự động áp cho mọi implementation của `ConcurrentMap`.
+- If the factory returns `null`, no mapping exists, and a later call may still run the factory again.
+- If the factory throws an exception, no mapping was created; a subsequent call may retry.
+- If a thread removes the mapping after creation, the next `computeIfAbsent` call may recreate it.
+- If the value is changed by other logic, the current factory may never run because the key is not absent.
+- This is the specific contract of **`ConcurrentHashMap`**, not automatically applicable to every implementation of `ConcurrentMap`.
 
-### 5.2. `null` không phải một cache entry
+### 5.2. `null` is not a cache entry
 
-`cache.computeIfAbsent("missing", key -> null)` trả `null`, và `cache.containsKey("missing")` vẫn **false**. Nếu dịch vụ cần cache cả trường hợp “không có dữ liệu”, hãy thiết kế một **sentinel/kiểu kết quả** phù hợp, như `Optional<Value>` đã được thỏa thuận làm value non-null, thay vì mong CHM lưu null.
+`cache.computeIfAbsent("missing", key -> null)` returns `null`, and `cache.containsKey("missing")` remains **false**. If a service needs to cache the "no data found" case as well, design an appropriate **sentinel/result type**, such as an agreed-upon non-null `Optional<Value>`, rather than expecting CHM to store null.
 
-**Cẩn thận:** `Optional.empty()` là một object non-null, nên CHM có thể lưu nó; nhưng cần xác định rõ thời gian hiệu lực của kết quả âm tính và invalidation để tránh cache “không tìm thấy” vĩnh viễn.
+**Be careful:** `Optional.empty()` is a non-null object, so CHM can store it; however, you must clearly define the TTL of negative results and invalidation to avoid caching "not found" forever.
 
-### 5.3. Callback nên ngắn và không tự sửa map
+### 5.3. Callbacks should be short and must not mutate the map itself
 
-`computeIfAbsent` thường được dùng để tạo object nhanh, ví dụ:
+`computeIfAbsent` is commonly used to create lightweight objects, for example:
 
 ```java
 ConcurrentHashMap<String, LongAdder> frequency =
@@ -217,28 +217,28 @@ frequency.computeIfAbsent(
         .increment();
 ```
 
-Khởi tạo `LongAdder` rẻ và không phụ thuộc mạng/database. Ngược lại:
+Constructing a `LongAdder` is cheap and has no network/database dependency. Conversely:
 
 ```java
-// Phản ví dụ: hàm gọi I/O chặn và có thể tốn nhiều thời gian.
+// Anti-pattern: function performs blocking I/O and may take a long time.
 cache.computeIfAbsent(
         "remote", key -> slowNetworkRequest(key));
 ```
 
-Đây là đoạn phản ví dụ, `slowNetworkRequest` chưa được khai báo, **không chạy độc lập**. Vì một số update khác có thể bị chặn khi hàm đang chạy, callback thực hiện I/O chậm rất dễ gây trễ, thậm chí tăng nguy cơ deadlock khi tài nguyên có quan hệ vòng.
+This is an anti-pattern snippet; `slowNetworkRequest` is undeclared and **does not run standalone**. Because some other updates may be blocked while the function is running, a callback performing slow I/O easily causes latency spikes and even increases deadlock risk when resources have cyclic dependencies.
 
-Nếu cần load từ DB/HTTP, hãy thiết kế **async cache/single-flight** riêng, hoặc tính giá trị ngoài map rồi dùng chiến lược atomic insertion có kiểm soát. Tuy nhiên, tính ngoài map rồi `putIfAbsent` có thể khiến nhiều thread cùng tính **dư thừa**; phải chọn đánh đổi đúng theo yêu cầu.
+If you need to load from a DB/HTTP service, design a separate **async cache/single-flight** mechanism, or compute the value outside the map and then use a controlled atomic insertion strategy. However, computing outside the map and then calling `putIfAbsent` can cause multiple threads to perform **redundant** computations; choose the right trade-off for your requirements.
 
-## 6. `merge`: Gộp giá trị đến theo khóa
+## 6. `merge`: Merging incoming values by key
 
-`merge(key, value, remappingFunction)` nhận **giá trị mới muốn bổ sung** dưới dạng tham số `value` (phải non-null):
+`merge(key, value, remappingFunction)` takes the **new value to add** as the `value` parameter (must be non-null):
 
-- Nếu khóa absent → **gắn trực tiếp `value`**, **không gọi callback**.
-- Nếu khóa present → gọi `remappingFunction(oldValue, value)`; kết quả non-null thay value.
-- Nếu callback trả `null` → xóa ánh xạ hiện tại.
-- Nếu callback ném RuntimeException/Error → mapping ban đầu vẫn không đổi.
+- If the key is absent → **associates `value` directly**, **without calling the callback**.
+- If the key is present → calls `remappingFunction(oldValue, value)`; a non-null result replaces the value.
+- If the callback returns `null` → removes the current mapping.
+- If the callback throws a RuntimeException/Error → the original mapping remains unchanged.
 
-### 6.1. Đếm lượt bằng merge
+### 6.1. Counting occurrences with merge
 
 ```java
 ConcurrentHashMap<String, Integer> counts =
@@ -249,35 +249,35 @@ counts.merge("java", 1, Integer::sum); // 2
 counts.merge("go", 1, Integer::sum);   // 1
 ```
 
-Đây là đoạn trong phương thức. Không cần kiểm tra `get` trước; hành vi absent/present được giải quyết nguyên tử trong một lời gọi.
+This is a method-body snippet. No prior `get` check is needed; the absent/present behavior is resolved atomically in a single call.
 
-### 6.2. Gộp trường hợp có thể xóa mapping
+### 6.2. Merging cases that may remove the mapping
 
 ```java
 counts.merge("java", 1, (oldCount, incoming) -> null);
-// Xóa "java" nếu nó đang tồn tại.
+// Removes "java" if it currently exists.
 ```
 
-Trả null từ **callback** là tín hiệu xóa. Trái lại:
+Returning `null` from the **callback** is the removal signal. In contrast:
 
 ```java
-// Phản ví dụ, NPE vì incoming value bắt buộc non-null:
+// Anti-pattern, NPE because incoming value must be non-null:
 counts.merge("java", null, Integer::sum);
 ```
 
-Lưu ý khi xóa theo điều kiện: nếu callback trả null khi tổng đạt 0, một lời gọi `merge` lên khóa **absent** sẽ **chèn incoming value ngay**, không chạy callback để kiểm tra. Ví dụ `merge(key, -1, Integer::sum)` khi absent sẽ chèn **-1**, điều này có thể sai với bài toán không cho số âm. Khi cần kiểm soát trạng thái absent hoặc áp đặt nhiều điều kiện, `compute` thường phù hợp hơn.
+Note on conditional removal: if the callback returns null when the sum reaches 0, a `merge` call on an **absent** key will **insert the incoming value immediately**, without calling the callback to check. For example, `merge(key, -1, Integer::sum)` when absent will insert **-1**, which may be wrong for a domain that forbids negative numbers. When you need to control the absent state or enforce multiple conditions, `compute` is usually more appropriate.
 
-### 6.3. Khi nào chọn compute thay vì merge?
+### 6.3. When to choose compute instead of merge?
 
-Dùng `merge` cho một quy tắc có dạng “giá trị mới = old kết hợp incoming”, và **giá trị đến đã có sẵn**: cộng điểm, gộp thống kê, chọn phiên bản cao hơn, gộp tập bất biến…
+Use `merge` for a rule of the form "new value = old combined with incoming" when the **incoming value is already available**: adding scores, merging statistics, picking the higher version, merging immutable sets, etc.
 
-Dùng `compute` khi cần biết **khóa đang absent hay present**, cần tạo/giữ/xóa theo điều kiện phức tạp hoặc cần giá trị mới phụ thuộc trực tiếp vào key. Ví dụ hạ số lượng còn lại nhưng **không cho âm** nên dùng compute trả old nếu không đủ, thay vì merge với số âm rồi phải sửa lại.
+Use `compute` when you need to know **whether the key is absent or present**, need to create/keep/remove based on complex conditions, or need the new value to depend directly on the key. For example, decrementing remaining stock while **disallowing negative values** should use `compute` returning `old` if insufficient, rather than `merge` with a negative number and then having to fix it afterward.
 
-**Không có một phương thức duy nhất tối ưu cho mọi nghiệp vụ:** `computeIfAbsent` là factory khi thiếu, `merge` là phép gộp với incoming value, `compute` là phép chuyển trạng thái tổng quát.
+**There is no single method optimal for every business case:** `computeIfAbsent` is a factory on absence, `merge` is a combination with an incoming value, and `compute` is a general state transition.
 
-## 7. Chương trình Java 17+: So sánh chính xác bốn phép
+## 7. Java 17+ program: Exact comparison of the four operations
 
-Tạo file **`ConcurrentMapMethodsDemo.java`**:
+Create the file **`ConcurrentMapMethodsDemo.java`**:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -331,14 +331,14 @@ public class ConcurrentMapMethodsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ConcurrentMapMethodsDemo.java
 java ConcurrentMapMethodsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 compute absent: 1
@@ -356,21 +356,21 @@ ifPresent: 7
 counter final: 7
 ```
 
-**Phân tích kết quả:**
+**Result analysis:**
 
-1. `compute` callback chạy cả khi khóa absent và present. Lần đầu nhận old=null, lần sau nhận old=1.
-2. Với khóa `"ignored"`, callback trả null: không có mapping nào được tạo.
-3. `computeIfAbsent` tạo `"default" -> 10` một lần; lần tiếp theo đọc 10 và **không gọi factory** dù lambda thứ hai có thể trả 20.
-4. `merge` ban đầu gắn trực tiếp 3, sau đó chạy `Integer::sum` để tạo 7.
-5. Callback của `merge` trả null xóa `"sum"`; `containsKey` xác nhận khóa biến mất.
-6. `computeIfPresent` chỉ cập nhật `"counter"` khi giá trị hiện có là 2, cộng 5 thành 7.
-7. Program in từng giá trị riêng, **không phụ thuộc thứ tự duyệt ConcurrentHashMap**, nên stdout xác định.
+1. The `compute` callback runs both when the key is absent and when it is present. The first time it receives `old=null`, the next time it receives `old=1`.
+2. For the key `"ignored"`, the callback returns null: no mapping is created.
+3. `computeIfAbsent` creates `"default" -> 10` once; the next call reads 10 and **does not call the factory** even though the second lambda could return 20.
+4. `merge` initially associates 3 directly, then runs `Integer::sum` to produce 7.
+5. `merge`'s callback returning null removes `"sum"`; `containsKey` confirms the key is gone.
+6. `computeIfPresent` only updates `"counter"` when its existing value is 2, adding 5 to make 7.
+7. The program prints each value individually and **does not depend on `ConcurrentHashMap` iteration order**, so stdout is deterministic.
 
-## 8. Tính nguyên tử theo khóa và cách nó tương tác với nhiều thread
+## 8. Per-key atomicity and how it interacts with multiple threads
 
-Điểm bảo đảm đặc biệt của `ConcurrentHashMap` là **toàn invocation của các hàm compute/merge được thực hiện nguyên tử** đối với ánh xạ được xử lý. Hai lời gọi `compute("count",...)` đồng thời không thể cùng đọc một giá trị cũ rồi cùng ghi đè giá trị mới gây lost update như chuỗi `get/put`.
+The special guarantee of `ConcurrentHashMap` is that **the entire invocation of the compute/merge methods is performed atomically** with respect to the mapping being processed. Two concurrent calls to `compute("count",...)` cannot both read the same old value and overwrite each other causing a lost update like a `get/put` sequence.
 
-Một pipeline có thể được hiểu như các chuyển trạng thái đối với một khóa:
+A pipeline can be understood as state transitions for a key:
 
 ```text
 count = 0
@@ -379,25 +379,25 @@ thread B compute(count, +1) -> count = 2
 ...
 ```
 
-Đây là sơ đồ **minh họa một thứ tự tương đương**, không khẳng định thread A luôn chạy trước B. Runtime có thể chọn thứ tự khác, nhưng nếu mỗi phép cập nhật cộng đúng 1 thì kết quả cuối cùng đúng bằng tổng số phép cập nhật thành công.
+This diagram **illustrates one equivalent order**, not asserting that thread A always runs before B. The runtime may choose a different order, but if each update adds exactly 1, the final result equals the total number of successful updates.
 
-### 8.1. Không phải “khóa toàn bộ map”
+### 8.1. Not a "whole-map lock"
 
-`ConcurrentHashMap` hướng tới khả năng cập nhật nhiều khóa đồng thời, nhưng không đảm bảo **mọi khóa khác chắc chắn không bị chặn**. Javadoc cho biết một số cập nhật của thread khác có thể phải chờ khi remapping đang chạy, ví dụ do cơ chế phối hợp nội bộ/collision/resizing.
+`ConcurrentHashMap` aims for the ability to update multiple keys concurrently, but it does not guarantee that **every other key is definitely never blocked**. The Javadoc states that some attempted updates by other threads may be blocked while remapping is in progress, for instance due to internal coordination/collision/resizing mechanisms.
 
-Do đó không được mô tả compute là một giao dịch toàn map, cũng không được mô tả nó là một thao tác lock-free tuyệt đối. `get` thường không khóa chặn theo đặc tính CHM, nhưng các writer có thể chịu tranh chấp.
+Therefore, `compute` must not be described as a whole-map transaction, nor as an absolutely lock-free operation. `get` is generally non-blocking per CHM characteristics, whereas writers may experience contention.
 
-### 8.2. Một khóa ổn định, bao nhiêu callback?
+### 8.2. One stable key, how many callbacks?
 
-Với `ConcurrentHashMap.compute`, callback được gọi **đúng một lần trong một invocation**. Với `computeIfAbsent`, callback được gọi một lần **nếu khóa absent tại thời điểm thao tác**, hoặc không gọi nếu đã present. Đây là lý do ví dụ có thể đếm số lần factory tạo một giá trị non-null dưới tranh chấp.
+With `ConcurrentHashMap.compute`, the callback is invoked **exactly once per invocation**. With `computeIfAbsent`, the callback is invoked once **if the key is absent at the time of the operation**, or not invoked if already present. This is why the example can count how many times the factory creates a non-null value under contention.
 
-**Không áp dụng bừa** kết luận “callback được gọi một lần” cho mọi kiểu `ConcurrentMap`: các **default method** trong interface có thể dùng vòng lặp compare-and-replace và thực thi lại callback khi tranh chấp. Đặc biệt nếu thư viện chỉ khai báo `ConcurrentMap`, cần xem **implementation thực tế** trước khi dựa vào số lần callback để thiết kế side effect.
+**Do not blindly apply** the conclusion "the callback is invoked once" to every `ConcurrentMap` type: **default methods** on the interface may use a compare-and-replace loop and re-evaluate the callback under contention. Especially if a library only declares `ConcurrentMap`, check the **actual implementation** before relying on callback invocation counts to design side effects.
 
-Ngay cả khi CHM bảo đảm callback không bị gọi lặp trong một invocation, **side effect bên ngoài** như gửi email, trừ tiền ở DB hay gọi API không thể tự rollback nếu callback hoặc update thất bại. Hãy giữ callback đơn giản, thuần theo input cũ; tác vụ ngoài map nên có transaction/idempotency và kiến trúc riêng.
+Even though CHM guarantees the callback is not invoked repeatedly within a single invocation, **external side effects** such as sending email, deducting money in a DB, or calling an API cannot roll back automatically if the callback or update fails. Keep callbacks simple and pure with respect to the old input; tasks outside the map should have their own transactions/idempotency and architecture.
 
-## 9. Java 17+: Stress test có kiểm soát, không bị lost update
+## 9. Java 17+: Controlled stress test, no lost updates
 
-Tạo file **`ConcurrentKeyAtomicityDemo.java`**. Tám worker bắt đầu gần đồng thời, mỗi worker tăng hai khóa độc lập 1.000 lần:
+Create the file **`ConcurrentKeyAtomicityDemo.java`**. Eight workers start nearly simultaneously, each incrementing two independent keys 1,000 times:
 
 ```java
 import java.util.ArrayList;
@@ -464,7 +464,7 @@ public class ConcurrentKeyAtomicityDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ConcurrentKeyAtomicityDemo.java
@@ -480,20 +480,20 @@ created: 1
 once: 7
 ```
 
-**Vì sao test này có ý nghĩa:**
+**Why this test is meaningful:**
 
-- `CountDownLatch` cho worker chờ cùng một mốc bắt đầu, làm tăng khả năng tranh chấp, nhưng test **không dựa vào thứ tự chạy cụ thể**.
-- `Future.get()` đợi toàn bộ tác vụ hoàn tất và **đẩy exception từ worker về thread main**. Khi đó mới đọc giá trị cuối.
-- `compute` và `merge` cho kết quả đúng 8 × 1.000, chứng minh không mất cập nhật với **giá trị Integer bất biến được thay nguyên tử theo khóa**.
-- Factory của `computeIfAbsent` tạo `"once" -> 7`. Không có thao tác xóa khóa, nên sau khi một thread thành công, các lời gọi sau đọc giá trị có sẵn và không chạy factory; counter bằng 1.
-- `AtomicInteger constructions` chỉ dùng trong **test để quan sát callback**, không đại diện cho khuyến nghị làm side effect nghiệp vụ trong callback.
-- `pool.shutdownNow()` trong `finally` là cleanup trong demo đã đợi toàn bộ Future bằng `get`; trong ứng dụng thực cần shutdown êm và chính sách chờ hoàn tất thích hợp.
+- `CountDownLatch` makes workers wait for the same starting signal, increasing the chance of contention, yet the test **does not rely on a specific execution order**.
+- `Future.get()` waits for all tasks to complete and **propagates worker exceptions to the main thread**. Only then are the final values read.
+- `compute` and `merge` yield exactly 8 × 1,000, proving no lost updates with **immutable `Integer` values replaced atomically per key**.
+- The `computeIfAbsent` factory creates `"once" -> 7`. Because there is no key removal, after one thread succeeds, subsequent calls read the existing value and do not run the factory; the counter equals 1.
+- `AtomicInteger constructions` is only used in the **test to observe the callback**, not as a recommendation to perform business side effects inside callbacks.
+- `pool.shutdownNow()` in `finally` is cleanup in a demo that has already awaited all Futures via `get`; in real applications, use graceful shutdown and an appropriate termination wait policy.
 
-**Lưu ý quan trọng:** Kết quả stress test thành công **không chứng minh toàn bộ chương trình đa luồng luôn đúng**. Nó xác nhận contract cho hai khóa và một tập tác vụ đã kiểm thử. Với logic đa khóa hoặc mutable value, cần thêm cơ chế đồng bộ riêng.
+**Important note:** A passing stress test result **does not prove an entire multithreaded program is always correct**. It verifies the contract for the two keys and the set of operations tested. For multi-key logic or mutable values, additional dedicated synchronization mechanisms are needed.
 
-## 10. `LongAdder`: Frequency map dưới tải cao
+## 10. `LongAdder`: Frequency map under high load
 
-Javadoc `ConcurrentHashMap` giới thiệu mẫu đếm số lần xuất hiện theo khóa:
+The `ConcurrentHashMap` Javadoc introduces a pattern for counting occurrences per key:
 
 ```java
 ConcurrentHashMap<String, LongAdder> frequencies =
@@ -503,30 +503,30 @@ frequencies.computeIfAbsent(
         "java", key -> new LongAdder()).increment();
 ```
 
-**Cơ chế gồm hai phần khác nhau:**
+**The mechanism consists of two distinct parts:**
 
-1. `computeIfAbsent` tạo/bảo đảm có **một LongAdder được lưu** cho khóa đang absent. Khởi tạo mapping là thao tác nguyên tử theo khóa.
-2. `increment()` cập nhật **LongAdder đã được lấy ra**, bằng cơ chế thread-safe của chính `LongAdder`, **không** dựa vào khóa nội bộ CHM cho mỗi lần tăng.
+1. `computeIfAbsent` creates/ensures **one `LongAdder` is stored** for an absent key. Initializing the mapping is an atomic per-key operation.
+2. `increment()` updates **the retrieved `LongAdder`**, using `LongAdder`'s own thread-safe mechanism, **without** relying on CHM's internal locking for every increment.
 
-Điểm này quan trọng: nếu value là `ArrayList`, cùng cú pháp `computeIfAbsent(...).add(...)` **không tự làm ArrayList thread-safe**. Với `LongAdder`, cả bước khởi tạo map lẫn bước tăng bộ đếm đều có cơ chế thread-safe tương ứng, nhưng chúng **không hợp thành một giao dịch nguyên tử duy nhất** xuyên qua các thao tác map khác như `remove`.
+This point is important: if the value is an `ArrayList`, the same syntax `computeIfAbsent(...).add(...)` **does not automatically make `ArrayList` thread-safe**. With `LongAdder`, both the map initialization step and the counter increment step have their respective thread-safe mechanisms, but they **do not compose into a single atomic transaction** across other map operations such as `remove`.
 
-### 10.1. Khi nào LongAdder hơn Integer + merge?
+### 10.1. When is LongAdder better than Integer + merge?
 
-`merge(key, 1, Integer::sum)` dễ đọc, nguyên tử theo khóa, phù hợp với bộ đếm chính xác sau mỗi cập nhật. Nhưng mọi lần tăng khóa nóng đều cần cập nhật chính ánh xạ này theo cơ chế đồng bộ của CHM.
+`merge(key, 1, Integer::sum)` is easy to read, atomic per key, and suitable for counters that must be exact after each update. However, every increment on a hot key must update the mapping itself under CHM's synchronization mechanism.
 
-`LongAdder` phân tán cập nhật qua nhiều ô đếm nội bộ dưới tranh chấp, thường cho throughput cao hơn khi nhiều thread cùng tăng **một khóa nóng**, đổi lại tốn bộ nhớ hơn và `sum()` **không là snapshot nguyên tử** trong lúc có các cập nhật đồng thời. Sau khi tất cả worker đã hoàn tất, `sum()` trả kết quả chính xác của những increment đã thực hiện.
+`LongAdder` distributes updates across multiple internal counter cells under contention, typically yielding higher throughput when many threads increment **a single hot key**, at the cost of more memory and `sum()` **not being an atomic snapshot** while concurrent updates are occurring. After all workers finish, `sum()` returns the exact result of the increments performed.
 
-Với thao tác cần **đọc–điều kiện–ghi nguyên tử** trên một giá trị (ví dụ chỉ bán khi còn hàng), LongAdder **không phải thay thế trực tiếp cho `compute` hoặc `AtomicInteger.compareAndSet`**. Nó lý tưởng cho thống kê/frequency, không phải mọi state machine.
+For operations requiring an **atomic read–condition–write** on a value (such as selling only while stock remains), `LongAdder` is **not a direct replacement for `compute` or `AtomicInteger.compareAndSet`**. It is ideal for statistics/frequency counting, not every state machine.
 
-### 10.2. Không xóa LongAdder khi còn cập nhật
+### 10.2. Do not remove a LongAdder while it is still being updated
 
-Nếu một thread gọi `map.computeIfAbsent(k,...).increment()`, còn thread khác gọi `map.remove(k)`, thread thứ nhất có thể tăng **LongAdder đã bị tách khỏi map**. Khi đó số lượt tăng không nằm trong value hiện tại của map. Tính thread-safe của CHM và LongAdder **không làm toàn chuỗi get-value rồi mutate trở thành nguyên tử cùng với remove/replace**.
+If one thread calls `map.computeIfAbsent(k,...).increment()`, while another thread calls `map.remove(k)`, the first thread may increment a **`LongAdder` that has already been detached from the map**. In that case, the increment is missing from the current map value. The thread safety of CHM and `LongAdder` **does not make the entire get-value-then-mutate sequence atomic with respect to `remove`/`replace`**.
 
-Do đó với thống kê có reset/rotation, cần chính sách epoch, snapshot, stop-the-world/quiescence hoặc cấu trúc đồng bộ chuyên dụng. `LongAdder.sumThenReset()` cũng không bảo đảm snapshot chính xác khi có cập nhật đồng thời; đừng dùng nó như giao dịch kế toán.
+Therefore, for statistics with reset/rotation, you need an epoch policy, snapshot, stop-the-world/quiescence, or a dedicated synchronized structure. `LongAdder.sumThenReset()` also does not guarantee an exact snapshot under concurrent updates; do not use it like an accounting transaction.
 
-## 11. Chương trình Java 17+: LongAdder qua nhiều worker
+## 11. Java 17+ program: LongAdder across multiple workers
 
-Tạo file **`LongAdderFrequencyDemo.java`**:
+Create the file **`LongAdderFrequencyDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -585,7 +585,7 @@ public class LongAdderFrequencyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 LongAdderFrequencyDemo.java
@@ -600,19 +600,19 @@ go: 20000
 keys: 2
 ```
 
-**Diễn giải:** Bốn worker tăng `"java"` mỗi lượt một đơn vị qua 2.500 vòng, tổng 10.000; `"go"` được tăng hai đơn vị mỗi lượt, tổng 20.000. Vì main chỉ đọc sau khi mọi Future đã `get()` thành công, không có cập nhật đồng thời khi gọi `sum()`. Nếu đọc `sum()` trong lúc worker đang chạy, đó chỉ là phép quan sát hiện tại, không phải atomic snapshot.
+**Explanation:** Four workers increment `"java"` by 1 each round across 2,500 rounds, totaling 10,000; `"go"` is incremented by 2 each round, totaling 20,000. Because main only reads after every `Future` has `get()` succeed, there are no concurrent updates when `sum()` is called. If `sum()` is read while workers are running, it is only a current observation, not an atomic snapshot.
 
-## 12. Tính toán trạng thái phức tạp: Value bất biến theo khóa
+## 12. Computing complex state: Immutable values per key
 
-Một use case thường gặp là **tồn kho**, **định mức** hoặc **quota**. Một khóa có thể có nhiều field phải cập nhật nhất quán, chẳng hạn `available` và `sold`.
+A common use case is **inventory**, **allocations**, or **quotas**. A single key may have multiple fields that must be updated consistently, such as `available` and `sold`.
 
-Thiết kế value bất biến:
+Design an immutable value:
 
 ```java
 record Stock(int available, int sold) {}
 ```
 
-`record` là cú pháp Java 16+ và dùng được với `--release 17`. Mỗi lần `compute` nhận giá trị cũ, tạo **Stock mới** chứa hai field đã tính tương thích.
+`record` is Java 16+ syntax and works with `--release 17`. Each `compute` call takes the old value and creates a **new `Stock`** containing the two consistently computed fields.
 
 ```java
 map.compute("SKU-1", (key, old) -> {
@@ -624,26 +624,26 @@ map.compute("SKU-1", (key, old) -> {
 });
 ```
 
-Đây là đoạn **trong phương thức** với `map` kiểu `ConcurrentHashMap<String,Stock>` và record Stock được khai báo trong scope hợp lệ.
+This is a **method-body snippet** with `map` of type `ConcurrentHashMap<String,Stock>` and the `Stock` record declared in a valid scope.
 
-**Tại sao không tách thành hai map?** Nếu `available` và `sold` nằm ở hai khóa hoặc hai map riêng, hai lời gọi `compute` **không tạo một transaction nguyên tử xuyên cả hai biến**. Khi cùng tồn tại trong một value bất biến gắn một khóa, một phép compute có thể thay cả hai field **một cách nhất quán tại thời điểm công bố mapping mới**.
+**Why not split into two maps?** If `available` and `sold` live under two separate keys or two separate maps, two `compute` calls **do not form an atomic transaction across both variables**. When they coexist inside a single immutable value bound to one key, a single `compute` call can replace both fields **consistently at the moment the new mapping is published**.
 
-### 12.1. Tại sao không mutate object trong callback?
+### 12.1. Why not mutate the object inside the callback?
 
-`compute(key, (k, stock) -> { stock.available--; stock.sold++; return stock; })` khi value mutable có thể gây race đối với thread đã giữ reference và đọc trực tiếp value ngoài compute. Dù cập nhật *mapping* nguyên tử, việc ghi nhiều field trên một object **không trở thành transaction riêng** đối với các reader không đồng bộ.
+`compute(key, (k, stock) -> { stock.available--; stock.sold++; return stock; })` with a mutable value can cause races for threads that already hold a reference and read the value directly outside `compute`. Even though updating the *mapping* is atomic, writing multiple fields on one object **does not become an isolated transaction** for unsynchronized readers.
 
-Value bất biến giúp:
+Immutable values help:
 
-- Không có trạng thái một field đã đổi, field còn lại chưa đổi được thấy qua một reference công bố.
-- Ít phải tự đồng bộ trên nội dung object.
-- Dễ kiểm thử bất biến `available + sold == constant` khi logic chỉ bán và không nhập hàng.
-- Cấu trúc value là snapshot gọn cho một khóa.
+- No state where one field has changed and the other has not is visible through a published reference.
+- Less need for manual synchronization on object contents.
+- Easy to test the invariant `available + sold == constant` when logic only sells and does not restock.
+- The value structure acts as a clean snapshot for one key.
 
-Tuy nhiên **không** có nghĩa một thao tác đọc **nhiều khóa** trên map đồng thời cho snapshot nhất quán.
+However, this does **not** mean reading **multiple keys** concurrently from the map gives a consistent snapshot.
 
-## 13. Java 17+: Cạnh tranh bán ba sản phẩm, không oversell
+## 13. Java 17+: Competing to sell three items without overselling
 
-Tạo file **`ConcurrentInventoryDemo.java`**:
+Create the file **`ConcurrentInventoryDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -701,7 +701,7 @@ public class ConcurrentInventoryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ConcurrentInventoryDemo.java
@@ -714,37 +714,37 @@ java ConcurrentInventoryDemo
 sold: 3, available: 0
 ```
 
-Dù có tám request cùng cố giảm hàng, chỉ có ba phép trừ thành công vì sau đó `available == 0` và các callback tiếp theo giữ nguyên state. `sold` cũng được cập nhật trong **cùng một value mới**, tránh trạng thái hai field lệch nhau.
+Although eight requests concurrently try to decrement stock, only three subtractions succeed because thereafter `available == 0` and subsequent callbacks preserve the state. `sold` is also updated within the **same new value**, preventing the two fields from diverging.
 
-**Giới hạn rất quan trọng:** Demo chỉ bảo đảm tồn kho **của một khóa trong một tiến trình có một ConcurrentHashMap dùng chung**. Nếu ứng dụng có nhiều server/pod hay cần đồng thời cập nhật đơn hàng, ví tiền và kho trong database, không thể coi `ConcurrentHashMap.compute` là một distributed transaction. Cần cơ chế ở tầng lưu trữ hoặc điều phối, ví dụ transaction SQL/optimistic locking/unique constraints/idempotency theo thiết kế hệ thống.
+**Very important limitation:** The demo only guarantees inventory **for one key inside one process sharing one `ConcurrentHashMap`**. If the application has multiple servers/pods or needs to simultaneously update orders, wallets, and inventory in a database, `ConcurrentHashMap.compute` cannot be treated as a distributed transaction. You need storage-layer or orchestration mechanisms such as SQL transactions/optimistic locking/unique constraints/idempotency per system design.
 
-## 14. Exception, null, và việc mapping giữ nguyên
+## 14. Exceptions, null, and keeping the mapping unchanged
 
-Các lỗi trong callback phải có ngữ nghĩa rõ:
+Errors inside callbacks must have clear semantics:
 
-- Nếu `compute` / `merge` / `computeIfPresent` callback ném một unchecked exception hoặc `Error`, callback không trả giá trị hợp lệ và **mapping hiện có không bị thay đổi bởi invocation đó**. Exception được ném cho caller.
-- Với `computeIfAbsent`, nếu callback ném unchecked exception, mapping absent vẫn không được thiết lập.
-- Nếu callback trả `null`, đó **không phải exception**; nó là quy tắc **không tạo/xóa mapping**.
-- Nếu `merge` nhận **incoming value null**, CHM ném `NullPointerException` trước khi có thể gộp.
-- Nếu key hoặc callback function là null ở những phương thức này, CHM ném `NullPointerException`.
+- If a `compute` / `merge` / `computeIfPresent` callback throws an unchecked exception or `Error`, the callback does not return a valid value and **the existing mapping is not modified by that invocation**. The exception is thrown to the caller.
+- For `computeIfAbsent`, if the callback throws an unchecked exception, the absent mapping remains unset.
+- If the callback returns `null`, that is **not an exception**; it is the rule **do not create / remove the mapping**.
+- If `merge` receives a **null incoming value**, CHM throws `NullPointerException` before any merge can occur.
+- If the key or callback function is null in these methods, CHM throws `NullPointerException`.
 
-**Lưu ý ngoại lệ và side effect:** Bảo đảm “mapping unchanged” chỉ áp dụng cho **ánh xạ của CHM được thao tác**. Nếu callback đã gửi email, ghi ra file, trừ tiền hoặc sửa một object bên ngoài rồi mới ném exception, những side effect đó **không được rollback** bởi CHM. Vì vậy callback nên thuần/không có tác dụng phụ quan trọng.
+**Note on exceptions and side effects:** The "mapping unchanged" guarantee applies only to **the mapping of the CHM being operated on**. If the callback already sent an email, wrote to a file, deducted money, or mutated an external object before throwing an exception, those side effects **are not rolled back** by CHM. Therefore callbacks should be pure / free of significant side effects.
 
-### 14.1. `Math.addExact` để phát hiện overflow
+### 14.1. `Math.addExact` to detect overflow
 
-`Integer::sum` dùng phép cộng `int` thông thường, có thể **tràn số** khi tổng vượt phạm vi int mà không ném exception. Nếu ứng dụng phải phát hiện overflow, có thể dùng:
+`Integer::sum` uses standard `int` addition, which can **overflow** silently when the sum exceeds the `int` range without throwing an exception. If the application must detect overflow, you can use:
 
 ```java
 counts.merge("total", 1, Math::addExact);
 ```
 
-Đây là đoạn trong phương thức với `counts` kiểu `ConcurrentHashMap<String,Integer>`. Khi phép cộng có overflow, `Math.addExact` ném `ArithmeticException`; trong thao tác merge với mapping present, ánh xạ cũ được giữ nguyên. Với số đếm dài và tần suất lớn, xem xét `Long`, `LongAdder` hoặc một cấu trúc domain phù hợp.
+This is a method-body snippet with `counts` of type `ConcurrentHashMap<String,Integer>`. When addition overflows, `Math.addExact` throws `ArithmeticException`; in a `merge` operation on a present mapping, the old mapping is preserved. For long-lived, high-frequency counts, consider `Long`, `LongAdder`, or an appropriate domain structure.
 
-Tuy nhiên, `merge` chỉ gọi callback khi key present; nếu absent, incoming value được gắn trực tiếp, không có phép addExact. Điều này đúng cho phép tăng 1 nhưng có thể sai nếu incoming value tự nó vi phạm quy tắc domain; hãy validate đầu vào trước khi gọi.
+However, `merge` only calls the callback when the key is present; if absent, the incoming value is installed directly without calling `addExact`. This is fine for incrementing by 1, but may be wrong if the incoming value itself violates domain rules; validate inputs before calling.
 
-## 15. Chương trình Java 17+: Lỗi callback và tín hiệu null
+## 15. Java 17+ program: Callback failures and null signals
 
-Tạo file **`ConcurrentMapFailureDemo.java`**:
+Create the file **`ConcurrentMapFailureDemo.java`**:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -804,7 +804,7 @@ public class ConcurrentMapFailureDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ConcurrentMapFailureDemo.java
@@ -825,51 +825,51 @@ remove via compute: null
 stable exists: false
 ```
 
-**Giải thích từng nhóm:** `stable` giữ giá trị 9 sau hai lần callback ném lỗi; `computeIfAbsent` trả null nhưng không chèn `missing`; `merge` không chấp nhận incoming null; `compute` trả null xóa `stable`. Đây là bốn tình huống khác nhau, không nên gom chung vào cách nói “null làm lỗi map”.
+**Group-by-group explanation:** `stable` retains its value 9 after both callback throws; `computeIfAbsent` returns null without inserting `missing`; `merge` rejects an incoming null; `compute` returning null removes `stable`. These are four distinct cases and should not be lumped together as "null breaks the map."
 
-## 16. Cảnh báo lớn: Không sửa map này bên trong callback compute
+## 16. Major warning: Do not modify this map inside a compute callback
 
-Javadoc `ConcurrentHashMap` yêu cầu **mapping/remapping function không được sửa chính map đó trong lúc tính toán**. Điều này áp dụng cho `compute`, `computeIfAbsent`, `computeIfPresent` và `merge`.
+The `ConcurrentHashMap` Javadoc requires that **the mapping/remapping function must not modify this map during computation**. This applies to `compute`, `computeIfAbsent`, `computeIfPresent`, and `merge`.
 
-**Phản ví dụ không được chạy trong production:**
+**Anti-pattern — do not run in production:**
 
 ```java
 ConcurrentHashMap<String, Integer> map =
         new ConcurrentHashMap<>();
 
 map.computeIfAbsent("A", key -> {
-    map.put("B", 1); // Vi phạm quy tắc callback.
+    map.put("B", 1); // Violates the callback rule.
     return 2;
 });
 ```
 
-Đây là **mã phản ví dụ**; không dựa vào nó để chứng minh một hành vi lỗi tất định. Dù sửa khóa khác, `put("B",1)` vẫn là **cập nhật cùng map** trong callback. Nó có thể va chạm cơ chế khóa/collision nội bộ, gây chờ hoặc làm chương trình bị lỗi; không nên dùng.
+This is an **anti-pattern snippet**; do not rely on it to prove deterministic failure behavior. Even though it modifies a different key, `put("B",1)` is still **updating the same map** inside the callback. It can collide with internal locking/collision mechanisms, cause waiting, or break the program; do not use it.
 
-### 16.1. Tự gọi compute trên cùng khóa
+### 16.1. Calling compute recursively on the same key
 
 ```java
-// Phản ví dụ: recursive update lên cùng ConcurrentHashMap.
+// Anti-pattern: recursive update on the same ConcurrentHashMap.
 map.computeIfAbsent("A", key ->
         map.computeIfAbsent("A", nestedKey -> 5));
 ```
 
-Đây là đoạn phản ví dụ; implementation có thể ném `IllegalStateException` khi **phát hiện** recursion có nguy cơ không bao giờ kết thúc. Điều kiện “detectably” trong Javadoc rất quan trọng: **không bảo đảm** mọi dạng callback nguy hiểm đều được phát hiện hoặc luôn ném exception ngay.
+This is an anti-pattern snippet; the implementation may throw `IllegalStateException` when it **detects** recursion that risks never terminating. The word "detectably" in the Javadoc is important: there is **no guarantee** every dangerous callback pattern will be detected or will always throw immediately.
 
-**Giải pháp:** Tính dữ liệu phụ trợ **trước** invocation compute hoặc đưa nó sang cấu trúc/transaction khác có hợp đồng rõ; trong callback chỉ tính giá trị mới từ `key`, `oldValue` và input bất biến được chuẩn bị sẵn. Nếu cần cập nhật các khóa khác cùng lúc, không dựa vào nested compute của một map để làm transaction đa khóa.
+**Solution:** Compute auxiliary data **before** the compute invocation, or move it to another structure/transaction with a clear contract; inside the callback, only compute the new value from `key`, `oldValue`, and pre-prepared immutable inputs. If multiple keys must be updated together, do not rely on nested `compute` calls on one map as a multi-key transaction.
 
-### 16.2. Callback có được gọi một API đọc của map?
+### 16.2. Can a callback call a read API of the map?
 
-Tài liệu đặc biệt cấm **sửa** map trong callback và khuyên callback ngắn. Dù một số lời gọi đọc có thể hoạt động, **không nên thiết kế callback phụ thuộc vào snapshot của các khóa khác**, vì map có cập nhật đồng thời và không có atomic snapshot toàn bộ. Nếu logic phụ thuộc nhiều khóa, cần cơ chế đồng bộ/transaction cấp cao hơn thay vì suy ra rằng đọc trong callback ổn định.
+The documentation specifically forbids **modifying** the map inside the callback and advises keeping the callback short. Although some read calls might work, **do not design callbacks that depend on a snapshot of other keys**, because the map undergoes concurrent updates and has no whole-map atomic snapshot. If logic depends on multiple keys, a higher-level synchronization/transaction mechanism is needed rather than assuming reads inside the callback are stable.
 
-### 16.3. Đặt I/O chặn trong callback nguy hiểm thế nào?
+### 16.3. How dangerous is putting blocking I/O in a callback?
 
-Khi callback chạy lâu, Javadoc cảnh báo một số thao tác cập nhật khác có thể bị chặn. Điều này không chỉ làm giảm throughput mà còn dễ sinh **lock-ordering / resource-cycle** khi callback chờ một tác vụ khác cần update cùng map. Hãy tách việc tải dữ liệu, tính toán phức tạp và side effect khỏi callback khi hợp đồng yêu cầu latency thấp.
+When a callback runs for a long time, the Javadoc warns that some other update operations may be blocked. This not only reduces throughput, it also easily introduces **lock-ordering / resource-cycle** issues when the callback waits on another task that needs to update the same map. Separate data loading, complex computation, and side effects from the callback when low latency is required.
 
-Một số ứng dụng cache cần “chỉ một thread gọi loader” nhưng loader lại chậm. Khi đó nên thiết kế **single-flight bằng future per key**, cache loader chuyên dụng hoặc cơ chế của thư viện cache; không nhét HTTP call dài vào computeIfAbsent rồi mặc định map vẫn vận hành tốt dưới tải.
+Some cache applications need "only one thread invokes the loader," yet the loader is slow. In those cases, design **single-flight via a per-key future**, a dedicated cache loader, or a caching library mechanism; do not stuff a long HTTP call into `computeIfAbsent` and assume the map will still behave well under load.
 
-## 17. Mutable value: Vì sao synchronized map chưa đủ
+## 17. Mutable values: Why a synchronized map is not enough
 
-Lấy một value mutable từ CHM không mang lại quyền **sửa nó an toàn**:
+Retrieving a mutable value from CHM does not grant permission to **mutate it safely**:
 
 ```java
 ConcurrentHashMap<String, java.util.List<String>> map =
@@ -880,11 +880,11 @@ map.computeIfAbsent(
         .add("java");
 ```
 
-Đây là **phản ví dụ cho nhiều thread cùng dùng**, không phải lời khuyên. `computeIfAbsent` đảm bảo khởi tạo một List cho khóa absent, nhưng `ArrayList.add` không thread-safe. Hai thread lấy cùng list có thể cạnh tranh làm hỏng dữ liệu hoặc mất phần tử.
+This is an **anti-pattern for multithreaded use**, not a recommendation. `computeIfAbsent` ensures a `List` is initialized for an absent key, but `ArrayList.add` is not thread-safe. Two threads obtaining the same list can race, corrupting data or losing elements.
 
-### 17.1. Dùng collection value thread-safe
+### 17.1. Using thread-safe collection values
 
-Nếu cần **nhiều giá trị theo từng khóa**, có thể dùng một concurrent set:
+If you need **multiple values per key**, you can use a concurrent set:
 
 ```java
 ConcurrentHashMap<String, java.util.Set<String>> tags =
@@ -895,19 +895,19 @@ tags.computeIfAbsent(
         .add("java");
 ```
 
-`ConcurrentHashMap.newKeySet()` tạo một Set concurrent, phù hợp cho phần tử duy nhất theo key. `ConcurrentLinkedQueue` có thể phù hợp nếu cần giữ nhiều phần tử, cho phép trùng lặp; `CopyOnWriteArrayList` phù hợp khi đọc nhiều hơn ghi và chấp nhận chi phí copy cao mỗi lần thêm.
+`ConcurrentHashMap.newKeySet()` creates a concurrent `Set`, suitable for unique elements per key. `ConcurrentLinkedQueue` may fit if multiple elements with duplicates are needed; `CopyOnWriteArrayList` fits when reads greatly outnumber writes and high copy cost per addition is acceptable.
 
-**Vẫn có giới hạn:** `computeIfAbsent` trả reference của set, rồi `set.add` diễn ra **sau** phép thao tác map, không phải cùng một transaction với map.remove/replace. Nếu có thread xóa mapping trong lúc thread khác giữ set cũ, phần tử mới có thể được thêm vào **set không còn được map tham chiếu**.
+**A limitation still remains:** `computeIfAbsent` returns the set reference, and then `set.add` happens **after** the map operation, not in the same transaction as `map.remove`/`replace`. If a thread removes the mapping while another thread holds the old set, new elements may be added to **a set no longer referenced by the map**.
 
-### 17.2. Muốn cập nhật cả entry một cách nguyên tử thì sao?
+### 17.2. What if you want to update the entire entry atomically?
 
-Có thể lưu một **value bất biến** (ví dụ `Set.copyOf(...)` khi phù hợp) rồi trong `compute` tạo một value mới. Điều này bảo vệ phép thay mapping theo khóa, nhưng sao chép cả set mỗi lần cập nhật có chi phí cao. Phải chọn cấu trúc dựa trên tần suất ghi/đọc, nhu cầu snapshot và chính sách xóa/thay thế mapping.
+You can store an **immutable value** (such as `Set.copyOf(...)` where appropriate) and create a new value inside `compute`. This protects the per-key mapping replacement, though copying the entire set on every update can be expensive. Choose the structure based on read/write frequency, snapshot needs, and mapping removal/replacement policy.
 
-Đối với bài toán aggregate nhiều khóa cần giao dịch, một CHM chứa nested concurrent collections không tự tạo khả năng atomic cross-key.
+For multi-key aggregate problems requiring transactions, a CHM containing nested concurrent collections does not automatically provide cross-key atomicity.
 
-## 18. Java 17+: Đưa nhiều tag vào một concurrent set
+## 18. Java 17+: Adding multiple tags to a concurrent set
 
-Tạo file **`ConcurrentMultiValueDemo.java`**:
+Create the file **`ConcurrentMultiValueDemo.java`**:
 
 ```java
 import java.util.Set;
@@ -935,7 +935,7 @@ public class ConcurrentMultiValueDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ConcurrentMultiValueDemo.java
@@ -948,62 +948,62 @@ java ConcurrentMultiValueDemo
 topic tags: [concurrency, java]
 ```
 
-`ConcurrentHashMap.newKeySet` cung cấp set thread-safe, còn `new TreeSet<>(...)` **chỉ dùng để in theo thứ tự ổn định** sau khi các thao tác demo đã hoàn thành. `ConcurrentHashMap` và key set của nó **không bảo đảm iteration order**, nên trong test không nên khẳng định thứ tự tự nhiên nếu không tự sắp xếp.
+`ConcurrentHashMap.newKeySet` provides a thread-safe set, while `new TreeSet<>(...)` is **used solely to print in a deterministic order** after the demo operations have completed. `ConcurrentHashMap` and its key sets **do not guarantee iteration order**, so tests should not assert natural order without sorting explicitly.
 
-## 19. Tính nguyên tử theo khóa không bao trùm nhiều khóa
+## 19. Per-key atomicity does not span multiple keys
 
-Một ngộ nhận nguy hiểm là:
+A dangerous misconception is:
 
 ```java
 balances.compute("A", (key, old) -> old - amount);
 balances.compute("B", (key, old) -> old + amount);
 ```
 
-Đây là **phản ví dụ kiến trúc** với `balances` và `amount` giả định. Hai lần compute đều nguyên tử **cho từng khóa**, nhưng toàn bộ “chuyển tiền từ A sang B” **không nguyên tử xuyên hai khóa**:
+This is an **architectural anti-pattern** with hypothetical `balances` and `amount`. Both `compute` calls are atomic **for each individual key**, but the overall "transfer money from A to B" is **not atomic across the two keys**:
 
-- Thread khác có thể thấy A đã bị trừ, B chưa được cộng.
-- Nếu bước thứ hai ném lỗi, số dư tổng có thể mất cân đối.
-- Nếu nhiều server có các map bộ nhớ riêng, không có một CHM nào giúp đồng bộ dữ liệu giữa tiến trình.
-- Nếu A và B là cùng khóa hoặc số tiền vượt số dư, còn phải kiểm tra business invariant.
+- Another thread can observe A debited while B has not yet been credited.
+- If the second step throws an error, the total balance can become unbalanced.
+- If multiple servers have separate in-memory maps, no single CHM synchronizes data across processes.
+- If A and B are the same key or the amount exceeds the balance, business invariants must also be checked.
 
-**Không dùng ConcurrentHashMap làm kho giao dịch tài chính phân tán.** Khi yêu cầu tính nhất quán đa khóa/đa thực thể, chọn database transaction, lock cấp domain, thiết kế state một khóa khi khả thi, hoặc giao thức điều phối có bù trừ/idempotency theo hệ thống.
+**Do not use `ConcurrentHashMap` as a distributed financial transaction store.** When multi-key or multi-entity consistency is required, choose database transactions, domain-level locks, single-key state design when feasible, or an orchestration protocol with compensation/idempotency suited to the system.
 
-### 19.1. Điều gì thread-safe trong CHM?
+### 19.1. What is thread-safe in CHM?
 
-CHM đảm bảo các operation riêng của map theo contract, và per-key happens-before đối với retrieval thấy giá trị update. Nó **không**:
+CHM guarantees individual map operations per its contract, and per-key happens-before for retrievals observing updated values. It does **not**:
 
-- Tự đồng bộ state mutable bên trong mọi `V`.
-- Cung cấp snapshot nguyên tử của tất cả entries khi map đang đổi.
-- Khiến một chuỗi `get`, `containsKey`, `put` ở caller thành một transaction.
-- Bảo đảm các key có cùng thứ tự/trật tự iteration.
-- Duy trì tính bền vững qua crash/process restart như database.
-- Đảm bảo nhiều map trong hai process chia sẻ dữ liệu.
+- Automatically synchronize mutable state inside any `V`.
+- Provide an atomic snapshot of all entries while the map is changing.
+- Turn a caller's sequence of `get`, `containsKey`, `put` into a transaction.
+- Guarantee keys follow any particular iteration order.
+- Persist data across crashes/process restarts like a database.
+- Ensure multiple maps in two processes share data.
 
-### 19.2. Iterator, size và mappingCount dưới cập nhật đồng thời
+### 19.2. Iterators, size, and mappingCount under concurrent updates
 
-Iterator/Spliterator của CHM được thiết kế **weakly consistent**: có thể phản ánh các phần tử được quan sát khi hoặc sau khi iterator tạo, nhưng **không phải một snapshot nguyên tử**. Chúng không ném `ConcurrentModificationException` chỉ vì thread khác cập nhật map. `size`, `isEmpty`, `containsValue` hoặc `mappingCount` trong lúc ghi có thể phản ánh **trạng thái tạm thời/ước lượng**.
+CHM's Iterator/Spliterator are designed to be **weakly consistent**: they may reflect elements observed at or after iterator creation, but are **not an atomic snapshot**. They do not throw `ConcurrentModificationException` merely because other threads update the map. `size`, `isEmpty`, `containsValue`, or `mappingCount` during writes may reflect **transient/estimated state**.
 
-Không làm quyết định quan trọng dạng “nếu size < quota thì put” mà tin phép kiểm tra và phép cập nhật là nguyên tử. Hãy đặt điều kiện quota vào một state/transaction thích hợp, hoặc dùng admission control khác.
+Do not make critical decisions like "if `size < quota` then `put`" assuming the check and update are atomic. Place the quota condition into an appropriate state/transaction, or use another admission control mechanism.
 
-## 20. So sánh compute, merge với các thao tác CAS trên map
+## 20. Comparing compute and merge with CAS operations on the map
 
-`ConcurrentMap` còn có các phương thức hữu ích:
+`ConcurrentMap` also has useful methods:
 
-| API | Khi nào phù hợp? | Khác biệt so với compute/merge |
+| API | When is it appropriate? | Difference from compute/merge |
 | --- | --- | --- |
-| `putIfAbsent(key, value)` | Chèn value đã có sẵn nếu khóa absent | Không gọi factory; value có thể đã được tính dư thừa |
-| `replace(key, expectedOld, newValue)` | CAS-like replace nếu mapping đúng giá trị kỳ vọng | Caller điều khiển vòng retry nếu cần |
-| `remove(key, expectedValue)` | Xóa chỉ khi value còn bằng expected | Hữu ích để tránh xóa giá trị vừa thay bởi thread khác |
-| `compute(key, fn)` | RMW tổng quát theo khóa | Callback thấy old hiện tại và trả state mới |
-| `computeIfAbsent(key, fn)` | Khởi tạo khi absent | Bỏ qua factory nếu đã present |
-| `merge(key, incoming, fn)` | Cộng/gộp incoming với old | Callback không chạy khi absent |
-| `computeIfPresent(key, fn)` | Chỉ sửa mapping đã có | Không tạo entry mới |
+| `putIfAbsent(key, value)` | Insert an already-built value if key is absent | Does not call a factory; value may be computed redundantly |
+| `replace(key, expectedOld, newValue)` | CAS-like replace if mapping equals expected value | Caller controls retry loop if needed |
+| `remove(key, expectedValue)` | Remove only if value still equals expected | Useful to avoid removing a value just replaced by another thread |
+| `compute(key, fn)` | General per-key RMW | Callback sees current old value and returns new state |
+| `computeIfAbsent(key, fn)` | Initialize on absence | Skips factory if already present |
+| `merge(key, incoming, fn)` | Add/combine incoming with old | Callback does not run when absent |
+| `computeIfPresent(key, fn)` | Modify existing mapping only | Does not create a new entry |
 
-`replace(key, expectedOld, newValue)` và `remove(key, expectedValue)` là những primitive cập nhật có điều kiện rất hữu ích khi muốn thao tác dựa trên một trạng thái đã đọc. Nhưng nếu phải đảm bảo nhiều field/value cùng lúc, một record bất biến với `compute` hoặc transaction phù hợp vẫn dễ diễn đạt hơn.
+`replace(key, expectedOld, newValue)` and `remove(key, expectedValue)` are very useful conditional update primitives when operating based on a previously read state. However, if multiple fields/values must be kept consistent simultaneously, an immutable record with `compute` or an appropriate transaction remains easier to express.
 
-### 20.1. Nếu muốn “check then act”
+### 20.1. When you want "check then act"
 
-Đoạn:
+The snippet:
 
 ```java
 if (!map.containsKey(key)) {
@@ -1011,83 +1011,83 @@ if (!map.containsKey(key)) {
 }
 ```
 
-không nguyên tử dưới cập nhật đồng thời, nên một thread khác có thể xen vào sau `containsKey`. Dùng `putIfAbsent` khi value đã sẵn sàng hoặc `computeIfAbsent` khi cần khởi tạo trên sự vắng mặt.
+is not atomic under concurrent updates, so another thread can interleave after `containsKey`. Use `putIfAbsent` when the value is ready or `computeIfAbsent` when initialization on absence is needed.
 
-Tương tự, nếu muốn xóa khi value còn là một phiên bản cụ thể, `remove(key, expectedValue)` an toàn hơn chuỗi `if (Objects.equals(map.get(key),expected)) map.remove(key)`.
+Similarly, if you want to remove when the value is still a specific version, `remove(key, expectedValue)` is safer than `if (Objects.equals(map.get(key),expected)) map.remove(key)`.
 
-### 20.2. Tại sao không synchronized toàn bộ map?
+### 20.2. Why not synchronize the entire map?
 
-Khóa ngoài map bằng `synchronized` có thể làm các thao tác caller tuần tự và làm mất lợi thế concurrency nếu khóa quá thô. `compute`/`merge` cho phép thể hiện **một update theo khóa** ngay qua contract CHM. Tuy nhiên, khi thật sự phải bảo vệ **bất biến xuyên nhiều khóa**, một cơ chế đồng bộ chung hoặc transaction có thể là lựa chọn cần thiết; đừng vì ngại lock mà để dữ liệu sai.
+Locking externally around the map with `synchronized` serializes caller operations and forfeits concurrency benefits if the lock is too coarse. `compute`/`merge` let you express **a per-key update** directly via CHM's contract. However, when you truly must protect **invariants across multiple keys**, a shared synchronization mechanism or transaction may be necessary; do not leave data incorrect out of fear of locks.
 
-## 21. Hiệu năng và khả năng vận hành
+## 21. Performance and operability
 
-Cả ba phương thức là công cụ **đúng đắn** trước khi là công cụ tối ưu tốc độ. Thời gian chạy thực phụ thuộc:
+All three methods are **correctness** tools before they are speed optimizations. Actual runtime depends on:
 
-- **Contention theo khóa**: Một khóa “hot” được mọi thread cập nhật sẽ có nhiều tranh chấp hơn các khóa phân tán.
-- **Chi phí callback**: Hàm tính toán lâu làm thao tác cập nhật khác chờ lâu hơn, đôi khi ảnh hưởng cả khóa chia sẻ bin.
-- **HashCode chất lượng**: Khóa có hash collision cao gây thêm tranh chấp và giảm hiệu năng.
-- **Kích cỡ map/resize**: Resizing, cấp phát value mới, GC có thể ảnh hưởng latency.
-- **Chi phí boxing**: `Integer`/`Long` liên tục tạo/boxing giá trị, cần cân nhắc ở tải lớn.
-- **Hình dạng dữ liệu**: `LongAdder` dùng ô đếm phân tán, đổi thêm bộ nhớ lấy throughput dưới contention.
-- **Những lần tạo giá trị**: `computeIfAbsent` chỉ khởi tạo khi absent, còn `putIfAbsent(key, expensiveCreate())` vẫn đánh giá `expensiveCreate()` trước lời gọi dù key đã present.
-- **Tài nguyên ngoài map**: Blocking DB/HTTP trong callback thường tệ hơn vài phép cộng.
+- **Per-key contention**: A "hot" key updated by all threads will experience more contention than distributed keys.
+- **Callback cost**: A slow computation makes other update operations wait longer, sometimes affecting keys sharing a bin.
+- **HashCode quality**: Keys with high hash collisions cause extra contention and degrade performance.
+- **Map size/resizing**: Resizing, allocating new values, and GC can impact latency.
+- **Boxing overhead**: `Integer`/`Long` continually allocate/box values, which must be considered at high load.
+- **Data shape**: `LongAdder` uses striped counter cells, trading extra memory for throughput under contention.
+- **Value creation count**: `computeIfAbsent` initializes only when absent, whereas `putIfAbsent(key, expensiveCreate())` evaluates `expensiveCreate()` before the call even if the key is already present.
+- **External resources**: Blocking DB/HTTP calls inside a callback are usually far worse than a few additions.
 
-### 21.1. Chọn cấu trúc theo nhu cầu
+### 21.1. Choosing a structure by requirement
 
-| Yêu cầu | Hướng cân nhắc |
+| Requirement | Direction to consider |
 | --- | --- |
-| Tăng Integer chính xác theo khóa | `merge(key,1,Integer::sum)` hoặc `compute` |
-| Khởi tạo object rẻ khi vắng | `computeIfAbsent` |
-| Đếm khóa nóng tần suất cao | `ConcurrentHashMap<K, LongAdder>` |
-| Điều chỉnh state phức tạp của một khóa | `compute` + value bất biến |
-| Value đa tập cần concurrent mutation | `ConcurrentHashMap.newKeySet()` / collection concurrent phù hợp |
-| Xóa nếu value vẫn là expected | `remove(key, expectedValue)` |
-| Cập nhật nguyên tử nhiều khóa | Transaction/lock domain, **không chỉ CHM.compute** |
-| Cache load dữ liệu I/O dài | Thư viện cache/single-flight/async architecture, callback ngắn |
-| Chỉ cần lookup không có update | Map bất biến/read-only có thể đơn giản hơn CHM |
+| Exact per-key Integer increment | `merge(key,1,Integer::sum)` or `compute` |
+| Cheap object initialization when absent | `computeIfAbsent` |
+| High-frequency hot-key counting | `ConcurrentHashMap<K, LongAdder>` |
+| Adjusting complex single-key state | `compute` + immutable value |
+| Multi-value needing concurrent mutation | `ConcurrentHashMap.newKeySet()` / suitable concurrent collection |
+| Remove if value still equals expected | `remove(key, expectedValue)` |
+| Atomic multi-key update | Domain transaction/lock, **not just CHM.compute** |
+| Cache loading slow I/O data | Cache library / single-flight / async architecture, short callbacks |
+| Lookup only with no updates | Immutable/read-only map may be simpler than CHM |
 
-### 21.2. Benchmark mà không nhầm lẫn
+### 21.2. Benchmarking without misconceptions
 
-Khi so sánh `merge` với `LongAdder`, cần đo throughput và latency với **phân bố khóa thực tế**: một khóa nóng khác nhiều khóa hiếm. JMH giúp benchmark vi mô; test tải ứng dụng giúp đánh giá GC, memory, request latency, contention và downstream. Không kết luận `LongAdder` luôn nhanh hơn `merge` với mọi mẫu tải; dưới contention thấp, chi phí triển khai và số entry có thể quyết định.
+When comparing `merge` with `LongAdder`, measure throughput and latency with a **realistic key distribution**: one hot key differs from many rare keys. JMH helps with microbenchmarking; application load tests evaluate GC, memory, request latency, contention, and downstream effects. Do not conclude `LongAdder` is always faster than `merge` for every traffic pattern; under low contention, implementation overhead and entry count may decide.
 
-### 21.3. Cảnh báo `null`, overflow và memory
+### 21.3. Warnings about `null`, overflow, and memory
 
-Tất cả key/value lưu trong CHM phải non-null. Khi dùng Integer, phép cộng số lớn có thể overflow. Với LongAdder, phép `sum()` không atomic snapshot trong lúc có update; với một reference tới mutable object, việc truy cập nội dung vẫn phải tuân hợp đồng thread-safety của object đó.
+All keys/values stored in CHM must be non-null. When using `Integer`, summing large numbers can overflow. With `LongAdder`, `sum()` is not an atomic snapshot during updates; with a reference to a mutable object, accessing its contents must still obey that object's thread-safety contract.
 
-## 22. Bộ kiểm thử biên nên có
+## 22. Boundary test suite to include
 
-| Trường hợp | Kỳ vọng chính |
+| Case | Main expectation |
 | --- | --- |
-| `compute` trên khóa absent | Callback được gọi với old=null |
-| `compute` trên khóa present | Callback thấy old non-null |
-| `compute` callback trả null | Xóa mapping hoặc vẫn absent |
-| `computeIfAbsent` lần đầu | Có thể khởi tạo một mapping non-null |
-| `computeIfAbsent` lần thứ hai khi present | Factory không chạy |
-| `computeIfAbsent` trả null | Không tạo mapping |
-| `computeIfAbsent` ném lỗi | Mapping absent không được tạo |
-| `computeIfPresent` khi absent | Callback không chạy |
-| `computeIfPresent` trả null | Xóa mapping |
-| `merge` khi absent | Gắn incoming value, callback không chạy |
-| `merge` khi present | Callback nhận old và incoming |
-| `merge` callback trả null | Xóa mapping |
-| `merge` incoming value null | NullPointerException |
-| Compute/merge callback ném RuntimeException | Mapping present giữ nguyên |
-| Nhiều worker `compute(key,+1)` | Không lost update, tổng đúng |
-| Nhiều worker `merge(key,1,Integer::sum)` | Không lost update, tổng đúng |
-| Factory `computeIfAbsent` cùng khóa | Khi callback tạo non-null và mapping không bị xóa, chỉ một giá trị được tạo |
-| Nhiều worker `LongAdder.increment` | Tổng đúng sau khi đã join worker |
-| Callback recursive update | Không thực hiện; phải test kiến trúc tránh, không kỳ vọng loại deadlock luôn tự phát hiện |
-| Tồn kho theo một khóa | Không âm nếu callback giữ điều kiện |
-| Thay/xóa mapping khi value mutable đang dùng | Cần policy bổ sung, không giả định atomic |
-| Hash collision / nhiều khóa | Kiểm tra latency dưới tải; không giả định khóa khác không bao giờ bị chặn |
-| Đọc size/iteration dưới cập nhật | Không giả định snapshot nhất quán |
-| Nhiều map/server | Không kỳ vọng tính nguyên tử phân tán |
+| `compute` on absent key | Callback invoked with `old=null` |
+| `compute` on present key | Callback sees non-null `old` |
+| `compute` callback returns null | Removes mapping or stays absent |
+| `computeIfAbsent` first time | Can initialize a non-null mapping |
+| `computeIfAbsent` second time when present | Factory does not run |
+| `computeIfAbsent` returns null | Creates no mapping |
+| `computeIfAbsent` throws error | Absent mapping is not created |
+| `computeIfPresent` when absent | Callback does not run |
+| `computeIfPresent` returns null | Removes mapping |
+| `merge` when absent | Installs incoming value, callback does not run |
+| `merge` when present | Callback receives old and incoming |
+| `merge` callback returns null | Removes mapping |
+| `merge` null incoming value | `NullPointerException` |
+| Compute/merge callback throws RuntimeException | Present mapping remains unchanged |
+| Multiple workers `compute(key,+1)` | No lost updates, exact total |
+| Multiple workers `merge(key,1,Integer::sum)` | No lost updates, exact total |
+| `computeIfAbsent` factory same key | When callback produces non-null and mapping is not removed, only one value is created |
+| Multiple workers `LongAdder.increment` | Exact total after joining workers |
+| Recursive update in callback | Do not do it; must test architecture avoids it, do not expect deadlock to always be auto-detected |
+| Single-key inventory | Non-negative if callback enforces condition |
+| Remove/replace mapping while mutable value in use | Needs additional policy, do not assume atomic |
+| Hash collisions / many keys | Check latency under load; do not assume other keys are never blocked |
+| Reading size/iteration during updates | Do not assume consistent snapshot |
+| Multiple maps/servers | Do not expect distributed atomicity |
 
-**Nguyên tắc kiểm thử:** Khi muốn chứng minh đồng thời, dùng `CountDownLatch` để tổ chức cạnh tranh, `Future.get()` để nhận lỗi và chờ hoàn tất, sau đó assert **kết quả bất biến**. Đừng viết test dựa vào Thread.sleep hoặc tên/thứ tự thread để khẳng định scheduler luôn giống nhau.
+**Testing principle:** When demonstrating concurrency, use `CountDownLatch` to orchestrate contention, `Future.get()` to surface errors and wait for completion, and then assert **invariant results**. Do not write tests relying on `Thread.sleep` or thread names/order assuming the scheduler always behaves the same.
 
-## 23. Java 17+: Bài kiểm thử hợp đồng tính toán theo khóa
+## 23. Java 17+: Key-based computation contract test
 
-Tạo file **`ConcurrentMapBoundaryChecks.java`**. Hàm `check` chủ động ném `AssertionError`, không phụ thuộc cờ `-ea`.
+Create the file **`ConcurrentMapBoundaryChecks.java`**. The `check` method explicitly throws `AssertionError`, independent of the `-ea` flag.
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -1162,7 +1162,7 @@ public class ConcurrentMapBoundaryChecks {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ConcurrentMapBoundaryChecks.java
@@ -1180,97 +1180,97 @@ Null validation: PASS
 All checks: PASS
 ```
 
-Bộ test này xác nhận các **trường hợp biên của API khi chạy tuần tự**. Nó cần được kết hợp với `ConcurrentKeyAtomicityDemo` và `LongAdderFrequencyDemo` cho cạnh tranh cùng khóa, `ConcurrentInventoryDemo` cho bất biến giá trị, và test tải/quy tắc domain khi sản phẩm thực sự phải chịu request đồng thời. Nó không khẳng định CHM giải quyết giao dịch nhiều khóa.
+This test suite verifies the **API boundary cases when executed sequentially**. It should be combined with `ConcurrentKeyAtomicityDemo` and `LongAdderFrequencyDemo` for same-key contention, `ConcurrentInventoryDemo` for value invariants, and load/domain-rule tests when the product actually handles concurrent requests. It does not claim CHM solves multi-key transactions.
 
-## 24. Những lỗi phổ biến cần tránh
+## 24. Common mistakes to avoid
 
-1. **Dùng `get(key)` rồi `put(key, old+1)` khi nhiều thread:** mỗi lời gọi thread-safe nhưng chuỗi không nguyên tử, có thể mất cập nhật.
-2. **Nghĩ `computeIfAbsent` luôn chạy callback:** nếu khóa đã có, callback không chạy.
-3. **Nghĩ `compute` chỉ chạy khi khóa có sẵn:** callback chạy cho cả absent, old=null.
-4. **Nghĩ `merge` callback chạy khi absent:** absent được gắn incoming value trực tiếp.
-5. **Nhầm tham số callback của merge là `(key,old)`:** chúng là `(old,incoming)`.
-6. **Dùng `old + 1` trong compute mà không xử lý old=null:** có thể NullPointerException khi unboxing.
-7. **Nghĩ callback trả null sẽ lưu `key->null`:** CHM cấm null values; null là tín hiệu không tạo/xóa mapping.
-8. **Truyền incoming null vào merge để yêu cầu xóa:** sẽ NPE; muốn xóa theo điều kiện, remapping callback trả null hoặc dùng remove/compute.
-9. **Dùng `computeIfAbsent` như cache giá trị null:** null không được ghi; các lần gọi sau vẫn có thể tính lại.
-10. **Tin factory chỉ gọi một lần trong toàn đời khóa:** xóa, lỗi hoặc trả null có thể khiến factory được gọi lại ở invocation sau.
-11. **Áp dụng bảo đảm callback đúng một lần cho mọi ConcurrentMap:** default implementation có thể retry callback dưới contention.
-12. **Sửa chính CHM trong callback:** vi phạm contract, có thể bị IllegalStateException hoặc gây chờ/deadlock.
-13. **Gọi API I/O chậm trong callback:** có thể chặn các cập nhật khác, tăng latency.
-14. **Thực hiện side effect tài chính/HTTP trong callback:** CHM không rollback tác vụ ngoài map khi callback ném exception.
-15. **Lưu ArrayList trong CHM rồi nhiều thread cùng list.add:** CHM không làm value mutable trở thành thread-safe.
-16. **Gọi `computeIfAbsent(...).increment()` với LongAdder rồi tin cả chuỗi là transaction cùng remove(key):** increment trên value riêng, không atomic cùng xóa entry.
-17. **Dùng LongAdder cho kiểm tra quota nguyên tử:** sum() không là atomic snapshot dưới cập nhật đồng thời.
-18. **Dùng `size() < limit` rồi `put` để kiểm soát giới hạn:** phép check và put tách rời.
-19. **Tin hai compute trên hai khóa là một transaction:** không có bảo đảm multi-key atomicity.
-20. **Tin map trong RAM đồng bộ giữa nhiều pod:** mỗi process có bộ nhớ riêng nếu không dùng cơ chế chia sẻ.
-21. **Dùng Integer::sum cho số lớn mà không xét overflow:** phép cộng int có thể tràn, cân nhắc long/Math.addExact/LongAdder.
-22. **Tin callback của computeIfPresent chạy khi khóa absent:** nó chỉ chạy khi present.
-23. **Giả định iterator CHM phản ánh snapshot cố định:** weakly consistent, không đảm bảo toàn map nhất quán tại một thời điểm.
-24. **In trực tiếp map.toString và assert thứ tự:** CHM không bảo đảm iteration order.
-25. **Dùng `putIfAbsent(key, expensiveCreate())` và nghĩ factory chỉ chạy khi absent:** biểu thức `expensiveCreate()` được đánh giá trước khi gọi putIfAbsent.
-26. **Dùng `merge(key,-1,Integer::sum)` để giảm quota mà không kiểm tra absent:** nếu absent, nó chèn -1.
-27. **Gộp logic đa-field vào nhiều value/keys rồi mong toàn cục nhất quán:** cần value bất biến trong một khóa hoặc transaction khác.
-28. **Bỏ qua callback exception:** cập nhật có thể không diễn ra, caller phải xử lý.
-29. **Nghĩ CHM compute bảo đảm mọi update khóa khác chạy không chặn:** collision/chi tiết phối hợp có thể khiến một số writer phải chờ.
-30. **Tăng số thread để tối ưu khóa nóng:** bottleneck là per-key contention; cần thiết kế counters/concurrency pattern hợp lý.
-31. **Xóa LongAdder khi worker còn tăng nó:** thread có thể tăng object cũ đã rời map, làm mất số đếm hiển thị.
-32. **Tưởng mọi biểu đồ LongAdder.sum() trong lúc đang cập nhật là snapshot nhất quán:** Javadoc nói rõ sum không phải atomic snapshot.
-33. **Dùng cấu trúc không đồng bộ để làm map cache trong service đa thread:** CHM có ý nghĩa khi thực sự có concurrent writes/reads; nếu dữ liệu chỉ đọc, map bất biến có thể đơn giản hơn.
-34. **Mặc định giá trị trả về compute/merge là giá trị cũ:** chúng trả giá trị mới hoặc null nếu không còn mapping.
-35. **Không đợi Future.get khi test concurrency:** có thể đọc sớm hoặc bỏ qua exception từ worker.
+1. **Using `get(key)` then `put(key, old+1)` across multiple threads:** each call is thread-safe, but the sequence is not atomic and can lose updates.
+2. **Thinking `computeIfAbsent` always runs the callback:** if the key already exists, the callback does not run.
+3. **Thinking `compute` only runs when the key exists:** the callback runs when absent too, with `old=null`.
+4. **Thinking the `merge` callback runs when absent:** when absent, the incoming value is installed directly.
+5. **Confusing `merge` callback parameters as `(key,old)`:** they are `(old,incoming)`.
+6. **Using `old + 1` in `compute` without handling `old=null`:** can cause `NullPointerException` on unboxing.
+7. **Thinking returning `null` from a callback stores `key->null`:** CHM forbids null values; `null` signals do not create / remove the mapping.
+8. **Passing incoming `null` to `merge` to request removal:** throws NPE; to remove conditionally, have the remapping callback return `null` or use `remove`/`compute`.
+9. **Using `computeIfAbsent` to cache a null result:** `null` is not stored; subsequent calls can keep recomputing.
+10. **Believing the factory runs at most once over the key's entire lifetime:** removals, errors, or returning `null` can cause the factory to run again on a later invocation.
+11. **Assuming the once-per-invocation callback guarantee applies to all `ConcurrentMap`s:** default implementations can retry the callback under contention.
+12. **Modifying the same CHM inside a callback:** violates the contract and can trigger `IllegalStateException` or cause waiting/deadlock.
+13. **Calling slow I/O APIs inside a callback:** can block other updates and increase latency.
+14. **Performing financial/HTTP side effects inside a callback:** CHM does not roll back external actions when the callback throws an exception.
+15. **Storing an `ArrayList` in CHM and having multiple threads call `list.add`:** CHM does not make mutable values thread-safe.
+16. **Calling `computeIfAbsent(...).increment()` with `LongAdder` and thinking the whole chain is atomic with `remove(key)`:** incrementing happens on the separate value, not atomically with entry removal.
+17. **Using `LongAdder` for atomic quota checks:** `sum()` is not an atomic snapshot under concurrent updates.
+18. **Using `size() < limit` then `put` to enforce a cap:** the check and `put` are separate operations.
+19. **Believing two `compute` calls on two keys form a transaction:** there is no multi-key atomicity guarantee.
+20. **Believing an in-RAM map synchronizes across multiple pods:** each process has its own memory unless a shared mechanism is used.
+21. **Using `Integer::sum` for large counts without considering overflow:** `int` addition can overflow; consider `long`/`Math.addExact`/`LongAdder`.
+22. **Believing `computeIfPresent`'s callback runs when the key is absent:** it only runs when present.
+23. **Assuming a CHM iterator reflects a fixed snapshot:** it is weakly consistent and does not guarantee whole-map consistency at one instant.
+24. **Printing `map.toString` directly and asserting order:** CHM does not guarantee iteration order.
+25. **Using `putIfAbsent(key, expensiveCreate())` thinking the factory runs only when absent:** `expensiveCreate()` is evaluated before calling `putIfAbsent`.
+26. **Using `merge(key,-1,Integer::sum)` to decrement quota without checking absence:** if absent, it inserts `-1`.
+27. **Splitting multi-field logic across multiple values/keys and expecting global consistency:** requires an immutable value under one key or a different transaction mechanism.
+28. **Ignoring callback exceptions:** the update may not happen, and the caller must handle it.
+29. **Thinking CHM `compute` guarantees updates on all other keys are non-blocking:** collisions/coordination details may make some writers wait.
+30. **Increasing thread count to optimize a hot key:** the bottleneck is per-key contention; design appropriate counters/concurrency patterns.
+31. **Removing a `LongAdder` while workers are still incrementing it:** threads may increment the old detached object, losing visible counts.
+32. **Thinking every `LongAdder.sum()` chart during live updates is a consistent snapshot:** the Javadoc explicitly notes `sum` is not an atomic snapshot.
+33. **Using an unsynchronized structure as a map cache in a multithreaded service:** CHM makes sense when concurrent writes/reads actually occur; if data is read-only, an immutable map can be simpler.
+34. **Assuming `compute`/`merge` return the old value:** they return the new value, or `null` if no mapping remains.
+35. **Not awaiting `Future.get` in concurrency tests:** can read early or silently ignore worker exceptions.
 
-## 25. Checklist chọn API trước khi code review
+## 25. API selection checklist before code review
 
-- [ ] Tôi đang **khởi tạo khi thiếu**, **cộng/gộp**, hay **chuyển trạng thái tổng quát**?
-- [ ] Nếu chỉ khởi tạo khi vắng, `computeIfAbsent` có phù hợp không?
-- [ ] Nếu cộng/gộp incoming value non-null, `merge` có đơn giản hơn `compute` không?
-- [ ] Nếu phải xét trạng thái absent, trả null/xóa hoặc điều kiện phức tạp, `compute` có rõ hơn không?
-- [ ] Callback có **xử lý old=null** đúng khi dùng compute không?
-- [ ] Tôi có hiểu null **trả về** khác null **truyền vào merge** không?
-- [ ] Callback có thực sự **ngắn, đơn giản, không I/O chặn**, và không sửa chính map không?
-- [ ] Có side effect bên ngoài callback khiến exception không rollback đầy đủ không?
-- [ ] Value là **bất biến** hay có cơ chế thread-safe riêng khi nhiều thread mutate?
-- [ ] Cập nhật cần nguyên tử ở **một khóa** hay **nhiều khóa/dịch vụ**?
-- [ ] Tôi có dựa sai vào `size`/iteration như snapshot hoặc precondition concurrency không?
-- [ ] Tôi có dùng `LongAdder` vì profiling cho thấy contention đủ lớn, và hiểu `sum` không atomic không?
-- [ ] Khi xóa/replace value đồng thời với việc mutate value, có chính sách bảo vệ không?
-- [ ] Dữ liệu kiểu Integer/Long có nguy cơ overflow không?
-- [ ] Unit test bao phủ absent, present, null, exception, callback call count?
-- [ ] Concurrency test có dùng latch/futures và assert tổng sau khi worker hoàn tất?
-- [ ] Tôi có dựa vào contract **ConcurrentHashMap** thay vì gán nhầm cho mọi implementation `ConcurrentMap` không?
-- [ ] Nếu ứng dụng có nhiều process/DB, có transaction/lock/idempotency đúng phạm vi không?
+- [ ] Am I **initializing on absence**, **adding/merging**, or performing a **general state transition**?
+- [ ] If only initializing when absent, is `computeIfAbsent` suitable?
+- [ ] If adding/merging a non-null incoming value, is `merge` simpler than `compute`?
+- [ ] If I need to check the absent state, return null/remove, or apply complex conditions, is `compute` clearer?
+- [ ] Does the callback **handle `old=null` properly** when using `compute`?
+- [ ] Do I understand that returning `null` differs from passing `null` to `merge`?
+- [ ] Is the callback truly **short, simple, free of blocking I/O**, and not modifying this map itself?
+- [ ] Are there external side effects inside the callback that an exception would fail to fully roll back?
+- [ ] Is the value **immutable**, or does it have its own thread-safety mechanism when mutated by multiple threads?
+- [ ] Does the update need atomicity on **one key** or **multiple keys/services**?
+- [ ] Am I misusing `size`/iteration as a snapshot or concurrency precondition?
+- [ ] Am I using `LongAdder` because profiling showed sufficient contention, and do I understand `sum` is not atomic?
+- [ ] If removing/replacing a value concurrently with mutating that value, is there a protective policy?
+- [ ] Is there any overflow risk for `Integer`/`Long` data?
+- [ ] Do unit tests cover absent, present, null, exceptions, and callback call counts?
+- [ ] Do concurrency tests use latches/futures and assert totals after workers finish?
+- [ ] Am I relying on **`ConcurrentHashMap`**'s contract rather than misattributing it to every `ConcurrentMap` implementation?
+- [ ] If the application spans multiple processes/DBs, are transactions/locks/idempotency scoped properly?
 
-## 26. Câu hỏi ôn tập
+## 26. Review questions
 
-1. Vì sao `ConcurrentHashMap.get` và `put` riêng lẻ thread-safe nhưng chuỗi `get -> put` có thể bị mất lượt tăng?
-2. `compute("x",(k,old)->...)` có được gọi khi key absent không? old bằng gì?
-3. `computeIfAbsent` có gọi factory khi key đã có value non-null không?
-4. `merge("x",1,Integer::sum)` với khóa absent có gọi `Integer::sum` không?
-5. Callback của `merge` nhận `(key,old)` hay `(old,incoming)`?
-6. Khi remapping callback trả null cho `compute` hoặc `merge`, entry đang có sẽ ra sao?
-7. Tại sao `merge(key,null,fn)` khác với callback trả null?
-8. Khi factory `computeIfAbsent` trả null, khóa có còn absent không? Lần gọi sau có thể chạy factory không?
-9. Với map `ConcurrentHashMap<K,LongAdder>`, phép `increment` diễn ra trong khóa nội bộ CHM hay trên LongAdder object?
-10. Vì sao `LongAdder.sum()` không thích hợp làm atomic snapshot khi nhiều thread đang update?
-11. Vì sao `computeIfAbsent(k, x -> new ArrayList<>()).add(v)` không tự an toàn cho nhiều thread?
-12. Callback `computeIfAbsent` có được update khóa khác của chính CHM không?
-13. Exception từ callback `compute`/`merge` ảnh hưởng mapping cũ thế nào? Nó có rollback side effect database không?
-14. Hai `compute` trên tài khoản A/B có tạo transaction chuyển tiền không?
-15. Khi nào dùng `putIfAbsent` thay vì `computeIfAbsent`?
-16. Vì sao test nhiều thread phải đợi `Future.get` trước khi assert kết quả?
-17. Trong ví dụ quota 3 đơn vị, tám request đồng thời có thể bán quá ba không nếu dùng `compute` với record immutable đúng cách?
-18. `ConcurrentMap` default method có nhất thiết cùng bảo đảm số lần gọi callback với `ConcurrentHashMap` override không?
+1. Why are `ConcurrentHashMap.get` and `put` individually thread-safe, yet a `get -> put` sequence can lose increments?
+2. Is `compute("x",(k,old)->...)` called when the key is absent? What is `old`?
+3. Does `computeIfAbsent` call the factory when the key already has a non-null value?
+4. Does `merge("x",1,Integer::sum)` with an absent key call `Integer::sum`?
+5. Does `merge`'s callback receive `(key,old)` or `(old,incoming)`?
+6. When a remapping callback returns null for `compute` or `merge`, what happens to an existing entry?
+7. Why is `merge(key,null,fn)` different from the callback returning null?
+8. When `computeIfAbsent`'s factory returns null, does the key stay absent? Can a subsequent call run the factory?
+9. With a `ConcurrentHashMap<K,LongAdder>`, does `increment` occur under CHM's internal lock or on the `LongAdder` object?
+10. Why is `LongAdder.sum()` unsuitable as an atomic snapshot while multiple threads are updating?
+11. Why is `computeIfAbsent(k, x -> new ArrayList<>()).add(v)` not automatically safe for multiple threads?
+12. May a `computeIfAbsent` callback update another key of the same CHM?
+13. How does an exception from a `compute`/`merge` callback affect the old mapping? Does it roll back database side effects?
+14. Do two `compute` calls on accounts A/B form a money transfer transaction?
+15. When should you use `putIfAbsent` instead of `computeIfAbsent`?
+16. Why must multithreaded tests await `Future.get` before asserting results?
+17. In the 3-unit quota example, can eight concurrent requests oversell past three if `compute` is used properly with an immutable record?
+18. Do `ConcurrentMap` default methods necessarily share the same callback invocation count guarantee as `ConcurrentHashMap` overrides?
 
-**Đáp án gợi ý:** (1) Hai thread có thể cùng đọc old rồi ghi đè nhau. (2) Có; old=null vì CHM không chứa value null. (3) Không. (4) Không; chèn 1 trực tiếp. (5) old,incoming. (6) Xóa mapping nếu present, absent vẫn absent. (7) merge đòi incoming non-null và ném NPE khi null. (8) Vẫn absent, lời gọi sau có thể chạy lại. (9) Trên LongAdder; khởi tạo value mới là phần atomic của computeIfAbsent. (10) sum không là atomic snapshot. (11) ArrayList không thread-safe. (12) Không; callback không được sửa map đó. (13) Mapping được giữ nguyên, side effect ngoài map không được rollback. (14) Không. (15) Khi value đã được chuẩn bị sẵn và chỉ cần chèn có điều kiện. (16) Đợi worker hoàn tất/nhận lỗi để so kết quả cuối. (17) Không, số sold tối đa ba nếu tất cả update cùng một khóa/map dùng chung và callback đúng. (18) Không; cần xem implementation.
+**Suggested answers:** (1) Two threads can read the same `old` and overwrite each other. (2) Yes; `old=null` because CHM contains no null values. (3) No. (4) No; it inserts 1 directly. (5) `old,incoming`. (6) Removes the mapping if present; absent stays absent. (7) `merge` requires non-null incoming and throws NPE when null. (8) Remains absent, and a later call may run it again. (9) On `LongAdder`; creating the new value is the atomic part of `computeIfAbsent`. (10) `sum` is not an atomic snapshot. (11) `ArrayList` is not thread-safe. (12) No; the callback must not modify that map. (13) The mapping is preserved; external side effects are not rolled back. (14) No. (15) When the value is already prepared and only conditional insertion is needed. (16) To wait for workers to finish/propagate errors before checking final results. (17) No, `sold` is at most three if all updates go through the same shared key/map with a proper callback. (18) No; check the implementation.
 
-**Kết luận:** `ConcurrentHashMap.compute`, `computeIfAbsent` và `merge` là những công cụ cập nhật **nguyên tử theo ánh xạ của từng khóa**. `compute` phù hợp chuyển trạng thái tổng quát, `computeIfAbsent` khởi tạo khi thiếu, `merge` gộp incoming value. Giá trị callback `null` là **tín hiệu không tạo/xóa**, không phải giá trị được lưu. Callback phải **ngắn và không sửa map**, và tính nguyên tử không mở rộng sang giá trị mutable, nhiều khóa hoặc nhiều process. Với bộ đếm nóng, `LongAdder` hữu ích nếu hiểu giới hạn của snapshot; với state phức tạp một khóa, value bất biến + `compute` giúp giữ invariant. Kết hợp unit test các trường hợp absent/present/null/exception với concurrency test có latch và Future sẽ giúp code đúng, dễ vận hành trên Java hiện hành.
+**Conclusion:** `ConcurrentHashMap.compute`, `computeIfAbsent`, and `merge` are tools for **atomic updates per key mapping**. `compute` fits general state transitions, `computeIfAbsent` initializes on absence, and `merge` combines incoming values. A `null` callback return is a **signal not to create / to remove**, not a stored value. Callbacks must be **short and must not modify the map**, and atomicity does not extend to mutable values, multiple keys, or multiple processes. For hot counters, `LongAdder` is useful if snapshot limits are understood; for complex single-key state, immutable values + `compute` help preserve invariants. Combining unit tests for absent/present/null/exception cases with concurrency tests using latches and Futures keeps code correct and maintainable on modern Java.
 
-## Tài liệu Java chính thức còn áp dụng
+## Official Java documentation still applicable
 
-- `ConcurrentHashMap` (Java SE 26): contract riêng của `compute`, `computeIfAbsent`, `computeIfPresent`, `merge`, atomic invocation, short callback và cấm recursive map update: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
-- `ConcurrentMap` (Java SE 26): contract interface, các default method có thể retry khi tranh chấp: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentMap.html
-- `Map` (Java SE 26): ý nghĩa chung của compute/merge và null: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
-- `LongAdder` (Java SE 26): `increment`, `add`, `sum` và giới hạn snapshot: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html
-- `AtomicInteger` (Java SE 26): atomic counter và compareAndSet khi cần đồng bộ ở cấp value: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html
-- `CountDownLatch` / `Future` / `ExecutorService`: xây test đồng thời có chờ, thu lỗi và cleanup: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html và https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html
+- `ConcurrentHashMap` (Java SE 26): specific contract for `compute`, `computeIfAbsent`, `computeIfPresent`, `merge`, atomic invocation, short callbacks, and prohibition on recursive map updates: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
+- `ConcurrentMap` (Java SE 26): interface contract, default methods that may retry under contention: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentMap.html
+- `Map` (Java SE 26): general semantics of compute/merge and null: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
+- `LongAdder` (Java SE 26): `increment`, `add`, `sum`, and snapshot limitations: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html
+- `AtomicInteger` (Java SE 26): atomic counter and `compareAndSet` when value-level synchronization is needed: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html
+- `CountDownLatch` / `Future` / `ExecutorService`: building concurrency tests with waiting, error propagation, and cleanup: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html and https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html

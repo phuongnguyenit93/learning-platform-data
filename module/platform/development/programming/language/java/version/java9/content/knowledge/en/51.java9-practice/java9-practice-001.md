@@ -1,14 +1,14 @@
-# Tách ứng dụng thành mô-đun API, triển khai và khởi chạy (Java 9+)
+# Splitting an Application into API, Implementation, and Launcher Modules (Java 9+)
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem Statement and Target Outcome
 
-Giả sử một ứng dụng cần gửi lời chào nhưng không muốn phụ thuộc cứng vào lớp cung cấp lời chào. Ta chia thành **ba named modules** của Java Platform Module System (JPMS):
+Suppose an application needs to send greetings without hardcoding a dependency on the concrete greeting provider class. We split it into **three named modules** of the Java Platform Module System (JPMS):
 
-- **`academy.api`:** công bố hợp đồng `GreetingService`. Các thành phần khác biết phải gọi phương thức nào, không cần biết lớp triển khai cụ thể.
-- **`academy.greeter`:** triển khai `GreetingService` bằng `VietnameseGreeter`. Module này đăng ký provider của service nhưng **không export** package chứa lớp triển khai.
-- **`academy.app`:** phụ thuộc vào API và tìm provider bằng `ServiceLoader` lúc chạy. App không khai báo `requires academy.greeter;`.
+- **`academy.api`:** publishes the `GreetingService` contract. Other components know which method to invoke without needing to know the concrete implementation class.
+- **`academy.greeter`:** implements `GreetingService` with `VietnameseGreeter`. This module registers the service provider, yet **does not export** the package containing the implementation class.
+- **`academy.app`:** depends on the API and discovers the provider at runtime using `ServiceLoader`. The app does not declare `requires academy.greeter;`.
 
-Kết quả mong đợi: biên dịch cả ba module, chạy ứng dụng qua **module path**, in `Xin chào, Java!`; đóng gói thành modular JAR và vẫn chạy được.
+Expected outcome: compile all three modules, run the application via the **module path**, print `Xin chào, Java!`, package them into modular JARs, and verify it still runs.
 
 ```text
                  Compile-time readability
@@ -17,41 +17,41 @@ Kết quả mong đợi: biên dịch cả ba module, chạy ứng dụng qua **
      | uses academy.api.GreetingService          |
      |                                           | requires academy.api
      v                                           |
- ServiceLoader  --- tìm service provider ---> academy.greeter
+ ServiceLoader  --- finds service provider ---> academy.greeter
                                                 |
                                                 | provides GreetingService
                                                 | with VietnameseGreeter
                                                 v
-                                       Triển khai ở package riêng
-                                       không cần exports package đó
+                                       Implemented in its own package;
+                                       no need to export that package
 ```
 
-Dấu mốc Java 9 là **`module-info.java`, module path, `requires`, `exports`, `uses`, `provides` và khả năng liên kết service với module graph**. Các cơ chế này vẫn áp dụng trên JDK hiện hành. Bài thực hành sử dụng JDK 17+ làm baseline để mã và lệnh biên dịch có thể sử dụng trong dự án hiện đại.
+Java 9 introduced **`module-info.java`, the module path, `requires`, `exports`, `uses`, `provides`, and service binding within the module graph**. These mechanisms still apply on current JDKs. This practice uses JDK 17+ as the baseline so the code and compilation commands work directly in modern projects.
 
-### Khi nào nên tách như vậy?
+### When should you split like this?
 
-Cách chia này phù hợp cho plugin, backend có nhiều provider, ứng dụng thay đổi cơ chế triển khai theo môi trường hoặc thư viện cần công bố API ổn định. Nếu một chương trình rất nhỏ chỉ có vài class và không có nhu cầu boundary/service, việc tách thành nhiều module có thể làm build phức tạp thêm mà không mang lại lợi ích. Module là đơn vị **đọc phụ thuộc, đóng gói và encapsulation**, không phải đơn vị chạy một JVM riêng: cả ba module trong ví dụ chạy trên cùng một JVM.
+This layout suits plugins, backends with multiple providers, applications that swap implementations by environment, or libraries that need to publish a stable API. If a tiny program has only a few classes and no need for boundaries or services, splitting it into multiple modules can add build complexity without real benefit. A module is a unit of **dependency readability, packaging, and encapsulation**, not a separate JVM instance: all three modules in this example run inside the same JVM.
 
-## 2. Những từ khóa JPMS phải hiểu trước
+## 2. JPMS Keywords You Must Understand First
 
-Mỗi **named module** có một descriptor `module-info.java` ở gốc nguồn của module.
+Each **named module** has a `module-info.java` descriptor at the root of the module source tree.
 
-| Khai báo | Viết ở module nào? | Tác dụng |
+| Directive | Written in which module? | Effect |
 | --- | --- | --- |
-| `exports academy.api;` | `academy.api` | Công bố package API để các module đọc được nó có thể truy cập những kiểu `public` trong package |
-| `requires academy.api;` | `academy.app` và `academy.greeter` | Khai báo module cần đọc `academy.api` để dùng interface `GreetingService` |
-| `uses academy.api.GreetingService;` | `academy.app` | Khai báo module là **consumer** của service; hỗ trợ `ServiceLoader` và service binding |
-| `provides academy.api.GreetingService with academy.greeter.VietnameseGreeter;` | `academy.greeter` | Đăng ký lớp cung cấp service ở module triển khai |
-| `opens package.name;` | Chỉ khi thực sự cần reflection tới package | Cho phép truy cập phản chiếu theo quy tắc JPMS; **không cần** cho demo `ServiceLoader` này |
-| `requires transitive academy.api;` | Module trung gian khi thiết kế muốn cho module đọc nó đọc tiếp API | Khác `requires` thông thường; **không cần** trong sơ đồ ba module hiện tại |
+| `exports academy.api;` | `academy.api` | Exposes the API package so modules that read it can access `public` types in the package |
+| `requires academy.api;` | `academy.app` and `academy.greeter` | Declares that the module needs to read `academy.api` to use the `GreetingService` interface |
+| `uses academy.api.GreetingService;` | `academy.app` | Declares that the module is a **consumer** of the service; supports `ServiceLoader` and service binding |
+| `provides academy.api.GreetingService with academy.greeter.VietnameseGreeter;` | `academy.greeter` | Registers the service provider class in the implementation module |
+| `opens package.name;` | Only when reflection access to the package is actually needed | Allows reflective access under JPMS rules; **not needed** for this `ServiceLoader` demo |
+| `requires transitive academy.api;` | Intermediate module when its consumers should also implicitly read the API | Differs from plain `requires`; **not needed** in the current three-module layout |
 
-**Readability khác accessibility:** app có `requires academy.api` thì module app *đọc* module API. Nhưng loại `public` trong một package của API còn cần package ấy được `exports` thì app mới truy cập qua import. Lớp trong package không export của provider vẫn có thể được `ServiceLoader` tạo qua khai báo `provides` đúng chuẩn, không cần app import trực tiếp.
+**Readability vs. accessibility:** Because the app has `requires academy.api`, the app module *reads* the API module. However, for `public` types in an API package to be accessible via `import`, that package must also be `exports`-ed. A class in a non-exported package of a provider can still be instantiated by `ServiceLoader` through a valid `provides` directive without the app importing it directly.
 
-**Module path khác classpath:** `--module-path` tìm *named modules*, đọc descriptor và giải quyết graph. Đưa `module-info.java` hoặc JAR module vào classpath rồi chạy `java Main` là một mô hình khác; nó không thực hành các boundary JPMS theo cách đang học.
+**Module path vs. classpath:** `--module-path` locates *named modules*, reads their descriptors, and resolves the module graph. Placing `module-info.java` or modular JARs on the classpath and running `java Main` follows a different model; it does not exercise JPMS boundaries as intended here.
 
-## 3. Cây thư mục hoàn chỉnh
+## 3. Complete Directory Tree
 
-Tạo dự án `jpms-greeting-demo` như sau. Tên folder trực tiếp dưới `src` trùng với **tên module**:
+Create the project `jpms-greeting-demo` as follows. Each directory directly under `src` must match the **module name**:
 
 ```text
 jpms-greeting-demo/
@@ -67,11 +67,11 @@ jpms-greeting-demo/
         └── academy/app/Main.java
 ```
 
-Các file `mods/` chứa bytecode và `dist/` chứa JAR sẽ được lệnh build tạo ra; ban đầu chưa cần tạo. **`academy.api` là tên module**, còn `academy/api` là đường dẫn package theo quy tắc `package academy.api;`. Đừng nhầm tên module với tên package hoặc tên tệp.
+The `mods/` directory for bytecode and `dist/` directory for JARs will be created by the build commands; you do not need to create them upfront. **`academy.api` is the module name**, whereas `academy/api` is the package path matching `package academy.api;`. Do not confuse module names with package names or file names.
 
-## 4. Viết module API: hợp đồng không biết implementation
+## 4. Writing the API Module: A Contract Unaware of Implementations
 
-Tệp **`src/academy.api/module-info.java`**:
+File **`src/academy.api/module-info.java`**:
 
 ```java
 module academy.api {
@@ -79,7 +79,7 @@ module academy.api {
 }
 ```
 
-Tệp **`src/academy.api/academy/api/GreetingService.java`**:
+File **`src/academy.api/academy/api/GreetingService.java`**:
 
 ```java
 package academy.api;
@@ -89,13 +89,13 @@ public interface GreetingService {
 }
 ```
 
-Interface chỉ định hành vi nhận `name`, trả kết quả `String`. Module API không import hay `requires` module app/provider nào; nhờ vậy module triển khai có thể được thay thế mà không tạo vòng phụ thuộc.
+The interface specifies the behavior of accepting `name` and returning a `String`. The API module does not import or `requires` any app or provider module, allowing implementations to be swapped without creating circular dependencies.
 
-Điểm thiết kế: public API nên nhỏ và rõ ràng. Tránh đưa các kiểu nội bộ của implementation vào chữ ký `GreetingService`, vì như vậy client lại phải biết các chi tiết không thuộc hợp đồng. Khi thư viện lớn lên, thay đổi API cần xem xét khả năng tương thích nguồn/binary của các module tiêu thụ.
+Design note: a public API should stay small and focused. Avoid leaking internal implementation types into `GreetingService` signatures, as that forces clients to know details outside the contract. As a library grows, API changes must consider source and binary compatibility for consuming modules.
 
-## 5. Viết module triển khai: requires + provides
+## 5. Writing the Implementation Module: requires + provides
 
-Tệp **`src/academy.greeter/module-info.java`**:
+File **`src/academy.greeter/module-info.java`**:
 
 ```java
 module academy.greeter {
@@ -106,7 +106,7 @@ module academy.greeter {
 }
 ```
 
-Tệp **`src/academy.greeter/academy/greeter/VietnameseGreeter.java`**:
+File **`src/academy.greeter/academy/greeter/VietnameseGreeter.java`**:
 
 ```java
 package academy.greeter;
@@ -121,17 +121,17 @@ public final class VietnameseGreeter implements GreetingService {
 }
 ```
 
-**Vì sao có `requires`?** Provider phải đọc module chứa interface để `implements GreetingService`.
+**Why `requires`?** The provider must read the module containing the interface in order to `implements GreetingService`.
 
-**Vì sao có `provides ... with ...`?** Module descriptor đăng ký quan hệ *service → provider* cho cơ chế discovery. Với module provider được khai báo bằng `provides`, `ServiceLoader` có thể tìm và khởi tạo provider nếu module được resolve vào layer thích hợp.
+**Why `provides ... with ...`?** The module descriptor registers the *service → provider* relationship for service discovery. When a provider module declares `provides`, `ServiceLoader` can locate and instantiate the provider if the module is resolved into the appropriate layer.
 
-**Vì sao không `exports academy.greeter;`?** App chỉ cần nhìn thấy interface `GreetingService`. Nó không cần import, `new` hay biết tên `VietnameseGreeter`. Không export package này giúp giảm phần implementation trở thành API công khai, nhưng không tự biến module thành sandbox bảo mật.
+**Why not `exports academy.greeter;`?** The app only needs to see the `GreetingService` interface. It does not need to import, instantiate with `new`, or even know the name `VietnameseGreeter`. Omitting `exports` on this package keeps the implementation from becoming part of the public API, though encapsulation alone does not turn a module into a security sandbox.
 
-Lớp provider trong ví dụ là `public`, có public no-argument constructor mặc định (vì lớp không khai báo constructor riêng) và implements interface. Đây là hình thức cung cấp service đơn giản, đúng hợp đồng `ServiceLoader` của JDK hiện hành. Nếu provider cần cấu hình ngoài, hãy thiết kế provider factory/khởi tạo rõ ràng; demo dùng constructor không tham số để dễ quan sát.
+The provider class in this example is `public`, has a default public no-argument constructor (since no explicit constructor is declared), and implements the interface. This is the simplest form of service provider conforming to the current JDK `ServiceLoader` contract. If a provider needs external configuration, design an explicit provider factory or initialization mechanism; this demo uses a no-argument constructor for clarity.
 
-## 6. Viết module ứng dụng: requires + uses + ServiceLoader
+## 6. Writing the Application Module: requires + uses + ServiceLoader
 
-Tệp **`src/academy.app/module-info.java`**:
+File **`src/academy.app/module-info.java`**:
 
 ```java
 module academy.app {
@@ -141,7 +141,7 @@ module academy.app {
 }
 ```
 
-Tệp **`src/academy.app/academy/app/Main.java`**:
+File **`src/academy.app/academy/app/Main.java`**:
 
 ```java
 package academy.app;
@@ -161,44 +161,44 @@ public final class Main {
 }
 ```
 
-Các ý quan trọng:
+Key points:
 
-1. App **requires `academy.api`** vì import và sử dụng `GreetingService`.
-2. App **uses `academy.api.GreetingService`** vì nó là named module gọi `ServiceLoader.load(...)` để tìm service; bỏ `uses` có thể gây `ServiceConfigurationError` theo hợp đồng API.
-3. App **không requires `academy.greeter`**. Provider là lựa chọn triển khai tại runtime.
-4. `ServiceLoader.load(GreetingService.class)` tìm providers trong phạm vi class loader/module layer tương ứng, theo cơ chế được định nghĩa trong `ServiceLoader`. `findFirst()` trả một provider nếu có; ví dụ **chỉ có một provider** nên kết quả xác định.
-5. Trong hệ thống có nhiều providers, **không dựa vào thứ tự provider** để quyết định triển khai chính. Hãy định nghĩa cơ chế lựa chọn rõ ràng theo cấu hình hoặc metadata, kiểm tra provider được phép và xử lý trường hợp không có provider.
+1. The app **requires `academy.api`** because it imports and uses `GreetingService`.
+2. The app **uses `academy.api.GreetingService`** because it is a named module calling `ServiceLoader.load(...)` to discover the service; omitting `uses` can trigger `ServiceConfigurationError` per the API contract.
+3. The app **does not require `academy.greeter`**. The provider is an implementation choice bound at runtime.
+4. `ServiceLoader.load(GreetingService.class)` discovers providers within the corresponding class loader or module layer as defined by `ServiceLoader`. `findFirst()` returns a provider if present; since this example has **only one provider**, the result is deterministic.
+5. In systems with multiple providers, **do not rely on provider discovery order** to pick the primary implementation. Define an explicit selection mechanism based on configuration or metadata, validate permitted providers, and handle the zero-provider case.
 
-`ServiceLoader` không giống `Class.forName("...VietnameseGreeter")`: module app không cần hardcode tên lớp implementation hoặc dùng reflection mở tùy tiện package nội bộ. Không cần ghi file `META-INF/services/...` khi provider là **named module** khai báo `provides` như trong bài này.
+`ServiceLoader` is not like `Class.forName("...VietnameseGreeter")`: the app module does not hardcode implementation class names or rely on opening internal packages for reflection. You also do not need `META-INF/services/...` files when the provider is a **named module** declaring `provides` as shown here.
 
-## 7. Biên dịch ba module trong một lệnh
+## 7. Compiling All Three Modules in One Command
 
-Mở terminal tại gốc `jpms-greeting-demo`. Kiểm tra công cụ `javac` và `java` đều dùng một JDK phù hợp:
+Open a terminal at the root of `jpms-greeting-demo`. Verify that both `javac` and `java` come from a compatible JDK:
 
 ```bash
 javac -version
 java -version
 ```
 
-Để biên dịch tất cả source modules, dùng:
+To compile all source modules, run:
 
 ```bash
 javac -encoding UTF-8 --release 17 --module-source-path src -d mods --module academy.api,academy.greeter,academy.app
 ```
 
-Trong bài thực hành, lệnh này chạy được trên JDK 17+ có khả năng biên dịch target 17. Nếu đang dùng JDK 17 thì `--release 17` vẫn hợp lệ; nếu dùng JDK 24/25 thì nó giúp giới hạn API và class-file version tương ứng với Java 17.
+In this practice, this command runs on any JDK 17+ that supports targeting Java 17. If you are on JDK 17, `--release 17` is valid; if you are on JDK 24/25, it constrains the platform APIs and class-file version to Java 17.
 
-Giải thích tùy chọn:
+Option breakdown:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `-encoding UTF-8` | Đọc source chứa tiếng Việt bằng UTF-8 |
-| `--release 17` | Biên dịch theo Java 17, gồm ngôn ngữ, class-file target và nền tảng API tương thích |
-| `--module-source-path src` | `src` là root chứa các module nguồn `academy.api`, `academy.greeter`, `academy.app` |
-| `-d mods` | Ghi `.class` vào output root `mods`, chia thành thư mục theo module |
-| `--module academy.api,academy.greeter,academy.app` | Yêu cầu compiler biên dịch các module này từ source module path; đây là danh sách **module names** |
+| `-encoding UTF-8` | Reads source files containing Vietnamese text using UTF-8 |
+| `--release 17` | Compiles for Java 17, covering language features, class-file target, and compatible platform APIs |
+| `--module-source-path src` | Specifies `src` as the root containing source modules `academy.api`, `academy.greeter`, `academy.app` |
+| `-d mods` | Writes `.class` files into output root `mods`, organized into per-module directories |
+| `--module academy.api,academy.greeter,academy.app` | Instructs the compiler to compile these modules from the module source path; this is a list of **module names** |
 
-Sau khi hoàn tất, kiểm tra:
+Once complete, verify the output:
 
 ```text
 mods/
@@ -213,43 +213,43 @@ mods/
     └── academy/app/Main.class
 ```
 
-Mỗi thư mục `mods/<module>` là **exploded module** có descriptor biên dịch. Đây là bytecode của ba module, chưa phải ba JVM hay ba service tiến trình.
+Each `mods/<module>` directory is an **exploded module** containing a compiled descriptor. This represents the bytecode of three modules, not three separate JVMs or three OS processes.
 
-## 8. Khởi chạy ứng dụng theo JPMS
+## 8. Launching the Application with JPMS
 
-Chạy từ **thư mục gốc dự án**:
+Run from the **project root directory**:
 
 ```bash
 java --module-path mods --module academy.app/academy.app.Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Java!
 ```
 
-Định dạng của `--module` (`-m`) là `module-name/fully.qualified.MainClass`. Ở đây app được launch như **named module**, Java đọc các descriptor từ `mods` và giải quyết module graph.
+The format for `--module` (`-m`) is `module-name/fully.qualified.MainClass`. Here the app launches as a **named module**; Java reads the descriptors from `mods` and resolves the module graph.
 
-Điều đáng chú ý: app không `requires academy.greeter`; nó chỉ `uses GreetingService`. Khi chạy bằng launcher `java` chuẩn với provider module có mặt và được phát hiện trên module path, **service binding** có thể bổ sung module provider vào graph để `ServiceLoader` tìm thấy. Trong ví dụ, đây là hành vi thực tế đã kiểm thử: provider từ `academy.greeter` được nạp và in lời chào.
+Notice something important: the app does not `requires academy.greeter`; it only `uses GreetingService`. When launched via the standard `java` launcher with the provider module present and observable on the module path, **service binding** adds the provider module to the resolved graph so `ServiceLoader` can find it. In this example, this is verified runtime behavior: the provider from `academy.greeter` is loaded and prints the greeting.
 
-Có thể xem module resolution thay vì đoán nguyên nhân:
+You can inspect module resolution rather than guessing what happened:
 
 ```bash
 java --show-module-resolution --module-path mods --module academy.app/academy.app.Main
 ```
 
-Lệnh này in thêm thông tin resolution/binding, nên stdout có **nhiều dòng phụ thuộc phiên bản JDK/module graph**; dòng ứng dụng ở cuối vẫn là `Xin chào, Java!`. Không coi thứ tự/định dạng chi tiết của các log là API ổn định.
+This command prints additional resolution and binding details, so stdout contains **multiple lines that depend on the JDK version and module graph**; the application output line at the end remains `Xin chào, Java!`. Do not treat the exact order or formatting of those diagnostic log lines as a stable API.
 
-### Điều gì xảy ra nếu thiếu provider?
+### What happens if the provider is missing?
 
-Giả sử bản phân phối chỉ có `academy.api` và `academy.app`, **không có `academy.greeter`** và không có provider tương thích nào khác trên runtime module path/layer. Hai module app/API vẫn có thể resolve được vì app không yêu cầu implementation module trực tiếp, nhưng `ServiceLoader.findFirst()` không tìm thấy provider; ví dụ chủ động ném `IllegalStateException("No GreetingService implementation found")`.
+Suppose a distribution contains only `academy.api` and `academy.app`, **without `academy.greeter`** or any other compatible provider on the runtime module path or layer. Both the app and API modules still resolve because the app does not directly require the implementation module, yet `ServiceLoader.findFirst()` finds no provider; this example explicitly throws `IllegalStateException("No GreetingService implementation found")`.
 
-Đây là dấu hiệu cho thấy dependency của API và dependency của **deployment** khác nhau. Một app có thể không phụ thuộc source vào provider, nhưng cấu hình phát hành vẫn phải mang đúng implementation. Trong thực tế, hãy kiểm tra trước lúc deploy rằng runtime image/module path có provider module đã phê duyệt.
+This shows why API dependencies and **deployment** dependencies differ. An app may have no source-level dependency on a provider, yet the release distribution must still ship the right implementation. In practice, verify before deployment that the runtime image or module path includes an approved provider module.
 
-## 9. Đóng gói thành modular JAR
+## 9. Packaging into Modular JARs
 
-Dùng `jar` có sẵn trong JDK. Các lệnh sau thực hiện sau bước `javac` và cần thư mục `mods` có đủ `.class`:
+Use the `jar` tool included with the JDK. The following commands run after `javac` and assume `mods` contains all compiled `.class` files:
 
 ```bash
 mkdir dist
@@ -258,7 +258,7 @@ jar --create --file dist/academy.greeter.jar -C mods/academy.greeter .
 jar --create --file dist/academy.app.jar --main-class academy.app.Main -C mods/academy.app .
 ```
 
-`mkdir dist` hoạt động trong terminal POSIX; trên PowerShell cũng có lệnh `mkdir dist` tương đương. Nếu thư mục đã tồn tại, bỏ qua bước tạo hoặc dùng lệnh phù hợp để bảo đảm thư mục tồn tại. Sau đóng gói:
+`mkdir dist` works in POSIX terminals; PowerShell also has an equivalent `mkdir dist` command. If the directory already exists, skip creating it or use the appropriate command to ensure it exists. After packaging:
 
 ```text
 dist/
@@ -267,7 +267,7 @@ dist/
 └── academy.app.jar
 ```
 
-`jar --create` đóng các module đã biên dịch vào JAR; vì mỗi JAR chứa `module-info.class`, chúng là **explicit modular JARs**, không phải automatic modules. `--main-class academy.app.Main` lưu entry point trong module descriptor của JAR app, cho phép chạy bằng **tên module**:
+`jar --create` packages the compiled modules into JARs; because each JAR contains `module-info.class`, they are **explicit modular JARs**, not automatic modules. `--main-class academy.app.Main` records the entry point inside the app JAR's module descriptor, allowing execution by **module name alone**:
 
 ```bash
 java --module-path dist --module academy.app
@@ -279,9 +279,9 @@ Stdout:
 Xin chào, Java!
 ```
 
-Lệnh chạy này đã được kiểm thử với cả ba modular JAR. Nếu không dùng `--main-class` ở bước đóng gói, chạy với tên class đầy đủ: `java --module-path dist --module academy.app/academy.app.Main`.
+This command has been tested with all three modular JARs. If `--main-class` was omitted during packaging, launch with the fully qualified class name: `java --module-path dist --module academy.app/academy.app.Main`.
 
-Dùng `jar --describe-module` để xác minh descriptor được đóng gói thật sự:
+Use `jar --describe-module` to verify the packaged descriptors:
 
 ```bash
 jar --describe-module --file dist/academy.api.jar
@@ -289,17 +289,17 @@ jar --describe-module --file dist/academy.greeter.jar
 jar --describe-module --file dist/academy.app.jar
 ```
 
-Kết quả sẽ cho thấy:
+The output will show:
 
 - `academy.api`: `exports academy.api`;
-- `academy.greeter`: `requires academy.api` và `provides academy.api.GreetingService with academy.greeter.VietnameseGreeter`;
-- `academy.app`: `requires academy.api`, `uses academy.api.GreetingService` và `main-class academy.app.Main`.
+- `academy.greeter`: `requires academy.api` and `provides academy.api.GreetingService with academy.greeter.VietnameseGreeter`;
+- `academy.app`: `requires academy.api`, `uses academy.api.GreetingService`, and `main-class academy.app.Main`.
 
-Một vài dòng `requires java.base mandated` là quan hệ bắt buộc với module nền tảng, không phải lỗi. Đường dẫn tuyệt đối tới JAR và thứ tự một số dòng phụ thuộc môi trường; chỉ cần kiểm tra các khai báo thiết yếu.
+Lines such as `requires java.base mandated` indicate the implicit mandatory dependency on the base platform module, not an error. Absolute JAR paths and the ordering of some lines vary by environment; verify the essential directives.
 
-## 10. Vì sao không cần yêu cầu module triển khai trong module app?
+## 10. Why Doesn't the App Module Need to Require the Implementation Module?
 
-Nếu app viết:
+If the app wrote:
 
 ```java
 module academy.app {
@@ -308,7 +308,7 @@ module academy.app {
 }
 ```
 
-thì ứng dụng đã nêu rõ tên module triển khai trong descriptor. Đó có thể là chủ đích khi app thật sự dùng implementation trực tiếp, nhưng sẽ **giảm khả năng đổi provider độc lập**. Trong ví dụ service-based, app dùng:
+then the application explicitly names the implementation module in its descriptor. That can be intentional when an app genuinely uses an implementation directly, but it **reduces the ability to swap providers independently**. In the service-based design, the app writes:
 
 ```java
 module academy.app {
@@ -317,7 +317,7 @@ module academy.app {
 }
 ```
 
-và provider tự công bố:
+and the provider advertises itself:
 
 ```java
 module academy.greeter {
@@ -327,84 +327,84 @@ module academy.greeter {
 }
 ```
 
-Việc dùng `provides` không biến provider thành một thư viện mà app có thể import tùy ý. Interface `GreetingService` là hợp đồng tiêu chuẩn để giao tiếp. Sự phân tách này hữu ích khi thêm provider thứ hai hay thay bằng cách triển khai khác mà không sửa code trong app.
+Using `provides` does not turn the provider into a library that the app can import at will. The `GreetingService` interface remains the sole communication contract. This decoupling pays off when adding a second provider or switching implementations without modifying application code.
 
-**Điểm cần kiểm soát:** vì provider được chọn tại runtime, phát hành ứng dụng phải xác thực được provider nào được phép và cách chọn provider nếu có nhiều kết quả. `ServiceLoader.findFirst()` tốt cho demo một provider; với nhiều provider không nên lấy phần tử đầu làm chính sách nghiệp vụ hoặc an ninh.
+**Control point:** because the provider is selected at runtime, application distribution must validate which providers are allowed and how to select one if multiple are present. `ServiceLoader.findFirst()` works for a single-provider demo; with multiple providers, never use the first discovered item as a business or security policy.
 
-### Nếu không cần ServiceLoader
+### When you do not need ServiceLoader
 
-Trong trường hợp app **cố ý dùng một implementation đã biết** và không cần plugin/replaceability, cấu hình `requires academy.greeter` và export package cần dùng có thể là giải pháp đơn giản hơn, nhưng đó là mô hình phụ thuộc trực tiếp. Hai mô hình hợp lệ cho những nhu cầu khác nhau. Không thêm `uses/provides` chỉ vì dự án có `module-info.java`; chỉ thêm khi muốn *service-based discovery*.
+When an app **intentionally depends on one known implementation** and has no need for plugins or replaceability, declaring `requires academy.greeter` and exporting the required package can be simpler, though that establishes a direct dependency model. Both models are valid for different needs. Do not add `uses`/`provides` merely because a project has `module-info.java`; use them only when you want *service-based discovery*.
 
-## 11. Mở rộng: biên dịch từng module và phụ thuộc build
+## 11. Extension: Compiling Modules Individually and Build Dependencies
 
-Với dự án nhiều module, build tool thường biên dịch API trước rồi implementation/app sau. Khi source từng module tách ở nhiều project, quy trình về nguyên tắc là:
+In multi-module projects, build tools typically compile the API first and implementations/apps afterward. When module sources live in separate projects, the general workflow is:
 
-1. Biên dịch `academy.api` trước để có bytecode/module descriptor của API.
-2. Đặt module API đã biên dịch lên **compiler module path** khi build `academy.greeter` và `academy.app`.
-3. Đóng gói các modular JAR độc lập và đưa chúng vào runtime module path theo phân phối thực tế.
+1. Compile `academy.api` first to produce the API bytecode and module descriptor.
+2. Place the compiled API module on the **compiler module path** when building `academy.greeter` and `academy.app`.
+3. Package each modular JAR independently and place them on the runtime module path according to the target distribution.
 
-Điểm quan trọng: `requires academy.api` ở descriptor và `--module-path` ở lệnh compile là hai phần bổ trợ. Một cái xác định **quan hệ module**, cái kia cung cấp **địa điểm tìm module**. Không giả định `requires` tự tải dependency từ Maven Central hoặc cấu hình thư viện; Gradle/Maven (nếu dùng) phải được khai báo dependency/build riêng.
+Key point: `requires academy.api` in the descriptor and `--module-path` on the compile command complement each other. One defines the **module relationship**, while the other tells the toolchain **where to find the module**. Do not assume `requires` automatically downloads dependencies from Maven Central or configures libraries; Gradle or Maven (if used) must still declare dependencies and build configuration separately.
 
-Bài thực hành chọn **biên dịch nhiều source modules trong một lệnh** để không phụ thuộc công cụ build và để quan sát thẳng tác dụng của `--module-source-path`. Trong dự án thật, Gradle/Maven có thể làm nhiều bước compile, packaging và test giúp bạn, nhưng cần giữ đúng module descriptors, module path và service provider packaging.
+This practice chooses **multi-module compilation in a single command** so you do not depend on a build tool and can directly observe `--module-source-path` in action. In real projects, Gradle/Maven can orchestrate compilation, packaging, and testing, while you remain responsible for keeping module descriptors, module paths, and service provider packaging accurate.
 
-## 12. Runtime image và service binding khi phát hành
+## 12. Runtime Images and Service Binding at Release Time
 
-Một số hệ thống tạo **custom runtime image** bằng `jlink` hoặc trình đóng gói ứng dụng `jpackage`. Đây là bước khác với việc tạo JAR:
+Some systems build a **custom runtime image** with `jlink` or package installers with `jpackage`. This is distinct from building JARs:
 
-- `javac` tạo class files.
-- `jar` tạo modular JARs.
-- `java --module-path ... --module ...` khởi chạy module từ JDK hiện tại.
-- `jlink` tạo runtime image chứa một tập module.
-- `jpackage` đóng gói ứng dụng thành bản phân phối cài đặt/chạy được, có thể tạo runtime image.
+- `javac` produces class files.
+- `jar` creates modular JARs.
+- `java --module-path ... --module ...` runs modules using the installed JDK.
+- `jlink` creates a custom runtime image containing a selected set of modules.
+- `jpackage` packages an application into an installable/runnable distribution, which may include a runtime image.
 
-Với hệ thống dùng service như ví dụ, cần chú ý **provider module có thể không nằm trong closure `requires` thông thường**. Theo hướng dẫn hiện hành, `jlink` không tự làm service binding nếu không yêu cầu; `--bind-services` sẽ bổ sung các provider được tìm thấy cho những service đã khai báo. Hoặc cấu hình `--add-modules` để chỉ rõ provider cần đóng gói. Đừng giả định service hoạt động trên đầy đủ JDK thì custom runtime image chắc chắn chứa provider.
+For service-based systems like this example, note that **provider modules may lie outside the normal `requires` transitive closure**. Under current behavior, `jlink` does not perform service binding unless instructed; `--bind-services` pulls in observable providers for declared services. Alternatively, pass `--add-modules` to explicitly list the required provider modules. Never assume that because a service works on a full JDK, a custom runtime image automatically includes its providers.
 
-Một điểm cập nhật cần biết: **từ JDK 25, `jpackage` không mặc định đưa service binding vào runtime image**; khi cần có thể truyền tùy chọn `jlink` thông qua `--jlink-options --bind-services` (đồng thời giữ các jlink options khác mong muốn). Đây là thay đổi **đang áp dụng**, nên kiểm thử nội dung image thực tế trên đúng JDK phát hành. Không bật hết provider theo thói quen nếu sản phẩm cần phân phối chỉ một số implementation được phê duyệt.
+An important recent change: **starting in JDK 25, `jpackage` no longer includes service binding in its runtime image by default**; when needed, pass the `jlink` option via `--jlink-options --bind-services` (while keeping any other desired jlink options). Because this behavior is **currently in effect**, test the actual packaged image on the target release JDK. Avoid blindly enabling every provider if your product should ship only approved implementations.
 
-Khi deploy, cần kiểm thử ít nhất: app khởi chạy bằng module path/runtime image thực tế; provider có thể tìm thấy; tất cả thư viện và module dependencies phù hợp; quyền hệ thống tệp/cấu hình runtime; và lỗi provider thiếu được báo rõ ràng.
+Before deployment, verify at minimum that: the app launches via the actual module path or runtime image; the provider is discoverable; all libraries and module dependencies match; filesystem permissions and runtime configs are valid; and missing-provider errors report clearly.
 
-## 13. Lỗi phổ biến và cách chẩn đoán
+## 13. Common Errors and Diagnostics
 
-| Biểu hiện | Nguyên nhân có thể | Cách sửa |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| `module not found: academy.api` | Compile/run module app nhưng không cung cấp API module trên module path/source path | Kiểm tra `mods`/`dist`, `module-info.class` và `--module-path` đúng thư mục |
-| `package academy.api is not visible` | Thiếu `requires academy.api` hoặc thiếu `exports academy.api` | Sửa descriptor đúng module; kiểm tra `public` của interface |
-| Compiler báo `module not found on module source path` | Sai `src/<module-name>/module-info.java` hoặc tên module không khớp thư mục | Đối chiếu tên thư mục, descriptor và `--module-source-path src` |
-| `ServiceConfigurationError` khi load service | App named module thiếu `uses` hoặc cấu hình provider không hợp lệ | Khai báo `uses` ở app; `provides ... with ...` và class provider hợp lệ ở implementation |
-| `No GreetingService implementation found` | Provider JAR/module không ở runtime path hoặc chưa được resolve/bind; không có provider | Kiểm tra đóng gói provider, module resolution và runtime image |
-| `ClassNotFoundException` / `Could not find or load main class` | Chạy bằng classpath thay vì đúng module entry point, sai package/class | Dùng `java --module-path ... --module academy.app/academy.app.Main` |
-| Provider compile được nhưng không tìm thấy khi chạy image đóng gói | Image không bao gồm module provider | Cấu hình `jlink --bind-services` hoặc `--add-modules` rõ ràng; kiểm tra nội dung image |
-| Có hai providers mà lời chào thay đổi ngoài ý muốn | Dùng `findFirst()` và dựa vào thứ tự discovery | Thiết kế cách chọn provider tường minh, xử lý nhiều/không có provider |
-| `jar --describe-module` không có `provides`/`uses` | Không đóng gói `module-info.class` đúng cách | Dùng bytecode từ source module build, kiểm tra descriptor trước phát hành |
-| Gộp tất cả class vào một JAR và chỉ đổi tên thành “modular” | Mất ranh giới module, descriptor và dependency graph riêng | Giữ đúng module boundaries hoặc thiết kế lại module graph có chủ đích |
+| `module not found: academy.api` | Compiling/running the app module without the API module on the module path or module source path | Check `mods`/`dist`, `module-info.class`, and `--module-path` directory |
+| `package academy.api is not visible` | Missing `requires academy.api` or missing `exports academy.api` | Fix the relevant module descriptor; verify the interface is `public` |
+| Compiler reports `module not found on module source path` | Wrong `src/<module-name>/module-info.java` or module name mismatches directory name | Align directory names, module descriptors, and `--module-source-path src` |
+| `ServiceConfigurationError` while loading service | Named app module is missing `uses`, or provider configuration is invalid | Declare `uses` in the app; declare `provides ... with ...` and a valid provider class in the implementation |
+| `No GreetingService implementation found` | Provider JAR/module is missing from the runtime path or was not resolved/bound; no provider exists | Check provider packaging, module resolution, and runtime image contents |
+| `ClassNotFoundException` / `Could not find or load main class` | Launched via classpath instead of module entry point, or wrong package/class name | Use `java --module-path ... --module academy.app/academy.app.Main` |
+| Provider compiles, yet is missing when running a packaged image | Runtime image excludes the provider module | Configure `jlink --bind-services` or `--add-modules` explicitly; inspect image contents |
+| Two providers exist and greeting changes unpredictably | Using `findFirst()` and relying on discovery order | Design explicit provider selection, handle multiple or missing providers |
+| `jar --describe-module` omits `provides`/`uses` | `module-info.class` was not packaged properly | Package compiled bytecode from the modular build and inspect descriptors before release |
+| Merging all classes into one JAR and renaming it “modular” | Loses module boundaries, descriptors, and per-module dependency graphs | Preserve module boundaries or intentionally redesign the module graph |
 
-Để cô lập nguyên nhân, kiểm tra theo thứ tự **source descriptor → compiler output → modular JAR descriptor → runtime module resolution → service lookup**. Không sửa bằng cách mở toàn bộ module `open module ...` hoặc tự thêm `--add-opens` hàng loạt khi lỗi là module path/`requires`/`uses`.
+To isolate issues, inspect in order: **source descriptors → compiler output → modular JAR descriptors → runtime module resolution → service lookup**. Do not work around module path, `requires`, or `uses` mistakes by converting everything to `open module ...` or scattering `--add-opens` flags.
 
-## 14. Luyện tập và câu hỏi tự kiểm tra
+## 14. Practice Exercises and Self-Check Questions
 
-1. Vì sao `academy.app` cần `requires academy.api` nhưng không cần `requires academy.greeter` trong ví dụ `ServiceLoader`?
-2. Bỏ `exports academy.api` ở API module sẽ tạo ra lỗi thuộc loại readability hay accessibility?
-3. Nếu bỏ `uses academy.api.GreetingService` ở app, chuyện gì có thể xảy ra khi gọi `ServiceLoader.load`?
-4. Nếu bỏ `provides ... with ...` ở implementation, `ServiceLoader` có thể tìm provider nhờ module descriptor nữa không?
-5. Vì sao `academy.greeter` cần `requires academy.api` dù app không cần `requires academy.greeter`?
-6. `mods/academy.greeter/module-info.class` và `dist/academy.greeter.jar` giữ thông tin service provider ở đâu?
-7. Hãy bỏ `academy.greeter.jar` khỏi runtime module path và dự đoán đầu ra/lỗi, rồi đưa lại và so sánh.
-8. Hãy thay `VietnameseGreeter` bằng một provider khác trong module implementation; cần thay đổi API/app hay chỉ implementation và cách phân phối?
-9. Khi có nhiều provider, vì sao `findFirst()` không nên là quy tắc kinh doanh chọn nhà cung cấp?
-10. Vì sao custom runtime image có thể thiếu provider dù bản chạy trên JDK đầy đủ hoạt động tốt?
+1. Why does `academy.app` need `requires academy.api` while not needing `requires academy.greeter` in the `ServiceLoader` example?
+2. Would removing `exports academy.api` from the API module cause a readability error or an accessibility error?
+3. If you remove `uses academy.api.GreetingService` from the app, what can happen when calling `ServiceLoader.load`?
+4. If you remove `provides ... with ...` from the implementation, can `ServiceLoader` still discover the provider via its module descriptor?
+5. Why does `academy.greeter` need `requires academy.api` even though the app does not need `requires academy.greeter`?
+6. Where do `mods/academy.greeter/module-info.class` and `dist/academy.greeter.jar` store service provider metadata?
+7. Remove `academy.greeter.jar` from the runtime module path, predict the output or error, then put it back and compare.
+8. Replace `VietnameseGreeter` with another provider inside the implementation module; do you need to change the API/app or only the implementation and distribution?
+9. When multiple providers exist, why should `findFirst()` not serve as the business rule for selecting a provider?
+10. Why might a custom runtime image lack a provider even when the same app works fine on a full JDK?
 
-### Bài tập mở rộng
+### Extension Exercise
 
-Thêm một module triển khai khác, ví dụ `academy.greeter.english`, với `provides academy.api.GreetingService with ...EnglishGreeter;`. Giữ API và app không đổi. Để kiểm soát kết quả, thay `findFirst()` bằng lựa chọn provider có **metadata hoặc định danh được thiết kế trong API** và xử lý trường hợp không tìm thấy hoặc trùng định danh; không dùng thứ tự trả về của `ServiceLoader` làm tiêu chí. Kiểm tra bản phân phối chỉ chứa một provider và bản chứa nhiều providers.
+Add another implementation module, such as `academy.greeter.english`, declaring `provides academy.api.GreetingService with ...EnglishGreeter;`. Keep the API and app decoupled. To control selection, replace `findFirst()` with provider selection driven by **metadata or an identifier designed into the API**, handling missing or duplicate identifiers cleanly; never use `ServiceLoader` iteration order as selection criteria. Test both a single-provider distribution and a multi-provider distribution.
 
-**Ghi nhớ:** module API định nghĩa *hợp đồng* bằng `exports`; module implementation đăng ký *cách làm* bằng `provides`; module app tuyên bố *cần service* bằng `uses` và tìm nó qua `ServiceLoader`. `javac --module-source-path` tạo các named modules, `jar` đóng gói descriptors và `java --module-path --module` khởi chạy theo module graph. Muốn thay implementation độc lập, phải thiết kế cả **module boundary** và **runtime distribution** cho đúng.
+**Key takeaway:** the API module defines the *contract* via `exports`; the implementation module registers *how* via `provides`; the app module declares *what service it needs* via `uses` and loads it with `ServiceLoader`. `javac --module-source-path` builds named modules, `jar` packages descriptors, and `java --module-path --module` launches against the module graph. Independent implementation swapping requires getting both **module boundaries** and **runtime distribution** right.
 
-## Tài liệu tham khảo chính thức còn áp dụng
+## Applicable Official Documentation
 
-- [Java SE 25 — ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): `uses`, `provides`, module providers, discovery và cách nạp service.
-- [Java SE 25 — ModuleDescriptor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.html): module directives và descriptor.
+- [Java SE 25 — ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): `uses`, `provides`, module providers, discovery, and service loading.
+- [Java SE 25 — ModuleDescriptor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.html): module directives and descriptors.
 - [Java SE 25 — javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--module-source-path`, `--module`, `--release`, `-d`.
 - [Java SE 25 — java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `--module-path`, `--module`, `--show-module-resolution`.
-- [Java SE 25 — jar](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): modular JAR, `--main-class`, `--describe-module`.
-- [Dev.java — Creating Runtime and Application Images with jlink](https://dev.java/learn/jlink/): service binding trong custom runtime image.
-- [Java SE 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): ảnh hưởng của `jpackage` với service binding từ JDK 25.
+- [Java SE 25 — jar](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): modular JARs, `--main-class`, `--describe-module`.
+- [Dev.java — Creating Runtime and Application Images with jlink](https://dev.java/learn/jlink/): service binding in custom runtime images.
+- [Java SE 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): `jpackage` service binding changes starting in JDK 25.

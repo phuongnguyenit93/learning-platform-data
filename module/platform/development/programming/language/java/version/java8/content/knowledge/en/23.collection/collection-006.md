@@ -1,79 +1,79 @@
-# Collection: Phân biệt sửa nguồn với tạo kết quả mới (Java 8+)
+# Collection: Distinguishing Source Mutation from Creating a New Result (Java 8+)
 
-## 1. Đọc code và xác định: dữ liệu nào thật sự bị thay đổi?
+## 1. Reading Code and Identifying: Which Data Actually Changes?
 
-Một chương trình Java có thể xử lý cùng một danh sách theo hai cách hoàn toàn khác nhau:
+A Java program can process the same list in two completely different ways:
 
-- **Sửa nguồn (mutation / in-place update):** thay đổi trực tiếp nội dung của Collection đang có, ví dụ thêm, xóa, thay thế hoặc sắp xếp phần tử.
-- **Tạo kết quả mới (result materialization / copy):** đọc dữ liệu từ nguồn rồi tạo một đối tượng chứa kết quả riêng, chẳng hạn danh sách đã lọc hoặc danh sách đã chuyển đổi.
+- **Source mutation (in-place update):** directly modifying the contents of an existing Collection, such as adding, removing, replacing, or sorting elements.
+- **Creating a new result (result materialization / copy):** reading data from the source and constructing a separate object holding the result, such as a filtered list or transformed list.
 
-Điểm dễ nhầm là **cả hai cách đều có thể tạo ra một biến kết quả**. Có biến mới không có nghĩa dữ liệu mới độc lập, và có lời gọi trả về Collection không có nghĩa Collection đó là bản sao. Ví dụ, **subList** trả một **view** gắn với List gốc, trong khi **new ArrayList<>(source)** tạo cấu trúc danh sách khác.
+A common point of confusion is that **both approaches can produce a new result variable**. Having a new variable does not mean the new data is independent, and a call returning a Collection does not mean that Collection is a copy. For example, **subList** returns a **view** linked to the original List, whereas **new ArrayList<>(source)** creates a separate list structure.
 
-Trong Java hiện đại, muốn biết một lời gọi có sửa nguồn hay không, phải kiểm tra **hợp đồng của API cụ thể** và cách viết lambda, không chỉ dựa vào tên phương thức.
+In modern Java, to know whether a call mutates the source, you must check **the contract of the specific API** and how the lambda is written, rather than relying solely on the method name.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Phân biệt các phép thay đổi trực tiếp như **add**, **removeIf**, **replaceAll**, **sort**, **Map.put** với **Stream.filter/map/sorted** tạo kết quả khi thu thập.
-2. Hiểu sự khác biệt giữa **bản sao độc lập về cấu trúc**, **unmodifiable snapshot**, **unmodifiable view** và **view có thể sửa nguồn**.
-3. Hiểu vì sao **copy nông (shallow copy)** không bảo đảm độc lập với thay đổi bên trong đối tượng phần tử.
-4. Chọn đúng API theo nhu cầu giữ dữ liệu gốc, sửa tại chỗ, bảo vệ kết quả hoặc tương thích Java 8.
-5. Tránh side effect trong Stream và các lỗi khi sửa Collection đang được duyệt.
+1. Distinguish direct mutating operations such as **add**, **removeIf**, **replaceAll**, **sort**, and **Map.put** from **Stream.filter/map/sorted** creating results upon collection.
+2. Understand the differences among a **structurally independent copy**, an **unmodifiable snapshot**, an **unmodifiable view**, and a **view capable of mutating the source**.
+3. Understand why a **shallow copy** does not guarantee independence from mutations inside element objects.
+4. Choose the right API based on requirements for preserving original data, updating in place, protecting results, or Java 8 compatibility.
+5. Avoid side effects in Streams and errors from mutating a Collection while iterating it.
 
-Tất cả kiến thức dưới đây còn có hiệu lực. Các API được bổ sung sau Java 8 sẽ được ghi rõ phiên bản.
+All knowledge below remains valid. APIs added after Java 8 are explicitly marked with their version.
 
-## 2. Bảng định hướng: mutation, kết quả mới, và view
+## 2. Orientation Table: Mutation, New Results, and Views
 
-| Lời gọi | Sửa Collection nguồn? | Giá trị tạo ra / tính chất |
+| Call | Mutates Source Collection? | Produced Value / Properties |
 | --- | --- | --- |
-| **list.add(x)** | Có, nếu List hỗ trợ | boolean hoặc void tùy overload |
-| **list.remove(x)**, **list.removeIf(p)** | Có, nếu được hỗ trợ | boolean |
-| **list.clear()** | Có, nếu được hỗ trợ | void |
-| **list.set(i, x)** | Có, thay phần tử tại vị trí i | Trả phần tử cũ |
-| **list.replaceAll(f)** | Có | void |
-| **list.sort(comparator)** | Có | void |
-| **Collections.sort(list)** | Có, trên List truyền vào | void |
-| **list.stream().filter(p)** | Không tự sửa nguồn | Stream mới, chưa có List |
-| **list.stream().map(f)** | Không tự sửa nguồn nếu mapper không có side effect | Stream mới, chưa có List |
-| **list.stream().sorted()** | Không tự sắp xếp lại List nguồn | Stream mới, sau terminal có kết quả |
-| **stream.collect(toCollection(ArrayList::new))** | Không sửa nguồn nếu pipeline thuần | ArrayList được tích lũy riêng |
-| **stream.toList()** | Không tự sửa nguồn nếu pipeline thuần | List không hỗ trợ mutation, Java 16+ |
-| **new ArrayList<>(list)** | Không | Bản sao cấu trúc có thể sửa, nông |
-| **List.copyOf(list)** | Không | List không sửa được, không phản ánh thay đổi cấu trúc sau này; Java 10+ |
-| **Collections.unmodifiableList(list)** | Không tự sửa, nhưng cũng **không copy** | View chỉ đọc, thay đổi từ List gốc vẫn nhìn thấy |
-| **list.subList(from, to)** | Chưa sửa ngay; view có thể sửa List gốc | Danh sách con có liên kết với backing List |
-| **map.keySet()**, **map.values()** | Chưa sửa ngay; nhiều thao tác trên view ảnh hưởng Map | View được hỗ trợ bởi Map gốc |
+| **list.add(x)** | Yes, if List supports it | boolean or void depending on overload |
+| **list.remove(x)**, **list.removeIf(p)** | Yes, if supported | boolean |
+| **list.clear()** | Yes, if supported | void |
+| **list.set(i, x)** | Yes, replaces element at index i | Returns the old element |
+| **list.replaceAll(f)** | Yes | void |
+| **list.sort(comparator)** | Yes | void |
+| **Collections.sort(list)** | Yes, on the passed List | void |
+| **list.stream().filter(p)** | Does not automatically mutate source | New Stream, no List yet |
+| **list.stream().map(f)** | Does not automatically mutate source if mapper has no side effects | New Stream, no List yet |
+| **list.stream().sorted()** | Does not automatically re-sort source List | New Stream; after terminal op, produces result |
+| **stream.collect(toCollection(ArrayList::new))** | Does not mutate source if pipeline is pure | Separately accumulated ArrayList |
+| **stream.toList()** | Does not automatically mutate source if pipeline is pure | List disallowing mutation, Java 16+ |
+| **new ArrayList<>(list)** | No | Mutable structural copy, shallow |
+| **List.copyOf(list)** | No | Unmodifiable List, does not reflect later structural changes; Java 10+ |
+| **Collections.unmodifiableList(list)** | Does not mutate itself, yet **does not copy** either | Read-only view; changes from original List remain visible |
+| **list.subList(from, to)** | Does not mutate immediately; view can mutate original List | Sublist linked to the backing List |
+| **map.keySet()**, **map.values()** | Does not mutate immediately; many operations on view affect Map | Views backed by the original Map |
 
-**Lưu ý:** Các phương thức sửa đổi trong interface Collection/List thường là **optional operations**. Một List không sửa được có thể ném **UnsupportedOperationException** khi gọi mutator. Không phải mọi biến khai báo kiểu **List<T>** đều có thể thêm/xóa phần tử.
+**Note:** Mutating methods in Collection/List interfaces are often **optional operations**. An unmodifiable List can throw **UnsupportedOperationException** when a mutator is called. Not every variable declared as **List<T>** supports adding or removing elements.
 
-Khái niệm **không sửa nguồn** trong Stream giả định mapper/predicate thực hiện đúng cách, không tự biến đổi List hay các đối tượng nguồn thông qua side effect.
+The concept of **not mutating the source** in Streams assumes mappers/predicates behave properly and do not themselves mutate the source List or objects via side effects.
 
-## 3. Sửa trực tiếp List: thay đổi có thể quan sát ngay trên biến cũ
+## 3. Mutating a List Directly: Changes Are Immediately Visible on the Old Variable
 
-### 3.1. add, remove, clear và set
+### 3.1. add, remove, clear, and set
 
 ~~~java
 List<String> source = new ArrayList<>(Arrays.asList("An", "Binh"));
 
-source.add("Chi");       // source trở thành [An, Binh, Chi]
-source.remove("Binh");   // source trở thành [An, Chi]
-source.set(0, "Lan");    // source trở thành [Lan, Chi]
+source.add("Chi");       // source becomes [An, Binh, Chi]
+source.remove("Binh");   // source becomes [An, Chi]
+source.set(0, "Lan");    // source becomes [Lan, Chi]
 ~~~
 
-Các lời gọi trên sửa chính đối tượng ArrayList mà biến source đang tham chiếu. Nếu một biến khác cũng tham chiếu **cùng List**, nó nhìn thấy những thay đổi đó:
+The calls above mutate the ArrayList object that `source` references. If another variable also references **the same List**, it sees those changes:
 
 ~~~java
 List<String> source = new ArrayList<>(List.of("An", "Binh"));
-List<String> alias = source; // Hai biến trỏ cùng một List.
+List<String> alias = source; // Two variables point to the same List.
 
 alias.add("Chi");
 System.out.println(source); // [An, Binh, Chi]
 ~~~
 
-**Gán một tham chiếu mới vào biến không tạo bản sao.** Muốn hai cấu trúc danh sách độc lập, phải tạo một Collection kết quả riêng.
+**Assigning a reference to another variable does not create a copy.** To have two independent list structures, you must create a separate result Collection.
 
-### 3.2. removeIf là mutation, khác filter
+### 3.2. removeIf Is Mutation, Distinct from filter
 
 ~~~java
 List<String> source = new ArrayList<>(
@@ -83,9 +83,9 @@ source.removeIf("Binh"::equals);
 System.out.println(source); // [An, Chi]
 ~~~
 
-**removeIf** duyệt nguồn và xóa phần tử thỏa predicate nếu Collection hỗ trợ. Giá trị trả về là **boolean**: true khi có ít nhất một phần tử bị xóa, không phải danh sách đã lọc.
+**removeIf** traverses the source and removes elements matching the predicate if the Collection supports it. The return value is **boolean**: true when at least one element was removed, not a filtered list.
 
-Trái lại:
+By contrast:
 
 ~~~java
 List<String> source = new ArrayList<>(
@@ -99,9 +99,9 @@ System.out.println(source);      // [An, Binh, Chi, Binh]
 System.out.println(withoutBinh); // [An, Chi]
 ~~~
 
-Dòng **filter** mô tả giá trị giữ lại; phép thu thập vào ArrayList mới tạo kết quả. Nguồn không bị thay đổi. Đây là cặp thao tác nên so sánh đầu tiên khi chọn **in-place** hay **copy**.
+The **filter** line describes the values to keep; collecting into a new ArrayList produces the result. The source is unchanged. This is the first pair of operations to compare when choosing between **in-place** and **copy**.
 
-### 3.3. replaceAll là mutation, khác map
+### 3.3. replaceAll Is Mutation, Distinct from map
 
 ~~~java
 List<String> source = new ArrayList<>(
@@ -111,7 +111,7 @@ source.replaceAll(String::trim);
 System.out.println(source); // [an, binh]
 ~~~
 
-**List.replaceAll** thay thế từng phần tử của List bằng kết quả áp dụng hàm. Ngược lại:
+**List.replaceAll** replaces each element of the List with the result of applying the function. Conversely:
 
 ~~~java
 List<String> source = new ArrayList<>(
@@ -125,9 +125,9 @@ System.out.println(source);  // [ an ,  binh ]
 System.out.println(trimmed); // [an, binh]
 ~~~
 
-**Stream.map** tạo một bước biến đổi logic trong pipeline. Không có Collection kết quả cho đến khi gọi terminal operation, ở đây là **collect**.
+**Stream.map** creates a logical transformation step in a pipeline. No result Collection exists until a terminal operation is invoked, here **collect**.
 
-### 3.4. sort là mutation, khác sorted
+### 3.4. sort Is Mutation, Distinct from sorted
 
 ~~~java
 List<String> source = new ArrayList<>(
@@ -137,7 +137,7 @@ source.sort(Comparator.naturalOrder());
 System.out.println(source); // [An, Binh, Chi]
 ~~~
 
-**List.sort** và **Collections.sort** thay đổi chính List được cung cấp nếu List cho phép thay thế phần tử. Trái lại:
+**List.sort** and **Collections.sort** mutate the provided List itself if the List allows replacing elements. Conversely:
 
 ~~~java
 List<String> source = new ArrayList<>(
@@ -151,48 +151,48 @@ System.out.println(source);     // [Chi, An, Binh]
 System.out.println(sortedCopy); // [An, Binh, Chi]
 ~~~
 
-**Stream.sorted** là một intermediate operation. Với nguồn List có encounter order và một terminal operation bảo toàn thứ tự tương ứng, kết quả được sắp xếp mà List gốc không bị sắp lại.
+**Stream.sorted** is an intermediate operation. With a List source having encounter order and a terminal operation preserving that order, the result is sorted without reordering the original List.
 
-## 4. Stream không tự sửa nguồn, nhưng lambda có thể làm điều đó
+## 4. Streams Do Not Mutate the Source Themselves, Yet Lambdas Can
 
-So sánh hai mapper:
+Compare two mappers:
 
 ~~~java
-// Cách thuần, không sửa phần tử nguồn:
+// Pure approach, does not mutate source elements:
 List<String> normalized = source.stream()
         .map(String::trim)
         .collect(Collectors.toList());
 
-// Phản ví dụ: mapper có side effect lên object nguồn.
+// Counter-example: mapper has side effects on source objects.
 List<Employee> sameObjects = employees.stream()
         .map(e -> {
-            e.setName(e.getName().trim()); // Thay đổi object đã có.
+            e.setName(e.getName().trim()); // Mutates existing object.
             return e;
         })
         .collect(Collectors.toList());
 ~~~
 
-Đoạn thứ hai chỉ là **mã minh họa** giả định Employee có getName/setName; không phải chương trình chạy độc lập. Tuy Collectors tạo List kết quả, **đối tượng Employee cũ vẫn bị sửa** vì mapper gọi setter.
+The second snippet is only **illustrative code** assuming Employee has getName/setName; it is not a standalone runnable program. Even though Collectors creates a result List, **the old Employee objects are still mutated** because the mapper calls a setter.
 
-Các lambda trong Stream nên **stateless** và **non-interfering**: không can thiệp nguồn trong quá trình pipeline chạy và không phụ thuộc trạng thái mutable bị thay đổi. Đặc biệt, **không sửa Collection nguồn trong khi đang duyệt nó bằng Stream**.
+Lambdas in Streams should be **stateless** and **non-interfering**: do not interfere with the source while the pipeline runs and do not depend on mutable state being altered. In particular, **do not mutate the source Collection while traversing it with a Stream**.
 
-Tình huống nguy hiểm:
+Dangerous situation:
 
 ~~~java
-// Không làm thế này:
+// Do not do this:
 source.stream().filter(s -> {
-    source.remove(s); // Sửa chính Collection đang được duyệt.
+    source.remove(s); // Mutates the exact Collection being traversed.
     return true;
 }).count();
 ~~~
 
-Đoạn trên có thể gây lỗi, kết quả không xác định theo mong muốn, hoặc bị tối ưu khiến các lambda không chạy theo cách người viết tưởng. **Không dựa vào side effect của Stream để biểu diễn nghiệp vụ cập nhật nguồn.**
+This snippet can cause errors, unexpected behavior, or optimizations where lambdas do not execute the way the author assumed. **Do not rely on Stream side effects to implement source-updating business logic.**
 
-Nếu yêu cầu là thay đổi nội dung nguồn, hãy chọn mutator thích hợp hoặc một cơ chế cập nhật có chủ đích. Nếu yêu cầu là biến đổi dữ liệu rồi lấy kết quả mới, hãy dùng pipeline thuần và collector thích hợp.
+If the requirement is changing source contents, choose an appropriate mutator or an intentional update mechanism. If the requirement is transforming data to obtain a new result, use a pure pipeline and an appropriate collector.
 
-## 5. Chương trình chạy được: so sánh mutation, copy và view
+## 5. Runnable Program: Comparing Mutation, Copy, and View
 
-Tạo tệp **CollectionMutationVsResultDemo.java**. Mã dùng Java 17+, bao gồm **List.copyOf** (Java 10+) và **Stream.toList** (Java 16+).
+Create file **CollectionMutationVsResultDemo.java**. The code uses Java 17+, including **List.copyOf** (Java 10+) and **Stream.toList** (Java 16+).
 
 ~~~java
 import java.util.*;
@@ -299,14 +299,14 @@ public class CollectionMutationVsResultDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac CollectionMutationVsResultDemo.java
 java CollectionMutationVsResultDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 source after filter: [ Lan , Binh, An, Binh]
@@ -328,24 +328,24 @@ shallow copy: [An updated]
 nullable stream list: [A, null]
 ~~~
 
-### Giải thích các kết quả chính
+### Explanation of Key Results
 
-1. **filter + collect(toCollection)** tạo một List mới chứa [Binh, Binh]. List nguồn vẫn còn bốn phần tử.
-2. **removeIf**, **replaceAll**, **sort** lần lượt thay đổi List nguồn: xóa Binh, cắt khoảng trắng, sắp xếp để có [An, Lan].
-3. **new ArrayList<>(source)** tạo cấu trúc List mới. Thêm Minh vào bản sao không làm nguồn tự có Minh.
-4. **Collections.unmodifiableList(source)** trả một view không cho chỉnh sửa qua view, nhưng **source.add("Hoa")** khiến view nhìn thấy Hoa.
-5. **List.copyOf(source)** tạo kết quả không sửa được và không phản ánh thay đổi cấu trúc của nguồn được sao chép. Snapshot vẫn [An, Lan].
-6. **subList** là view gắn với List gốc: gọi **sub.set(0, "Linh")** làm source đổi từ Lan sang Linh.
-7. **stream().map().sorted().toList()** tạo List kết quả không cho sửa trực tiếp; source vẫn [An, Linh, Hoa, Vy].
-8. **keySet** là view của Map. Gọi **keys.remove("dev")** xóa khóa dev khỏi Map gốc.
-9. **List.copyOf(people)** chỉ tạo bản sao nông: không nhận thêm Binh khi List nguồn được thêm phần tử, nhưng vẫn nhìn thấy Person "An updated" do hai List cùng giữ tham chiếu đến một Person.
-10. **Stream.toList()** có thể chứa null, khác **List.copyOf** và **Collectors.toUnmodifiableList** vốn không chấp nhận null.
+1. **filter + collect(toCollection)** creates a new List containing [Binh, Binh]. The source List still retains four elements.
+2. **removeIf**, **replaceAll**, and **sort** sequentially mutate the source List: removing Binh, trimming whitespace, and sorting to yield [An, Lan].
+3. **new ArrayList<>(source)** creates a new List structure. Adding Minh to the copy does not add Minh to the source.
+4. **Collections.unmodifiableList(source)** returns a view that disallows modification through the view, yet **source.add("Hoa")** makes Hoa visible through the view.
+5. **List.copyOf(source)** produces an unmodifiable result that does not reflect subsequent structural changes to the copied source. Snapshot remains [An, Lan].
+6. **subList** is a view linked to the original List: calling **sub.set(0, "Linh")** changes source from Lan to Linh.
+7. **stream().map().sorted().toList()** creates an unmodifiable result List; source remains [An, Linh, Hoa, Vy].
+8. **keySet** is a view of the Map. Calling **keys.remove("dev")** removes the dev key from the original Map.
+9. **List.copyOf(people)** only creates a shallow copy: it does not pick up Binh when the source List adds an element, yet still sees Person "An updated" because both Lists hold a reference to the same Person.
+10. **Stream.toList()** can contain null, unlike **List.copyOf** and **Collectors.toUnmodifiableList** which reject null.
 
-Mẫu chạy trên Java 17+ không cần phụ thuộc thư viện ngoài. Các phần dùng Stream và phương thức mutator cơ bản vẫn áp dụng cho Java 8; các API mới hơn được đánh dấu phiên bản cụ thể.
+The sample runs on Java 17+ with no external library dependencies. Sections using Streams and basic mutators apply to Java 8 as well; newer APIs are marked with their specific versions.
 
-## 6. Bản sao cấu trúc: new ArrayList<>(source) có độc lập đến đâu?
+## 6. Structural Copy: How Independent Is new ArrayList<>(source)?
 
-Đoạn sau tạo hai List khác nhau về mặt cấu trúc:
+The following snippet creates two structurally distinct Lists:
 
 ~~~java
 List<String> source = new ArrayList<>(
@@ -353,39 +353,39 @@ List<String> source = new ArrayList<>(
 
 List<String> copy = new ArrayList<>(source);
 
-copy.add("Chi");    // source vẫn [An, Binh].
-source.remove("An"); // copy vẫn [An, Binh, Chi].
+copy.add("Chi");    // source is still [An, Binh].
+source.remove("An"); // copy is still [An, Binh, Chi].
 ~~~
 
-Đây là **shallow copy**:
+This is a **shallow copy**:
 
-- Thêm, xóa, thay thế **slot/phần tử trong danh sách** của một bên không tự sửa cấu trúc bên kia.
-- Những phần tử là đối tượng tham chiếu **không được sao chép sâu**. Cả hai List có thể giữ cùng đối tượng mutable.
-- Với **String** bất biến, ví dụ này dễ tạo cảm giác hai bản sao hoàn toàn độc lập; với object mutable, cần phân biệt rõ.
+- Adding, removing, or replacing **list slots/elements** on one side does not alter the structure of the other.
+- Elements that are reference objects **are not deep-copied**. Both Lists can hold the same mutable objects.
+- With immutable **String**, this example can easily feel like the two copies are completely independent; with mutable objects, you must distinguish carefully.
 
-Ví dụ với object có thể sửa:
+Example with a mutable object:
 
 ~~~java
-// Giả sử Employee là một class có name mutable.
+// Suppose Employee is a class with a mutable name.
 List<Employee> source = ...;
 List<Employee> copy = new ArrayList<>(source);
 
 copy.get(0).setName("Changed");
-// Nếu hai List cùng tham chiếu một Employee, nguồn cũng quan sát
-// được name đã đổi, dù cấu trúc List là hai bản khác nhau.
+// If both Lists reference the same Employee, the source also observes
+// the changed name, even though the List structures are two separate instances.
 ~~~
 
-Đây là **mã minh họa** phụ thuộc class Employee do ứng dụng định nghĩa. Nếu cần **deep copy**, hãy tạo từng phần tử mới và sao chép những trường cần thiết theo hợp đồng nghiệp vụ. Không có một phép deep copy phổ quát được bảo đảm bởi **new ArrayList<>(source)** hoặc **List.copyOf**.
+This is **illustrative code** depending on an application-defined Employee class. If you need a **deep copy**, construct new elements and copy the required fields according to business contracts. There is no universal deep copy guaranteed by **new ArrayList<>(source)** or **List.copyOf**.
 
-## 7. Unmodifiable không có nghĩa dữ liệu bất biến sâu
+## 7. Unmodifiable Does Not Mean Deeply Immutable Data
 
-Ba khái niệm phải tách riêng:
+Three concepts must be kept distinct:
 
-- **Unmodifiable List:** không cho dùng các mutator để thay đổi trực tiếp cấu trúc List qua tham chiếu đó.
-- **Unmodifiable view:** không cho sửa qua view, nhưng vẫn đọc dữ liệu trực tiếp từ backing Collection; thay đổi backing có thể hiện trên view.
-- **Immutable value graph:** không chỉ cấu trúc ngoài mà cả giá trị bên trong đều không thể thay đổi theo cách quan sát được; cần thiết kế kiểu dữ liệu và sao chép phù hợp.
+- **Unmodifiable List:** disallows mutators from directly changing the List's structure through that reference.
+- **Unmodifiable view:** disallows modification through the view, yet reads directly from a backing Collection; changes to the backing Collection can appear in the view.
+- **Immutable value graph:** not only the outer structure but also internal values cannot change in any observable way; requires proper data type design and copying.
 
-### Collections.unmodifiableList — view, không phải snapshot
+### Collections.unmodifiableList — View, Not Snapshot
 
 ~~~java
 List<String> source = new ArrayList<>(List.of("A"));
@@ -397,9 +397,9 @@ source.add("B");
 System.out.println(readOnlyView); // [A, B]
 ~~~
 
-Không được gọi **readOnlyView.add(...)**, nhưng nguồn vẫn có thể bị sửa qua tham chiếu khác. Điều này thích hợp khi muốn cung cấp một cửa sổ chỉ đọc lên trạng thái đang được cập nhật có kiểm soát. **Không phù hợp** nếu yêu cầu là một snapshot ổn định, không phản ánh thay đổi về sau.
+You cannot call **readOnlyView.add(...)**, yet the source can still be modified through another reference. This fits when you want to provide a read-only window onto state updated under controlled management. **Unsuitable** when the requirement is a stable snapshot that does not reflect future changes.
 
-### List.copyOf — unmodifiable snapshot của cấu trúc
+### List.copyOf — Unmodifiable Structural Snapshot
 
 ~~~java
 List<String> source = new ArrayList<>(List.of("A"));
@@ -411,35 +411,35 @@ System.out.println(source);   // [A, B]
 System.out.println(snapshot); // [A]
 ~~~
 
-**List.copyOf** có từ Java 10, trả List không sửa được, không nhận null, và không phản ánh thay đổi cấu trúc sau đó của Collection được sao chép. **List.copyOf** có thể tái sử dụng một instance đã unmodifiable thay vì tạo một object mới; không được dựa vào danh tính tham chiếu hay giả định luôn có cấp phát mới.
+**List.copyOf** (Java 10+) returns an unmodifiable List, rejects null, and does not reflect subsequent structural changes of the copied Collection. **List.copyOf** may reuse an instance that is already suitably unmodifiable rather than creating a new object; do not rely on reference identity or assume a new allocation always happens.
 
-Nếu phần tử là đối tượng mutable, thay đổi trạng thái của **chính phần tử** đó có thể hiện ở cả nguồn và snapshot. Muốn snapshot bất biến sâu, cần chọn các phần tử bất biến hoặc sao chép sâu theo miền dữ liệu.
+If elements are mutable objects, mutating **the element itself** can show up in both the source and the snapshot. For a deeply immutable snapshot, choose immutable elements or deep-copy according to the data domain.
 
-### List.of — khởi tạo List không sửa được
+### List.of — Creating an Unmodifiable List
 
 ~~~java
 List<String> names = List.of("An", "Binh"); // Java 9+
 ~~~
 
-**List.of** trả List không sửa được, không chấp nhận null; nó không phải API được giới thiệu trong Java 8. Các phần tử được cung cấp vẫn có thể là đối tượng mutable, nên không có bảo đảm bất biến sâu.
+**List.of** returns an unmodifiable List and rejects null; it is not an API introduced in Java 8. Supplied elements may still be mutable objects, so there is no guarantee of deep immutability.
 
-## 8. Stream tạo kết quả: cần phân biệt ba cách thu thập
+## 8. Stream Result Creation: Distinguish Three Ways to Collect
 
-### 8.1. Collectors.toCollection(ArrayList::new) — muốn List sửa được
+### 8.1. Collectors.toCollection(ArrayList::new) — Want a Mutable List
 
 ~~~java
 List<String> result = source.stream()
         .filter(s -> !s.isBlank())
         .collect(Collectors.toCollection(ArrayList::new));
 
-result.add("New"); // Được phép do kết quả là ArrayList.
+result.add("New"); // Allowed because the result is an ArrayList.
 ~~~
 
-**String.isBlank()** có từ Java 11; nếu dự án phải chạy Java 8, thay predicate bằng điều kiện tương thích như **!s.trim().isEmpty()**, với sự khác biệt về Unicode whitespace cần cân nhắc theo đặc tả dữ liệu.
+**String.isBlank()** was added in Java 11; if the project must run on Java 8, replace the predicate with a compatible condition such as **!s.trim().isEmpty()**, noting differences in Unicode whitespace according to data specifications.
 
-**Collectors.toCollection(ArrayList::new)** đã có từ Java 8, giúp chỉ rõ kiểu Collection muốn tạo. Nó không sửa Collection nguồn nếu mapper/predicate không có side effect.
+**Collectors.toCollection(ArrayList::new)** has existed since Java 8, letting you explicitly specify the Collection type to create. It does not mutate the source Collection if mappers/predicates have no side effects.
 
-### 8.2. Collectors.toList() — không tự giả định mutability
+### 8.2. Collectors.toList() — Do Not Assume Mutability
 
 ~~~java
 List<String> result = source.stream()
@@ -447,11 +447,11 @@ List<String> result = source.stream()
         .collect(Collectors.toList());
 ~~~
 
-**Collectors.toList()** là collector từ Java 8. API không bảo đảm kiểu triển khai, mutability, thread-safety hay serializability của List trả về. Không nên viết code nghiệp vụ phụ thuộc vào việc hiện tại một JDK cụ thể trả ArrayList.
+**Collectors.toList()** is a Java 8 collector. The API does not guarantee the implementation type, mutability, thread safety, or serializability of the returned List. Do not write business code assuming a specific JDK currently happens to return an ArrayList.
 
-Nếu cần List chắc chắn có thể chỉnh sửa, chọn **toCollection(ArrayList::new)**.
+If you definitely need a mutable List, choose **toCollection(ArrayList::new)**.
 
-### 8.3. Stream.toList() — unmodifiable, Java 16+
+### 8.3. Stream.toList() — Unmodifiable, Java 16+
 
 ~~~java
 List<String> result = source.stream()
@@ -459,15 +459,15 @@ List<String> result = source.stream()
         .toList(); // Java 16+
 ~~~
 
-**Stream.toList()** là terminal operation trả List không hỗ trợ sửa đổi trực tiếp. Nó không hứa kiểu List cụ thể và có thể trả một instance có tính chất value-based; không dùng **==**, identity hash hay synchronization trên kết quả như cách xác định logic nghiệp vụ.
+**Stream.toList()** is a terminal operation returning a List that does not support direct modification. It makes no promise about concrete List type and may return a value-based instance; do not use **==**, identity hash, or synchronization on the result to drive business logic.
 
-**Stream.toList() có thể chứa null**; trái lại, **Collectors.toUnmodifiableList()** (Java 10+) và **List.copyOf(...)** không chấp nhận phần tử null.
+**Stream.toList() can contain null**; by contrast, **Collectors.toUnmodifiableList()** (Java 10+) and **List.copyOf(...)** reject null elements.
 
-Để tương thích Java 8, dùng **collect(Collectors.toList())** khi không cần cam kết loại Collection, hoặc **toCollection(ArrayList::new)** khi cần một ArrayList sửa được. Đừng đổi hai cách đó sang Stream.toList() mà không kiểm tra nơi nhận có tiếp tục gọi add/remove hay không.
+For Java 8 compatibility, use **collect(Collectors.toList())** when you do not need a Collection type commitment, or **toCollection(ArrayList::new)** when you need a mutable ArrayList. Do not convert those two to Stream.toList() without checking whether callers continue to call add/remove.
 
-## 9. View có thể khiến thay đổi từ bên này xuất hiện ở bên kia
+## 9. Views Can Cause Changes on One Side to Appear on the Other
 
-### 9.1. List.subList là view được hậu thuẫn bởi List nguồn
+### 9.1. List.subList Is a View Backed by the Source List
 
 ~~~java
 List<String> names = new ArrayList<>(
@@ -479,16 +479,16 @@ middle.set(0, "X");
 System.out.println(names); // [A, X, C, D]
 ~~~
 
-**subList** không tự sao chép các phần tử. Thay đổi qua view có thể sửa List gốc. Nếu List gốc bị **sửa cấu trúc bên ngoài subList** khi view còn được sử dụng, hợp đồng List mô tả ngữ nghĩa của view có thể trở nên không xác định; với ArrayList thực tế có thể gặp ConcurrentModificationException. Không dựa vào lỗi đó như cơ chế đồng bộ.
+**subList** does not copy elements on its own. Modifying through the view can mutate the original List. If the original List is **structurally modified outside subList** while the view is still used, the List contract states that view semantics can become undefined; with ArrayList in practice you may encounter ConcurrentModificationException. Do not rely on that error as a synchronization mechanism.
 
-Muốn cắt một đoạn thành **bản sao cấu trúc riêng**, viết:
+To slice a portion into a **separate structural copy**, write:
 
 ~~~java
 List<String> middleCopy =
         new ArrayList<>(names.subList(1, 3));
 ~~~
 
-### 9.2. Arrays.asList là List kích thước cố định, gắn với mảng
+### 9.2. Arrays.asList Is a Fixed-Size List Backed by an Array
 
 ~~~java
 String[] data = {"A", "B"};
@@ -497,12 +497,12 @@ List<String> view = Arrays.asList(data);
 view.set(0, "X");
 System.out.println(Arrays.toString(data)); // [X, B]
 
-// view.add("C") ném UnsupportedOperationException.
+// view.add("C") throws UnsupportedOperationException.
 ~~~
 
-**Arrays.asList(array)** là List có kích thước cố định, được hậu thuẫn bởi mảng. **set** thay phần tử được, còn **add/remove** thay đổi kích thước thì không. Nó cũng không giống một **ArrayList** sao chép dữ liệu.
+**Arrays.asList(array)** is a fixed-size List backed by the array. **set** can replace elements, while **add/remove** changing size cannot. Nor is it an **ArrayList** that copies data.
 
-### 9.3. Map.keySet, values và entrySet là views
+### 9.3. Map.keySet, values, and entrySet Are Views
 
 ~~~java
 Map<String, Integer> counts = new LinkedHashMap<>();
@@ -515,13 +515,13 @@ keys.remove("dev");
 System.out.println(counts); // {ops=2}
 ~~~
 
-Thay đổi qua view **keySet** có thể sửa chính Map. **values()** và **entrySet()** cũng là những view gắn với Map, với các thao tác được hỗ trợ theo loại Map và contract. Đừng gọi chúng là bản sao vì thấy kiểu trả về là Set hoặc Collection.
+Modifying through the **keySet** view can mutate the Map itself. **values()** and **entrySet()** are also views attached to the Map, supporting operations per the Map type and contract. Do not call them copies simply because the return type is Set or Collection.
 
-Muốn độc lập về cấu trúc, có thể tạo **new HashSet<>(map.keySet())** hoặc **new ArrayList<>(map.values())**. Những bản sao này vẫn nông nếu giá trị là mutable object.
+For structural independence, you can create **new HashSet<>(map.keySet())** or **new ArrayList<>(map.values())**. These copies are still shallow if values are mutable objects.
 
-## 10. Collection không nhất thiết cho phép mọi mutator
+## 10. Collections Do Not Necessarily Permit Every Mutator
 
-Java Collection Framework có các phương thức sửa đổi tùy chọn. Biến khai báo **List<String>** không cho biết chắc List đó sửa được hay không:
+The Java Collections Framework has optional mutating methods. A variable declared as **List<String>** does not tell you for sure whether that List can be modified:
 
 ~~~java
 List<String> editable = new ArrayList<>();
@@ -529,20 +529,20 @@ List<String> fixedSize = Arrays.asList("A", "B");
 List<String> unmodifiable = List.of("A", "B"); // Java 9+
 ~~~
 
-| Đối tượng | add/remove | set | Thay đổi qua nguồn khác |
+| Object | add/remove | set | Changes Through Another Source |
 | --- | --- | --- | --- |
-| ArrayList thông thường | Có | Có | Alias cùng object thấy thay đổi |
-| Arrays.asList(array) | Không (đổi kích thước) | Có | Mảng và List nhìn thấy thay đổi nhau |
-| Collections.unmodifiableList(source) | Không qua view | Không qua view | Có, do source vẫn được phép sửa |
-| List.of(...) | Không | Không | Không sửa cấu trúc List; phần tử mutable vẫn có thể đổi |
-| List.copyOf(source) | Không | Không | Thay đổi cấu trúc source không hiện lên snapshot |
-| Stream.toList() | Không | Không | Kết quả không sửa được; không tự biến thành view của source |
+| Ordinary ArrayList | Yes | Yes | Aliases to the same object see changes |
+| Arrays.asList(array) | No (changes size) | Yes | Array and List see each other's changes |
+| Collections.unmodifiableList(source) | Not via view | Not via view | Yes, as source may still be mutated |
+| List.of(...) | No | No | Does not mutate List structure; mutable elements can still change |
+| List.copyOf(source) | No | No | Source structural changes do not show up on snapshot |
+| Stream.toList() | No | No | Result is unmodifiable; does not become a view of source |
 
-**Không dùng UnsupportedOperationException làm chiến lược luồng xử lý bình thường.** Chọn API tạo Collection phù hợp ngay tại ranh giới thành phần: cần sửa thì tạo bản sao có thể sửa; cần chia sẻ chỉ đọc thì xác định rõ view hay snapshot.
+**Do not use UnsupportedOperationException as a normal control-flow strategy.** Choose the appropriate Collection creation API at component boundaries: if mutation is needed, create a mutable copy; if sharing read-only data, clarify whether a view or a snapshot is intended.
 
-## 11. Mutating Map và tạo Map kết quả mới
+## 11. Mutating a Map vs. Creating a New Result Map
 
-Nguyên tắc tương tự áp dụng với Map:
+The same principles apply to Map:
 
 ~~~java
 Map<String, Integer> source = new HashMap<>();
@@ -550,10 +550,10 @@ source.put("dev", 2);
 source.put("ops", 3);
 
 source.replaceAll((key, count) -> count * 2);
-// Source được sửa trực tiếp: dev=4, ops=6.
+// Source is directly mutated: dev=4, ops=6.
 ~~~
 
-Nếu muốn xây Map kết quả khác:
+If you want to build a separate result Map:
 
 ~~~java
 Map<String, Integer> result = source.entrySet().stream()
@@ -562,33 +562,33 @@ Map<String, Integer> result = source.entrySet().stream()
                 e -> e.getValue() * 2));
 ~~~
 
-Đây là đoạn minh họa Java 8+ dùng **Collectors.toMap** để tạo Map kết quả. **toMap** không cam kết loại Map hoặc thứ tự khóa theo mặc định; muốn chọn loại Map, dùng overload nhận mapFactory thích hợp. Nếu keyMapper có thể tạo khóa trùng, cần định nghĩa merge function hoặc hiểu rằng overload không có merge sẽ báo lỗi.
+This is a Java 8+ illustrative snippet using **Collectors.toMap** to create a result Map. **toMap** does not guarantee Map type or key order by default; to choose the Map type, use the overload taking a suitable mapFactory. If keyMapper can produce duplicate keys, define a merge function or understand that the overload without a merge function throws an error.
 
-**Map.copyOf(map)** (Java 10+) tạo Map không sửa được và không phản ánh các thay đổi cấu trúc về sau của nguồn, nhưng không tạo bản sao sâu của object làm value. **Collections.unmodifiableMap(map)** là view chỉ đọc gắn với Map gốc. Lựa chọn phụ thuộc ý nghĩa nghiệp vụ giống List.
+**Map.copyOf(map)** (Java 10+) produces an unmodifiable Map that does not reflect subsequent structural changes of the source, yet does not deep-copy mutable value objects. **Collections.unmodifiableMap(map)** is a read-only view linked to the original Map. The choice depends on business semantics, just like List.
 
-## 12. Sửa Collection khi đang duyệt: lỗi dễ gặp
+## 12. Mutating a Collection During Traversal: Common Pitfalls
 
-### 12.1. Vòng for-each và xóa trực tiếp
+### 12.1. for-each Loop and Direct Removal
 
 ~~~java
 List<String> names = new ArrayList<>(
         Arrays.asList("An", "Binh", "Chi"));
 
-// KHÔNG nên xóa trực tiếp trong for-each:
+// DO NOT remove directly inside for-each:
 // for (String s : names) {
 //     if (s.equals("Binh")) names.remove(s);
 // }
 ~~~
 
-Với ArrayList, việc sửa cấu trúc Collection khi Iterator đang duyệt theo cách ngoài iterator có thể gây **ConcurrentModificationException**. Nhưng fail-fast là cơ chế phát hiện **best effort**, không phải công cụ đảm bảo an toàn đồng thời.
+With ArrayList, structurally modifying the Collection outside the active Iterator while traversing can cause **ConcurrentModificationException**. However, fail-fast is a **best effort** detection mechanism, not a concurrency-safety guarantee.
 
-Cách phù hợp khi muốn sửa nguồn:
+Right way when you want to mutate the source:
 
 ~~~java
 names.removeIf("Binh"::equals); // [An, Chi]
 ~~~
 
-Hoặc nếu cần logic phụ thuộc Iterator, dùng **Iterator.remove()** đúng hợp đồng trên Collection cho phép:
+Or if logic requires an Iterator, use **Iterator.remove()** properly per contract on a supporting Collection:
 
 ~~~java
 Iterator<String> iterator = names.iterator();
@@ -599,7 +599,7 @@ while (iterator.hasNext()) {
 }
 ~~~
 
-Cách phù hợp khi không muốn sửa nguồn:
+Right way when you do not want to mutate the source:
 
 ~~~java
 List<String> withoutBinh = names.stream()
@@ -607,20 +607,20 @@ List<String> withoutBinh = names.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-### 12.2. Sửa nguồn trong parallelStream hoặc ghi vào List chia sẻ
+### 12.2. Mutating Source in parallelStream or Writing to a Shared List
 
 ~~~java
 List<Integer> shared = new ArrayList<>();
 
-// KHÔNG nên dùng kiểu này:
+// DO NOT use this pattern:
 source.parallelStream().forEach(item -> {
-    shared.add(item.length()); // Ghi vào ArrayList dùng chung: nguy cơ race.
+    shared.add(item.length()); // Writing to a shared ArrayList: race risk.
 });
 ~~~
 
-Đoạn minh họa giả định source có phần tử String. **ArrayList không hỗ trợ các lần add đồng thời không được đồng bộ**. Không sửa Collection đang được Stream duyệt và không dùng biến mutable dùng chung trong lambdas của parallel stream.
+This illustrative snippet assumes source has String elements. **ArrayList does not support unsynchronized concurrent adds**. Do not mutate a Collection being traversed by a Stream and do not use shared mutable variables inside parallel stream lambdas.
 
-Thay bằng collector:
+Replace with a collector:
 
 ~~~java
 List<Integer> lengths = source.parallelStream()
@@ -628,11 +628,11 @@ List<Integer> lengths = source.parallelStream()
         .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-Collector kết hợp kết quả theo contract thay vì để các worker tự ghi vào cùng một ArrayList. Dù vậy, **thứ tự thực thi mapper** trên các thread có thể khác encounter order, nên tránh side effect phụ thuộc lịch chạy.
+The collector combines results per contract instead of having workers write into the same ArrayList. Even so, **mapper execution order** across threads can differ from encounter order, so avoid side effects depending on scheduling.
 
-### 12.3. Sao chép trước khi thay đổi
+### 12.3. Copying Before Modifying
 
-Nếu một method có nhiệm vụ "tạo kết quả đã chuẩn hóa" mà không được chạm vào source:
+If a method's job is to "produce a normalized result" without touching `source`:
 
 ~~~java
 static List<String> sortedTrimmedCopy(
@@ -644,19 +644,19 @@ static List<String> sortedTrimmedCopy(
 }
 ~~~
 
-Đây là phương thức minh họa đầy đủ, cần import **Collection, List, ArrayList, Collectors**. Hàm chỉ đọc các String và trả ArrayList có thể sửa, không gọi mutation lên Collection đầu vào. Nếu nguồn chứa null, mapper phải được điều chỉnh theo quy tắc null của nghiệp vụ.
+This is a complete illustrative method requiring imports for **Collection, List, ArrayList, Collectors**. The function only reads Strings and returns a mutable ArrayList without calling mutators on the input Collection. If the source contains null, the mapper must be adjusted per business null rules.
 
-## 13. Khi nào nên chọn sửa nguồn?
+## 13. When Should You Mutate the Source?
 
-**Sửa nguồn** có thể hợp lý khi:
+**Mutating the source** can be reasonable when:
 
-- API của bạn **được phép** thay đổi Collection truyền vào, được ghi rõ bằng tên/hợp đồng method.
-- Collection có thể sửa, không bị chia sẻ cho những phần khác cần giá trị cũ.
-- Không có iterator/view đang phụ thuộc vào cấu trúc cũ theo cách không tương thích.
-- Muốn tránh tạo container mới khi không cần giữ hai trạng thái.
-- Có quy tắc rõ về đồng bộ và ownership nếu nhiều thread truy cập.
+- Your API **is permitted** to alter the passed Collection, documented clearly by the method's name/contract.
+- The Collection is mutable and not shared with other components needing old values.
+- No active iterator/view depends on the old structure in an incompatible way.
+- You want to avoid allocating a new container when there is no need to retain two states.
+- Clear synchronization and ownership rules exist if multiple threads access it.
 
-Ví dụ phương thức chủ động sửa List:
+Example of a method that intentionally mutates a List:
 
 ~~~java
 static void normalizeInPlace(List<String> names) {
@@ -666,19 +666,19 @@ static void normalizeInPlace(List<String> names) {
 }
 ~~~
 
-Đây là phương thức minh họa, yêu cầu List có thể sửa và không chứa null; có thể dùng với ArrayList. Tên **InPlace** là tín hiệu rõ cho người gọi biết đầu vào sẽ bị thay đổi.
+This illustrative method requires a mutable List containing no nulls; it works with ArrayList. The name **InPlace** clearly signals to callers that the input will be modified.
 
-**Không mặc định sửa Collection của bên gọi** trong một phương thức có tên giống như truy vấn thuần. Nếu phải sửa, hãy thể hiện trong contract hoặc trả về kết quả mới để tránh side effect bất ngờ.
+**Do not mutate a caller's Collection by default** in a method named like a pure query. If mutation is necessary, reflect it in the contract or return a new result to avoid unexpected side effects.
 
-## 14. Khi nào nên tạo kết quả mới?
+## 14. When Should You Create a New Result?
 
-**Tạo kết quả mới** thường hợp lý khi:
+**Creating a new result** is usually reasonable when:
 
-- Muốn giữ dữ liệu đầu vào để so sánh, audit, hoặc dùng lại.
-- Nhiều thành phần cùng đọc nguồn và không nên chịu tác động của thay đổi bất ngờ.
-- Xây pipeline lọc, ánh xạ, sắp xếp hoặc nhóm dữ liệu theo yêu cầu.
-- Cần làm rõ output có thể sửa hay không sửa.
-- Muốn kiểm thử method bằng cách so sánh đầu vào trước/sau.
+- You want to preserve input data for comparison, auditing, or reuse.
+- Multiple components read the source and should not suffer unexpected mutations.
+- You are building a filtering, mapping, sorting, or grouping pipeline as needed.
+- You need to clarify whether the output is modifiable or unmodifiable.
+- You want to test the method by comparing input before and after.
 
 ~~~java
 static List<String> normalizedCopy(
@@ -691,65 +691,65 @@ static List<String> normalizedCopy(
 }
 ~~~
 
-Nếu không muốn người nhận sửa output và dự án dùng Java 16+, có thể dùng **stream().map(...).sorted().toList()**. Nếu nguồn chứa object mutable và yêu cầu bảo toàn trạng thái sâu, tạo List mới **chưa đủ**; cần thiết kế kiểu phần tử hoặc sao chép sâu.
+If you do not want recipients to modify the output and the project uses Java 16+, you can use **stream().map(...).sorted().toList()**. If the source contains mutable objects and deep state preservation is required, creating a new List **is not enough**; you need proper element types or deep copying.
 
-**Chi phí:** tạo List/Map mới có thể dùng thêm bộ nhớ và tăng áp lực cấp phát, đặc biệt với dữ liệu lớn. Mutation có thể rẻ hơn, nhưng dễ mang side effect và khó bảo toàn phiên bản dữ liệu. Chọn theo contract và benchmark thực tế khi hiệu năng quan trọng.
+**Cost:** creating a new List/Map uses extra memory and increases allocation pressure, especially on large datasets. Mutation can be cheaper, yet risks side effects and makes preserving data versions harder. Choose according to contract and real benchmarks when performance matters.
 
-## 15. Các lỗi về phiên bản Java và null
+## 15. Java Version and Null Pitfalls
 
-| API | Có từ | Ghi chú vẫn còn áp dụng |
+| API | Available Since | Notes Still Applicable |
 | --- | --- | --- |
-| Collection.removeIf | Java 8 | Sửa nguồn nếu được hỗ trợ |
-| List.replaceAll, List.sort | Java 8 | Sửa List đầu vào |
-| Stream.filter/map/sorted/collect | Java 8 | Tạo pipeline, terminal collector materialize |
-| Collectors.toList / toCollection | Java 8 | toList không bảo đảm khả năng sửa; toCollection cho chọn kiểu |
-| Collections.unmodifiableList | Có trước Java 8, vẫn hiện hành | Unmodifiable view, không copy |
-| List.subList | Có trước Java 8, vẫn hiện hành | View gắn với backing List |
-| List.of | Java 9 | List không sửa được, không nhận null |
-| List.copyOf | Java 10 | Unmodifiable structural snapshot; không nhận null |
-| Collectors.toUnmodifiableList | Java 10 | Unmodifiable, không nhận null |
-| String.isBlank | Java 11 | Kiểm tra chuỗi trắng theo định nghĩa Unicode của API |
-| Stream.toList | Java 16 | Unmodifiable List, cho phép null |
-| Map.copyOf | Java 10 | Unmodifiable Map, snapshot cấu trúc, không nhận null |
+| Collection.removeIf | Java 8 | Mutates source if supported |
+| List.replaceAll, List.sort | Java 8 | Mutates input List |
+| Stream.filter/map/sorted/collect | Java 8 | Builds pipeline; terminal collector materializes |
+| Collectors.toList / toCollection | Java 8 | toList does not guarantee mutability; toCollection lets you pick type |
+| Collections.unmodifiableList | Pre-Java 8, still current | Unmodifiable view, not a copy |
+| List.subList | Pre-Java 8, still current | View linked to backing List |
+| List.of | Java 9 | Unmodifiable List, rejects null |
+| List.copyOf | Java 10 | Unmodifiable structural snapshot; rejects null |
+| Collectors.toUnmodifiableList | Java 10 | Unmodifiable, rejects null |
+| String.isBlank | Java 11 | Checks blank strings per the API's Unicode definition |
+| Stream.toList | Java 16 | Unmodifiable List, allows null |
+| Map.copyOf | Java 10 | Unmodifiable Map, structural snapshot, rejects null |
 
-**Không nhầm Java 8 là phiên bản cuối cùng của các API liên quan.** Một bài học trong module Java 8 có thể giải thích lựa chọn hiện hành từ Java 10/16, nhưng phải nói rõ yêu cầu phiên bản để code không âm thầm lỗi khi biên dịch trên JDK 8.
+**Do not assume Java 8 is the final version of related APIs.** A lesson in a Java 8 module can explain modern options from Java 10/16, but must state version requirements explicitly so code does not silently fail when compiled on JDK 8.
 
-### Null cần xử lý theo hợp đồng
+### Null Must Be Handled According to Contract
 
 ~~~java
 List<String> withNull = new ArrayList<>(
         Arrays.asList("A", null));
 
 List<String> editableCopy = new ArrayList<>(withNull);
-// Có thể chứa null.
+// Can contain null.
 
 List<String> streamResult = withNull.stream().toList();
-// Java 16+: cũng có thể chứa null.
+// Java 16+: can also contain null.
 
-// List.copyOf(withNull) ném NullPointerException.
+// List.copyOf(withNull) throws NullPointerException.
 // withNull.stream().collect(Collectors.toUnmodifiableList())
-// cũng ném NullPointerException (Java 10+).
+// also throws NullPointerException (Java 10+).
 ~~~
 
-Ví dụ trên gồm những đoạn minh họa cho từng API; các dòng gây lỗi được để dưới dạng nhận xét. Các kết quả này không suy ra rằng một List không sửa được nói chung phải chấp nhận null. **Mỗi API có contract riêng**.
+The example above consists of illustrative snippets for each API; lines that throw errors are commented out. These outcomes do not imply that an unmodifiable List in general must accept null. **Each API has its own contract.**
 
-## 16. Quy trình xác định một lời gọi có sửa nguồn hay không
+## 16. Process for Determining Whether a Call Mutates the Source
 
-Khi đọc code Collection, hãy kiểm tra theo thứ tự:
+When reading Collection code, check in order:
 
-1. **Xác định đối tượng sở hữu dữ liệu**: List/Set/Map đến từ đâu, ai còn giữ tham chiếu?
-2. **Xem API có là mutator không**: add, remove, removeIf, clear, replaceAll, sort, put, compute... là các dấu hiệu cần kiểm tra.
-3. **Kiểm tra đầu ra là Collection mới hay view**: new ArrayList, collect(toCollection) thường tạo container riêng; subList và unmodifiableList có thể là view.
-4. **Kiểm tra element mutability**: copy nông có thể giữ chung đối tượng; setName bên trong mapper vẫn sửa object gốc.
-5. **Kiểm tra API version và quyền sửa**: List.of/copyOf/toList có những đặc điểm khác ArrayList, và có từ các phiên bản Java khác nhau.
-6. **Kiểm tra thread safety**: Collection đang được nhiều thread/parallelStream dùng? Có side effect lên dữ liệu chia sẻ không?
-7. **Viết test chứng minh contract**: chụp nội dung source trước lời gọi, gọi method, so sánh source sau lời gọi và sửa riêng result để xem có lan truyền thay đổi cấu trúc không.
+1. **Identify data ownership:** where does the List/Set/Map come from, and who else holds a reference?
+2. **Check whether the API is a mutator:** add, remove, removeIf, clear, replaceAll, sort, put, compute... are signs to inspect.
+3. **Check whether the output is a new Collection or a view:** new ArrayList and collect(toCollection) typically create a separate container; subList and unmodifiableList can be views.
+4. **Check element mutability:** shallow copies can share objects; setName inside a mapper still mutates the original object.
+5. **Check API version and mutability permissions:** List.of/copyOf/toList behave differently from ArrayList and span different Java versions.
+6. **Check thread safety:** is the Collection used by multiple threads or parallelStream? Are there side effects on shared data?
+7. **Write a test proving the contract:** capture source contents before the call, invoke the method, compare source afterward, and mutate result separately to verify whether structural changes propagate.
 
-Đừng lấy một lần test trên ArrayList làm bằng chứng mọi implementation của interface Collection có cùng hành vi. Java Collections Framework có cả mutable collections, fixed-size lists, unmodifiable collections và views.
+Do not use a single test on ArrayList as proof that every implementation of the Collection interface shares the same behavior. The Java Collections Framework includes mutable collections, fixed-size lists, unmodifiable collections, and views.
 
-## 17. Luyện tập có lời giải
+## 17. Practice Exercises with Solutions
 
-### Bài 1 — Lọc phần tử, vẫn cần nguồn nguyên vẹn
+### Exercise 1 — Filtering Elements While Keeping the Source Intact
 
 ~~~java
 List<String> source = new ArrayList<>(
@@ -759,13 +759,13 @@ List<String> result = source.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-**Đáp án:** source vẫn [An, Binh, Chi], result là [An, Chi]. Result là ArrayList mới có thể sửa; không đổi cấu trúc nguồn.
+**Answer:** source remains [An, Binh, Chi], result is [An, Chi]. Result is a new mutable ArrayList; source structure is unchanged.
 
-### Bài 2 — removeIf hay filter khi phải xóa thật?
+### Exercise 2 — removeIf or filter When Actual Removal Is Required?
 
-Nếu hàm có contract xóa các phần tử không hợp lệ khỏi chính List truyền vào, nên dùng **removeIf** (nếu List được phép sửa). Nếu contract yêu cầu trả danh sách hợp lệ mà không thay đổi input, dùng **filter + collect**. Hai cách không tương đương về side effect.
+If the function's contract is to remove invalid elements from the passed List itself, use **removeIf** (when the List is allowed to be modified). If the contract requires returning a valid list without modifying the input, use **filter + collect**. The two approaches are not equivalent in side effects.
 
-### Bài 3 — Unmodifiable view có phải snapshot?
+### Exercise 3 — Is an Unmodifiable View a Snapshot?
 
 ~~~java
 List<String> source = new ArrayList<>(List.of("A"));
@@ -773,21 +773,21 @@ List<String> view = Collections.unmodifiableList(source);
 source.add("B");
 ~~~
 
-**Đáp án:** view nhìn thấy [A, B] dù không thể gọi view.add. Vì view được hậu thuẫn bởi source, nó không phải snapshot độc lập.
+**Answer:** view sees [A, B] even though view.add cannot be called. Because view is backed by source, it is not an independent snapshot.
 
-### Bài 4 — Sao chép List có Person mutable đã là deep copy?
+### Exercise 4 — Is Copying a List of Mutable Person Objects a Deep Copy?
 
-**Đáp án:** Chưa. **new ArrayList<>(people)** và **List.copyOf(people)** chỉ sao chép cấu trúc chứa các tham chiếu. Nếu cùng Person bị gọi setter, cả hai List quan sát được trạng thái mới. Muốn deep copy cần tạo Person mới phù hợp quy tắc nghiệp vụ, hoặc dùng kiểu dữ liệu bất biến.
+**Answer:** Not yet. **new ArrayList<>(people)** and **List.copyOf(people)** only copy the structure holding references. If a setter is called on the same Person, both Lists observe the new state. A deep copy requires creating new Person instances per business rules, or using immutable data types.
 
-### Bài 5 — Vì sao add lên stream.toList() thất bại?
+### Exercise 5 — Why Does Calling add on stream.toList() Fail?
 
-**Đáp án:** **Stream.toList()** từ Java 16 trả List không hỗ trợ mutator, nên add ném UnsupportedOperationException. Nếu cần kết quả có thể sửa, dùng **collect(Collectors.toCollection(ArrayList::new))**.
+**Answer:** **Stream.toList()** from Java 16 returns a List that does not support mutators, so add throws UnsupportedOperationException. If a mutable result is needed, use **collect(Collectors.toCollection(ArrayList::new))**.
 
-### Bài 6 — Việc gọi subList có tự tạo danh sách riêng?
+### Exercise 6 — Does Calling subList Automatically Create a Separate List?
 
-**Đáp án:** Không. **subList** trả view; set/remove/add qua view khi được hỗ trợ có thể sửa List nguồn. Muốn cắt một bản sao, dùng **new ArrayList<>(source.subList(a, b))**.
+**Answer:** No. **subList** returns a view; set/remove/add through the view when supported can mutate the source List. To slice out a copy, use **new ArrayList<>(source.subList(a, b))**.
 
-### Bài 7 — Trong Java 8 muốn có kết quả đã sắp xếp mà không sửa nguồn?
+### Exercise 7 — How to Get a Sorted Result in Java 8 Without Mutating the Source?
 
 ~~~java
 List<String> sorted = source.stream()
@@ -795,27 +795,27 @@ List<String> sorted = source.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-**Đáp án:** source không bị sắp xếp tại chỗ. **List.sort** hoặc **Collections.sort** mới là các thao tác sửa source.
+**Answer:** source is not sorted in place. **List.sort** or **Collections.sort** are the operations that mutate source.
 
-### Bài 8 — Có thể dựa vào ConcurrentModificationException để biết luôn khi nào sửa sai không?
+### Exercise 8 — Can You Rely on ConcurrentModificationException to Always Detect Invalid Mutation?
 
-**Đáp án:** Không. Fail-fast có tính best effort và không thay thế đồng bộ. Khi muốn xóa trong lúc duyệt, dùng **Iterator.remove** theo hợp đồng hoặc **removeIf**; khi muốn tạo kết quả riêng, dùng Stream và collector. Khi có concurrency thực, cần chọn cấu trúc dữ liệu/cơ chế đồng bộ phù hợp.
+**Answer:** No. Fail-fast is best effort and does not replace synchronization. To remove during iteration, use **Iterator.remove** per contract or **removeIf**; to produce a separate result, use Stream and a collector. With true concurrency, choose an appropriate data structure / synchronization mechanism.
 
-## 18. Tóm tắt
+## 18. Summary
 
-1. **Mutation thay đổi Collection được truyền vào**: add, removeIf, replaceAll, sort, put... Nếu dữ liệu được chia sẻ, các bên giữ cùng tham chiếu sẽ quan sát thay đổi.
-2. **Stream.filter/map/sorted không tự sửa nguồn**; muốn Collection kết quả cần terminal operation như collect hoặc Stream.toList. Mapper có side effect vẫn có thể sửa object hoặc nguồn — phải tránh khi không được phép.
-3. **new ArrayList<>(source)** và **Collectors.toCollection(ArrayList::new)** tạo cấu trúc kết quả riêng, có thể sửa, nhưng chỉ sao chép nông phần tử tham chiếu.
-4. **Collections.unmodifiableList(source)** là view chỉ đọc, không phải snapshot; **List.subList** và **Map.keySet** cũng có thể liên kết với nguồn.
-5. **List.copyOf** (Java 10+) cho snapshot không sửa được của cấu trúc; **Stream.toList** (Java 16+) cũng không sửa được nhưng có quy tắc null khác.
-6. **Collectors.toList không bảo đảm mutability**; nếu cần chắc chắn có thể add/remove vào output, dùng toCollection với một loại List cụ thể.
-7. Khi quyết định, làm rõ ownership, API contract, nhu cầu giữ dữ liệu gốc, shallow/deep copy, null, phiên bản Java, thread safety và chi phí bộ nhớ.
+1. **Mutation alters the passed Collection**: add, removeIf, replaceAll, sort, put... If data is shared, parties holding the same reference will observe the changes.
+2. **Stream.filter/map/sorted do not automatically mutate the source**; producing a result Collection requires a terminal operation like collect or Stream.toList. Mappers with side effects can still mutate objects or the source — avoid this when unauthorized.
+3. **new ArrayList<>(source)** and **Collectors.toCollection(ArrayList::new)** create a separate, mutable result structure, though they only shallow-copy element references.
+4. **Collections.unmodifiableList(source)** is a read-only view, not a snapshot; **List.subList** and **Map.keySet** can also remain linked to the source.
+5. **List.copyOf** (Java 10+) provides an unmodifiable structural snapshot; **Stream.toList** (Java 16+) is also unmodifiable but has different null rules.
+6. **Collectors.toList does not guarantee mutability**; if you definitely need to add/remove on the output, use toCollection with a concrete List type.
+7. When deciding, clarify ownership, API contract, need to preserve original data, shallow/deep copy, null handling, Java version, thread safety, and memory cost.
 
-### Tài liệu chính thức còn áp dụng
+### Official Documentation Still Applicable
 
-- Java SE 25 — **Collection**: optional operations, unmodifiable views và hợp đồng Collection: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html
+- Java SE 25 — **Collection**: optional operations, unmodifiable views, and Collection contract: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html
 - Java SE 25 — **List**: sort, replaceAll, subList, List.of, List.copyOf: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html
-- Java SE 25 — **Collections**: unmodifiableList, sort và các phương thức tiện ích: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html
+- Java SE 25 — **Collections**: unmodifiableList, sort, and utility methods: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html
 - Java SE 25 — **Stream**: filter/map/sorted/toList, non-interference: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
 - Java SE 25 — **Collectors**: toList, toCollection, toUnmodifiableList, toMap: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
-- Java SE 25 — **Map**: views và mutator methods: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html
+- Java SE 25 — **Map**: views and mutator methods: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html

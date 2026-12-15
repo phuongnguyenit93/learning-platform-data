@@ -1,12 +1,12 @@
-# Giữ nhóm có kết quả rỗng khi yêu cầu nghiệp vụ cần
+# Retaining Groups with Empty Results When Business Requirements Demand It
 
-Khi tổng hợp dữ liệu theo nhóm, có trường hợp một nhóm vẫn phải xuất hiện trong báo cáo dù không có phần tử nào của nhóm đó thỏa điều kiện. Từ Java 9, `Collectors.filtering` cho phép đặt điều kiện lọc bên trong downstream collector của `groupingBy`. Nhờ vậy, nhóm đã xuất hiện trong dữ liệu nguồn vẫn được tạo và có kết quả rỗng nếu mọi phần tử của nhóm bị loại bởi điều kiện.
+When aggregating data by group, there are cases where a group must still appear in a report even if none of its elements satisfy the condition. Starting in Java 9, `Collectors.filtering` lets you place a filter condition inside the downstream collector of `groupingBy`. As a result, a group that appeared in the source data is still created and has an empty result if all of its elements are rejected by the condition.
 
-Điểm khác biệt quan trọng là vị trí đặt bộ lọc. Nếu gọi `Stream.filter` trước `groupingBy`, một nhóm không còn phần tử sau khi lọc sẽ biến mất khỏi Map. Nếu lọc trong downstream collector, `groupingBy` vẫn nhìn thấy phần tử gốc và tạo key cho nhóm đó.
+The key difference is where the filter is placed. If you call `Stream.filter` before `groupingBy`, a group with no remaining elements after filtering disappears from the Map. If you filter in the downstream collector, `groupingBy` still sees the original elements and creates the key for that group.
 
-## 1. Vấn đề khi lọc trước khi phân nhóm
+## 1. The Problem When Filtering Before Grouping
 
-Giả sử báo cáo nhân viên chỉ giữ người có lương từ 100.000 trở lên. Phòng HR có nhân viên trong dữ liệu nguồn nhưng không ai đạt ngưỡng.
+Suppose an employee report keeps only people with a salary of 100,000 or more. The HR department has employees in the source data, but none meet the threshold.
 
 ~~~java
 Map<Department, List<Employee>> result = employees.stream()
@@ -14,13 +14,13 @@ Map<Department, List<Employee>> result = employees.stream()
         .collect(Collectors.groupingBy(Employee::department));
 ~~~
 
-Sau bước `filter`, không còn nhân viên HR trong Stream. Vì `groupingBy` chỉ phân nhóm những phần tử nó nhận được, key HR không được tạo. Khi đọc Map, ứng dụng khó phân biệt "nhóm có dữ liệu nhưng không có kết quả phù hợp" với "nhóm hoàn toàn không xuất hiện trong dữ liệu".
+After the `filter` step, no HR employees remain in the Stream. Because `groupingBy` only groups the elements it receives, the HR key is not created. When reading the Map, the application cannot easily distinguish between "a group that had data but no matching results" and "a group that never appeared in the data at all."
 
-Nếu yêu cầu báo cáo cần giữ nhóm đã có dữ liệu nguồn với kết quả rỗng, hãy đặt điều kiện lọc ở downstream collector.
+If the report requirements call for keeping groups that had source data with an empty result, place the filter condition in the downstream collector.
 
 ## 2. Collectors.filtering
 
-Java 9 bổ sung factory method:
+Java 9 introduced the factory method:
 
 ~~~java
 Collectors.filtering(
@@ -29,9 +29,9 @@ Collectors.filtering(
 )
 ~~~
 
-Collector này nhận predicate và một downstream collector. Mỗi phần tử được chuyển đến nó sẽ được kiểm tra; nếu predicate trả về `true`, phần tử được chuyển tiếp cho downstream collector. Nếu predicate trả về `false`, phần tử bị bỏ qua ở bước thu thập đó.
+This collector takes a predicate and a downstream collector. Each element passed to it is tested; if the predicate returns `true`, the element is forwarded to the downstream collector. If the predicate returns `false`, the element is skipped at that collection step.
 
-Kết hợp với `groupingBy`:
+Combining with `groupingBy`:
 
 ~~~java
 Map<Department, List<Employee>> result = employees.stream()
@@ -44,38 +44,38 @@ Map<Department, List<Employee>> result = employees.stream()
         ));
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. `groupingBy` nhận từng nhân viên và xác định phòng ban.
-2. Nhóm tương ứng được tạo khi phần tử đầu tiên của phòng ban đó đến.
-3. Downstream `filtering` kiểm tra nhân viên.
-4. Chỉ nhân viên đạt điều kiện được chuyển vào List.
+1. `groupingBy` receives each employee and determines the department.
+2. The corresponding group is created when the first element of that department arrives.
+3. Downstream `filtering` tests the employee.
+4. Only employees meeting the condition are added to the List.
 
-Nếu HR có nhân viên trong nguồn nhưng tất cả đều không đạt ngưỡng, key HR vẫn tồn tại và giá trị là List rỗng.
+If HR has employees in the source but none meet the threshold, the HR key still exists and its value is an empty List.
 
-## 3. So sánh kết quả
+## 3. Comparing Results
 
-Giả sử dữ liệu có các nhóm sau:
+Suppose the data has the following groups:
 
-| Phòng ban | Số nhân viên nguồn | Số nhân viên đạt điều kiện |
+| Department | Source employees | Matching employees |
 |---|---:|---:|
 | ENGINEERING | 2 | 1 |
 | HR | 1 | 0 |
 | SALES | 2 | 1 |
 | SUPPORT | 0 | 0 |
 
-Kết quả:
+Results:
 
-| Cách viết | ENGINEERING | HR | SALES | SUPPORT |
+| Approach | ENGINEERING | HR | SALES | SUPPORT |
 |---|---|---|---|---|
-| `filter(...).groupingBy(...)` | Có 1 phần tử | Key không tồn tại | Có 1 phần tử | Key không tồn tại |
-| `groupingBy(..., filtering(...))` | Có 1 phần tử | Key có List rỗng | Có 1 phần tử | Key không tồn tại |
+| `filter(...).groupingBy(...)` | Has 1 element | Key does not exist | Has 1 element | Key does not exist |
+| `groupingBy(..., filtering(...))` | Has 1 element | Key has empty List | Has 1 element | Key does not exist |
 
-Downstream `filtering` giữ được nhóm đã có ít nhất một phần tử nguồn, kể cả khi không phần tử nào vượt qua predicate. Nó không thể tự tạo key cho nhóm hoàn toàn vắng mặt trong nguồn, như SUPPORT.
+Downstream `filtering` preserves groups that had at least one source element, even when no element passes the predicate. It cannot create keys on its own for groups completely absent from the source, such as SUPPORT.
 
-## 4. Ví dụ chạy được với Java 17+
+## 4. Runnable Example with Java 17+
 
-Tạo file **GroupingWithEmptyGroupsDemo.java**:
+Create file **GroupingWithEmptyGroupsDemo.java**:
 
 ~~~java
 import java.util.EnumMap;
@@ -153,14 +153,14 @@ public class GroupingWithEmptyGroupsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac GroupingWithEmptyGroupsDemo.java
 java GroupingWithEmptyGroupsDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 ENGINEERING: [Employee[name=An, department=ENGINEERING, salary=120000]]
@@ -172,13 +172,13 @@ HR present after upstream filter: false
 complete SUPPORT: []
 ~~~
 
-HR có trong nguồn nên downstream filtering giữ key HR với List rỗng. SUPPORT không có nhân viên trong nguồn nên `groupingBy` không tạo key. Đoạn cuối tạo một `EnumMap` mới từ danh mục enum để bổ sung mọi phòng ban còn thiếu bằng List rỗng. Đây là bước riêng dựa trên danh mục nghiệp vụ.
+HR is present in the source, so downstream filtering keeps the HR key with an empty List. SUPPORT has no employees in the source, so `groupingBy` does not create its key. The final block builds a new `EnumMap` from the enum catalog to fill in every missing department with an empty List. This is a separate step driven by the business catalog.
 
-## 5. Các downstream collector khác
+## 5. Other Downstream Collectors
 
-`Collectors.filtering` có thể bọc nhiều collector, không chỉ `toList()`.
+`Collectors.filtering` can wrap many collectors, not just `toList()`.
 
-**Đếm số phần tử đạt điều kiện:**
+**Counting matching elements:**
 
 ~~~java
 Map<Department, Long> counts = employees.stream()
@@ -191,9 +191,9 @@ Map<Department, Long> counts = employees.stream()
         ));
 ~~~
 
-Nhóm HR vẫn tồn tại với giá trị `0L`.
+The HR group still exists with a value of `0L`.
 
-**Chuyển phần tử thành tên trước khi thu thập:**
+**Mapping elements to names before collecting:**
 
 ~~~java
 Map<Department, List<String>> names = employees.stream()
@@ -209,18 +209,18 @@ Map<Department, List<String>> names = employees.stream()
         ));
 ~~~
 
-Downstream `mapping` biến Employee thành String rồi đưa vào List. Nhóm không có phần tử phù hợp vẫn có List rỗng.
+Downstream `mapping` turns each `Employee` into a `String` and places it into the List. A group with no matching elements still has an empty List.
 
-Có thể dùng downstream `toSet()`, `summarizingInt()` hoặc các collector tổng hợp khác nếu kiểu dữ liệu và yêu cầu báo cáo phù hợp.
+You can use downstream `toSet()`, `summarizingInt()`, or other aggregate collectors if the data types and reporting requirements fit.
 
-## 6. Khi nào cần tự bổ sung nhóm rỗng?
+## 6. When Do You Need to Add Empty Groups Manually?
 
-Phân biệt hai trường hợp:
+Distinguish two cases:
 
-- **Nhóm có phần tử nguồn nhưng không có phần tử đạt điều kiện:** dùng `groupingBy(classifier, filtering(predicate, downstream))`. Nhóm được giữ với List rỗng hoặc giá trị tổng hợp bằng 0.
-- **Nhóm hoàn toàn không có trong nguồn nhưng vẫn phải hiển thị:** cần danh mục nhóm đầy đủ từ nghiệp vụ, sau đó bổ sung các key chưa có.
+- **Groups with source elements but no matching elements:** use `groupingBy(classifier, filtering(predicate, downstream))`. The group is kept with an empty List or an aggregate value of 0.
+- **Groups completely absent from the source that must still be displayed:** you need the full group catalog from the business domain, then fill in any missing keys.
 
-Ví dụ, danh mục phòng ban có thể là enum, bảng cấu hình hoặc dữ liệu danh mục trong database. Duyệt danh mục này để tạo Map đầy đủ:
+For example, the department catalog may be an enum, a configuration table, or catalog data in a database. Iterate over this catalog to build the complete Map:
 
 ~~~java
 Map<Department, List<Employee>> completeReport =
@@ -234,29 +234,29 @@ for (Department department : Department.values()) {
 }
 ~~~
 
-Không giả định `groupingBy` tự tạo key cho mọi enum, phòng ban hoặc loại sản phẩm. Collector chỉ phân nhóm các phần tử thực sự được chuyển đến nó.
+Do not assume `groupingBy` automatically creates keys for every enum, department, or product category. The collector only groups elements that are actually passed to it.
 
-Cũng không nên phụ thuộc vào khả năng sửa đổi của Map trả về từ `groupingBy`: hợp đồng API không cam kết loại Map, khả năng mutable, khả năng tuần tự hóa hoặc thread-safety. Tạo Map kết quả riêng giúp thể hiện rõ danh mục nhóm và quyền sở hữu dữ liệu.
+Nor should you rely on the mutability of the Map returned by `groupingBy`: the API contract does not guarantee the Map type, mutability, serializability, or thread-safety. Creating a dedicated result Map makes the group catalog and data ownership explicit.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-**Lọc trước khi groupingBy:** nhóm không còn phần tử sẽ không có key. Chuyển predicate vào downstream `filtering` khi cần giữ nhóm đã xuất hiện trong nguồn.
+**Filtering before `groupingBy`:** groups with no remaining elements will have no key. Move the predicate into downstream `filtering` when you need to preserve groups that appeared in the source.
 
-**Cho rằng filtering tạo mọi nhóm:** nhóm không có phần tử nguồn vẫn vắng mặt. Bổ sung nhóm từ danh mục nghiệp vụ nếu báo cáo cần đầy đủ.
+**Assuming `filtering` creates all groups:** groups with no source elements are still absent. Supplement groups from the business catalog if the report needs to be complete.
 
-**Nhầm List rỗng với key không tồn tại:** dùng `containsKey` để kiểm tra key. `get(key)` có thể trả `null` khi key vắng mặt, trong khi nhóm có kết quả rỗng thường trả về List rỗng.
+**Confusing an empty List with a missing key:** use `containsKey` to check key presence. `get(key)` can return `null` when a key is absent, whereas a group with an empty result normally returns an empty List.
 
-**Dùng downstream collector sai kiểu:** predicate nhận kiểu phần tử đang phân nhóm. Nếu downstream cần kiểu khác, dùng `mapping` để chuyển kiểu trước khi thu thập.
+**Using a downstream collector with the wrong type:** the predicate receives the element type being grouped. If the downstream collector needs a different type, use `mapping` to transform the type before collecting.
 
-**Giả định Map có thứ tự hoặc mutable:** `groupingBy` không cam kết loại Map cụ thể. Chọn overload có mapFactory hoặc tạo Map riêng nếu cần kiểu và thứ tự xác định.
+**Assuming the Map is ordered or mutable:** `groupingBy` does not guarantee a concrete Map type. Choose an overload with a `mapFactory` or construct your own Map if deterministic type and order are required.
 
-## 8. Checklist áp dụng
+## 8. Application Checklist
 
-- Xác định báo cáo cần giữ nhóm đã xuất hiện trong nguồn dù không có kết quả phù hợp.
-- Đặt `Collectors.filtering(predicate, downstream)` bên trong `groupingBy`.
-- Chọn downstream phù hợp: `toList()`, `counting()`, `mapping(...)`, `toSet()`.
-- Phân biệt nhóm có trong nguồn nhưng không có kết quả với nhóm hoàn toàn vắng mặt.
-- Dùng danh mục nhóm nghiệp vụ để bổ sung nhóm vắng mặt nếu báo cáo yêu cầu.
-- Không phụ thuộc vào loại Map hoặc thứ tự key mà `groupingBy` không cam kết.
+- Determine whether the report must retain groups that appeared in the source even with no matching results.
+- Place `Collectors.filtering(predicate, downstream)` inside `groupingBy`.
+- Choose the appropriate downstream collector: `toList()`, `counting()`, `mapping(...)`, `toSet()`.
+- Distinguish groups present in the source without results from groups completely absent.
+- Use a business group catalog to fill in absent groups if the report requires them.
+- Do not rely on Map type or key ordering that `groupingBy` does not guarantee.
 
-`Collectors.filtering` là API hiện hành từ Java 9. Đây là cách phù hợp để lọc trong từng nhóm khi cần giữ lại nhóm đã xuất hiện trong nguồn ngay cả khi kết quả downstream rỗng.
+`Collectors.filtering` has been a current API since Java 9. It is the right tool for filtering within each group when you need to retain groups that appeared in the source even when the downstream result is empty.

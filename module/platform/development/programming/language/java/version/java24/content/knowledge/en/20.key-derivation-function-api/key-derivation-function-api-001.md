@@ -1,25 +1,25 @@
-# JEP 478: Key Derivation Function API ở trạng thái preview
+# JEP 478: Key Derivation Function API in Preview
 
-> **Tình trạng cập nhật — 29/11/2026.** [JEP 478 — Key Derivation Function API (Preview)](https://openjdk.org/jeps/478) được giới thiệu trong **Java 24** dưới dạng **preview**. Nhưng đến **Java 25 LTS**, API đã được **chuẩn hóa theo [JEP 510](https://openjdk.org/jeps/510)** và vẫn có trong **JDK 26/27**. Vì yêu cầu của module là chỉ dạy kiến thức **còn áp dụng hiện nay**, các ví dụ dưới đây sử dụng **API chính thức trên JDK 25+**, không thêm `--enable-preview`. Tên bài nhắc trạng thái *lúc JEP 478 xuất hiện*, **không** có nghĩa KDF API vẫn preview ở JDK mới.
+> **Current Status — Nov 29, 2026.** [JEP 478 — Key Derivation Function API (Preview)](https://openjdk.org/jeps/478) was introduced in **Java 24** as a **preview** feature. However, in **Java 25 LTS**, the API was **finalized by [JEP 510](https://openjdk.org/jeps/510)** and remains present in **JDK 26/27**. Because this module only teaches knowledge that **still applies today**, the examples below use the **standard API on JDK 25+**, without adding `--enable-preview`. The lesson title refers to its status *when JEP 478 appeared*, **not** that the KDF API is still in preview in newer JDKs.
 
-## 1. Vì sao Java cần Key Derivation Function API?
+## 1. Why Does Java Need a Key Derivation Function API?
 
-Một ứng dụng có thể nhận được **input keying material (IKM)** từ nguồn đã bảo vệ, ví dụ một bí mật chia sẻ qua thuật toán key agreement, key encapsulation mechanism (KEM), hoặc một master secret có entropy đủ mạnh. Từ IKM, ứng dụng cần **dẫn xuất các khóa con** cho nhiều mục đích:
+An application may receive **input keying material (IKM)** from a protected source, such as a shared secret from a key agreement algorithm, a key encapsulation mechanism (KEM), or a master secret with sufficient entropy. From the IKM, the application needs to **derive subkeys** for multiple purposes:
 
-- Khóa **AES-GCM** để mã hóa dữ liệu.
-- Khóa **HMAC-SHA256** để xác thực một thông điệp theo giao thức riêng.
-- Khóa khác nhau cho chiều truyền **client → server** và **server → client**.
-- Một khóa cho từng phiên hoặc từng ngữ cảnh, hạn chế sử dụng trực tiếp IKM gốc ở nhiều nơi.
+- An **AES-GCM** key to encrypt data.
+- An **HMAC-SHA256** key to authenticate messages under a custom protocol.
+- Different keys for the **client → server** and **server → client** directions.
+- A distinct key per session or per context, avoiding direct reuse of the root IKM across multiple places.
 
-Nếu tự ghép `MessageDigest`, `Mac`, chuỗi byte và các lần hash mà không tuân thủ một KDF được chuẩn hóa, hệ thống dễ gặp lỗi **domain separation, chiều dài đầu ra, thông số salt/info** hoặc nhầm lẫn giữa các key derivation steps.
+If you manually combine `MessageDigest`, `Mac`, byte sequences, and multiple hash passes without following a standardized KDF, the system easily runs into bugs involving **domain separation, output length, salt/info parameters**, or confusion between key derivation steps.
 
-**KDF API** cung cấp một *engine class* theo mô hình Java Cryptography Architecture (JCA): ứng dụng chọn một **thuật toán KDF**, truyền **tham số dẫn xuất** phù hợp, nhận về **`SecretKey`** hoặc dãy byte dẫn xuất. Việc triển khai thuật toán được xử lý qua **security providers**, tương tự `Cipher`, `Mac` và `KeyAgreement`.
+The **KDF API** provides an *engine class* following the Java Cryptography Architecture (JCA) model: the application selects a **KDF algorithm**, passes the appropriate **derivation parameters**, and receives a **`SecretKey`** or derived byte array. Algorithm implementations are handled through **security providers**, similar to `Cipher`, `Mac`, and `KeyAgreement`.
 
-### KDF nằm ở đâu trong luồng mật mã?
+### Where Does KDF Fit in the Cryptographic Flow?
 
 ```text
-Nguồn IKM có entropy cao
- (KEM / ECDH / master secret đã được tạo an toàn)
+High-entropy IKM source
+ (KEM / ECDH / securely generated master secret)
               │
               ▼
       HKDF-Extract(IKM, salt)
@@ -34,91 +34,91 @@ HKDF-Expand(PRK,    HKDF-Expand(PRK,
  "app:aes:v1",32)    "app:mac:v1",32)
       │                 │
       ▼                 ▼
-  khóa AES         khóa HMAC
+   AES key           HMAC key
  (SecretKey)       (SecretKey)
 ```
 
-**KDF không tạo ra entropy từ hư không.** Nếu IKM dễ đoán, ví dụ mật khẩu `"123456"`, dẫn xuất bằng HKDF không làm đầu vào trở thành bí mật mạnh. **HKDF không phải password hashing/password-stretching**: mật khẩu người dùng cần KDF chuyên dụng làm chậm tấn công offline, như **Argon2id** khi có implementation đáng tin cậy và phù hợp chính sách, hoặc một giải pháp PBKDF2 được cấu hình đúng theo yêu cầu tương thích/chính sách bảo mật.
+**A KDF does not create entropy out of thin air.** If the IKM is predictable, such as the password `"123456"`, deriving with HKDF does not turn the input into a strong secret. **HKDF is not password hashing/password-stretching**: user passwords require a dedicated KDF that slows down offline attacks, such as **Argon2id** when a trusted, policy-compliant implementation is available, or a properly configured PBKDF2 solution aligned with compatibility/security policy requirements.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt **Java 24 preview JEP 478** với **Java 25+ final JEP 510**.
-2. Hiểu vai trò của `javax.crypto.KDF`, `KDFParameters`, `HKDFParameterSpec` và security provider.
-3. Biết khi nào dùng `deriveKey("AES", spec)` và `deriveData(spec)`.
-4. Thiết kế `IKM`, `salt`, `info` và độ dài đầu ra cho HKDF-SHA256 theo RFC 5869.
-5. Biên dịch/chạy ví dụ Java 25+ không cần preview, kiểm tra kết quả qua **test vector RFC 5869**.
-6. Phòng tránh việc dùng HKDF sai cho mật khẩu, lộ key material, tái sử dụng cùng ngữ cảnh hoặc nhầm KDF với ML-KEM/ML-DSA.
+1. Distinguish **Java 24 preview JEP 478** from **Java 25+ final JEP 510**.
+2. Understand the roles of `javax.crypto.KDF`, `KDFParameters`, `HKDFParameterSpec`, and security providers.
+3. Know when to use `deriveKey("AES", spec)` versus `deriveData(spec)`.
+4. Design `IKM`, `salt`, `info`, and output length for HKDF-SHA256 according to RFC 5869.
+5. Compile and run Java 25+ examples without preview flags, and verify results against **RFC 5869 test vectors**.
+6. Avoid misusing HKDF for passwords, leaking key material, reusing the same context, or confusing KDF with ML-KEM/ML-DSA.
 
-## 2. Trạng thái qua các phiên bản Java
+## 2. Status Across Java Versions
 
-| JDK | Trạng thái | API và định hướng sử dụng |
+| JDK | Status | API and Usage Guidance |
 |---|---|---|
-| **Java 24** | **JEP 478 — Preview** | Giới thiệu KDF API và hỗ trợ HKDF; ứng dụng viết cho đúng JDK 24 preview cần biên dịch/chạy với `--enable-preview`. |
-| **Java 25 LTS** | **JEP 510 — Final** | Chính thức hóa KDF API; **không cần preview flag**. Thiết kế và API cơ bản của JEP 478 được giữ nguyên trong lần final này. |
-| **Java 26 / Java 27** | **API chính thức, tiếp tục hỗ trợ** | `javax.crypto.KDF` và `HKDFParameterSpec` vẫn có; theo dõi provider và thuật toán theo JDK bản đang chạy. |
-| **Java 21 LTS** | Chưa có API chuẩn `javax.crypto.KDF` | Không thể dùng mã nguồn Java 25 gọi `KDF` rồi biên dịch `--release 21`; nếu giữ baseline JDK 21, cần thư viện/giải pháp crypto đáng tin cậy phù hợp riêng. |
+| **Java 24** | **JEP 478 — Preview** | Introduced the KDF API and HKDF support; applications written specifically for the JDK 24 preview must compile/run with `--enable-preview`. |
+| **Java 25 LTS** | **JEP 510 — Final** | Standardized the KDF API; **no preview flag needed**. The core design and API from JEP 478 were preserved in this finalization. |
+| **Java 26 / Java 27** | **Standard API, continued support** | `javax.crypto.KDF` and `HKDFParameterSpec` remain available; verify providers and algorithms on the target JDK distribution. |
+| **Java 21 LTS** | No standard `javax.crypto.KDF` API yet | Java 25 source calling `KDF` cannot be compiled with `--release 21`; if staying on a JDK 21 baseline, a separate trusted cryptographic library/solution is required. |
 
-**Khuyến nghị sử dụng hiện nay:** nếu ứng dụng đã có baseline **JDK 25 LTS** hoặc mới hơn, dùng `KDF` chính thức. Không chèn `--enable-preview` chỉ vì ví dụ về KDF có nguồn gốc từ JEP 478. Một JDK khác phiên bản có thể đổi provider preference hoặc tích hợp thuật toán mới; nên kiểm thử đúng bản JVM phân phối.
+**Current usage recommendation:** if the application already targets a **JDK 25 LTS** baseline or newer, use the standard `KDF` API. Do not insert `--enable-preview` merely because KDF examples originated from JEP 478. Different JDK versions may change provider preferences or add new algorithms; always test on the exact target JVM distribution.
 
-JEP 478 được xây dựng trong bối cảnh mở rộng API mật mã hậu lượng tử, nhưng **JEP 478 không tự triển khai ML-KEM hoặc ML-DSA**. Java 24 cũng có [JEP 496 (ML-KEM)](https://openjdk.org/jeps/496) và [JEP 497 (ML-DSA)](https://openjdk.org/jeps/497), vốn là **hai khả năng khác**. KDF có thể giúp xử lý key material sau quá trình trao đổi/encapsulation, chứ không thay thế primitive trao đổi khóa hoặc chữ ký.
+JEP 478 was created in the context of expanding post-quantum cryptography APIs, but **JEP 478 does not implement ML-KEM or ML-DSA itself**. Java 24 also includes [JEP 496 (ML-KEM)](https://openjdk.org/jeps/496) and [JEP 497 (ML-DSA)](https://openjdk.org/jeps/497), which are **two separate capabilities**. A KDF helps process key material after key exchange/encapsulation, rather than replacing key-exchange or signature primitives.
 
-## 3. Các thành phần của KDF API chính thức
+## 3. Components of the Standard KDF API
 
-Trên JDK 25+, các kiểu quan trọng gồm:
+On JDK 25+, the key types include:
 
-| Kiểu/phương thức | Package | Chức năng |
+| Type/Method | Package | Purpose |
 |---|---|---|
-| `KDF` | `javax.crypto` | *Engine class* tạo bằng `KDF.getInstance(algorithm)`; thực hiện dẫn xuất. |
-| `KDFParameters` | `javax.crypto` | Interface đại diện cho các **tham số khởi tạo KDF** (khác với tham số của từng lần dẫn xuất). |
-| `AlgorithmParameterSpec` | `java.security.spec` | Interface tổng quát của **tham số dẫn xuất** truyền cho `deriveKey`/`deriveData`. |
-| `HKDFParameterSpec` | `javax.crypto.spec` | Các tham số chuẩn cho **HKDF-Extract**, **HKDF-Expand** và **Extract-then-Expand**. |
-| `HKDFParameterSpec.Builder` | `javax.crypto.spec` | Tạo `Extract` / `ExtractThenExpand`; hỗ trợ `addIKM`, `addSalt`. |
-| `SecretKey` | `javax.crypto` | Đại diện khóa bí mật sau khi dẫn xuất, có thể được đưa thẳng vào `Cipher`/`Mac`. |
-| `Provider` | `java.security` | Đơn vị triển khai thuật toán; được JCA/JCE chọn theo chính sách provider. |
+| `KDF` | `javax.crypto` | *Engine class* instantiated via `KDF.getInstance(algorithm)`; performs derivation. |
+| `KDFParameters` | `javax.crypto` | Interface representing **KDF initialization parameters** (distinct from per-derivation parameters). |
+| `AlgorithmParameterSpec` | `java.security.spec` | General interface for **derivation parameters** passed to `deriveKey`/`deriveData`. |
+| `HKDFParameterSpec` | `javax.crypto.spec` | Standard parameter specs for **HKDF-Extract**, **HKDF-Expand**, and **Extract-then-Expand**. |
+| `HKDFParameterSpec.Builder` | `javax.crypto.spec` | Builds `Extract` / `ExtractThenExpand`; supports `addIKM`, `addSalt`. |
+| `SecretKey` | `javax.crypto` | Represents the derived secret key, ready to pass directly into `Cipher`/`Mac`. |
+| `Provider` | `java.security` | Algorithm implementation unit; selected by JCA/JCE according to provider policy. |
 
-### Hai kết quả đầu ra khác nhau
+### Two Different Output Forms
 
 ```java
 KDF hkdf = KDF.getInstance("HKDF-SHA256");
 
-// Có kết quả dạng SecretKey cho thuật toán mà ta dự định dùng.
+// Returns a SecretKey typed for the intended target algorithm.
 SecretKey aesKey = hkdf.deriveKey("AES", derivationSpec);
 
-// Khi giao thức thật sự cần dữ liệu dẫn xuất dưới dạng byte[].
+// When the protocol genuinely requires derived data as byte[].
 byte[] raw = hkdf.deriveData(derivationSpec);
 ```
 
-Đây là **trích đoạn minh họa**: `derivationSpec` phải được xây dựng trước. `deriveKey("AES", ...)` tạo một `SecretKey` có **tên thuật toán khóa là AES**; nó **không tự thực hiện AES encryption**. `deriveData` trả **raw bytes** và có thể bị provider từ chối bằng `UnsupportedOperationException` nếu key material nằm trong phần cứng/bên thứ ba và **không thể trích xuất**.
+This is an **illustrative snippet**: `derivationSpec` must be constructed beforehand. `deriveKey("AES", ...)` produces a `SecretKey` whose **key algorithm name is AES**; it **does not perform AES encryption itself**. `deriveData` returns **raw bytes** and may be rejected by a provider with `UnsupportedOperationException` if the key material resides in hardware/a third-party boundary and is **non-extractable**.
 
-**Lưu ý:** `"HKDF-SHA256"` là tên **thuật toán dẫn xuất**, còn `"AES"` là tên **thuật toán của khóa đầu ra**. Không dùng `KDF.getInstance("AES")` hay nhầm `deriveKey("HKDF-SHA256", ...)` với việc chọn AES key.
+**Note:** `"HKDF-SHA256"` is the **key derivation algorithm** name, whereas `"AES"` is the **output key algorithm** name. Do not call `KDF.getInstance("AES")` or confuse `deriveKey("HKDF-SHA256", ...)` with selecting an AES key.
 
-### Các tên HKDF đã có trong JDK 25+
+### HKDF Algorithm Names Available in JDK 25+
 
-Theo Java Security Standard Algorithm Names và provider SunJCE, các thuật toán phổ biến:
+According to Java Security Standard Algorithm Names and the SunJCE provider, the standard algorithms are:
 
-| Tên cho `KDF.getInstance` | Hash/HMAC dùng trong HKDF | `HashLen` | Giới hạn đầu ra một lần Expand |
+| Name for `KDF.getInstance` | Hash/HMAC Used in HKDF | `HashLen` | Single-Expand Output Limit |
 |---|---|---|---|
-| `HKDF-SHA256` | HMAC-SHA256 | 32 bytes | 255 × 32 = **8.160 bytes** |
-| `HKDF-SHA384` | HMAC-SHA384 | 48 bytes | 255 × 48 = **12.240 bytes** |
-| `HKDF-SHA512` | HMAC-SHA512 | 64 bytes | 255 × 64 = **16.320 bytes** |
+| `HKDF-SHA256` | HMAC-SHA256 | 32 bytes | 255 × 32 = **8,160 bytes** |
+| `HKDF-SHA384` | HMAC-SHA384 | 48 bytes | 255 × 48 = **12,240 bytes** |
+| `HKDF-SHA512` | HMAC-SHA512 | 64 bytes | 255 × 64 = **16,320 bytes** |
 
-HKDF tuân theo [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869); độ dài `L` là **số byte**, không phải số bit. Ví dụ khóa **AES-256 = 256 bit = 32 byte**, nên tham số cuối `thenExpand(info, 32)`.
+HKDF follows [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869); the length `L` is in **bytes**, not bits. For example, an **AES-256 key = 256 bits = 32 bytes**, so the final parameter is `thenExpand(info, 32)`.
 
-**Không hiểu giới hạn 8.160 byte thành “nên sinh một key dài tối đa”.** Mục tiêu là dẫn xuất key material vừa đủ cho giao thức. Nếu cần nhiều khóa con, nên áp dụng **context/domain separation** qua `info` và định dạng protocol rõ, không cắt một chuỗi dài tùy ý rồi mặc định các khóa sử dụng được hoán đổi.
+**Do not interpret the 8,160-byte limit as "generate one maximum-length key."** The goal is to derive just enough key material for the protocol. When multiple subkeys are needed, apply **context/domain separation** via `info` and a well-defined protocol format, rather than arbitrarily slicing a long byte array and assuming the resulting keys are interchangeable.
 
-## 4. HKDF theo RFC 5869: Extract và Expand
+## 4. HKDF per RFC 5869: Extract and Expand
 
-HKDF gồm hai bước:
+HKDF consists of two steps:
 
-1. **Extract:** dùng `salt` và `IKM` để tạo `PRK = HMAC-Hash(salt, IKM)`, với `PRK` dài `HashLen` bytes. Salt là dữ liệu bổ sung, thông thường **không cần giữ bí mật**.
-2. **Expand:** sử dụng `PRK`, `info` (nhãn/bối cảnh) và độ dài `L` để tạo **output keying material (OKM)**, có thể dùng làm khóa bí mật.
+1. **Extract:** uses `salt` and `IKM` to produce `PRK = HMAC-Hash(salt, IKM)`, where `PRK` is `HashLen` bytes long. Salt is auxiliary input and normally **does not need to be secret**.
+2. **Expand:** uses `PRK`, `info` (label/context), and length `L` to produce **output keying material (OKM)**, which can be used as a secret key.
 
 ```text
 Input:
-  IKM  = secret gốc đủ entropy
-  salt = dữ liệu context/salt (nên chọn ngẫu nhiên khi giao thức cho phép)
-  info = nhãn chức năng + protocol version + chiều truyền + định danh context
-  L    = số byte output cần thiết
+  IKM  = root secret with sufficient entropy
+  salt = context/salt data (prefer random when the protocol permits)
+  info = purpose label + protocol version + direction + context identifier
+  L    = number of output bytes required
 
 Extract:
   PRK = HMAC-Hash(salt, IKM)
@@ -127,27 +127,27 @@ Expand:
   OKM = HKDF-Expand(PRK, info, L)
 
 Output:
-  SecretKey hoặc byte[] (tùy deriveKey/deriveData)
+  SecretKey or byte[] (via deriveKey/deriveData)
 ```
 
-### Vai trò riêng của ba tham số
+### Distinct Roles of the Parameters
 
-| Tham số | Nguồn gốc và vai trò | Nguy cơ nếu dùng sai |
+| Parameter | Origin and Role | Risk if Misused |
 |---|---|---|
-| **IKM** | Một bí mật có entropy đủ cao, từ key agreement/KEM/master secret. | HKDF không cứu được bí mật quá yếu hoặc đã bị lộ; không tự đưa password dễ đoán vào HKDF. |
-| **Salt** | Đầu vào cho bước extract; có thể dùng giá trị ngẫu nhiên đúng theo protocol. | Không nhầm salt với secret; cần **cùng salt** nếu hai phía phải tính cùng khóa. Không tái sinh salt rồi kỳ vọng giải mã được dữ liệu cũ. |
-| **Info** | Đặt ngữ cảnh/domain separation cho mỗi khóa con. | Nếu reuse info cho hai mục đích trên cùng IKM/salt/length, có thể vô ý **dẫn xuất cùng khóa**. |
-| **Length (L)** | Số **byte** output cần dùng; phải phù hợp thuật toán đích và RFC limit. | Nhầm bit với byte hoặc yêu cầu vượt giới hạn sẽ gây lỗi hoặc chọn độ mạnh khác dự kiến. |
+| **IKM** | A secret with sufficient entropy, from key agreement/KEM/master secret. | HKDF cannot rescue an overly weak or compromised secret; never feed predictable passwords directly into HKDF. |
+| **Salt** | Input to the Extract step; can use a random value per protocol rules. | Do not confuse salt with a secret; both sides need the **same salt** to compute the same key. Do not regenerate salt and expect to decrypt old data. |
+| **Info** | Sets context/domain separation for each subkey. | Reusing `info` for two purposes with the same IKM/salt/length can inadvertently **derive the exact same key**. |
+| **Length (L)** | Number of output **bytes** required; must fit the target algorithm and RFC limit. | Confusing bits with bytes or exceeding the limit causes errors or a different key strength than intended. |
 
-**Không dùng `info` hoặc `salt` làm vật thay thế cho cơ chế xác thực, freshness của protocol hay nonce của AES-GCM.** Đặc biệt, **nonce/IV của AES-GCM là tham số mã hóa riêng**, không phải “đã có salt nên khỏi cần nonce”.
+**Do not use `info` or `salt` as a substitute for authentication, protocol freshness, or an AES-GCM nonce.** In particular, **the AES-GCM nonce/IV is a separate encryption parameter**—never assume "we already have a salt, so we don't need a nonce."
 
-Trong ví dụ học tập, ta dùng `SecureRandom` cho IKM và salt để không đưa mật khẩu thật vào mã nguồn. Trong protocol thực, IKM thường đến từ cơ chế trao đổi khóa đã xác thực; entropy và ranh giới tin cậy phải được chứng minh độc lập.
+In this educational example, we use `SecureRandom` for IKM and salt so no real password is embedded in source code. In real protocols, IKM usually comes from an authenticated key-exchange mechanism; entropy and trust boundaries must be established independently.
 
-## 5. Ví dụ đầy đủ trên JDK 25+: HKDF-SHA256 dẫn xuất khóa AES-GCM
+## 5. Complete Example on JDK 25+: HKDF-SHA256 Deriving an AES-GCM Key
 
-Ví dụ này **chạy được trên JDK 25+** và bao gồm các bước: tạo IKM ngẫu nhiên → thêm salt và info → dẫn xuất khóa AES-256 → dùng khóa với `Cipher` → kiểm tra giải mã. Chương trình **không in** IKM, khóa dẫn xuất hoặc ciphertext nhạy cảm.
+This example **runs on JDK 25+** and covers: generating random IKM → adding salt and info → deriving an AES-256 key → using the key with `Cipher` → verifying decryption. The program **does not print** the IKM, derived key, or sensitive ciphertext.
 
-Tạo tệp **`HkdfAesDemo.java`**:
+Create **`HkdfAesDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -173,7 +173,7 @@ public final class HkdfAesDemo {
 
     private static SecretKey aesKey(byte[] ikm, byte[] salt)
             throws GeneralSecurityException {
-        // Nhãn cố định, có mục đích rõ ràng và không chứa bí mật.
+        // Fixed label with an explicit purpose and no secrets.
         byte[] info = "demo:v1:aes-gcm:key"
                 .getBytes(StandardCharsets.UTF_8);
 
@@ -190,11 +190,11 @@ public final class HkdfAesDemo {
             throws GeneralSecurityException {
         byte[] ikm = randomBytes(32);
         byte[] salt = randomBytes(32);
-        byte[] nonce = randomBytes(12); // IV cho một lần AES-GCM encrypt
+        byte[] nonce = randomBytes(12); // IV for a single AES-GCM encryption
 
         try {
             SecretKey key = aesKey(ikm, salt);
-            byte[] plaintext = "Xin chào từ Java 25"
+            byte[] plaintext = "Hello from Java 25"
                     .getBytes(StandardCharsets.UTF_8);
 
             Cipher encrypt = Cipher.getInstance("AES/GCM/NoPadding");
@@ -212,7 +212,7 @@ public final class HkdfAesDemo {
             System.out.println("GCM round trip = "
                     + MessageDigest.isEqual(plaintext, recovered));
 
-            // Khác nhãn => key material cho một mục đích khác.
+            // Different label => key material for a different purpose.
             byte[] macInfo = "demo:v1:mac:key"
                     .getBytes(StandardCharsets.UTF_8);
             AlgorithmParameterSpec macSpec = HKDFParameterSpec.ofExtract()
@@ -223,7 +223,7 @@ public final class HkdfAesDemo {
                     .deriveData(macSpec);
             System.out.println("MAC material bytes = " + macMaterial.length);
 
-            // Chỉ cố gắng dọn các byte[] do chương trình trực tiếp giữ.
+            // Best-effort cleanup of byte[] arrays directly held by the program.
             Arrays.fill(macMaterial, (byte) 0);
             Arrays.fill(plaintext, (byte) 0);
             Arrays.fill(recovered, (byte) 0);
@@ -252,7 +252,7 @@ javac --release 25 HkdfAesDemo.java
 java HkdfAesDemo
 ```
 
-Đầu ra dự kiến (không chứa bí mật):
+Expected output (contains no secrets):
 
 ```text
 KDF = HKDF-SHA256
@@ -261,34 +261,34 @@ GCM round trip = true
 MAC material bytes = 32
 ```
 
-### Vì sao ví dụ an toàn hơn việc in khóa ra màn hình?
+### Why Is This Example Safer Than Printing Keys to the Screen?
 
-- **IKM/salt:** `new SecureRandom()` tạo giá trị cho lần chạy ví dụ, không hardcode vào source hoặc log. **Salt có thể public**, nhưng IKM là bí mật.
-- **`info`:** hai nhãn khác nhau tách ngữ cảnh AES và HMAC. Dùng mã hóa UTF-8 nhất quán, nên thêm version/protocol identifier trong giao thức thật.
-- **`deriveKey("AES", ...)`:** trả về `SecretKey` để đưa **trực tiếp** vào `Cipher`, không bắt buộc phải gọi `key.getEncoded()` và tự tạo lại `SecretKeySpec`.
-- **`deriveData(...)`:** chỉ dùng khi thật sự cần **raw derived bytes**; ví dụ minh họa độ dài chứ không công bố giá trị.
-- **`nonce`:** AES-GCM yêu cầu mỗi lần mã hóa với **cùng một khóa** phải dùng IV/nonce **không tái sử dụng**. Ngẫu nhiên 12 byte phù hợp để minh họa một lần mã hóa; ứng dụng thực cần chính sách quản lý nonce theo số lượng thông điệp và chuẩn giao thức.
-- **`Arrays.fill`:** có thể giảm thời gian tồn tại của **một vài bản sao byte[] do ta trực tiếp quản lý**, nhưng **không xóa chắc chắn mọi bản sao** bên trong `SecretKey`, `HKDFParameterSpec`, JVM, JIT hoặc provider. Nếu bảo vệ khóa mức cao, dùng hardware-backed key store/provider phù hợp.
+- **IKM/salt:** `new SecureRandom()` generates values for the demo run rather than hardcoding them in source or logs. **Salt can be public**, while IKM is secret.
+- **`info`:** two distinct labels separate the AES and HMAC contexts. Use consistent UTF-8 encoding, and include a version/protocol identifier in real protocols.
+- **`deriveKey("AES", ...)`:** returns a `SecretKey` to pass **directly** into `Cipher`, without having to call `key.getEncoded()` and wrap it again in `SecretKeySpec`.
+- **`deriveData(...)`:** use only when **raw derived bytes** are truly needed; the example prints the length without exposing the value.
+- **`nonce`:** AES-GCM requires that every encryption under the **same key** use a **non-repeating** IV/nonce. A random 12-byte value suffices to illustrate a single encryption; real applications need a nonce management policy aligned with message volume and protocol standards.
+- **`Arrays.fill`:** can shorten the lifetime of **specific `byte[]` copies directly managed by your code**, but **does not guarantee wiping all copies** inside `SecretKey`, `HKDFParameterSpec`, the JVM, JIT, or providers. For high-assurance key protection, use an appropriate hardware-backed keystore/provider.
 
-**Giới hạn thực tế:** mỗi lần chạy ở ví dụ đều tạo IKM và salt **mới**, nên không thể lấy khóa từ một lần chạy khác để giải mã ciphertext của lần trước. Trong giao thức sản phẩm phải có cơ chế trao đổi/lưu salt và đảm bảo cả hai phía có **cùng IKM**, cùng protocol labels và tham số, đồng thời **xác thực bên đối tác**. Đừng tự biến ví dụ này thành một protocol mã hóa lưu trữ hoàn chỉnh.
+**Practical limitation:** each run of the example generates a **new** IKM and salt, so you cannot use a key from one run to decrypt ciphertext from a previous run. In a production protocol, you must have a mechanism to exchange/store the salt and ensure both sides share the **same IKM**, protocol labels, and parameters, while also **authenticating the peer**. Do not turn this example into a full storage encryption protocol on its own.
 
-### Vì sao dùng hai đối tượng KDF?
+### Why Use Two `KDF` Instances?
 
-Ví dụ gọi `KDF.getInstance("HKDF-SHA256")` riêng cho việc tạo `SecretKey` và việc dẫn xuất raw data. Theo Javadoc, **`KDF` mặc định không được bảo đảm thread-safe**. Trong thực tế có thể tái sử dụng tuần tự nếu provider cho phép, nhưng dùng các đối tượng riêng giúp ranh giới thao tác rõ hơn và tránh việc vô tình chia sẻ cùng một KDF cho nhiều worker đồng thời.
+The example calls `KDF.getInstance("HKDF-SHA256")` separately for `SecretKey` creation and raw data derivation. Per the Javadoc, **`KDF` is not guaranteed to be thread-safe by default**. In practice it can be reused sequentially if the provider permits, but using separate instances makes operation boundaries clearer and avoids accidentally sharing a single `KDF` across concurrent workers.
 
-## 6. Ba cách cấu hình `HKDFParameterSpec`
+## 6. Three Ways to Configure `HKDFParameterSpec`
 
-Interface `HKDFParameterSpec` chuẩn hóa ba dạng thao tác trong RFC 5869:
+The `HKDFParameterSpec` interface standardizes the three operation forms in RFC 5869:
 
-| Dạng | Tạo tham số | Kết quả/chức năng |
+| Form | Parameter Construction | Result / Function |
 |---|---|---|
-| **Extract-only** | `HKDFParameterSpec.ofExtract().addIKM(ikm).addSalt(salt).extractOnly()` | Tạo **PRK** từ IKM và salt. |
-| **Expand-only** | `HKDFParameterSpec.expandOnly(prk, info, length)` | Dẫn xuất OKM từ một **PRK đã có**. |
-| **Extract-then-Expand** | `HKDFParameterSpec.ofExtract().addIKM(ikm).addSalt(salt).thenExpand(info, length)` | Thực hiện hai bước nối tiếp trong **một lần gọi**. |
+| **Extract-only** | `HKDFParameterSpec.ofExtract().addIKM(ikm).addSalt(salt).extractOnly()` | Produces **PRK** from IKM and salt. |
+| **Expand-only** | `HKDFParameterSpec.expandOnly(prk, info, length)` | Derives OKM from an **existing PRK**. |
+| **Extract-then-Expand** | `HKDFParameterSpec.ofExtract().addIKM(ikm).addSalt(salt).thenExpand(info, length)` | Executes both steps sequentially in **one call**. |
 
-Đối với ứng dụng cần một khóa phiên từ IKM và salt, thường chọn **Extract-then-Expand** để giảm khả năng xử lý sai PRK và giữ code ngắn. Hai dạng tách rời có ích khi một giao thức thật sự cần **giữ PRK cho nhiều Expand** hoặc khi một phần IKM nằm trong thiết bị bảo mật.
+For applications needing a session key from IKM and salt, **Extract-then-Expand** is usually preferred to reduce mishandling of PRK and keep code concise. The two separated forms are useful when a protocol genuinely needs to **retain the PRK for multiple Expand calls** or when part of the IKM resides in a security hardware device.
 
-### Dẫn xuất Extract-only
+### Extract-only Derivation
 
 ```java
 KDF kdf = KDF.getInstance("HKDF-SHA256");
@@ -297,15 +297,15 @@ var extractSpec = HKDFParameterSpec.ofExtract()
         .addSalt(salt)
         .extractOnly();
 
-byte[] prk = kdf.deriveData(extractSpec); // 32 bytes với SHA-256
+byte[] prk = kdf.deriveData(extractSpec); // 32 bytes with SHA-256
 ```
 
-Đây là **đoạn trích**, cần khai báo `ikm`/`salt` (đầu vào đủ entropy) và import các class như trong ví dụ mục 5. `PRK` là **key material bí mật**, không phải dữ liệu public; không nên in vào log hoặc lưu dưới dạng plaintext.
+This is a **snippet**; `ikm`/`salt` (inputs with sufficient entropy) and imports as in Section 5 must be declared. `PRK` is **secret key material**, not public data; do not log it or store it in plaintext.
 
-### Dẫn xuất Expand-only
+### Expand-only Derivation
 
 ```java
-// Nếu prk là byte[] nhận được bằng một bước Extract hợp lệ trước đó:
+// If prk is a byte[] obtained from a valid prior Extract step:
 SecretKey prkKey = new SecretKeySpec(prk, "HmacSHA256");
 var expandSpec = HKDFParameterSpec.expandOnly(
         prkKey, "demo:v1:another-purpose"
@@ -314,11 +314,11 @@ SecretKey derived = KDF.getInstance("HKDF-SHA256")
         .deriveKey("AES", expandSpec);
 ```
 
-`SecretKeySpec` có package `javax.crypto.spec`. Đoạn trên minh họa **quan hệ API**, không nên trích xuất PRK ra `byte[]` nếu provider/HSM có thể xử lý trực tiếp một `SecretKey` không xuất được. `expandOnly` yêu cầu PRK đủ dài (ít nhất `HashLen`), còn `thenExpand` kiểm tra giới hạn `L <= 255 × HashLen` và `L > 0`.
+`SecretKeySpec` is in package `javax.crypto.spec`. This snippet illustrates the **API relationship**; avoid extracting PRK into a `byte[]` if a provider/HSM can operate directly on a non-extractable `SecretKey`. `expandOnly` requires a PRK of sufficient length (at least `HashLen`), while `thenExpand` checks the bounds `L <= 255 × HashLen` and `L > 0`.
 
-### Hỗ trợ nhiều IKM hoặc salt pieces
+### Support for Multiple IKM or Salt Pieces
 
-`HKDFParameterSpec.Builder` có các overload:
+`HKDFParameterSpec.Builder` provides these overloads:
 
 ```java
 .addIKM(byte[] part)
@@ -327,19 +327,19 @@ SecretKey derived = KDF.getInstance("HKDF-SHA256")
 .addSalt(SecretKey part)
 ```
 
-Các lệnh có thể được gọi nhiều lần; mục đích là hỗ trợ **input keying material từ nhiều phần** (ví dụ kết hợp phần nằm trong hardware token với phần trong bộ nhớ), giúp tránh xuất bí mật ra `byte[]` không cần thiết. Builder giữ chúng theo thứ tự được thêm và implementation xử lý theo hợp đồng HKDF.
+These methods can be called multiple times; their purpose is to support **multi-part input keying material** (for example, combining a component inside a hardware token with an in-memory component), avoiding unnecessary export of secrets to `byte[]`. The builder preserves the order in which parts are added, and the implementation processes them per the HKDF contract.
 
-**Không ghép các bí mật từ nhiều nguồn bằng phương thức tự nghĩ ra rồi giả định là hybrid cryptography an toàn.** Nếu triển khai **hybrid KEM/TLS/HPKE**, phải tuân thủ **định dạng/labels và combiner được protocol quy định**, không chỉ gọi `addIKM` theo thứ tự tùy ý.
+**Do not concatenate secrets from multiple sources in an ad-hoc way and assume it is secure hybrid cryptography.** When implementing **hybrid KEM/TLS/HPKE**, follow the **formats/labels and combiner specified by the protocol**, rather than simply calling `addIKM` in an arbitrary order.
 
-## 7. Phân biệt `KDFParameters` và `AlgorithmParameterSpec`
+## 7. Distinguishing `KDFParameters` from `AlgorithmParameterSpec`
 
-Hai kiểu đều liên quan “parameters”, nhưng có vai trò **khác nhau**:
+Both types relate to "parameters," but they serve **different** roles:
 
 ```java
-// Cấp 1: tham số khởi tạo engine/provider, nếu thuật toán cần.
+// Level 1: engine/provider initialization parameters, if the algorithm requires them.
 KDF kdf = KDF.getInstance("HKDF-SHA256");
 
-// Cấp 2: dữ liệu IKM, salt, info, length cho lần dẫn xuất.
+// Level 2: IKM, salt, info, and length for a specific derivation call.
 AlgorithmParameterSpec spec = HKDFParameterSpec.ofExtract()
         .addIKM(ikm)
         .addSalt(salt)
@@ -348,37 +348,37 @@ AlgorithmParameterSpec spec = HKDFParameterSpec.ofExtract()
 SecretKey key = kdf.deriveKey("AES", spec);
 ```
 
-`KDF.getInstance(String, KDFParameters)` (và những overload có provider) dành cho **khởi tạo** những KDF thực sự cần nhóm tham số ban đầu. Ví dụ HKDF phổ biến thường không cần truyền `KDFParameters` riêng; **`HKDFParameterSpec` là `AlgorithmParameterSpec` cho bước derive**, không phải một instance của `KDFParameters` để ép vào `getInstance`.
+`KDF.getInstance(String, KDFParameters)` (and its provider overloads) are for **initializing** KDFs that actually require an initial parameter set. Common HKDF algorithms typically do not require passing separate `KDFParameters`; **`HKDFParameterSpec` is an `AlgorithmParameterSpec` for the derive step**, not an instance of `KDFParameters` to force into `getInstance`.
 
-| Khi nào | API |
+| When | API |
 |---|---|
-| Chọn thuật toán KDF | `KDF.getInstance("HKDF-SHA256")` |
-| Chọn provider có chủ đích | `KDF.getInstance(algorithm, provider)` |
-| Cấu hình tham số khởi tạo KDF, nếu cần | `KDF.getInstance(algorithm, KDFParameters)` |
-| Cấu hình IKM/salt/info và số byte output | `HKDFParameterSpec` / `AlgorithmParameterSpec` |
-| Lấy `SecretKey` cho `Cipher`/`Mac` | `kdf.deriveKey("AES", spec)` hoặc tên khóa phù hợp |
-| Lấy raw bytes khi giao thức thật sự cần | `kdf.deriveData(spec)` |
+| Selecting the KDF algorithm | `KDF.getInstance("HKDF-SHA256")` |
+| Explicitly choosing a provider | `KDF.getInstance(algorithm, provider)` |
+| Configuring KDF initialization parameters, if needed | `KDF.getInstance(algorithm, KDFParameters)` |
+| Configuring IKM/salt/info and output byte length | `HKDFParameterSpec` / `AlgorithmParameterSpec` |
+| Obtaining a `SecretKey` for `Cipher`/`Mac` | `kdf.deriveKey("AES", spec)` or appropriate key algorithm name |
+| Obtaining raw bytes when the protocol truly requires them | `kdf.deriveData(spec)` |
 
-Phân tầng rõ giúp tránh lỗi API khi chuyển từ mã preview Java 24 sang API final Java 25+: **đừng “đưa HKDFParameterSpec vào getInstance”** nếu overload yêu cầu `KDFParameters`.
+Separating these layers prevents API errors when migrating from Java 24 preview code to the Java 25+ final API: **do not "pass `HKDFParameterSpec` to `getInstance`"** where the overload expects `KDFParameters`.
 
-## 8. Kiểm thử liên thông bằng RFC 5869: không chỉ xem độ dài khóa
+## 8. Interoperability Testing with RFC 5869: Beyond Checking Key Length
 
-Một phép thử `deriveData` trả về 32/42 bytes **chưa đủ** để xác minh thuật toán dùng đúng salt, info, hash và thứ tự xử lý IKM. **RFC 5869 Appendix A.1** cung cấp bộ dữ liệu công khai với **PRK** và **OKM** dự kiến cho HKDF-SHA256.
+A test checking that `deriveData` returns 32 or 42 bytes **is not enough** to verify that the algorithm uses salt, info, hash, and IKM ordering correctly. **RFC 5869 Appendix A.1** provides public test data with expected **PRK** and **OKM** values for HKDF-SHA256.
 
-Test vector số 1:
+Test Vector 1:
 
-| Tham số | Giá trị test công khai |
+| Parameter | Public Test Value |
 |---|---|
-| `IKM` | 22 bytes, mỗi byte bằng `0x0b` |
+| `IKM` | 22 bytes, each byte equal to `0x0b` |
 | `salt` | `000102030405060708090a0b0c` |
 | `info` | `f0f1f2f3f4f5f6f7f8f9` |
 | `L` | 42 bytes |
 | `PRK` | `077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5` |
 | `OKM` | `3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865` |
 
-Chỉ những **hex strings trong test vector** mới được công khai trong ví dụ. Trong hệ thống thực, **không** in hex của PRK/OKM, key hoặc IKM ra stdout, application logs, metrics hay exception messages.
+Only **hex strings from public test vectors** should be exposed in examples. In real systems, **never** print hex values of PRK/OKM, keys, or IKM to stdout, application logs, metrics, or exception messages.
 
-Tạo tệp **`HkdfRfc5869Test.java`**:
+Create **`HkdfRfc5869Test.java`**:
 
 ```java
 import java.security.MessageDigest;
@@ -431,105 +431,105 @@ public final class HkdfRfc5869Test {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 25 HkdfRfc5869Test.java
 java HkdfRfc5869Test
 ```
 
-Kết quả khi implementation đúng chuẩn:
+Output when the implementation conforms to the standard:
 
 ```text
 RFC 5869 A.1 PRK: PASS
 RFC 5869 A.1 OKM: PASS
 ```
 
-**Vì sao kiểm tra cả hai giai đoạn?** Nếu PRK sai, cần xem **IKM/salt/Extract**. Nếu PRK đúng nhưng OKM sai, cần xem **info, length, Expand**. Đây là dạng **known-answer test (KAT)** có giá trị lâu dài khi thay JDK/provider/HSM.
+**Why test both stages?** If PRK is wrong, inspect **IKM/salt/Extract**. If PRK is right but OKM is wrong, inspect **info, length, Expand**. This serves as a durable **known-answer test (KAT)** when switching JDKs, providers, or HSMs.
 
-Trong bài kiểm thử tích hợp, nên thêm vector SHA-384/SHA-512 hoặc một trường hợp với IKM/salt/info dài hơn, kiểm tra **cùng dữ liệu đầu vào → cùng kết quả**, **đổi info → kết quả khác**, và exception khi tham số không hợp lệ. Không tự tạo test vector chuẩn từ chính implementation đang kiểm tra: như vậy có thể chỉ kiểm tra rằng lỗi được tái hiện nhất quán.
+In integration test suites, also include SHA-384/SHA-512 vectors or cases with longer IKM/salt/info, verify **same inputs → same output**, **changing info → different output**, and exceptions on invalid parameters. Never generate reference test vectors from the very implementation under test: doing so may only verify that bugs are reproduced consistently.
 
-## 9. JCA/JCE provider: chọn thuật toán chứ không buộc một implementation
+## 9. JCA/JCE Provider: Select the Algorithm Without Hard-Binding an Implementation
 
-Lệnh:
+The call:
 
 ```java
 KDF kdf = KDF.getInstance("HKDF-SHA256");
 ```
 
-yêu cầu một **engine KDF** cho tên thuật toán đã chuẩn hóa. JCA tìm các **security providers** đã đăng ký, ví dụ **SunJCE** trong Oracle/OpenJDK và **SunPKCS11** khi được cấu hình cùng thiết bị PKCS#11 phù hợp.
+requests a **KDF engine** for the standardized algorithm name. JCA searches registered **security providers**, such as **SunJCE** in Oracle/OpenJDK and **SunPKCS11** when configured with a compatible PKCS#11 device.
 
-### Provider selection có thể bị trì hoãn
+### Provider Selection Can Be Delayed
 
-Theo Javadoc Java 25/27, nếu không truyền provider tường minh, **lựa chọn provider thực tế có thể được trì hoãn** đến lần `deriveKey` hoặc `deriveData`. Mục đích là chọn implementation có khả năng thao tác trên **key material đang dùng**, chẳng hạn một `SecretKey` không thể xuất khỏi phần cứng.
+According to the Java 25/27 Javadoc, if no explicit provider is specified, **actual provider selection may be delayed** until `deriveKey` or `deriveData` is called. The purpose is to select an implementation capable of operating on the **key material in use**, such as a non-extractable `SecretKey` held in hardware.
 
 ```text
 KDF.getInstance("HKDF-SHA256")
           │
           ▼
-   Có provider hỗ trợ tên thuật toán?
+   Is there a provider supporting the algorithm name?
           │
           ▼
-   Chưa nhất thiết chốt provider cuối
+   Final provider not necessarily locked yet
           │
           ▼
 deriveKey("AES", spec) / deriveData(spec)
           │
           ▼
-   Chọn provider tương thích với
-   tham số và key material
+   Select provider compatible with
+   parameters and key material
           │
           ▼
-   Trả SecretKey hoặc byte[]
+   Return SecretKey or byte[]
 ```
 
-**Điểm dễ mắc lỗi:** gọi `kdf.getProviderName()` hoặc `kdf.getParameters()` **trước khi derive** có thể **chốt provider sớm**, làm mất khả năng chuyển sang provider khác hỗ trợ secret nằm trong thiết bị bảo mật. Khi cần logging, hãy lấy tên provider **sau** khi dẫn xuất và chỉ log **tên thuật toán/provider**, không log khóa hay tham số chứa secret.
+**Common pitfall:** calling `kdf.getProviderName()` or `kdf.getParameters()` **before deriving** can **lock in the provider early**, losing the ability to dispatch to another provider that supports hardware-resident secrets. When logging is needed, read the provider name **after** derivation and log only the **algorithm/provider name**, never keys or parameter specs containing secrets.
 
 ```java
 SecretKey key = kdf.deriveKey("AES", spec);
 System.out.println("KDF provider = " + kdf.getProviderName());
 ```
 
-Đây là **trích đoạn**, cần `spec` là `AlgorithmParameterSpec` hợp lệ. Tên provider thực tế phụ thuộc JDK, thứ tự ưu tiên, policy và phần cứng; **không** đưa một tên provider duy nhất vào phép assert tương thích đa nền tảng.
+This is a **snippet** and requires `spec` to be a valid `AlgorithmParameterSpec`. Actual provider names depend on the JDK, preference order, policy, and hardware; **do not** assert a single hardcoded provider name in cross-platform compatibility checks.
 
-### Khi nào buộc provider?
+### When Should You Pin a Provider?
 
 ```java
 KDF kdf = KDF.getInstance("HKDF-SHA256", "SunJCE");
 ```
 
-Cú pháp này tồn tại nhưng **không phải mặc định khuyến nghị cho thư viện dùng chung**: nó gắn ứng dụng vào một provider cụ thể, có thể không hiện diện ở runtime khác hoặc không hỗ trợ non-extractable key trên HSM.
+This overload exists, but it is **not recommended as the default for shared libraries**: it binds the application to one specific provider, which may be absent on another runtime or lack support for non-extractable keys on an HSM.
 
-Chỉ chọn provider tường minh khi:
+Pin an explicit provider only when:
 
-- Chính sách bảo mật/tuân thủ buộc sử dụng một module/provider đã kiểm toán.
-- Ứng dụng có hợp đồng tích hợp phần cứng rõ ràng, kiểm thử lỗi `NoSuchProviderException` và `NoSuchAlgorithmException`.
-- Bạn thực sự cần hành vi cụ thể của provider và có phương án triển khai khi provider vắng mặt.
+- Security/compliance policy mandates an audited module/provider.
+- The application has an explicit hardware integration contract and handles `NoSuchProviderException` and `NoSuchAlgorithmException`.
+- You genuinely require provider-specific behavior and have a deployment plan if the provider is unavailable.
 
-**JDK 25 cũng bổ sung hỗ trợ HKDF-SHA256/SHA384/SHA512 cho SunPKCS11** theo ghi chú bảo mật Java 25, nhưng khả năng dùng với **thiết bị PKCS#11 thực tế phụ thuộc token/driver/cấu hình**. Đừng suy “SunPKCS11 có HKDF” thành “mọi khóa trong HSM đều có thể derive hoặc export”.
+**JDK 25 also added HKDF-SHA256/SHA384/SHA512 support to SunPKCS11** per the Java 25 security notes, though usability with a **physical PKCS#11 device depends on the token/driver/configuration**. Do not infer from "SunPKCS11 has HKDF" that "every key in any HSM can be derived or exported."
 
-### Thread-safety và lifecycle
+### Thread Safety and Lifecycle
 
-Theo tài liệu `KDF`, **không được mặc định xem instance là thread-safe**. Nếu nhiều request cần dẫn xuất song song, nên tạo instance riêng cho từng tác vụ hoặc có cơ chế đồng bộ phù hợp với nhà cung cấp; tạo một `static final KDF` rồi gọi từ nhiều thread mà không có hợp đồng concurrency rõ ràng là rủi ro.
+Per the `KDF` documentation, **instances must not be assumed thread-safe by default**. If multiple requests derive keys concurrently, create a separate instance per task or synchronize according to the provider's contract; creating a `static final KDF` and invoking it from multiple threads without an explicit concurrency guarantee is risky.
 
-Đồng thời, **`HKDFParameterSpec.Builder` không thread-safe**. Không chia sẻ một Builder đang được thêm IKM/salt giữa các request; tạo spec bất biến cho từng thao tác.
+Likewise, **`HKDFParameterSpec.Builder` is not thread-safe**. Never share a Builder while adding IKM/salt across requests; construct an immutable spec per operation.
 
-## 10. Xử lý lỗi và validate tham số
+## 10. Error Handling and Parameter Validation
 
-| Tình huống | Lỗi/biểu hiện thường gặp | Hành động đúng |
+| Situation | Typical Error / Symptom | Correct Action |
 |---|---|---|
-| `KDF.getInstance("HKDF-SHA999")` không có provider | `NoSuchAlgorithmException`. | Dùng tên thuật toán chuẩn, kiểm tra provider/thuật toán trên JDK đích. |
-| `deriveKey("AES", spec)` với spec không hợp lệ | `InvalidAlgorithmParameterException`. | Validate IKM/salt/info/length; không tự fallback sang thuật toán yếu hơn. |
-| `thenExpand(info, 0)` | `IllegalArgumentException` khi tạo spec (độ dài không dương). | Giới hạn length từ validation của protocol trước khi gọi builder. |
-| HKDF-SHA256 yêu cầu `L > 8160` byte | Không hợp lệ theo giới hạn RFC 5869; provider từ chối khi derive. | Chia lại cấu trúc dẫn xuất theo thiết kế mật mã đã đánh giá, không bỏ qua giới hạn. |
-| Provider chỉ có non-extractable output và gọi `deriveData` | Có thể ném `UnsupportedOperationException`. | Dùng `deriveKey` và thao tác tiếp qua `SecretKey`/provider hỗ trợ. |
-| `KDF.getInstance(..., "NoSuchProvider")` | `NoSuchProviderException` (với overload tên provider). | Kiểm tra provider registration/config; fail closed nếu provider bắt buộc. |
-| `IKM` là password yếu | Có thể dẫn xuất thành công **nhưng không an toàn** trước offline guessing. | Chọn thuật toán password hashing/password KDF có memory/cost và salt phù hợp. |
-| `info`/salt thay đổi ngoài ý muốn giữa bên gửi/nhận | Hai bên tạo **key khác nhau**, giải mã hoặc xác thực thất bại. | Định nghĩa binary encoding, versioning và protocol transcript rõ ràng. |
+| `KDF.getInstance("HKDF-SHA999")` has no provider | `NoSuchAlgorithmException`. | Use standard algorithm names; verify providers/algorithms on the target JDK. |
+| `deriveKey("AES", spec)` with invalid spec | `InvalidAlgorithmParameterException`. | Validate IKM/salt/info/length; never silently fall back to a weaker algorithm. |
+| `thenExpand(info, 0)` | `IllegalArgumentException` at spec creation (non-positive length). | Enforce length validation at the protocol boundary before calling the builder. |
+| HKDF-SHA256 requests `L > 8160` bytes | Invalid per RFC 5869 limits; provider rejects at derive time. | Redesign derivation per reviewed cryptography design; do not bypass limits. |
+| Provider only supports non-extractable output and `deriveData` is called | May throw `UnsupportedOperationException`. | Use `deriveKey` and continue operating via `SecretKey`/supporting provider. |
+| `KDF.getInstance(..., "NoSuchProvider")` | `NoSuchProviderException` (with provider-name overload). | Check provider registration/config; fail closed if the provider is mandatory. |
+| `IKM` is a weak password | Derivation may succeed **but is insecure** against offline guessing. | Choose a password hashing/password KDF with appropriate memory/cost and salt. |
+| `info`/salt drifts unintentionally between sender and receiver | Both sides derive **different keys**; decryption or verification fails. | Define explicit binary encoding, versioning, and protocol transcript. |
 
-**Không tự xử lý ngoại lệ bằng cách hạ cấp thuật toán.** Ví dụ khi `HKDF-SHA256` không khả dụng, không chuyển sang `MD5`, SHA-1 hoặc một hàm hash tùy ý chỉ để hệ thống tiếp tục chạy. Nếu provider lỗi, ghi thông tin chẩn đoán không nhạy cảm rồi dừng tác vụ bảo mật theo chính sách.
+**Never handle exceptions by downgrading algorithms.** For example, if `HKDF-SHA256` is unavailable, never fall back to `MD5`, SHA-1, or an ad-hoc hash just to keep the system running. If a provider fails, record non-sensitive diagnostic info and abort the security operation per policy.
 
-### Validate đầu vào ngay từ ranh giới giao thức
+### Validate Inputs at the Protocol Boundary
 
 ```java
 static void validate(byte[] ikm, byte[] salt, byte[] info, int length) {
@@ -548,27 +548,27 @@ static void validate(byte[] ikm, byte[] salt, byte[] info, int length) {
 }
 ```
 
-Đây là **policy mẫu cho một protocol tự chọn**, không phải giới hạn mà API `HKDFParameterSpec` bắt buộc. RFC 5869 chấp nhận nhiều độ dài và salt có thể rỗng theo trường hợp; quy tắc “IKM ít nhất 32 byte”, “salt ít nhất 16 byte” **không chứng minh input có entropy cao**. Một bí mật gồm 32 ký tự `'a'` vẫn yếu. Việc validate nguồn gốc và entropy phải là một phần của **thiết kế bảo mật**, không chỉ kiểm tra length.
+This is a **sample policy for a custom protocol**, not a limit enforced by the `HKDFParameterSpec` API. RFC 5869 accepts various lengths and an empty salt in certain cases; rules like "IKM at least 32 bytes" and "salt at least 16 bytes" **do not prove high input entropy**. A secret consisting of 32 `'a'` characters is still weak. Validating origin and entropy must be part of **security design**, not merely length checks.
 
-## 11. Ba nhóm KDF không được đánh đồng
+## 11. Three KDF Categories That Must Not Be Equated
 
-Từ “key derivation” được dùng trong nhiều protocol, nhưng **mục tiêu và giả định bảo mật rất khác nhau**:
+The phrase "key derivation" appears in many protocols, but **security goals and assumptions differ dramatically**:
 
-| Nhóm | Ví dụ còn phù hợp | Khi nào dùng | Không được suy diễn |
+| Category | Appropriate Examples | When to Use | What Not to Assume |
 |---|---|---|---|
-| **HKDF từ IKM đủ entropy** | `HKDF-SHA256`, `HKDF-SHA384`, `HKDF-SHA512` qua `KDF` | Chia/định dạng key material từ shared secret, KEM/ECDH, master key. | Không chống được brute-force mật khẩu yếu chỉ nhờ hash/HMAC nhanh. |
-| **Password-based KDF / password hashing** | Argon2id (thư viện được duyệt), PBKDF2-HMAC-SHA256 (JCA `SecretKeyFactory` khi yêu cầu tương thích) | Lưu password verifier hoặc dẫn xuất từ password có entropy thấp, cần salt và cost/memory parameters. | Không dùng HKDF làm thay thế trực tiếp; `KDF.getInstance("Argon2id")` không mặc nhiên tồn tại trong JDK mặc định. |
-| **Trao đổi/encapsulation khóa** | `KeyAgreement` (ví dụ ECDH), `KEM` với ML-KEM khi protocol yêu cầu | Thiết lập một bí mật chung giữa các bên, theo cơ chế xác thực thích hợp. | `KDF` **không tự trao đổi** bí mật qua network, không tạo/chứng thực public key, không phải chữ ký số. |
+| **HKDF from high-entropy IKM** | `HKDF-SHA256`, `HKDF-SHA384`, `HKDF-SHA512` via `KDF` | Splitting/formatting key material from a shared secret, KEM/ECDH, or master key. | Cannot resist brute-forcing weak passwords solely via fast hash/HMAC. |
+| **Password-based KDF / password hashing** | Argon2id (approved library), PBKDF2-HMAC-SHA256 (JCA `SecretKeyFactory` when compatibility is required) | Storing password verifiers or deriving from low-entropy passwords requiring salt and cost/memory parameters. | Do not substitute HKDF directly; `KDF.getInstance("Argon2id")` does not exist by default in the standard JDK. |
+| **Key exchange / encapsulation** | `KeyAgreement` (e.g., ECDH), `KEM` with ML-KEM when required by protocol | Establishing a shared secret between parties under an appropriate authentication mechanism. | `KDF` **does not exchange** secrets over a network, generate/verify public keys, or act as a digital signature. |
 
-### KDF API có nghĩa là hỗ trợ mọi KDF?
+### Does the KDF API Mean Every KDF Is Built In?
 
-**Không.** `javax.crypto.KDF` là một **engine extensible**. Một thuật toán cụ thể chỉ dùng được khi **provider được cài và hỗ trợ nó**, cùng tham số đầu vào cần thiết. Trong **JDK 25 SunJCE** có `HKDF-SHA256`, `HKDF-SHA384`, `HKDF-SHA512`; đây **không** phải cam kết rằng một JDK khác sẽ tự có mọi thuật toán password hashing hoặc KDF mới.
+**No.** `javax.crypto.KDF` is an **extensible engine**. A specific algorithm can only be used if an **installed provider supports it** along with the required input parameters. **JDK 25 SunJCE** provides `HKDF-SHA256`, `HKDF-SHA384`, and `HKDF-SHA512`; that is **not** a guarantee that every JDK will automatically include every password-hashing or future KDF algorithm.
 
-Ví dụ **PBKDF2WithHmacSHA256** có thể dùng qua `SecretKeyFactory` trong JDK, còn thuật toán như **Argon2id** cần implementation độc lập đã được duyệt khi không có provider hỗ trợ. Nếu người dùng hỏi cách lưu mật khẩu, phải chọn một **password hashing scheme** và tham số cost theo hướng dẫn bảo mật hiện hành, không dùng mã `HkdfAesDemo` của bài.
+For instance, **PBKDF2WithHmacSHA256** is available through `SecretKeyFactory` in the JDK, whereas **Argon2id** requires an approved independent implementation when no supporting provider is present. If asked how to store passwords, choose a **password hashing scheme** and cost parameters per current security guidance rather than the `HkdfAesDemo` code in this lesson.
 
-### Quan hệ với mật mã hậu lượng tử
+### Relationship to Post-Quantum Cryptography
 
-Java 24 đưa vào các thuật toán hậu lượng tử quan trọng gồm **ML-KEM** và **ML-DSA** (độc lập với JEP 478). Mô hình một protocol hiện đại có thể là:
+Java 24 introduced major post-quantum algorithms including **ML-KEM** and **ML-DSA** (independent of JEP 478). A modern protocol pipeline can look like:
 
 ```text
 ML-KEM / hybrid key establishment
@@ -583,121 +583,121 @@ KDF / HKDF
 Symmetric traffic keys
         │
         ▼
-Authenticated encryption (như AES-GCM)
+Authenticated encryption (such as AES-GCM)
 ```
 
-Sơ đồ là **vai trò của các primitive**, không phải protocol có thể triển khai an toàn chỉ từ một đoạn code. Khi sử dụng TLS 1.3, HPKE hoặc hybrid KEM, hãy dùng **giao thức/thư viện đã được đánh giá**, vì nhãn, salt, thứ tự ghép shared secrets và transcript binding phải theo chuẩn; không tự thay thế chúng bằng chuỗi `"aes"`/`"mac"` nếu protocol đã quy định định dạng riêng.
+This diagram shows the **roles of primitives**, not a protocol that can be safely built from a single code snippet. When using TLS 1.3, HPKE, or hybrid KEMs, use **vetted protocols/libraries**, because labels, salts, shared-secret concatenation order, and transcript binding must conform to standards; do not replace them with strings like `"aes"`/`"mac"` when a protocol specifies its own format.
 
-## 12. Domain separation, key lifecycle và quản lý dữ liệu
+## 12. Domain Separation, Key Lifecycle, and Data Management
 
-### Vì sao `info` cần được thiết kế như một phần của protocol?
+### Why Should `info` Be Designed as Part of the Protocol?
 
-HKDF **deterministic** với cùng thuật toán, IKM, salt, info và length. Nếu vô tình dùng **cùng một tổ hợp tham số** để tạo hai khóa, chúng có thể giống hệt nhau dù ứng dụng định dùng ở hai chức năng riêng.
+HKDF is **deterministic** for the same algorithm, IKM, salt, info, and length. If the **same parameter combination** is accidentally used to produce two keys, they will be identical even if the application intends to use them for two separate functions.
 
-Giả sử một hệ thống có hai luồng truyền:
+Suppose a system has two communication directions:
 
 ```text
-Giao thức:     example-protocol/v2
-IKM:           shared_secret_đã_xác_thực
+Protocol:      example-protocol/v2
+IKM:           authenticated_shared_secret
 salt:          session_salt
 info 1:        example-protocol/v2|client-to-server|aes-gcm
 info 2:        example-protocol/v2|server-to-client|aes-gcm
-L:             32 bytes cho mỗi khóa AES-256
+L:             32 bytes for each AES-256 key
 ```
 
-Hai nhãn khác nhau là bước **domain separation**. Ứng dụng thực nên dùng encoding có **độ dài/kiểu trường rõ ràng** (length-prefix hoặc format chuẩn), tránh nối các chuỗi mơ hồ như `"ab"+"c"` và `"a"+"bc"` cùng thành một byte sequence. Nếu protocol đã có nhãn/format riêng, phải giữ đúng định nghĩa của protocol đó.
+The two distinct labels perform **domain separation**. Real applications should use an encoding with **unambiguous field lengths/types** (length-prefixing or a canonical format), avoiding ambiguous concatenations such as `"ab"+"c"` and `"a"+"bc"` yielding the same byte sequence. If a protocol already defines its own labels/format, preserve that protocol's exact definition.
 
-### Các quy tắc vòng đời
+### Lifecycle Rules
 
-1. **Không lưu IKM hoặc derived key trong log:** không in `Arrays.toString(key.getEncoded())`, hex, Base64, debug object với secret fields.
-2. **Tối thiểu hóa quyền truy cập:** chỉ thành phần thực sự cần khóa mới được giữ `SecretKey`; ưu tiên sử dụng key handles không trích xuất được khi môi trường hỗ trợ.
-3. **Không tự lưu lại cùng một AES-GCM key/nonce pair:** một lần dẫn xuất có thể dùng khóa cho nhiều thông điệp nếu protocol và nonce strategy cho phép, nhưng **nonce phải duy nhất theo khóa**.
-4. **Định nghĩa việc tái tạo khóa:** nếu cần giải mã dữ liệu đã lưu, phải bảo vệ master secret/IKM và lưu đủ metadata không bí mật (salt, KDF algorithm, info version, nonce, v.v.) theo policy.
-5. **Xem xét key rotation:** thiết kế format nhận biết `key version`/`algorithm` và đường di trú, không tự thay info hay salt của dữ liệu cũ rồi kỳ vọng khóa không đổi.
-6. **Xóa bản sao khi có thể:** `Arrays.fill` chỉ là một biện pháp best-effort; trong Java heap không có bảo đảm mọi bản sao secret được xóa ngay. Mức độ bảo vệ cao cần cơ chế provider/HSM và đánh giá threat model.
-7. **Đừng dùng key bytes làm ID:** ID và key material là khái niệm khác nhau. Dùng identifier công khai độc lập để tra cứu khóa; không dùng phần đầu khóa làm correlation token nếu không có phân tích bảo mật.
+1. **Never store IKM or derived keys in logs:** do not print `Arrays.toString(key.getEncoded())`, hex, Base64, or debug objects with secret fields.
+2. **Minimize access scope:** only components that genuinely need a key should hold the `SecretKey`; prefer non-extractable key handles when supported by the environment.
+3. **Never reuse an AES-GCM key/nonce pair:** a derived key may encrypt multiple messages if the protocol and nonce strategy allow it, but the **nonce must remain unique per key**.
+4. **Define key reconstruction:** if persisted data must be decrypted later, protect the master secret/IKM and store sufficient non-secret metadata (salt, KDF algorithm, info version, nonce, etc.) per policy.
+5. **Plan for key rotation:** design formats that recognize `key version`/`algorithm` and migration paths, rather than changing `info` or `salt` on existing data and expecting the key to stay the same.
+6. **Zero copies where possible:** `Arrays.fill` is only best-effort; on the Java heap there is no guarantee every copy of a secret is wiped immediately. High-assurance protection requires provider/HSM mechanisms and a threat model review.
+7. **Do not use key bytes as IDs:** identifiers and key material are distinct concepts. Use an independent public identifier to look up keys; never use a prefix of a key as a correlation token without security analysis.
 
-### Không đặt secret trong `info` để “tăng độ an toàn”
+### Do Not Put Secrets in `info` to "Increase Security"
 
-`info` là **ngữ cảnh** cho phép tái tạo key theo protocol, thường công khai hoặc xuất hiện trong transcript. Không cần biến `info` thành bí mật; bảo mật chủ yếu đến từ IKM và quá trình trao đổi/giữ IKM đúng cách. Nếu ứng dụng vô tình log `info`, việc đưa secret vào đó sẽ tạo nguy cơ lộ thêm mà **không** giải quyết vấn đề nguồn entropy yếu.
+`info` is **context** allowing protocol-compliant key reconstruction, and is typically public or part of the transcript. There is no reason to make `info` secret; security primarily comes from the IKM and proper exchange/storage of the IKM. If an application accidentally logs `info`, embedding secrets inside it creates extra exposure risk without solving a weak-entropy source.
 
-## 13. Kiểm thử khi nâng cấp và chuyển provider
+## 13. Testing During Upgrades and Provider Transitions
 
-Để đưa KDF vào CI/CD, nên tách **unit tests**, **known-answer tests**, **integration tests** và **security review**.
+To integrate KDF into CI/CD, separate **unit tests**, **known-answer tests**, **integration tests**, and **security reviews**.
 
-| Bài kiểm thử | Kết quả kỳ vọng | Khi nào ưu tiên |
+| Test Case | Expected Result | When to Prioritize |
 |---|---|---|
-| RFC 5869 A.1 `PRK` và `OKM` | Đúng tuyệt đối các vector công khai. | Mọi lần đổi JDK/provider hoặc cấu hình crypto. |
-| Cùng IKM/salt/info/length | Dẫn xuất cùng key material, không phụ thuộc thời điểm chạy. | Xác thực tính deterministic và khả năng tái tạo khóa. |
-| Đổi chỉ `info` | Giá trị output mới phải thay đổi trong test case (khả năng trùng ngẫu nhiên cực nhỏ). | Kiểm tra domain separation có thực sự được truyền vào spec. |
-| Đổi chỉ `salt` | Output khác với test input cố định. | Kiểm tra salt đã được đưa vào Extract đúng cách. |
-| Độ dài 16/32/42 byte | Output đúng `L`, không cắt nhầm bit/byte. | Kiểm thử AES-128/256 và RFC test vectors. |
-| Độ dài `L=0` hoặc `L>8160` với SHA-256 | Tham số bị từ chối theo builder/provider; không silent truncation. | Validation boundaries. |
-| Không có provider cho tên thuật toán | Fail closed; error rõ nhưng không tiết lộ bí mật. | Custom JDK, runtime image tối giản, HSM deployments. |
-| `deriveKey` với hardware-backed secret | Thành công nếu provider hỗ trợ; không buộc export secret. | HSM/PKCS#11 production. |
-| `deriveData` với non-extractable material | Có thể bị từ chối; ứng dụng xử lý đúng. | Chuyển từ software provider sang HSM. |
-| Nhiều tác vụ đồng thời | Không chia sẻ mutable `KDF`/Builder thiếu đồng bộ. | Server dùng virtual threads, request fan-out. |
-| Tái tạo khóa sau deploy/restart | Đúng với secret/salt/info version đã lưu bảo vệ hợp lệ. | Mã hóa dữ liệu dài hạn. |
+| RFC 5869 A.1 `PRK` and `OKM` | Exact byte-for-byte match with public vectors. | Every JDK/provider upgrade or crypto config change. |
+| Identical IKM/salt/info/length | Derives identical key material regardless of run time. | Verifying determinism and key reconstruction. |
+| Changing only `info` | Output changes in the test case (negligible chance of random collision). | Confirming domain separation is actually wired into the spec. |
+| Changing only `salt` | Output differs from fixed test input. | Verifying salt is properly fed into Extract. |
+| Lengths 16/32/42 bytes | Output equals `L`, with no bit/byte truncation errors. | Testing AES-128/256 and RFC test vectors. |
+| Length `L=0` or `L>8160` with SHA-256 | Rejected by builder/provider; no silent truncation. | Boundary validation. |
+| No provider for algorithm name | Fail closed; clear error without leaking secrets. | Custom JDKs, minimal runtime images, HSM deployments. |
+| `deriveKey` with hardware-backed secret | Succeeds if provider supports it; does not force secret export. | HSM/PKCS#11 production. |
+| `deriveData` with non-extractable material | May be rejected; application handles cleanly. | Migrating from software provider to HSM. |
+| Concurrent tasks | No unsynchronized sharing of mutable `KDF`/Builder. | Servers using virtual threads, request fan-out. |
+| Re-derivation after deploy/restart | Matches using properly protected secret and stored salt/info version. | Long-term data encryption. |
 
-**Không lấy “provider name giống nhau” làm điều kiện đủ** để khẳng định tương thích: cùng tên provider có thể thay behavior/tính năng qua patch release, và key type được giữ trong phần cứng có ràng buộc khác phần mềm. Dùng test vectors và end-to-end protocol tests.
+**Do not treat "same provider name" as sufficient proof** of compatibility: the same provider name can change behavior/capabilities across patch releases, and hardware-held key types enforce different constraints than software keys. Rely on test vectors and end-to-end protocol tests.
 
-### Runtime image tối giản
+### Minimal Runtime Images
 
-Nếu ứng dụng dùng `jlink` tạo runtime image, các provider crypto có thể có nguồn ở các module khác nhau. `SunJCE` nằm trong `java.base`, nhưng tích hợp **SunPKCS11** cần module `jdk.crypto.cryptoki` và cấu hình phần cứng phù hợp. Nếu image cắt bỏ module provider hoặc không có cấu hình token, `KDF.getInstance(...)` hoặc lệnh derive có thể không hoạt động như bản JDK đầy đủ.
+If an application uses `jlink` to build a custom runtime image, cryptographic providers may reside in different modules. `SunJCE` lives in `java.base`, whereas **SunPKCS11** integration requires the `jdk.crypto.cryptoki` module and appropriate hardware configuration. If the image omits a provider module or lacks token configuration, `KDF.getInstance(...)` or derive calls may behave differently from the full JDK.
 
-**Quy trình kiểm tra:** tạo image → chạy **`HkdfRfc5869Test` bên trong runtime image** → kiểm tra provider cần thiết → chạy integration với hardware/device nếu có. Không chỉ kiểm tra `java --list-modules` mà bỏ qua thực thi dẫn xuất thực tế.
+**Verification workflow:** build the image → run **`HkdfRfc5869Test` inside the runtime image** → verify required providers → run integration tests against hardware/devices if used. Never check only `java --list-modules` while skipping actual derivation execution.
 
-### Khác biệt trong điều kiện FIPS hoặc hardware-backed secrets
+### Differences Under FIPS or Hardware-Backed Secrets
 
-Trong hệ thống có yêu cầu FIPS/PKCS#11, thuật toán “có mặt trong JDK” **không tự đồng nghĩa** được phê chuẩn trong **chính chế độ/cấu hình** của hệ thống bạn. Tính tuân thủ phụ thuộc provider, phiên bản, module/thiết bị và quy trình đánh giá; phải kiểm tra với đội bảo mật và tài liệu của provider được chọn. Không tự fallback từ hardware key sang software key nếu chính sách yêu cầu non-extractable secrets.
+In environments with FIPS/PKCS#11 requirements, an algorithm "being present in the JDK" **does not automatically mean** it is approved under **your system's specific mode/configuration**. Compliance depends on the provider, version, module/device, and validation process; confirm with your security team and the chosen provider's documentation. Never silently fall back from a hardware key to a software key if policy mandates non-extractable secrets.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Suy nghĩ/đoạn code | Vấn đề | Cách xử lý |
+| Misconception / Snippet | Problem | Correct Approach |
 |---|---|---|
-| “`KDF` vẫn preview trong JDK 27 vì bài nói JEP 478 preview.” | Nhầm trạng thái Java 24 với hiện tại; **JEP 510 đã final ở Java 25**. | Dùng API JDK 25+, không cần `--enable-preview`. |
-| “`KDF.getInstance("AES")` để sinh AES key.” | `AES` là thuật toán khóa đích, **không phải tên KDF**. | Dùng `getInstance("HKDF-SHA256")` rồi `deriveKey("AES", spec)`. |
-| “`HKDFParameterSpec` truyền vào `getInstance(String,KDFParameters)`.” | `HKDFParameterSpec` mô tả tham số **derive**, không phải `KDFParameters` khởi tạo engine. | Truyền vào `deriveKey`/`deriveData`. |
-| “HKDF làm mật khẩu yếu trở thành khóa mạnh.” | HKDF nhanh và không tăng entropy; tấn công offline vẫn có thể đoán password. | Dùng password hashing / password KDF được thiết kế riêng. |
-| “Salt và nonce của AES-GCM là một thứ.” | Salt là đầu vào Extract; nonce/IV thuộc AEAD encryption. | Quản lý nonce riêng và tránh tái sử dụng với cùng key. |
-| “Đổi tên thuật toán output `"AES"` thành `"HmacSHA256"` là đủ để có domain separation.” | Key algorithm label **không thay thế `info`**; cùng IKM/salt/info có thể cho cùng bytes. | Đặt nhãn `info` khác nhau theo usage và protocol. |
-| “`deriveData` luôn xuất được secret bytes.” | Provider/HSM có thể không cho xuất key material. | Dùng `deriveKey` và thao tác trong provider. |
-| “Đọc provider trước derive chỉ để logging, không ảnh hưởng gì.” | Có thể chốt provider **sớm**, sai với key material non-extractable. | Khi cần, gọi `getProviderName` **sau derive**. |
-| “Dùng một `static KDF` cho mọi thread chắc chắn an toàn.” | Javadoc **không bảo đảm thread-safe** nếu implementation không nói rõ. | Tách instance theo task hoặc đồng bộ theo hợp đồng provider. |
-| “In derived bytes giúp debug dễ hơn.” | Có nguy cơ **lộ khóa** vào log/telemetry/traces. | Dùng RFC public test vectors, log thuật toán/độ dài/trạng thái, không log secret. |
-| “KDF API có sẵn nghĩa là hệ thống có ML-KEM/Argon2/TLS hybrid tự động.” | KDF là một engine riêng; thuật toán/primitive khác cần provider, protocol và API tương ứng. | Kiểm tra từng khả năng và dùng protocol/library phù hợp. |
+| "`KDF` is still preview in JDK 27 because the lesson mentions JEP 478 preview." | Confuses Java 24's status with today; **JEP 510 finalized it in Java 25**. | Use the JDK 25+ API without `--enable-preview`. |
+| "`KDF.getInstance(\"AES\")` generates an AES key." | `AES` is the target key algorithm, **not the KDF name**. | Call `getInstance("HKDF-SHA256")` then `deriveKey("AES", spec)`. |
+| "Pass `HKDFParameterSpec` to `getInstance(String, KDFParameters)`." | `HKDFParameterSpec` specifies **derive** parameters, not engine-initialization `KDFParameters`. | Pass it to `deriveKey`/`deriveData`. |
+| "HKDF turns a weak password into a strong key." | HKDF is fast and adds no entropy; offline attackers can still guess passwords. | Use dedicated password hashing / password KDFs. |
+| "Salt and AES-GCM nonce are the same thing." | Salt is an Extract input; nonce/IV belongs to AEAD encryption. | Manage nonces separately and never reuse them under the same key. |
+| "Changing the output algorithm name `"AES"` to `"HmacSHA256"` gives domain separation." | The key algorithm label **does not replace `info`**; identical IKM/salt/info can yield identical bytes. | Set distinct `info` labels per usage and protocol. |
+| "`deriveData` can always export secret bytes." | Providers/HSMs may forbid exporting key material. | Use `deriveKey` and operate within the provider. |
+| "Reading the provider before derive just for logging is harmless." | May **lock in the provider early**, failing for non-extractable key material. | When needed, call `getProviderName` **after derive**. |
+| "Sharing one `static KDF` across all threads is definitely safe." | Javadoc **does not guarantee thread safety** unless the implementation states so. | Separate instances per task or synchronize per provider contract. |
+| "Printing derived bytes makes debugging easier." | Risks **key leakage** into logs/telemetry/traces. | Use public RFC test vectors; log algorithm/length/status, never secrets. |
+| "Having the KDF API means the system automatically has ML-KEM/Argon2/TLS hybrid." | KDF is a standalone engine; other primitives need their own providers, protocols, and APIs. | Verify each capability individually and use appropriate protocols/libraries. |
 
-## 15. Câu hỏi và bài tập
+## 15. Questions and Exercises
 
-1. JEP 478 thuộc JDK nào và **đã trở thành final** qua JEP nào? Biên dịch `KDF` trên Java 25 có cần `--enable-preview` không?
-2. Hãy phân biệt `KDF.getInstance("HKDF-SHA256")` và `kdf.deriveKey("AES", spec)`. Hai chuỗi tên thuật toán có vai trò gì?
-3. Trong HKDF, IKM, salt, info và L đảm nhiệm vai trò gì? Tham số nào cần đủ entropy?
-4. Vì sao `thenExpand(info, 32)` tạo 256 bit key material mà không phải 32 bit? Giới hạn HKDF-SHA256 `L` là bao nhiêu byte?
-5. Một người dùng nhập password dễ đoán; tại sao không dùng trực tiếp `HKDF-SHA256` để lưu password hash? Nêu cách tiếp cận phù hợp hơn.
-6. Từ ví dụ `HkdfAesDemo`, đổi nhãn `info` cho khóa mã hóa giữa chiều truyền client→server và server→client, giữ nguyên IKM/salt. Làm sao kiểm tra outputs không bị trùng?
-7. Chạy `HkdfRfc5869Test`; thay đổi duy nhất 1 byte của `salt`. Kết quả PRK/OKM sẽ còn khớp RFC A.1 không? Vì sao?
-8. Khi `deriveData` bị từ chối với non-extractable key, nên làm gì? Vì sao không tự xuất khóa từ HSM rồi nhập vào JVM chỉ để “cho chạy được”?
-9. Phân biệt `KDFParameters` và `AlgorithmParameterSpec` qua hai thời điểm khởi tạo engine và dẫn xuất.
-10. Trong server đa luồng hoặc virtual threads, vì sao không chia sẻ một `KDF`/`HKDFParameterSpec.Builder` tùy ý?
-11. Nêu ba phép kiểm tra bắt buộc khi nâng runtime từ JDK 25 lên JDK 27 hoặc chuyển sang provider PKCS#11.
-12. Tại sao `Arrays.fill(secret, (byte)0)` không phải bằng chứng đã xóa được tất cả bản sao key material khỏi JVM?
+1. Which JDK introduced JEP 478, and which JEP **finalized** it? Does compiling `KDF` on Java 25 require `--enable-preview`?
+2. Distinguish `KDF.getInstance("HKDF-SHA256")` from `kdf.deriveKey("AES", spec)`. What role does each algorithm string play?
+3. In HKDF, what roles do IKM, salt, info, and L serve? Which parameter must possess sufficient entropy?
+4. Why does `thenExpand(info, 32)` produce 256 bits of key material rather than 32 bits? What is the maximum `L` in bytes for HKDF-SHA256?
+5. A user enters a guessable password; why shouldn't `HKDF-SHA256` be used directly to store password hashes? Describe a better approach.
+6. Starting from `HkdfAesDemo`, change the `info` labels for encryption keys in the client→server and server→client directions while keeping IKM/salt the same. How do you verify the outputs differ?
+7. Run `HkdfRfc5869Test`; modify a single byte of `salt`. Will PRK/OKM still match RFC A.1? Why?
+8. When `deriveData` is rejected for a non-extractable key, what should you do? Why shouldn't you export the key from the HSM into the JVM just to "make it run"?
+9. Distinguish `KDFParameters` from `AlgorithmParameterSpec` across the two phases of engine initialization and derivation.
+10. In a multi-threaded or virtual-thread server, why shouldn't a single `KDF` or `HKDFParameterSpec.Builder` be shared arbitrarily?
+11. List three mandatory checks when upgrading the runtime from JDK 25 to JDK 27 or switching to a PKCS#11 provider.
+12. Why is `Arrays.fill(secret, (byte)0)` not proof that all copies of key material have been erased from the JVM?
 
-## 16. Tài liệu chính thức và chuẩn liên quan
+## 16. Official Documentation and Related Standards
 
-- [OpenJDK — JEP 478: Key Derivation Function API (Preview)](https://openjdk.org/jeps/478): mốc lịch sử **Java 24**, lần đầu đưa KDF API ra preview.
-- [Oracle — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-24.html): xác nhận KDF API trong Java 24 là **preview**, phân biệt với các thuật toán ML-KEM/ML-DSA được bổ sung cùng release.
-- [OpenJDK — JEP 510: Key Derivation Function API](https://openjdk.org/jeps/510): chuẩn hóa **KDF API từ Java 25**.
-- [Inside Java — JDK 25 Security Enhancements](https://inside.java/2025/09/24/jdk25-security-enhancements/): xác nhận **final without API changes**, HKDF và vai trò trong các cơ chế mã hóa tương lai.
-- [Oracle — `javax.crypto.KDF`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html): `getInstance`, `deriveKey`, `deriveData`, delayed provider selection và thread-safety.
-- [Oracle — `javax.crypto.KDF`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/KDF.html): xác nhận KDF vẫn là **API chính thức**, phương thức và hợp đồng còn áp dụng trên JDK mới.
-- [Oracle — `javax.crypto.KDFParameters`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFParameters.html): tham số khởi tạo engine KDF.
-- [Oracle — `HKDFParameterSpec`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.html): các dạng Extract, Expand, Extract-then-Expand.
-- [Oracle — `HKDFParameterSpec.Builder`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.Builder.html): `addIKM`, `addSalt`, `extractOnly` và `thenExpand`; quy định giới hạn `L`.
-- [Oracle — Java Cryptography Architecture (JCA) Reference Guide, JDK 25](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html): mô hình engine/provider và quy trình derivation.
-- [Oracle — Java Security Standard Algorithm Names, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): tên chuẩn `HKDF-SHA256`, `HKDF-SHA384`, `HKDF-SHA512` và `SecretKey` algorithms.
-- [Oracle — JDK Providers Documentation, JDK 25](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html): thuật toán SunJCE, module `java.base` và lý do không buộc provider nếu không cần.
-- [RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function](https://www.rfc-editor.org/rfc/rfc5869): đặc tả HKDF, Extract/Expand, giới hạn đầu ra và **Appendix A.1 test vector** của bài.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): tham chiếu cho nhu cầu password hashing/memory-hard derivation, **không** phải thuật toán được JDK `KDF` mặc định tự cung cấp.
-- [OpenJDK — JEP 496: Quantum-Resistant ML-KEM](https://openjdk.org/jeps/496) và [JEP 497: Quantum-Resistant ML-DSA](https://openjdk.org/jeps/497): hai primitive hậu lượng tử độc lập với KDF.
+- [OpenJDK — JEP 478: Key Derivation Function API (Preview)](https://openjdk.org/jeps/478): historical **Java 24** milestone introducing the KDF API in preview.
+- [Oracle — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-24.html): confirms the KDF API was **preview** in Java 24, distinct from ML-KEM/ML-DSA algorithms added in the same release.
+- [OpenJDK — JEP 510: Key Derivation Function API](https://openjdk.org/jeps/510): finalized the **KDF API in Java 25**.
+- [Inside Java — JDK 25 Security Enhancements](https://inside.java/2025/09/24/jdk25-security-enhancements/): confirms **final without API changes**, HKDF, and its role in future cryptographic mechanisms.
+- [Oracle — `javax.crypto.KDF`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html): `getInstance`, `deriveKey`, `deriveData`, delayed provider selection, and thread safety.
+- [Oracle — `javax.crypto.KDF`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/KDF.html): confirms KDF remains a **standard API**, with methods and contracts still applicable on newer JDKs.
+- [Oracle — `javax.crypto.KDFParameters`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFParameters.html): KDF engine initialization parameters.
+- [Oracle — `HKDFParameterSpec`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.html): Extract, Expand, and Extract-then-Expand forms.
+- [Oracle — `HKDFParameterSpec.Builder`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.Builder.html): `addIKM`, `addSalt`, `extractOnly`, `thenExpand`, and `L` bounds.
+- [Oracle — Java Cryptography Architecture (JCA) Reference Guide, JDK 25](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html): engine/provider model and derivation workflow.
+- [Oracle — Java Security Standard Algorithm Names, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): standard names `HKDF-SHA256`, `HKDF-SHA384`, `HKDF-SHA512`, and `SecretKey` algorithms.
+- [Oracle — JDK Providers Documentation, JDK 25](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html): SunJCE algorithms, `java.base` module, and why providers should not be pinned unnecessarily.
+- [RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function](https://www.rfc-editor.org/rfc/rfc5869): HKDF specification, Extract/Expand, output limits, and the **Appendix A.1 test vector** used in this lesson.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): reference for password hashing/memory-hard derivation needs, **not** an algorithm provided by default by JDK `KDF`.
+- [OpenJDK — JEP 496: Quantum-Resistant ML-KEM](https://openjdk.org/jeps/496) and [JEP 497: Quantum-Resistant ML-DSA](https://openjdk.org/jeps/497): two post-quantum primitives independent of KDF.
 
-**Ghi nhớ:** **JEP 478 là preview chỉ ở thời điểm Java 24**; **JEP 510 đã chuẩn hóa KDF API trong Java 25** và JDK 27 tiếp tục hỗ trợ. `KDF.getInstance("HKDF-SHA256")` chọn thuật toán dẫn xuất, `HKDFParameterSpec` xác định **IKM + salt + info + chiều dài**, rồi `deriveKey("AES", spec)` trả về `SecretKey` cho thuật toán đích. HKDF cần **IKM đủ entropy**, không phải password hashing; `info` phục vụ domain separation, còn salt không thay thế nonce của AES-GCM. Muốn dùng an toàn trên JDK mới, hãy kiểm thử RFC 5869, kiểm soát provider, bảo vệ key material và tránh tự xây giao thức mật mã từ những đoạn mã minh họa.
+**Takeaway:** **JEP 478 was preview only during Java 24**; **JEP 510 finalized the KDF API in Java 25**, and JDK 27 continues to support it. `KDF.getInstance("HKDF-SHA256")` selects the derivation algorithm, `HKDFParameterSpec` specifies **IKM + salt + info + length**, and `deriveKey("AES", spec)` returns a `SecretKey` for the target algorithm. HKDF requires **high-entropy IKM** and is not password hashing; `info` provides domain separation, and salt does not replace the AES-GCM nonce. To use it safely on modern JDKs, verify with RFC 5869, control provider behavior, protect key material, and avoid inventing custom cryptographic protocols from illustrative snippets.

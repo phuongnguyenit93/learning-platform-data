@@ -1,17 +1,17 @@
-# Semaphore để giới hạn số tác vụ đồng thời theo tài nguyên
+# Semaphore to Limit Concurrent Tasks per Resource
 
-## 1. Semaphore giải quyết vấn đề gì?
+## 1. What problem does Semaphore solve?
 
-`Semaphore` trong `java.util.concurrent` quản lý một số lượng **permit** (giấy phép) hữu hạn. Một tác vụ phải lấy được permit trước khi đi vào vùng cần giới hạn; khi hoàn tất, tác vụ trả permit để tác vụ khác có thể tiếp tục.
+`Semaphore` in `java.util.concurrent` manages a finite number of **permits**. A task must obtain a permit before entering the bounded region; when finished, the task releases the permit so another task can proceed.
 
-Đây là cách giới hạn số thao tác đang sử dụng cùng một tài nguyên tại một thời điểm. Ví dụ:
+This is a way to limit how many operations use the same resource at one point in time. For example:
 
-- Chỉ cho phép tối đa 20 truy vấn đồng thời đến một database.
-- Giới hạn số request đang gọi một dịch vụ bên ngoài.
-- Hạn chế số tác vụ cùng đọc một thiết bị hoặc một tài nguyên có dung lượng hữu hạn.
-- Giới hạn số công việc đồng thời sử dụng một API có quota theo số request đang chạy.
+- Allowing at most 20 concurrent queries to a database.
+- Limiting the number of requests currently calling an external service.
+- Restricting how many tasks concurrently read a device or finite-capacity resource.
+- Limiting concurrent jobs using an API with an active-request quota.
 
-Ví dụ, nếu tạo `Semaphore` với 5 permit, tối đa 5 tác vụ có thể giữ permit cùng lúc. Tác vụ thứ sáu phải chờ, thử lại sau hoặc bị từ chối tùy cách chương trình chọn API.
+For example, if a `Semaphore` is created with 5 permits, at most 5 tasks can hold a permit at once. The sixth task must wait, retry later, or be rejected depending on which API the program chooses.
 
 ```java
 Semaphore permits = new Semaphore(5);
@@ -24,26 +24,26 @@ try {
 }
 ```
 
-`Semaphore` không tự tạo thread, không tự gọi dịch vụ và cũng không sở hữu tài nguyên. Nó chỉ phối hợp quyền đi vào vùng được bảo vệ. Ứng dụng phải đặt thao tác lấy và trả permit đúng quanh phần công việc cần giới hạn.
+`Semaphore` does not create threads, call services, or own resources itself. It only coordinates permission to enter the protected region. The application must place permit acquisition and release properly around the work to be bounded.
 
-## 2. Tạo Semaphore và ý nghĩa của permit
+## 2. Creating a Semaphore and the meaning of permits
 
-Constructor thông dụng nhận số permit ban đầu:
+The common constructor takes the initial permit count:
 
 ```java
 Semaphore databaseSlots = new Semaphore(20);
 ```
 
-Số `20` biểu thị số permit ban đầu có sẵn. Mỗi lần `acquire()` thành công làm số permit khả dụng giảm đi một; mỗi lần `release()` làm số permit khả dụng tăng lên một.
+The number `20` represents the initial number of available permits. Each successful `acquire()` decreases the available permits by one; each `release()` increases the available permits by one.
 
-Nếu không còn permit, `acquire()` chờ cho đến khi có permit hoặc thread bị interrupt. Khi một tác vụ gọi `release()`, một hoặc nhiều thread đang chờ có thể được đánh thức để cạnh tranh lấy permit.
+If no permits remain, `acquire()` waits until a permit becomes available or the thread is interrupted. When a task calls `release()`, one or more waiting threads may be woken up to compete for the permit.
 
-Có thể yêu cầu nhiều permit cùng lúc:
+Multiple permits can be requested at once:
 
 ```java
 Semaphore capacity = new Semaphore(10);
 
-capacity.acquire(3); // Lấy đồng thời 3 permit
+capacity.acquire(3); // Acquire 3 permits simultaneously
 try {
     processBatch();
 } finally {
@@ -51,13 +51,13 @@ try {
 }
 ```
 
-Các overload nhận số permit hữu ích khi một công việc tiêu thụ nhiều đơn vị dung lượng. Cần trả đúng số permit đã lấy sau khi hoàn tất.
+The overloads accepting a permit count are useful when a job consumes multiple capacity units. Be sure to release the exact number of permits acquired once finished.
 
-## 3. Luôn trả permit trong `finally`
+## 3. Always release permits in `finally`
 
-Một lỗi phổ biến là chỉ gọi `release()` ở cuối phần thân xử lý. Nếu công việc ném exception hoặc trả về sớm, permit sẽ không được trả và dung lượng khả dụng giảm dần theo thời gian.
+A common mistake is calling `release()` only at the end of the processing body. If the work throws an exception or returns early, the permit will not be returned and available capacity will shrink over time.
 
-Hãy đặt phần công việc sau `acquire()` trong khối `try` và trả permit trong `finally`:
+Wrap the work after `acquire()` in a `try` block and release the permit in `finally`:
 
 ```java
 static Customer loadCustomer(String id, Semaphore databaseSlots)
@@ -72,23 +72,23 @@ static Customer loadCustomer(String id, Semaphore databaseSlots)
 }
 ```
 
-Nếu `acquire()` bị interrupt trước khi lấy được permit, chương trình chưa đi vào khối `try` nên không gọi `release()`. Khi đã lấy được permit, `finally` bảo đảm permit được trả kể cả khi `repository.findById` ném exception.
+If `acquire()` is interrupted before obtaining a permit, the program does not enter the `try` block and thus does not call `release()`. Once a permit has been acquired, `finally` guarantees the permit is returned even if `repository.findById` throws an exception.
 
-Không gọi `release()` khi chưa lấy permit. `Semaphore` không gắn permit với thread đã lấy nó; một thread khác vẫn có thể gọi `release()`. Vì vậy, kỷ luật sở hữu permit phải được thực hiện trong code ứng dụng.
+Do not call `release()` when no permit was acquired. `Semaphore` does not bind a permit to the thread that acquired it; another thread can still call `release()`. Therefore, permit ownership discipline must be enforced in application code.
 
-## 4. Chờ, thử ngay hoặc chờ có thời hạn
+## 4. Waiting, trying immediately, or waiting with a timeout
 
-`Semaphore` cung cấp nhiều cách lấy permit để phù hợp với chính sách tải và thời gian chờ của ứng dụng.
+`Semaphore` provides several ways to acquire permits to match the application's load and wait-time policies.
 
-| Method | Hành vi | Khi phù hợp |
+| Method | Behavior | When appropriate |
 |---|---|---|
-| `acquire()` | Chờ đến khi lấy được một permit; có thể bị interrupt | Tác vụ có thể chờ và cần được thực hiện |
-| `acquire(int permits)` | Chờ đến khi lấy đủ số permit yêu cầu | Tác vụ cần nhiều đơn vị dung lượng cùng lúc |
-| `tryAcquire()` | Trả về ngay `true` nếu lấy được, ngược lại `false` | Muốn từ chối nhanh khi tài nguyên đang bận |
-| `tryAcquire(timeout, unit)` | Chờ tối đa thời gian chỉ định; trả về `false` nếu hết thời gian | Muốn cho phép chờ trong một ngân sách thời gian |
-| `tryAcquire(int permits, timeout, unit)` | Chờ tối đa thời gian để lấy đủ số permit | Công việc cần nhiều permit nhưng không thể chờ vô hạn |
+| `acquire()` | Waits until one permit is obtained; interruptible | Tasks that can wait and must execute |
+| `acquire(int permits)` | Waits until the requested number of permits is obtained | Tasks needing multiple capacity units at once |
+| `tryAcquire()` | Returns `true` immediately if acquired, otherwise `false` | Fast rejection when the resource is busy |
+| `tryAcquire(timeout, unit)` | Waits up to the specified time; returns `false` on timeout | Allowing waiting within a time budget |
+| `tryAcquire(int permits, timeout, unit)` | Waits up to the timeout to obtain the requested number of permits | Work requiring multiple permits that cannot wait indefinitely |
 
-Ví dụ từ chối nhanh:
+Example of fast rejection:
 
 ```java
 static Response callService(Semaphore slots) {
@@ -104,9 +104,9 @@ static Response callService(Semaphore slots) {
 }
 ```
 
-Nếu không lấy được permit, method trả lỗi hoặc trạng thái phù hợp ngay. Đây là chính sách *fail fast*; caller có thể thử lại sau, trả HTTP 429/503 hoặc đưa công việc vào hàng đợi theo hợp đồng của hệ thống.
+If no permit is available, the method immediately returns an error or appropriate status. This is a *fail-fast* policy; the caller can retry later, return HTTP 429/503, or enqueue the work per the system's contract.
 
-Ví dụ chờ tối đa 300 mili giây:
+Example of waiting up to 300 milliseconds:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -125,11 +125,11 @@ static Response callService(Semaphore slots) throws InterruptedException {
 }
 ```
 
-Timed `tryAcquire` ném `InterruptedException`. Caller nên giữ đúng chính sách interruption của ứng dụng; không nuốt exception rồi tiếp tục xử lý như thể permit đã được cấp.
+Timed `tryAcquire` throws `InterruptedException`. Callers should preserve the application's interruption policy; do not swallow the exception and proceed as if a permit had been granted.
 
-## 5. Giới hạn số truy vấn database đồng thời
+## 5. Limiting concurrent database queries
 
-Giả sử ứng dụng có thể nhận nhiều request hơn số kết nối database cho phép sử dụng đồng thời. Có thể dùng một semaphore dùng chung để giới hạn số tác vụ đi vào phần truy vấn.
+Suppose an application can receive more requests than the database allows for concurrent usage. A shared semaphore can be used to bound the number of tasks entering the query section.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -153,15 +153,15 @@ final class CustomerService {
 }
 ```
 
-Trong ví dụ này, mọi request dùng cùng instance `CustomerService`, nên cùng chia sẻ 12 permit. Tối đa 12 lời gọi `findById` được thực hiện đồng thời qua service này. Permit được trả ngay sau khi thao tác truy vấn hoàn tất.
+In this example, all requests use the same `CustomerService` instance, so they share the 12 permits. At most 12 `findById` calls execute concurrently through this service. The permit is returned right after the query finishes.
 
-Điểm quan trọng là semaphore phải có phạm vi chia sẻ tương ứng với tài nguyên cần bảo vệ. Nếu tạo một semaphore mới cho từng request, mỗi request sẽ có bộ permit riêng và tổng số truy vấn không bị giới hạn như dự định.
+The key point is that the semaphore must have a sharing scope matching the resource being protected. If a new semaphore is created for each request, every request gets its own set of permits and total queries are not bounded as intended.
 
-Semaphore ở tầng service cũng không thay thế connection pool. Connection pool quản lý vòng đời và cấp phát connection thực tế; semaphore là cơ chế admission control bổ sung nếu ứng dụng cần giới hạn số thao tác ở một phạm vi cụ thể. Cần cấu hình hai giới hạn có chủ đích để tránh giữ permit trong lúc chờ connection mà không mang lại lợi ích.
+A service-layer semaphore also does not replace a connection pool. The connection pool manages lifecycle and physical connection allocation; a semaphore is an extra admission control mechanism if the application needs to bound operations within a specific scope. Configure both limits intentionally to avoid holding permits while waiting for a connection without benefit.
 
-## 6. Tích hợp với virtual thread trong Java 21
+## 6. Integrating with virtual threads in Java 21
 
-Virtual thread làm cho việc chờ permit có chi phí thấp hơn so với việc giữ một platform thread trong lúc chờ. Vì vậy, có thể kết hợp `Semaphore` với executor tạo virtual thread để giới hạn số tác vụ đang sử dụng tài nguyên, trong khi nhiều tác vụ khác chờ permit.
+Virtual threads make waiting on a permit cheaper than holding a platform thread while waiting. Thus, you can combine `Semaphore` with a virtual-thread-creating executor to limit tasks actively using a resource while many other tasks wait for a permit.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -192,33 +192,33 @@ try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Executor tạo một virtual thread cho mỗi task được submit, còn semaphore giới hạn tối đa 8 task cùng giữ permit trong lúc gọi dịch vụ. Các virtual thread còn lại có thể chờ permit. Khi khối try-with-resources đóng executor, `close()` chờ các task đã submit hoàn tất.
+The executor creates one virtual thread per submitted task, while the semaphore limits at most 8 tasks to holding permits while calling the service. The remaining virtual threads can wait for permits. When the try-with-resources block closes the executor, `close()` waits for submitted tasks to finish.
 
-Semaphore phải được chia sẻ giữa các task như trong ví dụ. Đừng tạo `new Semaphore(8)` bên trong lambda, vì khi đó mỗi task có 8 permit riêng và không còn giới hạn toàn cục.
+The semaphore must be shared across tasks as shown. Do not create `new Semaphore(8)` inside the lambda, because then each task gets 8 separate permits and there is no global limit.
 
-Virtual thread không làm cho tài nguyên downstream có dung lượng vô hạn. Database, HTTP service, file descriptor và giới hạn kết nối vẫn cần được kiểm soát. Semaphore là một trong các công cụ để giữ số thao tác đang hoạt động trong giới hạn phù hợp.
+Virtual threads do not give downstream resources unlimited capacity. Databases, HTTP services, file descriptors, and connection limits still need control. Semaphore is one of the tools to keep active operations within appropriate bounds.
 
-## 7. Fairness: thứ tự cấp permit
+## 7. Fairness: permit-granting order
 
-Mặc định, semaphore không đảm bảo thứ tự FIFO giữa các thread đang chờ. Một thread mới đến có thể lấy permit trước một thread đã chờ lâu hơn, tùy thời điểm lập lịch và cạnh tranh.
+By default, a semaphore does not guarantee FIFO order among waiting threads. A newly arriving thread may acquire a permit ahead of a thread that has been waiting longer, depending on scheduling timing and contention.
 
-Có thể tạo semaphore công bằng:
+A fair semaphore can be created:
 
 ```java
 Semaphore fairSlots = new Semaphore(10, true);
 ```
 
-Tham số `true` yêu cầu fairness. Các thread chờ được cấp permit theo thứ tự FIFO tại các điểm xếp hàng nội bộ của semaphore. Điều này giảm nguy cơ một thread bị bỏ đói khi có nhiều thread cạnh tranh.
+The `true` argument requests fairness. Waiting threads are granted permits in FIFO order at the semaphore's internal queuing points. This reduces the risk of thread starvation under heavy contention.
 
-Fairness có thể làm giảm throughput trong một số tình huống vì phải giữ thứ tự chờ. Không nên bật fairness theo thói quen; hãy cân nhắc yêu cầu về độ công bằng, độ trễ và thông lượng của hệ thống.
+Fairness can reduce throughput in some situations because wait ordering must be maintained. Do not enable fairness out of habit; weigh your system's requirements for fairness, latency, and throughput.
 
-Lưu ý: `tryAcquire()` không tham gia chính sách fairness. Ngay cả khi semaphore được tạo với fairness `true`, lời gọi `tryAcquire()` không chờ vẫn có thể lấy permit đang rảnh trước thread khác đang chờ. Nếu cần kiểm tra không chờ nhưng vẫn tôn trọng fairness, API timed `tryAcquire(0, TimeUnit.SECONDS)` có quy tắc fairness; method này có thể ném `InterruptedException`.
+Note: `tryAcquire()` does not honor the fairness policy. Even when a semaphore is created with fairness `true`, an untimed `tryAcquire()` can still barge in and take an available permit ahead of other waiting threads. If you need a non-blocking check that still respects fairness, the timed `tryAcquire(0, TimeUnit.SECONDS)` API follows fairness rules; this method can throw `InterruptedException`.
 
-Fairness điều phối thứ tự lấy permit, không bảo đảm thứ tự hoàn tất công việc hoặc thứ tự xử lý ở dịch vụ bên ngoài.
+Fairness coordinates permit acquisition order; it does not guarantee work completion order or processing order in external services.
 
-## 8. Lấy và trả nhiều permit
+## 8. Acquiring and releasing multiple permits
 
-Khi mỗi tác vụ tiêu thụ số đơn vị tài nguyên khác nhau, có thể lấy nhiều permit bằng `acquire(int)` và trả bằng `release(int)`.
+When tasks consume varying numbers of resource units, multiple permits can be acquired with `acquire(int)` and returned with `release(int)`.
 
 ```java
 Semaphore workerUnits = new Semaphore(12);
@@ -238,46 +238,46 @@ static void processBatch(int size, Semaphore workerUnits)
 }
 ```
 
-Trong ví dụ, mỗi batch có từ 1 đến 4 đơn vị và lấy đúng số permit tương ứng. Cần xác định đơn vị permit rõ ràng trong thiết kế, chẳng hạn một permit tương ứng với một connection, một worker slot hoặc một đơn vị tải đã quy ước.
+In this example, each batch has between 1 and 4 units and acquires the matching number of permits. Define permit units clearly in your design—for instance, one permit per connection, worker slot, or agreed load unit.
 
-Tránh để một tác vụ giữ một phần permit rồi chờ thêm permit trong khi các tác vụ khác cũng làm tương tự; cách lấy permit theo từng phần có thể gây deadlock hoặc giảm khả năng tiến triển. Nếu công việc cần nhiều permit, thường nên lấy đủ trong một lần `acquire(n)`.
+Avoid having a task hold some permits while waiting for additional permits while other tasks do the same; incremental permit acquisition can cause deadlock or reduce progress. If work needs multiple permits, usually acquire them all in a single `acquire(n)` call.
 
-## 9. `release()` không kiểm tra quyền sở hữu
+## 9. `release()` does not check ownership
 
-Khác với `Lock`, `Semaphore` không ghi nhận thread nào đã lấy permit. Một thread có thể gọi `release()` để tăng số permit, kể cả khi thread đó chưa từng gọi `acquire()`.
+Unlike `Lock`, `Semaphore` does not track which thread acquired a permit. A thread can call `release()` to increase the permit count even if that thread never called `acquire()`.
 
-Điều này hữu ích trong một số mô hình producer/consumer, nhưng cũng dễ gây lỗi. Nếu gọi `release()` nhiều hơn số permit đã lấy, số permit khả dụng có thể vượt quá giới hạn ban đầu. `Semaphore` không có mức trần tự động tương ứng với số permit ban đầu.
+This is useful in some producer/consumer patterns, but also makes bugs easy to introduce. If `release()` is called more times than permits were acquired, available permits can exceed the initial limit. `Semaphore` has no automatic ceiling tied to the initial permit count.
 
-Vì vậy:
+Therefore:
 
-- Chỉ release sau khi acquire thành công.
-- Với `acquire(n)`, trả đúng `n` permit.
-- Đặt `release()` trong `finally` để tránh rò rỉ permit khi có exception.
-- Không để nhiều nhánh code cùng chịu trách nhiệm release cho một lần acquire.
-- Nếu cần xác minh quyền sở hữu tài nguyên cụ thể, hãy dùng abstraction quản lý tài nguyên phù hợp thay vì dựa riêng vào semaphore.
+- Only release after a successful acquire.
+- With `acquire(n)`, release exactly `n` permits.
+- Put `release()` in `finally` to prevent permit leaks on exceptions.
+- Do not let multiple code branches share responsibility for releasing a single acquire.
+- If you need to verify ownership of a specific resource, use an appropriate resource-management abstraction rather than relying solely on a semaphore.
 
-## 10. Semaphore khác rate limiter, queue và connection pool
+## 10. How Semaphore differs from rate limiters, queues, and connection pools
 
-Các cơ chế này thường xuất hiện cùng nhau nhưng giải quyết vấn đề khác nhau.
+These mechanisms often appear together, but they solve different problems.
 
-| Cơ chế | Giới hạn điều gì? | Ví dụ |
+| Mechanism | What does it limit? | Example |
 |---|---|---|
-| `Semaphore` | Số thao tác đang giữ permit cùng lúc | Tối đa 8 request đang gọi dịch vụ |
-| Rate limiter | Tần suất hoặc số request trong một khoảng thời gian | Tối đa 100 request mỗi giây |
-| Bounded queue | Số công việc đang chờ xử lý | Tối đa 500 task chờ trong hàng đợi |
-| Connection pool | Số connection thực tế và vòng đời connection | Tối đa 12 database connection đang được cấp |
+| `Semaphore` | Number of operations holding permits simultaneously | At most 8 requests calling a service |
+| Rate limiter | Frequency or number of requests over a time window | At most 100 requests per second |
+| Bounded queue | Number of work items waiting to be processed | At most 500 tasks waiting in a queue |
+| Connection pool | Actual connections and connection lifecycle | At most 12 leased database connections |
 
-Semaphore không giới hạn số request mỗi giây. Nếu mỗi request chỉ mất vài mili giây, cùng một số permit có thể phục vụ rất nhiều request trong một giây. Muốn giới hạn tần suất, cần rate limiter.
+Semaphore does not limit requests per second. If each request only takes a few milliseconds, the same number of permits can serve very many requests in one second. To limit frequency, you need a rate limiter.
 
-Semaphore cũng không giới hạn số virtual thread đã được tạo hoặc số task đã submit. Ví dụ executor virtual thread có thể tạo 100.000 virtual thread, trong đó chỉ 8 thread giữ permit và phần còn lại đang chờ. Nếu cần giới hạn cả số công việc chờ hoặc lượng request được nhận, cần thêm bounded queue, backpressure hoặc chính sách từ chối ở tầng tiếp nhận.
+Semaphore also does not limit how many virtual threads are created or how many tasks are submitted. For example, a virtual-thread executor could create 100,000 virtual threads, of which only 8 hold permits while the rest wait. If you also need to bound waiting work or accepted requests, add a bounded queue, backpressure, or an admission-rejection policy.
 
-Connection pool là nơi quản lý connection thực tế. Nếu pool đã giới hạn số connection, một semaphore có cùng kích thước có thể không cần thiết; nếu semaphore nhỏ hơn pool, nó có thể chủ động giới hạn tải ở mức thấp hơn. Hãy hiểu rõ điểm mà permit được lấy và trả để tránh giữ permit trong khi chờ một tài nguyên khác không cần thiết.
+A connection pool is what manages real connections. If a pool already bounds connections, a semaphore of the same size may be unnecessary; if the semaphore is smaller than the pool, it can proactively cap load at a lower level. Understand clearly where permits are acquired and released to avoid needlessly holding a permit while waiting on another resource.
 
-## 11. Theo dõi trạng thái mà không tạo race condition
+## 11. Observing state without introducing race conditions
 
-`availablePermits()` trả về số permit đang có tại thời điểm đọc. Giá trị này hữu ích cho metrics và quan sát, nhưng có thể thay đổi ngay sau khi method trả về do thread khác acquire hoặc release.
+`availablePermits()` returns the number of permits available at the moment of reading. This value is useful for metrics and observability, but can change right after the method returns due to other threads acquiring or releasing.
 
-Không nên viết logic đồng bộ kiểu:
+Do not write synchronization logic like:
 
 ```java
 if (semaphore.availablePermits() > 0) {
@@ -285,7 +285,7 @@ if (semaphore.availablePermits() > 0) {
 }
 ```
 
-Giữa hai lời gọi, thread khác có thể lấy permit cuối cùng. Hãy dùng `tryAcquire()` để thực hiện kiểm tra và lấy permit trong một thao tác nguyên tử:
+Between the two calls, another thread can take the last permit. Use `tryAcquire()` to perform the check and acquisition atomically:
 
 ```java
 if (semaphore.tryAcquire()) {
@@ -299,33 +299,33 @@ if (semaphore.tryAcquire()) {
 }
 ```
 
-Tương tự, `hasQueuedThreads()` và số thread chờ chỉ nên dùng cho mục đích giám sát, không phải để quyết định chắc chắn rằng một permit sẽ có sẵn.
+Similarly, `hasQueuedThreads()` and waiting-thread counts should only be used for monitoring, not to decide with certainty that a permit will be available.
 
 ## 12. Memory consistency
 
-`Semaphore` cũng định nghĩa hiệu ứng nhất quán bộ nhớ. Các hành động trong một thread trước khi gọi `release()` xảy ra trước các hành động sau một lần `acquire()` thành công ở thread khác theo quan hệ *happens-before* được quy định trong API.
+`Semaphore` also defines memory consistency effects. Actions in one thread prior to calling `release()` happen before actions following a subsequent successful `acquire()` in another thread, according to the *happens-before* relationship specified in the API.
 
-Điều này cho phép dùng semaphore như một phần của cơ chế phối hợp và công bố trạng thái giữa các thread. Tuy nhiên, permit không tự bảo vệ mọi dữ liệu dùng chung khỏi truy cập đồng thời. Nếu nhiều thread cùng sửa một cấu trúc dữ liệu, vẫn cần thiết kế đồng bộ phù hợp, chẳng hạn lock, concurrent collection hoặc atomic variable.
+This allows using a semaphore as part of coordination and state publication between threads. However, permits do not automatically protect all shared data from concurrent access. If multiple threads modify a data structure concurrently, proper synchronization—such as locks, concurrent collections, or atomic variables—is still required.
 
-## 13. Checklist sử dụng Semaphore an toàn
+## 13. Safe Semaphore usage checklist
 
-Trước khi dùng semaphore để giới hạn tài nguyên, hãy xác định:
+Before using a semaphore to limit a resource, determine:
 
-1. Permit đại diện cho đơn vị tài nguyên nào?
-2. Số permit được chọn dựa trên giới hạn thực tế nào của database, service hoặc thiết bị?
-3. Semaphore có được chia sẻ ở đúng phạm vi cần giới hạn không?
-4. Permit được acquire trước vùng tài nguyên và release trong `finally` chưa?
-5. Khi hết permit, tác vụ nên chờ, thử lại, timeout hay bị từ chối?
-6. Có cần fairness hay throughput là ưu tiên chính?
-7. Có đang giới hạn số thao tác đồng thời hay thực sự cần rate limit/hàng đợi giới hạn?
-8. Executor virtual thread có thể tạo nhiều tác vụ chờ hơn khả năng hệ thống tiếp nhận không?
-9. Các giới hạn khác như connection pool, timeout và downstream quota đã được tính đến chưa?
+1. Which resource unit does a permit represent?
+2. Which real limit of the database, service, or device determines the permit count?
+3. Is the semaphore shared at the exact scope that needs limiting?
+4. Is the permit acquired before the resource region and released in `finally`?
+5. When permits run out, should tasks wait, retry, time out, or be rejected?
+6. Is fairness required, or is throughput the primary priority?
+7. Are you trying to limit concurrent operations, or do you actually need a rate limit / bounded queue?
+8. Can the virtual-thread executor create more waiting tasks than the system can accept?
+9. Have other limits like connection pools, timeouts, and downstream quotas been accounted for?
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official references
 
-- [Java SE 21 API — `Semaphore`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): permit, fairness, acquire/release, timed tryAcquire và memory consistency.
-- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): quản lý vòng đời executor.
-- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): executor tạo virtual thread theo từng task.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): mô hình virtual thread chính thức trong Java 21.
+- [Java SE 21 API — `Semaphore`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): permits, fairness, acquire/release, timed tryAcquire, and memory consistency.
+- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): executor lifecycle management.
+- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): virtual-thread-per-task executor.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): official virtual threads model in Java 21.
 
-`Semaphore` phù hợp để giới hạn số tác vụ cùng sử dụng một tài nguyên tại một thời điểm. Hãy chia sẻ đúng một semaphore cho phạm vi tài nguyên cần bảo vệ, lấy permit trước vùng xử lý và trả permit trong `finally`. Kết hợp `tryAcquire` hoặc timed acquire với chính sách chờ/từ chối rõ ràng; dùng rate limiter, bounded queue hoặc connection pool khi yêu cầu thực tế là giới hạn tần suất, số việc đang chờ hoặc số connection.
+`Semaphore` is well suited for limiting the number of tasks concurrently using a resource at a given moment. Share exactly one semaphore for the scope of the resource being protected, acquire a permit before the work region, and release it in `finally`. Combine `tryAcquire` or timed acquire with a clear wait/rejection policy; use a rate limiter, bounded queue, or connection pool when the actual requirement is limiting frequency, pending work, or connections.

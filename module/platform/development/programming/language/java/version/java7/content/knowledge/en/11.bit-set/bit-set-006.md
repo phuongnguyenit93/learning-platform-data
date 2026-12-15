@@ -1,83 +1,83 @@
-# Tìm bit theo chiều ngược bằng `BitSet.previousSetBit` và `previousClearBit` trong Java
+# Searching Bits Backward with `BitSet.previousSetBit` and `previousClearBit` in Java
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem and Desired Outcome
 
-`java.util.BitSet` biểu diễn một tập hợp các bit có chỉ số **không âm**: mỗi bit ở trạng thái `true` (*set*, bằng 1) hoặc `false` (*clear*, bằng 0). Các vị trí bit thường đại diện cho slot đã sử dụng, quyền được bật, trạng thái hoàn tất hoặc một tập chỉ số rời rạc. Khi muốn tìm trạng thái gần nhất **ở bên trái** một mốc, duyệt từng chỉ số bằng `get(i)` không phải lúc nào cũng là cách rõ ràng nhất.
+`java.util.BitSet` represents a set of bits with **non-negative** indices: each bit is in state `true` (*set*, equal to 1) or `false` (*clear*, equal to 0). Bit positions often represent occupied slots, enabled permissions, completion status, or a discrete set of indices. When you want to find the nearest state **to the left of** a mark, iterating index by index with `get(i)` is not always the clearest approach.
 
-Hai phương thức được thiết kế cho tìm kiếm ngược là:
+The two methods designed for backward search are:
 
 ~~~java
 int setIndex = bits.previousSetBit(fromIndex);
 int clearIndex = bits.previousClearBit(fromIndex);
 ~~~
 
-Đây là đoạn minh họa cú pháp, giả sử `bits` là một `BitSet` đã khởi tạo và `fromIndex` là chỉ số tìm kiếm.
+This is a syntax illustration snippet, assuming `bits` is an initialized `BitSet` and `fromIndex` is the starting search index.
 
-- `previousSetBit(fromIndex)`: tìm chỉ số **lớn nhất, không vượt quá `fromIndex`**, có bit bằng `true`; không tìm thấy thì trả `-1`.
-- `previousClearBit(fromIndex)`: tìm chỉ số **lớn nhất, không vượt quá `fromIndex`**, có bit bằng `false`; không tìm thấy trong tiền tố cần xét thì trả `-1`.
+- `previousSetBit(fromIndex)`: finds the **largest index less than or equal to `fromIndex`** whose bit is `true`; returns `-1` if none is found.
+- `previousClearBit(fromIndex)`: finds the **largest index less than or equal to `fromIndex`** whose bit is `false`; returns `-1` if none is found in the examined prefix.
 
-Cả hai tìm **ngược theo chỉ số giảm dần** và **bao gồm chính `fromIndex`**; chúng chỉ truy vấn, **không thay đổi bit**.
+Both search **backward in descending index order** and **include `fromIndex` itself**; they only query and **do not modify bits**.
 
-**Mục tiêu học tập:** xác định chính xác các giá trị trả về, phân biệt bit set/clear và phạm vi logic của ứng dụng, viết vòng lặp duyệt ngược an toàn, xử lý `-1`/đầu vào âm, và sử dụng hàm tìm vị trí trống trong một miền hữu hạn.
+**Learning objectives:** accurately determine return values, distinguish set/clear bits from the application's logical bounds, write safe backward traversal loops, handle `-1`/negative inputs, and use the search to find free positions in a finite domain.
 
-**Phiên bản:** `previousSetBit` và `previousClearBit` xuất hiện từ Java 7 và vẫn là API chuẩn của `BitSet` trên JDK hiện đại. Ví dụ được **biên dịch và chạy bằng Java 21**, không yêu cầu JDK cũ hay kỹ thuật đã legacy.
+**Version:** `previousSetBit` and `previousClearBit` were introduced in Java 7 and remain standard `BitSet` APIs on modern JDKs. The example is **compiled and run with Java 21**, requiring no old JDK or legacy techniques.
 
-## 2. Ngữ nghĩa chính xác và cách đọc tên phương thức
+## 2. Exact Semantics and How to Read the Method Names
 
-| Phương thức | Bit cần tìm | Chiều tìm | Mốc đầu vào có được xét? | Khi không tìm thấy |
+| Method | Bit sought | Search direction | Is the input mark checked? | When not found |
 | --- | --- | --- | --- | --- |
-| `previousSetBit(k)` | `true` / 1 | Từ `k` về 0 | **Có** | `-1` |
-| `previousClearBit(k)` | `false` / 0 | Từ `k` về 0 | **Có** | `-1` |
-| `nextSetBit(k)` (đối chiếu) | `true` / 1 | Từ `k` tới chỉ số tăng dần | **Có** | `-1` |
-| `nextClearBit(k)` (đối chiếu) | `false` / 0 | Từ `k` tới chỉ số tăng dần | **Có** | Với mốc hợp lệ, có thể tìm ở vị trí cao hơn vì các bit chưa set mặc định bằng false |
+| `previousSetBit(k)` | `true` / 1 | From `k` down to 0 | **Yes** | `-1` |
+| `previousClearBit(k)` | `false` / 0 | From `k` down to 0 | **Yes** | `-1` |
+| `nextSetBit(k)` (for comparison) | `true` / 1 | From `k` upward | **Yes** | `-1` |
+| `nextClearBit(k)` (for comparison) | `false` / 0 | From `k` upward | **Yes** | For valid marks, can find a higher position because unset bits default to false |
 
-Trong bài này, hai hàm **`previous...`** là trọng tâm; hai hàm `next...` chỉ dùng để phân biệt hướng tìm kiếm. Đối số là **vị trí bắt đầu**, không phải số phần tử, độ dài hay một khoảng bắt đầu-kết thúc.
+In this lesson, the two **`previous...`** methods are the focus; the two `next...` methods are only used to contrast search direction. The argument is the **starting position**, not an element count, length, or start-end range.
 
-Với `k >= 0`, có thể hình dung:
-
-~~~text
-previousSetBit(k)   = chỉ số lớn nhất i trong [0, k] mà bits.get(i) == true
-previousClearBit(k) = chỉ số lớn nhất i trong [0, k] mà bits.get(i) == false
-~~~
-
-Đây là **mô tả toán học**, không phải lệnh Java có thể chạy. Hai phép tìm trả về **chỉ số**, không trả về boolean. Nếu muốn biết bit tại một vị trí, dùng `bits.get(index)`.
-
-### 2.1. Ví dụ trực quan
-
-Giả sử chỉ các chỉ số `0, 3, 7, 10` đang được set:
+For `k >= 0`, you can think of them as:
 
 ~~~text
-Chỉ số:    0  1  2  3  4  5  6  7  8  9 10 11
-Trạng thái: 1  0  0  1  0  0  0  1  0  0  1  0
-                                      ^    ^
-                         previous... từ 10
+previousSetBit(k)   = largest index i in [0, k] such that bits.get(i) == true
+previousClearBit(k) = largest index i in [0, k] such that bits.get(i) == false
 ~~~
 
-- `previousSetBit(10) == 10`: bit tại mốc 10 đang set; trả về **chính 10**.
-- `previousClearBit(10) == 9`: bit tại mốc 10 đang set; bit clear gần nhất bên trái ở 9.
-- `previousSetBit(9) == 7`: bit set gần nhất không vượt quá 9 nằm ở 7.
-- `previousClearBit(3) == 2`: mốc 3 đang set, nên tìm tiếp về 2.
-- `previousSetBit(2) == 0`: bỏ qua các bit clear ở 2 và 1.
-- `previousClearBit(1) == 1`: bit tại mốc 1 **đã clear**, trả ngay 1.
-- `previousClearBit(0) == -1`: duy nhất bit 0 trong miền `[0,0]` đang set, nên không có bit clear nào trong miền đó.
+This is a **mathematical description**, not runnable Java code. Both searches return an **index**, not a boolean. If you want to check the bit at a single position, use `bits.get(index)`.
 
-Mô hình hữu ích nhất là: **bắt đầu ngay tại mốc, tìm lùi, dừng ở bit thỏa điều kiện đầu tiên**.
+### 2.1. Visual Example
 
-## 3. Một khác biệt đặc biệt: bit clear tồn tại ngoài phần đã set
+Suppose only indices `0, 3, 7, 10` are currently set:
 
-`BitSet` không phải một mảng boolean có độ dài cố định do ứng dụng cấp sẵn. Theo hợp đồng `BitSet`, các chỉ số chưa được đặt thành `true` mặc định đều được coi là **`false`**. Vì vậy:
+~~~text
+Index:  0  1  2  3  4  5  6  7  8  9 10 11
+State:  1  0  0  1  0  0  0  1  0  0  1  0
+                                   ^    ^
+                      previous... from 10
+~~~
+
+- `previousSetBit(10) == 10`: the bit at mark 10 is set; returns **10 itself**.
+- `previousClearBit(10) == 9`: the bit at mark 10 is set; the nearest clear bit to the left is at 9.
+- `previousSetBit(9) == 7`: the nearest set bit not exceeding 9 is at 7.
+- `previousClearBit(3) == 2`: mark 3 is set, so search continues to 2.
+- `previousSetBit(2) == 0`: skips the clear bits at 2 and 1.
+- `previousClearBit(1) == 1`: the bit at mark 1 is **already clear**, immediately returns 1.
+- `previousClearBit(0) == -1`: the only bit 0 in `[0,0]` is set, so there are no clear bits in that range.
+
+The most helpful mental model is: **start right at the mark, search backward, stop at the first matching bit**.
+
+## 3. An Important Distinction: Clear Bits Exist Beyond the Set Portion
+
+`BitSet` is not a fixed-length boolean array pre-allocated by the application. By the `BitSet` contract, any index not set to `true` defaults to **`false`**. Therefore:
 
 ~~~java
 BitSet bits = new BitSet();
 bits.set(10);
 
-// Bit 100 đang clear mặc dù vượt xa bit set cao nhất.
+// Bit 100 is clear even though it is far past the highest set bit.
 int result = bits.previousClearBit(100); // 100
 ~~~
 
-Đây là đoạn Java minh họa (cần import `java.util.BitSet`). Mốc 100 hợp lệ, và bit tại 100 đang clear; `previousClearBit(100)` trả **100**, **không** tự động giới hạn kết quả trong `[0, bits.length())`.
+This is an illustrative Java snippet (requires `import java.util.BitSet`). Mark 100 is valid, and bit 100 is clear; `previousClearBit(100)` returns **100**—it does **not** automatically restrict results to `[0, bits.length())`.
 
-Ngược lại, `previousSetBit(100)` với dữ liệu này trả **10**, vì bit set cao nhất là 10. Nếu `BitSet` chưa có bit set nào:
+Conversely, `previousSetBit(100)` on this data returns **10**, because the highest set bit is 10. If a `BitSet` has no set bits at all:
 
 ~~~java
 BitSet empty = new BitSet();
@@ -86,22 +86,22 @@ int lastSet = empty.previousSetBit(6);     // -1
 int lastClear = empty.previousClearBit(6); // 6
 ~~~
 
-Không có bit set nên kết quả tìm set là `-1`. Còn bit 6 tự nó đang clear nên kết quả tìm clear là `6`.
+There are no set bits, so searching for set returns `-1`. Meanwhile bit 6 itself is clear, so searching for clear returns `6`.
 
-**Hệ quả quan trọng:** `previousClearBit(k)` không trả về “vị trí trống lớn nhất trong danh sách công việc của tôi” trừ khi **bạn đã xác định rõ `k` là cận trên của danh sách đó**. Nếu miền slot hợp lệ là `0..9`, hãy tìm từ `9`; nếu tìm từ `100`, Java có thể trả 100 dù ứng dụng chỉ có 10 slot.
+**Important consequence:** `previousClearBit(k)` does not return "the largest free position in my task list" unless **you explicitly specify `k` as the upper bound of that list**. If valid slots are `0..9`, search from `9`; if you search from `100`, Java can return 100 even though the application only has 10 slots.
 
-### 3.1. `length()` và `size()` không phải giới hạn nghiệp vụ
+### 3.1. `length()` and `size()` Are Not Business Bounds
 
-- `bits.length()` là **chỉ số bit set cao nhất cộng 1**; nếu không có bit set, trả 0. Nó không biểu diễn số slot mà ứng dụng đã đăng ký.
-- `bits.cardinality()` là **số bit set**, không phải vị trí bit set cuối cùng. Với các bit set `{0,3,7,10}`, `cardinality() == 4` nhưng `length() == 11`.
-- `bits.size()` thể hiện **dung lượng lưu trữ nội bộ tính theo bit** ở thời điểm gọi, không phải cận trên của dữ liệu nghiệp vụ; `BitSet` có thể tăng dung lượng theo nhu cầu.
-- `BitSet` về mặt khái niệm có các bit clear ở mọi vị trí không âm chưa set. Đừng xem vùng chưa cấp phát từ bộ nhớ là “không tồn tại” chỉ vì `size()` nhỏ.
+- `bits.length()` is **the highest set bit index plus 1**; returns 0 if no bits are set. It does not represent how many slots the application has registered.
+- `bits.cardinality()` is **the number of set bits**, not the last set bit's position. For set bits `{0,3,7,10}`, `cardinality() == 4` whereas `length() == 11`.
+- `bits.size()` reflects **internal storage capacity in bits** at the time of the call, not an upper bound of business data; `BitSet` can grow capacity on demand.
+- Conceptually, `BitSet` has clear bits at every unset non-negative position. Do not treat memory not yet allocated as "non-existent" just because `size()` is small.
 
-Muốn tìm slot trống trong miền `[0, count - 1]`, cần biết `count` từ nghiệp vụ, không đoán từ `length()`/`size()`.
+To find a free slot in `[0, count - 1]`, you must know `count` from business logic, not guess it from `length()`/`size()`.
 
-## 4. Chương trình Java 21 hoàn chỉnh — biên dịch, chạy và quan sát
+## 4. Complete Java 21 Program — Compile, Run, and Observe
 
-Tạo file `src/main/java/demo/ReverseBitSetExample.java`:
+Create the file `src/main/java/demo/ReverseBitSetExample.java`:
 
 ~~~java
 package demo;
@@ -190,14 +190,14 @@ public final class ReverseBitSetExample {
 }
 ~~~
 
-Trong thư mục chứa `src/`, dùng JDK hỗ trợ biên dịch ở mức Java 21:
+In the directory containing `src/`, use a JDK supporting Java 21 compilation:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/ReverseBitSetExample.java
 java -cp out demo.ReverseBitSetExample
 ~~~
 
-**Stdout chính xác** (đã kiểm thử):
+**Exact stdout** (tested):
 
 ~~~text
 bits={0, 3, 7, 10}
@@ -225,23 +225,23 @@ previousSetBit(-2)=IndexOutOfBoundsException
 previousClearBit(-2)=IndexOutOfBoundsException
 ~~~
 
-### Đọc kết quả theo nhóm
+### Reading the Results by Group
 
-**Nhóm tìm bit set.** Với `{0,3,7,10}`, tìm từ 9 gặp 7; tìm từ 10 gặp 10; tìm từ 2 gặp 0. Tìm từ 100 vẫn gặp 10, vì không có bit set cao hơn. Tìm từ `-1` trả `-1` — đây là một trường hợp sentinel được Java hỗ trợ có chủ đích.
+**Set-bit search group.** For `{0,3,7,10}`, searching from 9 finds 7; from 10 finds 10; from 2 finds 0. Searching from 100 still finds 10, because no higher bit is set. Searching from `-1` returns `-1` — this is a sentinel case intentionally supported by Java.
 
-**Nhóm tìm bit clear.** `previousClearBit(10)` trả 9 vì mốc 10 set; `previousClearBit(1)` trả ngay 1; `previousClearBit(0)` trả `-1` vì bit 0 set và không có chỉ số thấp hơn 0 hợp lệ. Khi tìm từ 11 hoặc 100, kết quả chính là mốc vì các bit đó chưa set.
+**Clear-bit search group.** `previousClearBit(10)` returns 9 because mark 10 is set; `previousClearBit(1)` returns 1 immediately; `previousClearBit(0)` returns `-1` because bit 0 is set and there is no valid index below 0. Searching from 11 or 100 returns the mark itself because those bits are unset.
 
-**Duyệt ngược.** `collectSetDescending` chỉ ghé các bit set nên thu được `[10, 7, 3, 0]`. `collectClearDescending(bits, 10)` quét các bit clear trong miền 0..10 và trả `[9, 8, 6, 5, 4, 2, 1]`. Hai phương thức không thay đổi dữ liệu đầu vào.
+**Backward traversal.** `collectSetDescending` visits only set bits and produces `[10, 7, 3, 0]`. `collectClearDescending(bits, 10)` scans clear bits in 0..10 and returns `[9, 8, 6, 5, 4, 2, 1]`. Neither method modifies the input data.
 
-**Tiền tố được set đầy đủ.** `fullPrefix.set(0, 5)` đặt các bit **0,1,2,3,4** thành true vì tham số kết thúc của `set(fromIndex, toIndex)` là **exclusive**. Tìm clear từ 4 trả `-1`, nhưng tìm clear từ 5 trả 5: bit 5 nằm ngoài tiền tố set và mặc định clear.
+**Fully set prefix.** `fullPrefix.set(0, 5)` sets bits **0, 1, 2, 3, 4** to true because the end argument of `set(fromIndex, toIndex)` is **exclusive**. Searching clear from 4 returns `-1`, while searching clear from 5 returns 5: bit 5 lies outside the set prefix and defaults to clear.
 
-**BitSet rỗng và chỉ số cực đại.** Không có set bit, nhưng vẫn có clear bit tại 6. `previousClearBit(Integer.MAX_VALUE)` trả chính `2147483647` vì vị trí đó đang clear. Ví dụ chỉ **truy vấn một lần**, không cố liệt kê mọi vị trí clear xuống 0.
+**Empty BitSet and maximum index.** There are no set bits, yet a clear bit still exists at 6. `previousClearBit(Integer.MAX_VALUE)` returns `2147483647` itself because that position is clear. The example only **queries once** rather than trying to enumerate every clear position down to 0.
 
-**Tham số âm.** `-1` là sentinel hợp lệ với hai phương thức. `-2` thì gây `IndexOutOfBoundsException`. Điều này không giống với `BitSet.get(-1)`, `set(-1)` hoặc `clear(-1)`, vốn không nhận `-1` làm giá trị sentinel.
+**Negative arguments.** `-1` is a valid sentinel for both methods. `-2` throws `IndexOutOfBoundsException`. This differs from `BitSet.get(-1)`, `set(-1)`, or `clear(-1)`, which do not accept `-1` as a sentinel value.
 
-## 5. Duyệt bit set theo chiều ngược an toàn
+## 5. Safely Traversing Set Bits Backward
 
-Một mẫu duyệt thường gặp:
+A common traversal pattern:
 
 ~~~java
 for (int i = bits.previousSetBit(bits.length() - 1);
@@ -251,21 +251,21 @@ for (int i = bits.previousSetBit(bits.length() - 1);
 }
 ~~~
 
-Đây là **đoạn minh họa trong ngữ cảnh có biến `BitSet bits`**.
+This is an **illustrative snippet in a context with variable `BitSet bits`**.
 
-**Vì sao mẫu này an toàn?**
+**Why is this pattern safe?**
 
-1. `bits.length() - 1` là bit set cao nhất, nếu BitSet không rỗng.
-2. Nếu BitSet rỗng, `bits.length() == 0`, nên tìm từ `-1` và nhận kết quả `-1`; vòng lặp không vào thân.
-3. Điều kiện `i >= 0` ngăn xử lý sentinel như chỉ số hợp lệ.
-4. Mỗi vòng dùng `i - 1` để **không lấy lại chính bit vừa tìm**. Nếu dùng `previousSetBit(i)`, vì tìm kiếm bao gồm mốc, vòng lặp có thể không tiến lên và bị lặp vô hạn.
-5. Khi `i == 0`, `i - 1 == -1`. `previousSetBit(-1)` trả `-1`, kết thúc vòng lặp sạch mà không cần một nhánh đặc biệt.
+1. `bits.length() - 1` is the highest set bit, if the BitSet is non-empty.
+2. If the BitSet is empty, `bits.length() == 0`, so the search starts at `-1` and returns `-1`; the loop body never runs.
+3. The condition `i >= 0` prevents treating the sentinel as a valid index.
+4. Each iteration uses `i - 1` so it **does not pick up the same bit again**. If you wrote `previousSetBit(i)`, since the search includes the starting mark, the loop would make no progress and spin infinitely.
+5. When `i == 0`, `i - 1 == -1`. `previousSetBit(-1)` returns `-1`, cleanly ending the loop without needing a special branch.
 
-**Lưu ý:** mẫu vòng lặp này giả định `bits` **không bị sửa trong khi duyệt**. `BitSet` là mutable và không tự đồng bộ cho các thao tác cạnh tranh. Khi xử lý dữ liệu có nhiều luồng, dùng snapshot/cơ chế đồng bộ phù hợp; đừng dựa vào việc tập bit giữ nguyên nếu luồng khác có thể gọi `set`/`clear`.
+**Note:** this loop pattern assumes `bits` **is not modified during traversal**. `BitSet` is mutable and does not synchronize concurrent operations. When handling multithreaded data, use a snapshot or proper synchronization; do not assume the bit set stays unchanged if another thread can call `set`/`clear`.
 
-### 5.1. Bắt đầu từ một cận trên cụ thể
+### 5.1. Starting from a Specific Upper Bound
 
-Không phải lúc nào ta cũng muốn tìm từ bit set cao nhất. Nếu bài toán chỉ xem các bit `0..maxIndex`:
+You do not always want to search from the highest set bit. If the problem only considers bits `0..maxIndex`:
 
 ~~~java
 for (int i = bits.previousSetBit(maxIndex);
@@ -275,9 +275,9 @@ for (int i = bits.previousSetBit(maxIndex);
 }
 ~~~
 
-Đoạn minh họa này cần định nghĩa `maxIndex >= 0`, `bits` và `consume`. Nó bỏ qua mọi set bit có chỉ số cao hơn `maxIndex` mà không cần xóa chúng.
+This illustrative snippet requires `maxIndex >= 0`, `bits`, and `consume` to be defined. It ignores any set bits with indices higher than `maxIndex` without needing to clear them.
 
-Nếu chỉ muốn miền `[lowerInclusive, upperInclusive]`, thêm điều kiện dừng:
+If you only want the range `[lowerInclusive, upperInclusive]`, add a stopping condition:
 
 ~~~java
 for (int i = bits.previousSetBit(upperInclusive);
@@ -287,11 +287,11 @@ for (int i = bits.previousSetBit(upperInclusive);
 }
 ~~~
 
-Cần xác thực `0 <= lowerInclusive <= upperInclusive` trước khi duyệt. Vòng lặp dừng khi kết quả nhỏ hơn cận dưới hoặc là `-1`. Cận trên và cận dưới ở đây đều **inclusive** theo thiết kế bài toán.
+Validate `0 <= lowerInclusive <= upperInclusive` before iterating. The loop stops when the result falls below the lower bound or equals `-1`. Both upper and lower bounds here are **inclusive** by problem design.
 
-## 6. Duyệt bit clear theo chiều ngược: phải chọn **phạm vi hữu hạn**
+## 6. Traversing Clear Bits Backward: You Must Choose a **Finite Range**
 
-Vòng lặp tìm các vị trí trống có dạng:
+A loop finding free positions has the form:
 
 ~~~java
 for (int i = bits.previousClearBit(upperInclusive);
@@ -301,13 +301,13 @@ for (int i = bits.previousClearBit(upperInclusive);
 }
 ~~~
 
-Đoạn minh họa này yêu cầu `upperInclusive >= 0`. Khác với duyệt bit set bằng `bits.length() - 1`, duyệt clear phải dựa vào **cận trên do nghiệp vụ cung cấp**, ví dụ `slotCount - 1`.
+This illustrative snippet requires `upperInclusive >= 0`. Unlike traversing set bits using `bits.length() - 1`, traversing clear bits must rely on a **business-provided upper bound**, such as `slotCount - 1`.
 
-Nếu bạn viết `previousClearBit(Integer.MAX_VALUE)` để “tìm slot trống gần nhất” mà không có giới hạn, phương thức có thể trả một chỉ số **rất lớn và hoàn toàn ngoài phạm vi nghiệp vụ**. Vòng lặp tiếp tục giảm chỉ số trong một không gian bit rộng vô nghĩa, có thể tốn nhiều tài nguyên và thời gian.
+If you write `previousClearBit(Integer.MAX_VALUE)` to "find the nearest free slot" without a bound, the method can return an index **far too large and completely outside the business domain**. The loop then continues decrementing through a pointlessly vast bit space, consuming significant time and resources.
 
-### 6.1. Tìm một vị trí trống cuối cùng trong danh sách slot
+### 6.1. Finding the Last Free Position in a Slot List
 
-Giả sử `occupied` đánh dấu slot đã dùng, và có `slotCount` slot hợp lệ đánh số 0..`slotCount - 1`. Ta muốn tìm slot trống **gần phía cuối nhất**:
+Suppose `occupied` marks used slots, and there are `slotCount` valid slots numbered 0..`slotCount - 1`. We want the free slot **closest to the end**:
 
 ~~~java
 static int lastFreeSlot(BitSet occupied, int slotCount) {
@@ -321,20 +321,20 @@ static int lastFreeSlot(BitSet occupied, int slotCount) {
 }
 ~~~
 
-Đây là **phương thức có thể biên dịch khi đặt trong lớp có import `java.util.BitSet`**. Kết quả:
+This is a **compilable method when placed inside a class with `import java.util.BitSet`**. Results:
 
-- Nếu mọi slot `0..slotCount-1` đều occupied, trả `-1`.
-- Nếu slot cuối cùng trống, trả `slotCount - 1`.
-- Nếu slot cuối cùng đã dùng, tìm lùi tới slot trống gần nhất.
-- Nếu `slotCount == 0`, trả `-1`, không gọi tìm từ một miền không tồn tại.
-- Nếu `slotCount < 0`, báo lỗi đầu vào, không âm thầm coi là một miền rỗng.
-- Các bit đang set có chỉ số **ngoài miền slot** không ảnh hưởng kết quả vì mốc tìm đã được giới hạn.
+- If all slots `0..slotCount-1` are occupied, returns `-1`.
+- If the last slot is free, returns `slotCount - 1`.
+- If the last slot is used, searches backward for the nearest free slot.
+- If `slotCount == 0`, returns `-1` instead of searching an empty domain.
+- If `slotCount < 0`, throws an input error rather than silently treating it as an empty domain.
+- Set bits with indices **outside the slot range** do not affect the result because the search mark is bounded.
 
-Đây là ví dụ ứng dụng hữu ích hơn việc gọi `previousClearBit(bits.length() - 1)`: độ dài logic của tập slot và vị trí bit set cao nhất là hai khái niệm có thể khác nhau.
+This is a more practical application example than calling `previousClearBit(bits.length() - 1)`: the logical length of the slot domain and the highest set bit position are two concepts that can differ.
 
-### 6.2. Tìm trong một khoảng bất kỳ
+### 6.2. Searching Within an Arbitrary Interval
 
-Nếu chỉ được chọn vị trí từ `lowerInclusive` đến `upperInclusive`:
+If you may only pick positions from `lowerInclusive` to `upperInclusive`:
 
 ~~~java
 static int lastClearInRange(
@@ -347,36 +347,36 @@ static int lastClearInRange(
 }
 ~~~
 
-Đây là **phương thức minh họa**. Điều kiện trả `found >= lowerInclusive` ngăn kết quả nằm bên trái miền được phép. Với `previousSetBit`, chỉ cần thay lời gọi tương ứng để tìm bit đang set:
+This is an **illustrative method**. Returning `found >= lowerInclusive ? found : -1` prevents results to the left of the allowed range. For `previousSetBit`, simply swap in the corresponding call to find a set bit:
 
 ~~~java
 int found = bits.previousSetBit(upperInclusive);
 return found >= lowerInclusive ? found : -1;
 ~~~
 
-Hai dòng cuối là một **đoạn minh họa bên trong helper tương ứng**, không phải toàn bộ phương thức thứ hai. Nếu dùng `-1` để biểu thị “không thấy”, hãy ghi rõ vì 0 là chỉ số hoàn toàn hợp lệ.
+Those last two lines are an **illustrative snippet inside the corresponding helper**, not a full second method. If `-1` denotes "not found", document it clearly since 0 is a completely valid index.
 
-## 7. Phân biệt `-1` là kết quả tìm kiếm và đầu vào hợp lệ
+## 7. Distinguishing `-1` as Search Result vs. Valid Input
 
-Cả `previousSetBit` và `previousClearBit` đều có xử lý đặc biệt với tham số âm:
+Both `previousSetBit` and `previousClearBit` have special handling for negative arguments:
 
-| Giá trị `fromIndex` | Hành vi |
+| `fromIndex` value | Behavior |
 | --- | --- |
-| `>= 0` | Tìm từ chỉ số này, bao gồm chính chỉ số đó |
-| `-1` | Trả ngay `-1` |
-| `< -1` | Ném `IndexOutOfBoundsException` |
+| `>= 0` | Searches from this index, inclusive |
+| `-1` | Immediately returns `-1` |
+| `< -1` | Throws `IndexOutOfBoundsException` |
 
-Đây là một khác biệt với nhiều phương thức chỉ số của `BitSet` như `get`, `set` và `clear`, vốn yêu cầu chỉ số không âm. Phân biệt quy tắc riêng của từng API thay vì cho rằng toàn bộ `BitSet` cho phép `-1`.
+This differs from many index-based `BitSet` methods such as `get`, `set`, and `clear`, which require non-negative indices. Distinguish each API's rules rather than assuming all of `BitSet` permits `-1`.
 
-Vì sao `-1` có ích? Khi vòng lặp đang ở chỉ số 0, biểu thức `i - 1` trở thành `-1`. Phương thức trả lại sentinel và vòng lặp kết thúc tự nhiên.
+Why is `-1` useful? When a loop is at index 0, `i - 1` evaluates to `-1`. The method returns the sentinel and the loop terminates naturally.
 
-Tuy nhiên, nếu chỉ số xuất phát được tính từ dữ liệu không tin cậy, **đừng chuyển mọi số âm thành “không tìm thấy”**. `-2`, `-3` và các giá trị nhỏ hơn có thể biểu thị lỗi logic; hãy kiểm tra giới hạn đầu vào nếu chúng được tính từ kích thước, phân đoạn hoặc vị trí của người dùng.
+However, if the starting index is computed from untrusted data, **do not turn every negative number into "not found"**. `-2`, `-3`, and smaller values can indicate logic bugs; validate input bounds if they are computed from sizes, offsets, or user-supplied positions.
 
-**Bẫy trừ chỉ số:** khi một helper nhận `slotCount` và gọi `previousClearBit(slotCount - 1)`, cần xử lý riêng `slotCount == 0`, vì không có slot hợp lệ. Với đếm số slot âm, phải từ chối thay vì dựa vào xử lý sentinel.
+**Index-subtraction pitfall:** when a helper takes `slotCount` and calls `previousClearBit(slotCount - 1)`, handle `slotCount == 0` separately since there are no valid slots. For negative slot counts, reject them instead of relying on sentinel handling.
 
-## 8. So sánh với vòng lặp `get(i)` và API duyệt khác
+## 8. Comparison with a `get(i)` Loop and Other Traversal APIs
 
-Có thể tự viết tìm kiếm ngược theo từng chỉ số:
+You could write a backward search index by index yourself:
 
 ~~~java
 int found = -1;
@@ -388,42 +388,42 @@ for (int i = fromIndex; i >= 0; i--) {
 }
 ~~~
 
-Đây là đoạn minh họa tìm **bit set** với `fromIndex >= 0`. Nó kiểm tra từng chỉ số, có thể bao gồm nhiều vị trí clear liên tiếp.
+This is an illustrative snippet finding a **set bit** with `fromIndex >= 0`. It inspects every index, potentially stepping through many consecutive clear positions.
 
-Trong khi đó:
+By contrast:
 
 ~~~java
 int found = bits.previousSetBit(fromIndex);
 ~~~
 
-diễn đạt trực tiếp mục tiêu tìm kiếm và để `BitSet` xử lý biểu diễn bit nội bộ. Với bit set thưa, duyệt bằng các phương thức tìm vị trí có thể tránh việc viết code ứng dụng kiểm tra từng chỉ số. **Không hứa hẹn một độ phức tạp cụ thể không được Javadoc cam kết**; benchmark nếu bạn cần tối ưu một workload đặc thù.
+expresses the search intent directly and lets `BitSet` handle the internal bit representation. For sparse bit sets, traversing with position-search methods avoids application code checking every index. **Do not promise a specific complexity not guaranteed by the Javadoc**; benchmark if you need to optimize a particular workload.
 
-### 8.1. Khi nào dùng `nextSetBit`, `nextClearBit`?
+### 8.1. When to Use `nextSetBit`, `nextClearBit`?
 
-- Duyệt **tăng dần**, muốn tìm về phía chỉ số lớn hơn: dùng `nextSetBit` hoặc `nextClearBit`.
-- Duyệt **giảm dần**, muốn tìm về phía chỉ số nhỏ hơn: dùng `previousSetBit` hoặc `previousClearBit`.
-- Cần tất cả chỉ số set có thể dùng `BitSet.stream()` trên Java hiện đại, nhưng `stream()` đưa các bit set theo **thứ tự tăng dần**, không thay thế trực tiếp vòng lặp tìm ngược khi cần dừng sớm từ cận trên.
-- Muốn hỏi trạng thái của **một** chỉ số, dùng `get(i)`; không cần một tìm kiếm ngược.
+- Traversing **forward**, searching toward larger indices: use `nextSetBit` or `nextClearBit`.
+- Traversing **backward**, searching toward smaller indices: use `previousSetBit` or `previousClearBit`.
+- If you need all set indices, you can use `BitSet.stream()` in modern Java, but `stream()` yields set bits in **ascending order** and does not directly replace a backward loop when you need early exit from an upper bound.
+- To check the state of **one** index, use `get(i)`; no backward search is needed.
 
-Đừng dùng `previousClearBit` để “bật” hoặc “tắt” bit. Nó chỉ tìm kiếm. Khi cần sửa trạng thái, dùng `set`, `clear` hoặc `flip` ở vị trí phù hợp sau khi đã kiểm tra miền nghiệp vụ.
+Do not use `previousClearBit` to "set" or "clear" bits. It only searches. When you need to modify state, call `set`, `clear`, or `flip` at the appropriate position after validating business bounds.
 
-## 9. Những tình huống cần chú ý khi dữ liệu thay đổi
+## 9. Situations to Watch Out for When Data Changes
 
-### 9.1. BitSet không tự mang giới hạn chỉ số của bài toán
+### 9.1. BitSet Does Not Carry the Problem's Index Limit
 
-Trong ứng dụng quản lý 16 slot, `BitSet` có thể có dung lượng lưu trữ lớn hơn 16 và có các bit clear ở vị trí rất xa. Cần giữ `slotCount` hoặc `upperInclusive` riêng nếu muốn tìm vị trí còn trống. Đừng dùng `size()` thay cho số slot, và đừng nghĩ `previousClearBit(999)` sẽ tự giới hạn trong 16 slot.
+In an application managing 16 slots, `BitSet` may have storage capacity larger than 16 and clear bits at far-out positions. Store `slotCount` or `upperInclusive` separately when searching for free slots. Do not use `size()` instead of slot count, and do not assume `previousClearBit(999)` automatically stays within 16 slots.
 
-### 9.2. BitSet rỗng
+### 9.2. Empty BitSet
 
-Một `BitSet` rỗng có `length() == 0` và `previousSetBit(k) == -1` cho mọi `k >= 0`. Trong khi đó, `previousClearBit(k) == k` với `k >= 0`. Việc ứng dụng coi “không có slot nào tồn tại” hay “mọi slot chưa sử dụng” là quyết định **ngoài BitSet**.
+An empty `BitSet` has `length() == 0` and `previousSetBit(k) == -1` for all `k >= 0`. Meanwhile, `previousClearBit(k) == k` for `k >= 0`. Whether the application treats this as "no slots exist" or "all slots are unused" is a decision **outside BitSet**.
 
-### 9.3. Dữ liệu đầy trong một tiền tố
+### 9.3. Data Full in a Prefix
 
-Nếu tất cả bit `0..4` đều set, `previousClearBit(4) == -1`; nhưng `previousClearBit(5) == 5`. Hàm không nói “không còn bit clear ở bất kỳ đâu”, mà nói **không còn bit clear trong miền từ chỉ số mốc trở xuống**.
+If all bits `0..4` are set, `previousClearBit(4) == -1`; yet `previousClearBit(5) == 5`. The method does not say "there are no clear bits anywhere"; it says **there are no clear bits in the range from the starting mark downward**.
 
-### 9.4. Nhiều luồng và trạng thái nhất quán
+### 9.4. Multiple Threads and Consistent State
 
-`BitSet` là mutable; các phương thức tìm kiếm không tự biến thao tác “tìm rồi đánh dấu” thành một **giao dịch nguyên tử**. Ví dụ, hai luồng cùng làm:
+`BitSet` is mutable; search methods do not automatically turn "find then mark" into an **atomic transaction**. For example, if two threads both run:
 
 ~~~java
 int free = occupied.previousClearBit(lastSlot);
@@ -432,88 +432,88 @@ if (free >= 0) {
 }
 ~~~
 
-Đây là **đoạn minh họa không đồng bộ**. Hai luồng có thể cùng thấy một slot trống trước khi một trong hai set bit. Nếu cần cấp phát slot duy nhất, bảo vệ thao tác tìm-và-đánh-dấu bằng khóa, cơ chế đồng bộ thích hợp hoặc một thiết kế concurrency-safe khác. Không dựa vào `BitSet` như một bộ cấp phát slot thread-safe mặc định.
+This is an **unsynchronized illustrative snippet**. Two threads can see the same free slot before either sets the bit. If unique slot allocation is needed, protect the find-and-mark operation with a lock, appropriate synchronization, or another concurrency-safe design. Do not rely on `BitSet` as a thread-safe slot allocator by default.
 
-### 9.5. Đầu vào quá lớn
+### 9.5. Overly Large Inputs
 
-`previousSetBit(Integer.MAX_VALUE)` có thể tìm bit set gần nhất nếu có; `previousClearBit(Integer.MAX_VALUE)` có thể trả chính `Integer.MAX_VALUE` khi bit đó clear. Nhưng việc dùng chỉ số cực lớn để **khởi tạo hoặc set bit ở vị trí đó** có thể tạo nhu cầu bộ nhớ rất lớn. Truy vấn clear và cấp phát bit mới là hai thao tác khác nhau.
+`previousSetBit(Integer.MAX_VALUE)` can find the nearest set bit if one exists; `previousClearBit(Integer.MAX_VALUE)` can return `Integer.MAX_VALUE` itself when that bit is clear. However, using an extremely large index to **initialize or set a bit at that position** can create huge memory demands. Querying clear bits and allocating new bits are two different operations.
 
-Không biến kết quả cao bất thường thành thao tác `set(...)` nếu không xác thực giới hạn nghiệp vụ và ngân sách tài nguyên.
+Never feed an unexpectedly high result into `set(...)` without validating business bounds and resource budgets.
 
-## 10. Sai lầm phổ biến
+## 10. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Nghĩ `previousSetBit(k)` luôn bắt đầu tại `k-1` | Bỏ sót bit đang set ngay tại mốc | Nhớ **bao gồm `k`** |
-| Nghĩ `previousClearBit(k)` chỉ tìm trong `length()` | Có thể nhận chỉ số vượt vùng set cao nhất | Dùng cận trên **do ứng dụng xác định** |
-| Tăng hoặc giữ nguyên mốc sau một lần tìm | Lặp lại chính bit vừa tìm | Dùng `i - 1` khi cần duyệt sang bên trái |
-| Viết `while (i > 0)` | Bỏ sót bit ở vị trí 0 | Dùng `i >= 0` và sentinel `-1` |
-| Dùng `size()` để xác định số slot | Lẫn dung lượng nội bộ với miền dữ liệu | Giữ `slotCount` riêng |
-| Dùng `cardinality()` làm chỉ số bit cuối | Sai khi bit set rời rạc | Dùng `length()-1` cho set bit cuối, hoặc cận nghiệp vụ |
-| Cho rằng `-1` luôn là lỗi đầu vào | Không hiểu vòng lặp duyệt ngược hợp lệ | `-1` trả `-1`; chỉ nhỏ hơn `-1` mới bị từ chối |
-| Dùng `previousClearBit` mà không ràng buộc miền trống hợp lệ | Chọn chỉ số quá xa hoặc làm vòng lặp vô nghĩa | Xác thực `upperInclusive`/`slotCount` |
-| Quên rằng tìm kiếm không tự set/clear bit | Slot trống có thể bị chọn lại | Nếu cần cấp phát, thực hiện `set` trong vùng đồng bộ đúng |
-| Cho rằng kết quả là boolean | Dùng sai điều kiện tìm thấy | Kiểm tra `index >= 0` trước khi sử dụng |
-| Dùng `BitSet` đồng thời từ nhiều luồng không có bảo vệ | Có thể không nhất quán hoặc cấp phát trùng | Dùng đồng bộ hóa hoặc cấu trúc khác phù hợp |
+| Thinking `previousSetBit(k)` always starts at `k-1` | Misses a bit that is set right at the mark | Remember **it includes `k`** |
+| Thinking `previousClearBit(k)` only searches inside `length()` | Can return an index past the highest set region | Use an upper bound **defined by the application** |
+| Incrementing or keeping the mark unchanged after a match | Repeats the same bit just found | Use `i - 1` when traversing leftward |
+| Writing `while (i > 0)` | Skips bit at position 0 | Use `i >= 0` and sentinel `-1` |
+| Using `size()` to determine slot count | Confuses internal capacity with data domain | Keep `slotCount` separate |
+| Using `cardinality()` as the last bit's index | Wrong when set bits are sparse | Use `length()-1` for last set bit, or business bound |
+| Assuming `-1` is always an input error | Misunderstands valid backward loop termination | `-1` returns `-1`; only values below `-1` are rejected |
+| Calling `previousClearBit` without bounding the valid free range | Picks far-away indices or runs pointless loops | Validate `upperInclusive`/`slotCount` |
+| Forgetting that searching does not set/clear bits | Same free slot can be chosen twice | For allocation, call `set` inside proper synchronization |
+| Assuming the return value is boolean | Uses wrong found condition | Check `index >= 0` before using |
+| Using `BitSet` concurrently from multiple threads without protection | Risks inconsistency or duplicate allocations | Use synchronization or another suitable structure |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** Một `BitSet` có bit set ở `{2, 5, 9}`. `previousSetBit(8)` trả gì? `previousSetBit(9)` trả gì?
+**Exercise 1.** A `BitSet` has bits set at `{2, 5, 9}`. What does `previousSetBit(8)` return? What does `previousSetBit(9)` return?
 
-**Đáp án:** Từ 8, bit set gần nhất là 5 nên trả `5`. Từ 9, bit 9 đang set nên trả `9`.
+**Answer:** From 8, the nearest set bit is 5, so it returns `5`. From 9, bit 9 is set, so it returns `9`.
 
-**Bài 2.** Cùng dữ liệu `{2, 5, 9}`, `previousClearBit(9)` và `previousClearBit(6)` trả gì?
+**Exercise 2.** With the same `{2, 5, 9}`, what do `previousClearBit(9)` and `previousClearBit(6)` return?
 
-**Đáp án:** Từ 9, bit 9 set, bit 8 clear nên trả `8`. Từ 6, bit 6 clear nên trả `6`.
+**Answer:** From 9, bit 9 is set and bit 8 is clear, so it returns `8`. From 6, bit 6 is clear, so it returns `6`.
 
-**Bài 3.** Nếu mọi bit từ 0 đến 7 đều set, `previousClearBit(7)` có trả 8 vì 8 đang clear không?
+**Exercise 3.** If all bits from 0 to 7 are set, does `previousClearBit(7)` return 8 because 8 is clear?
 
-**Đáp án:** **Không.** Phương thức tìm **ngược** và không vượt mốc 7; kết quả `-1`. Nếu tìm từ 8, kết quả mới là `8`.
+**Answer:** **No.** The method searches **backward** and does not go past mark 7; the result is `-1`. Only if you search from 8 is the result `8`.
 
-**Bài 4.** `BitSet` trống, `previousClearBit(500)` trả gì? Điều đó có khẳng định ứng dụng có ít nhất 501 slot không?
+**Exercise 4.** On an empty `BitSet`, what does `previousClearBit(500)` return? Does that confirm the application has at least 501 slots?
 
-**Đáp án:** Trả `500` vì bit đó mặc định clear. Nó **không** nói gì về số slot hợp lệ của ứng dụng; đó là giới hạn do ứng dụng tự quản lý.
+**Answer:** Returns `500` because that bit defaults to clear. It says **nothing** about how many valid slots the application has; that limit is managed by the application itself.
 
-**Bài 5.** Vì sao vòng lặp `for (i = bits.previousSetBit(k); i >= 0; i = bits.previousSetBit(i))` nguy hiểm?
+**Exercise 5.** Why is the loop `for (i = bits.previousSetBit(k); i >= 0; i = bits.previousSetBit(i))` dangerous?
 
-**Đáp án:** `previousSetBit(i)` bao gồm chỉ số `i` đang set nên sẽ trả lại chính `i`, tạo vòng lặp vô hạn. Phải dùng `previousSetBit(i - 1)` sau khi xử lý vị trí hiện tại.
+**Answer:** `previousSetBit(i)` includes index `i` which is set, so it returns `i` again, causing an infinite loop. You must use `previousSetBit(i - 1)` after processing the current position.
 
-**Bài 6.** Khi `i == 0`, gọi `previousSetBit(i - 1)` có bị lỗi không? Còn `previousSetBit(-2)`?
+**Exercise 6.** When `i == 0`, does calling `previousSetBit(i - 1)` fail? What about `previousSetBit(-2)`?
 
-**Đáp án:** `previousSetBit(-1)` trả `-1` hợp lệ để kết thúc. `previousSetBit(-2)` gây `IndexOutOfBoundsException`.
+**Answer:** `previousSetBit(-1)` validly returns `-1` to terminate. `previousSetBit(-2)` throws `IndexOutOfBoundsException`.
 
-**Bài 7.** Một hệ thống có `slotCount=5`; `occupied` đã set `{0,1,3,4}`. `lastFreeSlot(occupied, 5)` trả gì?
+**Exercise 7.** A system has `slotCount=5`; `occupied` has `{0,1,3,4}` set. What does `lastFreeSlot(occupied, 5)` return?
 
-**Đáp án:** Trả `2`, vì 4 và 3 set, còn 2 clear; không tìm các vị trí ngoài 0..4.
+**Answer:** Returns `2`, because 4 and 3 are set while 2 is clear; it does not search positions outside 0..4.
 
-**Bài 8.** Nếu gọi `lastFreeSlot(occupied, 0)`, kết quả phù hợp là gì và vì sao không nên lấy `size()` thay cho 0?
+**Exercise 8.** If `lastFreeSlot(occupied, 0)` is called, what is the proper result and why should `size()` not be used instead of 0?
 
-**Đáp án:** Trả `-1` vì miền slot hợp lệ rỗng. `BitSet.size()` chỉ là dung lượng lưu trữ, không thể biến một hệ thống có 0 slot thành hệ thống có hàng chục slot.
+**Answer:** Returns `-1` because the valid slot domain is empty. `BitSet.size()` is only storage capacity and cannot turn a 0-slot system into one with dozens of slots.
 
-**Bài 9.** Hai luồng đồng thời gọi `previousClearBit(lastSlot)` rồi `set(index)`. Có thể chọn cùng một slot không?
+**Exercise 9.** Two threads concurrently call `previousClearBit(lastSlot)` and then `set(index)`. Can they pick the same slot?
 
-**Đáp án:** Có thể. Tìm và set là hai thao tác rời nhau, không tự atomic. Cần đồng bộ nếu có yêu cầu cấp phát slot duy nhất.
+**Answer:** Yes. Searching and setting are two separate operations, not atomic together. Synchronization is required if unique slot allocation is required.
 
-## 12. Checklist áp dụng
+## 12. Application Checklist
 
-- [ ] Dùng `previousSetBit(k)` khi cần tìm bit **1** gần nhất từ `k` trở về 0.
-- [ ] Dùng `previousClearBit(k)` khi cần tìm bit **0** gần nhất từ `k` trở về 0.
-- [ ] Nhớ cả hai xét **chính `k`**, không tự bỏ qua bit tại mốc.
-- [ ] Kiểm tra `>= 0` trước khi dùng kết quả tìm kiếm như chỉ số hợp lệ.
-- [ ] Khi duyệt ngược nhiều phần tử, tiếp tục từ `i - 1` để không lặp lại phần tử vừa thấy.
-- [ ] Hiểu `-1` là sentinel được hỗ trợ; giá trị đầu vào `< -1` gây lỗi.
-- [ ] Với bit clear, luôn xác định cận trên nghiệp vụ; không suy diễn cận từ `length()` hoặc `size()`.
-- [ ] Phân biệt `length()` (bit set cao nhất + 1), `cardinality()` (số bit set) và `size()` (dung lượng lưu trữ).
-- [ ] Nếu cần miền `[low, high]`, kiểm tra `low >= 0`, `high >= low` và kết quả không nhỏ hơn `low`.
-- [ ] Hiểu `previous...` chỉ truy vấn, không tự thay đổi BitSet hoặc đồng bộ thao tác cấp phát.
-- [ ] Kiểm thử cả: BitSet rỗng, bit 0, miền đã set kín, mốc cao hơn bit cuối, `-1` và `-2`.
-- [ ] Dùng API hiện đại, kiểm tra các giả định trên JDK đang hỗ trợ.
+- [ ] Use `previousSetBit(k)` when searching for the nearest **1** bit from `k` down to 0.
+- [ ] Use `previousClearBit(k)` when searching for the nearest **0** bit from `k` down to 0.
+- [ ] Remember both inspect **`k` itself**, without automatically skipping the mark bit.
+- [ ] Check `>= 0` before using a search result as a valid index.
+- [ ] When iterating backward across multiple elements, continue from `i - 1` so you do not repeat the element just seen.
+- [ ] Understand that `-1` is a supported sentinel; inputs `< -1` cause errors.
+- [ ] For clear bits, always specify a business upper bound; do not infer bounds from `length()` or `size()`.
+- [ ] Distinguish `length()` (highest set bit + 1), `cardinality()` (count of set bits), and `size()` (storage capacity).
+- [ ] If a `[low, high]` range is needed, verify `low >= 0`, `high >= low`, and that the result is not less than `low`.
+- [ ] Remember `previous...` only queries; it does not mutate the BitSet or synchronize allocation.
+- [ ] Test all of: empty BitSet, bit 0, fully set prefix, mark above the last bit, `-1`, and `-2`.
+- [ ] Use modern APIs and verify assumptions on the supported JDK.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-- [Javadoc Java SE 21 — BitSet.previousSetBit(int)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/BitSet.html#previousSetBit(int)): định nghĩa tìm bit set ngược, giá trị `-1` và lỗi đầu vào quá âm.
-- [Javadoc Java SE 21 — BitSet.previousClearBit(int)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/BitSet.html#previousClearBit(int)): định nghĩa tìm bit clear ngược và các ranh giới.
-- [Javadoc Java SE 21 — BitSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/BitSet.html): tính chất bit mặc định clear, các phương thức `length()`, `cardinality()`, `size()`, `set` và `get`.
-- [Javadoc Java SE 21 — BitSet.stream()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/BitSet.html#stream()): stream chỉ số các bit set, thích hợp khi cần duyệt tăng dần.
+- [Java SE 21 Javadoc — BitSet.previousSetBit(int)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/BitSet.html#previousSetBit(int)): definition of backward set-bit search, `-1` return, and overly negative input errors.
+- [Java SE 21 Javadoc — BitSet.previousClearBit(int)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/BitSet.html#previousClearBit(int)): definition of backward clear-bit search and boundaries.
+- [Java SE 21 Javadoc — BitSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/BitSet.html): default clear-bit property, `length()`, `cardinality()`, `size()`, `set`, and `get` methods.
+- [Java SE 21 Javadoc — BitSet.stream()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/BitSet.html#stream()): stream of set bit indices, suitable when ascending traversal is needed.
 
-**Kết luận:** `previousSetBit` và `previousClearBit` là công cụ tìm vị trí bit theo chiều giảm dần, trả **chỉ số** và bao gồm điểm xuất phát. Khác biệt quan trọng nhất không nằm ở cú pháp mà ở **cách hiểu miền bit**: bit clear mặc định tồn tại cả ngoài phần đã set, nên tìm slot trống phải có cận trên rõ ràng. Kết hợp sentinel `-1` và bước lặp `i - 1` giúp viết vòng lặp duyệt ngược đúng, gọn và không cần API lỗi thời.
+**Conclusion:** `previousSetBit` and `previousClearBit` are tools for finding bit positions in descending order, returning an **index** and including the starting point. The most important distinction is not syntax, but **how the bit domain is understood**: clear bits exist by default even beyond the set region, so finding free slots requires an explicit upper bound. Combining the `-1` sentinel with the `i - 1` step lets you write correct, concise backward loops without outdated APIs.

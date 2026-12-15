@@ -1,46 +1,46 @@
-# Quan hệ giữa kiểu suy luận và khả năng truy cập thành viên trong Java (Java 10+)
+# Relationship Between Inferred Types and Member Accessibility in Java (Java 10+)
 
-## 1. Mục tiêu: `var` thay đổi cách viết khai báo, không thay đổi luật truy cập thành viên
+## 1. Objective: `var` Changes Declaration Syntax, Not Member Access Rules
 
-Với Java 10 trở lên, `var` cho phép trình biên dịch **suy ra kiểu tĩnh của một biến cục bộ** từ biểu thức khởi tạo. Kiểu tĩnh đó quyết định những **field, phương thức và thành viên** nào mà mã Java được phép truy cập tại thời điểm biên dịch.
+From Java 10 onward, `var` lets the compiler **infer the static type of a local variable** from its initializer expression. That static type determines which **fields, methods, and members** Java code is permitted to access at compile time.
 
-Ví dụ dễ thấy:
+An easy-to-see example:
 
 ~~~java
-var text = "Java 10";        // Kiểu suy ra: String
-System.out.println(text.length()); // Hợp lệ vì String có length()
+var text = "Java 10";        // Inferred type: String
+System.out.println(text.length()); // Valid because String has length()
 
-Object broad = "Java 10";    // Kiểu tĩnh: Object
-// broad.length();           // Lỗi biên dịch: Object không khai báo length()
+Object broad = "Java 10";    // Static type: Object
+// broad.length();           // Compile error: Object does not declare length()
 ~~~
 
-Cả `text` và `broad` đều có thể trỏ tới một đối tượng `String`, nhưng **kiểu tĩnh của hai biến khác nhau**. Với `var`, trình biên dịch sử dụng kiểu của **biểu thức bên phải**; với `Object`, lập trình viên chủ động khai báo kiểu rộng.
+Both `text` and `broad` can point to a `String` object, yet **the static types of the two variables differ**. With `var`, the compiler uses the type of the **right-hand expression**; with `Object`, the programmer explicitly declares a broader type.
 
-Bài học giúp bạn:
-- Phân biệt **kiểu được suy luận**, **kiểu tĩnh đã khai báo** và **lớp đối tượng thực tế lúc chạy**.
-- Hiểu vì sao `var` có thể giúp gọi thêm phương thức khi initializer có kiểu cụ thể, nhưng không thể vượt qua các quy tắc truy cập của Java.
-- Giải thích cách **interface/lớp cha**, factory method, ép kiểu, generic và phương thức overload ảnh hưởng đến khả năng gọi thành viên.
-- Nắm sự khác nhau giữa **kiểm tra lời gọi theo kiểu tĩnh** và **chọn phương thức override theo kiểu runtime**.
-- Nhận biết trường hợp đặc biệt: `var` có thể giữ kiểu của **anonymous class** và cho phép dùng thành viên chỉ có ở lớp vô danh đó.
+This lesson helps you:
+- Distinguish the **inferred type**, the **declared static type**, and the **actual runtime class of the object**.
+- Understand why `var` can enable calling more methods when the initializer has a concrete type, yet cannot bypass Java's access rules.
+- Explain how **interfaces/superclasses**, factory methods, casts, generics, and overloaded methods affect member callability.
+- Grasp the difference between **checking a call by static type** and **selecting an overridden method by runtime type**.
+- Recognize a special case: `var` can preserve the type of an **anonymous class** and permit using members that exist only on that anonymous class.
 
-Các ví dụ chạy độc lập trong bài dùng JDK 17 trở lên. Những quy tắc này vẫn hữu ích trong Java hiện đại; không cần tính năng preview.
+The standalone runnable examples in this lesson use JDK 17 or later. These rules remain useful in modern Java; no preview features are required.
 
-## 2. Nguyên tắc nền tảng: kiểu tĩnh quyết định thành viên có thể gọi
+## 2. Fundamental Principle: Static Type Determines Callable Members
 
-Trong Java, một biểu thức có **kiểu tĩnh** tại thời điểm biên dịch. Khi viết `reference.method()` hoặc `reference.field`, trình biên dịch thực hiện kiểm tra theo kiểu tĩnh của `reference`:
+In Java, an expression has a **static type** at compile time. When writing `reference.method()` or `reference.field`, the compiler checks against the static type of `reference`:
 
-1. Kiểu đó có thành viên cần gọi không (trực tiếp hoặc kế thừa)?
-2. Thành viên có thể truy cập ở vị trí hiện tại không, theo `public`, `protected`, package-private hay `private`?
-3. Đối số và kiểu trả về có tương thích theo quy tắc của Java không?
-4. Nếu là phương thức overload, chữ ký nào áp dụng tại compile time?
+1. Does that type have the member being called (directly or inherited)?
+2. Is the member accessible at the current location, according to `public`, `protected`, package-private, or `private`?
+3. Are the arguments and return type compatible under Java's rules?
+4. If it is an overloaded method, which signature applies at compile time?
 
-Chỉ sau khi lời gọi hợp lệ, với **phương thức instance có thể override**, Java mới dùng cơ chế *dynamic dispatch* để chạy phần triển khai phù hợp với lớp thực tế của đối tượng. Sự lựa chọn runtime này **không biến một phương thức không có trong kiểu tĩnh trở thành hợp lệ**.
+Only after the call is valid does Java, for **overridable instance methods**, use *dynamic dispatch* to execute the implementation matching the actual runtime class of the object. This runtime selection **does not make a method absent from the static type valid**.
 
-Hãy nhớ: `var` không có nghĩa là “biến này luôn biết tất cả phương thức của đối tượng runtime”. Nó chỉ giúp trình biên dịch viết hộ kiểu tĩnh từ initializer.
+Remember: `var` does not mean "this variable always knows all methods of the runtime object." It merely lets the compiler fill in the static type from the initializer.
 
-## 3. Dùng `var` với constructor cụ thể: giữ được API của lớp cụ thể
+## 3. Using `var` with a Concrete Constructor: Preserving the Concrete Class API
 
-Giả sử có lớp `Dog` thực thi interface `Pet`:
+Suppose class `Dog` implements interface `Pet`:
 
 ~~~java
 interface Pet {
@@ -59,73 +59,73 @@ class Dog implements Pet {
 }
 ~~~
 
-*Đây là phần định nghĩa kiểu minh họa, chưa phải một tệp có `main` độc lập. Mục 8 có chương trình hoàn chỉnh.*
+*This is an illustrative type definition, not a standalone file with `main`. Section 8 contains a complete program.*
 
-So sánh:
+Compare:
 
 ~~~java
-var dog = new Dog();  // Kiểu tĩnh được suy ra là Dog
-Pet pet = new Dog();  // Kiểu tĩnh được khai báo là Pet
+var dog = new Dog();  // Inferred static type is Dog
+Pet pet = new Dog();  // Declared static type is Pet
 
-dog.sound();          // Hợp lệ: Dog có sound()
-dog.fetch();          // Hợp lệ: Dog có fetch()
-pet.sound();          // Hợp lệ: Pet khai báo sound()
-// pet.fetch();       // Lỗi biên dịch: Pet không khai báo fetch()
+dog.sound();          // Valid: Dog has sound()
+dog.fetch();          // Valid: Dog has fetch()
+pet.sound();          // Valid: Pet declares sound()
+// pet.fetch();       // Compile error: Pet does not declare fetch()
 ~~~
 
-Biến `pet` vẫn trỏ đến đối tượng `Dog`, nhưng **không thể gọi `fetch()` qua kiểu tĩnh `Pet`**. Muốn gọi thành viên riêng của `Dog`, cần một tham chiếu có kiểu tĩnh thích hợp hoặc thu hẹp kiểu an toàn.
+The variable `pet` still points to a `Dog` object, yet **`fetch()` cannot be called through static type `Pet`**. To invoke a `Dog`-specific member, you need a reference with an appropriate static type or safe type narrowing.
 
-`var dog = new Dog();` cũng khác với `Pet dog = new Dog();` về mặt thiết kế: cách thứ hai thể hiện một **hợp đồng interface**, giúp mã phụ thuộc ít hơn vào lớp triển khai.
+`var dog = new Dog();` also differs from `Pet dog = new Dog();` in design: the second expresses an **interface contract**, keeping code less coupled to the implementation class.
 
-## 4. `var` suy ra kiểu biểu thức, không suy ra lớp đối tượng thực tế
+## 4. `var` Infers the Expression Type, Not the Actual Runtime Object Class
 
-Kết quả suy luận phụ thuộc vào **kiểu trả về đã khai báo** của phương thức, kiểu của biến nguồn hoặc kiểu của biểu thức ép kiểu.
+The inference result depends on the **declared return type** of a method, the type of a source variable, or the type of a cast expression.
 
-Ví dụ (giả sử đã có `Pet`, `Dog` như trên):
+Example (assuming `Pet` and `Dog` as above):
 
 ~~~java
 static Pet createPet() {
     return new Dog();
 }
 
-// Bên trong một phương thức:
-var fromFactory = createPet(); // Kiểu suy ra: Pet
-// fromFactory.fetch();        // Lỗi: Pet không có fetch()
+// Inside a method:
+var fromFactory = createPet(); // Inferred type: Pet
+// fromFactory.fetch();        // Error: Pet does not have fetch()
 
 Pet interfaceRef = new Dog();
-var copied = interfaceRef;     // Kiểu suy ra: Pet
-// copied.fetch();             // Cũng lỗi: kiểu nguồn là Pet
+var copied = interfaceRef;     // Inferred type: Pet
+// copied.fetch();             // Also error: source type is Pet
 
-var direct = new Dog();        // Kiểu suy ra: Dog
-direct.fetch();                // Hợp lệ
+var direct = new Dog();        // Inferred type: Dog
+direct.fetch();                // Valid
 
-var widened = (Pet) new Dog(); // Kiểu suy ra: Pet
-// widened.fetch();            // Lỗi
+var widened = (Pet) new Dog(); // Inferred type: Pet
+// widened.fetch();            // Error
 ~~~
 
-**Mấu chốt:** Dù `createPet()` luôn trả về `new Dog()` trong ví dụ, chữ ký `static Pet createPet()` quy định biểu thức gọi có kiểu `Pet`. Trình biên dịch không mở thân phương thức rồi dùng lớp runtime để suy kiểu biến `fromFactory`.
+**Key point:** Even though `createPet()` always returns `new Dog()` in this example, the signature `static Pet createPet()` dictates that the call expression has type `Pet`. The compiler does not inspect the method body and use the runtime class to infer the type of `fromFactory`.
 
-Những hệ quả thường gặp:
-- API trả về `List<String>` thì `var items = api.getItems();` có kiểu tĩnh `List<String>`, dù implementation có thể là `ArrayList<String>`.
-- Biến nguồn khai báo `Object` thì `var next = source;` suy ra `Object`, bất kể `source` đang chứa `String`.
-- Ép kiểu ở initializer có thể làm kiểu được suy ra rộng hơn: `var value = (CharSequence) "Java";` suy ra `CharSequence`, cho phép `length()` nhưng không gọi trực tiếp `toUpperCase()` của `String`.
+Common consequences:
+- If an API returns `List<String>`, then `var items = api.getItems();` has static type `List<String>`, even if the implementation may be `ArrayList<String>`.
+- If a source variable is declared `Object`, then `var next = source;` infers `Object`, regardless of whether `source` currently holds a `String`.
+- Casting in the initializer can widen the inferred type: `var value = (CharSequence) "Java";` infers `CharSequence`, allowing `length()` but not calling `String`'s `toUpperCase()` directly.
 
-`var` không lưu “kiểu gốc” của đối tượng trước khi bị nhìn qua interface, lớp cha hoặc phép ép kiểu. Kiểu suy ra chỉ là kiểu của **biểu thức khởi tạo** được Java xác định.
+`var` does not remember the "original type" of an object before it was viewed through an interface, superclass, or cast. The inferred type is strictly the type of the **initializer expression** determined by Java.
 
-## 5. Runtime polymorphism không thay thế kiểm tra kiểu tĩnh
+## 5. Runtime Polymorphism Does Not Replace Static Type Checking
 
-Khi interface hoặc lớp cha khai báo một phương thức, một lớp con có thể **override** phương thức đó. Biến kiểu interface/lớp cha vẫn gọi được phương thức chung, và Java thực thi bản override ở runtime.
+When an interface or superclass declares a method, a subclass can **override** that method. A variable of the interface/superclass type can still invoke the common method, and Java executes the overridden version at runtime.
 
 ~~~java
 Pet pet = new Dog();
-System.out.println(pet.sound()); // woof, gọi implementation của Dog
+System.out.println(pet.sound()); // woof, calls Dog's implementation
 
-// pet.fetch(); // Lỗi biên dịch: Pet không khai báo fetch()
+// pet.fetch(); // Compile error: Pet does not declare fetch()
 ~~~
 
-Việc `sound()` chạy bản của `Dog` không có nghĩa biến `pet` có kiểu tĩnh `Dog`. **Điều kiện được phép gọi** và **phần triển khai được chạy** là hai quyết định khác nhau.
+The fact that `sound()` runs `Dog`'s version does not mean `pet` has static type `Dog`. **Whether a call is permitted** and **which implementation runs** are two separate decisions.
 
-Nếu muốn truy cập chức năng riêng của `Dog`, Java 17+ hỗ trợ pattern matching với `instanceof`:
+If you want to access `Dog`-specific functionality, Java 17+ supports pattern matching with `instanceof`:
 
 ~~~java
 Pet pet = new Dog();
@@ -134,23 +134,23 @@ if (pet instanceof Dog dog) {
 }
 ~~~
 
-Biến `dog` trong nhánh `if` có kiểu tĩnh `Dog`, nhờ đó `fetch()` hợp lệ. Biến `pet` bên ngoài **vẫn** là `Pet` và không tự đổi kiểu. Cách này đặc biệt hữu ích khi thực sự cần xử lý hành vi riêng của một implementation, nhưng không nên lạm dụng nếu có thể khai báo hành vi chung ở interface.
+The `dog` variable inside the `if` branch has static type `Dog`, so `fetch()` is valid. The outer `pet` variable **remains** `Pet` and does not automatically change types. This approach is particularly useful when you genuinely need to handle implementation-specific behavior, though it should not be overused if the shared behavior can be declared on the interface.
 
-**Đừng ép kiểu mù quáng**:
+**Do not cast blindly**:
 
 ~~~java
-// Dog dog = (Dog) somePet; // Có thể ném ClassCastException nếu đối tượng không là Dog
+// Dog dog = (Dog) somePet; // May throw ClassCastException if the object is not a Dog
 ~~~
 
-Pattern matching `instanceof` kiểm tra trước khi sử dụng; việc chọn phép ép kiểu phải dựa trên điều kiện thực tế, không dựa vào `var`.
+Pattern matching `instanceof` checks before use; choosing to cast must be based on actual conditions, not on `var`.
 
-## 6. Field và phương thức: truy cập khác nhau khi dùng lớp cha
+## 6. Fields and Methods: Different Access Behavior When Using a Superclass
 
-Thành viên có cùng tên ở lớp cha và lớp con có thể tạo ra hai cơ chế khác nhau:
-- **Phương thức instance được override**: Java chọn implementation theo lớp runtime sau khi xác định lời gọi hợp lệ.
-- **Field bị che khuất (field hiding)**: việc tham chiếu tên field được quyết định theo **kiểu tĩnh của biểu thức bên trái dấu chấm**, không theo lớp runtime.
+Members with the same name in a superclass and subclass can trigger two different mechanisms:
+- **Overridden instance methods**: Java selects the implementation by runtime class after verifying the call is valid.
+- **Hidden fields (field hiding)**: field name resolution is decided by the **static type of the expression to the left of the dot**, not by the runtime class.
 
-Tạo tệp **VarMemberResolutionDemo.java**:
+Create the file **VarMemberResolutionDemo.java**:
 
 ~~~java
 public class VarMemberResolutionDemo {
@@ -176,9 +176,9 @@ public class VarMemberResolutionDemo {
     }
 
     public static void main(String[] args) {
-        var concrete = new Child(); // Kiểu tĩnh Child
-        Parent view = concrete;     // Kiểu tĩnh Parent
-        var inferred = view;        // Kiểu suy ra Parent
+        var concrete = new Child(); // Static type Child
+        Parent view = concrete;     // Static type Parent
+        var inferred = view;        // Inferred type Parent
 
         System.out.println("concrete label = " + concrete.label);
         System.out.println("view label = " + view.label);
@@ -187,19 +187,19 @@ public class VarMemberResolutionDemo {
         System.out.println("inferred say = " + inferred.say());
         System.out.println("concrete extra = " + concrete.onlyChild());
 
-        // inferred.onlyChild(); // Lỗi biên dịch: Parent không có onlyChild()
+        // inferred.onlyChild(); // Compile error: Parent does not have onlyChild()
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac VarMemberResolutionDemo.java
 java VarMemberResolutionDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 concrete label = child
@@ -210,17 +210,17 @@ inferred say = child method
 concrete extra = child only
 ~~~
 
-Ở ví dụ này:
-1. `concrete` có kiểu tĩnh `Child`, nên nhìn thấy `Child.label` và `onlyChild()`.
-2. `view` có kiểu tĩnh `Parent`, nên `view.label` lấy field `Parent.label` ngay cả khi đối tượng thực tế là `Child`.
-3. `inferred` được khai báo bằng `var` nhưng initializer là `view` có kiểu `Parent`; do đó `inferred.label` cũng lấy field của `Parent`.
-4. `view.say()` và `inferred.say()` đều chạy bản override của `Child`, vì lời gọi `say()` đã hợp lệ theo `Parent`.
+In this example:
+1. `concrete` has static type `Child`, so it sees `Child.label` and `onlyChild()`.
+2. `view` has static type `Parent`, so `view.label` accesses the field `Parent.label` even though the actual object is `Child`.
+3. `inferred` is declared with `var`, yet its initializer is `view` of type `Parent`; therefore `inferred.label` also reads `Parent`'s field.
+4. `view.say()` and `inferred.say()` both execute `Child`'s override, because calling `say()` is already valid on `Parent`.
 
-**Gợi ý thiết kế:** không dựa vào field hiding để biểu diễn đa hình. Nếu muốn một hành vi thay đổi theo implementation, định nghĩa một phương thức chung có thể override sẽ rõ ràng hơn.
+**Design suggestion:** do not rely on field hiding to express polymorphism. If you want behavior to vary by implementation, defining a common overridable method is clearer.
 
-## 7. Generic và kiểu phần tử cũng quyết định thành viên được gọi
+## 7. Generics and Element Types Also Determine Callable Members
 
-`var` giữ kiểu generic của biểu thức khởi tạo khi đủ thông tin. Vì vậy khả năng gọi phương thức trên phần tử collection phụ thuộc vào generic **đã suy ra**, không chỉ vào lớp runtime của từng phần tử.
+`var` preserves the generic type of the initializer expression when enough information exists. Therefore, the ability to call methods on collection elements depends on the **inferred** generic type, not solely on the runtime class of each element.
 
 ~~~java
 var words = new java.util.ArrayList<String>();
@@ -228,23 +228,23 @@ words.add("Java");
 System.out.println(words.get(0).length()); // 4
 ~~~
 
-Kiểu suy ra của `words` là `ArrayList<String>`; `words.get(0)` có kiểu tĩnh `String`, nên `length()` hợp lệ.
+The inferred type of `words` is `ArrayList<String>`; `words.get(0)` has static type `String`, so `length()` is valid.
 
-So sánh:
+Compare:
 
 ~~~java
 var values = new java.util.ArrayList<>();
 values.add("Java");
 values.add(10);
 
-// values.get(0).length(); // Lỗi biên dịch: get(0) có kiểu Object
+// values.get(0).length(); // Compile error: get(0) has type Object
 Object first = values.get(0);
 System.out.println(first.getClass().getSimpleName()); // String
 ~~~
 
-Trong trường hợp `new ArrayList<>()` không có target type và không có dữ liệu constructor, diamond suy luận `Object`; `var values` được suy ra `ArrayList<Object>`. Lệnh `add("Java")` sau khai báo **không làm trình biên dịch suy lại `String`**.
+When `new ArrayList<>()` has no target type and no constructor data, diamond inference selects `Object`; `var values` is inferred as `ArrayList<Object>`. Calling `add("Java")` after the declaration **does not make the compiler re-infer `String`**.
 
-Muốn danh sách có phần tử `String`, có thể viết:
+To give the list `String` elements, you can write:
 
 ~~~java
 java.util.List<String> names = new java.util.ArrayList<>();
@@ -253,17 +253,17 @@ var copiedNames = new java.util.ArrayList<>(
         java.util.List.of("An", "Binh"));
 ~~~
 
-- `names`: kiểu tĩnh `List<String>`, vì vế trái cho biết generic và interface mong muốn.
-- `directNames`: kiểu tĩnh `ArrayList<String>`, vì constructor ghi rõ `String`.
-- `copiedNames`: kiểu tĩnh `ArrayList<String>` vì constructor lấy đối số `List<String>`.
+- `names`: static type `List<String>`, because the left-hand side specifies the desired generic and interface.
+- `directNames`: static type `ArrayList<String>`, because the constructor explicitly writes `String`.
+- `copiedNames`: static type `ArrayList<String>`, because the constructor receives an argument of type `List<String>`.
 
-Cả ba đều cho phép gọi các phương thức của `String` trên phần tử lấy ra bằng `get`. Nhưng `names` chỉ thấy các phương thức được định nghĩa ở interface `List`, còn biến có kiểu `ArrayList` có thể gọi thêm các phương thức riêng của implementation.
+All three allow calling `String` methods on elements retrieved via `get`. However, `names` only sees methods defined on the `List` interface, whereas variables typed as `ArrayList` can also call implementation-specific methods.
 
-**Khái quát:** suy luận sai generic có thể làm **mất khả năng truy cập API trên phần tử** ngay tại compile time. Không nên dùng `Object` hoặc ép kiểu tràn lan để che đi việc thiếu thông tin generic ở initializer.
+**Summary:** incorrect generic inference can cause **loss of API accessibility on elements** right at compile time. Do not use `Object` or scatter casts to paper over missing generic information in the initializer.
 
-## 8. Chương trình đầy đủ: `var`, interface, factory, overload và anonymous class
+## 8. Complete Program: `var`, Interfaces, Factories, Overloads, and Anonymous Classes
 
-Tạo tệp **InferredMemberAccessDemo.java**:
+Create the file **InferredMemberAccessDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -333,22 +333,22 @@ public class InferredMemberAccessDemo {
             System.out.println("narrowed fetch = " + dog.fetch());
         }
 
-        // fromFactory.fetch(); // Không hợp lệ: kiểu tĩnh Speaker
-        // fromSpeaker.fetch(); // Không hợp lệ: kiểu tĩnh Speaker
-        // broad.get(0).length(); // Không hợp lệ: kiểu phần tử Object
-        // asObject.length(); // Không hợp lệ: kiểu tĩnh Object
+        // fromFactory.fetch(); // Invalid: static type Speaker
+        // fromSpeaker.fetch(); // Invalid: static type Speaker
+        // broad.get(0).length(); // Invalid: element type Object
+        // asObject.length(); // Invalid: static type Object
     }
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac InferredMemberAccessDemo.java
 java InferredMemberAccessDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 concrete speak = woof
@@ -363,22 +363,22 @@ anonymous label = local
 narrowed fetch = ball
 ~~~
 
-Những điều chương trình chứng minh:
-1. `concrete` suy ra kiểu `Dog`, nên gọi được `fetch()`. Hai biến `fromSpeaker` và `fromFactory` suy ra `Speaker`, nên chỉ gọi được các phương thức phù hợp với interface.
-2. `typed` giữ generic `String` nên `get(0).length()` hợp lệ; `broad` giữ generic `Object` nên không thể gọi trực tiếp `length()` trên kết quả `get(0)`.
-3. Hai overload `describe(String)` và `describe(Object)` được chọn dựa trên **kiểu tĩnh của biểu thức đối số**, dù `text` và `asObject` đều cùng tham chiếu tới một chuỗi.
-4. `anonymous` được suy ra kiểu lớp vô danh tạo bởi biểu thức `new Object() { ... }`, nên lời gọi `anonymous.label()` hợp lệ trong phạm vi đó.
-5. `instanceof Dog dog` tạo biến pattern có kiểu `Dog` sau kiểm tra, nên gọi `fetch()` hợp lệ. Nó không đổi kiểu tĩnh `Speaker` của biến `fromFactory`.
+What the program demonstrates:
+1. `concrete` infers type `Dog`, so `fetch()` can be called. The two variables `fromSpeaker` and `fromFactory` infer `Speaker`, so only methods belonging to the interface can be called.
+2. `typed` preserves generic `String`, so `get(0).length()` is valid; `broad` keeps generic `Object`, so `length()` cannot be called directly on the result of `get(0)`.
+3. The two overloads `describe(String)` and `describe(Object)` are chosen based on the **static type of the argument expression**, even though `text` and `asObject` both refer to a string.
+4. `anonymous` is inferred as the anonymous class type created by `new Object() { ... }`, so calling `anonymous.label()` is valid within that scope.
+5. `instanceof Dog dog` introduces a pattern variable of type `Dog` after the check, so calling `fetch()` is valid. It does not change the static type `Speaker` of `fromFactory`.
 
-## 9. Khi có overload, kiểu tĩnh được suy ra tác động ngay đến lời gọi
+## 9. When Overloads Exist, the Inferred Static Type Directly Affects the Call
 
-Overloading là nhiều phương thức cùng tên nhưng có danh sách tham số khác nhau. Trình biên dịch chọn overload phù hợp dựa trên **kiểu tĩnh của đối số** và các quy tắc lựa chọn phương thức.
+Overloading means multiple methods share the same name with different parameter lists. The compiler selects the appropriate overload based on the **static type of the arguments** and method selection rules.
 
 ~~~java
 static String choose(String value) { return "String"; }
 static String choose(Object value) { return "Object"; }
 
-// Bên trong một phương thức:
+// Inside a method:
 var text = "hello";       // String
 Object broad = text;      // Object
 var inferredBroad = broad; // Object
@@ -388,13 +388,13 @@ System.out.println(choose(broad));         // Object
 System.out.println(choose(inferredBroad)); // Object
 ~~~
 
-Đây là đoạn minh họa cần đặt các phương thức `choose` trong cùng lớp và các lệnh `println` trong một phương thức; chương trình đầy đủ ở mục 8 đã thể hiện cơ chế tương tự.
+This is an illustrative snippet requiring the `choose` methods to be placed in the same class and the `println` statements inside a method; the complete program in section 8 already demonstrates the same mechanism.
 
-Đừng nhầm với **overriding**: overload được phân giải phần lớn lúc biên dịch; phương thức instance đã được chọn theo chữ ký có thể chạy bản override ở runtime. `var` không đổi những quy tắc sẵn có ấy, nhưng ảnh hưởng đến **kiểu tĩnh mà compiler nhìn thấy**, từ đó ảnh hưởng tới overload khả dụng.
+Do not confuse this with **overriding**: overloads are resolved largely at compile time; an instance method chosen by signature may execute an override at runtime. `var` does not change those existing rules, yet it affects the **static type seen by the compiler**, thereby affecting which overload is selected.
 
-## 10. Anonymous class: trường hợp đặc biệt của khả năng truy cập thành viên
+## 10. Anonymous Classes: A Special Case of Member Accessibility
 
-Khi khởi tạo một **anonymous class**, kiểu của biểu thức `new ... { ... }` là kiểu lớp vô danh cụ thể, dù lớp đó không có tên để bạn viết vào khai báo biến theo cách thông thường.
+When instantiating an **anonymous class**, the type of `new ... { ... }` is the concrete anonymous class type, even though that class has no name you can write in a variable declaration in the usual way.
 
 ~~~java
 var helper = new Object() {
@@ -406,9 +406,9 @@ var helper = new Object() {
 System.out.println(helper.answer()); // 42
 ~~~
 
-Trong Java 10+, `var` cho biến cục bộ có thể giữ **kiểu được suy ra của anonymous class**, nhờ đó trình biên dịch biết phương thức `answer()` trong phạm vi biến `helper`. Đây là một ví dụ rõ ràng cho thấy **kiểu suy ra có thể cụ thể hơn một kiểu tường minh mà lập trình viên thường chọn**.
+In Java 10+, `var` for a local variable can preserve the **inferred type of an anonymous class**, letting the compiler know the `answer()` method within the scope of `helper`. This is a clear example showing that **the inferred type can be more specific than an explicit type a programmer would normally write**.
 
-So sánh:
+Compare:
 
 ~~~java
 Object widened = new Object() {
@@ -417,21 +417,21 @@ Object widened = new Object() {
     }
 };
 
-// widened.answer(); // Lỗi: Object không khai báo answer()
+// widened.answer(); // Error: Object does not declare answer()
 ~~~
 
-Biến `widened` có kiểu tĩnh `Object`. Dù đối tượng runtime là anonymous class có `answer()`, không thể gọi `answer()` thông qua `Object`.
+The variable `widened` has static type `Object`. Even though the runtime object is an anonymous class with `answer()`, `answer()` cannot be called through `Object`.
 
-**Giới hạn cần nhớ:**
-- Thành viên vẫn phải tuân thủ quy tắc truy cập và phạm vi của Java.
-- Nếu trả đối tượng qua một phương thức có kiểu trả về `Object` hoặc interface, biến `var` ở nơi nhận suy ra kiểu trả về **đã khai báo** và không tự giữ API riêng của anonymous class.
-- Không nên cố tình tạo nhiều phương thức chỉ có ở anonymous class để xây dựng API dài hạn. Khi cần hợp đồng tái sử dụng, định nghĩa interface hoặc lớp có tên phù hợp.
+**Limitations to remember:**
+- Members must still obey Java's access and scoping rules.
+- If the object is returned through a method with return type `Object` or an interface, a `var` variable at the receiving site infers the **declared** return type and does not automatically retain the anonymous class's custom API.
+- You should not intentionally build many anonymous-class-only methods to construct a long-term API. When a reusable contract is needed, define a named interface or class.
 
-## 11. Access modifier vẫn luôn được kiểm tra
+## 11. Access Modifiers Are Always Checked
 
-`var` chỉ suy luận kiểu, **không nâng quyền truy cập**. Nếu kiểu suy ra là một lớp cụ thể, các thành viên `private` của lớp ấy vẫn không được truy cập từ một lớp bên ngoài không có quyền; `protected` và package-private vẫn tuân thủ quy tắc Java tương ứng.
+`var` only infers types; it **does not elevate access privileges**. If the inferred type is a concrete class, `private` members of that class remain inaccessible from an outside class without permission; `protected` and package-private continue to obey their respective Java rules.
 
-Ví dụ minh họa bằng hai tệp cùng thư mục nhưng là hai lớp top-level riêng biệt.
+An illustrative example using two files in the same directory as two separate top-level classes.
 
 **SecretBox.java**:
 
@@ -454,94 +454,94 @@ public class SecretBoxDemo {
         System.out.println(box.reveal()); // hidden
 
         // System.out.println(box.secret);
-        // Lỗi nếu bỏ comment: secret là private của SecretBox
+        // Error if uncommented: secret is private to SecretBox
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac SecretBox.java SecretBoxDemo.java
 java SecretBoxDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 hidden
 ~~~
 
-Ví dụ này minh họa rằng **có kiểu tĩnh `SecretBox` không đồng nghĩa nhìn thấy mọi thành viên**. Quy tắc accessibility là một bước kiểm tra khác bên cạnh quy tắc thành viên tồn tại trong kiểu.
+This example illustrates that **having static type `SecretBox` does not mean seeing every member**. Accessibility rules are a separate check alongside whether a member exists on the type.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Nhận định hoặc đoạn code | Vấn đề | Cách hiểu / cách sửa |
+| Statement or code snippet | Issue | Proper understanding / fix |
 | --- | --- | --- |
-| `var pet = createPet(); pet.fetch();` trong khi `createPet(): Pet` | Kiểu suy ra là `Pet`, không có `fetch()` | Dùng API chung ở `Pet`; chỉ thu hẹp kiểu khi thực sự cần |
-| `var list = new ArrayList<>(); list.get(0).length();` | Kiểu phần tử suy ra là `Object` | Nêu rõ `String` ở generic hoặc có nguồn dữ liệu mang kiểu |
-| `Object text = "abc"; text.length();` | `Object` không khai báo `length()` | Khai báo `String` khi có hợp đồng chuỗi, hoặc kiểm tra `instanceof String` |
-| `var x = (CharSequence) "abc"; x.toUpperCase();` | Kiểu tĩnh `CharSequence` không có `toUpperCase()` | Gọi API của `CharSequence` hoặc dùng `String` khi phù hợp |
-| Cho rằng `var` bỏ qua `private` | Quy tắc truy cập vẫn được kiểm tra | Dùng API `public` hoặc thiết kế giao diện truy cập thích hợp |
-| Cho rằng phương thức override có thể được gọi dù không khai báo ở interface | Dynamic dispatch chỉ diễn ra sau khi lời gọi hợp lệ | Khai báo hành vi chung ở interface hoặc thu hẹp kiểu an toàn |
-| Mong `var` chọn overload theo đối tượng runtime | Overload dựa trên kiểu tĩnh khi biên dịch | Kiểm tra kiểu của biểu thức đối số; chọn kiểu phù hợp với mục tiêu |
-| Cho rằng khai báo `var` luôn cho phép nhiều API hơn | Nếu initializer có kiểu interface, `var` vẫn suy ra interface | Xem chữ ký trả về hoặc kiểu nguồn, không chỉ tên lớp runtime |
+| `var pet = createPet(); pet.fetch();` while `createPet(): Pet` | Inferred type is `Pet`, which lacks `fetch()` | Use the common `Pet` API; narrow the type only when truly needed |
+| `var list = new ArrayList<>(); list.get(0).length();` | Inferred element type is `Object` | Specify `String` in generics or supply a typed data source |
+| `Object text = "abc"; text.length();` | `Object` does not declare `length()` | Declare `String` when a string contract applies, or check `instanceof String` |
+| `var x = (CharSequence) "abc"; x.toUpperCase();` | Static type `CharSequence` lacks `toUpperCase()` | Call the `CharSequence` API or use `String` when appropriate |
+| Thinking `var` bypasses `private` | Access rules are still enforced | Use the `public` API or design an appropriate access interface |
+| Thinking an overridden method can be called without being declared on the interface | Dynamic dispatch only happens after the call is valid | Declare shared behavior on the interface or safely narrow the type |
+| Expecting `var` to select overloads by runtime object | Overload resolution is based on static type at compile time | Check the type of the argument expression; pick the type matching your goal |
+| Thinking a `var` declaration always exposes more API | If the initializer has an interface type, `var` still infers the interface | Check return signatures or source types, not just runtime class names |
 
-Các lệnh gây lỗi ở đây là **mã minh họa hoặc lệnh không hợp lệ có chủ đích**, không phải chương trình hoàn chỉnh. Kiểm thử ví dụ chạy ở mục 8 và 11 bằng lệnh `javac`/`java` đã nêu.
+The error-producing statements here are **illustrative snippets or intentionally invalid commands**, not complete programs. Test the runnable examples in sections 8 and 11 using the `javac`/`java` commands shown.
 
-## 13. Nên chọn `var` hay kiểu tường minh?
+## 13. Should You Choose `var` or an Explicit Type?
 
-| Tình huống | Cách viết thường phù hợp | Lý do |
+| Situation | Usually appropriate choice | Reason |
 | --- | --- | --- |
-| Biến cục bộ, initializer rõ ràng là lớp cụ thể và cần API cụ thể | `var dog = new Dog();` | Giữ `Dog` mà tránh lặp tên kiểu |
-| Muốn giới hạn code ở hợp đồng interface | `Pet pet = new Dog();` | Người đọc thấy ngay mức trừu tượng dự kiến |
-| Factory method trả về interface và chỉ dùng API chung | `var pet = createPet();` hoặc `Pet pet = createPet();` | Cả hai có kiểu tĩnh `Pet`; chọn cách dễ hiểu hơn |
-| Tạo collection rỗng có kiểu phần tử chính xác | `List<String> names = new ArrayList<>();` | Kiểu đích giúp generic được suy ra rõ ràng |
-| Cần dùng API riêng của anonymous class trong phạm vi hẹp | `var local = new Object() { ... };` | `var` giữ kiểu anonymous class |
-| Lời gọi overload nhạy với kiểu tham số | Cân nhắc kiểu tường minh hoặc cast có chủ đích | Giúp hành vi được chọn ở compile time dễ đọc và kiểm soát |
+| Local variable, initializer is clearly a concrete class and concrete API is needed | `var dog = new Dog();` | Preserves `Dog` while avoiding repeating the type name |
+| Wanting to constrain code to an interface contract | `Pet pet = new Dog();` | Readers immediately see the intended abstraction level |
+| Factory method returns an interface and only the shared API is used | `var pet = createPet();` or `Pet pet = createPet();` | Both have static type `Pet`; choose whichever is clearer |
+| Creating an empty collection with an exact element type | `List<String> names = new ArrayList<>();` | Target type makes generic inference explicit |
+| Needing custom API of an anonymous class in a narrow scope | `var local = new Object() { ... };` | `var` preserves the anonymous class type |
+| Overload call sensitive to parameter type | Consider an explicit type or deliberate cast | Makes compile-time selection easier to read and control |
 
-Một nguyên tắc tốt: **đừng chọn `var` chỉ để tiết kiệm ký tự**. Nếu cần truyền đạt hợp đồng trừu tượng hoặc đảm bảo khả năng gọi thành viên theo API mong muốn, hãy xem xét kiểu tường minh. `var` phát huy giá trị khi initializer bộc lộ kiểu rõ ràng và không gây bất ngờ cho người đọc.
+A good rule of thumb: **do not choose `var` just to save keystrokes**. When you need to communicate an abstract contract or ensure member callability according to an intended API, consider an explicit type. `var` shines when the initializer makes the type obvious and causes no surprises for readers.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-**Câu 1.** Cho `var value = "Java";`. Tại sao `value.length()` hợp lệ?
+**Question 1.** Given `var value = "Java";`, why is `value.length()` valid?
 
-**Trả lời:** Biểu thức khởi tạo có kiểu `String`, nên `value` được suy ra kiểu tĩnh `String`; phương thức `length()` được khai báo ở kiểu này.
+**Answer:** The initializer expression has type `String`, so `value` is inferred with static type `String`; the `length()` method is declared on this type.
 
-**Câu 2.** `var pet = createPet();`, trong đó `createPet()` khai báo trả `Pet` nhưng bên trong tạo `Dog`. Có gọi trực tiếp `pet.fetch()` không?
+**Question 2.** `var pet = createPet();`, where `createPet()` is declared to return `Pet` but creates a `Dog` internally. Can `pet.fetch()` be called directly?
 
-**Trả lời:** Không, nếu `fetch()` chỉ thuộc `Dog`. Kiểu suy ra từ chữ ký hàm là `Pet`; lớp runtime không mở rộng API hợp lệ cho biến.
+**Answer:** No, if `fetch()` belongs only to `Dog`. The type inferred from the method signature is `Pet`; the runtime class does not expand the valid API on the variable.
 
-**Câu 3.** `var numbers = new ArrayList<Integer>();` so với `var numbers = new ArrayList<>();` khác gì về `numbers.get(0).intValue()`?
+**Question 3.** How does `var numbers = new ArrayList<Integer>();` differ from `var numbers = new ArrayList<>();` regarding `numbers.get(0).intValue()`?
 
-**Trả lời:** Ở khai báo thứ nhất, kết quả `get(0)` có kiểu tĩnh `Integer`, có `intValue()`. Ở khai báo thứ hai, kiểu phần tử suy ra `Object`, nên không gọi trực tiếp `intValue()` được.
+**Answer:** In the first declaration, the result of `get(0)` has static type `Integer`, which has `intValue()`. In the second declaration, the element type is inferred as `Object`, so `intValue()` cannot be called directly.
 
-**Câu 4.** Cùng là một `Child`, tại sao biến kiểu `Parent` có thể gọi bản override của `Child.say()` nhưng không gọi được `Child.onlyChild()`?
+**Question 4.** For the same `Child`, why can a variable of type `Parent` invoke `Child.say()`'s override yet cannot invoke `Child.onlyChild()`?
 
-**Trả lời:** `Parent` khai báo `say()` nên lời gọi hợp lệ; bản override được chọn theo runtime. `Parent` không khai báo `onlyChild()`, nên lời gọi bị từ chối ngay ở compile time.
+**Answer:** `Parent` declares `say()`, so the call is valid; the overridden implementation is chosen at runtime. `Parent` does not declare `onlyChild()`, so the call is rejected right at compile time.
 
-**Câu 5.** Vì sao `var anonymous = new Object() { int code() { return 7; } };` gọi được `anonymous.code()`?
+**Question 5.** Why can `var anonymous = new Object() { int code() { return 7; } };` call `anonymous.code()`?
 
-**Trả lời:** `var` có thể suy ra kiểu lớp vô danh cụ thể của initializer. Kiểu ấy khai báo `code()`, nên lời gọi trong phạm vi biến hợp lệ. Nếu biến chỉ được khai báo kiểu `Object`, `code()` không nằm trong API khả dụng.
+**Answer:** `var` can infer the concrete anonymous class type of the initializer. That type declares `code()`, so the call within the variable's scope is valid. If the variable were only declared as `Object`, `code()` would not be in the available API.
 
-**Câu 6.** `var box = new SecretBox();` có giúp một lớp bên ngoài đọc trực tiếp `box.secret` khi field là `private` không?
+**Question 6.** Does `var box = new SecretBox();` allow an outside class to directly read `box.secret` when the field is `private`?
 
-**Trả lời:** Không. Kiểu suy ra chỉ xác định kiểu tĩnh; quyền truy cập `private` vẫn được Java kiểm tra đầy đủ.
+**Answer:** No. The inferred type only determines the static type; `private` access restrictions are still fully enforced by Java.
 
-**Câu 7.** Cho `var text = "Java"; Object obj = text;`, overload `describe(String)` và `describe(Object)` được chọn thế nào?
+**Question 7.** Given `var text = "Java"; Object obj = text;`, how are the overloads `describe(String)` and `describe(Object)` chosen?
 
-**Trả lời:** `describe(text)` chọn overload `String`; `describe(obj)` chọn overload `Object`. Lựa chọn dựa vào kiểu tĩnh của biểu thức đối số, không phải lớp runtime.
+**Answer:** `describe(text)` selects the `String` overload; `describe(obj)` selects the `Object` overload. Selection is based on the static type of the argument expression, not the runtime class.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core Takeaways
 
-1. `var` **suy ra kiểu tĩnh từ initializer**; nó không làm thay đổi luật truy cập thành viên.
-2. **Kiểu tĩnh** quyết định thành viên được phép gọi, **access modifier** quyết định thành viên ấy có thể được truy cập tại vị trí đang viết code không.
-3. **Kiểu runtime** chỉ có thể quyết định bản override của một lời gọi instance hợp lệ, không tạo ra phương thức mới trong interface/lớp cha.
-4. Constructor cụ thể thường giúp `var` giữ API cụ thể; biến nguồn hoặc factory trả interface khiến `var` suy ra interface.
-5. Generic được suy luận ảnh hưởng trực tiếp đến kiểu phần tử và phương thức có thể gọi trên phần tử; dùng `Object` khi thiếu thông tin kiểu có thể làm API bị thu hẹp.
-6. `var` với anonymous class là trường hợp hữu ích trong phạm vi cục bộ, nhưng không thay thế thiết kế một interface có tên khi cần API lâu dài.
+1. `var` **infers a static type from the initializer**; it does not alter member access rules.
+2. **Static type** determines which members are callable, and **access modifiers** determine whether those members are accessible at the call site.
+3. **Runtime type** can only select the overridden implementation of a valid instance call; it does not add new methods to an interface/superclass.
+4. Concrete constructors typically let `var` preserve a concrete API; source variables or factories returning interfaces cause `var` to infer the interface.
+5. Inferred generics directly affect element types and callable element methods; defaulting to `Object` when type info is missing can narrow the usable API.
+6. `var` with an anonymous class is useful within a local scope, but does not replace designing a named interface when a durable API is needed.
 
-**Tài liệu tham khảo còn áp dụng:**
+**Still-applicable references:**
 - [Java Language Specification 17, §14.4 — Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.4).
 - [JLS 17, §15.12 — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.12).
 - [JLS 17, §6.6 — Access Control](https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.6).

@@ -1,60 +1,60 @@
-# Chuyển dữ liệu nhiều dòng thành text block có kiểm thử
+# Migrating Multi-Line Data to Text Blocks with Tests
 
-**Bài thực hành Java 15+**: chuyển những chuỗi chứa nhiều dòng đang viết bằng nối chuỗi và ký tự thoát (`\n`, `\"`, `\\`) sang **text block**, sau đó viết kiểm thử để chứng minh dữ liệu đầu ra vẫn đúng từng ký tự. Nội dung áp dụng trên các JDK hiện đại, đặc biệt Java 17+; text block trở thành tính năng ngôn ngữ chính thức từ **Java 15 (JEP 378)** và vẫn được hỗ trợ.
+**Java 15+ Hands-on Exercise**: migrate multi-line strings currently written using string concatenation and escape characters (`\n`, `\"`, `\\`) to **text blocks**, then write tests to prove that the output data remains character-for-character identical. The content applies to modern JDKs, especially Java 17+; text blocks became an official language feature in **Java 15 (JEP 378)** and continue to be supported.
 
-Mục tiêu không đơn thuần là làm mã gọn hơn. Một bản chuyển đổi đạt yêu cầu phải bảo toàn **cấu trúc dòng, dấu cách có ý nghĩa, dấu ngoặc kép, dấu gạch chéo ngược và dấu xuống dòng cuối cùng** theo hợp đồng của ứng dụng. Những sai khác nhỏ trong JSON, SQL, HTML, email hoặc dữ liệu kiểm thử có thể làm chương trình hoạt động khác trước.
+The goal is not merely to make the code shorter. A compliant migration must preserve **line structure, significant spaces, quotation marks, backslashes, and the trailing newline** according to the application's contract. Minor discrepancies in JSON, SQL, HTML, emails, or test data can cause the program to behave differently from before.
 
-## 1. Kết quả học tập và phạm vi
+## 1. Learning Outcomes and Scope
 
-Sau bài thực hành, bạn có thể:
+After this hands-on exercise, you will be able to:
 
-1. Nhận diện trường hợp có lợi khi đổi một chuỗi nhiều dòng cố định trong mã Java thành `""" ... """`.
-2. Viết đúng cú pháp, hiểu quy tắc mở/đóng dấu phân cách ba dấu nháy kép.
-3. Dự đoán chính xác chuỗi mà compiler tạo ra sau khi chuẩn hóa xuống dòng, loại thụt lề phụ và xử lý escape.
-4. Chuyển SQL/JSON nhiều dòng từ phép nối chuỗi sang text block mà vẫn giữ dữ liệu.
-5. Tạo **kiểm thử hồi quy** bằng so sánh `String.equals` và xác nhận riêng các trường hợp whitespace/escaping.
-6. Phân biệt **literal nằm trong mã nguồn** với dữ liệu nhiều dòng được đọc **lúc chạy** từ file/API.
-7. Nhận diện lúc cần `\s`, ký tự `\` nối dòng, `\\` và `.formatted(...)`, tránh đưa vào ứng dụng những thay đổi nội dung ngoài ý muốn.
+1. Identify when it is beneficial to convert a fixed multi-line string in Java code into `""" ... """`.
+2. Write correct syntax and understand the rules for opening/closing triple-quote delimiters.
+3. Accurately predict the string produced by the compiler after line-terminator normalization, incidental indentation removal, and escape processing.
+4. Migrate multi-line SQL/JSON from string concatenation to text blocks while preserving the data.
+5. Create **regression tests** using `String.equals` comparisons and verify whitespace/escaping cases separately.
+6. Distinguish between **literals in source code** and multi-line data read **at runtime** from files/APIs.
+7. Identify when `\s`, the line-continuation `\` character, `\\`, and `.formatted(...)` are needed, avoiding unintended content changes in the application.
 
-**Đầu ra thực hành:** tệp Java độc lập `TextBlockMigrationDemo.java`, chạy được trên Java 17+, in trạng thái kiểm thử; thêm ví dụ `JUnit Jupiter` để tích hợp vào dự án có framework kiểm thử.
+**Hands-on deliverable:** a standalone Java file `TextBlockMigrationDemo.java`, runnable on Java 17+, printing test status; plus a `JUnit Jupiter` example for integration into projects with a testing framework.
 
-## 2. Text block là gì?
+## 2. What Is a Text Block?
 
-Text block là một cách viết **`String` literal** có thể trải trên nhiều dòng. Nó vẫn có kiểu `java.lang.String`, nên các phương thức như `equals`, `length`, `formatted`, `getBytes` hoạt động như với chuỗi thông thường.
+A text block is a way of writing a **`String` literal** that can span multiple lines. It still has the type `java.lang.String`, so methods such as `equals`, `length`, `formatted`, and `getBytes` work just like with ordinary strings.
 
-Ví dụ viết chuỗi nhiều dòng trước và sau khi chuyển:
+Example of writing a multi-line string before and after migration:
 
 ```java
-// Viết bằng string literal và nối chuỗi:
-String before = "Đơn hàng:\n"
-              + "- Mã: 42\n"
-              + "- Trạng thái: OK\n";
+// Written with string literals and concatenation:
+String before = "Order:\n"
+              + "- ID: 42\n"
+              + "- Status: OK\n";
 
-// Viết bằng text block:
+// Written with a text block:
 String after = """
-    Đơn hàng:
-    - Mã: 42
-    - Trạng thái: OK
+    Order:
+    - ID: 42
+    - Status: OK
     """;
 
 System.out.println(before.equals(after)); // true
 ```
 
-Đây là **đoạn mã minh họa** đặt trong phương thức Java. Hai chuỗi đều bằng `"Đơn hàng:\n- Mã: 42\n- Trạng thái: OK\n"`. Dấu `"""` mở phải được theo sau bởi một **ký tự kết thúc dòng**, nên không thể viết nội dung ngay sau dấu mở trên cùng dòng.
+This is an **illustrative code snippet** placed inside a Java method. Both strings equal `"Order:\n- ID: 42\n- Status: OK\n"`. The opening `"""` must be followed by a **line terminator**, so content cannot be written immediately after the opening delimiter on the same line.
 
-Text block là literal được xử lý khi **biên dịch**, không tự đọc file hay biến đổi dữ liệu bất kỳ đang nhận từ mạng. Nếu dữ liệu thay đổi lúc chạy, hãy giữ cách đọc dữ liệu bằng `Files.readString`, reader hoặc API tương ứng và chỉ dùng text block cho những mẫu/fixture tĩnh trong mã nguồn.
+A text block is a literal processed at **compile time**; it does not automatically read files or transform arbitrary data received over the network. If data changes at runtime, keep reading it using `Files.readString`, a reader, or the corresponding API, and use text blocks only for static templates/fixtures in source code.
 
-### 2.1. Ba bước mà compiler thực hiện
+### 2.1. Three Steps Performed by the Compiler
 
-Về ngữ nghĩa, Java xử lý nội dung của text block theo thứ tự:
+Semantically, Java processes the content of a text block in order:
 
-1. **Chuẩn hóa line terminator** trong nguồn: CRLF (`\r\n`) và CR (`\r`) thành LF (`\n`).
-2. **Loại incidental whitespace**: bỏ phần thụt lề chung được xem là phụ; bỏ khoảng trắng cuối dòng không được bảo vệ.
-3. **Giải mã escape sequences** như `\n`, `\t`, `\s`, `\\`, `\"`, và `\` ngay trước dấu kết thúc dòng.
+1. **Normalize line terminators** in the source: CRLF (`\r\n`) and CR (`\r`) become LF (`\n`).
+2. **Remove incidental whitespace**: strip common indentation considered incidental; strip unprotected trailing whitespace on each line.
+3. **Interpret escape sequences** such as `\n`, `\t`, `\s`, `\\`, `\"`, and `\` immediately before a line terminator.
 
-Thứ tự rất quan trọng. Chẳng hạn `\s` được chuyển thành dấu cách **sau** bước xử lý khoảng trắng cuối dòng nên có thể giữ một dấu cách ở cuối dòng.
+The order matters. For example, `\s` is translated into a space **after** trailing whitespace removal, so it can preserve a space at the end of a line.
 
-Ví dụ:
+Example:
 
 ```java
 String message = """
@@ -63,11 +63,11 @@ String message = """
     """;
 ```
 
-Giá trị thực tế là `"A\n  B\n"`: `A` không có dấu cách đầu dòng, `B` có **hai** dấu cách đầu dòng, và chuỗi **kết thúc bằng `\n`**.
+The actual value is `"A\n  B\n"`: `A` has no leading spaces, `B` has **two** leading spaces, and the string **ends with `\n`**.
 
-### 2.2. Dấu đóng quyết định việc có newline cuối hay không
+### 2.2. The Closing Delimiter Determines Whether There Is a Trailing Newline
 
-Nếu ba dấu nháy đóng đứng **trên dòng riêng**, dòng nội dung cuối có ký tự LF:
+If the closing triple quotes stand **on their own line**, the last content line has an LF character:
 
 ```java
 String withFinalLf = """
@@ -77,7 +77,7 @@ String withFinalLf = """
 // "alpha\nbeta\n"
 ```
 
-Nếu dấu đóng nằm **ngay sau chữ cuối cùng**, chuỗi không có LF cuối:
+If the closing delimiter is placed **immediately after the last character**, the string has no trailing LF:
 
 ```java
 String withoutFinalLf = """
@@ -86,7 +86,7 @@ String withoutFinalLf = """
 // "alpha\nbeta"
 ```
 
-Cũng có thể bỏ LF cuối bằng escape nối dòng, giữ dấu đóng trên dòng riêng:
+You can also omit the trailing LF using the line-continuation escape while keeping the closing delimiter on its own line:
 
 ```java
 String withoutFinalLf = """
@@ -96,11 +96,11 @@ String withoutFinalLf = """
 // "alpha\nbeta"
 ```
 
-Ba ví dụ trên là **những khai báo thay thế nhau**; đặt chung vào một khối mã cần đổi tên biến để tránh khai báo trùng. Không giả định rằng `println` hoặc editor hiển thị sự khác biệt cuối chuỗi: phải kiểm tra `equals`, `endsWith("\n")`, `length()` hoặc byte output.
+The three examples above are **alternative declarations**; putting them together in the same code block requires renaming the variables to avoid duplicate declarations. Do not assume that `println` or an editor displays trailing differences: you must check `equals`, `endsWith("\n")`, `length()`, or byte output.
 
-### 2.3. Khoảng trắng: giữ và bỏ có chủ đích
+### 2.3. Whitespace: Intentional Preservation and Removal
 
-Ví dụ có độ thụt lề có ý nghĩa:
+Example with meaningful indentation:
 
 ```java
 String tree = """
@@ -110,9 +110,9 @@ String tree = """
 // "root\n  child\n"
 ```
 
-Khoảng trắng chung phía trước `root` và `child` do vị trí trong source file sẽ bị bỏ, nhưng hai dấu cách tương đối trước `child` được giữ.
+The common leading whitespace before `root` and `child` resulting from placement in the source file is stripped, while the two relative spaces before `child` are preserved.
 
-Khoảng trắng cuối dòng nguồn mặc định bị loại. Nếu ứng dụng thực sự cần một dấu cách sau ký tự `X`, dùng `\s`:
+Trailing whitespace on source lines is stripped by default. If the application truly needs a space after the character `X`, use `\s`:
 
 ```java
 String content = """
@@ -121,7 +121,7 @@ String content = """
 // "X \n"
 ```
 
-Trong trường hợp dòng rất dài, dấu `\` ngay trước line terminator cho phép nối hai dòng nguồn thành **một dòng trong giá trị**:
+For very long lines, a `\` immediately before a line terminator allows joining two source lines into **one line in the value**:
 
 ```java
 String joined = """
@@ -131,11 +131,11 @@ String joined = """
 // "alphabeta\n"
 ```
 
-Dấu `\s` và nối dòng là tính năng đang được hỗ trợ; dùng có chủ đích và có test. Không lạm dụng chúng chỉ để làm mã ngắn.
+`\s` and line continuation are supported features; use them intentionally and with tests. Do not overuse them merely to shorten code.
 
-### 2.4. Text block không phải chuỗi raw
+### 2.4. Text Blocks Are Not Raw Strings
 
-Text block giảm số dấu escape cần viết, nhưng **vẫn diễn giải escapes**. Dấu ngoặc kép JSON thông thường có thể viết trực tiếp; dấu backslash muốn xuất hiện trong dữ liệu cần được escape:
+Text blocks reduce the number of escapes you need to write, but they **still interpret escapes**. Ordinary JSON double quotes can be written directly; a backslash that needs to appear in the data must be escaped:
 
 ```java
 String json = """
@@ -143,32 +143,32 @@ String json = """
     """;
 ```
 
-Giá trị chuỗi Java gồm các ký tự `{"message": "first\nsecond"}` theo **cách nhìn có backslash và chữ `n`**, chứ không phải xuống dòng thực bên trong giá trị JSON. Trong Java source text block, `\\n` tạo ra hai ký tự `\` và `n` trong JSON. Nếu viết `\n`, Java chuyển nó thành LF thực, có thể làm JSON không hợp lệ vì chứa line break không thoát trong string value.
+The Java string value contains the characters `{"message": "first\nsecond"}` from the **perspective of having a backslash and the letter `n`**, not an actual line break inside the JSON string value. In a Java source text block, `\\n` produces the two characters `\` and `n` in JSON. If you write `\n`, Java turns it into an actual LF, which can make the JSON invalid because it contains an unescaped line break inside a string value.
 
-Các chuỗi có nhiều dấu nháy kép liên tiếp, đặc biệt `"""` lồng bên trong, có thể cần escape một dấu nháy để không vô tình đóng text block. Không tự loại hết dấu `\` từ dữ liệu cũ khi chuyển đổi.
+Strings with multiple consecutive double quotes, especially embedded `"""`, may require escaping one quote so as not to accidentally close the text block. Do not blindly strip all `\` characters from legacy data during migration.
 
-## 3. Quy trình chuyển đổi có kiểm thử
+## 3. Test-Backed Migration Workflow
 
-Giả sử bạn đang bảo trì một câu SQL hoặc fixture JSON nhiều dòng được khai báo bằng phép nối chuỗi. Quy trình thực hành nên làm như sau:
+Suppose you are maintaining a multi-line SQL query or JSON fixture declared with string concatenation. The hands-on workflow should be as follows:
 
-1. **Ghi nhận hợp đồng trước khi đổi:** dòng nào có dấu cách đầu/cuối; có dòng trống không; dùng LF hay CRLF; chuỗi có newline ở cuối không; các ký tự `\` và `"` có ý nghĩa gì.
-2. **Giữ biến hoặc hàm khai báo cũ làm oracle trong bài test** và viết test xác nhận nội dung mong đợi bằng literal rõ ràng. Đừng coi một output sai có sẵn là “đúng” chỉ vì nó hiện tại giống mã cũ.
-3. **Viết text block** có mở/đóng rõ ràng, căn lề nhất quán, giữ chính xác ký tự thuộc dữ liệu. Chọn dấu đóng trên dòng riêng hay cuối dòng theo hợp đồng newline.
-4. **So sánh chuỗi thực tế** bằng `expected.equals(actual)` hoặc `assertEquals(expected, actual)`. Thêm assertion riêng cho số dòng, khoảng trắng, newline cuối và chuỗi escape.
-5. **Chạy test tự động** trên đúng JDK và cùng encoding với dự án; chỉ loại bỏ oracle cũ khi đã giữ được fixture/assertion độc lập.
-6. Khi dữ liệu là template hoặc SQL, xác nhận thêm hành vi ở **nơi tiêu thụ**: parser JSON có đọc được không, database driver có nhận câu SQL đúng không, renderer HTML có tạo output mong muốn không.
+1. **Document the contract before changing anything:** which lines have leading/trailing spaces; whether there are blank lines; whether LF or CRLF is used; whether the string has a trailing newline; what `\` and `"` characters mean.
+2. **Keep the old variable or declaration function as an oracle in the test** and write tests confirming the expected content with an explicit literal. Do not treat an existing buggy output as "correct" just because it currently matches the old code.
+3. **Write the text block** with clear opening/closing delimiters, consistent indentation, and exact preservation of data characters. Choose whether to put the closing delimiter on its own line or at the end of the line according to the newline contract.
+4. **Compare the actual string** using `expected.equals(actual)` or `assertEquals(expected, actual)`. Add dedicated assertions for line count, whitespace, trailing newline, and escape sequences.
+5. **Run automated tests** on the exact JDK and encoding used by the project; only remove the old oracle once an independent fixture/assertion is in place.
+6. When the data is a template or SQL, also verify behavior at the **consumer**: can the JSON parser read it, does the database driver accept the SQL statement properly, does the HTML renderer produce the expected output?
 
-Không dùng `String.trim()`, `strip()`, `replaceAll("\\s+", " ")` hay `lines().collect(joining(...))` như biện pháp “làm cho test qua”, vì những phép đó **thay đổi** nội dung. Nếu ứng dụng cho phép chuẩn hóa, cần ghi rõ quy tắc chuẩn hóa rồi kiểm thử kết quả đã chuẩn hóa.
+Do not use `String.trim()`, `strip()`, `replaceAll("\\s+", " ")`, or `lines().collect(joining(...))` as a way to "make the test pass", because those operations **alter** the content. If the application permits normalization, document the normalization rules explicitly and test the normalized result.
 
-## 4. Bài thực hành hoàn chỉnh: chuyển SQL, JSON và kiểm thử byte-đúng
+## 4. Complete Hands-on Exercise: Migrating SQL, JSON, and Byte-Exact Testing
 
-Tạo tệp **`TextBlockMigrationDemo.java`** với nội dung sau. Mã chỉ dùng Java SE, không cần thư viện ngoài. Phương thức `same` ném `AssertionError` khi có sai khác; không phụ thuộc vào tùy chọn JVM `-ea`. Các `original...()` biểu diễn kiểu khai báo cũ để đối chiếu trong thực hành.
+Create the file **`TextBlockMigrationDemo.java`** with the following content. The code uses only Java SE with no external libraries. The `same` method throws `AssertionError` on any mismatch; it does not depend on the JVM `-ea` option. The `original...()` methods represent the old declaration style for comparison in the exercise.
 
 ```java
 public final class TextBlockMigrationDemo {
 
     private TextBlockMigrationDemo() {
-        // Utility class: chỉ chứa ví dụ thực hành.
+        // Utility class: contains only hands-on examples.
     }
 
     static String originalSql() {
@@ -231,8 +231,8 @@ public final class TextBlockMigrationDemo {
 
     static String greetingTemplate() {
         return """
-            Xin chào, %s!
-            Số bản ghi: %d
+            Hello, %s!
+            Record count: %d
             """.formatted("Lan", 3);
     }
 
@@ -280,7 +280,7 @@ public final class TextBlockMigrationDemo {
         same("joined lines", "alphabeta\n", joinSourceLines());
         System.out.println("PASS whitespace and newlines");
 
-        same("formatting", "Xin chào, Lan!\nSố bản ghi: 3\n",
+        same("formatting", "Hello, Lan!\nRecord count: 3\n",
              greetingTemplate());
         System.out.println("PASS formatted text block");
 
@@ -289,14 +289,14 @@ public final class TextBlockMigrationDemo {
 }
 ```
 
-Biên dịch với UTF-8 và bật cảnh báo liên quan đến text block:
+Compile with UTF-8 and enable warnings related to text blocks:
 
 ```bash
 javac -encoding UTF-8 -Xlint:text-blocks TextBlockMigrationDemo.java
 java TextBlockMigrationDemo
 ```
 
-**Stdout chính xác khi các test đều thành công:**
+**Exact stdout when all tests pass:**
 
 ```text
 PASS SQL migration
@@ -306,33 +306,33 @@ PASS formatted text block
 ALL CHECKS PASSED
 ```
 
-Nếu bất kỳ phép so sánh nào thất bại, chương trình ném `AssertionError` kèm biểu diễn dễ đọc: LF thành `\n`, CR thành `\r`, dấu cách thành `·` và backslash thành `\\`. Nhờ vậy bạn nhìn thấy sai lệch cuối dòng hoặc dấu cách mà console thường che mất. `-Xlint:text-blocks` giúp phát hiện một số kiểu thụt lề không nhất quán hoặc whitespace cuối dòng có nguy cơ bị bỏ; cách công cụ hiện cảnh báo có thể khác giữa các JDK.
+If any comparison fails, the program throws an `AssertionError` with a readable representation: LF as `\n`, CR as `\r`, spaces as `·`, and backslashes as `\\`. This makes line-ending or space discrepancies visible where the console would otherwise hide them. `-Xlint:text-blocks` helps detect certain inconsistent indentation patterns or trailing whitespace at risk of being stripped; how tools display warnings may vary across JDKs.
 
-### 4.1. Giải thích các kiểm thử trong ví dụ
+### 4.1. Explaining the Tests in the Example
 
-**SQL:** Bản nối chuỗi và bản text block đều chứa dấu `?` giữ chỗ tham số. Kiểm thử so sánh từng ký tự gồm `\n`, không chỉ tìm từ khóa `SELECT`. Trong ứng dụng thực, giá trị cho `?` được bind qua `PreparedStatement`, **không** ghép dữ liệu người dùng bằng `.formatted()` vào SQL để tránh injection.
+**SQL:** Both the concatenated version and the text block version contain the `?` parameter placeholder. The test compares character by character including `\n`, rather than just searching for the keyword `SELECT`. In a real application, values for `?` are bound via `PreparedStatement`—**do not** interpolate user data into SQL using `.formatted()` to avoid injection.
 
-**JSON:** Bản cũ có literal Java `"\\n"` khi biểu diễn trong source; nó tạo ra `\n` theo nghĩa **hai ký tự backslash và `n`** trong dữ liệu JSON. Text block cũng phải viết `\\n` để giữ cùng nội dung. Dấu nháy kép bao quanh tên thuộc tính và chuỗi JSON không cần `\"` vì chúng không đóng text block.
+**JSON:** The old version has the Java literal `"\\n"` in source; it produces `\n` meaning the **two characters backslash and `n`** in the JSON data. The text block must also write `\\n` to preserve the same content. Double quotes surrounding property names and JSON strings do not need `\"` because they do not close the text block.
 
-**Indentation:** Trong `treeTextBlock`, hai dấu cách tương đối trước `child` là dữ liệu thật và phải tồn tại. Chỉ nhìn mã nguồn mà không kiểm thử rất dễ nhầm chúng với phần thụt lề phụ.
+**Indentation:** In `treeTextBlock`, the two relative spaces before `child` are real data and must exist. Visually inspecting source code without tests makes it very easy to mistake them for incidental indentation.
 
-**Final newline:** `withoutFinalLf` đặt dấu đóng ngay sau `beta`; test đòi chuỗi kết thúc bằng ký tự `a`, không có `\n` cuối. Ngược lại, các text block đóng trên dòng riêng trong bài có newline cuối.
+**Final newline:** `withoutFinalLf` places the closing delimiter right after `beta`; the test requires the string to end with the character `a`, with no trailing `\n`. Conversely, the text blocks closed on their own line in this exercise have a trailing newline.
 
-**Trailing space:** `preserveTrailingSpace` có `\s` trước LF; `same("trailing space", "X \n", ...)` sẽ phát hiện nếu ai đó xóa escape này.
+**Trailing space:** `preserveTrailingSpace` has `\s` before LF; `same("trailing space", "X \n", ...)` catches it if someone deletes this escape.
 
-**Line continuation:** Dấu `\` ở cuối dòng sau `alpha` nối chữ `alpha` và `beta` thành `alphabeta`, đồng thời dòng cuối vẫn kết thúc bằng LF vì dấu đóng trên dòng riêng.
+**Line continuation:** The `\` at the end of the line after `alpha` joins `alpha` and `beta` into `alphabeta`, while the last line still ends with LF because the closing delimiter is on its own line.
 
-**Formatting:** `.formatted("Lan", 3)` thay `%s` và `%d`, trả về một `String` bình thường. Nó dùng định dạng `java.util.Formatter`, **không phải** nội suy biến tự động; dấu `%` thật trong template có thể cần viết `%%`.
+**Formatting:** `.formatted("Lan", 3)` substitutes `%s` and `%d` and returns an ordinary `String`. It uses `java.util.Formatter` formatting, **not** automatic variable interpolation; a literal `%` in the template may need to be written as `%%`.
 
-### 4.2. Kiểm chứng dữ liệu ở mức byte khi có yêu cầu
+### 4.2. Verifying Data at the Byte Level When Required
 
-Nếu hợp đồng tệp đòi UTF-8 và LF, ngoài so sánh chuỗi có thể dùng:
+If the file contract requires UTF-8 and LF, in addition to string comparison you can use:
 
 ```java
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-// Đoạn mã nằm bên trong phương thức kiểm thử:
+// Code snippet inside a test method:
 byte[] before = originalSql().getBytes(StandardCharsets.UTF_8);
 byte[] after = sqlTextBlock().getBytes(StandardCharsets.UTF_8);
 if (!Arrays.equals(before, after)) {
@@ -340,13 +340,13 @@ if (!Arrays.equals(before, after)) {
 }
 ```
 
-**Đây là đoạn mã minh họa, không phải một tệp Java độc lập.** Hai `import` cần đặt đầu tệp; hai phương thức trong ví dụ thuộc `TextBlockMigrationDemo`, nên trong lớp khác phải gọi qua tên lớp hoặc truy cập theo cách phù hợp. Nếu hai `String` bằng nhau thì mã hóa bằng cùng UTF-8 tất nhiên tạo cùng bytes; phép so byte hữu ích để làm rõ yêu cầu tích hợp với file, HTTP hoặc hệ thống ngoài.
+**This is an illustrative snippet, not a standalone Java file.** The two `import` statements belong at the top of the file; the two methods in the example belong to `TextBlockMigrationDemo`, so from another class you must call them through the class name or access them appropriately. If two `String` values are equal, encoding them with the same UTF-8 charset naturally produces identical bytes; byte comparison is useful to make integration requirements with files, HTTP, or external systems explicit.
 
-Dữ liệu đọc từ file nguồn theo CRLF (`\r\n`) **không tự động tương đương** với text block dùng LF. Nếu hợp đồng chấp nhận chuẩn hóa, viết rõ bước đổi CRLF/CR sang LF rồi kiểm thử. Nếu bắt buộc giữ byte CRLF, cần tạo đúng chuỗi có `\r\n` hoặc dùng resource fixture giữ nguyên nội dung.
+Data read from a source file with CRLF (`\r\n`) is **not automatically equivalent** to a text block using LF. If the contract permits normalization, write an explicit step converting CRLF/CR to LF and test it. If CRLF bytes must be preserved, construct the exact string with `\r\n` or use a resource fixture that preserves the raw content.
 
-## 5. Viết bài test JUnit Jupiter
+## 5. Writing JUnit Jupiter Tests
 
-Mã `main` tiện để học và chạy nhanh. Trong dự án có JUnit Jupiter, hãy tạo **`TextBlockMigrationDemoTest.java`** ở test source set cùng package với lớp ví dụ. Các test dưới đây gọi các phương thức `static` package-private trong bài thực hành.
+A `main` method is convenient for learning and quick runs. In a project using JUnit Jupiter, create **`TextBlockMigrationDemoTest.java`** in the test source set under the same package as the example class. The tests below call the package-private `static` methods from the hands-on exercise.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -398,15 +398,15 @@ class TextBlockMigrationDemoTest {
                      TextBlockMigrationDemo.preserveTrailingSpace());
         assertEquals("alphabeta\n",
                      TextBlockMigrationDemo.joinSourceLines());
-        assertEquals("Xin chào, Lan!\nSố bản ghi: 3\n",
+        assertEquals("Hello, Lan!\nRecord count: 3\n",
                      TextBlockMigrationDemo.greetingTemplate());
     }
 }
 ```
 
-Các assertion chứng minh cả **giá trị tổng thể** lẫn **điểm dễ sai**. Riêng test JSON cần lưu ý `expected` cũng là text block nên chưa phải oracle độc lập hoàn toàn; trong dự án nghiêm ngặt, thêm fixture dạng literal `String` tường minh, file mẫu có hash đã duyệt, hoặc parser JSON để xác minh cú pháp và dữ liệu sau parse.
+The assertions verify both the **overall value** and the **error-prone edge cases**. For the JSON test specifically, note that `expected` is also a text block and therefore not a completely independent oracle; in strict projects, add a fixture as an explicit `String` literal, an approved sample file with a verified hash, or a JSON parser to verify syntax and parsed data.
 
-Để chạy JUnit, dự án cần khai báo dependency và bộ chạy tương ứng. Ví dụ cấu hình **Gradle Groovy DSL**:
+To run JUnit, the project must declare the corresponding dependency and test runner. Example configuration in **Gradle Groovy DSL**:
 
 ```groovy
 dependencies {
@@ -418,30 +418,30 @@ test {
 }
 ```
 
-Đây là **ví dụ cú pháp**, không buộc dự án phải dùng đúng version trên. Hãy lấy phiên bản JUnit thích hợp từ BOM/version catalog của dự án đang dùng. Trong Maven, cấu hình dependency và Surefire/JUnit Platform tương ứng. Không thể biên dịch tệp JUnit độc lập bằng `javac` thuần khi thiếu thư viện trên classpath.
+This is a **syntax example**, not a requirement that the project use that exact version. Pick the appropriate JUnit version from your project's BOM/version catalog. In Maven, configure the corresponding dependency and Surefire/JUnit Platform setup. A standalone JUnit file cannot be compiled with plain `javac` without the library on the classpath.
 
-## 6. Trường hợp chuyển đổi cần đặc biệt cẩn thận
+## 6. Migration Cases Requiring Extra Care
 
-### 6.1. Dữ liệu có dòng trống
+### 6.1. Data with Blank Lines
 
-Một dòng trống giữa hai dòng nội dung vẫn có ý nghĩa:
+A blank line between two content lines is still meaningful:
 
 ```java
 String note = """
-    Đoạn một.
+    Paragraph one.
 
-    Đoạn hai.
+    Paragraph two.
     """;
-// "Đoạn một.\n\nĐoạn hai.\n"
+// "Paragraph one.\n\nParagraph two.\n"
 ```
 
-Test thích hợp là `assertEquals("Đoạn một.\n\nĐoạn hai.\n", note)`. Chỉ đếm số dòng bằng `String.lines()` không chứng minh đầy đủ có hay không LF cuối vì API này trả một stream các dòng mà không giữ delimiter.
+An appropriate test is `assertEquals("Paragraph one.\n\nParagraph two.\n", note)`. Simply counting lines with `String.lines()` does not fully prove whether a trailing LF exists because this API returns a stream of lines without preserving delimiters.
 
-### 6.2. Dữ liệu chứa khoảng trắng cố định
+### 6.2. Data Containing Fixed Whitespace
 
-Một file giao thức hoặc fixture biểu diễn bảng theo độ rộng cố định có thể cần số cột, số dấu cách và LF chính xác. Không phụ thuộc vào khoảng trắng vô hình cuối dòng trong source code. Nếu cần một dấu cách cuối dòng dùng `\s`; nhiều dấu cách có thể dùng nhiều `\s`, escape bát phân `\040` hoặc các phương án có kiểm thử rõ ràng. Căn lề bằng Tab và space trộn nhau dễ tạo kết quả khó đoán vì compiler đếm ký tự whitespace theo quy tắc ngôn ngữ, không theo độ rộng hiển thị của editor.
+A protocol file or a fixture representing a fixed-width table may require exact column counts, space counts, and LF characters. Do not rely on invisible trailing whitespace in source code. If a single trailing space is needed, use `\s`; multiple spaces can use multiple `\s`, octal escapes `\040`, or clearly tested alternatives. Mixing tabs and spaces for indentation easily yields unpredictable results because the compiler counts whitespace characters according to language rules, not editor display width.
 
-Ví dụ giữ **hai** dấu cách sau `A`:
+Example preserving **two** spaces after `A`:
 
 ```java
 String fixed = """
@@ -451,11 +451,11 @@ String fixed = """
 // "A  \nB\n"
 ```
 
-Không dùng editor tự thêm/xóa trailing whitespace để tạo dữ liệu định dạng cố định mà không có assertion.
+Do not rely on an editor automatically adding or stripping trailing whitespace to produce fixed-format data without assertions.
 
-### 6.3. Chuỗi nguồn có CRLF
+### 6.3. Legacy Strings Containing CRLF
 
-Java compiler chuẩn hóa line endings **của text block trong source** thành LF. Ví dụ hai bản Java source có dòng kết thúc CRLF hoặc LF vẫn tạo text block cùng cách xuống dòng logic. Nhưng nếu mã cũ tạo chuỗi `"\r\n"` một cách tường minh, chuyển sang text block với các dòng mới sẽ đổi thành `"\n"`:
+The Java compiler normalizes line endings **of a text block in source** to LF. For example, two copies of Java source with CRLF or LF line endings still produce a text block with the same logical line breaks. However, if legacy code explicitly builds `"\r\n"`, migrating to a text block with literal newlines changes them to `"\n"`:
 
 ```java
 String oldProtocol = "A\r\nB\r\n";
@@ -467,7 +467,7 @@ String newProtocol = """
 System.out.println(oldProtocol.equals(newProtocol)); // false
 ```
 
-Muốn **bảo toàn CRLF** có thể tạo text block bằng LF rồi thay line endings sau đó (nếu yêu cầu rõ ràng):
+To **preserve CRLF**, you can create the text block with LF and replace line endings afterward (when clearly required):
 
 ```java
 String protocolCrLf = """
@@ -476,117 +476,117 @@ String protocolCrLf = """
     """.replace("\n", "\r\n");
 ```
 
-Hai đoạn trên là các khai báo minh họa; đừng áp dụng đổi line ending mù quáng cho dữ liệu đã chứa CRLF hoặc dữ liệu binary. Khi làm với định dạng có tiêu chuẩn line endings riêng, test byte stream hoặc file fixture thật.
+The two snippets above are illustrative declarations; do not blindly apply line-ending replacement to data that already contains CRLF or binary data. When working with formats that specify their own line-ending standards, test the byte stream or an actual fixture file.
 
-### 6.4. HTML, JSON và nội dung có nhiều dấu ngoặc kép
+### 6.4. HTML, JSON, and Content with Many Double Quotes
 
-Text block thường làm template HTML/JSON dễ đọc hơn:
+Text blocks often make HTML/JSON templates easier to read:
 
 ```java
 String html = """
     <section>
-      <p class="notice">Xin chào</p>
+      <p class="notice">Hello</p>
     </section>
     """;
 ```
 
-Chỉ các dấu `"` riêng lẻ trong HTML không cần escape. Nếu nội dung thực sự chứa ba dấu nháy kép liền nhau, phải kiểm tra cách viết escape để parser Java không nhầm chúng thành dấu kết thúc text block. Với JSON, vẫn phải bảo vệ các escape thuộc JSON (`\\n`, `\\t`, `\\uXXXX` khi muốn lưu ký tự backslash thực) theo nhu cầu của dữ liệu.
+Individual `"` characters in HTML do not need escaping. If the content actually contains three consecutive double quotes, check how to escape them so the Java parser does not mistake them for the end of the text block. For JSON, you still must protect JSON escapes (`\\n`, `\\t`, `\\uXXXX` when storing an actual backslash character) as required by the data.
 
-Không đánh giá một text block là “JSON đúng” chỉ vì chương trình Java biên dịch: test `String` không thể thay thế test parse JSON, schema validation hoặc consumer integration.
+Do not judge a text block as "valid JSON" just because the Java program compiles: `String` tests cannot replace JSON parsing tests, schema validation, or consumer integration tests.
 
-### 6.5. Template động với `.formatted(...)`
+### 6.5. Dynamic Templates with `.formatted(...)`
 
-Ví dụ:
+Example:
 
 ```java
 String report = """
-    Người nhận: %s
-    Số lượng: %d
+    Recipient: %s
+    Quantity: %d
     """.formatted("Lan", 4);
 ```
 
-Kết quả là `"Người nhận: Lan\nSố lượng: 4\n"`. Nếu template có dấu phần trăm cần giữ nguyên, dùng `%%` theo quy tắc `Formatter`. Định dạng số, thời gian và locale có thể ảnh hưởng output; với dữ liệu cần tái hiện tuyệt đối, chỉ định locale/phương thức định dạng rõ và test chúng.
+The result is `"Recipient: Lan\nQuantity: 4\n"`. If the template contains a percent sign that must stay literal, use `%%` per `Formatter` rules. Number formatting, dates/times, and locale can affect output; for data requiring exact reproducibility, specify the locale/formatting method explicitly and test it.
 
-**Không dùng text block + `.formatted(userInput)` làm cơ chế escaping an toàn cho SQL, HTML hoặc JSON**. `formatted` chỉ chèn chữ theo format, không tự bind SQL parameters, không mã hóa JSON và không escape HTML. Với SQL dùng bind parameters, với JSON dùng serializer, với HTML dùng escape theo ngữ cảnh.
+**Do not use a text block + `.formatted(userInput)` as a security escaping mechanism for SQL, HTML, or JSON**. `formatted` only inserts text according to a format specifier; it does not bind SQL parameters, encode JSON, or escape HTML. Use bind parameters for SQL, a serializer for JSON, and context-aware escaping for HTML.
 
-### 6.6. Đọc dữ liệu nhiều dòng lúc chạy
+### 6.6. Reading Multi-Line Data at Runtime
 
-Nếu yêu cầu ban đầu là “đọc nội dung nhiều dòng từ file” rồi đưa nó vào xử lý, text block không thay thế thao tác đọc:
+If the original requirement is to "read multi-line content from a file" and pass it into processing, a text block does not replace the read operation:
 
 ```java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// Bên trong phương thức có throws IOException hoặc xử lý ngoại lệ:
+// Inside a method that declares throws IOException or handles exceptions:
 String data = Files.readString(Path.of("input.txt"),
                                StandardCharsets.UTF_8);
 ```
 
-Đây là **đoạn mã phụ thuộc vào file và xử lý ngoại lệ**, không phải chương trình độc lập. Nó đọc đúng dữ liệu runtime; dữ liệu thay đổi khi file đổi. Ngược lại, text block được lưu trong source và được đóng gói cùng chương trình. Có thể dùng text block làm dữ liệu *expected* cho test với input file, nhưng nên lưu fixture bên ngoài nếu nó lớn hoặc cần sửa độc lập.
+This is a **snippet that depends on a file and exception handling**, not a standalone program. It reads true runtime data; the data changes when the file changes. Conversely, a text block is stored in source code and packaged with the program. You can use a text block as *expected* test data for a file input, but store large fixtures externally or when they need independent editing.
 
-### 6.7. Text block trong test snapshot/golden file
+### 6.7. Text Blocks in Snapshot/Golden File Tests
 
-Với những output như SQL, email hoặc báo cáo, bạn có thể viết giá trị kỳ vọng bằng text block để dễ review. Tuy vậy, nếu cả **implementation** và **expected** được sửa cùng lúc, test có thể tiếp tục PASS dù yêu cầu nghiệp vụ đã thay đổi sai. Cách tốt hơn:
+For outputs such as SQL, emails, or reports, you can write the expected value as a text block for easier review. However, if both the **implementation** and **expected** value are modified at the same time, tests can keep passing even when business behavior has changed incorrectly. Better practices:
 
-- Phê duyệt fixture/golden output độc lập khi nội dung quan trọng.
-- So sánh thông tin có ý nghĩa với parser/schema khi phù hợp, bên cạnh kiểm tra byte/chuỗi.
-- Chỉ chủ động chuẩn hóa nội dung khi hợp đồng cho phép; ghi quy tắc chuẩn hóa vào test.
-- Review diff hiển thị dấu cách và line endings khi có đổi template.
+- Approve fixtures/golden outputs independently when content is critical.
+- Compare meaningful structure with a parser/schema where appropriate, alongside byte/string checks.
+- Only intentionally normalize content when the contract permits it; encode the normalization rules in tests.
+- Review diffs showing spaces and line endings whenever templates change.
 
-## 7. Bộ test tối thiểu trước khi xóa cách viết chuỗi cũ
+## 7. Minimum Test Suite Before Removing Old String Concatenation
 
-| Ca kiểm thử | Đầu vào/giá trị chuyển đổi | Assertion cần có |
+| Test Case | Input/Migrated Value | Required Assertion |
 | --- | --- | --- |
-| Nhiều dòng cơ bản | Hai hoặc nhiều dòng text | `equals` với chuỗi gốc đã chốt |
-| Dấu ngoặc kép | HTML/JSON có `"..."` | Giữ nguyên mọi `"` |
-| Backslash literal | JSON chứa `\\n` dưới dạng mã nguồn Java | Giá trị JSON giữ **backslash + n** |
-| Thụt lề tương đối | `root`, `  child` | Hai dấu cách trước `child` vẫn có |
-| Dòng trống | Dòng giữa hai đoạn | Hai ký tự LF liên tiếp |
-| LF cuối | Dấu đóng ở dòng riêng | `endsWith("\n") == true` khi hợp đồng yêu cầu |
-| Không LF cuối | Dấu đóng sát chữ cuối hoặc nối dòng | `endsWith("\n") == false` |
-| Trailing space có chủ đích | `X\s` | `"X \n"` |
-| Nối hai dòng nguồn | `alpha\` và `beta` | `"alphabeta\n"` |
-| CRLF đầu vào cũ | `"\r\n"` | Test rõ có bảo toàn CRLF hoặc chuẩn hóa hợp lệ |
-| Kết quả định dạng | `%s`, `%d`, `%%` | Ký tự, newline và giá trị thế đúng |
-| Parser/consumer | SQL, JSON, HTML, template | Tác vụ tiếp theo hiểu đúng nội dung |
+| Basic multi-line | Two or more lines of text | `equals` against locked baseline string |
+| Double quotes | HTML/JSON with `"..."` | All `"` characters preserved |
+| Literal backslash | JSON containing `\\n` in Java source | JSON value preserves **backslash + n** |
+| Relative indentation | `root`, `  child` | Two spaces before `child` remain |
+| Blank line | Empty line between paragraphs | Two consecutive LF characters |
+| Trailing LF | Closing delimiter on its own line | `endsWith("\n") == true` when contract requires it |
+| No trailing LF | Closing delimiter flush with last char or line continuation | `endsWith("\n") == false` |
+| Intentional trailing space | `X\s` | `"X \n"` |
+| Joining two source lines | `alpha\` and `beta` | `"alphabeta\n"` |
+| Legacy CRLF input | `"\r\n"` | Explicitly test CRLF preservation or valid normalization |
+| Formatted output | `%s`, `%d`, `%%` | Characters, newlines, and substituted values correct |
+| Parser/consumer | SQL, JSON, HTML, template | Downstream consumer interprets content properly |
 
-Mức độ kiểm thử nên theo tác động nghiệp vụ. Chuỗi làm tài liệu hiển thị thông thường có thể chỉ cần so sánh nội dung; dữ liệu ký, giao thức, export chuẩn hoặc golden file phải kiểm tra encoding/line endings ở mức byte nếu hợp đồng đòi hỏi.
+Testing depth should match business impact. Simple display documentation strings may only need content comparison; signed data, protocols, standard exports, or golden files must check encoding/line endings at the byte level if the contract requires it.
 
-## 8. Lỗi thường gặp và cách sửa
+## 8. Common Mistakes and How to Fix Them
 
-1. **Đặt nội dung ngay sau `"""` mở.** Text block phải có line terminator sau dấu mở; nếu chỉ có một dòng, string literal thông thường có thể đơn giản hơn.
-2. **Quên newline cuối.** Đóng `"""` ở dòng riêng làm có LF sau dòng dữ liệu cuối. Kiểm tra `endsWith("\n")`.
-3. **Thụt lề sai do đặt dấu đóng không tương ứng.** Compiler loại incidental indentation dựa vào cấu trúc block; dùng cùng cách thụt lề và test nội dung thực.
-4. **Cố giữ dấu cách cuối dòng bằng gõ khoảng trắng ở editor.** Compiler bỏ trailing whitespace mặc định; dùng escape có kiểm thử khi dấu cách thật sự cần thiết.
-5. **Quên escape backslash trong JSON hoặc regex.** Text block không phải raw literal; `\\` vẫn là cách biểu diễn một dấu backslash trong giá trị.
-6. **Vô tình chuyển CRLF thành LF trong giao thức.** Source text block chuẩn hóa LF; phải kiểm thử khi chuyển từ chuỗi cũ có `\r\n`.
-7. **Dùng `==` để so sánh nội dung.** `==` so sánh tham chiếu; dùng `String.equals`, `assertEquals` hoặc so bytes.
-8. **Kiểm thử chỉ `contains` một đoạn nhỏ.** Test có thể bỏ qua dòng trống, thụt lề hoặc ký tự cuối; cần ít nhất một assertion toàn bộ chuỗi.
-9. **Chuyển luôn dữ liệu runtime sang hard-coded text block.** Khi dữ liệu đến từ file/API/database, cần giữ luồng lấy dữ liệu lúc chạy.
-10. **Lạm dụng `stripIndent()` hoặc `.trim()` trong assertion.** Những phương thức này sửa dữ liệu; kiểm thử phải thể hiện chính sách normalization, không che mất lỗi.
-11. **Tin rằng text block tự chống SQL injection/HTML injection.** Nó chỉ là cú pháp chuỗi; an toàn đầu ra phụ thuộc API binding/escaping của consumer.
-12. **Dùng hướng dẫn cũ về preview flags.** Text block đã là tính năng chuẩn từ Java 15, trên Java 17+ không cần `--enable-preview` để biên dịch bài này.
+1. **Putting content immediately after the opening `"""`.** A text block must have a line terminator after the opening delimiter; if there is only one line, a regular string literal may be simpler.
+2. **Forgetting the trailing newline.** Closing `"""` on its own line puts an LF after the last data line. Check `endsWith("\n")`.
+3. **Wrong indentation from mismatched closing delimiter placement.** The compiler strips incidental indentation based on block structure; use consistent indentation and test the actual content.
+4. **Trying to preserve trailing spaces by typing spaces in the editor.** The compiler strips trailing whitespace by default; use a tested escape when a trailing space is truly needed.
+5. **Forgetting to escape backslashes in JSON or regex.** A text block is not a raw literal; `\\` is still how to represent one backslash in the value.
+6. **Accidentally turning CRLF into LF in protocols.** Source text blocks normalize to LF; test explicitly when migrating from legacy strings containing `\r\n`.
+7. **Using `==` to compare content.** `==` compares references; use `String.equals`, `assertEquals`, or byte comparison.
+8. **Testing only `contains` on a small snippet.** Tests may miss blank lines, indentation, or trailing characters; include at least one full-string assertion.
+9. **Converting runtime data into a hard-coded text block.** When data comes from a file/API/database, keep the runtime loading path.
+10. **Misusing `stripIndent()` or `.trim()` in assertions.** These methods alter data; tests must express the normalization policy rather than masking bugs.
+11. **Believing text blocks automatically prevent SQL injection/HTML injection.** They are just string syntax; output safety depends on consumer binding/escaping APIs.
+12. **Following outdated instructions about preview flags.** Text blocks have been a standard feature since Java 15; on Java 17+, `--enable-preview` is not needed to compile this exercise.
 
-## 9. Checklist hoàn thành thực hành
+## 9. Exercise Completion Checklist
 
-- [ ] Đã ghi rõ expected content, bao gồm dòng rỗng, dấu cách và LF cuối.
-- [ ] Text block mở/đóng hợp lệ; code được lưu ở file có encoding UTF-8.
-- [ ] Chuyển đổi SQL/JSON giữ nguyên dữ liệu và các escape cần thiết.
-- [ ] Có test phát hiện được sai lệch `\n`, `\r\n`, backslash và trailing spaces.
-- [ ] Có test thụt lề tương đối và một trường hợp không có LF cuối.
-- [ ] Test không dùng `trim` hoặc chuẩn hóa sai mục đích để bỏ qua khác biệt.
-- [ ] Đã chạy lệnh `javac`/`java` với JDK 17+ và biết output thành công.
-- [ ] Nếu dùng JUnit, test task đã bật JUnit Platform và dependency phù hợp.
-- [ ] Đã kiểm tra parser hoặc API tiêu thụ dữ liệu nếu có yêu cầu tích hợp.
-- [ ] Sau chuyển đổi, mã gốc dư thừa được bỏ khỏi ứng dụng; các fixture/assertion làm chuẩn vẫn được lưu trong test.
+- [ ] Documented the expected content explicitly, including blank lines, spaces, and trailing LF.
+- [ ] Text blocks open/close validly; source file is saved with UTF-8 encoding.
+- [ ] SQL/JSON migrations preserve data and required escapes.
+- [ ] Tests detect mismatches in `\n`, `\r\n`, backslashes, and trailing spaces.
+- [ ] Tests cover relative indentation and a case without a trailing LF.
+- [ ] Tests do not use `trim` or improper normalization to ignore differences.
+- [ ] Ran `javac`/`java` with JDK 17+ and observed successful output.
+- [ ] If using JUnit, the test task enables JUnit Platform and declares the appropriate dependency.
+- [ ] Verified the downstream parser or consumer API if integration is required.
+- [ ] After migration, redundant original code is removed from application code while baseline fixtures/assertions remain in tests.
 
-## 10. Tài liệu chính thức để đối chiếu
+## 10. Official References
 
-- [OpenJDK JEP 378 — Text Blocks (chính thức từ Java 15)](https://openjdk.org/jeps/378).
-- [Oracle Java SE 25 — Text Blocks: cú pháp, incidental whitespace, escape, line ending](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html).
-- [Oracle — Programmer's Guide to Text Blocks: thực hành và lưu ý định dạng](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html).
-- [Java Language Specification 25, mục Text Block literals](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6).
+- [OpenJDK JEP 378 — Text Blocks (finalized in Java 15)](https://openjdk.org/jeps/378).
+- [Oracle Java SE 25 — Text Blocks: syntax, incidental whitespace, escapes, line endings](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html).
+- [Oracle — Programmer's Guide to Text Blocks: practices and formatting notes](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html).
+- [Java Language Specification 25, Text Block literals section](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6).
 - [Java SE 25 API: `String` (`formatted`, `stripIndent`, `translateEscapes`)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html).
 
-**Điều quan trọng nhất khi hoàn thành bài:** text block làm dữ liệu nhiều dòng trong Java dễ đọc hơn, nhưng việc chuyển đổi chỉ an toàn khi **nội dung thực tế được kiểm thử**. Hãy coi newline, whitespace, dấu ngoặc kép và backslash là dữ liệu cần bảo toàn, rồi xác minh bằng các assertion chạy được.
+**Key takeaway upon completion:** text blocks make multi-line data in Java more readable, but migration is only safe when the **actual content is tested**. Treat newlines, whitespace, quotes, and backslashes as data to be preserved, and verify them with runnable assertions.

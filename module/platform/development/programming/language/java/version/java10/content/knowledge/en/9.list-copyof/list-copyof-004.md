@@ -1,79 +1,79 @@
-# NullPointerException khi nguồn hoặc phần tử danh sách là `null` với `List.copyOf`
+# `NullPointerException` When the Source or a List Element Is `null` with `List.copyOf`
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Từ **Java 10**, phương thức `List.copyOf` tạo một danh sách **không thể sửa đổi** (*unmodifiable list*) từ các phần tử của một `Collection`. Phương thức này vẫn là API chuẩn, được dùng rộng rãi trong Java hiện đại. Nhưng nó áp dụng một hợp đồng nghiêm ngặt: **collection nguồn không được là `null` và không phần tử nào của nguồn được là `null`**. Vi phạm một trong hai điều kiện sẽ gây **`NullPointerException` ngay khi gọi `List.copyOf`**.
+Since **Java 10**, the `List.copyOf` method creates an **unmodifiable list** from the elements of a `Collection`. This method remains a standard API widely used in modern Java. However, it enforces a strict contract: **the source collection must not be `null`, and no element of the source may be `null`**. Violating either condition causes a **`NullPointerException` immediately upon calling `List.copyOf`**.
 
-Bài này tập trung đúng hai trường hợp gây NPE, cách phân biệt, chẩn đoán và xử lý chúng. Sau khi học, bạn sẽ:
+This lesson focuses specifically on those two cases that cause an NPE, how to distinguish them, diagnose them, and handle them. After studying it, you will be able to:
 
-- Giải thích được `List.copyOf(Collection<? extends E>)` kiểm tra điều kiện gì, trả về gì và khi nào ném `NullPointerException`.
-- Phân biệt **tham chiếu tới collection là `null`** với **collection tồn tại nhưng chứa phần tử `null`**.
-- Biết rằng `List.copyOf` tạo snapshot cấu trúc, không tự lọc `null`, không thay `null` bằng giá trị mặc định và không deep-copy phần tử.
-- Chọn chính sách thích hợp: **từ chối dữ liệu**, **bỏ phần tử thiếu**, **thay bằng giá trị mặc định**, hoặc **biểu diễn sự vắng mặt rõ ràng**.
-- Viết ví dụ Java 17+ chạy được, với stdout đã xác định, đồng thời hiểu giới hạn của validation trong môi trường nhiều luồng.
+- Explain what `List.copyOf(Collection<? extends E>)` checks, what it returns, and when it throws `NullPointerException`.
+- Distinguish a **`null` reference to the collection** from an **existing collection that contains a `null` element**.
+- Recognize that `List.copyOf` creates a structural snapshot, does not filter out `null`, does not replace `null` with a default value, and does not deep-copy elements.
+- Choose the appropriate policy: **reject the data**, **drop missing elements**, **substitute a default value**, or **represent absence explicitly**.
+- Write runnable Java 17+ examples with deterministic stdout, while understanding the limits of validation in multithreaded environments.
 
-**Chỉ sử dụng kiến thức còn áp dụng hiện nay:** `List.copyOf` và những API liên quan được giới thiệu từ Java 9/10/16 nhưng vẫn có giá trị trong các JDK mới. Không dùng constructor wrapper hay cách xử lý collection đã lỗi thời.
+**Only current knowledge is used:** `List.copyOf` and the related APIs introduced in Java 9/10/16 remain valid in recent JDKs. Deprecated wrapper constructors or obsolete collection-handling approaches are not used.
 
-## 2. Hợp đồng chính xác của `List.copyOf`
+## 2. The Exact Contract of `List.copyOf`
 
-Khai báo trong `java.util.List`:
+Declaration in `java.util.List`:
 
 ~~~java
 static <E> List<E> copyOf(Collection<? extends E> coll)
 ~~~
 
-Ý nghĩa của các thành phần:
+Meaning of each component:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `<E>` | Kiểu phần tử được suy luận theo generic của Java. |
-| `Collection<? extends E>` | Đầu vào có thể là `List`, `Set` hoặc `Collection` phù hợp, **không bắt buộc chính xác là `List`**. |
-| `coll` | Đối tượng collection nguồn, bắt buộc **khác `null`**. |
-| Kết quả `List<E>` | Danh sách không cho thêm, xóa hoặc thay phần tử thông qua chính kết quả. |
-| Thứ tự | Phần tử được lưu theo **thứ tự duyệt** của collection nguồn tại lúc tạo. |
-| Chính sách `null` | Nguồn và từng phần tử nguồn đều không được là `null`. |
-| Nếu nguồn thay đổi về sau | Snapshot không phản ánh việc thêm, xóa, thay phần tử trong nguồn. |
+| `<E>` | Element type inferred via Java generics. |
+| `Collection<? extends E>` | Input can be a `List`, `Set`, or compatible `Collection`, **not strictly required to be a `List`**. |
+| `coll` | Source collection object, required to be **non-`null`**. |
+| Result `List<E>` | A list that forbids adding, removing, or replacing elements through the result itself. |
+| Order | Elements are stored in the **iteration order** of the source collection at creation time. |
+| `null` policy | Both the source and every source element must be non-`null`. |
+| If source changes later | The snapshot does not reflect adding, removing, or replacing elements in the source. |
 
-Theo JavaDoc của `List.copyOf`, hai nguyên nhân ném **`NullPointerException`** là:
+According to the `List.copyOf` JavaDoc, the two causes of **`NullPointerException`** are:
 
-1. **`coll == null`**: không có đối tượng collection nguồn để sao chép.
-2. **`coll` chứa ít nhất một phần tử `null`**: cấu trúc nguồn tồn tại nhưng không thỏa điều kiện về phần tử.
+1. **`coll == null`**: there is no source collection object to copy.
+2. **`coll` contains at least one `null` element**: the source structure exists, but does not satisfy the element requirement.
 
-Đây là lỗi **runtime** khi lời gọi được thực thi. Trình biên dịch thường không thể chứng minh mọi phần tử của collection sẽ luôn không-null; kể cả generic kiểu `List<String>` cũng không tự ngăn `null` được thêm vào một danh sách cho phép `null`.
+These are **runtime** errors when the call executes. The compiler generally cannot prove that every element in a collection will always be non-null; even a generic type like `List<String>` does not prevent `null` from being added to a list that permits `null`.
 
-**Điểm cốt lõi:** `List.copyOf` không phải hàm làm sạch dữ liệu. Nó **từ chối** dữ liệu không hợp lệ theo hợp đồng của mình; code gọi phải quyết định xử lý dữ liệu trước khi sao chép.
+**Core point:** `List.copyOf` is not a data-sanitizing function. It **rejects** data that violates its contract; calling code must decide how to handle data before copying.
 
-## 3. Trường hợp 1: Chính collection nguồn là `null`
+## 3. Case 1: The Source Collection Itself Is `null`
 
-### 3.1. Ví dụ
+### 3.1. Example
 
 ~~~java
 import java.util.List;
 
-// Trong phương thức:
+// Inside a method:
 List<String> source = null;
-var result = List.copyOf(source); // ném NullPointerException
+var result = List.copyOf(source); // throws NullPointerException
 ~~~
 
-Biến `source` có kiểu biên dịch `List<String>`, nhưng tại runtime nó không tham chiếu tới đối tượng List nào. `List.copyOf` không có collection để lấy phần tử, nên ném `NullPointerException`.
+The variable `source` has compile-time type `List<String>`, but at runtime it does not reference any List object. `List.copyOf` has no collection from which to read elements, so it throws `NullPointerException`.
 
-Phân biệt hai trường hợp:
+Distinguish these two cases:
 
 ~~~java
-List<String> absent = null;  // không có đối tượng list
-List<String> empty = List.of(); // có đối tượng list, kích thước bằng 0
+List<String> absent = null;     // no list object
+List<String> empty = List.of(); // list object exists, size is 0
 
-// List.copyOf(absent);       // NullPointerException
-var safeEmpty = List.copyOf(empty); // hợp lệ: []
+// List.copyOf(absent);         // NullPointerException
+var safeEmpty = List.copyOf(empty); // valid: []
 ~~~
 
-**Danh sách rỗng không phải danh sách `null`.** `List.copyOf(List.of())` hợp lệ vì collection nguồn tồn tại, dù không chứa phần tử nào.
+**An empty list is not a `null` list.** `List.copyOf(List.of())` is valid because the source collection exists, even though it contains no elements.
 
-### 3.2. Khi đầu vào là `null`, nên xử lý thế nào?
+### 3.2. When the Input Is `null`, How Should You Handle It?
 
-Điều này phụ thuộc vào hợp đồng nghiệp vụ.
+This depends on the business contract.
 
-**Phương án A — thiếu nguồn là lỗi (fail fast):**
+**Option A — missing source is an error (fail fast):**
 
 ~~~java
 import java.util.List;
@@ -85,9 +85,9 @@ static List<String> copyRequired(List<String> source) {
 }
 ~~~
 
-`Objects.requireNonNull` ném `NullPointerException` với thông điệp **do ứng dụng tự đặt**. Nó giúp phân biệt nguyên nhân ở ranh giới API thay vì đợi lỗi không rõ ngữ cảnh. Nếu `source` khác `null` nhưng chứa phần tử `null`, `List.copyOf` **vẫn ném NPE** — kiểm tra nguồn không giải quyết vấn đề phần tử.
+`Objects.requireNonNull` throws `NullPointerException` with an **application-defined** message. It helps identify the cause at the API boundary instead of waiting for an error without context. If `source` is non-`null` but contains a `null` element, `List.copyOf` **still throws NPE** — checking the source alone does not solve element-level nulls.
 
-**Phương án B — thiếu nguồn được định nghĩa là danh sách rỗng:**
+**Option B — missing source is defined as an empty list:**
 
 ~~~java
 static List<String> copyOrEmpty(List<String> source) {
@@ -95,33 +95,33 @@ static List<String> copyOrEmpty(List<String> source) {
 }
 ~~~
 
-Chỉ dùng khi nghiệp vụ thực sự định nghĩa **“không cung cấp danh sách” tương đương “danh sách không có phần tử”**. Không dùng cách này để che giấu lỗi dữ liệu hoặc bỏ qua yêu cầu bắt buộc.
+Use this only when the domain genuinely defines **"no list provided" as equivalent to "a list with zero elements"**. Do not use this approach to hide data bugs or bypass required inputs.
 
-**Lưu ý:** biểu thức `source.stream()` khi `source == null` cũng gây NPE, thậm chí trước khi `List.copyOf` được gọi. Nếu muốn dùng Stream để xử lý, phải kiểm tra nguồn trước.
+**Note:** the expression `source.stream()` when `source == null` also causes an NPE, even before `List.copyOf` is called. If you want to use a Stream for processing, you must check the source first.
 
-## 4. Trường hợp 2: Collection tồn tại nhưng chứa phần tử `null`
+## 4. Case 2: The Collection Exists but Contains a `null` Element
 
-### 4.1. `ArrayList` có thể chứa `null`
+### 4.1. `ArrayList` Can Contain `null`
 
 ~~~java
 import java.util.ArrayList;
 import java.util.List;
 
-// Trong phương thức:
+// Inside a method:
 var source = new ArrayList<String>();
 source.add("Java");
-source.add(null);      // ArrayList cho phép null
+source.add(null);      // ArrayList permits null
 source.add("10");
 
 System.out.println(source); // [Java, null, 10]
 // var result = List.copyOf(source); // NullPointerException
 ~~~
 
-`source` là một đối tượng thật, kích thước bằng 3. Điều kiện đầu vào **không-null** đã thỏa, nhưng phần tử có chỉ số 1 là `null`; `List.copyOf` từ chối toàn bộ phép sao chép.
+`source` is a real object of size 3. The **non-`null` input** requirement is satisfied, yet the element at index 1 is `null`; `List.copyOf` rejects the entire copy operation.
 
-Nguyên nhân không phải do `String` bị cấm, cũng không phải do `ArrayList` có lỗi. Mỗi API có hợp đồng riêng: `ArrayList` có thể chứa `null`, còn danh sách tạo bởi `List.copyOf` **không chứa `null`**.
+The cause is neither that `String` is disallowed nor that `ArrayList` is buggy. Each API has its own contract: `ArrayList` can contain `null`, whereas a list created by `List.copyOf` **does not contain `null`**.
 
-### 4.2. Ngay cả unmodifiable view cũng có thể chứa `null`
+### 4.2. Even an Unmodifiable View Can Contain `null`
 
 ~~~java
 var source = new ArrayList<String>();
@@ -134,17 +134,17 @@ System.out.println(view.contains(null)); // true
 // List.copyOf(view); // NullPointerException
 ~~~
 
-`Collections.unmodifiableList(source)` chỉ tạo **view không cho sửa qua view**; nó không tự loại `null` đang có trong nguồn. Bởi vậy **unmodifiable không mặc nhiên có nghĩa null-free**.
+`Collections.unmodifiableList(source)` only creates **a view that cannot be modified through the view**; it does not strip existing `null`s from the source. Thus **unmodifiable does not imply null-free**.
 
-Khác biệt:
+Differences:
 
-- `Collections.unmodifiableList(source)`: view có thể phản ánh dữ liệu `null` đã tồn tại trong nguồn.
-- `List.copyOf(source)`: không nhận nguồn chứa `null`, dù nguồn là mutable hay unmodifiable view.
-- `List.of(...)`: cũng không cho phần tử `null`, nhưng thích hợp khi tạo danh sách từ các phần tử đã có ngay tại chỗ.
+- `Collections.unmodifiableList(source)`: a view that can reflect `null` data already present in the source.
+- `List.copyOf(source)`: does not accept a source containing `null`, whether the source is mutable or an unmodifiable view.
+- `List.of(...)`: also forbids `null` elements, and is appropriate when creating a list from elements already available inline.
 
-### 4.3. Nguồn từ các API khác cũng cần kiểm tra
+### 4.3. Sources from Other APIs Must Also Be Checked
 
-Không được suy ra “phần tử không-null” chỉ từ kiểu khai báo `List<String>`. Một số nguồn có thể chứa `null`:
+Do not deduce "non-null elements" solely from the declared type `List<String>`. Several sources can contain `null`:
 
 ~~~java
 var fromArray = java.util.Arrays.asList("A", null, "B");
@@ -155,31 +155,31 @@ fromDatabase.add(null);
 // List.copyOf(fromDatabase); // NullPointerException
 ~~~
 
-Đoạn `fromDatabase` chỉ minh họa dữ liệu vào từ nguồn ngoài: với dữ liệu thật, hãy kiểm tra contract của driver, mapper và repository. Không phải database nào cũng trả dữ liệu thiếu bằng phần tử `null`.
+The `fromDatabase` snippet merely illustrates input data from an external source: with real data, check the contracts of your driver, mapper, and repository. Not every database returns missing data as a `null` element.
 
-**NPE nổ khi gọi `copyOf`, không nhất thiết khi tạo danh sách gốc.** Dữ liệu sai có thể tồn tại trước đó một thời gian và chỉ bị phát hiện tại ranh giới tạo snapshot.
+**The NPE triggers when `copyOf` is called, not necessarily when the original list was created.** Invalid data can exist earlier and only be detected at the boundary where the snapshot is created.
 
-## 5. Phân biệt rõ các tình huống `null`
+## 5. Clearly Distinguishing `null` Scenarios
 
-| Tình huống | Ví dụ | Kết quả `List.copyOf` |
+| Scenario | Example | `List.copyOf` outcome |
 | --- | --- | --- |
-| Tham chiếu nguồn `null` | `List<String> xs = null;` | **NPE** |
-| Nguồn rỗng hợp lệ | `List<String> xs = List.of();` | Thành công, list rỗng |
-| Có một phần tử `null` | `Arrays.asList("A", null)` | **NPE** |
-| Có nhiều phần tử `null` | `Arrays.asList(null, "A", null)` | **NPE** |
-| Nguồn là view không sửa được nhưng chứa `null` | `Collections.unmodifiableList(listWithNull)` | **NPE** |
-| Nguồn là list hợp lệ, không có `null` | `List.of("A", "B")` | Thành công |
-| Phần tử là một đối tượng khác `null` nhưng **field** trong đối tượng đó là `null` | `new Entry(null)` trong `List<Entry>` | Thành công; `copyOf` không kiểm tra sâu |
-| Phần tử là một list con khác `null`, nhưng list con có phần tử `null` | `List<List<String>>` chứa một list con có `null` | Thành công ở cấp ngoài; không deep-validate |
-| Nguồn bị sửa đồng thời trong lúc copy | Một luồng khác sửa `ArrayList` | Không có bảo đảm snapshot nhất quán; phải tự đồng bộ hóa |
+| Source reference is `null` | `List<String> xs = null;` | **NPE** |
+| Valid empty source | `List<String> xs = List.of();` | Succeeds, empty list |
+| Contains one `null` element | `Arrays.asList("A", null)` | **NPE** |
+| Contains multiple `null` elements | `Arrays.asList(null, "A", null)` | **NPE** |
+| Source is an unmodifiable view containing `null` | `Collections.unmodifiableList(listWithNull)` | **NPE** |
+| Source is a valid list with no `null` | `List.of("A", "B")` | Succeeds |
+| Element is a non-`null` object whose **field** is `null` | `new Entry(null)` in `List<Entry>` | Succeeds; `copyOf` does not inspect deeply |
+| Element is a non-`null` sublist whose inner list has a `null` element | `List<List<String>>` containing an inner list with `null` | Succeeds at outer level; no deep validation |
+| Source modified concurrently during copying | Another thread modifies `ArrayList` | No consistent snapshot guarantee; must synchronize externally |
 
-Hai dòng cuối rất quan trọng: **kiểm tra `null` của `copyOf` là kiểm tra các phần tử trực tiếp của collection được truyền vào**, không phải kiểm tra toàn bộ cây đối tượng.
+The last two rows are crucial: **`copyOf`'s `null` check inspects only the direct elements of the passed collection**, not the entire object tree.
 
-## 6. Kiểm tra nguồn và phần tử để có lỗi dễ chẩn đoán
+## 6. Checking Source and Elements for Diagnostic Error Messages
 
-JavaDoc quy định **loại ngoại lệ**, nhưng không cam kết bạn sẽ nhận được thông điệp nào, chỉ số phần tử nào hoặc stack trace cụ thể. Không nên viết test phụ thuộc vào thông điệp NPE do nội bộ JDK tạo ra.
+The JavaDoc specifies the **exception type**, but does not promise which message, element index, or stack trace you will receive. Do not write tests depending on JDK-internal NPE messages.
 
-Nếu ứng dụng cần giải thích chính xác lỗi, hãy kiểm tra ở ranh giới nhận dữ liệu:
+If the application needs to explain the error precisely, validate at the data-receiving boundary:
 
 ~~~java
 import java.util.List;
@@ -199,37 +199,37 @@ static List<String> checkedCopy(List<String> source) {
 }
 ~~~
 
-Hành vi:
+Behavior:
 
-- Nếu `source == null`: NPE mang thông điệp do code đặt là `source must not be null`.
-- Nếu `source.get(1) == null`: NPE mang thông điệp `element[1] must not be null`.
-- Nếu mọi phần tử trực tiếp đều hợp lệ: `List.copyOf` tạo danh sách không cho sửa cấu trúc.
+- If `source == null`: NPE carries the code-supplied message `source must not be null`.
+- If `source.get(1) == null`: NPE carries the message `element[1] must not be null`.
+- If all direct elements are valid: `List.copyOf` creates a structurally unmodifiable list.
 
-**Đây là validation đơn giản dành cho collection ổn định và một luồng.** Nếu collection nguồn có thể bị luồng khác sửa trong lúc vòng lặp kiểm tra hoặc sao chép, kết quả validation và dữ liệu được copy có thể không nhất quán. Cần có snapshot an toàn hoặc bảo vệ nguồn theo chiến lược concurrency thích hợp, không thể chỉ tin vào bước kiểm tra trước đó.
+**This is simple validation for a stable, single-threaded collection.** If the source collection can be modified by another thread during the validation loop or copying, the validation result and the copied data may be inconsistent. You need a safe snapshot or source protection under an appropriate concurrency strategy rather than relying solely on a prior check.
 
-### 6.1. Khi nên dùng exception nào?
+### 6.1. Which Exception Should Be Used When?
 
-- **`NullPointerException`** là ngoại lệ được chính `List.copyOf` chỉ định khi nguồn hoặc phần tử là `null`.
-- **`Objects.requireNonNull(...)`** phù hợp nếu hợp đồng API nói đối số hoặc phần tử bắt buộc không-null, và bạn muốn thông điệp rõ ràng.
-- **`IllegalArgumentException`** đôi khi được dùng khi ứng dụng gom nhiều quy tắc validation đầu vào và muốn báo lỗi nghiệp vụ thống nhất; đây là lựa chọn của code ứng dụng, **không phải ngoại lệ mà `List.copyOf` cam kết ném cho `null`**.
+- **`NullPointerException`** is the exception specified by `List.copyOf` itself when the source or an element is `null`.
+- **`Objects.requireNonNull(...)`** is suitable if the API contract states the argument or elements must be non-null and you want a clear message.
+- **`IllegalArgumentException`** is sometimes used when an application groups multiple input validation rules and wants a uniform business error; this is an application-code choice, **not the exception `List.copyOf` promises to throw for `null`**.
 
-Không nên bắt rồi bỏ qua mọi `NullPointerException`. Một NPE có thể xuất phát từ chỗ khác, không chỉ từ `copyOf`. Hãy xử lý tại ranh giới có đủ thông tin để quyết định chính sách dữ liệu.
+Do not catch and swallow every `NullPointerException`. An NPE can come from elsewhere, not just from `copyOf`. Handle it at a boundary that has enough context to decide the data policy.
 
-## 7. Ba chiến lược xử lý `null` trước khi sao chép
+## 7. Strategies for Handling `null` Before Copying
 
-Không có cách “tốt nhất” cho mọi hệ thống. Chính sách phải phản ánh dữ liệu.
+There is no single "best" way for every system. The policy must reflect the data.
 
-### Chiến lược A — từ chối phần tử `null`
+### Strategy A — Reject `null` Elements
 
 ~~~java
 var copied = checkedCopy(source);
 ~~~
 
-Dùng khi mỗi phần tử là dữ liệu bắt buộc, ví dụ danh sách mã hàng không được thiếu mã. Ưu điểm là phát hiện lỗi sớm, không âm thầm làm thay đổi số lượng hoặc thứ tự các mục.
+Use when every element is required data, such as a list of item codes where no code may be missing. The advantage is early error detection without silently altering item count or positions.
 
-**Tránh:** tự động biến `null` thành chuỗi rỗng nếu chuỗi rỗng không tương đương “không có mã”.
+**Avoid:** automatically turning `null` into an empty string if an empty string is not equivalent to "no code."
 
-### Chiến lược B — lọc bỏ phần tử `null`
+### Strategy B — Filter Out `null` Elements
 
 ~~~java
 var filtered = List.copyOf(
@@ -239,13 +239,13 @@ var filtered = List.copyOf(
 );
 ~~~
 
-`Stream.toList()` dùng được từ Java 16; ví dụ chạy trên Java 17+. Khi `source` có `["A", null, "B"]`, kết quả là `["A", "B"]`.
+`Stream.toList()` is available since Java 16; the example runs on Java 17+. When `source` has `["A", null, "B"]`, the result is `["A", "B"]`.
 
-**Đánh đổi:** chỉ số và kích thước có thể thay đổi. Đây là lựa chọn phù hợp nếu phần tử `null` có nghĩa **“bỏ qua bản ghi trống”**, không phù hợp nếu vị trí phần tử có ý nghĩa (ví dụ tọa độ trong ma trận, chỉ số dữ liệu gốc, vị trí của hàng CSV).
+**Trade-off:** indices and size can change. This is a good choice if a `null` element means **"skip blank record"**, and inappropriate if element positions are meaningful (such as matrix coordinates, original data indices, or CSV column positions).
 
-**Không quên:** phải bảo đảm `source != null` trước khi gọi `source.stream()`; `filter` không tự xử lý việc chính nguồn là `null`.
+**Do not forget:** ensure `source != null` before calling `source.stream()`; `filter` does not handle the source itself being `null`.
 
-### Chiến lược C — thay phần tử `null` bằng giá trị mặc định
+### Strategy C — Replace `null` Elements with a Default Value
 
 ~~~java
 var replaced = List.copyOf(
@@ -255,11 +255,11 @@ var replaced = List.copyOf(
 );
 ~~~
 
-Với `["A", null, "B"]`, kết quả là `["A", "(missing)", "B"]`. Cách này giữ nguyên số lượng và vị trí, nhưng **thay đổi ý nghĩa dữ liệu**. Chỉ dùng nếu `"(missing)"` là giá trị biểu diễn trạng thái hợp lệ theo hợp đồng; nếu chuỗi này có thể trùng một giá trị thật, nên chọn cách biểu diễn dữ liệu có cấu trúc hơn.
+With `["A", null, "B"]`, the result is `["A", "(missing)", "B"]`. This preserves count and positions, but **changes the meaning of the data**. Use only if `"(missing)"` is a valid sentinel value under the contract; if that string could collide with a real value, choose a more structured data representation.
 
-### Chiến lược D — biểu diễn sự thiếu vắng thay vì lưu `null`
+### Strategy D — Represent Absence Explicitly Instead of Storing `null`
 
-Ví dụ nếu một vị trí hợp lệ có thể thiếu giá trị và cần giữ nguyên số phần tử:
+For example, if a valid position can lack a value and the element count must be preserved:
 
 ~~~java
 List<java.util.Optional<String>> items = List.of(
@@ -269,25 +269,25 @@ List<java.util.Optional<String>> items = List.of(
 );
 ~~~
 
-Các **phần tử `Optional`** không phải `null`, nên `List.copyOf(items)` hợp lệ. Người dùng API phải xử lý `Optional.empty()` rõ ràng. Đây là một **lựa chọn mô hình dữ liệu**, không phải quy định bắt buộc phải dùng `Optional` trong mọi collection; cũng cần cân nhắc độ phức tạp cho bên gọi.
+The **`Optional` elements** themselves are non-`null`, so `List.copyOf(items)` is valid. API callers must handle `Optional.empty()` explicitly. This is a **data-modeling choice**, not a mandate to use `Optional` in every collection; also weigh the added complexity for callers.
 
-**Lưu ý:** `Optional.of(null)` tự ném NPE; nếu dữ liệu đầu vào có thể `null`, dùng `Optional.ofNullable(value)` khi thật sự muốn chuyển nó thành một Optional rỗng.
+**Note:** `Optional.of(null)` itself throws NPE; if input data can be `null`, use `Optional.ofNullable(value)` when you truly want to convert it into an empty Optional.
 
-## 8. `List.copyOf` không deep-copy: một phần tử có field `null` vẫn hợp lệ
+## 8. `List.copyOf` Does Not Deep-Copy: An Element with a `null` Field Is Still Valid
 
-Xét một record Java hiện đại:
+Consider a modern Java record:
 
 ~~~java
 record Entry(String description) {}
 
 var entries = List.of(new Entry(null));
-var copied = List.copyOf(entries); // hợp lệ
+var copied = List.copyOf(entries); // valid
 System.out.println(copied.size()); // 1
 ~~~
 
-Phần tử trực tiếp của `entries` là **một đối tượng `Entry` khác `null`**. Dù field `description` của đối tượng đó là `null`, `List.copyOf` **không kiểm tra sâu** và không ném NPE vì lý do ấy.
+The direct element of `entries` is **a non-`null` `Entry` object**. Even though that object's `description` field is `null`, `List.copyOf` **does not check deeply** and does not throw NPE for that reason.
 
-Nếu nghiệp vụ cấm field `description` là `null`, hãy kiểm tra trong constructor của record:
+If the domain forbids the `description` field from being `null`, check it in the record's constructor:
 
 ~~~java
 import java.util.Objects;
@@ -299,43 +299,43 @@ record Entry(String description) {
 }
 ~~~
 
-Đoạn định nghĩa record trên là **một lựa chọn khác** với record minh họa đầu mục, không đặt hai định nghĩa trùng tên trong cùng file. Trách nhiệm kiểm tra tính hợp lệ của phần tử thuộc về chính đối tượng hoặc code nhận dữ liệu, không tự động thuộc về `List.copyOf`.
+The record definition above is **an alternative** to the illustrative record at the top of the section—do not place two identically named definitions in the same file. Validating element invariants belongs to the object itself or the code receiving the data, not automatically to `List.copyOf`.
 
-### 8.1. Trường hợp nested list
+### 8.1. Nested List Case
 
 ~~~java
 var inner = new ArrayList<String>();
 inner.add(null);
 
 var outer = List.copyOf(List.of(inner));
-// Thành công: phần tử trực tiếp của outer là inner, một ArrayList khác null.
+// Succeeds: the direct element of outer is inner, a non-null ArrayList.
 
 System.out.println(outer.get(0).get(0) == null); // true
 ~~~
 
-Nếu bạn cần danh sách hai cấp **không có `null` ở bất kỳ cấp nào**, phải kiểm tra hoặc tạo copy từng cấp:
+If you need a two-level list **with no `null` at any level**, you must validate or copy each level:
 
 ~~~java
-// Nếu inner chứa null thì dòng này ném NPE:
+// If inner contains null, this line throws NPE:
 var safeInner = List.copyOf(inner);
 ~~~
 
-Tóm lại: `List.copyOf` kiểm tra đầu vào và các phần tử **trực tiếp**. Đừng coi nó là phép deep-validation, deep-copy hoặc deep-freeze.
+In summary: `List.copyOf` validates the input and its **direct** elements. Do not treat it as deep validation, deep copy, or deep freeze.
 
-## 9. So sánh với các API thường bị nhầm
+## 9. Comparison with Commonly Confused APIs
 
-| API | Nhận nguồn `null`? | Nhận phần tử `null`? | Có snapshot cấu trúc không? |
+| API | Accepts `null` source? | Accepts `null` element? | Has structural snapshot? |
 | --- | --- | --- | --- |
-| `List.copyOf(coll)` (Java 10+) | **Không — NPE** | **Không — NPE** | Có; nguồn đổi sau đó không phản ánh. |
-| `List.of(elements...)` (Java 9+) | Không có tham số Collection; varargs array truyền `null` cũng bị từ chối | **Không — NPE** | Tạo list từ những phần tử truyền vào; không có backing mutable list. |
-| `Collections.unmodifiableList(list)` | Không — NPE nếu list reference là `null` | Có thể chứa `null` nếu backing list có | **Không**; là view, phản ánh nguồn. |
-| `new ArrayList<>(coll)` | Không — NPE với Collection nguồn `null` | **Có thể** chứa `null` | Sao chép cấu trúc vào list mutable. |
-| `Collectors.toUnmodifiableList()` (Java 10+) | Dùng trong Stream pipeline, không nhận Collection trực tiếp | **Không — NPE** nếu kết quả chứa `null` | Tạo list không sửa được từ pipeline. |
-| `Stream.toList()` (Java 16+) | Phải có một Stream hợp lệ để gọi | Không phải API có hợp đồng cấm `null` như `List.copyOf` | Tạo list không sửa được từ Stream; không tự biến nó thành `List.copyOf`. |
+| `List.copyOf(coll)` (Java 10+) | **No — NPE** | **No — NPE** | Yes; subsequent source changes are not reflected. |
+| `List.of(elements...)` (Java 9+) | No Collection parameter; passing a `null` varargs array is also rejected | **No — NPE** | Creates list from passed elements; no backing mutable list. |
+| `Collections.unmodifiableList(list)` | No — NPE if list reference is `null` | Can contain `null` if backing list does | **No**; it is a view reflecting the source. |
+| `new ArrayList<>(coll)` | No — NPE for `null` source Collection | **Can** contain `null` | Copies structure into a mutable list. |
+| `Collectors.toUnmodifiableList()` (Java 10+) | Used in a Stream pipeline, does not take Collection directly | **No — NPE** if result contains `null` | Creates unmodifiable list from pipeline. |
+| `Stream.toList()` (Java 16+) | Must have a valid Stream to call | Does not have `List.copyOf`'s null-prohibiting contract | Creates unmodifiable list from Stream; does not make it `List.copyOf`. |
 
-**Không nên tự động thay `Collections.unmodifiableList(...)` bằng `List.copyOf(...)` trong code cũ nếu dữ liệu có `null` hoặc ứng dụng cần live view:** tuy cả hai kết quả đều không cho cập nhật trực tiếp, hợp đồng về `null` và quan hệ với nguồn **khác nhau**.
+**Do not automatically replace `Collections.unmodifiableList(...)` with `List.copyOf(...)` in legacy code if the data contains `null` or the application needs a live view:** while neither result allows direct updates, their `null` contracts and relationships to the source **differ**.
 
-### 9.1. Vì sao một danh sách “đã không sửa được” vẫn có thể bị `copyOf` từ chối?
+### 9.1. Why Can an "Already Unmodifiable" List Still Be Rejected by `copyOf`?
 
 ~~~java
 var mutable = new ArrayList<String>();
@@ -345,27 +345,27 @@ var view = java.util.Collections.unmodifiableList(mutable);
 // List.copyOf(view); // NullPointerException
 ~~~
 
-`view` không cho sửa qua nó nhưng không làm sạch `null`. Hợp đồng `List.copyOf` không nới lỏng chỉ vì input là một `List` unmodifiable theo nghĩa của view.
+`view` forbids modification through itself, but does not scrub `null`s. The `List.copyOf` contract does not relax simply because the input is an unmodifiable `List` in the view sense.
 
-### 9.2. Vì sao không nên dựa vào identity của kết quả?
+### 9.2. Why Shouldn't You Rely on the Result's Identity?
 
-Nếu nguồn đã là danh sách unmodifiable phù hợp, triển khai `List.copyOf` có thể tái sử dụng instance. Vì thế code không nên kiểm thử bằng `copy == original` hay giả định mỗi lần gọi `copyOf` tạo một đối tượng khác.
+If the source is already a suitable unmodifiable list, the `List.copyOf` implementation may reuse the instance. Therefore code should not test with `copy == original` or assume every `copyOf` call creates a distinct object.
 
-Kiểm tra bằng **nội dung** và khả năng chặn cập nhật:
+Verify using **contents** and rejection of updates:
 
 ~~~java
 var original = List.of("A", "B");
 var copy = List.copyOf(original);
 
 System.out.println(copy.equals(original)); // true
-// Không phụ thuộc copy == original.
+// Do not depend on copy == original.
 ~~~
 
-Dù reuse hay không, **không có cơ chế nào cho phép giữ phần tử `null` trong kết quả của `List.copyOf`**.
+Whether reused or not, **no mechanism allows retaining `null` elements in the result of `List.copyOf`**.
 
-## 10. Thời điểm kiểm tra và tính an toàn khi nhiều luồng cùng truy cập
+## 10. Timing of Checks and Safety Under Concurrent Access
 
-Một sai lầm phổ biến là kiểm tra nguồn bằng vòng lặp rồi tin rằng `List.copyOf` không thể ném NPE nữa:
+A common mistake is checking the source in a loop and then assuming `List.copyOf` can no longer throw NPE:
 
 ~~~java
 for (var item : source) {
@@ -374,19 +374,19 @@ for (var item : source) {
 var result = List.copyOf(source);
 ~~~
 
-Đối với collection **ổn định**, cách kiểm tra trước giúp báo lỗi gần dữ liệu xấu. Nhưng nếu luồng khác có quyền sửa `source` trong lúc validation hoặc copy, nguồn có thể thay đổi giữa hai bước. Khi đó:
+For a **stable** collection, pre-checking helps report errors close to bad data. However, if another thread is allowed to modify `source` during validation or copying, the source can change between the two steps. In that case:
 
-- Phần tử có thể trở thành `null` **sau khi kiểm tra**.
-- Kích thước/thứ tự có thể thay đổi.
-- Có thể xảy ra hành vi không nhất quán hoặc ngoại lệ khác tùy loại collection và đồng bộ hóa.
+- An element may become `null` **after the check**.
+- Size/order may change.
+- Inconsistent behavior or other exceptions may occur depending on collection type and synchronization.
 
-**`List.copyOf` không phải cơ chế đồng bộ hóa tự động và không bảo đảm một snapshot nguyên tử từ nguồn đang biến đổi đồng thời.** Nếu yêu cầu nhất quán, hãy đọc từ một trạng thái được bảo vệ phù hợp (khóa, snapshot an toàn, cấu trúc concurrency chuyên dụng, hoặc giao thức chuyển giao ownership). Sau đó mới dùng `copyOf` để chốt kết quả.
+**`List.copyOf` is not an automatic synchronization mechanism and does not guarantee an atomic snapshot from a concurrently mutating source.** If consistency is required, read from a properly protected state (locks, safe snapshot, dedicated concurrent structures, or ownership-transfer protocols). Only then use `copyOf` to finalize the result.
 
-Đồng thời, *unmodifiable* không có nghĩa **mọi phần tử đều thread-safe**. Nếu các phần tử là đối tượng mutable, một luồng khác vẫn có thể sửa trạng thái phần tử mà kết quả `copyOf` đang tham chiếu tới.
+Likewise, *unmodifiable* does not mean **every element is thread-safe**. If elements are mutable objects, another thread can still modify the state of an element referenced by the `copyOf` result.
 
-## 11. Chương trình Java 17+ hoàn chỉnh và stdout đã kiểm chứng
+## 11. Complete Java 17+ Program and Verified Stdout
 
-Tạo tệp **`ListCopyOfNullDemo.java`**:
+Create the file **`ListCopyOfNullDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -462,14 +462,14 @@ public class ListCopyOfNullDemo {
 }
 ~~~
 
-Chạy trong thư mục chứa tệp:
+Run in the directory containing the file:
 
 ~~~bash
 javac -encoding UTF-8 ListCopyOfNullDemo.java
 java ListCopyOfNullDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 null source -> NullPointerException
@@ -482,46 +482,46 @@ snapshot=[A, B]
 nested null=true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **`null source`:** `List.copyOf(missingSource)` nhận Collection reference `null`; ném NPE, được `catch` xử lý.
-2. **`null element`:** `withNull` là `ArrayList` hợp lệ nhưng có phần tử tại index 1 là `null`; `List.copyOf(withNull)` ném NPE.
-3. **`validation`:** `checkedCopy` có thông điệp chính xác do code ứng dụng cung cấp, không phụ thuộc thông điệp NPE nội bộ JDK.
-4. **`filtered`:** Stream loại `null`, nên danh sách được copy chỉ còn `[Java, 10]`.
-5. **`replaced`:** Mỗi `null` được thay bằng `"(missing)"`, giữ số lượng và thứ tự phần tử.
-6. **`view contains null`:** `Collections.unmodifiableList` không tự loại `null` của backing `ArrayList`.
-7. **`snapshot`:** danh sách copy không thay đổi khi `mutable` thêm `"C"` sau đó.
-8. **`nested null`:** danh sách ngoài chứa **đối tượng danh sách trong khác `null`**, vì thế `List.copyOf` ở cấp ngoài hợp lệ dù bên trong danh sách con có phần tử `null`.
+1. **`null source`:** `List.copyOf(missingSource)` receives a `null` Collection reference; throws NPE, handled by `catch`.
+2. **`null element`:** `withNull` is a valid `ArrayList` but has `null` at index 1; `List.copyOf(withNull)` throws NPE.
+3. **`validation`:** `checkedCopy` supplies the exact application message, without depending on JDK-internal NPE messages.
+4. **`filtered`:** Stream removes `null`, so the copied list retains only `[Java, 10]`.
+5. **`replaced`:** Each `null` is replaced with `"(missing)"`, preserving element count and order.
+6. **`view contains null`:** `Collections.unmodifiableList` does not strip `null` from the backing `ArrayList`.
+7. **`snapshot`:** the copied list does not change when `"C"` is later added to `mutable`.
+8. **`nested null`:** the outer list holds **a non-`null` inner list object**, so `List.copyOf` at the outer level succeeds even though the inner list contains a `null` element.
 
-Chương trình dùng các API đang được hỗ trợ. `List.copyOf` cần Java 10+, còn `Stream.toList()` cần Java 16+; yêu cầu chạy **Java 17+** của ví dụ đáp ứng cả hai.
+The program uses currently supported APIs. `List.copyOf` requires Java 10+, while `Stream.toList()` requires Java 16+; the example's **Java 17+** runtime requirement satisfies both.
 
-## 12. Lỗi phổ biến và cách chẩn đoán
+## 12. Common Bugs and Diagnosis
 
-| Lỗi hoặc giả định sai | Nguyên nhân | Hướng xử lý |
+| Bug or false assumption | Cause | Resolution |
 | --- | --- | --- |
-| “List nguồn đã khai báo `List<String>` nên chắc chắn không có `null`.” | Generic type không tự bảo đảm non-null. | Validation hoặc tạo dữ liệu ngay từ API không nhận `null`. |
-| “Nguồn là `null` thì `copyOf` tự trả list rỗng.” | `copyOf` không đặt chính sách mặc định. | Dùng `Objects.requireNonNull` hoặc fallback rỗng có chủ đích. |
-| “Collection không sửa được luôn không có `null`.” | Unmodifiable view có thể chứa `null` từ nguồn. | Kiểm tra hợp đồng cụ thể của từng API. |
-| “Chỉ cần `filter(Objects::nonNull)` là xử lý mọi NPE.” | Nếu chính nguồn `null`, gọi `stream()` đã ném NPE. | Xác định chính sách cho nguồn `null` trước. |
-| “Lọc `null` luôn an toàn về nghiệp vụ.” | Lọc làm thay đổi độ dài/vị trí. | Xem xét reject, default, Optional hoặc dữ liệu có cấu trúc. |
-| “Có thể dùng `List.copyOf` để sửa dữ liệu chứa `null`.” | Phương thức sẽ từ chối, không làm sạch dữ liệu. | Chuẩn hóa trước khi copy. |
-| “`List.copyOf` kiểm tra sâu mọi trường của phần tử.” | Chỉ kiểm tra phần tử trực tiếp; shallow copy. | Validation ở model, record constructor hoặc từng lớp nested. |
-| “Bắt mọi NPE rồi trả `List.of()` là ổn.” | Che giấu lỗi và gây mất dữ liệu. | Bắt tại nơi có đủ ngữ nghĩa, hoặc cho lỗi lan truyền. |
-| “Dựa vào thông điệp NPE của JDK để tìm index lỗi.” | Thông điệp không thuộc hợp đồng ổn định. | Đặt thông điệp qua validation của ứng dụng. |
-| “Đã kiểm tra xong thì copy không thể lỗi khi nguồn bị sửa đa luồng.” | Thay đổi có thể xảy ra giữa validation và copy. | Bảo đảm nguồn ổn định theo chiến lược concurrency. |
+| "The source list is declared `List<String>`, so it surely has no `null`." | Generic types do not enforce non-null. | Validate or construct data from APIs that reject `null`. |
+| "If the source is `null`, `copyOf` automatically returns an empty list." | `copyOf` defines no fallback policy. | Use `Objects.requireNonNull` or an explicit empty fallback. |
+| "An unmodifiable collection never contains `null`." | An unmodifiable view can contain `null` from its source. | Check the specific contract of each API. |
+| "Just `filter(Objects::nonNull)` handles every NPE." | If the source itself is `null`, calling `stream()` already throws NPE. | Define the policy for a `null` source first. |
+| "Filtering `null` is always business-safe." | Filtering changes length and positions. | Consider rejecting, defaults, Optional, or structured data. |
+| "`List.copyOf` can be used to clean data containing `null`." | The method rejects rather than cleans data. | Normalize before copying. |
+| "`List.copyOf` checks all fields of elements deeply." | Only direct elements are checked; shallow copy. | Validate in models, record constructors, or each nested layer. |
+| "Catching every NPE and returning `List.of()` is fine." | Hides bugs and causes data loss. | Catch only where semantics are clear, or let errors propagate. |
+| "Rely on the JDK's NPE message to find the bad index." | Messages are not part of a stable contract. | Provide messages via application validation. |
+| "Once validated, copying cannot fail under multithreaded source edits." | Changes can occur between validation and copying. | Ensure source stability via a concurrency strategy. |
 
-## 13. Bài tập thực hành và đáp án
+## 13. Practice Exercises and Answers
 
-**Bài 1.** Đoán kết quả của:
+**Exercise 1.** Predict the result of:
 
 ~~~java
 List<String> x = null;
 var a = List.copyOf(x);
 ~~~
 
-**Đáp án:** Biên dịch hợp lệ nhưng ném `NullPointerException` khi chạy vì tham chiếu nguồn `x` là `null`.
+**Answer:** Compiles cleanly, but throws `NullPointerException` at runtime because the source reference `x` is `null`.
 
-**Bài 2.** Đoán kết quả của:
+**Exercise 2.** Predict the result of:
 
 ~~~java
 var x = new ArrayList<String>();
@@ -529,9 +529,9 @@ var a = List.copyOf(x);
 System.out.println(a.size());
 ~~~
 
-**Đáp án:** In `0`. `x` là list rỗng nhưng khác `null`, nên `copyOf` hợp lệ.
+**Answer:** Prints `0`. `x` is an empty list rather than `null`, so `copyOf` succeeds.
 
-**Bài 3.** Đoán kết quả của:
+**Exercise 3.** Predict the result of:
 
 ~~~java
 var x = new ArrayList<String>();
@@ -540,49 +540,49 @@ x.add(null);
 // List.copyOf(x);
 ~~~
 
-**Đáp án:** Nếu bỏ comment dòng cuối, lời gọi ném NPE do **phần tử `null`**, mặc dù chính list nguồn không `null`.
+**Answer:** If the last line is uncommented, the call throws NPE due to the **`null` element**, even though the source list itself is non-`null`.
 
-**Bài 4.** Với `["a", null, "b"]`, nên dùng lọc hay thay mặc định?
+**Exercise 4.** Given `["a", null, "b"]`, should you filter or substitute a default?
 
-**Đáp án:** Nếu mục tiêu chỉ lấy các phần tử có giá trị và không cần giữ vị trí, lọc để được `["a", "b"]`. Nếu cần giữ ba vị trí, phải định nghĩa một đại diện cho dữ liệu thiếu và có thể dùng giá trị mặc định hoặc `Optional.empty()`. Không có quyết định đúng chung cho mọi bài toán.
+**Answer:** If the goal is simply keeping non-empty values without preserving positions, filter to get `["a", "b"]`. If three positions must be preserved, define a representation for missing data, such as a default value or `Optional.empty()`. There is no universal right choice for every problem.
 
-**Bài 5.** Với `List<List<String>>`, nếu inner list chứa `null` thì `List.copyOf(outer)` có bắt buộc ném NPE không?
+**Exercise 5.** Given `List<List<String>>`, if an inner list contains `null`, must `List.copyOf(outer)` throw NPE?
 
-**Đáp án:** Không, nếu **các phần tử trực tiếp của outer đều khác `null`**. `copyOf` ở cấp ngoài không kiểm tra sâu các phần tử trong inner list.
+**Answer:** No, provided **all direct elements of `outer` are non-`null`**. `copyOf` at the outer level does not deeply check elements inside inner lists.
 
-**Bài 6.** Vì sao `Collections.unmodifiableList(listWithNull)` có thể được tạo nhưng `List.copyOf(listWithNull)` ném NPE?
+**Exercise 6.** Why can `Collections.unmodifiableList(listWithNull)` be created while `List.copyOf(listWithNull)` throws NPE?
 
-**Đáp án:** View từ `Collections` chỉ cấm sửa qua view, không làm sạch dữ liệu; `List.copyOf` có hợp đồng riêng **không cho phần tử `null`**.
+**Answer:** The view from `Collections` only forbids modifying through the view and does not scrub data; `List.copyOf` has its own contract **disallowing `null` elements**.
 
-**Bài 7.** Làm sao thông báo rõ phần tử nào không hợp lệ khi `List.copyOf` ném NPE?
+**Exercise 7.** How do you clearly report which element is invalid when `List.copyOf` would throw NPE?
 
-**Đáp án:** Kiểm tra từng phần tử trước, ví dụ `Objects.requireNonNull(source.get(i), "element[" + i + "] must not be null")`; không phụ thuộc vào thông điệp NPE của JDK. Nếu dữ liệu bị thay đổi đồng thời, còn cần bảo đảm ổn định nguồn.
+**Answer:** Check each element beforehand, e.g. `Objects.requireNonNull(source.get(i), "element[" + i + "] must not be null")`; do not rely on the JDK's NPE message. If data can be modified concurrently, you also need to ensure source stability.
 
-**Bài 8.** Sau khi `List.copyOf` tạo snapshot hợp lệ, có thể gọi `snapshot.add(null)` hay không?
+**Exercise 8.** After `List.copyOf` creates a valid snapshot, can you call `snapshot.add(null)`?
 
-**Đáp án:** Không; lời gọi cập nhật trên list không cho sửa gây `UnsupportedOperationException`. Đừng nhầm lỗi cố sửa cấu trúc này với `NullPointerException` do đầu vào không hợp lệ tại **lúc tạo** snapshot.
+**Answer:** No; update calls on an unmodifiable list throw `UnsupportedOperationException`. Do not confuse this structural-modification failure with `NullPointerException` caused by invalid input at **snapshot creation time**.
 
-## 14. Checklist trước khi dùng `List.copyOf`
+## 14. Pre-Use Checklist for `List.copyOf`
 
-- [ ] Tôi đã phân biệt **nguồn `null`** với **nguồn rỗng**.
-- [ ] Hợp đồng dữ liệu nói rõ collection nguồn có bắt buộc tồn tại không.
-- [ ] Tôi biết những nơi có thể đưa phần tử `null` vào source.
-- [ ] Nếu phần tử `null` không hợp lệ, tôi kiểm tra và báo lỗi gần biên giới dữ liệu.
-- [ ] Nếu phần tử `null` được phép theo nghiệp vụ, tôi chọn biểu diễn khác hoặc chuẩn hóa có chủ đích trước khi copy.
-- [ ] Tôi hiểu lọc phần tử làm mất vị trí và có thể làm thay đổi ý nghĩa.
-- [ ] Tôi không nhầm unmodifiable view với snapshot null-free.
-- [ ] Tôi không kỳ vọng `List.copyOf` deep-copy hoặc kiểm tra sâu dữ liệu lồng nhau.
-- [ ] Tôi không dựa vào nội dung stack trace/thông điệp NPE của một bản JDK cụ thể.
-- [ ] Nếu source bị thay đổi đồng thời, tôi bảo đảm tính nhất quán trước khi sao chép.
-- [ ] Tôi phân biệt NPE khi **tạo list** với UnsupportedOperationException khi **cố sửa kết quả**.
+- [ ] I have distinguished a **`null` source** from an **empty source**.
+- [ ] The data contract specifies whether the source collection is required to exist.
+- [ ] I know where `null` elements could enter the source.
+- [ ] If `null` elements are invalid, I validate and report errors near the data boundary.
+- [ ] If `null` elements are permitted by the domain, I choose another representation or intentionally normalize before copying.
+- [ ] I understand that filtering elements drops positions and can alter meaning.
+- [ ] I do not confuse an unmodifiable view with a null-free snapshot.
+- [ ] I do not expect `List.copyOf` to deep-copy or deeply validate nested data.
+- [ ] I do not rely on stack trace details or NPE messages of a specific JDK version.
+- [ ] If the source is modified concurrently, I ensure consistency before copying.
+- [ ] I distinguish NPE at **list creation** from `UnsupportedOperationException` when **attempting to modify the result**.
 
-## 15. Tài liệu tham khảo chính thức, còn áp dụng
+## 15. Authoritative, Currently Applicable References
 
-- [Java SE 26 API — `List.copyOf(Collection)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): xác nhận nguồn phải khác `null`, không được có phần tử `null`, ném `NullPointerException` khi vi phạm, snapshot không theo thay đổi nguồn, từ Java 10.
-- [Java SE 25 — `List` và Unmodifiable Lists](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): quy tắc `List.of`, `List.copyOf`, các phần tử và thao tác không được phép.
-- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): unmodifiable view so với snapshot, shallow immutability và hành vi collection.
-- [Java SE 25 — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): kết quả là view đọc xuyên qua list gốc.
-- [Java SE 25 — `Objects.requireNonNull`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html): validation đầu vào với thông điệp NPE chủ động.
-- [Dev.java — Collections Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): ví dụ về `of`/`copyOf` và chính sách `null`.
+- [Java SE 26 API — `List.copyOf(Collection)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): confirms source must be non-`null`, no `null` elements allowed, throws `NullPointerException` on violation, snapshot does not track source changes, since Java 10.
+- [Java SE 25 — `List` and Unmodifiable Lists](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): rules for `List.of`, `List.copyOf`, elements, and disallowed operations.
+- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): unmodifiable view versus snapshot, shallow immutability, and collection behavior.
+- [Java SE 25 — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): result is a pass-through read view of the underlying list.
+- [Java SE 25 — `Objects.requireNonNull`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html): input validation with explicit NPE messages.
+- [Dev.java — Collections Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): examples of `of`/`copyOf` and `null` policy.
 
-**Ghi nhớ:** `List.copyOf` ném **`NullPointerException` nếu chính collection nguồn là `null` hoặc chỉ cần một phần tử trực tiếp là `null`**. Hãy giải quyết hai điều kiện này bằng hợp đồng dữ liệu và validation rõ ràng trước khi tạo snapshot; không kỳ vọng `copyOf` tự lọc, sửa hoặc kiểm tra sâu dữ liệu.
+**Remember:** `List.copyOf` throws **`NullPointerException` if the source collection itself is `null` or even a single direct element is `null`**. Address both conditions with a clear data contract and validation before creating the snapshot; do not expect `copyOf` to automatically filter, fix, or deeply validate data.

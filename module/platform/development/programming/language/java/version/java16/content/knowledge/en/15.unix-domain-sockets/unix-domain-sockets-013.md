@@ -1,34 +1,34 @@
-# Đăng ký OP_ACCEPT, OP_READ và OP_WRITE cho kênh UNIX
+# Registering OP_ACCEPT, OP_READ, and OP_WRITE for UNIX Channels
 
-> **Chương:** Unix-domain socket  
-> **Phạm vi:** Sử dụng `Selector` và `SelectionKey` để theo dõi sự kiện trên `ServerSocketChannel` và `SocketChannel` thuộc họ giao thức UNIX. Bài tập trung vào ba interest operation `OP_ACCEPT`, `OP_READ`, `OP_WRITE`, cách chuyển trạng thái key và xử lý dữ liệu không chặn. Unix-domain socket được hỗ trợ chính thức trong Java 16 và vẫn là API NIO hiện hành.
+> **Chapter:** Unix-domain sockets  
+> **Scope:** Using `Selector` and `SelectionKey` to monitor events on `ServerSocketChannel` and `SocketChannel` of the UNIX protocol family. This lesson focuses on the three interest operations `OP_ACCEPT`, `OP_READ`, and `OP_WRITE`, how keys transition between states, and handling non-blocking data. Unix-domain sockets have been officially supported since Java 16 and remain current NIO APIs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Tạo server UNIX bằng `ServerSocketChannel` và `UnixDomainSocketAddress`.
-2. Đăng ký `OP_ACCEPT` để nhận kết nối mới.
-3. Đăng ký `OP_READ` cho client channel đã accept.
-4. Đăng ký `OP_WRITE` khi có dữ liệu đang chờ gửi.
-5. Phân biệt interest operation với ready operation.
-6. Xử lý partial read, partial write, EOF và trạng thái key không còn hợp lệ.
-7. Thiết kế event loop dùng `Selector` mà không gây busy loop.
+1. Create a UNIX server using `ServerSocketChannel` and `UnixDomainSocketAddress`.
+2. Register `OP_ACCEPT` to accept new connections.
+3. Register `OP_READ` for accepted client channels.
+4. Register `OP_WRITE` when outbound data is waiting to be sent.
+5. Distinguish interest operations from ready operations.
+6. Handle partial reads, partial writes, EOF, and invalidated keys.
+7. Design a `Selector`-based event loop without causing a busy loop.
 
-## 1. Kênh UNIX và Selector trong Java NIO
+## 1. UNIX Channels and Selector in Java NIO
 
-Java 16 bổ sung hỗ trợ Unix-domain socket trong `java.nio.channels` theo JEP 380. Ứng dụng dùng các lớp NIO quen thuộc:
+Java 16 added Unix-domain socket support in `java.nio.channels` per JEP 380. Applications use familiar NIO classes:
 
-- `ServerSocketChannel`: lắng nghe kết nối đến.
-- `SocketChannel`: trao đổi byte với một client đã kết nối.
-- `UnixDomainSocketAddress`: địa chỉ socket gắn với đường dẫn hệ thống tệp.
-- `StandardProtocolFamily.UNIX`: chọn họ giao thức UNIX khi mở channel.
-- `Selector`: chờ nhiều channel sẵn sàng thực hiện I/O.
-- `SelectionKey`: giữ channel, selector, interest operations, ready operations và attachment.
+- `ServerSocketChannel`: listens for incoming connections.
+- `SocketChannel`: exchanges bytes with a connected client.
+- `UnixDomainSocketAddress`: socket address bound to a filesystem path.
+- `StandardProtocolFamily.UNIX`: selects the UNIX protocol family when opening channels.
+- `Selector`: waits for multiple channels to become ready for I/O.
+- `SelectionKey`: holds the channel, selector, interest operations, ready operations, and attachment.
 
-Không có lớp riêng tên `UnixSocketChannel`. Kênh UNIX vẫn là `ServerSocketChannel` hoặc `SocketChannel`, được mở với `StandardProtocolFamily.UNIX`.
+There is no separate class named `UnixSocketChannel`. A UNIX channel is still a `ServerSocketChannel` or `SocketChannel`, opened with `StandardProtocolFamily.UNIX`.
 
-Ví dụ tạo địa chỉ:
+Example creating an address:
 
 ```java
 import java.net.UnixDomainSocketAddress;
@@ -42,38 +42,38 @@ UnixDomainSocketAddress address =
         UnixDomainSocketAddress.of(socketPath);
 ```
 
-Đường dẫn phải phù hợp với giới hạn và quyền truy cập của hệ điều hành. Hãy đặt socket trong thư mục runtime do ứng dụng kiểm soát, giới hạn quyền thư mục/socket phù hợp với mô hình bảo mật và tránh dùng một đường dẫn dùng chung mà tiến trình không tin cậy có thể thay thế.
+The path must conform to OS limits and access permissions. Place sockets in an application-controlled runtime directory, restrict directory/socket permissions per your security model, and avoid shared paths that untrusted processes could replace.
 
-Unix-domain socket dùng để giao tiếp giữa các tiến trình trên cùng hệ thống. Nó không mở cổng TCP và không dùng địa chỉ IP.
+Unix-domain sockets communicate between processes on the same system. They do not open TCP ports or use IP addresses.
 
-## 2. Interest operation và ready operation
+## 2. Interest Operations vs. Ready Operations
 
-Khi đăng ký channel với selector, ứng dụng khai báo những sự kiện mình muốn theo dõi bằng `interestOps`. Khi selector phát hiện sự kiện, `readyOps` cho biết thao tác nào hiện có thể tiến hành.
+When registering a channel with a selector, the application declares which events it wants to monitor via `interestOps`. When the selector detects events, `readyOps` indicates which operations can currently proceed.
 
-| Khái niệm | API | Ý nghĩa |
+| Concept | API | Meaning |
 | --- | --- | --- |
-| Interest operations | `key.interestOps()` | Các sự kiện ứng dụng muốn selector theo dõi |
-| Ready operations | `key.readyOps()` | Các sự kiện selector xác định channel hiện sẵn sàng |
-| Kiểm tra readiness | `key.isReadable()` | Có thể thử đọc mà không phải chờ theo chế độ blocking |
-| Kiểm tra readiness | `key.isWritable()` | Có thể thử ghi một phần dữ liệu |
-| Kiểm tra readiness | `key.isAcceptable()` | Server channel có thể thử accept |
+| Interest operations | `key.interestOps()` | Events the application wants the selector to watch |
+| Ready operations | `key.readyOps()` | Events the selector determined the channel is currently ready for |
+| Readiness check | `key.isReadable()` | Can attempt reading without blocking |
+| Readiness check | `key.isWritable()` | Can attempt writing at least part of the data |
+| Readiness check | `key.isAcceptable()` | Server channel can attempt accept |
 
-Đăng ký một interest operation không có nghĩa sự kiện đã xảy ra. Tương tự, một key được chọn không bảo đảm thao tác sẽ xử lý toàn bộ dữ liệu trong một lần.
+Registering an interest operation does not mean the event has already happened. Likewise, a selected key does not guarantee the operation will process all data in a single call.
 
-Các bit operation chính:
+Main operation bits:
 
-| Operation | Channel hợp lệ | Ý nghĩa |
+| Operation | Valid channel | Meaning |
 | --- | --- | --- |
-| `OP_ACCEPT` | `ServerSocketChannel` | Có kết nối mới đang chờ accept |
-| `OP_READ` | `SocketChannel` | Có thể thử đọc byte hoặc phát hiện EOF |
-| `OP_WRITE` | `SocketChannel` | Có thể thử ghi một phần byte |
-| `OP_CONNECT` | `SocketChannel` | Kết nối non-blocking có thể hoàn tất |
+| `OP_ACCEPT` | `ServerSocketChannel` | A new connection is waiting to be accepted |
+| `OP_READ` | `SocketChannel` | Bytes can be read or EOF can be detected |
+| `OP_WRITE` | `SocketChannel` | Some bytes can be written |
+| `OP_CONNECT` | `SocketChannel` | Non-blocking connection can be completed |
 
-`OP_CONNECT` thường được dùng ở phía client khi gọi `connect()` theo chế độ non-blocking. Phần chính của bài này tập trung vào server và ba operation accept/read/write.
+`OP_CONNECT` is typically used on the client side when calling `connect()` in non-blocking mode. The main portion of this lesson focuses on the server and the three accept/read/write operations.
 
-## 3. OP_ACCEPT: đăng ký server channel
+## 3. OP_ACCEPT: Registering the Server Channel
 
-Server channel cần được mở với protocol family UNIX, chuyển sang non-blocking rồi bind vào địa chỉ UNIX. Sau đó đăng ký `OP_ACCEPT` với selector:
+The server channel must be opened with the UNIX protocol family, switched to non-blocking, and bound to a UNIX address. Then register `OP_ACCEPT` with the selector:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -98,23 +98,23 @@ try (Selector selector = Selector.open();
     server.bind(address);
     server.register(selector, SelectionKey.OP_ACCEPT);
 
-    // Event loop được trình bày ở phần sau.
+    // Event loop is shown in a later section.
 }
 ```
 
-Các bước có ý nghĩa:
+Purpose of each step:
 
-1. `Selector.open()` tạo selector để theo dõi nhiều selectable channel.
-2. `ServerSocketChannel.open(StandardProtocolFamily.UNIX)` mở server channel cho Unix-domain socket.
-3. `configureBlocking(false)` cho phép selector điều phối I/O không chặn.
-4. `bind(address)` bắt đầu lắng nghe tại đường dẫn socket.
-5. `register(selector, OP_ACCEPT)` yêu cầu selector thông báo khi có kết nối mới.
+1. `Selector.open()` creates a selector to monitor multiple selectable channels.
+2. `ServerSocketChannel.open(StandardProtocolFamily.UNIX)` opens a server channel for Unix-domain sockets.
+3. `configureBlocking(false)` enables the selector to dispatch non-blocking I/O.
+4. `bind(address)` starts listening at the socket path.
+5. `register(selector, OP_ACCEPT)` asks the selector to notify when new connections arrive.
 
-Server channel chỉ hỗ trợ operation accept. Không đăng ký `OP_READ` hoặc `OP_WRITE` trên server channel.
+A server channel supports only the accept operation. Never register `OP_READ` or `OP_WRITE` on a server channel.
 
-### Kiểm tra operation hợp lệ
+### Checking valid operations
 
-`channel.validOps()` trả về bitmask các operation mà channel hỗ trợ. Đây là cách kiểm tra loại channel trước khi đăng ký:
+`channel.validOps()` returns a bitmask of operations supported by the channel. This lets you inspect channel capabilities before registering:
 
 ```java
 int supported = server.validOps();
@@ -122,13 +122,13 @@ boolean canAccept =
         (supported & SelectionKey.OP_ACCEPT) != 0;
 ```
 
-Nếu đăng ký một operation không nằm trong `validOps()`, việc đăng ký có thể thất bại với `IllegalArgumentException`. Vì vậy, không dùng cùng một bitmask tùy tiện cho server và client channel.
+If you register an operation outside `validOps()`, registration fails with `IllegalArgumentException`. Do not arbitrarily apply the same bitmask to both server and client channels.
 
-## 4. Xử lý OP_ACCEPT và đăng ký OP_READ
+## 4. Handling OP_ACCEPT and Registering OP_READ
 
-Khi key của server trở nên acceptable, gọi `accept()` để lấy client channel. Với server non-blocking, `accept()` có thể trả về `null` nếu không còn kết nối chờ tại thời điểm gọi.
+When the server key becomes acceptable, call `accept()` to obtain client channels. With a non-blocking server, `accept()` returns `null` when no pending connection remains at the time of the call.
 
-Nên accept trong vòng lặp cho đến khi không còn kết nối:
+Accept in a loop until no connections remain:
 
 ```java
 import java.io.IOException;
@@ -153,7 +153,7 @@ static void acceptConnections(
 }
 ```
 
-`ConnectionState` là trạng thái riêng của mỗi client, thường chứa buffer nhận, hàng đợi buffer gửi và thông tin giao thức:
+`ConnectionState` is per-client state, typically holding an inbound buffer, an outbound buffer queue, and protocol state:
 
 ```java
 import java.nio.ByteBuffer;
@@ -168,25 +168,25 @@ final class ConnectionState {
 }
 ```
 
-Trong ví dụ, client được đăng ký với `OP_READ` ngay sau khi accept. Attachment giúp event loop lấy đúng trạng thái của kết nối khi xử lý key.
+In this example, the client is registered with `OP_READ` immediately after accept. The attachment allows the event loop to retrieve the connection's exact state when handling the key.
 
-### Vì sao accept có vòng lặp?
+### Why does accept use a loop?
 
-Một lần selector báo acceptable có thể tương ứng với nhiều kết nối đã chờ. Accept một lần rồi quay lại `select()` có thể làm tăng số lần đánh thức selector không cần thiết. Vòng lặp dừng khi `accept()` trả về `null`.
+One acceptable notification from the selector may correspond to multiple queued connections. Accepting only once and returning to `select()` can cause unnecessary selector wakeups. The loop stops when `accept()` returns `null`.
 
-Không gọi `accept()` trên channel đang blocking trong event loop. Điều đó có thể chặn toàn bộ selector thread.
+Never call `accept()` on a blocking channel inside an event loop. That can block the entire selector thread.
 
-## 5. OP_READ: nhận dữ liệu từ client
+## 5. OP_READ: Receiving Data from Clients
 
-`OP_READ` cho biết có thể thử đọc. Nó không bảo đảm đã có đủ một thông điệp hoàn chỉnh.
+`OP_READ` signals that reading can be attempted. It does not guarantee a complete message has arrived.
 
-Với `SocketChannel` non-blocking:
+With a non-blocking `SocketChannel`:
 
-- `read(buffer) > 0`: đã đọc được số byte trả về.
-- `read(buffer) == 0`: hiện chưa đọc được byte nào.
-- `read(buffer) == -1`: peer đã đóng đầu ra; đây là EOF.
+- `read(buffer) > 0`: read that many bytes.
+- `read(buffer) == 0`: no bytes currently readable.
+- `read(buffer) == -1`: peer closed its output; this is EOF.
 
-Ví dụ đọc dữ liệu:
+Example reading data:
 
 ```java
 import java.io.IOException;
@@ -201,7 +201,7 @@ static void readFromClient(SelectionKey key) throws IOException {
     int count = client.read(state.inbound);
 
     if (count == -1) {
-        // Peer đã đóng chiều gửi; vẫn có thể còn phản hồi cần gửi.
+        // Peer closed its send side; responses may still need to be flushed.
         state.inputClosed = true;
         if (state.outbound.isEmpty()) {
             closeConnection(key);
@@ -227,39 +227,39 @@ static void readFromClient(SelectionKey key) throws IOException {
 }
 ```
 
-Đây là ví dụ echo theo từng khối byte vừa nhận. Trong giao thức thực tế, cần thêm bộ phân tích frame hoặc delimiter vì stream socket không giữ ranh giới message. Một lần `read()` có thể nhận một phần message hoặc nhiều message cùng lúc.
+This example echoes each received chunk of bytes. In a real protocol, add a frame or delimiter parser because stream sockets do not preserve message boundaries. One `read()` can receive part of a message or multiple messages at once.
 
-### Position và limit của buffer khi đọc
+### Buffer position and limit when reading
 
-Sau `read()`, position của buffer là vị trí ngay sau số byte đã nhận. Gọi `flip()` để chuyển vùng vừa nhận thành vùng có thể đọc:
+After `read()`, the buffer's position sits right after the received bytes. Call `flip()` to turn the received region into a readable region:
 
 ```java
 int count = client.read(state.inbound);
 
 if (count > 0) {
     state.inbound.flip();
-    // Xử lý byte trong vùng [position, limit).
+    // Process bytes in [position, limit).
     state.inbound.compact();
 }
 ```
 
-`compact()` phù hợp khi parser chưa xử lý hết dữ liệu và cần giữ byte còn lại để ghép với lần đọc tiếp theo. `clear()` chỉ phù hợp khi ứng dụng đã xử lý hoặc sao chép toàn bộ byte cần giữ.
+`compact()` fits when a parser has not yet consumed all data and needs to keep trailing bytes for the next read. `clear()` fits only when the application has processed or copied every byte it needs to retain.
 
-Nếu buffer đầy mà chưa có frame hoàn chỉnh, parser phải có chiến lược tăng dung lượng, giới hạn kích thước frame hoặc từ chối input quá lớn. Không tiếp tục đọc vào buffer đã hết chỗ.
+If the buffer is full without a complete frame, the parser must have a strategy to grow capacity, bound frame sizes, or reject oversized input. Never keep reading into a full buffer.
 
-## 6. OP_WRITE: gửi dữ liệu đang chờ
+## 6. OP_WRITE: Sending Pending Data
 
-`OP_WRITE` báo rằng channel có thể ghi ít nhất một phần dữ liệu. Nó không bảo đảm toàn bộ buffer sẽ được ghi trong một lần.
+`OP_WRITE` signals that the channel can write at least part of the data. It does not guarantee the entire buffer will be written in one call.
 
-Một `SocketChannel.write(buffer)` có thể:
+A `SocketChannel.write(buffer)` call can:
 
-- Ghi hết buffer.
-- Ghi một phần và để `buffer.hasRemaining()` là `true`.
-- Trả về 0 khi hiện không thể ghi thêm.
+- Write the entire buffer.
+- Write a partial buffer, leaving `buffer.hasRemaining()` as `true`.
+- Return 0 when no more bytes can be written right now.
 
-Do đó, ứng dụng cần giữ buffer chưa gửi hết trong hàng đợi và tiếp tục ở lần writable tiếp theo.
+Therefore, the application must keep partially written buffers in a queue and continue on subsequent writable events.
 
-Ví dụ ghi từ hàng đợi:
+Example writing from a queue:
 
 ```java
 import java.io.IOException;
@@ -291,19 +291,19 @@ static void writeToClient(SelectionKey key) throws IOException {
 }
 ```
 
-Khi `write()` trả về 0 hoặc chỉ ghi một phần, buffer vẫn còn dữ liệu và vòng lặp dừng. Selector sẽ thông báo writable ở một lần xử lý sau nếu key vẫn đăng ký `OP_WRITE`.
+When `write()` returns 0 or writes only part of a buffer, bytes remain in the buffer and the loop stops. The selector will notify writable on a later pass as long as the key remains registered for `OP_WRITE`.
 
-## 7. Chỉ bật OP_WRITE khi thực sự có dữ liệu
+## 7. Enable OP_WRITE Only When Data Actually Exists
 
-Socket channel thường có thể ghi được trong phần lớn thời gian. Nếu đăng ký `OP_WRITE` liên tục ngay cả khi hàng đợi rỗng, selector có thể trả về tức thì lặp đi lặp lại và tiêu tốn CPU.
+A socket channel is writable most of the time. If `OP_WRITE` stays registered continuously even while the queue is empty, the selector can return immediately over and over and burn CPU.
 
-Vì vậy:
+Therefore:
 
-- Giữ `OP_READ` khi ứng dụng muốn nhận dữ liệu.
-- Thêm `OP_WRITE` khi hàng đợi outbound có dữ liệu.
-- Bỏ `OP_WRITE` ngay khi hàng đợi đã rỗng.
+- Keep `OP_READ` while the application wants to receive data.
+- Add `OP_WRITE` when the outbound queue has data.
+- Remove `OP_WRITE` immediately when the outbound queue becomes empty.
 
-Ví dụ cập nhật interest operations:
+Example updating interest operations:
 
 ```java
 import java.nio.channels.SelectionKey;
@@ -334,23 +334,23 @@ static void updateInterestOps(
 }
 ```
 
-Phương thức trên giả định ứng dụng luôn muốn đọc từ client. Nếu cần backpressure, có thể tạm bỏ `OP_READ` khi hàng đợi gửi vượt ngưỡng, sau đó đăng ký lại khi hàng đợi giảm.
+The method above assumes the application always wants to read from the client. If backpressure is needed, temporarily clear `OP_READ` when the outbound queue exceeds a threshold, and re-register it once the queue drains.
 
-### Vì sao không đăng ký cả READ và WRITE từ đầu?
+### Why not register both READ and WRITE from the start?
 
-`OP_READ | OP_WRITE` là bitmask hợp lệ với `SocketChannel`, nhưng `OP_WRITE` thường luôn sẵn sàng. Nếu không có dữ liệu cần gửi, selector vẫn có thể đánh thức liên tục. Chỉ đăng ký write khi có công việc thực tế giúp event loop hoạt động hiệu quả hơn.
+`OP_READ | OP_WRITE` is a valid bitmask for `SocketChannel`, yet `OP_WRITE` is usually always ready. With no data to send, the selector can wake up continuously. Registering write only when actual work exists keeps the event loop efficient.
 
-## 8. Event loop xử lý ACCEPT, READ và WRITE
+## 8. Event Loop Handling ACCEPT, READ, and WRITE
 
-Một selector thread thường chạy vòng lặp:
+A selector thread typically runs a loop:
 
-1. Gọi `select()` để chờ sự kiện.
-2. Duyệt các key đã được chọn.
-3. Xóa từng key khỏi `selectedKeys()` sau khi lấy ra.
-4. Kiểm tra key còn hợp lệ không.
-5. Xử lý accept, read hoặc write theo readiness.
+1. Call `select()` to wait for events.
+2. Iterate through selected keys.
+3. Remove each key from `selectedKeys()` upon retrieval.
+4. Verify the key is still valid.
+5. Handle accept, read, or write based on readiness.
 
-Ví dụ khung event loop:
+Event loop skeleton example:
 
 ```java
 import java.io.IOException;
@@ -400,19 +400,19 @@ static void runEventLoop(Selector selector) throws IOException {
 }
 ```
 
-Các hàm `acceptConnections`, `readFromClient`, `writeToClient` và `closeConnection` là những hàm ở các phần trước. Trong server hoàn chỉnh, cần xử lý lỗi của server channel riêng với lỗi của từng client để một client hỏng không làm dừng listener.
+`acceptConnections`, `readFromClient`, `writeToClient`, and `closeConnection` are the functions defined in earlier sections. In a complete server, isolate server-channel errors from per-client errors so one broken client does not stop the listener.
 
-### Luôn xóa key đã xử lý khỏi selectedKeys
+### Always remove processed keys from selectedKeys
 
-`selectedKeys()` là tập key đã sẵn sàng. Selector không tự loại key ra khỏi tập sau khi ứng dụng xử lý. Nếu không gọi `iterator.remove()`, key cũ có thể tiếp tục xuất hiện và làm event loop xử lý lặp.
+`selectedKeys()` is the set of ready keys. Selector does not automatically remove keys after the application processes them. If you do not call `iterator.remove()`, stale keys stay in the set and cause the event loop to re-process them repeatedly.
 
-### Kiểm tra key còn hợp lệ sau mỗi thao tác
+### Check key validity after each operation
 
-Một thao tác read có thể phát hiện EOF và đóng channel. Sau đó key có thể không còn hợp lệ. Trước khi xử lý write tiếp theo, kiểm tra `key.isValid()`.
+A read operation may detect EOF and close the channel, leaving the key invalid. Before handling a subsequent write, check `key.isValid()`.
 
-## 9. Đóng kết nối an toàn
+## 9. Safely Closing Connections
 
-Khi client gửi EOF hoặc phát sinh lỗi I/O, hủy key và đóng channel:
+When a client sends EOF or encounters an I/O error, cancel the key and close the channel:
 
 ```java
 import java.io.IOException;
@@ -423,18 +423,18 @@ static void closeConnection(SelectionKey key) {
     try {
         key.channel().close();
     } catch (IOException ignored) {
-        // Ghi log nếu ứng dụng cần theo dõi lỗi đóng tài nguyên.
+        // Log here if the application tracks resource-close errors.
     }
 }
 ```
 
-Không giữ key đã hủy trong cấu trúc quản lý connection. Nếu attachment giữ buffer lớn hoặc trạng thái giao thức, giải phóng tham chiếu khi kết nối đóng.
+Do not retain canceled keys in connection tracking structures. If the attachment holds large buffers or protocol state, clear references when the connection closes.
 
-Đóng selector và server channel khi dừng service. Với đường dẫn socket, quản lý vòng đời file socket trong thư mục runtime có kiểm soát; chỉ dọn đường dẫn cũ khi chắc chắn không có server đang sử dụng nó.
+Close the selector and server channel when stopping the service. For socket paths, manage socket file lifecycles inside a controlled runtime directory; clean up an old path only when certain no active server is using it.
 
-## 10. Client non-blocking và OP_CONNECT
+## 10. Non-Blocking Client and OP_CONNECT
 
-Phía client có thể dùng `SocketChannel` với `StandardProtocolFamily.UNIX`. Nếu dùng non-blocking connect, cần theo dõi `OP_CONNECT` trước khi đăng ký read/write:
+The client side can use `SocketChannel` with `StandardProtocolFamily.UNIX`. When using non-blocking connect, monitor `OP_CONNECT` before registering read/write:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -456,7 +456,7 @@ if (connected) {
 }
 ```
 
-Khi key connectable (`key.isConnectable()`), gọi `finishConnect()`. Nếu kết nối hoàn tất, thay interest operations sang `OP_READ`; chỉ bật `OP_WRITE` khi có dữ liệu outbound:
+When the key becomes connectable (`key.isConnectable()`), call `finishConnect()`. Once connected, change interest operations to `OP_READ`; enable `OP_WRITE` only when outbound data exists:
 
 ```java
 if (key.isConnectable()) {
@@ -468,21 +468,21 @@ if (key.isConnectable()) {
 }
 ```
 
-Nếu `connect()` trả về `true` ngay, kết nối đã hoàn tất và không cần chờ `OP_CONNECT`.
+If `connect()` returns `true` right away, the connection is already complete and there is no need to wait for `OP_CONNECT`.
 
-## 11. Backpressure và giới hạn hàng đợi
+## 11. Backpressure and Queue Limits
 
-Một client chậm có thể khiến hàng đợi outbound tăng liên tục. Nếu không giới hạn, ứng dụng có thể tiêu thụ quá nhiều bộ nhớ.
+A slow client can cause the outbound queue to grow continuously. Without bounds, the application can consume excessive memory.
 
-Các biện pháp thường dùng:
+Common safeguards:
 
-- Giới hạn tổng số byte đang chờ gửi trên mỗi connection.
-- Tạm bỏ `OP_READ` khi outbound queue vượt ngưỡng.
-- Đăng ký lại `OP_READ` khi queue giảm dưới ngưỡng thấp hơn.
-- Giới hạn kích thước frame và buffer nhận.
-- Đóng kết nối nếu peer vi phạm giới hạn giao thức.
+- Bound the total pending outbound bytes per connection.
+- Temporarily clear `OP_READ` when the outbound queue exceeds a high watermark.
+- Re-register `OP_READ` when the queue drops below a low watermark.
+- Bound frame sizes and receive buffers.
+- Close the connection if a peer violates protocol limits.
 
-Ví dụ ý tưởng bật/tắt đọc theo ngưỡng:
+Example toggling read based on thresholds:
 
 ```java
 static final int MAX_PENDING_BYTES = 1024 * 1024;
@@ -507,13 +507,13 @@ static void updateBackpressure(
 }
 ```
 
-Trong triển khai thực tế, cần tính chính xác số byte trong queue và tránh để một kết nối gây ảnh hưởng tài nguyên của các kết nối khác.
+In real implementations, track byte counts accurately in the queue and ensure one connection cannot exhaust resources for other connections.
 
-## 12. Cập nhật interestOps từ thread khác
+## 12. Updating interestOps from Another Thread
 
-Thông thường, selector thread nên là nơi sở hữu và thay đổi `interestOps`. Nếu thread khác cần thêm dữ liệu vào outbound queue, hãy gửi yêu cầu qua concurrent queue rồi gọi `selector.wakeup()` để đánh thức event loop. Selector thread lấy yêu cầu và cập nhật key.
+Normally, the selector thread should own and modify `interestOps`. If another thread needs to enqueue outbound data, submit a task through a concurrent queue and call `selector.wakeup()` to wake the event loop. The selector thread drains the task and updates the key.
 
-Mô hình:
+Pattern:
 
 ```java
 // Pseudocode: producer thread
@@ -524,75 +524,75 @@ pendingTasks.add(() -> {
 selector.wakeup();
 ```
 
-Sau khi `select()` trả về, selector thread xử lý `pendingTasks` trước hoặc sau khi duyệt selected keys theo thiết kế. Tránh sửa queue hoặc interest operations đồng thời từ nhiều thread mà không có đồng bộ rõ ràng.
+After `select()` returns, the selector thread processes `pendingTasks` before or after iterating selected keys by design. Avoid mutating queues or interest operations concurrently from multiple threads without clear synchronization.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Selector liên tục trả về ngay | Đăng ký `OP_WRITE` khi outbound queue rỗng | Bỏ `OP_WRITE` khi không có dữ liệu gửi |
-| Kết nối đến nhưng server không accept | Quên đăng ký `OP_ACCEPT` hoặc server đang blocking | Dùng non-blocking server channel và đăng ký `OP_ACCEPT` |
-| Client được accept nhưng không đọc được | Chưa đăng ký `OP_READ` trên client channel | Đăng ký `OP_READ` sau khi accept |
-| Mất phần dữ liệu cuối | Giả định một lần `read()` nhận trọn message | Dùng framing và buffer giữ dữ liệu chưa xử lý |
-| Dữ liệu gửi bị cắt | Giả định một lần `write()` gửi hết buffer | Giữ buffer trong queue khi `hasRemaining()` |
-| Event loop lặp cùng key | Không remove key khỏi `selectedKeys()` | Gọi `iterator.remove()` sau khi lấy key |
-| `CancelledKeyException` | Thay đổi interestOps trên key đã bị hủy | Kiểm tra `isValid()` và quản lý lifecycle connection |
-| `IllegalArgumentException` khi register | Dùng operation không thuộc `channel.validOps()` | Đăng ký OP_ACCEPT cho server; READ/WRITE cho socket |
-| CPU tăng cao khi không có traffic | Vòng lặp chờ bận hoặc luôn bật OP_WRITE | Dùng `select()` và chỉ bật write khi có dữ liệu |
-| Bộ nhớ tăng theo client chậm | Outbound queue không có giới hạn | Áp dụng backpressure và giới hạn byte chờ gửi |
+| Selector returns immediately repeatedly | `OP_WRITE` registered while outbound queue is empty | Clear `OP_WRITE` when nothing is queued to send |
+| Connections arrive yet server does not accept | Forgot `OP_ACCEPT` or server is blocking | Use non-blocking server channel and register `OP_ACCEPT` |
+| Client accepted yet nothing is read | `OP_READ` not registered on client channel | Register `OP_READ` after accept |
+| Trailing data lost | Assumed one `read()` gets a complete message | Use framing and retain unprocessed bytes in buffer |
+| Sent data truncated | Assumed one `write()` sends the entire buffer | Keep buffer in queue while `hasRemaining()` |
+| Event loop repeats the same key | Key not removed from `selectedKeys()` | Call `iterator.remove()` after retrieving key |
+| `CancelledKeyException` | Modifying `interestOps` on a canceled key | Check `isValid()` and manage connection lifecycle |
+| `IllegalArgumentException` on register | Operation not in `channel.validOps()` | Register `OP_ACCEPT` for server; READ/WRITE for socket |
+| High CPU with zero traffic | Busy-wait loop or `OP_WRITE` always enabled | Use `select()` and enable write only when data exists |
+| Memory grows with slow clients | Unbounded outbound queue | Apply backpressure and cap pending bytes |
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-| Hạng mục | Câu hỏi xác nhận |
+| Item | Verification question |
 | --- | --- |
-| Protocol family | Channel được mở bằng `StandardProtocolFamily.UNIX` chưa? |
-| Address | Địa chỉ dùng `UnixDomainSocketAddress` và path có quyền phù hợp chưa? |
-| Blocking mode | Server và client channel có được cấu hình non-blocking trước khi register không? |
-| Accept | Server key có `OP_ACCEPT` không? |
-| Read | Client key có `OP_READ` khi ứng dụng muốn nhận dữ liệu không? |
-| Write | Chỉ bật `OP_WRITE` khi outbound queue còn byte không? |
-| Valid operations | Interest ops có nằm trong `channel.validOps()` không? |
-| Partial I/O | Có xử lý read/write trả về 0, EOF và partial write không? |
-| Selected keys | Có remove key khỏi selected set sau khi xử lý không? |
-| Lifecycle | Có đóng channel và hủy key khi connection kết thúc không? |
-| Backpressure | Có giới hạn buffer và outbound queue không? |
-| Threading | Selector thread có quản lý việc cập nhật key một cách nhất quán không? |
-| Portability | Đã kiểm tra hỗ trợ UNIX domain socket trên hệ điều hành/JDK mục tiêu chưa? |
+| Protocol family | Was the channel opened with `StandardProtocolFamily.UNIX`? |
+| Address | Does the address use `UnixDomainSocketAddress` and a path with proper permissions? |
+| Blocking mode | Were server and client channels set non-blocking before registering? |
+| Accept | Does the server key have `OP_ACCEPT`? |
+| Read | Does the client key have `OP_READ` when the application wants to receive data? |
+| Write | Is `OP_WRITE` enabled only while the outbound queue has bytes? |
+| Valid operations | Are interest ops within `channel.validOps()`? |
+| Partial I/O | Are 0-byte read/write, EOF, and partial writes handled? |
+| Selected keys | Are keys removed from the selected set after processing? |
+| Lifecycle | Are channels closed and keys canceled when connections end? |
+| Backpressure | Are buffers and outbound queues bounded? |
+| Threading | Does the selector thread manage key updates consistently? |
+| Portability | Was Unix-domain socket support verified on the target OS/JDK? |
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài 1 — Đăng ký OP_ACCEPT
+### Exercise 1 — Registering OP_ACCEPT
 
-Tạo `ServerSocketChannel` với `StandardProtocolFamily.UNIX`, bind vào một `UnixDomainSocketAddress` và đăng ký `OP_ACCEPT`. Kết nối từ một client rồi xác nhận selector báo acceptable.
+Create a `ServerSocketChannel` with `StandardProtocolFamily.UNIX`, bind to a `UnixDomainSocketAddress`, and register `OP_ACCEPT`. Connect from a client and verify the selector reports acceptable.
 
-### Bài 2 — Đăng ký OP_READ
+### Exercise 2 — Registering OP_READ
 
-Sau khi accept, chuyển client channel sang non-blocking và đăng ký `OP_READ`. Gửi nhiều khối dữ liệu từ client, quan sát kết quả read và xác định EOF.
+After accepting, switch the client channel to non-blocking and register `OP_READ`. Send multiple data chunks from the client, observe read results, and detect EOF.
 
-### Bài 3 — Đăng ký OP_WRITE có điều kiện
+### Exercise 3 — Conditionally Registering OP_WRITE
 
-Tạo outbound queue. Chỉ thêm `OP_WRITE` khi queue có dữ liệu; sau khi gửi hết, loại operation này khỏi interest set. Quan sát mức hoạt động của event loop khi queue rỗng.
+Create an outbound queue. Add `OP_WRITE` only when the queue has data; after sending everything, remove that operation from the interest set. Observe event loop activity when the queue is empty.
 
-### Bài 4 — Xử lý partial write
+### Exercise 4 — Handling Partial Writes
 
-Dùng buffer lớn hoặc client đọc chậm để quan sát trường hợp `write()` chỉ gửi một phần. Giữ buffer còn lại trong queue và tiếp tục khi channel writable.
+Use a large buffer or a slow-reading client to observe `write()` sending only a partial buffer. Retain the remaining buffer in the queue and continue when the channel becomes writable.
 
-### Bài 5 — Xây dựng echo server
+### Exercise 5 — Building an Echo Server
 
-Kết hợp accept/read/write thành echo server UNIX. Dùng attachment cho trạng thái từng client, xử lý EOF và đóng connection đúng cách.
+Combine accept/read/write into a UNIX echo server. Use an attachment for per-client state, handle EOF, and close connections properly.
 
-### Bài 6 — Thêm backpressure
+### Exercise 6 — Adding Backpressure
 
-Giới hạn outbound queue. Khi vượt ngưỡng, tạm bỏ `OP_READ`; khi queue giảm, đăng ký lại. Kiểm tra một client chậm không làm tăng bộ nhớ vô hạn.
+Bound the outbound queue. When it exceeds a threshold, temporarily clear `OP_READ`; when the queue drops, re-register it. Verify a slow client cannot cause unbounded memory growth.
 
-## Tài liệu chính thức
+## Official References
 
-- [Java SE 16 — `SelectionKey`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SelectionKey.html) — operation `OP_ACCEPT`, `OP_READ`, `OP_WRITE`, interestOps và readyOps.
-- [Java SE 16 — `Selector`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/Selector.html) — đăng ký channel và xử lý selected keys.
-- [Java SE 16 — `ServerSocketChannel`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/ServerSocketChannel.html) — mở server channel theo protocol family và accept non-blocking.
-- [Java SE 16 — `SocketChannel`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html) — kết nối, đọc/ghi và non-blocking operations.
-- [Java SE 16 — `UnixDomainSocketAddress`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html) — địa chỉ Unix-domain socket.
-- [JEP 380 — Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — hỗ trợ Unix-domain socket trong Java 16.
-- [Java SE 25 — `SelectionKey`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SelectionKey.html) — xác nhận API selector operation tiếp tục được hỗ trợ trong JDK hiện đại.
+- [Java SE 16 — `SelectionKey`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SelectionKey.html) — `OP_ACCEPT`, `OP_READ`, `OP_WRITE` operations, interestOps, and readyOps.
+- [Java SE 16 — `Selector`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/Selector.html) — registering channels and processing selected keys.
+- [Java SE 16 — `ServerSocketChannel`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/ServerSocketChannel.html) — opening server channels by protocol family and non-blocking accept.
+- [Java SE 16 — `SocketChannel`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html) — connecting, reading/writing, and non-blocking operations.
+- [Java SE 16 — `UnixDomainSocketAddress`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html) — Unix-domain socket address.
+- [JEP 380 — Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — Unix-domain socket support in Java 16.
+- [Java SE 25 — `SelectionKey`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SelectionKey.html) — confirms selector operation APIs remain supported in modern JDKs.
 
-**Nguyên tắc áp dụng:** Đăng ký `OP_ACCEPT` cho server channel, `OP_READ` cho client cần nhận dữ liệu và chỉ bật `OP_WRITE` khi có byte đang chờ gửi. Luôn xử lý partial I/O, EOF, selected-key lifecycle và giới hạn hàng đợi để event loop UNIX hoạt động ổn định.
+**Practical guideline:** Register `OP_ACCEPT` for the server channel, `OP_READ` for clients needing to receive data, and enable `OP_WRITE` only while bytes await sending. Always handle partial I/O, EOF, selected-key lifecycle, and queue bounds so a UNIX event loop runs reliably.

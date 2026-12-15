@@ -1,10 +1,10 @@
-# Phân biệt bộ nhớ bền vững vật lý với lưu và khôi phục đối tượng Java
+# Distinguishing Physical Non-Volatile Memory from Saving and Restoring Java Objects
 
-## 1. Vấn đề cốt lõi: NVM giữ byte, không tự khôi phục Java object
+## 1. Core issue: NVM retains bytes, it does not automatically restore Java objects
 
-**Non-volatile memory (NVM)** là bộ nhớ có thể giữ dữ liệu sau khi mất điện theo đặc tính phần cứng và chế độ vận hành. **Java object persistence** lại là khả năng ứng dụng lưu trạng thái có ý nghĩa rồi tái tạo các đối tượng trong một lần chạy JVM khác. Chúng không phải cùng một khả năng.
+**Non-volatile memory (NVM)** is memory capable of retaining data after power loss according to hardware characteristics and operating modes. **Java object persistence**, by contrast, is an application's ability to save meaningful state and reconstruct objects in a different JVM run. They are not the same capability.
 
-Giả sử một JVM có Java heap được đặt trên thiết bị NV-DIMM thích hợp:
+Suppose a JVM has its Java heap placed on a suitable NV-DIMM device:
 
 ~~~java
 final class Order {
@@ -15,174 +15,174 @@ final class Order {
 Order order = new Order();
 ~~~
 
-Khi JVM dừng hoặc máy mất điện, **không được kết luận** rằng JVM khởi động lần sau sẽ tự tìm được đúng object `order` và tiếp tục chạy từ trạng thái cũ. Thiết bị có thể giữ nội dung của một số byte, nhưng JVM mới có runtime metadata mới, root references mới, hệ thống garbage collection và class loading riêng. **Java SE không cung cấp cơ chế tự gắn lại toàn bộ live object graph của JVM trước** chỉ vì backing heap nằm trên bộ nhớ bền vững vật lý.
+When the JVM stops or the machine loses power, **you must not conclude** that the next JVM startup will automatically find that exact `order` object and resume running from the old state. The device may retain the contents of some bytes, yet the new JVM has new runtime metadata, new root references, its own garbage collection system, and its own class loading. **Java SE provides no mechanism to automatically reattach the entire live object graph of a previous JVM** merely because the heap's backing sits on physically non-volatile memory.
 
-Có ba tầng cần phân biệt:
+Three layers must be distinguished:
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Physical persistence** | Byte trên thiết bị có còn sau mất điện? | NVDIMM, persistent memory đã cấu hình đúng |
-| **Durable logical state** | Ứng dụng đã commit một bản ghi/snapshot đủ hoàn chỉnh chưa? | File versioned, database transaction, WAL |
-| **Java object recovery** | JVM mới có thể đọc và tạo lại object hợp lệ không? | Decode thành `new Order(...)`, nạp từ DB |
+| **Physical persistence** | Do bytes on the device remain after power loss? | Properly configured NVDIMM, persistent memory |
+| **Durable logical state** | Has the application committed a complete, valid record/snapshot? | Versioned file, database transaction, WAL |
+| **Java object recovery** | Can the new JVM read and recreate valid objects? | Decode into `new Order(...)`, load from DB |
 
-**Bài học:** tính không mất điện của thiết bị là đặc tính vật chứa byte; lưu/khôi phục object là **thiết kế ở tầng ứng dụng hoặc storage engine**.
+**Takeaway:** a device's non-volatility is a property of the byte container; saving/restoring objects is an **application-layer or storage-engine design**.
 
-### Vì sao đây là một chủ đề của Java 10?
+### Why is this a Java 10 topic?
 
-**OpenJDK JEP 316 — Heap Allocation on Alternative Memory Devices**, ra mắt trong **JDK 10**, hỗ trợ đặt Java object heap trên một thiết bị bộ nhớ thay thế như NVDIMM bằng một filesystem mapping, thông qua cờ:
+**OpenJDK JEP 316 — Heap Allocation on Alternative Memory Devices**, released in **JDK 10**, supports placing the Java object heap on an alternative memory device such as NVDIMM via a filesystem mapping, through the flag:
 
 ~~~text
 -XX:AllocateHeapAt=<path>
 ~~~
 
-Tính năng này nói về **vị trí cấp phát Java heap trong JVM đang chạy**, **không phải** snapshot tự động hoặc cơ sở dữ liệu đối tượng. Oracle JDK 25 Java launcher và tài liệu OpenJDK mainline vẫn mô tả `-XX:AllocateHeapAt`; vì vậy không gọi cờ này là đã bị xóa. Tuy nhiên, khả năng sử dụng thật phụ thuộc JDK/HotSpot, OS, filesystem, hardware và quyền cấu hình.
+This feature addresses **where the Java heap is allocated inside a running JVM**, **not** automatic snapshots or an object database. Oracle JDK 25's Java launcher and OpenJDK mainline documentation still describe `-XX:AllocateHeapAt`; therefore, do not claim this flag was removed. However, practical usability depends on JDK/HotSpot, OS, filesystem, hardware, and configuration permissions.
 
-Ví dụ Java 17+ bên dưới mô tả **lưu trạng thái và phục hồi qua hai process riêng**, dùng API Java SE vẫn hỗ trợ, không phụ thuộc sở hữu thiết bị NVDIMM.
+The Java 17+ example below demonstrates **saving and restoring state across two separate processes**, using still-supported Java SE APIs without requiring NVDIMM hardware.
 
-## 2. Phân biệt DRAM, persistent memory, storage và Java heap
+## 2. Distinguishing DRAM, persistent memory, storage, and the Java heap
 
-### 2.1. DRAM và NVM
+### 2.1. DRAM and NVM
 
-- **DRAM** là bộ nhớ truy cập ngẫu nhiên phổ biến, nội dung không còn sau khi bị mất nguồn theo đặc tính vận hành thông thường.
-- **Persistent/non-volatile memory** có thể giữ byte khi mất nguồn, nhưng đặc tính load/store, độ trễ, băng thông và tính nguyên tử phụ thuộc phần cứng.
-- **SSD/HDD** là thiết bị lưu trữ bền vững, thường truy cập qua file/block I/O. Không mặc định chúng có các semantics thao tác nguyên tử và hiệu năng cần thiết để dùng làm Java heap.
-- **DAX (Direct Access)** là một cách kernel/filesystem cung cấp truy cập memory-mapped tới thiết bị phù hợp, thường tránh page cache thông thường.
-- **Memory-mapped file** là ánh xạ byte từ file vào không gian địa chỉ của process; bản thân mapping không đồng nghĩa mọi write đã được sync hoặc update nhiều field đã atomic.
+- **DRAM** is conventional random-access memory whose contents do not survive power loss under ordinary operating behavior.
+- **Persistent/non-volatile memory** can retain bytes across power loss, yet load/store behavior, latency, bandwidth, and atomicity depend on hardware.
+- **SSD/HDD** are persistent storage devices, typically accessed via file/block I/O. Do not assume they provide the atomic operation semantics and performance required to serve as a Java heap.
+- **DAX (Direct Access)** is a way the kernel/filesystem provides memory-mapped access to a compatible device, typically bypassing the conventional page cache.
+- **Memory-mapped file** maps bytes from a file into a process's address space; mapping by itself does not mean every write has been synced or multi-field updates are atomic.
 
-Không phải mọi **alternative memory device** đều non-volatile, và một thiết bị vật lý non-volatile cũng có thể được dùng như **volatile memory** (chỉ tăng dung lượng hoạt động, không lưu dữ liệu ứng dụng).
+Not every **alternative memory device** is non-volatile, and a physically non-volatile device can also be used as **volatile memory** (merely expanding active working capacity, not persisting application data).
 
-### 2.2. Heap là gì trong ngữ cảnh JVM?
+### 2.2. What is the heap in the JVM context?
 
-Java heap là nơi JVM cấp phát object và array theo hợp đồng Java, nhưng cách bố trí byte trong đó là **chi tiết triển khai HotSpot/collector**, không phải một file format lưu trữ. Java heap có các đặc điểm:
+The Java heap is where the JVM allocates objects and arrays per the Java contract, while the byte layout inside it is a **HotSpot/collector implementation detail**, not a persistent storage file format. The Java heap has these characteristics:
 
-1. Object references được JVM quản lý.
-2. Collector có thể di chuyển/compact object, tái sử dụng region và cập nhật references.
-3. Roots có thể nằm trên thread stack, static fields, JNI handles và những cấu trúc runtime khác.
-4. Class metadata, JIT code và GC bookkeeping có thể nằm **ngoài** object heap.
-5. Sau restart, JVM nạp classes, thiết lập heap và GC state từ đầu.
+1. Object references are managed by the JVM.
+2. Collectors may move/compact objects, reuse regions, and update references.
+3. Roots may sit on thread stacks, static fields, JNI handles, and other runtime structures.
+4. Class metadata, JIT code, and GC bookkeeping may reside **outside** the object heap.
+5. After restart, the JVM loads classes and initializes heap and GC state from scratch.
 
-Một phần của các bytes tồn tại vật lý không chứng minh tất cả metadata và root graph có thể phục hồi hợp lệ.
+Having some bytes persist physically does not prove all metadata and the root graph can be validly restored.
 
-### 2.3. Vùng virtual address không phải object ID
+### 2.3. Virtual address ranges are not object IDs
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ~~~text
-JVM lần 1:
+JVM run 1:
   Order@0xA000 --> String@0xB000
           |
           +------> Customer@0xC000
 
-JVM lần 2:
-  heap mapping khác, class loaders khác,
-  metadata GC khác, JNI/thread roots khác.
+JVM run 2:
+  different heap mapping, different class loaders,
+  different GC metadata, different JNI/thread roots.
 
-Không tồn tại Java SE API công khai:
+No public Java SE API exists:
   Object recovered = Runtime.reopenOldObjectAt(0xA000);
 ~~~
 
-Tên phương thức trong dòng cuối chỉ là **minh họa điều không được Java SE cung cấp**. Một memory address, `identityHashCode` hoặc vị trí object trong heap không phải một định danh nghiệp vụ ổn định xuyên tiến trình.
+The method name on the final line is purely an **illustration of what Java SE does not provide**. A memory address, `identityHashCode`, or object location in the heap is not a stable business identifier across processes.
 
-## 3. JEP 316: AllocateHeapAt giúp gì và không giúp gì?
+## 3. JEP 316: what does `AllocateHeapAt` help with, and what does it NOT help with?
 
-### 3.1. Cú pháp còn được tài liệu hóa
+### 3.1. Still-documented syntax
 
 ~~~bash
 java -Xms1g -Xmx1g -XX:AllocateHeapAt=/mnt/pmem -jar app.jar
 ~~~
 
-Lệnh chỉ có ý nghĩa khi `/mnt/pmem` là đường dẫn tới filesystem trên một **memory device phù hợp** và môi trường đủ quyền, dung lượng, semantics. **Đừng chạy trên một thư mục ổ đĩa thông thường rồi tuyên bố đã dùng NVDIMM.**
+The command is only meaningful when `/mnt/pmem` is a filesystem path on a **suitable memory device** and the environment has sufficient permissions, capacity, and semantics. **Do not run it on a regular disk directory and claim NVDIMM is being used.**
 
-Theo Java launcher documentation:
+According to Java launcher documentation:
 
-- `-XX:AllocateHeapAt=<path>` yêu cầu HotSpot memory-map Java object heap ở thiết bị thay thế do đường dẫn chỉ định.
-- Thiết bị phải cung cấp semantics giống DRAM cần cho JVM, gồm những atomic operations tương ứng.
-- Các cấu trúc khác, ví dụ metaspace, code heap và thread stacks, vẫn có khu vực DRAM riêng theo mô tả tính năng.
-- Các cờ như `-Xms`, `-Xmx` và collector options tiếp tục làm việc theo phạm vi của chúng.
+- `-XX:AllocateHeapAt=<path>` asks HotSpot to memory-map the Java object heap on the alternative device indicated by the path.
+- The device must provide DRAM-like semantics needed by the JVM, including corresponding atomic operations.
+- Other structures, such as metaspace, code heap, and thread stacks, retain separate DRAM areas under the feature description.
+- Flags like `-Xms`, `-Xmx`, and collector options continue operating within their respective scopes.
 
-### 3.2. Đây là volatile use của non-volatile media
+### 3.2. This is volatile use of non-volatile media
 
-Từ “persistent” trong tên thiết bị không tự biến JVM heap thành **durable object graph**. Dù backing memory là vật lý non-volatile, Java object allocation trên vùng này vẫn chịu quy tắc reachability và GC **trong phiên JVM hiện tại**.
+The word "persistent" in the device name does not automatically turn the JVM heap into a **durable object graph**. Even when backing memory is physically non-volatile, Java object allocations in that region remain subject to reachability and GC rules **within the current JVM session**.
 
-JEP 316 **không** cung cấp:
+JEP 316 **does not** provide:
 
-- Snapshot ổn định để JVM mới mount và khôi phục.
-- Persistent object ID hoặc root registry được chuẩn hóa.
-- Định nghĩa durable layout của `String`/`HashMap`/`record`.
-- Đảm bảo flush tự động mọi field sau từng thao tác Java.
-- Transaction atomic trên nhiều objects.
-- Replay/recovery của GC, class-loader và native runtime metadata.
-- Khả năng khôi phục thread stacks, sockets, locks hoặc instruction pointer.
-- Hợp đồng tương thích heap image giữa các JDK versions.
+- A stable snapshot for a new JVM to mount and restore.
+- Standardized persistent object IDs or a root registry.
+- A durable layout definition for `String`/`HashMap`/`record`.
+- Automatic flushing of every field after every Java operation.
+- Atomic transactions across multiple objects.
+- Replay/recovery of GC, class-loader, and native runtime metadata.
+- Ability to restore thread stacks, sockets, locks, or instruction pointers.
+- A heap-image compatibility contract across JDK versions.
 
-Vì vậy không gọi `AllocateHeapAt` là “cờ bật tự động lưu Java object”. Cũng không lấy file mmap do JVM dùng làm backing heap rồi tự đưa cho một tiến trình khác để diễn giải như serialized file.
+Therefore, do not call `AllocateHeapAt` "a flag that automatically saves Java objects". Nor take the mmap file used by the JVM as heap backing and hand it to another process to parse as a serialized file.
 
-### 3.3. Full heap trên thiết bị thay thế có tăng hiệu năng?
+### 3.3. Does a full heap on an alternative device improve performance?
 
-Chưa thể khẳng định. Thiết bị alternative memory có thể có latency/bandwidth khác DRAM; collector, NUMA, working set và mức GC pressure ảnh hưởng throughput, startup và pauses. Hãy benchmark trên **hardware, OS, JDK build và workload thật**; không bảo đảm “NVM nhanh hơn” hoặc “đã đặt heap trên NVM thì RAM DRAM không cần nữa”.
+That cannot be claimed unconditionally. Alternative memory devices may have different latency/bandwidth from DRAM; collector, NUMA, working set, and GC pressure affect throughput, startup, and pauses. Benchmark on **real hardware, OS, JDK build, and workload**; do not guarantee "NVM is faster" or "once the heap is on NVM, DRAM RAM is no longer needed".
 
-### 3.4. GC có còn hoạt động?
+### 3.4. Does GC still run?
 
-**Có.** Object không còn reachable vẫn có thể bị GC reclaim dù heap đang dùng backing NVM. Không được dùng non-volatile memory làm lý do để bỏ qua memory-leak analysis, heap sizing hoặc garbage collection tuning.
+**Yes.** Objects no longer reachable can still be reclaimed by GC even when the heap uses NVM backing. Do not use non-volatile memory as an excuse to skip memory-leak analysis, heap sizing, or garbage collection tuning.
 
-Một object được ứng dụng coi là nghiệp vụ quan trọng nhưng **không còn reachable** vẫn không tự được giữ bền vững chỉ vì thiết bị không mất điện. Khái niệm **object liveness** do GC quản lý khác với **durable record lifetime** của database.
+An object considered important to the business that is **no longer reachable** will not automatically be kept durably merely because the device does not lose power. **Object liveness** managed by GC differs from a database's **durable record lifetime**.
 
-## 4. Vì sao raw heap bytes không phải dữ liệu khôi phục ổn định?
+## 4. Why are raw heap bytes not stable recovery data?
 
-### 4.1. Các mối liên hệ phụ thuộc JVM
+### 4.1. JVM-dependent relationships
 
-Object graph trong Java có tham chiếu tới những objects khác. Việc diễn giải tham chiếu có thể phụ thuộc heap base, nén con trỏ, object layout, collector, class loaders và metadata.
+An object graph in Java contains references to other objects. Interpreting references can depend on heap base, compressed pointers, object layouts, collector, class loaders, and metadata.
 
-Sau khi JVM restart:
+After a JVM restart:
 
-- Các objects cũ không có root references theo JVM mới.
-- Java classes/fields có thể thay đổi khi ứng dụng nâng phiên bản.
-- Heap memory có thể ánh xạ tại địa chỉ ảo khác.
-- Garbage collector có thể đã chuyển/reclaim objects ngay trước crash.
-- Native resources không thể dùng lại như cũ.
-- Có thể một số writes chưa đi đến thiết bị bền vững.
+- Old objects have no root references in the new JVM.
+- Java classes/fields may have changed when upgrading the application version.
+- Heap memory may map at a different virtual address.
+- The garbage collector may have been moving/reclaiming objects right before a crash.
+- Native resources cannot be reused as before.
+- Some writes may not yet have reached persistent hardware.
 
-**Không tự diễn giải bytes** như Java `Object` trên JVM mới. Đây là chuyện khác với nạp một file nhị phân có schema do ứng dụng quản lý.
+**Do not interpret raw bytes** as Java `Object`s in a new JVM. This is completely different from loading a binary file whose schema is managed by the application.
 
-### 4.2. Crash có thể xảy ra giữa những thay đổi logic
+### 4.2. Crashes can occur between logical changes
 
-Ví dụ chuyển tiền:
+Example money transfer:
 
 ~~~text
 A.balance -= 100
 B.balance += 100
 ~~~
 
-Nếu crash sau bước đầu, dù thiết bị giữ byte đã ghi, trạng thái có thể không nhất quán vì transaction gồm **hai cập nhật có liên hệ**.
+If a crash occurs after the first step, even if the device retains the written bytes, the state can be inconsistent because the transaction involves **two related updates**.
 
-Media non-volatility không tự cung cấp transaction atomicity, isolation hoặc recovery. Cần WAL, copy-on-write, commit marker, transaction engine hoặc cơ chế tương đương.
+Media non-volatility does not automatically provide transaction atomicity, isolation, or recovery. A WAL, copy-on-write, commit marker, transaction engine, or equivalent mechanism is required.
 
-### 4.3. Bền vững byte và an toàn object khác nhau
+### 4.3. Byte durability and object safety differ
 
-Một snapshot hợp lệ cần:
+A valid snapshot needs:
 
-- Format identifier và schema version.
-- Trường dữ liệu có ý nghĩa nghiệp vụ (ID, quantity, status, revision).
-- Encoding và byte order rõ ràng.
-- Kích thước tối đa để tránh dữ liệu quá lớn.
-- Checksum để phát hiện truncation/corruption thông thường.
-- Validation business invariants khi khôi phục.
-- Commit protocol và chính sách xử lý half-written record.
-- Migration khi đổi schema/class version.
+- Format identifier and schema version.
+- Business-meaningful data fields (ID, quantity, status, revision).
+- Clear encoding and byte order.
+- Maximum size bounds to avoid oversized data.
+- Checksums to detect ordinary truncation/corruption.
+- Validation of business invariants upon recovery.
+- A commit protocol and policy for handling half-written records.
+- Migration when schema/class versions change.
 
-Các thông tin trên không tự xuất hiện từ `new Order()` hoặc cờ `AllocateHeapAt`.
+None of these appear automatically from `new Order()` or the `AllocateHeapAt` flag.
 
-## 5. Vật liệu bền vững, flush và transaction: những mức độ khác nhau
+## 5. Non-volatile media, flushing, and transactions: distinct levels
 
-| Mức | Cam kết trong phạm vi thiết kế | Chưa có chỉ vì mức đó |
+| Level | Guarantee within design scope | NOT provided by that level alone |
 | --- | --- | --- |
-| Java Memory Model visibility | Thread khác có thể thấy write theo quy tắc happens-before | Write đã bền vững qua mất điện |
-| Persistent physical media | Một số bytes có thể còn sau mất nguồn | File/application record có schema hợp lệ |
-| File durability | Ghi và sync dữ liệu theo API và storage semantics | Atomic multi-record update |
-| Application crash consistency | Recovery chọn được trạng thái hoàn chỉnh đã commit | Backup/replication ngoài thiết bị |
-| Object reconstruction | Đã decode và tạo Java object mới | Tiến trình cũ resume nguyên instruction |
+| Java Memory Model visibility | Another thread can observe writes per happens-before rules | Writes persisted across power loss |
+| Persistent physical media | Some bytes may survive power loss | Valid file/application record schema |
+| File durability | Writes and syncs data per API and storage semantics | Atomic multi-record updates |
+| Application crash consistency | Recovery selects a complete committed state | Off-device backup/replication |
+| Object reconstruction | Decodes and instantiates new Java objects | Resuming old process at exact instruction pointer |
 
-### 5.1. Java volatile KHÔNG phải non-volatile hardware
+### 5.1. Java `volatile` is NOT non-volatile hardware
 
 ~~~java
 class ReadyState {
@@ -190,20 +190,20 @@ class ReadyState {
 }
 ~~~
 
-`volatile` trong Java là cơ chế về memory ordering/visibility giữa các thread. Nó **không** bảo đảm field `ready` được tự ghi vào NVM hay phục hồi sau khi JVM restart.
+`volatile` in Java is a mechanism for memory ordering/visibility among threads. It **does not** ensure the `ready` field is written to NVM or restored after a JVM restart.
 
-Ba khái niệm tách biệt:
+Three separate concepts:
 
-- **Java volatile:** visibility/ordering.
-- **Non-volatile memory:** giữ byte theo tính chất vật lý.
-- **Persisted state:** ứng dụng/storage đã lưu một bản ghi có ý nghĩa.
+- **Java `volatile`:** visibility/ordering.
+- **Non-volatile memory:** physical byte retention.
+- **Persisted state:** the application/storage saved a meaningful record.
 
-### 5.2. FileChannel.force chưa phải transaction
+### 5.2. `FileChannel.force` is not yet a transaction
 
-Java 17 có `java.nio.channels.FileChannel.force(boolean)`:
+Java 17 has `java.nio.channels.FileChannel.force(boolean)`:
 
 ~~~java
-// Mã minh họa nằm trong một method throws IOException.
+// Illustrative snippet inside a method that throws IOException.
 try (var channel = java.nio.channels.FileChannel.open(
         java.nio.file.Path.of("data.bin"),
         java.nio.file.StandardOpenOption.CREATE,
@@ -212,45 +212,45 @@ try (var channel = java.nio.channels.FileChannel.open(
 }
 ~~~
 
-Code trên chưa ghi bytes nào, chỉ minh họa API. Trong luồng thực cần ghi dữ liệu trước rồi `force(true)`. Với local storage, phương thức yêu cầu đồng bộ những cập nhật thuộc file channel trong phạm vi Javadoc; `true` còn yêu cầu metadata.
+The code above has not written any bytes yet and only illustrates the API. In a real flow, write data first and then call `force(true)`. For local storage, the method requests syncing updates belonging to the file channel within Javadoc scope; `true` also requests metadata.
 
-**Đừng coi force là atomic multi-file transaction.** API không tự tạo commit marker, rollback hoặc kiểm schema. Remote filesystem, OS, firmware và phương thức mount có thể có failure semantics khác.
+**Do not treat `force` as an atomic multi-file transaction.** The API does not automatically create commit markers, rollbacks, or schema checks. Remote filesystems, OS, firmware, and mount options can have different failure semantics.
 
-### 5.3. Atomic rename và durable rename khác nhau
+### 5.3. Atomic rename and durable rename differ
 
-Một chiến lược snapshot thường là:
+A common snapshot strategy is:
 
 ~~~text
-1. Ghi temp-file mới hoàn chỉnh.
-2. Sync nội dung temp-file.
-3. Rename/move temp-file sang tên snapshot chính bằng atomic move.
-4. Sync directory metadata khi nền tảng cần và có hỗ trợ.
-5. Khi restart, chọn snapshot hợp lệ.
+1. Write a complete new temp-file.
+2. Sync temp-file contents.
+3. Rename/move temp-file to main snapshot name via atomic move.
+4. Sync directory metadata when required and supported by platform.
+5. On restart, select a valid snapshot.
 ~~~
 
-Bước (3) giúp tránh nhìn thấy file bị ghi dở nếu filesystem hỗ trợ atomic move. Nhưng **atomicity của đổi tên** và **durability của directory entry sau power failure** là hai đặc tính khác nhau. Java SE không cung cấp một cách portable đơn giản để bảo đảm mọi directory sync trên mọi OS/filesystem.
+Step (3) avoids seeing a partially written file if the filesystem supports atomic moves. However, **atomicity of renaming** and **durability of the directory entry after power failure** are two different properties. Java SE provides no simple portable way to guarantee directory-entry syncing across all OSes/filesystems.
 
-Với hệ thống có yêu cầu mất dữ liệu bằng 0, phải kiểm cụ thể storage, filesystem, atomic replace semantics và crash model; hoặc sử dụng database có durability contract rõ.
+For systems requiring zero data loss, verify specific storage, filesystem, atomic replace semantics, and crash models; or use a database with a clear durability contract.
 
-## 6. Lưu trạng thái ứng dụng: file, DB và event log
+## 6. Saving application state: files, DBs, and event logs
 
-Một ứng dụng có thể lưu state theo các cách hiện vẫn phù hợp:
+An application can persist state in ways that remain appropriate today:
 
-1. **Versioned file:** JSON hoặc binary có schema, checksum và replace/recovery.
-2. **Relational database:** transaction, indexes, schema migrations và backup.
-3. **Key-value/document database:** lưu record theo business ID và hợp đồng consistency.
-4. **Write-ahead log:** ghi hành động trước khi áp dụng state; replay khi restart.
-5. **Event sourcing:** lưu các sự kiện, rebuild state hoặc kết hợp snapshot.
-6. **Java Object Serialization:** API vẫn còn nhưng có ràng buộc compatibility/security; không khuyến nghị deserialize input không tin cậy.
+1. **Versioned file:** JSON or binary with schema, checksum, and replace/recovery.
+2. **Relational database:** transactions, indexes, schema migrations, and backups.
+3. **Key-value/document database:** stores records by business ID with a consistency contract.
+4. **Write-ahead log:** records actions before applying state; replays on restart.
+5. **Event sourcing:** stores events, rebuilds state or pairs with snapshots.
+6. **Java Object Serialization:** API still exists, with compatibility/security constraints; deserializing untrusted input is not recommended.
 
-Không có yêu cầu nào trong số này đòi Java object heap phải nằm trên NVM. Một JVM trên DRAM có thể lưu durable state vào SSD/database. Ngược lại, JVM đặt heap trên NVM vẫn cần một cơ chế ghi logical state nếu muốn recovery.
+None of these require the Java object heap to reside on NVM. A JVM on DRAM can save durable state to SSD/database. Conversely, a JVM with its heap on NVM still needs a mechanism to write logical state if recovery is desired.
 
-### 6.1. Khôi phục object nghĩa là tạo object mới
+### 6.1. Restoring objects means creating new objects
 
 ~~~text
 JVM 1:                           JVM 2:
-Order object                     Đọc file/database
-  id=order-42    ---> ghi file       |
+Order object                     Read file/database
+  id=order-42    ---> write file     |
   qty=3              state           v
   rev=7                           Decode/validate
                                      |
@@ -260,34 +260,34 @@ Order object                     Đọc file/database
                                   qty=3
                                   rev=7
 
-Giá trị tương đương, nhưng identity của object không sống qua process.
+Values match, but object identity does not survive across processes.
 ~~~
 
-`Object.equals` có thể trả true khi so field/value của hai objects. `==` là so reference identity **trong một JVM**, không thể dùng để so identity thực xuyên hai JVM độc lập.
+`Object.equals` can return true when comparing fields/values of two objects. `==` compares reference identity **within one JVM**, and cannot be used to compare true identity across two independent JVMs.
 
-### 6.2. Vì sao business ID quan trọng?
+### 6.2. Why are business IDs important?
 
-Nếu muốn liên kết các entities sau restore, lưu `orderId`, `customerId` hoặc một khóa ổn định; không lưu địa chỉ bộ nhớ hay `System.identityHashCode`.
+To link entities after restoration, store `orderId`, `customerId`, or a stable key; never store memory addresses or `System.identityHashCode`.
 
-Những dữ liệu không nên cố persist nguyên trạng gồm:
+Data that should not be persisted verbatim includes:
 
-- `Thread`, stack frames và live monitors.
-- Socket/TCP connection/DB connection đang mở.
-- Native pointer/file descriptor không còn hợp lệ.
-- ExecutorService, queues phụ thuộc runtime khi phục hồi.
-- JIT compiled machine code.
+- `Thread`, stack frames, and live monitors.
+- Open sockets/TCP connections/DB connections.
+- Native pointers/file descriptors that become invalid.
+- `ExecutorService` and runtime-dependent queues upon recovery.
+- JIT-compiled machine code.
 - VM/GC internal metadata.
 
-Sau restart, ứng dụng dựng lại runtime resources từ config và persisted state.
+After restart, the application rebuilds runtime resources from configuration and persisted state.
 
-## 7. Java Object Serialization vẫn được hỗ trợ, nhưng có giới hạn
+## 7. Java Object Serialization is still supported, with limits
 
-### 7.1. ObjectOutputStream và ObjectInputStream
+### 7.1. `ObjectOutputStream` and `ObjectInputStream`
 
-`java.io.Serializable` và `ObjectOutputStream`/`ObjectInputStream` vẫn có trong Java SE. Chúng encode một object graph thành stream bytes, sau đó deserialize thành objects **mới** trong JVM khác khi classes tương thích.
+`java.io.Serializable` and `ObjectOutputStream`/`ObjectInputStream` remain in Java SE. They encode an object graph into a byte stream, then deserialize it into **new** objects in another JVM when classes are compatible.
 
 ~~~java
-// Mã minh họa, chỉ trong chương trình có xử lý checked exceptions.
+// Illustrative code, only within a program handling checked exceptions.
 record ItemState(String id, int count)
         implements java.io.Serializable {}
 
@@ -297,38 +297,38 @@ try (var out = new java.io.ObjectOutputStream(
 }
 ~~~
 
-`path` là biến Path cần được khai báo trong chương trình thực. **Đây là mã minh họa**, không phải chương trình độc lập; ví dụ runnable đầy đủ bên dưới sử dụng một **schema binary rõ ràng**, tránh ràng buộc của native Java serialization.
+`path` is a `Path` variable that must be declared in a real program. **This is illustrative code**, not a standalone program; the full runnable example below uses an **explicit binary schema**, avoiding constraints of native Java serialization.
 
-### 7.2. Serializable không tự lưu object
+### 7.2. `Serializable` does not automatically save objects
 
-Chỉ khai báo `implements Serializable` **không tạo file** và không tự sync field changes. Cần thực sự gọi phương thức lưu với một output stream, đóng/flush theo hợp đồng phù hợp và triển khai recovery.
+Merely declaring `implements Serializable` **creates no file** and does not automatically sync field changes. You must explicitly invoke serialization to an output stream, close/flush per the proper contract, and implement recovery.
 
-Những thứ không tự persist như object state thông thường:
+Items not automatically persisted as ordinary object state:
 
-- Fields `static` và `transient`.
-- Những runtime/native handles.
-- Thread state và live locks.
-- Một transaction đã gửi nhưng chưa commit.
-- Các object không hỗ trợ serialization.
-- Các caches tạo lại sau restart.
+- `static` and `transient` fields.
+- Runtime/native handles.
+- Thread state and live locks.
+- A submitted but uncommitted transaction.
+- Objects that do not support serialization.
+- Caches rebuilt after restart.
 
-### 7.3. Object graph được tái tạo, không dùng lại reference cũ
+### 7.3. The object graph is reconstructed, not reusing old references
 
-Java serialization có thể bảo toàn quan hệ reference sharing/cycles bên trong stream theo quy tắc specification, nhưng những reference đó được **tái tạo** trong process/JVM mới. Chúng không phải raw addresses được lấy lại từ JEP 316 heap.
+Java serialization can preserve reference sharing/cycles within a stream per specification rules, yet those references are **recreated** inside the new process/JVM. They are not raw addresses retrieved from a JEP 316 heap.
 
-### 7.4. Lưu ý bảo mật nghiêm trọng
+### 7.4. Serious security notice
 
-Deserialization từ nguồn không tin cậy có thể gây rủi ro an ninh, đặc biệt nếu classpath có các class không an toàn khi khởi tạo/deserialization. Không khuyến nghị dùng `ObjectInputStream.readObject` trực tiếp trên request từ mạng hoặc file attacker kiểm soát.
+Deserialization from untrusted sources poses security risks, especially if the classpath contains unsafe classes during initialization/deserialization. Calling `ObjectInputStream.readObject` directly on network requests or attacker-controlled files is not recommended.
 
-Khi buộc phải dùng, cần `ObjectInputFilter` (JEP 290) để giới hạn classes/depth/array size/bytes, xác thực nguồn và thực hiện threat modeling. Filter không thay thế schema validation và không đảm bảo tự động an toàn cho mọi graph.
+When its use is unavoidable, apply `ObjectInputFilter` (JEP 290) to restrict classes/depth/array sizes/bytes, authenticate the source, and perform threat modeling. Filters do not replace schema validation and do not automatically guarantee safety for every graph.
 
-**Thực hành mới:** ưu tiên format có schema/version rõ ràng, parser kiểm tra kích thước, các trường nghiệp vụ và xử lý lỗi; sử dụng Java serialization chỉ khi có lý do phù hợp và dữ liệu **được tin cậy**.
+**Modern practice:** prefer formats with explicit schema/versioning, parsers checking sizes and business fields, and error handling; use Java serialization only when there is a sound reason and the data **is trusted**.
 
-## 8. File mapping và NVM: lưu byte không phải lưu Java object
+## 8. File mapping and NVM: saving bytes, not Java objects
 
-### 8.1. MappedByteBuffer
+### 8.1. `MappedByteBuffer`
 
-`MappedByteBuffer` là view vùng file map, được tạo bởi `FileChannel.map`. Ví dụ chỉ minh họa, giả sử file đã đủ 4.096 bytes:
+`MappedByteBuffer` is a view of a mapped file region, created by `FileChannel.map`. Illustrative example only, assuming the file is already at least 4,096 bytes:
 
 ~~~java
 try (var channel = java.nio.channels.FileChannel.open(
@@ -343,36 +343,36 @@ try (var channel = java.nio.channels.FileChannel.open(
 }
 ~~~
 
-Lệnh `putInt(0,42)` ghi bốn bytes theo byte order của buffer; nó **không** đưa một object `Integer` vào persistent object store.
+`putInt(0, 42)` writes four bytes in the buffer's byte order; it **does not** place an `Integer` object into a persistent object store.
 
-Khi restart, một mapping mới có thể đọc bốn bytes đó nếu file còn và đã được lưu, nhưng ứng dụng phải biết offset 0 nghĩa là gì. Với nhiều records, cần định dạng ID/length/checksum/version và recovery.
+On restart, a new mapping can read those four bytes if the file remains and was saved, but the application must know what offset 0 means. For multiple records, you need ID/length/checksum/version formatting and recovery.
 
-### 8.2. ExtendedMapMode hỗ trợ non-volatile mapping trên nền tảng phù hợp
+### 8.2. `ExtendedMapMode` supports non-volatile mapping on compatible platforms
 
-JDK 14 giới thiệu các map modes ở module `jdk.nio.mapmode`:
+JDK 14 introduced map modes in module `jdk.nio.mapmode`:
 
 ~~~java
 jdk.nio.mapmode.ExtendedMapMode.READ_ONLY_SYNC
 jdk.nio.mapmode.ExtendedMapMode.READ_WRITE_SYNC
 ~~~
 
-Oracle Java SE 25/26 Javadoc vẫn ghi những modes này. Với `READ_WRITE_SYNC` trên platform hỗ trợ, `force` có thể dùng cache-line writeback cho NVM thay vì phương thức file-device flush thông thường.
+Oracle Java SE 25/26 Javadoc still documents these modes. With `READ_WRITE_SYNC` on a supporting platform, `force` can use cache-line writeback for NVM rather than conventional file-device flushing.
 
-**Đừng dùng trên máy không có khả năng DAX/NVM thích hợp rồi kỳ vọng chạy được:** `FileChannel.map` có thể ném `UnsupportedOperationException` với mode không được implementation hỗ trợ.
+**Do not expect this to run on machines lacking appropriate DAX/NVM capability:** `FileChannel.map` can throw `UnsupportedOperationException` for modes unsupported by the implementation.
 
-Ngay cả trên thiết bị có hỗ trợ, các map modes **chỉ cung cấp khả năng truy cập và force mapped bytes**, không tự xây transaction engine cho Java heap.
+Even on supporting devices, map modes **only provide access and flushing of mapped bytes**, not an automatic transaction engine for the Java heap.
 
-### 8.3. Foreign Function & Memory API không phải object persistence
+### 8.3. Foreign Function & Memory API is not object persistence
 
-Foreign Function & Memory API được chuẩn hóa từ **Java 22** (JEP 454), cung cấp `Arena` và `MemorySegment` để quản lý off-heap/native memory trong vòng đời xác định.
+The Foreign Function & Memory API was standardized in **Java 22** (JEP 454), providing `Arena` and `MemorySegment` to manage off-heap/native memory with deterministic lifetimes.
 
-Nó hữu ích cho native data layouts và mapped memory, nhưng vẫn yêu cầu code tự định nghĩa **logical format, commit, validation và recovery** nếu dữ liệu phải sống qua restart. Ví dụ Java 17 của bài không dùng các APIs Java 22 để giữ khả năng chạy trên Java 17.
+It is useful for native data layouts and mapped memory, yet still requires code to define **logical format, commits, validation, and recovery** if data must survive restarts. The Java 17 example in this lesson avoids Java 22 APIs to stay runnable on Java 17.
 
-## 9. Chương trình Java 17+ hoàn chỉnh: lưu và khôi phục state qua hai JVM
+## 9. Complete Java 17+ program: saving and restoring state across two JVMs
 
-Đây là ví dụ **không phụ thuộc NV-DIMM**. Nó thể hiện đúng ranh giới: object trong JVM 1 được **encode thành bản ghi**, JVM 2 **decode và tạo object mới**.
+This example **does not depend on NV-DIMM**. It demonstrates the exact boundary: an object in JVM 1 is **encoded into a record**, and JVM 2 **decodes and creates a new object**.
 
-Ứng dụng lưu một record:
+The application saves one record:
 
 ~~~text
 orderId  = order-42
@@ -380,22 +380,22 @@ quantity = 3
 revision = 7
 ~~~
 
-Định dạng file `order-snapshot.bin`:
+Format of `order-snapshot.bin`:
 
-| Thành phần | Format | Ý nghĩa |
+| Component | Format | Meaning |
 | --- | --- | --- |
-| Magic | 4-byte int = `0x4A533031` | Nhận diện `JS01` |
-| Format version | 2-byte unsigned int = `1` | Kiểm schema |
-| Order ID | `DataOutputStream.writeUTF` | Modified UTF-8 của Java Data streams |
-| Quantity | 4-byte int | Số lượng |
-| Revision | 8-byte long | Phiên bản trạng thái |
-| CRC32 | 4-byte int | Phát hiện corruption thông thường |
+| Magic | 4-byte int = `0x4A533031` | Identifies `JS01` |
+| Format version | 2-byte unsigned int = `1` | Schema check |
+| Order ID | `DataOutputStream.writeUTF` | Java Data stream Modified UTF-8 |
+| Quantity | 4-byte int | Quantity |
+| Revision | 8-byte long | State revision |
+| CRC32 | 4-byte int | Detects ordinary corruption |
 
-**CRC32 không phải MAC/chữ ký chống sửa đổi ác ý.** Nếu file có threat model attacker, cần authentication/encryption/permissions phù hợp.
+**CRC32 is not a MAC/signature against malicious tampering.** If the file faces an attacker threat model, appropriate authentication/encryption/permissions are needed.
 
-### 9.1. Toàn bộ mã nguồn
+### 9.1. Full source code
 
-Lưu file **`PersistentMemoryVsObjectStateDemo.java`**:
+Save file **`PersistentMemoryVsObjectStateDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -581,35 +581,35 @@ public final class PersistentMemoryVsObjectStateDemo {
 }
 ~~~
 
-### 9.2. Biên dịch/chạy hai tiến trình riêng
+### 9.2. Compile/run two separate processes
 
-Thực hiện trong một **thư mục thử nghiệm mới, có quyền ghi**, không chứa file quan trọng. Biên dịch:
+Run inside a **new writable test directory** with no important files. Compile:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 PersistentMemoryVsObjectStateDemo.java
 ~~~
 
-Chạy **JVM thứ nhất**:
+Run the **first JVM**:
 
 ~~~bash
 java PersistentMemoryVsObjectStateDemo save
 ~~~
 
-**Stdout chính xác nếu ghi thành công:**
+**Exact stdout if write succeeds:**
 
 ~~~text
 saved=order-42|3|7
 ~~~
 
-File `order-snapshot.bin` lúc này là **logical state đã encode**. Java object `original` ở tiến trình thứ nhất không còn tồn tại như object sống sau khi tiến trình đó kết thúc.
+The file `order-snapshot.bin` is now **encoded logical state**. The Java object `original` in the first process no longer exists as a live object once that process exits.
 
-Chạy **JVM thứ hai** trong cùng thư mục, sau khi lệnh trên đã kết thúc:
+Run the **second JVM** in the same directory after the command above finishes:
 
 ~~~bash
 java PersistentMemoryVsObjectStateDemo load
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 loaded=order-42|3|7
@@ -617,293 +617,293 @@ equalValues=true
 sameReference=false
 ~~~
 
-Giải thích:
+Explanation:
 
-1. JVM mới đọc file, kiểm magic, schema version, CRC32, giới hạn kích thước và dữ liệu.
-2. JVM mới gọi constructor của `OrderState` để tạo record `restored`. Đây **không** phải phép phục hồi memory address của object trong JVM trước.
-3. `expected` là record **khác** được tạo trong JVM mới để kiểm logic.
-4. `equals==true` vì hai record có cùng các thành phần giá trị.
-5. `==false` vì `restored` và `expected` là hai references tới hai object khác nhau.
-6. Nếu file bị xóa, truncate, sửa checksum hoặc version không khớp, chương trình báo lỗi thay vì giả định có thể khôi phục.
-7. `writeUTF` dùng **modified UTF-8** trong Java Data streams, nên không khẳng định format có thể trao đổi nguyên trạng như chuẩn UTF-8 chung của mọi ngôn ngữ.
+1. The new JVM reads the file, checks magic, schema version, CRC32, size bounds, and data.
+2. The new JVM calls the `OrderState` constructor to instantiate the `restored` record. This is **not** restoring the memory address of an object from the prior JVM.
+3. `expected` is a **different** record created in the new JVM to verify logic.
+4. `equals==true` because both records have identical component values.
+5. `==false` because `restored` and `expected` are references to two distinct objects.
+6. If the file is deleted, truncated, has its checksum altered, or mismatches version, the program throws an error rather than pretending recovery is possible.
+7. `writeUTF` uses Java Data streams' **modified UTF-8**, so do not claim the format is directly interchangeable as standard UTF-8 across every language.
 
-### 9.3. Demo có bảo đảm không mất dữ liệu khi mất điện không?
+### 9.3. Does the demo guarantee zero data loss on power outage?
 
-**Không bảo đảm toàn diện.** Ví dụ đã dùng nhiều bước tốt:
+**Not comprehensively.** The example takes several good steps:
 
-- Tạo temp file trong cùng thư mục.
-- Ghi toàn bộ bytes, checksum.
-- Gọi `FileChannel.force(true)`.
-- Dùng `Files.move` với `ATOMIC_MOVE`.
-- Validate format khi load.
+- Creates a temp file in the same directory.
+- Writes all bytes and checksum.
+- Calls `FileChannel.force(true)`.
+- Uses `Files.move` with `ATOMIC_MOVE`.
+- Validates the format on load.
 
-Nhưng vẫn có giới hạn:
+However, limitations remain:
 
-- **Atomic rename không nhất thiết là durable rename**. Một filesystem có thể cần đồng bộ directory metadata sau move.
-- Không có một cách portable Java SE duy nhất để bảo đảm đồng bộ directory entry trên mọi OS/filesystem.
-- `ATOMIC_MOVE` có thể không được hỗ trợ; code cố ý ném `IOException` thay vì âm thầm coi move thường là atomic.
-- Khi target đã tồn tại, ngữ nghĩa overwrite của atomic move phụ thuộc provider; production phải kiểm.
-- Demo không có concurrent-writer coordination, multi-record transaction, backup hay replication.
-- File size được kiểm **sau khi `readAllBytes`**; với file từ nguồn không tin cậy hoặc kích thước lớn, cần giới hạn size trước/đọc streaming để bảo vệ memory.
-- CRC32 chỉ phát hiện corruption thông thường, **không** bảo vệ trước attacker có thể thay file.
+- **Atomic rename is not necessarily a durable rename**. A filesystem may require syncing directory metadata after the move.
+- There is no single portable Java SE way to guarantee directory-entry syncing across every OS/filesystem.
+- `ATOMIC_MOVE` may be unsupported; the code deliberately throws `IOException` rather than silently treating an ordinary move as atomic.
+- When the target already exists, atomic-move overwrite semantics depend on the provider; production code must verify.
+- The demo lacks concurrent-writer coordination, multi-record transactions, backups, or replication.
+- File size is checked **after `readAllBytes`**; for files from untrusted sources or large sizes, check size beforehand/stream-read to protect memory.
+- CRC32 detects ordinary corruption only, **not** protection against an attacker who can modify the file.
 
-Do đó, chương trình này minh họa **save/restore qua hai JVM**, không phải một cơ sở dữ liệu giao dịch hay chứng nhận zero-data-loss.
+Therefore, this program demonstrates **save/restore across two JVMs**, not a transactional database or zero-data-loss certification.
 
-## 10. Trường hợp một ứng dụng thật cần recovery phức tạp
+## 10. When a real application needs complex recovery
 
-### 10.1. Một snapshot chưa đủ cho nhiều bản ghi
+### 10.1. One snapshot is insufficient for many records
 
-Nếu ứng dụng có hàng triệu orders, balances và relations, một file đơn giản không tự giải quyết:
+If an application has millions of orders, balances, and relations, one simple file cannot solve:
 
 - Concurrent updates.
-- Partial writes và crash sau bước ghi thứ nhất.
-- Transaction atomicity trên nhiều records.
-- Data deduplication và ID generation.
-- Snapshot versioning và schema migration.
-- Backup/replication và disaster recovery.
-- Indexing và phục hồi nhanh.
-- Encryption, authorization và audit.
+- Partial writes and crashes after the first write step.
+- Multi-record transaction atomicity.
+- Data deduplication and ID generation.
+- Snapshot versioning and schema migration.
+- Backup/replication and disaster recovery.
+- Indexing and fast recovery.
+- Encryption, authorization, and auditing.
 
-Khi có yêu cầu giao dịch, hãy cân nhắc **database transaction/WAL** thay vì xây một heap persistence engine từ đầu.
+When transactions are required, consider **database transactions/WAL** rather than building a heap persistence engine from scratch.
 
-### 10.2. Đừng serialize tất cả object tùy tiện
+### 10.2. Do not serialize all objects indiscriminately
 
-Phân loại state:
+Classify state:
 
 ~~~text
-Nguồn dữ liệu bền vững:
+Durable source of truth:
   Orders, payments, balances, audit records
 
-Dữ liệu có thể tái tạo:
-  Index, cache, compiled query plans, projections
+Rebuildable data:
+  Indexes, caches, compiled query plans, projections
 
 Runtime resources:
-  Thread, socket, JDBC connection, executor,
-  process-local lock, native pointer
+  Threads, sockets, JDBC connections, executors,
+  process-local locks, native pointers
 
-Chỉ nhóm state thật sự cần durable mới phải được thiết kế
-lưu/khôi phục theo hợp đồng dữ liệu tương ứng.
+Only the group of state genuinely needing durability must be designed
+to be saved/restored under the corresponding data contract.
 ~~~
 
-Lưu mọi object đang sống thường làm tăng kích thước snapshot, ràng buộc class versions và lưu cả những objects/cache không cần thiết.
+Saving every live object bloats snapshot size, couples class versions, and stores unnecessary objects/caches.
 
-### 10.3. Java Serialization là một công cụ, không phải bảo đảm durability
+### 10.3. Java Serialization is a tool, not a durability guarantee
 
-Dù gọi `out.writeObject(state)` thành công, vẫn phải bảo đảm output file/storage đã commit, compatibility và recovery policy. Java serialization chỉ định format của stream, không tự thay thế fsync/WAL/database commit.
+Even if `out.writeObject(state)` succeeds, you must still ensure output file/storage commit, compatibility, and recovery policies. Java serialization specifies stream format, not a substitute for fsync/WAL/database commits.
 
-### 10.4. Tham chiếu logic thay cho con trỏ
+### 10.4. Logical references instead of pointers
 
-Nếu `Order` có `customer`, format có thể lưu `customerId`, khi khôi phục dùng repository đọc đúng `Customer` rồi nối liên hệ. Đừng persist JVM pointer address hoặc giả định một địa chỉ ảo luôn biểu diễn cùng object.
+If `Order` has a `customer`, the format can store `customerId`, and upon recovery use a repository to look up the right `Customer` and reconnect the association. Do not persist JVM pointer addresses or assume a virtual address always represents the same object.
 
-### 10.5. Checkpoint/restore tiến trình là một chủ đề riêng
+### 10.5. Process checkpoint/restore is a separate topic
 
-Công nghệ checkpoint/restore có thể phục vụ mục tiêu giảm startup hoặc phục hồi một phần trạng thái tiến trình trong môi trường nhất định, nhưng có ràng buộc với JVM, OS, JDK build, sockets, file descriptors và security. **JEP 316 không cung cấp một checkpoint/restore API Java SE phổ quát.**
+Checkpoint/restore technologies can reduce startup or restore part of a process's state in specific environments, yet carry constraints around JVM, OS, JDK build, sockets, file descriptors, and security. **JEP 316 does not provide a universal Java SE checkpoint/restore API.**
 
-Không dùng thuật ngữ checkpoint như một cách gọi khác của “heap nằm trên NVM”.
+Do not use the term checkpoint as another way of saying "heap on NVM".
 
-## 11. Container/Kubernetes: volume bền vững khác heap bền vững
+## 11. Container/Kubernetes: persistent volumes differ from a persistent heap
 
-Trong container, dù host dùng SSD hoặc persistent memory, file ghi vào **ephemeral container layer** có thể mất khi Pod/container bị thay thế.
+In containers, even if the host uses SSDs or persistent memory, files written to the **ephemeral container layer** can be lost when a Pod/container is replaced.
 
-Để lưu logical state qua Pod lifecycle, dùng database hoặc storage volume có hợp đồng tồn tại phù hợp (ví dụ Kubernetes PersistentVolume/PersistentVolumeClaim) và xác minh backup/restore.
+To persist logical state across Pod lifecycles, use a database or storage volume with an appropriate persistence contract (such as Kubernetes PersistentVolume/PersistentVolumeClaim) and verify backup/restore.
 
 ~~~text
 JVM heap backed by NVM device
-    KHÁC
-file snapshot trên PVC
-    KHÁC
-database transaction đã commit
-    KHÁC
-object graph của JVM mới sau restore
+    DIFFERS FROM
+snapshot file on a PVC
+    DIFFERS FROM
+committed database transaction
+    DIFFERS FROM
+object graph of a new JVM after restore
 ~~~
 
-Một PVC bền vững không tự tạo ACID transaction; nó chỉ là lớp storage. Còn `-XX:AllocateHeapAt` không thay đổi chuỗi trách nhiệm lưu/khôi phục dữ liệu ứng dụng.
+A persistent PVC does not create ACID transactions on its own; it is only a storage layer. And `-XX:AllocateHeapAt` does not alter the chain of responsibility for saving/restoring application data.
 
-### Container bị OOMKill có còn objects không?
+### If a container is OOMKilled, do objects survive?
 
-Không tự động. Kernel có thể kết thúc Java process, JVM mới sẽ khởi tạo heap mới. Chỉ những state đã ghi/commit và có storage tồn tại phù hợp mới có thể được ứng dụng khôi phục theo schema. Nếu backing device giữ byte, JEP 316 vẫn **không** tự cung cấp object recovery.
+Not automatically. The kernel can terminate the Java process, and a new JVM initializes a fresh heap. Only state that was written/committed and resides on surviving storage can be recovered by the application per its schema. Even if the backing device retains bytes, JEP 316 still provides **no** automatic object recovery.
 
-## 12. Quy trình thiết kế và kiểm thử durability
+## 12. Durability design and testing workflow
 
-### Bước 1: Định nghĩa hợp đồng
+### Step 1: Define the contract
 
-Ví dụ:
+For example:
 
 ~~~text
-Sau khi API trả "confirmed":
-  trạng thái order phải tồn tại sau JVM restart.
-  status/quantity/total phải nhất quán.
-  không được mất hoặc nhân đôi payment transaction.
+After the API returns "confirmed":
+  order state must survive a JVM restart.
+  status/quantity/total must remain consistent.
+  payment transactions must never be lost or duplicated.
 ~~~
 
-Trước khi nói “persist”, định nghĩa **khi nào commit được xem thành công** và failure model (JVM crash, OS crash, power failure, node loss).
+Before saying "persist", define **when a commit is considered successful** and the failure model (JVM crash, OS crash, power failure, node loss).
 
-### Bước 2: Chọn storage đúng mục đích
+### Step 2: Choose storage fit for purpose
 
-- File cấu hình ít thay đổi: versioned atomic replace.
-- Business transaction: database có transaction và WAL.
-- Audit/event stream: durable log với offsets/commit.
-- Cache: có thể tái tạo sau restart.
-- Dữ liệu NVM bytes chuyên biệt: NVM-aware storage engine với layout/flush/recovery.
+- Infrequently changing config files: versioned atomic replace.
+- Business transactions: transactional database with WAL.
+- Audit/event streams: durable log with offsets/commits.
+- Caches: rebuildable after restart.
+- Specialized NVM byte data: NVM-aware storage engine with layout/flush/recovery.
 
-### Bước 3: Xác định format và migration
+### Step 3: Define format and migration
 
-Gắn magic/version hoặc schema name/version, stable business IDs, required fields, length bounds, checksum và validation. Xây logic migrate khi thêm/xóa fields. Không lưu nguyên raw memory layout Java.
+Attach magic/version or schema name/version, stable business IDs, required fields, length bounds, checksums, and validation. Build migration logic when adding/removing fields. Never store raw Java memory layouts verbatim.
 
-### Bước 4: Thiết kế commit/crash consistency
+### Step 4: Design commit/crash consistency
 
-Định nghĩa thứ tự write, flush, commit marker, atomic publish, rollback/replay và retry idempotency. Kiểm hệ storage local/remote và điều kiện directory durability. Đừng dùng `Files.writeString` đơn lẻ như bằng chứng dữ liệu đã durable trong mọi failure mode.
+Define write order, flushes, commit markers, atomic publish, rollback/replay, and retry idempotency. Check local/remote storage systems and directory durability conditions. Do not treat standalone `Files.writeString` as proof data is durable across all failure modes.
 
-### Bước 5: Khôi phục có kiểm tra
+### Step 5: Verified recovery
 
-Khi khởi động JVM mới:
+When a new JVM starts:
 
-1. Đọc state từ durable storage.
-2. Kiểm integrity, version và giới hạn.
-3. Migrate schema nếu hợp đồng cho phép.
-4. Tạo objects mới với constructor/validation.
-5. Rebuild caches/indexes, mở lại connections.
-6. Replay/rollback transaction chưa hoàn tất.
-7. Công bố ứng dụng ready sau khi phục hồi thành công.
+1. Read state from durable storage.
+2. Check integrity, version, and bounds.
+3. Migrate schema if the contract allows.
+4. Construct new objects via constructors/validation.
+5. Rebuild caches/indexes and reopen connections.
+6. Replay/roll back incomplete transactions.
+7. Mark the application ready only after recovery succeeds.
 
-### Bước 6: Thử các failure windows
+### Step 6: Test failure windows
 
-Thực hành trong môi trường **cách ly**, không phá dữ liệu thật:
+Practice in an **isolated** environment without destroying real data:
 
-- JVM restart bình thường.
-- SIGKILL giữa hai writes.
-- Hỏng/truncate snapshot file.
-- Disk full hoặc permission denied.
+- Normal JVM restart.
+- SIGKILL between two writes.
+- Corrupted/truncated snapshot file.
+- Disk full or permission denied.
 - Storage unavailable.
-- Schema upgrade không tương thích.
-- Pod reschedule sang node khác.
-- Transaction retry/duplicate execution.
-- Crash ngay sau khi trả response nhưng trước durable commit.
-- Restore từ backup khi disk hỏng.
+- Incompatible schema upgrade.
+- Pod rescheduled to another node.
+- Transaction retries/duplicate execution.
+- Crash right after sending response but before durable commit.
+- Restore from backup on disk failure.
 
-Chỉ một phép thử restart thành công không chứng minh hệ thống sẽ chịu được mọi power loss.
+One successful restart test does not prove the system survives every power loss.
 
-## 13. Bảng quyết định nhanh
+## 13. Quick decision table
 
-| Mục tiêu thật | Công cụ/thiết kế phù hợp | Không nên dựa vào |
+| Real goal | Appropriate tool/design | What NOT to rely on |
 | --- | --- | --- |
-| Tăng dung lượng live Java heap trên thiết bị khác | `-XX:AllocateHeapAt` khi được JDK/hardware hỗ trợ | Hiểu nhầm thành snapshot |
-| Persist một cấu hình/versioned record | Java NIO file I/O + schema + flush/atomic publish | Raw object memory |
-| Persist tiền/giao dịch | Database/WAL/transaction | Một lần gọi `System.gc()` |
-| Rebuild cache sau restart | Dữ liệu nguồn + cache warm-up | Serialize toàn bộ heap |
-| Lưu byte trên NVM map | `MappedByteBuffer`, NVM mapping phù hợp | Coi map = object DB |
-| Truy cập native memory an toàn trên Java 22+ | `Arena`/`MemorySegment` | Coi memory lifetime = persistence |
-| Phục hồi object values qua JVM khác | Decode/validate thành objects mới | Memory addresses/`==` |
-| Bảo vệ dữ liệu sau node failure | Backup/replication + storage durability policy | Chỉ non-volatile device trên một node |
+| Increase live Java heap capacity on another device | `-XX:AllocateHeapAt` when supported by JDK/hardware | Mistaking it for a snapshot |
+| Persist a config/versioned record | Java NIO file I/O + schema + flush/atomic publish | Raw object memory |
+| Persist money/transactions | Database/WAL/transactions | Calling `System.gc()` once |
+| Rebuild cache after restart | Source of truth + cache warm-up | Serializing the whole heap |
+| Store bytes on NVM map | `MappedByteBuffer`, suitable NVM mapping | Treating map = object DB |
+| Safe native memory access in Java 22+ | `Arena`/`MemorySegment` | Treating memory lifetime = persistence |
+| Restore object values across JVMs | Decode/validate into new objects | Memory addresses/`==` |
+| Protect data across node failure | Backup/replication + storage durability policy | Single-node non-volatile device alone |
 
-## 14. Các lỗi phổ biến khi học chủ đề này
+## 14. Common errors when learning this topic
 
-| Nhận định | Vì sao sai? | Cách hiểu đúng |
+| Claim | Why is it wrong? | Correct understanding |
 | --- | --- | --- |
-| NVM còn byte nên JVM tiếp tục từ object cũ | Class/GC/threads/heap roots không được phục hồi | Explicit state recovery |
-| `AllocateHeapAt` là lệnh lưu snapshot | Nó chỉ chọn nguồn memory cho live heap | Dùng storage riêng |
-| Heap ở NVM thì không có GC | GC vẫn quản lý object liveness | Tối ưu/tune GC như bình thường |
-| `volatile` field tự sống qua reboot | Java volatile là visibility/order | Dùng file/DB commit |
-| `-Xmx` quyết định dung lượng snapshot | Xmx là giới hạn heap | Storage file có logic riêng |
-| Lưu object pointer rồi mở lại | Địa chỉ ảo không ổn định và không là ID | Lưu business key |
-| Flush field A bảo đảm transaction A+B | Atomicity nhiều writes chưa có | WAL/transaction |
-| MappedByteBuffer là persistent Java object store | Chỉ map file bytes | Schema và decode |
-| `FileChannel.force` luôn là DB commit | Chỉ đồng bộ trong phạm vi API | Transaction/atomicity riêng |
-| Atomic rename luôn bền vững sau mất điện | Directory entry có thể cần sync | Kiểm filesystem |
-| Serializable tự lưu mọi object | Phải thực sự dùng output stream | Explicit save |
-| Deserialization data từ mạng luôn an toàn | Có thể khai thác classpath | Avoid/filter/validation |
-| Sau load, `==` phải true | Objects được tạo mới | So values/IDs |
-| CRC32 là chữ ký an ninh | Không có khóa | Dùng MAC/signature phù hợp |
-| NVM luôn có cùng latency với DRAM | Hardware tiers khác | Benchmark |
-| Java 17 có FFM final API | FFM final từ Java 22 | Dùng Java 17 NIO cho demo |
-| Một bản snapshot là database hoàn chỉnh | Thiếu concurrency/transaction/replication | Storage engine hợp lệ |
-| PVC tự tạo transaction cho state | PVC là storage layer | Commit protocol |
-| Một crash test thành công là đủ | Nhiều failure windows | Test có hệ thống |
+| NVM still has bytes so the JVM resumes from old objects | Classes/GC/threads/heap roots are not restored | Explicit state recovery |
+| `AllocateHeapAt` is a snapshot-saving command | It only selects memory backing for the live heap | Use separate storage |
+| Heap on NVM means no GC | GC still manages object liveness | Tune/optimize GC normally |
+| `volatile` fields automatically survive reboots | Java volatile governs visibility/order | Use file/DB commits |
+| `-Xmx` determines snapshot size | Xmx is the heap limit | Storage files have their own logic |
+| Save object pointer and reopen later | Virtual addresses are unstable and not IDs | Save business keys |
+| Flushing field A guarantees transaction A+B | Multi-write atomicity is lacking | WAL/transactions |
+| `MappedByteBuffer` is a persistent Java object store | Only maps file bytes | Schema and decoding |
+| `FileChannel.force` is always a DB commit | Only syncs within API scope | Separate transactions/atomicity |
+| Atomic rename is always durable after power loss | Directory entry may need syncing | Check filesystem |
+| `Serializable` automatically saves every object | Must actually write to an output stream | Explicit saving |
+| Deserializing network data is always safe | Can exploit classpath gadgets | Avoid/filter/validate |
+| After load, `==` must be true | Objects are newly constructed | Compare values/IDs |
+| CRC32 is a security signature | Has no secret key | Use appropriate MAC/signature |
+| NVM always has the same latency as DRAM | Hardware tiers differ | Benchmark |
+| Java 17 has the final FFM API | FFM finalized in Java 22 | Use Java 17 NIO for demo |
+| One snapshot is a complete database | Lacks concurrency/transactions/replication | Valid storage engine |
+| PVC automatically creates state transactions | PVC is a storage layer | Commit protocol |
+| One passing crash test is enough | Multiple failure windows exist | Systematic testing |
 
-## 15. Checklist khi code review
+## 15. Code review checklist
 
-- [ ] Đã nói rõ đây là **physical byte retention** hay **application state recovery**?
-- [ ] Không tuyên bố JEP 316 tự khôi phục Java heap sau restart?
-- [ ] Kiểm JDK/OS/hardware và điều kiện `AllocateHeapAt` trước khi triển khai?
-- [ ] Không nhầm DRAM, NVM, SSD, DAX và file mapping?
-- [ ] Không persist memory addresses hoặc JVM internal metadata?
-- [ ] Có schema version, magic, giới hạn file/record và validation?
-- [ ] Có checksum hoặc integrity thích hợp với threat model?
-- [ ] Có storage bền vững xuyên lifecycle Pod/host theo yêu cầu?
-- [ ] Có commit/force/atomic publish và hiểu giới hạn durability?
-- [ ] Có transaction khi nhiều records liên quan?
-- [ ] Có migration và backup?
-- [ ] Tránh deserialize không tin cậy?
-- [ ] Có kế hoạch mở lại runtime handles sau restore?
-- [ ] Đã kiểm nhiều failure windows trong môi trường thử?
-- [ ] Đã đo hiệu năng/GC nếu sử dụng alternative memory thật?
-- [ ] Có phân biệt RPO/RTO và yêu cầu phục hồi?
+- [ ] Clearly stated whether this is **physical byte retention** or **application state recovery**?
+- [ ] Not claiming JEP 316 automatically restores the Java heap after restart?
+- [ ] Checked JDK/OS/hardware and `AllocateHeapAt` conditions before deploying?
+- [ ] Not confusing DRAM, NVM, SSD, DAX, and file mapping?
+- [ ] Not persisting memory addresses or JVM internal metadata?
+- [ ] Schema version, magic, file/record size bounds, and validation included?
+- [ ] Checksum or integrity protection suited to the threat model?
+- [ ] Storage persistent across Pod/host lifecycles as required?
+- [ ] Commit/force/atomic publish present and durability limits understood?
+- [ ] Transactions used when multiple records are related?
+- [ ] Migration and backup strategy included?
+- [ ] Untrusted deserialization avoided?
+- [ ] Plan to reopen runtime handles after restoration?
+- [ ] Tested multiple failure windows in a test environment?
+- [ ] Measured performance/GC if using real alternative memory?
+- [ ] RPO/RTO and recovery requirements distinguished?
 
-### 15.1. Câu hỏi tự kiểm tra
+### 15.1. Self-check questions
 
-**Câu 1.** JDK 10 JEP 316 cho phép điều gì?
+**Question 1.** What does JDK 10 JEP 316 allow?
 
-**Đáp án:** Đặt live Java object heap trên thiết bị nhớ thay thế phù hợp bằng `-XX:AllocateHeapAt`.
+**Answer:** Placing the live Java object heap on a suitable alternative memory device using `-XX:AllocateHeapAt`.
 
-**Câu 2.** Heap trên NVDIMM có tự khôi phục Java object sau restart không?
+**Question 2.** Does a heap on NVDIMM automatically restore Java objects after restart?
 
-**Đáp án:** Không. JEP 316 không cung cấp schema, object IDs, roots hay runtime recovery.
+**Answer:** No. JEP 316 provides no schema, object IDs, roots, or runtime recovery.
 
-**Câu 3.** Java `volatile` có làm data survive power failure không?
+**Question 3.** Does Java `volatile` make data survive power failure?
 
-**Đáp án:** Không; `volatile` quản lý thread visibility/ordering.
+**Answer:** No; `volatile` manages thread visibility/ordering.
 
-**Câu 4.** Khi decode snapshot ở process mới, object cũ có được sử dụng trực tiếp không?
+**Question 4.** When decoding a snapshot in a new process, are the old objects reused directly?
 
-**Đáp án:** Không, JVM tạo những objects mới từ persisted logical data.
+**Answer:** No, the JVM constructs new objects from persisted logical data.
 
-**Câu 5.** `ObjectOutputStream` còn hỗ trợ không?
+**Question 5.** Is `ObjectOutputStream` still supported?
 
-**Đáp án:** Có, nhưng phải chủ động ghi stream, có rủi ro bảo mật với input không tin cậy và cần quản lý compatibility.
+**Answer:** Yes, but you must explicitly write to the stream, there are security risks with untrusted input, and compatibility must be managed.
 
-**Câu 6.** `MappedByteBuffer.force()` có tự tạo multi-object transaction?
+**Question 6.** Does `MappedByteBuffer.force()` automatically create multi-object transactions?
 
-**Đáp án:** Không. Nó liên quan đồng bộ mapped bytes; transaction cần thiết kế riêng.
+**Answer:** No. It relates to syncing mapped bytes; transactions require separate design.
 
-**Câu 7.** CRC32 có chống sửa dữ liệu ác ý không?
+**Question 7.** Does CRC32 prevent malicious data tampering?
 
-**Đáp án:** Không; chỉ phát hiện corruption phổ biến.
+**Answer:** No; it only detects ordinary corruption.
 
-**Câu 8.** Có thể phục hồi object bằng `System.identityHashCode` cũ không?
+**Question 8.** Can an object be restored via its old `System.identityHashCode`?
 
-**Đáp án:** Không. Nó không phải persistent object ID xuyên tiến trình.
+**Answer:** No. It is not a persistent object ID across processes.
 
-**Câu 9.** Vì sao cần schema version?
+**Question 9.** Why is a schema version needed?
 
-**Đáp án:** Vì ứng dụng/class có thể nâng phiên bản và định dạng lưu trữ cần hỗ trợ kiểm/migrate.
+**Answer:** Because the application/classes can upgrade versions and the storage format must support checking/migration.
 
-**Câu 10.** File snapshot trên container ephemeral có bảo đảm còn khi Pod bị thay thế không?
+**Question 10.** Is a snapshot file in ephemeral container storage guaranteed to survive Pod replacement?
 
-**Đáp án:** Không. Cần persistent storage/database và hiểu failure semantics.
+**Answer:** No. Persistent storage/databases and understanding failure semantics are needed.
 
-**Câu 11.** Vì sao atomic rename chưa chắc durable qua mất điện?
+**Question 11.** Why is an atomic rename not necessarily durable across power loss?
 
-**Đáp án:** Metadata của directory có thể chưa sync theo filesystem/OS.
+**Answer:** Directory metadata may not have synced per filesystem/OS behavior.
 
-**Câu 12.** Một chương trình Java 17 muốn persist state mà không có NVDIMM thì làm thế nào?
+**Question 12.** How should a Java 17 program persist state without NVDIMM?
 
-**Đáp án:** Lưu file/DB có schema và commit rõ ràng, restart đọc/validate rồi tạo objects mới.
+**Answer:** Save to a file/DB with clear schema and commits, then read/validate on restart and construct new objects.
 
-## 16. Nguồn chính thức vẫn áp dụng
+## 16. Still-applicable official sources
 
-- [OpenJDK JEP 316 — Heap Allocation on Alternative Memory Devices](https://openjdk.org/jeps/316): mục tiêu của tính năng Java 10 liên quan memory placement.
-- [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:AllocateHeapAt` còn được tài liệu hóa; mô tả các phần khác ở DRAM.
-- [OpenJDK mainline — java launcher source documentation](https://github.com/openjdk/jdk/blob/master/src/java.base/share/man/java.md): mô tả hiện hành của `AllocateHeapAt`.
-- [Oracle Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): `force(boolean)`, file mapping, read/write và giới hạn local/remote.
-- [Oracle Java SE 17 — MappedByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/MappedByteBuffer.html): mapped memory và `force()`.
-- [Oracle Java SE 25 — ExtendedMapMode](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_WRITE_SYNC`/`READ_ONLY_SYNC` khi NVM mapping được hỗ trợ.
+- [OpenJDK JEP 316 — Heap Allocation on Alternative Memory Devices](https://openjdk.org/jeps/316): goal of the Java 10 feature regarding memory placement.
+- [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:AllocateHeapAt` remains documented; notes other parts stay in DRAM.
+- [OpenJDK mainline — java launcher source documentation](https://github.com/openjdk/jdk/blob/master/src/java.base/share/man/java.md): current description of `AllocateHeapAt`.
+- [Oracle Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): `force(boolean)`, file mapping, read/write, and local/remote limits.
+- [Oracle Java SE 17 — MappedByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/MappedByteBuffer.html): mapped memory and `force()`.
+- [Oracle Java SE 25 — ExtendedMapMode](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_WRITE_SYNC`/`READ_ONLY_SYNC` when NVM mapping is supported.
 - [Oracle Java SE 17 — ObjectOutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ObjectOutputStream.html): Java object serialization stream.
-- [Oracle Java SE 17 — ObjectInputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ObjectInputStream.html): reconstruct objects từ stream và cảnh báo input.
-- [Java Object Serialization Specification — System Architecture](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/serial-arch.html): hợp đồng object graph và compatibility.
-- [OpenJDK JEP 290 — Filter Incoming Serialization Data](https://openjdk.org/jeps/290): lọc dữ liệu deserialize khi bắt buộc dùng.
-- [OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): các mapped modes cho NVM từ Java 14.
-- [OpenJDK JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): API chuẩn từ Java 22 cho native memory, không tự bảo đảm persistence.
-- [Oracle Java SE 17 — Files.move](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): atomic file move và những giới hạn triển khai.
-- [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): storage lifecycle và quyền sử dụng PVC.
+- [Oracle Java SE 17 — ObjectInputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ObjectInputStream.html): reconstructing objects from streams and input warnings.
+- [Java Object Serialization Specification — System Architecture](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/serial-arch.html): object graph contract and compatibility.
+- [OpenJDK JEP 290 — Filter Incoming Serialization Data](https://openjdk.org/jeps/290): filtering deserialized data when usage is unavoidable.
+- [OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): mapped modes for NVM since Java 14.
+- [OpenJDK JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): standard API since Java 22 for native memory; does not automatically guarantee persistence.
+- [Oracle Java SE 17 — Files.move](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): atomic file move and implementation limits.
+- [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): storage lifecycle and PVC usage permissions.
 
-**Kết luận:** **Non-volatile memory** có thể giữ byte vật lý; **Java heap trên NVM** vẫn là heap được JVM/GC quản lý trong một tiến trình. JEP 316 **không** tự biến object thành bản ghi bền vững. Muốn sau restart có lại state, phải **encode thành định dạng có schema, ghi và commit theo yêu cầu storage, kiểm integrity, rồi decode/tạo objects mới**. Phân biệt đúng ba tầng vật lý, giao dịch và khôi phục giúp tránh sai lầm nghiêm trọng trong thiết kế Java systems.
+**Conclusion:** **Non-volatile memory** can retain physical bytes; a **Java heap on NVM** remains a heap managed by the JVM/GC within one process. JEP 316 **does not** automatically turn objects into durable records. To have state survive restarts, you must **encode into a versioned schema format, write and commit per storage requirements, verify integrity, and decode/construct new objects**. Properly distinguishing the physical, transactional, and recovery layers prevents serious design errors in Java systems.

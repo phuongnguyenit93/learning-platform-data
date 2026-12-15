@@ -1,51 +1,51 @@
-# Khai báo phiên bản JDK và toolchain có thể tái lập
+# Declaring Reproducible JDK Versions and Toolchains
 
-## Mục tiêu
+## Objective
 
-Một build Java đáng tin cậy cần xác định rõ JDK nào được dùng để biên dịch, chạy test và đóng gói artifact. Chỉ đặt `JAVA_HOME` hoặc ghi “dùng Java 21” trong tài liệu chưa đủ: máy developer, CI runner và môi trường release có thể đang dùng các JDK vendor hoặc bản cập nhật khác nhau.
+A reliable Java build must clearly specify which JDK is used to compile, run tests, and package artifacts. Merely setting `JAVA_HOME` or documenting "use Java 21" is not enough: developer machines, CI runners, and release environments may be using different JDK vendors or update releases.
 
-Java 21 cung cấp nền tảng cho các dự án hiện đại, nhưng tính tái lập của build còn phụ thuộc vào build tool, wrapper, compiler options, dependency và cách CI cài đặt JDK. Bài học này trình bày cách khai báo toolchain cho Gradle và Maven, ghim phiên bản build tool, phân biệt JDK chạy build với JDK dùng cho compilation/test và kiểm tra cấu hình thực tế.
+Java 21 provides the foundation for modern projects, but build reproducibility also depends on the build tool, wrapper, compiler options, dependencies, and how CI provisions the JDK. This lesson explains how to declare toolchains for Gradle and Maven, pin build tool versions, distinguish the JDK running the build from the JDK used for compilation/tests, and verify the actual configuration.
 
-## 1. Phân biệt JDK chạy build và JDK toolchain
+## 1. Distinguishing the Build-Running JDK and the JDK Toolchain
 
-Một quy trình build có thể sử dụng nhiều JDK với vai trò khác nhau:
+A build pipeline can use multiple JDKs in different roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| JDK chạy Maven/Gradle | Chạy chính build tool và các plugin của nó |
-| Java compiler toolchain | Cung cấp `javac` dùng biên dịch source |
-| Java launcher toolchain | Cung cấp JVM chạy test hoặc Java task |
-| Runtime triển khai | JVM thực thi artifact trong production |
+| JDK running Maven/Gradle | Runs the build tool itself and its plugins |
+| Java compiler toolchain | Provides `javac` used to compile sources |
+| Java launcher toolchain | Provides the JVM that runs tests or Java tasks |
+| Deployment runtime | The JVM that executes the artifact in production |
 
-Các vai trò này có thể cùng dùng một bản JDK, nhưng không nên mặc định chúng luôn giống nhau. Ví dụ, Gradle có thể chạy trên một JDK được CI cài sẵn và dùng Java toolchain 21 để biên dịch, test. Maven cũng có thể chạy trên một JDK và chọn compiler JDK riêng qua Maven Toolchains.
+These roles may share the same JDK installation, but you should not assume they are always identical. For example, Gradle can run on a JDK pre-installed on CI while using a Java 21 toolchain for compilation and testing. Maven can also run on one JDK and select a separate compiler JDK via Maven Toolchains.
 
-Để build có thể tái lập, cần khai báo rõ:
+For a reproducible build, explicitly declare:
 
-- Phiên bản Java feature cần dùng, ví dụ 21.
-- Vendor hoặc distribution cần dùng nếu tổ chức yêu cầu.
-- Phiên bản và distribution của Maven/Gradle.
-- Compile release target, ví dụ `--release 21`.
-- Cách CI cài đặt và xác minh đúng JDK.
-- Dependency và plugin versions được ghim theo chính sách dự án.
+- The required Java feature version, such as 21.
+- The required vendor or distribution if mandated by the organization.
+- The version and distribution of Maven/Gradle.
+- The compile release target, such as `--release 21`.
+- How CI installs and verifies the correct JDK.
+- Dependency and plugin versions pinned according to project policy.
 
-## 2. Vì sao chỉ đặt `JAVA_HOME` chưa đủ?
+## 2. Why Setting `JAVA_HOME` Alone Is Not Enough
 
-`JAVA_HOME` và `PATH` xác định JDK mà shell thường gọi khi chạy `java`, `javac` hoặc build tool. Chúng không phải khai báo toolchain đầy đủ cho mọi project.
+`JAVA_HOME` and `PATH` determine which JDK the shell typically invokes when running `java`, `javac`, or a build tool. They do not constitute a complete toolchain declaration for every project.
 
-Ví dụ, hai developer cùng đặt `JAVA_HOME` trỏ đến Java 21 nhưng một người dùng Temurin và người kia dùng Oracle JDK. Cả hai có cùng feature version nhưng khác vendor, bản cập nhật, build metadata hoặc cách đóng gói. CI runner cũng có thể tự động đổi JDK mặc định khi image được cập nhật.
+For example, two developers may both point `JAVA_HOME` to Java 21, while one uses Temurin and the other uses Oracle JDK. Both share the same feature version but differ in vendor, update release, build metadata, or packaging. A CI runner can also automatically change its default JDK when its image is updated.
 
-Ngoài ra:
+In addition:
 
-- Build tool có thể được khởi chạy bởi một JDK khác với compiler được chọn cho project.
-- Một số task có thể dùng Java launcher riêng để chạy test hoặc công cụ.
-- `JAVA_HOME` không ghim phiên bản Maven/Gradle.
-- `JAVA_HOME` không ghim dependency, plugin hoặc nội dung của container image.
+- The build tool may be launched by a different JDK than the compiler selected for the project.
+- Some tasks may use a separate Java launcher to run tests or tools.
+- `JAVA_HOME` does not pin the Maven/Gradle version.
+- `JAVA_HOME` does not pin dependencies, plugins, or the contents of a container image.
 
-Vì vậy, dùng `JAVA_HOME` để chọn JDK cho tiến trình build là cần thiết, nhưng project vẫn nên khai báo toolchain và wrapper để mô tả yêu cầu một cách tường minh.
+Therefore, using `JAVA_HOME` to select a JDK for the build process is necessary, but the project should still declare toolchains and wrappers to express requirements explicitly.
 
-## 3. Khai báo Java 21 toolchain trong Gradle
+## 3. Declaring a Java 21 Toolchain in Gradle
 
-Với Gradle Java Plugin, khai báo toolchain trong `build.gradle.kts`:
+With the Gradle Java Plugin, declare the toolchain in `build.gradle.kts`:
 
 ```kotlin
 import org.gradle.jvm.toolchain.JvmVendorSpec
@@ -66,19 +66,19 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `languageVersion` yêu cầu JDK có Java feature version 21.
-- `vendor` giới hạn vendor theo yêu cầu dự án; ví dụ dùng Eclipse Temurin thông qua Gradle vendor spec `ADOPTIUM`.
-- `options.release = 21` giới hạn source language, class-file target và Java SE API ở Java 21.
+- `languageVersion` requires a JDK with Java feature version 21.
+- `vendor` restricts the vendor according to project requirements; for example, using Eclipse Temurin via the Gradle vendor spec `ADOPTIUM`.
+- `options.release = 21` restricts the source language, class-file target, and Java SE API to Java 21.
 
-Nếu dự án không bắt buộc vendor cụ thể, có thể bỏ `vendor` để Gradle chọn một JDK cục bộ phù hợp với toolchain requirement. Dù vậy, CI nên xác định rõ nguồn JDK để tránh mỗi runner chọn một distribution khác nhau ngoài dự kiến.
+If the project does not mandate a specific vendor, `vendor` can be omitted so Gradle selects a local JDK matching the toolchain requirement. Even so, CI should clearly specify the JDK source so each runner does not unexpectedly pick a different distribution.
 
-Java toolchain được Java Plugin sử dụng cho các task Java tiêu chuẩn như compile, test và Javadoc. Với task tự tạo hoặc plugin bên ngoài, hãy kiểm tra task đó có thực sự dùng Gradle toolchain hay đang tự tìm `JAVA_HOME`/`java` trên `PATH`.
+The Java toolchain is used by the Java Plugin for standard Java tasks such as compile, test, and Javadoc. For custom tasks or third-party plugins, verify whether the task actually uses the Gradle toolchain or looks up `JAVA_HOME`/`java` on `PATH` directly.
 
-## 4. Chọn Java launcher riêng cho test hoặc task cụ thể
+## 4. Selecting a Separate Java Launcher for Tests or Specific Tasks
 
-Toolchain có thể cung cấp launcher cho task cần chạy JVM. Ví dụ, cấu hình một task `Test` dùng Java 21 rõ ràng:
+A toolchain can provide a launcher for tasks that need to run a JVM. For example, explicitly configuring a `Test` task to use Java 21:
 
 ```kotlin
 import org.gradle.api.tasks.testing.Test
@@ -90,30 +90,30 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Trong dự án thông thường, cấu hình `java.toolchain` ở phần trước đã đủ để Java Plugin chọn compiler và launcher phù hợp. Chỉ khai báo launcher riêng khi cần một task chạy trên phiên bản Java khác với mặc định của project, hoặc khi cấu hình test cần được thể hiện tường minh.
+In a typical project, the `java.toolchain` configuration in the previous section is sufficient for the Java Plugin to choose the appropriate compiler and launcher. Only declare a separate launcher when a task needs to run on a different Java version from the project default, or when the test configuration needs to be explicit.
 
-Không nên cấu hình riêng từng task một cách lặp lại nếu tất cả đều dùng cùng toolchain. Cấu hình tập trung giúp tránh tình trạng compile bằng Java 21 nhưng test lại vô tình chạy trên một runtime khác.
+Do not configure each task individually and repetitively if all of them use the same toolchain. Centralized configuration prevents compiling with Java 21 while accidentally running tests on a different runtime.
 
-## 5. Phân biệt toolchain feature version với bản cập nhật JDK chính xác
+## 5. Distinguishing Toolchain Feature Version from Exact JDK Update
 
-`JavaLanguageVersion.of(21)` ghim Java feature version 21. Nó không nhất thiết ghim chính xác bản cập nhật, ví dụ 21.0.x, build number hoặc vendor patch level.
+`JavaLanguageVersion.of(21)` pins Java feature version 21. It does not necessarily pin the exact update release, such as 21.0.x, build number, or vendor patch level.
 
-Nếu yêu cầu chỉ là “dùng Java 21”, feature version có thể đủ. Nếu cần kết quả build nhất quán giữa các runner, hãy kiểm soát cả:
+If the requirement is simply "use Java 21", the feature version may suffice. If consistent build results across runners are required, also control:
 
-- Vendor/distribution, chẳng hạn Temurin hoặc Oracle JDK.
-- Bản cập nhật JDK cụ thể được tổ chức phê duyệt.
-- Nguồn tải và checksum của JDK archive, hoặc immutable container image digest.
-- Chính sách cập nhật bảo mật và lịch nâng bản JDK.
+- The vendor/distribution, such as Temurin or Oracle JDK.
+- The specific JDK update approved by the organization.
+- The download source and checksum of the JDK archive, or an immutable container image digest.
+- The security update policy and JDK upgrade schedule.
 
-Không nên ghim một bản JDK cũ vô thời hạn chỉ để có build giống nhau. Hãy cập nhật bản vá bảo mật theo quy trình có kiểm thử, sau đó ghi lại phiên bản mới trong cấu hình CI. Tính tái lập có nghĩa là biết chính xác build dùng gì và có thể dựng lại cùng cấu hình, đồng thời vẫn duy trì chính sách cập nhật an toàn.
+Do not pin an old JDK version indefinitely just to keep builds identical. Apply security patches through a tested process, then record the new version in the CI configuration. Reproducibility means knowing exactly what the build uses and being able to recreate the same configuration while maintaining a secure update policy.
 
-Gradle mặc định dò tìm các JDK đã cài trên máy. Việc tự tải một JDK phù hợp khi không tìm thấy toolchain cần cấu hình toolchain resolver/repository tương ứng; chỉ khai báo `languageVersion` không đồng nghĩa Gradle luôn tải JDK từ Internet. Nếu dùng resolver, hãy ghim và quản lý plugin/repository resolver như một phần của build configuration.
+By default, Gradle detects JDKs already installed on the machine. Automatically downloading a matching JDK when no toolchain is found requires configuring a corresponding toolchain resolver/repository; merely declaring `languageVersion` does not mean Gradle always downloads a JDK from the Internet. If using a resolver, pin and manage the resolver plugin/repository as part of the build configuration.
 
-## 6. Khai báo toolchain trong Maven
+## 6. Declaring Toolchains in Maven
 
-Maven có cơ chế Toolchains để chọn JDK compiler khác với JDK chạy Maven. Thông tin đường dẫn cài JDK thường được khai báo trong file người dùng `~/.m2/toolchains.xml`; không nên commit đường dẫn cài đặt riêng của một máy developer vào repository.
+Maven provides the Toolchains mechanism to select a compiler JDK different from the JDK running Maven. JDK installation paths are typically declared in the user file `~/.m2/toolchains.xml`; you should not commit paths specific to an individual developer's machine to the repository.
 
-Ví dụ `toolchains.xml` cho JDK 21:
+Example `toolchains.xml` for JDK 21:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -131,9 +131,9 @@ Ví dụ `toolchains.xml` cho JDK 21:
 </toolchains>
 ```
 
-`jdkHome` phải trỏ đến JDK thực tế trên máy hoặc CI runner. Giá trị `/opt/jdks/temurin-21` chỉ là ví dụ; mỗi môi trường cần provision JDK vào một đường dẫn đã biết rồi tạo toolchain mapping tương ứng.
+`jdkHome` must point to an actual JDK on the machine or CI runner. The value `/opt/jdks/temurin-21` is only an example; each environment must provision the JDK to a known path and create the corresponding toolchain mapping.
 
-Trong `pom.xml`, khai báo yêu cầu toolchain và compile release:
+In `pom.xml`, declare the toolchain requirement and compile release:
 
 ```xml
 <properties>
@@ -177,81 +177,81 @@ Trong `pom.xml`, khai báo yêu cầu toolchain và compile release:
 </build>
 ```
 
-Maven Toolchains Plugin chọn JDK phù hợp từ `toolchains.xml`. Maven Compiler Plugin có thể dùng toolchain đã chọn để chạy compiler. `maven.compiler.release` vẫn cần được khai báo để kiểm soát API Java SE và class-file target; chỉ chọn JDK 21 không thay thế cấu hình release.
+The Maven Toolchains Plugin selects a matching JDK from `toolchains.xml`. The Maven Compiler Plugin can use the selected toolchain to run the compiler. `maven.compiler.release` still needs to be declared to control the Java SE API and class-file target; merely selecting JDK 21 does not replace the release configuration.
 
-Các version plugin trong ví dụ cần được quản lý tập trung và cập nhật theo chính sách của dự án. Khi nâng plugin, hãy kiểm tra yêu cầu Maven/JDK và chạy lại pipeline.
+The plugin versions in the example should be managed centrally and updated according to project policy. When upgrading plugins, verify Maven/JDK requirements and re-run the pipeline.
 
-## 7. JDK chạy Maven vẫn cần được kiểm soát
+## 7. The JDK Running Maven Still Needs Control
 
-Maven Toolchains chọn JDK cho các plugin hỗ trợ toolchain, nhưng Maven core và các plugin khác vẫn chạy trong JVM đã khởi chạy Maven. Vì vậy, `toolchains.xml` không làm cho mọi plugin tự động chạy trên JDK 21.
+Maven Toolchains selects a JDK for toolchain-aware plugins, but Maven core and other plugins still run in the JVM that launched Maven. Therefore, `toolchains.xml` does not make every plugin automatically run on JDK 21.
 
-Kiểm tra Maven runtime bằng:
+Check the Maven runtime with:
 
 ```bash
 ./mvnw -version
 ```
 
-Output cho biết phiên bản Maven và Java runtime đang dùng. Nếu project yêu cầu Maven chạy trên Java 21, CI phải khởi chạy wrapper bằng JDK 21. Nếu compiler toolchain cũng là Java 21, hãy kiểm tra riêng rằng Maven Compiler Plugin đã chọn đúng JDK đó.
+The output shows the Maven version and the Java runtime currently in use. If the project requires Maven to run on Java 21, CI must launch the wrapper with JDK 21. If the compiler toolchain is also Java 21, verify separately that the Maven Compiler Plugin has selected that JDK.
 
-Không nhầm `mvn -version` hiển thị Java 21 với bằng chứng duy nhất rằng compiler, test launcher và mọi plugin đều dùng cùng JDK. Hãy kiểm tra log build hoặc cấu hình task/plugin tương ứng.
+Do not mistake `mvn -version` showing Java 21 as sole proof that the compiler, test launcher, and every plugin all use the same JDK. Check the build logs or the corresponding task/plugin configuration.
 
-## 8. Ghim phiên bản build tool bằng Wrapper
+## 8. Pinning the Build Tool Version with a Wrapper
 
-Toolchain ghim JDK, còn Wrapper ghim phiên bản build tool. Dự án nên commit các file wrapper cần thiết để developer và CI gọi cùng một phiên bản Maven hoặc Gradle.
+Toolchains pin the JDK, while a Wrapper pins the build tool version. Projects should commit the required wrapper files so developers and CI invoke the exact same version of Maven or Gradle.
 
-Với Gradle, dùng:
+For Gradle, use:
 
 ```bash
 ./gradlew --version
 ./gradlew clean test build
 ```
 
-Các file wrapper thường được commit gồm `gradlew`, `gradlew.bat`, thư mục `gradle/wrapper/` và `gradle-wrapper.properties`. Trong `gradle-wrapper.properties`, khai báo distribution URL và checksum:
+Typical wrapper files to commit include `gradlew`, `gradlew.bat`, the `gradle/wrapper/` directory, and `gradle-wrapper.properties`. In `gradle-wrapper.properties`, declare the distribution URL and checksum:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-<approved-version>-bin.zip
 distributionSha256Sum=<official-distribution-sha256>
 ```
 
-Thay placeholder bằng phiên bản Gradle và SHA-256 được phê duyệt từ nguồn phát hành chính thức. Checksum giúp Wrapper xác minh distribution tải về đúng nội dung mong đợi.
+Replace the placeholders with the approved Gradle version and SHA-256 from the official release source. The checksum lets the Wrapper verify that the downloaded distribution matches the expected contents.
 
-Với Maven, dùng Maven Wrapper:
+For Maven, use Maven Wrapper:
 
 ```bash
 ./mvnw --version
 ./mvnw clean verify
 ```
 
-Maven Wrapper lưu phiên bản Maven trong `.mvn/wrapper/maven-wrapper.properties`. Có thể ghim checksum distribution bằng thuộc tính `distributionSha256Sum` nếu Wrapper version của dự án hỗ trợ:
+Maven Wrapper stores the Maven version in `.mvn/wrapper/maven-wrapper.properties`. You can pin the distribution checksum using the `distributionSha256Sum` property if your project's Wrapper version supports it:
 
 ```properties
 distributionUrl=https\://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/<approved-version>/apache-maven-<approved-version>-bin.zip
 distributionSha256Sum=<official-distribution-sha256>
 ```
 
-Không dùng lệnh `mvn` hoặc `gradle` cài toàn cục trong CI nếu mục tiêu là bảo đảm mọi runner dùng build tool đã ghim trong repository. Dùng `./mvnw` hoặc `./gradlew` (trên Windows có thể dùng `mvnw.cmd` hoặc `gradlew.bat`).
+Do not use globally installed `mvn` or `gradle` commands in CI if the goal is to ensure every runner uses the build tool pinned in the repository. Use `./mvnw` or `./gradlew` (on Windows you can use `mvnw.cmd` or `gradlew.bat`).
 
-## 9. Provision JDK trong CI một cách nhất quán
+## 9. Provisioning the JDK Consistently in CI
 
-CI cần cài hoặc lấy JDK từ một nguồn xác định trước khi chạy build. Một pipeline có thể thực hiện các bước:
+CI must install or obtain the JDK from a deterministic source before running the build. A pipeline can follow these steps:
 
-1. Chọn image/runner có JDK distribution và patch level đã phê duyệt.
-2. Xác minh `java -version` và `javac -version`.
-3. Thiết lập `JAVA_HOME` và `PATH` cho JDK chạy build.
-4. Nếu dùng Maven Toolchains, tạo `toolchains.xml` trỏ đến JDK compiler đã cài.
-5. Chạy Maven/Gradle Wrapper của repository.
-6. Kiểm tra toolchain compiler/launcher mà build tool thực sự chọn.
-7. Chạy test và đóng gói artifact.
+1. Select an image/runner with an approved JDK distribution and patch level.
+2. Verify `java -version` and `javac -version`.
+3. Set `JAVA_HOME` and `PATH` for the JDK running the build.
+4. If using Maven Toolchains, generate `toolchains.xml` pointing to the installed compiler JDK.
+5. Run the repository's Maven/Gradle Wrapper.
+6. Verify the compiler/launcher toolchain actually selected by the build tool.
+7. Run tests and package artifacts.
 
-Với container CI, dùng image digest bất biến khi cần khóa chính xác image, thay vì chỉ dùng tag có thể được cập nhật. Nếu dùng action hoặc task cài JDK, chỉ định distribution và version rõ ràng, không dùng giá trị mặc định thay đổi theo runner.
+With CI containers, use an immutable image digest when you need to lock the exact image, rather than relying only on tags that can be updated. If using a JDK installation action or task, specify the distribution and version explicitly rather than relying on runner-dependent defaults.
 
-Không commit secret, credential hoặc đường dẫn cài JDK của máy cá nhân. Các file cấu hình môi trường như `toolchains.xml` có thể được tạo trong CI từ biến môi trường hoặc bước provision JDK.
+Do not commit secrets, credentials, or personal machine JDK installation paths. Environment configuration files like `toolchains.xml` can be generated in CI from environment variables or the JDK provisioning step.
 
-## 10. Kiểm tra toolchain thực tế
+## 10. Verifying the Actual Toolchain
 
-Không chỉ đọc cấu hình mà hãy xác nhận build tool thực sự chọn đúng JDK.
+Do not just read the configuration—confirm that the build tool actually selects the right JDK.
 
-Các lệnh kiểm tra cơ bản:
+Basic verification commands:
 
 ```bash
 java -version
@@ -260,86 +260,86 @@ javac -version
 ./mvnw --version
 ```
 
-Chạy các lệnh phù hợp với build tool của project. Với Gradle, có thể dùng task chẩn đoán hoặc log task compile/test để kiểm tra compiler/launcher được chọn. Với Maven, xem log Maven Toolchains Plugin và compiler plugin để xác nhận JDK được chọn.
+Run the commands appropriate for your project's build tool. With Gradle, you can use diagnostic tasks or compile/test task logs to inspect the selected compiler/launcher. With Maven, check the Maven Toolchains Plugin and compiler plugin logs to confirm the selected JDK.
 
-Sau khi biên dịch, kiểm tra class-file major version:
+After compiling, check the class-file major version:
 
 ```bash
 javap -verbose -classpath build/classes/java/main com.example.Main
 ```
 
-Với Maven, đường dẫn output mặc định thường là `target/classes`; với Gradle Java Plugin thường là `build/classes/java/main`. Thay classpath và tên class theo project. Java 21 tạo class-file major version 65.
+With Maven, the default output path is typically `target/classes`; with the Gradle Java Plugin it is typically `build/classes/java/main`. Substitute the classpath and class name for your project. Java 21 produces class-file major version 65.
 
-Kiểm tra class-file version xác nhận target bytecode, nhưng không chứng minh test đã chạy trên đúng JVM. Cần xác minh launcher riêng và chạy test trong runtime mục tiêu.
+Checking the class-file version confirms the bytecode target, but does not prove tests ran on the right JVM. Verify the launcher separately and run tests on the target runtime.
 
-## 11. Reproducible build cần nhiều hơn JDK toolchain
+## 11. Reproducible Builds Need More Than a JDK Toolchain
 
-Ghim JDK và Wrapper là nền tảng quan trọng, nhưng chưa đủ để bảo đảm hai build tạo ra artifact byte-for-byte giống nhau. Những yếu tố khác có thể làm kết quả thay đổi:
+Pinning the JDK and Wrapper is an important foundation, but it is not enough to guarantee two builds produce byte-for-byte identical artifacts. Other factors can alter the output:
 
-- Dependency hoặc plugin dùng version range, dynamic version hoặc snapshot thay đổi nội dung.
-- Repository mirror trả về artifact khác nhau hoặc artifact không được xác minh checksum.
-- Build phụ thuộc thời gian hệ thống, timezone, locale hoặc thứ tự file.
-- Archive ghi timestamp hoặc metadata thay đổi giữa các lần build.
-- Build script đọc biến môi trường hoặc file cục bộ không được khai báo.
-- Annotation processor, code generator hoặc native tool không được ghim version.
+- Dependencies or plugins using version ranges, dynamic versions, or snapshots whose contents change.
+- Repository mirrors returning different artifacts or artifacts without checksum verification.
+- Builds depending on system time, timezone, locale, or file ordering.
+- Archives recording timestamps or metadata that vary between builds.
+- Build scripts reading undeclared environment variables or local files.
+- Annotation processors, code generators, or native tools without pinned versions.
 
-Để tăng tính tái lập:
+To improve reproducibility:
 
-1. Ghim version plugin và dependency; tránh dynamic version trong build release.
-2. Dùng dependency locking/verification phù hợp với build tool.
-3. Ghim Wrapper distribution và xác minh checksum.
-4. Provision JDK từ nguồn có version/checksum hoặc image digest rõ ràng.
-5. Khai báo encoding, locale và timezone nếu build phụ thuộc chúng.
-6. Tránh để build đọc file hoặc tool ngoài danh sách dependency đã quản lý.
-7. Nếu cần byte-for-byte reproducibility, cấu hình archive timestamp/ordering và kiểm tra artifact hash giữa hai build độc lập.
+1. Pin plugin and dependency versions; avoid dynamic versions in release builds.
+2. Use dependency locking/verification appropriate to your build tool.
+3. Pin the Wrapper distribution and verify its checksum.
+4. Provision the JDK from a source with an explicit version/checksum or image digest.
+5. Declare encoding, locale, and timezone if the build depends on them.
+6. Avoid letting the build read files or tools outside the managed dependency list.
+7. If byte-for-byte reproducibility is required, configure archive timestamps/ordering and compare artifact hashes across two independent builds.
 
-Reproducible build là mục tiêu có mức độ. Một build có toolchain được ghim giúp tái tạo môi trường compiler/runtime; muốn artifact giống từng byte còn cần kiểm soát toàn bộ đầu vào build.
+Build reproducibility is a matter of degree. A build with pinned toolchains reproduces the compiler/runtime environment; achieving byte-for-byte identical artifacts requires controlling all build inputs as well.
 
-## 12. Chọn vendor và chính sách cập nhật
+## 12. Choosing a Vendor and Update Policy
 
-Java toolchain có thể giới hạn vendor. Gradle cung cấp `JvmVendorSpec` để chọn vendor phổ biến; Maven Toolchains dùng các thuộc tính `provides` để khớp yêu cầu với JDK đã đăng ký trong `toolchains.xml`.
+Java toolchains can restrict the vendor. Gradle provides `JvmVendorSpec` to choose common vendors; Maven Toolchains uses `provides` attributes to match requirements against JDKs registered in `toolchains.xml`.
 
-Chỉ ghim vendor khi có lý do vận hành hoặc chứng nhận cụ thể, chẳng hạn:
+Only pin a vendor when there is a specific operational or certification reason, such as:
 
-- Tổ chức đã chuẩn hóa một JDK distribution.
-- Cần tái hiện hành vi của môi trường production.
-- Có yêu cầu support, compliance hoặc kiểm định từ vendor.
-- Một provider/tool native phụ thuộc distribution nhất định.
+- The organization has standardized on a single JDK distribution.
+- Reproducing production environment behavior is required.
+- Vendor support, compliance, or certification requirements apply.
+- A native provider/tool depends on a particular distribution.
 
-Nếu không có yêu cầu đó, chọn vendor có thể làm giảm tính linh hoạt mà không tăng đáng kể độ tin cậy. Dù chọn vendor nào, hãy duy trì quy trình cập nhật security patch và kiểm tra tương thích trước khi nâng bản.
+Without such requirements, pinning a vendor can reduce flexibility without meaningfully improving reliability. Whichever vendor you choose, maintain a process to apply security patches and run compatibility tests before upgrading.
 
-Không coi “Java 21” là một bản cài đặt duy nhất. Nên ghi nhận đầy đủ output của `java -version`, vendor, runtime build và toolchain compiler trong log CI để truy vết khi có khác biệt.
+Do not treat "Java 21" as a single installation. Record the full output of `java -version`, vendor, runtime build, and compiler toolchain in CI logs for traceability when discrepancies arise.
 
-## 13. Những lỗi cấu hình thường gặp
+## 13. Common Configuration Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Chỉ đặt `JAVA_HOME` | Compiler/test task có thể dùng JDK khác | Khai báo Gradle/Maven toolchain và kiểm tra task thực tế |
-| Chỉ khai báo toolchain Java 21 | Không ghim patch level hoặc build tool version | Quản lý JDK distribution và Wrapper riêng |
-| Dùng `sourceCompatibility`/`targetCompatibility` mà không đặt release | Có thể dùng API mới hơn runtime tối thiểu | Đặt `options.release` hoặc `maven.compiler.release` |
-| Commit `toolchains.xml` có đường dẫn máy cá nhân | Build hỏng trên developer/CI khác | Provision JDK và tạo mapping theo môi trường |
-| Dùng `mvn`/`gradle` global trong CI | Build tool version thay đổi theo runner | Dùng Maven/Gradle Wrapper |
-| Dùng tag container có thể thay đổi | Cùng pipeline nhưng image có thể khác theo thời gian | Pin image digest hoặc JDK archive checksum |
-| Nghĩ mọi Gradle task tự dùng toolchain | Plugin/task tùy chỉnh có thể gọi JDK trên PATH | Kiểm tra implementation và launcher của task |
-| Nghĩ Maven Toolchains đổi JVM chạy Maven | Maven core/plugin vẫn chạy trên JVM khởi chạy Maven | Kiểm soát cả JDK chạy Maven và compiler toolchain |
-| Ghim JDK cũ mà không cập nhật | Bỏ lỡ security patch | Có lịch cập nhật và chạy compatibility test |
+| Setting only `JAVA_HOME` | Compiler/test tasks may use a different JDK | Declare Gradle/Maven toolchains and verify actual tasks |
+| Declaring only Java 21 toolchain | Does not pin patch level or build tool version | Manage JDK distribution and Wrapper separately |
+| Using `sourceCompatibility`/`targetCompatibility` without setting release | Code may use APIs newer than the minimum runtime | Set `options.release` or `maven.compiler.release` |
+| Committing `toolchains.xml` with personal machine paths | Build breaks on other developers' machines or CI | Provision JDKs and generate mappings per environment |
+| Using global `mvn`/`gradle` in CI | Build tool version varies across runners | Use Maven/Gradle Wrapper |
+| Using mutable container tags | Same pipeline may pull a different image over time | Pin image digest or JDK archive checksum |
+| Assuming all Gradle tasks automatically use toolchain | Custom plugins/tasks may invoke JDK on PATH | Inspect task implementation and launcher |
+| Assuming Maven Toolchains changes the JVM running Maven | Maven core/plugins still run on the JVM that launched Maven | Control both the JDK running Maven and compiler toolchain |
+| Pinning an old JDK without updating | Missing security patches | Maintain an update schedule and run compatibility tests |
 
-## 14. Checklist build Java 21 có thể tái lập
+## 14. Reproducible Java 21 Build Checklist
 
-Trước khi merge hoặc phát hành, hãy xác nhận:
+Before merging or releasing, confirm:
 
-1. Phiên bản JDK chạy build và vendor đã được xác định chưa?
-2. Compiler toolchain có yêu cầu Java 21 rõ ràng không?
-3. Compile release có được đặt thành `21` nếu artifact chỉ hỗ trợ Java 21 không?
-4. Test launcher có chạy trên đúng runtime mục tiêu không?
-5. Gradle/Maven Wrapper và distribution checksum đã được commit/cấu hình chưa?
-6. Maven Toolchains có chọn đúng JDK trên từng CI runner không?
-7. CI có xác minh `java -version`, compiler và build tool version không?
-8. JDK patch level hoặc container image digest có được kiểm soát theo yêu cầu không?
-9. Dependency, plugin và annotation processor có version được ghim không?
-10. Có quy trình cập nhật JDK security patch và xác minh lại build không?
-11. Nếu yêu cầu artifact byte-for-byte reproducible, có so sánh hash từ hai build độc lập không?
+1. Are the build-running JDK version and vendor defined?
+2. Does the compiler toolchain explicitly require Java 21?
+3. Is compile release set to `21` if the artifact only supports Java 21?
+4. Does the test launcher run on the target runtime?
+5. Have the Gradle/Maven Wrapper and distribution checksum been committed/configured?
+6. Does Maven Toolchains select the right JDK on every CI runner?
+7. Does CI verify `java -version`, compiler, and build tool versions?
+8. Is the JDK patch level or container image digest controlled as required?
+9. Are dependencies, plugins, and annotation processors version-pinned?
+10. Is there a process to apply JDK security patches and re-verify the build?
+11. If byte-for-byte reproducible artifacts are required, are hashes compared across two independent builds?
 
-## Kết luận
+## Conclusion
 
-Build Java 21 có thể tái lập cần khai báo rõ JDK toolchain, compile release, build tool Wrapper và cách CI provision runtime. Gradle dùng `java.toolchain`; Maven có thể dùng Maven Toolchains để chọn compiler JDK, trong khi JDK chạy Maven vẫn phải được kiểm soát riêng. `JAVA_HOME` là một phần của môi trường, không thay thế toolchain declaration. Hãy ghim version/vendor phù hợp, xác minh checksum hoặc image digest khi cần, kiểm tra compiler và test launcher thực tế, đồng thời duy trì quy trình cập nhật security patch. Những bước này giúp developer và CI tạo build nhất quán, dễ truy vết và có thể tái tạo.
+A reproducible Java 21 build requires explicitly declaring the JDK toolchain, compile release, build tool Wrapper, and how CI provisions the runtime. Gradle uses `java.toolchain`; Maven can use Maven Toolchains to select the compiler JDK while the JDK running Maven must still be controlled separately. `JAVA_HOME` is part of the environment, not a substitute for toolchain declarations. Pin appropriate versions/vendors, verify checksums or image digests when needed, inspect the actual compiler and test launcher, and maintain a security patch update process. These steps help developers and CI produce consistent, traceable, and reproducible builds.

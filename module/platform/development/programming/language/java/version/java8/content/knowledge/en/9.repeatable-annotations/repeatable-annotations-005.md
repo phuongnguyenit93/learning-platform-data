@@ -1,43 +1,43 @@
-# Annotation trực tiếp, chứa và kế thừa trong Java
+# Direct, Contained, and Inherited Annotations in Java
 
-## 1. Vì sao cùng một annotation nhưng reflection trả kết quả khác nhau?
+## 1. Why does reflection return different results for the same annotation?
 
-Khi làm việc với annotation trong Java, đặc biệt là **annotation lặp** (`@Repeatable`) có từ Java 8, câu hỏi “class này có annotation `@Rule` không?” không có một đáp án duy nhất nếu chưa nói rõ **ta muốn đọc theo quy tắc nào**.
+When working with annotations in Java, especially **repeatable annotations** (`@Repeatable`) introduced in Java 8, the question "Does this class have the `@Rule` annotation?" does not have a single answer without specifying **which rule we want to read by**.
 
-Một annotation `@Rule` có thể:
+A `@Rule` annotation can be:
 
-1. **Được khai báo trực tiếp** trên phần tử đang xét, ví dụ `@Rule("a") class A {}`.
-2. **Nằm trong annotation chứa (container)**, ví dụ hai `@Rule` được compiler biểu diễn thông qua `@Rules({ ... })`.
-3. **Được tìm thấy nhờ kế thừa từ superclass** nếu đó là annotation của **class declaration**, được đánh dấu `@Inherited` và đáp ứng các điều kiện của Java reflection.
+1. **Declared directly** on the element under inspection, e.g., `@Rule("a") class A {}`.
+2. **Contained inside a containing annotation (container)**, e.g., two `@Rule` annotations represented by the compiler through `@Rules({ ... })`.
+3. **Found via inheritance from a superclass** if it is a **class declaration** annotation, marked `@Inherited`, and meets Java reflection conditions.
 
-Ba tình huống này có những khái niệm riêng trong tài liệu Java: *directly present*, *indirectly present*, *present* và *associated*. Hiểu chúng giúp giải thích tại sao `getAnnotation(Rule.class)`, `getAnnotationsByType(Rule.class)`, `getDeclaredAnnotation(Rule.class)` và `getDeclaredAnnotationsByType(Rule.class)` có thể cho kết quả khác nhau mà **không phải lỗi của compiler**.
+These three situations have distinct terms in Java documentation: *directly present*, *indirectly present*, *present*, and *associated*. Understanding them explains why `getAnnotation(Rule.class)`, `getAnnotationsByType(Rule.class)`, `getDeclaredAnnotation(Rule.class)`, and `getDeclaredAnnotationsByType(Rule.class)` can return different results without it **being a compiler bug**.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh mã minh họa: @Rule repeatable qua @Rules, retention RUNTIME.
+// Illustrative snippet: @Rule repeatable via @Rules, RUNTIME retention.
 @Rule("read")
 @Rule("write")
 class DocumentService {}
 ~~~
 
-Khi dùng `getAnnotation(Rule.class)`, kết quả có thể là `null` vì bản thân `Rule` không trực tiếp nằm ở mức phản chiếu ngoài cùng; thay vào đó một container `Rules` đang chứa hai phần tử `Rule`. Dùng `getAnnotationsByType(Rule.class)` sẽ lấy được **cả hai `Rule`**.
+When calling `getAnnotation(Rule.class)`, the result may be `null` because `Rule` itself is not directly at the outermost reflection level; instead, a `Rules` container holds two `Rule` elements. Calling `getAnnotationsByType(Rule.class)` retrieves **both `Rule` instances**.
 
-Ngược lại:
+Conversely:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 @Rule("read")
 class ReadService {}
 ~~~
 
-Với đúng một `@Rule` trực tiếp, `getAnnotation(Rule.class)` có thể trả chính annotation đó. Vì vậy không nên suy từ `null` của `getAnnotation` rằng không có annotation logic nào thuộc loại `Rule`.
+With exactly one direct `@Rule`, `getAnnotation(Rule.class)` can return that annotation itself. Therefore, do not infer from `null` returned by `getAnnotation` that no logical annotation of type `Rule` exists.
 
-**Mục tiêu bài học:** hiểu chính xác các mức hiện diện annotation, bộ API đọc chúng, quy tắc container và kế thừa, cùng những lỗi thường gặp khi xây scanner, annotation processor hoặc framework.
+**Lesson objective:** accurately understand annotation presence levels, the APIs to read them, container and inheritance rules, and common pitfalls when building scanners, annotation processors, or frameworks.
 
-## 2. Định nghĩa một annotation lặp và container hợp lệ
+## 2. Defining a valid repeatable annotation and container
 
-Một ví dụ tối thiểu có retention runtime:
+A minimal example with runtime retention:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -60,17 +60,17 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-Đây là **mảnh mã định nghĩa**, có thể đặt trong một package hoặc lồng vào class trong chương trình đầy đủ.
+This is a **definition snippet**; it can be placed in a package or nested inside a class in a complete program.
 
-Cơ chế gồm:
+The mechanism includes:
 
-- `@Repeatable(Rules.class)` ở **loại annotation gốc `Rule`** cho phép viết nhiều `@Rule` trên cùng một phần tử được cho phép.
-- `Rules` là **loại annotation container**. Thành phần `value()` phải trả **`Rule[]`** chính xác.
-- `@Retention(RUNTIME)` trên cả hai loại giữ metadata cho reflection.
-- `@Target(TYPE)` cho phép sử dụng trên khai báo kiểu, không mặc nhiên cho phép dùng trên mọi method hoặc generic type argument.
-- Khi viết hai `@Rule` cùng vị trí, compiler có cơ chế *repeatable annotation container* để biểu diễn nhóm. Reflection phân biệt **container annotation** với những `Rule` nằm bên trong.
+- `@Repeatable(Rules.class)` on the **base annotation type `Rule`** allows writing multiple `@Rule` annotations on the same permitted element.
+- `Rules` is the **container annotation type**. Its `value()` element must return exact **`Rule[]`**.
+- `@Retention(RUNTIME)` on both types retains metadata for reflection.
+- `@Target(TYPE)` allows usage on type declarations; it does not implicitly allow usage on methods or generic type arguments.
+- When writing two `@Rule` annotations at the same location, the compiler has a *repeatable annotation container* mechanism to represent the group. Reflection distinguishes the **container annotation** from the `Rule` instances inside it.
 
-Chương trình có thể chọn viết trực tiếp:
+A program can choose to write directly:
 
 ~~~java
 @Rule("read")
@@ -78,33 +78,33 @@ Chương trình có thể chọn viết trực tiếp:
 class A {}
 ~~~
 
-Hoặc viết container rõ ràng:
+Or write the container explicitly:
 
 ~~~java
 @Rules({@Rule("read"), @Rule("write")})
 class B {}
 ~~~
 
-Hai cách đều có thể được đọc bằng `getAnnotationsByType(Rule.class)`, nhưng **không** đồng nghĩa mọi API reflection đều trả về cùng cấu trúc. Đây là lý do cần phân biệt annotation gốc và annotation chứa.
+Both can be read using `getAnnotationsByType(Rule.class)`, yet that does **not** mean every reflection API returns the same structure. This is why we must distinguish the base annotation from the containing annotation.
 
-## 3. Bốn khái niệm hiện diện theo Java reflection
+## 3. Four presence concepts in Java reflection
 
-Đặc tả của `AnnotatedElement` phân biệt những quan hệ sau đối với một phần tử `E` và loại annotation `T`.
+The `AnnotatedElement` specification distinguishes the following relationships for an element `E` and annotation type `T`.
 
-### 3.1. Directly present — hiện diện trực tiếp
+### 3.1. Directly present
 
-`T` **directly present** trên `E` khi `E` có một annotation runtime trực tiếp đúng loại `T`. Ví dụ, nếu `@Rule("read")` là annotation duy nhất:
+`T` is **directly present** on `E` when `E` has a direct runtime annotation of exact type `T`. For example, if `@Rule("read")` is the sole annotation:
 
 ~~~java
 @Rule("read")
 class A {}
 ~~~
 
-thì `Rule` hiện diện trực tiếp trên `A`. Thông thường `A.class.getDeclaredAnnotation(Rule.class)` và `A.class.getAnnotation(Rule.class)` đều tìm được nó.
+then `Rule` is directly present on `A`. Typically both `A.class.getDeclaredAnnotation(Rule.class)` and `A.class.getAnnotation(Rule.class)` find it.
 
-### 3.2. Indirectly present — hiện diện gián tiếp qua container
+### 3.2. Indirectly present (via container)
 
-`T` **indirectly present** trên `E` khi có annotation chứa `TC` trực tiếp trên `E`, `TC` là container được khai báo bởi `@Repeatable(TC.class)` của `T`, và `TC.value()` chứa các annotation loại `T`.
+`T` is **indirectly present** on `E` when a containing annotation `TC` is directly present on `E`, `TC` is the container declared by `T`'s `@Repeatable(TC.class)`, and `TC.value()` holds annotations of type `T`.
 
 ~~~java
 @Rule("read")
@@ -112,47 +112,47 @@ thì `Rule` hiện diện trực tiếp trên `A`. Thông thường `A.class.get
 class B {}
 ~~~
 
-Trong trường hợp hai annotation lặp, container `Rules` thường trực tiếp hiện diện trên `B`, còn các `Rule` **gián tiếp** hiện diện qua `Rules.value()`.
+In the case of two repeated annotations, the `Rules` container is typically directly present on `B`, while the `Rule` instances are **indirectly** present through `Rules.value()`.
 
-`B.class.getAnnotation(Rules.class)` nhìn thấy container; `B.class.getAnnotation(Rule.class)` không tự mở container để lấy một phần tử bất kỳ.
+`B.class.getAnnotation(Rules.class)` sees the container; `B.class.getAnnotation(Rule.class)` does not unwrap the container to return an arbitrary element.
 
-### 3.3. Present — hiện diện theo truy vấn đơn
+### 3.3. Present (for single-annotation queries)
 
-Với `T`, quan hệ **present** bao gồm `T` trực tiếp hiện diện hoặc trường hợp **kế thừa** phù hợp từ superclass nếu `E` là class và `T` có `@Inherited`. Khái niệm `present` là nền tảng của `getAnnotation(T.class)`, không bao gồm việc tự mở container để lấy tất cả `T`.
+For `T`, the **present** relation includes `T` being directly present or the applicable **inherited** case from a superclass if `E` is a class and `T` has `@Inherited`. The `present` concept underpins `getAnnotation(T.class)`, and does not include unwrapping containers to retrieve all `T` instances.
 
-Ví dụ class con không khai báo `@Rule`, superclass có một `@Rule` trực tiếp và `Rule` được đánh dấu `@Inherited`: `Child.class.getAnnotation(Rule.class)` có thể tìm được `Rule` của cha. Nhưng khi superclass có **hai `@Rule` được chứa gián tiếp**, `getAnnotation(Rule.class)` không tự chuyển container đó thành một `Rule` đơn.
+For example, if a subclass declares no `@Rule`, the superclass has one direct `@Rule`, and `Rule` is marked `@Inherited`: `Child.class.getAnnotation(Rule.class)` can find the parent's `Rule`. However, when the superclass has **two `@Rule` annotations indirectly contained**, `getAnnotation(Rule.class)` does not turn that container into a single `Rule`.
 
-### 3.4. Associated — hiện diện theo truy vấn nhiều
+### 3.4. Associated (for multi-annotation queries)
 
-`T` **associated** với `E` nếu:
+`T` is **associated** with `E` if:
 
-1. `T` trực tiếp hoặc gián tiếp hiện diện trên `E`; hoặc
-2. `T` không trực tiếp **và cũng không gián tiếp** hiện diện trên `E`, `E` là class, `T` có `@Inherited`, và có các giá trị `T` associated với superclass.
+1. `T` is directly or indirectly present on `E`; or
+2. `T` is neither directly **nor indirectly** present on `E`, `E` is a class, `T` has `@Inherited`, and there are `T` values associated with the superclass.
 
-`getAnnotationsByType(T.class)` diễn đạt nhu cầu này: lấy **nhiều** annotation cùng loại, mở container và xử lý kế thừa khi điều kiện cho phép.
+`getAnnotationsByType(T.class)` expresses this need: retrieve **multiple** annotations of the same type, unwrap containers, and handle inheritance when conditions permit.
 
-**Quy tắc quan trọng:** một class con có **ít nhất một `T` của riêng nó**, trực tiếp hoặc gián tiếp, thì các `T` từ superclass không tự được cộng vào mảng `getAnnotationsByType(T.class)`. Đây là *shadowing/replacement* ở mức loại annotation, không phải cơ chế tự merge.
+**Important rule:** if a subclass has **at least one `T` of its own**, directly or indirectly, `T` instances from the superclass are not automatically added to the `getAnnotationsByType(T.class)` array. This is annotation-type-level *shadowing/replacement*, not an automatic merge mechanism.
 
-## 4. Bảng chọn API reflection theo mục tiêu
+## 4. Reflection API selection table by goal
 
-| API trên `AnnotatedElement` | Đọc annotation trực tiếp | Mở container lặp | Xét kế thừa ở class với `@Inherited` |
+| API on `AnnotatedElement` | Reads direct annotations | Unwraps repeatable container | Considers class inheritance with `@Inherited` |
 | --- | --- | --- | --- |
-| `getDeclaredAnnotation(T.class)` | Có | Không | Không |
-| `getDeclaredAnnotationsByType(T.class)` | Có | Có | Không |
-| `getAnnotation(T.class)` | Có | Không | Có, theo quy tắc *present* |
-| `getAnnotationsByType(T.class)` | Có | Có | Có, theo quy tắc *associated* |
-| `getDeclaredAnnotations()` | Liệt kê trực tiếp từng annotation runtime | Không tự mở | Không |
-| `getAnnotations()` | Liệt kê annotation runtime theo quy tắc API | Không tự mở container | Có thể bao gồm annotation kế thừa |
+| `getDeclaredAnnotation(T.class)` | Yes | No | No |
+| `getDeclaredAnnotationsByType(T.class)` | Yes | Yes | No |
+| `getAnnotation(T.class)` | Yes | No | Yes, per *present* rules |
+| `getAnnotationsByType(T.class)` | Yes | Yes | Yes, per *associated* rules |
+| `getDeclaredAnnotations()` | Lists each direct runtime annotation | Does not unwrap automatically | No |
+| `getAnnotations()` | Lists runtime annotations per API rules | Does not unwrap containers automatically | May include inherited annotations |
 
-Chú ý: đối tượng chứa như `@Rules` là **một loại annotation riêng**. Khi gọi `getAnnotation(Rules.class)`, bạn đang hỏi về container `Rules`, không hỏi về từng `Rule`.
+Note: a container type such as `@Rules` is **a separate annotation type**. When calling `getAnnotation(Rules.class)`, you are asking about the `Rules` container, not about individual `Rule` instances.
 
-Với chương trình cần tất cả giá trị logic `@Rule` của class, `getAnnotationsByType(Rule.class)` thường là API nên dùng. Với chương trình cần **chính xác annotation khai báo ở class hiện tại**, bỏ qua cha, dùng `getDeclaredAnnotationsByType(Rule.class)`.
+For programs needing all logical `@Rule` values of a class, `getAnnotationsByType(Rule.class)` is usually the right API to use. For programs needing **the exact annotations declared on the current class**, ignoring parents, use `getDeclaredAnnotationsByType(Rule.class)`.
 
-Nếu cần phân biệt định dạng lưu trữ thực tế (một `@Rule` trực tiếp hay container), dùng các truy vấn `getDeclaredAnnotation(Rule.class)` và `getDeclaredAnnotation(Rules.class)` theo từng loại; đừng cố đoán bằng số phần tử của mảng đã được flatten.
+If you need to distinguish the actual storage format (one direct `@Rule` vs. a container), use `getDeclaredAnnotation(Rule.class)` and `getDeclaredAnnotation(Rules.class)` per type; do not try to guess from the length of a flattened array.
 
-## 5. Ví dụ chạy hoàn chỉnh 1 — trực tiếp, gián tiếp, container tường minh
+## 5. Complete runnable example 1 — direct, indirect, explicit container
 
-Tạo tệp **DirectContainedDemo.java**:
+Create the file **DirectContainedDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -220,14 +220,14 @@ public class DirectContainedDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+; các API và cú pháp chính thuộc Java 8:
+Compile/run with JDK 17+; the main APIs and syntax belong to Java 8:
 
 ~~~bash
 javac DirectContainedDemo.java
 java DirectContainedDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 one direct=true container=false single=true all=[solo] declared=[solo] raw=1
@@ -236,60 +236,60 @@ manual direct=false container=true single=false all=[manual-a, manual-b] declare
 empty direct=false container=false single=false all=[] declared=[] raw=0
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `One` có một `@Tag` trực tiếp; truy vấn đơn và nhiều đều thấy nó. `getDeclaredAnnotations()` chứa một annotation.
-2. `Many` viết hai `@Tag` nên container `@Tags` được biểu diễn; truy vấn đơn `Tag` không tự mở, nhưng hai API `ByType` trả hai giá trị.
-3. `Manual` có `@Tags` tường minh; kết quả theo `ByType` giống nhóm lặp, mặc dù cú pháp nguồn khác.
-4. `Empty` không có annotation nên hai truy vấn `ByType` trả mảng rỗng, không trả null.
-5. `raw=1` ở `Many` và `Manual` đếm **một container**, không phải đếm từng annotation chứa bên trong.
+1. `One` has a direct `@Tag`; both singular and multi-annotation queries see it. `getDeclaredAnnotations()` contains one annotation.
+2. `Many` writes two `@Tag` annotations, so the `@Tags` container is represented; the singular `Tag` query does not unwrap it, whereas both `ByType` APIs return two values.
+3. `Manual` has an explicit `@Tags`; the `ByType` result matches the repeated group, even though the source syntax differs.
+4. `Empty` has no annotations, so both `ByType` queries return an empty array, not null.
+5. `raw=1` on `Many` and `Manual` counts **one container**, not each annotation inside it.
 
-Tại đây không có `@Inherited`, vì thế `getAnnotationsByType` và `getDeclaredAnnotationsByType` đồng nhất cho các class trong ví dụ. Khác biệt sẽ xuất hiện ở bài toán kế thừa.
+There is no `@Inherited` here, so `getAnnotationsByType` and `getDeclaredAnnotationsByType` match for the classes in the example. Differences appear in inheritance scenarios.
 
-## 6. Đừng nhầm “không thấy annotation gốc” với “không có dữ liệu”
+## 6. Do not confuse "base annotation not seen" with "no data"
 
-Một đoạn scanner chỉ viết:
+A scanner written only as:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 Tag tag = type.getAnnotation(Tag.class);
 if (tag == null) {
     System.out.println("No tags");
 }
 ~~~
 
-có thể thông báo sai nếu class mang **nhiều `@Tag`**. Do đó một scanner muốn đọc các tag logic nên dùng:
+can report inaccurately if the class carries **multiple `@Tag` annotations**. Therefore, a scanner intending to read logical tags should use:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 Tag[] tags = type.getAnnotationsByType(Tag.class);
 if (tags.length == 0) {
     System.out.println("No tags");
 }
 ~~~
 
-`getAnnotationsByType` tự xử lý annotation lặp và container theo quy tắc Java. Không nên đọc riêng `@Tags` rồi bỏ qua `@Tag` đơn lẻ, hoặc đọc `@Tag` đơn lẻ rồi bỏ qua container.
+`getAnnotationsByType` handles repeatable annotations and containers per Java rules automatically. Do not read `@Tags` separately while ignoring single `@Tag`, or read single `@Tag` while ignoring containers.
 
-### Khi nào cần đọc container tường minh?
+### When is reading the container explicitly needed?
 
-Nếu framework có **metadata bổ sung trên container** (ngoài `Tag[] value()`), hoặc cần mô tả chính xác cấu trúc bytecode, có thể phải truy vấn container riêng. Tuy nhiên, API nghiệp vụ chỉ cần “các tag” nên được viết trên **mảng `Tag[]` đã chuẩn hóa** để tránh xử lý hai trường hợp bằng hai nhánh dễ sai.
+If a framework has **extra metadata on the container** (beyond `Tag[] value()`), or needs to describe exact bytecode structure, it may need to query the container separately. However, business APIs needing just "the tags" should be written against the **normalized `Tag[]` array** to avoid handling two cases with two error-prone branches.
 
-### Giá trị trùng được xử lý thế nào?
+### How are duplicate values handled?
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 @Tag("fast")
 @Tag("fast")
 class RepeatedValue {}
 ~~~
 
-Java cho phép hai annotation cùng loại có nội dung bằng nhau khi loại đó repeatable. `getAnnotationsByType(Tag.class)` trả hai phần tử; nó **không tự dedup**. Nếu ứng dụng muốn loại trùng hoặc báo lỗi trùng, cần viết quy tắc xử lý riêng.
+Java allows two annotations of the same type with equal contents when the type is repeatable. `getAnnotationsByType(Tag.class)` returns two elements; it **does not automatically deduplicate**. If the application wants to deduplicate or reject duplicates, write custom handling rules.
 
-## 7. `@Inherited` chỉ có ngữ nghĩa đặc biệt ở class hierarchy
+## 7. `@Inherited` has special semantics only in class hierarchies
 
-Meta-annotation `@Inherited` cho phép Java reflection xét annotation **class declaration** theo quan hệ kế thừa **superclass**. Nó không có tác dụng tự động lan annotation qua mọi quan hệ trong Java.
+The `@Inherited` meta-annotation allows Java reflection to inspect **class declaration** annotations along **superclass** inheritance relationships. It does not automatically propagate annotations across every relationship in Java.
 
-Để thiết lập annotation lặp có hỗ trợ kế thừa, cả loại annotation gốc và container phải khai báo `@Inherited` đúng quy tắc:
+To set up a repeatable annotation supporting inheritance, both the base annotation type and the container must declare `@Inherited` per the rules:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -315,17 +315,17 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-Nếu `@Label` có `@Inherited` mà `@Labels` thiếu `@Inherited`, việc định nghĩa container vi phạm yêu cầu nhất quán của repeatable annotation. Những ví dụ ở phần sau dùng cả hai.
+If `@Label` has `@Inherited` while `@Labels` lacks `@Inherited`, the container definition violates repeatable annotation consistency requirements. The examples in later sections use both.
 
-### Không phải `@Inherited` là “copy annotation”
+### `@Inherited` is not "copying the annotation"
 
-Khi class con không khai báo annotation cùng loại, `getAnnotationsByType(Label.class)` có thể tìm metadata từ class cha. Nhưng annotation không được **sao chép thành khai báo của class con**. Vì vậy `Child.class.getDeclaredAnnotationsByType(Label.class)` vẫn trả mảng rỗng.
+When a subclass does not declare an annotation of the same type, `getAnnotationsByType(Label.class)` can locate metadata from the superclass. However, the annotation is not **copied into the subclass's own declarations**. Therefore, `Child.class.getDeclaredAnnotationsByType(Label.class)` still returns an empty array.
 
-Đây là khác biệt giữa **được phản chiếu khi truy vấn** và **được khai báo tại phần tử**. Dùng API `getDeclared...` khi chỉ muốn metadata do chủ sở hữu hiện tại cung cấp.
+This is the difference between **being reflected on lookup** and **being declared on the element**. Use `getDeclared...` APIs when you only want metadata supplied by the current owner.
 
-## 8. Quy tắc thay thế: class con có annotation riêng không tự cộng dồn với cha
+## 8. Replacement rule: subclasses with their own annotations do not automatically accumulate with parents
 
-Giả sử superclass có:
+Suppose a superclass has:
 
 ~~~java
 @Label("base-a")
@@ -333,7 +333,7 @@ Giả sử superclass có:
 class Base {}
 ~~~
 
-và có class con:
+and there are subclasses:
 
 ~~~java
 class Child extends Base {}
@@ -346,24 +346,24 @@ class Own extends Base {}
 class OwnMany extends Base {}
 ~~~
 
-Các đoạn trên là mảnh mã minh họa, dùng định nghĩa `Label` có `@Inherited`.
+These snippets are illustrative code using the `@Inherited` definition of `Label`.
 
-Kết quả dự kiến khi dùng `getAnnotationsByType(Label.class)`:
+Expected results when calling `getAnnotationsByType(Label.class)`:
 
-| Class | Annotation cùng loại trên class hiện tại | Giá trị theo ByType |
+| Class | Annotations of same type on current class | Values via ByType |
 | --- | --- | --- |
-| `Base` | Hai `Label` qua container | `[base-a, base-b]` |
-| `Child` | Không có | `[base-a, base-b]` do kế thừa |
-| `Own` | Một `Label` riêng | `[own]` |
-| `OwnMany` | Hai `Label` riêng | `[first, second]` |
+| `Base` | Two `Label` via container | `[base-a, base-b]` |
+| `Child` | None | `[base-a, base-b]` via inheritance |
+| `Own` | One own `Label` | `[own]` |
+| `OwnMany` | Two own `Label` | `[first, second]` |
 
-Lý do: quy tắc **associated** chỉ đi lên superclass nếu không tìm được `Label` trực tiếp **hoặc gián tiếp** ngay trên class đang xét. Khi class con đã có một hoặc nhiều `Label` riêng, nó **không** tự cộng thêm của class cha.
+Reason: the **associated** rule walks up to the superclass only if no `Label` is found directly **or indirectly** on the class under inspection itself. When the subclass already has one or more `Label` annotations of its own, it does **not** automatically append the parent class's annotations.
 
-**Quan trọng với framework:** nếu mục tiêu nghiệp vụ là tổng hợp mọi quyền, mọi route hoặc mọi policy từ **tất cả** ancestor, thì `getAnnotationsByType` đơn lẻ không bảo đảm phép cộng dồn đó. Framework phải tự duyệt hierarchy và áp dụng nguyên tắc xung đột/ưu tiên đã định nghĩa.
+**Important for frameworks:** if the business goal is to aggregate all permissions, routes, or policies from **all** ancestors, `getAnnotationsByType` alone does not guarantee such accumulation. The framework must traverse the hierarchy itself and apply defined conflict/priority rules.
 
-## 9. Ví dụ chạy hoàn chỉnh 2 — kế thừa và che annotation
+## 9. Complete runnable example 2 — inheritance and annotation shadowing
 
-Tạo tệp **InheritedLabelsDemo.java**:
+Create the file **InheritedLabelsDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -429,14 +429,14 @@ public class InheritedLabelsDemo {
 }
 ~~~
 
-Chạy bằng JDK 17+:
+Run with JDK 17+:
 
 ~~~bash
 javac InheritedLabelsDemo.java
 java InheritedLabelsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 base all=[base-a, base-b] declared=[base-a, base-b] single=false
@@ -445,24 +445,24 @@ own all=[own] declared=[own] single=true
 own-many all=[first, second] declared=[first, second] single=false
 ~~~
 
-Giải thích:
+Explanation:
 
-- `Base` có hai annotation gián tiếp qua `Labels`; `getAnnotation(Label.class)` không mở container nên `single=false`.
-- `Child` không khai báo `Label`; `getAnnotationsByType` kế thừa hai giá trị, còn `getDeclaredAnnotationsByType` rỗng. `getAnnotation(Label.class)` không biến container cha thành một `Label` trực tiếp, nên vẫn `false`.
-- `Own` có một `Label` trực tiếp, nên các API đơn và nhiều tìm thấy annotation của chính nó. Hai label từ `Base` không tự được cộng vào `all`.
-- `OwnMany` có container riêng chứa hai annotation, nên `getAnnotation(Label.class)` không trả một `Label` đơn; `getAnnotationsByType` trả hai annotation riêng của `OwnMany`.
+- `Base` has two indirect annotations via `Labels`; `getAnnotation(Label.class)` does not unwrap the container, so `single=false`.
+- `Child` declares no `Label`; `getAnnotationsByType` inherits two values, while `getDeclaredAnnotationsByType` is empty. `getAnnotation(Label.class)` does not turn a parent container into a direct `Label`, so it remains `false`.
+- `Own` has one direct `Label`, so both single and multi APIs find its own annotation. The two labels from `Base` are not automatically added to `all`.
+- `OwnMany` has its own container holding two annotations, so `getAnnotation(Label.class)` does not return a single `Label`; `getAnnotationsByType` returns `OwnMany`'s two annotations.
 
-### Một tinh tế: annotation gốc và container là hai loại khác nhau
+### A subtlety: base annotation and container are two distinct types
 
-Khi class con trực tiếp có một `@Label`, nó đã cung cấp metadata loại `Label` cho truy vấn `getAnnotationsByType(Label.class)`. Nhưng nếu `Labels` cũng có `@Inherited`, một truy vấn **riêng biệt đối với loại container** như `getAnnotation(Labels.class)` có thể vẫn tìm thấy container từ superclass khi class con không tự khai báo container. Vì vậy đừng trộn mảng `getAnnotationsByType(Label.class)` với một lần đọc `Labels.class` kế thừa rồi **cộng thủ công**, vì có nguy cơ nhân đôi hoặc làm sai chính sách shadowing.
+When a subclass directly has one `@Label`, it has provided `Label`-type metadata for `getAnnotationsByType(Label.class)` queries. However, if `Labels` also has `@Inherited`, a **separate query for the container type** like `getAnnotation(Labels.class)` may still find the container from the superclass when the subclass does not declare a container itself. Therefore, do not mix the `getAnnotationsByType(Label.class)` array with an inherited `Labels.class` lookup and **add them manually**, as that risks double counting or breaking shadowing semantics.
 
-Một nguyên tắc tốt cho consumer là chọn **một đường đọc canonical** theo mục tiêu, sau đó xử lý business semantics rõ ràng.
+A good rule for consumers is to pick **one canonical reading path** for the goal, then handle business semantics explicitly.
 
-## 10. Ví dụ chạy hoàn chỉnh 3 — annotation class không tự lan sang interface/method
+## 10. Complete runnable example 3 — class annotations do not automatically spread to interfaces/methods
 
-`@Inherited` có phạm vi hẹp: nó chỉ liên quan đến **superclass chain của class**. Nó không tự truyền annotations từ interface được triển khai, và không tự sao chép metadata của method bị override sang method override.
+`@Inherited` has a narrow scope: it applies only to **a class's superclass chain**. It does not automatically transmit annotations from implemented interfaces, nor copy metadata from an overridden method to an overriding method.
 
-Tạo tệp **InheritanceBoundaryDemo.java**:
+Create the file **InheritanceBoundaryDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -532,14 +532,14 @@ public class InheritanceBoundaryDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac InheritanceBoundaryDemo.java
 java InheritanceBoundaryDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 interface=[interface]
@@ -548,18 +548,18 @@ parent-method=[method]
 child-method=[]
 ~~~
 
-Kết quả thể hiện:
+The output shows:
 
-1. `Contract` được đánh dấu trực tiếp nên đọc từ chính `Contract.class` sẽ thấy.
-2. `ContractImpl` chỉ `implements Contract`, không có quan hệ superclass declaration chứa annotation `Mark`; `@Inherited` không tự truyền qua interface.
-3. `Parent.work()` được đánh dấu, nhưng `Child.work()` **override** method mà không có `@Mark`; reflection trên `Method` của con không tự kế thừa `@Mark` từ method cha.
-4. Nếu `Child` **không override** `work`, lời gọi `Child.class.getMethod("work")` có thể trả đối tượng `Method` khai báo ở `Parent` và thấy annotation của **method cha**. Điều đó **khác** với việc annotation tự được sao chép sang một method override ở class con.
+1. `Contract` is annotated directly, so reading from `Contract.class` itself sees it.
+2. `ContractImpl` only `implements Contract` and has no superclass declaration chain carrying `Mark`; `@Inherited` does not automatically propagate across interfaces.
+3. `Parent.work()` is annotated, yet `Child.work()` **overrides** the method without `@Mark`; reflection on the child's `Method` does not automatically inherit `@Mark` from the parent method.
+4. If `Child` **does not override** `work`, calling `Child.class.getMethod("work")` may return the `Method` object declared in `Parent` and see the **parent method's** annotation. That is **different** from the annotation being copied onto an overriding method in the subclass.
 
-Đây là lý do không nên áp dụng máy móc “class con kế thừa annotation” cho interface, field, parameter, constructor hoặc method. Nếu framework muốn hỗ trợ các quy tắc đó, nó cần tự truy vết quan hệ và định nghĩa cách hợp nhất metadata.
+This is why you should not mechanically apply "subclasses inherit annotations" to interfaces, fields, parameters, constructors, or methods. If a framework wants to support such rules, it must trace relationships itself and define how metadata is merged.
 
-## 11. Sự khác nhau giữa `getAnnotations()` và `getAnnotationsByType()`
+## 11. Difference between `getAnnotations()` and `getAnnotationsByType()`
 
-Giả sử:
+Suppose:
 
 ~~~java
 @Rule("read")
@@ -567,41 +567,41 @@ Giả sử:
 class DocumentService {}
 ~~~
 
-Khi annotation được lặp, tập annotation runtime trực tiếp ở cấp phần tử có thể gồm **một container `@Rules`**. Vì vậy:
+When an annotation is repeated, the direct runtime annotation set at the element level may consist of **one `@Rules` container**. Therefore:
 
 ~~~java
 DocumentService.class.getDeclaredAnnotations();
 ~~~
 
-trả về các annotation trực tiếp *theo loại hiện diện tại lớp*, không mở `@Rules.value()` thành từng `@Rule`. Trong khi:
+returns the direct annotations *by the type present on the class*, without expanding `@Rules.value()` into individual `@Rule` instances. Meanwhile:
 
 ~~~java
 DocumentService.class.getDeclaredAnnotationsByType(Rule.class);
 ~~~
 
-có thể trả mảng `[Rule("read"), Rule("write")]` đã mở container.
+can return the `[Rule("read"), Rule("write")]` array with the container unwrapped.
 
-Đối với `getAnnotations()`, logic kế thừa có thể bổ sung annotation có `@Inherited`, nhưng API này vẫn không thay thế `getAnnotationsByType` nếu mục tiêu là lấy toàn bộ annotation của một loại repeatable.
+For `getAnnotations()`, inheritance logic may add `@Inherited` annotations, yet this API still does not replace `getAnnotationsByType` when the goal is to retrieve all annotations of a repeatable type.
 
-### Vì sao không nên dùng `getAnnotations().length` để đếm rule?
+### Why shouldn't you use `getAnnotations().length` to count rules?
 
-Đếm ở đây là **số annotation ở mức mà API trả**, có thể gồm container, annotations khác loại và các annotations kế thừa. Nó không tương đương với số quy tắc nghiệp vụ. Hãy đếm:
+The count here is **the number of annotations at the level returned by the API**, which may include containers, annotations of other types, and inherited annotations. It does not equate to the number of business rules. Count with:
 
 ~~~java
 int count =
         DocumentService.class.getAnnotationsByType(Rule.class).length;
 ~~~
 
-nếu mục tiêu đúng là số `Rule` có liên hệ với class đó theo quy tắc associated. Nếu muốn **chỉ các rule tự khai báo**, thay bằng `getDeclaredAnnotationsByType(Rule.class).length`.
+if the exact goal is the number of `Rule` annotations associated with that class per associated rules. If you want **only self-declared rules**, replace it with `getDeclaredAnnotationsByType(Rule.class).length`.
 
-## 12. Khi nào dùng `getDeclared...` để tránh kế thừa ngoài ý muốn?
+## 12. When to use `getDeclared...` to avoid unintended inheritance?
 
-Trong các hệ thống có plugin, scheduler, route hoặc access control, việc tự động thừa hưởng policy có thể là chủ ý hoặc lỗi. Hai lựa chọn:
+In systems with plugins, schedulers, routes, or access control, automatically inheriting policies can be either intentional or a bug. Two options:
 
-- **Chỉ cấu hình ngay trên class:** `getDeclaredAnnotationsByType(Policy.class)`.
-- **Cấu hình theo Java inheritance:** `getAnnotationsByType(Policy.class)` với `@Inherited` đúng trên annotation type.
+- **Only configuration directly on the class:** `getDeclaredAnnotationsByType(Policy.class)`.
+- **Configuration per Java inheritance:** `getAnnotationsByType(Policy.class)` with proper `@Inherited` on the annotation type.
 
-Ví dụ **mảnh mã minh họa**:
+Illustrative snippet:
 
 ~~~java
 Policy[] explicit =
@@ -610,13 +610,13 @@ Policy[] effective =
         target.getAnnotationsByType(Policy.class);
 ~~~
 
-`explicit` phục vụ việc hiển thị “người phát triển đã gắn gì ngay ở đây”, còn `effective` phục vụ việc hỏi “Java reflection tìm thấy các policy nào theo quy tắc associated”.
+`explicit` serves to display "what the developer attached right here", while `effective` serves to ask "which policies Java reflection finds per associated rules".
 
-Với policy ảnh hưởng bảo mật hoặc chi phí, đừng dựa duy nhất vào tên API. Hãy tài liệu hóa: có cho phép kế thừa hay không; shadowing có ưu tiên class con hay không; có cộng dồn từ nhiều superclass hay interface hay không; giá trị trùng và xung đột được xử lý thế nào.
+For policies affecting security or cost, do not rely solely on API names. Document: whether inheritance is allowed; whether shadowing prioritizes subclasses; whether accumulation occurs across multiple superclasses or interfaces; and how duplicate values and conflicts are handled.
 
-### Mặc định `@Inherited` không áp dụng nếu không khai báo
+### By default `@Inherited` does not apply unless declared
 
-Nếu bạn chỉ định nghĩa:
+If you only define:
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -627,11 +627,11 @@ Nếu bạn chỉ định nghĩa:
 }
 ~~~
 
-thì `Policy` **không** được kế thừa qua `@Inherited` chỉ vì nó là repeatable. Repeatable và inheritable là hai khả năng độc lập, cần định nghĩa riêng và đúng cả ở container.
+then `Policy` is **not** inherited via `@Inherited` merely because it is repeatable. Repeatable and inheritable are two independent capabilities that must be defined separately and accurately on the container as well.
 
-## 13. Quy tắc `@Target`, `@Retention`, `@Inherited` và `@Documented` cho container
+## 13. `@Target`, `@Retention`, `@Inherited`, and `@Documented` rules for containers
 
-Một container được dùng bởi `@Repeatable` phải đáp ứng các ràng buộc hợp lệ của Java; ví dụ:
+A container used by `@Repeatable` must satisfy Java's validity constraints; for example:
 
 ~~~java
 @java.lang.annotation.Documented
@@ -652,35 +652,35 @@ Một container được dùng bởi `@Repeatable` phải đáp ứng các ràng
 }
 ~~~
 
-Đây là mảnh mã minh họa. Các điểm cần kiểm tra:
+This is an illustrative snippet. Points to verify:
 
-- Container có **`Label[] value()`**; không dùng `String[] value()`, `List<Label>` hoặc một kiểu không chính xác.
-- Những phần tử khác của container phải có default, để có thể hình thành container khi dùng annotation lặp.
-- Retention của container **không được ngắn hơn** retention của annotation gốc; để reflection runtime hoạt động, dùng `RUNTIME` cho cả hai.
-- `@Target` của container phải hợp lệ/tương thích với nơi annotation gốc được phép lặp. Sử dụng cùng tập target là lựa chọn dễ hiểu.
-- Nếu annotation gốc có `@Inherited`, container cũng phải có `@Inherited`.
-- Nếu annotation gốc có `@Documented`, container cũng phải có `@Documented`.
+- The container has **`Label[] value()`**; do not use `String[] value()`, `List<Label>`, or an incorrect type.
+- Other elements of the container must have defaults so a container can be synthesized when repeatable annotations are used.
+- The container's retention **must not be shorter** than the base annotation's retention; for runtime reflection to work, use `RUNTIME` for both.
+- The container's `@Target` must be valid/compatible with where the base annotation is allowed to repeat. Using the same target set is an easy-to-understand choice.
+- If the base annotation has `@Inherited`, the container must also have `@Inherited`.
+- If the base annotation has `@Documented`, the container must also have `@Documented`.
 
-Nếu `@Label` chỉ được phép trên `TYPE`, đừng đặt nó trên parameter hoặc return type rồi nghĩ `@Repeatable` tự mở rộng phạm vi. `@Repeatable` chỉ thay đổi **số lần sử dụng cùng loại trên một phần tử hợp lệ**, không tự thay đổi target.
+If `@Label` is permitted only on `TYPE`, do not place it on a parameter or return type thinking `@Repeatable` expands scope automatically. `@Repeatable` changes only **how many times the same type can be used on a valid element**, not its target.
 
-## 14. Type-use annotations: phải đọc đúng đối tượng `AnnotatedType`
+## 14. Type-use annotations: you must read the right `AnnotatedType` object
 
-Java 8 cho phép type-use annotation gắn lên **kiểu được dùng** (ví dụ kiểu trả về, kiểu tham số, generic type argument) thay vì gắn vào declaration của method hoặc parameter.
+Java 8 allows type-use annotations to attach to **a type being used** (e.g., return type, parameter type, generic type argument) instead of attaching to the method or parameter declaration.
 
-Giả sử:
+Suppose:
 
 ~~~java
-// Mảnh mã minh họa, @Mark có @Target(TYPE_USE), @Repeatable(Marks.class):
+// Illustrative snippet, @Mark has @Target(TYPE_USE), @Repeatable(Marks.class):
 public @Mark("return-a") @Mark("return-b") String read(
         @Mark("input-a") @Mark("input-b") String input) {
     return input;
 }
 ~~~
 
-Hai `Mark` trước `String` trả về gắn với **return type**; hai `Mark` trước `String input` gắn với **parameter type**. Đọc chúng qua:
+The two `Mark` annotations before the returned `String` attach to the **return type**; the two `Mark` annotations before `String input` attach to the **parameter type**. Read them via:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 Method method = ...;
 Mark[] returns = method.getAnnotatedReturnType()
         .getAnnotationsByType(Mark.class);
@@ -688,17 +688,17 @@ Mark[] inputs = method.getAnnotatedParameterTypes()[0]
         .getAnnotationsByType(Mark.class);
 ~~~
 
-Không nhầm với `method.getAnnotation(Mark.class)` (method declaration) hay `method.getParameters()[0].getAnnotation(Mark.class)` (parameter declaration). Nếu `Mark` chỉ có `TYPE_USE`, hai đường declaration không biểu diễn đúng vị trí bạn muốn.
+Do not confuse these with `method.getAnnotation(Mark.class)` (method declaration) or `method.getParameters()[0].getAnnotation(Mark.class)` (parameter declaration). If `Mark` only has `TYPE_USE`, the two declaration paths do not represent the location you want.
 
-### Với generic type argument
+### For generic type arguments
 
-Với `List<@Mark("a") @Mark("b") String>`, hai annotation ở **type argument `String`**, không phải trên `List` ngoài cùng. Reflection cần kiểm tra `AnnotatedParameterizedType` rồi lấy `getAnnotatedActualTypeArguments()` trước khi đọc `getAnnotationsByType` ở node phù hợp.
+In `List<@Mark("a") @Mark("b") String>`, both annotations are on the **type argument `String`**, not on the outer `List`. Reflection must inspect `AnnotatedParameterizedType` and obtain `getAnnotatedActualTypeArguments()` before calling `getAnnotationsByType` on the appropriate node.
 
-Tương tự, array type có các mức component/dimension; những annotation ở cấp sâu cần đọc qua `AnnotatedArrayType`. Việc chỉ kiểm tra outer `AnnotatedType` không đủ để khẳng định toàn bộ cây kiểu không có annotation.
+Similarly, array types have component/dimension levels; annotations at nested levels must be read via `AnnotatedArrayType`. Checking only the outer `AnnotatedType` is insufficient to claim the entire type tree has no annotations.
 
-## 15. Ví dụ chạy hoàn chỉnh 4 — type-use annotation lặp và truy vấn trực tiếp
+## 15. Complete runnable example 4 — repeated type-use annotations and direct queries
 
-Tạo tệp **TypeUsePresenceDemo.java**:
+Create the file **TypeUsePresenceDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -754,14 +754,14 @@ public class TypeUsePresenceDemo {
 }
 ~~~
 
-Chạy bằng JDK 17+ (phần annotation repeatable/type-use có từ Java 8):
+Run with JDK 17+ (repeatable/type-use annotation features have existed since Java 8):
 
 ~~~bash
 javac TypeUsePresenceDemo.java
 java TypeUsePresenceDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 return=[result-a, result-b]
@@ -770,28 +770,28 @@ method-single=false
 result=Java
 ~~~
 
-Kết quả `method-single=false` không chứng tỏ return type thiếu annotation: nó chỉ nói rằng **method declaration** không có annotation `Detail` được truy xuất theo API đó. Metadata của return/parameter type được đọc ở đúng đối tượng `AnnotatedType`.
+The result `method-single=false` does not prove the return type lacks annotations: it only says that the **method declaration** has no `Detail` annotation retrieved by that API. Metadata on the return/parameter types is read from the right `AnnotatedType` objects.
 
-Type-use annotation không tự thêm null-check, ép kiểu an toàn hoặc validation. Nó chỉ cung cấp metadata; muốn thực thi một hợp đồng phải có logic, checker hoặc framework hiểu đúng loại annotation đang sử dụng.
+Type-use annotations do not automatically add null-checks, safe casts, or validation. They only provide metadata; enforcing a contract requires logic, a checker, or a framework that understands the specific annotation type being used.
 
-## 16. Thứ tự, trùng lặp và quy tắc hợp nhất trong ứng dụng
+## 16. Ordering, duplicates, and merge rules in applications
 
-`getAnnotationsByType(T.class)` trả về một mảng các annotation phù hợp. Nhưng bản thân Java không diễn giải nghiệp vụ của mỗi annotation:
+`getAnnotationsByType(T.class)` returns an array of matching annotations. However, Java itself does not interpret the business semantics of each annotation:
 
-- **Thứ tự:** nếu một framework xử lý lần lượt các annotation, phải quy định thứ tự đó có tạo ưu tiên hay không. Không nên dựa vào thứ tự một cách vô ý khi các rule xung đột.
-- **Trùng giá trị:** hai `@Rule("read")` là hai annotation cùng loại hợp lệ nếu repeatable. Java không tự dedup theo `value()`.
-- **Xung đột:** `@Role("allow")` và `@Role("deny")` không tự có ý nghĩa kết hợp; framework phải quyết định OR/AND/deny-wins hoặc báo lỗi.
-- **Kế thừa:** mặc định Java reflection có quy tắc thay thế: con có annotation cùng loại riêng sẽ chặn đường tìm annotation `ByType` từ cha; không tự hợp nhất.
-- **Vắng mặt:** mảng rỗng không mặc định là “allow all” hay “deny all”. Cần chính sách riêng.
-- **Container:** phải tránh double count khi vừa đọc `getAnnotationsByType` vừa lặp thủ công qua `Container.value()`.
-- **Metadata động:** annotation runtime nằm trong class metadata; thay đổi cấu hình nghiệp vụ sau khi deploy cần cơ chế cấu hình riêng thay vì giả định annotation tự đổi.
+- **Ordering:** if a framework processes annotations sequentially, it must specify whether that order establishes priority. Do not rely on order accidentally when rules conflict.
+- **Duplicate values:** two `@Rule("read")` instances are two valid annotations of the same type if repeatable. Java does not deduplicate by `value()` automatically.
+- **Conflicts:** `@Role("allow")` and `@Role("deny")` do not automatically carry combination semantics; the framework must decide OR/AND/deny-wins or report an error.
+- **Inheritance:** by default Java reflection has a replacement rule: a subclass with its own annotation of the same type blocks the `ByType` lookup path to the parent; it does not merge automatically.
+- **Absence:** an empty array does not mean "allow all" or "deny all" by default. An explicit policy is needed.
+- **Container:** avoid double counting by both calling `getAnnotationsByType` and iterating manually over `Container.value()`.
+- **Dynamic metadata:** runtime annotations live in class metadata; changing business configuration after deployment requires a separate configuration mechanism rather than assuming annotations mutate themselves.
 
-### Ví dụ chính sách tổng hợp hierarchy có kiểm soát
+### Example of a controlled hierarchy aggregation policy
 
-Nếu doanh nghiệp yêu cầu **cộng dồn chính sách khai báo trên từng class cha** thay vì dùng quy tắc `@Inherited` có sẵn, có thể duyệt từng class:
+If business requirements demand **accumulating policies declared on each parent class** instead of using built-in `@Inherited` rules, you can walk each class:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 List<Rule> aggregate = new ArrayList<>();
 for (Class<?> current = target;
         current != null && current != Object.class;
@@ -801,84 +801,84 @@ for (Class<?> current = target;
 }
 ~~~
 
-Đoạn trên cần import `List`, `ArrayList`, `Arrays`, biến `target` và annotation `Rule` đã định nghĩa. Nó **chủ động** gom các annotation khai báo theo hướng class con lên class cha. Đây **không phải** hành vi mặc định của `getAnnotationsByType`. Phải bổ sung định nghĩa rõ về thứ tự ưu tiên, trùng lặp, interface, phương thức override và xử lý security policy trước khi áp dụng thực tế.
+This snippet requires importing `List`, `ArrayList`, `Arrays`, a `target` variable, and a defined `Rule` annotation. It **actively** collects declared annotations walking from subclass up to superclasses. This is **not** the default behavior of `getAnnotationsByType`. You must add clear definitions for precedence, duplicates, interfaces, overridden methods, and security policy handling before applying it in practice.
 
-### An toàn với metadata bảo mật
+### Safety with security metadata
 
-Nếu annotation phục vụ authorization, nên kiểm soát nghiêm ngặt trường hợp không có chính sách và lỗi đọc cấu hình. Không nên “thấy annotation nhưng không đọc đúng container” rồi mặc định cho phép truy cập. Thiết kế theo nguyên tắc bảo vệ tại ranh giới API, có test cho nhiều mức kế thừa và trường hợp có annotation riêng ở subclass.
+If annotations serve authorization, strictly handle missing policies and configuration-reading errors. Never "see annotations yet fail to unwrap the container properly" and default to allowing access. Design with fail-closed protection at API boundaries, with tests covering multiple inheritance levels and subclasses with their own annotations.
 
-## 17. Lỗi phổ biến và cách sửa
+## 17. Common errors and how to fix them
 
-| Lỗi/ngộ nhận | Vì sao sai | Cách sửa |
+| Error / misconception | Why it is wrong | How to fix |
 | --- | --- | --- |
-| `getAnnotation(T.class) == null` nghĩa là không có `T` | `T` có thể gián tiếp nằm trong container | Dùng `getAnnotationsByType(T.class)` |
-| `getAnnotations().length` là số lượng rule lặp | API không mở container | Đếm mảng `ByType` |
-| Class con phải tự có khai báo vì `getAnnotationsByType` thấy annotation | Kế thừa không phải sao chép declaration | So với `getDeclaredAnnotationsByType` |
-| Có `@Inherited` thì luôn merge cha và con | Quy tắc associated có shadowing | Muốn merge phải tự duyệt hierarchy |
-| Annotation trên interface sẽ tự xuất hiện ở class `implements` | `@Inherited` không hoạt động như vậy | Đọc interface riêng nếu hợp đồng yêu cầu |
-| Annotation method cha tự sao chép vào method override | `@Inherited` không áp dụng như thế cho method | Chọn method declaration đúng, framework tự quy định |
-| Thấy `@Tag` trên class con rồi cộng thêm container của cha theo reflection | Có thể double count hoặc sai shadowing | Dùng một đường `ByType` canonical |
-| Không thấy `@Rule` runtime nên tưởng không có trong source | Retention có thể là `CLASS`/`SOURCE` | Chọn `RUNTIME` nếu cần runtime reflection |
-| Container có `String[] value()` | Không thỏa `T[] value()` của repeatable | Dùng đúng loại annotation gốc |
-| Gắn `TYPE_USE` rồi đọc bằng API của declaration | Sai đối tượng metadata | Đọc `AnnotatedType` đúng tầng |
-| Giả định annotation tự enforce validation/nullability | Annotation không tự chạy code | Dùng checker/framework hoặc kiểm tra runtime |
-| Không test case có một `@T` | Có thể bỏ sót direct annotation khi chỉ đọc container | Test 0/1/nhiều/explicit container |
+| `getAnnotation(T.class) == null` means there is no `T` | `T` may be indirectly inside a container | Use `getAnnotationsByType(T.class)` |
+| `getAnnotations().length` equals the count of repeated rules | The API does not unwrap containers | Count the `ByType` array |
+| A subclass must have its own declaration because `getAnnotationsByType` sees an annotation | Inheritance is not copying declarations | Compare with `getDeclaredAnnotationsByType` |
+| Having `@Inherited` always merges parent and child | The `associated` rule has shadowing | Traverse the hierarchy yourself if merging is needed |
+| Annotations on an interface automatically appear on an `implements` class | `@Inherited` does not work that way | Read interfaces separately if the contract requires it |
+| Parent method annotations automatically copy to overriding methods | `@Inherited` does not apply that way to methods | Select the right method declaration; the framework defines custom rules |
+| Seeing `@Tag` on subclass and manually adding parent's container via reflection | Risks double counting or breaking shadowing | Use one canonical `ByType` path |
+| Not seeing `@Rule` at runtime and thinking it is missing from source | Retention may be `CLASS`/`SOURCE` | Choose `RUNTIME` if runtime reflection is needed |
+| Container has `String[] value()` | Fails repeatable `T[] value()` requirement | Use exact base annotation type |
+| Placing `TYPE_USE` and reading with declaration APIs | Wrong metadata target object | Read `AnnotatedType` at the right level |
+| Assuming annotations automatically enforce validation/nullability | Annotations do not run code themselves | Use a checker/framework or runtime checks |
+| Failing to test single `@T` case | Can miss direct annotations when only reading containers | Test 0/1/many/explicit container |
 
-## 18. Ma trận test thiết yếu
+## 18. Essential test matrix
 
-| Đầu vào metadata | Truy vấn | Kết quả kỳ vọng |
+| Metadata input | Query | Expected result |
 | --- | --- | --- |
-| Không có `@T` | `getAnnotationsByType(T.class)` | Mảng rỗng |
-| Một `@T` trực tiếp | `getAnnotation(T.class)` | Tìm được `T` |
-| Hai `@T` lặp | `getAnnotation(T.class)` | Không mở container; thường null nếu không có thừa kế riêng |
-| Hai `@T` lặp | `getAnnotationsByType(T.class)` | Hai phần tử |
-| Container tường minh có hai `@T` | `getDeclaredAnnotationsByType(T.class)` | Hai phần tử |
-| Class con không khai báo, `T` có `@Inherited` | `getAnnotationsByType(T.class)` | Các `T` từ superclass |
-| Cùng class con đó | `getDeclaredAnnotationsByType(T.class)` | Mảng rỗng |
-| Class con khai báo một `@T` riêng | `getAnnotationsByType(T.class)` | Chỉ `T` của class con |
-| Class con khai báo hai `@T` riêng | `getAnnotationsByType(T.class)` | Hai phần tử của class con |
-| Class chỉ implements interface có `@T` | `getAnnotationsByType(T.class)` | Không tự thừa kế qua interface |
-| Method override không có annotation | Truy vấn `Method` của override | Không tự kế thừa method annotation |
-| Hai `TYPE_USE` trên return type | `getAnnotatedReturnType().getAnnotationsByType(T.class)` | Hai phần tử nếu target/retention phù hợp |
+| No `@T` | `getAnnotationsByType(T.class)` | Empty array |
+| One direct `@T` | `getAnnotation(T.class)` | Finds `T` |
+| Two repeated `@T` | `getAnnotation(T.class)` | Does not unwrap container; typically null without separate inheritance |
+| Two repeated `@T` | `getAnnotationsByType(T.class)` | Two elements |
+| Explicit container with two `@T` | `getDeclaredAnnotationsByType(T.class)` | Two elements |
+| Subclass without declaration, `T` has `@Inherited` | `getAnnotationsByType(T.class)` | `T` instances from superclass |
+| That same subclass | `getDeclaredAnnotationsByType(T.class)` | Empty array |
+| Subclass declaring one own `@T` | `getAnnotationsByType(T.class)` | Only subclass's `T` |
+| Subclass declaring two own `@T` | `getAnnotationsByType(T.class)` | Subclass's two elements |
+| Class only implements interface with `@T` | `getAnnotationsByType(T.class)` | Does not automatically inherit via interface |
+| Overriding method without annotation | Query `Method` of override | Does not automatically inherit method annotation |
+| Two `TYPE_USE` on return type | `getAnnotatedReturnType().getAnnotationsByType(T.class)` | Two elements if target/retention match |
 
-Trong ứng dụng, bổ sung test theo trường hợp biên: annotation trùng `value`, xung đột khi subclass có cấu hình mới, container có thuộc tính khác ngoài `value`, và trường hợp loader không có annotation do retention chưa phù hợp.
+In applications, add tests for boundary cases: annotations with duplicate `value`, conflicts when subclasses introduce new configs, containers with elements besides `value`, and loaders missing annotations due to insufficient retention.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-**Bài 1 — Phân biệt bốn quan hệ.** Tự định nghĩa `@Marker` repeatable qua `@Markers` và có `@Inherited`. Cho class A một `@Marker`, class B hai `@Marker`, class C extends B nhưng không khai báo. Với từng class, xác định annotation `Marker` là directly present, indirectly present, present hay associated. Đối chiếu các API `getAnnotation`, `getAnnotationsByType`.
+**Exercise 1 — Distinguish four relationships.** Define a repeatable `@Marker` via `@Markers` with `@Inherited`. Give class A one `@Marker`, class B two `@Marker` annotations, and class C extending B with no declarations. For each class, identify whether `Marker` is directly present, indirectly present, present, or associated. Compare `getAnnotation` and `getAnnotationsByType`.
 
-**Bài 2 — Container tường minh.** Tạo class `Manual` với `@Markers({@Marker("x"), @Marker("y")})` thay vì hai annotation riêng. So sánh `getDeclaredAnnotations().length`, `getDeclaredAnnotation(Marker.class)`, `getDeclaredAnnotation(Markers.class)` và `getDeclaredAnnotationsByType(Marker.class)`.
+**Exercise 2 — Explicit container.** Create class `Manual` with `@Markers({@Marker("x"), @Marker("y")})` instead of two separate annotations. Compare `getDeclaredAnnotations().length`, `getDeclaredAnnotation(Marker.class)`, `getDeclaredAnnotation(Markers.class)`, and `getDeclaredAnnotationsByType(Marker.class)`.
 
-**Bài 3 — Shadowing.** Class cha có `@Marker("base-1")`, `@Marker("base-2")`; class con có `@Marker("child")`. Dùng `getAnnotationsByType` chứng minh chỉ thấy `child`. Viết utility riêng dùng `getDeclaredAnnotationsByType` đi dọc superclass chain để tạo danh sách cộng dồn, ghi rõ ưu tiên khi trùng giá trị.
+**Exercise 3 — Shadowing.** Superclass has `@Marker("base-1")`, `@Marker("base-2")`; subclass has `@Marker("child")`. Use `getAnnotationsByType` to prove only `child` is seen. Write a custom utility using `getDeclaredAnnotationsByType` walking the superclass chain to build an accumulated list, specifying precedence on duplicate values.
 
-**Bài 4 — Ranh giới `@Inherited`.** Đặt repeatable annotation trên interface và method. Tạo implementation và method override. Giải thích vì sao `@Inherited` không tự chuyển những annotation đó sang nơi mới. Viết reflection test.
+**Exercise 4 — Boundaries of `@Inherited`.** Place repeatable annotations on an interface and a method. Create an implementation and an overriding method. Explain why `@Inherited` does not automatically propagate those annotations to the new locations. Write reflection tests.
 
-**Bài 5 — Retention và target.** Cho annotation gốc có `RUNTIME` và container có `CLASS`, dự đoán lỗi khai báo. Sửa đúng meta-annotation rồi dùng reflection đọc nhiều annotation; thử chuyển cả hai về `CLASS` và quan sát kết quả runtime.
+**Exercise 5 — Retention and target.** Give the base annotation `RUNTIME` and the container `CLASS`; predict the declaration error. Fix the meta-annotations, then use reflection to read multiple annotations; try switching both to `CLASS` and observe the runtime result.
 
-**Bài 6 — TYPE_USE.** Viết repeatable `@Qualifier` dùng `TYPE_USE`, đặt hai `@Qualifier` trên kiểu trả về và hai trên kiểu tham số. Truy vấn cả hai bằng `AnnotatedType.getAnnotationsByType`; phân biệt với `Method.getAnnotation`.
+**Exercise 6 — TYPE_USE.** Write a repeatable `@Qualifier` using `TYPE_USE`, place two `@Qualifier` annotations on a return type and two on a parameter type. Query both with `AnnotatedType.getAnnotationsByType`; contrast with `Method.getAnnotation`.
 
-**Bài 7 — Thiết kế framework.** Xây bộ scanner `@Route` trong nhiều class. Quy định từ đầu: chỉ đọc declaration hiện tại hay thừa kế, có hỗ trợ annotation trên interface, cách giải quyết route trùng, và có ưu tiên subclass không. Viết test cho 0/1/nhiều route và container tường minh.
+**Exercise 7 — Framework design.** Build a `@Route` scanner across multiple classes. Decide upfront: read only current declarations or inherit, support interface annotations, resolve duplicate routes, and prioritize subclasses. Write tests for 0/1/many routes and explicit containers.
 
-**Bài 8 — Phân tích lỗi đọc sai.** Một hệ thống dùng `getAnnotation(Permission.class)` để quyết định có kiểm tra quyền hay không. Khi developer thêm `@Permission` thứ hai, hệ thống bỗng không đọc được rule và bỏ qua kiểm tra. Giải thích nguy cơ, đổi sang `getAnnotationsByType`, và thiết kế hành vi mặc định an toàn nếu mảng rỗng/lỗi cấu hình.
+**Exercise 8 — Analyze a misreading bug.** A system calls `getAnnotation(Permission.class)` to decide whether to enforce permission checks. When a developer adds a second `@Permission`, the system suddenly reads no rules and skips checks. Explain the risk, switch to `getAnnotationsByType`, and design safe default behavior for empty arrays or configuration errors.
 
-## 20. Checklist cho người thiết kế annotation consumer
+## 20. Checklist for annotation consumer designers
 
-- Loại annotation cần đọc có `@Repeatable` không? Container là loại nào?
-- Cặp annotation gốc/container có `value()`, `@Target`, `@Retention` tương thích không?
-- Có yêu cầu `@Inherited` không? Nếu có, cả annotation gốc và container đã nhất quán chưa?
-- Truy vấn cần **một annotation**, **mọi annotation logic**, hay **chính xác các annotation khai báo tại phần tử**?
-- Có đang dùng `getAnnotation` để đoán số phần tử lặp không?
-- Có đang vô tình đếm container và các annotation đã mở hai lần không?
-- Quy tắc shadowing từ superclass có đúng với nhu cầu nghiệp vụ không?
-- Annotation trên interface, method, field, parameter hoặc TYPE_USE đã được đọc đúng đối tượng chưa?
-- Retention có cho phép runtime reflection đọc metadata không?
-- Khi không có annotation, giá trị trùng hoặc xung đột, chính sách fallback đã an toàn và kiểm thử được chưa?
-- Đã test 0/1/nhiều annotation, container tường minh, class con không khai báo và class con khai báo riêng chưa?
+- Does the target annotation type have `@Repeatable`? Which type is the container?
+- Do the base/container pair have compatible `value()`, `@Target`, and `@Retention`?
+- Is `@Inherited` required? If so, are both base and container consistent?
+- Does the query need **a single annotation**, **all logical annotations**, or **exact annotations declared on the element**?
+- Are you using `getAnnotation` to guess the count of repeated elements?
+- Are you accidentally double counting the container and the unwrapped annotations?
+- Does superclass shadowing match business requirements?
+- Are annotations on interfaces, methods, fields, parameters, or `TYPE_USE` read from the right object?
+- Does retention permit runtime reflection to read the metadata?
+- When annotations are absent, duplicated, or conflicting, are fallback policies safe and tested?
+- Have you tested 0/1/many annotations, explicit containers, unannotated subclasses, and subclasses with their own annotations?
 
-## 21. Tóm tắt
+## 21. Summary
 
-- **Directly present** nghĩa là annotation loại `T` nằm trực tiếp trên phần tử. **Indirectly present** nghĩa là có container chứa nhiều `T` trực tiếp trên phần tử.
-- **Present** là quan hệ dùng khi truy vấn annotation đơn bằng `getAnnotation(T.class)`; **associated** là quan hệ dùng khi truy vấn nhiều annotation bằng `getAnnotationsByType(T.class)`, gồm mở container và kế thừa hợp lệ.
-- `getDeclaredAnnotationsByType(T.class)` lấy nhiều `T` khai báo tại phần tử nhưng **không** kế thừa; `getAnnotationsByType(T.class)` có thể kế thừa từ superclass nếu `@Inherited` phù hợp.
-- Với annotation lặp, class con khai báo một hoặc nhiều `T` riêng sẽ **không tự hợp nhất** `T` từ superclass trong mảng `ByType`. `@Inherited` không tự truyền metadata qua interface hay method override.
-- Khi làm scanner hoặc framework, chọn đúng API theo ngữ nghĩa, phân biệt annotation gốc với container, và có chính sách rõ cho thứ tự, trùng lặp, xung đột, vắng mặt cùng các tình huống bảo mật.
+- **Directly present** means an annotation of type `T` sits directly on the element. **Indirectly present** means a container holding multiple `T` instances sits directly on the element.
+- **Present** is the relation used for single-annotation queries via `getAnnotation(T.class)`; **associated** is the relation used for multi-annotation queries via `getAnnotationsByType(T.class)`, including container unwrapping and valid inheritance.
+- `getDeclaredAnnotationsByType(T.class)` retrieves multiple `T` instances declared on the element **without** inheritance; `getAnnotationsByType(T.class)` can inherit from superclasses if `@Inherited` applies.
+- For repeatable annotations, a subclass declaring one or more `T` instances of its own **does not automatically merge** `T` from superclasses in the `ByType` array. `@Inherited` does not automatically propagate metadata across interfaces or method overrides.
+- When building scanners or frameworks, pick the API matching the intended semantics, distinguish the base annotation from the container, and establish explicit policies for ordering, duplicates, conflicts, absence, and security scenarios.

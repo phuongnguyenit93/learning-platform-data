@@ -1,123 +1,123 @@
-# Kiểm tra tính năng và khả năng hỗ trợ thay cho suy đoán từ tên bản phát hành
+# Probing Features and Capabilities Instead of Guessing from Release Names
 
-## Mục tiêu và bối cảnh: Tiến hóa API trong Java hiện đại
+## Goals and Context: API Evolution in Modern Java
 
-Khi một API phát triển qua các phiên bản Java, câu hỏi vận hành quan trọng là **“môi trường đang chạy có thật sự cung cấp và cho phép dùng khả năng này không?”**. Câu trả lời không chỉ dựa vào dòng chữ “Java 17”, “Java 21”, phiên bản thư viện hoặc tên một bản phát hành. Cùng một bản JDK có thể được đóng gói với tập module khác nhau, dùng security provider khác nhau, có cờ cấu hình khác nhau và tương tác với môi trường ngoài khác nhau.
+As APIs evolve across Java releases, the critical operational question is **"does the running environment actually provide and permit this capability?"**. The answer cannot rely solely on labels like "Java 17," "Java 21," a library version, or a release name. The very same JDK release can be packaged with different module sets, use different security providers, carry different configuration flags, and interact with different external environments.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **baseline biên dịch**, **JVM release**, **module trong runtime image**, **module đã resolve**, **implementation/provider**, **cấu hình supported/enabled**, **chính sách ứng dụng** và **thao tác thực sự thành công**.
-2. Kiểm tra capability bằng các API chính thức, chẳng hạn `ModuleFinder.ofSystem()`, `ModuleLayer.boot().findModule(...)`, `MessageDigest.getInstance(...)`, `SSLContext.getSupportedSSLParameters()` và `ToolProvider.findFirst(...)`.
-3. Phân biệt `ENABLED`, `UNAVAILABLE`, `DISABLED_BY_POLICY` và `FAILED`; thiết kế fallback có điều kiện, tránh âm thầm đổi hợp đồng giao tiếp/bảo mật.
-4. Viết chương trình Java 17+ chạy độc lập và bộ kiểm thử có cả nhánh được hỗ trợ lẫn không được hỗ trợ; kiểm chứng trên JDK đầy đủ và image đóng gói bằng `jlink`.
+1. Distinguish **compilation baseline**, **JVM release**, **modules in the runtime image**, **resolved modules**, **implementation/provider**, **supported vs. enabled configuration**, **application policy**, and **actual operation success**.
+2. Probe capabilities with official APIs such as `ModuleFinder.ofSystem()`, `ModuleLayer.boot().findModule(...)`, `MessageDigest.getInstance(...)`, `SSLContext.getSupportedSSLParameters()`, and `ToolProvider.findFirst(...)`.
+3. Distinguish `ENABLED`, `UNAVAILABLE`, `DISABLED_BY_POLICY`, and `FAILED`; design conditional fallbacks without silently altering communication or security contracts.
+4. Write a standalone Java 17+ program and test suite covering both supported and unsupported paths; verify on a full JDK and a `jlink`-built image.
 
-Cơ chế module và service provider thuộc Java hiện đại, xuất hiện cùng Java Platform Module System (JPMS) từ Java 9. Bài ưu tiên những API và cách triển khai vẫn áp dụng cho JDK hiện hành; ví dụ sử dụng **baseline Java 17** để bảo đảm mã biên dịch được và dễ kiểm thử.
+Modules and service providers belong to modern Java, introduced with the Java Platform Module System (JPMS) in Java 9. This lesson prioritizes APIs and practices still applicable to current JDKs; examples use a **Java 17 baseline** so code compiles cleanly and is straightforward to test.
 
-## 1. Một “phiên bản” trả lời được gì và không trả lời được gì?
+## 1. What Can a "Version" Answer, and What Can It Not?
 
-Phiên bản JVM giúp ghi nhận mốc tương thích ở mức ngôn ngữ, class file và API tiêu chuẩn. Ví dụ từ Java 10 trở lên:
+The JVM version records compatibility milestones at the language, class-file, and standard-API levels. For example, on Java 10 and newer:
 
 ```java
 int runtimeFeature = Runtime.version().feature();
 ```
 
-Đây là **đoạn trích**, không phải chương trình độc lập. `Runtime.version()` có từ Java 9, nhưng **phương thức `feature()` được giới thiệu trong Java 10**; nếu cần hỗ trợ chạy trực tiếp trên Java 9 thì không được gọi `feature()` trong mã biên dịch theo baseline 9.
+This is a **snippet**, not a standalone program. `Runtime.version()` existed in Java 9, but **the `feature()` method was introduced in Java 10**; if you need to run directly on Java 9, do not call `feature()` in code compiled against a Java 9 baseline.
 
-Những kết luận dưới đây đều thiếu cơ sở:
+All of the conclusions below are unfounded:
 
 ```java
-// Các ví dụ SAI về tư duy: nhãn release không phải feature probe.
+// WRONG mental model examples: a release label is not a feature probe.
 boolean sha3Ready = Runtime.version().feature() >= 9;
 boolean httpClientReady = Runtime.version().feature() >= 11;
 boolean tls13Negotiated = Runtime.version().feature() >= 11;
 ```
 
-Tại sao sai?
+Why are they wrong?
 
-- Tên thuật toán `SHA3-256` có từ Java 9, nhưng cần security provider hiện hành cung cấp implementation.
-- HTTP Client là API chuẩn từ Java 11 trong module `java.net.http`; một runtime image tùy chỉnh có thể đã loại module đó. Module có trong image cũng chưa chắc được resolve vào module layer mà ứng dụng dùng.
-- TLS 1.3 có thể được provider hỗ trợ nhưng bị tắt trong cấu hình endpoint hoặc không thương lượng được với peer. Tên JVM release không chứng minh phiên kết nối dùng TLS 1.3.
+- The `SHA3-256` algorithm name appeared in Java 9, yet it still requires an active security provider supplying its implementation.
+- HTTP Client is a standard API since Java 11 in the `java.net.http` module; a custom runtime image may have excluded that module. Even a module present in the image is not guaranteed to be resolved in the module layer your application uses.
+- TLS 1.3 may be supported by the provider yet disabled in endpoint configuration or fail to negotiate with the peer. The JVM release name does not prove a session negotiated TLS 1.3.
 
-Cũng **không so sánh tên bản phát hành bằng chuỗi**:
+Also **do not compare release names as strings**:
 
 ```text
-"9".compareTo("17") > 0  // đúng về thứ tự từ điển, sai về thứ tự số phiên bản
+"9".compareTo("17") > 0  // true in lexicographical order, wrong in version-number order
 ```
 
-Dùng `Runtime.version()`, thông tin vendor/build, toolchain và manifest để **chẩn đoán**. Dùng probe ở đúng tầng để quyết định **khả năng thực tế**.
+Use `Runtime.version()`, vendor/build metadata, toolchain info, and manifests for **diagnostics**. Probe at the appropriate layer to determine **actual capability**.
 
-## 2. Bản đồ các tầng hỗ trợ
+## 2. Map of Support Layers
 
-| Cấp độ | Câu hỏi kiểm tra | Công cụ/API thích hợp | Chưa bảo đảm điều gì? |
+| Layer | Question Checked | Appropriate Tool/API | What Is Still Not Guaranteed? |
 | --- | --- | --- | --- |
-| Build/API | Source có thể dùng API theo mốc Java cam kết? | `javac --release 17`, compile/test CI. | Chưa bảo đảm provider hoặc module tùy chọn ở máy đích có mặt. |
-| JVM version | Release feature của JVM đang chạy là bao nhiêu? | `Runtime.version().feature()`, `java --version`. | Không biết tính năng cụ thể được bật hay bị loại khỏi image. |
-| Runtime image | Module hệ thống được đóng gói không? | `ModuleFinder.ofSystem().find(name)`, `java --list-modules`. | Module có thể chưa được resolve trong layer. |
-| Module layer | Module có thể được tìm thấy trong layer đang xét? | `ModuleLayer.boot().findModule(name)` hoặc custom layer. | Không tự cấp quyền `exports/opens`, không chứng minh API hoạt động. |
-| Class/method | Chữ ký API có thật ở runtime không? | `Class.forName`, `Class.getMethod` trong trường hợp tương thích động. | Không biết dependency, chính sách, quyền và hành vi thực thi. |
-| Service/provider | Có implementation cho capability? | `getInstance(...)`, `ServiceLoader`, `ToolProvider.findFirst`. | Provider có thể hỏng, không phù hợp policy hoặc thao tác thất bại. |
-| Configuration | Feature do implementation hỗ trợ và có được bật không? | `SSLContext` supported/default params; config/feature flag. | Chưa chứng minh peer, mạng, chứng chỉ hoặc workload thực tế. |
-| Operation | Tác vụ cụ thể thành công theo hợp đồng không? | Integration test, xử lý ngoại lệ, xác minh kết quả. | Không bảo đảm trạng thái mạng, file, credential không thay đổi sau đó. |
+| Build/API | Can source use APIs within the committed Java baseline? | `javac --release 17`, CI compile/test. | Does not guarantee optional providers or modules exist on the target host. |
+| JVM version | What is the running JVM's feature release? | `Runtime.version().feature()`, `java --version`. | Does not tell whether a specific feature is enabled or stripped from the image. |
+| Runtime image | Is the system module packaged in the image? | `ModuleFinder.ofSystem().find(name)`, `java --list-modules`. | The module might not be resolved in the layer. |
+| Module layer | Is the module found in the active layer? | `ModuleLayer.boot().findModule(name)` or custom layer. | Does not grant `exports/opens` access or prove the API works. |
+| Class/method | Does the API signature exist at runtime? | `Class.forName`, `Class.getMethod` for dynamic compatibility. | Does not reveal dependencies, policy, permissions, or execution behavior. |
+| Service/provider | Is there an implementation for the capability? | `getInstance(...)`, `ServiceLoader`, `ToolProvider.findFirst`. | The provider might be broken, disallowed by policy, or fail on execution. |
+| Configuration | Is the feature supported by the implementation and enabled? | `SSLContext` supported/default params; config/feature flags. | Does not prove peer, network, certificates, or real workload success. |
+| Operation | Does the concrete task succeed per contract? | Integration tests, exception handling, output verification. | Does not guarantee network, files, or credentials will not change afterward. |
 
-Một quyết định chỉ nên trả `ENABLED` sau khi xác minh **những điều kiện liên quan tới thao tác**:
+A decision should return `ENABLED` only after verifying **the conditions relevant to the operation**:
 
 ```text
-Yêu cầu nghiệp vụ
+Business request
      |
-Feature được chính sách cho phép?
+Is the feature permitted by policy?
      | no -> DISABLED_BY_POLICY
      | yes
-Implementation/module/provider phù hợp có mặt?
+Is the required implementation/module/provider present?
      | no -> UNAVAILABLE
      | yes
-Đã kiểm tra config/khả năng thực thi cần thiết?
-     | no -> FAILED/UNAVAILABLE theo nguyên nhân
+Checked required config/executability?
+     | no -> FAILED/UNAVAILABLE depending on cause
      | yes
-Thực hiện thao tác và kiểm tra kết quả
+Execute operation and verify result
      | success -> COMPLETED
-     | failure -> FAILED (gắn nguyên nhân)
+     | failure -> FAILED (with cause)
 ```
 
-Tùy loại capability, việc kiểm tra có thể thực hiện ngay khi startup, trước khi nhận một loại request hoặc tại thời điểm thực hiện. Không cần chạy mọi probe cho mọi request nếu trạng thái ổn định; ngược lại không cache vĩnh viễn kết quả phụ thuộc mạng, file, credential hoặc peer từ startup.
+Depending on the capability, checks can run at startup, before accepting a request class, or at execution time. You do not need to rerun every probe on every request when state is stable; conversely, never permanently cache startup probe results for things that depend on networks, files, credentials, or peers.
 
-## 3. Module có trong image khác module đã resolve
+## 3. Modules Installed in an Image vs. Resolved Modules
 
-Java 9 đưa cơ chế JPMS, nhờ đó ứng dụng biết các module hệ thống nào thực sự có trong runtime image:
+Java 9 introduced JPMS, enabling applications to inspect which system modules actually exist in the runtime image:
 
 ```java
-// Trích đoạn: dùng java.lang.module.ModuleFinder.
+// Snippet: using java.lang.module.ModuleFinder.
 boolean installed = ModuleFinder.ofSystem()
         .find("java.net.http").isPresent();
 
-// Module trong boot layer:
+// Module in the boot layer:
 boolean resolved = ModuleLayer.boot()
         .findModule("java.net.http").isPresent();
 ```
 
-`ModuleFinder.ofSystem()` nhìn vào **module trong runtime image**, còn `ModuleLayer.boot().findModule(...)` tìm module đã định nghĩa trong **boot layer hoặc layer cha**. Hai câu hỏi khác nhau: một module có thể tồn tại nhưng chưa được resolve.
+`ModuleFinder.ofSystem()` inspects **modules in the runtime image**, whereas `ModuleLayer.boot().findModule(...)` searches modules resolved in **the boot layer or a parent layer**. These are two different questions: a module can exist in the image yet remain unresolved.
 
-Lưu ý thêm:
+Additional notes:
 
-- Ứng dụng có thể định nghĩa module ở **custom ModuleLayer**. Nếu feature thuộc plugin được load ở layer riêng, kiểm tra layer đó, không mặc định boot layer chứa mọi module.
-- Dù module có mặt và resolved, ranh giới `requires`, `exports` và `opens` vẫn có ý nghĩa. `findModule` không cấp quyền reflection hay cho phép sử dụng package không export.
-- Với module ứng dụng từ module path, `ModuleFinder.ofSystem()` không phải phép liệt kê mọi module người dùng đã cung cấp; nó chỉ tìm **system modules**. Để kiểm tra module bên ngoài, cần module finder/layer tương ứng.
-- Module `java.net.http` được giới thiệu từ Java 11. Một runtime Java 17/21 được tạo với `jlink` có thể không chứa nó; việc chạy ở release cao hơn **không bảo đảm** nó hiện diện.
+- Applications may define modules in a **custom `ModuleLayer`**. If a feature belongs to a plugin loaded into its own layer, inspect that layer rather than assuming the boot layer holds every module.
+- Even when a module is present and resolved, `requires`, `exports`, and `opens` boundaries still apply. `findModule` does not grant reflection access or allow using unexported packages.
+- For application modules on the module path, `ModuleFinder.ofSystem()` does not list every user-supplied module; it looks only at **system modules**. Use the corresponding module finder or layer for external modules.
+- The `java.net.http` module was introduced in Java 11. A Java 17/21 runtime built with `jlink` can exclude it; running a higher release **does not guarantee** it is present.
 
-Để kiểm tra image trên đúng máy deploy:
+To inspect the image on the actual deployment host:
 
 ```bash
 java --version
 java --list-modules
 ```
 
-Khi dùng image tùy chỉnh, phải chạy lệnh `java` **bên trong image đó**, tránh vô tình dùng JDK khác từ `PATH`. Kết quả `--list-modules` là chứng cứ packaging, không phải kết quả test API/network.
+When using a custom image, invoke the `java` binary **inside that image** to avoid accidentally picking up another JDK from `PATH`. `--list-modules` output is packaging evidence, not an API or network test result.
 
-## 4. Provider mật mã: kiểm tra thuật toán thay vì mốc Java
+## 4. Cryptographic Providers: Probe Algorithms Instead of Java Milestones
 
-JCA cung cấp cơ chế truy vấn implementation qua tên thuật toán. Ví dụ:
+JCA provides a mechanism to look up implementations by algorithm name. Example:
 
 ```java
-// Trích đoạn, cần import MessageDigest, NoSuchAlgorithmException, Optional.
+// Snippet; requires importing MessageDigest, NoSuchAlgorithmException, Optional.
 Optional<MessageDigest> trySha3() {
     try {
         return Optional.of(MessageDigest.getInstance("SHA3-256"));
@@ -127,20 +127,20 @@ Optional<MessageDigest> trySha3() {
 }
 ```
 
-`MessageDigest.getInstance("SHA3-256")` hỏi **các security provider đã đăng ký**, trả implementation thực hoặc ném `NoSuchAlgorithmException`. Nó chính xác hơn điều kiện `Runtime.version().feature() >= 9`. Để chẩn đoán, có thể xem `digest.getProvider().getName()`. Không cần hard-code tên provider nếu hợp đồng không yêu cầu cụ thể.
+`MessageDigest.getInstance("SHA3-256")` queries **registered security providers**, returning an actual implementation or throwing `NoSuchAlgorithmException`. This is far more accurate than `Runtime.version().feature() >= 9`. For diagnostics, you can inspect `digest.getProvider().getName()`. Avoid hardcoding provider names unless the contract specifically requires one.
 
-Cách xử lý phải theo hợp đồng:
+Handling must follow the contract:
 
-1. Nếu thuật toán **bắt buộc** cho một định dạng dữ liệu/giao thức, khi không có implementation phải báo lỗi **UNAVAILABLE** hoặc fail startup. Không tự thay `SHA3-256` bằng `SHA-256` chỉ vì cả hai dài 256 bit.
-2. Nếu giao thức **cho phép thương lượng** nhiều thuật toán, hãy chọn từ danh sách được policy cho phép và ghi rõ tên được chọn trong metadata.
-3. Có provider chưa chắc thao tác thành công; test vector và kiểm tra độ dài/kết quả ở dữ liệu thật giúp phát hiện lỗi cấu hình/implementation.
-4. Chỉ bắt `NoSuchAlgorithmException` để diễn giải trường hợp **provider không có thuật toán**. Đừng bắt bừa `Exception` hay `Error` và xem mọi lỗi là “unsupported”; ví dụ lỗi class linkage/provider hỏng là lỗi khác.
+1. If an algorithm is **mandatory** for a data format or protocol, missing implementations must report **UNAVAILABLE** or fail startup. Never silently substitute `SHA-256` for `SHA3-256` merely because both produce 256 bits.
+2. If a protocol **allows negotiation** among algorithms, choose from a policy-approved list and record the selected name in metadata.
+3. Having a provider does not ensure operations succeed; test vectors and length/output checks on real data uncover misconfiguration or broken implementations.
+4. Catch only `NoSuchAlgorithmException` to represent **provider lacks the algorithm**. Do not catch broad `Exception` or `Error` and label everything "unsupported"; class-linkage errors or broken providers are distinct failures.
 
-Thông tin Java release vẫn hữu ích trong log hỗ trợ kỹ thuật, nhưng không được dùng làm giá trị thay thế cho kết quả `getInstance`.
+Java release metadata remains useful in technical support logs, but never as a substitute for `getInstance` results.
 
-## 5. TLS: supported, enabled và negotiated là ba trạng thái khác nhau
+## 5. TLS: Supported, Enabled, and Negotiated Are Three Different States
 
-Với JSSE:
+With JSSE:
 
 ```java
 SSLContext ssl = SSLContext.getDefault();
@@ -148,50 +148,50 @@ String[] supported = ssl.getSupportedSSLParameters().getProtocols();
 String[] enabledByDefault = ssl.getDefaultSSLParameters().getProtocols();
 ```
 
-Đây là **đoạn trích**; cần import `javax.net.ssl.SSLContext` và xử lý exception phù hợp.
+This is a **snippet**; import `javax.net.ssl.SSLContext` and handle exceptions appropriately.
 
-- **Supported**: provider triển khai protocol mà `SSLContext` công bố; không nói rằng protocol đó được khuyến nghị hoặc được phép tại endpoint.
-- **Default-enabled**: những protocol trong cấu hình mặc định của context; từng socket/engine có thể được cấu hình khác.
-- **Enabled thực tế**: cấu hình trên `SSLSocket` hoặc `SSLEngine` ở thời điểm chuẩn bị handshake.
-- **Negotiated**: phiên bản/cipher thật đã thống nhất **sau khi handshake thành công** và xác minh peer theo chính sách.
+- **Supported**: protocols the `SSLContext`'s provider implements; does not mean a protocol is recommended or allowed at an endpoint.
+- **Default-enabled**: protocols enabled in the context's default configuration; individual sockets/engines may configure differently.
+- **Actually enabled**: the configuration on an `SSLSocket` or `SSLEngine` right before the handshake.
+- **Negotiated**: the actual protocol/cipher agreed upon **after a successful handshake** and policy-compliant peer verification.
 
-Kiểm tra `TLSv1.3` xuất hiện trong supported **không đủ** để kết luận một kết nối đã sử dụng TLS 1.3. Cần kiểm tra protocol/cipher đã đàm phán, trust/certificate, endpoint identification, ALPN (nếu giao thức yêu cầu), remote peer và giới hạn bảo mật.
+Seeing `TLSv1.3` in supported protocols is **not enough** to claim a connection used TLS 1.3. Inspect the negotiated protocol/cipher, trust/certificates, endpoint identification, ALPN (if required by the protocol), remote peer, and security constraints.
 
-Cũng không tự hạ xuống protocol không đạt chính sách chỉ vì môi trường hiện tại có vẻ “không hỗ trợ” lựa chọn mới. Nếu cấu hình bảo mật bắt buộc một protocol, phải fail rõ ràng khi thiếu.
+Likewise, never downgrade to a policy-violating protocol just because the current environment appears "not to support" the newer option. If security configuration mandates a protocol, fail explicitly when it is unavailable.
 
-## 6. Service và công cụ tùy chọn
+## 6. Services and Optional Tools
 
-Một JVM chạy ứng dụng không nhất thiết chứa compiler Java. Java 9 cung cấp `ToolProvider`:
+A JVM running an application does not necessarily include the Java compiler. Java 9 introduced `ToolProvider`:
 
 ```java
 boolean canCompileDynamically =
         java.util.spi.ToolProvider.findFirst("javac").isPresent();
 ```
 
-Một runtime image được tạo từ subset module có thể bỏ `jdk.compiler`, dù JVM phát hành theo cùng mốc với JDK đầy đủ. Nếu chức năng biên dịch động là optional, tắt đúng chức năng đó khi `javac` không có. Nếu biên dịch động là yêu cầu bắt buộc, startup có thể fail với thông báo rõ. `findFirst("javac")` chỉ cho biết có tool provider tương ứng; chưa chứng minh compile của dự án thành công.
+A runtime image built from a module subset can omit `jdk.compiler`, even when the JVM shares the same release number as a full JDK. If dynamic compilation is optional, disable that capability cleanly when `javac` is absent. If dynamic compilation is mandatory, startup can fail with a clear message. `findFirst("javac")` only shows that the tool provider exists; it does not prove project compilation will succeed.
 
-Đối với plugin/provider do dự án tự định nghĩa, dùng `ServiceLoader` thay vì đoán từ version JAR:
+For project-defined plugins/providers, use `ServiceLoader` instead of guessing from JAR versions:
 
 ```java
-// Trích đoạn minh họa: ReportExporter là SPI của ứng dụng, cần tự định nghĩa.
+// Illustrative snippet: ReportExporter is an app-defined SPI.
 for (ReportExporter exporter :
         java.util.ServiceLoader.load(ReportExporter.class)) {
     if (exporter.supports("pdf")) {
-        // Chỉ chọn sau khi xét cấu hình/policy và kiểm thử chức năng.
+        // Select only after checking config/policy and testing functionality.
     }
 }
 ```
 
-`ServiceLoader` tìm implementation qua metadata/module `provides ... with ...` hoặc khai báo service phù hợp, tùy classpath/module path. Một thư viện “có hỗ trợ PDF” trên website không có nghĩa provider được đóng gói/đăng ký trong deployment này. Nếu provider lỗi hoặc bị `ServiceConfigurationError`, cần ghi nhận đúng là lỗi provider, không giả định tính năng vắng mặt là bình thường.
+`ServiceLoader` discovers implementations via `provides ... with ...` module declarations or service descriptors depending on classpath/module path. A library claiming "supports PDF" on its website does not mean the provider is packaged and registered in this deployment. If a provider fails or throws `ServiceConfigurationError`, record it accurately as a provider error rather than assuming the feature is harmlessly absent.
 
-## 7. API mới hơn baseline: kiểm tra chữ ký có giới hạn
+## 7. APIs Newer Than Baseline: Limited Signature Probing
 
-Giả sử ứng dụng phải chạy trên **Java 17+** nhưng muốn dùng API **virtual threads** ổn định từ Java 21. Mã biên dịch bằng `javac --release 17` không thể gọi trực tiếp `Thread.ofVirtual()`, vì chữ ký chưa có trong Java 17.
+Suppose an application must run on **Java 17+** while wanting to use **virtual threads**, stabilized in Java 21. Source compiled with `javac --release 17` cannot directly call `Thread.ofVirtual()`, because that signature does not exist in Java 17.
 
-Có thể hỏi **chữ ký public** bằng reflection:
+You can query the **public signature** via reflection:
 
 ```java
-// Trích đoạn method, dùng API Java 17 trở xuống:
+// Method snippet using Java 17 or earlier APIs:
 static boolean hasVirtualThreadBuilder() {
     try {
         Thread.class.getMethod("ofVirtual");
@@ -202,21 +202,21 @@ static boolean hasVirtualThreadBuilder() {
 }
 ```
 
-Điều này chỉ kết luận phương thức có tồn tại; nó chưa kiểm chứng thực thi thread, quyền tài nguyên hoặc hiệu năng. Nếu cần dùng thật, có ba hướng đúng:
+This only establishes that the method exists; it does not verify thread execution, resource permissions, or performance. To actually use it, there are three sound options:
 
-- Nâng **baseline** lên Java 21, rồi dùng API trực tiếp và khai báo yêu cầu deployment.
-- Tách adapter Java 21 ra artifact/source set riêng, chỉ load adapter khi môi trường đáp ứng hợp đồng và kiểm thử nó trên Java 21.
-- Dùng reflection/MethodHandles tại một biên tương thích hẹp và kiểm thử đủ nhánh lookup/invocation; tránh làm toàn bộ nghiệp vụ phụ thuộc reflection.
+- Raise the **baseline** to Java 21, call the API directly, and declare the deployment requirement.
+- Isolate a Java 21 adapter into a separate artifact/source set, load the adapter only when the environment meets the contract, and test it on Java 21.
+- Use reflection/`MethodHandles` behind a narrow compatibility boundary and thoroughly test both lookup and invocation branches; avoid making core business logic depend pervasively on reflection.
 
-Việc biên dịch class chứa lời gọi API mới bằng Java 21 rồi bọc `if (version >= 21)` **không đủ** để bảo đảm artifact chạy được trên Java 17: class file version, direct linkage và module/API đều phải tương thích. Một class có thể không load được trước khi điều kiện chạy.
+Compiling a class containing calls to a newer API under Java 21 and wrapping it in `if (version >= 21)` is **not enough** for an artifact to run on Java 17: class-file version, direct linkage, and module/API availability must all align. A class can fail to load before the `if` condition ever runs.
 
-Với tính năng **preview/incubator**, việc nó hiện diện trong bản JDK không có nghĩa đã ổn định hoặc được bật mặc định. Dựa vào trạng thái chính thức và các tùy chọn build/runtime của đúng release. Tránh coi preview feature là cam kết tương thích cho mọi release sau đó.
+For **preview/incubator** features, their presence in a JDK release does not mean they are stable or enabled by default. Rely on official status and build/runtime flags for that exact release. Avoid treating preview features as compatibility guarantees across future releases.
 
-## 8. Chương trình Java 17+ hoàn chỉnh
+## 8. Complete Java 17+ Program
 
-Chương trình sau kiểm tra **nhiều tầng capability thật** trong một lượt, không cần mạng hoặc thư viện bên thứ ba. Nó dùng release version **chỉ để biết baseline**, kiểm tra riêng hệ module, provider thuật toán, danh sách TLS supported/default, công cụ compiler và chính sách ứng dụng.
+The following program probes **multiple real capability layers** in one pass, without network access or third-party libraries. It uses the release version **solely to verify the baseline**, and separately checks modules, cryptographic providers, TLS supported/default protocol sets, the compiler tool, and application policy.
 
-Lưu tệp **`CapabilityCheckDemo.java`**:
+Save as **`CapabilityCheckDemo.java`**:
 
 ```java
 import java.lang.module.ModuleFinder;
@@ -294,14 +294,14 @@ public final class CapabilityCheckDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 --release 17 CapabilityCheckDemo.java
 java CapabilityCheckDemo
 ```
 
-Stdout khi chạy thành công trên JDK 24 có JSSE:
+Stdout when run successfully on JDK 24 with JSSE:
 
 ```text
 PASS runtime version recorded as metadata
@@ -313,99 +313,99 @@ PASS support and policy treated separately
 ALL CHECKS PASSED
 ```
 
-**Đọc kết quả cho đúng:**
+**Reading the results accurately:**
 
-1. `PASS runtime version recorded as metadata` chỉ nói ví dụ có baseline Java 17 trở lên. Không dùng nó để suy ra thuật toán/module/protocol.
-2. `PASS installed and resolved modules inspected` chứng minh phép kiểm tra logic giữa module hệ thống đã resolve và module trong image nhất quán. Nó **không** nói `java.net.http` phải có trong mọi runtime.
-3. `PASS JCA provider probed and absent path tested` xác minh đường hỗ trợ khi `SHA3-256` có provider và nhánh âm cho tên thuật toán không tồn tại. Nếu SHA3 là **bắt buộc**, code nghiệp vụ phải fail khi `sha3.isEmpty()`.
-4. `PASS TLS supported and default-enabled checked` xác minh tập default-enabled nằm trong tập supported của context. Đây **không phải** handshake test. Demo yêu cầu `SSLContext.getDefault()` tạo được context; nếu môi trường không cung cấp JSSE thích hợp, phải báo lỗi capability thiếu.
-5. `PASS tooling availability probed` chỉ kiểm tra provider của `javac` và nhất quán với system module, không tự chạy compiler.
-6. Các assertion `decision(...)` kiểm tra nhánh **policy trước, capability sau**. Feature có implementation nhưng bị policy cấm phải là `DISABLED_BY_POLICY`, không là `ENABLED`.
+1. `PASS runtime version recorded as metadata` states only that the example runs on a Java 17 or higher baseline. Do not use it to infer algorithms, modules, or protocols.
+2. `PASS installed and resolved modules inspected` verifies logical consistency between resolved system modules and modules present in the image. It does **not** claim `java.net.http` exists in every runtime.
+3. `PASS JCA provider probed and absent path tested` verifies the supported path when `SHA3-256` has a provider and the negative branch for a nonexistent algorithm name. If SHA-3 is **mandatory**, business code must fail when `sha3.isEmpty()`.
+4. `PASS TLS supported and default-enabled checked` verifies that the default-enabled set is a subset of the context's supported set. This is **not** a handshake test. The demo requires `SSLContext.getDefault()` to construct a context; if an environment lacks a JSSE provider, it must report a missing capability.
+5. `PASS tooling availability probed` checks only the `javac` tool provider and consistency with the system module; it does not invoke the compiler.
+6. The `decision(...)` assertions test **policy first, capability second**. A feature that has an implementation yet is forbidden by policy must evaluate to `DISABLED_BY_POLICY`, not `ENABLED`.
 
-Các dòng PASS là kết quả **kiểm thử cơ chế phát hiện và xử lý**. Chúng không in các giá trị `installed`, `resolved`, `sha3.isPresent()` hay `compilerTool`, vì những giá trị ấy tùy runtime. Khi chẩn đoán triển khai, log cụ thể từng giá trị kèm provider/image/operation có liên quan.
+These PASS lines report **verification of the detection and handling logic**. They omit printing raw `installed`, `resolved`, `sha3.isPresent()`, or `compilerTool` booleans because those vary by runtime. In deployment diagnostics, log concrete values alongside the relevant provider, image, or operation.
 
-## 9. Cách quyết định fallback an toàn
+## 9. Deciding Safe Fallbacks
 
-Một probe không thể tự quyết định thay đổi giao thức. Nên phân loại kết quả rõ ràng:
+A probe must not unilaterally change protocols. Categorize outcomes clearly:
 
-| Trạng thái | Nghĩa | Hướng xử lý |
+| Status | Meaning | Action |
 | --- | --- | --- |
-| `ENABLED` | Có implementation, policy cho phép và các điều kiện cần đã được xác nhận. | Thực hiện, tiếp tục xử lý lỗi runtime tại thao tác. |
-| `UNAVAILABLE` | Module, provider, method hoặc service cần thiết không có. | Thông báo thiếu capability, tắt phần tùy chọn hoặc fail startup nếu bắt buộc. |
-| `DISABLED_BY_POLICY` | Tính năng có thể tồn tại nhưng ứng dụng/tổ chức cấm. | Không cố kích hoạt hay fallback vượt chính sách. |
-| `FAILED` | Thao tác gặp lỗi IO, network, certificate, quyền, initialization hoặc bug. | Báo lỗi đúng nguyên nhân; retry/fail theo hợp đồng. |
+| `ENABLED` | Implementation exists, policy allows it, and prerequisites are verified. | Proceed, while still handling runtime errors during the operation. |
+| `UNAVAILABLE` | Required module, provider, method, or service is absent. | Report missing capability, disable optional feature, or fail startup if required. |
+| `DISABLED_BY_POLICY` | Capability may exist, yet application/organization policy forbids it. | Do not try to activate it or fall back around the policy. |
+| `FAILED` | Operation encountered an I/O, network, certificate, permission, initialization, or bug failure. | Report exact cause; retry/fail per contract. |
 
-Ví dụ:
+Examples:
 
-- Một service cho phép xuất báo cáo **CSV hoặc JSON** và plugin JSON vắng mặt: có thể đưa CSV nếu người dùng/giao thức chấp thuận.
-- Một giao thức chữ ký quy định **SHA3-256**: provider thiếu thì **không** tự chuyển sang SHA-256.
-- Policy TLS bắt buộc TLS 1.3: nếu endpoint chưa thể thương lượng, **không** hạ xuống giao thức bị cấm.
-- Công cụ build động optional thiếu `jdk.compiler`: có thể tắt mục “Compile” mà không ảnh hưởng chức năng đọc dữ liệu.
-- Module có đầy đủ nhưng đọc file bị từ chối: đó là lỗi quyền hoặc tài nguyên, không phải dấu hiệu “JDK release chưa hỗ trợ”.
+- A service supports exporting reports as **CSV or JSON** and the JSON plugin is absent: offering CSV is fine if users/protocol accept it.
+- A signing protocol specifies **SHA3-256**: if the provider is missing, **do not** silently fall back to SHA-256.
+- TLS policy mandates TLS 1.3: if the endpoint cannot negotiate it, **do not** downgrade to a prohibited protocol.
+- An optional live-build tool lacks `jdk.compiler`: you can disable the "Compile" action without disrupting data reading.
+- Modules are complete, yet reading a file is denied: that is a permissions or resource error, not a sign that "the JDK release is unsupported."
 
-Nếu feature **bắt buộc và ổn định** (ví dụ module chính, provider mã hóa được yêu cầu), kiểm tra lúc startup hoặc readiness. Nếu feature **phụ thuộc môi trường đang thay đổi** (kết nối mạng, tài nguyên file, token/quyền), phải tiếp tục kiểm soát lỗi tại thời điểm dùng và không coi startup probe là bảo đảm suốt đời ứng dụng.
+If a feature is **mandatory and static** (such as a core module or required cryptographic provider), check it at startup or readiness. If a feature **depends on mutable external state** (network connections, file resources, tokens/permissions), handle failures at operation time and never treat a startup probe as a lifetime guarantee.
 
-## 10. Baseline build và runtime image đều cần xác minh
+## 10. Both Build Baseline and Runtime Image Require Verification
 
-### 10.1. `--release` giúp khóa API nguồn
+### 10.1. `--release` Locks Down Source APIs
 
 ```bash
 javac --release 17 CapabilityCheckDemo.java
 ```
 
-`--release 17` yêu cầu compiler biên dịch với ngôn ngữ/API chuẩn của Java 17 và class-file target phù hợp. Nó giúp ngăn vô tình gọi API chỉ có ở release mới hơn. Cờ `-source 17 -target 17` đơn thuần trên JDK mới không tương đương hoàn toàn với `--release 17` nếu còn để code tham chiếu API của JDK mới.
+`--release 17` instructs the compiler to compile against Java 17's language/standard APIs and matching class-file target. It prevents accidentally calling APIs introduced only in newer releases. Simply passing `-source 17 -target 17` on a newer JDK is not fully equivalent to `--release 17` if code can still reference APIs from the newer JDK.
 
-Tuy nhiên, `--release` **không đóng gói** module/provider tùy chọn, không cấu hình service và không thể bảo đảm tương thích mọi thứ trong runtime image mục tiêu. Vì vậy, pipeline cần **compile test + integration test** trên artifact/images triển khai.
+However, `--release` **does not package** optional modules/providers, configure services, or guarantee everything in the target runtime image works. Thus, pipelines need both **compile tests and integration tests** on deployed artifacts/images.
 
-### 10.2. `jlink` và phân tích dependency
+### 10.2. `jlink` and Dependency Analysis
 
-`jlink` tạo image từ tập module được chọn và dependency của chúng. Hai image dùng cùng Java feature release nhưng có module/provider khác nhau. Hãy kiểm tra chính artifact dùng ở production:
+`jlink` builds an image from selected modules and their dependencies. Two images of the same Java feature release can contain different modules and providers. Inspect the actual production artifact:
 
 ```bash
-# Lệnh mẫu: thay đường dẫn bằng image và artifact thực tế.
+# Sample commands: replace paths with your actual image and artifact.
 path/to/runtime-image/bin/java --list-modules
 jdeps --print-module-deps path/to/application.jar
 ```
 
-`jdeps` là phân tích **tĩnh** bytecode: có thể không phát hiện mọi optional provider, dependency load qua reflection, `ServiceLoader`, tên class lưu trong config hoặc native library. Cần kết hợp với test trên image thật. Đặc biệt, dùng `java --list-modules` từ JDK build **không** tương đương với việc đọc module trong runtime image đã triển khai.
+`jdeps` performs **static** bytecode analysis: it may miss optional providers, reflection-loaded dependencies, `ServiceLoader` entries, config-driven class names, or native libraries. Pair it with tests on the real image. In particular, running `java --list-modules` from the build JDK is **not** equivalent to inspecting modules in the deployed runtime image.
 
-Với plugin trong custom `ModuleLayer`, kiểm tra module và service của layer đó. Với classpath truyền thống, kiểm tra class loader/metadata thư viện tương ứng; không lẫn mọi vấn đề vào danh sách system modules.
+For plugins in a custom `ModuleLayer`, inspect that layer's modules and services. For traditional classpath deployments, inspect the corresponding class loaders and library metadata; do not conflate every issue with system modules.
 
-### 10.3. API được biên dịch nhưng thiếu ở runtime
+### 10.3. APIs Compiled Yet Missing at Runtime
 
-Từng trường hợp có thể xuất hiện các lỗi khác nhau:
+Different cases produce different failures:
 
-- `UnsupportedClassVersionError`: runtime không hiểu phiên bản bytecode của class.
-- `NoClassDefFoundError`, `ClassNotFoundException`: class không load/tìm được theo đường sử dụng tương ứng.
-- `NoSuchMethodError`: binary kỳ vọng method có ở lúc link nhưng runtime lại không có phương thức tương ứng.
-- `NoSuchAlgorithmException`: không có provider hỗ trợ tên thuật toán JCA được yêu cầu.
-- `ServiceConfigurationError`: cấu hình/implementation của service provider lỗi.
+- `UnsupportedClassVersionError`: the runtime does not understand the class's bytecode version.
+- `NoClassDefFoundError`, `ClassNotFoundException`: the class cannot be loaded or found along the active path.
+- `NoSuchMethodError`: binary expected a method at link time, yet the runtime class lacks that method.
+- `NoSuchAlgorithmException`: no provider supports the requested JCA algorithm name.
+- `ServiceConfigurationError`: malformed service provider configuration or broken implementation.
 
-Đừng biến mọi lỗi này thành “Java quá cũ”. Mỗi lỗi có nguyên nhân và cách khắc phục riêng. Nếu dùng API optional mới hơn baseline, phải tránh **direct linkage trước guard**; giữ implementation mới ở vùng được load có điều kiện hoặc nâng baseline khi nghiệp vụ cho phép.
+Never collapse all of these into "Java is too old." Each error has a distinct cause and remedy. When using optional APIs newer than the baseline, avoid **direct linkage before the guard**; isolate newer implementations in conditionally loaded code or raise the baseline when requirements permit.
 
-## 11. Ma trận kiểm thử nên áp dụng
+## 11. Recommended Test Matrix
 
-| Tình huống | Thiết lập/fixture | Assertion |
+| Scenario | Setup / Fixture | Assertion |
 | --- | --- | --- |
-| Baseline đúng | `javac --release 17`, chạy trên JDK được hỗ trợ | Biên dịch/chạy; API có trong baseline. |
-| Hai bản JDK khác nhau | JDK 17 và 21+ hoặc hai vendor | Log version khác nhau nhưng logic capability không phụ thuộc đơn độc vào version. |
-| Module optional bị loại | Runtime image `jlink` không chứa `java.net.http` | `ModuleFinder.ofSystem()` trả absent; tính năng tương ứng tắt/báo lỗi đúng. |
-| Module có nhưng chưa resolve | Module có trong image nhưng không thuộc boot graph | Installed true khác resolved false; không giả định load API thành công. |
-| Thuật toán tồn tại | Provider có `SHA3-256` | `getInstance` chạy được, digest đúng test vector. |
-| Thuật toán thiếu | Provider fixture hoặc tên `UNSUPPORTED-DIGEST-DEMO` | Có nhánh `UNAVAILABLE`, không nuốt lỗi bất ngờ. |
-| Tính năng bị cấm | Config `feature.enabled=false`, capability true | `DISABLED_BY_POLICY` được ưu tiên. |
-| TLS hỗ trợ nhưng tắt | Supported có TLSv1.3, enabled không chứa | Không tuyên bố handshake TLS 1.3 đã thành công. |
-| Tool compiler absent | Image không đóng gói `jdk.compiler` | `ToolProvider.findFirst("javac")` absent và xử lý theo optional/required. |
-| Optional API trên baseline cũ | Java 17 không có `Thread.ofVirtual()` | Reflection signature false; adapter không được direct-link trước guard. |
-| Provider hỏng | Test provider ném lỗi initialization/config | `FAILED` với nguyên nhân, không biến thành unsupported. |
-| Mạng hoặc credential thay đổi | Integration test thu hồi quyền hoặc ngắt peer | Operation báo lỗi đúng và cơ chế recovery giới hạn. |
+| Proper baseline | `javac --release 17`, run on supported JDK | Compiles and runs; APIs exist in baseline. |
+| Two different JDKs | JDK 17 and 21+, or two vendors | Logs distinct versions, yet capability logic never relies solely on version. |
+| Optional module stripped | `jlink` runtime image without `java.net.http` | `ModuleFinder.ofSystem()` returns absent; corresponding feature disables/reports cleanly. |
+| Module present but unresolved | Module in image yet outside boot graph | Installed true vs. resolved false; does not assume API loads cleanly. |
+| Algorithm present | Provider supplies `SHA3-256` | `getInstance` works; digest matches test vector. |
+| Algorithm missing | Fixture provider or name `UNSUPPORTED-DIGEST-DEMO` | Takes `UNAVAILABLE` branch without swallowing unexpected errors. |
+| Feature disabled | Config `feature.enabled=false`, capability true | `DISABLED_BY_POLICY` takes precedence. |
+| TLS supported but disabled | Supported includes TLSv1.3, enabled excludes it | Never claims a TLS 1.3 handshake succeeded. |
+| Compiler tool absent | Image omits `jdk.compiler` | `ToolProvider.findFirst("javac")` is absent and handled per optional/required rule. |
+| Optional API on older baseline | Java 17 without `Thread.ofVirtual()` | Reflection signature returns false; adapter is not direct-linked before guard. |
+| Broken provider | Test provider throws initialization/config error | `FAILED` with cause, not mislabeled unsupported. |
+| Network or credential changes | Integration test revokes permissions or drops peer | Operation reports accurate error with bounded recovery. |
 
-Nên cô lập logic quyết định để unit test bằng dữ liệu giả, ví dụ `decision(supported, permitted)` ở chương trình. Test integration thật mới kiểm chứng `ModuleFinder`, provider JCA, JSSE và module layout. Việc chỉ chạy trên full JDK của developer không chứng minh nhánh thiếu module/provider của production đã được xử lý.
+Isolate decision logic for unit testing with synthetic inputs, such as `decision(supported, permitted)` in the demo. True integration tests validate `ModuleFinder`, JCA providers, JSSE, and module layouts. Running solely on a developer's full JDK does not prove missing-module or missing-provider paths in production are handled.
 
-Một lớp thiết kế nhỏ có thể giúp ích:
+A small abstraction can help:
 
 ```java
-// Trích đoạn kiến trúc; interface do ứng dụng định nghĩa.
+// Architectural snippet; application-defined interface.
 interface CapabilityProbe {
     boolean isModuleResolved(String name);
     boolean hasDigestProvider(String algorithm);
@@ -413,48 +413,48 @@ interface CapabilityProbe {
 }
 ```
 
-Với sản phẩm lớn, cân nhắc kết quả nhiều trạng thái thay cho chỉ `boolean` (supported, disabled, unavailable, error cùng nguyên nhân); không được ghi “unsupported” khi thực chất provider bị lỗi hoặc policy không cho phép.
+For larger products, consider returning multi-state outcomes instead of bare `boolean` (`supported`, `disabled`, `unavailable`, `error` with cause); never report "unsupported" when the provider actually failed or policy forbade the feature.
 
-## 12. Sai lầm phổ biến
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách thay thế |
+| Mistake | Consequence | Alternative |
 | --- | --- | --- |
-| Dùng `version >= N` để kết luận mọi API/provider có mặt. | Sai trên custom image, provider khác hoặc config bị tắt. | Probe đúng tầng và test thực thi. |
-| So sánh chuỗi version. | Sai thứ tự cho các số có nhiều chữ số. | Dùng API version như metadata, không thay capability probe. |
-| Chỉ kiểm tra `Class.forName`. | Có class nhưng phụ thuộc/quyền/provider hoặc method có thể thiếu. | Kiểm tra signature và chạy operation có giới hạn. |
-| Nhầm module installed với resolved. | Tưởng module đã ở graph khi chưa có. | So `ModuleFinder.ofSystem` và `ModuleLayer` phù hợp. |
-| Nhầm TLS supported với negotiated. | Ghi sai mức bảo mật kết nối. | Kiểm tra config endpoint và session sau handshake. |
-| Thiếu `javac` và kết luận JVM “không đủ mới”. | Chẩn đoán sai custom runtime. | Probe tool provider và module packaging. |
-| Bắt mọi exception rồi trả false. | Che lỗi code, policy, certificate, IO, service. | Bắt đúng lỗi unsupported, để lỗi khác báo rõ. |
-| Tự thay thuật toán hoặc giao thức bảo mật. | Vi phạm hợp đồng, có thể làm giảm an toàn. | Chỉ fallback khi hợp đồng cho phép. |
-| Dùng API mới direct-link trong artifact baseline cũ. | Compile/link/load fail trước khi guard chạy. | Adapter, reflection giới hạn hoặc nâng baseline. |
-| Không kiểm thử image production. | Khác module, provider và permission so với máy build. | CI chạy trên đúng artifact/runtime image. |
-| Chỉ probe một lần rồi tin mọi tài nguyên luôn sẵn. | Không xử lý network, file, credential đổi trạng thái. | Xử lý failure ở thời điểm thao tác. |
+| Using `version >= N` to conclude every API/provider exists. | Fails on custom images, different providers, or disabled config. | Probe the right layer and run functional tests. |
+| Comparing version strings directly. | Wrong ordering for multi-digit numbers. | Use the version API as metadata, not as a capability probe. |
+| Checking only `Class.forName`. | Class exists, yet dependencies, permissions, providers, or methods may be missing. | Verify signatures and run bounded operations. |
+| Confusing module installed with resolved. | Assumes a module is in the graph when it is not. | Check both `ModuleFinder.ofSystem` and the right `ModuleLayer`. |
+| Confusing TLS supported with negotiated. | Overstates connection security level. | Inspect endpoint config and post-handshake session state. |
+| Concluding the JVM is "too old" because `javac` is missing. | Misdiagnoses custom runtimes. | Probe tool provider and module packaging. |
+| Catching all exceptions and returning `false`. | Hides code bugs, policy blocks, certificates, I/O, or service errors. | Catch specific unsupported exceptions; surface all other failures clearly. |
+| Silently swapping cryptographic algorithms or security protocols. | Violates contracts and can weaken security. | Fall back only when the contract permits. |
+| Direct-linking newer APIs inside an older baseline artifact. | Compile/link/load fails before runtime guards execute. | Use adapters, narrowly scoped reflection, or raise the baseline. |
+| Not testing the production image. | Modules, providers, and permissions differ from the build host. | Run CI against the actual deployed artifact/runtime image. |
+| Probing once and assuming resources stay ready forever. | Fails to handle network, file, or credential state changes. | Handle failures at operation time. |
 
-## 13. Câu hỏi tự luyện
+## 13. Self-Practice Questions
 
-1. Hai tiến trình đều hiển thị Java 21, nhưng chỉ một tiến trình có `java.net.http`. Hãy nêu cơ chế của `jlink` có thể tạo ra sự khác biệt và hai phép probe cần thực hiện.
-2. Vì sao `SHA3-256` “được giới thiệu từ Java 9” không đủ để khẳng định một custom provider/environment sẽ thực hiện được thuật toán này?
-3. Nếu `TLSv1.3` có trong supported nhưng không nằm trong enabled của một `SSLEngine`, bạn nên kết luận điều gì? Cần kiểm tra gì sau handshake?
-4. Nếu business policy tắt chức năng nhưng implementation sẵn có, trạng thái là `UNAVAILABLE` hay `DISABLED_BY_POLICY`? Vì sao?
-5. Một app phải chạy Java 17 nhưng muốn dùng `Thread.ofVirtual()` trên Java 21. Vì sao `--release 17` không cho gọi trực tiếp, và cách nào cho phép tiến hóa API an toàn?
-6. Chạy `CapabilityCheckDemo` ở nhiều runtime: thêm log module installed/resolved, provider digest, tool provider. Vì sao các dòng PASS trong ví dụ không có nghĩa “mọi khả năng đều được bật”?
-7. Vì sao `jdeps` không thể tìm hoàn toàn những provider được load qua reflection hoặc `ServiceLoader`? Bạn cần bước xác minh nào sau khi đóng gói image?
+1. Two processes both report Java 21, yet only one has `java.net.http`. Explain the `jlink` mechanism that creates this difference and name two probes to run.
+2. Why is "SHA3-256 was introduced in Java 9" insufficient to guarantee a custom provider/environment can compute it?
+3. If `TLSv1.3` appears in supported protocols yet is absent from an `SSLEngine`'s enabled list, what should you conclude? What must be inspected after the handshake?
+4. If business policy disables a feature while an implementation is available, is the state `UNAVAILABLE` or `DISABLED_BY_POLICY`? Why?
+5. An app must run on Java 17 yet wants to use `Thread.ofVirtual()` on Java 21. Why does `--release 17` reject direct calls, and what approaches allow safe API evolution?
+6. Run `CapabilityCheckDemo` across multiple runtimes: add logs for installed/resolved modules, digest providers, and tool providers. Why do the PASS lines in the example not mean "every capability is enabled"?
+7. Why cannot `jdeps` completely find providers loaded via reflection or `ServiceLoader`? What verification step is required after packaging an image?
 
-## Ghi nhớ
+## Takeaways
 
-- **Version là metadata/baseline, capability là thuộc tính của môi trường và thao tác thực tế.**
-- Kiểm tra riêng **module trong image**, **module đã resolve**, **implementation/provider**, **supported vs enabled**, **policy** và **operation**.
-- Dùng API chính thức của JPMS, JCA, JSSE, `ServiceLoader`, `ToolProvider`; tránh đoán từ tên release hoặc provider.
-- Khi feature thiếu, báo nguyên nhân đúng. Fallback chỉ được phép khi **hợp đồng và chính sách chấp nhận**.
-- Biên dịch với `--release` phù hợp, chạy test trên runtime image thực và có cả negative tests.
+- **Version is metadata/baseline; capability is a property of the runtime environment and actual operation.**
+- Separately verify **modules in image**, **resolved modules**, **implementation/provider**, **supported vs. enabled**, **policy**, and **operation**.
+- Use official APIs across JPMS, JCA, JSSE, `ServiceLoader`, and `ToolProvider`; avoid guessing from release or provider names.
+- When a feature is missing, report the exact cause. Fallback is allowed only when **permitted by contract and policy**.
+- Compile with the proper `--release`, test on real runtime images, and include negative tests.
 
-### Tài liệu chuẩn đang áp dụng
+### Applicable Standard Documentation
 
-- [Java SE 21 — Runtime.Version](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.Version.html) — `feature()` và cấu trúc thông tin phiên bản.
-- [Java SE 21 — ModuleFinder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/module/ModuleFinder.html), [ModuleLayer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ModuleLayer.html) — system module/image và module layer.
-- [Java SE 21 — MessageDigest](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html) — thuật toán và provider JCA.
-- [Java SE 21 — SSLContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/SSLContext.html) — danh sách supported và default-enabled.
-- [Java SE 21 — ToolProvider](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/spi/ToolProvider.html), [jdk.compiler](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.compiler/module-summary.html) — tool provider trong runtime.
-- [Java SE 21 — Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html) — `Thread.ofVirtual()` từ Java 21.
-- [Java SE 21 — javac](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html), [jlink](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jlink.html) — `--release` và runtime image tùy chỉnh.
+- [Java SE 21 — Runtime.Version](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.Version.html) — `feature()` and version information structure.
+- [Java SE 21 — ModuleFinder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/module/ModuleFinder.html), [ModuleLayer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ModuleLayer.html) — system modules/images and module layers.
+- [Java SE 21 — MessageDigest](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html) — algorithms and JCA providers.
+- [Java SE 21 — SSLContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/SSLContext.html) — supported and default-enabled lists.
+- [Java SE 21 — ToolProvider](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/spi/ToolProvider.html), [jdk.compiler](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.compiler/module-summary.html) — tool providers at runtime.
+- [Java SE 21 — Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html) — `Thread.ofVirtual()` since Java 21.
+- [Java SE 21 — javac](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html), [jlink](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jlink.html) — `--release` and custom runtime images.

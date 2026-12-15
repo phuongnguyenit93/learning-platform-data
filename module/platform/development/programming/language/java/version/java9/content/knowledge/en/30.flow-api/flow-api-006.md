@@ -1,120 +1,120 @@
-# Quy tắc request dương và cộng dồn nhu cầu trong Java Flow
+# Positive Request Rule and Demand Accumulation in Java Flow
 
-Java Flow API mô hình hóa luồng dữ liệu bất đồng bộ theo kiểu Reactive Streams. Một Subscriber không nhận dữ liệu tùy ý theo tốc độ Publisher; nó điều khiển lượng phần tử mà mình sẵn sàng nhận thông qua `Flow.Subscription.request(long n)`. Quy tắc cốt lõi là **mỗi request phải có số lượng dương và các lần request được cộng dồn vào nhu cầu còn chưa được đáp ứng**.
+The Java Flow API models asynchronous data streams in the Reactive Streams style. A Subscriber does not receive data arbitrarily at the Publisher's pace; it controls how many items it is ready to receive through `Flow.Subscription.request(long n)`. The core rule is that **each request must have a positive count and multiple requests accumulate into unfulfilled demand**.
 
-Hiểu đúng demand giúp tránh hai lỗi phổ biến: yêu cầu quá ít khiến pipeline ngừng tiến triển, hoặc yêu cầu quá nhiều khiến publisher phải tạo/buffer dữ liệu vượt khả năng xử lý của subscriber. Bài viết tập trung vào hợp đồng hiện hành của `java.util.concurrent.Flow` trong Java 9+, cách quản lý demand và cách kiểm thử bằng `SubmissionPublisher`.
+Understanding demand properly avoids two common errors: requesting too little and stalling pipeline progress, or requesting too much and forcing the publisher to produce/buffer data beyond the subscriber's processing capacity. This article focuses on the current contract of `java.util.concurrent.Flow` in Java 9+, how to manage demand, and how to test using `SubmissionPublisher`.
 
-## 1. Ba thành phần liên quan đến demand
+## 1. Three Components Related to Demand
 
-Flow API nằm trong package `java.util.concurrent` và có bốn interface chính:
+The Flow API resides in the `java.util.concurrent` package and has four main interfaces:
 
-- `Flow.Publisher<T>`: phát các phần tử tới subscriber đã đăng ký.
-- `Flow.Subscriber<T>`: nhận subscription, phần tử, lỗi hoặc tín hiệu hoàn tất.
-- `Flow.Subscription`: kết nối một subscriber với publisher; cung cấp `request(n)` và `cancel()`.
-- `Flow.Processor<T,R>`: vừa là subscriber của một publisher upstream, vừa là publisher cho downstream.
+- `Flow.Publisher<T>`: emits items to registered subscribers.
+- `Flow.Subscriber<T>`: receives subscription, items, errors, or completion signals.
+- `Flow.Subscription`: links a subscriber with a publisher; provides `request(n)` and `cancel()`.
+- `Flow.Processor<T,R>`: both a subscriber to an upstream publisher and a publisher to downstream.
 
-Mỗi lần một subscriber đăng ký, publisher gọi `onSubscribe(subscription)` để cấp một subscription riêng. Subscriber dùng chính subscription đó để điều khiển demand của mình. Nếu có ba subscriber, mỗi subscriber có demand độc lập; request của subscriber A không cộng vào demand của subscriber B.
+Each time a subscriber registers, the publisher calls `onSubscribe(subscription)` to grant a separate subscription. The subscriber uses that subscription to control its own demand. If there are three subscribers, each has independent demand; subscriber A's requests do not add to subscriber B's demand.
 
-Một subscription có hai thao tác điều khiển:
+A subscription has two control operations:
 
 ~~~java
 subscription.request(n);
 subscription.cancel();
 ~~~
 
-`request(n)` thông báo subscriber muốn nhận thêm tối đa n phần tử. `cancel()` yêu cầu chấm dứt subscription. Không có phương thức “thu hồi n phần tử đã request”; nếu đã phát tín hiệu request, subscriber không thể giảm demand đó bằng cách gửi số âm hoặc request 0.
+`request(n)` notifies that the subscriber wants to receive up to n additional items. `cancel()` requests termination of the subscription. There is no method to "retract n previously requested items"; once a request signal has been issued, the subscriber cannot reduce that demand by sending a negative number or requesting 0.
 
-## 2. Request phải là số dương
+## 2. Request Must Be a Positive Number
 
-Theo hợp đồng Flow/Reactive Streams, `request(long n)` chỉ hợp lệ khi `n > 0`.
+Per the Flow/Reactive Streams contract, `request(long n)` is valid only when `n > 0`.
 
 ~~~java
-subscription.request(1);   // hợp lệ
-subscription.request(32);  // hợp lệ
-subscription.request(0);   // không hợp lệ
-subscription.request(-1);  // không hợp lệ
+subscription.request(1);   // valid
+subscription.request(32);  // valid
+subscription.request(0);   // invalid
+subscription.request(-1);  // invalid
 ~~~
 
-Nếu subscriber gọi request với n không dương, publisher phải báo lỗi bằng `onError(new IllegalArgumentException(...))` và kết thúc subscription theo quy tắc Reactive Streams. Không sử dụng request(0) như lệnh “tạm dừng”, và không dùng số âm để giảm lượng demand.
+If a subscriber calls `request` with a non-positive n, the publisher must report an error via `onError(new IllegalArgumentException(...))` and terminate the subscription according to Reactive Streams rules. Do not use `request(0)` as a "pause" command, and do not use negative numbers to decrement demand.
 
-Muốn tạm thời ngừng yêu cầu thêm dữ liệu, subscriber chỉ cần không gọi request tiếp. Demand đã gửi trước đó vẫn còn hiệu lực và publisher vẫn có thể phát những phần tử nằm trong demand còn lại. Muốn chấm dứt nhận dữ liệu, gọi `cancel()`.
+To temporarily stop requesting more data, the subscriber simply refrains from calling `request` further. Previously sent demand remains valid and the publisher can still emit items within that remaining demand. To stop receiving data altogether, call `cancel()`.
 
-### Vì sao request(0) không phải pause?
+### Why Isn't request(0) a Pause?
 
-Giả sử subscriber đã gọi `request(10)` nhưng mới nhận 4 phần tử. Còn 6 đơn vị demand chưa được đáp ứng. Gọi `request(0)` không xóa 6 đơn vị này; đó là request không hợp lệ và phải được báo lỗi. Nếu muốn chỉ nhận từng nhóm nhỏ, hãy chọn số lượng phù hợp ngay từ đầu và chỉ cấp thêm demand khi xử lý xong một nhóm.
+Suppose a subscriber has called `request(10)` but has only received 4 items. There are 6 unfulfilled units of demand remaining. Calling `request(0)` does not erase those 6 units; it is an invalid request and must be reported as an error. If you only want small batches, choose an appropriate count upfront and only grant more demand after finishing a batch.
 
-## 3. Nhiều lần request được cộng dồn
+## 3. Multiple Requests Accumulate
 
-Demand là số phần tử còn được phép phát tại thời điểm hiện tại. Mỗi lần request dương làm tăng demand chưa được đáp ứng; request mới không ghi đè request cũ.
+Demand is the number of items currently still allowed to be emitted. Each positive request increases unfulfilled demand; a new request does not overwrite old requests.
 
-Ví dụ subscriber gọi:
+For example, suppose the subscriber calls:
 
 ~~~java
 subscription.request(2);
 subscription.request(3);
 ~~~
 
-Nếu publisher chưa phát phần tử nào giữa hai lời gọi, tổng demand là 5. Publisher có thể phát tối đa năm lần `onNext` theo demand này, trừ khi publisher kết thúc hoặc báo lỗi sớm hơn.
+If the publisher has not emitted any items between the two calls, total demand is 5. The publisher can emit up to five `onNext` calls under this demand, unless the publisher completes or errors earlier.
 
-Có thể mô tả quy tắc bằng biến demand:
+The rule can be described with a demand variable:
 
 ~~~text
 outstandingDemand = outstandingDemand + n
-outstandingDemand = outstandingDemand - 1  // sau mỗi onNext
+outstandingDemand = outstandingDemand - 1  // after each onNext
 ~~~
 
-Ví dụ diễn tiến:
+Example progression:
 
-| Sự kiện | Demand còn lại |
+| Event | Remaining Demand |
 | --- | ---: |
-| Ban đầu | 0 |
+| Initial | 0 |
 | request(2) | 2 |
 | request(3) | 5 |
-| Publisher phát onNext đầu tiên | 4 |
-| Publisher phát onNext thứ hai | 3 |
-| Publisher phát onNext thứ ba | 2 |
-| Publisher phát onNext thứ tư | 1 |
-| Publisher phát onNext thứ năm | 0 |
+| Publisher emits 1st onNext | 4 |
+| Publisher emits 2nd onNext | 3 |
+| Publisher emits 3rd onNext | 2 |
+| Publisher emits 4th onNext | 1 |
+| Publisher emits 5th onNext | 0 |
 
-Nếu publisher phát 2 phần tử sau request(2), demand trở về 0. Khi subscriber gọi request(3), demand tăng lên 3 và có thể nhận thêm ba phần tử.
+If the publisher emits 2 items after `request(2)`, demand returns to 0. When the subscriber calls `request(3)`, demand rises to 3 and three more items can be received.
 
-**Điểm quan trọng:** request(n) là số lượng *thêm vào* demand, không phải tổng số phần tử subscriber muốn nhận kể từ đầu subscription.
+**Key point:** `request(n)` is the amount *added to* demand, not the total number of items the subscriber wants to receive since the start of the subscription.
 
-## 4. onNext tiêu thụ demand; tín hiệu kết thúc thì không
+## 4. onNext Consumes Demand; Terminal Signals Do Not
 
-Mỗi lần publisher gọi `onNext(item)`, publisher tiêu thụ một đơn vị demand. Publisher không được phát nhiều phần tử hơn tổng demand hiện có.
+Each time the publisher calls `onNext(item)`, it consumes one unit of demand. The publisher must not emit more items than current total demand.
 
-Các tín hiệu `onComplete()` và `onError(error)` là tín hiệu kết thúc, không phải phần tử dữ liệu và không tiêu thụ demand. Vì vậy publisher có thể báo hoàn tất hoặc lỗi ngay cả khi subscriber chưa request phần tử nào.
+`onComplete()` and `onError(error)` are terminal signals, not data items, and do not consume demand. Therefore, a publisher can signal completion or error even when the subscriber has not requested any items.
 
-Nếu publisher phát xong nguồn trước khi dùng hết demand, phần demand còn lại không tạo thêm phần tử. Ví dụ subscriber request(100), nhưng nguồn chỉ có 3 phần tử; publisher phát 3 lần onNext rồi onComplete.
+If the publisher finishes its source before exhausting demand, the remaining demand does not create extra items. For example, subscriber calls `request(100)`, while the source has only 3 items; the publisher emits 3 `onNext` calls and then `onComplete`.
 
-Demand chỉ giới hạn số lần onNext được phát. Nó không bắt buộc publisher phải phát đủ n phần tử, cũng không bảo đảm phần tử sẽ được phát đồng bộ ngay trong lời gọi request.
+Demand only caps the number of `onNext` calls emitted. It does not force the publisher to emit n items, nor guarantee items will be emitted synchronously inside the `request` call.
 
-## 5. Long.MAX_VALUE biểu thị demand không giới hạn
+## 5. Long.MAX_VALUE Signifies Unbounded Demand
 
-Flow dùng kiểu long cho tham số request. `Long.MAX_VALUE` có thể được dùng để biểu thị nhu cầu không giới hạn:
+Flow uses `long` for the `request` parameter. `Long.MAX_VALUE` can be used to indicate unbounded demand:
 
 ~~~java
 subscription.request(Long.MAX_VALUE);
 ~~~
 
-Khi demand đạt Long.MAX_VALUE, publisher có thể coi demand là unbounded và không cần giảm bộ đếm sau từng onNext. Subscriber vẫn có thể cancel để ngừng nhận dữ liệu.
+When demand reaches `Long.MAX_VALUE`, the publisher may treat demand as unbounded and skip decrementing the counter after each `onNext`. The subscriber can still cancel to stop receiving data.
 
-Dùng unbounded demand chỉ phù hợp khi subscriber thực sự có khả năng xử lý tốc độ phát dữ liệu hoặc publisher có cơ chế giới hạn/buffer phù hợp. Nếu subscriber yêu cầu Long.MAX_VALUE nhưng publisher tiếp tục tạo dữ liệu nhanh hơn khả năng xử lý, backpressure ở ranh giới subscription gần như bị vô hiệu hóa.
+Using unbounded demand is suitable only when the subscriber can genuinely process the emission rate or the publisher has suitable limits/buffering. If a subscriber requests `Long.MAX_VALUE` while the publisher keeps producing data faster than processing capacity, backpressure at the subscription boundary is effectively disabled.
 
-Không dùng Long.MAX_VALUE chỉ vì “đỡ phải request nhiều lần”. Với nguồn lớn, vô hạn hoặc có tốc độ không ổn định, nên cấp demand theo batch và theo khả năng tiêu thụ thực tế.
+Do not use `Long.MAX_VALUE` merely to "avoid calling request repeatedly." For large, infinite, or variable-rate sources, grant demand in batches matching real consumption capacity.
 
-## 6. Tránh overflow khi cộng dồn demand
+## 6. Avoiding Overflow When Accumulating Demand
 
-Một publisher tự triển khai phải cộng dồn request an toàn. Phép cộng long thông thường có thể overflow:
+A custom publisher must accumulate requests safely. Regular `long` addition can overflow:
 
 ~~~java
 long demand = currentDemand + n;
 ~~~
 
-Nếu tổng vượt Long.MAX_VALUE, phép cộng có thể quay vòng thành số âm. Demand âm sẽ phá vỡ quy tắc phát dữ liệu và có thể khiến publisher dừng hoặc phát sai.
+If the sum exceeds `Long.MAX_VALUE`, addition can wrap around to a negative number. Negative demand breaks emission rules and can cause the publisher to stall or emit incorrectly.
 
-Cách cộng an toàn là bão hòa ở Long.MAX_VALUE:
+The safe way to add is saturating at `Long.MAX_VALUE`:
 
 ~~~java
 static long addCap(long current, long n) {
@@ -125,11 +125,11 @@ static long addCap(long current, long n) {
 }
 ~~~
 
-Hàm trên giả định current không âm và n dương. Nếu demand hiện tại là Long.MAX_VALUE, kết quả vẫn là Long.MAX_VALUE. Nếu tổng vừa đúng Long.MAX_VALUE, kết quả cũng là Long.MAX_VALUE.
+This function assumes `current` is non-negative and `n` is positive. If current demand is `Long.MAX_VALUE`, the result stays `Long.MAX_VALUE`. If the sum equals exactly `Long.MAX_VALUE`, the result is also `Long.MAX_VALUE`.
 
-Nếu nhiều thread có thể gọi request đồng thời, phép cập nhật phải atomic hoặc được bảo vệ bằng cơ chế đồng bộ phù hợp. Chỉ tính đúng trong một thread là chưa đủ cho publisher đa luồng.
+If multiple threads can call `request` concurrently, the update must be atomic or protected by an appropriate synchronization mechanism. Being correct in a single thread is insufficient for a multithreaded publisher.
 
-Một mẫu cập nhật với AtomicLong:
+An update pattern with `AtomicLong`:
 
 ~~~java
 private final AtomicLong requested = new AtomicLong();
@@ -146,13 +146,13 @@ void addDemand(long n) {
 }
 ~~~
 
-Đoạn này minh họa phép cộng demand nguyên tử. Một publisher hoàn chỉnh còn phải phối hợp cập nhật demand với hàng đợi dữ liệu, cancellation, terminal signal và việc tuần tự hóa các callback. Không nên dùng riêng đoạn code trên như một implementation Publisher hoàn chỉnh.
+This snippet demonstrates atomic demand addition. A complete publisher also has to coordinate demand updates with data queues, cancellation, terminal signals, and callback serialization. Do not use the code snippet above alone as a complete Publisher implementation.
 
-## 7. Request theo batch và replenishment
+## 7. Batched Requests and Replenishment
 
-Subscriber có thể chọn một trong các chiến lược sau:
+A subscriber can choose among the following strategies:
 
-### Request từng phần tử
+### Requesting One Item at a Time
 
 ~~~java
 @Override
@@ -168,37 +168,37 @@ public void onNext(Item item) {
 }
 ~~~
 
-Cách này giới hạn số phần tử outstanding rất chặt. Tuy nhiên, mỗi phần tử lại tạo một lần request; với pipeline có overhead điều phối cao, việc request từng item có thể giảm throughput.
+This tightly bounds the number of outstanding items. However, every item generates a `request` call; for pipelines with high dispatch overhead, per-item requests can reduce throughput.
 
-### Request một batch
+### Requesting a Batch
 
 ~~~java
 subscription.request(32);
 ~~~
 
-Subscriber cho phép tối đa 32 phần tử outstanding. Sau khi xử lý xong nhóm, subscriber request thêm một batch. Cách này giảm số lần gọi request nhưng có thể tăng lượng dữ liệu đang chờ xử lý.
+Subscriber permits up to 32 outstanding items. After finishing the group, the subscriber requests another batch. This reduces `request` calls but can increase the amount of data awaiting processing.
 
-### Replenish theo ngưỡng
+### Threshold-Based Replenishment
 
-Một subscriber có thể request batch mới khi demand còn lại xuống dưới ngưỡng. Ví dụ, buffer có sức chứa 100 phần tử, subscriber ban đầu request 100; khi đã xử lý 75 phần tử, nó request thêm 75 để giữ một lượng dữ liệu đang chờ ổn định.
+A subscriber can request a new batch when remaining demand drops below a threshold. For example, if a buffer holds 100 items, the subscriber initially requests 100; once 75 items are processed, it requests 75 more to maintain a steady volume of pending data.
 
-Khi chọn batch size, cân nhắc:
+When choosing batch size, consider:
 
-- Dung lượng bộ nhớ có thể dành cho phần tử đang chờ.
-- Thời gian xử lý trung bình và độ biến động của mỗi phần tử.
-- Độ trễ mà ứng dụng chấp nhận.
-- Chi phí gọi request và chuyển tiếp tín hiệu.
-- Publisher có buffer hay nguồn dữ liệu có thể tạm dừng hay không.
+- Memory budget available for pending items.
+- Average processing time and variance per item.
+- Latency acceptable to the application.
+- Overhead of `request` calls and signal forwarding.
+- Whether the publisher has a buffer or the data source can pause.
 
-Không request một batch lớn hơn mức subscriber có thể lưu giữ hoặc xử lý an toàn.
+Do not request a batch larger than what the subscriber can safely hold or process.
 
-## 8. Backpressure và giới hạn bộ đệm
+## 8. Backpressure and Buffer Limits
 
-Backpressure là cơ chế để consumer truyền ngược khả năng tiếp nhận dữ liệu về phía producer. Trong Flow, request là tín hiệu demand của subscriber.
+Backpressure is the mechanism for the consumer to propagate reception capacity back toward the producer. In Flow, `request` is the subscriber's demand signal.
 
-Tuy nhiên, request không tự động bảo đảm toàn hệ thống không dùng nhiều bộ nhớ. Publisher có thể nhận dữ liệu từ một nguồn bên ngoài và phải buffer trước khi subscriber request. Nếu nguồn upstream không thể tạm dừng, publisher cần một chính sách khi buffer đầy: chặn producer, từ chối, bỏ phần tử theo chính sách, hoặc báo lỗi tùy hợp đồng API.
+However, `request` does not automatically guarantee the entire system uses little memory. A publisher might receive data from an external source and buffer it before the subscriber requests. If the upstream source cannot pause, the publisher needs a full-buffer policy: block the producer, reject, drop items per policy, or signal an error depending on the API contract.
 
-`SubmissionPublisher` là một implementation hiện hành của `Flow.Publisher` có buffer cho subscriber và hỗ trợ xử lý bất đồng bộ. Nó cho phép đặt executor và giới hạn buffer capacity:
+`SubmissionPublisher` is a standard `Flow.Publisher` implementation with per-subscriber buffers and asynchronous processing support. It allows configuring an executor and limiting buffer capacity:
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -206,39 +206,39 @@ SubmissionPublisher<String> publisher =
         new SubmissionPublisher<>(executor, 64);
 ~~~
 
-Buffer capacity không phải demand. Capacity giới hạn lượng phần tử được buffer; request điều khiển lượng phần tử subscriber được phép nhận. Hai khái niệm liên quan nhưng không thay thế nhau.
+Buffer capacity is not demand. Capacity limits how many items can be buffered; `request` controls how many items the subscriber is permitted to receive. The two concepts are related but do not substitute for one another.
 
-Với `SubmissionPublisher.submit(item)`, producer có thể bị block khi subscriber chậm và buffer đầy. `offer(...)` cung cấp cách thử gửi với chính sách xử lý khi không thể buffer ngay, tùy overload và handler được chọn. Hãy đọc hợp đồng của API cụ thể thay vì giả định mọi Publisher đều có cùng chính sách buffer.
+With `SubmissionPublisher.submit(item)`, the producer can block when a subscriber is slow and its buffer is full. `offer(...)` provides a way to attempt sending with a handling policy when unable to buffer immediately, depending on the overload and chosen handler. Read the specific API contract rather than assuming all Publishers share the same buffer policy.
 
-## 9. Cancellation và demand còn lại
+## 9. Cancellation and Remaining Demand
 
-`cancel()` yêu cầu publisher ngừng gửi dữ liệu cho subscription đó:
+`cancel()` asks the publisher to stop sending data for that subscription:
 
 ~~~java
 subscription.cancel();
 ~~~
 
-Cancellation là thao tác kết thúc, không phải giảm demand về một giá trị nhỏ hơn. Một khi đã cancel, subscriber không thể tiếp tục bằng cách gọi request thêm; nếu cần tiếp tục xử lý, phải thiết lập subscription mới theo hợp đồng publisher.
+Cancellation is a terminal operation, not reducing demand to a smaller value. Once canceled, the subscriber cannot resume by calling `request` again; if processing must continue, a new subscription must be established per the publisher's contract.
 
-Cancellation phải idempotent: gọi nhiều lần không được tạo ra nhiều lần hủy có hại. Vì tín hiệu có thể đang được xử lý đồng thời, subscriber cần chấp nhận khả năng một callback đã bắt đầu trước khi cancellation được quan sát. Publisher phải tiến tới trạng thái ngừng phát tín hiệu cho subscription đã cancel.
+Cancellation must be idempotent: calling it multiple times must not produce harmful repeated cancellations. Because signals may be processed concurrently, the subscriber must tolerate the possibility that a callback had already begun before cancellation was observed. The publisher must transition toward stopping signal emission for a canceled subscription.
 
-Không dùng cancel để biểu diễn “tôi xử lý xong batch này nhưng vẫn muốn nhận tiếp”. Trường hợp đó, giữ subscription và chỉ request batch tiếp theo khi sẵn sàng.
+Do not use `cancel` to mean "I finished this batch but still want to receive more." In that case, keep the subscription and only request the next batch when ready.
 
-## 10. Tuần tự hóa tín hiệu và request đồng thời
+## 10. Signal Serialization and Concurrent Requests
 
-Một publisher có thể nhận request từ nhiều thread. Cập nhật demand cần an toàn với cạnh tranh, và publisher phải tuân thủ thứ tự tín hiệu cho từng subscriber.
+A publisher can receive requests from multiple threads. Demand updates must be race-safe, and the publisher must obey signal ordering for each subscriber.
 
-Các callback `onSubscribe`, `onNext`, `onError` và `onComplete` phải được gọi theo hợp đồng tuần tự của Flow. Publisher không được gọi chồng lấn onNext đồng thời cho cùng subscriber. Điều này cho phép subscriber xử lý trạng thái nội bộ tuần tự trong callback, nhưng không có nghĩa toàn bộ ứng dụng hoặc các subscriber khác chạy trên một thread.
+The callbacks `onSubscribe`, `onNext`, `onError`, and `onComplete` must be called under Flow's serialization contract. A publisher must not invoke concurrent overlapping `onNext` calls for the same subscriber. This allows the subscriber to update internal state sequentially inside callbacks, though it does not mean the entire application or other subscribers run on a single thread.
 
-Subscriber có thể gọi request ngay trong `onSubscribe` hoặc trong `onNext`. Đây là cách phổ biến để cấp demand ban đầu và replenishment. Publisher cần xử lý được request reentrant mà không phát callback lồng nhau theo cách vi phạm tuần tự hóa tín hiệu.
+Subscriber can call `request` directly inside `onSubscribe` or `onNext`. This is the standard pattern for initial demand and replenishment. The publisher must handle reentrant requests without emitting nested callbacks in a way that violates signal serialization.
 
-Nếu tự triển khai publisher, cần thiết kế drain loop hoặc cơ chế điều phối tương đương để hợp nhất request đồng thời, phát dữ liệu theo demand, xử lý cancellation và chỉ gửi terminal signal một lần. Tránh gọi subscriber callback từ nhiều thread mà không có serialization.
+If implementing a custom publisher, design a drain loop or equivalent coordination mechanism to merge concurrent requests, emit data per demand, handle cancellation, and send a terminal signal only once. Avoid invoking subscriber callbacks from multiple threads without serialization.
 
-## 11. Ví dụ hoàn chỉnh: hai request được cộng dồn thành năm
+## 11. Complete Example: Two Requests Accumulating to Five
 
-Ví dụ dưới đây dùng `SubmissionPublisher` và một subscriber tự request 2 phần tử, sau đó request thêm 3 phần tử trước khi publisher gửi dữ liệu. Subscriber nhận tổng cộng 5 phần tử. Chương trình dùng latch để bảo đảm cả hai request đã được gửi trước khi producer submit các item.
+The example below uses `SubmissionPublisher` and a subscriber that requests 2 items, then requests 3 more before the publisher sends data. The subscriber receives a total of 5 items. The program uses latches to ensure both requests have been sent before the producer submits items.
 
-Tạo tệp `PositiveDemandDemo.java`:
+Create file `PositiveDemandDemo.java`:
 
 ~~~java
 import java.util.List;
@@ -339,14 +339,14 @@ public class PositiveDemandDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac --release 17 -Xlint:all PositiveDemandDemo.java
 java PositiveDemandDemo
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout result:
 
 ~~~text
 request(2)
@@ -360,39 +360,39 @@ onComplete
 received=5
 ~~~
 
-Hai lời gọi request được thực hiện trước khi producer submit phần tử. Demand ban đầu là 0, sau request(2) là 2, sau request(3) là 5. Publisher phát năm phần tử theo demand rồi báo hoàn tất. Nếu subscriber chỉ request(2), publisher chỉ được phép phát tối đa hai onNext cho đến khi có request tiếp theo.
+The two `request` calls happen before the producer submits items. Initial demand is 0, becomes 2 after `request(2)`, and becomes 5 after `request(3)`. Publisher emits five items per demand and then signals completion. If the subscriber had only called `request(2)`, the publisher would only be permitted to emit at most two `onNext` calls until the next request.
 
-Ví dụ dùng SubmissionPublisher để kiểm tra hợp đồng ở cấp API. Nó không phải implementation của một publisher tùy biến; việc cộng demand, drain queue, saturation và serialization được implementation thư viện đảm nhiệm.
+The example uses `SubmissionPublisher` to test the contract at the API level. It is not a custom publisher implementation; demand addition, queue draining, saturation, and serialization are handled by the library implementation.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Coi request mới là giá trị thay thế:** request được cộng vào demand chưa đáp ứng, không ghi đè.
-- **Gọi request(0) để pause:** n phải dương; chỉ ngừng request thêm hoặc cancel nếu muốn kết thúc.
-- **Gọi request(-1) để giảm demand:** số âm không hợp lệ và dẫn đến onError theo hợp đồng.
-- **Quên demand bị tiêu thụ:** mỗi onNext giảm một đơn vị demand outstanding.
-- **Cho rằng onComplete cần demand:** terminal signal không tiêu thụ demand.
-- **Request Long.MAX_VALUE không cân nhắc:** điều này tương đương unbounded demand và có thể làm mất backpressure ở subscriber.
-- **Cộng long trực tiếp:** overflow có thể làm demand âm; dùng saturating addition.
-- **Dùng biến demand không atomic:** request từ nhiều thread có thể làm mất cập nhật.
-- **Request từng item trong workload throughput cao:** có thể tăng overhead; cân nhắc batch hoặc replenishment theo ngưỡng.
-- **Buffer capacity bị nhầm với demand:** buffer giới hạn dữ liệu chờ; request giới hạn số onNext được phát.
-- **Dùng cancel để kết thúc một batch:** cancel kết thúc subscription; request thêm khi sẵn sàng nếu muốn tiếp tục.
-- **Cho rằng request bảo đảm phát đồng bộ:** publisher có thể xử lý bất đồng bộ; không block chờ onNext bên trong request.
-- **Publisher phát callback đồng thời:** phải serialize tín hiệu cho từng subscriber và xử lý request reentrant an toàn.
+- **Treating a new request as a replacement value:** requests are added to unfulfilled demand, not overwritten.
+- **Calling request(0) to pause:** n must be positive; simply stop requesting more, or cancel if ending.
+- **Calling request(-1) to reduce demand:** negative counts are invalid and lead to `onError` per the contract.
+- **Forgetting that demand is consumed:** each `onNext` decrements one unit of outstanding demand.
+- **Assuming onComplete requires demand:** terminal signals do not consume demand.
+- **Requesting Long.MAX_VALUE carelessly:** this amounts to unbounded demand and can remove subscriber backpressure.
+- **Adding longs directly:** overflow can turn demand negative; use saturating addition.
+- **Using a non-atomic demand variable:** concurrent requests from multiple threads can lose updates.
+- **Requesting per item in high-throughput workloads:** can increase overhead; consider batching or threshold replenishment.
+- **Confusing buffer capacity with demand:** buffers limit pending data; requests limit how many `onNext` calls can be emitted.
+- **Using cancel to end a batch:** cancel ends the subscription; request more when ready if continuing.
+- **Assuming request guarantees synchronous emission:** publisher may process asynchronously; do not block waiting for `onNext` inside `request`.
+- **Publisher emitting concurrent callbacks:** must serialize signals per subscriber and handle reentrant requests safely.
 
-## 13. Checklist thiết kế và kiểm thử
+## 13. Design and Testing Checklist
 
-1. Subscriber chỉ gọi request với n dương.
-2. Demand được cộng dồn giữa các lần request.
-3. Mỗi onNext tiêu thụ đúng một đơn vị demand.
-4. onComplete/onError không bị tính là phần tử dữ liệu.
-5. Long.MAX_VALUE được xử lý như unbounded demand.
-6. Phép cộng demand không overflow; kết quả bão hòa tại Long.MAX_VALUE.
-7. Request đồng thời không làm mất cập nhật.
-8. Publisher không phát vượt demand và tuần tự hóa callback.
-9. Cancellation idempotent và dừng phát dữ liệu theo hợp đồng.
-10. Batch size phù hợp với bộ nhớ, latency và throughput của subscriber.
-11. Buffer policy được xem xét riêng với demand.
-12. Test xác nhận số phần tử thực nhận không vượt tổng demand đã cấp.
+1. Subscriber only calls `request` with positive n.
+2. Demand accumulates across multiple `request` calls.
+3. Each `onNext` consumes exactly one unit of demand.
+4. `onComplete`/`onError` are not counted as data items.
+5. `Long.MAX_VALUE` is handled as unbounded demand.
+6. Demand addition does not overflow; results saturate at `Long.MAX_VALUE`.
+7. Concurrent requests do not lose updates.
+8. Publisher does not emit beyond demand and serializes callbacks.
+9. Cancellation is idempotent and stops data emission per the contract.
+10. Batch size fits the subscriber's memory, latency, and throughput.
+11. Buffer policy is considered separately from demand.
+12. Tests verify actually received item counts do not exceed total granted demand.
 
-Quy tắc request dương và cộng dồn là nền tảng của backpressure trong Flow. Mỗi request hợp lệ bổ sung demand outstanding; mỗi onNext tiêu thụ một đơn vị; Long.MAX_VALUE biểu thị unbounded demand; request không dương là lỗi. Publisher tự triển khai cần cộng demand an toàn, xử lý cạnh tranh và tuần tự hóa tín hiệu. Subscriber nên chọn batch theo năng lực xử lý thực tế để giữ cân bằng giữa throughput, latency và bộ nhớ.
+The positive request and demand accumulation rules form the foundation of backpressure in Flow. Each valid request adds to outstanding demand; each `onNext` consumes one unit; `Long.MAX_VALUE` signifies unbounded demand; non-positive requests are errors. Custom publishers must add demand safely, handle contention, and serialize signals. Subscribers should pick batch sizes matching real processing capacity to balance throughput, latency, and memory.

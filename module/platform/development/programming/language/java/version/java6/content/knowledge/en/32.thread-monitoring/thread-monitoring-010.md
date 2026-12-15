@@ -1,81 +1,81 @@
-# Kiểm thử deadlock có kiểm soát và tổng hợp bằng chứng trong Java
+# Controlled Deadlock Testing and Evidence Aggregation in Java
 
-Deadlock là một tình trạng **các luồng chờ lẫn nhau theo một chu trình không thể tiến triển**, điển hình khi mỗi luồng đang giữ một khóa mà luồng khác cần. Khi điều tra một ứng dụng bị treo, chỉ nhìn thấy thread `BLOCKED` hoặc `WAITING` **chưa đủ để kết luận deadlock**. Cần thu thập bằng chứng về **chu trình phụ thuộc**, khóa đang giữ, khóa đang đợi, quan hệ owner và vị trí code; đồng thời phải thiết kế phép kiểm thử để việc **cố ý gây deadlock không làm treo tiến trình kiểm thử chính**.
+A deadlock is a state in which **threads wait on one another in a cycle unable to make progress**, typically when each thread holds a lock needed by another. When investigating a hung application, merely seeing threads in `BLOCKED` or `WAITING` **is not enough to conclude a deadlock**. You must gather evidence of **a dependency cycle**, held locks, waited-on locks, owner relationships, and code locations; at the same time, tests must be designed so **intentionally triggering a deadlock does not hang the main test runner process**.
 
-Bài Knowledge thuộc nhóm **Theo dõi luồng**, xử lý đúng chủ đề **“Kiểm thử deadlock có kiểm soát và tổng hợp bằng chứng”**. Nội dung áp dụng Java 17+ và API JMX còn hiệu lực trong **Java SE 26**; chỉ dùng các hướng dẫn và công cụ hiện hành, không sử dụng những kỹ thuật dừng luồng bị phản đối/deprecated như `Thread.stop()` hay `Thread.suspend()`. Trọng tâm là thiết kế **phép thử an toàn có tiến trình con, deadline, nguồn bằng chứng độc lập, kết quả đối chứng âm và cleanup bắt buộc**.
+This Knowledge article belongs to the **Thread Monitoring** group and specifically addresses **"Controlled Deadlock Testing and Evidence Aggregation"**. Its contents apply to Java 17+ and JMX APIs valid in **Java SE 26**; only current guidelines and tools are used, avoiding deprecated or discouraged thread-stopping techniques such as `Thread.stop()` or `Thread.suspend()`. The focus is on designing **safe tests with child processes, deadlines, independent evidence sources, negative controls, and mandatory cleanup**.
 
-Một ví dụ đầy đủ `DeadlockEvidenceLab.java` đã được **biên dịch bằng `javac --release 17 -encoding UTF-8` và chạy trên OpenJDK 24.0.2**, đạt **19/19 phép kiểm tra PASS**. Nó thực thi bốn kịch bản trong bốn **JVM con riêng biệt**: đối chứng không deadlock, deadlock hai object monitors, deadlock hai `ReentrantLock` (ownable synchronizers), và deadlock hỗn hợp monitor + ownable synchronizer. Mỗi JVM con tự thu thập `ThreadMXBean` và `ThreadInfo`, xác minh quan hệ A → B → A, loại khóa và stack traces rồi thoát. JVM cha có **timeout 9 giây cho mỗi JVM con** và ép dừng tiến trình con khi vượt deadline. Không cần Maven, Gradle, server ngoài hay kết nối Internet.
+A complete example, `DeadlockEvidenceLab.java`, was **compiled with `javac --release 17 -encoding UTF-8` and executed on OpenJDK 24.0.2**, achieving **19/19 PASS checks**. It runs four scenarios in four **separate child JVMs**: a non-deadlock baseline, a two-object-monitor deadlock, a two-`ReentrantLock` (ownable synchronizer) deadlock, and a mixed monitor + ownable synchronizer deadlock. Each child JVM gathers `ThreadMXBean` and `ThreadInfo` data, verifies A → B → A relationships, lock types, and stack traces, and then exits. The parent JVM enforces a **9-second timeout per child JVM** and forcibly terminates any child exceeding the deadline. No Maven, Gradle, external servers, or Internet connections are required.
 
-## 1. Học xong cần làm được gì?
+## 1. Learning Objectives
 
-1. Phân biệt **deadlock**, **contention**, **starvation**, **livelock** và một I/O hang thông thường.
-2. Diễn giải điều kiện cần của deadlock trong bài: chu trình **wait-for** giữa những thread giữ khóa và chờ khóa của nhau.
-3. Cố ý tạo deadlock monitor và `ReentrantLock` trong **JVM con**, không gây deadlock ngay trong test runner/JVM ứng dụng.
-4. Tạo **healthy baseline** không deadlock để phát hiện báo động giả.
-5. Dùng `ManagementFactory.getThreadMXBean()`, `findMonitorDeadlockedThreads()` và `findDeadlockedThreads()` đúng phạm vi.
-6. Đọc `ThreadInfo.getLockInfo()`, `getLockOwnerId()`, `getLockOwnerName()`, `getLockedMonitors()`, `getLockedSynchronizers()`.
-7. Phân biệt luồng chờ monitor ở `BLOCKED` với luồng chờ ownable synchronizer thường ở `WAITING`.
-8. Đối chiếu **className + identityHashCode** của khóa đang đợi với khóa do luồng kia sở hữu.
-9. Dùng stack trace và `MonitorInfo.getLockedStackFrame()` để truy tới lời gọi lấy khóa.
-10. Xây bộ báo cáo bằng chứng chuẩn hóa không phụ thuộc thread IDs ngẫu nhiên hoặc timestamp.
-11. Đặt timeout cho **barrier**, **chờ phát hiện**, **JVM con** và **bước cleanup**.
-12. Kiểm tra khả năng JVM hỗ trợ monitor/ownable usage trước khi gọi overload chi tiết.
-13. Nắm giới hạn hiện hành: `ThreadMXBean` chỉ giám sát **platform threads**, không phát hiện đầy đủ deadlocks liên quan virtual threads.
-14. Biết khi nào dùng `jcmd Thread.print -l`, `jcmd Thread.dump_to_file` hoặc JFR để bổ sung bằng chứng.
-15. Chuyển từ bằng chứng test sang một runbook xử lý sự cố và test chống tái phát.
+1. Distinguish **deadlock**, **contention**, **starvation**, **livelock**, and an ordinary I/O hang.
+2. Explain the deadlock requirement in this lesson: a **wait-for** cycle between threads holding locks and waiting on each other's locks.
+3. Intentionally create monitor and `ReentrantLock` deadlocks inside **child JVMs**, never directly in the test runner or application JVM.
+4. Establish a deadlock-free **healthy baseline** to catch false positives.
+5. Use `ManagementFactory.getThreadMXBean()`, `findMonitorDeadlockedThreads()`, and `findDeadlockedThreads()` within their exact scopes.
+6. Read `ThreadInfo.getLockInfo()`, `getLockOwnerId()`, `getLockOwnerName()`, `getLockedMonitors()`, and `getLockedSynchronizers()`.
+7. Distinguish a thread waiting on a monitor in `BLOCKED` from a thread waiting on an ownable synchronizer typically in `WAITING`.
+8. Correlate **className + identityHashCode** of the waited-on lock against locks owned by the other thread.
+9. Use stack traces and `MonitorInfo.getLockedStackFrame()` to trace back to the lock acquisition call.
+10. Build a standardized evidence report independent of non-deterministic thread IDs or timestamps.
+11. Set timeouts for **barriers**, **detection polling**, **child JVMs**, and **cleanup steps**.
+12. Check JVM support for monitor/ownable usage before calling detailed overloads.
+13. Understand current boundaries: `ThreadMXBean` monitors **platform threads** only and does not fully detect deadlocks involving virtual threads.
+14. Know when to supplement evidence using `jcmd Thread.print -l`, `jcmd Thread.dump_to_file`, or JFR.
+15. Translate test evidence into an incident response runbook and regression tests.
 
-## 2. Deadlock khác “thread bị chậm” thế nào?
+## 2. How Does Deadlock Differ from "Slow Threads"?
 
-Một thread chờ lock chưa có nghĩa deadlock. Ví dụ A đang giữ monitor 20 ms, B chờ rồi sẽ lấy được monitor khi A hoàn tất: đây là **lock contention bình thường**.
+A thread waiting on a lock does not mean deadlock. For example, A holds a monitor for 20 ms while B waits and then acquires it once A finishes: this is **normal lock contention**.
 
-Deadlock xuất hiện khi có một chu trình giữ-và-chờ mà mọi thành viên bị kẹt:
+Deadlock arises when a hold-and-wait cycle traps every participant:
 
 ```text
-Thread A --đang giữ--> Lock X
-Thread A --đang đợi--> Lock Y
+Thread A --holds--> Lock X
+Thread A --waits for--> Lock Y
 
-Thread B --đang giữ--> Lock Y
-Thread B --đang đợi--> Lock X
+Thread B --holds--> Lock Y
+Thread B --waits for--> Lock X
 
 Wait-for graph:
-  A --đợi khóa của--> B
-  B --đợi khóa của--> A
+  A --waits for lock owned by--> B
+  B --waits for lock owned by--> A
   => A -> B -> A
 ```
 
-Hai thread này sẽ không tự tiến triển nếu không có cơ chế can thiệp thích hợp; với intrinsic monitors, không thể an toàn “interrupt để nhả monitor đã giữ” như một phép cứu chung.
+Neither thread can progress on its own without appropriate external intervention; with intrinsic monitors, you cannot safely "interrupt to release a held monitor" as a general recovery strategy.
 
-### 2.1. Các tình trạng cần phân biệt
+### 2.1. Conditions to Distinguish
 
-| Hiện tượng | Dấu hiệu | Cần gì để kết luận |
+| Phenomenon | Symptom | What is needed to conclude |
 | --- | --- | --- |
-| **Deadlock** | Chu trình khóa: mỗi thread giữ một khóa và chờ khóa của thread khác. | Wait-for cycle, owner chain và loại lock. |
-| **Contention** | Nhiều thread muốn cùng lock, nhưng vẫn có thread tiến triển. | Latency/blocked time, repeated snapshots, throughput. |
-| **Starvation** | Một thread ít/không được tài nguyên hoặc lịch chạy. | Quan sát đủ thời gian, fairness/scheduler/queue metrics. |
-| **Livelock** | Threads vẫn chạy nhưng liên tục đổi trạng thái mà không hoàn thành công việc. | Progress counters/trace, không chỉ thread states. |
-| **Hung I/O** | Thread chờ socket, file, network, queue, database. | Stack/I/O deadlines, peer metrics, không nhất thiết có lock cycle. |
-| **Executor starvation** | Tasks đợi nhau trong một thread pool không còn worker trống. | Queue/task dependency graph; có thể không nằm trong scope JMX lock deadlock finder. |
+| **Deadlock** | Lock cycle: each thread holds a lock and waits on another thread's lock. | Wait-for cycle, owner chain, and lock types. |
+| **Contention** | Multiple threads want the same lock, yet threads still make progress. | Latency/blocked time, repeated snapshots, throughput. |
+| **Starvation** | A thread rarely or never gets CPU time or resources. | Observation over sufficient duration, fairness/scheduler/queue metrics. |
+| **Livelock** | Threads remain runnable and keep changing state without completing work. | Progress counters/traces, not thread states alone. |
+| **Hung I/O** | Thread waits on socket, file, network, queue, or database. | Stack/I/O deadlines, peer metrics; need not have a lock cycle. |
+| **Executor starvation** | Tasks wait on each other inside a pool with no free workers left. | Queue/task dependency graph; may lie outside JMX lock deadlock finder scope. |
 
-**Không dùng một lần `Thread.State.WAITING` hoặc `BLOCKED` làm assertion rằng deadlock tồn tại.** Deadlock test phải xác minh *quan hệ phụ thuộc vòng* và consistency của lock ownership.
+**Never use a single `Thread.State.WAITING` or `BLOCKED` observation as an assertion that deadlock exists.** A deadlock test must verify the *cyclic dependency* and lock ownership consistency.
 
-### 2.2. Vì sao cần healthy baseline?
+### 2.2. Why Include a Healthy Baseline?
 
-Nếu test framework luôn in “deadlocked=2” dựa trên một trạng thái tình cờ, một trường hợp **không có deadlock** sẽ phơi bày lỗi. Trong bài này JVM con `healthy` không tạo chu trình, kiểm tra hai phương thức phát hiện trả `null` rồi phát dòng chuẩn:
+If a test framework accidentally hardcoded "deadlocked=2" due to some coincidental state, a **non-deadlocked** case will expose the flaw. In this lesson, the `healthy` child JVM creates no cycle, asserts both detectors return `null`, and emits a standardized line:
 
 ```text
 EVIDENCE|healthy|deadlocked=0|monitorOnly=0
 ```
 
-Điều này chỉ là một đối chứng âm trong JVM mới, **không khẳng định một hệ thống production sẽ không bao giờ có deadlock**.
+This serves only as a negative control inside a fresh JVM, **not a claim that a production system can never deadlock**.
 
-## 3. Monitor, ownable synchronizer và deadlock hỗn hợp
+## 3. Monitor, Ownable Synchronizer, and Mixed Deadlocks
 
-### 3.1. Hai monitor nội tại
+### 3.1. Two Intrinsic Monitors
 
-Một `synchronized (lock)` dùng monitor của Java object. Nếu A giữ X rồi muốn Y, còn B giữ Y rồi muốn X:
+`synchronized (lock)` acquires a Java object's monitor. If A holds X and wants Y while B holds Y and wants X:
 
 ```java
-// Minh họa nguy hiểm: KHÔNG chạy trực tiếp trong application/JUnit JVM.
+// Dangerous illustration: DO NOT run directly inside the app/JUnit JVM.
 synchronized (x) {
     synchronized (y) {
         // ...
@@ -83,49 +83,49 @@ synchronized (x) {
 }
 ```
 
-Đoạn trên **một mình không tạo deadlock**; lỗi cần hai luồng lấy khóa theo **thứ tự đối nghịch**. Trong lab, A chạy `synchronized(x)` rồi `synchronized(y)`, B chạy `synchronized(y)` rồi `synchronized(x)` và có barrier để cả hai giữ được khóa đầu trước khi thử khóa thứ hai.
+The snippet above **by itself does not create a deadlock**; the bug requires two threads acquiring locks in **opposite orders**. In the lab, A runs `synchronized(x)` then `synchronized(y)`, while B runs `synchronized(y)` then `synchronized(x)` with a barrier ensuring both acquire their first lock before attempting the second.
 
-Khi kẹt, hai waiters ở **`BLOCKED`**, `getLockedMonitors()` của mỗi thread có monitor đang giữ, và `findMonitorDeadlockedThreads()` có thể thấy chu trình.
+Once stuck, both waiters sit in **`BLOCKED`**, each thread's `getLockedMonitors()` lists its held monitor, and `findMonitorDeadlockedThreads()` detects the cycle.
 
-### 3.2. Hai ReentrantLock (ownable synchronizers)
+### 3.2. Two `ReentrantLock`s (Ownable Synchronizers)
 
-`java.util.concurrent.locks.ReentrantLock` dùng ownable synchronizer nội bộ dựa trên `AbstractQueuedSynchronizer`. Trong contention, thread gọi `lock()` thường **park**, xuất hiện ở **`WAITING`**. Hai threads cố lấy hai `ReentrantLock` theo thứ tự đối nghịch vẫn có thể deadlock.
+`java.util.concurrent.locks.ReentrantLock` uses an internal ownable synchronizer based on `AbstractQueuedSynchronizer`. Under contention, a thread calling `lock()` typically **parks**, appearing in **`WAITING`**. Two threads acquiring two `ReentrantLock`s in opposite order can still deadlock.
 
-`findMonitorDeadlockedThreads()` chỉ tìm chu trình monitor nên **không** là API đủ phạm vi cho trường hợp này. `findDeadlockedThreads()` tìm chu trình platform threads chờ **object monitors hoặc ownable synchronizers**.
+`findMonitorDeadlockedThreads()` finds monitor cycles only, so it **lacks sufficient scope** here. `findDeadlockedThreads()` finds platform-thread cycles waiting on **object monitors or ownable synchronizers**.
 
-### 3.3. Một monitor và một ReentrantLock
+### 3.3. One Monitor and One `ReentrantLock`
 
-Trường hợp hỗn hợp:
+Mixed scenario:
 
 ```text
 Thread A:
-  giữ intrinsic monitor M
-  chờ ReentrantLock L   -> WAITING
+  holds intrinsic monitor M
+  waits for ReentrantLock L -> WAITING
 
 Thread B:
-  giữ ReentrantLock L
-  chờ intrinsic monitor M -> BLOCKED
+  holds ReentrantLock L
+  waits for intrinsic monitor M -> BLOCKED
 
 Cycle: A -> B -> A
 
-findDeadlockedThreads() -> thấy chu trình
-findMonitorDeadlockedThreads() -> không thấy toàn chu trình
+findDeadlockedThreads() -> detects cycle
+findMonitorDeadlockedThreads() -> does not see the full cycle
 ```
 
-Trên JVM có ownable synchronizer monitoring, đây là một ví dụ quan trọng để giải thích vì sao **cùng một ứng dụng có thể có deadlock mà monitor-only detector trả null**.
+On a JVM supporting ownable synchronizer monitoring, this is a key example explaining why **an application can have a real deadlock while the monitor-only detector returns `null`**.
 
-## 4. API phát hiện deadlock trong Java hiện hành
+## 4. Deadlock Detection APIs in Current Java
 
-`ThreadMXBean` từ `java.lang.management` có hai method quan trọng:
+`ThreadMXBean` in `java.lang.management` provides two key methods:
 
-| API | Phạm vi | Kết quả khi không phát hiện |
+| API | Scope | Result when none detected |
 | --- | --- | --- |
-| `findMonitorDeadlockedThreads()` | Chu trình chờ **object monitors** giữa **platform threads**. | `null` |
-| `findDeadlockedThreads()` | Chu trình chờ **object monitors hoặc ownable synchronizers** giữa **platform threads**. | `null` |
+| `findMonitorDeadlockedThreads()` | Cycles waiting on **object monitors** among **platform threads**. | `null` |
+| `findDeadlockedThreads()` | Cycles waiting on **object monitors or ownable synchronizers** among **platform threads**. | `null` |
 
-`findDeadlockedThreads()` có thể ném `UnsupportedOperationException` nếu JVM không hỗ trợ monitoring of ownable synchronizer usage. Các API này **dùng cho troubleshooting**, không phải primitive quản lý synchronization hay cơ chế chữa deadlock.
+`findDeadlockedThreads()` may throw `UnsupportedOperationException` if the JVM does not support monitoring ownable synchronizer usage. These APIs **are for troubleshooting**, not synchronization primitives or deadlock-healing mechanisms.
 
-Trước khi yêu cầu ownership data:
+Before requesting ownership data:
 
 ```java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
@@ -136,9 +136,9 @@ boolean supportsOwnable =
         bean.isSynchronizerUsageSupported();
 ```
 
-**Đây là mảnh code minh họa**, cần imports và một method. Nếu một capability thiếu, quy trình test cần trả **SKIPPED/BLOCKER cho coverage tương ứng**, không giả vờ kết quả PASS khi JVM không thể cung cấp bằng chứng chi tiết.
+**This is an illustrative snippet** requiring imports and a method. If a capability is missing, the test workflow must report **SKIPPED/BLOCKER for that coverage**, rather than faking a PASS when the JVM cannot supply detailed evidence.
 
-### 4.1. Lấy thông tin từng thread trong cycle
+### 4.1. Inspecting Each Thread in the Cycle
 
 ```java
 long[] cycleIds = bean.findDeadlockedThreads();
@@ -146,111 +146,111 @@ long[] cycleIds = bean.findDeadlockedThreads();
 if (cycleIds != null && cycleIds.length > 0) {
     ThreadInfo[] snapshots = bean.getThreadInfo(
             cycleIds, true, true);
-    // Kiểm tra snapshots, owners, lock identities và stack frames.
+    // Inspect snapshots, owners, lock identities, and stack frames.
 }
 ```
 
-`getThreadInfo(ids,true,true)` yêu cầu **cả danh sách object monitors và ownable synchronizers đang giữ**. Mảng kết quả tương ứng thứ tự IDs. `ThreadInfo` có thể `null` nếu luồng đã kết thúc, biến mất hoặc không được hỗ trợ.
+`getThreadInfo(ids, true, true)` requests **both held object monitors and held ownable synchronizers**. The output array aligns with the input ID order. A `ThreadInfo` may be `null` if the thread terminated, vanished, or is unsupported.
 
-- `ThreadInfo.getLockInfo()`: **đối tượng đang chờ**, không phải danh sách khóa đã giữ.
-- `getLockOwnerId()/getLockOwnerName()`: chủ sở hữu của đối tượng đang chờ (nếu xác định được).
-- `getLockedMonitors()`: `MonitorInfo[]` với khóa monitor đang giữ.
-- `getLockedSynchronizers()`: `LockInfo[]` với ownable locks đang giữ.
-- `getStackTrace()`: vị trí code nơi thread đang bị chặn/chờ.
-- `MonitorInfo.getLockedStackFrame()`: frame nơi monitor được lấy, nếu JVM có thông tin.
-- `LockInfo.getClassName()/getIdentityHashCode()`: runtime class và identity hash của đối tượng lock; không dùng hash này làm định danh toàn hệ thống.
+- `ThreadInfo.getLockInfo()`: **object being waited on**, not held locks.
+- `getLockOwnerId()`/`getLockOwnerName()`: owner of the waited-on object (if determinable).
+- `getLockedMonitors()`: `MonitorInfo[]` of held monitor locks.
+- `getLockedSynchronizers()`: `LockInfo[]` of held ownable locks.
+- `getStackTrace()`: code location where the thread is blocked/waiting.
+- `MonitorInfo.getLockedStackFrame()`: frame where the monitor was acquired, if available from the JVM.
+- `LockInfo.getClassName()`/`getIdentityHashCode()`: runtime class and identity hash of the lock object; never use this hash as a system-wide identifier.
 
-**Đừng chỉ lấy `getThreadInfo(ids)` rồi kết luận các locked arrays rỗng nghĩa thread không giữ khóa.** Các overload mặc định/flags=false không yêu cầu thông tin ownership.
+**Never call `getThreadInfo(ids)` alone and conclude empty locked arrays mean the thread holds no locks.** Default and `flags=false` overloads do not request ownership data.
 
-### 4.2. Tại sao phải đối chiếu identity?
+### 4.2. Why Correlate Lock Identities?
 
-Nếu chỉ nhìn hai stack traces có `ReentrantLock.lock()`, có thể hai luồng chờ **hai locks không liên quan**. Để chứng minh cycle, cần:
+Seeing `ReentrantLock.lock()` in two stack traces could just mean two threads waiting on **two unrelated locks**. To prove a cycle, you need:
 
-1. Waiter A nói đang chờ lock **do B sở hữu**.
-2. Waiter B nói đang chờ lock **do A sở hữu**.
-3. `getLockInfo()` của A **khớp khóa** trong `getLockedMonitors/getLockedSynchronizers` của B.
-4. `getLockInfo()` của B khớp khóa trong owned locks của A.
-5. Bằng chứng stack frames đưa ra code location.
-6. Kết quả `findDeadlockedThreads` chứa đúng các platform thread IDs tương ứng.
+1. Waiter A reports waiting on a lock **owned by B**.
+2. Waiter B reports waiting on a lock **owned by A**.
+3. A's `getLockInfo()` **matches a lock** in B's `getLockedMonitors`/`getLockedSynchronizers`.
+4. B's `getLockInfo()` matches a lock in A's owned locks.
+5. Stack frame evidence pinpoints the code locations.
+6. `findDeadlockedThreads` returns the corresponding platform thread IDs.
 
-Trong một JVM/snapshot, có thể đối chiếu `LockInfo.getClassName()` + `getIdentityHashCode()`. Identity hash không đủ làm khóa định danh trên nhiều JVM hoặc thời gian dài, vì có thể va chạm và thay đổi đối tượng; dùng thêm thread ID, lock type, owner chain và timestamp/correlation để lập hồ sơ sự cố.
+Within one JVM/snapshot, you can match `LockInfo.getClassName()` + `getIdentityHashCode()`. Identity hashes cannot serve as identifiers across multiple JVMs or long durations because objects change and hashes can collide; combine with thread ID, lock type, owner chain, and timestamp/correlation to build an incident record.
 
-## 5. Kiểm thử deadlock **có kiểm soát**: nguyên tắc an toàn
+## 5. **Controlled** Deadlock Testing: Safety Principles
 
-**Không nên cố ý tạo intrinsic-monitor deadlock trong cùng JVM chạy JUnit/test runner/server chính.** Các luồng giữ monitors chờ nhau có thể không thể giải phóng bằng `interrupt()`, làm test suite/process không thoát và gây cạn worker slots.
+**Never intentionally create intrinsic-monitor deadlocks inside the same JVM running JUnit, the test runner, or the main server.** Threads holding monitors while waiting on each other cannot be released via `interrupt()`, causing the test suite/process to hang indefinitely and exhausting worker slots.
 
-Chiến lược đang được dùng trong bài:
+The strategy used in this lesson:
 
 ```text
-Test runner / JVM cha (không giữ deadlock)
+Test runner / Parent JVM (no deadlock held)
  |
- +-- JVM con 1: healthy baseline
- |     thu evidence; exit 0
+ +-- Child JVM 1: healthy baseline
+ |     gather evidence; exit 0
  |
- +-- JVM con 2: monitor deadlock
- |     tạo chu trình; chụp ThreadMXBean evidence; exit 0
+ +-- Child JVM 2: monitor deadlock
+ |     create cycle; capture ThreadMXBean evidence; exit 0
  |
- +-- JVM con 3: ownable deadlock
- |     tạo chu trình; chụp evidence; exit 0
+ +-- Child JVM 3: ownable deadlock
+ |     create cycle; capture ThreadMXBean evidence; exit 0
  |
- +-- JVM con 4: mixed deadlock
-       tạo chu trình; chụp evidence; exit 0
+ +-- Child JVM 4: mixed deadlock
+       create cycle; capture ThreadMXBean evidence; exit 0
 
-Mỗi JVM con:
-  timeout 9 giây tại cha
-  nếu treo: cha destroyForcibly() + waitFor()
-  không để deadlocked threads tồn tại trong JVM cha
+Each child JVM:
+  9-second timeout in parent
+  if hung: parent destroyForcibly() + waitFor()
+  never allow deadlocked threads to live in the parent JVM
 ```
 
-Trong JVM con, các deadlocked workers không cần được “gỡ” thủ công; sau khi reporter xác minh bằng chứng, **toàn bộ tiến trình con kết thúc bằng `System.exit(0)`**. **Đây là việc chấp nhận được chỉ trong một JVM disposable dành cho lab**, không phải chiến lược recovery cho production.
+Inside a child JVM, deadlocked workers do not need manual "unsticking"; once the reporter verifies the evidence, **the entire child process exits via `System.exit(0)`**. **This is acceptable strictly inside a disposable lab JVM**, never as a production recovery strategy.
 
-### 5.1. Barrier phải có timeout
+### 5.1. Barriers Must Have Timeouts
 
-Lab dùng `CountDownLatch(2)` để đảm bảo A và B **đã lấy khóa đầu** trước khi thử khóa thứ hai. `CountDownLatch.await(3, TimeUnit.SECONDS)` có timeout, nên test setup lỗi sẽ báo failure thay vì treo trong barrier. Main process cũng có detector deadline 6 giây.
+The lab uses `CountDownLatch(2)` to ensure A and B **both acquired their first lock** before attempting the second. `CountDownLatch.await(3, TimeUnit.SECONDS)` has a timeout, so a broken setup fails rather than hanging on the barrier. The main process also enforces a 6-second detector deadline.
 
-Các hạn mức này độc lập:
+These bounds are independent:
 
-| Deadline | Giá trị thử nghiệm | Bảo vệ |
+| Deadline | Tested value | Protection |
 | --- | --- | --- |
-| Barrier await | 3 giây | Nếu setup không đến đủ hai threads, fail thay vì chờ vô hạn. |
-| Detector poll | 6 giây | Nếu không tạo/nhận được chu trình, fail cụ thể. |
-| Parent child wait | 9 giây | JVM con có vấn đề bị cha ép kết thúc. |
-| Kill/reap | 3 giây sau kill | Cha không bỏ lại process con không được chờ/thu dọn. |
+| Barrier await | 3 seconds | If setup fails to gather both threads, fail instead of waiting forever. |
+| Detector poll | 6 seconds | If no cycle forms/is detected, fail explicitly. |
+| Parent child wait | 9 seconds | Misbehaving child JVM is forcibly terminated by parent. |
+| Kill/reap | 3 seconds post-kill | Parent does not leave an unreaped child process behind. |
 
-Đây là **giá trị phù hợp demo**, không phải SLA production. Trên máy CI chậm, cần đo và điều chỉnh nhưng luôn giữ một **watchdog cứng** cho child process.
+These are **demo-appropriate values**, not production SLAs. On slow CI machines, measure and tune them while always keeping a **hard watchdog** on child processes.
 
-### 5.2. Không dùng sleep như công cụ duy nhất tạo deadlock
+### 5.2. Do Not Rely Solely on `sleep` to Stage Deadlocks
 
-`Thread.sleep(100)` chỉ làm thay đổi lịch chạy chứ không đảm bảo A và B đang giữ khóa đầu. Barriers hoặc latches giúp setup **deterministic hơn**. Detector vẫn poll vì JVM cần thời gian chuyển threads vào trạng thái blocked/parked.
+`Thread.sleep(100)` merely perturbs scheduling without guaranteeing A and B already hold their first locks. Barriers or latches make setup **much more deterministic**. The detector still polls because the JVM needs time to transition threads into blocked/parked states.
 
-Không dùng `Thread.stop()`, `Thread.suspend()`, `ThreadGroup.stop` hoặc một API deprecated tương tự để dọn deadlock. Thay vì giết threads riêng lẻ, **dừng disposable JVM con**.
+Never use `Thread.stop()`, `Thread.suspend()`, `ThreadGroup.stop`, or similar deprecated APIs to clean up deadlocks. Instead of killing individual threads, **terminate the disposable child JVM**.
 
-### 5.3. Phân biệt “không phát hiện” với “không có”
+### 5.3. Distinguish "Not Detected" from "Absent"
 
-`findDeadlockedThreads() == null` có nghĩa **JVM không phát hiện chu trình thuộc phạm vi API tại thời điểm lấy mẫu**, không chứng minh mọi loại deadlock đều không tồn tại. Có thể có I/O deadlock, resource dependency cycle, starvation, hoặc virtual-thread deadlock nằm ngoài vùng bao phủ.
+`findDeadlockedThreads() == null` means **the JVM detected no cycle within the API's scope at sample time**, not that every type of deadlock is absent. I/O deadlocks, resource dependency cycles, starvation, or virtual-thread deadlocks all fall outside its coverage.
 
-## 6. Tổng hợp bằng chứng: những thông tin tối thiểu
+## 6. Aggregating Evidence: Minimum Required Details
 
-Một báo cáo deadlock test tốt nên có **nhiều lớp bằng chứng**, không chỉ một boolean:
+A good deadlock test report combines **multiple layers of evidence**, not just a single boolean:
 
-| Lớp | Dữ liệu | Lý do |
+| Layer | Data | Rationale |
 | --- | --- | --- |
-| Test identity | Scenario `healthy`/`monitor`/`ownable`/`mixed` | Biết đang xác minh case nào. |
-| Environment | Java version, OS, runtime/provider, test build | Tái hiện và đối chiếu. |
-| Capability | Monitor usage/synchronizer usage supported | Đánh giá coverage của API. |
-| Detection | Số thread IDs từ hai detectors | Phân biệt monitor-only và combined. |
-| State | `BLOCKED`, `WAITING` hoặc `TIMED_WAITING` | Nhìn được loại waiting behavior. |
-| Owner chain | A waits B, B waits A | Bằng chứng wait-for cycle. |
-| Waiting target | LockInfo class/identity | Biết chính xác object đang đợi. |
-| Held locks | MonitorInfo[]/LockInfo[] | Kiểm tra object đang đợi thuộc owner. |
-| Stack | Chức năng/đường gọi khóa | Truy nguồn code và lock ordering. |
-| Cleanup | Child exited/forced termination | Test không làm kẹt runner. |
-| Negative control | healthy có 0 cycle | Hạn chế báo động giả. |
-| Limitations | Platform threads only; API-specific coverage | Không đưa ra kết luận quá rộng. |
+| Test identity | Scenario `healthy`/`monitor`/`ownable`/`mixed` | Identifies which case is being verified. |
+| Environment | Java version, OS, runtime/provider, test build | Reproducibility and comparison. |
+| Capability | Monitor usage / synchronizer usage supported | Assesses API coverage. |
+| Detection | Thread ID counts from both detectors | Distinguishes monitor-only from combined. |
+| State | `BLOCKED`, `WAITING`, or `TIMED_WAITING` | Shows waiting behavior kind. |
+| Owner chain | A waits on B, B waits on A | Wait-for cycle proof. |
+| Waiting target | `LockInfo` class/identity | Exact object being awaited. |
+| Held locks | `MonitorInfo[]`/`LockInfo[]` | Confirms awaited object is held by the owner. |
+| Stack | Functions/call paths acquiring locks | Traces code source and lock ordering. |
+| Cleanup | Child exited / forcibly terminated | Ensures tests never stall the runner. |
+| Negative control | `healthy` has 0 cycles | Prevents false alarms. |
+| Limitations | Platform threads only; API-specific coverage | Prevents overbroad claims. |
 
-### 6.1. Evidence report định dạng ổn định
+### 6.1. Stable-Format Evidence Report
 
-JVM con trong ví dụ tạo các dòng ASCII dễ phân tích, với **tên A/B cố định** thay vì in thread IDs ngẫu nhiên:
+Child JVMs in the example emit easy-to-parse ASCII lines using **fixed A/B labels** rather than printing non-deterministic thread IDs:
 
 ```text
 EVIDENCE|monitor|deadlocked=2|monitorOnly=2
@@ -260,9 +260,9 @@ EVIDENCE|monitor|B=BLOCKED|holds=MONITOR|waits=MONITOR
 EVIDENCE|monitor|lockIdentityValidated=true|stackFramesValidated=true
 ```
 
-Đây là ví dụ **dạng bằng chứng child có thể in**, không phải output mặc định của parent test command. Parent bắt các lines này qua stdout process con, kiểm tra nội dung, rồi xuất các nhãn PASS tương ứng.
+This illustrates **evidence lines a child may emit**, not the default output of the parent test command. The parent captures these lines from child stdout, validates their contents, and emits matching `PASS` labels.
 
-Với ownable:
+For ownable:
 
 ```text
 EVIDENCE|ownable|deadlocked=2|monitorOnly=0
@@ -272,7 +272,7 @@ EVIDENCE|ownable|B=WAITING|holds=OWNABLE|waits=OWNABLE
 EVIDENCE|ownable|lockIdentityValidated=true|stackFramesValidated=true
 ```
 
-Với mixed:
+For mixed:
 
 ```text
 EVIDENCE|mixed|deadlocked=2|monitorOnly=0
@@ -282,37 +282,37 @@ EVIDENCE|mixed|B=BLOCKED|holds=OWNABLE|waits=MONITOR
 EVIDENCE|mixed|lockIdentityValidated=true|stackFramesValidated=true
 ```
 
-Lưu ý: `lockIdentityValidated=true` chỉ được in **sau khi** code xác nhận `getLockInfo` của từng waiter khớp một object trong lockedMonitors/lockedSynchronizers của owner kia theo class/identity trong JVM đó; `stackFramesValidated=true` chỉ được in sau khi phát hiện frame Java của mỗi scenario. Một dòng tự in `deadlock=true` mà không kiểm chứng bên dưới **không phải bằng chứng đủ mạnh**.
+Note: `lockIdentityValidated=true` is printed **only after** code verifies each waiter's `getLockInfo` matches an object in the other owner's `lockedMonitors`/`lockedSynchronizers` by class/identity in that JVM; `stackFramesValidated=true` is printed only after verifying each scenario's Java frame. Printing `deadlock=true` without underlying verification **is not strong evidence**.
 
-### 6.2. Các kết luận thử nghiệm cần xuất hiện cùng nhau
+### 6.2. Test Findings That Should Appear Together
 
-| Scenario | findDeadlockedThreads | findMonitorDeadlockedThreads | Luồng A | Luồng B |
+| Scenario | `findDeadlockedThreads` | `findMonitorDeadlockedThreads` | Thread A | Thread B |
 | --- | --- | --- | --- | --- |
-| Healthy | `null` | `null` | Không tạo cycle. | Không tạo cycle. |
-| Monitor | 2 IDs | 2 IDs | `BLOCKED`, giữ monitor, đợi monitor của B. | `BLOCKED`, giữ monitor, đợi monitor của A. |
-| Ownable | 2 IDs | `null` | `WAITING`, giữ ownable, đợi ownable của B. | `WAITING`, giữ ownable, đợi ownable của A. |
-| Mixed | 2 IDs | `null` | `WAITING`, giữ monitor, đợi ownable của B. | `BLOCKED`, giữ ownable, đợi monitor của A. |
+| Healthy | `null` | `null` | Creates no cycle. | Creates no cycle. |
+| Monitor | 2 IDs | 2 IDs | `BLOCKED`, holds monitor, waits on B's monitor. | `BLOCKED`, holds monitor, waits on A's monitor. |
+| Ownable | 2 IDs | `null` | `WAITING`, holds ownable, waits on B's ownable. | `WAITING`, holds ownable, waits on A's ownable. |
+| Mixed | 2 IDs | `null` | `WAITING`, holds monitor, waits on B's ownable. | `BLOCKED`, holds ownable, waits on A's monitor. |
 
-Các giá trị ở bảng đã được kiểm chứng trên **OpenJDK 24.0.2** cho **platform threads** được dựng trong lab. Trên JVM khác, thread state snapshot có thể mang timing nuance; test nên xác minh API contract và thiết kế deterministic waits thay vì hardcode tất cả chi tiết implementation không công khai.
+The values in this table were verified on **OpenJDK 24.0.2** for **platform threads** created in the lab. On other JVMs, thread state snapshots may show timing nuances; tests should verify API contracts and use deterministic waits instead of hardcoding all internal implementation details.
 
-## 7. Code Java 17+ đầy đủ: DeadlockEvidenceLab.java
+## 7. Complete Java 17+ Code: `DeadlockEvidenceLab.java`
 
-Code sử dụng:
+The code uses:
 
-- `CountDownLatch` để đồng bộ thời điểm A/B đã lấy khóa thứ nhất.
-- `synchronized` cho monitor cycle.
-- `ReentrantLock` cho ownable cycle.
-- `ManagementFactory.getThreadMXBean` để phát hiện deadlock.
-- `ThreadMXBean.getThreadInfo(ids,true,true)` để thu ownership và call stacks.
-- `ProcessBuilder` để khởi động từng **JVM con** từ JDK đang chạy.
-- `Process.waitFor(9, TimeUnit.SECONDS)` để có deadline; `destroyForcibly()` và `waitFor` để dọn.
-- `System.exit` **chỉ bên trong child** sau khi thu kết quả, bởi những worker threads của child cố ý không thể tiến triển.
+- `CountDownLatch` to synchronize when A/B have acquired their first lock.
+- `synchronized` for the monitor cycle.
+- `ReentrantLock` for the ownable cycle.
+- `ManagementFactory.getThreadMXBean` to detect deadlocks.
+- `ThreadMXBean.getThreadInfo(ids, true, true)` to collect ownership and call stacks.
+- `ProcessBuilder` to spawn each **child JVM** from the running JDK.
+- `Process.waitFor(9, TimeUnit.SECONDS)` for deadlines; `destroyForcibly()` and `waitFor` for cleanup.
+- `System.exit` **strictly inside the child** after collecting evidence, because the child's worker threads intentionally cannot progress.
 
-Chương trình không mở server hoặc kết nối mạng. Tất cả locks là objects nội bộ của JVM con.
+The program opens no servers or network connections. All locks are internal objects inside each child JVM.
 
-### 7.1. Source hoàn chỉnh
+### 7.1. Complete Source
 
-Lưu đúng tên file **`DeadlockEvidenceLab.java`**, bằng UTF-8:
+Save as **`DeadlockEvidenceLab.java`**, UTF-8 encoded:
 
 ```java
 import java.lang.management.LockInfo;
@@ -728,7 +728,7 @@ public final class DeadlockEvidenceLab {
             try {
                 child(args[1]);
                 System.out.flush();
-                // Chỉ JVM con disposable thoát, kể cả deadlocked threads.
+                // Only the disposable child JVM exits, even with deadlocked threads.
                 System.exit(0);
             } catch (Throwable error) {
                 error.printStackTrace();
@@ -744,20 +744,20 @@ public final class DeadlockEvidenceLab {
 }
 ```
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compiling and Running
 
-Từ thư mục chứa file UTF-8:
+From the directory containing the UTF-8 file:
 
 ```bash
 javac --release 17 -encoding UTF-8 DeadlockEvidenceLab.java
 java DeadlockEvidenceLab
 ```
 
-Không cần external JAR, Maven/Gradle hoặc `--add-opens`. `ThreadMXBean`/`ThreadInfo` thuộc module `java.management`; `ProcessBuilder` và các concurrency classes thuộc `java.base`. Với named module có `module-info.java`, khai báo `requires java.management;`.
+No external JARs, Maven/Gradle, or `--add-opens` are needed. `ThreadMXBean`/`ThreadInfo` belong to the `java.management` module; `ProcessBuilder` and concurrency classes belong to `java.base`. For a named module with `module-info.java`, declare `requires java.management;`.
 
-**Quan trọng về an toàn:** hãy chạy command **không có `child` arguments** để process cha kiểm soát các child JVMs. Chỉ chạy riêng `java DeadlockEvidenceLab child monitor` nếu bạn hiểu đó là một JVM disposable và có thể chủ động dừng nó; trong ví dụ child tự `System.exit` sau bằng chứng, nhưng nếu code bị sửa sai thì một process có deadlock thực sự có thể không thoát.
+**Safety note:** run the command **without `child` arguments** so the parent process supervises the child JVMs. Only invoke `java DeadlockEvidenceLab child monitor` directly if you understand it is a disposable JVM and can stop it manually; in the example the child exits via `System.exit` after printing evidence, yet broken edits could leave a deadlocked process unable to exit.
 
-### 7.3. Stdout chính xác đã kiểm chứng trên OpenJDK 24.0.2
+### 7.3. Verified Exact Stdout on OpenJDK 24.0.2
 
 ```text
 baselineNoDeadlock=PASS
@@ -783,11 +783,11 @@ scenarioEvidence=baseline,monitor,ownable,mixed
 checks=19/19
 ```
 
-Có **19 PASS labels, một dòng danh sách scenarios và một dòng tổng kết**. Parent nhận các dòng `EVIDENCE|...` từ stdout mỗi child JVM, dùng chúng để kiểm tra và **không in lại toàn bộ child stdout**. Điều này giữ output mặc định ngắn, rõ ràng, đồng thời child code vẫn thể hiện đầy đủ cách tạo báo cáo.
+There are **19 `PASS` labels, one scenario list line, and one summary line**. The parent captures `EVIDENCE|...` lines from each child JVM's stdout, validates them, and **does not re-print all child stdout**. This keeps default output concise and clear while the child code still demonstrates full report generation.
 
-### 7.4. Có thể xem bằng chứng child riêng
+### 7.4. Viewing Individual Child Evidence
 
-Sau khi biên dịch, người học có thể chạy riêng từng child **trong terminal có kiểm soát**:
+After compiling, learners can run each child individually **in a controlled terminal**:
 
 ```bash
 java DeadlockEvidenceLab child healthy
@@ -796,94 +796,94 @@ java DeadlockEvidenceLab child ownable
 java DeadlockEvidenceLab child mixed
 ```
 
-Mỗi child khi thành công tự in các `EVIDENCE|...` lines rồi `System.exit(0)`. Nếu cố sửa code để thử case không được nhận diện và không có `System.exit`, có thể tạo JVM treo; vì vậy **luôn ưu tiên chạy parent watchdog**, nhất là trong CI.
+Each child prints its `EVIDENCE|...` lines upon success and calls `System.exit(0)`. Modifying the code to test an undetected case without `System.exit` could hang the JVM; therefore **always prefer running the parent watchdog**, especially in CI.
 
-Đây là ví dụ **kết quả child được sinh và chuẩn hóa**; actual per-mode report có tên A/B và khóa loại MONITOR/OWNABLE chứ không lộ class names đầy đủ hoặc identity hash ngẫu nhiên.
+This is an example of **generated and normalized child output**; the actual per-mode report uses fixed A/B names and `MONITOR`/`OWNABLE` lock kinds rather than exposing full class names or random identity hashes.
 
-### 7.5. Mục đích của từng thành phần
+### 7.5. Purpose of Each Component
 
-**`monitorA/monitorB`**: khóa thứ nhất bằng `synchronized`, hẹn nhau qua latch rồi khóa thứ hai theo thứ tự ngược. Cả hai kẹt ở `BLOCKED`.
+**`monitorA`/`monitorB`**: acquires the first lock via `synchronized`, coordinates via latch, then acquires the second in reverse order. Both stall in `BLOCKED`.
 
-**`ownableA/ownableB`**: dùng hai `ReentrantLock`, lấy thứ tự ngược rồi kẹt ở `lock()`. `finally unlock` vẫn có để giữ pattern đúng nếu code thoát bình thường; nhưng trong tình huống deadlock chủ đích, không thể chạy tới `finally`. Vì vậy **tiến trình con mới là đơn vị cleanup**.
+**`ownableA`/`ownableB`**: uses two `ReentrantLock`s, acquires in reverse order, and stalls in `lock()`. `finally` `unlock` remains to preserve good coding form when exiting normally; in an intentional deadlock, execution never reaches `finally`. Hence **the child process itself is the cleanup unit**.
 
-**`mixedA/mixedB`**: A giữ monitor và chờ ownable; B giữ ownable và chờ monitor. Cách này tạo bằng chứng vì sao monitor-only API trả `null` dù combined API phát hiện.
+**`mixedA`/`mixedB`**: A holds monitor and waits for ownable; B holds ownable and waits for monitor. This demonstrates why the monitor-only API returns `null` even when the combined API detects the cycle.
 
-**`CASE_DEADLINE_NANOS` và `System.nanoTime()`**: detector poll có deadline monotonic, tránh phụ thuộc wall clock.
+**`CASE_DEADLINE_NANOS` and `System.nanoTime()`**: detector polling uses a monotonic deadline, avoiding wall-clock dependency.
 
-**`owns(...)`**: so sánh waiting LockInfo với các MonitorInfo/LockInfo đã giữ của owner kia. Đây là kiểm chứng chính cho quan hệ sở hữu chéo.
+**`owns(...)`**: matches waiting `LockInfo` against the other owner's held `MonitorInfo`/`LockInfo` entries. This is the primary check for cross-ownership.
 
-**`hasFrame(...)`**: tìm đúng method scenario ở stack trace, giúp loại bỏ một kết quả deadlock không thuộc code test.
+**`hasFrame(...)`**: locates the scenario method in stack traces, filtering out any unrelated deadlock outside test code.
 
-**`executeChild(...)`**: dùng JDK đang chạy cho child, giới hạn thời gian, đọc stdout/stderr và kiểm tra exit code. Nếu child treo, `destroyForcibly` được gọi; đây là cách khoanh vùng rủi ro.
+**`executeChild(...)`**: launches the child using the active JDK, enforces a timeout, reads stdout/stderr, and checks exit code. If the child hangs, `destroyForcibly` is called to isolate risk.
 
-**`parent()`**: kiểm tra baseline, monitor, ownable và mixed theo thứ tự; mỗi assertion kiểm tra một phần bằng chứng. Không dựa vào thời gian ngủ hoặc ID cụ thể trong expected stdout.
+**`parent()`**: tests `baseline`, `monitor`, `ownable`, and `mixed` sequentially; each assertion checks one piece of evidence. It never depends on sleep timings or specific IDs in expected stdout.
 
-## 8. Diễn giải cụ thể 19 PASS assertions
+## 8. Detailed Interpretation of the 19 `PASS` Assertions
 
-| Assertion | Cần chứng minh |
+| Assertion | What it proves |
 | --- | --- |
-| `baselineNoDeadlock` | JVM con không có chu trình trả `null` ở cả hai detectors. |
-| `monitorCycleDetected` | Combined và monitor-only cùng phát hiện 2 platform threads. |
-| `monitorOwnerCycleVerified` | Owner chain là A → B → A. |
-| `monitorAIsBlocked` | A BLOCKED, giữ monitor X, đợi monitor Y. |
-| `monitorBIsBlocked` | B BLOCKED, giữ monitor Y, đợi monitor X. |
-| `monitorIdentityAndFrames` | LockInfo khớp khóa do đối phương giữ và có stack location. |
-| `ownableCycleDetected` | Combined thấy 2 threads nhưng monitor-only trả 0. |
-| `ownableOwnerCycleVerified` | Owner chain giữa hai ownable locks là A → B → A. |
-| `ownableAIsWaiting` | A WAITING, giữ ownable lock và đợi ownable lock của B. |
-| `ownableBIsWaiting` | B WAITING, giữ ownable lock và đợi ownable lock của A. |
-| `ownableIdentityAndFrames` | AQS lock identity và stack locations được đối chiếu. |
-| `mixedCycleDetected` | Combined phát hiện cycle, monitor-only không đủ phạm vi. |
-| `mixedOwnerCycleVerified` | A/B vẫn tạo wait-for cycle. |
-| `mixedAWaitsForOwnable` | A WAITING, giữ monitor và đợi ownable. |
-| `mixedBWaitsForMonitor` | B BLOCKED, giữ ownable và đợi monitor. |
-| `mixedIdentityAndFrames` | Cross-type ownership và stack locations nhất quán. |
-| `eachScenarioIsolated` | Bốn lần `executeChild` đã trả về; mỗi scenario là JVM riêng. |
-| `parentRemainsResponsive` | Parent tiếp tục tới cuối assertions, không bị khóa bởi child. |
-| `allChildrenExited` | Cả bốn JVM con đã kết thúc trước khi parent kết thúc bình thường. |
+| `baselineNoDeadlock` | A cycle-free child JVM returns `null` from both detectors. |
+| `monitorCycleDetected` | Combined and monitor-only detectors both find 2 platform threads. |
+| `monitorOwnerCycleVerified` | Owner chain is A → B → A. |
+| `monitorAIsBlocked` | A is `BLOCKED`, holds monitor X, waits on monitor Y. |
+| `monitorBIsBlocked` | B is `BLOCKED`, holds monitor Y, waits on monitor X. |
+| `monitorIdentityAndFrames` | `LockInfo` matches the lock held by the peer and has stack locations. |
+| `ownableCycleDetected` | Combined detector finds 2 threads while monitor-only returns 0. |
+| `ownableOwnerCycleVerified` | Owner chain between the two ownable locks is A → B → A. |
+| `ownableAIsWaiting` | A is `WAITING`, holds ownable lock, waits on B's ownable lock. |
+| `ownableBIsWaiting` | B is `WAITING`, holds ownable lock, waits on A's ownable lock. |
+| `ownableIdentityAndFrames` | AQS lock identity and stack locations are verified. |
+| `mixedCycleDetected` | Combined detector finds the cycle; monitor-only lacks scope. |
+| `mixedOwnerCycleVerified` | A/B still form a wait-for cycle. |
+| `mixedAWaitsForOwnable` | A is `WAITING`, holds monitor, waits on ownable. |
+| `mixedBWaitsForMonitor` | B is `BLOCKED`, holds ownable, waits on monitor. |
+| `mixedIdentityAndFrames` | Cross-type ownership and stack locations are consistent. |
+| `eachScenarioIsolated` | All four `executeChild` invocations returned; each scenario ran in its own JVM. |
+| `parentRemainsResponsive` | Parent reached the end of assertions without being blocked by children. |
+| `allChildrenExited` | All four child JVMs terminated before the parent finished normally. |
 
-**Chú ý tính chặt chẽ:** ba assertions cuối kiểm tra tình trạng của parent sau các lần chạy; chúng không thay thế metrics OS về process descendants trong một hạ tầng CI phức tạp. Nếu JVM con tạo grandchild processes (demo không có), production runner cần quản lý **process tree** chứ không chỉ một Process object.
+**Rigor note:** the last three assertions inspect the parent's state across runs; they do not replace OS-level process-tree metrics in complex CI infrastructure. If a child JVM spawned grandchild processes (this demo does not), a production runner would need to manage the entire **process tree** rather than a single `Process` handle.
 
-## 9. Kiểm thử âm, kiểm thử ranh giới và tác động scheduler
+## 9. Negative Tests, Boundary Tests, and Scheduler Effects
 
-Một bộ lab tốt không chỉ xem positive deadlock cases:
+A strong lab does not test only positive deadlock cases:
 
-### 9.1. Negative: cùng thứ tự lock
+### 9.1. Negative: Same Lock Ordering
 
-Nếu cả A và B đều lấy **X rồi Y**, chúng có thể tranh chấp nhưng không tạo deadlock hai khóa kiểu đối nghịch. Kết quả `findDeadlockedThreads` trong JVM con thử là `null` nếu setup không tạo chu trình.
+If both A and B acquire **X then Y**, they may contend, yet cannot form an inverted two-lock deadlock. `findDeadlockedThreads` in a test child returns `null` when setup creates no cycle.
 
-### 9.2. Negative: WAITING nhưng không có cycle
+### 9.2. Negative: `WAITING` Without a Cycle
 
-Một thread `CountDownLatch.await()` có thể WAITING mà không có owner chain kiểu JMX deadlock. Không gắn nhãn deadlock chỉ vì WAITING kéo dài. Cần biết nó đợi sự kiện nào, có thread nào sẽ `countDown`, hoặc nhiệm vụ có thể tiến triển không.
+A thread in `CountDownLatch.await()` can be `WAITING` with no JMX deadlock owner chain. Never label a thread deadlocked merely for prolonged `WAITING`. Determine which event it awaits, whether any thread will call `countDown`, and whether work can proceed.
 
-### 9.3. Negative: một monitor bị tranh chấp
+### 9.3. Negative: One Contested Monitor
 
-Một owner giữ monitor 100 ms, một waiter BLOCKED; rồi owner nhả và waiter lấy được. **Đây không phải deadlock**. Nếu monitor-only detector trả null, không có mâu thuẫn.
+An owner holds a monitor for 100 ms while a waiter is `BLOCKED`; then the owner releases it and the waiter acquires it. **This is not a deadlock.** The monitor-only detector returning `null` is completely consistent.
 
-### 9.4. Positive: mixed monitor/ownable
+### 9.4. Positive: Mixed Monitor/Ownable
 
-Trường hợp mixed là test quan trọng cho độ bao phủ: `findMonitorDeadlockedThreads` trả null **không loại trừ** chu trình vì một cạnh chờ `ReentrantLock`. Luôn có case này trong regression suite khi ứng dụng dùng nhiều primitives.
+The mixed case is vital for coverage: `findMonitorDeadlockedThreads` returning `null` **does not rule out** a cycle if one edge waits on a `ReentrantLock`. Always keep this case in regression suites when applications mix lock primitives.
 
-### 9.5. Timing và scheduler
+### 9.5. Timing and the Scheduler
 
-Barrier giúp setup, nhưng snapshot/`findDeadlockedThreads` vẫn phụ thuộc lịch chạy ở thời điểm test. Poll với monotonic deadline giảm flakiness; nếu VM quá tải hoặc không hỗ trợ introspection, test phải báo **không đủ điều kiện** hoặc fail có thông tin, không kéo dài vô hạn.
+Barriers coordinate setup, yet snapshots/`findDeadlockedThreads` still depend on runtime scheduling at test time. Polling with a monotonic deadline reduces flakiness; if a VM is overloaded or lacks introspection support, tests must report **ineligible** or fail informatively instead of hanging forever.
 
-Trên JVM khác, parked AQS waiter có thể biểu diễn state khác trong thời gian ngắn, dù trong case ổn định này JDK24 cho `WAITING`. Khi di chuyển lab sang runtime khác, nên giữ owner cycle/identity/detector outputs làm bằng chứng cốt lõi, và đánh giá các state assumptions phù hợp với implementation.
+On another JVM, a parked AQS waiter might show a different transient state briefly, though in this stable setup JDK 24 yields `WAITING`. When porting the lab across runtimes, keep owner cycle/identity/detector outputs as the core proof and evaluate state assumptions per implementation.
 
-## 10. Virtual threads: giới hạn đặc biệt của ThreadMXBean năm 2026
+## 10. Virtual Threads: Special Limitation of `ThreadMXBean` in 2026
 
-`ThreadMXBean` trên Java SE 26 chỉ quản lý/giám sát **platform threads**. Theo Javadoc:
+`ThreadMXBean` in Java SE 26 monitors and manages **platform threads** only. Per Javadoc:
 
-- `getAllThreadIds()` chỉ gồm IDs của platform threads.
-- `getThreadInfo(virtualThreadId)` trả `null`.
-- `dumpAllThreads(...)` không liệt kê toàn bộ virtual threads.
-- `findMonitorDeadlockedThreads()` và `findDeadlockedThreads()` **không phát hiện chu trình có virtual threads**.
+- `getAllThreadIds()` includes platform thread IDs only.
+- `getThreadInfo(virtualThreadId)` returns `null`.
+- `dumpAllThreads(...)` does not list all virtual threads.
+- `findMonitorDeadlockedThreads()` and `findDeadlockedThreads()` **do not detect cycles involving virtual threads**.
 
-Đây là lý do ví dụ chỉ tạo **platform threads** bằng `new Thread(...)` để kiểm chứng API tương thích Java 17.
+That is why the example creates **platform threads** via `new Thread(...)` to verify Java 17-compatible APIs.
 
-### 10.1. Dùng jcmd khi cần bằng chứng rộng hơn
+### 10.1. Using `jcmd` When Broader Evidence Is Needed
 
-Với HotSpot/JDK được hỗ trợ:
+On supported HotSpot/JDK versions:
 
 ```bash
 jcmd -l
@@ -892,38 +892,38 @@ jcmd 12345 Thread.print -l
 jcmd 12345 Thread.dump_to_file -format=json threads.json
 ```
 
-`12345` trong các lệnh trên là **PID minh họa**, thay bằng PID thật của JVM có quyền truy cập. `Thread.print -l` in platform threads và các mounted virtual threads, kèm lock details theo công cụ. `Thread.dump_to_file` có thể xuất cả platform và virtual threads sang file text/JSON, nhưng theo Oracle **không phải một snapshot toàn cục nhất quán** và **không tự làm deadlock detection**. Muốn kết luận cycle có virtual threads, cần phân tích wait-for graph từ nguồn bằng chứng phù hợp hoặc dùng công cụ chẩn đoán hỗ trợ đúng mô hình runtime; không diễn giải `ThreadMXBean.findDeadlockedThreads()==null` là “chắc chắn không deadlock”.
+`12345` above is an **illustrative PID**—replace it with the real PID of a JVM you have permission to inspect. `Thread.print -l` prints platform threads and mounted virtual threads with lock details per tool. `Thread.dump_to_file` can export both platform and virtual threads to a text/JSON file, though per Oracle it **is not a globally consistent snapshot** and **does not perform deadlock detection**. To confirm cycles involving virtual threads, analyze the wait-for graph from appropriate evidence or use diagnostic tools matching the runtime model; never interpret `ThreadMXBean.findDeadlockedThreads() == null` as "definitely no deadlock".
 
-### 10.2. JFR và các nguồn khác
+### 10.2. JFR and Other Sources
 
-Java Flight Recorder/JFR có các events hữu ích về thread parking, monitor enter, socket I/O và lock contention theo event configuration. Không phải mọi event đều được bật mặc định; thresholds/stack traces và overhead thay đổi theo profile. Khi tìm deadlock ở production, có thể phối hợp:
+Java Flight Recorder (JFR) captures useful events on thread parking, monitor entry, socket I/O, and lock contention depending on event configuration. Not all events are enabled by default; thresholds, stack traces, and overhead vary by profile. When investigating production deadlocks, combine:
 
-- JMX ThreadMXBean cho platform thread cycle và ownership.
-- `jcmd`/thread dumps cho stacks/lock owners ở thời điểm sự cố.
-- JFR để có **diễn biến theo thời gian**, thay vì một snapshot.
-- Application logs/trace IDs để nối với business operation và timeline.
-- Metrics pool/queue/DB/network khi nghi starvation/hung I/O.
+- JMX `ThreadMXBean` for platform-thread cycles and ownership.
+- `jcmd`/thread dumps for stacks and lock owners at incident time.
+- JFR for a **timeline over time**, rather than a single snapshot.
+- Application logs/trace IDs to correlate with business operations and timelines.
+- Pool/queue/DB/network metrics when suspecting starvation or hung I/O.
 
-**Chỉ dùng công cụ trên JVM có quyền và được phép chẩn đoán**. Thread dumps, traces và logs có thể lộ class names, method arguments, thread names hoặc dữ liệu nghiệp vụ; cần kiểm soát quyền và retention.
+**Run tools only on JVMs you are authorized to diagnose.** Thread dumps, traces, and logs can reveal class names, method arguments, thread names, and business data; control access and retention.
 
-## 11. Bằng chứng cho sự cố production: mẫu runbook
+## 11. Evidence for Production Incidents: Runbook Template
 
-Khi phát hiện một hệ thống thật bị treo:
+When a real system hangs:
 
-1. **Xác định triệu chứng:** latency tăng, request queue, deadlock suspicion, CPU idle, thread pool cạn hay socket I/O bị treo?
-2. **Lưu metadata tối thiểu:** giờ UTC, build/version, Java runtime, node/container, process ID, sampling window.
-3. **Lấy nhiều nguồn chứng cứ:** `ThreadMXBean` detection, thread dumps và metrics/traces theo quyền cho phép.
-4. **Xác định threads:** tên/ID, state, call stack, waiting target, owner ID/name.
-5. **Xác minh cycle:** vẽ các cạnh A → B, B → C, C → A; không chỉ thống kê số BLOCKED threads.
-6. **Đối chiếu lock identity:** object class/identity hash trong cùng JVM/snapshot, lockedMonitors/synchronizers và code path.
-7. **Phân loại loại deadlock:** monitor-only, ownable-only, mixed hoặc ngoài phạm vi detector.
-8. **Đánh giá mức độ ảnh hưởng:** pool nào bị kẹt, tenant nào, request nào, dữ liệu nào có nguy cơ, có thể failover không?
-9. **Thu thập bằng chứng an toàn trước hành động phá hủy:** nếu cần restart, sao lưu diagnostics hợp lệ theo incident policy.
-10. **Mitigate theo runbook:** rolling restart, isolate instances, scale/bypass traffic hoặc drain nếu được hệ thống hỗ trợ.
-11. **Root cause:** thứ tự lấy khóa ngược, nested locks, callbacks khi giữ lock, I/O trong critical section, condition design sai hoặc cross-layer acquisition.
-12. **Regression:** viết lại một deadlock test **có isolated process, deadlines, negative control, ownership evidence** để khẳng định bản sửa không tái tạo cycle.
+1. **Identify symptoms:** latency spike, growing request queue, suspected deadlock, idle CPU, exhausted thread pool, or hung socket I/O?
+2. **Record minimum metadata:** UTC time, build/version, Java runtime, node/container, process ID, sampling window.
+3. **Collect multiple evidence sources:** `ThreadMXBean` detection, thread dumps, and metrics/traces per authorization.
+4. **Identify threads:** name/ID, state, call stack, waiting target, owner ID/name.
+5. **Prove the cycle:** draw edges A → B, B → C, C → A; do not just count `BLOCKED` threads.
+6. **Correlate lock identity:** object class/identity hash within the same JVM/snapshot, `lockedMonitors`/`lockedSynchronizers`, and code path.
+7. **Classify deadlock kind:** monitor-only, ownable-only, mixed, or outside detector scope.
+8. **Assess blast radius:** which pool is stuck, which tenants/requests/data are affected, and is failover possible?
+9. **Capture evidence safely before destructive actions:** before restarting, preserve valid diagnostics per incident policy.
+10. **Mitigate per runbook:** rolling restart, isolate instances, scale/shift traffic, or drain if supported by the system.
+11. **Root cause:** inverted lock order, nested locks, callbacks under lock, I/O inside critical sections, broken condition design, or cross-layer acquisition.
+12. **Regression test:** write a deadlock test **with an isolated process, deadlines, negative control, and ownership evidence** confirming the fix eliminates the cycle.
 
-### 11.1. Mẫu hồ sơ sự cố
+### 11.1. Incident Record Template
 
 ```text
 Incident:
@@ -953,176 +953,176 @@ Incident:
     deadlock reproduction controlled, fix has no cycle
 ```
 
-Đây là **mẫu cấu trúc**, không phải bằng chứng về sự cố production cụ thể. Với thông tin nhạy cảm, redaction và access control cần thực hiện trước khi chia sẻ hồ sơ.
+This is a **structural template**, not evidence from a specific production incident. Redact sensitive information and enforce access control before sharing incident records.
 
-### 11.2. Mẫu kết luận dựa trên bằng chứng
+### 11.2. Evidence-Based Conclusion Template
 
-Không nên viết “JVM có 2 threads BLOCKED nên deadlock”. Một kết luận mạnh hơn là:
+Never write "the JVM had 2 `BLOCKED` threads so it deadlocked". A stronger conclusion is:
 
-> Trong JVM con monitor, `findMonitorDeadlockedThreads` và `findDeadlockedThreads` cùng nhận đúng hai thread. `ThreadInfo` cho thấy A đang giữ monitor X và đợi monitor Y do B sở hữu; B giữ Y và đợi X do A sở hữu. Lock identity và stack frames đã được đối chiếu, tạo chu trình A → B → A. Kiểm thử đã được cô lập; JVM cha kết thúc bình thường.
+> In the monitor child JVM, both `findMonitorDeadlockedThreads` and `findDeadlockedThreads` identified the exact same two threads. `ThreadInfo` showed A holding monitor X while waiting on monitor Y owned by B; B held Y while waiting on X owned by A. Lock identities and stack frames matched, forming cycle A → B → A. Testing was isolated; the parent JVM exited normally.
 
-Đây là một **kết luận về lab đã kiểm chứng**, không áp dụng nguyên xi cho một môi trường production chưa được đo đạc.
+This is a **verified lab conclusion**—do not copy it verbatim for an unmeasured production environment.
 
-## 12. Các lỗi thường gặp khi xây deadlock regression tests
+## 12. Common Mistakes When Writing Deadlock Regression Tests
 
-| Sai lầm | Vì sao nguy hiểm/sai | Cách sửa |
+| Mistake | Why it is dangerous/wrong | Fix |
 | --- | --- | --- |
-| Cố ý deadlock trong cùng JVM JUnit. | Non-daemon threads có thể không bao giờ thoát. | Fork disposable JVM con. |
-| Dùng `Thread.stop()` để “gỡ”. | Unsafe/deprecated, có thể hỏng invariants. | Dừng isolated process. |
-| Dùng `sleep` để đảm bảo cả hai đã giữ khóa. | Scheduler không deterministic. | Latches/barriers có timeout. |
-| Không có watchdog. | Một lỗi test có thể làm CI treo vô hạn. | Parent waitFor deadline và kill/reap. |
-| Chỉ thấy 2 WAITING rồi kết luận. | Có thể là latch/queue/hợp lệ. | Xác nhận owner cycle và held locks. |
-| Chỉ check `findMonitorDeadlockedThreads`. | Bỏ sót ownable/mixed cycle. | Check combined detector khi được hỗ trợ. |
-| Không kiểm tra `isSynchronizerUsageSupported`. | Có thể nhận UnsupportedOperationException. | Capability check; SKIP/BLOCKER rõ. |
-| Không thu `getLockedSynchronizers`. | Không biết AQS lock nào được giữ. | getThreadInfo(ids,true,true). |
-| Dùng `getLockInfo()` như lock đang sở hữu. | Nó mô tả đối tượng đang chờ. | So với held-lock arrays của owner kia. |
-| Dựa vào thread IDs cố định. | IDs thay đổi mỗi lần chạy/JVM. | Map theo tên lab A/B và owner relationship. |
-| Dựa vào Set/array detection order. | Order có thể khác runtime. | So tập IDs, không so thứ tự. |
-| Chỉ ghi `deadlocked=true` vào log. | Thiếu nguyên nhân và mã nguồn. | Owner chain, identity, stack trace, cleanup. |
-| Bắt `Exception` và vẫn in PASS. | Có thể che invalid evidence. | Fail rõ, nonzero exit, parent hiển thị lỗi. |
-| Quên destroy child khi timeout. | Rò process/threads. | destroyForcibly + waitFor trong finally. |
-| Không có đối chứng healthy. | Dễ nhận báo động giả. | Chạy negative baseline. |
-| Coi `findDeadlockedThreads()==null` là hệ thống an toàn. | API có giới hạn, virtual threads không được bao quát. | Kết luận trong scope, dùng thêm tools. |
-| Dùng stack trace một thời điểm để tự động unlock production. | Snapshot TOCTOU, không có primitive safe unlock. | Chẩn đoán và sửa code/mitigation có kiểm soát. |
-| Mở remote JMX không có auth/TLS để lấy dump. | Rủi ro lộ data/vận hành. | Bảo vệ truy cập/connector. |
-| Ghi object/hash/secret vô tội vạ trong báo cáo. | Rò dữ liệu/metadata nhạy cảm. | Chuẩn hóa identifiers và redaction. |
-| Mặc định deadlock là bug của JVM. | Phần lớn là lock ordering/application lifecycle. | Tìm code path và dependency graph. |
+| Deadlocking directly in the JUnit JVM | Non-daemon threads may never exit. | Fork a disposable child JVM. |
+| Using `Thread.stop()` to "unstick" | Unsafe/deprecated; can corrupt invariants. | Terminate the isolated process. |
+| Using `sleep` to ensure both hold first locks | Non-deterministic scheduler. | Latches/barriers with timeouts. |
+| Lacking a watchdog | One broken test can hang CI forever. | Parent `waitFor` deadline plus kill/reap. |
+| Concluding deadlock from 2 `WAITING` threads | Could be legitimate latches/queues. | Confirm owner cycle and held locks. |
+| Checking only `findMonitorDeadlockedThreads` | Misses ownable/mixed cycles. | Check the combined detector when supported. |
+| Skipping `isSynchronizerUsageSupported` | May throw `UnsupportedOperationException`. | Capability check; explicit SKIP/BLOCKER. |
+| Omitting `getLockedSynchronizers` | Cannot see which AQS lock is held. | `getThreadInfo(ids, true, true)`. |
+| Treating `getLockInfo()` as the held lock | It describes the waited-on object. | Match against peer's held-lock arrays. |
+| Relying on fixed thread IDs | IDs change across runs/JVMs. | Map by lab name A/B and owner relation. |
+| Relying on `Set`/array detection order | Order can vary by runtime. | Compare ID sets, not order. |
+| Logging only `deadlocked=true` | Lacks root cause and source lines. | Owner chain, identity, stack trace, cleanup. |
+| Catching `Exception` and still printing `PASS` | Can mask invalid evidence. | Fail loudly, nonzero exit, parent surfaces error. |
+| Forgetting to destroy child on timeout | Leaks processes/threads. | `destroyForcibly` + `waitFor` in `finally`. |
+| Missing a healthy baseline | Easy to miss false positives. | Run a negative baseline. |
+| Treating `findDeadlockedThreads() == null` as system-safe | Limited API scope; excludes virtual threads. | Qualify conclusions by scope; add tools. |
+| Using one stack trace to auto-unlock production | TOCTOU snapshot; no safe unlock primitive. | Diagnose and fix code / mitigate safely. |
+| Opening unauthenticated/non-TLS remote JMX for dumps | Exposes data and operations. | Secure connector access. |
+| Dumping arbitrary objects/hashes/secrets in reports | Leaks sensitive data/metadata. | Normalize identifiers and redact. |
+| Blaming deadlocks on JVM bugs by default | Usually lock ordering or app lifecycle bugs. | Inspect code paths and dependency graphs. |
 
-## 13. Phòng ngừa deadlock sau khi đã chứng minh
+## 13. Preventing Deadlocks After Proving Them
 
-Mục tiêu cuối của kiểm thử là **ngăn lỗi tái xuất hiện**, không chỉ thu được snapshot:
+The ultimate goal of testing is **preventing recurrence**, not merely capturing a snapshot:
 
-- Thiết lập **global lock ordering** giữa các khóa có thể bị giữ đồng thời.
-- Rút ngắn critical section, tránh network/database I/O khi giữ locks nếu thiết kế cho phép.
-- Với `ReentrantLock`, dùng `tryLock(timeout)` hoặc `lockInterruptibly()` khi cần bounded acquisition/cancellation.
-- Luôn `unlock()` trong `finally` sau `lock()` thành công.
-- Không gọi callback/plugin/user code không tin cậy trong khi đang giữ khóa.
-- Tránh synchronized một object public mà code bên ngoài cũng có thể lấy monitor.
-- Thiết kế ownership/cancellation cho executors, tasks và queues.
-- Dùng immutable data, concurrent collections hoặc message passing khi phù hợp để giảm số khóa cần giữ.
-- Thêm regression test đảo thứ tự locks ở đúng đường gây lỗi, chạy trong child JVM và có watchdog.
-- Theo dõi metrics về lock contention/queue size/latency trước và sau fix.
+- Establish a **global lock ordering** across locks that may be held concurrently.
+- Shrink critical sections and avoid network/database I/O while holding locks when design allows.
+- With `ReentrantLock`, use `tryLock(timeout)` or `lockInterruptibly()` when bounded acquisition or cancellation is needed.
+- Always `unlock()` in `finally` after a successful `lock()`.
+- Never call untrusted callbacks, plugins, or user code while holding a lock.
+- Avoid synchronizing on public objects where external code could also acquire the monitor.
+- Design clear ownership and cancellation for executors, tasks, and queues.
+- Use immutable data, concurrent collections, or message passing where suitable to reduce lock count.
+- Add a regression test inverting lock order on the buggy path, run inside a child JVM with a watchdog.
+- Monitor lock contention, queue size, and latency metrics before and after the fix.
 
-**Không khẳng định** thay toàn bộ `synchronized` bằng `ReentrantLock` sẽ xóa deadlock: cả hai đều có thể tham gia wait-for cycle nếu lấy theo thứ tự sai.
+**Do not claim** replacing all `synchronized` with `ReentrantLock` eliminates deadlocks: both can participate in wait-for cycles if acquired out of order.
 
-## 14. Checklist QA cho bộ kiểm thử
+## 14. QA Checklist for the Test Suite
 
-- [ ] Đã biết case là monitor, ownable, mixed hay ngoài scope?
-- [ ] Có baseline không deadlock?
-- [ ] Mỗi case deadlock chạy trong một **JVM con độc lập**?
-- [ ] Parent có deadline tuyệt đối cho child process?
-- [ ] Parent có destroy/reap child khi hết hạn?
-- [ ] Barrier và detector polling có timeout?
-- [ ] Child chỉ dùng test data, không giữ resources production?
-- [ ] Có capability checks cho monitor và synchronizer monitoring?
-- [ ] `findDeadlockedThreads` trả đúng IDs của threads do test tạo?
-- [ ] `findMonitorDeadlockedThreads` được so đúng theo scenario?
-- [ ] Mỗi thread `ThreadInfo` tồn tại và tên/ID đúng?
-- [ ] `getLockOwnerId` của A trỏ B, của B trỏ A?
-- [ ] `getLockInfo` của A khớp lock trong held arrays của B?
-- [ ] `getLockInfo` của B khớp held lock của A?
-- [ ] Có kiểm tra thread states theo loại wait trong scope test?
-- [ ] Có stack frames xác nhận code locations?
-- [ ] Có monitor acquisition frame khi monitor owner có metadata?
-- [ ] Báo cáo không chứa các IDs ngẫu nhiên như expected strings?
-- [ ] Không đưa thread dumps nguyên văn chứa secrets vào output công khai?
-- [ ] Có kiểm tra rằng parent JVM kết thúc đúng?
-- [ ] Không dùng `Thread.stop()/suspend()` để teardown?
-- [ ] Có ghi version runtime/OS và coverage về virtual threads?
-- [ ] Có negative cases cùng lock order/WAITING không có cycle?
-- [ ] Có hướng xử lý khi JVM thiếu ownable synchronizer monitoring?
-- [ ] Có regression test xác minh code đã sửa không tái deadlock?
+- [ ] Identified whether the case is monitor, ownable, mixed, or out of scope?
+- [ ] Included a deadlock-free baseline?
+- [ ] Executed each deadlock case in an **isolated child JVM**?
+- [ ] Enforced a hard parent deadline for each child process?
+- [ ] Destroyed and reaped children on timeout?
+- [ ] Bounded barriers and detector polling with timeouts?
+- [ ] Used test-only data in children without holding production resources?
+- [ ] Included capability checks for monitor and synchronizer monitoring?
+- [ ] Verified `findDeadlockedThreads` returns exact test thread IDs?
+- [ ] Verified `findMonitorDeadlockedThreads` per scenario?
+- [ ] Verified each `ThreadInfo` exists with expected name/ID?
+- [ ] Verified A's `getLockOwnerId` points to B, and B's points to A?
+- [ ] Verified A's `getLockInfo` matches a lock in B's held arrays?
+- [ ] Verified B's `getLockInfo` matches A's held lock?
+- [ ] Checked thread states per wait type within test scope?
+- [ ] Checked stack frames confirming code locations?
+- [ ] Checked monitor acquisition frame when monitor owner has metadata?
+- [ ] Avoided hardcoding random IDs as expected strings in reports?
+- [ ] Excluded raw thread dumps containing secrets from public output?
+- [ ] Verified the parent JVM exits cleanly?
+- [ ] Avoided `Thread.stop()`/`suspend()` for teardown?
+- [ ] Recorded runtime/OS versions and virtual-thread coverage?
+- [ ] Added negative cases (same lock order / `WAITING` without cycle)?
+- [ ] Defined handling when the JVM lacks ownable synchronizer monitoring?
+- [ ] Added a regression test proving the fixed code does not re-deadlock?
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**A — Hai monitors.** Dùng `DeadlockEvidenceLab child monitor` trong môi trường disposable; giải thích vì sao hai thread `BLOCKED` và cả hai detectors thấy 2 IDs.
+**A — Two monitors.** Run `DeadlockEvidenceLab child monitor` in a disposable environment; explain why both threads are `BLOCKED` and both detectors return 2 IDs.
 
-**B — Hai ReentrantLocks.** So `ownable` với `monitor`. Tại sao `findMonitorDeadlockedThreads` trả null nhưng combined detector có kết quả?
+**B — Two `ReentrantLock`s.** Compare `ownable` with `monitor`. Why does `findMonitorDeadlockedThreads` return `null` while the combined detector returns IDs?
 
-**C — Mixed.** Vẽ graph A giữ monitor M/chờ ReentrantLock L; B giữ L/chờ M. Vì sao chỉ một thread `BLOCKED` không đủ để monitor-only detector tìm chu trình?
+**C — Mixed.** Draw the graph where A holds monitor M and waits on `ReentrantLock` L, while B holds L and waits on M. Why is one `BLOCKED` thread insufficient for the monitor-only detector to find the cycle?
 
-**D — Bỏ barrier.** Dự đoán test có thể thất thường ra sao nếu chỉ dùng `Thread.sleep`. Không đưa version không deadline vào CI.
+**D — Removing the barrier.** Predict how flaky the test becomes if relying only on `Thread.sleep`. Never put a deadline-free version in CI.
 
-**E — Timeout child.** Cố tình làm child không in evidence; xác minh parent kill/reap sau 9 giây và trả failure có thông tin, không treo mãi.
+**E — Child timeout.** Intentionally stop a child from printing evidence; confirm the parent kills and reaps it after 9 seconds with an informative failure instead of hanging forever.
 
-**F — Thay lock order.** Sửa ownable case để cả A và B lấy X rồi Y; tạo non-deadlock control và kiểm tra combined detector trả null.
+**F — Changing lock order.** Modify the `ownable` case so both A and B acquire X then Y; build a non-deadlock control and confirm the combined detector returns `null`.
 
-**G — Chụp ThreadInfo.** In thêm data trong lab: `getThreadState`, `getLockInfo` class và identity, `getLockOwnerId`, các held arrays; tránh in application secrets.
+**G — Capturing `ThreadInfo`.** Print additional lab fields: `getThreadState`, `getLockInfo` class and identity, `getLockOwnerId`, and held arrays, avoiding application secrets.
 
-**H — Stack frame.** Xác định `monitorA`/`monitorB` ở stack traces và `MonitorInfo.getLockedStackFrame()` cho monitor acquisition.
+**H — Stack frames.** Locate `monitorA`/`monitorB` in stack traces and `MonitorInfo.getLockedStackFrame()` for monitor acquisition.
 
-**I — Capabilities.** Tạo nhánh SKIP khi `isSynchronizerUsageSupported` false; giải thích vì sao không nên đánh dấu TEST PASS.
+**I — Capabilities.** Add a `SKIP` branch when `isSynchronizerUsageSupported` is `false`; explain why it must not be marked `TEST PASS`.
 
-**J — Chỉ đếm BLOCKED.** Viết một detector tự chế dựa vào state count, rồi chứng minh nó không phát hiện ownable case mặc dù deadlock tồn tại.
+**J — Counting `BLOCKED` only.** Write a naive detector counting `BLOCKED` states and prove it misses the `ownable` deadlock even though a deadlock exists.
 
-**K — JMX remote.** Thiết kế cách lấy ThreadMXBean từ một JVM production qua một connector **đã xác thực/bảo vệ TLS**, không mở endpoint ra Internet.
+**K — Remote JMX.** Design a way to query `ThreadMXBean` from a production JVM over an **authenticated, TLS-protected** connector without exposing an Internet-facing endpoint.
 
-**L — JFR.** Cấu hình thử event `JavaMonitorEnter`/`ThreadPark` phù hợp runtime và so với ownership snapshots; giải thích điểm mạnh về timeline.
+**L — JFR.** Configure `JavaMonitorEnter`/`ThreadPark` events appropriate to your runtime and compare with ownership snapshots; explain the timeline advantage.
 
-**M — Virtual threads.** Trên Java 21+, tạo virtual threads và kiểm tra giới hạn của ThreadMXBean; dùng `jcmd Thread.dump_to_file` để xem biểu diễn của chúng, không kết luận deadlock detection tự động.
+**M — Virtual threads.** On Java 21+, create virtual threads and observe `ThreadMXBean`'s boundary; use `jcmd Thread.dump_to_file` to inspect their representation without assuming automatic deadlock detection.
 
-**N — Tự động hóa incident.** Định nghĩa một JSON schema gồm incident ID, JVM version, detector, thread states, owner edges, stack locations, cleanup, redaction status và confidence.
+**N — Incident automation.** Define a JSON schema containing incident ID, JVM version, detector, thread states, owner edges, stack locations, cleanup, redaction status, and confidence.
 
-**O — Fix regression.** Đặt một thứ tự khóa thống nhất, chạy test đối chứng âm với deadline và chứng minh không tái hiện cycle, đồng thời có test load/functional riêng.
+**O — Regression fix.** Enforce a consistent lock order, run a negative control with a deadline confirming no cycle recurs, alongside separate load/functional tests.
 
-**P — Phân biệt hang.** Tạo một worker đang chờ `CountDownLatch` mà thread khác sẽ `countDown` sau 500 ms. Vì sao không thể gọi đó là deadlock?
+**P — Distinguishing hangs.** Create a worker awaiting a `CountDownLatch` that another thread counts down after 500 ms. Why cannot that be called a deadlock?
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Deadlock khác contention thế nào?** — Deadlock có chu trình chờ không thể tiến triển; contention có thể tự kết thúc khi owner nhả khóa.
+**1. How does deadlock differ from contention?** — Deadlock has a wait cycle unable to progress; contention resolves once the owner releases the lock.
 
-**2. Vì sao không nên tạo deadlock thật trực tiếp trong JUnit runner?** — Nó có thể giữ non-daemon threads vĩnh viễn; cần child JVM disposable với watchdog.
+**2. Why avoid creating real deadlocks directly inside the JUnit runner?** — Non-daemon threads can stay stuck forever; use a disposable child JVM with a watchdog.
 
-**3. Tại sao dùng CountDownLatch trong lab?** — Đảm bảo hai threads đã giữ khóa thứ nhất trước khi cùng thử lấy khóa thứ hai.
+**3. Why use `CountDownLatch` in the lab?** — To ensure both threads hold their first lock before either requests the second lock.
 
-**4. findMonitorDeadlockedThreads thấy loại nào?** — Chu trình chờ object monitors giữa platform threads.
+**4. What does `findMonitorDeadlockedThreads` detect?** — Object-monitor wait cycles among platform threads.
 
-**5. findDeadlockedThreads thấy loại nào?** — Chu trình platform threads chờ monitors hoặc ownable synchronizers.
+**5. What does `findDeadlockedThreads` detect?** — Platform-thread cycles waiting on monitors or ownable synchronizers.
 
-**6. Nếu ownable monitoring không được hỗ trợ thì sao?** — Có thể ném UnsupportedOperationException; test phải xử lý khả năng hỗ trợ và coverage.
+**6. What happens if ownable monitoring is unsupported?** — It can throw `UnsupportedOperationException`; tests must handle capability support and coverage.
 
-**7. Tranh chấp monitor thường có trạng thái gì?** — BLOCKED.
+**7. What state does monitor contention usually show?** — `BLOCKED`.
 
-**8. Tranh chấp ReentrantLock thường có trạng thái gì?** — WAITING vì park, có thể TIMED_WAITING với timed acquisition.
+**8. What state does `ReentrantLock` contention usually show?** — `WAITING` via parking, or `TIMED_WAITING` with timed acquisition.
 
-**9. Vì sao mixed case monitor-only detector có thể trả null?** — Cycle có một cạnh chờ ownable synchronizer, nên không phải chu trình chỉ gồm monitors.
+**9. Why can the monitor-only detector return `null` in the mixed case?** — The cycle includes an edge waiting on an ownable synchronizer, so it is not a monitor-only cycle.
 
-**10. getLockInfo trả gì?** — Đối tượng thread đang chờ, không phải danh sách locks đã giữ.
+**10. What does `getLockInfo` return?** — The object the thread is waiting on, not the list of held locks.
 
-**11. getLockedMonitors và getLockedSynchronizers trả gì?** — Hai nhóm locks mà thread đang sở hữu, khi JVM và overload hỗ trợ.
+**11. What do `getLockedMonitors` and `getLockedSynchronizers` return?** — Two categories of locks currently held by the thread, when supported by the JVM and overload.
 
-**12. Làm sao chứng minh owner cycle A→B→A?** — So getLockOwnerId hai chiều, cùng waiting LockInfo và held locks của owner kia.
+**12. How do you prove an owner cycle A→B→A?** — Verify bidirectional `getLockOwnerId`, matching waiting `LockInfo`, and the peer's held lock arrays.
 
-**13. Vì sao không hardcode thread IDs trong expected output?** — IDs không ổn định giữa runs/JVM; dùng tên lab và quan hệ owner.
+**13. Why avoid hardcoding thread IDs in expected output?** — IDs vary across runs and JVMs; use lab names and owner relationships.
 
-**14. Tại sao có healthy baseline?** — Giảm false positive; detector phải trả null khi không có chu trình trong case thử.
+**14. Why include a healthy baseline?** — To reduce false positives; the detector must return `null` when no cycle exists in the test case.
 
-**15. System.exit trong ví dụ có được dùng trong production để sửa deadlock không?** — Không. Nó chỉ kết thúc **JVM con disposable** của bài kiểm thử.
+**15. Can `System.exit` in the example be used in production to fix deadlocks?** — No. It terminates only the **disposable child JVM** of the test harness.
 
-**16. Nếu child không thoát thì parent làm gì?** — Bị giới hạn waitFor 9 giây, sau đó destroyForcibly và waitFor cleanup, trả lỗi.
+**16. What does the parent do if a child fails to exit?** — Waits up to 9 seconds via `waitFor`, then runs `destroyForcibly` and `waitFor` cleanup, reporting an error.
 
-**17. ThreadMXBean Java SE 26 có quản lý virtual threads không?** — Không. Các deadlock methods không phát hiện đầy đủ cycle có virtual threads.
+**17. Does Java SE 26 `ThreadMXBean` manage virtual threads?** — No. Deadlock methods do not fully detect cycles involving virtual threads.
 
-**18. Thread.dump_to_file có tự phát hiện deadlock không?** — Không; nó xuất thông tin thread để phân tích, không tự chạy JMX deadlock detection.
+**18. Does `Thread.dump_to_file` automatically detect deadlocks?** — No; it exports thread info for analysis without running JMX deadlock detection.
 
-**19. Chỉ có 2 WAITING có đủ khẳng định deadlock không?** — Không; cần owner chain/lock identity/stack và phạm vi detector.
+**19. Are two `WAITING` threads alone enough to assert deadlock?** — No; you need owner chains, lock identities, stacks, and detector scope.
 
-**20. Code đã được kiểm thử ở đâu và bao nhiêu assertions?** — OpenJDK 24.0.2, biên dịch bằng `--release 17`, 19/19 PASS.
+**20. Where was the code tested and how many assertions passed?** — OpenJDK 24.0.2, compiled with `--release 17`, 19/19 PASS.
 
-## 17. Tài liệu chính thức hiện hành
+## 17. Current Official Documentation
 
-- [Oracle Java SE 26 — ThreadMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html): `findMonitorDeadlockedThreads`, `findDeadlockedThreads`, capability flags, `getThreadInfo(ids,true,true)`, platform thread coverage và virtual thread limitations.
-- [Oracle Java SE 26 — ThreadInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadInfo.html): thread state, waiting lock, owner ID/name, stack trace và locked monitor/synchronizer arrays.
+- [Oracle Java SE 26 — ThreadMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html): `findMonitorDeadlockedThreads`, `findDeadlockedThreads`, capability flags, `getThreadInfo(ids, true, true)`, platform thread coverage, and virtual thread limitations.
+- [Oracle Java SE 26 — ThreadInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadInfo.html): thread state, waiting lock, owner ID/name, stack trace, and locked monitor/synchronizer arrays.
 - [Oracle Java SE 26 — MonitorInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MonitorInfo.html): object monitor ownership, acquisition stack frame/depth.
-- [Oracle Java SE 26 — LockInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/LockInfo.html): lock class name và identity hash.
+- [Oracle Java SE 26 — LockInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/LockInfo.html): lock class name and identity hash.
 - [Oracle Java SE 26 — AbstractOwnableSynchronizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/AbstractOwnableSynchronizer.html): exclusive owner model.
-- [Oracle Java SE 26 — ReentrantLock](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): ownership, acquisition, lock/unlock/tryLock.
-- [Oracle Java SE 26 — Thread.State](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.State.html): BLOCKED, WAITING, TIMED_WAITING và scheduler states.
+- [Oracle Java SE 26 — ReentrantLock](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): ownership, acquisition, `lock`/`unlock`/`tryLock`.
+- [Oracle Java SE 26 — Thread.State](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.State.html): `BLOCKED`, `WAITING`, `TIMED_WAITING`, and scheduler states.
 - [Oracle Java SE 26 — Process](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): `waitFor(timeout, unit)`, `destroyForcibly()`, process lifecycle.
-- [Oracle Java SE 26 — ProcessBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): tạo JVM con với arguments/redirectErrorStream.
-- [Oracle Java SE 26 — jcmd command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `Thread.print -l` và `Thread.dump_to_file` diagnostics.
-- [Oracle Java SE 26 — Virtual Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): thread dumps cho platform/virtual, tính không nhất quán của `Thread.dump_to_file` và không tích hợp deadlock detector.
-- [Oracle Java SE 17 — ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): API tương thích Java17.
-- [Oracle Java SE 17 — ThreadInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadInfo.html): API dùng trong chương trình.
+- [Oracle Java SE 26 — ProcessBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): launching child JVMs with arguments and `redirectErrorStream`.
+- [Oracle Java SE 26 — jcmd command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `Thread.print -l` and `Thread.dump_to_file` diagnostics.
+- [Oracle Java SE 26 — Virtual Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): thread dumps for platform/virtual, non-consistency of `Thread.dump_to_file`, and no built-in deadlock detector.
+- [Oracle Java SE 17 — ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): Java 17 compatible API.
+- [Oracle Java SE 17 — ThreadInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadInfo.html): API used in the program.
 
-**Kết luận:** Kiểm thử deadlock đúng nghĩa cần **chứng minh wait-for cycle**, không chỉ thấy hai threads ở `BLOCKED` hoặc `WAITING`. Dùng `findDeadlockedThreads` để bao phủ monitor và ownable synchronizers của **platform threads**, thu `ThreadInfo` với locked monitors/synchronizers, đối chiếu owner chain/lock identities/stack frames; có **healthy baseline**, cô lập deadlock vào **JVM con có watchdog**, và luôn ghi rõ giới hạn virtual threads. Bằng chứng đúng và có cleanup mới tạo ra một regression test hữu ích, an toàn để chạy lặp lại.
+**Conclusion:** Proper deadlock testing must **prove a wait-for cycle**, not merely spot two threads in `BLOCKED` or `WAITING`. Use `findDeadlockedThreads` to cover both monitors and ownable synchronizers on **platform threads**, capture `ThreadInfo` with locked monitors/synchronizers, and cross-verify owner chains, lock identities, and stack frames; include a **healthy baseline**, isolate deadlocks inside **child JVMs guarded by watchdogs**, and always state virtual-thread limitations explicitly. Solid evidence paired with reliable cleanup produces regression tests that are safe to run repeatedly.

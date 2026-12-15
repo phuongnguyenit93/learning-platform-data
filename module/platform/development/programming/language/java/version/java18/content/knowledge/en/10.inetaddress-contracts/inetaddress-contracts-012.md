@@ -1,45 +1,45 @@
-# Security property và system property: cấu hình cache đúng cơ chế và trước lần sử dụng đầu tiên
+# Security Property vs. System Property: Configuring the Cache via the Right Mechanism and Before First Use
 
-> **Chương:** Hợp đồng `InetAddress` — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài học phân biệt Java Security Properties với System Properties khi cấu hình cache phân giải tên của `InetAddress`. Trọng tâm là đặt đúng property, chọn file cấu hình lúc khởi động và hoàn tất cấu hình trước khi cơ chế cache được khởi tạo. Các hướng dẫn áp dụng cho Java 18 và JDK hiện đại.
+> **Chapter:** `InetAddress` Contracts — **Module:** `JAVA_VERSION_JAVA18`. This lesson distinguishes Java Security Properties from System Properties when configuring `InetAddress`'s name resolution cache. The focus is on setting the right property, choosing a startup config file, and completing configuration before the cache mechanism initializes. Guidelines apply to Java 18 and modern JDKs.
 
-Hai khóa `networkaddress.cache.ttl` và `networkaddress.cache.negative.ttl` trông giống system properties vì tên có dạng key=value và thường xuất hiện trong tài liệu lệnh khởi chạy Java. Tuy nhiên, chúng là **security properties**. Vì thế, truyền `-Dnetworkaddress.cache.ttl=30` hoặc gọi `System.setProperty("networkaddress.cache.ttl", "30")` không cấu hình positive cache của `InetAddress`.
+The two keys `networkaddress.cache.ttl` and `networkaddress.cache.negative.ttl` look like system properties because their names use a `key=value` form and often appear in Java launch command docs. However, they are **security properties**. Therefore, passing `-Dnetworkaddress.cache.ttl=30` or calling `System.setProperty("networkaddress.cache.ttl", "30")` does not configure `InetAddress`'s positive cache.
 
-Có hai cách cấu hình đúng: đặt security property bằng `Security.setProperty` thật sớm trong bootstrap, trước lần phân giải tên đầu tiên; hoặc nạp security properties file khi JVM khởi động. Cách dùng file khởi động thường dễ kiểm soát và ổn định hơn vì thư viện hoặc framework có thể vô tình kích hoạt phân giải tên trước khi `main` chạy đến đoạn cấu hình.
+There are two proper ways to configure them: set the security property with `Security.setProperty` very early during bootstrap, before the first name lookup; or load a security properties file when the JVM starts. Using a startup file is usually easier to control and more reliable because a library or framework might inadvertently trigger a name lookup before `main` reaches your configuration code.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt System Properties và Java Security Properties.
-2. Giải thích vì sao `-Dnetworkaddress.cache.ttl` và `System.setProperty` không cấu hình address cache.
-3. Dùng `Security.setProperty` đúng thời điểm nếu cần cấu hình trong mã.
-4. Nạp file security properties bổ sung bằng `-Djava.security.properties` khi JVM khởi động.
-5. Phân biệt cú pháp nạp bổ sung bằng `=` với cú pháp thay thế toàn bộ bằng `==`.
-6. Kiểm tra property đã được nạp và thiết kế phép thử trong JVM mới.
-7. Tránh dựa vào các cờ nội bộ hoặc reflection để sửa cache policy.
+1. Distinguish System Properties from Java Security Properties.
+2. Explain why `-Dnetworkaddress.cache.ttl` and `System.setProperty` do not configure the address cache.
+3. Call `Security.setProperty` at the right time if in-code configuration is needed.
+4. Load a supplemental security properties file via `-Djava.security.properties` at JVM startup.
+5. Distinguish the supplemental `=` syntax from the full-replacement `==` syntax.
+6. Verify loaded properties and design tests in fresh JVMs.
+7. Avoid relying on internal flags or reflection to alter cache policy.
 
-## 2. Hai loại property có hai không gian cấu hình
+## 2. Two Property Types Have Two Configuration Spaces
 
-Java duy trì hai nhóm cấu hình khác nhau:
+Java maintains two distinct configuration groups:
 
-| Nhóm | API đọc/ghi | Ví dụ | Mục đích |
+| Group | Read/write API | Examples | Purpose |
 |---|---|---|---|
-| System Properties | `System.getProperty` / `System.setProperty` | `user.timezone`, `file.encoding`, `java.security.properties` | Cấu hình tiến trình và một số hành vi runtime |
-| Java Security Properties | `Security.getProperty` / `Security.setProperty` | `networkaddress.cache.ttl`, `networkaddress.cache.negative.ttl` | Cấu hình chính sách bảo mật và các thành phần đọc security properties |
+| System Properties | `System.getProperty` / `System.setProperty` | `user.timezone`, `file.encoding`, `java.security.properties` | Process configuration and certain runtime behaviors |
+| Java Security Properties | `Security.getProperty` / `Security.setProperty` | `networkaddress.cache.ttl`, `networkaddress.cache.negative.ttl` | Security policy configuration and components reading security properties |
 
-Một tên property không tự cho biết nó thuộc nhóm nào. Phải đọc tài liệu của property. Riêng hai khóa address cache được Java Networking Properties mô tả rõ là security properties; chúng không được đặt bằng tùy chọn `-D` thông thường hoặc `System.setProperty`.
+A property name alone does not reveal which group it belongs to. You must read the property's documentation. Specifically, the two address cache keys are explicitly documented in Java Networking Properties as security properties; they are not set with ordinary `-D` options or `System.setProperty`.
 
-### 2.1. Phân biệt qua ví dụ
+### 2.1. Distinguishing via Example
 
-Giả sử chạy:
+Suppose you run:
 
 ```text
 java -Dnetworkaddress.cache.ttl=30 -jar app.jar
 ```
 
-JVM tạo một System Property tên `networkaddress.cache.ttl` với giá trị `30`. Nhưng address cache đọc **Security Property** cùng tên. Hai không gian này tách biệt, nên việc nhìn thấy `30` qua `System.getProperty` không chứng minh `InetAddress` dùng TTL 30 giây.
+The JVM creates a System Property named `networkaddress.cache.ttl` with value `30`. However, the address cache reads the **Security Property** of the same name. These two namespaces are separate, so seeing `30` via `System.getProperty` does not prove `InetAddress` uses a 30-second TTL.
 
-Ví dụ kiểm tra cả hai:
+Example checking both:
 
 ```java
 import java.security.Security;
@@ -56,20 +56,20 @@ public class PropertyNamespaces {
 }
 ```
 
-Nếu chạy với `-Dnetworkaddress.cache.ttl=30`, kết quả có thể có dạng:
+If run with `-Dnetworkaddress.cache.ttl=30`, the output may look like:
 
 ```text
 System property   = 30
 Security property = null
 ```
 
-`null` ở đây nghĩa là security property chưa được đặt tường minh trong cấu hình được đọc. Nó không có nghĩa TTL bằng 0 hoặc cache bị tắt; JDK có thể dùng mặc định của implementation.
+`null` here means the security property has not been explicitly set in the active configuration. It does not mean the TTL is 0 or caching is disabled; the JDK may use an implementation default.
 
-## 3. Vì sao -D và System.setProperty không có tác dụng?
+## 3. Why Do `-D` and `System.setProperty` Have No Effect?
 
-`-Dname=value` là cú pháp launcher để tạo System Property. Nó tương đương việc ứng dụng đọc giá trị bằng `System.getProperty(name)`. Trong khi đó, address cache lấy chính sách từ Java Security Properties.
+`-Dname=value` is launcher syntax for creating a System Property. It corresponds to the application reading the value via `System.getProperty(name)`. Meanwhile, the address cache reads its policy from Java Security Properties.
 
-Hai đoạn sau không cấu hình address cache:
+The following two snippets do not configure the address cache:
 
 ```text
 java -Dnetworkaddress.cache.ttl=30 -jar app.jar
@@ -79,26 +79,26 @@ java -Dnetworkaddress.cache.ttl=30 -jar app.jar
 System.setProperty("networkaddress.cache.ttl", "30");
 ```
 
-Chúng có thể làm người vận hành tưởng rằng TTL đã đổi vì giá trị System Property hiện ra khi kiểm tra, nhưng `InetAddress` không dùng System Property đó làm cấu hình chuẩn cho hai TTL.
+They can mislead an operator into thinking the TTL changed because the System Property value shows up when inspected, yet `InetAddress` does not use that System Property as standard configuration for either TTL.
 
-### 3.1. Không nhầm với java.security.properties
+### 3.1. Do Not Confuse with `java.security.properties`
 
-Có một điểm dễ gây nhầm: `-Djava.security.properties` là System Property đặc biệt mà cơ chế bảo mật của JDK đọc để biết cần nạp thêm security properties file nào.
+There is an easily confused detail: `-Djava.security.properties` is a special System Property read by the JDK's security mechanism to determine which extra security properties file to load.
 
-Vì vậy:
+Therefore:
 
-- `-Dnetworkaddress.cache.ttl=30`: đặt System Property sai namespace, không cấu hình address cache.
-- `-Djava.security.properties=file:/.../custom.properties`: chỉ định file chứa Java Security Properties; nếu file có khóa address cache, chúng được nạp theo cơ chế bảo mật.
+- `-Dnetworkaddress.cache.ttl=30`: sets a System Property in the wrong namespace; does not configure the address cache.
+- `-Djava.security.properties=file:/.../custom.properties`: specifies a file containing Java Security Properties; if the file contains address cache keys, they are loaded through the security mechanism.
 
-Dấu `-D` trong trường hợp thứ hai cấu hình **nguồn của security properties**, không trực tiếp đặt `networkaddress.cache.ttl` như một System Property.
+The `-D` in the second case configures the **source of security properties**, rather than directly setting `networkaddress.cache.ttl` as a System Property.
 
-## 4. Cách 1: đặt bằng Security.setProperty trước lần phân giải đầu tiên
+## 4. Method 1: Setting via `Security.setProperty` Before the First Lookup
 
-`Security.setProperty(key, value)` đặt giá trị trong Java Security Properties của tiến trình hiện tại. Nếu muốn cấu hình bằng mã, phải đặt giá trị trước khi cơ chế address-cache policy đọc các property này.
+`Security.setProperty(key, value)` sets a value in the current process's Java Security Properties. To configure in code, you must set the value before the address-cache policy mechanism reads these properties.
 
-### 4.1. Ví dụ tối giản
+### 4.1. Minimal Example
 
-Tạo `ConfigureAddressCacheEarly.java`:
+Create `ConfigureAddressCacheEarly.java`:
 
 ```java
 import java.net.InetAddress;
@@ -107,10 +107,10 @@ import java.security.Security;
 public class ConfigureAddressCacheEarly {
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
-            throw new IllegalArgumentException("Cần truyền hostname");
+            throw new IllegalArgumentException("Hostname required");
         }
 
-        // Cấu hình security properties trước lần name lookup đầu tiên.
+        // Configure security properties before the first name lookup.
         Security.setProperty("networkaddress.cache.ttl", "30");
         Security.setProperty("networkaddress.cache.negative.ttl", "5");
 
@@ -119,7 +119,7 @@ public class ConfigureAddressCacheEarly {
         System.out.println("Negative security property = " +
                 Security.getProperty("networkaddress.cache.negative.ttl"));
 
-        // Lần phân giải đầu tiên chỉ diễn ra sau khi cấu hình đã được đặt.
+        // The first lookup occurs only after configuration has been set.
         for (InetAddress address : InetAddress.getAllByName(args[0])) {
             System.out.println(address.getHostAddress());
         }
@@ -127,118 +127,118 @@ public class ConfigureAddressCacheEarly {
 }
 ```
 
-Chạy:
+Run:
 
 ```text
 java ConfigureAddressCacheEarly.java example.com
 ```
 
-Ví dụ này minh họa thứ tự cấu hình trong một chương trình nhỏ: đặt security properties trước khi gọi API phân giải tên. Khi đưa vào ứng dụng lớn, phải kiểm tra liệu thư viện, logging appender, telemetry agent, HTTP client hoặc framework có thực hiện name lookup trước đoạn bootstrap này hay không.
+This example demonstrates configuration ordering in a small program: setting security properties before calling name resolution APIs. When applying this to a large application, verify whether any library, logging appender, telemetry agent, HTTP client, or framework performs a name lookup before this bootstrap code runs.
 
-### 4.2. Ranh giới trước lần sử dụng đầu tiên
+### 4.2. The Boundary Before First Use
 
-Chính sách cache được thành phần networking đọc khi khởi tạo. Trong các implementation OpenJDK, các giá trị cache policy được nạp vào trạng thái nội bộ khi cơ chế policy được khởi tạo; chúng không phải cấu hình được đọc lại tùy ý cho mỗi lần gọi `InetAddress.getByName`.
+Cache policy is read by the networking component when initialized. In OpenJDK implementations, cache policy values are loaded into internal state when the policy mechanism initializes; they are not settings arbitrarily re-read on every `InetAddress.getByName` call.
 
-Vì vậy, đặt `Security.setProperty` sau khi ứng dụng đã phân giải hostname không bảo đảm thay đổi chính sách cache đang hoạt động. Việc đọc lại `Security.getProperty` có thể cho thấy giá trị mới, nhưng điều đó không chứng minh cache policy đã khởi tạo được nạp lại.
+Thus, calling `Security.setProperty` after the application has already resolved a hostname does not guarantee changing the active cache policy. Reading back `Security.getProperty` may show the new value, yet that does not prove the already-initialized cache policy reloaded.
 
-Không có API công khai chung để yêu cầu `InetAddress` xóa cache và nạp lại toàn bộ TTL trong tiến trình đang chạy. Khi đã bỏ lỡ thời điểm bootstrap, cách kiểm thử đáng tin cậy là khởi động JVM mới với cấu hình mong muốn.
+There is no general public API to tell `InetAddress` to clear its cache and reload all TTLs in a running process. Once the bootstrap window is missed, the reliable way to test is to launch a new JVM with the desired configuration.
 
-### 4.3. Khi nào nên dùng cách này?
+### 4.3. When Should You Use This Method?
 
-Dùng `Security.setProperty` trong mã khi:
+Use `Security.setProperty` in code when:
 
-- Bạn sở hữu entry point và kiểm soát thứ tự khởi tạo.
-- Chương trình nhỏ hoặc công cụ chạy độc lập.
-- Có thể bảo đảm chưa có thư viện nào gọi API phân giải tên trước đoạn cấu hình.
-- Bạn muốn cấu hình theo một lựa chọn ứng dụng tại bootstrap và có kiểm thử trên đúng JDK.
+- You own the entry point and control initialization order.
+- The program is small or a standalone CLI tool.
+- You can guarantee no library calls name resolution APIs before the configuration block.
+- You want to configure from an application choice at bootstrap and have tested on the exact JDK.
 
-Không nên đặt rải rác trong request handler, factory tạo HTTP client hoặc mã nghiệp vụ. Cấu hình đến muộn sẽ khó dự đoán và khó tái lập.
+Do not scatter calls inside request handlers, HTTP client factories, or business code. Late configuration is unpredictable and hard to reproduce.
 
-## 5. Cách 2: nạp security properties file lúc JVM khởi động
+## 5. Method 2: Loading a Security Properties File at JVM Startup
 
-Đối với ứng dụng server, ứng dụng dùng framework hoặc chương trình có nhiều dependency, cấu hình qua file trước khi JVM chạy thường là lựa chọn ổn định hơn.
+For server applications, framework-based applications, or programs with many dependencies, configuring via a file before the JVM starts is usually the more reliable choice.
 
-### 5.1. File master của JDK
+### 5.1. The JDK Master File
 
-File security properties chính thường nằm tại:
+The primary security properties file normally lives at:
 
 ```text
 $JAVA_HOME/conf/security/java.security
 ```
 
-File này thuộc JDK runtime đang chạy. Không giả định file ở JDK terminal giống file của IDE, service manager hoặc container. Có thể in `System.getProperty("java.home")` từ chính tiến trình để xác định runtime directory.
+This file belongs to the running JDK runtime. Do not assume the terminal JDK's file is the same as the one used by an IDE, service manager, or container. You can print `System.getProperty("java.home")` from the process itself to identify the runtime directory.
 
-### 5.2. Tạo file bổ sung riêng cho ứng dụng
+### 5.2. Creating a Supplemental File for the Application
 
-Tạo file `inetaddress-cache.properties`:
+Create `inetaddress-cache.properties`:
 
 ```properties
 networkaddress.cache.ttl=30
 networkaddress.cache.negative.ttl=5
 ```
 
-Nạp file khi khởi động:
+Load the file at startup:
 
 ```text
 java -Djava.security.properties=file:/opt/myapp/conf/inetaddress-cache.properties -jar app.jar
 ```
 
-Trên Windows, dùng file URI hợp lệ, ví dụ:
+On Windows, use a valid file URI, for example:
 
 ```text
 java -Djava.security.properties=file:///C:/myapp/conf/inetaddress-cache.properties -jar app.jar
 ```
 
-Security properties file được nạp trong giai đoạn khởi tạo cấu hình bảo mật. Nhờ vậy, các giá trị address cache đã có trước khi code ứng dụng hoặc dependency thực hiện lookup hostname.
+The security properties file is loaded during security configuration initialization. As a result, address cache values are in place before application code or dependencies perform any hostname lookup.
 
-### 5.3. Một dấu bằng và hai dấu bằng
+### 5.3. Single Equals vs. Double Equals
 
-Hai cú pháp có ý nghĩa khác nhau:
+The two syntaxes have different meanings:
 
-| Cú pháp | Hành vi |
+| Syntax | Behavior |
 |---|---|
-| `-Djava.security.properties=file:/path/custom.properties` | Nạp file bổ sung, kết hợp với master security properties |
-| `-Djava.security.properties==file:/path/custom.properties` | Thay thế master security properties bằng file được chỉ định |
+| `-Djava.security.properties=file:/path/custom.properties` | Loads supplemental file, merging with master security properties |
+| `-Djava.security.properties==file:/path/custom.properties` | Replaces master security properties with the specified file |
 
-Khi chỉ muốn ghi đè hai TTL, thường dùng một dấu bằng để nạp file bổ sung. Dùng `==` có thể làm mất các security properties mặc định khác nếu file thay thế không khai báo lại chúng.
+When you only want to override the two TTLs, typically use a single equals sign to load a supplemental file. Using `==` can drop other default security properties if the replacement file does not redeclare them.
 
-Không tạo file chỉ có hai khóa TTL rồi dùng cú pháp thay thế toàn bộ, trừ khi bạn thực sự muốn tự quản lý toàn bộ security properties của runtime và đã kiểm tra tác động.
+Do not create a file with only two TTL keys and load it with the full-replacement syntax unless you genuinely intend to manage all runtime security properties yourself and have verified the impact.
 
-### 5.4. Đặt cấu hình trong file master
+### 5.4. Configuring in the Master File
 
-Một lựa chọn khác là quản trị viên cập nhật trực tiếp file:
+Another option is for an administrator to update the file directly:
 
 ```text
 $JAVA_HOME/conf/security/java.security
 ```
 
-Thêm hoặc cập nhật:
+Add or update:
 
 ```properties
 networkaddress.cache.ttl=30
 networkaddress.cache.negative.ttl=5
 ```
 
-Cách này ảnh hưởng mọi ứng dụng dùng JDK installation đó, vì vậy cần phối hợp với quy trình quản trị runtime. Nếu các ứng dụng có yêu cầu TTL khác nhau, file bổ sung theo từng ứng dụng giúp tách cấu hình rõ hơn.
+This affects every application using that JDK installation, so it must be coordinated with runtime administration processes. If applications have different TTL requirements, per-application supplemental files keep configurations cleanly separated.
 
-## 6. So sánh hai cách cấu hình đúng
+## 6. Comparing the Two Proper Configuration Methods
 
-| Tiêu chí | Security.setProperty | Security properties file lúc khởi động |
+| Criterion | `Security.setProperty` | Security properties file at startup |
 |---|---|---|
-| Cơ chế | Ghi Java Security Property trong tiến trình | JDK nạp Java Security Properties từ file |
-| Thời điểm | Phải trước khi address-cache policy được khởi tạo | Trước khi code ứng dụng chạy và trước lookup |
-| Phụ thuộc thứ tự khởi tạo dependency | Có | Ít hơn; cấu hình đã có từ startup |
-| Thích hợp | Công cụ nhỏ, entry point kiểm soát được | Server, ứng dụng framework, production deployment |
-| Tái lập cấu hình | Cần bảo đảm code bootstrap luôn chạy đầu tiên | Có thể lưu file và tham số khởi chạy cùng deployment |
-| Thay đổi trong tiến trình đang chạy | Không bảo đảm có hiệu lực sau lần sử dụng đầu | Thay đổi file cần khởi động tiến trình mới để nạp lại |
+| Mechanism | Writes Java Security Property in-process | JDK loads Java Security Properties from file |
+| Timing | Must happen before address-cache policy initializes | Before application code runs and before lookups |
+| Sensitive to dependency init order | Yes | Less so; config exists from startup |
+| Suitable for | Small tools, controlled entry points | Servers, framework apps, production deployments |
+| Reproducibility | Must ensure bootstrap code always runs first | File and launch args can be stored with deployment |
+| Changing in running process | Not guaranteed to take effect after first use | Changing the file requires starting a new process to reload |
 
-Nếu ứng dụng có nhiều thư viện, agent hoặc plugin, ưu tiên file cấu hình lúc khởi động. Nếu dùng `Security.setProperty`, hãy xem đó là cấu hình bootstrap một lần, không phải cơ chế đổi TTL động.
+If an application uses many libraries, agents, or plugins, prefer a startup configuration file. If using `Security.setProperty`, treat it as a one-time bootstrap setting, not a dynamic TTL toggle.
 
-## 7. Cách kiểm tra cấu hình đã được nạp
+## 7. How to Verify Configuration Was Loaded
 
-### 7.1. Đọc security property
+### 7.1. Reading the Security Property
 
-Dùng:
+Use:
 
 ```java
 import java.security.Security;
@@ -253,30 +253,30 @@ public class ShowAddressCacheSettings {
 }
 ```
 
-Chạy bằng đúng JDK và đúng tham số khởi chạy của ứng dụng. Kết quả cho biết security property đang được nhìn thấy trong tiến trình.
+Run with the application's exact JDK and launch flags. The output shows the security property visible inside the process.
 
-Nếu giá trị là `null`, hãy kiểm tra file master và file bổ sung, sau đó đối chiếu mặc định của vendor. Không chuyển `null` thành TTL bằng 0.
+If the value is `null`, inspect the master file and supplemental file, then check vendor defaults. Do not equate `null` with a TTL of 0.
 
-### 7.2. Đừng dùng System.getProperty làm bằng chứng
+### 7.2. Do Not Use `System.getProperty` as Evidence
 
-Đoạn sau chỉ kiểm tra System Properties:
+The following only inspects System Properties:
 
 ```java
 System.out.println(
         System.getProperty("networkaddress.cache.ttl"));
 ```
 
-Nó không cho biết security property được address cache sử dụng. Khi kiểm tra, dùng `Security.getProperty` hoặc xem security properties đã nạp bằng tùy chọn chẩn đoán được JDK hỗ trợ.
+It does not tell you which security property the address cache uses. When checking, use `Security.getProperty` or inspect loaded security properties using diagnostic options supported by the JDK.
 
-### 7.3. Giá trị được đọc và policy đã khởi tạo là hai việc khác nhau
+### 7.3. Readback Value and Initialized Policy Are Two Different Things
 
-Nếu chương trình gọi `Security.setProperty` sau một lookup, `Security.getProperty` có thể hiển thị giá trị mới. Tuy nhiên, cache policy có thể đã lấy giá trị cũ khi khởi tạo. Vì vậy, readback của property không đủ chứng minh cấu hình có hiệu lực đối với cache đang chạy.
+If a program calls `Security.setProperty` after a lookup, `Security.getProperty` may display the new value. However, the cache policy may already have read the old value during initialization. Thus, property readback alone is insufficient proof that the active cache reflects the configuration.
 
-Để xác minh, chạy một JVM mới với file cấu hình đã chỉ định; thực hiện lookup lần đầu trong chính tiến trình đó và quan sát hành vi qua resolver fixture hoặc môi trường thử nghiệm được kiểm soát.
+To verify, run a fresh JVM with the specified config file; perform the first lookup in that process and observe behavior via a resolver fixture or controlled test environment.
 
-## 8. Ví dụ kiểm thử thứ tự khởi tạo
+## 8. Example Testing Initialization Order
 
-### 8.1. Trường hợp cấu hình đúng thứ tự
+### 8.1. Correct Order Case
 
 ```java
 import java.net.InetAddress;
@@ -287,13 +287,13 @@ public class CorrectBootstrapOrder {
         Security.setProperty("networkaddress.cache.ttl", "0");
         Security.setProperty("networkaddress.cache.negative.ttl", "0");
 
-        // Thực hiện name lookup sau khi đặt security properties.
+        // Perform name lookup after setting security properties.
         InetAddress.getAllByName("localhost");
     }
 }
 ```
 
-### 8.2. Trường hợp cấu hình quá muộn
+### 8.2. Too-Late Case
 
 ```java
 import java.net.InetAddress;
@@ -301,60 +301,60 @@ import java.security.Security;
 
 public class LateBootstrapOrder {
     public static void main(String[] args) throws Exception {
-        // Name lookup đầu tiên có thể khởi tạo cache policy.
+        // First name lookup may initialize the cache policy.
         InetAddress.getAllByName("localhost");
 
-        // Đặt sau lần lookup đầu không bảo đảm policy đang chạy thay đổi.
+        // Setting after the first lookup does not guarantee the active policy changes.
         Security.setProperty("networkaddress.cache.ttl", "0");
     }
 }
 ```
 
-Hai ví dụ thể hiện thứ tự gọi API. Trong ứng dụng thực tế, một dependency có thể đã gọi resolver trước cả hai đoạn mã. Do đó, không chỉ tìm lời gọi trực tiếp trong source; cần xem cả khởi tạo framework, telemetry, proxy, HTTP client và các thành phần chạy sớm.
+These two examples illustrate API call ordering. In a real application, a dependency might have already called the resolver before either snippet runs. Hence, do not look only for direct calls in your source; inspect framework initialization, telemetry, proxies, HTTP clients, and early-running components.
 
-## 9. Quy trình cấu hình cho môi trường thực tế
+## 9. Production Configuration Procedure
 
-1. **Xác định runtime:** ghi nhận `java.vendor`, `java.runtime.version`, `java.vm.version` và `java.home` từ tiến trình ứng dụng.
-2. **Chọn policy:** xác định positive TTL và negative TTL phù hợp với chu kỳ thay đổi endpoint, failover và khả năng chịu lỗi resolver.
-3. **Chọn nguồn cấu hình:** ưu tiên file security properties được nạp khi JVM khởi động; chỉ dùng `Security.setProperty` nếu kiểm soát chắc chắn bootstrap.
-4. **Cấu hình đúng namespace:** ghi hai khóa trong security properties; không truyền chúng trực tiếp bằng `-Dnetworkaddress.cache.*`.
-5. **Kiểm tra file và launcher:** xác nhận `java.security.properties` trỏ tới đúng file và dùng đúng dấu bằng.
-6. **Khởi động JVM mới:** không dựa vào việc sửa file hoặc gọi setter trong một tiến trình đã thực hiện lookup.
-7. **Đọc lại security properties:** dùng `Security.getProperty` trong chính tiến trình.
-8. **Kiểm thử lookup:** dùng hostname fixture và resolver có thể quan sát; kiểm soát cache OS/DNS nếu cần đo backend.
-9. **Ghi nhận cấu hình:** lưu runtime identity, giá trị hai TTL, nguồn file và thời điểm khởi động cùng release.
+1. **Identify the runtime:** record `java.vendor`, `java.runtime.version`, `java.vm.version`, and `java.home` from the application process.
+2. **Select the policy:** determine positive TTL and negative TTL suited to endpoint churn, failover, and resolver fault tolerance.
+3. **Choose configuration source:** prefer a security properties file loaded at JVM startup; only use `Security.setProperty` if bootstrap order is strictly controlled.
+4. **Configure the right namespace:** place both keys in security properties; do not pass them directly with `-Dnetworkaddress.cache.*`.
+5. **Verify file and launcher:** confirm `java.security.properties` points to the right file and uses the right equals sign.
+6. **Launch a fresh JVM:** do not rely on editing files or calling setters in a process that has already performed lookups.
+7. **Read back security properties:** use `Security.getProperty` inside the process itself.
+8. **Test lookups:** use a fixture hostname and observable resolver; control OS/DNS caches if measuring the backend.
+9. **Record configuration:** save runtime identity, both TTL values, file source, and startup time alongside the release.
 
-## 10. Những lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-| Cách làm | Vì sao sai hoặc rủi ro | Cách làm đúng |
+| Practice | Why wrong or risky | Proper practice |
 |---|---|---|
-| `-Dnetworkaddress.cache.ttl=30` | Chỉ tạo System Property | Đặt trong security properties file hoặc dùng `Security.setProperty` sớm |
-| `System.setProperty("networkaddress.cache.ttl", "30")` | Ghi sai namespace | Dùng `Security.setProperty` |
-| Gọi `Security.setProperty` sau khi đã lookup | Cache policy có thể đã khởi tạo và không đọc lại | Đặt trước lookup đầu hoặc cấu hình file lúc startup |
-| Chỉ kiểm tra `System.getProperty` | Không đọc giá trị security property | Dùng `Security.getProperty` |
-| Sửa file security properties nhưng không restart | JVM đang chạy không tự nạp lại cấu hình | Khởi động tiến trình mới |
-| Dùng `java.security.properties==` cho file chỉ có hai TTL | Thay toàn bộ master security properties, có thể mất cấu hình khác | Dùng một dấu `=` để nạp bổ sung |
-| Dùng property nội bộ `sun.net.inetaddr.*` | Không phải cấu hình công khai, ổn định cho ứng dụng | Chỉ dùng hai security properties được tài liệu hóa |
-| Dùng reflection để sửa cache private | Phụ thuộc implementation và có thể hỏng giữa các JDK | Cấu hình trước startup hoặc chạy JVM mới |
+| `-Dnetworkaddress.cache.ttl=30` | Only creates a System Property | Set in a security properties file or call `Security.setProperty` early |
+| `System.setProperty("networkaddress.cache.ttl", "30")` | Writes to the wrong namespace | Use `Security.setProperty` |
+| Calling `Security.setProperty` after a lookup | Cache policy may have already initialized and will not re-read | Set before first lookup or configure file at startup |
+| Checking only `System.getProperty` | Does not read security property values | Use `Security.getProperty` |
+| Editing security properties file without restarting | Running JVM does not auto-reload configuration | Start a new process |
+| Using `java.security.properties==` for a file with only two TTLs | Replaces entire master security properties, potentially losing other settings | Use a single `=` to load supplementally |
+| Using internal `sun.net.inetaddr.*` properties | Not a public, stable application configuration | Use only the two documented security properties |
+| Using reflection to mutate private cache | Implementation-dependent and may break across JDKs | Configure before startup or launch a fresh JVM |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Vì sao `networkaddress.cache.ttl` là Security Property thay vì System Property?
-2. `-Dnetworkaddress.cache.ttl=30` tạo ra điều gì, và vì sao nó không đổi address cache?
-3. `Security.setProperty` cần được gọi trước ranh giới nào?
-4. Vì sao một ứng dụng có thể đã dùng resolver trước khi vào `main` hoặc trước đoạn bootstrap của bạn?
-5. `-Djava.security.properties=file:/...` khác `-Dnetworkaddress.cache.ttl=30` như thế nào?
-6. Một dấu bằng và hai dấu bằng trong `java.security.properties` có ý nghĩa gì?
-7. Vì sao `Security.getProperty` sau khi setter chạy chưa đủ chứng minh cache policy đã cập nhật?
-8. Vì sao cấu hình file lúc khởi động thường ổn định hơn setter trong ứng dụng server?
-9. Khi sửa security properties file, tại sao nên chạy một JVM mới để kiểm chứng?
+1. Why is `networkaddress.cache.ttl` a Security Property rather than a System Property?
+2. What does `-Dnetworkaddress.cache.ttl=30` create, and why does it not change the address cache?
+3. Before what boundary must `Security.setProperty` be called?
+4. Why might an application have already used the resolver before entering `main` or before your bootstrap code?
+5. How does `-Djava.security.properties=file:/...` differ from `-Dnetworkaddress.cache.ttl=30`?
+6. What do single equals and double equals mean in `java.security.properties`?
+7. Why is `Security.getProperty` after the setter runs not sufficient proof that the cache policy updated?
+8. Why is startup file configuration usually more reliable than a setter in server applications?
+9. When editing a security properties file, why should you run a fresh JVM to verify?
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được hai namespace property, cấu hình đúng hai TTL bằng Security Properties, đặt cấu hình trước lần phân giải đầu tiên và kiểm tra được file/runtime mà ứng dụng thực sự sử dụng.
+**Completion criteria:** You can distinguish the two property namespaces, configure both TTLs properly using Security Properties, apply configuration before the first name resolution, and verify the exact file and runtime your application actually uses.
 
-## 12. Tài liệu chuẩn
+## 12. Authoritative References
 
-- [Networking Properties — Java SE 18](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/doc-files/net-properties.html): xác nhận hai TTL là security properties và không được đặt bằng `-D` hoặc `System.setProperty`.
-- [InetAddress — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): cache kết quả phân giải thành công và thất bại, cùng hai security properties điều khiển TTL.
-- [Networking Properties — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): hợp đồng security properties cho address cache trên JDK hiện đại.
-- [The Security Properties File — Java SE 26](https://docs.oracle.com/en/java/javase/26/security/security-properties-file.html): file master, file bổ sung và cơ chế nạp security properties.
-- [Security — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Security.html): API `Security.getProperty` và `Security.setProperty`.
+- [Networking Properties — Java SE 18](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/doc-files/net-properties.html): confirms both TTLs are security properties and not set via `-D` or `System.setProperty`.
+- [InetAddress — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): caching of successful and failed resolutions, along with the two TTL security properties.
+- [Networking Properties — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): security properties contract for address caching on modern JDKs.
+- [The Security Properties File — Java SE 26](https://docs.oracle.com/en/java/javase/26/security/security-properties-file.html): master file, supplemental file, and security properties loading mechanism.
+- [Security — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Security.html): `Security.getProperty` and `Security.setProperty` APIs.

@@ -1,297 +1,297 @@
-# Tự đánh giá khả năng chọn tính năng chuẩn, preview, incubator và experimental
+# Self-Assessment on Choosing Standard, Preview, Incubator, and Experimental Features
 
-## 1. Mục tiêu bài tự đánh giá
+## 1. Self-Assessment Objective
 
-Đây là bài thực hành tổng hợp của chương **Thực hành tổng hợp Java 24**, thuộc module `JAVA_VERSION_JAVA24`. Trọng tâm không phải nhớ tên thật nhiều JEP, mà là **chọn đúng tính năng cho một yêu cầu kỹ thuật, xác định cam kết tương thích, biết cờ biên dịch/chạy và lập được phép thử** trước khi đưa vào ứng dụng.
+This is an integrated practice exercise from the **Java 24 Integrated Practice** chapter, part of module `JAVA_VERSION_JAVA24`. The focus is not memorizing dozens of JEP numbers, but **selecting the right feature for a technical requirement, identifying compatibility commitments, knowing compile/runtime flags, and designing verification tests** before adopting features in real applications.
 
-Sau bài này, bạn phải tự trả lời được:
+After completing this lesson, you should be able to answer on your own:
 
-- Tính năng đang xem là **Java SE final/standard**, **JDK/HotSpot product**, **preview**, **incubating module** hay **experimental** trên **đúng phiên bản JDK**?
-- Tính năng có cần `--enable-preview`, `--add-modules`, `-XX:+UnlockExperimentalVMOptions` hay không cần bất kỳ cờ đặc biệt nào?
-- Có thể nâng ứng dụng từ **JDK 24** sang **JDK 25/26/27** bằng nguyên binary/source/flags không, hay phải kiểm tra lại API/VM options?
-- Tính năng giúp giải quyết **workload cụ thể** nào và rủi ro hiệu năng, security, portability, deployment, provider, framework/agent compatibility nào phải đo?
-- Khi API chưa final hoặc phụ thuộc HotSpot/vendor, có **phương án ổn định và cách rollback** không?
+- Is a given feature **Java SE final/standard**, **JDK/HotSpot product**, **preview**, **incubating module**, or **experimental** on **that exact JDK version**?
+- Does it require `--enable-preview`, `--add-modules`, `-XX:+UnlockExperimentalVMOptions`, or no special flags at all?
+- Can an application move from **JDK 24** to **JDK 25/26/27** using the same binaries/sources/flags, or must APIs/VM options be revisited?
+- Which **specific workload** does the feature help, and which performance, security, portability, deployment, provider, or framework/agent compatibility risks must be measured?
+- When an API is not yet final or depends on HotSpot/vendor specifics, is there a **stable fallback and rollback plan**?
 
-**Giới hạn thời gian kiến thức: 29/11/2026.** Java 24 là bản **non-LTS**, đã qua vòng cập nhật thông thường. Dùng JDK 24 trong lab để phân biệt các tính năng xuất hiện tại mốc ấy; **không mặc định chọn Java 24 làm runtime production dài hạn**. Với triển khai mới, ưu tiên JDK còn được vendor hỗ trợ và xác minh lại tài liệu/API/flags của bản đó.
+**Knowledge cutoff: 29/11/2026.** Java 24 is a **non-LTS** release past its regular update window. Use JDK 24 in the lab to distinguish features as they stood at that milestone; **never default to Java 24 for long-term production**. For new deployments, choose a vendor-supported JDK and re-verify documentation, APIs, and flags for that release.
 
-Bài kết hợp các chủ đề trong phạm vi module: **Stream Gatherers, Class-File API, virtual threads, AOT, ML-KEM/ML-DSA**, cùng structured concurrency, Scoped Values, Vector API, GC và compiler/toolchain. Những khái niệm cũ đã bị xóa hoặc chỉ còn legacy được dùng **để nhận diện rủi ro**, không được gợi ý như lựa chọn xây sản phẩm mới.
+This exercise weaves together topics across the module: **Stream Gatherers, Class-File API, virtual threads, AOT, ML-KEM/ML-DSA**, alongside structured concurrency, Scoped Values, Vector API, GC, and compiler/toolchain behavior. Removed or legacy concepts are referenced **only to identify risks**, never as choices for building new products.
 
-## 2. Phân biệt năm nhãn — vì Java SE standard khác JDK product
+## 2. Distinguishing Five Labels — Because Java SE Standard Differs from JDK Product
 
-Người học thường gom tất cả tính năng “không có cảnh báo” vào chữ **standard**. Cách nói này không chính xác với những tính năng **HotSpot VM** hoặc **jlink** không thuộc đặc tả Java SE. Vì thế bài sử dụng **5 nhãn** để làm rõ 4 trạng thái chính được yêu cầu:
+Learners often lump every feature "without a warning" under **standard**. That is inaccurate for **HotSpot VM** or **`jlink`** capabilities outside the Java SE specification. Therefore, this exercise uses **5 labels** to clarify the 4 major requested categories:
 
-| Nhãn | Định nghĩa | Ví dụ tại JDK 24 | Cách sử dụng chính |
+| Label | Definition | Examples in JDK 24 | Primary usage |
 |---|---|---|---|
-| **S — Standard/final (Java SE)** | API/ngôn ngữ được chuẩn hóa trong Java SE, không còn ở preview/incubator | `Stream.gather`, `java.lang.classfile`, FFM API, `VarHandle` | Biên dịch/chạy bình thường khi target release hỗ trợ |
-| **R — Released/product (JDK/HotSpot)** | Khả năng JDK/JVM được phát hành ở chế độ product, **không đồng nghĩa là API Java SE** | AOT class loading/linking, cải tiến virtual-thread pinning, ZGC chỉ còn generational | Cần kiểm tra vendor/VM/platform/flags, test runtime thật |
-| **P — Preview** | Thiết kế đủ hoàn chỉnh để thử nhưng **chưa cam kết API/ngữ nghĩa bất biến** | `StructuredTaskScope`, `ScopedValue`, primitive patterns, `javax.crypto.KDF` preview | `--enable-preview` cho nơi dùng preview, đúng feature release |
-| **I — Incubator** | API **trong module incubator**, có thể thay đổi hoặc bị loại bỏ | `jdk.incubator.vector` (Vector API) | `--add-modules jdk.incubator.vector` khi compile/run; có phương án thay thế |
-| **E — Experimental** | Thử nghiệm JVM/GC/performance hoặc tính năng chưa ở product mode | Compact Object Headers; Generational Shenandoah | Kiểm tra experimental unlock và VM flags theo JDK/vendor, benchmark, rollback |
+| **S — Standard/final (Java SE)** | API/language feature standardized in Java SE, no longer preview/incubator | `Stream.gather`, `java.lang.classfile`, FFM API, `VarHandle` | Compile and run normally when targeting a supporting release |
+| **R — Released/product (JDK/HotSpot)** | JDK/JVM product capability, **not automatically a Java SE API** | AOT class loading/linking, virtual-thread pinning fix, generational-only ZGC | Verify vendor/VM/platform/flags and test on the real runtime |
+| **P — Preview** | Complete enough to try, **no guarantee of frozen API/semantics** | `StructuredTaskScope`, `ScopedValue`, primitive patterns, `javax.crypto.KDF` preview | `--enable-preview` wherever preview is used, tied to exact feature release |
+| **I — Incubator** | API **in an incubator module**, subject to change or removal | `jdk.incubator.vector` (Vector API) | `--add-modules jdk.incubator.vector` at compile/run; keep a fallback |
+| **E — Experimental** | Experimental JVM/GC/performance or non-product feature | Compact Object Headers; Generational Shenandoah | Verify experimental unlock and VM flags per JDK/vendor; benchmark and plan rollback |
 
-**Với câu hỏi chỉ yêu cầu bốn nhóm:** `S` và `R` đều **không phải preview/incubator/experimental**, nhưng **phải ghi rõ** `S` là Java SE còn `R` là JDK/HotSpot product. Không được suy rằng mọi `R` đều được các VM vendors cung cấp giống nhau.
+**When a question asks for only four groups:** both `S` and `R` are **not preview/incubator/experimental**, yet **explicitly distinguish** `S` (Java SE) from `R` (JDK/HotSpot product). Never assume all `R` capabilities are provided identically across every VM vendor.
 
-### 2.1. Cờ dòng lệnh không thể dùng thay thế lẫn nhau
+### 2.1. Command-Line Flags Are Not Interchangeable
 
-| Loại | Compile | Runtime | Giới hạn |
+| Category | Compile | Runtime | Limitation |
 |---|---|---|---|
-| **S** | `javac --release 24 ...` khi đích là Java 24 | `java ...` | Không dùng được từ runtime cũ nếu API/class-file target mới |
-| **R** | Thường không cần cờ compile | Có thể cần VM/product options riêng, tùy tính năng | Khả dụng theo vendor/build, config, runtime image và OS |
-| **P** | `javac --enable-preview --release 24 ...` | `java --enable-preview ...` | Phải dùng **JDK 24** cho preview Java 24; API có thể đổi ở release sau |
-| **I** | `javac --add-modules jdk.incubator.vector ...` | `java --add-modules jdk.incubator.vector ...` | Module phải thực sự nằm trong runtime; không mặc định chuẩn Java SE |
-| **E** | Thường không cần cờ compile Java source | Ví dụ JDK 24: `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders` | Cờ có thể chuyển thành product/bị đổi/bị xóa theo JDK |
+| **S** | `javac --release 24 ...` when targeting Java 24 | `java ...` | Fails on older runtimes lacking the API or class-file version |
+| **R** | Usually no special compile flag | May need specific product/VM options depending on feature | Availability depends on vendor/build, config, runtime image, and OS |
+| **P** | `javac --enable-preview --release 24 ...` | `java --enable-preview ...` | Must use **JDK 24** for Java 24 preview; API may change later |
+| **I** | `javac --add-modules jdk.incubator.vector ...` | `java --add-modules jdk.incubator.vector ...` | Module must exist in the runtime; not part of standard Java SE |
+| **E** | Usually no special Java compile flag | Example JDK 24: `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders` | Flags may become product, change, or be removed across JDKs |
 
-**Lưu ý:** `--enable-preview` và `--add-modules` có thể được dùng cùng nhau trong một ứng dụng, nhưng **một cờ không bật hộ nhóm còn lại**. `--enable-native-access` dùng cho các API native/restricted methods, **không có nghĩa bật preview**. `--add-opens` giải quyết quyền deep reflection trong JPMS, **không sửa** lỗi API chưa được hỗ trợ.
+**Note:** `--enable-preview` and `--add-modules` can be combined in one app, yet **neither flag enables the other category**. `--enable-native-access` governs native/restricted methods, **not preview features**. `--add-opens` opens JPMS deep reflection, **not unsupported APIs**.
 
-### 2.2. Class-file của preview ràng buộc đúng JDK
+### 2.2. Preview Class Files Bind to an Exact JDK
 
-Java 24 có **major class-file version 68**. Khi class thực sự phụ thuộc preview feature, compiler có thể phát hành `68.65535` (minor 65535). JVM mới hơn như Java 25/27 **không được** load một class-file preview Java 24 như thế, kể cả bật `--enable-preview` của phiên bản mới.
+Java 24 uses **major class-file version 68**. When a class depends on a preview feature, the compiler emits `68.65535` (minor 65535). Newer JVMs such as Java 25/27 **must not** load a Java 24 preview class file, even with the newer release's `--enable-preview` enabled.
 
 ```text
-68.0       -> class-file Java 24 thông thường
-68.65535   -> Java 24 preview: chỉ đúng Java 24 + --enable-preview
-69.0       -> class-file Java 25 thông thường
-71.0       -> class-file Java 27 thông thường
+68.0       -> regular Java 24 class file
+68.65535   -> Java 24 preview: strictly Java 24 + --enable-preview
+69.0       -> regular Java 25 class file
+71.0       -> regular Java 27 class file
 ```
 
-Không phải cứ biên dịch với `--enable-preview` thì tất cả lớp đều nhất thiết thành preview classes: **đọc header của artifact thực**, và không tự suy kiểu bytecode từ một cờ trên build.
+Compiling with `--enable-preview` does not necessarily mark every class as a preview class: **inspect the actual artifact's class-file header** rather than guessing bytecode versions from a build flag.
 
-## 3. Bảng nhận diện tính năng Java 24 và tình trạng hiện hành
+## 3. Feature Identification Table: Java 24 vs. Current Status
 
-Cột **JDK 24** là trạng thái cần phân loại trong bài kiểm tra. Cột **2026/JDK 25–27** giúp tránh mang kiến thức preview/experimental cũ vào dự án hiện nay.
+The **JDK 24** column is the classification target for the quiz. The **2026 / JDK 25–27** column keeps you from carrying outdated preview/experimental assumptions into current projects.
 
-| Tính năng | JEP tại JDK 24 | Nhãn trên JDK 24 | Tình trạng về sau / lưu ý |
+| Feature | JEP in JDK 24 | Label in JDK 24 | Later status / notes |
 |---|---|---|---|
-| **Stream Gatherers** (`Stream.gather`, `Gatherers`) | **485** | **S** | Chuẩn trong Java 24+, không cần preview |
-| **Class-File API** (`java.lang.classfile`) | **484** | **S** | Chuẩn trong Java 24+, thay ASM khi phù hợp nhưng không tự nâng framework cũ |
-| **ML-KEM implementation** (SunJCE) | **496** | **R/S** | Thuật toán qua **API KEM chuẩn** (API có từ Java 21); provider/PKI/TLS là lớp riêng |
-| **ML-DSA implementation** (SUN) | **497** | **R/S** | Thuật toán chữ ký qua **JCA Signature chuẩn**; không phải key encapsulation |
-| **Synchronize Virtual Threads without Pinning** | **491** | **R** | HotSpot runtime improvement, không phải Java 24 preview API; native pinning vẫn cần đo |
-| **AOT Class Loading & Linking** | **483** | **R** | HotSpot product runtime optimization; JDK 25 JEP 514 đơn giản hóa CLI; cache gắn với build/app |
-| **ZGC: bỏ non-generational mode** | **490** | **R** | Java 24 ZGC chỉ còn generational, cờ cũ không nên dùng |
-| **Link runtime images without JMODs** | **493** | **R** | Còn tùy **JDK được build có bật hỗ trợ**; không phải mọi vendor đều có |
-| **FFM API** | **454 (Java 22)** | **S** | Đã chuẩn từ Java 22, không dùng cách gọi “FFM còn preview Java 24” |
-| **Virtual threads core API** | **444 (Java 21)** | **S** | Virtual threads đã chuẩn từ Java 21, JEP 491 là cải thiện implementation |
-| **Scoped Values** | **487 (4th preview)** | **P** | **Chuẩn từ Java 25 — JEP 506**; cần port khỏi preview API 24 |
-| **Structured Concurrency** | **499 (4th preview)** | **P** | **Vẫn preview trên JDK 27 — JEP 533 (7th preview)**; API đã có thay đổi qua releases |
-| **KDF API** (`javax.crypto.KDF`) | **478 (preview)** | **P** | **Chuẩn từ Java 25 — JEP 510**; không coi API trên Java 24 là final |
-| **Primitive types in patterns/`switch`** | **488 (2nd preview)** | **P** | **JDK 27 vẫn preview — JEP 532 (5th)** |
-| **Flexible Constructor Bodies** | **492 (3rd preview)** | **P** | **Chuẩn từ Java 25 — JEP 513** |
-| **Module Import Declarations** | **494 (2nd preview)** | **P** | **Chuẩn từ Java 25 — JEP 511** |
-| **Simple Source Files and Instance Main Methods** | **495 (4th preview)** | **P** | **Java 25 chuẩn hóa dưới tên Compact Source Files — JEP 512**; cú pháp/phạm vi được điều chỉnh |
-| **Vector API** | **489 (9th incubator)** | **I** | **Vẫn incubator JDK 27 — JEP 537 (12th)**, module `jdk.incubator.vector` |
-| **Compact Object Headers** | **450** | **E** | **Product từ Java 25 — JEP 519; bật mặc định Java 27 — JEP 534** |
-| **Generational Shenandoah** | **404** | **E** | **Product từ Java 25 — JEP 521**, opt-in và tùy VM/vendor |
-| **Permanently Disable Security Manager** | **486** | **R** | **Thay đổi loại bỏ khả năng dùng Security Manager**, không phải một API sandbox mới để lựa chọn |
-| **Warning on `sun.misc.Unsafe` memory access** | **498** | **R** | Cảnh báo/chuyển đổi để bỏ API legacy, **không** phải tính năng experimental |
-| **Hybrid ML-KEM + ECDHE TLS 1.3** | **Chưa có tại JDK 24** | **N/A** | **JDK 27 — JEP 527**, phụ thuộc JSSE/provider và hai peer |
-| **Key Derivation API chuẩn** | **Chưa final tại JDK 24** | **P ở 24** | **JDK 25 JEP 510**; dùng API chuẩn trên runtime phù hợp |
+| **Stream Gatherers** (`Stream.gather`, `Gatherers`) | **485** | **S** | Standard in Java 24+, no preview needed |
+| **Class-File API** (`java.lang.classfile`) | **484** | **S** | Standard in Java 24+, replaces ASM where suitable without upgrading legacy frameworks automatically |
+| **ML-KEM implementation** (SunJCE) | **496** | **R/S** | Algorithm via **standard KEM API** (since Java 21); provider/PKI/TLS are separate layers |
+| **ML-DSA implementation** (SUN) | **497** | **R/S** | Signature algorithm via **standard JCA Signature**; not key encapsulation |
+| **Synchronize Virtual Threads without Pinning** | **491** | **R** | HotSpot runtime improvement, not a Java 24 preview API; native pinning still requires measurement |
+| **AOT Class Loading & Linking** | **483** | **R** | HotSpot product runtime optimization; JDK 25 JEP 514 simplifies CLI; caches bind to build/app |
+| **ZGC: remove non-generational mode** | **490** | **R** | Java 24 ZGC is generational-only; legacy flags should not be used |
+| **Link runtime images without JMODs** | **493** | **R** | Depends on whether the **JDK build enabled support**; not universal across vendors |
+| **FFM API** | **454 (Java 22)** | **S** | Standard since Java 22; do not call FFM "Java 24 preview" |
+| **Virtual threads core API** | **444 (Java 21)** | **S** | Virtual threads finalized in Java 21; JEP 491 improves implementation |
+| **Scoped Values** | **487 (4th preview)** | **P** | **Standard in Java 25 — JEP 506**; requires porting off 24 preview API |
+| **Structured Concurrency** | **499 (4th preview)** | **P** | **Still preview in JDK 27 — JEP 533 (7th preview)**; API evolved across releases |
+| **KDF API** (`javax.crypto.KDF`) | **478 (preview)** | **P** | **Standard in Java 25 — JEP 510**; do not treat Java 24's API as final |
+| **Primitive types in patterns/`switch`** | **488 (2nd preview)** | **P** | **Still preview in JDK 27 — JEP 532 (5th)** |
+| **Flexible Constructor Bodies** | **492 (3rd preview)** | **P** | **Standard in Java 25 — JEP 513** |
+| **Module Import Declarations** | **494 (2nd preview)** | **P** | **Standard in Java 25 — JEP 511** |
+| **Simple Source Files and Instance Main Methods** | **495 (4th preview)** | **P** | **Standardized in Java 25 as Compact Source Files — JEP 512**; syntax/scope refined |
+| **Vector API** | **489 (9th incubator)** | **I** | **Still incubator in JDK 27 — JEP 537 (12th)**, module `jdk.incubator.vector` |
+| **Compact Object Headers** | **450** | **E** | **Product in Java 25 — JEP 519; default ON in Java 27 — JEP 534** |
+| **Generational Shenandoah** | **404** | **E** | **Product in Java 25 — JEP 521**, opt-in and VM/vendor-dependent |
+| **Permanently Disable Security Manager** | **486** | **R** | **Change removing Security Manager capability**, not a new sandbox API to adopt |
+| **Warning on `sun.misc.Unsafe` memory access** | **498** | **R** | Migration warning away from legacy API, **not** an experimental feature |
+| **Hybrid ML-KEM + ECDHE TLS 1.3** | **Not in JDK 24** | **N/A** | **JDK 27 — JEP 527**, depends on JSSE/provider and both peers |
+| **Standard Key Derivation API** | **Not final in JDK 24** | **P in 24** | **JDK 25 JEP 510**; use standard API on a supporting runtime |
 
-**Điều kiện về hỗ trợ:** việc một JEP đánh dấu feature “delivered” **không có nghĩa mọi JDK distribution đều hỗ trợ mọi tùy chọn VM hoặc cryptographic provider**, cũng không chứng minh hoạt động tốt trên workload. Đặc biệt, thử nghiệm với GC/compact headers/AOT phải dùng **VM thực đang triển khai**.
+**Support caveat:** a JEP being marked "delivered" **does not mean every JDK distribution enables every VM option or cryptographic provider**, nor does it prove gains on your workload. In particular, test GC/compact headers/AOT on the **exact VM being deployed**.
 
-**Không suy từ ngày hôm nay ra trạng thái trong quá khứ:** muốn đánh giá cách chọn tính năng trên **JDK 24**, phải trả lời theo **JDK 24**, sau đó mới nêu cách chuyển sang JDK hiện hành.
+**Never project today's status backward into the past:** to classify **JDK 24**, answer according to **JDK 24**, and then separately note the migration path to current JDKs.
 
-## 4. Khung quyết định cho dự án thực tế
+## 4. Decision Framework for Real Projects
 
-Khi cân nhắc một JEP/feature, đi qua 7 câu hỏi:
+When evaluating a JEP/feature, walk through 7 questions:
 
-1. **Giải quyết vấn đề gì?** Ví dụ `Gatherers` để tổ chức stream window, `Class-File API` để phân tích class files, Structured Concurrency để quản lý vòng đời task, Vector API để tăng tốc SIMD.
-2. **Target runtime chính xác?** Tên “Java 24” chưa đủ: phải biết full vendor/build, OS/arch, HotSpot/Zero, dependencies, runtime image và JDK mà CI dùng.
-3. **Trạng thái tại release ấy?** Tra JEP + Oracle docs, không dựa tên lớp hoặc bài viết cũ. Ghi rõ S/R/P/I/E.
-4. **Có cờ/điều kiện gì?** Preview bị ràng buộc cùng release; incubator cần module; experimental cần flags, build/provider support; product có thể optional.
-5. **Giải pháp Java chuẩn thay thế?** Ví dụ dùng `map`/`flatMap`/collector trước khi chọn Gatherers, `ExecutorService` khi chưa chấp nhận preview StructuredTaskScope, scalar loop khi không muốn phụ thuộc incubator Vector API.
-6. **Cần phép đo nào?** Function tests, compatibility, perf p95/p99/throughput, memory/GC, security/provider, interoperability, failure/retry và canary.
-7. **Thay đổi release tiếp theo ra sao?** Nếu prototype Java 24 dùng preview, lập kế hoạch port API khi chuyển Java 25–27; đóng gói rollback.
+1. **What problem does it solve?** E.g., `Gatherers` for stream windowing, `Class-File API` for class-file analysis, Structured Concurrency for task lifecycles, Vector API for SIMD acceleration.
+2. **What is the exact target runtime?** Saying "Java 24" is not enough: know the full vendor/build, OS/arch, HotSpot/Zero, dependencies, runtime image, and CI JDK.
+3. **What is its status in that release?** Check the JEP + Oracle docs rather than guessing from class names or old blog posts. Record S/R/P/I/E.
+4. **What flags/conditions apply?** Preview binds to one release; incubator requires a module; experimental needs flags and build/provider support; product may still be optional.
+5. **What is the standard Java alternative?** E.g., `map`/`flatMap`/collectors before Gatherers, `ExecutorService` when preview `StructuredTaskScope` is unacceptable, scalar loops when avoiding incubator Vector API.
+6. **What must be measured?** Functional tests, compatibility, p95/p99/throughput, memory/GC, security/providers, interoperability, failure/retry behavior, and canary metrics.
+7. **How does it evolve in the next release?** If prototyping on Java 24 preview, plan API migration for Java 25–27 and keep a rollback path.
 
-Một feature **S** vẫn có thể không phù hợp ứng dụng khi target runtime cũ hơn hoặc không đáp ứng workload. Một feature **R** vẫn cần test khi chỉ có trên HotSpot. Một feature **E/I/P** có thể hữu ích cho **nghiên cứu**, nhưng chi phí chấp nhận thay đổi và vận hành **khác** với API chuẩn.
+Even an **S** feature can be wrong if your target runtime is older or the workload sees no benefit. An **R** feature still needs verification when HotSpot-specific. **E/I/P** features are great for **exploration**, yet carry different churn and operational costs than standard APIs.
 
-### Ma trận chấp nhận rủi ro
+### Risk Acceptance Matrix
 
-| Tiêu chí | S — chuẩn | R — product JDK/VM | P — preview | I — incubator | E — experimental |
+| Criterion | S — standard | R — JDK/VM product | P — preview | I — incubator | E — experimental |
 |---|---|---|---|---|---|
-| Cam kết API Java SE | Có theo release | Không nhất thiết | Chưa final | Ngoài chuẩn | Thường không có |
-| Cờ hoạt động | Không có cờ preview | Có thể có product flag/config | `--enable-preview` | `--add-modules` | Experimental VM flags theo bản |
-| Port source sang release sau | Theo chính sách compatibility | Cần kiểm vendor/VM | **Có thể đổi API** | **Có thể đổi module/API** | **Có thể đổi flags/behavior** |
-| Dùng trong sản phẩm | Theo support matrix | Khi đã test trên runtime thật | Tránh mặc định, cần acceptance rõ | Cần fallback và theo dõi JEP | Sandbox/canary/rollback, không hứa kết quả |
-| Bằng chứng tối thiểu | Compile/run/integration | Env + config + đo | Compiler/runtime flags + migration plan | Module availability + fallback | Flag available + baseline benchmark |
+| Java SE API commitment | Yes, per release | Not necessarily | Not final | Outside standard | Usually none |
+| Activation flags | No preview flag | Possible product flag/config | `--enable-preview` | `--add-modules` | Release-specific experimental VM flags |
+| Porting source to later releases | Follows compatibility policy | Check vendor/VM | **API may change** | **Module/API may change** | **Flags/behavior may change** |
+| Production usage | Per support matrix | After testing on real runtime | Avoid by default; explicit acceptance needed | Needs fallback and JEP tracking | Sandbox/canary/rollback; no guarantees |
+| Minimum evidence | Compile/run/integration | Env + config + measurements | Compiler/runtime flags + migration plan | Module availability + fallback | Flag availability + baseline benchmark |
 
-## 5. Cách làm bài và thang điểm 100
+## 5. How to Take This Assessment (100-Point Scale)
 
-Bài tự đánh giá có **5 phần**. Hãy **tự làm trước khi đọc đáp án** ở mục 11–14.
+The self-assessment has **5 parts**. **Complete them yourself before reading the answers** in Sections 11–14.
 
-| Phần | Yêu cầu | Điểm |
+| Part | Requirement | Points |
 |---|---|---:|
-| **A — Phân loại** | 20 mục, mỗi mục 1 điểm, ghi đúng S/R/P/I/E theo **JDK 24** | **20** |
-| **B — Chọn phương án** | 10 câu trắc nghiệm, mỗi câu 2 điểm | **20** |
-| **C — Ra quyết định** | 6 tình huống, mỗi tình huống 5 điểm | **30** |
-| **D — Lab thực hành** | 2 bài, mỗi bài 10 điểm, có bằng chứng compile/run | **20** |
-| **E — Đề xuất công nghệ** | Một bản quyết định kỹ thuật 10 điểm | **10** |
-| **Tổng** | | **100** |
+| **A — Classification** | 20 items, 1 point each, assign exact S/R/P/I/E status in **JDK 24** | **20** |
+| **B — Multiple choice** | 10 questions, 2 points each | **20** |
+| **C — Decision scenarios** | 6 scenarios, 5 points each | **30** |
+| **D — Hands-on labs** | 2 labs, 10 points each, with compile/run evidence | **20** |
+| **E — Tech proposal** | One 10-point architecture decision record | **10** |
+| **Total** | | **100** |
 
-Người học không có JDK 24 có thể làm A/B/C/E bằng phân tích JEP và ghi rõ **D chưa thực thi**; không tự ghi PASS cho lab chưa chạy. Khi không thể cài JDK 24 được hỗ trợ về security, thực hành trong **môi trường cô lập phục vụ đào tạo**, không xử lý secrets/production traffic; dùng JDK mới được hỗ trợ để kiểm chứng lộ trình nâng cấp ở bước tiếp theo.
+Learners without JDK 24 installed can complete A/B/C/E via JEP analysis and mark **D not executed**; never mark an unrun lab as PASS. When a security-supported JDK 24 is unavailable, run exercises in an **isolated training environment** with no secrets or production traffic, then use a supported modern JDK to verify the upgrade path.
 
-**Quy tắc tự chấm nghiêm ngặt:** không tính điểm chỉ vì trả lời được tên JEP. Phải phân biệt chính xác **mức ổn định tại JDK 24**, **cờ phù hợp**, **tính năng thay đổi trạng thái trên JDK mới**, và **bài test có thể chứng minh**.
+**Strict self-grading rule:** award no credit for merely naming a JEP. You must accurately state **JDK 24 stability**, **required flags**, **status transitions on newer JDKs**, and **verifiable tests**.
 
-## 6. Phần A — Phân loại 20 trường hợp (20 điểm)
+## 6. Part A — Classify 20 Cases (20 Points)
 
-**Yêu cầu:** với từng mục, điền một nhãn **S/R/P/I/E** **tại JDK 24**, không ghi theo Java 25/27. **S** là Java SE final; **R** là product hoặc thay đổi đã phát hành của JDK/HotSpot; **P** là preview; **I** là incubator; **E** là experimental.
+**Task:** for each item, fill in one label **S/R/P/I/E** **as of JDK 24**, not Java 25/27. **S** is Java SE final; **R** is released JDK/HotSpot product or runtime change; **P** is preview; **I** is incubator; **E** is experimental.
 
-Nếu một công nghệ gồm cả API chuẩn lẫn implementation của provider, hãy đọc **đúng tên điều được hỏi**. Một trường hợp trong bảng có thể cùng dòng với JEP của nhóm khác nhưng **không có cùng mức ổn định**.
+When a technology spans both a standard API and a provider implementation, read **exactly what is being asked**. Two entries involving the same area may **not share the same stability tier**.
 
-| Mã | Tính năng cụ thể trên JDK 24 | Nhãn của bạn |
+| ID | Specific feature in JDK 24 | Your label |
 |---|---|---|
-| A01 | `Stream.gather(...)` và `Gatherers.windowFixed(...)`, JEP 485 | ___ |
+| A01 | `Stream.gather(...)` and `Gatherers.windowFixed(...)`, JEP 485 | ___ |
 | A02 | `StructuredTaskScope`, JEP 499 (Fourth Preview) | ___ |
 | A03 | `jdk.incubator.vector`, JEP 489 | ___ |
-| A04 | AOT class loading/linking cache, JEP 483 | ___ |
-| A05 | Compact Object Headers của HotSpot, JEP 450 | ___ |
+| A04 | HotSpot AOT class loading/linking cache, JEP 483 | ___ |
+| A05 | HotSpot Compact Object Headers, JEP 450 | ___ |
 | A06 | `java.lang.classfile.ClassFile`, JEP 484 | ___ |
 | A07 | `ScopedValue`, JEP 487 | ___ |
 | A08 | Generational Shenandoah, JEP 404 | ___ |
-| A09 | `java.lang.foreign.MemorySegment`, FFM đã final từ JDK 22 | ___ |
-| A10 | ZGC bỏ non-generational mode, JEP 490 | ___ |
-| A11 | `jlink` liên kết runtime image từ runtime modules không cần JMODs nếu JDK build hỗ trợ, JEP 493 | ___ |
-| A12 | `javax.crypto.KDF` API trong JDK 24, JEP 478 | ___ |
-| A13 | Primitive types trong patterns / `instanceof` / `switch`, JEP 488 | ___ |
+| A09 | `java.lang.foreign.MemorySegment`, FFM final since JDK 22 | ___ |
+| A10 | ZGC removal of non-generational mode, JEP 490 | ___ |
+| A11 | `jlink` linking runtime images from runtime modules without JMODs if supported by the JDK build, JEP 493 | ___ |
+| A12 | `javax.crypto.KDF` API in JDK 24, JEP 478 | ___ |
+| A13 | Primitive types in patterns / `instanceof` / `switch`, JEP 488 | ___ |
 | A14 | `import module java.base;`, JEP 494 | ___ |
 | A15 | Simple Source Files and Instance Main Methods, JEP 495 | ___ |
 | A16 | Flexible Constructor Bodies, JEP 492 | ___ |
-| A17 | `Thread.ofVirtual()` / virtual-thread API đã final từ JDK 21 | ___ |
-| A18 | JDK 24 vô hiệu hóa vĩnh viễn Security Manager, JEP 486 (thay đổi runtime) | ___ |
-| A19 | **Implementation ML-KEM trong SunJCE** được bổ sung bởi JEP 496 (không phải hỏi trạng thái API KEM từ Java 21) | ___ |
-| A20 | **Implementation ML-DSA trong provider SUN** được bổ sung bởi JEP 497 (không phải hỏi trạng thái API Signature từ trước) | ___ |
+| A17 | `Thread.ofVirtual()` / virtual-thread API final since JDK 21 | ___ |
+| A18 | JDK 24 permanently disables the Security Manager, JEP 486 (runtime change) | ___ |
+| A19 | **ML-KEM implementation in SunJCE** added by JEP 496 (not asking about the Java 21 KEM API itself) | ___ |
+| A20 | **ML-DSA implementation in SUN provider** added by JEP 497 (not asking about the pre-existing Signature API) | ___ |
 
-**Điểm:** mỗi nhãn đúng 1 điểm. Với A19/A20, nếu giải thích “đây là thuật toán qua API chuẩn, nhưng là implementation provider chứ không phải một syntax/language feature của Java SE”, bạn đã nhận diện được sắc thái quan trọng.
+**Scoring:** 1 point per correct label. For A19/A20, if you noted "the algorithm runs through a standard API, yet this item asks about a provider implementation rather than a Java SE syntax/language feature," you spotted the exact nuance.
 
-## 7. Phần B — Chọn một phương án hợp lý nhất (20 điểm)
+## 7. Part B — Choose the Best Option (20 Points)
 
-Mỗi câu có **một đáp án tốt nhất**. Hãy ghi B01–B10 và chữ cái A/B/C/D.
+Each question has **one best answer**. Record B01–B10 with A/B/C/D.
 
-**B01.** Một ứng dụng chạy JDK 24 cần dùng `Stream.gather(Gatherers.windowFixed(...))`. Lệnh nào phù hợp nhất?
+**B01.** A JDK 24 application needs `Stream.gather(Gatherers.windowFixed(...))`. Which command setup is most appropriate?
 
-- **A.** Bắt buộc `--enable-preview` cả compile và run.
-- **B.** Bắt buộc `--add-modules jdk.incubator.vector`.
-- **C.** Dùng compiler/runtime JDK 24 trở lên phù hợp, **không cần** hai cờ trên cho Gatherers.
-- **D.** Bắt buộc `-XX:+UnlockExperimentalVMOptions`.
+- **A.** `--enable-preview` is required at both compile and runtime.
+- **B.** `--add-modules jdk.incubator.vector` is required.
+- **C.** Use an appropriate JDK 24+ compiler/runtime; **neither flag above is needed** for Gatherers.
+- **D.** `-XX:+UnlockExperimentalVMOptions` is required.
 
-**B02.** Một `.class` có major=68, minor=65535 được biên dịch từ preview Java 24. Điều gì đúng?
+**B02.** A `.class` file has major=68, minor=65535 compiled with Java 24 preview. Which statement is true?
 
-- **A.** Chạy trực tiếp trên Java 27 vì 27 mới hơn 24.
-- **B.** Có thể chạy trên Java 27 nếu bật `--enable-preview` của Java 27.
-- **C.** Chỉ có thể chạy trên **Java 24 với preview được bật**, cần port và biên dịch lại khi đổi release.
-- **D.** Chỉ cần nâng ASM là file chạy được.
+- **A.** Runs directly on Java 27 because 27 is newer than 24.
+- **B.** Can run on Java 27 if Java 27's `--enable-preview` is passed.
+- **C.** Can run only on **Java 24 with preview enabled**; must be ported and recompiled when changing releases.
+- **D.** Upgrading ASM alone makes the file run.
 
-**B03.** Muốn thử **Vector API trên JDK 24**, lựa chọn nào đúng?
+**B03.** To try the **Vector API on JDK 24**, which choice is correct?
 
-- **A.** Chỉ cần `--enable-preview`.
-- **B.** Compile/run với `--add-modules jdk.incubator.vector`, xác nhận module có trong JDK.
-- **C.** Bắt buộc cờ Compact Object Headers.
-- **D.** Vector API là Java SE final từ Java 24.
+- **A.** Only `--enable-preview` is needed.
+- **B.** Compile/run with `--add-modules jdk.incubator.vector`, confirming the module exists in the JDK.
+- **C.** Compact Object Headers flags are required.
+- **D.** Vector API became Java SE final in Java 24.
 
-**B04.** JEP 491 “Synchronize Virtual Threads without Pinning” thuộc nhóm nào?
+**B04.** Which group does JEP 491 "Synchronize Virtual Threads without Pinning" belong to?
 
-- **A.** Một preview API yêu cầu `--enable-preview`.
-- **B.** Một incubator module riêng.
-- **C.** Một **thay đổi runtime product** trên JDK 24, khác với chính API virtual threads đã chuẩn từ 21.
-- **D.** Một experimental GC.
+- **A.** A preview API requiring `--enable-preview`.
+- **B.** A separate incubator module.
+- **C.** A **product runtime change** in JDK 24, distinct from the virtual-thread API already standardized in 21.
+- **D.** An experimental GC.
 
-**B05.** Dự án lab muốn bật **Compact Object Headers trên HotSpot JDK 24**. Lệnh thích hợp nhất là?
+**B05.** A lab project wants to enable **Compact Object Headers on HotSpot JDK 24**. Which command is most appropriate?
 
 - **A.** `java --enable-preview -version`
 - **B.** `java --add-modules jdk.incubator.vector -version`
 - **C.** `java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -version`
-- **D.** `java -XX:+UseCompactObjectHeaders -version` được cam kết áp dụng cho mọi JDK/VM.
+- **D.** `java -XX:+UseCompactObjectHeaders -version` is guaranteed across every JDK/VM.
 
-**B06.** Java 24 có thể gọi `KEM.getInstance("ML-KEM")`. Kết luận nào **không được** suy ra?
+**B06.** Java 24 can call `KEM.getInstance("ML-KEM")`. Which conclusion **must not** be drawn from that alone?
 
-- **A.** SunJCE của bản JDK phù hợp có triển khai ML-KEM.
-- **B.** Có thể encapsulate/decapsulate để thiết lập shared secret.
-- **C.** Mọi phiên TLS 1.3 của Java 24 sẽ tự chọn hybrid `X25519MLKEM768`.
-- **D.** Vẫn cần xác thực public key người nhận và dùng giao thức phù hợp.
+- **A.** SunJCE in a compliant JDK build provides an ML-KEM implementation.
+- **B.** You can encapsulate/decapsulate to establish a shared secret.
+- **C.** Every TLS 1.3 connection on Java 24 will automatically negotiate hybrid `X25519MLKEM768`.
+- **D.** You still need to authenticate the recipient's public key and use a proper protocol.
 
-**B07.** Một bản JDK 24 không tìm thấy các JMOD files nhưng vẫn có `jlink`. JEP 493 có nghĩa gì?
+**B07.** A JDK 24 build has no JMOD files yet includes `jlink`. What does JEP 493 imply?
 
-- **A.** Mọi JDK 24 đều có cùng cơ chế link-from-runtime, bất kể vendor/build.
-- **B.** Tính năng **phụ thuộc JDK build đã bật hỗ trợ**; phải xem khả năng thực tế của `jlink`, không đoán.
-- **C.** `jlink` thay thế hoàn toàn class loaders và Java modules.
-- **D.** Cần `--enable-preview` khi link.
+- **A.** Every JDK 24 build offers identical link-from-runtime behavior regardless of vendor/build.
+- **B.** The capability **depends on whether the JDK build enabled support**; inspect `jlink`'s actual capabilities rather than assuming.
+- **C.** `jlink` completely replaces class loaders and Java modules.
+- **D.** `--enable-preview` is required when linking.
 
-**B08.** Ứng dụng Java 24 muốn dùng một **KDF API đã final**, thay vì preview JEP 478. Hướng nào đúng?
+**B08.** A Java 24 application wants a **finalized KDF API** instead of JEP 478 preview. Which path is right?
 
-- **A.** KDF final ngay từ Java 24 nếu thêm module incubator.
-- **B.** Chọn JDK 25+ phù hợp và dùng API đã chuẩn theo **JEP 510**, test compatibility.
-- **C.** Bật `--add-opens java.base/javax.crypto`.
-- **D.** Dùng `Signature("ML-DSA")` thay cho KDF.
+- **A.** KDF is final in Java 24 if you add the incubator module.
+- **B.** Target an appropriate JDK 25+ release and use the standardized API under **JEP 510**, testing compatibility.
+- **C.** Pass `--add-opens java.base/javax.crypto`.
+- **D.** Use `Signature("ML-DSA")` instead of KDF.
 
-**B09.** Class Java 24 chạy trên JDK 24, nhưng Java agent cũ ném `Unsupported class file major version 68`. Cần làm gì trước?
+**B09.** Java 24 classes run on JDK 24, yet an older Java agent throws `Unsupported class file major version 68`. What should you do first?
 
-- **A.** Thêm `--enable-preview`.
-- **B.** Tắt mọi unit tests rồi phát hành.
-- **C.** Dùng `-XX:+UnlockExperimentalVMOptions`.
-- **D.** Xác định **agent/bytecode parser/ASM/Byte Buddy đang dùng**, nâng bản tương thích và chạy test transform thật.
+- **A.** Add `--enable-preview`.
+- **B.** Disable all unit tests and ship.
+- **C.** Pass `-XX:+UnlockExperimentalVMOptions`.
+- **D.** Identify the **agent/bytecode parser/ASM/Byte Buddy version in use**, upgrade to a compatible version, and test real bytecode transformations.
 
-**B10.** Khi chọn API cho dịch vụ sản xuất dài hạn, quyết định nào cân bằng rủi ro nhất?
+**B10.** When selecting APIs for a long-lived production service, which decision balances risk best?
 
-- **A.** Dùng mọi preview/incubator ngay khi API có trên JDK.
-- **B.** Ưu tiên API final hoặc product được hỗ trợ; chỉ nhận P/I/E khi có lý do, acceptance tests, fallback, giới hạn rollout và kế hoạch nâng cấp.
-- **C.** Chỉ cần ứng dụng biên dịch được, mọi rủi ro runtime đã được giải quyết.
-- **D.** Mỗi feature có số JEP nhỏ hơn đều ổn định hơn.
+- **A.** Adopt every preview/incubator feature as soon as it appears in a JDK.
+- **B.** Prefer final APIs or supported product features; adopt P/I/E only with strong justification, acceptance tests, fallbacks, scoped rollouts, and upgrade plans.
+- **C.** Once the application compiles, all runtime risks are solved.
+- **D.** Features with smaller JEP numbers are always more stable.
 
-**Điểm:** mỗi câu đúng 2 điểm.
+**Scoring:** 2 points per correct answer.
 
-## 8. Phần C — Sáu tình huống ra quyết định (30 điểm)
+## 8. Part C — Six Decision Scenarios (30 Points)
 
-**Cách trả lời mỗi tình huống:** tối đa 8–12 câu, đủ **5 yếu tố**: (1) nhãn và JDK version; (2) lệnh/điều kiện bật nếu cần; (3) giải pháp ổn định hoặc fallback; (4) phép thử/metric xác nhận; (5) đường nâng cấp/rollback. Mỗi yếu tố hợp lý được **1 điểm**, tối đa **5 điểm/tình huống**.
+**How to answer each scenario:** at most 8–12 sentences covering **5 elements**: (1) label and JDK version; (2) flags/preconditions if any; (3) stable alternative or fallback; (4) verification tests/metrics; (5) upgrade/rollback path. **1 point** per well-reasoned element, up to **5 points per scenario**.
 
-### C01. Dữ liệu stream nhưng production vẫn chạy Java 21
+### C01. Stream Data While Production Remains on Java 21
 
-Một service xử lý log cần gom mỗi 100 bản ghi thành một nhóm rồi phân loại. Dev đang học Java 24 và đề xuất **Stream Gatherers** vì `windowFixed(100)` ngắn gọn. Nhưng yêu cầu triển khai hiện tại là Java 21; chưa có kế hoạch nâng JVM của mọi node.
+A log-processing service needs to batch every 100 records before classifying them. A developer learning Java 24 proposes **Stream Gatherers** because `windowFixed(100)` is concise. However, the current deployment target is Java 21, with no plan yet to upgrade all production JVMs.
 
-**Tự đánh giá:** Gatherers thuộc trạng thái nào trên JDK 24? Có thể compile code Gatherers rồi đặt JAR lên Java 21 không? Hãy chọn một giải pháp triển khai hiện tại và giải pháp dài hạn, cùng phép thử biên/lưu lượng.
+**Self-assess:** What status do Gatherers have on JDK 24? Can you compile Gatherers code and drop the JAR onto Java 21? Choose an immediate implementation and a long-term path, along with boundary/throughput tests.
 
-### C02. SIMD cho pipeline tính toán đa kiến trúc
+### C02. SIMD for a Multi-Architecture Pricing Pipeline
 
-Một dịch vụ tính giá chạy Linux x86-64 và ARM64. Nhóm thử **Vector API** trên JDK 24, đo được cải thiện trên một CPU nhưng giảm hiệu năng trên CPU khác. Runtime cuối 2026 dự kiến là JDK 27.
+A pricing service runs on Linux x86-64 and ARM64. The team tests the **Vector API** on JDK 24 and sees a speedup on one CPU but a regression on the other. The late-2026 target runtime is expected to be JDK 27.
 
-**Tự đánh giá:** Vector ở trạng thái gì trên hai release? Cần các cờ/module nào? Dùng `VectorSpecies`/lane thế nào, kiểm scalar fallback, benchmark JIT warmup/correctness/CPU ra sao? Điều gì không được cam kết ở production?
+**Self-assess:** What status does Vector have on both releases? Which flags/modules are needed? How should `VectorSpecies`/lanes, scalar fallbacks, JIT warmup/correctness/CPU benchmarks be handled? What must not be promised in production?
 
-### C03. Request fan-out và virtual threads
+### C03. Request Fan-Out and Virtual Threads
 
-Một REST endpoint gọi song song ba upstream APIs và tổng hợp kết quả. Nhóm đã chuyển sang `Thread.ofVirtual()` và muốn dùng `StructuredTaskScope`, `ScopedValue` để chia sẻ request context. Runtime đánh giá là JDK 24, còn runtime production dự kiến JDK 25+.
+A REST endpoint calls three upstream APIs in parallel and aggregates the results. The team moved to `Thread.ofVirtual()` and wants to add `StructuredTaskScope` and `ScopedValue` for request context. Evaluation is on JDK 24, while target production is JDK 25+.
 
-**Tự đánh giá:** Virtual threads API, JEP 491, Structured Concurrency và Scoped Values có **cùng trạng thái không**? Cần preview cho thành phần nào trên JDK 24? Khi chuyển 25/27, API nào final, API nào vẫn preview, và test cancellation/timeout/error/observability nào phải chạy?
+**Self-assess:** Do the virtual threads API, JEP 491, Structured Concurrency, and Scoped Values share **the same status**? Which parts need preview on JDK 24? Moving to 25/27, which API finalizes, which stays preview, and which cancellation/timeout/error/observability tests must run?
 
-### C04. Tối ưu heap mà không vượt ngân sách độ trễ
+### C04. Shrinking Heap Without Breaking Latency Budgets
 
-Một batch service có hàng triệu objects nhỏ, đỉnh RSS cao, p99 latency hiện khá tốt. Nhóm muốn bật **Compact Object Headers**, thử **Generational Shenandoah**, hoặc giữ **G1/ZGC**. VM dev là HotSpot JDK 24, hướng triển khai dùng JDK 25/27.
+A batch service holds millions of small objects, has high peak RSS, and currently meets p99 latency. The team wants to enable **Compact Object Headers**, test **Generational Shenandoah**, or stay on **G1/ZGC**. Dev VMs run HotSpot JDK 24, targeting JDK 25/27 for deployment.
 
-**Tự đánh giá:** hai tính năng mới trên JDK 24 thuộc nhóm gì? Trạng thái chúng ở JDK 25/27 ra sao? Vì sao không thể chốt GC/compact headers chỉ bằng “heap giảm 10%” trên một lần chạy? Cần baseline và rollback theo gì?
+**Self-assess:** How are those two newer features classified on JDK 24? What are their statuses on JDK 25/27? Why can't you pick a GC/header setting from "heap dropped 10%" on a single run? What baseline and rollback plan are needed?
 
-### C05. API hậu lượng tử và TLS 1.3
+### C05. Post-Quantum APIs and TLS 1.3
 
-Một dự án yêu cầu bảo vệ dữ liệu trước rủi ro lượng tử trong các kết nối TLS. Dev thấy JDK 24 có **ML-KEM** và **ML-DSA**, còn ứng dụng muốn derive traffic keys qua `javax.crypto.KDF`. Nhóm muốn đánh dấu yêu cầu bảo mật là hoàn tất chỉ vì cả ba engine tạo được objects.
+A project requires quantum-resistant protection for TLS connections. Developers see JDK 24 includes **ML-KEM** and **ML-DSA**, and want to derive traffic keys via `javax.crypto.KDF`. The team wants to mark the security requirement complete simply because all three engines instantiate cleanly.
 
-**Tự đánh giá:** phân biệt KEM, chữ ký và KDF; engine nào final/implementation mới, engine nào preview ở Java 24? Có thể khẳng định TLS Java 24 tự đàm phán hybrid không? Nếu chuyển JDK 27, phép thử interoperability và authentication nào bắt buộc?
+**Self-assess:** Distinguish KEM, signatures, and KDF; which engines/implementations are standard vs. preview in Java 24? Can you claim Java 24 TLS automatically negotiates hybrids? When moving to JDK 27, which interoperability and authentication tests are mandatory?
 
-### C06. Startup, jlink và compatibility của ứng dụng
+### C06. Startup, `jlink`, and Application Compatibility
 
-Một microservice Java 24 muốn cải thiện startup bằng **AOT class loading/linking**, đóng gói custom runtime bằng `jlink`, dùng thư viện codegen/agent có ASM cũ. Một môi trường có JMODs, môi trường kia không.
+A Java 24 microservice aims to cut startup using **AOT class loading/linking**, package a custom runtime with `jlink`, and relies on a codegen/agent library bundling an older ASM. One environment has JMODs, while another does not.
 
-**Tự đánh giá:** JEP 483/493 có phải preview hay incubator không? Cần điều kiện gì ở toolchain/vendor? Vì sao build thành công chưa chứng minh class-file major 68 đã được mọi transformer xử lý? Cần đo startup, correctness, security update và rollback nào?
+**Self-assess:** Are JEP 483/493 preview or incubator? What toolchain/vendor conditions apply? Why doesn't a clean build prove major-68 bytecode works with every bytecode transformer? Which startup, correctness, security-update, and rollback checks are needed?
 
-## 9. Phần D — Lab thực hành (20 điểm)
+## 9. Part D — Hands-On Labs (20 Points)
 
-Các lệnh dưới đây được thiết kế cho **JDK 24**. Chạy trong thư mục bài tập cá nhân, **không** ghi vào thư mục knowledge của dự án. Trước mỗi lab ghi:
+The commands below target **JDK 24**. Run them in a personal practice directory, **never** inside the project's knowledge folder. Start each lab by recording:
 
 ```bash
 java --version
 javac --version
 ```
 
-Đảm bảo **cả `java` và `javac` trỏ đến đúng JDK 24**. Nếu đang chạy JDK 25/27, điều chỉnh theo API/flags của release đó thay vì copy nguyên câu lệnh 24.
+Confirm **both `java` and `javac` point to JDK 24**. If using JDK 25/27, adapt APIs/flags to that release rather than copying JDK 24 commands verbatim.
 
-### D1 — So sánh Standard và Preview (10 điểm)
+### D1 — Comparing Standard vs. Preview (10 Points)
 
-**Bước A — API standard: Stream Gatherers.** Tạo file **`Gather24.java`**:
+**Step A — Standard API: Stream Gatherers.** Create **`Gather24.java`**:
 
 ```java
 import java.util.List;
@@ -308,22 +308,22 @@ public class Gather24 {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 24 Gather24.java
 java Gather24
 ```
 
-**Kết quả kỳ vọng:**
+**Expected output:**
 
 ```text
 [[1, 2], [3, 4], [5]]
 ```
 
-**Không cần** `--enable-preview`. Đây là API đã final từ JDK 24. Thử compile với `--release 21` **phải thất bại ở API Gatherers**, vì nó không thuộc Java 21.
+**No `--enable-preview` needed.** This API is finalized in JDK 24. Compiling with `--release 21` **must fail on the Gatherers API**, because it does not exist in Java 21.
 
-**Bước B — Preview: Module Import Declarations.** Tạo file **`ModulePreview24.java`**:
+**Step B — Preview: Module Import Declarations.** Create **`ModulePreview24.java`**:
 
 ```java
 import module java.base;
@@ -335,13 +335,13 @@ public class ModulePreview24 {
 }
 ```
 
-Bắt đầu bằng lệnh **không bật preview** và ghi lại **compile error**:
+Start **without preview enabled** and record the **compile error**:
 
 ```bash
 javac --release 24 ModulePreview24.java
 ```
 
-Sau đó:
+Then run:
 
 ```bash
 javac --enable-preview --release 24 ModulePreview24.java
@@ -349,18 +349,18 @@ java --enable-preview ModulePreview24
 javap -verbose ModulePreview24
 ```
 
-Kết quả phải in **`2`**. Tại phần đầu `javap -verbose`, tìm major **68** và **minor `65535`** nếu class phụ thuộc preview module-import. **Không** kỳ vọng chạy class-preview Java 24 này trên Java 25 chỉ nhờ bật preview của Java 25. Trên **Java 25**, module imports đã **final (JEP 511)**, cần **biên dịch lại source theo release đích và bỏ preview flag**.
+Output must print **`2`**. At the top of `javap -verbose`, look for major **68** and **minor `65535`** when the class uses preview module imports. **Do not** expect this Java 24 preview class to run on Java 25 merely by enabling Java 25's preview flag. On **Java 25**, module imports are **final (JEP 511)**—**recompile from source for the target release without preview flags**.
 
-**Thang chấm D1:**
+**D1 Grading:**
 
-- 2 điểm: ghi đúng JDK 24 và không dùng preview cho Gatherers.
-- 2 điểm: output Gatherers đúng, giải thích vì sao `--release 21` không dùng được API mới.
-- 3 điểm: ghi lỗi compile của module import khi thiếu preview, sau đó compile/run đúng với `--enable-preview`.
-- 3 điểm: đối chiếu major/minor, giải thích việc **phải compile lại** khi chuyển release và JEP 511 final.
+- 2 points: recorded JDK 24 properly and ran Gatherers without preview.
+- 2 points: valid Gatherers output, explained why `--release 21` fails.
+- 3 points: captured module-import compile error without preview, then compiled/ran cleanly with `--enable-preview`.
+- 3 points: inspected major/minor versions, explained **recompilation requirement** across releases and JEP 511 finalization.
 
-### D2 — So sánh Incubator và Experimental (10 điểm)
+### D2 — Comparing Incubator vs. Experimental (10 Points)
 
-**Bước A — Incubator: Vector API.** Tạo file **`Vector24.java`**:
+**Step A — Incubator: Vector API.** Create **`Vector24.java`**:
 
 ```java
 import java.util.Arrays;
@@ -389,24 +389,24 @@ public class Vector24 {
 }
 ```
 
-Thử compile **không thêm module**, quan sát lỗi:
+Try compiling **without adding the module**, and observe the error:
 
 ```bash
 javac Vector24.java
 ```
 
-Sau đó compile/run có module:
+Then compile/run with the module:
 
 ```bash
 javac --add-modules jdk.incubator.vector Vector24.java
 java --add-modules jdk.incubator.vector Vector24
 ```
 
-Một số JDK báo **warning về incubating module** là điều được dự kiến. `species.length()` phụ thuộc CPU/JDK, **không được hardcode 4/8/16 lanes**. **Không cần** `--enable-preview` để bật Vector API. Nếu module không có trong custom runtime image, phải thay JDK/module graph hoặc dùng scalar fallback.
+Some JDKs emit an **incubating module warning**, which is expected. `species.length()` varies by CPU/JDK—**never hard-code 4/8/16 lanes**. **No `--enable-preview`** is required for the Vector API. If a custom runtime lacks the module, update the JDK/module graph or fall back to scalar code.
 
-**Bước B — Experimental VM option trên HotSpot JDK 24.**
+**Step B — Experimental VM Option on HotSpot JDK 24.**
 
-Trên **JDK 24 HotSpot 64-bit hỗ trợ tính năng**, kiểm tra cờ:
+On a supporting **64-bit HotSpot JDK 24**, verify the flag:
 
 ```bash
 java -XX:+UnlockExperimentalVMOptions \
@@ -414,308 +414,308 @@ java -XX:+UnlockExperimentalVMOptions \
      -version
 ```
 
-Trên Windows PowerShell, viết một dòng thay vì dấu `\` nối lệnh:
+On Windows PowerShell, place it on one line instead of using `\`:
 
 ```powershell
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -version
 ```
 
-Nếu bản JDK/vendor/VM không cung cấp option, **ghi rõ giới hạn thay vì sửa lệnh bằng cờ không liên quan**. Cờ này không cần khi chạy Vector API và không thay thế `--add-modules`.
+If a JDK/vendor/VM omits the option, **record the limitation rather than substituting unrelated flags**. This flag is unnecessary for Vector API and never replaces `--add-modules`.
 
-Đối chiếu thêm: trên **JDK 25**, Compact Object Headers trở thành **product option** và không cần experimental unlock (JEP 519), **mặc định vẫn tắt** trong JDK 25. Trên **JDK 27**, Compact Object Headers được **bật mặc định** theo JEP 534, nhưng có thể được tắt bằng product flag khi chính sách/VM cho phép. **Không lấy một lần `java -version` làm benchmark heap.**
+Comparison note: on **JDK 25**, Compact Object Headers became a **product option** needing no experimental unlock (JEP 519), **still off by default**. On **JDK 27**, Compact Object Headers are **enabled by default** via JEP 534, while optionally disableable via product flag where supported. **Never treat a single `java -version` run as a heap benchmark.**
 
-**Thang chấm D2:**
+**D2 Grading:**
 
-- 3 điểm: compile/run Vector đúng với `--add-modules`, ghi lại warning/đầu ra.
-- 2 điểm: lựa chọn species theo CPU và hiểu cần **correctness + scalar fallback**.
-- 2 điểm: phân biệt rõ incubator module flag và experimental unlock/VM option.
-- 3 điểm: phân biệt trạng thái COH ở JDK 24/25/27, đưa cách đo heap/RSS/p95/p99 và rollback.
+- 3 points: compiled/ran Vector properly with `--add-modules`, recorded warnings/output.
+- 2 points: CPU-adaptive species choice and understanding **correctness + scalar fallback**.
+- 2 points: clearly distinguished incubator module flags from experimental unlock/VM options.
+- 3 points: contrasted COH across JDK 24/25/27, outlined heap/RSS/p95/p99 measurements and rollback.
 
-## 10. Phần E — Viết quyết định công nghệ ngắn (10 điểm)
+## 10. Part E — Writing a Brief Architecture Decision (10 Points)
 
-**Đề bài:** một nhóm phát triển mới có thể chọn **Java 25 LTS được vá thường xuyên hoặc một JDK mới hơn được hỗ trợ**, cần giảm startup và memory, tăng throughput cho một pipeline dữ liệu và hỗ trợ nhiều kết nối đồng thời. Nhóm có thể nghiên cứu Java 24 nhưng **không muốn đưa API preview/experimental không cần thiết vào core**.
+**Prompt:** a new team can choose **a regularly patched Java 25 LTS or a newer supported JDK**, needs lower startup and memory, higher data-pipeline throughput, and high connection concurrency. The team may study Java 24, yet **wants to avoid unnecessary preview/experimental APIs in core production code**.
 
-Viết **một ADR (Architecture Decision Record) tối đa 250–350 từ** theo mẫu:
+Write **one ADR (Architecture Decision Record) of 250–350 words** following this template:
 
 ```text
-ADR: Lựa chọn tính năng Java cho service X
-Runtime đích / vendor / bản vá:
-Yêu cầu và SLO:
-Tính năng sẽ chọn (kèm trạng thái của release đích):
-Tính năng chưa chọn hoặc chỉ dùng prototype (lý do):
-Cờ/config cần dùng, nếu có:
-Phép thử / benchmark / security & compatibility:
-Phương án fallback, thời điểm xem lại JEP:
-Kế hoạch rollout và rollback:
+ADR: Java Feature Selection for Service X
+Target runtime / vendor / patch:
+Requirements and SLOs:
+Selected features (with target-release status):
+Deferred or prototype-only features (rationale):
+Required flags/configs, if any:
+Tests / benchmarks / security & compatibility checks:
+Fallback plan and JEP review trigger:
+Rollout and rollback plan:
 ```
 
-**Chấm E (10 điểm):** 2 điểm mô tả runtime và SLO; 2 điểm nêu đúng trạng thái **theo release đích**, không copy trạng thái JDK 24; 2 điểm chọn công nghệ phù hợp và có fallback; 2 điểm test/benchmark/security & interoperability có thể đo; 2 điểm chốt rollout/rollback/owner. Có thể chọn nhiều giải pháp hợp lý nếu giải thích trade-off có căn cứ.
+**Scoring E (10 points):** 2 pts runtime & SLOs; 2 pts accurate status **per target release** (not copied from JDK 24); 2 pts well-matched features + fallbacks; 2 pts measurable tests/benchmarks/security/interop; 2 pts rollout/rollback/ownership. Multiple valid designs qualify if trade-offs are well reasoned.
 
-## 11. Đáp án phần A — Phân loại có giải thích
+## 11. Part A Answer Key — Classification with Explanations
 
-**Chỉ đối chiếu sau khi đã làm bài.** Đáp án luôn dựa trên **trạng thái JDK 24**; cột bên phải giúp ghi nhớ trường hợp cần port khi nâng JDK.
+**Check only after completing the exercise.** Answers always reflect **JDK 24 status**; notes highlight migration steps when upgrading JDKs.
 
-| Mã | Đáp án | Giải thích ngắn |
+| ID | Answer | Short explanation |
 |---|---|---|
-| **A01** | **S** | JEP 485 finalizes Stream Gatherers trên JDK 24. |
-| **A02** | **P** | Structured Concurrency là Fourth Preview (JEP 499), vẫn Seventh Preview ở JDK 27 (JEP 533). |
-| **A03** | **I** | Vector API Ninth Incubator (JEP 489), module `jdk.incubator.vector`; JDK 27 vẫn incubating (JEP 537). |
-| **A04** | **R** | JEP 483 là tối ưu runtime AOT của HotSpot, không phải preview Java SE API hay Vector incubator. |
-| **A05** | **E** | Compact Object Headers JDK 24 là experimental (JEP 450), product từ JDK 25 và bật mặc định trong JDK 27. |
-| **A06** | **S** | Class-File API trở thành Java SE standard từ JDK 24 (JEP 484). |
-| **A07** | **P** | Scoped Values Fourth Preview (JEP 487) ở 24; chuẩn hóa JDK 25 (JEP 506). |
-| **A08** | **E** | Generational Shenandoah experimental tại JDK 24 (JEP 404); product từ JDK 25 (JEP 521). |
-| **A09** | **S** | FFM API là chuẩn từ JDK 22 (JEP 454), nên trên JDK 24 không còn preview. |
-| **A10** | **R** | JEP 490 là thay đổi GC product: ZGC trên Java 24 chỉ còn generational. |
-| **A11** | **R** | JEP 493 là thay đổi `jlink` đã phát hành nhưng có điều kiện **JDK build/vendor**, không phải standard Java SE language feature. |
-| **A12** | **P** | KDF API tại JDK 24 là preview (JEP 478), final JDK 25 (JEP 510). |
-| **A13** | **P** | Primitive types in patterns là Second Preview (JEP 488), vẫn preview ở JDK 27 (JEP 532). |
-| **A14** | **P** | Module Import Declarations JDK 24 Second Preview (JEP 494); final JDK 25 (JEP 511). |
-| **A15** | **P** | Simple Source Files and Instance Main Methods Fourth Preview (JEP 495); final dưới tên khác JDK 25 (JEP 512). |
-| **A16** | **P** | Flexible Constructor Bodies Third Preview (JEP 492); final JDK 25 (JEP 513). |
-| **A17** | **S** | Virtual-thread API đã chuẩn từ Java 21 (JEP 444), không bị “chuyển thành preview” bởi cải tiến JEP 491. |
-| **A18** | **R** | JEP 486 vô hiệu vĩnh viễn Security Manager; đây là một thay đổi runtime sản phẩm, **không** phải experimental sandbox API. |
-| **A19** | **R** | JEP 496 bổ sung ML-KEM **implementation** vào JDK 24; engine KEM API đã chuẩn từ JDK 21. |
-| **A20** | **R** | JEP 497 bổ sung ML-DSA **implementation** qua JCA Signature chuẩn; cần provider/interop, không phải preview API. |
+| **A01** | **S** | JEP 485 finalizes Stream Gatherers in JDK 24. |
+| **A02** | **P** | Structured Concurrency is Fourth Preview (JEP 499), remaining Seventh Preview in JDK 27 (JEP 533). |
+| **A03** | **I** | Vector API Ninth Incubator (JEP 489), `jdk.incubator.vector`; still incubating in JDK 27 (JEP 537). |
+| **A04** | **R** | JEP 483 is a HotSpot AOT runtime optimization, neither a preview Java SE API nor Vector incubator. |
+| **A05** | **E** | Compact Object Headers are experimental in JDK 24 (JEP 450), product in JDK 25, default ON in JDK 27. |
+| **A06** | **S** | Class-File API became Java SE standard in JDK 24 (JEP 484). |
+| **A07** | **P** | Scoped Values Fourth Preview (JEP 487) in 24; standardized in JDK 25 (JEP 506). |
+| **A08** | **E** | Generational Shenandoah is experimental in JDK 24 (JEP 404); product in JDK 25 (JEP 521). |
+| **A09** | **S** | FFM API has been standard since JDK 22 (JEP 454), so not preview in JDK 24. |
+| **A10** | **R** | JEP 490 is a product GC change: Java 24 ZGC is generational-only. |
+| **A11** | **R** | JEP 493 is a released `jlink` feature conditioned on **JDK build/vendor**, not a Java SE language standard. |
+| **A12** | **P** | KDF API in JDK 24 is preview (JEP 478), final in JDK 25 (JEP 510). |
+| **A13** | **P** | Primitive types in patterns is Second Preview (JEP 488), still preview in JDK 27 (JEP 532). |
+| **A14** | **P** | Module Import Declarations JDK 24 Second Preview (JEP 494); final in JDK 25 (JEP 511). |
+| **A15** | **P** | Simple Source Files and Instance Main Methods Fourth Preview (JEP 495); final under a new name in JDK 25 (JEP 512). |
+| **A16** | **P** | Flexible Constructor Bodies Third Preview (JEP 492); final in JDK 25 (JEP 513). |
+| **A17** | **S** | Virtual-thread API has been standard since Java 21 (JEP 444), not "turned into preview" by JEP 491. |
+| **A18** | **R** | JEP 486 permanently disables Security Manager; this is a product runtime change, **not** an experimental sandbox API. |
+| **A19** | **R** | JEP 496 adds the ML-KEM **implementation** to JDK 24; the KEM engine API has been standard since JDK 21. |
+| **A20** | **R** | JEP 497 adds the ML-DSA **implementation** via standard JCA Signature; requires provider/interop awareness, not preview APIs. |
 
-**Cách chấm:** đúng mã nào cộng 1 điểm, tối đa 20. Nếu từng cho A19/A20 nhãn **S** vì engine API đã chuẩn, hãy tự sửa theo câu hỏi đang hỏi **implementation**. Điều quan trọng không phải mâu thuẫn, mà là **phân biệt lớp API với implementation**; khi trình bày chính thức, hãy ghi rõ cả hai.
+**Grading:** 1 point per exact match, max 20. If you labeled A19/A20 **S** because their engine APIs are standard, adjust per the prompt's focus on **implementation**. What matters is not pedantry, but **distinguishing API tier from implementation**—state both explicitly in formal reviews.
 
-**Nhận xét giúp phát hiện chỗ yếu:** sai nhiều A02/A07/A12/A13–A16 nghĩa là đang nhầm **preview theo release**; sai A03/A05/A08 nghĩa là đang nhầm **incubator module** với **experimental VM**; sai A04/A10/A11/A18–A20 nghĩa là đang nhầm **product JDK** với chuẩn Java SE.
+**Diagnostic patterns:** missing several of A02/A07/A12/A13–A16 indicates confusion over **release-bound previews**; missing A03/A05/A08 indicates mixing **incubator modules** with **experimental VM features**; missing A04/A10/A11/A18–A20 indicates confusing **JDK product changes** with Java SE specs.
 
-## 12. Đáp án phần B — Lựa chọn và lý do
+## 12. Part B Answer Key — Choices and Rationales
 
-| Mã | Đáp án | Vì sao? |
+| ID | Answer | Why? |
 |---|---|---|
-| **B01** | **C** | Gatherers là API đã final ở JDK 24, không cần preview/incubator/experimental. |
-| **B02** | **C** | Class file `68.65535` bị ràng buộc Java 24 preview; JDK 27 không nhận chỉ vì bật preview của 27. |
-| **B03** | **B** | `jdk.incubator.vector` là incubating module, cần module resolution bằng `--add-modules`. |
-| **B04** | **C** | JEP 491 cải thiện HotSpot implementation của synchronized virtual threads, không sửa trạng thái API virtual threads. |
-| **B05** | **C** | Compact Object Headers trên JDK 24 là experimental, cần unlock + option đúng và VM hỗ trợ. |
-| **B06** | **C** | JDK 24 ML-KEM primitive **không tự khiến TLS 1.3 chọn hybrid**; JEP 527 là JDK 27 và cần peer phù hợp. |
-| **B07** | **B** | JEP 493 chỉ dùng được khi **JDK build bật hỗ trợ**, phải kiểm tra vendor. |
-| **B08** | **B** | KDF API chuẩn hóa ở Java 25 (JEP 510), JDK 24 còn preview (JEP 478). |
-| **B09** | **D** | Lỗi parser class-file 68 phải sửa công cụ/agent thật sự phân tích bytecode, không phải bật cờ ngẫu nhiên. |
-| **B10** | **B** | Kết hợp trạng thái hiện hành, yêu cầu vận hành, thí nghiệm và fallback/rollback để ra quyết định. |
+| **B01** | **C** | Gatherers are final in JDK 24, needing no preview/incubator/experimental flags. |
+| **B02** | **C** | Class file `68.65535` binds to Java 24 preview; JDK 27 rejects it even with 27 preview enabled. |
+| **B03** | **B** | `jdk.incubator.vector` is an incubating module requiring `--add-modules`. |
+| **B04** | **C** | JEP 491 improves HotSpot's `synchronized` virtual-thread implementation without changing virtual-thread API status. |
+| **B05** | **C** | Compact Object Headers on JDK 24 are experimental, needing unlock + flag on a supporting VM. |
+| **B06** | **C** | JDK 24's ML-KEM primitive **does not make TLS 1.3 automatically use hybrid**; JEP 527 is JDK 27 and requires peer support. |
+| **B07** | **B** | JEP 493 works only when the **JDK build enables support**; check vendor details. |
+| **B08** | **B** | KDF API finalized in Java 25 (JEP 510); JDK 24 is still preview (JEP 478). |
+| **B09** | **D** | Class-file 68 parser errors must be fixed in the actual bytecode-reading agent/library, not with random JVM flags. |
+| **B10** | **B** | Combines current stability status, operational constraints, measurements, and fallbacks/rollbacks. |
 
-Tổng điểm B = số câu đúng × 2. Nếu sai B05 và B03 đồng thời, xem lại bảng cờ ở mục 2.1; nếu sai B06/B07/B09, rủi ro chính là **đánh đồng khả năng API/tool với thành công thực tế trên môi trường triển khai**.
+Part B score = correct count × 2. Missing both B05 and B03 means reviewing the flag table in Section 2.1; missing B06/B07/B09 signals a tendency to **equate API/tool presence with deployment-environment readiness**.
 
-## 13. Gợi ý trả lời phần C — Lý luận có điều kiện
+## 13. Suggested Part C Answers — Conditional Reasoning
 
-Các gợi ý sau minh họa **một lời giải đủ 5 yếu tố**. Một phương án khác vẫn được chấm đủ khi đáp ứng yêu cầu và có bằng chứng tương đương.
+The guides below illustrate **one answer covering all 5 elements**. Alternative approaches earn full credit when well scoped and backed by equivalent tests and rollback plans.
 
-### C01 — Stream Gatherers và target Java 21
+### C01 — Stream Gatherers and Java 21 Target
 
-- **Trạng thái:** `Gatherers`/`Stream.gather` là **S** ở JDK 24 (JEP 485), nhưng **không có trên Java 21**. Một `--release 24` class-file major 68 cũng không chạy trên JVM21.
-- **Cờ:** không cần preview ở Java24; muốn chạy Java21 thì **không dùng API Java24**. Build target phải tương ứng Java21, ví dụ `javac --release 21` hoặc toolchain config đúng.
-- **Fallback:** dùng vòng lặp/batching có state, collector hoặc thư viện hiện có hỗ trợ Java21; viết unit tests biên rỗng, ít hơn window size, đúng size và không chia sẻ mutable state sai khi xử lý song song.
-- **Đo:** xác minh kết quả chính xác, throughput, memory allocations, backpressure và tải peak so với phương án Gatherers trên JDK24/25.
-- **Nâng cấp:** chỉ chuyển sang Gatherers khi toàn bộ runtime/agents/dependencies đã nâng sang một JDK hỗ trợ Java24 API và được vá; có canary/rollback.
+- **Status:** `Gatherers`/`Stream.gather` are **S** in JDK 24 (JEP 485), yet **absent in Java 21**. A `--release 24` major-68 class file will not run on JVM 21 either.
+- **Flags:** no preview needed on Java 24; targeting Java 21 means **do not use Java 24 APIs**. Build with `javac --release 21` or an aligned toolchain.
+- **Fallback:** write stateful batching loops, custom collectors, or Java 21-compatible libraries; unit-test empty streams, undersized tail batches, exact boundaries, and safe sequential/parallel behavior.
+- **Measure:** verify output correctness, throughput, allocation rates, backpressure, and peak load vs. a Gatherers prototype on JDK 24/25.
+- **Upgrade:** adopt Gatherers only once all runtimes, agents, and dependencies move to a patched JDK supporting Java 24 APIs, using canary and rollback.
 
-### C02 — Vector API qua x86-64, ARM64
+### C02 — Vector API Across x86-64 and ARM64
 
-- **Trạng thái:** Vector API là **I trên JDK24 (JEP489)** và vẫn là **I trên JDK27 (JEP537)**; không phải Java SE final dù API đã xuất hiện qua nhiều incubator rounds.
-- **Cờ:** trên mỗi JDK có module, cần `javac --add-modules jdk.incubator.vector` và `java --add-modules jdk.incubator.vector`, đảm bảo custom runtime có module.
-- **Fallback:** duy trì thuật toán scalar tương đương. `VectorSpecies`/`length()`/`loopBound()` và mask xử lý tail cho độ dài không chia hết cho lane count; không hardcode loạt instructions hoặc vector width.
-- **Đo:** correctness với dữ liệu rỗng/odd-size/overflow, so results scalar; JMH hoặc benchmark đúng tải, warm-up, CPU flags, x86-64/ARM64, p99/throughput và GC allocations.
-- **Nâng cấp:** khóa phiên bản JDK, kiểm tra thay đổi API giữa incubator rounds, tách vector implementation sau interface và rollback sang scalar.
+- **Status:** Vector API is **I in JDK 24 (JEP 489)** and remains **I in JDK 27 (JEP 537)**; not Java SE final despite multiple incubator rounds.
+- **Flags:** on each supporting JDK, compile/run with `--add-modules jdk.incubator.vector`, ensuring custom runtime images include the module.
+- **Fallback:** maintain an equivalent scalar algorithm. Use `VectorSpecies`/`length()`/`loopBound()` and masks for non-multiple tails; never hard-code vector widths or instruction sets.
+- **Measure:** correctness on empty/odd-length/overflow inputs matching scalar output; JMH or load-matched benchmarks tracking warmup, CPU flags, x86-64/ARM64 differences, p99/throughput, and GC allocations.
+- **Upgrade:** pin JDK versions, monitor incubator API changes across releases, isolate vector code behind an interface, and keep rollback to scalar ready.
 
-### C03 — Virtual threads + Structured Concurrency + Scoped Values
+### C03 — Virtual Threads + Structured Concurrency + Scoped Values
 
-- **Trạng thái:** API virtual threads **S từ JDK21**; JEP491 là **R/runtime improvement JDK24**. `StructuredTaskScope` **P** tại JDK24 và **vẫn P JDK27**. `ScopedValue` **P** tại JDK24, **S từ JDK25**.
-- **Cờ:** dùng virtual threads cơ bản không cần preview; dùng preview API JDK24 phải compile/run với preview enabled đúng version. Khi nâng lên JDK25, ScopedValue trở thành standard nhưng Structured Concurrency vẫn preview; **không copy nguyên Java24 preview scope code** khi API đã thay đổi.
-- **Fallback:** `ExecutorService`/`CompletableFuture` cùng cancellation/timeout explicit khi chưa chấp nhận preview; context có thể truyền tường minh bằng immutable records, không bắt buộc dùng `ScopedValue` preview.
-- **Test:** timeout, upstream lỗi, cancellation và interruption, shutdown, request context propagation, leaks, thread count, p95/p99, logging/JFR/observability.
-- **Nâng cấp:** đưa Structured Concurrency vào module riêng, review JEP/API của target JDK và giữ bản implementation ổn định để rollback.
+- **Status:** virtual threads API **S since JDK 21**; JEP 491 is **R/JDK 24 runtime improvement**. `StructuredTaskScope` is **P** in JDK 24 and **still P in JDK 27**. `ScopedValue` is **P** in JDK 24 and **S in JDK 25**.
+- **Flags:** basic virtual threads need no preview; JDK 24 preview APIs require matching preview flags at compile and runtime. On JDK 25, `ScopedValue` is standard while Structured Concurrency stays preview; **never copy JDK 24 preview scope code verbatim** where APIs changed.
+- **Fallback:** explicit `ExecutorService`/`CompletableFuture` with explicit cancellation/timeouts if preview is disallowed; pass context explicitly via immutable records instead of preview `ScopedValue`.
+- **Tests:** timeouts, upstream failures, cancellation and interruption, shutdown, request context isolation, leaks, thread counts, p95/p99, and JFR/observability.
+- **Upgrade:** encapsulate Structured Concurrency in an isolated module, review target JDK JEPs/APIs, and maintain a stable fallback implementation for rollback.
 
-### C04 — Compact Object Headers và Generational Shenandoah
+### C04 — Compact Object Headers and Generational Shenandoah
 
-- **Trạng thái:** trên **HotSpot JDK24**, cả **Compact Object Headers (JEP450)** và **Generational Shenandoah (JEP404)** là **E**. Java25: COH **product JEP519, mặc định tắt**; Generational Shenandoah **product JEP521, opt-in**. Java27: COH **bật mặc định JEP534**, các GC còn tùy chọn/tình trạng vendor.
-- **Cờ:** trên JDK24 COH cần `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders`; các GC modes/options phải xác minh bằng `java -XX:+PrintFlagsFinal` và vendor docs, không mang mù cờ từ version khác.
-- **Fallback:** giữ **G1** đang hoạt động tốt làm baseline; thử generational ZGC hoặc Shenandoah nếu độ trễ/throughput/heap yêu cầu. **ZGC non-generational không còn** từ JDK24 (JEP490).
-- **Đo:** baseline có đủ warm-up; peak RSS, Java heap, allocated bytes, GC pause distribution, p95/p99, CPU, throughput, latency tails, OS/container limits và tải thực.
-- **Nâng cấp:** thử một thay đổi mỗi lần (GC hoặc COH), canary, theo dõi hồi quy; rollback VM config/runtime bundle đã kiểm thử, không coi số giảm kích thước object header là cam kết giảm toàn bộ RSS.
+- **Status:** on **HotSpot JDK 24**, both **Compact Object Headers (JEP 450)** and **Generational Shenandoah (JEP 404)** are **E**. Java 25: COH **product JEP 519, default off**; Generational Shenandoah **product JEP 521, opt-in**. Java 27: COH **default ON JEP 534**, GC choice remains vendor/option-dependent.
+- **Flags:** on JDK 24, COH needs `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders`; verify GC modes/options with `java -XX:+PrintFlagsFinal` and vendor docs rather than guessing across versions.
+- **Fallback:** keep working **G1** as baseline; evaluate generational ZGC or Shenandoah if latency/throughput/heap demands it. **Non-generational ZGC was removed** in JDK 24 (JEP 490).
+- **Measure:** warmed-up baselines; peak RSS, Java heap, allocation rates, GC pause distributions, p95/p99, CPU, throughput, tail latencies, OS/container limits, and realistic traffic.
+- **Upgrade:** test one variable at a time (GC or COH), canary, watch for regressions, and roll back tested VM configs/runtime bundles—never equate header-byte math with guaranteed process-wide RSS drops.
 
-### C05 — ML-KEM, ML-DSA, KDF và TLS
+### C05 — ML-KEM, ML-DSA, KDF, and TLS
 
-- **Trạng thái:** Java24 có **ML-KEM (JEP496, SunJCE)** và **ML-DSA (JEP497, SUN)** dưới các engine JCA/JCE chuẩn, **không preview**. KEM là key encapsulation, ML-DSA là digital signature. **`javax.crypto.KDF` preview tại JDK24**, **final tại JDK25 (JEP510)**.
-- **Cờ:** ML-KEM/ML-DSA engine không cần preview; API KDF trên Java24 có preview requirements, hoặc có thể chọn đường derive phù hợp bằng API đã ổn định; nếu triển khai trên 25+ dùng KDF final.
-- **Fallback:** dùng **TLS stack đã được hỗ trợ/audit** thay vì tự viết protocol từ KEM primitive. Xác thực public key/certificate chain; KDF/HKDF và AEAD giúp tạo session traffic keys khi protocol quy định.
-- **Test:** interop hai peers, TLS 1.3, negotiated named group, certificate path, downgrade/error cases, nonce uniqueness, key rotation, FIPS/provider/HSM compatibility.
-- **Nâng cấp:** **JDK27 JEP527** có hybrid ECDHE+ML-KEM TLS1.3, nhưng cần hai peers hỗ trợ. Chỉ công bố “hybrid đã được dùng” nếu handshake thực tế đàm phán nhóm tương ứng (ví dụ `X25519MLKEM768`) và security policies đạt.
+- **Status:** Java 24 provides **ML-KEM (JEP 496, SunJCE)** and **ML-DSA (JEP 497, SUN)** under standard JCA/JCE engines, **not preview**. KEM handles key encapsulation, ML-DSA handles digital signatures. **`javax.crypto.KDF` is preview in JDK 24** and **final in JDK 25 (JEP 510)**.
+- **Flags:** ML-KEM/ML-DSA engines need no preview; Java 24 KDF requires preview flags unless using stable key-derivation code or deploying on JDK 25+ with final KDF.
+- **Fallback:** rely on a **vetted/supported TLS stack** rather than hand-rolling a protocol around KEM primitives. Authenticate public keys/certificates; use KDF/HKDF and AEAD per protocol specs.
+- **Tests:** two-peer interop, TLS 1.3 negotiated named groups, certificate paths, downgrade/error handling, nonce uniqueness, key rotation, and FIPS/provider/HSM compatibility.
+- **Upgrade:** **JDK 27 JEP 527** adds hybrid ECDHE+ML-KEM TLS 1.3, requiring both peers' support. Claim "hybrid active" only after observing the negotiated group (e.g., `X25519MLKEM768`) and security policy compliance in real handshakes.
 
-### C06 — AOT, jlink, ASM và deployment
+### C06 — AOT, `jlink`, ASM, and Deployment
 
-- **Trạng thái:** **JEP483 AOT class loading/linking** là **R/product HotSpot**; **JEP493 `jlink` không cần JMODs** là thay đổi **R**, **phụ thuộc JDK build vendor**. Không dùng `--enable-preview` hoặc Vector incubator flag để bật hai feature này.
-- **Điều kiện:** AOT cache cần đúng luồng training/creation/production của JDK24; JDK25 JEP514 cải thiện CLI. `jlink` phải thực sự hỗ trợ link-from-runtime, có đủ modules và providers cho ứng dụng; không suy từ “JDK24” rằng mọi distribution đều hỗ trợ JEP493.
-- **Fallback:** giữ đường chạy JVM/JAR truyền thống không dùng AOT cache và full JDK hoặc custom runtime có JMODs phù hợp; cập nhật thư viện ASM/Byte Buddy/agents hỗ trợ major68.
-- **Đo:** startup p50/p95, warmup, heap/RSS/OCI image size, correctness/reflective loading, JCA/TLS providers, javaagents và toàn bộ lazy code paths. Thử trên artifact cuối, không chỉ `javac`.
-- **Nâng cấp:** AOT cache/custom runtime gắn với **JDK/vendor/build, OS/arch, classpath/module graph** và cần tái tạo sau update security hoặc app changes; canary và rollback cùng bộ image/cache/agent đã kiểm thử.
+- **Status:** **JEP 483 AOT class loading/linking** is **R/HotSpot product**; **JEP 493 JMOD-less `jlink`** is **R**, **dependent on JDK build vendor**. Neither uses `--enable-preview` or Vector incubator flags.
+- **Preconditions:** AOT caches require matching JDK 24 training/creation/production steps; JDK 25 JEP 514 simplifies the CLI. `jlink` must genuinely support link-from-runtime with all required modules and providers; never infer JEP 493 support across every JDK 24 distribution.
+- **Fallback:** standard JVM/JAR startup without AOT cache, and full JDK or JMOD-backed custom runtimes; upgrade ASM/Byte Buddy/agents to versions supporting major 68.
+- **Measure:** startup p50/p95, warmup, heap/RSS/OCI image size, correctness/reflective loading, JCA/TLS providers, javaagents, and lazy paths on the final packaged artifact—not just `javac`.
+- **Upgrade:** AOT caches/custom runtimes bind to **JDK/vendor/build, OS/arch, and classpath/module graph** and must be rebuilt on security patches or code updates; canary and roll back tested image/cache/agent bundles together.
 
-**Hướng chấm:** mỗi bài được tối đa 5 điểm cho 5 nhóm mục đã nêu. Không trừ điểm chỉ vì chọn giải pháp khác nếu giải pháp ấy có điều kiện áp dụng rõ ràng và đầy đủ test/rollback.
+**Grading note:** up to 5 points per scenario across the 5 elements. Do not penalize alternative choices when constraints, tests, and rollbacks are clearly justified.
 
-## 14. Phần D và E — Kiểm chứng kết quả, lời giải mẫu
+## 14. Parts D and E — Verification and Sample Solutions
 
-### 14.1. D1: Điều gì chứng minh Standard khác Preview?
+### 14.1. D1: What Proves Standard Differs from Preview?
 
-**Kết quả đúng** của chương trình standard:
+**Expected output** of the standard program:
 
 ```text
 [[1, 2], [3, 4], [5]]
 ```
 
-`Gatherers.windowFixed(2)` gom hai phần tử mỗi window, và window cuối có thể **không đủ 2 phần tử**. Khi `--release 21`, code không compile do Java21 không cung cấp API `Gatherers`, chứ **không phải** vì Gatherers “incubator” hay “chưa bật preview”.
+`Gatherers.windowFixed(2)` batches two elements per window, and the final window can contain **fewer than 2 elements**. Under `--release 21`, compilation fails because Java 21 lacks `Gatherers`, **not** because Gatherers are "incubating" or "missing preview."
 
-Với `ModulePreview24.java`, lệnh **không có** `--enable-preview` trên JDK24 phải bị compiler từ chối vì cú pháp `import module` còn preview. Khi bật cả ở compile và run trên JDK24, chương trình in:
+For `ModulePreview24.java`, compiling **without** `--enable-preview` on JDK 24 must fail because `import module` is preview syntax. With preview enabled at compile and runtime on JDK 24, the program prints:
 
 ```text
 2
 ```
 
-Nếu `javap -verbose` cho `major version: 68` và `minor version: 65535`, class đã phụ thuộc preview Java24. Đây là bằng chứng quan trọng hơn lời khẳng định bằng miệng. **Không dùng** class preview 24 trên JDK25 bằng cờ preview của 25; compile lại theo Java25 nơi module imports đã thành **standard**.
+If `javap -verbose` reports `major version: 68` and `minor version: 65535`, the class depends on Java 24 preview. That is stronger evidence than verbal claims. **Never run** a 24 preview class on JDK 25 via 25's preview flag; recompile targeting Java 25 where module imports are **standard**.
 
-**Ví dụ câu tự giải thích đầy đủ:** “Tôi dùng Gatherers vì API được chuẩn từ Java24; không bật preview. Module imports trên cùng JDK vẫn preview nên cần bật `--enable-preview` ở compile/run và quản lý class-file preview. Khi nâng Java25 phải biên dịch lại, không chuyển binary preview qua JVM khác.”
+**Example full self-explanation:** "I chose Gatherers because it is standardized in Java 24 with no preview needed. Module imports on the same JDK are still preview, requiring `--enable-preview` at compile/run and preview class-file tracking. When upgrading to Java 25, we must recompile rather than carrying preview binaries across JVMs."
 
-### 14.2. D2: Điều gì chứng minh Incubator khác Experimental?
+### 14.2. D2: What Proves Incubator Differs from Experimental?
 
-Với `Vector24`, một bản JDK24 có module `jdk.incubator.vector` và cờ tương ứng có thể in:
+With `Vector24`, a JDK 24 supporting `jdk.incubator.vector` and the right flags prints something like:
 
 ```text
 WARNING: Using incubator modules: jdk.incubator.vector
-lanes = <số tùy nền tảng>
+lanes = <platform-dependent count>
 all values equal 5
 ```
 
-Thứ tự và ngôn ngữ cảnh báo tùy JVM. **Không gán lane count cố định**: `IntVector.SPECIES_PREFERRED` có thể khác theo platform/JIT. Giá trị **5** đến từ phép cộng 3 + 2 và được kiểm tra độc lập với số lanes. Với input thực không chia hết vector width, thêm loop xử lý tail hoặc mask và so với scalar reference.
+Warning wording and ordering vary by JVM. **Never hard-code lane count**: `IntVector.SPECIES_PREFERRED` varies by hardware and JIT. The value **5** comes from 3 + 2 and is verified independently of lane count. For real inputs not divisible by vector width, add a tail loop or mask and validate against a scalar reference.
 
-`java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -version` chỉ kiểm tra khả năng bật feature trên **HotSpot JDK24**; để chứng minh lợi ích phải đo workload, Java heap, RSS/CPU, startup và độ trễ. Khi chuyển **JDK25**, option đã là product; trên **JDK27** tính năng bật mặc định. **Không tự giữ nguyên cặp cờ experimental cũ** mà không đối chiếu tài liệu bản JDK đích.
+`java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -version` only proves the option can be enabled on **HotSpot JDK 24**; proving value requires workload benchmarks measuring Java heap, RSS/CPU, startup, and latency. On **JDK 25**, the option is product; on **JDK 27**, it defaults ON. **Never blindly carry old experimental flag pairs forward** without consulting the target JDK's documentation.
 
-**Nếu module incubator hoặc VM option không có:** ghi `NOT SUPPORTED BY THIS RUNTIME`, full vendor/build và lý do. Đây là kết quả kiểm chứng hợp lệ; **không** thay bằng một cờ không liên quan để giả tạo PASS.
+**If the incubator module or VM option is absent:** record `NOT SUPPORTED BY THIS RUNTIME`, exact vendor/build, and reason. That is a valid verification outcome; **never** swap in an unrelated flag to fake a PASS.
 
-### 14.3. Ví dụ ADR đạt yêu cầu phần E
+### 14.3. Sample ADR Meeting Part E Requirements
 
-> **ADR — Service gom log và xử lý nhiều requests (minh họa)**
+> **ADR — Log Aggregation and High-Concurrency Request Service (Illustrative)**
 >
-> **Runtime:** triển khai trên JDK 25 LTS đã cập nhật bản vá, vendor/build được chốt cùng container digest. Mục tiêu: p99 không tăng quá 5%, throughput tăng tối thiểu 10% hoặc giảm 10% RSS với cùng workload.
+> **Runtime:** deployed on regularly patched JDK 25 LTS with pinned vendor/build and container digest. Targets: p99 increase ≤ 5%, throughput +10% or RSS −10% under matched workload.
 >
-> **Chọn:** `Stream.gather` cho batching khi nó giúp code dễ hiểu, `Thread.ofVirtual()` cho I/O-bound request handling có giới hạn downstream concurrency. Thử AOT cache để giảm startup nhưng giữ chế độ JVM không AOT làm fallback. Dùng Class-File API chuẩn nếu cần xử lý bytecode nội bộ; không nâng ASM của third-party framework bằng override mù.
+> **Selected:** `Stream.gather` for clean batching; `Thread.ofVirtual()` for I/O-bound request handling paired with downstream concurrency limits. Evaluate AOT cache for startup while retaining non-AOT JVM mode as fallback. Use standard Class-File API if internal bytecode inspection is needed rather than blindly overriding third-party framework ASM versions.
 >
-> **Không chọn vào core ngay:** Structured Concurrency vì JDK25 còn preview; Vector API vì vẫn incubator, chỉ nghiên cứu ở module độc lập có scalar fallback. Compact Object Headers đã product trong Java25 nhưng đang mặc định tắt: chỉ bật nếu benchmark heap/RSS, GC pause và p99 đạt; không dùng lại cờ experimental Java24.
+> **Deferred / prototype-only:** Structured Concurrency because it remains preview on JDK 25; Vector API because it stays incubating—explore only in an isolated module with scalar fallback. Compact Object Headers are product in Java 25 yet default off: enable only if heap/RSS, GC pauses, and p99 benchmarks pass; do not copy Java 24 experimental flags.
 >
-> **Kiểm thử:** clean build, framework/agent compatibility, stress I/O với semaphore/backpressure, GC/JFR, 3 lần warm-up/canary, đo startup/throughput/RSS/p99, test TLS và AOT cache sau rebuild.
+> **Verification:** clean builds, framework/agent compatibility, I/O stress with semaphores/backpressure, GC/JFR profiling, 3 warmup/canary checks measuring startup/throughput/RSS/p99, TLS checks, and AOT cache rebuild validation.
 >
-> **Rollout:** phát hành theo canary 5% → 25% → 100% với rollback runtime+app+agent+cache nguyên bộ, owner nhóm runtime. Đánh giá lại JEP khi nâng JDK sau.
+> **Rollout:** staged canary 5% → 25% → 100% with atomic rollback of runtime + app + agents + cache owned by the runtime team. Re-evaluate JEPs on future JDK upgrades.
 
-ADR trên chỉ là **một ví dụ quyết định có điều kiện**, không phải khuyến nghị áp dụng ngay các SLO số học ấy cho mọi sản phẩm. Nhóm phải tự đặt SLO theo traffic và ngân sách hệ thống của mình.
+This ADR is **one conditional illustration**, not a prescription to copy these exact numeric SLOs to every system. Every team must define SLOs grounded in its own traffic and budgets.
 
-## 15. Đọc điểm và chọn bước học tiếp theo
+## 15. Interpreting Your Score and Next Steps
 
-| Tổng điểm | Diễn giải | Bước tiếp theo |
+| Total score | Interpretation | Next step |
 |---|---|---|
-| **90–100** | Phân biệt tốt trạng thái/API/VM và biết thiết kế nghiệm thu | Thử review một migration plan thực, kiểm peer/provider và build artifacts |
-| **75–89** | Đã chọn đúng phần lớn nhưng còn nhầm một số điểm vận hành | Ôn phần nhãn/flags bị sai, làm lại C và lab thiếu bằng chứng |
-| **60–74** | Có khái niệm nhưng thiếu suy luận version/rollback | Làm lại A/B, kiểm JVM target, compile-run flags và MR/preview versions |
-| **Dưới 60** | Có nguy cơ áp dụng preview/incubator/experimental sai môi trường | Học lại mục 2–4, thực hành compile/run và sửa từng lỗi |
-| **Chưa làm lab** | Điểm hiện tại **chưa đầy đủ** | Không tự báo readiness production; hoàn thành D hoặc ghi rõ phần chưa được thực thi |
+| **90–100** | Strong grasp of API/VM statuses and acceptance design | Review a real migration plan; verify peers, providers, and build artifacts |
+| **75–89** | Mostly solid with a few operational gaps | Review misclassified labels/flags; redo Part C and labs lacking evidence |
+| **60–74** | Basic concepts understood, weak on version/rollback reasoning | Redo A/B, check JVM targets, compile/run flags, and preview/multi-release rules |
+| **Below 60** | Risk of misapplying preview/incubator/experimental features | Re-read Sections 2–4, practice compiling/running, and debug each error |
+| **Labs unrun** | Current score is **incomplete** | Do not claim production readiness; run Part D or explicitly document unexecuted items |
 
-### Các lỗi tư duy phải sửa trước khi triển khai
+### Misconceptions to Fix Before Deploying
 
-| Phát biểu sai | Điều cần nói thay |
+| Incorrect statement | Accurate replacement |
 |---|---|
-| “Mọi tính năng trong bản Java 24 đều chuẩn.” | Phân loại riêng S/R/P/I/E **theo JDK 24**. |
-| “Tính năng không preview thì chắc thuộc Java SE standard.” | AOT, GC và một số công cụ là **JDK/HotSpot product**, không thuộc chuẩn API Java SE. |
-| “Muốn dùng Vector API chỉ việc bật preview.” | Vector là **incubator**, thường cần `--add-modules jdk.incubator.vector`. |
-| “Experimental nghĩa là bật `--enable-preview`.” | Thường là VM option với experimental unlock, hoàn toàn khác preview API. |
-| “Nếu build chạy JDK24 thì Java21 chắc chạy được.” | Kiểm `--release`, class-file major/minor, JDK APIs và third-party dependencies. |
-| “File class preview 24 chạy được Java27 nếu bật preview.” | JVM chỉ load preview class của **cùng Java release**. |
-| “Scoped Values và Structured Concurrency có trạng thái giống nhau trên JDK27.” | Scoped Values **final từ 25**, Structured Concurrency **vẫn preview trên 27**. |
-| “Vector incubator sau nhiều năm chắc đã final.” | **JDK27 vẫn incubator**, xem JEP537. |
-| “Compact Headers mãi experimental.” | JDK24 E, JDK25 product, JDK27 bật mặc định. |
-| “ML-KEM trong JDK24 nghĩa là TLS 1.3 tự có hybrid.” | ML-KEM primitive khác **JDK27 JEP527 hybrid TLS**, cần peer và handshake thực. |
-| “AOT cache là một Java native executable độc lập JVM.” | JEP483 là **cache hỗ trợ HotSpot class loading/linking**, không phải biến JAR thành native-image. |
-| “Thư viện ASM cũ sẽ tự hiểu bytecode Java24 nếu JVM24 chạy.” | Bytecode readers/agents có version compatibility **riêng**, phải cập nhật và test. |
-| “Có `-XX` flag là product/ổn định.” | Nhiều flags là experimental/diagnostic hoặc có thể đổi theo JDK. |
-| “KEM/Signature provider có service thì cryptography đã an toàn.” | Kiểm key authentication, parameter sets, policy, API interop, TLS/AEAD/KDF, HSM và logs. |
-| “Java 24 còn chạy được nên production cứ giữ luôn.” | Chọn JDK **còn bảo trì**, vá security và test lại mọi feature theo release mục tiêu. |
+| "Every feature in Java 24 is standard." | Classify S/R/P/I/E individually **as of JDK 24**. |
+| "If it's not preview, it must be Java SE standard." | AOT, GC, and several tools are **JDK/HotSpot product** features, not Java SE specs. |
+| "To use Vector API, just enable preview." | Vector is **incubator**, typically needing `--add-modules jdk.incubator.vector`. |
+| "Experimental means passing `--enable-preview`." | Usually a VM option with experimental unlock, distinct from preview language/API features. |
+| "If it runs on JDK 24, Java 21 can run the build." | Check `--release`, class-file major/minor, JDK APIs, and third-party dependencies. |
+| "Java 24 preview class files run on Java 27 with preview on." | JVMs load preview classes **only from their exact release**. |
+| "Scoped Values and Structured Concurrency have the same status on JDK 27." | Scoped Values **finalized in 25**; Structured Concurrency **remains preview in 27**. |
+| "Vector incubator must be final after so many years." | **Still incubator in JDK 27**, see JEP 537. |
+| "Compact Headers are permanently experimental." | JDK 24 E, JDK 25 product, JDK 27 default ON. |
+| "ML-KEM in JDK 24 means TLS 1.3 automatically uses hybrid." | ML-KEM primitives differ from **JDK 27 JEP 527 hybrid TLS**, requiring peer support and real handshakes. |
+| "AOT cache is a standalone native Java executable needing no JVM." | JEP 483 is a **HotSpot class-loading/linking cache**, not compiling JARs into native images. |
+| "Old ASM versions understand Java 24 bytecode as long as JVM 24 runs." | Bytecode readers/agents have **independent** version compatibility and must be upgraded/tested. |
+| "Any `-XX` flag is stable product." | Many flags are experimental/diagnostic or change across JDKs. |
+| "Having KEM/Signature providers makes cryptography secure." | Verify key auth, parameter sets, policies, interop, TLS/AEAD/KDF, HSMs, and log hygiene. |
+| "Java 24 still runs, so leave production on it indefinitely." | Choose a **maintained JDK** with security patches and retest all features for the target release. |
 
-### Checklist readiness cuối bài
+### End-of-Lesson Readiness Checklist
 
-- [ ] Ghi được trạng thái **tại JDK 24**, không nhầm với trạng thái Java 25–27.
-- [ ] Phân biệt **Java SE final** với **HotSpot/JDK product**.
-- [ ] Biết `--enable-preview`, `--add-modules`, `-XX:+UnlockExperimentalVMOptions` và trường hợp không cần cờ.
-- [ ] Biết minor `65535` biểu thị preview class theo **đúng release**, major Java24 là `68`.
-- [ ] Chọn Gatherers/Class-File API khi Java runtime hỗ trợ; không gọi là incubator.
-- [ ] Hiểu virtual threads core chuẩn từ JDK21, JEP491 là cải tiến runtime JDK24.
-- [ ] Biết Scoped Values/KDF final Java25; Structured Concurrency/Vector vẫn chưa final trên JDK27.
-- [ ] Biết Compact Object Headers và Generational Shenandoah thay đổi trạng thái từ 24 sang 25; COH mặc định bật 27.
-- [ ] Biết ML-KEM/ML-DSA là các primitive khác nhau và TLS hybrid cần kiểm chứng handshake.
-- [ ] Biết AOT/jlink phụ thuộc runtime build và cần tái tạo/kiểm thử khi đổi JDK.
-- [ ] Có phương án thay thế, canary, metrics và rollback cho feature P/I/E hoặc product tùy VM.
-- [ ] Không đánh dấu lab PASS khi chưa có bằng chứng biên dịch/chạy trên JDK mục tiêu.
-- [ ] Kiểm cả third-party dependencies, processor/agents, OS/arch, cryptographic provider và final artifact.
+- [ ] Recorded feature status **in JDK 24** without mixing up Java 25–27 status.
+- [ ] Distinguished **Java SE final** from **HotSpot/JDK product**.
+- [ ] Know `--enable-preview`, `--add-modules`, `-XX:+UnlockExperimentalVMOptions`, and when no flags are needed.
+- [ ] Know minor `65535` marks a **release-bound** preview class and Java 24 major is `68`.
+- [ ] Adopt Gatherers/Class-File API where runtime supports them; never call them incubator.
+- [ ] Understand virtual threads finalized in JDK 21 and JEP 491 is a JDK 24 runtime improvement.
+- [ ] Know Scoped Values/KDF finalized in Java 25 while Structured Concurrency/Vector remain non-final in JDK 27.
+- [ ] Know Compact Object Headers and Generational Shenandoah shifted status from 24 to 25, and COH defaults ON in 27.
+- [ ] Distinguish ML-KEM/ML-DSA primitives and verify TLS hybrid behavior in actual handshakes.
+- [ ] Know AOT/`jlink` depend on runtime builds and require rebuilding/retesting across JDK updates.
+- [ ] Have fallbacks, canary plans, metrics, and rollbacks for P/I/E or VM-dependent product features.
+- [ ] Never mark a lab PASS without compile/run evidence on the target JDK.
+- [ ] Audit third-party dependencies, annotation processors/agents, OS/arch, cryptographic providers, and final artifacts.
 
-## 16. Quy trình tự đánh giá lại khi Java tiếp tục phát hành
+## 16. Process for Re-Assessing Future Java Releases
 
-Khi JDK mới xuất hiện, **không bê nguyên bảng mục 3**. Áp dụng quy trình sau:
+When a new JDK arrives, **never reuse the Section 3 table blindly**. Follow this workflow:
 
 ```text
-Xác định JDK target + vendor + full build
+Identify target JDK + vendor + exact build
                   |
                   v
-Đọc JEP/Release Notes/Java SE API docs của đúng release
+Read JEPs / Release Notes / Java SE API docs for that exact release
                   |
                   v
-Ghi S (final Java SE), R (JDK product), P/I/E, hoặc removed
+Label S (final Java SE), R (JDK product), P/I/E, or removed
                   |
                   v
-Kiểm flags, module graph và class-file major/minor
+Verify flags, module graph, and class-file major/minor
                   |
                   v
-Compile và chạy các ví dụ/probe thực tế
+Compile and run real examples / probes
                   |
                   v
-Kiểm framework/agents/providers/GC/perf/interop
+Test frameworks / agents / providers / GC / perf / interop
                   |
                   v
-Quyết định adoption hoặc fallback; ghi ADR + rollback
+Decide adoption or fallback; record ADR + rollback plan
 ```
 
-**Câu kiểm tra cuối:** giả sử một thư viện đang quảng cáo “Java 27 compatible” nhưng dùng `StructuredTaskScope` và `jdk.incubator.vector`, liệu nó có thể coi cả hai là **Java SE standard** chưa? **Không.** Trên JDK27, Structured Concurrency vẫn preview và Vector vẫn incubator. Đơn vị phân phối cần công bố đúng flags, module availability, thay đổi API, phương án chạy thay thế và test.
+**Final check — preview/incubator:** suppose a library advertises "Java 27 compatible" yet uses `StructuredTaskScope` and `jdk.incubator.vector`; can it treat both as **standard Java SE**? **No.** On JDK 27, Structured Concurrency is still preview and Vector is still incubator. The distributor must document required flags, module availability, API changes, fallback options, and tests.
 
-**Câu kiểm tra về chuẩn hóa:** một thư viện dùng `ScopedValue` trên Java27 có cần `--enable-preview` chỉ vì nó từng preview ở Java24 không? **Không.** Tính năng này đã final từ Java25. Tuy nhiên code viết theo preview Java24 **có thể cần chỉnh và biên dịch lại**; “đã final” không làm mọi source/binary preview cũ tự tương thích.
+**Final check — standardization:** does a library using `ScopedValue` on Java 27 need `--enable-preview` solely because it was preview in Java 24? **No.** It finalized in Java 25. However, code written against Java 24 preview **may need updates and recompilation**; "finalized" does not make old preview sources or binaries automatically compatible.
 
-**Câu kiểm tra về JVM:** JEP534 bật Compact Object Headers mặc định trên JDK27 có nghĩa dùng flag `-XX:+UnlockExperimentalVMOptions` của Java24 là cách duy nhất bật nó? **Không.** Trạng thái và default đã thay đổi, cần kiểm runtime config mới.
+**Final check — JVM defaults:** does JEP 534 enabling Compact Object Headers by default on JDK 27 mean Java 24's `-XX:+UnlockExperimentalVMOptions` is the only way to turn it on? **No.** Both status and defaults changed; check the newer runtime's configuration.
 
-## 17. Nguồn chính thức và tài liệu còn hiệu lực
+## 17. Official and Current Sources
 
-**Cơ chế phiên bản và cách sử dụng:**
+**Versioning mechanisms and usage:**
 
-1. [Oracle — Java 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — đầy đủ danh mục final/preview/incubator/experimental trên JDK24.
-2. [Oracle — JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html) — các JEP chuyển sang final/product ở JDK25.
-3. [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — Structured Concurrency preview, Vector incubator, Compact Headers mặc định và TLS hybrid.
-4. [Oracle — Using Preview Features, JDK 24](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — `--enable-preview` khi compile/run.
-5. [Oracle — `javac` Command, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — `--release`, preview, module flags.
-6. [Oracle — ClassFileVersion, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFileVersion.html) — major/minor, `65535` của preview.
-7. [OpenJDK — JEP 12: Preview Features](https://openjdk.org/jeps/12) và [JEP 11: Incubator Modules](https://openjdk.org/jeps/11) — cơ chế và cam kết vòng đời hai nhóm.
+1. [Oracle — Java 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — complete inventory of final/preview/incubator/experimental features in JDK 24.
+2. [Oracle — JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html) — JEPs promoted to final/product in JDK 25.
+3. [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — Structured Concurrency preview, Vector incubator, default Compact Headers, and hybrid TLS.
+4. [Oracle — Using Preview Features, JDK 24](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — `--enable-preview` at compile/run.
+5. [Oracle — `javac` Command, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — `--release`, preview, and module flags.
+6. [Oracle — ClassFileVersion, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFileVersion.html) — major/minor versions and preview `65535`.
+7. [OpenJDK — JEP 12: Preview Features](https://openjdk.org/jeps/12) and [JEP 11: Incubator Modules](https://openjdk.org/jeps/11) — lifecycle mechanisms and commitments for both categories.
 
-**Các tính năng chuẩn/product của Java 24:**
+**Standard/product features in Java 24:**
 
-8. [OpenJDK — JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) và [JEP 484: Class-File API](https://openjdk.org/jeps/484) — Java SE standard.
-9. [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444) và [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — API chuẩn từ 21, cải tiến HotSpot 24.
-10. [OpenJDK — JEP 483: AOT Class Loading & Linking](https://openjdk.org/jeps/483) và [JEP 514: AOT Command-Line Ergonomics](https://openjdk.org/jeps/514) — runtime optimization 24/25.
-11. [OpenJDK — JEP 493: Linking Run-Time Images without JMODs](https://openjdk.org/jeps/493) và [JEP 490: ZGC Non-Generational Removal](https://openjdk.org/jeps/490) — build-dependent jlink và GC change.
-12. [OpenJDK — JEP 496: ML-KEM](https://openjdk.org/jeps/496), [JEP 497: ML-DSA](https://openjdk.org/jeps/497), [JEP 527: Hybrid TLS 1.3](https://openjdk.org/jeps/527) — phân biệt provider primitive và TLS protocol.
-13. [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM API chuẩn từ JDK22.
+8. [OpenJDK — JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) and [JEP 484: Class-File API](https://openjdk.org/jeps/484) — Java SE standard.
+9. [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444) and [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — standard API since 21, HotSpot improvement in 24.
+10. [OpenJDK — JEP 483: AOT Class Loading & Linking](https://openjdk.org/jeps/483) and [JEP 514: AOT Command-Line Ergonomics](https://openjdk.org/jeps/514) — 24/25 runtime optimization.
+11. [OpenJDK — JEP 493: Linking Run-Time Images without JMODs](https://openjdk.org/jeps/493) and [JEP 490: ZGC Non-Generational Removal](https://openjdk.org/jeps/490) — build-dependent `jlink` and GC change.
+12. [OpenJDK — JEP 496: ML-KEM](https://openjdk.org/jeps/496), [JEP 497: ML-DSA](https://openjdk.org/jeps/497), [JEP 527: Hybrid TLS 1.3](https://openjdk.org/jeps/527) — distinguishing provider primitives from TLS protocol support.
+13. [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM API standard since JDK 22.
 
-**Preview, incubator, experimental và thay đổi trạng thái:**
+**Preview, incubator, experimental, and status transitions:**
 
-14. [OpenJDK — JEP 499: Structured Concurrency 4th Preview](https://openjdk.org/jeps/499), [JEP 533: 7th Preview](https://openjdk.org/jeps/533) — chưa final đến JDK27.
-15. [OpenJDK — JEP 487: Scoped Values 4th Preview](https://openjdk.org/jeps/487), [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — final từ JDK25.
-16. [OpenJDK — JEP 478: KDF Preview](https://openjdk.org/jeps/478), [JEP 510: KDF API](https://openjdk.org/jeps/510) — final JDK25.
-17. [OpenJDK — JEP 489: Vector 9th Incubator](https://openjdk.org/jeps/489), [JEP 537: 12th Incubator](https://openjdk.org/jeps/537) — vẫn incubator JDK27.
-18. [OpenJDK — JEP 450: Compact Object Headers Experimental](https://openjdk.org/jeps/450), [JEP 519: Product](https://openjdk.org/jeps/519), [JEP 534: Default](https://openjdk.org/jeps/534) — chuỗi JDK24→25→27.
-19. [OpenJDK — JEP 404: Generational Shenandoah Experimental](https://openjdk.org/jeps/404), [JEP 521: Product](https://openjdk.org/jeps/521) — chuyển trạng thái Java24→25.
-20. [OpenJDK — JEP 488: Primitive Patterns 2nd Preview](https://openjdk.org/jeps/488), [JEP 532: 5th Preview](https://openjdk.org/jeps/532) — còn preview JDK27.
-21. [OpenJDK — JEP 494: Module Import Declarations 2nd Preview](https://openjdk.org/jeps/494), [JEP 511: Standard](https://openjdk.org/jeps/511) — final JDK25.
-22. [OpenJDK — JEP 495: Simple Source Files 4th Preview](https://openjdk.org/jeps/495), [JEP 512: Compact Source Files](https://openjdk.org/jeps/512) — chuyển thành final với tên/cú pháp đã cập nhật.
-23. [OpenJDK — JEP 492: Flexible Constructor Bodies 3rd Preview](https://openjdk.org/jeps/492), [JEP 513: Final](https://openjdk.org/jeps/513) — final từ JDK25.
-24. [Oracle — Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — trạng thái thực của các tính năng mới nhất.
+14. [OpenJDK — JEP 499: Structured Concurrency 4th Preview](https://openjdk.org/jeps/499), [JEP 533: 7th Preview](https://openjdk.org/jeps/533) — still preview in JDK 27.
+15. [OpenJDK — JEP 487: Scoped Values 4th Preview](https://openjdk.org/jeps/487), [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — final in JDK 25.
+16. [OpenJDK — JEP 478: KDF Preview](https://openjdk.org/jeps/478), [JEP 510: KDF API](https://openjdk.org/jeps/510) — final in JDK 25.
+17. [OpenJDK — JEP 489: Vector 9th Incubator](https://openjdk.org/jeps/489), [JEP 537: 12th Incubator](https://openjdk.org/jeps/537) — still incubator in JDK 27.
+18. [OpenJDK — JEP 450: Compact Object Headers Experimental](https://openjdk.org/jeps/450), [JEP 519: Product](https://openjdk.org/jeps/519), [JEP 534: Default](https://openjdk.org/jeps/534) — JDK 24→25→27 progression.
+19. [OpenJDK — JEP 404: Generational Shenandoah Experimental](https://openjdk.org/jeps/404), [JEP 521: Product](https://openjdk.org/jeps/521) — Java 24→25 status change.
+20. [OpenJDK — JEP 488: Primitive Patterns 2nd Preview](https://openjdk.org/jeps/488), [JEP 532: 5th Preview](https://openjdk.org/jeps/532) — still preview in JDK 27.
+21. [OpenJDK — JEP 494: Module Import Declarations 2nd Preview](https://openjdk.org/jeps/494), [JEP 511: Standard](https://openjdk.org/jeps/511) — final in JDK 25.
+22. [OpenJDK — JEP 495: Simple Source Files 4th Preview](https://openjdk.org/jeps/495), [JEP 512: Compact Source Files](https://openjdk.org/jeps/512) — finalized with updated name/syntax.
+23. [OpenJDK — JEP 492: Flexible Constructor Bodies 3rd Preview](https://openjdk.org/jeps/492), [JEP 513: Final](https://openjdk.org/jeps/513) — final in JDK 25.
+24. [Oracle — Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — current status of recent features.

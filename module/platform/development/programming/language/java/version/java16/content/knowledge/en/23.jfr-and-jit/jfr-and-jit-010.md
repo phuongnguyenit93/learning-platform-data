@@ -1,75 +1,75 @@
-# Dùng CompileCommand=help trên JVM đích để xác minh cấu hình JIT
+# Using CompileCommand=help on the Target JVM to Verify JIT Configuration
 
-HotSpot cung cấp **-XX:CompileCommand=help** để liệt kê cú pháp, các lệnh compiler và những tùy chọn JIT có thể áp dụng theo từng phương thức. Đây là điểm bắt đầu hữu ích khi kiểm tra một cấu hình CompileCommand, đặc biệt từ JDK 16 khi tên tùy chọn và kiểu giá trị được xác minh chặt chẽ hơn.
+HotSpot provides **-XX:CompileCommand=help** to list syntax, compiler commands, and JIT options that can be applied on a per-method basis. This is a useful starting point when checking a CompileCommand configuration, especially since JDK 16 when option names and value types became strictly validated.
 
-Tuy nhiên, cần phân biệt hai việc: tra cứu những gì một bản JVM hỗ trợ và kiểm tra cấu hình đã được nạp vào một tiến trình đang chạy. **CompileCommand=help** chạy lúc khởi động một JVM mới; nó không attach vào tiến trình đích. Để kiểm tra tiến trình thật, cần kết hợp **jcmd VM.command_line**, file CompileCommand nếu có, thông báo khởi động và dữ liệu compilation. Bài học này hướng dẫn quy trình đó để tránh nhầm lẫn giữa cú pháp hợp lệ, cấu hình đã nạp và hành vi JIT thực tế.
+However, two tasks must be distinguished: looking up what a JVM build supports, and inspecting the configuration loaded into a running process. **CompileCommand=help** runs when launching a new JVM; it does not attach to a target process. To inspect a real process, combine **jcmd VM.command_line**, any CompileCommand file if present, startup messages, and compilation data. This lesson walks through that workflow to avoid confusing valid syntax, loaded configuration, and actual JIT behavior.
 
-## 1. CompileCommand=help xác minh điều gì?
+## 1. What Does CompileCommand=help Verify?
 
-CompileCommand là cơ chế riêng của HotSpot JVM để áp dụng chỉ thị compiler cho các phương thức khớp với method pattern. Các lệnh thường dùng gồm:
+CompileCommand is a HotSpot JVM-specific mechanism for applying compiler directives to methods matching a method pattern. Commonly used commands include:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 | --- | --- |
-| **exclude** | Loại phương thức khớp pattern khỏi JIT compilation |
-| **compileonly** | Chỉ cho phép biên dịch các phương thức được chỉ định |
-| **inline** | Yêu cầu thử inline phương thức |
-| **dontinline** | Ngăn inline phương thức |
-| **print** | In mã assembly sau khi phương thức được biên dịch, nếu môi trường có disassembler phù hợp |
-| **log** | Giới hạn compilation logging theo phương thức |
-| **break** | Dừng tại đầu quá trình biên dịch phương thức khi debug JVM |
-| **option** | Cú pháp tương thích cũ để gán compiler option cho method pattern |
-| **help** | In hướng dẫn CompileCommand và danh sách tùy chọn |
-| **quiet** | Tắt thông báo echo các CompileCommand đã đọc |
+| **exclude** | Exclude methods matching the pattern from JIT compilation |
+| **compileonly** | Allow compilation only for specified methods |
+| **inline** | Request attempting to inline the method |
+| **dontinline** | Prevent inlining the method |
+| **print** | Print assembly code after the method is compiled, if a suitable disassembler is available |
+| **log** | Restrict compilation logging by method |
+| **break** | Pause at the start of compiling a method during JVM debugging |
+| **option** | Legacy compatibility syntax to assign a compiler option to a method pattern |
+| **help** | Print CompileCommand usage and the list of options |
+| **quiet** | Suppress echoing of read CompileCommands |
 
-Từ JDK 16, các tùy chọn compiler theo từng phương thức được đưa thành command thông thường với cú pháp:
+Starting in JDK 16, per-method compiler options became regular commands with the syntax:
 
 ~~~text
 -XX:CompileCommand=<option-name>,<method-pattern>,<value>
 ~~~
 
-JVM xác minh tên option, tự suy ra kiểu dữ liệu và báo lỗi khi tên không tồn tại hoặc giá trị không phù hợp. Cú pháp cũ với command **option** vẫn được hỗ trợ để tương thích; tên, kiểu và giá trị của cú pháp cũ cũng được kiểm tra tính nhất quán.
+The JVM validates the option name, automatically infers the data type, and reports errors when the name does not exist or the value is invalid. The legacy syntax with the **option** command remains supported for compatibility; name, type, and value in the legacy syntax are also checked for consistency.
 
-**CompileCommand=help** giúp trả lời:
+**CompileCommand=help** helps answer:
 
-- JVM này hỗ trợ những command nào?
-- Tùy chọn compiler nào có thể được dùng theo phương thức?
-- Cách viết method pattern và giá trị như thế nào?
-- Cần dùng kiểu giá trị nào cho một option?
+- Which commands does this JVM support?
+- Which compiler options can be used per method?
+- How should method patterns and values be written?
+- Which value type is needed for an option?
 
-Lệnh này không trả lời trực tiếp:
+This command does not directly answer:
 
-- Tiến trình production đã được khởi chạy với CompileCommand nào?
-- File command bên ngoài đã được đọc với nội dung gì?
-- Một method pattern có thực sự khớp phương thức được tải hay không?
-- Một phương thức đã được JIT biên dịch hoặc inline hay chưa?
+- Which CompileCommands was a production process launched with?
+- What contents were read from an external command file?
+- Does a method pattern actually match a loaded method?
+- Has a method been JIT-compiled or inlined?
 
-Để trả lời các câu hỏi sau, cần kiểm tra tiến trình đang chạy và log compilation.
+To answer the latter questions, inspect the running process and compilation logs.
 
-## 2. Chạy help bằng đúng JDK của ứng dụng
+## 2. Running help with the Application's Exact JDK
 
-Dùng lệnh:
+Run the command:
 
 ~~~bash
 java -XX:CompileCommand=help -version
 ~~~
 
-Lệnh gọi Java launcher để tạo một JVM mới bằng executable **java** đang nằm trên PATH. JVM in trợ giúp CompileCommand; tùy runtime, output phiên bản cũng có thể xuất hiện do tham số **-version**.
+This invokes the Java launcher to start a new JVM using the **java** executable on PATH. The JVM prints CompileCommand help; depending on the runtime, version output may also appear due to **-version**.
 
-Để chắc chắn đang tra cứu đúng runtime, kiểm tra trước:
+To be certain you are querying the right runtime, check first:
 
 ~~~bash
 java -version
 where java
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 java -version
 which java
 ~~~
 
-Nếu ứng dụng chạy bằng một JDK cụ thể, nên gọi trực tiếp executable của JDK đó thay vì dựa vào PATH.
+If the application runs with a specific JDK, invoke that JDK's executable directly rather than relying on PATH.
 
 PowerShell:
 
@@ -77,130 +77,130 @@ PowerShell:
 & "$env:JAVA_HOME\bin\java.exe" -XX:CompileCommand=help -version
 ~~~
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 "$JAVA_HOME/bin/java" -XX:CompileCommand=help -version
 ~~~
 
-So sánh phiên bản vừa hiển thị với phiên bản của JVM đích. Cùng tên lệnh không bảo đảm mọi bản build hoặc nhà phân phối HotSpot có cùng danh sách option. Một compiler option có thể được thêm, đổi hoặc loại bỏ giữa các phiên bản.
+Compare the displayed version with the target JVM's version. Sharing a command name does not guarantee every HotSpot build or distribution has the exact same option list. A compiler option can be added, changed, or removed between versions.
 
-## 3. Đọc output của CompileCommand=help
+## 3. Reading the Output of CompileCommand=help
 
-Output trợ giúp có thể khá dài. Hãy tìm các nhóm thông tin sau:
+The help output can be fairly long. Look for these information groups:
 
-1. Cú pháp tổng quát của CompileCommand.
-2. Các command như **exclude**, **inline**, **dontinline**, **compileonly** và **print**.
-3. Cú pháp option theo phương thức.
-4. Các option và kiểu giá trị mà JVM hiện tại nhận diện.
-5. Các ghi chú về method pattern, wildcard và method signature.
+1. General CompileCommand syntax.
+2. Commands such as **exclude**, **inline**, **dontinline**, **compileonly**, and **print**.
+3. Per-method option syntax.
+4. Options and value types recognized by the current JVM.
+5. Notes on method patterns, wildcards, and method signatures.
 
-Tên option trong danh sách là tên cần dùng chính xác. Không nên tự đoán tên dựa trên tên flag JVM khác; compiler option gắn với CompileCommand có thể khác với VM flag toàn cục.
+Option names in the list are the exact names to use. Do not guess names based on other JVM flags; compiler options tied to CompileCommand can differ from global VM flags.
 
-Ví dụ, một option boolean được viết theo cú pháp mới:
+For example, a boolean option written in the new syntax:
 
 ~~~bash
 java -XX:CompileCommand=BlockLayoutByFrequency,java/lang/StringBuffer.append,true -version
 ~~~
 
-Trong đó:
+Where:
 
-- **BlockLayoutByFrequency** là tên compiler option.
-- **java/lang/StringBuffer.append** là method pattern.
-- **true** là giá trị boolean.
+- **BlockLayoutByFrequency** is the compiler option name.
+- **java/lang/StringBuffer.append** is the method pattern.
+- **true** is the boolean value.
 
-Ví dụ này minh họa cú pháp được giới thiệu trong JDK 16 Release Notes. Option thực tế có thể không còn hiện diện trong một JDK khác; hãy kiểm tra danh sách help trên chính runtime sẽ sử dụng.
+This example illustrates syntax introduced in the JDK 16 Release Notes. A specific option may no longer exist in another JDK; verify the help list on the exact runtime you will use.
 
-### Kiểm tra một tên option cụ thể
+### Checking a specific option name
 
-Khi cần xác minh cấu hình dự định, hãy so sánh tên và kiểu giá trị với output trợ giúp. Nếu option không được liệt kê, không nên giả định JVM vẫn hỗ trợ nó.
+When validating an intended configuration, compare the name and value type against the help output. If an option is not listed, do not assume the JVM still supports it.
 
-Với một cấu hình thử nghiệm, có thể khởi chạy một JVM ngắn bằng đúng runtime và truyền option cần kiểm tra:
+For a test configuration, you can launch a short-lived JVM using the exact runtime and pass the option to test:
 
 ~~~bash
 java -XX:CompileCommand=<option-name>,com/example/OrderService.calculate,<value> -version
 ~~~
 
-Thay placeholder bằng option và giá trị thật lấy từ help. Nếu tên option không tồn tại hoặc giá trị sai kiểu, JVM sẽ báo lỗi tương ứng.
+Replace placeholders with the actual option and value from help. If the option name does not exist or the value has the wrong type, the JVM will report the corresponding error.
 
-Lệnh thử này xác minh parser của JVM mới. Nó chưa chứng minh method pattern khớp với class thực tế, cũng chưa chứng minh method đã được biên dịch trong workload.
+This test command verifies the new JVM's parser. It does not prove the method pattern matches a real class, nor does it prove the method was compiled in the workload.
 
-## 4. Không nhầm CompileCommand=help với jcmd help
+## 4. Do Not Confuse CompileCommand=help with jcmd help
 
-Hai lệnh đều có chữ **help**, nhưng phục vụ hai cơ chế khác nhau:
+Both commands contain the word **help**, yet they serve two different mechanisms:
 
-| Lệnh | Đối tượng được hỏi | Nội dung trả về |
+| Command | Target queried | Content returned |
 | --- | --- | --- |
-| **java -XX:CompileCommand=help -version** | JVM mới được khởi chạy bằng executable hiện tại | Cú pháp CompileCommand và danh sách command/option JIT |
-| **jcmd <pid> help** | JVM đang chạy có PID được chỉ định | Danh sách diagnostic command mà tiến trình hỗ trợ |
-| **jcmd <pid> help Compiler.codelist** | JVM đang chạy có PID được chỉ định | Cú pháp và mô tả diagnostic command Compiler.codelist |
+| **java -XX:CompileCommand=help -version** | New JVM launched by the current executable | CompileCommand syntax and list of JIT commands/options |
+| **jcmd <pid> help** | Running JVM with the specified PID | List of diagnostic commands supported by the process |
+| **jcmd <pid> help Compiler.codelist** | Running JVM with the specified PID | Syntax and description of the Compiler.codelist diagnostic command |
 
-Không có lệnh **jcmd <pid> CompileCommand=help**. CompileCommand là tùy chọn khởi động HotSpot, không phải diagnostic command có thể gọi trực tiếp bằng jcmd.
+There is no **jcmd <pid> CompileCommand=help** command. CompileCommand is a HotSpot startup option, not a diagnostic command callable directly via jcmd.
 
-Điều này rất quan trọng khi kiểm tra production: chạy help bằng một JVM mới không thể chứng minh cấu hình của một tiến trình đã khởi chạy từ trước.
+This is critical when inspecting production: running help on a new JVM cannot prove the configuration of an already-launched process.
 
-## 5. Xác định đúng JVM đích bằng jcmd
+## 5. Identifying the Right Target JVM with jcmd
 
-Trước tiên, liệt kê các JVM mà công cụ có thể nhìn thấy:
+First, list the JVMs visible to the tool:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 18420 com.example.OrderApplication
 20116 org.apache.catalina.startup.Bootstrap
 ~~~
 
-Chọn PID của ứng dụng cần kiểm tra. Sau đó xác nhận phiên bản:
+Select the PID of the application to inspect. Then verify the version:
 
 ~~~bash
 jcmd 18420 VM.version
 ~~~
 
-Xem command line đã dùng để khởi chạy tiến trình:
+View the command line used to launch the process:
 
 ~~~bash
 jcmd 18420 VM.command_line
 ~~~
 
-**VM.command_line** in command line được dùng để khởi động chính JVM đó. Hãy tìm các phần liên quan:
+**VM.command_line** prints the command line used to start that exact JVM. Look for relevant parts:
 
 - **-XX:CompileCommand=...**
 - **-XX:CompileCommandFile=...**
 - **-XX:CompileCommand=quiet**
-- Các tùy chọn JVM khác có thể ảnh hưởng đến JIT.
+- Other JVM options that may affect JIT.
 
-Có thể kiểm tra các VM flag hiện tại:
+You can check current VM flags:
 
 ~~~bash
 jcmd 18420 VM.flags -all
 ~~~
 
-Lưu ý rằng **VM.flags** chủ yếu liệt kê VM flag và giá trị hiện tại. CompileCommand là nhóm chỉ thị theo phương thức; không nên mong đợi mọi mục CompileCommand xuất hiện như một VM flag trong kết quả này.
+Note that **VM.flags** primarily lists VM flags and their current values. CompileCommand is a set of per-method directives; do not expect every CompileCommand entry to appear as a VM flag in this output.
 
-## 6. Kiểm tra CompileCommandFile và .hotspot_compiler
+## 6. Checking CompileCommandFile and .hotspot_compiler
 
-CompileCommand có thể được truyền trực tiếp trên command line hoặc đọc từ file.
+CompileCommand can be passed directly on the command line or read from a file.
 
-Tùy chọn:
+The option:
 
 ~~~text
 -XX:CompileCommandFile=<path>
 ~~~
 
-cho phép chỉ định file chứa các command cho JIT. Nếu không chỉ định file riêng, HotSpot có thể đọc file **.hotspot_compiler** theo cơ chế mặc định.
+specifies a file containing commands for the JIT. If no explicit file is specified, HotSpot may read **.hotspot_compiler** by default.
 
-Theo thứ tự xử lý được mô tả trong tài liệu Java:
+According to the processing order described in Java documentation:
 
-1. JVM đọc các CompileCommand truyền trên command line.
-2. Sau đó JIT compiler đọc command từ file **.hotspot_compiler** hoặc file được chỉ định bởi **CompileCommandFile**.
+1. The JVM reads CompileCommands passed on the command line.
+2. Then the JIT compiler reads commands from **.hotspot_compiler** or the file specified by **CompileCommandFile**.
 
-Vì vậy, khi **VM.command_line** có **CompileCommandFile**, hãy mở đúng file đó và kiểm tra từng dòng. Nếu không có tùy chọn file, hãy kiểm tra thư mục làm việc của tiến trình để xác định có file **.hotspot_compiler** hay không.
+Therefore, when **VM.command_line** contains **CompileCommandFile**, open that exact file and inspect every line. If there is no file option, check the working directory of the process to determine whether a **.hotspot_compiler** file exists.
 
-Ví dụ file command:
+Example command file:
 
 ~~~text
 exclude com/example/OrderService calculate
@@ -208,57 +208,57 @@ dontinline com/example/OrderMapper map
 print com/example/PriceEngine compute
 ~~~
 
-Mỗi dòng biểu diễn một command cùng class và method pattern. Cần kiểm tra cả file thực tế mà tiến trình đã đọc, không chỉ file cùng tên nằm trong thư mục dự án hiện tại.
+Each line represents a command with its class and method pattern. Inspect the actual file read by the process, not merely a file with the same name in the current project directory.
 
-### Chú ý các nguồn tùy chọn được tiêm vào lúc khởi động
+### Watch out for options injected at startup
 
-Trong một số môi trường, JVM nhận thêm tùy chọn thông qua biến môi trường hoặc script khởi chạy, chẳng hạn **JDK_JAVA_OPTIONS** và **JAVA_TOOL_OPTIONS**. Hãy kiểm tra môi trường của service hoặc container nơi JVM được khởi chạy nếu command line chưa giải thích được cấu hình quan sát được.
+In some environments, the JVM receives additional options via environment variables or launch scripts, such as **JDK_JAVA_OPTIONS** and **JAVA_TOOL_OPTIONS**. Inspect the service or container environment where the JVM was launched if the command line does not explain the observed configuration.
 
-Không nên chỉ kiểm tra terminal hiện tại: biến môi trường của shell người dùng có thể khác với môi trường của Windows Service, systemd service, container hoặc tiến trình do process manager khởi chạy.
+Do not inspect only your current terminal: a user shell's environment variables can differ from those of a Windows Service, systemd service, container, or process launched by a process manager.
 
-## 7. Hiểu thông báo echo CompileCommand khi JVM khởi động
+## 7. Understanding CompileCommand Echo Messages at JVM Startup
 
-HotSpot thường in ra các CompileCommand đã đọc. Ví dụ một dòng có thể có dạng:
+HotSpot typically prints the CompileCommands it reads. For example, a line may look like:
 
 ~~~text
 CompilerOracle: exclude com/example/OrderService.calculate
 ~~~
 
-Thông báo này là bằng chứng JVM đã đọc command và method pattern. Tuy nhiên, nó không chứng minh rằng phương thức đã được tải, đã được gọi đủ nhiều lần hoặc đã có một compilation xảy ra.
+This message is evidence that the JVM read the command and method pattern. However, it does not prove the method was loaded, invoked enough times, or that a compilation occurred.
 
-Nếu cấu hình có:
+If the configuration includes:
 
 ~~~bash
 -XX:CompileCommand=quiet
 ~~~
 
-HotSpot sẽ không in các command đã đọc. Do đó, không thấy dòng echo không đồng nghĩa không có CompileCommand. Hãy kiểm tra **VM.command_line**, file command và môi trường khởi chạy.
+HotSpot will not print the read commands. Consequently, the absence of echo lines does not mean there are no CompileCommands. Check **VM.command_line**, command files, and the startup environment.
 
-Tiền tố thông báo có thể thay đổi theo phiên bản JVM. Hãy xem nội dung command và method pattern thay vì phụ thuộc hoàn toàn vào tên tiền tố.
+The message prefix may vary across JVM versions. Inspect the command content and method pattern rather than relying strictly on the prefix name.
 
-## 8. Kiểm tra hành vi compilation thực tế
+## 8. Checking Actual Compilation Behavior
 
-Sau khi xác minh cấu hình khởi động, cần kiểm tra JVM thực sự làm gì với phương thức.
+After verifying startup configuration, verify what the JVM actually does with the method.
 
-### Xem danh sách phương thức đã biên dịch
+### Viewing the list of compiled methods
 
-Dùng diagnostic command:
+Use the diagnostic command:
 
 ~~~bash
 jcmd 18420 Compiler.codelist
 ~~~
 
-**Compiler.codelist** liệt kê các phương thức đã biên dịch còn tồn tại trong code cache tại thời điểm truy vấn. Nó hữu ích để kiểm tra một phương thức có xuất hiện trong danh sách compilation hay không.
+**Compiler.codelist** lists compiled methods currently residing in the code cache at query time. It is useful for checking whether a method appears in the compilation list.
 
-Có thể xem hàng đợi compilation:
+You can inspect the compilation queue:
 
 ~~~bash
 jcmd 18420 Compiler.queue
 ~~~
 
-Hàng đợi chỉ phản ánh các phương thức đang chờ được biên dịch; nó không phải danh sách toàn bộ CompileCommand đã nạp.
+The queue reflects only methods waiting to be compiled; it is not a list of all loaded CompileCommands.
 
-Các diagnostic command có thể khác giữa phiên bản JVM. Trước khi dùng, kiểm tra trên chính tiến trình:
+Diagnostic commands can vary across JVM versions. Before using them, check on the target process itself:
 
 ~~~bash
 jcmd 18420 help
@@ -266,90 +266,90 @@ jcmd 18420 help Compiler.codelist
 jcmd 18420 help Compiler.queue
 ~~~
 
-### Ghi compilation log khi cần kiểm tra chi tiết
+### Recording a compilation log when detailed checks are needed
 
-Đối với một lần chạy điều tra có kiểm soát, có thể bật:
+For a controlled investigation run, you can enable:
 
 ~~~bash
 java -XX:+PrintCompilation -jar app.jar
 ~~~
 
-**PrintCompilation** in thông tin khi phương thức được biên dịch. Nó giúp đối chiếu tên method và thời điểm compilation với workload.
+**PrintCompilation** prints information when methods are compiled. It helps correlate method names and compilation timing with the workload.
 
-Nếu cần file log chi tiết hơn:
+If a more detailed log file is needed:
 
 ~~~bash
 java -XX:+UnlockDiagnosticVMOptions -XX:+LogCompilation -XX:LogFile=hotspot.xml -jar app.jar
 ~~~
 
-Log compilation có thể dùng để phân tích các quyết định và sự kiện liên quan tới JIT. Đây là thiết lập cần chuẩn bị lúc khởi động JVM; không thể mặc nhiên bật mọi tùy chọn chẩn đoán cho một tiến trình đã chạy.
+Compilation logs can be used to analyze JIT-related decisions and events. This setting must be prepared at JVM startup; you cannot arbitrarily enable every diagnostic option on an already-running process.
 
-Hãy dùng log trong môi trường thử nghiệm hoặc một phiên profiling có giới hạn, vì lượng dữ liệu và overhead phụ thuộc workload.
+Use logging in test environments or bounded profiling sessions, as data volume and overhead depend on the workload.
 
-## 9. Phân biệt Compiler Directives với CompileCommand
+## 9. Distinguishing Compiler Directives from CompileCommand
 
-HotSpot còn có cơ chế **Compiler Control** sử dụng file directives JSON. Đây là cơ chế khác với CompileCommand.
+HotSpot also has the **Compiler Control** mechanism using JSON directives files. This is a different mechanism from CompileCommand.
 
-Có thể xem directives đang hoạt động trên JVM bằng:
+You can view active directives on a JVM with:
 
 ~~~bash
 jcmd 18420 Compiler.directives_print
 ~~~
 
-Kết quả hiển thị directive stack. Nó không phải bản liệt kê đầy đủ các CompileCommand đã đọc từ command line hoặc **.hotspot_compiler**.
+The output shows the directive stack. It is not a full listing of CompileCommands read from the command line or **.hotspot_compiler**.
 
-| Cơ chế | Cách cấu hình | Cách kiểm tra |
+| Mechanism | How configured | How inspected |
 | --- | --- | --- |
-| **CompileCommand** | **-XX:CompileCommand** hoặc **CompileCommandFile** | **VM.command_line**, file command, startup echo và compilation log |
-| **Compiler Directives** | **-XX:CompilerDirectivesFile** hoặc diagnostic command | **Compiler.directives_print** |
+| **CompileCommand** | **-XX:CompileCommand** or **CompileCommandFile** | **VM.command_line**, command file, startup echo, and compilation log |
+| **Compiler Directives** | **-XX:CompilerDirectivesFile** or diagnostic command | **Compiler.directives_print** |
 
-Không dùng **Compiler.directives_print** thay cho **CompileCommand=help** hoặc **VM.command_line**. Hai cơ chế có thể cùng ảnh hưởng đến JIT nhưng có cách quản lý và kiểm tra khác nhau.
+Do not use **Compiler.directives_print** as a substitute for **CompileCommand=help** or **VM.command_line**. Both mechanisms can affect the JIT, yet they are managed and inspected differently.
 
-## 10. Quy trình kiểm tra cấu hình JIT trên JVM đích
+## 10. Workflow to Verify JIT Configuration on a Target JVM
 
-Có thể áp dụng quy trình sau khi cần xác minh một cấu hình CompileCommand:
+You can follow this workflow when verifying a CompileCommand configuration:
 
-1. Xác định đường dẫn JDK mà service thực sự sử dụng.
-2. Chạy **java -version** và **java -XX:CompileCommand=help -version** bằng đúng executable đó.
-3. Đối chiếu tên command, option và kiểu giá trị với output help.
-4. Dùng **jcmd -l** hoặc PID từ hệ thống quản lý tiến trình để xác định JVM đích.
-5. Chạy **jcmd <pid> VM.version** để xác nhận phiên bản tiến trình.
-6. Chạy **jcmd <pid> VM.command_line** để xem tùy chọn khởi động.
-7. Kiểm tra **CompileCommandFile**, file **.hotspot_compiler** và các biến môi trường của service nếu có.
-8. Đọc thông báo echo CompileCommand nếu có; lưu ý **quiet** có thể tắt các thông báo này.
-9. Dùng **Compiler.codelist**, **Compiler.queue**, **PrintCompilation** hoặc **LogCompilation** để kiểm tra hành vi compilation phù hợp với câu hỏi.
-10. Nếu tiến trình dùng Compiler Directives, kiểm tra riêng bằng **Compiler.directives_print**.
-11. Ghi lại JDK, PID, command line, file cấu hình và thời điểm kiểm tra để kết quả có thể tái lập.
+1. Identify the exact JDK path used by the service.
+2. Run **java -version** and **java -XX:CompileCommand=help -version** with that exact executable.
+3. Cross-check command names, options, and value types against the help output.
+4. Use **jcmd -l** or the PID from your process manager to locate the target JVM.
+5. Run **jcmd <pid> VM.version** to confirm the process version.
+6. Run **jcmd <pid> VM.command_line** to view startup options.
+7. Check **CompileCommandFile**, **.hotspot_compiler**, and service environment variables if applicable.
+8. Read CompileCommand echo messages if present; note that **quiet** suppresses them.
+9. Use **Compiler.codelist**, **Compiler.queue**, **PrintCompilation**, or **LogCompilation** to check compilation behavior matching your question.
+10. If the process uses Compiler Directives, inspect them separately with **Compiler.directives_print**.
+11. Record the JDK, PID, command line, configuration files, and inspection timestamp for reproducibility.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Help không liệt kê option mong muốn | Đang gọi nhầm JDK hoặc option không có trong bản build đó | Dùng đúng executable của service và kiểm tra lại phiên bản |
-| **jcmd -l** không thấy tiến trình | Khác user, host hoặc PID namespace; JVM chạy trong container riêng | Chạy jcmd trên cùng host/container và bằng user phù hợp |
-| **VM.command_line** không có CompileCommand | Cấu hình đến từ file hoặc biến môi trường; hoặc command không được truyền ở startup | Kiểm tra CompileCommandFile, .hotspot_compiler và môi trường service |
-| Không thấy echo command | **quiet** đã được bật hoặc output được chuyển hướng | Kiểm tra command line, file cấu hình và log startup |
-| Method không xuất hiện trong Compiler.codelist | Chưa được gọi đủ nóng, pattern không khớp, bị loại khỏi compilation hoặc code đã bị unload | Kiểm tra workload, pattern, compilation log và thời điểm truy vấn |
-| Directives print không có rule mong muốn | Cấu hình dùng CompileCommand thay vì Compiler Directives, hoặc file directives chưa được nạp | Kiểm tra đúng cơ chế và file tương ứng |
-| Cấu hình hợp lệ nhưng hiệu năng không đổi | Method không được gọi, option không tác động như giả thuyết hoặc lợi ích không đáng kể | Đo lại với workload đại diện và kiểm tra compilation log |
+| Help does not list desired option | Calling the wrong JDK or option is absent in that build | Use the service's exact executable and re-check version |
+| **jcmd -l** does not show process | Different user, host, or PID namespace; JVM running in a separate container | Run jcmd on the same host/container with the right user |
+| **VM.command_line** lacks CompileCommand | Configuration came from a file or environment variable; or command not passed at startup | Check CompileCommandFile, .hotspot_compiler, and service environment |
+| No command echo seen | **quiet** was enabled or output was redirected | Inspect command line, configuration files, and startup logs |
+| Method missing from Compiler.codelist | Not called hot enough, pattern mismatch, excluded from compilation, or code unloaded | Check workload, pattern, compilation logs, and query timing |
+| Directives print lacks desired rule | Configuration uses CompileCommand instead of Compiler Directives, or directives file not loaded | Check the corresponding mechanism and file |
+| Valid configuration but performance unchanged | Method not invoked, option had no effect per hypothesis, or benefit negligible | Re-measure with a representative workload and inspect compilation logs |
 
-## 12. Lưu ý khi kiểm tra trong production
+## 12. Notes When Inspecting in Production
 
-- **jcmd** cần chạy trên cùng máy với JVM đích và thường cần cùng effective user/group đã khởi chạy JVM.
-- Trong container, PID nhìn từ host có thể khác PID bên trong container; chạy công cụ trong đúng PID namespace khi cần.
-- **Compiler.codelist** có impact mức Medium theo tài liệu JDK 16; tránh truy vấn liên tục trên ứng dụng nhạy latency.
-- **PrintCompilation** và **LogCompilation** cần được bật trước khi JVM khởi chạy; nên thử ở staging trước.
-- Output help chỉ cho biết khả năng của runtime, không xác minh cấu hình đang hoạt động trong process khác.
-- CompileCommand là cơ chế HotSpot-specific; JVM khác có thể không hỗ trợ.
-- Tên option và khả năng compiler thay đổi theo phiên bản; không sao chép cấu hình JIT giữa các JDK mà không kiểm tra.
+- **jcmd** must run on the same machine as the target JVM and typically requires the same effective user/group that launched the JVM.
+- In containers, a PID viewed from the host may differ from the PID inside the container; run tools in the right PID namespace when needed.
+- **Compiler.codelist** has Medium impact per JDK 16 documentation; avoid polling it continuously on latency-sensitive applications.
+- **PrintCompilation** and **LogCompilation** must be enabled before JVM launch; test in staging first.
+- Help output only shows runtime capabilities; it does not verify active configuration in another process.
+- CompileCommand is HotSpot-specific; other JVMs may not support it.
+- Option names and compiler capabilities change across versions; do not copy JIT configs between JDKs without verifying.
 
-## 13. Kết luận
+## 13. Conclusion
 
-**-XX:CompileCommand=help** là cách tra cứu các command và compiler option mà một bản HotSpot hỗ trợ. Từ JDK 16, cơ chế kiểm tra tên option và suy luận kiểu giá trị giúp phát hiện cấu hình sai rõ ràng hơn.
+**-XX:CompileCommand=help** is the way to look up commands and compiler options supported by a HotSpot build. Since JDK 16, option name validation and value type inference make misconfigurations easier to spot.
 
-Để xác minh JVM đích, hãy dùng **jcmd VM.version** và **VM.command_line**, kiểm tra file **CompileCommandFile** hoặc **.hotspot_compiler**, sau đó đối chiếu thông báo khởi động và compilation log. **Compiler.codelist** giúp xem phương thức đã biên dịch; **Compiler.directives_print** chỉ dành cho Compiler Directives. Phân biệt đúng các nguồn dữ liệu này giúp xác nhận cả cấu hình lẫn hành vi JIT mà không nhầm output trợ giúp của JVM mới với trạng thái của tiến trình production.
+To verify a target JVM, use **jcmd VM.version** and **VM.command_line**, inspect **CompileCommandFile** or **.hotspot_compiler**, and cross-check startup messages and compilation logs. **Compiler.codelist** lets you inspect compiled methods; **Compiler.directives_print** applies only to Compiler Directives. Properly distinguishing these data sources verifies both configuration and JIT behavior without mistaking help output from a new JVM for the state of a production process.
 
-## Tài liệu tham khảo
+## References
 
 - [Consolidated JDK 16 Release Notes — Improved CompileCommand Flag](https://www.oracle.com/java/technologies/javase/16all-relnotes.html)
 - [The java Command — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/java.html)
@@ -358,4 +358,3 @@ Có thể áp dụng quy trình sau khi cần xác minh một cấu hình Compil
 - [Diagnostic Tools — Java SE 27](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html)
 - [Commands for Working with Directive Files — Java SE 17](https://docs.oracle.com/en/java/javase/17/vm/commands-work-directive-files.html)
 - [Notes on Debugging HotSpot's JIT Compilation](https://jornvernee.github.io/hotspot/jit/2023/08/18/debugging-jit.html)
-

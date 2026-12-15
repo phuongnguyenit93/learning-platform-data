@@ -1,77 +1,77 @@
-# Escape code point và cú pháp Java chứa biểu thức chính quy
+# Code Point Escapes and Java Syntax Containing Regular Expressions
 
-## Mục tiêu
+## Objective
 
-Khi viết biểu thức chính quy (regular expression, hay regex) để xử lý Unicode trong Java, cần phân biệt **mã điểm Unicode (code point)**, **đơn vị mã UTF-16** và **cú pháp escape của Java so với cú pháp escape của regex**. Sau bài này, bạn có thể:
+When writing regular expressions (regex) to process Unicode in Java, you need to distinguish **Unicode code points**, **UTF-16 code units**, and **Java string escapes versus regex escapes**. After this lesson, you will be able to:
 
-- Biểu diễn một ký tự bằng `U+...`, `\xhh`, `\uhhhh`, `\x{...}` hoặc tên Unicode khi thích hợp.
-- Đặt regex trong chuỗi Java mà không làm mất dấu gạch chéo ngược `\\`.
-- Tìm đúng ký tự ngoài Basic Multilingual Plane (BMP), ví dụ U+1F600, và hiểu vị trí `Matcher.start()`/`end()`.
-- Kết hợp các lớp ký tự Unicode, dấu tổ hợp và chuẩn hóa Unicode mà không nhầm lẫn chúng với code point.
-- Phân biệt lỗi biên dịch chuỗi Java với `PatternSyntaxException` khi phân tích regex.
+- Represent a character using `U+...`, `\xhh`, `\uhhhh`, `\x{...}`, or a Unicode character name when appropriate.
+- Embed regexes inside Java strings without losing backslashes (`\\`).
+- Match characters outside the Basic Multilingual Plane (BMP), such as U+1F600, and understand `Matcher.start()`/`end()` indices.
+- Combine Unicode character classes, combining marks, and Unicode normalization without confusing them with code points.
+- Distinguish Java string compile errors from `PatternSyntaxException` during regex parsing.
 
-Các ví dụ dùng API `java.util.regex.Pattern`/`Matcher` còn được hỗ trợ trong Java hiện đại. Chương trình minh họa chạy với JDK 17 trở lên.
+The examples use the `java.util.regex.Pattern`/`Matcher` APIs still supported in modern Java. The sample programs run on JDK 17 or later.
 
-## 1. Code point, UTF-16 và ký tự người dùng nhìn thấy
+## 1. Code Points, UTF-16, and Visible Characters
 
-Unicode gán cho mỗi mã điểm một số, thường viết `U+0041` (A), `U+00E9` (é), `U+0301` (dấu sắc tổ hợp) hoặc `U+1F600` (biểu tượng mặt cười). Các giá trị Unicode nằm từ U+0000 đến U+10FFFF; vùng surrogate U+D800–U+DFFF không phải mã điểm vô hướng hợp lệ để biểu diễn ký tự độc lập.
+Unicode assigns each code point a number, typically written `U+0041` (A), `U+00E9` (é), `U+0301` (combining acute accent), or `U+1F600` (grinning face emoji). Unicode values span U+0000 to U+10FFFF; the surrogate range U+D800–U+DFFF does not consist of valid scalar values for standalone characters.
 
-`String` của Java được đánh chỉ mục theo **UTF-16 code unit**:
+Java's `String` is indexed by **UTF-16 code units**:
 
-- Ký tự thuộc BMP (không kể surrogate) dùng một đơn vị mã 16 bit. Ví dụ `é` ở U+00E9 chiếm một vị trí `char`.
-- Ký tự ngoài BMP dùng **surrogate pair**, gồm hai `char`. Ví dụ U+1F600 tương ứng `D83D DE00`.
-- `String.length()`, `charAt()`, `substring()` và chỉ số `Matcher.start()`/`Matcher.end()` tính theo **UTF-16 offset**, không phải số code point.
-- Một ký tự người dùng nhìn thấy (grapheme cluster) có thể gồm nhiều code point. Chẳng hạn `e` + U+0301 có hai code point nhưng thường hiển thị thành một chữ é.
+- Characters in the BMP (excluding surrogates) use one 16-bit code unit. For example, `é` at U+00E9 occupies one `char` slot.
+- Characters outside the BMP use a **surrogate pair** of two `char`s. For example, U+1F600 corresponds to `D83D DE00`.
+- `String.length()`, `charAt()`, `substring()`, and `Matcher.start()`/`Matcher.end()` indices are measured in **UTF-16 offsets**, not code point counts.
+- A visible user character (grapheme cluster) can consist of multiple code points. For instance, `e` + U+0301 has two code points yet usually renders as a single letter é.
 
-Để đếm mã điểm, dùng `String.codePointCount(0, text.length())` hoặc duyệt `text.codePoints()`. Để tạo `String` từ một code point ngoài BMP, dùng `new String(Character.toChars(0x1F600))`. Đừng tự ý lấy `charAt()` hay cắt `substring()` tại giữa surrogate pair.
+To count code points, use `String.codePointCount(0, text.length())` or iterate `text.codePoints()`. To construct a `String` from a code point outside the BMP, use `new String(Character.toChars(0x1F600))`. Never arbitrarily call `charAt()` or slice with `substring()` in the middle of a surrogate pair.
 
-## 2. Những escape hữu ích trong Java regex
+## 2. Useful Escapes in Java Regex
 
-Bảng dưới mô tả **cú pháp mà bộ phân tích `Pattern` nhận được**, rồi đối chiếu với cách viết trong Java source:
+The table below describes **the syntax received by the `Pattern` parser**, contrasted with how to write it in Java source:
 
-| Cú pháp regex | Ý nghĩa | Chuỗi Java chứa regex |
+| Regex Syntax | Meaning | Java String Containing Regex |
 | --- | --- | --- |
-| `\x41` | Giá trị hex đúng **hai** chữ số; ở đây là `A` (U+0041) | `"\\x41"` |
-| `\u00E9` | Giá trị hex đúng **bốn** chữ số UTF-16; ở đây là `é` (U+00E9) | `"\\u00E9"` |
-| `\x{1F600}` | Một code point Unicode viết bằng số hex dài linh hoạt; biểu diễn cả ngoài BMP | `"\\x{1F600}"` |
-| `\N{WHITE SMILING FACE}` | Một ký tự theo **tên Unicode** được JDK nhận biết (U+263A) | `"\\N{WHITE SMILING FACE}"` |
-| `\p{L}` / `\P{L}` | Một mã điểm thuộc / không thuộc nhóm Unicode Letter | `"\\p{L}"` / `"\\P{L}"` |
-| `\p{M}` | Dấu kết hợp (Unicode Mark), hữu ích với chữ có dấu được tách mã điểm | `"\\p{M}"` |
-| `\Q...\E` | Giữ nguyên các dấu đặc biệt regex trong đoạn được quote | `"\\Q[a-z]+\\E"` |
-| `\\` | Khớp đúng một dấu gạch chéo ngược `\\` | `"\\\\"` |
+| `\x41` | Exact **two**-digit hex value; here `A` (U+0041) | `"\\x41"` |
+| `\u00E9` | Exact **four**-digit UTF-16 hex value; here `é` (U+00E9) | `"\\u00E9"` |
+| `\x{1F600}` | Variable-length hex Unicode code point; represents supplementary code points outside the BMP | `"\\x{1F600}"` |
+| `\N{WHITE SMILING FACE}` | A character by **Unicode name** recognized by the JDK (U+263A) | `"\\N{WHITE SMILING FACE}"` |
+| `\p{L}` / `\P{L}` | A code point in / not in the Unicode Letter category | `"\\p{L}"` / `"\\P{L}"` |
+| `\p{M}` | Combining mark (Unicode Mark), useful for decomposed accented letters | `"\\p{M}"` |
+| `\Q...\E` | Quotes special regex metacharacters literally within the delimited section | `"\\Q[a-z]+\\E"` |
+| `\\` | Matches a single literal backslash `\\` | `"\\\\"` |
 
-Có thể dùng các escape điều khiển `\t`, `\n`, `\r` và `\f` trong regex. Ký hiệu `\x{...}` là lựa chọn rõ ràng nhất khi cần chỉ **một code point cụ thể**, nhất là code point lớn hơn U+FFFF. `\u` trong regex chỉ mang bốn chữ số hex, nên **`\u1F600` không phải** cách viết đúng cho U+1F600; dùng `\x{1F600}` hoặc hai `\u` tương ứng surrogate pair.
+Control escapes `\t`, `\n`, `\r`, and `\f` can also be used in regexes. `\x{...}` is the clearest choice when specifying **a single exact code point**, especially above U+FFFF. `\u` in regex takes only four hex digits, so **`\u1F600` is not** valid for U+1F600; use `\x{1F600}` or two `\u` escapes for the surrogate pair.
 
-Tên trong `\N{...}` là tên ký tự Unicode thực sự, không phải nhãn tự đặt. Các cú pháp không hợp lệ hoặc code point vượt U+10FFFF sẽ làm `Pattern.compile(...)` ném `PatternSyntaxException`. Khi cần đối sánh ký tự Unicode theo nhóm, sử dụng `\p{...}` thường dễ bảo trì hơn việc liệt kê hàng loạt mã hex.
+The name inside `\N{...}` is the official Unicode character name, not a custom label. Invalid syntax or code points beyond U+10FFFF cause `Pattern.compile(...)` to throw `PatternSyntaxException`. When matching Unicode characters by category or script, `\p{...}` is usually easier to maintain than listing ranges of hex codes.
 
-## 3. Hai tầng escape: mã nguồn Java và bộ máy regex
+## 3. Two Layers of Escaping: Java Source and the Regex Engine
 
-Một regex đặt trong Java literal đi qua **hai bước**:
+A regex written in a Java string literal passes through **two steps**:
 
-1. Trình biên dịch Java đọc literal, xử lý backslash Java. Trong mã nguồn `"\\x{1F600}"` có **hai dấu `\\` liên tiếp** trước `x` để tạo thành chuỗi runtime chứa **một dấu `\\`**.
-2. `Pattern.compile` đọc chuỗi runtime `\x{1F600}` và hiểu đó là mã điểm Unicode U+1F600.
+1. The Java compiler parses the literal and processes Java backslash escapes. In source code, `"\\x{1F600}"` has **two consecutive backslashes** before `x` to produce a runtime string containing **one backslash**.
+2. `Pattern.compile` reads the runtime string `\x{1F600}` and interprets it as Unicode code point U+1F600.
 
 ~~~java
-String regex = "\\x{1F600}"; // Chuỗi runtime chứa: \x{1F600}
+String regex = "\\x{1F600}"; // Runtime string contains: \x{1F600}
 Pattern pattern = Pattern.compile(regex);
 ~~~
 
-`Pattern.compile("\x{1F600}")` **không biên dịch được** vì `\x` không phải Java string escape hợp lệ. Ngược lại, trong tệp cấu hình chứa **nội dung regex thuần**, có thể ghi `\x{1F600}` rồi chuyển nội dung đọc được vào `Pattern.compile`; không tự thêm backslash chỉ vì đã quen cú pháp Java source. Nếu tệp có một lớp escaping riêng (ví dụ JSON), phải tuân theo cả lớp đó.
+`Pattern.compile("\x{1F600}")` **fails to compile** because `\x` is not a valid Java string escape. Conversely, in a configuration file storing **raw regex content**, you can write `\x{1F600}` directly and pass the loaded text to `Pattern.compile`; do not add extra backslashes out of Java-source habit. If the file format has its own escaping layer (such as JSON), follow that format's rules too.
 
-Java còn có **Unicode escape ở mức văn bản nguồn**: chuỗi ký tự nguồn `\u00E9` được compiler xử lý rất sớm, trước cả khi phân tích literal. Vì vậy `"\u00E9"` chứa trực tiếp ký tự é, còn `"\\u00E9"` chứa sáu ký tự biểu diễn escape regex; cả hai đều có thể tạo một `Pattern` khớp é nhưng bản thân hai `String` không bằng nhau. Unicode escape nguồn `\u000A` có thể biến thành ký tự xuống dòng **trước bước phân tích Java**, làm hỏng source nếu đặt trong string literal; hãy dùng Java escape `"\n"` cho dòng mới. Text block của Java cũng có xử lý escape, không phải raw string.
+Java also has **source-level Unicode escapes**: a sequence like `\u00E9` in source text is processed very early by the compiler, before string literal parsing. Consequently, `"\u00E9"` holds the literal character é directly, whereas `"\\u00E9"` holds six characters representing a regex escape; both can compile into a `Pattern` that matches é, yet the two `String` values themselves are unequal. A source Unicode escape like `\u000A` turns into a newline **before Java tokenization**, breaking the source if placed inside a string literal; use the Java escape `"\n"` for newlines. Java text blocks also process escapes—they are not raw strings.
 
-Một ví dụ phân biệt dấu backslash literal:
+An example illustrating a literal backslash:
 
 ~~~java
 Pattern backslash = Pattern.compile("\\\\");
 boolean ok = backslash.matcher("\\").matches(); // true
 ~~~
 
-Trong regex có hai backslash liên tiếp để khớp một backslash; để tạo **hai** backslash đó qua Java source cần viết **bốn**. Tương tự, Java literal `"\b"` là ký tự backspace, còn `"\\b"` là regex word boundary; chúng có ý nghĩa hoàn toàn khác.
+The regex needs two consecutive backslashes to match one backslash; to produce those **two** backslashes in Java source, you write **four**. Similarly, the Java literal `"\b"` is a backspace character, whereas `"\\b"` is a regex word boundary; they have completely different meanings.
 
-## 4. Ví dụ chạy được: khớp code point ngoài BMP
+## 4. Runnable Example: Matching Code Points Outside the BMP
 
-Lưu thành `RegexCodePointDemo.java`:
+Save as `RegexCodePointDemo.java`:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -97,14 +97,14 @@ public class RegexCodePointDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 RegexCodePointDemo.java
 java RegexCodePointDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 found=true
@@ -114,27 +114,27 @@ codePointCount=3
 surrogateRegex=true
 ~~~
 
-`find()` phát hiện một đoạn con; nếu muốn khớp **toàn bộ** chuỗi, dùng `matches()`. Khoảng `1..3` nghĩa là bắt đầu tại UTF-16 offset 1 và kết thúc ngay trước offset 3: emoji chiếm hai `char`. Chuỗi `A + emoji + B` có bốn UTF-16 code unit nhưng chỉ ba code point. Cách regex `\\uD83D\\uDE00` cũng khớp cùng emoji, song `\\x{1F600}` diễn đạt rõ một code point và ít phụ thuộc chi tiết surrogate pair hơn.
+`find()` locates a matching subsequence; if you want to match the **entire** string, use `matches()`. The span `1..3` means starting at UTF-16 offset 1 and ending immediately before offset 3: the emoji occupies two `char`s. The string `A + emoji + B` has four UTF-16 code units but only three code points. The regex `\\uD83D\\uDE00` also matches the same emoji, but `\\x{1F600}` expresses a single code point clearly and avoids surrogate-pair details.
 
-## 5. Escape Unicode theo thuộc tính, dấu tổ hợp và chuẩn hóa
+## 5. Property-Based Unicode Escapes, Combining Marks, and Normalization
 
-Khi cần tìm **nhóm** ký tự, không nên liệt kê từng code point:
+When you need to match a **group** of characters, avoid listing individual code points:
 
-- `\p{L}`: Unicode Letter, gồm chữ cái của nhiều hệ chữ viết.
-- `\p{M}`: Unicode Mark, gồm dấu có thể xuất hiện dưới dạng code point kết hợp riêng.
-- `\p{Nd}`: Unicode decimal digit; thích hợp khi thực sự muốn nhận các chữ số thập phân nhiều hệ chữ viết.
-- `\p{sc=Han}` hoặc `\p{IsHan}`: nhóm theo Unicode Script (cần phân biệt với category và block).
-- `\P{L}`: phủ định của `\p{L}`.
+- `\p{L}`: Unicode Letter, covering letters across many writing systems.
+- `\p{M}`: Unicode Mark, covering accents that may appear as separate combining code points.
+- `\p{Nd}`: Unicode decimal digit; suitable when you genuinely want decimal digits across multiple scripts.
+- `\p{sc=Han}` or `\p{IsHan}`: group by Unicode Script (distinguish from category and block).
+- `\P{L}`: negation of `\p{L}`.
 
-Mặc định, các shorthand `\d`, `\w`, `\s` của `Pattern` có ý nghĩa ASCII đối với các lớp xác định sẵn. Nếu muốn dùng phiên bản Unicode, bật `Pattern.UNICODE_CHARACTER_CLASS` (tương đương inline flag `(?U)`); chế độ này cũng bật Unicode-aware case folding. Khi khớp không phân biệt hoa/thường, `CASE_INSENSITIVE` kết hợp `UNICODE_CASE` cho xử lý Unicode thay vì chỉ ASCII. Đừng bật flag ngoài nhu cầu: nó có thể thay đổi tập ký tự được chấp nhận.
+By default, `Pattern` shorthands `\d`, `\w`, and `\s` carry ASCII semantics for predefined classes. To use their Unicode versions, enable `Pattern.UNICODE_CHARACTER_CLASS` (equivalent to the inline flag `(?U)`); this mode also enables Unicode-aware case folding. For case-insensitive matching, `CASE_INSENSITIVE` combined with `UNICODE_CASE` enables Unicode case handling rather than ASCII-only. Do not enable flags unnecessarily: they can alter the accepted character set.
 
-Biểu thức `\p{L}[\p{L}\p{M}]*` dùng ký tự đầu là Letter, các ký tự sau là Letter hoặc Mark. Nó cho phép các dấu kết hợp, nhưng **không phải bộ kiểm tra tên người phổ quát**: quy tắc nghiệp vụ vẫn phải quyết định khoảng trắng, dấu nối, ký tự riêng của ngôn ngữ, độ dài và chuẩn hóa.
+The expression `\p{L}[\p{L}\p{M}]*` requires the first character to be a Letter and subsequent characters to be Letters or Marks. It permits combining marks, yet **is not a universal person-name validator**: business rules must still govern spaces, hyphens, language-specific characters, length limits, and normalization.
 
-Hai chuỗi trông giống nhau có thể khác mã điểm: `é` là U+00E9, còn `e` + U+0301 là dạng phân rã. Regex khớp chính xác một code point không tự động coi chúng là tương đương. Nếu dữ liệu cần so sánh thống nhất, hãy chuẩn hóa bằng `java.text.Normalizer` (thường là NFC). `Pattern.CANON_EQ` có tồn tại nhưng có chi phí và rủi ro tài nguyên, nên không phải lựa chọn mặc định.
+Two strings that look identical can differ in code points: `é` is U+00E9, whereas `e` + U+0301 is decomposed. A regex matching an exact code point does not automatically treat them as equivalent. When consistent comparison is needed, normalize data with `java.text.Normalizer` (usually NFC). `Pattern.CANON_EQ` exists but carries cost and resource risks, so it is not the default choice.
 
-Cuối cùng, `\X` khớp một **extended grapheme cluster** (đơn vị người dùng thường thấy là một ký tự), không đồng nghĩa với một code point. Ví dụ `e` + dấu sắc kết hợp là hai code point nhưng một grapheme cluster; không thể thay mọi phép kiểm tra mã điểm bằng `\X` vì chúng giải quyết hai bài toán khác nhau.
+Finally, `\X` matches an **extended grapheme cluster** (what a user typically perceives as one character), which is not synonymous with a single code point. For example, `e` + combining acute accent is two code points but one grapheme cluster; do not replace every code-point check with `\X`, as they solve different problems.
 
-Lưu thành `UnicodeTextMatchDemo.java`:
+Save as `UnicodeTextMatchDemo.java`:
 
 ~~~java
 import java.text.Normalizer;
@@ -183,11 +183,11 @@ unicodeDigit=true
 graphemeCount=1
 ~~~
 
-Chương trình trên minh họa ba khác biệt độc lập: hai biểu diễn Unicode của chữ é; phạm vi ASCII/Unicode của `\d`; và code point so với grapheme cluster. Phương thức `Matcher.results()` có trong Java hiện đại và dùng được với JDK 17+.
+The program above demonstrates three independent distinctions: two Unicode representations of é; ASCII vs. Unicode scope for `\d`; and code points vs. grapheme clusters. `Matcher.results()` is available in modern Java and works on JDK 17+.
 
-## 6. Khi cần khớp nguyên văn ký tự và chuỗi nhập vào
+## 6. When Matching Literal Characters and User Input
 
-Các ký tự `.`, `+`, `*`, `?`, `(`, `[`, `{` và `\\` có thể mang nghĩa đặc biệt trong regex. Nếu đối tượng cần tìm là chuỗi literal do người dùng hoặc cấu hình cung cấp, nên dùng `Pattern.quote(text)` thay vì tự chèn backslash vào từng ký tự. Phương thức này xử lý an toàn cả trường hợp chuỗi đầu vào chứa chính ký hiệu `\E`.
+Characters such as `.`, `+`, `*`, `?`, `(`, `[`, `{`, and `\\` can carry special meaning in regex. If the target string is literal text supplied by a user or configuration, use `Pattern.quote(text)` instead of manually escaping individual characters. This method safely handles inputs that contain `\E` itself.
 
 ~~~java
 String input = "a+b";
@@ -197,35 +197,35 @@ System.out.println(literal.matcher("a+b").matches());  // true
 System.out.println(literal.matcher("aaab").matches()); // false
 ~~~
 
-Cú pháp regex `\Q...\E` cũng quote một đoạn cố định; ví dụ `"\\Q[a-z]+\\E"` khớp đúng chuỗi `[a-z]+`. Khi muốn coi **toàn bộ** regex là literal và không dùng thêm anchor hay nhóm, `Pattern.compile(text, Pattern.LITERAL)` là một lựa chọn khác. Không đưa dữ liệu người dùng trực tiếp vào regex nếu mục đích chỉ là tìm đúng văn bản đó.
+The regex syntax `\Q...\E` also quotes a fixed segment; for example, `"\\Q[a-z]+\\E"` matches the literal string `[a-z]+`. When you want the **entire** regex treated literally with no anchors or groups, `Pattern.compile(text, Pattern.LITERAL)` is another option. Never interpolate user input directly into a regex if the goal is simply to search for that exact text.
 
-## 7. Các lỗi phổ biến và cách chẩn đoán
+## 7. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| Java báo `illegal escape character` ở `"\x{1F600}"` | Escape regex bị Java compiler hiểu trước | Viết `"\\x{1F600}"` |
-| Regex không khớp U+1F600 khi viết `\u1F600` | `\u` chỉ nhận bốn hex digit, không nhận mã sáu ký tự | Dùng `\x{1F600}` |
-| `start()/end()` lệch so với số ký tự nhìn thấy | Chỉ số thuộc UTF-16 code unit | Dùng `codePointCount` khi cần đếm code point; không cắt giữa surrogate pair |
-| Chữ có dấu nhìn giống nhau nhưng regex khớp khác nhau | Dạng NFC và dạng decomposed có dãy code point khác | Chuẩn hóa dữ liệu theo một chính sách thống nhất, thường là NFC |
-| `\d` không khớp chữ số ngoài ASCII | Chưa bật Unicode character class | Dùng `\p{Nd}` hoặc `UNICODE_CHARACTER_CLASS` theo yêu cầu |
-| `\p{L}+` loại chuỗi chứa dấu kết hợp | Dấu kết hợp thuộc `Mark`, không phải `Letter` | Cân nhắc `\p{M}` và quy tắc cú pháp đầu/cuối |
-| Dấu `+` trong từ khóa đầu vào bị hiểu là lượng từ | Chuỗi đầu vào được coi là regex | Dùng `Pattern.quote` khi tìm literal |
-| `PatternSyntaxException` với escape `\x{...}` | Hex sai định dạng, thiếu dấu `}` hoặc ngoài dải Unicode | Kiểm tra cú pháp và giá trị code point trước khi biên dịch pattern |
+| Java reports `illegal escape character` on `"\x{1F600}"` | Regex escape parsed first by Java compiler | Write `"\\x{1F600}"` |
+| Regex fails to match U+1F600 when written `\u1F600` | `\u` accepts only four hex digits, not six | Use `\x{1F600}` |
+| `start()/end()` differ from visible character count | Indices are UTF-16 code units | Use `codePointCount` to count code points; do not split surrogate pairs |
+| Visually identical accented letters match differently | NFC and decomposed forms have different code point sequences | Normalize data with a consistent policy, usually NFC |
+| `\d` does not match non-ASCII digits | Unicode character class mode not enabled | Use `\p{Nd}` or `UNICODE_CHARACTER_CLASS` as needed |
+| `\p{L}+` rejects strings containing combining marks | Combining marks belong to `Mark`, not `Letter` | Account for `\p{M}` and start/end syntax rules |
+| `+` in input keyword treated as quantifier | Input string evaluated as regex | Use `Pattern.quote` for literal matching |
+| `PatternSyntaxException` with `\x{...}` escape | Malformed hex, missing `}`, or out-of-range value | Check syntax and code point value before compiling the pattern |
 
-Khi debug một pattern tạo ra từ mã nguồn, hãy **in chính chuỗi runtime** `pattern.pattern()` hoặc giá trị trước khi gọi `Pattern.compile`; kiểm tra xem nó chứa một hay hai dấu backslash. Nếu `javac` từ chối source, lỗi thuộc tầng Java literal; nếu source biên dịch được nhưng `Pattern.compile` ném `PatternSyntaxException`, lỗi thuộc tầng regex. Với nội dung đọc từ file, đừng giả định các quy tắc Java literal vẫn áp dụng nguyên xi.
+When debugging a pattern built in source code, **print the actual runtime string** `pattern.pattern()` or the string before calling `Pattern.compile`; verify whether it contains one or two backslashes. If `javac` rejects the source, the error is at the Java literal layer; if source compiles but `Pattern.compile` throws `PatternSyntaxException`, the error is at the regex layer. For patterns loaded from files, do not assume Java literal escaping rules apply unchanged.
 
-## 8. Checklist áp dụng
+## 8. Implementation Checklist
 
-1. Xác định mục tiêu là **một code point**, **lớp ký tự Unicode**, **chuỗi literal** hay **grapheme cluster**.
-2. Dùng `\x{HEX}` cho code point rõ ràng, nhất là ngoài BMP; dùng `\p{...}` khi cần phân loại.
-3. Nếu regex nằm trong Java string literal, escape từng backslash cho đúng; nếu đến từ dữ liệu bên ngoài, chỉ áp dụng escaping tương ứng với định dạng lưu trữ đó.
-4. Với dữ liệu có dấu, quy định có chuẩn hóa NFC hay không và có chấp nhận combining mark hay không.
-5. Khi xử lý kết quả khớp, nhớ rằng chỉ số `Matcher` là UTF-16 offsets; kiểm thử ít nhất một code point ngoài BMP.
-6. Với nội dung động cần khớp nguyên văn, dùng `Pattern.quote`; dùng `matches()` cho toàn bộ đầu vào, `find()` để tìm đoạn con.
-7. Viết test gồm BMP, ngoài BMP, ký tự có dấu dạng composed/decomposed, non-ASCII digit và ký tự metacharacter như `+`.
+1. Identify whether the target is **a single code point**, **a Unicode character class**, **a literal string**, or **a grapheme cluster**.
+2. Use `\x{HEX}` for explicit code points, especially outside the BMP; use `\p{...}` for classification.
+3. If the regex lives in a Java string literal, escape every backslash properly; if loaded from external data, apply only the escaping of that storage format.
+4. For accented data, decide whether to normalize to NFC and whether to accept combining marks.
+5. When handling match results, remember `Matcher` indices are UTF-16 offsets; test with at least one code point outside the BMP.
+6. For dynamic content matched verbatim, use `Pattern.quote`; use `matches()` for the whole input and `find()` for subsequences.
+7. Write tests covering BMP, supplementary (non-BMP) characters, composed/decomposed accented characters, non-ASCII digits, and metacharacters such as `+`.
 
-## Tài liệu tham khảo hiện hành
+## Current Reference Documentation
 
 - Java API — `java.util.regex.Pattern`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html
-- Java Language Specification — Unicode escapes, string literals và text blocks: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html
+- Java Language Specification — Unicode escapes, string literals, and text blocks: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html
 - Java API — `java.text.Normalizer`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html

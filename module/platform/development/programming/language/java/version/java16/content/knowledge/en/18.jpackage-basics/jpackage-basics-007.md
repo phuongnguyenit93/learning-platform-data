@@ -1,16 +1,16 @@
-# Đóng gói ứng dụng modular với --module-path và --module
+# Packaging Modular Applications with --module-path and --module
 
-Với ứng dụng Java dùng Java Platform Module System (JPMS), `jpackage` nhận các module đã được build thông qua `--module-path` và xác định điểm vào bằng `--module`. Công cụ dùng module chính cùng đồ thị dependency để tạo runtime image bằng `jlink`, sau đó tạo application image hoặc native installer có launcher cho ứng dụng.
+For Java applications using the Java Platform Module System (JPMS), `jpackage` receives built modules via `--module-path` and specifies the entry point with `--module`. The tool uses the main module and its dependency graph to create a runtime image via `jlink`, then produces an application image or native installer with a launcher for the application.
 
-Quy trình này khác với ứng dụng classpath: không chỉ định `--input`, `--main-jar` hoặc `--main-class`. Thay vào đó, `--module-path` cho biết nơi tìm module và `--module module-name/main-class` chỉ định module chính cùng lớp main. Các module phải được biên dịch và chuẩn bị trước khi chạy `jpackage`.
+This workflow differs from classpath applications: you do not specify `--input`, `--main-jar`, or `--main-class`. Instead, `--module-path` tells `jpackage` where to find modules, and `--module module-name/main-class` specifies the main module and main class. Modules must be compiled and prepared before running `jpackage`.
 
-Bài học thuộc chương **jpackage cơ bản** của module **JAVA_VERSION_JAVA16**. `jpackage` là công cụ chính thức từ Java 16; cách đóng gói modular bằng JPMS, `jlink` và các tùy chọn dưới đây vẫn áp dụng trên JDK hiện đại. Bài tập trung vào module đã build, dependency graph, runtime image và cách kiểm tra ứng dụng sau khi đóng gói.
+This lesson belongs to the **jpackage Basics** chapter of the **JAVA_VERSION_JAVA16** module. `jpackage` became an official tool in Java 16; modular packaging with JPMS, `jlink`, and the options below continue to apply on modern JDKs. The focus is on built modules, the dependency graph, the runtime image, and how to test the application after packaging.
 
-## 1. Ứng dụng modular và module descriptor
+## 1. Modular Applications and Module Descriptors
 
-Một ứng dụng modular có ít nhất một module descriptor `module-info.java`. Descriptor khai báo tên module, các module mà nó phụ thuộc, package được export và service mà module sử dụng hoặc cung cấp.
+A modular application has at least one `module-info.java` module descriptor. The descriptor declares the module name, the modules it depends on, exported packages, and services that the module uses or provides.
 
-Ví dụ cấu trúc dự án có hai module:
+Example project structure with two modules:
 
 ```text
 project/
@@ -24,7 +24,7 @@ project/
   build/
 ```
 
-Module `com.example.persistence` cung cấp API cho module ứng dụng:
+The `com.example.persistence` module provides an API for the application module:
 
 ```java
 module com.example.persistence {
@@ -32,7 +32,7 @@ module com.example.persistence {
 }
 ```
 
-Lớp API:
+API class:
 
 ```java
 package com.example.persistence;
@@ -44,7 +44,7 @@ public class InventoryRepository {
 }
 ```
 
-Module ứng dụng khai báo dependency:
+The application module declares its dependencies:
 
 ```java
 module com.example.inventory {
@@ -53,7 +53,7 @@ module com.example.inventory {
 }
 ```
 
-Lớp main:
+Main class:
 
 ```java
 package com.example.inventory;
@@ -72,42 +72,42 @@ public class Main {
 }
 ```
 
-Ở đây:
+Here:
 
-- `com.example.inventory` là module chính, chứa lớp main.
-- `com.example.persistence` là module dependency do dự án cung cấp.
-- `java.logging` là module JDK được ứng dụng sử dụng.
-- `exports` cho phép module khác truy cập public API của package.
-- `requires` khai báo dependency module để trình biên dịch và runtime giải quyết đồ thị module.
+- `com.example.inventory` is the main module, containing the main class.
+- `com.example.persistence` is a dependency module provided by the project.
+- `java.logging` is a JDK module used by the application.
+- `exports` allows other modules to access the package's public API.
+- `requires` declares module dependencies so the compiler and runtime resolve the module graph.
 
-Module descriptor là một phần của artifact đã build. `jpackage` không đọc các file `module-info.java` để tự biên dịch ứng dụng; nó cần module output hoặc modular JAR có `module-info.class`.
+The module descriptor is part of the built artifact. `jpackage` does not read `module-info.java` files to compile the application itself; it requires module output or modular JARs containing `module-info.class`.
 
-## 2. Phân biệt module path và classpath
+## 2. Distinguishing Module Path and Classpath
 
-Classpath và module path phục vụ hai mô hình nạp ứng dụng khác nhau:
+Classpath and module path serve two different application loading models:
 
-| Tiêu chí | Classpath | Module path |
+| Criterion | Classpath | Module Path |
 | --- | --- | --- |
-| Đầu vào điển hình | JAR không có module descriptor | Modular JAR, JMOD hoặc thư mục module đã biên dịch |
-| Cách xác định điểm vào trong jpackage | `--main-jar` và có thể `--main-class` | `--module module-name/main-class` |
-| Tùy chọn đầu vào của jpackage | `--input` | `--module-path` |
-| Dependency | Classpath và cấu hình ứng dụng | Đồ thị dependency khai báo trong module descriptor |
-| Runtime image | Tập module JDK dành cho ứng dụng classpath | Module chính và các dependency bắc cầu |
+| Typical input | JARs without a module descriptor | Modular JARs, JMODs, or compiled module directories |
+| Specifying entry point in jpackage | `--main-jar` and optionally `--main-class` | `--module module-name/main-class` |
+| Input option in jpackage | `--input` | `--module-path` |
+| Dependencies | Classpath and application configuration | Dependency graph declared in module descriptors |
+| Runtime image | Set of JDK modules for classpath applications | Main module and transitive dependencies |
 
-Một file JAR không tự động là modular JAR. Modular JAR phải chứa `module-info.class` ở thư mục gốc hoặc descriptor hợp lệ trong multi-release JAR. Nếu JAR không có descriptor nhưng được đặt trên module path, Java có thể xem nó như automatic module; điều đó không biến nó thành explicit module.
+A JAR file is not automatically a modular JAR. A modular JAR must contain `module-info.class` in its root directory or a valid descriptor in a multi-release JAR. If a JAR has no descriptor but is placed on the module path, Java may treat it as an automatic module; that does not turn it into an explicit module.
 
-Khi đóng gói ứng dụng modular, hãy xác nhận các module đầu vào có descriptor hợp lệ và dependency graph có thể được `jlink` liên kết. Không dùng `--input`/`--main-jar` thay cho module path chỉ vì artifact đang có đuôi `.jar`.
+When packaging a modular application, confirm that input modules have valid descriptors and the dependency graph can be linked by `jlink`. Do not use `--input`/`--main-jar` instead of the module path just because the artifact ends in `.jar`.
 
-## 3. Build module trước khi đóng gói
+## 3. Building Modules Before Packaging
 
-Giả sử source tree có cấu trúc như phần đầu. Dùng `javac` để biên dịch đồng thời hai module:
+Suppose the source tree has the structure shown at the beginning. Use `javac` to compile both modules together:
 
 ```powershell
 New-Item -ItemType Directory -Force build/mods | Out-Null
 javac --module-source-path src -d build/mods -m com.example.persistence,com.example.inventory
 ```
 
-Sau khi build, thư mục output có dạng:
+After building, the output directory looks like:
 
 ```text
 build/
@@ -120,76 +120,76 @@ build/
       com/example/inventory/Main.class
 ```
 
-Mỗi thư mục con trong `build/mods` là một exploded module: có `module-info.class` và các class thuộc module đó. Thư mục gốc `build/mods` là module path trong các lệnh tiếp theo.
+Each subdirectory under `build/mods` is an exploded module: it contains `module-info.class` and the classes belonging to that module. The root `build/mods` directory serves as the module path in subsequent commands.
 
-Với Maven hoặc Gradle, build tool có thể tạo modular JAR hoặc module output tương ứng. Dù dùng build tool nào, kết quả cần có module descriptor và dependency module ở vị trí mà `--module-path` có thể tìm thấy.
+With Maven or Gradle, the build tool can produce modular JARs or corresponding module output. Regardless of which build tool you use, the result must place the module descriptors and dependency modules where `--module-path` can find them.
 
-## 4. Xác định module chính bằng --module
+## 4. Specifying the Main Module with --module
 
-`--module` (viết tắt `-m`) nhận tên module chính và tùy chọn tên lớp main theo cú pháp:
+`--module` (abbreviated `-m`) accepts the main module name and optionally the main class name using the syntax:
 
 ```text
 module-name/main-class
 ```
 
-Ví dụ:
+Example:
 
 ```powershell
 --module com.example.inventory/com.example.inventory.Main
 ```
 
-Trong đó:
+Where:
 
-- `com.example.inventory` là tên module khai báo trong `module-info.java`.
-- `com.example.inventory.Main` là fully qualified name của lớp có phương thức `public static void main(String[] args)`.
-- Module chính phải được tìm thấy trên module path.
+- `com.example.inventory` is the module name declared in `module-info.java`.
+- `com.example.inventory.Main` is the fully qualified name of the class with `public static void main(String[] args)`.
+- The main module must be discoverable on the module path.
 
-Phần `/main-class` có thể bỏ qua nếu main class đã được ghi trong metadata của modular JAR, chẳng hạn bằng `jar --main-class` khi tạo JAR. Với exploded module hoặc khi muốn lệnh đóng gói tường minh, hãy chỉ rõ main class.
+The `/main-class` part can be omitted if the main class was already recorded in the modular JAR's metadata, such as via `jar --main-class` when creating the JAR. For exploded modules or when you want the packaging command to be explicit, specify the main class.
 
-Không dùng `--main-class` cùng `--module`. Tùy chọn `--main-class` dành cho quy trình `--main-jar`; với modular app, lớp main được đặt ngay sau dấu gạch chéo trong giá trị `--module`.
+Do not use `--main-class` together with `--module`. The `--main-class` option belongs to the `--main-jar` workflow; for modular apps, the main class goes right after the slash in the `--module` value.
 
-## 5. Chỉ định module path bằng --module-path
+## 5. Specifying the Module Path with --module-path
 
-`--module-path` (viết tắt `-p`) cho `jpackage` biết vị trí chứa module chính và các module dependency. Mỗi phần tử có thể là:
+`--module-path` (abbreviated `-p`) tells `jpackage` where the main module and dependency modules are located. Each element can be:
 
-- Thư mục chứa các exploded module.
-- Đường dẫn tới một modular JAR.
-- Một vị trí module hợp lệ khác được công cụ module hỗ trợ.
+- A directory containing exploded modules.
+- A path to a modular JAR.
+- Another valid module location supported by the module tools.
 
-Ví dụ với các exploded module:
+Example with exploded modules:
 
 ```powershell
 jpackage --type app-image --name Inventory --module-path build/mods --module com.example.inventory/com.example.inventory.Main --dest build/packages
 ```
 
-Nếu module nằm ở nhiều vị trí, có thể truyền nhiều phần tử trong module path. Dấu phân cách đường dẫn phụ thuộc hệ điều hành:
+If modules reside in multiple locations, you can pass multiple elements in the module path. The path separator depends on the operating system:
 
-| Nền tảng | Dấu phân cách các phần tử module path |
+| Platform | Module Path Element Separator |
 | --- | --- |
-| Windows | Dấu chấm phẩy `;` |
-| Linux | Dấu hai chấm `:` |
-| macOS | Dấu hai chấm `:` |
+| Windows | Semicolon `;` |
+| Linux | Colon `:` |
+| macOS | Colon `:` |
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ```powershell
 jpackage --type app-image --name Inventory --module-path "build/mods;build/external-mods" --module com.example.inventory/com.example.inventory.Main --dest build/packages
 ```
 
-Mỗi phần tử trong module path phải thực sự chứa module mà ứng dụng cần. Nếu module dependency nằm trong modular JAR ở thư mục riêng, thêm thư mục đó vào module path; không đưa thư mục source code chưa biên dịch vào.
+Each element in the module path must actually contain modules needed by the application. If dependency modules are in modular JARs in a separate directory, add that directory to the module path; do not pass an uncompiled source directory.
 
-## 6. Runtime image được tạo từ đồ thị dependency
+## 6. Runtime Image Created from the Dependency Graph
 
-Khi chỉ định `--module`, `jpackage` gọi `jlink` để tạo runtime image nếu bạn không truyền `--runtime-image`. Runtime image chứa:
+When `--module` is specified, `jpackage` invokes `jlink` to create a runtime image unless you pass `--runtime-image`. The runtime image contains:
 
-- Module chính của ứng dụng.
-- Các module dependency bắc cầu cần thiết để module chính hoạt động.
-- Các module JDK được kéo vào từ dependency graph.
-- Các module bổ sung được yêu cầu qua `--add-modules`.
+- The application's main module.
+- Transitive dependency modules required for the main module to work.
+- JDK modules pulled in from the dependency graph.
+- Additional modules requested via `--add-modules`.
 
-Với ví dụ ở trên, module chính `com.example.inventory` yêu cầu `com.example.persistence` và `java.logging`. `jlink` phân giải đồ thị module để tạo runtime tương ứng; không cần tự liệt kê lại mọi dependency bắc cầu nếu module descriptor đã khai báo đúng.
+In the example above, the main module `com.example.inventory` requires `com.example.persistence` and `java.logging`. `jlink` resolves the module graph to produce the corresponding runtime; you do not need to re-list every transitive dependency manually if the module descriptors are declared properly.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -203,137 +203,137 @@ flowchart TD
     H --> I["Native installer"]
 ```
 
-Runtime image được tạo để chạy ứng dụng. Nó không phải một JDK đầy đủ để tiếp tục biên dịch source code.
+The runtime image is built for running the application. It is not a full JDK for compiling source code further.
 
-## 7. Bổ sung module bằng --add-modules
+## 7. Adding Modules with --add-modules
 
-Thông thường, module chính và các dependency được khai báo bằng `requires` đã đủ để tạo runtime. Trong một số trường hợp, ứng dụng cần module bổ sung được nạp động hoặc không xuất hiện trong dependency graph tĩnh. Có thể chỉ định các module đó bằng `--add-modules`:
+Normally, the main module and dependencies declared with `requires` are sufficient to build the runtime. In some cases, the application needs additional modules that are loaded dynamically or do not appear in the static dependency graph. You can specify those modules using `--add-modules`:
 
 ```powershell
 jpackage --type app-image --name Inventory --module-path build/mods --module com.example.inventory/com.example.inventory.Main --add-modules java.xml --dest build/packages
 ```
 
-Ví dụ này thêm module `java.xml` vào tập module gốc được truyền cho `jlink`. Chỉ thêm module khi ứng dụng thực sự cần nó; thêm nhiều module không sử dụng làm runtime lớn hơn và tăng số thành phần cần cập nhật.
+This example adds the `java.xml` module to the root module set passed to `jlink`. Only add modules when the application actually needs them; adding unused modules increases the runtime size and the number of components requiring updates.
 
-`--add-modules` không thay thế `requires` trong module descriptor. Nếu mã nguồn của một module gọi trực tiếp API thuộc module khác, hãy khai báo dependency đúng bằng `requires`. `--add-modules` phục vụ việc đưa thêm module vào runtime image khi dependency không được kéo vào từ module graph thông thường.
+`--add-modules` does not replace `requires` in the module descriptor. If a module's source code directly calls APIs from another module, declare the dependency properly using `requires`. `--add-modules` is for adding extra modules to the runtime image when dependencies are not pulled in via the normal module graph.
 
-## 8. Kiểm tra module descriptor và module path
+## 8. Verifying Module Descriptors and the Module Path
 
-Trước khi đóng gói, xác nhận module chính có thể được tìm thấy và dependency graph giải quyết được:
+Before packaging, confirm that the main module can be found and the dependency graph resolves:
 
 ```powershell
 java --module-path build/mods --describe-module com.example.inventory
 java --module-path build/mods --validate-modules
 ```
 
-Lệnh đầu mô tả module có tên `com.example.inventory`. Lệnh thứ hai kiểm tra tính hợp lệ của các module được tìm thấy trên module path. Sau đó chạy thử ứng dụng:
+The first command describes the module named `com.example.inventory`. The second validates the modules found on the module path. Then test-run the application:
 
 ```powershell
 java --module-path build/mods --module com.example.inventory/com.example.inventory.Main
 ```
 
-Chạy thử bằng module launcher giúp phát hiện lỗi resolution, thiếu package export, sai tên module hoặc main class trước khi đóng gói.
+Testing with the module launcher helps catch resolution errors, missing package exports, wrong module names, or wrong main classes before packaging.
 
-Nếu đầu vào là modular JAR, có thể kiểm tra descriptor:
+If the input is a modular JAR, you can inspect the descriptor:
 
 ```powershell
 jar --describe-module --file build/lib/com.example.inventory.jar
 ```
 
-Kết quả cần xác nhận tên module, các directive `requires`, `exports`, `uses` và `provides` nếu ứng dụng có dùng service. Tên module trong lệnh `--module` phải khớp với tên module thực tế, không nhất thiết giống tên file JAR.
+The output should confirm the module name, `requires`, `exports`, `uses`, and `provides` directives if the application uses services. The module name in `--module` must match the actual module name, which does not necessarily match the JAR filename.
 
-## 9. Tạo application image cho modular app
+## 9. Creating an Application Image for a Modular App
 
-Sau khi build và kiểm tra module path, tạo application image:
+After building and verifying the module path, create the application image:
 
 ```powershell
 jpackage --type app-image --name Inventory --module-path build/mods --module com.example.inventory/com.example.inventory.Main --app-version 1.0.0 --dest build/packages
 ```
 
-Trên Windows, launcher thường nằm tại:
+On Windows, the launcher is typically located at:
 
 ```powershell
 & "build/packages/Inventory/Inventory.exe"
 ```
 
-Application image chứa launcher và runtime image được tạo từ module graph. Chạy launcher thực tế để kiểm tra ứng dụng sử dụng runtime đi kèm, thay vì chỉ kiểm tra bằng JDK đang cài trên máy build.
+The application image contains the launcher and the runtime image built from the module graph. Run the actual launcher to verify the application uses the bundled runtime, rather than testing only with the JDK installed on the build machine.
 
-Nếu muốn tạo installer trực tiếp, có thể thay `--type app-image` bằng loại package phù hợp nền tảng, ví dụ `msi` trên Windows:
+If you want to create an installer directly, replace `--type app-image` with the platform-appropriate package type, such as `msi` on Windows:
 
 ```powershell
 jpackage --type msi --name Inventory --module-path build/mods --module com.example.inventory/com.example.inventory.Main --app-version 1.0.0 --dest build/installers
 ```
 
-Native installer phải được tạo trên hệ điều hành đích. Windows tạo MSI/EXE, macOS tạo PKG/DMG và Linux tạo DEB/RPM theo khả năng của nền tảng cùng prerequisite tương ứng.
+Native installers must be built on the target operating system. Windows produces MSI/EXE, macOS produces PKG/DMG, and Linux produces DEB/RPM according to platform capabilities and respective prerequisites.
 
-## 10. Tạo runtime image riêng bằng jlink
+## 10. Creating a Separate Runtime Image with jlink
 
-Trong phần lớn trường hợp, để `jpackage` tự gọi `jlink` là đủ. Nếu cần kiểm soát runtime rõ hơn hoặc tái sử dụng runtime đã chuẩn bị, có thể tạo runtime riêng trước.
+In most cases, letting `jpackage` invoke `jlink` automatically is enough. If you need finer control over the runtime or want to reuse a prepared runtime, create a separate runtime beforehand.
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ```powershell
 jlink --module-path "$env:JAVA_HOME/jmods;build/mods" --add-modules com.example.inventory --output build/runtime
 ```
 
-`jlink` lấy module chính và dependency bắc cầu để tạo runtime tại `build/runtime`. Sau đó truyền runtime này cho `jpackage`:
+`jlink` takes the main module and transitive dependencies to create a runtime at `build/runtime`. Then pass this runtime to `jpackage`:
 
 ```powershell
 jpackage --type app-image --name Inventory --module-path build/mods --module com.example.inventory/com.example.inventory.Main --runtime-image build/runtime --dest build/packages
 ```
 
-Khi có `--runtime-image`, `jpackage` sao chép runtime đã tạo vào application image thay vì tự tạo runtime mới. Runtime phải được tạo bằng JDK tương thích và cho đúng hệ điều hành/kiến trúc đích.
+When `--runtime-image` is provided, `jpackage` copies the prepared runtime into the application image instead of generating a new runtime. The runtime must be created with a compatible JDK and for the exact target operating system/architecture.
 
-## 11. Lưu ý về automatic module và dependency bên thứ ba
+## 11. Notes on Automatic Modules and Third-Party Dependencies
 
-Một JAR không có `module-info.class` có thể được Java xem là automatic module khi đặt trên module path. Automatic module giúp ứng dụng chuyển dần từ classpath sang module path, nhưng không có module descriptor tường minh để `jlink` liên kết vào runtime image.
+A JAR without `module-info.class` can be treated by Java as an automatic module when placed on the module path. Automatic modules help applications migrate gradually from the classpath to the module path, but they lack an explicit module descriptor for `jlink` to link into a runtime image.
 
-Vì `jpackage` dùng `jlink` để tạo runtime cho ứng dụng modular, dependency graph cần gồm các module có thể liên kết. Nếu `jlink` báo lỗi automatic module, hãy:
+Because `jpackage` uses `jlink` to build the runtime for modular applications, the dependency graph must consist of linkable modules. If `jlink` reports an automatic module error:
 
-1. Kiểm tra dependency JAR nào chưa có module descriptor.
-2. Ưu tiên phiên bản thư viện có explicit module descriptor do nhà phát triển thư viện cung cấp.
-3. Cập nhật module path và `requires` theo tên module thực tế.
-4. Chạy lại `java --validate-modules` và lệnh đóng gói.
+1. Check which dependency JARs lack a module descriptor.
+2. Prefer library versions with an explicit module descriptor supplied by the library maintainers.
+3. Update the module path and `requires` clauses to match the actual module names.
+4. Re-run `java --validate-modules` and the packaging command.
 
-Không chỉ thêm tên automatic module vào `--add-modules` để kỳ vọng khắc phục lỗi liên kết. `--add-modules` chọn module gốc; nó không biến automatic module thành explicit module.
+Do not simply add the automatic module's name to `--add-modules` expecting to fix the linking error. `--add-modules` selects root modules; it does not turn an automatic module into an explicit module.
 
-Nếu dependency quan trọng chưa có bản modular và không thể chuyển đổi an toàn, hãy đánh giá lại cách đóng gói ứng dụng theo classpath bằng `--input`/`--main-jar`. Lựa chọn mô hình đóng gói cần phản ánh dependency thực tế của ứng dụng.
+If a critical dependency does not yet have a modular release and cannot be converted safely, re-evaluate packaging the application as a classpath app using `--input`/`--main-jar`. The choice of packaging model should reflect the application's actual dependencies.
 
-## 12. ServiceLoader và service binding từ JDK 25
+## 12. ServiceLoader and Service Binding from JDK 25
 
-Ứng dụng modular có thể khai báo service interface bằng `uses` và provider bằng `provides ... with ...` trong module descriptor. `jlink` có tùy chọn `--bind-services` để liên kết các module provider và dependency của chúng vào runtime image.
+A modular application can declare a service interface with `uses` and a provider with `provides ... with ...` in the module descriptor. `jlink` provides the `--bind-services` option to link provider modules and their dependencies into the runtime image.
 
-Từ JDK 25, runtime image do `jpackage` tạo không còn tự động bao gồm service bindings như các bản trước. Nếu ứng dụng dựa vào provider được tìm thấy qua service binding, cần cân nhắc truyền `--bind-services` cho `jlink` thông qua `--jlink-options`.
+Starting in JDK 25, runtime images created by `jpackage` no longer automatically include service bindings as in earlier releases. If an application relies on providers discovered via service binding, consider passing `--bind-services` to `jlink` via `--jlink-options`.
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ```powershell
 jpackage --type app-image --name Inventory --module-path build/mods --module com.example.inventory/com.example.inventory.Main --jlink-options "--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services" --dest build/packages
 ```
 
-Khi tự chỉ định `--jlink-options`, cần truyền lại các tùy chọn mặc định muốn giữ: `--strip-native-commands`, `--strip-debug`, `--no-man-pages` và `--no-header-files`. Chỉ thêm `--bind-services` nếu ứng dụng thực sự cần liên kết service provider; sau khi đóng gói, kiểm thử việc tải provider trên runtime đi kèm.
+When specifying `--jlink-options` yourself, re-pass the default options you want to keep: `--strip-native-commands`, `--strip-debug`, `--no-man-pages`, and `--no-header-files`. Only add `--bind-services` if the application genuinely needs service provider binding; after packaging, test provider loading on the bundled runtime.
 
-## 13. Những lỗi thường gặp khi đóng gói modular
+## 13. Common Errors When Packaging Modular Apps
 
-| Triệu chứng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy main module | Module path không chứa module chính hoặc tên module sai | Kiểm tra `module-info.class` và `--module-path` |
-| Module resolution thất bại | Thiếu dependency module hoặc sai tên trong `requires` | Bổ sung module vào module path và sửa descriptor |
-| Package không export | Module dependency không export package cần truy cập | Khai báo `exports` đúng phạm vi API |
-| Không tìm thấy main class | Sai tên lớp sau dấu `/` hoặc module không có main class đã ghi | Xác nhận fully qualified name và metadata JAR |
-| `jlink` báo automatic module | Dependency JAR chưa có explicit module descriptor | Dùng dependency modular hoặc chọn chiến lược classpath phù hợp |
-| Runtime thiếu module nạp động | Module không xuất hiện trong dependency graph | Cân nhắc thêm `--add-modules` |
-| Không tìm thấy service provider | Runtime thiếu service binding trên JDK 25+ | Kiểm tra `uses`/`provides` và cân nhắc `--bind-services` |
-| Chạy trên máy build nhưng lỗi máy khác | Runtime hoặc native dependency không phù hợp nền tảng | Build và kiểm thử image trên đúng OS/CPU đích |
+| Main module not found | Module path does not contain the main module or module name is wrong | Check `module-info.class` and `--module-path` |
+| Module resolution fails | Missing dependency module or wrong name in `requires` | Add module to module path and fix descriptor |
+| Package not exported | Dependency module does not export the accessed package | Declare `exports` with the proper API scope |
+| Main class not found | Wrong class name after `/` or module lacks recorded main class | Confirm fully qualified name and JAR metadata |
+| `jlink` reports automatic module | Dependency JAR lacks an explicit module descriptor | Use modular dependencies or choose an appropriate classpath strategy |
+| Runtime missing dynamically loaded module | Module does not appear in the dependency graph | Consider adding `--add-modules` |
+| Service provider not found | Runtime lacks service bindings on JDK 25+ | Check `uses`/`provides` and consider `--bind-services` |
+| Runs on build machine but fails elsewhere | Runtime or native dependency does not match target platform | Build and test the image on the target OS/CPU |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Một ứng dụng có hai module:
+An application has two modules:
 
-- `com.example.billing` chứa `com.example.billing.Main`.
-- `com.example.storage` cung cấp API mà billing sử dụng.
+- `com.example.billing` contains `com.example.billing.Main`.
+- `com.example.storage` provides APIs used by billing.
 
-Module descriptor của billing có:
+The module descriptor of billing has:
 
 ```java
 module com.example.billing {
@@ -341,31 +341,31 @@ module com.example.billing {
 }
 ```
 
-Các module đã build vào thư mục `build/mods`.
+The modules are built into `build/mods`.
 
-Hãy trả lời:
+Answer the following:
 
-1. Tùy chọn nào chỉ định thư mục chứa module?
-2. Giá trị `--module` nào xác định module chính và main class?
-3. Có cần truyền `--main-jar` cùng `--module` không?
-4. Runtime image có tự đưa `com.example.storage` vào không?
-5. Nếu cần thêm module JDK được nạp động, dùng tùy chọn nào?
-6. Nếu dependency storage là automatic module và `jlink` từ chối liên kết, chỉ thêm tên nó vào `--add-modules` có giải quyết được không?
+1. Which option specifies the directory containing the modules?
+2. Which `--module` value specifies the main module and main class?
+3. Should `--main-jar` be passed along with `--module`?
+4. Does the runtime image automatically include `com.example.storage`?
+5. If an extra dynamically loaded JDK module is needed, which option is used?
+6. If the storage dependency is an automatic module and `jlink` refuses to link it, will merely adding its name to `--add-modules` solve the problem?
 
-**Đáp án:**
+**Answers:**
 
 1. `--module-path build/mods`.
 2. `com.example.billing/com.example.billing.Main`.
-3. Không. `--module` và `--main-jar` là hai lựa chọn điểm vào loại trừ lẫn nhau.
-4. Có, nếu module storage được khai báo bằng `requires` và có thể được phân giải trên module path; runtime image chứa module chính cùng dependency bắc cầu.
+3. No. `--module` and `--main-jar` are mutually exclusive entry point options.
+4. Yes, if the storage module is declared via `requires` and can be resolved on the module path; the runtime image includes the main module along with its transitive dependencies.
 5. `--add-modules`.
-6. Không. Cần dependency có explicit module descriptor hoặc chọn cách đóng gói khác phù hợp với ứng dụng.
+6. No. You need a dependency with an explicit module descriptor or a different packaging approach suited to the application.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đóng gói ứng dụng modular bằng `jpackage` dùng `--module-path` để tìm module đã build và `--module module-name/main-class` để xác định điểm vào.** `jpackage` dùng module chính cùng dependency graph để tạo runtime image bằng `jlink`; có thể thêm module gốc bằng `--add-modules` hoặc cung cấp runtime riêng qua `--runtime-image`. Module dependency phải được phân giải và liên kết hợp lệ. Từ JDK 25, nếu ứng dụng cần service binding, hãy cân nhắc `--bind-services` qua `--jlink-options` và kiểm thử provider trên runtime đã đóng gói.
+**Packaging modular applications with `jpackage` uses `--module-path` to locate built modules and `--module module-name/main-class` to specify the entry point.** `jpackage` uses the main module and dependency graph to create a runtime image with `jlink`; you can add root modules with `--add-modules` or supply a custom runtime via `--runtime-image`. Dependency modules must resolve and link cleanly. Starting in JDK 25, if the application needs service binding, consider `--bind-services` via `--jlink-options` and test providers on the packaged runtime.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)
 - [Oracle Java SE 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)

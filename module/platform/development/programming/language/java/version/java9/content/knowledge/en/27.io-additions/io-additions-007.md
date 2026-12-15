@@ -1,31 +1,31 @@
-# Quyền đóng luồng vào và luồng ra: ai sở hữu và ai chịu trách nhiệm?
+# Stream Closing Responsibility: Who Owns and Who Is Responsible?
 
-Trong Java, `InputStream` và `OutputStream` thường đại diện cho tài nguyên cần được giải phóng như file, socket hoặc pipe. Gọi `close()` kết thúc việc sử dụng luồng theo hợp đồng của implementation và có thể giải phóng tài nguyên hệ thống. Khi nhiều phương thức cùng sử dụng một luồng, cần xác định rõ phương thức nào có trách nhiệm đóng nó.
+In Java, `InputStream` and `OutputStream` typically represent resources that must be released, such as files, sockets, or pipes. Calling `close()` ends usage of the stream according to the implementation's contract and can release system resources. When multiple methods use the same stream, it must be clear which method is responsible for closing it.
 
-Java không có cơ chế ownership trong hệ thống kiểu để tự ngăn một phương thức đóng luồng do nơi khác mở. Trách nhiệm này được xác định bằng hợp đồng API: nơi tạo và sở hữu tài nguyên thường đóng nó; nơi chỉ nhận một luồng để xử lý thường mượn luồng và để bên gọi quyết định thời điểm đóng, trừ khi tài liệu phương thức nói rõ quyền sở hữu được chuyển giao.
+Java has no ownership mechanism in its type system to automatically prevent a method from closing a stream opened elsewhere. This responsibility is defined by API contracts: the place that creates and owns a resource usually closes it; a place that only receives a stream to process typically borrows the stream and lets the caller decide when to close it, unless the method's documentation explicitly states that ownership is transferred.
 
-## 1. `close()` làm gì?
+## 1. What Does `close()` Do?
 
-`InputStream` và `OutputStream` đều triển khai `Closeable` và `AutoCloseable`. Vì vậy, chúng có thể được quản lý bằng `try-with-resources`. `close()` thường giải phóng tài nguyên gắn với luồng, chẳng hạn file descriptor hoặc kết nối. Sau khi đóng, các thao tác đọc/ghi tiếp theo thường không còn hợp lệ theo hợp đồng của implementation và có thể ném `IOException`.
+Both `InputStream` and `OutputStream` implement `Closeable` and `AutoCloseable`. Therefore, they can be managed with `try-with-resources`. `close()` typically releases the resource attached to the stream, such as a file descriptor or connection. After closing, subsequent read/write operations are generally no longer valid under the implementation's contract and may throw `IOException`.
 
-Đóng luồng vào và luồng ra là hai thao tác riêng. Với file, chương trình có thể mở một input stream và một output stream độc lập rồi phải đóng cả hai. Với một số loại tài nguyên như socket, stream được lấy từ socket có quan hệ vòng đời với socket; đóng stream có thể đóng luôn socket liên quan. Hãy đọc tài liệu của API tạo ra stream để hiểu chính xác phạm vi ảnh hưởng của `close()`.
+Closing an input stream and closing an output stream are two separate operations. For files, a program may open an independent input stream and output stream and must close both. For some resource types such as sockets, streams obtained from a socket share a lifecycle with the socket; closing the stream may also close the associated socket. Read the documentation of the API creating the stream to understand the exact scope of `close()`.
 
-`close()` không đồng nghĩa với `flush()`. `flush()` yêu cầu dữ liệu đang đệm ở đầu ra được đẩy xuống tầng bên dưới, còn `close()` kết thúc việc sử dụng tài nguyên. Các lớp đệm như `BufferedOutputStream` và `BufferedWriter` flush phần dữ liệu còn lại khi đóng. Nếu cần dữ liệu được đẩy đi trước khi tiếp tục dùng luồng, hãy gọi `flush()` theo hợp đồng của ứng dụng; việc flush không thay thế trách nhiệm đóng tài nguyên.
+`close()` is not the same as `flush()`. `flush()` requests that buffered output data be pushed down to the underlying layer, whereas `close()` ends usage of the resource. Buffering classes like `BufferedOutputStream` and `BufferedWriter` flush remaining data upon closing. If data needs to be pushed out while continuing to use the stream, call `flush()` per the application's contract; flushing does not replace the responsibility to close the resource.
 
-## 2. Quy tắc ownership: ai mở thì người đó đóng
+## 2. Ownership Rules: Whoever Opens It, Closes It
 
-Có thể áp dụng các quy tắc thực hành sau:
+You can apply the following practical rules:
 
-1. **Phương thức tự mở tài nguyên:** phương thức đó sở hữu tài nguyên và phải đóng nó, thường bằng `try-with-resources` ngay trong phạm vi mở.
-2. **Phương thức nhận stream do caller truyền vào:** mặc định phương thức chỉ mượn stream. Nó đọc/ghi theo nhiệm vụ được giao nhưng không tự đóng stream; caller vẫn sở hữu và chịu trách nhiệm đóng.
-3. **Phương thức trả về một stream mới mở:** caller nhận quyền quản lý vòng đời và phải đóng stream sau khi dùng.
-4. **Phương thức nhận quyền sở hữu theo thỏa thuận riêng:** nếu API chủ ý tiếp nhận ownership và tự đóng stream, điều đó phải được ghi rõ trong tài liệu phương thức. Caller không tiếp tục sử dụng stream sau khi chuyển giao.
+1. **A method opens a resource itself:** that method owns the resource and must close it, typically with `try-with-resources` right within the opening scope.
+2. **A method receives a stream passed by the caller:** by default, the method only borrows the stream. It reads/writes as tasked but does not close the stream; the caller still owns it and is responsible for closing it.
+3. **A method returns a newly opened stream:** the caller receives lifecycle management responsibility and must close the stream after use.
+4. **A method takes ownership by explicit agreement:** if an API intentionally takes ownership and closes the stream itself, that must be clearly documented in the method's documentation. The caller must not continue using the stream after transfer.
 
-Đây là quy ước thiết kế API, không phải quyền được trình biên dịch kiểm tra. Tên phương thức, Javadoc và tài liệu cần nói rõ phương thức có đóng stream được truyền vào hay không. Không nên để caller phải đoán.
+This is an API design convention, not a permission checked by the compiler. Method names, Javadoc, and documentation should state clearly whether a method closes the passed-in stream. Callers should never have to guess.
 
-## 3. Phương thức mượn stream không nên tự đóng
+## 3. Methods Borrowing a Stream Should Not Close It
 
-Ví dụ một hàm sao chép dữ liệu từ input sang output. Hai stream được caller truyền vào, vì vậy hàm chỉ thực hiện đọc và ghi:
+Consider a function that copies data from input to output. Both streams are passed in by the caller, so the function only performs reads and writes:
 
 ```java
 static void copy(InputStream input, OutputStream output) throws IOException {
@@ -37,9 +37,9 @@ static void copy(InputStream input, OutputStream output) throws IOException {
 }
 ```
 
-Hàm `copy` không mở stream và cũng không đóng chúng. Caller có thể tiếp tục đọc từ input hoặc ghi thêm vào output sau khi `copy` kết thúc. Nếu hàm đặt các stream được truyền vào trong `try-with-resources`, nó sẽ đóng tài nguyên mà caller đang sở hữu và có thể làm hỏng những thao tác tiếp theo.
+The `copy` function neither opens the streams nor closes them. The caller can continue reading from input or writing more to output after `copy` finishes. If the function placed the passed-in streams inside `try-with-resources`, it would close resources owned by the caller and could break subsequent operations.
 
-Cách gọi phù hợp khi caller mở cả hai file:
+Proper calling pattern when the caller opens both files:
 
 ```java
 try (InputStream input = Files.newInputStream(source);
@@ -48,13 +48,13 @@ try (InputStream input = Files.newInputStream(source);
 }
 ```
 
-Caller mở hai stream và cũng đóng cả hai. Khi khối `try` kết thúc, Java đóng tài nguyên theo thứ tự ngược với thứ tự khai báo: `output` được đóng trước, sau đó `input`. Nếu `copy` ném exception, cả hai stream vẫn được đóng.
+The caller opens both streams and also closes both. When the `try` block exits, Java closes the resources in reverse declaration order: `output` is closed first, then `input`. If `copy` throws an exception, both streams are still closed.
 
-Nếu `copy` cần flush output trước khi trả về, hãy ghi rõ điều đó trong hợp đồng hoặc để caller tự gọi `flush()`. Không tự ý đóng output chỉ để buộc dữ liệu được flush.
+If `copy` needs to flush output before returning, document that explicitly in its contract or let the caller invoke `flush()`. Do not close output arbitrarily just to force data to be flushed.
 
-## 4. Phương thức tự mở stream phải đóng stream
+## 4. Methods Opening a Stream Must Close It
 
-Khi một phương thức tự tạo stream từ `Path`, nó cũng chịu trách nhiệm giải phóng tài nguyên đó:
+When a method creates a stream from a `Path` itself, it is also responsible for releasing that resource:
 
 ```java
 static void printFile(Path path) throws IOException {
@@ -68,9 +68,9 @@ static void printFile(Path path) throws IOException {
 }
 ```
 
-Ở đây phương thức tự mở `input`, nên nó đóng stream khi hoàn tất, kể cả khi vòng lặp ném exception. `System.out` là stream chuẩn của tiến trình và không thuộc quyền sở hữu của phương thức; ví dụ không đóng `System.out`.
+Here the method opens `input` itself, so it closes the stream when done, even if the loop throws an exception. `System.out` is the process's standard stream and is not owned by the method; the example does not close `System.out`.
 
-Một trường hợp khác là factory mở stream rồi trả về:
+Another case is a factory that opens a stream and returns it:
 
 ```java
 static InputStream openFile(Path path) throws IOException {
@@ -78,63 +78,63 @@ static InputStream openFile(Path path) throws IOException {
 }
 ```
 
-Caller nhận một stream đang mở và phải quản lý nó:
+The caller receives an open stream and must manage it:
 
 ```java
 try (InputStream input = openFile(path)) {
-    // Đọc dữ liệu ở đây.
+    // Read data here.
 }
 ```
 
-Không đóng stream trước khi trả về, vì caller cần dùng nó. Cũng không nên trả về một stream đã được đóng trong phạm vi factory.
+Do not close the stream before returning, because the caller needs to use it. Also do not return a stream that was already closed within the factory scope.
 
-## 5. Wrapper thường đóng luôn stream bên dưới
+## 5. Wrappers Usually Close the Underlying Stream Too
 
-Các lớp như `BufferedInputStream`, `BufferedOutputStream`, `DataInputStream`, `DataOutputStream`, `InputStreamReader` và `BufferedReader` thường bọc một stream hoặc reader khác. Khi đóng wrapper, thao tác `close()` được chuyển tiếp xuống tài nguyên bên dưới theo hợp đồng của lớp wrapper.
+Classes such as `BufferedInputStream`, `BufferedOutputStream`, `DataInputStream`, `DataOutputStream`, `InputStreamReader`, and `BufferedReader` typically wrap another stream or reader. When the wrapper is closed, the `close()` operation is forwarded to the underlying resource per the wrapper class's contract.
 
-Ví dụ:
+Example:
 
 ```java
 InputStream raw = Files.newInputStream(path);
 try (InputStream input = new BufferedInputStream(raw)) {
-    // Đọc từ input.
+    // Read from input.
 }
 ```
 
-Khi `input` được đóng, `BufferedInputStream` đóng `raw` cùng với nó. Wrapper đang quản lý stream bên dưới.
+When `input` is closed, `BufferedInputStream` closes `raw` along with it. The wrapper manages the underlying stream.
 
-Không cần khai báo cả `raw` và `input` như hai tài nguyên độc lập trong cùng một `try-with-resources` nếu wrapper đã chịu trách nhiệm đóng delegate:
+There is no need to declare both `raw` and `input` as two independent resources in the same `try-with-resources` if the wrapper already takes responsibility for closing its delegate:
 
 ```java
-// Tránh đóng cùng một delegate hai lần qua hai biến resource.
+// Avoid closing the same delegate twice via two resource variables.
 InputStream raw = Files.newInputStream(path);
 try (InputStream input = new BufferedInputStream(raw)) {
-    // Đọc dữ liệu.
+    // Read data.
 }
 ```
 
-Điểm cần chú ý hơn là khi wrapper được tạo quanh một stream mượn từ caller. Nếu phương thức đóng wrapper, nó cũng có thể đóng stream của caller. Không được coi wrapper là một tài nguyên độc lập với delegate nếu `close()` của wrapper truyền tiếp xuống dưới.
+An even more important point is when a wrapper is created around a stream borrowed from a caller. If the method closes the wrapper, it may also close the caller's stream. Do not treat a wrapper as independent from its delegate if the wrapper's `close()` propagates downward.
 
-## 6. `try-with-resources` đóng theo thứ tự nào?
+## 6. In What Order Does `try-with-resources` Close?
 
-Java tự gọi `close()` khi rời khỏi khối `try`, dù khối đó kết thúc bình thường hay do exception. Nếu có nhiều tài nguyên, chúng được đóng theo thứ tự ngược với thứ tự khai báo. Điều này hữu ích khi tài nguyên thứ hai phụ thuộc vào tài nguyên thứ nhất: tài nguyên phụ thuộc được đóng trước.
+Java calls `close()` automatically when leaving a `try` block, whether the block finishes normally or due to an exception. If there are multiple resources, they are closed in reverse order of declaration. This is useful when the second resource depends on the first: the dependent resource is closed first.
 
 ```java
 try (InputStream input = Files.newInputStream(source);
      OutputStream output = Files.newOutputStream(target)) {
     copy(input, output);
-} // output đóng trước, input đóng sau
+} // output closes first, input closes second
 ```
 
-Nếu thân `try` ném exception và `close()` cũng ném exception, exception từ thân khối vẫn là exception chính. Exception phát sinh trong lúc đóng được lưu dưới dạng *suppressed exception* và có thể lấy bằng `getSuppressed()`. Nếu thân khối không ném exception nhưng `close()` thất bại, lỗi đóng sẽ được truyền ra caller.
+If the `try` body throws an exception and `close()` also throws an exception, the exception from the body remains the primary exception. The exception thrown while closing is recorded as a *suppressed exception* and can be retrieved via `getSuppressed()`. If the body throws no exception but `close()` fails, the closing error is propagated to the caller.
 
-Không nên tự viết `finally { input.close(); }` sơ sài rồi bỏ qua lỗi đóng hoặc vô tình che exception gốc. `try-with-resources` xử lý thứ tự đóng và suppressed exception nhất quán hơn.
+Do not write a sloppy `finally { input.close(); }` that ignores closing errors or accidentally masks the original exception. `try-with-resources` handles closing order and suppressed exceptions more consistently.
 
-## 7. Không đóng stream dùng chung của tiến trình
+## 7. Do Not Close Process-Shared Streams
 
-`System.in`, `System.out` và `System.err` là các stream chuẩn dùng chung trong toàn bộ tiến trình Java. Một thư viện hoặc helper thông thường không nên đóng chúng, vì thao tác đó có thể khiến phần còn lại của ứng dụng không thể tiếp tục đọc từ đầu vào chuẩn hoặc ghi ra đầu ra/lỗi chuẩn.
+`System.in`, `System.out`, and `System.err` are shared standard streams across the entire Java process. A normal library or helper should not close them, because doing so can prevent the rest of the application from reading standard input or writing to standard output/error.
 
-Cẩn thận khi bọc stream chuẩn:
+Be careful when wrapping standard streams:
 
 ```java
 BufferedReader reader = new BufferedReader(
@@ -142,21 +142,21 @@ BufferedReader reader = new BufferedReader(
 );
 ```
 
-Nếu đóng `reader`, thao tác đóng có thể truyền xuống `System.in`. Trong ứng dụng cần giữ đầu vào chuẩn mở cho phần khác, đừng đóng wrapper này; hãy để thành phần quản lý vòng đời tiến trình quyết định thời điểm kết thúc sử dụng stream chuẩn. Quy tắc tương tự áp dụng cho wrapper quanh `System.out` và `System.err`.
+If `reader` is closed, the close operation can propagate down to `System.in`. In an application that needs to keep standard input open for other components, do not close this wrapper; let the component managing the process lifecycle decide when to finish using standard streams. The same rule applies to wrappers around `System.out` and `System.err`.
 
-Với socket, hãy xem stream là một phần của vòng đời kết nối: tài liệu `Socket` quy định đóng stream lấy từ socket sẽ đóng socket liên quan. Nếu nhiều thành phần cùng dùng kết nối, cần có một nơi quản lý ownership và đóng socket khi không còn thành phần nào cần nó.
+For sockets, treat streams as part of the connection lifecycle: the `Socket` documentation specifies that closing a stream obtained from a socket closes the associated socket. If multiple components share a connection, one component must manage ownership and close the socket when no other component needs it.
 
-## 8. Đóng lặp lại và lớp stream tùy chỉnh
+## 8. Repeated Closing and Custom Stream Classes
 
-`Closeable` quy định rằng nếu luồng đã đóng thì gọi `close()` thêm lần nữa không có tác dụng. Nhiều stream chuẩn tuân theo hợp đồng này. Tuy nhiên, không nên dựa vào việc đóng lặp lại như một cách tổ chức ownership: một wrapper và delegate được quản lý riêng có thể gây khó hiểu, còn các implementation `AutoCloseable` tùy chỉnh không bắt buộc phải có hành vi idempotent như `Closeable`.
+`Closeable` specifies that if a stream is already closed, calling `close()` again has no effect. Many standard streams follow this contract. However, you should not rely on repeated closing as a way to organize ownership: managing a wrapper and its delegate separately can be confusing, and custom `AutoCloseable` implementations are not required to be idempotent like `Closeable`.
 
-Thiết kế rõ một nơi chịu trách nhiệm đóng mỗi tài nguyên. Nếu viết lớp tài nguyên riêng, hãy xác định rõ trạng thái sau khi đóng, hành vi khi đóng lần hai và exception có thể phát sinh; ghi các quy tắc đó trong Javadoc.
+Design one clear place responsible for closing each resource. If writing your own resource class, clearly define the post-close state, behavior on a second close, and exceptions that may be thrown; document those rules in Javadoc.
 
-## 9. Ví dụ hoàn chỉnh: kiểm tra ownership và thứ tự đóng
+## 9. Complete Example: Verifying Ownership and Closing Order
 
-Ví dụ dưới đây dùng stream theo dõi lời gọi `close()` để chứng minh ba điểm: hàm mượn stream không đóng tài nguyên, đóng wrapper đóng luôn delegate, và `try-with-resources` đóng theo thứ tự ngược. Phần cuối minh họa exception từ `close()` được giữ lại dưới dạng suppressed khi thân `try` đã thất bại.
+The example below uses streams that track `close()` calls to demonstrate three points: a function that borrows streams does not close resources, closing a wrapper also closes its delegate, and `try-with-resources` closes in reverse order. The final part illustrates that an exception from `close()` is retained as suppressed when the `try` body has already failed.
 
-Tạo tệp `StreamOwnershipDemo.java`:
+Create the file `StreamOwnershipDemo.java`:
 
 ```java
 import java.io.BufferedInputStream;
@@ -238,14 +238,14 @@ public class StreamOwnershipDemo {
 }
 ```
 
-Biên dịch bằng JDK 9 trở lên:
+Compile with JDK 9 or later:
 
 ```bash
 javac --release 9 -Xlint:all StreamOwnershipDemo.java
 java StreamOwnershipDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Copied: Java
@@ -256,17 +256,17 @@ Primary exception: body failure
 Suppressed exception: close failure
 ```
 
-`copy()` chỉ mượn hai stream nên sau khi hàm trả về, cả hai vẫn mở. Đóng `BufferedInputStream` làm delegate bị đóng theo. Hai `NamedResource` được đóng theo thứ tự `second` rồi `first`. Cuối cùng, lỗi trong thân `try` được giữ làm exception chính và lỗi khi đóng tài nguyên được đính kèm bằng `getSuppressed()`.
+`copy()` only borrows the two streams, so after the function returns, both remain open. Closing `BufferedInputStream` causes the delegate to be closed as well. The two `NamedResource` instances are closed in order `second` then `first`. Finally, the error in the `try` body is preserved as the primary exception and the resource-closing error is attached via `getSuppressed()`.
 
-## 10. Checklist khi thiết kế API nhận hoặc trả stream
+## 10. Checklist When Designing APIs That Accept or Return Streams
 
-1. Ghi rõ phương thức mở stream hay nhận stream do caller cung cấp.
-2. Nếu phương thức tự mở tài nguyên, đóng nó bằng `try-with-resources` trong cùng phạm vi.
-3. Nếu chỉ mượn stream đầu vào/đầu ra, không đóng stream hoặc wrapper có thể đóng delegate của caller.
-4. Nếu trả về stream đang mở, ghi rõ caller phải đóng nó.
-5. Nếu chuyển ownership cho phương thức khác, ghi rõ thời điểm chuyển giao và bên chịu trách nhiệm đóng.
-6. Xác định wrapper có truyền `close()` xuống delegate hay không; tránh quản lý delegate như hai resource độc lập.
-7. Dùng `try-with-resources` để bảo đảm đóng khi có exception và giữ lại suppressed exceptions.
-8. Phân biệt `flush()` với `close()`; không đóng stream chuẩn hoặc stream dùng chung của ứng dụng.
+1. Document clearly whether the method opens a stream or accepts a caller-provided stream.
+2. If the method opens a resource itself, close it with `try-with-resources` in the same scope.
+3. If only borrowing an input/output stream, do not close the stream or a wrapper that could close the caller's delegate.
+4. If returning an open stream, state clearly that the caller must close it.
+5. If transferring ownership to another method, document the transfer point and which party is responsible for closing.
+6. Determine whether a wrapper forwards `close()` to its delegate; avoid managing a delegate as two separate resources.
+7. Use `try-with-resources` to guarantee closing on exceptions and preserve suppressed exceptions.
+8. Distinguish `flush()` from `close()`; do not close standard streams or shared application streams.
 
-Quyền đóng stream trong Java là một phần của hợp đồng ownership. Thành phần mở tài nguyên thường chịu trách nhiệm đóng; thành phần chỉ mượn stream phải tôn trọng vòng đời do caller quản lý. Khi hợp đồng này rõ ràng, wrapper, luồng vào/ra và xử lý exception sẽ phối hợp an toàn hơn.
+Stream closing responsibility in Java is part of the ownership contract. The component that opens a resource is normally responsible for closing it; a component that merely borrows a stream must respect the lifecycle managed by the caller. When this contract is clear, wrappers, I/O streams, and exception handling work together safely.

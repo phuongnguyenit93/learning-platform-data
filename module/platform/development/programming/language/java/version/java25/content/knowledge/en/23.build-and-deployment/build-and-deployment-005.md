@@ -1,21 +1,21 @@
-# Kiểm tra đóng gói JAR, module, runtime image và container trên JDK 25
+# Verifying JAR, Module, Runtime Image, and Container Packaging on JDK 25
 
-Một ứng dụng Java có thể chạy tốt trong IDE nhưng thất bại sau khi đóng gói vì thiếu dependency, thiếu module, không tìm thấy service provider, thiếu native library hoặc runtime image không có dữ liệu locale cần thiết. Khi đưa ứng dụng vào container, giới hạn CPU/bộ nhớ, quyền ghi file và tín hiệu dừng của container cũng ảnh hưởng trực tiếp tới cách JVM vận hành.
+A Java application may run fine inside an IDE yet fail after packaging due to missing dependencies, missing modules, unfound service providers, missing native libraries, or a runtime image lacking necessary locale data. When placing the application into a container, CPU/memory limits, file write permissions, and container stop signals also directly affect how the JVM operates.
 
-Bài học thuộc chương **Build và triển khai** của module **Java 25** (JAVA_VERSION_JAVA25), theo đề bài **“Kiểm tra đóng gói JAR, module, runtime image và container trên JDK 25”**. Nội dung đi từ artifact JAR, module graph và dependency analysis tới runtime image bằng jlink, application package bằng jpackage, sau đó kiểm tra container image và hành vi JVM dưới resource limits. Các ví dụ dùng công cụ JDK 25 và quy trình đóng gói hiện hành.
+This lesson belongs to the **Build and Deployment** chapter of the **Java 25** module (JAVA_VERSION_JAVA25), covering the topic **"Verifying JAR, module, runtime image, and container packaging on JDK 25."** Content progresses from JAR artifacts, module graphs, and dependency analysis to runtime images via jlink and application packages via jpackage, then inspects container images and JVM behavior under resource limits. Examples use JDK 25 tools and current packaging practices.
 
-## 1. Chọn đúng loại artifact cho cách triển khai
+## 1. Choosing the right artifact type for the deployment model
 
-Không phải mọi ứng dụng Java đều cần modular JAR hoặc custom runtime. Chọn hình thức theo cách ứng dụng được chạy và yêu cầu phân phối:
+Not every Java application needs a modular JAR or custom runtime. Choose the format based on how the application will be run and distributed:
 
-| Đầu ra | Nội dung | Khi phù hợp |
+| Output | Contents | When appropriate |
 | --- | --- | --- |
-| Executable JAR | Class, resource và manifest chỉ định main class | Ứng dụng chạy bằng một Java runtime đã có |
-| JAR + dependency directory | JAR chính và các dependency riêng trong thư mục lib | Muốn kiểm soát dependency, cập nhật và kiểm tra từng artifact |
-| Modular JAR | JAR có module-info.class, khai báo requires, exports, uses, provides | Ứng dụng cần module boundaries và module resolution |
-| Custom runtime image | JVM runtime chỉ gồm các module được chọn, tạo bằng jlink | Muốn đóng gói runtime phù hợp với ứng dụng |
-| Self-contained application image/package | Launcher, ứng dụng và runtime được đóng gói bằng jpackage | Phân phối ứng dụng có launcher hoặc installer riêng cho từng OS |
-| Container image | Artifact Java và runtime trong OCI image | Triển khai qua Docker/Kubernetes hoặc nền tảng container |
+| Executable JAR | Classes, resources, and a manifest specifying the main class | Application runs on an existing Java runtime |
+| JAR + dependency directory | Main JAR and separate dependencies in a lib directory | Wanting to control, update, and inspect individual artifacts |
+| Modular JAR | JAR with module-info.class declaring requires, exports, uses, provides | Application needs module boundaries and module resolution |
+| Custom runtime image | JVM runtime containing only selected modules, created by jlink | Wanting to package a runtime tailored to the application |
+| Self-contained application image/package | Launcher, application, and runtime packaged by jpackage | Distributing an application with OS-specific launchers or installers |
+| Container image | Java artifact and runtime inside an OCI image | Deploying via Docker/Kubernetes or container platforms |
 
 ```mermaid
 flowchart TD
@@ -34,26 +34,26 @@ flowchart TD
     J --> K
 ```
 
-Các công cụ có vai trò riêng:
+Each tool has a distinct role:
 
-- **jar** tạo, liệt kê, kiểm tra và mô tả JAR.
-- **jdeps** phân tích dependency giữa class, package và module.
-- **jlink** liên kết các module thành custom Java runtime image.
-- **jpackage** tạo application image hoặc native package có runtime đi kèm.
-- **Docker/BuildKit** đóng gói artifact vào container image.
+- **jar** creates, lists, validates, and describes JARs.
+- **jdeps** analyzes dependencies across classes, packages, and modules.
+- **jlink** links modules into a custom Java runtime image.
+- **jpackage** creates an application image or native package with a bundled runtime.
+- **Docker/BuildKit** packages artifacts into container images.
 
-## 2. Executable JAR và manifest
+## 2. Executable JARs and manifests
 
-JAR là archive dựa trên ZIP, có thể chứa class, resource và thư mục META-INF. Để chạy bằng java -jar, manifest phải có Main-Class trỏ tới lớp chứa entry point.
+A JAR is a ZIP-based archive that can contain classes, resources, and a META-INF directory. To run with java -jar, the manifest must include Main-Class pointing to the class containing the entry point.
 
-Ví dụ MANIFEST.MF:
+Example MANIFEST.MF:
 
 ```text
 Manifest-Version: 1.0
 Main-Class: com.acme.shop.Main
 ```
 
-Tạo executable JAR từ thư mục class đã biên dịch:
+Create an executable JAR from the compiled classes directory:
 
 ```bash
 jar --create \
@@ -62,15 +62,15 @@ jar --create \
   -C build/classes .
 ```
 
-Chạy ứng dụng:
+Run the application:
 
 ```bash
 java -jar build/shop-service.jar
 ```
 
-java -jar sử dụng JAR được chỉ định làm nguồn class người dùng. Các thiết lập classpath bên ngoài như -cp hoặc -classpath bị bỏ qua ở chế độ này. Vì vậy, nếu ứng dụng có dependency JAR riêng, cần cấu hình manifest Class-Path hoặc dùng cách launch classpath/module phù hợp.
+java -jar uses the specified JAR as the source of user classes. External classpath settings such as -cp or -classpath are ignored in this mode. Therefore, if the application has separate dependency JARs, configure the manifest Class-Path or use an appropriate classpath/module launch method.
 
-Ví dụ manifest có dependency tương đối với JAR chính:
+Example manifest with dependencies relative to the main JAR:
 
 ```text
 Manifest-Version: 1.0
@@ -78,9 +78,9 @@ Main-Class: com.acme.shop.Main
 Class-Path: lib/postgresql.jar lib/metrics-core.jar
 ```
 
-Các entry Class-Path được phân giải tương đối với vị trí JAR khai báo chúng. Đảm bảo cấu trúc thư mục khi triển khai khớp với manifest.
+Class-Path entries are resolved relative to the location of the JAR declaring them. Ensure the directory structure at deployment matches the manifest.
 
-Nếu muốn chỉ định classpath trực tiếp:
+If you want to specify the classpath directly:
 
 ```bash
 # Linux/macOS
@@ -90,13 +90,13 @@ java -cp "build/shop-service.jar:build/lib/*" com.acme.shop.Main
 java -cp "build\shop-service.jar;build\lib\*" com.acme.shop.Main
 ```
 
-Không giả định một JAR được gọi là fat JAR hoặc uber JAR sẽ tự động giữ nguyên mọi metadata của dependency. Cần kiểm tra resource trùng tên, service descriptors, signature files, license notices và cấu hình logging sau khi hợp nhất.
+Do not assume a so-called fat JAR or uber JAR automatically preserves all dependency metadata. Check for colliding resource names, service descriptors, signature files, license notices, and logging configurations after merging.
 
-## 3. Modular JAR và module descriptor
+## 3. Modular JARs and module descriptors
 
-Một modular JAR có module-info.class ở root archive. Khi được đặt trên module path, JVM coi nó là explicit module và áp dụng module descriptor. Nếu cùng JAR được đặt trên classpath, nó hoạt động như một JAR không modular.
+A modular JAR contains module-info.class at the archive root. When placed on the module path, the JVM treats it as an explicit module and enforces its module descriptor. If the same JAR is placed on the classpath, it behaves like a non-modular JAR.
 
-Ví dụ module-info.java cho shop-service:
+Example module-info.java for shop-service:
 
 ```java
 module com.acme.shop {
@@ -110,7 +110,7 @@ module com.acme.shop {
 }
 ```
 
-Module provider có thể khai báo:
+A provider module can declare:
 
 ```java
 module com.acme.shop.payment.card {
@@ -121,18 +121,18 @@ module com.acme.shop.payment.card {
 }
 ```
 
-Các directive chính:
+Main directives:
 
-| Directive | Mục đích |
+| Directive | Purpose |
 | --- | --- |
-| requires | Khai báo module dependency |
-| requires transitive | Truyền dependency tới module đọc module hiện tại |
-| exports | Cho module khác truy cập public types của package |
-| opens | Cho phép deep reflection trong phạm vi đã khai báo |
-| uses | Khai báo module sử dụng service |
-| provides ... with ... | Khai báo module cung cấp implementation của service |
+| requires | Declares a module dependency |
+| requires transitive | Propagates the dependency to modules reading the current module |
+| exports | Allows other modules to access public types in the package |
+| opens | Permits deep reflection within the declared scope |
+| uses | Declares that the module consumes a service |
+| provides ... with ... | Declares that the module provides a service implementation |
 
-Đóng gói module sau khi compiler đã tạo module-info.class cùng các class:
+Package the module after the compiler has produced module-info.class alongside the classes:
 
 ```bash
 jar --create \
@@ -141,18 +141,18 @@ jar --create \
   -C build/classes/com.acme.shop .
 ```
 
-Chạy trên module path:
+Run on the module path:
 
 ```bash
 java --module-path "build/mods:build/lib" \
   --module com.acme.shop
 ```
 
-Trên Windows, module-path dùng dấu chấm phẩy thay cho dấu hai chấm. Dependency module phải được đặt ở vị trí mà module resolver có thể tìm thấy.
+On Windows, module-path uses semicolons instead of colons. Dependency modules must reside where the module resolver can locate them.
 
-## 4. Kiểm tra nội dung và descriptor của JAR
+## 4. Inspecting JAR contents and descriptors
 
-Không chỉ kiểm tra file có tồn tại. Hãy xác minh archive có đúng class, resource, manifest và module descriptor.
+Do not merely check that the file exists. Verify that the archive contains the right classes, resources, manifest, and module descriptor.
 
 ```bash
 jar --list --file build/shop-service.jar
@@ -160,41 +160,41 @@ jar --describe-module --file build/shop-service.jar
 jar --validate --file build/shop-service.jar
 ```
 
-Ý nghĩa:
+Meaning:
 
-- --list: liệt kê entries trong archive.
-- --describe-module: hiển thị module descriptor hoặc automatic module name được suy ra.
-- --validate: kiểm tra tính hợp lệ của nội dung JAR theo các quy tắc của công cụ.
+- --list: lists entries in the archive.
+- --describe-module: displays the module descriptor or derived automatic module name.
+- --validate: checks the validity of JAR contents according to tool rules.
 
-Với executable JAR, kiểm tra manifest:
+For executable JARs, inspect the manifest:
 
 ```bash
 jar --extract --file build/shop-service.jar META-INF/MANIFEST.MF
 ```
 
-Sau khi kiểm tra, xác nhận:
+After inspection, confirm:
 
-- Manifest có Main-Class chính xác.
-- Resource cần lúc chạy đã được đóng gói.
-- Không thiếu file cấu hình được cung cấp cùng ứng dụng.
-- Dependency JAR được đặt đúng vị trí và có thể đọc được.
-- Modular JAR có module descriptor hợp lệ.
-- Service descriptors hoặc uses/provides được giữ đúng.
-- Không có file cấu hình chứa secret hoặc thông tin môi trường production.
+- Manifest has the accurate Main-Class.
+- Resources needed at runtime are packaged.
+- No configuration files distributed with the application are missing.
+- Dependency JARs are placed in the right location and are readable.
+- Modular JARs have a valid module descriptor.
+- Service descriptors or uses/provides declarations are intact.
+- No configuration files contain secrets or production environment data.
 
-Nếu JAR được ký, hãy ký sau khi hoàn tất mọi thao tác sửa archive. Cập nhật nội dung sau khi ký sẽ làm chữ ký không còn hợp lệ. Kiểm tra chữ ký trên artifact cuối cùng:
+If the JAR is signed, sign after completing all archive modifications. Modifying contents after signing invalidates the signature. Verify the signature on the final artifact:
 
 ```bash
 jarsigner -verify -strict build/shop-service.jar
 ```
 
-Lệnh này dành cho artifact có chữ ký; nếu tổ chức không dùng JAR signing, kiểm soát tính toàn vẹn bằng checksum và chữ ký của pipeline/container registry theo chính sách phát hành.
+This command applies to signed artifacts; if the organization does not use JAR signing, enforce integrity via checksums and pipeline/container registry signatures per release policy.
 
-## 5. Phân tích dependency bằng jdeps
+## 5. Analyzing dependencies with jdeps
 
-jdeps phân tích dependency ở cấp package/class và hỗ trợ phân tích module. Đây là bước quan trọng trước khi tạo runtime image vì jlink chỉ đưa vào runtime các module được chọn cùng dependency closure của chúng.
+jdeps analyzes dependencies at the package/class level and supports module analysis. This is an important step before creating a runtime image because jlink only includes selected modules and their dependency closures in the runtime.
 
-Phân tích dependency JDK của ứng dụng classpath:
+Analyze JDK dependencies of a classpath application:
 
 ```bash
 jdeps --class-path "build/lib/*" \
@@ -202,7 +202,7 @@ jdeps --class-path "build/lib/*" \
   build/shop-service.jar
 ```
 
-Đầu ra là danh sách module JDK dạng phân cách bằng dấu phẩy, có thể dùng làm gợi ý cho jlink --add-modules. Với ứng dụng modular:
+The output is a comma-separated list of JDK modules, which can be used as input for jlink --add-modules. For modular applications:
 
 ```bash
 jdeps --module-path "build/mods:build/lib" \
@@ -213,35 +213,35 @@ jdeps --module-path "build/mods:build/lib" \
   --module com.acme.shop
 ```
 
-Các lệnh hữu ích khác:
+Other useful commands:
 
 ```bash
-# Xem dependency chi tiết
+# View detailed dependencies
 jdeps -verbose:package build/shop-service.jar
 
-# Tìm tham chiếu tới JDK internal APIs
+# Find references to JDK internal APIs
 jdeps --jdk-internals build/shop-service.jar
 
-# Tạo sơ đồ dependency ở định dạng DOT
+# Generate a dependency diagram in DOT format
 jdeps --dot-output build/jdeps-report build/shop-service.jar
 ```
 
-### Giới hạn của phân tích tĩnh
+### Limits of static analysis
 
-jdeps không thể phát hiện đầy đủ class được nạp qua reflection, tên class được tạo động, plugin nằm ngoài dependency graph hoặc mọi service provider chỉ được tìm thấy lúc runtime. Native libraries cũng cần được kiểm tra riêng.
+jdeps cannot fully detect classes loaded via reflection, dynamically constructed class names, plugins outside the dependency graph, or all service providers discovered only at runtime. Native libraries must also be checked separately.
 
-Vì vậy:
+Therefore:
 
-- Không dùng --ignore-missing-deps để che dependency chưa được giải quyết trong bước phát hành.
-- Kiểm tra module provider và service loader theo cấu hình thực tế.
-- Bổ sung module được nạp động bằng cấu hình có kiểm soát.
-- Chạy integration test trên chính runtime image được tạo.
+- Do not use --ignore-missing-deps to mask unresolved dependencies during a release step.
+- Check provider modules and service loaders against actual configuration.
+- Add dynamically loaded modules through controlled configuration.
+- Run integration tests on the exact runtime image produced.
 
-## 6. Tạo custom runtime image bằng jlink
+## 6. Creating a custom runtime image with jlink
 
-jlink kết hợp một tập module cùng dependency của chúng để tạo Java runtime image. Runtime image thường nhỏ hơn một JDK đầy đủ vì không chứa compiler, debugger và các module không được chọn.
+jlink combines a set of modules along with their dependencies to create a Java runtime image. The runtime image is typically smaller than a full JDK because it omits the compiler, debugger, and unselected modules.
 
-Với modular application:
+With a modular application:
 
 ```bash
 jlink \
@@ -254,13 +254,13 @@ jlink \
   --output build/runtime
 ```
 
-Đường dẫn module trên ví dụ dùng dấu hai chấm của Linux/macOS. Trên Windows, dùng dấu chấm phẩy. Module path có thể chứa JMOD, modular JAR hoặc exploded modules.
+The module path in the example uses Linux/macOS colons. On Windows, use semicolons. The module path can contain JMODs, modular JARs, or exploded modules.
 
-Trong ví dụ này, thư mục build/lib chỉ chứa explicit modular JAR. Nếu thư viện chỉ là automatic module hoặc JAR không có module descriptor, không đưa nó vào module path của jlink; giữ dependency ngoài runtime image hoặc thay bằng bản modular phù hợp.
+In this example, build/lib contains only explicit modular JARs. If a library is only an automatic module or a JAR without a module descriptor, do not put it on jlink's module path; keep the dependency outside the runtime image or replace it with a modularized version.
 
---add-modules chọn root module. jlink tự thêm các module dependency có quan hệ transitive cần thiết. --bind-services yêu cầu linker đưa các service provider module và dependency của chúng vào runtime image.
+--add-modules selects root modules. jlink automatically includes transitive dependency modules. --bind-services tells the linker to include service provider modules and their dependencies in the runtime image.
 
-Với ứng dụng classpath, có thể dùng jdeps --print-module-deps để xác định module JDK cần thiết, sau đó tạo runtime chỉ gồm các module JDK đó:
+For a classpath application, you can use jdeps --print-module-deps to identify required JDK modules, then create a runtime containing only those JDK modules:
 
 ```bash
 jlink \
@@ -272,24 +272,24 @@ jlink \
   --output build/runtime
 ```
 
-Danh sách trên chỉ là ví dụ. Thay bằng module thực tế mà ứng dụng và dependency sử dụng; JAR ứng dụng vẫn được triển khai bên ngoài runtime image và chạy qua classpath.
+The list above is illustrative only. Replace it with the actual modules used by the application and its dependencies; the application JAR remains deployed outside the runtime image and runs via classpath.
 
-### Dependency tự động và modular hóa
+### Automatic dependencies and modularization
 
-jlink cần module graph có descriptor rõ ràng. Một dependency chỉ là automatic module hoặc JAR trên classpath có thể chạy được với launcher thông thường nhưng không thể được liên kết như explicit module vào custom runtime image. Nếu gặp lỗi này:
+jlink requires a module graph with explicit descriptors. A dependency that is only an automatic module or a classpath JAR can run with the standard launcher, but cannot be linked as an explicit module into a custom runtime image. If you hit this error:
 
-1. Kiểm tra dependency có module-info.class hay không.
-2. Ưu tiên phiên bản thư viện có explicit module descriptor.
-3. Nếu không thể modular hóa dependency, giữ dependency đó ngoài runtime image và triển khai theo classpath/JRE phù hợp.
-4. Không tạo module descriptor giả mà chưa kiểm tra package exports, reflection và service usage.
+1. Check whether the dependency has module-info.class.
+2. Prefer a library version with an explicit module descriptor.
+3. If the dependency cannot be modularized, keep it outside the runtime image and deploy via classpath/an appropriate JRE.
+4. Do not fabricate a dummy module descriptor without verifying package exports, reflection, and service usage.
 
-## 7. ServiceLoader và thay đổi quan trọng của jpackage trên JDK 25
+## 7. ServiceLoader and an important jpackage change in JDK 25
 
-Một ứng dụng có thể chạy đúng trên JDK đầy đủ nhưng lỗi ServiceConfigurationError hoặc không tìm thấy provider sau khi tạo runtime image. Nguyên nhân có thể là service provider module không được đưa vào runtime image.
+An application may work on a full JDK yet fail with ServiceConfigurationError or missing providers after creating a runtime image. The cause may be that service provider modules were omitted from the runtime image.
 
-**Từ JDK 25, jpackage không còn đưa service bindings vào runtime image mà nó tự tạo theo mặc định.** Đây là thay đổi so với các JDK trước. Nếu ứng dụng modular sử dụng SPI hoặc ServiceLoader, cần yêu cầu linker bind service providers.
+**Starting in JDK 25, jpackage no longer includes service bindings by default in the runtime image it creates.** This is a change from prior JDKs. If a modular application uses SPI or ServiceLoader, you must tell the linker to bind service providers.
 
-Với jlink, dùng:
+With jlink, use:
 
 ```bash
 jlink \
@@ -299,7 +299,7 @@ jlink \
   --output build/runtime
 ```
 
-Với jpackage, truyền tùy chọn cho jlink:
+With jpackage, pass the option to jlink:
 
 ```bash
 jpackage \
@@ -310,7 +310,7 @@ jpackage \
   --jlink-options --bind-services
 ```
 
-Nếu cần giữ các tùy chọn mặc định khác của jpackage, có thể truyền cả nhóm tùy chọn trong một giá trị --jlink-options, bao gồm:
+If you need to preserve other jpackage default options, pass the full option group in a single --jlink-options value, including:
 
 ```bash
 jpackage \
@@ -321,23 +321,23 @@ jpackage \
   --jlink-options "--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services"
 ```
 
-Không chỉ dựa vào việc lệnh đóng gói thành công. Hãy khởi chạy image và kiểm tra từng provider mà ứng dụng cần, ví dụ JDBC driver, security provider, logging provider hoặc payment plugin. --bind-services chỉ giải quyết provider modules có mặt trên module path; dependency classpath và service descriptor của ứng dụng vẫn phải được đóng gói đúng.
+Do not rely solely on the packaging command succeeding. Launch the image and test each provider the application requires, such as JDBC drivers, security providers, logging providers, or payment plugins. --bind-services only resolves provider modules present on the module path; classpath dependencies and application service descriptors must still be packaged properly.
 
-## 8. Bổ sung module runtime theo tính năng ứng dụng
+## 8. Adding runtime modules per application feature
 
-Static dependency analysis có thể không thấy mọi module được tải qua provider, reflection hoặc cấu hình. Cần kiểm tra các tính năng đặc thù:
+Static dependency analysis may miss modules loaded via providers, reflection, or configuration. Check specific features:
 
-| Tính năng | Module có thể cần |
+| Feature | Modules that may be needed |
 | --- | --- |
-| JDBC và SQL | java.sql, module JDBC driver tương ứng |
+| JDBC and SQL | java.sql, corresponding JDBC driver module |
 | HTTP client | java.net.http |
-| TLS với thuật toán elliptic curve | jdk.crypto.ec |
-| PKCS#11/HSM | jdk.crypto.cryptoki nếu dùng provider này |
-| JNDI/DNS | java.naming, jdk.naming.dns theo provider được sử dụng |
-| JFR/recording | jdk.jfr, và module quản lý tương ứng nếu ứng dụng cần |
-| Locale ngoài tập mặc định | jdk.localedata |
+| TLS with elliptic curve algorithms | jdk.crypto.ec |
+| PKCS#11/HSM | jdk.crypto.cryptoki if using this provider |
+| JNDI/DNS | java.naming, jdk.naming.dns depending on provider used |
+| JFR/recording | jdk.jfr, and management module if needed by the app |
+| Non-default locales | jdk.localedata |
 
-Nếu runtime image cần dữ liệu locale cụ thể:
+If the runtime image needs specific locale data:
 
 ```bash
 jlink \
@@ -348,13 +348,13 @@ jlink \
   --output build/runtime
 ```
 
---include-locales cần module jdk.localedata. Không thêm locale tùy tiện; chọn các locale mà sản phẩm thực sự hỗ trợ rồi kiểm thử định dạng ngày, số, tiền tệ và collation.
+--include-locales requires the jdk.localedata module. Do not include arbitrary locales; select the locales the product genuinely supports and test date, number, currency formatting, and collation.
 
-Native library/JNI, font, CA certificates, timezone data và file hệ điều hành không được bảo đảm chỉ bằng việc chọn JDK module. Kiểm tra riêng các dependency này trên đúng OS/architecture của runtime.
+Native libraries/JNI, fonts, CA certificates, timezone data, and OS files are not guaranteed solely by selecting JDK modules. Verify these dependencies separately on the exact OS/architecture of the runtime.
 
-## 9. Kiểm tra runtime image sau khi tạo
+## 9. Verifying the runtime image after creation
 
-Một runtime image nhỏ chưa chắc là runtime image đúng. Kiểm tra module list và chạy ứng dụng từ chính image đó:
+A small runtime image is not necessarily a valid runtime image. Inspect the module list and run the application from that exact image:
 
 ```bash
 build/runtime/bin/java --version
@@ -362,7 +362,7 @@ build/runtime/bin/java --list-modules
 build/runtime/bin/java --module com.acme.shop/com.acme.shop.Main
 ```
 
-Nếu ứng dụng classpath:
+If it is a classpath application:
 
 ```bash
 build/runtime/bin/java \
@@ -370,24 +370,24 @@ build/runtime/bin/java \
   com.acme.shop.Main
 ```
 
-Các kiểm tra bắt buộc:
+Mandatory checks:
 
-- Ứng dụng khởi động và đi qua readiness.
-- Database driver, logging, security provider và các SPI provider được tìm thấy.
-- TLS handshake, truststore và certificate hoạt động.
-- Locale, timezone, font và charset đáp ứng dữ liệu sản phẩm.
-- File cấu hình, keystore, truststore và resource được nạp từ đường dẫn dự kiến.
-- Native library được nạp trên đúng kiến trúc.
-- Shutdown hook, log và metrics vẫn hoạt động.
-- Các tính năng diagnostic cần thiết còn có trong runtime image.
+- The application starts and passes readiness.
+- Database drivers, logging, security providers, and SPI providers are found.
+- TLS handshakes, truststore, and certificates work.
+- Locales, timezone, fonts, and charsets match product data.
+- Configuration files, keystores, truststores, and resources load from expected paths.
+- Native libraries load on the target architecture.
+- Shutdown hooks, logs, and metrics still function.
+- Required diagnostic capabilities remain available in the runtime image.
 
-Runtime image do jlink tạo là một artifact cần được cập nhật cùng ứng dụng. Khi nâng JDK hoặc dependency, phải tạo và kiểm thử lại image; không tái sử dụng runtime image cũ chỉ vì application JAR mới biên dịch thành công.
+A jlink-generated runtime image is an artifact that must be updated alongside the application. When upgrading the JDK or dependencies, regenerate and re-test the image; do not reuse an old runtime image merely because the new application JAR compiled.
 
-## 10. Dùng jpackage để tạo application image hoặc installer
+## 10. Using jpackage to create an application image or installer
 
-jpackage tạo application image tự chứa runtime và ứng dụng. Từ application image có thể tạo installer như DEB/RPM trên Linux, EXE/MSI trên Windows hoặc PKG/DMG trên macOS tùy nền tảng.
+jpackage creates a self-contained application image bundling runtime and application. From an application image, installers such as DEB/RPM on Linux, EXE/MSI on Windows, or PKG/DMG on macOS can be created depending on the platform.
 
-Với modular application:
+For a modular application:
 
 ```bash
 jpackage \
@@ -400,7 +400,7 @@ jpackage \
   --dest build/package
 ```
 
-Với non-modular application:
+For a non-modular application:
 
 ```bash
 jpackage \
@@ -413,9 +413,9 @@ jpackage \
   --dest build/package
 ```
 
-Thư mục build/package-input phải chứa main JAR và các file cần phân phối. Nếu có dependency JAR riêng, cấu hình manifest Class-Path hoặc launcher phù hợp để chúng được tìm thấy trong application image.
+The build/package-input directory must contain the main JAR and files to distribute. If there are separate dependency JARs, configure the manifest Class-Path or an appropriate launcher so they are located inside the application image.
 
-jpackage sử dụng jlink để tạo runtime nếu không truyền --runtime-image. Nếu đã tạo và kiểm tra custom runtime:
+jpackage uses jlink to create the runtime if --runtime-image is not passed. If you already built and tested a custom runtime:
 
 ```bash
 jpackage \
@@ -427,56 +427,56 @@ jpackage \
   --dest build/package
 ```
 
-### Khác biệt giữa jlink và jpackage
+### Difference between jlink and jpackage
 
-| Công cụ | Đầu ra | Trách nhiệm |
+| Tool | Output | Responsibility |
 | --- | --- | --- |
-| jlink | Java runtime image | Chọn và liên kết module thành runtime |
-| jpackage | Application image hoặc native installer | Đóng runtime cùng ứng dụng, tạo launcher/package |
+| jlink | Java runtime image | Selects and links modules into a runtime |
+| jpackage | Application image or native installer | Bundles runtime with the application, creates launcher/package |
 
-jpackage không hỗ trợ build native package chéo nền tảng. Hãy build package trên OS/architecture đích. Ví dụ DEB/RPM cần build trên Linux phù hợp, MSI/EXE trên Windows và DMG/PKG trên macOS. Các runtime image chứa native code cũng phải được tạo cho nền tảng mục tiêu.
+jpackage does not support cross-platform native package building. Build packages on the target OS/architecture. For example, DEB/RPM must be built on appropriate Linux, MSI/EXE on Windows, and DMG/PKG on macOS. Runtime images containing native code must also be built for the target platform.
 
-## 11. Chuẩn bị artifact và image có thể tái lập
+## 11. Preparing reproducible artifacts and images
 
-Đóng gói có thể chạy được chưa đủ để phát hành đáng tin cậy. Cần biết chính xác artifact được tạo từ source, dependency và toolchain nào.
+A runnable package is not sufficient for reliable releases. You need to know the exact sources, dependencies, and toolchain that produced the artifact.
 
-Các nguyên tắc:
+Principles:
 
-- Ghim JDK vendor/build, Maven/Gradle wrapper và plugin version trong build.
-- Ghim phiên bản dependency; không dùng version động hoặc snapshot không kiểm soát trong release.
-- Lưu dependency graph và checksum của JAR cuối cùng.
-- Dùng reproducible-build settings của build tool để giảm khác biệt do timestamp/thứ tự archive.
-- Sinh SBOM cho artifact và container image.
-- Quét dependency và image trước khi phát hành.
-- Ký artifact/image theo quy trình phát hành của tổ chức.
-- Dùng image tag bất biến hoặc digest cho production.
-- Lưu build metadata, source revision và kết quả kiểm thử cùng release.
+- Pin JDK vendor/build, Maven/Gradle wrappers, and plugin versions in the build.
+- Pin dependency versions; avoid floating versions or uncontrolled snapshots in releases.
+- Store the dependency graph and checksum of the final JAR.
+- Use build-tool reproducible-build settings to minimize differences from timestamps/archive ordering.
+- Generate an SBOM for artifacts and container images.
+- Scan dependencies and images before release.
+- Sign artifacts/images per organizational release procedures.
+- Use immutable image tags or digests for production.
+- Store build metadata, source revision, and test results alongside the release.
 
-Nếu ký JAR bằng jarsigner, thực hiện sau bước shade/repackage/update archive cuối cùng. Nếu ký container image, ký đúng digest image đã kiểm thử; không build lại image sau khi ký rồi dùng digest mới.
+If signing a JAR with jarsigner, do so after the final shade/repackage/archive-update step. If signing a container image, sign the exact tested image digest; do not rebuild the image after signing and use the new digest.
 
-## 12. Chọn base image cho container Java 25
+## 12. Choosing a base image for a Java 25 container
 
-Có hai hướng phổ biến:
+There are two common approaches:
 
-| Runtime trong container | Ưu điểm | Điều cần kiểm tra |
+| Runtime in container | Advantages | What to check |
 | --- | --- | --- |
-| JRE image của nhà cung cấp JDK | Đơn giản, dễ cập nhật, phù hợp với classpath hoặc modular app thông thường | Chọn đúng JDK 25 vendor/build, OS, architecture và cập nhật security patches |
-| Custom runtime từ jlink | Chỉ chứa module cần thiết, có thể giảm footprint | Phải kiểm tra SPI, locale, TLS, native library, CA certificates và OS compatibility |
+| JDK vendor JRE image | Simple, easy to update, suitable for standard classpath or modular apps | Choose exact JDK 25 vendor/build, OS, architecture, and apply security patches |
+| Custom runtime from jlink | Contains only needed modules, can reduce footprint | Must verify SPI, locale, TLS, native libraries, CA certificates, and OS compatibility |
 
-Không đưa toàn bộ JDK build stage vào production image nếu ứng dụng chỉ cần runtime. Dùng multi-stage build để tách compiler/build tools khỏi runtime.
+Do not include the entire build-stage JDK in the production image if the application only needs a runtime. Use multi-stage builds to separate compiler/build tools from the runtime.
 
-Khi chọn base image:
+When selecting a base image:
 
-- Dùng image JDK 25 đang được tổ chức hỗ trợ.
-- Pin image digest trong release pipeline để tái lập build.
-- Chọn base image có libc và native libraries tương thích với runtime image.
-- Đảm bảo có CA certificates và timezone data nếu ứng dụng cần TLS/timezone.
-- Chọn image theo OS/architecture của node triển khai.
-- Không đưa credentials, private keys hoặc file .env vào build context hay image layer.
+- Use a JDK 25 image supported by the organization.
+- Pin image digests in the release pipeline for reproducible builds.
+- Choose a base image with libc and native libraries compatible with the runtime image.
+- Ensure CA certificates and timezone data are present if the application needs TLS/timezones.
+- Choose an image matching the deployment node's OS/architecture.
+- Do not include credentials, private keys, or .env files in the build context or image layers.
 
-## 13. Multi-stage Dockerfile cho shop-service
+## 13. Multi-stage Dockerfile for shop-service
 
-Ví dụ dưới đây dùng Maven Wrapper và JRE image ở runtime stage. Các image tag minh họa cần được thay bằng tag/digest đã được kiểm duyệt trong pipeline:
+The example below uses Maven Wrapper and a JRE image in the runtime stage. Replace illustrative image tags with tags/digests approved in the pipeline:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -502,16 +502,16 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/shop-service.jar"]
 ```
 
-Lợi ích của multi-stage build:
+Benefits of multi-stage builds:
 
-- Compiler, Maven và source tree chỉ tồn tại trong build stage.
-- Runtime image chỉ nhận artifact cần chạy.
-- Có thể tách dependency cache khỏi source để tăng hiệu quả build.
-- Có thể chạy test trong stage riêng trước khi tạo runtime stage.
+- Compiler, Maven, and source tree exist only in the build stage.
+- The runtime image receives only the artifact needed to run.
+- Dependency caching can be separated from source code to improve build efficiency.
+- Tests can be run in a separate stage before creating the runtime stage.
 
-Nếu dùng Gradle Wrapper, áp dụng cùng nguyên tắc: build ở stage có JDK, chỉ copy JAR/runtime image sang stage cuối. Không copy thư mục .gradle, Maven cache hoặc credentials vào runtime image.
+If using Gradle Wrapper, apply the same principle: build in a stage with a JDK, and copy only the JAR/runtime image to the final stage. Do not copy .gradle directories, Maven caches, or credentials into the runtime image.
 
-Ví dụ .dockerignore:
+Example .dockerignore:
 
 ```text
 .git
@@ -527,182 +527,182 @@ build
 *.jks
 ```
 
-Không loại bỏ nhầm JAR hoặc resource cần đóng gói. .dockerignore phải được kiểm tra cùng cấu trúc build thực tế.
+Do not accidentally exclude JARs or resources needed for packaging. .dockerignore must be verified against the actual build structure.
 
-### Dùng custom jlink runtime trong container
+### Using a custom jlink runtime in a container
 
-Nếu chọn custom runtime, tạo runtime image ở build stage bằng đúng JDK 25 và copy runtime cùng application module sang final stage. Final base image phải tương thích OS/libc/architecture với runtime được tạo. Không copy runtime Linux sang Windows hoặc ARM64 sang x86-64.
+If choosing a custom runtime, create the runtime image in the build stage with the exact JDK 25 and copy the runtime and application modules to the final stage. The final base image must be OS/libc/architecture-compatible with the generated runtime. Do not copy a Linux runtime to Windows or ARM64 to x86-64.
 
-Trước khi tối ưu kích thước image, so sánh cả dung lượng image, thời gian khởi động, khả năng cập nhật security patch và khả năng chẩn đoán sự cố.
+Before optimizing image size, compare image size, startup time, ability to apply security patches, and incident diagnostic capability.
 
-## 14. JVM container awareness và ngân sách bộ nhớ
+## 14. JVM container awareness and memory budget
 
-Trên Linux, JDK 25 bật container support mặc định. HotSpot có thể nhận diện giới hạn bộ nhớ và số CPU mà container được cấp để điều chỉnh ergonomics.
+On Linux, JDK 25 enables container support by default. HotSpot can detect the memory limit and CPU allocation given to the container to adjust ergonomics.
 
-Kiểm tra thông tin nhận diện container:
+Inspect container detection details:
 
 ```bash
 java -Xlog:os+container=trace -version
 ```
 
-Nếu JVM không nhận đúng giới hạn cgroup, hãy kiểm tra phiên bản kernel/container runtime và cách orchestration đặt resource limits trước khi ghi đè bằng JVM flags.
+If the JVM does not detect cgroup limits accurately, check the kernel/container runtime version and how orchestration sets resource limits before overriding with JVM flags.
 
-### Heap không phải toàn bộ memory limit
+### Heap is not the entire memory limit
 
-Container memory còn cần cho:
+Container memory also needs room for:
 
 - Java heap.
-- Metaspace và class metadata.
+- Metaspace and class metadata.
 - Thread stacks.
-- Direct buffers và native allocations.
+- Direct buffers and native allocations.
 - JIT code cache.
-- GC structures, JVM runtime và native libraries.
-- Agent, profiler và thư viện JNI.
+- GC structures, JVM runtime, and native libraries.
+- Agents, profilers, and JNI libraries.
 
-JDK 25 đặt MaxRAMPercentage mặc định là 25% của lượng RAM JVM nhận diện để tính heap maximum. Có thể điều chỉnh khi đã đo workload:
+JDK 25 sets MaxRAMPercentage by default to 25% of the RAM detected by the JVM to compute maximum heap. This can be tuned once workload is measured:
 
 ```bash
 java -XX:MaxRAMPercentage=65 \
   -jar shop-service.jar
 ```
 
-65% chỉ là giá trị minh họa, không phải mặc định khuyến nghị. Hãy dành headroom cho native memory, thread stacks, direct buffers và spike; theo dõi RSS/container working set cùng heap usage để tránh OOMKill.
+65% is an illustrative value only, not a recommended default. Leave headroom for native memory, thread stacks, direct buffers, and spikes; monitor RSS/container working set alongside heap usage to avoid OOMKill.
 
-Nếu cần kiểm tra JVM nhận diện CPU:
+To inspect JVM CPU detection:
 
 ```bash
 java -XshowSettings:system -version
 ```
 
-Chỉ dùng -XX:ActiveProcessorCount khi cần override có chủ đích sau khi đo và xác nhận giới hạn CPU mà JVM nhìn thấy. Không đặt một con số CPU cố định cho mọi container nếu orchestration có thể thay đổi quota.
+Only use -XX:ActiveProcessorCount when an intentional override is needed after measuring and verifying the CPU limit visible to the JVM. Do not hardcode a fixed CPU count for all containers if orchestration can vary quotas.
 
-## 15. Quyền, tín hiệu dừng và quan sát container
+## 15. Permissions, stop signals, and container observability
 
-Container production nên chạy với quyền thấp nhất và có hành vi shutdown rõ ràng.
+Production containers should run with least privilege and have clear shutdown behavior.
 
-### Chạy non-root
+### Running non-root
 
-Dockerfile nên khai báo user không phải root:
+The Dockerfile should declare a non-root user:
 
 ```dockerfile
 USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/shop-service.jar"]
 ```
 
-Đảm bảo thư mục cần ghi có owner/quyền phù hợp. Nếu ứng dụng chỉ log ra stdout/stderr và không cần ghi vào application directory, giữ phần lớn filesystem ở chế độ read-only. Nếu cần temp files, mount một vùng /tmp có quyền ghi và đặt java.io.tmpdir rõ ràng.
+Ensure writable directories have proper ownership/permissions. If the application only logs to stdout/stderr and does not need to write to the application directory, keep most of the filesystem read-only. If temp files are needed, mount a writable /tmp volume and set java.io.tmpdir explicitly.
 
-Không nhúng secret vào image. Truyền secret qua secret manager hoặc cơ chế secret mount của nền tảng, giới hạn quyền đọc và luân chuyển theo chính sách.
+Do not bake secrets into the image. Inject secrets via a secret manager or platform secret mount, restrict read permissions, and rotate per policy.
 
-### PID 1 và graceful shutdown
+### PID 1 and graceful shutdown
 
-Dùng exec form cho ENTRYPOINT:
+Use the exec form for ENTRYPOINT:
 
 ```dockerfile
 ENTRYPOINT ["java", "-jar", "/app/shop-service.jar"]
 ```
 
-Exec form giúp tiến trình Java nhận tín hiệu từ container runtime trực tiếp. Khi nhận SIGTERM, JVM có thể chạy shutdown hooks. Ứng dụng cần dừng nhận request mới, hoàn tất hoặc hủy công việc đang chạy, đóng pool/connection và flush dữ liệu trong thời hạn termination grace period của nền tảng.
+Exec form allows the Java process to receive signals directly from the container runtime. Upon receiving SIGTERM, the JVM can run shutdown hooks. The application should stop accepting new requests, finish or cancel in-flight work, close pools/connections, and flush data within the platform's termination grace period.
 
-Nếu dùng shell entrypoint, script phải exec tiến trình Java thay vì để shell giữ vai trò PID 1 và chặn tín hiệu.
+If using a shell entrypoint, the script must exec the Java process rather than letting the shell remain PID 1 and swallow signals.
 
-### Health, logs và diagnostics
+### Health, logs, and diagnostics
 
-- Dùng readiness probe để báo ứng dụng đã sẵn sàng nhận traffic.
-- Dùng liveness probe để phát hiện tiến trình bị treo; tránh liveness check quá nhạy gây restart liên tục.
-- Dùng startup probe cho ứng dụng có thời gian khởi động dài.
-- Ghi log có cấu trúc ra stdout/stderr để nền tảng thu thập.
-- Xuất metrics và traces qua cơ chế observability của ứng dụng.
-- Giữ lại JFR/GC diagnostics cần thiết; custom runtime phải chứa module phục vụ công cụ được chọn.
-- Kiểm tra CA certificates, timezone, locale và DNS trong đúng final image.
+- Use readiness probes to indicate the application is ready to receive traffic.
+- Use liveness probes to detect a hung process; avoid overly sensitive liveness checks that cause restart loops.
+- Use startup probes for applications with long startup times.
+- Write structured logs to stdout/stderr for platform collection.
+- Export metrics and traces via the application's observability mechanisms.
+- Retain necessary JFR/GC diagnostics; custom runtimes must contain the modules needed by the chosen tools.
+- Verify CA certificates, timezone, locale, and DNS inside the exact final image.
 
-Không dựa vào shell, ps, curl hoặc package manager trong final image nếu chúng không được cài. Có thể kiểm tra health qua endpoint của ứng dụng hoặc probe do nền tảng quản lý.
+Do not rely on shell, ps, curl, or package managers in the final image if they are not installed. Check health via application endpoints or platform-managed probes.
 
-## 16. Kiểm tra tương thích theo OS, architecture và runtime image
+## 16. Checking compatibility by OS, architecture, and runtime image
 
-Runtime image và native dependencies phụ thuộc nền tảng. Build một lần trên máy x64 không chứng minh artifact chạy được trên ARM64 hoặc trên một base image có libc khác.
+Runtime images and native dependencies are platform-dependent. Building once on an x64 machine does not prove the artifact runs on ARM64 or on a base image with a different libc.
 
-| Chiều kiểm tra | Câu hỏi |
+| Check dimension | Question |
 | --- | --- |
-| JDK vendor/build | Runtime image được tạo từ đúng JDK 25 build được phê duyệt chưa? |
-| OS/libc | Runtime image có tương thích base image cuối không? |
-| Architecture | Artifact và native libraries có đúng x86-64/ARM64 không? |
-| Module graph | Module bắt buộc, service provider và locale data có đủ không? |
-| Dependencies | Classpath/module path có đầy đủ dependency và resource không? |
-| Security | CA certificates, truststore, file permissions và user có đúng không? |
-| Container resources | JVM nhìn thấy đúng memory/CPU limits không? |
-| Lifecycle | SIGTERM, readiness, liveness và shutdown hooks hoạt động không? |
-| Operations | Logs, metrics, JFR/GC diagnostics và crash reports có thể thu thập không? |
+| JDK vendor/build | Was the runtime image built from the exact approved JDK 25 build? |
+| OS/libc | Is the runtime image compatible with the final base image? |
+| Architecture | Do the artifact and native libraries match x86-64/ARM64? |
+| Module graph | Are required modules, service providers, and locale data complete? |
+| Dependencies | Are classpath/module path dependencies and resources complete? |
+| Security | Are CA certificates, truststore, file permissions, and user configured properly? |
+| Container resources | Does the JVM see the right memory/CPU limits? |
+| Lifecycle | Do SIGTERM, readiness, liveness, and shutdown hooks work? |
+| Operations | Can logs, metrics, JFR/GC diagnostics, and crash reports be collected? |
 
-Nếu phát hành multi-architecture image, tạo runtime image tương ứng cho từng target platform và chạy smoke/integration test trên đúng architecture. Không coi manifest multi-arch của container registry là bằng chứng các native artifacts bên trong đã tương thích.
+If releasing multi-architecture images, build the corresponding runtime image for each target platform and run smoke/integration tests on the exact architecture. Do not treat a container registry multi-arch manifest as proof that the native artifacts inside are compatible.
 
-## 17. Bài thực hành: đóng gói và triển khai shop-service trên JDK 25
+## 17. Hands-on lab: packaging and deploying shop-service on JDK 25
 
-### Bối cảnh
+### Context
 
-shop-service là ứng dụng Spring Boot/Java 25 có REST API, JDBC, HTTP client, logging, một SPI payment provider và một số resource locale tiếng Việt/Anh. Nhóm muốn tạo executable JAR, đánh giá modular runtime image và triển khai container image không chứa JDK build tools.
+shop-service is a Spring Boot/Java 25 application with a REST API, JDBC, an HTTP client, logging, an SPI payment provider, and Vietnamese/English locale resources. The team wants to produce an executable JAR, evaluate a modular runtime image, and deploy a container image free of JDK build tools.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Chốt toolchain:** ghi JDK 25 vendor/build, Maven/Gradle Wrapper, OS và architecture của builder.
-2. **Tạo artifact:** build JAR từ source; kiểm tra manifest, main class, resource và dependency packaging.
-3. **Kiểm tra JAR:** dùng jar --list, jar --validate và jar --describe-module.
-4. **Phân tích dependency:** dùng jdeps --print-module-deps, --check và --jdk-internals; ghi nhận phần reflection/service/native cần kiểm tra thủ công.
-5. **Kiểm tra module:** nếu dùng modular JAR, xác nhận requires, uses, provides, exports và module path.
-6. **Tạo runtime image:** dùng jlink với module graph đã xác minh; thêm jdk.localedata cho locale cần thiết và --bind-services cho SPI provider modules.
-7. **Kiểm tra runtime image:** chạy --list-modules, khởi động app, kết nối JDBC, thực hiện TLS request và xác nhận PaymentProvider được tìm thấy.
-8. **Tạo application image:** chạy jpackage; truyền --jlink-options --bind-services nếu cần service binding.
-9. **Tạo container:** dùng multi-stage build, runtime JRE/JDK image được duyệt, non-root user và exec-form entrypoint.
-10. **Kiểm tra resource limits:** chạy container với memory/CPU quota đại diện; quan sát container log và JVM container detection.
-11. **Kiểm tra lifecycle:** readiness/liveness, SIGTERM, graceful shutdown, temp directory, read-only filesystem và CA certificates.
-12. **Kiểm tra artifact:** checksum, SBOM, signature/image digest và build metadata.
-13. **Kiểm tra nền tảng:** chạy smoke/integration test trên từng OS/architecture được hỗ trợ.
-14. **Bàn giao:** lưu command line, module list, image digest, test results và hướng rollback.
+1. **Lock toolchain:** record JDK 25 vendor/build, Maven/Gradle Wrapper, builder OS, and architecture.
+2. **Create artifact:** build JAR from source; check manifest, main class, resources, and dependency packaging.
+3. **Inspect JAR:** run jar --list, jar --validate, and jar --describe-module.
+4. **Analyze dependencies:** run jdeps --print-module-deps, --check, and --jdk-internals; note reflection/service/native parts needing manual checks.
+5. **Check modules:** if using a modular JAR, confirm requires, uses, provides, exports, and module path.
+6. **Create runtime image:** run jlink with the verified module graph; add jdk.localedata for required locales and --bind-services for SPI provider modules.
+7. **Test runtime image:** run --list-modules, start the app, connect JDBC, make a TLS request, and confirm PaymentProvider is discovered.
+8. **Create application image:** run jpackage; pass --jlink-options --bind-services if service binding is needed.
+9. **Create container:** use a multi-stage build, approved runtime JRE/JDK image, non-root user, and exec-form entrypoint.
+10. **Test resource limits:** run the container with representative memory/CPU quotas; observe container logs and JVM container detection.
+11. **Test lifecycle:** readiness/liveness, SIGTERM, graceful shutdown, temp directory, read-only filesystem, and CA certificates.
+12. **Verify artifact:** checksum, SBOM, signature/image digest, and build metadata.
+13. **Test platforms:** run smoke/integration tests on every supported OS/architecture.
+14. **Handover:** save command lines, module list, image digest, test results, and rollback instructions.
 
-### Mẫu báo cáo
+### Report template
 
-| Hạng mục | Kết quả | Trạng thái |
+| Item | Result | Status |
 | --- | --- | --- |
-| JDK 25 vendor/build | Chưa ghi | Chưa kiểm tra |
-| Application JAR/manifest | Chưa tạo | Chưa kiểm tra |
-| Dependency graph/jdeps | Chưa phân tích | Chưa kiểm tra |
-| Module descriptor | Chưa xác minh | Chưa kiểm tra |
-| Runtime image module list | Chưa tạo | Chưa kiểm tra |
-| ServiceLoader providers | Chưa kiểm tra | Chưa kiểm tra |
-| Locale/TLS/JDBC/native | Chưa kiểm tra | Chưa kiểm tra |
-| jpackage application image | Chưa tạo | Chưa kiểm tra |
-| Container base image/digest | Chưa ghi | Chưa kiểm tra |
-| Non-root/entrypoint | Chưa kiểm tra | Chưa kiểm tra |
-| Memory/CPU limits | Chưa đo | Chưa kiểm tra |
-| Graceful shutdown/probes | Chưa kiểm tra | Chưa kiểm tra |
-| SBOM/checksum/signature | Chưa tạo | Chưa kiểm tra |
-| OS/architecture matrix | Chưa chạy | Chưa kiểm tra |
+| JDK 25 vendor/build | Not recorded | Not checked |
+| Application JAR/manifest | Not created | Not checked |
+| Dependency graph/jdeps | Not analyzed | Not checked |
+| Module descriptor | Not verified | Not checked |
+| Runtime image module list | Not created | Not checked |
+| ServiceLoader providers | Not checked | Not checked |
+| Locale/TLS/JDBC/native | Not checked | Not checked |
+| jpackage application image | Not created | Not checked |
+| Container base image/digest | Not recorded | Not checked |
+| Non-root/entrypoint | Not checked | Not checked |
+| Memory/CPU limits | Not measured | Not checked |
+| Graceful shutdown/probes | Not checked | Not checked |
+| SBOM/checksum/signature | Not created | Not checked |
+| OS/architecture matrix | Not run | Not checked |
 
-Không điền số liệu dự đoán vào báo cáo. Ghi đúng module list, image digest, command line, JDK build và test output thực tế.
+Do not fill predicted numbers into the report. Record actual module lists, image digests, command lines, JDK builds, and test outputs.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Phân biệt được executable JAR, modular JAR, runtime image, application image và container image.
-- Xác minh được manifest, module descriptor và dependency graph.
-- Tạo được runtime image với module và service provider cần thiết.
-- Nhớ thay đổi JDK 25: jpackage không tự bind services mặc định.
-- Khởi chạy thành công ứng dụng từ runtime image độc lập.
-- Container chỉ chứa runtime cần thiết, chạy non-root và nhận SIGTERM đúng.
-- JVM nhận diện đúng giới hạn CPU/bộ nhớ của container.
-- Có kiểm thử TLS, locale, JDBC, SPI, health probes và graceful shutdown.
-- Có checksum/SBOM/image digest và ma trận OS/architecture cho release.
+- Can distinguish executable JAR, modular JAR, runtime image, application image, and container image.
+- Verified manifest, module descriptor, and dependency graph.
+- Created a runtime image with necessary modules and service providers.
+- Remembered the JDK 25 change: jpackage does not bind services by default.
+- Successfully launched the application from a standalone runtime image.
+- Container holds only the required runtime, runs non-root, and handles SIGTERM properly.
+- JVM accurately detects container CPU/memory limits.
+- Tested TLS, locale, JDBC, SPI, health probes, and graceful shutdown.
+- Have checksum/SBOM/image digest and an OS/architecture matrix for the release.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle JDK 25 — The jar Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): tạo, liệt kê, validate và mô tả modular JAR.
-- [Oracle JDK 25 — JAR File Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html): manifest, Main-Class, Class-Path, modular JAR và multi-release JAR.
-- [Oracle JDK 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): launch JAR/module, classpath, container support và JVM options.
-- [Oracle JDK 25 — The jdeps Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): dependency analysis và --print-module-deps.
-- [Oracle JDK 25 — The jlink Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html): module path, --add-modules, --bind-services, locale và runtime image.
-- [Oracle JDK 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): application image, native package và runtime options.
-- [Oracle JDK 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): runtime requirements và service binding behavior trong JDK 25.
-- [Oracle JDK 25 Release Notes — jpackage service bindings](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): thay đổi không bind services mặc định từ JDK 25.
-- [Oracle JDK 25 — The jnativescan Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jnativescan.html): phân tích native functionality khi ứng dụng dùng native access.
-- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): tách build stage khỏi runtime image.
-- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): non-root user, exec-form entrypoint và cách xây dựng image.
+- [Oracle JDK 25 — The jar Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): creating, listing, validating, and describing modular JARs.
+- [Oracle JDK 25 — JAR File Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html): manifest, Main-Class, Class-Path, modular JARs, and multi-release JARs.
+- [Oracle JDK 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): launching JAR/module, classpath, container support, and JVM options.
+- [Oracle JDK 25 — The jdeps Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): dependency analysis and --print-module-deps.
+- [Oracle JDK 25 — The jlink Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html): module path, --add-modules, --bind-services, locales, and runtime images.
+- [Oracle JDK 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): application images, native packages, and runtime options.
+- [Oracle JDK 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): runtime requirements and service binding behavior in JDK 25.
+- [Oracle JDK 25 Release Notes — jpackage service bindings](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): change not to bind services by default starting in JDK 25.
+- [Oracle JDK 25 — The jnativescan Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jnativescan.html): analyzing native functionality when an application uses native access.
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): separating build stages from runtime images.
+- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): non-root users, exec-form entrypoints, and how to build images.
 
-**Kết luận:** Đóng gói Java 25 cần xác minh toàn bộ đường đi từ JAR đến runtime image và container. Kiểm tra manifest/module descriptor, dùng jdeps để hiểu dependency, dùng jlink để tạo runtime phù hợp và jpackage khi cần application bundle. Đặc biệt, từ JDK 25 cần chủ động bật service binding nếu modular application dùng SPI. Cuối cùng, kiểm tra container bằng đúng OS/architecture, non-root user, signal handling và CPU/memory limits; chỉ phát hành artifact đã vượt qua smoke, integration và operational checks.
+**Conclusion:** Java 25 packaging requires verifying the entire path from JAR to runtime image and container. Inspect manifests/module descriptors, use jdeps to understand dependencies, use jlink to build tailored runtimes, and jpackage when an application bundle is needed. In particular, starting in JDK 25, explicitly enable service binding if modular applications use SPI. Finally, verify containers across exact OS/architecture, non-root user, signal handling, and CPU/memory limits; only release artifacts that pass smoke, integration, and operational checks.

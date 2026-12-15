@@ -1,51 +1,51 @@
-# Tác động tới AccessController, policy file và mã phụ thuộc kiểm tra quyền
+# Impact on AccessController, Policy Files, and Permission-Checking Code
 
-> **Trạng thái ngày 29/11/2026:** [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) đã **vô hiệu hóa vĩnh viễn Security Manager từ JDK 24**. Trạng thái này vẫn áp dụng trên **JDK 25 LTS, 26 và 27**. Đây là thay đổi **chính thức của nền tảng**, không phải preview và **không có cờ để bật Security Manager trở lại**. Những API cũ như `java.security.AccessController`, `Policy` và `SecurityManager` vẫn còn trong JDK 27 nhưng **deprecated for removal**; không nên xây chức năng bảo vệ mới dựa vào chúng. Bài học tập trung vào **phân tích mã phụ thuộc quyền cũ và di trú sang các cơ chế còn áp dụng hiện nay**, không khôi phục mô hình `java.policy` đã ngừng hoạt động.
+> **Status as of 29/11/2026:** [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) **permanently disabled the Security Manager as of JDK 24**. This status continues on **JDK 25 LTS, 26, and 27**. This is an **official platform change**, not a preview feature, and **there is no flag to turn the Security Manager back on**. Legacy APIs such as `java.security.AccessController`, `Policy`, and `SecurityManager` still remain in JDK 27 as **deprecated for removal**; new protection features should not be built on them. This lesson focuses on **analyzing legacy permission-dependent code and migrating to mechanisms that still apply today**, rather than restoring the discontinued `java.policy` model.
 
-## 1. Vì sao vô hiệu hóa Security Manager là thay đổi về thiết kế bảo mật?
+## 1. Why Is Disabling the Security Manager a Security-Design Change?
 
-Trong mô hình Java cũ, ứng dụng có thể cài một `SecurityManager` để JVM kiểm tra `Permission` trước một số thao tác như truy cập file, socket, reflection hoặc `System.exit`. Các quyền được tính từ `ProtectionDomain` của code, policy file, call stack và một số cơ chế `AccessController`.
+In the legacy Java model, an application could install a `SecurityManager` so the JVM would check a `Permission` before certain operations such as file access, sockets, reflection, or `System.exit`. Permissions were computed from the code's `ProtectionDomain`, policy files, the call stack, and `AccessController` mechanisms.
 
-Mô hình đó **không còn hoạt động** từ JDK 24. Hệ quả không chỉ là một vài API bị cảnh báo khi biên dịch:
+That model **no longer operates** starting in JDK 24. The consequences go beyond a few APIs producing compiler warnings:
 
-- **Ứng dụng không thể kích hoạt Security Manager**, dù truyền option ở launcher hay gọi `System.setSecurityManager`.
-- **Những kiểm tra quyền tự động của JDK dựa trên Security Manager không còn chặn tài nguyên**. Các API file/network vốn chỉ kiểm tra `Permission` khi có Security Manager nay hoạt động mà không thực hiện kiểm tra đó.
-- **Một số API còn tồn tại nhưng đã đổi hợp đồng hành vi**: `doPrivileged` chỉ chạy action; `AccessController.checkPermission` lại luôn ném ngoại lệ; `Policy.setPolicy` luôn ném ngoại lệ.
-- **Policy file không còn tác dụng**, bao gồm thuộc tính `java.security.policy` và tệp `$JAVA_HOME/conf/security/java.policy` cũ.
-- **Mã bảo vệ nghiệp vụ dựa hoàn toàn vào Security Manager bị mất lớp kiểm soát**, còn mã chủ động gọi `checkPermission` theo cách cũ có thể **từ chối mọi yêu cầu**.
+- **Applications cannot activate the Security Manager**, whether by passing a launcher option or calling `System.setSecurityManager`.
+- **Automatic JDK permission checks based on the Security Manager no longer block resources**. File/network APIs that previously checked a `Permission` only when a Security Manager was present now proceed without performing that check.
+- **Several APIs still exist but have changed behavioral contracts**: `doPrivileged` merely runs the action; `AccessController.checkPermission` always throws an exception; `Policy.setPolicy` always throws an exception.
+- **Policy files no longer take effect**, including the `java.security.policy` property and the legacy `$JAVA_HOME/conf/security/java.policy` file.
+- **Business-protection code relying solely on the Security Manager loses its control layer**, while code explicitly calling `checkPermission` in the legacy way may **reject every request**.
 
-Điều này không có nghĩa “Java không còn bảo mật”: Java vẫn có type safety, TLS, JCA/JCE, kiểm tra ranh giới API, module encapsulation và các cơ chế bảo mật hiện hành khác. Nhưng **Security Manager không còn là sandbox cho mã Java không đáng tin**; cần chuyển sang ranh giới **process/container/OS** và kiểm tra **authorization** rõ ràng trong logic ứng dụng.
+This does not mean “Java has no security left”: Java still has type safety, TLS, JCA/JCE, API boundary checks, module encapsulation, and other active security mechanisms. However, **the Security Manager is no longer a sandbox for untrusted Java code**; you must move to **process/container/OS** boundaries and explicit **authorization** checks in application logic.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **JDK 17 (deprecated for removal)**, **JDK 24 (permanently disabled)** và JDK mới vẫn duy trì trạng thái này.
-2. Dự đoán chính xác hành vi của `System.getSecurityManager`, `setSecurityManager`, `AccessController.doPrivileged`, `checkPermission`, `Policy.getPolicy` và `Policy.setPolicy`.
-3. Nhận diện các tùy chọn launcher và `java.policy` **không còn bảo vệ tài nguyên**.
-4. Tách **mã tương thích có thể chạy tiếp** khỏi **mã fail-fast**, **fail-closed** hoặc **fail-open** khi nâng JDK.
-5. Viết kiểm tra quyền ứng dụng thực sự có hiệu lực, không phụ thuộc `Permission` hay call-stack privilege.
-6. Di trú **JAAS Subject** sang `Subject.current` / `Subject.callAs` khi cần truyền danh tính, và phân biệt danh tính với authorization.
-7. Đánh giá sandbox thay thế, thực hiện tìm kiếm dependency, kiểm thử âm tính và kế hoạch nâng cấp an toàn.
+1. Distinguish **JDK 17 (deprecated for removal)**, **JDK 24 (permanently disabled)**, and newer JDKs maintaining this status.
+2. Accurately predict the behavior of `System.getSecurityManager`, `setSecurityManager`, `AccessController.doPrivileged`, `checkPermission`, `Policy.getPolicy`, and `Policy.setPolicy`.
+3. Identify launcher options and `java.policy` files that **no longer protect resources**.
+4. Separate **compatibility code that can keep running** from **fail-fast**, **fail-closed**, or **fail-open** code when upgrading JDKs.
+5. Write effective application permission checks without relying on `Permission` or call-stack privileges.
+6. Migrate **JAAS Subject** to `Subject.current` / `Subject.callAs` when identity propagation is needed, and distinguish identity from authorization.
+7. Evaluate sandbox alternatives, run dependency searches, negative tests, and a safe upgrade plan.
 
-## 2. Mốc phiên bản: “deprecated” khác “disabled”
+## 2. Version Milestones: “Deprecated” Differs from “Disabled”
 
-| Phiên bản JDK | Trạng thái Security Manager | Tác động tới code |
+| JDK Version | Security Manager Status | Impact on Code |
 |---|---|---|
-| **JDK 8–16** | Cơ chế Security Manager lịch sử còn được hỗ trợ. | Chỉ có ý nghĩa khi nghiên cứu hệ thống cũ, **không** làm kiến trúc khuyến nghị hiện nay. |
-| **JDK 17–23** | [JEP 411](https://openjdk.org/jeps/411): API **deprecated for removal**, một số kiểu bật còn khả dụng theo phiên bản và cấu hình. | Dùng như **môi trường đối chiếu legacy** khi phải kiểm toán quá trình di trú; không khuyên phát triển mới trên đó. |
-| **JDK 24** | **JEP 486: permanently disabled**. | Bật Security Manager khi launch **thất bại**, cài ở runtime **thất bại**, chính sách Permission của JVM vô hiệu. |
-| **JDK 25 LTS** | Vẫn **permanently disabled**. | Baseline hợp lý để viết lại authorization/security architecture và kiểm thử phiên bản được hỗ trợ. |
-| **JDK 26 / 27** | Vẫn **permanently disabled**; API cũ còn tồn tại nhưng **dự kiến xóa trong phiên bản tương lai**. | Không tạo phụ thuộc mới; tránh giả định những class/method này tồn tại lâu dài. |
+| **JDK 8–16** | Historical Security Manager mechanism still supported. | Meaningful only when studying legacy systems; **not** a currently recommended architecture. |
+| **JDK 17–23** | [JEP 411](https://openjdk.org/jeps/411): APIs **deprecated for removal**, with some enabling modes still available depending on version and config. | Useful as a **legacy reference environment** when auditing migration; not recommended for new development. |
+| **JDK 24** | **JEP 486: permanently disabled**. | Enabling Security Manager at launch **fails**, installing at runtime **fails**, JVM `Permission` policies have no effect. |
+| **JDK 25 LTS** | Remains **permanently disabled**. | Reasonable baseline for rewriting authorization/security architecture and testing on a supported release. |
+| **JDK 26 / 27** | Remains **permanently disabled**; legacy APIs still exist but are **slated for removal in a future release**. | Do not introduce new dependencies; avoid assuming these classes/methods will remain long-term. |
 
-**Không nên gọi JEP 486 là preview** chỉ vì module Java 24 còn có các JEP preview khác như Structured Concurrency ở thời điểm đó. JEP 486 đã thay đổi hành vi runtime ngay trong release 24 và **không có `--enable-preview` để đảo ngược**.
+**Do not call JEP 486 a preview feature** just because the Java 24 module also covers preview JEPs such as Structured Concurrency at that time. JEP 486 changed runtime behavior directly in release 24 and **there is no `--enable-preview` to reverse it**.
 
-## 3. Mô hình quyền lịch sử và điều gì đã mất
+## 3. Historical Permission Model and What Was Lost
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
-Trước JDK 24 (khi Security Manager thực sự được bật):
+Before JDK 24 (when the Security Manager was actually enabled):
 
   Untrusted plugin
        |
@@ -59,7 +59,7 @@ Trước JDK 24 (khi Security Manager thực sự được bật):
        |          |
        |       Policy grants
        |          |
-       +--> Cho phép hoặc SecurityException
+       +--> Allowed or SecurityException
 
 JDK 24+:
 
@@ -70,49 +70,49 @@ JDK 24+:
        |
        +--> OS/filesystem permissions, API checks
        |
-       +--> KHÔNG có Security Manager check theo java.policy
+       +--> NO Security Manager check via java.policy
 ```
 
-**Hai kết luận khác nhau cần tránh nhầm:**
+**Two distinct conclusions to avoid confusing:**
 
-1. `Files.readString` vẫn có thể ném `AccessDeniedException` nếu **hệ điều hành** không cho process mở file. Việc Security Manager bị vô hiệu hóa **không cấp thêm quyền OS** cho process.
-2. `AccessController.checkPermission(new FilePermission(...))` lại **luôn từ chối**, dù `Files.readString` trực tiếp có thể đọc file thành công theo quyền OS. Đó là **hành vi của API cũ bị suy giảm**, không phải bằng chứng Java đang thực thi policy bảo vệ dữ liệu.
+1. `Files.readString` can still throw `AccessDeniedException` if the **operating system** does not allow the process to open the file. Disabling the Security Manager **does not grant extra OS permissions** to the process.
+2. `AccessController.checkPermission(new FilePermission(...))` **always denies**, even if `Files.readString` directly can read the file under OS permissions. That is **the degraded behavior of a legacy API**, not evidence that Java is enforcing a data-protection policy.
 
-Vì vậy việc giữ lại `AccessController.checkPermission` như “một lớp xác thực bổ sung” **không** tạo ra một policy checker vẫn hoạt động. Cần **thay bằng authorization rule do ứng dụng kiểm soát**.
+Therefore, keeping `AccessController.checkPermission` as “an additional verification layer” does **not** produce a functioning policy checker. It must be **replaced with an authorization rule controlled by the application**.
 
-## 4. Ma trận hành vi các API cũ trên JDK 24–27
+## 4. Behavior Matrix of Legacy APIs on JDK 24–27
 
-Theo Oracle Security Developer's Guide, các nhóm API thay đổi như sau:
+Per the Oracle Security Developer's Guide, the API groups changed as follows:
 
-| API | Hành vi trên JDK 24+ | Hậu quả khi di trú |
+| API | Behavior on JDK 24+ | Migration consequence |
 |---|---|---|
-| `System.getSecurityManager()` | **Luôn `null`**. | `if (sm != null) ...` trở thành nhánh **không bao giờ chạy**. |
-| `System.setSecurityManager(...)` | **Luôn `UnsupportedOperationException`**, kể cả khi truyền `null`. | Framework/sandbox cố cài SM sẽ fail khi khởi động hoặc ở lần cấu hình. |
-| `AccessController.doPrivileged(PrivilegedAction)` | Chạy action **ngay**, không còn nâng/thay privilege. | Có thể giữ tạm để tương thích, nhưng wrapper **không bảo vệ hay nâng quyền**. |
-| `AccessController.doPrivileged(PrivilegedExceptionAction)` | Chạy action ngay; theo hợp đồng vẫn **bọc checked exception** bằng `PrivilegedActionException`. | Nên bỏ wrapper khi có thể, điều chỉnh xử lý checked exception. |
-| `doPrivilegedWithCombiner(...)` | Chạy action trực tiếp; ngữ nghĩa kết hợp privilege của SM không còn. | Không dựa vào `DomainCombiner` để tạo ranh giới quyền. |
-| `AccessController.checkPermission(Permission)` | **Luôn `AccessControlException`**. | Kiểm tra quyền thủ công bằng API này **từ chối mọi yêu cầu**. |
-| `AccessController.getContext()` | Trả `AccessControlContext` **không cấp permission**. | Không còn là bối cảnh quyền hữu ích để authorization. |
-| `AccessControlContext.checkPermission(...)` | **Luôn `SecurityException`**. | Kiểm tra custom context không tái hiện được sandbox lịch sử. |
-| `new SecurityManager().checkPermission(...)` và các `check*` | **Luôn `SecurityException`**; một số subtype cụ thể như `AccessControlException`. | Không thể xây thủ thuật “tạo SM thủ công và gọi check”. |
-| `Policy.getPolicy()` | Trả policy **không cấp quyền nào**. | Không phản ánh permission thực của OS/JVM. |
-| `Policy.getPolicy().implies(domain, perm)` | **Luôn `false`**. | Trả false **không** có nghĩa thao tác file/network bị JVM chặn. |
-| `Policy.getPolicy().getPermissions(domain)` | Trả `PermissionCollection` **rỗng, chỉ đọc**. | Không còn database quyền sống của ứng dụng. |
-| `Policy.setPolicy(policy)` | **Luôn `UnsupportedOperationException`**. | Không thể cài một policy engine vào JVM bằng API này. |
-| `Permission.checkGuard(...)` | **Luôn `SecurityException`**. | Mô hình `GuardedObject`/Permission legacy có thể hỏng. |
-| `ProtectionDomain` và policy động | Policy hiện hành cấp **không quyền**. | Không lấy `ProtectionDomain.implies` làm kiểm tra quyền nghiệp vụ. |
+| `System.getSecurityManager()` | **Always `null`**. | `if (sm != null) ...` becomes a **never-executed** branch. |
+| `System.setSecurityManager(...)` | **Always `UnsupportedOperationException`**, even when passing `null`. | Frameworks/sandboxes attempting to install an SM fail at startup or configuration time. |
+| `AccessController.doPrivileged(PrivilegedAction)` | Runs the action **immediately**, with no privilege elevation/change. | May be kept temporarily for compatibility, but the wrapper **neither protects nor elevates privileges**. |
+| `AccessController.doPrivileged(PrivilegedExceptionAction)` | Runs the action immediately; per contract still **wraps checked exceptions** in `PrivilegedActionException`. | Remove the wrapper when possible, adjusting checked-exception handling. |
+| `doPrivilegedWithCombiner(...)` | Runs the action directly; SM privilege-combiner semantics are gone. | Do not rely on `DomainCombiner` to establish a permission boundary. |
+| `AccessController.checkPermission(Permission)` | **Always `AccessControlException`**. | Manual permission checks using this API **reject every request**. |
+| `AccessController.getContext()` | Returns an `AccessControlContext` that **grants no permissions**. | No longer a useful permission context for authorization. |
+| `AccessControlContext.checkPermission(...)` | **Always `SecurityException`**. | Checking custom contexts cannot reproduce the historical sandbox. |
+| `new SecurityManager().checkPermission(...)` and `check*` | **Always `SecurityException`**; some specific subtypes like `AccessControlException`. | Cannot build a trick to “manually instantiate SM and call check.” |
+| `Policy.getPolicy()` | Returns a policy that **grants no permissions**. | Does not reflect actual OS/JVM permissions. |
+| `Policy.getPolicy().implies(domain, perm)` | **Always `false`**. | Returning `false` does **not** mean file/network operations are blocked by the JVM. |
+| `Policy.getPolicy().getPermissions(domain)` | Returns an **empty, read-only `PermissionCollection`**. | No longer a live application permission database. |
+| `Policy.setPolicy(policy)` | **Always `UnsupportedOperationException`**. | Cannot install a policy engine into the JVM using this API. |
+| `Permission.checkGuard(...)` | **Always `SecurityException`**. | Legacy `GuardedObject`/Permission patterns may break. |
+| `ProtectionDomain` and dynamic policy | Current policy grants **no permissions**. | Do not use `ProtectionDomain.implies` as a business permission check. |
 
-**Phân biệt quan trọng về `ProtectionDomain`:** một `ProtectionDomain` được **tạo bằng tay với static `PermissionCollection`** vẫn có thể giữ các quyền static theo hợp đồng lớp, nhưng **không có Security Manager tự động dùng chúng để chặn I/O**. Đối với những class do loader mặc định định nghĩa không có static permissions, `getPermissions()` có thể `null`; **không** nói mọi `ProtectionDomain.getPermissions()` đều luôn null.
+**Important distinction regarding `ProtectionDomain`:** a `ProtectionDomain` **manually constructed with a static `PermissionCollection`** can still retain those static permissions per its class contract, but **no Security Manager automatically uses them to block I/O**. For classes defined by default loaders without static permissions, `getPermissions()` may be `null`; do **not** claim every `ProtectionDomain.getPermissions()` is always null.
 
-### Không dùng bảng làm “authorization policy mới”
+### Do not use the table as a “new authorization policy”
 
-Các phương thức này vẫn xuất hiện trong tài liệu JDK 25/27 chủ yếu để **phục vụ tương thích source/binary tạm thời**. Oracle đánh dấu **deprecated for removal** và nêu rõ **không có API thay thế tương đương Security Manager**. Khuyến nghị của bài là nhận diện/di trú, **không sử dụng chúng trong code mới**.
+These methods still appear in JDK 25/27 documentation primarily for **temporary source/binary compatibility**. Oracle marks them **deprecated for removal** and explicitly states **there is no equivalent replacement API for the Security Manager**. This lesson's guidance is to identify/migrate away from them, **not to use them in new code**.
 
-## 5. Ví dụ chẩn đoán: API nào chạy, API nào luôn từ chối?
+## 5. Diagnostic Example: Which APIs Run, Which Always Deny?
 
-Đoạn code sau chỉ để **kiểm chứng hành vi tương thích trên JDK 25+**. Đây **không phải thiết kế bảo mật khuyến nghị** và không nên sao chép các lệnh `AccessController`/`Policy` vào dự án mới.
+The following snippet is solely for **verifying compatibility behavior on JDK 25+**. It is **not a recommended security design**, and `AccessController`/`Policy` calls should not be copied into new projects.
 
-Tạo **`SecurityManagerCompatibilityProbe.java`**:
+Create **`SecurityManagerCompatibilityProbe.java`**:
 
 ```java
 import java.io.FilePermission;
@@ -121,13 +121,13 @@ import java.security.AccessController;
 import java.security.Policy;
 import java.security.PrivilegedAction;
 
-@SuppressWarnings("removal") // Chỉ cho ví dụ phân tích API legacy.
+@SuppressWarnings("removal") // Only for legacy API analysis example.
 public final class SecurityManagerCompatibilityProbe {
     public static void main(String[] args) {
         System.out.println("SecurityManager present: "
                 + (System.getSecurityManager() != null));
 
-        // Vẫn thực thi action, nhưng KHÔNG được nâng quyền.
+        // Still executes the action, but with NO privilege elevation.
         String result = AccessController.doPrivileged(
                 (PrivilegedAction<String>) () -> "action executed");
         System.out.println("doPrivileged: " + result);
@@ -140,7 +140,7 @@ public final class SecurityManagerCompatibilityProbe {
             System.out.println("AccessController.checkPermission: DENIED");
         }
 
-        // Policy mặc định của JDK24+ không cấp bất kỳ Permission nào.
+        // The default JDK 24+ Policy grants NO Permissions.
         Policy policy = Policy.getPolicy();
         boolean implied = policy.implies(
                 SecurityManagerCompatibilityProbe.class
@@ -181,7 +181,7 @@ javac --release 25 SecurityManagerCompatibilityProbe.java
 java SecurityManagerCompatibilityProbe
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 SecurityManager present: false
@@ -192,46 +192,46 @@ Policy.setPolicy: UNSUPPORTED
 System.setSecurityManager: UNSUPPORTED
 ```
 
-### Cách diễn giải đúng
+### Correct interpretation
 
-`doPrivileged` trả `"action executed"` vì nó **chạy lambda**; không có sự “thăng quyền” nào. `AccessController.checkPermission` từ chối vì hợp đồng API bị suy giảm, **không phải** do `demo.txt` thiếu quyền OS hay do một policy file đang chặn. `Policy.getPolicy().implies(...)` luôn false **không** dự đoán được liệu `Files.readString(Path.of("demo.txt"))` có đọc được hay không.
+`doPrivileged` returns `"action executed"` because it **runs the lambda**; no “privilege elevation” occurs. `AccessController.checkPermission` denies because of its degraded API contract, **not** because `demo.txt` lacks OS permissions or a policy file is blocking it. `Policy.getPolicy().implies(...)` always being `false` does **not** predict whether `Files.readString(Path.of("demo.txt"))` can read the file.
 
-`@SuppressWarnings("removal")` chỉ giúp **ví dụ nghiên cứu legacy** đỡ bị cảnh báo khi compile. Nó **không** làm các API thành an toàn, không khôi phục Security Manager và không nên dùng để che các cảnh báo deprecation trên toàn bộ codebase.
+`@SuppressWarnings("removal")` only prevents the **legacy-study example** from emitting compiler warnings. It **does not** make the APIs safe, does not restore the Security Manager, and should not be used to hide deprecation warnings across an entire codebase.
 
-**Không chạy ví dụ này trên JDK 21 rồi kỳ vọng cùng kết quả**: nó minh họa **hành vi đã thay đổi của JDK 24+**, và `--release 25` yêu cầu compiler JDK 25 hoặc mới hơn.
+**Do not run this example on JDK 21 expecting the same output**: it demonstrates the **changed behavior of JDK 24+**, and `--release 25` requires a JDK 25 or newer compiler.
 
-## 6. `AccessController.doPrivileged`: tương thích không đồng nghĩa còn quyền
+## 6. `AccessController.doPrivileged`: Compatibility Does Not Mean Remaining Privileges
 
-Trước đây, `AccessController.doPrivileged` được dùng để giới hạn phạm vi kiểm tra permission theo call stack. Ví dụ thư viện có thể bọc một thao tác truy cập file:
+Previously, `AccessController.doPrivileged` was used to limit the scope of call-stack permission checks. For instance, a library might wrap a file-access operation:
 
 ```java
-// Mẫu legacy để phát hiện khi rà soát mã; KHÔNG dùng làm thiết kế mới.
+// Legacy pattern to detect during code review; DO NOT use as new design.
 String value = AccessController.doPrivileged(
         (PrivilegedAction<String>) () -> computeValue());
 ```
 
-Trong JDK 24–27:
+In JDK 24–27:
 
-- Action **vẫn được gọi**, giá trị trả về **vẫn được trả**.
-- Unchecked exception từ action **vẫn lan ra** theo cách thông thường.
-- Các tham số context/permissions hoặc DomainCombiner **không thiết lập mô hình quyền như trước**.
-- Không có active Security Manager để thao tác này thay đổi quyền tài nguyên.
-- Đây là **API deprecated for removal**; nếu thư viện chỉ cần chạy một callback thì nên **bỏ lớp bọc** khi có thể.
+- The action **is still invoked**, and its return value **is still returned**.
+- Unchecked exceptions from the action **still propagate** normally.
+- Context/permission parameters or `DomainCombiner` **do not establish the prior permission model**.
+- There is no active Security Manager for this operation to alter resource rights.
+- This is a **deprecated-for-removal API**; if a library merely needs to invoke a callback, **remove the wrapper** when possible.
 
-Đoạn code hiện hành tương ứng với ví dụ trên có thể chỉ là:
+The current code equivalent to the example above may simply be:
 
 ```java
 String value = computeValue();
 ```
 
-`computeValue()` là hàm giả định của ứng dụng. Khi bỏ `doPrivileged`, cần rà lại **exception handling**, đặc biệt overload nhận `PrivilegedExceptionAction` vốn có hợp đồng bọc checked exception thành `PrivilegedActionException`. Đổi sang gọi trực tiếp `Callable.call()` hoặc phương thức nghiệp vụ có thể cần thay `throws`/`catch` để không làm lỗi bị nuốt hoặc đổi mã lỗi.
+`computeValue()` is an illustrative application function. When removing `doPrivileged`, review **exception handling**, especially the overload taking `PrivilegedExceptionAction`, whose contract wraps checked exceptions in `PrivilegedActionException`. Switching to a direct call to `Callable.call()` or a business method may require adjusting `throws`/`catch` so errors are neither swallowed nor given altered error codes.
 
-### Không xem `doPrivileged` là authorization check
+### Do not treat `doPrivileged` as an authorization check
 
-Nếu code có dạng:
+If code looks like:
 
 ```java
-// Không hề kiểm tra người dùng có quyền "delete-report" hay không.
+// Does NOT check whether the user has "delete-report" permission.
 AccessController.doPrivileged(
         (PrivilegedAction<Void>) () -> {
             deleteReport();
@@ -239,74 +239,74 @@ AccessController.doPrivileged(
         });
 ```
 
-thì **không có xác thực hoặc phân quyền người dùng** ở đây. `deleteReport()` vẫn chạy và chịu quyền OS của process, trừ khi **ứng dụng tự kiểm tra authorization**. Di trú đúng là xác định **ai yêu cầu**, **tài nguyên nào**, **hành động gì** và **quy tắc cho phép/từ chối nào**; không thay `doPrivileged` bằng một wrapper khác thiếu kiểm tra.
+then there is **no user authentication or authorization** here. `deleteReport()` still runs under the process's OS permissions unless **the application checks authorization itself**. Proper migration identifies **who is requesting**, **which resource**, **what action**, and **which allow/deny rule**; do not replace `doPrivileged` with another wrapper lacking checks.
 
-## 7. `AccessController.checkPermission`: bẫy fail-closed
+## 7. `AccessController.checkPermission`: The Fail-Closed Trap
 
-**Đây là tác động khác với `doPrivileged`.** Oracle xác nhận `AccessController.checkPermission(...)` **luôn ném `AccessControlException`** từ JDK 24.
+**This is a different impact from `doPrivileged`.** Oracle confirms `AccessController.checkPermission(...)` **always throws `AccessControlException`** starting in JDK 24.
 
-Ví dụ đoạn mã cũ:
+Legacy code example:
 
 ```java
-// Mẫu sai khi dùng trên JDK24+:
+// Invalid pattern when used on JDK 24+:
 void requireFileAccess(Path file) {
     AccessController.checkPermission(
             new FilePermission(file.toString(), "read"));
 }
 ```
 
-Gọi `requireFileAccess` trong code mới sẽ luôn ném ngoại lệ, kể cả file có thể đọc theo quyền OS và dù đối tượng yêu cầu là administrator. Một hệ thống dùng nó làm phép kiểm tra cho API endpoint có thể **từ chối mọi request**.
+Calling `requireFileAccess` in new code will always throw an exception, even when the file is readable by OS permissions and even when the requester is an administrator. A system using it as a guard on an API endpoint may **reject every request**.
 
-**Đừng “sửa” bằng cách bắt `AccessControlException` rồi bỏ qua toàn bộ kiểm tra**, vì có thể vô tình chuyển từ fail-closed sang **fail-open**. Phải hiểu mục đích gốc:
+**Do not “fix” this by catching `AccessControlException` and skipping the check altogether**, as that can accidentally convert fail-closed into **fail-open**. Understand the original intent:
 
-| Mục đích của check cũ | Hướng thay thế còn áp dụng |
+| Purpose of legacy check | Applicable replacement approach |
 |---|---|
-| Kiểm tra người dùng được đọc báo cáo hay không | **Authorization ở tầng ứng dụng** (RBAC/ABAC, resource ownership, tenant isolation) ngay tại service/data access boundary. |
-| Giới hạn code plugin vào đúng thư mục | **Process/container filesystem isolation**, user riêng, chỉ mount directory cho phép, tránh chạy untrusted code cùng privilege process. |
-| Giới hạn network tới host/port nhất định | **Network policy/firewall/egress controls** ở OS/container/VPC, đồng thời validate destination trong ứng dụng. |
-| Ngăn `System.exit` từ plugin | **Process isolation** hoặc thiết kế plugin API không cấp quyền điều khiển process; agent interception chỉ là kỹ thuật phù hợp một số trường hợp, không thay thế sandbox mạnh. |
-| “Mô phỏng” quyền thông qua `Policy.getPolicy().implies` | Thay bằng **policy engine ứng dụng** hoặc kiểm tra xác thực/quyền thực tế của tài nguyên. |
+| Check whether a user may read a report | **Application-layer authorization** (RBAC/ABAC, resource ownership, tenant isolation) directly at the service/data access boundary. |
+| Restrict plugin code to a specific directory | **Process/container filesystem isolation**, separate user, mount only permitted directories, avoid running untrusted code in the same privileged process. |
+| Restrict network access to specific hosts/ports | **Network policies/firewalls/egress controls** at OS/container/VPC level, plus destination validation in the application. |
+| Prevent `System.exit` from a plugin | **Process isolation** or plugin API design that grants no process-control capability; agent interception suits some cases, not a replacement for a strong sandbox. |
+| “Simulate” permissions via `Policy.getPolicy().implies` | Replace with an **application policy engine** or real authentication/resource permission checks. |
 
-**Lưu ý an toàn:** `Files.isReadable(path)` **không** tương đương authorization hoặc bảo đảm thao tác đọc kế tiếp sẽ thành công. Nó chỉ phản ánh một kiểm tra truy cập tại một thời điểm, có race và không trả lời “người dùng A được phép đọc báo cáo của tenant B không?”. Kiểm tra nghiệp vụ và bảo vệ tài nguyên phải được thiết kế ở đúng boundary.
+**Safety note:** `Files.isReadable(path)` is **not** equivalent to authorization or a guarantee that a subsequent read will succeed. It reflects a point-in-time access check, suffers from races, and does not answer “is user A allowed to read tenant B's report?”. Business checks and resource protection must be designed at the proper boundary.
 
-## 8. Policy file: cấu hình cũ còn trên command line nhưng không còn bảo vệ
+## 8. Policy Files: Legacy Configuration Present on the Command Line No Longer Protects
 
-Trong hệ thống trước đây, file `.policy` thường có `grant` cho `CodeSource`, `Principal` hay `Permission`:
+In previous systems, a `.policy` file typically had `grant` entries for `CodeSource`, `Principal`, or `Permission`:
 
 ```text
-// CHỈ MẪU LỊCH SỬ ĐỂ NHẬN DIỆN KHI DI TRÚ
+// HISTORICAL PATTERN ONLY, FOR IDENTIFICATION DURING MIGRATION
 grant codeBase "file:/legacy/plugins/-" {
     permission java.io.FilePermission "/srv/data/reports/*", "read";
     permission java.net.SocketPermission "example.org:443", "connect";
 };
 ```
 
-**Đây không phải cấu hình dùng được trên JDK 24+**. Các dòng permission trong đó **không còn được JVM đọc và thi hành theo Security Manager**. Nếu application trước đây cho plugin đọc riêng thư mục `/srv/data/reports` nhờ file này, sau khi nâng JDK có nguy cơ plugin đọc thêm những file mà **OS process vẫn có quyền**.
+**This is not a working configuration on JDK 24+**. The permission lines in it **are no longer read and enforced by the JVM via Security Manager**. If an application previously restricted a plugin to `/srv/data/reports` solely via this file, upgrading the JDK risks letting the plugin read additional files that the **OS process still has rights to**.
 
-### Các tùy chọn cần nhận diện và gỡ bỏ có kiểm soát
+### Options to identify and remove in a controlled manner
 
-| Cấu hình cũ | Trạng thái trên JDK 24+ | Hành động |
+| Legacy config | Status on JDK 24+ | Action |
 |---|---|---|
-| `-Djava.security.manager` hoặc `-Djava.security.manager=default` | **Lỗi khi JVM khởi tạo**. | Bỏ option và xây mô hình cách ly khác; không thể chỉ đổi flag để bật lại. |
-| `-Djava.security.manager=allow` | **Lỗi khi JVM khởi tạo**, không còn ý nghĩa “cho phép cài SM sau đó”. | Xóa và kiểm tra framework có tự gọi `setSecurityManager` không. |
-| `-Djava.security.manager=com.example.CustomSM` | **Lỗi khi JVM khởi tạo**. | Loại bỏ kiến trúc sandbox dựa vào custom SM. |
-| `-Djava.security.policy=/path/app.policy` | Thuộc tính **không được hỗ trợ**; không còn áp policy. | Thay các `grant` bằng OS/container/app authorization cụ thể; không coi app khởi động thành công là đã an toàn. |
-| `-Djava.security.policy==/path/app.policy` | Mẫu **override policy cũ**, cũng không còn hiệu lực. | Không dùng để tạo deny-list/allow-list hiện hành. |
-| `$JAVA_HOME/conf/security/java.policy` | **Bị xóa khỏi JDK từ JDK 24**. | Không sửa, phục hồi hay copy file này như một biện pháp bảo vệ. |
-| `policy.url.1`, `policy.provider`, `package.access` trong cấu hình Security Manager | Thuộc nhóm security properties **không được hỗ trợ**. | Kiểm toán cấu hình còn sót; không nhầm với cấu hình JCA/JCE hợp lệ. |
-| `java.security.debug=access,policy` | Các lựa chọn debug dành cho SM đã bị loại bỏ. | Dùng audit/application logs và observability đúng lớp kiểm tra mới. |
+| `-Djava.security.manager` or `-Djava.security.manager=default` | **Error during JVM initialization**. | Remove the option and build another isolation model; cannot simply flip a flag to re-enable. |
+| `-Djava.security.manager=allow` | **Error during JVM initialization**; no longer means “allow installing SM later.” | Remove and check whether frameworks call `setSecurityManager`. |
+| `-Djava.security.manager=com.example.CustomSM` | **Error during JVM initialization**. | Eliminate custom-SM-based sandbox architecture. |
+| `-Djava.security.policy=/path/app.policy` | Property **unsupported**; no longer applies policy. | Replace `grant` rules with concrete OS/container/app authorization; do not equate app startup success with safety. |
+| `-Djava.security.policy==/path/app.policy` | Legacy **policy-override pattern**, also no longer effective. | Do not use to construct current deny-lists/allow-lists. |
+| `$JAVA_HOME/conf/security/java.policy` | **Removed from the JDK as of JDK 24**. | Do not edit, restore, or copy this file as a protection measure. |
+| `policy.url.1`, `policy.provider`, `package.access` in Security Manager config | **Unsupported** security properties group. | Audit leftover config; do not confuse with valid JCA/JCE configuration. |
+| `java.security.debug=access,policy` | SM-specific debug options have been removed. | Use audit/application logs and observability at the new enforcement layer. |
 
-**Phân biệt hai tệp tên gần giống nhau:** `$JAVA_HOME/conf/security/java.policy` bị loại bỏ, nhưng `$JAVA_HOME/conf/security/java.security` **vẫn tồn tại** và cấu hình nhiều phần **security hiện hành**, ví dụ JCA providers và thuộc tính TLS/crypto. Không xóa hoặc vô hiệu hóa toàn bộ `java.security` vì nhầm với Security Manager policy.
+**Distinguish two similarly named files:** `$JAVA_HOME/conf/security/java.policy` was removed, whereas `$JAVA_HOME/conf/security/java.security` **still exists** and configures many **current security subsystems**, such as JCA providers and TLS/crypto properties. Do not delete or disable all of `java.security` by mistaking it for the Security Manager policy.
 
-### Kiểm thử âm tính với VM option
+### Negative test with VM option
 
-Chạy trên JDK 25+ trong môi trường thử nghiệm (lệnh dưới đây **cố ý gây lỗi JVM startup**):
+Run on JDK 25+ in a test environment (the command below **intentionally causes a JVM startup error**):
 
 ```bash
 java -Djava.security.manager=allow -version
 ```
 
-Kết quả thường có phần:
+The output typically includes:
 
 ```text
 Error occurred during initialization of VM
@@ -314,22 +314,22 @@ java.lang.Error: A command line option has attempted to allow or enable the
 Security Manager. Enabling a Security Manager is not supported.
 ```
 
-Không cố biến lệnh này thành “warning only”. **Nguyên nhân phải sửa là startup configuration**, không phải biên dịch lại chương trình Java hay thêm `--add-opens`/`--enable-preview`.
+Do not attempt to turn this into “warning only.” **What must be fixed is the startup configuration**, not recompiling the Java program or adding `--add-opens`/`--enable-preview`.
 
-## 9. Ví dụ hiện hành: authorization trong service thay vì `Permission`
+## 9. Current Example: Authorization in the Service Instead of `Permission`
 
-Giả sử có service trả nội dung báo cáo đa tenant. Cách sai là cho tất cả caller gọi `readReport` rồi dựa vào `AccessController.checkPermission(new FilePermission(...))` để quyết định. Trên JDK 24+ nó luôn từ chối; nếu xóa dòng đó mà không có quy tắc thay thế, service lại có thể cho đọc **sai tenant**.
+Suppose a service returns multi-tenant report content. The wrong approach is letting any caller invoke `readReport` and relying on `AccessController.checkPermission(new FilePermission(...))` to decide. On JDK 24+ it always denies; if you delete that line without a replacement rule, the service may allow reading the **wrong tenant**.
 
-Thay vào đó, cần:
+Instead, you need:
 
-1. **Authentication** xác định người gọi đáng tin cậy (`principalId`, tenant, các quyền đã được cấp).
-2. **Authorization** quyết định **đúng hành động, đúng tài nguyên, đúng tenant**.
-3. **Resource boundary** kiểm tra trước khi xuất dữ liệu hoặc gây hiệu ứng phụ.
-4. **OS/container policy** tiếp tục bảo vệ process ngay cả khi code ứng dụng có lỗi.
+1. **Authentication** establishing a trusted caller (`principalId`, tenant, granted authorities).
+2. **Authorization** deciding the **right action, right resource, right tenant**.
+3. **Resource boundary** checking before emitting data or causing side effects.
+4. **OS/container policy** continuing to protect the process even if application code has a bug.
 
-### 9.1. Chương trình hoàn chỉnh không dùng API legacy
+### 9.1. Complete program without legacy APIs
 
-Tạo file **`ReportAuthorizationDemo.java`**:
+Create file **`ReportAuthorizationDemo.java`**:
 
 ```java
 import java.util.Map;
@@ -338,7 +338,7 @@ import java.util.Objects;
 import java.util.Set;
 
 public final class ReportAuthorizationDemo {
-    // Trong production, context phải do tầng authentication đáng tin cậy tạo.
+    // In production, the context must be created by a trusted authentication layer.
     record AuthContext(
             String principalId, String tenantId, Set<String> authorities) {
         AuthContext {
@@ -356,8 +356,8 @@ public final class ReportAuthorizationDemo {
 
     static final class ReportService {
         private final Map<String, Report> reports = Map.of(
-                "r-100", new Report("tenant-a", "Doanh thu: 100"),
-                "r-200", new Report("tenant-b", "Doanh thu: 200"));
+                "r-100", new Report("tenant-a", "Revenue: 100"),
+                "r-200", new Report("tenant-b", "Revenue: 200"));
 
         String read(AuthContext user, String reportId) {
             Objects.requireNonNull(user);
@@ -405,7 +405,7 @@ public final class ReportAuthorizationDemo {
 }
 ```
 
-Chạy trên **JDK 25 LTS trở lên**:
+Run on **JDK 25 LTS or newer**:
 
 **Bash (Linux/macOS):**
 
@@ -414,30 +414,30 @@ javac --release 25 ReportAuthorizationDemo.java
 java ReportAuthorizationDemo
 ```
 
-**PowerShell (Windows)** dùng cùng hai lệnh.
+**PowerShell (Windows)** uses the same two commands.
 
-Kết quả:
+Output:
 
 ```text
-Doanh thu: 100
+Revenue: 100
 Cross-tenant access denied
 Missing permission denied
 ```
 
-**Vì sao cách này còn hiệu lực khi không có Security Manager?** Quyết định đọc báo cáo nằm **ngay trong service**, với dữ liệu identity/tenant đã được xác thực và nguyên tắc **default deny**. Không cần `Policy`, `Permission`, `AccessControlContext` hoặc `AccessController`.
+**Why is this approach still valid without a Security Manager?** The decision to read the report lives **right inside the service**, using verified identity/tenant data and a **default-deny** principle. No `Policy`, `Permission`, `AccessControlContext`, or `AccessController` is needed.
 
-### 9.2. Giới hạn của ví dụ và các bước bổ sung cho production
+### 9.2. Limitations of the example and additional steps for production
 
-- **Không tin `AuthContext` tự khai từ request body/header.** Trong ví dụ, `alice` và `guest` được tạo bằng tay để minh họa. Production phải nhận context từ **session/JWT đã xác minh chữ ký và claims, mTLS identity, IAM hoặc identity provider**; không cho client tự gán `"report:read"`.
-- **Đừng chỉ kiểm tra tenant sau khi đọc dữ liệu.** Trong database thật, nên đưa tenant/ownership constraint vào **query/repository boundary** và kiểm tra thêm ở service khi phù hợp, tránh rò rỉ thông tin từ các nhánh khác.
-- **Kiểm tra cả hành động và đối tượng.** `report:read` không đồng nghĩa được đọc tất cả báo cáo mọi tenant; ID không phải quyền.
-- **Không sử dụng static global mutable `currentUser`.** Với server đa luồng/virtual threads, truyền `AuthContext` tường minh hoặc dùng một scoped context phù hợp, nhưng **context propagation không tạo authorization tự động**.
-- **Audit có kiểm soát:** ghi ID/tenant/hành động/quyết định và correlation ID, tránh ghi token, mật khẩu hoặc dữ liệu báo cáo nhạy cảm.
-- **Nếu xử lý file hệ thống:** map từ business resource ID sang file trong server-controlled directory, chống path traversal/symlink races và dùng OS permissions. Chỉ dùng `Path.normalize().startsWith(base)` **không tự bảo vệ** khỏi mọi symlink attack.
+- **Do not trust a self-declared `AuthContext` from the request body/header.** In the example, `alice` and `guest` are constructed manually for illustration. Production must derive the context from a **signature- and claims-verified session/JWT, mTLS identity, IAM, or identity provider**; never let clients self-assign `"report:read"`.
+- **Do not check tenant only after reading the data.** In a real database, push tenant/ownership constraints into the **query/repository boundary** and re-verify in the service where appropriate to avoid leaking data across branches.
+- **Check both action and object.** `report:read` does not mean reading every report of every tenant; an ID is not a permission.
+- **Do not use a static global mutable `currentUser`.** In multithreaded/virtual-thread servers, pass `AuthContext` explicitly or use an appropriate scoped context, remembering **context propagation does not automatically perform authorization**.
+- **Controlled auditing:** log ID/tenant/action/decision and correlation ID, while avoiding logging tokens, passwords, or sensitive report contents.
+- **When handling filesystem files:** map from a business resource ID to a file in a server-controlled directory, prevent path traversal/symlink races, and enforce OS permissions. Simply checking `Path.normalize().startsWith(base)` **does not by itself protect** against all symlink attacks.
 
-### 9.3. Dùng quyền tường minh, không giả lập `java.security.Permission`
+### 9.3. Use explicit permissions; do not mimic `java.security.Permission`
 
-Trong code mới, có thể biểu diễn quyền nghiệp vụ bằng **enum, scope hoặc permission string riêng của ứng dụng**:
+In new code, business permissions can be represented with **enums, scopes, or application-specific permission strings**:
 
 ```java
 enum Action {
@@ -450,27 +450,27 @@ boolean allowed = policyEngine.isAllowed(
         authenticatedIdentity, Action.READ_REPORT, report);
 ```
 
-`policyEngine` và `authenticatedIdentity` là **abstraction minh họa**; cần implement/quy định trong hệ thống, không phải một Java SE permission engine có sẵn. Lợi ích là quy tắc xét duyệt **minh bạch, kiểm thử được** và không phụ thuộc các API đã vô hiệu hóa của Security Manager.
+`policyEngine` and `authenticatedIdentity` are **illustrative abstractions** that must be implemented/defined in your system, not a built-in Java SE permission engine. The benefit is that evaluation rules are **transparent, testable**, and independent of disabled Security Manager APIs.
 
-**Không đồng nhất `SecurityException` của service với kết quả của `AccessController.checkPermission`.** Cả hai có thể mang thông báo “denied”, nhưng ngoại lệ service được ném **sau khi chính ứng dụng kiểm tra chính sách hợp lệ**; còn exception từ `AccessController` là hệ quả API legacy luôn từ chối.
+**Do not equate a service's `SecurityException` with the result of `AccessController.checkPermission`.** Both can carry a “denied” message, but the service exception is thrown **after the application itself evaluates a valid policy**, whereas the exception from `AccessController` is the outcome of a legacy API that always denies.
 
-## 10. JAAS: `Subject.current` và `Subject.callAs` thay cho bối cảnh ACC
+## 10. JAAS: `Subject.current` and `Subject.callAs` Replacing ACC Context
 
-Một phần mã lịch sử không dùng Security Manager làm sandbox, mà dùng **`javax.security.auth.Subject`** để truyền **danh tính đã được xác thực** qua đoạn code thực thi.
+Some legacy code did not use the Security Manager as a sandbox, but used **`javax.security.auth.Subject`** to pass an **authenticated identity** across an execution segment.
 
-Trước đây, thư viện có thể gọi:
+Previously, a library might call:
 
 ```java
-// Legacy, KHÔNG dùng trong code mới:
+// Legacy, DO NOT use in new code:
 Subject oldSubject = Subject.getSubject(
         AccessController.getContext());
 ```
 
-**Từ JDK 24, `Subject.getSubject(AccessControlContext)` luôn ném `UnsupportedOperationException`.** Do đó không phải mọi ứng dụng JAAS đều có thể chạy nguyên trạng dù `AccessController.doPrivileged` vẫn chạy. Hai phương thức **`Subject.current()` và `Subject.callAs(subject, action)`** (có từ JDK 18, còn phù hợp trên JDK 25/27) thay thế cách lấy/truyền subject trong một dynamic scope.
+**Starting in JDK 24, `Subject.getSubject(AccessControlContext)` always throws `UnsupportedOperationException`.** Thus, not every JAAS application can run unmodified even though `AccessController.doPrivileged` still runs. The two methods **`Subject.current()` and `Subject.callAs(subject, action)`** (available since JDK 18, and still applicable on JDK 25/27) replace retrieving/propagating a subject within a dynamic scope.
 
-### 10.1. Ví dụ `Subject.callAs` có thể chạy
+### 10.1. Runnable `Subject.callAs` example
 
-Tạo **`SubjectContextDemo.java`**:
+Create **`SubjectContextDemo.java`**:
 
 ```java
 import java.security.Principal;
@@ -510,14 +510,14 @@ public final class SubjectContextDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 25 SubjectContextDemo.java
 java SubjectContextDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Before: null
@@ -525,83 +525,83 @@ Inside: alice
 Restored: true
 ```
 
-**Hợp đồng quan trọng:**
+**Key contracts:**
 
-- `callAs(subject, callable)` **bind `Subject` trong phạm vi chạy action**, sau đó **khôi phục binding cũ** kể cả khi action lỗi.
-- `Subject.current()` trả `Subject` hiện hành, hoặc `null` nếu chưa có binding.
-- `Subject.callAs` **không tự kiểm tra authorization**. Nó truyền context identity; business service vẫn phải xét quyền.
-- Nếu `Callable.call()` ném checked/unchecked exception, `Subject.callAs` có thể **bọc bằng `CompletionException`** theo Javadoc. Hãy kiểm thử lỗi và điều chỉnh `catch` khi thay `doAs`.
-- `Subject` chứa tập principals/credentials; giữ tập dữ liệu hợp lý, **giới hạn lifetime** và bảo vệ private credentials. Không đưa `Subject` chưa được xác thực vào context rồi coi nó là danh tính đáng tin.
+- `callAs(subject, callable)` **binds the `Subject` for the scope of running the action**, then **restores the prior binding** even if the action throws.
+- `Subject.current()` returns the current `Subject`, or `null` if none is bound.
+- `Subject.callAs` **does not automatically check authorization**. It propagates identity context; business services must still evaluate permissions.
+- If `Callable.call()` throws a checked/unchecked exception, `Subject.callAs` may **wrap it in `CompletionException`** per Javadoc. Test error paths and adjust `catch` clauses when replacing `doAs`.
+- `Subject` holds principals/credentials; keep the data minimal, **limit lifetime**, and protect private credentials. Do not place an unauthenticated `Subject` into context and treat it as a trusted identity.
 
-### 10.2. Mã `doAs` cũ chưa bị vô hiệu hóa hoàn toàn
+### 10.2. Legacy `doAs` code is not completely disabled
 
-Theo Oracle, `Subject.doAs(...)` và `doAsPrivileged(...)` **vẫn chạy action và bind subject** từ JDK 24, dù ngữ nghĩa “privileged” liên quan Security Manager không còn. Các method này **deprecated for removal**, nên code mới/đang di trú nên dùng:
+According to Oracle, `Subject.doAs(...)` and `doAsPrivileged(...)` **still run the action and bind the subject** as of JDK 24, even though the Security Manager “privileged” semantics are gone. These methods are **deprecated for removal**, so new or migrating code should use:
 
-| Cách legacy | Cách hiện hành |
+| Legacy approach | Current approach |
 |---|---|
 | `Subject.getSubject(AccessController.getContext())` | `Subject.current()` |
 | `Subject.doAs(subject, action)` | `Subject.callAs(subject, callable)` |
-| `Subject.doAsPrivileged(subject, action, acc)` | `Subject.callAs(subject, callable)` cho **scope identity**; không có tương đương privilege-restriction theo ACC. |
-| Kiểm tra `Subject` kết hợp `Permission` qua policy/SM | **Kiểm tra authorization trong ứng dụng** dựa trên principal/claims đã xác thực. |
+| `Subject.doAsPrivileged(subject, action, acc)` | `Subject.callAs(subject, callable)` for **identity scoping**; there is no ACC-based privilege-restriction equivalent. |
+| Checking `Subject` combined with `Permission` via policy/SM | **Application authorization checks** based on verified principals/claims. |
 
-**Phân biệt JAAS authentication với authorization cũ:** JAAS LoginModule, authentication flow và `Subject` vẫn là những công cụ có thể sử dụng. Nhưng **JAAS authorization phụ thuộc `SecurityManager`/policy không còn được hỗ trợ**; việc có một `Subject` không khiến Java tự chặn file/network theo principal. Không xóa toàn bộ JAAS chỉ vì Security Manager mất, và không giữ mô hình permission-based authorization đã ngừng hoạt động.
+**Distinguish JAAS authentication from legacy authorization:** JAAS `LoginModule`, authentication flows, and `Subject` remain usable tools. However, **JAAS authorization depending on `SecurityManager`/policy is no longer supported**; having a `Subject` does not make Java block files/network by principal. Do not delete all of JAAS just because the Security Manager is gone, and do not keep the discontinued permission-based authorization model.
 
-## 11. Chạy mã không đáng tin: không có sandbox Java SE thay thế tương đương
+## 11. Running Untrusted Code: No Equivalent Java SE Replacement Sandbox
 
-**JEP 486 không giới thiệu một API `Sandbox` mới** thay cho Security Manager. Theo Oracle Migration Guide và Security Developer's Guide, nếu ứng dụng thực sự cần chạy **plugin, script, code từ đối tác hoặc mã do người dùng tải lên** với quyền hạn giới hạn, nên chuyển ranh giới tin cậy ra ngoài cùng JVM process.
+**JEP 486 does not introduce a new `Sandbox` API** to replace the Security Manager. According to the Oracle Migration Guide and Security Developer's Guide, if an application truly needs to run **plugins, scripts, partner code, or user-uploaded code** with restricted rights, move the trust boundary outside the same JVM process.
 
-### Thiết kế phân tách process
+### Process-separation design
 
 ```text
-                  SERVICE ĐÁNG TIN CẬY
+                   TRUSTED SERVICE
           ┌────────────────────────────────┐
           │ Authentication / authorization │
           │ Validation / quota / audit     │
-          │ Chọn task và giới hạn dữ liệu  │
+          │ Task selection & data scoping  │
           └─────────────┬──────────────────┘
-                        │ IPC/RPC contract có auth
+                        │ Authenticated IPC/RPC contract
                         ▼
           ┌────────────────────────────────┐
-          │ PLUGIN / WORKER KHÔNG TIN CẬY  │
-          │ Process, container hoặc VM riêng│
-          │ UID riêng, resource limits     │
+          │ UNTRUSTED PLUGIN / WORKER      │
+          │ Separate process, container/VM │
+          │ Dedicated UID, resource limits │
           │ Minimal filesystem mounts      │
           │ Network egress policy          │
           └────────────────────────────────┘
 ```
 
-Các lớp kiểm soát có thể kết hợp:
+Control layers that can be combined:
 
-| Nhu cầu | Cơ chế hiện hành | Giới hạn cần nhớ |
+| Need | Current mechanism | Limits to remember |
 |---|---|---|
-| Giới hạn file đọc/ghi | **OS user/group**, ACL, read-only filesystem, mount namespace, chỉ mount thư mục được phép. | Root/container privilege có thể phá một số rào chắn nếu cấu hình sai; test quyền process thật. |
-| Giới hạn network egress | Firewall/ACL, Kubernetes NetworkPolicy, proxy egress, cloud VPC security controls. | Network policy không tự kiểm tra authorization ở endpoint đích. |
-| Giới hạn CPU/RAM/process | Cgroups, container resource limits, OS quotas, VM isolation. | Resource limits không làm mã không đáng tin trở thành an toàn về logic. |
-| Giảm khả năng gọi syscall nguy hiểm | Linux **seccomp**, AppArmor/SELinux, macOS App Sandbox hoặc cơ chế OS tương ứng. | Policy phụ thuộc OS, phải đánh giá tương thích JDK/native libraries. |
-| Cách ly nhiều người dùng/rủi ro cao | **VM/hypervisor** hoặc service biệt lập mạnh hơn. | Tốn chi phí triển khai nhưng ranh giới rõ hơn JVM class loader. |
-| Xác thực lời gọi nghiệp vụ | OAuth/OIDC/JWT validation, mTLS, RBAC/ABAC, tenant/resource checks. | Chỉ hiệu lực nếu mọi data access path đều đi qua kiểm tra. |
+| Restrict file reads/writes | **OS user/group**, ACLs, read-only filesystem, mount namespace, mount only permitted directories. | Root/container privileges can bypass barriers if misconfigured; test real process rights. |
+| Restrict network egress | Firewall/ACLs, Kubernetes NetworkPolicy, egress proxy, cloud VPC security controls. | Network policy does not check authorization at the destination endpoint. |
+| Limit CPU/RAM/processes | Cgroups, container resource limits, OS quotas, VM isolation. | Resource limits do not make untrusted code logically safe. |
+| Reduce risky syscalls | Linux **seccomp**, AppArmor/SELinux, macOS App Sandbox, or equivalent OS mechanism. | Policies are OS-dependent; must evaluate compatibility with the JDK/native libraries. |
+| Isolate multiple tenants/high risk | **VM/hypervisor** or stronger isolated service. | Higher deployment cost, but stronger boundary than JVM class loaders. |
+| Authenticate business calls | OAuth/OIDC/JWT validation, mTLS, RBAC/ABAC, tenant/resource checks. | Effective only if every data access path goes through the checks. |
 
-**Không coi `ClassLoader`, JPMS exports/opens hoặc reflection flags là sandbox cho mã ác ý.** Chúng có vai trò tổ chức/encapsulation code và giúp giảm phụ thuộc không chủ đích, nhưng không thay thế cơ chế cưỡng chế file/network ở process boundary.
+**Do not treat `ClassLoader`, JPMS exports/opens, or reflection flags as a sandbox for malicious code.** They aid code organization/encapsulation and help reduce unintended dependencies, but do not replace file/network enforcement at the process boundary.
 
-### Những thứ vẫn được sử dụng nhưng không khôi phục Security Manager
+### Things still in use that do not restore the Security Manager
 
-- **`--enable-native-access`** quản lý quyền truy cập một số ranh giới JNI/FFM, **không phải** file/network Java `Permission` và không tạo sandbox.
-- **`--add-opens` / `--add-exports`** ảnh hưởng module encapsulation, không thay `java.policy`.
-- **JDK Flight Recorder, logging, Java agents** giúp quan sát/chặn có điều kiện trong một số mô hình instrumentation, **không** trở thành Security Manager mới.
-- **JCA/JCE, TLS, key stores, signature validation** vẫn cần cho bảo mật dữ liệu/đường truyền; chúng không tự giới hạn untrusted bytecode trong cùng process.
-- **Containers** chỉ cung cấp isolation khi có cấu hình OS phù hợp (non-root, ít capabilities, kernel isolation, resource quotas, mount/network policies); **container mặc định** không phải một giải pháp bảo mật tuyệt đối.
+- **`--enable-native-access`** manages access to certain JNI/FFM boundaries, **not** Java file/network `Permission`s, and does not create a sandbox.
+- **`--add-opens` / `--add-exports`** affect module encapsulation, not a replacement for `java.policy`.
+- **JDK Flight Recorder, logging, Java agents** help observe/conditionally intercept in certain instrumentation models, **not** becoming a new Security Manager.
+- **JCA/JCE, TLS, key stores, signature validation** remain essential for data/transport security; they do not restrict untrusted bytecode in the same process.
+- **Containers** provide isolation only when configured with proper OS controls (non-root, dropped capabilities, kernel isolation, resource quotas, mount/network policies); a **default container** is not an absolute security solution.
 
-### Khi cần chặn `System.exit` của một plugin
+### When you need to block `System.exit` from a plugin
 
-Trong mô hình Security Manager cũ, code có thể dựa vào `checkExit`. Từ JDK 24, API kiểm tra đó không còn ngăn code trong cùng process gọi `System.exit` theo cơ chế SM.
+In the legacy Security Manager model, code could rely on `checkExit`. Starting in JDK 24, that check API no longer prevents code in the same process from calling `System.exit` via the SM mechanism.
 
-Nếu plugin là mã **không tin cậy**, cách an toàn hơn là chạy ở **process con** riêng: `System.exit` của plugin kết thúc **worker**, không kéo sập service cha. Với plugin đáng tin chỉ cần tránh shutdown do lỗi, thiết kế plugin interface/lifecycle, code review, error handling và các biện pháp instrumentation có kiểm soát. **Không** tuyên bố một javaagent luôn chặn được mọi kỹ thuật kết thúc process.
+If the plugin is **untrusted** code, the safer approach is running it in a separate **child process**: a plugin's `System.exit` terminates the **worker**, without bringing down the parent service. For trusted plugins where only accidental shutdown needs preventing, use plugin interface/lifecycle design, code review, error handling, and controlled instrumentation. Do **not** claim a javaagent can always block every process-termination technique.
 
-## 12. Kiểm toán mã cũ và dependency trước khi nâng JDK
+## 12. Auditing Legacy Code and Dependencies Before Upgrading JDKs
 
-### 12.1. Tìm kiếm những vị trí ảnh hưởng
+### 12.1. Searching for affected locations
 
-Tìm trong source và cấu hình build/triển khai các chuỗi:
+Search source code and build/deployment configs for these strings:
 
 ```text
 System.getSecurityManager
@@ -623,210 +623,210 @@ policy.url.
 java.security.debug=access
 ```
 
-**Đừng tự động xóa mọi kết quả**. Cùng một API có thể là **wrapper tương thích không còn ý nghĩa**, **security check bắt buộc phải viết lại**, hoặc **một đoạn test dùng để giả lập hệ thống cũ**. Hãy phân loại trước khi sửa.
+**Do not automatically delete every match**. The same API might be a **harmless compatibility wrapper**, a **mandatory security check that must be rewritten**, or **a test simulating the legacy system**. Classify before editing.
 
-Nếu sử dụng Git hoặc công cụ grep, có thể tìm trong **repository riêng của dự án cần di trú**. Đây là ví dụ lệnh cho người học chạy tại dự án của mình, **không** phải yêu cầu đọc những file khác ngoài bài được giao:
+If using Git or grep, you can search within the **target project repository being migrated**. This is an example command for learners to run in their own project, **not** a request to inspect files outside the assigned scope:
 
 ```bash
 git grep -n -E 'AccessController|SecurityManager|Policy\.setPolicy|java\.security\.manager|java\.security\.policy'
 ```
 
-Trên Windows PowerShell, nếu không dùng Git:
+On Windows PowerShell, if not using Git:
 
 ```powershell
 Get-ChildItem -Recurse -File -Include *.java,*.xml,*.properties,*.gradle,*.yml,*.yaml,*.sh,*.ps1 |
     Select-String -Pattern 'AccessController','SecurityManager','Policy.setPolicy','java.security.manager','java.security.policy'
 ```
 
-Lệnh PowerShell có thể scan nhiều file trong một dự án lớn; cần giới hạn thư mục/phạm vi và tôn trọng thông tin nhạy cảm. Nếu JAR dependency đã biên dịch, source search **không đủ**; phải quét bytecode và chạy integration tests.
+The PowerShell command may scan many files in a large project; scope the directory/search and respect sensitive information. For pre-compiled JAR dependencies, source searching is **not enough**; scan bytecode and run integration tests.
 
-### 12.2. Dùng `jdeprscan` để tìm API bị deprecated for removal
+### 12.2. Using `jdeprscan` to find APIs deprecated for removal
 
-Oracle Migration Guide hướng dẫn dùng **`jdeprscan`** để liệt kê API sẽ bị loại bỏ. Với artifact đã xây dựng (đường dẫn minh họa):
+The Oracle Migration Guide recommends using **`jdeprscan`** to list APIs slated for removal. For a built artifact (illustrative path):
 
 ```bash
 jdeprscan --for-removal build/libs/app.jar
 ```
 
-Nếu cần chỉ định dependencies để phân giải type:
+If dependencies must be specified to resolve types:
 
 ```bash
 jdeprscan --for-removal --class-path libs/app-dependency.jar build/libs/app.jar
 ```
 
-**Giới hạn:** `jdeprscan` phân tích các tham chiếu ở bytecode, không phát hiện đầy đủ reflection, configuration-driven class loading, việc JVM được bật Security Manager từ startup script hoặc mã native. Tool cũng sẽ báo **nhiều API deprecated for removal không liên quan SM**; lọc theo mục tiêu mà không bỏ qua lỗi quan trọng khác.
+**Limitations:** `jdeprscan` analyzes references in bytecode and does not fully detect reflection, configuration-driven class loading, Security Manager enabled via startup scripts, or native code. The tool will also report **many deprecated-for-removal APIs unrelated to SM**; filter by target without ignoring other important issues.
 
-**Lưu ý phiên bản:** Oracle mô tả cách dùng một JDK 17–23 để nghiên cứu hành vi Security Manager cũ; không nên chạy bản JDK ấy trong production chỉ để duy trì sandbox. `jdeprscan` trên JDK 25+ vẫn hữu ích cho **tìm tham chiếu deprecated** nhưng không tái hiện permission enforcement của thời kỳ trước.
+**Version note:** Oracle mentions using JDK 17–23 to study legacy Security Manager behavior; do not run those JDKs in production just to preserve a sandbox. `jdeprscan` on JDK 25+ remains useful for **finding deprecated references** even though it does not reproduce prior permission enforcement.
 
-### 12.3. Phân loại ảnh hưởng theo severity
+### 12.3. Triaging impact by severity
 
-| Loại phụ thuộc phát hiện | Ảnh hưởng trên JDK 24+ | Mức ưu tiên |
+| Dependency type found | Impact on JDK 24+ | Priority |
 |---|---|---|
-| Startup script có `-Djava.security.manager=allow` hoặc `=default` | JVM **không khởi động**. | **P0 — sửa trước khi nâng**. |
-| Code gọi `System.setSecurityManager` khi init/test | `UnsupportedOperationException`; có thể fail startup. | **P0/P1**, tùy đường gọi. |
-| Mã sandbox plugin dựa vào file `java.policy` để hạn chế I/O | Permission **không còn được thi hành**, có nguy cơ truy cập rộng hơn. | **P0 — rủi ro bảo mật**, cần thiết kế isolation mới. |
-| Gọi `AccessController.checkPermission`/`Policy.setPolicy` | Ném exception vô điều kiện. | **P1** nếu nghiệp vụ bị chặn. |
-| `Subject.getSubject(AccessController.getContext())` | Luôn `UnsupportedOperationException`. | **P1** với authentication/session handling. |
-| Chỉ có `AccessController.doPrivileged` quanh code tin cậy | Có thể vẫn chạy, nhưng wrapper không còn ý nghĩa quyền. | **P2**: dọn deprecation/exception handling, kiểm tra assumption. |
-| `if (System.getSecurityManager() != null) check...` | Nhánh kiểm tra không bao giờ chạy. | **P0 nếu đó là kiểm tra bảo mật duy nhất**, P2 nếu chỉ là compatibility hook. |
-| Policy/config file còn sót nhưng không được tham chiếu | Không còn tác dụng. | **P2**: cleanup để tránh tạo cảm giác an toàn giả. |
+| Startup script contains `-Djava.security.manager=allow` or `=default` | JVM **fails to start**. | **P0 — fix before upgrading**. |
+| Code calls `System.setSecurityManager` during init/tests | `UnsupportedOperationException`; may fail startup. | **P0/P1**, depending on call path. |
+| Plugin sandbox code relies on `java.policy` to restrict I/O | Permissions are **no longer enforced**, risking broader access. | **P0 — security risk**, requires new isolation design. |
+| Calls `AccessController.checkPermission`/`Policy.setPolicy` | Throws exception unconditionally. | **P1** if business logic is blocked. |
+| `Subject.getSubject(AccessController.getContext())` | Always `UnsupportedOperationException`. | **P1** for authentication/session handling. |
+| Only `AccessController.doPrivileged` around trusted code | May still run, but wrapper has no permission meaning. | **P2**: clean up deprecation/exception handling, verify assumptions. |
+| `if (System.getSecurityManager() != null) check...` | Check branch never runs. | **P0 if it is the sole security check**, P2 if only a compatibility hook. |
+| Leftover unreferenced policy/config file | No longer effective. | **P2**: clean up to avoid a false sense of security. |
 
-Không hạ thấp một chỗ chỉ vì ứng dụng “vẫn chạy”: **fail-open** thường nguy hiểm hơn exception dễ quan sát. Ví dụ plugin có thể đọc dữ liệu vượt phạm vi trong khi tất cả smoke tests vẫn pass, nếu policy cũ không còn cưỡng chế.
+Do not downplay a site just because the app “still runs”: **fail-open** is often more dangerous than a visible exception. For example, a plugin might read out-of-scope data while all smoke tests still pass if the legacy policy is no longer enforced.
 
-## 13. Ma trận kiểm thử: chứng minh cả tính đúng và giới hạn quyền
+## 13. Test Matrix: Proving Both Correctness and Permission Boundaries
 
-Nâng cấp từ Java 21/23 sang 24–27 đòi hỏi kiểm tra **hai hướng ngược nhau**:
+Upgrading from Java 21/23 to 24–27 requires testing in **two opposite directions**:
 
-- **Negative compatibility tests:** những cách bật Security Manager/API legacy phải thất bại hoặc hành xử theo hợp đồng mới; không che lỗi đó.
-- **Security regression tests:** những tài nguyên **không được phép** vẫn phải bị chặn bởi **policy hiện hành** (ứng dụng hoặc OS), dù Security Manager không tồn tại.
+- **Negative compatibility tests:** attempts to enable Security Manager or legacy APIs must fail or behave per the new contract; do not mask those errors.
+- **Security regression tests:** **unauthorized** resources must still be blocked by **current policies** (application or OS), even though Security Manager does not exist.
 
-### 13.1. Bộ thử nghiệm tối thiểu
+### 13.1. Minimum test suite
 
-| Trường hợp kiểm thử | Hành vi mong đợi trên JDK 25/27 | Có thể phát hiện gì? |
+| Test case | Expected behavior on JDK 25/27 | What can it catch? |
 |---|---|---|
-| Chạy bình thường không `-Djava.security.manager` | JVM khởi động. | Startup không còn phụ thuộc Security Manager. |
-| Chạy với `-Djava.security.manager=allow` | **JVM startup thất bại**. | Flag legacy còn trong script/container/runtime. |
-| `System.getSecurityManager()` | `null`. | Branch `if(sm != null)` không được kích hoạt. |
-| `System.setSecurityManager(null)` | `UnsupportedOperationException`. | Code vẫn cố thay đổi Security Manager. |
-| `AccessController.doPrivileged(action)` | Action chạy, giá trị trả đúng. | Wrapper cũ có thể còn chạy nhưng không còn privilege semantics. |
-| `AccessController.checkPermission(permission)` | `AccessControlException`. | Mã check quyền kiểu cũ sẽ fail-closed. |
-| `Policy.getPolicy().implies(domain, permission)` | `false`. | Policy cũ không còn là nguồn quyết định quyền. |
-| `Policy.setPolicy(policy)` | `UnsupportedOperationException`. | Không thể cài custom policy JVM. |
-| `Subject.getSubject(acc)` | `UnsupportedOperationException`. | Đoạn JAAS dựa vào ACC phải di trú. |
-| `Subject.callAs(s, action)` và `Subject.current()` | Đúng subject trong action; ngoài scope khôi phục subject cũ. | Context identity vẫn hoạt động khi dùng API phù hợp. |
-| Report của tenant A đọc bằng tài khoản tenant B | **Bị authorization service từ chối**. | Không bị fail-open khi bỏ Security Manager. |
-| Plugin không đáng tin đọc file ngoài mount được cấp | **Bị OS/container chặn**, bất kể Java Permission. | Process isolation thực sự áp dụng. |
-| Egress request từ worker tới host bị cấm | **Bị network boundary chặn**. | Không dựa vào `SocketPermission` không còn hiệu lực. |
+| Normal run without `-Djava.security.manager` | JVM starts. | Startup no longer depends on Security Manager. |
+| Run with `-Djava.security.manager=allow` | **JVM startup fails**. | Legacy flag lingering in scripts/containers/runtime. |
+| `System.getSecurityManager()` | `null`. | `if(sm != null)` branch is not activated. |
+| `System.setSecurityManager(null)` | `UnsupportedOperationException`. | Code still attempting to alter Security Manager. |
+| `AccessController.doPrivileged(action)` | Action runs, returns expected value. | Legacy wrapper may still run, but lacks privilege semantics. |
+| `AccessController.checkPermission(permission)` | `AccessControlException`. | Legacy-style permission check code will fail closed. |
+| `Policy.getPolicy().implies(domain, permission)` | `false`. | Legacy policy is no longer a permission decision source. |
+| `Policy.setPolicy(policy)` | `UnsupportedOperationException`. | Cannot install a custom JVM policy. |
+| `Subject.getSubject(acc)` | `UnsupportedOperationException`. | JAAS code relying on ACC must migrate. |
+| `Subject.callAs(s, action)` and `Subject.current()` | Correct subject inside action; restored outside scope. | Identity context still works when using the right API. |
+| Tenant A's report read by tenant B's account | **Rejected by authorization service**. | Did not fail open when dropping Security Manager. |
+| Untrusted plugin reads file outside granted mount | **Blocked by OS/container**, regardless of Java Permission. | Process isolation is actually enforced. |
+| Egress request from worker to forbidden host | **Blocked by network boundary**. | Not relying on ineffective `SocketPermission`. |
 
-### 13.2. Nguyên tắc test âm tính không gây rủi ro
+### 13.2. Safe negative-testing principles
 
-**Không thử “vượt sandbox” trên máy production hoặc tài khoản có dữ liệu thật**. Với OS/container isolation, dùng **file canary không nhạy cảm** nằm ngoài mount cho phép, test host/port giả lập và user có quyền tối thiểu. Test phải có trạng thái **từ chối xác định**, không chỉ là request timeout mơ hồ.
+**Do not try “escaping the sandbox” on production hosts or accounts with real data**. For OS/container isolation, use **non-sensitive canary files** outside allowed mounts, mock hosts/ports, and least-privilege accounts. Tests must produce a **deterministic denial**, not just an ambiguous request timeout.
 
-Ví dụ:
+Example:
 
 ```text
 integration test:
   identity: tenant-a, permission report:read
-  resource: report của tenant-b
+  resource: tenant-b's report
   expected: FORBIDDEN
 
 container isolation test:
   worker UID: unprivileged
   allowed mount: /work/input (read-only)
-  canary path: /protected/canary.txt (không chứa dữ liệu thật)
+  canary path: /protected/canary.txt (contains no real data)
   expected: OS access denied
 ```
 
-**Tách nguồn kết luận:** test thứ nhất kiểm tra **authorization nghiệp vụ**; test thứ hai kiểm tra **OS/container boundary**. Cùng trả “denied” nhưng do hai cơ chế hoàn toàn khác. Nếu ứng dụng tự phát `SecurityException`, không lấy đó làm bằng chứng container đã ngăn được đọc file ngoài mount.
+**Separate the sources of conclusions:** the first test verifies **business authorization**; the second verifies the **OS/container boundary**. Both return “denied” but via completely different mechanisms. If the application itself throws `SecurityException`, do not cite that as proof the container blocked reading files outside mounts.
 
-### 13.3. Đừng chỉ test happy path của mã di trú
+### 13.3. Do not test only the happy path of migrated code
 
-Với `ReportAuthorizationDemo`, test đủ:
+For `ReportAuthorizationDemo`, test all of these:
 
-1. Người đã xác thực có `report:read` và đúng tenant → được đọc.
-2. Người thiếu `report:read` → bị từ chối.
-3. Người có quyền nhưng khác tenant → bị từ chối.
-4. ID báo cáo không tồn tại → lỗi theo policy không làm lộ thông tin cross-tenant.
-5. Client cố tự sửa `tenantId`/`authorities` trong payload → lớp authentication **không tin** dữ liệu đó.
-6. Có nhiều request/virtual threads song song → identity của request A **không rò sang request B**.
-7. Repository/data layer có đường đọc phụ không qua service → phải bổ sung kiểm soát tại repository hoặc data boundary.
+1. Authenticated user with `report:read` and matching tenant → allowed to read.
+2. User lacking `report:read` → denied.
+3. User with permission but wrong tenant → denied.
+4. Non-existent report ID → error follows policy without leaking cross-tenant info.
+5. Client attempts to tamper with `tenantId`/`authorities` in payload → authentication layer **does not trust** that data.
+6. Concurrent requests/virtual threads → request A's identity **never leaks into request B**.
+7. Repository/data layer has secondary read paths bypassing the service → add controls at the repository or data boundary.
 
-Tùy threat model, có thể yêu cầu API trả **cùng mã lỗi bên ngoài** cho resource không tồn tại và resource thuộc tenant khác để giảm khả năng liệt kê ID; bài demo tách hai ngoại lệ **chỉ cho mục đích minh họa logic**.
+Depending on the threat model, the API may be required to return the **same external error code** for a non-existent resource and a cross-tenant resource to hinder ID enumeration; the demo separates the two exceptions **strictly for illustrating logic**.
 
-## 14. Lỗi thường gặp và đường di trú đúng
+## 14. Common Errors and Proper Migration Paths
 
-| Dấu hiệu | Nguyên nhân | Khắc phục |
+| Symptom | Cause | Remediation |
 |---|---|---|
-| `Error occurred during initialization of VM` khi nâng lên JDK 25 | Script còn `-Djava.security.manager=allow`/`=default`. | Gỡ option, kiểm tra config deployment và bỏ kiến trúc SM. |
-| `UnsupportedOperationException: Setting a Security Manager is not supported` | Framework/thư viện gọi `System.setSecurityManager`. | Nâng thư viện để bỏ cài SM; nếu cần sandbox, cách ly ở process/OS. |
-| `AccessControlException` dù filesystem cho phép truy cập | Code chủ động gọi `AccessController.checkPermission`. | Bỏ check legacy, thay bằng authorization/OS control đúng mục đích. |
-| `Policy.getPolicy().implies` luôn `false`, ứng dụng từ chối mọi thao tác | Dùng SM policy làm policy engine nghiệp vụ. | Chuyển quyền sang engine ứng dụng hoặc IAM/RBAC/ABAC. |
-| Service vẫn chạy nhưng plugin đọc được file ngoài phạm vi trước đây | `java.policy` không còn cưỡng chế, process OS có quyền rộng. | **Đánh giá security incident risk**, giảm quyền process/mount/egress, tách plugin. |
-| `Subject.getSubject(AccessController.getContext())` ném exception | ACC không còn là cơ chế lưu Subject. | `Subject.current()`; dùng `Subject.callAs` để bind. |
-| `Subject.doAs` còn chạy nên tưởng JAAS authorization vẫn còn | `doAs` chỉ còn bind subject, không thực thi SM permission checks. | Authorization phải do ứng dụng kiểm tra tường minh. |
-| `ClassLoader` riêng mà vẫn đọc được file | Class loader không phải OS sandbox, SM không còn. | Chạy code không tin cậy ở process/container khác. |
-| Bật `--add-opens` hoặc `--enable-native-access` nhưng policy vẫn không chặn | Đó là những cơ chế khác, không bật SM. | Thiết kế riêng authorization và ranh giới process. |
-| Còn `java.security.policy` trong startup, app chạy bình thường nên nghĩ có sandbox | Thuộc tính bị bỏ qua. | Audit và loại bỏ cấu hình giả an toàn, thiết kế kiểm soát thay thế. |
-| Build thất bại vì API Security Manager “for removal” | Tham chiếu legacy bị cảnh báo hoặc bị toolchain/linter chặn. | Phân loại và di trú; chỉ suppression giới hạn cho test tương thích, không che lỗi bảo mật. |
-| Cùng một phiên chạy có `SecurityException` từ service mới | Do **ứng dụng chủ động kiểm tra**, không phải SM. | Xem policy decision/audit và logic nghiệp vụ, không thử sửa `java.policy`. |
+| `Error occurred during initialization of VM` when upgrading to JDK 25 | Script still has `-Djava.security.manager=allow`/`=default`. | Remove option, inspect deployment configs, and retire SM architecture. |
+| `UnsupportedOperationException: Setting a Security Manager is not supported` | Framework/library calls `System.setSecurityManager`. | Upgrade library to drop installing SM; if sandboxing is needed, isolate at process/OS level. |
+| `AccessControlException` even though filesystem allows access | Code explicitly calls `AccessController.checkPermission`. | Remove legacy check; replace with purpose-built authorization/OS control. |
+| `Policy.getPolicy().implies` always `false`, app denies everything | Used SM policy as a business policy engine. | Move permissions to an application engine or IAM/RBAC/ABAC. |
+| Service still runs, yet plugin reads files outside previous scope | `java.policy` is no longer enforced; OS process has broad rights. | **Assess security incident risk**, reduce process/mount/egress rights, isolate plugin. |
+| `Subject.getSubject(AccessController.getContext())` throws exception | ACC is no longer the storage mechanism for `Subject`. | `Subject.current()`; use `Subject.callAs` to bind. |
+| `Subject.doAs` still runs, leading team to think JAAS authorization still exists | `doAs` only binds subject, does not enforce SM permission checks. | Application must explicitly check authorization. |
+| Separate `ClassLoader` still reads files | Class loader is not an OS sandbox; SM is gone. | Run untrusted code in a separate process/container. |
+| Enabled `--add-opens` or `--enable-native-access` yet policy still doesn't block | Those are different mechanisms and do not enable SM. | Design authorization and process boundaries separately. |
+| `java.security.policy` remains at startup, app runs normally so team assumes sandbox exists | Property is ignored. | Audit and remove false-security config; design replacement controls. |
+| Build fails due to “for removal” Security Manager APIs | Legacy references flagged by compiler or toolchain/linter. | Triage and migrate; use limited suppression only for compatibility tests, never to hide security bugs. |
+| Same run produces `SecurityException` from new service | Caused by **application's own explicit check**, not SM. | Inspect policy decision/audit and business logic; do not try editing `java.policy`. |
 
-### Không đề xuất “mẹo” tái tạo Security Manager
+### Do not propose “tricks” to recreate the Security Manager
 
-**Không** dùng các phương án sau như lời giải:
+Do **not** use any of the following as solutions:
 
-- Cài custom `SecurityManager` rồi bắt ngoại lệ khi cài để chạy tiếp.
-- Sử dụng `Policy.setPolicy` hoặc `AccessController.checkPermission` để tự xây sandbox giả.
-- Sao chép `java.policy` từ JDK cũ vào JDK 27.
-- Chuyển sang `-Djava.security.manager=allow` hoặc `--enable-preview` để né lỗi.
-- Chạy cùng JVM những plugin không tin cậy rồi chỉ dùng module exports hoặc class loader để “khóa” hệ thống file.
-- Bắt mọi `SecurityException` và tiếp tục xử lý nghiệp vụ mà không có authorization thay thế.
+- Installing a custom `SecurityManager` and catching the exception to continue running.
+- Using `Policy.setPolicy` or `AccessController.checkPermission` to build a fake sandbox.
+- Copying `java.policy` from an older JDK into JDK 27.
+- Switching to `-Djava.security.manager=allow` or `--enable-preview` to dodge the error.
+- Running untrusted plugins in the same JVM and relying solely on module exports or class loaders to “lock down” the filesystem.
+- Catching all `SecurityException`s and proceeding with business logic without replacement authorization.
 
-Những cách này hoặc **không hoạt động**, hoặc **tạo cảm giác an toàn giả**. Di trú đúng phải dựa trên mục đích kiểm soát ban đầu và threat model.
+These approaches either **do not work** or **create a false sense of security**. Proper migration must be based on the original control objective and threat model.
 
-## 15. Checklist nâng cấp và bài tập thực hành
+## 15. Upgrade Checklist and Practice Exercises
 
-### 15.1. Checklist trước khi phát hành trên JDK 25/27
+### 15.1. Pre-release checklist on JDK 25/27
 
-- [ ] Xác nhận **JDK version/vendor/build** và tập hợp JVM options của tất cả launcher, container và test runners.
-- [ ] Đã loại bỏ mọi cấu hình cố **bật** Security Manager ở JVM startup.
-- [ ] Đã tìm `AccessController`, `Policy`, `Permission`, `System.setSecurityManager` và `Subject.getSubject` trong source **và** dependencies.
-- [ ] Đã phân loại đúng đoạn code **chỉ compatibility wrapper**, **exception path**, **authorization enforcement** và **sandbox untrusted code**.
-- [ ] Không còn dựa vào `java.security.policy` hoặc `java.policy` để hạn chế file/network/process.
-- [ ] Các `AccessController.checkPermission`/`Policy.setPolicy` quan trọng đã được thay bằng quy tắc **có hiệu lực thật**.
-- [ ] Các `doPrivileged` không thiết lập sự an toàn giả; những wrapper có thể bỏ đã được đơn giản hóa, exception handling đã cập nhật.
-- [ ] Mã JAAS cần identity context dùng `Subject.current`/`callAs`, không dùng `Subject.getSubject(acc)`.
-- [ ] Có authorization tests cho **khác tenant, thiếu quyền, resource ownership, đường truy cập phụ và identity spoofing**.
-- [ ] Plugin/script/untrusted bytecode đã được cách ly bằng **process/container/OS/VM** phù hợp; kiểm thử file/network denial từ tài khoản thật của worker.
-- [ ] Kế hoạch quản lý logs/secrets, cập nhật phụ thuộc và rollback không khôi phục sandbox Java legacy.
-- [ ] Kiểm tra ứng dụng trên **đúng JDK LTS/runtime đích** và chạy negative tests; báo cáo rõ các assumptions đã thay đổi.
+- [ ] Confirm **JDK version/vendor/build** and the full set of JVM options across all launchers, containers, and test runners.
+- [ ] Removed all configurations attempting to **enable** the Security Manager at JVM startup.
+- [ ] Searched for `AccessController`, `Policy`, `Permission`, `System.setSecurityManager`, and `Subject.getSubject` in source **and** dependencies.
+- [ ] Properly classified code segments into **compatibility-only wrappers**, **exception paths**, **authorization enforcement**, and **untrusted-code sandboxes**.
+- [ ] No longer relying on `java.security.policy` or `java.policy` to restrict files/network/processes.
+- [ ] Critical `AccessController.checkPermission`/`Policy.setPolicy` calls replaced with **truly effective rules**.
+- [ ] `doPrivileged` calls do not create false safety; removable wrappers simplified and exception handling updated.
+- [ ] JAAS code needing identity context uses `Subject.current`/`callAs`, not `Subject.getSubject(acc)`.
+- [ ] Authorization tests cover **cross-tenant access, missing permissions, resource ownership, secondary access paths, and identity spoofing**.
+- [ ] Plugins/scripts/untrusted bytecode isolated via appropriate **process/container/OS/VM**; file/network denials tested under the worker's real account.
+- [ ] Log/secret management, dependency updates, and rollback plans do not rely on restoring the legacy Java sandbox.
+- [ ] Verified application on the **exact target LTS JDK/runtime** and ran negative tests; explicitly documented changed assumptions.
 
-### 15.2. Bài tập áp dụng
+### 15.2. Applied exercises
 
-1. **`doPrivileged`:** Nếu `AccessController.doPrivileged(() -> readConfig())` trên JDK 27 trả được dữ liệu, điều đó có chứng minh `readConfig()` có quyền đặc biệt riêng không? Vì sao?
-2. **`checkPermission`:** Một service gọi `AccessController.checkPermission(new FilePermission("report.txt","read"))` trước khi mở file. Dự đoán kết quả trên JDK 25, bất kể file có thể đọc theo OS.
-3. **Policy:** Vì sao `-Djava.security.policy=/opt/app.policy` không còn bảo vệ `/srv/secrets`? Hãy nêu hai cơ chế còn áp dụng có thể thực thi giới hạn tương ứng.
-4. **Fail-open:** Trong mã cũ có `if (System.getSecurityManager() != null) { checkPermission(); }`. Trên JDK 27 đoạn kiểm tra có còn chạy không? Nếu đó là lớp authorization duy nhất, rủi ro gì xuất hiện?
-5. **Fail-closed:** Vì sao `Policy.getPolicy().implies(domain, permission)` trả false không chứng minh JVM đã chặn `Files.readString`?
-6. **Startup:** `java -Djava.security.manager=allow -jar app.jar` hoạt động trên JDK 25 không? Có một cờ khác để bật lại SM không?
-7. **JAAS:** Sửa đoạn `Subject.getSubject(AccessController.getContext())` bằng API nào? Nếu muốn chạy một callback trong scope của `Subject`, dùng API nào?
-8. **Business authorization:** Mở rộng `ReportAuthorizationDemo` thêm `DELETE_REPORT` và kiểm thử người có `report:read` nhưng thiếu quyền xóa.
-9. **Tenant isolation:** Vì sao chỉ xác nhận người dùng đã đăng nhập **không đủ** để đọc báo cáo của tenant khác?
-10. **Container:** Một plugin chạy trong cùng process của service có quyền OS đọc secret. ClassLoader mới có đủ cách ly không? Bạn sẽ thay kiến trúc thế nào?
-11. **Audit:** Khi `jdeprscan` báo tham chiếu `AccessController.doPrivileged` nhưng không báo `checkPermission`, có thể kết luận ứng dụng an toàn trên JDK 27 không? Thiếu bước kiểm tra nào?
-12. **JDK migration:** Thiết kế test âm tính cho startup flags, policy files và resource isolation trước khi rollout một Java service nâng lên JDK 25 LTS.
+1. **`doPrivileged`:** If `AccessController.doPrivileged(() -> readConfig())` returns data on JDK 27, does that prove `readConfig()` has special elevated privileges? Why?
+2. **`checkPermission`:** A service calls `AccessController.checkPermission(new FilePermission("report.txt","read"))` before opening a file. Predict the result on JDK 25 regardless of whether the OS allows reading the file.
+3. **Policy:** Why does `-Djava.security.policy=/opt/app.policy` no longer protect `/srv/secrets`? Name two still-applicable mechanisms that can enforce the corresponding restriction.
+4. **Fail-open:** Legacy code has `if (System.getSecurityManager() != null) { checkPermission(); }`. On JDK 27, does that check still run? If it was the sole authorization layer, what risk arises?
+5. **Fail-closed:** Why does `Policy.getPolicy().implies(domain, permission)` returning `false` not prove the JVM blocked `Files.readString`?
+6. **Startup:** Does `java -Djava.security.manager=allow -jar app.jar` work on JDK 25? Is there another flag to turn SM back on?
+7. **JAAS:** Which API replaces `Subject.getSubject(AccessController.getContext())`? If you want to run a callback within a `Subject`'s scope, which API do you use?
+8. **Business authorization:** Extend `ReportAuthorizationDemo` with `DELETE_REPORT` and test a user who has `report:read` but lacks delete permission.
+9. **Tenant isolation:** Why is verifying a user is logged in **not enough** to prevent reading another tenant's report?
+10. **Containers:** A plugin runs in the same service process with OS rights to read secrets. Is a new `ClassLoader` enough for isolation? How would you change the architecture?
+11. **Audit:** When `jdeprscan` reports `AccessController.doPrivileged` references but no `checkPermission`, can you conclude the app is safe on JDK 27? What checks are missing?
+12. **JDK migration:** Design negative tests for startup flags, policy files, and resource isolation before rolling out a Java service upgraded to JDK 25 LTS.
 
-### 15.3. Đáp án tóm tắt
+### 15.3. Summary answers
 
-1. **Không**; action chỉ chạy như lời gọi thông thường, không có privilege elevation.
-2. **`AccessControlException`**; không dựa vào khả năng file có thể đọc theo OS.
-3. Policy file bị **bỏ qua**; thay bằng **OS/container filesystem isolation** và **authorization trong ứng dụng** khi mục tiêu là quyền nghiệp vụ.
-4. **Không chạy** vì `getSecurityManager() == null`; có nguy cơ **fail-open**.
-5. `Policy` hiện tại **không cấp quyền**, nhưng OS/JVM không tự áp nó để chặn file read.
-6. **Không**; JVM init thất bại và **không có cờ** phục hồi SM.
-7. `Subject.current()`, `Subject.callAs(...)`; vẫn phải tự kiểm tra quyền.
-8. Kiểm tra `Action.DELETE_REPORT` trước thao tác xóa; test thiếu quyền bị từ chối.
-9. Phải kiểm tra **resource ownership/tenant và action** cùng danh tính.
-10. **Không**; dùng process/container/VM isolation với quyền tài nguyên rõ.
-11. **Không**; phải kiểm tra policy config, plugin trust, branches skip SM, dependencies và runtime behavior.
-12. Test startup **fail đúng** với SM flag, app **không dựa** vào policy, resource **bị từ chối đúng** bởi OS/app boundary.
+1. **No**; the action simply runs like a normal call, with no privilege elevation.
+2. **`AccessControlException`**; independent of whether the OS permits reading the file.
+3. Policy files are **ignored**; replace with **OS/container filesystem isolation** and **application authorization** when the goal is business permissions.
+4. **Does not run** because `getSecurityManager() == null`; creates a **fail-open** risk.
+5. Current `Policy` **grants no permissions**, yet the OS/JVM does not apply it to block file reads.
+6. **No**; JVM initialization fails and **no flag** restores SM.
+7. `Subject.current()`, `Subject.callAs(...)`; permissions must still be checked manually.
+8. Check `Action.DELETE_REPORT` before deleting; test that missing permission is denied.
+9. You must verify **resource ownership/tenant and action** alongside identity.
+10. **No**; use process/container/VM isolation with explicit resource permissions.
+11. **No**; you must also check policy configs, plugin trust, branches skipping SM, dependencies, and runtime behavior.
+12. Test that startup **properly fails** with SM flags, the app **does not rely** on policy files, and resources are **properly denied** by OS/app boundaries.
 
-## 16. Tài liệu chính thức và nguồn kiểm chứng
+## 16. Official Documentation and Verification Sources
 
-- [OpenJDK — JEP 486: Permanently Disable the Security Manager](https://openjdk.org/jeps/486): thay đổi chính thức trong **Java 24**, tính bất khả thi của việc bật lại SM, phạm vi suy giảm API và kế hoạch loại bỏ.
-- [OpenJDK — JEP 411: Deprecate the Security Manager for Removal](https://openjdk.org/jeps/411): **mốc lịch sử JDK 17**, giúp phân biệt deprecation với việc **permanently disabled** từ Java 24.
-- [Oracle — The Security Manager Is Permanently Disabled, JDK 27](https://docs.oracle.com/en/java/javase/27/security/security-manager-is-permanently-disabled.html): bảng **API affected** đầy đủ, quy định `doPrivileged`, `checkPermission`, `Policy`, startup options và các ví dụ di trú còn áp dụng.
-- [Oracle — The Security Manager Is Permanently Disabled, JDK 25](https://docs.oracle.com/en/java/javase/25/security/security-manager-is-permanently-disabled.html): đối chiếu chính sách trên **Java 25 LTS**, gồm JAAS, properties và `java.policy`.
-- [Oracle — Security Developer's Guide, JDK 27](https://docs.oracle.com/en/java/javase/27/security/index.html): cổng hướng dẫn bảo mật Java SE hiện hành; phân biệt các cơ chế Java Security vẫn được hỗ trợ với Security Manager đã vô hiệu hóa.
-- [Oracle — `AccessController`, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/AccessController.html): `doPrivileged` chỉ chạy action, `checkPermission` luôn từ chối; API **deprecated for removal**.
-- [Oracle — `AccessControlContext`, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/AccessControlContext.html): trạng thái không còn là permission context hữu ích.
-- [Oracle — `Policy`, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/Policy.html): policy hiện hành không cấp permission; `setPolicy` không được hỗ trợ.
-- [Oracle — `ProtectionDomain`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/ProtectionDomain.html): phân biệt static permissions và policy grants; không suy nó tự chặn I/O.
-- [Oracle — `Subject`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/security/auth/Subject.html): `current`/`callAs`, deprecation của `getSubject`/`doAs` và contract scope/exception.
-- [Oracle — JAAS Reference Guide, JDK 26](https://docs.oracle.com/en/java/javase/26/security/java-authentication-authorization-service-jaas-reference-guide.html): **JAAS authorization dựa trên SM không còn hỗ trợ**; authentication và context identity phải được phân biệt.
-- [Oracle — JDK 24 Security Enhancements, Inside Java](https://inside.java/2025/04/08/jdk24-security-enhancements/): giải thích hành vi `AccessController`/`Policy` và cách di trú `Subject`.
-- [Oracle — Migrating from JDK 8 to Later JDK Releases, JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): xác nhận **không có Security Manager replacement**, đề cập sandbox/OS alternatives.
-- [Oracle — `jdeprscan` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeprscan.html): phân tích bytecode dùng API bị deprecation và `--for-removal`.
-- [Oracle — Secure Coding Guidelines for Java SE](https://www.oracle.com/java/technologies/javase/seccodeguide.html): nhiều guideline khác vẫn có giá trị; đặc biệt phần **`AccessController.doPrivileged`** ghi rõ **chỉ còn áp dụng trước Java 24**, không lấy làm thực hành hiện hành.
-- [Oracle — Removed APIs / Migration Guide, JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/removed-apis.html): cách dùng `jdeprscan` và xác định mức tương thích trong giai đoạn nâng JDK.
+- [OpenJDK — JEP 486: Permanently Disable the Security Manager](https://openjdk.org/jeps/486): official change in **Java 24**, impossibility of re-enabling SM, scope of API degradation, and removal plans.
+- [OpenJDK — JEP 411: Deprecate the Security Manager for Removal](https://openjdk.org/jeps/411): **JDK 17 historical milestone**, distinguishing deprecation from being **permanently disabled** since Java 24.
+- [Oracle — The Security Manager Is Permanently Disabled, JDK 27](https://docs.oracle.com/en/java/javase/27/security/security-manager-is-permanently-disabled.html): complete **API affected** table, rules for `doPrivileged`, `checkPermission`, `Policy`, startup options, and applicable migration examples.
+- [Oracle — The Security Manager Is Permanently Disabled, JDK 25](https://docs.oracle.com/en/java/javase/25/security/security-manager-is-permanently-disabled.html): policy cross-reference on **Java 25 LTS**, including JAAS, properties, and `java.policy`.
+- [Oracle — Security Developer's Guide, JDK 27](https://docs.oracle.com/en/java/javase/27/security/index.html): current Java SE security guide portal; distinguishes still-supported Java Security mechanisms from the disabled Security Manager.
+- [Oracle — `AccessController`, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/AccessController.html): `doPrivileged` merely runs the action, `checkPermission` always denies; API **deprecated for removal**.
+- [Oracle — `AccessControlContext`, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/AccessControlContext.html): state no longer a useful permission context.
+- [Oracle — `Policy`, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/Policy.html): current policy grants no permissions; `setPolicy` unsupported.
+- [Oracle — `ProtectionDomain`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/ProtectionDomain.html): distinguishes static permissions and policy grants; do not infer it blocks I/O automatically.
+- [Oracle — `Subject`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/security/auth/Subject.html): `current`/`callAs`, deprecation of `getSubject`/`doAs`, and scope/exception contracts.
+- [Oracle — JAAS Reference Guide, JDK 26](https://docs.oracle.com/en/java/javase/26/security/java-authentication-authorization-service-jaas-reference-guide.html): **SM-based JAAS authorization is no longer supported**; authentication and identity context must be distinguished.
+- [Oracle — JDK 24 Security Enhancements, Inside Java](https://inside.java/2025/04/08/jdk24-security-enhancements/): explains `AccessController`/`Policy` behavior and `Subject` migration.
+- [Oracle — Migrating from JDK 8 to Later JDK Releases, JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): confirms **no Security Manager replacement**, discusses sandbox/OS alternatives.
+- [Oracle — `jdeprscan` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeprscan.html): scanning bytecode for deprecated APIs and `--for-removal`.
+- [Oracle — Secure Coding Guidelines for Java SE](https://www.oracle.com/java/technologies/javase/seccodeguide.html): many other guidelines remain valuable; specifically, the **`AccessController.doPrivileged`** section states it **applies only before Java 24**, not as current practice.
+- [Oracle — Removed APIs / Migration Guide, JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/removed-apis.html): using `jdeprscan` and assessing compatibility during JDK upgrades.
 
-**Ghi nhớ:** Từ **JDK 24**, Security Manager đã **vô hiệu hóa vĩnh viễn**, không có flag khôi phục. `AccessController.doPrivileged` vẫn **chạy action nhưng không nâng quyền**; `AccessController.checkPermission` luôn **ném `AccessControlException`**; `Policy` không cấp permission và `java.security.policy` **không còn được thi hành**. Một số mã cũ chỉ còn wrapper vô nghĩa, một số **từ chối toàn bộ**, trong khi sandbox phụ thuộc policy có thể **mất bảo vệ**. Trên **JDK 25 LTS/27**, hãy thay authorization bằng **quy tắc nghiệp vụ rõ ràng**, dùng `Subject.current`/`Subject.callAs` cho context identity nếu cần, và **cách ly code không tin cậy qua process/container/OS**; luôn kiểm thử **cả hành vi cho phép và từ chối** trước khi phát hành.
+> **Remember:** Starting in **JDK 24**, the Security Manager is **permanently disabled**, with no restoration flag. `AccessController.doPrivileged` still **runs the action but does not elevate privileges**; `AccessController.checkPermission` always **throws `AccessControlException`**; `Policy` grants no permissions and `java.security.policy` **is no longer enforced**. Some legacy code becomes a meaningless wrapper, some **denies everything**, while policy-dependent sandboxes can **lose protection**. On **JDK 25 LTS/27**, replace authorization with **explicit business rules**, use `Subject.current`/`Subject.callAs` for identity context when needed, and **isolate untrusted code via process/container/OS**; always test **both allow and deny behavior** before releasing.

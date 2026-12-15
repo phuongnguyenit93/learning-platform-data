@@ -1,28 +1,28 @@
-# Hợp đồng `equals`, `hashCode` và `toString` trong Java 27
+# The `equals`, `hashCode`, and `toString` Contracts in Java 27
 
-Khi làm việc với lớp và đối tượng trong **Java 27**, ba phương thức kế thừa từ `java.lang.Object` quyết định những hành vi rất thực tế:
+When working with classes and objects in **Java 27**, three methods inherited from `java.lang.Object` govern very practical behaviors:
 
-- `equals(Object)` cho biết hai đối tượng có được xem là **bằng nhau** theo quy tắc của kiểu dữ liệu hay không.
-- `hashCode()` cung cấp giá trị băm phù hợp với quy tắc bằng nhau, giúp các cấu trúc như `HashMap` và `HashSet` hoạt động đúng.
-- `toString()` trả về cách biểu diễn đối tượng bằng văn bản để người đọc hiểu trạng thái của nó.
+- `equals(Object)` indicates whether two objects are considered **equal** according to the data type's rules.
+- `hashCode()` supplies a hash value consistent with the equality rule, allowing structures like `HashMap` and `HashSet` to operate properly.
+- `toString()` returns a textual representation of the object so readers can understand its state.
 
-Cả ba phương thức đều có thể được ghi đè (*override*). Tuy nhiên, chúng không phải ba thao tác độc lập: **thay đổi định nghĩa bằng nhau thường kéo theo việc phải thay đổi cách tính mã băm**. Chuỗi do `toString()` tạo ra dùng để quan sát, không mặc nhiên là khóa định danh hoặc định dạng lưu trữ dữ liệu.
+All three methods can be overridden (*override*). However, they are not three independent operations: **changing the definition of equality usually entails changing how the hash code is computed**. The string produced by `toString()` is meant for observation, not implicitly as an identifier key or a data persistence format.
 
-Bài học này tập trung vào các hợp đồng vẫn áp dụng cho Java SE 27, cùng cách triển khai hiện đại cho lớp thường và `record`.
+This lesson focuses on the contracts still applicable in Java SE 27, along with modern implementations for regular classes and `record` types.
 
-## 1. Phân biệt cùng một đối tượng và hai đối tượng có giá trị bằng nhau
+## 1. Distinguishing the same object from two objects with equal values
 
-Với hai biến tham chiếu tới đối tượng, toán tử `==` kiểm tra **đồng nhất tham chiếu** (*reference identity*): hai biến có tham chiếu tới cùng một đối tượng hay không. Trong khi đó, `equals` có thể diễn tả **bình đẳng theo giá trị** (*value equality*), tùy cách lớp triển khai.
+For two variables referencing objects, the `==` operator checks **reference identity**: whether both variables refer to the exact same object. Meanwhile, `equals` can express **value equality**, depending on how the class implements it.
 
 ```java
 String a = new String("java");
 String b = new String("java");
 
-System.out.println(a == b);      // false: hai đối tượng String khác nhau
-System.out.println(a.equals(b)); // true: cùng chuỗi ký tự
+System.out.println(a == b);      // false: two distinct String objects
+System.out.println(a.equals(b)); // true: identical character sequence
 ```
 
-`String` đã ghi đè `equals` để so sánh nội dung. Ngược lại, `Object.equals` mặc định chỉ trả về `true` khi hai tham chiếu trỏ tới cùng một đối tượng, tương đương `==` đối với hai tham chiếu không `null`.
+`String` overrides `equals` to compare content. Conversely, `Object.equals` by default returns `true` only when two references point to the exact same object, equivalent to `==` for two non-`null` references.
 
 ```java
 Object first = new Object();
@@ -33,109 +33,109 @@ System.out.println(first.equals(second)); // false
 System.out.println(first.equals(first));  // true
 ```
 
-Không có quy tắc rằng *mọi lớp đều cần so sánh theo giá trị*. Ví dụ, một đối tượng biểu diễn phiên làm việc, kết nối hoặc thực thể có vòng đời và danh tính riêng có thể cần giữ semantics theo identity. Với một giá trị bất biến như mã địa chỉ, tọa độ hoặc khóa nghiệp vụ, so sánh theo giá trị thường phù hợp hơn.
+There is no rule that *every class needs value-based comparison*. For instance, an object representing a session, connection, or entity with its own lifecycle and identity may need to preserve identity semantics. For an immutable value such as an address code, coordinate, or business key, value-based comparison is usually more fitting.
 
-| Phép so sánh | Với đối tượng Java | Câu hỏi trả lời |
+| Comparison | For Java objects | Question answered |
 | --- | --- | --- |
-| `a == b` | So sánh tham chiếu (khi `a` và `b` có kiểu tham chiếu) | Có phải chính cùng một đối tượng? |
-| `a.equals(b)` | Gọi phương thức của `a` | Có được coi là bằng nhau theo kiểu của `a`? |
-| `Objects.equals(a, b)` | So sánh có xử lý `null` | Hai giá trị có bằng nhau, kể cả khi một hoặc cả hai là `null`? |
+| `a == b` | Reference comparison (when `a` and `b` have reference types) | Is it the exact same object? |
+| `a.equals(b)` | Calls `a`'s method | Are they considered equal according to `a`'s type? |
+| `Objects.equals(a, b)` | Null-safe comparison | Are the two values equal, even when one or both are `null`? |
 
-Với kiểu nguyên thủy như `int`, `==` so sánh giá trị; các kiểu nguyên thủy không có phương thức `equals`.
+For primitive types like `int`, `==` compares values; primitive types do not have an `equals` method.
 
-## 2. Hợp đồng `equals(Object)`
+## 2. The `equals(Object)` contract
 
-Phương thức cần ghi đè có chữ ký:
+The method to override has the signature:
 
 ```java
 @Override
 public boolean equals(Object other) {
-    // Trả về true hoặc false theo quy tắc bằng nhau của lớp.
+    // Return true or false according to the class's equality rule.
 }
 ```
 
-Theo đặc tả `Object.equals` của Java 27, quan hệ bằng nhau trên các tham chiếu khác `null` phải tuân thủ năm quy tắc:
+According to the Java 27 `Object.equals` specification, an equivalence relation on non-`null` references must satisfy five rules:
 
-| Quy tắc | Biểu thức hoặc điều kiện | Ý nghĩa |
+| Rule | Expression or condition | Meaning |
 | --- | --- | --- |
-| **Phản xạ (reflexive)** | `x.equals(x) == true` | Một đối tượng phải bằng chính nó. |
-| **Đối xứng (symmetric)** | `x.equals(y) == y.equals(x)` | Đổi thứ tự so sánh không đổi kết quả. |
-| **Bắc cầu (transitive)** | Nếu `x` bằng `y` và `y` bằng `z`, thì `x` bằng `z` | Không tạo các nhóm “bằng nhau” mâu thuẫn. |
-| **Nhất quán (consistent)** | Lặp lại phép so sánh cho cùng kết quả nếu dữ liệu so sánh không đổi | Không tự ý thay kết quả do thời gian, số lần gọi hoặc trạng thái bên ngoài. |
-| **Với `null`** | `x.equals(null) == false` khi `x != null` | Một đối tượng thật không bằng `null`. |
+| **Reflexive** | `x.equals(x) == true` | An object must equal itself. |
+| **Symmetric** | `x.equals(y) == y.equals(x)` | Reversing the comparison order does not change the result. |
+| **Transitive** | If `x` equals `y` and `y` equals `z`, then `x` equals `z` | No contradictory "equality" groupings. |
+| **Consistent** | Repeated comparisons yield the same result if the compared data has not changed | Does not arbitrarily change results based on time, call count, or external state. |
+| **With `null`** | `x.equals(null) == false` when `x != null` | A non-null object never equals `null`. |
 
-Ví dụ, nếu hai đối tượng `CustomerKey("VN", "C101")` và `CustomerKey("VN", "C101")` được coi là cùng một khóa, quan hệ bằng nhau phải đúng theo cả hai chiều và phải tiếp tục đúng khi các thành phần khóa không thay đổi.
+For example, if two objects `CustomerKey("VN", "C101")` and `CustomerKey("VN", "C101")` are treated as the same key, equality must hold in both directions and continue to hold when the key components do not change.
 
-### 2.1. Xác định trường nào tạo nên bình đẳng
+### 2.1. Determining which fields define equality
 
-Định nghĩa `equals` dựa trên **ngữ nghĩa nghiệp vụ**, không đơn thuần dựa trên “so sánh tất cả trường”.
+Define `equals` based on **business semantics**, not simply on "comparing every field".
 
-Giả sử mã khách hàng có thể trùng giữa hai vùng dữ liệu. Khóa định danh cần cả `tenantId` và `customerId`:
+Suppose customer codes can overlap across two data regions. An identifier key needs both `tenantId` and `customerId`:
 
 ```text
 CustomerKey(tenantId = "north", customerId = "C101")
 CustomerKey(tenantId = "south", customerId = "C101")
 ```
 
-Hai giá trị trên **khác nhau**, dù `customerId` giống nhau. Ngược lại, các thuộc tính phụ như thời điểm cuối cùng tra cứu hoặc số lần truy cập không nên tham gia `equals` nếu chúng không thuộc danh tính logic.
+These two values are **different**, even though `customerId` is the same. Conversely, auxiliary attributes such as last lookup timestamp or access count should not participate in `equals` if they do not belong to logical identity.
 
-Một câu hỏi thiết kế hữu ích: “Nếu hai đối tượng `equals` trả về `true`, ứng dụng có thể thay đối tượng này bằng đối tượng kia trong những tình huống nào?” Câu trả lời nên thống nhất với semantics của miền dữ liệu.
+A helpful design question: "If `equals` returns `true` for two objects, in what situations can the application substitute one object for the other?" The answer should align with the domain semantics.
 
-### 2.2. Ghi đè đúng chữ ký, tránh tạo một overload khác
+### 2.2. Overriding the exact signature, avoiding accidental overloading
 
-Cách dưới đây **không ghi đè** `Object.equals`:
+The following **does not override** `Object.equals`:
 
 ```java
-// Sai nếu muốn override phương thức của Object.
+// Wrong if intending to override Object's method.
 public boolean equals(CustomerKey other) {
     // ...
 }
 ```
 
-Đây là một phương thức *overload*. Lời gọi thông qua tham chiếu có kiểu `Object` hoặc qua framework/collection vẫn có thể sử dụng `equals(Object)` mặc định.
+This is an *overload*. Calls through a reference of type `Object` or through frameworks/collections may still invoke the default `equals(Object)`.
 
-Hãy dùng chính xác `public boolean equals(Object other)` và gắn `@Override`. Nếu sai chữ ký, compiler sẽ báo lỗi thay vì âm thầm tạo overload ngoài ý muốn.
+Use the exact signature `public boolean equals(Object other)` and annotate with `@Override`. If the signature is wrong, the compiler will report an error rather than silently creating an unintended overload.
 
-## 3. Hợp đồng `hashCode()` và quan hệ với `equals`
+## 3. The `hashCode()` contract and its relationship with `equals`
 
-Phương thức `hashCode()` có chữ ký:
+The `hashCode()` method has the signature:
 
 ```java
 @Override
 public int hashCode() {
-    // Tính mã băm tương ứng với dữ liệu trong equals.
+    // Compute a hash code corresponding to the data used in equals.
 }
 ```
 
-Theo đặc tả `Object.hashCode`, ba nguyên tắc quan trọng là:
+According to the `Object.hashCode` specification, three key principles are:
 
-1. Gọi nhiều lần trên cùng đối tượng trong một lần chạy phải trả về cùng số nguyên, **nếu thông tin dùng trong `equals` không thay đổi**.
-2. **Nếu `a.equals(b)` đúng thì `a.hashCode() == b.hashCode()` bắt buộc đúng.**
-3. Nếu `a.equals(b)` sai, hai mã băm **vẫn có thể giống nhau**. Đây gọi là *hash collision*; không phải vi phạm hợp đồng.
+1. Calling it multiple times on the same object during a single execution must return the same integer, **provided no information used in `equals` has changed**.
+2. **If `a.equals(b)` is true, then `a.hashCode() == b.hashCode()` must be true.**
+3. If `a.equals(b)` is false, the two hash codes **may still be identical**. This is called a *hash collision*; it does not violate the contract.
 
-Có thể viết ngắn gọn điều kiện bắt buộc:
+The mandatory condition can be summarized concisely:
 
 ```text
 a.equals(b) == true   =>   a.hashCode() == b.hashCode()
 
-a.hashCode() == b.hashCode()   KHÔNG suy ra   a.equals(b) == true
+a.hashCode() == b.hashCode()   DOES NOT imply   a.equals(b) == true
 ```
 
-Một mã băm là số nguyên `int` 32 bit, không phải khóa định danh duy nhất, số thứ tự, địa chỉ bộ nhớ, chữ ký mật mã hay giá trị bảo mật. Hợp đồng cũng **không yêu cầu** mã băm giữ nguyên giữa các lần chạy JVM khác nhau.
+A hash code is a 32-bit `int`, not a unique identifier key, sequence number, memory address, cryptographic signature, or security value. Nor does the contract **require** hash codes to remain identical across separate JVM runs.
 
-### 3.1. Vì sao `HashMap` và `HashSet` cần cả hai?
+### 3.1. Why do `HashMap` and `HashSet` need both?
 
-Về mặt khái niệm, khi thêm hoặc tra cứu một khóa, cấu trúc băm dùng `hashCode` để chọn vùng tìm kiếm ứng viên và dùng phép bằng nhau để xác nhận khóa phù hợp. Chi tiết thuật toán nội bộ phụ thuộc vào triển khai, nhưng hệ quả thiết kế là:
+Conceptually, when inserting or looking up a key, a hash structure uses `hashCode` to select a candidate search bucket and uses equality to confirm the matching key. Internal algorithm details depend on the implementation, yet the design consequence is:
 
-- Hai khóa bằng nhau mà trả về **mã băm khác nhau** có thể bị tra cứu ở những vị trí khác nhau, dẫn đến `get` hoặc `contains` không tìm thấy giá trị mong muốn.
-- Hai khóa không bằng nhau nhưng có **cùng mã băm** vẫn hợp lệ. Collection phải giải quyết va chạm và tiếp tục phân biệt chúng bằng quan hệ bằng nhau.
-- Chọn cách tính mã băm phân tán hợp lý giúp hiệu năng tốt hơn; nhưng hiệu năng không được đánh đổi bằng việc vi phạm quy tắc bằng nhau.
+- Two equal keys returning **different hash codes** may be looked up in different locations, causing `get` or `contains` to miss the expected value.
+- Two unequal keys sharing the **same hash code** are still valid. The collection must resolve collisions and continue distinguishing them via equality.
+- Choosing a well-distributed hash computation improves performance; however, performance must never come at the cost of violating equality rules.
 
-Vì vậy, với một lớp dùng value equality, hãy triển khai `equals` và `hashCode` **cùng lúc**, dựa trên cùng bộ trường dữ liệu. Việc chỉ ghi đè `equals` mà giữ `Object.hashCode` mặc định là lỗi phổ biến.
+Therefore, for a class using value equality, implement `equals` and `hashCode` **together**, based on the exact same set of fields. Overriding only `equals` while keeping the default `Object.hashCode` is a common mistake.
 
-## 4. Hợp đồng `toString()`
+## 4. The `toString()` contract
 
-`toString()` trả về cách biểu diễn đối tượng bằng một `String`:
+`toString()` returns a representation of an object as a `String`:
 
 ```java
 @Override
@@ -144,30 +144,30 @@ public String toString() {
 }
 ```
 
-Tài liệu Java 27 yêu cầu một triển khai đúng hợp đồng của `toString` trả về **giá trị không `null`**. Chuỗi nên súc tích, có đủ thông tin để người đọc nhận ra trạng thái quan trọng.
+Java 27 documentation requires a contract-compliant `toString` implementation to return a **non-`null` value**. The string should be concise and contain enough information for readers to recognize key state.
 
-Mặc định `Object.toString()` tạo dạng tương tự:
+By default, `Object.toString()` produces a format similar to:
 
 ```text
 com.example.CustomerKey@7a46a697
 ```
 
-Nó ghép tên lớp, dấu `@` và biểu diễn hex của mã băm theo `hashCode()`. Phần sau dấu `@` **không nhất thiết là địa chỉ bộ nhớ**. Nếu chỉ cần chuỗi thể hiện identity để chẩn đoán, Java hiện đại còn có `Objects.toIdentityString(object)`, không gọi các phương thức ghi đè của đối tượng.
+It combines the class name, an `@` sign, and the hexadecimal representation of the hash code from `hashCode()`. The part after `@` **is not necessarily a memory address**. If you only need an identity-based string for diagnostics, modern Java also provides `Objects.toIdentityString(object)`, which does not invoke overridden methods on the object.
 
-Chuỗi do `toString` tạo ra không được bảo đảm có cùng định dạng qua các phiên bản của lớp hay các lần chạy JVM. Vì vậy:
+The string generated by `toString` is not guaranteed to keep the same format across class versions or JVM runs. Therefore:
 
-- Dùng cho log, debug, hiển thị kỹ thuật khi thông tin đủ an toàn.
-- Không dùng như khóa bền vững trong database, thông điệp API cần schema hoặc định dạng serialize chính thức.
-- Không tiết lộ mật khẩu, token truy cập, khóa API, thông tin định danh nhạy cảm hoặc dữ liệu riêng tư chỉ vì đang muốn debug.
-- Tránh tác dụng phụ, truy vấn mạng/DB, xử lý quá tốn kém và đệ quy vô hạn khi hai đối tượng trỏ vòng nhau.
+- Use it for logging, debugging, and technical display when the information is safe to show.
+- Do not use it as a durable database key, schema-bound API message, or formal serialization format.
+- Do not leak passwords, access tokens, API keys, sensitive identifiers, or private data merely for debugging convenience.
+- Avoid side effects, network/DB queries, overly expensive processing, and infinite recursion when two objects reference each other cyclically.
 
-**`toString` không tham gia trực tiếp hợp đồng của `equals` và `hashCode` đối với lớp thường.** Hai đối tượng bằng nhau có thể có chuỗi biểu diễn khác nhau nếu lớp thêm thông tin chẩn đoán vào `toString`. Tuy nhiên, đối với *record*, đặc tả có thêm yêu cầu riêng được trình bày ở phần sau.
+**`toString` does not directly participate in the `equals` and `hashCode` contract for regular classes.** Two equal objects may have different string representations if a class includes diagnostic information in `toString`. However, for *records*, the specification adds specific expectations covered in a later section.
 
-## 5. Ví dụ hoàn chỉnh: lớp khóa giá trị bất biến
+## 5. Complete example: an immutable value key class
 
-Xét lớp `CustomerKey` là khóa định danh khách hàng trong một tenant. Lớp được đánh dấu `final` để không có lớp con mở rộng semantics của phép bằng nhau; hai trường `String` đều `final` và được kiểm tra khác `null`.
+Consider `CustomerKey` as a customer identifier key within a tenant. The class is marked `final` so no subclass extends equality semantics; both `String` fields are `final` and checked to be non-`null`.
 
-Tạo file `EqualityDemo.java`:
+Create the file `EqualityDemo.java`:
 
 ```java
 import java.util.HashMap;
@@ -228,7 +228,7 @@ public class EqualityDemo {
         System.out.println(uniqueKeys.size());
 
         Map<CustomerKey, String> descriptions = new HashMap<>();
-        descriptions.put(first, "Khách hàng hợp lệ");
+        descriptions.put(first, "Valid customer");
         System.out.println(descriptions.get(second));
 
         System.out.println(first);
@@ -236,14 +236,14 @@ public class EqualityDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```bash
 javac EqualityDemo.java
 java EqualityDemo
 ```
 
-Kết quả theo thứ tự:
+Output in order:
 
 ```text
 false
@@ -251,35 +251,35 @@ true
 false
 true
 2
-Khách hàng hợp lệ
+Valid customer
 CustomerKey[tenantId=north, customerId=C101]
 ```
 
-**Vì sao hoạt động?**
+**Why does this work?**
 
-- `first` và `second` được tạo bằng hai lần `new` nên `==` trả về `false`.
-- Hai giá trị có cùng `tenantId` và `customerId` nên `equals` trả về `true`.
-- `hashCode` kết hợp đúng hai trường tạo nên bình đẳng, nên hai khóa bằng nhau luôn có cùng mã băm.
-- `HashSet` chỉ giữ một phần tử cho cặp giá trị `first`/`second`; `third` thuộc tenant khác nên được giữ riêng.
-- `HashMap.get(second)` tìm thấy dữ liệu đã gắn với `first`.
-- `toString` cung cấp chuỗi dễ đọc, thay cho biểu diễn mặc định khó hiểu.
+- `first` and `second` were created via two `new` calls, so `==` returns `false`.
+- Both values have the same `tenantId` and `customerId`, so `equals` returns `true`.
+- `hashCode` combines the exact two fields defining equality, so equal keys always yield the same hash code.
+- `HashSet` keeps only one element for the `first`/`second` pair; `third` belongs to a different tenant, so it is kept separately.
+- `HashMap.get(second)` finds the data associated with `first`.
+- `toString` provides a readable string instead of a cryptic default representation.
 
-Chọn `Objects.hash(tenantId, customerId)` thuận tiện cho ví dụ và mã ứng dụng thông thường. Với đoạn code cực kỳ nhạy cảm hiệu năng, có thể tính băm thủ công từ các trường và cân nhắc chi phí của lời gọi varargs, nhưng vẫn phải giữ đúng cùng các quy tắc hợp đồng.
+Choosing `Objects.hash(tenantId, customerId)` is convenient for examples and typical application code. In extremely performance-sensitive code paths, you can compute hashes manually from fields and weigh the cost of varargs calls, while still upholding the exact same contract rules.
 
-## 6. `Objects.equals`, `Objects.hash` và `Objects.toString`
+## 6. `Objects.equals`, `Objects.hash`, and `Objects.toString`
 
-Lớp tiện ích `java.util.Objects` là API chuẩn hiện hành, giúp xử lý nhiều thao tác phổ biến:
+The `java.util.Objects` utility class is the standard modern API, helping handle common operations:
 
-| API | Ý nghĩa | Ghi chú |
+| API | Meaning | Notes |
 | --- | --- | --- |
-| `Objects.equals(a, b)` | So sánh an toàn khi một hoặc hai tham chiếu là `null` | Trả về `true` nếu cùng là `null`, nếu khác thì dùng `a.equals(b)`. |
-| `Objects.hashCode(value)` | Lấy băm của một đối tượng có thể `null` | Với `null`, trả về 0. |
-| `Objects.hash(a, b, ...)` | Kết hợp băm của một danh sách thành phần | Dùng cho các trường cấu thành value equality. |
-| `Objects.toString(value)` | Lấy chuỗi của một đối tượng có thể `null` | Với `null`, trả về chuỗi `"null"`. |
-| `Objects.toString(value, defaultText)` | Biểu diễn có giá trị mặc định | Dùng `defaultText` khi `value == null`. |
-| `Objects.toIdentityString(value)` | Biểu diễn kiểu Object mặc định theo identity | Có từ Java 19; không gọi `toString` ghi đè. |
+| `Objects.equals(a, b)` | Safe comparison when one or both references are `null` | Returns `true` if both are `null`, otherwise uses `a.equals(b)`. |
+| `Objects.hashCode(value)` | Gets the hash of a possibly `null` object | For `null`, returns 0. |
+| `Objects.hash(a, b, ...)` | Combines hashes of a list of components | Used for fields constituting value equality. |
+| `Objects.toString(value)` | Gets the string of a possibly `null` object | For `null`, returns the string `"null"`. |
+| `Objects.toString(value, defaultText)` | Representation with a default text | Uses `defaultText` when `value == null`. |
+| `Objects.toIdentityString(value)` | Default Object-style identity representation | Available since Java 19; does not call overridden `toString`. |
 
-Ví dụ với một lớp cho phép trường `displayName` không có giá trị:
+Example with a class allowing a nullable `displayName` field:
 
 ```java
 @Override
@@ -295,13 +295,13 @@ public int hashCode() {
 }
 ```
 
-*Đoạn trên là minh họa hai phương thức bên trong một lớp `Profile` có trường `id` và `displayName`; trong dự án thực tế, hãy xác định rõ liệu `displayName` có thuộc identity logic hay không trước khi đưa vào cả hai phương thức.*
+*The snippet above illustrates two methods inside a `Profile` class having `id` and `displayName` fields; in real projects, determine clearly whether `displayName` belongs to logical identity before including it in both methods.*
 
-Chú ý phân biệt `Objects.hashCode(x)` với `Objects.hash(x)`: chúng không có nghĩa vụ trả về cùng một mã băm. Đặc biệt, với **mảng**, `Objects.hash` sử dụng varargs và có thể gây nhầm lẫn; muốn so sánh phần tử mảng hãy sử dụng đúng tiện ích `Arrays`.
+Be careful to distinguish `Objects.hashCode(x)` from `Objects.hash(x)`: they are not obligated to return the same hash code. In particular, with **arrays**, `Objects.hash` uses varargs and can cause confusion; to compare array elements, use the proper `Arrays` utilities.
 
-## 7. `record`: tự sinh ba phương thức theo các thành phần dữ liệu
+## 7. `record`: auto-generating all three methods from data components
 
-Với một nhóm giá trị bất biến đơn giản, `record` là lựa chọn ngôn ngữ hiện đại, được hỗ trợ ổn định trong Java 27:
+For a simple group of immutable values, `record` is a modern language choice stably supported in Java 27:
 
 ```java
 record CustomerKey(String tenantId, String customerId) {
@@ -312,14 +312,14 @@ record CustomerKey(String tenantId, String customerId) {
 }
 ```
 
-Ví dụ cần `import java.util.Objects;` ở đầu tệp. Nếu không khai báo thủ công, compiler tự sinh `equals(Object)`, `hashCode()` và `toString()` từ các *record component*. Cụ thể:
+This example requires `import java.util.Objects;` at the top of the file. Unless manually declared, the compiler auto-generates `equals(Object)`, `hashCode()`, and `toString()` from the *record components*. Specifically:
 
-- Hai record chỉ bằng nhau nếu thuộc **cùng record class** và các component tương ứng bằng nhau.
-- Với component kiểu tham chiếu, bình đẳng theo quy tắc tương đương `Objects.equals`; với kiểu nguyên thủy, theo quy tắc so sánh của kiểu wrapper tương ứng.
-- Mã băm kết hợp các component nhưng **thuật toán chi tiết không được bảo đảm cố định**.
-- `toString` sinh chuỗi có tên record, tên component và cách biểu diễn giá trị; **đừng phân tích cú pháp chuỗi này để khôi phục dữ liệu**.
+- Two records are equal only if they belong to the **same record class** and their corresponding components are equal.
+- For reference-type components, equality follows `Objects.equals`-equivalent rules; for primitive types, it follows the comparison rules of the corresponding wrapper types.
+- The hash code combines the components, though the **exact algorithm is not guaranteed fixed**.
+- `toString` produces a string containing the record name, component names, and value representations; **do not parse this string to reconstruct data**.
 
-Ví dụ:
+Example:
 
 ```java
 record Point(int x, int y) {}
@@ -329,16 +329,16 @@ var b = new Point(3, 5);
 
 System.out.println(a.equals(b));                // true
 System.out.println(a.hashCode() == b.hashCode()); // true
-System.out.println(a);                           // Dạng thường thấy: Point[x=3, y=5]
+System.out.println(a);                           // Typical form: Point[x=3, y=5]
 ```
 
-Dạng chính xác của chuỗi sinh tự động không phải hợp đồng serialization ổn định. Không nên kiểm tra nguyên văn một định dạng `toString` như thể đó là schema dữ liệu lâu dài.
+The exact format of the auto-generated string is not a stable serialization contract. Do not assert against a `toString` format verbatim as if it were a long-term data schema.
 
-### 7.1. “Bất biến nông” không phải bất biến sâu
+### 7.1. "Shallow immutability" is not deep immutability
 
-Các trường component của record là `final`, nhưng giá trị được tham chiếu có thể là một đối tượng mutable. Ví dụ, `record Holder(int[] values) {}` vẫn giữ một tham chiếu mảng có thể thay đổi.
+Record component fields are `final`, yet the referenced value may be a mutable object. For example, `record Holder(int[] values) {}` still holds a mutable array reference.
 
-Quan trọng hơn, `equals` được sinh cho component mảng dùng bình đẳng tham chiếu của mảng, **không tự so sánh từng phần tử**:
+More importantly, the generated `equals` for an array component uses array reference equality, **not automatic element-by-element comparison**:
 
 ```java
 record Holder(int[] values) {}
@@ -346,10 +346,10 @@ record Holder(int[] values) {}
 var a = new Holder(new int[] {1, 2});
 var b = new Holder(new int[] {1, 2});
 
-System.out.println(a.equals(b)); // false: hai mảng riêng biệt
+System.out.println(a.equals(b)); // false: two separate arrays
 ```
 
-Nếu muốn mảng được so sánh **theo nội dung**, cần tự thiết kế khả năng sao chép phòng vệ (*defensive copy*) và ghi đè nhất quán các phương thức.
+If arrays should be compared **by content**, you must design *defensive copying* and override the methods consistently.
 
 ```java
 import java.util.Arrays;
@@ -383,19 +383,19 @@ record Bytes(byte[] data) {
 }
 ```
 
-Trong record `Bytes`, constructor sao chép dữ liệu đầu vào, accessor trả về bản sao, `equals` dùng `Arrays.equals` và `hashCode` dùng `Arrays.hashCode`. Các hành vi này cùng nhau bảo vệ giá trị nội bộ khỏi sửa đổi qua mảng gốc hoặc giá trị trả về.
+In the `Bytes` record, the constructor copies the input data, the accessor returns a copy, `equals` uses `Arrays.equals`, and `hashCode` uses `Arrays.hashCode`. Together, these behaviors protect the internal value from mutation via the original array or returned value.
 
-Với record, đặc tả còn nêu bất biến: tạo một record mới từ các giá trị do accessor của record cũ trả về phải tạo ra record bằng record cũ. Bởi vậy, khi tùy biến accessor hoặc `equals`, cần duy trì bất biến này. Đối với `toString` của record, các record bằng nhau cũng được kỳ vọng có chuỗi biểu diễn bằng nhau (với lưu ý hiếm khi chính các giá trị component bằng nhau nhưng `toString` của chúng không nhất quán).
+For records, the specification also states an invariant: constructing a new record from the values returned by the accessors of an existing record must yield a record equal to the old record. Hence, when customizing accessors or `equals`, maintain this invariant. For a record's `toString`, equal records are also expected to produce equal string representations (noting rare edge cases where component values are equal yet their own `toString` outputs are inconsistent).
 
-## 8. Lớp chứa mảng: phải ghép đúng cặp phép so sánh và hàm băm
+## 8. Classes containing arrays: matching comparison and hashing pairs
 
-Mảng Java kế thừa các hành vi equality/hash mặc định theo identity. Hai mảng có cùng phần tử nhưng tạo từ hai lần `new` không tự `equals` nhau.
+Java arrays inherit default identity-based equality/hash behavior. Two arrays with the same elements created via two `new` expressions do not automatically satisfy `equals`.
 
-| Kiểu dữ liệu | So sánh nội dung | Băm nội dung | Biểu diễn nội dung |
+| Data type | Content comparison | Content hashing | Content representation |
 | --- | --- | --- | --- |
-| Mảng một chiều, ví dụ `int[]` | `Arrays.equals(a, b)` | `Arrays.hashCode(a)` | `Arrays.toString(a)` |
-| Mảng lồng nhau có kiểu tham chiếu, ví dụ `int[][]` | `Arrays.deepEquals(a, b)` | `Arrays.deepHashCode(a)` | `Arrays.deepToString(a)` |
-| `String` | `a.equals(b)` hoặc `Objects.equals(a, b)` | `a.hashCode()` hoặc `Objects.hashCode(a)` | `a.toString()` / chính chuỗi đó |
+| One-dimensional array, e.g. `int[]` | `Arrays.equals(a, b)` | `Arrays.hashCode(a)` | `Arrays.toString(a)` |
+| Nested arrays of reference type, e.g. `int[][]` | `Arrays.deepEquals(a, b)` | `Arrays.deepHashCode(a)` | `Arrays.deepToString(a)` |
+| `String` | `a.equals(b)` or `Objects.equals(a, b)` | `a.hashCode()` or `Objects.hashCode(a)` | `a.toString()` / the string itself |
 
 ```java
 import java.util.Arrays;
@@ -410,15 +410,15 @@ System.out.println(Arrays.hashCode(a)
 System.out.println(Arrays.toString(a));      // [1, 2, 3]
 ```
 
-Nếu dùng `Arrays.deepEquals` thì nên dùng `Arrays.deepHashCode` cho đúng cùng khái niệm nội dung sâu. Các hàm `deep...` không dành cho cấu trúc mảng chứa tham chiếu vòng về chính nó: tài liệu API không bảo đảm hành vi cho những cấu trúc đệ quy như vậy.
+If you use `Arrays.deepEquals`, pair it with `Arrays.deepHashCode` for the exact same deep-content semantics. The `deep...` methods are not intended for array structures containing cyclic self-references: the API documentation does not guarantee behavior for such recursive structures.
 
-Lưu ý: một trường được khai báo `final int[]` chỉ khóa **tham chiếu**, không ngăn thay đổi phần tử mảng. Nếu trường mảng tham gia `hashCode`, đối tượng có thể gặp vấn đề khóa thay đổi trong `HashMap` dù bản thân trường được khai báo `final`.
+Note: a field declared `final int[]` locks only the **reference**, without preventing element mutation. If an array field participates in `hashCode`, the object can run into key-mutation issues inside `HashMap` even though the field itself is declared `final`.
 
-## 9. Không sửa các thành phần dùng tính `equals` khi làm khóa băm
+## 9. Do not mutate components used in `equals` while acting as a hash key
 
-Một lỗi tinh vi xảy ra khi dùng **đối tượng mutable** làm khóa `HashMap`.
+A subtle bug happens when using a **mutable object** as a `HashMap` key.
 
-Xét lớp `MutableKey` có `equals` và `hashCode` dựa trên `code`:
+Consider a `MutableKey` class whose `equals` and `hashCode` depend on `code`:
 
 ```java
 final class MutableKey {
@@ -445,68 +445,68 @@ final class MutableKey {
 }
 ```
 
-Nếu dùng một instance làm khóa, sau đó gọi `setCode`, giá trị `hashCode()` của khóa có thể thay đổi. Bảng băm có thể vẫn đang tổ chức dữ liệu dựa trên mã băm cũ:
+If an instance is used as a key and `setCode` is subsequently called, the key's `hashCode()` may change. The hash table may still have the entry organized under the old hash code:
 
 ```java
 var key = new MutableKey("A");
 var map = new java.util.HashMap<MutableKey, String>();
 
 map.put(key, "Value");
-key.setCode("B");  // Tránh thay đổi khóa sau khi put.
+key.setCode("B");  // Avoid mutating keys after put.
 
-String result = map.get(key); // Không còn được bảo đảm tìm thấy "Value".
+String result = map.get(key); // No longer guaranteed to find "Value".
 ```
 
-Không nên hiểu việc tra cứu sai này là bug của `HashMap`. Vấn đề nằm ở **việc thay đổi dữ liệu định nghĩa bình đẳng trong khi đối tượng đang làm khóa**.
+Do not mistake this failed lookup for a `HashMap` bug. The issue lies in **mutating data that defines equality while the object is serving as a key**.
 
-Cách tránh lỗi: dùng đối tượng bất biến (ví dụ lớp `final` với các thành phần bất biến hoặc record chứa component bất biến), hoặc chọn một khóa ổn định riêng như `String customerId`. Không cần đưa tất cả thuộc tính có thể thay đổi vào `equals`: chọn đúng các trường thể hiện danh tính nghiệp vụ.
+How to avoid this bug: use immutable objects (e.g. a `final` class with immutable parts or a record with immutable components), or choose a separate stable key such as `String customerId`. You do not need to put every mutable attribute into `equals`: pick only the fields representing business identity.
 
-Đối với một đối tượng có nhiều trường mutable, một trường `id` bất biến có thể là cơ sở bình đẳng phù hợp; nhưng cần xác định rõ trạng thái chưa có ID, ID sinh ở đâu và ID có thể thay đổi hay không. Không nên dựa vào một ID sẽ xuất hiện *sau khi* đối tượng đã được đặt vào tập hợp băm.
+For an object with many mutable fields, an immutable `id` field can be a suitable basis for equality; however, clearly define the pre-ID state, where the ID is generated, and whether the ID can ever change. Avoid relying on an ID that appears *after* the object has already been placed into a hash collection.
 
-## 10. Kế thừa và nguy cơ phá vỡ tính đối xứng
+## 10. Inheritance and the risk of breaking symmetry
 
-Giả sử lớp cha `Point` xem hai đối tượng bằng nhau chỉ khi `x` và `y` bằng nhau. Lớp con `ColoredPoint` có thêm `color` và muốn so sánh cả màu.
+Suppose a superclass `Point` considers two objects equal only when `x` and `y` match. A subclass `ColoredPoint` adds `color` and wants to compare color too.
 
-Nếu `Point.equals` chấp nhận mọi đối tượng `instanceof Point` và so sánh tọa độ, còn `ColoredPoint.equals` yêu cầu thêm màu, có thể xảy ra:
+If `Point.equals` accepts any object `instanceof Point` and compares coordinates, while `ColoredPoint.equals` additionally requires color, this can occur:
 
 ```text
 point.equals(coloredPoint) == true
 coloredPoint.equals(point) == false
 ```
 
-Đó là vi phạm **tính đối xứng**. Các biến thể cố sửa tình huống này bằng điều kiện phụ có thể lại phá **tính bắc cầu**.
+That violates **symmetry**. Variants attempting to patch this with extra conditions often break **transitivity** instead.
 
-Hai cách thiết kế thường rõ ràng hơn:
+Two cleaner design approaches:
 
-1. Với **value object** mà tập trường bình đẳng đã xác định, ưu tiên lớp `final` hoặc `record`. Không có lớp con thêm trạng thái làm thay đổi nghĩa của `equals`.
-2. Nếu cần hệ phân cấp kế thừa, thiết kế quy tắc bằng nhau chung ngay từ đầu. Dùng `getClass() == other.getClass()` khi chỉ cho phép bằng nhau giữa **đúng cùng runtime class**, và xem xét tác động tới các lớp con. Với hệ phân cấp phức tạp, đừng tự kết hợp `instanceof` và trường lớp con một cách tùy tiện.
+1. For **value objects** with a fixed set of equality fields, prefer a `final` class or `record`. No subclass can add state that alters the meaning of `equals`.
+2. If an inheritance hierarchy is needed, design the common equality rule upfront. Use `getClass() == other.getClass()` when equality is permitted only between **exact same runtime classes**, and assess its impact on subclasses. In complex hierarchies, avoid ad-hoc combinations of `instanceof` and subclass fields.
 
-Cách `instanceof CustomerKey that` trong ví dụ đầy đủ ở trên phù hợp vì `CustomerKey` là lớp `final`. Không nên sao chép nguyên mẫu đó vào mọi lớp cha không `final` mà chưa phân tích khả năng kế thừa.
+The `instanceof CustomerKey that` approach in the complete example above works because `CustomerKey` is a `final` class. Do not copy that pattern blindly into every non-`final` superclass without analyzing subclassing.
 
-## 11. Những bẫy khác trong value equality
+## 11. Other pitfalls in value equality
 
-### 11.1. Chỉ ghi đè `equals` hoặc chỉ ghi đè `hashCode`
+### 11.1. Overriding only `equals` or only `hashCode`
 
-Nếu một lớp coi hai instance khác nhau là bằng nhau theo giá trị nhưng vẫn giữ `hashCode` theo identity mặc định của `Object`, hai instance bằng nhau **không được bảo đảm** có cùng mã băm. Đây là thiết kế vi phạm hợp đồng.
+If a class treats two distinct instances as equal by value while retaining `Object`'s default identity-based `hashCode`, two equal instances **are not guaranteed** to share the same hash code. This design violates the contract.
 
-Ngược lại, chỉ ghi đè `hashCode` mà không ghi đè `equals` không tự tạo value equality: `Object.equals` vẫn so sánh identity.
+Conversely, overriding only `hashCode` without overriding `equals` does not establish value equality: `Object.equals` still compares identity.
 
-### 11.2. Dùng `==` để so sánh các trường đối tượng
+### 11.2. Using `==` to compare object fields
 
 ```java
-// Không phù hợp nếu name được định nghĩa bằng nội dung String.
+// Unsuitable if name is defined by String content.
 return this.name == that.name;
 ```
 
-Hai chuỗi có nội dung giống nhau nhưng là hai instance khác nhau có thể làm phép so sánh trả về `false`. Khi trường tham gia bình đẳng theo nội dung, nên gọi `name.equals(that.name)` nếu không thể `null`, hoặc `Objects.equals(name, that.name)` nếu cho phép `null`.
+Two strings with identical contents that are distinct instances will make this comparison return `false`. When a field participates in content-based equality, call `name.equals(that.name)` if non-null, or `Objects.equals(name, that.name)` if `null` is allowed.
 
-### 11.3. Dữ liệu số thực và quy tắc băm
+### 11.3. Floating-point data and hashing rules
 
-Với `double` hoặc `float`, cần xác định semantics cho `NaN` và số không có dấu. Nếu dùng `==` để so sánh trường `double` nhưng lại dùng `Double.hashCode` để băm, có thể gặp sự không nhất quán ở `+0.0` và `-0.0` (`==` coi chúng bằng nhau nhưng cách băm phân biệt). Hãy dùng một cặp quy tắc thống nhất, ví dụ `Double.compare(a, b) == 0` kết hợp `Double.hashCode(a)` khi muốn semantics tương thích với lớp wrapper.
+For `double` or `float`, determine semantics for `NaN` and signed zero. Using `==` to compare `double` fields while hashing with `Double.hashCode` can cause inconsistencies for `+0.0` and `-0.0` (`==` treats them as equal, whereas hashing distinguishes them). Use a consistent rule pair, such as `Double.compare(a, b) == 0` paired with `Double.hashCode(a)` when wrapper-compatible semantics are desired.
 
-Đối với `BigDecimal`, `compareTo` và `equals` có semantics khác nhau: `1.0` và `1.00` so sánh số học bằng nhau theo `compareTo`, nhưng `BigDecimal.equals` còn xét scale. Không nên tùy tiện thay `equals` bằng `compareTo(...) == 0` khi dữ liệu được đưa vào các cấu trúc dùng băm.
+For `BigDecimal`, `compareTo` and `equals` have different semantics: `1.0` and `1.00` compare numerically equal under `compareTo`, yet `BigDecimal.equals` also checks scale. Do not arbitrarily replace `equals` with `compareTo(...) == 0` when data goes into hash-based structures.
 
-### 11.4. Trộn dữ liệu bí mật vào `toString`
+### 11.4. Mixing secret data into `toString`
 
 ```java
 @Override
@@ -516,44 +516,44 @@ public String toString() {
 }
 ```
 
-Ý tưởng là mô tả những thuộc tính hữu ích và **che dữ liệu nhạy cảm**. Không gọi `toString` của các đối tượng chứa token, mật khẩu, dữ liệu cá nhân chỉ vì muốn log thuận tiện. Nếu cần log cấu trúc, dùng trường được cho phép theo chính sách bảo mật của hệ thống.
+The idea is to describe useful attributes and **mask sensitive data**. Avoid invoking `toString` on objects containing tokens, passwords, or personal data purely for logging convenience. If structured logs are needed, include only fields permitted by the system's security policy.
 
-### 11.5. Lấy mã băm hay `toString` làm định danh lâu dài
+### 11.5. Treating hash codes or `toString` as long-term identifiers
 
-`hashCode` không bảo đảm duy nhất, không ổn định qua các lần chạy JVM. `toString` có thể đổi định dạng khi nâng phiên bản. Nếu cần mã định danh bền vững, hãy thiết kế trường ID và quy tắc lưu trữ rõ ràng; nếu cần biểu diễn trao đổi dữ liệu, dùng format và schema riêng.
+`hashCode` is not guaranteed unique and is not stable across JVM runs. `toString` may change format across versions. When a durable identifier is needed, design an explicit ID field and storage rule; when a data exchange representation is needed, use a dedicated format and schema.
 
-## 12. Khi nào dùng `class`, khi nào dùng `record`, khi nào giữ identity?
+## 12. When to use `class`, `record`, or preserve identity?
 
-| Tình huống | Cách thiết kế thường phù hợp | Ghi chú |
+| Scenario | Usually appropriate design | Notes |
 | --- | --- | --- |
-| Giá trị bất biến gồm vài thành phần, bình đẳng dựa trên tất cả thành phần | `record` | Tự có `equals`, `hashCode`, `toString` từ component. |
-| Value object có bất biến, logic kiểm tra phức tạp hoặc cần lựa chọn trường bình đẳng riêng | `final class` với ba phương thức ghi đè | Chủ động định nghĩa fields, validation và định dạng biểu diễn. |
-| Đối tượng có vòng đời và identity riêng, không cần value equality | Giữ `Object.equals` mặc định, hoặc định nghĩa identity nghiệp vụ rõ ràng | Không ghi đè chỉ vì “mọi lớp đều phải override”. |
-| Đối tượng có mảng hoặc collection mutable | Sao chép phòng vệ / mô hình bất biến, lựa chọn hàm so sánh và băm nội dung | `record` không tự làm bất biến sâu. |
-| Đối tượng dùng làm khóa của `HashMap`/phần tử `HashSet` | Giá trị bình đẳng ổn định trong thời gian nằm trong collection | Tránh sửa trường tham gia băm và equality. |
-| Đối tượng chứa thông tin nhạy cảm | `toString` có chọn lọc hoặc che thông tin | Không dựa vào chuỗi sinh tự động nếu chứa secret. |
+| Immutable value with a few components, equality based on all components | `record` | Automatically gets `equals`, `hashCode`, and `toString` from components. |
+| Value object that is immutable, has complex validation, or selects specific equality fields | `final class` with all three methods overridden | Explicitly controls fields, validation, and representation format. |
+| Object with its own lifecycle and identity, not needing value equality | Keep default `Object.equals`, or define clear business identity | Do not override just because "every class must override". |
+| Object containing arrays or mutable collections | Defensive copying / immutable model, choosing content comparison and hashing utilities | `record` does not automatically confer deep immutability. |
+| Object used as a `HashMap` key / `HashSet` element | Equality value remains stable while inside the collection | Avoid mutating fields participating in hashing and equality. |
+| Object holding sensitive information | Selective or redacted `toString` | Do not rely on auto-generated strings if secrets are present. |
 
-## 13. Quy trình suy nghĩ khi thiết kế hợp đồng
+## 13. Thought process when designing contracts
 
-Khi định nghĩa một loại đối tượng mới, có thể đặt lần lượt các câu hỏi:
+When defining a new object type, ask these questions in sequence:
 
-1. **Ý nghĩa của “bằng nhau” là gì?** Dựa trên identity phiên làm việc, mã nghiệp vụ hay nội dung?
-2. **Những trường nào tham gia bình đẳng?** Các trường có thể `null`, là mảng hoặc thay đổi sau khi tạo đối tượng không?
-3. **Có lớp con không?** Nếu value equality là mục tiêu và không cần kế thừa, cân nhắc `record` hoặc `final class`.
-4. **Cách băm có dùng đúng cùng thông tin không?** Hai đối tượng bằng nhau phải cùng mã băm, nhưng va chạm được phép.
-5. **Đối tượng có thể vào `HashMap`/`HashSet` không?** Khi có, các thành phần tham gia bình đẳng cần được giữ ổn định.
-6. **`toString` hiển thị gì?** Có thể hiểu được, không `null`, không làm lộ dữ liệu nhạy cảm, và không bị ứng dụng khác dùng như định dạng trao đổi dữ liệu.
-7. **Có dùng cấu trúc lồng nhau không?** Với mảng, cần `Arrays.equals`/`hashCode` hoặc cặp `deepEquals`/`deepHashCode` tương ứng.
-8. **Có phù hợp với hệ thống collection khác không?** Nếu lớp còn triển khai `Comparable` hoặc được dùng với `Comparator`, suy nghĩ về sự nhất quán giữa bình đẳng và thứ tự sắp xếp.
+1. **What does "equal" mean?** Is it based on session identity, business ID, or content?
+2. **Which fields participate in equality?** Can fields be `null`, arrays, or mutated after object creation?
+3. **Will there be subclasses?** If value equality is the goal and inheritance is unnecessary, consider `record` or `final class`.
+4. **Does hashing use the exact same information?** Equal objects must yield identical hash codes, while collisions are allowed.
+5. **Can the object enter `HashMap`/`HashSet`?** When yes, components participating in equality should remain stable.
+6. **What does `toString` display?** Is it understandable, non-`null`, free of sensitive data leaks, and safe from being treated by other apps as a data exchange format?
+7. **Are nested structures used?** For arrays, use `Arrays.equals`/`hashCode` or the corresponding `deepEquals`/`deepHashCode` pair.
+8. **Does it fit the rest of the collection ecosystem?** If the class also implements `Comparable` or is used with `Comparator`, consider consistency between equality and sort ordering.
 
-Có thể ghi nhớ quy tắc cốt lõi bằng ba câu: **`equals` xác định thế nào là bằng nhau; `hashCode` phải tôn trọng định nghĩa đó; `toString` phải mô tả đối tượng một cách dễ đọc và an toàn.**
+You can remember the core rule in three sentences: **`equals` defines what equality means; `hashCode` must respect that definition; `toString` must describe the object readably and safely.**
 
-## 14. Tài liệu chính thức của Java 27
+## 14. Official Java 27 documentation
 
-- [`java.lang.Object` — `equals`, `hashCode`, `toString`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html): hợp đồng của ba phương thức gốc.
-- [`java.util.Objects`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html): các phương thức `equals`, `hash`, `hashCode`, `toString`, `toIdentityString` và `requireNonNull`.
-- [`java.lang.Record`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): semantics của các phương thức được sinh và bất biến khi sao chép record.
-- [`java.util.Arrays`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Arrays.html): `equals`, `deepEquals`, `hashCode`, `deepHashCode` và cách hiển thị mảng.
-- [`java.util.HashMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashMap.html): cấu trúc bảng băm, key equality và đặc tính vận hành.
-- [`java.lang.String`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): ví dụ chuẩn của value equality theo chuỗi ký tự.
-- [Java Language Specification 27 — Record Classes (§8.10)](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): cấu trúc và các phương thức implicit của record.
+- [`java.lang.Object` — `equals`, `hashCode`, `toString`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html): contracts of the three root methods.
+- [`java.util.Objects`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html): `equals`, `hash`, `hashCode`, `toString`, `toIdentityString`, and `requireNonNull`.
+- [`java.lang.Record`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): semantics of generated methods and record copying invariants.
+- [`java.util.Arrays`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Arrays.html): `equals`, `deepEquals`, `hashCode`, `deepHashCode`, and array display methods.
+- [`java.util.HashMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashMap.html): hash table structure, key equality, and operational characteristics.
+- [`java.lang.String`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): standard example of character-sequence value equality.
+- [Java Language Specification 27 — Record Classes (§8.10)](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): structure and implicit methods of records.

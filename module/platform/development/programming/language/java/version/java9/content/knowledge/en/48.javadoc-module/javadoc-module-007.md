@@ -1,24 +1,24 @@
-# Doclet API trong jdk.javadoc.doclet — xây dựng bộ sinh tài liệu Javadoc tùy biến (Java 9+)
+# Doclet API in `jdk.javadoc.doclet` — Building Custom Javadoc Generators (Java 9+)
 
-## 1. Doclet là gì và khi nào cần?
+## 1. What Is a Doclet and When Do You Need One?
 
-`javadoc` là công cụ chuẩn của JDK để phân tích **khai báo Java và chú thích tài liệu** trong mã nguồn. Phần chịu trách nhiệm biến mô hình đã phân tích thành kết quả đầu ra gọi là **doclet**. Theo mặc định, công cụ chạy **Standard Doclet**, tạo bộ trang HTML mô tả module, package, class, interface, phương thức và các thành phần API được chọn.
+`javadoc` is the standard JDK tool for analyzing **Java declarations and documentation comments** in source code. The component responsible for turning that parsed model into output is called a **doclet**. By default, the tool runs the **Standard Doclet**, generating HTML pages describing the selected modules, packages, classes, interfaces, methods, and API members.
 
-Trong một số hệ thống, HTML mặc định chưa phải đầu ra mong muốn. Ví dụ:
+In some systems, default HTML is not the desired output. For example:
 
-- Xuất **danh sách API ra Markdown, JSON hoặc một định dạng do tổ chức quy định**.
-- Kiểm kê module, package, kiểu dữ liệu và mô tả API công khai theo một quy tắc riêng.
-- Kiểm tra sự hiện diện của Javadoc trong các lớp/phương thức quan trọng rồi tạo báo cáo.
-- Thu thập thông tin khai báo để phục vụ cổng tài liệu nội bộ, khi dự án vẫn lưu mô tả trong source Java.
+- Exporting an **API inventory to Markdown, JSON, or an organization-defined format**.
+- Auditing modules, packages, types, and public API descriptions against custom rules.
+- Checking for the presence of Javadoc on critical classes or methods and producing a report.
+- Extracting declaration metadata for an internal developer portal while keeping descriptions inside Java source.
 
-**Doclet API** cho phép thay thế phần tạo đầu ra của `javadoc` bằng một class Java tự viết. API chuẩn nằm trong **package `jdk.javadoc.doclet`, module `jdk.javadoc`**, xuất hiện từ **Java 9** và vẫn tồn tại trong các bản JDK hiện đại.
+The **Doclet API** lets you replace `javadoc`'s output stage with a custom Java class. The standard API lives in **package `jdk.javadoc.doclet`, module `jdk.javadoc`**, introduced in **Java 9** and still present in modern JDK releases.
 
 ```text
-Mã nguồn Java + /** Javadoc */ + module-info.java
+Java sources + /** Javadoc */ + module-info.java
                        │
                        ▼
-               Công cụ javadoc
-              phân tích cấu trúc
+                  javadoc tool
+               parses declarations
                        │
                        ▼
                 DocletEnvironment
@@ -26,46 +26,46 @@ Mã nguồn Java + /** Javadoc */ + module-info.java
             │                     │
      StandardDoclet        Custom Doclet implements Doclet
             │                     │
-         HTML docs        Markdown / JSON / báo cáo / kiểm tra
+         HTML docs        Markdown / JSON / reports / checks
 ```
 
-Doclet **không cần tự viết trình phân tích cú pháp Java**: nó nhận mô hình đã được công cụ phân tích qua các API chuẩn. Một doclet không nhất thiết tạo ra HTML, thậm chí có thể chỉ phát hiện vi phạm và báo lỗi.
+A doclet **does not have to write its own Java parser**: it receives the already-parsed model through standard APIs. A doclet does not even have to produce HTML; it can simply detect violations and report errors.
 
-**Phân biệt đúng phạm vi:** Nội dung bài này là **Doclet API hiện hành `jdk.javadoc.doclet`**. Package cũ `com.sun.javadoc` từng phục vụ một API khác và đã được API mới thay thế; không dùng hướng triển khai cũ ấy cho mã JDK hiện đại.
+**Scope clarification:** This lesson covers the **current Doclet API in `jdk.javadoc.doclet`**. The legacy `com.sun.javadoc` package belonged to an older API and has been superseded; do not use that legacy approach in modern JDK code.
 
-## 2. Ba lớp API phối hợp trong một custom doclet
+## 2. Three API Layers Working Together in a Custom Doclet
 
-Doclet kết hợp những tầng sau:
+A doclet combines these layers:
 
-| Tầng | API điển hình | Mục đích |
+| Layer | Representative APIs | Purpose |
 | --- | --- | --- |
-| **Vòng đời doclet** | `Doclet`, `Doclet.Option`, `DocletEnvironment`, `Reporter` | Nhận cấu hình, chạy, trả trạng thái và báo chẩn đoán. |
-| **Language Model API** | `javax.lang.model.element.*`, `javax.lang.model.type.*`, `javax.lang.model.util.*` | Truy cập module, package, class, method, kiểu tham số, modifier và quan hệ kiểu theo ngữ nghĩa Java. |
-| **Compiler Tree / DocTree API** | `com.sun.source.util.DocTrees`, `com.sun.source.doctree.DocCommentTree` | Đọc cấu trúc chú thích Javadoc: câu mô tả, thẻ `@param`/`@return`, inline tags, vị trí nguồn. |
+| **Doclet lifecycle** | `Doclet`, `Doclet.Option`, `DocletEnvironment`, `Reporter` | Accepts configuration, executes, returns status, and emits diagnostics. |
+| **Language Model API** | `javax.lang.model.element.*`, `javax.lang.model.type.*`, `javax.lang.model.util.*` | Accesses modules, packages, classes, methods, parameter types, modifiers, and Java type relationships. |
+| **Compiler Tree / DocTree API** | `com.sun.source.util.DocTrees`, `com.sun.source.doctree.DocCommentTree` | Inspects Javadoc comment structure: summary sentence, `@param`/`@return` tags, inline tags, source positions. |
 
-Tình huống minh họa: `DocletEnvironment.getIncludedElements()` giúp tìm các kiểu được chọn để tài liệu hóa; `TypeElement.getQualifiedName()` trả tên lớp đầy đủ; `DocTrees.getDocCommentTree(type)` trả cây chú thích của lớp nếu có. Khi cần chi tiết hơn, `TypeElement.getEnclosedElements()` cho phép duyệt phương thức/field, rồi lọc qua `environment.isIncluded(member)`.
+Illustrative flow: `DocletEnvironment.getIncludedElements()` returns the types selected for documentation; `TypeElement.getQualifiedName()` gives a class's fully qualified name; `DocTrees.getDocCommentTree(type)` returns the class's comment tree if present. For finer detail, `TypeElement.getEnclosedElements()` iterates methods and fields, filtered with `environment.isIncluded(member)`.
 
-**Không nhầm doclet với annotation processor.** Annotation processor (JSR 269) chạy trong xử lý chú thích khi biên dịch, chủ yếu phục vụ sinh mã/kiểm tra trong quy trình build. Doclet được công cụ `javadoc` gọi để phân tích và **sinh tài liệu hoặc báo cáo**. Hai công nghệ có thể cùng dùng `javax.lang.model` nhưng vòng đời, mục tiêu và cơ chế kích hoạt khác nhau.
+**Do not confuse a doclet with an annotation processor.** Annotation processors (JSR 269) run during compilation's annotation-processing phase, primarily to generate code or validate build-time constraints. A doclet is invoked by the `javadoc` tool to analyze code and **generate documentation or reports**. Both use `javax.lang.model`, yet their lifecycles, goals, and invocation mechanisms are distinct.
 
-## 3. Hợp đồng `Doclet` và vòng đời chạy
+## 3. The `Doclet` Contract and Execution Lifecycle
 
-Một class tự viết triển khai `jdk.javadoc.doclet.Doclet`, có **public no-argument constructor** để công cụ có thể khởi tạo. Năm phương thức của interface:
+A custom class implements `jdk.javadoc.doclet.Doclet` and provides a **public no-argument constructor** so the tool can instantiate it. The interface has five methods:
 
-| Phương thức | Khi nào và dùng để làm gì? |
+| Method | When Called and What It Does |
 | --- | --- |
-| `init(Locale locale, Reporter reporter)` | Công cụ gọi khi khởi tạo; lưu `Reporter` để phát thông báo có phân loại. |
-| `getName()` | Trả tên định danh ngắn, không chứa khoảng trắng, của doclet. |
-| `getSupportedOptions()` | Cung cấp các tùy chọn do doclet hỗ trợ, có thể trả `Set.of()` khi không có. |
-| `getSupportedSourceVersion()` | Cho biết phiên bản ngôn ngữ Java mà doclet hỗ trợ; thường dùng `SourceVersion.latestSupported()`. |
-| `run(DocletEnvironment environment)` | Điểm vào thực hiện công việc; trả `true` nếu thành công, `false` nếu thất bại. |
+| `init(Locale locale, Reporter reporter)` | Called on initialization; stores `Reporter` for emitting categorized diagnostics. |
+| `getName()` | Returns a short identifier name (without spaces) for the doclet. |
+| `getSupportedOptions()` | Returns the options supported by the doclet, or `Set.of()` if none. |
+| `getSupportedSourceVersion()` | Declares the Java source version supported by the doclet; typically `SourceVersion.latestSupported()`. |
+| `run(DocletEnvironment environment)` | Entry point that performs the work; returns `true` on success or `false` on failure. |
 
-Công cụ làm việc theo thứ tự đại ý:
+The tool roughly executes in this sequence:
 
 ```text
 javadoc -doclet tools.ApiSummaryDoclet ...
          │
          ▼
-Tải class và tạo instance bằng constructor không tham số
+Load class and instantiate via no-arg constructor
          │
          ▼
 init(locale, reporter)
@@ -74,15 +74,15 @@ init(locale, reporter)
 getSupportedOptions() + getSupportedSourceVersion()
          │
          ▼
-Phân tích mã nguồn và chuẩn bị môi trường
+Parse sources and prepare environment
          │
          ▼
-run(DocletEnvironment) → ghi báo cáo và trả success/failure
+run(DocletEnvironment) → write output and return success/failure
 ```
 
-Không nên tự tạo `DocletEnvironment` bằng mã ứng dụng hoặc gọi `run()` mà bỏ qua giao thức khởi tạo: môi trường và vòng đời do công cụ `javadoc` cung cấp.
+Do not construct a `DocletEnvironment` manually from application code or invoke `run()` bypassing the initialization protocol: the environment and lifecycle are managed by the `javadoc` tool.
 
-`Reporter` cho phép:
+`Reporter` supports:
 
 ```java
 reporter.print(Diagnostic.Kind.NOTE, "Generated summary");
@@ -90,35 +90,35 @@ reporter.print(Diagnostic.Kind.WARNING, element, "Missing API comment");
 reporter.print(Diagnostic.Kind.ERROR, "Cannot write output");
 ```
 
-Đây là **trích đoạn minh họa**, giả định `reporter` đã được `init` cung cấp, `element` là `Element` hợp lệ và đã import `javax.tools.Diagnostic`. So với việc in trực tiếp ra `System.out` hoặc `System.err`, `Reporter` để công cụ quản lý mức độ lỗi, vị trí nguồn và cách hiển thị thông báo. Vị trí hiển thị stdout/stderr cụ thể tùy môi trường thực thi.
+This is an **illustrative excerpt**, assuming `reporter` was provided via `init`, `element` is a valid `Element`, and `javax.tools.Diagnostic` is imported. Compared to printing directly to `System.out` or `System.err`, `Reporter` lets the tool manage severity levels, source locations, and diagnostic formatting. Exact stdout/stderr routing depends on the execution environment.
 
-## 4. `DocletEnvironment`: đầu vào quan trọng nhất
+## 4. `DocletEnvironment`: The Most Important Input
 
-`DocletEnvironment` đại diện cho một lần thực thi `javadoc`. Nó cung cấp các tập phần tử, công cụ xử lý mô hình và tùy chọn chọn lọc:
+`DocletEnvironment` represents a single `javadoc` invocation. It supplies element sets, model utilities, and selection controls:
 
-| API | Điều cần hiểu |
+| API | What to Understand |
 | --- | --- |
-| `getSpecifiedElements()` | Những phần tử được **chỉ định** bằng cách gọi `javadoc`, là điểm bắt đầu quá trình chọn. |
-| `getIncludedElements()` | Những **module, package và type** được đưa vào tài liệu theo quy tắc chọn lọc; không tự suy diễn tập này đã liệt kê sẵn mọi method/field. |
-| `isIncluded(Element e)` | Xác định một phần tử cụ thể có thuộc phạm vi tài liệu hóa hay không, kể cả method/field. |
-| `isSelected(Element e)` | Xác định phần tử được phép chọn theo các tùy chọn visibility/selection. |
-| `getDocTrees()` | Cấp `DocTrees` để truy cập Javadoc comments và source trees. |
-| `getElementUtils()` | Công cụ `Elements` truy vấn symbol/type/package/module. |
-| `getTypeUtils()` | Công cụ `Types` kiểm tra kiểu, quan hệ kế thừa và biến đổi `TypeMirror`. |
-| `getSourceVersion()` | Phiên bản ngôn ngữ được dùng để phân tích nguồn. |
-| `getModuleMode()` | Mức độ nội dung module (API hoặc chi tiết) tùy cấu hình `javadoc`. |
-| `getJavaFileManager()` | Quản lý file được dùng trong lần gọi công cụ. |
-| `getFileKind(TypeElement)` | Nguồn của type được thể hiện bằng loại `JavaFileObject.Kind` tương ứng. |
+| `getSpecifiedElements()` | Elements **explicitly specified** on the `javadoc` command line, serving as the starting point for selection. |
+| `getIncludedElements()` | **Modules, packages, and types** included for documentation by selection rules; do not assume it lists all methods/fields directly. |
+| `isIncluded(Element e)` | Determines whether a specific element falls within documentation scope, including methods and fields. |
+| `isSelected(Element e)` | Determines whether an element passes visibility/selection options. |
+| `getDocTrees()` | Supplies `DocTrees` to inspect Javadoc comments and source trees. |
+| `getElementUtils()` | `Elements` utility for querying symbols, types, packages, and modules. |
+| `getTypeUtils()` | `Types` utility for inspecting types, inheritance relationships, and transforming `TypeMirror`s. |
+| `getSourceVersion()` | Source version used to parse the input sources. |
+| `getModuleMode()` | Module documentation detail level (`API` or `ALL`) depending on `javadoc` options. |
+| `getJavaFileManager()` | File manager used during the tool invocation. |
+| `getFileKind(TypeElement)` | Source kind for the type, represented as `JavaFileObject.Kind`. |
 
-Ba khái niệm **specified**, **selected** và **included** có ý nghĩa khác nhau: một phần tử được nêu trực tiếp trong lệnh là *specified*; các quy tắc hiển thị quyết định nó có *selected*; chỉ các phần tử đáp ứng quan hệ phạm vi và selection mới *included* trong đầu ra. Tùy chọn như `--show-members`, `--show-types`, `--show-packages`, `--show-module-contents` ảnh hưởng tới những phần tử được tài liệu hóa.
+**Specified**, **selected**, and **included** have distinct meanings: elements named directly in the command are *specified*; visibility rules determine whether an element is *selected*; only elements satisfying both scope and selection rules are *included* in output. Options such as `--show-members`, `--show-types`, `--show-packages`, and `--show-module-contents` govern which elements are documented.
 
-Với **Java module**, `module-info.java` được biểu diễn bởi `ModuleElement`; các package và kiểu tương ứng là `PackageElement` và `TypeElement`. Có thể đọc comment trên module/package khi nguồn có Javadoc thích hợp. **Không đồng nhất module với package**: module có tên và các directive như `requires`/`exports`/`opens`; package nhóm các type.
+For **Java modules**, `module-info.java` is represented by `ModuleElement`; packages and types are `PackageElement` and `TypeElement`. You can read module/package comments when sources include them. **Do not equate modules with packages**: a module has a name and directives such as `requires`/`exports`/`opens`, whereas a package groups types.
 
-## 5. Chương trình hoàn chỉnh: viết doclet xuất danh sách class sang file
+## 5. Complete Program: Writing a Doclet That Exports a Class List to a File
 
-Ta tạo một dự án Java module nhỏ và một custom doclet để **trích tên class cùng câu Javadoc đầu tiên** thành file văn bản. Đây là ví dụ thuần **Java 17+**, không dùng API nội bộ hoặc thư viện ngoài, có thể chạy bằng `javac` và `javadoc` trong JDK hiện đại.
+Let us build a small Java module project and a custom doclet that **extracts class names together with their first Javadoc sentence** into a text file. This is pure **Java 17+**, uses no internal APIs or external libraries, and runs with standard `javac` and `javadoc` from a modern JDK.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ```text
 doclet-demo/
@@ -131,10 +131,10 @@ doclet-demo/
 │           └── example/
 │               └── greeting/
 │                   └── GreetingService.java
-└── tool-classes/            (được javac tạo)
+└── tool-classes/            (created by javac)
 ```
 
-`tool-classes` chứa **class của doclet đã biên dịch**; `src` chứa **mã nguồn của module sẽ được phân tích**. Hai vai trò này khác nhau: doclet là *công cụ*, còn module `com.example.greeting` là *đối tượng được tài liệu hóa*.
+`tool-classes` holds the **compiled doclet classes**; `src` holds the **source code of the module being analyzed**. These two roles are separate: the doclet is the *tool*, while `com.example.greeting` is the *target being documented*.
 
 ### 5.2. File `src/com.example.greeting/module-info.java`
 
@@ -145,7 +145,7 @@ module com.example.greeting {
 }
 ```
 
-Khai báo `exports` giúp package này thuộc API công khai của module. Trong dự án thực, các directive và lựa chọn tài liệu hóa có thể phức tạp hơn.
+The `exports` directive makes this package part of the module's public API. In real projects, directives and documentation choices can be more complex.
 
 ### 5.3. File `src/com.example.greeting/com/example/greeting/GreetingService.java`
 
@@ -164,7 +164,7 @@ public class GreetingService {
 }
 ```
 
-Doclet demo sẽ đọc chú thích ở **class**, không đưa method `greet` vào file tổng hợp. Phần duyệt method chi tiết sẽ được giải thích sau.
+The demo doclet reads **class-level** comments and omits the `greet` method from the summary file. Traversing methods in detail is covered later.
 
 ### 5.4. File `tools/ApiSummaryDoclet.java`
 
@@ -280,92 +280,92 @@ public final class ApiSummaryDoclet implements Doclet {
 }
 ```
 
-Giải thích các điểm chính:
+Key points explained:
 
-1. Class `public final` không định nghĩa constructor, nên Java cung cấp **constructor không tham số với cùng khả năng truy cập public**, đáp ứng điều kiện để `javadoc` khởi tạo doclet.
-2. `init` lưu `Reporter`; một vòng chạy doclet sử dụng bộ reporter của công cụ.
-3. `getSupportedOptions` khai báo **một** tùy chọn `-summary-file <file>`, nhận một giá trị. `process` được gọi trước `run` khi người dùng truyền tùy chọn; nó thay đường dẫn file đầu ra.
-4. `getSupportedSourceVersion` trả `SourceVersion.latestSupported()`, tức phiên bản Java tối đa mà công cụ hiện tại hỗ trợ. Nếu doclet có ràng buộc riêng, nên công bố chính xác phiên bản được hỗ trợ.
-5. `environment.getIncludedElements()` lấy các phần tử đủ điều kiện; ví dụ lọc **`ElementKind.CLASS`** để chỉ xuất class, chưa xuất interface/record/enum.
-6. `TypeElement.getQualifiedName()` tạo tên đã bao gồm package. `sorted(...)` cho output **ổn định**, không phụ thuộc thứ tự set mà `javadoc` cung cấp.
-7. `getDocCommentTree(type)` trả cây Javadoc nếu có; nếu không có comment, code ghi `(no Javadoc)` thay vì lỗi `NullPointerException`.
-8. `getFirstSentence()` lấy các nút comment thuộc phần mô tả đầu. Ví dụ nối `toString()` để có một **bản tóm tắt đơn giản**, không phải renderer Markdown/HTML đầy đủ: nếu comment có inline tags hoặc markup phức tạp, một doclet production phải xử lý chúng bằng cây `DocTree` và cơ chế escape định dạng đích.
-9. `Files.write` ghi báo cáo bằng UTF-8. `Reporter` thông báo thành công hoặc lỗi; `run` trả boolean để công cụ xác định kết quả.
+1. Because the `public final` class defines no explicit constructor, Java supplies a **public no-argument constructor**, satisfying `javadoc`'s instantiation requirement.
+2. `init` saves `Reporter`; a doclet run uses the tool's reporter instance.
+3. `getSupportedOptions` declares **one** option `-summary-file <file>` taking one argument. `process` runs before `run` when the user supplies the option and updates the output path.
+4. `getSupportedSourceVersion` returns `SourceVersion.latestSupported()`, the newest Java version supported by the running tool. If your doclet has stricter constraints, declare the exact supported version.
+5. `environment.getIncludedElements()` retrieves eligible elements; the example filters by **`ElementKind.CLASS`** so only classes are emitted, excluding interfaces/records/enums.
+6. `TypeElement.getQualifiedName()` gives the package-qualified name. `sorted(...)` keeps output **deterministic** rather than depending on the iteration order of `Set` returned by `javadoc`.
+7. `getDocCommentTree(type)` returns the Javadoc tree if present; when absent, the code outputs `(no Javadoc)` rather than throwing a `NullPointerException`.
+8. `getFirstSentence()` retrieves the comment nodes belonging to the opening sentence. The example joins `toString()` to produce a **simple summary**, not a full Markdown/HTML renderer: if comments contain inline tags or complex markup, a production doclet must traverse `DocTree` nodes and escape characters for the target format.
+9. `Files.write` writes the report in UTF-8. `Reporter` reports success or failure; `run` returns a boolean so the tool knows the outcome.
 
-Ví dụ dành cho file/dự án được tin cậy; trong hệ thống build thực, phải kiểm soát đường dẫn output và tránh ghi đè file nhạy cảm.
+The example assumes trusted projects and inputs; in real build systems, validate output paths and guard against overwriting sensitive files.
 
-### 5.5. Biên dịch và chạy
+### 5.5. Compiling and Running
 
-Đứng tại **thư mục `doclet-demo`** có cấu trúc như trên:
+From the **`doclet-demo` directory** structured as shown above:
 
 ```bash
 javac --release 17 -d tool-classes tools/ApiSummaryDoclet.java
 javadoc -quiet -doclet tools.ApiSummaryDoclet -docletpath tool-classes -summary-file api-summary.txt --module-source-path src --module com.example.greeting
 ```
 
-Lệnh thứ nhất biên dịch **doclet**, không cần chạy chương trình có `main` và không cần biên dịch module demo thành .class trước. Lệnh thứ hai:
+The first command compiles **the doclet**; it does not need a `main` method and does not require compiling the demo module to `.class` files first. In the second command:
 
-- `-doclet tools.ApiSummaryDoclet`: chỉ định tên class doclet đầy đủ.
-- `-docletpath tool-classes`: nơi công cụ tìm class và dependency của doclet (khác với đường dẫn tới mã nguồn cần sinh tài liệu).
-- `-summary-file api-summary.txt`: tùy chọn **tự định nghĩa** mà `getSupportedOptions` đã đăng ký.
-- `--module-source-path src`: đường dẫn tìm cấu trúc mã nguồn module; với ví dụ này module nằm ở `src/com.example.greeting`.
-- `--module com.example.greeting`: chỉ định module cần phân tích.
-- `-quiet`: hạn chế một số thông báo thông thường của công cụ; **không phải cơ chế tắt `Reporter`**, lỗi chẩn đoán vẫn có thể xuất hiện.
+- `-doclet tools.ApiSummaryDoclet`: specifies the doclet's fully qualified class name.
+- `-docletpath tool-classes`: tells the tool where to find the doclet class and its dependencies (distinct from the path to the documented sources).
+- `-summary-file api-summary.txt`: the **custom option** registered by `getSupportedOptions`.
+- `--module-source-path src`: path to the module source hierarchy; here the module sits in `src/com.example.greeting`.
+- `--module com.example.greeting`: selects the module to analyze.
+- `-quiet`: suppresses some routine tool messages; **does not disable `Reporter`**, so diagnostics are still printed.
 
-Sau khi chạy thành công, **nội dung chính xác của file `api-summary.txt`**:
+After a successful run, the **exact contents of `api-summary.txt`** are:
 
 ```text
 # API summary
 - com.example.greeting.GreetingService: Provides a greeting service.
 ```
 
-Bạn cũng sẽ thấy một ghi chú chẩn đoán, ví dụ:
+You will also see a diagnostic note, for example:
 
 ```text
 Note: Wrote 1 type(s) to api-summary.txt
 ```
 
-Ghi chú trên được `Reporter` in ra và có thể xuất hiện ở stderr hoặc nơi nhận diagnostic của công cụ. Chương trình đã được kiểm chứng trên OpenJDK 24: biên dịch thành công với `javac --release 17`, chạy `javadoc` với module nguồn và nhận đúng file/tin nhắn nói trên.
+That note is emitted via `Reporter` and may appear on stderr or the tool's diagnostic stream. This program was verified on OpenJDK 24: compiled cleanly with `javac --release 17`, executed `javadoc` against the module source, and produced the exact file and message shown.
 
-**Vì đã chọn một custom doclet**, lệnh này sinh **báo cáo văn bản** do code quyết định; nó **không tự sinh bộ trang HTML chuẩn của Standard Doclet**. Muốn vừa có HTML chuẩn vừa có báo cáo riêng, có thể chạy hai lần riêng biệt hoặc cân nhắc tích hợp/hệ thống build thích hợp.
+**Because a custom doclet was chosen**, this invocation generates **only the text report** written by your code; it **does not generate the Standard Doclet's HTML pages**. If you need both standard HTML and a custom report, run `javadoc` twice or integrate both steps in your build system.
 
-## 6. Tùy chọn riêng bằng `Doclet.Option`
+## 6. Custom Options via `Doclet.Option`
 
-Một custom doclet có thể nhận các cờ của công cụ `javadoc` đồng thời khai báo tùy chọn riêng qua `getSupportedOptions()`. Một `Doclet.Option` định nghĩa:
+A custom doclet can accept `javadoc`'s built-in flags while declaring its own options via `getSupportedOptions()`. A `Doclet.Option` defines:
 
-| Phương thức | Vai trò trong ví dụ |
+| Method | Role in the Example |
 | --- | --- |
-| `getNames()` | Danh sách tên được chấp nhận, ở đây `List.of("-summary-file")`; có thể đăng ký các alias hợp lệ. |
-| `getArgumentCount()` | Số đối số công cụ tiêu thụ, ở đây **1**. |
-| `getParameters()` | Chuỗi hiển thị trong help, ở đây `<file>`. |
-| `getDescription()` | Mô tả ngắn công dụng của cờ. |
-| `getKind()` | Loại cờ: `STANDARD`, `EXTENDED` hoặc `OTHER`. |
-| `process(String, List<String>)` | Phân tích/ghi nhận đối số; trả `true` khi hợp lệ, `false` nếu xử lý thất bại. |
+| `getNames()` | List of accepted option names, here `List.of("-summary-file")`; valid aliases may also be registered. |
+| `getArgumentCount()` | Number of arguments consumed, here **1**. |
+| `getParameters()` | Parameter placeholder shown in help output, here `<file>`. |
+| `getDescription()` | Short description of what the flag does. |
+| `getKind()` | Option category: `STANDARD`, `EXTENDED`, or `OTHER`. |
+| `process(String, List<String>)` | Parses/records arguments; returns `true` if valid, `false` on error. |
 
-Điểm thực hành: **`getNames` chỉ khai báo tên, còn `process` phải áp dụng cấu hình.** Cờ không tự tạo tác dụng. Nếu muốn hỗ trợ nhiều tùy chọn, trả `Set` gồm nhiều `Option` object, mỗi object gắn đúng số lượng tham số và cách xử lý.
+Practical rule: **`getNames` only declares names; `process` must apply the configuration.** Flags have no effect on their own. To support multiple options, return a `Set` containing multiple `Option` objects, each with its own argument count and handler.
 
-Với đầu ra từ người dùng hoặc CI, nên kiểm tra:
+For inputs coming from users or CI, validate:
 
-- `Path` hợp lệ, vị trí output được phép ghi; tránh cho dữ liệu không tin cậy cung cấp đường dẫn tùy ý.
-- Hậu tố/tên file phù hợp định dạng, trường hợp file đã tồn tại và chính sách ghi đè.
-- Nơi chạy có quyền ghi, thư mục cha tồn tại.
-- Có thông báo `Diagnostic.Kind.ERROR` dễ hiểu khi tùy chọn sai hoặc không thể ghi file; trả `false` từ `run` khi thực thi thất bại.
+- That the `Path` is valid and the output location is writable; do not let untrusted input dictate arbitrary filesystem paths.
+- That filename/extension fits the format, and handle existing files and overwrite policy cleanly.
+- That the process has write permissions and parent directories exist.
+- Clear `Diagnostic.Kind.ERROR` messages when options are malformed or files cannot be written, returning `false` from `run` on execution failure.
 
-Không gọi phương thức `run` ngay trong `process`: tại thời điểm xử lý tùy chọn, chưa nên giả định đã có `DocletEnvironment` đầy đủ.
+Never invoke `run` inside `process`: while processing options, a complete `DocletEnvironment` does not exist yet.
 
-## 7. Từ class sang module, package và các thành viên API
+## 7. Moving from Classes to Modules, Packages, and API Members
 
-Ví dụ chỉ xuất tên **class** vì biểu thức lọc dùng `ElementKind.CLASS`. Khi xây dựng bộ tài liệu API thực sự, phải chọn đúng loại phần tử:
+The example exported only **classes** because it filtered on `ElementKind.CLASS`. When building a real API documentation generator, handle all relevant element kinds:
 
-| Loại phần tử | Interface mô hình | Ví dụ dữ liệu |
+| Element Kind | Model Interface | Example Data |
 | --- | --- | --- |
-| Module | `ModuleElement` | Tên module và các directive `requires`, `exports`, `uses`, `provides`. |
-| Package | `PackageElement` | Tên package, module chứa nó, chú thích package. |
+| Module | `ModuleElement` | Module name and `requires`, `exports`, `uses`, `provides` directives. |
+| Package | `PackageElement` | Package name, enclosing module, package comment. |
 | Class/interface/record/enum | `TypeElement` | Qualified name, modifiers, superclass, interfaces, annotations, enclosed elements. |
-| Method/constructor | `ExecutableElement` | Tên, tham số, return type, type parameters, thrown types. |
-| Field/parameter | `VariableElement` | Tên, kiểu và vị trí trong type/method. |
+| Method/constructor | `ExecutableElement` | Name, parameters, return type, type parameters, thrown types. |
+| Field/parameter | `VariableElement` | Name, type, and enclosing type/method. |
 
-Một cách duyệt phương thức hợp lý (trích đoạn **không độc lập**; nằm trong `run(DocletEnvironment environment)`, có `TypeElement type` đã kiểm tra và import `Element`, `ElementKind`):
+A proper way to traverse methods (a **non-standalone** excerpt inside `run(DocletEnvironment environment)`, given a checked `TypeElement type` and imports for `Element`, `ElementKind`):
 
 ```java
 for (Element member : type.getEnclosedElements()) {
@@ -374,18 +374,18 @@ for (Element member : type.getEnclosedElements()) {
         var comment =
                 environment.getDocTrees().getDocCommentTree(member);
         String methodName = member.getSimpleName().toString();
-        // Tùy mục tiêu, kiểm tra comment == null và phân tích DocTree.
+        // Depending on your goal, check comment == null and parse the DocTree.
     }
 }
 ```
 
-Phương thức `getIncludedElements()` cung cấp module/package/type; **không nên giả định mọi method đã được liệt kê trực tiếp**. Duyệt `getEnclosedElements()` và dùng `isIncluded(member)` để tôn trọng visibility và quy tắc tài liệu hóa.
+`getIncludedElements()` supplies modules, packages, and types; **do not assume every method is already listed directly in it**. Iterate `getEnclosedElements()` and check `isIncluded(member)` to respect visibility and documentation scope rules.
 
-Với module, `getModuleMode()` giúp biết mức nội dung module được cấu hình. Còn `--show-module-contents api|all`, `--show-packages exported|all` và `--show-members ...` giúp xác định phạm vi trước khi doclet xuất dữ liệu. Đây là chính sách **chọn các phần tử được phân tích**; custom doclet vẫn phải quyết định **cách trình bày** và cách xử lý Javadoc comments.
+For modules, `getModuleMode()` reports the configured module detail level. Meanwhile `--show-module-contents api|all`, `--show-packages exported|all`, and `--show-members ...` filter which elements enter the doclet. These govern **which elements are selected for analysis**; the custom doclet still decides **how to format them** and how to interpret Javadoc comments.
 
-## 8. Cách lấy và xử lý Javadoc comments đúng ngữ nghĩa
+## 8. Retrieving and Processing Javadoc Comments Semantically
 
-Chú thích Javadoc có nhiều cấu trúc:
+Javadoc comments have structured parts:
 
 ```java
 /** Returns a personalized greeting.
@@ -401,40 +401,40 @@ public String greet(String name) {
 }
 ```
 
-`DocTrees.getDocCommentTree(element)` trả `DocCommentTree`; từ đó có thể đọc:
+`DocTrees.getDocCommentTree(element)` returns a `DocCommentTree`, from which you can read:
 
-- `getFirstSentence()`: phần câu đầu (phục vụ tóm tắt).
-- `getBody()`: phần nội dung còn lại của mô tả.
-- `getBlockTags()`: các `@param`, `@return`, `@throws`, `@since` và block tags khác.
-- Các nút như `TextTree`, `LinkTree`, `LiteralTree`, `ParamTree`, `ReturnTree`: giữ cấu trúc, phù hợp để viết visitor và xuất sang định dạng mong muốn.
+- `getFirstSentence()`: nodes of the opening sentence (used for summaries).
+- `getBody()`: remaining body nodes of the description.
+- `getBlockTags()`: `@param`, `@return`, `@throws`, `@since`, and other block tags.
+- Typed nodes such as `TextTree`, `LinkTree`, `LiteralTree`, `ParamTree`, and `ReturnTree`: preserve structure so you can write a visitor and emit the target format cleanly.
 
-Ví dụ Javadoc không tồn tại thì `getDocCommentTree(...)` có thể trả `null`. Một doclet thực tế nên tách **chú thích thiếu** khỏi **chú thích có nhưng sai cấu trúc**, và tránh gọi `toString()` trên toàn bộ cây rồi coi kết quả là Markdown/HTML hợp lệ.
+When Javadoc is absent, `getDocCommentTree(...)` can return `null`. A production doclet should distinguish **missing comments** from **malformed comments**, and avoid calling `toString()` on the whole tree and treating it as valid Markdown or HTML.
 
-Khi chuyển sang HTML/Markdown/JSON:
+When converting to HTML, Markdown, or JSON:
 
-1. Dùng `DocTree` hoặc `DocTreePath` để hiểu loại nút, liên kết đến element đích và nội dung.
-2. **Escape** các ký tự đặc biệt theo định dạng xuất: HTML entity hoặc JSON escaping, thay vì nhúng văn bản Javadoc vào output bằng nối chuỗi thiếu kiểm tra.
-3. Giải quyết `{@link ...}` hoặc `@see` theo **mô hình symbol** và phạm vi tài liệu, không chuyển bừa thành URL đoán.
-4. Ghi chẩn đoán kèm `Element` hoặc `DocTreePath` bằng `Reporter` nếu có thể, để người viết tài liệu sửa đúng vị trí.
-5. Kiểm tra ngôn ngữ nguồn, encoding và quy tắc tách câu; ví dụ `getFirstSentence` có quy tắc phân đoạn theo locale/cấu hình công cụ.
+1. Use `DocTree` or `DocTreePath` to inspect node kinds, target element references, and text.
+2. **Escape** special characters for the output format (HTML entities or JSON escaping) rather than interpolating raw Javadoc strings unsafely.
+3. Resolve `{@link ...}` and `@see` via the **symbol model** and doc scope instead of guessing URLs.
+4. Emit diagnostics tied to an `Element` or `DocTreePath` via `Reporter` whenever possible so authors can pinpoint the exact spot to fix.
+5. Account for source language, encoding, and sentence-breaking rules; `getFirstSentence` follows locale/tool sentence segmentation rules.
 
-**Điểm giới hạn của demo:** nối `getFirstSentence().stream().map(Object::toString)` đơn giản và phù hợp khi chú thích chỉ chứa văn bản thuần. Với inline tags phức tạp, phải dùng visitor/renderer thực sự nếu muốn nội dung Markdown chính xác.
+**Demo limitation:** joining `getFirstSentence().stream().map(Object::toString)` is simple and works when comments are plain text. With complex inline tags, use a real visitor/renderer for accurate Markdown output.
 
-## 9. Doclet khác Standard Doclet và Taglet thế nào?
+## 9. How `Doclet` Differs from Standard Doclet and `Taglet`
 
-| Nhu cầu | Hướng áp dụng |
+| Need | Approach |
 | --- | --- |
-| Cần HTML API chuẩn | Dùng `javadoc` mặc định (**Standard Doclet**), không cần custom Doclet. |
-| Cần thêm cách hiển thị **một custom tag** trong HTML mặc định | Tìm hiểu `jdk.javadoc.doclet.Taglet` và cấu hình cho Standard Doclet. |
-| Cần **thay toàn bộ kiểu đầu ra** thành JSON, Markdown hay báo cáo | Viết class triển khai `Doclet` và chạy `javadoc -doclet ...`. |
-| Cần kiểm tra chất lượng Javadoc mà không sinh HTML | Custom doclet có thể kiểm tra elements, phát diagnostics, trả `false` khi vi phạm chính sách. |
-| Cần giải mã hoặc biến đổi mã bytecode đã biên dịch | Doclet không phải công cụ bytecode; dùng API/phương pháp phù hợp khác. |
+| Need standard API HTML | Run default `javadoc` (**Standard Doclet**); no custom Doclet needed. |
+| Need custom rendering for **one custom tag** inside default HTML | Look into `jdk.javadoc.doclet.Taglet` and register it with the Standard Doclet. |
+| Need to **replace the entire output format** with JSON, Markdown, or a report | Implement `Doclet` and run `javadoc -doclet ...`. |
+| Need to validate Javadoc quality without generating HTML | A custom doclet can inspect elements, emit diagnostics, and return `false` on policy violations. |
+| Need to decompile or transform compiled bytecode | A doclet is not a bytecode tool; use an appropriate bytecode API/tool instead. |
 
-Điểm mấu chốt là **Taglet mở rộng cách Standard Doclet hiển thị một tag**, còn **Doclet xác định toàn bộ đầu ra và quy trình tạo tài liệu**. Đừng dùng custom Doclet để sao chép lại mọi tính năng HTML, link, search/index của Standard Doclet khi mục tiêu chỉ là thêm một thẻ riêng.
+The key distinction is that a **Taglet extends how the Standard Doclet renders a single tag**, whereas a **Doclet controls the entire output and generation pipeline**. Do not write a custom Doclet that re-implements all of Standard Doclet's HTML, cross-linking, search, and indexing when all you want is one custom tag.
 
-## 10. Kết hợp với build và kiểm thử
+## 10. Integrating with Builds and Tests
 
-Trong CI hoặc script build, thực hiện theo hai giai đoạn:
+In CI or build scripts, organize execution in stages:
 
 ```text
 javac compile custom doclet
@@ -446,56 +446,56 @@ read/verify generated artifact
 publish only if success and checks pass
 ```
 
-Các nguyên tắc thực tế:
+Practical guidelines:
 
-- **Khóa rõ phiên bản JDK** dùng biên dịch và chạy `javadoc`. `getSupportedSourceVersion()` phụ thuộc runtime của công cụ; nếu đầu ra phải tái lập, nên kiểm tra thông tin JDK trong CI.
-- **Sắp xếp phần tử trước khi ghi.** Nhiều phương thức trả `Set`; thứ tự duyệt không phải giao diện xuất dữ liệu ổn định. Ví dụ sort theo qualified name.
-- **Chạy với tập mã nguồn tối thiểu để kiểm thử.** Tạo module có một class có Javadoc, thêm class thiếu Javadoc, method có `@param` và cả trường hợp custom tag; kiểm tra kết quả và diagnostics.
-- **Không đánh đồng exit status với chất lượng dữ liệu.** Kiểm tra thêm file đầu ra có tồn tại, đúng encoding, số lượng phần tử, không chứa các phần tử ngoài phạm vi và không bị overwrite ngoài ý muốn.
-- **Hạn chế môi trường thực thi của custom doclet.** Doclet là **mã Java có thể ghi file và làm tác vụ khác với quyền của tiến trình `javadoc`**. Chỉ chạy doclet tin cậy và kiểm soát input/output path trong CI.
-- **Bảo toàn nội dung comment:** nếu đầu ra có liên kết, HTML/Markdown hay tham chiếu đến API ngoài dự án, cần quy tắc escaping và resolution nhất quán.
-- **Tách output của công cụ và chẩn đoán.** `Reporter` dành cho note/warning/error; file báo cáo chuyên biệt dành cho nội dung cần tiêu thụ tiếp.
+- **Pin the JDK version** used to compile and run `javadoc`. `getSupportedSourceVersion()` reflects the running tool; for reproducible output, lock and verify the JDK version in CI.
+- **Sort elements before writing.** Many methods return `Set`; iteration order is not a stable serialization guarantee. Sort by qualified name, for instance.
+- **Test against a minimal source fixture.** Create a module with one documented class, one undocumented class, a method with `@param`, and custom tags; verify both outputs and diagnostics.
+- **Do not equate exit code 0 with data quality.** Also verify output file existence, encoding, element counts, absence of out-of-scope elements, and protection against unintended overwrites.
+- **Restrict the custom doclet's execution environment.** A doclet is **Java code that can write files and run operations with the privileges of the `javadoc` process**. Run only trusted doclets and constrain input/output paths in CI.
+- **Preserve comment semantics:** if output contains links, HTML/Markdown, or external API references, apply consistent escaping and resolution rules.
+- **Separate tool output from diagnostics.** `Reporter` is for notes/warnings/errors; dedicated output files hold the structured content for downstream consumers.
 
-Nếu dự án chuyển từ Java không có module sang Java modules, nên kiểm tra lại `--module-source-path`, `--module`, `--module-path` và `exports`. Một file `module-info.java` đặt sai cấu trúc thư mục có thể khiến `javadoc` không tìm thấy module dù code Java bên trong hoàn toàn hợp lệ.
+If a project migrates from non-modular Java to Java modules, re-check `--module-source-path`, `--module`, `--module-path`, and `exports`. A `module-info.java` placed in the wrong directory structure can prevent `javadoc` from finding the module even when the Java files inside compile cleanly.
 
-## 11. Những lỗi dễ mắc và hướng giải quyết
+## 11. Common Mistakes and Solutions
 
-| Lỗi hoặc hiểu nhầm | Nguyên nhân và cách khắc phục |
+| Error or Misconception | Cause and Solution |
 | --- | --- |
-| `javadoc: error - Cannot find doclet class ...` | Tên FQN sai, `-docletpath` không trỏ tới file class/JAR, hoặc thư mục biên dịch không phù hợp package. |
-| `ClassNotFoundException` / `NoClassDefFoundError` | Thiếu class của doclet hoặc dependency trên `-docletpath`. Kiểm tra cách đóng gói và đường classpath. |
-| `module not found` | `--module-source-path` sai bố cục, module name ở lệnh khác `module-info.java`, hoặc thiếu module dependency. |
-| Custom doclet chạy nhưng không có file HTML | Khi chọn `-doclet`, doclet tự quyết định đầu ra. Nếu chỉ ghi file văn bản thì không có HTML chuẩn. |
-| `getIncludedElements()` không có method | Tập này chứa module/package/type; duyệt `getEnclosedElements()` và kiểm tra `isIncluded(member)`. |
-| `getDocCommentTree(type) == null` | Element không có Javadoc tương ứng hoặc nguồn không chứa comment cần thiết; phải kiểm tra `null` trước. |
-| Chú thích có `{@link}` in ra ký tự thô | Ví dụ `toString()` không phải renderer hoàn chỉnh; dùng `DocTree` visitor và giải quyết tham chiếu. |
-| `-summary-file` không được nhận diện | Doclet quên đăng ký `Option` hoặc tên được khai báo khác tham số truyền. |
-| `getSupportedOptions()` trả option nhưng không ghi đường dẫn | `process` chỉ chạy logic mà bạn lập trình; phải lưu cấu hình và dùng trong `run`. |
-| `run` ném `IOException` | Đường output không tồn tại hoặc bị cấm ghi; báo lỗi qua `Reporter`, xử lý lỗi, không báo success. |
-| Kết quả thay đổi giữa các lượt trên cùng nguồn | Duyệt `Set` không sort, lệch JDK/locale/cấu hình selection hoặc yếu tố thời gian; khóa cấu hình và kiểm tra đầu ra. |
-| Bản tổng hợp thiếu API công khai của package | `exports`, các quy tắc `--show-*`, visibility hoặc `isIncluded` lọc khác mong đợi; kiểm tra đúng module và tùy chọn. |
+| `javadoc: error - Cannot find doclet class ...` | Wrong FQN, `-docletpath` does not point to the `.class` dir or JAR, or compiled directory structure does not match the package. |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Missing doclet class or dependency on `-docletpath`. Check packaging and classpath entries. |
+| `module not found` | `--module-source-path` does not match layout, module name on CLI differs from `module-info.java`, or missing module dependency. |
+| Custom doclet runs but produces no HTML files | With `-doclet`, your doclet owns all output. If it writes only a text file, no standard HTML is generated. |
+| `getIncludedElements()` has no methods | It holds modules/packages/types; iterate `getEnclosedElements()` and check `isIncluded(member)`. |
+| `getDocCommentTree(type) == null` | Element lacks Javadoc or source comment is missing; always check for `null` first. |
+| Comments with `{@link}` print raw tag syntax | `toString()` is not a full renderer; use a `DocTree` visitor and resolve references. |
+| `-summary-file` is unrecognized | Doclet forgot to register the `Option`, or declared name differs from the CLI flag. |
+| `getSupportedOptions()` returns the option yet path has no effect | `process` only runs what you code; store the parsed value and use it inside `run`. |
+| `run` throws `IOException` | Output directory missing or read-only; report error via `Reporter`, handle failure cleanly, and do not report success. |
+| Output changes between runs on identical sources | Iterating an unsorted `Set`, differing JDK/locale/selection flags, or timestamps; lock settings and sort deterministically. |
+| Summary misses a package's public API | `exports`, `--show-*` rules, visibility, or `isIncluded` filtered differently than expected; check module directives and options. |
 
-Một cách debug có hệ thống là bắt đầu bằng module và một class nhỏ như ví dụ, xác nhận `javadoc` nhận đúng `-docletpath` và nguồn, rồi tăng dần: classes → methods → module directives → links và metadata. Nhờ đó xác định được lỗi thuộc **lựa chọn phần tử**, **phân tích comment**, hay **ghi file output**.
+A systematic debugging approach starts with a tiny module and one class like the demo, confirms `javadoc` locates `-docletpath` and sources, and then expands step by step: classes → methods → module directives → links and metadata. That quickly isolates whether a bug belongs to **element selection**, **comment parsing**, or **output writing**.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Check
 
-**Câu hỏi 1.** Muốn xuất danh sách tất cả class public của module sang file text và không cần HTML chuẩn, có nên viết custom `Doclet`? **Có**. Dùng `DocletEnvironment` để lấy types được include, rồi tự định nghĩa cách ghi. Trong ví dụ dùng `ElementKind.CLASS` và qualified name.
+**Question 1.** You want to export a list of all public classes in a module to a text file without generating standard HTML. Should you write a custom `Doclet`? **Yes**. Use `DocletEnvironment` to retrieve included types and write your own output format. The example uses `ElementKind.CLASS` and qualified names.
 
-**Câu hỏi 2.** Để lấy `@param` của từng method, chỉ lặp `getIncludedElements()` đã đủ chưa? **Chưa**. Cần duyệt members của `TypeElement`, áp dụng `isIncluded` rồi lấy `DocCommentTree` và các block tags.
+**Question 2.** To inspect `@param` tags on every method, is iterating `getIncludedElements()` enough? **No**. You must iterate the members of each `TypeElement`, apply `isIncluded`, and then read `DocCommentTree` and its block tags.
 
-**Câu hỏi 3.** Vì sao có `getSupportedOptions()` mà lệnh `-summary-file` vẫn không ảnh hưởng đầu ra? **Vì** option chỉ khai báo tên/số tham số, còn code trong `process` và `run` phải chủ động lưu và dùng giá trị.
+**Question 3.** Why might `-summary-file` be accepted via `getSupportedOptions()` yet have no effect on output? **Because** an `Option` only declares names and argument counts; your code in `process` and `run` must store and apply the value.
 
-**Câu hỏi 4.** Nếu báo cáo cần Markdown đầy đủ có `{@link}` và code snippet, nối `DocTree.toString()` có đủ không? **Không**. Cần đọc loại DocTree, resolve link, xử lý escaping/formatting và kiểm thử kết quả.
+**Question 4.** If your report needs full Markdown with resolved `{@link}` references and code snippets, is concatenating `DocTree.toString()` enough? **No**. You need to inspect `DocTree` node types, resolve links, handle escaping/formatting, and test the output.
 
-**Câu hỏi 5.** Custom doclet là extension của compiler hay của `javadoc`? **Của công cụ `javadoc`**. Nó dùng một số API mô hình ngôn ngữ chung với compiler, nhưng tạo tài liệu theo vòng đời doclet.
+**Question 5.** Is a custom doclet an extension of the compiler or of `javadoc`? **Of the `javadoc` tool**. It shares language-model APIs with the compiler, yet runs inside the doclet lifecycle to produce documentation.
 
-## Tài liệu tham khảo chính thức còn áp dụng
+## Applicable Official References
 
-- Oracle Java SE 26 — [Package `jdk.javadoc.doclet`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/package-summary.html): phạm vi API Doclet, thuật ngữ selected/specified/included và lựa chọn phần tử.
-- Oracle Java SE 26 — [Interface `Doclet`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/Doclet.html): constructor, vòng đời, năm phương thức và `run`.
-- Oracle Java SE 26 — [`Doclet.Option`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/Doclet.Option.html): nhận và xử lý custom options.
-- Oracle Java SE 26 — [`DocletEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/DocletEnvironment.html): module/package/type elements, `DocTrees`, `isIncluded` và tiện ích model.
-- Oracle Java SE 26 — [`Reporter`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/Reporter.html): báo diagnostics gắn với nguồn.
-- Oracle Java SE 26 — [The `javadoc` Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html): `-doclet`, `-docletpath`, `--module-source-path`, `--module` và cách phân tích Java source.
+- Oracle Java SE 26 — [Package `jdk.javadoc.doclet`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/package-summary.html): Doclet API scope, selected/specified/included terms, and element selection.
+- Oracle Java SE 26 — [Interface `Doclet`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/Doclet.html): constructor, lifecycle, five methods, and `run`.
+- Oracle Java SE 26 — [`Doclet.Option`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/Doclet.Option.html): accepting and processing custom options.
+- Oracle Java SE 26 — [`DocletEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/DocletEnvironment.html): module/package/type elements, `DocTrees`, `isIncluded`, and model utilities.
+- Oracle Java SE 26 — [`Reporter`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/jdk/javadoc/doclet/Reporter.html): emitting diagnostics anchored to source elements.
+- Oracle Java SE 26 — [The `javadoc` Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html): `-doclet`, `-docletpath`, `--module-source-path`, `--module`, and Java source parsing.
 
-**Điểm cần nhớ:** `jdk.javadoc.doclet.Doclet` là extension point chuẩn từ **Java 9** để thay phần sinh đầu ra của công cụ `javadoc`. `DocletEnvironment` cung cấp mô hình module/package/type và `DocTrees` để đọc Javadoc; `Doclet.Option` nhận cấu hình; `Reporter` phát thông báo; `run` tạo kết quả. Khi chỉ cần HTML mặc định hoặc một custom tag, hãy dùng các khả năng của Standard Doclet thay vì tự viết lại toàn bộ trình tạo tài liệu.
+**Key takeaway:** `jdk.javadoc.doclet.Doclet` is the standard extension point since **Java 9** for replacing `javadoc`'s output stage. `DocletEnvironment` supplies the module/package/type model and `DocTrees` for reading Javadoc; `Doclet.Option` handles configuration; `Reporter` emits diagnostics; and `run` writes the result. When you only need default HTML or one custom tag, rely on the Standard Doclet's built-in extension features instead of rewriting an entire doc generator.

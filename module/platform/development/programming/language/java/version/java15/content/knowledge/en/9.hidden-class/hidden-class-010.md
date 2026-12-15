@@ -1,12 +1,12 @@
-# Ứng dụng hidden class trong lambda, adapter và framework sinh mã
+# Using Hidden Classes in Lambdas, Adapters, and Code-Generation Frameworks
 
-**Hidden class** (lớp ẩn) là một loại class được JVM định nghĩa trong thời gian chạy để phục vụ **chi tiết triển khai nội bộ**, thay vì để các lớp khác tìm và tham chiếu bằng tên nhị phân (*binary name*). Tính năng này được đưa vào Java 15 bằng **JEP 371** và tiếp tục có mặt trong các phiên bản Java hiện đại.
+A **hidden class** is a class defined by the JVM at runtime to serve **internal implementation details**, rather than letting other classes look it up and reference it by a *binary name*. This feature was introduced in Java 15 by **JEP 371** and remains present in modern Java versions.
 
-Hidden class đặc biệt hữu ích khi chương trình hoặc thư viện cần **tạo bytecode cho những lớp trợ giúp**: hiện thực hóa lambda, kết nối một method handle với interface, tạo adapter hoặc thực thi một đoạn mã do framework biên dịch động. Thay vì thêm hàng loạt tên class vào không gian tên của class loader, framework có thể tạo một implementation mà mã bên ngoài chỉ cần biết **interface, `MethodHandle` hoặc đối tượng** được trả ra.
+Hidden classes are especially useful when a program or library needs to **generate bytecode for helper classes**: implementing lambdas, binding a method handle to an interface, building adapters, or executing code dynamically compiled by a framework. Rather than polluting a class loader's namespace with countless class names, a framework can generate an implementation where external code only needs to know the **interface, `MethodHandle`, or returned instance**.
 
-## 1. Hidden class là gì và không phải là gì?
+## 1. What Is a Hidden Class and What Is It Not?
 
-Đối với một class thông thường:
+For an ordinary class:
 
 ```java
 class NamedAdapter {
@@ -16,9 +16,9 @@ class NamedAdapter {
 }
 ```
 
-JVM có thể tải nó qua class loader và các đoạn mã khác có thể tham chiếu bằng tên nhị phân thích hợp.
+The JVM can load it via a class loader, and other code can reference it using its appropriate binary name.
 
-Một hidden class được tạo thông qua API:
+A hidden class is created via the API:
 
 ```java
 MethodHandles.Lookup#defineHiddenClass(
@@ -27,26 +27,26 @@ MethodHandles.Lookup#defineHiddenClass(
         MethodHandles.Lookup.ClassOption... options)
 ```
 
-Đây là **ký hiệu chữ ký API để giải thích**, không phải một câu lệnh Java độc lập. Trong code thật gọi `lookup.defineHiddenClass(bytes, true, options...)`, sau đó lấy `hiddenLookup.lookupClass()`.
+This is an **API signature notation for explanation**, not a standalone Java statement. In real code, call `lookup.defineHiddenClass(bytes, true, options...)`, then retrieve `hiddenLookup.lookupClass()`.
 
-Khác biệt chính:
+Key differences:
 
-| Đặc điểm | Class thông thường | Hidden class |
+| Property | Ordinary Class | Hidden Class |
 | --- | --- | --- |
-| Cách định nghĩa | `ClassLoader.defineClass`, compiler/linker hoặc `Lookup.defineClass` | `Lookup.defineHiddenClass` |
-| Tên để mã khác tra cứu | Có tên nhị phân thông thường | **Không có tên nhị phân dùng để tra cứu** |
-| Tra cứu bằng `Class.forName(name)` | Có thể tìm nếu đúng tên, class loader và môi trường | **Không** tìm được hidden class theo tên |
-| Trực tiếp dùng làm kiểu được ghi trong constant pool của class khác | Có thể | Không thể tham chiếu hidden class bằng tên từ constant pool của class khác |
-| Tiếp cận lúc chạy | `Class<?>`, instance, reflection và method handle | Vẫn có `Class<?>`, instance, reflection và method handle khi nắm được tham chiếu hợp lệ |
-| Vòng đời | Thường gắn với khả năng giải phóng class loader | Mặc định có thể được unload độc lập với loader; tùy `STRONG` và reachability |
+| How defined | `ClassLoader.defineClass`, compiler/linker, or `Lookup.defineClass` | `Lookup.defineHiddenClass` |
+| Name for other code to look up | Has an ordinary binary name | **Has no binary name for lookup** |
+| Lookup via `Class.forName(name)` | Findable given matching name, class loader, and environment | **Cannot** find a hidden class by name |
+| Used directly as a type recorded in another class's constant pool | Possible | Cannot reference a hidden class by name from another class's constant pool |
+| Runtime access | `Class<?>`, instances, reflection, and method handles | Still has `Class<?>`, instances, reflection, and method handles when holding a valid reference |
+| Lifecycle | Typically tied to class-loader reclamation | Eligible by default to unload independently of the loader; depends on `STRONG` and reachability |
 
-**Hidden không có nghĩa là bí mật hay sandbox bảo mật.** Một hidden class vẫn có `Class<?>`, có thể được quan sát qua đối tượng hoặc công cụ phù hợp; nó không dùng để che giấu mã độc và không tự hạn chế quyền thực thi.
+**Hidden does not mean secret or a security sandbox.** A hidden class still has a `Class<?>`, and can be observed through instances or appropriate tooling; it is not meant for concealing malicious code and does not restrict execution privileges on its own.
 
-Cũng không nên nhầm hidden class với **`private` nested class**, **anonymous class** viết bằng `new Interface() { ... }`, hay class có tên khó đoán. Một class khai báo trong mã nguồn bằng cú pháp thông thường không tự trở thành hidden class.
+Do not confuse a hidden class with a **`private` nested class**, an **anonymous class** written as `new Interface() { ... }`, or a class with an obscure name. A class declared in source code with ordinary syntax does not automatically become a hidden class.
 
-## 2. Vì sao lambda là ví dụ điển hình?
+## 2. Why Are Lambdas a Classic Example?
 
-Khi viết:
+When writing:
 
 ```java
 import java.util.function.Function;
@@ -55,31 +55,31 @@ Function<String, String> shout = value -> value.toUpperCase();
 System.out.println(shout.apply("java")); // JAVA
 ```
 
-Tại mức ngôn ngữ, người lập trình chỉ yêu cầu một đối tượng thực hiện **functional interface** `Function<String, String>`. Compiler có thể biên dịch biểu thức lambda thành lời gọi `invokedynamic`; JVM liên kết điểm gọi thông qua cơ chế như `java.lang.invoke.LambdaMetafactory` để tạo ra đối tượng triển khai interface.
+At the language level, the programmer simply requests an object implementing the **functional interface** `Function<String, String>`. The compiler can compile the lambda expression into an `invokedynamic` call; the JVM links the call site through a mechanism like `java.lang.invoke.LambdaMetafactory` to produce an instance implementing the interface.
 
-Trong **OpenJDK hiện đại**, phần implementation của nhiều lambda được sinh dưới dạng **hidden class**. Điều này phù hợp vì:
+In **modern OpenJDK**, the implementation of many lambdas is generated as a **hidden class**. This fits well because:
 
-- Mã ứng dụng cần **gọi `shout.apply(...)`**, không cần tra cứu một tên class implementation của lambda.
-- Class implementation là chi tiết do runtime sinh ra; tên và cấu trúc có thể thay đổi.
-- Một lớp trợ giúp nội bộ không cần trở thành một mục tên bình thường để các class khác liên kết bằng constant pool.
-- Runtime có thể chọn vòng đời và phương pháp chia sẻ/tái sử dụng implementation phù hợp.
+- Application code needs to **call `shout.apply(...)`**, not look up a lambda implementation class name.
+- The implementation class is a runtime-generated detail; its name and structure can vary.
+- An internal helper class does not need to become a normal named entry for other classes to link against in their constant pools.
+- The runtime can choose an appropriate lifecycle and implementation-sharing/reuse strategy.
 
-**Không suy từ đây rằng mọi JVM bắt buộc phải hiện thực hóa lambda bằng hidden class.** Ngôn ngữ Java chỉ quy định hành vi của lambda, không bắt buộc người lập trình dựa vào tên lớp sinh, số lượng lớp sinh hoặc kết quả `getClass().isHidden()` của đối tượng lambda.
+**Do not conclude from this that every JVM must implement lambdas using hidden classes.** The Java language specifies only lambda behavior, and does not permit programmers to rely on generated class names, counts of generated classes, or `getClass().isHidden()` on a lambda object.
 
-Đoạn kiểm tra sau có thể dùng để **quan sát một bản JDK cụ thể**, nhưng không phải kiểm thử portable cho đúng/sai của biểu thức lambda:
+The following check can **observe a specific JDK build**, yet is not a portable test for the correctness of lambda expressions:
 
 ```java
 Runnable task = () -> System.out.println("run");
 System.out.println(task.getClass().isHidden());
 ```
 
-Trên nhiều bản OpenJDK hiện đại, dòng thứ hai in `true`; đó là **đặc điểm triển khai**, không phải lời hứa của đặc tả ngôn ngữ đối với mọi bản JVM.
+On many modern OpenJDK builds, the second line prints `true`; that is an **implementation characteristic**, not a language-specification promise across every JVM.
 
-Một lưu ý quan trọng về vòng đời: implementation lambda do OpenJDK tạo thường sử dụng **strong hidden class**, vì runtime muốn gắn chúng với vòng đời loader của lớp gọi. Không kết luận rằng mọi lambda có thể được unload riêng ngay sau khi một instance lambda biến mất.
+An important lifecycle note: lambda implementations generated by OpenJDK typically use **strong hidden classes**, because the runtime wants to tie them to the calling class's loader lifetime. Never conclude that every lambda can be unloaded individually as soon as one lambda instance disappears.
 
-## 3. Adapter: dùng lớp ẩn phía sau một interface ổn định
+## 3. Adapters: Using a Hidden Class Behind a Stable Interface
 
-**Adapter** chuyển một cơ chế gọi thành một interface thuận tiện hơn. Ví dụ framework có sẵn một phép biến đổi văn bản ở dạng bytecode sinh động, nhưng khách hàng chỉ làm việc qua một hợp đồng:
+An **adapter** adapts an invocation mechanism to a more convenient interface. Suppose a framework has a text transformation in dynamically generated bytecode, while clients interact solely through a contract:
 
 ```java
 interface TextAdapter {
@@ -87,32 +87,32 @@ interface TextAdapter {
 }
 ```
 
-Một framework có thể tạo class triển khai `TextAdapter` vào lúc chạy và trả về một instance:
+A framework can generate a class implementing `TextAdapter` at runtime and return an instance:
 
 ```java
-TextAdapter adapter = /* một instance sinh động */;
+TextAdapter adapter = /* a dynamically generated instance */;
 String output = adapter.adapt("Java");
 ```
 
-Hai dòng trên là **mã minh họa** vì chưa có cách tạo `adapter`. Ý tưởng là mã tiêu thụ adapter **không cần biết class implementation có tên gì**.
+These two lines are **illustrative code** since no creation mechanism for `adapter` is shown yet. The idea is that code consuming the adapter **does not need to know the implementation class's name**.
 
-Điểm mạnh của hidden class ở đây:
+Strengths of hidden classes here:
 
-1. **Hợp đồng bên ngoài ổn định:** caller biết `TextAdapter`, không cần biết class được sinh tên `Adapter123` hay `Adapter456`.
-2. **Tránh tên implementation dùng làm API:** framework không cần công bố một tên nhị phân tra cứu được.
-3. **Có thể tách vòng đời:** lớp trợ giúp tồn tại khi còn được tham chiếu; trường hợp hidden class không `STRONG` có thể được unload độc lập với class loader khi không còn reachable.
-4. **Có đường gọi hiệu quả:** framework có thể dùng instance qua interface hoặc `MethodHandle` tới constructor/phương thức của lớp ẩn.
-5. **Chọn quyền truy cập có kiểm soát:** nếu cần một lớp sinh động truy cập private member của cùng nest, framework có thể dùng tùy chọn `NESTMATE` với lookup đủ đặc quyền.
+1. **Stable external contract:** callers know `TextAdapter`, without caring whether the generated class is called `Adapter123` or `Adapter456`.
+2. **Avoids implementation names becoming API:** the framework does not have to publish a discoverable binary name.
+3. **Decoupled lifecycle:** the helper class lives while referenced; non-`STRONG` hidden classes can unload independently of the class loader once unreachable.
+4. **Efficient call paths:** the framework can use the instance via an interface or via `MethodHandle` to the hidden class's constructor or methods.
+5. **Controlled access options:** if generated code needs access to private members in the same nest, the framework can pass `NESTMATE` with a sufficiently privileged lookup.
 
-Không phải adapter nào cũng cần hidden class. Một adapter viết bằng lambda, method reference hoặc một class được định nghĩa sẵn có thể đơn giản hơn. Hidden class đặc biệt phù hợp khi **implementation phải được tạo từ bytecode trong thời gian chạy**.
+Not every adapter needs a hidden class. An adapter written as a lambda, method reference, or pre-defined class can be simpler. Hidden classes are especially fitting when **implementations must be generated from bytecode at runtime**.
 
-## 4. Ví dụ Java 17+: tạo một adapter bằng hidden class
+## 4. Java 17+ Example: Building an Adapter with a Hidden Class
 
-Ví dụ sau dùng **một file nguồn duy nhất** để dễ biên dịch. File chứa ba top-level type cùng package mặc định: lớp chạy thử `HiddenAdapterDemo`, interface `TextAdapter`, và lớp mẫu `AdapterTemplate`.
+The following example uses a **single source file** for easy compilation. The file contains three top-level types in the default package: the runner `HiddenAdapterDemo`, the interface `TextAdapter`, and the template class `AdapterTemplate`.
 
-`javac` biên dịch `AdapterTemplate` thành file `AdapterTemplate.class`. Demo đọc chính file bytecode ấy làm nguồn cho `defineHiddenClass`. Trong một framework thực tế, bytecode thường được **tạo hoặc biến đổi động** bằng công cụ phát sinh class-file. Kỹ thuật đọc file `.class` ở đây chỉ giúp học API **không cần thư viện tạo bytecode bổ sung**.
+`javac` compiles `AdapterTemplate` into `AdapterTemplate.class`. The demo reads that bytecode file as the input for `defineHiddenClass`. In a real framework, bytecode is usually **dynamically generated or transformed** by a class-file generator. Reading `.class` files here simply lets us learn the API **without extra bytecode-generation libraries**.
 
-Lưu toàn bộ nội dung thành `HiddenAdapterDemo.java` (UTF-8):
+Save all contents to `HiddenAdapterDemo.java` (UTF-8):
 
 ```java
 import java.io.InputStream;
@@ -143,7 +143,7 @@ public class HiddenAdapterDemo {
                 .findConstructor(impl, MethodType.methodType(void.class))
                 .invoke();
 
-        // Mã bên ngoài chỉ cần biết interface ổn định.
+        // External code only needs to know the stable interface.
         TextAdapter adapter = (TextAdapter) instance;
 
         System.out.println("hidden=" + impl.isHidden());
@@ -172,14 +172,14 @@ class AdapterTemplate implements TextAdapter {
 }
 ```
 
-Biên dịch và chạy **trong thư mục chứa file nguồn**:
+Compile and run **in the directory containing the source file**:
 
 ```bash
 javac -encoding UTF-8 HiddenAdapterDemo.java
 java HiddenAdapterDemo
 ```
 
-**Đầu ra chính xác trên OpenJDK 17+** đối với code này:
+**Exact output on OpenJDK 17+** for this code:
 
 ```text
 hidden=true
@@ -189,97 +189,97 @@ nestmate=true
 discoverable=false
 ```
 
-Ví dụ đã được biên dịch và chạy bằng JDK hiện đại. Cách diễn giải:
+The example has been compiled and run on a modern JDK. Interpretation:
 
-- `getResourceAsStream("AdapterTemplate.class")` đọc bytecode của class mẫu cùng package. Nếu file `.class` không có trong classpath, chương trình báo lỗi rõ ràng.
-- `MethodHandles.lookup()` tạo một lookup có quyền của lớp gọi. `defineHiddenClass(bytecode, true, NESTMATE)` định nghĩa một **class ẩn mới**, khởi tạo nó và thêm nó như nestmate của lớp lookup.
-- `hiddenLookup.lookupClass()` lấy `Class<?>` của lớp ẩn, không cần `Class.forName`.
-- `findConstructor(...)` trả về một `MethodHandle` tới constructor. `.invoke()` tạo instance; ứng dụng cast qua interface `TextAdapter`.
-- `differentClass=true` nghĩa là **lớp ẩn khác lớp mẫu mang tên `AdapterTemplate`**, dù cùng nguồn bytecode. `AdapterTemplate.class` là class bình thường do `javac` tạo và JVM tải theo cơ chế thông thường.
-- `nestmate=true` cho thấy tùy chọn `NESTMATE` làm lớp ẩn thuộc nest có host là `HiddenAdapterDemo`. Đây là quan hệ JVM về quyền truy cập private, không phải việc lớp ẩn có thể tra cứu bằng tên.
-- `discoverable=false` cho thấy `Class.forName(impl.getName())` không tìm lại được hidden class bằng chuỗi tên.
+- `getResourceAsStream("AdapterTemplate.class")` reads the template class's bytecode in the same package. If the `.class` file is missing from the classpath, the program reports a clear error.
+- `MethodHandles.lookup()` creates a lookup with the calling class's privileges. `defineHiddenClass(bytecode, true, NESTMATE)` defines a **new hidden class**, initializes it, and adds it as a nestmate of the lookup class.
+- `hiddenLookup.lookupClass()` retrieves the hidden class's `Class<?>`, without `Class.forName`.
+- `findConstructor(...)` returns a `MethodHandle` to the constructor. `.invoke()` creates an instance; the application casts it to `TextAdapter`.
+- `differentClass=true` means the **hidden class differs from the named `AdapterTemplate` class**, despite sharing the same bytecode source. `AdapterTemplate.class` is an ordinary class emitted by `javac` and loaded by the JVM normally.
+- `nestmate=true` shows the `NESTMATE` option places the hidden class in the nest hosted by `HiddenAdapterDemo`. This is a JVM relationship governing private access, not something that makes the hidden class lookable by name.
+- `discoverable=false` shows `Class.forName(impl.getName())` cannot look up the hidden class by its name string.
 
-Tên do `impl.getName()` trả về có thể chứa hậu tố với dấu `/` và một định danh do JVM tạo. **Không đưa tên ấy vào cấu hình, API, cơ chế tìm class theo tên hay điều kiện kiểm thử dựa trên chuỗi chính xác.**
+The string returned by `impl.getName()` may contain a suffix with `/` and a JVM-assigned identifier. **Never place that name in configuration, APIs, name-based class lookups, or exact-string test assertions.**
 
-Lưu ý riêng về `MethodHandle.invoke()`: trong ví dụ constructor trả về một đối tượng có kiểu implementation chỉ biết ở runtime, nên dùng `invoke()` rồi ép kiểu qua interface. `invokeExact()` yêu cầu kiểu ở điểm gọi khớp chính xác chữ ký method handle, do đó không thể tùy tiện coi kiểu trả về hidden implementation như `TextAdapter` ngay ở điểm gọi.
+Special note on `MethodHandle.invoke()`: in the example, the constructor returns an object whose implementation type is known only at runtime, so we use `invoke()` and cast to the interface. `invokeExact()` requires call-site types to match the method handle's signature exactly, so you cannot arbitrarily treat the hidden-implementation return type as `TextAdapter` at the call site itself.
 
-## 5. Các bước framework sinh mã áp dụng hidden class
+## 5. How Code-Generation Frameworks Apply Hidden Classes
 
-Một framework dùng bytecode động có thể tổ chức theo quy trình sau:
+A framework using dynamic bytecode can organize its workflow as follows:
 
 ```text
-Phân tích nhu cầu tại runtime
+Analyze requirements at runtime
         |
         v
-Xác định interface / hành vi đích
+Determine target interface / behavior
         |
         v
-Sinh hoặc biến đổi bytecode class triển khai
+Generate or transform implementation class bytecode
         |
         v
-Lấy MethodHandles.Lookup phù hợp package/module
+Obtain MethodHandles.Lookup matching package/module
         |
         v
 Lookup.defineHiddenClass(bytes, initialize, options...)
         |
         v
-Nhận Class<?> / MethodHandle / instance
+Obtain Class<?> / MethodHandle / instance
         |
         v
-Cache nếu cần, gọi qua interface hoặc MethodHandle
+Cache if needed, invoke via interface or MethodHandle
         |
         v
-Giải phóng tham chiếu khi không còn cần lớp sinh động
+Release references when generated class is no longer needed
 ```
 
-Các ứng dụng phù hợp gồm:
+Suitable use cases include:
 
-- **Sinh trình xử lý biểu thức**: biên dịch một biểu thức đã phân tích/kiểm tra thành bytecode, sau đó gọi qua interface chung, không cần đặt tên cho mỗi lớp sinh.
-- **Sinh adapter**: biến các ràng buộc phương thức thành implementation của một interface định sẵn.
-- **Sinh callback hoặc lambda implementation**: tạo lớp trợ giúp gắn với một call site do runtime quản lý.
-- **Sinh code hỗ trợ serialization/mapping**: khi một thư viện thực sự sinh bytecode runtime để tăng tốc biến đổi cấu trúc dữ liệu, hidden class có thể là lựa chọn nếu implementation không cần được tìm theo tên.
-- **Sinh bộ thực thi nội bộ ngắn hạn**: một loại tác vụ có nhiều phiên bản bytecode và muốn lớp có khả năng unload khi ngừng dùng, không buộc phải tạo class loader mới cho từng phiên bản.
+- **Expression evaluators:** compile a parsed and validated expression into bytecode, then call it through a common interface without naming every generated class.
+- **Adapters:** turn method bindings into implementations of a predefined interface.
+- **Callback or lambda implementations:** generate helper classes bound to runtime-managed call sites.
+- **Serialization/mapping helpers:** when a library actually generates runtime bytecode to accelerate data structure transformations, hidden classes can fit if implementations need not be looked up by name.
+- **Short-lived internal executors:** a task kind with many bytecode variants where classes should be unloadable once unused, without creating a new class loader per variant.
 
-Đây là **các trường hợp sử dụng khả thi**, không phải khẳng định mọi framework cụ thể đều dùng hidden class cho chức năng ấy. Nhiều framework còn lựa chọn bytecode class có tên, reflection, method handle, generated source, AOT code hoặc Java dynamic proxy tùy API và mục tiêu triển khai.
+These are **potential use cases**, not a claim that every specific framework uses hidden classes for those features. Many frameworks also choose named bytecode classes, reflection, method handles, generated source, AOT code, or Java dynamic proxies depending on API and implementation goals.
 
-Đặc biệt, **`java.lang.reflect.Proxy` không đồng nghĩa với hidden class**. Proxy API là một cơ chế tạo implementation cho interface; các proxy class có các quy tắc sinh, tên và khả năng truy cập riêng. Không dựa vào việc thấy một proxy được tạo lúc chạy để kết luận nó ẩn.
+In particular, **`java.lang.reflect.Proxy` is not synonymous with hidden classes**. The Proxy API is a mechanism for creating interface implementations; proxy classes have their own generation, naming, and accessibility rules. Do not infer from seeing a proxy created at runtime that it must be hidden.
 
-## 6. Hai tùy chọn quan trọng: NESTMATE và STRONG
+## 6. Two Important Options: `NESTMATE` and `STRONG`
 
-`MethodHandles.Lookup.ClassOption` có hai giá trị dùng cho `defineHiddenClass`:
+`MethodHandles.Lookup.ClassOption` has two values used with `defineHiddenClass`:
 
-| Tùy chọn | Ý nghĩa | Khi nào cân nhắc |
+| Option | Meaning | When to Consider |
 | --- | --- | --- |
-| `NESTMATE` | Thêm hidden class vào **nest** của lookup class để có quan hệ truy cập private giữa các nestmate theo quy tắc JVM | Code sinh cần làm việc với private member của cùng nest và lookup có đặc quyền phù hợp |
-| `STRONG` | Tạo liên hệ mạnh giữa hidden class và defining loader, tương tự class thông thường | Lớp sinh cần tồn tại cùng vòng đời class loader, ví dụ implementation dài hạn do runtime giữ |
+| `NESTMATE` | Adds the hidden class to the lookup class's **nest** to establish private access among nestmates under JVM rules | Generated code needs to work with private members of the same nest and the lookup holds appropriate privileges |
+| `STRONG` | Creates a strong link between the hidden class and its defining loader, like an ordinary class | Generated class must live for the class loader's lifetime, e.g., long-lived implementations retained by the runtime |
 
-**Không cung cấp `STRONG`:** hidden class thường có khả năng được unload khi không còn reachable, **kể cả khi loader vẫn còn sống**. Nhưng GC và class unloading là không xác định thời điểm; còn tham chiếu đến instance, `Class<?>`, method handle hoặc cache có thể khiến JVM tiếp tục giữ nó.
+**Without `STRONG`:** the hidden class is typically eligible for unloading once unreachable, **even if the loader stays alive**. However, GC and class unloading timing are non-deterministic; lingering references to instances, `Class<?>`, method handles, or caches can keep the JVM retaining it.
 
-**Có `STRONG`:** class chịu quan hệ vòng đời chặt hơn với loader. Nó không có nghĩa là “vĩnh viễn không thể unload”; loader vẫn có thể được thu hồi khi phù hợp. Nếu một framework cứ tạo vô hạn strong hidden classes trong loader sống lâu, nó vẫn có thể gây áp lực bộ nhớ metadata.
+**With `STRONG`:** the class has a tighter lifecycle tie to the loader. That does not mean "never unloadable"; the loader itself can still be collected when eligible. If a framework creates strong hidden classes endlessly in a long-lived loader, it can still put pressure on metadata memory.
 
-**`NESTMATE` không làm một class bất kỳ tự có quyền truy cập private**. Chỉ lookup đủ quyền, đúng package/module và quy tắc JVM mới được định nghĩa lớp ẩn theo cách này. Đừng cấp một privileged `Lookup` cho mã không tin cậy vì đó là đối tượng mang quyền truy cập.
+**`NESTMATE` does not grant arbitrary classes private access.** Only a sufficiently privileged lookup matching package/module and JVM rules can define a hidden class this way. Never hand a privileged `Lookup` to untrusted code, as it is a capability-bearing object.
 
-Trong ví dụ chạy được, `NESTMATE` chủ yếu để minh họa nest host; phương thức `adapt` chỉ dùng interface công khai trong package demo, không cần quyền truy cập private đặc biệt.
+In the runnable example, `NESTMATE` mainly demonstrates the nest host; the `adapt` method uses only a public-package interface in the demo and needs no special private access.
 
-## 7. Điều kiện và hạn chế khi dùng API
+## 7. API Requirements and Limitations
 
-Khi gọi `Lookup.defineHiddenClass(...)`:
+When calling `Lookup.defineHiddenClass(...)`:
 
-1. Cần **class-file bytes hợp lệ**; phương thức không tự biên dịch Java source text. Có thể lấy bytecode từ compiler hoặc bộ tạo class-file được hỗ trợ.
-2. Lookup phải có **full privilege access** cần thiết. Không thể tùy tiện sử dụng `MethodHandles.publicLookup()` để định nghĩa class ẩn trong package khác.
-3. Class định nghĩa từ bytecode phải thuộc **cùng runtime package** với lookup class. Package/module và quyền truy cập phải phù hợp.
-4. Tham số `initialize` kiểm soát việc khởi tạo class lúc định nghĩa: `true` yêu cầu khởi tạo, `false` không yêu cầu khởi tạo ngay. Việc dùng class sau đó vẫn tuân theo quy tắc khởi tạo JVM.
-5. Hidden class không có tên nhị phân có thể dùng cho symbolic reference từ class khác. Vì vậy không nên dùng nó làm một kiểu public API mà công cụ bên ngoài phải load bằng tên.
-6. Mã tạo có thể dùng reflection hoặc method handles thông qua `Class<?>` mà `defineHiddenClass` trả lại, trong phạm vi quyền truy cập hợp lệ.
-7. Class ẩn **không phải hệ thống sandbox**. Bytecode không tin cậy vẫn có thể thực hiện các hành động mà runtime cho phép, nên phải kiểm soát nguồn bytecode và quyền thực thi.
+1. Valid **class-file bytes** are required; the method does not compile Java source text on its own. Obtain bytecode from a compiler or a supported class-file generator.
+2. The lookup must have the required **full privilege access**. You cannot arbitrarily use `MethodHandles.publicLookup()` to define hidden classes in another package.
+3. The class defined from bytecode must belong to the **same runtime package** as the lookup class. Package/module and access permissions must match.
+4. The `initialize` parameter controls initialization during definition: `true` requests initialization, `false` does not require immediate initialization. Later use still follows JVM initialization rules.
+5. Hidden classes have no binary name usable for symbolic references from other classes. Therefore, avoid using them as a public API type that external tools must load by name.
+6. Creating code can use reflection or method handles through the `Class<?>` returned by `defineHiddenClass`, within valid access bounds.
+7. Hidden classes are **not a sandbox system**. Untrusted bytecode can still perform whatever actions the runtime permits, so control the bytecode source and execution privileges.
 
-Java 16+ còn có `Lookup.defineHiddenClassWithClassData(...)`, hỗ trợ gắn **class data** để lớp ẩn sử dụng khi chạy (ví dụ đối tượng metadata, method handles). Đây là API còn áp dụng trong Java hiện đại, nhưng không cần cho ví dụ adapter cơ bản trên. Khi dùng, hãy tuân theo tài liệu về cách truy cập class data và quản lý các tham chiếu do nó giữ.
+Java 16+ also provides `Lookup.defineHiddenClassWithClassData(...)`, supporting attaching **class data** for the hidden class to use at runtime (such as metadata objects or method handles). This API remains applicable in modern Java, though unnecessary for the basic adapter example above. When using it, follow the documentation on accessing class data and managing references it retains.
 
-Nếu công cụ sinh bytecode phát sinh class-file không đúng định dạng hoặc bytecode chứa symbolic reference không phù hợp, việc định nghĩa có thể ném các lỗi xác minh/linkage tương ứng. Không giả định rằng `defineHiddenClass` tự sửa hoặc tự xác thực mọi logic cấp cao của mã được sinh.
+If a bytecode generator emits a malformed class file or bytecode with invalid symbolic references, definition can throw the corresponding verification or linkage errors. Never assume `defineHiddenClass` automatically repairs or validates high-level logic in generated code.
 
-## 8. Tích hợp với lambda và adapter có cần tự gọi defineHiddenClass?
+## 8. When Integrating Lambdas and Adapters, Do You Need to Call `defineHiddenClass` Yourself?
 
-**Thường là không.** Khi tác vụ chỉ là chuyển một hàm thành callback, lambda hoặc method reference là API Java đơn giản và dễ bảo trì hơn:
+**Usually not.** When the task is simply turning a function into a callback, a lambda or method reference is a simpler, more maintainable Java API:
 
 ```java
 import java.util.function.Function;
@@ -289,71 +289,71 @@ Function<String, String> normalized = s -> s.toUpperCase(Locale.ROOT);
 System.out.println(normalized.apply("java")); // JAVA
 ```
 
-Compiler/JVM quản lý cơ chế liên kết và implementation thay vì ứng dụng tự sinh class-file bytes. Đừng tự viết bộ tạo hidden class chỉ vì muốn tối ưu một biểu thức lambda bình thường.
+The compiler and JVM manage the linking and implementation mechanism rather than the application generating class-file bytes manually. Never write a hidden-class generator just trying to optimize an ordinary lambda expression.
 
-Dùng `LambdaMetafactory` trực tiếp cũng là API cấp thấp dành cho tình huống cần xây dựng functional object từ method handle. Bên trong OpenJDK, nó có thể sử dụng strong hidden implementation classes. Tuy nhiên, **không nên gọi `LambdaMetafactory` chỉ để ép một kiểu lớp sinh cụ thể**: các chi tiết về lớp được sinh không thuộc hợp đồng ổn định mà mã nghiệp vụ nên phụ thuộc.
+Calling `LambdaMetafactory` directly is also a low-level API for building functional objects from method handles. Internally in OpenJDK, it may use strong hidden implementation classes. However, **never call `LambdaMetafactory` merely to force a specific generated class kind**: generated class details are not part of a stable contract business code should depend on.
 
-Khi framework cần **thay đổi cấu trúc của implementation ở runtime** (ví dụ tạo nhiều biến thể adapter hoặc biên dịch một biểu thức vào bytecode), làm việc trực tiếp với `Lookup.defineHiddenClass` có thể hợp lý. Quyết định này nên dựa trên nhu cầu thật, kiểm thử hiệu năng, profiling và yêu cầu về unload, thay vì mặc định rằng lớp ẩn luôn nhanh hơn class bình thường.
+When a framework genuinely needs to **vary the structure of an implementation at runtime** (for example, generating many adapter variants or compiling an expression into bytecode), working directly with `Lookup.defineHiddenClass` can make sense. Base that decision on real requirements, performance testing, profiling, and unloading needs rather than assuming hidden classes are always faster than ordinary classes.
 
-## 9. Khả năng quan sát và gỡ lỗi
+## 9. Observability and Debugging
 
-Một hidden class có thể xuất hiện trong stack trace, profiler hoặc diagnostic tooling với **tên không phải tên nhị phân thông thường**. Theo tài liệu JVM, tên do `Class.getName()` trả về cho hidden class có thể chứa ký tự `/`. Do đó:
+A hidden class can show up in stack traces, profilers, or diagnostic tooling with a **name that is not an ordinary binary name**. Per JVM documentation, the name returned by `Class.getName()` for a hidden class may contain `/`. Accordingly:
 
-- Dùng `Class.isHidden()` để kiểm tra class ẩn, không dùng tìm kiếm chuỗi `$$Lambda` hoặc hậu tố tùy ý.
-- Đừng giả định tên từ `Class.getName()` luôn dùng được cho `Class.forName(...)`.
-- Không lưu tên lớp ẩn để tạo lại implementation sau khi restart. Nếu cần phục hồi, lưu **metadata nghiệp vụ** hoặc code/config có thể sinh lại bytecode.
-- Khi cần quan sát hiệu năng, đo cả lượng class sinh, class unloading, loader/cache reachability và chi phí sinh bytecode, chứ không chỉ thời gian gọi phương thức.
-- Đừng cố giữ mọi `Class<?>` hoặc `MethodHandle` sinh ra trong một cache vô hạn nếu mục tiêu là unload độc lập.
+- Use `Class.isHidden()` to check for hidden classes rather than searching for `$$Lambda` or arbitrary suffixes.
+- Never assume the name from `Class.getName()` always works with `Class.forName(...)`.
+- Never persist hidden class names to recreate implementations after a restart. If recovery is needed, persist **business metadata** or configuration/code capable of regenerating the bytecode.
+- When measuring performance, measure generated class count, class unloading, loader/cache reachability, and bytecode generation cost—not just method invocation time.
+- Avoid retaining every generated `Class<?>` or `MethodHandle` in an unbounded cache if independent unloading is a goal.
 
-**Không nên dùng hidden class** nếu plugin system, serialization protocol hoặc service registry **bắt buộc khôi phục implementation bằng tên class**. Trong trường hợp đó, class có tên hoặc một API factory/registry do ứng dụng quản lý sẽ phù hợp hơn.
+**Do not use hidden classes** if a plugin system, serialization protocol, or service registry **must reconstruct implementations by class name**. In those cases, named classes or an application-managed factory/registry API are a better fit.
 
-## 10. So sánh nhanh các cách tạo hành vi
+## 10. Quick Comparison of Behavior-Creation Approaches
 
-| Cách tiếp cận | Có cần tự sinh bytecode? | Lợi ích/chú ý |
+| Approach | Need to Generate Bytecode Yourself? | Benefits / Notes |
 | --- | --- | --- |
-| Lambda/method reference | Không | Rõ ràng, ngắn gọn; JVM chọn chiến lược triển khai |
-| Class bình thường | Không | Phù hợp public API, có thể tham chiếu, tra cứu theo tên |
-| `java.lang.reflect.Proxy` | Không trực tiếp | Proxy interface theo API riêng; **không mặc định là hidden class** |
-| `MethodHandle` | Không | Gọi phương thức động mà không nhất thiết sinh class |
-| `Lookup.defineClass(byte[])` | Có bytecode | Định nghĩa **class có tên** trong cùng package phù hợp |
-| `Lookup.defineHiddenClass(byte[], ...)` | Có bytecode | Implementation nội bộ không tra cứu theo tên; có tùy chọn vòng đời và nestmate |
-| `LambdaMetafactory` | Thông thường không tự sinh bytecode ở phía ứng dụng | Liên kết functional object từ method handle; hành vi lớp implementation do runtime quyết định |
+| Lambda / method reference | No | Clear, concise; JVM chooses implementation strategy |
+| Ordinary class | No | Suitable for public APIs; referenceable and discoverable by name |
+| `java.lang.reflect.Proxy` | Not directly | Interface proxy via its own API; **not hidden by default** |
+| `MethodHandle` | No | Dynamic method invocation without necessarily generating classes |
+| `Lookup.defineClass(byte[])` | Requires bytecode | Defines a **named class** in the appropriate package |
+| `Lookup.defineHiddenClass(byte[], ...)` | Requires bytecode | Internal implementation not looked up by name; offers lifecycle and nestmate options |
+| `LambdaMetafactory` | Usually no application-side bytecode generation | Links functional objects from method handles; implementation class behavior decided by runtime |
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| Hidden class chính là `private class` hoặc anonymous class | Hidden class là khái niệm JVM; xác định bằng `Class.isHidden()` |
-| Hidden class không thể gọi phương thức hoặc reflection | Khi có `Class<?>`/lookup hợp lệ vẫn có thể tương tác |
-| Tên từ `getName()` dùng được với `Class.forName` | Hidden class không có tên nhị phân để tra cứu theo cách ấy |
-| Mọi lambda và mọi Java proxy đều bắt buộc là hidden class | Chi tiết sinh code phụ thuộc API/JVM/framework |
-| Hidden class mặc định tồn tại suốt đời của class loader | Mặc định có thể unload độc lập; `STRONG` thay đổi quan hệ |
-| Hidden class luôn unload ngay khi GC chạy | Chỉ có **khả năng** unload khi đủ điều kiện; GC không bảo đảm thời điểm |
-| `NESTMATE` là quyền truy cập tự do tới bất kỳ class nào | Cần lookup đặc quyền và cùng quy tắc nest/package/module |
-| Text block tự chuyển source thành bytecode hidden class | Text block chỉ tạo `String`; `defineHiddenClass` nhận **byte[] class-file** |
-| Hidden class bảo vệ được bytecode không tin cậy | Không phải sandbox hay lớp cách ly bảo mật |
-| Dùng class ẩn luôn nhanh hơn interface/lambda thường | Cần profiling; phát sinh bytecode, cache và unload đều có chi phí |
+| A hidden class is just a `private class` or anonymous class | Hidden class is a JVM concept; identify via `Class.isHidden()` |
+| Hidden classes cannot invoke methods or use reflection | With a valid `Class<?>`/lookup, interaction still works |
+| The name from `getName()` works with `Class.forName` | Hidden classes have no binary name for such lookup |
+| Every lambda and every Java proxy must be a hidden class | Code-generation details depend on the API/JVM/framework |
+| Hidden classes live for the entire lifetime of the class loader by default | Eligible to unload independently by default; `STRONG` changes the relationship |
+| Hidden classes always unload immediately when GC runs | Only **eligible** to unload when conditions hold; GC timing is not guaranteed |
+| `NESTMATE` gives free access to any class | Requires a privileged lookup and matching nest/package/module rules |
+| Text blocks automatically turn source into hidden class bytecode | Text blocks only create `String`; `defineHiddenClass` takes **`byte[]` class-file data** |
+| Hidden classes protect untrusted bytecode | Not a sandbox or security isolation layer |
+| Hidden classes are always faster than ordinary interfaces/lambdas | Profile first; bytecode generation, caching, and unloading all have costs |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-Xem ba tình huống sau:
+Consider these four scenarios:
 
-1. Một ứng dụng Java cần callback để chuyển tên người dùng thành chữ hoa. Có cần tự tạo hidden class không?
-2. Framework phát sinh 100.000 biến thể triển khai một interface ở runtime, nhưng mã bên ngoài chỉ cần gọi interface; framework muốn cho phép những implementation không còn dùng được unload độc lập với loader. Hidden class có phù hợp không, và nên cân nhắc tùy chọn nào?
-3. Một plugin manager lưu tên implementation vào file cấu hình rồi dùng `Class.forName(...)` để khôi phục sau restart. Có nên lưu tên của hidden class không?
-4. Cùng một bytecode `AdapterTemplate.class` được load theo tên thông thường và được truyền vào `defineHiddenClass`. Hai `Class<?>` ấy có nhất thiết là cùng một class không?
+1. A Java application needs a callback to convert user names to uppercase. Do you need to manually create a hidden class?
+2. A framework generates 100,000 implementation variants of an interface at runtime, external code only calls the interface, and the framework wants unused implementations to be unloadable independently of the loader. Is a hidden class suitable, and which option should you consider?
+3. A plugin manager saves implementation class names to a config file and uses `Class.forName(...)` to restore them after restart. Should it save a hidden class's name?
+4. The same `AdapterTemplate.class` bytecode is loaded by ordinary name and also passed to `defineHiddenClass`. Are those two `Class<?>` objects necessarily the same class?
 
-**Đáp án:**
+**Answers:**
 
-1. Không cần; viết lambda hoặc method reference là lựa chọn đơn giản hơn.
-2. Có thể phù hợp nếu bytecode được sinh đúng package và thiết kế cache/reachability rõ ràng. Không cung cấp `STRONG` nếu mục tiêu là cho lớp có cơ hội unload độc lập; vẫn phải giải phóng instance, `Class<?>`, method handle và tham chiếu cache để JVM có thể thu hồi.
-3. Không. Hidden class không tra cứu được bằng tên. Hãy lưu định danh nghiệp vụ hoặc dữ liệu đủ để **sinh lại** implementation, hoặc chọn class có tên nếu API yêu cầu.
-4. Không. `defineHiddenClass` định nghĩa một hidden class **mới**, có identity khác với named class từ cùng nguồn bytecode. Ví dụ độc lập ở mục 4 in `differentClass=true`.
+1. No; writing a lambda or method reference is simpler.
+2. It can fit if bytecode is generated in the right package with a clear cache/reachability design. Omit `STRONG` if the goal is allowing independent unloading; you must still drop instances, `Class<?>`, method handles, and cache references so the JVM can reclaim them.
+3. No. Hidden classes cannot be looked up by name. Store a business identifier or data sufficient to **regenerate** the implementation, or choose named classes if the API requires it.
+4. No. `defineHiddenClass` defines a **new** hidden class with a distinct identity from the named class produced from the same bytecode source. The standalone example in Section 4 prints `differentClass=true`.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [OpenJDK — JEP 371: Hidden Classes](https://openjdk.org/jeps/371): mục tiêu thiết kế, động cơ phục vụ framework và JVM.
-- [Oracle Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, quyền lookup, cách dùng và giới hạn.
-- [Oracle Java SE 26 — Lookup.ClassOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `NESTMATE` và `STRONG`.
-- [Oracle Java SE 26 — Class](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `isHidden()`, tên hidden class và giới hạn tra cứu.
-- [Oracle Java SE 26 — LambdaMetafactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/LambdaMetafactory.html): liên kết functional object, lambda runtime, lưu ý về implementation.
+- [OpenJDK — JEP 371: Hidden Classes](https://openjdk.org/jeps/371): design goals and motivation for frameworks and the JVM.
+- [Oracle Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, lookup privileges, usage, and restrictions.
+- [Oracle Java SE 26 — Lookup.ClassOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `NESTMATE` and `STRONG`.
+- [Oracle Java SE 26 — Class](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `isHidden()`, hidden class names, and lookup restrictions.
+- [Oracle Java SE 26 — LambdaMetafactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/LambdaMetafactory.html): linking functional objects, lambda runtime, and implementation notes.

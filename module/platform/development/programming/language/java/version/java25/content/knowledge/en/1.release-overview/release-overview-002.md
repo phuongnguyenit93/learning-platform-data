@@ -1,63 +1,63 @@
-# Phân biệt tính năng chính thức, preview, incubator và experimental trong JDK 25
+# Distinguishing Final, Preview, Incubator, and Experimental Features in JDK 25
 
-> **Chương:** Tổng quan Java 25  
-> **Phạm vi:** `JAVA_VERSION_JAVA25` — học những thay đổi Java 25 **vẫn có ý nghĩa cho phát triển Java hiện đại**, gồm chương trình nguồn gọn, module import, flexible constructor bodies, `ScopedValue`, API dẫn xuất khóa, AOT cache và JFR. Bài này giải thích **trạng thái phát hành** để lựa chọn công nghệ đúng khi nâng cấp JDK.  
-> **Nguyên tắc nội dung:** Tập trung kiến thức còn áp dụng tính đến **27/11/2026**. Không hướng dẫn sử dụng lại API/kiểu cú pháp preview cũ đã bị thay thế; những ví dụ preview được ghi rõ là **chỉ dành cho JDK 25** và cần đối chiếu API của JDK mục tiêu khi chuyển lên 26/27.
+> **Chapter:** Java 25 Overview  
+> **Scope:** `JAVA_VERSION_JAVA25` — learning the Java 25 changes that **remain meaningful for modern Java development**, including compact source files, module imports, flexible constructor bodies, `ScopedValue`, the key derivation API, AOT cache, and JFR. This lesson explains **release status** to make sound technology choices when upgrading the JDK.  
+> **Content principle:** Focus on knowledge still applicable as of **2026-11-27**. Do not teach reusing superseded old preview APIs/syntax; preview examples are explicitly marked as **JDK 25 only** and must be cross-checked against the target JDK's API when moving to 26/27.
 
-Java 25 phát hành ngày **16/09/2025**, thuộc dòng JDK được nhiều nhà cung cấp hỗ trợ dài hạn. Tuy nhiên, **một bản JDK được hỗ trợ dài hạn không có nghĩa mọi tính năng đi kèm đều đã chính thức**. Trong 18 JEP của JDK 25 có **12 thay đổi đã hoàn tất/chính thức**, **4 preview**, **1 incubator** và **1 experimental**. Một JEP có thể là API, cú pháp ngôn ngữ, cơ chế JVM, công cụ quan sát hoặc thay đổi loại bỏ nền tảng; không nên mặc định “JEP” đồng nghĩa “API mới để sử dụng”. Việc JEP được *integrated* vào JDK chỉ có nghĩa thay đổi đã vào bản phát hành, **không tự chứng minh nó là final**.
+Java 25 was released on **2025-09-16** and belongs to a JDK line supported long-term by many vendors. However, **a long-term support JDK does not mean every included feature is already final**. Among JDK 25's 18 JEPs, there are **12 finalized/permanent changes**, **4 preview**, **1 incubator**, and **1 experimental**. A JEP can be an API, language syntax, JVM mechanism, observability tool, or platform removal; do not assume "JEP" automatically means "a new API to use." A JEP being *integrated* into the JDK only means the change landed in the release—**it does not prove the feature is final**.
 
-## 1. Bốn trạng thái nói lên điều gì?
+## 1. What do the four statuses tell us?
 
-| Trạng thái trong JDK 25 | Ý nghĩa | Cách sử dụng | Độ ổn định và quyết định triển khai |
+| Status in JDK 25 | Meaning | How to use | Stability and deployment decision |
 |---|---|---|---|
-| **Final / permanent (chính thức)** | Thiết kế đã được đưa vào chuẩn Java SE hoặc thành phần JDK/HotSpot chính thức tương ứng | Thường dùng trực tiếp **không cần** `--enable-preview`; một số cơ chế runtime cần **tùy chọn bật/tuning riêng** | Ưu tiên khi thiết kế mã sản phẩm lâu dài; vẫn phải test tương thích JDK, hệ điều hành và performance |
-| **Preview** | Được đặc tả, triển khai đầy đủ để thu thập phản hồi nhưng **chưa cam kết giữ nguyên** ở phiên bản sau | `javac --enable-preview --release 25` và `java --enable-preview` khi dùng preview language/API của **JDK 25** | Thích hợp spike, bài lab và thử nghiệm có kiểm soát; phải kiểm tra thay đổi khi nâng JDK |
-| **Incubator** | API/công cụ JDK đang trong giai đoạn thử nghiệm, thường phân phối qua module `jdk.incubator.*` | Với Vector API: `--add-modules jdk.incubator.vector` khi compile/chạy theo kiểu project | Không có cam kết API sẽ ổn định; có thể còn incubator trong nhiều kỳ phát hành |
-| **Experimental** | Thường là khả năng JVM/JFR để đo kiểm, thu thập phản hồi hoặc nghiên cứu vận hành; có cơ chế bật riêng | Phụ thuộc từng tính năng. **JFR CPU-Time Profiling** trong JDK 25 cần bật sự kiện `jdk.CPUTimeSample` trên Linux | Không đánh đồng với preview; kiểm tra giới hạn nền tảng, chi phí đo và tính khả dụng trên runtime đang dùng |
+| **Final / permanent** | The design has been incorporated into the Java SE standard or the corresponding official JDK/HotSpot component | Usually used directly **without** `--enable-preview`; some runtime mechanisms require **separate enablement/tuning options** | Prefer when designing long-lived production code; still test JDK, OS, and performance compatibility |
+| **Preview** | Fully specified and implemented to gather feedback, but **not guaranteed to stay unchanged** in later releases | `javac --enable-preview --release 25` and `java --enable-preview` when using **JDK 25** preview language/API features | Suitable for spikes, labs, and controlled trials; must check for changes when upgrading the JDK |
+| **Incubator** | Experimental JDK API/tool, typically distributed in a `jdk.incubator.*` module | For Vector API: `--add-modules jdk.incubator.vector` when compiling/running as a project | No guarantee of API stability; may remain incubating across multiple releases |
+| **Experimental** | Usually a JVM/JFR capability for measurement, feedback gathering, or operational research; has its own enablement mechanism | Depends on the feature. **JFR CPU-Time Profiling** in JDK 25 requires enabling the `jdk.CPUTimeSample` event on Linux | Do not equate with preview; check platform limits, measurement overhead, and availability on the runtime in use |
 
-**Phân biệt quan trọng:** `--enable-preview` **không** bật mọi tính năng “chưa final”. Nó dành cho các preview language/VM/API đúng release; incubating module dùng `--add-modules`; experimental JVM option thường có cách unlock/toggle riêng. Ngoại lệ cụ thể của **JEP 509** là một JFR event được đánh dấu experimental nhưng **không cần** `-XX:+UnlockExperimentalVMOptions` — chỉ cần bật event khi recording. Cũng không cần `--enable-preview` cho event này.
+**Crucial distinction:** `--enable-preview` does **not** enable every "non-final" feature. It applies to preview language/VM/API features for the exact release; incubating modules use `--add-modules`; experimental JVM options typically have their own unlock/toggle mechanism. A specific exception is **JEP 509**, which is a JFR event marked experimental but **does not require** `-XX:+UnlockExperimentalVMOptions`—only enabling the event in the recording. Nor does this event require `--enable-preview`.
 
-Một tính năng **final** vẫn có thể phải **opt-in** để tránh thay đổi hành vi mặc định của JVM. Ví dụ Compact Object Headers (JEP 519) đã hoàn tất trong JDK 25 nhưng cần cấu hình JVM nếu muốn sử dụng trong dòng này; “final” nói về tình trạng của tính năng, không nói tính năng luôn bật sẵn.
+A **final** feature may still be **opt-in** to avoid altering default JVM behavior. For example, Compact Object Headers (JEP 519) is finalized in JDK 25 but requires JVM configuration to use in this release line; "final" describes the maturity status of the feature, not whether it is enabled by default.
 
-## 2. Bản đồ 18 JEP của JDK 25
+## 2. Map of JDK 25's 18 JEPs
 
-### 2.1. Nhóm chính thức / final
+### 2.1. Final / permanent group
 
-| JEP | Tính năng/thay đổi | Giá trị còn áp dụng | Ghi chú |
+| JEP | Feature / Change | Value that remains applicable | Notes |
 |---|---|---|---|
-| **506** | **Scoped Values** | Truyền ngữ cảnh bất biến trong dynamic scope; hữu ích với virtual threads, luồng ứng dụng có tổ chức | API **final trong 25**, không còn là preview |
-| **510** | **Key Derivation Function API** | `javax.crypto.KDF` và HKDF giúp sinh khóa từ key material theo chuẩn | API **final**, cần hiểu threat model và thuật toán trước khi dùng |
-| **511** | **Module Import Declarations** | `import module java.base;` giúp import các package được module export | Cú pháp **final**; không đồng nghĩa thêm `requires` hoặc tăng quyền truy cập |
-| **512** | **Compact Source Files and Instance Main Methods** | Viết chương trình nhỏ bằng `void main()`, `IO.println(...)` | **Final**; phù hợp mẫu lệnh, học tập, script nhỏ |
-| **513** | **Flexible Constructor Bodies** | Kiểm tra/chuyển đổi tham số trước `super(...)` hoặc `this(...)` trong giới hạn ngôn ngữ | **Final**, giảm nhu cầu workaround cũ |
-| **514** | **Ahead-of-Time Command-Line Ergonomics** | Đơn giản hóa quy trình tạo/sử dụng AOT cache | Cơ chế JVM chính thức; cấu hình phụ thuộc môi trường triển khai |
-| **515** | **Ahead-of-Time Method Profiling** | Hỗ trợ giảm thời gian warmup bằng dữ liệu profiling đã thu trước | Không bảo đảm mọi ứng dụng đều nhanh hơn; phải đo startup và warmup |
-| **518** | **JFR Cooperative Sampling** | Nâng độ ổn định khi lấy mẫu stack JFR | Cải thiện công cụ quan sát, không phải API nghiệp vụ mới |
-| **519** | **Compact Object Headers** | Giảm overhead header object ở JVM phù hợp | Final nhưng cơ chế bật và mặc định tùy **phiên bản**; đo bộ nhớ/GC |
-| **520** | **JFR Method Timing & Tracing** | Đo thời gian và đường gọi method bằng JFR với cấu hình chọn lọc | Không đồng nghĩa luôn ghi tất cả method; kiểm soát overhead |
-| **521** | **Generational Shenandoah** | GC thế hệ của Shenandoah đã chính thức | Chỉ áp dụng ở bản JDK/nền tảng hỗ trợ; so throughput, pause, memory |
-| **503** | **Remove the 32-bit x86 Port** | Thông tin tương thích để chọn runtime JDK 25 | Đây là **thay đổi loại bỏ nền tảng**, không phải một API nên học dùng |
+| **506** | **Scoped Values** | Pass immutable context within a dynamic scope; useful with virtual threads and structured application flows | **Final in 25**, no longer preview |
+| **510** | **Key Derivation Function API** | `javax.crypto.KDF` and HKDF help derive keys from keying material in a standard way | **Final** API; understand the threat model and algorithm before use |
+| **511** | **Module Import Declarations** | `import module java.base;` imports packages exported by a module | **Final** syntax; does not imply adding `requires` or expanding access rights |
+| **512** | **Compact Source Files and Instance Main Methods** | Write small programs with `void main()`, `IO.println(...)` | **Final**; suited to command-line snippets, learning, and small scripts |
+| **513** | **Flexible Constructor Bodies** | Validate/transform arguments before `super(...)` or `this(...)` within language rules | **Final**; reduces need for old workarounds |
+| **514** | **Ahead-of-Time Command-Line Ergonomics** | Simplifies the workflow to create and use an AOT cache | Official JVM mechanism; configuration depends on deployment environment |
+| **515** | **Ahead-of-Time Method Profiling** | Helps reduce warm-up time using previously collected profiling data | Does not guarantee every app gets faster; measure startup and warm-up |
+| **518** | **JFR Cooperative Sampling** | Improves stability of JFR stack sampling | Observability tool improvement, not a new business API |
+| **519** | **Compact Object Headers** | Reduces object header overhead on suitable JVMs | Final, but enablement mechanism and defaults depend on **version**; measure memory/GC |
+| **520** | **JFR Method Timing & Tracing** | Measures method timing and call paths with JFR via selective configuration | Does not mean recording all methods all the time; control overhead |
+| **521** | **Generational Shenandoah** | Generational mode of Shenandoah GC is now final | Applies only on supporting JDK builds/platforms; compare throughput, pauses, memory |
+| **503** | **Remove the 32-bit x86 Port** | Compatibility information when choosing a JDK 25 runtime | This is a **platform removal**, not an API to learn to use |
 
-**Chỉ có 11 mục đầu** là các cơ chế/chức năng nên cân nhắc học và áp dụng; JEP 503 cần biết để **tránh** lên kế hoạch triển khai JDK 25 trên port 32-bit x86 đã bị loại bỏ. Không hướng dẫn phát triển cho port cũ.
+**Only the first 11 entries** are mechanisms/capabilities to consider learning and applying; JEP 503 is essential to know so you **avoid** planning JDK 25 deployments on the removed 32-bit x86 port. Do not teach development for the obsolete port.
 
-### 2.2. Nhóm preview, incubator, experimental
+### 2.2. Preview, incubator, and experimental group
 
-| JEP | Tính năng | Tình trạng **riêng tại JDK 25** | Cờ/điều kiện đặc trưng |
+| JEP | Feature | Status **specifically in JDK 25** | Characteristic flags / conditions |
 |---|---|---|---|
-| **470** | PEM Encodings of Cryptographic Objects | **Preview lần đầu** | `--enable-preview` nếu compile/chạy API preview `PEMEncoder`/`PEMDecoder` |
-| **502** | Stable Values | **Preview lần đầu** | `--enable-preview` với `java.lang.StableValue` |
-| **505** | Structured Concurrency | **Fifth Preview** | `--enable-preview`; API `StructuredTaskScope` còn có thể thay đổi |
-| **507** | Primitive Types in Patterns, `instanceof`, `switch` | **Third Preview** | `--enable-preview` cho cú pháp pattern primitive mới |
-| **508** | Vector API | **Tenth Incubator** | `--add-modules jdk.incubator.vector`, không bắt buộc `--enable-preview` chỉ vì dùng Vector API |
-| **509** | JFR CPU-Time Profiling | **Experimental** | Linux; bật `jdk.CPUTimeSample` trong JFR recording, không cần preview flag |
+| **470** | PEM Encodings of Cryptographic Objects | **First Preview** | `--enable-preview` if compiling/running preview `PEMEncoder`/`PEMDecoder` APIs |
+| **502** | Stable Values | **First Preview** | `--enable-preview` for `java.lang.StableValue` |
+| **505** | Structured Concurrency | **Fifth Preview** | `--enable-preview`; `StructuredTaskScope` API may still change |
+| **507** | Primitive Types in Patterns, `instanceof`, `switch` | **Third Preview** | `--enable-preview` for new primitive pattern syntax |
+| **508** | Vector API | **Tenth Incubator** | `--add-modules jdk.incubator.vector`; `--enable-preview` is not required just for Vector API |
+| **509** | JFR CPU-Time Profiling | **Experimental** | Linux; enable `jdk.CPUTimeSample` in JFR recording, no preview flag needed |
 
-**Tại thời điểm bài viết (11/2026), JDK 27 đã phát hành.** Khi xây dựng project mới trên JDK 27, những nhóm đang thử nghiệm cần đọc **JEP của JDK 27** thay vì sao chép code JDK 25: primitive patterns tiếp tục preview, Structured Concurrency tiếp tục preview, Vector API tiếp tục incubator và PEM vẫn preview; khái niệm `StableValue` của JDK 25 đã tiến hóa thành **Lazy Constants** trong các bản sau. Cách phân loại **trong JDK 25** không được viết lại theo trạng thái JDK 27: đây là hai mốc khác nhau.
+**At the time of writing (11/2026), JDK 27 has been released.** When starting new projects on JDK 27, teams exploring experimental areas must read **JDK 27's JEPs** rather than copying JDK 25 code: primitive patterns remain in preview, Structured Concurrency remains in preview, Vector API remains in incubator, and PEM remains in preview; JDK 25's `StableValue` concept has evolved into **Lazy Constants** in later releases. The classification **within JDK 25** must not be rewritten to match JDK 27's status: these are two distinct milestones.
 
-## 3. Tính năng final: dùng thế nào trong mã Java 25?
+## 3. Final features: how to use them in Java 25 code?
 
-### 3.1. `ScopedValue` (JEP 506) — final, không cần preview
+### 3.1. `ScopedValue` (JEP 506) — final, no preview needed
 
-`ScopedValue` cho phép truyền một giá trị bất biến về mặt binding trong phạm vi một lời gọi, rất hữu ích khi một hàm cần đọc thông tin ngữ cảnh nhưng không muốn truyền tham số xuyên nhiều lớp. Khác `ThreadLocal`, binding có scope rõ ràng và tự hết khi lời gọi kết thúc.
+`ScopedValue` lets you pass an immutable-binding value over the scope of a call, which is very useful when a function needs to read context without threading parameters across many layers. Unlike `ThreadLocal`, the binding has an explicit scope and ends automatically when the call completes.
 
 ```java
 public class RequestContextDemo {
@@ -75,18 +75,18 @@ public class RequestContextDemo {
 }
 ```
 
-Chạy với JDK 25:
+Run with JDK 25:
 
 ```bash
 javac --release 25 RequestContextDemo.java
 java RequestContextDemo
 ```
 
-Không dùng `--enable-preview`. `ScopedValue` phù hợp với **truyền ngữ cảnh một chiều** trong dynamic scope; không thay thế mọi use case `ThreadLocal` có trạng thái cần cập nhật. Với child threads, cách kế thừa context phụ thuộc cơ chế concurrency thực sự sử dụng; không tự giả định mọi `Thread` hoặc executor kế thừa binding.
+Do not pass `--enable-preview`. `ScopedValue` is suited for **one-way context passing** within a dynamic scope; it does not replace every `ThreadLocal` use case that holds mutable state. For child threads, context inheritance depends on the actual concurrency mechanism used; do not assume every `Thread` or executor inherits bindings.
 
-### 3.2. Compact source files, instance `main` và `IO` (JEP 512)
+### 3.2. Compact source files, instance `main`, and `IO` (JEP 512)
 
-File `Hello.java` có thể chỉ cần:
+A `Hello.java` file can be simply:
 
 ```java
 void main() {
@@ -94,17 +94,17 @@ void main() {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java Hello.java
 ```
 
-Đây là cú pháp **final** của JDK 25. `IO.println` nằm trong `java.lang.IO` của JDK 25; không cần kiểu viết cũ từ các bản preview trước. Có thể dùng nó cho ví dụ học tập, tiện ích dòng lệnh và kiểm tra nhanh. Dự án lớn vẫn nên tổ chức class/package/module có tên rõ ràng thay vì dùng compact source file cho mọi thành phần ứng dụng.
+This is **final** syntax in JDK 25. `IO.println` resides in `java.lang.IO` in JDK 25; old styles from earlier preview rounds are no longer needed. You can use it for learning examples, CLI utilities, and quick checks. Large projects should still organize explicitly named classes/packages/modules instead of using compact source files for every application component.
 
 ### 3.3. Module import declarations (JEP 511)
 
-Ví dụ file `ModuleImportDemo.java`:
+Example file `ModuleImportDemo.java`:
 
 ```java
 import module java.base;
@@ -118,11 +118,11 @@ public class ModuleImportDemo {
 }
 ```
 
-`import module java.base;` cho phép dùng `List` và `Stream` từ các package được `java.base` export mà không cần từng import package/class. Đó là **tiện ích mã nguồn**, không thay `module-info.java`, không cấp quyền truy cập package private và có thể gây va chạm tên class khi import nhiều module. Khi bị ambiguous, thêm explicit single-type import.
+`import module java.base;` allows using `List` and `Stream` from packages exported by `java.base` without individual package/class imports. It is a **source-code convenience**, does not replace `module-info.java`, does not grant access to private packages, and can cause class name collisions when importing multiple modules. When ambiguous, add an explicit single-type import.
 
 ### 3.4. Flexible constructor bodies (JEP 513)
 
-Trong Java 25, có thể kiểm tra tham số **trước** lời gọi constructor cha:
+In Java 25, you can validate arguments **before** calling the superclass constructor:
 
 ```java
 class BaseAccount {
@@ -141,11 +141,11 @@ class Account extends BaseAccount {
 }
 ```
 
-Đây là cú pháp đã final. Các lệnh đặt trước `super(...)` phải tuân thủ giới hạn ngữ nghĩa của ngôn ngữ, chẳng hạn không được tùy tiện truy cập instance state `this` trước khi superclass constructor được gọi. Với code sản xuất, vẫn cân nhắc tạo factory/builder khi khởi tạo trở nên phức tạp.
+This syntax is final. Statements placed before `super(...)` must obey the language's semantic restrictions, such as not arbitrarily accessing instance state `this` before the superclass constructor is invoked. In production code, still consider factories/builders when construction becomes complex.
 
 ### 3.5. Key Derivation Function API (JEP 510)
 
-JDK 25 cung cấp API `javax.crypto.KDF` chính thức. Sử dụng với HKDF giúp suy ra khóa mục đích cụ thể từ nguồn key material có entropy đủ mạnh. Mẫu API minh họa (các biến `initialKeyMaterial`, `salt` và `info` phải được chuẩn bị theo thiết kế giao thức):
+JDK 25 provides the final `javax.crypto.KDF` API. Using it with HKDF derives purpose-specific keys from keying material with sufficient entropy. Illustrative API pattern (variables `initialKeyMaterial`, `salt`, and `info` must be prepared according to the protocol design):
 
 ```java
 import javax.crypto.KDF;
@@ -153,7 +153,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.HKDFParameterSpec;
 import java.security.spec.AlgorithmParameterSpec;
 
-// Ví dụ nằm bên trong method, với các biến đầu vào đã được chuẩn bị:
+// Example inside a method, with input variables already prepared:
 KDF hkdf = KDF.getInstance("HKDF-SHA256");
 AlgorithmParameterSpec params = HKDFParameterSpec.ofExtract()
         .addIKM(initialKeyMaterial)
@@ -162,29 +162,29 @@ AlgorithmParameterSpec params = HKDFParameterSpec.ofExtract()
 SecretKey aesKey = hkdf.deriveKey("AES", params);
 ```
 
-API là **final** trong 25, không cần `--enable-preview`. Đừng tự chọn HKDF chỉ vì nó mới: lựa chọn thuật toán, ngữ cảnh `info`, độ dài khóa, key rotation và quản lý secret phải theo giao thức bảo mật đang sử dụng. **HKDF không phải hàm băm mật khẩu** để lưu mật khẩu người dùng.
+The API is **final** in 25, requiring no `--enable-preview`. Do not pick HKDF merely because it is new: algorithm selection, `info` context, key length, key rotation, and secret management must follow the security protocol in use. **HKDF is not a password hashing function** for storing user passwords.
 
-### 3.6. AOT cache, JFR và GC: final không đồng nghĩa tự kích hoạt
+### 3.6. AOT cache, JFR, and GC: final does not mean enabled automatically
 
-JEP 514/515 giúp quy trình **AOT cache và profile** dễ dùng hơn để cải thiện startup/warmup. Chúng là khả năng JDK/HotSpot để **đo và tối ưu khởi động**, không thay thế AOT compilation hay tạo native executable. Khi đánh giá, cần đo cả startup time, warmup latency, throughput sau warmup, kích thước cache và khả năng tái sử dụng cache sau thay đổi classpath.
+JEP 514/515 make the **AOT cache and profiling** workflow easier to use for improving startup/warm-up. They are JDK/HotSpot capabilities to **measure and optimize startup**, not replacements for full AOT compilation or native executables. When evaluating, measure startup time, warm-up latency, post-warm-up throughput, cache size, and cache reusability across classpath changes.
 
-JEP 518/520 mở rộng công cụ Java Flight Recorder để quan sát sampling và method timing/tracing. Đây là các khả năng JFR đã được tích hợp chính thức; muốn có dữ liệu hữu ích vẫn cần cấu hình recording/events và đọc kết quả bằng `jfr` hoặc JDK Mission Control. Không bật truy vết từng method diện rộng trên production nếu chưa xác định overhead.
+JEP 518/520 extend Java Flight Recorder for sampling and method timing/tracing observability. These JFR capabilities are officially integrated; getting useful data still requires configuring recordings/events and inspecting results with `jfr` or JDK Mission Control. Do not enable broad per-method tracing in production without characterizing overhead.
 
-JEP 519/521 là thay đổi HotSpot GC/object layout. Khi chọn Compact Object Headers hoặc Generational Shenandoah, cần kiểm tra JVM flags/giá trị mặc định **của đúng bản JDK**; đừng lấy ví dụ flag của JDK 24 experimental rồi áp vào JDK 25 đã final hoặc JDK 27 có mặc định khác. Đo với workload thực tế trước khi thay đổi GC ở production.
+JEP 519/521 are HotSpot GC/object-layout changes. When selecting Compact Object Headers or Generational Shenandoah, check the JVM flags/defaults **of the exact JDK release**; do not take an experimental flag from JDK 24 and apply it to finalized JDK 25 or to JDK 27 where defaults may differ. Measure on a real workload before changing GC in production.
 
-## 4. Preview: áp dụng cờ ở cả compile và runtime
+## 4. Preview: apply flags at both compile time and runtime
 
-JEP preview của JDK 25 gồm:
+JDK 25's preview JEPs include:
 
-- **JEP 470:** `PEMEncoder` và `PEMDecoder` — thử API thống nhất để chuyển đổi certificate, key và các đối tượng mật mã với PEM.
-- **JEP 502:** `StableValue` — cấu trúc lưu dữ liệu khởi tạo một lần, cho phép JVM tối ưu như giá trị ổn định.
-- **JEP 505:** `StructuredTaskScope` — tổ chức vòng đời các nhiệm vụ đồng thời, hủy và xử lý lỗi theo scope; trong JDK 25 đây vẫn là **fifth preview**.
-- **JEP 507:** hỗ trợ primitive types trong pattern/`instanceof`/`switch`; JDK 25 là **third preview**.
+- **JEP 470:** `PEMEncoder` and `PEMDecoder` — tests a unified API for converting certificates, keys, and cryptographic objects to/from PEM.
+- **JEP 502:** `StableValue` — a structure holding once-initialized data, allowing JVM optimizations akin to stable values.
+- **JEP 505:** `StructuredTaskScope` — structures the lifecycle, cancellation, and error handling of concurrent subtasks by scope; in JDK 25 this is still **fifth preview**.
+- **JEP 507:** support for primitive types in patterns/`instanceof`/`switch`; JDK 25 is **third preview**.
 
-Các API/cú pháp này không được coi là final chỉ vì đã xuất hiện ở một JDK phát hành chính thức. Ví dụ ngắn **riêng cho JDK 25**:
+These APIs/syntaxes must not be considered final simply because they shipped in an official JDK release. Short example **specifically for JDK 25**:
 
 ```java
-// StablePreview25.java — JEP 502, preview API của JDK 25
+// StablePreview25.java — JEP 502, preview API of JDK 25
 public class StablePreview25 {
     public static void main(String[] args) {
         StableValue<String> value = StableValue.of();
@@ -193,20 +193,20 @@ public class StablePreview25 {
 }
 ```
 
-Biên dịch và chạy bằng **javac/java từ JDK 25**:
+Compile and run using **javac/java from JDK 25**:
 
 ```bash
 javac --release 25 --enable-preview StablePreview25.java
 java --enable-preview StablePreview25
 ```
 
-Nếu bỏ `--enable-preview`, compiler báo preview API không được bật; nếu compile đã bật nhưng runtime không bật, chương trình sử dụng preview có thể không chạy được. Không dùng `--release 21` hoặc `--release 24` để bật preview của JDK 25: compiler chỉ cho preview theo **release hiện hành**.
+If `--enable-preview` is omitted, the compiler reports that preview APIs are not enabled; if enabled at compile time but omitted at runtime, programs using preview features may fail to run. Do not use `--release 21` or `--release 24` to enable JDK 25 previews: the compiler allows preview only for the **current release**.
 
-**Điểm cần chú ý tính thời sự:** `StableValue` của JDK 25 không nên được bê nguyên sang bản Java mới. Ở JDK 26/27, hướng thiết kế tiếp tục dưới tên **Lazy Constants** và API thay đổi. Vì vậy, ví dụ trên dùng để hiểu *preview lifecycle* trong 25; không là công thức lập trình lâu dài cho JDK 27. Khi muốn áp dụng cấu trúc lazy constant trong sản phẩm, hãy đọc đặc tả của JDK đích hoặc tiếp tục dùng các cơ chế `final`/khởi tạo an toàn hiện có nếu chưa muốn chấp nhận rủi ro preview.
+**Timeliness note:** JDK 25's `StableValue` should not be carried over verbatim to newer Java versions. In JDK 26/27, the design evolved under the name **Lazy Constants** with API changes. Therefore, the example above serves to understand the *preview lifecycle* in 25; it is not a long-term recipe for JDK 27. When adopting a lazy constant construct in production, read the specification of the target JDK or continue using existing `final`/safe-initialization mechanisms if you do not want preview risk.
 
-### 4.1. Ví dụ Maven nếu dự án **cố ý** thử preview
+### 4.1. Maven example if a project **intentionally** trials preview
 
-Với `maven-compiler-plugin` và một project có `maven.compiler.release=25`, bật ở compiler:
+With `maven-compiler-plugin` and a project setting `maven.compiler.release=25`, enable it on the compiler:
 
 ```xml
 <properties>
@@ -235,20 +235,20 @@ Với `maven-compiler-plugin` và một project có `maven.compiler.release=25`,
 </build>
 ```
 
-Mẫu trên là **đoạn cấu hình tích hợp**, không phải `pom.xml` độc lập. Khi chạy ứng dụng ngoài test bằng `java -jar`, `spring-boot:run` hoặc container, truyền `--enable-preview` tới **JVM chạy ứng dụng** bằng cơ chế đúng cho launcher/plugin. Không mặc định rằng compiler flag được mang sang mọi process runtime.
+The snippet above is an **integration configuration fragment**, not a standalone `pom.xml`. When running the application outside tests via `java -jar`, `spring-boot:run`, or a container, pass `--enable-preview` to the **application JVM** using the right mechanism for your launcher/plugin. Do not assume compiler flags carry over to every runtime process.
 
-### 4.2. Những điều preview không cam kết
+### 4.2. What preview does not promise
 
-- API có thể đổi tên, đổi signature, đổi package, tiếp tục preview hoặc bị loại trong bản sau.
-- Thư viện được biên dịch phụ thuộc preview của **JDK 25** có thể phải **biên dịch lại** khi chuyển sang release khác.
-- Việc build chạy với preview không đảm bảo công cụ phân tích mã, IDE, test runner và server runtime đã hỗ trợ.
-- Vì vậy cần tài liệu hóa nơi sử dụng preview, giới hạn phạm vi ảnh hưởng, test khi nâng JDK và cách chuyển sang API final khi có.
+- APIs may be renamed, change signatures, change packages, remain in preview, or be removed in a subsequent release.
+- Libraries compiled depending on **JDK 25** previews may need to be **recompiled** when moving to another release.
+- Building and running with preview does not guarantee support from static analyzers, IDEs, test runners, and server runtimes.
+- Therefore, document where preview is used, limit blast radius, test when upgrading the JDK, and plan the transition to a final API once available.
 
-## 5. Incubator: Vector API khác preview thế nào?
+## 5. Incubator: how is the Vector API different from preview?
 
-**JEP 508** là **Vector API (Tenth Incubator)** của JDK 25, nằm trong module **`jdk.incubator.vector`**. Mục tiêu là mô tả phép tính SIMD trên vector dữ liệu với kiểu API độc lập mức độ phần cứng. Compiler/JVM có thể sinh chỉ thị vector hiệu quả trên CPU phù hợp.
+**JEP 508** is the **Vector API (Tenth Incubator)** in JDK 25, located in module **`jdk.incubator.vector`**. Its goal is to express SIMD computations on data vectors using a hardware-independent API. The compiler/JVM can emit efficient vector instructions on capable CPUs.
 
-### 5.1. Ví dụ khai báo module
+### 5.1. Module declaration example
 
 ```java
 // Vector25.java
@@ -274,117 +274,117 @@ public class Vector25 {
 }
 ```
 
-Dùng JDK 25:
+Run with JDK 25:
 
 ```bash
 javac --add-modules jdk.incubator.vector Vector25.java
 java --add-modules jdk.incubator.vector Vector25
 ```
 
-Không cần `--enable-preview` **chỉ để sử dụng** Vector API. Có thể xuất hiện cảnh báo “using incubating module”, vì incubator có trạng thái thử nghiệm của API. Sau khi đổi JDK, cần kiểm tra module incubator còn tồn tại và API có thay đổi không. Tính đến JDK 27, Vector API vẫn ở vòng **12th incubator**, chưa phải final.
+`--enable-preview` is not needed **solely to use** the Vector API. A "using incubating module" warning may appear because incubator reflects the experimental state of the API. After changing JDKs, verify whether the incubator module still exists and whether the API changed. As of JDK 27, the Vector API is still in its **12th incubator**, not yet final.
 
-Dùng Vector API chỉ khi profile chỉ ra đoạn tính toán có thể vectorize và benchmark trên đúng CPU cần triển khai. Đối với code business thông thường, **đừng** thay mọi vòng lặp bằng vector; phụ thuộc vào incubator làm tăng chi phí nâng JDK.
+Use the Vector API only when profiling identifies a vectorizable compute hotspot and benchmarks on the exact deployment CPU confirm gains. For ordinary business code, **do not** rewrite every loop with vectors; depending on an incubator module increases JDK upgrade costs.
 
 ## 6. Experimental: JFR CPU-Time Profiling (JEP 509)
 
-JEP 509 thêm **CPU-time profiling** cho JFR trên **Linux**, sử dụng sự kiện `jdk.CPUTimeSample` để lấy mẫu CPU time, bao gồm cả trường hợp Java thread chạy trong native code. Đây là cơ chế phục vụ chẩn đoán hiệu năng, không phải API nghiệp vụ.
+JEP 509 adds **CPU-time profiling** to JFR on **Linux**, using the `jdk.CPUTimeSample` event to sample CPU time, including when Java threads execute native code. This is a performance-diagnostics mechanism, not a business API.
 
-Đặc điểm cần nhớ:
+Key characteristics to remember:
 
-1. Trong JDK 25, `jdk.CPUTimeSample` là **experimental JFR event** và **tắt theo mặc định**.
-2. Nó chỉ được hỗ trợ trên **Linux** ở JDK 25; không hứa áp dụng cho mọi hệ điều hành/JVM vendor.
-3. Không sử dụng `--enable-preview` hoặc `--add-modules jdk.incubator.vector` để bật JFR event.
-4. Với riêng JEP 509, **không cần** `-XX:+UnlockExperimentalVMOptions`; chỉ bật event trong recording.
-5. Đọc kết quả bằng `jfr print`, `jfr view` hoặc JDK Mission Control và đối chiếu với các số liệu CPU khác.
+1. In JDK 25, `jdk.CPUTimeSample` is an **experimental JFR event** and is **disabled by default**.
+2. It is supported only on **Linux** in JDK 25; there is no promise across all OSes/JVM vendors.
+3. Do not use `--enable-preview` or `--add-modules jdk.incubator.vector` to enable a JFR event.
+4. Specifically for JEP 509, `-XX:+UnlockExperimentalVMOptions` is **not required**; simply enable the event in the recording.
+5. Read results via `jfr print`, `jfr view`, or JDK Mission Control and cross-check against other CPU metrics.
 
-Ví dụ chạy ứng dụng `CpuWorkload` **trên Linux JDK 25**, với recording 30 giây:
+Example running the `CpuWorkload` application **on Linux JDK 25** with a 30-second recording:
 
 ```bash
 java '-XX:StartFlightRecording=jdk.CPUTimeSample#enabled=true,duration=30s,filename=cpu-time.jfr' CpuWorkload
 jfr view cpu-time-hot-methods cpu-time.jfr
 ```
 
-`CpuWorkload` đại diện cho chương trình đã biên dịch và chạy đủ thời gian tạo sample. Nếu thoát trước 30 giây, cần cấu hình lưu recording phù hợp hoặc dùng lệnh `jcmd` khi tiến trình đang hoạt động. Có thể dùng `jfr print --events jdk.CPUTimeSample cpu-time.jfr` để xem từng event. Kết quả còn phụ thuộc JDK build, tải và quyền truy cập của tiến trình.
+`CpuWorkload` represents a compiled program that runs long enough to generate samples. If it exits before 30 seconds, configure recording persistence appropriately or use `jcmd` against a running process. You can use `jfr print --events jdk.CPUTimeSample cpu-time.jfr` to inspect individual events. Results also depend on the JDK build, load, and process permissions.
 
-**Experimental không đồng nghĩa “có thể dùng như tính năng production ổn định”.** Hãy đo overhead, so sánh dữ liệu giữa nhiều lần chạy và kiểm tra hỗ trợ từ nhà cung cấp runtime trước khi đưa event vào quy trình giám sát lâu dài. Ngược lại, các cải tiến JFR **JEP 518** và **JEP 520** đã hoàn tất trong 25; chúng không cần gắn nhãn experimental chỉ vì cùng thuộc mảng JFR.
+**Experimental does not mean "ready for use as a stable production feature."** Measure overhead, compare data across multiple runs, and verify support from your runtime vendor before putting the event into long-term monitoring pipelines. Conversely, JFR improvements **JEP 518** and **JEP 520** are finalized in 25; they do not inherit an experimental label merely because they belong to JFR.
 
-## 7. Bảng chọn cờ và hành vi lỗi
+## 7. Flag selection and error behavior table
 
-| Mục đích | Compile JDK 25 | Run JDK 25 | Điều không nên làm |
+| Purpose | Compile JDK 25 | Run JDK 25 | What not to do |
 |---|---|---|---|
-| `ScopedValue`, module import, compact source, flexible constructors, `KDF` | `javac --release 25` (hoặc chạy source file) | `java ...` | Thêm preview flag không cần thiết rồi hiểu lầm final feature là preview |
-| Stable Values, Structured Concurrency, PEM API, primitive pattern **preview** | `javac --release 25 --enable-preview ...` | `java --enable-preview ...` | Bật chỉ một phía hoặc lấy preview code 25 để chạy JDK 27 |
-| Vector API incubator | `javac --add-modules jdk.incubator.vector ...` | `java --add-modules jdk.incubator.vector ...` | Cho rằng Vector API đã final hoặc chỉ cần `--enable-preview` |
-| JFR CPU-Time Profiling experimental | Compile ứng dụng như bình thường | Cấu hình `jdk.CPUTimeSample#enabled=true` trong JFR trên Linux | Dùng preview flag hoặc giả định mọi experimental event cần unlock JVM |
-| AOT cache / Compact Headers / Generational Shenandoah | Compile code bình thường | JVM/cache/GC option phù hợp từng JDK/build | Nhầm “final” với “tính năng đã bật mặc định” |
+| `ScopedValue`, module import, compact source, flexible constructors, `KDF` | `javac --release 25` (or run source file) | `java ...` | Adding unnecessary preview flags and mistaking final features for preview |
+| Stable Values, Structured Concurrency, PEM API, primitive pattern **preview** | `javac --release 25 --enable-preview ...` | `java --enable-preview ...` | Enabling on only one side or taking 25 preview code to run on JDK 27 |
+| Vector API incubator | `javac --add-modules jdk.incubator.vector ...` | `java --add-modules jdk.incubator.vector ...` | Assuming Vector API is final or only needs `--enable-preview` |
+| Experimental JFR CPU-Time Profiling | Compile application normally | Configure `jdk.CPUTimeSample#enabled=true` in JFR on Linux | Using preview flags or assuming every experimental event requires JVM unlock |
+| AOT cache / Compact Headers / Generational Shenandoah | Compile code normally | Appropriate JVM/cache/GC options per JDK/build | Confusing "final" with "enabled by default" |
 
-### Thử phân loại tình huống
+### Practice classifying scenarios
 
-- IDE báo `StableValue is a preview API and is disabled by default`: đang dùng API **preview**, cần JDK 25 và flag đúng nếu tiếp tục thử nghiệm. Không sửa bằng cách import một `StableValue` từ package ngoài không liên quan.
-- Compiler báo `package jdk.incubator.vector is not visible`: cần **`--add-modules jdk.incubator.vector`** và xác nhận JDK hiện tại còn module đó.
-- `ScopedValue` code final cần `--enable-preview` mới compile được: kiểm tra bạn có thực dùng **JDK 25** và đang gọi **API signature của 25** không; không mặc định copy mã fourth preview từ JDK 24.
-- Không có event `jdk.CPUTimeSample`: kiểm tra đang chạy Linux, đã bật event trong JFR và có recording đủ dài. Không suy luận `--enable-preview` sẽ sửa vấn đề.
-- Trên JDK 27, `StableValue` không còn tên/sơ đồ như JDK 25: xem **Lazy Constants của JDK 27**, không sửa bằng cách ép `--release 25 --enable-preview` trên compiler mới.
+- IDE reports `StableValue is a preview API and is disabled by default`: a **preview** API is in use, requiring JDK 25 and the right flags if continuing the trial. Do not fix it by importing an unrelated `StableValue` from an external package.
+- Compiler reports `package jdk.incubator.vector is not visible`: **`--add-modules jdk.incubator.vector`** is needed, and confirm the current JDK still includes that module.
+- Final `ScopedValue` code requires `--enable-preview` to compile: verify you are actually using **JDK 25** and calling **25's API signature**; do not blindly copy fourth-preview code from JDK 24.
+- No `jdk.CPUTimeSample` events appear: check that you are on Linux, enabled the event in JFR, and recorded long enough. Do not deduce that `--enable-preview` will fix it.
+- On JDK 27, `StableValue` no longer has the same name/shape as in JDK 25: check **JDK 27's Lazy Constants** rather than forcing `--release 25 --enable-preview` on the new compiler.
 
-## 8. Tính năng nào nên đưa vào sản phẩm?
+## 8. Which features should go into production?
 
-Giả sử nhóm phát triển ứng dụng Java đã có CI và chuẩn bị từ Java 21/25 tiến lên các JDK mới.
+Suppose a Java application team already has CI and is preparing to move from Java 21/25 to newer JDKs.
 
-| Nhu cầu | Lựa chọn nên ưu tiên | Điều kiện quyết định |
+| Need | Preferred choice | Decision criteria |
 |---|---|---|
-| Chương trình nhỏ, ví dụ đào tạo, công cụ kiểm tra nhanh | Compact source files / `IO` final | Dùng JDK 25+; không ép vào kiến trúc dự án lớn |
-| Truyền ngữ cảnh read-only trong call scope | `ScopedValue` final | Kiểm tra propagation semantics khi dùng nhiều thread |
-| Rút ngắn import cho chương trình/bài thực hành | Module import final | Tránh import quá rộng gây ambiguous trong code lớn |
-| Khởi tạo object với validation trước constructor cha | Flexible constructor bodies final | Giữ nguyên bất biến và tránh truy cập instance state quá sớm |
-| Dẫn xuất khóa cho giao thức hiện đại | KDF API final | Có threat model, kiểm tra key material, salt/info, thuật toán |
-| Đánh giá hiệu năng khởi động | AOT cache/profiling final | Đo với đúng classpath/workload; có chiến lược invalidate cache |
-| Chẩn đoán CPU/method runtime | JFR final features 518/520 | Có recording policy và giới hạn overhead |
-| Xử lý dữ liệu SIMD cực lớn | Vector API incubator trong thử nghiệm | Benchmark chứng minh lợi ích, chấp nhận nguy cơ sửa API |
-| Thử nghiệm mô hình structured concurrency/lazy constants | Preview trong nhánh thử nghiệm | Sẵn sàng thay đổi theo JDK 26/27 |
-| Xem CPU-time samples trên Linux | JFR 509 experimental | Dùng công cụ chẩn đoán có kiểm soát, xác minh hỗ trợ vendor |
+| Small programs, training examples, quick inspection tools | Final compact source files / `IO` | Use JDK 25+; do not force into large project architectures |
+| Passing read-only context in a call scope | Final `ScopedValue` | Check propagation semantics when using multiple threads |
+| Shortening imports for programs/labs | Final module import | Avoid overly broad imports causing ambiguity in large codebases |
+| Object initialization with validation before superclass constructor | Final flexible constructor bodies | Preserve invariants and avoid premature instance state access |
+| Deriving keys for modern protocols | Final KDF API | Have a threat model, verify keying material, salt/info, and algorithms |
+| Evaluating startup performance | Final AOT cache/profiling | Measure with exact classpath/workload; have a cache invalidation strategy |
+| Runtime CPU/method diagnostics | Final JFR features 518/520 | Have a recording policy and overhead limits |
+| Large-scale SIMD data processing | Incubator Vector API in trials | Benchmarks prove gains, accept API churn risk |
+| Prototyping structured concurrency/lazy constants | Preview on an experimental branch | Ready to adapt for JDK 26/27 |
+| Inspecting CPU-time samples on Linux | Experimental JFR 509 | Use as controlled diagnostics, verify vendor support |
 
-Hãy ưu tiên **final APIs** cho mã bảo trì nhiều năm. Preview/incubator/experimental vẫn hữu ích để học và đánh giá lộ trình; sự tồn tại của chúng giúp nhóm chuẩn bị sớm, nhưng **không phải cam kết** về API hay kết quả benchmark.
+Prefer **final APIs** for code maintained over many years. Preview/incubator/experimental features remain useful for learning and evaluating roadmaps; their existence helps teams prepare early, but they are **not guarantees** of API stability or benchmark outcomes.
 
-## 9. Checklist nâng cấp JDK 25 và giữ tính hiện thời
+## 9. Checklist for upgrading to JDK 25 and staying current
 
-1. **Xác nhận JDK thật sự được sử dụng:** `java -version`, `javac -version`, cấu hình IDE, Maven/Gradle toolchain, Docker base image và CI runner.
-2. **Chốt JDK đích:** Nếu project chọn 25 thì dùng bảng trạng thái **JDK 25**; nếu chuyển lên JDK 27 thì đọc tài liệu **JDK 27** cho mọi preview/incubator. Một nhánh code dùng preview của 25 không phải artifact “portable” giữa các đời JDK.
-3. **Kiểm tra classfile/tooling:** Java 25 xuất class file **major version 69**; nâng plugin build, bytecode scanner, code coverage, profiler và test tools nếu chúng chưa đọc được classfile mới.
-4. **Phân loại dependencies và cờ:** xác định phần nào dùng `--enable-preview`, `--add-modules`, experimental JFR event hoặc HotSpot option. Không để các flags của môi trường dev vô tình rơi rụng ở runtime/container.
-5. **Đánh giá lợi ích thật:** chạy test chức năng và bảo mật, đo startup/AOT warmup, hiệu năng GC, memory footprint, JFR overhead với workload có kiểm soát. Không suy ra cải thiện từ tên JEP.
-6. **Làm rõ nền tảng:** JDK 25 đã loại bỏ port 32-bit x86; kiểm tra OS, kiến trúc CPU và hỗ trợ vendor khi chuyển JDK.
-7. **Quản lý thử nghiệm:** giới hạn preview/incubator/experimental trong module/nhánh thử nghiệm và có test biên dịch **khi nâng JDK**. Nếu muốn dùng production, tạo quyết định kỹ thuật với rủi ro tương thích và rollback.
-8. **Đối chiếu trạng thái mới:** tính đến **27/11/2026**, JDK 27 đã GA. Đặc biệt **JEP 502 Stable Values** ở 25 đã phát triển thành **Lazy Constants**; không dùng tài liệu API cũ cho version mới.
+1. **Confirm the actual JDK in use:** `java -version`, `javac -version`, IDE config, Maven/Gradle toolchain, Docker base image, and CI runner.
+2. **Lock in the target JDK:** If the project chooses 25, use the **JDK 25** status table; if moving to JDK 27, consult **JDK 27** documentation for all preview/incubator features. A code branch using 25's previews is not a "portable" artifact across JDK generations.
+3. **Check classfile/tooling:** Java 25 emits class file **major version 69**; upgrade build plugins, bytecode scanners, code coverage, profilers, and test tools if they cannot yet read the new classfile version.
+4. **Classify dependencies and flags:** identify what uses `--enable-preview`, `--add-modules`, experimental JFR events, or HotSpot options. Do not let dev-environment flags accidentally drop out in runtime/containers.
+5. **Evaluate real benefits:** run functional and security tests, measure startup/AOT warm-up, GC performance, memory footprint, and JFR overhead under controlled workloads. Do not infer improvements from JEP names.
+6. **Verify platform support:** JDK 25 removed the 32-bit x86 port; verify OS, CPU architecture, and vendor support when switching JDKs.
+7. **Manage experiments:** isolate preview/incubator/experimental usage to trial modules/branches and add compilation tests **when upgrading the JDK**. If intending to use in production, document an engineering decision covering compatibility risk and rollback.
+8. **Cross-check current status:** as of **2026-11-27**, JDK 27 is GA. Notably, **JEP 502 Stable Values** from 25 has evolved into **Lazy Constants**; do not use old API documentation for the new version.
 
-### Một bài tập tổng kết
+### Summary exercise
 
-Cho các trường hợp sau và trả lời **trạng thái trong JDK 25**, cờ cần thiết và quyết định triển khai:
+Given the following cases, determine **status in JDK 25**, required flags, and deployment decision:
 
-| Trường hợp | Phân loại đúng trong 25 | Hành động |
+| Case | Correct classification in 25 | Action |
 |---|---|---|
-| Dùng `ScopedValue.where(...).run(...)` để truyền context | Final | Chạy bình thường với JDK 25, test phạm vi binding |
-| Dùng `PEMEncoder` trong một prototype công cụ cấp chứng chỉ | Preview | Bật preview compile/runtime; kiểm tra API khi nâng JDK |
-| Tối ưu phép cộng mảng bằng `FloatVector` | Incubator | Thêm module incubator khi compile/run, benchmark |
-| Lấy mẫu CPU-time với `jdk.CPUTimeSample` trên Linux | Experimental | Bật JFR event cho recording, đánh giá overhead |
-| Viết `void main() { IO.println("Hi"); }` | Final | Chạy file nguồn bằng JDK 25, không cần preview |
-| Bật Compact Object Headers để giảm overhead | Final nhưng phụ thuộc cấu hình JVM | Đo performance, bật/tuning theo đúng JDK 25 |
-| Copy code `StableValue` của 25 sang JDK 27 | Không được xem là API final/ổn định | Đọc thiết kế Lazy Constants ở JDK 27, cập nhật code |
+| Using `ScopedValue.where(...).run(...)` to pass context | Final | Run normally on JDK 25, test binding scope |
+| Using `PEMEncoder` in a certificate-issuance tool prototype | Preview | Enable preview for compile/runtime; verify API when upgrading JDK |
+| Optimizing array addition with `FloatVector` | Incubator | Add incubator module at compile/run, benchmark |
+| Sampling CPU-time with `jdk.CPUTimeSample` on Linux | Experimental | Enable JFR event for recording, evaluate overhead |
+| Writing `void main() { IO.println("Hi"); }` | Final | Run source file on JDK 25, no preview needed |
+| Enabling Compact Object Headers to reduce overhead | Final, but depends on JVM config | Measure performance, enable/tune for exact JDK 25 |
+| Copying 25's `StableValue` code to JDK 27 | Must not be treated as a final/stable API | Read Lazy Constants design in JDK 27, update code |
 
-**Đạt yêu cầu khi:** người học giải thích được **tình trạng của tính năng**, **cờ kích hoạt**, **rủi ro khi đổi JDK** và **khi nào nên áp dụng**. Không học thuộc “cứ feature mới là preview” hoặc “cứ JDK LTS là tất cả final”.
+**Pass criteria:** learners can explain the **feature's status**, **activation flags**, **risks when changing JDKs**, and **when to apply it**. Do not memorize "every new feature is preview" or "every feature in an LTS JDK is final."
 
-## 10. Nguồn chính thức để tra cứu
+## 10. Official lookup sources
 
-Ưu tiên tài liệu **khóa theo đúng phiên bản** và thông báo phát hành; tránh sử dụng blog mô tả bản preview cũ như một API còn nguyên vẹn:
+Prefer documentation **pinned to the exact version** and official release notes; avoid relying on blog posts describing older previews as if the API remained intact:
 
-1. [JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html) — danh sách JEP và trạng thái của **JDK 25**, phát hành 16/09/2025.
-2. [Java SE 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — ngôn ngữ, thư viện, JFR, nâng cấp runtime và removal.
-3. [Java SE 25 — Preview Features](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html) — cách bật `--enable-preview` và giới hạn tương thích phiên bản.
-4. [Java SE 25 — API Preview List](https://docs.oracle.com/en/java/javase/25/docs/api/preview-list.html) — xác nhận `StableValue`, `StructuredTaskScope` và PEM API là preview.
-5. [Java SE 25 — Compact Source Files](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html), [Module Imports](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html) — cú pháp **final**.
-6. [Java SE 25 — ScopedValue API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html) — cú pháp và semantics **final**.
-7. [JEP 510 / Java 25 Security Enhancements](https://inside.java/2025/09/24/jdk25-security-enhancements/) — KDF final và PEM preview.
-8. [What's new for JFR in JDK 25](https://inside.java/2025/06/03/new-jfr-jdk25/) — JFR CPU-time experimental, JFR method timing/tracing.
-9. [Java SE 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) và [Significant Changes JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — đối chiếu tình trạng hiện thời của preview/incubator khi nâng quá JDK 25.
-10. [JEP Index của OpenJDK](https://openjdk.org/jeps/0) và [JDK 25 Project](https://openjdk.org/projects/jdk/25/) — danh sách JEP gốc để kiểm tra lịch sử tiến hóa.
+1. [JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html) — list of JEPs and status for **JDK 25**, released 2025-09-16.
+2. [Java SE 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — language, libraries, JFR, runtime upgrades, and removals.
+3. [Java SE 25 — Preview Features](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html) — how to enable `--enable-preview` and version compatibility constraints.
+4. [Java SE 25 — API Preview List](https://docs.oracle.com/en/java/javase/25/docs/api/preview-list.html) — confirms `StableValue`, `StructuredTaskScope`, and PEM API are preview.
+5. [Java SE 25 — Compact Source Files](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html), [Module Imports](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html) — **final** syntax.
+6. [Java SE 25 — ScopedValue API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html) — **final** syntax and semantics.
+7. [JEP 510 / Java 25 Security Enhancements](https://inside.java/2025/09/24/jdk25-security-enhancements/) — final KDF and preview PEM.
+8. [What's new for JFR in JDK 25](https://inside.java/2025/06/03/new-jfr-jdk25/) — experimental JFR CPU-time, JFR method timing/tracing.
+9. [Java SE 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) and [Significant Changes JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — cross-check current status of preview/incubator features when upgrading past JDK 25.
+10. [OpenJDK JEP Index](https://openjdk.org/jeps/0) and [JDK 25 Project](https://openjdk.org/projects/jdk/25/) — original JEP list to check evolution history.
 
-**Nguyên tắc cuối:** khi mô tả Java 25, luôn phân loại **theo trạng thái của chính JDK 25**; khi thiết kế code hôm nay, quyết định dựa trên **JDK thực sự định chạy**. Những gì đã final trong 25 là nền tảng tốt cho code hiện đại; những gì còn preview/incubator/experimental là các lựa chọn thử nghiệm cần bảo vệ bằng flags, tests và chiến lược nâng cấp.
+**Final rule:** when describing Java 25, always classify **according to JDK 25's own status**; when designing code today, decide based on the **JDK you actually intend to run**. What is final in 25 forms a solid foundation for modern code; what remains preview/incubator/experimental are experimental options that must be guarded with flags, tests, and an upgrade strategy.

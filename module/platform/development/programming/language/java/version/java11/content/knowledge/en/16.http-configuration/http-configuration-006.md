@@ -1,16 +1,16 @@
-# `SSLContext`, `SSLParameters` và chứng chỉ khi cấu hình HTTPS (Java 11+)
+# `SSLContext`, `SSLParameters`, and Certificates When Configuring HTTPS (Java 11+)
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Khi dùng `java.net.http.HttpClient` để gọi một URL `https://...`, Java thực hiện **TLS handshake** trước khi trao đổi các thông điệp HTTP trên kết nối bảo mật. Ở bước này, client cần xác minh danh tính máy chủ, thỏa thuận phiên bản TLS, bộ mật mã và những tham số phù hợp, rồi mới gửi dữ liệu ứng dụng.
+When using `java.net.http.HttpClient` to call an `https://...` URL, Java performs a **TLS handshake** before exchanging HTTP messages over the secure connection. In this step, the client must verify the server's identity, negotiate the TLS version, cipher suite, and appropriate parameters, and only then send application data.
 
-Ba thành phần có vai trò khác nhau:
+Three components have distinct roles:
 
-- **`SSLContext`:** xác định **nền tảng TLS và vật liệu bảo mật** cho kết nối, chẳng hạn `KeyManager` của danh tính phía client, `TrustManager` kiểm tra sự tin cậy của phía máy chủ và nguồn ngẫu nhiên bảo mật. Đây là factory cho các TLS engine/socket được triển khai bên dưới.
-- **`SSLParameters`:** mô tả **các tham số handshake** như những phiên bản TLS cho phép, cipher suites, thuật toán nhận diện endpoint, SNI và một số chính sách khác. Nó **không phải nơi chứa chứng chỉ hay private key**.
-- **Chứng chỉ X.509:** tài liệu điện tử liên kết tên/định danh với **public key**, có thời hạn hiệu lực, issuer, chữ ký, các extension và thông tin phục vụ xác minh. **Truststore** quản lý trust anchors/chứng chỉ được tin cậy; **keystore chứa private key** được dùng khi phía client cần trình chứng chỉ cho **mutual TLS (mTLS)**.
+- **`SSLContext`:** defines the **TLS foundation and security material** for the connection, such as the `KeyManager` for client identity, the `TrustManager` checking server trust, and a secure random source. It is the factory for the underlying TLS engines/sockets.
+- **`SSLParameters`:** describes **handshake parameters** such as permitted TLS versions, cipher suites, endpoint identification algorithm, SNI, and certain policies. It is **not where certificates or private keys are stored**.
+- **X.509 certificate:** an electronic document binding a name/identifier to a **public key**, containing a validity period, issuer, signature, extensions, and verification metadata. A **truststore** manages trusted trust anchors/certificates; a **keystore holds private keys** used when the client must present a certificate for **mutual TLS (mTLS)**.
 
-Trong Java 11, `HttpClient.Builder` cung cấp:
+In Java 11, `HttpClient.Builder` provides:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -19,47 +19,47 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Bài học tập trung vào API Java 11 **vẫn còn áp dụng trong JDK hiện đại**, cùng lựa chọn cấu hình an toàn. Không khuyến nghị TLS 1.0/1.1, SSLv3, trust-all certificate, tắt hostname verification hay các mẹo bỏ qua bảo mật để “sửa” handshake.
+This lesson focuses on Java 11 APIs that **remain applicable in modern JDKs**, along with safe configuration choices. It does not recommend TLS 1.0/1.1, SSLv3, trust-all certificates, disabling hostname verification, or bypassing security checks to "fix" handshakes.
 
-## 2. HTTPS, TLS và HTTP Client liên hệ như thế nào?
+## 2. How do HTTPS, TLS, and HTTP Client relate?
 
-Luồng làm việc điển hình:
+Typical workflow:
 
 ```text
-HttpRequest tới https://api.example.com
+HttpRequest to https://api.example.com
           |
           v
-HttpClient / kết nối TCP (có thể qua proxy)
+HttpClient / TCP connection (possibly via proxy)
           |
           v
 TLS handshake
-  - thỏa thuận phiên bản TLS / cipher suite
-  - máy chủ trình certificate chain
-  - TrustManager xác thực đường dẫn tin cậy
-  - xác minh tên host trong chứng chỉ
-  - nếu server yêu cầu mTLS, client trình chứng chỉ phù hợp
+  - negotiate TLS version / cipher suite
+  - server presents certificate chain
+  - TrustManager validates trust path
+  - verify hostname in certificate
+  - if server requires mTLS, client presents suitable certificate
           |
           v
-TLS session được thiết lập
+TLS session established
           |
           v
-Gửi HTTP request đã được bảo vệ, nhận HTTP response
+Send protected HTTP request, receive HTTP response
 ```
 
-TLS bảo vệ tính bí mật và toàn vẹn dữ liệu truyền đi, nhưng **không tự bảo đảm nội dung ứng dụng hợp lệ**. Ví dụ, dù HTTPS thành công, HTTP có thể trả `401`, `403` hoặc `500` do logic server.
+TLS protects the confidentiality and integrity of data in transit, but **does not guarantee the application content is valid**. For example, even if HTTPS succeeds, HTTP can return `401`, `403`, or `500` due to server logic.
 
-Phân biệt:
+Distinguish:
 
-1. **TLS protocol version:** `TLSv1.2`, `TLSv1.3`, dùng cho bảo mật kết nối.
-2. **HTTP protocol version:** `HTTP_1_1`, `HTTP_2`, dùng cho giao thức trao đổi request/response. HTTP/2 qua TLS thường sử dụng **ALPN** để thương lượng, khác với TLS 1.3.
-3. **Certificate validation:** kiểm tra chuỗi chứng chỉ, chữ ký, trust anchor, thời gian, mục đích sử dụng và các điều kiện chính sách.
-4. **Hostname verification:** so khớp tên máy chủ định kết nối với danh tính chứng chỉ, thông thường qua **Subject Alternative Name (SAN)** phù hợp.
+1. **TLS protocol version:** `TLSv1.2`, `TLSv1.3`, used for connection security.
+2. **HTTP protocol version:** `HTTP_1_1`, `HTTP_2`, used for request/response exchange. HTTP/2 over TLS typically uses **ALPN** for negotiation, distinct from TLS 1.3 itself.
+3. **Certificate validation:** checking the certificate chain, signatures, trust anchor, validity period, intended usage, and policy conditions.
+4. **Hostname verification:** matching the target server name against the certificate's identity, typically via the appropriate **Subject Alternative Name (SAN)**.
 
-Chỉ xây dựng `HttpClient` **không thực hiện TLS handshake**. Kết nối thật được tạo khi `send` hoặc `sendAsync` cần trao đổi với HTTPS endpoint (hoặc dùng lại một kết nối đã có).
+Merely building an `HttpClient` **does not perform a TLS handshake**. The actual connection is created when `send` or `sendAsync` needs to communicate with an HTTPS endpoint (or reuses an existing connection).
 
-## 3. Khi nào dùng TLS mặc định là đủ?
+## 3. When is the default TLS configuration sufficient?
 
-Trong đa số ứng dụng kết nối đến dịch vụ HTTPS dùng **CA công khai được JDK tin cậy**, lựa chọn **an toàn và đơn giản nhất** là giữ cấu hình mặc định:
+In most applications connecting to HTTPS services using **public CAs trusted by the JDK**, the **safest and simplest** choice is to keep the default configuration:
 
 ```java
 import java.net.http.HttpClient;
@@ -74,32 +74,32 @@ HttpRequest request = HttpRequest.newBuilder(
         .GET()
         .build();
 
-// Chỉ minh họa: sẽ gửi network thật và cần xử lý IOException,
-// InterruptedException, timeout, response status.
+// Illustrative only: sends real network traffic and requires handling IOException,
+// InterruptedException, timeout, and response status.
 HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 ```
 
-Đoạn trên **không phải chương trình độc lập**: đặt vào class/phương thức có import và exception handling thích hợp. Nó chỉ nhằm chỉ ra cách dùng mặc định; không có HTTP status hoặc body cố định được giả định.
+The snippet above is **not a standalone program**: place it in a class/method with appropriate imports and exception handling. It only illustrates default usage; no fixed HTTP status or body is assumed.
 
-Theo Javadoc, nếu không gọi `HttpClient.Builder.sslContext(...)`, HTTP client sử dụng **default SSLContext**. Nếu không gọi `sslParameters(...)`, client sử dụng một **bộ thông số TLS mặc định phụ thuộc implementation**. Cấu hình mặc định là lựa chọn thông thường khi không yêu cầu CA nội bộ, mTLS, hoặc giới hạn TLS đặc thù.
+Per the Javadoc, if `HttpClient.Builder.sslContext(...)` is not called, the HTTP client uses the **default SSLContext**. If `sslParameters(...)` is not called, the client uses an **implementation-dependent default set of TLS parameters**. The default configuration is the normal choice when no internal CA, mTLS, or special TLS restrictions are required.
 
-**Đừng tạo custom TrustManager chỉ để gọi HTTPS thông thường.** Một TrustManager sai có thể vô tình làm mất certificate validation. Nếu chứng chỉ hợp lệ của một dịch vụ công khai bị báo lỗi, hãy xác minh chain, hostname, thời gian và truststore thực sự đang dùng trước khi thay đổi cấu hình.
+**Do not create a custom TrustManager just for ordinary HTTPS calls.** A flawed TrustManager can accidentally break certificate validation. If a valid certificate from a public service reports an error, verify the chain, hostname, clock, and actual truststore in use before changing configuration.
 
-## 4. `SSLContext` — cấu hình vật liệu tin cậy và định danh
+## 4. `SSLContext` — configuring trust material and identity
 
-### 4.1. Những API quan trọng
+### 4.1. Key APIs
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `SSLContext.getDefault()` | Lấy default TLS context đã được khởi tạo theo môi trường JSSE/JDK |
-| `SSLContext.getInstance("TLS")` | Tạo SSLContext theo protocol family TLS, cần `init(...)` trước khi dùng |
-| `context.init(keyManagers, trustManagers, secureRandom)` | Cấp nguồn xác thực danh tính client, độ tin cậy máy chủ và ngẫu nhiên |
-| `context.getDefaultSSLParameters()` | Trả tham số TLS **mặc định** được cung cấp bởi context |
-| `context.getSupportedSSLParameters()` | Trả các tham số provider **hỗ trợ**, không đồng nghĩa tất cả đều được bật theo chính sách |
-| `clientBuilder.sslContext(context)` | Gắn context cho những kết nối HTTPS của HttpClient |
+| `SSLContext.getDefault()` | Retrieves the default TLS context initialized per the JSSE/JDK environment |
+| `SSLContext.getInstance("TLS")` | Creates an SSLContext for the TLS protocol family; requires `init(...)` before use |
+| `context.init(keyManagers, trustManagers, secureRandom)` | Supplies client identity source, server trust source, and randomness |
+| `context.getDefaultSSLParameters()` | Returns the **default** TLS parameters provided by the context |
+| `context.getSupportedSSLParameters()` | Returns parameters **supported** by the provider, not necessarily all enabled by policy |
+| `clientBuilder.sslContext(context)` | Attaches the context for the HttpClient's HTTPS connections |
 
-Mã minh họa:
+Illustrative code:
 
 ```java
 SSLContext context = SSLContext.getInstance("TLS");
@@ -110,48 +110,48 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Trong `init(...)`, truyền `null` cho TrustManager cho phép JSSE chọn cách tạo trust manager mặc định từ các provider theo chính sách. `null` cho KeyManager có nghĩa không cung cấp danh tính client tùy chỉnh. Tuy nhiên trong ứng dụng thật, **nếu không cần tùy chỉnh gì, ưu tiên `HttpClient.newHttpClient()` hoặc `SSLContext.getDefault()`** để giữ cấu hình hệ thống như thiết kế.
+In `init(...)`, passing `null` for TrustManager lets JSSE choose the default trust manager from its providers per policy. `null` for KeyManager means providing no custom client identity. However, in real applications, **if no customization is needed, prefer `HttpClient.newHttpClient()` or `SSLContext.getDefault()`** to preserve the system configuration as designed.
 
-### 4.2. `"TLS"` không phải `"TLSv1"`
+### 4.2. `"TLS"` is not `"TLSv1"`
 
-`SSLContext.getInstance("TLS")` chỉ định họ giao thức TLS do provider cung cấp, **không đồng nghĩa cố định TLS 1.0**. Bộ phiên bản thực tế được phép còn phụ thuộc provider, JSSE security properties, `SSLParameters` và phía server.
+`SSLContext.getInstance("TLS")` specifies the provider's TLS protocol family, **not a fixed TLS 1.0 version**. The actual permitted versions depend on the provider, JSSE security properties, `SSLParameters`, and the server.
 
-Java 11 có TLS 1.3 (JEP 332); **TLS 1.2 và TLS 1.3** là các phiên bản hiện đại thường được dùng. Đừng bật lại TLS 1.0/1.1 hoặc SSLv3 chỉ để kết nối một hệ thống lỗi thời. Nếu server không hỗ trợ phiên bản bảo mật phù hợp, cần nâng cấp server hoặc chọn giải pháp chuyển tiếp bảo mật được phê duyệt, không hạ thấp cấu hình toàn JVM.
+Java 11 includes TLS 1.3 (JEP 332); **TLS 1.2 and TLS 1.3** are the modern versions commonly used. Do not re-enable TLS 1.0/1.1 or SSLv3 merely to connect to an outdated system. If a server does not support a secure version, upgrade the server or choose an approved secure intermediary rather than weakening JVM-wide configuration.
 
-### 4.3. TrustManager và KeyManager là hai chiều khác nhau
+### 4.3. TrustManager and KeyManager are opposite directions
 
-| Thành phần | Dùng để làm gì? | Tình huống |
+| Component | What is it used for? | Scenario |
 | --- | --- | --- |
-| `TrustManager` / `TrustManagerFactory` | Đánh giá server certificate chain có được tin cậy hay không | Client gọi HTTPS server dùng CA công khai hoặc CA nội bộ |
-| `KeyManager` / `KeyManagerFactory` | Chọn chứng chỉ và **private key của client** khi server yêu cầu client authentication | mTLS |
-| `SecureRandom` | Nguồn ngẫu nhiên cho các hoạt động TLS cần tính bảo mật | Khởi tạo SSLContext |
-| `SSLParameters` | Các lựa chọn handshake bổ sung | Giới hạn TLS version, endpoint identification |
+| `TrustManager` / `TrustManagerFactory` | Evaluates whether the server certificate chain is trusted | Client calling an HTTPS server using a public CA or internal CA |
+| `KeyManager` / `KeyManagerFactory` | Selects the **client's certificate and private key** when the server requests client authentication | mTLS |
+| `SecureRandom` | Randomness source for TLS operations requiring cryptographic randomness | Initializing SSLContext |
+| `SSLParameters` | Additional handshake options | Restricting TLS versions, endpoint identification |
 
-Nếu chỉ cần kết nối HTTPS bình thường, client **không cần có private key riêng** để xác thực server. Ngược lại, nếu server yêu cầu mTLS, cấu hình thêm **client keypair và certificate chain** là bắt buộc theo contract phía server.
+For ordinary HTTPS connections, the client **does not need its own private key** to authenticate the server. Conversely, if the server requires mTLS, configuring a **client keypair and certificate chain** is mandatory per the server contract.
 
-## 5. `SSLParameters` — phiên bản TLS, cipher suites, endpoint identification
+## 5. `SSLParameters` — TLS versions, cipher suites, endpoint identification
 
-### 5.1. Một số phương thức chính
+### 5.1. Key methods
 
-| Phương thức | Ý nghĩa | Cảnh báo |
+| Method | Meaning | Warning |
 | --- | --- | --- |
-| `setProtocols(String[])` | Đề xuất các phiên bản TLS được phép | Chỉ chọn phiên bản được provider hỗ trợ và được policy cho phép |
-| `setCipherSuites(String[])` | Chọn cipher suites | Cấu hình tay dễ làm mất tương thích hoặc yếu đi nếu chọn suite sai |
-| `setEndpointIdentificationAlgorithm("HTTPS")` | Bật thuật toán kiểm tra danh tính endpoint dành cho HTTPS trong các TLS engine hỗ trợ | **Không tắt** để vượt lỗi mismatch hostname |
-| `setServerNames(List<SNIServerName>)` | Điều khiển SNI trong các engine/socket có hỗ trợ | SNI là gợi ý chọn virtual host, **không thay thế** hostname verification |
-| `setApplicationProtocols(String[])` | Các tên protocol ALPN khi dùng engine/socket tương thích | `HttpClient` có thể **tự quản lý danh sách ALPN**; không tự đặt vào HTTP client tùy tiện |
-| `getProtocols()` / `getCipherSuites()` | Đọc lại giá trị đã cấu hình | Không phải bằng chứng TLS thực sự thương lượng giá trị đó |
+| `setProtocols(String[])` | Proposes allowed TLS versions | Choose only versions supported by the provider and permitted by policy |
+| `setCipherSuites(String[])` | Selects cipher suites | Manual selection easily breaks compatibility or weakens security if weak suites are chosen |
+| `setEndpointIdentificationAlgorithm("HTTPS")` | Enables HTTPS endpoint identity checking in supporting TLS engines | **Never disable** to bypass hostname mismatch errors |
+| `setServerNames(List<SNIServerName>)` | Controls SNI in supporting engines/sockets | SNI is a virtual-host selection hint; **it does not replace** hostname verification |
+| `setApplicationProtocols(String[])` | ALPN protocol names when using compatible engines/sockets | `HttpClient` may **manage the ALPN list internally**; do not set it arbitrarily on the HTTP client |
+| `getProtocols()` / `getCipherSuites()` | Reads back configured values | Not proof that TLS actually negotiated those values |
 
-Javadoc của `HttpClient.Builder.sslParameters(...)` lưu ý **các thông số do HTTP client quản lý bên trong, như ALPN application protocol list, có thể bị bỏ qua**. Vì vậy không nên dùng `SSLParameters.setApplicationProtocols(...)` để ép `HttpClient` sử dụng HTTP/2; `HttpClient.Builder.version(HTTP_2)` chỉ là **HTTP version preference**, và phiên bản thực tế còn phụ thuộc thương lượng với server.
+The `HttpClient.Builder.sslParameters(...)` Javadoc notes that **parameters managed internally by the HTTP client, such as the ALPN application protocol list, may be ignored**. Therefore, do not use `SSLParameters.setApplicationProtocols(...)` to force `HttpClient` to use HTTP/2; `HttpClient.Builder.version(HTTP_2)` is only an **HTTP version preference**, and the actual version depends on server negotiation.
 
-Cũng cần phân biệt **supported** và **enabled**:
+Also distinguish **supported** from **enabled**:
 
-- `getSupportedSSLParameters()` cho biết provider có khả năng triển khai thuật toán/phiên bản nào.
-- `getDefaultSSLParameters()` cho biết lựa chọn mặc định của context.
-- Các quy tắc `jdk.tls.disabledAlgorithms` và chính sách bảo mật JVM có thể vô hiệu hóa một thuật toán dù nó xuất hiện trong danh sách hỗ trợ.
-- Phiên bản và cipher cuối cùng chỉ biết sau một TLS handshake thành công.
+- `getSupportedSSLParameters()` indicates which algorithms/versions the provider is capable of implementing.
+- `getDefaultSSLParameters()` indicates the context's default selection.
+- `jdk.tls.disabledAlgorithms` rules and JVM security policies can disable an algorithm even if it appears in the supported list.
+- The final version and cipher are only known after a successful TLS handshake.
 
-### 5.2. Chọn TLS 1.2/1.3 theo khả năng provider
+### 5.2. Selecting TLS 1.2/1.3 based on provider capabilities
 
 ```java
 List<String> supported = Arrays.asList(
@@ -170,15 +170,15 @@ params.setProtocols(chosen.toArray(new String[0]));
 params.setEndpointIdentificationAlgorithm("HTTPS");
 ```
 
-Đây là **đoạn minh họa** cần import `SSLContext`, `SSLParameters`, `List`, `Arrays`, `Stream`, `Collectors` và khai báo `context` đã khởi tạo. Ví dụ hoàn chỉnh ở mục 8.
+This is an **illustrative snippet** requiring imports for `SSLContext`, `SSLParameters`, `List`, `Arrays`, `Stream`, `Collectors` and an initialized `context`. A complete runnable example is in section 8.
 
-Ưu tiên lấy `context.getDefaultSSLParameters()` rồi thay **chỉ tham số cần thiết**, thay vì tự tạo một đối tượng rỗng và bỏ qua những thiết lập mặc định có ích. Mã trên minh họa quy tắc giới hạn TLS khi ứng dụng có chính sách riêng; nó **không bảo đảm handshake thành công**, vì certificate, hostname, server support và security policy còn phải đúng.
+Prefer obtaining `context.getDefaultSSLParameters()` and modifying **only the needed parameters**, rather than constructing an empty object and losing useful defaults. The code above illustrates restricting TLS when an application has its own policy; it **does not guarantee handshake success**, as certificate, hostname, server support, and security policy must also align.
 
-### 5.3. Bản sao của `SSLParameters` trên HttpClient
+### 5.3. Defensive copying of `SSLParameters` in HttpClient
 
-Java 11 `HttpClient.Builder.sslParameters(parameters)` **sao chép nội dung** đối tượng `SSLParameters` được truyền vào. `HttpClient.sslParameters()` cũng **trả một bản sao** cấu hình SSLParameters của client.
+Java 11 `HttpClient.Builder.sslParameters(parameters)` **copies the contents** of the passed `SSLParameters` object. `HttpClient.sslParameters()` also **returns a copy** of the client's SSLParameters configuration.
 
-Hệ quả:
+Consequence:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -186,82 +186,82 @@ HttpClient client = HttpClient.newBuilder()
         .sslParameters(params)
         .build();
 
-// Sửa 'params' sau đó không sửa cấu hình đã lưu trong client.
+// Mutating 'params' afterwards does not alter the configuration stored in the client.
 SSLParameters exported = client.sslParameters();
-// Sửa 'exported' cũng không chỉnh client.
+// Mutating 'exported' does not modify the client either.
 ```
 
-Không coi `SSLParameters` là công tắc live để thay đổi một `HttpClient` đã tạo. Khi cần một chính sách TLS khác, tạo client mới đã được cấu hình phù hợp. Không chỉnh system-wide `SSLContext.setDefault(...)` với hy vọng tác động đến những `HttpClient` đã xây: Javadoc nói giá trị mặc định được lấy tại thời điểm tạo client.
+Do not treat `SSLParameters` as a live switch to mutate an already-built `HttpClient`. When a different TLS policy is needed, build a new appropriately configured client. Do not call system-wide `SSLContext.setDefault(...)` hoping to affect already-built `HttpClient` instances: the Javadoc states defaults are read at client creation time.
 
-## 6. Chứng chỉ X.509: chain, trust anchor và tên máy chủ
+## 6. X.509 certificates: chain, trust anchor, and hostname
 
-### 6.1. Chứng chỉ dùng để chứng minh điều gì?
+### 6.1. What does a certificate prove?
 
-Một certificate X.509 của HTTPS server thường chứa:
+An HTTPS server's X.509 certificate typically contains:
 
-- **Subject** và **Subject Alternative Name (SAN)**: định danh được chứng chỉ đại diện. Với HTTPS, hostname cần khớp định danh phù hợp, ưu tiên DNS SAN.
-- **Issuer**: tổ chức/chứng chỉ đã ký cho subject.
-- **Public key**: khóa công khai gắn với danh tính được chứng thực.
-- **Not Before / Not After**: khoảng thời gian hiệu lực.
-- **Key Usage / Extended Key Usage** và các extension: giới hạn mục đích sử dụng.
-- **Digital signature** của issuer, cho phép xây dựng và xác minh certificate path.
+- **Subject** and **Subject Alternative Name (SAN)**: the identities the certificate is authorized to represent. For HTTPS, the hostname must match an appropriate identity, preferring DNS SANs.
+- **Issuer**: the organization/certificate that signed the subject.
+- **Public key**: the public key bound to the certified identity.
+- **Not Before / Not After**: validity time window.
+- **Key Usage / Extended Key Usage** and extensions: constraints on permitted usage.
+- **Digital signature** of the issuer, enabling certificate path construction and verification.
 
-Một certificate thường được phát hành bởi intermediate CA và dẫn đến root CA (trust anchor) trong truststore. Server cần cung cấp chain đủ phù hợp để client xác minh; một số client có thể tìm được intermediate theo cơ chế khác nhưng không nên mặc định như vậy.
+A certificate is commonly issued by an intermediate CA leading back to a root CA (trust anchor) in the truststore. The server should provide a sufficient chain for the client to verify; some clients may discover intermediates by other mechanisms, though you should not assume that.
 
-**Chỉ parse được chứng chỉ không đồng nghĩa tin cậy.** `CertificateFactory.getInstance("X.509")` có thể tạo `X509Certificate` từ PEM/DER nhưng **không tự kiểm tra chain đến trust anchor hoặc hostname**.
+**Merely parsing a certificate does not mean trusting it.** `CertificateFactory.getInstance("X.509")` can construct an `X509Certificate` from PEM/DER, yet **does not verify the chain to a trust anchor or check the hostname**.
 
-### 6.2. Kiểm tra ngày hiệu lực không phải là xác thực toàn diện
+### 6.2. Checking validity dates is not full validation
 
 ```java
 try (InputStream in = Files.newInputStream(certPath)) {
     CertificateFactory factory = CertificateFactory.getInstance("X.509");
     X509Certificate cert = (X509Certificate) factory.generateCertificate(in);
-    cert.checkValidity(); // Chỉ kiểm tra notBefore/notAfter tại thời điểm hiện tại.
+    cert.checkValidity(); // Only checks notBefore/notAfter against current time.
     System.out.println(cert.getSubjectX500Principal());
     System.out.println(cert.getIssuerX500Principal());
 }
 ```
 
-Mã này là đoạn minh họa; cần `import java.nio.file.Files, Path;`, `java.io.InputStream`, `java.security.cert.CertificateFactory` và `X509Certificate`, cùng biến `certPath`.
+This is an **illustrative snippet**; it requires `import java.nio.file.Files, Path;`, `java.io.InputStream`, `java.security.cert.CertificateFactory`, `X509Certificate`, and variable `certPath`.
 
-- `checkValidity()` kiểm tra certificate có nằm trong khoảng thời gian hiệu lực hay không; **không xác nhận chữ ký/issuer/CA trust hoặc hostname**.
-- Dùng `getSubjectX500Principal()` và `getIssuerX500Principal()` (không dùng các API DN cũ không còn được ưu tiên).
-- Muốn đánh giá certificate chain đầy đủ, dùng **PKIX/TrustManager** với trust anchor/chính sách cụ thể; trong HTTPS để `HttpClient` cùng JSSE thực hiện trong TLS handshake.
+- `checkValidity()` checks whether the certificate is within its validity dates; **it does not verify the signature/issuer/CA trust or hostname**.
+- Use `getSubjectX500Principal()` and `getIssuerX500Principal()` (avoid older deprecated DN APIs).
+- To evaluate the full certificate chain, use **PKIX/TrustManager** with explicit trust anchors/policies; for HTTPS, let `HttpClient` and JSSE perform this during the TLS handshake.
 
-### 6.3. Hostname verification là bước tách biệt với CA trust
+### 6.3. Hostname verification is a separate step from CA trust
 
-Một server có chứng chỉ ký bởi CA uy tín **vẫn không hợp lệ cho mọi tên miền**. Nếu bạn gọi `https://api.example.com` nhưng certificate chỉ hợp lệ cho `other.example.com`, hostname verification phải từ chối.
+A server presenting a certificate signed by a reputable CA **is still not valid for every domain name**. If you call `https://api.example.com` while the certificate is only valid for `other.example.com`, hostname verification must reject it.
 
-`SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` minh họa việc yêu cầu kiểm tra endpoint identity. Với `HttpClient` chuẩn, không tự tắt hostname verification hoặc dùng system property nội bộ để vượt qua hostname mismatch. Đừng “sửa” lỗi bằng cách chuyển từ hostname sang địa chỉ IP nếu certificate chỉ ghi DNS SAN; kết nối bằng IP cần certificate có IP SAN hợp lệ.
+`SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` illustrates requiring endpoint identity checking. With the standard `HttpClient`, do not disable hostname verification or use internal system properties to bypass hostname mismatches. Do not "fix" an error by switching from a hostname to an IP address if the certificate only lists a DNS SAN; connecting by IP requires a certificate with a matching IP SAN.
 
-**SNI không phải hostname verification:** SNI truyền tên host cho server để server chọn certificate đúng virtual host; việc tên trên certificate có khớp endpoint không vẫn phải được xác minh.
+**SNI is not hostname verification:** SNI sends the hostname to the server so the server picks the right virtual-host certificate; whether the name on the returned certificate matches the endpoint must still be verified.
 
-## 7. Truststore, keystore và cấu hình CA nội bộ/mTLS
+## 7. Truststore, keystore, and internal CA / mTLS configuration
 
-### 7.1. Truststore: chứng chỉ nào được tin?
+### 7.1. Truststore: which certificates are trusted?
 
-JDK/JSSE thường sử dụng truststore mặc định hoặc truststore đã được chỉ định trong cấu hình hệ thống; ví dụ `java.home/lib/security/cacerts` hay truststore được cấu hình bằng các thuộc tính `javax.net.ssl.trustStore`. Cách lựa chọn cụ thể tùy provider, nền tảng và bảo mật JVM; không đoán mặc định chỉ từ tên một file.
+The JDK/JSSE typically uses a default truststore or one specified in system configuration; for example, `java.home/lib/security/cacerts` or a truststore configured via `javax.net.ssl.trustStore` properties. The exact selection depends on the provider, platform, and JVM security configuration; do not guess solely from a filename.
 
-Khi gọi HTTPS đến dịch vụ **CA nội bộ** chưa nằm trong truststore mặc định, có thể tạo **truststore riêng của ứng dụng** chứa CA được xác minh. Đừng tải certificate từ một kết nối đang không đáng tin rồi tự động chấp nhận nó: phải kiểm tra nguồn, fingerprint, chính sách cấp phát qua **kênh đáng tin cậy**.
+When calling HTTPS to an **internal CA** service not in the default truststore, you can create an **application-specific truststore** containing the verified CA. Never download a certificate over an untrusted connection and automatically trust it: verify the source, fingerprint, and issuance policy through a **trusted channel**.
 
-Một cách xem certificate với công cụ hiện hành của JDK:
+One way to inspect a certificate with the current JDK tool:
 
 ```bash
 keytool -printcert -file corp-ca.pem
 ```
 
-Lệnh này chỉ **in thông tin**; hãy đối chiếu fingerprint SHA-256 với nguồn đáng tin (ví dụ nhóm quản trị PKI) trước khi nhập certificate. Để import CA đã kiểm tra:
+This command only **prints information**; verify the SHA-256 fingerprint against a trusted source (such as the PKI administration team) before importing the certificate. To import a verified CA:
 
 ```bash
 keytool -importcert -alias corp-root -file corp-ca.pem \
     -keystore corp-trust.p12 -storetype PKCS12
 ```
 
-Đây là cú pháp shell minh họa Unix; trên Windows/PowerShell, viết các đối số trên **một dòng** (hoặc dùng cách nối dòng của PowerShell). Không đặt mật khẩu truststore ngay trong lệnh hoặc log vì có thể lộ qua process list/shell history; để công cụ hỏi mật khẩu hoặc dùng cơ chế quản lý bí mật của môi trường.
+This is Unix shell syntax; on Windows/PowerShell, write arguments on **one line** (or use PowerShell line continuation). Never put truststore passwords directly on the command line or in logs where they can leak through process lists/shell history; let the tool prompt for the password or use the environment's secret-management mechanism.
 
-### 7.2. Tạo SSLContext sử dụng truststore riêng
+### 7.2. Creating an SSLContext from a dedicated truststore
 
-Giả sử ứng dụng **đã có** `corp-trust.p12` đáng tin và một mật khẩu `char[]` được lấy từ secret manager. Mẫu Java 11:
+Suppose the application **already has** a trusted `corp-trust.p12` and a `char[]` password fetched from a secret manager. Java 11 pattern:
 
 ```java
 static SSLContext contextFromTruststore(Path path, char[] password)
@@ -281,9 +281,9 @@ static SSLContext contextFromTruststore(Path path, char[] password)
 }
 ```
 
-Đây là **phương thức minh họa**, không chạy độc lập: cần import `Path`, `Files`, `InputStream`, `KeyStore`, `TrustManagerFactory`, `SSLContext` và `SecureRandom` và đặt trong class. Nó giả định password và truststore đã tồn tại; chương trình runnable ở mục 8 không yêu cầu file.
+This is an **illustrative method**, not standalone: it requires imports for `Path`, `Files`, `InputStream`, `KeyStore`, `TrustManagerFactory`, `SSLContext`, and `SecureRandom` inside a class. It assumes the password and truststore already exist; the runnable program in section 8 requires no external files.
 
-Sau đó:
+Then:
 
 ```java
 SSLContext context = contextFromTruststore(trustPath, trustPassword);
@@ -292,17 +292,17 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-**Rất quan trọng:** khi khởi tạo `TrustManagerFactory` bằng `trust`, bạn đang chọn **các trust anchors từ truststore riêng này**. Không tự động cho rằng CA công khai mặc định vẫn được gộp vào truststore đó. Nếu cần vừa tin CA nội bộ vừa tin các CA mặc định, hãy thiết kế việc **hợp nhất các trust anchors** qua quy trình quản trị tin cậy, hoặc sử dụng cơ chế trust manager kết hợp có kiểm chứng; đừng vô tình thay thế toàn bộ hệ thống trust.
+**Very important:** initializing `TrustManagerFactory` with `trust` selects **the trust anchors from that custom truststore**. Do not assume default public CAs are automatically merged into that truststore. If you need to trust both an internal CA and default CAs, design an explicit **merged trust-anchor set** via a trust-governance process, or use a verified combined trust manager; never accidentally wipe out the rest of your trust system.
 
-Chỉ dùng **CA/root/intermediate được ủy quyền thực sự**; tránh đưa mọi certificate không kiểm chứng vào truststore, tránh bỏ qua chain validation.
+Include only **authorized CA/root/intermediate certificates**; avoid stuffing unverified certificates into the truststore and avoid bypassing chain validation.
 
-### 7.3. Keystore và mTLS (client authentication)
+### 7.3. Keystore and mTLS (client authentication)
 
-Với HTTPS thông thường, server gửi certificate để client xác thực server. Với **mTLS**, server còn yêu cầu client trình danh tính **client certificate cùng private key**. Để Java client có thể trả lời, thường dùng `KeyManagerFactory`:
+In normal HTTPS, the server sends its certificate so the client authenticates the server. In **mTLS**, the server also requires the client to present a **client certificate and private key**. To enable the Java client to respond, `KeyManagerFactory` is typically used:
 
 ```java
-// Minh họa: đã có clientStore là PKCS12 KeyStore chứa
-// private key + client certificate chain và có keyPassword.
+// Illustration: assumes clientStore is a PKCS12 KeyStore containing
+// private key + client certificate chain and keyPassword is provided.
 KeyManagerFactory kmf = KeyManagerFactory.getInstance(
         KeyManagerFactory.getDefaultAlgorithm());
 kmf.init(clientStore, keyPassword);
@@ -314,17 +314,17 @@ mtlsContext.init(
         new SecureRandom());
 ```
 
-Đây là **mã minh họa**: cần khai báo `clientStore`, `keyPassword`, `tmf`, import tương ứng; phải có credential thật được bảo vệ. Không hardcode password, không commit private key hay PKCS12 có khóa vào repository, không gửi private key vào HTTP header.
+This is **illustrative code**: `clientStore`, `keyPassword`, `tmf`, and corresponding imports must be provided, with real protected credentials. Never hard-code passwords, commit private keys or password-protected PKCS12 files into repositories, or place private keys in HTTP headers.
 
-**`SSLParameters.setNeedClientAuth(true)` không phải cách chính để cung cấp client certificate trên `HttpClient`.** Đây là tham số thường liên quan hành vi endpoint ở chế độ server trong TLS engine; để client đáp ứng yêu cầu mTLS, cần **KeyManager** đã được cấp đúng khóa và certificate chain cùng chính sách phía server.
+**`SSLParameters.setNeedClientAuth(true)` is not the primary way to supply a client certificate on `HttpClient`.** That parameter relates to server-mode endpoint behavior in TLS engines; for a client to answer an mTLS request, it needs a **`KeyManager`** configured with the right key and certificate chain matching the server's trust policy.
 
-Nếu server không yêu cầu certificate client, việc có KeyManager không tự bảo đảm nó sẽ trình certificate. Việc chọn client certificate phụ thuộc server request và thuật toán/lựa chọn của KeyManager.
+If the server does not request a client certificate, having a KeyManager does not force one to be sent. Client certificate selection depends on the server's certificate request and the KeyManager's selection logic.
 
-## 8. Chương trình Java 11 hoàn chỉnh — cấu hình TLS an toàn, không cần Internet
+## 8. Complete Java 11 program — safe TLS configuration, no Internet required
 
-Chương trình dưới đây **không gửi request qua mạng**. Nó tạo TrustManagerFactory dùng truststore mặc định, tạo `SSLContext("TLS")`, chọn TLS 1.2/1.3 nếu provider hỗ trợ, cấu hình endpoint identification `HTTPS`, tạo `HttpClient` rồi kiểm tra việc **copy `SSLParameters`** và khả năng dùng X.509 CertificateFactory.
+The program below **sends no network requests**. It creates a `TrustManagerFactory` using the default truststore, creates `SSLContext("TLS")`, selects TLS 1.2/1.3 if supported by the provider, configures `HTTPS` endpoint identification, builds an `HttpClient`, and verifies **defensive copying of `SSLParameters`** as well as X.509 `CertificateFactory` availability.
 
-Tạo tệp **`HttpsTlsConfigDemo.java`**:
+Create file **`HttpsTlsConfigDemo.java`**:
 
 ```java
 import java.net.http.HttpClient;
@@ -393,14 +393,14 @@ public class HttpsTlsConfigDemo {
 }
 ```
 
-Biên dịch và chạy trên **JDK 11 trở lên**:
+Compile and run on **JDK 11 or later**:
 
 ```bash
 javac --release 11 -encoding UTF-8 HttpsTlsConfigDemo.java
 java HttpsTlsConfigDemo
 ```
 
-**Đầu ra đã kiểm thử trong môi trường JDK có TLS 1.2/1.3 và trust manager mặc định:**
+**Output verified in a JDK environment with TLS 1.2/1.3 and default trust managers:**
 
 ```text
 same SSLContext: true
@@ -413,74 +413,74 @@ X509 certificate factory: X.509
 default client has SSLContext: true
 ```
 
-Giải thích:
+Explanation:
 
-1. `tmf.init((KeyStore) null)` yêu cầu provider sử dụng **cấu hình trust material mặc định** theo JSSE. Đây không phải hành động bỏ qua trust validation. Một môi trường tùy biến có thể có truststore khác hoặc cấu hình khác.
-2. `SSLContext.getInstance("TLS")` kết hợp `context.init(...)` tạo context TLS đã có trust managers. Ví dụ không cấp private key phía client vì không làm mTLS.
-3. `chosen` chỉ chứa tên `TLSv1.3` và/hoặc `TLSv1.2` do provider liệt kê là supported. Nếu không có phiên bản hiện đại, chương trình dừng, **không tự fallback xuống TLS 1.0/1.1**.
-4. `parameters.setEndpointIdentificationAlgorithm("HTTPS")` giữ ý định xác minh endpoint. Nhưng ví dụ không thực hiện handshake; chỉ khẳng định cấu hình đã được truyền vào client.
-5. Sau khi build, thay đổi `parameters` gốc **không thay đổi** cấu hình trên client, và thay đổi object được trả về từ `client.sslParameters()` cũng không đổi client, do cơ chế copy.
-6. `CertificateFactory.getInstance("X.509")` chỉ chứng minh JDK cung cấp khả năng **parse loại chứng chỉ X.509**; nó không tạo hay validate một certificate chain trong chương trình này.
-7. `HttpClient.newHttpClient()` có SSLContext mặc định. Bài test không chứng minh server cụ thể có certificate hợp lệ hay TLS handshake thành công vì **không có kết nối mạng**.
+1. `tmf.init((KeyStore) null)` asks the provider to use the **default trust material configuration** per JSSE. This is not bypassing trust validation. A customized environment may have a different truststore or configuration.
+2. `SSLContext.getInstance("TLS")` combined with `context.init(...)` creates a TLS context with trust managers. The example supplies no client private key because it does not perform mTLS.
+3. `chosen` contains only `TLSv1.3` and/or `TLSv1.2` as listed by the provider as supported. If neither modern version is present, the program stops rather than **falling back to TLS 1.0/1.1**.
+4. `parameters.setEndpointIdentificationAlgorithm("HTTPS")` retains endpoint verification intent. However, the example performs no handshake; it only confirms the configuration was passed to the client.
+5. After building, mutating the original `parameters` **does not alter** the client's stored configuration, and mutating the object returned by `client.sslParameters()` does not alter the client either, due to copying.
+6. `CertificateFactory.getInstance("X.509")` only proves the JDK provides the capability to **parse X.509 certificates**; it does not build or validate a certificate chain in this program.
+7. `HttpClient.newHttpClient()` has a default SSLContext. This test does not prove any specific server has a valid certificate or that a TLS handshake succeeds because **no network connection is made**.
 
-Các dòng boolean trên có thể phụ thuộc provider/security policy trong môi trường được cấu hình khác biệt. Khi dùng một JDK 11+ chuẩn với cấu hình TLS phù hợp, kết quả mẫu đã được xác minh; ứng dụng production cần kiểm thử HTTPS handshake thật với endpoint dự kiến.
+Those boolean lines can depend on providers/security policies in customized environments. On a standard JDK 11+ with proper TLS configuration, the sample output is verified; production applications must test real HTTPS handshakes against their intended endpoints.
 
-## 9. Phân biệt certificate parsing, validity, chain và hostname
+## 9. Distinguishing certificate parsing, validity, chain, and hostname
 
-Đây là bốn mức khác nhau, cần nhớ khi debug:
+These are four distinct levels to keep in mind when debugging:
 
-| Kiểm tra | Điều nó xác nhận | Công cụ/khái niệm |
+| Check | What it confirms | Tool/concept |
 | --- | --- | --- |
-| **Parse** | Byte có thể biểu diễn certificate X.509 đúng định dạng | `CertificateFactory.generateCertificate` |
-| **Validity period** | Chứng chỉ chưa quá hạn hoặc chưa tới ngày hiệu lực | `X509Certificate.checkValidity` |
-| **Certificate path trust** | Chuỗi chữ ký/các ràng buộc certificate dẫn tới trust anchor tin cậy theo chính sách | `TrustManager`, PKIX |
-| **Hostname/endpoint identification** | Certificate có định danh phù hợp đúng host đang kết nối | `SSLParameters` / kiểm tra danh tính endpoint trong TLS client |
+| **Parse** | Bytes represent a syntactically valid X.509 certificate | `CertificateFactory.generateCertificate` |
+| **Validity period** | Certificate is neither expired nor not-yet-valid | `X509Certificate.checkValidity` |
+| **Certificate path trust** | Signature chain/constraints lead to a trusted anchor per policy | `TrustManager`, PKIX |
+| **Hostname/endpoint identification** | Certificate carries an identity matching the connected host | `SSLParameters` / TLS client endpoint identity check |
 
-**Chỉ thành công ở một trong bốn bước không chứng minh những bước còn lại đúng.** Đặc biệt, tự gọi `checkValidity()` rồi chấp nhận một certificate tự ký chưa được tin cậy là sai. Tương tự, chứng chỉ do CA hợp lệ cấp nhưng dành cho **host khác** cũng phải bị từ chối.
+**Succeeding at one of the four steps does not prove the remaining steps pass.** In particular, calling `checkValidity()` alone and accepting an untrusted self-signed certificate is wrong. Likewise, a certificate issued by a valid CA for a **different host** must also be rejected.
 
-Về chứng chỉ tự ký: có thể sử dụng trong môi trường kiểm thử có **trust anchor được cấu hình rõ và đã được xác minh**; không đồng nghĩa với việc tắt hết kiểm tra. Trong production, dùng CA phù hợp, theo dõi cấp phát và gia hạn chứng chỉ.
+Regarding self-signed certificates: they may be used in test environments with an **explicitly configured and verified trust anchor**; that does not mean turning off all checks. In production, use an appropriate CA and monitor issuance and renewal.
 
-## 10. Lỗi thường gặp khi gọi HTTPS bằng Java 11
+## 10. Common errors when calling HTTPS in Java 11
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý an toàn |
+| Symptom | Possible cause | Safe remediation |
 | --- | --- | --- |
-| `SSLHandshakeException` với `PKIX path building failed` | Không tìm được certificate chain tin cậy tới trust anchor; thiếu CA/intermediate hoặc trỏ nhầm truststore | Kiểm tra chain server, truststore JVM/app thực tế, CA nội bộ, chính sách PKIX |
-| `SSLHandshakeException` liên quan `No subject alternative names` hoặc hostname | Certificate không khớp host/IP được gọi | Sửa tên host, DNS/SAN và cấp lại certificate; **không tắt hostname verification** |
-| `CertificateExpiredException` / `CertificateNotYetValidException` | Chứng chỉ ngoài thời gian hiệu lực hoặc đồng hồ hệ thống sai | Kiểm tra thời gian và gia hạn/cấp lại certificate |
-| `handshake_failure` / `protocol_version` | Không có phiên bản TLS/cipher suite chung hoặc yêu cầu client auth chưa đáp ứng | Kiểm tra TLS 1.2/1.3, cipher, key/cert mTLS và chính sách server |
-| Chạy được trên máy phát triển nhưng fail ở server | Khác Java runtime, truststore, CA, proxy/TLS inspection, DNS, hệ điều hành | So sánh cấu hình TLS, trust material và kết nối thực tế ở hai môi trường |
-| Chỉ HTTPS nội bộ bị fail | CA nội bộ chưa được tin cậy hoặc server thiếu intermediate | Nhập CA nội bộ **đã xác minh** vào truststore đúng phạm vi; sửa chain server |
-| mTLS báo `bad_certificate` / `certificate_required` | Client không có certificate/private key phù hợp hoặc server không tin CA của client | Cấu hình `KeyManagerFactory` với client keystore đúng; kiểm tra server trust |
-| Dùng `SSLParameters.setProtocols(...)` mà không kết nối được | Phiên bản đặt không được hỗ trợ/bị policy vô hiệu hóa hoặc server không hỗ trợ | Kiểm tra provider, security properties và server; không hạ cấp xuống phiên bản yếu |
-| `client.sslParameters()` khác đối tượng `params` vừa sửa | `sslParameters` sao chép cấu hình | Tạo client mới với chính sách mới; không đợi bản sao tự cập nhật |
-| Thay default SSLContext rồi client cũ vẫn dùng cấu hình cũ | HttpClient nhận cấu hình tại lúc được tạo | Xây client mới khi cần thay TLS configuration |
-| Nhầm `SSLContext` với client certificate | Context chỉ giữ/cấp phát TLS machinery; cert/key nằm trong keystore và KeyManager | Nắm đúng vai trò `KeyManager`, `TrustManager` và SSLContext |
+| `SSLHandshakeException` with `PKIX path building failed` | Cannot build a trusted certificate chain to a trust anchor; missing CA/intermediate or wrong truststore | Inspect server chain, actual JVM/app truststore, internal CA, PKIX policy |
+| `SSLHandshakeException` involving `No subject alternative names` or hostname | Certificate does not match called host/IP | Fix hostname, DNS/SAN, and reissue certificate; **do not disable hostname verification** |
+| `CertificateExpiredException` / `CertificateNotYetValidException` | Certificate outside validity dates or wrong system clock | Check system time and renew/reissue certificate |
+| `handshake_failure` / `protocol_version` | No common TLS version/cipher suite or unmet client auth requirement | Check TLS 1.2/1.3, ciphers, mTLS key/cert, and server policy |
+| Works on dev machine, fails on server | Different Java runtime, truststore, CAs, proxy/TLS inspection, DNS, OS | Compare TLS settings, trust material, and live connections across environments |
+| Only internal HTTPS fails | Internal CA not trusted or server missing intermediate | Import **verified** internal CA into scoped truststore; fix server chain |
+| mTLS reports `bad_certificate` / `certificate_required` | Client lacks matching certificate/private key or server does not trust client's CA | Configure `KeyManagerFactory` with proper client keystore; check server trust |
+| Using `SSLParameters.setProtocols(...)` fails to connect | Configured version unsupported/disabled by policy or unsupported by server | Check provider, security properties, and server; do not downgrade to weak versions |
+| `client.sslParameters()` differs from recently modified `params` | `sslParameters` copies configuration | Build a new client with the new policy; do not expect copies to auto-update |
+| Changed default SSLContext, yet old clients keep old config | HttpClient captures defaults at creation time | Build a new client when TLS configuration must change |
+| Confusing `SSLContext` with client certificate | Context holds/provides TLS machinery; certs/keys live in keystore and KeyManager | Understand roles of `KeyManager`, `TrustManager`, and `SSLContext` |
 
-**Không dùng “trust-all” TrustManager** kiểu `checkServerTrusted(...)` để trống, không dùng `HostnameVerifier` luôn trả `true`, không tắt hostname verification bằng tùy chọn nội bộ của JDK để làm mất lỗi. Các cách này biến lỗi cấu hình thành **lỗ hổng man-in-the-middle**, khiến kết nối trông có vẻ thành công nhưng không xác thực đúng đối tác.
+**Never use a "trust-all" TrustManager** with an empty `checkServerTrusted(...)`, never use a `HostnameVerifier` returning `true`, and never disable hostname verification with JDK internal flags to silence errors. Those workarounds turn configuration mistakes into **man-in-the-middle vulnerabilities**, making connections appear to succeed without authenticating the peer.
 
-### Gợi ý debug có kiểm soát
+### Controlled debugging hints
 
-Với JSSE JDK, có thể bật chẩn đoán **tạm thời**:
+With JDK JSSE, you can enable diagnostics **temporarily**:
 
 ```bash
 java -Djavax.net.debug=ssl,handshake YourApp
 ```
 
-Đây là lệnh ví dụ; class `YourApp` phải tồn tại và tên class phù hợp. Log debug TLS có thể chứa nhiều metadata và thông tin nhạy cảm; không bật thường xuyên trong production, không công khai log/credential.
+This is an example command; class `YourApp` must exist with the proper name. TLS debug logs can contain extensive metadata and sensitive details; never leave them enabled routinely in production or expose logs/credentials publicly.
 
-Đối với truststore/CA, đối chiếu các yếu tố: truststore thật đang được load, chain được server gửi, certificate hostname/SAN, ngày hết hạn, security policy, TLS version/cipher suite. Không quy lỗi `PKIX path building failed` cho sai `Content-Type`/HTTP status: đây là lỗi xảy ra **trước tầng HTTP ứng dụng**.
+For truststore/CA issues, inspect: which truststore is actually loaded, the chain sent by the server, certificate hostname/SANs, expiration dates, security policy, and TLS version/cipher suite. Do not blame `PKIX path building failed` on a wrong `Content-Type` or HTTP status: it happens **below the HTTP application layer**.
 
-## 11. Những lưu ý hiện đại khi cấu hình TLS
+## 11. Modern considerations when configuring TLS
 
-### 11.1. Dùng TLS hiện đại, không nới lỏng policy
+### 11.1. Use modern TLS; do not weaken policy
 
-TLS 1.2 và TLS 1.3 vẫn là những lựa chọn phù hợp cho hệ thống hiện đại. JDK và security provider có thể loại bỏ thuật toán yếu theo `jdk.tls.disabledAlgorithms`; đừng sửa security policy để khôi phục RC4, SSLv3, TLS 1.0/1.1 hoặc thuật toán ký yếu.
+TLS 1.2 and TLS 1.3 remain appropriate choices for modern systems. JDKs and security providers remove weak algorithms via `jdk.tls.disabledAlgorithms`; never edit security policy to re-enable RC4, SSLv3, TLS 1.0/1.1, or weak signature algorithms.
 
-Thực tế, JDK được cập nhật định kỳ thay đổi danh sách CA, chính sách thuật toán và bảo mật TLS. Khi triển khai, xác minh theo **JDK runtime đang dùng** và cập nhật bản vá định kỳ; không sao chép cứng một danh sách cipher từ ví dụ cũ nếu chưa đánh giá.
+In practice, periodic JDK updates change CA lists, algorithm policies, and TLS hardening. At deployment time, verify against the **actual target JDK runtime** and apply updates regularly; never hard-code a cipher list copied from an old example without evaluating it.
 
-### 11.2. Không tự ép ALPN/HTTP2 qua SSLParameters
+### 11.2. Do not force ALPN/HTTP2 via SSLParameters
 
-HTTPS chạy HTTP/2 thường dựa vào ALPN. Theo Javadoc, HTTP client **quản lý một số thông số SSLParameters bên trong**, chẳng hạn danh sách application protocols; giá trị tự đặt có thể bị bỏ qua. Nếu cần ưu tiên HTTP/2:
+HTTPS running HTTP/2 typically relies on ALPN. Per the Javadoc, the HTTP client **manages certain SSLParameters internally**, such as the application protocols list; user-set values may be ignored. To prefer HTTP/2:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -488,58 +488,58 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-**HTTP_2 là lựa chọn ưu tiên**, không phải bảo đảm. Sau khi gửi, kiểm tra `HttpResponse.version()` để biết giao thức thực tế. Đừng nhầm `HTTP_2` với `TLSv1.2/TLSv1.3`.
+**`HTTP_2` is a preference**, not a guarantee. After sending, check `HttpResponse.version()` for the negotiated protocol. Do not confuse `HTTP_2` with `TLSv1.2/TLSv1.3`.
 
-### 11.3. Theo dõi certificate lifecycle
+### 11.3. Monitor certificate lifecycle
 
-- Giữ danh sách các CA được phép tin theo nguyên tắc **least privilege**; kiểm tra nguồn và fingerprint trước khi cấp quyền tin.
-- Lên lịch gia hạn certificate trước `NotAfter`; lưu ý việc thay đổi intermediate/root CA có thể đòi cập nhật truststore.
-- Khi xử lý **certificate revocation**, đừng khẳng định JDK mặc định luôn kiểm tra OCSP/CRL trong mọi cấu hình: chính sách PKIX/JSSE phải được thiết kế và bật có chủ đích nếu nghiệp vụ yêu cầu.
-- Tránh hardcode mật khẩu, private key, token hay nội dung keystore vào repository; dùng secret manager/cơ chế quản trị khóa phù hợp.
-- Không tự dùng một certificate bất kỳ làm CA tin cậy chỉ vì certificate đó đã được server gửi.
-- Phân biệt lỗi TLS handshake với lỗi HTTP 401/403/500; logging, metrics, retry và bảo mật cần xử lý theo từng tầng.
+- Keep the list of trusted CAs minimal following **least privilege**; verify sources and fingerprints before granting trust.
+- Schedule certificate renewals before `NotAfter`; note that rotating intermediate/root CAs may require truststore updates.
+- Regarding **certificate revocation**, do not claim the JDK always checks OCSP/CRL by default in every configuration: PKIX/JSSE policies must be designed and enabled intentionally if business requirements demand it.
+- Avoid hard-coding passwords, private keys, tokens, or keystore contents in repositories; use a secret manager or key-management workflow.
+- Never automatically trust an arbitrary certificate as a CA simply because the server presented it.
+- Distinguish TLS handshake errors from HTTP 401/403/500 responses; handle logging, metrics, retries, and security per layer.
 
-## 12. Ôn tập nhanh
+## 12. Quick review
 
-**Câu 1.** Khi nào nên dùng `HttpClient.newHttpClient()` thay vì cấu hình SSLContext?  
-**Trả lời:** Với HTTPS thông thường sử dụng CA được JDK tin cậy và không yêu cầu mTLS hay chính sách TLS riêng, default thường là lựa chọn phù hợp.
+**Q1.** When should you use `HttpClient.newHttpClient()` instead of configuring an SSLContext?  
+**Answer:** For standard HTTPS using JDK-trusted CAs without mTLS or custom TLS policies, the default is usually the right choice.
 
-**Câu 2.** `SSLContext` khác `SSLParameters` ra sao?  
-**Trả lời:** SSLContext quản lý nền tảng TLS, key/trust managers và random; SSLParameters cấu hình các lựa chọn handshake như protocol, cipher và endpoint identification.
+**Q2.** How does `SSLContext` differ from `SSLParameters`?  
+**Answer:** `SSLContext` manages the TLS foundation, key/trust managers, and randomness; `SSLParameters` configures handshake options such as protocols, ciphers, and endpoint identification.
 
-**Câu 3.** `CertificateFactory.generateCertificate` thành công thì đã được tin cậy chưa?  
-**Trả lời:** Chưa. Parse thành công không chứng minh certificate path dẫn tới CA tin cậy, không xác nhận hostname hay chính sách sử dụng.
+**Q3.** If `CertificateFactory.generateCertificate` succeeds, is the certificate trusted?  
+**Answer:** No. Successful parsing does not prove the certificate path chains to a trusted CA, nor does it validate hostname or usage policies.
 
-**Câu 4.** `X509Certificate.checkValidity()` có thay `TrustManager` không?  
-**Trả lời:** Không. Nó chỉ kiểm tra thời gian hiệu lực.
+**Q4.** Does `X509Certificate.checkValidity()` replace `TrustManager`?  
+**Answer:** No. It only checks validity dates.
 
-**Câu 5.** Vì sao CA hợp lệ vẫn có thể dẫn tới handshake fail?  
-**Trả lời:** Certificate có thể không khớp hostname, quá hạn, thiếu intermediate hoặc bị policy từ chối.
+**Q5.** Why can a valid CA still result in a handshake failure?  
+**Answer:** The certificate may fail hostname matching, be expired, lack an intermediate, or be rejected by policy.
 
-**Câu 6.** Nếu service dùng CA nội bộ, có nên tạo trust-all manager không?  
-**Trả lời:** Không. Tạo truststore riêng với CA đã được xác minh và áp chính sách PKIX phù hợp.
+**Q6.** If a service uses an internal CA, should you create a trust-all manager?  
+**Answer:** No. Create a dedicated truststore with the verified CA and apply appropriate PKIX policies.
 
-**Câu 7.** mTLS cần gì ngoài truststore?  
-**Trả lời:** Client certificate chain và **private key** trong keystore được `KeyManagerFactory` cung cấp cho SSLContext, theo yêu cầu server.
+**Q7.** What does mTLS require in addition to a truststore?  
+**Answer:** A client certificate chain and **private key** in a keystore supplied to `SSLContext` via `KeyManagerFactory`, per server requirements.
 
-**Câu 8.** Sửa đối tượng `SSLParameters` sau `HttpClient.newBuilder().sslParameters(params).build()` có thay client không?  
-**Trả lời:** Không. Builder sao chép nội dung parameters; client getter cũng trả một bản sao.
+**Q8.** Does mutating the `SSLParameters` object after `HttpClient.newBuilder().sslParameters(params).build()` alter the client?  
+**Answer:** No. The builder copies the parameter contents; the client getter also returns a copy.
 
-**Câu 9.** `SSLParameters.setApplicationProtocols(...)` có bảo đảm HttpClient dùng HTTP/2 không?  
-**Trả lời:** Không. HttpClient có thể quản lý ALPN nội bộ. `HttpClient.Builder.version(HTTP_2)` là preference; `HttpResponse.version()` phản ánh phiên bản thực tế.
+**Q9.** Does `SSLParameters.setApplicationProtocols(...)` guarantee HttpClient uses HTTP/2?  
+**Answer:** No. HttpClient may manage ALPN internally. `HttpClient.Builder.version(HTTP_2)` is a preference; `HttpResponse.version()` reflects the actual negotiated version.
 
-**Câu 10.** Nếu ứng dụng nhận lỗi `PKIX path building failed`, có nên đặt `Content-Type` hay bỏ qua hostname verification?  
-**Trả lời:** Không. Phải kiểm tra trust chain/truststore, CA, intermediate và các thông số TLS. Content-Type không liên quan tới handshake.
+**Q10.** If an application gets `PKIX path building failed`, should you set `Content-Type` or disable hostname verification?  
+**Answer:** No. Inspect the trust chain/truststore, CAs, intermediates, and TLS settings. `Content-Type` has nothing to do with the handshake.
 
-## 13. Ghi nhớ
+## 13. Key points to remember
 
-- **`SSLContext`**: bối cảnh TLS và **KeyManager/TrustManager**; dùng default nếu không cần CA nội bộ/mTLS.
-- **`SSLParameters`**: tùy chọn handshake như TLS version, cipher suites, endpoint identification. `HttpClient.Builder.sslParameters` **sao chép cấu hình**, không phải thiết lập live.
-- **X.509 certificate** chứa public key và thông tin danh tính/chữ ký; **truststore** chứa chứng chỉ được tin, **keystore** dùng cho private key và danh tính client.
-- **Parse certificate**, **checkValidity**, **PKIX certificate chain** và **hostname verification** là các bước riêng biệt.
-- **TLS 1.2/1.3** phù hợp trong Java 11+ hiện đại; không dùng SSLv3/TLS 1.0/1.1/trust-all/tắt hostname check.
-- **mTLS** cần client certificate và private key thông qua KeyManager, ngoài việc tin certificate server.
-- HTTPS thất bại ở TLS handshake cần khắc phục đúng CA, chain, SAN, thời hạn, cấu hình protocol; không che lỗi bằng việc bỏ kiểm tra.
-- Kiểm thử cấu hình bằng Java có thể thực hiện không cần mạng, nhưng **handshake và validation thật chỉ được chứng minh khi kết nối tới HTTPS endpoint đúng**.
+- **`SSLContext`**: TLS context and **KeyManager/TrustManager**; use the default unless internal CAs or mTLS are needed.
+- **`SSLParameters`**: handshake options like TLS versions, cipher suites, and endpoint identification. `HttpClient.Builder.sslParameters` **copies configuration**, not a live reference.
+- **X.509 certificate** carries a public key and identity/signature info; a **truststore** holds trusted certificates, while a **keystore** holds private keys and client identity.
+- **Certificate parsing**, **`checkValidity`**, **PKIX certificate chain**, and **hostname verification** are separate steps.
+- **TLS 1.2/1.3** are appropriate in modern Java 11+; never use SSLv3, TLS 1.0/1.1, trust-all, or disabled hostname checks.
+- **mTLS** requires a client certificate and private key via KeyManager, in addition to trusting the server certificate.
+- HTTPS failures at TLS handshake must be resolved by fixing the CA, chain, SAN, validity, or protocol settings—not hidden by disabling checks.
+- Java TLS configuration can be unit-tested offline, but **real handshakes and validation are only proven by connecting to an actual HTTPS endpoint**.
 
-**Tài liệu chính thức còn áp dụng:** [Oracle Java 11 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html); [Oracle Java 11 — SSLContext](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLContext.html); [Oracle Java 11 — SSLParameters](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLParameters.html); [Oracle Java 11 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/11/security/java-secure-socket-extension-jsse-reference-guide.html); [Oracle Java 11 — CertificateFactory](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/cert/CertificateFactory.html); [Oracle Java 11 — X509Certificate](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/cert/X509Certificate.html); [Oracle Java 26 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html); [OpenJDK JEP 332 — TLS 1.3](https://openjdk.org/jeps/332).
+**Official documentation still applicable:** [Oracle Java 11 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html); [Oracle Java 11 — SSLContext](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLContext.html); [Oracle Java 11 — SSLParameters](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLParameters.html); [Oracle Java 11 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/11/security/java-secure-socket-extension-jsse-reference-guide.html); [Oracle Java 11 — CertificateFactory](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/cert/CertificateFactory.html); [Oracle Java 11 — X509Certificate](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/cert/X509Certificate.html); [Oracle Java 26 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html); [OpenJDK JEP 332 — TLS 1.3](https://openjdk.org/jeps/332).

@@ -1,52 +1,52 @@
-# `SimpleImmutableEntry` và giới hạn của bất biến nông trong Java
+# `SimpleImmutableEntry` and the Limits of Shallow Immutability in Java
 
-`AbstractMap.SimpleImmutableEntry<K, V>` là một cách biểu diễn **một cặp khóa–giá trị có tham chiếu cố định** trong Java Collections Framework. API này có từ Java 6 và **vẫn được hỗ trợ trong các JDK hiện hành**. Điểm quan trọng nhất: không thay được khóa hay thay tham chiếu giá trị qua `SimpleImmutableEntry`, nhưng **đối tượng mà khóa/giá trị trỏ đến vẫn có thể thay đổi**. Vì vậy, tên “Immutable” không đồng nghĩa với bất biến sâu.
+`AbstractMap.SimpleImmutableEntry<K, V>` is a way to represent **a key–value pair with fixed references** in the Java Collections Framework. This API dates back to Java 6 and **remains supported in current JDKs**. The most important point: you cannot replace the key or reassign the value reference through `SimpleImmutableEntry`, yet **the objects that the key or value points to can still mutate**. Thus, the word “Immutable” does not mean deep immutability.
 
-Các ví dụ sử dụng Java 17+ để vừa học API gốc vừa áp dụng các phương thức hiện đại đang hữu ích.
+The examples use Java 17+ to study the original API while also applying modern methods that are useful today.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo và sử dụng `SimpleImmutableEntry`; hiểu hành vi `getKey()`, `getValue()`, `setValue()`, `equals()` và `hashCode()`.
-2. Phân biệt một `Map.Entry` độc lập với entry thuộc `map.entrySet()`.
-3. Giải thích vì sao cặp khóa–giá trị “không gán lại được” vẫn có thể quan sát thấy dữ liệu thay đổi.
-4. Tạo snapshot phù hợp bằng **defensive copy** và đối chiếu với `Map.entry`, `Map.Entry.copyOf`, `Map.ofEntries`.
-5. Tránh lỗi liên quan đến mutable key, hash code, rò rỉ trạng thái và chia sẻ dữ liệu giữa luồng.
+1. Create and use `SimpleImmutableEntry`; understand `getKey()`, `getValue()`, `setValue()`, `equals()`, and `hashCode()`.
+2. Distinguish a standalone `Map.Entry` from an entry belonging to `map.entrySet()`.
+3. Explain why a key–value pair that “cannot be reassigned” can still observe data mutations.
+4. Create proper snapshots via **defensive copying** and compare with `Map.entry`, `Map.Entry.copyOf`, and `Map.ofEntries`.
+5. Avoid bugs involving mutable keys, hash codes, state leaks, and cross-thread data sharing.
 
-## 2. `SimpleImmutableEntry` thực chất là gì?
+## 2. What Is `SimpleImmutableEntry` Really?
 
-Đây là lớp lồng `public static` của `java.util.AbstractMap`, triển khai `Map.Entry<K, V>` và `Serializable`. Có hai cách tạo thông dụng:
+It is a `public static` nested class of `java.util.AbstractMap` implementing `Map.Entry<K, V>` and `Serializable`. There are two common constructors:
 
 ```java
 new AbstractMap.SimpleImmutableEntry<>("language", "Java");
 new AbstractMap.SimpleImmutableEntry<>(existingEntry);
 ```
 
-Constructor thứ nhất giữ **các tham chiếu** khóa và giá trị nhận vào. Constructor thứ hai lấy `getKey()` và `getValue()` từ một entry có sẵn rồi giữ lại các tham chiếu tương ứng; nó **không tạo bản sao sâu** của đối tượng bên trong. Với các instance được tạo trực tiếp từ lớp này, không có liên kết sống với một `Map` nào.
+The first constructor holds the received key and value **references**. The second reads `getKey()` and `getValue()` from an existing entry and stores those corresponding references; it **does not create a deep copy** of the inner objects. For instances created directly from this class, there is no live link to any `Map`.
 
-| API/thuộc tính | Hành vi cần nhớ |
+| API / Property | Behavior to remember |
 | --- | --- |
-| `getKey()`, `getValue()` | Trả về khóa/giá trị; nếu là kiểu tham chiếu thì trả **chính tham chiếu đã lưu**. |
-| `setValue(newValue)` | **Luôn ném `UnsupportedOperationException`** trong triển khai `SimpleImmutableEntry`. |
-| `equals(Object)` | Hai `Map.Entry` bằng nhau nếu khóa tương đương và giá trị tương đương theo `equals`; không yêu cầu cùng lớp triển khai. |
-| `hashCode()` | Theo hợp đồng `Map.Entry`: hash của khóa XOR hash của giá trị, coi `null` là 0. |
-| `toString()` | Dạng biểu diễn `key=value`. |
-| `null` | Constructor `SimpleImmutableEntry` chấp nhận khóa hoặc giá trị `null`. |
-| `Serializable` | Lớp triển khai `Serializable`; việc tuần tự hóa thành công còn phụ thuộc vào toàn bộ đồ thị đối tượng khóa/giá trị. |
+| `getKey()`, `getValue()` | Returns the key/value; if a reference type, returns the **exact stored reference**. |
+| `setValue(newValue)` | **Always throws `UnsupportedOperationException`** in `SimpleImmutableEntry`'s implementation. |
+| `equals(Object)` | Two `Map.Entry` instances are equal if their keys are equal and their values are equal by `equals`; same implementation class is not required. |
+| `hashCode()` | Follows `Map.Entry` contract: key hash XOR value hash, treating `null` as 0. |
+| `toString()` | Representation in `key=value` form. |
+| `null` | `SimpleImmutableEntry` constructors accept `null` keys or values. |
+| `Serializable` | The class implements `Serializable`; successful serialization also depends on the entire key/value object graph. |
 
-Lưu ý chính xác về API: `SimpleImmutableEntry` **không phải lớp `final`**. Đối tượng được tạo trực tiếp từ chính lớp này không cho phép thay tham chiếu qua các phương thức của nó; tuy nhiên, một lớp con có thể cung cấp hành vi khác. Khi thiết kế hợp đồng API, đừng suy ra mọi đối tượng được khai báo dưới kiểu `SimpleImmutableEntry` đều có bất biến sâu hoặc chắc chắn có cùng hành vi với instance gốc.
+Exact API note: `SimpleImmutableEntry` **is not a `final` class**. Objects instantiated directly from this class disallow reassigning references through its methods; however, a subclass could provide different behavior. When designing API contracts, do not assume every object declared as `SimpleImmutableEntry` is deeply immutable or necessarily shares the exact behavior of a direct instance.
 
-### Entry độc lập khác entry của Map
+### Standalone Entry vs. Map Entry
 
-- `new SimpleImmutableEntry<>(k, v)` tạo cặp dữ liệu độc lập; cập nhật mapping trong `Map` gốc về sau **không tự thay tham chiếu** trong entry này.
-- `new SimpleImmutableEntry<>(mapEntry)` lấy một snapshot **của hai tham chiếu tại thời điểm tạo**; không tiếp tục đọc trực tiếp từ map.
-- Entry thu được khi duyệt `map.entrySet()` có thể liên kết với map nền. Tùy triển khai và ngữ cảnh, `setValue` có thể cập nhật map. Không được giả định rằng mọi `Map.Entry` đều độc lập hoặc đều hỗ trợ `setValue`.
-- Nếu dữ liệu nền có thể đổi đồng thời, chỉ chụp một cặp entry **không biến thao tác đọc nhiều phần tử thành snapshot nhất quán của cả map**.
+- `new SimpleImmutableEntry<>(k, v)` creates a standalone data pair; updating the mapping in an original `Map` later **does not change the references** inside this entry.
+- `new SimpleImmutableEntry<>(mapEntry)` captures a snapshot **of the two references at creation time**; it does not continue reading directly from the map.
+- An entry obtained while iterating `map.entrySet()` may be backed by the underlying map. Depending on implementation and context, `setValue` may update the map. Do not assume every `Map.Entry` is independent or supports `setValue`.
+- If underlying data can mutate concurrently, capturing one entry pair **does not turn reading multiple elements into a consistent snapshot of the whole map**.
 
-## 3. Ví dụ chạy được: snapshot của một mapping
+## 3. Runnable Example: Snapshot of One Mapping
 
-Tạo tệp `EntrySnapshotDemo.java`:
+Create file `EntrySnapshotDemo.java`:
 
 ```java
 import java.util.AbstractMap;
@@ -78,14 +78,14 @@ public class EntrySnapshotDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac EntrySnapshotDemo.java
 java EntrySnapshotDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 map=60
@@ -94,15 +94,15 @@ same mapping=true
 setValue=blocked
 ```
 
-**Vì sao?** `snapshot` lưu tham chiếu tới `Integer` mang giá trị 30. Lệnh `config.put` sau đó thay mapping trong map, không sửa entry độc lập. `Integer` là kiểu không biến đổi nội dung, nên đây là ví dụ snapshot ổn định. `equals` trả `true` dù đối tượng còn lại được tạo bằng `Map.entry`, vì cả hai biểu diễn cùng mapping.
+**Why?** `snapshot` stores a reference to the `Integer` holding 30. The subsequent `config.put` replaces the mapping in the map without modifying the standalone entry. `Integer` has unmodifiable contents, making this a stable snapshot example. `equals` returns `true` even though the other object was created with `Map.entry`, because both represent the same mapping.
 
-Điều này **không** chứng minh rằng với mọi kiểu `K`/`V`, `SimpleImmutableEntry` sẽ giữ nguyên trạng thái có thể quan sát về sau.
+This **does not** prove that for all `K`/`V` types, `SimpleImmutableEntry` will preserve observable state afterward.
 
-## 4. “Bất biến nông” là giới hạn quan trọng nhất
+## 4. “Shallow Immutability” Is the Most Important Limitation
 
-Giả sử entry giữ một `ArrayList`. Nó không cho gán một `List` khác bằng `setValue`, nhưng vẫn trả về danh sách đang có qua `getValue`. Cả người tạo và người nhận entry đều có thể thay đổi **cùng một đối tượng**.
+Suppose an entry holds an `ArrayList`. It prevents assigning another `List` via `setValue`, yet still returns the existing list via `getValue`. Both creator and consumer of the entry can mutate the **exact same object**.
 
-Tạo tệp `ShallowEntryDemo.java`:
+Create file `ShallowEntryDemo.java`:
 
 ```java
 import java.util.AbstractMap;
@@ -132,14 +132,14 @@ public class ShallowEntryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ShallowEntryDemo.java
 java ShallowEntryDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 after source change=[core, security]
@@ -147,27 +147,27 @@ source after entry change=[core, security, java]
 setValue=blocked
 ```
 
-Đây là ba hiện tượng khác nhau:
+These are three distinct phenomena:
 
-1. `tags.add("security")` thay đổi nội dung đối tượng đã được tham chiếu; `entry.getValue()` nhìn thấy thay đổi ấy.
-2. `entry.getValue().add("java")` sửa trực tiếp đối tượng được chia sẻ; biến `tags` cũng nhìn thấy thay đổi.
-3. `entry.setValue(...)` cố thay tham chiếu giá trị, nên bị chặn.
+1. `tags.add("security")` mutates the contents of the referenced object; `entry.getValue()` sees that change.
+2. `entry.getValue().add("java")` directly mutates the shared object; the `tags` variable also sees the change.
+3. `entry.setValue(...)` attempts to replace the value reference, so it is blocked.
 
-**Khóa cũng gặp vấn đề tương tự.** Nếu khóa là một `List` hoặc đối tượng có `equals/hashCode` phụ thuộc vào các trường có thể đổi, nội dung khóa thay đổi sẽ kéo theo kết quả `equals` và `hashCode` của entry thay đổi. Khi entry hoặc khóa được dùng trong `HashSet`/`HashMap`, điều này có thể phá vỡ giả định tra cứu ổn định. Với khóa dựa vào nội dung, hãy ưu tiên dữ liệu bất biến và không đột biến nó sau khi đưa vào cấu trúc băm.
+**Keys face the same problem.** If a key is a `List` or an object whose `equals/hashCode` depends on mutable fields, changing the key's contents changes the entry's `equals` and `hashCode` results. When the entry or key is used in a `HashSet`/`HashMap`, this can break stable lookup assumptions. For content-based keys, prefer immutable data and never mutate it after placing it in a hash structure.
 
-### Ba tầng cần phân biệt
+### Three Layers to Distinguish
 
-- **Không thể gán lại tham chiếu (unmodifiable entry):** `SimpleImmutableEntry` trực tiếp không cho `setValue`; khóa cũng không có setter.
-- **Bất biến nông (shallow immutability):** cặp tham chiếu ổn định nhưng trạng thái đối tượng mà chúng trỏ tới có thể thay đổi.
-- **Bất biến của toàn bộ đồ thị dữ liệu:** mọi phần dữ liệu liên quan cần được thiết kế bất biến, sao chép phù hợp hoặc quản lý quyền sở hữu rõ ràng. Chỉ dùng `SimpleImmutableEntry` **chưa đủ** để đạt điều này.
+- **Cannot reassign reference (unmodifiable entry):** direct `SimpleImmutableEntry` forbids `setValue`; the key also has no setter.
+- **Shallow immutability:** the pair of references is fixed, but the state of the referenced objects can still change.
+- **Immutability of the entire data graph:** every related piece of data must be designed immutable, properly copied, or have clear ownership management. Using `SimpleImmutableEntry` alone is **insufficient** to achieve this.
 
-Đặt một danh sách vào `Collections.unmodifiableList(source)` chỉ tạo **view không cho sửa qua wrapper**, không nhất thiết khóa nguồn: chỉnh sửa `source` vẫn có thể xuất hiện qua view. Đó không phải snapshot độc lập.
+Wrapping a list in `Collections.unmodifiableList(source)` only creates a **view disallowing edits through the wrapper**, without locking the source: mutating `source` can still show up through the view. That is not an independent snapshot.
 
-## 5. Tạo snapshot an toàn bằng defensive copy
+## 5. Creating a Safe Snapshot with Defensive Copying
 
-Với `List<String>`, một cách phù hợp là chụp bản sao danh sách tại ranh giới API, rồi giữ danh sách không chỉnh sửa được trong entry. Ví dụ dưới đây dùng `List.copyOf` (Java 10+) và chuỗi `String` vốn không thể đổi nội dung.
+For `List<String>`, an appropriate approach is taking a copy of the list at the API boundary, then storing an unmodifiable list in the entry. The example below uses `List.copyOf` (Java 10+) and `String`, whose contents cannot change.
 
-Tạo tệp `DefensiveEntryDemo.java`:
+Create file `DefensiveEntryDemo.java`:
 
 ```java
 import java.util.AbstractMap;
@@ -201,14 +201,14 @@ public class DefensiveEntryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac DefensiveEntryDemo.java
 java DefensiveEntryDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 snapshot=[read]
@@ -216,19 +216,19 @@ value=unmodifiable
 source=[read, write]
 ```
 
-`List.copyOf(source)` tạo danh sách không chỉnh sửa được và, khi nguồn là `ArrayList` có thể sửa như ở đây, tách cấu trúc danh sách khỏi nguồn. Sau đó `source.add` không ảnh hưởng `safe.getValue()`. Thử `add` lên danh sách trong entry cũng bị chặn.
+`List.copyOf(source)` creates an unmodifiable list and, when the source is a mutable `ArrayList` as here, decouples the list structure from the source. Subsequent `source.add` does not affect `safe.getValue()`. Attempting `add` on the list inside the entry is also blocked.
 
-**Các giới hạn của phương án này:**
+**Limitations of this approach:**
 
-- `List.copyOf` **từ chối phần tử `null`**. Cần chọn chính sách dữ liệu phù hợp trước khi sao chép.
-- `List.copyOf` không clone từng phần tử. Với `List<MutableObject>`, danh sách mới giữ **cùng các tham chiếu phần tử**; thay đổi trạng thái từng phần tử vẫn lộ ra.
-- Nếu khóa cũng là đối tượng mutable, hãy xử lý khóa tương tự: tạo immutable representation hoặc defensive copy cho khóa.
-- Với cấu trúc lồng nhau (`List<List<T>>`, cây đối tượng, map chứa DTO có setter...), phải quyết định rõ những lớp dữ liệu nào cần được sao chép hoặc chuyển thành kiểu bất biến.
-- Giữ tham chiếu qua `SimpleImmutableEntry` không tự cung cấp đồng bộ hóa hay bảo đảm an toàn khi nhiều luồng cùng đọc/ghi một đối tượng mutable.
+- `List.copyOf` **rejects `null` elements**. Choose an appropriate data policy before copying.
+- `List.copyOf` does not clone individual elements. With `List<MutableObject>`, the new list keeps the **same element references**; mutations to individual element states still leak through.
+- If the key is also a mutable object, treat the key similarly: create an immutable representation or defensive copy for the key.
+- With nested structures (`List<List<T>>`, object trees, maps containing DTOs with setters, etc.), decide explicitly which layers of data must be copied or converted to immutable types.
+- Holding references via `SimpleImmutableEntry` does not automatically provide synchronization or safety when multiple threads concurrently read/write a mutable object.
 
-### Khi nào record hữu ích hơn cặp khóa–giá trị?
+### When Is a Record More Useful Than a Key–Value Pair?
 
-Nếu hai giá trị mang nghĩa nghiệp vụ, kiểu tên trường rõ ràng thường dễ đọc hơn `getKey()`/`getValue()`. Ví dụ minh họa dưới đây là **đoạn code thành phần**, có thể đặt trong một lớp Java 17+:
+If two values carry domain meaning, a type with clear field names is usually more readable than `getKey()`/`getValue()`. The illustrative snippet below is a **member code snippet**, suitable inside a Java 17+ class:
 
 ```java
 record AccessPolicy(String role, List<String> permissions) {
@@ -238,88 +238,88 @@ record AccessPolicy(String role, List<String> permissions) {
 }
 ```
 
-Constructor thực hiện defensive copy nên nội dung danh sách quyền không bị sửa qua alias bên ngoài, trong điều kiện mỗi phần tử là `String` bất biến. Bản thân từ khóa `record` **không tự sao chép sâu** các thành phần mutable; nếu bỏ `List.copyOf`, record cũng gặp vấn đề bất biến nông.
+The constructor performs a defensive copy so the permission list contents cannot be modified through an external alias, provided each element is an immutable `String`. The `record` keyword itself **does not deep-copy** mutable components; without `List.copyOf`, a record suffers from the same shallow immutability issue.
 
-## 6. Các lựa chọn hiện đại: chọn đúng theo mục đích
+## 6. Modern Alternatives: Choosing the Right Tool for the Purpose
 
-| Lựa chọn | Từ Java | Đặc điểm | Khi nên dùng |
+| Option | Since Java | Characteristics | When to use |
 | --- | --- | --- | --- |
-| `new AbstractMap.SimpleImmutableEntry<>(k, v)` | 6 | Entry độc lập, `setValue` bị chặn, nhận `null`, lớp triển khai `Serializable`; dữ liệu tham chiếu vẫn nông. | Cần một `Map.Entry` độc lập, có thể cần `null` hoặc hợp đồng về kiểu triển khai cụ thể. |
-| `Map.entry(k, v)` | 9 | Tạo entry không chỉnh sửa được, **không nhận `null`**, không `Serializable`; là đối tượng dạng value-based. | Viết cặp khóa–giá trị ngắn gọn, đặc biệt khi chuẩn bị cho `Map.ofEntries`. |
-| `Map.Entry.copyOf(entry)` | 17 | Tạo entry độc lập tương đương, từ chối `null` ở entry/khóa/giá trị; có thể tái sử dụng entry đầu vào phù hợp. | Tách mapping khỏi entry nhận từ map mà không cần giữ loại triển khai. |
-| `Map.of(k, v)` / `Map.ofEntries(...)` | 9 | Tạo **map không cho thêm, xóa, sửa mapping**, không nhận khóa/giá trị `null`; vẫn không clone sâu dữ liệu mutable. | Cần cả một map không chỉnh sửa được, thay vì một entry riêng lẻ. |
-| `Map.copyOf(existingMap)` | 10 | Tạo map không chỉnh sửa được từ mapping hiện có, không nhận `null`; không deep copy khóa/giá trị. | Cần snapshot của cấu trúc map với phần tử phù hợp. |
-| `new AbstractMap.SimpleEntry<>(k, v)` | 6 | Entry độc lập nhưng **cho `setValue`**. | Thật sự cần thay tham chiếu giá trị trong một cặp độc lập. |
+| `new AbstractMap.SimpleImmutableEntry<>(k, v)` | 6 | Standalone entry, `setValue` blocked, accepts `null`, `Serializable`; referenced data remains shallow. | Need a standalone `Map.Entry`, possibly needing `null` or a contract for a concrete implementation type. |
+| `Map.entry(k, v)` | 9 | Creates an unmodifiable entry, **rejects `null`**, not `Serializable`; value-based object. | Writing concise key–value pairs, especially when preparing arguments for `Map.ofEntries`. |
+| `Map.Entry.copyOf(entry)` | 17 | Creates an equivalent standalone entry, rejects `null` for entry/key/value; may reuse a suitable input entry. | Detaching a mapping from a map-obtained entry without retaining its implementation type. |
+| `Map.of(k, v)` / `Map.ofEntries(...)` | 9 | Creates a **map forbidding additions, removals, edits**, rejects `null` keys/values; still does not deep-clone mutable data. | Need a whole unmodifiable map rather than a single entry. |
+| `Map.copyOf(existingMap)` | 10 | Creates an unmodifiable map from existing mappings, rejects `null`; does not deep-copy keys/values. | Need a snapshot of the map structure with compliant elements. |
+| `new AbstractMap.SimpleEntry<>(k, v)` | 6 | Standalone entry that **permits `setValue`**. | Truly need to replace the value reference in a standalone pair. |
 
-Một số khác biệt dễ bỏ sót:
+Some easily overlooked differences:
 
-- `Map.entry` và `Map.Entry.copyOf` trả các entry không chỉnh sửa được nhưng **cũng chỉ giữ tham chiếu** tới khóa/giá trị; chúng không chữa vấn đề mutable object.
-- `Map.ofEntries` lấy khóa/giá trị từ các entry để tạo map; map tạo ra **không lưu chính đối tượng entry đầu vào**. Chỉnh sửa một `SimpleEntry` đã truyền vào không đồng nghĩa sửa được map.
-- Không dùng `Map.entry` nếu dữ liệu có thể là `null`; `SimpleImmutableEntry` cho phép `null`, trong khi các factory map hiện đại nêu trên thường không cho phép.
-- Khi dữ liệu là snapshot của `entrySet()`, có thể dùng `map.entrySet().stream().map(Map.Entry::copyOf).toList()` trên Java 17+ để tách **các mapping** khỏi map gốc. Các khóa/giá trị mutable bên trong vẫn được chia sẻ; việc đọc snapshot của map đang bị sửa đồng thời phải có chiến lược đồng bộ/nhất quán riêng.
-- Không dựa vào **identity** của đối tượng `Map.entry` (ví dụ `==`, `synchronized(entry)`) vì API xác định đó là đối tượng value-based.
+- `Map.entry` and `Map.Entry.copyOf` return unmodifiable entries, yet **still only hold references** to keys/values; they do not cure mutable objects.
+- `Map.ofEntries` extracts keys/values from the entries to build the map; the resulting map **does not store the input entry objects themselves**. Mutating a passed-in `SimpleEntry` does not mutate the map.
+- Do not use `Map.entry` if data may be `null`; `SimpleImmutableEntry` permits `null`, whereas the modern map factories above generally forbid it.
+- When snapshotting `entrySet()`, you can use `map.entrySet().stream().map(Map.Entry::copyOf).toList()` in Java 17+ to detach **mappings** from the source map. Mutable keys/values inside remain shared; snapshotting a map undergoing concurrent modifications still requires its own synchronization/consistency strategy.
+- Do not rely on the **identity** of `Map.entry` objects (e.g., `==`, `synchronized(entry)`) because the API specifies them as value-based objects.
 
-## 7. `equals`, `hashCode` và các hệ quả thực tế
+## 7. `equals`, `hashCode`, and Practical Consequences
 
-Theo hợp đồng `Map.Entry`, so sánh cặp mapping dựa trên `equals` của **cả khóa lẫn giá trị**; công thức hash là:
+Under the `Map.Entry` contract, comparing mapping pairs relies on `equals` of **both key and value**; the hash formula is:
 
 ```text
 entryHash = (key == null ? 0 : key.hashCode())
           ^ (value == null ? 0 : value.hashCode())
 ```
 
-Dấu `^` là XOR trên số nguyên. Lợi ích: entry từ các triển khai khác nhau vẫn có thể bằng nhau nếu cùng mapping. Mặt trái: khi nội dung mutable của khóa hay giá trị ảnh hưởng `hashCode`, hash của chính entry cũng có thể đổi dù `setValue` chưa từng được gọi.
+The `^` symbol is integer bitwise XOR. Benefit: entries from different implementations can still be equal if they share the same mapping. Downside: when mutable contents of a key or value affect `hashCode`, the entry's own hash can also change even though `setValue` was never called.
 
-Ví dụ tình huống cần tránh: đặt một `SimpleImmutableEntry<List<String>, Integer>` chứa khóa `ArrayList` vào `HashSet` rồi sửa phần tử trong khóa. `ArrayList.hashCode()` phụ thuộc vào nội dung, nên cấu trúc băm có thể không tìm lại được phần tử ở vị trí bucket kỳ vọng. Đừng dựa vào kết quả `contains` hay `remove` sau dạng đột biến này.
+Example situation to avoid: placing a `SimpleImmutableEntry<List<String>, Integer>` with an `ArrayList` key into a `HashSet` and then mutating elements of the key. `ArrayList.hashCode()` depends on contents, so the hash structure may fail to locate the element in its expected bucket. Do not rely on `contains` or `remove` results after this kind of mutation.
 
-Thực hành đúng: nếu cần dùng entry làm phần tử trong `HashSet` hay khóa trong `HashMap`, giữ toàn bộ dữ liệu tham gia `equals/hashCode` ổn định trong suốt thời gian lưu trữ.
+Proper practice: if you need to use an entry as an element in a `HashSet` or a key in a `HashMap`, keep all data participating in `equals/hashCode` stable for the entire duration of storage.
 
-## 8. Checklist thiết kế API
+## 8. API Design Checklist
 
-Trước khi trả `SimpleImmutableEntry` từ một hàm hoặc lưu trong một collection, tự kiểm tra:
+Before returning a `SimpleImmutableEntry` from a method or storing it in a collection, self-check:
 
-1. **Mục đích:** cần một cặp `Map.Entry` độc lập, hay cần một `Map` bất biến, hay nên dùng `record` có tên trường rõ hơn?
-2. **Loại dữ liệu:** khóa và giá trị là immutable như `String`, `Integer`, `LocalDate`, hay là `List`, `Map`, array, DTO mutable?
-3. **Sao chép:** có alias từ caller hoặc nơi khác có thể sửa dữ liệu sau khi entry được tạo không? Nếu có, defensive copy ở đúng ranh giới.
-4. **Phần tử lồng nhau:** sao chép container đã đủ chưa, hay các phần tử bên trong vẫn mutable?
-5. **Hash/equality:** dữ liệu có thể đổi khi entry đang nằm trong cấu trúc băm không?
-6. **Đồng thời:** các luồng có đang chia sẻ đối tượng mutable không? Nếu có, cần thiết kế đồng bộ và quyền sở hữu dữ liệu, không chỉ dựa vào tên lớp.
-7. **Null/serialization:** có cần `null` hay giao thức serialization không? Chọn constructor/factory theo hợp đồng thực tế thay vì suy diễn.
-8. **Nguồn gốc của entry:** entry đến từ `entrySet()` hay tạo độc lập? Có cần chụp snapshot để thoát phụ thuộc vào map nền không?
+1. **Purpose:** do you need a standalone `Map.Entry` pair, an unmodifiable `Map`, or a `record` with clearer field names?
+2. **Data types:** are key and value immutable like `String`, `Integer`, `LocalDate`, or mutable like `List`, `Map`, arrays, DTOs with setters?
+3. **Copying:** are there aliases from the caller or elsewhere that might mutate the data after the entry is created? If so, perform defensive copying at the proper boundary.
+4. **Nested elements:** is copying the container sufficient, or are elements inside still mutable?
+5. **Hash/equality:** can data change while the entry resides in a hash-based structure?
+6. **Concurrency:** are threads sharing mutable objects? If so, design synchronization and data ownership rather than relying on the class name.
+7. **Null/serialization:** are `null` values or Java serialization required? Pick constructor/factory according to actual contract rather than guessing.
+8. **Origin of the entry:** did the entry come from `entrySet()` or get created independently? Do you need a snapshot to drop dependence on the backing map?
 
-## 9. Lỗi thường gặp và cách sửa
+## 9. Common Mistakes and Fixes
 
-**Lỗi 1 – “`setValue` bị chặn nên `getValue()` cũng an toàn.”** Sai nếu value là kiểu mutable. Đọc/ghi thuộc tính hay thêm phần tử vào value vẫn có thể thực hiện được. **Sửa:** dùng immutable value, defensive copy phù hợp, hoặc hợp đồng ownership rõ ràng.
+**Mistake 1 – “`setValue` is blocked, so `getValue()` is safe too.”** False if the value is a mutable type. Reading/writing fields or adding elements to the value is still possible. **Fix:** use immutable values, proper defensive copying, or an explicit ownership contract.
 
-**Lỗi 2 – “`new SimpleImmutableEntry<>(existingEntry)` là deep copy.”** Sai: nó chỉ chụp hai tham chiếu. **Sửa:** tự sao chép khóa/giá trị, nhất là object graph lồng nhau.
+**Mistake 2 – “`new SimpleImmutableEntry<>(existingEntry)` is a deep copy.”** False: it only captures two references. **Fix:** copy keys/values yourself, especially nested object graphs.
 
-**Lỗi 3 – “Bất kỳ `Map.Entry` nào cũng có thể `setValue`.”** Sai: `setValue` là thao tác tùy chọn và một số entry không gắn với map. **Sửa:** chỉ dùng thao tác đó khi hợp đồng của entry cụ thể cho phép.
+**Mistake 3 – “Any `Map.Entry` supports `setValue`.”** False: `setValue` is an optional operation and some entries are not attached to a map. **Fix:** only call it when the specific entry's contract permits it.
 
-**Lỗi 4 – “Một entry độc lập chính là map chỉ đọc.”** Sai: một entry chỉ là một cặp; `SimpleImmutableEntry` không chứa toàn bộ map. **Sửa:** dùng `Map.of`/`Map.ofEntries`/`Map.copyOf` cho map không chỉnh sửa được.
+**Mistake 4 – “A standalone entry is a read-only map.”** False: an entry is only a single pair; `SimpleImmutableEntry` does not contain a whole map. **Fix:** use `Map.of`/`Map.ofEntries`/`Map.copyOf` for an unmodifiable map.
 
-**Lỗi 5 – “`record`, `List.copyOf` hoặc `Map.copyOf` tự bảo đảm bất biến sâu.”** Sai khi phần tử bên trong có trạng thái mutable. **Sửa:** thiết kế immutable domain model, sao chép ở từng cấp cần thiết và kiểm thử tình huống alias.
+**Mistake 5 – “`record`, `List.copyOf`, or `Map.copyOf` automatically guarantee deep immutability.”** False when internal elements hold mutable state. **Fix:** design an immutable domain model, copy at each necessary level, and test aliasing scenarios.
 
-**Lỗi 6 – “Entry có tham chiếu cố định thì mặc nhiên thread-safe.”** Sai nếu các đối tượng được trỏ tới thay đổi đồng thời. **Sửa:** chia sẻ immutable object graph, immutable snapshot phù hợp hoặc đồng bộ hóa theo mô hình xử lý.
+**Mistake 6 – “An entry with fixed references is inherently thread-safe.”** False if the referenced objects mutate concurrently. **Fix:** share immutable object graphs, appropriate immutable snapshots, or synchronize according to the processing model.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-**Câu 1.** Tạo `var x = new AbstractMap.SimpleImmutableEntry<>("k", new ArrayList<>(List.of("a")));`. Lệnh `x.setValue(new ArrayList<>())` có chạy được không? Lệnh `x.getValue().add("b")` thì sao?
+**Question 1.** Create `var x = new AbstractMap.SimpleImmutableEntry<>("k", new ArrayList<>(List.of("a")));`. Will `x.setValue(new ArrayList<>())` work? What about `x.getValue().add("b")`?
 
-**Đáp án:** `setValue` ném `UnsupportedOperationException`; `add` thành công vì giá trị ban đầu là `ArrayList` mutable. Sau đó `x.getValue()` chứa `["a", "b"]`.
+**Answer:** `setValue` throws `UnsupportedOperationException`; `add` succeeds because the initial value is a mutable `ArrayList`. Afterward, `x.getValue()` contains `["a", "b"]`.
 
-**Câu 2.** Vì sao `new SimpleImmutableEntry<>(entryFromMap)` không tự động tạo snapshot bất biến sâu?
+**Question 2.** Why does `new SimpleImmutableEntry<>(entryFromMap)` not automatically create a deeply immutable snapshot?
 
-**Đáp án:** constructor chỉ giữ các tham chiếu `getKey()/getValue()` tại thời điểm gọi. Nó tách khỏi mapping của map gốc, nhưng các object mutable được tham chiếu vẫn chia sẻ và có thể thay đổi.
+**Answer:** the constructor only retains the `getKey()/getValue()` references at call time. It detaches from the original map's mapping, but referenced mutable objects remain shared and can still change.
 
-**Câu 3.** Nếu cần trả một danh sách quyền dưới dạng cặp key–value và muốn caller không thể thay đổi cả cấu trúc danh sách lẫn các quyền, nên xử lý thế nào?
+**Question 3.** If you need to return a permission list as a key–value pair and want callers unable to modify either the list structure or the permissions, how should you handle it?
 
-**Đáp án:** với quyền biểu diễn bằng `String`, dùng `List.copyOf(source)` cho value, chọn key immutable rồi mới tạo entry. Với phần tử là object mutable, phải tạo immutable representation hoặc sao chép phù hợp từng phần tử; chỉ copy list là chưa đủ.
+**Answer:** with permissions represented as `String`, use `List.copyOf(source)` for the value, choose an immutable key, and then create the entry. With mutable element objects, you must create immutable representations or copy each element appropriately; copying the list alone is not enough.
 
-## Tài liệu chính thức để tra cứu
+## Official References
 
 - [`AbstractMap.SimpleImmutableEntry` — JDK 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/AbstractMap.SimpleImmutableEntry.html)
-- [`Map.Entry` — JDK 25 API, bao gồm `copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html)
+- [`Map.Entry` — JDK 25 API, including `copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html)
 - [`Map` — JDK 26 API, `entry`, `ofEntries`, `copyOf`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html)
 - [Creating Unmodifiable Lists, Sets, and Maps — Oracle](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html)
 
-**Ghi nhớ:** `SimpleImmutableEntry` cố định **cặp tham chiếu** trong instance trực tiếp, không tự đóng băng trạng thái các đối tượng được tham chiếu. Chất lượng của snapshot phụ thuộc vào đặc tính bất biến và cách sao chép **cả khóa lẫn giá trị**.
+**Takeaway:** `SimpleImmutableEntry` fixes the **pair of references** in a direct instance; it does not automatically freeze the state of referenced objects. Snapshot quality depends on immutability and proper copying of **both the key and the value**.

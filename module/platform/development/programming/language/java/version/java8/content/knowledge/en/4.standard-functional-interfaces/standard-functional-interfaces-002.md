@@ -1,81 +1,81 @@
-# Function<T, R> và biến đổi giá trị trong Java hiện đại
+# Function<T, R> and Value Transformation in Modern Java
 
-`Function<T, R>` là functional interface thuộc `java.util.function`, được giới thiệu trong Java 8 và vẫn là một phần nền tảng của Java hiện đại. Nó biểu diễn quy tắc **nhận một giá trị kiểu `T` và tạo ra một giá trị kiểu `R`**. Khi đọc code, một `Function` nên trả lời được câu hỏi: “Dữ liệu đầu vào được biến đổi thành đầu ra như thế nào?”
+`Function<T, R>` is a functional interface in `java.util.function`, introduced in Java 8 and still a foundational part of modern Java. It represents a rule that **accepts a value of type `T` and produces a value of type `R`**. When reading code, a `Function` should answer the question: "How is the input data transformed into the output?"
 
-Ví dụ: từ chuỗi nhập vào lấy độ dài; từ `Order` tạo `OrderView`; từ dữ liệu thô tạo tên hiển thị; từ mã sản phẩm tạo khóa tra cứu. `Function` giúp truyền phép biến đổi như một tham số, ghép nhiều phép biến đổi và dùng thống nhất trong `Stream.map`, `Optional.map` hoặc những API nhận callback.
+For example: getting the length from an input string; creating an `OrderView` from an `Order`; creating a display name from raw data; creating a lookup key from a product code. `Function` makes it possible to pass a transformation as a parameter, compose multiple transformations, and use them uniformly in `Stream.map`, `Optional.map`, or APIs that accept callbacks.
 
-Bài này giải thích bản chất, chữ ký, cách sử dụng `apply`, `compose`, `andThen`, `identity`, xử lý lỗi và tác dụng phụ, cùng các ví dụ chạy được với JDK 17 trở lên. Những API Java được dùng ở đây vẫn phù hợp trong các JDK mới.
+This lesson explains the nature, signature, usage of `apply`, `compose`, `andThen`, `identity`, error handling and side effects, along with examples runnable on JDK 17 or later. The Java APIs used here remain applicable in newer JDKs.
 
-## 1. Hợp đồng: T đi vào, R đi ra
+## 1. Contract: T goes in, R comes out
 
-Định nghĩa cốt lõi của `Function<T, R>` có thể hình dung như sau:
+The core definition of `Function<T, R>` can be pictured as follows:
 
 ```java
 @FunctionalInterface
 public interface Function<T, R> {
     R apply(T value);
-    // Còn có các phương thức default và static để ghép hành vi.
+    // Also has default and static methods for composing behavior.
 }
 ```
 
-Đây là **mô hình rút gọn để giải thích**, không phải bản sao toàn bộ mã nguồn JDK. Phương thức trừu tượng duy nhất là `R apply(T value)`. Vì vậy có thể tạo một `Function` bằng lambda hoặc method reference:
+This is a **simplified model for explanation**, not a copy of the entire JDK source code. The single abstract method is `R apply(T value)`. Therefore, you can create a `Function` using a lambda or a method reference:
 
 ```java
 Function<String, Integer> length = text -> text.length();
-Function<Integer, String> label = number -> "Số " + number;
+Function<Integer, String> label = number -> "Number " + number;
 Function<String, String> trim = String::trim;
 ```
 
-Đây là những **đoạn minh họa**, cần `import java.util.function.Function;` và đặt trong một phương thức hoặc lớp phù hợp.
+These are **illustrative snippets** requiring `import java.util.function.Function;` and placement inside a suitable method or class.
 
-- `Function<String, Integer>` nhận `String` và trả `Integer`. Gọi `length.apply("Java")` cho kết quả `4`.
-- `Function<Integer, String>` nhận `Integer` và trả `String`. `label.apply(8)` trả `"Số 8"`.
-- `Function<String, String>` giữ nguyên kiểu dữ liệu nhưng thay đổi giá trị. `trim.apply("  Hi  ")` trả `"Hi"`.
+- `Function<String, Integer>` takes a `String` and returns an `Integer`. Calling `length.apply("Java")` gives `4`.
+- `Function<Integer, String>` takes an `Integer` and returns a `String`. `label.apply(8)` returns `"Number 8"`.
+- `Function<String, String>` keeps the same data type while changing the value. `trim.apply("  Hi  ")` returns `"Hi"`.
 
-`T` và `R` là **tham số kiểu**; chúng có thể giống hoặc khác nhau. `Function` không giới hạn bạn vào các kiểu `String`/`Integer`: nó cũng nhận object nghiệp vụ, record, DTO, collection hay kiểu miền riêng. Generic type giúp trình biên dịch phát hiện nhiều lỗi ghép kiểu ngay lúc biên dịch.
+`T` and `R` are **type parameters**; they can be the same or different. `Function` does not restrict you to `String`/`Integer`: it also accepts domain objects, records, DTOs, collections, or custom domain types. Generic types allow the compiler to catch many type-mismatch errors at compile time.
 
-Dù body là lambda hay method reference, kiểu trả về thực tế phải tương thích `R`. Java có thể suy luận kiểu của tham số lambda từ *target type*: viết `text -> text.length()` thay vì luôn ghi `(String text) -> text.length()`.
+Whether the body is a lambda or a method reference, the actual return type must be compatible with `R`. Java can infer the lambda parameter's type from the *target type*: write `text -> text.length()` instead of always writing `(String text) -> text.length()`.
 
-## 2. apply(): thực thi phép biến đổi
+## 2. apply(): executing the transformation
 
-`apply` là điểm gọi chính. Gán một lambda vào biến chưa thực thi body; mã chạy khi gọi `apply` hoặc khi một API như `Stream.map` áp dụng nó.
+`apply` is the primary invocation point. Assigning a lambda to a variable does not execute its body; the code runs when `apply` is called or when an API like `Stream.map` applies it.
 
 ```java
 Function<String, Integer> parse = Integer::parseInt;
-int value = parse.apply("42");  // 42 nhờ tự unbox Integer sang int
+int value = parse.apply("42");  // 42 via automatic unboxing from Integer to int
 ```
 
-Ví dụ chỉ minh họa. `Integer.parseInt` có kiểu trả `int`, Java thực hiện boxing sang `Integer` khi cần để đáp ứng kiểu `R`. Một số tình huống với dữ liệu số lớn có thể hưởng lợi từ các functional interface chuyên cho primitive, được trình bày ở phần sau.
+This example is purely illustrative. `Integer.parseInt` returns `int`, and Java performs boxing to `Integer` when needed to match type `R`. Some scenarios with large amounts of numeric data may benefit from primitive-specialized functional interfaces, covered later.
 
-Nếu lambda trả kết quả bằng **expression body**, giá trị của biểu thức được trả về ngầm định:
+If a lambda returns a result using an **expression body**, the expression's value is returned implicitly:
 
 ```java
 Function<Integer, Integer> doubleValue = number -> number * 2;
 ```
 
-Nếu có nhiều câu lệnh, dùng **block body** và `return` tường minh:
+If there are multiple statements, use a **block body** and an explicit `return`:
 
 ```java
 Function<String, String> display = raw -> {
     String normalized = raw == null ? "" : raw.trim();
     if (normalized.isEmpty()) {
-        return "(không có tên)";
+        return "(no name)";
     }
     return normalized;
 };
 ```
 
-Đây là các đoạn minh họa cần import `Function`. Cả hai hình thức đều thực hiện cùng hợp đồng `T -> R`. Đừng ép một phép biến đổi phức tạp thành một lambda một dòng; đặt tên phương thức như `normalizeDisplayName` và truyền `MyFormatter::normalizeDisplayName` sẽ rõ ràng hơn khi logic có nhiều quy tắc.
+These are illustrative snippets requiring `Function` to be imported. Both forms fulfill the same `T -> R` contract. Do not force a complex transformation into a one-line lambda; naming a method like `normalizeDisplayName` and passing `MyFormatter::normalizeDisplayName` is clearer when logic has multiple rules.
 
-## 3. compose() và andThen(): ghép các phép biến đổi đúng thứ tự
+## 3. compose() and andThen(): chaining transformations in the right order
 
-Một lợi ích lớn của `Function` là kết hợp các hàm nhỏ thành một pipeline. **Thứ tự rất quan trọng**.
+A major benefit of `Function` is combining small functions into a pipeline. **Order matters greatly**.
 
-Giả sử có:
-- `trim`: `String -> String`, bỏ khoảng trắng hai đầu.
-- `length`: `String -> Integer`, lấy chiều dài chuỗi.
+Suppose we have:
+- `trim`: `String -> String`, strips leading and trailing whitespace.
+- `length`: `String -> Integer`, gets string length.
 
-Có thể ghép:
+They can be combined:
 
 ```java
 Function<String, String> trim = String::trim;
@@ -85,11 +85,11 @@ Function<String, Integer> withAndThen = trim.andThen(length);
 Function<String, Integer> withCompose = length.compose(trim);
 ```
 
-Hai cách đều có nghĩa **trim trước, lấy độ dài sau**.
+Both mean **trim first, get length afterward**.
 
-### andThen(): làm hàm hiện tại trước, hàm tiếp theo sau
+### andThen(): run the current function first, the next one after
 
-`f.andThen(g)` tương đương hàm `x -> g.apply(f.apply(x))`.
+`f.andThen(g)` is equivalent to the function `x -> g.apply(f.apply(x))`.
 
 ```java
 Function<Integer, Integer> doubleIt = n -> n * 2;
@@ -99,11 +99,11 @@ int result = doubleIt.andThen(plusThree).apply(4);
 // (4 * 2) + 3 = 11
 ```
 
-Đoạn minh họa cần import `Function`. Đọc từ trái sang phải: “nhân hai, rồi cộng ba”. Đó là lý do `andThen` thường phù hợp khi viết chuỗi bước xử lý dữ liệu.
+Illustrative snippet requiring `Function` imported. Read left to right: "double, then add three". That is why `andThen` is often suitable when writing a sequence of data processing steps.
 
-### compose(): làm hàm được truyền vào trước, hàm hiện tại sau
+### compose(): run the passed function first, the current one after
 
-`f.compose(g)` tương đương `x -> f.apply(g.apply(x))`.
+`f.compose(g)` is equivalent to `x -> f.apply(g.apply(x))`.
 
 ```java
 Function<Integer, Integer> doubleIt = n -> n * 2;
@@ -113,30 +113,30 @@ int result = doubleIt.compose(plusThree).apply(4);
 // (4 + 3) * 2 = 14
 ```
 
-`compose` đọc là “áp dụng `plusThree` trước, rồi `doubleIt`”. Cả hai API đều trả về **một Function mới**; bản thân các `Function` ban đầu vẫn dùng được. Khi viết code dễ nhầm thứ tự, đặt tên từng phép biến đổi rõ ràng và viết test với dữ liệu mà hai thứ tự cho kết quả khác nhau.
+`compose` reads as "apply `plusThree` first, then `doubleIt`". Both APIs return **a new Function**; the original `Function` instances remain usable. When writing code where order is easy to confuse, name each transformation clearly and write tests with data where the two orders yield different results.
 
-### Điều kiện để ghép kiểu
+### Type compatibility requirement for composition
 
-Hàm sau phải nhận kiểu tương thích với đầu ra của hàm trước:
+The later function must accept a type compatible with the output of the earlier function:
 
-| Bước thứ nhất | Bước thứ hai | Có thể dùng `andThen`? |
+| First step | Second step | Can use `andThen`? |
 | --- | --- | --- |
-| `Function<String, Integer>` | `Function<Integer, String>` | Có: `String -> Integer -> String` |
-| `Function<String, String>` | `Function<CharSequence, Integer>` | Có: `String` là `CharSequence` |
-| `Function<Integer, String>` | `Function<Double, String>` | Không trực tiếp: đầu ra `String` không phải `Double` |
+| `Function<String, Integer>` | `Function<Integer, String>` | Yes: `String -> Integer -> String` |
+| `Function<String, String>` | `Function<CharSequence, Integer>` | Yes: `String` is a `CharSequence` |
+| `Function<Integer, String>` | `Function<Double, String>` | Not directly: `String` output is not a `Double` |
 
-Đây là bảng khái niệm; chữ ký tổng quát của `andThen` là `<V> Function<T, V> andThen(Function<? super R, ? extends V> after)`. Các wildcard giúp ghép kiểu tổng quát hơn khi đầu ra là subtype mà hàm tiếp theo chấp nhận supertype. `compose` có chữ ký tương tự theo chiều ngược lại.
+This is a conceptual table; the general signature of `andThen` is `<V> Function<T, V> andThen(Function<? super R, ? extends V> after)`. Wildcards allow more general composition when the output is a subtype and the next function accepts a supertype. `compose` has a similar signature in the reverse direction.
 
-## 4. identity(): giữ nguyên giá trị
+## 4. identity(): keeping the value unchanged
 
-`Function.identity()` là static factory trả về một phép biến đổi **đồng nhất**: đưa giá trị nào vào sẽ trả lại chính giá trị đó.
+`Function.identity()` is a static factory returning an **identity** transformation: whatever value goes in is returned as-is.
 
 ```java
 Function<String, String> same = Function.identity();
 String value = same.apply("Java"); // "Java"
 ```
 
-Một ví dụ thực tế là nơi API yêu cầu một `Function` nhưng bạn muốn giữ nguyên phần tử, hoặc dùng phần tử như khóa khi thu thập dữ liệu:
+A practical example is where an API requires a `Function` but you want to keep the element unchanged, or use the element itself as a key when collecting data:
 
 ```java
 Map<String, String> byName = names.stream()
@@ -146,13 +146,13 @@ Map<String, String> byName = names.stream()
         ));
 ```
 
-Đây là **đoạn minh họa**, cần định nghĩa `names` và import `java.util.Map`, `java.util.function.Function`, `java.util.stream.Collectors`. `Function.identity()` lấy chính chuỗi làm key; `String::toUpperCase` tạo value. Nếu đầu vào có khóa trùng, `Collectors.toMap` phiên bản hai tham số sẽ ném `IllegalStateException`; khi có thể trùng, cung cấp hàm merge phù hợp. Đối với xử lý không cần bản đồ, đừng dùng `identity()` chỉ để khiến cú pháp dài thêm.
+This is an **illustrative snippet**, requiring `names` to be defined and importing `java.util.Map`, `java.util.function.Function`, `java.util.stream.Collectors`. `Function.identity()` takes the string itself as the key; `String::toUpperCase` produces the value. If the input has duplicate keys, the two-argument `Collectors.toMap` overload will throw `IllegalStateException`; when duplicates are possible, provide an appropriate merge function. For operations that do not need a map, do not use `identity()` just to make syntax longer.
 
-`identity()` **không có nghĩa tạo bản sao**. Nếu `T` là object, nó trả về cùng tham chiếu object. Đừng xem nó là cơ chế sao chép hay bất biến hóa dữ liệu.
+`identity()` **does not mean creating a copy**. If `T` is an object, it returns the exact same object reference. Do not treat it as a copying or immutability mechanism.
 
-## 5. Function trong Stream.map(): chuyển từng phần tử
+## 5. Function in Stream.map(): converting each element
 
-`Stream.map` nhận một `Function<? super T, ? extends R>`, áp dụng phép biến đổi cho mỗi phần tử mà Stream xử lý rồi tạo một Stream kết quả kiểu `R`. Đây là ứng dụng phổ biến của `Function`:
+`Stream.map` accepts a `Function<? super T, ? extends R>`, applies the transformation to each element processed by the Stream, and produces a resulting Stream of type `R`. This is a common application of `Function`:
 
 ```java
 List<String> rawNames = Arrays.asList("  An  ", " Binh ", "Chi");
@@ -162,16 +162,16 @@ List<Integer> lengths = rawNames.stream()
         .map(trim)
         .map(String::length)
         .collect(Collectors.toList());
-// lengths chứa [2, 4, 3]
+// lengths contains [2, 4, 3]
 ```
 
-Đoạn minh họa cần import `java.util.*`, `java.util.function.Function` và `java.util.stream.Collectors`. Pipeline trên là **Stream<String> -> Stream<String> -> Stream<Integer> -> List<Integer>**. `map` không thay đổi phần tử nguồn chỉ vì tên gọi “map”; nó lấy các giá trị do Function trả về. Tuy nhiên, nếu lambda gọi setter trên object, chính bạn đang gây tác dụng phụ, nên cần cân nhắc thiết kế.
+Illustrative snippet requiring imports `java.util.*`, `java.util.function.Function`, and `java.util.stream.Collectors`. The pipeline above is **Stream<String> -> Stream<String> -> Stream<Integer> -> List<Integer>**. `map` does not mutate the source elements just because it is called "map"; it takes the values returned by the Function. However, if the lambda calls a setter on an object, you yourself are causing a side effect, so design carefully.
 
-**Phân biệt `map` và `flatMap`:** `map` biến một phần tử thành **một kết quả** tương ứng (kết quả có thể là object hoặc collection). `flatMap` dùng khi muốn chuyển mỗi phần tử thành một Stream con rồi *trải phẳng* thành một Stream duy nhất. Ví dụ, `List<List<String>>` mà gọi `map(List::stream)` sẽ cho Stream các Stream, còn `flatMap(List::stream)` sẽ cho Stream các String. Cả hai vẫn nhận hành vi dưới dạng hàm, nhưng `flatMap` mong đợi hàm trả về Stream tương ứng.
+**Distinguishing `map` and `flatMap`:** `map` transforms one element into **one corresponding result** (the result can be an object or a collection). `flatMap` is used when you want to transform each element into a sub-Stream and then *flatten* them into a single Stream. For instance, calling `map(List::stream)` on a `List<List<String>>` produces a Stream of Streams, whereas `flatMap(List::stream)` produces a Stream of Strings. Both still receive behavior as a function, but `flatMap` expects the function to return a corresponding Stream.
 
-### Kết hợp filter trước hay map trước?
+### Combine filter first or map first?
 
-`filter` nhận `Predicate<T>`, tức phép thử trả `boolean`; `map` nhận `Function<T,R>`, tức phép biến đổi trả `R`.
+`filter` accepts `Predicate<T>`, a check returning `boolean`; `map` accepts `Function<T,R>`, a transformation returning `R`.
 
 ```java
 List<Integer> lengths = rawNames.stream()
@@ -181,13 +181,13 @@ List<Integer> lengths = rawNames.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là minh họa. Nếu filter phụ thuộc vào **giá trị sau chuẩn hóa**, cần gọi `map(String::trim)` trước. Nếu filter có thể áp dụng an toàn trên dữ liệu gốc và loại được nhiều phần tử, đặt filter trước có thể giảm công việc, nhưng phải đảm bảo ngữ nghĩa không thay đổi. Đừng đảo thứ tự chỉ vì mục tiêu tối ưu khi hai cách cho kết quả khác nhau.
+This is illustrative. If the filter depends on the **normalized value**, you must call `map(String::trim)` first. If the filter can safely apply to raw data and eliminates many elements, placing filter earlier can reduce work, but you must ensure semantics do not change. Do not swap order solely for optimization when the two orders produce different results.
 
-Một Stream là pipeline *lazy*: các bước trung gian thường chỉ thực thi khi có terminal operation. Vì vậy, không dùng `map` làm nơi bắt buộc ghi log hoặc audit, vì không thể dựa vào số lần Function được gọi khi có short-circuit hoặc tối ưu hóa.
+A Stream is a *lazy* pipeline: intermediate steps usually execute only when there is a terminal operation. Therefore, do not use `map` as a mandatory place for logging or auditing, because you cannot rely on how many times the Function is called when short-circuiting or optimizations occur.
 
-## 6. Function trong Optional.map() và API khác
+## 6. Function in Optional.map() and other APIs
 
-`Optional.map` cũng nhận `Function`, nhưng chỉ áp dụng phép biến đổi khi Optional có giá trị. Nếu mapper trả về `null`, kết quả là `Optional.empty()`; nếu Optional đã rỗng, mapper không chạy.
+`Optional.map` also takes a `Function`, but only applies the transformation when the Optional has a value. If the mapper returns `null`, the result is `Optional.empty()`; if the Optional is already empty, the mapper does not run.
 
 ```java
 Optional<String> maybeName = Optional.of("  An  ");
@@ -198,26 +198,26 @@ int length = maybeName
 // length = 2
 ```
 
-Đoạn minh họa cần `import java.util.Optional;`. Có thể dùng phương thức `Optional.map` để tiếp tục biến đổi giá trị một cách an toàn thay vì gọi `get()` ngay khi chưa biết có dữ liệu.
+Illustrative snippet requiring `import java.util.Optional;`. You can use `Optional.map` to continue transforming a value safely instead of calling `get()` immediately when data presence is unknown.
 
-**Khác biệt giữa `map` và `flatMap` của Optional:** nếu mapper trả về `Optional<R>`, dùng `flatMap` để tránh `Optional<Optional<R>>`. Chỉ dùng `map` khi mapper trả về một giá trị `R` bình thường (có thể `null`, khi đó kết quả rỗng). Quy tắc “map giữ cấu trúc bao, flatMap nối cấu trúc bao” cũng có ích khi học Stream và các API chức năng khác.
+**Difference between Optional's `map` and `flatMap`:** if the mapper returns `Optional<R>`, use `flatMap` to avoid `Optional<Optional<R>>`. Only use `map` when the mapper returns a normal value `R` (which may be `null`, in which case the result is empty). The rule "map keeps the wrapper structure, flatMap merges the wrapper structure" is also useful when learning Stream and other functional APIs.
 
-`CompletableFuture.thenApply` nhận một `Function` để chuyển đổi kết quả thành kiểu khác; `thenCompose` dùng khi bản thân phép biến đổi trả về một `CompletionStage`. Các API này vẫn sử dụng cùng tư duy: **một hàm biến đổi `T -> R` có thể được truyền và ghép ở những ngữ cảnh khác nhau**.
+`CompletableFuture.thenApply` takes a `Function` to convert the result to another type; `thenCompose` is used when the transformation itself returns a `CompletionStage`. These APIs still share the same idea: **a transformation function `T -> R` can be passed and composed across different contexts**.
 
-## 7. Khi nào nên dùng Function, UnaryOperator, Predicate, Consumer hoặc BiFunction?
+## 7. When to use Function, UnaryOperator, Predicate, Consumer, or BiFunction?
 
-Những functional interface này dễ nhầm vì đều có thể nhận lambda.
+These functional interfaces are easy to confuse because they can all accept lambdas.
 
-| Nhu cầu | Interface | Phương thức chức năng |
+| Need | Interface | Functional method |
 | --- | --- | --- |
-| Một đầu vào, một đầu ra bất kỳ | `Function<T, R>` | `R apply(T)` |
-| Một đầu vào, đầu ra cùng kiểu | `UnaryOperator<T>` | `T apply(T)` |
-| Một đầu vào, kiểm tra đúng/sai | `Predicate<T>` | `boolean test(T)` |
-| Nhận dữ liệu rồi thực hiện hành động, không trả kết quả | `Consumer<T>` | `void accept(T)` |
-| Không nhận dữ liệu, cung cấp kết quả | `Supplier<T>` | `T get()` |
-| Hai đầu vào, một đầu ra | `BiFunction<T, U, R>` | `R apply(T, U)` |
+| One input, one output of any type | `Function<T, R>` | `R apply(T)` |
+| One input, output of the same type | `UnaryOperator<T>` | `T apply(T)` |
+| One input, true/false check | `Predicate<T>` | `boolean test(T)` |
+| Receive data and perform an action, no return value | `Consumer<T>` | `void accept(T)` |
+| Receive no data, supply a result | `Supplier<T>` | `T get()` |
+| Two inputs, one output | `BiFunction<T, U, R>` | `R apply(T, U)` |
 
-`UnaryOperator<T>` là một specialization của `Function<T,T>` nên mang đúng ý nghĩa “cùng kiểu”; chọn nó khi API muốn diễn đạt hợp đồng này rõ ràng. `Predicate<T>` tách việc **kiểm tra điều kiện** khỏi việc **biến đổi giá trị**. `Consumer<T>` phù hợp cho thao tác có tác dụng phụ được công khai như gửi kết quả đến một sink hoặc in ra.
+`UnaryOperator<T>` is a specialization of `Function<T,T>` so it conveys the exact meaning of "same type"; choose it when an API wants to express this contract clearly. `Predicate<T>` separates **condition checking** from **value transformation**. `Consumer<T>` fits operations with explicit side effects such as sending results to a sink or printing.
 
 ```java
 Function<String, Integer> parse = Integer::parseInt;
@@ -227,20 +227,20 @@ Consumer<String> print = System.out::println;
 BiFunction<Integer, Integer, Integer> add = Integer::sum;
 ```
 
-Đây là đoạn minh họa cần `import java.util.function.*;`. Chọn interface theo ý nghĩa API trước; đừng ép mọi lambda thành `Function` chỉ vì nó là kiểu linh hoạt.
+This is an illustrative snippet requiring `import java.util.function.*;`. Choose the interface based on API semantics first; do not force every lambda into `Function` just because it is flexible.
 
-## 8. Chuyên biệt hóa cho kiểu nguyên thủy để giảm boxing
+## 8. Primitive specializations to reduce boxing
 
-`Function<T, R>` dùng các **kiểu tham chiếu**, nên phép biến đổi số có thể cần boxing/unboxing khi phối hợp `int`, `long`, `double`.
+`Function<T, R>` uses **reference types**, so numeric transformations may require boxing/unboxing when working with `int`, `long`, `double`.
 
-Những interface quan trọng vẫn còn dùng rộng rãi:
+Important interfaces that remain widely used:
 
-- `IntFunction<R>`: `R apply(int value)` — input `int`, output object.
-- `ToIntFunction<T>`: `int applyAsInt(T value)` — input object, output `int`.
-- `IntUnaryOperator`: `int applyAsInt(int operand)` — input và output `int`.
-- `IntToLongFunction`, `LongToDoubleFunction` và các dạng tương tự khi cần chuyển giữa các primitive.
+- `IntFunction<R>`: `R apply(int value)` — `int` input, object output.
+- `ToIntFunction<T>`: `int applyAsInt(T value)` — object input, `int` output.
+- `IntUnaryOperator`: `int applyAsInt(int operand)` — `int` input and output.
+- `IntToLongFunction`, `LongToDoubleFunction`, and similar forms when converting between primitives.
 
-Ví dụ tính tổng độ dài các chuỗi mà không cần tạo Stream<Integer> trung gian:
+Example computing total string length without creating an intermediate `Stream<Integer>`:
 
 ```java
 int totalLength = names.stream()
@@ -248,20 +248,20 @@ int totalLength = names.stream()
         .sum();
 ```
 
-Đây là đoạn minh họa cần một `List<String> names`. `mapToInt` nhận `ToIntFunction<? super String>`, trả về `IntStream` rồi dùng `sum()`. Với dữ liệu nhỏ, sự rõ ràng là ưu tiên; với pipeline tính toán lớn, chuyên biệt hóa primitive còn có thể giảm lượng object trung gian.
+This is an illustrative snippet requiring a `List<String> names`. `mapToInt` accepts `ToIntFunction<? super String>`, returns an `IntStream`, and then uses `sum()`. For small data, clarity comes first; for large computational pipelines, primitive specializations can also reduce intermediate object allocations.
 
-## 9. Dữ liệu null, ngoại lệ và hợp đồng biến đổi
+## 9. Null data, exceptions, and transformation contracts
 
-`Function` không tự động kiểm tra `null` hoặc bắt lỗi. Lambda do bạn cung cấp có thể ném exception và có thể trả `null` tùy hợp đồng:
+`Function` does not automatically check for `null` or catch errors. Your provided lambda may throw exceptions and may return `null` depending on the contract:
 
 ```java
 Function<String, Integer> parse = Integer::parseInt;
-int number = parse.apply("100"); // hợp lệ
+int number = parse.apply("100"); // valid
 // parse.apply("abc"); // NumberFormatException
 // parse.apply(null);  // NumberFormatException
 ```
 
-Đây là đoạn minh họa; hai dòng comment chỉ ra tình huống lỗi, không được thực thi. Với dữ liệu đến từ người dùng, có thể thiết kế phương thức parse riêng để phân biệt thành công/thất bại thay vì bất ngờ ném lỗi sâu trong pipeline.
+This is an illustrative snippet; the two commented lines indicate error scenarios and are not executed. For user-provided data, you can design a dedicated parse method to distinguish success/failure instead of unexpectedly throwing errors deep inside a pipeline.
 
 ```java
 static Optional<Integer> tryParseInt(String input) {
@@ -276,21 +276,21 @@ static Optional<Integer> tryParseInt(String input) {
 }
 ```
 
-Đây là **một phương thức minh họa**, cần `import java.util.Optional;` và đặt trong class. Hành vi này hợp lý khi “không phải số nguyên hợp lệ” được xem là dữ liệu vắng mặt. Nếu ứng dụng cần **báo chính xác nguyên nhân lỗi nhập**, nên trả về một kiểu kết quả có thông tin lỗi hoặc ném ngoại lệ với bối cảnh rõ ràng; không được âm thầm chuyển mọi lỗi bất kỳ thành Optional rỗng.
+This is an **illustrative method**, requiring `import java.util.Optional;` and placement in a class. This behavior makes sense when "not a valid integer" is treated as missing data. If the application needs to **report the exact cause of an input error**, return a result type containing error details or throw an exception with clear context; never silently turn arbitrary errors into an empty Optional.
 
-Đối với `compose` và `andThen`, nếu bước trước ném ngoại lệ, bước sau không thực thi. Nếu bước trước trả `null` và bước sau không chấp nhận `null`, pipeline có thể phát sinh `NullPointerException`; các phương thức ghép **không** có cơ chế tự lọc `null`. Khi contract yêu cầu giá trị non-null, hãy xác nhận đầu vào hoặc dùng `Objects.requireNonNull` ở ranh giới thích hợp.
+For `compose` and `andThen`, if the earlier step throws an exception, the later step does not execute. If the earlier step returns `null` and the later step does not accept `null`, the pipeline may raise a `NullPointerException`; composition methods have **no** automatic `null`-filtering mechanism. When a contract requires non-null values, validate inputs or use `Objects.requireNonNull` at appropriate boundaries.
 
-Các hàm `java.util.function.Function` chuẩn không khai báo checked exception trong `apply`. Vì vậy, lambda gọi một API ném checked exception phải bắt lỗi hoặc chuyển logic sang abstraction đã được thiết kế cho loại lỗi đó; đừng nuốt ngoại lệ hoặc bọc tùy tiện chỉ để viết một dòng lambda.
+Standard `java.util.function.Function` does not declare checked exceptions in `apply`. Therefore, a lambda calling an API that throws a checked exception must handle the error or move the logic into an abstraction designed for that kind of error; do not swallow exceptions or wrap them arbitrarily just to fit a one-line lambda.
 
-### Tác dụng phụ làm giảm khả năng kết hợp
+### Side effects reduce composability
 
-Để các bước `compose`, `andThen` và `Stream.map` đáng tin cậy, hãy ưu tiên những phép biến đổi **không sửa nguồn và không phụ thuộc mutable state bên ngoài**:
+To keep `compose`, `andThen`, and `Stream.map` reliable, prefer transformations that **do not mutate the source and do not depend on external mutable state**:
 
 ```java
-// NÊN: biến đổi giá trị, không sửa đầu vào.
+// GOOD: transforms value without mutating input.
 Function<String, String> normalized = String::trim;
 
-// CẦN CÂN NHẮC: cập nhật dữ liệu ngoài rồi trả kết quả.
+// CAUTION: updates external data then returns result.
 List<String> audit = new ArrayList<>();
 Function<String, String> hiddenWrite = s -> {
     audit.add(s);
@@ -298,15 +298,15 @@ Function<String, String> hiddenWrite = s -> {
 };
 ```
 
-Đây là minh họa cần `java.util.List`, `java.util.ArrayList` và `Function`. `audit` được lambda capture hợp lệ khi biến tham chiếu effectively final, nhưng danh sách vẫn mutable. Nếu dùng trong parallel Stream, việc sửa `ArrayList` dùng chung không an toàn; ngoài ra, Stream có thể xử lý ngắn mạch nên **số lần chạy mapper không phải một cơ chế audit đáng tin**.
+This is an illustrative snippet requiring `java.util.List`, `java.util.ArrayList`, and `Function`. `audit` is validly captured by the lambda because the reference variable is effectively final, yet the list remains mutable. If used in a parallel Stream, mutating a shared `ArrayList` is unsafe; additionally, a Stream may short-circuit so **the mapper execution count is not a reliable audit mechanism**.
 
-Tách chuyển đổi dữ liệu khỏi ghi log, lưu database hoặc gửi sự kiện. Với thao tác có tác dụng phụ, dùng một bước riêng có contract lỗi, retry và concurrency rõ ràng.
+Separate data transformation from logging, saving to a database, or publishing events. For operations with side effects, use a separate step with clear error, retry, and concurrency contracts.
 
-## 10. Ví dụ hoàn chỉnh: áp dụng, ghép hàm và map dữ liệu
+## 10. Complete example: applying, composing functions, and mapping data
 
-Chương trình dưới đây minh họa đủ `apply`, `compose`, `andThen`, `identity`, chuyển đổi dữ liệu Stream và Optional. Các giá trị đầu vào được cố định để stdout có thể kiểm chứng.
+The program below demonstrates `apply`, `compose`, `andThen`, `identity`, and transforming data in Streams and Optional. Inputs are fixed so stdout can be verified.
 
-Lưu toàn bộ vào **FunctionTransformationDemo.java**:
+Save the entire code into **FunctionTransformationDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -388,14 +388,14 @@ public class FunctionTransformationDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac FunctionTransformationDemo.java
 java FunctionTransformationDemo
 ```
 
-**Kết quả chuẩn (stdout):**
+**Expected output (stdout):**
 
 ```text
 4
@@ -409,21 +409,21 @@ An:100, Binh:80
 2
 ```
 
-Diễn giải theo thứ tự:
+Step-by-step explanation:
 
-1. `trim.andThen(length)` và `length.compose(trim)` cùng biến `"  Java  "` thành `"Java"` rồi tính `4`.
-2. `twice.andThen(plusThree)` thực hiện `4 * 2 + 3 = 11`; `twice.compose(plusThree)` thực hiện `(4 + 3) * 2 = 14`.
-3. `Function.identity()` trả lại `"same"`.
-4. Hai bước `Stream.map` chuẩn hóa tên và chuyển chữ hoa bằng `Locale.ROOT`. `Collectors.toList()` thu thập thành danh sách; thứ tự của nguồn `List` được bảo toàn trong kết quả collector này.
-5. `trim.andThen(parse)` biến `" 42 "` thành số `42`.
-6. `summary` chuyển từng `Order` thành chuỗi tên và số tiền; `Collectors.joining(", ")` nối những chuỗi đó.
-7. `Optional.map(trim).map(length)` xử lý giá trị hiện diện `"  An  "`, kết quả `2`; nếu Optional rỗng, mapper sẽ không chạy và `orElse(0)` trả `0`.
+1. `trim.andThen(length)` and `length.compose(trim)` both turn `"  Java  "` into `"Java"` and then compute `4`.
+2. `twice.andThen(plusThree)` computes `4 * 2 + 3 = 11`; `twice.compose(plusThree)` computes `(4 + 3) * 2 = 14`.
+3. `Function.identity()` returns `"same"`.
+4. Two `Stream.map` steps normalize names and convert to uppercase using `Locale.ROOT`. `Collectors.toList()` collects into a list; the order of the source `List` is preserved in this collector's result.
+5. `trim.andThen(parse)` turns `" 42 "` into the number `42`.
+6. `summary` converts each `Order` into a string of customer and amount; `Collectors.joining(", ")` joins those strings.
+7. `Optional.map(trim).map(length)` processes the present value `"  An  "`, yielding `2`; if the Optional were empty, the mappers would not run and `orElse(0)` would return `0`.
 
-Tất cả API ở ví dụ đều có từ Java 8 và tiếp tục có sẵn trên những JDK hiện đại. Ví dụ chủ ý không thực hiện I/O, mạng hoặc mutation ngoài pipeline để kết quả dễ kiểm chứng.
+All APIs in the example have been available since Java 8 and remain available on modern JDKs. The example intentionally avoids I/O, networking, or out-of-pipeline mutation so the result is easy to verify.
 
-## 11. Lỗi thường gặp và cách sửa
+## 11. Common mistakes and fixes
 
-### Nhầm thứ tự compose và andThen
+### Confusing compose and andThen order
 
 ```java
 Function<Integer, Integer> f = n -> n * 2;
@@ -433,44 +433,44 @@ Function<Integer, Integer> g = n -> n + 3;
 // f.compose(g): f(g(4)) = 14
 ```
 
-Đây là ví dụ minh họa. Hãy đọc thành hai câu khác nhau và kiểm tra thứ tự bằng test có kết quả phân biệt.
+This is an illustrative example. Read them as two distinct sentences and verify order with tests whose outputs differ.
 
-### Nhầm Function với Consumer
+### Confusing Function with Consumer
 
 ```java
-// SAI: println trả void, nhưng Function cần kết quả R.
+// WRONG: println returns void, but Function requires a result R.
 // Function<String, String> invalid = s -> System.out.println(s);
 
-// ĐÚNG: hành động không trả về giá trị.
+// RIGHT: an action that returns no value.
 Consumer<String> print = System.out::println;
 
-// ĐÚNG: phép biến đổi trả về một giá trị.
+// RIGHT: a transformation that returns a value.
 Function<String, String> normalized = String::trim;
 ```
 
-Đây là minh họa; các khai báo hợp lệ cần import `java.util.function.*;`. Khi thao tác chỉ tạo tác dụng phụ, chọn `Consumer` hoặc phương thức hành động có tên thay vì ngụy trang nó thành `Function`.
+This is illustrative; the valid declarations require `import java.util.function.*;`. When an operation only produces a side effect, choose `Consumer` or a named action method instead of disguising it as a `Function`.
 
-### Đoán sai cách xử lý null
+### Making wrong assumptions about null handling
 
 ```java
 Function<String, Integer> length = String::length;
-// length.apply(null) sẽ ném NullPointerException.
+// length.apply(null) will throw NullPointerException.
 ```
 
-`Function` không “null-safe” theo mặc định. Xác định chính sách chấp nhận, từ chối hoặc chuyển `null` ở ranh giới API. Với dữ liệu có thể vắng mặt, `Optional.map` có thể diễn đạt cách xử lý phù hợp.
+`Function` is not "null-safe" by default. Define the policy for accepting, rejecting, or converting `null` at the API boundary. For possibly absent data, `Optional.map` can express the appropriate handling.
 
-### Nghĩ identity là copy hoặc immutable
+### Thinking identity is copy or immutable
 
 ```java
 Function<List<String>, List<String>> sameList = Function.identity();
 ```
 
-Đây là minh họa; cần `List` và `Function`. `sameList.apply(list)` trả về cùng tham chiếu `list`. Nếu muốn tạo bản sao, phải có phép sao chép cụ thể, ví dụ `new ArrayList<>(list)`, đồng thời hiểu đó chỉ là bản sao nông.
+This is illustrative; requires `List` and `Function`. `sameList.apply(list)` returns the exact same `list` reference. If you need a copy, use an explicit copy operation such as `new ArrayList<>(list)`, while understanding that is only a shallow copy.
 
-### Sử dụng map cho tác dụng phụ
+### Using map for side effects
 
 ```java
-// KHÔNG NÊN: ghi vào danh sách khác bên trong map.
+// AVOID: writing to another list inside map.
 List<String> collected = new ArrayList<>();
 names.stream()
      .map(name -> {
@@ -480,35 +480,35 @@ names.stream()
      .count();
 ```
 
-Đây là ví dụ phản diện, không phải chương trình chạy độc lập. Ngoài rủi ro trạng thái chia sẻ, việc dùng `count()` có thể làm các thao tác trung gian không chạy nếu runtime tối ưu hóa trên nguồn biết kích thước. Không có gì bảo đảm `collected` sẽ có số phần tử như mong đợi. Muốn tạo danh sách kết quả, dùng `map(...).collect(Collectors.toList())`. Muốn audit, tạo một bước ghi rõ ràng bên ngoài pipeline.
+This is an anti-pattern example, not a standalone runnable program. Beyond shared-state risks, using `count()` can skip running intermediate operations if the runtime optimizes on a known-size source. There is no guarantee `collected` will hold the expected number of elements. To build a result list, use `map(...).collect(Collectors.toList())`. To audit, create an explicit recording step outside the pipeline.
 
-### Ép Function thành một lambda quá dài
+### Forcing a Function into an overly long lambda
 
-Nếu lambda kiểm tra, truy vấn, biến đổi, format, ghi log rồi xử lý lỗi trong cùng body, hãy tách thành những phương thức nhỏ với contract cụ thể. Ghép bằng `andThen` chỉ khi từng bước có ý nghĩa và cùng mô hình dữ liệu; đừng biến chuỗi hàm thành “ẩn thuật” khó debug. Sự rõ ràng quan trọng hơn số dòng.
+If a lambda validates, queries, transforms, formats, logs, and handles errors in the same body, split it into small methods with specific contracts. Chain with `andThen` only when each step is meaningful and fits the data model; do not turn function chains into hard-to-debug "magic". Clarity matters more than line count.
 
-## 12. Checklist thiết kế và luyện tập
+## 12. Design checklist and practice exercises
 
-Trước khi đưa `Function<T,R>` vào code production, kiểm tra:
+Before putting `Function<T,R>` into production code, check:
 
-1. **Kiểu:** `T` và `R` biểu diễn đầu vào/đầu ra thực tế; target type có phù hợp không?
-2. **Ý định:** tên hàm, lambda hoặc method reference có nêu phép biến đổi rõ ràng không?
-3. **Thứ tự:** `compose` và `andThen` có áp dụng theo đúng ý nghĩa nghiệp vụ không?
-4. **Thiếu dữ liệu:** xử lý `null`, giá trị không hợp lệ và ngoại lệ có chính sách rõ không?
-5. **Tác dụng phụ:** mapper có sửa trạng thái ngoài, gây I/O hoặc dựa vào số lần gọi trong Stream không?
-6. **Hiệu năng:** với lượng dữ liệu số lớn, `ToIntFunction`, `IntUnaryOperator` hoặc `mapToInt` có phù hợp hơn boxing không?
-7. **Kiểm thử:** có test cho đầu vào bình thường, rỗng, bất thường và cả thứ tự ghép hàm không?
+1. **Types:** Do `T` and `R` represent real input/output types; is the target type suitable?
+2. **Intent:** Does the function name, lambda, or method reference clearly state the transformation?
+3. **Order:** Are `compose` and `andThen` applied in the intended business order?
+4. **Missing data:** Is there a clear policy for `null`, invalid values, and exceptions?
+5. **Side effects:** Does the mapper mutate external state, perform I/O, or rely on Stream invocation counts?
+6. **Performance:** For large numeric datasets, are `ToIntFunction`, `IntUnaryOperator`, or `mapToInt` better than boxing?
+7. **Testing:** Are there tests for normal, empty, and abnormal inputs as well as composition order?
 
-**Bài tập 1.** Tạo `Function<String,String> trim` và `Function<String,Integer> length`. Dùng `andThen` và `compose` để cùng tính chiều dài của `"  Lambda  "`. Dự kiến cả hai trả `6`.
+**Exercise 1.** Create `Function<String,String> trim` and `Function<String,Integer> length`. Use `andThen` and `compose` to both compute the length of `"  Lambda  "`. Both are expected to return `6`.
 
-**Bài tập 2.** Tạo `Function<Integer,Integer> square` và `Function<Integer,Integer> minusOne`. Với đầu vào `3`, xác định giá trị của `square.andThen(minusOne).apply(3)` và `square.compose(minusOne).apply(3)`. Đáp án: `8` và `4`.
+**Exercise 2.** Create `Function<Integer,Integer> square` and `Function<Integer,Integer> minusOne`. Given input `3`, determine the values of `square.andThen(minusOne).apply(3)` and `square.compose(minusOne).apply(3)`. Answers: `8` and `4`.
 
-**Bài tập 3.** Cho danh sách `List<String>` gồm các chuỗi có khoảng trắng. Dùng `map(String::trim)` rồi `map(String::length)` lấy danh sách độ dài. Sau đó dùng `mapToInt(String::length).sum()` để tính tổng; giải thích ý nghĩa của `ToIntFunction`.
+**Exercise 3.** Given a `List<String>` containing strings with whitespace, use `map(String::trim)` then `map(String::length)` to get a list of lengths. Then use `mapToInt(String::length).sum()` to compute the sum; explain the meaning of `ToIntFunction`.
 
-**Bài tập 4.** Một API nhận `Function<String,Integer>` để đọc số nguyên. Hãy đề xuất cách xử lý dữ liệu nhập sai khác nhau cho hai yêu cầu: (a) “không đọc được coi như thiếu” và (b) “phải báo lỗi chi tiết”. Giải thích vì sao không nên bắt mọi `Exception` và trả `0`.
+**Exercise 4.** An API accepts `Function<String,Integer>` to read integers. Propose different ways to handle invalid input for two requirements: (a) "unparseable counts as missing" and (b) "must report detailed error". Explain why you should not catch every `Exception` and return `0`.
 
-**Bài tập 5.** Sửa một `stream.map(...)` vừa tính nhãn vừa ghi danh sách audit bên ngoài thành hai bước: tạo dữ liệu đầu ra bằng một phép biến đổi, sau đó ghi audit bằng một thao tác có chính sách lỗi rõ ràng.
+**Exercise 5.** Refactor a `stream.map(...)` that both computes labels and writes to an external audit list into two steps: produce the output data with a pure transformation, then record the audit with an operation that has a clear error policy.
 
-### Tài liệu chuẩn
+### Official references
 
 - [Java SE 25 — Function<T,R>](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html)
 - [Java SE 25 — package java.util.function](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html)

@@ -1,14 +1,14 @@
-# Tái cấu trúc khối xử lý tài nguyên và kiểm chứng đường lỗi
+# Refactoring Resource-Handling Blocks and Verifying Failure Paths
 
-## Mục tiêu
+## Objective
 
-Khi một đoạn mã mở nhiều tài nguyên, thực hiện công việc rồi đóng chúng trong khối finally, việc xử lý ngoại lệ và thứ tự đóng có thể trở nên khó kiểm soát. Try-with-resources giúp gom vòng đời tài nguyên vào một cấu trúc rõ ràng: tài nguyên được đóng tự động, kể cả khi phần thân phát sinh ngoại lệ hoặc việc khởi tạo một tài nguyên tiếp theo thất bại.
+When a piece of code opens multiple resources, performs work, and closes them in a finally block, exception handling and closing order can become difficult to control. Try-with-resources consolidates the resource lifecycle into a clear structure: resources are closed automatically, even when the body throws an exception or initializing a subsequent resource fails.
 
-Tái cấu trúc đúng cần bảo toàn hành vi nghiệp vụ, thứ tự phụ thuộc giữa các tài nguyên và thông tin của ngoại lệ. Sau khi refactor, hãy kiểm chứng cả đường chạy thành công lẫn các đường lỗi quan trọng.
+Proper refactoring must preserve business behavior, dependency order between resources, and exception information. After refactoring, verify both the success path and important failure paths.
 
-## 1. Nhận diện vấn đề trong cách đóng thủ công
+## 1. Identifying Issues in Manual Closing
 
-Một mẫu cũ thường khai báo biến trước, gán tài nguyên bên trong try rồi đóng trong finally:
+An older pattern often declares variables beforehand, assigns resources inside try, and closes them in finally:
 
 ~~~java
 InputStream input = null;
@@ -28,18 +28,18 @@ try {
 }
 ~~~
 
-Đoạn mã này có một số điểm dễ sai:
+This code has several error-prone aspects:
 
-- Mỗi tài nguyên cần được kiểm tra null và đóng đúng thứ tự.
-- Nếu output.close() phát sinh ngoại lệ, input.close() có thể không được gọi nếu không có cấu trúc xử lý bổ sung.
-- Nếu phần thân đã phát sinh ngoại lệ nhưng lệnh close() trong finally tiếp tục phát sinh ngoại lệ, ngoại lệ khi đóng có thể che mất nguyên nhân ban đầu.
-- Khi thêm tài nguyên mới, số nhánh khởi tạo một phần và dọn dẹp thủ công tăng lên.
+- Each resource must be checked for null and closed in the proper order.
+- If output.close() throws an exception, input.close() may not be called without additional handling structure.
+- If the body already threw an exception and a close() call in finally also throws an exception, the closing exception can mask the original cause.
+- As new resources are added, the number of partial initialization and manual cleanup branches grows.
 
-Với các kiểu triển khai AutoCloseable, hãy ưu tiên try-with-resources. Khối này quản lý việc đóng và duy trì quan hệ giữa ngoại lệ chính với ngoại lệ phát sinh khi đóng.
+For types implementing AutoCloseable, prefer try-with-resources. This construct manages closing and preserves the relationship between the primary exception and exceptions thrown during closing.
 
-## 2. Refactor sang try-with-resources
+## 2. Refactoring to try-with-resources
 
-Ví dụ sao chép dữ liệu giữa hai luồng:
+Example of copying data between two streams:
 
 ~~~java
 import java.io.IOException;
@@ -58,23 +58,23 @@ public class FileCopier {
 }
 ~~~
 
-Cách tổ chức này thể hiện rõ ba việc:
+This structure makes three things clear:
 
-1. Mở tài nguyên tại phần khai báo của try.
-2. Thực hiện thao tác chính trong phần thân.
-3. Để Java tự đóng tài nguyên khi rời khối try.
+1. Opening resources in the try header.
+2. Performing the main operation in the body.
+3. Letting Java close the resources automatically when leaving the try block.
 
-InputStream và OutputStream đều triển khai AutoCloseable thông qua Closeable. Phương thức transferTo có từ Java 9 và chuyển dữ liệu từ luồng vào sang luồng đích. Ví dụ trên chạy được với JDK 17 trở lên.
+InputStream and OutputStream both implement AutoCloseable via Closeable. The transferTo method was introduced in Java 9 and transfers data from the input stream to the destination stream. The example above runs on JDK 17 or later.
 
-Khi có nhiều tài nguyên, Java đóng theo thứ tự ngược với thứ tự khai báo. Trong ví dụ, output được đóng trước input. Đây là thứ tự phù hợp vì luồng đích được hoàn tất và đóng trước khi luồng nguồn được đóng.
+When multiple resources are present, Java closes them in the reverse order of declaration. In the example, output is closed before input. This is the appropriate order because the destination stream is flushed/finalized and closed before the source stream is closed.
 
-Nếu một tài nguyên phụ thuộc vào tài nguyên khác trong suốt vòng đời, hãy khai báo tài nguyên nền trước và tài nguyên phụ thuộc sau để tài nguyên phụ thuộc được đóng trước. Kiểm tra thứ tự này khi refactor, đặc biệt với writer, stream, wrapper và session.
+If one resource depends on another throughout its lifecycle, declare the underlying resource first and the dependent resource second so the dependent resource is closed first. Check this order when refactoring, especially with writers, streams, wrappers, and sessions.
 
-## 3. Khởi tạo một phần và thứ tự đóng
+## 3. Partial Initialization and Closing Order
 
-Mỗi biểu thức khởi tạo tài nguyên được đánh giá từ trái sang phải. Nếu tài nguyên thứ hai không thể khởi tạo, các tài nguyên đã khởi tạo thành công trước đó vẫn được đóng.
+Each resource initializer expression is evaluated from left to right. If the second resource fails to initialize, resources successfully initialized earlier are still closed.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (InputStream input = Files.newInputStream(source);
@@ -83,35 +83,35 @@ try (InputStream input = Files.newInputStream(source);
 }
 ~~~
 
-Nếu openOutput(target) thất bại, input đã được mở nên Java vẫn gọi input.close(). Phần thân try không được chạy vì tất cả tài nguyên chưa khởi tạo thành công.
+If openOutput(target) fails, input was already opened, so Java still calls input.close(). The try body does not execute because not all resources were initialized successfully.
 
-Với nhiều tài nguyên, quá trình đóng luôn diễn ra theo thứ tự ngược. Nếu một lần đóng thất bại, Java vẫn tiếp tục thử đóng những tài nguyên còn lại. Các lỗi phát sinh thêm trong quá trình đóng được lưu thành suppressed exceptions theo quy tắc của try-with-resources.
+With multiple resources, closing always occurs in reverse order. If one close fails, Java still continues attempting to close the remaining resources. Additional errors thrown during closing are recorded as suppressed exceptions according to try-with-resources rules.
 
-Tài nguyên đã được tạo bên ngoài cũng có thể được dùng trực tiếp trong phần tài nguyên từ Java 9 nếu biến là final hoặc effectively final:
+Externally created resources can also be used directly in the resource header since Java 9 if the variable is final or effectively final:
 
 ~~~java
 InputStream input = Files.newInputStream(source);
 
 try (input) {
-    // Xử lý input
+    // Process input
 }
 ~~~
 
-Không gọi close() thủ công thêm lần nữa trong finally sau khi đã đưa cùng tài nguyên vào try-with-resources. Làm vậy có thể gây đóng lặp và khiến hành vi lỗi khó dự đoán.
+Do not manually call close() again in a finally block after putting the same resource into try-with-resources. Doing so can cause duplicate closing and make error behavior unpredictable.
 
-## 4. Hiểu ngoại lệ chính và suppressed exception
+## 4. Understanding Primary and Suppressed Exceptions
 
-Try-with-resources phân biệt lỗi trong phần thân với lỗi phát sinh khi đóng tài nguyên.
+Try-with-resources distinguishes errors in the body from errors thrown while closing resources.
 
-| Tình huống | Ngoại lệ được truyền ra |
+| Situation | Propagated Exception |
 |---|---|
-| Phần thân thành công, đóng tài nguyên thành công | Không có ngoại lệ |
-| Phần thân phát sinh ngoại lệ, đóng thành công | Ngoại lệ từ phần thân |
-| Phần thân thành công, close() phát sinh ngoại lệ | Ngoại lệ từ close() |
-| Phần thân và close() đều phát sinh ngoại lệ | Ngoại lệ từ phần thân là ngoại lệ chính; lỗi đóng được gắn vào bằng getSuppressed() |
-| Khởi tạo tài nguyên sau thất bại | Lỗi khởi tạo là ngoại lệ chính; các lỗi khi đóng tài nguyên đã mở được gắn dưới dạng suppressed |
+| Body succeeds, closing resources succeeds | No exception |
+| Body throws an exception, closing succeeds | Exception from the body |
+| Body succeeds, close() throws an exception | Exception from close() |
+| Both body and close() throw exceptions | Exception from the body is primary; closing errors are attached via getSuppressed() |
+| Subsequent resource initialization fails | Initialization error is primary; errors when closing already-opened resources are attached as suppressed |
 
-Ví dụ kiểm tra ngoại lệ bị suppressed:
+Example of inspecting suppressed exceptions:
 
 ~~~java
 try (java.io.Closeable resource = () -> {
@@ -126,16 +126,16 @@ try (java.io.Closeable resource = () -> {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 operation failed
 close failed
 ~~~
 
-Giữ nguyên ngoại lệ chính giúp người gọi biết thao tác nghiệp vụ nào thất bại. Các ngoại lệ đóng tài nguyên vẫn có thể được kiểm tra qua getSuppressed().
+Preserving the primary exception tells the caller which business operation failed. Resource-closing exceptions can still be inspected via getSuppressed().
 
-Nếu cần bổ sung ngữ cảnh, hãy bọc ngoại lệ nhưng giữ nguyên nguyên nhân:
+If additional context is needed, wrap the exception while preserving the original cause:
 
 ~~~java
 try {
@@ -145,13 +145,13 @@ try {
 }
 ~~~
 
-Ngoại lệ gốc được giữ trong cause. Nếu lỗi đóng tài nguyên đã bị suppressed trên ngoại lệ gốc, người xử lý có thể kiểm tra ngoại lệ gốc qua getCause() và các suppressed exceptions của nó. Tránh tạo ngoại lệ mới rồi bỏ mất cause.
+The original exception is preserved in cause. If resource-closing errors were suppressed on the original exception, a handler can inspect the original exception via getCause() and its suppressed exceptions. Avoid creating a new exception and dropping the cause.
 
-## 5. Kiểm chứng đường lỗi bằng tài nguyên kiểm thử
+## 5. Verifying Failure Paths with Test Resources
 
-Một cách kiểm tra ổn định là tạo một tài nguyên thử nghiệm triển khai AutoCloseable. Tài nguyên có thể ghi lại thứ tự gọi close() và chủ động phát sinh IOException. Nhờ đó, ta kiểm tra được các nhánh lỗi mà không phụ thuộc vào trạng thái ổ đĩa hoặc thiết bị bên ngoài.
+A reliable testing technique is to create a test resource implementing AutoCloseable. The resource can record the order of close() calls and deliberately throw IOException. This lets us verify error branches without depending on disk state or external devices.
 
-Tệp ResourceFailurePaths.java:
+File ResourceFailurePaths.java:
 
 ~~~java
 import java.io.IOException;
@@ -301,14 +301,14 @@ public class ResourceFailurePaths {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 ResourceFailurePaths.java
 java ResourceFailurePaths
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 success events: [body, close second, close first]
@@ -318,32 +318,32 @@ initialization failure: primary=open failed: second; events=[open second, close 
 All resource-path checks passed.
 ~~~
 
-Chương trình kiểm chứng bốn trường hợp:
+The program verifies four cases:
 
-1. **Thành công:** phần thân chạy trước, tài nguyên thứ hai đóng trước tài nguyên thứ nhất.
-2. **Lỗi trong phần thân và lỗi khi đóng:** lỗi thao tác vẫn là ngoại lệ chính; lỗi đóng xuất hiện trong getSuppressed().
-3. **Chỉ lỗi khi đóng:** ngoại lệ từ close() được truyền ra ngoài.
-4. **Khởi tạo một phần:** khi tài nguyên thứ hai thất bại lúc khởi tạo, tài nguyên thứ nhất vẫn được đóng và phần thân không chạy.
+1. **Success:** the body runs first; the second resource closes before the first resource.
+2. **Error in the body and error during closing:** the operation error remains the primary exception; the closing error appears in getSuppressed().
+3. **Error only during closing:** the exception from close() is propagated outward.
+4. **Partial initialization:** when the second resource fails during initialization, the first resource is still closed and the body does not run.
 
-Test double này kiểm chứng quy tắc điều khiển của try-with-resources. Với mã dùng tệp, socket hoặc kết nối thật, vẫn nên có kiểm thử tích hợp riêng cho thao tác mở, đọc/ghi, quyền truy cập và trạng thái hệ thống.
+This test double verifies the control rules of try-with-resources. For code using real files, sockets, or connections, separate integration tests should still cover opening, reading/writing, permissions, and system state.
 
-## 6. Checklist refactor và review
+## 6. Refactoring and Review Checklist
 
-Trước khi hoàn tất thay đổi, hãy kiểm tra:
+Before completing changes, verify:
 
-- Mọi tài nguyên cần tự đóng đều triển khai AutoCloseable hoặc một kiểu con phù hợp.
-- Việc mở tài nguyên nằm trong phần khai báo try để lỗi khởi tạo cũng được quản lý.
-- Thứ tự khai báo phản ánh đúng quan hệ phụ thuộc và thứ tự đóng mong muốn.
-- Không còn lời gọi close() thủ công cho tài nguyên đã được quản lý bởi try-with-resources.
-- Ngoại lệ chính được giữ lại; không nuốt lỗi và không làm mất cause khi bọc ngoại lệ.
-- Có kiểm thử cho đường thành công, lỗi phần thân, lỗi đóng và lỗi khởi tạo một phần.
-- Kiểm thử xác nhận thứ tự đóng và nội dung suppressed exceptions khi các nhánh đó phát sinh.
-- Mã kiểm thử không phụ thuộc vào thứ tự không xác định, thời gian chờ tùy tiện hoặc trạng thái môi trường ngoài.
+- Every resource requiring automatic closing implements AutoCloseable or an appropriate subtype.
+- Resource opening occurs inside the try header so initialization failures are also managed.
+- Declaration order accurately reflects dependency relationships and the desired closing order.
+- No manual close() calls remain for resources already managed by try-with-resources.
+- The primary exception is preserved; errors are not swallowed and causes are not lost when wrapping exceptions.
+- Tests exist for the success path, body failure, close failure, and partial initialization failure.
+- Tests assert closing order and suppressed exception contents when those branches occur.
+- Test code does not depend on nondeterministic ordering, arbitrary sleep durations, or external environment state.
 
-## 7. Lưu ý khi triển khai
+## 7. Implementation Notes
 
-Try-with-resources phù hợp với tài nguyên có vòng đời hữu hạn và có thao tác đóng rõ ràng. Nó không thay thế việc thiết kế timeout, hủy tác vụ, đồng bộ truy cập hoặc xử lý trạng thái kết nối trong ứng dụng.
+Try-with-resources is suitable for resources with a finite lifecycle and an explicit closing operation. It does not replace designing timeouts, task cancellation, access synchronization, or connection state handling in an application.
 
-AutoCloseable cho phép close() khai báo ngoại lệ tổng quát hơn; Closeable thường dùng IOException cho tài nguyên I/O. Khi thiết kế lớp tài nguyên riêng, nên khai báo loại ngoại lệ cụ thể và giữ thao tác close() dễ dự đoán.
+AutoCloseable allows close() to declare a broader exception; Closeable typically uses IOException for I/O resources. When designing custom resource classes, declare a specific exception type and keep the close() operation predictable.
 
-Nếu phần thân có thể thất bại, hãy xem ngoại lệ chính là thông tin quan trọng nhất của thao tác. Dùng getSuppressed() khi cần điều tra lỗi dọn dẹp. Cách refactor tốt vừa làm vòng đời tài nguyên rõ ràng, vừa giữ được bằng chứng cần thiết để chẩn đoán các đường lỗi.
+If the body can fail, treat the primary exception as the most important information about the operation. Use getSuppressed() when investigating cleanup errors. Good refactoring both clarifies resource lifecycles and preserves the evidence needed to diagnose failure paths.

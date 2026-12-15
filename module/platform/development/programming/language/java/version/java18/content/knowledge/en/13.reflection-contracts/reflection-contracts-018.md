@@ -1,75 +1,75 @@
-# Thiết kế bảng kiểm chứng Method, Constructor và Field với đầu vào hợp lệ cùng các ca biên
+# Designing a Verification Matrix for Method, Constructor, and Field with Valid Inputs and Edge Cases
 
-> **Chương:** Hợp đồng reflection  
-> **Phạm vi:** Java 18 trở lên; các API công khai `java.lang.Class`, `java.lang.reflect.Method`, `java.lang.reflect.Constructor`, `java.lang.reflect.Field` vẫn được hỗ trợ trên JDK hiện đại.
+> **Chapter:** Reflection Contracts  
+> **Scope:** Java 18 and later; the public APIs `java.lang.Class`, `java.lang.reflect.Method`, `java.lang.reflect.Constructor`, and `java.lang.reflect.Field` remain supported on modern JDKs.
 
-## 1. Tại sao phải kiểm chứng hợp đồng reflection?
+## 1. Why verify reflection contracts?
 
-Reflection cho phép chương trình tìm và thao tác với các thành viên của lớp tại runtime. Nó thường xuất hiện trong framework ánh xạ dữ liệu, dependency injection, kiểm thử, thư viện serialization và công cụ phát triển. Tuy nhiên, một lời gọi có thể thất bại ở nhiều **giai đoạn khác nhau**:
+Reflection lets a program look up and manipulate class members at runtime. It appears regularly in data-mapping frameworks, dependency injection, testing, serialization libraries, and developer tools. However, an invocation can fail at many **different stages**:
 
-1. **Tìm thành viên:** tên hoặc kiểu tham số không khớp, hoặc nhầm thành viên khai báo trực tiếp với thành viên kế thừa.
-2. **Kiểm tra quyền truy cập:** tìm thấy thành viên nhưng mã gọi không được phép sử dụng; giới hạn module cũng có thể ngăn mở quyền.
-3. **Kiểm tra receiver và đối số:** đối tượng đích `null`, sai kiểu, sai số lượng tham số hoặc sai họ kiểu nguyên thủy.
-4. **Thực thi:** constructor hoặc method chạy rồi ném ngoại lệ; API reflection bọc ngoại lệ thực thi bằng `InvocationTargetException`.
-5. **Quan sát kết quả:** giá trị trả về, trạng thái field và kiểu runtime phải khớp với hợp đồng mong đợi.
+1. **Member lookup:** name or parameter types do not match, or directly declared members are confused with inherited members.
+2. **Access check:** the member is found, yet the calling code is not permitted to use it; module boundaries can also block opening access.
+3. **Receiver and argument check:** target object is `null`, wrong type, wrong parameter count, or wrong primitive family.
+4. **Execution:** constructor or method runs and throws an exception; the reflection API wraps execution exceptions in `InvocationTargetException`.
+5. **Result observation:** return value, field state, and runtime types must match the expected contract.
 
-Mục tiêu của bài là thiết kế **bảng kiểm chứng có đầu vào và kết quả dự kiến rõ ràng**, sau đó triển khai một chương trình Java thuần có thể chạy lặp lại trên JDK 18 hoặc mới hơn. Chỉ dùng API reflection còn được hỗ trợ; không sử dụng `Class.newInstance()` (API đã lỗi thời), API nội bộ JDK hoặc giả định có thể mở mọi thành viên bằng `setAccessible(true)`.
+The goal of this lesson is to design a **verification matrix with explicit inputs and expected outcomes**, then implement a pure Java program that runs repeatably on JDK 18 or newer. Use only supported reflection APIs; do not use `Class.newInstance()` (deprecated API), internal JDK APIs, or assume every member can be opened with `setAccessible(true)`.
 
-## 2. Đọc đúng hợp đồng của ba nhóm thành viên
+## 2. Reading the contracts of the three member groups accurately
 
-| Đối tượng reflection | Tìm thành viên public, có xét kế thừa khi phù hợp | Chỉ tìm thành viên khai báo tại lớp | Thao tác cốt lõi |
+| Reflection type | Find public members, including inherited when applicable | Find only members declared directly on the class | Core operations |
 | --- | --- | --- | --- |
 | `Method` | `Class.getMethod(name, parameterTypes...)` | `Class.getDeclaredMethod(name, parameterTypes...)` | `Method.invoke(receiver, args...)` |
 | `Constructor` | `Class.getConstructor(parameterTypes...)` | `Class.getDeclaredConstructor(parameterTypes...)` | `Constructor.newInstance(args...)` |
-| `Field` | `Class.getField(name)` | `Class.getDeclaredField(name)` | `Field.get(receiver)`, `Field.set(receiver, value)` và các biến thể kiểu nguyên thủy |
+| `Field` | `Class.getField(name)` | `Class.getDeclaredField(name)` | `Field.get(receiver)`, `Field.set(receiver, value)`, and primitive variants |
 
-**Điểm khác nhau quan trọng:** `getMethod` và `getField` có thể tìm thành viên public được kế thừa; `getDeclaredMethod` và `getDeclaredField` chỉ tìm các thành viên khai báo trực tiếp (kể cả private). Constructor **không được kế thừa**. Có được đối tượng `Method`, `Constructor` hoặc `Field` chưa đồng nghĩa với có quyền thao tác trên thành viên đó.
+**Key distinction:** `getMethod` and `getField` can find inherited public members; `getDeclaredMethod` and `getDeclaredField` find only directly declared members (including private ones). Constructors **are not inherited**. Having a `Method`, `Constructor`, or `Field` object does not imply permission to operate on that member.
 
-Tra cứu method và constructor dùng **danh sách kiểu tham số chính xác**: `int.class` khác `Integer.class`, `String.class` khác `CharSequence.class`, và tham số varargs `String...` có kiểu khai báo là `String[].class`. Khả năng boxing/unboxing và widening primitive khi **gọi** phản chiếu không làm thay đổi quy tắc **tìm** thành viên.
+Method and constructor lookup uses the **exact parameter type list**: `int.class` differs from `Integer.class`, `String.class` differs from `CharSequence.class`, and a varargs parameter `String...` has declared type `String[].class`. Boxing/unboxing and primitive widening during reflective **invocation** do not alter the rules for **finding** members.
 
-## 3. Ma trận ca kiểm chứng cần thiết
+## 3. Essential verification case matrix
 
-Đặt ID riêng cho mỗi ca để log dễ đối chiếu với bảng. `PASS` nghĩa là hành vi thực tế đúng với kết quả dự kiến, **kể cả** khi ca kiểm thử cố ý kỳ vọng một ngoại lệ.
+Assign a unique ID to each case so logs cross-reference easily with the table. `PASS` means actual behavior matched the expected outcome, **even when** the test case intentionally expects an exception.
 
-### 3.1. `Method`: tìm kiếm, gọi và bọc ngoại lệ
+### 3.1. `Method`: lookup, invocation, and exception wrapping
 
-| ID | Đầu vào/tác vụ | Kết quả kỳ vọng | Hợp đồng đang kiểm chứng |
+| ID | Input / action | Expected outcome | Contract being verified |
 | --- | --- | --- | --- |
-| M01 | `getMethod("echo", String.class)` rồi `invoke` với chuỗi | Trả `str:ok`; overload dùng `Object.class` trả `obj:ok` | Chọn đúng chữ ký tại bước tra cứu |
-| M02 | Tìm method public kế thừa bằng `getMethod`, rồi `getDeclaredMethod` trên lớp con | Lần đầu thành công; lần sau `NoSuchMethodException` | Phân biệt tìm có kế thừa với thành viên khai báo tại lớp |
-| M03 | Tìm method private bằng `getDeclaredMethod`, gọi khi chưa mở quyền | Tìm thấy; `getMethod` không thấy; `invoke` ném `IllegalAccessException` | Phân biệt phát hiện và quyền truy cập |
-| M04 | Tìm method bằng kiểu tham số không đúng; gọi sai kiểu; gọi instance với receiver `null` | Tương ứng `NoSuchMethodException`, `IllegalArgumentException`, `NullPointerException` | Kiểu tham số, đối số và receiver |
-| M05 | Gọi instance method nhận `int` bằng `Integer` và static method với receiver `null` | Trả `Integer(42)` và `static:x` | Unboxing hợp lệ và static invocation |
-| M06 | Gọi method `join(String...)` với một `String[]`; sau đó truyền hai đối số rời | Trả `a,b`; lần thứ hai `IllegalArgumentException` | Reflection không tự trải đối số varargs của method đích |
-| M07 | Method đích ném `IllegalStateException("boom")` | `InvocationTargetException` với `getCause()` là `IllegalStateException` | Tách ngoại lệ trong thân method khỏi lỗi reflection |
+| M01 | `getMethod("echo", String.class)` then `invoke` with string | Returns `str:ok`; overload using `Object.class` returns `obj:ok` | Choosing exact signature at lookup |
+| M02 | Find inherited public method with `getMethod`, then `getDeclaredMethod` on subclass | First succeeds; second throws `NoSuchMethodException` | Distinguishing inherited lookup from class-declared members |
+| M03 | Find private method with `getDeclaredMethod`, invoke without opening access | Found; `getMethod` misses it; `invoke` throws `IllegalAccessException` | Separating discovery from access permission |
+| M04 | Lookup with wrong parameter type; invoke with wrong type; invoke instance with `null` receiver | Respectively `NoSuchMethodException`, `IllegalArgumentException`, `NullPointerException` | Parameter types, arguments, and receiver |
+| M05 | Invoke instance method taking `int` with `Integer`, and static method with `null` receiver | Returns `Integer(42)` and `static:x` | Valid unboxing and static invocation |
+| M06 | Invoke `join(String...)` with one `String[]`; then pass two separate arguments | Returns `a,b`; second throws `IllegalArgumentException` | Reflection does not unpack/pack target varargs arguments |
+| M07 | Target method throws `IllegalStateException("boom")` | `InvocationTargetException` with `getCause()` as `IllegalStateException` | Separating method-body exceptions from reflection errors |
 
-### 3.2. `Constructor`: public, private, đối số và lỗi khởi tạo
+### 3.2. `Constructor`: public, private, arguments, and initialization failures
 
-| ID | Đầu vào/tác vụ | Kết quả kỳ vọng | Hợp đồng đang kiểm chứng |
+| ID | Input / action | Expected outcome | Contract being verified |
 | --- | --- | --- | --- |
-| C01 | `getConstructor(int.class).newInstance(7)` | Đối tượng có `value == 7` | Khởi tạo hợp lệ và đối số nguyên thủy |
-| C02 | Tra constructor không tham số bằng `getConstructor()`, sau đó lấy private constructor qua `getDeclaredConstructor()` | `NoSuchMethodException` rồi `IllegalAccessException` khi `newInstance()` | Khác nhau giữa public và declared; kiểm tra quyền |
-| C03 | Gọi constructor nhận `int` bằng chuỗi `"7"` | `IllegalArgumentException` | Không tự chuyển chuỗi thành số |
-| C04 | Constructor thực thi và ném `IllegalStateException("ctor-fail")` | `InvocationTargetException`, cause giữ ngoại lệ đích | Ngoại lệ từ code constructor |
-| C05 | Gọi constructor public của abstract class qua reflection | `InstantiationException` | Không thể tạo instance của abstract class |
+| C01 | `getConstructor(int.class).newInstance(7)` | Object with `value == 7` | Valid instantiation and primitive argument |
+| C02 | Lookup no-arg constructor with `getConstructor()`, then fetch private constructor via `getDeclaredConstructor()` | `NoSuchMethodException`, then `IllegalAccessException` on `newInstance()` | Difference between public and declared; access checks |
+| C03 | Invoke constructor taking `int` with string `"7"` | `IllegalArgumentException` | No automatic string-to-number parsing |
+| C04 | Constructor executes and throws `IllegalStateException("ctor-fail")` | `InvocationTargetException`, cause holds target exception | Exceptions from constructor code |
+| C05 | Invoke public constructor of an abstract class via reflection | `InstantiationException` | Cannot instantiate an abstract class |
 
-### 3.3. `Field`: quyền truy cập, kiểu dữ liệu và receiver
+### 3.3. `Field`: access permissions, data types, and receiver
 
-| ID | Đầu vào/tác vụ | Kết quả kỳ vọng | Hợp đồng đang kiểm chứng |
+| ID | Input / action | Expected outcome | Contract being verified |
 | --- | --- | --- | --- |
-| F01 | Đọc/ghi public `int count` bằng `getInt`/`setInt` | Đọc `2`, ghi thành `7` | Truy cập và thay đổi field instance đúng kiểu |
-| F02 | Tìm public field kế thừa bằng `getField`, sau đó `getDeclaredField` trên lớp con | Tìm được field của lớp cha; lần sau `NoSuchFieldException` | Hành vi kế thừa field |
-| F03 | Tìm private field bằng `getDeclaredField` rồi đọc khi chưa mở quyền | `getField` không thấy; `get` ném `IllegalAccessException` | Phát hiện khác với quyền đọc |
-| F04 | Ghi chuỗi vào field `int`; dùng receiver sai lớp; dùng receiver `null` | `IllegalArgumentException`, `IllegalArgumentException`, `NullPointerException` | Kiểm tra loại giá trị và receiver instance |
-| F05 | Đọc public static final field bằng `get(null)` | Trả chuỗi hằng `fixture` | Field static không cần receiver |
-| F06 | Dùng `Field.set` đặt `Short` vào field `int` | Đọc lại được số `10` | Unboxing và widening primitive hợp lệ |
-| F07 | Dùng `trySetAccessible()` cho private field trong cùng unnamed module | Trả `true`; đọc được `hidden` | Giới hạn quyền truy cập theo module; ca được kiểm soát trong classpath |
+| F01 | Read/write public `int count` via `getInt`/`setInt` | Reads `2`, writes `7` | Accessing and mutating typed instance field |
+| F02 | Find inherited public field with `getField`, then `getDeclaredField` on subclass | Finds superclass field; second throws `NoSuchFieldException` | Field inheritance behavior |
+| F03 | Find private field with `getDeclaredField` then read without opening access | `getField` misses it; `get` throws `IllegalAccessException` | Discovery differs from read permission |
+| F04 | Write string to `int` field; use wrong-class receiver; use `null` receiver | `IllegalArgumentException`, `IllegalArgumentException`, `NullPointerException` | Value type and instance receiver checks |
+| F05 | Read public static final field with `get(null)` | Returns constant string `fixture` | Static field needs no receiver |
+| F06 | Use `Field.set` to store `Short` into `int` field | Reads back `10` | Valid unboxing and primitive widening |
+| F07 | Use `trySetAccessible()` for private field in same unnamed module | Returns `true`; reads `hidden` | Module access boundaries; controlled classpath case |
 
-**Không đưa vào phép thử bắt buộc:** việc ghi `final`/`static final` bằng reflection, phụ thuộc thứ tự trả về của `getDeclaredMethods()`, hoặc truy cập field private nội bộ của `java.base`. Các tình huống đó dễ tạo giả định sai hoặc phụ thuộc triển khai. Cách khởi tạo trạng thái bất biến nên dùng constructor hoặc API chính thức.
+**Do not include in mandatory tests:** writing `final`/`static final` via reflection, relying on element order returned by `getDeclaredMethods()`, or accessing internal private fields of `java.base`. Those cases easily introduce false assumptions or implementation dependencies. Initializing immutable state should use constructors or official APIs.
 
-## 4. Fixture Java có thể biên dịch độc lập
+## 4. Standalone compilable Java fixture
 
-Tạo tệp `ReflectionContractMatrix.java` với toàn bộ mã sau. Ba lớp fixture ở cuối tệp là các **top-level class riêng biệt**, để lời gọi private qua reflection thực sự bị kiểm tra quyền theo Java; nếu đặt chúng thành nested class cùng nest với chương trình kiểm thử, quy tắc *nestmate access* có thể khiến ca `IllegalAccessException` thay đổi.
+Create file `ReflectionContractMatrix.java` with all code below. The three fixture classes at the end of the file are **separate top-level classes**, so private reflective calls genuinely undergo Java access checks; if they were placed as nested classes in the same nest as the test runner, *nestmate access* rules could alter the `IllegalAccessException` cases.
 
 ```java
 import java.lang.reflect.Constructor;
@@ -353,24 +353,24 @@ abstract class AbstractDemo {
 }
 ```
 
-### Vì sao dùng các fixture là top-level class?
+### Why are the fixtures top-level classes?
 
-Trong Java, các lớp lồng nhau thuộc cùng một *nest* có thể truy cập thành viên private của nhau theo quy tắc nestmate. Nếu đặt `DemoObject` và `ConstructorDemo` thành lớp lồng trong `ReflectionContractMatrix`, các ca M03, C02 và F03 có thể **không** ném `IllegalAccessException` như bảng dự kiến. Dùng các top-level class riêng trong cùng tệp `.java` giữ phép thử đúng mục tiêu, đồng thời không cần tạo thêm file nguồn.
+In Java, nested classes belonging to the same *nest* can access each other's private members under nestmate rules. If `DemoObject` and `ConstructorDemo` were nested inside `ReflectionContractMatrix`, cases M03, C02, and F03 might **not** throw `IllegalAccessException` as expected in the matrix. Using separate top-level classes in the same `.java` file keeps the tests faithful to their goal without requiring extra source files.
 
-Chương trình chủ động không gọi `setAccessible(true)` trước khi chạy M03, C02 và F03. Ca F07 nằm sau đó, xác minh việc mở quyền **trong cùng unnamed module** theo cấu hình chạy trên classpath. `AccessibleObject.trySetAccessible()` không bảo đảm thành công với mọi module hoặc gói; với gói chưa `opens` cho caller, phương thức có thể trả `false`.
+The program deliberately does not call `setAccessible(true)` before running M03, C02, and F03. Case F07 follows afterward, verifying opening access **within the same unnamed module** in a classpath run configuration. `AccessibleObject.trySetAccessible()` is not guaranteed to succeed across all modules or packages; for packages not `opens`-ed to the caller, it can return `false`.
 
-## 5. Cách chạy và đọc báo cáo
+## 5. Running and reading the report
 
-Chọn JDK 18 trở lên, mở terminal tại thư mục chứa tệp nguồn rồi chạy:
+Select JDK 18 or later, open a terminal in the directory containing the source file, and run:
 
 ```bash
 javac ReflectionContractMatrix.java
 java ReflectionContractMatrix
 ```
 
-Vì mã không có khai báo `package` và chạy trên classpath mặc định, tất cả lớp top-level nằm trong unnamed module. Không cần build tool, thư viện bên ngoài hoặc cờ `--add-opens`.
+Because the code has no `package` declaration and runs on the default classpath, all top-level classes reside in the unnamed module. No build tool, external libraries, or `--add-opens` flags are needed.
 
-Ví dụ đầu ra **dự kiến** khi hợp đồng được đáp ứng:
+Example **expected** output when contracts are satisfied:
 
 ```text
 PASS M01
@@ -395,9 +395,9 @@ PASS F07
 TOTAL=19 PASS=19 FAIL=0
 ```
 
-Đây là kết quả mẫu để người học đối chiếu; **chưa phải** log của một lần chạy được thực hiện trong bài viết. Trường hợp có `FAIL`, chương trình in ID và kiểu ngoại lệ/chi tiết nhận được, sau đó thoát với mã `1`. Khi mọi ca đều đúng, chương trình kết thúc bình thường với mã `0`.
+This is a sample output for learner comparison; it is **not** a log from a live run executed in this article. If there is a `FAIL`, the program prints the ID and received exception type/details, then exits with code `1`. When all cases pass, the program exits normally with code `0`.
 
-Để lưu bằng chứng kiểm chứng trên từng JDK, lưu thêm phiên bản công cụ và log chạy, chẳng hạn:
+To store verification evidence on each JDK, also save the tool versions and run logs, for instance:
 
 ```bash
 java -version
@@ -405,25 +405,25 @@ javac -version
 java ReflectionContractMatrix
 ```
 
-Trong CI hoặc khi nâng cấp JDK, ghi kết quả `TOTAL`, `PASS`, `FAIL` cùng phiên bản JDK. Không lấy duy nhất thông điệp ngoại lệ làm tiêu chí vì câu chữ có thể thay đổi; so sánh **kiểu ngoại lệ**, `cause` và giá trị thực tế.
+In CI or during JDK upgrades, record `TOTAL`, `PASS`, and `FAIL` alongside the JDK version. Never rely solely on exception message text because wording can change; compare **exception types**, `cause`, and actual values.
 
-## 6. Diễn giải các ca biên dễ nhầm
+## 6. Interpreting easily confused edge cases
 
-### 6.1. Không nhầm `NoSuchMethodException` với `IllegalAccessException`
+### 6.1. Do not confuse `NoSuchMethodException` with `IllegalAccessException`
 
-`NoSuchMethodException` xuất hiện trong ví dụ khi phương thức không có trong phạm vi tìm kiếm hoặc chữ ký không trùng. `IllegalAccessException` xuất hiện khi có đối tượng `Method` hoặc `Constructor` hợp lệ nhưng caller không có quyền truy cập tại thời điểm gọi.
+`NoSuchMethodException` occurs in the example when the method is outside the search scope or the signature does not match. `IllegalAccessException` occurs when a valid `Method` or `Constructor` object exists, yet the caller lacks access permission at invocation time.
 
-Cùng nguyên tắc này, `NoSuchFieldException` là lỗi **tìm field**; `IllegalAccessException` là lỗi **đọc/ghi field** sau khi đã tìm thấy. Tách hai dạng này giúp chẩn đoán chính xác việc sai metadata hay sai thiết kế quyền truy cập.
+By the same rule, `NoSuchFieldException` is a **field lookup** failure; `IllegalAccessException` is a **field read/write** failure after lookup succeeded. Separating these two distinguishes metadata mistakes from access-design mistakes.
 
-### 6.2. Đối số sai gây lỗi ở lớp reflection; ngoại lệ của mã đích được bọc
+### 6.2. Bad arguments fail at the reflection layer; target code exceptions are wrapped
 
-`Method.invoke` và `Constructor.newInstance` có thể thực hiện unboxing và widening primitive hợp lệ. Ví dụ, `Integer(41)` được đưa vào tham số `int` và `Short(10)` có thể được gán vào field `int`. Nhưng chuỗi `"7"` không tự chuyển thành số nguyên; số lượng tham số không đúng cũng gây `IllegalArgumentException`.
+`Method.invoke` and `Constructor.newInstance` can perform valid unboxing and primitive widening. For example, `Integer(41)` is passed to an `int` parameter and `Short(10)` can be assigned to an `int` field. Yet the string `"7"` does not convert automatically to an integer; wrong parameter counts also throw `IllegalArgumentException`.
 
-**Phân biệt nguồn lỗi:** truyền đối số sai dẫn tới `IllegalArgumentException` ngay từ reflection; nếu method/constructor thực sự chạy và tự ném `IllegalStateException`, `InvocationTargetException.getCause()` mới chứa lỗi đích. Khi viết test nên kiểm tra cả kiểu lớp bọc và nguyên nhân gốc.
+**Separating error origins:** passing bad arguments throws `IllegalArgumentException` immediately from reflection; if the method/constructor actually executes and throws `IllegalStateException`, `InvocationTargetException.getCause()` holds the target error. When writing tests, verify both the wrapper type and the root cause.
 
-### 6.3. Varargs có hai tầng
+### 6.3. Varargs has two layers
 
-Chữ ký nguồn `join(String... parts)` có một tham số kiểu `String[]`. Lời gọi `Method.invoke(target, ...)` bản thân cũng khai báo varargs kiểu `Object...`. Vì vậy cần ép `(Object)` cho mảng `String[]` để toàn bộ mảng trở thành **một** tham số của method đích:
+The source signature `join(String... parts)` has one parameter of type `String[]`. `Method.invoke(target, ...)` itself declares varargs of type `Object...`. Therefore cast the `String[]` array to `(Object)` so the entire array becomes **one** argument of the target method:
 
 ```java
 Method join = DemoObject.class.getMethod("join", String[].class);
@@ -431,40 +431,40 @@ Object ok = join.invoke(new DemoObject(),
         (Object) new String[] {"a", "b"}); // "a,b"
 ```
 
-Truyền trực tiếp hai `String` tách rời vào lời gọi reflection sẽ khiến số tham số thực tế không trùng chữ ký đích và dẫn đến `IllegalArgumentException`. Không suy từ cách gọi varargs thông thường rằng reflection sẽ tự gom các phần tử thành `String[]`.
+Passing two separate `String` values directly to the reflective call causes the actual argument count not to match the target signature and leads to `IllegalArgumentException`. Do not assume from regular varargs calls that reflection packs elements into `String[]` for you.
 
-### 6.4. Quyền truy cập và ranh giới module
+### 6.4. Access permissions and module boundaries
 
-`getDeclared*` cho phép **phát hiện** thành viên private, nhưng không tự cấp quyền gọi hoặc đọc. `trySetAccessible()` có thể thành công khi quy tắc module cho phép (như ca F07 chạy trên classpath trong unnamed module), hoặc trả `false` khi không thể mở quyền. Với member của named module không mở package tương ứng, gọi `setAccessible(true)` có thể ném `InaccessibleObjectException`.
+`getDeclared*` enables **discovering** private members, yet does not grant permission to invoke or read them. `trySetAccessible()` can succeed when module rules allow (as in case F07 running on the classpath in the unnamed module), or return `false` when access cannot be enabled. For members in a named module whose package is not opened, calling `setAccessible(true)` can throw `InaccessibleObjectException`.
 
-Thiết kế thư viện bền vững nên ưu tiên public API, constructor/factory hoặc `opens` rõ ràng trong module do mình quản lý. Tránh dựa vào trường private của JDK hay thêm `--add-opens` để sửa một thiết kế phản chiếu thiếu hợp đồng.
+Resilient library design prefers public APIs, constructors/factories, or explicit `opens` in modules you control. Avoid relying on private JDK fields or adding `--add-opens` to patch a contractless reflective design.
 
-### 6.5. Static, final, thừa kế và thứ tự thành viên
+### 6.5. Static, final, inheritance, and member order
 
-- Với static method hoặc field, receiver có thể là `null`; với thành viên instance, cần receiver hợp lệ.
-- Field `final` phản ánh trạng thái bất biến theo thiết kế; việc cố ghi bằng reflection có giới hạn chặt và không nên dùng làm chiến lược cập nhật.
-- `getMethod` và `getField` xét thành viên public được kế thừa, nhưng constructor không được kế thừa; `getDeclared*` chỉ phản ánh những gì lớp tự khai báo.
-- Không viết test phụ thuộc **thứ tự phần tử** trong `getDeclaredMethods()`, `getDeclaredFields()` hoặc `getDeclaredConstructors()`: API không cam kết thứ tự ổn định.
+- For static methods or fields, the receiver can be `null`; for instance members, a valid receiver is required.
+- `final` fields reflect immutable state by design; attempting to write via reflection has strict limits and should not be used as an update strategy.
+- `getMethod` and `getField` consider inherited public members, whereas constructors are not inherited; `getDeclared*` reflects only what the class itself declares.
+- Do not write tests depending on **element order** in `getDeclaredMethods()`, `getDeclaredFields()`, or `getDeclaredConstructors()`: the API promises no stable ordering.
 
-## 7. Mẫu ghi kết quả kiểm chứng khi nâng cấp JDK
+## 7. Template for recording verification results during JDK upgrades
 
-Bảng sau là khuôn báo cáo, điền từ **lần chạy thật** của bạn:
+The table below is a report template to fill from your **actual run**:
 
-| JDK / môi trường | Tổng ca | PASS | FAIL | Ca lỗi | Nhận định |
+| JDK / environment | Total cases | PASS | FAIL | Failing IDs | Assessment |
 | --- | ---: | ---: | ---: | --- | --- |
-| JDK hiện tại / OS hiện tại | 19 | _(điền)_ | _(điền)_ | _(ID nếu có)_ | _(đối chiếu với ma trận)_ |
-| JDK đích khi nâng cấp / OS đích | 19 | _(điền)_ | _(điền)_ | _(ID nếu có)_ | _(so sánh sai khác)_ |
+| Current JDK / current OS | 19 | _(fill)_ | _(fill)_ | _(IDs if any)_ | _(cross-check with matrix)_ |
+| Target upgrade JDK / target OS | 19 | _(fill)_ | _(fill)_ | _(IDs if any)_ | _(compare differences)_ |
 
-Nếu xuất hiện FAIL, xác định lần lượt: đang chạy đúng JDK và classpath chưa; `getMethod` có đúng chữ ký không; receiver/đối số có đúng kiểu không; ca thử đang kỳ vọng đúng ngoại lệ theo hợp đồng không; có đang chạy trong named module hoặc cấu hình `opens` khác không. Chỉ sửa bài kiểm thử sau khi đối chiếu tài liệu API của **phiên bản JDK thực tế**, không cập nhật kỳ vọng theo cảm tính.
+If a FAIL appears, check in order: are you running the right JDK and classpath; does `getMethod` use the right signature; do receiver/arguments have the right types; does the test case expect the right exception per contract; is it running in a named module or with a different `opens` configuration? Update tests only after consulting the API documentation of the **actual JDK version**, never by guesswork.
 
-## 8. Bài tập mở rộng
+## 8. Extension exercises
 
-1. Bổ sung trường hợp `Method.invoke` gọi method trả `void`, kiểm tra giá trị reflection trả về là `null`.
-2. Bổ sung phương thức nhận `long` và xác minh widening từ `Integer` sang `long` khi gọi; đồng thời xác minh tra cứu với `Integer.class` không tìm thấy chữ ký `long.class`.
-3. Tạo class có public constructor nhận `String...`, kiểm tra cách truyền **một mảng** qua `Constructor.newInstance` và ca truyền sai số đối số.
-4. Chuyển các fixture sang một named module của riêng bạn; thử `trySetAccessible()` khi package được hoặc không được `opens` cho module gọi. Ghi rõ module path và quy tắc truy cập.
-5. Thêm một lớp con có field cùng tên với field của lớp cha; kiểm tra `getDeclaringClass()` thay vì đoán member nào được chọn qua thứ tự liệt kê.
+1. Add a `Method.invoke` case invoking a method returning `void`, verifying the reflective return value is `null`.
+2. Add a method taking `long` and verify widening from `Integer` to `long` on invocation; simultaneously verify looking up with `Integer.class` does not find the `long.class` signature.
+3. Create a class with a public constructor taking `String...`, testing how to pass **one array** via `Constructor.newInstance` and a wrong-argument-count case.
+4. Move the fixtures into your own named module; test `trySetAccessible()` when the package is and is not `opens`-ed to the calling module. Record the module path and access rules.
+5. Add a subclass with a field sharing the same name as a superclass field; inspect `getDeclaringClass()` rather than guessing which member is chosen by listing order.
 
-**Câu hỏi tự đánh giá:** Khi `getDeclaredMethod("secret")` thành công nhưng `invoke` thất bại, phải ghi lỗi ở giai đoạn nào? Vì sao `InvocationTargetException` và `IllegalArgumentException` không thể được coi là cùng một kiểu lỗi? Tại sao các fixture dùng top-level class thay cho nested class?
+**Self-assessment questions:** When `getDeclaredMethod("secret")` succeeds yet `invoke` fails, at which stage should the error be logged? Why can `InvocationTargetException` and `IllegalArgumentException` not be treated as the same error kind? Why do the fixtures use top-level classes instead of nested classes?
 
-**Tài liệu đối chiếu:** Javadoc của `java.lang.Class`, `java.lang.reflect.Method`, `java.lang.reflect.Constructor`, `java.lang.reflect.Field`, `java.lang.reflect.AccessibleObject` trong phiên bản JDK đang chạy. Những hợp đồng này tiếp tục hữu ích từ Java 18 đến các JDK hiện đại và có thể xác minh bằng phép thử độc lập ở trên.
+**Reference documentation:** Javadoc of `java.lang.Class`, `java.lang.reflect.Method`, `java.lang.reflect.Constructor`, `java.lang.reflect.Field`, and `java.lang.reflect.AccessibleObject` in the JDK version you are running. These contracts remain useful from Java 18 through modern JDKs and can be verified with the standalone test above.

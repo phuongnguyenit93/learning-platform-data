@@ -1,56 +1,56 @@
-# Kiểm tra thư viện và công cụ hỗ trợ `record` cùng `text block` trong Java hiện đại
+# Checking Library and Tool Support for `record` and `text block` in Modern Java
 
-## 1. Vì sao “JDK biên dịch được” chưa đủ chứng minh cả dự án tương thích?
+## 1. Why is “the JDK compiles it” not enough to prove the whole project is compatible?
 
-Một dự án Java có thể biên dịch thành công mã nguồn dùng **record** và **text block**, nhưng vẫn gặp lỗi khi chạy test, xử lý JSON, sử dụng annotation processor, tạo proxy, sinh tài liệu, kiểm tra chất lượng code hoặc chạy trong CI. Lý do là **mỗi lớp công cụ hiểu một khía cạnh khác nhau của mã Java**:
+A Java project can successfully compile source code using **record** and **text block**, yet still fail when running tests, handling JSON, using annotation processors, generating proxies, generating documentation, checking code quality, or running in CI. The reason is that **each layer of tooling understands a different aspect of Java code**:
 
-- **Compiler (`javac`):** phải nhận ra cú pháp `record`, `"""`, các API và tùy chọn ngôn ngữ.
-- **Runtime (JVM):** phải tải được bytecode, nhận diện superclass `java.lang.Record` và thực thi constructor, accessors, string literals.
-- **Build tool (Maven/Gradle):** phải dùng JDK đúng và đặt `--release` phù hợp cho source/test.
-- **IDE, formatter, linter, source analyzer:** phải có parser/inspection hỗ trợ grammar tương ứng.
-- **Annotation processor/code generator:** phải hiểu `ElementKind.RECORD`, record components và cách khai báo accessors/constructor.
-- **Thư viện runtime (JSON/XML/ORM/DI/validation):** phải biết cách tạo đối tượng record, bind component names và gọi canonical constructor.
-- **Test, mock, coverage, bytecode instrumentation:** phải hiểu class-file và mô hình record khi chạy test/đo coverage.
-- **CI/CD và artifact deployment:** phải dùng toolchain/runtime đúng, không chỉ chạy được trên laptop.
+- **Compiler (`javac`):** must recognize `record`, `"""` syntax, APIs, and language options.
+- **Runtime (JVM):** must load the bytecode, recognize the `java.lang.Record` superclass, and execute constructors, accessors, and string literals.
+- **Build tool (Maven/Gradle):** must use the right JDK and set `--release` appropriately for source/test.
+- **IDE, formatter, linter, source analyzer:** must have a parser/inspection supporting the corresponding grammar.
+- **Annotation processor/code generator:** must understand `ElementKind.RECORD`, record components, and how accessors/constructors are declared.
+- **Runtime libraries (JSON/XML/ORM/DI/validation):** must know how to instantiate record objects, bind component names, and invoke the canonical constructor.
+- **Testing, mocking, coverage, bytecode instrumentation:** must understand class-file format and the record model when running tests/measuring coverage.
+- **CI/CD and artifact deployment:** must use the right toolchain/runtime, not just work on a laptop.
 
-**Câu trả lời chính:** kiểm tra tương thích ở **nhiều tầng**, với ít nhất một phép thử thực tế **compile → test → serialize/deserialize → run → inspect output** cho record và text block trên đúng **JDK, build tools, plugin versions, dependencies và runtime** mà dự án sẽ phát hành.
+**Main answer:** test compatibility at **multiple layers**, with at least one practical **compile → test → serialize/deserialize → run → inspect output** test for record and text block on the exact **JDK, build tools, plugin versions, dependencies, and runtime** that the project will ship.
 
-### 1.1. Liên hệ Java 14 và giới hạn kiến thức hiện hành
+### 1.1. Relation to Java 14 and current knowledge boundaries
 
-Java 14 là một cột mốc lịch sử:
+Java 14 is a historical milestone:
 
-| Tính năng | Trạng thái tại Java 14 | Trạng thái ổn định còn dùng |
+| Feature | Status at Java 14 | Stable status still in use |
 | --- | --- | --- |
-| **Record classes** | Preview theo JEP 359 | Chính thức từ **Java 16** theo JEP 395 |
-| **Text blocks** | Preview lần thứ hai theo JEP 368 | Chính thức từ **Java 15** theo JEP 378 |
-| **Dùng cả record và text block trong một chương trình** | Không phải cặp tính năng final tại Java 14 | **Java 16+**, ví dụ ưu tiên **Java 17+** |
+| **Record classes** | Preview per JEP 359 | Official from **Java 16** per JEP 395 |
+| **Text blocks** | Second preview per JEP 368 | Official from **Java 15** per JEP 378 |
+| **Using both record and text block in one program** | Not a finalized feature pair in Java 14 | **Java 16+**, e.g., preferring **Java 17+** |
 
-**Không dùng** `--enable-preview` để bật record/text block trong dự án Java 17+ thông thường. Hai tính năng đó đã là cú pháp chính thức. Dùng lại hướng dẫn “chạy `--enable-preview` cho record/text block” từ thời Java 14 là một khuyến nghị lỗi thời nếu đặt làm quy trình hiện nay.
+**Do not use** `--enable-preview` to turn on record/text block in normal Java 17+ projects. Both features are already official syntax. Reusing Java 14-era instructions to “run `--enable-preview` for record/text block” is an outdated recommendation if set as a current workflow.
 
-Bài hướng dẫn cách kiểm tra **API/công cụ còn được hỗ trợ**, sử dụng **Java 17** làm mức tương thích của các ví dụ và kiểm chứng trên JDK 24.0.2. Những ví dụ gắn với Jackson, Maven, Gradle được ghi rõ khi cần thư viện, plugin hoặc cấu hình riêng; không giả vờ rằng chúng đã được chạy nếu môi trường test không có dependencies đó.
+This lesson shows how to check **APIs/tools that are still supported**, using **Java 17** as the compatibility target for the examples and verified on JDK 24.0.2. Examples tied to Jackson, Maven, or Gradle explicitly state when separate libraries, plugins, or configurations are needed; it does not pretend they were executed if the test environment lacked those dependencies.
 
-### 1.2. Các thuật ngữ quan trọng
+### 1.2. Key terms
 
-- **Build JDK/toolchain:** JDK thực sự được Maven, Gradle hoặc IDE dùng để biên dịch.
-- **`--release 17`:** yêu cầu compiler áp dụng language/API/bytecode target Java 17; **không tự chọn JDK cài trên máy**.
-- **Runtime JDK:** JDK/JRE thực sự dùng chạy tests hoặc artifact; có thể khác JDK build.
-- **Class-file major version:** thông tin trong `.class` cho biết mức bytecode; Java 17 dùng **major version 61**.
-- **Library compatibility:** không chỉ nạp được một JAR; phải hoàn thành use case thực tế (ví dụ đọc JSON thành record).
-- **Source parser compatibility:** IDE/formatter/processor phải hiểu cấu trúc source code, kể cả text blocks có dấu xuống dòng/escape.
+- **Build JDK/toolchain:** the JDK actually used by Maven, Gradle, or the IDE to compile.
+- **`--release 17`:** instructs the compiler to apply Java 17 language/API/bytecode target; **does not automatically choose an installed JDK on the machine**.
+- **Runtime JDK:** the JDK/JRE actually used to run tests or artifacts; may differ from the build JDK.
+- **Class-file major version:** information inside `.class` indicating bytecode level; Java 17 uses **major version 61**.
+- **Library compatibility:** not just loading a JAR; must complete a real use case (for example reading JSON into a record).
+- **Source parser compatibility:** IDE/formatter/processor must understand the source structure, including text blocks with line breaks/escapes.
 
-Không coi “chạy `java -version` trên shell” là xác minh mọi thứ. Hệ thống có thể dùng một JDK cho IDE, một JDK cho Maven daemon, một JDK cho Gradle toolchain và một JVM khác trong container chạy sản phẩm.
+Do not treat “running `java -version` in the shell” as verifying everything. A system might use one JDK for the IDE, one JDK for the Maven daemon, one JDK for the Gradle toolchain, and a different JVM inside the production container.
 
-## 2. Ma trận mức ngôn ngữ — xác nhận được bằng compiler thực tế
+## 2. Language level matrix — verifiable with a real compiler
 
-Để xác nhận tính năng có thể compile **không cần preview**, thử hai source files tối thiểu.
+To verify whether features can compile **without preview**, test two minimal source files.
 
-**Tệp `RecordGate.java`:**
+**File `RecordGate.java`:**
 
 ```java
 record RecordGate(int value) {}
 ```
 
-**Tệp `TextBlockGate.java`:**
+**File `TextBlockGate.java`:**
 
 ```java
 class TextBlockGate {
@@ -60,7 +60,7 @@ class TextBlockGate {
 }
 ```
 
-Trên một JDK hiện đại có thể target các release từ 14 đến 17, chạy lần lượt:
+On a modern JDK capable of targeting releases 14 through 17, run sequentially:
 
 ```bash
 javac --release 14 RecordGate.java
@@ -76,70 +76,70 @@ javac --release 17 RecordGate.java
 javac --release 17 TextBlockGate.java
 ```
 
-**Ma trận đã kiểm chứng với `javac` của JDK 24.0.2:**
+**Matrix verified with JDK 24.0.2 `javac`:**
 
-| `--release` | `record` | `text block` | Giải thích |
+| `--release` | `record` | `text block` | Explanation |
 | --- | --- | --- | --- |
-| **14** | FAIL | FAIL | Trong Java 14, cả hai còn preview; `--release` hiện đại không biến chúng thành cú pháp final của 14 |
-| **15** | FAIL | PASS | Text block đã final, record còn preview |
-| **16** | PASS | PASS | Record đã final, text block đã final |
-| **17** | PASS | PASS | Cả hai ổn định, không dùng preview flags |
+| **14** | FAIL | FAIL | In Java 14, both were still preview; modern `--release` does not turn them into final syntax of 14 |
+| **15** | FAIL | PASS | Text block is final, record is still preview |
+| **16** | PASS | PASS | Record is final, text block is final |
+| **17** | PASS | PASS | Both are stable, no preview flags used |
 
-**Đọc kết quả đúng cách:** đây là phép thử **cú pháp final khi biên dịch với `--release` hiện tại**, không phải hướng dẫn phục dựng JDK 14 cũ. Một bản JDK mới hơn có thể không còn hỗ trợ biên dịch về mọi release cũ; nếu `--release 14` bị từ chối vì bản compiler không hỗ trợ target 14, cần ghi nhận đó là lỗi toolchain/target availability, không gán nhầm thành lỗi ngôn ngữ.
+**How to read the result properly:** this is a test of **final syntax when compiling with current `--release`**, not instructions for resurrecting old JDK 14. A newer JDK may no longer support compiling to every older release; if `--release 14` is rejected because the compiler does not support target 14, record that as a toolchain/target availability error, not a language error.
 
-**Đối với ứng dụng cần cả hai, chọn `--release >=16`; với thực hành bài này chọn `17`.** Nhưng version của **mọi runtime chạy code** cũng cần đủ mới; compile thành bytecode Java 17 không có nghĩa sẽ chạy được trên Java 11.
+**For applications needing both, choose `--release >=16`; for this lesson's practice, choose `17`.** However, the version of **every runtime executing the code** must also be new enough; compiling to Java 17 bytecode does not mean it can run on Java 11.
 
-### 2.1. Xác nhận class-file và metadata sau compile
+### 2.1. Verifying class-file and metadata after compilation
 
-Ví dụ sau khi biên dịch chương trình mẫu ở mục 4:
+For example, after compiling the sample program in Section 4:
 
 ```bash
 javac --release 17 -encoding UTF-8 RecordTextBlockSmoke.java
 javap -v 'RecordTextBlockSmoke$Task.class'
 ```
 
-Dấu nháy đơn quanh tên file có ký tự `$` giúp **shell kiểu POSIX** không mở rộng biến môi trường. Trên PowerShell cũng có thể dùng single quotes. Đây là lệnh kiểm tra; đường dẫn class file cần đổi nếu bạn dùng `-d`.
+Single quotes around a filename containing `$` prevent **POSIX-style shells** from expanding environment variables. Single quotes can also be used in PowerShell. This is an inspection command; adjust the class file path if you used `-d`.
 
-Ở lần biên dịch đã thử, `javap -v` cho thấy:
+In the tested compile, `javap -v` showed:
 
 ```text
 major version: 61
 ```
 
-Record class có superclass `java.lang.Record` và record-component metadata tương ứng. Với tool đọc bytecode như coverage agent hoặc serializer, **chỉ cần gặp class-file mới hơn mức hỗ trợ** là có thể lỗi trước khi application code chạy. Vì thế hãy kiểm tra **tool đọc class file** riêng với JDK dùng chạy.
+A record class has superclass `java.lang.Record` and corresponding record-component metadata. For tools that read bytecode such as coverage agents or serializers, **merely encountering a class-file newer than supported** can fail before application code runs. Therefore, check **class-file-reading tools** separately against the runtime JDK.
 
-### 2.2. Khi thay đổi compatibility baseline
+### 2.2. When changing the compatibility baseline
 
-Nếu thư viện của bạn được phân phối cho sản phẩm chạy trên Java 11, bạn **không thể** đưa record/text block final vào source target 11 rồi kỳ vọng `--release 11` compile. Cần quyết định rõ:
+If your library is distributed to products running on Java 11, you **cannot** put final record/text block in source targeting 11 and expect `--release 11` to compile. Make a clear decision:
 
-1. **Nâng minimum runtime** của thư viện/sản phẩm lên phiên bản có tính năng.
-2. Giữ source API/bytecode cũ nếu cần hỗ trợ consumers Java cũ.
-3. Nếu có nhiều artifact/variants, lập kế hoạch riêng với thử nghiệm class loader, module path, publishing metadata và CI matrix.
-4. Không dùng việc “compiler mới vẫn đọc được code” để che giấu sự khác biệt giữa compile target và runtime của khách hàng.
+1. **Raise the minimum runtime** of the library/product to a version that has the features.
+2. Keep older source API/bytecode if older Java consumers must be supported.
+3. If there are multiple artifacts/variants, plan separately with class loader, module path, publishing metadata, and CI matrix tests.
+4. Do not use “a newer compiler can still read the code” to mask differences between compile target and customer runtime.
 
-`--release` kiểm tra API Java SE của một version được hỗ trợ, **không tự xác nhận** tất cả third-party dependencies có tương thích với runtime đó hay không.
+`--release` checks the Java SE API of a supported version; **it does not automatically verify** that all third-party dependencies are compatible with that runtime.
 
-## 3. Đặc điểm record mà thư viện phải hiểu
+## 3. Record characteristics that libraries must understand
 
-Một record:
+A record:
 
 ```java
 public record User(String name, int age) {}
 ```
 
-là một **loại class đặc biệt**, có các record components `name` và `age`. Java tự cung cấp:
+is a **special kind of class** with record components `name` and `age`. Java automatically provides:
 
-- Các component fields `private final`, accessors `name()`, `age()`.
-- Canonical constructor nhận đủ components theo thứ tự khai báo.
-- `equals`, `hashCode`, `toString` dựa trên components.
-- Superclass `java.lang.Record`; record class ngầm **final** nên không được kế thừa bằng subclass.
-- Metadata để reflection nhận biết `Class.isRecord()` và `Class.getRecordComponents()`.
+- `private final` component fields, and accessors `name()`, `age()`.
+- A canonical constructor taking all components in declaration order.
+- `equals`, `hashCode`, and `toString` based on the components.
+- Superclass `java.lang.Record`; a record class is implicitly **final** and cannot be extended by subclassing.
+- Metadata for reflection to recognize `Class.isRecord()` and `Class.getRecordComponents()`.
 
-**Lưu ý tương thích lớn:** accessor do record tạo ra là **`name()`**, không tự động là **`getName()`** kiểu JavaBeans. Một thư viện chỉ tìm `getX()/setX()` có thể không nhận được `name` hoặc không thể gán vào final fields.
+**Major compatibility note:** the accessor generated by a record is **`name()`**, not automatically JavaBeans-style **`getName()`**. A library that only looks for `getX()/setX()` may fail to read `name` or be unable to assign to final fields.
 
-### 3.1. Canonical constructor và ràng buộc dữ liệu
+### 3.1. Canonical constructor and data constraints
 
-Record cho phép **compact constructor** để validate hoặc chuẩn hóa tham số trước khi Java gán vào fields:
+Records allow a **compact constructor** to validate or normalize parameters before Java assigns them to fields:
 
 ```java
 public record Task(String label, int retries) {
@@ -152,59 +152,59 @@ public record Task(String label, int retries) {
 }
 ```
 
-Khi một thư viện deserialize JSON hoặc gắn kết dữ liệu vào `Task`, nó cần gọi **canonical constructor** đúng cách. Nếu dữ liệu không qua constructor hoặc truyền sai tên/kiểu/giá trị, behavior sẽ khác hợp đồng record.
+When a library deserializes JSON or binds data into `Task`, it must invoke the **canonical constructor** properly. If data bypasses the constructor or passes wrong names/types/values, behavior will differ from the record contract.
 
-Cần kiểm thử:
+What to test:
 
-- Tên JSON/XML fields có khớp components không?
-- Object một component có được hiểu là **properties-based** hay delegating?
-- Giá trị thiếu có thành `null`/zero? Constructor có chấp nhận không?
-- Validation trong compact constructor có được thực thi và lỗi được hiển thị có ý nghĩa?
-- Library có bind annotations đặt trên record component sang constructor parameters, fields hoặc accessors như mong muốn không?
-- Quy tắc naming strategy (snake_case/camelCase), generics, nested records và collections hoạt động như thế nào?
+- Do JSON/XML field names match the components?
+- Is a single-component object treated as **properties-based** or delegating?
+- Do missing values become `null`/zero? Does the constructor accept them?
+- Is validation in the compact constructor executed and the error surfaced meaningfully?
+- Does the library bind annotations placed on a record component to constructor parameters, fields, or accessors as expected?
+- How do naming strategies (snake_case/camelCase), generics, nested records, and collections behave?
 
-### 3.2. Record **shallowly immutable**, không tự deep immutable
+### 3.2. Records are **shallowly immutable**, not automatically deep immutable
 
-`private final` ngăn đổi tham chiếu field sau khi tạo record, nhưng **không tự sao chép** danh sách/mảng hoặc nested objects. Ví dụ `record Box(List<String> items) {}` vẫn giữ reference tới một `List` có thể bị chỉnh ngoài record.
+`private final` prevents reassigning a field reference after constructing the record, but **does not automatically copy** lists/arrays or nested objects. For example, `record Box(List<String> items) {}` still holds a reference to a `List` that can be modified outside the record.
 
-Nếu contract cần collection không bị mutate, hãy dùng `List.copyOf(...)` trong canonical/compact constructor và kiểm thử sau khi sửa list gốc. Ngay cả `List.copyOf` cũng chỉ sao chép **structure** của list và giữ reference tới elements; nếu element mutable thì không tự biến thành deep immutable.
+If the contract requires an unmodifiable collection, use `List.copyOf(...)` in the canonical/compact constructor and test after mutating the original list. Even `List.copyOf` only copies the **structure** of the list and retains references to elements; if an element is mutable, it does not automatically become deep immutable.
 
-Với mảng, `record Bytes(byte[] value) {}` không có value equality của nội dung array theo cách bạn có thể mong đợi: phương thức `equals` record dùng semantics của array reference. Nếu muốn bất biến sâu/value equality cho bytes, cần thiết kế wrapper và `equals/hashCode` thích hợp hoặc thay đổi API, không mặc định dùng record để giải quyết.
+For arrays, `record Bytes(byte[] value) {}` does not have content-based value equality for the array in the way you might expect: the record `equals` method uses array reference semantics. If you want deep immutability/value equality for bytes, design an appropriate wrapper with `equals/hashCode` or change the API rather than assuming a record solves it.
 
-### 3.3. Các framework tạo proxy/subclass
+### 3.3. Frameworks that generate proxies/subclasses
 
-Một số ORM/DI/proxy tooling mong muốn **class không final**, constructor không tham số và setters để dựng/hydrate entity. Record không thích hợp làm **drop-in replacement cho mọi JPA entity mutable/proxy**.
+Some ORM/DI/proxy tooling expects a **non-final class**, a no-argument constructor, and setters to instantiate/hydrate entities. Records are not suitable as a **drop-in replacement for every mutable/proxied JPA entity**.
 
-Tuy nhiên, record thường thích hợp làm **DTO, API response, projection, event hoặc immutable configuration values**, **nếu framework/version cụ thể có hỗ trợ**. Một vài thư viện có thể dùng constructor-based mapping hoặc công cụ tạo proxy final-class riêng; đừng kết luận mọi framework đều không hỗ trợ record. Hãy viết integration test **trên đúng phiên bản framework** và đường code được sử dụng.
+However, records are often well suited as **DTOs, API responses, projections, events, or immutable configuration values**, **if the specific framework/version supports them**. Some libraries can use constructor-based mapping or dedicated final-class proxy mechanisms; do not conclude that every framework lacks record support. Write integration tests **on the exact framework version** and code path in use.
 
-### 3.4. Reflection và annotation processor
+### 3.4. Reflection and annotation processors
 
-Trong Java 17+, API quan trọng gồm:
+In Java 17+, key APIs include:
 
 - `Class.isRecord()`.
 - `Class.getRecordComponents()`.
 - `java.lang.reflect.RecordComponent`: `getName()`, `getType()`, `getAccessor()`, annotations.
-- `javax.lang.model.element.ElementKind.RECORD` cho compile-time processors.
-- `TypeElement.getRecordComponents()` để lấy components ở mô hình annotation processing.
+- `javax.lang.model.element.ElementKind.RECORD` for compile-time processors.
+- `TypeElement.getRecordComponents()` to retrieve components in the annotation processing model.
 - `javax.lang.model.element.RecordComponentElement`.
-- `java.lang.annotation.ElementType.RECORD_COMPONENT` khi khai báo annotation dành cho component.
+- `java.lang.annotation.ElementType.RECORD_COMPONENT` when declaring an annotation targeting components.
 
-Một annotation trên record component có thể được **propagate** tới field, accessor, canonical constructor parameter tùy `@Target` của annotation. Không giả định scanner chỉ quét fields hoặc chỉ quét getters là đủ.
+An annotation on a record component can be **propagated** to the field, accessor, or canonical constructor parameter depending on the annotation's `@Target`. Do not assume a scanner checking only fields or only getters is sufficient.
 
-**Một tool hỗ trợ class-file của Java 17 chưa chắc đã có parser record/text-block trong source.** Reflection runtime và annotation processing tại compile time là hai tuyến kiểm tra khác nhau.
+**A tool that supports Java 17 class files does not necessarily have a record/text-block parser for source files.** Runtime reflection and compile-time annotation processing are two separate testing tracks.
 
-## 4. Chương trình Java 17+ chạy độc lập: record + text block + reflection
+## 4. Standalone Java 17+ program: record + text block + reflection
 
-Để test cú pháp/compiler/runtime mà không cần tải thư viện bên ngoài, có thể dùng một chương trình thuần JDK. Nó gồm:
+To test syntax/compiler/runtime without downloading external libraries, you can use a pure JDK program. It includes:
 
-- Record với **compact constructor** chuẩn hóa input.
-- Record với `List.copyOf` minh họa không bị sửa theo list gốc.
-- Text block dùng `String.formatted`.
-- Escape `\s` giữ một space cuối dòng và `\` dùng **line continuation**.
-- Reflection đọc record-component names.
-- Assertion dùng so sánh chuỗi **chính xác**, không chỉ kiểm tra code compile.
+- A record with a **compact constructor** normalizing input.
+- A record with `List.copyOf` demonstrating immunity to mutating the original list.
+- A text block using `String.formatted`.
+- Escape `\s` preserving a trailing space and `\` for **line continuation**.
+- Reflection reading record-component names.
+- Assertions using **exact** string comparison, not just checking that the code compiles.
 
-**Tệp `RecordTextBlockSmoke.java`:**
+**File `RecordTextBlockSmoke.java`:**
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -272,14 +272,14 @@ public class RecordTextBlockSmoke {
 }
 ```
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ```bash
 javac --release 17 -encoding UTF-8 RecordTextBlockSmoke.java
 java RecordTextBlockSmoke
 ```
 
-**Stdout chính xác đã kiểm chứng trên JDK 24.0.2:**
+**Exact stdout verified on JDK 24.0.2:**
 
 ```text
 task=compile
@@ -293,36 +293,36 @@ reportLines=2
 reportHasFinalLf=true
 ```
 
-Bài test không phụ thuộc thời gian/tải máy. Nếu test sai semantics về record hoặc text block, chương trình chủ động ném `AssertionError`.
+This test does not depend on wall clock or machine load. If record or text block semantics fail, the program actively throws `AssertionError`.
 
-### 4.1. Giải thích từng kiểm tra
+### 4.1. Explanation of each check
 
-1. `new Task("  compile  ",2)` đi qua compact constructor, chuẩn hóa `label` bằng `strip()` và validate `retries`.
-2. Text block `report` bao gồm **LF cuối** theo vị trí closing delimiter; `System.out.print` in đúng hai dòng rồi các `println` tiếp tục phía sau.
-3. `.formatted(...)` là API Java hiện đại (Java 15+) để format `String`; formatter không cần hiểu dấu `"""` trong source vì chuỗi đã được compiler xử lý.
-4. `Task.class.isRecord()` xác nhận runtime reflection nhận dạng record.
-5. `getRecordComponents()` xác nhận tên `label,retries` đúng như header; library xử lý record metadata cần biết thông tin này.
-6. `task.equals(new Task("compile",2))` trả true vì dữ liệu đã được chuẩn hóa và record có value-like equality của các components ở đây.
-7. `Tags` dùng `List.copyOf`; sửa `input` bên ngoài sau khi tạo `Tags` không làm đổi `snapshot.values().size()`.
-8. `\s` trong text block tạo **một khoảng trắng không bị strip** ở cuối dòng `first`.
-9. Ký tự `\` đặt ở cuối dòng source của `second` là **line-continuation escape**, loại bỏ newline giữa `second` và `joined`; chuỗi đúng là `"first \nsecondjoined\n"`.
-10. Chương trình so sánh chính xác bằng `String.equals`; đây là phép thử **nội dung bytes/characters của string**, không chỉ “nhìn bằng mắt” ở console.
+1. `new Task("  compile  ", 2)` goes through the compact constructor, normalizes `label` with `strip()`, and validates `retries`.
+2. Text block `report` includes a **trailing LF** due to the position of the closing delimiter; `System.out.print` prints exactly two lines and subsequent `println` calls follow right after.
+3. `.formatted(...)` is a modern Java API (Java 15+) for formatting a `String`; the formatter does not need to understand `"""` in source because the string has already been processed by the compiler.
+4. `Task.class.isRecord()` confirms runtime reflection recognizes the record.
+5. `getRecordComponents()` confirms the names `label,retries` match the header; libraries handling record metadata rely on this information.
+6. `task.equals(new Task("compile", 2))` returns true because the data was normalized and the record has value-like equality of its components here.
+7. `Tags` uses `List.copyOf`; modifying `input` externally after constructing `Tags` does not change `snapshot.values().size()`.
+8. `\s` inside a text block creates **a single unstripped space** at the end of the `first` line.
+9. The `\` at the end of the `second` source line is a **line-continuation escape**, suppressing the newline between `second` and `joined`; the exact string is `"first \nsecondjoined\n"`.
+10. The program compares accurately using `String.equals`; this is a test of **exact string characters/bytes**, not merely “eyeballing” console output.
 
-### 4.2. Nếu chạy cùng source ở Java thấp hơn
+### 4.2. If running the same source on lower Java versions
 
-Khi target nhỏ hơn Java 16, `record` chưa là cú pháp final. Khi target Java 14, `text block` cũng chưa là cú pháp final. Do đó, mục tiêu của demo là **xác nhận một toolchain hiện đại, không dùng preview**, không phải viết cách bật tính năng preview thời Java 14.
+When targeting below Java 16, `record` is not yet final syntax. When targeting Java 14, `text block` is also not yet final syntax. Therefore, the goal of this demo is to **validate a modern toolchain without preview**, not to show how to enable Java 14-era preview flags.
 
-### 4.3. Cần biên dịch **mọi source và test source** ở đúng target
+### 4.3. Compile **all sources and test sources** at the right target
 
-Đừng chỉ compile `src/main/java` bằng `--release 17` rồi để test source dùng ngôn ngữ/API của một JDK mới hơn ngoài ý muốn. Một dự án vẫn có thể chọn test source mới hơn để phục vụ CI, nhưng phải **công bố rõ** rằng runtime chạy test khác minimum runtime của thư viện sản phẩm. Với bài kiểm thử tương thích này, nên thống nhất ít nhất một pipeline **compile+test+run** thật trên Java 17.
+Do not compile only `src/main/java` with `--release 17` while letting test sources unintentionally use syntax/APIs from a newer JDK. A project may still choose newer test sources for CI, but it must **explicitly state** that the test runtime differs from the product library's minimum runtime. For this compatibility testing lesson, align at least one real **compile+test+run** pipeline on Java 17.
 
-## 5. Text blocks: những kiểm tra mà formatter và test phải vượt qua
+## 5. Text blocks: checks that formatters and tests must pass
 
-Text block là **`String`** được viết bằng ba dấu nháy kép mở/đóng và newline ở đầu body. Compiler chuẩn hóa line terminators thành LF, xử lý **incidental indentation**, rồi diễn giải escapes như `\s` và **line continuation**. Điều này dễ ảnh hưởng output của JSON, SQL, CSV, template và golden-file tests.
+A text block is a **`String`** written with opening/closing triple double quotes and a newline starting the body. The compiler normalizes line terminators to LF, strips **incidental indentation**, and then interprets escapes such as `\s` and **line continuation**. This easily affects outputs for JSON, SQL, CSV, templates, and golden-file tests.
 
-### 5.1. Cú pháp và nội dung cuối dòng
+### 5.1. Syntax and end-of-line content
 
-Ví dụ:
+Example:
 
 ```java
 String sql = """
@@ -332,7 +332,7 @@ String sql = """
         """;
 ```
 
-Chuỗi nhận được:
+Resulting string:
 
 ```text
 SELECT id, title
@@ -340,13 +340,13 @@ FROM jobs
 WHERE status = ?
 ```
 
-**Có ký tự LF cuối** sau dấu `?` nếu closing delimiter ở dòng riêng như trên. `System.out.println(sql)` có thể tạo thêm một newline ngoài chuỗi; khi so sánh expected output cần phân biệt **chuỗi** với cách console in chuỗi.
+**There is a trailing LF character** after `?` when the closing delimiter sits on its own line as above. `System.out.println(sql)` adds another newline beyond the string; when comparing expected output, distinguish the **string** from how the console prints it.
 
-Nếu thư viện cần không có newline cuối, có thể đặt closing delimiter cùng dòng dữ liệu theo cú pháp phù hợp hoặc dùng `stripTrailing()` khi **đúng ý nghĩa nghiệp vụ**. Nhưng `stripTrailing()` sẽ bỏ cả whitespace cuối khác, không chỉ LF — hãy test chính xác thay vì dùng cho mọi JSON/SQL theo thói quen.
+If a library requires no trailing newline, you can place the closing delimiter on the same line as the data per valid syntax or use `stripTrailing()` when **semantically appropriate**. However, `stripTrailing()` removes all trailing whitespace, not only LF—test precisely rather than applying it blindly to all JSON/SQL.
 
-### 5.2. Incidental indentation và tab/space
+### 5.2. Incidental indentation and tabs/spaces
 
-Ví dụ:
+Example:
 
 ```java
 String body = """
@@ -355,21 +355,21 @@ String body = """
         """;
 ```
 
-Đây là **snippet** với hai dòng dữ liệu; compiler loại indent ngẫu nhiên theo thuật toán trong Java Language Specification. Kết quả phụ thuộc vị trí closing delimiter và indent của các dòng. Một IDE formatter có thể thay indentation ở source; đôi khi điều đó **thay đổi nội dung chuỗi** nếu làm khác mức common indent.
+This is a **snippet** with two data lines; the compiler strips incidental indentation according to the algorithm in the Java Language Specification. The result depends on the closing delimiter position and line indentation. An IDE formatter can change indentation in the source; sometimes that **alters the string content** if it changes the common indent level.
 
-Để bảo vệ:
+To protect against this:
 
-- Test `body.equals(expected)` hoặc kiểm tra bytes UTF-8/golden file khi whitespace quan trọng.
-- Giữ formatter có hỗ trợ text-block grammar và quy định về indent.
-- Không “chỉnh đẹp” text block có cấu trúc fixed-width/indent/Markdown mà chưa chạy test.
-- Nếu cần space cuối, dùng `\s` rõ ràng thay vì để trailing spaces thô dễ bị editor xóa.
-- Nếu muốn ngắt dòng hoặc nối dòng cụ thể, dùng escape đúng và test các `\n`.
+- Test `body.equals(expected)` or check UTF-8 bytes/golden files when whitespace matters.
+- Keep a formatter that supports text-block grammar and indentation rules.
+- Never “prettify” text blocks with fixed-width/indent/Markdown structure without running tests.
+- If a trailing space is needed, use explicit `\s` rather than raw trailing spaces that editors easily strip.
+- If specific line breaks or continuations are required, use proper escapes and test `\n` explicitly.
 
-### 5.3. Text block không phải JSON parser/SQL binder
+### 5.3. A text block is not a JSON parser/SQL binder
 
-`String` được tạo từ text block vẫn chỉ là **chuỗi ký tự**. Nó **không tự đảm bảo** nội dung JSON hợp lệ, chống SQL injection hoặc chống template injection.
+A `String` created from a text block is still just a **character string**. It **does not automatically guarantee** valid JSON content, protection against SQL injection, or protection against template injection.
 
-Sai về bảo mật:
+Insecure example:
 
 ```java
 String query = """
@@ -377,36 +377,36 @@ String query = """
         """.formatted(untrustedName);
 ```
 
-Đây là **snippet cố ý không an toàn** nếu `untrustedName` do người dùng cung cấp. Đúng hơn là dùng `PreparedStatement` với placeholder `?` và bind value qua driver; tương tự, với JSON dynamic phải dùng serializer/JSON generator để escape dữ liệu, không lắp `"name":"%s"` bằng tay rồi tưởng text block tự escape JSON.
+This is an **intentionally unsafe snippet** if `untrustedName` is user-supplied. Instead, use `PreparedStatement` with `?` placeholders and driver value binding; similarly, for dynamic JSON use a serializer/JSON generator to escape values rather than assembling `"name":"%s"` by hand and assuming text blocks escape JSON automatically.
 
-### 5.4. Unicode, charset và newline qua hệ điều hành
+### 5.4. Unicode, charset, and newlines across operating systems
 
-Trong runtime, Java `String` chứa các ký tự; khi ghi file hoặc gửi network cần xác định **encoding** (thường UTF-8), newline protocol (LF hay CRLF) và API ghi.
+At runtime, a Java `String` holds characters; when writing to a file or sending over the network, you must specify **encoding** (usually UTF-8), newline protocol (LF or CRLF), and the writing API.
 
-Không giả định vì source file được biên dịch trên Windows thì text block tự thành CRLF. Java text-block processing chuẩn hóa line terminators theo specification. Nếu output protocol yêu cầu CRLF, hãy **chuyển đổi một cách có chủ đích khi serialize**, test bytes chính xác và tránh chuyển đổi hai lần.
+Do not assume that because a source file was compiled on Windows, its text blocks automatically contain CRLF. Java text-block processing normalizes line terminators per the specification. If an output protocol requires CRLF, **convert intentionally when serializing**, test exact bytes, and avoid converting twice.
 
-Với SQL multi-line, nhiều JDBC drivers chấp nhận LF; với hệ thống khác như CSV/golden file, newline chính xác có thể là một phần contract.
+For multi-line SQL, many JDBC drivers accept LF; for other systems like CSV/golden files, exact newlines may be part of the contract.
 
-### 5.5. Tools nào cần hiểu source và tools nào chỉ thấy String?
+### 5.5. Which tools need to understand source and which only see String?
 
-| Thành phần | Nhìn thấy `"""` trong source? | Kiểm tra cần làm |
+| Component | Sees `"""` in source? | Check needed |
 | --- | --- | --- |
-| `javac` | Có | Parse/compile đúng grammar, version |
-| IDE language parser | Có | Không báo lỗi giả, syntax highlight/refactor đúng |
-| Formatter | Có | Không phá whitespace/escape và nội dung cuối |
-| Static analysis/source scanner | Có | Nhận diện text blocks, không hiểu nhầm content là source |
-| Annotation processor | Chủ yếu nhận mô hình compiler, có thể thấy giá trị constant | Tạo mã/metadata đúng với annotations và element kinds |
-| Java runtime `String` | Không, chỉ thấy chuỗi sau compile | Nội dung LF/indent/escape đúng |
-| JSON/SQL/XML library | Không, nhận chuỗi | Parse/bind đúng nội dung, escaping/encoding |
-| Golden-file/snapshot tests | Nhận output | Bảo toàn whitespace qua OS/charset |
+| `javac` | Yes | Parse/compile grammar and version properly |
+| IDE language parser | Yes | No false syntax errors; accurate highlighting/refactoring |
+| Formatter | Yes | Does not corrupt whitespace/escapes or trailing content |
+| Static analysis/source scanner | Yes | Recognizes text blocks, does not misread content as code |
+| Annotation processor | Mainly sees compiler model; may see constant values | Generates code/metadata accurately with annotations and element kinds |
+| Java runtime `String` | No, only sees the compiled string | Exact LF/indent/escape content |
+| JSON/SQL/XML library | No, receives string | Parses/binds content, escaping/encoding properly |
+| Golden-file/snapshot tests | Receives output | Preserves whitespace across OS/charset |
 
-Nhiều lỗi xảy ra **không phải vì Java không hỗ trợ text block**, mà vì formatter, parser hoặc test snapshot quá cũ; vì vậy cần xác nhận **bản công cụ và kết quả chạy thực tế**.
+Many failures occur **not because Java lacks text block support**, but because the formatter, parser, or test snapshot is outdated; verify **tool versions and real execution results**.
 
-## 6. Kiểm tra khả năng hiểu record của JavaBeans tools và reflection
+## 6. Checking record support in JavaBeans tools and reflection
 
-Một thư viện introspection kiểu JavaBeans có thể chỉ tìm methods dạng `getName()` hoặc `isActive()`. Record tạo accessors `name()`, `active()`, nên phải kiểm tra thư viện có **nhận record components** hay không.
+A JavaBeans-style introspection library may only look for methods named `getName()` or `isActive()`. Records generate accessors `name()`, `active()`, so you must check whether the library **recognizes record components**.
 
-**Tệp `RecordBeanProbe.java` — Java 17+:**
+**File `RecordBeanProbe.java` — Java 17+:**
 
 ```java
 import java.beans.Introspector;
@@ -437,7 +437,7 @@ javac --release 17 -encoding UTF-8 RecordBeanProbe.java
 java RecordBeanProbe
 ```
 
-**Kết quả đã thử trên JDK 24.0.2:**
+**Observed result on JDK 24.0.2:**
 
 ```text
 recordAccessors=2
@@ -445,36 +445,36 @@ javaBeansNames=class
 hasNameBeanProperty=false
 ```
 
-Vì thế, **trên implementation đã thử**, `Introspector` theo quy tắc JavaBeans không trả `name` là một JavaBean property, trong khi reflection record metadata có đủ hai components.
+Thus, **on the tested implementation**, JavaBeans-rule `Introspector` does not return `name` as a JavaBean property, while record metadata reflection reports both components.
 
-**Đừng tổng quát quá mức:** đây là phép thử behavior của **`java.beans.Introspector` ở JDK cụ thể**, không phải kết luận rằng **Jackson, Spring hoặc mọi thư viện** sẽ thất bại với record. Các framework hiện đại có thể có record introspector riêng. Tự kiểm tra **thư viện đích** bằng một round-trip hoặc binding test.
+**Do not overgeneralize:** this tests **`java.beans.Introspector` behavior on a specific JDK**, not a conclusion that **Jackson, Spring, or all libraries** will fail on records. Modern frameworks can have their own record introspectors. Test the **target library** with an actual round-trip or binding test.
 
-### 6.1. Phân biệt “không có setter” với “không deserialize được”
+### 6.1. Distinguish “no setter” from “cannot deserialize”
 
-Một record không có setter thông thường, nhưng một JSON library hỗ trợ record có thể đọc tên components và gọi **canonical constructor**. Do đó:
+A record has no regular setters, yet a record-aware JSON library can read component names and invoke the **canonical constructor**. Therefore:
 
-- **Không** yêu cầu thư viện bắt buộc phải có setter nếu nó đã hỗ trợ constructor binding.
-- **Không** tin rằng library “hỗ trợ immutable objects” đồng nghĩa nó đã kiểm thử **record components**.
-- **Không** đánh giá “thư viện tương thích” chỉ vì có thể **serialize**; cần kiểm tra cả **deserialize** và validation.
-- Khi có annotations trên components, xác minh chúng được thư viện nhận đúng vị trí.
-- Kiểm thử nested records, collections, generic components, nullability và một-component records.
+- **Do not** require a library to have setters if it already supports constructor binding.
+- **Do not** assume a library “supports immutable objects” means it has tested **record components**.
+- **Do not** declare “library compatible” just because it can **serialize**; verify both **deserialization** and validation.
+- When components carry annotations, verify the library detects them at the right target.
+- Test nested records, collections, generic components, nullability, and single-component records.
 
-## 7. Annotation processors và code generators
+## 7. Annotation processors and code generators
 
-Annotation processors hoạt động tại **compile time** qua `javax.lang.model`; chúng không tự dùng reflection runtime `Class.getRecordComponents()`. Nếu processor bị giới hạn ở `ElementKind.CLASS`, nó có thể bỏ qua records; nếu chỉ đọc enclosed fields/getters, nó có thể bỏ qua component metadata hoặc xử lý annotation sai.
+Annotation processors operate at **compile time** via `javax.lang.model`; they do not use runtime reflection `Class.getRecordComponents()`. If a processor restricts itself to `ElementKind.CLASS`, it may skip records; if it only reads enclosed fields/getters, it may miss component metadata or handle annotations incorrectly.
 
-Java 17 có:
+Java 17 provides:
 
 ```java
 ElementKind.RECORD
 ((TypeElement) element).getRecordComponents()
 ```
 
-Đây là **snippet** dùng trong processor, chỉ hợp lệ khi có imports và `element` đúng kiểu, không phải chương trình tự chạy.
+This is a **snippet** for use inside a processor, valid only with proper imports and a correctly typed `element`, not a standalone runnable program.
 
-### 7.1. Test một processor tối thiểu trên Java 17
+### 7.1. Testing a minimal processor on Java 17
 
-**Tệp `RecordAwareProcessor.java`:**
+**File `RecordAwareProcessor.java`:**
 
 ```java
 import java.util.Set;
@@ -506,51 +506,51 @@ public class RecordAwareProcessor extends AbstractProcessor {
 }
 ```
 
-Tạo `RecordGate.java` như ở mục 2 trong cùng thư mục, chạy:
+Create `RecordGate.java` from Section 2 in the same directory and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 RecordAwareProcessor.java
 javac --release 17 -encoding UTF-8 -cp . -processor RecordAwareProcessor RecordGate.java
 ```
 
-**Một dòng in được trên JDK 24.0.2 sau khi processor chạy thành công:**
+**A line printed on JDK 24.0.2 after the processor ran successfully:**
 
 ```text
 recordSeen=RecordGate,components=1
 ```
 
-Đây là **demo minh họa compiler model**. Processor production nên dùng `Messager` thay vì `System.out` để báo diagnostics, định nghĩa rõ supported annotation types/source version và build output. Nếu toolchain nâng quá Java 17 và processor tự giới hạn `SupportedSourceVersion.RELEASE_17`, compiler có thể cảnh báo; cần cập nhật/test processor theo release mới khi hỗ trợ.
+This is a **compiler-model demonstration**. Production processors should use `Messager` rather than `System.out` for diagnostics, clearly define supported annotation types/source version, and emit build outputs properly. If the toolchain moves beyond Java 17 and the processor pins `SupportedSourceVersion.RELEASE_17`, the compiler may emit a warning; update and test the processor for the newer release when supported.
 
-### 7.2. Các rủi ro với Lombok, MapStruct, validators và code generation
+### 7.2. Risks with Lombok, MapStruct, validators, and code generation
 
-- **Lombok:** record đã có canonical constructor, accessors, equals/hashCode/toString; nhiều annotation vốn dùng sinh getter/setter cho class truyền thống **không phù hợp hoặc không cần thiết**. Kiểm thử annotation thật sự được thư viện hỗ trợ thay vì áp các annotation trên class cũ theo thói quen.
-- **MapStruct/mapper generators:** cần nhận source/target record properties, mapping tới canonical constructor và null/default strategy. Test generated code **compile và chạy**, không chỉ thấy processor exit code 0.
-- **Validation annotations:** đặt `@NotNull`, `@Size`, v.v. lên component cần kiểm tra vị trí annotation được thư viện nhận; compact constructor có thể kiểm tra invariants độc lập với framework.
-- **ORM entity tools:** nếu framework cần proxy subclass/no-arg constructor, records final và immutable không thể coi như entity truyền thống.
-- **OpenAPI/schema generators:** field/component names và required/nullability có thể khác JavaBeans mapping; test schema snapshot và consumer compatibility.
+- **Lombok:** records already have a canonical constructor, accessors, and equals/hashCode/toString; many annotations meant to generate boilerplate getters/setters on traditional classes are **unsuitable or unnecessary**. Test annotations actually supported by the library rather than applying legacy class annotations out of habit.
+- **MapStruct/mapper generators:** must recognize source/target record properties, canonical constructor mapping, and null/default strategies. Test that generated code **compiles and runs**, not merely that the processor exits with code 0.
+- **Validation annotations:** placing `@NotNull`, `@Size`, etc. on a component requires checking which location the library inspects; a compact constructor can enforce invariants independently of any framework.
+- **ORM entity tools:** if a framework needs proxy subclasses/no-arg constructors, final immutable records cannot serve as traditional entities.
+- **OpenAPI/schema generators:** field/component names and required/nullability metadata can differ from JavaBeans mapping; test schema snapshots and consumer compatibility.
 
-Nếu một thư viện chỉ công bố “Java 17 compatible”, chưa chắc nó đã có semantics đúng cho **record components**. Cần có **integration test đặc thù** chứ không chỉ test dependency resolve.
+If a library merely states “Java 17 compatible”, it may not yet have correct semantics for **record components**. Dedicated **integration tests** are needed rather than just dependency resolution checks.
 
-## 8. JSON, Jackson và thư viện binding: test use case thật
+## 8. JSON, Jackson, and binding libraries: testing real use cases
 
-### 8.1. Phiên bản thư viện quan trọng hơn số phiên bản JDK
+### 8.1. Library version matters more than JDK version number
 
-Jackson hỗ trợ Java records từ dòng **2.12** (mốc lịch sử về tính năng). Tuy nhiên, **không khuyên chốt dùng Jackson 2.12 cũ cho sản phẩm mới**: hãy chọn **phiên bản vẫn được duy trì/vá**, tương thích framework/BOM và JDK mục tiêu.
+Jackson began supporting Java records in the **2.12** line (a historical feature milestone). However, **pinning an old Jackson 2.12 for new products is not recommended**: choose a **currently maintained/patched version** compatible with your framework/BOM and target JDK.
 
-Cũng cần phân biệt hai nhánh API:
+Also distinguish the two API branches:
 
-| Thư viện | Package mapper | Kiểm tra tương thích |
+| Library | Mapper package | Compatibility check |
 | --- | --- | --- |
-| **Jackson 2.x** | `com.fasterxml.jackson.databind.ObjectMapper` | Record introspection, canonical constructor, Jackson modules/BOM đang hỗ trợ |
-| **Jackson 3.x** | `tools.jackson.databind.ObjectMapper` và `tools.jackson.databind.json.JsonMapper` | Java 17 baseline, package migration, defaults/removed deprecated APIs |
-| Annotation của Jackson | Nhiều annotations vẫn ở `com.fasterxml.jackson.annotation` trong Jackson 3.x | Không đổi imports annotation tùy tiện |
-| Thư viện JSON khác | Package riêng | Không suy ra hỗ trợ record từ Jackson |
+| **Jackson 2.x** | `com.fasterxml.jackson.databind.ObjectMapper` | Record introspection, canonical constructor, supported Jackson modules/BOM |
+| **Jackson 3.x** | `tools.jackson.databind.ObjectMapper` and `tools.jackson.databind.json.JsonMapper` | Java 17 baseline, package migration, changed defaults/removed deprecated APIs |
+| Jackson annotations | Many annotations remain in `com.fasterxml.jackson.annotation` in Jackson 3.x | Do not change annotation imports arbitrarily |
+| Other JSON libraries | Own packages | Do not infer record support from Jackson |
 
-**Cảnh báo migration:** Jackson 3 thay groupId và Java packages lõi sang `tools.jackson`, giữ một số annotation APIs trong `com.fasterxml.jackson`. Nếu đang dùng Spring/framework/BOM quản lý Jackson, không thêm dependency 2.x và 3.x pha trộn tùy tiện. Phải xác định branch thực sự chạy, các modules và transitive dependencies.
+**Migration warning:** Jackson 3 moved core groupIds and Java packages to `tools.jackson`, while keeping certain annotation APIs in `com.fasterxml.jackson`. If using Spring/framework/BOM-managed Jackson, do not mix 2.x and 3.x dependencies haphazardly. Identify the actual active branch, modules, and transitive dependencies.
 
-### 8.2. Integration test gợi ý trên Jackson 3.x
+### 8.2. Suggested integration test on Jackson 3.x
 
-Ví dụ sau là **snippet cần Jackson 3.x databind dependency**, không phải Java SE standalone:
+The following example is a **snippet requiring the Jackson 3.x databind dependency**, not standalone Java SE:
 
 ```java
 import tools.jackson.databind.json.JsonMapper;
@@ -567,20 +567,20 @@ if (!input.equals(restored)) {
 }
 ```
 
-**Giới hạn cú pháp:** các dòng `var mapper` phải được đặt trong method, `JobDto` được đặt trong một file/class đúng phạm vi, và dependency Jackson 3.x phải có trên classpath/module path. Đây **không phải** source file độc lập hay stdout đã kiểm chứng trong môi trường chỉ có JDK. Khi đưa vào test JUnit, hãy sử dụng code đầy đủ và exception handling theo API được dependency quản lý.
+**Syntax scope note:** the `var mapper` lines must sit inside a method, `JobDto` must reside in a properly scoped file/class, and the Jackson 3.x dependency must be on the classpath/module path. This is **not** a standalone source file nor verified stdout in a JDK-only environment. When placing into JUnit tests, write full code and exception handling matching the managed dependency API.
 
-Đối với Jackson 2.x, dùng namespace `com.fasterxml.jackson.databind` và API tương ứng, **không** copy import Jackson 3 vào dự án vẫn dùng nhánh 2.
+For Jackson 2.x, use the `com.fasterxml.jackson.databind` namespace and corresponding API; **do not** copy Jackson 3 imports into a project still on branch 2.
 
-**Các trường hợp tối thiểu cần test:** serialize → deserialize → equality, một-component record, renamed field annotation, compact constructor validation, thiếu/extra field, `null`, nested record, `List<T>`, ngày giờ với modules cần thiết và dữ liệu Unicode/multiline.
+**Minimum cases to test:** serialize → deserialize → equality, single-component record, renamed field annotation, compact constructor validation, missing/extra fields, `null`, nested records, `List<T>`, date/time with required modules, and Unicode/multiline data.
 
 ### 8.3. Text block + JSON library
 
-Tách hai công việc:
+Separate two concerns:
 
-1. Text block tạo **chuỗi input** JSON hoặc expected snapshot.
-2. Jackson/JSON parser xác nhận **JSON hợp lệ và mapping đúng**.
+1. Text block constructs a **JSON input string** or expected snapshot.
+2. Jackson/JSON parser verifies **valid JSON and accurate mapping**.
 
-Ví dụ một JSON test fixture:
+Example JSON test fixture:
 
 ```java
 String json = """
@@ -591,21 +591,21 @@ String json = """
         """;
 ```
 
-Đây là **snippet chuỗi hằng** trong method. Nó không test parser nếu bạn không thực sự gọi parser. Có thể dùng `json` làm input của integration test Jackson để so sánh với `new JobDto("compile",2)`.
+This is a **string literal snippet** inside a method. It does not test any parser unless you actually invoke a parser. You can pass `json` as input to a Jackson integration test and compare against `new JobDto("compile", 2)`.
 
-Khi cần JSON với dữ liệu người dùng, hãy dùng `mapper.writeValueAsString(...)` hoặc JSON generator; **không** dùng `formatted` để chèn trực tiếp untrusted values vào JSON vì text blocks không tự escape ký tự `"`, newline hoặc backslash theo JSON rules.
+When producing JSON with user data, use `mapper.writeValueAsString(...)` or a JSON generator; **never** use `formatted` to interpolate untrusted values directly into JSON, because text blocks do not automatically escape `"`, newlines, or backslashes per JSON rules.
 
-### 8.4. Record serialization khác JavaBean serialization
+### 8.4. Record serialization differs from JavaBean serialization
 
-Ngay cả khi record là Java class, behavior **Java Object Serialization**, JSON serialization và ORM mapping là **những cơ chế khác nhau**. Với Java Object Serialization, record có các quy tắc riêng về canonical constructor và serializable components; không suy ra behavior từ `readObject` customization của class truyền thống.
+Even though a record is a Java class, **Java Object Serialization**, JSON serialization, and ORM mapping are **distinct mechanisms**. Under Java Object Serialization, records have special rules around canonical constructors and serializable components; do not extrapolate behavior from `readObject` customization on traditional classes.
 
-Trong hệ thống mới, khi có nhiều phiên bản service/client, ưu tiên **format dữ liệu có schema và versioning rõ**; không coi Java default serialization là một hợp đồng chia sẻ dữ liệu tự động an toàn giữa các phiên bản.
+In new systems with multiple service/client versions, prefer **data formats with explicit schemas and versioning**; do not rely on default Java serialization as an automatically safe cross-version data-sharing contract.
 
-## 9. Maven: kiểm tra JDK build, compiler release và plugins
+## 9. Maven: checking build JDK, compiler release, and plugins
 
-### 9.1. Khai báo mục tiêu Java 17 bằng Maven Compiler Plugin
+### 9.1. Declaring Java 17 target with Maven Compiler Plugin
 
-Ví dụ `pom.xml` **tối thiểu cho Maven 3 với compiler plugin được pin**:
+Minimal **`pom.xml`** example **for Maven 3 with a pinned compiler plugin**:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -633,9 +633,9 @@ Ví dụ `pom.xml` **tối thiểu cho Maven 3 với compiler plugin được pi
 </project>
 ```
 
-`3.16.0` là phiên bản **Maven Compiler Plugin 3.x được công bố vào năm 2026** trong tài liệu chính thức; production phải kiểm tra compatibility của toàn bộ Maven lifecycle/plugins với Maven version đã dùng. POM minh họa chỉ cấu hình Java compile, **chưa gồm JUnit dependencies/tests hoặc runtime deployment**.
+`3.16.0` is a **Maven Compiler Plugin 3.x version published in 2026** in official documentation; production builds must verify compatibility across the whole Maven lifecycle/plugins and the Maven version used. The illustrative POM only configures Java compilation; **it does not yet include JUnit dependencies/tests or runtime deployment**.
 
-Đặt file Java thuộc project:
+Place the project Java file:
 
 ```text
 record-textblock-check/
@@ -646,7 +646,7 @@ record-textblock-check/
         RecordTextBlockSmoke.java
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 mvn --version
@@ -654,32 +654,32 @@ mvn clean compile
 mvn test
 ```
 
-`mvn test` chỉ thực sự chạy những tests đã được định nghĩa và dependency/test plugin đã cấu hình; không được coi lệnh trả 0 **với 0 tests** là bằng chứng JUnit/JSON/formatter tương thích. Ghi lại số tests executed và bản plugin Surefire/Failsafe đang chạy.
+`mvn test` only actually executes tests that are defined with configured test dependencies and plugins; do not treat exit 0 **with 0 tests run** as evidence that JUnit/JSON/formatters are compatible. Record the number of executed tests and the Surefire/Failsafe plugin version running.
 
-### 9.2. `--release` không thay việc chọn JDK thực
+### 9.2. `--release` does not replace selecting the real JDK
 
-`<maven.compiler.release>17</maven.compiler.release>` điều khiển target compiler. Nó **không cài hoặc chọn tự động một JDK 17**; Maven có thể đang chạy JDK khác.
+`<maven.compiler.release>17</maven.compiler.release>` controls the compiler target. It **does not install or automatically select a JDK 17**; Maven may be running on a different JDK.
 
-Nếu build cần dùng đúng JDK (ví dụ processor/native tool khác nhau), sử dụng **Maven Toolchains** để chọn JDK theo dự án. JDK toolchain có thể khác JDK đang chạy Maven. Kiểm tra đúng `mvn --version`, toolchain config, compiler plugin logs và Java executable thực sự dùng cho tests.
+If the build needs a specific JDK (for instance, different processors/native tools), use **Maven Toolchains** to select the project JDK. The toolchain JDK can differ from the JDK running Maven. Inspect `mvn --version`, toolchain config, compiler plugin logs, and the actual Java executable used for tests.
 
-**Không** giữ một JDK developer mới nhất rồi ngầm hiểu CI/test-runtime giống hệt. Mục tiêu là có ít nhất một lane chạy được bằng **minimum supported runtime**.
+**Do not** keep a newest developer JDK and implicitly assume CI/test-runtime match it. Aim for at least one lane running on the **minimum supported runtime**.
 
-### 9.3. Plugin test, formatter, linter, coverage
+### 9.3. Test, formatter, linter, and coverage plugins
 
-Trong Maven, các plugin như Surefire/Failsafe, Checkstyle/Spotless/formatter, SpotBugs, annotation processors và JaCoCo có **parser/ASM/test-engine versions riêng**. Khi bật record/text block:
+In Maven, plugins such as Surefire/Failsafe, Checkstyle/Spotless/formatters, SpotBugs, annotation processors, and JaCoCo carry their own **parser/ASM/test-engine versions**. When enabling record/text block:
 
-- Xác minh plugin tương thích với **class-file target 61** cho Java 17.
-- Kiểm tra formatter không phá text block indentation, `\s` và line continuation.
-- Kiểm tra annotation processor nhận record elements.
-- Kiểm tra JaCoCo/coverage có thể instrument record-generated methods mà không `Unsupported class file major version`.
-- Nếu plugin chỉ có parser cũ, nâng tới một bản **đang được hỗ trợ** theo release notes chính thức, đừng bỏ quality gate.
-- Chạy `mvn clean verify` với tests thực sự, record assertions và golden-file checks, không chỉ `mvn compile`.
+- Verify plugin compatibility with **class-file target 61** for Java 17.
+- Verify formatters do not corrupt text block indentation, `\s`, and line continuation.
+- Verify annotation processors recognize record elements.
+- Verify JaCoCo/coverage can instrument record-generated methods without `Unsupported class file major version`.
+- If a plugin only has an old parser, upgrade to a **currently supported** version per official release notes instead of disabling quality gates.
+- Run `mvn clean verify` with real tests, record assertions, and golden-file checks, not just `mvn compile`.
 
-**Mốc kiểm chứng hiện hành:** JaCoCo **0.8.16** (phát hành 24/10/2026) công bố hỗ trợ Java 27. Với dự án target 17, vẫn cần kiểm tra runtime instrumentation và chính plugin/bản mà CI dùng; “có hỗ trợ Java 27” không thay kiểm thử mọi project configuration.
+**Current verification milestone:** JaCoCo **0.8.16** (released 2026-10-24) officially supports Java 27. For a project targeting 17, you still must check runtime instrumentation and the exact plugin/version used by CI; “supports Java 27” does not replace testing every project configuration.
 
-## 10. Gradle: toolchain đúng + release đúng
+## 10. Gradle: right toolchain + right release
 
-Với Gradle Kotlin DSL, đoạn `build.gradle.kts` đơn giản:
+With Gradle Kotlin DSL, a simple `build.gradle.kts` snippet:
 
 ```kotlin
 plugins {
@@ -697,16 +697,16 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Đây là **cấu hình build snippet**, không phải chương trình Java. Nó sử dụng Gradle Java plugin và phiên bản Gradle có hỗ trợ Java toolchains. Kiểm tra Gradle Wrapper của dự án và **compatibility matrix giữa Gradle version, JVM chạy Gradle và JDK compiler target**.
+This is a **build configuration snippet**, not a Java program. It assumes the Gradle Java plugin and a Gradle version supporting Java toolchains. Check the project's Gradle Wrapper and the **compatibility matrix between Gradle version, Gradle JVM, and JDK compiler target**.
 
-Hai dòng cấu hình giải quyết hai trách nhiệm khác nhau:
+The two settings address two separate responsibilities:
 
-- `toolchain.languageVersion=17` chọn công cụ Java 17 cho compile/test/javaDoc theo cấu hình plugin.
-- `options.release=17` yêu cầu compiler dùng language/API/classfile target 17, giảm rủi ro vô tình gọi API Java mới hơn mức target.
+- `toolchain.languageVersion=17` selects Java 17 tools for compile/test/javadoc per plugin configuration.
+- `options.release=17` tells the compiler to use Java 17 language/API/classfile target, reducing the risk of accidentally calling Java APIs newer than the target.
 
-Gradle docs khuyên kết hợp **toolchain và `--release`** nếu muốn kiểm soát chính xác compatibility. Không chỉ khai báo `sourceCompatibility=17` rồi nghĩ mọi tests, annotation processors và runtime đều đã được pin.
+Gradle docs recommend combining **toolchain and `--release`** when strict compatibility control is desired. Do not merely declare `sourceCompatibility=17` and assume all tests, annotation processors, and runtimes are pinned.
 
-Kiểm tra trong project có Gradle wrapper:
+Verify inside a project with Gradle wrapper:
 
 ```bash
 ./gradlew --version
@@ -714,271 +714,271 @@ Kiểm tra trong project có Gradle wrapper:
 ./gradlew check
 ```
 
-Trên Windows PowerShell/cmd, dùng script wrapper thích hợp của dự án (thường `gradlew.bat`). `clean test` chỉ có ý nghĩa nếu tests thật đã được khai báo. Plugin formatter/coverage, test JVM, codegen processor và dependencies vẫn phải được cập nhật phù hợp.
+On Windows PowerShell/cmd, run the project's appropriate wrapper script (typically `gradlew.bat`). `clean test` is only meaningful if real tests are declared. Formatter/coverage plugins, test JVM, codegen processors, and dependencies still must be updated appropriately.
 
-### 10.1. Tránh mismatch IDE ↔ Gradle daemon
+### 10.1. Avoiding IDE ↔ Gradle daemon mismatch
 
-IDE có thể mở source với language level 17 nhưng Gradle daemon sử dụng JDK khác hoặc toolchain chưa được tải/cấp. Khi gặp lỗi:
+The IDE may open sources with language level 17 while the Gradle daemon uses another JDK or the toolchain has not been downloaded/provisioned. When errors occur:
 
-1. Xem IDE project SDK/source level.
-2. Xem JDK dùng chạy Gradle/Maven và build tool version.
-3. Xem configured Java toolchain và `--release`.
-4. Xem compiler output của CI.
-5. Chạy một lệnh build từ **terminal ngoài IDE** để phân biệt lỗi editor với lỗi thực tế.
+1. Check IDE project SDK/source level.
+2. Check the JDK running Gradle/Maven and the build tool version.
+3. Check the configured Java toolchain and `--release`.
+4. Check CI compiler output.
+5. Run a build command from a **terminal outside the IDE** to distinguish editor issues from real build issues.
 
-Không vô hiệu hóa `record` inspection hoặc formatter tùy tiện chỉ để IDE ngừng báo đỏ; sửa project settings/plugin parser.
+Do not arbitrarily disable `record` inspections or formatters just to stop IDE red squiggles; fix project settings/plugin parsers.
 
-## 11. IDE, formatter, test runner và source analyzers
+## 11. IDEs, formatters, test runners, and source analyzers
 
-Những lớp công cụ cần kiểm tra tối thiểu:
+Minimum tool categories to verify:
 
-| Loại tool | Dấu hiệu không tương thích | Phép thử nên chạy |
+| Tool category | Incompatibility symptom | Test to run |
 | --- | --- | --- |
-| IDE (IntelliJ/Eclipse/VS Code Java language server) | `record`/`"""` bị đánh dấu syntax error giả | Tạo file mẫu, compare IDE compile vs CLI compile |
-| Formatter/Spotless | Thay indent, trailing spaces, `\s` hoặc line continuation | Compare chuỗi `String` sau format với golden test |
-| Linter/Checkstyle/source parser | Parser unexpected token ở `record`/`"""` | Chạy lint trên source thật và class record |
-| Annotation processor (MapStruct, Lombok...) | Bỏ qua `ElementKind.RECORD`, generated code sai getter | Bật processor, compile generated sources, assert mapping |
-| Runtime serializer (Jackson...) | `InvalidDefinitionException`, thiếu properties, lỗi canonical constructor | JSON round-trip + invalid inputs |
-| Test runner (JUnit) | 0 tests chạy, unsupported JVM class file | Chạy tests thật trên minimum runtime |
-| Coverage (JaCoCo) | Unsupported class-file version hoặc instrumentation error | Chạy coverage verify, kiểm tra report |
-| JVM runtime | `UnsupportedClassVersionError` hoặc `NoClassDefFoundError` cho `Record` | Khởi động app bằng runtime thực |
-| API/ORM integration | Record final/proxy/no-arg constructor mismatch | Integration test transaction/mapping thực tế |
-| CI pipeline | Local PASS nhưng CI FAIL do JDK/formatter khác | Ghi build environment và chạy cùng wrapper/toolchain |
+| IDE (IntelliJ/Eclipse/VS Code Java language server) | `record`/`"""` flagged with false syntax errors | Create sample file, compare IDE compile vs CLI compile |
+| Formatter/Spotless | Alters indent, trailing spaces, `\s`, or line continuation | Compare `String` after formatting against golden test |
+| Linter/Checkstyle/source parser | Parser unexpected token on `record`/`"""` | Run lint on real sources and record classes |
+| Annotation processor (MapStruct, Lombok...) | Ignores `ElementKind.RECORD`, generated code uses wrong getters | Enable processor, compile generated sources, assert mapping |
+| Runtime serializer (Jackson...) | `InvalidDefinitionException`, missing properties, canonical constructor failure | JSON round-trip + invalid inputs |
+| Test runner (JUnit) | 0 tests executed, unsupported JVM class file | Run real tests on minimum runtime |
+| Coverage (JaCoCo) | Unsupported class-file version or instrumentation failure | Run coverage verify, inspect report |
+| JVM runtime | `UnsupportedClassVersionError` or `NoClassDefFoundError` on `Record` | Launch app with actual runtime |
+| API/ORM integration | Record final/proxy/no-arg constructor mismatch | Real transaction/mapping integration test |
+| CI pipeline | Local PASS but CI FAIL due to different JDK/formatter | Log build environment and run same wrapper/toolchain |
 
-**Không đánh giá khả năng IDE chỉ bằng việc cú pháp được tô màu.** Editor có thể nhận grammar nhưng test runner/annotation processor/formatter tích hợp vẫn dùng version khác.
+**Do not judge IDE capability merely by syntax highlighting.** The editor may recognize the grammar while the integrated test runner/annotation processor/formatter still uses a different version.
 
-### 11.1. Giá trị của format/compile repeatability
+### 11.1. Value of format/compile repeatability
 
-Một test hữu ích để xác nhận formatter không làm hỏng text block:
+A useful test to confirm a formatter does not corrupt text blocks:
 
-1. Compile và chạy `RecordTextBlockSmoke`; lưu stdout và kết quả `exactWhitespace=true`.
-2. Chạy formatter được dự án cấu hình trên source này.
-3. Compile và chạy lại cùng compiler target 17.
-4. Assert chuỗi `"first \nsecondjoined\n"`, report content và LF cuối vẫn giống.
-5. Nếu khác, kiểm tra formatter settings/parser/version và diff **đặc biệt ở text blocks**, không chỉ diff code nhìn bằng mắt.
+1. Compile and run `RecordTextBlockSmoke`; record stdout and `exactWhitespace=true`.
+2. Run the project's configured formatter on that source.
+3. Recompile and rerun with compiler target 17.
+4. Assert `"first \nsecondjoined\n"`, report content, and trailing LF remain identical.
+5. If different, inspect formatter settings/parser/version and diff **specifically inside text blocks**, not just eyeballing code diffs.
 
-Với code chứa JSON/SQL/HTML, so sánh thêm **parser result** hoặc golden bytes để không bỏ sót trailing newline, indentation hoặc escape.
+For code containing JSON/SQL/HTML, also compare **parser results** or golden bytes so trailing newlines, indentation, or escapes are not missed.
 
-### 11.2. Test runner và coverage phải có test thực sự
+### 11.2. Test runners and coverage must have real tests
 
-Dùng JUnit Jupiter hoặc test framework hiện hành với dependency versions được quản lý bởi build tool/BOM. Những assertions quan trọng:
+Use JUnit Jupiter or a current test framework with dependency versions managed by build tool/BOM. Key assertions:
 
-- Record constructor reject invalid fields.
-- Accessors và equality đúng.
-- Defensive copying hoạt động với mutable inputs.
+- Record constructor rejects invalid fields.
+- Accessors and equality behave correctly.
+- Defensive copying works against mutable inputs.
 - JSON/XML round-trip.
 - Text block string equals expected literal.
-- Dữ liệu Unicode, quotes, trailing spaces và newline.
-- Generated code từ annotation processor compile được.
-- Coverage tool không lỗi khi instrument record.
+- Unicode, quotes, trailing spaces, and newline data.
+- Code generated by annotation processors compiles.
+- Coverage tool does not error when instrumenting records.
 
-**Đừng dựa duy nhất vào coverage percentage:** record có synthetic/generated members và branching do compiler; coverage tool có thể lọc hoặc trình bày khác qua phiên bản. Đọc báo cáo và xác nhận các **hành vi** đang được test.
+**Do not rely solely on coverage percentage:** records have synthetic/compiler-generated members and branching; coverage tools may filter or display them differently across versions. Read the report and confirm **behaviors** are being tested.
 
-## 12. Ma trận kiểm thử tương thích nên dùng trong CI
+## 12. Compatibility testing matrix to use in CI
 
-Một bản kế hoạch CI có thể chia thành các lane:
+A CI plan can be split into lanes:
 
-| Lane | JDK build/runtime | Cần đạt |
+| Lane | Build/runtime JDK | Must pass |
 | --- | --- | --- |
 | **Minimum supported JDK** | Java 17 | Compile/run tests, record+textblock smoke, serializers |
-| **JDK dùng phát hành** | Vendor/version production đã duyệt | Build, integration tests, generated code, package smoke |
-| **JDK mới hơn trong phạm vi hỗ trợ** | JDK đã kiểm thử | Phát hiện regression của dependencies/frameworks |
-| **Formatter/linter/annotation processors** | Cùng versions đã pin | Source parser, generated code, format golden tests |
-| **Jackson 2.x hoặc 3.x branch** | Branch thực tế đang dùng | Serial + deserial + annotation + constructor validation |
-| **Coverage/static analysis** | Tool version phù hợp bytecode | Không crash, test report đáng tin |
-| **Deployment** | Container/VM runtime thật | Khởi động, feature behavior, serializer+API integration |
+| **Release JDK** | Approved production vendor/version | Build, integration tests, generated code, package smoke |
+| **Newer supported JDK** | Tested JDK | Catch regressions in dependencies/frameworks |
+| **Formatter/linter/annotation processors** | Same pinned versions | Source parsers, generated code, format golden tests |
+| **Jackson 2.x or 3.x branch** | Actual active branch | Serial + deserial + annotations + constructor validation |
+| **Coverage/static analysis** | Bytecode-compatible tool versions | No crashes, reliable test reports |
+| **Deployment** | Real container/VM runtime | Startup, feature behavior, serializer+API integration |
 
-Không cần chạy mọi tổ hợp của mọi JDK/dependency nếu số tổ hợp quá lớn, nhưng phải xác định **minimum-runtime lane**, **production lane** và những điểm có rủi ro cao khi đổi phiên bản. Với thư viện phân phối cho bên thứ ba, test thêm consumer project và dependency graph thực sự.
+You do not need to run every combination of every JDK/dependency if the combinatorial space is too large, but you must define a **minimum-runtime lane**, a **production lane**, and high-risk version-change points. For libraries published to third parties, also test consumer projects and real dependency graphs.
 
-### 12.1. Điều kiện PASS rõ ràng
+### 12.1. Explicit PASS criteria
 
-**Compile PASS** chưa đủ. Một release nên có:
+**Compile PASS** is not enough. A release should have:
 
-- **Language PASS:** `javac --release 17` compile cả record, text block không preview.
-- **Runtime PASS:** ứng dụng chạy thật trên minimum runtime, `Class.isRecord()==true`, output đúng.
-- **Framework PASS:** Jackson/mapper/JPA DTO conversions đúng, đủ error cases.
-- **Processor PASS:** compiler model `RECORD` được xử lý và generated code compile.
-- **Source-tool PASS:** formatter/linter không đổi ngữ nghĩa chuỗi.
-- **Bytecode-tool PASS:** test agent/coverage/static analysis hoạt động với class-file version.
-- **Deployment PASS:** artifact cuối chạy bằng JVM thực tế, không vô tình dựa vào local IDE.
+- **Language PASS:** `javac --release 17` compiles both records and text blocks without preview.
+- **Runtime PASS:** application runs for real on minimum runtime, `Class.isRecord()==true`, outputs match.
+- **Framework PASS:** Jackson/mapper/JPA DTO conversions succeed, covering error cases.
+- **Processor PASS:** compiler model `RECORD` is handled and generated code compiles.
+- **Source-tool PASS:** formatter/linter does not alter string semantics.
+- **Bytecode-tool PASS:** test agents/coverage/static analysis work with the class-file version.
+- **Deployment PASS:** final artifact runs on the real JVM, not accidentally relying on local IDE.
 
-Nên log **JDK vendor/build, Java target, Maven/Gradle wrapper, plugin versions, Jackson branch, OS, dependencies lock/BOM**. Nếu chỉ ghi `Java=17`, chưa đủ phân biệt mismatch build/runtime và plugin parser.
+Log **JDK vendor/build, Java target, Maven/Gradle wrapper, plugin versions, Jackson branch, OS, and dependencies lock/BOM**. Recording only `Java=17` is not enough to distinguish build/runtime and plugin parser mismatches.
 
-### 12.2. Negative tests có chủ đích
+### 12.2. Intentional negative tests
 
-Không chỉ test đường thành công. Các trường hợp cần fail được coi là hữu ích:
+Do not test only the happy path. Expected-failure cases are valuable:
 
-- `new Task(" ",2)` → `IllegalArgumentException` sau `strip`.
-- `new Task("compile",-1)` → `IllegalArgumentException`.
-- Deserialize record JSON thiếu trường bắt buộc → validation failure theo contract.
-- Deserialize record với tên property không khớp → fail hoặc mapping rõ như policy đã định.
-- IDE/formatter nâng version nhưng làm đổi `\s` hoặc newline → **golden test FAIL**.
-- Chạy bytecode Java 17 trên runtime quá cũ → expected incompatibility, không đổi compile target để giấu lỗi.
-- Plugin annotation processing quá cũ không hiểu `RECORD` → pipeline FAIL thay vì “bỏ qua generated code”.
+- `new Task(" ", 2)` → `IllegalArgumentException` after `strip`.
+- `new Task("compile", -1)` → `IllegalArgumentException`.
+- Deserializing record JSON missing a required field → validation failure per contract.
+- Deserializing a record with mismatched property name → fail or map explicitly per policy.
+- IDE/formatter version upgrade altering `\s` or newline → **golden test FAIL**.
+- Running Java 17 bytecode on an older runtime → expected incompatibility, never lower compile target to hide bugs.
+- Outdated annotation processing plugin ignoring `RECORD` → pipeline FAIL rather than “skipping generated code”.
 
-**Test phải kiểm tra đúng loại lỗi**, không so chuỗi exception message từ compiler/framework làm hợp đồng, vì messages thường thay đổi theo phiên bản.
+**Tests must check the right error type**, without treating exact compiler/framework exception message strings as contracts, since wording often changes across versions.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common mistakes and fixes
 
-### Lỗi 1 — Dùng `--enable-preview` cho record và text block trên Java 17
+### Mistake 1 — Using `--enable-preview` for records and text blocks on Java 17
 
-Cả hai đã final từ Java 16 và 15. **Sửa:** dùng `--release 17` và loại flags preview không cần thiết. Đừng áp một hướng dẫn Java 14 lịch sử cho code ổn định hiện nay.
+Both became final in Java 16 and 15. **Fix:** use `--release 17` and drop unnecessary preview flags. Do not apply historical Java 14 instructions to modern stable code.
 
-### Lỗi 2 — Dùng `--release 14` rồi mong record/text block compile như cú pháp final
+### Mistake 2 — Using `--release 14` and expecting records/text blocks to compile as final syntax
 
-Ở Java 14 cả hai preview; `--release` hiện đại không cho phép bật lại preview cũ. **Sửa:** chọn target mới đủ hỗ trợ cả hai, chẳng hạn 17, hoặc giữ cú pháp phù hợp target cũ.
+In Java 14 both were preview; modern `--release` does not allow re-enabling old previews. **Fix:** choose a newer target supporting both, such as 17, or keep syntax compatible with the older target.
 
-### Lỗi 3 — IDE code màu xanh nên tin CI cũng compile
+### Mistake 3 — IDE code is green so trusting CI will compile
 
-IDE source level có thể khác JDK compiler, Maven daemon và Gradle toolchain. **Sửa:** so `javac`/wrapper settings và chạy build từ CLI.
+IDE source level can differ from the JDK compiler, Maven daemon, and Gradle toolchain. **Fix:** compare `javac`/wrapper settings and run builds from the CLI.
 
-### Lỗi 4 — Chỉ cập nhật plugin compiler, bỏ plugin test/formatter/coverage cũ
+### Mistake 4 — Updating only the compiler plugin while leaving old test/formatter/coverage plugins
 
-Một plugin code quality có parser/ASM riêng. **Sửa:** chạy đủ pipeline và cập nhật plugin đang được duy trì, không chỉ compile.
+Code quality plugins often bundle their own parsers/ASM. **Fix:** run the full pipeline and update actively maintained plugins, not just compilation.
 
-### Lỗi 5 — Library tìm `getName()` trên record component `name`
+### Mistake 5 — Library searches for `getName()` on record component `name`
 
-Record tạo `name()`, không `getName()`. **Sửa:** dùng record-aware introspection/constructor mapping và test thực tế.
+Records generate `name()`, not `getName()`. **Fix:** use record-aware introspection/constructor mapping and test in practice.
 
-### Lỗi 6 — Tin rằng record có setter hoặc constructor rỗng
+### Mistake 6 — Assuming a record has setters or a no-arg constructor
 
-Record thông thường dùng canonical constructor và fields final. **Sửa:** chọn DTO mapping bằng constructor, hoặc giữ mutable entity class khi framework đòi setters/no-arg/proxy.
+Records normally use a canonical constructor and final fields. **Fix:** choose constructor-based DTO mapping, or keep mutable entity classes when frameworks require setters/no-arg/proxies.
 
-### Lỗi 7 — Chỉ test serialize, không test deserialize record
+### Mistake 7 — Testing only serialization, not deserialization of records
 
-Ghi JSON được chưa đảm bảo tạo record lại đúng. **Sửa:** test **round-trip** và fields thiếu/null/constructor validation.
+Writing JSON does not guarantee reconstructing the record properly. **Fix:** test **round-trip** plus missing/null fields and constructor validation.
 
-### Lỗi 8 — Dùng Jackson 2 imports trong Jackson 3 project hoặc ngược lại
+### Mistake 8 — Using Jackson 2 imports in a Jackson 3 project or vice versa
 
-Jackson 3 đổi packages core thành `tools.jackson`. **Sửa:** chọn một major branch được framework/BOM hỗ trợ, migrate code/dependencies đúng và test toàn bộ.
+Jackson 3 changed core packages to `tools.jackson`. **Fix:** choose one major branch supported by your framework/BOM, migrate code/dependencies properly, and test everything.
 
-### Lỗi 9 — Tin rằng thêm Jackson 2.12 lịch sử là khuyến nghị production
+### Mistake 9 — Thinking adding historical Jackson 2.12 is a production recommendation
 
-2.12 là mốc bắt đầu hỗ trợ record, không phải lời khuyên dùng bản cũ đã qua vòng hỗ trợ. **Sửa:** dùng bản đang bảo trì theo BOM và security policy.
+2.12 is the milestone that introduced record support, not advice to use an old end-of-life release. **Fix:** use a maintained version per your BOM and security policy.
 
-### Lỗi 10 — Annotation processor bỏ qua `ElementKind.RECORD`
+### Mistake 10 — Annotation processor ignores `ElementKind.RECORD`
 
-Processor có thể chỉ nhận `CLASS`. **Sửa:** test compile-time model, generated code, annotation target propagation.
+A processor might only handle `CLASS`. **Fix:** test the compile-time model, generated code, and annotation target propagation.
 
-### Lỗi 11 — Dùng Lombok getters/setters như thể record là mutable bean
+### Mistake 11 — Using Lombok getters/setters as if a record were a mutable bean
 
-Nhiều tính năng sinh boilerplate không cần/không phù hợp record. **Sửa:** loại annotations thừa, kiểm tra support và dùng canonical validation.
+Many boilerplate-generation features are unneeded/unsuitable for records. **Fix:** remove redundant annotations, verify support, and use canonical validation.
 
-### Lỗi 12 — Cho rằng record tự deep immutable
+### Mistake 12 — Assuming records are automatically deep immutable
 
-Tham chiếu final nhưng mutable list/array element vẫn có thể đổi. **Sửa:** defensive copies và test mutable inputs, hoặc model bất biến sâu hơn.
+References are final, yet mutable list/array elements can still change. **Fix:** defensive copies and test mutable inputs, or model deeper immutability.
 
-### Lỗi 13 — Dùng record làm JPA entity drop-in
+### Mistake 13 — Using a record as a drop-in JPA entity
 
-Final/no-arg/proxy/mutability assumptions có thể xung đột. **Sửa:** dùng record cho DTO/projection khi framework hỗ trợ; test persistence proxy trước khi chọn record entity.
+Final/no-arg/proxy/mutability assumptions can conflict. **Fix:** use records for DTOs/projections when the framework supports them; test persistence proxies before choosing record entities.
 
-### Lỗi 14 — Format text block làm biến dạng payload
+### Mistake 14 — Formatting text blocks distorts payloads
 
-Thay indent/closing delimiter có thể làm nội dung LF/spaces đổi. **Sửa:** formatter hỗ trợ text blocks và golden tests cho string.
+Changing indent/closing delimiter can alter LF/space content. **Fix:** text-block-aware formatter and golden tests for strings.
 
-### Lỗi 15 — Đặt trailing spaces thô và nghĩ formatter sẽ giữ
+### Mistake 15 — Leaving raw trailing spaces and expecting the formatter to keep them
 
-Whitespace cuối dòng có thể bị strip. **Sửa:** dùng `\s` khi cần giữ space cuối và test giá trị cụ thể.
+End-of-line whitespace can be stripped. **Fix:** use `\s` when trailing spaces matter and assert exact values.
 
-### Lỗi 16 — Trộn text block với parser JSON/SQL
+### Mistake 16 — Confusing text blocks with JSON/SQL parsers
 
-Text block chỉ tạo `String`; không tự validate/escape dữ liệu JSON, SQL. **Sửa:** serializer/PreparedStatement với binding, tránh nối dữ liệu không tin cậy.
+Text blocks only produce a `String`; they do not validate/escape JSON or SQL data. **Fix:** serializers/`PreparedStatement` with binding, avoiding untrusted string interpolation.
 
-### Lỗi 17 — Quên LF cuối text block
+### Mistake 17 — Forgetting the trailing LF in text blocks
 
-Closing delimiter khác dòng thường tạo final LF; đây có thể làm snapshot fail. **Sửa:** kiểm tra `endsWith("\n")`, string equals và bytes của protocol.
+A closing delimiter on a separate line normally produces a trailing LF; this can fail snapshots. **Fix:** check `endsWith("\n")`, exact string equality, and protocol bytes.
 
-### Lỗi 18 — Coi `java.lang.Record` là tên class dự án không thể trùng
+### Mistake 18 — Thinking `java.lang.Record` cannot collide with a project class name
 
-Một class tên `Record` trong package khác có thể tạo import ambiguity với `java.lang.Record`. **Sửa:** đổi tên hoặc dùng explicit import/tên đủ điều kiện khi cần.
+A class named `Record` in another package can create import ambiguity with `java.lang.Record`. **Fix:** rename or use explicit imports/qualified names when needed.
 
-### Lỗi 19 — Thử trên JDK24 rồi tuyên bố runtime Java17 chắc chắn chạy
+### Mistake 19 — Testing on JDK 24 and declaring Java 17 runtime is guaranteed to work
 
-`--release17` chỉ giúp compiler giữ language/API target; third-party dependencies và runtime launcher vẫn phải được test bằng **Java17 thật**. **Sửa:** minimum-runtime CI lane.
+`--release 17` only keeps compiler language/API targets; third-party dependencies and runtime launchers must still be tested on **real Java 17**. **Fix:** minimum-runtime CI lane.
 
-### Lỗi 20 — Xem `mvn test` SUCCESS với 0 tests là bằng chứng
+### Mistake 20 — Treating `mvn test` SUCCESS with 0 tests as proof
 
-Không có tests được chạy thì không xác minh được serializer, formatter và records. **Sửa:** kiểm tra số tests, reports và đường code đã thực hiện.
+With no tests executed, serializers, formatters, and records are unverified. **Fix:** verify executed test counts, reports, and exercised code paths.
 
-### Lỗi 21 — Coverage thấp ở record-generated methods nên sửa code theo % mù quáng
+### Mistake 21 — Blindly editing code for low coverage percentages on record-generated methods
 
-Coverage instrumentation và compiler-generated code có đặc thù riêng. **Sửa:** nâng tool tương thích và test behavior quan trọng, không tối ưu chỉ số không có ý nghĩa.
+Coverage instrumentation and compiler-generated code have quirks. **Fix:** upgrade compatible tools and test important behaviors rather than chasing meaningless metrics.
 
-### Lỗi 22 — Thư viện chạy được cho class thường nên chắc chắn hỗ trợ record
+### Mistake 22 — Library works on ordinary classes so assuming it supports records
 
-Record có constructor/accessor/final/metadata khác. **Sửa:** tạo một fixture record thật, test cả success/invalid inputs.
+Records have different constructors/accessors/finality/metadata. **Fix:** build a real record fixture and test both valid and invalid inputs.
 
-## 14. Checklist thực hành trước khi nâng phiên bản thư viện/công cụ
+## 14. Practical checklist before upgrading library/tool versions
 
-- [ ] Đã xác định minimum supported runtime và build JDK.
-- [ ] Có `--release 17` hoặc mục tiêu phù hợp cả record và text block, không dùng preview flags lỗi thời.
-- [ ] `javac` biên dịch record/text block trên source/test.
-- [ ] Bytecode class-file version được toolchain và runtime đích chấp nhận.
-- [ ] Maven/Gradle **wrapper/compiler plugin/toolchain** được pin và hiển thị trong CI log.
-- [ ] Có smoke test `RecordTextBlockSmoke` trên minimum runtime.
-- [ ] Có integration test serialize+deserialize record với JSON library đúng major branch.
-- [ ] Có validation test cho compact constructor, fields thiếu/null và component naming.
-- [ ] Có test record `equals/hashCode/toString` khi đó là hợp đồng sản phẩm.
-- [ ] Có defensive copy tests khi record chứa mutable references.
-- [ ] Annotation processors/MapStruct/schema generators nhận record components.
-- [ ] Code generation outputs compile thành công trên target.
-- [ ] Test runner thực sự chạy tests; không chấp nhận 0 tests ngoài dự kiến.
-- [ ] Formatter/linter/source analyzer xử lý `"""`, `\s` và line continuation.
-- [ ] Golden tests bảo vệ exact LF, incidental indentation và trailing spaces của text blocks.
-- [ ] Coverage agent/bytecode scanner có hỗ trợ class-file target.
-- [ ] Framework/ORM proxy constraints được kiểm tra nếu dùng records với persistence.
-- [ ] Trên Jackson 3.x, packages core dùng `tools.jackson`; không pha Jackson majors mù quáng.
-- [ ] Test runtime thật (VM/container) thay vì chỉ Java cài trên workstation.
-- [ ] Có bảng tương thích library/plugin versions và JDK baseline.
-- [ ] Không dùng text block formatted trực tiếp để dựng SQL/JSON từ input không đáng tin.
-- [ ] Có log JDK vendor/build, Maven/Gradle version, dependency graph/BOM và kết quả test.
-- [ ] Kiểm tra tương thích consumer nếu đây là thư viện được publish ra ngoài.
-- [ ] Không lấy một dòng “build success” làm bằng chứng toàn bộ use cases.
+- [ ] Minimum supported runtime and build JDK are identified.
+- [ ] `--release 17` or a target covering both records and text blocks is set, without outdated preview flags.
+- [ ] `javac` compiles records/text blocks in both sources and tests.
+- [ ] Bytecode class-file version is accepted by the toolchain and target runtime.
+- [ ] Maven/Gradle **wrapper/compiler plugin/toolchain** are pinned and printed in CI logs.
+- [ ] `RecordTextBlockSmoke` smoke test runs on the minimum runtime.
+- [ ] Integration test covers record serialize+deserialize with the right JSON library major branch.
+- [ ] Validation tests cover compact constructor, missing/null fields, and component naming.
+- [ ] Tests cover record `equals/hashCode/toString` when part of the product contract.
+- [ ] Defensive copy tests exist when records hold mutable references.
+- [ ] Annotation processors/MapStruct/schema generators recognize record components.
+- [ ] Code generation outputs compile cleanly at the target.
+- [ ] Test runner actually executes tests; unexpected 0-test runs are rejected.
+- [ ] Formatter/linter/source analyzer handles `"""`, `\s`, and line continuation.
+- [ ] Golden tests protect exact LF, incidental indentation, and trailing spaces in text blocks.
+- [ ] Coverage agent/bytecode scanner supports the class-file target.
+- [ ] Framework/ORM proxy constraints are verified if using records with persistence.
+- [ ] On Jackson 3.x, core packages use `tools.jackson`; Jackson majors are not mixed blindly.
+- [ ] Tested on real runtimes (VM/container) rather than only workstation Java.
+- [ ] Compatibility table tracks library/plugin versions and JDK baseline.
+- [ ] `formatted` text blocks are never used directly to build SQL/JSON from untrusted input.
+- [ ] CI logs record JDK vendor/build, Maven/Gradle version, dependency graph/BOM, and test results.
+- [ ] Consumer compatibility is verified if this is a published external library.
+- [ ] A single “build success” line is never treated as proof of all use cases.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-1. **Mốc version:** record và text block trở thành tính năng final ở các phiên bản Java nào?
-2. **Compiler:** dự đoán kết quả của `--release 14`/`15`/`16`/`17` với `RecordGate` và `TextBlockGate`, sau đó xác nhận.
-3. **Preview:** vì sao không dùng `--enable-preview` cho hai tính năng này trong Java 17+?
-4. **Reflection:** dùng `Class.isRecord()` và `getRecordComponents()` liệt kê các components của `Task`.
-5. **Constructor:** thử `new Task(" ",2)` và `new Task("compile",-1)`; cả hai cần kết thúc thế nào?
-6. **Value equality:** tạo hai records có các component values như nhau; kiểm tra `equals`/`hashCode`.
-7. **Shallow immutability:** đặt `List` có thể sửa vào record, thay list sau khi tạo, rồi thêm defensive copy; so sánh.
-8. **Arrays:** vì sao records chứa `byte[]` có thể không có equality theo nội dung mong muốn?
-9. **Text block LF:** so sánh output của `System.out.print` với `println`; xác nhận final newline.
-10. **Escapes:** giải thích `\s` và `\` cuối dòng trong `RecordTextBlockSmoke`.
-11. **Formatter:** chạy formatter trên `RecordTextBlockSmoke`, test exactWhitespace trước/sau.
-12. **SQL/JSON:** tại sao `"""...""".formatted(untrustedName)` không chống injection?
-13. **JavaBeans:** so `RecordBeanProbe` reflection components với `Introspector` property names.
-14. **Annotation processing:** biên dịch `RecordAwareProcessor`, kiểm tra phát hiện `ElementKind.RECORD` và số components.
-15. **Maven:** tạo POM với `maven.compiler.release=17`, xác minh compiler plugin version và build JDK.
-16. **Gradle:** cấu hình Java toolchain 17 và `options.release.set(17)`, chạy `./gradlew check`.
-17. **Jackson:** viết integration test cho cả serialize và deserialize một `record JobDto(...)`; kiểm tra fields thiếu/null.
-18. **Jackson major migration:** chỉ ra khác nhau giữa imports `com.fasterxml.jackson.databind` (2.x) và `tools.jackson.databind` (3.x).
-19. **Coverage:** nâng JDK của CI, sau đó `jacocoTestReport`/Maven JaCoCo hoặc quality gate bị lỗi classfile; phải kiểm tra ở tầng nào?
-20. **CI:** thiết kế ma trận gồm minimum JDK, production JDK, lint/formatter, annotation processors, serializer và runtime container.
-21. **Negative tests:** tạo `RecordGate.java` và `TextBlockGate.java` với mức release thấp hơn để xác minh test gate báo lỗi có chủ đích.
-22. **Review:** khi “IDE xanh nhưng CI đỏ”, liệt kê ít nhất năm nơi cần so sánh version/settings.
+1. **Version milestones:** in which Java versions did `record` and `text block` become final features?
+2. **Compiler:** predict the results of `--release 14`/`15`/`16`/`17` on `RecordGate` and `TextBlockGate`, then verify.
+3. **Preview:** why should `--enable-preview` not be used for these two features in Java 17+?
+4. **Reflection:** use `Class.isRecord()` and `getRecordComponents()` to list `Task`'s components.
+5. **Constructor:** test `new Task(" ", 2)` and `new Task("compile", -1)`; how should both end?
+6. **Value equality:** construct two records with equal component values; check `equals`/`hashCode`.
+7. **Shallow immutability:** put a mutable `List` inside a record, mutate the list after creation, then add defensive copying; compare.
+8. **Arrays:** why might records containing `byte[]` not have expected content equality?
+9. **Text block LF:** compare `System.out.print` vs `println` output; confirm the trailing newline.
+10. **Escapes:** explain `\s` and trailing `\` in `RecordTextBlockSmoke`.
+11. **Formatter:** run your formatter on `RecordTextBlockSmoke`, testing `exactWhitespace` before/after.
+12. **SQL/JSON:** why does `"""...""".formatted(untrustedName)` not prevent injection?
+13. **JavaBeans:** compare `RecordBeanProbe` reflection components with `Introspector` property names.
+14. **Annotation processing:** compile `RecordAwareProcessor`, verify detection of `ElementKind.RECORD` and component count.
+15. **Maven:** create a POM with `maven.compiler.release=17`, verify compiler plugin version and build JDK.
+16. **Gradle:** configure Java toolchain 17 and `options.release.set(17)`, run `./gradlew check`.
+17. **Jackson:** write an integration test for both serializing and deserializing a `record JobDto(...)`; test missing/null fields.
+18. **Jackson major migration:** identify the difference between `com.fasterxml.jackson.databind` (2.x) and `tools.jackson.databind` (3.x) imports.
+19. **Coverage:** after upgrading the CI JDK, `jacocoTestReport`/Maven JaCoCo or quality gate fails with a classfile error; at which layer should you investigate?
+20. **CI:** design a matrix including minimum JDK, production JDK, lint/formatter, annotation processors, serializer, and runtime container.
+21. **Negative tests:** compile `RecordGate.java` and `TextBlockGate.java` with lower release levels to verify test gates intentionally fail.
+22. **Review:** when “IDE is green but CI is red”, list at least five places to compare versions/settings.
 
-**Gợi ý đáp án:** (1) text block Java15, record Java16; (2) bảng mục 2; (3) tính năng final; (4) Java17 reflection; (5) IllegalArgumentException; (6) component-based equality; (7) defensive List.copyOf, không tự sâu; (8) mảng so reference; (9) closing delimiter và print/println; (10) space và line continuation; (11) golden string equality; (12) cần serializer/binder; (13) accessor names khác; (14) compiler model; (15–16) build toolchain + target; (17) round-trip với library thực; (18) Jackson major packages; (19) plugin/parser/bytecode compat; (20–22) CI theo scope và versions có thể tái lập.
+**Answer hints:** (1) text block Java 15, record Java 16; (2) Section 2 table; (3) final features; (4) Java 17 reflection; (5) `IllegalArgumentException`; (6) component-based equality; (7) defensive `List.copyOf`, not automatically deep; (8) arrays compare by reference; (9) closing delimiter and print/println; (10) space and line continuation; (11) golden string equality; (12) needs serializer/binder; (13) accessor names differ; (14) compiler model; (15–16) build toolchain + target; (17) round-trip with actual library; (18) Jackson major packages; (19) plugin/parser/bytecode compat; (20–22) scoped CI and reproducible versions.
 
-## 16. Nguồn tài liệu chính thức/còn áp dụng
+## 16. Official/currently applicable documentation sources
 
-- **Oracle Java SE 17 — Record Classes:** components, accessors, canonical/compact constructors, reflection, `java.lang.Record` và `Class.getRecordComponents`: https://docs.oracle.com/en/java/javase/17/language/records.html
-- **Oracle Java SE 17 — Text Blocks:** hướng dẫn text block và semantics chuỗi: https://docs.oracle.com/en/java/javase/17/language/text-blocks.html
-- **OpenJDK JEP 395 — Records:** final trong Java 16: https://openjdk.org/jeps/395
-- **OpenJDK JEP 378 — Text Blocks:** final trong Java 15: https://openjdk.org/jeps/378
-- **Oracle Java Language Changes Java 16:** bảng trạng thái final/preview Java14–16: https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html
+- **Oracle Java SE 17 — Record Classes:** components, accessors, canonical/compact constructors, reflection, `java.lang.Record`, and `Class.getRecordComponents`: https://docs.oracle.com/en/java/javase/17/language/records.html
+- **Oracle Java SE 17 — Text Blocks:** text block guide and string semantics: https://docs.oracle.com/en/java/javase/17/language/text-blocks.html
+- **OpenJDK JEP 395 — Records:** final in Java 16: https://openjdk.org/jeps/395
+- **OpenJDK JEP 378 — Text Blocks:** final in Java 15: https://openjdk.org/jeps/378
+- **Oracle Java Language Changes Java 16:** table of final/preview status Java 14–16: https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html
 - **Oracle Java SE 17 — `RecordComponent` API:** reflection: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/RecordComponent.html
 - **Oracle Java SE 17 — `ElementKind.RECORD`/`RecordComponentElement`:** Java compiler annotation model: https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/lang/model/element/ElementKind.html
 - **Apache Maven — Targeting a Java Version:** `maven.compiler.release`: https://maven.apache.org/guides/mini/guide-java-target.html
-- **Apache Maven — Toolchains:** chọn JDK toolchain cho Maven plugins: https://maven.apache.org/guides/mini/guide-using-toolchains
-- **Apache Maven — Compiler Plugin:** phiên bản và cấu hình hiện hành: https://maven.apache.org/plugins/maven-compiler-plugin/
+- **Apache Maven — Toolchains:** selecting JDK toolchain for Maven plugins: https://maven.apache.org/guides/mini/guide-using-toolchains
+- **Apache Maven — Compiler Plugin:** current versions and configuration: https://maven.apache.org/plugins/maven-compiler-plugin/
 - **Gradle — Toolchains for JVM Projects:** `languageVersion`, `options.release`, daemon/runtime compatibility: https://docs.gradle.org/current/userguide/toolchains.html
-- **FasterXML Jackson — Jackson Release 2.12:** mốc record support và thay đổi one-property record: https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12
-- **FasterXML Jackson — Release 3.0 / Migration:** Java17 baseline, namespace `tools.jackson`, thay đổi core API: https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.0
-- **FasterXML Jackson — Migrating to Jackson 3:** chuyển dependency/package và defaults: https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md
-- **JaCoCo — Change History:** mức hỗ trợ Java class-file hiện hành: https://www.jacoco.org/jacoco/trunk/doc/changes.html
-- **Oracle JDK 17 — `javac` man page:** `--release` và compiler options: https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html
+- **FasterXML Jackson — Jackson Release 2.12:** record support milestone and one-property record changes: https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12
+- **FasterXML Jackson — Release 3.0 / Migration:** Java 17 baseline, `tools.jackson` namespace, core API changes: https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.0
+- **FasterXML Jackson — Migrating to Jackson 3:** dependency/package and defaults migration: https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md
+- **JaCoCo — Change History:** current Java class-file support levels: https://www.jacoco.org/jacoco/trunk/doc/changes.html
+- **Oracle JDK 17 — `javac` man page:** `--release` and compiler options: https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html
 
-**Ghi nhớ:** Kiểm tra record và text block **không chỉ là chọn một JDK đủ mới**. `record` final từ Java 16; `text block` final từ Java 15; Java 17+ dùng cả hai bình thường **không có preview flags**. Hãy giữ **build JDK, compiler `--release`, test runtime, Maven/Gradle plugins, IDE/formatter, annotation processors, serializers và bytecode tools** nhất quán. Dùng **runnable smoke test + integration tests** để xác nhận cả record-component mapping lẫn nội dung text block **đúng từng ký tự** trước khi phát hành.
+**Remember:** checking records and text blocks **is not merely picking a new enough JDK**. `record` became final in Java 16; `text block` became final in Java 15; Java 17+ uses both normally **without preview flags**. Keep **build JDK, compiler `--release`, test runtime, Maven/Gradle plugins, IDE/formatter, annotation processors, serializers, and bytecode tools** consistent. Use a **runnable smoke test + integration tests** to confirm both record-component mapping and text block contents **character by character** before releasing.

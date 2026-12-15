@@ -1,69 +1,69 @@
-# Vì sao `System.setProperty` sau khi JVM khởi động không bảo đảm thay đổi charset mặc định
+# Why `System.setProperty` After JVM Startup Does Not Guarantee Changing the Default Charset
 
-## 1. Một thay đổi property không đồng nghĩa đổi cấu hình đã khởi tạo
+## 1. Changing a Property Does Not Mean Reconfiguring an Already-Initialized Setting
 
-Trong Java, `System.setProperty(name, value)` thay đổi giá trị của một system property trong đối tượng `Properties` mà tiến trình truy cập qua `System.getProperties()`. Thao tác này hữu ích cho những property được ứng dụng đọc động, nhưng **không có nghĩa mọi thành phần của JVM sẽ tự cấu hình lại theo giá trị mới**.
+In Java, `System.setProperty(name, value)` changes the value of a system property inside the `Properties` object accessed by the process via `System.getProperties()`. This operation is useful for properties that an application reads dynamically, but it **does not mean every JVM component will reconfigure itself to the new value**.
 
-Điều này đặc biệt quan trọng với `file.encoding`. Từ JDK 18, theo **JEP 400**, default charset được xác định trong quá trình khởi động JVM. Tài liệu Java quy định việc gọi `System.setProperty("file.encoding", ...)` sau khi JVM chạy **không phải cách được hỗ trợ để thay đổi default charset**.
+This is especially important for `file.encoding`. Since JDK 18, under **JEP 400**, the default charset is determined during JVM startup. Java documentation specifies that calling `System.setProperty("file.encoding", ...)` after the JVM is running is **not a supported way to change the default charset**.
 
-Ví dụ, đoạn mã sau có thể thay đổi chuỗi được trả về bởi `System.getProperty("file.encoding")`:
+For example, the following code can change the string returned by `System.getProperty("file.encoding")`:
 
 ```java
 System.setProperty("file.encoding", "ISO-8859-1");
 System.out.println(System.getProperty("file.encoding"));
 ```
 
-Nhưng điều đó không bảo đảm `Charset.defaultCharset()` chuyển sang ISO-8859-1, cũng không làm các reader, writer hay luồng chuẩn đã tạo trước đó đổi charset. Property map và lựa chọn cấu hình của JVM là hai việc khác nhau.
+Yet that does not guarantee `Charset.defaultCharset()` switches to ISO-8859-1, nor does it change the charset of previously created readers, writers, or standard streams. The property map and the JVM's configuration choice are two separate things.
 
-**Nguyên tắc:** cấu hình default charset bằng tùy chọn JVM khi khởi động; chọn charset của từng file hoặc giao thức bằng đối số `Charset` ở API nhập xuất.
+**Rule:** configure the default charset using JVM options at startup; choose the charset for each file or protocol via the `Charset` argument on I/O APIs.
 
-## 2. `file.encoding` được xử lý trong giai đoạn khởi động
+## 2. `file.encoding` Is Processed During Startup
 
-Từ JDK 18, UTF-8 là default charset thông thường trên các hệ điều hành. JEP 400 chuẩn hóa lựa chọn này để các API phụ thuộc default charset có hành vi nhất quán hơn.
+Since JDK 18, UTF-8 is the typical default charset across operating systems. JEP 400 standardizes this choice so that APIs relying on the default charset behave more consistently.
 
-Hai giá trị được hỗ trợ khi đặt `file.encoding` lúc khởi động trên JDK 18+ là:
+The two supported values when setting `file.encoding` at startup on JDK 18+ are:
 
-- `UTF-8`: chọn UTF-8 làm default charset.
-- `COMPAT`: chọn default charset theo cách JDK 17 và các bản trước đó đã xác định từ môi trường.
+- `UTF-8`: selects UTF-8 as the default charset.
+- `COMPAT`: selects the default charset the way JDK 17 and earlier determined it from the environment.
 
-Ví dụ, tùy chọn JVM phải đứng trước tên lớp chính hoặc `-jar`:
+For example, the JVM option must precede the main class name or `-jar`:
 
 ```bash
 java -Dfile.encoding=UTF-8 -jar app.jar
 java -Dfile.encoding=COMPAT -jar app.jar
 ```
 
-Các giá trị khác không được hỗ trợ theo đặc tả. Không dùng `-Dfile.encoding=windows-1258` như một cách portable để ép default charset của JDK 18+ sang Windows-1258.
+Other values are unsupported per the specification. Do not use `-Dfile.encoding=windows-1258` as a portable way to force the default charset of JDK 18+ to Windows-1258.
 
-Việc gọi `System.setProperty` sau khi chương trình đã chạy khác với việc truyền `-Dfile.encoding=...` trong lệnh khởi động. Lệnh `-D` cung cấp giá trị trong giai đoạn khởi tạo JVM; `System.setProperty` chỉ cập nhật property map sau đó.
+Calling `System.setProperty` after the program is already running differs from passing `-Dfile.encoding=...` in the launch command. The `-D` flag supplies the value during JVM initialization; `System.setProperty` only updates the property map afterward.
 
-### 2.1. Sơ đồ vòng đời cấu hình
+### 2.1. Configuration Lifecycle Diagram
 
 ```mermaid
 flowchart TD
-    A["Khởi chạy tiến trình Java"] --> B["JVM đọc tùy chọn -Dfile.encoding"]
-    B --> C["JDK xác định default charset"]
-    C --> D["Ứng dụng bắt đầu chạy"]
-    D --> E["System.setProperty cập nhật property map"]
-    E --> F["Các API tiếp tục dùng cấu hình charset đã chọn"]
+    A["Launch Java process"] --> B["JVM reads -Dfile.encoding option"]
+    B --> C["JDK determines default charset"]
+    C --> D["Application begins running"]
+    D --> E["System.setProperty updates property map"]
+    E --> F["APIs continue using the chosen charset configuration"]
 ```
 
-Sơ đồ cho thấy `System.setProperty` xảy ra sau giai đoạn xác định default charset. Nó không phát tín hiệu để JVM khởi tạo lại charset hay dựng lại các luồng I/O.
+The diagram shows that `System.setProperty` occurs after the default charset determination phase. It sends no signal for the JVM to reinitialize charsets or rebuild I/O streams.
 
-## 3. Vì sao `Charset.defaultCharset()` không đổi theo property mới?
+## 3. Why Does `Charset.defaultCharset()` Not Change with the New Property?
 
-`Charset.defaultCharset()` là API chuẩn để lấy default charset của JVM. JDK xác định lựa chọn này trong quá trình khởi động và implementation có thể lưu/cache đối tượng charset để tái sử dụng.
+`Charset.defaultCharset()` is the standard API for retrieving the JVM's default charset. The JDK determines this choice during startup, and the implementation may store/cache the charset object for reuse.
 
-Nếu ứng dụng gọi `System.setProperty("file.encoding", "ISO-8859-1")` sau khi default charset đã được xác định, việc đọc lại property có thể cho thấy giá trị mới, trong khi `Charset.defaultCharset()` vẫn phản ánh charset đã chọn lúc khởi động.
+If an application calls `System.setProperty("file.encoding", "ISO-8859-1")` after the default charset has already been determined, reading the property back may show the new value while `Charset.defaultCharset()` still reflects the charset selected at startup.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import java.nio.charset.Charset;
 
 public class RuntimePropertyChange {
     public static void main(String[] args) {
-        // Lấy charset mà JVM đã chọn.
+        // Retrieve the charset the JVM chose.
         Charset selectedAtStartup = Charset.defaultCharset();
 
         String before = System.getProperty("file.encoding");
@@ -71,7 +71,7 @@ public class RuntimePropertyChange {
         System.out.println("Default before = "
                 + selectedAtStartup.name());
 
-        // Chỉ thay đổi giá trị trong System properties.
+        // Only changes the value in System properties.
         System.setProperty("file.encoding", "ISO-8859-1");
 
         System.out.println("After property = "
@@ -82,7 +82,7 @@ public class RuntimePropertyChange {
 }
 ```
 
-Khi chạy trên JDK 18+ với cấu hình mặc định thông thường, có thể quan sát dạng kết quả:
+When run on JDK 18+ with a normal default configuration, output like this can be observed:
 
 ```text
 Before property = UTF-8
@@ -91,23 +91,23 @@ After property = ISO-8859-1
 Default after = UTF-8
 ```
 
-Kết quả trên minh họa sự khác biệt giữa property map và default charset đã được chọn. Không lấy việc property in ra giá trị mới làm bằng chứng rằng charset thực tế đã đổi.
+This output demonstrates the difference between the property map and the already-selected default charset. Do not treat the property printing a new value as proof that the actual charset changed.
 
-**Lưu ý:** đây là ví dụ chẩn đoán, không phải cách cấu hình encoding. Giá trị ISO-8859-1 trong ví dụ được đặt sau khi khởi động; nó không phải giá trị `file.encoding` được JDK 18+ hỗ trợ khi cấu hình JVM lúc khởi động.
+**Note:** this is a diagnostic example, not a way to configure encoding. The ISO-8859-1 value in the example is set after startup; it is not a supported `file.encoding` value for configuring the JVM at startup on JDK 18+.
 
-## 4. Các API đã khởi tạo không tự thay đổi charset
+## 4. Already-Initialized APIs Do Not Automatically Change Charsets
 
-Ngay cả khi một API tạo đối tượng sau thời điểm gọi `System.setProperty`, không nên dựa vào property mới để thay đổi default charset. Default charset của JVM đã được xác định; các API phụ thuộc default charset dùng lựa chọn đó.
+Even if an API creates an object after `System.setProperty` is called, you should not rely on the new property to alter the default charset. The JVM's default charset has already been established; APIs relying on the default charset use that selection.
 
-Với đối tượng đã được tạo trước khi property thay đổi, charset còn gắn với đối tượng đó. Ví dụ:
+For objects created before the property changed, the charset is also bound to that object. For example:
 
-- `InputStreamReader` và `OutputStreamWriter` đã chọn charset khi constructor chạy.
-- `FileReader` và `FileWriter` đã chọn charset cho thao tác file khi được tạo.
-- `PrintStream` đã được tạo với charset của nó; riêng `System.out` và `System.err` có cấu hình standard stream riêng.
-- `Scanner` đọc từ luồng byte có thể đã chọn charset ở constructor.
-- Các mảng `byte[]` đã được mã hóa không tự chuyển đổi khi property đổi.
+- `InputStreamReader` and `OutputStreamWriter` chose their charset when the constructor ran.
+- `FileReader` and `FileWriter` chose their charset for file operations when created.
+- `PrintStream` was created with its charset; specifically, `System.out` and `System.err` have their own standard stream configurations.
+- A `Scanner` reading from a byte stream may already have selected its charset in the constructor.
+- Already-encoded `byte[]` arrays do not automatically transcode when the property changes.
 
-Ví dụ:
+Example:
 
 ```java
 import java.io.OutputStreamWriter;
@@ -119,36 +119,36 @@ Charset defaultBefore = Charset.defaultCharset();
 
 System.setProperty("file.encoding", "ISO-8859-1");
 
-// Writer đã tạo vẫn dùng charset đã chọn ở constructor.
+// The already-created Writer still uses the charset chosen in the constructor.
 System.out.println("Default: " + Charset.defaultCharset().name());
 writer.write("Tiếng Việt");
 writer.flush();
 ```
 
-Trong ví dụ, `writer` đã được tạo trước thay đổi property. Nó không được dựng lại và không có API để đổi charset của đối tượng writer đang tồn tại. Muốn ghi theo charset khác, tạo writer mới với charset được chỉ định rõ.
+In this example, `writer` was created before the property change. It is not reconstructed and has no API to change the charset of an existing writer instance. To write in another charset, create a new writer with an explicitly specified charset.
 
-Không nên cố tạo lại hoặc thay thế `System.out` chỉ để điều khiển default charset. Standard streams có encoding riêng, được JVM thiết lập theo môi trường console.
+Do not try to recreate or replace `System.out` solely to control the default charset. Standard streams have their own encodings, established by the JVM according to the console environment.
 
-## 5. Phân biệt các loại cấu hình liên quan đến encoding
+## 5. Distinguishing Encoding-Related Configurations
 
-| Thành phần | Vai trò | Có đổi bằng `System.setProperty("file.encoding", ...)` sau khởi động không? |
+| Component | Role | Does `System.setProperty("file.encoding", ...)` after startup change it? |
 | --- | --- | --- |
-| `System.getProperty("file.encoding")` | Giá trị property đang lưu | Có thể thay đổi nội dung property map |
-| `Charset.defaultCharset()` | Default charset đã được JVM chọn | Không có bảo đảm đổi; JEP 400 quy định xác định khi khởi động |
-| `native.encoding` | Thông tin encoding môi trường gốc do JDK phát hiện | Không; thay đổi property map không đổi encoding hệ điều hành |
-| `stdin.encoding` | Charset của standard input | Không tự cấu hình lại qua `file.encoding` |
-| `stdout.encoding` | Charset của standard output | Không tự cấu hình lại qua `file.encoding` |
-| `stderr.encoding` | Charset của standard error | Không tự cấu hình lại qua `file.encoding` |
-| `StandardCharsets.UTF_8` | Đối tượng charset UTF-8 cố định | Không liên quan đến default charset |
-| Charset của `Reader`/`Writer` đã tạo | Charset gắn với đối tượng chuyển đổi | Không đổi sau khi đối tượng đã được tạo |
+| `System.getProperty("file.encoding")` | Currently stored property value | Can modify the property map contents |
+| `Charset.defaultCharset()` | Default charset selected by the JVM | Not guaranteed to change; JEP 400 specifies startup determination |
+| `native.encoding` | Host environment encoding info detected by the JDK | No; changing the property map does not change OS encoding |
+| `stdin.encoding` | Standard input charset | Not automatically reconfigured via `file.encoding` |
+| `stdout.encoding` | Standard output charset | Not automatically reconfigured via `file.encoding` |
+| `stderr.encoding` | Standard error charset | Not automatically reconfigured via `file.encoding` |
+| `StandardCharsets.UTF_8` | Fixed UTF-8 charset object | Unrelated to the default charset |
+| Charset of an existing `Reader`/`Writer` | Charset bound to the converter object | Does not change after the object is created |
 
-`native.encoding` cung cấp thông tin về encoding của môi trường gốc. Gán `System.setProperty("native.encoding", "UTF-8")` cũng không biến môi trường Windows code page hoặc terminal thành UTF-8.
+`native.encoding` provides information about the host environment's encoding. Setting `System.setProperty("native.encoding", "UTF-8")` also does not turn a Windows code page or terminal environment into UTF-8.
 
-### 5.1. Luồng chuẩn có quy tắc riêng
+### 5.1. Standard Streams Have Their Own Rules
 
-`System.in` là byte stream đầu vào; `System.out` và `System.err` là các `PrintStream`. Charset của chúng có thể được thiết lập riêng bằng `stdin.encoding`, `stdout.encoding` và `stderr.encoding`.
+`System.in` is an input byte stream; `System.out` and `System.err` are `PrintStream`s. Their charsets can be configured separately via `stdin.encoding`, `stdout.encoding`, and `stderr.encoding`.
 
-Từ Java 18, có thể kiểm tra charset của `PrintStream` bằng `charset()`:
+Since Java 18, you can check a `PrintStream`'s charset with `charset()`:
 
 ```java
 System.out.println("Default = "
@@ -157,55 +157,55 @@ System.out.println("stdout = " + System.out.charset().name());
 System.err.println("stderr = " + System.err.charset().name());
 ```
 
-Nếu console hiển thị sai tiếng Việt, cần kiểm tra charset của luồng chuẩn và terminal. Thay đổi `file.encoding` trong property map không phải cách cấu hình lại encoding console.
+If the console displays corrupted Vietnamese text, check the charsets of the standard streams and the terminal. Changing `file.encoding` in the property map is not a way to reconfigure console encoding.
 
-## 6. Những API nào chịu ảnh hưởng của default charset?
+## 6. Which APIs Are Affected by the Default Charset?
 
-Một số API sử dụng default charset khi không truyền charset:
+Several APIs use the default charset when no charset is passed:
 
 - `String.getBytes()`.
 - `new String(byte[])`.
 - `new InputStreamReader(inputStream)`.
 - `new OutputStreamWriter(outputStream)`.
-- `new FileReader(file)` và `new FileWriter(file)`.
-- Một số constructor của `Scanner`, `Formatter` và `PrintStream` nhận nguồn/đích byte mà không chỉ định charset.
+- `new FileReader(file)` and `new FileWriter(file)`.
+- Certain constructors of `Scanner`, `Formatter`, and `PrintStream` that take a byte source/destination without specifying a charset.
 
-Trên JDK 18+ mặc định, các API đó dùng UTF-8. Nếu chạy với `-Dfile.encoding=COMPAT`, default charset có thể theo môi trường cũ.
+On a default JDK 18+, these APIs use UTF-8. When run with `-Dfile.encoding=COMPAT`, the default charset may follow the legacy environment.
 
-Một số API có encoding cố định hoặc nhận charset riêng:
+Some APIs have fixed encodings or take their own charsets:
 
-| API | Hành vi |
+| API | Behavior |
 | --- | --- |
-| `Files.readString(path)` | UTF-8 theo hợp đồng API |
-| `Files.writeString(path, text)` | UTF-8 theo hợp đồng API |
-| `Files.newBufferedReader(path)` | UTF-8 theo hợp đồng API |
-| `Properties.load(InputStream)` | ISO-8859-1 theo hợp đồng API |
-| `new String(bytes, StandardCharsets.UTF_8)` | Luôn giải mã bằng UTF-8 |
-| `text.getBytes(StandardCharsets.UTF_8)` | Luôn mã hóa bằng UTF-8 |
+| `Files.readString(path)` | UTF-8 by API contract |
+| `Files.writeString(path, text)` | UTF-8 by API contract |
+| `Files.newBufferedReader(path)` | UTF-8 by API contract |
+| `Properties.load(InputStream)` | ISO-8859-1 by API contract |
+| `new String(bytes, StandardCharsets.UTF_8)` | Always decodes using UTF-8 |
+| `text.getBytes(StandardCharsets.UTF_8)` | Always encodes using UTF-8 |
 
-Vì vậy, dù thay đổi được property map, các API dùng charset cố định hoặc charset tường minh vẫn giữ hành vi của chúng.
+Therefore, even if the property map changes, APIs using fixed or explicit charsets preserve their behavior.
 
-## 7. Cách đúng để cấu hình charset
+## 7. The Right Way to Configure Charsets
 
-### 7.1. Nếu muốn chọn default charset cho cả tiến trình
+### 7.1. If You Want to Choose the Default Charset for the Whole Process
 
-Đặt tùy chọn JVM trước khi ứng dụng chạy:
+Set the JVM option before the application runs:
 
 ```bash
 java -Dfile.encoding=UTF-8 -jar app.jar
 ```
 
-Hoặc dùng chế độ tương thích khi đang điều tra ứng dụng cũ:
+Or use compatibility mode while investigating a legacy application:
 
 ```bash
 java -Dfile.encoding=COMPAT -jar app.jar
 ```
 
-Nếu chạy trong service, container hoặc công cụ build, hãy đặt JVM option trong cấu hình khởi chạy tương ứng. Đảm bảo tùy chọn thuộc về tiến trình Java cần cấu hình, không chỉ là tham số được truyền vào `main(String[] args)`.
+When running in a service, container, or build tool, place the JVM option in the corresponding launch configuration. Make sure the option belongs to the Java process being configured, not just arguments passed to `main(String[] args)`.
 
-### 7.2. Nếu chỉ một file hoặc giao thức cần charset riêng
+### 7.2. If Only One File or Protocol Needs a Specific Charset
 
-Không thay đổi default charset toàn JVM. Chọn charset trực tiếp ở API:
+Do not alter the JVM-wide default charset. Select the charset directly in the API:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -220,11 +220,11 @@ String legacy = Files.readString(
         legacyFile, StandardCharsets.ISO_8859_1);
 ```
 
-Ví dụ này cho phép một ứng dụng vừa đọc file UTF-8 vừa đọc file legacy ISO-8859-1 mà không phải thay đổi cấu hình JVM.
+This example lets a single application read both a UTF-8 file and a legacy ISO-8859-1 file without changing JVM configuration.
 
-### 7.3. Với luồng byte
+### 7.3. With Byte Streams
 
-Khi tự chuyển đổi byte và ký tự, truyền charset vào reader/writer:
+When converting between bytes and characters yourself, pass the charset to the reader/writer:
 
 ```java
 import java.io.InputStreamReader;
@@ -238,15 +238,15 @@ var writer = new OutputStreamWriter(
         outputStream, StandardCharsets.UTF_8);
 ```
 
-Charset của từng đối tượng được xác định ngay khi tạo. Đây là cách kiểm soát chính xác encoding của kết nối, file hoặc giao thức.
+Each object's charset is fixed upon creation. This is how you precisely control the encoding of a connection, file, or protocol.
 
-## 8. Thử nghiệm so sánh property map và default charset
+## 8. Experiment Comparing the Property Map and the Default Charset
 
-Chương trình sau thực hiện ba bước:
+The following program performs three steps:
 
-1. Lấy default charset ban đầu.
-2. Thay đổi giá trị `file.encoding` trong property map.
-3. Kiểm tra lại default charset và chuyển đổi văn bản.
+1. Obtains the initial default charset.
+2. Changes the value of `file.encoding` in the property map.
+3. Re-checks the default charset and converts text.
 
 ```java
 import java.nio.charset.Charset;
@@ -280,14 +280,14 @@ public class DefaultCharsetIsStartupChoice {
 }
 ```
 
-Biên dịch và chạy trên JDK 18+:
+Compile and run on JDK 18+:
 
 ```bash
 javac -encoding UTF-8 DefaultCharsetIsStartupChoice.java
 java DefaultCharsetIsStartupChoice
 ```
 
-Với JVM được khởi chạy mặc định bằng UTF-8, kết quả minh họa:
+With the JVM launched defaulting to UTF-8, illustrative output is:
 
 ```text
 property = ISO-8859-1
@@ -297,60 +297,60 @@ implicit bytes unchanged = true
 implicit equals explicit UTF-8 = true
 ```
 
-Kết quả chứng minh property map đã thay đổi, còn lựa chọn default charset của tiến trình vẫn là UTF-8. Nếu khởi chạy JVM với `COMPAT` trên môi trường có encoding khác UTF-8, giá trị default ban đầu và byte tạo ra sẽ khác; việc đặt lại property sau đó vẫn không phải cách chuyển chế độ.
+The output proves the property map changed while the process's default charset choice remained UTF-8. If the JVM is launched with `COMPAT` in a non-UTF-8 environment, the initial default and generated bytes will differ; resetting the property afterward is still not a way to switch modes.
 
-## 9. Những lỗi thiết kế cần tránh
+## 9. Design Mistakes to Avoid
 
-1. **Dùng `System.setProperty("file.encoding", ...)` trong `main()` để cấu hình encoding.** Thao tác này chỉ thay property map, không cấu hình lại default charset đã xác định.
-2. **Đọc `System.getProperty("file.encoding")` rồi tin rằng đó là charset thực tế sau khi property bị sửa.** Hãy dùng `Charset.defaultCharset()` để kiểm tra default charset.
-3. **Cho rằng các reader/writer đang tồn tại tự thay đổi charset.** Charset được chọn khi tạo đối tượng.
-4. **Thay đổi `native.encoding` bằng system property.** Điều này không đổi encoding môi trường gốc.
-5. **Dùng default charset cho file có định dạng riêng.** Hãy truyền charset theo hợp đồng file.
-6. **Dùng `COMPAT` như cách né lỗi lâu dài.** Chỉ dùng để điều tra và hỗ trợ chuyển đổi; sau đó làm rõ charset ở ranh giới I/O.
-7. **Nhầm charset của console với `file.encoding`.** Kiểm tra các standard stream riêng khi lỗi chỉ xuất hiện trên terminal.
+1. **Using `System.setProperty("file.encoding", ...)` inside `main()` to configure encoding.** This only updates the property map and does not reconfigure the already-determined default charset.
+2. **Reading `System.getProperty("file.encoding")` and trusting it as the actual charset after modifying the property.** Use `Charset.defaultCharset()` to inspect the default charset.
+3. **Assuming existing readers/writers automatically change charsets.** Charsets are selected when the objects are created.
+4. **Changing `native.encoding` via system properties.** This does not change the host environment's encoding.
+5. **Using the default charset for files with their own formats.** Pass the charset per the file contract.
+6. **Using `COMPAT` as a long-term workaround.** Use it only for investigation and migration support; then clarify charsets at I/O boundaries.
+7. **Confusing console charsets with `file.encoding`.** Check standard streams separately when errors appear only on the terminal.
 
-## 10. Quy trình chẩn đoán khi thấy chữ bị lỗi
+## 10. Diagnostic Workflow When Seeing Garbled Text
 
-Khi ứng dụng hiển thị tiếng Việt sai sau khi gọi `System.setProperty` hoặc sau khi nâng cấp JDK:
+When an application displays corrupted Vietnamese text after calling `System.setProperty` or after a JDK upgrade:
 
-1. Ghi nhận `Charset.defaultCharset()` trước và sau thay đổi property.
-2. Ghi nhận `System.getProperty("file.encoding")` để biết property map hiện tại.
-3. Kiểm tra JVM option khởi động, đặc biệt `-Dfile.encoding=UTF-8` hoặc `-Dfile.encoding=COMPAT`.
-4. Xác định charset thật sự của file hoặc giao thức.
-5. Kiểm tra các đối tượng `Reader`, `Writer`, `Scanner` đã được tạo trước khi property thay đổi.
-6. Kiểm tra `stdin.encoding`, `stdout.encoding` và `stderr.encoding` nếu vấn đề liên quan console.
-7. Sửa tại điểm I/O bằng `StandardCharsets.UTF_8` hoặc charset nguồn/đích được hợp đồng quy định.
-8. Kiểm tra byte đầu ra và nội dung sau khi giải mã.
+1. Record `Charset.defaultCharset()` before and after the property change.
+2. Record `System.getProperty("file.encoding")` to inspect the current property map.
+3. Check the JVM startup options, specifically `-Dfile.encoding=UTF-8` or `-Dfile.encoding=COMPAT`.
+4. Determine the actual charset of the file or protocol.
+5. Check `Reader`, `Writer`, and `Scanner` objects created before the property change.
+6. Check `stdin.encoding`, `stdout.encoding`, and `stderr.encoding` if the issue is console-related.
+7. Fix at the I/O site using `StandardCharsets.UTF_8` or the source/target charset specified by the contract.
+8. Verify output bytes and decoded content.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** Vì sao `System.getProperty("file.encoding")` có thể trả về `ISO-8859-1` trong khi `Charset.defaultCharset()` vẫn trả về UTF-8?
+**Exercise 1.** Why can `System.getProperty("file.encoding")` return `ISO-8859-1` while `Charset.defaultCharset()` still returns UTF-8?
 
-*Đáp án:* `System.setProperty` đã thay đổi giá trị trong property map, nhưng default charset của JVM được xác định khi khởi động và không được cấu hình lại bằng thao tác này.
+*Answer:* `System.setProperty` changed the value in the property map, but the JVM's default charset is determined at startup and is not reconfigured by this operation.
 
-**Bài 2.** Có thể gọi `System.setProperty("file.encoding", "COMPAT")` để chuyển tiến trình đang chạy sang chế độ tương thích không?
+**Exercise 2.** Can you call `System.setProperty("file.encoding", "COMPAT")` to switch a running process into compatibility mode?
 
-*Đáp án:* Không. `COMPAT` phải được truyền như `-Dfile.encoding=COMPAT` lúc khởi động JDK 18+. Thay đổi property sau khi chạy không kích hoạt lại cơ chế chọn charset.
+*Answer:* No. `COMPAT` must be passed as `-Dfile.encoding=COMPAT` at JDK 18+ startup. Changing the property after launch does not re-trigger charset selection.
 
-**Bài 3.** Một `OutputStreamWriter` được tạo trước khi property đổi có dùng charset mới không?
+**Exercise 3.** Will an `OutputStreamWriter` created before the property change use the new charset?
 
-*Đáp án:* Không. Writer đã chọn charset khi constructor chạy; cần tạo writer mới với charset tường minh nếu muốn một encoding khác.
+*Answer:* No. The writer selected its charset when its constructor ran; create a new writer with an explicit charset if another encoding is needed.
 
-**Bài 4.** Nếu chỉ cần đọc một file Windows-1258 trong ứng dụng có default UTF-8, có nên đổi `file.encoding` không?
+**Exercise 4.** If you only need to read a single Windows-1258 file in an application defaulting to UTF-8, should you change `file.encoding`?
 
-*Đáp án:* Không. Dùng `Files.readString(path, Charset.forName("windows-1258"))` hoặc reader có charset tương ứng cho riêng file đó.
+*Answer:* No. Use `Files.readString(path, Charset.forName("windows-1258"))` or a reader with the appropriate charset for that specific file.
 
-**Bài 5.** Nếu console hiển thị sai tiếng Việt nhưng `Charset.defaultCharset()` là UTF-8, cần kiểm tra điều gì?
+**Exercise 5.** If the console displays garbled Vietnamese text while `Charset.defaultCharset()` is UTF-8, what should be checked?
 
-*Đáp án:* Kiểm tra charset riêng của standard streams (`stdin.encoding`, `stdout.encoding`, `stderr.encoding`) và cấu hình terminal/font. Default charset của JVM không bảo đảm charset console giống nó.
+*Answer:* Check the separate charsets of the standard streams (`stdin.encoding`, `stdout.encoding`, `stderr.encoding`) and the terminal/font settings. The JVM's default charset does not guarantee that console charsets match it.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`System.setProperty` thay đổi system property trong tiến trình; nó không phải API để khởi tạo lại default charset. Theo JEP 400, default charset được xác định lúc JVM khởi động. Vì vậy, thay đổi `file.encoding` sau khi chạy không bảo đảm `Charset.defaultCharset()`, các API phụ thuộc default charset hoặc các stream đã tạo chuyển sang encoding mới.
+`System.setProperty` changes a system property in the process; it is not an API for reinitializing the default charset. Under JEP 400, the default charset is determined at JVM startup. Consequently, modifying `file.encoding` after launch does not guarantee that `Charset.defaultCharset()`, default-charset-dependent APIs, or already-created streams switch to the new encoding.
 
-Muốn chọn default charset cho tiến trình, đặt `-Dfile.encoding=UTF-8` hoặc `-Dfile.encoding=COMPAT` trước lớp chính hoặc `-jar`. Muốn kiểm soát một file, socket hay giao thức, truyền `StandardCharsets.UTF_8` hoặc charset được hợp đồng quy định vào API nhập xuất. Đây là cách làm có thể dự đoán và còn áp dụng trên các JDK hiện đại.
+To select the default charset for a process, place `-Dfile.encoding=UTF-8` or `-Dfile.encoding=COMPAT` before the main class or `-jar`. To control a specific file, socket, or protocol, pass `StandardCharsets.UTF_8` or the contract-specified charset to the I/O API. This is predictable and remains applicable on modern JDKs.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400).
 - [Oracle Java SE 27 — Charset.defaultCharset()](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html).

@@ -1,66 +1,66 @@
-# Đọc stack trace để xác định thư viện đang phụ thuộc JDK internal
+# Reading Stack Traces to Identify Libraries Depending on JDK Internals
 
-## 1. Vì sao cần đọc stack trace khi gặp lỗi JDK internal?
+## 1. Why read stack traces when encountering JDK internal errors?
 
-Từ Java 9, hệ thống module của JDK xác định package nào được export cho module khác và package nào được mở để reflection sâu. Java 16 thay đổi mặc định theo hướng đóng gói mạnh các thành phần nội bộ của JDK bằng JEP 396. Từ Java 17, JEP 403 tiếp tục củng cố việc đóng gói này và loại bỏ cơ chế tương thích cũ dựa trên `--illegal-access`.
+Since Java 9, the JDK's module system defines which packages are exported to other modules and which packages are open for deep reflection. Java 16 changed the default to strongly encapsulate internal JDK components via JEP 396. Starting in Java 17, JEP 403 further reinforced this encapsulation and removed the legacy compatibility mechanism based on `--illegal-access`.
 
-Vì vậy, một thư viện từng truy cập class hoặc field nội bộ của JDK có thể chạy được trên JDK cũ nhưng phát sinh lỗi khi ứng dụng chạy trên JDK hiện đại. Stack trace giúp xác định:
+Consequently, a library that previously accessed internal JDK classes or fields might run on older JDKs yet fail when the application runs on modern JDKs. The stack trace helps identify:
 
-- Thao tác nào bị chặn: truy cập trực tiếp hay reflection.
-- Module JDK nào chứa package đang bị truy cập.
-- Package nào chưa được export hoặc open.
-- Module hoặc thư viện nào đang cố truy cập package đó.
-- Frame nào trong stack trace dẫn đến lời gọi gây lỗi.
-- Cần nâng cấp thư viện, thay API hay tạm cấu hình module.
+- Which operation was blocked: direct access or reflection.
+- Which JDK module contains the package being accessed.
+- Which package is not exported or open.
+- Which module or library is attempting to access that package.
+- Which frame in the stack trace leads to the failing call.
+- Whether to upgrade the library, replace the API, or temporarily configure module access.
 
-Một số package nội bộ có tên như `sun.*`, `com.sun.*` hoặc `jdk.internal.*`, nhưng không nên chỉ dựa vào tiền tố package để kết luận. Hãy đọc exception message, module name và stack frame để xác định chính xác vấn đề.
+Some internal packages are named `sun.*`, `com.sun.*`, or `jdk.internal.*`, but you should not conclude solely from a package prefix. Read the exception message, module name, and stack frames to pinpoint the exact issue.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Nhận diện lỗi do strong encapsulation của JDK.
-- Phân biệt `InaccessibleObjectException`, `IllegalAccessError` và các lỗi khác.
-- Đọc module, package và caller module trong exception message.
-- Tìm thư viện liên quan từ các frame của stack trace.
-- Dùng `jdeps --jdk-internals` để tìm tham chiếu tĩnh đến JDK internal API.
-- Phân biệt `--add-opens` với `--add-exports`.
-- Chọn cách sửa có thể duy trì trên các phiên bản Java hiện đại.
+- Recognize errors caused by strong encapsulation in the JDK.
+- Distinguish `InaccessibleObjectException`, `IllegalAccessError`, and other errors.
+- Read the module, package, and caller module in the exception message.
+- Locate the relevant library from stack trace frames.
+- Use `jdeps --jdk-internals` to find static references to JDK internal APIs.
+- Distinguish `--add-opens` from `--add-exports`.
+- Choose fixes sustainable across modern Java versions.
 
-## 2. Bối cảnh strong encapsulation từ Java 16
+## 2. Strong encapsulation context from Java 16
 
-JDK có các API công khai được tài liệu hóa và các thành phần nội bộ phục vụ việc triển khai. Những thành phần nội bộ không phải hợp đồng API ổn định; tên class, field, package và cách triển khai có thể thay đổi giữa các phiên bản.
+The JDK has documented public APIs and internal components serving implementation purposes. Those internal components are not stable API contracts; class names, fields, packages, and implementations can change across versions.
 
-Hệ thống module phân biệt hai cơ chế:
+The module system distinguishes two mechanisms:
 
-- `exports`: cho phép module khác truy cập các kiểu public trong package được export theo quy tắc module.
-- `opens`: cho phép reflection sâu vào các thành viên của package, trong phạm vi module được mở.
+- `exports`: allows other modules to access public types in the exported package per module rules.
+- `opens`: allows deep reflection into members of the package, within the scope of modules it is opened to.
 
-JEP 396 đặt strong encapsulation làm mặc định trong Java 16 đối với phần lớn các package nội bộ của JDK. Một số API nội bộ quan trọng vì lý do tương thích vẫn có ngoại lệ, nhưng chúng vẫn không nên được xem là API được bảo đảm ổn định cho ứng dụng mới.
+JEP 396 made strong encapsulation the default in Java 16 for most internal JDK packages. Certain critical internal APIs still have exceptions for compatibility reasons, yet they still should not be regarded as APIs guaranteed stable for new applications.
 
-JEP 403 trong Java 17 tiếp tục đóng gói mạnh các thành phần nội bộ và làm cho tùy chọn tương thích `--illegal-access` không còn là cách mở lại các package như trước. Vì vậy, khi điều tra lỗi trên JDK hiện đại, không nên dựa vào hướng dẫn cũ yêu cầu bật `--illegal-access=permit`.
+JEP 403 in Java 17 further strongly encapsulated internal components and made the `--illegal-access` compatibility option no longer a way to reopen packages as before. Therefore, when investigating errors on modern JDKs, do not rely on old guidance recommending enabling `--illegal-access=permit`.
 
-Điều cần nhớ:
+Points to remember:
 
-- Java 16 là mốc thay đổi mặc định quan trọng.
-- Java 17 trở đi tiếp tục duy trì strong encapsulation và loại bỏ lối nới lỏng cũ.
-- `--add-opens` và `--add-exports` vẫn là tùy chọn cấu hình module có phạm vi cụ thể, nhưng chỉ nên dùng như giải pháp chuyển tiếp khi hiểu rõ rủi ro.
-- Thư viện nên chuyển sang API công khai được hỗ trợ thay vì phụ thuộc chi tiết triển khai của JDK.
+- Java 16 is a major default-change milestone.
+- Java 17 onward maintains strong encapsulation and removes the old relaxation path.
+- `--add-opens` and `--add-exports` remain specifically scoped module configuration options, but should only be used as transitional solutions while understanding the risks.
+- Libraries should move to supported public APIs instead of depending on JDK implementation details.
 
-## 3. Hai dấu hiệu lỗi quan trọng trong stack trace
+## 3. Two key error indicators in stack traces
 
-Hai loại lỗi thường gặp khi một thư viện truy cập package JDK không được mở hoặc export là:
+Two common errors when a library accesses a JDK package that is not opened or exported are:
 
-| Exception/Error | Tình huống thường gặp | Dấu hiệu trong message |
+| Exception/Error | Common Scenario | Cue in Message |
 | --- | --- | --- |
-| `InaccessibleObjectException` | Reflection sâu, ví dụ gọi `setAccessible(true)` trên field hoặc method trong package chưa được open. | `module ... does not "opens package" to ...` |
-| `IllegalAccessError` | Bytecode truy cập trực tiếp một class hoặc member trong package không được export cho caller module. | `module ... does not export package to ...` |
+| `InaccessibleObjectException` | Deep reflection, such as calling `setAccessible(true)` on a field or method in an unopened package. | `module ... does not "opens package" to ...` |
+| `IllegalAccessError` | Bytecode directly accesses a class or member in a package not exported to the caller module. | `module ... does not export package to ...` |
 
-Cả hai đều có thể liên quan đến module encapsulation, nhưng chúng thể hiện hai loại truy cập khác nhau.
+Both can relate to module encapsulation, but they represent two different types of access.
 
-Ngoài ra, reflection có thể phát sinh `IllegalAccessException` khi thao tác reflective không có quyền truy cập cần thiết. `trySetAccessible()` có thể trả về `false` khi không thể bật quyền truy cập sâu. Không nên gộp mọi lỗi reflection thành cùng một loại exception.
+Additionally, reflection can raise `IllegalAccessException` when a reflective operation lacks necessary access permission. `trySetAccessible()` can return `false` when deep access cannot be enabled. Do not lump all reflection errors into a single exception category.
 
-## 4. Đọc InaccessibleObjectException
+## 4. Reading InaccessibleObjectException
 
-Ví dụ stack trace:
+Example stack trace:
 
 ~~~text
 java.lang.reflect.InaccessibleObjectException:
@@ -74,64 +74,64 @@ module java.base does not "opens java.lang" to unnamed module @4a54c0de
     at com.example.app.RequestHandler.handle(RequestHandler.java:57)
 ~~~
 
-Cách đọc:
+How to read it:
 
-1. `InaccessibleObjectException` cho biết thao tác bật quyền truy cập reflection sâu đã bị từ chối.
-2. `java.base` là module chứa package bị truy cập.
-3. `java.lang` là package đang bị yêu cầu mở.
-4. `unnamed module` cho biết caller thuộc classpath, không phải một named module.
-5. `ReflectionHelper.inspect` là frame thư viện thực hiện lời gọi reflection.
-6. `ObjectMapper.readValue` cho thấy đường gọi đi qua thư viện serializer.
-7. `RequestHandler.handle` là frame ứng dụng gọi vào thư viện.
+1. `InaccessibleObjectException` indicates the operation enabling deep reflection access was denied.
+2. `java.base` is the module containing the accessed package.
+3. `java.lang` is the package requested to be opened.
+4. `unnamed module` indicates the caller comes from the classpath, not a named module.
+5. `ReflectionHelper.inspect` is the library frame making the reflection call.
+6. `ObjectMapper.readValue` shows the call path passing through the serializer library.
+7. `RequestHandler.handle` is the application frame calling into the library.
 
-Trong ví dụ, thư viện serializer đang cố truy cập field triển khai bên trong `java.lang.String`. Đây không phải lỗi do chuỗi đầu vào có nội dung sai; đây là lỗi quyền truy cập vào implementation detail của JDK.
+In the example, the serializer library is attempting to access an internal implementation field inside `java.lang.String`. This is not an error caused by bad string input content; it is a permission error accessing a JDK implementation detail.
 
-### Tìm frame cần điều tra
+### Finding the frame to investigate
 
-Các frame đầu thường thuộc `java.lang.reflect` hoặc một phần của JDK vì JDK thực hiện kiểm tra quyền truy cập. Hãy tiếp tục đọc xuống dưới để tìm frame đầu tiên thuộc thư viện hoặc ứng dụng.
+The top frames usually belong to `java.lang.reflect` or a JDK component because the JDK performs the access check. Continue reading downward to find the first frame belonging to a library or the application.
 
-Frame đó giúp xác định vị trí gọi reflection. Nếu frame thuộc thư viện bên thứ ba, ghi lại:
+That frame helps identify where reflection is called. If the frame belongs to a third-party library, record:
 
-- Tên class và method.
-- File và số dòng nếu có.
-- Tên artifact chứa class.
-- Phiên bản artifact đang chạy.
+- Class and method name.
+- File and line number if available.
+- Artifact name containing the class.
+- Running version of the artifact.
 
-Không phải lúc nào frame đầu tiên ngoài JDK cũng là thư viện gây ra vấn đề. Ứng dụng có thể tự gọi reflection, hoặc một framework có thể gọi thư viện khác. Đọc toàn bộ chuỗi frame và phần `Caused by` để tìm caller thực sự.
+The first non-JDK frame is not always the root culprit. The application might call reflection itself, or one framework might invoke another library. Read the full frame chain and any `Caused by` sections to find the actual caller.
 
-## 5. Hiểu module, package và caller trong exception message
+## 5. Understanding module, package, and caller in the exception message
 
-Một message điển hình có cấu trúc:
+A typical message has the structure:
 
 ~~~text
 module java.base does not "opens java.lang" to unnamed module @4a54c0de
 ~~~
 
-Có thể tách thành ba phần:
+It can be split into three parts:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `java.base` | Module sở hữu package đang được truy cập. |
-| `java.lang` | Package cần được mở để reflection sâu. |
-| `unnamed module` | Module của caller; thường là code được nạp từ classpath. |
+| `java.base` | Module owning the package being accessed. |
+| `java.lang` | Package that needs to be open for deep reflection. |
+| `unnamed module` | Caller's module; typically code loaded from the classpath. |
 
-Nếu caller là named module, message có thể hiển thị tên module đó, ví dụ `com.example.serializer`.
+If the caller is a named module, the message may show that module's name, such as `com.example.serializer`.
 
-Khi cần cấu hình `--add-opens`, module ở bên trái là module chứa package, còn module ở bên phải là module cần được cấp quyền reflection sâu:
+When configuring `--add-opens`, the module on the left is the module containing the package, while the module on the right is the module needing deep reflection permission:
 
 ~~~text
 --add-opens java.base/java.lang=com.example.serializer
 ~~~
 
-Không đảo hai module. Cũng không nhầm package đích với class gọi reflection.
+Do not swap the two modules. Also do not confuse the target package with the class invoking reflection.
 
-Với caller ở classpath, target thường được ghi là `ALL-UNNAMED` trong tùy chọn JVM. Điều này mở package cho tất cả unnamed modules trong phạm vi JVM đó, nên rộng hơn việc mở cho một named module cụ thể.
+For callers on the classpath, the target is usually written as `ALL-UNNAMED` in JVM options. This opens the package to all unnamed modules within that JVM scope, making it broader than opening to a specific named module.
 
-## 6. Đọc IllegalAccessError khi truy cập trực tiếp
+## 6. Reading IllegalAccessError on direct access
 
-Không phải mọi lỗi encapsulation đều xuất phát từ reflection. Một thư viện có thể tham chiếu trực tiếp đến class trong package nội bộ.
+Not every encapsulation error originates from reflection. A library may directly reference a class in an internal package.
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.IllegalAccessError:
@@ -144,66 +144,66 @@ to unnamed module @2f92e0f4
     at com.example.app.Startup.initialize(Startup.java:24)
 ~~~
 
-Cách đọc:
+How to read it:
 
-- `IllegalAccessError` là lỗi liên kết/runtime khi bytecode cố truy cập một kiểu không được phép.
-- `com.vendor.crypto.LegacyCertReader` là caller.
-- `sun.security.x509.X509CertImpl` là class đích trong package nội bộ.
-- `java.base` là module chứa package.
-- `does not export sun.security.x509` cho biết package chưa được export tới caller module.
-- Frame `LegacyCertReader.read` chỉ ra vị trí trong thư viện cần nâng cấp hoặc thay thế.
+- `IllegalAccessError` is a linkage/runtime error when bytecode attempts to access a disallowed type.
+- `com.vendor.crypto.LegacyCertReader` is the caller.
+- `sun.security.x509.X509CertImpl` is the target class in an internal package.
+- `java.base` is the module containing the package.
+- `does not export sun.security.x509` indicates the package is not exported to the calling module.
+- Frame `LegacyCertReader.read` pinpoints the location in the library that needs upgrading or replacing.
 
-Khác với `InaccessibleObjectException`, message ở đây nói `does not export`, không phải `does not opens`. Đây là dấu hiệu quan trọng để chọn đúng hướng xử lý.
+Unlike `InaccessibleObjectException`, the message here says `does not export`, not `does not opens`. This is an important cue for choosing the right resolution.
 
-## 7. Phân biệt lỗi encapsulation với lỗi khác
+## 7. Distinguishing encapsulation errors from other errors
 
-Không nên kết luận mọi lỗi liên quan class hoặc reflection đều là do JDK internal.
+Do not conclude every class-related or reflection-related error is caused by JDK internals.
 
-| Lỗi | Ý nghĩa thường gặp | Cần kiểm tra |
+| Error | Common Meaning | What to Check |
 | --- | --- | --- |
-| `InaccessibleObjectException` | Không thể bật quyền truy cập sâu bằng reflection. | Module, package, caller và lời gọi `setAccessible`. |
-| `IllegalAccessError` | Bytecode truy cập kiểu/member không được export hoặc không truy cập được. | Module descriptor, package đích và thư viện gọi. |
-| `IllegalAccessException` | Một thao tác reflection không có quyền truy cập theo quy tắc hiện tại. | Cách lấy `Method`/`Field`, modifier và quyền truy cập. |
-| `NoSuchFieldException` | Không tìm thấy field được yêu cầu. | Field có bị đổi tên/xóa hoặc implementation đã thay đổi không. |
-| `NoSuchMethodException` | Không tìm thấy method được yêu cầu. | Chữ ký method và phiên bản thư viện/JDK. |
-| `NoClassDefFoundError` | Class cần lúc runtime không được nạp hoặc khởi tạo thành công. | Classpath, module path và dependency runtime. |
-| `NoSuchMethodError` | Bytecode được biên dịch với method không có trong phiên bản class đang chạy. | Xung đột hoặc lệch phiên bản dependency. |
+| `InaccessibleObjectException` | Cannot enable deep reflection access. | Module, package, caller, and `setAccessible` call. |
+| `IllegalAccessError` | Bytecode accesses an unexported or inaccessible type/member. | Module descriptor, target package, and calling library. |
+| `IllegalAccessException` | A reflective operation lacks access permission under current rules. | How `Method`/`Field` was obtained, modifiers, and permissions. |
+| `NoSuchFieldException` | Requested field could not be found. | Whether the field was renamed/removed or implementation changed. |
+| `NoSuchMethodException` | Requested method could not be found. | Method signature and library/JDK version. |
+| `NoClassDefFoundError` | Class needed at runtime could not be loaded or initialized successfully. | Classpath, module path, and runtime dependencies. |
+| `NoSuchMethodError` | Bytecode was compiled against a method missing from the running class version. | Dependency version conflict or mismatch. |
 
-Ví dụ, `NoSuchFieldException` khi thư viện tìm field `value` không tự chứng minh module đã chặn truy cập. Có thể field đã thay đổi hoặc không tồn tại trên JDK đang chạy.
+For instance, `NoSuchFieldException` when a library looks up a `value` field does not itself prove a module blocked access. The field may have changed or no longer exist on the running JDK.
 
-Một lỗi encapsulation thường có thông tin rõ về module/package hoặc exception chuyên biệt. Nếu message không có dấu hiệu đó, hãy kiểm tra thêm khả năng lệch phiên bản hoặc thiếu dependency trước khi thêm tùy chọn module.
+An encapsulation error usually contains explicit module/package details or a specialized exception. If the message lacks those cues, also check for version mismatches or missing dependencies before adding module flags.
 
-## 8. Tìm thư viện sở hữu frame trong stack trace
+## 8. Finding the library owning a stack trace frame
 
-Tên package trong frame thường giúp nhận ra nhà cung cấp, nhưng tên package không luôn trùng tên artifact Maven hoặc module name.
+Package names in frames often help identify the vendor, but package names do not always match Maven artifact names or module names.
 
-Ví dụ frame:
+Example frame:
 
 ~~~text
 at com.vendor.serializer.ReflectionHelper.inspect(ReflectionHelper.java:42)
 ~~~
 
-Quy trình xác định thư viện:
+Workflow to identify the library:
 
-1. Ghi lại class đầy đủ `com.vendor.serializer.ReflectionHelper`.
-2. Kiểm tra dependency tree để biết artifact nào được đưa vào runtime.
-3. Đối chiếu phiên bản artifact đang chạy, kể cả dependency bắc cầu.
-4. Nếu có nhiều JAR chứa class tương tự, kiểm tra thứ tự classpath và nguồn class được nạp.
-5. Kiểm tra release note của thư viện để tìm bản đã hỗ trợ strong encapsulation hoặc JDK hiện tại.
+1. Note the full class name `com.vendor.serializer.ReflectionHelper`.
+2. Inspect the dependency tree to see which artifact brings it into runtime.
+3. Verify the running artifact version, including transitive dependencies.
+4. If multiple JARs contain similar classes, check classpath order and which source loads the class.
+5. Check the library's release notes for a version that supports strong encapsulation or the current JDK.
 
-Với Maven:
+With Maven:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Nếu class được nạp từ JAR cụ thể, có thể kiểm tra vị trí nguồn trong môi trường debug:
+If the class is loaded from a specific JAR, you can check its source location in a debug environment:
 
 ~~~java
 Class<?> type = com.vendor.serializer.ReflectionHelper.class;
@@ -215,187 +215,187 @@ System.out.println(
 );
 ~~~
 
-`CodeSource` có thể không có trong mọi môi trường class loader hoặc khi class được nạp theo cách đặc biệt. Khi đó, kết hợp dependency tree, log class loading và việc kiểm tra nội dung JAR.
+`CodeSource` may not be available in all class loader environments or when classes are loaded specially. In those cases, combine the dependency tree, class loading logs, and inspecting JAR contents.
 
-Không nên nâng cấp một dependency chỉ dựa trên tên package trong stack trace. Trước hết hãy xác nhận đúng artifact và phiên bản thực sự được nạp.
+Do not upgrade a dependency solely based on a package name in a stack trace. First confirm the exact artifact and version actually being loaded.
 
-## 9. Dùng jdeps để tìm tham chiếu tĩnh đến JDK internal API
+## 9. Using jdeps to find static references to JDK internal APIs
 
-Stack trace chỉ cho thấy đường chạy đã gặp lỗi. `jdeps` có thể bổ sung một bước kiểm tra tĩnh để tìm bytecode tham chiếu đến các API nội bộ của JDK.
+A stack trace only shows an execution path that failed. `jdeps` can add a static check to locate bytecode referencing internal JDK APIs.
 
-Lệnh cơ bản:
+Basic command:
 
 ~~~bash
 jdeps --jdk-internals app.jar
 ~~~
 
-Nếu muốn phân tích phụ thuộc đệ quy và cung cấp classpath cho các thư viện runtime:
+To analyze dependencies recursively and provide the classpath for runtime libraries:
 
 ~~~bash
 jdeps --jdk-internals --recursive --class-path "lib/*" app.jar
 ~~~
 
-Kết quả có thể liệt kê:
+The output can list:
 
-- Class trong ứng dụng hoặc thư viện có tham chiếu API nội bộ.
-- Tên JDK internal API được tham chiếu.
-- Module chứa API đó.
-- Gợi ý thay thế nếu JDK có API công khai tương ứng.
+- Classes in the application or libraries referencing internal APIs.
+- Name of the referenced JDK internal API.
+- Module containing that API.
+- Replacement suggestions if the JDK has a corresponding public API.
 
-Có thể chạy lệnh trên từng JAR phụ thuộc để tìm thư viện bên thứ ba đang sử dụng internal API.
+You can run the command on individual dependency JARs to locate third-party libraries using internal APIs.
 
-### Giới hạn của jdeps
+### Limitations of jdeps
 
-`jdeps --jdk-internals` phân tích tham chiếu có thể nhận diện trong bytecode. Nó không phát hiện đầy đủ mọi truy cập được tạo động bằng reflection, tên class được ghép từ chuỗi, bytecode sinh lúc runtime hoặc hành vi native code.
+`jdeps --jdk-internals` analyzes references identifiable in bytecode. It does not fully detect all dynamically constructed reflection accesses, class names concatenated from strings, runtime-generated bytecode, or native code behavior.
 
-Do đó:
+Therefore:
 
-- `jdeps` không báo lỗi không có nghĩa ứng dụng chắc chắn không truy cập JDK internals.
-- Stack trace runtime và kiểm tra source/JAR vẫn cần thiết.
-- Nên kết hợp static analysis với test trên JDK mục tiêu.
+- `jdeps` reporting no errors does not mean the application definitely does not access JDK internals.
+- Runtime stack traces and source/JAR inspection remain necessary.
+- Combine static analysis with testing on the target JDK.
 
-## 10. Quy trình điều tra từ stack trace đến dependency
+## 10. Investigation workflow from stack trace to dependency
 
-Có thể thực hiện theo trình tự sau:
+You can follow this sequence:
 
-1. **Thu thập lỗi đầy đủ:** lấy exception đầu tiên, toàn bộ stack trace, `Caused by` và suppressed exceptions.
-2. **Xác nhận runtime:** ghi nhận kết quả `java -version` của đúng tiến trình gặp lỗi.
-3. **Nhận diện loại lỗi:** tìm `InaccessibleObjectException`, `IllegalAccessError` hoặc lỗi khác.
-4. **Đọc module và package:** xác định module chứa package và package đang bị truy cập.
-5. **Xác định caller module:** xem code gọi thuộc unnamed module hay named module.
-6. **Tìm frame thư viện:** đi qua các frame JDK để xác định class/method của framework hoặc dependency.
-7. **Tìm artifact và version:** dùng dependency tree, class loading hoặc kiểm tra JAR.
-8. **Chạy jdeps:** kiểm tra tham chiếu tĩnh đến JDK internal API.
-9. **Kiểm tra phiên bản mới:** xem thư viện đã thay cách truy cập hoặc có release hỗ trợ JDK mục tiêu chưa.
-10. **Chọn cách sửa:** nâng cấp, thay thế dependency hoặc dùng API công khai.
-11. **Chỉ cân nhắc mở package tạm thời:** nếu chưa thể thay thư viện và đã đánh giá phạm vi quyền cần cấp.
-12. **Kiểm thử lại:** chạy trên đúng JDK triển khai và xác nhận không còn truy cập trái phép.
+1. **Collect the full error:** capture the top exception, complete stack trace, `Caused by`, and suppressed exceptions.
+2. **Confirm the runtime:** record the `java -version` output of the exact process that failed.
+3. **Identify the error type:** check for `InaccessibleObjectException`, `IllegalAccessError`, or another error.
+4. **Read module and package:** identify the module owning the package and the blocked package.
+5. **Identify the caller module:** see whether calling code belongs to an unnamed module or a named module.
+6. **Locate the library frame:** step past JDK frames to identify the framework or dependency class/method.
+7. **Find artifact and version:** use the dependency tree, class loading info, or JAR inspection.
+8. **Run jdeps:** check static references to JDK internal APIs.
+9. **Check newer versions:** see if the library changed its access approach or released support for the target JDK.
+10. **Choose a fix:** upgrade, replace the dependency, or use public APIs.
+11. **Consider temporary package opening only if needed:** if the library cannot be replaced yet and the required scope has been evaluated.
+12. **Retest:** run on the exact deployment JDK and verify no unauthorized access remains.
 
-Khi báo lỗi cho nhóm phụ trách thư viện, cung cấp exception type, module/package, caller frame, artifact/version và JDK runtime. Các dữ liệu này hữu ích hơn việc chỉ gửi một dòng `InaccessibleObjectException`.
+When reporting an issue to a library's maintainers, provide the exception type, module/package, caller frame, artifact/version, and JDK runtime. This data is far more helpful than sending a single `InaccessibleObjectException` line.
 
-## 11. Chọn đúng --add-opens và --add-exports
+## 11. Choosing the right --add-opens and --add-exports
 
-Hai tùy chọn này không thay thế cho nhau.
+These two options are not interchangeable.
 
-| Tùy chọn | Mục đích | Trường hợp dùng |
+| Option | Purpose | Use Case |
 | --- | --- | --- |
-| `--add-opens` | Mở package cho deep reflection ở runtime. | Thư viện cần truy cập private field/method qua reflection. |
-| `--add-exports` | Export package cho truy cập kiểu thông thường tới các kiểu public trong package. | Bytecode cần tham chiếu kiểu public trong package chưa export. |
+| `--add-opens` | Opens a package for deep reflection at runtime. | Library needs to access private fields/methods via reflection. |
+| `--add-exports` | Exports a package for ordinary type access to public types in the package. | Bytecode needs to reference public types in an unexported package. |
 
-### Ví dụ add-opens
+### add-opens examples
 
-Nếu thư viện thuộc classpath và cần reflection sâu vào `java.lang`:
+If the library is on the classpath and needs deep reflection into `java.lang`:
 
 ~~~bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar
 ~~~
 
-Nếu thư viện thuộc named module `com.example.serializer`:
+If the library belongs to named module `com.example.serializer`:
 
 ~~~bash
 java --add-opens java.base/java.lang=com.example.serializer --module-path mods --module com.example.app/com.example.app.Main
 ~~~
 
-Cấp quyền cho đúng module gọi sẽ hẹp hơn việc mở cho `ALL-UNNAMED`.
+Granting permission to the exact calling module is narrower than opening to `ALL-UNNAMED`.
 
-### Ví dụ add-exports
+### add-exports example
 
-Nếu bytecode cần truy cập kiểu public trong package `sun.security.x509`:
+If bytecode needs to access public types in the `sun.security.x509` package:
 
 ~~~bash
 java --add-exports java.base/sun.security.x509=ALL-UNNAMED -jar app.jar
 ~~~
 
-`--add-exports` không làm cho private member có thể truy cập qua deep reflection. Với lỗi `InaccessibleObjectException`, hãy xác định package cần mở và cân nhắc `--add-opens` nếu thực sự phải dùng giải pháp chuyển tiếp.
+`--add-exports` does not make private members accessible via deep reflection. For `InaccessibleObjectException`, identify the package that needs opening and consider `--add-opens` if a transitional workaround is truly required.
 
-Cả hai tùy chọn đều làm thay đổi ranh giới module của tiến trình. Chỉ cấp quyền cho package và caller cần thiết; không mở hàng loạt package nội bộ để làm cho ứng dụng khởi động bằng mọi giá.
+Both options alter the process's module boundaries. Grant permission only to the needed package and caller; do not open large sets of internal packages just to force an application to start at all costs.
 
-## 12. Vì sao không nên dựa vào --illegal-access?
+## 12. Why should you not rely on --illegal-access?
 
-Các hướng dẫn cũ có thể đề nghị chạy:
+Old guides may suggest running:
 
 ~~~bash
 java --illegal-access=permit -jar app.jar
 ~~~
 
-Tùy chọn này từng phục vụ giai đoạn chuyển đổi từ cơ chế truy cập cũ sang strong encapsulation. Trong Java 16, strong encapsulation đã là mặc định; từ Java 17, `--illegal-access` không còn là cơ chế mở lại các package nội bộ.
+This option served the transition period from the legacy access model to strong encapsulation. In Java 16, strong encapsulation became the default; starting in Java 17, `--illegal-access` is no longer a mechanism to reopen internal packages.
 
-Không dùng tùy chọn này như giải pháp sửa lỗi cho ứng dụng hiện đại. Nếu cần cấu hình chuyển tiếp, hãy chỉ rõ package và caller bằng `--add-opens` hoặc `--add-exports`, đồng thời lập kế hoạch bỏ cấu hình khi dependency đã được thay thế.
+Do not use this option as a fix for modern applications. If transitional configuration is needed, specify the exact package and caller via `--add-opens` or `--add-exports`, and plan to remove the configuration once the dependency is replaced.
 
-Một số API nội bộ quan trọng vẫn có ngoại lệ tương thích, ví dụ `sun.misc.Unsafe` trong module `jdk.unsupported`. Việc một API còn truy cập được không biến nó thành API công khai được bảo đảm ổn định. `jdeps` vẫn có thể cảnh báo về dependency kiểu này; tránh đưa nó vào code mới nếu có API được hỗ trợ đáp ứng nhu cầu.
+Some critical internal APIs still have compatibility exceptions, such as `sun.misc.Unsafe` in module `jdk.unsupported`. Remaining accessible does not turn an API into a stably guaranteed public API. `jdeps` may still warn about dependencies of this kind; avoid introducing them into new code when supported APIs meet the need.
 
-## 13. Hướng sửa bền vững: nâng cấp hoặc thay dependency
+## 13. Sustainable fixes: upgrading or replacing dependencies
 
-Khi stack trace chỉ ra một thư viện đang truy cập field hoặc class nội bộ, thứ tự xử lý nên là:
+When a stack trace points to a library accessing internal fields or classes, the resolution order should be:
 
-1. Kiểm tra phiên bản mới của thư viện có hỗ trợ JDK mục tiêu.
-2. Nâng cấp lên phiên bản đã loại bỏ truy cập nội bộ.
-3. Nếu thư viện không còn được duy trì, tìm giải pháp thay thế có API công khai.
-4. Nếu code thuộc quyền kiểm soát của nhóm, thay truy cập nội bộ bằng API chuẩn.
-5. Chỉ dùng tùy chọn mở package có giới hạn như giải pháp chuyển tiếp đã được đánh giá.
+1. Check if a newer library version supports the target JDK.
+2. Upgrade to a version that eliminated internal access.
+3. If the library is unmaintained, find an alternative offering public APIs.
+4. If the code is under your team's control, replace internal access with standard APIs.
+5. Use limited package-opening options only as an evaluated transitional measure.
 
-Ví dụ thay API nội bộ bằng API công khai:
+Examples of replacing internal APIs with public APIs:
 
-| Dependency cũ | API công khai nên xem xét |
+| Legacy Dependency | Public API to Consider |
 | --- | --- |
-| `sun.misc.BASE64Encoder` hoặc `sun.misc.BASE64Decoder` | `java.util.Base64` |
-| Cơ chế cleanup nội bộ | `java.lang.ref.Cleaner` |
-| Truy cập biến với thao tác nguyên tử/kiểu thấp | `VarHandle` và API concurrency phù hợp |
-| Truy cập field private của implementation JDK | API công khai của class/module thay vì reflection vào field nội bộ |
+| `sun.misc.BASE64Encoder` or `sun.misc.BASE64Decoder` | `java.util.Base64` |
+| Internal cleanup mechanisms | `java.lang.ref.Cleaner` |
+| Low-level/atomic variable access | `VarHandle` and suitable concurrency APIs |
+| Accessing private fields of JDK implementations | Public APIs of the class/module instead of reflection into internal fields |
 
-Không phải mọi internal API đều có một thay thế một-một. Với trường hợp không có API tương đương, hãy xem lại mục tiêu thiết kế hoặc dùng thư viện được hỗ trợ chính thức thay vì phụ thuộc vào implementation detail.
+Not every internal API has a one-to-one replacement. Where no equivalent API exists, revisit the design goal or use an officially supported library instead of relying on implementation details.
 
-## 14. Những điều cần kiểm tra trong môi trường triển khai
+## 14. What to check in the deployment environment
 
-Một ứng dụng có thể chạy tốt trên máy phát triển nhưng lỗi ở production vì hai môi trường dùng JDK hoặc dependency khác nhau.
+An application may work fine on a developer machine yet fail in production because the two environments use different JDKs or dependencies.
 
-Khi so sánh môi trường, kiểm tra:
+When comparing environments, check:
 
-- Vendor và version của JDK.
-- Module path và classpath.
-- Phiên bản thực tế của thư viện bắc cầu.
-- JVM arguments có `--add-opens`, `--add-exports` hoặc tùy chọn cũ hay không.
-- Framework/plugin nào thực hiện reflection.
-- Image/container có chứa cùng dependency set như môi trường build không.
-- Có nhiều phiên bản JAR trùng class trên runtime classpath không.
+- JDK vendor and version.
+- Module path and classpath.
+- Actual versions of transitive libraries.
+- JVM arguments for `--add-opens`, `--add-exports`, or legacy options.
+- Which frameworks/plugins perform reflection.
+- Whether the image/container contains the same dependency set as the build environment.
+- Whether multiple JAR versions with duplicate classes exist on the runtime classpath.
 
-Không giả định `javac` và `java` trong shell đang trỏ đến cùng JDK. Kiểm tra cả compiler và runtime nếu lỗi chỉ xuất hiện ở một môi trường.
+Do not assume `javac` and `java` in the shell point to the same JDK. Check both compiler and runtime if an error appears in only one environment.
 
-Nếu dùng container hoặc launcher, kiểm tra JVM arguments từ đúng entrypoint. Một tùy chọn được cấu hình trong IDE không tự động xuất hiện ở lệnh chạy production.
+If using containers or launchers, inspect JVM arguments from the actual entrypoint. An option configured in an IDE does not automatically appear in the production launch command.
 
-## 15. Lỗi thường gặp và cách khắc phục
+## 15. Common mistakes and fixes
 
-1. **Chỉ đọc dòng exception mà bỏ qua stack frame:** tiếp tục đọc đến class/method của thư viện gọi reflection hoặc truy cập trực tiếp.
-2. **Nhầm `opens` với `exports`:** deep reflection cần `opens`; truy cập kiểu public cần `exports`.
-3. **Cho rằng `java.base` là thư viện gây lỗi:** đó thường là module chứa package đích; caller có thể là dependency bên ngoài.
-4. **Coi `unnamed module` là tên một thư viện:** nó thường chỉ code chạy từ classpath; phải tìm class cụ thể trong stack trace.
-5. **Kết luận `NoSuchFieldException` là strong encapsulation:** kiểm tra field có còn tồn tại và đúng phiên bản không.
-6. **Dùng `--illegal-access=permit` trên JDK hiện đại:** tùy chọn cũ không còn mở lại package từ Java 17; xử lý dependency hoặc cấu hình mở package cụ thể nếu thật sự cần.
-7. **Mở toàn bộ package cho `ALL-UNNAMED`:** cấp quyền rộng hơn cần thiết; ưu tiên target module cụ thể.
-8. **Chỉ chạy jdeps rồi kết luận an toàn:** static analysis không phát hiện mọi reflection động.
-9. **Nâng cấp nhầm dependency:** xác định artifact và phiên bản class thực sự được nạp trước khi thay đổi.
-10. **Dùng internal API vì nó vẫn còn chạy:** khả năng truy cập hiện tại không phải cam kết tương thích trong tương lai.
+1. **Reading only the exception line and skipping stack frames:** continue reading down to the library class/method performing reflection or direct access.
+2. **Confusing `opens` with `exports`:** deep reflection needs `opens`; public type access needs `exports`.
+3. **Assuming `java.base` is the buggy library:** it is usually the module owning the target package; the caller may be an external dependency.
+4. **Treating `unnamed module` as a library name:** it typically refers to code loaded from the classpath; locate the specific class in the stack trace.
+5. **Concluding `NoSuchFieldException` is strong encapsulation:** verify whether the field still exists and matches the version.
+6. **Using `--illegal-access=permit` on modern JDKs:** the legacy option no longer reopens packages as of Java 17; fix dependencies or configure specific package opening if truly necessary.
+7. **Opening all packages to `ALL-UNNAMED`:** grants broader access than needed; prefer a specific target module.
+8. **Running only jdeps and assuming safety:** static analysis does not catch all dynamic reflection.
+9. **Upgrading the wrong dependency:** confirm the actual artifact and class version loaded before making changes.
+10. **Using an internal API because it still works:** current accessibility is not a future compatibility guarantee.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-1. Đọc một stack trace có `InaccessibleObjectException`; xác định module, package và caller module.
-2. Tìm frame đầu tiên thuộc thư viện bên thứ ba và ghi lại class, method, file cùng số dòng.
-3. Đọc một stack trace có `IllegalAccessError`; giải thích vì sao message dùng `does not export`.
-4. So sánh `InaccessibleObjectException` với `IllegalAccessException`.
-5. Dùng `mvn dependency:tree` hoặc Gradle runtime dependency report để tìm artifact chứa class trong stack trace.
-6. Chạy `jdeps --jdk-internals` trên một JAR và giải thích kết quả.
-7. Giải thích vì sao `jdeps` không phát hiện được mọi truy cập reflection động.
-8. Viết lệnh `--add-opens` cho một package cụ thể và một named module caller.
-9. Viết lệnh `--add-exports` cho một package cụ thể và giải thích vì sao nó không thay thế `--add-opens`.
-10. Kiểm tra một dependency cũ và đề xuất cách thay bằng API công khai được hỗ trợ.
-11. Giải thích vì sao `--illegal-access=permit` không phải cách sửa bền vững trên Java hiện đại.
-12. Viết báo cáo ngắn cho nhóm phụ trách thư viện, gồm JDK version, exception, module/package, caller frame và artifact/version.
+1. Read a stack trace with `InaccessibleObjectException`; identify the module, package, and caller module.
+2. Locate the first frame belonging to a third-party library and record the class, method, file, and line number.
+3. Read a stack trace with `IllegalAccessError`; explain why the message says `does not export`.
+4. Compare `InaccessibleObjectException` with `IllegalAccessException`.
+5. Use `mvn dependency:tree` or a Gradle runtime dependency report to find the artifact containing a class from a stack trace.
+6. Run `jdeps --jdk-internals` on a JAR and explain the output.
+7. Explain why `jdeps` cannot detect every dynamic reflection access.
+8. Write an `--add-opens` command for a specific package and a named caller module.
+9. Write an `--add-exports` command for a specific package and explain why it does not replace `--add-opens`.
+10. Inspect a legacy dependency and propose how to replace it with a supported public API.
+11. Explain why `--illegal-access=permit` is not a sustainable fix on modern Java.
+12. Write a short report for the library's maintainers containing JDK version, exception, module/package, caller frame, and artifact/version.
 
-## Ghi nhớ
+## Key takeaways
 
-Khi JDK chặn truy cập vào thành phần nội bộ, hãy đọc exception message và stack trace để tìm module chứa package, package bị chặn, caller module và class/method của thư viện thực hiện truy cập. `InaccessibleObjectException` thường chỉ deep reflection vào package chưa được open; `IllegalAccessError` thường chỉ truy cập trực tiếp vào package chưa được export. `jdeps --jdk-internals` giúp phát hiện tham chiếu tĩnh nhưng không thay thế việc kiểm tra runtime reflection. Ưu tiên nâng cấp hoặc thay thư viện bằng API công khai. `--add-opens` dành cho deep reflection, `--add-exports` dành cho truy cập kiểu public; chỉ dùng với phạm vi hẹp như giải pháp chuyển tiếp. `--illegal-access` không còn là cách mở lại package nội bộ từ Java 17. Những quy tắc này tiếp tục quan trọng trên các JDK hiện đại sau Java 16.
+When the JDK blocks access to an internal component, read the exception message and stack trace to find the module containing the package, the blocked package, the caller module, and the library class/method performing the access. `InaccessibleObjectException` usually indicates deep reflection into an unopened package; `IllegalAccessError` usually indicates direct access into an unexported package. `jdeps --jdk-internals` helps detect static references but does not replace checking runtime reflection. Prefer upgrading or replacing the library with public APIs. `--add-opens` is for deep reflection and `--add-exports` is for public type access; use them only with narrow scope as transitional measures. `--illegal-access` is no longer a way to reopen internal packages as of Java 17. These rules remain important on modern JDKs after Java 16.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [JEP 396 – Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396)
 - [JEP 403 – Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403)

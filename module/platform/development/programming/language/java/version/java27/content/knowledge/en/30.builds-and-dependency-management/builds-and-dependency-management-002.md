@@ -1,82 +1,82 @@
-# Khai báo Java toolchain và compiler release cho Java 27
+# Declaring Java Toolchain and Compiler Release for Java 27
 
-Một dự án có thể được build trên máy lập trình dùng JDK 27 nhưng CI lại chạy Maven với JDK 21; một người khác dùng Gradle daemon trên JDK 25, còn ứng dụng được triển khai lên máy chủ chỉ có Java 21. Nếu chỉ viết “dự án dùng Java 27” trong README mà không ràng buộc **JDK biên dịch**, **mức ngôn ngữ/API được phép** và **JVM dùng để chạy**, kết quả build có thể thay đổi theo từng môi trường hoặc thất bại khi triển khai.
+A project might be built on a developer's machine using JDK 27 while CI runs Maven on JDK 21; someone else runs the Gradle daemon on JDK 25, while the application is deployed to a server that only has Java 21. Simply writing "this project uses Java 27" in a README without pinning the **compiler JDK**, **allowed language/API level**, and **runtime JVM** can cause build results to vary across environments or fail at deployment.
 
-Bài học thuộc chương **Build và quản lý phụ thuộc**, dành cho **Java 27**. Mục tiêu là cấu hình có thể lặp lại bằng **Java toolchain** và tùy chọn compiler **`--release`**, trọng tâm là Gradle và Maven hiện hành. Nội dung phân biệt cơ chế chuẩn của `javac` với cấu hình do công cụ build cung cấp; dùng các API được hỗ trợ, không lấy hướng dẫn đã lỗi thời làm cách triển khai chính.
+This lesson belongs to the **Builds and Dependency Management** chapter for **Java 27**. The goal is repeatable configuration using **Java toolchains** and the compiler **`--release`** option, focusing on current Gradle and Maven. The content distinguishes standard `javac` mechanisms from configuration provided by build tools; it uses supported APIs and does not use deprecated guidance as the primary implementation.
 
-Với bản phát hành đang xét, **Java 27 là phiên bản Java SE đã phát hành**. Gradle chính thức hỗ trợ Java 27 làm toolchain và chạy daemon từ **Gradle 9.8.0**; Maven Compiler Plugin 3.x hiện hành hỗ trợ khai báo thuộc tính `maven.compiler.release`. Dù công cụ build có thể nâng cấp, nguyên tắc **khóa hợp đồng biên dịch vào mã cấu hình** vẫn giữ nguyên.
+For the release under consideration, **Java 27 is a released Java SE version**. Gradle officially supports Java 27 as a toolchain and for running the daemon starting from **Gradle 9.8.0**; current Maven Compiler Plugin 3.x supports declaring the `maven.compiler.release` property. Even as build tools are upgraded, the principle of **locking the compilation contract into configuration files** remains the same.
 
-## 1. Ba câu hỏi khác nhau về phiên bản Java
+## 1. Three Distinct Questions About Java Versions
 
-Trước khi sửa file build, hãy trả lời ba câu hỏi:
+Before editing a build file, answer three questions:
 
-1. **JDK nào chạy công cụ build?** Ví dụ JVM chạy Gradle daemon hoặc tiến trình Maven.
-2. **JDK nào cung cấp `javac` để biên dịch?** Đây là Java **toolchain** của nhiệm vụ biên dịch.
-3. **Mã nguồn và thư viện nền tảng được phép phụ thuộc vào bản Java nào?** Đây là **compiler release** hoặc mục tiêu tương thích.
+1. **Which JDK runs the build tool?** For example, the JVM running the Gradle daemon or the Maven process.
+2. **Which JDK provides `javac` for compilation?** This is the Java **toolchain** of the compilation task.
+3. **Which Java version may source code and platform libraries depend on?** This is the **compiler release** or compatibility target.
 
-Chúng có thể bằng nhau, nhưng **không nhất thiết**:
+They can be the same, though **not necessarily**:
 
 ~~~~text
-Máy lập trình / CI
+Developer machine / CI
 ┌─────────────────────────────────────────────────────────────┐
-│ JVM chạy công cụ build, ví dụ JDK 21                        │
+│ JVM running the build tool, e.g., JDK 21                    │
 │                 │                                           │
 │                 v                                           │
-│       Gradle / Maven xác định toolchain                     │
+│       Gradle / Maven resolves toolchain                     │
 │                 │                                           │
 │                 v                                           │
-│          Compiler từ JDK 27                                 │
+│          Compiler from JDK 27                               │
 │                 │                                           │
 │          javac --release 27                                 │
 │                 │                                           │
 │                 v                                           │
-│        Bytecode và API của Java 27                          │
+│        Java 27 bytecode and APIs                            │
 └─────────────────────────────────────────────────────────────┘
                         │
                         v
-                JVM triển khai Java 27+
-           (và những dependency tương thích)
+                Deployment JVM Java 27+
+            (and compatible dependencies)
 ~~~~
 
-Sơ đồ chỉ minh họa một cấu hình có thể có. Gradle hoặc Maven phải thực sự **hỗ trợ và chọn được** JDK 27; không phải phiên bản công cụ nào cũng vận hành được như sơ đồ. Để tránh hiểu sai, cần phân biệt:
+The diagram only illustrates one possible setup. Gradle or Maven must actually **support and locate** JDK 27; not every tool version can operate like the diagram. To avoid misunderstandings, distinguish:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Build JVM / daemon JVM** | Chạy Gradle/Maven và plugin build | JVM 21, 25 hoặc 27 nếu công cụ hỗ trợ |
-| **Compiler JDK (toolchain)** | Cung cấp `javac` và các công cụ JDK cho task | JDK 27 |
-| **Compiler release** | Giới hạn cú pháp ngôn ngữ, bytecode và API nền tảng | `--release 27` |
-| **Test runtime** | JVM thực thi unit/integration tests | Thường JDK do toolchain/task cấu hình |
-| **Production runtime** | JVM thực sự chạy artifact được phát hành | Java 27 hoặc một bản mới hơn tương thích |
-| **External dependencies** | JAR/plugin mà dự án sử dụng | Có yêu cầu bytecode/API và version độc lập |
+| **Build JVM / daemon JVM** | Runs Gradle/Maven and build plugins | JVM 21, 25, or 27 if supported by the tool |
+| **Compiler JDK (toolchain)** | Provides `javac` and JDK tools for tasks | JDK 27 |
+| **Compiler release** | Restricts language syntax, bytecode, and platform APIs | `--release 27` |
+| **Test runtime** | JVM executing unit/integration tests | Usually the JDK configured by toolchain/task |
+| **Production runtime** | JVM actually running the released artifact | Java 27 or a compatible newer version |
+| **External dependencies** | JARs/plugins used by the project | Have independent bytecode/API and version requirements |
 
-**Định nghĩa mục tiêu:** nếu sản phẩm thực sự được phát hành cho **Java 27**, lựa chọn dễ kiểm tra nhất là **JDK toolchain 27 + `--release 27` + kiểm thử trên runtime 27**. Nếu sản phẩm phải chạy được trên Java 21 dù đội phát triển có JDK 27, mục tiêu phải là **`--release 21`**, không phải 27.
+**Defining the target:** if the product is truly released for **Java 27**, the easiest option to verify is **JDK toolchain 27 + `--release 27` + testing on runtime 27**. If the product must run on Java 21 even though the team has JDK 27, the target must be **`--release 21`**, not 27.
 
-### 1.1. `JAVA_HOME` chưa đủ để tạo build có thể lặp lại
+### 1.1. `JAVA_HOME` Is Not Enough for Repeatable Builds
 
-`JAVA_HOME` thường ảnh hưởng JDK mặc định được một command-line tool sử dụng. Tuy nhiên:
+`JAVA_HOME` typically affects the default JDK used by a command-line tool. However:
 
-- Một **Gradle daemon** có thể chạy trên JVM được cấu hình riêng, tách khỏi JDK biên dịch.
-- Maven có thể chọn **toolchain JDK** khác với JDK của `mvn`.
-- IDE có các thiết lập Project SDK, Gradle JVM, Maven runner và compiler độc lập.
-- CI có thể cài nhiều JDK; giá trị mặc định trên `PATH` không phải luôn là compiler được dùng.
+- A **Gradle daemon** can run on a separately configured JVM, decoupled from the compiler JDK.
+- Maven can select a **toolchain JDK** different from `mvn`'s JDK.
+- IDEs have independent Project SDK, Gradle JVM, Maven runner, and compiler settings.
+- CI may have multiple JDKs installed; the default on `PATH` is not always the compiler being used.
 
-Thay vì yêu cầu “mọi người tự đặt `JAVA_HOME` cho đúng”, hãy mô tả toolchain trong build và có bước xác minh môi trường.
+Instead of asking "everyone to set `JAVA_HOME` properly," describe the toolchain in the build and include an environment verification step.
 
-## 2. `javac --release` bảo vệ điều gì?
+## 2. What Does `javac --release` Protect?
 
-`javac --release N` là khả năng chính thức của Java compiler từ JDK 9. Với một giá trị được hỗ trợ, nó kết hợp ba loại ràng buộc:
+`javac --release N` is an official capability of the Java compiler since JDK 9. For a supported value, it combines three kinds of constraints:
 
-| Ràng buộc | Ý nghĩa của `--release 27` |
+| Constraint | Meaning of `--release 27` |
 | --- | --- |
-| **Ngôn ngữ** | Chỉ chấp nhận những đặc tính ngôn ngữ Java được cho phép theo release 27 |
-| **Class file** | Sinh bytecode theo phiên bản class file tương ứng release 27 |
-| **API nền tảng** | Biên dịch dựa trên những API JDK/Java SE đã được tài liệu hóa và xuất ra cho release 27 |
+| **Language** | Only accepts Java language features allowed in release 27 |
+| **Class file** | Emits bytecode matching the class-file version of release 27 |
+| **Platform API** | Compiles against JDK/Java SE APIs documented and exported for release 27 |
 
-Các quy tắc này quan trọng khi biên dịch bằng JDK **mới hơn** nhưng muốn chạy trên release **cũ hơn**: `--release` ngăn code vô tình gọi API nền tảng chưa tồn tại ở phiên bản đích.
+These rules matter when compiling with a **newer** JDK while targeting an **older** release: `--release` prevents code from accidentally calling platform APIs that did not exist in the target version.
 
-### 2.1. Ví dụ trực tiếp với `javac`
+### 2.1. Direct Example with `javac`
 
-Giả sử có file Java sau, lưu thành `ReleaseDemo.java`:
+Suppose you have the following Java file, saved as `ReleaseDemo.java`:
 
 ~~~~java
 import java.util.List;
@@ -95,7 +95,7 @@ public class ReleaseDemo {
 }
 ~~~~
 
-`Stream.gather` và `Gatherers` là API đã hoàn thiện từ JDK 24, nên có trong Java 27. Với **JDK 27** được cài và `javac` đúng phiên bản:
+`Stream.gather` and `Gatherers` are APIs finalized in JDK 24, so they exist in Java 27. With **JDK 27** installed and the right `javac` version:
 
 ~~~~text
 javac --version
@@ -103,100 +103,100 @@ javac --release 27 ReleaseDemo.java
 java ReleaseDemo
 ~~~~
 
-Nếu vẫn dùng compiler từ JDK 27 nhưng đổi thành:
+If you still use the compiler from JDK 27 but change to:
 
 ~~~~text
 javac --release 21 ReleaseDemo.java
 ~~~~
 
-Code **không biên dịch thành công**, vì API `java.util.stream.Gatherers`/`Stream.gather` chưa thuộc Java 21. Đây là **tác dụng cần thiết của `--release`**: không để mã dùng API mới vô tình được công bố như tương thích với runtime cũ.
+The code **fails to compile**, because `java.util.stream.Gatherers`/`Stream.gather` is not part of Java 21. This is the **essential benefit of `--release`**: preventing code that uses newer APIs from accidentally being published as compatible with an older runtime.
 
-### 2.2. Không phải tùy chọn “thần kỳ” để biên dịch bằng JDK bất kỳ
+### 2.2. Not a "Magic" Option to Compile with Any JDK
 
-`--release 27` yêu cầu compiler **có hỗ trợ release 27**; biên dịch bằng `javac` của JDK 21 hoặc 25 không thể biến thành compiler Java 27 chỉ bằng việc thêm flag ấy. Khi sử dụng một JDK mới hơn, chỉ những release nằm trong tập **được compiler hỗ trợ** mới có thể chọn. Dùng `javac --help` hoặc tài liệu của bản JDK đang chạy để kiểm tra.
+`--release 27` requires a compiler **that supports release 27**; compiling with `javac` from JDK 21 or 25 cannot turn it into a Java 27 compiler merely by adding that flag. When using a newer JDK, only releases within the set **supported by the compiler** can be chosen. Check using `javac --help` or the documentation of the running JDK.
 
-**Không thể** dùng `--release` để:
+`--release` **cannot** be used to:
 
-- Tải hoặc cài đặt JDK 27.
-- Cập nhật JVM được Gradle/Maven dùng làm build runtime.
-- Đảm bảo mọi dependency bên ngoài chạy trên Java đích.
-- Kiểm tra đầy đủ mọi lỗi vận hành trên hệ điều hành, JVM vendor hoặc container.
-- Tự bật preview features, tự nâng build plugin hoặc khắc phục xung đột dependency.
+- Download or install JDK 27.
+- Update the JVM used by Gradle/Maven as the build runtime.
+- Guarantee every external dependency runs on the target Java.
+- Fully check all runtime errors across OS, JVM vendor, or container.
+- Automatically enable preview features, upgrade build plugins, or resolve dependency conflicts.
 
-### 2.3. So sánh `--release` với `--source` và `--target`
+### 2.3. Comparing `--release` with `--source` and `--target`
 
-| Cách khai báo | Giới hạn cú pháp? | Giới hạn class file? | Ngăn dùng API Java mới hơn release đích? |
+| Declaration | Restricts Syntax? | Restricts Class File? | Prevents Using Newer Java APIs Than Target? |
 | --- | --- | --- | --- |
-| `--source 21` | Có | Không đủ nếu đứng một mình | **Không** |
-| `--target 21` | Không đủ nếu đứng một mình | Có | **Không** |
-| `--source 21 --target 21` | Có | Có | **Không** nếu đang biên dịch trên JDK mới hơn mà không giới hạn platform API |
-| **`--release 21`** | Có | Có | **Có**, đối với API nền tảng được compiler hỗ trợ cho release 21 |
-| **`--release 27`** | Có | Có | Giới hạn theo Java 27 |
+| `--source 21` | Yes | Not enough on its own | **No** |
+| `--target 21` | Not enough on its own | Yes | **No** |
+| `--source 21 --target 21` | Yes | Yes | **No**, if compiling on a newer JDK without restricting platform APIs |
+| **`--release 21`** | Yes | Yes | **Yes**, for platform APIs supported by the compiler for release 21 |
+| **`--release 27`** | Yes | Yes | Restricted to Java 27 |
 
-Vì vậy, nếu không có ràng buộc bất thường từ một toolchain đặc thù, **ưu tiên `--release`** thay cho cặp `sourceCompatibility`/`targetCompatibility` đơn thuần trong dự án mới.
+Therefore, unless there is an unusual constraint from a specific toolchain, **prefer `--release`** over plain `sourceCompatibility`/`targetCompatibility` pairs in new projects.
 
-Javadoc của `javac` cũng chỉ rõ **không kết hợp `--release` với `--source` hay `--target` trong cùng invocation**. Nếu build plugin lỡ tạo ra hai bộ tham số xung đột, cần sửa cấu hình thay vì để compiler đoán ý.
+The `javac` documentation also explicitly states **not to combine `--release` with `--source` or `--target` in the same invocation**. If a build plugin accidentally produces conflicting parameter sets, fix the configuration rather than letting the compiler guess.
 
-### 2.4. `--release 27` và class file version
+### 2.4. `--release 27` and Class File Version
 
-Với class Java 27 bình thường, **major class-file version là 71**. Có thể kiểm tra bằng công cụ từ JDK:
+For regular Java 27 classes, the **major class-file version is 71**. This can be inspected using the JDK tool:
 
 ~~~~text
 javac --release 27 ReleaseDemo.java
 javap -verbose ReleaseDemo
 ~~~~
 
-Trong output của `javap`, tìm:
+In the `javap` output, look for:
 
 ~~~~text
 major version: 71
 ~~~~
 
-Kiểm tra major version có ích để xác minh artifact, nhưng **chưa đủ** để chứng minh tính tương thích API hoặc runtime: một JAR có thể gồm nhiều class, dependency có bytecode khác, native libraries hoặc cơ chế runtime riêng.
+Checking the major version is useful for verifying artifacts, but **is not sufficient** to prove API or runtime compatibility: a JAR can contain multiple classes, dependencies with different bytecode, native libraries, or specific runtime mechanisms.
 
-### 2.5. Không bật preview trong bài build ổn định
+### 2.5. Do Not Enable Preview in Stable Builds
 
-`--enable-preview` chỉ dành cho các tính năng preview **của chính release đang biên dịch** và cần runtime tương ứng bật preview. Theo phạm vi bài học Java 27 này, **không dùng preview hoặc incubating APIs làm cơ sở build sản phẩm ổn định**.
+`--enable-preview` is only for preview features **of the release being compiled** and requires the corresponding runtime to enable preview. Within the scope of this Java 27 lesson, **do not use preview or incubating APIs as the basis for stable production builds**.
 
 ~~~~text
-# Build mặc định của tài liệu này:
+# Default build for this guide:
 javac --release 27 ReleaseDemo.java
 ~~~~
 
-Nếu dự án khác thực sự thử preview, cần quản lý riêng compiler/runtime flags và tính tương thích; không thêm `--enable-preview` một cách máy móc để “sửa” code không biên dịch được.
+If another project actually experiments with preview features, manage compiler/runtime flags and compatibility separately; do not mechanically add `--enable-preview` to "fix" code that fails to compile.
 
-## 3. Java toolchain là gì?
+## 3. What Is a Java Toolchain?
 
-**Java toolchain** là tập công cụ đến từ một JDK hoặc Java installation, có thể bao gồm `javac`, `java` và `javadoc`. Công cụ build chọn installation phù hợp với **yêu cầu được khai báo** của project hoặc task.
+A **Java toolchain** is a set of tools coming from a JDK or Java installation, which may include `javac`, `java`, and `javadoc`. The build tool selects an installation matching the **declared requirements** of a project or task.
 
-Toolchain giúp:
+Toolchains help:
 
-1. Làm rõ bản Java mà project cần.
-2. Tránh phụ thuộc ngẫu nhiên vào JDK chạy build daemon.
-3. Cho phép developer và CI dùng cùng **major Java version** cho công việc build.
-4. Tách JVM chạy build tool khỏi JVM/compiler được dùng cho task.
-5. Dễ kiểm chứng khi có nhiều JDK cài trên cùng máy.
+1. Clarify which Java version the project requires.
+2. Avoid accidental dependence on the JDK running the build daemon.
+3. Allow developers and CI to use the same **major Java version** for build work.
+4. Decouple the JVM running the build tool from the JVM/compiler used for tasks.
+5. Make verification easier when multiple JDKs are installed on the same machine.
 
-**Giới hạn:** chỉ ghi toolchain major version **27** không nhất thiết chọn **cùng một vendor, bản vá, architecture hoặc JVM implementation** trên mọi máy. Với nhu cầu tái lập build nghiêm ngặt, còn phải quản trị những thuộc tính đó, plugin versions, dependency graph, toolchain provisioning và môi trường hệ điều hành.
+**Limitation:** specifying only toolchain major version **27** does not necessarily select the **same vendor, patch release, architecture, or JVM implementation** across all machines. For strict build reproducibility, you also need to govern those attributes, plugin versions, dependency graphs, toolchain provisioning, and the OS environment.
 
-### 3.1. Bộ quy tắc dễ nhớ
+### 3.1. Easy-to-Remember Rules
 
 ~~~~text
-Toolchain: Chọn "javac nào?".
---release: Chọn "được dùng ngôn ngữ, bytecode và API phiên bản nào?".
-Runtime tests: Xác minh "artifact thật chạy trên JVM nào?".
-Dependency resolution: Xác minh "các JAR khác có tương thích không?".
+Toolchain: Chooses "which javac?".
+--release: Chooses "which language, bytecode, and API version are allowed?".
+Runtime tests: Verifies "which JVM does the real artifact run on?".
+Dependency resolution: Verifies "are the other JARs compatible?".
 ~~~~
 
-Không sử dụng riêng một trong bốn cơ chế rồi cho rằng nó đã bảo đảm tất cả những cơ chế còn lại.
+Do not use any one of these four mechanisms alone and assume it guarantees all the others.
 
-## 4. Gradle: khai báo Java 27 trong `build.gradle.kts`
+## 4. Gradle: Declaring Java 27 in `build.gradle.kts`
 
-Đối với Gradle hiện đại, cách thường được khuyến nghị là khai báo **Java toolchain** trong Java plugin và đặt **compiler `options.release`** để ràng buộc rõ phiên bản phát hành.
+For modern Gradle, the commonly recommended approach is to declare a **Java toolchain** in the Java plugin and set **compiler `options.release`** to explicitly lock the release version.
 
-### 4.1. Gradle Kotlin DSL: cấu hình khuyến nghị
+### 4.1. Gradle Kotlin DSL: Recommended Configuration
 
-Nội dung minh họa cho `build.gradle.kts`:
+Illustrative content for `build.gradle.kts`:
 
 ~~~~kotlin
 plugins {
@@ -215,18 +215,18 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~~
 
-**Hai dòng không đồng nghĩa:**
+**These two lines are not redundant:**
 
-- `languageVersion = JavaLanguageVersion.of(27)` yêu cầu Gradle tìm **Java 27 toolchain**.
-- `options.release.set(27)` chuyển mục tiêu tương đương **`javac --release 27`** cho các task `JavaCompile`.
+- `languageVersion = JavaLanguageVersion.of(27)` asks Gradle to locate a **Java 27 toolchain**.
+- `options.release.set(27)` passes the target equivalent to **`javac --release 27`** to `JavaCompile` tasks.
 
-`options.encoding = "UTF-8"` là cấu hình encoding của **mã nguồn Java**. Nó không thay thế cấu hình charset của tài nguyên, file JSON hoặc các ứng dụng chạy sau build.
+`options.encoding = "UTF-8"` configures the encoding of **Java source code**. It does not replace charset settings for resources, JSON files, or applications running after the build.
 
-Các plugin/thư viện bên ngoài có thể thêm task biên dịch riêng hoặc dùng compiler riêng. Nếu project dùng **Kotlin, Scala, Groovy, Android hoặc task tùy chỉnh**, phải kiểm tra tài liệu plugin và những task đó thay vì giả định mọi thứ đều tuân theo `JavaCompile`.
+External plugins/libraries may add their own compilation tasks or use separate compilers. If a project uses **Kotlin, Scala, Groovy, Android, or custom tasks**, check those plugins' documentation and tasks rather than assuming everything obeys `JavaCompile`.
 
-### 4.2. Gradle Groovy DSL: cấu hình tương đương
+### 4.2. Gradle Groovy DSL: Equivalent Configuration
 
-Nếu project dùng `build.gradle` thay cho Kotlin DSL:
+If the project uses `build.gradle` instead of Kotlin DSL:
 
 ~~~~groovy
 plugins {
@@ -245,39 +245,39 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~~
 
-Đây là **hai lựa chọn DSL**, không phải hai file phải tạo cùng lúc. Dùng bản phù hợp với hệ thống build hiện có.
+These are **two DSL options**, not two files to create simultaneously. Use the one that matches the existing build system.
 
-### 4.3. Toolchain project áp dụng đến các task nào?
+### 4.3. Which Tasks Does the Project Toolchain Apply To?
 
-Với Java plugin chuẩn, Gradle dùng toolchain project làm mặc định cho nhiều công việc liên quan Java:
+With the standard Java plugin, Gradle uses the project toolchain by default for many Java-related tasks:
 
-- Biên dịch Java: `JavaCompile`.
-- Chạy unit tests với `Test`.
-- Tạo Javadoc.
-- Những task Java do plugin chuẩn nối với toolchain khi có hỗ trợ.
+- Java compilation: `JavaCompile`.
+- Running unit tests with `Test`.
+- Generating Javadoc.
+- Java tasks connected to the toolchain by standard plugins when supported.
 
-Điều này không có nghĩa **mọi Java process** do script hoặc plugin bất kỳ khởi chạy đều tự dùng JDK 27. Một command gọi `java` bằng script OS, một task `Exec` tùy biến hoặc một plugin có cài đặt riêng vẫn có thể chạy bằng JVM khác.
+This does not mean **every Java process** launched by arbitrary scripts or plugins automatically uses JDK 27. An OS script invoking `java`, a custom `Exec` task, or a plugin with its own settings can still run on a different JVM.
 
-### 4.4. Điều kiện hỗ trợ Gradle + Java 27
+### 4.4. Gradle + Java 27 Support Requirements
 
-Theo ma trận tương thích chính thức của Gradle:
+According to Gradle's official compatibility matrix:
 
-| Gradle version | Java 27 làm toolchain | Chạy Gradle daemon bằng Java 27 |
+| Gradle Version | Java 27 as Toolchain | Running Gradle Daemon on Java 27 |
 | --- | --- | --- |
-| Trước **9.8.0** | **Không được cam kết chính thức** trong ma trận cho Java 27 | Không được cam kết chính thức |
-| **9.8.0 trở lên** trong họ 9.x phù hợp | Có | Có |
+| Before **9.8.0** | **Not officially committed** in the matrix for Java 27 | Not officially committed |
+| **9.8.0 and later** in a compatible 9.x line | Yes | Yes |
 
-Gradle **9.8.0** phát hành ngày **24/09/2026** và đánh dấu hỗ trợ Java 27 cho cả **toolchains lẫn Gradle daemon**. Đối với project mới, ưu tiên bản Gradle ổn định có bản vá bảo mật mới phù hợp với plugin ecosystem, **không cố định 9.8.0 chỉ vì đây là bản đầu tiên hỗ trợ**. Vào thời điểm biên soạn tháng 11/2026, ma trận Gradle trực tuyến phản ánh họ **9.9.x**, nhưng vẫn cần xem ma trận tại thời điểm nâng cấp.
+Gradle **9.8.0** was released on **2026-09-24** and marked Java 27 support for both **toolchains and the Gradle daemon**. For new projects, prefer a stable Gradle version with recent security patches compatible with your plugin ecosystem, **do not pin 9.8.0 solely because it was the first supporting release**. At the time of writing in November 2026, the online Gradle matrix reflects the **9.9.x** line, though you should still check the matrix at upgrade time.
 
-Nguồn: [Gradle Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html), [Gradle 9.8.0 Release Notes](https://docs.gradle.org/9.8.0/release-notes.html).
+Source: [Gradle Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html), [Gradle 9.8.0 Release Notes](https://docs.gradle.org/9.8.0/release-notes.html).
 
-**Đừng phỏng đoán rằng Gradle cũ vẫn chạy ổn chỉ vì JDK 27 có trên máy.** Gradle, Groovy, Kotlin DSL, bytecode parsing, test plugins và static analyzers có **khả năng tương thích riêng**; cần kiểm chứng tất cả khi nâng major Java.
+**Do not guess that an older Gradle still works fine just because JDK 27 is on the machine.** Gradle, Groovy, Kotlin DSL, bytecode parsing, test plugins, and static analyzers have **their own compatibility constraints**; verify all of them when upgrading a major Java version.
 
-## 5. Gradle Wrapper, tìm toolchain và JDK provisioning
+## 5. Gradle Wrapper, Toolchain Discovery, and JDK Provisioning
 
-### 5.1. Ưu tiên Gradle Wrapper
+### 5.1. Prefer the Gradle Wrapper
 
-Một project có Gradle Wrapper thường có lệnh:
+A project with the Gradle Wrapper typically uses commands like:
 
 ~~~~text
 # Linux/macOS
@@ -290,33 +290,33 @@ Một project có Gradle Wrapper thường có lệnh:
 .\gradlew.bat clean test
 ~~~~
 
-Wrapper giúp nhóm và CI chọn cùng **phiên bản Gradle**, thay vì tùy thuộc `gradle` được cài trên máy. Phiên bản distribution được khai báo trong cấu hình wrapper, do nhóm nâng cấp và kiểm soát. Với Java 27, xác nhận wrapper sử dụng một Gradle được hỗ trợ **ít nhất từ 9.8.0**.
+The Wrapper ensures the team and CI choose the same **Gradle version**, rather than relying on a locally installed `gradle`. The distribution version is declared in the wrapper configuration, controlled and upgraded by the team. For Java 27, confirm the wrapper uses a supported Gradle version **at least 9.8.0**.
 
-**Wrapper không tự khóa JDK 27** và không bảo đảm bản JDK trong CI đã có. Đó là trách nhiệm của toolchain và cách provisioning.
+**The Wrapper does not lock JDK 27** and does not guarantee that the JDK exists in CI. That is the responsibility of toolchains and provisioning.
 
-Để tăng tính an toàn của chuỗi build, quản lý wrapper scripts/binary theo quy định, kiểm tra checksum của Gradle distribution khi phù hợp, và không chấp nhận những thay đổi wrapper không được review. Không cần commit JDK binary của mọi nền tảng vào project.
+To improve build-chain security, manage wrapper scripts/binaries according to policy, verify the Gradle distribution checksum where appropriate, and reject unreviewed wrapper changes. You do not need to commit JDK binaries for every platform into the project.
 
-### 5.2. Gradle tự tìm JDK ở đâu?
+### 5.2. Where Does Gradle Auto-Detect JDKs?
 
-Gradle có **auto-detection** cho những JDK đã cài ở các vị trí thông dụng và qua một số cơ chế như `JAVA_HOME`, trình quản lý JDK, IDE hoặc cấu hình toolchain khác.
+Gradle performs **auto-detection** for JDKs installed in common locations and via mechanisms like `JAVA_HOME`, JDK managers, IDEs, or other toolchain configurations.
 
-Kiểm tra những installation mà Gradle nhìn thấy:
+Check which installations Gradle sees:
 
 ~~~~text
 ./gradlew -q javaToolchains
 ~~~~
 
-Output sẽ liệt kê thông tin như **language version**, vendor, architecture, installation path và nơi phát hiện. Để biết compiler nào thực sự được chọn cho task, có thể chạy build với log:
+The output lists details such as **language version**, vendor, architecture, installation path, and discovery source. To see which compiler is actually chosen for a task, run the build with info logging:
 
 ~~~~text
 ./gradlew compileJava --info
 ~~~~
 
-**Lưu ý:** `./gradlew --version` cho biết JVM **đang chạy Gradle**, không tự xác nhận `JavaCompile` dùng compiler từ JDK 27. Hãy kiểm tra **cả hai**.
+**Note:** `./gradlew --version` shows the JVM **running Gradle**, not confirming that `JavaCompile` uses the compiler from JDK 27. Check **both**.
 
-### 5.3. Tự tải JDK chỉ khi đã cấu hình resolver
+### 5.3. Auto-Downloading JDKs Only When a Resolver Is Configured
 
-Khai báo:
+Declaring:
 
 ~~~~kotlin
 java {
@@ -326,55 +326,55 @@ java {
 }
 ~~~~
 
-**không có nghĩa** Gradle chắc chắn tải JDK 27 từ Internet. Nếu không có JDK phù hợp được tìm thấy, auto-provisioning chỉ hoạt động khi project **đã cấu hình toolchain download repository/resolver**, môi trường cho phép mạng và resolver cung cấp bản JDK được yêu cầu.
+**does not mean** Gradle will definitely download JDK 27 from the Internet. If no matching JDK is found, auto-provisioning only works when the project **has configured a toolchain download repository/resolver**, the environment permits network access, and the resolver provides the requested JDK.
 
-Ví dụ có thể cấu hình **resolver plugin đã được phê duyệt** trong `settings.gradle.kts`, rồi dùng repository theo quy định của tổ chức. Tài liệu Gradle có ví dụ Foojay Toolchains Resolver Convention; version plugin phải được chọn theo ma trận tương thích và chính sách bảo mật hiện hành, không sao chép một con số cũ.
+For example, you can configure an **approved resolver plugin** in `settings.gradle.kts`, then use a repository per organization policy. Gradle documentation shows the Foojay Toolchains Resolver Convention as an example; the plugin version must be chosen according to the current compatibility matrix and security policy, not copied from an old number.
 
-Đối với môi trường CI không có Internet, một phương án dễ kiểm soát là **cài sẵn JDK 27 trong build image** và để Gradle tự phát hiện. Với môi trường dùng artifact mirror nội bộ, nên cấu hình resolver/repository từ nguồn JDK được tổ chức tin cậy.
+For air-gapped CI environments without Internet access, a well-controlled option is to **pre-install JDK 27 in the build image** and let Gradle auto-detect it. For environments using internal artifact mirrors, configure a resolver/repository pointing to an organization-trusted JDK source.
 
-### 5.4. Cấu hình nơi Gradle tìm JDK
+### 5.4. Configuring Where Gradle Looks for JDKs
 
-Nếu toolchain không được auto-detect, Gradle có thể nhận đường dẫn bằng một trong các Gradle properties:
+If a toolchain is not auto-detected, Gradle can accept paths via one of these Gradle properties:
 
 ~~~~properties
-# Ví dụ gradle.properties cho agent có JDK theo path cụ thể.
+# Example gradle.properties for an agent with a JDK at a specific path.
 org.gradle.java.installations.paths=/opt/jdks/jdk-27
 ~~~~
 
-Hoặc cấu hình tên **biến môi trường**:
+Or configure **environment variable** names:
 
 ~~~~properties
 org.gradle.java.installations.fromEnv=JDK27_HOME
 ~~~~
 
-Đây là **hai cách thay thế**; dùng phương án phù hợp với môi trường. Những giá trị path minh họa không phải đường dẫn có sẵn trên mọi máy. Với cấu hình chung cho developer và CI, ưu tiên cách không hardcode đường dẫn OS-specific trong kho mã.
+These are **two alternative approaches**; use the one suited to the environment. Illustrative paths are not guaranteed to exist on every machine. For shared developer and CI configurations, prefer approaches that do not hardcode OS-specific paths in the repository.
 
-Gradle cũng có thể cache thông tin toolchain trong daemon. Nếu vừa thay đổi cấu hình JDK nhưng Gradle vẫn chọn installation cũ, hãy kiểm tra report `javaToolchains` và cân nhắc:
+Gradle can also cache toolchain information in the daemon. If you just changed JDK settings and Gradle still selects an old installation, inspect the `javaToolchains` report and consider:
 
 ~~~~text
 ./gradlew --stop
 ./gradlew -q javaToolchains
 ~~~~
 
-Chỉ nên dừng Gradle daemon khi phù hợp với môi trường đang thao tác, ví dụ trước khi thử build lại trên CI hoặc máy local.
+Only stop the Gradle daemon when appropriate for the environment you are working in, such as before retrying a build on CI or locally.
 
-### 5.5. Phân biệt toolchain project với JVM của Gradle daemon
+### 5.5. Distinguishing Project Toolchain from the Gradle Daemon JVM
 
-| Cơ chế | Tác dụng chủ yếu |
+| Mechanism | Primary Effect |
 | --- | --- |
-| `java.toolchain.languageVersion` | Chọn installation Java cho các task có hỗ trợ toolchain |
-| `options.release` | Đặt release mục tiêu của `javac` |
-| `JAVA_HOME` | Ảnh hưởng JDK mặc định cho các công cụ dùng biến này |
-| Gradle daemon JVM criteria / `org.gradle.java.home` | Liên quan JVM chạy Gradle daemon |
-| IDE Gradle JVM | JVM IDE dùng để khởi chạy Gradle/daemon |
+| `java.toolchain.languageVersion` | Selects the Java installation for toolchain-aware tasks |
+| `options.release` | Sets the `javac` target release |
+| `JAVA_HOME` | Affects the default JDK for tools reading this variable |
+| Gradle daemon JVM criteria / `org.gradle.java.home` | Governs the JVM running the Gradle daemon |
+| IDE Gradle JVM | JVM the IDE uses to launch Gradle/daemon |
 
-Ví dụ **daemon chạy Java 21**, compiler toolchain **Java 27** là một tình huống có thể hợp lệ nếu bản Gradle và plugin hỗ trợ cả hai. Nếu daemon đã chạy JDK 27 nhưng project toolchain được cấu hình JDK 21, việc compile có thể dùng compiler JDK 21 thay vì 27. Không suy luận compiler version chỉ từ output của `./gradlew --version`.
+For example, **the daemon running Java 21** while the compiler toolchain is **Java 27** can be a valid scenario if the Gradle version and plugins support both. If the daemon already runs on JDK 27 while the project toolchain is configured for JDK 21, compilation may use the JDK 21 compiler instead of 27. Do not infer the compiler version solely from `./gradlew --version` output.
 
-## 6. Gradle: compiler release và tương thích ngược
+## 6. Gradle: Compiler Release and Backward Compatibility
 
-### 6.1. Một project muốn chạy trên Java 21, dù build bằng JDK 27
+### 6.1. A Project Wanting to Run on Java 21 While Building with JDK 27
 
-Đôi khi nhóm phát triển chuyển sang JDK 27 để tận dụng bản sửa lỗi và công cụ mới nhưng sản phẩm vẫn cần chạy trên Java 21. Khi đó:
+Sometimes a team moves to JDK 27 to benefit from new fixes and tooling while the product still needs to run on Java 21. In that case:
 
 ~~~~kotlin
 plugins {
@@ -392,20 +392,20 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~~
 
-Điều này có nghĩa: **dùng `javac` từ JDK 27, nhưng chỉ chấp nhận ngôn ngữ/class file/API nền tảng của Java 21**.
+This means: **use `javac` from JDK 27, but only accept Java 21 language/class-file/platform APIs**.
 
-**Không** có nghĩa ứng dụng đã được kiểm thử trên runtime Java 21. Nếu hỗ trợ Java 21 là cam kết sản phẩm, còn cần:
+It **does not** mean the application has been tested on a Java 21 runtime. If Java 21 support is a product commitment, you also need to:
 
-1. Chạy unit/integration tests trên Java 21.
-2. Bảo đảm dependency có hỗ trợ Java 21.
-3. Kiểm tra framework, reflection, native libraries và các hành vi runtime.
-4. Ghi rõ Java 21 là phiên bản tối thiểu trong metadata/phát hành.
+1. Run unit/integration tests on Java 21.
+2. Ensure dependencies support Java 21.
+3. Verify frameworks, reflection, native libraries, and runtime behaviors.
+4. Clearly document Java 21 as the minimum version in release metadata.
 
-`--release 21` không “hạ cấp” một JAR third-party được build cho Java 27. Nếu dependency có class file version 71, runtime Java 21 không thể tải nó chỉ vì code ứng dụng dùng release 21.
+`--release 21` does not "downgrade" a third-party JAR built for Java 27. If a dependency has class-file version 71, a Java 21 runtime cannot load it just because application code uses release 21.
 
-### 6.2. Gradle: chỉ định JVM cho task kiểm thử
+### 6.2. Gradle: Specifying the JVM for the Test Task
 
-Với một project cố ý biên dịch **`--release 21`** nhưng muốn xác minh trên **JVM 21**, có thể đặt Java launcher cho task `test`:
+For a project intentionally compiled with **`--release 21`** that needs verification on **JVM 21**, you can set the Java launcher for the `test` task:
 
 ~~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -417,27 +417,27 @@ tasks.named<Test>("test") {
 }
 ~~~~
 
-Đây là một **đoạn cấu hình bổ sung** vào project Gradle Kotlin DSL có Java plugin. Nó không thay thế cấu hình `JavaCompile` phía trên. Muốn test trên Java 21, CI phải có JDK 21 hoặc resolver được phép cung cấp nó.
+This is an **additional configuration snippet** for a Gradle Kotlin DSL project with the Java plugin. It does not replace the `JavaCompile` configuration above. To test on Java 21, CI must have JDK 21 or a resolver permitted to provide it.
 
-Với bài học **Java 27**, nếu sản phẩm chỉ nhắm Java 27, không cần ép task test xuống Java 21. Cấu hình đơn giản nhất thường để Java plugin dùng toolchain Java 27 cho compile/test/Javadoc.
+For this **Java 27** lesson, if the product only targets Java 27, there is no need to force the test task down to Java 21. The simplest setup typically lets the Java plugin use the Java 27 toolchain for compile/test/Javadoc.
 
-### 6.3. Nhiều module và nhiều target Java
+### 6.3. Multiple Modules and Multiple Java Targets
 
-Một workspace có các module:
+A workspace with modules:
 
 ~~~~text
-core-api/        -> yêu cầu tương thích Java 21
+core-api/        -> requires Java 21 compatibility
 server-app/      -> Java 27
-build-logic/     -> plugin Gradle chạy trên JVM của Gradle
+build-logic/     -> Gradle plugins running on Gradle's JVM
 ~~~~
 
-Cấu hình toolchain và `--release` **theo từng project/task**, không đặt nhầm một bộ release 27 áp dụng lên thư viện cần hỗ trợ 21. Ví dụ `server-app` có thể phụ thuộc `core-api` được build release 21, nhưng chiều ngược lại phải tránh: `core-api` không nên phụ thuộc vào mã chỉ chạy trên Java 27 nếu cần tương thích 21.
+Configure toolchains and `--release` **per project/task**; do not mistakenly apply a release 27 setting to a library that must support 21. For instance, `server-app` can depend on `core-api` built with release 21, whereas the reverse must be avoided: `core-api` must not depend on code that only runs on Java 27 if 21 compatibility is required.
 
-Trong hệ thống plugin build, **build logic** cũng có yêu cầu JVM và version Gradle/Groovy/Kotlin DSL riêng. Nó không tự động dùng cùng target với code nghiệp vụ.
+In a plugin build system, **build logic** also has its own JVM and Gradle/Groovy/Kotlin DSL version requirements. It does not automatically share the same target as business code.
 
-## 7. Maven 3: xác định compiler release Java 27
+## 7. Maven 3: Specifying the Java 27 Compiler Release
 
-Trong Maven, một bước build thường chạy thông qua **plugins**, trong đó `maven-compiler-plugin` cung cấp task biên dịch. Với Maven 3 hiện hành, cách rõ ràng để khai báo Java 27 là:
+In Maven, build steps typically run through **plugins**, where `maven-compiler-plugin` provides the compilation task. In current Maven 3, the clear way to declare Java 27 is:
 
 ~~~~xml
 <properties>
@@ -446,7 +446,7 @@ Trong Maven, một bước build thường chạy thông qua **plugins**, trong 
 </properties>
 ~~~~
 
-Nếu cần cố định version plugin và bảo đảm không vô tình dùng version mặc định khác giữa các máy, khai báo plugin:
+If you need to pin the plugin version and avoid accidentally using different default versions across machines, declare the plugin:
 
 ~~~~xml
 <build>
@@ -463,45 +463,45 @@ Nếu cần cố định version plugin và bảo đảm không vô tình dùng 
 </build>
 ~~~~
 
-Hai snippet này có thể cùng tồn tại trong `pom.xml`: property là cấu hình chung, plugin chỉ rõ compiler plugin/version và release. **`maven.compiler.release` là cách gọn**, còn `<configuration><release>27</release></configuration>` hữu ích nếu cần cấu hình tường minh trong plugin.
+Both snippets can coexist in `pom.xml`: the property provides shared configuration, while the plugin specifies the compiler plugin/version and release. **`maven.compiler.release` is concise**, while `<configuration><release>27</release></configuration>` is helpful if explicit configuration inside the plugin is needed.
 
-`maven-compiler-plugin` **3.16.0** là bản thuộc nhánh Maven Compiler Plugin 3.x đã được phát hành tháng 08/2026; nó không có nghĩa build tự động chạy trên JDK 27. Nếu `javac` thực tế quá cũ, build vẫn thất bại với thông báo như `release version 27 not supported`.
+`maven-compiler-plugin` **3.16.0** is a release in the Maven Compiler Plugin 3.x branch published in August 2026; it does not mean the build automatically runs on JDK 27. If the actual `javac` is too old, the build will still fail with a message such as `release version 27 not supported`.
 
-Nguồn: [Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html), [Maven Compiler Plugin — Setting --release](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/set-compiler-release.html).
+Source: [Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html), [Maven Compiler Plugin — Setting --release](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/set-compiler-release.html).
 
-### 7.1. Vì sao property release khác với chọn Maven JDK?
+### 7.1. Why Does the release Property Differ from Choosing Maven's JDK?
 
 ~~~~text
 mvn --version
     |
     v
-JDK chạy tiến trình Maven (có thể là JDK 21)
+JDK running Maven process (could be JDK 21)
     |
     v
-maven-toolchains-plugin chọn JDK 27
+maven-toolchains-plugin selects JDK 27
     |
     v
-maven-compiler-plugin dùng compiler được chọn
+maven-compiler-plugin uses selected compiler
     |
     v
 javac --release 27
 ~~~~
 
-Nếu Maven **không** có toolchain và chạy bằng JDK 21, chỉ thêm `maven.compiler.release=27` không khiến JDK 27 xuất hiện. Thuộc tính release là **yêu cầu của compiler**, không phải JDK installer.
+If Maven **has no toolchain** and runs on JDK 21, simply adding `maven.compiler.release=27` will not make JDK 27 appear. The release property is a **compiler option**, not a JDK installer.
 
-### 7.2. Maven 4 không dùng cùng lời khuyên cấu hình trong mọi trường hợp
+### 7.2. Maven 4 Does Not Use the Exact Same Configuration Advice in All Cases
 
-Maven Compiler Plugin **4.x** yêu cầu **Maven 4**; tài liệu chính thức của nhánh này ưu tiên mô hình `<sources><source><targetVersion>...</targetVersion></source></sources>` để mô tả release theo source. Vào thời điểm soạn bài, dòng Maven Compiler Plugin 4.x còn được công bố dưới dạng **beta**, nên các ví dụ production trong bài chọn **Maven 3 + Compiler Plugin 3.x** đã phát hành ổn định.
+Maven Compiler Plugin **4.x** requires **Maven 4**; the official documentation for that branch favors the `<sources><source><targetVersion>...</targetVersion></source></sources>` model to describe release per source. At the time of writing, the Maven Compiler Plugin 4.x line was still published as **beta**, so production examples in this lesson choose the stably released **Maven 3 + Compiler Plugin 3.x**.
 
-Không sao chép cấu hình `<sources>` của Maven 4 vào một project Maven 3 rồi mong nó hoạt động. Nếu tổ chức chuyển lên Maven 4 ổn định, cần đối chiếu tài liệu đúng phiên bản Maven/Compiler Plugin và quy trình migration.
+Do not copy Maven 4 `<sources>` configuration into a Maven 3 project expecting it to work. If an organization moves to stable Maven 4, consult documentation for the exact Maven/Compiler Plugin versions and migration process.
 
-## 8. Maven Toolchains Plugin: chọn JDK 27 thay vì chỉ đặt release
+## 8. Maven Toolchains Plugin: Selecting JDK 27 Instead of Only Setting Release
 
-Maven Toolchains Plugin cho phép các plugin tương thích sử dụng **JDK khác JDK chạy Maven**. Maven Toolchains Plugin từ 3.2.0 có cơ chế tự phát hiện JDK; ví dụ dưới đây dùng **3.3.0**, một bản hiện hành theo tài liệu chính thức.
+The Maven Toolchains Plugin allows compatible plugins to use a **JDK different from the JDK running Maven**. Since version 3.2.0, Maven Toolchains Plugin includes JDK auto-discovery; the example below uses **3.3.0**, a current version per official documentation.
 
-### 8.1. Cấu hình chọn toolchain Java 27
+### 8.1. Configuring Java 27 Toolchain Selection
 
-Trong `pom.xml` của Maven 3:
+In Maven 3 `pom.xml`:
 
 ~~~~xml
 <properties>
@@ -537,27 +537,27 @@ Trong `pom.xml` của Maven 3:
 </build>
 ~~~~
 
-Đây là **các phần tử đặt bên trong phần tử `<project>` của POM hợp lệ**, không phải tệp XML độc lập hoàn chỉnh.
+These are **elements placed inside a valid `<project>` element of a POM**, not a complete standalone XML file.
 
-- `toolchain.jdk.version=[27,28)` chọn phiên bản thuộc khoảng **Java 27.x**, không nhận Java 28.
-- Goal `select-jdk-toolchain` tự gắn với phase **`validate`** theo plugin descriptor, nên được chạy trước phase `compile` trong một lifecycle build thông thường.
-- Toolchains Plugin tìm JDK đã cài ở những vị trí/biến môi trường được hỗ trợ, hoặc mục được mô tả tường minh trong `~/.m2/toolchains.xml`.
-- Compiler Plugin 3.x dùng toolchain mà Maven đã chọn khi có hỗ trợ, rồi áp dụng `release=27`.
+- `toolchain.jdk.version=[27,28)` selects a version in the **Java 27.x** range, excluding Java 28.
+- The `select-jdk-toolchain` goal binds automatically to the **`validate`** phase per its plugin descriptor, so it runs before the `compile` phase in a regular lifecycle build.
+- The Toolchains Plugin searches for installed JDKs in supported locations/environment variables, or entries explicitly described in `~/.m2/toolchains.xml`.
+- Compiler Plugin 3.x uses the toolchain selected by Maven when supported, then applies `release=27`.
 
-Nếu chọn được toolchain Java 27 nhưng **Maven plugin khác** (ví dụ test hoặc Javadoc) được cấu hình chạy JDK khác, phải kiểm tra thêm. Chọn compiler toolchain **không có nghĩa** mọi plugin của bên thứ ba đều tự tuân theo nó.
+If a Java 27 toolchain is selected but **another Maven plugin** (e.g., test or Javadoc) is configured to run a different JDK, verify further. Selecting a compiler toolchain **does not mean** every third-party plugin automatically obeys it.
 
-### 8.2. Maven không tự tải JDK 27 chỉ từ `select-jdk-toolchain`
+### 8.2. Maven Does Not Auto-Download JDK 27 via `select-jdk-toolchain` Alone
 
-Toolchains Plugin **khám phá/chọn các JDK có sẵn** theo tiêu chí; nó không phải downloader JDK tương tự Gradle toolchain resolver. Vì vậy CI cần:
+The Toolchains Plugin **discovers/selects existing JDKs** matching criteria; it is not a JDK downloader like Gradle's toolchain resolver. Therefore, CI needs to:
 
-1. Cài/cung cấp JDK 27 qua machine image, package manager hoặc build environment đã được kiểm soát.
-2. Đảm bảo Maven có thể phát hiện installation.
-3. Chọn một toolchain khớp Java 27.
-4. Kiểm tra compiler và test runtime thực tế.
+1. Install/provide JDK 27 via a controlled machine image, package manager, or build environment.
+2. Ensure Maven can discover the installation.
+3. Select a toolchain matching Java 27.
+4. Verify the actual compiler and test runtime.
 
-Nếu có nhiều JDK cùng major 27, selection có thể dựa trên các tiêu chí bổ sung về vendor, version, môi trường và comparator. Muốn bản vá/vendor chính xác để tái lập build, phải thêm chính sách cung cấp JDK cụ thể ở tầng CI/infra.
+If multiple JDKs share major version 27, selection can rely on additional criteria for vendor, version, environment, and comparator. For exact patch/vendor control to reproduce builds, add explicit JDK provisioning policies at the CI/infra layer.
 
-### 8.3. Kiểm tra JDK Maven nhìn thấy
+### 8.3. Checking Which JDKs Maven Sees
 
 ~~~~text
 mvn --version
@@ -567,25 +567,25 @@ mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:display-discovered-jd
 mvn -X compile
 ~~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `mvn --version`: JVM **đang chạy Maven**.
-- `display-discovered-jdk-toolchains`: các JDK Maven Toolchains Plugin **có thể phát hiện**.
-- `mvn -X compile`: log chi tiết để xem Maven plugin/toolchain được chọn, compiler và flags.
+- `mvn --version`: the JVM **currently running Maven**.
+- `display-discovered-jdk-toolchains`: JDKs the Maven Toolchains Plugin **can discover**.
+- `mvn -X compile`: verbose debug log to see the selected Maven plugin/toolchain, compiler, and flags.
 
-Các lệnh thực thi trong thư mục có `pom.xml` hợp lệ (trừ `mvn --version` có thể dùng ở nơi khác). Không cần bật debug thường trực ở CI nếu log có thể chứa đường dẫn hoặc thông tin cấu hình nhạy cảm; chỉ bật khi cần chẩn đoán.
+Execute these commands in a directory with a valid `pom.xml` (except `mvn --version`, which can run anywhere). Do not keep debug logging permanently enabled in CI if logs may expose paths or sensitive configuration; enable it only for diagnostics.
 
-### 8.4. Maven Surefire và test JVM
+### 8.4. Maven Surefire and the Test JVM
 
-Theo tài liệu **Maven Surefire Plugin**, khi POM đã chọn main toolchain bằng Toolchains Plugin, Surefire có thể dùng toolchain được chọn làm JVM thực thi test. Nó còn hỗ trợ `<jdkToolchain>` riêng khi cần chạy test trên một JDK khác.
+According to the **Maven Surefire Plugin** documentation, when a POM has selected a main toolchain using the Toolchains Plugin, Surefire can use the selected toolchain as the test execution JVM. It also supports its own `<jdkToolchain>` when tests need to run on a different JDK.
 
-Vì vậy, nếu build `--release 27` nhưng máy Maven chạy JDK 21, **không được chạy test classes Java 27 bằng JDK 21**. Hãy xác minh forked test JVM là JDK 27 và version của Surefire/Failsafe có hỗ trợ môi trường thực tế. Chạy `mvn test` hoặc `mvn verify` và kiểm tra log trong tình huống migration.
+Therefore, if building with `--release 27` while Maven runs on JDK 21, **you must not run Java 27 test classes on JDK 21**. Verify that the forked test JVM is JDK 27 and that your Surefire/Failsafe version supports the actual environment. Run `mvn test` or `mvn verify` and inspect logs during migration.
 
-Nguồn: [Maven Surefire — Using Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains), [Maven Toolchains Plugin — JDK Discovery](https://maven.apache.org/plugins/maven-toolchains-plugin/toolchains/jdk-discovery.html).
+Source: [Maven Surefire — Using Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains), [Maven Toolchains Plugin — JDK Discovery](https://maven.apache.org/plugins/maven-toolchains-plugin/toolchains/jdk-discovery.html).
 
-## 9. Một ví dụ `pom.xml` có thể dùng làm điểm khởi đầu
+## 9. A Starting `pom.xml` Example
 
-Đây là **POM minh họa đầy đủ** cho ứng dụng Java 27 đơn giản bằng **Maven 3**. Khi áp dụng vào dự án thật, thay groupId/artifactId/version và bổ sung dependencies/plugins theo nhu cầu:
+This is a **complete illustrative POM** for a simple Java 27 application using **Maven 3**. When adapting to a real project, change groupId/artifactId/version and add dependencies/plugins as needed:
 
 ~~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -633,7 +633,7 @@ Nguồn: [Maven Surefire — Using Maven Toolchains](https://maven.apache.org/su
 </project>
 ~~~~
 
-Ví dụ có thể dùng với cấu trúc project Maven tiêu chuẩn:
+This example can be used with the standard Maven project layout:
 
 ~~~~text
 java27-app/
@@ -646,7 +646,7 @@ java27-app/
                     └── App.java
 ~~~~
 
-Nội dung `src/main/java/com/example/App.java` để thử:
+Contents of `src/main/java/com/example/App.java` to try:
 
 ~~~~java
 package com.example;
@@ -664,27 +664,27 @@ public class App {
 }
 ~~~~
 
-Với **Maven đã cài** và **JDK 27 được công cụ phát hiện**:
+With **Maven installed** and **JDK 27 discovered by the tool**:
 
 ~~~~text
 mvn clean package
 ~~~~
 
-**Kỳ vọng:** Plugin Toolchains chọn JDK 27 trước khi Compiler Plugin biên dịch; `App.class` được tạo với release 27. `mvn package` tự tạo một JAR theo cấu hình packaging mặc định, nhưng **không tự sinh executable/fat JAR có Main-Class và tất cả dependencies**. Để chạy bằng `java -jar`, phải cấu hình manifest/plugin đóng gói tương ứng.
+**Expectation:** The Toolchains plugin selects JDK 27 before the Compiler Plugin compiles; `App.class` is produced with release 27. `mvn package` builds a JAR per default packaging configuration, but **does not automatically generate an executable/fat JAR containing Main-Class and all dependencies**. To run with `java -jar`, you must configure the manifest/packaging plugin accordingly.
 
-Nếu chỉ muốn kiểm tra class biên dịch trong ví dụ, dùng:
+If you just want to test the compiled class in the example, run:
 
 ~~~~text
 java -cp target/classes com.example.App
 ~~~~
 
-Lệnh `java` này phải trỏ tới **runtime Java 27 hoặc mới hơn phù hợp**, không tự được Maven toolchain điều khiển chỉ vì trước đó đã chạy `mvn package`. Việc chạy lệnh trong terminal và việc Maven chọn `javac` là hai câu chuyện khác nhau.
+This `java` command must point to a **Java 27 or compatible newer runtime**; it is not automatically controlled by the Maven toolchain just because `mvn package` ran earlier. Running a command in the terminal and Maven selecting `javac` are two separate things.
 
-## 10. Tương thích mã nguồn chưa đủ: dependency, plugin và runtime
+## 10. Source Compatibility Is Not Enough: Dependencies, Plugins, and Runtime
 
-### 10.1. Dependency có thể yêu cầu Java cao hơn
+### 10.1. Dependencies Can Require a Higher Java Version
 
-Giả sử code của bạn được biên dịch bằng `javac --release 21` trên JDK 27 nhưng sử dụng một thư viện third-party được build bằng `--release 27`. **Compiler release của code ứng dụng không hạ cấp bytecode của thư viện ấy**.
+Suppose your code is compiled with `javac --release 21` on JDK 27, yet uses a third-party library built with `--release 27`. **The application code's compiler release does not downgrade that library's bytecode**.
 
 ~~~~text
 app.jar: Java 21 class files
@@ -692,157 +692,157 @@ app.jar: Java 21 class files
     +--> library.jar: Java 27 class files
              |
              v
-    Máy chủ chỉ có Java 21
+    Server only has Java 21
              |
              v
-    Có nguy cơ UnsupportedClassVersionError khi tải lớp thư viện
+    Risk of UnsupportedClassVersionError when loading library class
 ~~~~
 
-Vì vậy phải phân biệt:
+Therefore, distinguish:
 
-| Thành phần | Giới hạn riêng cần kiểm tra |
+| Component | Separate Constraint to Verify |
 | --- | --- |
-| Mã Java của project | `--release` cho các `JavaCompile`/Compiler Plugin |
-| Các dependency JAR | Minimum Java release và class file versions của thư viện |
-| Runtime JVM | Phiên bản thực tế chạy ứng dụng |
-| Build plugins | Phiên bản Gradle/Maven và JVM của build process |
-| Annotation processors | Khả năng chạy trên compiler/JDK, khả năng sinh mã hợp lệ |
+| Project's Java code | `--release` for `JavaCompile`/Compiler Plugin |
+| Dependency JARs | Minimum Java release and class-file versions of libraries |
+| Runtime JVM | Actual version running the application |
+| Build plugins | Gradle/Maven version and JVM of the build process |
+| Annotation processors | Ability to run on the compiler/JDK and generate valid code |
 | Test tools | Engine, compiler support, bytecode agents/instrumentation |
-| Native libraries | OS, architecture, ABI, JNI/FFM và runtime phù hợp |
+| Native libraries | OS, architecture, ABI, JNI/FFM, and compatible runtime |
 
-Không gắn nhãn “Java 21 compatible” cho cả artifact chỉ vì **một module** được build release 21. Cần kiểm tra **cả runtime dependency graph** và quy trình đóng gói.
+Do not label the entire artifact "Java 21 compatible" just because **one module** was built with release 21. You must check the **entire runtime dependency graph** and packaging process.
 
-### 10.2. `--release` bảo vệ API nền tảng, không phải mọi thư viện trên classpath
+### 10.2. `--release` Protects Platform APIs, Not Every Library on the Classpath
 
-`--release` ngăn code dùng các API JDK/Java SE của **release mới hơn mục tiêu**. Tuy nhiên, nó không tự kiểm tra một dependency có mang:
+`--release` prevents code from using JDK/Java SE APIs from a **release newer than the target**. However, it does not automatically check whether a dependency contains:
 
-- Những class file được biên dịch cho Java mới hơn.
-- Lời gọi `Class.forName` hoặc reflection đến API chỉ có trên Java mới.
-- Native library chỉ hỗ trợ kiến trúc khác.
-- Resource/config sử dụng tính năng runtime không tương thích.
-- Trình tự hoạt động phụ thuộc một behavior JVM/vendor đặc thù.
+- Class files compiled for a newer Java version.
+- `Class.forName` or reflection calls to APIs only present on newer Java.
+- Native libraries supporting only different architectures.
+- Resources/configs using incompatible runtime features.
+- Behavior sequences relying on a specific JVM/vendor quirk.
 
-Cách xác minh là **kiểm thử trên runtime đích** cùng bộ dependency thực tế. Nếu hỗ trợ nhiều Java releases, cần CI matrix theo các phiên bản đó.
+The way to verify is to **test on the target runtime** with the actual dependency set. If supporting multiple Java releases, maintain a CI matrix across those versions.
 
-### 10.3. Internal JDK APIs không phải giải pháp thay toolchain
+### 10.3. Internal JDK APIs Are Not a Substitute for Toolchains
 
-Các class nội bộ như `jdk.internal.*` và những package không được xuất công khai **không phải API tương thích ổn định** để dùng trong ứng dụng. Với `--release`, `javac` chỉ công bố API nền tảng thích hợp cho release và hạn chế các cách phá encapsulation để truy cập internal classes.
+Internal classes like `jdk.internal.*` and non-exported packages **are not stable compatibility APIs** for application use. With `--release`, `javac` exposes only the appropriate platform APIs for that release and restricts ways of breaking encapsulation to access internal classes.
 
-Không “sửa” build Java 27 bằng cách thêm hàng loạt `--add-exports`/`--add-opens` nếu thư viện đang dựa vào internal APIs; hãy đánh giá thư viện có bản tương thích với Java 27 và APIs đã được công bố hay không.
+Do not "fix" a Java 27 build by adding blanket `--add-exports`/`--add-opens` if a library relies on internal APIs; evaluate whether the library has a Java 27-compatible release using published APIs.
 
-### 10.4. Annotation processors và bytecode instrumentation
+### 10.4. Annotation Processors and Bytecode Instrumentation
 
-Build Java 27 thường có các công cụ:
+Java 27 builds often involve tools such as:
 
-- Annotation processors sinh Java source/classes.
-- Coverage tools hoặc bytecode manipulators.
+- Annotation processors generating Java sources/classes.
+- Coverage tools or bytecode manipulators.
 - Test mocking/instrumentation frameworks.
 - Static analyzers, style checkers.
-- IDE compilers và annotation processing tích hợp.
+- IDE compilers and integrated annotation processing.
 
-Những công cụ này có thể cần cập nhật để đọc/ghi class file version 71 hoặc nhận biết cú pháp/construct mới. **Compiler hỗ trợ Java 27 không tự đồng nghĩa mọi plugin hỗ trợ Java 27**. Gradle release notes cũng nêu rằng một số third-party tools chưa hỗ trợ Java 27 ngay ở thời điểm Gradle bắt đầu hỗ trợ.
+These tools may need updates to read/write class-file version 71 or recognize new syntax/constructs. **Compiler support for Java 27 does not automatically mean every plugin supports Java 27**. Gradle release notes also note that some third-party tools do not yet support Java 27 at the exact moment Gradle begins supporting it.
 
-Khi nâng JDK:
+When upgrading the JDK:
 
-1. Nâng Gradle/Maven/Compiler Plugin lên phiên bản tương thích.
-2. Kiểm tra toolchain resolution trên developer và CI.
-3. Nâng processor/instrumentation plugin theo release notes chính thức.
-4. Biên dịch cả main và test sources.
-5. Chạy bộ kiểm thử trên JVM 27 và smoke test artifact đã đóng gói.
+1. Upgrade Gradle/Maven/Compiler Plugin to compatible versions.
+2. Verify toolchain resolution on developer machines and CI.
+3. Upgrade processor/instrumentation plugins according to official release notes.
+4. Compile both main and test sources.
+5. Run the test suite on JVM 27 and smoke-test the packaged artifact.
 
-## 11. IDE, local và CI: cùng một hợp đồng build
+## 11. IDE, Local, and CI: The Same Build Contract
 
-### 11.1. IDE có nhiều “Java version” khác nhau
+### 11.1. IDEs Have Multiple Different "Java Versions"
 
-Trong IDE hiện đại, có thể cấu hình:
+In modern IDEs, you can configure:
 
-| Thiết lập IDE | Đối tượng ảnh hưởng |
+| IDE Setting | Affected Target |
 | --- | --- |
-| **Project SDK** | Hỗ trợ language model, code completion và một số công việc IDE |
-| **Gradle JVM** | JVM chạy Gradle import/build/daemon trong IDE |
-| **Maven runner JDK** | JVM chạy Maven từ IDE |
-| **Java compiler bytecode target** | Đầu ra khi IDE biên dịch bằng cơ chế riêng |
-| **Test Run Configuration JRE** | Runtime của test hoặc ứng dụng khi launch từ IDE |
+| **Project SDK** | Language model support, code completion, and some IDE features |
+| **Gradle JVM** | JVM running Gradle import/build/daemon inside the IDE |
+| **Maven runner JDK** | JVM running Maven from the IDE |
+| **Java compiler bytecode target** | Output when the IDE compiles with its own mechanism |
+| **Test Run Configuration JRE** | Runtime for tests or applications launched from the IDE |
 
-Nếu IDE dùng compiler riêng thay vì ủy quyền cho Gradle/Maven, thiết lập của IDE có thể khác với build chính thức. Với project có wrapper, nên **ủy quyền build/test cho công cụ build** theo quy ước nhóm để giảm sai lệch.
+If the IDE uses its own compiler rather than delegating to Gradle/Maven, IDE settings may diverge from the official build. For projects with a wrapper, **delegate build/test execution to the build tool** per team convention to reduce drift.
 
-Lỗi thường gặp: IDE nhận ra Java 27, viết được code dùng API mới, nhưng CI thực thi Gradle/Maven trên một compiler khác và từ chối code. Đây là lý do **version thuộc về cấu hình project**, không chỉ settings của IDE.
+Common pitfall: the IDE recognizes Java 27 and allows writing code using new APIs, while CI executes Gradle/Maven on a different compiler and rejects the code. This is why **versions belong in project configuration**, not only in IDE settings.
 
-### 11.2. Checklist CI trước khi compile
+### 11.2. Pre-Compile CI Checklist
 
-Một pipeline hỗ trợ Java 27 có thể thực hiện các bước:
+A pipeline supporting Java 27 can perform these steps:
 
-1. Lấy đúng source revision và xác minh wrapper/scripts.
-2. Cung cấp JDK 27 qua image/toolchain resolver được phê duyệt.
-3. Kiểm tra JVM chạy build tool và JDK dùng compile.
-4. Resolve dependencies/plugins từ repository có kiểm soát.
-5. Compile/test/package bằng wrapper hoặc Maven version đã khóa.
-6. Kiểm tra class file version của output khi cần.
-7. Chạy smoke tests bằng **JVM dùng cho production**.
-8. Công bố artifact cùng metadata về target runtime và dependency versions.
+1. Check out the right source revision and verify wrappers/scripts.
+2. Provide JDK 27 via an approved image/toolchain resolver.
+3. Verify the JVM running the build tool and the JDK used for compilation.
+4. Resolve dependencies/plugins from controlled repositories.
+5. Compile/test/package using the pinned wrapper or Maven version.
+6. Inspect output class-file versions when needed.
+7. Run smoke tests using the **JVM used in production**.
+8. Publish the artifact along with metadata about target runtime and dependency versions.
 
-Không dùng `java --version` **một mình** làm bằng chứng rằng `javac --release 27` đã được áp dụng.
+Do not use `java --version` **alone** as proof that `javac --release 27` was applied.
 
-### 11.3. Ví dụ bước xác minh cho Gradle trên CI
+### 11.3. Example Verification Steps for Gradle on CI
 
 ~~~~text
-# CI đã được cấp JDK 27 hoặc resolver cấu hình phù hợp.
+# CI has been provisioned with JDK 27 or an appropriate resolver config.
 java --version
 javac --version
 
 ./gradlew --version
 ./gradlew -q javaToolchains
 
-# Build/test từ source bằng wrapper:
+# Build/test from source using wrapper:
 ./gradlew clean test
 ./gradlew build
 
-# Nếu build.gradle.kts ở ví dụ khai báo release 27:
+# If build.gradle.kts in the example declares release 27:
 ./gradlew compileJava --info
 ~~~~
 
-Những lệnh này là **hướng dẫn**, không yêu cầu chạy trên repository của bài học. Trên Windows, thay `./gradlew` bằng `.\gradlew.bat`. Nếu kết quả `java --version` là JDK 21 nhưng compile toolchain được cấu hình và chọn JDK 27, đó chưa chắc là lỗi; cần xem môi trường CI có chủ đích tách daemon/runtime khỏi toolchain hay không.
+These commands are **guidelines**, not commands required to be run on this lesson's repository. On Windows, replace `./gradlew` with `.\gradlew.bat`. If `java --version` outputs JDK 21 while the compile toolchain is configured and selects JDK 27, that is not necessarily an error; check whether the CI environment intentionally separates daemon/runtime from the toolchain.
 
-Để xem bytecode của class đã build (ví dụ project dùng Java plugin):
+To inspect the bytecode of a built class (e.g., a project using the Java plugin):
 
 ~~~~text
 javap -verbose -classpath build/classes/java/main com.example.App
 ~~~~
 
-Kiểm tra `major version: 71` nếu class ấy thật sự biên dịch theo release 27. Đường dẫn output có thể khác nếu build plugin hoặc cấu trúc source set tùy chỉnh.
+Check for `major version: 71` if the class was truly compiled for release 27. The output path may vary if build plugins or source set structures are customized.
 
-### 11.4. Ví dụ bước xác minh Maven trên CI
+### 11.4. Example Maven Verification Steps on CI
 
 ~~~~text
 mvn --version
 mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:display-discovered-jdk-toolchains
 
-# POM đã khai báo Toolchains/Compiler Plugins:
+# POM declaring Toolchains/Compiler Plugins:
 mvn -B -V clean verify
 
-# Kiểm tra một class đã build:
+# Inspect a built class:
 javap -verbose -classpath target/classes com.example.App
 ~~~~
 
-`-B` dùng batch mode và `-V` hiển thị Maven version. Với Maven Wrapper, dùng `./mvnw` hoặc `.\mvnw.cmd` thay `mvn` tùy OS. Điều quan trọng là runtime để chạy `javap` đủ mới để đọc class file version 71.
+`-B` enables batch mode and `-V` displays the Maven version. With Maven Wrapper, use `./mvnw` or `.\mvnw.cmd` instead of `mvn` depending on OS. Importantly, the runtime running `javap` must be new enough to read class-file version 71.
 
-**Đừng** cho rằng chọn toolchain thành công ở phase `validate` đã chứng minh mọi plugin chạy trên JDK 27. Hãy kiểm tra log test runner, Javadoc, code generator hoặc task tùy chỉnh nếu chúng cần Java cụ thể.
+**Do not** assume that successfully selecting a toolchain in the `validate` phase proves every plugin runs on JDK 27. Check test runner, Javadoc, code generator, or custom task logs if they require a specific Java version.
 
-### 11.5. Khóa wrapper, plugin và repository
+### 11.5. Pinning Wrapper, Plugins, and Repositories
 
-Toolchain version chỉ là một yếu tố của **build reproducibility**. Để giảm sự khác biệt giữa developer và CI:
+Toolchain version is only one factor of **build reproducibility**. To reduce differences between developers and CI:
 
-- **Gradle:** quản lý Wrapper distribution, kiểm tra distribution checksum khi dùng, cố định versions của plugins và dependencies khi phù hợp.
-- **Maven:** quản lý Maven Wrapper/phiên bản Maven, khai báo version của compiler/toolchains/test plugins, kiểm soát dependency versions.
-- Chỉ dùng artifact repositories/miền tải toolchain đã được phê duyệt; không mở nguồn tải JDK/JAR tùy ý cho mọi request build.
-- Cân nhắc dependency lock/verification, SBOM, build attestation và cơ chế provenance theo chính sách của tổ chức.
-- Ghi nhận JDK vendor, update version, OS và architecture của build agents khi cần tái hiện bug.
+- **Gradle:** manage Wrapper distribution, verify distribution checksums when used, pin plugin and dependency versions appropriately.
+- **Maven:** manage Maven Wrapper/Maven version, declare versions of compiler/toolchains/test plugins, control dependency versions.
+- Only use approved artifact repositories/toolchain download domains; do not allow arbitrary JDK/JAR download sources for every build request.
+- Consider dependency lock/verification, SBOM, build attestation, and provenance mechanisms per organization policy.
+- Record JDK vendor, update version, OS, and architecture of build agents when debugging bug reproduction.
 
-Không tự coi **major=27** là một cam kết reproducible byte-for-byte. Khác bản vá JDK, locale, timezone, plugin hoặc dependency vẫn có thể tạo hành vi khác nhau.
+Do not treat **major=27** as a byte-for-byte reproducibility guarantee. Differences in JDK patch level, locale, timezone, plugins, or dependencies can still produce different behaviors.
 
-## 12. Kiểm tra runtime đích bằng chính chương trình Java
+## 12. Checking Target Runtime from the Java Program Itself
 
-Một cách giúp smoke test xác nhận môi trường thực thi là đọc `Runtime.version()`:
+One way to help smoke tests verify the execution environment is reading `Runtime.version()`:
 
 ~~~~java
 public class RuntimeVersionCheck {
@@ -858,7 +858,7 @@ public class RuntimeVersionCheck {
 }
 ~~~~
 
-Điều kiện `feature != 27` là **chính sách của bài kiểm thử** khi muốn test đúng Java 27, không phải bắt buộc chung cho mọi ứng dụng. Nếu sản phẩm công bố hỗ trợ runtime **27 trở lên**, có thể dùng:
+The `feature != 27` condition is a **test policy** when you want to test specifically Java 27, not a universal requirement for every application. If a product announces support for runtime **27 or later**, you can use:
 
 ~~~~java
 if (Runtime.version().feature() < 27) {
@@ -866,48 +866,48 @@ if (Runtime.version().feature() < 27) {
 }
 ~~~~
 
-Phần mềm build bằng `--release 27` có thể chạy trên Java mới hơn **nếu** vẫn giữ tương thích và dependency phù hợp, nhưng phải kiểm thử các runtime được công bố hỗ trợ. Không suy ra mọi Java tương lai đều sẽ chạy mọi binary Java 27 trong mọi môi trường.
+Software built with `--release 27` can run on newer Java versions **if** it remains compatible and dependencies fit, though you must test against all advertised supported runtimes. Do not assume every future Java version will run every Java 27 binary in every environment.
 
-### 12.1. Kiểm thử phiên bản tối thiểu không phải kiểm thử toàn bộ tương thích
+### 12.1. Testing Minimum Version Is Not Testing Full Compatibility
 
-Code ở trên giúp phát hiện “đang chạy nhầm JVM”. Nó **không** phát hiện:
+The code above helps detect "running the wrong JVM." It **does not** detect:
 
-- Tất cả dependency dùng API không tương thích.
-- Khác biệt behavior của DB driver hoặc TLS provider.
-- Native library sai architecture.
-- Vấn đề module access/reflection.
-- Vấn đề concurrency hoặc khác biệt JIT/runtime.
+- All dependencies using incompatible APIs.
+- Behavioral differences in DB drivers or TLS providers.
+- Native libraries for the wrong architecture.
+- Module access/reflection issues.
+- Concurrency issues or JIT/runtime differences.
 
-Với production, cần test end-to-end/smoke thật cùng mô hình triển khai, không dừng ở kiểm tra version number.
+For production, real end-to-end/smoke tests matching the deployment model are needed, rather than stopping at a version number check.
 
-## 13. Ma trận lựa chọn cấu hình
+## 13. Configuration Selection Matrix
 
-| Mục tiêu | JDK toolchain | Compiler release | Test runtime | Lưu ý |
+| Goal | JDK Toolchain | Compiler Release | Test Runtime | Notes |
 | --- | --- | --- | --- | --- |
-| Ứng dụng chỉ cần Java 27 | **27** | **27** | 27 | Cấu hình mặc định của bài |
-| Library muốn hỗ trợ Java 21 dù đội dùng JDK 27 | **27** | **21** | 21 + 27 khi phù hợp | Kiểm tra dependencies có hỗ trợ 21 |
-| Một module yêu cầu Java 27, module core hỗ trợ 21 | Theo từng module | 27 / 21 | Theo từng artifact | Không ép module core lên 27 |
-| CI chạy Maven bằng JDK 21, compile code Java 27 | **27** qua toolchains | **27** | 27 | Maven JVM và compiler JVM khác nhau |
-| Gradle daemon chạy JDK 21, compile Java 27 | **27** qua Gradle toolchain | **27** | 27 | Yêu cầu Gradle có hỗ trợ tương ứng |
-| Chỉ đặt `JAVA_HOME=27`, không có toolchain/release | Không được ràng buộc | Không được ràng buộc | Không rõ | Khó lặp lại giữa các máy |
-| Muốn chạy Java 27 nhưng compiler chỉ là JDK 21 | Không phù hợp | `27` không được hỗ trợ | — | Cần cung cấp compiler Java 27 |
+| Application needs Java 27 only | **27** | **27** | 27 | Default configuration for this lesson |
+| Library wants to support Java 21 even though team uses JDK 27 | **27** | **21** | 21 + 27 as appropriate | Verify dependencies support 21 |
+| One module requires Java 27, core module supports 21 | Per module | 27 / 21 | Per artifact | Do not force core module up to 27 |
+| CI runs Maven on JDK 21, compiles Java 27 code | **27** via toolchains | **27** | 27 | Maven JVM and compiler JVM differ |
+| Gradle daemon runs JDK 21, compiles Java 27 | **27** via Gradle toolchain | **27** | 27 | Requires compatible Gradle support |
+| Only sets `JAVA_HOME=27`, no toolchain/release | Unconstrained | Unconstrained | Unclear | Hard to repeat across machines |
+| Wants Java 27 while compiler is only JDK 21 | Unsuitable | `27` unsupported | — | Must provide a Java 27 compiler |
 
-Để chọn đúng, hãy bắt đầu từ **hợp đồng runtime của sản phẩm**, rồi mới xác định toolchain và release. Không chọn release theo JDK “tình cờ được cài gần nhất”.
+To choose correctly, start from the **product's runtime contract**, then determine the toolchain and release. Do not choose a release based on whichever JDK happens to be "installed closest."
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Troubleshooting Common Errors
 
-### 14.1. `invalid target release: 27` hoặc `release version 27 not supported`
+### 14.1. `invalid target release: 27` or `release version 27 not supported`
 
-**Triệu chứng:** compiler từ chối mục tiêu Java 27 dù POM/Gradle script đã khai báo 27.
+**Symptom:** the compiler rejects the Java 27 target even though the POM/Gradle script declared 27.
 
-**Nguyên nhân thường gặp:**
+**Common causes:**
 
-- Compiler thực tế là JDK **nhỏ hơn 27**.
-- Gradle/Maven không chọn được toolchain JDK 27 nên vẫn dùng compiler từ build JVM.
-- IDE dùng Java compiler khác với CLI.
-- Plugin không hỗ trợ phát hành Java 27 hoặc truyền flags không đúng.
+- The actual compiler is a JDK **older than 27**.
+- Gradle/Maven failed to select a JDK 27 toolchain and fell back to the build JVM's compiler.
+- The IDE uses a different Java compiler than the CLI.
+- A plugin does not support the Java 27 release or passes incorrect flags.
 
-**Cách điều tra:**
+**How to investigate:**
 
 ~~~~text
 javac --version
@@ -924,38 +924,38 @@ mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:display-discovered-jd
 mvn -X compile
 ~~~~
 
-**Cách sửa:** cung cấp JDK 27 thực sự và chọn nó qua toolchain được hỗ trợ, hoặc nâng công cụ build tương thích. Không đổi `--release 27` xuống 21 chỉ để build tạm chạy nếu sản phẩm phải sử dụng Java 27.
+**How to fix:** provide an actual JDK 27 and select it via a supported toolchain, or upgrade to a compatible build tool. Do not change `--release 27` down to 21 just to make a build temporarily pass if the product must use Java 27.
 
-### 14.2. Gradle báo không tìm được matching toolchain
+### 14.2. Gradle Reports No Matching Toolchain Found
 
-Ví dụ nội dung lỗi thường có ý nghĩa “No matching toolchains found” hoặc “No locally installed toolchains match requested specification”.
+Example error messages typically mean "No matching toolchains found" or "No locally installed toolchains match requested specification".
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. JDK 27 đã được cài trên máy/CI hay chưa?
-2. `./gradlew -q javaToolchains` có phát hiện installation JDK 27?
-3. Đường dẫn JDK trỏ tới **JDK đầy đủ** hay chỉ JRE?
-4. Nếu muốn tự download, đã có **toolchain resolver repository** được cấu hình trong Gradle settings chưa?
-5. Mạng và quyền tải artifact có cho phép không?
-6. Phiên bản Gradle có hỗ trợ Java 27 chưa?
-7. Gradle daemon có cache cấu hình JDK cũ không?
+1. Is JDK 27 installed on the machine/CI?
+2. Does `./gradlew -q javaToolchains` detect the JDK 27 installation?
+3. Does the JDK path point to a **full JDK** or only a JRE?
+4. If auto-download is desired, is a **toolchain resolver repository** configured in Gradle settings?
+5. Do network and artifact download permissions allow it?
+6. Does the Gradle version support Java 27?
+7. Has the Gradle daemon cached an old JDK configuration?
 
-Không khắc phục bằng cách xóa ngẫu nhiên Gradle caches hoặc thêm một URL tải không tin cậy. Hãy xem rõ lỗi discovery/provisioning và sửa đúng nguồn.
+Do not fix this by randomly deleting Gradle caches or adding an untrusted download URL. Inspect the discovery/provisioning error clearly and fix the true cause.
 
-### 14.3. Maven `mvn --version` báo JDK 21 dù POM chọn 27
+### 14.3. Maven `mvn --version` Reports JDK 21 Even Though POM Selects 27
 
-Điều này **không nhất thiết sai**: Maven Toolchains Plugin có thể chọn compiler JDK 27 khác với JVM chạy Maven. Xác nhận plugin `select-jdk-toolchain` thực thi ở phase `validate` và Maven Compiler Plugin sử dụng toolchain đã chọn.
+This is **not necessarily wrong**: the Maven Toolchains Plugin can select compiler JDK 27 separately from the JVM running Maven. Confirm `select-jdk-toolchain` executes in the `validate` phase and that the Maven Compiler Plugin uses the selected toolchain.
 
-Tuy nhiên, nếu một plugin build/test nào đó **không hỗ trợ toolchain**, nó có thể vẫn chạy bằng JDK 21 và gặp lỗi với Java 27. Đây là vấn đề plugin/task-specific, không nên kết luận toàn bộ Maven build đã chạy JDK 27.
+However, if a particular build/test plugin **does not support toolchains**, it may still run on JDK 21 and fail on Java 27 code. That is a plugin/task-specific issue; do not assume the entire Maven build ran on JDK 27.
 
-### 14.4. `UnsupportedClassVersionError` lúc chạy
+### 14.4. `UnsupportedClassVersionError` at Runtime
 
-Một runtime quá cũ có thể báo đã gặp class file major version **71** nhưng chỉ hỗ trợ đến một major version thấp hơn.
+An older runtime may report encountering class-file major version **71** while only supporting up to a lower major version.
 
-Ví dụ:
+Example:
 
 ~~~~text
-Ứng dụng được biên dịch release 27
+Application compiled with release 27
           |
           v
     java -version -> 21
@@ -964,36 +964,36 @@ Ví dụ:
 UnsupportedClassVersionError
 ~~~~
 
-**Hướng xử lý:** chạy ứng dụng bằng JVM phù hợp **Java 27** hoặc thay đổi mục tiêu release và dependencies nếu hợp đồng sản phẩm thực sự chỉ cần Java thấp hơn. Không thể sửa lỗi bằng `-Xmx`, thay classpath ngẫu nhiên hoặc đổi tên JAR.
+**Resolution:** run the application on a **Java 27**-compatible JVM, or change the release target and dependencies if the product contract truly only requires a lower Java version. You cannot fix this with `-Xmx`, changing the classpath arbitrarily, or renaming the JAR.
 
-Lưu ý đôi khi **chính dependency** chứ không phải lớp do project biên dịch mang class file version cao hơn. Đọc thông báo tên class và kiểm tra cả dependency graph.
+Note that sometimes **a dependency itself**, rather than classes compiled by the project, carries the higher class-file version. Read the class name in the error message and inspect the entire dependency graph.
 
-### 14.5. Build thành công nhưng test thất bại vì Java version
+### 14.5. Build Succeeds but Tests Fail Due to Java Version
 
-Kiểm tra:
+Check:
 
-- JVM được test runner thực sự sử dụng (không chỉ JVM chạy Maven/Gradle).
-- Các plugin fork JVM có nhận toolchain không.
-- Unit test và integration test có cấu hình launch khác nhau không.
-- Có annotation agent/instrumentation dùng bytecode parser chưa hỗ trợ Java 27 không.
-- Có dependency native hoặc JDK internal API không tương thích không.
+- The JVM actually used by the test runner (not just the JVM running Maven/Gradle).
+- Whether plugins that fork a JVM respect the toolchain.
+- Whether unit tests and integration tests have different launch configurations.
+- Whether any annotation agent/instrumentation uses a bytecode parser that does not yet support Java 27.
+- Whether there are incompatible native dependencies or JDK internal API usages.
 
-**Không bỏ toàn bộ test bằng `-DskipTests` hoặc `-x test` rồi coi build đạt yêu cầu.** Có thể dùng cách đó cho chẩn đoán giới hạn, nhưng phát hành cần pipeline kiểm thử đúng runtime.
+**Do not skip all tests with `-DskipTests` or `-x test` and consider the build passing.** That can be used for limited diagnosis, but releasing requires a pipeline tested on the right runtime.
 
-### 14.6. `--release 21` nhưng code gọi API Java 24+
+### 14.6. `--release 21` While Code Calls Java 24+ APIs
 
-Nếu compiler báo không tìm thấy `Gatherers` khi build với `--release 21`, đó thường là **hành vi đúng**: API này được bổ sung ở một release mới hơn 21. Hãy quyết định:
+If the compiler reports it cannot find `Gatherers` when building with `--release 21`, that is usually **correct behavior**: this API was added in a release newer than 21. Decide:
 
-- **Giữ hỗ trợ Java 21:** thay code bằng API đã có trong Java 21 hoặc implementation tương thích.
-- **Chuyển sản phẩm lên Java 27:** đổi hợp đồng target thành 27, nâng dependencies và CI/runtime rồi kiểm thử.
+- **Keep Java 21 support:** replace the code with APIs available in Java 21 or a compatible implementation.
+- **Move product to Java 27:** change the target contract to 27, upgrade dependencies and CI/runtime, and test.
 
-Không chuyển sang cặp `--source 21 --target 21` để lách kiểm tra API. Cách đó có thể tạo artifact trông như tương thích Java 21 nhưng nổ `NoSuchMethodError` hoặc `NoClassDefFoundError` khi chạy trên Java 21.
+Do not switch to `--source 21 --target 21` to bypass API checks. That can produce an artifact that appears Java 21-compatible but blows up with `NoSuchMethodError` or `NoClassDefFoundError` when run on Java 21.
 
-### 14.7. Compiler flags mâu thuẫn
+### 14.7. Conflicting Compiler Flags
 
-Không kết hợp `--release` với `--source` hoặc `--target` như các compiler options độc lập trong cùng invocation. Khi Gradle/Maven plugin cấu hình một release mà plugin khác thêm flags cũ, hãy **hợp nhất về một policy duy nhất**.
+Do not combine `--release` with `--source` or `--target` as independent compiler options in the same invocation. When a Gradle/Maven plugin configures a release while another plugin adds old flags, **consolidate onto a single policy**.
 
-Trong Gradle, ưu tiên:
+In Gradle, prefer:
 
 ~~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -1001,7 +1001,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~~
 
-Trong Maven 3:
+In Maven 3:
 
 ~~~~xml
 <properties>
@@ -1009,109 +1009,109 @@ Trong Maven 3:
 </properties>
 ~~~~
 
-Không bổ sung các flags `-source`/`-target` thừa từ một cấu hình sao chép cũ nếu không có yêu cầu tương thích đặc biệt.
+Do not add redundant `-source`/`-target` flags from a copied legacy configuration unless there is a special compatibility requirement.
 
-## 15. Các bẫy cần tránh khi bảo trì cấu hình Java 27
+## 15. Traps to Avoid When Maintaining Java 27 Configurations
 
-| Bẫy | Hậu quả | Cách làm đúng |
+| Trap | Consequence | Correct Practice |
 | --- | --- | --- |
-| Chỉ cập nhật `JAVA_HOME` của developer | CI và IDE có thể dùng JDK khác | Khai báo toolchain và release trong project |
-| Chỉ đặt `sourceCompatibility=27` | Không ràng buộc chắc API/target/compiler như `--release` | Dùng toolchain + `options.release` |
-| Chỉ đặt `targetCompatibility=27` | Compiler/JDK/API có thể không đồng bộ | Dùng `--release` |
-| Chỉ thêm `maven.compiler.release=27` khi Maven dùng JDK 21 | Compiler JDK21 không hỗ trợ release 27 | Chọn JDK27 bằng Maven toolchain |
-| Dùng Gradle cũ với JDK 27 | Có thể lỗi daemon hoặc toolchain chưa được hỗ trợ | Kiểm tra compatibility matrix, dùng Gradle 9.8+ phù hợp |
-| Dùng Gradle Wrapper nhưng không khai báo Java toolchain | Gradle version được khóa nhưng compiler vẫn có thể khác | Dùng cả Wrapper và toolchain |
-| Nghĩ Gradle luôn tự tải JDK | Thiếu resolver/repository thì provisioning không hoạt động | Cấu hình resolver hoặc cài sẵn JDK |
-| Chỉ chạy `./gradlew --version` | Chỉ thấy JVM chạy Gradle | Kiểm tra `javaToolchains` và compile log |
-| Chỉ chạy `mvn --version` | Chỉ thấy JVM chạy Maven | Kiểm tra selected toolchain/compiler |
-| Đặt version range toolchain quá rộng | CI có thể chọn JDK khác major mong muốn | Dùng `[27,28)` hoặc tiêu chí tương đương |
-| Dùng `--release 21` nhưng dependency yêu cầu JDK27 | Runtime21 không tải được dependency | Kiểm tra bytecode và dependency minimum Java |
-| Coi compile thành công là đã chạy test trên Java27 | Test runner có thể dùng JVM khác | Xác nhận test JVM/smoke deployment |
-| Bật `--enable-preview` để biên dịch lỗi | Đưa API preview vào sản phẩm không có chủ đích | Giữ cấu hình stable, sửa đúng code/version |
-| Hardcode JDK installation path trong script chung | Khó chạy trên OS/CI khác | Sử dụng discovery/biến môi trường được chuẩn hóa |
-| Cho compiler JDK27 chạy với plugin bytecode cũ | Plugin có thể không hiểu class file 71 | Kiểm tra hỗ trợ và nâng plugin |
-| Dùng JDK từ nguồn tải chưa kiểm chứng | Nguy cơ chuỗi cung ứng | Kiểm soát distribution, checksum và provenance |
-| Không quản lý Maven/Gradle plugin versions | Kết quả build khác theo môi trường | Pin plugin/wrapper/dependency versions |
-| Thay compiler target trong một module core để sửa lỗi module khác | Phá vỡ tương thích của core | Tách release theo module và ràng buộc dependency đúng |
+| Updating only developer `JAVA_HOME` | CI and IDE may use different JDKs | Declare toolchain and release in the project |
+| Setting only `sourceCompatibility=27` | Does not strictly constrain API/target/compiler like `--release` | Use toolchain + `options.release` |
+| Setting only `targetCompatibility=27` | Compiler/JDK/APIs may be out of sync | Use `--release` |
+| Adding only `maven.compiler.release=27` when Maven uses JDK 21 | JDK 21 compiler does not support release 27 | Select JDK 27 via Maven toolchain |
+| Using old Gradle with JDK 27 | Daemon failures or unsupported toolchain | Check compatibility matrix, use compatible Gradle 9.8+ |
+| Using Gradle Wrapper without declaring Java toolchain | Gradle version is pinned, but compiler can still vary | Use both Wrapper and toolchain |
+| Assuming Gradle always auto-downloads JDKs | Without resolver/repository, provisioning will not run | Configure resolver or pre-install JDK |
+| Running only `./gradlew --version` | Only shows JVM running Gradle | Check `javaToolchains` and compile logs |
+| Running only `mvn --version` | Only shows JVM running Maven | Check selected toolchain/compiler |
+| Setting an overly broad toolchain version range | CI may pick a different major JDK than intended | Use `[27,28)` or equivalent criteria |
+| Using `--release 21` while a dependency requires JDK 27 | Java 21 runtime cannot load dependency | Check bytecode and dependency minimum Java |
+| Treating compile success as tested on Java 27 | Test runner might use a different JVM | Verify test JVM/smoke deployment |
+| Enabling `--enable-preview` to compile errors | Unintentionally ships preview APIs to production | Keep config stable, fix code/version properly |
+| Hardcoding JDK installation paths in shared scripts | Fails across OS/CI environments | Use discovery/standardized environment variables |
+| Running JDK 27 compiler with old bytecode plugins | Plugins may not understand class file 71 | Check support and upgrade plugins |
+| Using JDKs from unverified download sources | Supply-chain risk | Control distribution, checksum, and provenance |
+| Not managing Maven/Gradle plugin versions | Build results differ across environments | Pin plugin/wrapper/dependency versions |
+| Changing compiler target in a core module to fix another module's error | Breaks core compatibility | Separate release per module and constrain dependencies properly |
 
-## 16. Bài tập thực hành có kiểm chứng
+## 16. Verifiable Hands-On Exercises
 
-### Bài tập A — Phân biệt compiler JDK với release
+### Exercise A — Distinguishing Compiler JDK from Release
 
-1. Cài **JDK 27** trong môi trường test.
-2. Tạo `ReleaseDemo.java` ở mục 2.
-3. Chạy `javac --release 27 ReleaseDemo.java`; ghi nhận mã biên dịch thành công.
-4. Chạy `javap -verbose ReleaseDemo`; xác nhận `major version: 71`.
-5. Đổi `--release 21` khi compile nguồn có `Gatherers`; quan sát compiler từ chối API chưa có trên Java 21.
+1. Install **JDK 27** in a test environment.
+2. Create `ReleaseDemo.java` from section 2.
+3. Run `javac --release 27 ReleaseDemo.java`; confirm successful compilation.
+4. Run `javap -verbose ReleaseDemo`; verify `major version: 71`.
+5. Switch to `--release 21` when compiling source with `Gatherers`; observe the compiler rejecting an API absent from Java 21.
 
-**Kết luận mong đợi:** `--release` không chỉ ảnh hưởng bytecode, nó còn chặn sử dụng API nền tảng ngoài hợp đồng release.
+**Expected conclusion:** `--release` not only affects bytecode, it also blocks using platform APIs outside the release contract.
 
-### Bài tập B — Gradle tách daemon JVM và toolchain
+### Exercise B — Gradle Separating Daemon JVM and Toolchain
 
-1. Dùng Gradle Wrapper version có hỗ trợ Java 27.
-2. Khai báo `JavaLanguageVersion.of(27)` trong `build.gradle.kts`.
-3. Khai báo `options.release.set(27)`.
-4. Chạy `./gradlew --version` và `./gradlew -q javaToolchains`.
-5. Chạy `./gradlew compileJava --info`.
-6. Ghi lại **JVM daemon** và **compiler toolchain** thực sự được dùng.
+1. Use a Gradle Wrapper version supporting Java 27.
+2. Declare `JavaLanguageVersion.of(27)` in `build.gradle.kts`.
+3. Declare `options.release.set(27)`.
+4. Run `./gradlew --version` and `./gradlew -q javaToolchains`.
+5. Run `./gradlew compileJava --info`.
+6. Record the **daemon JVM** and **compiler toolchain** actually used.
 
-**Kết luận mong đợi:** version chạy Gradle và version được compiler task sử dụng là hai thuộc tính cần kiểm tra riêng.
+**Expected conclusion:** the version running Gradle and the version used by compiler tasks are two properties that must be checked separately.
 
-### Bài tập C — Maven Toolchains Plugin
+### Exercise C — Maven Toolchains Plugin
 
-1. Có sẵn **JDK 27** trong máy/CI.
-2. Sử dụng POM ở mục 9 với Maven 3 và plugins đã khai báo.
-3. Chạy `display-discovered-jdk-toolchains`.
-4. Chạy `mvn -B -V clean verify`.
-5. Kiểm tra log `select-jdk-toolchain` và compiler release.
+1. Have **JDK 27** available on the machine/CI.
+2. Use the POM in section 9 with Maven 3 and the declared plugins.
+3. Run `display-discovered-jdk-toolchains`.
+4. Run `mvn -B -V clean verify`.
+5. Check the `select-jdk-toolchain` log and compiler release.
 
-**Kết luận mong đợi:** Maven có thể chạy trên một JVM khác nhưng compiler được chọn vẫn là JDK 27.
+**Expected conclusion:** Maven can run on a different JVM while the selected compiler remains JDK 27.
 
-### Bài tập D — Đảm bảo tương thích Java 21
+### Exercise D — Ensuring Java 21 Compatibility
 
-1. Giữ compiler toolchain JDK 27.
-2. Đổi target của một module library từ `--release 27` sang `--release 21`.
-3. Cố biên dịch code sử dụng `Gatherers`; xem lỗi vì Java 21 chưa có API này.
-4. Thay bằng code chỉ sử dụng API Java 21.
-5. Chạy test của library trên JVM 21 và xác minh toàn bộ dependencies tương thích.
+1. Keep the JDK 27 compiler toolchain.
+2. Change the target of a library module from `--release 27` to `--release 21`.
+3. Attempt to compile code using `Gatherers`; observe the error because Java 21 lacks this API.
+4. Replace with code using only Java 21 APIs.
+5. Run the library's tests on JVM 21 and verify all dependencies are compatible.
 
-**Kết luận mong đợi:** việc chặn API mới hơn là tính năng bảo vệ tương thích, không phải một “vấn đề của Gradle/Maven” cần lách qua.
+**Expected conclusion:** blocking newer APIs is a compatibility protection feature, not a "Gradle/Maven problem" to work around.
 
-## 17. Checklist trước khi phát hành Java 27
+## 17. Pre-Release Checklist for Java 27
 
-- [ ] Đã xác định **minimum supported Java runtime** thật sự của sản phẩm.
-- [ ] Có Java 27 JDK/compiler được quản trị, không chỉ JRE hoặc biến môi trường mơ hồ.
-- [ ] Gradle Wrapper/Maven version hỗ trợ Java 27.
-- [ ] Gradle toolchain hoặc Maven Toolchains Plugin chọn đúng JDK 27.
-- [ ] Compiler release được khai báo tường minh bằng `--release 27` hoặc cấu hình plugin tương đương.
-- [ ] Không trộn `--release` với các cặp source/target flags mâu thuẫn.
-- [ ] IDE, CLI và CI có chính sách đồng nhất về toolchain/compilation.
-- [ ] Đã xem compiler/toolchain logs; không chỉ xem JVM chạy build tool.
-- [ ] Main classes, test classes và generated classes được biên dịch theo target đúng.
-- [ ] Test runner và integration/smoke environment dùng runtime Java 27.
-- [ ] Mọi runtime dependencies hỗ trợ Java 27 hoặc minimum release công bố.
-- [ ] Annotation processors, bytecode tools, coverage và test plugins hiểu Java 27.
-- [ ] Có kiểm tra class file version khi cần chứng minh compatibility.
-- [ ] Toolchain provisioning đến từ repository/JDK distribution được phê duyệt.
-- [ ] Gradle/Maven Wrapper và plugin/dependency versions được quản lý.
-- [ ] Không bật preview features chỉ để vượt compiler errors.
-- [ ] Nếu build đa module/đa release, từng module có target nhất quán với API mà nó công bố.
-- [ ] CI ghi nhận đủ thông tin để điều tra sai khác OS, vendor, architecture và JDK patch.
-- [ ] Có kiểm thử thật trên JVM mà artifact sẽ được triển khai.
+- [ ] Identified the product's actual **minimum supported Java runtime**.
+- [ ] Managed Java 27 JDK/compiler available, not just a JRE or ambiguous environment variable.
+- [ ] Gradle Wrapper/Maven version supports Java 27.
+- [ ] Gradle toolchain or Maven Toolchains Plugin selects JDK 27 properly.
+- [ ] Compiler release is explicitly declared via `--release 27` or equivalent plugin configuration.
+- [ ] Do not mix `--release` with conflicting source/target flag pairs.
+- [ ] IDE, CLI, and CI share a consistent toolchain/compilation policy.
+- [ ] Inspected compiler/toolchain logs; not only the JVM running the build tool.
+- [ ] Main classes, test classes, and generated classes are compiled with the right target.
+- [ ] Test runner and integration/smoke environments use the Java 27 runtime.
+- [ ] All runtime dependencies support Java 27 or the advertised minimum release.
+- [ ] Annotation processors, bytecode tools, coverage, and test plugins understand Java 27.
+- [ ] Class-file version checks performed when compatibility proof is needed.
+- [ ] Toolchain provisioning comes from approved repositories/JDK distributions.
+- [ ] Gradle/Maven Wrapper and plugin/dependency versions are managed.
+- [ ] Preview features are not enabled merely to bypass compiler errors.
+- [ ] In multi-module/multi-release builds, each module's target aligns with its published API.
+- [ ] CI records enough details to investigate OS, vendor, architecture, and JDK patch discrepancies.
+- [ ] Actually tested on the JVM where the artifact will be deployed.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
-- [Oracle Java SE 27 — `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release`, `--source`, `--target`, giới hạn API nền tảng và những tùy chọn xung đột.
-- [Oracle Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): lý do preview cần bật riêng; phạm vi bài này không sử dụng preview.
-- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): những thay đổi và trạng thái bản Java 27.
-- [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): hỗ trợ Java 27 cho Gradle runtime/toolchains từ 9.8.0.
-- [Gradle 9.8.0 Release Notes](https://docs.gradle.org/9.8.0/release-notes.html): ngày phát hành và hỗ trợ Java 27.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): `java.toolchain`, `JavaCompile.options.release`, auto-detection, auto-provisioning và debug.
-- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): so sánh toolchains, compiler release và source/target compatibility.
-- [Apache Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html): `maven.compiler.release` và API compatibility.
-- [Apache Maven — Compiler Plugin 3.x](https://maven.apache.org/plugins/maven-compiler-plugin/): version Compiler Plugin và hướng dẫn cấu hình.
-- [Apache Maven — Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/): chọn JDK độc lập với Maven runtime.
-- [Apache Maven — JDK Discovery Mechanism](https://maven.apache.org/plugins/maven-toolchains-plugin/toolchains/jdk-discovery.html): phát hiện installation, `toolchain.jdk.version` và `select-jdk-toolchain`.
-- [Apache Maven — Surefire with Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains): JVM dùng để chạy unit tests.
+- [Oracle Java SE 27 — `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release`, `--source`, `--target`, platform API restrictions, and conflicting options.
+- [Oracle Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): why preview needs separate opt-in; this lesson does not use preview.
+- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): changes and status of the Java 27 release.
+- [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Java 27 support for Gradle runtime/toolchains starting at 9.8.0.
+- [Gradle 9.8.0 Release Notes](https://docs.gradle.org/9.8.0/release-notes.html): release date and Java 27 support.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): `java.toolchain`, `JavaCompile.options.release`, auto-detection, auto-provisioning, and debugging.
+- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): comparing toolchains, compiler release, and source/target compatibility.
+- [Apache Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html): `maven.compiler.release` and API compatibility.
+- [Apache Maven — Compiler Plugin 3.x](https://maven.apache.org/plugins/maven-compiler-plugin/): Compiler Plugin versions and configuration guide.
+- [Apache Maven — Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/): selecting a JDK independent of the Maven runtime.
+- [Apache Maven — JDK Discovery Mechanism](https://maven.apache.org/plugins/maven-toolchains-plugin/toolchains/jdk-discovery.html): discovering installations, `toolchain.jdk.version`, and `select-jdk-toolchain`.
+- [Apache Maven — Surefire with Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains): JVM used to run unit tests.
 
-**Kết luận:** Một dự án **Java 27** đáng tin cậy không chỉ cần `java --version` trả về 27 ở máy lập trình. Hãy khai báo **JDK toolchain** để biết compiler nào được chọn, đặt **`--release 27`** để ràng buộc ngôn ngữ/bytecode/API, quản lý version **Gradle/Maven và plugins**, rồi **kiểm thử trên runtime đích** cùng dependencies thực tế. Với Gradle, dùng `JavaLanguageVersion.of(27)` và `options.release.set(27)` trên bản Gradle hỗ trợ; với Maven 3, dùng `maven.compiler.release` cùng Maven Toolchains Plugin khi muốn chọn JDK 27 độc lập với JVM chạy Maven. Phân biệt rõ **build JVM – compiler JDK – release – test/runtime** là nền tảng để tránh build không nhất quán giữa IDE, CI và production.
+**Conclusion:** A reliable **Java 27** project needs more than `java --version` returning 27 on a developer's machine. Declare the **JDK toolchain** to specify which compiler is selected, set **`--release 27`** to constrain language/bytecode/APIs, manage **Gradle/Maven and plugin** versions, and **test on the target runtime** with real dependencies. With Gradle, use `JavaLanguageVersion.of(27)` and `options.release.set(27)` on a supported Gradle version; with Maven 3, use `maven.compiler.release` together with the Maven Toolchains Plugin when selecting JDK 27 independently of the JVM running Maven. Clearly separating **build JVM – compiler JDK – release – test/runtime** is the foundation for avoiding inconsistent builds across IDE, CI, and production.

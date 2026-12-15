@@ -1,12 +1,12 @@
-# Đường dẫn socket, hệ tệp mặc định và giới hạn độ dài theo nền tảng
+# Socket Paths, the Default Filesystem, and Platform Length Limits
 
-Unix-domain socket là cơ chế giao tiếp liên tiến trình (IPC) trên cùng máy, dùng địa chỉ gắn với không gian tên cục bộ thay vì địa chỉ IP và cổng TCP. Từ Java 16, NIO cung cấp `UnixDomainSocketAddress` cùng khả năng mở `SocketChannel` và `ServerSocketChannel` với `StandardProtocolFamily.UNIX`.
+Unix-domain sockets are a same-host inter-process communication (IPC) mechanism using addresses tied to a local namespace instead of IP addresses and TCP ports. Since Java 16, NIO provides `UnixDomainSocketAddress` along with the ability to open `SocketChannel` and `ServerSocketChannel` with `StandardProtocolFamily.UNIX`.
 
-Địa chỉ Unix-domain socket dạng pathname gắn với một đường dẫn trong hệ tệp. Vì vậy, server và client phải thống nhất cùng một đường dẫn, quyền truy cập vào thư mục chứa socket phải được quản lý phù hợp, và đường dẫn phải nằm trong giới hạn mà hệ điều hành hỗ trợ. Java không quy định một độ dài pathname tối đa chung cho mọi nền tảng.
+A pathname-based Unix-domain socket address is tied to a path in the filesystem. Therefore, the server and client must agree on the same path, access permissions for the directory containing the socket must be managed properly, and the path must stay within limits supported by the operating system. Java does not specify a universal maximum pathname length across all platforms.
 
-## 1. Địa chỉ Unix-domain socket là một Path
+## 1. A Unix-Domain Socket Address Is a Path
 
-Java biểu diễn địa chỉ pathname bằng `UnixDomainSocketAddress`:
+Java represents a pathname address using `UnixDomainSocketAddress`:
 
 ```java
 import java.net.UnixDomainSocketAddress;
@@ -16,17 +16,17 @@ Path socketPath = Path.of("/tmp/my-service.sock");
 UnixDomainSocketAddress address = UnixDomainSocketAddress.of(socketPath);
 ```
 
-`UnixDomainSocketAddress` là đối tượng địa chỉ dùng khi bind hoặc connect. Việc tạo `Path` hay `UnixDomainSocketAddress` không tự tạo socket file và cũng không mở kết nối. Socket file được hệ điều hành tạo khi server bind thành công vào địa chỉ pathname.
+`UnixDomainSocketAddress` is the address object used when binding or connecting. Creating a `Path` or `UnixDomainSocketAddress` does not automatically create a socket file, nor does it open a connection. The socket file is created by the operating system when the server binds successfully to the pathname address.
 
-`Path.of(...)` tạo `Path` bằng hệ tệp mặc định của JVM. Với ứng dụng Java thông thường chạy trên hệ điều hành, đây là lựa chọn phù hợp để tham chiếu pathname mà native Unix-domain socket provider sẽ sử dụng. `UnixDomainSocketAddress.of(String)` cũng chuyển chuỗi thành `Path` qua hệ tệp mặc định. Nếu ứng dụng dùng filesystem provider tùy chỉnh, không nên giả định đường dẫn ảo của provider đó tương ứng với pathname mà hệ điều hành nhìn thấy.
+`Path.of(...)` creates a `Path` using the JVM's default filesystem. For ordinary Java applications running on an operating system, this is the right choice for referencing the pathname that the native Unix-domain socket provider will use. `UnixDomainSocketAddress.of(String)` also converts the string to a `Path` via the default filesystem. If an application uses a custom filesystem provider, do not assume a virtual path from that provider corresponds to a pathname visible to the operating system.
 
-Không truyền URI như `file:///tmp/my-service.sock` vào API này. Hãy truyền đường dẫn hệ tệp như `/tmp/my-service.sock` hoặc một `Path` được tạo từ đường dẫn đó.
+Do not pass a URI such as `file:///tmp/my-service.sock` into this API. Pass a filesystem path such as `/tmp/my-service.sock` or a `Path` created from that path.
 
-## 2. Dùng đường dẫn tuyệt đối để server và client thống nhất
+## 2. Use Absolute Paths So Server and Client Agree
 
-Đường dẫn tương đối được diễn giải dựa trên working directory của tiến trình. Nếu server và client được khởi chạy từ hai thư mục khác nhau, cùng một chuỗi tương đối có thể trỏ tới hai vị trí khác nhau.
+Relative paths are interpreted against a process's working directory. If the server and client are launched from two different directories, the same relative string can point to two different locations.
 
-Hãy chuẩn hóa thành đường dẫn tuyệt đối trước khi tạo địa chỉ:
+Normalize to an absolute path before creating the address:
 
 ```java
 import java.net.UnixDomainSocketAddress;
@@ -39,15 +39,15 @@ Path socketPath = Path.of("run", "my-service.sock")
 UnixDomainSocketAddress address = UnixDomainSocketAddress.of(socketPath);
 ```
 
-- `toAbsolutePath()` tạo đường dẫn tuyệt đối theo working directory hiện tại nếu đường dẫn ban đầu là tương đối.
-- `normalize()` loại bỏ các thành phần `.` và `..` về mặt cú pháp.
-- `normalize()` không kiểm tra sự tồn tại của file và không giải quyết symbolic link.
+- `toAbsolutePath()` produces an absolute path relative to the current working directory if the original path is relative.
+- `normalize()` syntactically removes `.` and `..` elements.
+- `normalize()` does not check file existence and does not resolve symbolic links.
 
-Trong môi trường production, nên lấy thư mục socket từ cấu hình triển khai ổn định, rồi dùng cùng cấu hình cho server và client. Không dựa vào working directory tình cờ do IDE, service manager hoặc script khởi chạy cung cấp.
+In production environments, retrieve the socket directory from stable deployment configuration, and use the same configuration for both server and client. Do not rely on an accidental working directory supplied by an IDE, service manager, or launch script.
 
-## 3. Tạo thư mục cha trước khi bind
+## 3. Create the Parent Directory Before Binding
 
-Socket pathname nằm trong hệ tệp, nên thư mục cha phải tồn tại và tiến trình server phải có quyền tạo entry tại đó:
+A socket pathname resides in the filesystem, so the parent directory must exist and the server process must have permission to create entries there:
 
 ```java
 import java.io.IOException;
@@ -67,19 +67,19 @@ class UnixSocketServerSetup {
         try (ServerSocketChannel server = ServerSocketChannel.open(
                 StandardProtocolFamily.UNIX)) {
             server.bind(address);
-            // Server đã bind thành công; có thể accept kết nối tại đây.
+            // Server bound successfully; can accept connections here.
         }
     }
 }
 ```
 
-Đây là phần khởi tạo minh họa. Trong ứng dụng thật, server channel cần được giữ mở trong suốt thời gian phục vụ và gọi `accept()` trong vòng đời của server; đóng channel ngay sau `bind()` sẽ kết thúc listener.
+This is an illustrative setup snippet. In a real application, the server channel must stay open throughout the serving lifetime and call `accept()` during the server's lifecycle; closing the channel right after `bind()` terminates the listener.
 
-`Files.createDirectories()` tạo các thư mục còn thiếu. Nó không đặt chính sách bảo mật cho thư mục. Với socket dùng nội bộ, hãy đặt socket trong thư mục do ứng dụng sở hữu và giới hạn quyền truy cập bằng permission hoặc ACL phù hợp. Tránh đặt socket trong thư mục dùng chung có quyền ghi rộng, nơi tiến trình khác có thể thay thế hoặc chiếm pathname.
+`Files.createDirectories()` creates missing directories. It does not set a security policy on the directory. For internal sockets, place the socket in an application-owned directory and restrict access using appropriate permissions or ACLs. Avoid placing sockets in shared directories with broad write permissions where other processes could replace or hijack the pathname.
 
-## 4. Server và client phải dùng cùng pathname
+## 4. Server and Client Must Use the Same Pathname
 
-Ví dụ dưới đây minh họa server bind và client connect bằng cùng một `Path`. Server chấp nhận một kết nối, đọc một ít dữ liệu rồi đóng:
+The example below illustrates a server binding and a client connecting using the same `Path`. The server accepts one connection, reads some data, and closes:
 
 ```java
 import java.io.IOException;
@@ -115,7 +115,7 @@ class UnixDomainSocketExample {
                 }
             }
         } finally {
-            // Chỉ xóa pathname nếu chính lần chạy này đã bind thành công.
+            // Only delete the pathname if this run bound successfully.
             if (bound) {
                 Files.deleteIfExists(SOCKET_PATH);
             }
@@ -134,29 +134,29 @@ class UnixDomainSocketExample {
 }
 ```
 
-Chạy `runServer()` trong một tiến trình trước, sau đó chạy `runClient()` trong tiến trình khác. Cả hai phải dùng cùng pathname tuyệt đối. Ví dụ này chỉ đọc một lần để minh họa; giao thức thực tế cần quy định framing, xử lý partial read, timeout, xác thực peer và vòng lặp phục vụ nhiều client.
+Run `runServer()` in one process first, then run `runClient()` in another process. Both must use the same absolute pathname. This example reads only once for illustration; real protocols need framing, partial-read handling, timeouts, peer authentication, and a loop serving multiple clients.
 
-## 5. Socket pathname là entry của hệ tệp và cần quản lý vòng đời
+## 5. A Socket Pathname Is a Filesystem Entry Requiring Lifecycle Management
 
-Khi bind thành công vào pathname, hệ điều hành tạo socket entry tại đường dẫn đó. Đóng `ServerSocketChannel` giải phóng listener, nhưng pathname có thể vẫn tồn tại trong hệ tệp trên các hệ Unix. Do đó, server cần có chính sách dọn dẹp socket file khi dừng.
+Upon binding successfully to a pathname, the operating system creates a socket entry at that path. Closing `ServerSocketChannel` releases the listener, yet the pathname may remain in the filesystem on Unix systems. Consequently, the server needs a policy to clean up the socket file when stopping.
 
-Một trình tự an toàn thường là:
+A safe sequence typically is:
 
-1. Chọn thư mục riêng do ứng dụng quản lý.
-2. Xác định pathname ổn định và bảo đảm không xung đột với server khác.
-3. Bind thành công rồi mới đánh dấu tiến trình sở hữu pathname.
-4. Khi dừng, đóng `ServerSocketChannel` trước.
-5. Chỉ xóa pathname mà tiến trình này thực sự sở hữu.
+1. Choose a dedicated directory managed by the application.
+2. Specify a stable pathname and ensure no collision with other servers.
+3. Mark the process as owning the pathname only after binding succeeds.
+4. When stopping, close `ServerSocketChannel` first.
+5. Only delete a pathname that this process truly owns.
 
-Không gọi `Files.deleteIfExists(socketPath)` một cách mù quáng trước khi bind. Nếu pathname thuộc một server đang chạy, xóa entry đó có thể làm hỏng khả năng kết nối mới tới server hiện tại. Java NIO không cung cấp một thao tác portable để xác minh chắc chắn một pathname bất kỳ là socket do chính ứng dụng sở hữu; hãy dựa vào thư mục riêng, quyền truy cập và cơ chế quản lý tiến trình.
+Do not blindly call `Files.deleteIfExists(socketPath)` before binding. If the pathname belongs to a running server, deleting that entry can break new connections to the active server. Java NIO does not provide a portable operation to verify with certainty that an arbitrary pathname is a socket owned by the current application; rely on dedicated directories, access permissions, and process management mechanisms.
 
-Nếu bind thất bại vì pathname đã tồn tại, hãy xác định nguyên nhân: có thể server khác đang hoạt động, hoặc đó là entry còn sót lại từ lần chạy trước. Chỉ dọn entry cũ sau khi đã xác minh server sở hữu nó không còn chạy và thao tác xóa nằm trong thư mục mà ứng dụng kiểm soát.
+If binding fails because the pathname already exists, determine the cause: another server might be active, or it might be a leftover entry from a previous run. Clean up an old entry only after verifying its owning server is no longer running and the deletion occurs in an application-controlled directory.
 
-## 6. Hệ tệp mặc định và đường dẫn do provider tùy chỉnh
+## 6. Default Filesystem vs. Paths from Custom Providers
 
-`Path` là abstraction của hệ tệp trong Java NIO. Một `Path` có thể đến từ hệ tệp mặc định hoặc từ một provider khác. Tuy nhiên, Unix-domain socket là tài nguyên native của hệ điều hành; pathname mà socket address sử dụng phải có ý nghĩa đối với filesystem namespace của hệ điều hành.
+`Path` is Java NIO's filesystem abstraction. A `Path` can come from the default filesystem or from another provider. However, Unix-domain sockets are a native OS resource; the pathname used by a socket address must be meaningful to the operating system's filesystem namespace.
 
-Với ứng dụng thông thường, dùng `Path.of(...)` hoặc `FileSystems.getDefault().getPath(...)` để tạo đường dẫn thuộc hệ tệp mặc định:
+For standard applications, use `Path.of(...)` or `FileSystems.getDefault().getPath(...)` to construct paths belonging to the default filesystem:
 
 ```java
 import java.nio.file.FileSystems;
@@ -166,31 +166,31 @@ Path defaultPath = FileSystems.getDefault()
     .getPath("/var/run/my-service.sock");
 ```
 
-Không lấy một `Path` từ ZIP filesystem, in-memory filesystem hoặc provider tùy chỉnh rồi giả định Unix socket provider có thể bind vào đó. Các provider này mô phỏng không gian tên riêng trong JVM, không nhất thiết là pathname mà kernel sử dụng cho AF_UNIX.
+Do not take a `Path` from a ZIP filesystem, in-memory filesystem, or custom provider and assume the Unix socket provider can bind to it. Those providers model private namespaces inside the JVM, not necessarily pathnames the kernel uses for AF_UNIX.
 
-`UnixDomainSocketAddress.of(Path)` nhận một `Path` và biểu diễn nó thành địa chỉ. Để tương thích rõ ràng với socket pathname của hệ điều hành, hãy tạo path từ default filesystem và xác định đường dẫn tuyệt đối.
+`UnixDomainSocketAddress.of(Path)` accepts a `Path` and represents it as an address. For clear compatibility with OS socket pathnames, construct the path from the default filesystem and resolve an absolute path.
 
-## 7. Giới hạn độ dài pathname phụ thuộc hệ điều hành
+## 7. Pathname Length Limits Depend on the Operating System
 
-Java không định nghĩa một giới hạn số ký tự hoặc số byte chung cho pathname Unix-domain socket. Giới hạn thực tế phụ thuộc cấu trúc địa chỉ socket native, hệ điều hành và cách nền tảng mã hóa pathname.
+Java does not define a universal character or byte limit for Unix-domain socket pathnames. The actual limit depends on the native socket address structure, the operating system, and how the platform encodes pathnames.
 
-Ví dụ, các hệ Unix thường có trường pathname kích thước cố định trong cấu trúc `sockaddr_un`, nhưng kích thước và quy tắc kết thúc chuỗi khác nhau giữa Linux, macOS và các hệ thống khác. Tài liệu `ServerSocketChannel` của Java 16 mô tả giới hạn triển khai thường gần và nhìn chung không nhỏ hơn khoảng 100 byte; đây chỉ là thông tin định hướng, không phải bảo đảm cho mọi hệ điều hành hoặc mọi JDK. Không nên lấy một con số từ một nền tảng rồi áp dụng cho mọi môi trường.
+For instance, Unix systems typically have a fixed-size pathname field in the `sockaddr_un` structure, yet the exact size and string termination rules vary across Linux, macOS, and other systems. Java 16's `ServerSocketChannel` documentation notes that the implementation limit is typically close to and generally no less than roughly 100 bytes; this is only a general guideline, not a guarantee across every OS or JDK. Do not take a number from one platform and apply it to every environment.
 
-Các điểm cần lưu ý:
+Points to note:
 
-- Giới hạn thường liên quan đến số byte trong pathname native, không đơn giản là `String.length()`.
-- Ký tự Unicode có thể chiếm nhiều byte trong encoding của hệ điều hành.
-- Đường dẫn đầy đủ bao gồm cả thư mục cha; tên socket ngắn vẫn có thể vượt giới hạn nếu thư mục quá sâu.
-- Thư mục tạm của container hoặc môi trường triển khai có thể có prefix dài.
-- Hệ điều hành hoặc provider có thể từ chối bind/connect với lỗi pathname quá dài.
+- The limit generally relates to the number of bytes in the native pathname, not simply `String.length()`.
+- Unicode characters can occupy multiple bytes in the OS encoding.
+- The full path includes the parent directories; a short socket name can still exceed the limit if directories are deeply nested.
+- Container temporary directories or deployment environments may have long prefixes.
+- The operating system or provider may reject bind/connect with a pathname-too-long error.
 
-Đừng kiểm tra độ dài bằng `path.toString().length()` rồi xem đó là bằng chứng portable rằng pathname hợp lệ. `String.length()` đếm UTF-16 code unit, trong khi native API có thể áp dụng giới hạn theo byte của encoding nền tảng. Dùng tên ASCII ngắn và thư mục cha ngắn giúp giảm rủi ro, nhưng vẫn phải kiểm tra trên các hệ điều hành mục tiêu.
+Do not check length with `path.toString().length()` and treat that as portable proof that the pathname is valid. `String.length()` counts UTF-16 code units, whereas native APIs may enforce byte limits in the platform encoding. Using short ASCII names and short parent directories reduces risk, yet you must still verify on target operating systems.
 
-## 8. Chọn vị trí socket ngắn, ổn định và có quyền phù hợp
+## 8. Choosing a Short, Stable Socket Location with Proper Permissions
 
-Không nên mặc định `java.io.tmpdir` luôn tạo ra pathname đủ ngắn. Trong container hoặc môi trường CI, giá trị này có thể chứa nhiều thành phần thư mục. Hãy cấu hình thư mục socket rõ ràng và cân nhắc tổng độ dài đường dẫn.
+Do not assume `java.io.tmpdir` always yields a sufficiently short pathname. In containers or CI environments, its value may contain multiple directory components. Configure the socket directory explicitly and consider the total path length.
 
-Ví dụ lấy thư mục từ cấu hình ứng dụng:
+Example retrieving the directory from application configuration:
 
 ```java
 import java.nio.file.Path;
@@ -204,19 +204,19 @@ class SocketPathConfig {
 }
 ```
 
-Các nguyên tắc triển khai:
+Deployment principles:
 
-- Ưu tiên thư mục chuyên dụng, có tên ngắn và ổn định.
-- Bảo đảm user chạy server có quyền tạo socket entry và user chạy client có quyền truy cập theo chính sách của hệ điều hành.
-- Giới hạn quyền đọc/ghi trên thư mục cha để tránh tiến trình không tin cậy thay thế socket pathname.
-- Không hardcode `/tmp` nếu ứng dụng cần chạy trên nhiều hệ Unix hoặc trong môi trường có quy ước thư mục khác.
-- Kiểm tra việc bind và connect trên từng nền tảng được hỗ trợ.
+- Prefer a dedicated directory with a short, stable name.
+- Ensure the server user has permission to create the socket entry and client users have access rights per OS policy.
+- Restrict read/write permissions on the parent directory to prevent untrusted processes from replacing the socket pathname.
+- Do not hardcode `/tmp` if the application must run across different Unix systems or environments with different directory conventions.
+- Test binding and connecting on each supported platform.
 
-Nếu dùng POSIX permission APIs như `PosixFilePermissions`, hãy coi đó là tùy chọn theo nền tảng; không phải mọi filesystem hoặc hệ điều hành đều hỗ trợ POSIX attributes. Với hệ thống đa nền tảng, dùng cơ chế ACL và quyền triển khai phù hợp với môi trường thực tế.
+If using POSIX permission APIs such as `PosixFilePermissions`, treat them as platform-optional; not every filesystem or OS supports POSIX attributes. For cross-platform systems, use ACLs and deployment permissions matching the actual environment.
 
-## 9. Tự động bind và thư mục tạm do JDK chọn
+## 9. Automatic Binding and the JDK-Selected Temporary Directory
 
-`ServerSocketChannel.bind(null)` cho phép JDK tự chọn một pathname duy nhất trong thư mục tạm của hệ thống. Sau khi bind, có thể lấy địa chỉ thực tế bằng `getLocalAddress()` và ép kiểu thành `UnixDomainSocketAddress` để xem pathname được chọn:
+`ServerSocketChannel.bind(null)` lets the JDK automatically choose a unique pathname in the system's temporary directory. After binding, you can get the actual address with `getLocalAddress()` and cast it to `UnixDomainSocketAddress` to inspect the chosen pathname:
 
 ```java
 import java.io.IOException;
@@ -238,7 +238,7 @@ class AutomaticallyBoundServer {
                 socketPath = actualAddress.getPath();
 
                 System.out.println(socketPath);
-                // Giữ server mở trong thời gian phục vụ thực tế.
+                // Keep the server open during actual serving lifetime.
             }
         } finally {
             if (socketPath != null) {
@@ -249,23 +249,23 @@ class AutomaticallyBoundServer {
 }
 ```
 
-Socket file được tự động tạo vẫn tồn tại sau khi channel đóng và cần được dọn theo vòng đời ứng dụng. Đường dẫn tự sinh cũng chịu giới hạn pathname của nền tảng; thư mục tạm quá dài có thể khiến bind thất bại.
+An automatically created socket file persists after the channel closes and needs cleanup per application lifecycle. Auto-generated paths are also subject to platform pathname limits; an overly long temporary directory can cause binding to fail.
 
-Có thể cấu hình thư mục dùng cho automatic bind bằng networking property `jdk.net.unixdomain.tmpdir` trong `conf/net.properties`, hoặc ghi đè bằng system property cùng tên khi khởi chạy JVM, ví dụ `-Djdk.net.unixdomain.tmpdir=/run/myapp`. Nếu không xác định được thư mục theo property này, một số nền tảng dùng `java.io.tmpdir` làm fallback. Cấu hình này áp dụng cho địa chỉ tự động được chọn; nó không rút ngắn pathname tường minh mà ứng dụng truyền vào `bind(address)`. Chọn một thư mục ngắn, tồn tại và có quyền phù hợp.
+The directory used for automatic binding can be configured via the `jdk.net.unixdomain.tmpdir` networking property in `conf/net.properties`, or overridden with the system property of the same name when launching the JVM, such as `-Djdk.net.unixdomain.tmpdir=/run/myapp`. If no directory is determined from this property, some platforms fall back to `java.io.tmpdir`. This configuration applies to automatically chosen addresses; it does not shorten explicit pathnames passed by the application into `bind(address)`. Choose an existing, short directory with appropriate permissions.
 
-Với client `SocketChannel` kết nối mà không gọi `bind()` trước, local Unix-domain socket được bind ngầm dưới dạng unnamed address; nó không tạo socket pathname. Các thuộc tính thư mục tạm ở trên không ảnh hưởng kiểu bind ngầm này.
+For a client `SocketChannel` connecting without calling `bind()` first, the local Unix-domain socket is implicitly bound as an unnamed address; it does not create a socket pathname. The temporary directory properties above do not affect this implicit bind.
 
-## 10. Pathname socket khác với Linux abstract namespace
+## 10. Pathname Sockets vs. the Linux Abstract Namespace
 
-Linux có khái niệm abstract Unix-domain socket namespace, trong đó địa chỉ không được đại diện bằng một entry pathname thông thường. Đây là đặc tính riêng của Linux và không phải mô hình pathname portable mà `UnixDomainSocketAddress` hướng tới.
+Linux has a concept of an abstract Unix-domain socket namespace, where addresses are not represented by a regular pathname entry. This is a Linux-specific feature and not the portable pathname model targeted by `UnixDomainSocketAddress`.
 
-API Java chuẩn `UnixDomainSocketAddress` biểu diễn địa chỉ dựa trên `Path`. Không thiết kế ứng dụng đa nền tảng dựa vào giả định rằng mọi hệ điều hành đều hỗ trợ abstract namespace hoặc cách mã hóa đặc biệt để truy cập nó. Nếu ứng dụng cần một tính năng native riêng, cần đánh giá API và khả năng tương thích riêng cho nền tảng đó.
+Java's standard `UnixDomainSocketAddress` API represents addresses based on `Path`. Do not design cross-platform applications assuming every operating system supports the abstract namespace or special encodings to access it. If an application needs a platform-specific native feature, evaluate APIs and compatibility specifically for that platform.
 
-## 11. Kiểm thử đường dẫn và lỗi bind/connect
+## 11. Testing Paths and Bind/Connect Errors
 
-Khi kiểm thử, nên dùng thư mục tạm do test tạo và xóa sau khi server đã đóng. Không dùng một pathname cố định dùng chung giữa nhiều lần chạy test song song.
+When testing, use a temporary directory created by the test and delete it after the server closes. Do not share a single fixed pathname across parallel test runs.
 
-Ví dụ tạo path tạm:
+Example creating a temporary path:
 
 ```java
 import java.io.IOException;
@@ -280,36 +280,36 @@ class TemporarySocketPath {
 }
 ```
 
-Thư mục tạm nên được dọn sau khi đóng server và client. Vì giới hạn pathname khác nhau theo nền tảng, test tích hợp nên chạy trên các OS mục tiêu và kiểm tra lỗi bind/connect thực tế thay vì chỉ test độ dài chuỗi trong JVM.
+The temporary directory should be cleaned up after closing the server and client. Because pathname limits differ by platform, integration tests should run on target operating systems and verify actual bind/connect errors rather than just checking string lengths in the JVM.
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-- Server và client dùng cùng pathname tuyệt đối.
-- Thư mục cha không tồn tại hoặc tiến trình không có quyền truy cập.
-- Pathname đã được một server khác sử dụng.
-- Pathname vượt giới hạn của nền tảng.
-- Dọn socket file sau khi listener đóng.
-- Hai test hoặc hai instance không vô tình dùng chung socket pathname.
+- Server and client using the same absolute pathname.
+- Parent directory missing or process lacking access permissions.
+- Pathname already in use by another server.
+- Pathname exceeding platform limits.
+- Cleaning up the socket file after the listener closes.
+- Two tests or two instances not accidentally sharing a socket pathname.
 
-Unix-domain socket là tính năng phụ thuộc nền tảng. Test có thể dùng assumption/condition của JUnit để bỏ qua trên môi trường không hỗ trợ, nhưng cần giữ ít nhất một job CI trên mỗi nền tảng mà sản phẩm tuyên bố hỗ trợ.
+Unix-domain sockets are a platform-dependent feature. Tests can use JUnit assumptions/conditions to skip on unsupported environments, yet you should maintain at least one CI job on every platform the product claims to support.
 
-## 12. Những điểm cần nhớ
+## 12. Key Points to Remember
 
-- `UnixDomainSocketAddress` biểu diễn địa chỉ pathname; tạo address không tự tạo socket file.
-- `Path.of(...)` dùng hệ tệp mặc định; ưu tiên path thuộc default filesystem cho native socket pathname.
-- Dùng đường dẫn tuyệt đối đã chuẩn hóa để server và client cùng diễn giải một địa chỉ.
-- Tạo thư mục cha và quản lý permission/ACL trước khi bind.
-- Chỉ xóa socket pathname mà tiến trình đã bind và sở hữu; không xóa mù quáng một entry đang được server khác dùng.
-- Java không quy định độ dài pathname tối đa portable; giới hạn phụ thuộc OS và native encoding.
-- Độ dài đường dẫn đầy đủ, số byte và thư mục tạm đều ảnh hưởng khả năng bind/connect.
-- Linux abstract namespace là tính năng riêng, không nên xem là pathname portable của Java.
-- `bind(null)` tự chọn pathname tạm; `jdk.net.unixdomain.tmpdir` và fallback `java.io.tmpdir` ảnh hưởng thư mục được chọn.
-- Client connect không gọi `bind()` trước dùng unnamed local socket, không tạo pathname.
-- Kiểm thử trên các hệ điều hành mục tiêu thay vì dựa vào một con số độ dài cố định.
+- `UnixDomainSocketAddress` represents a pathname address; creating an address does not create a socket file.
+- `Path.of(...)` uses the default filesystem; prefer default-filesystem paths for native socket pathnames.
+- Use normalized absolute paths so server and client resolve the same address.
+- Create the parent directory and manage permissions/ACLs before binding.
+- Only delete a socket pathname that the process bound and owns; never blindly delete an entry used by another server.
+- Java does not specify a portable maximum pathname length; limits depend on the OS and native encoding.
+- Full path length, byte count, and temporary directories all affect bind/connect capability.
+- The Linux abstract namespace is platform-specific and should not be treated as a portable Java pathname.
+- `bind(null)` automatically selects a temporary pathname; `jdk.net.unixdomain.tmpdir` and the `java.io.tmpdir` fallback affect the chosen directory.
+- A client connecting without calling `bind()` first uses an unnamed local socket, creating no pathname.
+- Test on target operating systems instead of relying on a single fixed length number.
 
-Hãy coi pathname Unix-domain socket là một tài nguyên hệ điều hành có vòng đời và quyền truy cập rõ ràng. Chọn path tuyệt đối từ hệ tệp mặc định, giữ đường dẫn ngắn, quản lý việc bind và cleanup cẩn thận, rồi xác minh giới hạn trên từng nền tảng triển khai.
+Treat a Unix-domain socket pathname as an OS resource with a clear lifecycle and access permissions. Pick an absolute path from the default filesystem, keep paths short, manage binding and cleanup carefully, and verify limits on every deployment platform.
 
-## Tài liệu tham khảo
+## References
 
 - [UnixDomainSocketAddress – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html)
 - [UnixDomainSocketAddress – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/UnixDomainSocketAddress.html)

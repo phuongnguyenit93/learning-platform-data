@@ -1,84 +1,84 @@
-# Kiểm tra JDK của terminal, IDE, công cụ build và kiểm thử
+# Checking JDKs across Terminal, IDE, Build Tools, and Tests
 
-## 1. Mục tiêu và phạm vi bài thực hành
+## 1. Objectives and Scope of the Practice Lab
 
-Trong chương **Môi trường thực hành** của module `JAVA_VERSION_JAVA23`, bài này giúp bạn chứng minh **JDK nào đang thực sự biên dịch, tạo tài liệu và chạy ứng dụng hoặc bài kiểm thử**, thay vì chỉ nhìn vào một giá trị `JAVA_HOME`. Điều này đặc biệt quan trọng khi thử các cải tiến được giới thiệu quanh Java 23 như **Javadoc Markdown (JEP 467)**, thay đổi mặc định **annotation processing**, công cụ và các tính năng preview đang tiến hóa.
+In the **Practice Environment** chapter of the `JAVA_VERSION_JAVA23` module, this lesson helps you prove **which JDK is actually compiling, generating documentation, and running the application or tests**, instead of looking only at a single `JAVA_HOME` value. This is especially important when trying improvements introduced around Java 23 such as **Markdown Javadoc (JEP 467)**, default **annotation processing** changes, tooling, and evolving preview features.
 
-Hoàn thành bài học, bạn cần có khả năng:
+After completing this lesson, you should be able to:
 
-1. Đọc và đối chiếu **`java`, `javac`, `javadoc`, `jar`, `javap`, `jshell`** từ terminal; tìm đúng binary qua `PATH` và `JAVA_HOME`.
-2. Phân biệt **JDK chạy chính IDE**, **Project/Module SDK**, **Run/Debug JRE**, **Gradle JVM**, **Maven runner/toolchain** và **test JVM**.
-3. Dùng một **chương trình Java không có dependency** để ghi lại phiên bản, vendor, đường dẫn runtime và JVM process; phát hiện mismatch sớm bằng điều kiện assert.
-4. Biên dịch với **`--release 23`**, đọc **class-file major 67** và kiểm tra Markdown Javadoc với cú pháp `///` đã có từ JDK 23.
-5. Biết khi nào một build dùng compiler JDK khác với JVM đang chạy Maven/Gradle; cấu hình Gradle Java Toolchains và Maven Toolchains đúng cách.
-6. Chứng minh **test được chạy trên đúng JDK**, không chỉ test source đã compile; lập bảng kiểm chứng cho CI/CD và runtime triển khai.
-7. Tránh nhầm API chuẩn với preview/incubator, phát hiện annotation processor chưa chạy và xây phương án nâng lên JDK còn được bảo trì.
+1. Read and cross-check **`java`, `javac`, `javadoc`, `jar`, `javap`, `jshell`** from the terminal; locate the actual binaries via `PATH` and `JAVA_HOME`.
+2. Distinguish between the **JDK running the IDE itself**, **Project/Module SDK**, **Run/Debug JRE**, **Gradle JVM**, **Maven runner/toolchain**, and **test JVM**.
+3. Use a **dependency-free Java program** to log the version, vendor, runtime path, and JVM process; detect mismatches early using assertion checks.
+4. Compile with **`--release 23`**, inspect **class-file major 67**, and verify Markdown Javadoc with the `///` syntax available since JDK 23.
+5. Know when a build uses a different compiler JDK than the JVM running Maven/Gradle; configure Gradle Java Toolchains and Maven Toolchains properly.
+6. Prove that **tests actually ran on the intended JDK**, not merely that test sources compiled; build a verification checklist for CI/CD and deployment runtimes.
+7. Avoid confusing standard APIs with preview/incubator features, detect annotation processors that did not run, and establish an upgrade path to a supported JDK.
 
-> **Tình trạng tại tháng 11/2026:** **JDK 23 là bản non-LTS và đã qua vòng cập nhật công khai thông thường**. Dùng nó để học các thay đổi từ Java 23 trong môi trường không xử lý secrets/production traffic; trong công việc thực tế, chọn **JDK còn được vendor hỗ trợ** (ví dụ Java 25 LTS) và lặp lại toàn bộ phép kiểm tra. **JEP 467 — Markdown Documentation Comments** đã được phát hành từ **Java 23** và vẫn áp dụng trên JDK mới, **không cần `--enable-preview`**. Trái lại, **Class-File API trên Java 23 là second preview (JEP 466)** nhưng được chuẩn hóa từ Java 24 (JEP 484): chỉ việc đổi JDK có thể làm khác compiler flags/API. Ghi rõ feature release khi đánh giá tính ổn định.
+> **Status as of November 2026:** **JDK 23 is a non-LTS release and has passed its regular public update cycle**. Use it to study Java 23 changes in an environment that does not handle secrets or production traffic; in real-world work, choose a **vendor-supported JDK** (for example, Java 25 LTS) and repeat all verification checks. **JEP 467 — Markdown Documentation Comments** was delivered as a standard feature in **Java 23** and still applies on newer JDKs **without `--enable-preview`**. By contrast, the **Class-File API in Java 23 was in second preview (JEP 466)** and became final in Java 24 (JEP 484): simply changing the JDK can change compiler flags and APIs. Always note the feature release when evaluating stability.
 
-**Phạm vi kiến thức:** đây là hướng dẫn kiểm tra và xây quy trình có thể lặp lại, **không** hướng dẫn tiếp tục duy trì runtime hết vòng cập nhật để vận hành production. Các đường dẫn Windows/macOS/Linux trong ví dụ mang tính minh họa; tự thay bằng JDK folder và wrapper thực tế, không copy mù tên user/path.
+**Knowledge scope:** This is a guide for verification and building a repeatable workflow, **not** a guide for continuing to run an end-of-life runtime in production. The Windows/macOS/Linux paths in examples are illustrative; substitute your actual JDK folders and wrappers rather than blindly copying user names or paths.
 
-## 2. Sáu lớp JDK thường bị nhầm
+## 2. Six JDK Layers That Are Commonly Confused
 
 ```text
-                        MÁY DEVELOPER / CI
+                        DEVELOPER / CI MACHINE
   +----------------------------------------------------------+
-  | Hệ điều hành, CPU, PATH, JAVA_HOME                         |
+  | OS, CPU, PATH, JAVA_HOME                                 |
   |   |                                                      |
-  |   +--> Terminal `java`, `javac`, `javadoc`                 |
+  |   +--> Terminal `java`, `javac`, `javadoc`               |
   |   |          |                                           |
-  |   |          +--> Ứng dụng khởi động trực tiếp từ shell    |
+  |   |          +--> Application launched directly from shell |
   |   |                                                      |
-  |   +--> IDE bootstrap runtime (IDE/JBR/JDT process)        |
+  |   +--> IDE bootstrap runtime (IDE/JBR/JDT process)       |
   |              |                                           |
   |              +--> Project SDK / language level           |
   |              +--> Run/Debug JVM                          |
   |              +--> IDE JUnit/Test JVM                     |
   |              |                                           |
-  |              +--> Maven hoặc Gradle (build JVM)          |
+  |              +--> Maven or Gradle (build JVM)            |
   |                        |                                 |
-  |                        +--> Compiler JDK / toolchain      |
-  |                        +--> Test JDK / test runner        |
+  |                        +--> Compiler JDK / toolchain     |
+  |                        +--> Test JDK / test runner       |
   +----------------------------------------------------------+
                          |
                          v
-         Runtime đóng gói / container / service production
-         có thể là MỘT JDK KHÁC và module graph khác
+         Packaged runtime / container / production service
+         may be a DIFFERENT JDK and a different module graph
 ```
 
-| Lớp | Có tác dụng gì? | Cách quan sát tốt nhất |
+| Layer | What does it control? | Best way to observe |
 |---|---|---|
-| **Terminal launcher** | Quyết định lệnh `java`, `javac` mà shell tìm thấy | `command -v`, `Get-Command`, `where.exe`, `java -version`, `javac -version` |
-| **IDE bootstrap JDK** | Chạy bản thân IDE hoặc language server | IDE About / runtime details; **không** suy đó là Project SDK |
-| **Project/Module SDK** | IDE hỗ trợ code completion, syntax, compiler configuration | Project Structure / Java Build Path / Java Runtime UI |
-| **Build JVM** | Chạy Maven Core hoặc Gradle daemon, plugins | `mvn -version`, `./gradlew --version` |
-| **Compiler toolchain** | Chạy `javac`, chọn language/API/class-file target | Toolchain config + compiler logs + `javap -verbose` |
-| **Run/Test JVM** | Thực thi app và JUnit/test runner/Gradle Test/Surefire fork | **In `System.getProperty("java.home")` bên trong chính process ấy** |
-| **Production/runtime image** | Chạy artifact đóng gói, có thể qua `jlink`, container hoặc service | Command line của process + probe và runtime metadata |
+| **Terminal launcher** | Determines which `java` and `javac` executables the shell finds | `command -v`, `Get-Command`, `where.exe`, `java -version`, `javac -version` |
+| **IDE bootstrap JDK** | Runs the IDE itself or the language server | IDE About / runtime details; **do not** assume this is the Project SDK |
+| **Project/Module SDK** | IDE code completion, syntax highlighting, compiler configuration | Project Structure / Java Build Path / Java Runtime UI |
+| **Build JVM** | Runs Maven Core or the Gradle daemon and plugins | `mvn -version`, `./gradlew --version` |
+| **Compiler toolchain** | Runs `javac`, chooses language/API/class-file target | Toolchain config + compiler logs + `javap -verbose` |
+| **Run/Test JVM** | Executes the app and JUnit/test runner/Gradle Test/Surefire fork | **Print `System.getProperty("java.home")` inside that exact process** |
+| **Production/runtime image** | Runs the packaged artifact, possibly via `jlink`, container, or service | Process command line + probe and runtime metadata |
 
-Một build có thể **Maven chạy JDK 25, compiler dùng JDK 23, tests chạy JDK 21**. Điều đó không luôn là lỗi: ví dụ dự án cố tình cross-compile/test; **lỗi là khi nhóm không biết hoặc chưa kiểm chứng cấu hình ấy**. Không suy `mvn -v` sẽ xác định cả JDK của `javac` khi có toolchains.
+A single build can have **Maven running on JDK 25, the compiler using JDK 23, and tests running on JDK 21**. That is not always a bug—for example, a project may intentionally cross-compile and test; **the bug is when the team does not know or has not verified that configuration**. Do not assume `mvn -v` determines the JDK of `javac` when toolchains are configured.
 
-### 2.1. Các tên phiên bản cần ghi rõ
+### 2.1. Version Names to Record Explicitly
 
-| Thông tin | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| `java.version` | `23.0.x` | Java feature/update version của JVM |
-| `java.vendor` | Oracle, Eclipse Adoptium, Azul, ... | Vendor; support/crypto/runtime packaging phụ thuộc vendor |
-| `java.home` | Đường dẫn JDK hoặc custom runtime | Thư mục runtime **thực sự** của process |
-| `java.vm.name` | OpenJDK 64-Bit Server VM | VM implementation, không phải Java language level |
-| `Runtime.version().feature()` | `23` | Feature release đang chạy |
-| `java.class.version` | `67.0` trên Java 23 | Class-file format tối đa thông thường được VM nhận biết |
-| `JAVA_HOME` | Đường dẫn trong environment | Chỉ là **biến môi trường**, không chứng minh lệnh Java lấy ở đó |
-| `--release 23` | Compiler option | Giới hạn source/API/class-file target, **không chọn JDK để chạy compiler** |
+| `java.version` | `23.0.x` | Java feature/update version of the JVM |
+| `java.vendor` | Oracle, Eclipse Adoptium, Azul, ... | Vendor; support, cryptography, and runtime packaging depend on the vendor |
+| `java.home` | Path to JDK or custom runtime | The **actual** runtime directory of the process |
+| `java.vm.name` | OpenJDK 64-Bit Server VM | VM implementation, not the Java language level |
+| `Runtime.version().feature()` | `23` | Running feature release |
+| `java.class.version` | `67.0` on Java 23 | Maximum standard class-file format recognized by the VM |
+| `JAVA_HOME` | Path in environment | Only an **environment variable**; does not prove Java commands come from there |
+| `--release 23` | Compiler option | Restricts source/API/class-file target; **does not choose which JDK runs the compiler** |
 
-**Đặc biệt:** `java.class.version` biểu diễn phiên bản class format, còn `java.version` là release JVM. `java.class.version=67.0` trên Java 23 **không phải** `java.version=67`.
+**Important distinction:** `java.class.version` represents the class format version, whereas `java.version` is the JVM release. `java.class.version=67.0` on Java 23 does **not** mean `java.version=67`.
 
-## 3. Kiểm tra terminal theo hệ điều hành
+## 3. Terminal Checks by Operating System
 
-### 3.1. Linux / macOS — lệnh chạy tại shell
+### 3.1. Linux / macOS — Shell Commands
 
 ```bash
-# Kiểm tra các executable tìm thấy đầu tiên trên PATH:
+# Check the first executables found on PATH:
 command -v java
 command -v javac
 command -v javadoc
@@ -86,28 +86,28 @@ command -v jar
 command -v javap
 command -v jshell
 
-# Kiểm tra phiên bản; chú ý java và javac có thể khác:
+# Check versions; note that java and javac can differ:
 java --version
 javac --version
 javadoc --version
 jar --version
 javap -version
 
-# JVM properties của launcher đang thực sự chạy:
+# JVM properties of the launcher actually running:
 java -XshowSettings:properties -version
 
-# JAVA_HOME chỉ để đối chiếu, không phải kết luận:
+# JAVA_HOME is only for cross-checking, not a conclusion:
 printf 'JAVA_HOME=%s\n' "${JAVA_HOME:-<not set>}"
 ```
 
-Trên Linux, kiểm tra symlink sau khi tìm launcher:
+On Linux, inspect symlinks after locating the launcher:
 
 ```bash
 readlink -f "$(command -v java)"
 readlink -f "$(command -v javac)"
 ```
 
-`readlink -f` thường có trên Linux (GNU coreutils), **không phải option có sẵn trong mọi macOS**. Trên macOS dùng thêm:
+`readlink -f` is commonly available on Linux (GNU coreutils), **not an option available out of the box on all macOS systems**. On macOS, also run:
 
 ```bash
 /usr/libexec/java_home -V
@@ -115,14 +115,14 @@ type -a java
 type -a javac
 ```
 
-`java_home -V` cho danh sách JDK mà macOS phát hiện; nó **không đảm bảo** service/IDE/Gradle đang dùng một JDK trong danh sách ấy. Khi cần xác định chính xác runtime, dùng **absolute path**:
+`java_home -V` lists the JDKs detected by macOS; it **does not guarantee** that a service, IDE, or Gradle is using one of the JDKs on that list. When you need to pinpoint the exact runtime, use an **absolute path**:
 
 ```bash
 "$JAVA_HOME/bin/java" --version
 "$JAVA_HOME/bin/javac" --version
 ```
 
-Chỉ dùng lệnh trên khi `JAVA_HOME` **đã được đặt**, chứa đầy đủ JDK và có `bin/java`/`bin/javac`. Nếu shell còn hash đường dẫn executable cũ, shell lookup/cache có thể thay đổi sau khi bạn sửa `PATH`; mở terminal mới hoặc dùng khả năng refresh command cache của shell, rồi kiểm tra lại.
+Only run the commands above when `JAVA_HOME` **is set**, points to a full JDK, and contains `bin/java`/`bin/javac`. If your shell caches previously hashed executable paths, the shell lookup/cache can become stale after editing `PATH`; open a new terminal or refresh the shell's command cache, then check again.
 
 ### 3.2. Windows PowerShell
 
@@ -139,20 +139,20 @@ javadoc --version
 java -XshowSettings:properties -version
 ```
 
-**`where.exe`, không chỉ `where`:** `where` trong PowerShell có thể là alias của `Where-Object`, trong khi `where.exe` tìm đường dẫn từ PATH.
+**`where.exe`, not just `where`:** In PowerShell, `where` can be an alias for `Where-Object`, whereas `where.exe` searches executables along PATH.
 
-Đối chiếu Java ở `JAVA_HOME`:
+Cross-check Java in `JAVA_HOME`:
 
 ```powershell
 & "$env:JAVA_HOME\bin\java.exe" --version
 & "$env:JAVA_HOME\bin\javac.exe" --version
 ```
 
-Nếu `$env:JAVA_HOME` rỗng, đây chỉ là **dấu hiệu chưa cấu hình biến**, không đồng nghĩa Java chưa được cài. Nếu launcher mặc định trên PATH là JDK 21 còn `JAVA_HOME` trỏ JDK 23, hai lệnh sẽ cho kết quả khác: cần sửa PATH priority, IDE/build config hoặc chọn absolute path, rồi chạy lại probe.
+If `$env:JAVA_HOME` is empty, that only indicates **the variable is not configured**, not that Java is missing. If the default launcher on PATH is JDK 21 while `JAVA_HOME` points to JDK 23, the two commands will return different outputs: fix PATH priority, IDE/build configuration, or select an absolute path, then re-run the probe.
 
-### 3.3. Trước khi sửa cấu hình, ghi baseline
+### 3.3. Record a Baseline Before Changing Configuration
 
-Một bản ghi tối thiểu có thể là:
+A minimal record might look like:
 
 ```text
 OS/CPU:                         <OS + arch>
@@ -163,17 +163,17 @@ javac --version:                <version>
 JAVA_HOME:                      <path or unset>
 JVM java.home:                  <path>
 java.class.version:             <67.0 on Java 23>
-Target version của ứng dụng:    <23 or another release>
+Target version of application:  <23 or another release>
 IDE project SDK / Run JRE:      <paths>
 Build tool JVM / toolchain:     <paths>
 Test JVM / test reports:        <paths>
 ```
 
-**Không cần in nguyên tất cả environment variables** (có thể chứa tokens/secrets). Chỉ thu dữ liệu JDK và những thuộc tính phục vụ chẩn đoán; tránh đưa dữ liệu riêng tư của máy vào ticket công khai.
+**Do not dump all environment variables** (they may contain tokens or secrets). Collect only JDK data and properties needed for diagnostics; avoid placing private machine data in public tickets.
 
-## 4. Chương trình `JdkFingerprint`: bằng chứng từ chính JVM đang chạy
+## 4. The `JdkFingerprint` Program: Evidence from the Running JVM Itself
 
-Tạo file **`JdkFingerprint.java`** trong thư mục lab cá nhân:
+Create **`JdkFingerprint.java`** in your personal lab directory:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -226,54 +226,54 @@ public final class JdkFingerprint {
 }
 ```
 
-**Chỉ sử dụng Java SE API**; không dùng preview, incubator hoặc thư viện ngoài. Các giá trị `ProcessHandle.info().command()` có thể bị ẩn theo policy/OS; đừng coi chuỗi `<not exposed>` là lỗi. Khi không muốn log PID, lược bỏ dòng PID; mục đích bài lab là nhận diện JVM, **không thu dữ liệu nhạy cảm**.
+**Uses only standard Java SE APIs**; no preview, incubator, or external libraries. `ProcessHandle.info().command()` may be hidden by policy or OS; do not treat `<not exposed>` as an error. If you prefer not to log the PID, remove the PID line; the purpose of the lab is to identify the JVM, **not to collect sensitive data**.
 
-### 4.1. Biên dịch/chạy từ terminal trên JDK 23
+### 4.1. Compiling and Running from the Terminal on JDK 23
 
 ```bash
 javac --release 23 -d out JdkFingerprint.java
 java -cp out -Dexpected.java.feature=23 JdkFingerprint
 ```
 
-**Kỳ vọng:** output có feature `23`, `java.class.version=67.0` và `Feature check: PASS (23)` nếu process thực sự là JDK23.
+**Expected:** output shows feature `23`, `java.class.version=67.0`, and `Feature check: PASS (23)` if the process is truly JDK 23.
 
-Lưu ý thứ tự tùy chọn: `-Dexpected.java.feature=23` là **Java launcher option**, đặt **trước tên class**. Nếu bạn chạy:
-
-```bash
-java -cp out -Dexpected.java.feature=25 JdkFingerprint
-```
-
-trên JVM23, chương trình cố ý ném `IllegalStateException`; đây là cách phát hiện **test/runtime khác target**.
-
-Trên JDK được hỗ trợ mới hơn, chọn expected version đúng với runtime, ví dụ Java25:
+Note option ordering: `-Dexpected.java.feature=23` is a **Java launcher option**, placed **before the class name**. If you run:
 
 ```bash
 java -cp out -Dexpected.java.feature=25 JdkFingerprint
 ```
 
-Một class-file Java23 bình thường (major 67, không preview) có thể chạy trên JVM mới hơn tương thích, **nhưng đó không phải bằng chứng mọi API hoặc dependency/agent của ứng dụng đều tương thích**.
+on a JVM 23 runtime, the program intentionally throws `IllegalStateException`; this is a way to catch **a test/runtime mismatch against the target**.
 
-### 4.2. Không nhầm source launcher với compiler riêng
+On a newer supported JDK, pass the expected version matching that runtime, e.g., Java 25:
 
-Khi chạy:
+```bash
+java -cp out -Dexpected.java.feature=25 JdkFingerprint
+```
+
+A standard Java 23 class file (major 67, non-preview) can run on a compatible newer JVM, **but that does not prove all application APIs, dependencies, or agents are compatible**.
+
+### 4.2. Do Not Confuse the Source Launcher with a Separate Compiler
+
+When running:
 
 ```bash
 java JdkFingerprint.java
 ```
 
-Java source-file launcher sẽ **biên dịch và chạy bằng JDK của chính lệnh `java`** theo mode hỗ trợ của JDK đó; không nhất thiết dùng `javac` mà terminal tìm thấy trên PATH. Vì thế để xác nhận JDK của **từng công cụ** vẫn phải đọc `java --version` và `javac --version`, rồi kiểm class-file đích nếu build dự án.
+The Java source-file launcher **compiles and runs using the JDK of the `java` command itself** in the mode supported by that JDK; it does not necessarily use the `javac` found on the terminal PATH. Therefore, to confirm the JDK of **each tool**, you still must check both `java --version` and `javac --version`, and inspect the target class file when building a project.
 
-## 5. Xác nhận class-file Java 23 và Javadoc Markdown
+## 5. Verifying Java 23 Class Files and Markdown Javadoc
 
-### 5.1. Class-file version 67 là phép kiểm tra compiler output
+### 5.1. Class-File Version 67 as a Compiler Output Check
 
-Sau khi biên dịch `JdkFingerprint`:
+After compiling `JdkFingerprint`:
 
 ```bash
 javap -verbose -classpath out JdkFingerprint
 ```
 
-Tìm đầu output:
+Look near the top of the output:
 
 ```text
 minor version: 0
@@ -287,140 +287,140 @@ major version: 67
 - Java 25 → major **69**.
 - Java 27 → major **71**.
 
-**Nếu compiler đang chạy JDK25 nhưng dùng `--release 23`**, output chuẩn vẫn phải là class-file **67**, và compiler cũng hạn chế các APIs của Java SE release 23. Đây là phép xác minh **class target**, không phải bằng chứng compiler process thực chạy JDK23.
+**If the compiler runs on JDK 25 with `--release 23`**, standard output must still produce class-file major **67**, and the compiler also restricts APIs to Java SE release 23. This verifies the **class target**, not that the compiler process itself ran on JDK 23.
 
-Đối với một class file thật sự dùng **Java 23 preview features**, class header có thể là **major 67/minor 65535**; nó chỉ chạy trên JVM23 với `--enable-preview`. Bật preview của Java25 không làm JVM25 nhận class 67.65535. **Không cần bật preview để dùng cú pháp Javadoc Markdown `///`**.
+For a class file that actually uses **Java 23 preview features**, the class header can be **major 67 / minor 65535**; it only runs on JVM 23 with `--enable-preview`. Enabling preview on Java 25 will not make JVM 25 accept a 67.65535 class. **Preview does not need to be enabled to use `///` Markdown Javadoc syntax**.
 
-Trên PowerShell có thể lọc:
+On PowerShell, you can filter the output:
 
 ```powershell
 javap -verbose -classpath out JdkFingerprint |
     Select-String 'minor version|major version'
 ```
 
-Cẩn thận với **multi-release JAR**: một JAR có thể chứa các class variants trong `META-INF/versions/<release>/`. Không chỉ nhìn một file trong archive rồi kết luận toàn bộ sản phẩm có cùng class target. Với fat/nested JAR, cần kiểm tra các JAR con và runtime thực.
+Watch out for **multi-release JARs**: a JAR can hold class variants under `META-INF/versions/<release>/`. Do not inspect a single file in an archive and conclude the entire artifact has the same class target. For fat/nested JARs, inspect inner JARs and test on the actual runtime.
 
-### 5.2. Bài lab Javadoc Markdown — tính năng chuẩn từ JDK 23
+### 5.2. Markdown Javadoc Lab — Standard Feature Since JDK 23
 
-**JEP 467** cho phép sử dụng **những dòng `///` liền nhau** để viết Javadoc Markdown. Tạo **`MarkdownDoc23.java`**:
+**JEP 467** allows using **consecutive `///` lines** to write Markdown Javadoc. Create **`MarkdownDoc23.java`**:
 
 ```java
-/// # API kiểm tra JDK
+/// # JDK Verification API
 ///
-/// Lớp ví dụ dùng **Markdown documentation comments**
-/// từ **JDK 23**, không cần `--enable-preview`.
+/// Sample class using **Markdown documentation comments**
+/// from **JDK 23**, without requiring `--enable-preview`.
 ///
-/// - Chạy `java --version` để kiểm tra launcher.
-/// - So sánh `java.home` trong chính process ứng dụng.
+/// - Run `java --version` to verify the launcher.
+/// - Compare `java.home` inside the application process itself.
 public final class MarkdownDoc23 {
 
-    /// Trả về số feature release của JVM hiện tại.
+    /// Returns the feature release number of the current JVM.
     ///
-    /// @return ví dụ `23` khi chạy trên JDK 23
+    /// @return e.g. `23` when running on JDK 23
     public static int feature() {
         return Runtime.version().feature();
     }
 }
 ```
 
-Dùng **chính công cụ `javadoc` từ JDK23+**:
+Use **`javadoc` from JDK 23+**:
 
 ```bash
 javadoc -d docs -encoding UTF-8 -docencoding UTF-8 \
     MarkdownDoc23.java
 ```
 
-Trên Windows PowerShell, viết trong **một dòng** thay vì dùng dấu `\` nối dòng:
+On Windows PowerShell, write it on **a single line** instead of using `\` for line continuation:
 
 ```powershell
 javadoc -d docs -encoding UTF-8 -docencoding UTF-8 MarkdownDoc23.java
 ```
 
-Kiểm `docs/index.html` và trang cho class `MarkdownDoc23`. Heading, emphasis và list phải được render hợp lý. Nếu dùng `javadoc` quá cũ, `///` chưa được hiểu như Markdown documentation comments; **chỉ có `java` và `javac` mới không đảm bảo `javadoc` cũng cùng bản**.
+Inspect `docs/index.html` and the page for `MarkdownDoc23`. Headings, emphasis, and lists should render properly. If an older `javadoc` is used, `///` will not be recognized as Markdown documentation comments; **having a newer `java` and `javac` does not guarantee `javadoc` is the same version**.
 
-**Lưu ý:** đây là tính năng **được phát hành ở Java23 và còn dùng trên JDK hiện đại**, khác những API còn preview ở Java23 như Class-File API JEP466 (final từ Java24 JEP484). Chọn toolchain theo chức năng bạn muốn thực hiện, không chỉ theo “máy có Java23”.
+**Note:** This is a feature **delivered in Java 23 and still used in modern JDKs**, unlike APIs that were still in preview in Java 23 such as Class-File API JEP 466 (final in Java 24 JEP 484). Choose your toolchain based on the feature you intend to use, not just because "the machine has Java 23."
 
-## 6. Trong IDE: ít nhất bốn nơi có thể chọn JDK khác nhau
+## 6. Inside the IDE: At Least Four Places Where Different JDKs Can Be Selected
 
 ### 6.1. IntelliJ IDEA
 
-Một IDE thường có **runtime riêng để chạy IDE** (ví dụ **JetBrains Runtime**). Đừng suy từ Help → About rằng Project SDK hoặc JVM của ứng dụng giống runtime này.
+An IDE typically has its **own runtime to run the IDE** (for example, **JetBrains Runtime**). Do not infer from Help → About that the Project SDK or application JVM matches that runtime.
 
-| Vị trí trong IntelliJ IDEA (tên menu có thể thay đổi) | Ý nghĩa | Kiểm tra |
+| Location in IntelliJ IDEA (menu names may vary) | Meaning | How to verify |
 |---|---|---|
-| **Help → About / Runtime** | JVM chạy IDE UI | Không đồng nhất với Java của project |
-| **File → Project Structure → SDKs / Project SDK** | JDK được đăng ký/chọn cho dự án | Phiên bản và absolute path của SDK |
-| **Project Structure → Modules / Language level** | SDK/language level của module | Có thể khác Project SDK và `--release` build tool |
-| **Run → Edit Configurations → JRE** | JVM chạy một Java Application / Run configuration | Chạy `JdkFingerprint` từ Run và xem `java.home` |
-| **Run/Debug Configuration cho test** | JVM mà IntelliJ runner dùng cho JUnit | Chạy JUnit test trong IDE và xem output |
-| **Settings → Build Tools → Gradle → Gradle JVM** | JVM chạy **Gradle daemon** | So với `./gradlew --version` trong IDE/terminal |
-| **Build and run using / Run tests using** | Chọn IDE runner hay Gradle | Hai cách có thể có JDK/test behavior khác nhau |
-| **Settings → Build Tools → Maven → Runner JRE** | JVM chạy Maven khi bấm Maven goals | So Maven console; toolchains vẫn có thể chọn compiler/test JDK riêng |
+| **Help → About / Runtime** | JVM running the IDE UI | Not identical to the project's Java |
+| **File → Project Structure → SDKs / Project SDK** | JDK registered/selected for the project | Version and absolute path of the SDK |
+| **Project Structure → Modules / Language level** | Module SDK / language level | May differ from Project SDK and build-tool `--release` |
+| **Run → Edit Configurations → JRE** | JVM running a Java Application / Run configuration | Run `JdkFingerprint` via Run and check `java.home` |
+| **Run/Debug Configuration for tests** | JVM IntelliJ's runner uses for JUnit | Run a JUnit test in the IDE and check output |
+| **Settings → Build Tools → Gradle → Gradle JVM** | JVM running the **Gradle daemon** | Compare with `./gradlew --version` in IDE/terminal |
+| **Build and run using / Run tests using** | Choose IDE runner or Gradle | The two options can have different JDK/test behavior |
+| **Settings → Build Tools → Maven → Runner JRE** | JVM running Maven when invoking Maven goals | Check Maven console; toolchains may still select separate compiler/test JDKs |
 
-**Thực hành bắt buộc:** chạy `JdkFingerprint` bằng nút **Run** trong IDE, bằng **Debug**, và từ terminal tích hợp. Ghi `java.home`, `java.vendor`, `java.version` cho từng đường. Nếu khác nhau, **đó là kết quả của những cấu hình riêng**, không phải bug JDK.
+**Mandatory exercise:** run `JdkFingerprint` using the **Run** button in the IDE, using **Debug**, and from the integrated terminal. Record `java.home`, `java.vendor`, and `java.version` for each path. If they differ, **that is the result of separate configurations**, not a JDK bug.
 
-Khi chạy project Gradle/Maven, ưu tiên cấu hình JDK trong **build scripts và toolchains** để IDE/CI đồng bộ. Một Run Configuration override JRE chỉ thay đường chạy ấy; **không tự đổi compiler của toàn bộ dự án**.
+When working with Gradle/Maven projects, prefer configuring the JDK in **build scripts and toolchains** so the IDE and CI stay aligned. Overriding the JRE in a Run Configuration only changes that execution path; **it does not automatically change the compiler for the whole project**.
 
 ### 6.2. Eclipse IDE
 
-Các nơi cần soát khi dùng Eclipse và JDT:
+Places to check when using Eclipse and JDT:
 
-1. **Window → Preferences → Java → Installed JREs**: JDK/JRE được đăng ký, default của workspace.
-2. **Java → Installed JREs → Execution Environments**: mapping EE như JavaSE-23 đến JDK có thể đáp ứng; không lấy “compatible” làm cam kết 100% cho feature/API mới.
-3. **Project → Properties → Java Build Path → Libraries**: JRE System Library của **project**.
-4. **Project → Properties → Java Compiler**: compiler compliance/source level; đây **không tự xác định Run JVM**.
-5. **Run → Run Configurations → JRE** và **JUnit Run Configuration → JRE**: phiên bản chạy ứng dụng và test.
-6. Nếu dự án dùng **m2e** hoặc **Buildship**, kiểm tra Java toolchain/JVM của Maven/Gradle **ngoài** cấu hình Eclipse Java Build Path.
+1. **Window → Preferences → Java → Installed JREs**: registered JDKs/JREs and workspace default.
+2. **Java → Installed JREs → Execution Environments**: EE mappings such as JavaSE-23 to matching JDKs; do not treat "compatible" as a 100% guarantee for new features/APIs.
+3. **Project → Properties → Java Build Path → Libraries**: the **project's** JRE System Library.
+4. **Project → Properties → Java Compiler**: compiler compliance/source level; this **does not automatically determine the Run JVM**.
+5. **Run → Run Configurations → JRE** and **JUnit Run Configuration → JRE**: the version running the application and tests.
+6. If the project uses **m2e** or **Buildship**, verify Maven/Gradle Java toolchains and JVMs **in addition to** the Eclipse Java Build Path settings.
 
-Chạy cả Java Application và JUnit test in fingerprint. Nếu Eclipse compiler ECJ có hỗ trợ mức ngôn ngữ khác với `javac` đã cài, cần đánh giá version JDT/IDE và full build, không thay `compliance=23` để che lỗi của compiler/plugin.
+Run both a Java Application and a JUnit test that print the fingerprint. If the Eclipse ECJ compiler supports a different language level than the installed `javac`, evaluate the JDT/IDE version and full build rather than toggling `compliance=23` to mask compiler/plugin errors.
 
-### 6.3. Visual Studio Code với Java extensions
+### 6.3. Visual Studio Code with Java Extensions
 
-Với **VS Code Java** (ví dụ extension Language Support for Java by Red Hat):
+For **VS Code Java** (e.g., Language Support for Java by Red Hat):
 
-- Mở **Command Palette → Java: Configure Java Runtime** để thấy Java runtime của workspace/project.
-- `java.configuration.runtimes` có thể khai báo **nhiều Java execution environments** cho project targets, không đồng nhất với terminal PATH.
-- `java.jdt.ls.java.home` là JDK khởi động **Java Language Server**, **không mặc nhiên là JDK chạy ứng dụng**. Setting `java.home` cũ đã deprecated ở extension Red Hat Java; không gợi ý dùng nó cho cấu hình mới.
-- Java Test Runner / Run Configuration và Maven/Gradle extensions còn có **runtime settings riêng**; chạy probe/test ngay trong VS Code để xem kết quả.
-- Terminal tích hợp có thể thừa hưởng environment từ lúc VS Code khởi động. Sau khi thay `JAVA_HOME`/PATH, mở lại terminal hoặc restart đúng thành phần để loại cache/cấu hình cũ.
+- Open **Command Palette → Java: Configure Java Runtime** to view the Java runtimes for the workspace/project.
+- `java.configuration.runtimes` can declare **multiple Java execution environments** for project targets, which do not necessarily match the terminal PATH.
+- `java.jdt.ls.java.home` is the JDK that launches the **Java Language Server**, **not necessarily the JDK that runs the application**. The legacy `java.home` setting is deprecated in the Red Hat Java extension; do not recommend it for new setups.
+- Java Test Runner / Run Configuration and Maven/Gradle extensions also have **separate runtime settings**; run the probe/test directly inside VS Code to verify.
+- The integrated terminal may inherit environment variables from when VS Code started. After changing `JAVA_HOME`/PATH, reopen the terminal or restart the relevant component to clear cached/old state.
 
-**Không hardcode phiên bản JDK tối thiểu cho language server** từ một hướng dẫn cũ: yêu cầu extension có thể thay đổi trong bản cập nhật. Cần kiểm compatibility của extension hiện tại và **không lấy tooling JDK làm mặc định cho app target**.
+**Do not hardcode a minimum JDK version for the language server** from an outdated guide: extension requirements can change across updates. Check the compatibility of your current extension and **do not treat the tooling JDK as the default for your app target**.
 
-### 6.4. Ma trận IDE phải ghi được
+### 6.4. IDE Matrix You Must Be Able to Document
 
-| Thao tác | IDE cấu hình ở đâu? | Bằng chứng |
+| Action | Where is it configured in the IDE? | Evidence |
 |---|---|---|
-| IDE UI / language server | IDE About / language-server settings | Version/runtime được IDE report |
-| Editor/Project SDK | Project SDK/Module SDK/Execution Environment | Absolute JDK path |
-| Java Run | Run/Debug config JRE | `JdkFingerprint` in `java.home` |
-| Javadoc | IDE Javadoc config hoặc task build | Tool JDK đang chạy; HTML từ `///` |
-| Build | Gradle JVM/Maven Runner, toolchains | Build logs + compiler class header |
-| Unit tests | IDE/Gradle/Maven test runner JDK | Assertion/print bên trong test JVM |
+| IDE UI / language server | IDE About / language-server settings | Version/runtime reported by the IDE |
+| Editor/Project SDK | Project SDK / Module SDK / Execution Environment | Absolute JDK path |
+| Java Run | Run/Debug config JRE | `JdkFingerprint` printing `java.home` |
+| Javadoc | IDE Javadoc config or build task | Running tool JDK; HTML rendered from `///` |
+| Build | Gradle JVM / Maven Runner, toolchains | Build logs + compiler class header |
+| Unit tests | IDE/Gradle/Maven test runner JDK | Assertion/print inside the test JVM |
 
-**Bài kiểm tra cần dựa vào JVM của process**, không chỉ ảnh chụp màn hình Settings.
+**Verification must rely on the running process JVM**, not merely screenshots of Settings.
 
-## 7. Maven: JVM chạy Maven khác toolchain compiler/test
+## 7. Maven: The JVM Running Maven Differs from the Compiler/Test Toolchain
 
-### 7.1. Kiểm tra Maven đang được khởi động bằng JDK nào
+### 7.1. Check Which JDK Is Launching Maven
 
 ```bash
 mvn -version
 mvn help:effective-pom
 ```
 
-`mvn -version` thường hiển thị Java version và Java home của **Maven process**. Dòng này **không chứng minh** `maven-compiler-plugin`, `maven-surefire-plugin` hoặc `maven-javadoc-plugin` đang dùng đúng JDK đó nếu Maven Toolchains được cấu hình.
+`mvn -version` typically shows the Java version and Java home of the **Maven process**. That line **does not prove** that `maven-compiler-plugin`, `maven-surefire-plugin`, or `maven-javadoc-plugin` use that same JDK if Maven Toolchains are configured.
 
-Từ Maven Toolchains Plugin 3.2.0+, có thể tự khám phá JDK đã cài; ví dụ dùng bản plugin có tài liệu công khai:
+From Maven Toolchains Plugin 3.2.0+, installed JDKs can be auto-discovered; for example, using a publicly documented plugin version:
 
 ```bash
 mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:display-discovered-jdk-toolchains
 ```
 
-Kết quả này là **danh sách candidates**, không phải xác nhận toolchain đã được chọn cho build/test. Chỉ lựa chọn thực tế thông qua toolchain config và logs của compiler/Surefire mới là bằng chứng.
+This output is a **list of candidates**, not confirmation that a toolchain has been selected for build or tests. Only actual selection via toolchain configuration and compiler/Surefire logs counts as proof.
 
-### 7.2. Cấu hình `toolchains.xml` và Maven Compiler/Surefire
+### 7.2. Configuring `toolchains.xml` and Maven Compiler/Surefire
 
-Ví dụ file **`~/.m2/toolchains.xml`**, thay đường dẫn `/path/to/jdk-23` bằng JDK23 thật của môi trường **lab**:
+Example **`~/.m2/toolchains.xml`** file—replace `/path/to/jdk-23` with the real JDK 23 path in your **lab** environment:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -437,9 +437,9 @@ Ví dụ file **`~/.m2/toolchains.xml`**, thay đường dẫn `/path/to/jdk-23`
 </toolchains>
 ```
 
-Đây là **file do người thực hành tự chuẩn bị** ở máy cá nhân, không phải thay thế cấu hình JDK chung của dự án. Toolchain version có thể do công cụ tự khám phá ghi dưới dạng `23.0.x`; khi khớp requirements, một **version range** như `[23,24)` thường phù hợp hơn so khớp token `"23"` tuyệt đối.
+This is a **user-prepared file** on the personal machine, not a substitute for shared project JDK configuration. Discovered toolchain versions may be recorded as `23.0.x`; when matching requirements, a **version range** such as `[23,24)` is often more reliable than an exact `"23"` token match.
 
-Ví dụ các **đoạn cấu hình trong `pom.xml`** (không phải POM hoàn chỉnh):
+Example **configuration snippets inside `pom.xml`** (not a complete POM):
 
 ```xml
 <properties>
@@ -478,33 +478,33 @@ Ví dụ các **đoạn cấu hình trong `pom.xml`** (không phải POM hoàn c
 </build>
 ```
 
-**Cách hiểu:**
+**How to interpret this:**
 
-- `<release>23</release>` đặt ngôn ngữ/API/bytecode target 23, **không tự chọn compiler executable**.
-- Compiler `jdkToolchain` chọn JDK 23 phù hợp requirements, dù Maven CLI đang chạy trên JVM khác.
-- Surefire `jdkToolchain` cho test JVM riêng, với `forkCount=1` để minh họa forked tests; `expected.java.feature` giúp assertion trong bài test phát hiện chạy nhầm.
-- Phiên bản Maven plugins trên đây được công bố và có thể hoạt động tại thời điểm bài viết; trong dự án hãy **dùng version được tổ chức kiểm chứng và cập nhật bảo mật**, không pin vô thời hạn.
-- Thư viện test JUnit Jupiter phải được cấu hình thêm qua dependencies/BOM; Surefire plugin **không tự cung cấp test source hoặc JUnit annotations**.
-- Nếu `toolchains.xml` chưa tồn tại, cấu hình không khớp JDK có thể khiến build fail: **đó là tín hiệu đúng để CI không bí mật đổi JDK**, thay vì fallback tùy tiện.
+- `<release>23</release>` sets language/API/bytecode target 23; **it does not select the compiler executable**.
+- Compiler `jdkToolchain` selects a JDK 23 matching the requirements, even if the Maven CLI runs on another JVM.
+- Surefire `jdkToolchain` gives tests their own JVM, with `forkCount=1` to demonstrate forked tests; `expected.java.feature` lets test assertions detect when tests run on the wrong JDK.
+- The Maven plugin versions above are published and functional at the time of writing; in real projects, **use versions approved and security-updated by your organization**, rather than pinning indefinitely.
+- JUnit Jupiter dependencies must also be configured via dependencies/BOM; the Surefire plugin **does not provide test sources or JUnit annotations by itself**.
+- If `toolchains.xml` does not exist, a non-matching JDK configuration can fail the build: **that is the right signal so CI does not silently switch JDKs**, rather than falling back arbitrarily.
 
-Kiểm tra:
+Verify with:
 
 ```bash
 mvn -version
 mvn -B clean verify
 ```
 
-**Lưu ý quan trọng từ JDK 23:** annotation processing **không còn tự dò/chạy processors trong classpath nếu không chỉ định tường minh**. Nếu dự án dùng Lombok, MapStruct, Dagger, AutoValue, v.v., phải cấu hình `annotationProcessorPaths`, `-processor` hoặc cơ chế được plugin hỗ trợ. Clean build và kiểm generated sources mới, không dựa vào output của build cũ.
+**Important note since JDK 23:** annotation processing **no longer auto-discovers/runs processors on the classpath unless explicitly configured**. If the project uses Lombok, MapStruct, Dagger, AutoValue, etc., you must configure `annotationProcessorPaths`, `-processor`, or the plugin-supported mechanism. Run a clean build and verify newly generated sources instead of relying on stale outputs from an earlier build.
 
-### 7.3. Maven Runner của IDE không thay thế toolchains
+### 7.3. The IDE Maven Runner Does Not Replace Toolchains
 
-IntelliJ, Eclipse/m2e hoặc VS Code có thể gọi Maven bằng **một JDK riêng**. Do đó `mvn -version` ở terminal và Java version trong IDE Maven console có thể khác. Toolchains giúp xác định JDK cho các **plugin hỗ trợ toolchains**, nhưng **không bảo đảm mọi Maven plugin** đều tuân theo; cần xác minh compiler, test, javadoc và các plugins có gọi Java riêng.
+IntelliJ, Eclipse/m2e, or VS Code may invoke Maven using **a separate JDK**. Consequently, `mvn -version` in the terminal and the Java version shown in the IDE Maven console may differ. Toolchains specify the JDK for **toolchain-aware plugins**, but **do not guarantee every Maven plugin** honors them; verify compiler, test, javadoc, and any plugins that spawn Java separately.
 
-## 8. Gradle: Wrapper, daemon JVM, toolchain và Test JVM
+## 8. Gradle: Wrapper, Daemon JVM, Toolchain, and Test JVM
 
-Gradle compatibility matrix ghi **Gradle 8.10** là mốc đầu hỗ trợ **Java 23 cho toolchains và chạy Gradle**. Đến cuối 2026, cần chọn một Gradle release **còn được duy trì và phù hợp JDK đang dùng**: để Gradle daemon chạy trên JDK25, matrix yêu cầu **Gradle 9.1.0+**; với JDK27 yêu cầu **9.8.0+**. **Không khuyên pin 8.10 cho production** chỉ vì đang học Java23.
+The Gradle compatibility matrix lists **Gradle 8.10** as the first milestone supporting **Java 23 for toolchains and running Gradle**. By late 2026, choose a **maintained Gradle release suited to the JDK in use**: to run the Gradle daemon on JDK 25, the matrix requires **Gradle 9.1.0+**; for JDK 27 it requires **9.8.0+**. **Pinning 8.10 for production is not recommended** merely because you are studying Java 23.
 
-Kiểm tra bằng Wrapper của project:
+Check using the project's Wrapper:
 
 ```bash
 ./gradlew --version
@@ -518,11 +518,11 @@ Windows PowerShell:
 .\gradlew.bat -q javaToolchains
 ```
 
-- `./gradlew --version`: Gradle version và JVM của **Gradle launcher/daemon** tùy output phiên bản; đối chiếu với IDE Gradle JVM.
-- `javaToolchains`: liệt kê toolchains Gradle đã phát hiện và metadata. **Phát hiện không đồng nghĩa task đã chọn** công cụ đó.
-- Nếu project có Gradle Wrapper, ưu tiên dùng **Wrapper** thay `gradle` global; đừng chạy `gradle` từ một bản khác trên PATH rồi so kết quả.
+- `./gradlew --version`: shows the Gradle version and the JVM of the **Gradle launcher/daemon** depending on version output; compare against the IDE Gradle JVM.
+- `javaToolchains`: lists discovered Gradle toolchains and metadata. **Discovery does not mean a task has selected** that toolchain.
+- When a project provides a Gradle Wrapper, prefer the **Wrapper** over a global `gradle`; do not run `gradle` from another version on PATH and compare results.
 
-Ví dụ **`build.gradle.kts`** cho Java23 lab (đoạn cho một Java project đang có):
+Example **`build.gradle.kts`** for a Java 23 lab (snippet for an existing Java project):
 
 ```kotlin
 plugins {
@@ -553,21 +553,21 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-**Nếu dùng JUnit Jupiter:** cần có JUnit dependencies tương thích qua Gradle `testImplementation`/`testRuntimeOnly` hoặc version catalog của project. Ví dụ này không tự thêm các dependencies ấy. Gradle Java toolchain thường đã cấu hình compilation, test và javadoc tasks; khai báo `javaLauncher` rõ thêm giúp người học nhận diện **JVM chạy tests**.
+**If using JUnit Jupiter:** compatible JUnit dependencies are needed via Gradle `testImplementation`/`testRuntimeOnly` or the project's version catalog. This snippet does not add those dependencies automatically. A Gradle Java toolchain normally configures compilation, test, and javadoc tasks; explicitly setting `javaLauncher` helps learners identify the **JVM running tests**.
 
-**Phân biệt ba thứ:**
+**Distinguish three things:**
 
-1. **Gradle Wrapper version**: cần tương thích runtime của daemon.
-2. **Gradle daemon JVM**: có thể chạy Java25, kể cả khi `java.toolchain` chọn JDK23.
-3. **Java compiler/test launchers**: toolchain chọn đúng JDK theo languageVersion; cũng có thể bị task/plugin override. **In fingerprint trong test** để kiểm.
+1. **Gradle Wrapper version**: must be compatible with the daemon's runtime.
+2. **Gradle daemon JVM**: can run Java 25 even when `java.toolchain` selects JDK 23.
+3. **Java compiler/test launchers**: the toolchain picks the JDK matching `languageVersion`; individual tasks or plugins can still override it. **Print the fingerprint inside the test** to verify.
 
-Trong IDE, nếu chọn **Run tests using IntelliJ** thay cho Gradle, cấu hình Gradle Test task có thể **không** được dùng. Chạy test lại theo cả hai đường khi nhóm thật sự sử dụng cả hai.
+In an IDE, if **Run tests using IntelliJ** is chosen instead of Gradle, the Gradle `Test` task configuration may **not** be used. Re-run tests via both paths if your team actively uses both.
 
-## 9. Kiểm tra JVM thực sự chạy JUnit/Test
+## 9. Verifying the JVM Actually Running JUnit/Tests
 
-### 9.1. JUnit test in JVM fingerprint và assert feature release
+### 9.1. JUnit Test Printing the JVM Fingerprint and Asserting Feature Release
 
-Trong một dự án có **JUnit Jupiter** và Java test runner phù hợp, tạo **`src/test/java/JdkRuntimeTest.java`**:
+In a project with **JUnit Jupiter** and a suitable Java test runner, create **`src/test/java/JdkRuntimeTest.java`**:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -598,9 +598,9 @@ public class JdkRuntimeTest {
 }
 ```
 
-Đây là **JUnit 5/6 Jupiter API**, không phải một file tự compile bằng `javac` khi chưa thêm JUnit library vào test classpath. Vào cuối 2026, **JUnit 6** là dòng hiện hành với Java 17+ baseline và có thể dùng cho lab Java 23. Ví dụ thêm dependencies (chọn bản vá đã được duyệt, không pin vô thời hạn):
+This uses the **JUnit 5/6 Jupiter API**, not a standalone file compiled by `javac` without adding the JUnit library to the test classpath. By late 2026, **JUnit 6** is the current line with a Java 17+ baseline and works for a Java 23 lab. Example dependency declarations (use an approved patch release, do not pin indefinitely):
 
-**Maven — đoạn trong `pom.xml`:**
+**Maven — snippet in `pom.xml`:**
 
 ```xml
 <dependency>
@@ -611,209 +611,209 @@ public class JdkRuntimeTest {
 </dependency>
 ```
 
-**Gradle Kotlin DSL — đoạn trong `dependencies` của `build.gradle.kts`:**
+**Gradle Kotlin DSL — snippet in `dependencies` of `build.gradle.kts`:**
 
 ```kotlin
 testImplementation("org.junit.jupiter:junit-jupiter:6.0.0")
 testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.0.0")
 ```
 
-Đây là phiên bản minh họa **đã phát hành và còn dùng được với Java23**. Khi làm dự án thật, kiểm JUnit/JVM compatibility và dependency management/BOM của tổ chức để chọn bản cập nhật phù hợp. Gradle cần `useJUnitPlatform()`, Maven cần phiên bản Surefire hỗ trợ JUnit Platform; ví dụ ở mục 7–8 đã cấu hình các mục tương ứng.
+This is an illustrative version **that has been released and works with Java 23**. In real projects, check JUnit/JVM compatibility and your organization's dependency management/BOM to select an appropriate updated release. Gradle requires `useJUnitPlatform()`, and Maven requires a Surefire version supporting JUnit Platform; the examples in Sections 7–8 configure the corresponding settings.
 
-### 9.2. Chạy JUnit từ Maven và Gradle
+### 9.2. Running JUnit from Maven and Gradle
 
-Với `toolchains.xml` + cấu hình compiler/Surefire của mục 7:
+With `toolchains.xml` + the compiler/Surefire configuration from Section 7:
 
 ```bash
 mvn -B -Dtest=JdkRuntimeTest test
 ```
 
-JUnit test phải quan sát feature **23**. Nếu POM không đặt đúng `<expected.java.feature>23</expected.java.feature>` hoặc plugin cấu hình không được áp dụng, test sẽ báo rõ ràng thay vì “pass” nhầm. Kết quả output có thể nằm trong Maven Surefire reports, cần kiểm **reports** chứ không chỉ xem stdout.
+The JUnit test must observe feature **23**. If the POM fails to set `<expected.java.feature>23</expected.java.feature>` or plugin configuration is not applied, the test will fail clearly instead of passing falsely. Console output may be recorded inside Maven Surefire reports—inspect the **reports**, not just stdout.
 
-Với Gradle task cấu hình ở mục 8:
+With the Gradle task configured in Section 8:
 
 ```bash
 ./gradlew --no-daemon clean test
 ```
 
-Test in **feature, `java.home`, vendor, VM name**. Dù Gradle daemon được chạy bằng một JDK khác, test dùng Java launcher từ toolchain 23 nếu task đã cấu hình đúng.
+The test prints **feature, `java.home`, vendor, and VM name**. Even if the Gradle daemon runs on a different JDK, the test uses the Java launcher from toolchain 23 if the task is configured properly.
 
-### 9.3. Chạy cùng test từ IDE
+### 9.3. Running the Same Test from the IDE
 
-**IntelliJ:** tạo Run Configuration cho JUnit test, xem **JRE** và thêm VM option:
+**IntelliJ:** create a Run Configuration for the JUnit test, inspect **JRE**, and add the VM option:
 
 ```text
 -Dexpected.java.feature=23
 ```
 
-Nếu chọn **Run tests using Gradle**, hãy kiểm Gradle task và toolchain settings; nếu chọn IDEA runner, hãy kiểm IDE Run Configuration. **Không giả định** property mà Gradle `test` task truyền sẽ tự xuất hiện trong một JUnit IDE runner độc lập.
+If **Run tests using Gradle** is selected, check Gradle task and toolchain settings; if using the IDEA runner, check the IDE Run Configuration. **Do not assume** properties passed by the Gradle `test` task automatically appear in a standalone IDE JUnit runner.
 
-**Eclipse:** trong JUnit Run Configuration → JRE chọn JDK đúng và đặt VM arguments như trên.
+**Eclipse:** in JUnit Run Configuration → JRE, select the right JDK and set VM arguments as above.
 
-**VS Code Java Test Runner:** kiểm Run/Debug configuration hoặc settings được extension hỗ trợ để truyền property, đồng thời xem Java Runtime Configuration; chạy test để **đọc thực tế**. Nếu test báo `"Pass -Dexpected.java.feature..."`, điều đó chỉ ra expected property chưa được cấp trong **test process**, không tự kết luận là JDK sai.
+**VS Code Java Test Runner:** check the Run/Debug configuration or extension-supported settings to pass the property, and inspect Java Runtime Configuration; run the test to **observe actual behavior**. If the test reports `"Pass -Dexpected.java.feature..."`, that indicates the expected property was not supplied to the **test process**, not necessarily that the JDK itself is wrong.
 
-**Nguyên tắc:** assertion có ba kết quả phân biệt:
-1. **PASS** — đúng feature target trong process đã chạy test.
-2. **FAIL (feature mismatch)** — đang chạy sai JDK.
-3. **FAIL (expected missing)** — test runner chưa cấu hình điều kiện kiểm tra; sửa test config rồi chạy lại.
+**Rule:** the assertion produces three distinct outcomes:
+1. **PASS** — exact target feature inside the process that ran the test.
+2. **FAIL (feature mismatch)** — running on the wrong JDK.
+3. **FAIL (expected missing)** — test runner lacks the check property; fix the test configuration and re-run.
 
-Để bảo đảm framework không chỉ in expected version mà thực sự chạy toàn bộ tests, kiểm tổng số test executed, skipped và reports. Một pipeline chạy `-DskipTests` hoặc `-x test` **không có bằng chứng xác minh JVM test**.
+To make sure the framework did not just print the expected version but actually executed all tests, check total tests executed, skipped counts, and reports. A pipeline running `-DskipTests` or `-x test` **provides no verification of the test JVM**.
 
-## 10. Mô hình CI/CD cho JDK 23 và JDK đang được hỗ trợ
+## 10. CI/CD Model for JDK 23 and Supported JDKs
 
-Một build migration nên thử cả **class target** và **runtime triển khai thực**.
+A migration build should test both the **class target** and the **actual deployment runtime**.
 
-| Job | Compiler JDK | `--release` | JVM chạy unit/integration tests | Mục đích |
+| Job | Compiler JDK | `--release` | JVM running unit/integration tests | Purpose |
 |---|---|---|---|---|
-| **Lab Java23** | JDK 23 | 23 | JDK 23 | Kiểm JEP 467, class major 67, IDE/build environment |
-| **Cross-compile** | JDK còn được hỗ trợ, ví dụ 25 | 23 | JDK25 | Chứng minh source/API target23 và runtime mới xử lý class 67 thường |
-| **Supported runtime** | JDK25 được vá | 25 | JDK25 được vá | Triển khai tính năng đã final trong release đích |
-| **Upgrade check** | JDK26/27 phù hợp | Phiên bản target đã chọn | JDK26/27 tương ứng | Kiểm công cụ, dependencies, test engines, warnings mới |
-| **Legacy-runtime compatibility** (nếu bắt buộc) | JDK mới với `--release 21` | 21 | JDK21 còn được vendor hỗ trợ | Không thể dùng APIs chỉ có từ Java23 mà không thay thế |
+| **Java 23 Lab** | JDK 23 | 23 | JDK 23 | Verify JEP 467, class major 67, IDE/build environment |
+| **Cross-compile** | Supported JDK, e.g., 25 | 23 | JDK 25 | Prove Java 23 source/API target and that newer runtime handles standard class 67 |
+| **Supported runtime** | Patched JDK 25 | 25 | Patched JDK 25 | Deploy finalized features on the target release |
+| **Upgrade check** | Appropriate JDK 26/27 | Chosen target version | Corresponding JDK 26/27 | Check tools, dependencies, test engines, and new warnings |
+| **Legacy-runtime compatibility** (if required) | Newer JDK with `--release 21` | 21 | Vendor-supported JDK 21 | Cannot use Java 23-only APIs without replacements |
 
-**Đừng đưa JDK23 không còn được cập nhật vào mạng sản xuất chỉ để hoàn thành ma trận.** Nếu cần lab trên JDK23, thực hiện trong môi trường cách ly. Với deployment, phải chốt đúng vendor, full build, OS/architecture, patch level và trust store của JDK được chọn.
+**Do not place an unmaintained JDK 23 into production networks just to complete a matrix.** If you need a JDK 23 lab, run it in an isolated environment. For deployment, lock down the exact vendor, full build, OS/architecture, patch level, and trust store of the chosen JDK.
 
-### 10.1. Bộ bằng chứng CI tối thiểu
+### 10.1. Minimum CI Evidence Bundle
 
 ```text
 1. git commit, dependency lock/BOM, build tool wrapper version
-2. OS, architecture, container image digest (nếu có)
+2. OS, architecture, container image digest (if applicable)
 3. Terminal java/javac absolute paths + --version
 4. Maven/Gradle JVM versions
-5. Compiler/toolchain JDK thực và --release
-6. Output major/minor của Java class file
-7. Javadoc tool version và HTML output từ /// (nếu scope cần)
-8. Processor path, generated sources/classes và clean-build logs
+5. Actual compiler/toolchain JDK and --release
+6. Java class-file major/minor output
+7. Javadoc tool version and HTML output from /// (if in scope)
+8. Processor path, generated sources/classes, and clean-build logs
 9. JUnit/test process java.home, java.vendor, java.version
-10. Tên, số lượng và trạng thái tests (không silently skipped)
-11. Runtime image/container thực chạy artifact cuối
-12. Rollback version và người phụ trách nâng JDK
+10. Test names, counts, and statuses (not silently skipped)
+11. Actual runtime image/container running the final artifact
+12. Rollback version and owner of the JDK upgrade
 ```
 
-**Tính tái lập:** dùng Maven Wrapper (`mvnw`) hoặc Gradle Wrapper (`gradlew`) nếu project cung cấp. Toolchain download/auto-provisioning cần repository đáng tin, checksum/provenance và policy, không coi mọi binary cùng số “23” đều giống nhau. Giữ logs đúng phạm vi: **không xuất secrets hoặc toàn bộ environment**.
+**Reproducibility:** use Maven Wrapper (`mvnw`) or Gradle Wrapper (`gradlew`) when provided by the project. Toolchain downloads/auto-provisioning require trusted repositories, checksum/provenance checks, and policy controls—do not treat every binary labeled "23" as identical. Keep logs scoped: **do not print secrets or the entire environment**.
 
-### 10.2. Một lệnh kiểm tra chỉ phần terminal không đủ
+### 10.2. A Single Terminal Command Check Is Not Enough
 
-Nếu chỉ có:
+Running only:
 
 ```bash
 java --version
 ```
 
-kết quả **không chứng minh** các điều sau:
+**does not prove** any of the following:
 
-- IDE đang dùng chính JDK ấy.
-- Maven/Gradle compiler đang chạy cùng JDK.
-- JUnit test fork chạy cùng runtime.
-- Class-file target là 67.
-- `javadoc` hỗ trợ JEP 467.
-- Custom runtime image khi deploy có các module/provider cần thiết.
+- That the IDE is using that same JDK.
+- That the Maven/Gradle compiler is running the same JDK.
+- That forked JUnit tests are running on the same runtime.
+- That the class-file target is 67.
+- That `javadoc` supports JEP 467.
+- That a deployed custom runtime image contains all required modules/providers.
 
-Lý do bài học yêu cầu **đọc fingerprint từ chính từng process** là vì các process nhận cấu hình từ các nguồn khác nhau: shell environment, service, IDE, Gradle daemon, Maven toolchains, Run Configuration, container image và test framework.
+The reason this lesson requires **reading the fingerprint from each individual process** is that processes receive configuration from different sources: shell environment, service definitions, IDE settings, Gradle daemon, Maven toolchains, Run Configurations, container images, and test frameworks.
 
-## 11. Chẩn đoán những bất đồng phổ biến
+## 11. Diagnosing Common Mismatches
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `java --version` là 23, `javac --version` là 21 | PATH trỏ tới hai JDK hoặc shim khác nhau | Kiểm absolute binary paths, sửa PATH/JAVA_HOME có chủ đích |
-| `JAVA_HOME` là 23 nhưng `java --version` khác | `JAVA_HOME` không tự quyết định PATH | Dùng JDK bin đúng, đối chiếu `Get-Command`/`command -v` |
-| Terminal Java23 nhưng IntelliJ chạy app bằng 21 | Run Configuration JRE override Project SDK | Xem Run JRE và `java.home` trong app |
-| IntelliJ About ghi Java khác Project SDK | IDE chạy JetBrains Runtime riêng | Giữ tách biệt IDE boot JVM và project SDK |
-| Gradle chạy sai JDK dù project languageLevel 23 | Gradle daemon JVM được chọn riêng, wrapper cũ | Kiểm Gradle JVM/Wrapper, dùng version tương thích |
-| Gradle 8.9 khởi tạo trên Java23 lỗi | Gradle daemon chưa hỗ trợ chính thức Java23 | Nâng wrapper theo compatibility matrix (mốc 8.10+) |
-| `mvn -version` là 25 nhưng class target 67 | Maven Toolchains dùng compiler23 hoặc `--release 23` | Kiểm compiler plugin logs + `javap`; có thể hoàn toàn đúng |
-| `mvn -version` là 23 nhưng JUnit test chạy 21 | Surefire đã chọn test JVM riêng qua toolchain/fork | In `java.home` trong test, sửa Surefire toolchain |
-| `error: release version 23 not supported` | Compiler JDK cũ hơn 23 | Xác nhận `javac` thực, đổi toolchain |
-| `UnsupportedClassVersionError` liên quan major 67 | Runtime không hỗ trợ Java23 class-file | Dùng JVM đúng, hoặc `--release` thấp hơn + test API/dependencies |
-| `javap` cho major 65 dù JDK23 | Biên dịch với `--release 21` hoặc stale class file | Kiểm compile flags và chạy clean build |
-| `javadoc` không render `///` | `javadoc` được gọi từ JDK cũ | Xác nhận JDK javadoc 23+, dùng path đúng |
-| Lombok/MapStruct không sinh code trên JDK23 | Annotation processing cần cấu hình tường minh | Cấu hình processor path/-processor và clean build |
-| IDE JUnit test không nhận `expected.java.feature` | Property cấu hình tại Gradle task nhưng IDE runner khác | Thêm VM option vào Run Configuration hoặc chọn Gradle runner |
-| JUnit test `NoClassDefFoundError` Jupiter classes | Chưa có đúng JUnit Jupiter dependency/engine | Đồng bộ BOM, test classpath, Surefire/Gradle test runner |
-| `java.home` trong container khác máy dev | Docker image cung cấp JDK riêng | Vào container kiểm runtime, image digest và native dependencies |
-| Maven Toolchain không tìm JDK23 | `toolchains.xml` không khớp version/vendor/path | Dùng discovery, kiểm token `version`/range và `jdkHome` |
-| Preview class 67.65535 không chạy JDK25 | Preview bytecode gắn với JDK23 | Port source và biên dịch lại theo release target |
-| `javac` mới compile được nhưng production lỗi | Runtime target khác JDK compiler; APIs/agents/provider khác | Chạy final artifact trên runtime thực; test E2E |
+| `java --version` is 23, `javac --version` is 21 | PATH points to two different JDKs or shims | Check absolute binary paths; fix PATH/JAVA_HOME deliberately |
+| `JAVA_HOME` is 23 but `java --version` differs | `JAVA_HOME` does not automatically control PATH | Use the right JDK `bin`, compare `Get-Command`/`command -v` |
+| Terminal shows Java 23, IntelliJ runs app with 21 | Run Configuration JRE overrides Project SDK | Inspect Run JRE and `java.home` printed by the app |
+| IntelliJ About reports a different Java than Project SDK | IDE runs on its own JetBrains Runtime | Keep the IDE boot JVM separate from the project SDK |
+| Gradle runs the wrong JDK despite project languageLevel 23 | Gradle daemon JVM chosen separately, or outdated wrapper | Check Gradle JVM/Wrapper; use a compatible version |
+| Gradle 8.9 fails to start on Java 23 | Gradle daemon does not officially support Java 23 yet | Upgrade wrapper per compatibility matrix (8.10+ milestone) |
+| `mvn -version` is 25, class target is 67 | Maven Toolchains uses compiler 23 or `--release 23` | Inspect compiler plugin logs + `javap`; may be completely intentional |
+| `mvn -version` is 23, JUnit tests run on 21 | Surefire picked a separate test JVM via toolchain/fork | Print `java.home` in tests; fix Surefire toolchain |
+| `error: release version 23 not supported` | Compiler JDK is older than 23 | Confirm the actual `javac`; change toolchain |
+| `UnsupportedClassVersionError` involving major 67 | Runtime does not support Java 23 class files | Use the right JVM, or lower `--release` + test APIs/dependencies |
+| `javap` shows major 65 despite JDK 23 | Compiled with `--release 21` or stale class file | Check compile flags and run a clean build |
+| `javadoc` does not render `///` | `javadoc` was invoked from an older JDK | Confirm JDK 23+ `javadoc` and use the right path |
+| Lombok/MapStruct generates no code on JDK 23 | Annotation processing needs explicit configuration | Configure processor path / `-processor` and run a clean build |
+| IDE JUnit test misses `expected.java.feature` | Property configured on Gradle task, but IDE runner differs | Add VM option to Run Configuration or select Gradle runner |
+| JUnit test throws `NoClassDefFoundError` for Jupiter classes | Missing matching JUnit Jupiter dependency/engine | Align BOM, test classpath, and Surefire/Gradle test runner |
+| `java.home` inside container differs from dev machine | Docker image ships its own JDK | Inspect runtime inside the container, image digest, and native deps |
+| Maven Toolchain cannot find JDK 23 | `toolchains.xml` mismatches version/vendor/path | Run discovery; check `version` token/range and `jdkHome` |
+| Preview class 67.65535 fails on JDK 25 | Preview bytecode is tied to JDK 23 | Port source and recompile for the target release |
+| Newer `javac` compiles cleanly, production fails | Runtime target differs from compiler JDK; APIs/agents/providers differ | Run final artifact on actual runtime; run E2E tests |
 
-**Không sửa bằng cách** bật `--enable-preview` để chữa mọi lỗi, đổi `-target` mà không kiểm API, hoặc tắt bài test đang báo JDK mismatch. Lỗi **compiler thiếu phiên bản**, **runtime thiếu class-file support** và **annotation processor không chạy** có nguyên nhân và cách khắc phục khác nhau.
+**Do not try to fix everything by** enabling `--enable-preview`, changing `-target` without verifying APIs, or disabling tests that report a JDK mismatch. **Missing compiler version**, **runtime lacking class-file support**, and **annotation processor not running** have distinct root causes and remedies.
 
-## 12. Bài tập thực hành theo mức độ
+## 12. Tiered Practice Exercises
 
-### Bài 1 — Kiểm terminal (cơ bản)
+### Exercise 1 — Terminal Inspection (Basic)
 
-Trên POSIX shell hoặc PowerShell, lấy đường dẫn thực của `java`, `javac`, `javadoc`, in full versions và `JAVA_HOME`. Chạy `JdkFingerprint` bằng Java23 trong môi trường lab. Giải thích nếu `JAVA_HOME` khác `java.home`.
+On a POSIX shell or PowerShell, retrieve the real paths of `java`, `javac`, and `javadoc`, print their full versions, and print `JAVA_HOME`. Run `JdkFingerprint` with Java 23 in your lab environment. Explain if `JAVA_HOME` differs from `java.home`.
 
-**Đạt yêu cầu khi:** có đủ ba executable paths và fingerprint từ JVM đang chạy, không chỉ ảnh chụp biến môi trường.
+**Pass criteria:** you provide all three executable paths and the fingerprint from the running JVM, not just screenshots of environment variables.
 
-### Bài 2 — Java23 classfile và Javadoc Markdown
+### Exercise 2 — Java 23 Class File and Markdown Javadoc
 
-Compile `JdkFingerprint` bằng `--release 23`, dùng `javap -verbose` để tìm **67.0**. Tạo `MarkdownDoc23.java`, chạy `javadoc`, kiểm HTML sinh ra từ `///`.
+Compile `JdkFingerprint` with `--release 23` and run `javap -verbose` to find **67.0**. Create `MarkdownDoc23.java`, run `javadoc`, and inspect the generated HTML from `///`.
 
-**Đạt yêu cầu khi:** ghi rõ hai công cụ `javac` và `javadoc` có thể là hai paths/JDK khác nhau, đồng thời xác nhận JEP467 không cần preview.
+**Pass criteria:** clearly state that `javac` and `javadoc` can come from different paths/JDKs, and confirm that JEP 467 does not require preview.
 
-### Bài 3 — IDE và Run JRE
+### Exercise 3 — IDE and Run JRE
 
-Đặt IDE Project SDK là Java23 trong môi trường học tập. Chạy `JdkFingerprint` từ IDE và từ terminal; đổi **chỉ Run Configuration JRE** sang một bản JDK khác mà IDE hỗ trợ, rồi so `java.home`/feature.
+Set the IDE Project SDK to Java 23 in a study environment. Run `JdkFingerprint` from the IDE and from the terminal; change **only the Run Configuration JRE** to another JDK supported by the IDE, then compare `java.home` and feature output.
 
-**Đạt yêu cầu khi:** giải thích vì sao SDK trong editor không ép runtime của Run Configuration và biết khôi phục cấu hình sau lab.
+**Pass criteria:** explain why the editor SDK does not enforce the Run Configuration runtime, and know how to restore configuration after the lab.
 
-### Bài 4 — Maven và Gradle Toolchains
+### Exercise 4 — Maven and Gradle Toolchains
 
-Cho Maven chạy bằng JDK25 nhưng compiler/test JDK23 (nếu có bản JDK23 lab và toolchains đã cấu hình). Với Gradle dùng Wrapper tương thích, toolchain23 và test JVM23. Ghi output `mvn -v`, `gradlew --version`, `javaToolchains` và JUnit test.
+Run Maven on JDK 25 while compiling/testing on JDK 23 (if a lab JDK 23 and toolchains are configured). For Gradle, use a compatible Wrapper, toolchain 23, and test JVM 23. Record output from `mvn -v`, `gradlew --version`, `javaToolchains`, and the JUnit test.
 
-**Đạt yêu cầu khi:** phân biệt rõ build JVM, compile JDK, test JDK và target release. Nếu không có JDK23 đã cài, mô tả test chưa chạy; **không tự ghi PASS**.
+**Pass criteria:** clearly distinguish build JVM, compile JDK, test JDK, and target release. If JDK 23 is not installed, state that tests were not executed; **never report PASS without running them**.
 
-### Bài 5 — Test Runner và CI
+### Exercise 5 — Test Runner and CI
 
-Chạy `JdkRuntimeTest` bằng Maven/Gradle và một lần bằng IDE runner; cấu hình `expected.java.feature` cho từng môi trường. Cố ý đặt expected sai một lần để quan sát assertion failure; sau đó sửa đúng và chạy lại.
+Run `JdkRuntimeTest` with Maven/Gradle and once with the IDE runner; configure `expected.java.feature` for each environment. Deliberately set a wrong expected value once to observe the assertion failure, then fix it and re-run.
 
-**Đạt yêu cầu khi:** có reports chứng minh test JVM, không chỉ `BUILD SUCCESS`.
+**Pass criteria:** provide test reports proving the test JVM, not just `BUILD SUCCESS`.
 
-### Bài 6 — Nâng sang một JDK được hỗ trợ
+### Exercise 6 — Upgrading to a Supported JDK
 
-Dùng một JDK hiện được vendor hỗ trợ, compile source ở `--release 23` nếu API phù hợp, chạy artifact trên target mới, so classfile/header, Javadoc, annotation processors, unit/integration tests và runtime environment.
+Using a vendor-supported JDK, compile sources with `--release 23` if APIs fit, run the artifact on the newer target, and compare class-file headers, Javadoc, annotation processors, unit/integration tests, and the runtime environment.
 
-**Đạt yêu cầu khi:** có compatibility matrix và giải thích vì sao JDK23 trong lab **không phải** lời khuyên dùng runtime này lâu dài trên production.
+**Pass criteria:** produce a compatibility matrix and explain why the lab's JDK 23 is **not** recommended for long-term production deployment.
 
-## 13. Checklist trước khi tuyên bố “đã dùng đúng JDK”
+## 13. Checklist Before Claiming "The Right JDK Is Used"
 
-- [ ] Đã ghi full JDK vendor/build và absolute path của **`java`, `javac`, `javadoc`** trong terminal.
-- [ ] Hiểu `JAVA_HOME` là biến môi trường, **không đảm bảo** PATH hoặc IDE sử dụng cùng JDK.
-- [ ] Biết `java -XshowSettings:properties -version` để xem effective runtime properties.
-- [ ] Đã chạy `JdkFingerprint` trong **chính Run/Debug process**, không suy từ Settings.
-- [ ] Đã xác nhận Project/Module SDK và compiler language level của IDE.
-- [ ] Đã kiểm build JVM với `mvn -version` hoặc `./gradlew --version`.
-- [ ] Đã kiểm **compiler toolchain** bằng logs/config và `javap -verbose` trên output.
-- [ ] Đã kiểm test JVM bằng assertion trong JUnit và phân biệt IDE runner với Gradle/Surefire.
-- [ ] Biết Java23 class-file **major 67**, preview có thể có minor **65535** và bị ràng buộc đúng release.
-- [ ] Biết JEP467 Markdown Javadoc `///` dùng được từ JDK23+, không cần preview.
-- [ ] Biết Java23 mặc định **không tự chạy annotation processors** nếu thiếu cấu hình processing tường minh.
-- [ ] Biết Maven Toolchains và Gradle Java Toolchains có thể chọn JDK khác với JVM chạy build.
-- [ ] Biết Gradle 8.10 là mốc hỗ trợ Java23, nhưng **nên chọn version còn được duy trì** theo target JDK hiện hành.
-- [ ] Đã chạy **clean build, unit/integration tests, codegen, coverage và final artifact** với JDK mục tiêu.
-- [ ] Đã kiểm runtime/container dùng trong deploy, không chỉ bản Java cài trên host.
-- [ ] Ưu tiên JDK còn được vendor vá; ghi sự khác biệt JDK23 lab và supported production JDK.
-- [ ] Có logs/bằng chứng, owner và rollback khi cập nhật build/runtime toolchains.
+- [ ] Recorded full JDK vendor/build and absolute paths of **`java`, `javac`, and `javadoc`** in the terminal.
+- [ ] Understood that `JAVA_HOME` is an environment variable and **does not guarantee** PATH or the IDE uses the same JDK.
+- [ ] Know `java -XshowSettings:properties -version` to inspect effective runtime properties.
+- [ ] Ran `JdkFingerprint` inside the **actual Run/Debug process**, not inferred from Settings.
+- [ ] Verified the IDE's Project/Module SDK and compiler language level.
+- [ ] Verified the build JVM with `mvn -version` or `./gradlew --version`.
+- [ ] Verified the **compiler toolchain** using logs/config and `javap -verbose` on the output.
+- [ ] Verified the test JVM via JUnit assertion and distinguished the IDE runner from Gradle/Surefire.
+- [ ] Know that Java 23 class files use **major 67**, while preview classes may have minor **65535** and are locked to the exact release.
+- [ ] Know that JEP 467 Markdown Javadoc `///` works on JDK 23+ without preview.
+- [ ] Know that Java 23 by default **does not auto-run annotation processors** without explicit processing configuration.
+- [ ] Know that Maven Toolchains and Gradle Java Toolchains can select a different JDK from the build JVM.
+- [ ] Know that Gradle 8.10 is the baseline for Java 23 support, but **choose a maintained version** matching your current target JDK.
+- [ ] Ran a **clean build, unit/integration tests, codegen, coverage, and final artifact** on the target JDK.
+- [ ] Verified the deployed runtime/container, not just the Java installed on the host.
+- [ ] Preferred a vendor-patched JDK; documented the difference between the JDK 23 lab and the supported production JDK.
+- [ ] Have logs/evidence, an owner, and a rollback plan when updating build/runtime toolchains.
 
-## 14. Tài liệu chính thức và còn hiệu lực
+## 14. Official and Valid References
 
-1. [Oracle — JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — thay đổi `javac` annotation processing và danh sách tính năng Java23.
-2. [Oracle — JDK 23 `java` Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html) — launcher, `-XshowSettings`, properties, class path, preview rules.
+1. [Oracle — JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — `javac` annotation processing change and Java 23 feature list.
+2. [Oracle — JDK 23 `java` Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html) — launcher, `-XshowSettings`, properties, class path, and preview rules.
 3. [Oracle — JDK 23 `javac` Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `--release`, `-processorpath`, `-proc:full`, source/class targets.
-4. [Oracle — JDK 23 Javadoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html) — Markdown `///` từ Java23.
-5. [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — tính năng đã phát hành trên Java23 và vẫn có trên JDK hiện đại.
-6. [OpenJDK — JEP 466: Class-File API Second Preview](https://openjdk.org/jeps/466), [JEP 484: Class-File API Final](https://openjdk.org/jeps/484) — không mang API preview cũ sang release mới không kiểm tra.
-7. [Oracle — Java 23 VM Specification §4.1](https://docs.oracle.com/javase/specs/jvms/se23/html/jvms-4.html) — class-file major67 và minor65535 preview.
-8. [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — Gradle8.10+ Java23; Java25/26/27 cần release tương ứng.
-9. [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — compiler launcher, Test JavaLauncher và build JVM.
-10. [Gradle — 8.10 Release Notes](https://docs.gradle.org/8.10/release-notes.html) — mốc hỗ trợ Java23 cả Gradle daemon/toolchains.
-11. [Apache Maven — Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/) — chọn/discover JDK độc lập JVM chạy Maven.
+4. [Oracle — JDK 23 Javadoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html) — Markdown `///` since Java 23.
+5. [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — delivered in Java 23 and still available on modern JDKs.
+6. [OpenJDK — JEP 466: Class-File API Second Preview](https://openjdk.org/jeps/466), [JEP 484: Class-File API Final](https://openjdk.org/jeps/484) — do not carry old preview APIs to newer releases unchecked.
+7. [Oracle — Java 23 VM Specification §4.1](https://docs.oracle.com/javase/specs/jvms/se23/html/jvms-4.html) — class-file major 67 and preview minor 65535.
+8. [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — Gradle 8.10+ for Java 23; Java 25/26/27 require corresponding releases.
+9. [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — compiler launcher, Test JavaLauncher, and build JVM.
+10. [Gradle — 8.10 Release Notes](https://docs.gradle.org/8.10/release-notes.html) — baseline supporting Java 23 for both Gradle daemon and toolchains.
+11. [Apache Maven — Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/) — selecting/discovering JDKs independently of the JVM running Maven.
 12. [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains) — `toolchains.xml`, version ranges, Compiler/Surefire/Javadoc toolchains.
-13. [Maven Surefire — Using Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains) — JUnit tests chạy bằng JVM khác Maven Core.
-14. [Maven Compiler — Annotation Processors](https://maven.apache.org/components/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html) — cấu hình processor tường minh, đổi mặc định từ JDK23.
+13. [Maven Surefire — Using Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains) — running JUnit tests on a JVM different from Maven Core.
+14. [Maven Compiler — Annotation Processors](https://maven.apache.org/components/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html) — explicit processor configuration and default change since JDK 23.
 15. [JetBrains — Which JDK Is IntelliJ IDEA Using?](https://support.jetbrains.com/hc/en-us/articles/40252201177618-Which-JDK-is-IntelliJ-IDEA-using-for-your-project) — Project SDK/Run JRE/Gradle JVM/Maven/Test.
-16. [JetBrains — Change the Boot Java Runtime of the IDE](https://www.jetbrains.com/help/idea/switching-boot-jdk.html) — IDE Runtime khác project/runtime.
-17. [Eclipse — Execution Environments](https://wiki.eclipse.org/Execution_Environments) — Installed JREs và Java Execution Environments.
-18. [VS Code — Red Hat Java extension](https://marketplace.visualstudio.com/items?itemName=redhat.java) — `java.jdt.ls.java.home` và runtime configuration.
-19. [JUnit 6 — User Guide](https://docs.junit.org/current/user-guide/) và [JUnit 6 Release Notes](https://docs.junit.org/6.0.0/release-notes.html) — Jupiter tests với Java17+ baseline, tương thích Java23.
-20. [Oracle — Java 27 ClassFile API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — class-file version từ Java23 tới 27 để kiểm tra tương thích nâng cấp.
+16. [JetBrains — Change the Boot Java Runtime of the IDE](https://www.jetbrains.com/help/idea/switching-boot-jdk.html) — IDE Runtime vs. project/application runtime.
+17. [Eclipse — Execution Environments](https://wiki.eclipse.org/Execution_Environments) — Installed JREs and Java Execution Environments.
+18. [VS Code — Red Hat Java extension](https://marketplace.visualstudio.com/items?itemName=redhat.java) — `java.jdt.ls.java.home` and runtime configuration.
+19. [JUnit 6 — User Guide](https://docs.junit.org/current/user-guide/) and [JUnit 6 Release Notes](https://docs.junit.org/6.0.0/release-notes.html) — Jupiter tests with Java 17+ baseline, compatible with Java 23.
+20. [Oracle — Java 27 ClassFile API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — class-file versions from Java 23 to 27 for upgrade compatibility checks.

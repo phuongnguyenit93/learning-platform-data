@@ -1,24 +1,24 @@
-# Math.clamp và StrictMath.clamp để giới hạn giá trị trong khoảng
+# Math.clamp and StrictMath.clamp for Clamping Values Within a Range
 
-Java 21 bổ sung **Math.clamp()** và **StrictMath.clamp()** để giới hạn một giá trị trong khoảng từ cận dưới đến cận trên. Nếu giá trị nhỏ hơn cận dưới, phương thức trả về cận dưới; nếu lớn hơn cận trên, phương thức trả về cận trên; nếu đã nằm trong khoảng, phương thức giữ nguyên giá trị.
+Java 21 adds **Math.clamp()** and **StrictMath.clamp()** to clamp a value within a range from a lower bound to an upper bound. If the value is less than the lower bound, the method returns the lower bound; if it is greater than the upper bound, the method returns the upper bound; if it is already within the range, the method preserves the value.
 
-Hai API này hữu ích khi giới hạn phần trăm, âm lượng, kích thước trang, điểm số hoặc khi chuyển một giá trị **long** sang **int** theo kiểu bão hòa (saturating conversion). Cần hiểu đúng kiểu overload và các trường hợp biên như khoảng không hợp lệ, NaN và signed zero.
+These two APIs are useful when clamping percentages, volume levels, page sizes, scores, or when performing a saturating conversion from a **long** value to an **int**. It is important to understand the exact overload types and edge cases such as invalid ranges, NaN, and signed zero.
 
-## 1. Cú pháp và cách hoạt động
+## 1. Syntax and Behavior
 
-Các phương thức có ba tham số:
+The methods take three parameters:
 
-- **value**: giá trị cần giới hạn.
-- **min**: cận dưới được phép.
-- **max**: cận trên được phép.
+- **value**: the value to clamp.
+- **min**: the allowed lower bound.
+- **max**: the allowed upper bound.
 
-Khoảng được xét bao gồm cả hai đầu mút. Có thể mô tả kết quả bằng quy tắc:
+The range is inclusive of both endpoints. The result can be described by the following rules:
 
-- Nếu value nhỏ hơn min, kết quả là min.
-- Nếu value lớn hơn max, kết quả là max.
-- Nếu value nằm trong khoảng min đến max, kết quả là value.
+- If value is less than min, the result is min.
+- If value is greater than max, the result is max.
+- If value is within the range from min to max, the result is value.
 
-Ví dụ:
+Example:
 
 ~~~java
 class ClampBasics {
@@ -34,25 +34,25 @@ class ClampBasics {
 }
 ~~~
 
-Giá trị bằng min hoặc max được giữ nguyên. Nếu min và max bằng nhau, mọi giá trị hợp lệ đều cho kết quả bằng cận đó.
+A value equal to min or max is preserved. If min and max are equal, every valid value produces a result equal to that bound.
 
-## 2. Các overload trong Java 21
+## 2. Overloads in Java 21
 
-Math và StrictMath đều cung cấp cùng bốn chữ ký:
+Both Math and StrictMath provide the same four signatures:
 
-| Chữ ký | Kiểu trả về | Mục đích |
+| Signature | Return type | Purpose |
 |---|---|---|
-| **clamp(long value, int min, int max)** | int | Giới hạn long trong khoảng có cận int; có thể dùng để chuyển long sang int an toàn |
-| **clamp(long value, long min, long max)** | long | Giới hạn giá trị long trong khoảng long |
-| **clamp(float value, float min, float max)** | float | Giới hạn giá trị float |
-| **clamp(double value, double min, double max)** | double | Giới hạn giá trị double |
+| **clamp(long value, int min, int max)** | int | Clamps a long within a range with int bounds; can be used to safely convert long to int |
+| **clamp(long value, long min, long max)** | long | Clamps a long value within a long range |
+| **clamp(float value, float min, float max)** | float | Clamps a float value |
+| **clamp(double value, double min, double max)** | double | Clamps a double value |
 
-Tất cả các overload trên được thêm từ Java 21. Không có chữ ký riêng **clamp(int value, int min, int max)**. Khi truyền ba đối số int, Java có thể mở rộng đối số value sang long và chọn overload trả về int.
+All of the overloads above were added in Java 21. There is no separate **clamp(int value, int min, int max)** signature. When three int arguments are passed, Java widens the value argument to long and selects the overload that returns int.
 
 ~~~java
 class ClampOverloads {
     static int clampInt(int value) {
-        // Chọn clamp(long, int, int); kết quả là int.
+        // Selects clamp(long, int, int); the result is int.
         return Math.clamp(value, 0, 100);
     }
 
@@ -70,11 +70,11 @@ class ClampOverloads {
 }
 ~~~
 
-Hãy giữ đúng kiểu dữ liệu của cận. Hậu tố L làm literal có kiểu long; hậu tố f làm literal có kiểu float. Nếu cần kết quả long, dùng cận long để trình biên dịch chọn overload long-long-long.
+Keep the bound data types consistent. The L suffix makes a literal have type long; the f suffix makes a literal have type float. If you need a long result, use long bounds so the compiler selects the long-long-long overload.
 
-## 3. Dùng clamp(long, int, int) để chuyển long sang int an toàn
+## 3. Using clamp(long, int, int) for Safe long-to-int Conversion
 
-Overload **clamp(long value, int min, int max)** đặc biệt hữu ích khi dữ liệu đầu vào có kiểu long nhưng API đích chỉ nhận int. Kết quả luôn nằm trong khoảng int do caller cung cấp, vì vậy không bị tràn khi thu hẹp kiểu.
+The **clamp(long value, int min, int max)** overload is especially useful when input data is of type long but the target API only accepts int. The result is always within the int range provided by the caller, so overflow does not occur during type narrowing.
 
 ~~~java
 class SaturatingConversion {
@@ -95,22 +95,22 @@ class SaturatingConversion {
 }
 ~~~
 
-Nếu giá trị long vượt quá Integer.MAX_VALUE, kết quả bằng Integer.MAX_VALUE; nếu nhỏ hơn Integer.MIN_VALUE, kết quả bằng Integer.MIN_VALUE. Giá trị nằm trong miền int được giữ nguyên.
+If the long value exceeds Integer.MAX_VALUE, the result equals Integer.MAX_VALUE; if it is less than Integer.MIN_VALUE, the result equals Integer.MIN_VALUE. Values within the int range are preserved.
 
-Không ép kiểu trước rồi mới giới hạn:
+Do not cast first and clamp afterward:
 
 ~~~java
 long value = 3_500_000_000L;
 
-int truncated = (int) value; // Mất các bit cao; kết quả không phải giới hạn bão hòa.
+int truncated = (int) value; // High bits are lost; the result is not a saturating clamp.
 int safe = Math.clamp(value, Integer.MIN_VALUE, Integer.MAX_VALUE);
 ~~~
 
-Ép kiểu thu hẹp long sang int không tự giới hạn ở hai biên int. Hãy gọi clamp trên giá trị long ban đầu để tránh mất dữ liệu trước khi kiểm tra khoảng.
+Narrowing cast from long to int does not automatically saturate at the two int bounds. Call clamp on the original long value to avoid data loss before checking the range.
 
-## 4. Ứng dụng với dữ liệu giao diện và cấu hình
+## 4. Application with UI and Configuration Data
 
-Một trường hợp phổ biến là giới hạn giá trị phần trăm hoặc âm lượng trong khoảng 0 đến 100:
+A common use case is clamping a percentage or volume value within the range 0 to 100:
 
 ~~~java
 class PlayerSettings {
@@ -126,13 +126,13 @@ class PlayerSettings {
 }
 ~~~
 
-Nếu giao diện gửi -10, âm lượng được đặt thành 0. Nếu gửi 130, âm lượng được đặt thành 100. Nếu gửi 65, giá trị 65 được giữ nguyên.
+If the UI sends -10, the volume is set to 0. If it sends 130, the volume is set to 100. If it sends 65, the value 65 is preserved.
 
-Clamp chỉ giới hạn giá trị theo khoảng số học. Nó không kiểm tra quyền truy cập, không xác thực dữ liệu nghiệp vụ khác và không thay thế validation cho những điều kiện như đơn hàng có tồn tại hay người dùng có quyền thay đổi cấu hình.
+Clamp only restricts a value by an arithmetic range. It does not check access permissions, does not validate other business data, and does not replace validation for conditions such as whether an order exists or whether a user has permission to change configuration.
 
-## 5. Giới hạn số thực float và double
+## 5. Clamping float and double Floating-Point Numbers
 
-Với số thực, dùng đúng overload tương ứng để giữ kiểu dữ liệu:
+For floating-point numbers, use the corresponding overload to preserve the data type:
 
 ~~~java
 class FloatingPointClamp {
@@ -152,24 +152,24 @@ class FloatingPointClamp {
 }
 ~~~
 
-Các giá trị âm vô cực và dương vô cực được so sánh với cận như những giá trị số thông thường. Với cận hữu hạn, âm vô cực được giới hạn về min và dương vô cực được giới hạn về max.
+Negative infinity and positive infinity are compared against bounds like ordinary numeric values. With finite bounds, negative infinity is clamped to min and positive infinity is clamped to max.
 
-Clamp không làm tròn số, không chuyển đơn vị và không thay NaN thành một giá trị mặc định. Nếu chỉ cần từ chối NaN, hãy kiểm tra bằng **Float.isNaN()** hoặc **Double.isNaN()**. Nếu chỉ chấp nhận số hữu hạn, dùng **Float.isFinite()** hoặc **Double.isFinite()** để loại cả NaN và hai giá trị vô cực.
+Clamp does not round numbers, does not convert units, and does not replace NaN with a default value. If you only need to reject NaN, check with **Float.isNaN()** or **Double.isNaN()**. If you only accept finite numbers, use **Float.isFinite()** or **Double.isFinite()** to exclude both NaN and the two infinity values.
 
-## 6. Các trường hợp NaN và signed zero
+## 6. NaN and Signed Zero Cases
 
-Overload float và double có các quy tắc cần nhớ:
+The float and double overloads have rules to remember:
 
-| Đầu vào hoặc cận | Hành vi |
+| Input or bound | Behavior |
 |---|---|
-| value là NaN | Kết quả là NaN |
-| min là NaN | Ném IllegalArgumentException |
-| max là NaN | Ném IllegalArgumentException |
-| min lớn hơn max | Ném IllegalArgumentException |
-| min là +0.0 và max là -0.0 | Ném IllegalArgumentException |
-| value là -0.0, cận dưới là +0.0 | Trả về +0.0 |
+| value is NaN | Result is NaN |
+| min is NaN | Throws IllegalArgumentException |
+| max is NaN | Throws IllegalArgumentException |
+| min is greater than max | Throws IllegalArgumentException |
+| min is +0.0 and max is -0.0 | Throws IllegalArgumentException |
+| value is -0.0, lower bound is +0.0 | Returns +0.0 |
 
-Java xem **-0.0** nhỏ hơn **+0.0** trong phép so sánh của clamp. Điều này khác với toán tử so sánh số học thông thường ở chỗ **-0.0 == +0.0** cho kết quả true.
+Java treats **-0.0** as less than **+0.0** in clamp comparisons. This differs from the standard arithmetic equality operator where **-0.0 == +0.0** evaluates to true.
 
 ~~~java
 class ClampFloatingPointEdges {
@@ -180,7 +180,7 @@ class ClampFloatingPointEdges {
         System.out.println(
                 Double.doubleToRawLongBits(value)
                         == Double.doubleToRawLongBits(0.0)
-        ); // true: kết quả là positive zero
+        ); // true: the result is positive zero
 
         double notANumber = Math.clamp(Double.NaN, 0.0, 1.0);
         System.out.println(Double.isNaN(notANumber)); // true
@@ -188,11 +188,11 @@ class ClampFloatingPointEdges {
 }
 ~~~
 
-Nếu dữ liệu đến từ phép tính có thể tạo NaN, đừng mặc định clamp sẽ đưa nó về min hoặc max. Kết quả NaN có thể tiếp tục lan sang các phép tính sau.
+If data comes from a computation that can produce NaN, do not assume clamp will bring it to min or max. A NaN result can continue propagating into subsequent calculations.
 
-## 7. Khoảng không hợp lệ sẽ ném exception
+## 7. Invalid Ranges Throw an Exception
 
-Điều kiện hợp lệ là **min <= max** theo quy tắc của overload tương ứng. Clamp không tự đổi chỗ hai cận khi caller truyền sai thứ tự.
+The validity condition is **min <= max** according to the rules of the corresponding overload. Clamp does not automatically swap the two bounds when the caller passes them in the wrong order.
 
 ~~~java
 class InvalidClampRange {
@@ -201,23 +201,23 @@ class InvalidClampRange {
     }
 
     public static void main(String[] args) {
-        limit(50, 100, 0); // Ném IllegalArgumentException
+        limit(50, 100, 0); // Throws IllegalArgumentException
     }
 }
 ~~~
 
-Với float và double, ngoài điều kiện min không lớn hơn max, hai cận cũng không được là NaN. Cặp cận **min = +0.0** và **max = -0.0** cũng không hợp lệ.
+For float and double, in addition to the condition that min is not greater than max, neither bound may be NaN. The bound pair **min = +0.0** and **max = -0.0** is also invalid.
 
-Nếu cận được cấu hình từ file hoặc request, hãy xác thực chúng tại ranh giới đầu vào và báo lỗi cấu hình rõ ràng. Không nên bắt IllegalArgumentException rồi âm thầm đổi thứ tự cận, vì hành vi đó có thể che giấu lỗi cấu hình.
+If bounds are configured from a file or request, validate them at the input boundary and report a clear configuration error. You should not catch IllegalArgumentException and silently swap the bound order, as that behavior can hide configuration bugs.
 
-## 8. Math.clamp và StrictMath.clamp
+## 8. Math.clamp and StrictMath.clamp
 
-Cả **Math** và **StrictMath** đều có cùng bốn overload clamp trong Java 21 và cùng quy tắc giới hạn khoảng, xử lý NaN, signed zero và cận không hợp lệ.
+Both **Math** and **StrictMath** have the same four clamp overloads in Java 21 and the same rules for range clamping, NaN handling, signed zero, and invalid bounds.
 
-- Dùng **Math.clamp()** trong mã ứng dụng thông thường; đây là lựa chọn trực tiếp và dễ nhận biết cho thao tác số học.
-- Dùng **StrictMath.clamp()** nếu codebase có quy ước sử dụng StrictMath nhất quán cho các phép toán số học.
+- Use **Math.clamp()** in ordinary application code; it is the direct and recognizable choice for arithmetic operations.
+- Use **StrictMath.clamp()** if the codebase follows a consistent convention of using StrictMath for arithmetic operations.
 
-StrictMath có các yêu cầu kết quả bit-for-bit giống nhau giữa các implementation đối với một số hàm toán học được chỉ định. Clamp chỉ chọn một trong các giá trị đầu vào theo điều kiện so sánh, và hai class công bố cùng hợp đồng cho thao tác này. Không cần chuyển toàn bộ mã từ Math sang StrictMath chỉ để giới hạn một giá trị.
+StrictMath has requirements for bit-for-bit identical results across implementations for certain specified mathematical functions. Clamp simply selects one of the input values based on comparison conditions, and both classes publish the same contract for this operation. There is no need to convert an entire codebase from Math to StrictMath just to clamp a value.
 
 ~~~java
 class CompareClampApis {
@@ -233,34 +233,34 @@ class CompareClampApis {
 }
 ~~~
 
-## 9. Khi nào không nên dùng clamp?
+## 9. When Should You Not Use clamp?
 
-Clamp phù hợp khi muốn giữ một giá trị trong khoảng đóng. Nó không phải phép chuẩn hóa mọi dạng dữ liệu:
+Clamp is suitable when you want to keep a value within a closed range. It is not a normalization operation for every kind of data:
 
-| Nhu cầu | Hướng xử lý |
+| Need | Approach |
 |---|---|
-| Giới hạn phần trăm trong 0..100 | Math.clamp(value, 0, 100) |
-| Chuyển long sang int với giới hạn bão hòa | Math.clamp(value, Integer.MIN_VALUE, Integer.MAX_VALUE) |
-| Kiểm tra đầu vào có phải số hữu hạn | Double.isFinite(value) hoặc Float.isFinite(value) |
-| Chuẩn hóa góc theo chu kỳ 360 độ | Dùng phép modulo phù hợp; clamp sẽ giữ góc lớn nhất tại 360 thay vì quay về 0 |
-| Làm tròn đến số nguyên | Dùng Math.round(), Math.floor() hoặc Math.ceil() theo yêu cầu |
-| Giới hạn kiểu BigDecimal | So sánh và chọn cận bằng API BigDecimal; Math.clamp không có overload BigDecimal |
+| Clamping a percentage within 0..100 | Math.clamp(value, 0, 100) |
+| Converting long to int with saturation | Math.clamp(value, Integer.MIN_VALUE, Integer.MAX_VALUE) |
+| Checking whether input is a finite number | Double.isFinite(value) or Float.isFinite(value) |
+| Normalizing an angle in a 360-degree cycle | Use an appropriate modulo operation; clamp keeps the largest angle at 360 instead of wrapping to 0 |
+| Rounding to an integer | Use Math.round(), Math.floor(), or Math.ceil() as required |
+| Clamping BigDecimal values | Compare and select bounds using the BigDecimal API; Math.clamp has no BigDecimal overload |
 
-Không dùng clamp để che giấu dữ liệu không hợp lệ. Ví dụ, một số lượng âm có thể cần bị từ chối theo quy tắc nghiệp vụ thay vì tự động biến thành 0.
+Do not use clamp to mask invalid data. For example, a negative quantity might need to be rejected according to business rules instead of automatically turning into 0.
 
-## 10. Checklist sử dụng clamp
+## 10. Checklist for Using clamp
 
-- [ ] Xác định rõ cận dưới và cận trên của miền giá trị hợp lệ.
-- [ ] Dùng đúng overload theo kiểu dữ liệu.
-- [ ] Nhớ overload clamp(long, int, int) trả về int và hỗ trợ chuyển long sang int theo kiểu bão hòa.
-- [ ] Không ép kiểu long sang int trước khi clamp.
-- [ ] Bảo đảm min <= max.
-- [ ] Với float/double, xử lý riêng NaN nếu nghiệp vụ không chấp nhận nó.
-- [ ] Hiểu quy tắc signed zero của overload số thực.
-- [ ] Chọn Math hoặc StrictMath theo quy ước của codebase.
-- [ ] Không nhầm clamp với làm tròn, modulo hoặc validation nghiệp vụ.
+- [ ] Clearly define the lower and upper bounds of the valid value domain.
+- [ ] Use the correct overload for the data type.
+- [ ] Remember that the clamp(long, int, int) overload returns int and supports saturating conversion from long to int.
+- [ ] Do not cast long to int before clamping.
+- [ ] Ensure min <= max.
+- [ ] For float/double, handle NaN separately if business rules do not accept it.
+- [ ] Understand the signed zero rules of the floating-point overloads.
+- [ ] Choose Math or StrictMath according to your codebase convention.
+- [ ] Do not confuse clamp with rounding, modulo, or business validation.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API: Math](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html)
 - [Java SE 21 API: StrictMath](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StrictMath.html)

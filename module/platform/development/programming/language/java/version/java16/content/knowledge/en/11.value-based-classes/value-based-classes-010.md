@@ -1,12 +1,12 @@
-# Kiểm thử tranh chấp luồng sau khi chuyển sang khóa đồng bộ riêng
+# Testing Thread Contention After Switching to a Private Synchronization Lock
 
-Khi thay một wrapper hoặc value-based instance bằng khóa riêng như **private final Object lock = new Object()**, cần xác minh rằng tất cả luồng vẫn phối hợp đúng trên cùng monitor và trạng thái không bị cập nhật sai. Một phép thử chỉ gọi phương thức tuần tự không thể phát hiện race condition hoặc lỗi mất cập nhật khi nhiều luồng cùng chạy.
+When replacing a wrapper or value-based instance with a dedicated lock such as **private final Object lock = new Object()**, it is necessary to verify that all threads still coordinate properly on the same monitor and that state is not updated erroneously. A test that only calls methods sequentially cannot detect race conditions or lost-update bugs when multiple threads run concurrently.
 
-Kiểm thử đồng thời nên tập trung vào kết quả và invariant của dữ liệu, tạo điểm bắt đầu chung cho các worker, chờ hoàn tất bằng **Future** và đặt timeout để phát hiện tác vụ bị treo. Không dựa vào **Thread.sleep()** hoặc thời gian chạy để kết luận khóa đúng hay sai. Bài học này trình bày cách xây dựng các phép thử như vậy sau khi chuyển sang khóa đồng bộ riêng trong Java hiện đại.
+Concurrency testing should focus on final results and data invariants, create a common starting point for workers, wait for completion with **Future**, and set timeouts to detect hung tasks. Do not rely on **Thread.sleep()** or execution time to conclude whether a lock is correct or wrong. This lesson presents how to construct such tests after switching to a dedicated synchronization lock in modern Java.
 
-## 1. Cần xác minh điều gì sau khi thay khóa?
+## 1. What Needs to Be Verified After Replacing a Lock?
 
-Giả sử trước đây code dùng một wrapper làm monitor:
+Suppose previously the code used a wrapper as a monitor:
 
 ~~~java
 Integer lock = Integer.valueOf(1);
@@ -16,7 +16,7 @@ synchronized (lock) {
 }
 ~~~
 
-Sau khi sửa, khóa được sở hữu riêng bởi lớp:
+After fixing, the lock is privately owned by the class:
 
 ~~~java
 private final Object lock = new Object();
@@ -28,20 +28,20 @@ public void increment() {
 }
 ~~~
 
-Việc thay biểu thức khóa chỉ đúng khi mọi thao tác cần phối hợp đều dùng cùng khóa mới. Khi kiểm thử, hãy xác minh các điểm sau:
+Replacing the lock expression is only correct if every operation requiring coordination uses the same new lock. When testing, verify the following points:
 
-1. **Không mất cập nhật:** nhiều luồng cùng tăng hoặc giảm dữ liệu, kết quả cuối phải đúng.
-2. **Invariant luôn được giữ:** các field liên quan phải thay đổi như một thao tác nguyên tử.
-3. **Đọc được dữ liệu đã ghi:** các phương thức đọc sử dụng cùng giao thức đồng bộ với phương thức ghi.
-4. **Tác vụ hoàn tất:** không có luồng bị kẹt do khóa hoặc chờ vô hạn.
-5. **Phạm vi khóa đúng:** các instance độc lập không vô tình phụ thuộc vào cùng một khóa toàn cục; dữ liệu static dùng chung phải có khóa chung.
-6. **Không còn đường truy cập dùng khóa cũ:** tất cả caller, callback và helper đều tuân theo giao thức mới.
+1. **No lost updates:** when multiple threads concurrently increment or decrement data, the final result must be exact.
+2. **Invariants are always preserved:** related fields must change as an atomic operation.
+3. **Written data is visible to readers:** read methods use the same synchronization protocol as write methods.
+4. **Tasks complete:** no thread gets stuck due to locking or waiting indefinitely.
+5. **Lock scope is correct:** independent instances do not accidentally depend on a single global lock; shared static data must have a shared lock.
+6. **No remaining access paths use the old lock:** all callers, callbacks, and helpers follow the new protocol.
 
-Một bài kiểm thử đồng thời tốt phải kiểm tra hành vi quan sát được qua API của đối tượng, không cần truy cập trực tiếp field khóa private.
+A good concurrency test should verify observable behavior through the object's API, without needing direct access to the private lock field.
 
-## 2. Vì sao không nên dùng Thread.sleep() để tạo tranh chấp?
+## 2. Why Should Thread.sleep() Not Be Used to Create Contention?
 
-Cách viết sau không tạo ra một phép thử đồng thời đáng tin cậy:
+The following approach does not create a reliable concurrency test:
 
 ~~~java
 Thread first = new Thread(counter::increment);
@@ -52,21 +52,21 @@ Thread.sleep(10);
 second.start();
 ~~~
 
-**Thread.sleep()** yêu cầu luồng hiện tại tạm ngừng trong khoảng thời gian chỉ định, nhưng không bảo đảm thời điểm luồng tiếp tục chạy hoặc luồng nào được scheduler chọn tiếp theo. Nó không bảo đảm luồng thứ nhất đã vào vùng tới hạn, cũng không bảo đảm luồng thứ hai sẽ chạy đúng thời điểm mong muốn. Kết quả phụ thuộc vào scheduler, tải máy và môi trường CI.
+**Thread.sleep()** asks the current thread to pause for a specified duration, but does not guarantee when the thread will resume or which thread the scheduler will pick next. It does not guarantee that the first thread has entered the critical section, nor that the second thread will run at the desired moment. Results depend on the scheduler, machine load, and CI environment.
 
-Thay vào đó, dùng các công cụ phối hợp trong **java.util.concurrent**:
+Instead, use coordination utilities in **java.util.concurrent**:
 
-- **CountDownLatch** để báo rằng worker đã sẵn sàng và cùng chờ tín hiệu bắt đầu.
-- **ExecutorService** để quản lý nhóm worker.
-- **Future.get()** để chờ kết quả và nhận exception phát sinh trong worker.
-- Timeout để phát hiện task bị treo hoặc không hoàn tất.
-- **AtomicInteger** khi cần đếm kết quả thành công từ nhiều worker trong chính bài kiểm thử.
+- **CountDownLatch** to signal that workers are ready and wait together for the start signal.
+- **ExecutorService** to manage the pool of workers.
+- **Future.get()** to wait for results and receive exceptions thrown inside workers.
+- Timeouts to detect hung or incomplete tasks.
+- **AtomicInteger** when needing to count successful outcomes across multiple workers inside the test itself.
 
-Các API này có sẵn từ lâu và vẫn phù hợp trong Java hiện đại.
+These APIs have long been available and remain suitable in modern Java.
 
-## 3. Tạo điểm bắt đầu chung cho nhiều worker
+## 3. Creating a Common Starting Point for Multiple Workers
 
-Một start gate bằng **CountDownLatch** giúp các worker cùng chờ trước khi bắt đầu thao tác. Khi tất cả worker đã sẵn sàng, luồng kiểm thử mở gate một lần.
+A start gate using **CountDownLatch** lets workers wait together before beginning operations. Once all workers are ready, the test thread opens the gate once.
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -77,29 +77,29 @@ int workerCount = 8;
 CountDownLatch ready = new CountDownLatch(workerCount);
 CountDownLatch start = new CountDownLatch(1);
 
-// Mỗi worker:
+// Each worker:
 ready.countDown();
 
 if (!start.await(30, TimeUnit.SECONDS)) {
-    throw new IllegalStateException("Không nhận được tín hiệu bắt đầu");
+    throw new IllegalStateException("Start signal not received");
 }
 
-// Luồng điều phối:
+// Coordinator thread:
 if (!ready.await(30, TimeUnit.SECONDS)) {
-    throw new IllegalStateException("Worker chưa sẵn sàng");
+    throw new IllegalStateException("Workers are not ready");
 }
 start.countDown();
 ~~~
 
-**ready** có số đếm bằng số worker. Mỗi worker giảm số đếm khi đã tới vị trí chờ. Luồng điều phối chỉ mở **start** sau khi tất cả worker đã sẵn sàng.
+**ready** has a count equal to the number of workers. Each worker decrements the count once it reaches the waiting point. The coordinator thread opens **start** only after all workers are ready.
 
-Cách này làm các thao tác bắt đầu gần nhau hơn và tăng khả năng tạo tranh chấp trên cùng trạng thái. Nó không ép scheduler chạy tất cả luồng đồng thời chính xác tại cùng một thời điểm, nhưng tạo điều kiện kiểm thử nhất quán hơn so với dùng sleep.
+This approach makes operations start closer together and increases the likelihood of creating contention on the same state. It does not force the scheduler to run all threads simultaneously at the exact same instant, but it creates more consistent test conditions than using sleep.
 
-## 4. Kiểm thử không mất cập nhật với private lock
+## 4. Testing for No Lost Updates with a Private Lock
 
-Một lỗi phổ biến khi đồng bộ sai là lost update: nhiều luồng cùng đọc một giá trị, tính toán rồi ghi đè kết quả của nhau. Phép tăng **count++** không phải thao tác nguyên tử nếu không có đồng bộ phù hợp.
+A common bug with incorrect synchronization is a lost update: multiple threads read a value, compute, and overwrite each other's results. The increment **count++** is not an atomic operation without proper synchronization.
 
-Lớp cần kiểm thử:
+Class under test:
 
 ~~~java
 final class Counter {
@@ -120,9 +120,9 @@ final class Counter {
 }
 ~~~
 
-Mỗi instance sở hữu một monitor riêng. Cả thao tác tăng và đọc đều dùng cùng khóa, vì vậy việc đọc không đi vòng qua giao thức đồng bộ.
+Each instance owns a dedicated monitor. Both increment and read operations use the same lock, so reads do not bypass the synchronization protocol.
 
-Đặt lớp **Counter** ở phần trên trong cùng package (có thể để ở file **Counter.java**) và đặt harness dưới đây trong file **CounterConcurrencyCheck.java**. Chương trình kiểm thử dùng **ExecutorService**, **CountDownLatch** và **Future**:
+Place the **Counter** class above in the same package (it can be placed in **Counter.java**) and place the harness below in **CounterConcurrencyCheck.java**. The test program uses **ExecutorService**, **CountDownLatch**, and **Future**:
 
 ~~~java
 import java.util.ArrayList;
@@ -189,21 +189,21 @@ public class CounterConcurrencyCheck {
 }
 ~~~
 
-Với tám worker, mỗi worker tăng 50.000 lần, kết quả mong đợi là **400.000**. Nếu một số lần tăng bị mất do race condition, phép kiểm tra cuối sẽ thất bại.
+With eight workers, each incrementing 50,000 times, the expected result is **400,000**. If any increments are lost due to a race condition, the final check will fail.
 
-Các điểm quan trọng trong phép thử:
+Key points in the test:
 
-- **ready** bảo đảm các worker đã tới start gate trước khi bắt đầu.
-- **start.countDown()** mở gate cho tất cả worker.
-- **Future.get()** chờ mỗi task và ném lỗi nếu task thất bại.
-- Timeout giúp test kết thúc có kiểm soát khi một task bị treo.
-- **finally** luôn mở gate và dừng executor, kể cả khi một assertion hoặc task phát sinh lỗi.
+- **ready** ensures workers have reached the start gate before starting.
+- **start.countDown()** opens the gate for all workers.
+- **Future.get()** waits for each task and throws an error if the task fails.
+- Timeouts allow the test to terminate in a controlled way if a task hangs.
+- **finally** always opens the gate and shuts down the executor, even if an assertion or task throws an error.
 
-Trong test suite, có thể chuyển logic này thành một test method của framework đang dùng. Điều quan trọng là giữ cơ chế phối hợp và xác minh kết quả cuối, không phụ thuộc vào khoảng ngủ cố định.
+In a test suite, this logic can be turned into a test method of the framework in use. What matters is keeping the coordination mechanism and verifying the final outcome, without depending on fixed sleep intervals.
 
-## 5. Kiểm thử invariant giữa nhiều field
+## 5. Testing Invariants Across Multiple Fields
 
-Một khóa có thể bảo vệ nhiều field cần thay đổi như một đơn vị. Ví dụ, kho hàng có số lượng còn khả dụng và số lượng đã đặt:
+One lock can protect multiple fields that must change together as a unit. For example, an inventory has available stock and reserved stock:
 
 ~~~java
 public final class Inventory {
@@ -248,21 +248,21 @@ public final class Inventory {
 }
 ~~~
 
-Invariant cần duy trì là:
+The invariant to maintain is:
 
 \[
 available \geq 0
 \]
 
-và:
+and:
 
 \[
 available + reserved = initialStock
 \]
 
-Hai field phải được cập nhật bên trong cùng khối **synchronized (lock)**. Nếu cập nhật từng field bằng hai khóa riêng, một luồng khác có thể quan sát trạng thái trung gian hoặc hai thao tác có thể xen kẽ làm sai invariant.
+The two fields must be updated inside the same **synchronized (lock)** block. If each field were updated with two separate locks, another thread could observe an intermediate state or two operations could interleave and break the invariant.
 
-Có thể kiểm thử với nhiều worker cùng cố gắng đặt hàng:
+You can test with multiple workers attempting to reserve stock concurrently:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -280,29 +280,29 @@ runConcurrently(8, () -> {
 });
 
 if (successfulReservations.get() != initialStock) {
-    throw new AssertionError("Số lượt đặt thành công không đúng");
+    throw new AssertionError("Incorrect number of successful reservations");
 }
 
 if (inventory.available() != 0) {
-    throw new AssertionError("Số lượng khả dụng phải bằng 0");
+    throw new AssertionError("Available quantity must be 0");
 }
 
 if (inventory.reserved() != initialStock) {
-    throw new AssertionError("Số lượng đã đặt không đúng");
+    throw new AssertionError("Incorrect reserved quantity");
 }
 
 if (inventory.available() + inventory.reserved() != initialStock) {
-    throw new AssertionError("Inventory invariant bị vi phạm");
+    throw new AssertionError("Inventory invariant violated");
 }
 ~~~
 
-Ví dụ sử dụng helper **runConcurrently()** được định nghĩa ở phần tiếp theo. Tám worker thực hiện tổng cộng 80.000 yêu cầu đặt một đơn vị, trong khi kho chỉ có 20.000 đơn vị. Chính xác 20.000 yêu cầu phải thành công; các yêu cầu còn lại phải nhận **false**. Sau khi tất cả task kết thúc, tổng số lượng khả dụng và đã đặt phải bằng lượng ban đầu.
+The example uses the **runConcurrently()** helper defined in the next section. Eight workers make a total of 80,000 requests to reserve one unit, while the inventory only has 20,000 units. Exactly 20,000 requests must succeed; the remaining requests must receive **false**. After all tasks finish, the sum of available and reserved quantities must equal the initial amount.
 
-**AtomicInteger** ở đây chỉ đếm số yêu cầu thành công trong phần kiểm thử. Trạng thái nghiệp vụ của **Inventory** vẫn được bảo vệ bằng một monitor chung.
+**AtomicInteger** here only counts successful requests in the test harness. The business state of **Inventory** is still protected by a single shared monitor.
 
-## 6. Viết helper chạy nhiều worker có timeout
+## 6. Writing a Multi-Worker Helper with Timeout
 
-Để tránh lặp code thiết lập executor và start gate trong nhiều test, có thể tạo helper:
+To avoid repeating executor and start gate setup code across multiple tests, you can create a helper:
 
 ~~~java
 import java.util.ArrayList;
@@ -357,15 +357,15 @@ static void runConcurrently(int workerCount, ConcurrentTask task)
 }
 ~~~
 
-Helper này có thể tái sử dụng cho các test có cùng số worker và cùng tác vụ. Trong test suite thực tế, có thể đưa timeout thành tham số hoặc dùng timeout của framework để phù hợp thời lượng CI.
+This helper can be reused for tests with the same worker count and task. In a real test suite, timeouts can be parameterized or use the framework's timeout to fit CI durations.
 
-Đặt **ConcurrentTask** và phương thức **runConcurrently()** bên trong lớp test hoặc lớp tiện ích kiểm thử. Tác vụ truyền vào được gọi đồng thời trên nhiều worker, vì vậy các biến mà lambda chia sẻ phải bất biến hoặc tự có cơ chế đồng bộ phù hợp.
+Place **ConcurrentTask** and the **runConcurrently()** method inside a test class or test utility class. The passed task is invoked concurrently across multiple workers, so variables captured by the lambda must be immutable or have their own proper synchronization mechanism.
 
-Không nuốt **ExecutionException** từ **Future.get()**. Nếu code trong worker phát sinh lỗi, test phải thất bại để người phát triển nhìn thấy nguyên nhân. Không chỉ kiểm tra rằng thread đã kết thúc; cần kiểm tra cả kết quả và invariant sau khi hoàn tất.
+Do not swallow **ExecutionException** from **Future.get()**. If code inside a worker throws an error, the test must fail so developers can see the cause. Do not merely check that threads finished; check both final results and invariants after completion.
 
-## 7. Rà soát việc chuyển từ khóa cũ sang khóa riêng
+## 7. Auditing the Migration from Old Locks to Dedicated Locks
 
-Sau khi thay wrapper bằng khóa **private final Object**, có thể code vẫn còn một đường truy cập sử dụng monitor cũ. Ví dụ, phương thức cập nhật dùng **lock** mới nhưng một phương thức khác lại khai báo **synchronized** trên **this**:
+After replacing a wrapper with a **private final Object** lock, code might still retain an access path using an old monitor. For example, an update method uses the new **lock** while another method is declared **synchronized** on **this**:
 
 ~~~java
 public class MixedLock {
@@ -384,70 +384,70 @@ public class MixedLock {
 }
 ~~~
 
-Hai phương thức khóa hai object khác nhau: **increment()** khóa field **lock**, còn **value()** khóa **this**. Chúng không phối hợp qua cùng monitor. Cách sửa là dùng cùng **lock** trong cả hai phương thức.
+The two methods lock two different objects: **increment()** locks the **lock** field, whereas **value()** locks **this**. They do not coordinate via the same monitor. The fix is to use the same **lock** in both methods.
 
-Khi review thay đổi, hãy tìm:
+When reviewing changes, look for:
 
-- Các khối **synchronized** còn dùng wrapper, value-based instance, **this** hoặc object công khai.
-- Các phương thức **synchronized** được thêm trước đây, vì chúng khóa **this**.
-- Các lời gọi **wait()**, **notify()** và **notifyAll()** trên monitor cũ.
-- Getter hoặc helper đọc field ngoài vùng đồng bộ.
-- Callback, listener hoặc code bên ngoài giữ monitor trong thời gian dài.
-- Các field cùng tạo invariant nhưng đang được bảo vệ bởi nhiều khóa không nhất quán.
+- **synchronized** blocks still using wrappers, value-based instances, **this**, or public objects.
+- **synchronized** methods added previously, because they lock **this**.
+- Calls to **wait()**, **notify()**, and **notifyAll()** on old monitors.
+- Getters or helpers reading fields outside synchronized regions.
+- Callbacks, listeners, or external code holding a monitor for a long time.
+- Fields forming an invariant that are protected by inconsistent locks.
 
-Có thể bật cảnh báo identity của javac hiện đại:
+You can enable modern javac's identity warning:
 
 ~~~bash
 javac -Xlint:identity -d out src/example/Main.java
 ~~~
 
-Nhóm lint giúp phát hiện một số thao tác nhạy cảm với identity trên value-based class. Nó không thay thế việc rà soát các kiểu khóa được che dưới **Object** hoặc các giao thức đồng bộ giữa nhiều phương thức.
+This lint category helps detect certain identity-sensitive operations on value-based classes. It does not replace reviewing lock types hidden under **Object** or synchronization protocols across multiple methods.
 
-## 8. Phân biệt kiểm thử tính đúng đắn và đo hiệu năng
+## 8. Distinguishing Correctness Testing from Performance Measurement
 
-Một phép thử tranh chấp luồng nhằm xác minh kết quả và invariant. Nó không nên kết luận khóa nhanh hay chậm dựa trên một lần chạy.
+A thread contention test aims to verify outcomes and invariants. It should not conclude whether a lock is fast or slow based on a single run.
 
-Không viết assertion kiểu:
+Do not write assertions like:
 
 ~~~java
-// Không dùng thời gian chạy làm bằng chứng khóa đúng
+// Do not use execution time as proof that a lock is correct
 // assertTrue(elapsedMillis < 100);
 ~~~
 
-Thời gian chạy thay đổi theo CPU, hệ điều hành, tải CI, JIT compilation và lịch thực thi luồng. Một test có thể thất bại dù code đúng chỉ vì máy chạy chậm, hoặc thành công dù code có race condition chưa xuất hiện trong lần chạy đó.
+Execution time varies by CPU, operating system, CI load, JIT compilation, and thread scheduling. A test can fail despite correct code simply because the machine ran slowly, or pass despite a race condition that did not manifest in that run.
 
-Nếu cần đo hiệu năng, hãy dùng benchmark chuyên dụng như **JMH** với warmup, nhiều lần đo và cấu hình tải rõ ràng. Giữ benchmark tách khỏi test correctness.
+If performance measurement is needed, use a dedicated benchmark tool such as **JMH** with warmup, multiple iterations, and clear load configuration. Keep benchmarks separate from correctness tests.
 
-Một số giới hạn cần nhớ:
+Some limitations to keep in mind:
 
-- Một lần chạy thành công không chứng minh chương trình không có race condition.
-- Tăng số worker và số vòng lặp giúp tăng áp lực tranh chấp nhưng không bảo đảm bao phủ mọi lịch thực thi.
-- Timeout phát hiện task không hoàn tất trong giới hạn đã đặt; timeout không tự xác định nguyên nhân deadlock.
-- Nếu cần kiểm tra các hành vi rất nhạy với Java Memory Model, cân nhắc công cụ stress test chuyên biệt và phân tích thread dump khi có hiện tượng treo.
+- One passing run does not prove a program is free of race conditions.
+- Increasing worker count and loop iterations increases contention pressure but does not guarantee covering every execution schedule.
+- Timeouts detect tasks that fail to complete within the set limit; timeouts do not automatically diagnose the cause of a deadlock.
+- If behaviors very sensitive to the Java Memory Model must be tested, consider specialized stress-testing tools and thread dump analysis when hangs occur.
 
-Hãy kết hợp test xác định kết quả, test invariant, rà soát giao thức khóa và benchmark riêng khi có yêu cầu hiệu năng.
+Combine deterministic result tests, invariant tests, lock protocol audits, and dedicated benchmarks when performance requirements exist.
 
-## 9. Quy trình kiểm thử sau khi chuyển sang khóa riêng
+## 9. Testing Process After Switching to a Dedicated Lock
 
-Có thể áp dụng quy trình sau trong một pull request:
+The following process can be applied in a pull request:
 
-1. Xác định trạng thái và invariant mà khóa cũ bảo vệ.
-2. Thay bằng **private final Object** cho trạng thái instance hoặc **private static final Object** cho trạng thái static dùng chung.
-3. Chuyển mọi thao tác đọc, ghi và phối hợp chờ sang cùng giao thức khóa.
-4. Viết test nhiều worker với start gate bằng **CountDownLatch**.
-5. Dùng **Future.get(timeout)** để chờ task và truyền lỗi từ worker về test.
-6. Kiểm tra kết quả cuối, giới hạn dữ liệu và invariant giữa các field.
-7. Lặp test với số worker và số lần thao tác phù hợp, tránh assertion theo thời gian chạy.
-8. Rà soát các monitor cũ, thứ tự lấy nhiều khóa và các đường truy cập gián tiếp.
-9. Chạy test trên JDK và cấu hình CI mà dự án hỗ trợ; nếu cần hiệu năng, tạo benchmark riêng.
+1. Identify the state and invariants protected by the old lock.
+2. Replace with **private final Object** for instance state or **private static final Object** for shared static state.
+3. Move all read, write, and wait coordination operations to the same locking protocol.
+4. Write multi-worker tests with a **CountDownLatch** start gate.
+5. Use **Future.get(timeout)** to wait for tasks and propagate errors from workers back to the test.
+6. Verify final results, data bounds, and invariants across fields.
+7. Repeat tests with appropriate worker counts and operation counts, avoiding timing-based assertions.
+8. Audit old monitors, multi-lock acquisition orders, and indirect access paths.
+9. Run tests on the JDKs and CI configurations supported by the project; if performance matters, create a separate benchmark.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Sau khi chuyển sang khóa đồng bộ riêng, cần kiểm tra rằng các luồng thực sự dùng cùng monitor để bảo vệ cùng trạng thái. **CountDownLatch** tạo điểm bắt đầu chung, **ExecutorService** quản lý worker, **Future.get()** chờ và truyền lỗi, còn assertion trên kết quả cuối xác minh không mất cập nhật và invariant được giữ.
+After switching to a dedicated synchronization lock, verify that threads truly use the same monitor to protect the same state. **CountDownLatch** creates a common starting point, **ExecutorService** manages workers, **Future.get()** waits and propagates errors, and assertions on final results verify no lost updates and preserved invariants.
 
-Không dùng **Thread.sleep()** hoặc ngưỡng thời gian chạy để chứng minh tính đúng đắn. Kết hợp test nhiều worker, kiểm tra invariant, rà soát các đường truy cập còn dùng khóa cũ và benchmark riêng khi cần đánh giá hiệu năng. Cách kiểm thử này giúp xác nhận thay đổi khóa đã giữ được hành vi đồng bộ của ứng dụng trong môi trường nhiều luồng.
+Do not use **Thread.sleep()** or runtime thresholds to prove correctness. Combine multi-worker tests, invariant checks, audits of paths still using old locks, and dedicated benchmarks when performance evaluation is needed. This testing approach confirms that lock changes preserve the application's synchronization behavior in multi-threaded environments.
 
-## Tài liệu tham khảo
+## References
 
 - [CountDownLatch — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
 - [ExecutorService — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html)
@@ -457,4 +457,3 @@ Không dùng **Thread.sleep()** hoặc ngưỡng thời gian chạy để chứn
 - [JLS 27 — Synchronization (Section 17.1)](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.1)
 - [JLS 27 — Happens-before Order (Section 17.4.5)](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.4.5)
 - [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/)
-

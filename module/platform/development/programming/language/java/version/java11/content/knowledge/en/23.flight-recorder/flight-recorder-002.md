@@ -1,166 +1,166 @@
-# Flight Recorder: Phân biệt JFR, heap dump, thread dump và profiler lấy mẫu (Java 11+)
+# Flight Recorder: Distinguishing JFR, Heap Dump, Thread Dump, and Sampling Profiler (Java 11+)
 
-> **Phạm vi:** Chẩn đoán hiệu năng và sự cố trong ứng dụng JVM bằng **Java Flight Recorder (JFR)**, **heap dump**, **thread dump** và **sampling profiler**. Bài học tập trung vào **loại câu hỏi mỗi công cụ trả lời**, cách thu thập chứng cứ trên Java 11+, chi phí vận hành, cách phối hợp khi điều tra production và những kết luận **không** được suy ra từ một ảnh chụp hay một mẫu thống kê. Các cơ chế được mô tả vẫn hiện hành trên JDK mới; khi chạy lệnh hãy kiểm tài liệu và `jcmd <PID> help <command>` của đúng JVM đang triển khai.
+> **Scope:** Diagnosing performance and incidents in JVM applications using **Java Flight Recorder (JFR)**, **heap dumps**, **thread dumps**, and **sampling profilers**. This lesson focuses on **which questions each tool answers**, how to collect evidence on Java 11+, operational costs, how to combine tools in production investigations, and what conclusions **cannot** be drawn from a single snapshot or statistical sample. The mechanisms described remain current on modern JDKs; when running commands, check the documentation and `jcmd <PID> help <command>` of the exact deployed JVM.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích điểm khác nhau giữa **dòng sự kiện theo thời gian**, **ảnh chụp đồ thị object**, **ảnh chụp trạng thái thread**, và **mẫu stack được lấy định kỳ hoặc theo sự kiện**.
-2. Chọn đúng công cụ cho CPU cao, độ trễ tăng, heap tăng, `OutOfMemoryError`, deadlock, lock contention, thread leak, allocation pressure và I/O chậm.
-3. Phân biệt **JFR recording** (`.jfr`) với **heap dump** (`.hprof`), **thread dump** (thường dạng text) và **profile/flame graph** (`.html`, `.jfr` hoặc định dạng do profiler hỗ trợ).
-4. Biết rằng JFR **bản thân cũng có method sampling**, nên “JFR” và “sampling profiler” là **hai khía cạnh giao nhau**, không phải hai công cụ luôn loại trừ nhau.
-5. Dùng `jcmd JFR.start`/`JFR.check`/`JFR.dump`/`JFR.stop`, `jfr summary` và `jfr print` với giới hạn thời gian, dung lượng, quyền truy cập và cleanup phù hợp.
-6. Dùng `jcmd Thread.print -l`, `GC.class_histogram` và `GC.heap_dump` đúng tình huống; nhận biết chi phí pause, khả năng kích hoạt GC và dữ liệu nhạy cảm.
-7. Đọc mẫu CPU và wall-clock đúng cách; biết sampled hot path không tự chứng minh chính xác số lần gọi hoặc độ trễ từng request.
-8. Tạo một recording JFR custom event bằng **`jdk.jfr` API Java 11** và đọc lại bằng `jdk.jfr.consumer.RecordingFile`.
-9. Tạo một **thread snapshot** không cần `jcmd` bằng `ThreadMXBean` để minh họa `BLOCKED`/lock owner.
-10. Lập quy trình điều tra có thể tái lập: đặt giả thuyết → ghi nhận thời điểm/scope → thu thập đúng bằng chứng → phân tích → thử sửa → đo lại.
-11. Bảo vệ JFR/heap dump/thread dump khỏi rò dữ liệu; giới hạn chi phí quan sát trên production.
+1. Explain the differences between a **timeline of events**, an **object graph snapshot**, a **thread state snapshot**, and **stack samples collected periodically or by event**.
+2. Choose the right tool for high CPU, latency spikes, growing heap, `OutOfMemoryError`, deadlock, lock contention, thread leaks, allocation pressure, and slow I/O.
+3. Distinguish a **JFR recording** (`.jfr`) from a **heap dump** (`.hprof`), a **thread dump** (typically text), and a **profile/flame graph** (`.html`, `.jfr`, or profiler-supported formats).
+4. Understand that JFR **itself includes method sampling**, so "JFR" and "sampling profiler" are **overlapping dimensions**, not mutually exclusive tools.
+5. Use `jcmd JFR.start`/`JFR.check`/`JFR.dump`/`JFR.stop`, `jfr summary`, and `jfr print` with appropriate time limits, size caps, access controls, and cleanup.
+6. Use `jcmd Thread.print -l`, `GC.class_histogram`, and `GC.heap_dump` in the right situations; recognize pause costs, potential GC triggers, and sensitive data risks.
+7. Read CPU and wall-clock samples properly; understand that a sampled hot path does not prove exact call counts or per-request latency.
+8. Create a JFR custom event recording using the **Java 11 `jdk.jfr` API** and read it back with `jdk.jfr.consumer.RecordingFile`.
+9. Capture a **thread snapshot** without `jcmd` using `ThreadMXBean` to demonstrate `BLOCKED`/lock owner state.
+10. Establish a reproducible investigation workflow: form hypothesis → note timestamp/scope → collect proper evidence → analyze → apply fix → re-measure.
+11. Protect JFR/heap dumps/thread dumps from data leaks; bound observability overhead in production.
 
-## 2. Bốn loại bằng chứng: khác nhau từ bản chất
+## 2. Four Kinds of Evidence: Fundamentally Different
 
 ### 2.1. Java Flight Recorder (JFR)
 
-JFR là **cơ chế ghi sự kiện gắn vào JVM/JDK**, thu thập các sự kiện có timestamp và các thuộc tính liên quan như GC pause, thread park, monitor blocked, socket/file I/O, CPU load, exception, allocation sampling hoặc execution sampling tùy **cấu hình ghi**. JFR có thể ghi qua **một khoảng thời gian**, thường được phân tích bằng **JDK Mission Control (JMC)** hoặc công cụ `jfr`.
+JFR is an **event recording mechanism built into the JVM/JDK** that collects timestamped events and related attributes such as GC pauses, thread parks, monitor blocks, socket/file I/O, CPU load, exceptions, allocation sampling, or execution sampling depending on **recording configuration**. JFR can record over **a time span**, typically analyzed with **JDK Mission Control (JMC)** or the `jfr` tool.
 
-JFR phù hợp câu hỏi: “Điều gì xảy ra quanh thời điểm p99 tăng? Thread chờ ở đâu? GC chiếm bao nhiêu thời gian? Những stack/method nào thường xuất hiện khi JVM đang làm việc?”
+JFR answers questions like: "What happened around the time p99 spiked? Where are threads waiting? How much time did GC take? Which stacks/methods frequently appeared while the JVM was working?"
 
-JFR **không phải heap dump**: không mặc định lưu **toàn bộ đối tượng đang sống và mọi đường tham chiếu**. JFR cũng **không phải thread dump tức thời đầy đủ**: event có thể chỉ lấy sample hoặc chỉ xảy ra khi điều kiện/threshold được đáp ứng.
+JFR **is not a heap dump**: by default it does not store **every live object and all reference paths**. JFR **is not a complete instantaneous thread dump** either: events may be sampled or emitted only when conditions/thresholds are met.
 
-### 2.2. Heap dump
+### 2.2. Heap Dump
 
-Heap dump là một **snapshot bộ nhớ heap dạng object graph**, thường theo định dạng **HPROF**: object instances, classes, fields, references, arrays và thông tin cần thiết để phân tích những object còn giữ bộ nhớ.
+A heap dump is a **snapshot of heap memory as an object graph**, commonly in **HPROF** format: object instances, classes, fields, references, arrays, and the information needed to analyze objects retaining memory.
 
-Heap dump phù hợp câu hỏi: “Object nào giữ nhiều heap? Tại sao `Map` lớn vẫn reachable? Chuỗi tham chiếu nào giữ hàng triệu instance và không được GC giải phóng?”
+A heap dump answers questions like: "Which objects hold the most heap? Why is a large `Map` still reachable? Which reference chain keeps millions of instances alive and prevents GC from freeing them?"
 
-Heap dump **không cho toàn bộ dòng thời gian** nguyên nhân tạo object; một snapshot ở thời điểm sau sự cố không tự cho biết lúc nào từng object được cấp phát hay thread nào đã tạo nó.
+A heap dump **does not provide the full timeline** of what created those objects; a post-incident snapshot does not tell you when each object was allocated or which thread created it.
 
-### 2.3. Thread dump
+### 2.3. Thread Dump
 
-Thread dump là **snapshot trạng thái các thread tại một thời điểm**, gồm tên/ID, stack frames, trạng thái như `RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING` và có thể lock owner / synchronizers.
+A thread dump is a **point-in-time snapshot of thread states**, including names/IDs, stack frames, states such as `RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING`, and optionally lock owners / synchronizers.
 
-Thread dump phù hợp câu hỏi: “Thread nào đang chờ monitor? Có vòng deadlock? Request worker đang nằm ở stack nào? Có hàng trăm thread cùng đợi một khóa?”
+A thread dump answers questions like: "Which thread is waiting on a monitor? Is there a deadlock cycle? Which stack are request workers stuck on? Are hundreds of threads waiting on the same lock?"
 
-Một thread dump **không phải timeline**, không chỉ ra số byte heap còn sống, và cũng **không phải CPU profile chính xác** chỉ vì một thread đang có trạng thái `RUNNABLE`.
+A thread dump **is not a timeline**, does not show live heap byte counts, and **is not an accurate CPU profile** merely because a thread is in the `RUNNABLE` state.
 
-### 2.4. Sampling profiler (profiler lấy mẫu)
+### 2.4. Sampling Profiler
 
-Sampling profiler quan sát **stack đang chạy hoặc các sự kiện** ở những thời điểm/chu kỳ lấy mẫu, sau đó tổng hợp thành **flame graph**, top methods hoặc call tree. Công cụ có thể đo **CPU**, **wall-clock**, **allocation**, **lock contention**, hoặc sự kiện hiệu năng phần cứng tùy implementation.
+A sampling profiler observes **running stacks or events** at sampling intervals/triggers and aggregates them into **flame graphs**, top methods, or call trees. Tools may measure **CPU**, **wall-clock**, **allocation**, **lock contention**, or hardware performance events depending on the implementation.
 
-Sampling profiler phù hợp câu hỏi: “Đường gọi nào chiếm nhiều mẫu CPU? JVM đang đốt CPU vào tính toán gì? Dòng thực thi nào thường nằm trên stack khi đo?”
+A sampling profiler answers questions like: "Which call paths account for the most CPU samples? What computations is the JVM burning CPU on? Which execution paths are most often on the stack during measurement?"
 
-Vì là **lấy mẫu**, kết quả có **sai số thống kê**, phụ thuộc cửa sổ quan sát, sample frequency, loại sự kiện, khả năng stack unwinding và bias của profiler. Nó không phải đếm chính xác mọi method invocation.
+Because it is **sampling**, results have **statistical error** and depend on the observation window, sample frequency, event type, stack unwinding capability, and profiler bias. It is not an exact count of every method invocation.
 
-## 3. Bảng so sánh cốt lõi
+## 3. Core Comparison Table
 
-| Tiêu chí | JFR | Heap dump | Thread dump | Sampling profiler |
+| Criterion | JFR | Heap Dump | Thread Dump | Sampling Profiler |
 | --- | --- | --- | --- | --- |
-| **Bản chất dữ liệu** | **Events theo thời gian**, có metadata/stack tùy event | **Đồ thị object** ở một thời điểm | **Thread states/stacks** tại một thời điểm | **Các stack samples** được tổng hợp |
-| **Dạng đầu ra thường gặp** | `.jfr` | `.hprof` | Text, có thể dạng khác tùy JDK/tool | Flame graph/call tree, `.html`, `.jfr`, collapsed stacks... |
-| **Độ dài quan sát** | Từ vài giây đến continuous bounded recording | Một lần chụp | Một lần hoặc nhiều lần chụp rời | Một phiên có thời gian/số mẫu |
-| **Trả lời tốt nhất** | Tương quan CPU/GC/lock/I/O/latency theo thời gian | Heap retention và GC roots | Blocked/deadlocked threads và stack hiện tại | Hot paths CPU/wall/alloc tùy mode |
-| **Đọc từng object reference** | Không đầy đủ như heap dump | **Có** nếu dump/analysis hỗ trợ | Không | Không |
-| **Thấy xu hướng GC theo thời gian** | **Có** nếu ghi event phù hợp | Không trực tiếp | Không | Chỉ nếu profiler có event phù hợp |
-| **Thấy stack bị BLOCKED ngay khi chụp** | Có thể có event/stack liên quan nhưng không bảo đảm snapshot hiện tại | Không | **Có** | Wall sample có thể quan sát; CPU mode thường bỏ lỡ thread ngủ/chờ |
-| **Chi phí vận hành** | Thường thấp với `default.jfc`, tăng theo settings | **Cao**, có thể pause/GC và ghi file rất lớn | Thường thấp hơn heap dump nhưng phụ thuộc số thread | Tùy profiler/mode/frequency/symbolization |
-| **Dữ liệu dễ nhạy cảm** | Thread names, stacks, event payload/path; tùy cấu hình | **Rất cao:** object có thể chứa token/password/dữ liệu khách hàng | Stack, thread names, lock metadata, có thể lộ đường dẫn/tên nội bộ | Method names, stacks, native symbols, metadata |
-| **Điểm mù chính** | Event không bật, threshold/sampling bỏ sót | Không có dòng thời gian allocation | Một ảnh chụp ngắn không nói trend | Sample bias, không nhìn được toàn bộ object graph |
+| **Data nature** | **Events over time**, with metadata/stacks per event | **Object graph** at one point in time | **Thread states/stacks** at one point in time | Aggregated **stack samples** |
+| **Common output format** | `.jfr` | `.hprof` | Text, or other formats per JDK/tool | Flame graph/call tree, `.html`, `.jfr`, collapsed stacks... |
+| **Observation span** | Seconds to continuous bounded recording | Single capture | Single or multiple discrete captures | A session bounded by duration/sample count |
+| **Best answers** | Correlating CPU/GC/lock/I/O/latency over time | Heap retention and GC roots | Blocked/deadlocked threads and current stacks | CPU/wall/alloc hot paths depending on mode |
+| **Inspect every object reference** | Not as complete as a heap dump | **Yes**, if dump/analysis supports it | No | No |
+| **See GC trends over time** | **Yes**, if appropriate events are recorded | Not directly | No | Only if the profiler has matching events |
+| **See BLOCKED stacks right at capture** | May have related events/stacks, not guaranteed full current snapshot | No | **Yes** | Wall samples may observe them; CPU mode often misses sleeping/waiting threads |
+| **Operational overhead** | Usually low with `default.jfc`, increases with settings | **High**, may pause/trigger GC and write very large files | Usually lower than heap dump, depends on thread count | Depends on profiler/mode/frequency/symbolization |
+| **Sensitive data exposure** | Thread names, stacks, event payloads/paths; depends on config | **Very high:** objects can contain tokens/passwords/customer data | Stacks, thread names, lock metadata, may expose internal paths/names | Method names, stacks, native symbols, metadata |
+| **Main blind spots** | Disabled events, threshold/sampling omissions | No allocation timeline | A brief snapshot does not show trends | Sample bias, cannot see the full object graph |
 
-**Không chọn bằng tên công cụ**. Hãy bắt đầu từ **triệu chứng và câu hỏi điều tra**. Nhiều sự cố cần kết hợp hai hoặc nhiều loại bằng chứng, thay vì tìm một công cụ “mạnh nhất”.
+**Do not pick by tool name.** Start from the **symptom and investigation question**. Many incidents require combining two or more types of evidence rather than looking for one "strongest" tool.
 
-## 4. Chi phí quan sát: thấp không có nghĩa bằng không
+## 4. Observability Cost: Low Does Not Mean Zero
 
-JFR được thiết kế cho production monitoring. Theo tài liệu Oracle, `default.jfc` thường có chi phí rất thấp, và cấu hình continuous tiêu chuẩn có thể phù hợp vận hành lâu dài. Tuy nhiên:
+JFR is designed for production monitoring. According to Oracle documentation, `default.jfc` generally has very low overhead, and standard continuous configurations can suit long-term operation. However:
 
-- Overhead **không phải số cố định được bảo đảm**. Nó phụ thuộc loại event, threshold, tần suất ghi stack trace, lượng allocation, tốc độ event, phần cứng và tải ứng dụng.
-- `profile.jfc` thường bật thêm dữ liệu phục vụ phân tích chuyên sâu; dùng **có thời hạn** với tải tương đương sản xuất và cân nhắc CPU/disk overhead.
-- Một số JFR event hoặc cấu hình **heap statistics/old object analysis** có thể gây GC/overhead đáng kể. Đừng nhầm mọi chức năng JFR đều “nhẹ như nhau”.
-- Nếu JFR ghi vào disk repository, cần cap dung lượng/retention, kiểm quyền đọc file, tốc độ ghi và filesystem trống.
-- Heap dump có thể gây **stop-the-world pause** và cần dung lượng rất lớn. Tài liệu `jcmd GC.heap_dump` của JDK mới mô tả **impact cao**, mặc định thường yêu cầu full GC trừ khi dùng tùy chọn khác. Không tạo dump nặng giữa peak traffic mà chưa đánh giá rủi ro.
-- Thread dump trên JVM nhiều nghìn threads có thể tốn thời gian/kích thước file đáng kể. Lấy nhiều bản liên tiếp phải có interval/limit.
-- Sampling profiler ở frequency rất cao, với native stacks/perf events hoặc allocation mode, có thể tác động đến hiệu năng và cần quyền hệ điều hành. Chạy sampling “không thấy overhead” trên dev **không bảo đảm** giống production.
+- Overhead **is not a guaranteed fixed number**. It depends on event types, thresholds, stack trace frequency, allocation rate, event rate, hardware, and application load.
+- `profile.jfc` enables more data for deep analysis; use it **time-bounded** under production-like load and consider CPU/disk overhead.
+- Certain JFR events or **heap statistics/old object analysis** settings can cause significant GC/overhead. Do not assume every JFR feature is "equally lightweight."
+- If JFR writes to a disk repository, cap capacity/retention, check file permissions, write throughput, and free filesystem space.
+- A heap dump can cause a **stop-the-world pause** and require very large disk space. Modern JDK `jcmd GC.heap_dump` documentation notes **high impact**, and by default often triggers a full GC unless another option is used. Do not trigger heavy dumps during peak traffic without assessing the risk.
+- A thread dump on a JVM with thousands of threads can take noticeable time and file size. Taking multiple consecutive dumps must have an interval and limit.
+- A sampling profiler at very high frequency, with native stacks/`perf` events or allocation mode, can impact performance and require OS permissions. Seeing "no overhead" in dev **does not guarantee** the same in production.
 
-## 5. JFR lưu những gì và không lưu những gì?
+## 5. What JFR Records and What It Does Not
 
-Một JFR recording chứa **events**, chẳng hạn:
+A JFR recording contains **events**, such as:
 
-- `jdk.CPULoad`: tải CPU của JVM/máy theo mốc thời gian.
-- `jdk.ThreadCPULoad`: thống kê tải CPU theo thread.
-- `jdk.ExecutionSample` và những execution sampling events được bật: mẫu stack để suy luận hot methods.
-- `jdk.GarbageCollection`, `jdk.GCPhasePause`: sự kiện và pause GC.
-- `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`, `jdk.ThreadPark`: liên quan monitor/park và thời gian đợi (tùy cấu hình threshold).
-- `jdk.SocketRead`/`jdk.SocketWrite`, `jdk.FileRead`/`jdk.FileWrite`: I/O operations (khi có và được bật).
-- Các sự kiện liên quan allocation sampling, object-count/heap statistics, thread lifecycle hoặc custom events tùy JDK/settings.
+- `jdk.CPULoad`: JVM/machine CPU load over time.
+- `jdk.ThreadCPULoad`: per-thread CPU load statistics.
+- `jdk.ExecutionSample` and enabled execution sampling events: stack samples for inferring hot methods.
+- `jdk.GarbageCollection`, `jdk.GCPhasePause`: GC events and pauses.
+- `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`, `jdk.ThreadPark`: monitor/park activity and wait durations (subject to threshold configuration).
+- `jdk.SocketRead`/`jdk.SocketWrite`, `jdk.FileRead`/`jdk.FileWrite`: I/O operations (when available and enabled).
+- Events for allocation sampling, object-count/heap statistics, thread lifecycle, or custom events depending on JDK/settings.
 
-**Tên event có thể có ở schema nhưng bị tắt/threshold mặc định**, hoặc không xuất hiện nếu workload không phát sinh sự kiện đáp ứng điều kiện. **Không có một event trong tệp không chứng minh hiện tượng không xảy ra.**
+**An event name may exist in the schema while disabled or thresholded by default**, or may not appear if the workload did not trigger an occurrence meeting the condition. **Absence of an event in a file does not prove the phenomenon did not happen.**
 
-### JFR custom events
+### JFR Custom Events
 
-Ứng dụng có thể tạo event bằng API `jdk.jfr.Event`. Điều này hữu ích để gắn **ngữ cảnh nghiệp vụ có kiểm soát** vào timeline (ví dụ xử lý một batch, phase ingest, latency của một hoạt động). Không ghi trực tiếp payload HTTP, thông tin người dùng, token hoặc khóa bí mật vào JFR events.
+Applications can create events via the `jdk.jfr.Event` API. This is useful for attaching **controlled business context** to the timeline (e.g., batch processing, ingest phase, operation latency). Never write raw HTTP payloads, user info, tokens, or secret keys into JFR events.
 
-### default.jfc và profile.jfc
+### `default.jfc` and `profile.jfc`
 
-Hai cấu hình đi kèm JDK thường nằm trong:
+Two configurations shipped with the JDK typically reside in:
 
 ~~~text
 <JAVA_HOME>/lib/jfr/default.jfc
 <JAVA_HOME>/lib/jfr/profile.jfc
 ~~~
 
-- `default.jfc`: điểm xuất phát cho **continuous recording** với mức event/overhead phù hợp hơn.
-- `profile.jfc`: nhiều sự kiện/chi tiết hơn, dùng khi **điều tra hoặc profiling có giới hạn**.
-- Settings tách khỏi việc **chọn thời gian recording và retention**. Có thể cùng profile settings nhưng duration/maxsize khác nhau.
-- Nếu một event quan trọng chưa bật hoặc threshold quá cao, dùng **configuration riêng** dựa trên file copy và test. Đừng sửa file mặc định trong JDK installation.
-- Trên JDK mới có thêm cấu hình/công cụ quản lý event; nếu dự án còn dùng Java 11, chỉ dùng tính năng mà JDK 11 hỗ trợ hoặc ghi rõ khác biệt phiên bản.
+- `default.jfc`: starting point for **continuous recording** with a more conservative event/overhead balance.
+- `profile.jfc`: more events and detail, used for **targeted investigation or time-bounded profiling**.
+- Settings are separate from **recording duration and retention**. You can use the same profile settings with different durations or maxsize limits.
+- If an important event is disabled or its threshold is too high, use a **custom configuration** based on a copy and test it. Do not edit the default files inside the JDK installation.
+- Newer JDKs add extra configurations/management tools; if a project targets Java 11, use only features Java 11 supports or note version differences explicitly.
 
-## 6. Dùng jcmd để lấy JFR trên JVM đang chạy
+## 6. Using `jcmd` to Capture JFR from a Running JVM
 
-`jcmd` là công cụ chẩn đoán đi kèm **JDK đầy đủ**, có thể gửi yêu cầu đến JVM đang chạy. Thường cần cùng máy hoặc namespace thích hợp, quyền OS phù hợp, và JVM cho phép attach. Trong container, phải xét PID namespace và đặc quyền thực tế.
+`jcmd` is a diagnostic tool included with a **full JDK** that can send commands to a running JVM. It typically requires the same host or appropriate namespace, proper OS permissions, and a JVM allowing attach. In containers, consider the PID namespace and actual privileges.
 
-### 6.1. Xác định process
+### 6.1. Identify the Process
 
 ~~~bash
 jcmd -l
 ~~~
 
-Lệnh này liệt kê các JVM có thể quan sát. **Không** copy một PID từ ví dụ rồi gửi lệnh vào production; xác nhận PID/service/container/user trước. Trong một số môi trường attach bị hạn chế, `jcmd -l` có thể không liệt kê tiến trình mong đợi.
+This lists observable JVMs. **Do not** copy a PID from an example and run commands against production; verify the PID/service/container/user first. In some environments where attach is restricted, `jcmd -l` may not list the expected process.
 
-### 6.2. Start JFR có giới hạn
+### 6.2. Start a Bounded JFR Recording
 
 ~~~bash
 jcmd <PID> JFR.start name=IncidentA settings=default maxage=20m maxsize=128m
 ~~~
 
-**Lệnh mẫu, không phải một lệnh đã chạy trên production.** `<PID>` phải thay bằng PID thật; `maxage/maxsize` là các giới hạn retention phù hợp với recording có disk repository theo options của JDK mục tiêu. Hãy chạy `jcmd <PID> help JFR.start` để xác minh cú pháp/khả năng của build đang dùng.
+**Example command, not run on production.** `<PID>` must be replaced with the real PID; `maxage/maxsize` are retention limits for a disk-repository recording per the target JDK's options. Run `jcmd <PID> help JFR.start` to verify the syntax and capabilities of the build in use.
 
-Sau đó:
+Then:
 
 ~~~bash
 jcmd <PID> JFR.check
 ~~~
 
-### 6.3. Dump snapshot mà không cần đợi JVM dừng
+### 6.3. Dump a Snapshot Without Waiting for the JVM to Stop
 
 ~~~bash
 jcmd <PID> JFR.dump name=IncidentA filename=/secure/incident-a.jfr
 ~~~
 
-`JFR.dump` là thao tác xuất dữ liệu ghi ra file từ một recording. **Đừng mặc định nó giống `JFR.stop`**. Nếu muốn dừng hẳn recording, có lệnh riêng:
+`JFR.dump` exports recorded data from a recording to a file. **Do not assume it is the same as `JFR.stop`.** To stop the recording altogether, there is a separate command:
 
 ~~~bash
 jcmd <PID> JFR.stop name=IncidentA
 ~~~
 
-Lưu ý:
+Notes:
 
-- Chọn đường dẫn tồn tại, có đủ dung lượng và **quyền ghi đối với JVM mục tiêu**; file có thể được tạo từ process target, không phải chỉ từ shell `jcmd`.
-- Có thể có nhiều recording song song, nên đặt `name` cụ thể và xác minh qua `JFR.check`.
-- Với recording ngắn, có thể dùng `duration=...` và `filename=...` từ `JFR.start` thay cho chuỗi lệnh thủ công.
-- Không để một recording `profile` chạy vô hạn nếu workload overhead cao hoặc chạm giới hạn disk.
-- Kiểm lại chính sách xử lý các file chứa dữ liệu nhạy cảm trước khi copy ra máy khác.
+- Choose an existing path with enough free space and **write permission for the target JVM**; the file may be created by the target process, not just the `jcmd` shell.
+- Multiple recordings can run concurrently, so assign a specific `name` and verify with `JFR.check`.
+- For short recordings, you can specify `duration=...` and `filename=...` directly in `JFR.start` instead of a manual sequence of commands.
+- Do not leave a `profile` recording running indefinitely if workload overhead is high or disk limits could be hit.
+- Review handling policies for files containing sensitive data before copying them to another machine.
 
-### 6.4. Phân tích file bằng CLI
+### 6.4. Inspect the File via CLI
 
 ~~~bash
 jfr summary /secure/incident-a.jfr
@@ -168,37 +168,37 @@ jfr print --events jdk.CPULoad /secure/incident-a.jfr
 jfr print --events jdk.ExecutionSample /secure/incident-a.jfr
 ~~~
 
-`jfr summary` cho biết thống kê event types; `jfr print` in ra events/fields, có thể rất nhiều dòng. Với file lớn, lọc event/cửa sổ thời gian hoặc dùng **JDK Mission Control** cho biểu đồ timeline/hot threads/GC/lock. Không chia sẻ raw output công khai.
+`jfr summary` shows event type statistics; `jfr print` prints events/fields, which can produce huge output. For large files, filter by event/time window or use **JDK Mission Control** for timeline/hot-thread/GC/lock charts. Do not share raw output publicly.
 
-**Quan trọng:** Cấu hình `default.jfc` có thể lấy ít execution samples hơn `profile.jfc`. Vì vậy, một recording ngắn không có nhiều `jdk.ExecutionSample` chưa đủ kết luận “ứng dụng không dùng CPU”.
+**Important:** `default.jfc` may collect fewer execution samples than `profile.jfc`. Therefore, a short recording with few `jdk.ExecutionSample` events is not enough to conclude "the application is not using CPU."
 
-## 7. JDK Mission Control: đọc JFR trực quan
+## 7. JDK Mission Control: Visualizing JFR
 
-JFR là **recording engine/API**, còn **JDK Mission Control (JMC)** là bộ công cụ GUI phân tích/giám sát, được phân phối riêng; **không mặc định nằm trong mọi JDK installation**.
+JFR is the **recording engine/API**, whereas **JDK Mission Control (JMC)** is a separate GUI analysis/monitoring suite; **it is not included by default in every JDK installation**.
 
-Trong JMC, người điều tra thường bắt đầu với:
+In JMC, investigators typically start with:
 
-1. **Overview / automated analysis**: khoảng thời gian và các cảnh báo đáng chú ý.
-2. **Threads**: thread activity, chờ monitor, park, locks, thread changes.
+1. **Overview / automated analysis**: time span and notable warnings.
+2. **Threads**: thread activity, monitor waits, parks, locks, thread changes.
 3. **Code / method profiling**: execution samples, hot methods/call tree, stack traces.
-4. **Memory**: allocation pressure, GC events, heap usage trends; kiểm event hiện có trước khi suy luận.
-5. **I/O**: socket/file operations, latency nếu event được bật.
-6. **Event browser**: tìm đúng event name/threshold/payload để xác minh giả thuyết.
-7. **Time range filtering**: cô lập thời điểm incident, so sánh trước–trong–sau.
+4. **Memory**: allocation pressure, GC events, heap usage trends; check which events exist before inferring.
+5. **I/O**: socket/file operations and latencies if events were enabled.
+6. **Event browser**: find exact event names/thresholds/payloads to verify hypotheses.
+7. **Time range filtering**: isolate the incident window and compare before–during–after.
 
-Không nhìn một flame graph rồi bỏ qua timeline. Một hot method xuất hiện dày trong toàn bộ recording **chưa chắc** là nguyên nhân của spike 3 giây cần xử lý. Chọn cửa sổ incident và so sánh baseline.
+Do not look at a flame graph and ignore the timeline. A hot method appearing heavily across the whole recording **is not necessarily** the cause of a 3-second spike you are investigating. Select the incident window and compare against a baseline.
 
-## 8. Ví dụ Java 11 hoàn chỉnh: tạo và đọc JFR recording
+## 8. Complete Java 11 Example: Creating and Reading a JFR Recording
 
-Ví dụ **không cần server, attach, JMC hoặc Internet**. Nó:
+This example **needs no server, attach, JMC, or Internet**. It:
 
-- Dùng `jdk.jfr.Recording` với cấu hình `profile`.
-- Đăng ký custom event `lesson.WorkUnit`.
-- Ghi đúng **ba sự kiện** có chỉ số 1, 2, 3.
-- Dump ra tệp tạm `.jfr`, đọc lại bằng `RecordingFile`.
-- Chỉ đếm đúng event type đã tạo, rồi xóa tệp tạm.
+- Uses `jdk.jfr.Recording` with the `profile` configuration.
+- Registers custom event `lesson.WorkUnit`.
+- Records exactly **three events** with indices 1, 2, 3.
+- Dumps to a temporary `.jfr` file and reads it back using `RecordingFile`.
+- Counts only the created event type, then deletes the temporary file.
 
-Tạo file **`JfrRecordingDemo.java`**:
+Create **`JfrRecordingDemo.java`**:
 
 ~~~java
 import jdk.jfr.Event;
@@ -267,159 +267,159 @@ public class JfrRecordingDemo {
 }
 ~~~
 
-Biên dịch với API Java 11, chạy bằng JDK có module `jdk.jfr`:
+Compile with Java 11 APIs, run on a JDK with the `jdk.jfr` module:
 
 ~~~bash
 javac --release 11 JfrRecordingDemo.java
 java JfrRecordingDemo
 ~~~
 
-**Stdout đã kiểm chứng bằng chạy thực tế:**
+**Stdout verified by actual execution:**
 
 ~~~text
 jfr.file.created=true
 jfr.customEvents=3
 ~~~
 
-### Những gì ví dụ chứng minh
+### What the Example Proves
 
-- Một JFR recording thật được tạo trong process.
-- Có thể lưu file `.jfr` và đọc event bằng API `jdk.jfr.consumer`.
-- Custom event có thể được đếm bằng **event type name**.
-- Không cần giả lập record format bằng JSON hoặc ghi log thủ công.
-- Không cần dự đoán tổng số JVM events, vì chúng phụ thuộc JDK/settings/workload; chỉ assert **ba custom events** ổn định.
-- Tệp tạm được xóa sau ví dụ, nên không để artifact có thể chứa sự kiện nội bộ nằm trong filesystem.
-- Bài demo dùng `profile` để minh họa API; trong production continuous recording thường ưu tiên `default` và có resource limits.
+- A real JFR recording is created in-process.
+- A `.jfr` file can be saved and events read via `jdk.jfr.consumer`.
+- Custom events can be counted by **event type name**.
+- No need to fake a record format with JSON or manual logging.
+- No need to predict the total number of JVM events, since they depend on JDK/settings/workload; assert only the stable **three custom events**.
+- The temporary file is deleted afterward, leaving no artifacts that could contain internal events on the filesystem.
+- The demo uses `profile` to illustrate the API; in production continuous recordings, `default` with resource limits is usually preferred.
 
-**Không kết luận** demo đã kiểm tra attach `jcmd` từ process bên ngoài, hoặc đã đo overload dưới tải production. Những điều đó đòi hỏi thử nghiệm ở môi trường mục tiêu.
+**Do not conclude** that the demo tested `jcmd` attach from an external process or measured overhead under production load. Those require testing in the target environment.
 
-## 9. Heap dump: đọc object graph, không phải profile theo thời gian
+## 9. Heap Dump: Reading the Object Graph, Not a Profile Over Time
 
-Một **heap dump** giúp nhìn thấy:
+A **heap dump** lets you see:
 
-- Loại object, số instances và kích thước trong snapshot.
-- References giữa các object.
-- GC roots và đường giữ các object còn reachable.
-- **Retained size**: lượng bộ nhớ có thể giải phóng nếu một object/nhóm object không còn bị giữ qua reference graph, theo mô hình của công cụ phân tích.
-- **Dominator tree**: object/nhóm object nào giữ phần lớn heap.
-- Những collection/map/cache lớn hoặc classloader giữ references bất thường.
+- Object types, instance counts, and sizes in the snapshot.
+- References between objects.
+- GC roots and the retention paths keeping objects reachable.
+- **Retained size**: the amount of memory that would be freed if an object or group of objects were no longer kept alive through the reference graph, according to the analyzer's model.
+- **Dominator tree**: which object or group of objects retains the bulk of the heap.
+- Large collections/maps/caches or classloaders holding unexpected references.
 
-### 9.1. Lấy heap dump có kiểm soát
+### 9.1. Capturing a Heap Dump Safely
 
 ~~~bash
 jcmd <PID> GC.heap_dump filename=/secure/heap-incident.hprof
 ~~~
 
-Đây là **lệnh minh họa**, chưa chạy trên production. Trên JDK 11, tài liệu Oracle Troubleshooting Guide trình bày `GC.heap_dump` qua `jcmd`; một số JDK dùng dạng positional filename, hãy xác nhận bằng `jcmd <PID> help GC.heap_dump`. Mục tiêu là tạo một **HPROF snapshot**, không phải chỉ in histogram.
+This is an **illustrative command**, not run in production. On JDK 11, the Oracle Troubleshooting Guide documents `GC.heap_dump` via `jcmd`; some JDKs accept a positional filename, so verify with `jcmd <PID> help GC.heap_dump`. The goal is to produce an **HPROF snapshot**, not just print a histogram.
 
-**Cảnh báo vận hành:**
+**Operational warnings:**
 
-- Lệnh có **impact cao**; theo implementation/version có thể yêu cầu full GC trước khi dump. Điều này làm thay đổi heap state và tạo pause.
-- File có thể tương đương kích thước heap lớn; chuẩn bị disk quota, dung lượng trống, đường dẫn và quyền truy cập. Container có thể bị ảnh hưởng bởi I/O/memory/disk.
-- HPROF có thể chứa **secret, token, password, PII, session data và dữ liệu khách hàng** dưới dạng object field/string/array. Xem nó như dữ liệu rất nhạy cảm, mã hóa/kiểm soát truy cập/retention.
-- Không khởi tạo dump nhiều lần khi JVM đang gần `OutOfMemoryError` hoặc traffic peak mà chưa xem xét rủi ro.
-- Dump thường chỉ mô tả trạng thái heap **tại thời điểm chụp**, không đầy đủ native memory, thread stacks hoặc mọi off-heap allocation.
+- This command has **high impact**; depending on implementation/version, it may trigger a full GC before dumping. That alters heap state and causes a pause.
+- The file can be comparable to a large heap size; prepare disk quota, free space, path, and permissions. Containers can be affected by I/O, memory, and disk limits.
+- HPROF files can contain **secrets, tokens, passwords, PII, session data, and customer data** inside object fields/strings/arrays. Treat them as highly sensitive data with encryption, access control, and retention limits.
+- Do not trigger repeated dumps while a JVM is near `OutOfMemoryError` or during peak traffic without assessing risks.
+- A dump generally describes heap state **at capture time** and does not fully cover native memory, thread stacks, or all off-heap allocations.
 
-### 9.2. Histogram nhẹ hơn dump nhưng vẫn có giá
+### 9.2. Class Histogram Is Lighter Than a Dump, Still Not Free
 
 ~~~bash
 jcmd <PID> GC.class_histogram
 ~~~
 
-Histogram tổng hợp **số lượng và kích thước object theo class**. Đây là bước định hướng phù hợp hơn khi chỉ cần biết class nào đang tăng, nhưng:
+A histogram aggregates **object counts and sizes by class**. It is a better initial step when you only need to know which classes are growing, but:
 
-- Không hiện toàn bộ object references và dominator tree.
-- Không chứng minh được một object/class gây leak; một số lượng lớn có thể bình thường theo workload.
-- Có thể có chi phí đáng kể và ảnh hưởng GC/heap tùy tùy chọn/JDK.
-- Nếu muốn xem toàn bộ object kể cả unreachable, phải đọc contract của `-all` trên đúng JDK; không lạm dụng flag chỉ vì muốn “thêm dữ liệu”.
+- It does not show full object references or the dominator tree.
+- It does not prove an object/class is leaking; high counts may be normal for the workload.
+- It can still incur significant cost and affect GC/heap depending on options/JDK.
+- If you want to see all objects including unreachable ones, read the `-all` contract on your exact JDK; do not overuse the flag just to get "more data."
 
-### 9.3. Phân tích heap dump đúng phương pháp
+### 9.3. Analyzing a Heap Dump Methodically
 
-Dùng công cụ phân tích HPROF phù hợp như **Eclipse Memory Analyzer (MAT)** hoặc công cụ tương đương:
+Use an appropriate HPROF analyzer such as **Eclipse Memory Analyzer (MAT)** or equivalent:
 
-1. Mở heap dump được thu thập an toàn.
-2. Kiểm **heap size**, class histogram và số instances bất thường.
-3. Dùng **Dominator Tree** tìm nhóm giữ retained heap.
-4. Với object đáng ngờ, xem **Path to GC Roots** để xác định ai giữ references.
-5. Đối chiếu code: static caches, map không eviction, listener không unsubscribe, ThreadLocal, classloader, queue, sessions, buffers.
-6. Kiểm **shallow size** khác **retained size**: một object `HashMap` nhỏ vẫn có thể giữ hàng GB các entries nếu nó chi phối vòng đời của graph.
-7. So sánh nhiều snapshot/metrics theo thời gian với tải tương đương; một ảnh chụp đơn lẻ không chứng minh **leak**.
-8. Sửa ownership/cleanup/retention policy và đo lại heap sau GC trong điều kiện tương đương.
+1. Open the safely collected heap dump.
+2. Check **heap size**, class histogram, and abnormal instance counts.
+3. Use the **Dominator Tree** to find groups retaining heap.
+4. For suspect objects, inspect **Path to GC Roots** to see what holds references.
+5. Cross-reference code: static caches, maps without eviction, unsubscribed listeners, `ThreadLocal`, classloaders, queues, sessions, buffers.
+6. Distinguish **shallow size** from **retained size**: a small `HashMap` object can still retain gigabytes of entries if it dominates the graph's lifecycle.
+7. Compare multiple snapshots/metrics over time under equivalent load; a single snapshot does not prove a **leak**.
+8. Fix ownership/cleanup/retention policies and re-measure post-GC heap under equivalent conditions.
 
-**Không coi “object lớn nhất” mặc nhiên là leak**. Một bộ cache có kích thước lớn nhưng giới hạn rõ có thể là thiết kế hợp lệ. Câu hỏi quyết định là **tại sao object còn reachable và có phù hợp với vòng đời không**.
+**Do not automatically assume the "largest object" is a leak.** A large, well-bounded cache can be intentional by design. The decisive question is **why objects remain reachable and whether that matches their intended lifecycle**.
 
-### 9.4. HeapDumpOnOutOfMemoryError
+### 9.4. `HeapDumpOnOutOfMemoryError`
 
-Có thể cấu hình JVM để hỗ trợ điều tra OutOfMemory:
+You can configure the JVM to assist OutOfMemory investigations:
 
 ~~~bash
 java -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/secure/dumps -jar app.jar
 ~~~
 
-**Lệnh minh họa**, không chạy ứng dụng thật trong bài. Hãy kiểm chính sách lưu file, dung lượng disk, quyền đọc, alert và cleanup. Dump khi OOME không phải bảo đảm file sẽ luôn được tạo (có thể hết disk/quyền ghi/tài nguyên), nên cần monitoring, metrics và giải pháp khôi phục song song.
+**Illustrative command**, no real app run in this lesson. Check storage policies, disk space, read permissions, alerting, and cleanup. Dumping on OOME is not guaranteed to always succeed (disk may be full, write permissions missing, or resources exhausted), so pair it with monitoring, metrics, and recovery mechanisms.
 
-## 10. Thread dump: ảnh chụp stack, trạng thái và khóa
+## 10. Thread Dump: Snapshot of Stacks, States, and Locks
 
-Thu thập bằng `jcmd`:
+Collect using `jcmd`:
 
 ~~~bash
 jcmd <PID> Thread.print -l
 ~~~
 
-Dùng `-l` để yêu cầu thông tin `java.util.concurrent` locks/synchronizers theo JVM hỗ trợ. Trong incident thường redirect output vào file bảo vệ bằng quyền OS phù hợp.
+Pass `-l` to request `java.util.concurrent` locks/synchronizers information as supported by the JVM. During an incident, redirect output to a file protected with proper OS permissions.
 
-### 10.1. Ý nghĩa của Thread.State
+### 10.1. Meaning of `Thread.State`
 
-| State | Diễn giải đúng | Điều không nên suy ra |
+| State | Correct Interpretation | What Not to Infer |
 | --- | --- | --- |
-| `NEW` | Thread chưa bắt đầu | Không có hoạt động khác |
-| `RUNNABLE` | Có thể đang thực thi hoặc trong tác vụ native/I/O tùy platform | **Không** đồng nghĩa tiêu thụ 100% CPU |
-| `BLOCKED` | Đang chờ lấy **object monitor** (ví dụ `synchronized`) | Không đại diện mọi loại lock hoặc I/O wait |
-| `WAITING` | Đang chờ vô hạn qua `wait`/`join`/`park`... | Không mặc nhiên là deadlock |
-| `TIMED_WAITING` | Đang chờ có timeout/sleep/parkNanos | Không chứng minh hệ thống lỗi |
-| `TERMINATED` | Thread đã kết thúc | Không có trong mọi dump vì thread có thể đã biến mất |
+| `NEW` | Thread has not started yet | No other activity |
+| `RUNNABLE` | May be executing or inside native/I/O calls depending on platform | **Does not** mean 100% CPU consumption |
+| `BLOCKED` | Waiting to acquire an **object monitor** (e.g., `synchronized`) | Does not represent all lock types or I/O waits |
+| `WAITING` | Waiting indefinitely via `wait`/`join`/`park`... | Not automatically a deadlock |
+| `TIMED_WAITING` | Waiting with a timeout/sleep/parkNanos | Does not prove a system failure |
+| `TERMINATED` | Thread has finished | May not appear in every dump as the thread may be gone |
 
-**Đặc biệt:** `ReentrantLock` có thể sử dụng `LockSupport.park`, nên thread đang chờ nó **không nhất thiết ở trạng thái `BLOCKED`**. Đọc stack và thông tin synchronizer/lock owner; đừng kết luận chỉ từ một chữ `WAITING`.
+**Specifically:** `ReentrantLock` can use `LockSupport.park`, so a thread waiting on it **is not necessarily in the `BLOCKED` state**. Read the stack and synchronizer/lock owner information; do not conclude solely from the word `WAITING`.
 
-### 10.2. Deadlock, contention và thread leak
+### 10.2. Deadlock, Contention, and Thread Leaks
 
-- **Deadlock:** có vòng chờ tài nguyên hoặc monitor/synchronizer, không thể tiến triển. Một số dump/tool có hỗ trợ nhận diện deadlock; xác minh vòng chờ thật.
-- **Contention:** nhiều thread chờ một lock nhưng vẫn có tiến triển. Stack và owner snapshot giúp tìm điểm nghẽn; JFR `JavaMonitorEnter` hoặc lock profiler giúp xem **thời lượng/tần suất**.
-- **Thread leak:** số thread hoặc worker tăng dần mà không giảm; một dump có thể cho dấu hiệu nhưng **trend metrics hoặc nhiều dump** mới chứng minh xu hướng.
-- **Slow requests:** nếu nhiều request threads có cùng stack chờ HTTP client/database/lock, đó là manh mối, nhưng nên đối chiếu duration/trace metrics và JFR I/O events.
-- **CPU hot loop:** một dump có thể trúng hot stack hoặc không; dùng execution sampling/CPU profiler trong một khoảng thời gian để có cơ sở thống kê.
+- **Deadlock:** a circular wait on resources or monitors/synchronizers with zero progress possible. Some dumps/tools detect deadlocks; verify the actual wait cycle.
+- **Contention:** multiple threads waiting on a lock while still making progress. Stack and owner snapshots help locate bottlenecks; JFR `JavaMonitorEnter` or a lock profiler reveals **duration/frequency**.
+- **Thread leak:** thread or worker count rising steadily without dropping; one dump may hint at it, but **trend metrics or multiple dumps** prove the trend.
+- **Slow requests:** if many request threads share stacks waiting on an HTTP client/database/lock, that is a clue, though you should cross-check duration/trace metrics and JFR I/O events.
+- **CPU hot loop:** a single dump may or may not catch the hot stack; use execution sampling / a CPU profiler over a window for statistical evidence.
 
-### 10.3. Nhiều thread dump cách nhau theo thời gian
+### 10.3. Multiple Thread Dumps Spaced Over Time
 
-Khi sự cố có hiện tượng “đứng”:
+When an incident looks like a "hang":
 
 ~~~bash
 jcmd <PID> Thread.print -l > thread-1.txt
-# Chờ một khoảng đo có chủ đích, ví dụ 5 giây.
+# Wait a deliberate measurement interval, e.g., 5 seconds.
 jcmd <PID> Thread.print -l > thread-2.txt
-# Nếu cần, lấy thêm một snapshot thứ ba.
+# If needed, take a third snapshot.
 ~~~
 
-Đây là **quy trình minh họa**, không phải script tự động chụp production. So sánh:
+This is an **illustrative workflow**, not an automated production capture script. Compare:
 
-- Cùng thread có kẹt cùng frame/lock owner?
-- Lock owner có thay đổi và đang tiến triển?
-- Số threads có tăng?
-- Có thread luôn nằm tại một operation?
-- Thời gian lấy dump có trùng peak latency hay đã muộn?
+- Are the same threads stuck in the same frame/lock owner?
+- Does the lock owner change and make progress?
+- Is the thread count growing?
+- Are threads consistently sitting at a particular operation?
+- Did dump capture coincide with the latency peak or happen too late?
 
-Không tự động khẳng định “cùng stack ở hai dump = deadlock”. Một consumer có thể hợp lệ đang đợi công việc hoặc sleep trong cùng method.
+Do not automatically claim "same stack in two dumps = deadlock." A consumer thread may legitimately be waiting for work or sleeping in the same method.
 
-## 11. Ví dụ Java 11: tạo thread snapshot mà không cần attach
+## 11. Java 11 Example: Capturing a Thread Snapshot Without Attach
 
-Mục tiêu đoạn demo là minh họa **một thời điểm chụp stack**. Chương trình tạo hai thread:
+This demo aims to illustrate **a single point-in-time stack snapshot**. The program creates two threads:
 
-- `demo-lock-holder` giữ một monitor;
-- `demo-lock-blocked` cố lấy cùng monitor và bị `BLOCKED`.
+- `demo-lock-holder` holds a monitor;
+- `demo-lock-blocked` tries to acquire the same monitor and becomes `BLOCKED`.
 
-Main dùng `ThreadMXBean` để đọc trạng thái và tên lock owner, sau đó giải phóng monitor. Không cần chạy `jcmd` hay có tiến trình JVM thứ hai.
+Main uses `ThreadMXBean` to read the state and lock owner name, then releases the monitor. No `jcmd` or second JVM process is needed.
 
-Tạo file **`ThreadSnapshotDemo.java`**:
+Create **`ThreadSnapshotDemo.java`**:
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -492,14 +492,14 @@ public class ThreadSnapshotDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 11 ThreadSnapshotDemo.java
 java ThreadSnapshotDemo
 ~~~
 
-**Stdout đã kiểm bằng thực thi trên JDK:**
+**Stdout verified by execution on JDK:**
 
 ~~~text
 thread.state=BLOCKED
@@ -507,195 +507,195 @@ thread.lockOwner=demo-lock-holder
 thread.stackPresent=true
 ~~~
 
-### Bài học từ ví dụ
+### Takeaways from the Example
 
-- `CountDownLatch` đảm bảo owner đã giữ monitor trước khi blocked thread được tạo; sau đó main chờ trạng thái `BLOCKED` với deadline hữu hạn.
-- `ThreadMXBean.getThreadInfo(threadId, maxDepth)` lấy **snapshot** tại thời điểm gọi; tham số `8` giới hạn độ sâu stack.
-- `ThreadInfo.getLockOwnerName()` nói thread đang giữ monitor mà blocked thread chờ; trong fixture là `demo-lock-holder`.
-- Đây **không phải deadlock**: owner được main cho thoát khi gọi `release.countDown()`, nên blocked thread cuối cùng chạy tiếp.
-- Ví dụ cố ý tạo contention, giúp thấy vì sao **`BLOCKED` không đồng nghĩa deadlock**.
-- Ví dụ không tạo tệp thread dump và không kiểm attach `jcmd`. Với JVM production, `jcmd Thread.print` cho snapshot rộng hơn từ bên ngoài, khi quyền attach cho phép.
-- Với hệ thống thật, thread IDs, số frames, lock owner và timing thay đổi; không assert tên/stack cố định ngoài fixture kiểm soát.
+- `CountDownLatch` ensures the owner holds the monitor before the blocked thread starts; main then waits for the `BLOCKED` state with a bounded deadline.
+- `ThreadMXBean.getThreadInfo(threadId, maxDepth)` takes a **snapshot** at the moment of the call; the `8` argument limits stack depth.
+- `ThreadInfo.getLockOwnerName()` reports which thread holds the monitor the blocked thread is waiting on; in this fixture, `demo-lock-holder`.
+- This is **not a deadlock**: main lets the owner exit by calling `release.countDown()`, so the blocked thread eventually proceeds.
+- The example deliberately creates contention, showing why **`BLOCKED` does not mean deadlock**.
+- The example does not write a thread dump file and does not test `jcmd` attach. For production JVMs, `jcmd Thread.print` gives a broader external snapshot when attach permissions allow.
+- In real systems, thread IDs, frame counts, lock owners, and timing vary; do not assert fixed names/stacks outside a controlled fixture.
 
-## 12. Sampling profiler: CPU, wall-clock, allocation là ba mục tiêu khác nhau
+## 12. Sampling Profiler: CPU, Wall-Clock, and Allocation Are Three Different Goals
 
-### 12.1. CPU-time sampling
+### 12.1. CPU-Time Sampling
 
-CPU sampler lấy mẫu khi thread đang sử dụng **CPU time** (tùy mode/profiler/OS). Kết quả thiên về những đường gọi thực sự thực thi nhiều tính toán.
+A CPU sampler takes samples when a thread is consuming **CPU time** (depending on mode/profiler/OS). Results favor call paths actually executing heavy computation.
 
-Đọc hot path theo chiều đúng:
+Read a hot path in the right direction:
 
 ~~~text
 http-worker
   -> Service.calculate
       -> Codec.parse
-          -> Parser.match          [nhiều CPU samples]
+          -> Parser.match          [many CPU samples]
 ~~~
 
-Nếu phần lớn samples rơi vào `Parser.match`, đây là ứng viên tối ưu CPU trong **cửa sổ đo**. Nhưng:
+If most samples fall in `Parser.match`, it is a CPU optimization candidate within the **measurement window**. However:
 
-- 40% samples **không nhất thiết** bằng 40% thời gian của một request đơn lẻ.
-- Số mẫu nhỏ có sai số cao.
-- CPU sampler thường **không giải thích trực tiếp** tại sao request phải chờ socket/database 2 giây nhưng CPU chỉ dùng 5 ms.
-- Native/kernel frames có thể cần thêm symbol/debug information và quyền OS.
+- 40% of samples **does not necessarily** equal 40% of a single request's latency.
+- Small sample counts have high statistical error.
+- A CPU sampler usually **cannot directly explain** why a request waited 2 seconds on a socket/database while consuming only 5 ms of CPU.
+- Native/kernel frames may require additional symbol/debug information and OS privileges.
 
-### 12.2. Wall-clock sampling
+### 12.2. Wall-Clock Sampling
 
-Wall-clock mode lấy mẫu stack theo **thời gian thực trôi qua**, có thể bắt cả những thread đang ngủ, park hoặc chờ I/O tùy profiler và bộ lọc.
+Wall-clock mode samples stacks by **elapsed real time**, capturing threads that are sleeping, parked, or waiting on I/O depending on the profiler and filters.
 
-Phù hợp với latency lớn nhưng CPU không cao. Tuy nhiên:
+Suitable for high latency with low CPU. However:
 
-- Một thread có nhiệm vụ hợp lệ là chờ queue có thể xuất hiện nhiều mẫu mà **không gây nghẽn**.
-- Muốn kết luận “request chậm vì DB”, cần phối hợp tracing/metrics, stack mẫu và I/O timing, không chỉ thấy `SocketInputStream.read`.
-- Phải biết profiler đang sample **all threads** hay chỉ nhóm request worker; nếu không sẽ làm sai tỷ trọng.
+- A thread legitimately waiting on a queue may produce many samples without **being a bottleneck**.
+- To conclude "requests are slow because of DB," combine tracing/metrics, stack samples, and I/O timings—do not rely solely on seeing `SocketInputStream.read`.
+- Know whether the profiler samples **all threads** or only request workers; otherwise proportions will be skewed.
 
-### 12.3. Allocation sampling
+### 12.3. Allocation Sampling
 
-Allocation profiler thu mẫu nơi objects được tạo. Nó phù hợp câu hỏi “Tại sao GC quá thường xuyên hoặc throughput kém do tạo objects?”
+An allocation profiler samples where objects are created. It answers "Why is GC happening too often or throughput suffering due to object creation?"
 
-Nhưng:
+However:
 
-- **Allocation rate** khác **retained heap**. Code có thể tạo nhiều objects ngắn hạn mà không leak.
-- Một object được cấp phát ở hotspot A nhưng giữ sống bởi cache B cần **heap dump/GC roots** để xác định nguyên nhân retention.
-- Sampling allocation không phải bản liệt kê đầy đủ mọi object trong heap.
-- Một số mode hỗ trợ “live object sampling” nhưng phương pháp/overhead/ý nghĩa tùy profiler. Không đánh đồng với HPROF full graph.
+- **Allocation rate** differs from **retained heap**. Code can create many short-lived objects without leaking.
+- An object allocated at hotspot A but kept alive by cache B requires a **heap dump/GC roots** to find the retention cause.
+- Allocation sampling is not an exhaustive inventory of every object in the heap.
+- Some modes support "live object sampling," whose methodology, overhead, and semantics vary by profiler. Do not equate it with a full HPROF graph.
 
-### 12.4. Công cụ async-profiler
+### 12.4. The `async-profiler` Tool
 
-**async-profiler** là một sampling profiler độc lập với JFR engine tích hợp JDK, có hỗ trợ các mode như CPU, allocations, locks và một số OS/platform counters.
+**async-profiler** is a sampling profiler independent of the JDK's built-in JFR engine, supporting modes like CPU, allocations, locks, and certain OS/platform counters.
 
-Ví dụ theo tài liệu dự án (**cần cài đúng phiên bản và quyền OS**):
+Example per project documentation (**requires matching version and OS permissions**):
 
 ~~~bash
 asprof -e cpu -d 30 -f cpu.html <PID>
 ~~~
 
-Lệnh minh họa dùng syntax của công cụ `asprof`, **không phải executable đi kèm JDK 11**. Một số chế độ yêu cầu HotSpot, Linux `perf_events` hoặc quyền container/host phù hợp; build hỗ trợ hệ điều hành có thể thay đổi theo bản phát hành. Không ép áp dụng một lệnh profiler trên mọi JVM/vendor/platform.
+This illustrative command uses `asprof` syntax; **it is not an executable bundled with JDK 11**. Some modes require HotSpot, Linux `perf_events`, or appropriate container/host privileges; OS support varies by release. Do not force one profiler command across every JVM/vendor/platform.
 
-Một số profiler có thể **ghi kết quả dưới định dạng `.jfr`** để phân tích bằng JMC. **Định dạng output giống nhau không có nghĩa engine/sampling semantics giống nhau.** Kiểm metadata và loại event để biết dữ liệu đến từ JFR JVM hay sampling profiler riêng.
+Some profilers can **write output in `.jfr` format** for analysis in JMC. **The same output format does not mean the same engine or sampling semantics.** Check metadata and event types to tell whether data came from JVM JFR or an external sampling profiler.
 
-### 12.5. Sampling profiler không phải instrumentation profiler
+### 12.5. A Sampling Profiler Is Not an Instrumentation Profiler
 
-- **Sampling**: quan sát một phần hoạt động, overhead thường thấp hơn công cụ instrument mọi lời gọi, đổi lại kết quả là **ước lượng**.
-- **Instrumentation/tracing**: chèn hooks vào method hoặc requests để đo đúng event/latency cụ thể (theo thiết kế), nhưng tăng overhead và tạo nhiều data hơn.
-- **JFR**: có cả các sự kiện được instrument trong JVM và **execution samples**; vì vậy không nằm độc quyền ở một trong hai nhãn.
+- **Sampling:** observes a subset of activity with lower overhead than instrumenting every call, trading exactness for **statistical estimation**.
+- **Instrumentation/tracing:** inserts hooks into methods or requests to measure specific events/latencies (by design), increasing overhead and data volume.
+- **JFR:** includes both JVM-instrumented events and **execution samples**; hence it does not fall exclusively under either label.
 
-## 13. Đọc flame graph đúng cách
+## 13. Reading Flame Graphs Correctly
 
-Trong flame graph thường gặp:
+In typical flame graphs:
 
-- **Độ rộng một frame** phản ánh tỷ lệ mẫu/metric đã được tổng hợp vào stack đó, **không phải vị trí thời gian**.
-- **Trục đứng** biểu diễn độ sâu call stack, thường caller phía dưới/callee phía trên.
-- **Các khối có tên giống nhau** ở nhiều nơi có thể là cùng method được gọi từ nhiều call paths.
-- **Màu sắc** thường để trực quan, không mặc định là “đỏ = tệ”, trừ khi công cụ/legend định nghĩa như vậy.
-- **Nhiều mẫu ở một method** cần đối chiếu với volume/throughput trước khi sửa; đôi khi method chiếm nhiều CPU vì nó làm đúng công việc cần thiết.
-- CPU flame graph và wall flame graph **không thể so sánh trực tiếp bằng cùng ý nghĩa**. Một cái tôn trọng CPU time, cái kia tôn trọng elapsed/wait time.
-- Nếu có JIT inlining, native frames, GC threads hoặc mã compiler, hiểu cách profiler ánh xạ frames trước khi kết luận chính xác method Java nào dùng thời gian.
+- **Frame width** reflects the proportion of samples/metric aggregated into that stack, **not chronological position**.
+- **Vertical axis** represents call stack depth, usually caller at the bottom / callee at the top.
+- **Blocks with the same name** in multiple places may be the same method invoked from different call paths.
+- **Colors** are usually for visual distinction, not "red = bad" by default, unless the tool/legend defines it that way.
+- **Many samples in a method** must be evaluated against volume/throughput before optimizing; sometimes a method uses significant CPU because it is doing essential work.
+- CPU flame graphs and wall flame graphs **cannot be directly compared with the same meaning**. One reflects CPU time, the other elapsed/wait time.
+- If JIT inlining, native frames, GC threads, or compiler code are present, understand how the profiler maps frames before concluding which exact Java method consumed the time.
 
-### Một ví dụ điều tra
+### An Example Investigation
 
 ~~~text
 CPU usage: 90%
     |
     v
-CPU profiling -> 60% sampled stacks qua JSON serializer
+CPU profiling -> 60% sampled stacks through JSON serializer
     |
     v
-So với baseline/tải tương đương
+Compare against baseline / equivalent load
     |
     v
-Kiểm JSON allocations bằng JFR allocation events
+Check JSON allocations with JFR allocation events
     |
     v
-Tối ưu serialization / cache có giới hạn
+Optimize serialization / bounded cache
     |
     v
-Đo lại CPU, GC, throughput, p95/p99
+Re-measure CPU, GC, throughput, p95/p99
 ~~~
 
-Đây là **quy trình giả định**, không phải kết quả benchmark cụ thể. Không tối ưu dựa vào một flame graph mẫu ngắn mà không kiểm workload.
+This is a **hypothetical workflow**, not a specific benchmark result. Do not optimize based on a short sample flame graph without verifying the workload.
 
-## 14. Chọn công cụ theo triệu chứng: bảng quyết định nhanh
+## 14. Choosing Tools by Symptom: Quick Decision Table
 
-| Triệu chứng | Bắt đầu bằng | Khi cần mở rộng | Tránh nhầm |
+| Symptom | Start With | Expand If Needed | Avoid Confusing |
 | --- | --- | --- | --- |
-| **CPU 95% kéo dài** | JFR `profile` có thời hạn hoặc CPU sampling profiler | OS process CPU, thread CPU samples, JIT/native stacks | Thread dump một lần không đo % CPU |
-| **p99 latency tăng, CPU thấp** | JFR timeline I/O/park/lock, request tracing | Wall-clock profiling + một số thread dumps | CPU profile có thể bỏ lỡ I/O wait |
-| **Heap tăng sau GC qua nhiều giờ** | Heap usage metrics, JFR GC/allocation trends | Histogram, sau đó heap dump khi cần roots | Allocation hotspots khác retention |
-| **OutOfMemoryError: Java heap space** | Heap metrics, heap dump theo policy | MAT retained size/path to GC roots | JFR mặc định không chứa toàn object graph |
-| **Full GC/pause kéo dài** | JFR GC events, GC logs | Heap histogram/dump nếu nghi live set lớn | Dump có thể kích hoạt GC bổ sung |
-| **Nhiều request threads BLOCKED** | Thread dump -l | JFR monitor contention / lock profiling | WAITING không tự là deadlock |
-| **Nghi deadlock** | Thread dumps/deadlock detector | JFR lock events, kiểm thứ tự acquire | Một snapshot thiếu vòng chờ chưa đủ loại trừ |
-| **Thread count tăng không giảm** | Thread count metrics, nhiều thread dumps | JFR thread lifecycle events | Số thread cao chưa đủ chứng minh leak |
-| **Tạo nhiều object/GC liên tục** | JFR allocation samples/profiler allocation | Histogram, heap dump nếu còn giữ objects | Không phải allocation cao nào cũng là leak |
-| **Native memory tăng, heap ổn định** | Process RSS, Native Memory Tracking nếu đã cấu hình | Native allocation profiler/OS tools | Heap dump không bao quát mọi native memory |
-| **I/O chậm theo từng request** | Tracing + JFR socket/file events | Wall-clock samples, downstream metrics | CPU thấp không có nghĩa request nhanh |
-| **Tắc nghẽn không ổn định, xảy ra vài giây** | JFR bounded continuous recording | Alerts trigger dump, trace correlation | Chụp dump sau sự cố có thể đã quá muộn |
+| **Sustained 95% CPU** | Time-bounded JFR `profile` or CPU sampling profiler | OS process CPU, thread CPU samples, JIT/native stacks | A single thread dump does not measure % CPU |
+| **p99 latency up, low CPU** | JFR I/O/park/lock timeline, request tracing | Wall-clock profiling + a few thread dumps | CPU profile may miss I/O waits |
+| **Post-GC heap growing over hours** | Heap usage metrics, JFR GC/allocation trends | Histogram, then heap dump if roots needed | Allocation hotspots differ from retention |
+| **`OutOfMemoryError: Java heap space`** | Heap metrics, heap dump per policy | MAT retained size/path to GC roots | JFR by default lacks the full object graph |
+| **Long Full GC/pauses** | JFR GC events, GC logs | Heap histogram/dump if large live set suspected | Dump may trigger an extra GC |
+| **Many request threads BLOCKED** | Thread dump `-l` | JFR monitor contention / lock profiling | `WAITING` is not automatically deadlock |
+| **Suspected deadlock** | Thread dumps/deadlock detector | JFR lock events, check acquisition order | One snapshot lacking a cycle does not rule it out |
+| **Thread count rising without dropping** | Thread count metrics, multiple thread dumps | JFR thread lifecycle events | High thread count alone does not prove a leak |
+| **Frequent object creation/GC** | JFR allocation samples/allocation profiler | Histogram, heap dump if objects remain retained | Not all high allocation is a leak |
+| **Native memory rising, heap stable** | Process RSS, Native Memory Tracking if configured | Native allocation profiler/OS tools | Heap dump does not cover all native memory |
+| **Per-request slow I/O** | Tracing + JFR socket/file events | Wall-clock samples, downstream metrics | Low CPU does not mean fast requests |
+| **Intermittent stalls lasting seconds** | JFR bounded continuous recording | Alert-triggered dumps, trace correlation | Capturing a dump after the incident may be too late |
 
-### Hãy đặt câu hỏi trước khi thu thập
+### Ask the Right Question Before Collecting
 
-- “Đối tượng nào đang giữ bộ nhớ?” → **heap dump**.
-- “Ở một thời điểm các thread đang làm gì?” → **thread dump**.
-- “Từ 10:00 đến 10:05 GC/lock/I/O/CPU thay đổi ra sao?” → **JFR**.
-- “Hot method nào thường xuất hiện khi CPU đang cao?” → **CPU sampling profiler hoặc JFR execution samples**.
-- “Request mất 3 giây nhưng CPU gần 0 vì sao?” → **JFR latency events + tracing + wall profiling**.
-- “Object được cấp phát ở đâu, tốc độ bao nhiêu?” → **allocation sampler/JFR allocation events**.
-- “Tại sao object vẫn không bị GC?” → **heap dump + retained graph/GC roots**.
+- "Which object is holding memory?" → **heap dump**.
+- "What are threads doing at a single moment?" → **thread dump**.
+- "From 10:00 to 10:05, how did GC/locks/I/O/CPU change?" → **JFR**.
+- "Which hot methods frequently appear while CPU is high?" → **CPU sampling profiler or JFR execution samples**.
+- "Why did a request take 3 seconds with near-zero CPU?" → **JFR latency events + tracing + wall profiling**.
+- "Where are objects allocated, and at what rate?" → **allocation sampler/JFR allocation events**.
+- "Why are objects still not garbage collected?" → **heap dump + retained graph/GC roots**.
 
-## 15. Quy trình điều tra CPU cao: JFR và profiler lấy mẫu
+## 15. High CPU Investigation Workflow: JFR and Sampling Profiler
 
-**Tình huống:** máy chủ báo CPU tăng từ 40% lên 90% trong 5 phút, throughput gần như không đổi.
+**Scenario:** a server reports CPU rising from 40% to 90% for 5 minutes while throughput stays roughly flat.
 
-1. **Xác nhận phạm vi:** CPU của host hay JVM? Có process khác tranh CPU? Đo metrics theo cùng time window.
-2. **Thu thập timeline:** JFR recording `profile` có thời hạn, đủ bao trùm khoảng sự cố. Nếu đã có default continuous recording, dump bản gần nhất trước.
-3. **Đọc CPU samples:** tìm những methods/call paths có nhiều samples. Kiểm top threads và native frames nếu phù hợp.
-4. **Nếu cần chi tiết sâu hơn:** chạy async-profiler CPU trong một cửa sổ được phép, với interval đủ số mẫu nhưng không quá nặng.
-5. **Đối chiếu GC:** Nếu `GCPhasePause` tăng hoặc allocation tăng, có thể CPU đang dùng đáng kể cho GC, không chỉ business logic.
-6. **Đặt giả thuyết cụ thể:** ví dụ một parser chạy vòng lặp lặp lại vì cache miss; cần thêm metrics/log để xác nhận.
-7. **Sửa và đo lại:** CPU, throughput, p95/p99, heap allocation rate, GC pauses trên workload tương đương.
+1. **Confirm scope:** host CPU or JVM CPU? Are other processes competing for CPU? Check metrics over the same time window.
+2. **Collect timeline:** a time-bounded JFR `profile` recording covering the incident window. If a default continuous recording is running, dump the latest first.
+3. **Read CPU samples:** find methods/call paths with high sample counts. Check top threads and native frames if relevant.
+4. **If deeper detail is needed:** run `async-profiler` CPU mode for an approved window, with an interval giving enough samples without excessive load.
+5. **Correlate GC:** if `GCPhasePause` or allocation rises, CPU may be heavily spent on GC rather than business logic alone.
+6. **Form a concrete hypothesis:** e.g., a parser running a repeated loop due to cache misses; confirm with additional metrics/logs.
+7. **Fix and re-measure:** CPU, throughput, p95/p99, heap allocation rate, and GC pauses under equivalent workload.
 
-Không kết luận “60% CPU nằm ở method X” chỉ từ **một** stack trace hay từ tên thread đang RUNNABLE trong dump.
+Do not conclude "60% of CPU is in method X" from **one** stack trace or from a thread shown as `RUNNABLE` in a dump.
 
-## 16. Quy trình điều tra heap tăng: JFR → histogram → heap dump
+## 16. Growing Heap Investigation Workflow: JFR → Histogram → Heap Dump
 
-**Tình huống:** heap sau GC tăng đều qua nhiều giờ dù lưu lượng không tăng.
+**Scenario:** post-GC heap climbs steadily over many hours while traffic stays flat.
 
-1. **Theo dõi baseline:** heap used sau GC/old-gen, GC frequency, allocation rate và request volume. Phân biệt cache warm-up với leak.
-2. **JFR recording:** dùng events GC và allocation trong cửa sổ đủ dài để quan sát xu hướng, xác định classes/methods tạo nhiều objects.
-3. **Histogram:** trong điều kiện an toàn, lấy class histogram để xem types tăng. Nếu cần, so sánh histogram ở hai thời điểm tương đương.
-4. **Heap dump:** chỉ khi cần **object graph/GC roots** để tìm ai đang giữ references, và có dung lượng/permission/maintenance window thích hợp.
-5. **MAT/dominator tree:** tìm dominators/retained sizes, path to GC roots, phân biệt strong/soft/weak references nếu analysis cung cấp.
-6. **Kiểm code:** caches không eviction, `ThreadLocal` chưa clear, listeners, queues, sessions, classloader lifetimes, buffer references.
-7. **Đưa ra fix:** loại retention không hợp lệ hoặc thêm bounded policy; không chỉ tăng `-Xmx` để che triệu chứng.
-8. **Regression:** load test tương đương, heap sau GC ổn định và latency không xấu đi.
+1. **Track baseline:** post-GC/old-gen heap used, GC frequency, allocation rate, and request volume. Distinguish cache warm-up from a leak.
+2. **JFR recording:** use GC and allocation events over a long enough window to observe trends and identify classes/methods creating many objects.
+3. **Histogram:** under safe conditions, take a class histogram to inspect growing types. If needed, compare histograms at two equivalent points in time.
+4. **Heap dump:** only when **object graph/GC roots** are needed to find what holds references, and disk space/permissions/maintenance window allow.
+5. **MAT/dominator tree:** inspect dominators/retained sizes and paths to GC roots, distinguishing strong/soft/weak references if the analyzer provides them.
+6. **Inspect code:** caches without eviction, un-cleared `ThreadLocal`, listeners, queues, sessions, classloader lifetimes, buffer references.
+7. **Apply fix:** remove invalid retention or add bounded eviction policies; do not merely increase `-Xmx` to mask symptoms.
+8. **Regression:** run equivalent load tests and confirm post-GC heap stabilizes without latency regression.
 
-### Ví dụ “allocation cao nhưng không leak”
+### Example: "High Allocation Without a Leak"
 
-Một JSON serializer tạo rất nhiều strings tạm khi phục vụ 10.000 requests/s. JFR/allocation profiler thấy allocation rate cao; GC cũng tăng. Tuy nhiên **heap sau GC ổn định** và heap dump không cho thấy retained graph bất thường. Đây có thể là vấn đề **allocation pressure**, **không phải memory leak**.
+A JSON serializer creates many temporary strings while serving 10,000 requests/s. JFR/allocation profiler shows a high allocation rate; GC frequency increases too. However, **post-GC heap stays stable** and a heap dump shows no abnormal retained graph. This may be an **allocation pressure** issue, **not a memory leak**.
 
-### Ví dụ “retention cao nhưng không phải hot allocator”
+### Example: "High Retention Without Being a Hot Allocator"
 
-Một global cache chứa các bản ghi lớn được tải vào rất ít lần nhưng giữ suốt thời gian chạy. Sampling allocation gần đây có thể không còn thấy nhiều allocations ở cache, trong khi heap dump có **retained size lớn** và path to GC roots qua static map. Lúc này heap dump trả lời đúng câu hỏi hơn.
+A global cache loads large records infrequently but retains them for the process lifetime. Recent allocation sampling may show few allocations in the cache, while a heap dump reveals a **large retained size** and paths to GC roots through a static map. Here a heap dump answers the question better.
 
-## 17. Quy trình điều tra latency tăng nhưng CPU thấp
+## 17. High Latency with Low CPU Investigation Workflow
 
-**Tình huống:** p99 HTTP tăng 200 ms → 4 s, CPU JVM chỉ 20%.
+**Scenario:** HTTP p99 jumps from 200 ms → 4 s while JVM CPU is only 20%.
 
-1. Kiểm metrics request, errors, downstream latency và pool saturation.
-2. Dùng JFR timeline tại khoảng sự cố: `ThreadPark`, `JavaMonitorEnter`, socket/file read/write events và GC pauses (nếu được bật).
-3. Chụp 2–3 thread dumps tại những mốc có ý nghĩa, không nhất thiết cần hàng trăm dumps.
-4. So sánh stack các request worker: khóa, DB pool, socket read, queue, semaphore, sleep hay GC safepoint?
-5. Dùng wall-clock profiler khi cần nhìn tần suất các waiting stacks; CPU profiling thường không bao trùm thread đang chờ.
-6. Kiểm external service bằng tracing và network metrics; một stack `read()` không tự chứng minh bên nào chậm.
-7. Sửa timeout/pool/backpressure/lock granularity hoặc upstream; đo lại p99 và throughput.
+1. Check request metrics, error rates, downstream latency, and pool saturation.
+2. Inspect the JFR timeline around the incident: `ThreadPark`, `JavaMonitorEnter`, socket/file read/write events, and GC pauses (if enabled).
+3. Capture 2–3 thread dumps at meaningful moments; hundreds of dumps are rarely necessary.
+4. Compare request worker stacks: locks, DB pools, socket reads, queues, semaphores, sleeps, or GC safepoints?
+5. Use a wall-clock profiler when you need frequencies of waiting stacks; CPU profiling typically misses waiting threads.
+6. Check external services with tracing and network metrics; a `read()` stack alone does not prove which side is slow.
+7. Fix timeouts/pools/backpressure/lock granularity or upstream issues; re-measure p99 and throughput.
 
-**Bẫy:** thấy hàng trăm threads ở `WAITING` rồi gọi là deadlock. Nhiều worker hợp lệ đang chờ queue có thể nằm ở `WAITING` suốt thời gian JVM khỏe mạnh. Phải xem ownership, progress, pool metrics và vòng chờ cụ thể.
+**Trap:** seeing hundreds of threads in `WAITING` and calling it a deadlock. Healthy worker threads legitimately waiting on a queue can remain in `WAITING` throughout normal JVM operation. Check lock ownership, progress, pool metrics, and explicit wait cycles.
 
-## 18. Một gói lệnh chẩn đoán có giới hạn (tham khảo)
+## 18. A Bounded Diagnostic Command Menu (Reference)
 
-Các ví dụ dưới đây dành cho **HotSpot-based JDK** có `jcmd`/`jfr` và quyền attach hợp lệ. Thay `<PID>` bằng PID đã kiểm xác thực. **Không** dán nguyên các lệnh vào production nếu chưa có approval/đánh giá chi phí.
+The examples below target **HotSpot-based JDKs** with `jcmd`/`jfr` and valid attach permissions. Replace `<PID>` with a verified PID. **Do not** paste these commands directly into production without approval and cost assessment.
 
-### Kiểm process và lệnh hỗ trợ
+### Check Processes and Supported Commands
 
 ~~~bash
 jcmd -l
@@ -705,15 +705,15 @@ jcmd <PID> help Thread.print
 jcmd <PID> help GC.heap_dump
 ~~~
 
-### Recording ngắn có nhiều sự kiện để chẩn đoán
+### Short High-Detail Recording for Diagnosis
 
 ~~~bash
 jcmd <PID> JFR.start name=Diag271 settings=profile duration=60s filename=/secure/diag271.jfr
 ~~~
 
-Nếu chọn duration và filename, khi recording kết thúc theo thời hạn, file được tạo theo cấu hình; phải bảo đảm JVM còn chạy/không bị lỗi và đường dẫn ghi được. **Đây là ví dụ lệnh tài liệu, không phải output đã được kiểm từ live JVM tại đây.**
+When specifying `duration` and `filename`, once the recording ends at the deadline, the file is written as configured; ensure the JVM remains running/healthy and the path is writable. **This is a documentation command example, not output verified against a live JVM here.**
 
-### Recording bounded liên tục và snapshot khi có sự cố
+### Continuous Bounded Recording and Incident Snapshot
 
 ~~~bash
 jcmd <PID> JFR.start name=IncidentRing settings=default maxage=30m maxsize=128m
@@ -723,208 +723,208 @@ jfr summary /secure/snapshot.jfr
 jcmd <PID> JFR.stop name=IncidentRing
 ~~~
 
-### Thread snapshot
+### Thread Snapshot
 
 ~~~bash
 jcmd <PID> Thread.print -l > /secure/threads.txt
 ~~~
 
-### Histogram trước, heap dump sau khi đã cân nhắc
+### Histogram First, Heap Dump Only After Deliberation
 
 ~~~bash
 jcmd <PID> GC.class_histogram > /secure/class-histogram.txt
 jcmd <PID> GC.heap_dump filename=/secure/heap.hprof
 ~~~
 
-### CPU sampling profiler riêng (nếu đã cài đặt)
+### External CPU Sampling Profiler (If Installed)
 
 ~~~bash
 asprof -e cpu -d 30 -f /secure/cpu.html <PID>
 ~~~
 
-**Không coi đây là một script chạy đồng loạt.** Đây là **menu thao tác**: chọn đúng thứ cần thiết, điều chỉnh duration/file size/permissions/traffic window. Chạy heap dump chỉ khi thực sự cần object graph. `asprof` không thuộc JDK; kiểm tài liệu phiên bản công cụ đã cài.
+**Do not treat this as a single batch script to run all at once.** It is a **menu of operations**: choose only what is needed, tuning duration, file size, permissions, and traffic window. Run a heap dump only when the object graph is genuinely required. `asprof` is not part of the JDK; check the documentation for the installed tool version.
 
-### Cần những quyền gì?
+### What Permissions Are Required?
 
-- `jcmd` thường cần cùng user/namespace và JVM bật khả năng attach; trong container có thể bị hạn chế bởi security settings.
-- JFR file path là đường dẫn do target JVM dùng; tạo thư mục/permission trước.
-- CPU profiling với native/OS events có thể cần quyền bổ sung; không nới quyền production chỉ vì tiện profiler.
-- Nếu attach không hoạt động, đừng tự tắt policy bảo mật. Dùng JFR startup option có phê duyệt hoặc môi trường kiểm thử phù hợp.
-- Ghi lại **timestamp, timezone, PID, JDK build, container/pod ID, CPU/memory limits và phiên bản ứng dụng** để kết quả phân tích có ngữ cảnh.
+- `jcmd` generally requires the same user/namespace and an attach-enabled JVM; containers may restrict this via security settings.
+- The JFR file path is resolved by the target JVM; create the directory and set permissions beforehand.
+- CPU profiling with native/OS events may need extra privileges; do not weaken production permissions merely for profiler convenience.
+- If attach does not work, do not disable security policies yourself. Use approved JFR startup options or a suitable test environment.
+- Record **timestamp, timezone, PID, JDK build, container/pod ID, CPU/memory limits, and application version** so analysis results have context.
 
-## 19. Phân biệt đúng các loại overhead và rủi ro
+## 19. Distinguishing Overhead Types and Risks
 
-| Công cụ | Rủi ro chính | Cách giảm thiểu |
+| Tool | Main Risk | Mitigation |
 | --- | --- | --- |
-| JFR default bounded | Event/buffer/disk overhead | Bounded size/time, chọn events hữu ích, đo impact |
-| JFR profile | Nhiều stack/events/threshold thấp, có thể tăng overhead | Chạy có thời hạn, test trước, không bật sự kiện nặng không cần |
-| Heap dump | JVM pause, full GC, I/O/disk khổng lồ, secrets | Maintenance window khi có thể, space/quota, access control, retention |
-| Thread dump | Tạo snapshot nhiều thread, tác động latency ngắn | Chụp có mục tiêu, ít lần, bảo vệ file |
-| CPU sampling profiler | Sample overhead, native permissions/symbols | Interval phù hợp, profile ngắn, allowlisted target |
-| Wall profiler | Nhiều threads/waits gây volume dữ liệu | Filter threads và scope, chọn interval |
-| Allocation profiler | Ghi nhiều allocation-related events | Sampling/rate limit, so sánh theo workload |
-| Continuous tracing toàn phương thức | Có thể rất tốn CPU/disk | Không mặc định bật mọi method; dùng selective instrumentation |
+| JFR default bounded | Event/buffer/disk overhead | Bound size/time, select useful events, measure impact |
+| JFR profile | More stacks/events/low thresholds, potentially higher overhead | Run time-bounded, test beforehand, avoid unnecessary heavy events |
+| Heap dump | JVM pause, full GC, huge I/O/disk usage, secrets | Maintenance window when possible, space/quota, access control, retention |
+| Thread dump | Snapshots many threads, brief latency impact | Capture purposefully, infrequently, protect files |
+| CPU sampling profiler | Sampling overhead, native permissions/symbols | Appropriate interval, short profile, allowlisted target |
+| Wall profiler | Many threads/waits produce high data volume | Filter threads and scope, choose interval |
+| Allocation profiler | Records many allocation-related events | Sampling/rate limits, compare by workload |
+| Continuous full-method tracing | Can be very expensive on CPU/disk | Do not enable on all methods by default; use selective instrumentation |
 
-Trong cloud/container, heap dump có thể **đầy ephemeral storage** và làm pod bị evict; JFR recording quá dài cũng có nguy cơ tương tự. Đừng bỏ qua filesystem limits, cgroup/CPU quota và GC ảnh hưởng latency.
+In cloud/containers, a heap dump can **fill ephemeral storage** and trigger pod eviction; an overly long JFR recording poses a similar risk. Do not overlook filesystem limits, cgroup/CPU quotas, and GC impact on latency.
 
-## 20. Bảo mật chứng cứ: JFR và dump là dữ liệu nhạy cảm
+## 20. Evidence Security: JFR and Dumps Are Sensitive Data
 
-**Heap dump** có rủi ro cao nhất vì object graph có thể chứa trực tiếp:
+**Heap dumps** carry the highest risk because the object graph can directly contain:
 
-- Password/token/API key, session cookie, Authorization headers;
-- Email/số điện thoại/PII hoặc bản ghi dữ liệu khách hàng;
-- Payload request/response, cache và cấu hình kết nối;
-- Khóa/mật mã ở dạng bytes đang được lưu trong heap, dù nguồn khóa nằm ở secret store.
+- Passwords/tokens/API keys, session cookies, Authorization headers;
+- Emails/phone numbers/PII or customer data records;
+- Request/response payloads, caches, and connection configurations;
+- Cryptographic keys as bytes residing in the heap, even when sourced from a secret store.
 
-**JFR/thread dump/profiles** có thể lộ method/class/package names, endpoint/đường dẫn, tên thread và metadata của ứng dụng; tùy custom event có thể chứa dữ liệu cụ thể.
+**JFR/thread dumps/profiles** can expose method/class/package names, endpoints/paths, thread names, and application metadata; custom events may also hold specific data.
 
-Biện pháp tối thiểu:
+Minimum safeguards:
 
-1. Chỉ thu thập khi có **mục đích, quyền và thời hạn retention**.
-2. Tạo file trong thư mục **quyền truy cập hạn chế**, không đặt trong web static directory hoặc shared temp không kiểm soát.
-3. Mã hóa và kiểm quyền khi chuyển file sang máy phân tích.
-4. Không đưa file thô vào issue tracker/chat công khai.
-5. Không bật custom JFR events chứa raw payload, token hay PII.
-6. Đặt retention/cleanup phù hợp. Xóa file theo quy định sau khi phân tích.
-7. Ghi audit: ai chạy, ở môi trường nào, thời gian nào, mục đích gì.
-8. Với SaaS/multi-tenant, cân nhắc redaction/approval theo chính sách dữ liệu của tổ chức.
+1. Collect only with **purpose, authorization, and retention limits**.
+2. Write files to a **restricted-access directory**, never inside a web static directory or uncontrolled shared temp space.
+3. Encrypt and enforce access control when transferring files to an analysis machine.
+4. Never upload raw files to public issue trackers or chats.
+5. Never enable custom JFR events containing raw payloads, tokens, or PII.
+6. Set appropriate retention/cleanup. Delete files per policy after analysis.
+7. Keep an audit trail: who ran it, in which environment, when, and why.
+8. For SaaS/multi-tenant systems, consider redaction/approval per organizational data policies.
 
-## 21. Những suy luận sai cần tránh
+## 21. Wrong Inferences to Avoid
 
-| Nhận định sai | Vì sao sai | Cách đọc đúng |
+| Wrong Claim | Why It Is Wrong | Correct Reading |
 | --- | --- | --- |
-| “JFR là heap dump gọn.” | JFR là event stream | Dùng heap dump để xem object graph |
-| “JFR có stack sample nên không cần profiler khác.” | JFR execution sampling có mục tiêu/độ chi tiết riêng | Chọn profiler phù hợp nếu cần CPU/native/wall detail |
-| “Không thấy event = không có sự cố.” | Event có thể disabled/threshold bỏ qua | Kiểm recording settings và thời lượng |
-| “default.jfc luôn <1% overhead mọi môi trường.” | Overhead phụ thuộc workload/settings | Đo impact thực, cap event/duration |
-| “profile.jfc phù hợp bật vô hạn trong mọi production.” | Có thể tốn hơn default | Chạy có giới hạn/approval |
-| “Heap dump cho thấy method đã cấp phát object.” | Snapshot giữ object graph, không phải full allocation history | Dùng allocation events/profiler |
-| “Object lớn nhất là memory leak.” | Có thể là cache/lifecycle hợp lệ | Retained path, growth across GC và business context |
-| “Allocation rate cao = leak.” | Object có thể chết nhanh | Theo dõi retained heap/GC |
-| “Một thread dump đủ chứng minh deadlock.” | Một WAITING có thể bình thường | Xác nhận vòng chờ/owner, nhiều ảnh chụp |
-| “RUNNABLE nghĩa là đang đốt CPU.” | RUNNABLE có thể gồm native/I/O và scheduling | Dùng CPU samples/thread CPU metrics |
-| “BLOCKED nghĩa là CPU cao.” | BLOCKED là chờ monitor | Xem lock owner/contention |
-| “Thread dump là CPU profiler.” | Chỉ snapshot stack, không thống kê đại diện | Dùng sampling trên một cửa sổ |
-| “CPU profiler chứng minh request chậm vì mạng.” | CPU samples có thể bỏ lỡ wait | Dùng JFR I/O/wall-clock/tracing |
-| “50% samples nghĩa là 50% thời gian của mọi request.” | Sample % không tương đương per-request latency | Xem metric/profile window |
-| “Wall-clock hot frame là lỗi CPU.” | Có thể là chờ queue/sleep hợp lệ | Phân loại running vs waiting |
-| “JFR heap statistics không tốn overhead.” | Một số heap statistics có GC/impact đáng kể | Bật có mục tiêu và thời hạn |
-| “GC.heap_dump là thao tác nhẹ, chụp khi nào cũng được.” | High impact, file lớn, có thể full GC | Chuẩn bị capacity và incident policy |
-| “Thread dump không nhạy cảm vì chỉ là text.” | Có thể chứa chi tiết code/paths/names | Bảo vệ file |
-| “.jfr nghĩa là chỉ do JDK JFR tạo.” | Profiler khác có thể xuất JFR-compatible data | Kiểm provenance/event metadata |
-| “PID giống nhau trên host và container.” | PID namespaces có thể khác | Xác thực đúng JVM target |
-| “Có jcmd là sẽ attach được mọi JVM.” | Attach/permission/security có giới hạn | Xem policy và runtime version |
+| "JFR is a lightweight heap dump." | JFR is an event stream | Use a heap dump for the object graph |
+| "JFR has stack samples, so no other profiler is needed." | JFR execution sampling has its own goals/granularity | Choose an appropriate profiler if CPU/native/wall detail is required |
+| "No event seen = no issue." | Event may be disabled or below threshold | Check recording settings and duration |
+| "`default.jfc` is always <1% overhead everywhere." | Overhead depends on workload/settings | Measure actual impact, cap events/duration |
+| "`profile.jfc` is fine to leave on indefinitely in production." | Can be heavier than default | Run with time limits and approval |
+| "Heap dump shows which method allocated every object." | Snapshot holds current object graph, not full allocation history | Use allocation events/profiler |
+| "Largest object is a memory leak." | May be a valid cache/lifecycle | Check retained path, growth across GCs, and business context |
+| "High allocation rate = leak." | Objects may die quickly | Monitor retained heap/GC |
+| "One thread dump proves deadlock." | A `WAITING` state can be normal | Confirm wait cycle/owners across multiple captures |
+| "`RUNNABLE` means burning CPU." | `RUNNABLE` can include native/I/O and scheduling | Use CPU samples/thread CPU metrics |
+| "`BLOCKED` means high CPU." | `BLOCKED` is waiting for a monitor | Check lock owner/contention |
+| "Thread dump is a CPU profiler." | Just a stack snapshot, not statistically representative | Use sampling over a time window |
+| "CPU profiler proves requests are slow due to network." | CPU samples can miss wait time | Use JFR I/O, wall-clock, and tracing |
+| "50% samples means 50% of every request's time." | Sample % does not equal per-request latency | Check metrics/profile window |
+| "Wall-clock hot frame is a CPU bug." | Could be normal queue waiting/sleep | Classify running vs waiting |
+| "JFR heap statistics have zero overhead." | Some heap statistics have notable GC/impact | Enable selectively and time-bounded |
+| "`GC.heap_dump` is lightweight and safe anytime." | High impact, large file, may force full GC | Plan capacity and incident policy |
+| "Thread dumps aren't sensitive because they're just text." | Can contain code details/paths/names | Protect the files |
+| "`.jfr` means it was only created by JDK JFR." | Other profilers can output JFR-compatible data | Check provenance/event metadata |
+| "PID is the same on host and container." | PID namespaces can differ | Verify the exact target JVM |
+| "Having `jcmd` means it can attach to any JVM." | Attach/permissions/security have restrictions | Check policies and runtime version |
 
-## 22. Ma trận kiểm thử kiến thức và công cụ
+## 22. Knowledge and Tool Verification Matrix
 
-| Tình huống kiểm thử | Cách kiểm | Điều kiện PASS |
+| Test Scenario | How to Check | PASS Condition |
 | --- | --- | --- |
-| JFR custom event | Chạy `JfrRecordingDemo` | File tạo được; đọc đúng **3** `lesson.WorkUnit` |
-| JFR command availability | `jcmd <PID> help JFR.start` | JVM mục tiêu hỗ trợ command và quyền attach |
-| JFR recording bounded | `JFR.start/JFR.check/JFR.dump` | Snapshot hợp lệ, có metadata/events cần thiết |
-| JFR empty method sample | Kiểm event settings/time window | Không kết luận workload không dùng CPU |
-| Thread monitor contention | `ThreadSnapshotDemo` | `BLOCKED`, lock owner đúng fixture |
-| Thread dump production | `Thread.print -l` | Có target threads/frames và thời điểm phù hợp |
-| Deadlock test | Test có vòng chờ kiểm soát, analysis tool | Xác minh lock ownership cycle, không chỉ WAITING |
-| Allocation pressure | JFR allocation events/profiler, GC metrics | Nhìn được allocation hotspot/trend |
-| Heap retention | HPROF + MAT | Truy được dominator/GC roots đáng nghi |
-| Full heap dump impact | Benchmark ở staging | Ước lượng pause, I/O, disk trước production |
-| CPU hot loop | CPU sampling ở khoảng đủ dài | Hot path có mẫu thống kê, tái lập được |
-| I/O wait | Tracing, JFR I/O, wall profile | Latency liên hệ đúng downstream/wait stack |
-| File quyền truy cập | Permission/audit/retention test | Không lộ artifact cho người không có quyền |
-| JDK update | Re-run diagnostics smoke tests | Commands/format/events mục tiêu vẫn hoạt động |
+| JFR custom event | Run `JfrRecordingDemo` | File created; reads back exactly **3** `lesson.WorkUnit` |
+| JFR command availability | `jcmd <PID> help JFR.start` | Target JVM supports command and attach is permitted |
+| Bounded JFR recording | `JFR.start/JFR.check/JFR.dump` | Valid snapshot containing required metadata/events |
+| Empty JFR method samples | Inspect event settings/time window | Do not conclude workload uses no CPU |
+| Thread monitor contention | `ThreadSnapshotDemo` | `BLOCKED`, lock owner matches fixture |
+| Production thread dump | `Thread.print -l` | Contains target threads/frames at the right moment |
+| Deadlock test | Controlled wait-cycle test, analysis tool | Verifies lock ownership cycle, not merely `WAITING` |
+| Allocation pressure | JFR allocation events/profiler, GC metrics | Allocation hotspot/trend is visible |
+| Heap retention | HPROF + MAT | Suspect dominators/GC roots can be traced |
+| Full heap dump impact | Staging benchmark | Estimates pause, I/O, and disk before production |
+| CPU hot loop | CPU sampling over sufficient duration | Hot path shows statistically repeatable samples |
+| I/O wait | Tracing, JFR I/O, wall profile | Latency correlates with downstream/wait stacks |
+| File access permissions | Permission/audit/retention test | Artifacts are not exposed to unauthorized users |
+| JDK update | Re-run diagnostic smoke tests | Target commands/formats/events still work |
 
-### Lưu ý về tính tái lập
+### Notes on Reproducibility
 
-- **Hai Java demos** ở mục 8 và 11 đã được biên dịch với `javac --release 11` và chạy thực tế.
-- **Các ví dụ `jcmd` gắn vào JVM khác và `asprof`** được trình bày theo tài liệu và phải được chạy lại trên JVM/OS production phù hợp. Chúng không phải phần stdout đã kiểm nghiệm trong hai Java demos.
-- Không assert toàn bộ nội dung JFR recording vì số JVM events phụ thuộc JDK/provider/OS. Chỉ assert custom events của fixture.
-- Không dùng `Thread.sleep(1000)` rồi cho rằng chắc chắn thread đang BLOCKED. Demo dùng `CountDownLatch` và kiểm trạng thái với deadline.
-- Khi đo production, ghi đầy đủ khoảng thời gian, JDK build, cấu hình JFR/profiler, số mẫu và các metric liên quan.
+- **Both Java demos** in Sections 8 and 11 were compiled with `javac --release 11` and executed for real.
+- **`jcmd` examples attaching to another JVM and `asprof`** are presented per documentation and must be tested on an appropriate production-like JVM/OS. They are not part of the stdout verified inside the two Java demos.
+- Do not assert the full contents of a JFR recording because JVM event counts vary by JDK/provider/OS. Assert only fixture custom events.
+- Do not use `Thread.sleep(1000)` and assume a thread is definitely `BLOCKED`. The demo uses `CountDownLatch` and polls state with a deadline.
+- In production measurements, record the full time span, JDK build, JFR/profiler settings, sample counts, and related metrics.
 
-## 23. Checklist điều tra production
+## 23. Production Investigation Checklist
 
-- [ ] Đã xác định **câu hỏi** cần trả lời trước khi chọn công cụ.
-- [ ] Có metrics/timestamp/timezone/host/container/PID và version ứng dụng.
-- [ ] Với CPU cao: chọn JFR execution samples hoặc CPU sampling profiler theo nhu cầu.
-- [ ] Với latency thấp CPU: xem JFR lock/I/O/park, thread dumps và wall profile/traces.
-- [ ] Với memory leak: xem heap **sau GC**, rồi dump khi cần graph/GC roots.
-- [ ] Không dùng heap dump làm thay thế cho allocation profile.
-- [ ] Không dùng thread dump một lần như số liệu %CPU hoặc bằng chứng leak.
-- [ ] Với JFR, chọn `default` vs `profile` có chủ đích, kiểm event settings/threshold.
-- [ ] Có giới hạn duration/maxsize/maxage/disk, và biết nơi file được ghi.
-- [ ] Đã đánh giá pause/GC/disk/memory cost trước `GC.heap_dump`.
-- [ ] Profiler ngoài JDK được cài đặt/phê duyệt đúng version/platform/permission.
-- [ ] Recording/profile window khớp thời điểm incident; có baseline để so sánh.
-- [ ] Không diễn giải số mẫu quá ít như kết luận thống kê chắc chắn.
-- [ ] Tệp JFR/HPROF/threads/flame graph được xử lý như thông tin nhạy cảm.
-- [ ] Có kết quả đo **sau khi sửa** để xác nhận latency, CPU, GC và memory cải thiện.
-- [ ] Không dùng cờ license/unlock thương mại JFR từ hướng dẫn JDK 8 cũ cho Java 11+.
-- [ ] Kiểm lại `jcmd help`/tài liệu của đúng JDK đang chạy thay vì giả định lệnh của bản mới có trên Java 11.
+- [ ] Identified the **question** to answer before choosing a tool.
+- [ ] Captured metrics/timestamp/timezone/host/container/PID and application version.
+- [ ] For high CPU: selected JFR execution samples or a CPU sampling profiler as needed.
+- [ ] For low-CPU latency: checked JFR lock/I/O/park, thread dumps, and wall profile/traces.
+- [ ] For memory leaks: inspected **post-GC** heap, then dumped only when graph/GC roots were needed.
+- [ ] Did not use a heap dump as a substitute for an allocation profile.
+- [ ] Did not use a single thread dump as a %CPU metric or proof of a leak.
+- [ ] For JFR, deliberately chose `default` vs `profile`, checking event settings/thresholds.
+- [ ] Bounded duration/maxsize/maxage/disk and verified where files are written.
+- [ ] Assessed pause/GC/disk/memory cost before running `GC.heap_dump`.
+- [ ] Verified external profilers are installed/approved for the exact version/platform/permissions.
+- [ ] Ensured the recording/profile window matches the incident time and has a baseline for comparison.
+- [ ] Did not treat very few samples as firm statistical proof.
+- [ ] Handled JFR/HPROF/thread dumps/flame graphs as sensitive information.
+- [ ] Collected **post-fix** measurements confirming latency, CPU, GC, and memory improvements.
+- [ ] Avoided legacy JDK 8 commercial license/unlock flags on Java 11+.
+- [ ] Checked `jcmd help`/docs for the exact running JDK rather than assuming newer commands exist on Java 11.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Cần biết object nào đang giữ 2 GB heap và đường tham chiếu từ GC root. Dùng JFR hay heap dump?
+**Question 1.** You need to know which object holds 2 GB of heap and the reference path from a GC root. Use JFR or a heap dump?
 
-**Đáp án:** **Heap dump** với MAT/dominator tree/path-to-GC-roots. JFR allocation events có thể gợi ý chỗ cấp phát nhưng không thay thế full retained object graph.
+**Answer:** **Heap dump** with MAT/dominator tree/path-to-GC-roots. JFR allocation events may hint at allocation sites, but cannot replace the full retained object graph.
 
-**Câu 2.** Cần biết p99 tăng đột ngột trong 90 giây kèm GC/lock/I/O. Dùng gì?
+**Question 2.** You need to know why p99 spiked for 90 seconds along with GC/lock/I/O activity. What should you use?
 
-**Đáp án:** **JFR recording** có timestamp và các event phù hợp, kết hợp tracing/metrics. Thread dumps có thể bổ trợ tại những mốc quan trọng.
+**Answer:** A **JFR recording** with timestamps and relevant events, combined with tracing/metrics. Thread dumps can supplement at key moments.
 
-**Câu 3.** Một thread `RUNNABLE` trong thread dump có chắc đang dùng hết một core CPU không?
+**Question 3.** Does a `RUNNABLE` thread in a thread dump definitely consume an entire CPU core?
 
-**Không.** Trạng thái chỉ là snapshot theo JVM semantics; phải dùng CPU metrics/sampling để đánh giá mức dùng CPU.
+**No.** The state only reflects a snapshot under JVM semantics; use CPU metrics/sampling to assess CPU consumption.
 
-**Câu 4.** Sampling profiler cho thấy method A chiếm 45% samples. Có thể nói “45% request latency nằm ở A” không?
+**Question 4.** A sampling profiler shows method A at 45% of samples. Can you say "45% of request latency is spent in A"?
 
-**Không.** Sample % phụ thuộc metric (CPU/wall/alloc) và cửa sổ profiling, không phải phân bổ độ trễ từng request.
+**No.** Sample % depends on the metric (CPU/wall/alloc) and profiling window, not per-request latency breakdown.
 
-**Câu 5.** JFR có phải luôn là “profiling không lấy mẫu” không?
+**Question 5.** Is JFR always "non-sampling profiling"?
 
-**Không.** JFR có **execution sampling** và nhiều sự kiện được instrument trong JVM. “JFR” là hệ thống recording, không đối lập tuyệt đối với sampling.
+**No.** JFR has **execution sampling** as well as JVM-instrumented events. "JFR" is a recording system, not the absolute opposite of sampling.
 
-**Câu 6.** Vì sao một heap dump không cho biết code nào đã tạo tất cả objects?
+**Question 6.** Why doesn't a heap dump show which code allocated every object?
 
-**Vì** heap dump ghi **trạng thái object graph hiện tại**, không phải trace cấp phát của từng object theo thời gian. Muốn allocation sites cần JFR allocation events hoặc profiler allocation.
+**Because** a heap dump records the **current object graph state**, not an allocation trace of each object over time. For allocation sites, use JFR allocation events or an allocation profiler.
 
-**Câu 7.** `GC.class_histogram` khác `GC.heap_dump` thế nào?
+**Question 7.** How does `GC.class_histogram` differ from `GC.heap_dump`?
 
-**Histogram** cho class counts/sizes tổng hợp; **heap dump** có object references để phân tích retained graph. Cả hai có thể có chi phí, nhưng heap dump nặng hơn nhiều trong nhiều trường hợp.
+A **histogram** gives aggregated class counts/sizes; a **heap dump** includes object references for retained-graph analysis. Both have cost, but a heap dump is much heavier in many cases.
 
-**Câu 8.** Thấy hàng trăm threads ở `WAITING`, có đủ để kết luận deadlock không?
+**Question 8.** Seeing hundreds of threads in `WAITING`, is that enough to conclude a deadlock?
 
-**Không.** Cần xem lock owners, vòng chờ, stack, tiến triển và workload. Nhiều worker đang chờ queue hợp lệ.
+**No.** You must inspect lock owners, wait cycles, stacks, progress, and workload. Many worker threads legitimately sit in `WAITING` on queues.
 
-**Câu 9.** Vì sao JFR `default.jfc` ít events hơn `profile.jfc`?
+**Question 9.** Why does JFR `default.jfc` have fewer events than `profile.jfc`?
 
-**Vì** default cân bằng dữ liệu/overhead để chạy lâu, còn profile thường lấy thêm chi tiết khi cần điều tra ngắn hạn. Không bật profile vô hạn nếu chưa đo overhead.
+**Because** `default` balances data and overhead for long-term capture, whereas `profile` collects extra detail for short-term investigation. Do not run `profile` indefinitely without measuring overhead.
 
-**Câu 10.** JFR/heap dump có thể đẩy lên issue tracker công khai vì “chỉ là file chẩn đoán” không?
+**Question 10.** Can JFR/heap dumps be posted to a public issue tracker because they are "just diagnostic files"?
 
-**Không.** Cả hai có thể chứa metadata và bí mật, đặc biệt HPROF có raw object data. Cần permission, encryption, redaction và retention.
+**No.** Both can contain metadata and secrets, and HPROF especially holds raw object data. Enforce permissions, encryption, redaction, and retention.
 
-**Câu 11.** Một file `.jfr` có thể là output của async-profiler chứ không chỉ engine JFR JVM không?
+**Question 11.** Can a `.jfr` file come from `async-profiler` rather than the JVM's JFR engine?
 
-**Có.** Một số profiler ghi data tương thích JFR. Xem provenance/metadata, event semantics và công cụ thu thập.
+**Yes.** Some profilers output JFR-compatible data. Inspect provenance/metadata, event semantics, and the collection tool.
 
-**Câu 12.** Heap vẫn ổn định sau GC nhưng allocation rate rất cao. Đó là memory leak?
+**Question 12.** Post-GC heap remains stable while allocation rate is very high. Is that a memory leak?
 
-**Không nhất thiết.** Đây có thể là allocation pressure của objects ngắn hạn; cần theo dõi retained heap/roots để kết luận leak.
+**Not necessarily.** It may be allocation pressure from short-lived objects; check retained heap/roots before concluding a leak.
 
-## 25. Tài liệu tham khảo chính thức và hiện hành
+## 25. Official and Current References
 
-1. [Oracle Java 11 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html): `jcmd`, JFR, `GC.heap_dump`, `GC.class_histogram` và `Thread.print`.
-2. [Oracle JDK 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): chẩn đoán JVM hiện đại, JFR/JMC, thread/heap dump, command overview.
-3. [Oracle JDK 27 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): `default.jfc`, `profile.jfc`, event settings và overhead trade-offs.
-4. [dev.java — Configuring the JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): recording options, configurations, custom events và cách cấu hình phù hợp JDK.
-5. [Oracle JDK 26 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): CPU/GC/lock/latency events, giới hạn sampling và heap statistics overhead.
-6. [Oracle Java 11 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): tạo/điều khiển recording bằng Java API.
-7. [Oracle Java 11 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): khai báo custom events.
-8. [Oracle Java 11 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc events từ `.jfr`.
-9. [Oracle Java 11 — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/ThreadMXBean.html) và [`ThreadInfo`](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/ThreadInfo.html): thread stack snapshot, lock owner và deadlock APIs.
-10. [Oracle Java 11 — `Thread.State`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Thread.State.html): semantics của `RUNNABLE`, `BLOCKED`, `WAITING` và `TIMED_WAITING`.
-11. [async-profiler — Official documentation](https://github.com/async-profiler/async-profiler) và [Profiler options](https://github.com/async-profiler/async-profiler/blob/master/docs/ProfilerOptions.md): các chế độ sampling CPU/wall/alloc, interval, kết quả và quyền thực thi.
-12. [Eclipse Memory Analyzer (MAT)](https://eclipse.dev/mat/): phân tích HPROF, dominator tree và paths-to-GC-roots.
+1. [Oracle Java 11 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html): `jcmd`, JFR, `GC.heap_dump`, `GC.class_histogram`, and `Thread.print`.
+2. [Oracle JDK 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): modern JVM diagnostics, JFR/JMC, thread/heap dumps, command overview.
+3. [Oracle JDK 27 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): `default.jfc`, `profile.jfc`, event settings, and overhead trade-offs.
+4. [dev.java — Configuring the JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): recording options, configurations, custom events, and JDK-appropriate tuning.
+5. [Oracle JDK 26 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): CPU/GC/lock/latency events, sampling limits, and heap statistics overhead.
+6. [Oracle Java 11 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): creating and controlling recordings via Java API.
+7. [Oracle Java 11 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): declaring custom events.
+8. [Oracle Java 11 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading events from `.jfr` files.
+9. [Oracle Java 11 — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/ThreadMXBean.html) and [`ThreadInfo`](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/ThreadInfo.html): thread stack snapshots, lock owner, and deadlock APIs.
+10. [Oracle Java 11 — `Thread.State`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Thread.State.html): semantics of `RUNNABLE`, `BLOCKED`, `WAITING`, and `TIMED_WAITING`.
+11. [async-profiler — Official documentation](https://github.com/async-profiler/async-profiler) and [Profiler options](https://github.com/async-profiler/async-profiler/blob/master/docs/ProfilerOptions.md): CPU/wall/alloc sampling modes, intervals, outputs, and execution permissions.
+12. [Eclipse Memory Analyzer (MAT)](https://eclipse.dev/mat/): analyzing HPROF files, dominator trees, and paths-to-GC-roots.
 
-**Kết luận:** **JFR** cung cấp bối cảnh sự kiện **theo thời gian** và có thể lấy mẫu hot methods; **heap dump** cung cấp **đồ thị object còn được giữ trong heap**; **thread dump** cho biết **stack/trạng thái thread tại một thời điểm**; **sampling profiler** thống kê **những đường gọi xuất hiện trong các mẫu CPU/wall/alloc**. Chọn công cụ theo câu hỏi, kiểm overhead và quyền truy cập, phối hợp nhiều nguồn chứng cứ và **đo lại sau khi sửa**. Những nguyên tắc này phù hợp từ Java 11 đến JDK hiện đại.
+**Conclusion:** **JFR** provides a **time-ordered event** context and can sample hot methods; a **heap dump** provides the **object graph retained in the heap**; a **thread dump** reveals **thread stacks/states at a single moment**; and a **sampling profiler** aggregates **call paths appearing in CPU/wall/alloc samples**. Choose the tool based on the question, manage overhead and access controls, combine multiple evidence sources, and **re-measure after fixing**. These principles apply from Java 11 through modern JDKs.

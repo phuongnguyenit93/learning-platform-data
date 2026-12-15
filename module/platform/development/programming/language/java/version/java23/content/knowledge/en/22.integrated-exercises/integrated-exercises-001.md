@@ -1,231 +1,231 @@
-# Viết và sinh tài liệu API bằng Javadoc Markdown
+# Writing and Generating API Documentation with Javadoc Markdown
 
-Javadoc từ JDK 23 có thể viết tài liệu API bằng Markdown trực tiếp trong mã nguồn Java. Thay vì chỉ dùng comment dạng `/** ... */` chứa HTML và các tag Javadoc, bạn có thể dùng comment nhiều dòng bắt đầu bằng `///`, viết tiêu đề, danh sách, bảng, liên kết và code block theo Markdown. Standard Doclet chuyển nội dung đó thành HTML cùng các liên kết đến class, method và field trong API.
+Since JDK 23, Javadoc supports writing API documentation in Markdown directly inside Java source code. Instead of relying solely on `/** ... */` comments containing HTML and Javadoc tags, you can use multi-line comments starting with `///`, writing headings, lists, tables, links, and code blocks in Markdown. The Standard Doclet converts that content into HTML along with links to classes, methods, and fields in the API.
 
-Tính năng này được chuẩn hóa trong **JEP 467: Markdown Documentation Comments**, được phát hành chính thức trong JDK 23. Trên JDK 23 trở lên, đây là tính năng ổn định, không cần `--enable-preview`. Ví dụ và lệnh thực hành trong bài dùng JDK 27; khi dự án nhắm đến JDK 23, có thể chạy Javadoc bằng JDK 23 hoặc dùng JDK mới hơn với `--release 23`.
+This feature was standardized in **JEP 467: Markdown Documentation Comments**, officially released in JDK 23. On JDK 23 and later, it is a stable feature and does not require `--enable-preview`. The examples and hands-on commands in this lesson use JDK 27; when a project targets JDK 23, you can run Javadoc with JDK 23 or use a newer JDK with `--release 23`.
 
-## 1. Phạm vi của Javadoc Markdown
+## 1. Scope of Javadoc Markdown
 
-Javadoc vẫn có hai kiểu documentation comment:
+Javadoc still has two kinds of documentation comments:
 
-| Kiểu comment | Cách viết | Cách diễn giải |
+| Comment kind | Syntax | Interpretation |
 | --- | --- | --- |
-| Traditional documentation comment | `/** ... */` | HTML, inline tags và block tags của Javadoc |
-| Markdown documentation comment | Các dòng liên tiếp bắt đầu bằng `///` | CommonMark, HTML cần thiết, inline tags và block tags của Javadoc |
+| Traditional documentation comment | `/** ... */` | HTML, Javadoc inline tags, and block tags |
+| Markdown documentation comment | Consecutive lines starting with `///` | CommonMark, necessary HTML, Javadoc inline tags, and block tags |
 
-Hai kiểu có thể cùng xuất hiện trong một source file. Các comment `/** ... */` cũ tiếp tục được xử lý như trước; JDK không tự chuyển đổi chúng sang Markdown. Markdown được hỗ trợ bởi Standard Doclet mặc định. Một custom doclet có thể diễn giải documentation comment theo quy tắc riêng, vì vậy không nên giả định mọi doclet đều render Markdown giống Standard Doclet.
+Both styles can coexist in the same source file. Existing `/** ... */` comments continue to be processed as before; the JDK does not automatically convert them to Markdown. Markdown is supported by the default Standard Doclet. A custom doclet may interpret documentation comments according to its own rules, so do not assume every doclet renders Markdown the same way the Standard Doclet does.
 
-Javadoc Markdown không phải một tính năng preview của Java language. Nó là khả năng của công cụ Javadoc và Standard Doclet, được hỗ trợ từ JDK 23. Không cần bật preview khi biên dịch hoặc sinh tài liệu.
+Javadoc Markdown is not a preview feature of the Java language. It is a capability of the Javadoc tool and the Standard Doclet, supported since JDK 23. You do not need to enable preview features when compiling or generating documentation.
 
-## 2. Cú pháp comment `///`
+## 2. Syntax of `///` Comments
 
-Một Markdown documentation comment là một chuỗi các dòng liên tiếp, mỗi dòng bắt đầu bằng ba dấu gạch chéo `///`, có thể có khoảng trắng ở phía trước:
+A Markdown documentation comment is a sequence of consecutive lines, each beginning with three forward slashes `///`, optionally preceded by whitespace:
 
 ```java
 package com.example.hello;
 
-/// Chương trình minh họa documentation comment bằng Markdown.
+/// A program demonstrating documentation comments written in Markdown.
 ///
-/// Có thể dùng **chữ đậm**, *chữ nghiêng*, `code` và danh sách:
+/// You can use **bold**, *italic*, `code`, and lists:
 ///
-/// - Dòng thứ nhất
-/// - Dòng thứ hai
+/// - First item
+/// - Second item
 public class HelloApi {
 }
 ```
 
-Javadoc loại bỏ khoảng trắng đầu dòng và ba dấu `/` đầu tiên, sau đó chuẩn hóa phần thụt lề chung. Khoảng trắng thụt lề còn lại và khoảng trắng cuối dòng được giữ vì chúng có thể mang ý nghĩa trong code block hoặc hard line break.
+Javadoc strips leading whitespace and the first three `/` characters, then normalizes common indentation. Remaining indentation whitespace and trailing whitespace are preserved because they may be significant in code blocks or hard line breaks.
 
-### Quy tắc về dòng trống và vị trí
+### Rules for Blank Lines and Placement
 
-- Các dòng `///` của cùng một documentation comment phải liền nhau. Không chèn comment `//` hoặc comment khác vào giữa.
-- Muốn tạo một dòng trống bên trong comment, viết một dòng chỉ có `///`.
-- Một dòng trống thực sự, không có `///`, kết thúc documentation comment. Nếu có một nhóm `///` khác sau đó, nhóm gần declaration nhất mới được dùng làm tài liệu cho declaration đó.
-- Comment phải nằm ngay trước declaration mà nó mô tả, trước annotation, modifier hoặc keyword của declaration.
-- Một declaration chỉ nhận một documentation comment; nếu có nhiều comment phía trước, comment gần declaration nhất được dùng.
+- The `///` lines belonging to the same documentation comment must be contiguous. Do not insert `//` comments or other comments in between.
+- To create a blank line inside a comment, write a line containing only `///`.
+- An actual blank line without `///` terminates the documentation comment. If another group of `///` lines follows, only the group closest to the declaration is used as documentation for that declaration.
+- The comment must be placed immediately before the declaration it describes, before any annotations, modifiers, or declaration keywords.
+- A declaration receives only one documentation comment; if multiple comments precede it, the one closest to the declaration is used.
 
-Ví dụ đúng:
+Valid example:
 
 ```java
-/// Mô tả API được áp dụng cho class bên dưới.
+/// API description applied to the class below.
 ///
-/// Dòng `///` thứ hai tạo một đoạn văn mới.
+/// The second `///` line creates a new paragraph.
 @Deprecated
 public class LegacyOrderApi {
 }
 ```
 
-Ví dụ sai:
+Invalid example:
 
 ```java
-/// Comment này bị kết thúc bởi dòng trống thực sự.
+/// This comment is terminated by an actual blank line.
 
-/// Comment thứ hai mới gắn với declaration bên dưới.
+/// Only this second comment is attached to the declaration below.
 public class OrderApi {
 }
 ```
 
-Nếu comment xuất hiện sai vị trí hoặc không gắn với declaration, có thể dùng `javac -Xlint:dangling-doc-comments` để tìm các documentation comment bị bỏ qua.
+If a comment appears in the wrong position or is not attached to a declaration, you can use `javac -Xlint:dangling-doc-comments` to find documentation comments that are ignored.
 
-## 3. Markdown, HTML và Javadoc tags
+## 3. Markdown, HTML, and Javadoc Tags
 
-Standard Doclet hỗ trợ CommonMark trong `///` comment, cùng một số mở rộng phục vụ tài liệu API:
+The Standard Doclet supports CommonMark in `///` comments, along with several extensions for API documentation:
 
-| Nội dung | Cú pháp trong `///` |
+| Element | Syntax in `///` |
 | --- | --- |
-| Tiêu đề | `#`, `##`, `###` |
-| Chữ đậm/nghiêng | `**bold**`, `*italic*` |
-| Code trong dòng | `` `Order` `` |
-| Danh sách | `- item` hoặc `1. item` |
-| Code block | Fenced block với ba dấu backtick hoặc ba dấu ngã |
-| Bảng đơn giản | Bảng pipe theo GitHub Flavored Markdown |
-| Liên kết web | `[JDK 27](https://docs.oracle.com/en/java/javase/27/)` |
-| Liên kết Java API | `[Order]`, `[#findById(String)]` |
-| HTML | HTML inline hoặc HTML block khi Markdown chưa đáp ứng nhu cầu |
+| Headings | `#`, `##`, `###` |
+| Bold/italic | `**bold**`, `*italic*` |
+| Inline code | `` `Order` `` |
+| Lists | `- item` or `1. item` |
+| Code blocks | Fenced blocks with three backticks or three tildes |
+| Simple tables | GitHub Flavored Markdown pipe tables |
+| Web links | `[JDK 27](https://docs.oracle.com/en/java/javase/27/)` |
+| Java API links | `[Order]`, `[#findById(String)]` |
+| HTML | Inline HTML or HTML blocks when Markdown does not cover the need |
 
-Tiêu đề Markdown nên bắt đầu từ `#` rồi tăng dần `##`, `###`. Standard Doclet tự điều chỉnh cấp heading phù hợp với vị trí của declaration trong trang HTML được sinh.
+Markdown headings should start from `#` and increase progressively (`##`, `###`). The Standard Doclet automatically adjusts heading levels to fit the declaration's position in the generated HTML page.
 
-### Bảng Markdown và bảng HTML
+### Markdown Tables and HTML Tables
 
-Bảng pipe đơn giản được hỗ trợ:
+Simple pipe tables are supported:
 
 ```java
-/// | Thành phần | Mô tả |
+/// | Component | Description |
 /// | --- | --- |
-/// | `id` | Mã đơn hàng |
-/// | `amount` | Số tiền |
-/// | `createdAt` | Thời điểm tạo |
+/// | `id` | Order ID |
+/// | `amount` | Order amount |
+/// | `createdAt` | Creation timestamp |
 ```
 
-Bảng pipe không hỗ trợ caption và một số tính năng accessibility. Nếu bảng cần caption hoặc cấu trúc tiêu đề phức tạp, hãy dùng HTML table:
+Pipe tables do not support captions or certain accessibility features. If a table needs a caption or complex header structure, use an HTML table:
 
 ```java
 /// <table>
-///   <caption>Các trường của đơn hàng</caption>
+///   <caption>Order fields</caption>
 ///   <thead>
-///     <tr><th scope="col">Trường</th><th scope="col">Ý nghĩa</th></tr>
+///     <tr><th scope="col">Field</th><th scope="col">Meaning</th></tr>
 ///   </thead>
 ///   <tbody>
-///     <tr><th scope="row">id</th><td>Mã đơn hàng</td></tr>
-///     <tr><th scope="row">amount</th><td>Số tiền</td></tr>
+///     <tr><th scope="row">id</th><td>Order ID</td></tr>
+///     <tr><th scope="row">amount</th><td>Order amount</td></tr>
 ///   </tbody>
 /// </table>
 ```
 
-HTML trong Markdown comment là raw HTML. Đặc biệt, Markdown syntax không được diễn giải bên trong HTML block; hãy kết thúc HTML block trước khi viết tiếp Markdown. HTML nên tuân thủ HTML5. DocLint có thể phát hiện một số lỗi HTML thường gặp, nhưng không thay thế HTML conformance validator.
+HTML inside a Markdown comment is raw HTML. In particular, Markdown syntax is not interpreted inside an HTML block; close the HTML block before resuming Markdown. HTML should conform to HTML5. DocLint can detect some common HTML mistakes, but it does not replace an HTML conformance validator.
 
-### Phân biệt Markdown với HTML trong comment
-
-```java
-/// **Đây là Markdown bold.**
-///
-/// Đây là một liên kết đến [Order].
-///
-/// <span class="api-note">Đây là HTML inline.</span>
-```
-
-Trong traditional comment `/** ... */`, các dấu `**` không tự biến thành chữ đậm vì comment đó được diễn giải theo HTML/Javadoc truyền thống. Muốn chữ đậm trong traditional comment, dùng `<strong>...</strong>`. Trong `///`, nên dùng Markdown cho các cấu trúc phổ biến và chỉ dùng HTML khi cần cấu trúc mà Markdown không hỗ trợ tốt.
-
-## 4. Liên kết đến class, method và field
-
-Một điểm hữu ích của Javadoc Markdown là có thể viết reference link trông giống Markdown nhưng đích đến là một Java program element. Khi nhãn trong ngoặc vuông khớp với một reference hợp lệ, Standard Doclet tạo liên kết đến trang API tương ứng.
+### Distinguishing Markdown from HTML in Comments
 
 ```java
-/// Dùng [Order] để biểu diễn một đơn hàng.
+/// **This is Markdown bold.**
 ///
-/// Có thể đọc mã đơn hàng qua [Order#id()] và số tiền qua [Order#amount()].
+/// This is a link to [Order].
 ///
-/// Dịch vụ tạo đơn hàng được cung cấp bởi [OrderService].
+/// <span class="api-note">This is inline HTML.</span>
 ```
 
-Các dạng thường dùng:
+In a traditional `/** ... */` comment, `**` markers do not turn into bold text because that comment is interpreted using traditional HTML/Javadoc rules. To make text bold in a traditional comment, use `<strong>...</strong>`. In `///` comments, prefer Markdown for common structures and use HTML only when you need structures that Markdown does not support well.
 
-| Cú pháp | Kết quả |
+## 4. Linking to Classes, Methods, and Fields
+
+A useful feature of Javadoc Markdown is the ability to write reference links that look like Markdown but target a Java program element. When the label inside square brackets matches a valid reference, the Standard Doclet generates a link to the corresponding API page.
+
+```java
+/// Uses [Order] to represent an order.
+///
+/// You can read the order ID via [Order#id()] and the amount via [Order#amount()].
+///
+/// The service for creating orders is provided by [OrderService].
+```
+
+Common forms:
+
+| Syntax | Result |
 | --- | --- |
-| `[Order]` | Liên kết đến class `Order`, nhãn hiển thị là tên element |
-| `[Order#amount()]` | Liên kết đến method `amount()` |
-| `[the order amount][Order#amount()]` | Liên kết đến method với nhãn tùy chỉnh |
-| `[Order#id()][]` | Dạng collapsed reference link |
-| `[java.base/]` | Liên kết đến module `java.base` |
-| `[java.util]` | Liên kết đến package `java.util` |
+| `[Order]` | Link to class `Order`, displayed with the element name as the label |
+| `[Order#amount()]` | Link to method `amount()` |
+| `[the order amount][Order#amount()]` | Link to method with a custom label |
+| `[Order#id()][]` | Collapsed reference link form |
+| `[java.base/]` | Link to module `java.base` |
+| `[java.util]` | Link to package `java.util` |
 
-Các liên kết trong cùng API được giải quyết dựa trên declaration, import và phạm vi của source file. Khi method bị overload, nên ghi rõ danh sách kiểu tham số, ví dụ `[#find(String)]` hoặc `[OrderService#create(String, BigDecimal)]`. Nếu reference chứa tham số mảng, cần escape dấu ngoặc vuông theo quy tắc Markdown, ví dụ `[String#copyValueOf(char\[\])]`.
+Links within the same API are resolved based on declarations, imports, and the scope of the source file. When a method is overloaded, specify the parameter type list, such as `[#find(String)]` or `[OrderService#create(String, BigDecimal)]`. If a reference contains an array parameter, escape the square brackets according to Markdown rules, for example `[String#copyValueOf(char\[\])]`.
 
-Để liên kết đến một heading hoặc anchor tự định nghĩa trong trang API, dùng dấu `##` trước fragment, ví dụ `[quy tắc định danh][OrderService##validation-rules]`. Có thể dùng Markdown link thông thường cho URL bên ngoài:
+To link to a heading or custom anchor in an API page, use `##` before the fragment, such as `[identifier rules][OrderService##validation-rules]`. Regular Markdown links can be used for external URLs:
 
 ```java
-/// Xem [JEP 467](https://openjdk.org/jeps/467) để biết bối cảnh của tính năng.
+/// See [JEP 467](https://openjdk.org/jeps/467) for the background of this feature.
 ```
 
-Nếu không muốn nhãn liên kết được hiển thị bằng font monospace, dùng nhãn tùy chỉnh `[một đơn hàng][Order]` hoặc inline tag `{@linkplain Order một đơn hàng}`. Dạng `[Order]` tương đương với `{@link Order}`.
+If you do not want the link label rendered in monospace font, use a custom label `[an order][Order]` or the inline tag `{@linkplain Order an order}`. The `[Order]` form is equivalent to `{@link Order}`.
 
-## 5. Block tags và inline tags
+## 5. Block Tags and Inline Tags
 
-Markdown documentation comment vẫn dùng được các tag Javadoc chuẩn. Block tag phải nằm ở đầu dòng (sau `///`), còn inline tag xuất hiện trong nội dung văn bản.
+Markdown documentation comments still support standard Javadoc tags. Block tags must appear at the beginning of a line (after `///`), while inline tags appear within text content.
 
-| Nhóm | Tag | Mục đích |
+| Group | Tag | Purpose |
 | --- | --- | --- |
-| Block | `@param` | Mô tả tham số hoặc type parameter |
-| Block | `@return` | Mô tả giá trị trả về |
-| Block | `@throws` | Mô tả exception có thể được ném |
-| Block | `@since` | Phiên bản API được giới thiệu |
-| Block | `@see` | Thêm mục tham khảo |
-| Block | `@deprecated` | Giải thích API đã deprecated |
-| Inline | `{@link ...}` | Liên kết API với nhãn mặc định hoặc tùy chỉnh |
-| Inline | `{@linkplain ...}` | Liên kết API với nhãn dạng văn bản thường |
-| Inline | `{@code ...}` | Hiển thị literal code |
-| Inline | `{@snippet ...}` | Chèn code snippet có hỗ trợ định dạng và markup |
-| Inline | `{@inheritDoc}` | Kế thừa phần tài liệu từ method được override |
-| Inline | `{@summary ...}` | Chỉ định rõ phần summary của API |
+| Block | `@param` | Describe a parameter or type parameter |
+| Block | `@return` | Describe the return value |
+| Block | `@throws` | Describe an exception that may be thrown |
+| Block | `@since` | API version in which the element was introduced |
+| Block | `@see` | Add a reference entry |
+| Block | `@deprecated` | Explain a deprecated API |
+| Inline | `{@link ...}` | API link with default or custom label |
+| Inline | `{@linkplain ...}` | API link with plain-text label |
+| Inline | `{@code ...}` | Render literal code |
+| Inline | `{@snippet ...}` | Embed a code snippet supporting formatting and markup |
+| Inline | `{@inheritDoc}` | Inherit documentation from an overridden method |
+| Inline | `{@summary ...}` | Explicitly specify the API summary |
 
-Ví dụ block tags:
+Block tags example:
 
 ```java
-/// Tạo một đơn hàng mới từ mã định danh và số tiền.
+/// Creates a new order from an identifier and an amount.
 ///
-/// @param id mã đơn hàng không được để trống
-/// @param amount số tiền phải lớn hơn 0
-/// @return đơn hàng vừa được tạo
-/// @throws IllegalArgumentException nếu mã bị trùng hoặc số tiền không hợp lệ
-/// @throws NullPointerException nếu tham số bắt buộc là `null`
+/// @param id order ID, must not be blank
+/// @param amount amount, must be greater than 0
+/// @return the newly created order
+/// @throws IllegalArgumentException if the ID already exists or the amount is invalid
+/// @throws NullPointerException if a required parameter is `null`
 public Order create(String id, BigDecimal amount) { ... }
 ```
 
-Với generic method, type parameter phải được viết trong dấu ngoặc nhọn, ví dụ `@param <T> kiểu phần tử`. Không nhầm type parameter với tham số thông thường.
+For generic methods, a type parameter must be written in angle brackets, for example `@param <T> the element type`. Do not confuse a type parameter with a regular method parameter.
 
-Ví dụ inline tags:
+Inline tags example:
 
 ```java
-/// Phương thức tương đương với {@link #findById(String)}.
+/// Method equivalent to {@link #findById(String)}.
 ///
-/// Giá trị trả về là {@code Optional<Order>}.
+/// Returns {@code Optional<Order>}.
 ```
 
-Trong Markdown comment, `@param`, `@return`, `{@link ...}` vẫn được nhận diện như Javadoc tags. Tuy nhiên, các chuỗi tag nằm trong code span hoặc fenced/indented code block được xem là văn bản literal, không được xử lý như tag:
+In Markdown comments, `@param`, `@return`, and `{@link ...}` are still recognized as Javadoc tags. However, tag sequences inside a code span or fenced/indented code block are treated as literal text and are not processed as tags:
 
 ```java
-/// Ghi chú: `{@link Order}` là ví dụ về cú pháp inline tag.
+/// Note: `{@link Order}` is an example of inline tag syntax.
 ///
 /// ```java
-/// // @Override ở đây là annotation trong code mẫu.
+/// // @Override here is an annotation in sample code.
 /// @Override
 /// public String toString() { ... }
 /// ```
 ```
 
-Nếu muốn bắt đầu một dòng văn bản bằng ký tự `@` mà không tạo block tag, dùng HTML entity `&#064;` hoặc đặt ký tự đó trong code span. Đối với API deprecated, trong Markdown comment cần có annotation `@Deprecated`; tag `@deprecated` bổ sung lời giải thích và hướng thay thế.
+If you want to start a text line with `@` without creating a block tag, use the HTML entity `&#064;` or place it in a code span. For deprecated APIs, a Markdown comment still needs the `@Deprecated` annotation on the declaration; the `@deprecated` tag provides the explanation and replacement guidance.
 
-## 6. Code block và `{@snippet}`
+## 6. Code Blocks and `{@snippet}`
 
-Có hai cách phổ biến để đưa code vào tài liệu:
+There are two common ways to include code in documentation:
 
-1. Fenced code block của Markdown: đơn giản, phù hợp ví dụ minh họa.
-2. Javadoc `{@snippet}`: hỗ trợ syntax highlighting, external snippet, region và markup để highlight hoặc liên kết đến API khác.
+1. Markdown fenced code blocks: simple and well-suited for illustrative examples.
+2. Javadoc `{@snippet}`: supports syntax highlighting, external snippets, regions, and markup to highlight or link to other APIs.
 
-Ví dụ fenced code block:
+Fenced code block example:
 
 ```java
-/// Ví dụ sử dụng service:
+/// Example of using the service:
 ///
 /// ```java
 /// OrderService service = new OrderService();
@@ -234,7 +234,7 @@ Ví dụ fenced code block:
 /// ```
 ```
 
-Ví dụ inline snippet tag:
+Inline snippet tag example:
 
 ```java
 /// {@snippet lang="java" :
@@ -244,19 +244,19 @@ Ví dụ inline snippet tag:
 /// }
 ```
 
-Nội dung inline snippet là phần sau dấu `:` và xuống dòng đầu tiên cho đến dấu `}` đóng tag. Snippet có thể đặt `lang="java"` để xác định ngôn ngữ. Với ví dụ dài hoặc cần tái sử dụng, nên đặt code trong file riêng ở thư mục `snippet-files` theo package hierarchy và tham chiếu bằng `{@snippet file="..."}`. Nếu file nằm ngoài thư mục mặc định, truyền đường dẫn tìm kiếm bằng `--snippet-path`.
+The inline snippet content is everything after the `:` and the first newline up to the closing `}` of the tag. A snippet can specify `lang="java"` to identify the language. For long or reusable examples, place the code in a separate file under the `snippet-files` directory following the package hierarchy and reference it with `{@snippet file="..."}`. If the file is outside the default directory, pass the search path with `--snippet-path`.
 
-Snippet hỗ trợ markup comment trong code như `// @highlight`, `// @start region=...`, `// @end` và `// @link`. Markup comment điều khiển phần code hiển thị trong HTML, không xuất hiện như code thông thường. Khi dùng external snippet, có thể giữ nguyên file code đầy đủ để công cụ khác biên dịch/kiểm thử, sau đó chọn một region để đưa vào tài liệu.
+Snippets support markup comments in code such as `// @highlight`, `// @start region=...`, `// @end`, and `// @link`. Markup comments control how the code is displayed in HTML and do not appear as regular code. When using external snippets, you can keep a complete compilable/testable source file for other tools and select a region to include in the documentation.
 
-Không nên xem code block hoặc snippet là bằng chứng code chắc chắn chạy được. Nếu ví dụ quan trọng với hợp đồng API, hãy đặt ví dụ vào source/test riêng và kiểm thử nó trong build của dự án.
+Do not treat a code block or snippet as proof that the code actually runs. If an example is critical to the API contract, put the example in separate source/test code and verify it in the project build.
 
-## 7. Bài thực hành tổng hợp: xây dựng API quản lý đơn hàng
+## 7. Integrated Exercise: Building an Order Management API
 
-Trong bài tập này, tạo một API nhỏ gồm `Order` và `OrderService`. Mục tiêu là viết tài liệu cho package, class, constructor và method; dùng Markdown links, bảng, block tags, code snippet; sau đó sinh HTML và sửa các lỗi DocLint.
+In this exercise, create a small API consisting of `Order` and `OrderService`. The goal is to document the package, classes, constructors, and methods; use Markdown links, tables, block tags, and code snippets; then generate HTML and fix DocLint issues.
 
-### 7.1. Cấu trúc source
+### 7.1. Source Structure
 
-Tạo các file sau:
+Create the following files:
 
 ```text
 src/main/java/
@@ -266,23 +266,23 @@ src/main/java/
     └── OrderService.java
 ```
 
-### 7.2. Tài liệu package bằng Markdown
+### 7.2. Package Documentation in Markdown
 
 File `src/main/java/com/example/orders/package-info.java`:
 
 ```java
-/// Cung cấp API tạo và tra cứu đơn hàng.
+/// Provides an API for creating and looking up orders.
 ///
-/// Các kiểu chính của package là [com.example.orders.Order] và
+/// The primary types of this package are [com.example.orders.Order] and
 /// [com.example.orders.OrderService].
-/// Dịch vụ trả về các đối tượng đơn hàng bất biến để caller có thể sử dụng
-/// trong các bước xử lý tiếp theo.
+/// The service returns immutable order objects so callers can safely use
+/// them in subsequent processing steps.
 package com.example.orders;
 ```
 
-`package-info.java` là vị trí hiện hành để đặt package documentation và annotation của package. Cách này phù hợp hơn file `package.html` vốn chỉ còn được hỗ trợ vì lý do tương thích lịch sử.
+`package-info.java` is the standard location for package documentation and package annotations. This approach is preferable to `package.html`, which remains supported only for historical compatibility.
 
-### 7.3. Viết class Order
+### 7.3. Writing the Order Class
 
 File `src/main/java/com/example/orders/Order.java`:
 
@@ -293,18 +293,18 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
 
-/// Biểu diễn một đơn hàng bất biến đã được tiếp nhận.
+/// Represents an immutable accepted order.
 ///
-/// Mỗi đơn hàng có mã định danh, số tiền dương và thời điểm tạo. Số tiền
-/// dùng [BigDecimal] để tránh sai số biểu diễn nhị phân của `double`.
+/// Each order has an identifier, a positive amount, and a creation timestamp.
+/// The amount uses [BigDecimal] to avoid binary representation errors of `double`.
 ///
-/// | Accessor | Ý nghĩa |
+/// | Accessor | Meaning |
 /// | --- | --- |
-/// | [#id()] | Mã đơn hàng |
-/// | [#amount()] | Số tiền của đơn hàng |
-/// | [#createdAt()] | Thời điểm tạo đơn hàng |
+/// | [#id()] | Order identifier |
+/// | [#amount()] | Order amount |
+/// | [#createdAt()] | Order creation timestamp |
 ///
-/// Dùng [OrderService] để tạo đơn hàng mới.
+/// Use [OrderService] to create new orders.
 ///
 /// @see OrderService
 /// @since 1.0
@@ -313,13 +313,13 @@ public final class Order {
     private final BigDecimal amount;
     private final Instant createdAt;
 
-    /// Tạo một giá trị đơn hàng bất biến.
+    /// Creates an immutable order value.
     ///
-    /// @param id mã đơn hàng không được null hoặc để trống
-    /// @param amount số tiền phải lớn hơn 0
-    /// @param createdAt thời điểm tạo đơn hàng
-    /// @throws NullPointerException nếu một tham số là `null`
-    /// @throws IllegalArgumentException nếu mã rỗng hoặc số tiền không dương
+    /// @param id order ID, must not be null or blank
+    /// @param amount amount, must be greater than 0
+    /// @param createdAt order creation timestamp
+    /// @throws NullPointerException if any parameter is `null`
+    /// @throws IllegalArgumentException if the ID is blank or the amount is non-positive
     public Order(String id, BigDecimal amount, Instant createdAt) {
         this.id = Objects.requireNonNull(id, "id");
         if (id.isBlank()) {
@@ -334,37 +334,37 @@ public final class Order {
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
     }
 
-    /// Trả về mã định danh của đơn hàng.
+    /// Returns the order identifier.
     ///
-    /// @return mã đơn hàng
+    /// @return order ID
     public String id() {
         return id;
     }
 
-    /// Trả về số tiền của đơn hàng.
+    /// Returns the order amount.
     ///
-    /// @return số tiền dương được lưu bằng [BigDecimal]
+    /// @return positive amount stored as [BigDecimal]
     public BigDecimal amount() {
         return amount;
     }
 
-    /// Trả về thời điểm tạo đơn hàng.
+    /// Returns the order creation timestamp.
     ///
-    /// @return thời điểm tạo theo [Instant]
+    /// @return creation timestamp as [Instant]
     public Instant createdAt() {
         return createdAt;
     }
 }
 ```
 
-Điểm cần quan sát:
+Key points to observe:
 
-- Comment class có summary sentence, mô tả và bảng Markdown.
-- `[BigDecimal]`, `[Instant]`, `[OrderService]` và các link đến accessor được Standard Doclet phân giải thành link API.
-- Constructor có `@param` cho đủ ba tham số và `@throws` cho các trường hợp lỗi.
-- Mỗi method public có mô tả cùng `@return`.
+- The class comment has a summary sentence, description, and Markdown table.
+- `[BigDecimal]`, `[Instant]`, `[OrderService]`, and the accessor links are resolved by the Standard Doclet into API links.
+- The constructor has `@param` tags for all three parameters and `@throws` tags for error cases.
+- Every public method has a description and an `@return` tag.
 
-### 7.4. Viết class OrderService
+### 7.4. Writing the OrderService Class
 
 File `src/main/java/com/example/orders/OrderService.java`:
 
@@ -378,13 +378,13 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-/// Tạo và tra cứu đơn hàng trong bộ nhớ.
+/// Creates and looks up orders in memory.
 ///
-/// Service lưu đơn hàng theo mã định danh. Đối tượng được trả về là [Order]
-/// bất biến. Sau khi tạo, caller có thể tìm lại đơn hàng bằng
+/// The service stores orders by identifier. Returned objects are immutable [Order]
+/// instances. After creation, callers can retrieve an order with
 /// [#findById(String)].
 ///
-/// ## Ví dụ
+/// ## Example
 ///
 /// {@snippet lang="java" :
 /// OrderService service = new OrderService();
@@ -397,21 +397,21 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class OrderService {
     private final Map<String, Order> orders = new ConcurrentHashMap<>();
 
-    /// Tạo một service mới với kho đơn hàng rỗng.
+    /// Creates a new service with an empty order store.
     public OrderService() {
     }
 
-    /// Tạo và lưu một đơn hàng mới.
+    /// Creates and stores a new order.
     ///
-    /// Mã đơn hàng phải duy nhất. Số tiền phải lớn hơn 0. Đơn hàng đã tạo
-    /// có thể được truy vấn bằng [#findById(String)].
+    /// The order ID must be unique. The amount must be greater than 0. The created
+    /// order can be queried using [#findById(String)].
     ///
-    /// @param id mã định danh duy nhất của đơn hàng
-    /// @param amount số tiền phải lớn hơn 0
-    /// @return đơn hàng vừa được tạo và lưu thành công
-    /// @throws NullPointerException nếu `id` hoặc `amount` là `null`
-    /// @throws IllegalArgumentException nếu mã rỗng, số tiền không dương,
-    ///         hoặc mã đã tồn tại
+    /// @param id unique order identifier
+    /// @param amount amount, must be greater than 0
+    /// @return the newly created and stored order
+    /// @throws NullPointerException if `id` or `amount` is `null`
+    /// @throws IllegalArgumentException if the ID is blank, the amount is non-positive,
+    ///         or the ID already exists
     public Order create(String id, BigDecimal amount) {
         Objects.requireNonNull(id, "id");
         if (id.isBlank()) {
@@ -430,22 +430,22 @@ public final class OrderService {
         return order;
     }
 
-    /// Tìm một đơn hàng theo mã định danh.
+    /// Finds an order by its identifier.
     ///
-    /// @param id mã đơn hàng cần tìm
-    /// @return `Optional` chứa đơn hàng nếu tìm thấy, nếu không thì empty
-    /// @throws NullPointerException nếu `id` là `null`
+    /// @param id order ID to look up
+    /// @return an `Optional` containing the order if found, otherwise empty
+    /// @throws NullPointerException if `id` is `null`
     public Optional<Order> findById(String id) {
         return Optional.ofNullable(orders.get(Objects.requireNonNull(id, "id")));
     }
 }
 ```
 
-Ví dụ này minh họa một API nhỏ, không phải thiết kế kho dữ liệu production. Trọng tâm là tài liệu API: mô tả hành vi, điều kiện đầu vào, giá trị trả về, ngoại lệ và liên kết giữa các declaration.
+This example illustrates a small API, not a production storage design. The focus is on API documentation: describing behavior, input preconditions, return values, exceptions, and links between declarations.
 
-## 8. Kiểm tra JDK và công cụ Javadoc
+## 8. Checking the JDK and Javadoc Tool
 
-Trước khi sinh tài liệu, xác nhận `java`, `javac` và `javadoc` đến từ cùng một JDK. Trên Windows PowerShell:
+Before generating documentation, verify that `java`, `javac`, and `javadoc` come from the same JDK. On Windows PowerShell:
 
 ```powershell
 Get-Command java, javac, javadoc | Select-Object Name, Source
@@ -454,17 +454,17 @@ javac --version
 javadoc --version
 ```
 
-Javadoc Markdown cần JDK 23 trở lên. Nếu `java` là JDK 27 nhưng `javadoc` lại được lấy từ một JDK cũ hơn trong `PATH`, lệnh có thể không nhận diện `///` như Markdown documentation comment. Sửa `PATH` hoặc gọi trực tiếp `javadoc.exe` thuộc đúng JDK.
+Javadoc Markdown requires JDK 23 or later. If `java` is JDK 27 but `javadoc` comes from an older JDK in `PATH`, the command may fail to recognize `///` as a Markdown documentation comment. Fix `PATH` or invoke `javadoc.exe` directly from the proper JDK.
 
-## 9. Biên dịch và sinh HTML API
+## 9. Compiling and Generating API HTML
 
-Tạo thư mục output:
+Create output directories:
 
 ```powershell
 New-Item -ItemType Directory -Force .\build\classes, .\build\apidocs | Out-Null
 ```
 
-Biên dịch source bằng JDK 27:
+Compile the sources using JDK 27:
 
 ```powershell
 $javaSources = Get-ChildItem .\src\main\java -Recurse -Filter *.java |
@@ -473,7 +473,7 @@ $javaSources = Get-ChildItem .\src\main\java -Recurse -Filter *.java |
 javac --release 27 -encoding UTF-8 -d .\build\classes $javaSources
 ```
 
-Sau đó chạy Javadoc cho package và các subpackage:
+Then run Javadoc for the package and its subpackages:
 
 ```powershell
 javadoc --release 27 `
@@ -487,39 +487,39 @@ javadoc --release 27 `
     -notimestamp
 ```
 
-Ý nghĩa các tùy chọn:
+Option meanings:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `--release 27` | Dùng API và source level của Java 27; đổi thành `23` nếu thư viện nhắm đến Java 23 |
-| `-d` | Thư mục chứa HTML được sinh |
-| `-sourcepath` | Thư mục gốc chứa source package |
-| `-subpackages` | Sinh tài liệu cho package chỉ định và các subpackage |
-| `-encoding UTF-8` | Encoding của source file |
-| `-docencoding UTF-8` | Encoding của file HTML đầu ra |
-| `-Xdoclint:all` | Bật tất cả nhóm kiểm tra DocLint |
-| `-Werror` | Chuyển warning thành lỗi để build thất bại nếu còn warning |
-| `-notimestamp` | Loại timestamp khỏi output để dễ so sánh artifact giữa các lần build |
+| `--release 27` | Use Java 27 API and source level; change to `23` if the library targets Java 23 |
+| `-d` | Destination directory for generated HTML |
+| `-sourcepath` | Root directory containing package sources |
+| `-subpackages` | Generate documentation for the specified package and its subpackages |
+| `-encoding UTF-8` | Source file encoding |
+| `-docencoding UTF-8` | Output HTML file encoding |
+| `-Xdoclint:all` | Enable all DocLint check groups |
+| `-Werror` | Treat warnings as errors so the build fails if any warning remains |
+| `-notimestamp` | Omit timestamps from output to make build artifacts easier to compare |
 
-Javadoc hỗ trợ truyền trực tiếp source file thay cho `-subpackages`. Với module hoặc project nhiều package, hãy dùng `-sourcepath`, `-subpackages`, `--module-source-path` hoặc `--module` tùy cấu trúc source thực tế.
+Javadoc also supports passing source files directly instead of `-subpackages`. For modules or multi-package projects, use `-sourcepath`, `-subpackages`, `--module-source-path`, or `--module` depending on the actual source layout.
 
-Trong một lệnh, dùng `-encoding` cho source và chọn một tùy chọn output là `-docencoding` hoặc `-charset`; không truyền đồng thời cả hai tùy chọn output. Ví dụ trên chọn `-docencoding UTF-8` để ghi HTML bằng UTF-8.
+In a single invocation, use `-encoding` for source files and choose one output option, either `-docencoding` or `-charset`; do not pass both output options simultaneously. The example above uses `-docencoding UTF-8` to write HTML in UTF-8.
 
-Nếu API nhắm đến Java 23, có thể chạy cùng JDK 27 nhưng đổi `--release 27` thành `--release 23`. Điều này giúp kiểm tra source và API theo mức tương thích của Java 23 trong khi dùng Javadoc mới hơn.
+If the API targets Java 23, you can run the same JDK 27 tool while changing `--release 27` to `--release 23`. This checks sources and APIs against Java 23 compatibility while using the newer Javadoc tool.
 
-### Liên kết đến tài liệu của thư viện bên ngoài
+### Linking to External Library Documentation
 
-Các link đến Java platform API thường được Standard Doclet tạo mặc định. Với thư viện bên thứ ba, dùng `-link` để chỉ thư mục gốc của tài liệu Javadoc đã sinh:
+Links to the Java platform API are usually generated by the Standard Doclet by default. For third-party libraries, use `-link` to point to the root directory of generated Javadoc documentation:
 
 ```text
-javadoc -link <URL-thu-muc-javadoc-ben-ngoai> ...
+javadoc -link <external-javadoc-root-URL> ...
 ```
 
-Thư mục được liên kết cần có `element-list` hoặc `package-list`. Nếu máy build không truy cập được tài liệu bên ngoài, dùng `-linkoffline` với URL đích và thư mục cục bộ chứa danh sách package/module tương ứng. Không truyền URL đến một trang HTML class đơn lẻ thay cho thư mục gốc tài liệu.
+The linked directory must contain `element-list` or `package-list`. If the build machine cannot access external documentation over the network, use `-linkoffline` with the target URL and a local directory containing the corresponding package/module list. Do not pass a URL to a single class HTML page instead of the documentation root directory.
 
-## 10. Kiểm tra HTML được sinh ra
+## 10. Inspecting the Generated HTML
 
-Sau khi chạy thành công, cấu trúc output thường có dạng:
+After a successful run, the output structure typically looks like:
 
 ```text
 build/apidocs/
@@ -533,14 +533,14 @@ build/apidocs/
     └── OrderService.html
 ```
 
-Liệt kê các file HTML:
+List the HTML files:
 
 ```powershell
 Get-ChildItem .\build\apidocs -Recurse -Filter *.html |
     Select-Object -ExpandProperty FullName
 ```
 
-Tìm nội dung và link trong trang API:
+Search for content and links in an API page:
 
 ```powershell
 Select-String `
@@ -548,93 +548,93 @@ Select-String `
     -Pattern 'Creates and stores', 'findById', 'Order.html'
 ```
 
-Mở tài liệu trong trình duyệt:
+Open the documentation in a browser:
 
 ```powershell
 Start-Process .\build\apidocs\index.html
 ```
 
-Khi xem trang, xác nhận:
+When reviewing the pages, verify:
 
-- Summary của class/method hiển thị đúng câu đầu tiên.
-- Heading và đoạn văn không bị dính vào nhau.
-- Bảng, danh sách, code block và inline code được render đúng.
-- Link `[Order]`, `[Order#amount()]` và `[#findById(String)]` trỏ đến đúng declaration.
-- Các mục Parameters, Returns và Throws xuất hiện với nội dung phù hợp.
-- Code snippet được hiển thị, có syntax highlighting nếu được bật trong output.
-- Không có HTML thô bị hiển thị như văn bản ngoài ý muốn.
+- The class/method summary displays the first sentence accurately.
+- Headings and paragraphs do not run together.
+- Tables, lists, code blocks, and inline code render properly.
+- Links `[Order]`, `[Order#amount()]`, and `[#findById(String)]` point to the right declarations.
+- The Parameters, Returns, and Throws sections appear with appropriate content.
+- Code snippets are displayed, with syntax highlighting if enabled in the output.
+- No raw HTML is accidentally rendered as plain text.
 
-Đừng chỉ dựa vào việc lệnh Javadoc trả exit code 0. Một liên kết ngoài có thể sai URL, CSS có thể làm nội dung khó đọc hoặc HTML có thể chưa đạt yêu cầu accessibility dù DocLint không báo lỗi.
+Do not rely solely on Javadoc exiting with code 0. An external link may have a broken URL, CSS may make content hard to read, or HTML may still fail accessibility checks even when DocLint reports no errors.
 
-## 11. Dùng DocLint để tìm và sửa lỗi
+## 11. Using DocLint to Find and Fix Errors
 
-DocLint là bộ kiểm tra documentation comment tích hợp trong `javadoc` và `javac`. Javadoc bật các kiểm tra được khuyến nghị theo mặc định; có thể ghi rõ `-Xdoclint:all` để yêu cầu toàn bộ nhóm kiểm tra.
+DocLint is a built-in documentation comment checker in `javadoc` and `javac`. Javadoc enables recommended checks by default; you can explicitly pass `-Xdoclint:all` to request all check groups.
 
-| Nhóm | Phát hiện |
+| Group | Detections |
 | --- | --- |
-| `accessibility` | Vấn đề accessibility, ví dụ ảnh thiếu `alt`, bảng HTML thiếu caption |
-| `html` | HTML sai cấu trúc, thiếu thẻ đóng hoặc lồng block/inline không hợp lệ |
-| `missing` | Thiếu documentation comment hoặc thiếu tag như `@param`, `@return` |
-| `reference` | Link đến Java element không tồn tại, tên tham số trong tag không đúng |
-| `syntax` | Sai cú pháp tag, ký tự `<`, `>`, `&` không được escape phù hợp |
+| `accessibility` | Accessibility issues, such as images missing `alt` or HTML tables missing captions |
+| `html` | Malformed HTML, missing closing tags, or invalid block/inline nesting |
+| `missing` | Missing documentation comments or missing tags such as `@param` or `@return` |
+| `reference` | Links to non-existent Java elements or incorrect parameter names in tags |
+| `syntax` | Invalid tag syntax, or unescaped `<`, `>`, `&` characters |
 
-### Tình huống 1: Link đến class không tồn tại
+### Scenario 1: Link to a Non-Existent Class
 
-Giả sử trong `OrderService` viết nhầm:
-
-```java
-/// Trả về một [Ordre] mới được tạo.
-```
-
-`Ordre` không phải declaration trong API. DocLint nhóm `reference` sẽ báo không tìm thấy reference. Sửa thành:
+Suppose `OrderService` contains a typo:
 
 ```java
-/// Trả về một [Order] mới được tạo.
+/// Returns a newly created [Ordre].
 ```
 
-### Tình huống 2: Link đến method sai tên hoặc sai chữ ký
-
-Nếu viết `[#findOrder(String)]` trong khi declaration thực tế là `findById(String)`, DocLint không thể phân giải reference. Sửa thành:
+`Ordre` is not a declaration in the API. DocLint's `reference` group will report that the reference cannot be found. Fix it to:
 
 ```java
-/// Có thể truy vấn bằng [#findById(String)].
+/// Returns a newly created [Order].
 ```
 
-Với method overload, thêm đủ kiểu tham số để Javadoc xác định đúng declaration. Nếu link đến method có tham số mảng, escape dấu `[` và `]` bên trong reference theo quy tắc Markdown.
+### Scenario 2: Link to a Method with the Wrong Name or Signature
 
-### Tình huống 3: Tên `@param` không khớp declaration
-
-Giả sử method nhận tham số `id` nhưng comment ghi `@param orderId`. DocLint có thể báo tag mô tả một tham số không tồn tại và tham số `id` chưa được mô tả.
+If you write `[#findOrder(String)]` when the actual declaration is `findById(String)`, DocLint cannot resolve the reference. Fix it to:
 
 ```java
-/// @param id mã đơn hàng cần tìm
+/// Can be queried with [#findById(String)].
 ```
 
-Tên trong `@param` phải khớp chính xác tên tham số ở declaration. Với generic method, ghi `@param <T>` cho type parameter.
+For overloaded methods, include enough parameter types for Javadoc to identify the exact declaration. If linking to a method with an array parameter, escape `[` and `]` inside the reference according to Markdown rules.
 
-### Tình huống 4: HTML không hợp lệ
+### Scenario 3: `@param` Name Does Not Match the Declaration
 
-Ví dụ sau thiếu thẻ đóng:
+Suppose a method accepts parameter `id` but the comment says `@param orderId`. DocLint can report that the tag describes a non-existent parameter and that parameter `id` is undocumented.
+
+```java
+/// @param id order ID to look up
+```
+
+The name in `@param` must match the parameter name in the declaration exactly. For generic methods, write `@param <T>` for the type parameter.
+
+### Scenario 4: Invalid HTML
+
+The following example is missing a closing tag:
 
 ```java
 /// <strong>Important: the amount must be positive.
 ```
 
-Sửa bằng cách đóng thẻ hoặc chuyển sang Markdown:
+Fix it by closing the tag or switching to Markdown:
 
 ```java
 /// **Important:** the amount must be positive.
 ```
 
-Nếu dùng HTML table, thêm `<caption>` và cấu trúc `<thead>`, `<tbody>`, `<th scope="...">` phù hợp để cải thiện accessibility.
+If using an HTML table, add `<caption>` and appropriate `<thead>`, `<tbody>`, and `<th scope="...">` structure to improve accessibility.
 
-### Tình huống 5: Ký tự đặc biệt hoặc tag đặt sai vị trí
+### Scenario 5: Special Characters or Misplaced Tags
 
-Trong HTML context, ký tự `&` phải được escape nếu nó không mở đầu một HTML entity hợp lệ. Khi muốn hiển thị dấu nhỏ hơn/lớn hơn như văn bản, dùng code span hoặc `{@code ...}`. Không đặt `@param` giữa câu văn; block tag phải ở đầu dòng. Nếu muốn hiển thị `@Override` trong văn bản, đặt trong code span hoặc fenced code block.
+In an HTML context, `&` must be escaped if it does not begin a valid HTML entity. To display less-than/greater-than signs as literal text, use a code span or `{@code ...}`. Do not place `@param` in the middle of a sentence; block tags must start at the beginning of a line. To show `@Override` in prose, place it inside a code span or fenced code block.
 
-### Chạy lại sau khi sửa
+### Re-running After Fixes
 
-Chạy cùng lệnh để bảo đảm tài liệu sạch warning:
+Run the same command to verify the documentation has zero warnings:
 
 ```powershell
 javadoc --release 27 `
@@ -648,28 +648,28 @@ javadoc --release 27 `
     -notimestamp
 ```
 
-Không nên dùng `-Xdoclint:none` chỉ để làm build xanh. Nếu một nhóm thực sự không áp dụng cho package cụ thể, hãy giới hạn phạm vi có chủ đích bằng `-Xdoclint/package:` và ghi lại lý do trong cấu hình build.
+Do not use `-Xdoclint:none` just to make the build green. If a check group truly does not apply to a specific package, intentionally scope it with `-Xdoclint/package:` and document the reason in the build configuration.
 
-DocLint báo vị trí và loại lỗi để developer sửa source; nó không tự sửa comment. DocLint cũng không phải HTML validator đầy đủ và không bảo đảm mọi URL bên ngoài đều truy cập được. Sau khi DocLint sạch, vẫn cần mở HTML được sinh ra và dùng công cụ kiểm tra HTML/link phù hợp khi chất lượng tài liệu yêu cầu.
+DocLint reports the location and category of errors so developers can fix the source; it does not rewrite comments automatically. DocLint is also not a full HTML validator and does not verify that all external URLs are reachable. Once DocLint is clean, still open the generated HTML and run appropriate HTML/link validation tools when documentation quality requires it.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Markdown hiển thị nguyên dấu `**` | Comment đang dùng `/** ... */` | Dùng `///` nếu muốn Markdown; hoặc dùng HTML trong traditional comment |
-| Chỉ phần comment cuối được sinh | Có dòng trống thực sự hoặc comment khác chia cắt nhóm `///` | Dùng `///` cho mọi dòng, kể cả dòng trống |
-| Javadoc không nhận `///` | Đang chạy Javadoc/JDK trước Java 23 hoặc nhầm executable trong `PATH` | Kiểm tra `javadoc --version`, dùng JDK 23+ |
-| Link `[Type]` báo không tìm thấy | Sai tên, thiếu source/class trên sourcepath/classpath hoặc sai chữ ký method | Kiểm tra declaration, import, `-sourcepath`, `-classpath` và reference |
-| Tag `@param` bị báo sai | Tên tag không trùng tham số hoặc type parameter | Đối chiếu trực tiếp declaration và sửa tên tag |
-| Markdown không render trong HTML block | CommonMark không được áp dụng bên trong raw HTML block | Viết Markdown ngoài HTML block hoặc dùng HTML thuần trong block |
-| Code tag trong ví dụ bị xử lý như Javadoc | Tag nằm ngoài code span/fenced block | Đặt ví dụ trong backticks hoặc fenced code block |
-| Bảng không đạt accessibility | Pipe table không hỗ trợ caption | Dùng HTML table có caption và header phù hợp |
-| Build báo warning dù HTML vẫn sinh | DocLint tìm thấy lỗi hoặc thiếu thông tin | Sửa comment, không tắt DocLint để che lỗi |
-| Link ngoài không mở được | URL sai, tài liệu ngoài đổi phiên bản hoặc thiếu external link metadata | Kiểm tra URL; dùng `-link`/`-linkoffline` đúng thư mục tài liệu |
+| Markdown displays literal `**` | Comment uses `/** ... */` | Use `///` for Markdown; or use HTML in traditional comments |
+| Only the last part of a comment is generated | An actual blank line or another comment splits the `///` group | Use `///` on every line, including blank lines |
+| Javadoc does not recognize `///` | Running Javadoc/JDK earlier than Java 23 or picking up the wrong executable on `PATH` | Check `javadoc --version` and use JDK 23+ |
+| Link `[Type]` reports not found | Misspelled name, missing source/class on sourcepath/classpath, or wrong method signature | Check declaration, imports, `-sourcepath`, `-classpath`, and reference |
+| `@param` tag reported as invalid | Tag name does not match parameter or type parameter | Compare directly against the declaration and fix the tag name |
+| Markdown does not render inside an HTML block | CommonMark is not applied inside raw HTML blocks | Write Markdown outside HTML blocks or use pure HTML inside the block |
+| Code tags in examples are processed as Javadoc | Tag appears outside a code span or fenced block | Put the example in backticks or a fenced code block |
+| Table fails accessibility checks | Pipe tables do not support captions | Use an HTML table with a caption and appropriate headers |
+| Build reports warnings even though HTML is generated | DocLint found errors or missing information | Fix the comments; do not disable DocLint to hide errors |
+| External link fails to open | Wrong URL, external docs changed versions, or missing external link metadata | Verify the URL; pass the proper documentation root directory to `-link`/`-linkoffline` |
 
-## 13. Tài liệu Markdown độc lập trong Javadoc
+## 13. Standalone Markdown Documents in Javadoc
 
-Ngoài `///` comment gắn với declaration, Standard Doclet còn hỗ trợ file Markdown trong thư mục `doc-files` của package. Ví dụ:
+Beyond `///` comments attached to declarations, the Standard Doclet also supports Markdown files inside a package's `doc-files` directory. For example:
 
 ```text
 src/main/java/com/example/orders/
@@ -679,7 +679,7 @@ src/main/java/com/example/orders/
     └── order-lifecycle.md
 ```
 
-File `order-lifecycle.md` được xử lý như nội dung Markdown documentation comment. Có thể liên kết đến file này từ package/class documentation bằng đường dẫn tương đối phù hợp. Ngoài ra, tùy chọn `-overview` chấp nhận file `.md` để tạo nội dung cho trang overview:
+The `order-lifecycle.md` file is processed like Markdown documentation comment content. You can link to it from package or class documentation using an appropriate relative path. Additionally, the `-overview` option accepts `.md` files to generate content for the overview page:
 
 ```powershell
 javadoc --release 27 `
@@ -690,39 +690,39 @@ javadoc --release 27 `
     -subpackages com.example.orders
 ```
 
-Trong đó nội dung của file Markdown được dùng làm nội dung trang overview; tiêu đề trang có thể đặt bằng `-doctitle`. Đây là cách mở rộng tài liệu hướng dẫn, ví dụ luồng nghiệp vụ hoặc ghi chú sử dụng bên cạnh tài liệu gắn trực tiếp vào API.
+Here, the contents of the Markdown file become the overview page content; the page title can be set with `-doctitle`. This provides a way to include extended guides, business workflow examples, or usage notes alongside documentation attached directly to API declarations.
 
-## 14. Checklist hoàn thành bài tập
+## 14. Exercise Completion Checklist
 
-1. Tạo `package-info.java`, `Order.java` và `OrderService.java` trong đúng package.
-2. Viết tất cả documentation comment theo `///` và giữ các dòng comment liền nhau.
-3. Dùng Markdown heading, paragraph, list, table và fenced code block.
-4. Dùng reference link đến class, method và accessor trong cùng API.
-5. Dùng `@param`, `@return`, `@throws`, `@see` và `@since` ở declaration phù hợp.
-6. Thêm ít nhất một `{@snippet}` minh họa cách gọi API.
-7. Xác nhận `java`, `javac`, `javadoc` đang dùng cùng JDK 23 trở lên.
-8. Biên dịch source bằng `javac` với `--release` phù hợp.
-9. Sinh HTML bằng `javadoc` với `-Xdoclint:all` và `-Werror`.
-10. Cố ý tạo một broken reference, quan sát lỗi DocLint, sửa và chạy lại.
-11. Mở `index.html`, kiểm tra trang package/class/method, code snippet và các liên kết.
-12. Kiểm tra HTML/link đầu ra bằng công cụ phù hợp nếu tài liệu sẽ phát hành công khai.
+1. Create `package-info.java`, `Order.java`, and `OrderService.java` in the proper package.
+2. Write all documentation comments using `///` and keep comment lines contiguous.
+3. Use Markdown headings, paragraphs, lists, tables, and fenced code blocks.
+4. Use reference links to classes, methods, and accessors within the same API.
+5. Use `@param`, `@return`, `@throws`, `@see`, and `@since` on appropriate declarations.
+6. Add at least one `{@snippet}` demonstrating how to call the API.
+7. Confirm `java`, `javac`, and `javadoc` all belong to the same JDK 23 or later installation.
+8. Compile the sources using `javac` with the appropriate `--release`.
+9. Generate HTML using `javadoc` with `-Xdoclint:all` and `-Werror`.
+10. Intentionally introduce a broken reference, observe the DocLint error, fix it, and re-run.
+11. Open `index.html` and verify package/class/method pages, code snippets, and links.
+12. Validate generated HTML and links with suitable tools if publishing the documentation publicly.
 
-## 15. Trạng thái tính năng và tài liệu tham khảo
+## 15. Feature Status and References
 
-| Thành phần | Trạng thái |
+| Component | Status |
 | --- | --- |
-| Markdown documentation comments `///` | Ổn định từ JDK 23 theo JEP 467 |
-| Traditional documentation comments `/** ... */` | Vẫn được hỗ trợ; nội dung theo HTML/Javadoc tags |
-| Standard Doclet Markdown | CommonMark cùng JavaDoc tags và liên kết đến program elements |
-| `{@snippet}` | API Javadoc ổn định từ JDK 18; dùng được trong Markdown documentation comment |
-| DocLint | Tích hợp trong `javadoc`/`javac`; không phải HTML validator đầy đủ |
-| `--enable-preview` | Không cần cho Javadoc Markdown |
+| Markdown documentation comments `///` | Stable since JDK 23 per JEP 467 |
+| Traditional documentation comments `/** ... */` | Still supported; content uses HTML/Javadoc tags |
+| Standard Doclet Markdown | CommonMark combined with Javadoc tags and links to program elements |
+| `{@snippet}` | Stable Javadoc API since JDK 18; usable inside Markdown documentation comments |
+| DocLint | Built into `javadoc`/`javac`; not a full HTML validator |
+| `--enable-preview` | Not required for Javadoc Markdown |
 
-- [JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — mục tiêu và phạm vi tính năng được phát hành trong JDK 23.
-- [JavaDoc Guide — JDK 27](https://docs.oracle.com/en/java/javase/27/javadoc/index.html) — tài liệu công cụ Javadoc; chương 4 trình bày Markdown in Documentation Comments.
-- [JavaDoc Documentation Comment Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html) — cấu trúc comment, references, tags, snippet và quy tắc Standard Doclet.
-- [The `javadoc` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html) — `--release`, `-d`, `-sourcepath`, `-subpackages`, `-link`, `-Werror`, `-Xdoclint` và DocLint groups.
-- [JavaDoc Tool — JavaDoc Guide JDK 27](https://docs.oracle.com/en/java/javase/27/javadoc/javadoc-tool.html) — Standard Doclet, HTML output, snippets và DocLint.
-- [Significant Changes in JDK 23](https://docs.oracle.com/en/java/javase/23/migrate/significant-changes-jdk-release.html) — xác nhận Javadoc documentation comments có thể viết bằng Markdown từ JDK 23.
+- [JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — goals and scope of the feature released in JDK 23.
+- [JavaDoc Guide — JDK 27](https://docs.oracle.com/en/java/javase/27/javadoc/index.html) — Javadoc tool documentation; Chapter 4 covers Markdown in Documentation Comments.
+- [JavaDoc Documentation Comment Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html) — comment structure, references, tags, snippets, and Standard Doclet rules.
+- [The `javadoc` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html) — `--release`, `-d`, `-sourcepath`, `-subpackages`, `-link`, `-Werror`, `-Xdoclint`, and DocLint groups.
+- [JavaDoc Tool — JavaDoc Guide JDK 27](https://docs.oracle.com/en/java/javase/27/javadoc/javadoc-tool.html) — Standard Doclet, HTML output, snippets, and DocLint.
+- [Significant Changes in JDK 23](https://docs.oracle.com/en/java/javase/23/migrate/significant-changes-jdk-release.html) — confirms Javadoc documentation comments can be written in Markdown starting in JDK 23.
 
-Javadoc Markdown giúp API documentation dễ đọc ngay trong source và vẫn giữ được liên kết ngữ nghĩa đến declaration Java. Hãy dùng `///` cho nội dung Markdown, giữ Javadoc tags để mô tả hợp đồng API, sinh HTML bằng JDK 23 trở lên, chạy DocLint nghiêm ngặt và kiểm tra trang HTML cuối cùng trước khi phát hành.
+Javadoc Markdown makes API documentation readable directly in source code while preserving semantic links to Java declarations. Use `///` for Markdown content, keep Javadoc tags to specify API contracts, generate HTML with JDK 23 or later, run strict DocLint checks, and inspect the final HTML pages before publishing.

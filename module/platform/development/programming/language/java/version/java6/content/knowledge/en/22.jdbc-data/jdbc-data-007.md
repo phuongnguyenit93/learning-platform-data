@@ -1,36 +1,36 @@
-# RowId và kiểm tra RowIdLifetime của cơ sở dữ liệu trong JDBC
+# RowId and Checking Database RowIdLifetime in JDBC
 
-## 1. Vì sao cần hiểu RowId trước khi sử dụng?
+## 1. Why understand RowId before using it?
 
-Trong ứng dụng Java, cách nhận diện một bản ghi bền vững thường là **khóa chính (primary key)**, ví dụ `customer_id`, `order_id` hoặc UUID được quản lý theo thiết kế dữ liệu. Tuy nhiên một số hệ quản trị còn có khái niệm **địa chỉ/định danh của hàng ở tầng cơ sở dữ liệu**, thường được gọi là `ROWID`. JDBC hỗ trợ kiểu này thông qua `java.sql.RowId`, và cung cấp một phép kiểm tra quan trọng: **`DatabaseMetaData.getRowIdLifetime()`**.
+In Java applications, the way to identify a durable record is usually a **primary key**, such as `customer_id`, `order_id`, or a UUID managed by the data design. However, some database management systems also have the concept of a **database-level row address/identifier**, commonly called `ROWID`. JDBC supports this type via `java.sql.RowId` and provides an important check: **`DatabaseMetaData.getRowIdLifetime()`**.
 
-Mục tiêu của bài **“RowId và kiểm tra RowIdLifetime của cơ sở dữ liệu”** trong nhóm **JDBC dữ liệu** là hiểu ba điều phải đi cùng nhau:
+The goal of the lesson **"RowId and Checking Database RowIdLifetime"** in the **JDBC data** group is to understand three things that must go together:
 
-1. **Giá trị RowId là gì?** Nó biểu diễn một SQL `ROWID` có thể được data source hiểu như địa chỉ hàng, dạng logic hoặc vật lý tùy database.
-2. **RowId còn hiệu lực đến bao giờ?** Driver công bố thông tin qua `RowIdLifetime`. Không được tự giả định rằng mọi RowId có thể dùng qua `COMMIT`, qua một session mới hay nhiều năm sau.
-3. **Sử dụng với JDBC như thế nào?** Chỉ truy cập khi driver/database hỗ trợ, dùng `ResultSet.getRowId` và `PreparedStatement.setRowId` trong phạm vi phù hợp, xử lý `SQLException` và SQL `NULL`, ưu tiên khóa chính để nhận diện logic lâu dài.
+1. **What is a RowId value?** It represents a SQL `ROWID` that the data source may interpret as a row address, logical or physical depending on the database.
+2. **How long is a RowId valid?** The driver publishes this information via `RowIdLifetime`. You must not assume every RowId remains usable across `COMMIT`, across a new session, or years later.
+3. **How is it used with JDBC?** Access it only when supported by the driver/database, use `ResultSet.getRowId` and `PreparedStatement.setRowId` within the appropriate scope, handle `SQLException` and SQL `NULL`, and prefer primary keys for long-term logical identification.
 
-**Nguyên tắc xuyên suốt:** `RowId` **không mặc nhiên là primary key**, `RowIdLifetime.ROWID_VALID_FOREVER` **không bảo đảm một key nghiệp vụ vĩnh viễn**, và một pseudo-column có tên `rowid`/`ctid` của database cụ thể **không tự đồng nghĩa** với JDBC `java.sql.RowId`.
+**Overarching principle:** `RowId` **is not automatically a primary key**, `RowIdLifetime.ROWID_VALID_FOREVER` **does not guarantee a permanent business key**, and a database-specific pseudo-column named `rowid`/`ctid` **is not automatically synonymous** with JDBC `java.sql.RowId`.
 
-Bài ưu tiên các API còn được hỗ trợ trong Java SE 26. Ví dụ kiểm thử độc lập dùng **Java 17+**, biên dịch bằng `javac --release 17` và chạy trên OpenJDK 24 với **29/29 kiểm tra PASS**. Chương trình tạo mock JDBC qua Java dynamic proxies để không cần database thật; các ví dụ Oracle/PostgreSQL được đánh dấu riêng là **driver/database-specific** và cần integration test.
+The lesson prioritizes APIs still supported in Java SE 26. The standalone test example uses **Java 17+**, compiled with `javac --release 17` and run on OpenJDK 24 with **29/29 checks PASS**. The program creates JDBC mocks using Java dynamic proxies so no real database is needed; the Oracle/PostgreSQL examples are marked separately as **driver/database-specific** and require integration tests.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Liệt kê chính xác **năm** giá trị `RowIdLifetime` và phân biệt `UNSUPPORTED`, `OTHER`, `TRANSACTION`, `SESSION`, `FOREVER`.
-- Gọi `connection.getMetaData().getRowIdLifetime()`, phân loại rủi ro theo **thời gian sử dụng**, không theo phỏng đoán.
-- Đọc SQL `ROWID` từ `ResultSet.getRowId(int/String)`, bind nó bằng `PreparedStatement.setRowId`, không chuyển sang chuỗi tùy tiện.
-- Hiểu `RowId.getBytes()`, `equals`, `hashCode` và `toString()` đều có ràng buộc về **nguồn gốc, bảng và hiệu lực**.
-- Phân biệt RowId với row number trong ResultSet, generated keys, database PK, PostgreSQL `ctid` và SQLite `rowid`.
-- Chọn fallback sang PK khi JDBC driver không hỗ trợ `ROWID` hoặc lifetime không phù hợp.
-- Test positive/negative paths từ metadata tới fetch/bind, và kiểm thử trên database thật trước khi dùng trong production.
+- Accurately list the **five** `RowIdLifetime` values and distinguish `UNSUPPORTED`, `OTHER`, `TRANSACTION`, `SESSION`, and `FOREVER`.
+- Call `connection.getMetaData().getRowIdLifetime()` and classify risk by **usage duration**, not guesswork.
+- Read SQL `ROWID` via `ResultSet.getRowId(int/String)` and bind it via `PreparedStatement.setRowId`, without converting to strings arbitrarily.
+- Understand that `RowId.getBytes()`, `equals`, `hashCode`, and `toString()` all have constraints on **origin, table, and validity**.
+- Distinguish RowId from ResultSet row numbers, generated keys, database PKs, PostgreSQL `ctid`, and SQLite `rowid`.
+- Fall back to PKs when the JDBC driver does not support `ROWID` or the lifetime is unsuitable.
+- Test positive/negative paths from metadata to fetch/bind, and verify against a real database before production use.
 
-## 2. `java.sql.RowId`: một SQL ROWID được ánh xạ sang Java
+## 2. `java.sql.RowId`: a SQL ROWID mapped to Java
 
-Javadoc của `java.sql.RowId` mô tả đây là **ánh xạ của SQL `ROWID` sang ngôn ngữ Java**. Hình dung nó như địa chỉ để data source xác định hàng, nhưng **ý nghĩa của địa chỉ** — logic, vật lý hay hỗn hợp — do database quyết định.
+The Javadoc of `java.sql.RowId` describes it as the **mapping of SQL `ROWID` into the Java programming language**. Think of it as an address for the data source to locate a row, though **the meaning of that address**—logical, physical, or hybrid—is determined by the database.
 
-Các method chính:
+Key methods:
 
 ```java
 public interface RowId {
@@ -41,37 +41,37 @@ public interface RowId {
 }
 ```
 
-Đây là **hình minh họa chữ ký API**, không phải một file Java cần tự khai báo lại. Trong ứng dụng phải import `java.sql.RowId`.
+This is an **API signature illustration**, not a Java file you declare yourself. Applications must `import java.sql.RowId`.
 
-Một `RowId` **không** cung cấp:
+A `RowId` **does not** provide:
 
-- Method chuẩn `getTableName()` hoặc `getDatabaseId()`.
-- Phép tự nhận biết PK được gán cho hàng.
-- API portable để tái tạo lại RowId từ một `byte[]` tùy ý.
-- Cơ chế đảm bảo hàng vẫn còn tồn tại.
-- Một transaction lock hoặc quyền đọc/sửa dữ liệu.
+- Standard methods like `getTableName()` or `getDatabaseId()`.
+- Automatic discovery of the PK assigned to the row.
+- A portable API to reconstruct a RowId from an arbitrary `byte[]`.
+- A mechanism guaranteeing the row still exists.
+- A transaction lock or permission to read/modify data.
 
-Một database có thể dùng row address mang tính vật lý; database khác có thể không hỗ trợ SQL ROWID, hoặc cung cấp một địa chỉ hàng hoàn toàn khác.
+One database may use a physical row address; another database may not support SQL ROWID at all, or may provide a completely different kind of row address.
 
-### RowId và các kiểu dễ bị nhầm
+### RowId and easily confused concepts
 
-| Khái niệm | Bản chất | Có dùng làm khóa nghiệp vụ lâu dài? |
+| Concept | Nature | Usable as a long-term business key? |
 | --- | --- | --- |
-| `java.sql.RowId` | JDBC representation của SQL ROWID do driver cấp | **Không mặc định**; phụ thuộc lifetime/nguồn/bảng và schema |
-| `RowIdLifetime` | Enum mô tả khoảng hiệu lực được database công bố | Không phải key |
-| `ResultSet.getRow()` | Số thứ tự hàng hiện tại của cursor ResultSet | **Không**: chỉ mô tả vị trí cursor |
-| `ResultSet.getRowId(...)` | Đọc giá trị SQL ROWID của cột đang chọn | Tùy driver và SQL |
-| `Statement.getGeneratedKeys()` | Các khóa được tạo khi INSERT (nếu hỗ trợ) | Có thể là PK; không tự là ROWID |
-| Primary key | Định danh logic do schema ràng buộc | **Thông thường có**, theo business policy |
-| Oracle `ROWID` pseudocolumn | Định danh/vị trí hàng đặc thù Oracle | Có thể dùng tình huống chuyên biệt, không tự thay PK |
-| PostgreSQL `ctid` | Vị trí vật lý của **row version** | **Không**; thay đổi khi UPDATE/move |
-| SQLite `rowid` | Một dạng integer key theo storage model của SQLite | Không tự là `java.sql.RowId`; semantics của SQLite riêng |
+| `java.sql.RowId` | JDBC representation of SQL ROWID provided by driver | **Not by default**; depends on lifetime/source/table and schema |
+| `RowIdLifetime` | Enum describing the validity span advertised by the database | Not a key |
+| `ResultSet.getRow()` | Current row number of the ResultSet cursor | **No**: only describes cursor position |
+| `ResultSet.getRowId(...)` | Reads SQL ROWID value of the selected column | Depends on driver and SQL |
+| `Statement.getGeneratedKeys()` | Keys generated on INSERT (if supported) | Can be a PK; not automatically a ROWID |
+| Primary key | Logical identifier constrained by schema | **Usually yes**, per business policy |
+| Oracle `ROWID` pseudocolumn | Oracle-specific row identifier/location | Usable in specialized cases; does not replace PK |
+| PostgreSQL `ctid` | Physical location of a **row version** | **No**; changes on UPDATE/move |
+| SQLite `rowid` | An integer key per SQLite's storage model | Not automatically `java.sql.RowId`; SQLite semantics are separate |
 
-**Đặc biệt:** Tên cột `ROWID` trong SQL của một database không có nghĩa JDBC driver chắc chắn hỗ trợ `ResultSet.getRowId` hay `PreparedStatement.setRowId`. Cần kiểm tra metadata, driver và thao tác thực tế.
+**Specifically:** Having a SQL column named `ROWID` in a database does not mean the JDBC driver is guaranteed to support `ResultSet.getRowId` or `PreparedStatement.setRowId`. Check metadata, driver, and actual operations.
 
-## 3. `DatabaseMetaData.getRowIdLifetime()` là bước đầu tiên
+## 3. `DatabaseMetaData.getRowIdLifetime()` is the first step
 
-Mọi ứng dụng muốn dùng RowId theo JDBC nên kiểm tra metadata của **kết nối thực tế đang dùng**:
+Any application intending to use RowId via JDBC should inspect the metadata of the **actual connection in use**:
 
 ```java
 import java.sql.Connection;
@@ -86,48 +86,48 @@ static RowIdLifetime inspectLifetime(Connection connection)
 }
 ```
 
-Đây là **method minh họa**, đặt bên trong một class có `Connection` đang mở; không phải một chương trình standalone.
+This is an **illustrative method**, placed inside a class with an open `Connection`; it is not a standalone program.
 
-Phương thức `DatabaseMetaData.getRowIdLifetime()` trả về **`RowIdLifetime`**, không phải `boolean`. Nó thông báo data source có hỗ trợ SQL ROWID hay không và RowId còn hiệu lực ít nhất tới mốc nào.
+`DatabaseMetaData.getRowIdLifetime()` returns **`RowIdLifetime`**, not `boolean`. It reports whether the data source supports SQL ROWID and at least up to what boundary a RowId remains valid.
 
-### Năm enum values và ý nghĩa chính xác
+### Five enum values and their exact meanings
 
-| `RowIdLifetime` | Ý nghĩa theo Java SE | Cách hiểu an toàn |
+| `RowIdLifetime` | Java SE meaning | Safe interpretation |
 | --- | --- | --- |
-| `ROWID_UNSUPPORTED` | Data source không hỗ trợ kiểu SQL `ROWID` | Không dùng JDBC RowId API; dùng PK/fallback |
-| `ROWID_VALID_OTHER` | Lifetime **không xác định**, không thuộc ba loại được đặt tên | Không mặc định suy ra có thể dùng dù chỉ một transaction; cần contract vendor |
-| `ROWID_VALID_TRANSACTION` | RowId còn hiệu lực **ít nhất trong transaction chứa nó** | Chỉ dựa vào RowId trong **cùng transaction** theo chính sách thận trọng |
-| `ROWID_VALID_SESSION` | RowId còn hiệu lực **ít nhất trong session chứa nó** | Có thể dùng trong cùng session, kể cả nhiều transaction, nếu hàng còn hợp lệ |
-| `ROWID_VALID_FOREVER` | Lifetime **về thực chất không giới hạn** | Có thể phù hợp phạm vi dài hơn, nhưng vẫn không phải bảo đảm PK/bản ghi không bị xóa |
+| `ROWID_UNSUPPORTED` | Data source does not support SQL `ROWID` type | Do not use JDBC RowId API; use PK/fallback |
+| `ROWID_VALID_OTHER` | **Indeterminate** lifetime, not among the three named categories | Do not assume usability even for one transaction; requires vendor contract |
+| `ROWID_VALID_TRANSACTION` | RowId valid **at least for the containing transaction** | Rely on RowId only within the **same transaction** under a conservative policy |
+| `ROWID_VALID_SESSION` | RowId valid **at least for the containing session** | Usable within the same session, even across transactions, while the row remains valid |
+| `ROWID_VALID_FOREVER` | Lifetime **effectively unlimited** | May suit longer scopes, yet still not a guarantee of PK or that the record won't be deleted |
 
-Từ khóa **“at least” (ít nhất)** rất quan trọng. `ROWID_VALID_TRANSACTION` không có nghĩa RowId **chắc chắn hết hiệu lực ngay sau COMMIT**; nó có nghĩa JDBC chỉ cung cấp đảm bảo tối thiểu trong transaction. Driver/database **có thể** giữ lâu hơn, nhưng application không được dựa vào giả định đó nếu không có contract bổ sung.
+The keyword **"at least"** is crucial. `ROWID_VALID_TRANSACTION` does not mean a RowId **definitely expires right after COMMIT**; it means JDBC only provides a minimum guarantee within the transaction. The driver/database **may** keep it valid longer, but the application must not rely on that assumption without an additional contract.
 
-Tương tự, `ROWID_VALID_SESSION` không bảo đảm identifier có thể mang sang **physical database session khác**, ví dụ sau khi pool trả connection và cấp một connection mới.
+Similarly, `ROWID_VALID_SESSION` does not guarantee an identifier can be carried over to **another physical database session**, for instance after a pool returns a connection and issues a new one.
 
-### Một số quy tắc suy luận đúng
+### Sound inference rules
 
-- `TRANSACTION`: dùng trong transaction tạo RowId; không mặc định qua commit.
-- `SESSION`: dùng trong session tạo RowId, bao gồm phạm vi transaction trong session; không mặc định qua session khác.
-- `FOREVER`: không có giới hạn lifetime hữu hạn được metadata công bố; vẫn cần **bảng, nguồn gốc, sự tồn tại của hàng, quyền truy cập và tính nhất quán**.
-- `OTHER`: không có một mốc đảm bảo chuẩn nào để suy từ enum; coi là **không đủ thông tin**.
-- `UNSUPPORTED`: không gọi `getRowId/setRowId` như một nhánh logic bắt buộc.
+- `TRANSACTION`: use within the transaction that produced the RowId; do not assume validity across commit.
+- `SESSION`: use within the session that produced the RowId, including transactions in that session; do not assume validity across another session.
+- `FOREVER`: no finite lifetime limit advertised by metadata; still requires **same table, same source, row existence, permissions, and consistency**.
+- `OTHER`: no standard guarantee boundary can be inferred from the enum; treat as **insufficient information**.
+- `UNSUPPORTED`: do not invoke `getRowId/setRowId` as a required logic branch.
 
-Một application vẫn phải xử lý `SQLException`, vì ngay cả metadata cũng có thể không đọc được do connection lỗi.
+An application must still handle `SQLException`, because even metadata might fail to read due to a connection error.
 
-## 4. Ma trận quyết định sử dụng RowId theo phạm vi
+## 4. Decision matrix for using RowId by scope
 
-Đặt câu hỏi **sẽ sử dụng RowId ở đâu và lúc nào?**
+Ask **where and when will the RowId be used?**
 
-| Ý định sử dụng | TRANSACTION | SESSION | FOREVER | OTHER / UNSUPPORTED |
+| Intended usage | TRANSACTION | SESSION | FOREVER | OTHER / UNSUPPORTED |
 | --- | --- | --- | --- | --- |
-| Trong transaction đang đọc RowId | Có bảo đảm lifetime tối thiểu | Có | Có | Không mặc định |
-| Sau COMMIT, cùng database session | Không được bảo đảm | Có | Có | Không mặc định |
-| Qua một session khác | Không được bảo đảm | Không được bảo đảm | Có giới hạn lifetime tối thiểu rộng hơn | Không mặc định |
-| Lưu lâu dài làm business identifier | **Không** | **Không** | **Vẫn không nên** thay PK | **Không** |
+| Within the transaction reading the RowId | Minimum lifetime guaranteed | Yes | Yes | Do not assume |
+| After COMMIT, same database session | Not guaranteed | Yes | Yes | Do not assume |
+| Across a different session | Not guaranteed | Not guaranteed | Has a broader minimum lifetime | Do not assume |
+| Long-term storage as business identifier | **No** | **No** | **Still should not** replace PK | **No** |
 
-“Có” ở bảng nghĩa là **metadata cung cấp đủ thông tin lifetime để thử sử dụng trong cùng bảng/data source và với hàng còn hợp lệ**, không có nghĩa SQL operation nhất định thành công hoặc database miễn nhiễm transaction isolation, concurrent update, move và authorization.
+"Yes" in the table means **metadata provides enough lifetime information to attempt using it within the same table/data source while the row remains valid**; it does not mean the SQL operation is guaranteed to succeed or that the database is immune to transaction isolation, concurrent updates, row moves, and authorization.
 
-### Một policy kiểm tra bảo thủ
+### A conservative check policy
 
 ```java
 enum Scope {
@@ -148,61 +148,61 @@ static boolean allowed(RowIdLifetime lifetime, Scope scope) {
 }
 ```
 
-Đây là snippet từ chương trình chạy đầy đủ ở phần 8, sử dụng **Java 17 switch expression**. Nó là **chính sách thận trọng của bài học**, không phải phương thức mặc định của JDK.
+This is a snippet from the complete runnable program in section 8, using a **Java 17 switch expression**. It is **the lesson's conservative policy**, not a default JDK method.
 
-Nếu app đòi lưu lâu dài trong API/DB/cache, ngay cả `FOREVER` cũng không đủ để mặc định biến RowId thành business key: key có thể không định danh row ở bảng/nguồn khác, hàng có thể bị xóa và row addresses có thể bị tái sử dụng theo semantics DB.
+If the app requires long-term storage in APIs/DBs/caches, even `FOREVER` is not enough to turn RowId into a business key by default: the key may not identify rows in other tables/sources, rows can be deleted, and row addresses may be reused per DB semantics.
 
-### “Session” là gì trong ứng dụng có connection pool?
+### What is a "session" in an application with a connection pool?
 
-Một **physical database session** có thể sống lâu hơn logical `Connection` mà ứng dụng mượn. Khi app gọi `connection.close()`, pool thường nhận logical handle về nhưng vẫn giữ underlying database session. Sau đó một request khác có thể mượn cùng hoặc session khác.
+A **physical database session** can outlive the logical `Connection` borrowed by the application. When the app calls `connection.close()`, the pool usually reclaims the logical handle while keeping the underlying database session alive. Later, another request may borrow the same or a different session.
 
-Vì vậy **“cùng DataSource” không tương đương “cùng session”**. Không lưu RowId lấy từ lần mượn connection A rồi cho rằng lần mượn connection B được bảo đảm vẫn nằm trong `ROWID_VALID_SESSION`, ngay cả khi cả hai đến từ một pool.
+Therefore, **"same DataSource" does not equal "same session"**. Do not save a RowId obtained from borrowing connection A and assume borrowing connection B is guaranteed to remain within `ROWID_VALID_SESSION`, even when both come from the same pool.
 
-Nếu cần sử dụng trong một transaction, quản lý transaction boundaries rõ ràng. Nếu cần qua requests, tốt hơn là lưu **primary key**.
+If single-transaction usage is needed, manage transaction boundaries explicitly. If needed across requests, storing the **primary key** is better.
 
-## 5. RowId được lấy từ đâu trong JDBC?
+## 5. Where does RowId come from in JDBC?
 
-`RowId` thường được đọc từ một **cột SQL có kiểu ROWID** trong `ResultSet`. Java cung cấp:
+`RowId` is normally read from a **SQL column of type ROWID** in a `ResultSet`. Java provides:
 
 ```java
 RowId id = resultSet.getRowId(1);
 RowId id2 = resultSet.getRowId("rid");
 ```
 
-- Index cột trong JDBC bắt đầu từ **1**.
-- `"rid"` phải là column label đúng với query, thường dùng `AS rid` để rõ ràng.
-- Cursor phải ở hàng hợp lệ (`resultSet.next() == true`).
-- Với SQL `NULL`, `getRowId` trả **`null`**.
-- `getRowId` có thể ném `SQLException` khi lỗi DB/column/cursor/closed result.
-- `getRowId` có thể ném `SQLFeatureNotSupportedException` nếu driver không hỗ trợ method.
+- Column indices in JDBC start at **1**.
+- `"rid"` must be a column label matching the query, commonly using `AS rid` for clarity.
+- The cursor must be on a valid row (`resultSet.next() == true`).
+- For SQL `NULL`, `getRowId` returns **`null`**.
+- `getRowId` may throw `SQLException` on DB/column/cursor/closed-result errors.
+- `getRowId` may throw `SQLFeatureNotSupportedException` if the driver does not support the method.
 
-**Không phải mọi query đều có ROWID column.** Nếu `SELECT id, name FROM ...` chỉ chứa PK và name, gọi `getRowId("rid")` sẽ không tự làm database tạo thêm một cột đặc biệt. Query phải chọn đúng ROWID column/pseudocolumn theo cú pháp của database tương ứng.
+**Not every query has a ROWID column.** If `SELECT id, name FROM ...` only includes a PK and name, calling `getRowId("rid")` will not make the database conjure a special column. The query must explicitly select the appropriate ROWID column/pseudocolumn per the database's syntax.
 
-Đừng nhầm:
+Do not confuse:
 
 ```java
-resultSet.getRow();  // Số thứ tự hàng của cursor
-resultSet.getRowId(1); // SQL ROWID value ở cột thứ nhất
+resultSet.getRow();  // Cursor's row number
+resultSet.getRowId(1); // SQL ROWID value in the first column
 ```
 
-Hai API có mục đích hoàn toàn khác nhau.
+These two APIs serve completely different purposes.
 
-## 6. Dùng `PreparedStatement.setRowId` đúng cách
+## 6. Using `PreparedStatement.setRowId` properly
 
-Khi driver hỗ trợ SQL ROWID, `PreparedStatement` cho phép bind parameter bằng:
+When the driver supports SQL ROWID, `PreparedStatement` allows parameter binding via:
 
 ```java
 void setRowId(int parameterIndex, RowId value)
         throws SQLException;
 ```
 
-Một query update minh họa cho Oracle:
+An illustrative update query for Oracle:
 
 ```sql
 UPDATE app_events SET status = ? WHERE ROWID = ?
 ```
 
-Dùng statement:
+Using the statement:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -213,84 +213,84 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Đây là **snippet tích hợp**, cần một `Connection` thật, `rowId` đọc từ đúng database/table, cùng lifecycle hợp lệ và SQL dialect hỗ trợ `ROWID`. Đừng coi lệnh trên là SQL universal cho PostgreSQL, MySQL hay SQLite.
+This is an **integration snippet**, requiring a real `Connection`, a `rowId` read from the right database/table with a valid lifecycle, and a SQL dialect supporting `ROWID`. Do not treat the statement above as universal SQL for PostgreSQL, MySQL, or SQLite.
 
-`setRowId` sẽ chuyển object RowId thành SQL ROWID value theo driver; nó **không dùng `toString()` làm SQL literal**. JDBC Javadoc quy định có thể ném `SQLFeatureNotSupportedException` nếu driver không hỗ trợ method.
+`setRowId` converts the RowId object into a SQL ROWID value per driver; it **does not use `toString()` as a SQL literal**. JDBC Javadoc specifies it may throw `SQLFeatureNotSupportedException` if the driver does not support the method.
 
-### Vì sao nên dùng bind thay vì ghép chuỗi RowId?
+### Why bind instead of concatenating the RowId string?
 
-Không nên:
+Avoid:
 
 ```java
 String sql = "UPDATE app_events SET status='DONE' "
         + "WHERE ROWID='" + rowId.toString() + "'";
 ```
 
-Ví dụ này là **anti-pattern**. `RowId.toString()` có format phụ thuộc driver và **không nhất thiết là SQL ROWID literal hợp lệ**. Ngoài ra việc ghép dữ liệu vào SQL bỏ qua parameter binding và tạo thói quen dễ gây injection.
+This example is an **anti-pattern**. `RowId.toString()` has a driver-dependent format and **is not necessarily a valid SQL ROWID literal**. Moreover, concatenating data into SQL bypasses parameter binding and breeds injection-prone habits.
 
-Dùng:
+Using:
 
 ```java
 ps.setRowId(2, rowId);
 ```
 
-mới bám theo JDBC type system. Nếu một driver không hỗ trợ typed binding, cần tìm **documented vendor-specific alternative** hoặc chuyển sang primary key; đừng tự đoán cách encode bytes thành SQL string.
+adheres to the JDBC type system. If a driver does not support typed binding, find a **documented vendor-specific alternative** or switch to a primary key; do not guess how to encode bytes into a SQL string.
 
-### Kiểm tra số hàng tác động
+### Checking affected row count
 
-`executeUpdate()` trả update count. Nếu bạn kỳ vọng đúng **một** hàng mà kết quả là `0`, row có thể không còn tồn tại, RowId có thể không còn chỉ tới row mong muốn, điều kiện WHERE không match hoặc transaction/concurrency thay đổi dữ liệu.
+`executeUpdate()` returns the update count. If you expect exactly **one** row and get `0`, the row may no longer exist, the RowId may no longer point to the intended row, the WHERE condition did not match, or transactions/concurrency altered the data.
 
-Nếu kết quả khác `1` trong một thao tác yêu cầu sửa một row, nên xử lý như **concurrency/business integrity issue**, không âm thầm bỏ qua.
+If the result differs from `1` in an operation required to modify one row, handle it as a **concurrency/business integrity issue** rather than silently ignoring it.
 
-## 7. `RowId.getBytes()`, `equals` và `toString()`: cần hiểu điều kiện so sánh
+## 7. `RowId.getBytes()`, `equals`, and `toString()`: understanding comparison constraints
 
-### 7.1. Bytes là representation do driver quyết định
+### 7.1. Bytes are a driver-determined representation
 
-`RowId.getBytes()` trả `byte[]` biểu diễn SQL ROWID. Javadoc nói **độ dài do driver quyết định**. Không nên giả định:
+`RowId.getBytes()` returns a `byte[]` representing the SQL ROWID. Javadoc states **the length is driver-defined**. Do not assume:
 
-- Độ dài luôn là 8/16 bytes.
-- Đó là UUID.
-- Đó là UTF-8 encoded form của `toString()`.
-- Có thể gửi mảng bytes sang driver khác rồi tạo lại RowId portable.
-- Có thể dùng bytes như khóa duy nhất toàn hệ thống.
+- Length is always 8 or 16 bytes.
+- It is a UUID.
+- It is the UTF-8 encoded form of `toString()`.
+- You can pass the byte array to another driver and portably reconstruct a RowId.
+- You can use the bytes as a system-wide unique key.
 
-Nếu muốn debug bằng hex:
+If you want to debug in hex:
 
 ```java
 byte[] raw = rowId.getBytes();
 String hex = java.util.HexFormat.of().formatHex(raw);
 ```
 
-`HexFormat` có từ Java 17, phù hợp với ví dụ của bài. Chỉ log khi ID data được phép ghi log; dù là địa chỉ hàng, nó vẫn có thể tiết lộ thông tin database hoặc tạo security/privacy concerns.
+`HexFormat` has existed since Java 17, fitting this lesson's examples. Log only when ID data is permitted to be logged; even as a row address, it can leak database details or raise security/privacy concerns.
 
-### 7.2. `toString()` không nhất thiết là SQL literal
+### 7.2. `toString()` is not necessarily a SQL literal
 
-Javadoc `RowId.toString()` nêu rõ format do driver cung cấp và **có thể không trùng SQL literal form**. Đừng tự tạo prepared SQL từ nó, đừng dựa vào một format string như `"AAAB..."` cho mọi driver.
+The Javadoc for `RowId.toString()` explicitly notes the format is driver-supplied and **may not match a SQL literal form**. Do not build prepared SQL from it, and do not rely on a string format like `"AAAB..."` across all drivers.
 
-### 7.3. `equals` có ràng buộc về nguồn gốc và lifetime
+### 7.3. `equals` has origin and lifetime constraints
 
-Theo Javadoc `RowId.equals`, nếu hai RowId:
-- **Cả hai còn hiệu lực**, và
-- **Cùng bảng** trên **cùng data source**,
+According to `RowId.equals` Javadoc, if two RowIds:
+- **Are both valid**, and
+- Belong to the **same table** on the **same data source**,
 
-thì nếu chúng bằng nhau, chúng chỉ đến **cùng hàng**.
+then if they are equal, they refer to the **same row**.
 
-Nhưng nếu:
-- Một hoặc cả hai không còn được bảo đảm hiệu lực,
-- Chúng đến từ các data sources khác nhau,
-- Hoặc từ hai bảng khác nhau trên cùng database,
+However, if:
+- One or both are no longer guaranteed valid,
+- They originate from different data sources,
+- Or they come from two different tables in the same database,
 
-thì **hai RowId có thể `equals == true` mà vẫn không cùng hàng**. Vì vậy cần lưu identity context ngoài giá trị RowId nếu application có nhiều bảng/nguồn dữ liệu.
+then **two RowIds may have `equals == true` and still not refer to the same row**. Therefore, store identity context alongside the RowId value if the application spans multiple tables/data sources.
 
-### 7.4. Đừng tự đặt `RowId` làm primary key của business entities
+### 7.4. Do not make `RowId` the primary key of business entities
 
-Ví dụ một application lưu `order_id = 42` (PK) và `rowId` để thao tác tối ưu trong một transaction. `order_id` là định danh logic mà nghiệp vụ dùng lâu dài. `rowId` là token database-specific, có thể hữu ích trong phạm vi được bảo đảm.
+Suppose an application stores `order_id = 42` (PK) and `rowId` for optimized single-transaction operations. `order_id` is the durable logical identity used by business logic. `rowId` is a database-specific token that may be useful within its guaranteed scope.
 
-Nếu bạn lưu RowId vào URL `/orders/<row-id>` hoặc message queue lâu dài, hệ thống có thể mất khả năng tra cứu khi chuyển database, thay pool/session, đổi bảng hoặc RowId không còn hiệu lực. PK/UUID vẫn là lựa chọn mặc định tốt hơn để thiết kế API và liên kết bền vững.
+If you put RowId into a URL `/orders/<row-id>` or a long-lived message queue, the system can lose lookup capability across database migrations, pool/session changes, table changes, or RowId expiration. PK/UUID remains the better default for API design and durable links.
 
-## 8. Chương trình Java 17+ tự chạy: 29 kiểm thử toàn bộ vòng xử lý
+## 8. Self-running Java 17+ program: 29 tests covering the full lifecycle
 
-Bài thực hành tạo một **database mock trong bộ nhớ** dùng Java dynamic proxies:
+The practice exercise creates an **in-memory mock database** using Java dynamic proxies:
 
 ```text
 Connection (proxy)
@@ -300,27 +300,27 @@ Connection (proxy)
   ├── prepareStatement("SELECT rid ...")
   │      └── PreparedStatement (proxy)
   │              └── ResultSet (proxy)
-  │                     └── getRowId("rid" hoặc 1)
+  │                     └── getRowId("rid" or 1)
   └── prepareStatement("UPDATE ... WHERE rid = ?")
          └── PreparedStatement (proxy)
                  └── setRowId(...)
                  └── executeUpdate()
 ```
 
-**Tại sao dùng mock?** Java SE có các JDBC interfaces nhưng không cung cấp sẵn database thật. Demo tách **cơ chế API** khỏi một SQL dialect cụ thể, nên có thể chạy chỉ với JDK 17+. Chương trình không dùng network, pool, credentials hay thư viện ngoài. Khi tích hợp thật vẫn phải test driver và server cụ thể.
+**Why use a mock?** Java SE includes the JDBC interfaces, but does not ship with a real database. The demo separates **API mechanics** from a specific SQL dialect so it runs with just JDK 17+. The program uses no network, pool, credentials, or external libraries. Real integration still requires testing the specific driver and server.
 
-Chương trình kiểm tra:
-- Tập enum có đúng 5 values.
-- Chính sách lifetime theo transaction/session/other session.
-- `RowId` bytes, identity context, equals/hashCode và toString của **mock**.
-- Metadata đọc qua `Connection.getMetaData`.
-- `getRowId` theo column index và label.
-- `setRowId` trên `PreparedStatement` và update count.
-- Unsupported driver ném `SQLFeatureNotSupportedException`.
-- SQL `NULL` được trả dưới dạng `null`.
-- Tài nguyên được đóng bằng try-with-resources.
+The program verifies:
+- The enum set has exactly 5 values.
+- Lifetime policy for transaction/session/other session.
+- **Mock** `RowId` bytes, identity context, `equals`/`hashCode`, and `toString`.
+- Metadata read via `Connection.getMetaData`.
+- `getRowId` by column index and label.
+- `setRowId` on `PreparedStatement` and update count.
+- Unsupported driver throwing `SQLFeatureNotSupportedException`.
+- SQL `NULL` returned as `null`.
+- Resources closed with try-with-resources.
 
-### 8.1. Lưu file `RowIdLifetimeDemo.java`
+### 8.1. Save file `RowIdLifetimeDemo.java`
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -765,20 +765,20 @@ public final class RowIdLifetimeDemo {
 }
 ```
 
-### 8.2. Chạy trên JDK 17+
+### 8.2. Running on JDK 17+
 
-Đặt terminal tại thư mục có file `RowIdLifetimeDemo.java`:
+In a terminal at the directory containing `RowIdLifetimeDemo.java`:
 
 ```bash
 javac --release 17 -encoding UTF-8 RowIdLifetimeDemo.java
 java RowIdLifetimeDemo
 ```
 
-Các lệnh tương tự dùng được trên Windows PowerShell; `-encoding UTF-8` chỉ định charset của source Java. Không cần database driver hay cấu hình `jdbc:...`.
+Similar commands work on Windows PowerShell; `-encoding UTF-8` specifies the Java source charset. No database driver or `jdbc:...` configuration is needed.
 
-**Vì sao dùng dynamic proxies?** Java `Connection`/`PreparedStatement`/`ResultSet`/`DatabaseMetaData` có rất nhiều methods. `Proxy.newProxyInstance` cùng `InvocationHandler` cho phép fixture chỉ hiện thực đúng những method dùng trong bài. Các phương thức còn lại ném `SQLFeatureNotSupportedException`. Đây không phải database thật, không hỗ trợ SQL tùy ý.
+**Why use dynamic proxies?** Java's `Connection`/`PreparedStatement`/`ResultSet`/`DatabaseMetaData` have many methods. `Proxy.newProxyInstance` with `InvocationHandler` lets the fixture implement only the exact methods used in the lesson. Remaining methods throw `SQLFeatureNotSupportedException`. This is not a real database and does not support arbitrary SQL.
 
-### 8.3. Stdout chính xác từ phiên chạy đã xác minh
+### 8.3. Exact stdout from the verified run
 
 ```text
 PASS five-lifetimes
@@ -813,37 +813,37 @@ PASS sql-null-rowid-is-null
 passed=29
 ```
 
-Bộ fixture này được biên dịch **`javac --release 17`**, thực thi trên **OpenJDK 24**, và đã cho **29/29 assertions PASS**.
+This fixture suite was compiled with **`javac --release 17`**, executed on **OpenJDK 24**, and produced **29/29 PASS assertions**.
 
-### 8.4. Những gì bài test thực sự chứng minh
+### 8.4. What the tests actually prove
 
-| Nhóm | Kiểm thử | Ý nghĩa |
+| Group | Test | Meaning |
 | --- | --- | --- |
-| Enum | `five-lifetimes` | Có đúng 5 trạng thái chuẩn |
-| Transaction | `transaction-*` | Không mặc định tin RowId sau COMMIT hoặc session khác |
-| Session | `session-*` | Có thể dùng trong session nhưng không bảo đảm session khác |
-| Forever | `forever-other-session` | Lifetime không giới hạn theo metadata được policy cho phép |
-| Unknown/Unsupported | `other-not-assumed`, `unsupported-not-assumed` | Fail-closed khi không có mốc đảm bảo |
-| Bytes | `rowid-hex`, `bytes-defensive-copy` | Mock row ID có bytes riêng và trả bản sao |
-| Identity | `same-id-equals`, `different-*-not-equal-in-mock` | Mock gắn source và table vào equality |
-| SQL Metadata | `jdbc-metadata-session` | Đọc qua `Connection.getMetaData().getRowIdLifetime()` |
-| SQL ResultSet | `getrowid-by-label/index` | Getter typed có hai overload |
-| SQL PreparedStatement | `bind-rowid-updated-one` | Binder nhận RowId và mock update được đúng một hàng |
-| Negative source | `other-source-id-no-match-in-mock` | Mock từ chối id ngoài source |
-| Unsupported JDBC | `unsupported-getrowid-throws`, `unsupported-setrowid-throws` | Exception kiểu `SQLFeatureNotSupportedException` |
-| SQL NULL | `sql-null-rowid-is-null` | Getter có thể trả `null` |
+| Enum | `five-lifetimes` | Exactly 5 standard states exist |
+| Transaction | `transaction-*` | Do not assume RowId validity after COMMIT or in another session |
+| Session | `session-*` | Usable within session, but not guaranteed across another session |
+| Forever | `forever-other-session` | Unlimited lifetime per metadata is permitted by policy |
+| Unknown/Unsupported | `other-not-assumed`, `unsupported-not-assumed` | Fail-closed when no guarantee boundary exists |
+| Bytes | `rowid-hex`, `bytes-defensive-copy` | Mock row ID holds its own bytes and returns defensive copies |
+| Identity | `same-id-equals`, `different-*-not-equal-in-mock` | Mock incorporates source and table into equality |
+| SQL Metadata | `jdbc-metadata-session` | Read via `Connection.getMetaData().getRowIdLifetime()` |
+| SQL ResultSet | `getrowid-by-label/index` | Typed getter has two overloads |
+| SQL PreparedStatement | `bind-rowid-updated-one` | Binder accepts RowId and mock updates one row |
+| Negative source | `other-source-id-no-match-in-mock` | Mock rejects ID from outside source |
+| Unsupported JDBC | `unsupported-getrowid-throws`, `unsupported-setrowid-throws` | `SQLFeatureNotSupportedException` thrown |
+| SQL NULL | `sql-null-rowid-is-null` | Getter can return `null` |
 
-**Quan trọng:** `MockRowId` cố ý đưa `source` và `table` vào `equals/hashCode` để giúp người học nhìn thấy identity context. JDBC **không bắt buộc** mọi driver đưa thông tin này vào chính object. Trên một driver thật, hai RowId ở hai nguồn/bảng khác nhau *có thể bằng nhau* nhưng không định danh cùng hàng. Đừng biến hành vi của mock thành nhận định áp dụng mọi database.
+**Important:** `MockRowId` intentionally includes `source` and `table` in `equals/hashCode` to help learners see identity context. JDBC **does not require** every driver to embed this info into the object itself. On a real driver, two RowIds from different sources/tables *can be equal* without identifying the same row. Do not turn mock behavior into claims applicable to every database.
 
-Tương tự, `MiniDb` không mô phỏng đầy đủ transaction isolation, concurrency, row movement hoặc physical storage. Test chỉ kiểm tra **việc dùng đúng Java API**, không chứng nhận một database cụ thể hỗ trợ RowId lâu dài.
+Likewise, `MiniDb` does not fully simulate transaction isolation, concurrency, row movement, or physical storage. The tests only verify **correct Java API usage**, not that a specific database supports durable RowIds.
 
-## 9. Ví dụ tích hợp thực tế: Oracle ROWID trong cùng transaction
+## 9. Real integration example: Oracle ROWID within the same transaction
 
-Oracle Database cung cấp `ROWID` pseudocolumn theo SQL dialect của Oracle và Oracle JDBC driver có khả năng xử lý ROWID. Có thể kết hợp `getRowIdLifetime` với một transaction rõ ràng khi cần update theo ROWID.
+Oracle Database provides the `ROWID` pseudocolumn in Oracle's SQL dialect, and the Oracle JDBC driver can handle ROWIDs. You can combine `getRowIdLifetime` with an explicit transaction when needing to update by ROWID.
 
-### 9.1. Ý tưởng SQL
+### 9.1. SQL concept
 
-Giả sử ứng dụng có bảng:
+Assume the application has the table:
 
 ```sql
 CREATE TABLE app_events (
@@ -852,9 +852,9 @@ CREATE TABLE app_events (
 );
 ```
 
-**Đây là Oracle SQL minh họa**, không phải DDL portable cho mọi database. Điều kiện dùng `ROWID` là Oracle database, đúng quyền SQL và driver hỗ trợ typed ROWID methods.
+**This is illustrative Oracle SQL**, not portable DDL for every database. Conditions for using `ROWID` are an Oracle database, appropriate SQL privileges, and a driver supporting typed ROWID methods.
 
-Đọc ROWID:
+Reading ROWID:
 
 ```sql
 SELECT ROWID AS rid
@@ -863,7 +863,7 @@ WHERE id = ?
 FOR UPDATE
 ```
 
-Vì `id` là PK, query xác định **row logic** trước, còn ROWID dùng để tham chiếu hàng trong cùng transaction. `FOR UPDATE` được sử dụng để **khóa hàng** theo semantics Oracle nhằm giảm khả năng concurrent update gây mâu thuẫn, không phải cách biến ROWID thành PK lâu dài.
+Because `id` is the PK, the query identifies the **logical row** first, while ROWID is used to reference the row within the same transaction. `FOR UPDATE` is used to **lock the row** per Oracle semantics to reduce concurrent update conflicts, not as a way to turn ROWID into a long-term PK.
 
 Update:
 
@@ -873,7 +873,7 @@ SET status = ?
 WHERE ROWID = ?
 ```
 
-### 9.2. Method JDBC minh họa
+### 9.2. Illustrative JDBC method
 
 ```java
 import java.sql.Connection;
@@ -937,12 +937,12 @@ static int updateWithOracleRowId(
 }
 ```
 
-Đây là **method tích hợp Java**, chưa phải chương trình standalone. Nó cần Oracle JDBC driver, một `Connection` tới Oracle Database, bảng `app_events` và dữ liệu mẫu. Bởi không chạy với Oracle server trong fixture, **không khẳng định stdout hoặc kết quả DB cụ thể** cho snippet này.
+This is a **Java integration method**, not a standalone program. It requires the Oracle JDBC driver, a `Connection` to an Oracle Database, the `app_events` table, and sample data. Since no Oracle server was run in the fixture, **no specific stdout or DB result is claimed** for this snippet.
 
-**Quan trọng về ownership:** Method **không tự commit, rollback hoặc close** `conn`. Caller sở hữu transaction:
+**Important regarding ownership:** The method **does not commit, roll back, or close** `conn`. The caller owns the transaction:
 
 ```java
-// Minh họa: caller có DataSource thật và quản lý transaction.
+// Illustration: caller has a real DataSource and manages the transaction.
 try (Connection c = dataSource.getConnection()) {
     c.setAutoCommit(false);
 
@@ -957,89 +957,89 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Đây cũng là snippet minh họa. Trong ứng dụng dùng transaction manager/framework, không tự quản lý `commit/rollback/setAutoCommit` nếu framework đang giữ quyền điều phối. Chọn đúng boundary transaction và pool reset policy.
+This is also an illustrative snippet. In applications using a transaction manager/framework, do not manage `commit/rollback/setAutoCommit` manually if the framework owns coordination. Choose proper transaction boundaries and pool reset policies.
 
-### 9.3. Vì sao query trước dùng PK, rồi mới ROWID?
+### 9.3. Why query using PK first, and only then ROWID?
 
-- PK `id` là danh tính logic ổn định của sự kiện.
-- `SELECT ... FOR UPDATE` khóa hàng trong cùng transaction theo SQL dialect tương ứng.
-- `ROWID` chỉ dùng như một địa chỉ DB-specific **ngắn hạn** cho thao tác update kế tiếp.
-- Nếu database/driver không hỗ trợ typed ROWID, fallback `UPDATE app_events SET status=? WHERE id=?` thường đơn giản, portable và dễ bảo trì hơn.
+- The PK `id` is the stable logical identity of the event.
+- `SELECT ... FOR UPDATE` locks the row within the same transaction per the SQL dialect.
+- `ROWID` is only used as a **short-lived** DB-specific address for the subsequent update operation.
+- If the database/driver does not support typed ROWID, falling back to `UPDATE app_events SET status=? WHERE id=?` is usually simpler, more portable, and easier to maintain.
 
-Trong nhiều ứng dụng CRUD, **không cần ROWID**. Sử dụng PK ngay từ đầu dễ hiểu và ít phụ thuộc vendor hơn. RowId chỉ có ích nếu có case tối ưu/driver capability rõ và benchmark/integration test chứng minh lợi ích.
+In many CRUD applications, **ROWID is not needed**. Using the PK from the start is easier to understand and less vendor-dependent. RowId is only useful when a clear optimization/driver capability case exists and benchmarks/integration tests demonstrate its benefit.
 
-## 10. PostgreSQL `ctid` và SQLite `rowid` không được đánh đồng với Java RowId
+## 10. PostgreSQL `ctid` and SQLite `rowid` must not be equated with Java RowId
 
 ### 10.1. PostgreSQL `ctid`
 
-PostgreSQL có system column `ctid` là vị trí vật lý của **row version** trong bảng. Tài liệu PostgreSQL hiện hành cảnh báo:
-- `ctid` có thể giúp tìm row version nhanh trong một số thao tác nội bộ/ngắn hạn.
-- `ctid` thay đổi khi một row được **UPDATE** hoặc dịch chuyển do `VACUUM FULL`.
-- Vì vậy **không sử dụng `ctid` như định danh hàng lâu dài**; nên dùng primary key.
+PostgreSQL has a system column `ctid`, which is the physical location of a **row version** within a table. Current PostgreSQL documentation warns:
+- `ctid` can help locate a row version quickly in certain short-lived/internal operations.
+- `ctid` changes when a row is **UPDATEd** or moved by `VACUUM FULL`.
+- Therefore, **do not use `ctid` as a long-term row identifier**; use a primary key instead.
 
-Ví dụ PostgreSQL SQL:
+PostgreSQL SQL example:
 
 ```sql
 SELECT ctid, id FROM app_events WHERE id = ?;
 ```
 
-Đây là query minh họa của PostgreSQL. **Không khẳng định** pgJDBC `ResultSet.getRowId("ctid")` sẽ trả `java.sql.RowId` hợp lệ; `ctid` có type/semantics riêng của PostgreSQL, không phải bằng chứng JDBC SQL `ROWID` được hỗ trợ.
+This is an illustrative PostgreSQL query. **Do not claim** pgJDBC `ResultSet.getRowId("ctid")` will return a valid `java.sql.RowId`; `ctid` has PostgreSQL-specific type/semantics, not proof that JDBC SQL `ROWID` is supported.
 
-Nếu bạn đang dùng pgJDBC, hãy đọc metadata của driver thật và dùng APIs mà driver tài liệu hóa cho system column; với nghiệp vụ lâu dài, **dùng PK**.
+If you use pgJDBC, inspect the real driver's metadata and use the APIs documented by the driver for system columns; for durable business logic, **use a PK**.
 
 ### 10.2. SQLite `rowid`
 
-SQLite có một khái niệm `rowid` gắn với một số loại bảng. Nó có semantics **SQLite-specific**, không tự tương đương `java.sql.RowId` của mọi SQLite JDBC driver. Đặc biệt bảng `WITHOUT ROWID` không dùng mô hình `rowid` thông thường.
+SQLite has a `rowid` concept associated with certain table kinds. It has **SQLite-specific** semantics and is not automatically equivalent to `java.sql.RowId` across all SQLite JDBC drivers. In particular, `WITHOUT ROWID` tables do not use the standard `rowid` model.
 
-Nếu SQLite schema dùng `INTEGER PRIMARY KEY`, quan hệ của nó với SQLite rowid phụ thuộc cụ thể quy tắc SQLite. Với Java, cách truy cập phù hợp thường là qua numeric key theo driver/schema, không ép `RowId` nếu JDBC driver không hỗ trợ typed API.
+If a SQLite schema uses `INTEGER PRIMARY KEY`, its relationship to SQLite rowid follows specific SQLite rules. With Java, the appropriate access path is usually via the numeric key per driver/schema, rather than forcing `RowId` if the JDBC driver lacks typed API support.
 
-### 10.3. Oracle `ROWID` và SQL ROWID support
+### 10.3. Oracle `ROWID` and SQL ROWID support
 
-Oracle là ví dụ rõ của ROWID pseudocolumn và Java RowId mapping, nhưng ngay cả ở Oracle:
-- Bảng/tính năng cụ thể và row movement có thể ảnh hưởng cách sử dụng.
-- Phải kiểm tra lifetime, transaction và driver.
-- `ROWID` không nên thay thế primary key cho public API/business entity.
-- `toString()` không nên được coi là SQL literal portable.
+Oracle is a clear example of a ROWID pseudocolumn and Java RowId mapping, yet even in Oracle:
+- Specific table types/features and row movement can affect usage.
+- Lifetime, transactions, and driver behavior must be checked.
+- `ROWID` should not replace primary keys in public APIs/business entities.
+- `toString()` must not be treated as a portable SQL literal.
 
-**Quy tắc chung:** SQL có một từ/biến thể tên “rowid” ≠ JDBC driver hỗ trợ `RowId` typed methods. Chỉ tin những gì metadata và driver API thực sự cung cấp.
+**General rule:** SQL having a keyword/variant named "rowid" ≠ the JDBC driver supporting `RowId` typed methods. Trust only what metadata and the driver API actually provide.
 
-## 11. Vì sao chỉ kiểm tra metadata chưa đủ?
+## 11. Why is checking metadata alone not enough?
 
-`DatabaseMetaData.getRowIdLifetime()` cho biết capability/lifetime **theo data source**; nó không tự đảm bảo:
+`DatabaseMetaData.getRowIdLifetime()` reports capability/lifetime **at the data source level**; it does not automatically guarantee:
 
-- Mọi table đều có SQL ROWID column có thể select.
-- Mọi pseudo-column đều ánh xạ ra `Types.ROWID`.
-- Query cụ thể được driver convert hợp lệ qua `ResultSet.getRowId`.
-- `PreparedStatement.setRowId` hỗ trợ đúng parameter/SQL statement.
-- Hàng chưa bị xóa/di chuyển hoặc đổi transaction visibility.
-- User có quyền SELECT/UPDATE.
-- Cùng `RowId` có thể dùng across connections/pool sessions theo application policy.
+- Every table has a selectable SQL ROWID column.
+- Every pseudo-column maps to `Types.ROWID`.
+- A specific query is validly converted by the driver via `ResultSet.getRowId`.
+- `PreparedStatement.setRowId` supports the exact parameter/SQL statement.
+- The row has not been deleted/moved or changed transaction visibility.
+- The user has SELECT/UPDATE privileges.
+- The same `RowId` can be used across connections/pool sessions under application policy.
 
-Vì vậy nên làm **hai lớp kiểm tra**:
+Therefore, perform **two layers of checks**:
 
-1. **Capability/lifetime check:** `conn.getMetaData().getRowIdLifetime()` và policy phù hợp với phạm vi dùng.
-2. **Feature integration check:** SELECT cột ROWID thật, đọc bằng `getRowId`, bind bằng `setRowId` và xác nhận affected rows/dữ liệu theo schema & driver.
+1. **Capability/lifetime check:** `conn.getMetaData().getRowIdLifetime()` and a policy suited to the usage scope.
+2. **Feature integration check:** SELECT a real ROWID column, read via `getRowId`, bind via `setRowId`, and confirm affected rows/data per schema & driver.
 
-Nếu metadata trả `ROWID_VALID_OTHER`, không tự suy mốc an toàn. Nếu trả `ROWID_UNSUPPORTED`, dừng RowId path và dùng khóa chính. Nếu API ném `SQLFeatureNotSupportedException`, đừng cố convert bytes/string bằng thủ thuật không được driver document.
+If metadata returns `ROWID_VALID_OTHER`, do not invent a safe threshold. If it returns `ROWID_UNSUPPORTED`, halt the RowId path and use the primary key. If an API throws `SQLFeatureNotSupportedException`, do not attempt to convert bytes/strings using undocumented tricks.
 
-### Lỗi và ngoại lệ
+### Errors and exceptions
 
-| Tình huống | Lỗi có thể gặp | Cách xử lý |
+| Situation | Possible error | How to handle |
 | --- | --- | --- |
-| Metadata query thất bại | `SQLException` | Ghi diagnostic và xử lý DB connection/error |
-| RowId method không được driver hỗ trợ | `SQLFeatureNotSupportedException` | Chuyển sang PK/fallback nếu có |
-| Column label/index sai | `SQLException` | Kiểm tra SELECT/AS alias |
-| ResultSet cursor không ở hàng hợp lệ | `SQLException` | Chỉ đọc sau `rs.next()` |
-| SQL NULL | `getRowId` trả `null` | Xử lý rõ, không gọi method trên null |
-| RowId hết lifetime hoặc hàng biến mất | Update count 0 hoặc DB exception | Không retry vô hạn; dùng PK/transaction policy |
-| Dùng sai driver/SQL dialect | SQL syntax/type conversion error | Thiết kế vendor-specific adapter |
-| Connection đã close | `SQLException` | Không giữ RowId/ResultSet ngoài scope |
-| Dùng RowId từ nguồn/table khác | Có thể không định danh row mong muốn | Buộc kiểm tra source/table context |
-| Concurrency conflict | Update count sai, lock/deadlock/timeout | Transaction/optimistic locking/retry policy |
+| Metadata query fails | `SQLException` | Log diagnostics and handle DB connection/error |
+| RowId method unsupported by driver | `SQLFeatureNotSupportedException` | Switch to PK/fallback if available |
+| Wrong column label/index | `SQLException` | Verify SELECT/`AS` alias |
+| ResultSet cursor not on a valid row | `SQLException` | Read only after `rs.next()` |
+| SQL NULL | `getRowId` returns `null` | Handle explicitly; never invoke methods on null |
+| RowId expired or row vanished | Update count 0 or DB exception | Do not retry endlessly; follow PK/transaction policy |
+| Wrong driver/SQL dialect used | SQL syntax/type conversion error | Design a vendor-specific adapter |
+| Connection already closed | `SQLException` | Do not hold RowId/ResultSet out of scope |
+| Using RowId from a different source/table | May not identify the intended row | Enforce source/table context checks |
+| Concurrency conflict | Wrong update count, lock/deadlock/timeout | Transaction/optimistic locking/retry policy |
 
-## 12. Design pattern: ưu tiên PK, RowId là optimization/capability
+## 12. Design pattern: prefer PK, treat RowId as an optimization/capability
 
-Với entity thông thường, query theo PK là mặc định:
+For ordinary entities, querying by PK is the default:
 
 ```java
 try (PreparedStatement ps = conn.prepareStatement(
@@ -1050,19 +1050,19 @@ try (PreparedStatement ps = conn.prepareStatement(
 }
 ```
 
-Đây là **snippet minh họa** trong scope có `conn`, `eventId` và `newStatus`, áp dụng khi schema có `id` là PK. Nó không cần RowId API và portable hơn giữa databases.
+This is an **illustrative snippet** in scope with `conn`, `eventId`, and `newStatus`, applying when the schema has `id` as PK. It needs no RowId API and is more portable across databases.
 
-Chỉ xem RowId khi:
-- Database/driver hỗ trợ type rõ ràng.
-- Ứng dụng cần tính năng/tối ưu có cơ sở đo đạc.
-- Phạm vi hiệu lực được metadata và workflow bảo đảm.
-- SQL query/driver được kiểm thử thực tế.
-- Product có kế hoạch fallback khi database không hỗ trợ.
-- Truy cập không vi phạm quyền/transaction/pool semantics.
+Consider RowId only when:
+- The database/driver explicitly supports the type.
+- The application has a measured need for the feature/optimization.
+- The validity scope is guaranteed by metadata and the workflow.
+- The SQL query/driver has been tested in practice.
+- The product has a fallback plan when the database does not support it.
+- Access does not violate privileges/transactions/pool semantics.
 
-### Adapter tránh rải vendor SQL
+### Adapter to avoid scattering vendor SQL
 
-Có thể định nghĩa interface ở tầng persistence:
+You can define an interface in the persistence layer:
 
 ```java
 interface RowLocator {
@@ -1071,189 +1071,189 @@ interface RowLocator {
 }
 ```
 
-Đây là interface minh họa, không chứa implementation. Một adapter Oracle có thể tối ưu theo RowId ở một transaction, adapter chung dùng PK. Business code chỉ gọi method trên interface thay vì chứa SQL ROWID từ nhiều vendors.
+This is an illustrative interface containing no implementation. An Oracle adapter can optimize using RowId within one transaction, while a generic adapter uses PK. Business code only calls methods on the interface rather than embedding vendor-specific ROWID SQL everywhere.
 
-### Bảo vệ optimistic concurrency
+### Protecting optimistic concurrency
 
-Nếu dữ liệu bị sửa đồng thời và product yêu cầu không ghi đè thay đổi của người khác, chỉ dùng RowId **không đủ**. Nên có version column hoặc điều kiện `WHERE id=? AND version=?`, kiểm tra affected rows, retry/collision policy theo domain.
+If data is modified concurrently and the product requires preventing lost updates from overwriting someone else's changes, using RowId alone **is not enough**. Use a version column or condition `WHERE id=? AND version=?`, inspect affected rows, and apply domain retry/collision policies.
 
-RowId mô tả địa chỉ/identifier ở tầng DB; nó **không thay thế lock hoặc optimistic version checks**.
+RowId describes a DB-level address/identifier; it **does not replace locks or optimistic version checks**.
 
-## 13. Kiểm thử integration theo database/driver
+## 13. Integration testing by database/driver
 
-| Test case | Thao tác | Kỳ vọng |
+| Test case | Action | Expectation |
 | --- | --- | --- |
-| Metadata | `getRowIdLifetime()` | Một trong năm enum, xử lý đúng policy |
-| Unsupported | `ROWID_UNSUPPORTED` | Không bắt buộc getRowId/setRowId |
-| Unknown | `ROWID_VALID_OTHER` | Không tự phán valid qua COMMIT |
-| Transaction lifetime | Read + bind trong same transaction | Chỉ coi đó là phạm vi được bảo đảm |
-| Session lifetime | Same session qua commit | Phù hợp minimum guarantee nếu row còn |
-| Cross-session | Connection mới từ pool | Không tin `SESSION` RowId qua borrowed handles |
-| Forever | Sử dụng sau boundary phù hợp | Vẫn kiểm tra same source/table và row existence |
-| Oracle typed SELECT | `SELECT ROWID AS rid ...` | `getRowId("rid")` không null khi có row |
-| Oracle typed bind | `setRowId(2,rid)` | Update count đúng |
-| SQL NULL | `ResultSet.getRowId(...)` | Trả `null` |
+| Metadata | `getRowIdLifetime()` | One of five enum values, handled per policy |
+| Unsupported | `ROWID_UNSUPPORTED` | Do not force `getRowId`/`setRowId` |
+| Unknown | `ROWID_VALID_OTHER` | Do not assume valid across COMMIT |
+| Transaction lifetime | Read + bind in same transaction | Treat only that scope as guaranteed |
+| Session lifetime | Same session across commit | Meets minimum guarantee if row remains |
+| Cross-session | New connection from pool | Do not trust `SESSION` RowId across borrowed handles |
+| Forever | Use across appropriate boundary | Still verify same source/table and row existence |
+| Oracle typed SELECT | `SELECT ROWID AS rid ...` | `getRowId("rid")` non-null when row exists |
+| Oracle typed bind | `setRowId(2,rid)` | Correct update count |
+| SQL NULL | `ResultSet.getRowId(...)` | Returns `null` |
 | Driver not supported | get/set methods | `SQLFeatureNotSupportedException` |
-| Wrong column | `getRowId("missing")` | `SQLException`, không im lặng |
-| Different table/source | So RowIds có context khác | Không suy identity chỉ từ equals/bytes |
-| Delete/update/move | Thay hàng giữa các thời điểm | Hành vi được kiểm tra theo database semantics |
-| Pool release/reborrow | Connection A close, B borrow | Không giả định same physical session |
-| Database restore/migration | IDs từ môi trường cũ | Không tái sử dụng như business PK |
-| Security | Không log raw IDs/connection secrets | Chỉ ghi diagnostic được phép |
-| SQL dialect | PostgreSQL/SQLite/Oracle | Không suy `ctid`/`rowid` = JDBC `RowId` |
-| Isolation | Concurrent writers | Kiểm tra lock/version/update count |
-| Driver upgrade | Thay JDBC driver/JDK | Re-run capability/feature tests |
+| Wrong column | `getRowId("missing")` | `SQLException`, not silent |
+| Different table/source | Compare RowIds with different context | Do not infer identity solely from equals/bytes |
+| Delete/update/move | Alter row between points in time | Behavior verified per database semantics |
+| Pool release/reborrow | Close Connection A, borrow B | Do not assume same physical session |
+| Database restore/migration | IDs from old environment | Never reuse as business PKs |
+| Security | Do not log raw IDs/connection secrets | Log only authorized diagnostics |
+| SQL dialect | PostgreSQL/SQLite/Oracle | Do not equate `ctid`/`rowid` = JDBC `RowId` |
+| Isolation | Concurrent writers | Check locks/version/update count |
+| Driver upgrade | Change JDBC driver/JDK | Re-run capability/feature tests |
 
-**Đừng ép fake test làm “bằng chứng production”.** Test Java thuần có 29 PASS chứng minh bạn dùng đúng Java API và chính sách; integration test với database thật mới chứng minh driver hỗ trợ SQL ROWID với schema/SQL và workflow của bạn.
+**Do not treat fake tests as "production proof".** Pure Java tests with 29 PASS prove you use the Java API and policies properly; integration tests with a real database prove the driver supports SQL ROWID with your schema/SQL and workflow.
 
-### Test bất biến cho RowId
+### Invariant tests for RowId
 
-Với hai RowId được driver cấp trong **cùng bảng, cùng data source và đang còn hiệu lực**:
-- `a.equals(b)` true → chúng đại diện cùng ROWID theo Javadoc.
-- `a.equals(b)` true → `a.hashCode() == b.hashCode()` theo Java equality contract.
-- Đừng dùng byte equality hoặc `toString()` equality **một mình** để suy cùng row across sources/tables.
+For two RowIds issued by the driver in the **same table, same data source, and still valid**:
+- `a.equals(b)` true → they represent the same ROWID per Javadoc.
+- `a.equals(b)` true → `a.hashCode() == b.hashCode()` per Java equality contract.
+- Do not use byte equality or `toString()` equality **alone** to infer the same row across sources/tables.
 
-Với RowId khác nguồn/table, không có giả định portable về uniqueness toàn hệ thống.
+For RowIds from different sources/tables, there is no portable assumption of global uniqueness.
 
-## 14. Lưu ý bảo mật, hiệu năng và vận hành
+## 14. Security, performance, and operational notes
 
-**Đừng biến RowId thành user-facing secret hoặc access token.** Một identifier của database không thay thế authorization. Mọi query sử dụng RowId vẫn phải áp dụng quyền user/tenant và server policy.
+**Do not turn RowId into a user-facing secret or access token.** A database identifier does not replace authorization. Every query using RowId must still enforce user/tenant permissions and server policies.
 
-**Đừng đặt RowId vào cache lâu dài** trừ khi có contract rõ: phạm vi lifetime, database/table identity, invalidation, row movement và xóa bản ghi. Cache theo business PK an toàn và portable hơn.
+**Do not store RowId in long-term caches** unless there is an explicit contract: lifetime scope, database/table identity, invalidation, row movement, and record deletion. Caching by business PK is safer and more portable.
 
-**Không gửi `RowId.toString()` vào SQL bằng string concatenation**. Dùng `PreparedStatement.setRowId` khi hỗ trợ; nếu không, dùng PK hoặc documented vendor API. Thói quen nối chuỗi vừa không portable vừa khó bảo đảm injection safety.
+**Never pass `RowId.toString()` into SQL via string concatenation.** Use `PreparedStatement.setRowId` when supported; otherwise, use PK or documented vendor APIs. String concatenation is both non-portable and unsafe against injection.
 
-**Không lấy RowId như tối ưu mặc định.** Query theo indexed PK thường đã tối ưu và đơn giản. Bất kỳ lợi ích của ROWID cần được chứng minh trên database thật bằng profiling, không chỉ vì nó nghe giống “physical address”.
+**Do not adopt RowId as a default optimization.** Querying by indexed PK is already optimal and simple. Any ROWID advantage must be proven on a real database via profiling, not simply because it sounds like a "physical address".
 
-**Không chuyển RowId giữa microservices như global identifier**. Nếu hai hệ thống dùng different database/schema/table, RowIds không có identity contract chung; dùng event ID/PK/UUID theo schema.
+**Do not pass RowId between microservices as a global identifier.** If two systems use different databases/schemas/tables, RowIds share no identity contract; use event IDs/PKs/UUIDs per schema.
 
-**Giữ transactions ngắn** nếu workflow cần same-transaction RowId. Transaction dài và locking có thể ảnh hưởng concurrency/performance.
+**Keep transactions short** if a workflow requires same-transaction RowId. Long transactions and locking can hurt concurrency/performance.
 
-**Chú ý connection pool**. `ROWID_VALID_SESSION` không có nghĩa hai lần `DataSource.getConnection()` được bảo đảm cùng physical session. Trả connection về pool kết thúc scope của application.
+**Watch out for connection pools.** `ROWID_VALID_SESSION` does not mean two `DataSource.getConnection()` calls are guaranteed to share the same physical session. Returning a connection to the pool ends the application's scope.
 
-**Nếu RowIdLifetime là OTHER**, luôn ghi ra một trạng thái chưa xác định thay vì map về “FOREVER” hoặc “SESSION” tùy tiện. Chỉ bật feature nếu vendor/DB docs cung cấp hợp đồng rõ ràng và integration test đủ mạnh.
+**If RowIdLifetime is OTHER**, always record an indeterminate state rather than arbitrarily mapping it to "FOREVER" or "SESSION". Only enable the feature if vendor/DB docs give an explicit contract and integration tests are strong.
 
-## 15. Lỗi phổ biến cần tránh
+## 15. Common mistakes to avoid
 
-**1. Coi RowId là primary key luôn ổn định.**  
-Sai. RowId là SQL row locator do driver/data source quyết định; PK mới thường là identity logic dài hạn.
+**1. Treating RowId as an always-stable primary key.**  
+Wrong. RowId is a SQL row locator governed by the driver/data source; PKs are normally the durable logical identity.
 
-**2. Không đọc `DatabaseMetaData.getRowIdLifetime()` trước khi sử dụng.**  
-Sai khi workflow phụ thuộc lifetime; cần capability detection và handling cho cả 5 enum values.
+**2. Skipping `DatabaseMetaData.getRowIdLifetime()` before use.**  
+Wrong when workflows depend on lifetime; capability detection and handling for all 5 enum values are required.
 
-**3. Coi `ROWID_VALID_TRANSACTION` nghĩa RowId chắc chắn mất ngay sau COMMIT.**  
-Không. Nó bảo đảm **ít nhất** transaction, không kết luận điều gì lâu hơn.
+**3. Thinking `ROWID_VALID_TRANSACTION` means RowId definitely expires right after COMMIT.**  
+No. It guarantees **at least** the transaction, making no commitment beyond.
 
-**4. Coi `ROWID_VALID_SESSION` có hiệu lực qua mọi connection của cùng pool.**  
-Không. Borrowed logical handles không chắc cùng physical session.
+**4. Thinking `ROWID_VALID_SESSION` remains valid across every connection from the same pool.**  
+No. Borrowed logical handles are not guaranteed to share the same physical session.
 
-**5. Coi `ROWID_VALID_FOREVER` như một PK vĩnh viễn của business entity.**  
-Không. Nó không loại bỏ chuyện row bị xóa, đổi source/table hoặc concurrency.
+**5. Treating `ROWID_VALID_FOREVER` like a permanent business entity PK.**  
+No. It does not prevent row deletion, source/table mismatches, or concurrency issues.
 
-**6. Coi `ROWID_VALID_OTHER` tương đương `FOREVER`.**  
-Không. Đây là lifetime **indeterminate**. Policy bảo thủ nên không chấp nhận mặc định.
+**6. Treating `ROWID_VALID_OTHER` as equivalent to `FOREVER`.**  
+No. It is an **indeterminate** lifetime. A conservative policy should not accept it by default.
 
-**7. Gọi `getRowId` trên mọi ResultSet dù query không có ROWID.**  
-Sai. Phải chọn đúng cột/pseudocolumn của database.
+**7. Calling `getRowId` on any ResultSet even when the query selects no ROWID.**  
+Wrong. You must explicitly select the database's ROWID column/pseudocolumn.
 
-**8. Nhầm `ResultSet.getRow()` với `ResultSet.getRowId()`.**  
-Một cái là vị trí cursor; một cái là SQL ROWID typed value.
+**8. Confusing `ResultSet.getRow()` with `ResultSet.getRowId()`.**  
+One is the cursor position; the other is the typed SQL ROWID value.
 
-**9. Ghép `RowId.toString()` vào SQL literal.**  
-Không portable; Javadoc không bảo đảm đây là SQL literal. Dùng typed `setRowId`.
+**9. Concatenating `RowId.toString()` into a SQL literal.**  
+Not portable; Javadoc does not guarantee it is a SQL literal. Use typed `setRowId`.
 
-**10. Tưởng `RowId.getBytes()` luôn có cùng độ dài hoặc bằng UTF-8 toString.**  
-Sai. Bytes representation và length do driver quyết định.
+**10. Assuming `RowId.getBytes()` always has the same length or equals UTF-8 `toString`.**  
+Wrong. Byte representation and length are determined by the driver.
 
-**11. So hai RowId từ hai data sources rồi suy chúng cùng row.**  
-Javadoc cảnh báo chúng **có thể equals** nhưng khác row; luôn xét source/table/lifetime.
+**11. Comparing two RowIds from two data sources and concluding they match the same row.**  
+Javadoc warns they **can be equal** yet refer to different rows; always check source/table/lifetime.
 
-**12. Không xử lý `null` từ `getRowId`.**  
-SQL NULL có thể thành Java `null`.
+**12. Not handling `null` from `getRowId`.**  
+SQL NULL can become Java `null`.
 
-**13. Không xử lý `SQLFeatureNotSupportedException`.**  
-API tồn tại trong JDBC không buộc mọi driver hỗ trợ method.
+**13. Not handling `SQLFeatureNotSupportedException`.**  
+An API existing in JDBC does not force every driver to support the method.
 
-**14. Giữ RowId trong hàng đợi/event message nhiều ngày khi chỉ có session lifetime.**  
-Không có bảo đảm. Dùng business PK.
+**14. Holding a RowId in a queue/event message for days when only session lifetime exists.**  
+No guarantee exists. Use a business PK.
 
-**15. Dùng PostgreSQL `ctid` làm định danh hàng lâu dài.**  
-PostgreSQL documents ghi rõ `ctid` thay đổi sau UPDATE/move và không phải PK.
+**15. Using PostgreSQL `ctid` as a long-term row identifier.**  
+PostgreSQL docs clearly state `ctid` changes on UPDATE/move and is not a PK.
 
-**16. Coi SQLite `rowid` là một object `java.sql.RowId` trên mọi JDBC driver.**  
-Không. SQLite semantics và JDBC driver support là hai hợp đồng khác nhau.
+**16. Treating SQLite `rowid` as a `java.sql.RowId` object on every JDBC driver.**  
+No. SQLite semantics and JDBC driver support are two separate contracts.
 
-**17. Không kiểm tra affected row count khi UPDATE bằng RowId.**  
-Có thể update 0 row do row không tồn tại/không match; kiểm tra theo kỳ vọng.
+**17. Not checking the affected row count when UPDATEing by RowId.**  
+It may update 0 rows because the row vanished or did not match; validate against expectations.
 
-**18. Tưởng metadata status đủ chứng minh SQL update chạy.**  
-Chưa. Còn dialect, privileges, column mapping, driver support và transaction state.
+**18. Thinking metadata status alone proves the SQL update runs.**  
+Not enough. Dialect, privileges, column mapping, driver support, and transaction state still apply.
 
-**19. Dùng RowId để bỏ qua tenant filtering/authorization.**  
-Sai. Identifier không là quyền truy cập; vẫn cần scope user/tenant và SQL policy.
+**19. Using RowId to bypass tenant filtering/authorization.**  
+Wrong. An identifier is not access permission; user/tenant scope and SQL policies are still needed.
 
-**20. Không quản lý transaction và connection lifecycle.**  
-RowId lifetime phụ thuộc transaction/session; try-with-resources và commit/rollback phải rõ ràng.
+**20. Neglecting transaction and connection lifecycles.**  
+RowId lifetime depends on transaction/session; try-with-resources and commit/rollback must be explicit.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. `java.sql.RowId` biểu diễn gì?**  
-Ánh xạ Java của SQL ROWID, một dạng địa chỉ hàng mà ý nghĩa logic/vật lý do data source quyết định.
+**1. What does `java.sql.RowId` represent?**  
+The Java mapping of SQL ROWID, a form of row address whose logical/physical meaning is decided by the data source.
 
-**2. Method chuẩn kiểm tra RowId có hiệu lực bao lâu là gì?**  
+**2. What is the standard method to check how long RowId remains valid?**  
 `connection.getMetaData().getRowIdLifetime()`.
 
-**3. Enum `RowIdLifetime` có mấy giá trị?**  
-Năm: `ROWID_UNSUPPORTED`, `ROWID_VALID_OTHER`, `ROWID_VALID_TRANSACTION`, `ROWID_VALID_SESSION` và `ROWID_VALID_FOREVER`.
+**3. How many values does the `RowIdLifetime` enum have?**  
+Five: `ROWID_UNSUPPORTED`, `ROWID_VALID_OTHER`, `ROWID_VALID_TRANSACTION`, `ROWID_VALID_SESSION`, and `ROWID_VALID_FOREVER`.
 
-**4. `ROWID_VALID_TRANSACTION` có nghĩa RowId chỉ tồn tại đến COMMIT và chắc chắn invalid sau đó không?**  
-Không. Nó bảo đảm **ít nhất** trong transaction, không cam kết sau đó.
+**4. Does `ROWID_VALID_TRANSACTION` mean RowId only exists until COMMIT and definitely becomes invalid afterward?**  
+No. It guarantees **at least** within the transaction, with no commitment afterward.
 
-**5. `ROWID_VALID_SESSION` có bảo đảm qua một connection mới của pool không?**  
-Không. Connection pool có thể cấp physical session khác.
+**5. Is `ROWID_VALID_SESSION` guaranteed across a new connection from the pool?**  
+No. The connection pool may assign a different physical session.
 
-**6. `ROWID_VALID_FOREVER` có bảo đảm row không bị xóa không?**  
-Không. Nó mô tả hiệu lực RowId từ data source, không bảo đảm hàng còn tồn tại hoặc thay thế PK.
+**6. Does `ROWID_VALID_FOREVER` guarantee a row cannot be deleted?**  
+No. It describes RowId validity from the data source, without guaranteeing the row persists or replacing PKs.
 
-**7. `getRowId("rid")` khác `getRow()` thế nào?**  
-`getRowId` đọc giá trị SQL ROWID, `getRow` là số thứ tự của cursor.
+**7. How does `getRowId("rid")` differ from `getRow()`?**  
+`getRowId` reads the SQL ROWID value; `getRow` returns the cursor's row number.
 
-**8. SQL NULL trong cột ROWID trả về Java giá trị gì?**  
-`null` theo `ResultSet.getRowId`.
+**8. What Java value does SQL NULL in a ROWID column return?**  
+`null` per `ResultSet.getRowId`.
 
-**9. `setRowId` có portable ở mọi JDBC driver không?**  
-Method là chuẩn JDBC, nhưng driver có thể không hỗ trợ và ném `SQLFeatureNotSupportedException`.
+**9. Is `setRowId` portable across every JDBC driver?**  
+The method is standard JDBC, but a driver may not support it and may throw `SQLFeatureNotSupportedException`.
 
-**10. Có thể dựng SQL bằng `rowId.toString()` không?**  
-Không nên. Format không nhất thiết là ROWID SQL literal; bind qua `setRowId`.
+**10. Can you construct SQL using `rowId.toString()`?**  
+You should not. Its format is not guaranteed to be a ROWID SQL literal; bind via `setRowId`.
 
-**11. So bằng nhau của hai RowId khác bảng có chứng minh cùng row không?**  
-Không. Javadoc yêu cầu xét cùng bảng, cùng data source và còn hiệu lực.
+**11. Does equality of two RowIds from different tables prove they point to the same row?**  
+No. Javadoc requires checking same table, same data source, and still valid.
 
-**12. PostgreSQL `ctid` có phải key lâu dài không?**  
-Không. Nó mô tả vị trí physical row version, thay đổi khi UPDATE hoặc move.
+**12. Is PostgreSQL `ctid` a durable key?**  
+No. It describes the physical row version location, changing on UPDATE or move.
 
-**13. Nếu metadata trả `ROWID_VALID_OTHER`, nên xử lý mặc định thế nào?**  
-Không suy tự động một lifetime chuẩn; fallback sang PK hoặc yêu cầu hợp đồng vendor.
+**13. If metadata returns `ROWID_VALID_OTHER`, how should it be handled by default?**  
+Do not infer a standard lifetime automatically; fall back to PK or require an explicit vendor contract.
 
-**14. Tại sao phải test trên database thật sau khi demo JDK-only 29 PASS?**  
-Vì mock chỉ chứng minh Java API behavior; database thực tế còn driver, SQL dialect, table mapping, transaction/isolation và permissions.
+**14. Why test on a real database after a JDK-only demo gets 29 PASS?**  
+Because the mock only proves Java API behavior; a real database involves drivers, SQL dialects, table mappings, transactions/isolation, and permissions.
 
-**15. Khi nào nên chọn PK thay cho RowId?**  
-Khi dữ liệu cần identity logic, tồn tại lâu dài, qua sessions/services, hoặc cần portability; đó là mặc định tốt cho phần lớn CRUD.
+**15. When should you choose a PK instead of RowId?**  
+When data needs logical identity, durability, persistence across sessions/services, or portability; it is the sound default for most CRUD.
 
-## 17. Nguồn tham khảo chính thức còn hiệu lực
+## 17. Authoritative current references
 
-- [Oracle Java SE 26 — `java.sql.RowId`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/RowId.html): định nghĩa ROWID, bytes/strings, caveat của `equals` về nguồn/bảng/lifetime.
-- [Oracle Java SE 26 — `java.sql.RowIdLifetime`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/RowIdLifetime.html): năm enum values và minimum validity.
-- [Oracle Java SE 26 — `java.sql.DatabaseMetaData`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html): `getRowIdLifetime()` và database capability metadata.
-- [Oracle Java SE 26 — `java.sql.ResultSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getRowId(int/String)`, cursor và SQL NULL.
-- [Oracle Java SE 26 — `java.sql.PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setRowId(int, RowId)` và `SQLFeatureNotSupportedException`.
-- [Oracle Java SE 26 — `java.sql.Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): connection, transactions, lifetime/close.
-- [Oracle Java SE 26 — `java.sql.SQLFeatureNotSupportedException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): method không được driver hỗ trợ.
-- [Oracle Java SE 26 — `java.sql.Types`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): SQL type code `ROWID` nếu driver trả metadata type phù hợp.
-- [Oracle Database 26 JDBC — `oracle.sql.ROWID`](https://docs.oracle.com/en/database/oracle/oracle-database/26/jajdb/oracle/sql/ROWID.html): mapping ROWID của Oracle driver; một implementation cụ thể, không đồng nghĩa toàn bộ chuẩn.
-- [Oracle JDBC FAQ](https://www.oracle.com/database/technologies/faq-jdbc.html): cách Oracle driver expose ROWID trong ResultSet và bind operations.
-- [PostgreSQL 18 — System Columns, `ctid`](https://www.postgresql.org/docs/current/ddl-system-columns.html): `ctid` là vị trí row version, thay đổi khi UPDATE/`VACUUM FULL`; primary key dùng cho identity logic.
+- [Oracle Java SE 26 — `java.sql.RowId`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/RowId.html): definition of ROWID, bytes/strings, and `equals` caveats on source/table/lifetime.
+- [Oracle Java SE 26 — `java.sql.RowIdLifetime`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/RowIdLifetime.html): five enum values and minimum validity.
+- [Oracle Java SE 26 — `java.sql.DatabaseMetaData`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html): `getRowIdLifetime()` and database capability metadata.
+- [Oracle Java SE 26 — `java.sql.ResultSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getRowId(int/String)`, cursor, and SQL NULL.
+- [Oracle Java SE 26 — `java.sql.PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setRowId(int, RowId)` and `SQLFeatureNotSupportedException`.
+- [Oracle Java SE 26 — `java.sql.Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): connections, transactions, lifetime/close.
+- [Oracle Java SE 26 — `java.sql.SQLFeatureNotSupportedException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): method unsupported by driver.
+- [Oracle Java SE 26 — `java.sql.Types`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): SQL type code `ROWID` if driver returns matching type metadata.
+- [Oracle Database 26 JDBC — `oracle.sql.ROWID`](https://docs.oracle.com/en/database/oracle/oracle-database/26/jajdb/oracle/sql/ROWID.html): Oracle driver's ROWID mapping; a specific implementation, not synonymous with the whole standard.
+- [Oracle JDBC FAQ](https://www.oracle.com/database/technologies/faq-jdbc.html): how the Oracle driver exposes ROWID in ResultSet and bind operations.
+- [PostgreSQL 18 — System Columns, `ctid`](https://www.postgresql.org/docs/current/ddl-system-columns.html): `ctid` is the row version location, changing on UPDATE/`VACUUM FULL`; primary keys are for logical identity.
 
-**Ghi nhớ:** `RowIdLifetime` trả lời “data source bảo đảm **tối thiểu** RowId còn hiệu lực trong phạm vi nào?”, chứ không trả lời “đây có phải khóa chính vĩnh viễn không?”. Hãy kiểm tra metadata, thao tác bằng `getRowId/setRowId` khi hỗ trợ, giữ cùng nguồn/bảng và transaction/session phù hợp, kiểm tra update count, và ưu tiên **primary key** cho định danh nghiệp vụ lâu dài.
+**Key takeaway:** `RowIdLifetime` answers "within what scope does the data source guarantee **at a minimum** that RowId stays valid?", not "is this a permanent primary key?". Check metadata, operate with `getRowId/setRowId` when supported, stay within the same source/table and proper transaction/session, verify update counts, and prefer **primary keys** for long-term business identity.

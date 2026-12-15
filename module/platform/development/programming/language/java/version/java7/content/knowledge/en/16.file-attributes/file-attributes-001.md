@@ -1,16 +1,16 @@
-# Đọc metadata tệp bằng `BasicFileAttributes` trong Java
+# Reading File Metadata with `BasicFileAttributes` in Java
 
-## 1. Tại sao cần đọc thuộc tính tệp?
+## 1. Why Read File Attributes?
 
-Trong chương trình Java, không phải lúc nào ta cũng cần đọc **nội dung** của tệp. Nhiều tác vụ chỉ cần biết:
+In a Java program, we do not always need to read the **contents** of a file. Many tasks only need to know:
 
-- Một đường dẫn đang chỉ tới **tệp thông thường**, **thư mục**, **symbolic link** hay một loại đối tượng khác?
-- Kích thước dữ liệu được báo cáo là bao nhiêu **byte**?
-- Tệp được sửa lần cuối khi nào? Hệ thống tệp có thể cung cấp thời điểm truy cập và tạo tệp không?
-- Có một định danh tệp do file-system provider cung cấp hay không?
-- Khi duyệt hàng nghìn mục, có thể lấy nhiều thông tin cơ bản bằng **một lần yêu cầu thuộc tính** thay vì gọi nhiều helper riêng lẻ không?
+- Does a path point to a **regular file**, a **directory**, a **symbolic link**, or another kind of entry?
+- What is the reported data size in **bytes**?
+- When was the file last modified? Can the file system provide last access and creation timestamps?
+- Is there a file identifier provided by the file-system provider?
+- When traversing thousands of entries, can multiple basic pieces of information be retrieved with **a single attribute request** instead of calling multiple separate helpers?
 
-Java NIO.2 cung cấp interface **`java.nio.file.attribute.BasicFileAttributes`** và phương thức **`Files.readAttributes`** để truy vấn metadata của một đối tượng trong hệ thống tệp:
+Java NIO.2 provides the **`java.nio.file.attribute.BasicFileAttributes`** interface and the **`Files.readAttributes`** method to query the metadata of a file-system object:
 
 ```java
 import java.nio.file.Files;
@@ -22,66 +22,66 @@ BasicFileAttributes attrs =
         Files.readAttributes(path, BasicFileAttributes.class);
 ```
 
-Đây là **đoạn minh họa trong một phương thức có xử lý `IOException`**. `Path.of` có từ Java 11; nếu cần tương thích cú pháp với Java 7, dùng `Paths.get("data", "report.bin")`. Các API `BasicFileAttributes` và `Files.readAttributes(Path, Class, LinkOption...)` đã có từ **Java 7** và vẫn là API hiện hành trong Java hiện đại.
+This is an **illustrative snippet inside a method that handles `IOException`**. `Path.of` has existed since Java 11; if syntax compatibility with Java 7 is needed, use `Paths.get("data", "report.bin")`. The `BasicFileAttributes` and `Files.readAttributes(Path, Class, LinkOption...)` APIs have existed since **Java 7** and remain current in modern Java.
 
-**Điểm cốt lõi:** `Path` là giá trị biểu diễn một vị trí; `BasicFileAttributes` chứa thông tin quan sát được từ **file system tại lúc truy vấn**, không phải nội dung tệp và cũng không phải lời đảm bảo đối tượng ấy sẽ giữ nguyên sau đó.
+**Key point:** `Path` is a value representing a location; `BasicFileAttributes` contains information observed from the **file system at query time**, not the file contents and not a guarantee that the object will remain unchanged afterward.
 
-Bài học tập trung đúng phạm vi **đọc metadata bằng `BasicFileAttributes`**: cách lấy dữ liệu, ý nghĩa từng trường, ảnh hưởng của symbolic link, tính khả chuyển và lỗi thường gặp; ví dụ Java 17+ có thể chạy trực tiếp và được kiểm thử.
+This lesson focuses specifically on **reading metadata with `BasicFileAttributes`**: how to retrieve the data, the meaning of each field, the impact of symbolic links, portability, and common pitfalls; Java 17+ examples are runnable and verified.
 
-## 2. Bốn thành phần cần phân biệt
+## 2. Four Components to Distinguish
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `Path` | Giá trị đường dẫn thuộc một `FileSystem` | `Path.of("data", "a.bin")` |
-| `Files` | Các phương thức truy cập, tạo, đọc, ghi, xóa và truy vấn thuộc tính | `Files.readAttributes(...)` |
-| `BasicFileAttributes` | Interface **chỉ đọc** biểu diễn những thuộc tính tệp cơ bản | `attrs.size()`, `attrs.lastModifiedTime()` |
-| `FileSystem` / provider | Quy tắc hệ thống tệp: đường dẫn, symbolic link, độ chính xác thời gian, khả năng cung cấp metadata | Hệ thống tệp mặc định hoặc provider khác |
+| `Path` | A path value belonging to a `FileSystem` | `Path.of("data", "a.bin")` |
+| `Files` | Methods for accessing, creating, reading, writing, deleting, and querying attributes | `Files.readAttributes(...)` |
+| `BasicFileAttributes` | A **read-only** interface representing basic file attributes | `attrs.size()`, `attrs.lastModifiedTime()` |
+| `FileSystem` / provider | File-system rules: paths, symbolic links, timestamp precision, metadata availability | Default file system or another provider |
 
-Lời gọi:
+The call:
 
 ```java
 BasicFileAttributes attrs =
         Files.readAttributes(path, BasicFileAttributes.class);
 ```
 
-**có thực hiện I/O metadata**; tệp có thể không tồn tại hoặc không cho phép truy cập, nên phương thức có thể ném `IOException`. Ngược lại, `Path.of("data", "a.bin")` chỉ tạo một giá trị đường dẫn, không tự tạo file và không tự đọc metadata.
+**performs metadata I/O**; the file may not exist or access may be denied, so the method can throw `IOException`. Conversely, `Path.of("data", "a.bin")` only creates a path value; it does not create a file or read metadata on its own.
 
-`BasicFileAttributes` không có các phương thức ghi nội dung hoặc cập nhật tất cả thuộc tính. Bạn không thể gọi `attrs.setSize(...)` hay thay đổi giá trị `attrs.lastModifiedTime()` để sửa file. Nếu cần đặt thời điểm sửa, có API riêng như `Files.setLastModifiedTime` và các file-attribute view phù hợp, chịu khả năng hỗ trợ của provider.
+`BasicFileAttributes` has no methods for writing contents or updating all attributes. You cannot call `attrs.setSize(...)` or mutate `attrs.lastModifiedTime()` to modify a file. If you need to set the modification time, separate APIs such as `Files.setLastModifiedTime` and appropriate file-attribute views exist, subject to provider support.
 
-### 2.1. Metadata không phải nội dung
+### 2.1. Metadata Is Not Content
 
-Một tệp ảnh có thể có:
+An image file may have:
 
 ```text
 name: avatar.png
 type: regular file
 size: 12345 bytes
 lastModifiedTime: 2026-...
-content: [các byte nhị phân của ảnh]
+content: [binary bytes of the image]
 ```
 
-`BasicFileAttributes` cung cấp loại tệp, độ dài và timestamp, **không cung cấp mảng byte của ảnh**. Nếu cần nội dung nhỏ có giới hạn, có thể dùng `Files.readAllBytes`; với nội dung lớn, dùng stream. Hai nhóm thao tác có ý nghĩa và chi phí khác nhau.
+`BasicFileAttributes` provides the file type, length, and timestamps, **not the image's byte array**. If bounded small content is needed, `Files.readAllBytes` can be used; for large content, use streams. The two groups of operations have different semantics and costs.
 
-### 2.2. Metadata được xác định theo hệ thống tệp
+### 2.2. Metadata Is Determined by the File System
 
-Cùng một giao diện `BasicFileAttributes` có thể lấy thông tin từ file system nội bộ, ổ đĩa gắn ngoài, network share hoặc provider khác. Không giả định mọi hệ thống đều hỗ trợ **creation time thật**, cùng độ chính xác timestamp hay cùng định dạng file key.
+The same `BasicFileAttributes` interface can retrieve information from a local file system, external drive, network share, or another provider. Do not assume every system supports a **true creation time**, the same timestamp precision, or the same file key format.
 
-## 3. Lời gọi `Files.readAttributes` theo kiểu dữ liệu
+## 3. Typed `Files.readAttributes` Call
 
-Cách đọc phổ biến nhất:
+The most common way to read:
 
 ```java
 BasicFileAttributes attrs =
         Files.readAttributes(path, BasicFileAttributes.class);
 ```
 
-Cần có:
+Required arguments:
 
-- `path`: đối tượng `Path` mà ta muốn quan sát.
-- `BasicFileAttributes.class`: chọn kiểu interface thuộc tính cơ bản.
-- Tham số `LinkOption...` tùy chọn: quy định có theo symbolic link không; mặc định **theo symbolic link** khi áp dụng.
+- `path`: the `Path` object we want to observe.
+- `BasicFileAttributes.class`: selects the basic attribute interface type.
+- Optional `LinkOption...` parameter: specifies whether to follow symbolic links; by default **follows symbolic links** when applicable.
 
-Khai báo phương thức đầy đủ:
+Full method declaration:
 
 ```java
 import java.io.IOException;
@@ -94,11 +94,11 @@ static BasicFileAttributes readBasic(Path path) throws IOException {
 }
 ```
 
-Đây là **phương thức Java đầy đủ để đặt trong một lớp**. Nó không bắt rồi nuốt `IOException`, nên tầng gọi quyết định có retry, báo lỗi, bỏ qua mục tùy chọn hoặc dừng tác vụ.
+This is a **complete Java method to place inside a class**. It does not catch and swallow `IOException`, so the caller decides whether to retry, report an error, skip an optional entry, or stop the task.
 
-### 3.1. Vì sao chọn `BasicFileAttributes.class`?
+### 3.1. Why Choose `BasicFileAttributes.class`?
 
-Kiểu trả về là một object triển khai interface `BasicFileAttributes`. Bạn có thể truy cập các phương thức chuẩn với **kiểm tra kiểu lúc biên dịch**:
+The return type is an object implementing the `BasicFileAttributes` interface. You can access standard methods with **compile-time type checking**:
 
 ```java
 long bytes = attrs.size();
@@ -106,38 +106,38 @@ boolean isFile = attrs.isRegularFile();
 boolean isDir = attrs.isDirectory();
 ```
 
-Đó là API **typed**. Ngoài ra, `Files.readAttributes(path, "basic:size,lastModifiedTime")` có overload nhận chuỗi tên thuộc tính và trả `Map<String,Object>`. Overload chuỗi hữu ích khi cần chọn trường động, nhưng phải xử lý key/type runtime. Với tác vụ cần **nhóm thuộc tính cơ bản**, overload kiểu `BasicFileAttributes.class` thường rõ ràng và ít lỗi ép kiểu hơn.
+That is the **typed** API. In addition, `Files.readAttributes(path, "basic:size,lastModifiedTime")` has an overload taking a string of attribute names and returning `Map<String,Object>`. The string overload is useful when fields must be chosen dynamically, but requires handling keys/types at runtime. For tasks needing the **basic attribute group**, the `BasicFileAttributes.class` overload is usually clearer and less prone to casting errors.
 
-### 3.2. Đọc nhiều trường không bảo đảm snapshot nguyên tử
+### 3.2. Reading Multiple Fields Does Not Guarantee an Atomic Snapshot
 
-`Files.readAttributes` có thể giảm việc tự gọi từng API riêng, nhưng **không có lời bảo đảm tuyệt đối rằng mọi trường được đọc nguyên tử cùng một thời điểm** trên mọi provider. Một tiến trình khác có thể đang sửa file, và việc đọc có thể dùng nhiều thao tác bên dưới tùy hệ thống.
+`Files.readAttributes` can reduce calling separate individual APIs, but **there is no absolute guarantee that all fields are read atomically at the exact same instant** across every provider. Another process may be modifying the file, and the read may use multiple underlying operations depending on the system.
 
-Vì vậy:
+Therefore:
 
-- “Tôi đã đọc attrs” **không đồng nghĩa** “file được khóa lại”.
-- `attrs.size()` là giá trị quan sát trong lần đọc, không phải kích thước mãi về sau.
-- Metadata trong object `attrs` không tự cập nhật khi file thay đổi.
-- Nếu cần trạng thái mới, gọi lại `Files.readAttributes` hoặc dùng cơ chế đồng bộ/snapshot phù hợp.
+- “I read `attrs`” **does not mean** “the file is locked”.
+- `attrs.size()` is the value observed during that read, not the size forever after.
+- Metadata inside the `attrs` object does not automatically update when the file changes.
+- If fresh state is needed, call `Files.readAttributes` again or use an appropriate synchronization/snapshot mechanism.
 
-## 4. Các phương thức của `BasicFileAttributes`
+## 4. Methods of `BasicFileAttributes`
 
-Interface cung cấp nhóm phương thức chuẩn sau:
+The interface provides the following standard group of methods:
 
-| Phương thức | Kiểu trả về | Ý nghĩa |
+| Method | Return Type | Meaning |
 | --- | --- | --- |
-| `isRegularFile()` | `boolean` | Đối tượng được nhận diện là **tệp thông thường** |
-| `isDirectory()` | `boolean` | Đối tượng được nhận diện là **thư mục** |
-| `isSymbolicLink()` | `boolean` | Đối tượng được nhận diện là **symbolic link** |
-| `isOther()` | `boolean` | Đối tượng thuộc một dạng khác không phải ba loại thông dụng ở trên |
-| `size()` | `long` | Kích thước được file system báo cáo, **đơn vị byte** |
-| `lastModifiedTime()` | `FileTime` | Thời điểm sửa cuối theo provider |
-| `lastAccessTime()` | `FileTime` | Thời điểm truy cập cuối theo provider |
-| `creationTime()` | `FileTime` | Thời điểm tạo theo provider hoặc giá trị thay thế khi không hỗ trợ |
-| `fileKey()` | `Object` | Định danh tệp do provider cung cấp, có thể `null` |
+| `isRegularFile()` | `boolean` | Object is identified as a **regular file** |
+| `isDirectory()` | `boolean` | Object is identified as a **directory** |
+| `isSymbolicLink()` | `boolean` | Object is identified as a **symbolic link** |
+| `isOther()` | `boolean` | Object is of another kind, not one of the three common types above |
+| `size()` | `long` | Size reported by the file system, **in bytes** |
+| `lastModifiedTime()` | `FileTime` | Last modification time according to the provider |
+| `lastAccessTime()` | `FileTime` | Last access time according to the provider |
+| `creationTime()` | `FileTime` | Creation time according to the provider, or a fallback value when unsupported |
+| `fileKey()` | `Object` | Provider-supplied file identifier, which may be `null` |
 
-Đây là metadata **cơ bản**. Những thuộc tính như owner, POSIX permissions, ACL hoặc quyền đọc/ghi theo hệ điều hành **không phải phương thức của `BasicFileAttributes`**; muốn lấy chúng phải dùng những view/API phù hợp khi provider hỗ trợ.
+This is **basic** metadata. Attributes such as owner, POSIX permissions, ACLs, or OS-level read/write permissions **are not methods of `BasicFileAttributes`**; retrieving them requires using appropriate views/APIs when supported by the provider.
 
-### 4.1. Đọc loại tệp
+### 4.1. Reading File Type
 
 ```java
 if (attrs.isRegularFile()) {
@@ -151,21 +151,21 @@ if (attrs.isRegularFile()) {
 }
 ```
 
-Đây là đoạn minh họa khi biến `attrs` đã được đọc. Đừng suy ra rằng chỉ cần phần mở rộng `.txt` hay `.jpg` là có tệp thông thường; tên tệp không quyết định loại đối tượng.
+This is an illustrative snippet when the `attrs` variable has already been read. Do not infer that merely having a `.txt` or `.jpg` extension means an entry is a regular file; the file name does not determine the entry type.
 
-**Quan trọng:** Với chế độ **mặc định theo symbolic link**, `attrs.isRegularFile()` có thể là `true` khi `path` chỉ một symlink tới tệp thường. Muốn hỏi **chính entry link**, dùng `NOFOLLOW_LINKS` (mục 7).
+**Important:** Under the **default symbolic-link-following** mode, `attrs.isRegularFile()` can be `true` when `path` points to a symlink whose target is a regular file. To query the **link entry itself**, use `NOFOLLOW_LINKS` (Section 7).
 
-### 4.2. Kích thước theo byte
+### 4.2. Size in Bytes
 
 ```java
 long bytes = attrs.size();
 ```
 
-`size()` trả số byte được hệ thống tệp báo cho entry, không phải số ký tự của chuỗi Java và không phải lượng bộ nhớ của object `Path`.
+`size()` returns the number of bytes reported by the file system for the entry, not the character count of a Java string and not the memory footprint of the `Path` object.
 
-Với **tệp thông thường**, kết quả thường là kích thước tệp tính bằng byte. Đối với **directory**, **symbolic link khi không theo link** hoặc những file type đặc biệt, giá trị có thể không mang ý nghĩa “số byte nội dung có thể đọc tuần tự”, và tính chính xác phụ thuộc file system/provider. Không dùng `attrs.size()` của mọi loại entry như một lượng payload đáng tin.
+For a **regular file**, the result is typically the file size in bytes. For a **directory**, a **symbolic link when not followed**, or special file types, the value may not mean “number of sequentially readable content bytes”, and exactness depends on the file system/provider. Do not treat `attrs.size()` of every entry type as a reliable payload length.
 
-### 4.3. Metadata thời gian
+### 4.3. Time Metadata
 
 ```java
 java.nio.file.attribute.FileTime modified =
@@ -176,11 +176,11 @@ java.nio.file.attribute.FileTime created =
         attrs.creationTime();
 ```
 
-Ba phương thức trả các object `FileTime`, **không** phải `java.util.Date`. Không dùng `Date` cũ khi không cần; trên Java hiện đại, `FileTime.toInstant()` giúp làm việc với `java.time.Instant`.
+These three methods return `FileTime` objects, **not** `java.util.Date`. Do not use legacy `Date` unnecessarily; in modern Java, `FileTime.toInstant()` helps work with `java.time.Instant`.
 
-Điều cần lưu ý: hệ thống tệp có thể **không hỗ trợ** thời gian truy cập/tạo hoặc chỉ hỗ trợ độ phân giải giới hạn. Khi không hỗ trợ, provider có thể trả **giá trị mặc định hoặc thay thế**; `creationTime()` không phải bằng chứng đáng tin tuyệt đối về thời điểm người dùng “tạo file” trên mọi thiết bị.
+Keep in mind: a file system may **not support** access/creation times or may only support limited resolution. When unsupported, a provider may return a **default or fallback value**; `creationTime()` is not infallible proof of when a user “created a file” on every device.
 
-### 4.4. Định danh file từ provider
+### 4.4. Provider File Identifier
 
 ```java
 Object key = attrs.fileKey();
@@ -189,19 +189,19 @@ if (key != null) {
 }
 ```
 
-`fileKey()` trả một `Object` theo provider, **có thể là `null`**. Không ép cố định sang `Long`/`String` hay lưu `key.toString()` làm mã ID đa nền tảng.
+`fileKey()` returns a provider-specific `Object`, **which may be `null`**. Do not unconditionally cast it to `Long`/`String` or store `key.toString()` as a cross-platform ID.
 
-File key có thể hữu ích để hỗ trợ phân biệt đối tượng hoặc phát hiện vòng trong một số cách duyệt file system. Nhưng nó không phải UUID toàn cầu, không đảm bảo tồn tại, không phải mã nghiệp vụ của tài liệu, và có thể thay đổi hoặc được tái sử dụng khi đối tượng bị xóa/thay thế.
+A file key can be helpful for distinguishing objects or detecting cycles in certain file-system traversals. However, it is not a global UUID, is not guaranteed to exist, is not a business document ID, and may change or be reused when an object is deleted or replaced.
 
-## 5. Bài toán thực tế: byte, UTF-16 và Unicode code point khác nhau
+## 5. Practical Case: Bytes, UTF-16, and Unicode Code Points Differ
 
-Một ví dụ có thể làm lộ sai lầm khi dùng `String.length()` làm kích thước tệp.
+An example can expose the mistake of using `String.length()` as file size.
 
-Giả sử nội dung là `A😀B`, được ghi bằng UTF-8. Nó có:
+Suppose the content is `A😀B`, written in UTF-8. It has:
 
-- **3 Unicode code point:** `A`, biểu tượng mặt cười, `B`.
-- **4 đơn vị UTF-16** trong `String.length()` của Java (emoji dùng một cặp surrogate).
-- **6 byte UTF-8** trên đĩa: `A` = 1 byte, emoji = 4 byte, `B` = 1 byte.
+- **3 Unicode code points:** `A`, smiling face emoji, `B`.
+- **4 UTF-16 units** in Java's `String.length()` (the emoji uses a surrogate pair).
+- **6 UTF-8 bytes** on disk: `A` = 1 byte, emoji = 4 bytes, `B` = 1 byte.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -212,27 +212,27 @@ int points = content.codePointCount(0, units);       // 3
 int utf8Bytes = content.getBytes(StandardCharsets.UTF_8).length; // 6
 ```
 
-Đây là đoạn minh họa có thể đặt trong phương thức. Khi nội dung đó được ghi **chính xác** bằng UTF-8 mà không có header bổ sung hoặc byte khác, `BasicFileAttributes.size()` của file mới tạo sẽ báo **6 byte** trên provider thông thường.
+This is an illustrative snippet that can be placed inside a method. When that content is written **exactly** in UTF-8 with no extra header or other bytes, `BasicFileAttributes.size()` on the newly created file will report **6 bytes** on standard providers.
 
-### Vì sao dùng `long`?
+### Why Use `long`?
 
-Tệp có thể lớn hơn giới hạn `int`. `size()` trả `long`, giúp mô tả những kích thước lớn mà không tràn kiểu `int`. Nhưng điều đó **không có nghĩa** mọi tệp lớn có thể đọc vào một `byte[]`; mảng Java vẫn có giới hạn kích thước và bộ nhớ.
+Files can be larger than the `int` limit. `size()` returns `long`, allowing large sizes to be represented without `int` overflow. However, that **does not mean** every large file can be read into a single `byte[]`; Java arrays still have size and memory limits.
 
-Với nội dung lớn, dùng streaming hoặc file-channel phù hợp; không gọi `Files.readAllBytes` trên file nhiều gigabyte chỉ vì `size()` chứa được giá trị lớn.
+For large content, use streaming or an appropriate file channel; do not call `Files.readAllBytes` on a multi-gigabyte file just because `size()` holds a large value.
 
-### Kích thước logic và kích thước đã chiếm trên ổ đĩa
+### Logical Size vs. Occupied Disk Space
 
-`attrs.size()` không phải cách chuẩn để hỏi chính xác **số block vật lý chiếm trên ổ**; filesystem có thể nén, dùng sparse file, dedup hoặc cơ chế phân bổ khác. Cần tách:
+`attrs.size()` is not the canonical way to ask for the exact **physical blocks occupied on disk**; a file system may compress, use sparse files, deduplicate, or use other allocation mechanisms. Separate:
 
-- **Kích thước logic theo byte:** quan sát qua `BasicFileAttributes.size()`.
-- **Dung lượng lưu trữ thực tế:** phụ thuộc filesystem, không được suy trực tiếp từ `size()`.
-- **Độ dài văn bản/chuỗi:** phụ thuộc encoding và cách đếm ký tự.
+- **Logical size in bytes:** observed via `BasicFileAttributes.size()`.
+- **Actual storage consumption:** depends on the file system, not directly inferred from `size()`.
+- **Text/string length:** depends on encoding and character counting rules.
 
-## 6. `FileTime`: đọc thời gian sửa, truy cập và tạo
+## 6. `FileTime`: Reading Modification, Access, and Creation Times
 
 ### 6.1. `lastModifiedTime()`
 
-`lastModifiedTime()` mô tả thời điểm lần sửa cuối theo metadata mà provider trả về. Dùng khi ứng dụng cần hiển thị “sửa lần cuối”, lập chỉ mục sơ bộ hoặc quyết định có nên kiểm tra lại một file.
+`lastModifiedTime()` describes the last modification timestamp according to metadata returned by the provider. Use it when an application needs to display “last modified”, perform preliminary indexing, or decide whether to re-check a file.
 
 ```java
 import java.time.Instant;
@@ -243,51 +243,51 @@ static Instant modifiedInstant(BasicFileAttributes attrs) {
 }
 ```
 
-Đây là **phương thức hoàn chỉnh đặt trong lớp**. `Instant` mô tả một mốc thời gian, không phụ thuộc múi giờ hiển thị. Khi cần hiển thị giờ địa phương, dùng `ZoneId` và formatter ở tầng giao diện; đừng giả định chuỗi in ra của timestamp sẽ giống nhau nếu file được tạo vào các thời điểm khác nhau.
+This is a **complete method to place in a class**. `Instant` represents a point on the timeline, independent of display time zone. When local time display is needed, use `ZoneId` and a formatter at the UI layer; do not assume printed timestamp strings will match if files are created at different instants.
 
 ### 6.2. `lastAccessTime()`
 
-`lastAccessTime()` là thời điểm truy cập cuối **nếu hệ thống hỗ trợ và cập nhật**. Một số file system hoặc cấu hình tối ưu hiệu năng có thể trì hoãn/giới hạn cập nhật access time. Vì vậy không thể kết luận “file chưa từng được truy cập” chỉ vì giá trị không thay đổi trong bài kiểm tra ngắn.
+`lastAccessTime()` is the last access timestamp **if the system supports and updates it**. Some file systems or performance-oriented configurations delay or restrict access-time updates. Therefore, you cannot conclude “the file was never accessed” merely because the value did not change during a short test.
 
 ### 6.3. `creationTime()`
 
-`creationTime()` biểu diễn thời điểm tạo **khi provider hỗ trợ**. Không phải filesystem nào cũng ghi nhận timestamp tạo theo cùng ý nghĩa; Java có thể nhận giá trị thay thế theo hợp đồng. Sao chép hoặc khôi phục file từ backup cũng có thể làm thay đổi các thời điểm theo cách không giống kỳ vọng của người dùng.
+`creationTime()` represents the creation time **when supported by the provider**. Not every file system records a creation timestamp with the same meaning; Java may receive a fallback value under the API contract. Copying or restoring a file from backup can also change timestamps in ways users might not expect.
 
-**Không thiết kế quy tắc pháp lý/nghiệp vụ quan trọng chỉ dựa vào `creationTime()` của filesystem.** Nếu ứng dụng cần thời điểm tạo một bản ghi nghiệp vụ, thường nên lưu trường `createdAt` riêng trong cơ sở dữ liệu đáng tin cùng quy trình ghi nhận được kiểm soát.
+**Do not design critical legal or business rules relying solely on the file system's `creationTime()`.** If an application needs the creation timestamp of a business record, it should generally store a separate `createdAt` field in a trusted database under a controlled recording workflow.
 
-### 6.4. Độ phân giải và cách so sánh
+### 6.4. Resolution and Comparison
 
-Hai tệp được ghi gần nhau không nhất thiết có hai timestamp khác nhau: provider có thể làm tròn hoặc chỉ ghi đến một độ phân giải nhất định. Khi cập nhật file, một lần `lastModifiedTime()` mới cũng không phải cơ chế phát hiện mọi thay đổi nội dung 100%.
+Two files written close together do not necessarily have distinct timestamps: a provider may round or record only to a certain granularity. When updating a file, a new `lastModifiedTime()` is also not a 100% reliable mechanism for detecting every content change.
 
-Để kiểm tra nội dung một cách chính xác hơn, hãy cân nhắc so byte, hash/digest và quy trình đọc nhất quán; **kích thước + timestamp** thường chỉ là heuristic để bỏ qua công việc không cần thiết trong cache/indexer, không phải chữ ký xác thực nội dung.
+To check contents more accurately, consider byte comparison, hashes/digests, and a consistent reading workflow; **size + timestamp** is usually only a heuristic to skip unnecessary work in caches or indexers, not a content-verification signature.
 
-### 6.5. Không tự sửa metadata chỉ bằng object đã đọc
+### 6.5. Do Not Try to Modify Metadata Only Through the Read Object
 
-`BasicFileAttributes` là giao diện **đọc**. `FileTime` được trả là giá trị thông tin; việc tính toán `modified.toInstant()` hay giữ tham chiếu trong chương trình **không cập nhật file**.
+`BasicFileAttributes` is a **read** interface. The returned `FileTime` is an informational value; computing `modified.toInstant()` or keeping references in your program **does not update the file**.
 
-Khi thực sự cần thay thời điểm sửa cuối:
+When you actually need to change the last modification time:
 
 ```java
 Files.setLastModifiedTime(path,
         java.nio.file.attribute.FileTime.fromMillis(0L));
 ```
 
-Đây là minh họa trong phương thức khai báo `throws IOException`; chỉ dùng trên **file do ứng dụng được phép sửa**. File system có thể có độ phân giải/giới hạn timestamp khác nhau, và việc đặt thời gian cũng có thể bị từ chối. Không sửa metadata của file người dùng chỉ để “kiểm tra API”.
+This is an illustration inside a method declaring `throws IOException`; use it only on **files the application is authorized to modify**. File systems can have different timestamp resolutions and ranges, and setting the time may also be rejected. Do not modify metadata of user files merely to “test the API”.
 
-## 7. Symbolic link: mặc định theo link hay đọc chính link?
+## 7. Symbolic Links: Follow Links by Default or Read the Link Itself?
 
-Câu hỏi “đây là file hay symlink?” không thể trả lời đúng nếu bỏ qua **`LinkOption`**.
+The question “is this a file or a symlink?” cannot be answered accurately without considering **`LinkOption`**.
 
-### 7.1. Mặc định: theo symbolic link khi áp dụng
+### 7.1. Default: Follow Symbolic Links When Applicable
 
 ```java
 BasicFileAttributes followed =
         Files.readAttributes(path, BasicFileAttributes.class);
 ```
 
-Khi `path` là symbolic link hợp lệ trỏ tới một file thường, mặc định `followed` có thể cung cấp thuộc tính **đối tượng đích**, và `followed.isRegularFile()` là `true`. Không nên mặc định `followed.isSymbolicLink()` cũng sẽ là `true` chỉ vì **đường dẫn** ban đầu đi qua symlink.
+When `path` is a valid symbolic link pointing to a regular file, by default `followed` can provide attributes of the **target object**, and `followed.isRegularFile()` is `true`. Do not assume `followed.isSymbolicLink()` will also be `true` merely because the initial **path** traverses a symlink.
 
-### 7.2. Không theo symbolic link: `NOFOLLOW_LINKS`
+### 7.2. Do Not Follow Symbolic Links: `NOFOLLOW_LINKS`
 
 ```java
 import java.nio.file.LinkOption;
@@ -297,25 +297,25 @@ BasicFileAttributes linkItself =
                 LinkOption.NOFOLLOW_LINKS);
 ```
 
-Ở đây provider được yêu cầu đọc thuộc tính **chính entry symbolic link** khi đường dẫn đại diện một link. Nếu là symbolic link thông thường, `linkItself.isSymbolicLink()` có thể là `true`.
+Here the provider is asked to read attributes of **the symbolic link entry itself** when the path represents a link. If it is a regular symbolic link, `linkItself.isSymbolicLink()` can be `true`.
 
-| Tình huống | Đọc mặc định | Đọc với `NOFOLLOW_LINKS` |
+| Scenario | Default Read | Read with `NOFOLLOW_LINKS` |
 | --- | --- | --- |
-| `path` là file thường | Thuộc tính file | Thuộc tính file |
-| `path` là directory bình thường | Thuộc tính directory | Thuộc tính directory |
-| `path` là symlink tới file | Thường thuộc tính file đích | Thường thuộc tính link |
-| `path` là symlink tới directory | Thường thuộc tính directory đích | Thường thuộc tính link |
-| `path` là symlink đứt (target thiếu) | Có thể thất bại do không có target | Có thể đọc được chính link nếu provider hỗ trợ |
+| `path` is a regular file | File attributes | File attributes |
+| `path` is a normal directory | Directory attributes | Directory attributes |
+| `path` is a symlink to a file | Usually target file attributes | Usually link attributes |
+| `path` is a symlink to a directory | Usually target directory attributes | Usually link attributes |
+| `path` is a broken symlink (missing target) | May fail due to missing target | May read the link itself if provider supports it |
 
-**Không mặc định mọi OS có quyền tạo symbolic link hoặc mọi file-system provider hỗ trợ cùng hành vi.** Trên một số môi trường, tạo symlink cần quyền cụ thể; vì vậy chương trình chạy độc lập ở mục 12 không ép tạo symlink để giữ kiểm thử ổn định.
+**Do not assume every OS grants permission to create symbolic links or every file-system provider supports the same behavior.** In some environments, creating symlinks requires specific privileges; therefore the standalone program in Section 12 does not force symlink creation to keep tests stable.
 
-### 7.3. Kích thước symlink không phải kích thước file đích
+### 7.3. Symlink Size Is Not Target File Size
 
-Khi dùng `NOFOLLOW_LINKS`, `size()` của symbolic link (nếu được provider báo) có thể là kích thước biểu diễn của link, **không phải dung lượng nội dung file mà link trỏ đến**. Đừng dùng size đó để làm quota cho nội dung target khi mở theo link sau đó.
+When using `NOFOLLOW_LINKS`, the `size()` of a symbolic link (if reported by the provider) may be the representation size of the link, **not the content size of the file the link points to**. Do not use that size as a quota check for the target content when opening through the link later.
 
-### 7.4. Bảo mật: `NOFOLLOW_LINKS` khi đọc metadata không phải sandbox hoàn chỉnh
+### 7.4. Security: `NOFOLLOW_LINKS` on Metadata Reads Is Not a Complete Sandbox
 
-Một lời gọi:
+A call:
 
 ```java
 BasicFileAttributes checked =
@@ -323,11 +323,11 @@ BasicFileAttributes checked =
                 LinkOption.NOFOLLOW_LINKS);
 ```
 
-chỉ quan sát metadata của đối tượng tại thời điểm gọi. Nó **không khóa** đối tượng. Nếu tiến trình khác có quyền thay đổi directory/link giữa lần kiểm tra và lần mở file, hệ thống vẫn có rủi ro *time-of-check to time-of-use* (TOCTOU). Khi path đến từ dữ liệu không tin cậy, cần thiết kế kiểm soát root, quyền, symlink, cơ chế mở file và mô hình đe dọa; không xem một phép kiểm tra metadata là bảo vệ toàn diện.
+only observes the object's metadata at the time of the call. It **does not lock** the object. If another process has permission to alter directories or links between checking and opening the file, the system still faces a *time-of-check to time-of-use* (TOCTOU) risk. When paths come from untrusted input, design root containment, permissions, symlink handling, file-opening mechanisms, and threat models; do not treat a single metadata check as comprehensive protection.
 
-## 8. `fileKey()`: có giá trị nhưng không phải ID nghiệp vụ
+## 8. `fileKey()`: Useful, but Not a Business ID
 
-`BasicFileAttributes.fileKey()` trả về một object mà **file-system provider** dùng để mô tả định danh file, hoặc trả `null` khi không có key phù hợp.
+`BasicFileAttributes.fileKey()` returns an object used by the **file-system provider** to describe a file identifier, or returns `null` when no suitable key is available.
 
 ```java
 Object key = attrs.fileKey();
@@ -338,27 +338,27 @@ if (key == null) {
 }
 ```
 
-Đoạn này minh họa trong phương thức có `attrs`.
+This snippet is illustrative inside a method that has `attrs`.
 
-Một số hệ thống có thể dùng các thành phần như device/inode hoặc file ID nội bộ; nhưng code ứng dụng **không được ép giá trị tới kiểu riêng của provider** để phát triển logic chung cho mọi OS.
+Some systems may use components such as device/inode or an internal file ID; however, application code **must not cast the value to a provider-specific type** to build general cross-OS logic.
 
-### Những điều không được suy ra từ file key
+### Things You Must Not Infer from a File Key
 
-- Không khẳng định nó **luôn khác `null`**.
-- Không khẳng định mọi file trong mọi provider có key **duy nhất vĩnh viễn**.
-- Không khẳng định key không đổi sau khi file bị xóa rồi tạo lại cùng tên.
-- Không dùng `key.toString()` làm ID bất biến qua chuyển máy/backup/storage.
-- Không dùng fileKey thay cho cơ chế phân quyền hoặc nhận dạng file đáng tin trong mọi tình huống.
+- Do not assume it is **always non-`null`**.
+- Do not assume every file in every provider has a **permanently unique** key.
+- Do not assume the key stays unchanged after a file is deleted and recreated with the same name.
+- Do not use `key.toString()` as an immutable ID across machines, backups, or storage migrations.
+- Do not use `fileKey` as a substitute for authorization or reliable file identification in all situations.
 
-Nếu yêu cầu là “hai đường dẫn hiện đang trỏ cùng tệp?” và được phép truy cập file system, `Files.isSameFile(a,b)` phù hợp hơn việc tự so file key không biết quy tắc provider. `Files.isSameFile` có thể thực hiện I/O và ném `IOException`; kết quả của nó cũng chỉ gắn với trạng thái tại thời điểm kiểm tra.
+If the requirement is “do two paths currently point to the same file?” and file-system access is permitted, `Files.isSameFile(a,b)` is more appropriate than comparing file keys yourself without knowing provider rules. `Files.isSameFile` can perform I/O and throw `IOException`; its result is likewise tied only to the state at check time.
 
-### Tại sao fileKey vẫn hữu ích?
+### Why Is `fileKey` Still Useful?
 
-Trong công cụ duyệt cây có symbolic link, file key có thể hỗ trợ nhận biết một directory đã gặp trong lượt quét; một số implementation traversal dùng thông tin tương đương để phát hiện vòng. Tuy nhiên, khi key thiếu, cần cơ chế/chiến lược khác. Đừng mặc định `fileKey` luôn giải quyết được toàn bộ bài toán vòng liên kết hoặc tính nhất quán của một lượt scan.
+In a directory-tree traversal tool with symbolic links, a file key can help recognize whether a directory has already been visited during a scan; some traversal implementations use equivalent information to detect cycles. However, when keys are absent, a different mechanism or strategy is needed. Do not assume `fileKey` always solves the entire link-cycle problem or scan consistency problem.
 
-## 9. So sánh `readAttributes` với `Files.size`, `isRegularFile` và `getLastModifiedTime`
+## 9. Comparing `readAttributes` with `Files.size`, `isRegularFile`, and `getLastModifiedTime`
 
-Java có những helper để đọc nhanh **một** thuộc tính:
+Java provides helpers to quickly read **a single** attribute:
 
 ```java
 long size = Files.size(path);
@@ -367,28 +367,28 @@ java.nio.file.attribute.FileTime modified =
         Files.getLastModifiedTime(path);
 ```
 
-Các câu lệnh là mã minh họa có `path` kiểu `Path` và xử lý `IOException` khi cần.
+These statements are illustrative code with `path` of type `Path` and `IOException` handling as needed.
 
-| Nhu cầu | API thuận tiện | Cẩn trọng |
+| Need | Convenient API | Caveat |
 | --- | --- | --- |
-| Chỉ cần kích thước một file | `Files.size(path)` | Có thể lỗi I/O; giá trị là quan sát hiện tại |
-| Chỉ hỏi “có là regular file?” | `Files.isRegularFile(path)` | `false` không đồng nghĩa file chắc chắn không tồn tại; lỗi truy cập có thể cho kết quả `false` |
-| Chỉ cần thời điểm sửa cuối | `Files.getLastModifiedTime(path)` | Độ phân giải tùy provider |
-| Cần **nhiều trường cùng một lúc** | `Files.readAttributes(path, BasicFileAttributes.class)` | Chưa bảo đảm snapshot nguyên tử hoặc bớt I/O ở mọi provider |
-| Cần metadata của chính symlink | `readAttributes(..., NOFOLLOW_LINKS)` | Hiểu chính sách link và race |
-| Cần POSIX owner/permissions/ACL | Các attribute view khác được hỗ trợ | Không có trong `BasicFileAttributes` |
+| Need only a file's size | `Files.size(path)` | Can fail with I/O error; value is a current observation |
+| Only asking “is it a regular file?” | `Files.isRegularFile(path)` | `false` does not prove the file definitely does not exist; access errors can yield `false` |
+| Need only last modification time | `Files.getLastModifiedTime(path)` | Resolution depends on the provider |
+| Need **multiple fields together** | `Files.readAttributes(path, BasicFileAttributes.class)` | Does not guarantee an atomic snapshot or reduced I/O on every provider |
+| Need metadata of the symlink itself | `readAttributes(..., NOFOLLOW_LINKS)` | Understand link policy and races |
+| Need POSIX owner/permissions/ACL | Other supported attribute views | Not present in `BasicFileAttributes` |
 
-**Không có một API luôn tốt hơn trong mọi tình huống.** Nếu chỉ cần size, `Files.size` ngắn gọn. Nếu cần size, loại file và nhiều timestamp trong cùng một đoạn code, `BasicFileAttributes` rõ hơn vì các giá trị được nhóm và có kiểu chặt chẽ.
+**No single API is always better in every situation.** If only the size is needed, `Files.size` is concise. If size, file type, and multiple timestamps are needed in the same code block, `BasicFileAttributes` is clearer because values are grouped and strongly typed.
 
-### Lợi ích hiệu năng có điều kiện
+### Conditional Performance Benefit
 
-Truy vấn nhiều thuộc tính trong một lời gọi có thể giảm round trips và hợp lý với file system/network provider. Nhưng không được khẳng định rằng nó **luôn** chỉ tạo một system call. Provider có quyền triển khai chi tiết và có thể đọc thuộc tính bằng nhiều thao tác.
+Querying multiple attributes in one call can reduce round trips and makes sense with file systems and network providers. However, do not claim that it **always** issues only a single system call. A provider owns implementation details and may read attributes using multiple operations.
 
-Tối ưu hiệu năng nên đo trên hệ thống thật: nhiều file trên network share có profile rất khác nhiều file trên SSD cục bộ.
+Performance optimization should be measured on the real target system: many files on a network share have a very different profile from many files on a local SSD.
 
-## 10. Xử lý ngoại lệ khi truy vấn metadata
+## 10. Handling Exceptions When Querying Metadata
 
-Lời gọi đọc metadata có thể thất bại:
+A metadata-reading call can fail:
 
 ```java
 import java.io.IOException;
@@ -402,19 +402,19 @@ static BasicFileAttributes requiredAttributes(Path path)
 }
 ```
 
-Trong Java NIO.2, những ngoại lệ thường gặp bao gồm:
+In Java NIO.2, common exceptions include:
 
-| Loại | Ví dụ tình huống | Gợi ý xử lý |
+| Type | Example Scenario | Handling Hint |
 | --- | --- | --- |
-| `NoSuchFileException` | Đường dẫn hoặc target link không còn tồn tại | Nếu là dữ liệu bắt buộc thì báo thất bại; nếu entry tùy chọn biến mất, có thể bỏ qua theo hợp đồng |
-| `AccessDeniedException` | File system từ chối đọc metadata | Ghi nhận operation, xem chính sách quyền, không tự nâng quyền |
-| `FileSystemException` | Lỗi provider/file system khác | Xem thông tin đường dẫn/reason (có thể `null`) ở log có kiểm soát |
-| `IOException` | Lỗi I/O tổng quát | Giữ cause, xử lý theo chính sách và không giả định subclass cụ thể |
-| `InvalidPathException` | Chuỗi tên không hợp lệ khi tạo `Path` | Lỗi unchecked ở bước parse path, không phải `IOException` của `readAttributes` |
+| `NoSuchFileException` | Path or link target no longer exists | If required data, report failure; if an optional entry vanished, may skip per contract |
+| `AccessDeniedException` | File system denies reading metadata | Record operation, check permission policy, do not escalate privileges |
+| `FileSystemException` | Other provider/file-system error | Inspect path/reason info (may be `null`) in controlled logs |
+| `IOException` | General I/O error | Preserve cause, handle per policy, and do not assume a specific subclass |
+| `InvalidPathException` | Invalid name string when creating `Path` | Unchecked error at path-parsing step, not an `IOException` from `readAttributes` |
 
-Các subclass cụ thể **không được bảo đảm xuất hiện cùng một cách trên mọi provider**. Đừng viết logic dựa vào việc phân tích chuỗi `exception.getMessage()`, vì message có thể khác theo OS/ngôn ngữ hoặc chứa đường dẫn riêng.
+Specific subclasses **are not guaranteed to appear identically across every provider**. Do not write logic that parses `exception.getMessage()`, as messages vary by OS/locale or may contain private paths.
 
-### Ví dụ xử lý tệp không bắt buộc
+### Example Handling an Optional File
 
 ```java
 import java.nio.file.NoSuchFileException;
@@ -428,9 +428,9 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa trong một phương thức có thể ném `IOException` khác**. Không nên bắt hết `IOException` rồi coi mọi lỗi là “file biến mất”, vì mất quyền đọc metadata hoặc hỏng thiết bị không tương đương thiếu file.
+This is an **illustrative snippet inside a method that may throw other `IOException`s**. You should not catch all `IOException` and treat every failure as “file disappeared”, because lacking permission to read metadata or device failure is not equivalent to a missing file.
 
-### Tránh “check-then-act”
+### Avoid “Check-Then-Act”
 
 ```java
 if (Files.exists(path)) {
@@ -439,11 +439,11 @@ if (Files.exists(path)) {
 }
 ```
 
-Mã trên vẫn có thể thất bại giữa hai dòng do file bị xóa hoặc quyền thay đổi. Nếu mục tiêu là đọc metadata, gọi `readAttributes` và xử lý lỗi **ngay tại thao tác thật**. `Files.exists` chỉ là quan sát bổ sung, không phải khóa hay bảo đảm lần gọi tiếp theo.
+The code above can still fail between the two lines if the file is deleted or permissions change. If the goal is to read metadata, call `readAttributes` and handle errors **at the real operation itself**. `Files.exists` is merely an extra observation, not a lock or guarantee for the subsequent call.
 
-## 11. Ứng dụng vào duyệt cây tệp với `FileVisitor`
+## 11. Applying to Tree Traversal with `FileVisitor`
 
-`Files.walkFileTree` từ Java 7 kết hợp tốt với `BasicFileAttributes`. Khi traversal thăm một file, callback `visitFile` nhận sẵn metadata:
+`Files.walkFileTree` from Java 7 pairs well with `BasicFileAttributes`. When traversal visits a file, the `visitFile` callback already receives the metadata:
 
 ```java
 import java.io.IOException;
@@ -478,31 +478,31 @@ static long totalRegularBytes(Path root) throws IOException {
 }
 ```
 
-Đây là **phương thức đầy đủ để đặt trong lớp**; không cần gọi `Files.readAttributes` thêm một lần cho mỗi file trong `visitFile`, vì callback đã nhận `BasicFileAttributes`. Nó cộng kích thước logic của những entry được nhận là regular file trong lần duyệt.
+This is a **complete method to place in a class**; there is no need to call `Files.readAttributes` a second time for each file in `visitFile`, because the callback already receives `BasicFileAttributes`. It sums the logical sizes of entries recognized as regular files during the traversal.
 
-Những giới hạn quan trọng:
+Important limitations:
 
-- Tổng `sum[0]` **không** phải “dung lượng ổ đĩa đã dùng”. Hard links, sparse files hoặc trùng dữ liệu có thể khiến tổng khác dung lượng vật lý.
-- File có thể thay đổi trong lúc quét; tổng không phải snapshot nhất quán tuyệt đối.
-- Nếu một entry bị lỗi khi traversal, `SimpleFileVisitor` mặc định báo lỗi; một chương trình best-effort có thể xử lý riêng `visitFileFailed` nhưng phải đánh dấu kết quả thiếu dữ liệu.
-- `Math.addExact` làm lộ phép cộng `long` bị tràn dưới dạng exception, thay vì âm thầm wrap-around.
-- Không follow symlinks theo mặc định khi dùng `walkFileTree(root, visitor)`. Nếu bật `FOLLOW_LINKS`, phải tính rủi ro vòng liên kết và ảnh hưởng tới cách đếm.
+- The sum `sum[0]` is **not** “occupied disk space”. Hard links, sparse files, or deduplication can make the sum differ from physical space used.
+- Files can change during the scan; the sum is not a strictly consistent snapshot.
+- If an entry fails during traversal, `SimpleFileVisitor` reports the error by default; a best-effort program can handle `visitFileFailed` separately, but must mark the result as incomplete.
+- `Math.addExact` surfaces `long` addition overflow as an exception instead of silently wrapping around.
+- Symlinks are not followed by default when using `walkFileTree(root, visitor)`. If `FOLLOW_LINKS` is enabled, link-cycle risks and counting implications must be accounted for.
 
-Trong một hệ thống quét tệp cần tính toàn vẹn cao, có thể cần quản lý thêm quyền truy cập, chính sách symbolic link, quota, retry và trạng thái partial.
+In a high-integrity file-scanning system, you may also need to manage permissions, symbolic-link policies, quotas, retries, and partial status.
 
-## 12. Chương trình Java 17+ hoàn chỉnh: đọc loại tệp, kích thước byte, thời gian và lỗi thiếu file
+## 12. Complete Java 17+ Program: Reading File Type, Byte Size, Timestamps, and Missing-File Error
 
-Chương trình sau tạo thư mục tạm và một tệp `sample.txt` có nội dung **`A😀B`**. Nó:
+The following program creates a temporary directory and a `sample.txt` file containing **`A😀B`**. It:
 
-1. Ghi tệp mới bằng UTF-8, không dùng tệp có sẵn của người dùng.
-2. Đọc `BasicFileAttributes` của tệp thường và thư mục.
-3. Đọc lại metadata tệp với `LinkOption.NOFOLLOW_LINKS` (với **file thường**, kiểu tệp không đổi).
-4. So sánh `size()` với số byte UTF-8, `Files.size`, độ dài `String` và số Unicode code point.
-5. Xác minh các getter `FileTime` trả object timestamp, **không phụ thuộc** giá trị thời điểm cụ thể.
-6. Thử đọc metadata của tệp không tồn tại và bắt `NoSuchFileException`.
-7. Xóa các tài nguyên tạm trong `finally`.
+1. Writes a new file in UTF-8, without touching any existing user files.
+2. Reads `BasicFileAttributes` of the regular file and the directory.
+3. Reads the file's metadata again with `LinkOption.NOFOLLOW_LINKS` (for a **regular file**, the file type does not change).
+4. Compares `size()` with UTF-8 byte count, `Files.size`, `String` length, and Unicode code-point count.
+5. Verifies that the `FileTime` getters return timestamp objects, **without depending** on specific clock values.
+6. Attempts to read metadata of a nonexistent file and catches `NoSuchFileException`.
+7. Deletes temporary resources in `finally`.
 
-Tạo tệp **`BasicFileAttributesDemo.java`**:
+Create **`BasicFileAttributesDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -599,14 +599,14 @@ public final class BasicFileAttributesDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 BasicFileAttributesDemo.java
 java BasicFileAttributesDemo
 ```
 
-**Stdout chính xác đã được kiểm thử trên file system mặc định Windows:**
+**Exact stdout verified on the default Windows file system:**
 
 ```text
 file regular = true
@@ -624,35 +624,35 @@ missing metadata = NoSuchFileException
 cleanup = done
 ```
 
-### 12.1. Vì sao output không in timestamp thật?
+### 12.1. Why Does Output Not Print Actual Timestamps?
 
-Thời gian tạo/sửa file phụ thuộc lúc chạy, độ chính xác đồng hồ và provider. Nếu in `lastModifiedTime()` rồi dùng một chuỗi ISO cố định làm expected output, unit test sẽ không ổn định. Chương trình chỉ xác minh **object thời gian có mặt**, còn độ chính xác và ý nghĩa là vấn đề riêng cần đánh giá theo provider.
+File creation/modification times depend on runtime, clock precision, and the provider. Printing `lastModifiedTime()` and using a fixed ISO string as expected output would make unit tests flaky. The program only verifies that **timestamp objects are present**, while precision and semantics are separate concerns evaluated per provider.
 
-### 12.2. Vì sao không in `fileKey()`?
+### 12.2. Why Not Print `fileKey()`?
 
-Giá trị file key có thể khác giữa Windows, Linux, network filesystem, và có thể `null`. Nếu in thẳng, output sẽ không ổn định. Bài hướng dẫn **cách kiểm tra nullable và chính sách sử dụng** ở mục 8 thay vì gán một kết quả giả định.
+File key values differ across Windows, Linux, and network file systems, and may be `null`. Printing them directly would make output unstable. Section 8 explains **nullability checks and usage policy** instead of asserting a hypothetical result.
 
-### 12.3. Vì sao `size bytes = 6` nhưng `UTF-16 units = 4`?
+### 12.3. Why Is `size bytes = 6` While `UTF-16 units = 4`?
 
-Nội dung là `A😀B`, encode bằng UTF-8. `BasicFileAttributes` trả số **byte trên file**, Java `String.length()` trả số **UTF-16 code unit**; ký tự emoji tương ứng hai code unit nhưng bốn byte UTF-8. Đây không phải lỗi của filesystem metadata.
+The content is `A😀B`, encoded in UTF-8. `BasicFileAttributes` returns the number of **bytes in the file**, while Java `String.length()` returns the number of **UTF-16 code units**; the emoji corresponds to two code units but four UTF-8 bytes. This is not a bug in file-system metadata.
 
-### 12.4. Vì sao dùng `NOFOLLOW_LINKS` trên file thường?
+### 12.4. Why Use `NOFOLLOW_LINKS` on a Regular File?
 
-Ví dụ có thể chạy được mà **không cần quyền tạo symlink**. `NOFOLLOW_LINKS` trên file thường vẫn trả thuộc tính file thường. Để xác minh sự khác biệt trên symbolic link thật, nên dùng một integration test riêng trong môi trường cho phép tạo link.
+The example can run **without requiring symlink-creation privileges**. `NOFOLLOW_LINKS` on a regular file still returns regular-file attributes. To verify the difference on a real symbolic link, use a separate integration test in an environment that permits creating links.
 
-### 12.5. Vì sao `NoSuchFileException` được kiểm tra?
+### 12.5. Why Is `NoSuchFileException` Checked?
 
-Đọc thuộc tính là một thao tác I/O: tệp `missing.txt` không tồn tại, nên provider mặc định trong test ném `NoSuchFileException`. Test này không nhầm `Files.readAttributes` với một phương thức chỉ phân tích tên `Path`. Trên provider khác, loại `IOException` có thể thay đổi, nên mã production vẫn cần fallback.
+Reading attributes is an I/O operation: `missing.txt` does not exist, so the default provider in the test throws `NoSuchFileException`. This test avoids confusing `Files.readAttributes` with a method that only parses a `Path` name. On other providers, the `IOException` subtype may differ, so production code still needs a fallback.
 
-### 12.6. Giới hạn và dọn dẹp
+### 12.6. Limitations and Cleanup
 
-Mã chỉ tạo và xóa **thư mục tạm do chính chương trình tạo**, không xóa tệp tùy ý của người dùng. Nếu không có quyền truy cập thư mục tạm, disk đầy hoặc tác nhân ngoài can thiệp, chương trình có thể phát sinh `IOException` — đây là điều kiện của môi trường I/O. `finally` giúp cố dọn tài nguyên trong phạm vi đã tạo nhưng không thể khắc phục mọi lỗi xóa do file system.
+The code creates and deletes **only the temporary directory it created**, never arbitrary user files. If temporary directory access is denied, the disk is full, or an external actor interferes, the program can raise `IOException`—which is a normal I/O environment condition. `finally` attempts to clean up created resources within scope, but cannot recover from every file-system deletion failure.
 
-## 13. Các bài toán thực tế với metadata
+## 13. Practical Metadata Use Cases
 
-### 13.1. Kiểm tra loại đầu vào trước khi xử lý
+### 13.1. Checking Entry Type Before Processing
 
-Một ứng dụng chỉ nhận tệp thường:
+An application that accepts only regular files:
 
 ```java
 BasicFileAttributes attrs =
@@ -663,9 +663,9 @@ if (!attrs.isRegularFile()) {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có biến `input` kiểu `Path` và các import tương ứng. Nó giúp **phân loại entry** theo metadata lúc kiểm tra; nếu input không tin cậy, bước kiểm tra không thay thế mở file một cách an toàn vì file có thể bị đổi giữa hai thời điểm.
+This is an illustrative snippet inside a method with `Path input` and appropriate imports. It **classifies the entry** according to metadata at check time; if the input is untrusted, the check does not replace opening the file safely because the file can change between the two instants.
 
-### 13.2. Bộ lọc file nhỏ trước khi đọc nội dung
+### 13.2. Small-File Filter Before Reading Content
 
 ```java
 long threshold = 1024 * 1024;
@@ -673,29 +673,29 @@ BasicFileAttributes attrs =
         Files.readAttributes(input, BasicFileAttributes.class);
 
 if (attrs.isRegularFile() && attrs.size() <= threshold) {
-    // Chỉ là chính sách chọn nhánh; vẫn cần xử lý file thay đổi.
+    // Only a branch-selection policy; still must handle file changes.
 }
 ```
 
-Giới hạn **1 MiB** chỉ là ví dụ do ứng dụng đặt ra, không phải quy định tối ưu bắt buộc của JDK. Nếu cần giới hạn bộ nhớ an toàn trước dữ liệu đối kháng, phải kiểm soát **số byte thực sự đọc** chứ không chỉ dựa vào `size()` quan sát trước.
+The **1 MiB** limit is only an application-chosen example, not a mandatory JDK optimization rule. If safe memory bounds are required against adversarial input, control the **actual bytes read** rather than relying solely on previously observed `size()`.
 
-### 13.3. Cache hoặc indexer dựa trên metadata
+### 13.3. Metadata-Based Cache or Indexer
 
-Có thể lưu `path`, `attrs.size()` và `attrs.lastModifiedTime()` để đánh giá file **có thể** đã thay đổi. Tuy nhiên, do độ phân giải timestamp, việc khôi phục backup, sửa nội dung cùng size hoặc thay thế file, việc **size và modified time không đổi** không bảo đảm nội dung bằng nhau.
+You can store `path`, `attrs.size()`, and `attrs.lastModifiedTime()` to judge whether a file **may** have changed. However, due to timestamp resolution, backup restoration, same-size content edits, or file replacement, **unchanged size and modified time** do not guarantee identical contents.
 
-Nếu nghiệp vụ yêu cầu chính xác, dùng nội dung/digest và quy trình đọc nhất quán. Không lấy `creationTime` hoặc `fileKey` làm bằng chứng vĩnh viễn về danh tính một bản ghi ứng dụng.
+If business logic requires accuracy, use content/digests and a consistent reading workflow. Do not use `creationTime` or `fileKey` as permanent proof of an application record's identity.
 
-### 13.4. Thống kê thư mục
+### 13.4. Directory Statistics
 
-Khi dùng `walkFileTree` và `visitFile(Path, BasicFileAttributes)`, có thể đếm regular files, tổng byte logic và phân loại file type mà không gọi `Files.readAttributes` riêng cho mọi entry. Nếu traversal bỏ nhánh do quota/lỗi, báo cáo cần mang trạng thái **partial**, không tuyên bố đã kiểm kê toàn bộ.
+When using `walkFileTree` and `visitFile(Path, BasicFileAttributes)`, you can count regular files, sum logical bytes, and classify file types without calling `Files.readAttributes` separately for every entry. If traversal skips branches due to quota or errors, the report must carry a **partial** status rather than claiming a complete inventory.
 
-### 13.5. Theo dõi thay đổi
+### 13.5. Watching for Changes
 
-`BasicFileAttributes` là một **lần đọc**, không phải subscription hay file watcher. Nếu cần biết khi tệp thay đổi, có thể xem API `WatchService` hoặc cơ chế theo dõi tương ứng, nhưng vẫn phải thiết kế việc đọc metadata lại, xử lý sự kiện có thể gộp/mất và tính đồng thời. Không mong một `attrs` cũ tự đổi trường khi tệp được sửa.
+`BasicFileAttributes` is a **single read**, not a subscription or file watcher. If you need notifications when files change, consider `WatchService` or an equivalent watching mechanism, while still designing metadata re-reads, coalesced/dropped events, and concurrency handling. Do not expect an old `attrs` object to update its fields automatically when a file is edited.
 
-## 14. Tính an toàn và các cuộc đua trạng thái filesystem
+## 14. Safety and File-System State Races
 
-### 14.1. Metadata chỉ là quan sát tại một thời điểm
+### 14.1. Metadata Is Only an Observation at One Moment
 
 ```java
 BasicFileAttributes attrs =
@@ -706,53 +706,53 @@ if (attrs.isRegularFile()) {
 }
 ```
 
-Đây là mã minh họa trong phương thức có `throws IOException`. Giữa hai lời gọi, một tiến trình khác có thể **thay file bằng directory/symlink**, xóa file hoặc thay nội dung. Việc đã kiểm tra `isRegularFile()` không cam kết `readAllBytes` sẽ đọc cùng một đối tượng.
+This is illustrative code inside a method declaring `throws IOException`. Between the two calls, another process could **replace the file with a directory/symlink**, delete the file, or alter its contents. Checking `isRegularFile()` does not guarantee `readAllBytes` will read the same object.
 
-Với dữ liệu nội bộ đáng tin cậy, mẫu có thể hữu ích như một điều kiện hợp lý. Với đường dẫn **không tin cậy hoặc có tác nhân đối kháng**, cần thiết kế kiểm soát quyền, root, symlink, cách mở file và ownership phù hợp thay vì coi metadata pre-check là hàng rào bảo mật.
+With trusted internal data, this pattern can be useful as a reasonable condition. With **untrusted paths or adversarial actors**, design proper permission, root, symlink, file-opening, and ownership controls rather than treating a metadata pre-check as a security barrier.
 
-### 14.2. Khi đối tượng thay đổi ngay giữa các metadata read
+### 14.2. When an Object Changes Between Metadata Reads
 
-Hai lần gọi `Files.readAttributes` có thể trả hai kết quả khác nhau. Ví dụ kích thước lúc kiểm tra khác kích thước lúc xử lý — đây là trạng thái bình thường của hệ thống tệp đang được cập nhật, không nhất thiết là bug của `BasicFileAttributes`.
+Two calls to `Files.readAttributes` can return different results. For instance, the size at check time may differ from the size at processing time—this is normal on a changing file system, not necessarily a `BasicFileAttributes` bug.
 
-Nếu ứng dụng cần snapshot nhất quán để backup, phải dựa vào cơ chế đồng bộ, filesystem snapshot hoặc chiến lược xác minh được thiết kế. Một object metadata không tự cô lập hoặc khóa dữ liệu trên đĩa.
+If an application needs a consistent snapshot for backup, it must rely on synchronization, file-system snapshots, or a designed verification strategy. A metadata object does not isolate or lock data on disk.
 
-### 14.3. Metadata và quyền truy cập
+### 14.3. Metadata and Access Permissions
 
-Không suy ra chỉ vì đọc được metadata thì chương trình cũng có quyền đọc **nội dung** tệp hoặc ghi vào thư mục đó. Các quyền có thể khác; chính sách OS, ACL, mount hoặc provider có thể từ chối một thao tác dù một thao tác trước thành công.
+Do not infer that simply because metadata is readable, the program also has permission to read the file's **contents** or write to that directory. Permissions can differ; OS policies, ACLs, mounts, or providers may deny one operation even though an earlier one succeeded.
 
-Khi trả lỗi ra UI, đừng hiện absolute path của server hoặc stack trace cho mọi người dùng. Thông báo nên nêu thao tác thất bại ở mức an toàn; log kỹ thuật có kiểm soát có thể dùng tên exception, operation/correlation ID và dữ liệu đường dẫn đã che theo chính sách.
+When returning errors to the UI, do not expose server absolute paths or stack traces to arbitrary users. Messages should state the failed operation at a safe level; controlled technical logs can include the exception name, operation/correlation ID, and path data masked per policy.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Vấn đề | Cách xử lý |
+| Mistake | Problem | Fix |
 | --- | --- | --- |
-| Nhầm `Path.of` với thao tác đọc metadata | `Path` chỉ là giá trị tên | Gọi `Files.readAttributes` và xử lý I/O |
-| Dùng `String.length()` để đo kích thước file UTF-8 | Đếm UTF-16, không phải byte | Dùng `attrs.size()` hoặc số byte mã hóa thật |
-| Coi `size()` của directory/link là số byte nội dung file | Không có ý nghĩa thống nhất như file thường | Kiểm tra loại entry và hợp đồng provider |
-| Nghĩ `readAttributes` luôn là snapshot nguyên tử | Provider có thể đọc dữ liệu nhiều bước | Xử lý file biến động và đồng bộ khi cần |
-| Cho rằng `lastAccessTime()` cập nhật sau mọi lần đọc | Filesystem có thể trì hoãn/không hỗ trợ | Xác định khả năng môi trường |
-| Xem `creationTime()` luôn là ngày tạo thật | Provider có thể dùng fallback | Lưu createdAt nghiệp vụ riêng nếu cần |
-| So timestamp bằng chuỗi local time không có timezone | Dễ sai do định dạng/zone/độ phân giải | Dùng `FileTime`/`Instant`, format ở UI |
-| Dùng `fileKey().toString()` làm ID toàn cầu | Có thể `null`, tái dùng, provider-dependent | Dùng ID nghiệp vụ riêng |
-| Quên `NOFOLLOW_LINKS` khi muốn biết entry có là symlink | Mặc định có thể theo link tới target | Gọi `readAttributes(..., NOFOLLOW_LINKS)` |
-| Nghĩ `NOFOLLOW_LINKS` là chống TOCTOU toàn diện | File có thể thay đổi sau kiểm tra | Thiết kế mở file/ownership an toàn |
-| Nghĩ `Files.isRegularFile(path) == false` nghĩa là không có file | Có thể không xác định được metadata | Xử lý `readAttributes`/`IOException` khi cần lý do |
-| Chỉ catch `IOException` rồi thông báo “file missing” | Nhiều lỗi I/O khác thiếu file | Phân biệt subclass và giữ fallback |
-| Dùng `Files.exists` trước rồi bỏ qua exception từ read | Race giữa hai lời gọi | Xử lý ngoại lệ tại thao tác thực tế |
-| Dùng `size + modifiedTime` như hash bảo toàn nội dung | File thay đổi mà metadata vẫn có thể giống | So nội dung/hash khi cần chính xác |
-| Gọi `readAllBytes` chỉ vì `size` hiện tại nhỏ | File có thể lớn lên, heap có giới hạn | Streaming và quota thực đọc |
-| Đọc lại attrs từng file trong `visitFile` dù callback đã có | I/O dư thừa hoặc quan sát hai thời điểm | Dùng `BasicFileAttributes attrs` được cung cấp |
-| Cố test creationTime bằng một thời điểm cố định sau khi tạo file | Time phụ thuộc OS/đồng hồ | Kiểm tra kiểu/quan hệ, test môi trường riêng |
-| Ép fileKey sang kiểu nội bộ của Windows/Linux | Mã không khả chuyển | Dùng giao diện `Object`, kiểm tra `null` |
-| Xem quyền truy cập metadata là quyền truy cập nội dung | Chính sách đọc/ghi khác nhau | Xử lý quyền ở I/O thật |
+| Confusing `Path.of` with reading metadata | `Path` is only a name value | Call `Files.readAttributes` and handle I/O |
+| Using `String.length()` to measure UTF-8 file size | Counts UTF-16 units, not bytes | Use `attrs.size()` or actual encoded byte count |
+| Treating `size()` of a directory/link as file content bytes | Does not share regular-file semantics | Check entry type and provider contract |
+| Assuming `readAttributes` is always an atomic snapshot | Provider may read fields in multiple steps | Handle mutating files and synchronize when needed |
+| Assuming `lastAccessTime()` updates after every read | File system may delay or disable updates | Check environment capabilities |
+| Treating `creationTime()` as always the true creation date | Provider may return a fallback | Store a separate business `createdAt` if needed |
+| Comparing timestamps using local time strings without timezone | Error-prone across formats/zones/resolution | Use `FileTime`/`Instant`, format at UI |
+| Using `fileKey().toString()` as a global ID | May be `null`, reused, provider-dependent | Use a dedicated business ID |
+| Forgetting `NOFOLLOW_LINKS` when checking if an entry is a symlink | Default may follow link to target | Call `readAttributes(..., NOFOLLOW_LINKS)` |
+| Thinking `NOFOLLOW_LINKS` completely prevents TOCTOU | File may change after check | Design safe file opening and ownership |
+| Thinking `Files.isRegularFile(path) == false` means no file exists | Metadata may be indeterminable | Handle `readAttributes`/`IOException` when reason matters |
+| Catching `IOException` and reporting “file missing” | Many I/O errors differ from missing files | Distinguish subclasses and keep fallback |
+| Calling `Files.exists` first and ignoring read exceptions | Race between the two calls | Handle exceptions at the actual operation |
+| Using `size + modifiedTime` as a content-integrity hash | File may change while metadata matches | Compare contents/hash when accuracy matters |
+| Calling `readAllBytes` just because current `size` is small | File can grow, heap is bounded | Use streaming and actual read quotas |
+| Re-reading attrs per file inside `visitFile` when callback provides them | Redundant I/O or observing two instants | Use the provided `BasicFileAttributes attrs` |
+| Testing `creationTime` against a fixed point after file creation | Time depends on OS/clock | Check types/relationships, test provider separately |
+| Casting `fileKey` to Windows/Linux internal types | Unportable code | Use `Object` interface and check for `null` |
+| Treating metadata access permission as content access permission | Read/write policies differ | Handle permissions at actual I/O |
 
-## 16. Bài tập thực hành và đáp án
+## 16. Practice Exercises and Answers
 
-### Bài 1 — Đọc hai trường metadata
+### Exercise 1 — Reading Two Metadata Fields
 
-Hãy lấy loại tệp và kích thước từ `Path path` bằng một lời gọi typed API.
+Retrieve the file type and size from `Path path` in a single typed API call.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 BasicFileAttributes attrs =
@@ -762,93 +762,93 @@ boolean regular = attrs.isRegularFile();
 long sizeBytes = attrs.size();
 ```
 
-Đặt trong phương thức có `Path path` và `throws IOException`. `sizeBytes` biểu diễn byte, không phải số ký tự.
+Place inside a method with `Path path` and `throws IOException`. `sizeBytes` represents bytes, not character count.
 
-### Bài 2 — Phân biệt byte và ký tự
+### Exercise 2 — Distinguishing Bytes and Characters
 
-Một tệp được ghi chính xác UTF-8 với nội dung `A😀B`. `attrs.size()`, `content.length()` và số Unicode code point dự kiến bằng bao nhiêu?
+A file is written strictly in UTF-8 with content `A😀B`. What are the expected `attrs.size()`, `content.length()`, and Unicode code-point count?
 
-**Đáp án:** `6` byte, `4` đơn vị UTF-16 và `3` code point. Emoji chiếm bốn byte UTF-8 và hai đơn vị UTF-16.
+**Answer:** `6` bytes, `4` UTF-16 units, and `3` code points. The emoji takes four UTF-8 bytes and two UTF-16 code units.
 
-### Bài 3 — Symlink tới file thường
+### Exercise 3 — Symlink to a Regular File
 
-Một `Path` là symbolic link tới file thường. Vì sao `Files.readAttributes(path, BasicFileAttributes.class).isRegularFile()` có thể là `true` mà `NOFOLLOW_LINKS` lại cho `isSymbolicLink()`?
+A `Path` is a symbolic link to a regular file. Why can `Files.readAttributes(path, BasicFileAttributes.class).isRegularFile()` be `true` while `NOFOLLOW_LINKS` gives `isSymbolicLink()`?
 
-**Đáp án:** Lời gọi mặc định có thể **theo link tới đối tượng đích**, còn `NOFOLLOW_LINKS` yêu cầu metadata của **entry link**. Hai lời gọi trả lời hai câu hỏi khác nhau.
+**Answer:** The default call can **follow the link to the target object**, whereas `NOFOLLOW_LINKS` requests metadata of **the link entry itself**. The two calls answer two different questions.
 
-### Bài 4 — File key thiếu
+### Exercise 4 — Missing File Key
 
-`attrs.fileKey()` trả `null`. Có phải code Java bị lỗi?
+`attrs.fileKey()` returns `null`. Is the Java code buggy?
 
-**Đáp án:** Không. `fileKey()` theo hợp đồng có thể trả `null` khi provider không cung cấp key. Không dereference hoặc ép kiểu khi chưa kiểm tra.
+**Answer:** No. By contract, `fileKey()` can return `null` when the provider does not supply a key. Do not dereference or cast it without checking.
 
-### Bài 5 — Thời điểm tạo file
+### Exercise 5 — File Creation Time
 
-Ứng dụng dùng `attrs.creationTime()` để quyết định tài khoản có tạo một tài liệu trước một hạn pháp lý không. Có đủ tin cậy không?
+An application uses `attrs.creationTime()` to decide whether an account created a document before a legal deadline. Is that reliable enough?
 
-**Đáp án:** Không nên. Timestamp của filesystem có thể không được hỗ trợ đúng, có fallback, thay đổi khi restore/copy và bị ảnh hưởng cấu hình/provider. Cần timestamp nghiệp vụ được ghi nhận trong hệ thống tin cậy.
+**Answer:** No. File-system timestamps may not be properly supported, may use fallbacks, change during restore/copy, and vary by configuration/provider. A business timestamp recorded in a trusted system is required.
 
-### Bài 6 — Metadata không cập nhật tự động
+### Exercise 6 — Metadata Does Not Auto-Update
 
-Ứng dụng đọc `attrs`, sau đó một tiến trình khác ghi thêm 100 byte vào tệp. `attrs.size()` có tự tăng không?
+An application reads `attrs`, and then another process appends 100 bytes to the file. Does `attrs.size()` automatically increase?
 
-**Đáp án:** Không. `attrs` là kết quả đọc thuộc tính của một thời điểm. Muốn biết kích thước mới phải đọc lại, và vẫn xử lý trạng thái biến động.
+**Answer:** No. `attrs` is the result of an attribute read at one point in time. To know the new size you must read again, and still handle concurrent state changes.
 
-### Bài 7 — Có nên kiểm tra tồn tại trước?
+### Exercise 7 — Should We Check Existence First?
 
-`Files.exists(path)` trả `true` rồi ngay sau đó `Files.readAttributes(path, ...)` ném `NoSuchFileException`. Vì sao?
+`Files.exists(path)` returns `true` and immediately afterward `Files.readAttributes(path, ...)` throws `NoSuchFileException`. Why?
 
-**Đáp án:** Hệ thống tệp có thể thay đổi giữa hai thao tác. `exists` không khóa entry và không bảo đảm trạng thái tương lai (TOCTOU).
+**Answer:** The file system can change between the two operations. `exists` does not lock the entry or guarantee future state (TOCTOU).
 
-### Bài 8 — Truy vấn trong visitor
+### Exercise 8 — Querying Inside a Visitor
 
-Trong `Files.walkFileTree`, `visitFile` được truyền `BasicFileAttributes attrs`. Có cần gọi `readAttributes` lại để lấy size của cùng entry không?
+In `Files.walkFileTree`, `visitFile` is passed `BasicFileAttributes attrs`. Is it necessary to call `readAttributes` again to get the size of the same entry?
 
-**Đáp án:** Thường không. `attrs` đã chứa `size()` và các trường cơ bản. Đọc lại có thể là I/O thừa và có thể lấy trạng thái khác nếu file đang thay đổi; chỉ đọc lại khi nghiệp vụ chủ ý cần metadata mới.
+**Answer:** Usually no. `attrs` already contains `size()` and the basic fields. Re-reading may be redundant I/O and may observe a different state if the file is changing; only re-read when business logic intentionally needs fresh metadata.
 
-### Bài 9 — File không tồn tại
+### Exercise 9 — Missing File
 
-Nếu `readAttributes` thất bại với `NoSuchFileException` trong một lượt quét, có nên âm thầm tiếp tục không?
+If `readAttributes` fails with `NoSuchFileException` during a scan, should we silently continue?
 
-**Đáp án:** Tùy hợp đồng. File **bắt buộc** nên gây thất bại hoặc được báo lỗi rõ; file **tùy chọn** có thể bỏ qua và ghi nhận quét thiếu dữ liệu. Không catch mọi `IOException` rồi coi là thiếu file.
+**Answer:** Depends on the contract. A **required** file should fail or report an error clearly; an **optional** file may be skipped while recording that the scan is incomplete. Do not catch all `IOException` and treat them as missing files.
 
-### Bài 10 — Tính dung lượng thư mục
+### Exercise 10 — Computing Directory Space
 
-Nếu cộng `attrs.size()` của tất cả regular files trong một cây, đã biết chính xác lượng dung lượng vật lý chiếm trên ổ chưa?
+If we sum `attrs.size()` of all regular files in a tree, do we know the exact physical space occupied on disk?
 
-**Đáp án:** Chưa. Tổng byte logic có thể khác dung lượng vật lý vì filesystem allocation, sparse file, hard links, compression hoặc dữ liệu thay đổi trong khi quét.
+**Answer:** Not yet. Total logical bytes can differ from physical space due to file-system allocation, sparse files, hard links, compression, or data changing during the scan.
 
-### Bài 11 — Giá trị timestamp trong test
+### Exercise 11 — Timestamp Values in Tests
 
-Tại sao ví dụ chạy đầy đủ không in `attrs.lastModifiedTime()` vào stdout chuẩn?
+Why does the complete runnable example not print `attrs.lastModifiedTime()` to standard output?
 
-**Đáp án:** Thời gian sửa phụ thuộc lúc chạy, file system, độ phân giải và đồng hồ hệ thống. Test dựa trên một giá trị cố định sẽ không ổn định. Khi cần xác minh timestamp, kiểm tra loại object và các tính chất theo hợp đồng, test chi tiết provider riêng.
+**Answer:** Modification time depends on execution time, file system, resolution, and system clock. Tests relying on a fixed value will be flaky. When verifying timestamps, check object types and contract properties, and test provider details separately.
 
-### Bài 12 — API theo phiên bản
+### Exercise 12 — APIs by Version
 
-`BasicFileAttributes` và `Files.readAttributes` có từ phiên bản Java nào? `Path.of` và `Files.writeString` trong chương trình từ khi nào?
+Since which Java version have `BasicFileAttributes` and `Files.readAttributes` existed? Since when have `Path.of` and `Files.writeString` used in the program existed?
 
-**Đáp án:** Cặp `BasicFileAttributes`/`Files.readAttributes` thuộc Java NIO.2 từ **Java 7**. `Path.of` và `Files.writeString` có từ **Java 11**, nên chương trình minh họa biên dịch/chạy với Java 17; trên Java 7 có thể tạo path bằng `Paths.get` và ghi bytes bằng API phù hợp.
+**Answer:** The `BasicFileAttributes`/`Files.readAttributes` pair belongs to Java NIO.2 since **Java 7**. `Path.of` and `Files.writeString` exist since **Java 11**, so the demo program compiles and runs with Java 17; on Java 7, paths can be created with `Paths.get` and bytes written with an appropriate API.
 
-## 17. Checklist áp dụng thực tế
+## 17. Practical Application Checklist
 
-- [ ] Xác định liệu bài toán cần **metadata** hay **nội dung**; không đọc file vào RAM nếu chỉ cần type/size/time.
-- [ ] Dùng `Files.readAttributes(path, BasicFileAttributes.class)` khi cần nhiều thuộc tính cơ bản, và xử lý `IOException`.
-- [ ] Dùng `isRegularFile`/`isDirectory`/`isSymbolicLink`/`isOther` đúng mục đích; không đoán từ phần mở rộng tên.
-- [ ] Chỉ diễn giải `size()` của regular file là độ dài logic tính bằng **byte**, không phải độ dài `String` hay disk allocation.
-- [ ] Kiểm tra support/granularity của `lastAccessTime` và `creationTime` khi nghiệp vụ phụ thuộc chúng.
-- [ ] Dùng `FileTime` và `Instant`; tách giá trị thời điểm khỏi cách hiển thị theo timezone.
-- [ ] Kiểm tra `fileKey() == null`, không dùng fileKey làm mã định danh nghiệp vụ đa hệ thống.
-- [ ] Chọn mặc định theo symbolic link hay `NOFOLLOW_LINKS` một cách có chủ đích.
-- [ ] Không coi metadata check là khóa file, snapshot nguyên tử hoặc xác thực an toàn path.
-- [ ] Nếu dữ liệu đầu vào không tin cậy, áp dụng kiểm soát quyền, root, symlink và quota đọc thực tế.
-- [ ] Bắt các lỗi I/O theo chính sách, giữ subclass/cause và không dựa vào văn bản message từ provider.
-- [ ] Khi `walkFileTree` đã cấp `BasicFileAttributes` ở callback, tận dụng nó thay vì đọc thừa.
-- [ ] Test file thường, directory, file thiếu, byte Unicode, symbolic link khi provider hỗ trợ, timestamp và file key không ổn định.
-- [ ] Ghi rõ baseline: core metadata API từ Java 7; chương trình hoàn chỉnh dùng `Path.of`/`Files.writeString` từ Java 11 và chạy tốt trên Java 17+.
+- [ ] Determine whether the problem needs **metadata** or **content**; do not read a file into RAM if only type/size/time is needed.
+- [ ] Use `Files.readAttributes(path, BasicFileAttributes.class)` when multiple basic attributes are needed, and handle `IOException`.
+- [ ] Use `isRegularFile`/`isDirectory`/`isSymbolicLink`/`isOther` appropriately; do not guess from filename extensions.
+- [ ] Interpret `size()` of a regular file only as logical length in **bytes**, not `String` length or disk allocation.
+- [ ] Check support/granularity of `lastAccessTime` and `creationTime` when business logic depends on them.
+- [ ] Use `FileTime` and `Instant`; separate point-in-time values from time-zone display formatting.
+- [ ] Check `fileKey() == null`, and do not use `fileKey` as a cross-system business identifier.
+- [ ] Choose intentionally between following symbolic links by default and using `NOFOLLOW_LINKS`.
+- [ ] Do not treat a metadata check as a file lock, atomic snapshot, or path-safety verification.
+- [ ] If input is untrusted, enforce permissions, root containment, symlink rules, and actual read quotas.
+- [ ] Catch I/O errors per policy, preserve subclasses/causes, and do not rely on provider message text.
+- [ ] When `walkFileTree` already supplies `BasicFileAttributes` in the callback, reuse it instead of reading redundantly.
+- [ ] Test regular files, directories, missing files, Unicode bytes, symbolic links when supported by the provider, unstable timestamps, and file keys.
+- [ ] Document baseline clearly: core metadata APIs since Java 7; complete demo uses `Path.of`/`Files.writeString` from Java 11 and runs cleanly on Java 17+.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**`BasicFileAttributes`** là cách chuẩn, typed và vẫn hiện hành để đọc **thuộc tính tệp cơ bản** trong Java NIO.2: loại entry, kích thước byte, ba giá trị `FileTime` và file key tùy provider. Lời gọi `Files.readAttributes(path, BasicFileAttributes.class, options...)` thực hiện truy vấn metadata thật, có thể gây `IOException`, và kết quả là **quan sát tại thời điểm đọc** chứ không phải tệp được khóa hay nội dung không thay đổi.
+**`BasicFileAttributes`** is the standard, typed, and current way to read **basic file attributes** in Java NIO.2: entry type, byte size, three `FileTime` values, and an optional provider-specific file key. Calling `Files.readAttributes(path, BasicFileAttributes.class, options...)` performs a real metadata query, can throw `IOException`, and yields an **observation at read time** rather than a locked file or immutable content.
 
-Khi triển khai, cần phân biệt **theo hay không theo symbolic link**, **số byte với số ký tự**, **timestamp có thể không chính xác/không được hỗ trợ**, và **file key phụ thuộc provider**. Nếu cần duyệt nhiều entry, `walkFileTree` đã truyền `BasicFileAttributes` vào visitor; nếu cần bảo đảm nội dung hoặc quyền truy cập, phải thiết kế các thao tác I/O và cơ chế bảo vệ bổ sung. Những nguyên tắc này dùng được từ Java 7 đến Java hiện đại và giúp hệ thống quét tệp, cache, indexer và kiểm tra input đáng tin cậy hơn.
+When implementing with it, distinguish **following vs. not following symbolic links**, **bytes vs. characters**, **potentially imprecise or unsupported timestamps**, and **provider-dependent file keys**. When traversing many entries, `walkFileTree` already passes `BasicFileAttributes` to the visitor; when content or access-control guarantees are required, additional I/O operations and safeguards must be designed. These principles apply from Java 7 through modern Java and make file scanners, caches, indexers, and input validators more reliable.

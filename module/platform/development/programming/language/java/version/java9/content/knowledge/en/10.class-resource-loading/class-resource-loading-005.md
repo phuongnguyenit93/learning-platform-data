@@ -1,25 +1,25 @@
-# Truy cập tài nguyên qua `Class`, `ClassLoader` hoặc `Module`
+# Accessing Resources via `Class`, `ClassLoader`, or `Module`
 
-Java cho phép đọc tài nguyên được đóng gói cùng ứng dụng hoặc thư viện mà không cần biết chúng nằm trong thư mục thường hay bên trong JAR. Ba API thường dùng là `Class`, `ClassLoader` và `Module`. Chọn API dựa trên nơi tài nguyên thuộc về và ranh giới mô-đun:
+Java allows reading resources packaged with an application or library without needing to know whether they reside in a regular directory or inside a JAR. The three commonly used APIs are `Class`, `ClassLoader`, and `Module`. Choose the API based on where the resource belongs and module boundaries:
 
-- `Class` phù hợp khi tài nguyên nằm cạnh một lớp cụ thể và cần đường dẫn tương đối với package của lớp đó.
-- `ClassLoader` phù hợp khi cần tìm tài nguyên theo đường dẫn gốc, liệt kê nhiều tài nguyên cùng tên hoặc làm việc với class loader do framework cung cấp.
-- `Module` phù hợp khi muốn đọc trực tiếp tài nguyên thuộc một named module và tuân thủ quy tắc đóng gói của JPMS.
+- `Class` fits when the resource sits alongside a specific class and needs a path relative to that class's package.
+- `ClassLoader` fits when you need to look up a resource from the root path, list multiple resources with the same name, or work with a framework-provided class loader.
+- `Module` fits when you want to read a resource belonging directly to a named module and respect JPMS encapsulation rules.
 
-Từ Java 9, tài nguyên trong named module còn chịu quy tắc `opens`. Một package được `exports` cho API công khai chưa chắc đã cho phép mô-đun khác đọc các file `.properties`, `.xml` hoặc `.txt` nằm trong package đó.
+Since Java 9, resources inside named modules are also governed by `opens` rules. A package that is `exports`-ed for public APIs does not necessarily allow another module to read `.properties`, `.xml`, or `.txt` files located inside that package.
 
-## 1. Tài nguyên Java được lưu ở đâu?
+## 1. Where Are Java Resources Stored?
 
-Tài nguyên là file không nhất thiết là mã nguồn Java, ví dụ:
+Resources are files that are not necessarily Java source code, for example:
 
 - `application.properties`, `messages.properties`.
-- JSON, XML, YAML, CSV hoặc template.
-- Ảnh, font, âm thanh và dữ liệu nhúng.
-- File cấu hình mặc định nằm cạnh một class.
+- JSON, XML, YAML, CSV, or templates.
+- Images, fonts, audio, and embedded data.
+- Default configuration files located next to a class.
 
-Ở thời điểm chạy, tài nguyên thường được lấy từ classpath, module path, runtime image hoặc một nguồn do class loader tùy chỉnh cung cấp. Khi đóng gói JAR, tên entry của tài nguyên là đường dẫn tương đối bên trong archive, sử dụng dấu `/`.
+At runtime, resources are typically obtained from the classpath, module path, runtime image, or a source provided by a custom class loader. When packaged in a JAR, a resource's entry name is its relative path inside the archive, using `/` separators.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 com.example.assets/
@@ -29,49 +29,49 @@ com.example.assets/
     └── settings.txt
 ```
 
-Trong JAR, `settings.txt` phải nằm tại `com/example/assets/settings.txt`. `javac` biên dịch `.java` nhưng không tự sao chép file `.txt` hoặc `.properties`; build tool hoặc bước đóng gói cần đưa tài nguyên vào đúng vị trí trong output.
+Inside the JAR, `settings.txt` must reside at `com/example/assets/settings.txt`. `javac` compiles `.java` files but does not automatically copy `.txt` or `.properties` files; the build tool or packaging step must place resources at the right location in the output.
 
-## 2. Đọc tài nguyên bằng `Class`
+## 2. Reading Resources with `Class`
 
-`Class` cung cấp hai phương thức:
+`Class` provides two methods:
 
-- `getResource(String name)` trả về `URL` hoặc `null`.
-- `getResourceAsStream(String name)` trả về `InputStream` hoặc `null`.
+- `getResource(String name)` returns a `URL` or `null`.
+- `getResourceAsStream(String name)` returns an `InputStream` or `null`.
 
-Điểm quan trọng là cách diễn giải đường dẫn:
+The key detail is how the path is interpreted:
 
-**Tên bắt đầu bằng `/` là đường dẫn tuyệt đối từ gốc tài nguyên.** Dấu `/` đầu tiên được bỏ đi khi tìm kiếm.
+**A name starting with `/` is an absolute path from the resource root.** The leading `/` is stripped during lookup.
 
 ```java
 URL absolute = Asset.class.getResource("/com/example/assets/settings.txt");
 ```
 
-**Tên không bắt đầu bằng `/` là đường dẫn tương đối với package của lớp.**
+**A name not starting with `/` is a path relative to the class's package.**
 
 ```java
 URL relative = Asset.class.getResource("settings.txt");
 ```
 
-Nếu `Asset` thuộc package `com.example.assets`, tên tương đối trên tìm `com/example/assets/settings.txt`.
+If `Asset` belongs to the `com.example.assets` package, the relative name above looks up `com/example/assets/settings.txt`.
 
-### Khi nào dùng `Class`?
+### When to Use `Class`?
 
-Dùng `Class` khi tài nguyên thuộc về một kiểu cụ thể và muốn tránh phụ thuộc vào vị trí gốc của classpath:
+Use `Class` when the resource belongs to a specific type and you want to avoid depending on the classpath root location:
 
 ```java
 try (InputStream input = Asset.class.getResourceAsStream("settings.txt")) {
     if (input == null) {
         throw new IllegalStateException("Missing settings.txt");
     }
-    // Đọc nội dung input tại đây.
+    // Read input content here.
 }
 ```
 
-Cách này tiện cho thư viện vì file cấu hình có thể được đặt cạnh class sở hữu nó. Khi đổi package, đường dẫn tương đối vẫn đi theo package mới.
+This is convenient for libraries because configuration files can be placed right next to the owning class. When refactoring the package name, the relative path follows the new package automatically.
 
-## 3. Đọc tài nguyên bằng `ClassLoader`
+## 3. Reading Resources with `ClassLoader`
 
-`ClassLoader` tìm tài nguyên theo tên đường dẫn từ gốc, không gắn với package của một lớp cụ thể.
+`ClassLoader` looks up resources by path from the root, not relative to any specific class's package.
 
 ```java
 ClassLoader loader = Asset.class.getClassLoader();
@@ -79,19 +79,19 @@ URL url = loader.getResource("com/example/assets/settings.txt");
 InputStream input = loader.getResourceAsStream("com/example/assets/settings.txt");
 ```
 
-Với `ClassLoader`, không thêm dấu `/` ở đầu tên tài nguyên. `getResource("/com/example/assets/settings.txt")` thường không tìm thấy vì class loader không loại bỏ dấu `/` như `Class.getResource`.
+With `ClassLoader`, do not prepend a leading `/` to the resource name. `getResource("/com/example/assets/settings.txt")` usually fails to find the file because a class loader does not strip the leading `/` like `Class.getResource` does.
 
-Các phương thức chính:
+Key methods:
 
-| Phương thức | Kết quả |
+| Method | Result |
 | --- | --- |
-| `getResource(name)` | `URL` đầu tiên tìm thấy hoặc `null` |
-| `getResourceAsStream(name)` | `InputStream` đầu tiên tìm thấy hoặc `null` |
-| `getResources(name)` | `Enumeration<URL>` chứa các kết quả tìm được |
+| `getResource(name)` | First matching `URL` or `null` |
+| `getResourceAsStream(name)` | First matching `InputStream` or `null` |
+| `getResources(name)` | `Enumeration<URL>` containing the discovered results |
 
-`getResources` hữu ích khi nhiều JAR cùng cung cấp một file có cùng tên, chẳng hạn metadata hoặc file đăng ký extension. Ứng dụng cần xác định cách hợp nhất hoặc lựa chọn kết quả thay vì giả định chỉ có một file.
+`getResources` is useful when multiple JARs provide files with the same name, such as metadata or extension registration files. The application must decide how to merge or select among results rather than assuming only one file exists.
 
-### Chọn class loader nào?
+### Which Class Loader to Choose?
 
 ```java
 ClassLoader definingLoader = Asset.class.getClassLoader();
@@ -99,15 +99,15 @@ ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
 ClassLoader systemLoader = ClassLoader.getSystemClassLoader();
 ```
 
-- Class loader của lớp phù hợp khi tài nguyên thuộc thư viện hoặc module đã nạp lớp đó.
-- Thread context class loader thường được framework và ứng dụng host dùng để tìm tài nguyên do ứng dụng/plugin cung cấp.
-- System class loader tìm tài nguyên theo class path/module path của ứng dụng khởi chạy.
+- The class's loader is appropriate when the resource belongs to the library or module that loaded that class.
+- The thread context class loader is typically used by frameworks and host applications to locate resources provided by the application or plugins.
+- The system class loader searches for resources on the launch application's classpath/module path.
 
-Không phải class nào cũng có class loader khác `null`: lớp được nạp bởi bootstrap class loader, như `String`, có `getClassLoader()` trả về `null`. Nếu dùng class loader từ một lớp bất kỳ, hãy xử lý trường hợp này hoặc dùng API `Class`/`ClassLoader.getSystemResource` phù hợp.
+Not every class has a non-`null` class loader: classes loaded by the bootstrap class loader, such as `String`, return `null` from `getClassLoader()`. If obtaining a class loader from an arbitrary class, handle this case or use the appropriate `Class`/`ClassLoader.getSystemResource` API.
 
-## 4. Đọc tài nguyên trực tiếp bằng `Module`
+## 4. Reading Resources Directly with `Module`
 
-Java 9 bổ sung `Module.getResourceAsStream(String name)`. Phương thức này đọc tài nguyên từ chính module được đại diện bởi đối tượng `Module`.
+Java 9 added `Module.getResourceAsStream(String name)`. This method reads a resource directly from the module represented by the `Module` object.
 
 ```java
 Module module = Asset.class.getModule();
@@ -116,24 +116,24 @@ try (InputStream input = module.getResourceAsStream(
     if (input == null) {
         throw new IllegalStateException("Resource is missing or not accessible");
     }
-    // Đọc nội dung input tại đây.
+    // Read input content here.
 }
 ```
 
-Tên tài nguyên là đường dẫn từ gốc module, dùng dấu `/` và không thêm dấu `/` ở đầu. Phương thức trả về `null` nếu không tìm thấy tài nguyên hoặc tài nguyên không được phép truy cập theo quy tắc đóng gói mô-đun; lỗi I/O có thể được báo bằng `IOException`.
+The resource name is a path from the module root using `/` separators without a leading `/`. The method returns `null` if the resource is not found or is not accessible under module encapsulation rules; I/O errors can be reported via `IOException`.
 
-`Module.getResourceAsStream` hữu ích khi đã có đối tượng module và muốn đọc một tài nguyên thuộc đúng module đó. Nó cũng giúp code diễn đạt rõ tài nguyên đến từ module nào thay vì phụ thuộc vào thứ tự tìm kiếm của class loader.
+`Module.getResourceAsStream` is useful when you already have a module object and want to read a resource belonging specifically to that module. It also makes the code express clearly which module the resource comes from rather than depending on class loader search order.
 
-## 5. Quy tắc `exports` và `opens` khi dùng JPMS
+## 5. `exports` and `opens` Rules When Using JPMS
 
-Đối với tài nguyên thông thường nằm trong một package của named module, JPMS kiểm soát quyền truy cập qua trạng thái mở package:
+For ordinary resources located in a package of a named module, JPMS controls access via the package's open status:
 
-- `exports` cho phép mô-đun khác truy cập các kiểu `public` được công bố trong package. `exports` không tự cho phép đọc tài nguyên không phải class nằm trong package đó.
-- `opens` cho phép truy cập phản chiếu sâu và đọc tài nguyên trong package ở runtime.
-- Qualified `opens package.name to consumer.module;` chỉ mở package cho các module được chỉ định.
-- Unqualified `opens package.name;` mở package cho mọi module theo cơ chế runtime.
+- `exports` allows other modules to access `public` types exposed in the package. `exports` does not by itself allow reading non-class resources located in that package.
+- `opens` allows deep reflective access and reading resources in the package at runtime.
+- Qualified `opens package.name to consumer.module;` opens the package only to the specified modules.
+- Unqualified `opens package.name;` opens the package to all modules at runtime.
 
-Ví dụ descriptor của module chứa tài nguyên:
+Example descriptor of a module containing resources:
 
 ```java
 module com.example.assets {
@@ -142,19 +142,19 @@ module com.example.assets {
 }
 ```
 
-`exports` cho phép ứng dụng import lớp `Asset`. `opens` cho phép `com.example.app` đọc tài nguyên `settings.txt` nằm trong package `com.example.assets`.
+`exports` lets the application import the `Asset` class. `opens` lets `com.example.app` read the `settings.txt` resource located in the `com.example.assets` package.
 
-### Khác biệt quan trọng giữa ba API
+### Key Differences Among the Three APIs
 
-Khi một package chỉ được mở có điều kiện cho `com.example.app`:
+When a package is only conditionally opened to `com.example.app`:
 
-| Cách đọc từ `com.example.app` | Kết quả | Lý do |
+| Lookup from `com.example.app` | Result | Reason |
 | --- | --- | --- |
-| `Asset.class.getResource("settings.txt")` | Có thể truy cập | `Class` kiểm tra quyền của module gọi; package đã mở cho app |
-| `Asset.class.getModule().getResourceAsStream("com/example/assets/settings.txt")` | Có thể truy cập | `Module` kiểm tra quyền của module gọi; package đã mở cho app |
-| `Asset.class.getClassLoader().getResource("com/example/assets/settings.txt")` | Không truy cập được | `ClassLoader` không có module gọi để áp dụng qualified open; tài nguyên trong named module chỉ được tìm thấy qua class loader khi package được mở không điều kiện |
+| `Asset.class.getResource("settings.txt")` | Accessible | `Class` checks the calling module's permissions; the package is opened to app |
+| `Asset.class.getModule().getResourceAsStream("com/example/assets/settings.txt")` | Accessible | `Module` checks the calling module's permissions; the package is opened to app |
+| `Asset.class.getClassLoader().getResource("com/example/assets/settings.txt")` | Not accessible | `ClassLoader` has no calling module to apply qualified opens; resources in a named module are found via a class loader only when the package is opened unconditionally |
 
-Vì vậy, nếu muốn dùng `ClassLoader.getResource` để tìm tài nguyên trong package của named module, package phải được mở không điều kiện, ví dụ:
+Therefore, if you want to use `ClassLoader.getResource` to find a resource in a named module's package, the package must be opened unconditionally, for example:
 
 ```java
 module com.example.assets {
@@ -163,18 +163,18 @@ module com.example.assets {
 }
 ```
 
-Nếu không mở package, các API `Class` và `Module` gọi từ module khác cũng có thể trả về `null`. Một package được export nhưng không mở vẫn bị đóng gói đối với tài nguyên thông thường. Tài nguyên class file có quy tắc ngoại lệ riêng; quy tắc ở đây tập trung vào file dữ liệu như `.txt` và `.properties`.
+If the package is not opened, `Class` and `Module` API calls from other modules may also return `null`. An exported package that is not opened remains encapsulated for ordinary resources. Class-file resources have special exceptions; the rules here focus on data files such as `.txt` and `.properties`.
 
-Không nên mở toàn bộ module hoặc nhiều package hơn nhu cầu chỉ để đọc một file. Qualified `opens` giữ phạm vi truy cập nhỏ hơn.
+Do not open an entire module or more packages than needed just to read one file. Qualified `opens` keeps the access scope narrower.
 
-## 6. Ví dụ hoàn chỉnh: một resource trong named module
+## 6. Complete Example: A Resource in a Named Module
 
-Ví dụ này có hai module:
+This example has two modules:
 
-- `com.example.assets` chứa lớp `Asset` và file `settings.txt`.
-- `com.example.app` đọc tài nguyên qua `Class`, `ClassLoader` và `Module`.
+- `com.example.assets` contains the `Asset` class and the `settings.txt` file.
+- `com.example.app` reads the resource via `Class`, `ClassLoader`, and `Module`.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 src/
@@ -258,9 +258,9 @@ public class Main {
 }
 ```
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Chạy từ thư mục gốc chứa `src/` bằng JDK 17 trở lên:
+Run from the root directory containing `src/` with JDK 17 or later:
 
 ```bash
 mkdir -p out
@@ -270,14 +270,14 @@ cp src/com.example.assets/com/example/assets/settings.txt \
 java --module-path out --module com.example.app/com.example.app.Main
 ```
 
-`javac` tạo thư mục package và file class nhưng không sao chép `settings.txt`. Lệnh `cp` đặt resource vào đúng package path trong exploded module. Trên PowerShell, bước sao chép tương đương:
+`javac` creates package directories and class files but does not copy `settings.txt`. The `cp` command places the resource at the proper package path in the exploded module. On PowerShell, the equivalent copy step is:
 
 ```powershell
 Copy-Item src/com.example.assets/com/example/assets/settings.txt `
     out/com.example.assets/com/example/assets/
 ```
 
-Kết quả:
+Output:
 
 ```text
 relative Class URL = true
@@ -287,19 +287,19 @@ Class resource = theme=dark
 Module resource = theme=dark
 ```
 
-`Class` và `Module` đọc được vì `com.example.assets` mở package có phạm vi cho `com.example.app`. `ClassLoader` không đọc được vì package chỉ qualified-open, chưa mở không điều kiện.
+`Class` and `Module` can read it because `com.example.assets` opens the package scoped to `com.example.app`. `ClassLoader` cannot read it because the package is only qualified-open, not unconditionally open.
 
-### Thử thay đổi `opens`
+### Experimenting with `opens` Changes
 
-**Trường hợp 1 — không có `opens`:** giữ `exports com.example.assets;` nhưng xóa directive `opens`. Khi đó cả hai lệnh `Asset.class.getResource(...)` và `Module.getResourceAsStream(...)` từ ứng dụng trả về `null`; class loader cũng không tìm thấy tài nguyên. `exports` không đủ để đọc file dữ liệu trong package.
+**Case 1 — no `opens`:** keep `exports com.example.assets;` but remove the `opens` directive. Both `Asset.class.getResource(...)` and `Module.getResourceAsStream(...)` from the application then return `null`; the class loader also cannot find the resource. `exports` is insufficient to read data files inside a package.
 
-**Trường hợp 2 — mở không điều kiện:** thay qualified open bằng:
+**Case 2 — unconditional open:** replace the qualified open with:
 
 ```java
 opens com.example.assets;
 ```
 
-Khi chạy lại, cả ba cách tra cứu đều tìm thấy tài nguyên:
+When run again, all three lookup methods find the resource:
 
 ```text
 relative Class URL = true
@@ -309,13 +309,13 @@ Class resource = theme=dark
 Module resource = theme=dark
 ```
 
-Đây là khác biệt quan trọng khi thiết kế thư viện modular: nếu chỉ cần cho một module cụ thể đọc file, qualified `opens` kết hợp với `Class` hoặc `Module` thường có phạm vi quyền phù hợp hơn.
+This is an important distinction when designing modular libraries: if only one specific module needs to read a file, qualified `opens` combined with `Class` or `Module` usually provides a more appropriate access scope.
 
-## 7. Xử lý `URL`, `InputStream` và nhiều kết quả
+## 7. Handling `URL`, `InputStream`, and Multiple Results
 
-### Luôn đóng stream
+### Always Close Streams
 
-`getResourceAsStream` trả về stream cần được đóng. Dùng try-with-resources:
+`getResourceAsStream` returns a stream that must be closed. Use try-with-resources:
 
 ```java
 try (InputStream input = Main.class.getResourceAsStream("defaults.properties")) {
@@ -326,15 +326,15 @@ try (InputStream input = Main.class.getResourceAsStream("defaults.properties")) 
 }
 ```
 
-Không giữ stream mở lâu hơn thời gian cần thiết; điều này đặc biệt quan trọng khi đọc tài nguyên từ JAR.
+Do not keep streams open longer than necessary; this is especially important when reading resources from JARs.
 
-### Không giả định URL là file trên đĩa
+### Do Not Assume a URL Is a File on Disk
 
-URL có thể dùng giao thức `file:`, `jar:`, `jrt:` hoặc giao thức do class loader tùy chỉnh cung cấp. Không nên chuyển mọi URL thành `File` bằng cách lấy `url.getPath()` hoặc `new File(url.toURI())`.
+A URL may use the `file:`, `jar:`, `jrt:` scheme or a scheme provided by a custom class loader. You should not convert every URL into a `File` by taking `url.getPath()` or `new File(url.toURI())`.
 
-Nếu cần đọc nội dung, dùng `url.openStream()` trong try-with-resources. Nếu cần hiển thị hoặc lưu địa chỉ, giữ nguyên URL.
+If you need to read the content, use `url.openStream()` inside try-with-resources. If you need to display or store the location, keep it as a URL.
 
-### Liệt kê tất cả tài nguyên trùng tên
+### Listing All Same-Named Resources
 
 ```java
 Enumeration<URL> resources = loader.getResources("META-INF/example/extensions");
@@ -344,42 +344,42 @@ while (resources.hasMoreElements()) {
 }
 ```
 
-`getResource` chỉ trả về một kết quả; `getResources` trả về tất cả kết quả mà class loader tìm được. Khi nhiều thư viện cung cấp cùng một resource, hãy xác định quy tắc hợp nhất, thứ tự ưu tiên hoặc loại trùng phù hợp với ứng dụng.
+`getResource` returns only a single result; `getResources` returns all results found by the class loader. When multiple libraries provide the same resource, define merge, priority, or deduplication rules appropriate for the application.
 
-## 8. Lỗi thường gặp
+## 8. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `Class.getResource("settings.txt")` trả về `null` | Tên tương đối được tìm trong package của class; file nằm ở vị trí khác | Kiểm tra package path hoặc dùng tên tuyệt đối bắt đầu bằng `/` |
-| `ClassLoader.getResource("/config/app.properties")` trả về `null` | ClassLoader không loại bỏ dấu `/` đầu tên | Dùng `config/app.properties` |
-| `Module.getResourceAsStream` trả về `null` | Sai đường dẫn, file chưa được đóng gói hoặc package không mở cho module gọi | Kiểm tra module descriptor và vị trí resource trong output/JAR |
-| Resource hoạt động trên classpath nhưng thất bại trên module path | JPMS đang áp dụng quy tắc encapsulation | Mở đúng package bằng qualified hoặc unqualified `opens` |
-| Package đã `exports` nhưng resource vẫn không đọc được | `exports` công bố API Java; nó không thay thế `opens` cho tài nguyên dữ liệu | Thêm `opens` đúng phạm vi nếu cần đọc resource từ module khác |
-| Chạy từ IDE được nhưng chạy từ JAR thất bại | Build không sao chép resource vào JAR hoặc sai entry path | Kiểm tra nội dung JAR bằng `jar --list --file app.jar` |
-| Đọc stream gây lỗi hoặc giữ file/JAR mở | Stream không được đóng | Dùng try-with-resources |
-| Chuyển URL thành `File` thất bại | Resource nằm trong JAR hoặc nguồn không phải filesystem | Dùng `URL.openStream()` hoặc `getResourceAsStream()` |
+| `Class.getResource("settings.txt")` returns `null` | Relative name is searched in the class's package; the file is elsewhere | Check the package path or use an absolute name starting with `/` |
+| `ClassLoader.getResource("/config/app.properties")` returns `null` | ClassLoader does not strip a leading `/` | Use `config/app.properties` |
+| `Module.getResourceAsStream` returns `null` | Wrong path, file was not packaged, or package is not open to the calling module | Check the module descriptor and resource location in the output/JAR |
+| Resource works on classpath but fails on module path | JPMS is enforcing encapsulation rules | Open the right package using qualified or unqualified `opens` |
+| Package is `exports`-ed but resource still cannot be read | `exports` exposes Java APIs; it does not replace `opens` for data resources | Add `opens` with the proper scope if another module needs to read resources |
+| Works in IDE but fails when run from JAR | Build did not copy resources into the JAR or entry path is wrong | Inspect JAR contents using `jar --list --file app.jar` |
+| Reading stream fails or keeps file/JAR locked | Stream was not closed | Use try-with-resources |
+| Converting URL to `File` fails | Resource resides inside a JAR or non-filesystem source | Use `URL.openStream()` or `getResourceAsStream()` |
 
-## 9. Chọn API nào?
+## 9. Which API Should You Choose?
 
-| Nhu cầu | API nên dùng |
+| Need | API to use |
 | --- | --- |
-| File cấu hình nằm cạnh class | `Class.getResource` hoặc `getResourceAsStream` |
-| Đường dẫn tính từ gốc tài nguyên | `ClassLoader.getResource` |
-| Đọc tài nguyên từ một named module cụ thể | `Module.getResourceAsStream` |
-| Tìm tất cả file cùng tên do nhiều thư viện cung cấp | `ClassLoader.getResources` |
-| Framework cần tìm tài nguyên do ứng dụng host cung cấp | Context class loader, theo hợp đồng của framework |
+| Config file located next to a class | `Class.getResource` or `getResourceAsStream` |
+| Path resolved from the resource root | `ClassLoader.getResource` |
+| Reading a resource from a specific named module | `Module.getResourceAsStream` |
+| Finding all same-named files provided by multiple libraries | `ClassLoader.getResources` |
+| Framework needing to find resources provided by host application | Context class loader, per the framework's contract |
 
-## Ghi nhớ
+## Key Takeaways
 
-- `Class.getResource`: tên có `/` đầu là tuyệt đối; không có `/` đầu là tương đối với package của class.
-- `ClassLoader.getResource` và `Module.getResourceAsStream`: dùng đường dẫn từ gốc, không có `/` đầu.
-- `Class` và `ClassLoader` trả URL; các phương thức `getResourceAsStream` trả stream.
-- `Module.getResourceAsStream` đọc resource thuộc module cụ thể và tuân theo encapsulation của JPMS.
-- `exports` không đồng nghĩa `opens`; resource dữ liệu trong package của named module thường cần package mở cho module gọi.
-- Qualified `opens` phù hợp khi chỉ một module cần truy cập; `ClassLoader` chỉ tìm thấy resource trong package được mở không điều kiện.
-- Luôn kiểm tra `null`, đóng stream và không giả định URL tương ứng với file trên filesystem.
+- `Class.getResource`: a name with a leading `/` is absolute; without a leading `/` is relative to the class's package.
+- `ClassLoader.getResource` and `Module.getResourceAsStream`: use a path from the root without a leading `/`.
+- `Class` and `ClassLoader` return URLs; `getResourceAsStream` methods return streams.
+- `Module.getResourceAsStream` reads resources belonging to a specific module and respects JPMS encapsulation.
+- `exports` is not synonymous with `opens`; data resources in a named module's package generally require the package to be open to the calling module.
+- Qualified `opens` is suitable when only one module needs access; `ClassLoader` only finds resources in unconditionally opened packages.
+- Always check for `null`, close streams, and do not assume a URL corresponds to a filesystem file.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 17 API — `Class.getResource`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#getResource(java.lang.String))
 - [Java SE 17 API — `ClassLoader.getResource`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html#getResource(java.lang.String))

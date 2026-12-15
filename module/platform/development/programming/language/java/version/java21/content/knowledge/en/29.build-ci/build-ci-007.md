@@ -1,42 +1,42 @@
-# Tổ chức test cho bytecode, agent và thư viện tích hợp
+# Organizing Tests for Bytecode, Agents, and Integration Libraries
 
-Các dự án Java 21 có sử dụng bytecode transformation, Java agent hoặc thư viện tích hợp cần kiểm thử nhiều hơn unit test thông thường. Một transformer có thể chạy đúng với bytecode đơn giản nhưng thất bại khi gặp class file Java 21; agent có thể hoạt động khi attach thủ công nhưng không được truyền vào test JVM; một thư viện có thể chạy riêng nhưng xung đột khi cùng Mockito, JaCoCo hoặc APM agent instrument một lớp.
+Java 21 projects using bytecode transformation, Java agents, or integration libraries require more than ordinary unit tests. A transformer may work on simple bytecode yet fail on Java 21 class files; an agent may work when attached manually yet fail to be passed into the test JVM; a library may work standalone yet conflict when Mockito, JaCoCo, or an APM agent instruments the same class.
 
-Chiến lược phù hợp là chia kiểm thử thành nhiều tầng: kiểm tra logic transformer, xác minh bytecode sau biến đổi, chạy agent trong JVM con bằng startup configuration, kiểm thử tích hợp với thư viện thật và chạy ma trận agent/runtime trong CI. Với Java 21, cần chú ý class file version 65 và JEP 451: dynamic agent loading vẫn được cho phép mặc định trên HotSpot JDK 21 nhưng phát cảnh báo; agent cần thiết lâu dài nên được kiểm thử và cấu hình ngay từ lúc JVM khởi động khi công cụ hỗ trợ.
+The right strategy is to split testing into multiple layers: testing transformer logic, verifying transformed bytecode, running the agent in a child JVM via startup configuration, integration testing against real libraries, and running an agent/runtime matrix in CI. With Java 21, note class file version 65 and JEP 451: dynamic agent loading is still allowed by default on HotSpot JDK 21 but emits a warning; long-term required agents should be tested and configured at JVM startup whenever tooling supports it.
 
-## 1. Vì sao cần test riêng bytecode và agent?
+## 1. Why Bytecode and Agents Need Dedicated Testing
 
-Unit test của ứng dụng thường kiểm tra kết quả method hoặc quy tắc nghiệp vụ. Khi có instrumentation, ứng dụng còn phụ thuộc vào một chuỗi xử lý khác:
+Application unit tests typically verify method outputs or business rules. When instrumentation is involved, the application also depends on another processing chain:
 
-1. Build tạo class file và đóng gói agent/library.
-2. JVM nạp agent và gọi `premain` hoặc `agentmain` theo cách nạp.
-3. Agent đăng ký `ClassFileTransformer` và có thể yêu cầu retransformation/redefinition.
-4. Transformer đọc bytecode, sửa đổi và trả byte array mới.
-5. JVM kiểm tra, định nghĩa hoặc nạp lại lớp đã biến đổi.
-6. Framework và thư viện tích hợp gọi các lớp đó trong môi trường thực tế.
+1. The build produces class files and packages the agent/library.
+2. The JVM loads the agent and invokes `premain` or `agentmain` depending on the loading mode.
+3. The agent registers a `ClassFileTransformer` and may request retransformation/redefinition.
+4. The transformer reads bytecode, modifies it, and returns a new byte array.
+5. The JVM verifies, defines, or reloads the transformed class.
+6. Frameworks and integration libraries invoke those classes in a real environment.
 
-Lỗi ở bất kỳ bước nào cũng có thể khiến ứng dụng không khởi động, lớp không được instrument, test thất bại hoặc hành vi runtime sai. Vì vậy, test cần xác nhận cả ba kết quả: agent được nạp đúng, bytecode hợp lệ và hành vi sau instrumentation đúng mong đợi.
+A failure at any step can prevent the application from starting, leave classes uninstrumented, fail tests, or cause incorrect runtime behavior. Therefore, tests must confirm all three outcomes: the agent loads properly, the bytecode is valid, and post-instrumentation behavior matches expectations.
 
-## 2. Các tầng kiểm thử nên có
+## 2. Recommended Testing Layers
 
-| Tầng | Phạm vi | Mục tiêu |
+| Layer | Scope | Goal |
 |---|---|---|
-| Unit test transformer | Input bytecode và output bytecode | Kiểm tra điều kiện chọn lớp, biến đổi và xử lý lỗi |
-| Bytecode verification | Class file sau biến đổi | Phát hiện bytecode sai cấu trúc hoặc không qua verifier |
-| Agent startup test | JVM con với `-javaagent` hoặc `-agentpath` | Xác nhận manifest, entry point và transformer được nạp |
-| Retransformation test | Lớp đã nạp trước đó | Kiểm tra capability và giới hạn retransform/redefine |
-| Class loader/module test | Class loader riêng, classpath và module path | Kiểm tra khả năng tìm lớp và truy cập module |
-| Library integration test | Framework, JDBC, HTTP, serializer, logging... | Xác nhận instrumentation tương thích với thư viện thật |
-| Multi-agent test | Hai hoặc nhiều agent trong cùng JVM | Phát hiện xung đột transformer, thứ tự và overhead |
-| CI compatibility matrix | Các JDK/runtime và phiên bản dependency được hỗ trợ | Phát hiện lỗi phụ thuộc môi trường hoặc nâng cấp |
+| Transformer unit tests | Input bytecode and output bytecode | Verify class selection criteria, transformation, and error handling |
+| Bytecode verification | Transformed class files | Catch malformed bytecode or verifier failures |
+| Agent startup tests | Child JVM with `-javaagent` or `-agentpath` | Confirm manifest, entry point, and transformer load properly |
+| Retransformation tests | Previously loaded classes | Check capabilities and retransform/redefine constraints |
+| Class loader/module tests | Custom class loaders, classpath, and module path | Verify class lookup and module accessibility |
+| Library integration tests | Frameworks, JDBC, HTTP, serializers, logging, etc. | Confirm instrumentation is compatible with real libraries |
+| Multi-agent tests | Two or more agents in the same JVM | Detect transformer conflicts, ordering issues, and overhead |
+| CI compatibility matrix | Supported JDKs/runtimes and dependency versions | Catch environment- or upgrade-dependent failures |
 
-Không phải mọi dự án đều cần tất cả tầng ở mọi lần commit. Có thể chạy unit/bytecode test nhanh ở mỗi commit, còn startup, integration và matrix tests ở pull request hoặc pipeline trước release. Các tầng quan trọng cần được chạy định kỳ để không bỏ sót thay đổi của dependency.
+Not every project needs every layer on every commit. Fast unit/bytecode tests can run on every commit, while startup, integration, and matrix tests can run on pull requests or pre-release pipelines. Critical layers must run periodically so dependency changes do not slip through.
 
-## 3. Đặt mục tiêu bytecode đúng với Java 21
+## 3. Targeting Bytecode Properly for Java 21
 
-Java 21 tạo class file có major version **65**. Nếu agent dùng ASM, Byte Buddy hoặc thư viện phân tích/biến đổi bytecode khác, phiên bản đó phải đọc được class file version 65 và các cấu trúc bytecode mà compiler tạo ra.
+Java 21 produces class files with major version **65**. If an agent uses ASM, Byte Buddy, or another bytecode analysis/transformation library, that version must be able to read class file version 65 and the bytecode constructs emitted by the compiler.
 
-Trong build, đặt release target tường minh:
+In the build, declare the release target explicitly:
 
 ```xml
 <properties>
@@ -45,7 +45,7 @@ Trong build, đặt release target tường minh:
 </properties>
 ```
 
-Hoặc với Gradle Kotlin DSL:
+Or with Gradle Kotlin DSL:
 
 ```kotlin
 java {
@@ -59,30 +59,30 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-`--release 21` vừa chọn mức bytecode vừa giới hạn API Java được phép dùng khi biên dịch theo Java 21. Toolchain giúp build chọn JDK compiler phù hợp. Trong CI, vẫn cần xác minh runtime test là JDK dự kiến, vì compiler JDK và runtime test có thể được cấu hình riêng.
+`--release 21` both selects the bytecode level and restricts allowed Java APIs when compiling for Java 21. Toolchains help the build select the appropriate compiler JDK. In CI, still verify the test runtime is the expected JDK, because compiler JDK and test runtime can be configured independently.
 
-Tạo fixture bytecode bao phủ các cấu trúc mà agent cần hỗ trợ, ví dụ:
+Create bytecode fixtures covering the constructs the agent must support, such as:
 
-- Class, interface, enum, annotation và generic signature.
-- Record và sealed class/interface.
-- Lambda, method reference và `invokedynamic`.
-- Nest-based access và inner class.
-- Switch expression và pattern matching được hỗ trợ chính thức trong Java 21.
-- Annotation runtime, exception handler, stack map frame và debug metadata nếu transformer xử lý các thuộc tính này.
+- Classes, interfaces, enums, annotations, and generic signatures.
+- Records and sealed classes/interfaces.
+- Lambdas, method references, and `invokedynamic`.
+- Nest-based access and inner classes.
+- `switch` expressions and pattern matching officially supported in Java 21.
+- Runtime annotations, exception handlers, stack map frames, and debug metadata if the transformer handles these attributes.
 
-Không nhất thiết phải có mọi cấu trúc trong một fixture. Tách fixture theo tính năng giúp xác định nhanh parser hoặc transformer hỏng ở loại bytecode nào.
+You do not need every construct in a single fixture. Splitting fixtures by feature helps quickly identify which bytecode construct breaks the parser or transformer.
 
-## 4. Unit test cho ClassFileTransformer
+## 4. Unit Testing `ClassFileTransformer`
 
-Transformer nên có phần logic có thể kiểm thử độc lập với quá trình attach. Có thể tách thành các bước:
+A transformer should separate logic that can be tested independently from the attach process. You can structure it into steps:
 
-1. Kiểm tra internal class name, module, class loader và package có thuộc phạm vi instrument không.
-2. Đọc bytecode đầu vào.
-3. Áp dụng thay đổi.
-4. Trả `null` nếu không cần thay đổi, hoặc trả byte array mới nếu có transform.
-5. Ghi nhận lỗi theo cách không làm hỏng quá trình nạp lớp ngoài dự kiến.
+1. Check whether the internal class name, module, class loader, and package fall within instrumentation scope.
+2. Read the input bytecode.
+3. Apply modifications.
+4. Return `null` if no change is needed, or return the new byte array if transformed.
+5. Record errors in a way that does not unexpectedly break class loading.
 
-Ví dụ cấu trúc transformer:
+Example transformer structure:
 
 ```java
 import java.lang.instrument.ClassFileTransformer;
@@ -101,70 +101,70 @@ public final class MetricsTransformer implements ClassFileTransformer {
             return null;
         }
 
-        // Chuyển bytecode sang component xử lý riêng để dễ unit test.
+        // Delegate bytecode processing to a separate component for easier unit testing.
         return BytecodeInstrumenter.instrument(className, classfileBuffer);
     }
 }
 ```
 
-`BytecodeInstrumenter` là thành phần của ứng dụng cần được triển khai và kiểm thử riêng. Trong thực tế, transformer phải tránh instrument chính agent, thư viện bytecode mà agent phụ thuộc hoặc các lớp nền tảng nếu điều đó có thể tạo vòng lặp nạp lớp.
+`BytecodeInstrumenter` is an application component that must be implemented and tested separately. In practice, a transformer must avoid instrumenting the agent itself, bytecode libraries the agent depends on, or core platform classes if doing so could cause class-loading cycles.
 
-Các trường hợp unit test nên có:
+Unit test cases to include:
 
-- Class nằm trong package được include được biến đổi.
-- Class nằm ngoài phạm vi hoặc trong exclude package trả `null`.
-- Tên lớp hoặc dữ liệu đầu vào không hợp lệ được xử lý theo chính sách đã định.
-- Bytecode có annotation, generic, record/sealed hoặc lambda được xử lý đúng.
-- Lỗi parser/transformer không để lại trạng thái toàn cục bị hỏng.
-- Transformer không thay đổi input array ngoài ý muốn nếu thiết kế yêu cầu giữ nguyên input.
+- Classes in included packages are transformed.
+- Classes out of scope or in excluded packages return `null`.
+- Invalid class names or inputs are handled per defined policy.
+- Bytecode with annotations, generics, records/sealed types, or lambdas is handled properly.
+- Parser/transformer errors do not leave global state corrupted.
+- The transformer does not unexpectedly mutate the input array if design requires keeping input untouched.
 
-Unit test chỉ xác nhận logic transformer. Nó chưa chứng minh JVM có thể định nghĩa lớp sau khi biến đổi; cần thêm bytecode verification và test trong JVM thật.
+Unit tests only verify transformer logic. They do not prove the JVM can define the transformed class; add bytecode verification and tests inside a real JVM.
 
-## 5. Kiểm tra bytecode sau biến đổi
+## 5. Verifying Transformed Bytecode
 
-Đừng chỉ kiểm tra byte array đầu ra khác byte array đầu vào. Một transformer có thể tạo bytecode khác nhưng sai stack map frame, descriptor, access flag hoặc exception table.
+Do not merely check that the output byte array differs from the input byte array. A transformer can emit different bytecode with invalid stack map frames, descriptors, access flags, or exception tables.
 
-Một số cách kiểm tra:
+Verification techniques:
 
-- Đọc lại output bằng cùng parser bytecode để phát hiện cấu trúc không hợp lệ.
-- Dùng verifier của thư viện bytecode như ASM `CheckClassAdapter` trong test khi phù hợp.
-- Định nghĩa lớp bằng class loader cô lập và gọi method đã biến đổi.
-- Chạy test JVM con với `-Xverify:all` để yêu cầu verifier kiểm tra class file trong tiến trình kiểm thử.
-- Kiểm tra kết quả hành vi: method trả đúng, exception được giữ đúng và side effect instrumentation xuất hiện đúng một lần.
+- Re-read the output with the same bytecode parser to catch structural errors.
+- Use a bytecode library's verifier such as ASM `CheckClassAdapter` in tests where appropriate.
+- Define the class using an isolated class loader and invoke the transformed method.
+- Run a child test JVM with `-Xverify:all` to instruct the verifier to check class files in the test process.
+- Verify behavioral outcomes: methods return expected values, exceptions are preserved properly, and instrumentation side effects occur exactly once.
 
-Ví dụ chạy một smoke main với verifier bật:
+Example running a smoke main with verification enabled:
 
 ```shell
 java -Xverify:all -cp build/classes/java/test com.example.BytecodeSmokeMain
 ```
 
-Nếu test cần agent startup, thêm `-javaagent` vào cùng command line như phần tiếp theo. `-Xverify:all` hữu ích cho test chuyên biệt; không nhất thiết phải bật cho mọi tiến trình production.
+If the test needs a startup agent, add `-javaagent` to the same command line as shown in the next section. `-Xverify:all` is useful for dedicated tests; it does not need to be enabled on every production process.
 
-### Những ràng buộc khi retransformation/redefinition
+### Constraints on retransformation/redefinition
 
-Nếu agent yêu cầu retransformation hoặc redefinition, kiểm tra capability trước khi dùng:
+If the agent requires retransformation or redefinition, check capabilities before using them:
 
 ```java
 if (!instrumentation.isRetransformClassesSupported()) {
-    throw new IllegalStateException("Retransformation không được hỗ trợ");
+    throw new IllegalStateException("Retransformation is not supported");
 }
 
 if (!instrumentation.isModifiableClass(targetClass)) {
-    throw new IllegalStateException("Class không thể retransformation");
+    throw new IllegalStateException("Class cannot be retransformed");
 }
 
 instrumentation.retransformClasses(targetClass);
 ```
 
-Agent JAR cần khai báo `Can-Retransform-Classes: true` nếu cần đăng ký retransformation-capable transformer; khi gọi `addTransformer(transformer, true)`, JVM cũng phải hỗ trợ capability đó. Không giả định mọi class đều có thể sửa.
+The agent JAR must declare `Can-Retransform-Classes: true` to register a retransformation-capable transformer; when calling `addTransformer(transformer, true)`, the JVM must also support that capability. Never assume every class is modifiable.
 
-HotSpot và Instrumentation API đặt giới hạn cấu trúc đối với redefine/retransform: không thể tùy tiện thêm/xóa field hoặc method, thay đổi signature, superclass hay interfaces của lớp đã định nghĩa. Test nên xác nhận transformer chỉ thay đổi những gì JVM cho phép, thường là phần method body hoặc metadata phù hợp.
+HotSpot and the Instrumentation API impose structural constraints on redefine/retransform: you cannot arbitrarily add/remove fields or methods, or change signatures, superclasses, or interfaces of an already-defined class. Tests should verify the transformer alters only what the JVM permits, typically method bodies or eligible metadata.
 
-## 6. Test agent trong JVM con bằng startup configuration
+## 6. Testing Agents in a Child JVM with Startup Configuration
 
-Kiểm thử `premain` trong JVM con là cách đáng tin cậy để xác nhận agent JAR, manifest và transformer hoạt động như khi ứng dụng khởi động. Tách JVM giúp tránh trạng thái instrumentation bị rò rỉ sang các test khác.
+Testing `premain` in a child JVM is the reliable way to confirm the agent JAR, manifest, and transformer work as they do at application startup. Isolating the JVM prevents instrumentation state from leaking into other tests.
 
-Agent JAR cần khai báo manifest tối thiểu:
+The agent JAR needs a minimal manifest declaration:
 
 ```text
 Manifest-Version: 1.0
@@ -172,7 +172,7 @@ Premain-Class: com.example.agent.MetricsAgent
 Can-Retransform-Classes: true
 ```
 
-Ví dụ entry point:
+Entry point example:
 
 ```java
 import java.lang.instrument.Instrumentation;
@@ -184,11 +184,11 @@ public final class MetricsAgent {
 }
 ```
 
-Nếu agent không cần retransformation, bỏ capability khỏi manifest và đăng ký transformer với `addTransformer(transformer)` thay vì yêu cầu khả năng không sử dụng.
+If the agent does not need retransformation, omit the capability from the manifest and register the transformer with `addTransformer(transformer)` instead of requesting an unused capability.
 
-### Smoke test cho startup agent
+### Startup agent smoke test
 
-Tạo một fixture class mà transformer nhận diện, rồi viết một main nhỏ nạp class đó và kiểm tra marker do transformer tạo ra. Ví dụ transformer test có thể đặt system property khi nhìn thấy lớp fixture; test main kiểm tra property sau `Class.forName(...)`.
+Create a fixture class recognized by the transformer, then write a small `main` that loads the class and checks a marker set by the transformer. For example, a test transformer may set a system property upon seeing the fixture class; the test `main` checks that property after `Class.forName(...)`.
 
 ```java
 public final class AgentSmokeMain {
@@ -196,13 +196,13 @@ public final class AgentSmokeMain {
         Class.forName("com.example.fixture.Target");
 
         if (!"seen".equals(System.getProperty("agent.test.target"))) {
-            throw new IllegalStateException("Agent chưa quan sát fixture class");
+            throw new IllegalStateException("Agent did not observe fixture class");
         }
     }
 }
 ```
 
-Trong test harness, khởi chạy tiến trình Java con bằng `ProcessBuilder` với các đối số:
+In the test harness, launch the child Java process via `ProcessBuilder` with arguments:
 
 ```text
 <java-executable>
@@ -213,11 +213,11 @@ Trong test harness, khởi chạy tiến trình Java con bằng `ProcessBuilder`
 com.example.AgentSmokeMain
 ```
 
-Chờ process kết thúc, thu stdout/stderr, kiểm tra exit code bằng 0 và xác nhận marker. Khi kiểm thử, timeout cho process con để tránh CI bị treo nếu agent hoặc class loading deadlock. Không dùng một test JVM đã chạy để giả lập startup `premain`, vì `premain` chỉ được gọi trong quá trình khởi động JVM.
+Wait for the process to exit, capture stdout/stderr, assert exit code 0, and verify the marker. During tests, set a timeout on the child process so CI does not hang if the agent or class loading deadlocks. Never use an already-running test JVM to simulate `premain` startup, because `premain` is only invoked during JVM startup.
 
-## 7. Cấu hình agent cho test task trong Gradle
+## 7. Configuring Agents for Test Tasks in Gradle
 
-Nếu dự án có module đóng gói agent riêng, có thể truyền JAR đó vào forked test JVM. Ví dụ Kotlin DSL khi task `jar` của project tạo đúng agent JAR:
+If a project packages an agent in a dedicated module, pass that JAR into the forked test JVM. Kotlin DSL example when the project's `jar` task produces the agent JAR:
 
 ```kotlin
 import org.gradle.jvm.tasks.Jar
@@ -232,123 +232,123 @@ tasks.test {
 }
 ```
 
-Manifest của JAR phải được cấu hình `Premain-Class` và các capability cần thiết. Với multi-module build, dùng artifact/task của đúng agent module thay vì nhầm JAR ứng dụng hoặc JAR test. Nếu test task có JaCoCo, Mockito hoặc agent khác, ghép tất cả JVM arguments có chủ đích và không làm mất agent do plugin tự cấu hình.
+The JAR manifest must declare `Premain-Class` and required capabilities. In multi-module builds, reference the exact agent module's artifact/task rather than mistaking it for the application or test JAR. If the test task includes JaCoCo, Mockito, or other agents, combine all JVM arguments intentionally without clobbering agents auto-configured by plugins.
 
-Với Maven Surefire/Failsafe, cấu hình `-javaagent` trong JVM fork chạy test thông qua `argLine`. Nếu JaCoCo cũng quản lý `argLine`, cần dùng cơ chế late property evaluation/merge theo tài liệu plugin để giữ cả hai agent; không ghi đè `argLine` do JaCoCo tạo ra.
+With Maven Surefire/Failsafe, configure `-javaagent` on the forked test JVM via `argLine`. If JaCoCo also manages `argLine`, use late property evaluation/merging per plugin documentation to preserve both agents; do not overwrite the `argLine` set by JaCoCo.
 
-## 8. Test dynamic attach và JEP 451 riêng biệt
+## 8. Testing Dynamic Attach and JEP 451 Separately
 
-Startup agent và dynamic attach là hai đường nạp khác nhau, vì vậy test cũng phải tách riêng.
+Startup agents and dynamic attach are two distinct loading paths, so tests must separate them as well.
 
-Trên HotSpot JDK 21:
+On HotSpot JDK 21:
 
-- Dynamic loading được cho phép mặc định nhưng phát warning khi agent được nạp vào JVM đang chạy.
-- `-XX:+EnableDynamicAgentLoading` opt-in tường minh và suppress warning.
-- `-XX:-EnableDynamicAgentLoading` từ chối nạp agent động, hữu ích để tìm công cụ đang phụ thuộc self-attach.
-- `-Djdk.instrument.traceUsage` giúp truy tìm nơi sử dụng Java Instrumentation API.
+- Dynamic loading is permitted by default, emitting a warning when an agent is loaded into a running JVM.
+- `-XX:+EnableDynamicAgentLoading` opts in explicitly and suppresses the warning.
+- `-XX:-EnableDynamicAgentLoading` disallows dynamic agent loading, useful for finding tools relying on self-attach.
+- `-Djdk.instrument.traceUsage` helps trace usage of the Java Instrumentation API.
 
-Trong CI, có thể chạy startup-agent smoke test với `-XX:-EnableDynamicAgentLoading`. Nếu agent được nạp bằng `-javaagent`, test vẫn phải chạy; điều này giúp xác nhận agent không vô tình dựa vào dynamic attach sau startup.
+In CI, you can run startup-agent smoke tests with `-XX:-EnableDynamicAgentLoading`. If the agent is loaded via `-javaagent`, tests must still pass; this confirms the agent does not inadvertently rely on dynamic attach after startup.
 
-Nếu sản phẩm thực sự hỗ trợ dynamic attach, tạo test riêng với JVM đích được khởi chạy rõ ràng theo chính sách cần kiểm tra. Attach API phải kết nối đến đúng process đích; đặt flag trên JVM điều khiển attach không thay đổi flag của JVM đích. Không nên kiểm tra bằng cách so khớp toàn bộ văn bản warning, vì nội dung có thể thay đổi giữa bản JDK update và vendor. Kiểm tra hành vi, trạng thái attach và log ở mức phù hợp.
+If the product genuinely supports dynamic attach, write dedicated tests with the target JVM explicitly launched under the policy being tested. The Attach API must connect to the target process; setting flags on the controlling JVM does not alter flags on the target JVM. Avoid asserting the exact full warning text, since wording can change across JDK updates and vendors. Verify behavior, attach status, and logs at an appropriate level.
 
-Không thêm `-XX:+EnableDynamicAgentLoading` vào mọi CI job chỉ để làm biến mất warning. Nếu test chỉ thành công khi bật flag này, xác định công cụ nào self-attach và xem có thể chuyển sang startup agent hay không.
+Do not add `-XX:+EnableDynamicAgentLoading` to every CI job just to silence warnings. If tests only pass when that flag is enabled, identify which tool self-attaches and evaluate switching to a startup agent.
 
-## 9. Test class loader và Java module system
+## 9. Testing Class Loaders and the Java Module System
 
-Instrumentation thường gặp vấn đề với class loader vì cùng một tên lớp có thể được định nghĩa bởi nhiều loader khác nhau. Transformer nên kiểm tra đúng class name, loader và protection domain theo yêu cầu, tránh giả định mọi lớp ứng dụng đều do system class loader định nghĩa.
+Instrumentation often runs into class-loader issues because the same class name can be defined by multiple loaders. Transformers should inspect class names, loaders, and protection domains as required, avoiding the assumption that all application classes are defined by the system class loader.
 
-Nên có test cho:
+Include tests for:
 
-- Lớp được nạp bởi application class loader.
-- Lớp được nạp bởi custom class loader hoặc plugin loader.
-- Hai class loader định nghĩa hai lớp cùng tên nhưng có identity khác nhau.
-- Lớp thuộc module có tên và lớp trên classpath/unnamed module.
-- Package không được mở cho deep reflection.
-- Lớp bootstrap/platform mà agent cần quan sát, nếu phạm vi sản phẩm có yêu cầu.
+- Classes loaded by the application class loader.
+- Classes loaded by custom class loaders or plugin loaders.
+- Two class loaders defining two classes with the same name but distinct identities.
+- Classes belonging to named modules and classes on the classpath/unnamed module.
+- Packages not opened for deep reflection.
+- Bootstrap/platform classes the agent must observe, if within product scope.
 
-Java 21 duy trì strong encapsulation của module JDK. Nếu agent cần reflection vào package không được export/open, ưu tiên dùng API công khai hoặc cơ chế instrumentation/module phù hợp. Chỉ thêm `--add-opens` cho đúng module/package khi đã xác định yêu cầu và phạm vi; tránh mở rộng toàn bộ module JDK chỉ để test qua.
+Java 21 enforces strong encapsulation of JDK modules. If an agent needs reflective access to non-exported/unopened packages, prefer public APIs or appropriate instrumentation/module mechanisms. Only add `--add-opens` for the exact required module/package when justified and scoped; avoid opening entire JDK modules just to make tests pass.
 
-## 10. Test thư viện tích hợp bằng dependency thật
+## 10. Testing Integration Libraries with Real Dependencies
 
-Mock có ích cho unit test nhưng không thay thế integration test. Agent thường phụ thuộc vào chi tiết bytecode hoặc điểm mở rộng của thư viện; một mock tự tạo không phản ánh class loader, proxy, generated class hoặc call path thật.
+Mocks are helpful for unit tests but do not replace integration tests. Agents often rely on bytecode details or library extension points; a handcrafted mock does not reflect real class loaders, proxies, generated classes, or call paths.
 
-Chọn thư viện quan trọng theo kiến trúc sản phẩm, ví dụ:
+Select critical libraries based on product architecture, for example:
 
-| Nhóm thư viện | Điều cần xác nhận |
+| Library group | What to confirm |
 |---|---|
-| HTTP server/framework | Request handler được instrument đúng; trace/metric không bị duplicate |
-| HTTP client | Outbound call được nhận diện; context propagation đúng qua callback/executor |
-| JDBC driver/connection pool | Query span/metric đúng; connection lifecycle không bị thay đổi |
-| Messaging client | Producer/consumer instrumentation và context propagation hoạt động |
-| JSON/serialization | Generated accessor/record/reflective access không bị phá |
-| Logging | Correlation ID/trace context được truyền đúng; không tạo vòng lặp instrumentation |
-| Dependency injection/proxy | Proxy hoặc generated class được xử lý đúng class loader và module |
-| Mocking/coverage | Mockito, Byte Buddy và JaCoCo chạy cùng nhau theo cấu hình test |
+| HTTP server/framework | Request handlers are instrumented properly; traces/metrics are not duplicated |
+| HTTP client | Outbound calls are recognized; context propagation works across callbacks/executors |
+| JDBC driver/connection pool | Query spans/metrics are accurate; connection lifecycle is unaltered |
+| Messaging client | Producer/consumer instrumentation and context propagation work |
+| JSON/serialization | Generated accessors/records/reflective access are not broken |
+| Logging | Correlation IDs/trace context propagate properly; no instrumentation loops occur |
+| Dependency injection/proxies | Proxies or generated classes are handled across class loaders and modules |
+| Mocking/coverage | Mockito, Byte Buddy, and JaCoCo work together under test configuration |
 
-Integration test nên chạy với phiên bản thư viện thực tế mà ứng dụng hỗ trợ. Dùng database/server test hoặc container cô lập nếu cần kiểm tra giao tiếp thật; giữ test deterministic, đặt timeout và thu log để chẩn đoán. Không dựa vào một mock duy nhất để khẳng định agent tương thích với toàn bộ thư viện.
+Integration tests should run against actual library versions supported by the application. Use test databases/servers or isolated containers when verifying real communication; keep tests deterministic, set timeouts, and collect diagnostic logs. Never rely solely on a mock to claim agent compatibility with an entire library.
 
-## 11. Kiểm tra tương tác giữa nhiều agent
+## 11. Testing Multi-Agent Interactions
 
-Mockito inline mocking, JaCoCo, APM và profiler có thể cùng đăng ký transformer trong một JVM. Một transformer chạy riêng thành công không đảm bảo tổ hợp sẽ hoạt động.
+Mockito inline mocking, JaCoCo, APMs, and profilers may all register transformers in a single JVM. Each transformer working standalone does not guarantee the combination works.
 
-Các nguyên nhân xung đột có thể gồm:
+Possible conflict causes:
 
-- Transformer đầu tiên tạo bytecode mà transformer sau không phân tích được.
-- Một agent giả định method body chưa được agent khác instrument.
-- Capability retransformation khác nhau hoặc transformer không xử lý bytecode đã biến đổi trước đó.
-- Nhiều agent instrument cùng method, dẫn đến duplicate span, metric hoặc probe.
-- Agent thay đổi class loader/module visibility theo cách ảnh hưởng agent khác.
-- Overhead tổng hợp làm test timeout hoặc trở nên flaky.
+- An earlier transformer emits bytecode a subsequent transformer cannot parse.
+- An agent assumes method bodies have not yet been instrumented by another agent.
+- Different retransformation capabilities or transformers failing on previously transformed bytecode.
+- Multiple agents instrumenting the same method, causing duplicate spans, metrics, or probes.
+- An agent altering class loader/module visibility in ways affecting another agent.
+- Combined overhead causing test timeouts or flakiness.
 
-JVM xử lý transformer theo các nhóm capability và thứ tự đăng ký trong từng nhóm. Thứ tự các `-javaagent` có thể ảnh hưởng thứ tự `premain` và đăng ký transformer, nhưng đổi thứ tự không phải cách sửa tổng quát. Cần đọc log và xác định transformer nào tạo ra bytecode gây lỗi.
+The JVM processes transformers by capability group and registration order within each group. `-javaagent` order can influence `premain` order and transformer registration, though reordering is not a general fix. Read logs and identify which transformer produces invalid bytecode.
 
-Ma trận tổ hợp tối thiểu:
+Minimum combination matrix:
 
-1. Không agent (baseline).
-2. Chỉ agent của sản phẩm.
-3. Chỉ mocking agent.
-4. Chỉ coverage agent.
-5. Chỉ APM/profiler nếu dùng trong môi trường test.
-6. Các tổ hợp thực tế được triển khai cùng nhau.
+1. No agents (baseline).
+2. Product agent only.
+3. Mocking agent only.
+4. Coverage agent only.
+5. APM/profiler only, if used in test environments.
+6. Real combinations deployed together.
 
-Chỉ chạy tổ hợp cần thiết để tránh tăng thời gian CI quá mức, nhưng phải có ít nhất một job xác nhận cấu hình thực tế trước release.
+Run only necessary combinations to avoid excessive CI times, while ensuring at least one job validates real-world combinations before release.
 
-## 12. Kiểm tra thư viện bytecode và dependency tree
+## 12. Checking Bytecode Libraries and Dependency Trees
 
-Agent có thể đóng gói ASM, Byte Buddy hoặc một thư viện bytecode khác. Dependency bắc cầu bị ép về phiên bản cũ có thể khiến agent lỗi dù dependency trực tiếp đã nâng cấp.
+An agent may bundle ASM, Byte Buddy, or another bytecode library. Transitive dependencies forced onto older versions can break the agent even when direct dependencies were upgraded.
 
-Trong CI:
+In CI:
 
-- In hoặc lưu dependency tree của agent và test runtime khi có lỗi tương thích.
-- Kiểm tra dependency convergence và version conflict theo công cụ build.
-- Tránh để hai bản khác nhau của thư viện bytecode cùng tồn tại trong cùng class loader nếu chúng có package/class trùng nhau.
-- Nếu shade/relocate thư viện bytecode, kiểm tra manifest, service metadata và package relocation trong artifact đã đóng gói.
-- Xác nhận bản thư viện được dùng có hỗ trợ class file 65 và các cấu trúc Java 21 mà fixture kiểm thử.
-- Cập nhật dependency theo release đã được dự án kiểm tra; không chọn phiên bản chỉ vì số version lớn hơn.
+- Print or archive the dependency tree of the agent and test runtime on compatibility failures.
+- Check dependency convergence and version conflicts via the build tool.
+- Avoid having two different versions of a bytecode library on the same class loader with overlapping packages/classes.
+- If shading/relocating a bytecode library, inspect the manifest, service metadata, and package relocation in the packaged artifact.
+- Confirm the library version supports class file 65 and the Java 21 constructs exercised by fixtures.
+- Update dependencies to project-tested releases; never pick a version merely because its version number is higher.
 
-Đừng chỉ chạy test trên class file được compiler tạo trong cùng module agent. Hãy có fixture được biên dịch độc lập hoặc từ module ứng dụng để phát hiện lỗi khi agent gặp bytecode đến từ compiler/plugin khác.
+Do not test only on class files compiled inside the same agent module. Maintain fixtures compiled independently or from application modules to catch failures when encountering bytecode from different compilers/plugins.
 
-## 13. Ma trận CI cho Java 21
+## 13. CI Matrix for Java 21
 
-Một pipeline có thể chia theo thời gian và mức độ rủi ro:
+A pipeline can be split by execution time and risk level:
 
-| Job | Nội dung | Khi chạy |
+| Job | Content | When to run |
 |---|---|---|
-| Compile/static checks | Compile với `--release 21`, lint, kiểm tra dependency | Mỗi commit/PR |
-| Transformer unit tests | Include/exclude, input edge cases, bytecode fixture | Mỗi commit/PR |
-| Bytecode verification | Verify output và load transformed classes với `-Xverify:all` | Mỗi commit/PR |
-| Startup agent integration | Fork JVM con với `-javaagent` và kiểm tra hành vi | Mỗi PR |
-| Dynamic loading policy | Test tương thích với dynamic loading bị tắt hoặc opt-in nếu sản phẩm cần attach | PR/release |
-| Library integration | HTTP/JDBC/messaging/framework thật theo kiến trúc | PR hoặc nightly |
-| Multi-agent compatibility | Mocking + coverage + APM/profiler theo cấu hình thực tế | PR/release |
-| Runtime compatibility | JDK 21 baseline và các runtime mới hơn mà sản phẩm cam kết hỗ trợ | Nightly/release |
-| Packaging smoke test | Kiểm tra agent JAR, manifest và artifact cuối cùng | Release |
+| Compile/static checks | Compile with `--release 21`, lint, dependency checks | Every commit/PR |
+| Transformer unit tests | Include/exclude rules, input edge cases, bytecode fixtures | Every commit/PR |
+| Bytecode verification | Verify output and load transformed classes with `-Xverify:all` | Every commit/PR |
+| Startup agent integration | Fork child JVM with `-javaagent` and assert behavior | Every PR |
+| Dynamic loading policy | Compatibility tests with dynamic loading disabled or opt-in if product requires attach | PR/release |
+| Library integration | Real HTTP/JDBC/messaging/frameworks per architecture | PR or nightly |
+| Multi-agent compatibility | Mocking + coverage + APM/profiler per real configuration | PR/release |
+| Runtime compatibility | JDK 21 baseline and newer runtimes supported by the product | Nightly/release |
+| Packaging smoke test | Inspect agent JAR, manifest, and final artifact | Release |
 
-JDK 21 là baseline của module này. Nếu sản phẩm cam kết chạy trên các JDK mới hơn, thêm runtime đó vào matrix để phát hiện thay đổi của verifier, module system, attach policy hoặc JIT. Không suy ra rằng chỉ vì build bằng JDK 21 thì mọi runtime mới hơn đều đã được kiểm thử.
+JDK 21 is the baseline for this module. If the product commits to running on newer JDKs, add those runtimes to the matrix to catch changes in the verifier, module system, attach policy, or JIT. Never assume building with JDK 21 means newer runtimes are tested.
 
-## 14. Ví dụ workflow CI ở mức khái quát
+## 14. High-Level CI Workflow Example
 
-Pipeline có thể thực hiện các bước sau:
+A pipeline can execute the following steps:
 
 ```text
 Checkout source
@@ -378,69 +378,69 @@ Library integration + multi-agent tests
 Package artifacts + publish test reports
 ```
 
-Với Gradle có thể chạy:
+With Gradle, you can run:
 
 ```shell
 ./gradlew --no-daemon clean check
 ```
 
-Với Maven có thể chạy:
+With Maven, you can run:
 
 ```shell
 ./mvnw -B -ntp clean verify
 ```
 
-Đây là lệnh tổng quát; task/phase thực tế phụ thuộc cấu hình dự án. Đảm bảo integration test và forked JVM test thực sự được gắn vào lifecycle CI, không chỉ tạo test class nhưng không có task nào chạy chúng.
+These are general commands; exact tasks/phases depend on project configuration. Ensure integration tests and forked JVM tests are genuinely wired into the CI lifecycle rather than creating test classes that no task executes.
 
-## 15. Làm cho CI có thể tái lập
+## 15. Making CI Reproducible
 
-Instrumentation test dễ bị ảnh hưởng bởi thứ tự test, trạng thái JVM và dependency biến động. Để kết quả đáng tin cậy:
+Instrumentation tests are sensitive to test ordering, JVM state, and shifting dependencies. For reliable results:
 
-- Pin JDK vendor/update và version của plugin/dependency trong pipeline.
-- Dùng Maven Wrapper hoặc Gradle Wrapper đã được commit cùng cấu hình wrapper được kiểm tra.
-- Dùng lockfile hoặc dependency constraints nếu dự án cần tái lập dependency resolution.
-- Lưu command line của JVM test worker, agent list và build metadata khi test thất bại.
-- Dùng JVM con riêng cho test cần startup agent hoặc trạng thái instrumentation độc lập.
-- Không chạy test phụ thuộc thứ tự toàn cục trong cùng một JVM nếu có thể cô lập bằng fork.
-- Dùng timeout cho subprocess, attach, network và database test.
-- Giữ fixture và test data ổn định; dọn process, port và container sau test.
-- Cache dependency đã tải, nhưng tránh tái sử dụng output build cũ làm mất tính đúng đắn của clean build.
-- Lưu test report, agent log, GC/JFR recording khi job chẩn đoán thất bại và cần điều tra sâu.
+- Pin JDK vendor/update and plugin/dependency versions in the pipeline.
+- Use a committed Maven Wrapper or Gradle Wrapper with verified wrapper configuration.
+- Use lockfiles or dependency constraints if the project requires reproducible dependency resolution.
+- Save the test worker JVM command line, agent list, and build metadata when tests fail.
+- Use dedicated child JVMs for tests needing a startup agent or isolated instrumentation state.
+- Avoid order-dependent global tests in the same JVM when fork isolation is possible.
+- Set timeouts on subprocess, attach, network, and database tests.
+- Keep fixtures and test data stable; clean up processes, ports, and containers after tests.
+- Cache downloaded dependencies, but avoid reusing stale build outputs that compromise clean builds.
+- Save test reports, agent logs, and GC/JFR recordings when diagnostic jobs fail and deep investigation is needed.
 
-Không cache các file trạng thái runtime hoặc output instrumented giữa những build không tương thích. Nếu bytecode được instrument trong build directory, clean/rebuild khi thay đổi compiler, JDK, transformer hoặc dependency liên quan.
+Do not cache runtime state files or instrumented outputs across incompatible builds. When bytecode is instrumented in a build directory, clean/rebuild when compilers, JDKs, transformers, or related dependencies change.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Troubleshooting action |
 |---|---|---|
-| Agent không chạy trong test | `-javaagent` được truyền vào Gradle/Maven daemon thay vì forked test JVM | Kiểm tra command line của test worker |
-| `premain` không được gọi | Manifest thiếu/sai `Premain-Class` hoặc JAR sai | Kiểm tra manifest của artifact đã đóng gói |
-| `UnsupportedClassVersionError` hoặc parser bytecode lỗi | Bytecode tool chưa hỗ trợ class file 65 | Nâng parser/agent lên bản hỗ trợ Java 21 |
-| `VerifyError` sau transform | Stack map frame, descriptor hoặc bytecode không hợp lệ | Verify output, load fixture trong JVM con và kiểm tra transformer |
-| Retransform thất bại | Capability không được bật hoặc lớp không modifiable | Kiểm tra manifest, `isRetransformClassesSupported()` và `isModifiableClass()` |
-| Test chỉ chạy được khi dynamic attach được bật | Framework hoặc agent đang self-attach | Cấu hình startup agent hoặc quản lý opt-in riêng cho môi trường cần attach |
-| Test pass riêng nhưng fail khi bật JaCoCo + Mockito | Transformer interaction hoặc thứ tự instrumentation | Cô lập từng agent, xem log và thử cấu hình startup đồng bộ |
-| Class không được instrument | Exclude rule, class loader hoặc module không đúng | Ghi nhận class name/loader/module và kiểm tra filter |
-| `InaccessibleObjectException` | Agent hoặc thư viện reflection vào package đóng | Cập nhật thư viện, dùng API công khai; chỉ mở package cần thiết khi có lý do |
-| Integration test flaky | Shared JVM state, port, external dependency hoặc race condition | Fork/cô lập test, dùng test dependency có kiểm soát và timeout |
-| CI khác local | JDK, flags, OS, dependency hoặc JVM test process khác nhau | Lưu metadata và tái hiện đúng command line CI |
+| Agent does not run in tests | `-javaagent` passed to Gradle/Maven daemon instead of forked test JVM | Check the test worker command line |
+| `premain` is not invoked | Missing/wrong `Premain-Class` in manifest or wrong JAR | Inspect packaged artifact manifest |
+| `UnsupportedClassVersionError` or bytecode parser error | Bytecode tool does not yet support class file 65 | Upgrade parser/agent to a Java 21-compatible release |
+| `VerifyError` after transformation | Invalid stack map frame, descriptor, or bytecode | Verify output, load fixture in child JVM, and inspect transformer |
+| Retransformation fails | Capability not enabled or class is unmodifiable | Check manifest, `isRetransformClassesSupported()`, and `isModifiableClass()` |
+| Tests pass only when dynamic attach is enabled | Framework or agent is self-attaching | Configure startup agent or manage opt-in explicitly for attach-required environments |
+| Tests pass alone but fail with JaCoCo + Mockito | Transformer interaction or instrumentation ordering | Isolate each agent, check logs, and test synchronized startup configs |
+| Class is not instrumented | Wrong exclude rule, class loader, or module | Log class name/loader/module and check filters |
+| `InaccessibleObjectException` | Agent or library reflects into a closed package | Update library, use public APIs; open specific packages only when justified |
+| Flaky integration tests | Shared JVM state, ports, external dependencies, or race conditions | Fork/isolate tests, use controlled test dependencies and timeouts |
+| CI differs from local | Different JDK, flags, OS, dependencies, or test JVM process | Save metadata and reproduce exact CI command line |
 
-## 17. Checklist tổ chức test
+## 17. Test Organization Checklist
 
-- Compile ứng dụng và fixture bằng target Java 21 (`--release 21`).
-- Xác nhận bytecode library hỗ trợ class file version 65.
-- Unit test transformer với fixture đại diện và các trường hợp không instrument.
-- Verify bytecode output và load class sau biến đổi trong JVM thật.
-- Kiểm tra giới hạn retransform/redefine và modifiable class nếu agent sử dụng các API này.
-- Build agent JAR và xác nhận manifest có entry point/capability đúng.
-- Chạy startup agent test trong JVM con, không tái sử dụng test JVM.
-- Kiểm tra dynamic attach riêng theo JEP 451; thử disable để tìm self-attach dependency.
-- Test class loader, module path và package access theo kiến trúc thực tế.
-- Chạy integration test với phiên bản thư viện thực tế, không chỉ mock.
-- Test tổ hợp mocking, coverage, APM và profiler nếu chúng cùng xuất hiện trong một JVM.
-- Giữ đúng thứ tự agent và JVM arguments giữa local, CI và production.
-- Dùng timeout, log và test report để chẩn đoán lỗi agent/process.
-- Pin toolchain/dependency và chạy clean build trong pipeline release.
-- Duy trì runtime matrix cho JDK 21 và các JDK mới hơn mà sản phẩm hỗ trợ.
+- Compile application and fixtures targeting Java 21 (`--release 21`).
+- Confirm bytecode libraries support class file version 65.
+- Unit test transformers with representative fixtures and non-instrumented cases.
+- Verify transformed bytecode and load transformed classes in a real JVM.
+- Check retransform/redefine constraints and modifiable classes if the agent uses those APIs.
+- Build the agent JAR and verify the manifest has the right entry point/capabilities.
+- Run startup agent tests in a child JVM rather than reusing the test JVM.
+- Test dynamic attach separately per JEP 451; test disabling it to find self-attach dependencies.
+- Test class loaders, module path, and package access per the real architecture.
+- Run integration tests against real library versions, not only mocks.
+- Test combinations of mocking, coverage, APM, and profilers if they coexist in one JVM.
+- Keep agent ordering and JVM arguments consistent across local, CI, and production.
+- Use timeouts, logs, and test reports to diagnose agent/process failures.
+- Pin toolchains/dependencies and run clean builds in release pipelines.
+- Maintain a runtime matrix for JDK 21 and newer JDKs supported by the product.
 
-Kiểm thử bytecode, agent và thư viện tích hợp cần xác nhận cả artifact, cách nạp agent, bytecode sau transform và hành vi của ứng dụng trong JVM thật. Tách unit test khỏi forked startup test, kiểm tra dynamic attach theo JEP 451 và chạy tổ hợp agent/dependency trong CI giúp phát hiện sớm lỗi class file, verifier, class loader và xung đột instrumentation trên Java 21.
+Testing bytecode, agents, and integration libraries requires verifying the artifact, agent loading mechanism, transformed bytecode, and application behavior in a real JVM. Separating unit tests from forked startup tests, verifying dynamic attach under JEP 451, and running agent/dependency combinations in CI help catch class file, verifier, class loader, and instrumentation conflicts early on Java 21.

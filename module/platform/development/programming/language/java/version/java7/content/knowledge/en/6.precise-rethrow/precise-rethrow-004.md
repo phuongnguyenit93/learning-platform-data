@@ -1,54 +1,54 @@
-# Quan hệ giữa kiểu `catch` và danh sách `throws` trong Java hiện đại
+# Relationship Between `catch` Types and the `throws` List in Modern Java
 
-> **Ngữ cảnh Java 7 – Ném lại ngoại lệ (rethrow).** Khi bắt rồi ném lại ngoại lệ, kiểu được khai báo trong `catch`, nội dung khối `try` và danh sách `throws` của method liên hệ với nhau thông qua **kiểm tra checked exception lúc biên dịch**. Từ Java 7, cơ chế *precise rethrow* cho phép compiler suy ra các kiểu checked exception cụ thể ngay cả khi tham số `catch` được khai báo rộng như `Exception`, với điều kiện quan trọng về tính `final` hoặc *effectively final*. Các nguyên tắc này tiếp tục áp dụng trong Java 17+.
+> **Java 7 Context – Exception Rethrowing.** When catching and rethrowing an exception, the type declared in `catch`, the contents of the `try` block, and the method's `throws` list relate to one another through **compile-time checked exception checking**. Since Java 7, the *precise rethrow* mechanism allows the compiler to infer specific checked exception types even when the `catch` parameter is declared broadly like `Exception`, subject to an important condition regarding `final` or *effectively final*. These principles continue to apply in Java 17+.
 
-## 1. Phân biệt bốn khái niệm trước khi viết code
+## 1. Distinguishing Four Concepts Before Writing Code
 
-Hãy đọc đoạn Java sau:
+Read the following Java snippet:
 
 ```java
 static void load() throws IOException {
     try {
         readFile();
     } catch (IOException error) {
-        System.err.println("Đọc thất bại");
+        System.err.println("Read failed");
         throw error;
     }
 }
 ```
 
-Đây là **snippet minh họa**, với `readFile()` là method giả định có thể ném `IOException` và import `java.io.IOException`. Bốn thành phần có vai trò riêng:
+This is an **illustrative snippet**, where `readFile()` is a hypothetical method that can throw `IOException` and `java.io.IOException` is imported. The four components each play a distinct role:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `try` | Bao các biểu thức/lệnh có thể phát sinh ngoại lệ |
-| `catch (IOException error)` | Chọn ngoại lệ phù hợp với kiểu `IOException` (hoặc subtype) và cung cấp một biến tham chiếu đến đối tượng bị ném |
-| `throw error;` | **Ném** đối tượng ngoại lệ đã bắt để nó tiếp tục lan truyền đến tầng gọi |
-| `throws IOException` trên method | Công bố/cho phép phương thức có thể **để ngoại lệ checked này thoát ra**; compiler dùng thông tin đó để kiểm tra caller |
+| `try` | Encloses expressions/statements that may raise an exception |
+| `catch (IOException error)` | Matches exceptions compatible with `IOException` (or a subtype) and provides a variable referencing the thrown object |
+| `throw error;` | **Throws** the caught exception object so it continues propagating to the calling layer |
+| `throws IOException` on the method | Declares/permits the method to **let this checked exception escape**; the compiler uses that information to check callers |
 
-Hai từ khóa dễ nhầm nhất là **`throw`** (một câu lệnh thực thi) và **`throws`** (một phần của khai báo method/constructor). Một method có `throws` không có nghĩa nó chắc chắn phát sinh exception mỗi lần gọi; nó công bố những loại checked exception mà caller phải tính đến.
+The two most commonly confused keywords are **`throw`** (an executable statement) and **`throws`** (part of a method/constructor declaration). A method having `throws` does not mean it definitely raises an exception on every call; it announces the checked exception types that the caller must account for.
 
-**Không có quy tắc “kiểu của `catch` phải trùng nguyên văn danh sách `throws`”.** Điều quan trọng là các **checked exception có thể thoát khỏi thân method**, theo phân tích của compiler, phải được khai báo trong `throws` bằng cùng loại hoặc một supertype phù hợp, trừ khi chúng được xử lý bởi một catch bao quanh.
+**There is no rule that "the `catch` type must match the `throws` list verbatim."** What matters is that **checked exceptions that can escape the method body**, according to the compiler's analysis, must be declared in `throws` with the same type or an appropriate supertype, unless they are handled by an enclosing catch.
 
-## 2. Checked và unchecked exception quyết định nghĩa vụ `throws`
+## 2. Checked and Unchecked Exceptions Determine `throws` Obligations
 
-Các loại exception thường gặp:
+Common exception categories:
 
-- **Checked:** `IOException`, `SQLException`, `ParseException`, `ClassNotFoundException` và các lớp ứng dụng kế thừa `Exception` nhưng không kế thừa `RuntimeException`. Nếu có thể lan truyền ra khỏi method, chúng cần được xử lý hoặc khai báo.
-- **Unchecked:** `RuntimeException` và các subtype (chẳng hạn `NumberFormatException`, `IllegalArgumentException`, `NullPointerException`), cùng `Error` và các subtype. Trình biên dịch không bắt buộc đưa chúng vào danh sách `throws`.
-- `Throwable` và một số subclass nằm ngoài hai nhánh unchecked vẫn thuộc checked exception theo Java Language Specification, dù code ứng dụng thông thường ít khai báo trực tiếp `throws Throwable`.
+- **Checked:** `IOException`, `SQLException`, `ParseException`, `ClassNotFoundException`, and application classes extending `Exception` without extending `RuntimeException`. If they can propagate out of a method, they must be handled or declared.
+- **Unchecked:** `RuntimeException` and its subtypes (such as `NumberFormatException`, `IllegalArgumentException`, `NullPointerException`), along with `Error` and its subtypes. The compiler does not require putting them in the `throws` list.
+- `Throwable` and certain subclasses outside the two unchecked branches remain checked exceptions under the Java Language Specification, even though ordinary application code rarely declares `throws Throwable` directly.
 
-Ví dụ:
+Example:
 
 ```java
 static int parseCount(String text) {
-    return Integer.parseInt(text);  // Có thể ném NumberFormatException.
+    return Integer.parseInt(text);  // Can throw NumberFormatException.
 }
 ```
 
-Method này **không cần `throws NumberFormatException`**, bởi đó là unchecked exception. Có thể khai báo để cung cấp tài liệu API, nhưng không nên cho rằng việc thêm `throws` làm runtime hay compiler bắt lỗi đó theo cách mới.
+This method **does not need `throws NumberFormatException`**, because that is an unchecked exception. You can declare it for API documentation, but do not assume adding `throws` makes the runtime or compiler catch that error in any new way.
 
-Trái lại:
+By contrast:
 
 ```java
 static String readText(Path path) throws IOException {
@@ -56,21 +56,21 @@ static String readText(Path path) throws IOException {
 }
 ```
 
-Snippet trên dùng `Path`/`Files` với import thích hợp; `Files.readString(Path)` được thêm từ Java 11, còn chính sách checked exception tồn tại trước Java 7. `readString` có thể ném `IOException`, nên method `readText` hoặc phải bắt và xử lý lỗi này, hoặc khai báo `throws IOException`.
+The snippet above uses `Path`/`Files` with appropriate imports; `Files.readString(Path)` was added in Java 11, while the checked exception policy predates Java 7. `readString` can throw `IOException`, so `readText` must either catch and handle this error or declare `throws IOException`.
 
-**Vai trò của caller:** khi gọi method có `throws IOException`, caller có thể `catch (IOException e)` hoặc tiếp tục khai báo `throws IOException`; nếu không có phương án nào phù hợp, Java báo lỗi biên dịch. Caller không cần `catch` mọi exception unchecked có thể xảy ra.
+**Caller's role:** when calling a method with `throws IOException`, the caller can `catch (IOException e)` or further declare `throws IOException`; if neither is done, Java reports a compile error. The caller does not need to `catch` every unchecked exception that might occur.
 
-## 3. Ba đường đi cơ bản từ `try` đến `throws`
+## 3. Three Basic Paths from `try` to `throws`
 
-Xét method thấp hơn:
+Consider a lower-level method:
 
 ```java
 static void mayFail() throws IOException {
-    // Thao tác có thể phát sinh IOException.
+    // Operation that may raise IOException.
 }
 ```
 
-### 3.1. Không bắt lỗi: khai báo để truyền tiếp
+### 3.1. Do Not Catch: Declare to Propagate
 
 ```java
 static void propagate() throws IOException {
@@ -78,9 +78,9 @@ static void propagate() throws IOException {
 }
 ```
 
-`propagate` có thể để `IOException` thoát ra, vì vậy khai báo `throws IOException`. Nó không cần câu lệnh `throw` tường minh: exception từ method được gọi tự lan truyền khi không có handler phù hợp.
+`propagate` can let `IOException` escape, so it declares `throws IOException`. It needs no explicit `throw` statement: the exception from the called method propagates automatically when no matching handler exists.
 
-### 3.2. Bắt và xử lý hoàn toàn: không cần `throws` cho lỗi đã xử lý
+### 3.2. Catch and Handle Completely: No `throws` Needed for Handled Errors
 
 ```java
 static boolean recover() {
@@ -88,33 +88,33 @@ static boolean recover() {
         mayFail();
         return true;
     } catch (IOException error) {
-        return false; // Fallback hợp lệ theo hợp đồng method.
+        return false; // Valid fallback per the method contract.
     }
 }
 ```
 
-`recover` không bắt buộc khai báo `throws IOException`, vì ngoại lệ checked đó đã được bắt và không được ném ra ngoài. Điều này chỉ đúng khi **nhánh `catch`, `finally` và những lệnh khác** cũng không phát sinh checked exception chưa xử lý.
+`recover` is not required to declare `throws IOException`, because that checked exception has been caught and is not thrown outward. This holds true only if **the `catch`, `finally`, and other statements** do not themselves raise an unhandled checked exception.
 
-### 3.3. Bắt rồi ném lại: nghĩa vụ `throws` quay trở lại
+### 3.3. Catch and Rethrow: The `throws` Obligation Returns
 
 ```java
 static void observeAndPropagate() throws IOException {
     try {
         mayFail();
     } catch (IOException error) {
-        System.err.println("Có lỗi I/O");
+        System.err.println("I/O error occurred");
         throw error;
     }
 }
 ```
 
-`throw error` làm cùng đối tượng `IOException` tiếp tục đi ra khỏi method. Vì thế `observeAndPropagate` cần khai báo `throws IOException` hoặc được xử lý bởi một handler bao ngoài nếu method ở trong ngữ cảnh khác. Ghi log trước khi ném lại không được xem là “đã xử lý xong”.
+`throw error` sends the same `IOException` object continuing out of the method. Therefore, `observeAndPropagate` must declare `throws IOException` or be handled by an enclosing handler if the method is in another context. Logging before rethrowing does not count as "fully handled."
 
-Ba snippet này minh họa cấu trúc với `mayFail` đã được định nghĩa. Chúng cho thấy chính **cách dùng biến exception trong thân `catch`** quyết định lỗi có thoát ra hay không; tên kiểu trong tham số catch không tự động biến thành danh sách `throws`.
+These three snippets illustrate the structure using the previously defined `mayFail`. They show that **how the exception variable is used inside the `catch` body** determines whether an error escapes; the type name in the catch parameter does not automatically turn into the `throws` list.
 
-## 4. Mối quan hệ giữa kiểu tĩnh của `catch` và `throw error`
+## 4. Relationship Between the Static Type of `catch` and `throw error`
 
-Nếu viết:
+If you write:
 
 ```java
 catch (IOException error) {
@@ -122,24 +122,24 @@ catch (IOException error) {
 }
 ```
 
-`error` có kiểu tĩnh `IOException`. Với việc ném lại biến này, phương thức có thể cần `throws IOException` (hoặc khai báo một supertype như `Exception`, nếu hợp đồng cho phép). Tuy nhiên, để chính xác hơn, có hai tình huống:
+`error` has static type `IOException`. When rethrowing this variable, the method may need `throws IOException` (or declare a supertype like `Exception`, if the contract allows). However, to be more precise, there are two scenarios:
 
-1. **Ném lại tham số catch không bị gán lại:** compiler có thể dùng *precise rethrow* để xét những checked exception cụ thể mà `try` thật sự có thể ném và lọt vào catch, thay vì chỉ nhìn kiểu khai báo rộng của tham số.
-2. **Ném một biến khác hoặc tham số catch đã bị gán lại:** compiler dựa vào kiểu tĩnh của biểu thức ném, khiến kiểu `Exception` có thể yêu cầu `throws Exception` rộng hơn.
+1. **Rethrowing an unreassigned catch parameter:** the compiler can use *precise rethrow* to examine the specific checked exceptions that `try` can actually throw and that reach the catch, rather than looking only at the broad declared type of the parameter.
+2. **Throwing a different variable or a reassigned catch parameter:** the compiler relies on the static type of the thrown expression, so an `Exception` type may require a broader `throws Exception`.
 
-Tính năng thứ nhất là một điểm cải tiến từ **Java 7** vẫn được dùng. Hãy xem ví dụ có thể chạy và phản ví dụ không biên dịch bên dưới.
+The first capability is an improvement from **Java 7** that remains in use. Look at the runnable example and non-compiling counterexamples below.
 
-## 5. Precise rethrow: `catch (Exception e)` nhưng `throws` vẫn cụ thể
+## 5. Precise Rethrow: `catch (Exception e)` While `throws` Remains Specific
 
-Giả sử method tầng thấp khai báo:
+Suppose a low-level method declares:
 
 ```java
 static void lowLevel(int mode) throws IOException, SQLException {
-    // Có thể ném IOException hoặc SQLException.
+    // Can throw IOException or SQLException.
 }
 ```
 
-Trước khi xét các điều kiện, trực giác thông thường có thể cho rằng:
+Before examining the conditions, naive intuition might suggest that:
 
 ```java
 static void service(int mode) throws IOException, SQLException {
@@ -151,13 +151,13 @@ static void service(int mode) throws IOException, SQLException {
 }
 ```
 
-sẽ bắt buộc phải khai báo `throws Exception`, vì biến `error` có kiểu tĩnh `Exception`. **Với Java 7 trở lên, nhận định đó không đúng trong trường hợp này.** Compiler thấy trong `try` chỉ có thể phát sinh hai loại checked exception cụ thể `IOException` và `SQLException` từ lời gọi `lowLevel`, và tham số `error` không được gán lại. Quy tắc *precise rethrow* cho phép giữ danh sách `throws IOException, SQLException` chính xác hơn.
+would be forced to declare `throws Exception`, because `error` has static type `Exception`. **With Java 7 and above, that assumption is wrong in this case.** The compiler sees that inside `try` only two specific checked exception types, `IOException` and `SQLException`, can arise from calling `lowLevel`, and the parameter `error` is not reassigned. The *precise rethrow* rule allows keeping the more accurate list `throws IOException, SQLException`.
 
-Điều này không biến `Exception` thành `IOException` tại runtime. Nếu một `IOException` bị ném, đối tượng gốc vẫn là `IOException`; nếu `SQLException` bị ném, nó vẫn là `SQLException`. Tính năng chỉ cải thiện **phân tích tĩnh về checked exceptions được ném ra**.
+This does not turn `Exception` into `IOException` at runtime. If an `IOException` is thrown, the original object remains `IOException`; if `SQLException` is thrown, it remains `SQLException`. The feature only improves **static analysis of thrown checked exceptions**.
 
-### 5.1. Ví dụ hoàn chỉnh: rethrow chính xác dù catch rộng
+### 5.1. Complete Example: Precise Rethrow Despite Broad Catch
 
-Lưu thành `PreciseRethrowDemo.java`:
+Save as `PreciseRethrowDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -198,7 +198,7 @@ public class PreciseRethrowDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17+:
+Compile/run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 --release 17 PreciseRethrowDemo.java
@@ -215,22 +215,22 @@ service=SQLException
 caller=2: SQLException
 ```
 
-**Tại sao đây là một ví dụ quan trọng?**
+**Why is this an important example?**
 
-- `lowLevel` chỉ khai báo hai checked exception cụ thể; `service` gọi nó trong `try`.
-- `catch (Exception error)` bắt được cả hai, cũng có thể bắt nhiều unchecked exceptions trong thực thi.
-- Biến `error` **không bị gán lại**, nên compiler áp dụng precise rethrow đối với checked exceptions phù hợp từ khối try.
-- `service` khai báo `throws IOException, SQLException`; không phải khai báo `throws Exception` chỉ vì viết `catch (Exception error)`.
-- `main` xử lý cả hai với multi-catch nên không cần khai báo chúng trong `throws`.
-- Cùng một ngoại lệ được truyền qua service sang caller. In `getClass().getSimpleName()` thể hiện runtime class vẫn nguyên vẹn.
+- `lowLevel` declares only two specific checked exceptions; `service` calls it inside `try`.
+- `catch (Exception error)` catches both, and can also catch many unchecked exceptions at runtime.
+- The variable `error` **is not reassigned**, so the compiler applies precise rethrow for the qualifying checked exceptions from the try block.
+- `service` declares `throws IOException, SQLException`; it does not have to declare `throws Exception` just because it wrote `catch (Exception error)`.
+- `main` handles both with multi-catch, so it does not need to declare them in `throws`.
+- The same exception is passed through `service` to the caller. Printing `getClass().getSimpleName()` shows the runtime class remains intact.
 
-**Giới hạn suy luận:** compiler dựa vào các **loại ngoại lệ mà khối `try` có thể ném theo khai báo và phân tích tĩnh**, không đọc tâm lý người viết hay đoán riêng từ dữ liệu runtime. Nếu method được gọi khai báo `throws Exception` rộng, caller không thể giả định compiler sẽ tự biết nó “thực tế chỉ ném IOException”.
+**Inference limit:** the compiler relies on **exception types that the `try` block can throw according to declarations and static analysis**, not mind-reading the author or guessing exclusively from runtime data. If the called method declares a broad `throws Exception`, the caller cannot assume the compiler will magically know it "actually only throws IOException."
 
-## 6. Điều kiện `final` / *effectively final* và những trường hợp mất precise rethrow
+## 6. The `final` / *Effectively Final* Condition and Cases That Lose Precise Rethrow
 
-Quy tắc precise rethrow trong Java 7+ áp dụng khi biểu thức `throw` là một biến tham số của `catch` được khai báo `final` hoặc là *effectively final* theo quy tắc của ngôn ngữ. Trong catch đơn như `catch (Exception e)`, biến là *effectively final* khi không bị gán lại.
+The precise rethrow rule in Java 7+ applies when the `throw` expression is a `catch` parameter variable declared `final` or *effectively final* under the language rules. In a single catch like `catch (Exception e)`, the variable is *effectively final* when it is not reassigned.
 
-### 6.1. Không gán lại tham số catch: có precise rethrow
+### 6.1. Not Reassigning the Catch Parameter: Precise Rethrow Applies
 
 ```java
 static void valid() throws IOException, SQLException {
@@ -243,7 +243,7 @@ static void valid() throws IOException, SQLException {
 }
 ```
 
-Với `lowLevel` như đã khai báo, Java 17 biên dịch được. Thêm modifier `final` tường minh cho tham số cũng hợp lệ:
+With `lowLevel` as declared, Java 17 compiles this. Adding an explicit `final` modifier to the parameter is also valid:
 
 ```java
 catch (final Exception error) {
@@ -251,11 +251,11 @@ catch (final Exception error) {
 }
 ```
 
-Cả hai là snippet đặt trong ngữ cảnh có `try` và method tương ứng.
+Both are snippets placed in a context with the corresponding `try` and method.
 
-### 6.2. Gán lại tham số catch: mất precise rethrow
+### 6.2. Reassigning the Catch Parameter: Precise Rethrow Is Lost
 
-Ví dụ **cố ý không biên dịch** nếu method chỉ khai báo `throws IOException, SQLException`:
+An example that **intentionally does not compile** if the method only declares `throws IOException, SQLException`:
 
 ```java
 static void invalid() throws IOException, SQLException {
@@ -263,16 +263,16 @@ static void invalid() throws IOException, SQLException {
         lowLevel(1);
     } catch (Exception error) {
         error = new Exception("replaced", error);
-        throw error;  // ERROR: cần xử lý/khai báo Exception rộng hơn.
+        throw error;  // ERROR: needs broader Exception handling/declaration.
     }
 }
 ```
 
-Vì tham số `error` được gán lại, nó không còn *effectively final*. Khi đó `throw error` được phân tích theo kiểu tĩnh `Exception`; danh sách chỉ gồm `IOException, SQLException` không đáp ứng yêu cầu. Nếu thay bằng `throws Exception`, ví dụ có thể biên dịch, nhưng hợp đồng API trở nên rộng hơn và loại lỗi được ném đã thực sự bị thay bằng đối tượng mới.
+Because parameter `error` is reassigned, it is no longer *effectively final*. Then `throw error` is analyzed under static type `Exception`; a list containing only `IOException, SQLException` does not satisfy the requirement. If replaced with `throws Exception`, the example may compile, but the API contract becomes broader and the thrown error type has indeed been replaced with a new object.
 
-### 6.3. Ném biến alias không giống ném lại tham số catch
+### 6.3. Throwing an Alias Variable Is Not the Same as Rethrowing the Catch Parameter
 
-Ví dụ này cũng **không biên dịch** với danh sách `throws` hẹp:
+This example also **does not compile** with the narrow `throws` list:
 
 ```java
 static void invalidAlias() throws IOException, SQLException {
@@ -280,18 +280,18 @@ static void invalidAlias() throws IOException, SQLException {
         lowLevel(1);
     } catch (Exception error) {
         Exception alias = error;
-        throw alias; // ERROR: alias không phải catch parameter.
+        throw alias; // ERROR: alias is not a catch parameter.
     }
 }
 ```
 
-Dù `alias` không bị gán lại, nó là **biến cục bộ khác**, không phải tham số `catch` trực tiếp. Quy tắc precise rethrow đặc biệt không tự lan sang mọi alias. Compiler xét kiểu tĩnh `Exception` của alias.
+Even though `alias` is not reassigned, it is **another local variable**, not the `catch` parameter directly. The special precise rethrow rule does not automatically extend to any alias. The compiler examines the static type `Exception` of `alias`.
 
-**Ứng dụng:** nếu chỉ muốn ghi log hoặc bổ sung ngữ cảnh trước khi ném lại, hãy giữ `throw error;` trực tiếp và đừng gán lại biến ngoại lệ. Nếu thực sự muốn thay exception, thực hiện *exception translation* có chủ đích và thiết kế lại `throws`/loại exception theo hợp đồng tầng trên.
+**Practical application:** if you only want to log or add context before rethrowing, keep `throw error;` directly and do not reassign the exception variable. If you genuinely want to replace the exception, perform intentional *exception translation* and redesign `throws`/exception types according to the upper layer's contract.
 
-## 7. Multi-catch và danh sách `throws`
+## 7. Multi-Catch and the `throws` List
 
-Java 7 cũng cho phép:
+Java 7 also allows:
 
 ```java
 catch (IOException | SQLException error) {
@@ -299,7 +299,7 @@ catch (IOException | SQLException error) {
 }
 ```
 
-Ở đây, biến của **multi-catch** là *implicitly final* (không được gán lại) và kiểu tĩnh của nó được suy ra từ các alternative. Khi ném lại, Java vẫn phân tích những loại checked exception tương ứng với khối try. Method thường khai báo các kiểu cụ thể còn thoát ra, ví dụ:
+Here, the **multi-catch** variable is *implicitly final* (cannot be reassigned) and its static type is inferred from the alternatives. When rethrowing, Java still analyzes the checked exception types corresponding to the try block. The method normally declares the specific types that can still escape, for example:
 
 ```java
 static void service(int mode) throws IOException, SQLException {
@@ -311,25 +311,25 @@ static void service(int mode) throws IOException, SQLException {
 }
 ```
 
-Đây là snippet dùng lại `lowLevel` ở phần trước. Hai exception ở `catch` không có quan hệ cha–con, nên multi-catch hợp lệ. Nếu có nhiều alternative mà mỗi loại cần một chính sách khác nhau, nên viết các catch tách biệt thay vì gộp vì mục đích làm ngắn code.
+This is a snippet reusing `lowLevel` from earlier. The two exceptions in `catch` have no parent–child relationship, so multi-catch is valid. If there are multiple alternatives where each needs a different policy, write separate catch blocks rather than merging them just to shorten code.
 
-**Khác biệt so với catch rộng:**
+**Differences compared to a broad catch:**
 
-| Cú pháp | Các loại được bắt | Khả năng giữ `throws` cụ thể |
+| Syntax | Caught Types | Ability to Keep Specific `throws` |
 | --- | --- | --- |
-| `catch (IOException e) { throw e; }` | IOException và subtype | Thông thường `throws IOException` là đủ |
-| `catch (IOException \| SQLException e) { throw e; }` | Hai nhóm exception được chỉ rõ | Có thể `throws IOException, SQLException` |
-| `catch (Exception e) { throw e; }`, e không bị gán lại | Nhiều exception hơn | Java 7+ có thể suy ra tập checked cụ thể từ try bằng precise rethrow |
-| `catch (Exception e) { e = ...; throw e; }` | Nhiều exception hơn | Khi ném lại biến đã gán, thường phải cho phép `Exception` rộng hơn |
-| `catch (Exception e) { throw new IOException("...", e); }` | Nhiều exception hơn | Ném đối tượng mới có kiểu `IOException`; `throws IOException` phù hợp, nhưng đây là translation |
+| `catch (IOException e) { throw e; }` | `IOException` and subtypes | Normally `throws IOException` suffices |
+| `catch (IOException \| SQLException e) { throw e; }` | The two specified exception groups | Can use `throws IOException, SQLException` |
+| `catch (Exception e) { throw e; }`, `e` not reassigned | More exceptions | Java 7+ can infer the specific checked set from try via precise rethrow |
+| `catch (Exception e) { e = ...; throw e; }` | More exceptions | When rethrowing an assigned variable, usually must permit broader `Exception` |
+| `catch (Exception e) { throw new IOException("...", e); }` | More exceptions | Throws a new object of type `IOException`; `throws IOException` fits, but this is translation |
 
-**Lưu ý về kiểu runtime:** danh sách `throws` và kiểu tĩnh của tham số `catch` không biến đổi đối tượng đã bị ném. Chúng chủ yếu là thông tin phục vụ kiểm tra lúc biên dịch và tài liệu API. Khi đổi thành `new IOException(...)` thì mới tạo **một ngoại lệ khác**, và nên truyền lỗi gốc làm `cause`.
+**Note on runtime type:** the `throws` list and the static type of the `catch` parameter do not transform the object that was thrown. They serve primarily for compile-time checking and API documentation. Changing to `new IOException(...)` creates **a different exception**, and the original error should be passed as `cause`.
 
-## 8. Xử lý hết checked exceptions: method không cần khai báo chúng
+## 8. Handling All Checked Exceptions: The Method Needs Not Declare Them
 
-Nếu toàn bộ checked exceptions từ `try` được bắt và **không ném lại**, method không cần `throws` cho những lỗi đã xử lý.
+If all checked exceptions from `try` are caught and **not rethrown**, the method does not need `throws` for the handled errors.
 
-Lưu thành `HandledExceptionDemo.java`:
+Save as `HandledExceptionDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -367,33 +367,33 @@ OK
 FALLBACK
 ```
 
-`safeRead` không cần `throws IOException` bởi nhánh `catch` đã chuyển lỗi thành một giá trị fallback theo hợp đồng. Trong hệ thống thực tế, **fallback chỉ an toàn khi nó có ý nghĩa nghiệp vụ**: không được âm thầm trả thành công cho lỗi dữ liệu hoặc hạ tầng quan trọng chỉ để làm mất `throws`.
+`safeRead` does not need `throws IOException` because the `catch` branch turned the error into a fallback value per the contract. In real systems, **a fallback is safe only when it makes business sense**: never silently return success for critical data or infrastructure failures just to get rid of `throws`.
 
-Nếu nhánh `catch` gọi một helper có thể ném checked exception khác, chẳng hạn `auditFailure(...) throws SQLException`, thì phương thức vẫn phải xử lý hoặc khai báo `SQLException` đó. Điều kiện áp dụng cho **toàn bộ thân method**, không riêng nội dung `try`.
+If the `catch` branch calls a helper that can throw another checked exception, such as `auditFailure(...) throws SQLException`, the method must still handle or declare that `SQLException`. The rule applies to **the entire method body**, not just the contents of `try`.
 
-## 9. Exception translation: kiểu `throws` thay đổi khi bạn ném đối tượng mới
+## 9. Exception Translation: The `throws` Type Changes When You Throw a New Object
 
-Khi một tầng cần chuyển lỗi hạ tầng sang lỗi domain, nó có thể dùng một exception khác. Loại exception **thực sự được ném ra** sau khi translation, không phải tên type trong `catch`, mới chi phối khai báo `throws`.
+When a layer needs to translate an infrastructure error into a domain error, it can use a different exception. The exception type **actually thrown** after translation, not the type name in `catch`, governs the `throws` declaration.
 
-### 9.1. Chuyển sang checked exception
+### 9.1. Translating to a Checked Exception
 
 ```java
 static void importData() throws ImportException {
     try {
         lowLevel(1);
     } catch (IOException | SQLException error) {
-        throw new ImportException("Không thể nhập dữ liệu", error);
+        throw new ImportException("Unable to import data", error);
     }
 }
 ```
 
-Đây là snippet dùng class giả định `ImportException extends Exception`, có constructor `(String, Throwable)`. Nếu `ImportException` checked, method khai báo `throws ImportException` (hoặc supertype cho phép); không cần `throws IOException, SQLException` khi hai lỗi gốc đã được catch và được bọc thành checked exception mới. **Giữ `error` làm cause** giúp truy vết.
+This is a snippet using a hypothetical class `ImportException extends Exception` with constructor `(String, Throwable)`. If `ImportException` is checked, the method declares `throws ImportException` (or a permitted supertype); `throws IOException, SQLException` is not needed once both original errors are caught and wrapped into the new checked exception. **Keeping `error` as cause** aids tracing.
 
-### 9.2. Chuyển sang unchecked exception
+### 9.2. Translating to an Unchecked Exception
 
-Nếu exception domain kế thừa `RuntimeException`, method không bị bắt buộc khai báo `throws` cho exception đó. Đây là một lựa chọn thiết kế API có tác động đến trách nhiệm caller, không phải “thủ thuật” để né checked exception.
+If the domain exception extends `RuntimeException`, the method is not required to declare `throws` for that exception. This is an API design choice that affects caller responsibilities, not a "trick" to dodge checked exceptions.
 
-Lưu thành `ExceptionTranslationDemo.java`:
+Save as `ExceptionTranslationDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -450,25 +450,25 @@ import=1: IOException
 import=2: SQLException
 ```
 
-**Điều thay đổi:** `service` không khai báo checked `throws`, bởi nó đã bắt hai checked exceptions và ném `ImportFailure` unchecked. **Điều được giữ:** nguyên nhân thực sự vẫn có thể được tìm thông qua `getCause()`. Trong ứng dụng lớn, nên định nghĩa mapping lỗi và chiến lược log nhất quán ở ranh giới API.
+**What changes:** `service` declares no checked `throws`, because it caught both checked exceptions and threw an unchecked `ImportFailure`. **What is preserved:** the real cause can still be found via `getCause()`. In large applications, define consistent error mapping and logging strategies at API boundaries.
 
-## 10. Các nguồn checked exception khác cũng ảnh hưởng đến `throws`
+## 10. Other Checked Exception Sources Also Affect `throws`
 
-Không chỉ câu lệnh `throw e` được compiler phân tích. Những nguồn sau cũng có thể buộc method khai báo hoặc xử lý checked exception:
+The `throw e` statement is not the only thing analyzed by the compiler. The following sources can also force a method to declare or handle checked exceptions:
 
-| Nguồn | Ví dụ | Điều cần xét |
+| Source | Example | What to Consider |
 | --- | --- | --- |
-| Lời gọi method | `Files.readString(path)` | Tham chiếu đến `throws` được công bố bởi API đó |
-| Constructor | `new FileInputStream(path.toFile())` | Constructor có thể ném `FileNotFoundException` |
-| Câu lệnh `throw` | `throw new IOException("disk");` | Exception mới là checked |
-| Thân `catch` | `audit(error)` có `throws SQLException` | Lỗi mới phát sinh trong handler có thể thoát |
-| Thân `finally` | `cleanup()` có `throws IOException` | Lỗi cleanup cần được xử lý/khai báo, có thể ảnh hưởng đến lỗi gốc |
-| Đóng tài nguyên trong try-with-resources | `reader.close()` | `close()` có thể ném checked exception ngay cả khi thân try thành công |
-| Ném lại tham số catch | `throw error;` | Phân tích precise rethrow hay kiểu tĩnh, tùy điều kiện |
+| Method call | `Files.readString(path)` | Refers to the `throws` announced by that API |
+| Constructor | `new FileInputStream(path.toFile())` | Constructor can throw `FileNotFoundException` |
+| `throw` statement | `throw new IOException("disk");` | New exception is checked |
+| `catch` body | `audit(error)` with `throws SQLException` | New error arising in the handler can escape |
+| `finally` body | `cleanup()` with `throws IOException` | Cleanup error must be handled/declared; can affect the original error |
+| Closing resource in try-with-resources | `reader.close()` | `close()` can throw checked exception even if the try body succeeds |
+| Rethrowing catch parameter | `throw error;` | Precise rethrow analysis or static type, depending on conditions |
 
-### 10.1. Try-with-resources và kiểu `close()`
+### 10.1. Try-with-resources and the Type of `close()`
 
-Khi dùng:
+When using:
 
 ```java
 static String loadFirstLine(Path file) throws IOException {
@@ -479,21 +479,21 @@ static String loadFirstLine(Path file) throws IOException {
 }
 ```
 
-Đây là snippet với import `java.io.BufferedReader`, `java.io.IOException`, `java.nio.file.Files`, `java.nio.file.Path` và `java.nio.charset.StandardCharsets`. `Files.newBufferedReader` và `readLine` có thể ném `IOException`, cũng như thao tác `close` của `BufferedReader`. Vì vậy method khai báo `throws IOException`.
+This is a snippet importing `java.io.BufferedReader`, `java.io.IOException`, `java.nio.file.Files`, `java.nio.file.Path`, and `java.nio.charset.StandardCharsets`. `Files.newBufferedReader` and `readLine` can throw `IOException`, as can the `close` operation of `BufferedReader`. Thus the method declares `throws IOException`.
 
-Một chi tiết quan trọng: nếu khai báo tài nguyên theo kiểu `AutoCloseable` rộng, method `close()` của interface đó khai báo `throws Exception`; kiểu khai báo của resource có thể khiến compiler yêu cầu xử lý ngoại lệ rộng hơn so với tài nguyên được khai báo là `Closeable`/`BufferedReader` (với `close() throws IOException`). **Kiểu tĩnh của tài nguyên và của method được gọi đều ảnh hưởng đến exception analysis**.
+An important detail: if a resource is declared with the broad `AutoCloseable` type, that interface's `close()` method declares `throws Exception`; the resource's declared type can cause the compiler to require handling a broader exception than a resource declared as `Closeable`/`BufferedReader` (with `close() throws IOException`). **Both the static type of the resource and that of the called method affect exception analysis**.
 
-Với try-with-resources, nếu thân try ném lỗi và `close()` cũng ném, lỗi khi đóng thường nằm trong `getSuppressed()` của lỗi chính. Khi rethrow hoặc wrap, đừng làm mất cause/suppressed information một cách vô ý. Đây là cơ chế có từ Java 7 và vẫn áp dụng hiện nay.
+With try-with-resources, if the try body throws an error and `close()` also throws, the close error is normally placed in `getSuppressed()` on the primary error. When rethrowing or wrapping, do not inadvertently lose cause/suppressed information. This mechanism has existed since Java 7 and still applies today.
 
-### 10.2. `finally` không bảo đảm “đóng mọi chuyện”
+### 10.2. `finally` Does Not Guarantee "Closing Everything Safely"
 
-`finally` có thể tự ném checked exception; method phải tính đến nó. Nếu `finally` ném exception trong lúc một exception khác đang lan truyền, exception từ `finally` có thể thay thế đường lỗi trước đó. Với tài nguyên `AutoCloseable`, ưu tiên try-with-resources phù hợp để quản lý đóng an toàn, thay vì viết `finally` phức tạp chỉ để đóng các stream.
+`finally` can throw a checked exception itself; the method must account for it. If `finally` throws an exception while another exception is propagating, the exception from `finally` can replace the earlier failure path. For `AutoCloseable` resources, prefer an appropriate try-with-resources to manage closing safely, rather than writing complex `finally` blocks just to close streams.
 
-## 11. Luật khai báo `throws` khi override một method
+## 11. `throws` Declaration Rules When Overriding a Method
 
-Một API class/interface có thể công bố kiểu lỗi checked cho method. Khi class con override, **danh sách checked exceptions được khai báo không được mở rộng vượt hợp đồng của method cha**. Có thể giữ cùng loại, dùng subtype hẹp hơn hoặc loại bỏ checked exception khi implementation xử lý nội bộ.
+A class/interface API can publish checked error types for a method. When a subclass overrides it, **the declared list of checked exceptions must not expand beyond the parent method's contract**. You can keep the same types, use narrower subtypes, or remove checked exceptions when the implementation handles them internally.
 
-Ví dụ chạy được trên JDK 17+; lưu thành `OverrideThrowsDemo.java`:
+Runnable example on JDK 17+; save as `OverrideThrowsDemo.java`:
 
 ```java
 import java.io.FileNotFoundException;
@@ -531,121 +531,121 @@ java OverrideThrowsDemo
 loader=FileNotFoundException
 ```
 
-Giải thích:
+Explanation:
 
-- Interface `Loader.load` khai báo `throws IOException`.
-- Implementation được phép khai báo `throws FileNotFoundException`, là subtype của `IOException`.
-- Biến `loader` có kiểu tĩnh `Loader`, nên caller dựa vào hợp đồng `throws IOException` của interface, dù runtime class là `SpecificLoader`.
-- Nếu override khai báo `throws SQLException` không có quan hệ phù hợp với `IOException`, đó sẽ là lỗi biên dịch.
-- Unchecked exceptions không chịu hạn chế danh sách `throws` theo cách checked exceptions, nhưng vẫn cần thiết kế hành vi API rõ ràng.
+- Interface `Loader.load` declares `throws IOException`.
+- The implementation is allowed to declare `throws FileNotFoundException`, which is a subtype of `IOException`.
+- Variable `loader` has static type `Loader`, so callers rely on the interface's `throws IOException` contract even though the runtime class is `SpecificLoader`.
+- If the override declared `throws SQLException`, which has no compatible relationship with `IOException`, that would be a compile error.
+- Unchecked exceptions are not restricted in the `throws` list the way checked exceptions are, yet API behavior still needs clear design.
 
-**Liên hệ với catch/rethrow:** nếu một method override bị giới hạn bởi `throws IOException`, việc bắt rồi ném lại một checked exception khác như `SQLException` sẽ không hợp lệ khi nó thoát ra, trừ khi bạn xử lý hoặc chuyển đổi lỗi đúng với hợp đồng của method cha.
+**Connection to catch/rethrow:** if an overriding method is constrained by `throws IOException`, catching and rethrowing another checked exception such as `SQLException` is invalid if it escapes, unless you handle or translate the error to match the parent method's contract.
 
-## 12. Những hiểu nhầm về danh sách `throws`
+## 12. Misconceptions About the `throws` List
 
-### 12.1. `throws` không có nghĩa method chắc chắn ném exception
+### 12.1. `throws` Does Not Mean the Method Definitely Throws an Exception
 
-`void run() throws IOException` là **khai báo khả năng/cho phép** đối với checked exception. Method có thể hoàn tất bình thường, không ném gì ở lần gọi cụ thể. Compiler không mô phỏng mọi đường đi runtime để kết luận một ngoại lệ chắc chắn xảy ra.
+`void run() throws IOException` is a **declaration of possibility/permission** for a checked exception. The method can complete normally without throwing anything on a specific call. The compiler does not simulate all runtime paths to conclude an exception definitely occurs.
 
-### 12.2. `throws Exception` hợp lệ nhưng thường quá rộng
+### 12.2. `throws Exception` Is Valid but Usually Too Broad
 
-Method không override có thể khai báo `throws Exception`, điều này đủ rộng để cho phép `IOException` và `SQLException` thoát ra. Tuy nhiên, caller thường phải xử lý một kiểu rộng hơn và khó biết chiến lược phục hồi cụ thể. Nhờ precise rethrow của Java 7, nhiều method có thể giữ danh sách `throws` nhỏ và rõ ngay cả khi dùng một catch rộng để ghi log.
+A non-overriding method can declare `throws Exception`, which is broad enough to let `IOException` and `SQLException` escape. However, callers then have to handle a broader type and cannot easily determine specific recovery strategies. Thanks to Java 7's precise rethrow, many methods can keep their `throws` list small and clear even when using a broad catch for logging.
 
-### 12.3. `catch (Exception e)` không bắt `Error`
+### 12.3. `catch (Exception e)` Does Not Catch `Error`
 
-`Exception` và `Error` là hai nhánh khác nhau dưới `Throwable`. Việc catch `Exception` không tự bắt các `Error` như `OutOfMemoryError`. Thông thường ứng dụng không nên dùng `catch (Throwable)` làm giải pháp mặc định cho mọi lỗi chỉ để “đảm bảo không thoát”.
+`Exception` and `Error` are two separate branches under `Throwable`. Catching `Exception` does not automatically catch `Error` types such as `OutOfMemoryError`. Applications generally should not use `catch (Throwable)` as a default catch-all just to "ensure nothing escapes."
 
-### 12.4. Kiểu tĩnh của `catch` không quyết định hoàn toàn bộ ngoại lệ runtime
+### 12.4. The Static Type of `catch` Does Not Fully Determine the Runtime Exception
 
-`catch (IOException e)` có thể nhận `FileNotFoundException` vì class con phù hợp, và khi `throw e` thì runtime object vẫn là `FileNotFoundException`. Compiler quan tâm đến loại ngoại lệ được cho phép trong chương trình; JVM dùng đối tượng thực tế để truyền lỗi.
+`catch (IOException e)` can receive `FileNotFoundException` because it is a compatible subclass, and upon `throw e` the runtime object remains `FileNotFoundException`. The compiler cares about which exception types are allowed in the program; the JVM uses the actual object to propagate the error.
 
-### 12.5. `throw new Exception(...)` khác `throw e`
+### 12.5. `throw new Exception(...)` Differs from `throw e`
 
-`throw e` có thể ném lại chính đối tượng đã bắt, giữ stack trace/cause gốc. `throw new Exception("...", e)` tạo đối tượng khác có cause. Việc tạo ngoại lệ mới có thể làm **thay đổi** danh sách `throws` được yêu cầu: kiểu `Exception` mới thường phải được khai báo/handle rộng hơn, trừ khi nó là unchecked hoặc được xử lý bởi catch bao ngoài.
+`throw e` can rethrow the exact caught object, keeping its original stack trace/cause. `throw new Exception("...", e)` creates a different object with a cause. Creating a new exception can **change** the required `throws` list: the new `Exception` type generally must be declared/handled more broadly, unless it is unchecked or handled by an enclosing catch.
 
-### 12.6. `throws` không phải một phần của chữ ký method để overload
+### 12.6. `throws` Is Not Part of the Method Signature for Overloading
 
-Không thể định nghĩa hai method có cùng tên và cùng tham số chỉ khác danh sách `throws` rồi gọi chúng như hai overload riêng. `throws` thuộc hợp đồng ngoại lệ của khai báo, nhưng **không phải thành phần phân biệt overload**. Ví dụ:
+You cannot define two methods with the same name and parameters differing only in their `throws` list and call them as separate overloads. `throws` belongs to the declaration's exception contract, but **is not a component that distinguishes overloads**. Example:
 
 ```java
 void process() throws IOException { }
 void process() throws SQLException { } // ERROR: duplicate method signature.
 ```
 
-Đây là ví dụ **cố ý không biên dịch**.
+This is an example that **intentionally does not compile**.
 
-## 13. Bảng quyết định nhanh khi review `catch` và `throws`
+## 13. Quick Decision Table When Reviewing `catch` and `throws`
 
-| Mã trong catch hoặc method | Checked exception có thể thoát? | Hợp đồng cần xem xét |
+| Code Inside `catch` or Method | Can Checked Exception Escape? | Contract to Review |
 | --- | --- | --- |
-| Gọi `load() throws IOException` và không bắt | Có: `IOException` | `throws IOException` hoặc supertype |
-| `catch (IOException e) { return fallback; }` | Không còn `IOException` từ nhánh này | Method có thể không cần `throws IOException` |
-| `catch (IOException e) { throw e; }` | Có: `IOException` | `throws IOException` phù hợp |
-| `catch (IOException \| SQLException e) { throw e; }` | Có thể có cả hai | `throws IOException, SQLException` |
-| `catch (Exception e) { throw e; }`, e *effectively final*, try chỉ có hai checked types trên | Compiler dùng precise rethrow | `throws IOException, SQLException` vẫn hợp lệ |
-| `catch (Exception e) { e = new Exception(...); throw e; }` | Có thể ném kiểu `Exception` mới | Xử lý hoặc khai báo `throws Exception` |
-| `catch (Exception e) { Exception x = e; throw x; }` | Throw expression có kiểu tĩnh `Exception` | Cần xử lý/khai báo `Exception` |
-| `catch (IOException e) { throw new IllegalStateException(e); }` | Ném unchecked `IllegalStateException` | Không bắt buộc khai báo checked `throws` cho lỗi đó |
-| Khối `catch` xử lý IO nhưng `finally` có thể ném SQL | Có: `SQLException` từ finally | Xử lý/khai báo `SQLException` |
-| Try-with-resources với `close() throws IOException` | Có thể IO ở lúc đóng | `throws IOException` hoặc xử lý nó |
+| Calling `load() throws IOException` without catching | Yes: `IOException` | `throws IOException` or supertype |
+| `catch (IOException e) { return fallback; }` | No `IOException` from this branch | Method may not need `throws IOException` |
+| `catch (IOException e) { throw e; }` | Yes: `IOException` | `throws IOException` fits |
+| `catch (IOException \| SQLException e) { throw e; }` | Both possible | `throws IOException, SQLException` |
+| `catch (Exception e) { throw e; }`, `e` *effectively final*, try has only the two checked types above | Compiler uses precise rethrow | `throws IOException, SQLException` remains valid |
+| `catch (Exception e) { e = new Exception(...); throw e; }` | May throw new `Exception` type | Handle or declare `throws Exception` |
+| `catch (Exception e) { Exception x = e; throw x; }` | Throw expression has static type `Exception` | Must handle/declare `Exception` |
+| `catch (IOException e) { throw new IllegalStateException(e); }` | Throws unchecked `IllegalStateException` | No checked `throws` required for that error |
+| `catch` handles IO but `finally` can throw SQL | Yes: `SQLException` from finally | Handle/declare `SQLException` |
+| Try-with-resources with `close() throws IOException` | Possible IO on close | `throws IOException` or handle it |
 
-Bảng mô tả các trường hợp riêng lẻ trong giả định không có checked exception khác từ những lệnh phụ trợ. Trong code thật, phải phân tích **toàn bộ** đường đi của method.
+The table describes individual cases assuming no other checked exceptions come from auxiliary statements. In real code, **all** paths of the method must be analyzed.
 
-## 14. Quy trình sửa lỗi biên dịch liên quan `catch` và `throws`
+## 14. Workflow for Fixing Compile Errors Related to `catch` and `throws`
 
-Khi gặp thông báo kiểu *unreported exception ... must be caught or declared to be thrown*, làm theo các bước:
+When encountering a message like *unreported exception ... must be caught or declared to be thrown*, follow these steps:
 
-1. **Xác định biểu thức gây ra checked exception:** lời gọi API, constructor, `throw`, `close()` hay `finally`.
-2. **Xem API đang khai báo những gì:** đừng dựa vào một loại exception xảy ra trong lần chạy trước để suy ra toàn bộ khả năng.
-3. **Xem catch có bắt hết không:** một `catch` rộng hay hẹp? Có nhánh nào ném lại, gọi helper có `throws` hoặc ném exception mới không?
-4. **Đối với `throw e`:** kiểm tra e có đúng là catch parameter và có `final`/*effectively final* không; precise rethrow có áp dụng không?
-5. **Thiết kế hợp đồng tầng trên:** truyền checked exception cụ thể bằng `throws`, xử lý tại chỗ khi có recovery đúng, hoặc chuyển thành lỗi domain có cause phù hợp.
-6. **Kiểm tra override/interface:** không mở rộng danh sách checked exceptions vượt method cha.
-7. **Chạy compiler và test các đường lỗi:** tập trung cả case bình thường, từng loại exception, cause và cleanup.
+1. **Identify the expression causing the checked exception:** API call, constructor, `throw`, `close()`, or `finally`.
+2. **Check what the API actually declares:** do not rely on a single exception observed in a prior run to infer all possibilities.
+3. **Check whether `catch` catches everything:** is a `catch` broad or narrow? Does any branch rethrow, call a helper with `throws`, or throw a new exception?
+4. **For `throw e`:** check whether `e` is actually a catch parameter and is `final`/*effectively final*; does precise rethrow apply?
+5. **Design the upper-layer contract:** propagate specific checked exceptions via `throws`, handle locally when proper recovery exists, or translate into a domain error with an appropriate cause.
+6. **Check overrides/interfaces:** do not widen the checked exception list beyond the parent method.
+7. **Run the compiler and test error paths:** cover normal cases, each exception type, cause, and cleanup.
 
-**Tránh hai kiểu “sửa nhanh” dễ gây lỗi thiết kế:** tự động mở mọi method thành `throws Exception` mà không xét API; hoặc bọc tất cả checked exceptions thành `RuntimeException` chỉ để trình biên dịch không yêu cầu xử lý. Chọn phương án theo trách nhiệm của tầng ứng dụng.
+**Avoid two "quick fixes" that cause design flaws:** automatically widening every method to `throws Exception` without examining the API; or wrapping all checked exceptions into `RuntimeException` just so the compiler stops asking for handling. Choose based on the application layer's responsibility.
 
-## 15. Câu hỏi thực hành có đáp án
+## 15. Practice Questions with Answers
 
-**Câu 1.** Method gọi `read() throws IOException`, bắt `IOException` rồi chỉ trả `false`. Có cần `throws IOException` không?  
-**Đáp án:** Không cần vì lỗi từ `read` đã được xử lý, nếu không có nguồn IOException khác có thể thoát ra.
+**Question 1.** A method calls `read() throws IOException`, catches `IOException`, and just returns `false`. Does it need `throws IOException`?  
+**Answer:** Not needed, because the error from `read` has been handled, assuming no other `IOException` source can escape.
 
-**Câu 2.** Method dùng `catch (IOException e) { throw e; }`. Có thể khai báo `throws IOException` không?  
-**Đáp án:** Có. Caller sẽ phải bắt hoặc khai báo tiếp exception checked đó.
+**Question 2.** A method uses `catch (IOException e) { throw e; }`. Can it declare `throws IOException`?  
+**Answer:** Yes. Callers will have to catch or further declare that checked exception.
 
-**Câu 3.** Từ Java 7, vì sao `catch (Exception e) { throw e; }` có thể đi với `throws IOException, SQLException`?  
-**Đáp án:** Nếu e là catch parameter final/effectively final và khối try chỉ có thể phát sinh hai loại checked exceptions tương ứng, precise rethrow giúp compiler suy ra tập cụ thể.
+**Question 3.** Since Java 7, why can `catch (Exception e) { throw e; }` pair with `throws IOException, SQLException`?  
+**Answer:** If `e` is a final/effectively final catch parameter and the try block can only produce the two corresponding checked exception types, precise rethrow lets the compiler infer the specific set.
 
-**Câu 4.** Nếu thêm `e = new Exception("new");` trước `throw e`, điều gì thay đổi?  
-**Đáp án:** Tham số catch không còn effectively final; compiler phân tích throw theo kiểu tĩnh `Exception`, khiến `throws IOException, SQLException` không đủ.
+**Question 4.** If `e = new Exception("new");` is added before `throw e`, what changes?  
+**Answer:** The catch parameter is no longer effectively final; the compiler analyzes the throw under static type `Exception`, making `throws IOException, SQLException` insufficient.
 
-**Câu 5.** Đổi thành `Exception alias = e; throw alias;` có giữ precise rethrow không?  
-**Đáp án:** Không. Alias không phải catch parameter, vì thế `throw alias` theo kiểu tĩnh `Exception`.
+**Question 5.** Does changing to `Exception alias = e; throw alias;` preserve precise rethrow?  
+**Answer:** No. `alias` is not a catch parameter, so `throw alias` uses static type `Exception`.
 
-**Câu 6.** Dùng `catch (IOException | SQLException e) { throw e; }`, có bắt buộc method khai báo `throws Exception` không?  
-**Đáp án:** Không. Nếu đây là hai checked exceptions có thể thoát ra và không có loại checked khác, `throws IOException, SQLException` phù hợp.
+**Question 6.** Using `catch (IOException | SQLException e) { throw e; }`, is the method forced to declare `throws Exception`?  
+**Answer:** No. If these are the two checked exceptions that can escape and there are no other checked types, `throws IOException, SQLException` is appropriate.
 
-**Câu 7.** Một `finally` có thể ném `SQLException` dù `catch` đã xử lý `IOException`. Method có cần khai báo SQL không?  
-**Đáp án:** Có, nếu SQL exception từ `finally` không được handler nào khác xử lý.
+**Question 7.** A `finally` block can throw `SQLException` even though `catch` handled `IOException`. Does the method need to declare SQL?  
+**Answer:** Yes, if the SQL exception from `finally` is not handled by another handler.
 
-**Câu 8.** Interface khai báo `void load() throws IOException`. Implementation có thể khai báo `throws FileNotFoundException` và `throws SQLException` không?  
-**Đáp án:** Có thể dùng `FileNotFoundException` vì là subtype của `IOException`; không thể tự mở rộng sang `SQLException` checked không được interface cho phép.
+**Question 8.** An interface declares `void load() throws IOException`. Can an implementation declare `throws FileNotFoundException` and `throws SQLException`?  
+**Answer:** It can use `FileNotFoundException` because it is a subtype of `IOException`; it cannot unilaterally expand to checked `SQLException`, which is not permitted by the interface.
 
-**Câu 9.** Có thể overload hai method chỉ khác nhau ở `throws` không?  
-**Đáp án:** Không. Danh sách `throws` không dùng để phân biệt method signature khi overload.
+**Question 9.** Can two methods be overloaded differing only in `throws`?  
+**Answer:** No. The `throws` list is not used to distinguish method signatures when overloading.
 
-**Bài thực hành A:** Chạy `PreciseRethrowDemo`, bỏ modifier `throws SQLException` khỏi `service` rồi xem lỗi compiler. Tiếp theo thay `catch (Exception e)` bằng `catch (IOException | SQLException e)` và xác minh danh sách `throws` cụ thể vẫn hoạt động.
+**Practice Task A:** Run `PreciseRethrowDemo`, remove `throws SQLException` from `service`, and observe the compiler error. Next, replace `catch (Exception e)` with `catch (IOException | SQLException e)` and verify that the specific `throws` list still works.
 
-**Bài thực hành B:** Tạo hai phiên bản method: một phiên bản ném trực tiếp `error`, một phiên bản gán lại `error` rồi ném. Biên dịch bằng `javac --release 17` để quan sát sự khác biệt trong yêu cầu `throws`.
+**Practice Task B:** Create two versions of a method: one throws `error` directly, one reassigns `error` and then throws. Compile with `javac --release 17` to observe the difference in `throws` requirements.
 
-**Bài thực hành C:** Dùng try-with-resources đọc một file, làm tài nguyên được khai báo `BufferedReader` rồi thử với biến có kiểu `AutoCloseable`. Tra cứu `close()` của từng kiểu và giải thích vì sao các checked exceptions được compiler yêu cầu có thể khác nhau.
+**Practice Task C:** Use try-with-resources to read a file, once with the resource declared as `BufferedReader` and then try with a variable of type `AutoCloseable`. Look up `close()` on each type and explain why the checked exceptions required by the compiler can differ.
 
-## 16. Tài liệu chuẩn
+## 16. Authoritative Documentation
 
-- [Java Language Specification 17, `11.2 — Compile-Time Checking of Exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html#jls-11.2): cách compiler xác định những checked exception có thể thoát ra.
-- [JLS 17, `11.2.2 — Exception Analysis of Statements](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html#jls-11.2.2): quy tắc precise rethrow đối với tham số catch `final` hoặc effectively final.
-- [JLS 17, `14.20 — The try Statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): cơ chế catch, alternative, thứ tự và tính final của biến catch.
-- [JLS 17, `8.4.6 — Method Throws](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.4.6): ý nghĩa `throws` trong khai báo method.
-- [JLS 17, `8.4.8.3 — Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.4.8.3): hạn chế checked exceptions khi override.
+- [Java Language Specification 17, §11.2 — Compile-Time Checking of Exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html#jls-11.2): how the compiler determines which checked exceptions can escape.
+- [JLS 17, §11.2.2 — Exception Analysis of Statements](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html#jls-11.2.2): the precise rethrow rule for `final` or effectively final catch parameters.
+- [JLS 17, §14.20 — The try Statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): catch mechanisms, alternatives, ordering, and finality of catch variables.
+- [JLS 17, §8.4.6 — Method Throws](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.4.6): the meaning of `throws` in method declarations.
+- [JLS 17, §8.4.8.3 — Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.4.8.3): restrictions on checked exceptions when overriding.
 
-**Ghi nhớ:** `catch` cho biết loại lỗi nào được chặn lại; `throw e` cho biết lỗi có được truyền tiếp hay không; `throws` xác định hợp đồng checked exceptions được phép thoát khỏi method. **Java 7 precise rethrow** giúp một catch rộng vẫn có thể giữ `throws` cụ thể khi ném lại nguyên tham số catch không bị gán lại. Để code hiện đại rõ và an toàn, luôn xét cả kiểu tĩnh, nguồn checked exceptions, hành vi catch/finally và ràng buộc API của caller.
+**Key takeaway:** `catch` tells which error types are intercepted; `throw e` tells whether the error is forwarded; `throws` defines the contract of checked exceptions permitted to exit the method. **Java 7 precise rethrow** allows a broad catch to still preserve specific `throws` when rethrowing the exact unreassigned catch parameter. For clear and safe modern code, always consider static types, checked exception sources, catch/finally behavior, and caller API constraints.

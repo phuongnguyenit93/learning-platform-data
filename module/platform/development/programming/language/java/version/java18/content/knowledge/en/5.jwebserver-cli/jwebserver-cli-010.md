@@ -1,60 +1,60 @@
-# Ánh xạ URI đến tệp và thư mục trong cây tài nguyên tĩnh
+# Mapping URIs to Files and Directories in the Static Resource Tree
 
-## 1. Từ URI đến tài nguyên trên đĩa
+## 1. From URI to Resource on Disk
 
-Từ **Java 18**, JDK cung cấp **Simple Web Server** qua lệnh `jwebserver` để phục vụ tài nguyên tĩnh trong quá trình phát triển, thử nghiệm và gỡ lỗi. Tính năng này vẫn được hỗ trợ trên các JDK hiện đại, bao gồm JDK 27.
+Starting from **Java 18**, the JDK provides **Simple Web Server** via the `jwebserver` command to serve static resources during development, testing, and debugging. This feature continues to be supported on modern JDKs, including JDK 27.
 
-Khi trình duyệt gửi một request như:
+When a browser sends a request such as:
 
 ```http
 GET /assets/app.css HTTP/1.1
 Host: 127.0.0.1:8080
 ```
 
-Simple Web Server xác định tài nguyên cần phục vụ bằng cách ánh xạ **đường dẫn trong URI** vào cây thư mục đã chọn làm document root. Nếu document root là `/workspace/site`, đường dẫn `/assets/app.css` tương ứng với tệp:
+Simple Web Server determines which resource to serve by mapping **the path in the URI** into the directory tree chosen as the document root. If the document root is `/workspace/site`, the path `/assets/app.css` corresponds to the file:
 
 ```text
 /workspace/site/assets/app.css
 ```
 
-Quy trình tổng quát:
+Overall flow:
 
 ```text
 HTTP request
 GET /assets/app.css
         |
         v
-Tách URI path: /assets/app.css
+Extract URI path: /assets/app.css
         |
         v
-Ghép/giải quyết path trong document root
+Join/resolve path inside document root
 /workspace/site
         |
         v
 /workspace/site/assets/app.css
         |
         v
-Kiểm tra tài nguyên
+Check resource
    |            |
    | file       | directory
    v            v
-Trả nội dung   Tìm index file
+Return body   Look for index file
                   |
              +----+----+
              |         |
-          Có index   Không có
+         Has index   No index
              |         |
              v         v
-        Trả index   Directory listing
+       Return index  Directory listing
 ```
 
-Đây là mô hình hữu ích để hiểu vì sao URL path không phải đường dẫn tuyệt đối của hệ điều hành, và vì sao chọn đúng document root bằng `-d` rất quan trọng.
+This is a useful model for understanding why a URL path is not an OS absolute path, and why selecting the right document root with `-d` matters so much.
 
-> **Phạm vi:** Simple Web Server phục vụ tệp tĩnh qua HTTP/1.1, phù hợp cho phát triển, thử nghiệm và gỡ lỗi. Công cụ không cung cấp HTTPS, HTTP/2, xác thực hoặc xử lý nghiệp vụ web động; không dùng làm máy chủ production.
+> **Scope:** Simple Web Server serves static files over HTTP/1.1, suitable for development, testing, and debugging. The tool does not provide HTTPS, HTTP/2, authentication, or dynamic web business logic processing; do not use it as a production server.
 
-## 2. Cấu trúc URI và phần được dùng để tìm tệp
+## 2. URI Structure and the Part Used to Locate Files
 
-Một URI HTTP có thể có dạng:
+An HTTP URI can have the form:
 
 ```text
 http://127.0.0.1:8080/products/item.html?lang=vi#details
@@ -62,30 +62,30 @@ http://127.0.0.1:8080/products/item.html?lang=vi#details
 scheme      authority   port     path        query  fragment
 ```
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Scheme | `http` | Xác định giao thức. |
-| Authority/host | `127.0.0.1` | Xác định máy chủ đích. |
-| Port | `8080` | Xác định cổng HTTP server. |
-| Path | `/products/item.html` | Phần đường dẫn được ánh xạ vào tài nguyên dưới document root. |
-| Query | `?lang=vi` | Dữ liệu truy vấn gắn với URI; không phải tên thư mục/tệp. |
-| Fragment | `#details` | Phần định vị phía client; trình duyệt không gửi fragment trong HTTP request. |
+| Scheme | `http` | Specifies the protocol. |
+| Authority/host | `127.0.0.1` | Specifies the target host. |
+| Port | `8080` | Specifies the HTTP server port. |
+| Path | `/products/item.html` | Path segment mapped to a resource under the document root. |
+| Query | `?lang=vi` | Query data attached to the URI; not a directory/filename. |
+| Fragment | `#details` | Client-side anchor; browsers do not send fragments in HTTP requests. |
 
-Đối với Simple Web Server, **URI path** xác định tệp hoặc thư mục được yêu cầu. Query string không trở thành một phần tên tệp. Ví dụ:
+For Simple Web Server, the **URI path** determines the requested file or directory. The query string does not become part of a filename. For example:
 
 ```text
 http://127.0.0.1:8080/products/item.html?lang=vi
 ```
 
-vẫn yêu cầu tài nguyên path `/products/item.html`. Phần `lang=vi` không làm server tìm tệp tên `item.html?lang=vi`.
+still requests the resource path `/products/item.html`. The `lang=vi` part does not make the server look for a file named `item.html?lang=vi`.
 
-Tương tự, fragment `#details` chỉ có ý nghĩa ở phía client và không được gửi trong request line HTTP. Server không tìm một tệp có tên chứa `#details`.
+Similarly, the fragment `#details` only has meaning on the client side and is not sent in the HTTP request line. The server does not look for a file whose name includes `#details`.
 
-## 3. Ánh xạ path vào document root
+## 3. Mapping Paths into the Document Root
 
-Giả sử cấu trúc thư mục:
+Suppose the directory structure is:
 
 ```text
 web-root/
@@ -101,47 +101,47 @@ web-root/
     └── products.json
 ```
 
-Chạy server từ thư mục cha của `web-root`:
+Run the server from the parent directory of `web-root`:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./web-root
 ```
 
-Khi đó document root là thư mục `web-root`. Các URL path được ánh xạ như sau:
+The document root is now the `web-root` directory. URL paths are mapped as follows:
 
-| Request path | Tài nguyên được tìm dưới document root |
+| Request path | Resource looked up under document root |
 | --- | --- |
-| `/` | Thư mục gốc `web-root/`; nếu có index file thì phục vụ index. |
+| `/` | Root directory `web-root/`; if an index file exists, serves the index. |
 | `/about.html` | `web-root/about.html`. |
 | `/css/app.css` | `web-root/css/app.css`. |
 | `/js/app.js` | `web-root/js/app.js`. |
 | `/images/logo.png` | `web-root/images/logo.png`. |
 | `/data/products.json` | `web-root/data/products.json`. |
-| `/missing.html` | Không có tài nguyên tương ứng; request thường nhận `404 Not Found`. |
+| `/missing.html` | No corresponding resource; request typically receives `404 Not Found`. |
 
-**Dấu `/` ở đầu URL biểu thị gốc của cây tài nguyên được phục vụ**, không phải gốc ổ đĩa như `C:\` hoặc thư mục `/` của hệ điều hành.
+**The leading `/` in the URL denotes the root of the served resource tree**, not a drive root like `C:\` or the OS root directory `/`.
 
-Nếu đổi document root, cùng một URI path sẽ ánh xạ tới một vị trí vật lý khác. Ví dụ:
+If you change the document root, the same URI path maps to a different physical location. For example:
 
 ```sh
-# Gốc là web-root:
+# Root is web-root:
 jwebserver -d ./web-root -p 8080
 
-# Gốc là web-root/public:
+# Root is web-root/public:
 jwebserver -d ./web-root/public -p 8080
 ```
 
-Với lệnh thứ hai, URL `/css/app.css` tìm tệp trong `web-root/public/css/app.css`, không phải `web-root/css/app.css`. Hãy luôn đối chiếu URI path với document root thực tế.
+With the second command, the URL `/css/app.css` looks for the file in `web-root/public/css/app.css`, not `web-root/css/app.css`. Always cross-check the URI path against the actual document root.
 
-## 4. Server xử lý file và directory như thế nào?
+## 4. How Does the Server Handle Files and Directories?
 
-Theo tài liệu của công cụ, request `GET` được ánh xạ theo ba trường hợp chính.
+According to the tool's documentation, `GET` requests are mapped into three main cases.
 
-### 4.1. URI trỏ tới một file
+### 4.1. URI points to a file
 
-Nếu tài nguyên được yêu cầu là một tệp, server trả nội dung tệp đó.
+If the requested resource is a file, the server returns that file's content.
 
-Ví dụ:
+Example:
 
 ```text
 GET /about.html
@@ -150,22 +150,22 @@ GET /about.html
 web-root/about.html
        |
        v
-HTTP response chứa nội dung HTML
+HTTP response containing HTML content
 ```
 
-Kiểm tra bằng:
+Test with:
 
 ```sh
 curl -i http://127.0.0.1:8080/about.html
 ```
 
-Nếu tệp tồn tại và có thể được phục vụ, client nhận phản hồi thành công cùng nội dung. Header `Content-Type` cho biết kiểu nội dung mà server suy đoán từ bảng MIME tích hợp.
+If the file exists and can be served, the client receives a successful response with its content. The `Content-Type` header indicates the content type inferred by the server from its built-in MIME table.
 
-### 4.2. URI trỏ tới directory có index file
+### 4.2. URI points to a directory with an index file
 
-Nếu tài nguyên được yêu cầu là một thư mục và thư mục đó chứa index file, server trả nội dung của index file.
+If the requested resource is a directory and that directory contains an index file, the server returns the content of the index file.
 
-Ví dụ:
+Example:
 
 ```text
 web-root/
@@ -180,15 +180,15 @@ Request:
 GET /docs/ HTTP/1.1
 ```
 
-được xử lý bằng nội dung index trong thư mục `docs` (ví dụ `docs/index.html`). Người dùng có thể truy cập trang thư mục bằng URL `http://127.0.0.1:8080/docs/`.
+is handled using the index content inside the `docs` directory (e.g., `docs/index.html`). Users can access the directory page via the URL `http://127.0.0.1:8080/docs/`.
 
-Một tệp có tên `index.html` là ví dụ phổ biến. Hãy đặt index file đúng vị trí và kiểm tra hành vi thực tế của JDK đang dùng; đừng giả định mọi tên file bất kỳ đều tự động trở thành trang mặc định.
+A file named `index.html` is a common example. Place the index file in the right location and test the actual behavior of the JDK you are using; do not assume any arbitrary filename automatically becomes a default page.
 
-### 4.3. URI trỏ tới directory không có index file
+### 4.3. URI points to a directory without an index file
 
-Nếu thư mục không có index file, Simple Web Server trả về trang HTML liệt kê tên các tệp và thư mục con có thể truy cập trong thư mục đó.
+If the directory lacks an index file, Simple Web Server returns an HTML page listing the names of accessible files and subdirectories inside that directory.
 
-Ví dụ:
+Example:
 
 ```text
 web-root/
@@ -199,40 +199,40 @@ web-root/
         └── chart.png
 ```
 
-Request:
+A request to:
 
 ```text
 http://127.0.0.1:8080/downloads/
 ```
 
-có thể hiển thị directory listing gồm `report.pdf`, `sample.csv` và thư mục `images`. Người dùng có thể chọn liên kết để truy cập tài nguyên con.
+can display a directory listing containing `report.pdf`, `sample.csv`, and the `images` directory. Users can click links to access child resources.
 
-**Directory listing là hành vi tích hợp của công cụ**, không phải API tìm kiếm hoặc danh mục dữ liệu có phân quyền. Không để tài liệu riêng tư hoặc tệp nhạy cảm trong cây thư mục được phục vụ với giả định rằng người dùng sẽ không tìm thấy chúng.
+**Directory listing is a built-in behavior of the tool**, not a search API or an authorized data catalog. Do not leave private documents or sensitive files in the served directory tree assuming users will not find them.
 
-### 4.4. Bảng tổng hợp hành vi
+### 4.4. Behavior summary table
 
-| Loại tài nguyên | Hành vi với GET |
+| Resource type | Behavior for GET |
 | --- | --- |
-| File tồn tại và có thể phục vụ | Trả nội dung file. |
-| Directory có index file | Trả nội dung index file. |
-| Directory không có index file | Trả directory listing dạng HTML. |
-| Path không tồn tại hoặc không được phục vụ | Thường trả `404 Not Found`. |
-| Hidden file hoặc symbolic link | Không được liệt kê hoặc phục vụ. |
+| Existing and servable file | Returns file content. |
+| Directory with an index file | Returns index file content. |
+| Directory without an index file | Returns an HTML directory listing. |
+| Non-existent or unservable path | Typically returns `404 Not Found`. |
+| Hidden file or symbolic link | Neither listed nor served. |
 
-## 5. MIME type được xác định tự động
+## 5. MIME Types Are Determined Automatically
 
-Simple Web Server dùng **bảng MIME tích hợp** để xác định `Content-Type` phù hợp với phần mở rộng tệp. Ví dụ được tài liệu Oracle nêu:
+Simple Web Server uses a **built-in MIME table** to determine the `Content-Type` matching the file extension. Examples mentioned in Oracle's documentation:
 
-| Phần mở rộng | MIME type ví dụ |
+| Extension | Example MIME type |
 | --- | --- |
 | `.html` | `text/html` |
 | `.java` | `text/plain` |
 
-Điều này có nghĩa server không thực thi tệp Java hoặc coi mã nguồn Java là ứng dụng web; tệp `.java` được phục vụ như văn bản thuần theo MIME type tương ứng.
+This means the server does not execute Java files or treat Java source code as a web application; `.java` files are served as plain text according to the corresponding MIME type.
 
-Với các loại tệp khác như CSS, JavaScript, SVG, JSON, PNG hoặc PDF, kiểu nội dung được suy đoán từ bảng MIME của JDK. Nếu trình duyệt hiển thị sai hoặc tải xuống thay vì render như mong muốn, hãy kiểm tra header `Content-Type` thay vì đoán từ tên tệp.
+For other file types such as CSS, JavaScript, SVG, JSON, PNG, or PDF, the content type is inferred from the JDK's MIME table. If a browser renders incorrectly or downloads instead of rendering as expected, inspect the `Content-Type` header rather than guessing from the filename.
 
-Dùng curl:
+Using curl:
 
 ```sh
 curl -I http://127.0.0.1:8080/index.html
@@ -240,19 +240,19 @@ curl -I http://127.0.0.1:8080/css/app.css
 curl -I http://127.0.0.1:8080/data/products.json
 ```
 
-Tìm header:
+Look for the header:
 
 ```text
 Content-Type: text/html
 ```
 
-Giá trị thực tế phụ thuộc tệp và bảng MIME của JDK. Không nên tự khẳng định một MIME type khi chưa kiểm tra response header của môi trường đang chạy.
+Actual values depend on the file and the JDK's MIME table. Do not assert a specific MIME type without inspecting the response headers in your running environment.
 
-## 6. URI encoding: khoảng trắng và ký tự đặc biệt trong tên file
+## 6. URI Encoding: Spaces and Special Characters in Filenames
 
-URL không thể biểu diễn mọi ký tự theo cách gõ trực tiếp trong đường dẫn. Các ký tự cần mã hóa được biểu diễn bằng **percent-encoding**, gồm dấu phần trăm theo sau hai chữ số hex.
+URLs cannot represent every character typed directly into a path. Characters requiring encoding are represented using **percent-encoding**, consisting of a percent sign followed by two hexadecimal digits.
 
-Ví dụ, thư mục có khoảng trắng:
+For example, a directory containing spaces:
 
 ```text
 web-root/
@@ -260,40 +260,40 @@ web-root/
     └── getting started.html
 ```
 
-Trong URL, khoảng trắng được biểu diễn bằng `%20`:
+In a URL, a space is represented by `%20`:
 
 ```text
 http://127.0.0.1:8080/user%20guides/getting%20started.html
 ```
 
-Ví dụ kiểm tra:
+Verification example:
 
 ```sh
 curl -i "http://127.0.0.1:8080/user%20guides/getting%20started.html"
 ```
 
-Các lưu ý:
+Notes:
 
-- URL dùng percent-encoding cho các ký tự không thể hoặc không nên xuất hiện trực tiếp trong URI.
-- Không mã hóa dấu phân cách path `/` một cách tùy tiện.
-- Dấu `?` mở đầu query string; nếu tên file có ký tự này, phải xử lý encoding đúng để nó không bị hiểu thành query.
-- Dấu `#` mở đầu fragment; fragment không được gửi tới server.
-- Khi tên tệp chứa ký tự ngoài ASCII, dùng URL encoding phù hợp và kiểm tra URL thực tế trong trình duyệt/curl.
+- URLs use percent-encoding for characters that cannot or should not appear directly in a URI.
+- Do not arbitrarily encode path separators `/`.
+- `?` introduces a query string; if a filename contains this character, handle encoding properly so it is not interpreted as a query.
+- `#` introduces a fragment; fragments are not sent to the server.
+- When filenames contain non-ASCII characters, use proper URL encoding and test the actual URL in a browser/curl.
 
-Không nhầm percent-encoding của URI với cách shell xử lý dấu nháy. Dấu nháy trong ví dụ curl giúp shell giữ URL thành một đối số; `%20` là cách biểu diễn khoảng trắng bên trong URI.
+Do not confuse URI percent-encoding with how the shell handles quotes. Quotes in the curl example help the shell keep the URL as one argument; `%20` is how a space is represented inside the URI.
 
-## 7. Query string không phải tên file
+## 7. Query Strings Are Not Filenames
 
-Xét hai URL:
+Consider two URLs:
 
 ```text
 http://127.0.0.1:8080/products.json
 http://127.0.0.1:8080/products.json?category=books
 ```
 
-Cả hai đều có URI path là `/products.json`. Query `category=books` không làm Simple Web Server tìm một file khác có tên `products.json?category=books`.
+Both have the URI path `/products.json`. The query `category=books` does not make Simple Web Server look for a different file named `products.json?category=books`.
 
-Simple Web Server là server tĩnh; nó không tự diễn giải query để lọc nội dung JSON hoặc chạy logic tìm kiếm. Nếu muốn mock các URL khác nhau bằng dữ liệu tĩnh, hãy tổ chức các tệp/thư mục thành path tương ứng, ví dụ:
+Simple Web Server is a static server; it does not interpret queries to filter JSON content or run search logic. If you want to mock different URLs using static data, organize files/directories into matching paths, for example:
 
 ```text
 web-root/
@@ -303,7 +303,7 @@ web-root/
     └── all.json
 ```
 
-Các URL:
+The URLs:
 
 ```text
 /products/books.json
@@ -311,34 +311,34 @@ Các URL:
 /products/all.json
 ```
 
-mỗi URL ánh xạ tới một tệp khác nhau. Việc chọn nội dung dựa trên query string cần backend hoặc handler có logic riêng.
+each map to a different file. Selecting content based on query strings requires a backend or a handler with custom logic.
 
-## 8. GET và HEAD trong quá trình ánh xạ tài nguyên
+## 8. GET and HEAD During Resource Mapping
 
-Simple Web Server phục vụ các request idempotent `GET` và `HEAD`. Hai method này cho phép kiểm tra tài nguyên theo những cách khác nhau:
+Simple Web Server serves idempotent `GET` and `HEAD` requests. These two methods allow inspecting resources in different ways:
 
-- **GET:** yêu cầu nội dung tài nguyên; server trả response body khi tìm thấy tệp hoặc tạo directory listing.
-- **HEAD:** yêu cầu metadata/header tương ứng mà không gửi response body.
+- **GET:** requests the resource content; the server returns the response body when a file is found or generates a directory listing.
+- **HEAD:** requests the corresponding metadata/headers without sending a response body.
 
-Ví dụ:
+Example:
 
 ```sh
-# Lấy nội dung file:
+# Fetch file content:
 curl -i http://127.0.0.1:8080/about.html
 
-# Chỉ kiểm tra header:
+# Inspect headers only:
 curl -I http://127.0.0.1:8080/about.html
 ```
 
-Nếu file không tồn tại, cả GET và HEAD có thể nhận trạng thái lỗi tương ứng, chẳng hạn `404`. HEAD hữu ích để kiểm tra `Content-Type` hoặc metadata mà không cần tải toàn bộ nội dung.
+If the file does not exist, both GET and HEAD receive the corresponding error status, such as `404`. HEAD is useful for checking `Content-Type` or metadata without downloading the entire content.
 
-Các method ghi như `POST`, `PUT` hoặc `DELETE` không biến Simple Web Server thành API có thể cập nhật dữ liệu. Request ngoài GET/HEAD nhận `501 Not Implemented` hoặc `405 Method Not Allowed` tùy trường hợp/triển khai.
+Write methods like `POST`, `PUT`, or `DELETE` do not turn Simple Web Server into an API capable of updating data. Requests outside GET/HEAD receive `501 Not Implemented` or `405 Method Not Allowed` depending on the case/implementation.
 
-## 9. Hidden files và symbolic links
+## 9. Hidden Files and Symbolic Links
 
-Theo tài liệu công cụ, **hidden files và symbolic links không được liệt kê hoặc phục vụ**.
+According to the tool documentation, **hidden files and symbolic links are neither listed nor served**.
 
-Ví dụ:
+Example:
 
 ```text
 web-root/
@@ -349,21 +349,21 @@ web-root/
 └── external-link -> /some/other/location
 ```
 
-Khi directory listing được tạo, các mục ẩn như `.env`, `.git` và symbolic link không được đưa vào danh sách; chúng cũng không được phục vụ theo hành vi được tài liệu mô tả.
+When a directory listing is generated, hidden entries like `.env`, `.git`, and symbolic links are excluded from the list; they are also not served per the documented behavior.
 
-Tuy nhiên, đừng dùng quy tắc này như lớp bảo mật duy nhất:
+However, do not rely on this rule as your sole security layer:
 
-- Không đặt secret, token, khóa riêng hoặc dữ liệu cá nhân trong document root.
-- Không dùng symlink để cố tình đưa dữ liệu ngoài cây tài nguyên vào.
-- Chỉ chọn thư mục công khai đã được rà soát bằng `-d`.
-- Kiểm tra nội dung thư mục trước khi bind vào mạng LAN hoặc wildcard.
-- Nhớ rằng directory listing có thể làm lộ tên các tệp và cấu trúc thư mục con.
+- Do not put secrets, tokens, private keys, or personal data inside the document root.
+- Do not use symlinks to intentionally bring data outside the resource tree in.
+- Only select a reviewed public directory via `-d`.
+- Inspect directory contents before binding to a LAN or wildcard address.
+- Remember that directory listing can reveal filenames and subdirectory structures.
 
-## 10. Thực hành: ánh xạ URI vào một website nhỏ
+## 10. Practice: Mapping URIs to a Small Website
 
-### 10.1. Tạo cây thư mục
+### 10.1. Create the directory tree
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 demo/
@@ -383,11 +383,11 @@ demo/
         └── products.json
 ```
 
-Nội dung `demo/public/index.html`:
+Content of `demo/public/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -395,18 +395,18 @@ Nội dung `demo/public/index.html`:
   <link rel="stylesheet" href="/assets/site.css">
 </head>
 <body>
-  <h1>URI được ánh xạ vào document root</h1>
+  <h1>URIs Mapped to Document Root</h1>
   <ul>
     <li><a href="/about.html">About</a></li>
-    <li><a href="/docs/">Tài liệu</a></li>
-    <li><a href="/files/">Tệp mẫu</a></li>
+    <li><a href="/docs/">Documentation</a></li>
+    <li><a href="/files/">Sample Files</a></li>
     <li><a href="/data/products.json">JSON</a></li>
   </ul>
 </body>
 </html>
 ```
 
-Nội dung `demo/public/assets/site.css`:
+Content of `demo/public/assets/site.css`:
 
 ```css
 body {
@@ -417,33 +417,33 @@ body {
 }
 ```
 
-Nội dung `demo/public/docs/index.html`:
+Content of `demo/public/docs/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="UTF-8"><title>Docs index</title></head>
-<body><h1>Trang index của thư mục docs</h1></body>
+<body><h1>Index page of the docs directory</h1></body>
 </html>
 ```
 
-Nội dung `demo/public/docs/guide.html`:
+Content of `demo/public/docs/guide.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="UTF-8"><title>Guide</title></head>
-<body><h1>Hướng dẫn chi tiết</h1></body>
+<body><h1>Detailed Guide</h1></body>
 </html>
 ```
 
-Nội dung `demo/public/files/sample.txt`:
+Content of `demo/public/files/sample.txt`:
 
 ```text
-Đây là tệp văn bản tĩnh.
+This is a static text file.
 ```
 
-Nội dung `demo/public/data/products.json`:
+Content of `demo/public/data/products.json`:
 
 ```json
 {
@@ -454,85 +454,85 @@ Nội dung `demo/public/data/products.json`:
 }
 ```
 
-### 10.2. Khởi động server
+### 10.2. Start the server
 
-Từ thư mục `demo`:
+From the `demo` directory:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-Mở URL:
+Open the URL:
 
 ```text
 http://127.0.0.1:8080/
 ```
 
-### 10.3. Thử các URI khác nhau
+### 10.3. Test different URIs
 
 ```sh
-# File trực tiếp:
+# Direct file:
 curl -i http://127.0.0.1:8080/about.html
 
-# Directory có index:
+# Directory with index:
 curl -i http://127.0.0.1:8080/docs/
 
-# Directory không có index:
+# Directory without index:
 curl -i http://127.0.0.1:8080/files/
 
-# Tệp trong thư mục con:
+# File in a subdirectory:
 curl -i http://127.0.0.1:8080/data/products.json
 
-# Tên tệp chứa khoảng trắng:
+# Filename containing spaces:
 curl -i "http://127.0.0.1:8080/files/user%20guides/start%20here.html"
 
-# Tài nguyên không tồn tại:
+# Non-existent resource:
 curl -i http://127.0.0.1:8080/not-found.html
 ```
 
-Kết quả dự kiến:
+Expected results:
 
-| URI | Hành vi |
+| URI | Behavior |
 | --- | --- |
-| `/about.html` | Trả nội dung file `about.html`. |
-| `/docs/` | Trả nội dung `docs/index.html`. |
-| `/files/` | Directory listing vì không có index file. |
-| `/data/products.json` | Trả nội dung JSON tĩnh. |
-| `/files/user%20guides/start%20here.html` | Trả tệp có khoảng trắng trong tên sau khi URI được xử lý. |
+| `/about.html` | Returns content of `about.html`. |
+| `/docs/` | Returns content of `docs/index.html`. |
+| `/files/` | Directory listing because there is no index file. |
+| `/data/products.json` | Returns static JSON content. |
+| `/files/user%20guides/start%20here.html` | Returns the file with spaces in its name after URI processing. |
 | `/not-found.html` | `404 Not Found`. |
 
-Sau khi thử nghiệm, nhấn Ctrl+C để dừng server.
+After testing, press Ctrl+C to stop the server.
 
-## 11. Chẩn đoán lỗi ánh xạ URI
+## 11. Diagnosing URI Mapping Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| URL gốc hiển thị directory listing thay vì trang chủ | Document root không có index file. | Kiểm tra đường dẫn sau `-d` và vị trí `index.html`. |
-| URL thư mục hiển thị listing dù có trang index ở nơi khác | Index file nằm ngoài chính thư mục đang yêu cầu. | Đặt index file trong đúng directory được ánh xạ. |
-| Request file trả `404` | URI path sai, file nằm ngoài document root hoặc tên không khớp. | Đối chiếu URL path với cây thư mục từ gốc `-d`. |
-| Đường dẫn có khoảng trắng trả lỗi | URL chưa percent-encode hoặc shell chia URL thành nhiều đối số. | Dùng `%20` trong URI và đặt URL trong dấu nháy khi gọi curl. |
-| File tải xuống hoặc hiển thị sai | MIME type được suy đoán khác với mong đợi. | Dùng `curl -I` kiểm tra `Content-Type`. |
-| Query string không lọc nội dung JSON | Simple Web Server chỉ phục vụ file tĩnh, không chạy logic query. | Tổ chức tài nguyên thành các URI path riêng hoặc dùng backend. |
-| Hidden file không xuất hiện | Công cụ không liệt kê/serving hidden files. | Không dựa vào hành vi này để bảo vệ dữ liệu; chuyển secret ra ngoài document root. |
-| Symbolic link không truy cập được | Symbolic link không được liệt kê hoặc phục vụ. | Dùng tệp/thư mục thực nằm dưới document root. |
-| Request POST không cập nhật file | CLI chỉ phục vụ GET và HEAD. | Dùng backend/API phù hợp nếu cần xử lý ghi. |
+| Root URL shows a directory listing instead of home page | Document root lacks an index file. | Check the path after `-d` and the location of `index.html`. |
+| Directory URL shows a listing even though an index page exists elsewhere | The index file is outside the exact requested directory. | Place the index file inside the exact mapped directory. |
+| File request returns `404` | Wrong URI path, file is outside document root, or name mismatch. | Match URL path against the directory tree from root `-d`. |
+| Path with spaces returns an error | URL is not percent-encoded or shell split the URL into multiple arguments. | Use `%20` in the URI and quote the URL when calling curl. |
+| File downloads or renders incorrectly | Inferred MIME type differs from expectations. | Use `curl -I` to inspect `Content-Type`. |
+| Query string does not filter JSON content | Simple Web Server only serves static files and runs no query logic. | Organize resources into separate URI paths or use a backend. |
+| Hidden file does not appear | The tool does not list/serve hidden files. | Do not rely on this behavior to protect data; move secrets outside the document root. |
+| Symbolic link is unreachable | Symbolic links are neither listed nor served. | Use actual files/directories located under the document root. |
+| POST request does not update file | CLI only serves GET and HEAD. | Use a suitable backend/API if write handling is needed. |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Tạo document root có `index.html`, `about.html` và thư mục `docs`. Dự đoán file nào được trả về khi gửi GET tới `/`, `/about.html` và `/docs/`.
-2. Xóa hoặc đổi tên index file trong `docs`, gửi lại GET tới `/docs/`. Giải thích vì sao kết quả chuyển thành directory listing.
-3. Tạo thư mục `user guides` và tệp `start here.html`. Viết URL đúng dùng percent-encoding.
-4. Gửi hai request `/products.json` và `/products.json?category=books`. Giải thích vì sao chúng vẫn ánh xạ tới cùng path.
-5. Kiểm tra `Content-Type` của HTML, CSS và JSON bằng `curl -I`. Ghi lại kết quả từ JDK thực tế của bạn.
-6. Tạo một tệp ẩn và symbolic link trong document root, quan sát việc không được liệt kê/phục vụ theo hành vi của công cụ.
-7. Gửi request HEAD và GET tới cùng một tệp. So sánh headers và response body.
-8. Gửi POST tới một tài nguyên tĩnh. Giải thích vì sao Simple Web Server không phải API backend có thể ghi dữ liệu.
+1. Create a document root containing `index.html`, `about.html`, and a `docs` directory. Predict which file is returned when sending GET to `/`, `/about.html`, and `/docs/`.
+2. Delete or rename the index file in `docs`, and send GET to `/docs/` again. Explain why the result turns into a directory listing.
+3. Create a `user guides` directory and a `start here.html` file. Write the correct URL using percent-encoding.
+4. Send two requests `/products.json` and `/products.json?category=books`. Explain why they still map to the same path.
+5. Check the `Content-Type` of HTML, CSS, and JSON with `curl -I`. Record the output from your actual JDK.
+6. Create a hidden file and a symbolic link inside the document root, and observe that they are neither listed nor served per tool behavior.
+7. Send HEAD and GET requests to the same file. Compare headers and response body.
+8. Send POST to a static resource. Explain why Simple Web Server is not a writable backend API.
 
-**Tiêu chí hoàn thành:** bạn có thể giải thích cách URI path ánh xạ vào document root, dự đoán kết quả cho file/directory/index/listing, hiểu vai trò MIME type và percent-encoding, phân biệt path với query/fragment, đồng thời nhận biết giới hạn GET/HEAD và quy tắc hidden file/symbolic link.
+**Completion criteria:** you can explain how URI paths map into the document root, predict outcomes for file/directory/index/listing, understand the roles of MIME types and percent-encoding, distinguish path from query/fragment, and recognize GET/HEAD limits and hidden file/symbolic link rules.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): mô tả cách GET được ánh xạ vào thư mục phục vụ, index file, directory listing, hidden files, symbolic links và MIME type.
-- [Oracle Java SE 27 — SimpleFileServer API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): API tạo file handler, ánh xạ request URI vào root directory và phục vụ nội dung tệp/thư mục.
-- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module cung cấp `jwebserver` và API HTTP server.
-- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): nguồn gốc tính năng được giới thiệu trong Java 18.
+- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): describes how GET maps to served directories, index files, directory listings when index is missing, hidden file/symlink rules, and MIME types.
+- [Oracle Java SE 27 — SimpleFileServer API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): API for creating a file handler, mapping request URIs into a root directory, and serving file/directory contents.
+- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module providing `jwebserver` and HTTP server APIs.
+- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): origin of the feature introduced in Java 18.

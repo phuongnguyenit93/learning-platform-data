@@ -1,27 +1,27 @@
-# Phân tích JFR bằng công cụ tương thích với JDK 21
+# Analyzing JFR with Tools Compatible with JDK 21
 
-Java Flight Recorder (JFR) là hệ thống ghi nhận sự kiện và dữ liệu profiling được tích hợp trong JDK. Với ứng dụng chạy trên JDK 21, có thể thu thập recording ngay trong JVM bằng jcmd hoặc tùy chọn lúc khởi động, sau đó phân tích file .jfr bằng JDK Mission Control (JMC) hoặc công cụ dòng lệnh jfr đi kèm JDK.
+Java Flight Recorder (JFR) is an event recording and profiling system built into the JDK. For applications running on JDK 21, you can capture recordings directly from the JVM using jcmd or startup options, then analyze the .jfr file with JDK Mission Control (JMC) or the jfr command-line tool bundled with the JDK.
 
-Quy trình hiệu quả không bắt đầu bằng việc bật mọi event. Hãy xác định vấn đề cần tìm, chọn recording template phù hợp, ghi lại khoảng thời gian có tải đại diện, rồi dùng JMC hoặc jfr để tìm dấu hiệu liên quan đến CPU, allocation, garbage collection, lock contention, thread và I/O.
+An effective workflow does not start by enabling every event. Identify the problem to investigate, choose an appropriate recording template, record a window with representative load, and then use JMC or jfr to look for indicators related to CPU, allocation, garbage collection, lock contention, threads, and I/O.
 
-## 1. JFR, JMC và jfr là ba thành phần khác nhau
+## 1. JFR, JMC, and jfr are three different components
 
-Các công cụ có vai trò bổ sung cho nhau:
+These tools serve complementary roles:
 
-| Thành phần | Vai trò | Nằm ở đâu? |
+| Component | Role | Where is it? |
 |---|---|---|
-| Java Flight Recorder (JFR) | Thu thập event có timestamp từ JVM và ứng dụng | Tích hợp trong JDK 21 |
-| jcmd | Gửi lệnh chẩn đoán tới JVM đang chạy, bao gồm điều khiển recording | <JAVA_HOME>/bin |
-| jfr | Tóm tắt, lọc, in và thao tác file .jfr | <JAVA_HOME>/bin |
-| JDK Mission Control (JMC) | Giao diện đồ họa để xem biểu đồ, event, stack trace và kết quả phân tích | Cài đặt riêng, không nằm trong JDK thông thường |
+| Java Flight Recorder (JFR) | Collects timestamped events from the JVM and application | Built into JDK 21 |
+| jcmd | Sends diagnostic commands to a running JVM, including recording control | <JAVA_HOME>/bin |
+| jfr | Summarizes, filters, prints, and manipulates .jfr files | <JAVA_HOME>/bin |
+| JDK Mission Control (JMC) | Graphical interface to view charts, events, stack traces, and analysis results | Installed separately, not in a standard JDK |
 
-JFR ghi dữ liệu dưới dạng event. Một số event diễn tả khoảng thời gian, ví dụ thời gian chờ monitor hoặc đọc socket; một số event ghi nhận một thời điểm, ví dụ một exception được ném ra; một số event được lấy mẫu định kỳ, ví dụ thông tin CPU hoặc stack của thread.
+JFR records data as events. Some events represent durations, such as waiting on a monitor or reading a socket; some record a single instant, such as a thrown exception; and some are sampled periodically, such as CPU information or thread stacks.
 
-File .jfr là dữ liệu nhị phân. JMC trình bày dữ liệu bằng bảng và biểu đồ; jfr cho phép kiểm tra nhanh từ terminal hoặc xuất dữ liệu có cấu trúc để xử lý tiếp.
+A .jfr file contains binary data. JMC presents the data using tables and charts; jfr lets you perform quick inspections from a terminal or export structured data for further processing.
 
-## 2. Chọn công cụ tương thích với JDK 21
+## 2. Choosing tools compatible with JDK 21
 
-Để tránh nhầm phiên bản công cụ và JVM, trước tiên xác định JDK đang chạy ứng dụng:
+To avoid version mismatches between tools and the JVM, first identify the JDK running the application:
 
 ~~~shell
 java --version
@@ -29,103 +29,103 @@ jcmd -l
 jfr --version
 ~~~
 
-jcmd -l liệt kê các tiến trình JVM mà công cụ có thể phát hiện. Sau khi xác định PID ứng dụng, có thể hỏi trực tiếp JVM:
+jcmd -l lists JVM processes discoverable by the tool. After identifying the application PID, you can query the JVM directly:
 
 ~~~shell
 jcmd <pid> VM.version
 jcmd <pid> VM.command_line
 ~~~
 
-jcmd cần chạy trên cùng máy với JVM và bằng user có quyền phù hợp với user đã khởi chạy tiến trình. Trong môi trường container, PID hiển thị từ host có thể không phải PID mà công cụ nhìn thấy bên trong container.
+jcmd must run on the same machine as the JVM and under a user with permissions matching the user that launched the process. In container environments, the PID seen from the host may not be the PID seen by tools inside the container.
 
-Đối với quy trình phân tích JDK 21:
+For a JDK 21 analysis workflow:
 
-- Dùng jcmd và jfr từ JDK 21 để có bộ lệnh và cách diễn giải khớp với tài liệu của runtime mục tiêu.
-- Dùng bản JMC có hỗ trợ đọc JFR recording từ JDK 21. JMC là ứng dụng riêng; phiên bản JMC dùng để mở file không nhất thiết phải được cài trong cùng thư mục JDK đang chạy ứng dụng.
-- Nếu mở recording bằng JMC cũ hoặc bằng một công cụ không hiểu event metadata của runtime, một số event hoặc field có thể không hiển thị đúng. Khi đó hãy cập nhật JMC và thử lại bằng jfr của JDK 21 để kiểm tra dữ liệu gốc.
-- Không suy ra phiên bản JDK của ứng dụng chỉ từ phiên bản JMC hoặc phiên bản jfr được tìm thấy đầu tiên trên PATH.
+- Use jcmd and jfr from JDK 21 so the command set and interpretations match the target runtime's documentation.
+- Use a JMC version that supports reading JFR recordings from JDK 21. JMC is a separate application; the JMC version used to open files does not need to be installed in the same JDK directory running the application.
+- If opening a recording in an older JMC or a tool that does not understand the runtime's event metadata, some events or fields may not display properly. In that case, update JMC and verify the raw data using jfr from JDK 21.
+- Do not infer the application's JDK version solely from the JMC version or the first jfr version found on PATH.
 
-JDK 21 đã tích hợp JFR; không cần bật các cờ thương mại cũ hoặc cài agent profiling riêng chỉ để bắt đầu một recording thông thường.
+JDK 21 already integrates JFR; there is no need to enable legacy commercial flags or install a separate profiling agent just to start a standard recording.
 
-## 3. Chọn recording template: default hay profile?
+## 3. Choosing a recording template: default or profile?
 
-JDK 21 cung cấp hai cấu hình JFR dựng sẵn trong thư mục <JAVA_HOME>/lib/jfr:
+JDK 21 provides two prebuilt JFR configurations in <JAVA_HOME>/lib/jfr:
 
-| Template | Mục đích | Khi nên dùng |
+| Template | Purpose | When to use |
 |---|---|---|
-| default.jfc | Thu thập tập event hữu ích với overhead thấp | Recording liên tục hoặc theo dõi trong thời gian dài |
-| profile.jfc | Thu thập nhiều dữ liệu profiling hơn, thường có overhead cao hơn | Điều tra có mục tiêu trong khoảng thời gian ngắn |
+| default.jfc | Collects a useful set of events with low overhead | Continuous recording or long-term monitoring |
+| profile.jfc | Collects more profiling data, usually with higher overhead | Targeted investigation over a short period |
 
-default.jfc phù hợp khi cần giữ một cửa sổ dữ liệu để xem lại sau sự cố. profile.jfc phù hợp khi đã biết khoảng thời gian hoặc workload cần phân tích và cần thêm thông tin về method, allocation hoặc thread.
+default.jfc is suitable when you need to maintain a data window to review after an incident. profile.jfc is suitable when you already know the time range or workload to analyze and need more detail on methods, allocations, or threads.
 
-Không nên bật mọi event ở mức chi tiết cao trong thời gian dài. Số lượng event, stack trace và ngưỡng ghi event ảnh hưởng đến dung lượng recording và chi phí thu thập. Hãy bắt đầu với template phù hợp, sau đó chỉ bật thêm event khi câu hỏi điều tra yêu cầu.
+Do not enable every event at high detail for extended periods. Event volume, stack traces, and event thresholds affect recording size and collection overhead. Start with an appropriate template, then enable additional events only when required by the investigation question.
 
-## 4. Tạo recording ngay khi khởi động ứng dụng
+## 4. Creating a recording at application startup
 
-Có thể bật recording trong lệnh chạy Java bằng tùy chọn -XX:StartFlightRecording:
+You can enable recording in the Java launch command using the -XX:StartFlightRecording option:
 
 ~~~shell
 java -XX:StartFlightRecording=filename=app-profile.jfr,settings=profile,duration=5m -jar app.jar
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- filename=app-profile.jfr: đường dẫn file recording được ghi khi recording kết thúc.
-- settings=profile: dùng cấu hình profiling của JDK.
-- duration=5m: tự dừng recording sau năm phút.
+- filename=app-profile.jfr: path to the recording file written when the recording ends.
+- settings=profile: uses the JDK's profiling configuration.
+- duration=5m: automatically stops the recording after five minutes.
 
-Với theo dõi liên tục, có thể dùng default và giới hạn dung lượng/thời gian lưu:
+For continuous monitoring, you can use default and limit storage/retention time:
 
 ~~~shell
 java -XX:StartFlightRecording=filename=app-continuous.jfr,settings=default,maxage=6h,maxsize=512m,dumponexit=true -jar app.jar
 ~~~
 
-maxage và maxsize giới hạn dữ liệu giữ trên disk cho recording dạng disk. dumponexit=true yêu cầu ghi recording khi JVM shutdown. Giá trị trong ví dụ chỉ minh họa; cần đặt giới hạn phù hợp với dung lượng lưu trữ và chính sách vận hành.
+maxage and maxsize limit the data kept on disk for disk-based recordings. dumponexit=true requests writing the recording when the JVM shuts down. The values in the example are illustrative; set limits suitable for your storage capacity and operational policies.
 
-## 5. Bắt đầu recording trên JVM đang chạy bằng jcmd
+## 5. Starting a recording on a running JVM with jcmd
 
-Khi không thể khởi động lại ứng dụng để thêm JVM option, có thể yêu cầu JVM đang chạy bắt đầu recording:
+When the application cannot be restarted to add a JVM option, you can instruct the running JVM to start a recording:
 
 ~~~shell
 jcmd <pid> JFR.start name=incident settings=profile duration=5m filename=incident.jfr
 ~~~
 
-Lệnh này tạo recording tên incident, dùng profile, chạy năm phút và ghi ra incident.jfr. JDK 21 cũng cho phép dùng settings=default cho recording ít chi tiết hơn hoặc recording dài hạn.
+This command creates a recording named incident, uses profile, runs for five minutes, and writes to incident.jfr. JDK 21 also allows using settings=default for less detailed or long-term recordings.
 
-Kiểm tra recording đang chạy:
+Check running recordings:
 
 ~~~shell
 jcmd <pid> JFR.check
 jcmd <pid> JFR.check name=incident verbose=true
 ~~~
 
-Một recording liên tục có thể được dump ra file mà vẫn tiếp tục chạy:
+A continuous recording can be dumped to a file while continuing to run:
 
 ~~~shell
 jcmd <pid> JFR.dump name=continuous filename=incident-window.jfr begin=-30m
 ~~~
 
-begin=-30m chọn dữ liệu trong 30 phút gần nhất. JFR.dump không dừng recording; nó chỉ ghi một bản dump của khoảng dữ liệu được chọn.
+begin=-30m selects data from the last 30 minutes. JFR.dump does not stop the recording; it only writes a dump of the selected data range.
 
-Khi muốn dừng recording và ghi file:
+When you want to stop the recording and write the file:
 
 ~~~shell
 jcmd <pid> JFR.stop name=incident filename=incident-final.jfr
 ~~~
 
-Nếu gọi JFR.stop mà không cung cấp filename, dữ liệu recording có thể bị loại bỏ thay vì được lưu thành file. Hãy chỉ định đường dẫn file khi cần giữ kết quả.
+If you call JFR.stop without providing filename, recording data may be discarded rather than saved to a file. Specify a file path when you need to preserve the output.
 
-## 6. Kiểm tra file bằng jfr trước khi mở JMC
+## 6. Inspecting the file with jfr before opening JMC
 
-Sau khi có file recording, hãy kiểm tra nhanh file và thống kê event:
+Once you have a recording file, quickly inspect the file and event statistics:
 
 ~~~shell
 jfr summary incident.jfr
 ~~~
 
-Summary cho biết thời lượng recording, số lượng event và dung lượng dữ liệu theo event. Đây là bước hữu ích để xác nhận file có dữ liệu, xem template đã ghi những event nào và nhận biết recording có quá ít dữ liệu cho câu hỏi điều tra hay không.
+Summary shows recording duration, event counts, and data size per event. This is a useful step to confirm the file contains data, see which events the template recorded, and recognize whether the recording has too little data for the investigation question.
 
-Liệt kê các view và event có trong file:
+List views and events present in the file:
 
 ~~~shell
 jfr view all-views incident.jfr
@@ -133,187 +133,187 @@ jfr view all-events incident.jfr
 jfr view types incident.jfr
 ~~~
 
-jfr view có thể hiển thị dữ liệu đã tổng hợp theo view hoặc theo event type. Danh sách view và event phụ thuộc vào dữ liệu có trong recording và phiên bản JDK đã ghi nó.
+jfr view can display data aggregated by view or by event type. The list of views and events depends on the data in the recording and the JDK version that recorded it.
 
-In một nhóm event cụ thể:
+Print a specific group of events:
 
 ~~~shell
 jfr print --events jdk.GCPhasePause,jdk.JavaMonitorEnter,jdk.SocketRead incident.jfr
 ~~~
 
-Hoặc lọc theo category:
+Or filter by category:
 
 ~~~shell
 jfr print --categories GC incident.jfr
 ~~~
 
-Có thể xuất JSON để xử lý tiếp:
+You can export JSON for further processing:
 
 ~~~shell
 jfr print --json --events jdk.JavaMonitorEnter incident.jfr
 ~~~
 
-jfr print mặc định hiển thị nội dung dễ đọc; --events lọc theo tên event, --categories lọc theo category và --stack-depth điều chỉnh độ sâu stack trace. Nếu không lọc, công cụ có thể in lượng dữ liệu rất lớn.
+jfr print defaults to human-readable output; --events filters by event name, --categories filters by category, and --stack-depth adjusts stack trace depth. Without filtering, the tool can print very large amounts of data.
 
-## 7. Phân tích file trong JDK Mission Control
+## 7. Analyzing files in JDK Mission Control
 
-JMC phù hợp khi cần xem quan hệ thời gian và điều hướng qua nhiều nhóm event. Có thể mở file .jfr bằng cách mở JMC rồi chọn file recording, hoặc mở file trực tiếp từ hệ điều hành.
+JMC is suited when you need to examine time relationships and navigate across multiple event groups. You can open a .jfr file by launching JMC and selecting the recording file, or by opening the file directly from the operating system.
 
-Một quy trình phân tích thường dùng:
+A common analysis workflow:
 
-1. Mở recording và kiểm tra trang Automated Analysis Results để xem cảnh báo hoặc gợi ý ban đầu.
-2. Chọn khoảng thời gian có vấn đề bằng time range navigator. So sánh giai đoạn latency cao với một khoảng bình thường.
-3. Mở các trang liên quan như Code, Memory, Garbage Collections, Threads, Locks và I/O.
-4. Từ biểu đồ tổng quan, mở event hoặc stack trace cụ thể để tìm method, thread, class hoặc resource liên quan.
-5. Đối chiếu thời điểm event với metric bên ngoài như request latency, throughput, CPU, số kết nối và log ứng dụng.
+1. Open the recording and inspect the Automated Analysis Results page for initial warnings or suggestions.
+2. Select the problematic time range using the time range navigator. Compare the high-latency period with a normal period.
+3. Open relevant pages such as Code, Memory, Garbage Collections, Threads, Locks, and I/O.
+4. From overview charts, drill down into specific events or stack traces to find the relevant method, thread, class, or resource.
+5. Correlate event timestamps with external metrics such as request latency, throughput, CPU, connection counts, and application logs.
 
-Automated Analysis Results là điểm bắt đầu để phát hiện dấu hiệu, không phải kết luận cuối cùng. Một cảnh báo cần được kiểm tra trong event và stack trace gốc, sau đó xác nhận bằng workload hoặc metric phù hợp.
+Automated Analysis Results is a starting point for spotting signals, not a final conclusion. A warning must be verified in the underlying events and stack traces, then confirmed against the appropriate workload or metrics.
 
-## 8. Phân tích CPU và method execution
+## 8. Analyzing CPU and method execution
 
-Khi CPU cao hoặc throughput thấp dù không có nhiều thời gian chờ I/O, hãy bắt đầu từ trang Code và các execution sample:
+When CPU is high or throughput is low despite little I/O wait time, start from the Code page and execution samples:
 
-- Xem method nào xuất hiện thường xuyên trong các sample.
-- Kiểm tra stack trace để tìm đường gọi dẫn đến method nóng.
-- Phân biệt thời gian thực thi CPU với thời gian thread chờ lock, socket, file hoặc park.
-- So sánh theo thread để tìm worker hoặc request path tiêu tốn CPU bất thường.
+- Look at which methods appear frequently in samples.
+- Inspect stack traces to find call paths leading to hot methods.
+- Distinguish CPU execution time from time threads spend waiting on locks, sockets, files, or parks.
+- Compare by thread to find workers or request paths consuming abnormal CPU.
 
-Execution sample là mẫu tại các thời điểm, không phải bộ đếm chính xác mọi lần gọi method. Một method xuất hiện nhiều trong sample là dấu hiệu đáng điều tra; cần xác nhận bằng profile khác hoặc benchmark trước khi tối ưu.
+Execution samples are point-in-time samples, not an exact count of every method invocation. A method appearing frequently in samples is a signal worth investigating; verify with another profile or benchmark before optimizing.
 
-Nếu thread có nhiều khoảng thời gian không xuất hiện event chờ và CPU process cao, phần thời gian đó có thể là thời gian chạy code hoặc CPU-bound. Nếu process CPU thấp nhưng request chậm, hãy kiểm tra thread stalling, I/O, lock và downstream dependency.
+If a thread has long intervals with no wait events and process CPU is high, that time may be spent executing code or in CPU-bound work. If process CPU is low yet requests are slow, check for thread stalling, I/O, locks, and downstream dependencies.
 
-## 9. Phân tích allocation và garbage collection
+## 9. Analyzing allocation and garbage collection
 
-Khi nghi ngờ áp lực bộ nhớ hoặc GC, mở các trang Memory và Garbage Collections:
+When memory pressure or GC is suspected, open the Memory and Garbage Collections pages:
 
-- Xem allocation theo class, thread và stack trace để tìm nơi tạo nhiều object.
-- Phân biệt allocation rate cao với live set cao; tạo nhiều object tạm không đồng nghĩa với giữ nhiều object lâu dài.
-- Xem tần suất collection, thời lượng pause và tổng thời gian ứng dụng bị pause.
-- Kiểm tra allocation spike có trùng thời điểm latency tăng hay không.
-- Nếu nghi ngờ object bị giữ lại, cần điều tra đường tham chiếu và live set thay vì chỉ tăng heap.
+- Examine allocations by class, thread, and stack trace to find where many objects are created.
+- Distinguish high allocation rate from high live set; creating many temporary objects is not the same as retaining many objects long-term.
+- Check collection frequency, pause duration, and total time the application was paused.
+- Check whether allocation spikes coincide with latency increases.
+- If object retention is suspected, investigate reference paths and live set rather than just increasing heap size.
 
-Một số event JFR hữu ích trong JDK 21:
+Some useful JFR events in JDK 21:
 
-| Event | Dùng để xem |
+| Event | Used to inspect |
 |---|---|
-| jdk.GCPhasePause | Các pha pause của GC |
-| jdk.ObjectAllocationInNewTLAB | Allocation trong TLAB |
-| jdk.ObjectAllocationOutsideTLAB | Allocation ngoài TLAB |
-| jdk.ThreadAllocationStatistics | Thống kê allocation theo thread |
+| jdk.GCPhasePause | GC pause phases |
+| jdk.ObjectAllocationInNewTLAB | Allocations inside TLAB |
+| jdk.ObjectAllocationOutsideTLAB | Allocations outside TLAB |
+| jdk.ThreadAllocationStatistics | Allocation statistics by thread |
 
-Khi đo latency, không bật Heap Statistics một cách tùy tiện. Tính năng này có thể kích hoạt old/full GC ở đầu và cuối recording, làm thay đổi hành vi pause mà bạn đang muốn đo. Chỉ bật khi câu hỏi điều tra thực sự cần heap statistics hoặc live set và chấp nhận chi phí đó.
+When measuring latency, do not enable Heap Statistics casually. This feature can trigger old/full GCs at the start and end of a recording, altering the pause behavior you are trying to measure. Enable it only when the investigation genuinely requires heap statistics or live set data and that cost is acceptable.
 
-## 10. Phân tích lock, thread và I/O
+## 10. Analyzing locks, threads, and I/O
 
-JFR có thể ghi các event mô tả thời gian thread bị chặn hoặc chờ:
+JFR can record events describing time threads spend blocked or waiting:
 
-| Event | Câu hỏi cần trả lời |
+| Event | Question to answer |
 |---|---|
-| jdk.JavaMonitorEnter | Thread chờ bao lâu để lấy intrinsic monitor? |
-| jdk.JavaMonitorWait | Thread chờ trên monitor trong bao lâu? |
-| jdk.ThreadPark | Thread bị park trong thời gian nào và stack trace nào? |
-| jdk.ThreadSleep | Thread đang sleep trong khoảng thời gian nào? |
-| jdk.SocketRead / jdk.SocketWrite | Thread chờ đọc/ghi socket bao lâu? |
-| jdk.FileRead / jdk.FileWrite | Thao tác file chiếm bao nhiêu thời gian? |
+| jdk.JavaMonitorEnter | How long did a thread wait to acquire an intrinsic monitor? |
+| jdk.JavaMonitorWait | How long did a thread wait on a monitor? |
+| jdk.ThreadPark | During what time and at what stack trace was a thread parked? |
+| jdk.ThreadSleep | During what interval was a thread sleeping? |
+| jdk.SocketRead / jdk.SocketWrite | How long did a thread wait reading/writing a socket? |
+| jdk.FileRead / jdk.FileWrite | How much time did file operations take? |
 
-Nếu JavaMonitorEnter có thời lượng lớn trên đường xử lý quan trọng, kiểm tra lock instance và stack trace của thread đang chờ. Nếu SocketRead hoặc SocketWrite chiếm nhiều thời gian, xác định host, port, lượng dữ liệu và dependency từ xa liên quan. Nếu nhiều thread park, hãy xác định chúng đang chờ queue, semaphore, future hay một cơ chế đồng bộ khác.
+If JavaMonitorEnter shows large durations on critical processing paths, check the lock instance and stack traces of waiting threads. If SocketRead or SocketWrite consumes significant time, identify the host, port, data volume, and remote dependency involved. If many threads are parked, determine whether they are waiting on a queue, semaphore, future, or another synchronization mechanism.
 
-JFR chỉ ghi event thỏa điều kiện cấu hình và ngưỡng thời lượng. Trong cấu hình thông thường, nhiều event ngắn có thể không được ghi. Vì vậy, không thấy event không chứng minh rằng thao tác đó chưa từng xảy ra. Nếu cần bắt các lần chờ ngắn hơn, hãy điều chỉnh threshold trong recording template và đánh giá overhead trước khi triển khai rộng.
+JFR only records events meeting configuration conditions and duration thresholds. Under typical configurations, many short events may not be recorded. Thus, not seeing an event does not prove the operation never occurred. If you need to capture shorter waits, adjust the threshold in the recording template and evaluate overhead before wide deployment.
 
-## 11. Quy trình phân tích theo một câu hỏi cụ thể
+## 11. Question-driven analysis workflow
 
-Thay vì xem toàn bộ recording không có mục tiêu, hãy bắt đầu bằng một giả thuyết:
+Instead of browsing an entire recording aimlessly, start with a hypothesis:
 
-| Triệu chứng | Nơi nên xem trước | Dấu hiệu cần tìm |
+| Symptom | Where to look first | Signals to find |
 |---|---|---|
-| CPU cao, throughput giảm | Code, Threads | Execution sample tập trung ở một số method hoặc thread |
-| Latency tăng, CPU thấp | Threads, I/O, Locks | Thread chờ socket, file, monitor, park hoặc downstream |
-| GC pause hoặc allocation pressure | Memory, Garbage Collections | Pause dài, tổng pause tăng, allocation site lớn |
-| Thread bị block nhiều | Threads, Locks | Monitor contention, stack trace và lock instance |
-| Socket call chậm | I/O | Socket read/write duration, host/port và lượng dữ liệu |
-| Bộ nhớ tăng theo thời gian | Memory | Live set, class tăng trưởng và đường giữ tham chiếu |
+| High CPU, dropping throughput | Code, Threads | Execution samples concentrated in certain methods or threads |
+| Rising latency, low CPU | Threads, I/O, Locks | Threads waiting on sockets, files, monitors, parks, or downstream |
+| GC pauses or allocation pressure | Memory, Garbage Collections | Long pauses, rising total pause time, large allocation sites |
+| Many blocked threads | Threads, Locks | Monitor contention, stack traces, and lock instances |
+| Slow socket calls | I/O | Socket read/write duration, host/port, and data volume |
+| Memory growing over time | Memory | Live set, growing classes, and reference retention paths |
 
-Quy trình lặp lại:
+Iterative workflow:
 
-1. Ghi nhận thời điểm bắt đầu triệu chứng và metric bị ảnh hưởng.
-2. Tạo recording bao phủ cả khoảng trước, trong và sau triệu chứng.
-3. Dùng Automated Analysis để tìm vùng đáng chú ý.
-4. Khoanh vùng event, thread và stack trace trong đúng khoảng thời gian.
-5. Đưa ra giả thuyết nguyên nhân và kiểm tra bằng metric hoặc recording thứ hai.
-6. Sau khi thay đổi code/cấu hình, ghi recording mới dưới workload tương đương để so sánh.
+1. Record the symptom start time and affected metrics.
+2. Create a recording covering before, during, and after the symptom.
+3. Use Automated Analysis to locate areas of interest.
+4. Narrow down events, threads, and stack traces within that exact time range.
+5. Form a root-cause hypothesis and verify with metrics or a second recording.
+6. After changing code/configuration, capture a new recording under an equivalent workload to compare.
 
-Không kết luận một event có thời lượng cao là nguyên nhân gốc nếu chưa xác định nó ảnh hưởng đến request hoặc thread quan trọng như thế nào.
+Do not conclude an event with a high duration is the root cause without determining how it affects critical requests or threads.
 
-## 12. Tạo recording settings riêng khi cần event chi tiết
+## 12. Creating custom recording settings when detailed events are needed
 
-Nếu template default hoặc profile chưa bật event cần thiết, có thể tạo file .jfc tùy chỉnh. Không sửa trực tiếp các file cấu hình mặc định trong JDK; hãy tạo file mới dựa trên cấu hình có sẵn:
+If the default or profile template does not enable a needed event, you can create a custom .jfc file. Do not directly modify the default configuration files in the JDK; create a new file based on an existing configuration:
 
 ~~~shell
 jfr configure --input /path/to/jdk/lib/jfr/profile.jfc --output app-diagnostics.jfc
 ~~~
 
-Thay đường dẫn ví dụ bằng file profile.jfc trong thư mục lib/jfr của JDK 21 đang dùng.
+Replace the example path with the profile.jfc file in the lib/jfr directory of the JDK 21 in use.
 
-Có thể xem cú pháp và event setting:
+You can check syntax and event settings:
 
 ~~~shell
 jfr help configure
 jfr metadata --events jdk.JavaMonitorEnter incident.jfr
 ~~~
 
-Khi đã có file cấu hình, dùng nó lúc bắt đầu recording:
+Once you have the configuration file, use it when starting a recording:
 
 ~~~shell
 jcmd <pid> JFR.start name=locks settings=./app-diagnostics.jfc duration=3m filename=locks.jfr
 ~~~
 
-Event setting có thể cấu hình bật/tắt, threshold và stack trace tùy loại event. Chỉ bật thêm những event phục vụ câu hỏi điều tra. Ghi càng nhiều event và stack trace càng chi tiết có thể làm recording lớn hơn và tăng overhead.
+Event settings can configure enabled/disabled, threshold, and stack trace depending on event type. Enable only the events serving the investigation question. Recording more events and more detailed stack traces can make the recording larger and increase overhead.
 
-## 13. Bảo vệ và chia sẻ file recording
+## 13. Protecting and sharing recording files
 
-Recording có thể chứa tên thread, tên class, stack trace, thông tin môi trường, URI hoặc dữ liệu ứng dụng tùy event được bật. Hãy xem .jfr như dữ liệu chẩn đoán nội bộ:
+Recordings can contain thread names, class names, stack traces, environment information, URIs, or application data depending on enabled events. Treat .jfr files as internal diagnostic data:
 
-- Lưu file ở vị trí có quyền truy cập phù hợp.
-- Không gửi recording ra ngoài khi chưa kiểm tra dữ liệu nhạy cảm.
-- Chỉ thu thập event cần thiết và giới hạn thời gian/dung lượng recording.
-- Nếu cần loại bỏ event hoặc thread trước khi chia sẻ, có thể tạo bản đã lọc bằng jfr scrub:
+- Store files in a location with appropriate access permissions.
+- Do not send recordings externally without checking for sensitive data.
+- Collect only needed events and limit recording duration/size.
+- If you need to remove events or threads before sharing, you can create a filtered copy with jfr scrub:
 
 ~~~shell
 jfr scrub --exclude-threads "worker-secret-*" incident.jfr incident-scrubbed.jfr
 ~~~
 
-jfr scrub lọc event theo event name, category hoặc thread. Đây không phải công cụ bảo đảm ẩn danh mọi chuỗi nhạy cảm; cần mở và kiểm tra file đầu ra trước khi chia sẻ.
+jfr scrub filters events by event name, category, or thread. It is not a tool guaranteed to anonymize every sensitive string; open and inspect the output file before sharing.
 
-## 14. Các lỗi thường gặp
+## 14. Common issues
 
-| Vấn đề | Nguyên nhân thường gặp | Cách xử lý |
+| Issue | Common cause | Resolution |
 |---|---|---|
-| jcmd không thấy process | Khác user, PID ở container khác hoặc JVM không cùng máy | Chạy bằng user phù hợp, xác định PID trong đúng môi trường |
-| Không thấy event cần tìm | Template không bật event hoặc threshold quá cao | Kiểm tra jfr summary, jfr metadata và cấu hình recording |
-| File .jfr quá lớn | Recording quá dài hoặc profile bật nhiều event | Dùng duration, maxage/maxsize và template phù hợp |
-| JMC không hiển thị event như mong đợi | JMC cũ hoặc không tương thích metadata/event schema | Dùng bản JMC hỗ trợ JDK 21; đối chiếu bằng jfr cùng JDK |
-| Kết quả không tái hiện vấn đề | Recording không bao phủ đúng thời điểm hoặc tải khác biệt | Ghi lại trong workload và khoảng thời gian đại diện |
-| Phân tích latency nhưng số pause bất thường | Heap Statistics kích hoạt old GC | Tắt Heap Statistics nếu không điều tra live set |
-| Không thể chia sẻ file recording | File chứa thông tin nội bộ | Dùng jfr scrub, kiểm tra lại file và tuân thủ chính sách dữ liệu |
+| jcmd does not see the process | Different user, PID in another container, or JVM on another machine | Run as the appropriate user, identify the PID in the right environment |
+| Needed events are missing | Template does not enable the event or threshold is too high | Check jfr summary, jfr metadata, and recording configuration |
+| .jfr file is too large | Recording too long or profile enables many events | Use duration, maxage/maxsize, and an appropriate template |
+| JMC does not display events as expected | Older JMC or incompatible metadata/event schema | Use a JMC version supporting JDK 21; cross-check with jfr from the same JDK |
+| Results do not reproduce the issue | Recording does not cover the right moment or workload differs | Record during a representative workload and time range |
+| Analyzing latency but pauses look abnormal | Heap Statistics triggered old GCs | Disable Heap Statistics if not investigating live set |
+| Cannot share recording file | File contains internal information | Use jfr scrub, verify the file, and follow data policies |
 
-## 15. Checklist phân tích JFR trên JDK 21
+## 15. JFR analysis checklist on JDK 21
 
-- [ ] Xác định phiên bản JVM mục tiêu và dùng jcmd/jfr từ JDK 21.
-- [ ] Dùng JMC có hỗ trợ recording của JDK 21 nếu cần giao diện đồ họa.
-- [ ] Chọn default.jfc cho theo dõi dài hạn hoặc profile.jfc cho profiling ngắn hạn.
-- [ ] Ghi recording bao phủ đúng thời gian và workload có vấn đề.
-- [ ] Kiểm tra file bằng jfr summary trước khi phân tích sâu.
-- [ ] Dùng jfr view, jfr print và bộ lọc event để khoanh vùng dữ liệu.
-- [ ] Trong JMC, bắt đầu từ Automated Analysis Results rồi đi sâu vào Code, Memory, GC, Threads, Locks và I/O.
-- [ ] Phân biệt CPU execution với thời gian chờ I/O, lock hoặc park.
-- [ ] Không bật Heap Statistics khi đo latency nếu không cần điều tra live set.
-- [ ] Điều chỉnh event threshold khi cần bắt các thao tác ngắn và đánh giá overhead.
-- [ ] Bảo vệ file .jfr và kiểm tra bản đã scrub trước khi chia sẻ.
-- [ ] So sánh recording trước/sau thay đổi dưới workload tương đương.
+- [ ] Identify the target JVM version and use jcmd/jfr from JDK 21.
+- [ ] Use a JMC release that supports JDK 21 recordings if a graphical interface is needed.
+- [ ] Choose default.jfc for long-term monitoring or profile.jfc for short-term profiling.
+- [ ] Record across the exact time and workload exhibiting the issue.
+- [ ] Inspect the file with jfr summary before deep analysis.
+- [ ] Use jfr view, jfr print, and event filters to narrow down data.
+- [ ] In JMC, start from Automated Analysis Results and drill into Code, Memory, GC, Threads, Locks, and I/O.
+- [ ] Distinguish CPU execution from time waiting on I/O, locks, or parks.
+- [ ] Do not enable Heap Statistics when measuring latency unless investigating live set.
+- [ ] Adjust event thresholds when shorter operations need to be captured and evaluate overhead.
+- [ ] Protect .jfr files and inspect scrubbed copies before sharing.
+- [ ] Compare before/after recordings under equivalent workloads.
 
-JFR cung cấp bằng chứng về điều JVM và ứng dụng đã làm trong một khoảng thời gian. jcmd giúp thu thập dữ liệu từ tiến trình đang chạy, jfr giúp lọc và kiểm tra recording, còn JMC giúp nhìn thấy mối liên hệ giữa event, thread, code, memory và I/O. Dùng đúng phiên bản công cụ, đúng template và một câu hỏi điều tra rõ ràng sẽ giúp phân tích runtime trên JDK 21 có thể lặp lại và đưa ra quyết định dựa trên dữ liệu.
+JFR provides evidence of what the JVM and application did over a period of time. jcmd helps collect data from a running process, jfr helps filter and inspect recordings, and JMC helps visualize relationships among events, threads, code, memory, and I/O. Using the right tool versions, the right template, and a clear investigation question makes runtime analysis on JDK 21 repeatable and enables data-driven decisions.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html)
 - [Oracle Java SE 21 — The jcmd Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)

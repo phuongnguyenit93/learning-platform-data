@@ -1,43 +1,43 @@
-# Dừng sớm bằng lọc và giới hạn luồng khung StackWalker
+# Early Termination by Filtering and Limiting the StackWalker Frame Stream
 
-Java 9 giới thiệu **StackWalker** để duyệt các stack frame của luồng hiện tại. Khi cần tìm một frame cụ thể hoặc chỉ lấy một số frame đầu tiên, có thể kết hợp **filter()**, **limit()** và các thao tác kết thúc có khả năng dừng sớm như **findFirst()** hoặc **anyMatch()**.
+Java 9 introduced **StackWalker** to traverse the stack frames of the current thread. When you need to find a specific frame or retrieve only the first few frames, you can combine **filter()**, **limit()**, and short-circuiting terminal operations such as **findFirst()** or **anyMatch()**.
 
-Cách làm này giúp chương trình chỉ xử lý phần stack cần thiết. Thay vì chuyển toàn bộ stack thành mảng rồi lọc, StackWalker cung cấp một Stream<StackWalker.StackFrame> để xây dựng pipeline lazy và chỉ duyệt đến khi kết quả đã được xác định.
+This approach lets your program process only the portion of the stack it actually needs. Rather than converting the entire stack into an array and filtering afterward, StackWalker provides a Stream<StackWalker.StackFrame> so you can build a lazy pipeline and traverse only until the result is determined.
 
-## 1. StackWalker và StackFrame
+## 1. StackWalker and StackFrame
 
-**StackWalker** là API trong package java.lang, có từ Java 9. Nó cho phép truy vấn stack trace của thread đang thực thi lời gọi walk().
+**StackWalker** is an API in the java.lang package, available since Java 9. It lets you query the stack trace of the thread executing the walk() call.
 
-Mỗi phần tử trong luồng là một **StackWalker.StackFrame**, mô tả một frame trên call stack. Một frame thường chứa:
+Each element in the stream is a **StackWalker.StackFrame**, describing a frame on the call stack. A frame typically provides:
 
-| Phương thức | Thông tin |
+| Method | Information |
 |---|---|
-| getClassName() | Tên đầy đủ của lớp chứa frame |
-| getMethodName() | Tên phương thức |
-| getFileName() | Tên file nguồn nếu có |
-| getLineNumber() | Số dòng nguồn nếu có |
-| isNativeMethod() | Frame có đại diện cho phương thức native hay không |
-| toStackTraceElement() | Chuyển frame thành StackTraceElement |
+| getClassName() | Fully qualified name of the class containing the frame |
+| getMethodName() | Method name |
+| getFileName() | Source file name, if available |
+| getLineNumber() | Source line number, if available |
+| isNativeMethod() | Whether the frame represents a native method |
+| toStackTraceElement() | Converts the frame to a StackTraceElement |
 
-Khởi tạo StackWalker mặc định:
+Creating a default StackWalker:
 
 ~~~java
 StackWalker walker = StackWalker.getInstance();
 ~~~
 
-StackWalker chỉ duyệt stack của thread gọi walk(). Nếu muốn lấy stack của một thread khác, không thể dùng instance này để đọc trực tiếp stack đó.
+StackWalker only walks the stack of the thread invoking walk(). If you want to obtain the stack of another thread, you cannot use this instance to read that stack directly.
 
-Stream frame có thứ tự từ frame hiện tại ở đỉnh stack đi dần xuống các caller. Vì vậy, findFirst() thường trả về frame gần vị trí gọi walk() nhất sau khi áp dụng bộ lọc.
+The frame stream is ordered from the current frame at the top of the stack downward toward callers. As a result, findFirst() typically returns the frame closest to the walk() call site after filters are applied.
 
-## 2. walk() cung cấp Stream trong phạm vi callback
+## 2. walk() Provides a Stream Within the Callback Scope
 
-Phương thức trung tâm có dạng:
+The core method signature is:
 
 ~~~java
 <T> T walk(Function<? super Stream<StackFrame>, ? extends T> function)
 ~~~
 
-Truyền vào walk() một hàm nhận Stream<StackFrame> và trả về kết quả T. Pipeline nên được xây dựng và kết thúc ngay trong callback:
+Pass a function to walk() that accepts a Stream<StackFrame> and returns a result T. The pipeline should be constructed and terminated inside the callback:
 
 ~~~java
 String methodName = walker.walk(frames ->
@@ -47,16 +47,16 @@ String methodName = walker.walk(frames ->
                 .orElse("<empty>"));
 ~~~
 
-Có hai quy tắc quan trọng:
+There are two important rules:
 
-- Stream được cung cấp cho callback chỉ dùng trong thời gian callback đang chạy. StackWalker đóng stream sau khi callback trả về.
-- Không trả Stream ra ngoài callback để xử lý về sau hoặc lưu nó vào field. Hãy trả về dữ liệu đã thu được như String, boolean, List hoặc Optional.
+- The Stream supplied to the callback is valid only while the callback is executing. StackWalker closes the stream after the callback returns.
+- Do not return the Stream outside the callback for later processing or store it in a field. Return extracted data such as a String, boolean, List, or Optional.
 
-Terminal operation phải chạy bên trong callback. Ví dụ findFirst(), anyMatch() và collect() đều trả về kết quả có thể sử dụng sau khi walk() kết thúc.
+The terminal operation must run inside the callback. For example, findFirst(), anyMatch(), and collect() all return results that can be used after walk() finishes.
 
-## 3. filter(): chỉ giữ những frame cần tìm
+## 3. filter(): Keep Only the Frames You Are Looking For
 
-filter() là intermediate operation, dùng predicate để chọn frame:
+filter() is an intermediate operation that uses a predicate to select frames:
 
 ~~~java
 Optional<StackWalker.StackFrame> firstApplicationFrame =
@@ -66,9 +66,9 @@ Optional<StackWalker.StackFrame> firstApplicationFrame =
                 .findFirst());
 ~~~
 
-Ví dụ trên chỉ giữ frame có class name bắt đầu bằng package com.example rồi lấy frame đầu tiên.
+The example above keeps only frames whose class name starts with the com.example package and then takes the first frame.
 
-Có thể kết hợp nhiều điều kiện:
+Multiple conditions can be combined:
 
 ~~~java
 Optional<String> callerMethod = walker.walk(frames -> frames
@@ -78,15 +78,15 @@ Optional<String> callerMethod = walker.walk(frames -> frames
         .findFirst());
 ~~~
 
-Trong ví dụ, frame hiện tại của loadOrder() bị loại bỏ; frame tiếp theo trong OrderService được chọn nếu tồn tại.
+In this example, the current loadOrder() frame is excluded; the next frame in OrderService is selected if present.
 
-Nên lọc bằng cả tên lớp và tên phương thức khi cần xác định một vị trí cụ thể. Chỉ lọc theo method name có thể chọn nhầm phương thức trùng tên ở lớp khác.
+You should filter by both class name and method name when pinpointing a specific location. Filtering by method name alone may accidentally match an identically named method in another class.
 
-filter() là lazy: predicate chỉ được đánh giá khi terminal operation tiêu thụ stream. Chỉ gọi filter() mà không có terminal operation sẽ không duyệt stack.
+filter() is lazy: the predicate is evaluated only when a terminal operation consumes the stream. Calling filter() alone without a terminal operation does not walk the stack.
 
-## 4. limit(): giới hạn số frame được xử lý
+## 4. limit(): Cap the Number of Processed Frames
 
-limit(n) giữ tối đa n phần tử đầu tiên của stream:
+limit(n) retains at most the first n elements of the stream:
 
 ~~~java
 List<String> methods = walker.walk(frames -> frames
@@ -95,11 +95,11 @@ List<String> methods = walker.walk(frames -> frames
         .collect(Collectors.toList()));
 ~~~
 
-Ví dụ lấy tối đa năm method name gần đỉnh stack. Nếu stack còn ít hơn năm frame, danh sách kết quả sẽ ngắn hơn.
+This example retrieves up to five method names near the top of the stack. If the stack has fewer than five frames, the resulting list will be shorter.
 
-Vị trí đặt limit() làm thay đổi ý nghĩa:
+Where limit() is placed changes the meaning:
 
-**Lọc trước, giới hạn sau:**
+**Filter first, limit second:**
 
 ~~~java
 frames
@@ -108,9 +108,9 @@ frames
         .collect(Collectors.toList());
 ~~~
 
-Kết quả có tối đa ba frame đầu tiên thỏa điều kiện lọc, dù phải duyệt qua nhiều frame không khớp trước đó.
+The result contains up to the first three frames matching the filter condition, even if many non-matching frames had to be skipped beforehand.
 
-**Giới hạn trước, lọc sau:**
+**Limit first, filter second:**
 
 ~~~java
 frames
@@ -119,25 +119,25 @@ frames
         .collect(Collectors.toList());
 ~~~
 
-Chỉ xét ba frame đầu tiên của toàn stack rồi mới lọc. Nếu ba frame đó không khớp, kết quả có thể rỗng dù phía dưới còn frame phù hợp.
+Only the first three frames of the entire stack are inspected before filtering. If none of those three match, the result can be empty even if matching frames exist further down.
 
-Hãy đặt filter() trước limit() khi mục tiêu là tìm n frame phù hợp đầu tiên trong toàn stack.
+Place filter() before limit() when the goal is to find the first n matching frames across the stack.
 
-limit() là intermediate operation. Bản thân nó không thực thi pipeline; terminal operation phía sau mới kích hoạt việc duyệt.
+limit() is an intermediate operation. On its own it does not execute the pipeline; a downstream terminal operation triggers traversal.
 
-## 5. Các terminal operation có thể dừng sớm
+## 5. Short-Circuiting Terminal Operations
 
-Một số terminal operation kết thúc ngay khi đã xác định được kết quả:
+Certain terminal operations finish as soon as the result is determined:
 
-| Terminal operation | Điều kiện dừng |
+| Terminal operation | Stopping condition |
 |---|---|
-| findFirst() | Tìm thấy phần tử đầu tiên |
-| findAny() | Tìm thấy một phần tử bất kỳ |
-| anyMatch(predicate) | Có ít nhất một phần tử thỏa điều kiện |
-| allMatch(predicate) | Có phần tử đầu tiên không thỏa điều kiện, hoặc đã duyệt hết |
-| noneMatch(predicate) | Có phần tử đầu tiên thỏa điều kiện, hoặc đã duyệt hết |
+| findFirst() | The first element is found |
+| findAny() | Any element is found |
+| anyMatch(predicate) | At least one element satisfies the predicate |
+| allMatch(predicate) | The first element fails the predicate, or all frames are checked |
+| noneMatch(predicate) | The first element satisfies the predicate, or all frames are checked |
 
-Ví dụ kiểm tra stack có chứa phương thức main hay không:
+Example checking whether the stack contains a main method:
 
 ~~~java
 boolean hasMain = walker.walk(frames ->
@@ -145,9 +145,9 @@ boolean hasMain = walker.walk(frames ->
                 frame.getMethodName().equals("main")));
 ~~~
 
-Nếu tìm thấy frame main, anyMatch() trả true và không cần kiểm tra các frame còn lại.
+If a main frame is found, anyMatch() returns true without checking the remaining frames.
 
-Ví dụ tìm frame đầu tiên thuộc một package:
+Example finding the first frame belonging to a package:
 
 ~~~java
 Optional<String> firstApplicationMethod = walker.walk(frames -> frames
@@ -156,13 +156,13 @@ Optional<String> firstApplicationMethod = walker.walk(frames -> frames
         .findFirst());
 ~~~
 
-findFirst() tận dụng thứ tự stack để dừng sau frame phù hợp đầu tiên.
+findFirst() takes advantage of stack ordering to stop right after the first matching frame.
 
-Ngược lại, các terminal operation như collect(), forEach() hoặc count() thường phải tiêu thụ toàn bộ phần stream còn lại, trừ khi pipeline đã có limit() hoặc một điều kiện khác làm giảm số phần tử.
+Conversely, terminal operations such as collect(), forEach(), or count() generally must consume the entire remaining stream unless the pipeline already has limit() or another condition reducing element count.
 
-## 6. Kết hợp filter(), limit() và short-circuit
+## 6. Combining filter(), limit(), and Short-Circuiting
 
-Một pipeline thường có dạng:
+A typical pipeline looks like:
 
 ~~~java
 List<String> firstMethods = walker.walk(frames -> frames
@@ -172,17 +172,17 @@ List<String> firstMethods = walker.walk(frames -> frames
         .collect(Collectors.toList()));
 ~~~
 
-Các bước được thực hiện theo thứ tự:
+The steps execute in order:
 
-1. StackWalker cung cấp frame theo thứ tự từ hiện tại ra caller.
-2. filter() loại bỏ frame không thuộc package cần quan sát.
-3. limit(5) ngừng yêu cầu thêm frame sau khi đã nhận đủ năm frame phù hợp.
-4. map() chuyển frame thành tên phương thức.
-5. collect() tạo danh sách chứa kết quả.
+1. StackWalker provides frames ordered from the current frame toward callers.
+2. filter() discards frames not belonging to the package under inspection.
+3. limit(5) stops requesting more frames once five matching frames have been received.
+4. map() converts each frame into its method name.
+5. collect() builds the list containing the results.
 
-Pipeline chỉ duyệt đủ frame để thu được năm frame phù hợp hoặc đến khi stack kết thúc. Nếu cần đúng một kết quả, dùng findFirst() thay vì collect().
+The pipeline walks only enough frames to obtain five matches or until the stack ends. If you need exactly one match, use findFirst() instead of collect().
 
-Có thể dùng skip(n) để bỏ qua một số frame đầu, chẳng hạn bỏ qua frame helper của chính tiện ích stack inspection:
+You can use skip(n) to bypass a number of leading frames, such as skipping the helper frame of the stack inspection utility itself:
 
 ~~~java
 Optional<String> caller = walker.walk(frames -> frames
@@ -191,18 +191,18 @@ Optional<String> caller = walker.walk(frames -> frames
         .findFirst());
 ~~~
 
-skip(1) bỏ qua đúng một frame trong stream trước khi tìm phần tử tiếp theo. Nếu call path thay đổi, vị trí helper có thể thay đổi; lọc theo class và method thường rõ nghĩa hơn khi cần loại bỏ một frame cụ thể.
+skip(1) skips exactly one frame in the stream before looking for the next element. If the call path changes, the helper's position might shift; filtering by class and method is usually clearer when excluding a specific frame.
 
-## 7. Lấy Class object khi cần lọc theo kiểu
+## 7. Obtaining the Class Object When Filtering by Type
 
-Mặc định StackWalker cung cấp tên lớp qua getClassName(). Nếu cần thao tác trực tiếp với Class<?> hoặc dùng phép so sánh class object, tạo walker với option RETAIN_CLASS_REFERENCE:
+By default, StackWalker exposes the class name via getClassName(). If you need to work directly with Class<?> or perform class object comparisons, create the walker with the RETAIN_CLASS_REFERENCE option:
 
 ~~~java
 StackWalker walker = StackWalker.getInstance(
         StackWalker.Option.RETAIN_CLASS_REFERENCE);
 ~~~
 
-Sau đó có thể gọi getDeclaringClass():
+Then you can call getDeclaringClass():
 
 ~~~java
 Optional<Class<?>> declaringClass = walker.walk(frames -> frames
@@ -211,13 +211,13 @@ Optional<Class<?>> declaringClass = walker.walk(frames -> frames
         .map(StackWalker.StackFrame::getDeclaringClass));
 ~~~
 
-Nếu không bật RETAIN_CLASS_REFERENCE, gọi getDeclaringClass() có thể ném UnsupportedOperationException. Khi chỉ cần lọc theo tên lớp, getClassName() là đủ và không cần bật option này.
+Without RETAIN_CLASS_REFERENCE enabled, calling getDeclaringClass() can throw UnsupportedOperationException. When filtering by class name alone, getClassName() is sufficient and does not require enabling this option.
 
-StackWalker cũng có các option SHOW_REFLECT_FRAMES và SHOW_HIDDEN_FRAMES để thay đổi việc hiển thị frame phản chiếu hoặc frame ẩn. Mặc định các frame này không được hiển thị. Chỉ bật khi công cụ chẩn đoán thực sự cần quan sát chúng.
+StackWalker also has SHOW_REFLECT_FRAMES and SHOW_HIDDEN_FRAMES options to change visibility of reflection or hidden frames. By default these frames are hidden. Enable them only when a diagnostic tool truly needs to observe them.
 
-## 8. Ví dụ hoàn chỉnh: tìm caller và lấy ba frame phù hợp đầu tiên
+## 8. Complete Example: Finding the Caller and Taking the First Three Matching Frames
 
-Lưu chương trình dưới tên **StackWalkerFilteringDemo.java**. Ví dụ tạo một call path gồm main(), entry(), service() và repository(). Khi walk() được gọi trong repository(), frame hiện tại là repository; caller gần nhất là service.
+Save the program as **StackWalkerFilteringDemo.java**. The example creates a call path consisting of main(), entry(), service(), and repository(). When walk() is called inside repository(), the current frame is repository; the nearest caller is service.
 
 ~~~java
 import java.util.List;
@@ -266,14 +266,14 @@ public class StackWalkerFilteringDemo {
 }
 ~~~
 
-Biên dịch và chạy với Java 9 trở lên:
+Compile and run with Java 9 or later:
 
 ~~~bash
 javac --release 9 StackWalkerFilteringDemo.java
 java StackWalkerFilteringDemo
 ~~~
 
-Kết quả stdout trong môi trường chạy ví dụ:
+Stdout output in the example environment:
 
 ~~~text
 first matching caller: service
@@ -281,35 +281,35 @@ main is on current stack: true
 first three methods: [repository, service, entry]
 ~~~
 
-Giải thích:
+Explanation:
 
-- filter() giữ frame thuộc StackWalkerFilteringDemo.
-- Điều kiện thứ hai loại frame repository hiện tại; findFirst() trả về caller phù hợp đầu tiên là service.
-- anyMatch() dừng khi tìm thấy frame main.
-- filter(...).limit(3) lấy ba method đầu tiên thuộc lớp ví dụ; collect() chuyển chúng thành List.
-- Không pipeline nào trả Stream ra ngoài callback walk().
+- filter() retains frames belonging to StackWalkerFilteringDemo.
+- The second condition excludes the current repository frame; findFirst() returns the first matching caller, service.
+- anyMatch() stops once it finds the main frame.
+- filter(...).limit(3) takes the first three methods belonging to the example class; collect() turns them into a List.
+- No pipeline returns the Stream outside the walk() callback.
 
-## 9. Lỗi thường gặp và cách tránh
+## 9. Common Pitfalls and How to Avoid Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Solution |
 |---|---|---|
-| Chỉ gọi filter() mà không có terminal operation | Pipeline lazy nên chưa duyệt frame nào | Kết thúc bằng findFirst(), anyMatch(), collect() hoặc terminal operation phù hợp |
-| Dùng collect() khi chỉ cần frame đầu tiên | Duyệt nhiều frame hơn cần thiết | Dùng findFirst() hoặc anyMatch() để short-circuit |
-| Đặt limit() trước filter() khi muốn lấy n frame khớp | Chỉ lọc trong n frame đầu của toàn stack | Đặt filter() trước limit() |
-| Nghĩ limit() tự chạy pipeline | Không có kết quả vì limit() chỉ là intermediate operation | Thêm terminal operation phía sau |
-| Trả Stream ra ngoài callback walk() | Stream đã bị đóng sau khi callback kết thúc | Trả về dữ liệu đã materialize như Optional, String, boolean hoặc List |
-| Chỉ lọc theo method name | Có thể chọn nhầm phương thức cùng tên ở lớp khác | Kết hợp getClassName() với getMethodName() |
-| Gọi getDeclaringClass() trên walker mặc định | Có thể nhận UnsupportedOperationException | Tạo walker với RETAIN_CLASS_REFERENCE |
-| Dùng StackWalker để đọc stack thread khác | Chỉ nhận stack của thread đang gọi walk() | Thực hiện walk() trên chính thread cần quan sát |
+| Calling only filter() without a terminal operation | The lazy pipeline has not traversed any frames | End with findFirst(), anyMatch(), collect(), or an appropriate terminal operation |
+| Using collect() when only the first frame is needed | Traverses more frames than necessary | Use findFirst() or anyMatch() to short-circuit |
+| Placing limit() before filter() when wanting n matching frames | Filters only within the first n frames of the entire stack | Place filter() before limit() |
+| Thinking limit() executes the pipeline on its own | No result because limit() is only an intermediate operation | Add a terminal operation afterward |
+| Returning the Stream outside the walk() callback | The stream is already closed once the callback finishes | Return materialized data such as Optional, String, boolean, or List |
+| Filtering by method name alone | May accidentally pick a method with the same name in another class | Combine getClassName() with getMethodName() |
+| Calling getDeclaringClass() on the default walker | May throw UnsupportedOperationException | Create the walker with RETAIN_CLASS_REFERENCE |
+| Using StackWalker to read another thread's stack | Only receives the stack of the thread invoking walk() | Run walk() on the thread you want to inspect |
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- StackWalker có từ Java 9 và cung cấp Stream<StackFrame> theo thứ tự từ frame hiện tại đến caller.
-- walk() truyền stream vào callback; stream được đóng khi callback kết thúc.
-- filter(), map(), skip() và limit() là intermediate operation, được thực thi lazy.
-- findFirst(), anyMatch() và một số terminal operation khác có thể dừng duyệt sớm khi đã đủ kết quả.
-- filter().limit(n) lấy tối đa n frame phù hợp; limit(n).filter() chỉ lọc trong n frame đầu.
-- Dùng findFirst() khi chỉ cần frame phù hợp đầu tiên; dùng anyMatch() khi chỉ cần câu trả lời boolean.
-- Không giữ Stream để dùng sau callback; hãy trả về kết quả đã thu được.
-- Bật RETAIN_CLASS_REFERENCE khi cần Class<?> qua getDeclaringClass(); chỉ dùng getClassName() nếu cần tên lớp.
-- Chọn pipeline ngắn nhất đáp ứng nhu cầu để tránh duyệt stack không cần thiết.
+- StackWalker has been available since Java 9 and supplies a Stream<StackFrame> ordered from the current frame to callers.
+- walk() passes the stream into a callback; the stream is closed when the callback ends.
+- filter(), map(), skip(), and limit() are intermediate operations executed lazily.
+- findFirst(), anyMatch(), and several other terminal operations can stop traversal early once the result is ready.
+- filter().limit(n) takes up to n matching frames; limit(n).filter() filters only within the first n frames.
+- Use findFirst() when you only need the first matching frame; use anyMatch() when you only need a boolean answer.
+- Do not retain the Stream for use after the callback; return the extracted result instead.
+- Enable RETAIN_CLASS_REFERENCE when you need Class<?> via getDeclaringClass(); use getClassName() if you only need the class name.
+- Choose the shortest pipeline that satisfies your needs to avoid unnecessary stack traversal.

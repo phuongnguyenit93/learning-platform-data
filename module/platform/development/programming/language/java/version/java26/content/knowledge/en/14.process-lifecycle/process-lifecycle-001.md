@@ -1,36 +1,36 @@
-# Process triển khai AutoCloseable và Closeable từ Java 26
+# Process Implements AutoCloseable and Closeable Since Java 26
 
-Khi Java khởi chạy một chương trình bên ngoài bằng `ProcessBuilder.start()`, ứng dụng nhận về một đối tượng `Process` để gửi dữ liệu vào stdin, đọc stdout/stderr, chờ kết thúc và lấy exit code. Trước Java 26, `Process` không thể được đặt trực tiếp trong phần resource của `try-with-resources`; lập trình viên phải tự đóng các stream và quản lý vòng đời tiến trình. Từ Java 26, `Process` triển khai `Closeable` và do đó cũng là `AutoCloseable`.
+When Java launches an external program using `ProcessBuilder.start()`, the application receives a `Process` object to send data to stdin, read stdout/stderr, wait for termination, and retrieve the exit code. Before Java 26, `Process` could not be placed directly in the resource header of `try-with-resources`; developers had to close the streams manually and manage the process lifecycle themselves. Starting in Java 26, `Process` implements `Closeable` and therefore is also `AutoCloseable`.
 
-Điểm mới này giúp việc giải phóng tài nguyên của tiến trình con rõ ràng hơn. Khi `try` kết thúc, `Process.close()` đóng các reader/writer của tiến trình và chờ tiến trình kết thúc. Tuy nhiên, `close()` không phải một lệnh timeout và không đồng nghĩa với `destroy()`: nếu chương trình con không thoát sau khi các stream bị đóng, lời gọi có thể tiếp tục chờ. Muốn kiểm soát thời gian chạy, ứng dụng vẫn cần `waitFor(Duration)`, `destroy()` và `destroyForcibly()` theo chính sách riêng.
+This addition makes releasing child process resources more explicit. When the `try` block exits, `Process.close()` closes the process's readers/writers and waits for the process to terminate. However, `close()` is not a timeout operation and is not synonymous with `destroy()`: if the child program does not exit after the streams are closed, the call may continue waiting. To control execution time, applications still need `waitFor(Duration)`, `destroy()`, and `destroyForcibly()` according to their own policy.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích thay đổi của `Process` trong Java 26 và mối quan hệ giữa `Closeable` với `AutoCloseable`.
-- Quản lý tiến trình con bằng `try-with-resources` và hiểu chính xác hành vi của `Process.close()`.
-- Đọc stdout/stderr, gửi stdin, đóng input để báo EOF và lấy exit code đúng thứ tự.
-- Tránh deadlock do pipe buffer khi chương trình con ghi nhiều dữ liệu.
-- Kết hợp `waitFor(Duration)`, `destroy()` và `destroyForcibly()` để đặt timeout.
-- Phân biệt đóng stream, đóng đối tượng `Process` và yêu cầu hệ điều hành chấm dứt process.
-- Đánh giá tương thích khi biên dịch cho JDK trước Java 26.
+- Explain the change to `Process` in Java 26 and the relationship between `Closeable` and `AutoCloseable`.
+- Manage child processes with `try-with-resources` and understand the exact behavior of `Process.close()`.
+- Read stdout/stderr, send stdin, close input to signal EOF, and retrieve the exit code in the right order.
+- Avoid deadlocks caused by pipe buffers when a child program writes a large amount of data.
+- Combine `waitFor(Duration)`, `destroy()`, and `destroyForcibly()` to enforce timeouts.
+- Distinguish between closing a stream, closing the `Process` object, and requesting the operating system to terminate the process.
+- Assess compatibility when compiling for JDK versions prior to Java 26.
 
-## 1. Process quản lý một tiến trình hệ điều hành và các kênh I/O
+## 1. Process Manages an Operating System Process and I/O Channels
 
-`ProcessBuilder` mô tả lệnh, đối số, working directory, environment và cách chuyển hướng standard I/O. Gọi `start()` tạo tiến trình hệ điều hành và trả về một `Process` đại diện cho tiến trình đó.
+`ProcessBuilder` describes the command, arguments, working directory, environment, and standard I/O redirection. Calling `start()` creates an operating system process and returns a `Process` representing it.
 
-Theo mặc định, Java kết nối ba kênh chuẩn của tiến trình con với các pipe mà tiến trình cha có thể truy cập:
+By default, Java connects the three standard channels of the child process to pipes accessible by the parent process:
 
-| Phía tiến trình con | API phía Java | Hướng dữ liệu |
+| Child process side | Java-side API | Data direction |
 |---|---|---|
-| stdin | `getOutputStream()` hoặc `outputWriter()` | Java ghi vào; chương trình con đọc |
-| stdout | `getInputStream()` hoặc `inputReader()` | Chương trình con ghi; Java đọc |
-| stderr | `getErrorStream()` hoặc `errorReader()` | Chương trình con ghi; Java đọc |
+| stdin | `getOutputStream()` or `outputWriter()` | Java writes; child program reads |
+| stdout | `getInputStream()` or `inputReader()` | Child program writes; Java reads |
+| stderr | `getErrorStream()` or `errorReader()` | Child program writes; Java reads |
 
-Tên API nhìn từ phía tiến trình cha. Vì vậy `Process.getOutputStream()` là stream Java ghi dữ liệu để chương trình con nhận qua stdin; `Process.getInputStream()` là stream Java đọc stdout của chương trình con.
+The API names are from the parent process's perspective. Therefore, `Process.getOutputStream()` is the stream Java writes data into for the child program to receive via stdin; `Process.getInputStream()` is the stream Java reads the child program's stdout from.
 
-Ví dụ khởi chạy một lệnh:
+Example of launching a command:
 
 ```java
 import java.io.IOException;
@@ -47,49 +47,49 @@ public class StartProcess {
 }
 ```
 
-Ví dụ này chỉ minh họa việc tạo tiến trình. Khi ứng dụng không còn cần tiến trình hoặc các kênh I/O, phải quản lý vòng đời và đóng tài nguyên. Không được giả định rằng bỏ tham chiếu tới `Process` sẽ tự động giết tiến trình; tiến trình con có thể tiếp tục chạy độc lập.
+This example only demonstrates creating a process. When the application no longer needs the process or I/O channels, it must manage the lifecycle and close resources. Never assume that dropping the reference to `Process` automatically kills the process; the child process may continue running independently.
 
-Nên truyền executable và từng đối số thành các phần tử riêng của `List<String>` hoặc varargs cho `ProcessBuilder`. Tránh ghép toàn bộ lệnh thành một chuỗi shell rồi nối dữ liệu không tin cậy vào đó. `ProcessBuilder.start()` là cách được khuyến nghị để tạo process; `Runtime.exec` vẫn tồn tại nhưng không cần dùng cho ví dụ mới.
+You should pass the executable and each argument as separate elements of `List<String>` or varargs to `ProcessBuilder`. Avoid concatenating an entire command into a single shell string and appending untrusted data to it. `ProcessBuilder.start()` is the recommended way to create a process; `Runtime.exec` still exists, but there is no need to use it in new examples.
 
-## 2. Thay đổi trong Java 26: Process là Closeable và AutoCloseable
+## 2. Change in Java 26: Process Is Closeable and AutoCloseable
 
-Từ Java 26, khai báo API của `Process` triển khai `Closeable`. `Closeable` kế thừa `AutoCloseable`, nên một `Process` có thể được quản lý trực tiếp trong `try-with-resources`:
+Starting in Java 26, the API declaration of `Process` implements `Closeable`. Because `Closeable` extends `AutoCloseable`, a `Process` can be managed directly in `try-with-resources`:
 
 ```java
 try (Process process = new ProcessBuilder("java", "--version").start()) {
-    // Đọc output, chờ process và kiểm tra exit code.
+    // Read output, wait for the process, and check the exit code.
 }
 ```
 
-Các điểm chính của `Process.close()` trong Java 26:
+Key points of `Process.close()` in Java 26:
 
-- Đóng tất cả reader và writer gắn với standard input, output và error của process.
-- Chờ tiến trình hệ điều hành kết thúc.
-- Có tính idempotent: gọi `close()` lần nữa sau khi process đã đóng không có tác dụng.
-- Ném `IOException` nếu việc đóng một hoặc nhiều stream gặp lỗi; các lỗi đóng bổ sung được gắn dưới dạng suppressed exception.
-- Nếu thread gọi `close()` bị interrupt trong lúc chờ process kết thúc, implementation sẽ gọi `destroyForcibly()`, tiếp tục chờ process kết thúc rồi khôi phục trạng thái interrupted trước khi trả về hoặc ném `IOException`.
-- Nếu dữ liệu stdout hoặc stderr còn cần dùng, phải đọc trước khi gọi `close()`. Dữ liệu chưa đọc hết sẽ bị bỏ đi.
-- Nếu cần exit code, phải gọi `waitFor()` trước `close()`; `close()` không trả về exit code.
+- Closes all readers and writers attached to the process's standard input, output, and error.
+- Waits for the operating system process to terminate.
+- Is idempotent: calling `close()` again after the process has already been closed has no effect.
+- Throws `IOException` if closing one or more streams encounters an error; any additional closing errors are attached as suppressed exceptions.
+- If the thread calling `close()` is interrupted while waiting for the process to terminate, the implementation calls `destroyForcibly()`, continues waiting for the process to terminate, and restores the interrupted status before returning or throwing `IOException`.
+- If stdout or stderr data is still needed, it must be read before calling `close()`. Unread data will be discarded.
+- If the exit code is needed, `waitFor()` must be called before `close()`; `close()` does not return an exit code.
 
-Phương thức `close()` được bổ sung từ Java 26. Nó là API chính thức, không phải preview hoặc incubator, không cần `--enable-preview`.
+The `close()` method was added in Java 26. It is a standard API, not preview or incubator, and does not require `--enable-preview`.
 
-## 3. close() không phải destroy()
+## 3. close() Is Not destroy()
 
-Ba thao tác thường bị nhầm lẫn:
+Three operations are often confused:
 
-| Thao tác | Ý nghĩa | Kết quả mong đợi |
+| Operation | Meaning | Expected outcome |
 |---|---|---|
-| Đóng một stream, ví dụ `process.getOutputStream().close()` | Kết thúc một kênh giao tiếp | Đầu bên kia nhận EOF/đóng kênh; tiến trình con có thể thoát nếu nó xử lý EOF |
-| `process.close()` | Đóng các reader/writer của process rồi chờ process kết thúc | Giải phóng tài nguyên I/O và đợi process thoát; không có timeout riêng |
-| `process.destroy()` / `destroyForcibly()` | Yêu cầu hệ điều hành chấm dứt tiến trình | `destroy()` phụ thuộc nền tảng; `destroyForcibly()` yêu cầu kết thúc cưỡng bức |
+| Closing a stream, e.g. `process.getOutputStream().close()` | Ends a communication channel | The other end receives EOF/channel closure; the child process may exit if it handles EOF |
+| `process.close()` | Closes the process's readers/writers and waits for the process to terminate | Releases I/O resources and waits for the process to exit; has no built-in timeout |
+| `process.destroy()` / `destroyForcibly()` | Requests the operating system to terminate the process | `destroy()` is platform-dependent; `destroyForcibly()` requests forcible termination |
 
-Đóng stream ở một đầu không trực tiếp gửi lệnh kill cho tiến trình ở đầu kia. Thông thường, chương trình con nhận EOF trên stdin rồi tự kết thúc. Nếu chương trình bỏ qua EOF, đợi thêm dữ liệu hoặc đang chạy công việc không liên quan tới stdin, `Process.close()` có thể chờ rất lâu.
+Closing a stream on one end does not directly send a kill command to the process on the other end. Typically, a child program receives EOF on stdin and exits on its own. If the program ignores EOF, waits for more data, or is executing work unrelated to stdin, `Process.close()` may wait for a very long time.
 
-Vì vậy, không dùng `close()` làm cơ chế timeout cho một tiến trình không đáng tin cậy hoặc có thể treo. Hãy đặt thời hạn bằng `waitFor(Duration)`; khi hết hạn, yêu cầu chấm dứt và chờ process thật sự kết thúc trước khi rời phạm vi quản lý.
+Therefore, do not use `close()` as a timeout mechanism for an untrusted process or one that might hang. Set a deadline using `waitFor(Duration)`; when the deadline expires, request termination and wait for the process to actually finish before leaving the managed scope.
 
-## 4. Ví dụ đọc output và lấy exit code với try-with-resources
+## 4. Example: Reading Output and Retrieving the Exit Code with try-with-resources
 
-Khi chương trình con được biết là tạo output hữu hạn rồi kết thúc, có thể gộp stdout và stderr để chỉ cần đọc một pipe. Sau khi đọc hết dữ liệu, gọi `waitFor()` để lấy exit code, rồi để `try-with-resources` đóng reader và process:
+When the child program is known to produce finite output and then exit, you can merge stdout and stderr so only one pipe needs to be read. After reading all the data, call `waitFor()` to retrieve the exit code, and let `try-with-resources` close the reader and the process:
 
 ```java
 import java.io.BufferedReader;
@@ -108,28 +108,28 @@ static ProcessResult capture(List<String> command)
     try (Process process = builder.start();
          BufferedReader reader = process.inputReader(StandardCharsets.UTF_8)) {
 
-        // Không gửi dữ liệu stdin; đóng để chương trình con nhận EOF.
+        // No stdin data is sent; close so the child program receives EOF.
         process.getOutputStream().close();
 
-        // Chỉ phù hợp với lệnh có output hữu hạn và sẽ kết thúc.
+        // Only suitable for commands with finite output that will terminate.
         List<String> output = reader.lines().toList();
 
-        // Phải lấy exit code trước khi Process.close() được gọi.
+        // Must retrieve the exit code before Process.close() is called.
         int exitCode = process.waitFor();
         return new ProcessResult(exitCode, output);
     }
 }
 ```
 
-Khi thoát khỏi block, tài nguyên được đóng theo thứ tự ngược với thứ tự khai báo: `reader` trước, `process` sau. Reader đã đọc đến EOF nên không còn dữ liệu cần giữ. `Process.close()` đóng các stream còn lại và `waitFor()` trở về ngay vì process đã kết thúc.
+When exiting the block, resources are closed in the reverse order of declaration: `reader` first, then `process`. Since the reader has already read to EOF, there is no remaining data to keep. `Process.close()` closes the remaining streams, and `waitFor()` returns immediately because the process has already terminated.
 
-Trong ví dụ, `redirectErrorStream(true)` gộp stderr vào stdout. Nếu cần phân biệt hai loại output, không nên đọc hết stdout rồi mới đọc stderr trong khi process đang chạy; hãy đọc đồng thời cả hai stream hoặc chuyển hướng chúng tới file riêng. Nếu không, pipe của stream chưa được đọc có thể đầy và làm chương trình con bị block.
+In this example, `redirectErrorStream(true)` merges stderr into stdout. If you need to distinguish the two outputs, do not read all of stdout before reading stderr while the process is running; read both streams concurrently or redirect them to separate files. Otherwise, the pipe of the unread stream may fill up and block the child program.
 
-Không dùng `reader.lines().toList()` cho output không giới hạn hoặc quá lớn vì toàn bộ kết quả sẽ được giữ trong bộ nhớ. Với log lớn, đọc từng dòng và ghi ra file/consumer hoặc dùng `ProcessBuilder.redirectOutput(...)`.
+Do not use `reader.lines().toList()` for unbounded or very large output because the entire result will be held in memory. For large logs, read line by line and write to a file/consumer or use `ProcessBuilder.redirectOutput(...)`.
 
-## 5. Gửi dữ liệu vào stdin và báo EOF
+## 5. Sending Data to stdin and Signaling EOF
 
-Khi tiến trình con đọc stdin cho đến EOF, phải đóng writer sau khi gửi xong dữ liệu. `flush()` chỉ đẩy dữ liệu đang buffer; nó không báo rằng đầu vào đã kết thúc.
+When a child process reads stdin until EOF, you must close the writer after finishing sending data. `flush()` only pushes buffered data; it does not signal that input has ended.
 
 ```java
 import java.io.BufferedReader;
@@ -149,7 +149,7 @@ static int sendText(List<String> command, String text)
 
         writer.write(text);
         writer.newLine();
-        writer.close(); // Gửi EOF cho stdin của chương trình con.
+        writer.close(); // Sends EOF to the child program's stdin.
 
         reader.lines().forEach(System.out::println);
         return process.waitFor();
@@ -157,23 +157,23 @@ static int sendText(List<String> command, String text)
 }
 ```
 
-Ví dụ này minh họa quy trình gửi dữ liệu rồi đọc phản hồi. Lệnh thực tế phải được chọn sao cho đọc stdin và trả lời theo giao thức đã biết. Khi dùng các resource trong cùng một `try`, writer và reader được đóng trước process. `Process.close()` đóng các stream một lần nữa; việc đóng process là idempotent và việc đóng stream đã đóng thường không có tác dụng.
+This example illustrates the flow of sending data and then reading the response. The actual command must be chosen so that it reads stdin and replies according to a known protocol. When using these resources in the same `try`, the writer and reader are closed before the process. `Process.close()` closes the streams again; closing the process is idempotent, and closing an already closed stream generally has no effect.
 
-Nếu chương trình con vừa đọc stdin vừa ghi lượng lớn stdout, hãy bảo đảm output được drain trong lúc input được gửi. Chỉ ghi toàn bộ input trước rồi mới đọc output có thể deadlock nếu buffer stdout đầy trong khi chương trình con đang chờ Java đọc.
+If the child program both reads stdin and writes large amounts of stdout, make sure output is drained while input is being sent. Writing all input first and only then reading output can deadlock if the stdout buffer fills up while the child program waits for Java to read.
 
-## 6. Tránh deadlock do stdout và stderr
+## 6. Avoiding Deadlocks Caused by stdout and stderr
 
-Standard I/O của process thường được nối bằng pipe có dung lượng hữu hạn. Nếu chương trình con ghi đầy pipe stdout hoặc stderr, thao tác ghi của nó sẽ block cho đến khi tiến trình cha đọc dữ liệu. Nếu Java đang chờ process kết thúc mà không đọc pipe, hai bên có thể chờ nhau vô hạn.
+Process standard I/O is typically connected by pipes with finite capacity. If the child program fills up the stdout or stderr pipe, its write operation blocks until the parent process reads the data. If Java is waiting for the process to exit without reading the pipe, both sides can wait on each other indefinitely.
 
-Các cách xử lý phù hợp:
+Appropriate ways to handle this:
 
-- Dùng `redirectErrorStream(true)` khi không cần phân biệt stdout và stderr; đọc một pipe duy nhất.
-- Dùng `redirectOutput(file)` và `redirectError(file)` hoặc `Redirect.appendTo(file)` để OS ghi ra file thay vì pipe trong bộ nhớ.
-- Nếu phải đọc hai stream riêng, chạy hai tác vụ đọc đồng thời; chỉ gọi `waitFor()` sau khi việc drain đã được tổ chức đúng.
-- Không giữ output vô hạn trong `List<String>` hoặc `StringBuilder`; giới hạn dung lượng hoặc stream thẳng ra nơi lưu trữ.
-- Nếu tiến trình cần input, gửi dữ liệu và đóng stdin đúng thời điểm; không để chương trình con chờ EOF trong khi Java lại chờ stdout.
+- Use `redirectErrorStream(true)` when you do not need to distinguish stdout and stderr; read a single pipe.
+- Use `redirectOutput(file)` and `redirectError(file)` or `Redirect.appendTo(file)` so the OS writes to files instead of in-memory pipes.
+- If you must read the two streams separately, run two concurrent reading tasks; call `waitFor()` only after draining is properly arranged.
+- Do not retain unbounded output in a `List<String>` or `StringBuilder`; bound the size or stream directly to storage.
+- If the process needs input, send data and close stdin at the right time; do not leave the child program waiting for EOF while Java waits for stdout.
 
-Ví dụ chuyển hướng output và error ra file:
+Example of redirecting output and error to files:
 
 ```java
 import java.io.File;
@@ -184,19 +184,19 @@ builder.redirectOutput(new File("tool-output.log"));
 builder.redirectError(new File("tool-error.log"));
 
 try (Process process = builder.start()) {
-    process.getOutputStream().close(); // Không có input từ Java.
+    process.getOutputStream().close(); // No input from Java.
     int exitCode = process.waitFor();
     System.out.println("Exit code: " + exitCode);
 }
 ```
 
-Khi stdout/stderr được redirect, `getInputStream()` hoặc `getErrorStream()` tương ứng trả về null input stream; đọc nó sẽ nhận EOF ngay. Không cố đọc cùng một kênh qua cả `getInputStream()` và `inputReader()` trên cùng process, vì reader có buffer riêng và hai cách đọc sẽ cạnh tranh dữ liệu.
+When stdout/stderr is redirected, the corresponding `getInputStream()` or `getErrorStream()` returns a null input stream; reading from it immediately receives EOF. Do not attempt to read the same channel through both `getInputStream()` and `inputReader()` on the same process, because the reader maintains its own buffer and the two read paths will compete for data.
 
-## 7. Đặt timeout và chấm dứt tiến trình có kiểm soát
+## 7. Setting a Timeout and Terminating Processes in a Controlled Manner
 
-`Process.waitFor(Duration)` có từ Java 24 và tiếp tục dùng được trong Java 26. Phương thức trả `true` nếu process đã kết thúc trong thời hạn, `false` nếu hết thời gian. Đây là công cụ để quyết định khi nào cần yêu cầu chấm dứt; `Process.close()` tự nó không nhận timeout.
+`Process.waitFor(Duration)` has been available since Java 24 and remains usable in Java 26. The method returns `true` if the process terminated within the deadline, and `false` if the time elapsed. This is the tool to decide when termination is needed; `Process.close()` itself does not accept a timeout.
 
-Ví dụ dưới đây redirect output ra file để tránh pipe đầy, đóng stdin vì không cần gửi dữ liệu, chờ trong thời hạn, sau đó thử chấm dứt bình thường trước khi dùng cưỡng bức:
+The example below redirects output to a file to avoid full pipes, closes stdin because no data needs to be sent, waits for a deadline, and then attempts normal termination before resorting to forcible termination:
 
 ```java
 import java.io.IOException;
@@ -230,120 +230,120 @@ static int runWithTimeout(List<String> command, Path logFile)
 }
 ```
 
-Quy trình này có các bước:
+This workflow consists of the following steps:
 
-1. Đợi tối đa 30 giây.
-2. Nếu process còn sống, gọi `destroy()` để yêu cầu hệ điều hành kết thúc theo cách bình thường nếu nền tảng hỗ trợ.
-3. Đợi thêm 2 giây.
-4. Nếu vẫn còn sống, gọi `destroyForcibly()` và chờ process kết thúc.
-5. Khi thoát block, `Process.close()` đóng stream và xác nhận process đã kết thúc.
+1. Wait up to 30 seconds.
+2. If the process is still alive, call `destroy()` to request that the operating system terminate it normally if the platform supports it.
+3. Wait an additional 2 seconds.
+4. If it is still alive, call `destroyForcibly()` and wait for the process to terminate.
+5. When exiting the block, `Process.close()` closes the streams and confirms the process has terminated.
 
-`destroy()` có hành vi phụ thuộc nền tảng; kiểm tra `supportsNormalTermination()` nếu logic cần biết implementation có hỗ trợ kết thúc bình thường hay không. `destroyForcibly()` cũng không bảo đảm process biến mất ngay lập tức; nếu cần exit status, phải đợi `waitFor()` rồi mới gọi `exitValue()`.
+`destroy()` has platform-dependent behavior; check `supportsNormalTermination()` if your logic needs to know whether the implementation supports normal termination. `destroyForcibly()` also does not guarantee the process disappears immediately; if the exit status is needed, wait with `waitFor()` before calling `exitValue()`.
 
-Đoạn code trên dùng `IOException` để báo timeout cho ngắn gọn. Trong ứng dụng, có thể định nghĩa `ProcessTimeoutException` riêng để phân biệt timeout với lỗi đọc/ghi. Nếu thread bị interrupt trong lúc `waitFor`, truyền tiếp `InterruptedException` hoặc xử lý theo chính sách của ứng dụng. Khi block thoát do exception, `Process.close()` vẫn được gọi; nếu close đang chờ mà thread bị interrupt, nó sẽ force-destroy process, tiếp tục đợi rồi khôi phục interrupt status.
+The snippet above uses `IOException` to report a timeout for brevity. In an application, you can define a dedicated `ProcessTimeoutException` to distinguish timeouts from read/write errors. If the thread is interrupted during `waitFor`, propagate `InterruptedException` or handle it according to application policy. When the block exits via an exception, `Process.close()` is still called; if `close` is waiting when the thread is interrupted, it will forcibly destroy the process, continue waiting, and then restore the interrupt status.
 
-## 8. Thứ tự đóng resource và suppressed exception
+## 8. Resource Closing Order and Suppressed Exceptions
 
-`try-with-resources` đóng resource theo thứ tự ngược với thứ tự khai báo. Ví dụ:
+`try-with-resources` closes resources in the reverse order of declaration. For example:
 
 ```java
 try (Process process = builder.start();
      BufferedReader output = process.inputReader(StandardCharsets.UTF_8);
      BufferedReader error = process.errorReader(StandardCharsets.UTF_8)) {
-    // Dùng các resource.
+    // Use the resources.
 }
 ```
 
-Thứ tự đóng là `error`, `output`, rồi `process`. Khi `Process.close()` chạy, nó đóng tất cả reader/writer còn gắn với process và chờ tiến trình kết thúc. Nếu một reader đã được đóng, process không cần dùng nó nữa. Khi có exception trong thân `try` và việc đóng resource cũng ném exception, exception lúc đóng được giữ dưới dạng suppressed exception trên exception chính.
+The closing order is `error`, `output`, then `process`. When `Process.close()` runs, it closes all remaining readers/writers attached to the process and waits for the process to terminate. If a reader is already closed, the process no longer needs to use it. When an exception occurs in the `try` body and closing a resource also throws an exception, the closing exception is retained as a suppressed exception on the primary exception.
 
-`Process.close()` ném `IOException`, vì vậy phương thức gọi cần khai báo hoặc xử lý ngoại lệ. Không bỏ qua lỗi close nếu ứng dụng cần bảo đảm tiến trình và các handle hệ điều hành đã được giải phóng.
+`Process.close()` throws `IOException`, so the calling method needs to declare or handle the exception. Do not ignore close errors if the application needs to ensure that the process and operating system handles have been released.
 
-Nếu cần exit code, gọi `waitFor()` trước khi đóng process. Nếu gọi `close()` trước, dữ liệu chưa đọc có thể bị bỏ và `close()` không trả lại exit code. Sau khi process đã kết thúc, có thể gọi `exitValue()`; nếu gọi khi process còn chạy, phương thức ném `IllegalThreadStateException`.
+If the exit code is needed, call `waitFor()` before closing the process. If `close()` is called first, unread data may be discarded and `close()` does not return the exit code. After the process has terminated, `exitValue()` can be called; if called while the process is still running, the method throws `IllegalThreadStateException`.
 
-## 9. Process.close() không tự quản lý cả cây process
+## 9. Process.close() Does Not Automatically Manage the Entire Process Tree
 
-`Process` đại diện cho một tiến trình. Chương trình con có thể tạo thêm process con hoặc process cháu. Đóng đối tượng `Process` không nên được hiểu là tự động thu gom mọi descendant trong mọi nền tảng.
+`Process` represents a single process. A child program may spawn additional child or grandchild processes. Closing the `Process` object should not be assumed to automatically clean up all descendants across all platforms.
 
-Nếu ứng dụng cần quản lý cây process:
+If an application needs to manage a process tree:
 
-- Dùng `process.toHandle()` để lấy `ProcessHandle`.
-- Dùng `children()` hoặc `descendants()` để lấy snapshot các tiến trình con/tiến trình hậu duệ.
-- Áp dụng chính sách chấm dứt phù hợp cho các handle cần quản lý, rồi chờ chúng kết thúc.
-- Xem xét đặc điểm nền tảng, quyền của user và khả năng process tạo thêm descendant trong lúc đang thu thập snapshot.
+- Use `process.toHandle()` to obtain a `ProcessHandle`.
+- Use `children()` or `descendants()` to obtain a snapshot of child/descendant processes.
+- Apply an appropriate termination policy to the handles that need to be managed, then wait for them to terminate.
+- Consider platform characteristics, user permissions, and the possibility that the process spawns additional descendants while the snapshot is being collected.
 
-`ProcessHandle.descendants()` trả về snapshot, không phải một nhóm process có vòng đời được ràng buộc như structured concurrency. Nếu chương trình con tạo descendant sau thời điểm snapshot, descendant mới có thể không nằm trong danh sách đã lấy. Ứng dụng chạy tool lâu dài cần có chính sách process-tree riêng hoặc dùng cơ chế quản lý tiến trình của hệ điều hành/container.
+`ProcessHandle.descendants()` returns a snapshot, not a process group whose lifecycle is bound like structured concurrency. If the child program spawns a descendant after the snapshot timestamp, the new descendant might not be in the retrieved list. Applications running long-lived tools need their own process-tree policy or should rely on OS/container process management mechanisms.
 
-## 10. So sánh với JDK trước Java 26
+## 10. Comparison with JDK Versions Prior to Java 26
 
-| Khả năng | JDK 25 trở xuống | Java 26 trở lên |
+| Capability | JDK 25 and earlier | Java 26 and later |
 |---|---|---|
-| `ProcessBuilder.start()` | Có | Có |
-| `waitFor()` và `waitFor(Duration)` | Có; `Duration` có từ JDK 24 | Có |
-| `inputReader`, `errorReader`, `outputWriter` | Có từ JDK 17 | Có |
-| `Process` triển khai `Closeable`/`AutoCloseable` | Không | Có từ JDK 26 |
-| Dùng `try (Process p = builder.start())` | Không biên dịch vì `Process` chưa là `AutoCloseable` | Biên dịch được |
-| `Process.close()` | Không có | Có từ JDK 26; đóng stream và chờ process kết thúc |
+| `ProcessBuilder.start()` | Yes | Yes |
+| `waitFor()` and `waitFor(Duration)` | Yes; `Duration` since JDK 24 | Yes |
+| `inputReader`, `errorReader`, `outputWriter` | Since JDK 17 | Yes |
+| `Process` implements `Closeable`/`AutoCloseable` | No | Since JDK 26 |
+| Using `try (Process p = builder.start())` | Does not compile because `Process` is not `AutoCloseable` | Compiles |
+| `Process.close()` | Not available | Since JDK 26; closes streams and waits for the process to terminate |
 
-Nếu ứng dụng vẫn cần biên dịch với `--release 25` hoặc chạy trên JDK 25, không thể dùng `Process` làm resource trực tiếp. Khi đó phải đóng stdin/stdout/stderr một cách tường minh, chờ process và có nhánh timeout/chấm dứt riêng. `ProcessBuilder`, `waitFor`, `destroy` và các API I/O vẫn sử dụng được; phần mới của Java 26 chủ yếu đơn giản hóa việc gom trách nhiệm đóng vào `try-with-resources`.
+If an application still needs to compile with `--release 25` or run on JDK 25, `Process` cannot be used directly as a resource. In that case, you must explicitly close stdin/stdout/stderr, wait for the process, and have a separate timeout/termination branch. `ProcessBuilder`, `waitFor`, `destroy`, and the I/O APIs are still usable; the new part in Java 26 mainly simplifies consolidating closing responsibilities into `try-with-resources`.
 
-Không bật `--enable-preview` cho tính năng này. Nếu compiler báo không tìm thấy `close()` hoặc không cho dùng `Process` trong try-with-resources, hãy kiểm tra `javac --version`, `--release` và JDK thực sự dùng để biên dịch.
+Do not enable `--enable-preview` for this feature. If the compiler reports that `close()` cannot be found or does not allow `Process` in try-with-resources, check `javac --version`, `--release`, and the JDK actually being used for compilation.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `try (Process p = ...)` không biên dịch | Đang biên dịch bằng JDK trước 26 hoặc `--release` thấp hơn 26 | Biên dịch bằng JDK 26+ hoặc dùng cách quản lý thủ công nếu cần target cũ |
-| Ứng dụng treo khi đọc output | Process không kết thúc hoặc chương trình con chờ thêm input | Đóng stdin khi đã gửi xong; dùng timeout và kiểm tra giao thức con |
-| Process treo dù Java đã gọi `waitFor()` | stdout/stderr pipe đầy vì Java chưa đọc | Drain cả hai stream đồng thời hoặc redirect ra file |
-| `close()` không trả về | Process chưa kết thúc sau khi các stream bị đóng | Dùng `waitFor(Duration)` trước đó; nếu timeout thì destroy và chờ kết thúc |
-| Output bị thiếu sau khi gọi `close()` | Có dữ liệu chưa được đọc hết | Đọc stdout/stderr đến EOF trước khi close |
-| Không lấy được exit code | Gọi `exitValue()` khi process còn chạy hoặc gọi close trước khi wait | Gọi `waitFor()` trước, sau đó lấy exit code |
-| Chỉ stdout có dữ liệu, stderr mất | Chỉ đọc một stream hoặc redirect đã thay đổi stream còn lại | Kiểm tra `redirectErrorStream`, đọc hai stream đồng thời hoặc chuyển hướng riêng |
-| Process con thoát nhưng process cháu còn chạy | Chỉ quản lý process trực tiếp | Kiểm tra `ProcessHandle.descendants()` và quản lý process tree riêng |
+| `try (Process p = ...)` does not compile | Compiling with a JDK prior to 26 or `--release` lower than 26 | Compile with JDK 26+ or use manual management if targeting an older release |
+| Application hangs while reading output | Process does not terminate or child program is waiting for more input | Close stdin after sending input; use timeouts and check the child protocol |
+| Process hangs even though Java called `waitFor()` | stdout/stderr pipe is full because Java has not read from it | Drain both streams concurrently or redirect to files |
+| `close()` does not return | Process has not terminated after streams were closed | Use `waitFor(Duration)` beforehand; if timed out, destroy and wait for termination |
+| Output is missing after calling `close()` | Unread data remained | Read stdout/stderr until EOF before closing |
+| Unable to retrieve exit code | Called `exitValue()` while process was running or called close before waiting | Call `waitFor()` first, then retrieve the exit code |
+| Only stdout has data, stderr is lost | Only read one stream or a redirect changed the other stream | Check `redirectErrorStream`, read both streams concurrently, or redirect separately |
+| Child process exited but grandchild process is still running | Only managed the direct process | Check `ProcessHandle.descendants()` and manage the process tree separately |
 
-## 12. Checklist khi quản lý Process
+## 12. Checklist When Managing Process
 
-- [ ] Dùng `ProcessBuilder` và truyền command/arguments tách biệt.
-- [ ] Xác định rõ stdin có cần dữ liệu không; đóng writer để báo EOF khi đã gửi xong.
-- [ ] Chọn cách xử lý stdout/stderr: gộp, drain đồng thời hoặc redirect ra file.
-- [ ] Không để pipe buffer đầy trong khi Java đang chờ process kết thúc.
-- [ ] Đọc hết dữ liệu cần giữ trước khi gọi `Process.close()`.
-- [ ] Gọi `waitFor()` hoặc `waitFor(Duration)` trước khi cần exit code.
-- [ ] Có timeout và chính sách `destroy()`/`destroyForcibly()` cho tiến trình có thể treo.
-- [ ] Dùng `try-with-resources` trên Java 26+ để process và stream được đóng.
-- [ ] Không giả định process bị kill chỉ vì Java mất reference tới đối tượng `Process`.
-- [ ] Quản lý descendants riêng nếu công cụ con có thể tạo process khác.
+- [ ] Use `ProcessBuilder` and pass the command/arguments separately.
+- [ ] Clearly determine whether stdin needs data; close the writer to signal EOF when done sending.
+- [ ] Choose how to handle stdout/stderr: merge, drain concurrently, or redirect to files.
+- [ ] Do not let pipe buffers fill up while Java is waiting for the process to terminate.
+- [ ] Read all data you want to keep before calling `Process.close()`.
+- [ ] Call `waitFor()` or `waitFor(Duration)` before needing the exit code.
+- [ ] Have a timeout and `destroy()`/`destroyForcibly()` policy for processes that may hang.
+- [ ] Use `try-with-resources` on Java 26+ so the process and streams are closed.
+- [ ] Do not assume the process is killed just because Java loses its reference to the `Process` object.
+- [ ] Manage descendants separately if the child tool can spawn other processes.
 
-## 13. Bài tập thực hành
+## 13. Practical Exercise
 
-Viết một tiện ích Java chạy chương trình ngoài, gửi một dòng đầu vào, thu thập output và trả về exit code. Sau đó mở rộng để hỗ trợ timeout.
+Write a Java utility that runs an external program, sends one line of input, collects output, and returns the exit code. Then extend it to support a timeout.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo `ProcessBuilder` từ danh sách command và arguments.
-2. Dùng `try-with-resources` để quản lý `Process` trên JDK 26.
-3. Gửi input qua `outputWriter(StandardCharsets.UTF_8)` và đóng writer để báo EOF.
-4. Dùng `redirectErrorStream(true)` hoặc thiết kế hai reader chạy đồng thời.
-5. Đọc output trước khi đóng process; kiểm tra exit code bằng `waitFor()`.
-6. Thêm `waitFor(Duration)` để giới hạn thời gian thực thi.
-7. Khi hết hạn, gọi `destroy()`, chờ một khoảng grace period, rồi dùng `destroyForcibly()` nếu cần.
-8. Tạo một process con tạo nhiều output để kiểm tra cách tránh deadlock.
-9. Thử biên dịch cùng source với `--release 25` và `--release 26`; giải thích khác biệt khi `Process` tham gia try-with-resources.
+1. Create a `ProcessBuilder` from a list of command and arguments.
+2. Use `try-with-resources` to manage `Process` on JDK 26.
+3. Send input via `outputWriter(StandardCharsets.UTF_8)` and close the writer to signal EOF.
+4. Use `redirectErrorStream(true)` or design two concurrent readers.
+5. Read output before closing the process; check the exit code with `waitFor()`.
+6. Add `waitFor(Duration)` to limit execution time.
+7. Upon expiration, call `destroy()`, wait a grace period, and then use `destroyForcibly()` if necessary.
+8. Create a child process that produces large output to test deadlock avoidance.
+9. Try compiling the same source with `--release 25` and `--release 26`; explain the difference when `Process` participates in try-with-resources.
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-- Java đóng stream và process tự động khi ra khỏi block `try`.
-- Ứng dụng đọc được dữ liệu trước khi `close()` có thể bỏ dữ liệu chưa đọc.
-- Exit code được lấy trước khi đóng process.
-- Timeout không phụ thuộc vào `close()`; ứng dụng chủ động destroy và chờ process kết thúc.
-- Người học giải thích được vì sao cần drain stdout/stderr và vì sao mất reference không làm process tự kết thúc.
-- Mã nguồn dùng `Process` như resource cần JDK 26 trở lên và không cần preview flag.
+- Java closes the streams and process automatically when exiting the `try` block.
+- The application reads the data before `close()` can discard unread data.
+- The exit code is retrieved before closing the process.
+- The timeout does not rely on `close()`; the application actively destroys and waits for the process to terminate.
+- The learner can explain why stdout/stderr must be drained and why losing a reference does not cause the process to terminate automatically.
+- Source code using `Process` as a resource requires JDK 26 or later and does not need a preview flag.
 
-## Tài liệu tham khảo
+## References
 
-- [Process — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): hợp đồng `Process.close()`, I/O streams, wait, destroy và vòng đời tài nguyên.
-- [ProcessBuilder — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): tạo process, environment, working directory và redirect standard I/O.
-- [JDK 26 Release Notes — Process Implements AutoCloseable and Closeable](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): xác nhận `Process.close()` được bổ sung từ JDK 26.
-- [Closeable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Closeable.html): quan hệ kế thừa với `AutoCloseable` và hợp đồng đóng tài nguyên.
-- [AutoCloseable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): cách `try-with-resources` gọi `close()` và xử lý ngoại lệ.
-- [ProcessHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): giám sát process, children và descendants.
+- [Process — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): contract for `Process.close()`, I/O streams, wait, destroy, and resource lifecycle.
+- [ProcessBuilder — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): creating processes, environment, working directory, and standard I/O redirection.
+- [JDK 26 Release Notes — Process Implements AutoCloseable and Closeable](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): confirms `Process.close()` was added in JDK 26.
+- [Closeable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Closeable.html): inheritance relationship with `AutoCloseable` and resource closing contract.
+- [AutoCloseable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): how `try-with-resources` calls `close()` and handles exceptions.
+- [ProcessHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): monitoring processes, children, and descendants.

@@ -1,13 +1,13 @@
-# AsynchronousServerSocketChannel và chấp nhận kết nối trong Java
+# AsynchronousServerSocketChannel and Accepting Connections in Java
 
-## 1. AsynchronousServerSocketChannel giải quyết bài toán gì?
+## 1. What Problem Does AsynchronousServerSocketChannel Solve?
 
-Một TCP server cần **lắng nghe** các kết nối mới, **chấp nhận** từng kết nối, sau đó giao kết nối đã chấp nhận cho phần xử lý dữ liệu. Với cách lập trình blocking, thread có thể dừng ở lời gọi `ServerSocket.accept()` hoặc `ServerSocketChannel.accept()` trong chế độ blocking để đợi một client đến.
+A TCP server needs to **listen** for new connections, **accept** each connection, and then hand off the accepted connection to the data-processing layer. With blocking programming, a thread may pause at `ServerSocket.accept()` or `ServerSocketChannel.accept()` in blocking mode to wait for a client to arrive.
 
-Java NIO.2 cung cấp `java.nio.channels.AsynchronousServerSocketChannel`, một server socket channel **bất đồng bộ**. Bạn khởi phát thao tác `accept()` rồi nhận kết quả qua **`Future<AsynchronousSocketChannel>`** hoặc **`CompletionHandler<AsynchronousSocketChannel,A>`**. Thread gọi không nhất thiết phải đứng đợi tại chính lệnh `accept`.
+Java NIO.2 provides `java.nio.channels.AsynchronousServerSocketChannel`, an **asynchronous** server socket channel. You initiate an `accept()` operation and receive the result via a **`Future<AsynchronousSocketChannel>`** or a **`CompletionHandler<AsynchronousSocketChannel,A>`**. The calling thread does not necessarily have to block waiting on the `accept` call itself.
 
 ~~~text
-Server (loopback hoặc địa chỉ mạng được phép)
+Server (loopback or permitted network address)
     |
     +-- AsynchronousServerSocketChannel.open()
     |
@@ -15,51 +15,51 @@ Server (loopback hoặc địa chỉ mạng được phép)
     |
     +-- accept() / accept(attachment, handler)
               |
-              | Client thiết lập TCP connection
+              | Client establishes TCP connection
               v
-        AsynchronousSocketChannel (đã chấp nhận)
+        AsynchronousSocketChannel (accepted)
               |
               +-- read(ByteBuffer) / write(ByteBuffer)
-              +-- xử lý giao thức, giới hạn, xác thực
-              +-- close() khi phiên kết thúc
+              +-- handle protocol, limits, authentication
+              +-- close() when the session ends
 
-Server tiếp tục accept cho kết nối tiếp theo.
+Server continues accepting the next connection.
 ~~~
 
-**Điểm cốt lõi:** `AsynchronousServerSocketChannel` chỉ là **listener**; sau một lần accept thành công, bạn nhận được **`AsynchronousSocketChannel` riêng cho client**. Chính channel của client mới thực hiện read/write dữ liệu TCP. Listener có thể tiếp tục lắng nghe trong lúc các kết nối đã accept còn hoạt động.
+**Key point:** `AsynchronousServerSocketChannel` is only a **listener**; after a successful accept, you receive a **separate `AsynchronousSocketChannel` for the client**. It is the client's channel that actually performs TCP data read/write operations. The listener can continue listening while accepted connections remain active.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Hiểu vòng đời `open → bind → accept → handle → accept again → close`.
-2. Mở listener bằng `AsynchronousServerSocketChannel.open()` và `bind(SocketAddress)`.
-3. Lấy cổng thật từ `getLocalAddress()` khi bind với port `0`.
-4. Nhận một client bằng `Future<AsynchronousSocketChannel>` và `get(timeout, unit)`.
-5. Nhận nhiều client bằng `CompletionHandler` và đăng ký lại `accept`.
-6. Hiểu **chỉ một accept được pending trên một listener tại một thời điểm**, nhưng **nhiều kết nối đã được accept vẫn xử lý đồng thời**.
-7. Phân biệt `NotYetBoundException`, `AcceptPendingException`, `AlreadyBoundException`, lỗi khi đóng, timeout chờ và lỗi I/O.
-8. Biết tại sao `Future.get(timeout)` không phải timeout riêng của TCP accept.
-9. Giao tiếp với `AsynchronousSocketChannel` qua `ByteBuffer`, xử lý partial read/write và TCP EOF.
-10. Tổ chức `AsynchronousChannelGroup`, completion threads, shutdown và quyền sở hữu kênh.
-11. Hiểu `backlog`, bind address, socket options, bảo mật và giới hạn tài nguyên.
-12. Chạy các ví dụ tích hợp thật trên **loopback** mà không cố định cổng hay mở listener ra Internet.
+1. Understand the lifecycle `open → bind → accept → handle → accept again → close`.
+2. Open a listener using `AsynchronousServerSocketChannel.open()` and `bind(SocketAddress)`.
+3. Retrieve the actual port from `getLocalAddress()` when binding to port `0`.
+4. Accept a client using `Future<AsynchronousSocketChannel>` and `get(timeout, unit)`.
+5. Accept multiple clients using `CompletionHandler` and re-register `accept`.
+6. Understand that **only one accept can be pending on a listener at a time**, while **multiple accepted connections can still be processed concurrently**.
+7. Distinguish between `NotYetBoundException`, `AcceptPendingException`, `AlreadyBoundException`, close errors, wait timeouts, and I/O errors.
+8. Know why `Future.get(timeout)` is not a dedicated TCP accept timeout.
+9. Communicate with `AsynchronousSocketChannel` via `ByteBuffer`, handling partial reads/writes and TCP EOF.
+10. Organize `AsynchronousChannelGroup`, completion threads, shutdown, and channel ownership.
+11. Understand `backlog`, bind addresses, socket options, security, and resource limits.
+12. Run real integration examples on **loopback** without hardcoding ports or exposing a listener to the Internet.
 
-**Phiên bản:** `AsynchronousServerSocketChannel` xuất hiện từ **Java 7** và vẫn được hỗ trợ trong Java hiện đại. Các ví dụ đầy đủ biên dịch bằng **Java 17+**; kiến thức/hợp đồng API đã được đối chiếu với tài liệu **Oracle Java SE 26**. Không dùng khái niệm legacy làm cách triển khai chính.
+**Version:** `AsynchronousServerSocketChannel` has existed since **Java 7** and remains supported in modern Java. The complete examples compile with **Java 17+**; API knowledge/contracts have been verified against the **Oracle Java SE 26** documentation. Legacy concepts are not used as the primary implementation approach.
 
-**Phạm vi an toàn của ví dụ:** Tất cả server trong mã chạy độc lập đều chỉ bind `InetAddress.getLoopbackAddress()` và **cổng 0** do hệ điều hành cấp, rồi đóng kênh bằng try-with-resources. Vì vậy chúng tạo kết nối **nội bộ trên máy**, không tự công bố dịch vụ công khai. Các stdout đã được đối chiếu trên JDK 17, nhưng môi trường không cho phép tạo socket có thể làm integration test thất bại; đó là hạn chế môi trường, không phải lý do giả kết quả.
+**Example safety scope:** All servers in the standalone runnable code bind only to `InetAddress.getLoopbackAddress()` and an OS-assigned **port 0**, and close their channels via try-with-resources. Therefore, they establish **local machine connections** and do not expose public services. Stdout outputs have been verified on JDK 17, though environments that disallow socket creation may cause integration tests to fail; that is an environment restriction, not a reason to fabricate results.
 
-## 2. Năm đối tượng/chức năng cần phân biệt
+## 2. Five Objects/Concepts to Distinguish
 
-| Thành phần | Vai trò | Phương thức quan trọng |
+| Component | Role | Key Methods |
 | --- | --- | --- |
-| `AsynchronousServerSocketChannel` | TCP listener nhận kết nối mới | `open`, `bind`, `accept`, `getLocalAddress`, `close` |
-| `AsynchronousSocketChannel` | Một kết nối TCP tới client | `connect`, `read`, `write`, `shutdownInput`, `shutdownOutput`, `close` |
-| `Future<AsynchronousSocketChannel>` | Kết quả pending của một lượt accept | `get`, `isDone`, `cancel` |
-| `CompletionHandler<V,A>` | Callback khi thao tác xong hoặc thất bại | `completed(V,A)`, `failed(Throwable,A)` |
-| `AsynchronousChannelGroup` | Cơ chế chia sẻ tài nguyên và thread pool cho async channels | `withFixedThreadPool`, `shutdown`, `awaitTermination` |
+| `AsynchronousServerSocketChannel` | TCP listener receiving new connections | `open`, `bind`, `accept`, `getLocalAddress`, `close` |
+| `AsynchronousSocketChannel` | A TCP connection to a client | `connect`, `read`, `write`, `shutdownInput`, `shutdownOutput`, `close` |
+| `Future<AsynchronousSocketChannel>` | Pending result of an accept operation | `get`, `isDone`, `cancel` |
+| `CompletionHandler<V,A>` | Callback when an operation completes or fails | `completed(V,A)`, `failed(Throwable,A)` |
+| `AsynchronousChannelGroup` | Mechanism for sharing resources and thread pools for async channels | `withFixedThreadPool`, `shutdown`, `awaitTermination` |
 
-Nhầm lẫn thường gặp: cố gọi `read` trên listener hoặc nghĩ kết quả `accept()` là một boolean. Thực tế, server channel **không phải kết nối dữ liệu**; `accept` trả một **kênh client** đã kết nối khi thành công.
+Common confusion: trying to call `read` on the listener or thinking the result of `accept()` is a boolean. In reality, a server channel is **not a data connection**; `accept` returns a connected **client channel** upon success.
 
-### 2.1. Hai kiểu accept
+### 2.1. Two Styles of accept
 
 **Future-based:**
 
@@ -76,32 +76,32 @@ server.accept(null,
         new CompletionHandler<AsynchronousSocketChannel, Void>() {
     @Override
     public void completed(AsynchronousSocketChannel client, Void att) {
-        // Có một kết nối mới; quản lý close của client.
+        // New connection arrived; manage closing the client.
     }
 
     @Override
     public void failed(Throwable error, Void att) {
-        // Xử lý lỗi accept.
+        // Handle accept error.
     }
 });
 ~~~
 
-Cả hai đoạn là **minh họa trong phương thức** có `server` đã bind và import phù hợp. Chúng không phải class độc lập. Với Future, `get()` có thể **block thread gọi**. Với handler, callback được dispatch theo cơ chế nhóm kênh; thread gọi `accept` không phải đứng đợi để đọc kết quả.
+Both snippets are **in-method illustrations** assuming a bound `server` and appropriate imports. They are not standalone classes. With Future, `get()` may **block the calling thread**. With a handler, the callback is dispatched according to the channel group's mechanism; the thread calling `accept` does not have to wait to read the result.
 
-**Không có overloaded `accept(timeout, unit)` như một timeout I/O riêng** trong API này. `future.get(timeout,unit)` chỉ giới hạn thời gian **thread chờ Future**, không tự ngừng nhận kết nối.
+**There is no overloaded `accept(timeout, unit)` acting as a dedicated I/O timeout** in this API. `future.get(timeout,unit)` only limits how long **the thread waits on the Future**; it does not stop accepting connections on its own.
 
-## 3. Vòng đời server: open trước, bind sau
+## 3. Server Lifecycle: open First, bind Later
 
-Một server channel mới mở có trạng thái:
+A newly opened server channel has the following states:
 
 ~~~text
-open()  -> isOpen()==true, chưa bind
-bind()  -> TCP listener gắn với local address/port
-accept()-> bắt đầu chờ client kết nối
-close() -> đóng listener, không tiếp tục accept
+open()  -> isOpen()==true, not yet bound
+bind()  -> TCP listener bound to local address/port
+accept()-> begins waiting for a client to connect
+close() -> closes listener, stops accepting
 ~~~
 
-Mẫu mở:
+Opening pattern:
 
 ~~~java
 try (AsynchronousServerSocketChannel server =
@@ -116,31 +116,31 @@ try (AsynchronousServerSocketChannel server =
 }
 ~~~
 
-Đây là đoạn trong phương thức, có import `java.net.*` và `java.nio.channels.*`; số port thực tế khác nhau trên từng lần chạy. Đừng hardcode stdout chứa port. Trong mã kiểm thử đầy đủ, bài chỉ in boolean như `port>0` để output ổn định.
+This is an in-method snippet with `java.net.*` and `java.nio.channels.*` imported; the actual port number differs on each run. Do not hardcode stdout containing the port. In complete test code, this lesson prints booleans like `port>0` to keep output deterministic.
 
-### 3.1. Tại sao port 0?
+### 3.1. Why Port 0?
 
-`new InetSocketAddress(loopbackAddress, 0)` yêu cầu hệ điều hành chọn **cổng TCP rảnh** cho listener. Dùng `server.getLocalAddress()` để lấy cổng đã được cấp, rồi client kết nối đúng tới địa chỉ đó.
+`new InetSocketAddress(loopbackAddress, 0)` asks the operating system to choose a **free TCP port** for the listener. Use `server.getLocalAddress()` to obtain the assigned port, and then have the client connect to that exact address.
 
-Đây là cách phù hợp cho integration test cục bộ vì tránh xung đột với một cổng cố định như 8080/5000. Với dịch vụ production, cổng thường đến từ cấu hình và hệ thống triển khai.
+This is the appropriate approach for local integration tests because it avoids conflicts with fixed ports such as 8080 or 5000. For production services, ports typically come from configuration and the deployment system.
 
-### 3.2. Loopback và wildcard bind không giống nhau
+### 3.2. Loopback and Wildcard Bind Are Not the Same
 
-- `new InetSocketAddress(InetAddress.getLoopbackAddress(), 0)`: listener chỉ nhận kết nối trên giao diện loopback thích hợp của máy.
-- `new InetSocketAddress(0)` hoặc `bind(null)`: có thể bind địa chỉ wildcard theo semantics, khiến listener chấp nhận kết nối trên **nhiều giao diện mạng** hơn dự kiến.
-- Nếu bạn không muốn công khai dịch vụ, **không dùng wildcard theo thói quen**; hãy kiểm soát bind address, firewall và quyền mạng.
+- `new InetSocketAddress(InetAddress.getLoopbackAddress(), 0)`: the listener only accepts connections on the machine's appropriate loopback interface.
+- `new InetSocketAddress(0)` or `bind(null)`: may bind a wildcard address per socket semantics, causing the listener to accept connections on **more network interfaces** than intended.
+- If you do not intend to expose a service publicly, **do not use wildcard binds out of habit**; control bind addresses, firewalls, and network permissions.
 
-Một server thực tế cần quyết định rõ chỉ phục vụ local process, mạng nội bộ hay mạng công cộng. `accept` chỉ xác nhận TCP connection được thiết lập; **không** xác thực người dùng hoặc bảo đảm dữ liệu có mã hóa.
+A real server must explicitly decide whether it only serves local processes, an internal network, or the public network. `accept` only confirms that a TCP connection has been established; it does **not** authenticate users or ensure data encryption.
 
-### 3.3. Bắt buộc bind trước accept
+### 3.3. Binding Is Required Before accept
 
-Gọi `accept()` khi chưa `bind` sẽ ném `NotYetBoundException`. Đây là một lỗi trạng thái cần sửa trong cách khởi tạo server, không phải lỗi “chưa có client”.
+Calling `accept()` before `bind` throws `NotYetBoundException`. This is a state error that must be fixed in server initialization, not an indication that "no client is connected yet."
 
-Nguồn: [AsynchronousServerSocketChannel Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html).
+Source: [AsynchronousServerSocketChannel Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html).
 
-## 4. Ví dụ 1 — Future accept rồi nhận PING từ client
+## 4. Example 1 — Future accept and Receiving PING from Client
 
-Tạo file `FutureAcceptDemo.java`:
+Create the file `FutureAcceptDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -203,14 +203,14 @@ public class FutureAcceptDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 FutureAcceptDemo.java
 java FutureAcceptDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 ephemeralPort=true
@@ -219,23 +219,23 @@ acceptedIsOpen=true
 message=PING
 ~~~
 
-### Giải thích theo thứ tự
+### Step-by-Step Explanation
 
-1. Listener mở và bind vào **loopback, port 0**.
-2. `server.getLocalAddress()` cho địa chỉ/cổng do hệ điều hành cấp.
-3. `server.accept()` khởi phát một tác vụ nhận kết nối và trả `Future<AsynchronousSocketChannel>`; mã không gọi get ngay.
-4. Client mở `AsynchronousSocketChannel`, khởi phát `connect(address)` rồi chờ kết nối thành công.
-5. `pending.get(...)` trả **một AsynchronousSocketChannel đã accept**, riêng với listener và riêng với client-side channel.
-6. Client dùng `write(ByteBuffer)` gửi bốn byte ASCII `PING`; vòng lặp không giả định một write luôn chuyển đủ bytes.
-7. Server-side channel dùng `read(ByteBuffer)` nhận bốn byte và `flip()` để giải mã nội dung.
-8. Các vòng read/write có timeout chờ và kiểm tra không tiến triển; fixture nhỏ giúp output xác định.
-9. `accepted`, `client`, `server` đều được đóng đúng thứ tự nhờ try-with-resources.
+1. The listener opens and binds to **loopback, port 0**.
+2. `server.getLocalAddress()` returns the OS-assigned address/port.
+3. `server.accept()` initiates an accept operation and returns `Future<AsynchronousSocketChannel>`; the code does not call `get` immediately.
+4. The client opens `AsynchronousSocketChannel`, initiates `connect(address)`, and waits for the connection to succeed.
+5. `pending.get(...)` returns **an accepted `AsynchronousSocketChannel`**, distinct from both the listener and the client-side channel.
+6. The client uses `write(ByteBuffer)` to send the four ASCII bytes `PING`; the loop does not assume a single write always transfers all bytes.
+7. The server-side channel uses `read(ByteBuffer)` to receive four bytes and calls `flip()` to decode the content.
+8. The read/write loops have wait timeouts and no-progress checks; the small fixture keeps output deterministic.
+9. `accepted`, `client`, and `server` are all closed in the proper order via try-with-resources.
 
-**Không nhầm:** `server.accept()` không đọc dữ liệu `PING`; **`accepted.read()`** mới thực hiện điều đó. Listener chỉ chịu trách nhiệm đón một kết nối mới.
+**Do not confuse:** `server.accept()` does not read the `PING` data; **`accepted.read()`** does. The listener is only responsible for accepting a new connection.
 
-## 5. Mỗi accept là một kết nối mới, không phải một vòng lặp ngầm
+## 5. Each accept Is One New Connection, Not an Implicit Loop
 
-Nếu server đã accept client A, nó **không tự tạo thêm accept pending** cho client B. Muốn tiếp tục nhận kết nối, phải gọi `accept` **một lần nữa** khi không còn accept đang chờ.
+Once the server accepts client A, it **does not automatically create another pending accept** for client B. To keep accepting connections, you must call `accept` **again** when no accept is currently pending.
 
 ~~~text
 server.accept() -> pending #1
@@ -243,7 +243,7 @@ server.accept() -> pending #1
    +-- Client A connects
    |
    v
-acceptedA = Future.get()   (accept #1 hoàn thành)
+acceptedA = Future.get()   (accept #1 completes)
    |
    +-- server.accept() -> pending #2
             |
@@ -253,21 +253,21 @@ acceptedA = Future.get()   (accept #1 hoàn thành)
         acceptedB = Future.get()
 ~~~
 
-**Một listener được phép có nhiều client channels đã accept vẫn mở**, nhưng **không được có hai accept operations đang pending cùng lúc**. Điều này khác với “chỉ phục vụ một client tại một thời điểm”.
+**A listener is allowed to have multiple accepted client channels open at the same time**, but **cannot have two accept operations pending simultaneously**. This is different from "serving only one client at a time."
 
-### 5.1. Vì sao không gọi server.accept() hai lần ngay?
+### 5.1. Why Not Call server.accept() Twice Immediately?
 
-Theo Javadoc, nếu một accept vẫn pending mà một thread gọi thêm accept mới, sẽ phát sinh `AcceptPendingException`. Bản thân đối tượng server channel an toàn cho nhiều threads gọi, nhưng giới hạn **một pending accept** vẫn áp dụng.
+According to the Javadoc, if an accept is still pending and a thread calls accept again, `AcceptPendingException` is thrown. The server channel object itself is safe for concurrent access by multiple threads, but the **one pending accept** limit still applies.
 
-Khi tác vụ accept trước đã hoàn tất, bạn có thể re-arm accept tiếp theo để luôn sẵn sàng đón client mới. Với nhiều client đang xử lý, phần xử lý của họ hoạt động qua những `AsynchronousSocketChannel` riêng biệt.
+Once the previous accept operation has completed, you can re-arm the next accept so the listener stays ready for new clients. With multiple active clients, their processing occurs through separate `AsynchronousSocketChannel` instances.
 
-## 6. Ví dụ 2 — CompletionHandler và đăng ký lại accept
+## 6. Example 2 — CompletionHandler and Re-arming accept
 
-Dạng handler phù hợp với một listener chạy lâu dài: khi hoàn tất accept, **đăng ký accept kế tiếp**, rồi xử lý hoặc giao client vừa nhận cho session handler.
+The handler style is well suited for a long-running listener: upon completing an accept, **register the next accept**, then process or hand off the newly accepted client to a session handler.
 
-Đặc biệt, Javadoc dùng chính pattern `listener.accept(null, this)` ở đầu `completed` trước khi gọi hàm handle client.
+Notably, the Javadoc uses the exact pattern `listener.accept(null, this)` at the start of `completed` before calling the client handling method.
 
-Tạo `HandlerAcceptDemo.java`:
+Create `HandlerAcceptDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -350,32 +350,32 @@ acceptedCount=2
 attachmentPreserved=true
 ~~~
 
-### Điểm cần đọc kỹ
+### Key Details to Read Carefully
 
-- `server.accept("connections",handler)` bắt đầu chờ client đầu tiên.
-- Mỗi lượt `completed(accepted,att)` nhận **một channel mới** cùng attachment.
-- `count` đếm số accept thành công, dùng `AtomicInteger` cho callback thread.
-- Khi chỉ mới nhận client thứ nhất, handler gọi `server.accept(att,this)` để đăng ký **lượt tiếp theo**.
-- Khi đã nhận hai client, demo **không re-arm nữa** và hoàn tất `done`.
-- `attachmentMatches` xác minh attachment `"connections"` được chuyển đúng qua cả hai lượt, không chỉ in true tùy ý.
-- Demo đóng client channel ngay vì mục tiêu là **kiểm tra accept**, không xây ứng dụng giao tiếp dài hạn.
-- Nếu callback thất bại, `failed` chuyển lỗi tới `done`; main nhận failure thay vì treo.
+- `server.accept("connections",handler)` starts waiting for the first client.
+- Each `completed(accepted,att)` invocation receives **a new channel** along with the attachment.
+- `count` tracks the number of successful accepts using `AtomicInteger` for the callback thread.
+- When only the first client has been accepted, the handler calls `server.accept(att,this)` to register the **next accept**.
+- Once two clients have been accepted, the demo **stops re-arming** and completes `done`.
+- `attachmentMatches` verifies that the `"connections"` attachment is properly passed across both turns rather than arbitrarily printing true.
+- The demo closes the client channel immediately because its goal is to **test accept**, not to build a long-lived communication application.
+- If the callback fails, `failed` propagates the error to `done`; `main` receives the failure instead of hanging.
 
-**Điểm phân biệt với production:** Khi xử lý client thật, nên re-arm accept rồi **giao accepted channel cho handler khác**, thay vì giữ callback accept làm tác vụ nặng. Nhớ xác định rõ **ai sở hữu và đóng** client channel nếu bước re-arm, xử lý client hoặc executor bị lỗi.
+**Difference in production:** When handling real clients, you should re-arm accept and then **hand off the accepted channel to another handler**, rather than keeping the accept callback occupied with heavy work. Be sure to clearly define **who owns and closes** the client channel if re-arming, client handling, or the executor fails.
 
-### 6.1. Vì sao không block ngay trong callback?
+### 6.1. Why Not Block Directly Inside the Callback?
 
-Completion handlers chạy qua thread pool liên kết với async channel group. Nếu callback accept phải đọc dữ liệu vài phút, gọi database chậm hoặc chờ lock lớn, nó có thể chiếm worker của group, giảm khả năng dispatch các completions khác. Nên:
+Completion handlers execute via the thread pool associated with the async channel group. If the accept callback reads data for several minutes, executes a slow database query, or waits on a contended lock, it can tie up a group worker and degrade the dispatching of other completions. Therefore:
 
-1. Kiểm tra chính sách server còn chạy hay không.
-2. Đăng ký accept tiếp theo khi phù hợp.
-3. Chuyển accepted client sang session handler/queue.
-4. Đảm bảo client đóng khi lỗi hoặc phiên kết thúc.
-5. Trong nhánh failed, quyết định dừng/retry có kiểm soát; **đừng retry vô hạn không backoff** nếu server đã bị đóng hoặc group shutdown.
+1. Check the policy for whether the server is still running.
+2. Register the next accept when appropriate.
+3. Hand off the accepted client to a session handler/queue.
+4. Ensure the client is closed on error or when the session ends.
+5. In the `failed` branch, decide on controlled stop/retry; **do not retry infinitely without backoff** if the server is already closed or the group has shut down.
 
-## 7. Ví dụ 3 — Lỗi NotYetBoundException và AcceptPendingException
+## 7. Example 3 — NotYetBoundException and AcceptPendingException
 
-Tạo file `AcceptErrorsDemo.java`:
+Create the file `AcceptErrorsDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -437,19 +437,19 @@ secondPendingRejected=true
 acceptedAfterConnect=true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `accept()` khi listener chưa bind: `NotYetBoundException`.
-- Sau khi bind, `first=server.accept()` tạo một accept đang pending.
-- Không có client nào kết nối giữa hai lần gọi; `server.accept()` lần hai bị từ chối bằng `AcceptPendingException`.
-- Client sau đó kết nối; Future của lượt đầu trả accepted channel như bình thường.
-- Những exception này là **lỗi trạng thái sử dụng API**, không phải tín hiệu “TCP port đã hết cổng” hay “listener chỉ có thể phục vụ một client”.
+- `accept()` when the listener is not yet bound: `NotYetBoundException`.
+- After binding, `first=server.accept()` creates a pending accept.
+- With no client connecting between the two calls, the second `server.accept()` is rejected with `AcceptPendingException`.
+- The client then connects; the Future from the first call returns the accepted channel normally.
+- These exceptions are **API usage state errors**, not signals that "TCP ports are exhausted" or "the listener can only serve one client."
 
-Nếu một thread khác quản lý vòng accept, tránh để nhiều threads cùng gọi `accept` không phối hợp. Thường thiết kế **một owner accept loop** dễ đúng hơn.
+If another thread manages the accept loop, avoid having multiple threads call `accept` without coordination. Designing **a single owner accept loop** is usually much less error-prone.
 
-## 8. Ví dụ 4 — Hai client được accept lần lượt, channel độc lập
+## 8. Example 4 — Two Clients Accepted Sequentially, Independent Channels
 
-Tạo `SequentialAcceptDemo.java`:
+Create `SequentialAcceptDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -510,13 +510,13 @@ secondOpen=true
 separateChannels=true
 ~~~
 
-**Điểm quan trọng:** Khi chấp nhận client B, server **không phải đóng accepted channel của client A**. Hai kết nối đã được chấp nhận có thể còn mở và được xử lý độc lập. Giới hạn một pending accept áp dụng cho **listener**, không áp dụng cho số lượng client channels đang mở sau accept.
+**Important point:** When accepting client B, the server **does not have to close client A's accepted channel**. Two accepted connections can remain open and be processed independently. The single pending accept limit applies to the **listener**, not to the number of open client channels after accept.
 
-Trong ví dụ, cả hai được mở và sau đó tự đóng bằng try-with-resources. Trong production, mỗi session thường có timeout, quota, backpressure và cleanup riêng.
+In the example, both are opened and later closed automatically via try-with-resources. In production, each session typically has its own timeout, quota, backpressure, and cleanup.
 
-## 9. Future.get(timeout) không phải timeout của accept
+## 9. Future.get(timeout) Is Not an accept Timeout
 
-Một hiểu nhầm phổ biến:
+A common misconception:
 
 ~~~java
 Future<AsynchronousSocketChannel> future =
@@ -526,13 +526,13 @@ AsynchronousSocketChannel client =
         future.get(100, TimeUnit.MILLISECONDS);
 ~~~
 
-Nếu chưa có client kết nối trong 100 ms, `get(...)` có thể ném `TimeoutException`. **Future không tự bị hủy** chỉ vì thread đợi hết thời gian. Tác vụ accept **vẫn có thể pending** và hoàn tất khi client đến sau đó.
+If no client connects within 100 ms, `get(...)` may throw `TimeoutException`. **The Future is not automatically cancelled** just because the waiting thread timed out. The accept operation **may still be pending** and complete when a client arrives later.
 
-Nếu mã bắt TimeoutException rồi gọi `server.accept()` ngay lần nữa mà không kiểm tra Future đang pending, bạn có thể gặp **AcceptPendingException**.
+If the code catches `TimeoutException` and immediately calls `server.accept()` again without checking the pending Future, you can hit **`AcceptPendingException`**.
 
-### 9.1. Ví dụ 5 — Hết hạn chờ, nhưng accept vẫn thành công sau
+### 9.1. Example 5 — Wait Times Out, Yet accept Succeeds Later
 
-Tạo `AcceptFutureTimeoutDemo.java`:
+Create `AcceptFutureTimeoutDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -588,17 +588,17 @@ futureStillPending=true
 acceptLaterSucceeded=true
 ~~~
 
-Ở thời điểm in, chưa có client được tạo kết nối trước đó. Sau khi timeout của **lượt chờ** xuất hiện, chương trình sử dụng **chính Future ban đầu** để nhận client mới. Không submit một accept thứ hai khi lượt đầu vẫn pending.
+At the time of printing, no client had initiated a connection yet. After the **wait timeout** occurs, the program reuses **the original Future** to receive the new client. It does not submit a second accept while the first is still pending.
 
-**Lưu ý production:** Nếu cần deadline cho việc chờ client, hãy định nghĩa policy hủy/đóng listener hoặc điều khiển accept loop; không tự coi `Future.get(timeout)` là timeout của kết nối TCP hoặc việc accept đã bị dừng. Lỗi timeout chờ và lỗi I/O là hai tình huống khác nhau.
+**Production note:** If you need a deadline for waiting on a client, define a policy for cancelling/closing the listener or controlling the accept loop; do not assume `Future.get(timeout)` is a TCP connection timeout or that accepting has stopped. A wait timeout and an I/O error are two different situations.
 
-## 10. Server.close() khi đang accept
+## 10. Server.close() During an Active accept
 
-Listener có thể được đóng khi vẫn còn một tác vụ accept chưa hoàn tất: ví dụ ứng dụng shutdown hoặc hủy dịch vụ. Khi đó, Future của accept có thể hoàn tất thất bại với nguyên nhân `AsynchronousCloseException` theo hợp đồng asynchronous channel.
+The listener may be closed while an accept operation is still incomplete: for example, during application shutdown or service cancellation. In that case, the accept Future may fail with `AsynchronousCloseException` as its cause according to the asynchronous channel contract.
 
-### 10.1. Ví dụ 6 — Đóng listener làm Future accept thất bại
+### 10.1. Example 6 — Closing the Listener Fails the Pending accept Future
 
-Tạo `ClosePendingAcceptDemo.java`:
+Create `ClosePendingAcceptDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -646,47 +646,47 @@ javac -encoding UTF-8 --release 17 ClosePendingAcceptDemo.java
 java ClosePendingAcceptDemo
 ~~~
 
-Stdout trên môi trường kiểm thử:
+Stdout on the test environment:
 
 ~~~text
 pendingAcceptClosed=true
 serverOpen=false
 ~~~
 
-**Giải thích:** Không có client kết nối trước khi đóng; accept còn pending và bị kết thúc do đóng listener. `pending.get()` trả lỗi qua `ExecutionException` với cause `AsynchronousCloseException`.
+**Explanation:** No client connected before closing; the accept remained pending and was terminated by closing the listener. `pending.get()` reports the error via `ExecutionException` with an `AsynchronousCloseException` cause.
 
-**Không nên:** Dùng `close` rồi tiếp tục gọi `accept` và kỳ vọng listener còn hoạt động. Shutdown nên ngăn accept mới, kết thúc các clients theo chính sách và đóng tài nguyên.
+**Avoid:** Calling `close` and continuing to call `accept` expecting the listener to stay active. Shutdown should prevent new accepts, terminate clients according to policy, and close resources.
 
-**Quan trọng:** Việc đóng listener **không đồng nghĩa tự động đóng mọi accepted client channel đã tồn tại**. Những channel đó là tài nguyên riêng, có thể cần dừng/đóng trong cơ chế session manager.
+**Important:** Closing the listener **does not automatically close all existing accepted client channels**. Those channels are separate resources and may need to be stopped/closed in a session manager.
 
-## 11. Chấp nhận kết nối khác với đọc/ghi trên socket
+## 11. Accepting Connections Is Different from Reading/Writing on a Socket
 
-Sau khi server accept thành công, bạn có một `AsynchronousSocketChannel`. Nó làm việc với **TCP byte stream**, chứ không phải các gói có ranh giới message được bảo toàn. Một lần `client.write("HELLO")` **không đảm bảo** server chỉ cần một `read` là đủ năm byte.
+Once the server successfully accepts a connection, you have an `AsynchronousSocketChannel`. It operates on a **TCP byte stream**, not discrete packets with preserved message boundaries. A single `client.write("HELLO")` **does not guarantee** the server will receive all five bytes in a single `read`.
 
-### 11.1. Partial read/write và ByteBuffer
+### 11.1. Partial Read/Write and ByteBuffer
 
-- `AsynchronousSocketChannel.read(ByteBuffer)` trả `Future<Integer>`; số byte đọc thực có thể nhỏ hơn `remaining()`.
-- `write(ByteBuffer)` cũng có thể chuyển ít bytes hơn payload.
-- Sau read thành công, `ByteBuffer.flip()` để chuyển sang trạng thái đọc từ buffer.
-- Khi một read đang pending trên **cùng socket**, không initiate read mới khác: có thể nhận `ReadPendingException`.
-- Tương tự, một write pending khác có thể dẫn tới `WritePendingException`.
-- Có thể có **một read và một write outstanding cùng lúc** trên một `AsynchronousSocketChannel` theo hợp đồng; chúng là hai hướng dữ liệu khác nhau.
-- Buffer được dùng trong một I/O pending không an toàn để sửa/đọc đồng thời; không tái sử dụng trước completion.
-- Khi peer đóng hướng gửi dữ liệu đúng cách và không còn bytes, `read` có thể trả `-1`, biểu thị EOF.
+- `AsynchronousSocketChannel.read(ByteBuffer)` returns `Future<Integer>`; the actual number of bytes read may be smaller than `remaining()`.
+- `write(ByteBuffer)` may also transfer fewer bytes than the payload size.
+- After a successful read, call `ByteBuffer.flip()` to switch the buffer to reading mode.
+- When a read is pending on **the same socket**, do not initiate another read: doing so may throw `ReadPendingException`.
+- Similarly, another pending write can lead to `WritePendingException`.
+- **One read and one write may be outstanding at the same time** on a single `AsynchronousSocketChannel` per the contract; they are two different data directions.
+- A buffer used in a pending I/O operation is not safe for concurrent modification/reading; do not reuse it before completion.
+- When the peer cleanly closes its sending direction and no bytes remain, `read` can return `-1`, indicating EOF.
 
-### 11.2. TCP không giữ ranh giới thông điệp
+### 11.2. TCP Does Not Preserve Message Boundaries
 
-Các bytes `HELLO` có thể được phân chia thành nhiều lượt read, hoặc nhiều lượt write có thể được ghép trong một read. Nếu xây giao thức yêu cầu nhiều message, cần **framing**, ví dụ:
+The bytes `HELLO` may be split across multiple reads, or multiple writes may be coalesced into a single read. When building a protocol requiring multiple messages, **framing** is needed, such as:
 
-- Header với độ dài payload (length prefix).
-- Dấu phân cách (newline) với quy định escaping/encoding.
-- Giao thức định dạng như HTTP được triển khai đúng chuẩn, hoặc một thư viện protocol đã kiểm chứng.
+- A header with payload length (length prefix).
+- A delimiter (newline) with defined escaping/encoding rules.
+- A properly implemented formatted protocol like HTTP, or a battle-tested protocol library.
 
-Không dùng mỗi lần callback read như “một thông điệp hoàn chỉnh”.
+Do not treat each read callback as "one complete message."
 
-## 12. Ví dụ 7 — Mini echo: client gửi HELLO, server trả ACK:HELLO
+## 12. Example 7 — Mini Echo: Client Sends HELLO, Server Replies ACK:HELLO
 
-Tạo `AsyncEchoDemo.java`:
+Create `AsyncEchoDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -774,19 +774,19 @@ serverReceived=HELLO
 clientReceived=ACK:HELLO
 ~~~
 
-### Tại sao có vòng lặp?
+### Why Are There Loops?
 
-Đọc/ghi TCP stream có thể chỉ chuyển **một phần** ByteBuffer. `sendFully/readFully` ở đây lặp tới khi hoàn tất đúng kích thước fixture và chặn nếu có EOF/không tiến triển. Với giao thức thực, cần **framing**, giới hạn chiều dài frame, timeout, cancellation, quota và xử lý EOF đúng hơn thay vì luôn giả định kích thước 5/9.
+Reading/writing a TCP stream may transfer only **part** of a `ByteBuffer`. Here `sendFully/readFully` loop until the exact fixture size is completed and stop on EOF/no-progress. In a real protocol, you need **framing**, frame length limits, timeouts, cancellation, quotas, and proper EOF handling rather than assuming fixed sizes of 5/9.
 
-Ví dụ sử dụng `Future.get` để kiểm chứng I/O và tránh đua kết quả khi in; do đó đây **không phải server event-driven production không blocking từ đầu tới cuối**. Các tác vụ I/O vẫn được khởi phát bằng asynchronous channels, còn cách chờ do test chọn.
+The example uses `Future.get` to verify I/O and avoid output racing when printing; thus this is **not an end-to-end non-blocking event-driven production server**. The I/O operations are still initiated using asynchronous channels, while the waiting strategy is chosen for testing.
 
-**Bảo mật:** Socket TCP trong ví dụ **không có TLS** và chỉ chạy trên loopback. Nếu mở server ra mạng không tin cậy, cần mã hóa/xác thực, giới hạn request, kiểm soát nguồn, không chỉ thay bind address là đủ.
+**Security:** The TCP socket in this example **does not use TLS** and only runs on loopback. If exposing a server to an untrusted network, encryption/authentication, request limits, and origin controls are required—simply changing the bind address is not enough.
 
-## 13. AsynchronousChannelGroup: thread pool và lifecycle
+## 13. AsynchronousChannelGroup: Thread Pool and Lifecycle
 
-Các async channels được gắn với một `AsynchronousChannelGroup`. Nếu `open()` không truyền group, channel dùng **nhóm mặc định**. Một group có thread pool để xử lý completion events/callbacks và tài nguyên provider.
+Async channels are bound to an `AsynchronousChannelGroup`. If `open()` is called without passing a group, the channel uses the **default group**. A group owns a thread pool to process completion events/callbacks and provider resources.
 
-Những API thường dùng:
+Commonly used APIs:
 
 ~~~java
 AsynchronousChannelGroup group =
@@ -801,27 +801,27 @@ AsynchronousSocketChannel client =
         AsynchronousSocketChannel.open(group);
 ~~~
 
-Đây là đoạn minh họa. Việc tạo thread factory không tự áp đặt chính sách shutdown; đóng channel rồi `group.shutdown()`/`awaitTermination()` đúng lúc. Không bắt buộc mọi client của server thuộc cùng group nếu client do chương trình khác tạo; tuy nhiên **accepted client channel** từ listener thuộc **cùng group với server** theo Javadoc.
+This is an illustrative snippet. Creating a thread factory does not automatically enforce a shutdown policy; close the channels and then call `group.shutdown()`/`awaitTermination()` at the right time. Not all clients of a server must belong to the same group if created by other programs; however, an **accepted client channel** from a listener belongs to **the same group as the server** per the Javadoc.
 
-### 13.1. Callback thực thi ở thread nào?
+### 13.1. Which Thread Executes Callbacks?
 
-Javadoc `AsynchronousChannelGroup` quy định handler của I/O được gọi bởi thread trong pool của group. Với một số I/O hoàn tất ngay, implementation có thể dispatch trong thread khởi phát nếu nó đã là pooled thread, nhưng riêng accept có chú ý đảm bảo handler **không được gọi trực tiếp bởi initiating thread khi kết nối được accept ngay**, để hỗ trợ concurrent handling.
+The `AsynchronousChannelGroup` Javadoc specifies that I/O handlers are invoked by threads in the group's pool. For some immediately completing I/O operations, the implementation may dispatch on the initiating thread if it is already a pooled thread, though specifically for accept there is a note ensuring the handler **is not invoked directly by the initiating thread when a connection is accepted immediately**, to support concurrent handling.
 
-Đừng giả định callback luôn thuộc main thread hoặc có thứ tự FIFO. Giữ callback ngắn, không block dài, không giữ lock dễ deadlock và không truy cập UI thread-confined state trực tiếp.
+Do not assume callbacks always run on the main thread or in FIFO order. Keep callbacks short, do not perform long blocking operations, do not hold deadlock-prone locks, and do not access thread-confined UI state directly.
 
-### 13.2. Khi shutdown group
+### 13.2. When Shutting Down a Group
 
-- `group.shutdown()` khởi động orderly shutdown; group kết thúc khi các channel gắn với nó đã đóng, active handlers hoàn thành và tài nguyên được giải phóng.
-- `group.awaitTermination(timeout,unit)` chờ nhóm kết thúc, giúp tránh thread leak trong ứng dụng/test.
-- `group.shutdownNow()` ép đóng các channels gắn với group như thao tác `close`, có thể làm pending I/O thất bại.
-- Đừng bắt đầu những channels mới trên group đã shutdown và kỳ vọng hoạt động.
-- Server listener, accepted clients và client-side channels cần có ownership rõ ràng; group không thay thế quản lý session.
+- `group.shutdown()` initiates an orderly shutdown; the group terminates once its bound channels are closed, active handlers complete, and resources are released.
+- `group.awaitTermination(timeout,unit)` waits for the group to terminate, helping prevent thread leaks in applications/tests.
+- `group.shutdownNow()` forces bound channels to close as if via `close`, which may cause pending I/O to fail.
+- Do not start new channels on a shut-down group expecting them to work.
+- The server listener, accepted clients, and client-side channels need clear ownership; the group does not replace session management.
 
-Nguồn: [AsynchronousChannelGroup Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html).
+Source: [AsynchronousChannelGroup Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html).
 
-## 14. Ví dụ 8 — Server và client dùng group riêng
+## 14. Example 8 — Server and Client Using a Custom Group
 
-Tạo `ChannelGroupDemo.java`:
+Create `ChannelGroupDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -891,34 +891,34 @@ groupShutdown=true
 groupTerminated=true
 ~~~
 
-Đây là fixture nhỏ, đã đóng accepted/client/server trước khi `shutdown` group. Nó minh họa cách **quản lý lifetime của một group riêng** thay vì bỏ mặc thread pool. Hai threads chỉ là cấu hình test, không phải con số tối ưu cho mọi server.
+This is a small fixture that closes accepted/client/server before shutting down the group. It demonstrates how to **manage the lifetime of a custom group** rather than leaving the thread pool unmanaged. Two threads is just a test configuration, not an optimal number for every server.
 
-## 15. Bind backlog, địa chỉ và socket options
+## 15. Bind Backlog, Address, and Socket Options
 
-`AsynchronousServerSocketChannel.bind(SocketAddress local,int backlog)` cho phép đặt độ dài gợi ý cho queue các connection indications đang chờ được chấp nhận. Cần hiểu:
+`AsynchronousServerSocketChannel.bind(SocketAddress local,int backlog)` lets you specify a suggested maximum length for the queue of pending incoming connection indications. Understand that:
 
-- `backlog` **không phải** “số client tối đa server được phép phục vụ”.
-- Giá trị có thể bị provider/OS điều chỉnh; khi `backlog<=0`, implementation dùng giá trị mặc định.
-- Backlog liên quan đến kết nối **chưa được ứng dụng accept**, không phải số session đã accept.
-- Với tải lớn, còn cần chính sách giới hạn active sessions, CPU, memory, retry, client timeouts và hệ thống bảo vệ mạng.
-- Nếu client kết nối quá nhanh vượt khả năng xử lý, TCP connection có thể chậm/fail tùy OS; không có bảo đảm backlog tạo một hàng đợi vô hạn.
+- `backlog` is **not** "the maximum number of clients the server is allowed to serve."
+- The value may be adjusted by the provider/OS; when `backlog<=0`, the implementation uses a default value.
+- Backlog pertains to connections **not yet accepted by the application**, not the number of already accepted sessions.
+- Under heavy load, you also need policies limiting active sessions, CPU, memory, retries, client timeouts, and network protection.
+- If clients connect faster than processing capacity, TCP connections may slow down or fail depending on the OS; there is no guarantee that backlog creates an unbounded queue.
 
-### 15.1. Socket options trên listener
+### 15.1. Socket Options on the Listener
 
-Theo Javadoc, server channel hỗ trợ ít nhất `StandardSocketOptions.SO_RCVBUF` và `SO_REUSEADDR`; provider có thể hỗ trợ thêm.
+Per the Javadoc, a server channel supports at least `StandardSocketOptions.SO_RCVBUF` and `SO_REUSEADDR`; providers may support additional options.
 
 ~~~java
 server.setOption(StandardSocketOptions.SO_REUSEADDR, true);
 server.bind(new InetSocketAddress(loopback, 0), 16);
 ~~~
 
-Đây là đoạn minh họa trong phương thức. `SO_REUSEADDR` **không** có nghĩa “nhiều listeners khác nhau sẽ được phép bind cùng IP:port tùy ý”; semantics phụ thuộc OS và không thay thế kiểm soát xung đột bind.
+This is an in-method illustration. `SO_REUSEADDR` does **not** mean "arbitrary different listeners are allowed to bind the same IP:port"; semantics depend on the OS and do not replace bind conflict control.
 
-**TCP_NODELAY** là option thường dùng ở **AsynchronousSocketChannel** (kết nối dữ liệu), không phải option chuẩn được liệt kê cho server listener. Khi không chắc option có hỗ trợ, dùng `supportedOptions()`.
+**`TCP_NODELAY`** is an option commonly used on **`AsynchronousSocketChannel`** (data connections), not a standard option listed for server listeners. When unsure whether an option is supported, check `supportedOptions()`.
 
-## 16. Ví dụ 9 — Bind port động, backlog và AlreadyBoundException
+## 16. Example 9 — Dynamic Port Bind, Backlog, and AlreadyBoundException
 
-Tạo `BoundOptionsDemo.java`:
+Create `BoundOptionsDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -981,25 +981,25 @@ alreadyBoundRejected=true
 supportsReuseAddr=true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Channel mở nhưng chưa bind, nên `getLocalAddress()==null`.
-2. Cấu hình `SO_REUSEADDR` trước khi bind.
-3. Bind loopback/port 0 với backlog đề nghị 16, nhận port thực.
-4. Lần bind thứ hai trên cùng channel đã bind ném `AlreadyBoundException`.
-5. Kiểm tra supported options giúp tránh áp dụng tùy chọn không được hỗ trợ cho provider khác.
+1. The channel is open but not yet bound, so `getLocalAddress()==null`.
+2. Configure `SO_REUSEADDR` before binding.
+3. Bind loopback/port 0 with a requested backlog of 16 and retrieve the actual port.
+4. The second bind attempt on the same already-bound channel throws `AlreadyBoundException`.
+5. Checking supported options helps avoid applying unsupported options on other providers.
 
-Không kiểm tra backlog bằng cách cố nhồi hàng nghìn client vào listener, vì kết quả phụ thuộc hệ điều hành và có thể gây tải không cần thiết.
+Do not test backlog by trying to flood thousands of clients into the listener, as results are OS-dependent and cause unnecessary load.
 
-## 17. TCP EOF và shutdownOutput không phải server.close
+## 17. TCP EOF and shutdownOutput Are Not server.close
 
-TCP cho phép đóng riêng hướng gửi hoặc nhận của một kết nối, tùy trạng thái. `AsynchronousSocketChannel.shutdownOutput()` thông báo phía local không gửi thêm bytes; khi peer đã nhận hết dữ liệu, `read` trên peer có thể trả `-1`.
+TCP allows closing the sending or receiving direction of a connection independently, depending on state. `AsynchronousSocketChannel.shutdownOutput()` notifies that the local side will send no more bytes; once the peer has read all preceding data, `read` on the peer can return `-1`.
 
-Điều này khác với đóng **listener**. `server.close()` dừng chấp nhận kết nối mới; `client.shutdownOutput()` ảnh hưởng hướng gửi của **một kết nối cụ thể**.
+This differs from closing the **listener**. `server.close()` stops accepting new connections; `client.shutdownOutput()` affects the sending direction of **one specific connection**.
 
-### 17.1. Ví dụ 10 — Client gửi BYE rồi kết thúc hướng gửi
+### 17.1. Example 10 — Client Sends BYE Then Ends Its Output Direction
 
-Tạo `ClientHalfCloseDemo.java`:
+Create `ClientHalfCloseDemo.java`:
 
 ~~~java
 import java.net.*;
@@ -1072,18 +1072,18 @@ payload=BYE
 eofAfterShutdownOutput=-1
 ~~~
 
-Client gửi ba bytes, sau đó shutdown **hướng output**; server-side socket đọc đủ ba bytes rồi thấy EOF. Điều này là semantics TCP stream, không phải server listener tự ngắt mọi clients.
+The client sends three bytes, then shuts down its **output direction**; the server-side socket reads all three bytes and then observes EOF. This is TCP stream semantics, not the server listener disconnecting all clients.
 
-**Production:** Khi peer gửi EOF, hãy quyết định còn dữ liệu trả về không, xử lý half-close có được giao thức cho phép không, sau đó đóng session đúng lúc. Không xem EOF là một thông điệp nghiệp vụ “BYE” nếu giao thức không quy định.
+**Production:** When a peer sends EOF, decide whether any response data remains to be sent, check whether half-close is allowed by the protocol, and then close the session at the appropriate time. Do not treat EOF as an application-level "BYE" message unless the protocol defines it that way.
 
-## 18. Một pending accept nhưng nhiều session đồng thời: mô hình triển khai
+## 18. One Pending accept Yet Multiple Concurrent Sessions: Deployment Model
 
-Một server đơn giản có thể dùng:
+A simple server might use:
 
 ~~~text
 Listener (1 AsynchronousServerSocketChannel)
     |
-    +-- accept pending: tối đa 1 cho listener này
+    +-- pending accept: at most 1 for this listener
     |
     +-- accepted client #1 --> session #1 --> async read/write
     |
@@ -1091,14 +1091,14 @@ Listener (1 AsynchronousServerSocketChannel)
     |
     +-- accepted client #3 --> session #3 --> async read/write
     |
-    +-- re-arm accept để đón kết nối #4
+    +-- re-arm accept to receive connection #4
 ~~~
 
-Giới hạn một accept pending không ngăn nhiều **accepted channels** hoạt động. Hãy quản lý **session registry** (chẳng hạn `Set<AsynchronousSocketChannel>` đồng bộ thích hợp) để dừng/đóng những kết nối đang hoạt động khi shutdown.
+The single pending accept limit does not prevent multiple **accepted channels** from operating. Maintain a **session registry** (such as an appropriately synchronized `Set<AsynchronousSocketChannel>`) to stop/close active connections during shutdown.
 
-### 18.1. Skeleton handler trong server chạy lâu dài
+### 18.1. Handler Skeleton in a Long-Running Server
 
-Đây là **mã minh họa**, không phải chương trình độc lập. Các biến `running` và `server` cùng hàm `handleSession`/`logError` là thành phần do ứng dụng định nghĩa.
+This is **illustrative code**, not a standalone program. The `running` and `server` variables along with `handleSession`/`logError` are application-defined components.
 
 ~~~java
 server.accept(null,
@@ -1121,7 +1121,7 @@ server.accept(null,
             try {
                 client.close();
             } catch (IOException ignored) {
-                // Ghi nhận nếu cần; không che lỗi gốc.
+                // Log if needed; do not mask original error.
             }
         }
     }
@@ -1130,206 +1130,206 @@ server.accept(null,
     public void failed(Throwable error, Void att) {
         if (running.get() && server.isOpen()) {
             logError(error);
-            // Quyết định backoff/recover/stop; không retry vô hạn.
+            // Decide on backoff/recover/stop; do not retry infinitely.
         }
     }
 });
 ~~~
 
-**Cảnh báo ownership:** Mẫu trên minh họa ý tưởng re-arm và chuyển giao client. Trong code thực tế, nếu bước re-arm thất bại, quyết định có tiếp tục phục vụ current client hay đóng toàn listener, và ai có trách nhiệm close `client`. Nếu `handleSession` chạy blocking, nên giao việc sang một executor/handler phù hợp, tránh chặn completion pool.
+**Ownership warning:** The snippet above illustrates the idea of re-arming and handing off the client. In real code, if re-arming fails, decide whether to continue serving the current client or close the entire listener, and who is responsible for closing `client`. If `handleSession` runs blocking operations, dispatch it to an appropriate executor/handler to avoid blocking the completion pool.
 
-### 18.2. Accept callback không phải nơi làm mọi nghiệp vụ
+### 18.2. Accept Callback Is Not the Place for All Business Logic
 
-Những công việc nên tách khỏi callback accept:
+Work that should be separated from the accept callback:
 
-- Giải mã giao thức dài, truy vấn database chậm hoặc tác vụ CPU nặng.
-- Đọc dữ liệu không giới hạn vào RAM.
-- Xác thực và xử lý toàn bộ phiên trong khi chưa re-arm accept.
-- Ghi log blocking nhiều trên thread completion.
-- Retry accept vô hạn ngay lập tức sau một lỗi lặp lại.
+- Long protocol decoding, slow database queries, or CPU-intensive tasks.
+- Reading unbounded data into RAM.
+- Authenticating and processing the entire session before re-arming accept.
+- Heavy blocking logging on the completion thread.
+- Immediately retrying accept infinitely after repeated failures.
 
-Các bước của một session thường là: giới hạn số kết nối, thiết lập protocol handshake, đọc frame theo size limit, xử lý request, trả response, timeout/idle và close.
+Typical steps for a session are: limiting connection count, performing protocol handshake, reading frames within size limits, processing requests, sending responses, handling idle timeouts, and closing.
 
-## 19. Những lỗi và ngoại lệ thường gặp
+## 19. Common Errors and Exceptions
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Situation | Symptom | How to Handle |
 | --- | --- | --- |
-| Gọi accept khi chưa bind | `NotYetBoundException` | Bind đúng trước |
-| Gọi accept thứ hai khi lượt đầu pending | `AcceptPendingException` | Re-arm sau completion, dùng một owner |
-| Bind listener hai lần | `AlreadyBoundException` | Chỉ bind một lần mỗi channel |
-| Bind địa chỉ hoặc port không hợp lệ | `IllegalArgumentException`/`UnsupportedAddressTypeException` hoặc lỗi provider | Kiểm tra config |
-| Bind port đã bị chiếm | `BindException`/`IOException` tùy OS | Cấu hình lại port hoặc điều tra dịch vụ |
-| Không đủ quyền/bị firewall/OS hạn chế | IOException hoặc client connect fail | Kiểm tra OS/firewall/permissions |
-| Future.get chờ quá hạn | `TimeoutException` | Không coi accept đã hủy |
-| Client kết nối thất bại | `ExecutionException` từ client connect/get | Kiểm tra `getCause()` |
-| Server bị đóng khi accept pending | `AsynchronousCloseException` qua Future/handler | Shutdown có chủ đích |
-| Group đã shutdown | `ShutdownChannelGroupException` theo API | Không khởi tạo trên group đã dừng |
-| Read khác pending cùng accepted socket | `ReadPendingException` | Mỗi socket tối đa một read pending |
-| Write khác pending cùng socket | `WritePendingException` | Mỗi socket tối đa một write pending |
-| Client ngắt output | read có thể trả `-1` | Xử lý EOF/half-close |
-| Không xử lý partial read/write | Mất dữ liệu hoặc sai framing | Vòng lặp/handler theo bytes còn lại |
-| Không đóng accepted channel | Leak sockets/resources | Session owner có trách nhiệm close |
-| Callback block dài | Tắc completion pool | Tách nghiệp vụ, backpressure |
-| Mở wildcard address ngoài ý muốn | Server có thể lộ qua mạng | Bind địa chỉ phù hợp, firewall/auth/TLS |
+| Calling accept before bind | `NotYetBoundException` | Bind properly first |
+| Calling accept a second time while first is pending | `AcceptPendingException` | Re-arm after completion, use a single owner |
+| Binding listener twice | `AlreadyBoundException` | Bind only once per channel |
+| Binding invalid address or port | `IllegalArgumentException`/`UnsupportedAddressTypeException` or provider error | Check configuration |
+| Binding a port already in use | `BindException`/`IOException` depending on OS | Reconfigure port or investigate running service |
+| Insufficient permissions / firewall / OS restriction | IOException or client connect failure | Check OS/firewall/permissions |
+| Future.get wait expires | `TimeoutException` | Do not assume accept is cancelled |
+| Client fails to connect | `ExecutionException` from client connect/get | Inspect `getCause()` |
+| Server closed while accept is pending | `AsynchronousCloseException` via Future/handler | Intentional shutdown |
+| Group already shut down | `ShutdownChannelGroupException` per API | Do not open channels on a stopped group |
+| Another read pending on same accepted socket | `ReadPendingException` | At most one pending read per socket |
+| Another write pending on same socket | `WritePendingException` | At most one pending write per socket |
+| Client shuts down output | `read` may return `-1` | Handle EOF/half-close |
+| Not handling partial read/write | Data loss or broken framing | Loop/handler based on remaining bytes |
+| Not closing accepted channel | Socket/file descriptor leaks | Session owner is responsible for closing |
+| Long blocking callback | Completion pool stalls | Offload business work, apply backpressure |
+| Unintentionally opening wildcard address | Server exposed over network | Bind appropriate address, firewall/auth/TLS |
 
-Ngoại lệ và thứ tự lỗi có thể phụ thuộc provider/OS. Không kiểm tra message lỗi theo chuỗi nguyên văn trong test; nên bắt loại exception và kiểm tra `cause` khi Future báo lỗi.
+Exceptions and error ordering may depend on the provider/OS. Do not assert exact error message strings in tests; catch exception types and inspect `cause` when a Future fails.
 
-## 20. Bảo mật khi mở TCP listener thật
+## 20. Security When Exposing a Real TCP Listener
 
-Một listener TCP không tự bảo đảm bảo mật. Khi bind lên giao diện mạng ngoài loopback, cần xem xét:
+A TCP listener does not automatically guarantee security. When binding to network interfaces beyond loopback, consider:
 
-1. **Bind address:** Chỉ mở giao diện cần thiết; không dùng wildcard theo thói quen.
-2. **Firewall/ACL:** Hạn chế nguồn có thể kết nối tới port.
-3. **Xác thực:** Accept thành công chỉ chứng minh TCP handshake, không xác thực người dùng.
-4. **Mã hóa:** `AsynchronousSocketChannel` là TCP byte stream; **không tự cung cấp TLS**. Nếu cần TLS, dùng stack triển khai phù hợp (ví dụ `SSLEngine` với state machine đúng, hoặc thư viện network/TLS có hỗ trợ async).
-5. **DoS:** Giới hạn active clients, outstanding bytes, frame size, idle time, request rate và queued work.
-6. **Protocol framing:** Không mặc định mỗi read trả đúng một request; giới hạn payload trước cấp phát bộ nhớ.
-7. **Backpressure:** Nếu application processing chậm, không đọc/nhận công việc vô hạn.
-8. **Timeout và shutdown:** Thiết kế kết thúc kết nối, giải phóng socket/pool chính xác.
-9. **Logging:** Tránh ghi credentials, raw tokens hoặc nội dung nhạy cảm từ client.
-10. **Kiểm thử:** Dùng loopback cho test tự động; nếu cần test tích hợp bên ngoài, quản lý port và firewall riêng.
+1. **Bind address:** Open only the required interfaces; do not use wildcard addresses out of habit.
+2. **Firewall/ACL:** Restrict which sources can connect to the port.
+3. **Authentication:** A successful accept only proves a TCP handshake completed, not user identity.
+4. **Encryption:** `AsynchronousSocketChannel` is a raw TCP byte stream; it **does not provide TLS automatically**. If TLS is needed, use an appropriate stack (e.g., `SSLEngine` with a proper state machine, or a network/TLS library with async support).
+5. **DoS protection:** Limit active clients, outstanding bytes, frame sizes, idle time, request rates, and queued work.
+6. **Protocol framing:** Do not assume every read returns one complete request; validate payload limits before allocating memory.
+7. **Backpressure:** If application processing slows down, do not read/accept work unboundedly.
+8. **Timeouts and shutdown:** Design connection termination and socket/pool release properly.
+9. **Logging:** Avoid logging credentials, raw tokens, or sensitive client contents.
+10. **Testing:** Use loopback for automated tests; if external integration testing is required, manage ports and firewalls separately.
 
-**Tránh giả định:** `SO_REUSEADDR`, backlog hoặc thread pool lớn tự chống được flooding/DoS. Mỗi thứ chỉ giải quyết một phần của TCP server lifecycle.
+**Avoid assuming:** That `SO_REUSEADDR`, backlog, or a large thread pool alone prevents flooding/DoS. Each addresses only one part of the TCP server lifecycle.
 
-## 21. Performance và lựa chọn API phù hợp
+## 21. Performance and Choosing the Right API
 
-| Nhu cầu | Cân nhắc |
+| Need | Consideration |
 | --- | --- |
-| Server nhiều kết nối có callbacks async | `AsynchronousServerSocketChannel` + `AsynchronousSocketChannel` |
-| Một dịch vụ TCP nhỏ rất đơn giản | Blocking `ServerSocket` có thể ít phức tạp hơn |
-| Multiplex I/O dựa vào readiness | `ServerSocketChannel` non-blocking + `Selector` |
-| Server dùng virtual threads (Java hiện đại) | Blocking I/O trong virtual threads có thể là lựa chọn tốt hơn tùy workload/JDK |
-| UDP/datagram | Không dùng `AsynchronousServerSocketChannel`: class này cho stream-oriented TCP |
-| Giao thức HTTP/TLS sẵn | Ưu tiên thư viện/server đã kiểm chứng thay vì tự viết protocol stack |
-| Đa nền tảng | Test Windows/Linux/macOS đúng provider và network stack sản phẩm |
+| High-concurrency server with async callbacks | `AsynchronousServerSocketChannel` + `AsynchronousSocketChannel` |
+| Very small, simple TCP service | Blocking `ServerSocket` may be less complex |
+| Multiplexing I/O based on readiness | Non-blocking `ServerSocketChannel` + `Selector` |
+| Server using virtual threads (modern Java) | Blocking I/O on virtual threads may be a better choice depending on workload/JDK |
+| UDP/datagram | Do not use `AsynchronousServerSocketChannel`: this class is for stream-oriented TCP |
+| Standard HTTP/TLS protocols | Prefer proven libraries/servers over writing your own protocol stack |
+| Cross-platform | Test Windows/Linux/macOS against the target provider and production network stack |
 
-**Asynchronous không đồng nghĩa tự động nhanh hơn.** Một provider có thể dùng thread pool để dispatch I/O; worker count, OS scheduling, latency, số clients, workload CPU và giao thức quyết định hiệu năng. Benchmark thực tế, đo throughput, P95/P99 latency, số accepted sessions, callback queue, memory và error rate.
+**Asynchronous does not automatically mean faster.** A provider may use thread pools to dispatch I/O; worker count, OS scheduling, latency, client count, CPU workload, and protocol determine performance. Benchmark realistically—measure throughput, P95/P99 latency, accepted sessions, callback queue depth, memory, and error rates.
 
-**Virtual threads:** Đây là lựa chọn đương đại khi cân nhắc kiến trúc server Java mới, không phải API có từ Java 7. Không cần đưa code virtual threads vào bài trọng tâm AsynchronousServerSocketChannel; chỉ cần biết không phải mọi server hiện đại đều phải dùng NIO.2 async callbacks.
+**Virtual threads:** This is a contemporary option when considering new Java server architectures, not a Java 7 API. There is no need to add virtual-thread code to a lesson focused on `AsynchronousServerSocketChannel`; simply note that not every modern server has to use NIO.2 async callbacks.
 
-## 22. Checklist xây server bất đồng bộ
+## 22. Checklist for Building an Asynchronous Server
 
-1. Đã mở `AsynchronousServerSocketChannel` và bind đúng trước accept?
-2. Đã chọn loopback hoặc giao diện production phù hợp, không dùng wildcard ngoài ý muốn?
-3. Có lấy cổng thật từ `getLocalAddress()` nếu bind port 0?
-4. Có phân biệt listener và `AsynchronousSocketChannel` đã accept?
-5. Có dùng Future hoặc CompletionHandler đúng signatures?
-6. Có hiểu Future.get timeout chỉ là timeout **chờ**, không hủy accept?
-7. Có đảm bảo **tối đa một accept pending trên listener**?
-8. Có re-arm accept sau completion khi server còn running?
-9. Có nhánh `failed` và policy stop/retry/backoff?
-10. Có tránh làm nghiệp vụ chậm ngay trong callback accept?
-11. Có quản lý ownership và đóng accepted client channels?
-12. Có xử lý partial read/write trên TCP byte stream?
-13. Có framing và size limit cho message?
-14. Có xử lý EOF/half-close và client disconnect?
-15. Có tránh multiple read/write pending cùng hướng trên một socket?
-16. Có bảo vệ ByteBuffer trong lúc I/O chưa hoàn tất?
-17. Có chính sách giới hạn clients, request rate, queued work và idle timeout?
-18. Có đóng listener, accepted sessions và group theo đúng thứ tự?
-19. Nếu có group riêng, có shutdown/awaitTermination?
-20. Có test NotYetBoundException, AcceptPendingException, AlreadyBoundException?
-21. Có test đóng listener khi Future accept pending?
-22. Có test hai clients liên tiếp và callbacks?
-23. Có test qua loopback, port động và không phụ thuộc stdout cổng cố định?
-24. Có dùng TLS/xác thực/firewall khi cần expose ra mạng?
-25. Có benchmark lựa chọn async so với Selector/blocking/virtual threads theo workload?
+1. Did you open `AsynchronousServerSocketChannel` and bind it properly before calling accept?
+2. Did you choose loopback or an appropriate production interface without unintended wildcard binds?
+3. Did you retrieve the actual port from `getLocalAddress()` when binding port 0?
+4. Did you distinguish between the listener and accepted `AsynchronousSocketChannel` instances?
+5. Did you use Future or CompletionHandler with the proper signatures?
+6. Do you understand that `Future.get` timeout is only a **wait** timeout and does not cancel accept?
+7. Did you ensure **at most one pending accept per listener**?
+8. Did you re-arm accept after completion while the server is still running?
+9. Do you have a `failed` branch and a stop/retry/backoff policy?
+10. Did you avoid slow business logic directly inside the accept callback?
+11. Did you manage ownership and closing of accepted client channels?
+12. Did you handle partial reads/writes on the TCP byte stream?
+13. Do you have message framing and size limits?
+14. Did you handle EOF/half-close and client disconnects?
+15. Did you avoid multiple pending reads or writes in the same direction on a socket?
+16. Did you protect `ByteBuffer` while I/O is still pending?
+17. Do you have policies limiting clients, request rates, queued work, and idle timeouts?
+18. Did you close the listener, accepted sessions, and group in the right order?
+19. If using a custom group, did you call `shutdown`/`awaitTermination`?
+20. Did you test `NotYetBoundException`, `AcceptPendingException`, and `AlreadyBoundException`?
+21. Did you test closing the listener while an accept Future is pending?
+22. Did you test two sequential clients and callbacks?
+23. Did you test over loopback with dynamic ports without relying on hardcoded port stdout?
+24. Did you use TLS/authentication/firewalls when exposing over a network?
+25. Did you benchmark async against `Selector`/blocking/virtual threads for your workload?
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1.** Server channel mới mở đã nhận client được chưa?  
-**Đáp án:** Chưa; phải `bind` rồi mới `accept`.
+**1.** Can a newly opened server channel accept clients right away?  
+**Answer:** No; it must be `bind`-ed before calling `accept`.
 
-**2.** `accept()` trả gì?  
-**Đáp án:** `Future<AsynchronousSocketChannel>`, không phải boolean.
+**2.** What does `accept()` return?  
+**Answer:** `Future<AsynchronousSocketChannel>`, not a boolean.
 
-**3.** `accept(attachment,handler)` thông báo thành công ra sao?  
-**Đáp án:** Qua `completed(AsynchronousSocketChannel,A)`.
+**3.** How does `accept(attachment,handler)` signal success?  
+**Answer:** Via `completed(AsynchronousSocketChannel,A)`.
 
-**4.** Có thể có hai accept pending trên cùng listener không?  
-**Đáp án:** Không; lượt thứ hai có thể ném `AcceptPendingException`.
+**4.** Can there be two pending accepts on the same listener?  
+**Answer:** No; the second call can throw `AcceptPendingException`.
 
-**5.** Điều đó có nghĩa chỉ phục vụ một client tại một thời điểm?  
-**Đáp án:** Không. Nhiều accepted channels có thể xử lý đồng thời.
+**5.** Does that mean only one client can be served at a time?  
+**Answer:** No. Multiple accepted channels can be processed concurrently.
 
-**6.** Khi nào re-arm accept?  
-**Đáp án:** Sau khi lượt pending trước đã hoàn tất và listener còn hoạt động.
+**6.** When should accept be re-armed?  
+**Answer:** After the previous pending accept completes and while the listener is still active.
 
-**7.** Vì sao phải re-arm trước khi xử lý client lâu?  
-**Đáp án:** Để listener tiếp tục nhận các client mới mà không bị callback nặng trì hoãn.
+**7.** Why re-arm before doing lengthy client processing?  
+**Answer:** So the listener continues accepting new clients without being delayed by a heavy callback.
 
-**8.** `NotYetBoundException` xuất hiện lúc nào?  
-**Đáp án:** Gọi accept trước khi bind.
+**8.** When does `NotYetBoundException` occur?  
+**Answer:** Calling accept before binding.
 
-**9.** `AlreadyBoundException` xuất hiện lúc nào?  
-**Đáp án:** Gọi bind thêm lần nữa trên listener đã bind.
+**9.** When does `AlreadyBoundException` occur?  
+**Answer:** Calling bind again on an already-bound listener.
 
-**10.** Port 0 có tác dụng gì?  
-**Đáp án:** Nhờ OS tự cấp cổng rảnh; lấy cổng thật bằng getLocalAddress.
+**10.** What is the purpose of port 0?  
+**Answer:** To let the OS allocate an available port; retrieve the real port via `getLocalAddress`.
 
-**11.** Loopback bind và wildcard bind có giống nhau không?  
-**Đáp án:** Không; wildcard có thể lắng nghe trên nhiều network interfaces.
+**11.** Are loopback bind and wildcard bind the same?  
+**Answer:** No; wildcard binds can listen across multiple network interfaces.
 
-**12.** `Future.get(timeout)` hết thời gian có hủy accept?  
-**Đáp án:** Không, pending accept có thể vẫn hoạt động.
+**12.** Does `Future.get(timeout)` timing out cancel accept?  
+**Answer:** No, the pending accept may still remain active.
 
-**13.** Đóng listener khi accept đang chờ sẽ ra sao?  
-**Đáp án:** Accept có thể hoàn tất thất bại với AsynchronousCloseException.
+**13.** What happens when closing the listener while accept is pending?  
+**Answer:** The accept may fail with `AsynchronousCloseException`.
 
-**14.** Accepted channel có tự đóng khi listener đóng không?  
-**Đáp án:** Không nên giả định; quản lý nó như tài nguyên session riêng.
+**14.** Is an accepted channel closed automatically when the listener closes?  
+**Answer:** Do not assume so; manage it as an independent session resource.
 
-**15.** Server listener có trực tiếp read/write payload TCP không?  
-**Đáp án:** Không; accepted `AsynchronousSocketChannel` mới làm việc đó.
+**15.** Does the server listener directly read/write TCP payloads?  
+**Answer:** No; the accepted `AsynchronousSocketChannel` performs those operations.
 
-**16.** Một `read` có tương ứng một message TCP không?  
-**Đáp án:** Không. TCP là byte stream; cần framing.
+**16.** Does one `read` correspond to one TCP message?  
+**Answer:** No. TCP is a byte stream; framing is required.
 
-**17.** Tại sao phải loop read/write?  
-**Đáp án:** Một I/O có thể chỉ chuyển một phần ByteBuffer.
+**17.** Why loop on read/write?  
+**Answer:** A single I/O operation may transfer only part of a `ByteBuffer`.
 
-**18.** Peer đã shutdown output có thể làm read trả gì?  
-**Đáp án:** `-1` sau khi dữ liệu đến đã được đọc hết.
+**18.** What can `read` return when the peer shuts down output?  
+**Answer:** `-1` after all incoming data has been read.
 
-**19.** Một socket có thể có hai read outstanding không?  
-**Đáp án:** Không; có thể ReadPendingException.
+**19.** Can a socket have two outstanding reads?  
+**Answer:** No; `ReadPendingException` may occur.
 
-**20.** Một socket có thể vừa read vừa write pending không?  
-**Đáp án:** Có, hai hướng I/O độc lập theo API.
+**20.** Can a socket have a pending read and a pending write simultaneously?  
+**Answer:** Yes, the two I/O directions are independent per the API.
 
-**21.** CompletionHandler chạy ở thread nào?  
-**Đáp án:** Thread pool của AsynchronousChannelGroup, không được giả định là main thread.
+**21.** Which thread executes `CompletionHandler`?  
+**Answer:** A thread from `AsynchronousChannelGroup`'s thread pool; do not assume it is the main thread.
 
-**22.** Backlog có phải tổng số clients đang online?  
-**Đáp án:** Không; liên quan hàng đợi connection indications chưa accept.
+**22.** Is backlog the total number of online clients?  
+**Answer:** No; it relates to the queue of pending connection indications not yet accepted.
 
-**23.** SO_REUSEADDR có đảm bảo bind cùng port vô hạn không?  
-**Đáp án:** Không; semantics OS/provider phụ thuộc.
+**23.** Does `SO_REUSEADDR` guarantee unlimited binding on the same port?  
+**Answer:** No; semantics are OS/provider-dependent.
 
-**24.** TCP accept đã mã hóa dữ liệu chưa?  
-**Đáp án:** Chưa. Nếu cần, phải thêm TLS và xác thực thích hợp.
+**24.** Does TCP accept encrypt data?  
+**Answer:** No. If needed, TLS and proper authentication must be added.
 
-**25.** Điểm trọng tâm nhất?  
-**Đáp án:** Listener khởi phát **một accept pending**, hoàn tất trả **AsynchronousSocketChannel** cho client, và **re-arm** để tiếp tục nhận kết nối khi server còn hoạt động.
+**25.** What is the single most important takeaway?  
+**Answer:** The listener initiates **one pending accept**, completion returns an **`AsynchronousSocketChannel`** for the client, and the server **re-arms** to keep accepting connections while active.
 
-## 24. Tài liệu chính thức
+## 24. Official Documentation
 
-- [Oracle Java SE 26 — AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): open/bind/accept, giới hạn một pending accept, Future/CompletionHandler, backlog, options, địa chỉ.
-- [Oracle Java SE 26 — AsynchronousSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): connect/read/write, stream, ReadPending/WritePending, half-close và timeout.
-- [Oracle Java SE 26 — AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): nhóm kênh, threads, shutdown, termination.
-- [Oracle Java SE 26 — CompletionHandler](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed và attachment.
-- [Oracle Java SE 26 — AsynchronousByteChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousByteChannel.html): semantics ByteBuffer, partial I/O, buffer ownership.
+- [Oracle Java SE 26 — AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): open/bind/accept, single pending accept limit, Future/CompletionHandler, backlog, options, addresses.
+- [Oracle Java SE 26 — AsynchronousSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): connect/read/write, stream, ReadPending/WritePending, half-close, and timeouts.
+- [Oracle Java SE 26 — AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): channel groups, threads, shutdown, termination.
+- [Oracle Java SE 26 — CompletionHandler](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed and attachment.
+- [Oracle Java SE 26 — AsynchronousByteChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousByteChannel.html): ByteBuffer semantics, partial I/O, buffer ownership.
 - [Oracle Java SE 26 — Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): get/timeout/cancellation.
-- [Oracle Java SE 26 — CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): phối hợp callback với kết quả thử nghiệm.
+- [Oracle Java SE 26 — CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): coordinating callbacks with test results.
 - [Oracle Java SE 26 — InetSocketAddress](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetSocketAddress.html): local address/port.
 - [Oracle Java SE 26 — InetAddress](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): getLoopbackAddress.
-- [Oracle Java SE 26 — StandardSocketOptions](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardSocketOptions.html): SO_RCVBUF, SO_REUSEADDR và TCP_NODELAY.
-- [Oracle Java SE 26 — AcceptPendingException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AcceptPendingException.html): lỗi có một accept đang chờ.
-- [Oracle Java SE 26 — NotYetBoundException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/NotYetBoundException.html): accept trước bind.
-- [Oracle Java SE 26 — AsynchronousCloseException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousCloseException.html): lỗi đóng khi I/O đang chờ.
+- [Oracle Java SE 26 — StandardSocketOptions](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardSocketOptions.html): SO_RCVBUF, SO_REUSEADDR, and TCP_NODELAY.
+- [Oracle Java SE 26 — AcceptPendingException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AcceptPendingException.html): error when an accept is already pending.
+- [Oracle Java SE 26 — NotYetBoundException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/NotYetBoundException.html): accept before bind.
+- [Oracle Java SE 26 — AsynchronousCloseException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/AsynchronousCloseException.html): close error while I/O is pending.
 - [Oracle Java SE 26 — ByteBuffer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html): flip/position/remaining.
-- [Oracle Java SE 26 — SSLEngine](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLEngine.html): nếu cần TLS ứng dụng phi blocking.
-- [Oracle Java SE 17 — AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): đối chiếu với JDK 17 của các ví dụ.
-- [Oracle Java SE 7 — AsynchronousServerSocketChannel](https://docs.oracle.com/javase/7/docs/api/java/nio/channels/AsynchronousServerSocketChannel.html): xác nhận API đã có từ Java 7, hành vi hiện hành ưu tiên đối chiếu Java mới.
+- [Oracle Java SE 26 — SSLEngine](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLEngine.html): when non-blocking application TLS is needed.
+- [Oracle Java SE 17 — AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): cross-checked with JDK 17 for the examples.
+- [Oracle Java SE 7 — AsynchronousServerSocketChannel](https://docs.oracle.com/javase/7/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): confirms the API has existed since Java 7; current behavior prioritizes recent Java docs.
 
-**Tổng kết:** `AsynchronousServerSocketChannel` là một **TCP listener bất đồng bộ**. Bạn phải `bind` trước, sau đó dùng `accept()` hoặc `accept(attachment,handler)` để nhận một `AsynchronousSocketChannel` mới. **Một listener chỉ có tối đa một accept pending tại một thời điểm**, nhưng nhiều kết nối đã chấp nhận có thể cùng tồn tại và được xử lý riêng. Re-arm accept sau completion, quản lý client channel lifecycle, hiểu timeout chờ khác timeout I/O, và xây protocol, giới hạn, TLS/xác thực khi ứng dụng thực sự phục vụ mạng.
+**Summary:** `AsynchronousServerSocketChannel` is an **asynchronous TCP listener**. You must `bind` first, then use `accept()` or `accept(attachment,handler)` to receive a new `AsynchronousSocketChannel`. **A listener can have at most one pending accept at a time**, but multiple accepted connections can coexist and be handled independently. Re-arm accept after completion, manage client channel lifecycles, understand the difference between wait timeouts and I/O timeouts, and build framing protocols, limits, and TLS/authentication when actually serving a network.

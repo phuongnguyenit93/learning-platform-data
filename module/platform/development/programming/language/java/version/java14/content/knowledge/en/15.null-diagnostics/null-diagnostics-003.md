@@ -1,42 +1,42 @@
-# Phân biệt đối tượng null với phép lấy trường hoặc gọi phương thức — chẩn đoán NullPointerException
+# Distinguishing a Null Object from Field Reads or Method Calls — NullPointerException Diagnostics
 
-## Mục tiêu
+## Objectives
 
-Một ngoại lệ `NullPointerException` (NPE) không chỉ nói “ở đâu đó có `null`”. Để tìm đúng lỗi, cần xác định **tham chiếu nhận thao tác (*receiver*) nào bằng null** và **JVM đang cố đọc instance field hay gọi instance method nào** trên tham chiếu đó. Chủ đề này đặc biệt quan trọng với các biểu thức nhiều tầng, như `user.profile.city` và `user.profile().city().length()`: chỉ một dòng có thể chứa nhiều vị trí có khả năng phát sinh NPE.
+A `NullPointerException` (NPE) does not merely say "there is a `null` somewhere." To find the real bug, you need to determine **which target reference (*receiver*) is null** and **which instance field or instance method the JVM was trying to read or invoke** on that reference. This topic is especially important for multi-level expressions such as `user.profile.city` and `user.profile().city().length()`: a single line can contain multiple potential NPE sites.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt receiver null với field **có giá trị** null và method **trả về** null.
-2. Diễn giải các dạng thông điệp `Cannot read field ...` và `Cannot invoke ...` cùng phần `because ... is null` trong Helpful NullPointerExceptions.
-3. Xác định bước gây lỗi ở chuỗi truy cập nhiều tầng, không quy mọi lỗi cho object gốc hoặc field cuối.
-4. Phân biệt NPE do JVM tạo khi dereference với NPE được code chủ động ném hoặc qua `Objects.requireNonNull`.
-5. Sử dụng stack trace, debug từng giá trị trung gian, test ca biên và hợp đồng dữ liệu để sửa nguyên nhân chứ không chỉ bắt lỗi rồi bỏ qua.
-6. Biên dịch/chạy ví dụ Java 17+ có stdout ổn định và thử quan sát thông điệp chi tiết theo môi trường thực tế.
+1. Distinguish a null receiver from a field **whose value is** null and a method **that returns** null.
+2. Interpret message forms `Cannot read field ...` and `Cannot invoke ...` together with the `because ... is null` clause in Helpful NullPointerExceptions.
+3. Pinpoint the failing step in multi-level access chains without blaming every error on the root object or final field.
+4. Distinguish JVM-generated NPEs at dereference sites from NPEs explicitly thrown by code or via `Objects.requireNonNull`.
+5. Use stack traces, intermediate value debugging, edge-case tests, and data contracts to fix the root cause rather than merely catching and ignoring errors.
+6. Compile and run Java 17+ examples with stable stdout and observe detailed messages according to your actual environment.
 
-**Phiên bản:** Cơ chế Helpful NPE (JEP 358) được đưa vào Java 14, được HotSpot bật mặc định từ Java 15, và tiếp tục được hỗ trợ trong Java hiện đại. Các ví dụ ở đây dùng **JDK 17 trở lên**, không dùng API lỗi thời hay tính năng preview.
+**Version note:** The Helpful NPE mechanism (JEP 358) was introduced in Java 14, enabled by default in HotSpot starting in Java 15, and remains supported in modern Java. The examples here use **JDK 17 and later**, without deprecated APIs or preview features.
 
-## 1. Null không phải là đối tượng
+## 1. Null Is Not an Object
 
-Một biến kiểu tham chiếu có thể chứa `null`:
+A reference-type variable can hold `null`:
 
 ```java
 String name = null;
 ```
 
-Đoạn trên **hợp lệ**, không tự ném NPE. Điều kiện `name == null` cũng hợp lệ, và truyền giá trị null như một đối số không tự tạo NPE. NPE xuất hiện khi chương trình làm điều **cần một object thật**:
+The snippet above is **valid** and does not throw an NPE by itself. Checking `name == null` is also valid, and passing a null value as an argument does not automatically create an NPE. An NPE occurs when the program performs an action that **requires an actual object**:
 
 ```java
 String name = null;
-int n = name.length(); // NullPointerException: gọi method trên null.
+int n = name.length(); // NullPointerException: invoking a method on null.
 ```
 
-Các thao tác thường gặp có thể gây NPE là gọi instance method, đọc/ghi instance field, truy cập phần tử/độ dài mảng null, unbox wrapper null, và `throw` một reference null. Bài này tập trung vào hai hành vi đầu.
+Common operations that can cause an NPE include calling an instance method, reading/writing an instance field, accessing an element or length of a null array, unboxing a null wrapper, and `throw`ing a null reference. This lesson focuses on the first two behaviors.
 
-Một nguyên tắc cần giữ vững: **đọc được một giá trị null** khác với **cố đọc field hoặc gọi method trên chính giá trị null đó**.
+A principle to keep in mind: **reading a null value** is different from **trying to read a field or call a method on that null value itself**.
 
-## 2. Đọc field: receiver khác với giá trị được lưu
+## 2. Reading a Field: The Receiver Differs from the Stored Value
 
-Giả sử có các class sau (đây là khai báo minh họa, chưa có `main`):
+Suppose we have the following classes (these are illustrative declarations without `main`):
 
 ```java
 final class Profile {
@@ -54,52 +54,52 @@ final class User {
 }
 ```
 
-### Trường hợp A: receiver null, chưa đọc được field
+### Case A: Null receiver, field cannot be read yet
 
 ```java
 User user = null;
 Profile result = user.profile; // NPE.
 ```
 
-Ở đây `user` là **receiver** của phép lấy field `profile`. Vì `user == null`, JVM không có instance nào để đọc field; lỗi phát sinh ngay tại phép `user.profile`. Thông điệp Helpful NPE có thể nói `Cannot read field "profile" because ... is null`.
+Here `user` is the **receiver** of reading field `profile`. Because `user == null`, the JVM has no instance from which to read the field; the error occurs directly at `user.profile`. The Helpful NPE message may say `Cannot read field "profile" because ... is null`.
 
-Không được diễn giải rằng “`profile` có giá trị null”: chương trình **chưa từng đọc được field**. Object chứa field mới chính là phần thiếu.
+Do not interpret this as "`profile` has a null value": the program **never succeeded in reading the field**. The object holding the field is what is missing.
 
-### Trường hợp B: receiver tồn tại, field chứa null — đọc vẫn hợp lệ
-
-```java
-User user = new User(null);
-Profile result = user.profile; // Hợp lệ: result == null.
-```
-
-Lần này `user` là một instance thật. JVM đọc field `profile` thành công; giá trị trả về là `null`. **Đọc một field có giá trị null không phải NPE**, miễn là object chứa field không null.
-
-Nhưng nếu viết:
+### Case B: Receiver exists, field holds null — reading is still valid
 
 ```java
 User user = new User(null);
-String city = user.profile.city; // NPE khi đọc city.
+Profile result = user.profile; // Valid: result == null.
 ```
 
-Java thực hiện hai bước:
+This time `user` is a real instance. The JVM reads field `profile` successfully; the returned value is `null`. **Reading a field whose value is null is not an NPE**, as long as the enclosing object is non-null.
 
-1. Đọc `user.profile`: thành công, nhận `null`.
-2. Cố đọc `city` từ kết quả của bước 1: thất bại do **receiver của phép đọc thứ hai** là null.
+However, if you write:
 
-Khi có thông điệp chi tiết, phần thao tác có thể là `Cannot read field "city"` và nguyên nhân mô tả `user.profile` là null.
+```java
+User user = new User(null);
+String city = user.profile.city; // NPE when reading city.
+```
 
-### Trường hợp C: field cuối cùng null nhưng không dùng tiếp
+Java performs two steps:
+
+1. Read `user.profile`: succeeds, yields `null`.
+2. Attempt to read `city` from the result of step 1: fails because the **receiver of the second read** is null.
+
+When a detailed message is present, the operation part can be `Cannot read field "city"` and the reason describes `user.profile` as null.
+
+### Case C: Final field is null, but not dereferenced further
 
 ```java
 User user = new User(new Profile(null));
-String city = user.profile.city; // Hợp lệ: city == null.
+String city = user.profile.city; // Valid: city == null.
 ```
 
-Cả `user` và `user.profile` đều khác null nên phép lấy `city` thành công. Giá trị `city` là null. Nếu viết `city.length()` thì **lời gọi `length()` mới gây NPE**, không phải phép đọc field trước đó.
+Both `user` and `user.profile` are non-null, so reading `city` succeeds. The value of `city` is null. If you then write `city.length()`, **the `length()` call is what throws the NPE**, not the preceding field read.
 
-## 3. Gọi method: receiver null khác với method trả null
+## 3. Calling a Method: Null Receiver Differs from a Method Returning Null
 
-Bổ sung instance method sau bên trong `User`:
+Add the following instance method inside `User`:
 
 ```java
 Profile profile() {
@@ -107,69 +107,69 @@ Profile profile() {
 }
 ```
 
-### Receiver null: method chưa hề được chạy
+### Null receiver: the method never ran at all
 
 ```java
 User user = null;
 Profile result = user.profile(); // NPE.
 ```
 
-JVM muốn gọi instance method `profile()` nhưng receiver `user` null. Method body **không được thực thi**; thông điệp có thể bắt đầu bằng `Cannot invoke "User.profile()"`.
+The JVM tries to invoke instance method `profile()`, but receiver `user` is null. The method body **is never executed**; the message may start with `Cannot invoke "User.profile()"`.
 
-### Method chạy bình thường và trả null
-
-```java
-User user = new User(null);
-Profile result = user.profile(); // Hợp lệ: result == null.
-```
-
-Getter đã chạy, trả null theo giá trị của field. **Việc method trả null không tự động gây NPE**.
-
-Nếu tiếp tục:
+### Method runs normally and returns null
 
 ```java
 User user = new User(null);
-String city = user.profile().city(); // NPE ở lời gọi city().
+Profile result = user.profile(); // Valid: result == null.
 ```
 
-Bước `user.profile()` thành công và trả null; bước `.city()` tiếp theo cố gọi trên null và thất bại. Helpful NPE có thể giải thích rằng không thể invoke `Profile.city()` vì **return value của `User.profile()` là null**.
+The getter ran and returned null according to the field value. **A method returning null does not automatically cause an NPE**.
 
-### Một kết quả null ở cuối chuỗi
+If you continue:
+
+```java
+User user = new User(null);
+String city = user.profile().city(); // NPE at the city() call.
+```
+
+The `user.profile()` step succeeds and returns null; the subsequent `.city()` step tries to invoke on null and fails. A Helpful NPE can explain that `Profile.city()` cannot be invoked because **the return value of `User.profile()` is null**.
+
+### A null result at the end of a chain
 
 ```java
 User user = new User(new Profile(null));
-int n = user.profile().city().length(); // NPE tại length().
+int n = user.profile().city().length(); // NPE at length().
 ```
 
-Giả sử `Profile` có instance method `String city() { return city; }`. Khi đó `profile()` trả object hợp lệ, `city()` chạy và trả null, còn `length()` mới gây NPE. Câu `Cannot invoke "String.length()"` nói về **phép gọi đang bị chặn**, không khẳng định `city()` đã thất bại. Đó là lý do phải đọc thêm phần `because ...`.
+Suppose `Profile` has an instance method `String city() { return city; }`. Then `profile()` returns a valid object, `city()` runs and returns null, and `length()` causes the NPE. The phrase `Cannot invoke "String.length()"` talks about **the blocked invocation**, not claiming that `city()` failed. That is why you must also read the `because ...` part.
 
-## 4. Đọc thông điệp Helpful NPE thế nào?
+## 4. How to Read a Helpful NPE Message?
 
-Một Helpful NPE có thể nêu hai ý:
+A Helpful NPE can express two ideas:
 
 ```text
-Cannot <hành động không thể thực hiện> because <biểu thức nhận null> is null
+Cannot <action that could not be performed> because <expression yielding null> is null
 ```
 
-- **Cannot read field:** JVM đang muốn đọc một instance field nhưng receiver null.
-- **Cannot invoke:** JVM đang muốn gọi một instance method nhưng receiver null.
-- **because ... is null:** mô tả giá trị trung gian hoặc biểu thức đã đưa null vào receiver, có thể là biến, field hay return value của method.
+- **Cannot read field:** the JVM tried to read an instance field, but the receiver was null.
+- **Cannot invoke:** the JVM tried to call an instance method, but the receiver was null.
+- **because ... is null:** describes the intermediate value or expression that fed null into the receiver, which may be a variable, field, or method return value.
 
-| Dạng minh họa | Phép toán không thực hiện được | Cách điều tra |
+| Illustrative Form | Operation Blocked | What to Investigate |
 | --- | --- | --- |
-| `Cannot read field "profile"` | Đọc `.profile` | Object trước `.profile` có null không? |
-| `Cannot read field "city"` | Đọc `.city` | Kết quả trước `.city` có null không? |
-| `Cannot invoke "User.profile()"` | Gọi `profile()` | Receiver của getter có null không? |
-| `Cannot invoke "Profile.city()"` | Gọi `city()` | Getter trước đó có trả null không? |
-| `Cannot invoke "String.length()"` | Gọi `length()` | Chuỗi đến từ field/getter có null không? |
+| `Cannot read field "profile"` | Reading `.profile` | Is the object before `.profile` null? |
+| `Cannot read field "city"` | Reading `.city` | Is the result before `.city` null? |
+| `Cannot invoke "User.profile()"` | Calling `profile()` | Is the getter's receiver null? |
+| `Cannot invoke "Profile.city()"` | Calling `city()` | Did the preceding getter return null? |
+| `Cannot invoke "String.length()"` | Calling `length()` | Is the string from the field/getter null? |
 
-**Thông điệp ở bảng chỉ thể hiện hình dạng, không phải văn bản chính xác được bảo đảm trên mọi JVM.** JVM dựa vào bytecode để khôi phục đường tạo ra receiver null; nó không nhất thiết giữ nguyên cách viết biểu thức nguồn. Tên class có thể đầy đủ theo package, biến có thể hiện bằng ký hiệu như `<local1>` thay cho tên gốc.
+**The messages in the table illustrate shapes, not exact text guaranteed across all JVMs.** The JVM relies on bytecode to reconstruct the path that produced the null receiver; it does not necessarily preserve the exact source expression syntax. Class names may be package-qualified, and variables may appear as symbols such as `<local1>` instead of original names.
 
-Tính năng này bổ sung thông tin, không thay thế stack trace và phân tích giá trị thực. Nếu không có Helpful NPE message, quy tắc về `null` và cách sửa lỗi **vẫn không đổi**.
+This feature adds diagnostic information; it does not replace stack traces or actual value inspection. Even without a Helpful NPE message, the rules about `null` and how to fix the bug **remain unchanged**.
 
-## 5. Ví dụ chạy được trên Java 17+
+## 5. Runnable Example on Java 17+
 
-Lưu nguyên văn tệp **`NullReceiverDiagnosticsDemo.java`**:
+Save the file verbatim as **`NullReceiverDiagnosticsDemo.java`**:
 
 ```java
 import java.util.Objects;
@@ -263,14 +263,14 @@ public final class NullReceiverDiagnosticsDemo {
 }
 ```
 
-Lệnh chạy bằng JDK 17 trở lên:
+Commands to run on JDK 17 or later:
 
 ```bash
 javac --release 17 NullReceiverDiagnosticsDemo.java
 java NullReceiverDiagnosticsDemo
 ```
 
-**Stdout mong đợi**, không phụ thuộc cách JVM viết nội dung chi tiết của NPE:
+**Expected stdout**, independent of how the JVM formats detailed NPE content:
 
 ```text
 field value null = true
@@ -285,58 +285,58 @@ valid city = Hue
 validation = profile required
 ```
 
-**Giải thích các ca:**
+**Explanation of cases:**
 
-1. `missingUser` là null, nên `missingUser.profile` thất bại khi **đọc field** và `missingUser.profile()` thất bại khi **gọi instance method**; getter không được chạy trong ca thứ hai.
-2. `missingProfile` là object hợp lệ nhưng field `profile` null. Đọc field hoặc gọi getter độc lập đều thành công, trả null; **chỉ phép truy cập kế tiếp** đến `city` hoặc `city()` mới phát sinh NPE.
-3. `missingCity.profile` là object hợp lệ với field `city` null. `missingCity.profile.city` đọc được null; `.length()` tiếp theo mới bị lỗi.
-4. `valid.profile().city()` trả `"Hue"` không có exception.
-5. `Objects.requireNonNull(..., "profile required")` ném NPE với **message do code chủ động cung cấp**, khác trường hợp JVM tự giải thích dereference null.
-6. `expectNpe` ném `AssertionError` nếu một nhánh được cho là phải lỗi lại chạy xong; vì vậy `-> NPE` được in chỉ khi đã bắt đúng loại ngoại lệ.
+1. `missingUser` is null, so `missingUser.profile` fails when **reading a field** and `missingUser.profile()` fails when **calling an instance method**; the getter never runs in the second case.
+2. `missingProfile` is a valid object, but its `profile` field is null. Reading the field or calling the getter on its own succeeds and returns null; **only the subsequent access** to `city` or `city()` triggers an NPE.
+3. `missingCity.profile` is a valid object with a null `city` field. `missingCity.profile.city` reads null; the subsequent `.length()` fails.
+4. `valid.profile().city()` returns `"Hue"` without an exception.
+5. `Objects.requireNonNull(..., "profile required")` throws an NPE with a **message explicitly supplied by code**, distinct from the JVM explaining a null dereference.
+6. `expectNpe` throws `AssertionError` if a branch expected to fail finishes normally; thus `-> NPE` is printed only when the expected exception type is caught.
 
-Các biến `ignored` chỉ nhằm buộc Java đánh giá biểu thức và phát sinh lỗi ở đúng bước; compiler không cần sử dụng giá trị của chúng để code hợp lệ.
+The `ignored` variables only force Java to evaluate the expressions and trigger the error at the exact step; the compiler does not require using their values for the code to be valid.
 
-## 6. Quan sát chi tiết mà không phụ thuộc câu chữ
+## 6. Observing Details Without Relying on Exact Wording
 
-Chương trình chính chỉ in loại exception để stdout ổn định. Nếu cần đọc Helpful NPE thật, tạm thêm vào nhánh `catch (NullPointerException expected)` trong `expectNpe`:
+The main program prints only the exception category so stdout stays stable. If you want to read the actual Helpful NPE, temporarily add the following inside `catch (NullPointerException expected)` in `expectNpe`:
 
 ```java
 System.err.println(label + ": " + expected.getMessage());
 expected.printStackTrace(System.err);
 ```
 
-Đây là **hai câu lệnh minh họa cần đặt trong catch**, không phải chương trình độc lập. `getMessage()` có thể giải thích hành động bị lỗi và nguồn null; `printStackTrace()` cho biết tệp, method, dòng gây exception nếu thông tin cần thiết hiện diện.
+These are **two illustrative statements to place inside catch**, not a standalone program. `getMessage()` can explain the failing action and null source; `printStackTrace()` shows the file, method, and line that triggered the exception if the required metadata is present.
 
-Để cải thiện tên biến cục bộ trong thông điệp, biên dịch cùng thông tin debug:
+To improve local variable names in the message, compile with debug information:
 
 ```bash
 javac --release 17 -g NullReceiverDiagnosticsDemo.java
 java NullReceiverDiagnosticsDemo
 ```
 
-Theo công cụ `javac`, `-g` ghi thêm thông tin debug, bao gồm tên biến cục bộ. Không có thông tin này, JVM đôi khi chỉ mô tả slot như `<local1>`. Ngoài ra, `NullPointerException.getMessage()` **có thể là null** trong những trường hợp mà JVM không còn dữ liệu cần thiết (ví dụ NPE được deserialize).
+Per the `javac` tool, `-g` records extra debug information, including local variable names. Without this info, the JVM sometimes only describes a slot like `<local1>`. In addition, `NullPointerException.getMessage()` **can be null** in cases where the JVM no longer has the necessary data (for example, a deserialized NPE).
 
-**Không viết test nghiệp vụ so sánh chính xác `getMessage().equals(...)`:** message là chi tiết phụ thuộc JVM/compiler/runtime, không phải hợp đồng ứng dụng. Thay vào đó kiểm tra **loại ngoại lệ, kết quả và invariant**; thông điệp chi tiết dùng để debug.
+**Do not write business tests that compare exact `getMessage().equals(...)`:** the message is a JVM/compiler/runtime-dependent detail, not an application contract. Instead, test **exception type, outcomes, and invariants**; use the detailed message for debugging.
 
-### Cờ JVM hiện hành
+### Current JVM Flag
 
-Trên HotSpot hỗ trợ Helpful NPE, có tùy chọn:
+On HotSpot supporting Helpful NPEs, there is an option:
 
 ```bash
 java -XX:+ShowCodeDetailsInExceptionMessages NullReceiverDiagnosticsDemo
 ```
 
-Tùy chọn này **được bật mặc định từ Java 15** trong HotSpot và tiếp tục có trong JDK 17. Vì thế thông thường bạn không cần truyền cờ để chạy chương trình trên JDK 17+. Nếu môi trường tắt nó bằng `-XX:-ShowCodeDetailsInExceptionMessages`, bạn có thể không thấy nội dung chi tiết, nhưng **cùng dereference null vẫn gây NPE**.
+This option has been **enabled by default since Java 15** in HotSpot and continues in JDK 17. Therefore, you normally do not need to pass the flag when running programs on JDK 17+. If an environment disables it with `-XX:-ShowCodeDetailsInExceptionMessages`, you may not see detailed content, yet **the same null dereference still throws an NPE**.
 
-Java 14 là phiên bản đầu tiên giới thiệu tính năng nhưng cờ chi tiết **chưa bật mặc định** khi ra mắt. Thông tin lịch sử giúp hiểu vì sao log giữa các môi trường có thể khác; ví dụ bài này chỉ dùng cách chạy JDK 17+ hiện hành, không yêu cầu quay về một phiên bản cũ.
+Java 14 was the first release to introduce the feature, but the detail flag was **not enabled by default** at launch. This historical note helps explain why logs across environments may differ; the examples in this lesson use only current JDK 17+ invocations without requiring an older release.
 
-## 7. NPE do JVM phát sinh và NPE do code tự ném
+## 7. JVM-Generated NPEs vs. Code-Thrown NPEs
 
-So sánh ba đoạn minh họa độc lập:
+Compare three standalone illustrative snippets:
 
 ```java
 String name = null;
-int size = name.length(); // JVM tự ném NPE do receiver null.
+int size = name.length(); // JVM automatically throws NPE due to null receiver.
 ```
 
 ```java
@@ -351,28 +351,28 @@ String name = null;
 java.util.Objects.requireNonNull(name, "name is required");
 ```
 
-Bảng phân biệt:
+Comparison table:
 
-| Tình huống | Nguồn lỗi | Thông điệp |
+| Scenario | Error Source | Message |
 | --- | --- | --- |
-| `name.length()` với name null | JVM thất bại tại `invoke` | Có thể có Helpful NPE dạng `Cannot invoke` |
-| `user.profile` với user null | JVM thất bại tại `getfield` | Có thể có Helpful NPE dạng `Cannot read field` |
-| `throw new NullPointerException("...")` | Code chủ động ném | Message do code truyền vào |
-| `Objects.requireNonNull(x, "...")` | Kiểm tra tiền điều kiện chủ động | Message theo đối số được cung cấp |
+| `name.length()` with null `name` | JVM fails at `invoke` | May have Helpful NPE such as `Cannot invoke` |
+| `user.profile` with null `user` | JVM fails at `getfield` | May have Helpful NPE such as `Cannot read field` |
+| `throw new NullPointerException("...")` | Code explicitly throws | Message passed by code |
+| `Objects.requireNonNull(x, "...")` | Explicit precondition check | Message per provided argument |
 
-Cả bốn đều có thể ném cùng loại `NullPointerException`, nhưng không nên suy rằng một lỗi từ `requireNonNull` nhất thiết có một field read hay method invocation bị JVM từ chối ngay tại dòng đó.
+All four can throw the same `NullPointerException` type, but you should not assume an error from `requireNonNull` necessarily involves a field read or method invocation rejected by the JVM at that line.
 
-Ngược lại, nếu code **không** chủ động kiểm tra null, Helpful NPE giúp phát hiện nơi dereference xảy ra; cách sửa lâu dài thường là **không để null ngoài ý muốn truyền đến nơi đó**.
+Conversely, if code **does not** proactively check for null, Helpful NPEs help pinpoint where the dereference occurred; the long-term fix is usually **preventing unintended null values from reaching that site**.
 
-## 8. Phân tích chuỗi truy cập theo từng mắt xích
+## 8. Analyzing an Access Chain Link by Link
 
-Ví dụ (mã minh họa, giả định đã có class và instance fields tương ứng):
+Example (illustrative code, assuming the corresponding class and instance fields exist):
 
 ```java
 String city = order.customer.profile.address.city;
 ```
 
-Tách logic thành nhiều dòng:
+Split the logic across multiple lines:
 
 ```java
 Customer customer = order.customer;
@@ -381,63 +381,63 @@ Address address = profile.address;
 String city = address.city;
 ```
 
-- Nếu `order == null`: NPE khi đọc `order.customer`.
-- Nếu `order != null` nhưng `order.customer == null`: lần đọc đầu hợp lệ; NPE ở `customer.profile`.
-- Nếu `profile == null`: NPE ở `profile.address`.
-- Nếu `address == null`: NPE ở `address.city`.
-- Nếu `address` khác null nhưng `address.city == null`: phép đọc cuối **hợp lệ** và biến `city` nhận null; NPE có thể xuất hiện ở lần dereference kế tiếp như `city.length()`.
+- If `order == null`: NPE when reading `order.customer`.
+- If `order != null` but `order.customer == null`: first read succeeds; NPE at `customer.profile`.
+- If `profile == null`: NPE at `profile.address`.
+- If `address == null`: NPE at `address.city`.
+- If `address` is non-null but `address.city == null`: the final read **succeeds** and variable `city` receives null; an NPE may occur at a subsequent dereference like `city.length()`.
 
-Với chuỗi method:
+With a method chain:
 
 ```java
 String upper = order.customer().city().toUpperCase();
 ```
 
-Hãy xác định từng receiver và kết quả trước khi kết luận. `customer()` có thể hoàn thành thành công rồi trả null, khiến `city()` bị chặn. `city()` cũng có thể chạy thành công rồi trả null, khiến `toUpperCase()` bị chặn.
+Identify each receiver and return value before drawing conclusions. `customer()` might complete successfully and return null, blocking `city()`. `city()` might also execute successfully and return null, blocking `toUpperCase()`.
 
-**Cẩn thận hơn:** Nếu chính **thân method** ném NPE (ví dụ khi gọi một field nội bộ), stack trace có thể chỉ vào dòng bên trong method, không phải một receiver null ở caller. Đừng xem toàn bộ NPE trên dòng có `method()` đều là lỗi gọi method trên null.
+**Be even more careful:** if the **method body itself** throws an NPE (for example, when accessing an internal field), the stack trace may point to a line inside the method, not a null receiver at the caller. Do not treat every NPE on a line containing `method()` as calling a method on null.
 
-## 9. Các trường hợp và quy tắc đặc biệt
+## 9. Special Cases and Rules
 
-### Field null không lỗi khi chỉ đọc
-
-```java
-User u = new User(null);
-Profile p = u.profile; // Hợp lệ: p nhận null.
-```
-
-### Receiver null gây lỗi khi lấy instance field
-
-```java
-User u = null;
-Profile p = u.profile; // NPE ngay ở việc đọc field.
-```
-
-### Getter trả null không tự gây lỗi
+### A null field does not fail when merely read
 
 ```java
 User u = new User(null);
-Profile p = u.profile(); // Hợp lệ: getter trả null.
+Profile p = u.profile; // Valid: p receives null.
 ```
 
-### Receiver null làm lời gọi instance method thất bại
+### A null receiver fails when reading an instance field
 
 ```java
 User u = null;
-Profile p = u.profile(); // NPE: không thể invoke.
+Profile p = u.profile; // NPE right at the field read.
 ```
 
-Bốn đoạn độc lập này không nên ghép nguyên xi vào một scope với nhiều biến `u` trùng tên.
+### A getter returning null does not fail by itself
 
-**Ngoại lệ quan trọng khi mô tả “gọi trên null”:** `static field` và `static method` không phụ thuộc một instance, nên truy cập static member qua một biến có giá trị null không nhất thiết gây NPE từ chính phép truy cập static đó. Tuy nhiên, cách viết này dễ gây nhầm và không nên dùng. Hãy ưu tiên `ClassName.staticMember`. Toàn bộ phân tích về null receiver trong bài áp dụng cụ thể cho **instance fields và instance methods**.
+```java
+User u = new User(null);
+Profile p = u.profile(); // Valid: getter returns null.
+```
 
-Ngoài ra, việc gọi một constructor như `new User(null)` có thể hợp lệ hoặc bị từ chối tùy validation của class. Bản thân tham số null không phải là phép dereference.
+### A null receiver makes an instance method call fail
 
-## 10. Phòng ngừa theo hợp đồng dữ liệu
+```java
+User u = null;
+Profile p = u.profile(); // NPE: cannot invoke.
+```
 
-### Đầu vào bắt buộc: từ chối sớm
+These four standalone snippets should not be pasted verbatim into a single scope with duplicate `u` variable declarations.
 
-Nếu `name` là tham số bắt buộc:
+**Important exception when describing "calling on null":** `static field` and `static method` members do not depend on an instance, so accessing a static member through a null variable does not necessarily throw an NPE from that static access itself. However, this style is misleading and should be avoided. Prefer `ClassName.staticMember`. All null-receiver analysis in this lesson applies specifically to **instance fields and instance methods**.
+
+Additionally, calling a constructor like `new User(null)` may be valid or rejected depending on the class's validation. A null argument itself is not a dereference.
+
+## 10. Prevention Based on Data Contracts
+
+### Required input: reject early
+
+If `name` is a required parameter:
 
 ```java
 static String normalizeName(String name) {
@@ -446,9 +446,9 @@ static String normalizeName(String name) {
 }
 ```
 
-Đây là **một method minh họa**, cần đặt trong một class để biên dịch. Kiểm tra ở ranh giới tạo lỗi sớm hơn, có message rõ hơn; không chờ NPE xảy ra tại một lời gọi `length()` hoặc `strip()` xa nguồn dữ liệu.
+This is an **illustrative method** and must be placed inside a class to compile. Checking at the boundary fails earlier and produces a clearer message; do not wait for an NPE at a `length()` or `strip()` call far from the data source.
 
-### Đầu vào được phép thiếu: xử lý có chủ đích
+### Input allowed to be missing: handle intentionally
 
 ```java
 static String cityOrUnknown(User user) {
@@ -460,55 +460,55 @@ static String cityOrUnknown(User user) {
 }
 ```
 
-Đoạn này giả định các class từ ví dụ ở trên. Chỉ dùng giá trị mặc định `UNKNOWN` khi contract thực sự cho phép thiếu thông tin. Nếu city là bắt buộc, âm thầm thay bằng mặc định có thể che lỗi upstream.
+This snippet assumes the classes from the example above. Only use a default value like `UNKNOWN` when the contract truly allows missing data. If `city` is required, silently substituting a default can mask upstream bugs.
 
-### Optional trong API phù hợp
+### `Optional` in Appropriate APIs
 
-Nếu một method **có thể không tìm thấy kết quả** theo thiết kế, cân nhắc trả `Optional<Profile>` và để caller xử lý vắng mặt bằng `map`/`orElse` hoặc các thao tác thích hợp. Không cần thay tất cả field và tham số bằng `Optional`. Nên quy định rõ method có trả null hay không và nhất quán qua các đường thực thi.
+If a method **may legitimately find no result** by design, consider returning `Optional<Profile>` and letting the caller handle absence via `map`/`orElse` or appropriate operations. There is no need to replace every field and parameter with `Optional`. Specify clearly whether a method may return null and stay consistent across execution paths.
 
-### Giảm chuỗi dereference dài trong luồng nghiệp vụ
+### Reducing Long Dereference Chains in Business Flows
 
-Việc tách `user.profile().city()` thành biến trung gian không tự sửa null, nhưng giúp debug và validation dễ đọc. Đặt kiểm tra null ở **nơi nhận dữ liệu hoặc khởi tạo object** nếu đó là invariant; chỉ kiểm tra tại nơi sử dụng khi chính miền nghiệp vụ cho phép thiếu ở đó.
+Splitting `user.profile().city()` into intermediate variables does not fix null by itself, but makes debugging and validation easier to read. Place null checks **where data is received or objects are constructed** if it is an invariant; only check at the point of use when the business domain itself permits absence there.
 
-## 11. Quy trình debug thực tế
+## 11. Practical Debugging Workflow
 
-1. **Lấy stack trace**, xác định file, method và dòng Java bị lỗi.
-2. **Đọc hành động** trong message nếu có: `Cannot read field` hay `Cannot invoke`? Nếu không có message chi tiết, vẫn có thể chia biểu thức nguồn.
-3. **Xác định receiver của bước thất bại**, không chỉ tìm một trường có tên giống từ trong message.
-4. **Theo vết nguồn null**: tham số truyền vào, field chưa khởi tạo, getter trả null, kết quả truy vấn thiếu, race condition, hoặc đường logic không xử lý dữ liệu vắng mặt.
-5. **Phân biệt NPE implicit/explicit**: `Objects.requireNonNull` đã đưa ra tiền điều kiện; đừng cố đọc nó như một thông điệp bytecode cho method invocation.
-6. **Tách chuỗi phức tạp** thành các biến trung gian khi cần, hoặc dùng debugger để xem từng bước.
-7. **Kiểm tra phiên bản JVM và flags** nếu một môi trường có Helpful NPE, môi trường khác không; `javac -g` có thể tăng khả năng hiển thị tên biến.
-8. **Viết test hồi quy** cho null ở biến gốc, null field trung gian, method trả null, null ở dữ liệu cuối cùng, và đường dữ liệu đầy đủ.
-9. **Không log thông tin nhạy cảm** khi in toàn bộ object hoặc tham số, dù debugging cần chi tiết; ưu tiên đường field và thông tin không bí mật.
-10. **Sửa nguyên nhân upstream** thay vì `catch (NullPointerException)` trên diện rộng rồi bỏ qua. Một NPE là dấu hiệu không thỏa contract hoặc thiếu xử lý trường hợp vắng mặt.
+1. **Get the stack trace** and identify the failing Java file, method, and line.
+2. **Read the action** in the message if present: `Cannot read field` or `Cannot invoke`? Even without a detailed message, you can still break down the source expression.
+3. **Identify the receiver of the failing step**, rather than just looking for any field matching a word in the message.
+4. **Trace back the null source**: passed argument, uninitialized field, getter returning null, missing query result, race condition, or logic path not handling absent data.
+5. **Distinguish implicit vs. explicit NPEs**: `Objects.requireNonNull` already raised a precondition error; do not try to read it as a bytecode message for a method invocation.
+6. **Split complex chains** into intermediate variables when needed, or use a debugger to inspect each step.
+7. **Check JVM version and flags** if one environment shows Helpful NPEs and another does not; `javac -g` can increase variable name visibility.
+8. **Write regression tests** for null root variable, null intermediate field, method returning null, null final data, and full-data paths.
+9. **Do not log sensitive information** when printing whole objects or arguments, even when debugging needs detail; prefer field paths and non-secret info.
+10. **Fix the upstream cause** instead of broadly `catch (NullPointerException)` and ignoring it. An NPE signals a broken contract or unhandled absence case.
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Tạo mô hình ba cấp `Order`, `Customer`, `Address`; `Address` có `String city`. Viết cả cách lấy field và getter.
+Create a three-level model `Order`, `Customer`, `Address`; `Address` has `String city`. Provide both field access and getters.
 
-**Phần A:**
+**Part A:**
 
-- `Order order = null`, thử đọc `order.customer`.
-- `order` khác null nhưng `customer` null, thử đọc `order.customer` rồi `order.customer.address`.
-- `Customer` khác null nhưng `address` null, thử đọc `customer.address` rồi `customer.address.city`.
-- `Address` khác null nhưng `city` null, thử đọc `address.city` rồi `city.length()`.
-- `customer()` trả null, sau đó thử `order.customer().address()`.
+- `Order order = null`, try reading `order.customer`.
+- `order` non-null but `customer` null, try reading `order.customer` then `order.customer.address`.
+- `Customer` non-null but `address` null, try reading `customer.address` then `customer.address.city`.
+- `Address` non-null but `city` null, try reading `address.city` then `city.length()`.
+- `customer()` returns null, then try `order.customer().address()`.
 
-Với mỗi ca, ghi **receiver null là gì, thao tác không thực hiện được là đọc field hay gọi method, và bước nào trả null bình thường trước đó**.
+For each case, note **what the null receiver is, whether the blocked operation is a field read or a method call, and which prior step returned null normally**.
 
-**Phần B:** Viết `String requireCity(Order order)`: dùng `Objects.requireNonNull` để từ chối giá trị bắt buộc ở mỗi tầng, kèm message riêng, và chỉ trả chuỗi khi đầy đủ. Viết thêm `String cityOrUnknown(Order order)` nếu business contract cho phép missing city.
+**Part B:** Write `String requireCity(Order order)`: use `Objects.requireNonNull` to reject required values at each level with distinct messages, returning the string only when complete. Also write `String cityOrUnknown(Order order)` if the business contract allows missing city.
 
-**Phần C:** Chạy với `javac --release 17 -g` và bản không có `-g`, tạm in `getMessage()` và `printStackTrace()`. Quan sát thông tin tên biến (nếu có) nhưng **không** kiểm tra bằng message cố định; dùng exception type và hành vi làm test chính.
+**Part C:** Run with `javac --release 17 -g` and without `-g`, temporarily printing `getMessage()` and `printStackTrace()`. Observe variable name information (if available) but **do not** assert against fixed messages; use exception type and behavior as your primary tests.
 
-**Tiêu chí đạt:** Chỉ ra được khác biệt giữa “**lấy được null**” và “**dùng null làm receiver**”, phân tích đúng mắt xích trong chuỗi biểu thức, và đặt kiểm tra null tại nơi phù hợp với hợp đồng dữ liệu.
+**Success criteria:** Demonstrate the difference between "**receiving null**" and "**using null as a receiver**", accurately analyze each link in an expression chain, and place null checks where they match the data contract.
 
-## Tài liệu tham khảo
+## References
 
-- [OpenJDK JEP 358 — Helpful NullPointerExceptions](https://openjdk.org/jeps/358): thiết kế tính năng được đưa vào Java 14.
-- [Oracle Java SE 17 — NullPointerException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NullPointerException.html): trường hợp phát sinh NPE và giới hạn của `getMessage()`.
-- [Oracle Java SE 17 — java command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): tùy chọn `-XX:+ShowCodeDetailsInExceptionMessages`.
-- [Oracle Java SE 26 — javac command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): tùy chọn `-g`, `-g:vars`.
-- [Oracle JDK 15 Release Notes](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): thời điểm Helpful NPE được bật mặc định.
+- [OpenJDK JEP 358 — Helpful NullPointerExceptions](https://openjdk.org/jeps/358): design of the feature introduced in Java 14.
+- [Oracle Java SE 17 — NullPointerException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NullPointerException.html): cases throwing NPE and limitations of `getMessage()`.
+- [Oracle Java SE 17 — java command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `-XX:+ShowCodeDetailsInExceptionMessages` option.
+- [Oracle Java SE 26 — javac command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `-g`, `-g:vars` options.
+- [Oracle JDK 15 Release Notes](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): when Helpful NPEs became enabled by default.
 
-**Ghi nhớ:** Một field chứa `null` vẫn có thể được đọc thành công, và một method có thể trả `null` mà không gây NPE. NPE xuất hiện khi Java cố **đọc instance field hoặc gọi instance method trên receiver null**. Helpful NPE nói rõ thao tác nào thất bại; bạn vẫn cần xem luồng tạo ra null để sửa lỗi tận gốc.
+**Key takeaway:** A field containing `null` can still be read successfully, and a method can return `null` without causing an NPE. An NPE appears when Java tries to **read an instance field or invoke an instance method on a null receiver**. Helpful NPEs state clearly which operation failed; you still need to examine the flow that produced null to fix the bug at its root.

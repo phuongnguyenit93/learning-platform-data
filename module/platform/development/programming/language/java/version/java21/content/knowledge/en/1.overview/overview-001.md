@@ -1,102 +1,102 @@
-# Vị trí của Java 21 trong nền tảng Java được duy trì hiện nay
+# Position of Java 21 in the Currently Maintained Java Platform
 
-**Ngày chốt thông tin: 16/11/2026.** Vòng đời hỗ trợ và điều kiện sử dụng phụ thuộc vào nhà cung cấp bản phân phối JDK. Các mốc của Oracle trong bài được ghi rõ là mốc của Oracle, không phải cam kết chung cho mọi JDK.
+**Information cutoff date: November 16, 2026.** Support lifecycles and terms of use depend on the JDK distribution vendor. Oracle milestones cited in this article are explicitly noted as Oracle's milestones, not a universal commitment across all JDKs.
 
-Java 21 được Oracle xếp vào nhóm **Long-Term Support (LTS)** của nền tảng Java SE và phát hành ngày 19/09/2023. Đến tháng 11/2026, Java 21 vẫn là một nhánh LTS đang được duy trì và phù hợp làm nền tảng cho nhiều ứng dụng đang chạy trong môi trường thực tế. Tuy nhiên, Java 21 không còn là LTS mới nhất: Java 25 là LTS mới nhất, còn Java 27 là bản phát hành tính năng mới nhất.
+Java 21 is classified by Oracle as a **Long-Term Support (LTS)** release of the Java SE platform and was released on September 19, 2023. As of November 2026, Java 21 remains an actively maintained LTS branch and is suitable as a foundation for many applications running in production environments. However, Java 21 is no longer the latest LTS: Java 25 is the latest LTS, and Java 27 is the latest feature release.
 
-Muốn xác định đúng vị trí của Java 21, cần phân biệt phiên bản Java, bộ JDK được nhà cung cấp phát hành và chính sách hỗ trợ của nhà cung cấp đó. Ba khái niệm này liên quan với nhau nhưng không đồng nghĩa.
+To accurately determine Java 21's position, it is necessary to distinguish between the Java version, the JDK distribution released by a vendor, and that vendor's support policy. These three concepts are related, but they are not synonymous.
 
-## 1. Java 21 nằm ở đâu trong nền tảng Java?
+## 1. Where Does Java 21 Sit in the Java Platform?
 
-Java SE (Java Platform, Standard Edition) quy định ngôn ngữ Java, máy ảo Java (JVM), các thư viện chuẩn và những thành phần nền tảng mà ứng dụng Java sử dụng. Mỗi phiên bản Java SE xác định một mức ngôn ngữ, tập API và hành vi nền tảng tương ứng.
+Java SE (Java Platform, Standard Edition) specifies the Java language, the Java Virtual Machine (JVM), the standard libraries, and the core platform components used by Java applications. Each Java SE version defines a corresponding language level, API set, and platform behavior.
 
-JDK (Java Development Kit) là bộ công cụ để phát triển và chạy ứng dụng Java. Một bản JDK thông thường có trình biên dịch `javac`, JVM, thư viện chuẩn và các công cụ phục vụ chẩn đoán, đóng gói hoặc quản trị ứng dụng. Vì vậy, khi nói một dự án sử dụng Java 21, thông thường có nghĩa là dự án được biên dịch và/hoặc chạy trên JDK tương thích với Java SE 21.
+The JDK (Java Development Kit) is the toolkit for developing and running Java applications. A typical JDK includes the `javac` compiler, the JVM, the standard libraries, and tools for diagnostics, packaging, or application management. Therefore, saying a project uses Java 21 usually means the project is compiled and/or run on a JDK compatible with Java SE 21.
 
-Số phiên bản cũng có hai mức thường gặp:
+Version numbers also have two commonly encountered levels:
 
-- **Java 21** chỉ dòng phát hành chính, xác định mức tương thích của ngôn ngữ và nền tảng.
-- **Java 21.0.x** chỉ các bản cập nhật trong cùng dòng 21. Những bản cập nhật này có thể chứa bản vá bảo mật, sửa lỗi và cải thiện độ ổn định; chúng không phải một phiên bản tính năng mới như Java 22 hay Java 25.
+- **Java 21** refers to the major release line, defining the compatibility level of the language and platform.
+- **Java 21.0.x** refers to update releases within the same 21 line. These updates may include security patches, bug fixes, and stability improvements; they are not new feature releases like Java 22 or Java 25.
 
-Oracle JDK, Oracle OpenJDK, Eclipse Temurin, Amazon Corretto và các bản phân phối JDK khác có thể cùng triển khai Java 21 nhưng có lịch cập nhật, thời hạn hỗ trợ, điều khoản sử dụng và dịch vụ hỗ trợ riêng. Do đó, chỉ biết ứng dụng chạy Java 21 là chưa đủ để kết luận ứng dụng đang được nhà cung cấp nào hỗ trợ hoặc được phép sử dụng theo điều khoản nào.
+Oracle JDK, Oracle OpenJDK, Eclipse Temurin, Amazon Corretto, and other JDK distributions can all implement Java 21 while having their own update schedules, support durations, terms of use, and support services. Therefore, knowing only that an application runs on Java 21 is not enough to conclude which vendor supports the application or under which terms it is permitted to be used.
 
-## 2. Java 21 trong chu kỳ phát hành hiện nay
+## 2. Java 21 in the Current Release Cadence
 
-Java sử dụng chu kỳ phát hành tính năng khoảng sáu tháng, thường vào tháng 3 và tháng 9. Mỗi bản phát hành mang đến các thay đổi về ngôn ngữ, JVM, thư viện, hiệu năng, bảo mật và công cụ. Cách phát hành đều đặn này giúp các cải tiến được đưa đến người dùng theo từng đợt nhỏ hơn.
+Java uses a feature release cadence of approximately six months, typically in March and September. Each release brings changes to the language, JVM, libraries, performance, security, and tools. This regular release model delivers improvements to users in smaller increments.
 
-LTS là nhãn về thời gian duy trì và hỗ trợ của một nhà cung cấp JDK. Nhà cung cấp xác định phiên bản nào được xem là LTS và công bố thời hạn cập nhật tương ứng. Theo lộ trình Java SE của Oracle, các bản 8, 11, 17, 21 và 25 là LTS; Oracle dự kiến chọn một bản LTS mỗi hai năm. Đây là chính sách được Oracle công bố, không nên mặc định áp dụng cho mọi nhà cung cấp.
+LTS is a label describing the maintenance and support duration provided by a JDK vendor. The vendor determines which versions are considered LTS and publishes the corresponding update timelines. According to Oracle's Java SE roadmap, releases 8, 11, 17, 21, and 25 are LTS; Oracle plans to designate one LTS release every two years. This is a policy published by Oracle and should not be assumed to apply by default to every vendor.
 
-Tại thời điểm 16/11/2026, các mốc gần Java 21 như sau:
+As of November 16, 2026, the milestones around Java 21 are as follows:
 
-| Phiên bản | Ngày phát hành | Phân loại | Vị trí hiện tại |
+| Version | Release Date | Classification | Current Position |
 |---|---|---|---|
-| Java 21 | 19/09/2023 | LTS | Nhánh LTS vẫn được duy trì |
-| Java 25 | 16/09/2025 | LTS | LTS mới nhất |
-| Java 27 | 15/09/2026 | Bản phát hành tính năng, không phải LTS theo lộ trình Oracle | Bản phát hành tính năng mới nhất |
+| Java 21 | 19/09/2023 | LTS | Maintained LTS branch |
+| Java 25 | 16/09/2025 | LTS | Latest LTS |
+| Java 27 | 15/09/2026 | Feature release, not LTS per Oracle's roadmap | Latest feature release |
 
-Như vậy, Java 21 đã qua hai năm kể từ khi phát hành nhưng vẫn thuộc nhóm phiên bản LTS. Java 25 là lựa chọn LTS mới hơn, còn Java 27 phù hợp với tổ chức muốn tiếp cận các cải tiến mới và có khả năng theo sát chu kỳ nâng cấp nhanh hơn. Theo lộ trình Oracle được công bố hiện nay, Java 29 là bản LTS dự kiến tiếp theo vào tháng 9/2027; mốc dự kiến có thể thay đổi.
+Thus, more than two years have passed since Java 21's release, yet it still belongs to the LTS group. Java 25 is the newer LTS option, while Java 27 is suitable for organizations that want access to newer improvements and are able to follow a faster upgrade cycle. According to Oracle's currently published roadmap, Java 29 is the next planned LTS in September 2027; planned dates are subject to change.
 
-## 3. Java 21 còn được hỗ trợ đến khi nào?
+## 3. How Long Will Java 21 Continue to Be Supported?
 
-Không có một ngày kết thúc hỗ trợ duy nhất áp dụng cho mọi bản phân phối Java 21. Cần tra cứu lịch hỗ trợ của đúng nhà cung cấp mà hệ thống đang sử dụng, đồng thời phân biệt cập nhật công khai, hỗ trợ thương mại và điều khoản cấp phép.
+There is no single end-of-support date that applies to every Java 21 distribution. You need to look up the support schedule of the exact vendor your system uses, while also distinguishing between public updates, commercial support, and licensing terms.
 
-Theo **Oracle Java SE Support Roadmap**, được cập nhật ngày 20/10/2026, các mốc dành cho Oracle Java SE 21 là:
+According to the **Oracle Java SE Support Roadmap**, updated on October 20, 2026, the milestones for Oracle Java SE 21 are:
 
-| Hình thức hỗ trợ của Oracle | Mốc công bố cho Java 21 |
+| Oracle Support Tier | Published Milestone for Java 21 |
 |---|---|
-| Premier Support | Đến tháng 09/2028 |
-| Extended Support | Đến tháng 09/2031 |
+| Premier Support | Until September 2028 |
+| Extended Support | Until September 2031 |
 
-Các mốc trên thuộc lộ trình sản phẩm và chính sách hỗ trợ của Oracle; chúng không tự động bảo đảm rằng mọi người dùng Oracle JDK đều nhận được cùng quyền lợi hoặc mọi bản phân phối OpenJDK đều có thời hạn giống nhau. Khi triển khai thực tế, cần kiểm tra hợp đồng, quyền hỗ trợ và lịch cập nhật của nhà cung cấp đang chọn.
+These milestones belong to Oracle's product roadmap and support policy; they do not automatically guarantee that every Oracle JDK user receives the same entitlements or that every OpenJDK distribution has the same timelines. In real-world deployments, you must verify the contract, support entitlements, and update schedule of the chosen vendor.
 
-Điều khoản sử dụng cũng cần được xem xét riêng. Theo lộ trình Oracle cập nhật ngày 20/10/2026, các bản cập nhật Oracle JDK 21 phát hành từ ngày này được cung cấp theo Java SE OTN License. Oracle nêu rõ giấy phép này miễn phí cho các mục đích Personal, Development và các trường hợp người dùng khác được phép theo điều khoản; phạm vi sử dụng cụ thể cần được đối chiếu với giấy phép và hợp đồng tương ứng. Thông tin này chỉ nói về Oracle JDK, không quyết định giấy phép của các bản phân phối JDK khác.
+Terms of use must also be reviewed separately. According to Oracle's roadmap updated on October 20, 2026, Oracle JDK 21 updates released from that date onward are provided under the Java SE OTN License. Oracle states that this license is free for Personal, Development, and other permitted use cases under its terms; the exact scope of permitted use must be checked against the corresponding license and contract. This information applies only to Oracle JDK and does not govern the licensing of other JDK distributions.
 
-Vì vậy, hai câu hỏi cần được trả lời độc lập khi vận hành Java 21 là:
+Therefore, two independent questions must be answered when operating Java 21:
 
-1. Nhà cung cấp còn phát hành bản vá và cam kết hỗ trợ cho bản JDK đang dùng đến thời điểm nào?
-2. Điều khoản của chính bản phân phối đó có cho phép mục đích sử dụng và cách triển khai của tổ chức hay không?
+1. Until when does the vendor continue to release patches and commit support for the JDK in use?
+2. Do the terms of that specific distribution permit the organization's intended use and deployment model?
 
-## 4. Vì sao Java 21 vẫn là một nền tảng phù hợp?
+## 4. Why Java 21 Remains a Suitable Platform
 
-Giá trị của Java 21 không chỉ nằm ở nhãn LTS. Phiên bản này đã đưa nhiều cải tiến quan trọng vào nền tảng chuẩn, giúp ứng dụng có thể sử dụng các khả năng hiện đại mà không cần dựa vào tính năng thử nghiệm.
+The value of Java 21 does not lie solely in its LTS label. This release brought many important improvements into the standard platform, enabling applications to use modern capabilities without relying on experimental features.
 
-Một số ví dụ tiêu biểu đã trở thành tính năng chính thức trong Java 21:
+Notable examples that became final features in Java 21 include:
 
-- **Virtual Threads (JEP 444):** cung cấp luồng nhẹ do runtime quản lý, giúp ứng dụng xử lý nhiều tác vụ đồng thời, đặc biệt hữu ích với các tác vụ thường xuyên chờ I/O. Virtual Threads không tự làm cho mọi tác vụ nhanh hơn; hiệu quả phụ thuộc vào đặc điểm tải và cách ứng dụng sử dụng tài nguyên.
-- **Record Patterns (JEP 440):** cho phép phân rã giá trị của `record` trực tiếp trong mẫu, giúp biểu diễn và xử lý dữ liệu rõ ràng hơn.
-- **Pattern Matching for switch (JEP 441):** mở rộng `switch` để kiểm tra kiểu và xử lý các trường hợp theo mẫu, đồng thời hỗ trợ trình biên dịch kiểm tra tính đầy đủ của các nhánh trong những trường hợp phù hợp.
-- **Sequenced Collections (JEP 431):** bổ sung các giao diện thống nhất cho collection có thứ tự, giúp truy cập phần tử đầu, cuối và đảo thứ tự nhất quán hơn.
-- **Generational ZGC (JEP 439):** bổ sung cách quản lý vùng nhớ theo thế hệ cho ZGC nhằm cải thiện hiệu quả thu gom rác trong những tình huống phù hợp.
+- **Virtual Threads (JEP 444):** provides lightweight threads managed by the runtime, helping applications handle many concurrent tasks, especially useful for tasks that frequently wait on I/O. Virtual Threads do not automatically make every task faster; effectiveness depends on workload characteristics and how the application uses resources.
+- **Record Patterns (JEP 440):** allows deconstructing `record` values directly within patterns, making data representation and processing clearer.
+- **Pattern Matching for switch (JEP 441):** extends `switch` to test types and handle cases by pattern, while enabling compiler exhaustiveness checking in appropriate cases.
+- **Sequenced Collections (JEP 431):** adds unified interfaces for collections with a defined encounter order, making access to first and last elements and reversing order more consistent.
+- **Generational ZGC (JEP 439):** adds generational memory management to ZGC to improve garbage collection efficiency in suitable scenarios.
 
-Các ví dụ trên cho thấy Java 21 là một nền tảng đủ mới để xây dựng ứng dụng hiện đại, đồng thời có thời gian tồn tại dài hơn các bản phát hành tính năng thông thường. Khi dùng Java 21 làm chuẩn dự án, nên ưu tiên những tính năng đã được hoàn thiện trong đặc tả. Tính năng preview hoặc incubator có vòng đời thử nghiệm riêng và không nên được xem là một phần ổn định của nền tảng chỉ vì chúng từng xuất hiện trong một bản JDK.
+These examples show that Java 21 is modern enough to build contemporary applications while having a longer lifespan than ordinary feature releases. When standardizing a project on Java 21, you should prioritize features finalized in the specification. Preview or incubator features have their own experimental lifecycle and should not be treated as a stable part of the platform simply because they appeared in a JDK release.
 
-## 5. Khi nào nên tiếp tục dùng Java 21, và khi nào nên nâng cấp?
+## 5. When to Stay on Java 21, and When to Upgrade
 
-**Tiếp tục dùng Java 21** là lựa chọn hợp lý khi ứng dụng đang vận hành ổn định, nhà cung cấp vẫn phát hành bản vá phù hợp, framework và thư viện đang sử dụng hỗ trợ tốt Java 21, đồng thời tổ chức có kế hoạch nâng cấp rõ ràng. Với hệ thống sản xuất, một nhánh LTS có thể giúp giảm tần suất thay đổi nền tảng và tạo khoảng thời gian đủ dài để kiểm thử, triển khai và vận hành.
+**Continuing to use Java 21** is a reasonable choice when the application runs stably, the vendor still provides appropriate patches, the frameworks and libraries in use support Java 21 well, and the organization has a clear upgrade plan. For production systems, an LTS branch can reduce the frequency of platform changes and provide enough time for testing, deployment, and operations.
 
-**Cân nhắc Java 25** khi bắt đầu dự án mới hoặc lên kế hoạch nâng cấp dài hạn. Đây là LTS mới nhất tại thời điểm bài viết. Trước khi chuyển đổi, cần xác nhận phiên bản framework, thư viện, plugin build, công cụ giám sát, thư viện native và môi trường triển khai đều tương thích.
+**Consider Java 25** when starting a new project or planning a long-term upgrade. It is the latest LTS at the time of writing. Before migrating, verify that framework versions, libraries, build plugins, monitoring tools, native libraries, and deployment environments are all compatible.
 
-**Cân nhắc Java 27** khi dự án cần các cải tiến mới và đội ngũ có khả năng nâng cấp theo chu kỳ phát hành ngắn. Vì đây là bản phát hành tính năng không phải LTS theo lộ trình Oracle, cần có kế hoạch chuyển sang bản tiếp theo trước khi hết thời gian cập nhật của nhà cung cấp.
+**Consider Java 27** when a project needs recent improvements and the team can upgrade on a short release cycle. Because this is a feature release rather than an LTS under Oracle's roadmap, you need a plan to move to the next release before vendor updates end.
 
-Không nên chọn phiên bản chỉ dựa vào số lớn hơn. Quyết định nâng cấp cần cân nhắc đồng thời:
+You should not choose a version solely because the number is higher. An upgrade decision should weigh all of the following together:
 
-- Thời hạn hỗ trợ và bản vá bảo mật từ nhà cung cấp JDK.
-- Khả năng tương thích của framework, thư viện, plugin build và công cụ vận hành.
-- Chi phí kiểm thử hồi quy, triển khai, theo dõi và xử lý sự cố.
-- Yêu cầu về giấy phép, hỗ trợ thương mại và môi trường chạy.
-- Lợi ích cụ thể mà phiên bản mới mang lại cho ứng dụng.
+- Support duration and security patches from the JDK vendor.
+- Compatibility of frameworks, libraries, build plugins, and operational tools.
+- Cost of regression testing, deployment, monitoring, and incident response.
+- Licensing requirements, commercial support, and runtime environment constraints.
+- Concrete benefits the new version brings to the application.
 
-## 6. Cách cấu hình và kiểm tra dự án sử dụng Java 21
+## 6. How to Configure and Verify a Project Using Java 21
 
-Trước hết, kiểm tra phiên bản runtime và trình biên dịch trên môi trường phát triển hoặc máy chạy ứng dụng:
+First, check the runtime and compiler versions in the development environment or on the machine running the application:
 
 ```bash
 java -version
 javac -version
 ```
 
-Hai lệnh này giúp xác nhận phiên bản đang được gọi qua `PATH`. Trong môi trường có nhiều JDK, cần kiểm tra thêm cấu hình `JAVA_HOME`, toolchain của hệ thống build và image/container dùng khi triển khai để tránh trường hợp biên dịch bằng một JDK nhưng chạy bằng JDK khác.
+These two commands confirm the versions currently resolved through `PATH`. In environments with multiple JDKs, also check `JAVA_HOME`, build system toolchains, and deployment images/containers to avoid compiling with one JDK and running with another.
 
-Với Maven, có thể đặt mức phát hành mục tiêu trong `pom.xml`:
+With Maven, you can set the target release level in `pom.xml`:
 
 ```xml
 <properties>
@@ -104,7 +104,7 @@ Với Maven, có thể đặt mức phát hành mục tiêu trong `pom.xml`:
 </properties>
 ```
 
-Với Gradle sử dụng DSL Kotlin, có thể khai báo toolchain:
+With Gradle using the Kotlin DSL, you can declare a toolchain:
 
 ```kotlin
 java {
@@ -114,24 +114,24 @@ java {
 }
 ```
 
-Cấu hình mức phát hành và toolchain giúp quá trình build nhất quán hơn. Dự án vẫn cần bảo đảm runtime khi triển khai tương thích với mức Java đã chọn, đồng thời kiểm thử trên đúng nhà cung cấp JDK và môi trường thực tế.
+Configuring the release level and toolchain makes builds more consistent. The project still needs to ensure that the deployment runtime is compatible with the selected Java level, and test on the actual JDK vendor and target environment.
 
-Trong quá trình duy trì Java 21, nên:
+While maintaining Java 21, you should:
 
-1. Cập nhật lên bản vá mới nhất được nhà cung cấp hỗ trợ cho dòng JDK 21 đang dùng.
-2. Theo dõi thông báo bảo mật và lịch kết thúc hỗ trợ của nhà cung cấp.
-3. Chạy kiểm thử tự động trên JDK mục tiêu trong CI và kiểm thử lại các tích hợp quan trọng trước khi triển khai.
-4. Định kỳ đánh giá khả năng chuyển lên LTS mới hơn, thay vì chờ đến sát thời điểm kết thúc hỗ trợ.
+1. Update to the latest patch version supported by your vendor for the JDK 21 line in use.
+2. Monitor security advisories and your vendor's end-of-support schedule.
+3. Run automated tests on the target JDK in CI and re-test critical integrations before deployment.
+4. Periodically evaluate migrating to a newer LTS instead of waiting until right before end of support.
 
-## 7. Kết luận
+## 7. Conclusion
 
-Java 21 là một phiên bản LTS vẫn còn được duy trì trong năm 2026. Nó không phải LTS mới nhất vì Java 25 đã thay thế vị trí đó, và Java 27 là bản phát hành tính năng mới nhất. Dù vậy, Java 21 vẫn là nền tảng phù hợp cho nhiều hệ thống đang chạy, miễn là tổ chức theo dõi đúng lịch cập nhật, điều khoản sử dụng và cam kết hỗ trợ của nhà cung cấp JDK.
+Java 21 is an LTS release that remains actively maintained in 2026. It is not the newest LTS because Java 25 has taken that position, and Java 27 is the latest feature release. Even so, Java 21 remains a solid platform for many running systems, provided the organization properly tracks update schedules, terms of use, and support commitments from its JDK vendor.
 
-Khi đánh giá Java 21, hãy xem xét cả phiên bản nền tảng, bản phân phối JDK và vòng đời hỗ trợ. Cách nhìn này giúp lựa chọn đúng giữa việc tiếp tục duy trì Java 21, chuyển sang Java 25 hoặc theo sát các bản phát hành tính năng mới hơn.
+When evaluating Java 21, consider the platform version, the JDK distribution, and the support lifecycle together. This perspective helps you choose properly between continuing to maintain Java 21, migrating to Java 25, or following newer feature releases.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — lộ trình LTS, thời hạn hỗ trợ và điều khoản Oracle; cập nhật ngày 20/10/2026.
-- [JDK Releases](https://ops.java/releases/) — ngày phát hành và lịch các phiên bản JDK.
-- [The Arrival of Java 21](https://blogs.oracle.com/java/the-arrival-of-java-21) — thông báo phát hành Java 21 và chu kỳ phát hành sáu tháng.
-- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444), [JEP 440: Record Patterns](https://openjdk.org/jeps/440), [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441), [JEP 431: Sequenced Collections](https://openjdk.org/jeps/431) và [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — đặc tả các cải tiến đã được hoàn thiện trong Java 21.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — LTS roadmap, support timelines, and Oracle terms; updated October 20, 2026.
+- [JDK Releases](https://ops.java/releases/) — release dates and JDK version schedule.
+- [The Arrival of Java 21](https://blogs.oracle.com/java/the-arrival-of-java-21) — Java 21 release announcement and six-month release cadence.
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444), [JEP 440: Record Patterns](https://openjdk.org/jeps/440), [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441), [JEP 431: Sequenced Collections](https://openjdk.org/jeps/431), and [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — specifications of improvements finalized in Java 21.

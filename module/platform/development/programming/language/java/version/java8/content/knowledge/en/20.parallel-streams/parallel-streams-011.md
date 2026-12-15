@@ -1,20 +1,20 @@
-# Đo throughput, latency và độ đúng thay vì mặc định Stream song song nhanh hơn
+# Measuring Throughput, Latency, and Correctness Instead of Assuming Parallel Streams Are Faster
 
-`parallelStream()` không đồng nghĩa “chạy nhanh hơn”. Nó cho phép Java chia pipeline Stream để xử lý các phần trên nhiều luồng, nhưng phải trả thêm chi phí **chia tác vụ, lập lịch, phối hợp kết quả, đồng bộ và dùng tài nguyên**. Có tình huống giảm thời gian xử lý, có tình huống tăng latency hoặc giảm throughput, thậm chí sai kết quả nếu pipeline có shared mutable state hay phép reduction không đáp ứng hợp đồng.
+`parallelStream()` does not mean "runs faster". It allows Java to split a Stream pipeline to process chunks across multiple threads, yet incurs extra costs for **task splitting, scheduling, result coordination, synchronization, and resource usage**. Sometimes processing time drops, sometimes latency increases or throughput drops, and results can even be wrong if the pipeline has shared mutable state or contract-violating reductions.
 
-Trong thực hành Java 8 và các JDK hiện đại, quyết định dùng `stream()` hay `parallelStream()` nên dựa vào **ba nhóm bằng chứng độc lập**:
+In Java 8 and modern JDK practice, deciding between `stream()` and `parallelStream()` should rely on **three independent groups of evidence**:
 
-1. **Độ đúng (correctness)**: hai cách thực thi có tạo kết quả đúng theo hợp đồng nghiệp vụ trong mọi trường hợp quan trọng không?
-2. **Latency**: một tác vụ hoặc yêu cầu mất bao lâu, nhất là mức p95/p99 chứ không chỉ trung bình?
-3. **Throughput**: hệ thống hoàn tất bao nhiêu tác vụ/yêu cầu trên một đơn vị thời gian với mức tải và giới hạn tài nguyên xác định?
+1. **Correctness**: do both execution modes produce results matching the business contract in all important cases?
+2. **Latency**: how long does one task or request take, especially at p95/p99 rather than only the average?
+3. **Throughput**: how many tasks/requests does the system complete per unit of time under a defined load and resource limit?
 
-Bài này thuộc chủ đề **Stream song song**, chỉ sử dụng các nguyên tắc và API vẫn áp dụng cho Java hiện đại. Ví dụ đầy đủ tương thích Java 8, chạy với JDK 17+; benchmark chuyên nghiệp dùng JMH của OpenJDK.
+This lesson belongs to the **Parallel Streams** topic and uses only principles and APIs still applicable in modern Java. Complete examples are Java 8-compatible and run on JDK 17+; serious benchmarks use OpenJDK's JMH.
 
-## 1. Hiểu đúng ba thước đo
+## 1. Understanding the three metrics accurately
 
-### 1.1. Latency: thời gian của một công việc
+### 1.1. Latency: duration of a single operation
 
-**Latency** là khoảng từ khi bắt đầu đến khi hoàn tất một phép xử lý. Với một tác vụ Stream độc lập, có thể đo **wall-clock duration** bằng `System.nanoTime()`:
+**Latency** is the interval from starting to completing a processing operation. For an isolated Stream task, **wall-clock duration** can be measured with `System.nanoTime()`:
 
 ~~~java
 long start = System.nanoTime();
@@ -22,105 +22,105 @@ long answer = data.stream().mapToLong(Item::getValue).sum();
 long elapsedNanos = System.nanoTime() - start;
 ~~~
 
-Đây là **mã minh họa, không phải chương trình độc lập**; giả sử `data` và `Item` tồn tại. Thời gian đó bao gồm tạo/tiêu thụ pipeline và những chi phí trong đoạn đo. Nó **không đại diện mặc nhiên cho toàn bộ latency HTTP request** nếu request còn truy cập DB, serialize JSON, chờ queue, gửi mạng...
+This is **illustrative code, not a standalone program**; assume `data` and `Item` exist. That time includes pipeline creation/consumption and costs inside the measured block. It **does not automatically represent full HTTP request latency** if the request also queries a DB, serializes JSON, waits in queues, sends over the network, etc.
 
-Đừng đánh giá bằng một số duy nhất; lấy phân phối qua nhiều lần chạy:
+Do not judge from a single number; collect a distribution across many runs:
 
-- **p50 (median)**: 50% lần đo không vượt mức này.
-- **p95**: khoảng 95% lần đo không vượt mức này; hữu ích khi xem “đuôi chậm”.
-- **p99**: tập trung vào các trường hợp hiếm nhưng rất chậm.
-- **Max**: lần chậm nhất trong mẫu, nhạy với nhiễu; cần diễn giải theo kích thước mẫu.
+- **p50 (median)**: 50% of measurements do not exceed this level.
+- **p95**: roughly 95% of measurements do not exceed this level; useful for inspecting the "slow tail".
+- **p99**: focuses on rare yet very slow cases.
+- **Max**: the slowest run in the sample, sensitive to noise; interpret relative to sample size.
 
-Ví dụ giả định: hai cách cùng có p50 = 4 ms, nhưng cách parallel có p99 = 90 ms thay vì 12 ms do contention. Nếu người dùng cần phản hồi ổn định, parallel có thể **không đạt mục tiêu** dù p50 bằng nhau. Các con số ở đây chỉ để minh họa cách phân tích, **không phải số liệu đo thực tế**.
+Hypothetical example: both approaches share p50 = 4 ms, yet parallel has p99 = 90 ms instead of 12 ms due to contention. If users need steady responsiveness, parallel may **miss the goal** despite equal p50. Numbers here only illustrate how to analyze, **not actual measured metrics**.
 
-### 1.2. Throughput: lượng công việc hoàn tất
+### 1.2. Throughput: amount of work completed
 
-Với `N` tác vụ hoàn thành trong thời gian tường `T` giây:
+With `N` tasks completed in wall-clock time `T` seconds:
 
 ~~~text
 throughput = N / T
 ~~~
 
-Đơn vị thường là **calls/s**, **records/s**, **requests/s (RPS)** hoặc **MB/s**. Quan trọng phải nói rõ “một đơn vị công việc” là gì.
+Common units are **calls/s**, **records/s**, **requests/s (RPS)**, or **MB/s**. It is vital to state clearly what "one unit of work" means.
 
-- **Throughput một caller**: một vòng lặp gọi phép tính liên tục, không có nhiều client đồng thời. Chỉ cho biết tốc độ hoàn tất khi một caller liên tục gửi tác vụ.
-- **Throughput hệ thống**: nhiều yêu cầu có thể ở trạng thái đang xử lý cùng lúc, chia sẻ CPU, pool, I/O và bộ nhớ. Phải đo dưới một mức tải/độ đồng thời cụ thể, thường bằng load test.
-- Một tác vụ parallel có thể có latency thấp hơn nhưng tiêu thụ nhiều CPU hơn; ở tải lớn, nhiều tác vụ parallel cạnh tranh làm throughput tổng **giảm**.
+- **Single-caller throughput**: one loop invoking the computation continuously, without concurrent clients. Shows completion rate only when a single caller submits work back-to-back.
+- **System throughput**: multiple requests may be in-flight simultaneously, sharing CPU, pools, I/O, and memory. Must be measured under a defined load/concurrency level, typically via load testing.
+- A parallel task may achieve lower latency yet consume more CPU; under heavy load, multiple parallel tasks competing can cause total throughput to **drop**.
 
-Vì vậy đừng viết “parallel nhanh gấp 2 lần” nếu chưa nói **đo latency hay throughput, kích thước input, mức concurrency và cấu hình máy**.
+Therefore, do not write "parallel is 2× faster" without stating **whether latency or throughput was measured, input size, concurrency level, and machine configuration**.
 
-### 1.3. Correctness: điều kiện bắt buộc trước tối ưu
+### 1.3. Correctness: mandatory prerequisite before optimization
 
-Kết quả nhanh nhưng sai dữ liệu không phải tối ưu. Với nguồn và yêu cầu giống nhau, cần kiểm tra:
+Fast results with wrong data are not an optimization. Given identical sources and requirements, verify:
 
-- **Giá trị**: tổng, số lượng, min/max, map và đối tượng kết quả có đúng không?
-- **Tính đầy đủ**: không mất phần tử, không đếm lặp, không tạo thêm phần tử.
-- **Thứ tự**: có phải giữ *encounter order* không? Hay chỉ cần tập/đa tập phần tử?
-- **Tính ổn định**: chạy lại nhiều lần và nhiều phân phối dữ liệu có ra kết quả theo cùng hợp đồng không?
-- **Ngoại lệ và side effects**: dữ liệu nguồn có bị sửa ngoài ý muốn, lỗi có được xử lý đúng không?
-- **Tính chính xác số học**: `double` có thể sai khác do làm tròn khi thứ tự gộp khác nhau.
+- **Values**: are sums, counts, min/max, maps, and result objects right?
+- **Completeness**: no lost elements, double counts, or fabricated elements.
+- **Ordering**: must *encounter order* be preserved? Or is a set/multiset of elements sufficient?
+- **Stability**: do repeated runs and varied data distributions produce outputs conforming to the same contract?
+- **Exceptions and side effects**: is source data modified unexpectedly, and are errors handled properly?
+- **Numeric precision**: `double` can differ due to rounding when merge order changes.
 
-Khi hai cách không tương đương về nghiệp vụ, **chưa được phép so sánh tốc độ như hai phương án thay thế**.
+When two approaches are not business-equivalent, **comparing speed as interchangeable alternatives is not yet valid**.
 
-## 2. Vì sao parallel Stream không mặc định nhanh hơn?
+## 2. Why isn't a parallel Stream faster by default?
 
-### 2.1. Cái được và chi phí phải trả
+### 2.1. Gains vs. costs paid
 
-Khi `LongStream.range(0, n).parallel().sum()` chạy, Java có cơ hội chia nguồn thành nhiều phần, tính các tổng cục bộ rồi kết hợp. Điều này hiệu quả khi công việc đủ lớn, chia đều và có phép gộp đúng. Nhưng có thêm:
+When `LongStream.range(0, n).parallel().sum()` runs, Java has the opportunity to split the source into chunks, compute local sums, and combine them. This is effective when work is sufficiently large, evenly split, and has a valid combining operation. Yet extra costs exist:
 
-1. **Splitting**: `Spliterator` phải chia nguồn. `ArrayList`, array và numeric ranges thường chia thuận lợi; nguồn khó chia hoặc truy cập tuần tự có thể không thuận lợi.
-2. **Scheduling**: tạo/điều phối tác vụ và chuyển ngữ cảnh tốn chi phí.
-3. **Combining**: phải hợp nhất partial results; collector sử dụng map hoặc danh sách có thể tốn bộ nhớ và công sức merge.
-4. **Synchronization/contention**: dùng cấu trúc concurrent hoặc chia sẻ tài nguyên có thể gây nghẽn.
-5. **Memory bandwidth/cache/GC**: nhiều luồng cùng đọc/ghi, boxing và cấp phát thêm đối tượng có thể tăng áp lực bộ nhớ.
-6. **Ordering constraints**: một số thao tác cần giữ thứ tự, làm mất cơ hội tối ưu song song.
-7. **Pool contention**: những request parallel khác có thể dùng chung tài nguyên xử lý.
+1. **Splitting**: `Spliterator` must split the source. `ArrayList`, arrays, and numeric ranges typically split well; hard-to-split or sequential-access sources may not.
+2. **Scheduling**: creating/coordinating tasks and context switching cost time.
+3. **Combining**: partial results must be merged; collectors using maps or lists can cost memory and merge work.
+4. **Synchronization/contention**: using concurrent structures or shared resources can create bottlenecks.
+5. **Memory bandwidth/cache/GC**: multiple threads reading/writing, boxing, and allocating extra objects can raise memory pressure.
+6. **Ordering constraints**: some operations must keep order, losing parallel optimization opportunities.
+7. **Pool contention**: other parallel requests may share processing resources.
 
-Vì vậy tổng thời gian không chỉ là “chi phí tuần tự chia cho số core”. Một phần công việc vẫn phải chạy tuần tự, và thêm overhead có thể vượt lợi ích.
+Hence total time is not simply "sequential cost divided by core count". Part of the work still runs sequentially, and added overhead can exceed the gain.
 
-### 2.2. Amdahl và điểm hòa vốn
+### 2.2. Amdahl and the break-even point
 
-Nếu tỷ lệ công việc có thể song song là `p` và ta có tối đa `k` phần xử lý hiệu quả, mô hình đơn giản cho giới hạn tăng tốc:
+If the parallelizable fraction of work is `p` and at most `k` effective processing units are available, a simple model for speedup limit is:
 
 ~~~text
-speedup lý tưởng ≈ 1 / ((1 - p) + p / k)
+ideal speedup ≈ 1 / ((1 - p) + p / k)
 ~~~
 
-Ví dụ khi `p = 0.8` và `k = 4`, tăng tốc tối đa lý tưởng là `1 / (0.2 + 0.2) = 2.5 lần`, **chưa tính overhead**. Công thức chỉ là một mô hình; CPU thực, memory bandwidth, GC, scheduling và độ cân bằng tác vụ làm kết quả thay đổi.
+For example, when `p = 0.8` and `k = 4`, the ideal maximum speedup is `1 / (0.2 + 0.2) = 2.5×`, **ignoring overhead**. The formula is only a model; real CPUs, memory bandwidth, GC, scheduling, and task balance change actual outcomes.
 
-**Điểm hòa vốn** là kích thước dữ liệu/cường độ công việc mà lợi ích parallel bắt đầu vượt overhead. Điểm này **không có một con số cố định** cho tất cả pipeline; phụ thuộc nguồn, thao tác mỗi phần tử, máy, JDK và tình trạng tải.
+The **break-even point** is the dataset size/work intensity where parallel gains begin to exceed overhead. This point **has no fixed universal number** for all pipelines; it depends on source, per-element operation, hardware, JDK, and load state.
 
-### 2.3. Nguồn và phép toán ảnh hưởng lớn
+### 2.3. Sources and operations have major impact
 
-| Điều kiện | Tác động thường gặp | Cách kiểm chứng |
+| Condition | Typical impact | How to verify |
 | --- | --- | --- |
-| Array/`ArrayList`/`IntStream.range` chia đều | Có tiềm năng tốt hơn | Đo với n nhỏ, vừa, lớn |
-| Nguồn khó chia hoặc dữ liệu rất ít | Overhead có thể chiếm ưu thế | So sánh thời gian và allocations |
-| Mapper tốn CPU và stateless | Có cơ hội tận dụng nhiều core | Xác nhận CPU và speedup dưới tải phù hợp |
-| `sorted()`, `distinct()`, `limit()`, `skip()` với yêu cầu ordered | Có thể thêm phối hợp/buffer | Đo riêng pipeline thật, giữ nguyên semantics |
-| `forEachOrdered()` | Giữ thứ tự hành động, có thể giảm lợi ích parallel | So với giải pháp đúng theo yêu cầu thứ tự |
-| Collector xây map/list lớn | Chi phí combine và cấp phát | Đo heap/GC, throughput, latency |
-| Nhiều khóa “nóng”, synchronized update | Tranh chấp tăng | Thử phân bố khóa lệch và đồng đều |
-| Blocking I/O trong mapper/accumulator | Có thể cạn tài nguyên luồng | Cân nhắc thiết kế bất đồng bộ/bounded executor |
-| Nhiều request dùng parallel cùng lúc | Tranh CPU và tài nguyên chung | Load test với concurrency tăng dần |
+| Evenly split array/`ArrayList`/`IntStream.range` | Better potential | Measure with small, medium, large n |
+| Hard-to-split source or very small data | Overhead can dominate | Compare time and allocations |
+| CPU-heavy and stateless mapper | Opportunity to use multiple cores | Confirm CPU and speedup under appropriate load |
+| `sorted()`, `distinct()`, `limit()`, `skip()` with ordered requirement | May add coordination/buffering | Measure actual pipeline directly, keeping semantics |
+| `forEachOrdered()` | Preserves action order, can reduce parallel benefit | Compare against solutions meeting the ordering requirement |
+| Collector building large map/list | Combine and allocation cost | Measure heap/GC, throughput, latency |
+| Many "hot" keys, synchronized updates | Contention increases | Test skewed and uniform key distributions |
+| Blocking I/O in mapper/accumulator | Can exhaust thread resources | Consider async/bounded executor design |
+| Many concurrent requests using parallel | Contend for CPU and shared resources | Load test with increasing concurrency |
 
-Không được tự bỏ `ORDERED`, thay `findFirst()` thành `findAny()` hoặc thay `forEachOrdered()` thành `forEach()` chỉ vì đo thấy nhanh hơn; các thay đổi đó **có thể thay đổi hợp đồng kết quả**.
+Do not arbitrarily drop `ORDERED`, change `findFirst()` to `findAny()`, or change `forEachOrdered()` to `forEach()` merely because a run measured faster; those changes **can alter the result contract**.
 
-## 3. Độ đúng của parallel Stream: quy tắc tối thiểu
+## 3. Parallel Stream correctness: minimum rules
 
-### 3.1. Không can thiệp nguồn và hạn chế side effects
+### 3.1. Do not interfere with the source and minimize side effects
 
-Một lambda trong pipeline nên **stateless** và **non-interfering**: không dựa vào trạng thái mutable chia sẻ và không sửa nguồn đang xử lý. Ví dụ sai:
+A lambda in a pipeline should be **stateless** and **non-interfering**: not relying on shared mutable state and not mutating the source being processed. Wrong example:
 
 ~~~java
-// PHẢN VÍ DỤ — ArrayList không an toàn khi nhiều thread cùng add().
+// COUNTER-EXAMPLE — ArrayList is unsafe when multiple threads call add().
 List<Integer> results = new ArrayList<>();
 numbers.parallelStream().forEach(results::add);
 ~~~
 
-Đoạn trên không độc lập: `numbers` là danh sách giả định và cần import `List`/`ArrayList`. Kết quả có thể thiếu phần tử, sai thứ tự hoặc hỏng cấu trúc dữ liệu.
+The snippet above is not standalone: `numbers` is an assumed list and `List`/`ArrayList` imports are needed. Results can drop elements, have wrong order, or corrupt data structures.
 
-Cách đúng nếu cần danh sách giữ encounter order:
+Right way if a list preserving encounter order is needed:
 
 ~~~java
 List<Integer> results = numbers.parallelStream()
@@ -128,29 +128,29 @@ List<Integer> results = numbers.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-`Collectors.toList()` được Stream framework điều phối đúng cho parallel reduction; **không yêu cầu `ArrayList` tự thread-safe**. Với nguồn có encounter order như `List`, thứ tự phần tử của kết quả được duy trì theo ngữ nghĩa collector, nhưng loại List cụ thể và mutability không được `Collectors.toList()` bảo đảm.
+`Collectors.toList()` is coordinated properly by the Stream framework for parallel reduction; **it does not require `ArrayList` itself to be thread-safe**. With an encounter-ordered source like `List`, result element order is maintained per collector semantics, though concrete List class and mutability are not guaranteed by `Collectors.toList()`.
 
-Nếu mục tiêu là đếm/tổng, ưu tiên `count()`/`sum()`/`reduce()` thay vì ghi vào một biến ngoài rồi dùng `forEach`.
+If the goal is counting/summing, prefer `count()`/`sum()`/`reduce()` instead of writing to an external variable with `forEach`.
 
-### 3.2. Phép reduction cần identity và associativity đúng
+### 3.2. Reductions need valid identity and associativity
 
 ~~~java
-// Đúng: 0 là identity của cộng, cộng long có tính kết hợp
+// Right: 0 is addition's identity, long addition is associative
 long sum = numbers.parallelStream()
     .mapToLong(Integer::longValue)
     .sum();
 ~~~
 
-Không dùng:
+Do not use:
 
 ~~~java
-// Sai: 10 không phải identity của phép cộng; parallel có thể cộng 10 nhiều lần.
+// Wrong: 10 is not the identity for addition; parallel may add 10 multiple times.
 int bad = numbers.parallelStream().reduce(10, Integer::sum);
 ~~~
 
-`reduce(identity, accumulator)` yêu cầu identity thật sự trung hòa; accumulator phải associative, stateless và không can thiệp nguồn. Phép trừ thường không kết hợp; thứ tự gộp trong parallel không cố định.
+`reduce(identity, accumulator)` requires a truly neutral identity; accumulator must be associative, stateless, and non-interfering. Subtraction is usually not associative; merge order in parallel is not fixed.
 
-### 3.3. Thứ tự: kết quả bằng nhau không có nghĩa thứ tự giống nhau
+### 3.3. Ordering: equal values do not mean identical order
 
 ~~~java
 List<Integer> ordered = numbers.parallelStream()
@@ -158,92 +158,92 @@ List<Integer> ordered = numbers.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-Với `List` ordered, collector tạo danh sách theo encounter order. Nhưng:
+With an ordered `List`, the collector builds the list in encounter order. However:
 
 ~~~java
 numbers.parallelStream().forEach(System.out::println);
 ~~~
 
-không bảo đảm thứ tự in của từng phần tử. Nếu nghiệp vụ chỉ cần tập giá trị, so sánh theo tập/đa tập thay vì so sánh chuỗi in ra; nếu cần thứ tự, dùng thao tác có hợp đồng giữ thứ tự và đưa chi phí đó vào benchmark.
+does not guarantee print order of elements. If business logic only needs the value set, compare as sets/multisets instead of comparing printed strings; if order is required, use operations with ordering contracts and include that cost in benchmarks.
 
-`findAny()` cho phép chọn bất kỳ phần tử nào thỏa, nên không nên đánh dấu thất bại chỉ vì phần tử chọn khác `findFirst()` khi yêu cầu chỉ là “một phần tử bất kỳ”. Tương tự, collector concurrent/unordered không có nghĩa có quyền bỏ phần tử.
+`findAny()` is allowed to pick any matching element, so do not mark a run failed merely because the chosen element differs from `findFirst()` when the requirement is only "any matching element". Likewise, a concurrent/unordered collector does not mean it is allowed to drop elements.
 
-### 3.4. Dấu phẩy động: đúng theo toán học hay đúng theo bit?
+### 3.4. Floating point: mathematically exact or bitwise exact?
 
-Với `double`, `(a+b)+c` có thể khác `a+(b+c)` do rounding. Parallel Stream có thể gộp theo nhóm khác phiên bản tuần tự; tổng/average có thể khác các bit cuối dù thuật toán hợp lệ.
+With `double`, `(a+b)+c` can differ from `a+(b+c)` due to rounding. A parallel Stream may group differently from the sequential version; sums/averages can differ in low bits even when the algorithm is valid.
 
-Khi so kết quả thực, quyết định **tolerance** theo miền dữ liệu (độ lớn giá trị, độ chính xác mong muốn, số phần tử); kiểm tra cả `NaN`/Infinity. Đừng dùng một epsilon cố định thiếu cơ sở cho mọi bài toán. Nếu cần giá trị thập phân chính xác tuyệt đối, cân nhắc `BigDecimal` và chiến lược làm tròn xác định.
+When comparing real results, determine **tolerance** from the domain (value magnitude, desired precision, element count); check `NaN`/Infinity too. Do not use an arbitrary fixed epsilon for every problem. If exact decimal values are required, consider `BigDecimal` and an explicit rounding strategy.
 
-### 3.5. Đúng dưới tải và chạy lặp lại
+### 3.5. Correctness under load and repeated runs
 
-Lỗi concurrency có thể không xuất hiện trong lần chạy đầu tiên. Hãy test:
+Concurrency bugs may not surface on the first run. Test:
 
-- Stream rỗng, một phần tử, rất nhiều phần tử; dữ liệu âm, trùng, extreme values.
-- Nguồn ordered và unordered; cả tuần tự và song song.
-- Lặp lại nhiều lần ở kích thước lớn, nhiều core và các độ đồng thời khác nhau.
-- Collector với combiner: không mất phần tử khi merge partial results.
-- Phát hiện race bằng kiểm thử và công cụ phù hợp; **một lần chạy đúng không chứng minh thread-safe**.
+- Empty stream, single element, very many elements; negative, duplicate, extreme values.
+- Ordered and unordered sources; both sequential and parallel.
+- Repeated runs at large sizes, varied core counts, and varied concurrency levels.
+- Collectors with combiners: no lost elements when merging partial results.
+- Race detection via tests and appropriate tools; **one passing run does not prove thread-safety**.
 
-## 4. Quy trình đo có ý nghĩa: từ correctness tới latency và throughput
+## 4. Meaningful measurement process: from correctness to latency and throughput
 
-### Bước 1 — Chốt workload và định nghĩa kết quả đúng
+### Step 1 — Lock down workload and define the right result
 
-Giữ **cùng input và cùng phép toán** cho hai phiên bản. Ví dụ so sánh `Arrays.stream(values).filter(...).map(...).sum()` tuần tự với chính pipeline đó nhưng thêm `parallel()`. Không được đổi thuật toán, bỏ filter hoặc đổi điều kiện thứ tự rồi coi là so sánh ngang bằng.
+Keep **the same input and same computation** for both versions. For instance, compare sequential `Arrays.stream(values).filter(...).map(...).sum()` with the exact same pipeline adding `parallel()`. Do not alter the algorithm, remove filters, or relax ordering conditions and treat it as a fair comparison.
 
-Kiểm tra reference result độc lập (công thức toán, đối chiếu mẫu nhỏ, assertion hoặc đặc tả nghiệp vụ). Khi kết quả không tương đương, dừng benchmark và sửa logic trước.
+Verify against an independent reference result (mathematical formula, small sample cross-check, assertions, or business spec). When results are not equivalent, stop benchmarking and fix logic first.
 
-### Bước 2 — Xác định hai mục tiêu đo
+### Step 2 — Define both measurement targets
 
-**Single-call latency:** mỗi lần thực thi một pipeline; đo nhiều mẫu và báo p50/p95/p99, median, max.
+**Single-call latency:** each execution of one pipeline; measure many samples and report p50/p95/p99, median, max.
 
-**Throughput:** xác định số tác vụ hoàn tất mỗi giây, kích thước input cho một tác vụ và số caller đồng thời. Nếu dùng **một caller tuần tự gọi** 100 lần, kết quả chỉ là throughput của một caller, không phải hiệu năng server có 100 request đồng thời.
+**Throughput:** determine tasks completed per second, input size per task, and concurrent caller count. If **one sequential caller invokes** 100 times, the result is only single-caller throughput, not server performance with 100 concurrent requests.
 
-Với HTTP service, đo thêm RPS, error rate, latency end-to-end dưới tải đều và tải đỉnh; phân biệt **offered load** (yêu cầu gửi) và **completed throughput** (yêu cầu thực sự xử lý xong).
+For HTTP services, also measure RPS, error rate, and end-to-end latency under steady and peak load; distinguish **offered load** (submitted requests) from **completed throughput** (requests actually finished).
 
-### Bước 3 — Warm-up, forks và môi trường
+### Step 3 — Warm-up, forks, and environment
 
-JIT compiler tối ưu sau khi mã chạy một thời gian; số đo cold-start và steady-state khác nhau. Để đo steady-state, phải có warm-up; benchmark cần nhiều iteration và nhiều JVM fork để giảm thiên lệch do trạng thái JVM.
+The JIT compiler optimizes after code runs for a while; cold-start and steady-state metrics differ. To measure steady state, warm up first; benchmarks need multiple iterations and multiple JVM forks to reduce bias from JVM state.
 
-Ghi rõ:
+Record clearly:
 
-- Phiên bản JDK, cờ JVM, số core/CPU quota container, RAM và GC.
-- Kích thước nguồn, cách phân bố dữ liệu, số khóa, độ nặng mapper, ordered hay unordered.
-- Số thread gọi benchmark, tình trạng CPU/GC, CPU nhiệt/giới hạn nguồn, tải nền.
-- Tỷ lệ chạy tuần tự và song song, cùng số lần warm-up/measurement.
-- Benchmark đo **riêng phép tính** hay cả đọc DB, cấp phát nguồn và serialize kết quả.
+- JDK version, JVM flags, CPU cores/container quota, RAM, and GC.
+- Source size, data distribution, key count, mapper weight, ordered vs. unordered.
+- Benchmark caller threads, CPU/GC state, thermal/power throttling, background load.
+- Ratio of sequential vs. parallel runs, plus warm-up/measurement iteration counts.
+- Whether the benchmark measures **computation alone** or also DB reads, source allocation, and result serialization.
 
-Không thay đổi phần lớn các yếu tố cùng lúc. Một benchmark tốt có thể tái lập và có mục tiêu đo rõ ràng.
+Do not change most factors at once. A good benchmark is reproducible and has a clear measurement target.
 
-### Bước 4 — Đo latency đúng cách
+### Step 4 — Measure latency properly
 
-Với một đoạn chương trình Java thông thường, `System.nanoTime()` dùng đo **elapsed duration**, không dùng `currentTimeMillis()` để suy ra chi tiết thời gian ngắn. Thu nhiều mẫu, sắp xếp và lấy các percentile. Đừng in log bên trong vùng đo, vì console I/O sẽ lấn át phép xử lý.
+In an ordinary Java snippet, `System.nanoTime()` measures **elapsed duration**; do not use `currentTimeMillis()` to deduce short time details. Collect many samples, sort, and extract percentiles. Do not print logs inside the measured region, as console I/O will dominate computation.
 
-**Lưu ý:** một vòng `nanoTime()` thủ công chỉ phù hợp để minh họa/kiểm tra sơ bộ. JIT, dead-code elimination, GC, allocation, scheduling và sự chia sẻ CPU có thể làm lệch kết quả. Khi cần benchmark nghiêm túc, sử dụng **JMH**.
+**Note:** a manual `nanoTime()` loop is only suitable for illustration/preliminary checks. JIT, dead-code elimination, GC, allocation, scheduling, and CPU sharing can skew results. When serious benchmarking is needed, use **JMH**.
 
-### Bước 5 — Đo throughput dưới tải tương ứng
+### Step 5 — Measure throughput under matching load
 
-Với batch gồm 100 lời gọi hoàn tất trong 2 giây, throughput của đúng batch và kiểu caller đó là **50 calls/s**. Nhưng nếu server có 50 request đồng thời, mỗi request lại gọi `parallelStream()`, tổng CPU có thể bão hòa và latency đuôi tăng.
+With a batch of 100 calls finishing in 2 seconds, throughput for that exact batch and caller style is **50 calls/s**. Yet if a server handles 50 concurrent requests, each calling `parallelStream()`, total CPU can saturate and tail latency rise.
 
-Với ứng dụng server, thử nhiều mức concurrency/RPS và thu **latency distribution, completed throughput, errors, CPU, GC, heap, thread activity**. Xem điểm bão hòa: tăng tải mà throughput không tăng nữa, p95/p99 và hàng đợi tăng thì việc tối ưu một request đơn lẻ chưa chắc giúp toàn hệ thống.
+For server applications, test multiple concurrency/RPS levels and collect **latency distribution, completed throughput, errors, CPU, GC, heap, thread activity**. Watch for the saturation point: when increasing load no longer raises throughput while p95/p99 and queues grow, optimizing a single isolated request may not help the whole system.
 
-### Bước 6 — Ra quyết định trên ràng buộc nghiệp vụ
+### Step 6 — Decide against business constraints
 
-Ví dụ tiêu chí có thể là:
+Example criteria could be:
 
 ~~~text
-Điều kiện bắt buộc: kết quả đúng, không race/lost updates.
-SLO latency: p95 dưới ngưỡng cam kết ở mức tải mục tiêu.
-Throughput: RPS hoàn tất không thấp hơn baseline.
-Tài nguyên: CPU, heap, GC và số thread nằm trong ngân sách.
+Mandatory condition: correct result, no races/lost updates.
+Latency SLO: p95 below committed threshold at target load.
+Throughput: completed RPS not lower than baseline.
+Resources: CPU, heap, GC, and thread count within budget.
 ~~~
 
-Đặt ngưỡng dựa vào hệ thống thật thay vì lấy ví dụ trong tài liệu làm mặc định. Chỉ giữ parallel khi có cải thiện **ở mục tiêu quan trọng** và không phá vỡ các ràng buộc còn lại.
+Set thresholds from the real system rather than taking document examples as defaults. Keep parallel only when it improves **the important goals** without breaking remaining constraints.
 
-## 5. Ví dụ Java hoàn chỉnh: kiểm tra đúng, đo sơ bộ p50/p95 và calls/s
+## 5. Complete Java example: verifying correctness, preliminary p50/p95 and calls/s
 
-Chương trình sau có thể chạy bằng JDK 17+ và chỉ dùng API đã có từ Java 8. Nó cố ý tách **kết quả chắc chắn** khỏi **thời gian thay đổi theo máy**. Đây là công cụ thử nghiệm nhỏ để hiểu cách đo, **không thay thế JMH**.
+The program below runs on JDK 17+ and uses only APIs available since Java 8. It intentionally separates **deterministic results** from **machine-dependent timings**. This is a small experiment tool to understand how measurements work, **not a replacement for JMH**.
 
-Lưu thành **`ParallelStreamMetricsDemo.java`**:
+Save as **`ParallelStreamMetricsDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -317,8 +317,8 @@ public class ParallelStreamMetricsDemo {
     }
 
     public static void main(String[] args) {
-        // Có 66_667 số chia hết cho 3 trong [0, 200_000).
-        // Mỗi số x góp (x + 1) vào tổng.
+        // There are 66_667 numbers divisible by 3 in [0, 200_000).
+        // Each number x contributes (x + 1) to the sum.
         long count = (SIZE + 2L) / 3L;
         long expected = 3L * count * (count - 1L) / 2L + count;
 
@@ -344,14 +344,14 @@ public class ParallelStreamMetricsDemo {
             throw new AssertionError("Incorrect result");
         }
 
-        // Warm-up cả hai cách trước khi lấy mẫu.
+        // Warm up both modes before sampling.
         for (int i = 0; i < WARMUP; i++) {
             sink = calculate(false);
             sink = calculate(true);
         }
 
-        // Thứ tự hai lượt đo vẫn có thể tạo bias:
-        // dùng JMH với nhiều forks cho kết luận thực sự.
+        // Order of the two measurement rounds can still introduce bias:
+        // use JMH with multiple forks for real conclusions.
         Metrics seqMetrics = sample(false);
         Metrics parMetrics = sample(true);
 
@@ -361,14 +361,14 @@ public class ParallelStreamMetricsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ParallelStreamMetricsDemo.java
 java ParallelStreamMetricsDemo
 ~~~
 
-**Sáu dòng đầu của stdout sẽ là:**
+**The first six lines of stdout will be:**
 
 ~~~text
 expectedSum=6666700000
@@ -379,30 +379,30 @@ orderedEquivalent=true
 emptyParallelSum=0
 ~~~
 
-Sau đó chương trình in **hai dòng** có nhãn `sequential` và `parallel` với throughput, p50 và p95 đo thực tế. Các số đo **phụ thuộc máy/JVM/tải hiện tại** nên không có một stdout số thời gian duy nhất đúng cho mọi môi trường; đừng tự đặt số giả làm kết quả chạy.
+Then the program prints **two lines** labeled `sequential` and `parallel` with actual measured throughput, p50, and p95. Measurements **depend on current machine/JVM/load**, so there is no single timing stdout valid for all environments; do not invent fake numbers as run output.
 
-### Giải thích thiết kế và giới hạn
+### Explaining the design and limitations
 
-- Cùng mảng `DATA`, cùng phép `filter`, `map` và `sum`; chỉ thay đổi `parallel()`.
-- Kết quả kỳ vọng `6_666_700_000` được tính bằng **công thức dãy số** độc lập với pipeline; cả hai cách phải khớp.
-- `LongStream` giảm boxing, tổng `long` tránh tràn `int` trong trường hợp này.
-- `sink` là biến `volatile` để kết quả được sử dụng và khó bị tối ưu xóa công việc; điều đó **không thay thế các biện pháp blackhole/kiểm soát JIT của JMH**.
-- `sample` dùng `System.nanoTime()` thu 40 lần và xác định percentile bằng *nearest-rank*; throughput tính từ số lần hoàn tất trong thời gian wall-clock của cả batch.
-- `REPETITIONS = 40` là số mẫu nhỏ: p95 dễ nhiễu. Nếu cần p99, hãy thu đủ mẫu và dùng công cụ benchmark chuyên dụng; không suy diễn p99 đáng tin từ vài chục lời gọi.
-- Hai lượt đo chạy nối tiếp, dễ chịu ảnh hưởng bởi JIT/GC/cache/thermal. Mã này **chỉ giúp hiểu công thức và kiểm tra correctness**, không dùng làm căn cứ khẳng định parallel nhanh hơn.
-- `Collectors.toList()` trên nguồn ordered giữ encounter order, dù pipeline sử dụng `parallel()`. Đừng suy ra hành động `forEach` cũng giữ thứ tự.
+- Same `DATA` array, same `filter`, `map`, and `sum`; only `parallel()` changes.
+- Expected result `6_666_700_000` is computed by a **series formula** independent of the pipeline; both modes must match.
+- `LongStream` reduces boxing, and `long` summation avoids `int` overflow here.
+- `sink` is `volatile` so the result is consumed and harder to eliminate; that **does not replace JMH's blackhole/JIT controls**.
+- `sample` uses `System.nanoTime()` for 40 runs and computes percentiles via *nearest-rank*; throughput is computed from completions over the whole batch's wall-clock time.
+- `REPETITIONS = 40` is a small sample size: p95 is noisy. If p99 is needed, collect adequate samples and use dedicated benchmarking tools; do not infer reliable p99 from a few dozen calls.
+- Both measurement loops run back-to-back and are sensitive to JIT/GC/cache/thermal effects. This code **only helps understand formulas and check correctness**, not justify claims that parallel is faster.
+- `Collectors.toList()` on an ordered source keeps encounter order even though the pipeline uses `parallel()`. Do not infer that `forEach` actions also keep order.
 
-### Vì sao mã không in “parallel speedup = 3.2x” cố định?
+### Why doesn't the code print a fixed "parallel speedup = 3.2x"?
 
-Vì speedup là **kết quả đo**, không phải đặc tính API. Với mảng 200.000 phần tử và filter/map rẻ, parallel có thể chậm hơn; máy nhiều core, CPU đang rảnh hoặc tải khác có thể cho kết quả khác. Báo cáo khoa học phải lấy số từ lần chạy trong môi trường mục tiêu, không từ một ví dụ tùy ý.
+Because speedup is a **measured result**, not an API property. With a 200,000-element array and cheap filter/map, parallel may be slower; multi-core machines, idle CPUs, or other loads can yield different results. Scientific reporting must take numbers from runs in the target environment, not from an arbitrary example.
 
-## 6. Benchmark chuẩn bằng OpenJDK JMH
+## 6. Standard benchmarking with OpenJDK JMH
 
-**JMH (Java Microbenchmark Harness)** là dự án OpenJDK để đo hiệu năng JVM ổn định hơn một vòng `nanoTime()` tự viết. JMH hỗ trợ warm-up, measurement iterations, nhiều JVM forks, các mode throughput/average/sample time và báo cáo phân phối. Nó không thay thế load test toàn hệ thống, nhưng phù hợp để so sánh hai implementation tính toán trong JVM.
+**JMH (Java Microbenchmark Harness)** is an OpenJDK project for measuring JVM performance more reliably than a hand-written `nanoTime()` loop. JMH supports warm-up, measurement iterations, multiple JVM forks, throughput/average/sample-time modes, and distribution reporting. It does not replace system-wide load testing, yet fits comparing two computational implementations in the JVM.
 
-### 6.1. Mẫu benchmark JMH
+### 6.1. JMH benchmark template
 
-Đây là **mã cho một dự án JMH**, không phải chương trình chỉ có thể chạy bằng `javac` thuần: cần dependency `org.openjdk.jmh` và annotation processing theo hướng dẫn chính thức. Tạo một dự án từ archetype JMH của OpenJDK rồi đặt mã vào source benchmark của dự án:
+This is **code for a JMH project**, not a program runnable solely with plain `javac`: it needs the `org.openjdk.jmh` dependency and annotation processing per official instructions. Generate a project from the OpenJDK JMH archetype and place the code in the project's benchmark sources:
 
 ~~~java
 import java.util.Arrays;
@@ -459,53 +459,53 @@ public class ParallelStreamBenchmark {
 }
 ~~~
 
-JMH đặt dữ liệu trong `@Setup(Level.Trial)` để benchmark **không vô tình đo bước tạo mảng**. `@Param` thử nhiều kích thước nhằm tìm điểm hòa vốn. `@Threads(1)` đo trường hợp một caller JMH; parallel pipeline vẫn có thể sử dụng các worker bên trong. Để kiểm tra tải nhiều caller, phải có một bộ thử riêng với thread/concurrency phù hợp, đồng thời phân biệt các mode kết quả.
+JMH sets up data inside `@Setup(Level.Trial)` so the benchmark **does not accidentally measure array creation**. `@Param` tests multiple sizes to locate the break-even point. `@Threads(1)` measures a single JMH caller; the parallel pipeline can still use internal workers. To test multi-caller load, run a separate test suite with appropriate thread/concurrency settings while distinguishing result modes.
 
-Trong kết quả JMH, **`Mode.Throughput`** và **`Mode.SampleTime`** đo hai ý nghĩa khác nhau. Với `@OutputTimeUnit(TimeUnit.MILLISECONDS)`, throughput được biểu diễn theo đơn vị hoạt động mỗi mili giây; đổi đơn vị khi so sánh sang calls/s nếu cần. `SampleTime` cung cấp phân phối và các percentile thời gian mẫu. Không trộn một cột throughput với thời gian latency rồi so lớn/nhỏ trực tiếp.
+In JMH outputs, **`Mode.Throughput`** and **`Mode.SampleTime`** measure two different meanings. With `@OutputTimeUnit(TimeUnit.MILLISECONDS)`, throughput is expressed in operations per millisecond; convert units when comparing to calls/s if needed. `SampleTime` provides sample time distributions and percentiles. Do not mix a throughput column with latency time and compare larger/smaller directly.
 
-Có thể tạo dự án từ [hướng dẫn JMH chính thức](https://github.com/openjdk/jmh), sau đó dùng quy trình Maven được cấu hình bởi archetype:
+You can generate a project from the [official JMH guide](https://github.com/openjdk/jmh), then use the archetype-configured Maven workflow:
 
 ~~~bash
 mvn -DskipTests package
 java -jar target/benchmarks.jar ParallelStreamBenchmark -f 3 -wi 5 -i 5
 ~~~
 
-Lệnh trên **áp dụng trong dự án JMH đã cấu hình đúng**; không phải lệnh xây dựng Java thuần với duy nhất tệp `ParallelStreamBenchmark.java`. Các cờ đại diện forks/warm-up/measurement; tùy dự án và phiên bản JMH hiện hành có thể cần điều chỉnh để chọn đúng benchmark. Không ghim một phiên bản JMH cụ thể trong bài khi không cần thiết.
+The commands above **apply inside a properly configured JMH project**; they are not plain Java build commands for a lone `ParallelStreamBenchmark.java` file. The flags represent forks/warm-up/measurement; depending on your project and current JMH version, adjustments may be needed to select the right benchmark. Do not pin a specific JMH version in the lesson unnecessarily.
 
-### 6.2. Đọc kết quả JMH có trách nhiệm
+### 6.2. Reading JMH results responsibly
 
-- Với mode throughput, **số lớn hơn** là tốt hơn khi cùng đơn vị và cùng workload.
-- Với latency/average time, **số nhỏ hơn** thường tốt hơn, nhưng xét cả mức p95/p99 và chi phí tài nguyên.
-- So sánh **nhiều forks/iterations**, sai số và độ phân tán, không tuyên bố chiến thắng dựa trên một lần đo.
-- Kiểm tra phép benchmark có thật sự tính cùng kết quả; tránh tối ưu không mong muốn hoặc phép tính bị lược bỏ.
-- Tách so sánh **size nhỏ/vừa/lớn** thay vì chỉ thử một kích thước thuận lợi cho parallel.
-- Nếu benchmark cùng máy đang có nhiều tiến trình nền, CPU quota nhỏ hoặc throttling, báo cáo hạn chế này.
+- For throughput mode, **higher numbers** are better given the same unit and workload.
+- For latency/average time, **lower numbers** are generally better, while also checking p95/p99 and resource cost.
+- Compare **across multiple forks/iterations**, error margins, and spread; do not declare a winner from one run.
+- Verify the benchmark actually computes the same result; avoid unwanted optimizations or elided computations.
+- Separate **small/medium/large size** comparisons instead of testing only one size favorable to parallel.
+- If benchmarking on a machine with background processes, small CPU quotas, or throttling, report those limitations.
 
-## 7. Throughput và latency trong ứng dụng nhiều request
+## 7. Throughput and latency in multi-request applications
 
-Kết quả JMH một caller không phản ánh đầy đủ production. Ví dụ một request xử lý 1 triệu phần tử:
+Single-caller JMH results do not fully reflect production. For instance, one request processing 1 million elements:
 
 ~~~text
-Sequential: một request thường chiếm gần một CPU worker.
-Parallel: một request có thể sử dụng nhiều CPU worker cùng lúc.
+Sequential: one request typically occupies roughly one CPU worker.
+Parallel: one request may use multiple CPU workers simultaneously.
 ~~~
 
-Nếu có 30 request đồng thời, phiên bản parallel có thể tăng cạnh tranh với request khác hoặc tác vụ khác dùng `ForkJoinPool.commonPool()` (đây là hành vi thường gặp của triển khai JDK, **không phải cam kết cố định về thread/pool cho mọi ngữ cảnh**). Latency một request khi máy rảnh có thể giảm, trong khi p95 và throughput toàn server dưới tải lại xấu đi.
+With 30 concurrent requests, the parallel version can increase contention with other requests or tasks using `ForkJoinPool.commonPool()` (this is common JDK implementation behavior, **not a fixed thread/pool guarantee for every context**). Single-request latency on an idle machine may drop, while p95 and overall server throughput under load degrade.
 
-Một load test hữu ích cần có:
+A useful load test needs:
 
-- **Mức đồng thời / arrival rate**: ví dụ thử từ thấp đến cao theo tải thật.
-- **Completed RPS**, không chỉ số request phát đi.
-- **p50/p95/p99 end-to-end latency** và timeout/error rate.
-- **CPU utilization, core quota, heap, allocation, GC pauses, thread pool** và mức độ chờ.
-- **Độ đúng của kết quả** ở mỗi mức tải; phát hiện timeout, mất cập nhật, thiếu phần tử.
-- **Ngưỡng SLO**, ví dụ p95 dưới yêu cầu ở RPS mục tiêu, và giới hạn sử dụng CPU.
+- **Concurrency / arrival rate**: e.g., stepping from low to high per real load.
+- **Completed RPS**, not just submitted requests.
+- **p50/p95/p99 end-to-end latency** and timeout/error rates.
+- **CPU utilization, core quota, heap, allocation, GC pauses, thread pools**, and wait times.
+- **Result correctness** at every load level; detect timeouts, lost updates, and missing elements.
+- **SLO thresholds**, e.g., p95 below requirement at target RPS, and CPU usage limits.
 
-Nếu dùng workload có DB hay I/O, nhớ rằng thời gian chờ không giảm tự động nhờ parallel Stream; tăng số tác vụ blocking đồng thời còn có thể làm cạn connection pool hoặc thread worker. Đối với fan-out I/O, cân nhắc API async hoặc executor có giới hạn, cùng kiểm soát backpressure và timeout.
+With DB or I/O workloads, remember waiting time does not automatically shrink via parallel Streams; increasing concurrent blocking tasks can also exhaust connection pools or worker threads. For I/O fan-out, consider async APIs or bounded executors, along with backpressure and timeouts.
 
-## 8. Các lỗi benchmark rất thường gặp
+## 8. Very common benchmark mistakes
 
-### 8.1. Đo một lần rồi kết luận
+### 8.1. Measuring once and concluding
 
 ~~~java
 long begin = System.nanoTime();
@@ -513,80 +513,80 @@ input.parallelStream().map(...).count();
 System.out.println(System.nanoTime() - begin);
 ~~~
 
-Đây là **mã minh họa, không độc lập**; việc gọi `count()` trong một số pipeline còn có thể được Stream tối ưu bằng thông tin kích thước nguồn mà không duyệt qua mọi mapper. Vậy nên không dùng `count()` để đo “chi phí map” mà mặc nhiên tin map đã chạy. Chọn terminal operation buộc thực hiện công việc mong muốn và xác nhận kết quả đúng.
+This is **illustrative, non-standalone code**; calling `count()` in certain pipelines can even be optimized by Stream using source size info without traversing every mapper. So do not use `count()` to measure "map cost" assuming map actually ran. Choose a terminal operation that forces the desired work to execute and verifies the right result.
 
-### 8.2. Quên warm-up hoặc chạy hai bản trong điều kiện khác nhau
+### 8.2. Skipping warm-up or running two versions under different conditions
 
-Lần đầu có thể gồm class loading và JIT warm-up. Nếu luôn đo parallel sau sequential, cache/JIT/GC có thể thiên lệch. Dùng JMH, nhiều forks và các kế hoạch đo cân bằng; ghi rõ điều kiện đầu vào và tài nguyên.
+First runs can include class loading and JIT warm-up. Always measuring parallel after sequential can introduce cache/JIT/GC bias. Use JMH, multiple forks, and balanced measurement plans; state input conditions and resources clearly.
 
-### 8.3. “Tối ưu” bằng cách bỏ tính đúng
+### 8.3. "Optimizing" by sacrificing correctness
 
-Bỏ `forEachOrdered`, bỏ `sorted` hay đổi `findFirst` thành `findAny` có thể nhanh hơn nhưng **đang đo bài toán khác**. Muốn thay đổi hợp đồng phải có quyết định nghiệp vụ rõ ràng và test mới, không tự coi là tối ưu tương đương.
+Dropping `forEachOrdered`, dropping `sorted`, or changing `findFirst` to `findAny` might run faster yet **measures a different problem**. Changing contracts requires an explicit business decision and new tests, not treating it as an equivalent optimization.
 
-### 8.4. Dùng `ArrayList` hoặc biến cộng chung trong `forEach`
+### 8.4. Using `ArrayList` or a shared accumulator variable in `forEach`
 
 ~~~java
-// SAI — mutable state chung, không atomic:
+// WRONG — shared mutable state, non-atomic:
 long[] total = {0L};
 LongStream.range(0, 1_000_000).parallel()
     .forEach(x -> total[0] += x);
 ~~~
 
-Chạy vài lần có thể cho đáp án đúng tình cờ, nhưng `total[0] += x` không nguyên tử. Dùng `sum()` hoặc phép reduction có identity/associativity đúng. Đừng chỉ thay bằng synchronized và mặc định có speedup: đồng bộ có thể triệt tiêu lợi ích parallel.
+Running a few times may happen to produce the right answer, yet `total[0] += x` is not atomic. Use `sum()` or a reduction with valid identity/associativity. Do not just replace with synchronized and assume a speedup: locking can wipe out parallel gains.
 
-### 8.5. So kết quả số thực bằng `==` vô điều kiện
+### 8.5. Comparing floating-point results unconditionally with `==`
 
-Chạy parallel có thể đổi thứ tự cộng `double` và khác số bit cuối, dù mọi phần tử đều được xử lý. Chọn tiêu chí so sánh dựa trên yêu cầu độ chính xác thực tế, kiểm tra cả NaN, Infinity và các trường hợp mất mát do rounding.
+Parallel execution can change `double` addition order and alter low bits, even though every element was processed. Choose comparison criteria based on real precision requirements, checking NaN, Infinity, and rounding losses.
 
-### 8.6. Nhầm throughput một caller với throughput server
+### 8.6. Confusing single-caller throughput with server throughput
 
-Vòng benchmark một thread thực hiện 100 pipeline nối tiếp có thể cho `calls/s` cao, nhưng chưa đo khi nhiều request cùng dùng CPU chung. Đừng công bố kết quả như RPS toàn hệ thống. Thử load đồng thời, đo completed throughput và tail latency.
+A single-thread benchmark loop running 100 pipelines sequentially may yield high `calls/s`, yet has not measured multiple requests sharing the same CPU. Do not publish it as system-wide RPS. Test concurrent load and measure completed throughput and tail latency.
 
-### 8.7. Không so CPU và tài nguyên
+### 8.7. Ignoring CPU and resource comparison
 
-Parallel có thể giảm một chút p50 nhưng tiêu thụ nhiều CPU, tăng GC hoặc làm dịch vụ khác chậm. Chọn tối ưu theo **ngân sách tài nguyên và SLO**, không chỉ chỉ số nào đó của một benchmark đơn lẻ.
+Parallel may shave off a little p50 while consuming much more CPU, increasing GC, or slowing other services. Optimize within **resource budgets and SLOs**, not a lone metric from a single isolated benchmark.
 
-### 8.8. Thiếu thống kê và điều kiện tái lập
+### 8.8. Missing statistics and reproducibility conditions
 
-Báo cáo “parallel nhanh hơn 1,7 lần” mà không ghi JDK, core, input, số iteration, mức tải, p95, confidence/spread thì không đủ cơ sở triển khai. Cần giữ raw results và lặp lại trên máy tương tự production.
+Reporting "parallel is 1.7× faster" without recording JDK, cores, input, iterations, load level, p95, and confidence/spread is insufficient for deployment. Keep raw results and repeat on production-like hardware.
 
-## 9. Mẫu báo cáo kết quả benchmark nên có
+## 9. Recommended benchmark report template
 
-Báo cáo không cần phức tạp nhưng phải rõ ngữ cảnh. Ví dụ khung:
+Reports need not be complex, yet must specify context. Example template:
 
-| Trường | Thông tin cần ghi |
+| Field | Information to record |
 | --- | --- |
-| Bài toán và correctness | Pipeline, input, oracle/reference result và pass/fail |
-| Môi trường | JDK/JVM, CPU cores/quota, RAM, GC, trạng thái tải |
-| Dữ liệu | Số phần tử, phân bố, loại nguồn và chi phí mapper |
-| Kiểu chạy | Sequential vs parallel, mức concurrency, thứ tự/ordering |
-| Phương pháp | JMH mode, forks, warmup, measurement; hoặc load test |
-| Latency | p50/p95/p99, đơn vị, kích thước mẫu, spread |
-| Throughput | calls/s hay RPS, điều kiện số caller, completed requests |
-| Tài nguyên | CPU, heap, allocation, GC và pool contention |
-| Kết luận | Đạt correctness/SLO không, cải thiện có đủ lớn và ổn định không |
+| Problem and correctness | Pipeline, input, oracle/reference result, and pass/fail |
+| Environment | JDK/JVM, CPU cores/quota, RAM, GC, load state |
+| Data | Element count, distribution, source type, and mapper cost |
+| Run mode | Sequential vs parallel, concurrency level, ordering |
+| Methodology | JMH mode, forks, warmup, measurement; or load test |
+| Latency | p50/p95/p99, units, sample size, spread |
+| Throughput | calls/s or RPS, caller count condition, completed requests |
+| Resources | CPU, heap, allocation, GC, and pool contention |
+| Conclusion | Meets correctness/SLO, whether improvement is large and stable enough |
 
-Khi thay đổi kích thước dữ liệu hoặc concurrency, ghi kết quả trên **nhiều hàng cho nhiều cấu hình**; đừng chỉ chọn cấu hình có số liệu đẹp nhất. Trong môi trường CI, benchmark cần được chạy trên máy ít nhiễu hoặc máy dành riêng; nếu không, cân nhắc xem đây là tín hiệu tham khảo hơn là điều kiện pass/fail cứng.
+When varying dataset sizes or concurrency, record results across **multiple rows for multiple configurations**; do not cherry-pick only the prettiest configuration. In CI environments, benchmarks should run on low-noise or dedicated machines; otherwise, treat them as directional signals rather than strict pass/fail gates.
 
-## 10. Checklist quyết định có dùng `parallelStream()`
+## 10. Checklist for deciding whether to use `parallelStream()`
 
-1. **Kiểm tra đúng trước:** kết quả tham chiếu độc lập, stream rỗng, dữ liệu lớn, trùng, biên, chạy lặp, thứ tự và side effects.
-2. **Kiểm tra hợp đồng Stream:** các lambda stateless/non-interfering, phép reduction associative và có identity đúng, collector hỗ trợ parallel theo hợp đồng.
-3. **Giữ workload tương đương:** cùng dữ liệu, cùng thuật toán nghiệp vụ và cùng đầu ra.
-4. **Đo latency:** p50/p95/p99 với số mẫu đủ lớn, không chỉ một lần `nanoTime()`.
-5. **Đo throughput:** calls/s hoặc RPS đã hoàn tất, ghi số caller/concurrency và điều kiện tải.
-6. **Đo tài nguyên:** CPU, memory bandwidth, allocation, GC, pool contention và blocking.
-7. **Kiểm tra điểm hòa vốn:** thử n nhỏ/vừa/lớn; nguồn dễ chia và mapper CPU-bound thường có cơ hội hơn.
-8. **Kiểm tra ứng dụng nhiều request:** tránh làm giảm throughput toàn server để đổi lấy một ít latency lúc nhàn rỗi.
-9. **Dùng JMH cho microbenchmark, load test cho server:** hai công cụ trả lời hai loại câu hỏi khác nhau.
-10. **Chỉ áp dụng khi vượt rào correctness và SLO:** không đổi thứ tự/semantics để lấy một con số đẹp.
+1. **Check correctness first:** independent reference result, empty stream, large data, duplicates, boundaries, repeated runs, ordering, and side effects.
+2. **Check Stream contracts:** stateless/non-interfering lambdas, associative reduction with valid identity, collector supporting parallel by contract.
+3. **Keep workloads equivalent:** same data, same business algorithm, and same output.
+4. **Measure latency:** p50/p95/p99 with an adequate sample size, not a single `nanoTime()`.
+5. **Measure throughput:** completed calls/s or RPS, recording caller/concurrency count and load conditions.
+6. **Measure resources:** CPU, memory bandwidth, allocation, GC, pool contention, and blocking.
+7. **Check the break-even point:** test small/medium/large n; easily splittable sources and CPU-bound mappers stand a better chance.
+8. **Test multi-request applications:** avoid lowering whole-server throughput in exchange for slightly lower idle latency.
+9. **Use JMH for microbenchmarks, load tests for servers:** two tools answer two different kinds of questions.
+10. **Apply only after clearing correctness and SLOs:** never trade away ordering/semantics for a nicer number.
 
-**Ghi nhớ:** Không có quy tắc “Stream song song luôn nhanh hơn”. Quyết định đúng là đo **độ đúng**, **latency** và **throughput** dưới workload/tải phù hợp, đồng thời nhìn chi phí CPU/GC và khả năng tái lập. Khi dữ liệu ít hoặc phép toán rẻ, `stream()` có thể tốt hơn. Khi nguồn chia thuận lợi, công việc đủ nặng, phép kết hợp đúng và máy còn tài nguyên, `parallelStream()` có thể giúp — nhưng chỉ số đo thực tế mới xác nhận điều đó.
+**Takeaway:** There is no rule that "Parallel Streams are always faster". The right decision is to measure **correctness**, **latency**, and **throughput** under matching workloads/loads, while watching CPU/GC costs and reproducibility. When data is small or operations are cheap, `stream()` can be better. When sources split cleanly, work is heavy enough, combining is valid, and CPU headroom exists, `parallelStream()` can help — yet only real measurements confirm it.
 
-## Tài liệu chuẩn đang áp dụng
+## Current standard documentation
 
 - [Oracle Java SE 26 — java.util.stream: parallelism, associativity, stateful operations, ordering](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
-- [Oracle Java SE 26 — LongStream: parallel, sum, reduce, limit và hành vi terminal operations](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/LongStream.html)
+- [Oracle Java SE 26 — LongStream: parallel, sum, reduce, limit, and terminal operation behavior](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/LongStream.html)
 - [Oracle Java SE 26 — Stream: non-interference, reduce, collectors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
-- [OpenJDK JMH — tài liệu chính thức và Maven archetype](https://github.com/openjdk/jmh)
+- [OpenJDK JMH — official documentation and Maven archetype](https://github.com/openjdk/jmh)
 - [OpenJDK JMH sample — Benchmark modes (Throughput, AverageTime, SampleTime)](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_02_BenchmarkModes.java)

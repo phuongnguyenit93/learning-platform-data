@@ -1,37 +1,37 @@
-# Mã hóa chuỗi, ký tự kết thúc và quản lý buffer khi giao tiếp với mã native
+# String Encoding, Terminators, and Buffer Management When Interfacing with Native Code
 
-Khi Java gọi một hàm native thông qua Foreign Function & Memory API (FFM API), hai phía phải thống nhất cách biểu diễn dữ liệu trong bộ nhớ. Với chuỗi, điều này đặc biệt quan trọng: Java dùng `String` với văn bản Unicode, còn hàm C thường nhận `char *` trỏ tới dãy byte và có thể mong đợi một ký tự kết thúc NUL (`'\0'`). Nếu mã hóa, kích thước buffer hoặc vòng đời vùng nhớ không đúng, native code có thể đọc sai dữ liệu, cắt mất chuỗi hoặc truy cập ngoài vùng nhớ.
+When Java calls a native function via the Foreign Function & Memory API (FFM API), both sides must agree on how data is represented in memory. For strings, this is especially critical: Java uses `String` with Unicode text, whereas C functions typically take a `char *` pointing to a sequence of bytes and may expect a NUL terminator (`'\0'`). If the encoding, buffer size, or memory lifetime is wrong, native code may misread data, truncate strings, or access out-of-bounds memory.
 
-FFM API chính thức từ JDK 22 cung cấp `Arena`, `MemorySegment`, `MemoryLayout`, `Linker` và `SymbolLookup` để quản lý vùng nhớ và liên kết hàm native. Bài này tập trung vào cách chuyển chuỗi, bảo đảm ký tự kết thúc và tổ chức buffer an toàn khi gọi hàm native. Các ví dụ dùng API trong `java.lang.foreign` đã được chuẩn hóa qua JEP 454; không dùng các API incubator hoặc preview đời cũ.
+The FFM API, standardized in JDK 22, provides `Arena`, `MemorySegment`, `MemoryLayout`, `Linker`, and `SymbolLookup` to manage memory regions and link native functions. This lesson focuses on converting strings, ensuring terminators, and organizing buffers safely when calling native functions. The examples use the API in `java.lang.foreign` standardized under JEP 454; old incubator or preview APIs are not used.
 
-## 1. Khác biệt giữa chuỗi Java và chuỗi C
+## 1. Differences Between Java Strings and C Strings
 
-Java `String` biểu diễn văn bản Unicode. Khi chuyển văn bản thành dữ liệu byte, chương trình phải chọn một charset, chẳng hạn UTF-8. Trong khi đó, tham số `char *` của C chỉ là địa chỉ tới byte đầu tiên; bản thân kiểu con trỏ không cho biết charset hoặc độ dài chuỗi.
+A Java `String` represents Unicode text. When converting text into byte data, the program must choose a charset, such as UTF-8. Meanwhile, a C `char *` parameter is merely an address to the first byte; the pointer type itself does not indicate the charset or string length.
 
-Nhiều API C quy ước chuỗi kết thúc bằng byte NUL có giá trị `0`. Hàm native đọc từng byte cho tới khi gặp NUL. Vì vậy, một C string thường có dạng:
+Many C APIs follow the convention of strings terminated by a NUL byte with value `0`. The native function reads byte by byte until it encounters NUL. Thus, a C string typically looks like:
 
 ```text
 byte 0   byte 1   byte 2   ...   byte n   byte n+1
   H        i        !       ...    ...       NUL (0)
 ```
 
-Một số điểm cần phân biệt:
+Key distinctions:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Java `char` | Một code unit UTF-16, rộng 16 bit. |
-| C `char` | Một đơn vị byte, thường dùng để chứa byte của chuỗi đã mã hóa. |
-| UTF-8 | Charset mã hóa Unicode thành chuỗi byte có độ dài thay đổi. |
-| NUL terminator | Byte `0` kết thúc C string; không phải dấu kết thúc chuỗi Java. |
-| Buffer capacity | Tổng số byte vùng nhớ có thể chứa, thường phải tính cả byte NUL. |
+| Java `char` | A UTF-16 code unit, 16 bits wide. |
+| C `char` | A byte unit, typically used to hold bytes of an encoded string. |
+| UTF-8 | A charset encoding Unicode into a variable-length byte sequence. |
+| NUL terminator | The `0` byte ending a C string; not a Java string terminator. |
+| Buffer capacity | Total bytes a memory region can hold, usually including the NUL byte. |
 
-Không được giả định rằng một ký tự Unicode luôn chiếm một byte hoặc một `char` Java tương ứng với một `char` C. Ví dụ, ký tự tiếng Việt có dấu có thể chiếm nhiều byte khi mã hóa UTF-8.
+Never assume that one Unicode character always occupies one byte or that one Java `char` corresponds to one C `char`. For example, Vietnamese characters with diacritics can take multiple bytes when encoded in UTF-8.
 
-## 2. Chọn charset theo hợp đồng của API native
+## 2. Choosing a Charset According to the Native API Contract
 
-Charset phải được xác định từ tài liệu của thư viện native. UTF-8 là lựa chọn phổ biến cho API mới, nhưng không phải mọi thư viện C đều dùng UTF-8. Một số API cũ có thể sử dụng encoding theo locale hoặc một encoding riêng của nền tảng.
+The charset must be determined from the native library's documentation. UTF-8 is a common choice for modern APIs, though not every C library uses UTF-8. Some legacy APIs may use a locale-dependent encoding or a platform-specific encoding.
 
-Trong Java, nên biểu thị charset tường minh:
+In Java, express the charset explicitly:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -39,13 +39,13 @@ import java.nio.charset.StandardCharsets;
 String text = "Xin chào từ Java";
 ```
 
-Nếu native API yêu cầu UTF-8, dùng `StandardCharsets.UTF_8` khi cấp phát chuỗi và khi đọc kết quả. Tránh phụ thuộc vào charset mặc định của máy vì chương trình có thể chạy trên hệ điều hành hoặc cấu hình locale khác nhau.
+If the native API requires UTF-8, use `StandardCharsets.UTF_8` when allocating the string and when reading the result. Avoid relying on the machine's default charset since the program may run on different operating systems or locale configurations.
 
-Một C string không thể biểu diễn đầy đủ một giá trị Java `String` có chứa ký tự NUL (`'\0'`) theo quy ước kết thúc NUL: phía C sẽ xem byte NUL đầu tiên là điểm kết thúc. Nếu dữ liệu có thể chứa NUL hoặc dữ liệu nhị phân, nên dùng giao thức truyền con trỏ kèm độ dài thay vì C string.
+A C string cannot fully represent a Java `String` containing embedded NUL characters (`'\0'`) under the NUL-terminated convention: the C side will treat the first NUL byte as the end of the string. If data may contain NUL or binary payloads, use a pointer-plus-length protocol instead of a C string.
 
-## 3. Chuyển Java String thành C string với `Arena.allocateFrom(...)`
+## 3. Converting Java String to C String with `Arena.allocateFrom(...)`
 
-FFM API cung cấp `Arena.allocateFrom(String, Charset)` để mã hóa chuỗi, cấp phát vùng nhớ native vừa đủ và thêm ký tự kết thúc theo charset. Phiên bản không nhận charset sử dụng UTF-8; với UTF-8, terminator là một byte NUL. Truyền charset tường minh giúp hợp đồng dữ liệu dễ nhận biết hơn.
+The FFM API provides `Arena.allocateFrom(String, Charset)` to encode the string, allocate sufficient native memory, and append the charset's terminator character. The overload without a charset uses UTF-8; for UTF-8, the terminator is a single NUL byte. Passing the charset explicitly makes the data contract clearer.
 
 ```java
 import java.lang.foreign.Arena;
@@ -60,21 +60,21 @@ public class EncodeCString {
             MemorySegment cString = arena.allocateFrom(
                     message, StandardCharsets.UTF_8);
 
-            System.out.println("Số byte đã cấp phát: " + cString.byteSize());
-            System.out.println("Đọc lại: " + cString.getString(
+            System.out.println("Allocated bytes: " + cString.byteSize());
+            System.out.println("Read back: " + cString.getString(
                     0, StandardCharsets.UTF_8));
         }
     }
 }
 ```
 
-`allocateFrom(...)` trả về một `MemorySegment` chứa byte đã mã hóa và terminator ở cuối. Với UTF-8, kích thước segment là số byte đã mã hóa cộng thêm một byte NUL. Do UTF-8 dùng số byte thay đổi theo ký tự, không thể tính dung lượng bằng `message.length() + 1` một cách chính xác. Với charset khác, kích thước terminator phụ thuộc vào charset đó; C API nhận `char *` thông thường cần thống nhất một encoding byte như UTF-8.
+`allocateFrom(...)` returns a `MemorySegment` containing the encoded bytes and trailing terminator. With UTF-8, the segment size is the number of encoded bytes plus one NUL byte. Because UTF-8 uses a variable number of bytes per character, you cannot accurately compute capacity as `message.length() + 1`. With other charsets, the terminator size depends on that charset; C APIs taking `char *` typically need an agreed-upon byte encoding such as UTF-8.
 
-`Arena.ofConfined()` quản lý vùng nhớ native và giải phóng vùng nhớ khi arena được đóng. `try`-with-resources bảo đảm arena được đóng kể cả khi có ngoại lệ. Trong ví dụ, segment chỉ được dùng bên trong khối `try`.
+`Arena.ofConfined()` manages native memory and frees it when the arena is closed. `try`-with-resources ensures the arena is closed even when an exception occurs. In the example, the segment is only used inside the `try` block.
 
-### Kiểm tra byte kết thúc
+### Checking the Terminator Byte
 
-Nếu cần xác minh buffer có NUL ở cuối, có thể đọc byte cuối cùng:
+If you need to verify that a buffer ends with NUL, you can read the last byte:
 
 ```java
 long lastByteOffset = cString.byteSize() - 1;
@@ -86,17 +86,17 @@ if (terminator != 0) {
 }
 ```
 
-Đối với chuỗi rỗng, `allocateFrom(...)` vẫn cấp phát byte NUL nên segment có kích thước ít nhất một byte.
+For an empty string, `allocateFrom(...)` still allocates the NUL byte, so the segment is at least one byte in size.
 
-## 4. Gọi hàm native nhận `const char *`
+## 4. Calling a Native Function Taking `const char *`
 
-Ví dụ đơn giản dưới đây dùng hàm C chuẩn `puts` với chữ ký:
+The simple example below uses the standard C function `puts` with signature:
 
 ```c
 int puts(const char *message);
 ```
 
-Hàm nhận một con trỏ tới C string, in chuỗi ra standard output, thêm newline và trả về `int`. Với FFM API, có thể mô tả hàm bằng `FunctionDescriptor`, tìm symbol bằng `SymbolLookup` rồi tạo downcall handle bằng `Linker`.
+The function takes a pointer to a C string, prints it to standard output, appends a newline, and returns an `int`. With the FFM API, you can describe the function with `FunctionDescriptor`, find the symbol with `SymbolLookup`, and create a downcall handle with `Linker`.
 
 ```java
 import java.lang.foreign.Arena;
@@ -136,32 +136,32 @@ public class CallNativeWithCString {
 }
 ```
 
-`puts` là hàm C chuẩn nhận `const char *`, in chuỗi ra standard output và thêm newline. `ValueLayout.ADDRESS` mô tả tham số con trỏ; trong downcall handle, tham số này được biểu diễn bằng `MemorySegment`. `ValueLayout.JAVA_INT` mô tả kiểu trả về C `int` trong ví dụ.
+`puts` is a standard C function that takes `const char *`, prints the string to standard output, and appends a newline. `ValueLayout.ADDRESS` describes the pointer parameter; in the downcall handle, this parameter is represented as a `MemorySegment`. `ValueLayout.JAVA_INT` describes the C `int` return type in the example.
 
-Tạo downcall handle bằng `Linker.downcallHandle(...)` là thao tác restricted; `SymbolLookup.libraryLookup(...)` ở ví dụ tiếp theo cũng là restricted. Với mã chạy trong unnamed module, có thể bật quyền native access cho chương trình bằng:
+Creating a downcall handle via `Linker.downcallHandle(...)` is a restricted operation; `SymbolLookup.libraryLookup(...)` in the next example is also restricted. For code running in the unnamed module, you can enable native access for the program with:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -cp out CallNativeWithCString
 ```
 
-`defaultLookup()` tìm symbol trong các thư viện được nạp mặc định bởi runtime. Hàm `puts` thường được cung cấp bởi C runtime; với hàm thuộc thư viện riêng, cần nạp thư viện bằng `SymbolLookup.libraryLookup(...)` và tìm symbol trong lookup tương ứng.
+`defaultLookup()` finds symbols in libraries loaded by default by the runtime. The `puts` function is typically provided by the C runtime; for functions belonging to a custom library, you must load the library with `SymbolLookup.libraryLookup(...)` and look up symbols in that lookup.
 
-## 5. Nạp thư viện native và gọi hàm trong thư viện riêng
+## 5. Loading a Native Library and Calling a Function in a Custom Library
 
-Giả sử thư viện `message` xuất hàm C sau:
+Suppose the `message` library exports the following C function:
 
 ```c
 int write_greeting(char *buffer, int capacity);
 ```
 
-Hợp đồng của hàm ví dụ:
+Contract of the example function:
 
-- Ghi nội dung UTF-8 vào `buffer`.
-- Ghi thêm byte NUL sau byte cuối của nội dung.
-- `capacity` là tổng số byte khả dụng, bao gồm vị trí dành cho NUL.
-- Trả về số byte nội dung, không tính NUL; trả về `-1` nếu buffer không đủ.
+- Writes UTF-8 content into `buffer`.
+- Writes an extra NUL byte after the last content byte.
+- `capacity` is the total available bytes, including space reserved for NUL.
+- Returns the number of content bytes, excluding NUL; returns `-1` if the buffer is insufficient.
 
-Một phần triển khai C đáp ứng hợp đồng đó:
+A C implementation meeting that contract:
 
 ```c
 #include <string.h>
@@ -179,7 +179,7 @@ int write_greeting(char *buffer, int capacity) {
 }
 ```
 
-Mã Java có thể nạp thư viện và tạo downcall handle như sau:
+Java code can load the library and create a downcall handle as follows:
 
 ```java
 import java.lang.foreign.Arena;
@@ -236,43 +236,43 @@ public class ReadNativeBuffer {
 }
 ```
 
-Tên file thư viện phụ thuộc nền tảng, vì vậy `System.mapLibraryName("message")` tạo tên phù hợp như `message.dll`, `libmessage.so` hoặc `libmessage.dylib`. Đường dẫn trong ví dụ giả định file thư viện nằm ở thư mục làm việc hiện tại; dự án thật nên truyền đường dẫn đã được cấu hình rõ ràng.
+Library filenames are platform-dependent, so `System.mapLibraryName("message")` produces the appropriate name such as `message.dll`, `libmessage.so`, or `libmessage.dylib`. The path in the example assumes the library file is in the current working directory; a real project should pass an explicitly configured path.
 
-Biên dịch và chạy lớp Java (sau khi đã build thư viện native đúng tên và đặt vào thư mục làm việc):
+Compile and run the Java class (after building the native library with the proper name and placing it in the working directory):
 
 ```bash
 javac --release 22 -d out src/ReadNativeBuffer.java
 java --enable-native-access=ALL-UNNAMED -cp out ReadNativeBuffer
 ```
 
-Trong ví dụ, cùng một arena quản lý cả thư viện đã nạp và buffer native. Khi arena đóng, các tài nguyên gắn với arena được giải phóng theo hợp đồng API. Vì vậy, chỉ sử dụng symbol và buffer trong phạm vi arena còn sống.
+In the example, the same arena manages both the loaded library and the native buffer. When the arena closes, resources tied to the arena are released per the API contract. Therefore, only use symbols and buffers while the arena remains alive.
 
-`arena.allocate(capacity, 1)` cấp phát buffer có kích thước 256 byte và alignment 1, phù hợp với một dãy byte. Buffer cần có ít nhất `written + 1` byte để chứa nội dung và NUL. Việc kiểm tra `written < capacity` cùng byte kết thúc bảo đảm `getString(...)` không phải đọc vượt quá vùng buffer trong hợp đồng hàm ví dụ.
+`arena.allocate(capacity, 1)` allocates a 256-byte buffer with 1-byte alignment, suitable for a byte sequence. The buffer needs at least `written + 1` bytes to hold the content and NUL. Checking `written < capacity` and the terminator byte ensures `getString(...)` does not read past the buffer under the example function's contract.
 
-## 6. Tự cấp phát buffer và quản lý kích thước
+## 6. Self-Allocating Buffers and Managing Sizes
 
-Khi native code ghi dữ liệu vào buffer do Java cấp phát, Java phải biết hoặc xác định được dung lượng cần thiết. Có ba cách thiết kế API thường gặp:
+When native code writes data into a Java-allocated buffer, Java must know or determine the required capacity. Three common API design patterns exist:
 
-| Kiểu API native | Cách quản lý phía Java |
+| Native API Style | Java-Side Management |
 | --- | --- |
-| Kích thước đầu ra tối đa đã biết | Cấp phát buffer đủ lớn theo giới hạn tài liệu. |
-| Hàm nhận buffer và capacity | Truyền capacity; kiểm tra mã trả về và không cho native ghi vượt giới hạn. |
-| Hàm hỗ trợ truy vấn kích thước trước | Gọi lần đầu để lấy kích thước, cấp phát buffer, rồi gọi lần tiếp theo để ghi dữ liệu. |
+| Known maximum output size | Allocate a buffer large enough per the documented limit. |
+| Function taking buffer and capacity | Pass capacity; check return codes and prevent native code from writing out of bounds. |
+| Function supporting a size query first | Call once to obtain the size, allocate the buffer, then call again to write data. |
 
-Nếu thư viện dùng quy ước trả về số byte cần thiết khi buffer quá nhỏ, hãy đọc kỹ tài liệu để phân biệt số byte gồm hay không gồm NUL. Không được tự suy đoán quy ước đó. Khi tính dung lượng cho C string, phải dành thêm một byte NUL nếu API yêu cầu chuỗi kết thúc bằng NUL.
+If the library follows a convention of returning the required byte count when the buffer is too small, read the documentation carefully to distinguish whether the count includes or excludes NUL. Never guess that convention. When calculating capacity for a C string, reserve an extra NUL byte if the API requires a NUL-terminated string.
 
-Không nên chỉ dựa vào giá trị native trả về mà bỏ qua giới hạn segment. Mọi offset và độ dài dùng để đọc kết quả phải nằm trong `buffer.byteSize()`. Nếu native API không bảo đảm giới hạn ghi, Java không thể dùng `MemorySegment` để ngăn một hàm C ghi vượt khỏi buffer qua con trỏ thô; cần sửa hợp đồng native hoặc dùng wrapper C kiểm tra dung lượng.
+Do not rely solely on the native return value while ignoring segment bounds. Every offset and length used to read the result must lie within `buffer.byteSize()`. If the native API does not enforce write bounds, Java cannot use `MemorySegment` to stop a C function from writing past the buffer through a raw pointer; you must fix the native contract or use a C wrapper that checks capacity.
 
-## 7. Chuỗi có độ dài tường minh và dữ liệu nhị phân
+## 7. Explicit-Length Strings and Binary Data
 
-Không phải API native nào cũng dùng NUL-terminated string. Một số API nhận cặp `const char *data, size_t length`. Cách này phù hợp hơn khi:
+Not all native APIs use NUL-terminated strings. Some APIs accept a `const char *data, size_t length` pair. This approach is better suited when:
 
-- Chuỗi có thể chứa byte NUL ở giữa.
-- Dữ liệu có thể là binary, không phải văn bản.
-- Phía gửi đã biết chính xác số byte.
-- API muốn tránh việc native quét bộ nhớ để tìm ký tự kết thúc.
+- Strings may contain embedded NUL bytes.
+- The data may be binary rather than text.
+- The sender already knows the exact byte count.
+- The API wants to avoid having native code scan memory for a terminator.
 
-Với dạng API này, có thể mã hóa chuỗi thành byte array bằng Java rồi chép vào segment native:
+For this style of API, you can encode the string into a byte array in Java and copy it into a native segment:
 
 ```java
 import java.lang.foreign.Arena;
@@ -286,21 +286,21 @@ try (Arena arena = Arena.ofConfined()) {
     MemorySegment bytes = arena.allocate(encoded.length, 1);
     bytes.copyFrom(MemorySegment.ofArray(encoded));
 
-    // Truyền `bytes` và encoded.length tới hàm native nhận pointer + length.
+    // Pass `bytes` and encoded.length to the native function taking pointer + length.
 }
 ```
 
-Ở ví dụ này, buffer chứa đúng các byte UTF-8 và không thêm NUL. Độ dài truyền sang native là `encoded.length`, tức số byte, không phải `text.length()` (số UTF-16 code unit). Kiểu của tham số độ dài phải khớp chữ ký C thực tế; nếu C dùng `size_t`, cần dùng canonical layout `size_t` của `Linker` thay vì mặc định rằng nó luôn là `int` hoặc `long` trên mọi nền tảng.
+In this example, the buffer holds the exact UTF-8 bytes without adding NUL. The length passed to native code is `encoded.length` (the byte count), not `text.length()` (the number of UTF-16 code units). The length parameter's type must match the actual C signature; if C uses `size_t`, use `Linker`'s canonical `size_t` layout rather than assuming it is always `int` or `long` across all platforms.
 
-Khi native trả về một pointer cùng độ dài, hãy xử lý theo hợp đồng quyền sở hữu và vòng đời của pointer. Không được tự ý đóng hoặc giải phóng vùng nhớ mà thư viện native sở hữu; cần dùng hàm release tương ứng của thư viện nếu tài liệu yêu cầu.
+When native code returns a pointer along with a length, handle it according to the pointer's ownership and lifetime contract. Never arbitrarily close or free memory owned by the native library; use the library's corresponding release function if documented.
 
-## 8. Giữ buffer sống đủ lâu
+## 8. Keeping Buffers Alive Long Enough
 
-Thời gian sống của `MemorySegment` phải bao phủ toàn bộ thời gian native code sử dụng địa chỉ của nó.
+The lifetime of a `MemorySegment` must cover the entire time native code uses its address.
 
-### Native chỉ dùng pointer trong lúc lời gọi đang chạy
+### Native Only Uses the Pointer During the Call
 
-Đây là trường hợp đơn giản nhất. Buffer có thể được cấp phát trong `Arena.ofConfined()` bao quanh lời gọi downcall. Khi hàm trả về, native code không còn được phép giữ hoặc sử dụng pointer đó.
+This is the simplest case. The buffer can be allocated inside an `Arena.ofConfined()` wrapping the downcall. Once the function returns, native code is no longer permitted to retain or use that pointer.
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -309,9 +309,9 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-### Native giữ pointer để dùng sau khi hàm trả về
+### Native Retains the Pointer for Use After Returning
 
-Nếu thư viện lưu pointer để xử lý bất đồng bộ hoặc dùng trong callback sau này, arena cục bộ sẽ đóng quá sớm. Cần chọn arena có vòng đời dài hơn, chẳng hạn `Arena.ofShared()` nếu segment phải được truy cập từ nhiều thread, và chỉ đóng arena sau khi thư viện đã ngừng sử dụng pointer.
+If the library stores the pointer for asynchronous processing or later callbacks, a local arena will close too early. You must choose an arena with a longer lifetime, such as `Arena.ofShared()` if the segment must be accessed from multiple threads, and only close the arena after the library has stopped using the pointer.
 
 ```java
 Arena sharedArena = Arena.ofShared();
@@ -320,69 +320,69 @@ MemorySegment persistentInput = sharedArena.allocateFrom(
 
 registerNativeCallback(persistentInput);
 
-// Chỉ gọi sau khi native library xác nhận không còn giữ pointer.
+// Only call after the native library confirms it no longer retains the pointer.
 // sharedArena.close();
 ```
 
-Đoạn mã trên minh họa vòng đời; ứng dụng phải có cơ chế đồng bộ để biết thời điểm an toàn gọi `close()`. Nếu đóng arena khi native vẫn giữ pointer, lần truy cập sau có thể thất bại hoặc gây lỗi bộ nhớ tùy cách thư viện sử dụng địa chỉ.
+The snippet above illustrates the lifecycle; the application must have a synchronization mechanism to know when it is safe to call `close()`. Closing the arena while native code still holds the pointer can cause subsequent accesses to fail or corrupt memory depending on how the library uses the address.
 
-`Arena.ofShared()` cho phép truy cập từ nhiều thread nhưng không tự làm cho dữ liệu được đồng bộ. Nếu nhiều thread cùng đọc/ghi buffer, vẫn cần cơ chế đồng bộ hoặc quy tắc ownership rõ ràng.
+`Arena.ofShared()` allows access from multiple threads but does not automatically synchronize the data. If multiple threads read/write the buffer concurrently, synchronization or clear ownership rules are still required.
 
-## 9. Các lỗi thường gặp khi chuyển chuỗi và buffer
+## 9. Common Errors When Passing Strings and Buffers
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Dùng charset mặc định không khớp thư viện | Văn bản bị lỗi dấu hoặc sai ký tự. | Thống nhất charset và truyền `StandardCharsets.UTF_8` khi API yêu cầu UTF-8. |
-| Quên NUL terminator | Hàm C đọc tiếp qua cuối buffer để tìm NUL. | Dùng `Arena.allocateFrom(...)` hoặc tự dành một byte và ghi NUL. |
-| Tính dung lượng bằng `String.length()` | Buffer có thể thiếu byte với UTF-8. | Tính trên byte đã mã hóa hoặc dùng `allocateFrom(...)`. |
-| Quên tính byte NUL trong capacity | Native không còn chỗ kết thúc chuỗi. | Capacity phải chứa cả nội dung và terminator. |
-| Đọc chuỗi native không giới hạn | Có thể đọc vượt segment nếu không tìm thấy NUL. | Kiểm tra hợp đồng, giới hạn segment và terminator trước khi đọc. |
-| Đóng arena quá sớm | Segment hết hiệu lực trong khi native còn dùng pointer. | Để arena sống tới khi native hoàn tất; đồng bộ trước khi đóng. |
-| Dùng segment heap làm địa chỉ native | Downcall không thể nhận một địa chỉ native hợp lệ từ heap segment. | Cấp phát native segment qua `Arena`. |
-| Bỏ qua mã lỗi hoặc độ dài native trả về | Có thể xử lý buffer chưa đầy đủ hoặc không hợp lệ. | Kiểm tra mã trả về, độ dài và quy ước terminator. |
+| Using a default charset mismatched with the library | Garbled diacritics or corrupted characters. | Agree on a charset and pass `StandardCharsets.UTF_8` when the API expects UTF-8. |
+| Forgetting the NUL terminator | C function reads past the end of the buffer looking for NUL. | Use `Arena.allocateFrom(...)` or reserve an extra byte and write NUL yourself. |
+| Computing capacity with `String.length()` | Buffer may lack bytes for UTF-8. | Compute from encoded bytes or use `allocateFrom(...)`. |
+| Forgetting the NUL byte in capacity | Native code has no room to terminate the string. | Capacity must cover both content and terminator. |
+| Unbounded native string reads | May read past segment bounds if NUL is missing. | Check the contract, segment bounds, and terminator before reading. |
+| Closing the arena too early | Segment becomes invalid while native code still uses the pointer. | Keep the arena alive until native code finishes; synchronize before closing. |
+| Passing a heap segment as a native address | Downcall cannot obtain a valid native address from a heap segment. | Allocate native segments via `Arena`. |
+| Ignoring native error codes or returned lengths | May process incomplete or invalid buffers. | Check return codes, lengths, and terminator conventions. |
 
-Đặc biệt, không gọi `getString(...)` trên một vùng nhớ native không đáng tin cậy nếu chưa biết vùng đó có NUL trong giới hạn segment. Với dữ liệu có độ dài tường minh, hãy dùng độ dài được kiểm tra để tạo slice và giải mã đúng số byte.
+In particular, never call `getString(...)` on an untrusted native memory region unless you know it contains a NUL within the segment bounds. For data with explicit lengths, use the validated length to slice and decode the exact number of bytes.
 
-## 10. Khi nào dùng C string và khi nào dùng pointer + length?
+## 10. When to Use C Strings vs. Pointer + Length?
 
-| Nhu cầu | C string (NUL-terminated) | Pointer + length |
+| Need | C string (NUL-terminated) | Pointer + length |
 | --- | --- | --- |
-| Tương thích API C truyền thống | Phù hợp khi hợp đồng yêu cầu `char *`. | Chỉ dùng nếu API hỗ trợ. |
-| Văn bản UTF-8 không có NUL ở giữa | Phù hợp. | Phù hợp. |
-| Dữ liệu có byte NUL ở giữa | Không phù hợp. | Phù hợp. |
-| Dữ liệu nhị phân | Không phù hợp. | Phù hợp. |
-| Biết chính xác số byte | Vẫn cần NUL nếu API yêu cầu. | Truyền trực tiếp số byte. |
-| Nguy cơ native quét quá cuối buffer | Cần bảo đảm terminator trong vùng nhớ. | Cần bảo đảm length không vượt vùng nhớ. |
+| Compatibility with traditional C APIs | Suitable when the contract requires `char *`. | Use only if the API supports it. |
+| UTF-8 text with no embedded NUL | Suitable. | Suitable. |
+| Data containing embedded NUL bytes | Not suitable. | Suitable. |
+| Binary data | Not suitable. | Suitable. |
+| Exact byte count already known | Still requires NUL if the API demands it. | Pass the byte count directly. |
+| Risk of native code scanning past buffer end | Must ensure terminator exists within memory bounds. | Must ensure length does not exceed memory bounds. |
 
-Hãy tuân thủ chữ ký và hợp đồng của thư viện native. Java không thể tự quyết định một tham số `char *` là chuỗi UTF-8 hay dữ liệu nhị phân; điều đó phải được quy định giữa hai phía.
+Follow the signature and contract of the native library. Java cannot decide on its own whether a `char *` parameter is a UTF-8 string or binary data; that must be defined between the two sides.
 
-## 11. Quy trình thực hành an toàn
+## 11. Safe Practice Workflow
 
-Khi tích hợp một hàm native xử lý chuỗi, có thể kiểm tra lần lượt:
+When integrating a native function that handles strings, check step by step:
 
-1. **Đọc chữ ký native**: xác định tham số là `const char *`, `char *`, pointer + length hay wide string.
-2. **Xác định charset**: UTF-8, encoding theo locale hay encoding riêng của thư viện.
-3. **Xác định quy tắc kết thúc**: NUL terminator hay độ dài tường minh; nếu là NUL, capacity phải có chỗ cho byte kết thúc.
-4. **Tạo layout và descriptor đúng ABI**: pointer dùng `ValueLayout.ADDRESS`; kiểu số và kiểu độ dài phải khớp C ABI.
-5. **Cấp phát qua arena**: chọn `Arena.ofConfined()` cho lời gọi đồng bộ hoặc arena có vòng đời dài hơn cho pointer được giữ lại.
-6. **Kiểm tra kết quả**: xác minh mã trả về, byte length, terminator và giới hạn trước khi giải mã.
-7. **Đóng tài nguyên đúng thời điểm**: chỉ đóng arena sau khi native không còn dùng segment hoặc symbol gắn với arena.
+1. **Read the native signature**: determine whether the parameter is `const char *`, `char *`, pointer + length, or a wide string.
+2. **Determine the charset**: UTF-8, locale encoding, or a library-specific encoding.
+3. **Determine the termination rule**: NUL terminator or explicit length; if NUL, capacity must include room for the terminator byte.
+4. **Create ABI-compliant layouts and descriptors**: pointers use `ValueLayout.ADDRESS`; numeric and length types must match the C ABI.
+5. **Allocate via an arena**: pick `Arena.ofConfined()` for synchronous calls or a longer-lived arena for retained pointers.
+6. **Validate the result**: verify return codes, byte length, terminator, and bounds before decoding.
+7. **Close resources at the right time**: only close the arena after native code no longer uses segments or symbols tied to it.
 
-## 12. Kiến thức cần nhớ
+## 12. Key Takeaways
 
-- `String` là văn bản Unicode; `char *` của C là địa chỉ tới byte. Hai bên phải thống nhất charset.
-- C string thường kết thúc bằng byte NUL `0`; byte kết thúc cần được tính vào dung lượng buffer.
-- `Arena.allocateFrom(String, Charset)` tạo native segment chứa chuỗi đã mã hóa và NUL terminator.
-- `MemorySegment.getString(offset, Charset)` đọc C string theo charset đã chọn; cần bảo đảm NUL nằm trong giới hạn segment.
-- Khi native ghi vào buffer, Java phải truyền capacity đúng và kiểm tra độ dài, mã lỗi cùng terminator trước khi đọc.
-- Dữ liệu có NUL ở giữa hoặc dữ liệu nhị phân nên dùng pointer + length nếu API native hỗ trợ.
-- Arena phải sống lâu hơn mọi lần native sử dụng pointer; arena đóng quá sớm làm segment mất hiệu lực.
-- FFM API chính thức từ JDK 22 qua JEP 454; các ví dụ không cần preview hoặc thư viện bytecode/native wrapper bên ngoài.
+- `String` is Unicode text; C's `char *` is an address to bytes. Both sides must agree on the charset.
+- C strings are typically terminated by a `0` NUL byte; the terminator byte must be accounted for in buffer capacity.
+- `Arena.allocateFrom(String, Charset)` creates a native segment containing the encoded string and NUL terminator.
+- `MemorySegment.getString(offset, Charset)` reads a C string using the chosen charset; ensure NUL lies within segment bounds.
+- When native code writes into a buffer, Java must pass the right capacity and check length, error codes, and the terminator before reading.
+- Data with embedded NUL bytes or binary data should use pointer + length if supported by the native API.
+- The arena must outlive all native uses of the pointer; closing an arena too early invalidates the segment.
+- The FFM API has been standard since JDK 22 under JEP 454; examples require neither preview flags nor external bytecode/native wrapper libraries.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — chuẩn hóa FFM API trong JDK 22.
-- [Arena — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Arena.html) — cấp phát và quản lý vòng đời vùng nhớ, bao gồm `allocateFrom`.
-- [MemorySegment — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html) — truy cập segment và chuyển đổi chuỗi NUL-terminated.
-- [Linker — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Linker.html) — tạo downcall handle và mô tả chữ ký hàm native.
-- [Package `java.lang.foreign` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/package-summary.html) — FFM API hiện hành.
+- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — standardizing the FFM API in JDK 22.
+- [Arena — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Arena.html) — memory allocation and lifetime management, including `allocateFrom`.
+- [MemorySegment — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html) — segment access and NUL-terminated string conversion.
+- [Linker — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Linker.html) — creating downcall handles and describing native function signatures.
+- [Package `java.lang.foreign` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/package-summary.html) — current FFM API.

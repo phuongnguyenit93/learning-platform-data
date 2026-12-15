@@ -1,61 +1,61 @@
-# Đặt giới hạn CPU, bộ nhớ và số kết nối trong môi trường triển khai
+# Setting CPU, Memory, and Connection Limits in Deployment Environments
 
-Một dịch vụ Java có thể chạy ổn trên máy phát triển nhưng liên tục bị **CPU throttling**, bị hệ điều hành kết thúc do hết bộ nhớ hoặc cạn kết nối khi triển khai vào container. Nguyên nhân thường không phải vì một JVM flag đơn lẻ “sai”, mà vì **các giới hạn ở nhiều tầng không khớp nhau**: hạ tầng cho 1 CPU và 1 GiB RAM, JVM tính toán heap và worker threads theo một giả định khác, còn ứng dụng tiếp nhận số kết nối hoặc request không có trần.
+A Java service may run smoothly on a developer laptop yet repeatedly suffer **CPU throttling**, get terminated by the OS for running out of memory, or exhaust connections when deployed to a container. The root cause is rarely a single “wrong” JVM flag, but rather **mismatched limits across multiple layers**: the infrastructure grants 1 CPU and 1 GiB RAM, the JVM computes heap and worker threads under different assumptions, and the application accepts an unbounded number of connections or requests.
 
-Bài thuộc chương **Đóng gói và triển khai**, module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Nội dung sử dụng các cơ chế vẫn hiện hành trong Java SE 27, Docker, Kubernetes và Java networking; không dựa vào các cờ JVM đã lỗi thời hoặc tính năng preview. Mục đích là biến tài nguyên thành **ngân sách có thể kiểm chứng**, thay vì chỉ “tăng RAM hoặc số thread khi chậm”.
+This lesson belongs to the **Packaging and Deployment** chapter of the **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge** module. It uses mechanisms currently supported in Java SE 27, Docker, Kubernetes, and Java networking; it does not rely on deprecated JVM flags or preview features. The goal is to turn resources into a **verifiable budget** rather than merely “adding more RAM or threads when things get slow”.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **CPU request**, **CPU limit**, **memory request**, **memory limit** và trần tài nguyên do OS/cgroup quản lý.
-- Hiểu `-Xmx`, `-XX:MaxRAMPercentage`, native memory và vì sao **heap không bằng toàn bộ RAM của tiến trình**.
-- Hiểu ảnh hưởng của CPU quota đến JVM ergonomics, GC, executor và độ trễ.
-- Tách **kết nối TCP đang mở**, **request đang xử lý**, **kết nối ra hệ thống khác** và **connection pool**.
-- Dùng `Semaphore` và chính sách từ chối/backpressure để giới hạn tải ở lớp ứng dụng, kể cả với virtual threads.
-- Đọc ví dụ Docker/Kubernetes và thiết kế shutdown, probes, metrics, cảnh báo khi chạm giới hạn.
+- Distinguish **CPU request**, **CPU limit**, **memory request**, **memory limit**, and OS/cgroup-enforced ceilings.
+- Understand `-Xmx`, `-XX:MaxRAMPercentage`, native memory, and why **heap does not equal total process RAM**.
+- Understand how CPU quotas affect JVM ergonomics, GC, executors, and latency.
+- Separate **open TCP connections**, **in-flight requests**, **outbound connections to external systems**, and **connection pools**.
+- Use `Semaphore` and rejection/backpressure policies to cap load at the application layer, including with virtual threads.
+- Read Docker/Kubernetes examples and design shutdown, probes, metrics, and alerts for approaching limits.
 
-## 1. Ba tầng giới hạn phải phối hợp
+## 1. Three Limit Layers Must Work Together
 
 ```mermaid
 flowchart TD
     A["Host OS / container runtime / cgroups"] --> B["CPU quota, memory limit, PID/FD limits"]
-    B --> C["JVM Java 27"]
+    B --> C["Java 27 JVM"]
     C --> D["Heap, GC, native memory, processor count"]
-    D --> E["Ứng dụng / server / client / pools"]
-    E --> F["Kết nối, in-flight requests, queues, downstream concurrency"]
-    F --> G["Throughput, p95/p99, lỗi, admission/backpressure"]
+    D --> E["Application / server / client / pools"]
+    E --> F["Connections, in-flight requests, queues, downstream concurrency"]
+    F --> G["Throughput, p95/p99, errors, admission/backpressure"]
 ```
 
-| Tầng | Cấu hình ví dụ | Nó **không** tự giới hạn |
+| Layer | Example Configuration | What It Does **Not** Automatically Limit |
 |---|---|---|
-| Host/container | Docker `--cpus`, `--memory`, cgroups; Kubernetes resources | Số request được chấp nhận theo hợp đồng nghiệp vụ |
-| JVM | `-Xmx`, `-XX:MaxRAMPercentage`, `-XX:ActiveProcessorCount` | RSS tổng thể, số kết nối TCP, thời gian gọi downstream |
-| Ứng dụng | Semaphore, bounded queue, HTTP limits, database pool | Mức CPU thực được kernel cho dùng, tổng bộ nhớ của tiến trình |
-| Downstream/network | Connection pool, API rate limit, timeout | Việc JVM cấp phát object hoặc native buffer |
+| Host/container | Docker `--cpus`, `--memory`, cgroups; Kubernetes resources | Number of requests accepted under business contracts |
+| JVM | `-Xmx`, `-XX:MaxRAMPercentage`, `-XX:ActiveProcessorCount` | Total RSS, TCP connection count, downstream call duration |
+| Application | Semaphore, bounded queue, HTTP limits, database pool | Actual CPU allocated by the kernel, total process memory |
+| Downstream/network | Connection pool, API rate limit, timeouts | JVM object allocation or native buffer allocation |
 
-**Nguyên tắc:** có thể đặt một *hard limit* ở hạ tầng nhưng vẫn cần giới hạn chủ động ở ứng dụng để **từ chối hoặc làm chậm công việc trước khi hệ thống mất khả năng phục vụ**.
+**Principle:** you can enforce a *hard limit* at the infrastructure layer, yet you still need proactive application-level limits to **reject or slow down work before the system loses availability**.
 
-Một cấu hình an toàn thường là tập hợp các ràng buộc:
+A safe configuration typically satisfies a set of constraints:
 
 ```text
-Kết nối đang phục vụ     ≤ giới hạn ứng dụng
-In-flight requests      ≤ giới hạn ứng dụng/downstream
-Hàng đợi chờ            ≤ giới hạn có kiểm soát
-Java heap               < ngân sách memory của container
-Tổng RSS + phần cgroup  < memory limit (theo workload và overhead)
-CPU demand bền vững     ≤ năng lực CPU thực được cấp
+Active served connections  ≤ application limit
+In-flight requests         ≤ application/downstream limit
+Wait queues                ≤ controlled bound
+Java heap                  < container memory budget
+Total RSS + cgroup charges < memory limit (per workload and overhead)
+Sustained CPU demand       ≤ actual allocated CPU capacity
 ```
 
-Các bất đẳng thức này là **mục tiêu vận hành**, không phải bằng chứng công thức đóng cho mọi workload. Cần đo đạc trong môi trường triển khai thật.
+These inequalities are **operational targets**, not closed-form guarantees for every workload. Measure them in your actual deployment environment.
 
-## 2. CPU request khác CPU limit như thế nào?
+## 2. How Does CPU Request Differ from CPU Limit?
 
-Trong Kubernetes:
+In Kubernetes:
 
-- **`requests.cpu`** chủ yếu dùng cho **lập lịch** trên node và quy tắc phân bổ tài nguyên khi có tranh chấp. Nó không phải “số core JVM được ghim cứng”.
-- **`limits.cpu`** là mức trần CPU time kernel thực thi thông qua cơ chế quota/throttling (trong môi trường Linux cgroups tương ứng).
-- Đơn vị `500m` nghĩa là **0,5 CPU**, `1000m` hay `1` nghĩa là **1 CPU**.
+- **`requests.cpu`** is primarily used for **node scheduling** and CPU allocation weights under contention. It is not “a fixed number of pinned JVM cores”.
+- **`limits.cpu`** is the CPU-time ceiling enforced by the kernel via quota/throttling mechanisms (in corresponding Linux cgroups).
+- A unit of `500m` means **0.5 CPU**, while `1000m` or `1` means **1 CPU**.
 
-Ví dụ:
+Example:
 
 ```yaml
 resources:
@@ -65,27 +65,27 @@ resources:
     cpu: "1"
 ```
 
-Container yêu cầu 0,5 CPU để được scheduler đặt lên node phù hợp nhưng có thể sử dụng tới khoảng 1 CPU khi có tải, theo quota và điều kiện hạ tầng. Nếu code liên tục cần 2 CPU nhưng chỉ được giới hạn 1 CPU, kernel có thể **throttle** CPU time; không có quy tắc rằng JVM sẽ nhận đủ 2 CPU chỉ vì node vẫn còn nhiều core vật lý.
+The container requests 0.5 CPU for scheduler placement on a suitable node, and may burst up to roughly 1 CPU under load depending on quota and host conditions. If code continuously demands 2 CPUs while capped at 1 CPU, the kernel may **throttle** CPU time; there is no rule granting the JVM 2 CPUs simply because the physical node has idle cores.
 
-**CPU throttling** thường biểu hiện qua độ trễ tăng, nhất là p95/p99, dù logic xử lý của từng request không thay đổi. Một JVM có nhiều runnable workers sẽ **không tự có thêm CPU** nhờ tạo thêm threads.
+**CPU throttling** typically manifests as elevated latency—especially p95/p99—even though per-request business logic has not changed. A JVM with many runnable workers will **not gain extra CPU** merely by spawning more threads.
 
-### 2.1. CPU quota khác ghim CPU
+### 2.1. CPU Quota Differs from CPU Pinning
 
-`--cpus=1` hoặc `limits.cpu: "1"` thường quy định tổng lượng **CPU time** được sử dụng, không bắt buộc chỉ chạy mãi trên một CPU core cụ thể. `cpuset` là cơ chế khác để giới hạn **tập core** được phép chạy.
+`--cpus=1` or `limits.cpu: "1"` usually specifies total **CPU time** allowed, without pinning execution exclusively to one specific CPU core. `cpuset` is a separate mechanism for restricting **which cores** may run the workload.
 
-Không nhầm:
+Do not confuse:
 
-- **Quota:** tối đa bao nhiêu CPU time trong một chu kỳ.
-- **CPU set / affinity:** được chạy trên những CPU nào.
-- **CPU shares/weight:** mức ưu tiên tương đối khi các workload cạnh tranh CPU.
+- **Quota:** maximum CPU time per period.
+- **CPU set / affinity:** which specific CPUs threads may execute on.
+- **CPU shares/weight:** relative priority when workloads contend for CPU.
 
-Vì vậy, “container có 1 CPU” là cách nói gọn về **ngân sách CPU**, không phải bằng chứng thread luôn chạy trên đúng một core.
+Thus, “the container has 1 CPU” is shorthand for a **CPU budget**, not proof that threads always stay on a single core.
 
-## 3. Java 27 nhận diện giới hạn container như thế nào?
+## 3. How Does Java 27 Detect Container Limits?
 
-HotSpot trên Linux có cơ chế **container awareness** và hỗ trợ đọc giới hạn cgroup để lựa chọn tham số tài nguyên. Trong Java 27, `UseContainerSupport` được bật mặc định trên môi trường được hỗ trợ.
+HotSpot on Linux provides **container awareness**, reading cgroup limits to size resource parameters. In Java 27, `UseContainerSupport` is enabled by default on supported environments.
 
-Các lệnh chẩn đoán hữu ích:
+Useful diagnostic commands:
 
 ```bash
 java -version
@@ -93,158 +93,158 @@ java -Xlog:os+container=debug -version
 java -XX:+PrintFlagsFinal -version
 ```
 
-`-Xlog:os+container=debug` cho biết thêm cách JVM nhận biết thông tin container. Kết quả phụ thuộc OS, cgroup version, quyền truy cập và JVM build; **đừng giả định mọi triển khai Java đều in đúng một format log**.
+`-Xlog:os+container=debug` reveals how the JVM perceives container constraints. Output depends on OS, cgroup version, permissions, and JVM build; **do not assume every Java distribution prints the exact same log format**.
 
-Trong mã Java:
+In Java code:
 
 ```java
 int processors = Runtime.getRuntime().availableProcessors();
 System.out.println("JVM processors: " + processors);
 ```
 
-Giá trị này phản ánh **số processor khả dụng theo JVM** tại thời điểm hỏi, **không phải số request nên chạy đồng thời** và cũng không phải một phép đo CPU usage tức thời.
+This value reflects the **processor count available to the JVM** at query time, **not the number of requests to run concurrently** and not an instantaneous CPU usage reading.
 
-### 3.1. Khi nào dùng `-XX:ActiveProcessorCount`?
+### 3.1. When to Use `-XX:ActiveProcessorCount`?
 
 ```bash
 java -XX:ActiveProcessorCount=2 -jar app.jar
 ```
 
-Flag này **ghi đè số CPU JVM sử dụng để tính toán một số thread pools và quyết định ergonomics** như GC/ForkJoinPool. Nó không thay đổi CPU quota do OS áp dụng và không tự đặt hard cap “chỉ cho 2 thread chạy”.
+This flag **overrides the CPU count the JVM uses to size certain thread pools and ergonomics** such as GC and `ForkJoinPool`. It does not alter the OS-enforced CPU quota and does not create a hard cap saying “only 2 threads may run”.
 
-Ưu tiên để JVM tự nhận diện giới hạn container trước. Chỉ dùng `-XX:ActiveProcessorCount` khi có lý do cụ thể như việc JVM nhìn nhận processor count chưa phù hợp với cách phân chia tài nguyên hoặc muốn thử nghiệm/tối ưu đã đo được. **Đừng đặt nó một cách mù quáng bằng số lớn hơn CPU quota**, vì điều đó có thể tăng cạnh tranh CPU.
+Prefer letting the JVM auto-detect container limits first. Only use `-XX:ActiveProcessorCount` for a concrete reason—such as JVM processor detection mismatching how resources are partitioned, or measured tuning experiments. **Never blindly set it higher than your CPU quota**, as doing so can increase CPU contention.
 
-## 4. Ngân sách CPU phải tính cả các công việc ẩn
+## 4. CPU Budgets Must Account for Hidden Work
 
-Không chỉ business logic tiêu thụ CPU:
+Business logic is not the only CPU consumer:
 
-- Request parsing, authentication, serialization và compression.
-- Garbage collection và các thread quản lý của JVM.
+- Request parsing, authentication, serialization, and compression.
+- Garbage collection and JVM housekeeping threads.
 - JIT compilation, class loading, background housekeeping.
-- TLS encryption/decryption.
-- Tác vụ đồng thời, background scheduler, retry và health checks.
-- JVM/agent instrumentation và công cụ quan sát.
+- TLS encryption and decryption.
+- Concurrent tasks, background schedulers, retries, and health checks.
+- JVM/agent instrumentation and observability tooling.
 
-Ví dụ một service được cấp **1 CPU**, mỗi request dùng trung bình 5 ms **CPU time** chỉ cho phần logic chính. Phép chia lý tưởng `1 giây / 5 ms = 200 request/giây` **chưa tính** GC, TLS, logging, giao thức, variance, contention hay các service downstream. Không được dùng 200 request/giây như cam kết capacity chỉ từ con số đó.
+For example, suppose a service has **1 CPU**, and each request takes an average of 5 ms of **CPU time** for core business logic alone. Idealistic division `1 second / 5 ms = 200 requests/sec` **ignores** GC, TLS, logging, protocol overhead, variance, contention, and downstream calls. Never commit to 200 requests/sec capacity from that number alone.
 
-Các tín hiệu cần đo cùng nhau:
+Signals to measure together:
 
-| Chỉ số | Gợi ý |
+| Metric | Hint |
 |---|---|
-| CPU usage / quota | Demand có đang chạm ngưỡng? |
-| CPU throttled periods/time | Quota có làm thread phải đợi? |
-| p50, p95, p99 latency | Có ảnh hưởng đến trải nghiệm/tail latency? |
-| Throughput | Số request hoặc job hoàn thành/giây |
-| GC CPU/pauses | Phần thời gian tiêu tốn cho quản lý bộ nhớ |
-| Runnable tasks / queue depth | Có nhiều công việc hơn năng lực xử lý? |
+| CPU usage / quota | Is demand approaching the ceiling? |
+| CPU throttled periods/time | Is the quota forcing threads to wait? |
+| p50, p95, p99 latency | Is user/tail latency degrading? |
+| Throughput | Requests or jobs completed per second |
+| GC CPU/pauses | Share of time spent managing memory |
+| Runnable tasks / queue depth | Is queued work exceeding processing capacity? |
 
-Khi bị throttling, đôi khi **tăng CPU limit**, giảm workload trên mỗi request, giới hạn in-flight requests hoặc tăng số replica có lợi hơn tăng worker threads. Phải đo trước/sau dưới tải tương đương.
+When throttled, **raising the CPU limit**, reducing per-request work, bounding in-flight requests, or adding replicas often helps more than adding worker threads. Always measure before and after under comparable load.
 
-## 5. Heap JVM không bằng tổng bộ nhớ container
+## 5. JVM Heap Does Not Equal Total Container Memory
 
-Một JVM có thể dùng bộ nhớ ở nhiều vùng:
+A JVM allocates memory across multiple regions:
 
 ```text
-Container memory usage / process RSS (không hoàn toàn đồng nghĩa)
- ├── Java heap: object, dữ liệu, virtual-thread stack chunks
+Container memory usage / process RSS (not strictly identical)
+ ├── Java heap: objects, data, virtual-thread stack chunks
  ├── Metaspace: class metadata
  ├── Code cache / JIT / GC native structures
- ├── Platform-thread stacks và bộ nhớ nội bộ JVM
+ ├── Platform-thread stacks and JVM internal memory
  ├── NIO direct buffers, FFM/JNI native allocations
  ├── Memory-mapped data, native libraries
- └── Một số page cache / tmpfs được cgroup tính theo cơ chế OS
+ └── Certain page cache / tmpfs charges counted by OS cgroups
 ```
 
-**`-Xmx` chỉ giới hạn Java heap.** Nó không đặt trần tổng thể lên RSS, native memory hoặc dữ liệu được hệ điều hành tính cho cgroup. Đồng thời, **container memory usage** có thể bao gồm một số memory charges khác process RSS; đừng cộng số liệu của các công cụ khác nhau mà không hiểu chúng đo gì.
+**`-Xmx` bounds only the Java heap.** It sets no overall cap on RSS, native memory, or OS cgroup charges. Moreover, **container memory usage** can include charges outside process RSS; do not add numbers from different tools without knowing what each measures.
 
-Ví dụ một container có `memory limit = 1Gi`, đặt `-Xmx1g` là thiết kế nguy hiểm: heap có thể tiêu thụ gần hết ngân sách trong khi JVM còn cần metaspace, stacks, code cache, buffer và các thành phần khác.
+For instance, in a container with `memory limit = 1Gi`, setting `-Xmx1g` is dangerous: the heap can consume nearly the entire budget while the JVM still needs metaspace, stacks, code cache, buffers, and other regions.
 
-### 5.1. Bài toán chia ngân sách minh họa
+### 5.1. Illustrative Budget Breakdown
 
-Giả sử container giới hạn **1 GiB = 1.024 MiB**. Một điểm bắt đầu để **benchmark, không phải công thức mặc định chung**:
+Suppose a container is limited to **1 GiB = 1,024 MiB**. A starting point for **benchmarking, not a universal default**:
 
-| Thành phần | Ngân sách giả định |
+| Component | Assumed Budget |
 |---|---:|
-| Java heap tối đa | Khoảng 600 MiB |
-| Metaspace, code cache, runtime/GC | Theo workload, phải đo |
-| Direct/native buffers và thư viện native | Theo workload, phải đo |
-| Platform-thread stacks, mappings, overhead khác | Theo workload, phải đo |
-| Dự phòng cho đột biến và biến động | Phần còn lại cần bảo vệ |
+| Max Java heap | ~600 MiB |
+| Metaspace, code cache, runtime/GC | Workload-dependent; must measure |
+| Direct/native buffers and native libraries | Workload-dependent; must measure |
+| Platform-thread stacks, mappings, other overhead | Workload-dependent; must measure |
+| Headroom for spikes and variance | Remaining margin to protect |
 
-Với `-XX:MaxRAMPercentage=60.0`, 60% của 1 GiB xấp xỉ **614 MiB** trước khi xét các quy tắc ergonomics khác. Không nên tuyên bố JVM sẽ dùng *chính xác* 614 MiB làm heap trong mọi cấu hình; hãy kiểm tra giá trị hiệu lực bằng công cụ JVM.
+With `-XX:MaxRAMPercentage=60.0`, 60% of 1 GiB is roughly **614 MiB** before other ergonomics apply. Do not claim the JVM will use *exactly* 614 MiB of heap in every setup; inspect effective values using JVM diagnostics.
 
-## 6. Chọn giữa `-Xmx` và `-XX:MaxRAMPercentage`
+## 6. Choosing Between `-Xmx` and `-XX:MaxRAMPercentage`
 
-Hai cách phổ biến:
+Two common approaches:
 
 ```bash
-# Giới hạn heap cố định:
+# Fixed heap ceiling:
 java -Xmx600m -jar app.jar
 
-# Tính ngưỡng heap theo phần trăm bộ nhớ JVM nhìn thấy:
+# Max heap computed as a percentage of JVM-visible memory:
 java -XX:MaxRAMPercentage=60.0 -jar app.jar
 ```
 
-Trong container nhiều môi trường khác nhau, cấu hình **theo phần trăm** giúp heap phản ứng với memory limit mà JVM nhận diện. Cấu hình **cố định** hữu ích nếu muốn kiểm soát chặt trần heap khi đã biết workload và mức RAM được cấp.
+Across varied container environments, **percentage-based** sizing lets the heap scale with the container memory limit detected by the JVM. **Fixed** sizing is useful when you want a strict heap cap for a known workload and RAM allocation.
 
-**Không đặt cả hai rồi giả định chúng cộng dồn hoặc JVM sẽ áp dụng ngưỡng thấp hơn.** Nhiều tùy chọn JVM có quy tắc ưu tiên và tương tác riêng. Chọn một chính sách heap chính, kiểm tra flags hiệu lực và kiểm thử.
+**Do not set both and assume they stack or that the JVM picks the lower bound.** Multiple JVM options follow specific precedence and interaction rules. Pick one primary heap sizing policy, inspect the effective flags, and test it.
 
-| Tùy chọn | Ý nghĩa | Lưu ý |
+| Option | Meaning | Notes |
 |---|---|---|
-| `-Xmx600m` | Đặt mức heap tối đa | Không giới hạn toàn bộ native memory |
-| `-Xms256m` | Đặt mức heap ban đầu | Không phải một “mức request RAM” của Kubernetes |
-| `-XX:MaxRAMPercentage=60.0` | Phần trăm bộ nhớ JVM nhìn thấy dùng để sizing max heap | Không bảo đảm process RSS dưới 60% |
-| `-XX:InitialRAMPercentage=...` | Điều chỉnh heap ban đầu theo tỉ lệ | Cần đo startup/GC/footprint |
-| `-XX:MaxDirectMemorySize=128m` | Trần phân bổ NIO direct buffers được JVM quản lý theo flag | Không giới hạn mọi loại native allocation |
-| `-XX:MaxMetaspaceSize=...` | Trần class metadata | Cấu hình quá thấp có thể gây `OutOfMemoryError: Metaspace` |
-| `-Xss...` | Kích thước stack cho platform threads theo JVM/OS | Không phải giới hạn số virtual threads |
+| `-Xmx600m` | Sets maximum heap size | Does not cap all native memory |
+| `-Xms256m` | Sets initial heap size | Not a Kubernetes “RAM request” |
+| `-XX:MaxRAMPercentage=60.0` | Percentage of JVM-visible memory used to size max heap | Does not guarantee process RSS stays below 60% |
+| `-XX:InitialRAMPercentage=...` | Sets initial heap proportionally | Measure startup/GC/footprint |
+| `-XX:MaxDirectMemorySize=128m` | Ceiling on JVM-managed NIO direct buffers | Does not cap all native allocations |
+| `-XX:MaxMetaspaceSize=...` | Ceiling on class metadata | Too low can trigger `OutOfMemoryError: Metaspace` |
+| `-Xss...` | Stack size for platform threads per JVM/OS | Not a cap on virtual thread count |
 
-**Tránh cấu hình quá nhiều trần tùy tiện:** mỗi giới hạn quá thấp có thể chuyển một vấn đề chậm thành lỗi cấp phát. Đặt giới hạn khi đã có mục tiêu và dữ liệu, không chỉ vì thấy flag tồn tại.
+**Avoid setting too many arbitrary caps:** any cap set too low can turn slowness into an allocation failure. Set limits based on goals and measurements, not simply because a flag exists.
 
-## 7. Direct memory, metaspace và thread stacks
+## 7. Direct Memory, Metaspace, and Thread Stacks
 
-### 7.1. Direct buffers
+### 7.1. Direct Buffers
 
-`ByteBuffer.allocateDirect(...)` cấp phát vùng dữ liệu off-heap được Java quản lý, giúp giảm một số lần copy trong I/O. Nếu ứng dụng dùng nhiều networking buffers hoặc libraries có pooled buffers, phần này có thể đáng kể.
+`ByteBuffer.allocateDirect(...)` allocates Java-managed off-heap memory to avoid extra copies during I/O. For apps with heavy networking buffers or pooled-buffer libraries, this footprint can be substantial.
 
 ```bash
 java -XX:MaxDirectMemorySize=128m -jar app.jar
 ```
 
-Đây là trần cho cơ chế cấp phát NIO direct buffers theo JDK, **không** phải trần tất cả memory mà JNI/FFM hoặc malloc của thư viện native có thể cấp phát. Nếu đặt thấp hơn mức cần thiết, ứng dụng có thể lỗi direct buffer memory; không tự chữa bằng cách tăng `-Xmx`.
+This caps JDK-managed NIO direct buffer allocations, **not** all memory allocated by JNI/FFM or native library `malloc`. Setting it below actual demand causes direct buffer OOM errors; raising `-Xmx` will not fix that.
 
-### 7.2. Metaspace và code cache
+### 7.2. Metaspace and Code Cache
 
-Metaspace chứa metadata của các lớp được load, nằm ngoài Java heap. Nhiều classloader hoặc tạo class động có thể làm footprint tăng. `-XX:MaxMetaspaceSize` là tùy chọn giới hạn vùng này nhưng nếu cấu hình thấp, ứng dụng có thể bị OOME Metaspace.
+Metaspace stores metadata for loaded classes outside the Java heap. Heavy classloader usage or dynamic class generation increases its footprint. `-XX:MaxMetaspaceSize` caps this area, though setting it too low causes `OutOfMemoryError: Metaspace`.
 
-Code cache lưu native code được JIT biên dịch và là một phần footprint khác. Cần xem dữ liệu runtime trước khi điều chỉnh.
+Code cache stores JIT-compiled native machine code and represents another footprint component. Inspect runtime metrics before tuning it.
 
-### 7.3. Platform threads và virtual threads
+### 7.3. Platform Threads vs Virtual Threads
 
-Platform threads dùng OS threads và có stack native tương ứng. Virtual threads trong Java 27 có stack được biểu diễn linh hoạt bằng các **stack chunks nằm trong Java heap** khi cần, chia sẻ một tập nhỏ hơn các carrier platform threads.
+Platform threads map to OS threads with native stacks. Virtual threads in Java 27 maintain flexible stacks as **stack chunks inside the Java heap** when parked, multiplexing over a smaller set of carrier platform threads.
 
-Điều này không có nghĩa **một triệu virtual threads không tốn RAM**. Mỗi task vẫn giữ object graph, context, buffer và có thể giữ socket. Tạo số lượng virtual threads rất lớn mà không có giới hạn nghiệp vụ vẫn có thể dẫn tới heap pressure, cạn file descriptors hoặc quá tải downstream.
+This does **not** mean **one million virtual threads cost zero RAM**. Each task retains an object graph, context, buffers, and possibly open sockets. Spawning huge numbers of virtual threads without business caps can still cause heap pressure, exhaust file descriptors, or overwhelm downstreams.
 
-## 8. Phân biệt `OutOfMemoryError` với container `OOMKilled`
+## 8. Distinguishing `OutOfMemoryError` from Container `OOMKilled`
 
-Hai tình huống thường bị gộp sai:
+Two distinct situations are often conflated:
 
-| Dấu hiệu | Nguồn gây lỗi | Hướng phân tích |
+| Symptom | Error Source | Investigation Path |
 |---|---|---|
-| `java.lang.OutOfMemoryError: Java heap space` | JVM không cấp phát thêm được trong heap theo giới hạn/cấu hình | Heap usage, object retention, allocation rate |
-| `OutOfMemoryError: Direct buffer memory` | Vấn đề cấp phát direct buffers | Buffer pools, MaxDirectMemorySize và leak |
-| `OutOfMemoryError: Metaspace` | Metaspace không đủ | Classloaders/classes, MaxMetaspaceSize |
-| Pod/container báo `OOMKilled` | Kernel/cgroup giết process khi memory pressure/limit | Container memory usage, events, RSS, native memory |
+| `java.lang.OutOfMemoryError: Java heap space` | JVM cannot allocate in heap within configured limit | Heap usage, object retention, allocation rate |
+| `OutOfMemoryError: Direct buffer memory` | Direct buffer allocation failure | Buffer pools, `MaxDirectMemorySize`, leaks |
+| `OutOfMemoryError: Metaspace` | Insufficient Metaspace | Classloaders/classes, `MaxMetaspaceSize` |
+| Pod/container reports `OOMKilled` | Kernel/cgroup killed process due to memory pressure/limit | Container memory usage, events, RSS, native memory |
 
-`OOMKilled` **không nhất thiết xuất hiện stack trace Java**: process có thể bị kernel kết thúc trước khi JVM in một `OutOfMemoryError` hoặc ghi heap dump.
+`OOMKilled` **does not necessarily produce a Java stack trace**: the kernel can terminate the process before the JVM prints an `OutOfMemoryError` or writes a heap dump.
 
-**CPU vượt limit thường bị throttle**, không bị kernel OOM kill vì CPU limit. **Memory limit** thường được xử lý theo áp lực bộ nhớ và có thể dẫn đến OOM kill; không phải lúc nào container vừa chạm đúng con số giới hạn là lập tức bị giết.
+**Exceeding CPU limits triggers throttling**, not kernel OOM kills. **Memory limits** trigger memory pressure handling and can lead to OOM kills; a container is not always killed instantaneously the moment it touches the number.
 
-Khi điều tra, đừng chỉ xem `-Xmx`. Thu dữ liệu ở **cả JVM và container**.
+When investigating, never look at `-Xmx` alone. Collect data from **both the JVM and the container**.
 
-## 9. Đo bộ nhớ và CPU mà JVM thực sự nhìn thấy
+## 9. Measuring Memory and CPU as Actually Seen by the JVM
 
-Ví dụ chương trình Java chạy độc lập, không cần thư viện ngoài:
+A self-contained Java program requiring no external libraries:
 
 ```java
 // RuntimeBudgetSnapshot.java
@@ -288,15 +288,15 @@ public class RuntimeBudgetSnapshot {
 }
 ```
 
-Chạy ở môi trường Java 27:
+Run in a Java 27 environment:
 
 ```bash
 java -XX:MaxRAMPercentage=60.0 RuntimeBudgetSnapshot.java
 ```
 
-Các con số sẽ **khác theo máy/giới hạn container và JVM flags**. `Runtime.maxMemory()` phản ánh max heap mà JVM đã thiết lập, không phải memory limit của container. `BufferPoolMXBean` phản ánh những pool mà JVM biết, **không bao quát toàn bộ allocations của JNI/FFM**.
+Numbers will **vary by machine, container limits, and JVM flags**. `Runtime.maxMemory()` reports the configured max heap, not the container's memory limit. `BufferPoolMXBean` reports pools known to the JVM and **does not cover all JNI/FFM allocations**.
 
-Trong một ứng dụng **named module**, API `java.lang.management` yêu cầu module descriptor chứa:
+In a **named module** application, the `java.lang.management` API requires the module descriptor to include:
 
 ```java
 module com.example.runtimeprobe {
@@ -304,55 +304,55 @@ module com.example.runtimeprobe {
 }
 ```
 
-Mục đích của snapshot này là **đối chiếu thực tế với cấu hình**. Đừng coi việc đọc một snapshot là đo lường memory leak; cần thu thập theo thời gian và dưới workload đại diện.
+The purpose of this snapshot is to **verify configuration against reality**. Never treat a single snapshot as proof of no memory leaks; collect metrics over time under representative load.
 
-## 10. Native Memory Tracking và công cụ JVM
+## 10. Native Memory Tracking and JVM Tools
 
-Trong Java 27, có thể bật Native Memory Tracking (NMT) khi **khởi động** JVM:
+In Java 27, Native Memory Tracking (NMT) can be enabled at **JVM startup**:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ```
 
-Sau khi xác định đúng PID:
+After identifying the right PID:
 
 ```bash
 jcmd 12345 VM.native_memory summary
 jcmd 12345 VM.native_memory baseline
-# Chạy workload trong một khoảng thời gian:
+# Run workload for a period:
 jcmd 12345 VM.native_memory summary.diff
 ```
 
-NMT phân loại **một phần native memory do HotSpot quản lý**, nhưng **không bảo đảm đo toàn bộ memory của thư viện native bên thứ ba**. Ngoài NMT, cần đo:
+NMT categorizes **HotSpot-managed native memory**, yet **is not guaranteed to track all memory allocated by third-party native libraries**. Beyond NMT, also monitor:
 
-- Bộ nhớ container theo cgroup (ví dụ `memory.current` trong cgroup v2).
-- Process RSS và mức sử dụng file/page cache phù hợp.
-- Heap after-GC, metaspace, direct buffers và số platform threads.
-- Tải thực tế, backlog và số kết nối đang mở.
+- Container cgroup memory (such as `memory.current` in cgroup v2).
+- Process RSS and relevant file/page cache usage.
+- After-GC heap, metaspace, direct buffers, and platform thread counts.
+- Live traffic, backlogs, and open connection counts.
 
-`jcmd` là công cụ của JDK, có yêu cầu về quyền truy cập, môi trường attach và PID namespace. **Không** giả định từ laptop luôn attach trực tiếp được JVM chạy bên trong container hoặc Pod.
+`jcmd` is a JDK tool subject to permissions, attach environment, and PID namespaces. **Do not** assume you can always attach directly from a laptop to a JVM running inside a container or Pod.
 
-## 11. “Số kết nối” cần định nghĩa rõ
+## 11. “Connection Count” Must Be Clearly Defined
 
-Một web service có thể có nhiều loại đồng thời:
+A web service involves several different concurrency quantities:
 
-| Đại lượng | Đơn vị | Vì sao không giống nhau |
+| Quantity | Unit | Why They Differ |
 |---|---|---|
-| **Accepted TCP connections** | Sockets đang mở | Một connection có thể idle, chờ nhiều requests hoặc HTTP/2 multiplex |
-| **In-flight HTTP requests** | Requests chưa trả lời xong | HTTP/2 có thể nhiều requests trên một TCP connection |
-| **Active business tasks** | Tasks/jobs | Một request có thể fan-out nhiều tasks |
-| **Outbound connections** | TCP connections tới DB/HTTP/Redis... | Phụ thuộc pooling, keep-alive, timeout và protocol |
-| **Database pool size** | Kết nối DB đã mở/cho phép mở | DB có hard cap riêng, không phải trần request HTTP |
-| **Listener backlog** | Kết nối đang chờ được accept | Không phải số connection đang phục vụ |
-| **File descriptors** | Handles do OS cấp | Bao gồm sockets, files, pipes và tài nguyên khác |
+| **Accepted TCP connections** | Open sockets | A connection can sit idle, serve sequential requests, or multiplex HTTP/2 |
+| **In-flight HTTP requests** | Unfinished requests | HTTP/2 can carry many requests over one TCP connection |
+| **Active business tasks** | Tasks/jobs | One request can fan out into multiple tasks |
+| **Outbound connections** | TCP links to DB/HTTP/Redis... | Depends on pooling, keep-alive, timeouts, and protocols |
+| **Database pool size** | Open/permitted DB connections | DB enforces its own hard cap, separate from HTTP request caps |
+| **Listener backlog** | Connections waiting to be accepted | Not the count of actively served connections |
+| **File descriptors** | OS-allocated handles | Encompasses sockets, files, pipes, and other resources |
 
-Ví dụ: 200 TCP connections có thể tương ứng 0 request đang chạy nếu tất cả client đang idle, hoặc nhiều hơn 200 in-flight requests nếu protocol cho phép multiplexing.
+For example, 200 TCP connections may correspond to 0 active requests if all clients are idle, or well over 200 in-flight requests if the protocol supports multiplexing.
 
-**Không chọn một con số “maxConnections=500” mà chưa định nghĩa chính xác nó đếm cái gì.** Tên metric, điều kiện tăng/giảm và hành vi khi đầy phải được mô tả trong tài liệu vận hành.
+**Never pick a number like “maxConnections=500” without defining precisely what it counts.** Metric names, increment/decrement rules, and saturation behavior must be documented in operational docs.
 
-## 12. Listener backlog không giới hạn kết nối đang phục vụ
+## 12. Listener Backlog Does Not Cap Active Connections
 
-Với `ServerSocket`:
+With `ServerSocket`:
 
 ```java
 import java.net.InetAddress;
@@ -360,57 +360,57 @@ import java.net.ServerSocket;
 
 try (ServerSocket server = new ServerSocket(
         8080, 128, InetAddress.getLoopbackAddress())) {
-    // server.accept() trả một Socket riêng cho từng kết nối.
+    // server.accept() returns a distinct Socket per connection.
 }
 ```
 
-`128` là **requested backlog** cho các kết nối chờ accept; giá trị thực tế bị điều chỉnh bởi implementation/hệ điều hành. Nó **không phải** lời hứa rằng process sẽ phục vụ tối đa 128 connections.
+`128` is the **requested backlog** for connections awaiting `accept()`; the effective value is adjusted by the implementation and OS. It is **not** a promise that the process will serve at most 128 connections.
 
-Sau mỗi lần `accept()`, accepted `Socket` là một tài nguyên riêng. Nếu server cứ `accept()` rồi tạo một virtual thread mới mà không giới hạn, số socket đang mở **vẫn có thể tăng không kiểm soát**.
+After every `accept()`, the accepted `Socket` is its own resource. If a server loops over `accept()` and spawns a virtual thread unconditionally, open sockets **can still grow unboundedly**.
 
-Để có một trần **kết nối đang phục vụ**, server cần một cơ chế admission/connection limit ở **lớp ứng dụng** hoặc web server/framework, phối hợp với:
+To cap **actively served connections**, the server needs an admission/connection limit at the **application layer** or in the web server/framework, paired with:
 
-- Backlog có giới hạn ở listener.
-- Giới hạn file descriptors/pids của OS.
-- Read/idle timeout và lifetime tối đa theo chính sách.
-- Giới hạn buffer/queue cho từng connection.
-- Giới hạn in-flight request và tác vụ gọi downstream.
+- Bounded listener backlog.
+- OS file descriptor and PID limits.
+- Read/idle timeouts and policy-based max connection lifetimes.
+- Per-connection buffer/queue caps.
+- Limits on in-flight requests and downstream calls.
 
-Nếu dùng framework HTTP, ưu tiên cấu hình **được framework hỗ trợ chính thức** về connection/request limits thay vì sửa socket layer bên dưới framework.
+When using an HTTP framework, prefer **officially supported framework settings** for connection and request limits instead of hacking the underlying socket layer.
 
-## 13. Giới hạn kết nối bằng `Semaphore`
+## 13. Limiting Connections with `Semaphore`
 
-`Semaphore` trong `java.util.concurrent` cho phép một luồng xử lý **nhận permit trước khi phục vụ**, rồi **trả permit trong `finally`** khi kết nối kết thúc.
+`Semaphore` in `java.util.concurrent` lets a handler **acquire a permit before serving**, and **release it in `finally`** when the connection closes.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
     A["ServerSocket.accept()"] --> B{"Semaphore.tryAcquire()?"}
-    B -->|Có permit| C["Tạo virtual-thread handler"]
-    C --> D["Xử lý giao thức + read timeout"]
-    D --> E["Đóng socket, release permit trong finally"]
-    B -->|Hết permit| F["Từ chối/đóng kết nối ngay"]
+    B -->|Permit acquired| C["Spawn virtual-thread handler"]
+    C --> D["Handle protocol + read timeout"]
+    D --> E["Close socket, release permit in finally"]
+    B -->|No permit| F["Reject/close connection immediately"]
     F --> A
     E --> A
 ```
 
-Điểm cần chú ý:
+Key considerations:
 
-1. `tryAcquire()` **không chờ**. Khi hết permit, server phải định nghĩa cách từ chối. Với HTTP có thể gửi 503/429 theo giao thức; với TCP riêng có thể trả mã lỗi đã đặc tả hoặc đóng connection.
-2. Mỗi accepted connection **giữ đúng một permit** trong toàn bộ thời gian được phục vụ.
-3. Dùng `try/finally` để tránh rò permit nếu xử lý lỗi.
-4. **Giới hạn ở đây là active serviced connections**, không phải tổng số socket TCP đã hoàn tất handshake trong kernel; socket bị từ chối vẫn có thể tồn tại ngắn giữa `accept` và `close`.
-5. Giữ permit trong suốt thời gian client idle sẽ tốn một slot. Đặt **idle/read timeout** và giới hạn tuổi thọ theo giao thức.
-6. `Semaphore` không tự đóng socket, hủy background tasks hay bảo đảm application shutdown; phải quản lý các tài nguyên đó riêng.
+1. `tryAcquire()` **does not block**. When permits are exhausted, the server must define how to reject. HTTP can return 503/429 per protocol; custom TCP can return a specified error code or close the connection.
+2. Each accepted connection **holds exactly one permit** for its entire active service duration.
+3. Always use `try/finally` to avoid leaking permits on error paths.
+4. **This caps actively served connections**, not total kernel-handshake-completed TCP sockets; rejected sockets briefly exist between `accept` and `close`.
+5. Holding permits while clients sit idle wastes slots. Set **idle/read timeouts** and protocol lifetime bounds.
+6. `Semaphore` does not close sockets, cancel background tasks, or guarantee application shutdown; manage those resources separately.
 
-Đối với dịch vụ sử dụng `Executors.newVirtualThreadPerTaskExecutor()`, executor này **không tự có trần số request submitted**. Cần admission control **trước khi submit** hoặc một cơ chế queue/bounded concurrency khác đã được thiết kế rõ ràng.
+Services using `Executors.newVirtualThreadPerTaskExecutor()` have **no built-in cap on submitted tasks**. Apply admission control **before submitting** or use a well-defined bounded concurrency mechanism.
 
-## 14. Ví dụ Java 27 chạy độc lập: chỉ cho một kết nối được phục vụ
+## 14. Self-Contained Java 27 Example: Allowing Only One Served Connection
 
-Ví dụ sau chạy **trên loopback**, không cần server bên ngoài. Nó cố ý giữ kết nối đầu tiên đang hoạt động cho đến khi client thứ hai bị từ chối. Kết quả không phụ thuộc vào việc `Thread.sleep(...)` bao lâu.
+This example runs **on loopback**, requiring no external server. It deterministically holds the first connection active until the second client is rejected, without depending on arbitrary `Thread.sleep(...)` timing.
 
-Tạo tệp `ConnectionLimitDemo.java`:
+Create `ConnectionLimitDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -436,7 +436,7 @@ public final class ConnectionLimitDemo {
         try (ServerSocket listener = new ServerSocket(0, 8, loopback)) {
             Thread acceptor = Thread.ofVirtual().start(() -> {
                 try {
-                    // Demo chỉ chấp nhận hai lần connect để tự kết thúc.
+                    // Demo accepts exactly two connections so it exits cleanly.
                     for (int i = 0; i < 2; i++) {
                         Socket peer = listener.accept();
                         if (!slots.tryAcquire()) {
@@ -452,7 +452,7 @@ public final class ConnectionLimitDemo {
                                 firstReady.countDown();
                                 int command = peer.getInputStream().read();
                                 if (command != 1) {
-                                    throw new IOException("Lệnh không hợp lệ");
+                                    throw new IOException("Invalid command");
                                 }
                                 peer.getOutputStream().write(17); // OK
                             } catch (IOException ex) {
@@ -472,7 +472,7 @@ public final class ConnectionLimitDemo {
                     loopback, listener.getLocalPort())) {
                 first.setSoTimeout(TIMEOUT_MS);
                 if (!firstReady.await(3, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Worker đầu chưa sẵn sàng");
+                    throw new IllegalStateException("First worker not ready");
                 }
 
                 try (Socket second = new Socket(
@@ -486,12 +486,12 @@ public final class ConnectionLimitDemo {
                 int response = first.getInputStream().read();
                 System.out.println("First served: " + (response == 17));
             } finally {
-                listener.close(); // Hủy accept nếu có lỗi client.
+                listener.close(); // Unblock accept on client error.
             }
 
             acceptor.join();
             if (!handlerFinished.await(3, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Worker chưa hoàn tất");
+                throw new IllegalStateException("Worker did not finish");
             }
             if (serverFailure.get() != null) {
                 throw serverFailure.get();
@@ -501,33 +501,33 @@ public final class ConnectionLimitDemo {
 }
 ```
 
-Chạy với JDK 27:
+Run with JDK 27:
 
 ```bash
 java --version
 java ConnectionLimitDemo.java
 ```
 
-Kết quả dự kiến trên hệ thống cho phép TCP loopback:
+Expected output on systems permitting TCP loopback:
 
 ```text
 Second rejected: true
 First served: true
 ```
 
-Giải thích:
+Explanation:
 
-- Server mở listener trên port cục bộ được OS chọn (`0`) và có một permit.
-- Client đầu tiên được phục vụ trong virtual thread; `CountDownLatch` xác nhận worker đã chiếm slot trước khi client thứ hai kết nối.
-- Client thứ hai **được accept nhưng không được phục vụ** vì hết permit; server gửi mã byte `2` (chỉ thuộc **giao thức demo**) rồi đóng.
-- Client thứ nhất gửi byte lệnh `1` và nhận byte `17`; handler đóng socket và **release permit** trong `finally`.
-- Hai bên có read timeout và một đường thu hồi worker. Mã demo xử lý **đúng hai kết nối**, không phải một server production chạy mãi.
+- The server binds an OS-assigned ephemeral local port (`0`) with a single permit.
+- The first client is served on a virtual thread; `CountDownLatch` ensures the worker holds the slot before the second client connects.
+- The second client **is accepted yet not served** because no permits remain; the server writes byte `2` (**demo protocol only**) and closes.
+- The first client sends command byte `1` and receives `17`; the handler closes the socket and **releases the permit** in `finally`.
+- Both sides apply read timeouts and clean worker reclamation. The demo handles **two connections**, not an infinite production server.
 
-**Không sao chép giao thức một byte này vào HTTP/TLS.** Với HTTP, việc từ chối phải theo HTTP semantics (status, header, connection handling). Với TCP thực tế cần framing, xác thực, chống slow-client, quan sát, graceful shutdown và test tải.
+**Do not copy this one-byte protocol into HTTP/TLS.** For HTTP, rejections must obey HTTP semantics (status codes, headers, connection handling). Real TCP servers require framing, authentication, slow-client protection, observability, graceful shutdown, and load testing.
 
-## 15. Giới hạn outbound requests không đồng nghĩa giới hạn TCP connections
+## 15. Capping Outbound Requests Does Not Equal Capping TCP Connections
 
-Giả sử service xử lý HTTP requests và gọi ba dịch vụ downstream. Có thể dùng một semaphore **bọc mỗi lời gọi outbound**:
+Suppose a service handles HTTP requests and calls three downstream services. A semaphore can **wrap each outbound call**:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -538,7 +538,7 @@ final class OutboundLimiter {
 
     <T> T call(Supplier<T> action) {
         if (!permits.tryAcquire()) {
-            throw new IllegalStateException("Quá tải outbound");
+            throw new IllegalStateException("Outbound overloaded");
         }
         try {
             return action.get();
@@ -549,51 +549,51 @@ final class OutboundLimiter {
 }
 ```
 
-Đây là giới hạn **số lời gọi đồng thời ở cấp ứng dụng**, không khẳng định số TCP connections thực đúng bằng `16`. HTTP/2 có thể multiplex nhiều request trên một connection; ngược lại, một call có thể mở thêm kết nối bởi retry, proxy hoặc client pool.
+This bounds **concurrent application-level calls**, not necessarily exact physical TCP connections at `16`. HTTP/2 can multiplex many requests over one connection; conversely, retries, proxies, or client pools can open extra sockets.
 
-Nếu muốn giới hạn **connection pool thật**, phải dùng cấu hình được **driver HTTP/database/framework** hỗ trợ. Java `HttpClient` chuẩn không cung cấp một setter portable duy nhất có nghĩa “tối đa 16 physical connections” cho mọi protocol/implementation. Không mặc định áp một system property nội bộ chưa được quy định làm API ổn định.
+To bound **real connection pools**, use settings officially supported by your **HTTP/database driver or framework**. Standard Java `HttpClient` does not provide a single portable setter meaning “at most 16 physical connections” across all protocols and implementations. Do not rely on undocumented internal system properties as stable APIs.
 
-### 15.1. Giới hạn database connections theo toàn cụm
+### 15.1. Cluster-Wide Database Connection Budgeting
 
-Ví dụ database cho phép **tối đa 100 connections** cho một ứng dụng. Nếu triển khai 5 replica, mỗi replica mở pool tối đa 30 kết nối thì **150 > 100** trước khi tính admin/maintenance connections.
+Suppose a database allows **at most 100 connections** for an application. If 5 replicas deploy with a max pool size of 30 each, then **150 > 100** before even counting admin or maintenance connections.
 
-Ngân sách gợi ý:
+Suggested budget:
 
 ```text
-Số replica tối đa × max pool/replica
-  + phần kết nối quản trị/khác
-  ≤ giới hạn của database (có dự phòng)
+Max replicas × max pool per replica
+  + admin/other connections
+  ≤ database limit (with headroom)
 ```
 
-Không coi công thức này là đủ cho mọi hạ tầng: rolling update có thể tạm có thêm Pod; autoscaling có thể tăng replica; các app khác có thể dùng chung DB. Cần tính **max surge**, scale-out, backup/monitoring và hành vi retry.
+Do not treat this formula as sufficient on its own: rolling updates temporarily add Pods (`maxSurge`), autoscaling increases replicas, and other apps may share the DB. Account for **max surge**, scale-out, backup/monitoring tools, and retry behavior.
 
-## 16. Backpressure và bounded queues: xử lý quá tải trước khi crash
+## 16. Backpressure and Bounded Queues: Handling Overload Before Crashing
 
-Khi request đến nhanh hơn khả năng xử lý, hàng đợi sẽ tăng. Nếu queue không có giới hạn, ứng dụng có thể:
+When requests arrive faster than they are processed, queues grow. Unbounded queues cause the app to:
 
-- Giữ nhiều object/closures trong heap.
-- Chờ lâu khiến request hết deadline trước khi được phục vụ.
-- Dồn nhiều retry từ client, làm quá tải trầm trọng hơn.
-- Phát nhiều lệnh vào một downstream đã cạn connection pool.
+- Retain large graphs of objects and closures in the heap.
+- Wait long enough that requests exceed client deadlines before even starting.
+- Trigger client retries that amplify overload.
+- Flood downstreams whose connection pools are already saturated.
 
-Chiến lược:
+Strategies:
 
-| Tình huống | Hành động có thể phù hợp |
+| Situation | Appropriate Action |
 |---|---|
-| Có slot và deadline còn đủ | Chấp nhận, xử lý |
-| Hết slot nhưng có hàng đợi ngắn và chờ được | Xếp vào **bounded queue** có thời hạn |
-| Hết slot và queue đầy | **Reject nhanh** theo protocol |
-| Client gửi quá chậm | Áp read/idle timeout, giới hạn frame |
-| Downstream bận | Bounded concurrency, circuit breaker/backoff có giới hạn |
-| Server chuẩn bị shutdown | Ngừng nhận request mới, chờ in-flight có hạn |
+| Slot available and deadline healthy | Accept and process |
+| Slots full, short queue and wait acceptable | Enqueue in a **time-bounded queue** |
+| Slots and queue full | **Fail fast** per protocol |
+| Slow-sending client | Enforce read/idle timeouts and frame limits |
+| Busy downstream | Bounded concurrency, circuit breaker/bounded backoff |
+| Server preparing shutdown | Stop admitting new requests; drain active ones with a deadline |
 
-Với HTTP, `503 Service Unavailable` thường diễn đạt server tạm quá tải; `429 Too Many Requests` phù hợp hơn khi áp rate limit cho client. Khi thích hợp có thể dùng `Retry-After`. Không dùng một mã HTTP chỉ để tạo test dễ dàng — hãy chọn theo semantics thực.
+In HTTP, `503 Service Unavailable` usually expresses temporary server overload, whereas `429 Too Many Requests` fits per-client rate limiting. Include `Retry-After` when appropriate. Choose HTTP codes by true protocol semantics rather than test convenience.
 
-**Little's Law** (trong điều kiện hệ ổn định): số tác vụ trung bình trong hệ thống `L ≈ λ × W`, với `λ` là throughput và `W` là thời gian trong hệ thống. Ví dụ 100 request/giây, mỗi request ở trong hệ thống trung bình 0,2 giây, thì trung bình có khoảng 20 requests đang ở trong hệ thống. Đây là cách **ước lượng**, không thay được việc đo p99, burstiness và giới hạn downstream.
+**Little's Law** (in steady state): average in-system items `L ≈ λ × W`, where `λ` is throughput and `W` is average time in system. At 100 req/s averaging 0.2 s each, roughly 20 requests are active at any instant. This is an **estimation tool**, not a substitute for measuring p99, burstiness, and downstream caps.
 
-## 17. Docker: đặt CPU, RAM và giới hạn OS
+## 17. Docker: Setting CPU, RAM, and OS Limits
 
-Ví dụ Docker Engine trên host Linux có hỗ trợ cgroups phù hợp:
+Docker Engine example on a Linux host with cgroup support:
 
 ```bash
 docker run --rm \
@@ -606,20 +606,20 @@ docker run --rm \
   example.invalid/java-service:27
 ```
 
-**`example.invalid/java-service:27` là tên image placeholder**, phải thay bằng image đã build và tin cậy của dự án; lệnh không chạy được nguyên xi khi image chưa tồn tại.
+**`example.invalid/java-service:27` is a placeholder image name**; substitute your project's built, trusted image—the command cannot run as-is if the image does not exist.
 
-Giải thích:
+Explanation:
 
-- `--cpus=1`: hạn chế CPU time của container qua runtime/cgroup.
-- `--memory=1g`: mức trần memory do Docker áp dụng.
-- `--pids-limit=256`: giới hạn số process/tasks cấp OS (bao gồm nhiều platform threads), **không** phải trần số virtual threads Java.
-- `--ulimit nofile=2048:2048`: giới hạn file descriptors theo OS; không phải tất cả 2048 FD đều dành cho sockets.
-- `JAVA_TOOL_OPTIONS` cung cấp JVM option khi launcher được khởi động; cần kiểm tra image/entrypoint thực sự dùng JVM và cách truyền biến môi trường.
-- `APP_MAX_ACTIVE_CONNECTIONS=200` là **biến cấu hình giả định do ứng dụng phải tự đọc và áp dụng**; Docker không có phép màu tự giới hạn accepted connections nhờ biến này.
+- `--cpus=1`: caps container CPU time via runtime/cgroups.
+- `--memory=1g`: memory ceiling enforced by Docker.
+- `--pids-limit=256`: caps OS-level processes/tasks (including platform threads), **not** a cap on Java virtual threads.
+- `--ulimit nofile=2048:2048`: OS file descriptor limit; not all 2048 FDs are available solely for sockets.
+- `JAVA_TOOL_OPTIONS`: supplies JVM options at launch; verify the image/entrypoint invokes a JVM and passes environment variables properly.
+- `APP_MAX_ACTIVE_CONNECTIONS=200` is a **hypothetical env var that the app itself must read and enforce**; Docker does not magically cap accepted connections from this variable.
 
-Lệnh nhiều dòng dùng dấu `\` của shell Unix. Trong Windows PowerShell nên viết thành một dòng hoặc dùng cú pháp nối dòng phù hợp, không sao chép trực tiếp dấu `\`.
+Multi-line commands use Unix shell `\` continuations. In Windows PowerShell, write a single line or use PowerShell continuations rather than copying `\` verbatim.
 
-### 17.1. Quan sát container thực tế
+### 17.1. Inspecting Live Containers
 
 ```bash
 docker stats
@@ -627,13 +627,13 @@ docker inspect <container-id>
 docker logs <container-id>
 ```
 
-Trong môi trường Linux cgroup v2, có thể có các tệp như `cpu.max`, `cpu.stat`, `memory.max` và `memory.current` ở cgroup của process. **Đường dẫn cụ thể tùy runtime/namespace**, không giả định mọi container đều có cùng mount path.
+Under Linux cgroup v2, files like `cpu.max`, `cpu.stat`, `memory.max`, and `memory.current` may appear in the process's cgroup directory. **Exact paths vary by runtime and namespace**; never assume every container uses the same mount path.
 
-Đừng tắt OOM killer vô điều kiện để “cứu Java” khi container hết RAM. Cách đúng là xem heap/native usage, giảm buffer/concurrency, sửa leak hoặc tăng ngân sách nếu workload thật cần.
+Never blindly disable the OOM killer to “save Java” when a container runs out of RAM. Instead inspect heap/native usage, shrink buffers/concurrency, fix leaks, or increase the memory budget if truly warranted.
 
-## 18. Kubernetes: requests, limits và cấu hình JVM
+## 18. Kubernetes: Requests, Limits, and JVM Configuration
 
-Một ví dụ Deployment **rút gọn nhưng đúng cấu trúc**:
+A **condensed, structurally valid** Deployment example:
 
 ```yaml
 apiVersion: apps/v1
@@ -671,87 +671,87 @@ spec:
               memory: "1Gi"
 ```
 
-Trong cấu hình mẫu:
+In this sample config:
 
-- Scheduler dựa trên **requests** để lên kế hoạch đặt Pod.
-- **Limits** được runtime/kernel thực thi theo cơ chế CPU/memory tương ứng.
-- JVM có thể tự nhận diện giới hạn container khi chạy trên Java 27 HotSpot trong môi trường được hỗ trợ.
-- `-XX:MaxRAMPercentage=60.0` dành khoảng **60% bộ nhớ được JVM nhìn thấy** cho heap tối đa trước các heuristics liên quan.
-- Giá trị connection cap chỉ có tác dụng nếu **mã Java hoặc framework** được cấu hình dùng biến môi trường đó.
+- The scheduler uses **requests** to place Pods.
+- **Limits** are enforced by runtime/kernel CPU and memory controls.
+- Java 27 HotSpot auto-detects container limits on supported environments.
+- `-XX:MaxRAMPercentage=60.0` reserves roughly **60% of JVM-visible memory** for max heap before related ergonomics apply.
+- The connection cap takes effect only if **Java code or the framework** is configured to read that environment variable.
 
-Image và cổng là **ví dụ**, không đại diện cho một ứng dụng có sẵn. Khi áp dụng phải có image thật, service/ingress/network policy, probes và chương trình thực sự nghe trên port 8080.
+The image and port are **examples**, not a prebuilt app. Production manifests need real images, Services/Ingresses/NetworkPolicies, probes, and a server actually listening on port 8080.
 
-### 18.1. Phân biệt CPU limit và memory limit khi triển khai
+### 18.1. CPU Limits vs Memory Limits in Production
 
-| Tài nguyên | Khi bị sử dụng quá mức | Tín hiệu thường thấy |
+| Resource | When Overused | Typical Signals |
 |---|---|---|
-| CPU | Kernel thường throttle theo quota; request chậm hơn | CPU throttling metrics, p99 tăng |
-| Memory | Kernel có thể kích hoạt OOM kill/eviction theo áp lực và limit | `OOMKilled`, container restart, memory.current tăng |
-| FD limit | API mở socket/file mới thất bại | `Too many open files` hoặc `IOException` |
-| Connection pool | Lời gọi chờ hoặc bị từ chối theo timeout | Queue wait, pool exhaustion, timeout |
+| CPU | Kernel throttles per quota; requests slow down | CPU throttling metrics, rising p99 |
+| Memory | Kernel may trigger OOM kill/eviction under pressure/limits | `OOMKilled`, container restarts, rising `memory.current` |
+| FD limit | Opening new sockets/files fails | `Too many open files` or `IOException` |
+| Connection pool | Calls wait or fail on timeout | Queue wait, pool exhaustion, timeouts |
 
-Giới hạn hạ tầng **không thay thế** chính sách từ chối ở ứng dụng.
+Infrastructure limits **do not replace** application-level rejection policies.
 
-## 19. Graceful shutdown khi replica bị thay thế
+## 19. Graceful Shutdown During Replica Replacement
 
-Một Pod đang phục vụ 200 kết nối không thể chỉ đơn giản ngừng listener rồi hy vọng không có request nào bị mất. Khi rollout hoặc autoscaling giảm số replica, cần quy trình:
+A Pod serving 200 connections cannot simply drop its listener and hope no requests are lost. During rollouts or autoscaling scale-downs:
 
-1. Đánh dấu instance **không còn sẵn sàng nhận request mới** (readiness false).
-2. Ngừng chấp nhận kết nối mới hoặc chuyển sang chế độ reject phù hợp giao thức.
-3. Chờ những request đang xử lý hoàn tất, **có deadline**.
-4. Hủy/đóng các kết nối còn lại theo chính sách, giải phóng permits và pool.
-5. Đóng listening socket/executor, ghi metrics cuối và cho process thoát.
+1. Mark the instance **unready for new requests** (readiness false).
+2. Stop accepting new connections or switch to protocol-appropriate rejection.
+3. Wait for active requests to complete **within a deadline**.
+4. Cancel/close remaining connections per policy, releasing permits and pools.
+5. Close listening sockets/executors, emit final metrics, and exit.
 
-Kubernetes có `terminationGracePeriodSeconds` (mặc định thường là 30 giây nếu không thay đổi). Khi kết thúc grace period mà process chưa thoát, runtime có thể buộc dừng. **Grace period không tự viết logic drain cho bạn.**
+Kubernetes provides `terminationGracePeriodSeconds` (typically 30 seconds by default). If the process is still running when the grace period expires, the runtime forces termination. **The grace period does not implement drain logic for you.**
 
-### 19.1. Readiness không phải liveness
+### 19.1. Readiness Is Not Liveness
 
-- **Readiness:** instance có nên nhận traffic mới không?
-- **Liveness:** process có cần bị restart vì không còn hoạt động đúng không?
-- **Startup probe:** giúp ứng dụng có giai đoạn khởi động lâu mà không bị đánh giá liveness quá sớm.
+- **Readiness:** should this instance receive new traffic?
+- **Liveness:** should this process be restarted because it is unhealthy?
+- **Startup probe:** gives slow-starting apps time before liveness checks kick in.
 
-Một ứng dụng chỉ còn vài slot connection có thể vẫn “live” nhưng không “ready” theo chính sách tải; tuy nhiên readiness không nên nhấp nháy liên tục theo từng biến động nhỏ khiến traffic dao động. Thiết kế ngưỡng/hysteresis và thử load balancing thực tế.
+An application with few free connection slots may still be “live” while temporarily not “ready” under load policies; avoid flapping readiness rapidly on minor fluctuations, which destabilizes traffic routing. Design thresholds/hysteresis and test under realistic load balancing.
 
-Các probe HTTP phải được **ứng dụng triển khai endpoint thật**. Không cấu hình `httpGet: /health/ready` trong Deployment nếu server không cung cấp đường dẫn này.
+HTTP probes must hit **endpoints actually implemented by the app**. Do not set `httpGet: /health/ready` in a Deployment if your server does not serve that path.
 
-## 20. Autoscaling cần xem tổng ngân sách của cả cụm
+## 20. Autoscaling Must Consider Cluster-Wide Budgets
 
-Tăng replica là cách mở rộng hiệu năng khi một instance đã dùng hết CPU hoặc đạt giới hạn đồng thời, nhưng nó làm tăng tổng các tài nguyên downstream có thể bị chiếm.
+Adding replicas scales capacity when instances hit CPU or concurrency limits, yet multiplies total downstream resources consumed.
 
-Ví dụ:
+Example:
 
 ```text
-2 replica × 16 kết nối DB/replica = 32 kết nối
-5 replica × 16 kết nối DB/replica = 80 kết nối
-8 replica × 16 kết nối DB/replica = 128 kết nối
+2 replicas × 16 DB connections/replica = 32 connections
+5 replicas × 16 DB connections/replica = 80 connections
+8 replicas × 16 DB connections/replica = 128 connections
 ```
 
-Nếu DB chỉ cho phép 100 connections, cấu hình 8 replica có thể tự gây cạn pool. Khi có rollout surge, số Pod thực tế có thể tạm thời lớn hơn replica mong muốn.
+If the DB permits only 100 connections, scaling to 8 replicas will exhaust the pool. During rollout surges, actual Pods temporarily exceed desired replicas.
 
-Cần đánh giá:
+Evaluate:
 
-- CPU/memory requests và limits của **mỗi replica**.
-- Trần tổng **DB/Redis/HTTP outgoing concurrency**.
-- HPA behavior và scale-down safety.
-- Health/readiness/shutdown và lượng request đang xử lý khi Pod bị thay thế.
-- Khả năng cân bằng tải, warm-up/JIT, cache và cold-start.
+- Per-replica CPU/memory requests and limits.
+- Total ceiling for **DB/Redis/outbound HTTP concurrency**.
+- HPA behavior and scale-down safety.
+- Health/readiness/shutdown and active requests during Pod replacement.
+- Load balancing, JIT warm-up, caches, and cold-start effects.
 
-Không dùng **CPU utilization** làm metric autoscale duy nhất nếu bottleneck là **I/O hoặc một connection pool**; replica mới có thể chỉ tăng tải lên hệ thống đang nghẽn.
+Never use **CPU utilization** as the sole autoscaling metric if the bottleneck is **I/O or a connection pool**; new replicas may only pile more load onto the saturated dependency.
 
-## 21. Metrics cần theo dõi trước khi chạm giới hạn
+## 21. Metrics to Watch Before Hitting Limits
 
-| Nhóm | Những metric quan trọng | Câu hỏi vận hành |
+| Category | Key Metrics | Operational Question |
 |---|---|---|
-| CPU | Usage/quota, throttled periods/time | Có bị giới hạn CPU time không? |
-| Memory container | Current/working set, OOM events, restarts | Có tiến gần hard limit hoặc bị kill? |
-| JVM heap | Used after GC, committed, max, allocation rate | Heap có căng hay leak? |
-| Off-heap | NIO direct buffers, metaspace, NMT, RSS | Native memory chiếm bao nhiêu? |
-| Inbound | Active connections, accepted/rejected, idle duration | Admission limit có hoạt động? |
-| Request | In-flight, queue depth, p95/p99, timeouts | Khối lượng công việc có vượt capacity? |
-| Outbound | Pool active/idle/waiters, acquisition timeout | Có nghẽn downstream không? |
-| Availability | Readiness, liveness, restarts, termination | Replica có được drain đúng? |
+| CPU | Usage/quota, throttled periods/time | Is CPU time being throttled? |
+| Container memory | Current/working set, OOM events, restarts | Are we approaching hard limits or getting killed? |
+| JVM heap | Used after GC, committed, max, allocation rate | Is the heap stressed or leaking? |
+| Off-heap | NIO direct buffers, metaspace, NMT, RSS | How much native memory is used? |
+| Inbound | Active connections, accepted/rejected, idle duration | Is admission control working? |
+| Requests | In-flight, queue depth, p95/p99, timeouts | Does workload exceed capacity? |
+| Outbound | Pool active/idle/waiters, acquisition timeout | Is a downstream bottlenecking? |
+| Availability | Readiness, liveness, restarts, terminations | Are replicas draining cleanly? |
 
-Một số lệnh chẩn đoán tùy môi trường:
+Diagnostic commands depending on environment:
 
 ```bash
 # Docker:
@@ -762,129 +762,129 @@ kubectl top pod
 kubectl describe pod <pod-name>
 kubectl get pod <pod-name> -o wide
 
-# JVM, sau khi xác định đúng PID:
+# JVM, after confirming the right PID:
 jcmd 12345 VM.flags
 jcmd 12345 GC.heap_info
 jcmd 12345 VM.native_memory summary
 ```
 
-`kubectl top` cần nguồn metrics tương ứng; `VM.native_memory` chỉ có dữ liệu khi NMT được bật trước đó. Các ví dụ không phải lệnh đã được chạy trên cluster thật và chỉ dùng trong môi trường người học có quyền truy cập phù hợp.
+`kubectl top` requires a metrics source; `VM.native_memory` works only if NMT was enabled at startup. These examples have not been run on a live cluster and should be executed only in environments where you have proper authorization.
 
-**Cảnh báo nên gắn với xu hướng và hậu quả**, không chỉ một con số cố định: ví dụ bộ nhớ tăng liên tục gần limit cùng restart, CPU throttling tăng kèm p99 xấu, hoặc pool waiters tăng cùng 5xx/timeouts.
+**Alerts should track trends and consequences**, not isolated single thresholds: e.g., memory climbing steadily near limits alongside restarts, CPU throttling rising alongside degraded p99, or pool waiters rising alongside 5xx/timeouts.
 
-## 22. Quy trình xác định ngân sách trước khi đưa vào production
+## 22. Budgeting Process Before Going to Production
 
-1. **Xác định workload:** RPS trung bình/đỉnh, kích thước request/response, connection duration, tỷ lệ blocking I/O, CPU time/request, bộ nhớ tạm/request.
-2. **Đặt tài nguyên hạ tầng ban đầu:** CPU và memory requests/limits có cơ sở từ thử nghiệm tải.
-3. **Chọn heap budget:** cân đối Java heap với native memory, direct buffers, thread stacks, GC và dự phòng; chọn `-Xmx` hoặc `MaxRAMPercentage` theo chính sách rõ ràng.
-4. **Xác định các giới hạn ứng dụng:** accepted connections, in-flight requests, queue length, outbound calls, DB pools, kích thước payload, timeout.
-5. **Đối chiếu liên hệ giữa limits:** connection cap × buffer/request, số replica × DB pool, CPU quota × thread/workload demand.
-6. **Thử load test từng nấc:** bình thường, gần ngưỡng, vượt ngưỡng, burst, slow clients, downstream chậm.
-7. **Đo và hiệu chỉnh:** throughput, p95/p99, CPU throttling, OOM, GC, RSS, pool wait, error rate và latency khi reject.
-8. **Thử shutdown/rollout:** Pod termination, readiness và việc giải phóng sockets/permits.
-9. **Ghi tài liệu vận hành:** giá trị mặc định, tại sao chọn, owner, dashboard và cách rollback.
-10. **Giám sát sau release:** thay đổi traffic/phiên bản JVM có thể làm thông số tối ưu trước đó không còn phù hợp.
+1. **Characterize workload:** average/peak RPS, request/response sizes, connection lifetimes, blocking I/O ratio, CPU time/request, temporary memory/request.
+2. **Set initial infrastructure limits:** CPU and memory requests/limits grounded in load tests.
+3. **Choose heap budget:** balance Java heap against native memory, direct buffers, thread stacks, GC, and headroom; pick `-Xmx` or `MaxRAMPercentage` deliberately.
+4. **Define application limits:** accepted connections, in-flight requests, queue lengths, outbound calls, DB pools, payload sizes, timeouts.
+5. **Cross-check relationships:** connection cap × buffer/request, replica count × DB pool, CPU quota × thread/workload demand.
+6. **Load test incrementally:** normal, near-ceiling, overload, bursts, slow clients, slow downstreams.
+7. **Measure and tune:** throughput, p95/p99, CPU throttling, OOMs, GC, RSS, pool waits, error rates, and rejection latency.
+8. **Test shutdown/rollout:** Pod termination, readiness transitions, and socket/permit release.
+9. **Write operational docs:** chosen defaults, rationale, owners, dashboards, and rollback steps.
+10. **Monitor post-release:** traffic shifts or JVM upgrades can invalidate prior tuning.
 
-Không có một giá trị `MaxRAMPercentage` hoặc `MAX_ACTIVE_CONNECTIONS` “chuẩn cho mọi Java service”. Những con số trong bài là **giá trị thực hành để tạo giả thuyết và đo**, không phải lời khuyên áp đặt cho production.
+There is no universal `MaxRAMPercentage` or `MAX_ACTIVE_CONNECTIONS` for all Java services. Numbers in this lesson are **practical starting hypotheses to measure**, not prescriptive production values.
 
-## 23. Lỗi thường gặp và cách sửa
+## 23. Common Mistakes and Fixes
 
-| Lỗi | Vì sao nguy hiểm | Cách xử lý |
+| Mistake | Why It Is Dangerous | Fix |
 |---|---|---|
-| Đặt `-Xmx` bằng đúng memory limit | Không còn chỗ cho native memory/overhead | Dành headroom và đo tổng cgroup usage |
-| Coi `MaxRAMPercentage` là % giới hạn RSS toàn container | Flag chỉ nhắm tới heap sizing | Kiểm tra max heap + RSS/native footprint |
-| Đặt `ActiveProcessorCount` cao hơn quota CPU để “tăng tốc” | JVM tạo thêm parallelism nhưng OS vẫn throttle | Dựa trên quota và số đo thực tế |
-| Tăng số worker threads khi CPU đã throttle | Contention/scheduling có thể tăng | Giảm công việc, điều chỉnh limit hoặc scale hợp lý |
-| Coi `ServerSocket backlog=100` là max 100 connections | Backlog đếm kết nối chờ accept | Thêm admission limit trên accepted connections |
-| Tin virtual threads tự giới hạn tài nguyên | Sockets/buffers/task state vẫn hữu hạn | Semaphore/queues/deadline rõ ràng |
-| Coi `APP_MAX_ACTIVE_CONNECTIONS` tự có tác dụng | Env var không được runtime tự hiểu | Ứng dụng phải đọc và áp dụng |
-| Giới hạn outbound requests rồi gọi đó là số TCP sockets | HTTP/2 multiplex, connection reuse | Tách request concurrency và pool size |
-| Chỉ tính DB pool của một Pod | Autoscaling/rollout có thể vượt max DB connections | Tính toàn cụm và surge |
-| Đặt queue vô hạn để “không rơi request” | Memory và latency tăng không kiểm soát | Bounded queues, reject/backpressure |
-| Chỉ nhìn JVM heap để điều tra `OOMKilled` | Kernel tính nhiều vùng ngoài heap | Thu cgroup memory/RSS/NMT/buffer stats |
-| Chỉ nhìn CPU utilization, bỏ qua throttling | CPU limit có thể gây p99 cao | Theo dõi throttling + latency/throughput |
-| Gửi tất cả request vào downstream đã bão hòa | Cascading failures và retry storms | Timeout, concurrency caps, retry/backoff/idempotency |
-| Dùng liveness để kiểm tra “đang đầy connection slots” | Pod liên tục restart dù process vẫn khỏe | Phân biệt readiness/admission/liveness |
-| Shutdown ngay không drain | Mất request và rò kết nối | Readiness off, ngừng nhận, chờ có hạn, close |
-| Tự tăng heap/CPU/pool sau mỗi sự cố mà không test | Tạo bottleneck mới, tốn tài nguyên | Đặt giả thuyết và đo hiệu năng trước/sau |
+| Setting `-Xmx` equal to the container memory limit | Leaves no room for native memory/overhead | Reserve headroom and measure total cgroup usage |
+| Treating `MaxRAMPercentage` as total container RSS % | Flag sizes only the Java heap | Check max heap + RSS/native footprint |
+| Setting `ActiveProcessorCount` above CPU quota to “speed up” | JVM increases parallelism while OS still throttles | Base on quota and actual benchmarks |
+| Raising worker threads while CPU-throttled | Increases contention and scheduling overhead | Reduce per-request work, tune limits, or scale appropriately |
+| Treating `ServerSocket backlog=100` as max 100 connections | Backlog counts connections awaiting `accept` | Add admission control over accepted connections |
+| Assuming virtual threads self-limit resources | Sockets, buffers, and task state remain finite | Enforce semaphores, bounded queues, and deadlines |
+| Assuming `APP_MAX_ACTIVE_CONNECTIONS` applies automatically | Runtime ignores custom env vars | Read and enforce it in application code |
+| Capping outbound requests and calling it TCP socket count | HTTP/2 multiplexing and connection reuse differ | Separate request concurrency from pool sizing |
+| Sizing DB pool for only one Pod | Autoscaling/rollouts exceed max DB connections | Budget across the full cluster including surges |
+| Using unbounded queues “to never drop requests” | Memory and latency grow without bound | Use bounded queues, fast rejection, and backpressure |
+| Checking only JVM heap for `OOMKilled` | Kernel counts all non-heap regions too | Collect cgroup memory, RSS, NMT, and buffer stats |
+| Watching CPU utilization while ignoring throttling | CPU limits can inflate p99 even below 100% node CPU | Monitor throttling alongside latency and throughput |
+| Sending all traffic into an already saturated downstream | Triggers cascading failures and retry storms | Enforce timeouts, concurrency caps, bounded retries/idempotency |
+| Using liveness to check “connection slots full” | Pods restart repeatedly despite healthy processes | Separate readiness, admission control, and liveness |
+| Shutting down immediately without draining | Drops requests and leaks connections | Flip readiness off, stop accepting, bounded wait, close |
+| Bumping heap/CPU/pools after every incident without testing | Shifts bottlenecks elsewhere and wastes resources | Form hypotheses and benchmark before/after |
 
-## 24. Bài tập và ma trận kiểm thử
+## 24. Exercises and Test Matrix
 
-### Bài 1 — Chia ngân sách memory
+### Exercise 1 — Memory Budgeting
 
-Một Pod có `limits.memory = 768Mi`. Hãy đề xuất mức heap ban đầu để thử tải, giải thích phần headroom cho native buffers, metaspace, stacks và margin. Tại sao không có cách suy ngay từ `-Xmx` rằng pod không bao giờ OOMKilled?
+A Pod has `limits.memory = 768Mi`. Propose an initial heap size for load testing, explaining headroom for native buffers, metaspace, stacks, and safety margin. Why can `-Xmx` alone never guarantee the Pod will never be `OOMKilled`?
 
-### Bài 2 — CPU bị throttling
+### Exercise 2 — CPU Throttling
 
-Ứng dụng dùng trung bình 0,8 CPU nhưng burst đòi 2 CPU trong thời gian ngắn, trong khi Pod có `limits.cpu: "1"`. Hãy giải thích sự khác nhau giữa giá trị trung bình và burst/p99, và đề xuất các metric để chứng minh CPU quota đang ảnh hưởng.
+An app averages 0.8 CPU yet bursts to 2 CPUs briefly, while the Pod has `limits.cpu: "1"`. Explain the difference between average usage and burst/p99 latency, and propose metrics proving CPU quota is impacting performance.
 
-### Bài 3 — Backlog hay active connections?
+### Exercise 3 — Backlog vs Active Connections?
 
-Server có `new ServerSocket(8080, 128)`. Nó có chắc chỉ có 128 accepted sockets cùng lúc không? Nếu muốn giữ tối đa 50 kết nối đang phục vụ, hãy chọn policy từ chối và nơi giải phóng permit.
+A server creates `new ServerSocket(8080, 128)`. Does that guarantee at most 128 accepted sockets simultaneously? If you want at most 50 actively served connections, choose a rejection policy and where permits are released.
 
-### Bài 4 — Virtual threads và outbound limit
+### Exercise 4 — Virtual Threads and Outbound Limits
 
-Một service dùng 10.000 virtual threads, mỗi task có thể gọi DB. Database chỉ có 40 connections cho app. Đề xuất giới hạn concurrency/pool, thời hạn chờ và cách tránh queue vô hạn.
+A service runs 10,000 virtual threads, each potentially calling a DB. The database allows only 40 connections for the app. Propose concurrency/pool limits, wait timeouts, and how to prevent unbounded queues.
 
-### Bài 5 — Tính toàn cụm
+### Exercise 5 — Cluster-Wide Calculation
 
-Có 4 replica, mỗi replica pool DB max 24; khi rollout `maxSurge` tăng thêm 2 replica. Tính số kết nối DB **tối đa theo cấu hình** trong giai đoạn surge và so với giới hạn 120 connections của DB, trước khi trừ tài nguyên cho tác vụ quản trị.
+There are 4 replicas, each with a max DB pool of 24; during rollouts `maxSurge` adds 2 more replicas. Calculate the **maximum configured DB connections** during a surge and compare it to a 120-connection DB cap before reserving room for admin tasks.
 
-### Bài 6 — Quan sát memory
+### Exercise 6 — Memory Observability
 
-Java heap used sau GC ổn định ở 350 MiB, nhưng container memory.current tăng gần giới hạn 1 GiB. Nêu các số liệu bổ sung cần kiểm tra và giới hạn của NMT.
+After-GC Java heap usage stays steady at 350 MiB, while container `memory.current` climbs toward the 1 GiB limit. List additional metrics to inspect and explain NMT's limitations.
 
-### Bài 7 — Từ chối đúng lúc
+### Exercise 7 — Timely Rejection
 
-Sửa `ConnectionLimitDemo` để có 2 permits và 4 clients. Chỉ ra cách dùng latch để tạo tình huống đầy capacity một cách **xác định** thay vì dựa vào `Thread.sleep`, và đo số connection bị từ chối.
+Modify `ConnectionLimitDemo` for 2 permits and 4 clients. Show how to use latches to reach full capacity **deterministically** instead of using `Thread.sleep`, and count rejected connections.
 
-### Ma trận thử nghiệm trước release
+### Pre-Release Test Matrix
 
-| Tình huống | Điều phải được xác minh |
+| Scenario | Must Be Verified |
 |---|---|
-| Tải bình thường | Latency/throughput/CPU/memory trong ngân sách |
-| CPU chạm quota | Throttling được ghi nhận, ứng dụng vẫn có hành vi phù hợp |
-| Memory gần limit | Có cảnh báo và headroom, không OOMKilled bất ngờ |
-| Quá giới hạn inbound connections | Kết nối mới bị từ chối/đóng theo giao thức, slot được trả |
-| Client idle quá lâu | Kết nối được dọn theo timeout/lifetime |
-| Pool outbound đầy | Chờ có giới hạn hoặc reject; không queue vô hạn |
-| Slow downstream | Timeout, cancellation/backpressure, không gây retry storm |
-| Scale từ 2 lên 6 Pod | Tổng DB/concurrency budgets không vượt downstream |
-| Rolling update/shutdown | Readiness/drain/close đúng grace period |
-| Lỗi native/FD exhaustion | Có metrics, alert và phục hồi theo runbook |
+| Normal load | Latency/throughput/CPU/memory stay within budget |
+| CPU hitting quota | Throttling is observed and app behaves gracefully |
+| Memory near limit | Alerts fire with headroom remaining, no unexpected `OOMKilled` |
+| Inbound connection cap exceeded | New connections rejected/closed per protocol, slots returned |
+| Long-idle clients | Connections reaped per idle/lifetime timeouts |
+| Outbound pool full | Bounded wait or fast reject; no unbounded queuing |
+| Slow downstream | Timeouts and cancellation/backpressure prevent retry storms |
+| Scale from 2 to 6 Pods | Total DB/concurrency budgets stay within downstream limits |
+| Rolling update/shutdown | Readiness/drain/close finish within grace period |
+| Native/FD exhaustion | Metrics, alerts, and runbook recovery verified |
 
-## 25. Checklist triển khai dịch vụ Java 27
+## 25. Java 27 Service Deployment Checklist
 
-1. Đã định nghĩa CPU/memory **requests** và **limits** theo tài nguyên của cluster chưa?
-2. Đã phân biệt CPU quota/throttling với processor affinity chưa?
-3. JVM có nhận diện đúng cgroup/container? Đã xem `availableProcessors()` và flags hiệu lực?
-4. Có đang dùng `-Xmx` hoặc `MaxRAMPercentage` với chủ đích, không nhầm heap với RSS?
-5. Đã tính native memory: metaspace, code cache, platform-thread stacks, direct buffers, JNI/FFM?
-6. Giá trị `MaxDirectMemorySize` hoặc `MaxMetaspaceSize` (nếu dùng) có dựa trên dữ liệu thay vì suy đoán?
-7. Số kết nối inbound, in-flight requests, outbound requests và DB pool đã có **định nghĩa đo rõ ràng**?
-8. Backlog có bị dùng nhầm thành trần active connections?
-9. Có semaphore/connection limit thực sự áp dụng trong mã hoặc framework, không chỉ env var?
-10. Có bounded queue, payload limits, read/idle/deadline timeout và chính sách từ chối?
-11. Virtual threads có được kiểm soát bằng giới hạn nghiệp vụ và tài nguyên downstream?
-12. Có tính max replicas + rolling update surge vào tổng ngân sách DB/connections?
-13. Có readiness/liveness/shutdown/drain đúng giới hạn thời gian?
-14. Có quan sát CPU throttling, GC/heap/native memory, RSS/OOMKilled, active connections, pool waiters và p99?
-15. Đã chạy các tình huống bình thường, burst, overload, slow-client và shutdown trong môi trường gần production?
+1. Are CPU and memory **requests** and **limits** sized to cluster resources?
+2. Have CPU quota/throttling and processor affinity been clearly distinguished?
+3. Does the JVM detect cgroup/container limits accurately? Checked `availableProcessors()` and effective flags?
+4. Are `-Xmx` or `MaxRAMPercentage` chosen deliberately without confusing heap with RSS?
+5. Is native memory accounted for: metaspace, code cache, platform-thread stacks, direct buffers, JNI/FFM?
+6. Are `MaxDirectMemorySize` or `MaxMetaspaceSize` (if set) backed by measurements rather than guesses?
+7. Are inbound connections, in-flight requests, outbound calls, and DB pools **explicitly defined and measured**?
+8. Have you avoided mistaking listener backlog for an active connection cap?
+9. Is a semaphore/connection limit enforced in code or the framework rather than only an env var?
+10. Are bounded queues, payload caps, read/idle/deadline timeouts, and rejection policies in place?
+11. Are virtual threads bounded by business caps and downstream limits?
+12. Do cluster budgets account for max replicas plus rolling update surge for DB/connections?
+13. Are readiness, liveness, shutdown, and draining bounded by realistic deadlines?
+14. Are CPU throttling, GC/heap/native memory, RSS/`OOMKilled`, active connections, pool waiters, and p99 monitored?
+15. Have normal, burst, overload, slow-client, and shutdown tests run in a production-like environment?
 
-**Kết luận:** giới hạn tài nguyên cho Java 27 phải đặt ở **nhiều tầng**: cgroup/container giới hạn CPU và memory, JVM điều chỉnh heap/parallelism, còn ứng dụng chủ động quản lý connections, requests và queues. `-XX:MaxRAMPercentage` không thay trần RAM container; `--cpus` không thay admission control; virtual threads không loại bỏ file descriptors hay downstream constraints. Chỉ khi đo được **CPU quota, memory footprint, concurrency và hành vi từ chối**, các con số giới hạn mới trở thành một chính sách triển khai đáng tin cậy.
+**Conclusion:** Resource limits for Java 27 must be coordinated across **multiple layers**: cgroups/containers bound CPU and memory, the JVM sizes heap and parallelism, and the application actively governs connections, requests, and queues. `-XX:MaxRAMPercentage` does not replace a container RAM limit; `--cpus` does not replace admission control; virtual threads do not eliminate file descriptors or downstream constraints. Only when **CPU quota, memory footprint, concurrency, and rejection behavior** are measured do limit values become a trustworthy deployment policy.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official References
 
-- [Java SE 27 — Lệnh `java` và HotSpot VM flags](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xmx`, `MaxRAMPercentage`, `ActiveProcessorCount`, `UseContainerSupport`, `MaxDirectMemorySize`, `MaxMetaspaceSize` và log container.
-- [Java SE 27 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/27/vm/native-memory-tracking.html): theo dõi một phần cấp phát native của JVM và giới hạn coverage.
-- [Java SE 27 — `ServerSocket`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/ServerSocket.html): backlog, `accept` và đóng listening socket.
-- [Java SE 27 — `Semaphore`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Semaphore.html): `tryAcquire`/`release` và điều phối permits.
-- [Java SE 27 — `Thread`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): platform threads và virtual threads.
-- [Java SE 27 — `Executors`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor` và quản lý concurrency.
-- [Java SE 27 — `Runtime`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.html): `availableProcessors` và giới hạn heap của JVM.
-- [Java SE 27 — `BufferPoolMXBean`](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/BufferPoolMXBean.html): quan sát các buffer pools do JVM hỗ trợ.
-- [Docker Docs — Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU, memory, swap và giới hạn ở container runtime.
-- [Docker Docs — Running containers](https://docs.docker.com/engine/containers/run/): `--pids-limit`, `--ulimit`, CPU/memory flags.
+- [Java SE 27 — `java` Command and HotSpot VM Flags](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xmx`, `MaxRAMPercentage`, `ActiveProcessorCount`, `UseContainerSupport`, `MaxDirectMemorySize`, `MaxMetaspaceSize`, and container logging.
+- [Java SE 27 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/27/vm/native-memory-tracking.html): tracking a portion of JVM native allocations and coverage limits.
+- [Java SE 27 — `ServerSocket`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/ServerSocket.html): backlog, `accept`, and closing listening sockets.
+- [Java SE 27 — `Semaphore`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Semaphore.html): `tryAcquire`/`release` and permit coordination.
+- [Java SE 27 — `Thread`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): platform threads and virtual threads.
+- [Java SE 27 — `Executors`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor` and concurrency management.
+- [Java SE 27 — `Runtime`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.html): `availableProcessors` and JVM heap limits.
+- [Java SE 27 — `BufferPoolMXBean`](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/BufferPoolMXBean.html): observing JVM-supported buffer pools.
+- [Docker Docs — Resource Constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU, memory, swap, and container runtime limits.
+- [Docker Docs — Running Containers](https://docs.docker.com/engine/containers/run/): `--pids-limit`, `--ulimit`, CPU/memory flags.
 - [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests/limits, CPU throttling, memory OOM.
-- [Kubernetes — Pod Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): grace period, termination và shutdown.
-- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): phân biệt các loại probes và ý nghĩa vận hành.
+- [Kubernetes — Pod Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): grace period, termination, and shutdown.
+- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): distinguishing probe types and operational meaning.

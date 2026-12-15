@@ -1,39 +1,39 @@
-# Java 7 — Phân biệt literal trong mã với chuỗi dữ liệu cần phân tích
+# Java 7 — Distinguishing Source Literals from Data Strings to Parse
 
-## 1. Hai thứ trông giống nhau nhưng được xử lý ở hai thời điểm khác nhau
+## 1. Two Things That Look Similar but Are Processed at Different Times
 
-Trong chủ đề **cú pháp số**, cần phân biệt:
+Under the topic of **numeric syntax**, you must distinguish:
 
-- **Numeric literal trong mã nguồn**: cách viết một giá trị số trực tiếp trong tệp `.java`. Trình biên dịch Java (`javac`) phân tích cú pháp đó **khi biên dịch** và đưa giá trị thích hợp vào bytecode. Các ký hiệu như `0b` hoặc dấu gạch dưới phân nhóm chữ số chỉ là một phần của cú pháp nguồn.
-- **Chuỗi ký tự biểu diễn số**: đối tượng `String` như `"0b1010"`, `"1_000"` hay dữ liệu lấy từ JSON, CSV, form, biến môi trường. Những ký tự này được giữ nguyên thành dữ liệu; để có một số, chương trình cần **phân tích chuỗi khi chạy** bằng API và quy tắc đã lựa chọn.
+- **Numeric literals in source code**: writing a numeric value directly in a `.java` file. The Java compiler (`javac`) parses that syntax **at compile time** and emits the appropriate value into bytecode. Markers such as `0b` or digit-grouping underscores are purely part of source syntax.
+- **Character strings representing numbers**: `String` objects like `"0b1010"`, `"1_000"`, or data coming from JSON, CSV, forms, or environment variables. These characters are kept literally as data; to obtain a number, the program must **parse the string at runtime** using chosen APIs and rules.
 
-Ví dụ:
+Example:
 
 ```java
-int a = 1_000;            // Literal số: javac hiểu thành giá trị int 1000.
-String b = "1_000";       // Literal chuỗi: 5 ký tự '1', '_', '0', '0', '0'.
-int c = 0b1010;           // Literal nhị phân: giá trị int 10.
-String d = "0b1010";      // Chuỗi dữ liệu, chưa phải số.
+int a = 1_000;            // Numeric literal: javac resolves it to int value 1000.
+String b = "1_000";       // String literal: 5 characters '1', '_', '0', '0', '0'.
+int c = 0b1010;           // Binary literal: int value 10.
+String d = "0b1010";      // Data string, not yet a number.
 ```
 
-`a` và `c` đã có kiểu `int`. Với `b` và `d`, kiểu vẫn là `String`; không có phép chuyển đổi số tự động. Vì thế `Integer.parseInt("1_000")` không nhận diện dấu `_` như trình biên dịch, và `Integer.parseInt("0b1010", 2)` cũng không tự bỏ tiền tố `0b`.
+`a` and `c` already have type `int`. For `b` and `d`, the type is still `String`; there is no automatic numeric conversion. That is why `Integer.parseInt("1_000")` does not recognize `_` like the compiler does, and `Integer.parseInt("0b1010", 2)` does not automatically strip the `0b` prefix either.
 
-Cả hai chuỗi `"1_000"` và `"0b1010"` có thể được viết nguyên văn trong mã Java hoặc đọc từ bên ngoài; **nguồn gốc chuỗi không thay đổi quy tắc của hàm parse**.
+Both strings `"1_000"` and `"0b1010"` may be written verbatim in Java code or read from external sources; **where the string comes from does not change the rules of the parsing method**.
 
-| Khía cạnh | Numeric literal | Chuỗi dữ liệu cần parse |
+| Aspect | Numeric Literal | Data String to Parse |
 | --- | --- | --- |
-| Ví dụ | `0b1010_0110` | `"0b1010_0110"` |
-| Kiểu ban đầu | Kiểu số do ngôn ngữ quyết định, chẳng hạn `int` | `String` |
-| Ai kiểm tra? | Trình biên dịch dựa trên Java Language Specification | API như `Integer.parseInt`, `BigDecimal` hoặc parser ứng dụng |
-| Khi nào xảy ra lỗi? | Lúc biên dịch nếu cú pháp/giá trị literal không hợp lệ | Lúc chạy nếu chuỗi sai định dạng hoặc vượt miền giá trị |
-| Dấu `_` và tiền tố cơ số | Có ý nghĩa theo ngữ pháp literal | Chỉ được chấp nhận nếu **parser cụ thể** định nghĩa như vậy |
-| Kết quả | Giá trị số đã biên dịch | Giá trị số sau khi gọi parser thành công |
+| Example | `0b1010_0110` | `"0b1010_0110"` |
+| Initial type | Numeric type determined by the language, e.g. `int` | `String` |
+| Who checks it? | Compiler based on the Java Language Specification | APIs like `Integer.parseInt`, `BigDecimal`, or an application parser |
+| When do errors occur? | At compile time if literal syntax/value is invalid | At runtime if the string is malformed or out of range |
+| `_` and radix prefixes | Meaningful per literal grammar | Accepted only if the **specific parser** defines them |
+| Outcome | Compiled numeric value | Numeric value after a successful parser call |
 
-## 2. Cú pháp numeric literal vẫn hữu ích trên Java hiện đại
+## 2. Numeric Literal Syntax Remains Useful in Modern Java
 
-Java hỗ trợ literal số nguyên ở hệ thập phân, nhị phân, thập lục phân và bát phân. **Java 7 đưa vào literal nhị phân (`0b`/`0B`) và dấu gạch dưới phân nhóm chữ số**; các cú pháp này vẫn được hỗ trợ trong các JDK hiện đại.
+Java supports integer literals in decimal, binary, hexadecimal, and octal. **Java 7 introduced binary literals (`0b`/`0B`) and digit-grouping underscores**; these syntaxes remain supported in modern JDKs.
 
-### 2.1. Các cách viết khác nhau cho cùng một giá trị
+### 2.1. Different Notations for the Same Value
 
 ```java
 int decimal = 10;
@@ -45,13 +45,13 @@ long count = 3_000_000_000L;
 double rate = 1_234.5e2; // 123450.0
 ```
 
-Bốn biến `int` đầu đều mang **giá trị số 10**, dù mã nguồn nhìn khác nhau. `0b` đánh dấu literal nhị phân, `0x` đánh dấu literal thập lục phân; hậu tố `L` làm literal số nguyên thuộc kiểu `long`. `1_234.5e2` là literal dấu phẩy động có ký pháp mũ; các dấu gạch dưới không làm thay đổi giá trị.
+The first four `int` variables all hold the **numeric value 10**, even though they look different in source code. `0b` marks a binary literal and `0x` marks a hexadecimal literal; the `L` suffix makes an integer literal of type `long`. `1_234.5e2` is a floating-point literal in scientific notation; the underscores do not change its value.
 
-Khi in `System.out.println(binary)`, kết quả mặc định là `10`: cách Java biểu diễn số ở đầu vào **không tự được lưu thành định dạng in ra**. Muốn tạo chuỗi nhị phân, dùng `Integer.toBinaryString(binary)` (cho `"1010"`), hoặc tự thêm `"0b"` nếu giao thức hiển thị yêu cầu.
+When printing `System.out.println(binary)`, the default output is `10`: how Java represents a number in source **is not automatically stored as an output format**. To produce a binary string, use `Integer.toBinaryString(binary)` (yielding `"1010"`), or prepend `"0b"` yourself if a display protocol requires it.
 
-### 2.2. Dấu gạch dưới là cú pháp của literal, không phải ký tự số
+### 2.2. Underscores Are Literal Syntax, Not Numeric Characters
 
-Những cách viết sau hợp lệ:
+The following notations are valid:
 
 ```java
 int users = 1_000_000;
@@ -61,92 +61,92 @@ long sequence = 12_345L;
 double fraction = 3.14_15;
 ```
 
-Dấu `_` được dùng **giữa các chữ số** của literal. Với binary/hex, không được đặt ngay sau `0b`/`0x` hoặc sau chữ số cuối. Không được đặt sát dấu thập phân hoặc sát hậu tố kiểu. Ví dụ sau là **minh họa mã sai, không được đưa vào chương trình cần biên dịch**:
+`_` is used **between digits** of a literal. For binary/hex, it must not be placed immediately after `0b`/`0x` or after the last digit. It must not be placed adjacent to the decimal point or a type suffix. The following examples **illustrate invalid code and must not be put into a program to be compiled**:
 
 ```text
-0b_1010    // Sai: ngay sau tiền tố nhị phân.
-0x_FF      // Sai: ngay sau tiền tố hex.
-1000_      // Sai: sau chữ số cuối.
-1_.5       // Sai: sát dấu thập phân.
-1._5       // Sai: sát dấu thập phân.
-123_L      // Sai: trước hậu tố L.
+0b_1010    // Invalid: immediately after binary prefix.
+0x_FF      // Invalid: immediately after hex prefix.
+1000_      // Invalid: after the last digit.
+1_.5       // Invalid: adjacent to decimal point.
+1._5       // Invalid: adjacent to decimal point.
+123_L      // Invalid: before L suffix.
 ```
 
-Ngữ pháp Java cho phép nhiều dấu gạch dưới liên tiếp **nếu vẫn nằm giữa các chữ số** (ví dụ `1__000`), nhưng cách viết một dấu giữa các nhóm có ý nghĩa thường dễ đọc và dễ kiểm tra hơn. Không suy luận từ quy tắc literal rằng thư viện parse chuỗi cũng chấp nhận dấu `_`.
+Java's grammar permits multiple consecutive underscores **as long as they remain between digits** (for example `1__000`), though using a single underscore between meaningful groups is usually easier to read and inspect. Do not infer from literal rules that string-parsing libraries also accept `_`.
 
-### 2.3. Bẫy số bắt đầu bằng `0`
+### 2.3. The Leading-`0` Trap
 
-Cú pháp literal bát phân với số `0` ở đầu vẫn tồn tại trong Java, nhưng dễ gây hiểu lầm. Khi một chuỗi dữ liệu là mã đơn hàng, mã vùng, hoặc số có số `0` ở đầu, **không nên dùng cú pháp bát phân để suy đoán ý nghĩa**.
+Octal literal syntax with a leading `0` still exists in Java, and it easily causes confusion. When a data string is an order ID, area code, or number with leading zeros, **do not use octal syntax to guess its meaning**.
 
-| Biểu thức | Kết quả | Tại sao? |
+| Expression | Result | Why? |
 | --- | --- | --- |
-| `int n = 010;` | `8` | `010` là literal bát phân trong mã nguồn. |
-| `Integer.parseInt("010")` | `10` | `parseInt` mặc định phân tích **thập phân**. |
-| `Integer.parseInt("010", 10)` | `10` | Cơ số đã được chỉ rõ. |
-| `Integer.decode("010")` | `8` | `decode` coi chuỗi có tiền tố `0` là bát phân. |
+| `int n = 010;` | `8` | `010` is an octal literal in source code. |
+| `Integer.parseInt("010")` | `10` | `parseInt` parses **decimal** by default. |
+| `Integer.parseInt("010", 10)` | `10` | Radix is explicitly specified. |
+| `Integer.decode("010")` | `8` | `decode` treats a `0`-prefixed string as octal. |
 
-Một biểu thức nguồn như `int n = 08;` là **lỗi biên dịch**, do `8` không phải chữ số bát phân; trong khi `Integer.parseInt("08")` là `8` hợp lệ ở cơ số 10.
+A source expression like `int n = 08;` is a **compile error** because `8` is not an octal digit, whereas `Integer.parseInt("08")` is a valid `8` in base 10.
 
-Trong dữ liệu nghiệp vụ hiện nay, hãy quy định rõ **cơ số 10** cho số thập phân và **giữ String** cho mã định danh có số `0` đầu. Tránh tự động chọn bát phân chỉ vì dữ liệu bắt đầu bằng `0`.
+In modern business data, explicitly specify **base 10** for decimal numbers and **keep `String`** for identifiers with leading zeros. Avoid defaulting to octal just because data starts with `0`.
 
-## 3. API phân tích chuỗi số: mỗi API có ngữ pháp riêng
+## 3. String-Parsing APIs: Each API Has Its Own Grammar
 
-Những phương thức thường dùng là:
+Commonly used methods include:
 
-| Dữ liệu mong muốn | API thông dụng | Lưu ý |
+| Desired Data | Common API | Notes |
 | --- | --- | --- |
-| Số nguyên 32-bit có dấu, hệ 10 | `Integer.parseInt(text)` | Mặc định cơ số 10; giới hạn `int`. |
-| Số nguyên có dấu theo cơ số rõ ràng | `Integer.parseInt(text, radix)` | Phần chữ số phải phù hợp cơ số; không nhận tiền tố `0b`/`0x` như literal. |
-| Số nguyên 64-bit có dấu | `Long.parseLong(text)` | Dùng khi giá trị nằm ngoài miền `int` nhưng trong miền `long`. |
-| Số nguyên kích thước tùy ý | `new BigInteger(text, radix)` | Dùng với số vượt miền primitive; đầu vào tuân theo ngữ pháp của constructor. |
-| Số thập phân cần độ chính xác dạng thập phân | `new BigDecimal(text)` | Hữu ích cho số tiền và các phép tính cần chính xác thập phân; không hỗ trợ dấu `_` trong chuỗi. |
-| Giá trị dấu phẩy động nhị phân | `Double.parseDouble(text)` | Dùng khi chấp nhận sai số làm tròn của `double`; có thể nhận `NaN`/`Infinity`. |
-| Chuỗi với quy ước tiền tố 16/8/10 | `Integer.decode(text)` | Nhận một số tiền tố như `0x`, `0X`, `#`, `0`; không nhận `0b` hoặc dấu `_`. Không phù hợp cho dữ liệu thập phân tự do có số `0` đầu. |
+| 32-bit signed integer, base 10 | `Integer.parseInt(text)` | Defaults to base 10; `int` bounds. |
+| Signed integer in an explicit radix | `Integer.parseInt(text, radix)` | Digits must match the radix; does not accept `0b`/`0x` prefixes like literals. |
+| 64-bit signed integer | `Long.parseLong(text)` | Use when values exceed `int` range but fit in `long`. |
+| Arbitrary-precision integer | `new BigInteger(text, radix)` | Use for numbers exceeding primitive ranges; input follows the constructor's grammar. |
+| Decimal number requiring decimal exactness | `new BigDecimal(text)` | Useful for money and calculations needing exact decimal representation; does not support `_` in strings. |
+| Binary floating-point value | `Double.parseDouble(text)` | Use when `double` rounding error is acceptable; can accept `NaN`/`Infinity`. |
+| Strings with base-16/8/10 prefix conventions | `Integer.decode(text)` | Accepts certain prefixes such as `0x`, `0X`, `#`, `0`; does not accept `0b` or `_`. Unsuitable for free-form decimal data with leading zeros. |
 
-`Integer.parseInt` có thể chấp nhận dấu `+` hoặc `-` ở đầu, và sử dụng `Character.digit` để nhận chữ số tương ứng với cơ số; vì vậy **không nên giả định API chỉ nhận ký tự ASCII**. Nếu một giao thức chỉ cho phép `0–9` ASCII, hãy kiểm tra định dạng riêng trước khi parse.
+`Integer.parseInt` accepts a leading `+` or `-` sign and uses `Character.digit` to recognize digits for the radix; therefore **do not assume the API accepts only ASCII characters**. If a protocol allows only ASCII `0–9`, validate the format separately before parsing.
 
-### 3.1. Các cặp rất dễ nhầm
+### 3.1. Commonly Confused Pairs
 
 ```java
-Integer.parseInt("1010", 2);  // 10: chuỗi chứa chữ số cơ số 2.
-Integer.parseInt("FF", 16);    // 255: chuỗi chứa chữ số cơ số 16.
-Integer.parseInt("010");       // 10: mặc định cơ số 10.
-Integer.decode("0xFF");        // 255: decode xử lý tiền tố 0x.
+Integer.parseInt("1010", 2);  // 10: string contains base-2 digits.
+Integer.parseInt("FF", 16);    // 255: string contains base-16 digits.
+Integer.parseInt("010");       // 10: defaults to base 10.
+Integer.decode("0xFF");        // 255: decode handles the 0x prefix.
 ```
 
-Các lời gọi tiếp theo **ném `NumberFormatException`**:
+The following calls **throw `NumberFormatException`**:
 
 ```java
-Integer.parseInt("0b1010", 2);  // parseInt không nhận tiền tố 0b.
-Integer.parseInt("0xFF", 16);    // parseInt không nhận tiền tố 0x.
-Integer.parseInt("1_000");      // Dấu _ của literal không hợp lệ ở đây.
-Integer.parseInt(" 42 ");       // parseInt không tự xóa khoảng trắng.
-Integer.parseInt("2147483648"); // Quá miền int có dấu.
+Integer.parseInt("0b1010", 2);  // parseInt does not accept the 0b prefix.
+Integer.parseInt("0xFF", 16);    // parseInt does not accept the 0x prefix.
+Integer.parseInt("1_000");      // Literal underscore is invalid here.
+Integer.parseInt(" 42 ");       // parseInt does not strip whitespace.
+Integer.parseInt("2147483648"); // Exceeds signed int range.
 ```
 
-Với chuỗi nhị phân có tiền tố `0b`, khi **định dạng dữ liệu cho phép tiền tố đó**, có thể xác thực tiền tố rồi bỏ đúng hai ký tự để parse phần còn lại. Khi nhận chuỗi từ file/HTTP/UI, đừng nhầm chuỗi này với một token mã nguồn Java được `javac` xử lý.
+For binary strings with a `0b` prefix, when the **data format permits that prefix**, you can validate the prefix and strip the first two characters to parse the remainder. When receiving strings from files, HTTP, or UI, do not confuse them with Java source tokens processed by `javac`.
 
-### 3.2. Những gì `Integer.decode` làm và không làm
+### 3.2. What `Integer.decode` Does and Does Not Do
 
-`Integer.decode("0xFF")` hữu ích khi đầu vào **được tài liệu hóa rõ ràng** là dùng tiền tố cho cơ số. Nhưng `Integer.decode("010")` trả `8` vì coi đó là bát phân, khác với cách nhiều người dùng hiểu số `010`. Phương thức này cũng không phải parser toàn diện cho mọi literal Java: `Integer.decode("0b1010")`, `Integer.decode("1_000")` và `Integer.decode("100L")` đều không hợp lệ.
+`Integer.decode("0xFF")` is useful when input is **explicitly documented** to use radix prefixes. However, `Integer.decode("010")` returns `8` because it treats it as octal, contrary to how many users interpret `010`. Nor is this method a universal parser for all Java literals: `Integer.decode("0b1010")`, `Integer.decode("1_000")`, and `Integer.decode("100L")` are all invalid.
 
-Với dữ liệu số thập phân từ form, file CSV, API, biến cấu hình hoặc database, **chọn `Integer.parseInt(text, 10)` hoặc `Long.parseLong(text, 10)`** khi hợp đồng định dạng quy định decimal. Chỉ chọn `decode` nếu chính hợp đồng đầu vào chủ ý chấp nhận các tiền tố do `decode` định nghĩa.
+For decimal numeric data from forms, CSV files, APIs, configuration properties, or databases, **choose `Integer.parseInt(text, 10)` or `Long.parseLong(text, 10)`** when the format contract specifies decimal. Choose `decode` only when the input contract intentionally accepts the prefixes defined by `decode`.
 
-### 3.3. Chuỗi trống, khoảng trắng, giá trị lỗi và tràn số
+### 3.3. Empty Strings, Whitespace, Bad Values, and Overflow
 
-`Integer.parseInt` có thể ném `NumberFormatException` khi chuỗi không có dạng số nguyên phù hợp, vượt miền giá trị hoặc đầu vào không hợp lệ. Trước khi parse dữ liệu bên ngoài, hãy quyết định:
+`Integer.parseInt` can throw `NumberFormatException` when the string is not a valid integer representation, is out of range, or has invalid input. Before parsing external data, decide:
 
-1. Có cho phép `null`/chuỗi rỗng không? Nếu không, báo lỗi dữ liệu rõ ràng.
-2. Có chấp nhận khoảng trắng đầu/cuối không? Nếu có, chủ động gọi `strip()` (API Java 11+, khả dụng với JDK 17+) rồi kiểm tra còn rỗng hay không. **Đừng mặc định tự động bỏ khoảng trắng bên trong.**
-3. Có cho phép dấu `+`/`-`, số `0` đầu, các cơ số khác 10 hoặc số rất lớn không?
-4. Khi không parse được, có cần báo lỗi người dùng, ghi log có ngữ cảnh hoặc trả lỗi xác thực đầu vào không? Tránh coi số không hợp lệ là `0` vì có thể làm sai ý nghĩa dữ liệu.
-5. Có cần bảo toàn các số `0` đầu không? Với mã định danh (ví dụ `"000123"`), **không chuyển sang số nếu không có phép toán số học**.
+1. Are `null`/empty strings allowed? If not, report a clear data error.
+2. Is leading/trailing whitespace accepted? If so, explicitly call `strip()` (Java 11+ API, available on JDK 17+) and check if the result is empty. **Do not automatically strip internal whitespace by default.**
+3. Are `+`/`-` signs, leading zeros, radixes other than 10, or very large numbers allowed?
+4. When parsing fails, should you report a user error, log with context, or return an input validation error? Avoid silently defaulting invalid numbers to `0`, which can corrupt data meaning.
+5. Must leading zeros be preserved? For identifiers (such as `"000123"`), **do not convert to a number if no arithmetic is performed**.
 
-**Tràn số là lỗi parse, không phải phép làm tròn:** `Integer.parseInt("2147483648")` thất bại vì vượt `Integer.MAX_VALUE`. Nếu dữ liệu thực sự là số nguyên lớn hơn, hãy dùng `Long` hoặc `BigInteger` và xác thực miền nghiệp vụ.
+**Overflow is a parse error, not rounding:** `Integer.parseInt("2147483648")` fails because it exceeds `Integer.MAX_VALUE`. If the data legitimately contains larger integers, use `Long` or `BigInteger` and validate business bounds.
 
-## 4. Chương trình Java 17+ hoàn chỉnh: so sánh literal với text
+## 4. Complete Java 17+ Program: Comparing Literals with Text
 
-Tạo tệp `NumericLiteralVsTextDemo.java`:
+Create `NumericLiteralVsTextDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -182,14 +182,14 @@ public class NumericLiteralVsTextDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ```bash
 javac --release 17 NumericLiteralVsTextDemo.java
 java NumericLiteralVsTextDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 binary literal = 166
@@ -205,13 +205,13 @@ exact amount = 1000.25
 0b1010 -> NumberFormatException
 ```
 
-Giải thích: `javac` đã chuyển `0b1010_0110` thành giá trị `166` trước khi chạy. `Integer.parseInt` lại nhận **chữ số của cơ số được yêu cầu** khi chạy, không giải mã trọn bộ cú pháp literal từ tệp `.java`. Cụ thể, `"1010"` với radix 2 hợp lệ, còn `"0b1010"` với radix 2 không hợp lệ. `BigDecimal("1000.25")` biểu diễn chính xác giá trị thập phân dưới dạng `BigDecimal`.
+Explanation: `javac` already converted `0b1010_0110` to the value `166` before execution. `Integer.parseInt`, on the other hand, accepts **digits of the requested radix** at runtime rather than decoding full `.java` literal syntax. Specifically, `"1010"` with radix 2 is valid, whereas `"0b1010"` with radix 2 is invalid. `BigDecimal("1000.25")` represents the exact decimal value as a `BigDecimal`.
 
-Ví dụ cố ý bắt hai lỗi parsing để cho thấy chương trình vẫn chạy tới cuối; không nên dựa vào exception như một cách dò cơ số tùy tiện nếu dữ liệu đã có hợp đồng định dạng rõ ràng.
+The example intentionally catches two parsing errors to demonstrate the program still finishes; do not rely on exceptions as an ad-hoc way to guess radixes when data already has a clear format contract.
 
-## 5. Nếu cần nhận chuỗi có hình thức giống literal, hãy tự định nghĩa hợp đồng nhập
+## 5. If You Need to Accept Literal-Like Strings, Define an Explicit Input Contract
 
-Giả sử API của bạn **quy định** chuỗi nhị phân phải có tiền tố `0b` hoặc `0B`, tiếp theo là ít nhất một chữ số `0`/`1`. Khi đó có thể viết parser riêng có kiểm tra đầu vào; đừng trông chờ `Integer.parseInt` nhận nguyên tiền tố:
+Suppose your API **specifies** that binary strings must start with `0b` or `0B`, followed by at least one `0`/`1` digit. Then you can write a dedicated parser with input validation; do not expect `Integer.parseInt` to accept the prefix directly:
 
 ```java
 static int parseBinaryWithPrefix(String text) {
@@ -222,95 +222,95 @@ static int parseBinaryWithPrefix(String text) {
 }
 ```
 
-Đây là **phương thức minh họa** để đặt bên trong một lớp Java; nó không phải chương trình chạy độc lập. Với hợp đồng này, `parseBinaryWithPrefix("0b1010")` trả `10`, còn `"1010"`, `"0b10_10"` hoặc `"0b102"` bị từ chối. Chuỗi quá dài để chứa trong `int` vẫn có thể ném `NumberFormatException`; muốn hỗ trợ số nguyên tùy ý, cân nhắc `BigInteger`.
+This is an **illustrative method** to place inside a Java class; it is not a standalone runnable program. Under this contract, `parseBinaryWithPrefix("0b1010")` returns `10`, while `"1010"`, `"0b10_10"`, or `"0b102"` are rejected. A string too long to fit in `int` can still throw `NumberFormatException`; to support arbitrary-size integers, consider `BigInteger`.
 
-Nếu nghiệp vụ cho phép dấu gạch dưới trong chuỗi decimal, **cần quy định và xác thực vị trí dấu gạch dưới trước khi bỏ dấu**. Ví dụ, một hợp đồng đơn giản cho phép duy nhất **một hoặc không có** dấu `_` giữa hai nhóm chữ số ASCII có thể dùng regex `[+-]?[0-9]+(?:_[0-9]+)*` rồi gọi `Long.parseLong(text.replace("_", ""))`. Regex này **cố ý hẹp hơn** ngữ pháp literal Java (không nhận hai dấu `_` liền nhau), vì parser dữ liệu được quyền có hợp đồng riêng.
+If business rules permit underscores in decimal strings, **specify and validate underscore placement before removing them**. For example, a simple contract allowing **only single underscores (or none)** between ASCII digit groups can use the regex `[+-]?[0-9]+(?:_[0-9]+)*` and then call `Long.parseLong(text.replace("_", ""))`. This regex is **intentionally narrower** than Java literal grammar (it rejects consecutive underscores), because data parsers are entitled to their own contracts.
 
-Không dùng riêng `text.replace("_", "")` mà bỏ qua xác thực: chuỗi `"_1000"`, `"1000_"` hoặc `"1__000"` có thể bị biến thành số hợp lệ dù người nhập sai định dạng bạn đã công bố.
+Do not use `text.replace("_", "")` alone without validation: strings like `"_1000"`, `"1000_"`, or `"1__000"` would turn into valid numbers even though the caller violated your published format.
 
-Cũng cần phân biệt **chuỗi đầu vào đang biểu diễn giá trị số** với **mã định danh**. `"00123"` làm số thập phân có giá trị `123`, nhưng làm mã khách hàng hoặc mã bưu chính thì hai số `0` đầu có thể là thông tin quan trọng: giữ dưới dạng `String`.
+Also distinguish **input strings representing numeric values** from **identifiers**. `"00123"` as a decimal number has value `123`, but as a customer ID or postal code, the two leading zeros may carry crucial information: keep it as a `String`.
 
-## 6. Chuỗi thập phân, dấu phân cách và độ chính xác
+## 6. Decimal Strings, Separators, and Precision
 
-### 6.1. Dữ liệu decimal chính xác khác dấu phẩy động nhị phân
+### 6.1. Exact Decimal Data Differs from Binary Floating-Point
 
 ```java
 double approximation = Double.parseDouble("0.1");
 BigDecimal exact = new BigDecimal("0.1");
 ```
 
-`double` là số dấu phẩy động nhị phân; nhiều phân số thập phân như `0.1` không được biểu diễn chính xác tuyệt đối trong nhị phân. `BigDecimal(String)` giữ đúng giá trị thập phân mà chuỗi cung cấp. Với số tiền hoặc đơn vị cần quy tắc làm tròn xác định, thường nên dùng `BigDecimal` và quy định scale, `RoundingMode`, tiền tệ/đơn vị rõ ràng. Tránh `new BigDecimal(0.1)` khi mục đích là lấy đúng giá trị thập phân `0.1` đã viết.
+`double` is binary floating-point; many decimal fractions such as `0.1` cannot be represented with complete exactness in binary. `BigDecimal(String)` preserves the exact decimal value given by the string. For money or units requiring deterministic rounding rules, it is usually best to use `BigDecimal` and explicitly define scale, `RoundingMode`, and currency/unit. Avoid `new BigDecimal(0.1)` when the goal is to get the exact decimal value `0.1` you wrote.
 
-Không suy luận rằng `double amount = 1_000.25;` cho phép `Double.parseDouble("1_000.25")`: dấu `_` vẫn là cú pháp **nguồn**, không phải một dấu nhóm số được parser mặc định hiểu. `Double.parseDouble("1e3")` hợp lệ và có giá trị `1000.0`; các quy tắc nó nhận được do **API của `Double`** quyết định, không phải vì chuỗi được parse như một biểu thức Java.
+Do not infer that because `double amount = 1_000.25;` compiles, `Double.parseDouble("1_000.25")` is allowed: `_` remains **source** syntax, not a grouping separator understood by default parsers. `Double.parseDouble("1e3")` is valid and yields `1000.0`; the rules it accepts are defined by **`Double`'s API**, not because the string is parsed as a Java expression.
 
-Nếu chỉ chấp nhận số hữu hạn (không `NaN`/`Infinity`), hãy kiểm tra `Double.isFinite(value)` sau khi parse thành `double`.
+If only finite numbers (no `NaN`/`Infinity`) are allowed, check `Double.isFinite(value)` after parsing to `double`.
 
-### 6.2. Dấu phẩy và định dạng theo vùng miền
+### 6.2. Commas and Locale-Specific Formatting
 
-Trong dữ liệu người dùng, `"1,234.50"` (theo quy ước US) hay `"1.234,50"` (theo một số locale khác) có thể mang nghĩa tương đương. Nhưng `Integer.parseInt` và `BigDecimal(String)` **không mặc định hiểu dấu phân nhóm của giao diện**. Với text được nhập theo locale, có thể dùng `NumberFormat` hoặc `DecimalFormat` với `Locale` chỉ định, đồng thời kiểm tra **toàn bộ chuỗi đã được tiêu thụ** và tính hợp lệ của nhóm chữ số. Một số parser locale có thể chấp nhận một phần chuỗi hoặc định dạng không chặt nếu chỉ gọi `parse` rồi tin ngay kết quả.
+In user-facing data, `"1,234.50"` (US convention) or `"1.234,50"` (some other locales) may carry equivalent meaning. However, `Integer.parseInt` and `BigDecimal(String)` **do not understand UI grouping separators by default**. For locale-formatted text input, you can use `NumberFormat` or `DecimalFormat` with a specific `Locale`, while checking that the **entire string was consumed** and that digit grouping is valid. Some locale parsers may accept partial strings or loose grouping if you simply call `parse` and trust the result immediately.
 
-Phân biệt hai hướng thiết kế:
+Distinguish two design directions:
 
-- **API, JSON, cấu hình kỹ thuật có chuẩn cố định:** dùng định dạng số trung lập, xác thực rõ chữ số/dấu thập phân/cơ số; với giá trị decimal chính xác, dùng `BigDecimal(String)`.
-- **Trường nhập liệu hiển thị cho người dùng:** tách bước xác thực và chuyển đổi theo locale khỏi bước xử lý số; không chuyển dấu phân nhóm chỉ bằng thao tác thay ký tự nếu chưa biết quy tắc vùng miền.
+- **APIs, JSON, and technical configs with fixed standards:** use a neutral numeric format, explicitly validate digits/decimal point/radix; for exact decimal values, use `BigDecimal(String)`.
+- **User-facing input fields:** separate locale-aware validation and conversion from numeric processing; do not transform grouping separators via character replacement without knowing the locale rules.
 
-Dù áp dụng cách nào, hãy lưu trữ/trao đổi **giá trị số có kiểu rõ ràng** hoặc chuỗi chuẩn hóa theo giao thức, thay vì lấy cách viết literal trong Java làm tiêu chuẩn trao đổi dữ liệu.
+Whichever approach you take, store and exchange **typed numeric values** or protocol-standardized strings rather than treating Java literal notation as a data exchange standard.
 
-## 7. So sánh lỗi compile-time với lỗi runtime
+## 7. Comparing Compile-Time Errors vs. Runtime Errors
 
-| Mã hoặc chuỗi | Khi nào kiểm tra? | Điều gì xảy ra? |
+| Code or String | When Checked? | What Happens? |
 | --- | --- | --- |
-| `int n = 0b1010;` | Compile-time | Hợp lệ, `n = 10`. |
-| `int n = 0b_1010;` | Compile-time | Lỗi cú pháp literal. |
-| `int n = 1_000;` | Compile-time | Hợp lệ, `n = 1000`. |
-| `String s = "1_000";` | Compile-time | Hợp lệ, `s` là chuỗi năm ký tự; chưa parse số. |
+| `int n = 0b1010;` | Compile-time | Valid, `n = 10`. |
+| `int n = 0b_1010;` | Compile-time | Literal syntax error. |
+| `int n = 1_000;` | Compile-time | Valid, `n = 1000`. |
+| `String s = "1_000";` | Compile-time | Valid, `s` is a five-character string; no number parsed. |
 | `Integer.parseInt("1_000")` | Runtime | `NumberFormatException`. |
-| `Integer.parseInt("1010", 2)` | Runtime | Giá trị `10`. |
+| `Integer.parseInt("1010", 2)` | Runtime | Value `10`. |
 | `Integer.parseInt("0b1010", 2)` | Runtime | `NumberFormatException`. |
-| `Integer.parseInt("010")` | Runtime | Giá trị `10` theo thập phân. |
-| `Integer.decode("010")` | Runtime | Giá trị `8` theo bát phân. |
-| `Long.parseLong("3000000000")` | Runtime | Giá trị `long` 3 tỷ, trong miền hợp lệ. |
-| `Long.parseLong("3_000_000_000L")` | Runtime | `NumberFormatException`: dấu `_`/hậu tố `L` không hợp lệ với parser này. |
+| `Integer.parseInt("010")` | Runtime | Value `10` in decimal. |
+| `Integer.decode("010")` | Runtime | Value `8` in octal. |
+| `Long.parseLong("3000000000")` | Runtime | `long` value 3 billion, within valid range. |
+| `Long.parseLong("3_000_000_000L")` | Runtime | `NumberFormatException`: `_` and `L` suffix are invalid for this parser. |
 
-Lưu ý: bảng dùng một số dòng **cố ý sai** để minh họa lỗi; không chép các dòng `int n = 0b_1010;` vào chương trình chạy. Với `NumberFormatException`, ví dụ lỗi xảy ra tại **lời gọi API**; nếu chuỗi đến từ input bên ngoài, giá trị chỉ được biết khi runtime thực thi.
+Note: the table includes several **deliberately invalid** lines to illustrate errors; do not copy lines like `int n = 0b_1010;` into a runnable program. For `NumberFormatException`, the error occurs at the **API call**; if the string comes from external input, its value is only known during runtime execution.
 
-## 8. Quy trình chọn cách parse dữ liệu số trong dự án
+## 8. Process for Choosing How to Parse Numeric Data in Projects
 
-1. **Xác định loại dữ liệu.** Đây là giá trị để tính toán (số lượng, dung lượng, tiền) hay chỉ là mã định danh? Với mã định danh có số `0` đầu, ưu tiên `String`.
-2. **Viết rõ hợp đồng đầu vào.** Cơ số nào (thường là 10), cho phép số âm hay không, tiền tố hay không, dấu nhóm hay không, có khoảng trắng hay không, có giới hạn lớn nhỏ nào?
-3. **Chọn API phù hợp.** `Integer/Long.parseXxx` cho số nguyên hữu hạn; `BigInteger` khi thực sự cần số lớn; `BigDecimal(String)` cho thập phân cần tính chính xác; chỉ dùng `decode` khi đã chủ ý chấp nhận quy tắc tiền tố của nó.
-4. **Xác thực và chuẩn hóa theo hợp đồng, rồi parse.** Chỉ bỏ tiền tố `0b`, dấu `_` hay khoảng trắng khi hợp đồng cho phép, và xác thực chúng xuất hiện ở vị trí hợp lệ trước khi bỏ.
-5. **Xử lý lỗi và miền giá trị.** Bắt `NumberFormatException` tại biên đầu vào, chỉ ra trường nào không hợp lệ, kiểm tra giới hạn nghiệp vụ; không tự chuyển lỗi thành giá trị `0`.
-6. **Phân tách parse, tính toán và format hiển thị.** Dấu phân cách theo locale, cách thêm `0x`/`0b`, và số `0` đầu thuộc tầng biểu diễn. Chúng không tự gắn với kiểu `int`/`long` trong bộ nhớ.
+1. **Identify the kind of data.** Is it a value for calculation (quantity, size, money) or merely an identifier? For identifiers with leading zeros, prefer `String`.
+2. **Write an explicit input contract.** Which radix (usually 10), are negative numbers allowed, prefixes, grouping separators, whitespace, and min/max limits?
+3. **Choose the right API.** `Integer/Long.parseXxx` for bounded integers; `BigInteger` when large integers are truly needed; `BigDecimal(String)` for decimals requiring exact arithmetic; use `decode` only when you intentionally accept its prefix rules.
+4. **Validate and normalize per the contract, then parse.** Strip `0b`, `_`, or whitespace only when permitted by the contract, and verify they appear in valid positions before stripping.
+5. **Handle errors and value ranges.** Catch `NumberFormatException` at the input boundary, indicate which field is invalid, and check business bounds; never silently convert errors to `0`.
+6. **Separate parsing, computation, and display formatting.** Locale separators, adding `0x`/`0b`, and leading zeros belong to the presentation layer. They are not inherently attached to `int`/`long` in memory.
 
-### Những lỗi hiểu sai phổ biến
+### Common Misconceptions
 
-- **“Java chấp nhận `1_000` nên `parseInt("1_000")` cũng chấp nhận.”** Sai: compiler và parser chuỗi có ngữ pháp riêng.
-- **“Truyền radix 2 làm `parseInt("0b1010", 2)` tự hiểu `0b`.”** Sai: cần tách tiền tố theo hợp đồng trước khi parse.
-- **“`Integer.decode` là cách parse integer an toàn hơn cho mọi input.”** Sai: có cách hiểu bát phân không mong muốn với chuỗi bắt đầu bằng `0`.
-- **“Chỉ cần xóa mọi dấu `_` trong dữ liệu là tương đương cú pháp literal Java.”** Sai: có thể vô tình chấp nhận text sai định dạng.
-- **“Chuỗi được đặt trong source Java nên compiler đã kiểm tra đó là số.”** Sai: compiler chỉ kiểm tra nó là **String literal hợp lệ**.
-- **“Giá trị in ra phải giữ nguyên tiền tố và dấu nhóm số trong source.”** Sai: giá trị và cách định dạng chữ số là hai thứ khác nhau.
-- **“Dùng `double` để parse tiền là luôn chính xác.”** Sai: cân nhắc `BigDecimal(String)` và quy tắc scale/rounding.
+- **"Java accepts `1_000`, so `parseInt("1_000")` accepts it too."** False: the compiler and string parsers have separate grammars.
+- **"Passing radix 2 makes `parseInt("0b1010", 2)` understand `0b`."** False: strip the prefix according to the contract before parsing.
+- **"`Integer.decode` is a safer way to parse integers for all inputs."** False: it performs unexpected octal interpretation on strings starting with `0`.
+- **"Simply deleting all `_` in data matches Java literal syntax."** False: it can accidentally accept malformed text.
+- **"The string is in Java source code, so the compiler already checked it is a number."** False: the compiler only checks that it is a **valid `String` literal**.
+- **"Printed values must preserve the source prefix and digit grouping."** False: numeric values and digit formatting are two separate things.
+- **"Using `double` to parse money is always exact."** False: consider `BigDecimal(String)` and scale/rounding rules.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** `int a = 0b1111;` và `Integer.parseInt("1111", 2)` có cùng giá trị không? — **Có, đều là 15**, nhưng được kiểm tra ở hai thời điểm khác nhau.
+**Question 1.** Do `int a = 0b1111;` and `Integer.parseInt("1111", 2)` have the same value? — **Yes, both are 15**, though checked at two different times.
 
-**Câu 2.** Có thể nhận dữ liệu `"1_000"` bằng cách `Integer.parseInt` trực tiếp không? — **Không**. Nếu hợp đồng cho phép dấu phân nhóm `_`, xác thực cách đặt dấu trước rồi chuẩn hóa.
+**Question 2.** Can `"1_000"` be parsed directly with `Integer.parseInt`? — **No**. If the contract allows `_` grouping, validate placement first and then normalize.
 
-**Câu 3.** Vì sao `Integer.parseInt("010")` là 10 còn `Integer.decode("010")` là 8? — Vì `parseInt` mặc định dùng **cơ số 10**, còn `decode` coi tiền tố `0` là **bát phân**.
+**Question 3.** Why is `Integer.parseInt("010")` 10 while `Integer.decode("010")` is 8? — Because `parseInt` defaults to **base 10**, whereas `decode` treats a `0` prefix as **octal**.
 
-**Câu 4.** Dữ liệu CSV có cột `postalCode="00123"`; có nên parse thành `int`? — Nếu là mã định danh, **không**; giữ `String` để bảo toàn số `0` đầu.
+**Question 4.** A CSV has column `postalCode="00123"`; should it be parsed into an `int`? — If it is an identifier, **no**; keep it as a `String` to preserve leading zeros.
 
-**Câu 5.** Với giá tiền từ API dạng `"1000.25"` cần độ chính xác thập phân, nên dùng gì? — Một lựa chọn phù hợp là `new BigDecimal("1000.25")` kết hợp xác thực và quy tắc làm tròn theo nghiệp vụ.
+**Question 5.** For an API price such as `"1000.25"` requiring decimal exactness, what should be used? — A suitable choice is `new BigDecimal("1000.25")` combined with validation and business rounding rules.
 
-**Câu 6.** `int n = 0b_1010;` và `Integer.parseInt("0b1010", 2)` sai ở cùng giai đoạn? — **Không**. Dòng thứ nhất sai **khi biên dịch**, dòng thứ hai ném exception **khi chạy**.
+**Question 6.** Do `int n = 0b_1010;` and `Integer.parseInt("0b1010", 2)` fail at the same stage? — **No**. The first fails **at compile time**, while the second throws an exception **at runtime**.
 
-## Tài liệu chuẩn để tra cứu
+## Official Reference Documentation
 
-- [Java Language Specification 17, §3.10 — Literals](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10): ngữ pháp literal trong mã nguồn, các cơ số và quy tắc dấu gạch dưới.
-- [Java SE 17 — Integer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Integer.html): hợp đồng của `parseInt`, `decode` và các phương thức chuyển đổi chuỗi/số.
-- [Java SE 17 — BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html): cách xây dựng giá trị thập phân từ `String` và quy tắc số thập phân.
+- [Java Language Specification 17, §3.10 — Literals](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10): literal grammar in source code, radixes, and underscore rules.
+- [Java SE 17 — Integer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Integer.html): contracts of `parseInt`, `decode`, and string/number conversion methods.
+- [Java SE 17 — BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html): constructing decimal values from `String` and decimal arithmetic rules.
 
-**Ghi nhớ:** `0b1010` và `1_000` là **cú pháp của giá trị trong mã Java**; `"0b1010"` và `"1_000"` là **dữ liệu String**. Khi dữ liệu đến từ bên ngoài, hãy xác định hợp đồng đầu vào, chọn parser và kiểm tra miền giá trị thay vì coi chuỗi như một literal được trình biên dịch xử lý.
+**Key Takeaway:** `0b1010` and `1_000` are **value syntax in Java source code**; `"0b1010"` and `"1_000"` are **`String` data**. When data comes from external sources, define an input contract, choose a parser, and validate ranges instead of treating strings as compiler-processed literals.

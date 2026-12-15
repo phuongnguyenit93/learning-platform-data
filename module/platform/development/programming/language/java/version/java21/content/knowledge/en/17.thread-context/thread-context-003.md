@@ -1,12 +1,12 @@
-# Giới hạn mô hình cache tài nguyên đắt tiền trong ThreadLocal
+# Limitations of Caching Expensive Resources in ThreadLocal
 
-`ThreadLocal` cho phép mỗi thread giữ một giá trị riêng, vì vậy có thể dùng để tái sử dụng một số đối tượng mutable, không thread-safe và tốn chi phí khởi tạo mà không phải đồng bộ giữa các thread. Tuy nhiên, `ThreadLocal` chỉ gắn giá trị với vòng đời của thread; nó không phải một object pool có giới hạn, không tự quản lý việc đóng tài nguyên và không bảo đảm dữ liệu được chuyển theo một request khi request đổi thread.
+`ThreadLocal` allows each thread to hold its own value, so it can be used to reuse certain mutable, non-thread-safe objects that are expensive to initialize without synchronizing across threads. However, `ThreadLocal` only ties a value to the thread's lifecycle; it is not a bounded object pool, does not automatically manage resource closing, and does not guarantee that data follows a request when the request switches threads.
 
-Mô hình này phù hợp nhất với đối tượng phụ trợ có vòng đời đơn giản, chỉ dùng bởi một thread tại một thời điểm và có thể reset sau mỗi lần sử dụng, chẳng hạn một `MessageDigest`. Với kết nối cơ sở dữ liệu, socket, file handle, transaction hoặc tài nguyên native cần đóng và giới hạn số lượng, nên dùng cơ chế quản lý tài nguyên hoặc pool chuyên dụng. Java 21 còn có virtual threads, khiến việc tạo một bản sao tài nguyên đắt tiền cho mỗi thread càng cần được cân nhắc kỹ.
+This pattern is best suited for auxiliary objects with a simple lifecycle that are used by only one thread at a time and can be reset after each use, such as a `MessageDigest`. For database connections, sockets, file handles, transactions, or native resources that must be closed and bounded in count, use a dedicated resource manager or pool. Java 21 also introduces virtual threads, which makes creating one copy of an expensive resource per thread require even more careful consideration.
 
-## 1. `ThreadLocal` lưu một giá trị riêng trên mỗi thread
+## 1. `ThreadLocal` Stores One Private Value per Thread
 
-Một đối tượng `ThreadLocal<T>` đại diện cho một biến có giá trị riêng đối với từng thread. Các thread gọi `get()` trên cùng một `ThreadLocal` sẽ nhận giá trị gắn với chính thread đang gọi:
+A `ThreadLocal<T>` instance represents a variable with a separate value for each thread. Threads calling `get()` on the same `ThreadLocal` receive the value associated with the calling thread:
 
 ```java
 private static final ThreadLocal<StringBuilder> BUFFER =
@@ -18,7 +18,7 @@ static String buildMessage(String value) {
     builder.append("Hello, ").append(value);
     String result = builder.toString();
 
-    // Không giữ buffer có capacity quá lớn sau một request bất thường.
+    // Do not retain an excessively large-capacity buffer after an anomalous request.
     if (builder.capacity() > 64 * 1024) {
         BUFFER.remove();
     }
@@ -26,39 +26,39 @@ static String buildMessage(String value) {
 }
 ```
 
-Nếu thread A và thread B cùng gọi `buildMessage()`, mỗi thread có một `StringBuilder` riêng. Không cần khóa để hai thread tránh ghi đồng thời vào cùng một builder. Tuy vậy, mỗi thread có thể giữ một builder trong suốt thời gian sống của nó, kể cả khi không còn xử lý request.
+If thread A and thread B both call `buildMessage()`, each thread gets its own `StringBuilder`. No lock is needed to prevent the two threads from writing concurrently to the same builder. However, each thread may retain a builder for its entire lifetime, even when no longer handling requests.
 
-Các phương thức chính:
+Key methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `ThreadLocal.withInitial(supplier)` | Tạo `ThreadLocal` có hàm khởi tạo; supplier được gọi khi thread lần đầu gọi `get()` mà chưa có giá trị. |
-| `get()` | Lấy giá trị gắn với thread hiện tại; nếu chưa có, khởi tạo giá trị. |
-| `set(value)` | Gán giá trị cho thread hiện tại. |
-| `remove()` | Xóa giá trị gắn với thread hiện tại; lần `get()` tiếp theo sẽ khởi tạo lại. |
-| `initialValue()` | Phương thức có thể override để cung cấp giá trị khởi tạo; mặc định trả về `null`. |
+| `ThreadLocal.withInitial(supplier)` | Creates a `ThreadLocal` with an initializer function; the supplier is invoked when a thread first calls `get()` without a value. |
+| `get()` | Returns the value bound to the current thread; if none exists, initializes a value. |
+| `set(value)` | Sets the value for the current thread. |
+| `remove()` | Removes the value bound to the current thread; the next `get()` will reinitialize it. |
+| `initialValue()` | Overridable method providing the initial value; defaults to returning `null`. |
 
-`ThreadLocal` không chia sẻ một instance cho các thread. Nó cũng không tự sao chép giá trị khi công việc được chuyển từ thread này sang thread khác. Nếu một request chạy lần lượt trên nhiều executor thread, mỗi thread sẽ đọc giá trị ThreadLocal riêng của nó.
+`ThreadLocal` does not share a single instance across threads. Nor does it automatically copy values when work moves from one thread to another. If a request runs sequentially across multiple executor threads, each thread reads its own ThreadLocal value.
 
-Reset nội dung không nhất thiết giải phóng bộ nhớ đã cấp phát. Chẳng hạn, `StringBuilder.setLength(0)` xóa nội dung logic nhưng thường giữ nguyên capacity; một request lớn bất thường có thể khiến worker thread giữ buffer lớn qua nhiều request sau. Có thể bỏ cache vượt ngưỡng như ví dụ trên, hoặc thay value bằng một buffer mới sau khi đã lấy kết quả. Ngưỡng phải được chọn theo kích thước dữ liệu và số worker thực tế.
+Resetting content does not necessarily release allocated memory. For instance, `StringBuilder.setLength(0)` clears logical content but generally keeps its capacity; one unusually large request can leave a worker thread holding a huge buffer across many later requests. You can discard a cached entry exceeding a threshold as shown above, or replace the value with a fresh buffer after reading the result. The threshold must be chosen based on actual data sizes and worker counts.
 
-## 2. Khi nào cache theo thread có ích?
+## 2. When Is Per-Thread Caching Useful?
 
-Mô hình này có thể phù hợp khi đồng thời thỏa mãn các điều kiện sau:
+This pattern can be appropriate when all of the following conditions hold:
 
-- Đối tượng tốn chi phí tạo mới hoặc chuẩn bị trạng thái ban đầu.
-- Đối tượng mutable hoặc không thread-safe nên không thể chia sẻ trực tiếp giữa nhiều thread.
-- Đối tượng không giữ tài nguyên bên ngoài cần đóng theo từng request, hoặc có quy trình reset/cleanup rõ ràng.
-- Số lượng thread sử dụng cache được kiểm soát và chi phí giữ một instance cho mỗi thread chấp nhận được.
-- Công việc không cần chuyển chính instance đó sang thread khác.
+- The object is expensive to instantiate or prepare initial state for.
+- The object is mutable or non-thread-safe, so it cannot be shared directly across threads.
+- The object does not hold external resources requiring per-request closing, or it has a clear reset/cleanup procedure.
+- The number of threads using the cache is controlled and the cost of keeping one instance per thread is acceptable.
+- Work does not require transferring that exact instance to another thread.
 
-Ví dụ điển hình là một bộ tính toán mutable như `MessageDigest`. Nó giữ trạng thái trong lúc cập nhật dữ liệu và không được thiết kế để nhiều thread đồng thời thao tác trên cùng một instance. Có thể tạo một instance cho mỗi thread và reset sau mỗi phép tính.
+A classic example is a mutable computation helper like `MessageDigest`. It holds intermediate state while updating data and is not designed for concurrent manipulation by multiple threads on the same instance. You can create one instance per thread and reset it after each calculation.
 
-Ngược lại, nếu đối tượng immutable và thread-safe, thường nên chia sẻ một instance thay vì tạo cache theo thread. Ví dụ `DateTimeFormatter` là immutable và thread-safe; không cần đặt nó trong `ThreadLocal` chỉ để tránh chia sẻ.
+Conversely, if an object is immutable and thread-safe, you should generally share a single instance rather than caching it per thread. For example, `DateTimeFormatter` is immutable and thread-safe; there is no reason to put it in `ThreadLocal` just to avoid sharing.
 
-## 3. Ví dụ: tái sử dụng `MessageDigest` theo thread
+## 3. Example: Reusing `MessageDigest` per Thread
 
-`MessageDigest` là API chuẩn dùng để tính digest. Việc lấy instance thông qua `MessageDigest.getInstance()` có chi phí tra cứu và khởi tạo provider; một ứng dụng thực hiện nhiều phép tính có thể tái sử dụng instance riêng cho từng thread.
+`MessageDigest` is the standard API for computing digests. Obtaining an instance via `MessageDigest.getInstance()` incurs provider lookup and initialization costs; an application performing frequent computations can reuse a per-thread instance.
 
 ```java
 import java.security.MessageDigest;
@@ -84,35 +84,35 @@ public final class Sha256Cache {
         try {
             return HexFormat.of().formatHex(digest.digest(input));
         } finally {
-            // Đảm bảo không giữ trạng thái của lần tính trước.
+            // Ensure no state from the previous computation is retained.
             digest.reset();
         }
     }
 }
 ```
 
-`ThreadLocal.withInitial()` tạo `MessageDigest` khi một thread lần đầu gọi `get()`. Những lần gọi sau trên cùng thread có thể dùng lại instance. Thread khác nhận instance khác. `digest(byte[])` hoàn tất phép tính và reset trạng thái theo hợp đồng của `MessageDigest`; lệnh `reset()` trong `finally` làm rõ ý định đưa đối tượng về trạng thái ban đầu kể cả khi code xử lý kết quả phát sinh lỗi.
+`ThreadLocal.withInitial()` creates a `MessageDigest` when a thread first calls `get()`. Subsequent calls on the same thread can reuse that instance. Other threads receive distinct instances. `digest(byte[])` completes the calculation and resets state per the `MessageDigest` contract; calling `reset()` in `finally` makes clear the intent to restore the initial state even if result-handling code throws an exception.
 
-Cache này chỉ giữ một `MessageDigest` cho mỗi thread đã gọi `hashHex()`. Nó không tạo một digest dùng chung giữa các thread và cũng không giới hạn tổng số instance nếu ứng dụng tạo rất nhiều thread.
+This cache keeps only one `MessageDigest` per thread that calls `hashHex()`. It does not create a digest shared across threads, nor does it cap the total number of instances if the application spawns a huge number of threads.
 
-Không nên giữ tham chiếu `MessageDigest` trả về từ ThreadLocal để dùng ở thread khác. Hãy giữ phạm vi sử dụng bên trong phương thức, hoàn tất phép tính và reset trước khi trả kết quả.
+Do not hold onto a `MessageDigest` reference returned from ThreadLocal for use on another thread. Keep usage scoped inside the method, finish the computation, and reset before returning the result.
 
-## 4. Giới hạn về vòng đời và chi phí bộ nhớ
+## 4. Lifecycle and Memory Overhead Limits
 
-`ThreadLocal` không có chính sách eviction, giới hạn tổng dung lượng hoặc giới hạn số lượng giá trị. Mỗi thread gọi `get()` có thể giữ một giá trị riêng. Nếu mỗi instance chiếm 2 MB và 200 thread cùng khởi tạo cache, phần bộ nhớ giữ lại có thể xấp xỉ 400 MB, chưa tính overhead và dữ liệu phụ.
+`ThreadLocal` has no eviction policy, total capacity limit, or count limit on values. Every thread calling `get()` can retain its own value. If each instance occupies 2 MB and 200 threads initialize the cache, retained memory can be approximately 400 MB, before accounting for overhead and auxiliary data.
 
-Số lượng instance không nhất thiết bằng số request. Trong thread pool, nhiều request có thể lần lượt dùng cùng một worker thread và tái sử dụng cùng một giá trị. Nhưng với mô hình tạo thread linh hoạt hoặc virtual thread, số thread từng chạm vào cache có thể rất lớn.
+The number of instances does not necessarily equal the number of requests. In a thread pool, many requests can sequentially run on the same worker thread and reuse the same value. However, with dynamic thread creation or virtual threads, the number of threads that touch the cache can grow very large.
 
-Hãy đánh giá cả hai chi phí:
+Evaluate both costs:
 
-- **Chi phí khởi tạo:** số lần tạo mới đối tượng khi thread bắt đầu dùng cache.
-- **Chi phí lưu giữ:** số instance còn sống và lượng bộ nhớ/tài nguyên chúng giữ trong toàn bộ vòng đời thread.
+- **Initialization cost:** how often new objects are created when threads begin using the cache.
+- **Retention cost:** how many instances stay alive and how much memory/resources they retain over the entire thread lifecycle.
 
-ThreadLocal chỉ có lợi khi tiết kiệm chi phí khởi tạo lớn hơn chi phí lưu giữ và cleanup. Nếu instance lớn, hiếm khi được dùng lại hoặc thread tồn tại lâu hơn request rất nhiều, cache có thể làm tăng bộ nhớ và giữ tài nguyên nhàn rỗi.
+ThreadLocal only pays off when initialization savings outweigh retention and cleanup costs. If the instance is large, rarely reused, or threads live much longer than requests, caching can increase memory usage and keep resources sitting idle.
 
-## 5. Thread pool tái sử dụng thread: phải reset và quản lý giá trị
+## 5. Thread Pools Reuse Threads: Values Must Be Reset and Managed
 
-Trong thread pool, một worker thread có thể xử lý nhiều request khác nhau. Giá trị ThreadLocal không tự được xóa khi một task kết thúc; task tiếp theo trên cùng worker có thể nhận lại giá trị cũ.
+In a thread pool, a worker thread can handle many distinct requests. ThreadLocal values are not automatically cleared when a task ends; the next task on the same worker can pick up the stale value.
 
 ```java
 private static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
@@ -131,20 +131,20 @@ static void processRequest() {
 }
 ```
 
-Ví dụ trên dùng ThreadLocal để lưu context theo request, không phải cache dài hạn. `remove()` trong `finally` ngăn request sau nhìn thấy dữ liệu của request trước và giúp giải phóng tham chiếu khi worker còn sống.
+The example above uses ThreadLocal to store per-request context, not as a long-term cache. Calling `remove()` in `finally` prevents the next request from seeing the previous request's data and releases the reference while the worker remains alive.
 
-Với cache đối tượng tái sử dụng như `MessageDigest`, xóa sau mỗi request sẽ khiến lợi ích cache biến mất. Khi đó, cần reset trạng thái sau mỗi lần sử dụng và xác định thời điểm kết thúc vòng đời cache, chẳng hạn khi worker/executor kết thúc hoặc khi ứng dụng dừng. Hai mục tiêu khác nhau cần hai chính sách khác nhau:
+For a reusable object cache like `MessageDigest`, deleting after every request would defeat the benefit of caching. Instead, reset the object's state after every use and define when the cache lifecycle ends, such as when the worker/executor terminates or when the application shuts down. Different goals require different policies:
 
-| Mục đích | Sau mỗi task | Khi nào gọi `remove()` |
+| Purpose | After Each Task | When to Call `remove()` |
 | --- | --- | --- |
-| Lưu context riêng của request | Xóa dữ liệu bằng `remove()` trong `finally`. | Cuối request, kể cả khi có exception. |
-| Cache đối tượng phụ trợ có thể tái sử dụng | Reset object về trạng thái sạch. | Khi cache không còn cần thiết hoặc khi thread/ứng dụng kết thúc. |
+| Storing per-request context | Clear data via `remove()` in `finally`. | At the end of the request, even if an exception occurs. |
+| Caching reusable helper objects | Reset the object to a clean state. | When the cache is no longer needed or when the thread/application shuts down. |
 
-Không giữ dữ liệu nhạy cảm như token, thông tin xác thực hoặc dữ liệu cá nhân trong ThreadLocal mà không có chính sách xóa cụ thể. Worker thread có thể được tái sử dụng cho người dùng khác.
+Do not store sensitive data such as tokens, credentials, or personal data in ThreadLocal without an explicit removal policy. Worker threads may be reused for different users.
 
-## 6. Vì sao `remove()` quan trọng?
+## 6. Why Is `remove()` Important?
 
-`ThreadLocal.remove()` xóa entry của ThreadLocal hiện tại khỏi thread hiện tại. Nó không xóa giá trị ở các thread khác. Nếu gọi `get()` sau đó, `initialValue()` hoặc supplier của `withInitial()` được chạy lại.
+`ThreadLocal.remove()` removes the current ThreadLocal's entry from the current thread. It does not remove values on other threads. If `get()` is called afterward, `initialValue()` or the `withInitial()` supplier runs again.
 
 ```java
 private static final ThreadLocal<StringBuilder> BUFFER =
@@ -155,7 +155,7 @@ static void finishTask() {
 }
 ```
 
-Gọi `remove()` khi giá trị không còn cần thiết giúp thread pool không giữ object hoặc dữ liệu request quá lâu. Tuy nhiên, `remove()` không phải phương thức đóng tài nguyên. Nếu value giữ một object `AutoCloseable`, phải gọi `close()` theo đúng hợp đồng rồi mới remove.
+Calling `remove()` when a value is no longer needed helps prevent thread pools from retaining objects or request data for too long. However, `remove()` is not a resource-closing method. If the value holds an `AutoCloseable` object, you must call `close()` according to its contract before removing it.
 
 ```java
 private static final ThreadLocal<SomeResource> RESOURCE =
@@ -171,110 +171,110 @@ static void closeCurrentThreadResource() throws Exception {
 }
 ```
 
-Ví dụ giả định `SomeResource` có phương thức `open()` trả về một resource và triển khai `close()`. Đây chỉ là minh họa thứ tự cleanup; không nên dùng mô hình này cho resource cần được pool quản lý nếu ứng dụng không có cách gọi cleanup trên đúng worker thread. `ThreadLocal.remove()` chỉ tác động đến thread đang thực hiện lệnh, nên thread điều phối không thể gọi `remove()` thay cho tất cả worker khác.
+This example assumes `SomeResource` has an `open()` method returning a resource and implements `close()`. This only illustrates cleanup ordering; do not use this pattern for pool-managed resources if the application has no way to invoke cleanup on the right worker thread. `ThreadLocal.remove()` only affects the executing thread, so a coordinator thread cannot call `remove()` on behalf of all other workers.
 
-## 7. Rủi ro retention và class-loader leak
+## 7. Retention Risks and Class-Loader Leaks
 
-Trong triển khai OpenJDK, mỗi thread có cấu trúc lưu các entry ThreadLocal. Key của entry là tham chiếu yếu đến đối tượng `ThreadLocal`, nhưng value vẫn là tham chiếu mạnh. Khi key bị thu gom, value không nhất thiết được thu gom ngay; entry cũ chỉ được dọn trong những lần thao tác phù hợp trên ThreadLocalMap hoặc khi thread kết thúc.
+In the OpenJDK implementation, each thread holds a structure storing ThreadLocal entries. An entry's key is a weak reference to the `ThreadLocal` object, while the value remains a strong reference. Once the key is collected, the value is not necessarily collected immediately; stale entries are only expunged during suitable operations on the ThreadLocalMap or when the thread terminates.
 
-Điều này đặc biệt đáng chú ý với thread pool có worker sống lâu:
+This is especially notable with thread pools having long-lived workers:
 
-1. Một task tạo ThreadLocal tạm thời và gắn một object lớn vào worker.
-2. Tham chiếu tới đối tượng ThreadLocal biến mất sau task.
-3. Key yếu có thể bị thu gom, nhưng value vẫn có thể được giữ bởi entry cũ.
-4. Worker tiếp tục sống và giữ value cho đến khi entry được dọn hoặc thread kết thúc.
+1. A task creates a temporary ThreadLocal and attaches a large object to the worker.
+2. The reference to the ThreadLocal object disappears after the task.
+3. The weak key may be garbage-collected, yet the value can remain retained by the stale entry.
+4. The worker stays alive and retains the value until the entry is expunged or the thread terminates.
 
-Trong ứng dụng chạy trong application server, value có thể tham chiếu đến class được nạp bởi class loader của ứng dụng. Nếu worker thuộc thread pool sống lâu ở cấp server, tham chiếu đó có thể ngăn class loader của ứng dụng được giải phóng sau redeploy. Đây là một nguồn class-loader leak thường gặp.
+In applications running inside an application server, the value may reference classes loaded by the application's class loader. If the worker belongs to a long-lived server-level thread pool, that reference can prevent the application class loader from being released after a redeploy. This is a common source of class-loader leaks.
 
-Biện pháp thực tế:
+Practical safeguards:
 
-- Dùng `static final ThreadLocal` cho cache có vòng đời rõ ràng thay vì tạo ThreadLocal mới trong từng request.
-- Gọi `remove()` trong `finally` với dữ liệu theo request hoặc cache có vòng đời ngắn.
-- Reset object để không giữ lại buffer, input hoặc dữ liệu nhạy cảm từ task trước.
-- Đóng resource trước khi remove; không trông chờ garbage collector thay cho `close()`.
-- Dừng executor do ứng dụng sở hữu và kết thúc worker đúng vòng đời khi ứng dụng shutdown/redeploy.
+- Use `static final ThreadLocal` for caches with clear lifetimes rather than creating new ThreadLocals per request.
+- Call `remove()` in `finally` for per-request data or short-lived caches.
+- Reset objects so they do not retain buffers, inputs, or sensitive data from previous tasks.
+- Close resources before calling remove; do not rely on the garbage collector instead of `close()`.
+- Shut down application-owned executors and terminate workers cleanly when the application shuts down or redeploys.
 
-Chi tiết weak key/strong value là mô tả triển khai OpenJDK, không phải API contract để ứng dụng dựa vào thời điểm cleanup. Quy tắc an toàn vẫn là quản lý vòng đời tường minh và không để ThreadLocal giữ tham chiếu lâu hơn cần thiết.
+The weak-key/strong-value behavior is an OpenJDK implementation detail, not an API contract that applications should depend on for cleanup timing. The safe rule remains explicit lifecycle management and never letting ThreadLocal retain references longer than necessary.
 
-## 8. Không dùng ThreadLocal như object pool cho tài nguyên cần đóng
+## 8. Do Not Use ThreadLocal as an Object Pool for Closeable Resources
 
-Một connection, socket, file handle hoặc transaction thường có trạng thái bên ngoài và yêu cầu cleanup rõ ràng. Gắn chúng vào ThreadLocal có thể dẫn đến các vấn đề:
+A connection, socket, file handle, or transaction typically carries external state and requires explicit cleanup. Binding them to ThreadLocal can cause issues:
 
-- Resource được giữ lâu hơn request hoặc transaction dự kiến.
-- Worker thread có thể giữ connection nhàn rỗi trong thời gian dài, làm cạn giới hạn connection của database.
-- Một task bị hủy hoặc luồng xử lý phát sinh exception có thể bỏ qua cleanup nếu không có `finally` đáng tin cậy.
-- ThreadLocal không giới hạn số resource theo dung lượng pool; số lượng có thể tăng theo số worker thread.
-- Một request chuyển sang thread khác không mang theo connection hoặc transaction trong ThreadLocal.
+- Resources are held longer than the intended request or transaction.
+- Worker threads can hold idle connections for extended periods, exhausting database connection limits.
+- A cancelled task or exception path can skip cleanup without a reliable `finally`.
+- ThreadLocal does not cap resource counts to a pool capacity; counts can grow with the number of worker threads.
+- A request moving to another thread does not carry the connection or transaction stored in ThreadLocal.
 
-Với JDBC, hãy ưu tiên `DataSource` và connection pool chuyên dụng. Mượn connection khi bắt đầu đơn vị công việc, đóng/return connection bằng try-with-resources khi kết thúc. Với socket/file, dùng API quản lý vòng đời rõ ràng và đóng trong `try`-with-resources. Với transaction, dùng transaction manager hoặc cơ chế truyền context phù hợp.
+For JDBC, prefer a `DataSource` and a dedicated connection pool. Borrow a connection at the start of a unit of work and close/return it via try-with-resources when finished. For sockets and files, use APIs with explicit lifecycle management and close them in `try`-with-resources. For transactions, use a transaction manager or an appropriate context-propagation mechanism.
 
-ThreadLocal có thể chứa trạng thái hỗ trợ nhỏ, có thể reset và có vòng đời rõ ràng; cấu hình bất biến hoặc factory dùng chung thường phù hợp hơn khi đặt ở một field `static final`.
+ThreadLocal can hold small, resettable helper state with a clear lifecycle; immutable configurations or shared factories are usually better placed in a `static final` field.
 
-## 9. Virtual threads trong Java 21 làm thay đổi phép tính cache
+## 9. Virtual Threads in Java 21 Change Cache Math
 
-Java 21 chuẩn hóa virtual threads. Mỗi virtual thread có trạng thái ThreadLocal riêng; giá trị không thuộc về carrier thread đang tạm chạy virtual thread đó. Vì virtual thread thường được tạo theo task và có thể có số lượng rất lớn, cache một resource nặng cho mỗi virtual thread có thể tạo ra rất nhiều instance và tiêu tốn bộ nhớ/tài nguyên.
+Java 21 standardizes virtual threads. Each virtual thread has its own ThreadLocal state; values do not belong to the carrier thread currently running that virtual thread. Because virtual threads are typically created per task and can exist in very large numbers, caching a heavy resource per virtual thread can create huge numbers of instances and exhaust memory or resources.
 
-Ví dụ, nếu server xử lý hàng chục nghìn request bằng virtual threads và mỗi request gọi `RESOURCE.get()`, một ThreadLocal có thể khởi tạo hàng chục nghìn resource, thay vì chỉ một resource cho mỗi vài worker thread như mô hình pool cố định.
+For example, if a server handles tens of thousands of requests using virtual threads and each request calls `RESOURCE.get()`, a ThreadLocal could initialize tens of thousands of resources, rather than one resource for each of a handful of worker threads as in a fixed pool.
 
-Do đó:
+Therefore:
 
-- Không giả định ThreadLocal trong virtual thread được chia sẻ theo carrier hoặc theo CPU.
-- Tránh dùng ThreadLocal để giữ connection, client hoặc buffer lớn nếu mỗi virtual thread chỉ dùng trong thời gian ngắn.
-- Với tài nguyên khan hiếm, dùng pool/bounded concurrency hoặc semaphore để giới hạn số tài nguyên đồng thời.
-- Với đối tượng immutable và thread-safe, chia sẻ một instance chung thường phù hợp hơn.
-- Chỉ dùng ThreadLocal cho dữ liệu hoặc scratch object nhỏ, có vòng đời gắn với virtual thread và có thể thu hồi khi task kết thúc.
+- Do not assume ThreadLocal in virtual threads is shared per carrier or per CPU.
+- Avoid using ThreadLocal to hold connections, clients, or large buffers if each virtual thread is short-lived.
+- For scarce resources, use a pool, bounded concurrency, or semaphore to cap concurrent usage.
+- For immutable, thread-safe objects, sharing a single instance is usually preferable.
+- Use ThreadLocal only for small data or scratch objects whose lifetime is tied to the virtual thread and reclaimable when the task ends.
 
-Virtual thread kết thúc thì các giá trị ThreadLocal gắn với nó có thể được thu hồi cùng thread khi không còn tham chiếu khác. Tuy nhiên, không nên dựa vào garbage collection để đóng resource native hoặc trả connection về pool; vẫn cần cleanup rõ ràng.
+When a virtual thread terminates, the ThreadLocal values attached to it can be reclaimed along with the thread if no other references remain. Still, do not rely on garbage collection to close native resources or return connections to a pool; explicit cleanup remains essential.
 
-## 10. Reentrancy và việc tái sử dụng cùng một object
+## 10. Reentrancy and Reusing the Same Object
 
-ThreadLocal bảo đảm các thread khác nhau không dùng chung value, nhưng không ngăn một thread gọi lồng nhau vào cùng một phương thức. Nếu phương thức lấy một mutable object từ ThreadLocal rồi gọi callback hoặc phương thức khác cũng dùng chính ThreadLocal đó trước khi thao tác đầu hoàn tất, lần gọi lồng nhau có thể ghi đè trạng thái của lần gọi ngoài.
+ThreadLocal guarantees that different threads do not share the same value, but it does not prevent one thread from making nested calls into the same method. If a method retrieves a mutable object from ThreadLocal and invokes a callback or another method that also uses that same ThreadLocal before the first operation completes, the nested call can overwrite the outer call's state.
 
-Ví dụ, một `MessageDigest` lấy từ ThreadLocal rồi được `update()` từng phần; nếu giữa các lần update gọi code bên ngoài có thể gọi lại hàm hash, lần gọi lồng nhau sẽ reset hoặc thay đổi cùng digest.
+For instance, a `MessageDigest` retrieved from ThreadLocal might be updated incrementally via `update()`; if external code invoked between updates calls the hash function again, the nested call will reset or mutate the same digest.
 
-Để tránh lỗi:
+To avoid such bugs:
 
-- Giữ vùng sử dụng object ngắn và không gọi callback tùy ý khi object đang ở trạng thái trung gian.
-- Dùng API thao tác hoàn chỉnh như `digest(input)` rồi reset trước khi trả về.
-- Nếu có yêu cầu reentrant, dùng stack/depth-aware holder hoặc tạo instance tạm cho lần gọi lồng nhau.
-- Không trả mutable object đang được cache cho caller tự giữ và sử dụng sau khi phương thức kết thúc.
+- Keep the usage region short and avoid calling arbitrary callbacks while the object is in an intermediate state.
+- Use single-shot APIs such as `digest(input)` and reset before returning.
+- If reentrancy is required, use a stack/depth-aware holder or allocate a temporary instance for nested calls.
+- Never return a cached mutable object for the caller to retain and use after the method exits.
 
-## 11. ThreadLocal không phải cơ chế truyền context giữa các thread
+## 11. ThreadLocal Is Not a Cross-Thread Context Propagation Mechanism
 
-Giá trị ThreadLocal gắn với thread hiện tại, không gắn với request hoặc task. Khi một task được gửi sang executor khác, thread thực thi mới không tự nhận các giá trị ThreadLocal của thread gửi. `InheritableThreadLocal` có cơ chế kế thừa khi tạo thread, nhưng không phải giải pháp tổng quát cho thread pool hoặc virtual-thread task handoff; nó cũng có thể sao chép context không mong muốn và kéo dài vòng đời dữ liệu.
+ThreadLocal values belong to the current thread, not to the request or task. When a task is submitted to another executor, the new executing thread does not automatically receive the submitting thread's ThreadLocal values. `InheritableThreadLocal` provides inheritance at thread creation time, but it is not a general solution for thread pools or virtual-thread task handoff; it can also copy unintended context and extend data lifetimes.
 
-Với context nghiệp vụ, hãy cân nhắc truyền tham số tường minh hoặc dùng cơ chế context propagation được framework hỗ trợ. Không dùng ThreadLocal để truyền ngầm trạng thái qua ranh giới executor hoặc để giả định một request luôn chạy trên cùng thread.
+For business context, consider explicit parameter passing or a framework-supported context propagation mechanism. Do not use ThreadLocal to implicitly pass state across executor boundaries or assume a request always stays on the same thread.
 
-## 12. Bảng quyết định sử dụng ThreadLocal
+## 12. ThreadLocal Usage Decision Table
 
-| Trường hợp | Có nên dùng ThreadLocal? | Lý do / lựa chọn phù hợp |
+| Scenario | Should You Use ThreadLocal? | Reason / Suitable Alternative |
 | --- | --- | --- |
-| `MessageDigest` mutable, tái sử dụng nhiều lần trên cùng worker | Có thể phù hợp | Một instance riêng mỗi thread; reset sau mỗi lần dùng và đo lợi ích thực tế. |
-| `DateTimeFormatter` immutable, thread-safe | Không cần | Chia sẻ instance `static final`. |
-| Request ID hoặc context tạm trong thread pool | Có điều kiện | Đặt trước khi xử lý và `remove()` trong `finally`; cân nhắc context propagation nếu task đổi thread. |
-| JDBC connection | Không nên | Dùng `DataSource`/connection pool và đóng/return connection theo đơn vị công việc. |
-| Socket, file handle hoặc transaction | Không nên làm cache mặc định | Cần lifecycle, timeout, cleanup và giới hạn số lượng rõ ràng. |
-| Buffer rất lớn trong virtual threads | Thường không phù hợp | Dễ nhân bộ nhớ theo số virtual thread; dùng buffer pool có giới hạn nếu cần. |
-| Dữ liệu nhạy cảm của người dùng | Tránh nếu không có cleanup chặt | Worker thread được tái sử dụng; phải xóa trong mọi nhánh kết thúc. |
-| Object cần dùng xuyên nhiều thread | Không phù hợp | ThreadLocal không truyền cùng instance; dùng thiết kế chia sẻ thread-safe hoặc truyền tham chiếu rõ ràng. |
+| Mutable `MessageDigest` reused many times on the same worker | Potentially suitable | One instance per thread; reset after each use and measure real benefit. |
+| Immutable, thread-safe `DateTimeFormatter` | Unnecessary | Share a `static final` instance. |
+| Request ID or temporary context in a thread pool | Conditional | Set before processing and call `remove()` in `finally`; consider context propagation if tasks switch threads. |
+| JDBC connection | No | Use a `DataSource`/connection pool and close/return per unit of work. |
+| Socket, file handle, or transaction | Do not cache by default | Needs explicit lifecycle, timeout, cleanup, and count bounds. |
+| Very large buffers in virtual threads | Usually unsuitable | Easily multiplies memory by virtual thread count; use a bounded buffer pool if needed. |
+| Sensitive user data | Avoid without strict cleanup | Worker threads are reused; must be removed on all exit paths. |
+| Objects needed across multiple threads | Unsuitable | ThreadLocal does not pass the same instance; use thread-safe sharing or pass references explicitly. |
 
-## 13. Checklist khi thiết kế cache ThreadLocal
+## 13. Checklist for Designing a ThreadLocal Cache
 
-1. Xác nhận object thực sự mutable hoặc không thread-safe; nếu thread-safe, ưu tiên chia sẻ.
-2. Đo chi phí khởi tạo và lợi ích tái sử dụng trước khi thêm cache.
-3. Ước lượng số thread tối đa, số instance và bộ nhớ giữ lại.
-4. Xác định object có giữ resource ngoài, dữ liệu request hoặc tham chiếu class-loader hay không.
-5. Thiết kế reset sau mỗi lần sử dụng; dùng `remove()` khi kết thúc vòng đời cache hoặc dữ liệu theo task.
-6. Nếu value là `AutoCloseable`, đóng đúng lúc trước khi remove.
-7. Kiểm tra thread pool reuse, task exception/cancellation và shutdown/redeploy.
-8. Kiểm thử trên virtual threads nếu ứng dụng dùng mô hình này; không giả định số ThreadLocal value bằng số carrier thread.
-9. Xem xét reentrancy và việc task chuyển thread.
-10. Dùng pool có giới hạn cho tài nguyên khan hiếm; không dùng ThreadLocal để thay thế cơ chế pool.
+1. Confirm the object is genuinely mutable or non-thread-safe; if thread-safe, prefer sharing.
+2. Measure initialization cost and reuse benefit before adding a cache.
+3. Estimate maximum thread count, instance count, and retained memory.
+4. Check whether the object retains external resources, request data, or class-loader references.
+5. Design a reset after every use; call `remove()` when the cache or task-scoped data lifetime ends.
+6. If the value is `AutoCloseable`, close it at the right time before removing it.
+7. Test thread pool reuse, task exceptions/cancellation, and shutdown/redeploy.
+8. Test on virtual threads if the application uses them; do not assume ThreadLocal count equals carrier thread count.
+9. Consider reentrancy and tasks switching threads.
+10. Use a bounded pool for scarce resources; do not use ThreadLocal as a substitute for pooling.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Java SE 21 API — `ThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html): `get`, `set`, `remove`, `withInitial` và vòng đời giá trị theo thread.
-- [Java SE 21 API — `InheritableThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/InheritableThreadLocal.html): cơ chế kế thừa giá trị khi tạo thread và giới hạn của nó.
-- [Java SE 21 API — `MessageDigest`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html): tạo, sử dụng và reset đối tượng digest.
-- [Java SE 21 API — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html): formatter immutable và thread-safe.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): mô hình virtual thread và khuyến nghị về ThreadLocal trong ứng dụng dùng nhiều virtual threads.
+- [Java SE 21 API — `ThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html): `get`, `set`, `remove`, `withInitial`, and per-thread value lifecycle.
+- [Java SE 21 API — `InheritableThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/InheritableThreadLocal.html): value inheritance mechanism on thread creation and its limitations.
+- [Java SE 21 API — `MessageDigest`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html): creating, using, and resetting digest objects.
+- [Java SE 21 API — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html): immutable, thread-safe formatter.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual thread model and ThreadLocal recommendations in applications using many virtual threads.

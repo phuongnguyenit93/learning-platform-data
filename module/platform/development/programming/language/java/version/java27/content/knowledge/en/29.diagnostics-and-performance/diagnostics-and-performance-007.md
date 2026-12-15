@@ -1,38 +1,38 @@
-# Tối ưu CPU, allocation và I/O dựa trên dữ liệu đo
+# Optimizing CPU, Allocation, and I/O Based on Measured Data
 
-Một ứng dụng Java 27 có thể phản hồi chậm vì **CPU bão hòa**, **tạo quá nhiều đối tượng tạm (allocation)**, **chờ I/O** hoặc một tổ hợp của ba nguyên nhân đó. Nếu chưa đo, những thay đổi như tăng số thread, đổi garbage collector, chuyển mọi lời gọi sang bất đồng bộ hay thêm cache có thể không giải quyết được vấn đề và đôi khi làm ứng dụng tệ hơn.
+A Java 27 application can respond slowly due to **CPU saturation**, **excessive temporary object allocation**, **I/O waits**, or a combination of all three. Without measuring first, changes such as adding threads, switching garbage collectors, making every call asynchronous, or adding caches may fail to solve the issue and can even make the application worse.
 
-Nguyên tắc của bài học **Tối ưu CPU, allocation và I/O dựa trên dữ liệu đo**, thuộc chương **Chẩn đoán và hiệu năng** trong mô-đun Java 27, là:
+The core principle of **Optimizing CPU, Allocation, and I/O Based on Measured Data**, in the **Diagnostics and Performance** chapter of the Java 27 module, is:
 
-> **Định nghĩa vấn đề → ghi baseline → đo đúng loại tài nguyên → hình thành giả thuyết → thay đổi có kiểm soát → đo lại → giữ hoặc hoàn tác.**
+> **Define the problem → record a baseline → measure the right resource → form a hypothesis → apply a controlled change → re-measure → keep or revert.**
 
-Bài sử dụng những công cụ còn phù hợp trong Java 27: **Java Flight Recorder (JFR)**, **JDK Mission Control (JMC)**, **jcmd**, **jfr**, **Unified JVM Logging**, **ThreadMXBean**, **System.nanoTime()** và **Native Memory Tracking (NMT)**. Với benchmark mức method, bài giải thích **JMH** của OpenJDK; đây là công cụ bổ sung, **không phải một package có sẵn trong JDK**.
+This lesson uses tools appropriate for Java 27: **Java Flight Recorder (JFR)**, **JDK Mission Control (JMC)**, **`jcmd`**, **`jfr`**, **Unified JVM Logging**, **`ThreadMXBean`**, **`System.nanoTime()`**, and **Native Memory Tracking (NMT)**. For method-level microbenchmarks, it explains OpenJDK's **JMH**, which is an external toolkit rather than a built-in JDK package.
 
-## 1. Hiệu năng là một bài toán có mục tiêu đo được
+## 1. Performance Is a Problem with Measurable Targets
 
-Tối ưu hiệu năng không phải làm cho một vòng lặp trông ngắn hơn. Nó là cải thiện **một hoặc nhiều chỉ số có ý nghĩa** trong những điều kiện xác định, trong khi vẫn giữ đúng chức năng.
+Performance optimization is not making a loop look shorter. It is improving **one or more meaningful metrics** under defined conditions while preserving functional correctness.
 
-Các chỉ số thường dùng:
+Common metrics:
 
-| Chỉ số | Câu hỏi trả lời | Điểm cần chú ý |
+| Metric | Question answered | Key caveats |
 |---|---|---|
-| **Throughput** | Hoàn thành bao nhiêu request hoặc job mỗi giây? | Tải quá cao có thể khiến độ trễ tăng mạnh |
-| **Latency** | Một request mất bao lâu từ đầu đến cuối? | Cần xem phân vị thay vì chỉ trung bình |
-| **p50 / p95 / p99** | 50%, 95%, 99% request có latency không vượt mốc nào? | Phản ánh phần đuôi phân bố, dễ lộ nghẽn hàng đợi |
-| **CPU utilization** | CPU đang bận tới mức nào so với quota có thể dùng? | 100% một core khác với 100% cả máy |
-| **CPU time** | Một đoạn code thực sự tiêu thụ bao nhiêu thời gian CPU? | Khác **wall-clock time** |
-| **Allocation rate** | Tạo bao nhiêu byte đối tượng mới mỗi giây / mỗi request? | Cao chưa chắc là leak |
-| **Live heap / retained size** | Bao nhiêu bộ nhớ còn phải giữ lại sau GC? | Khác tổng byte từng được cấp phát |
-| **GC pause / GC overhead** | GC ảnh hưởng latency và CPU thế nào? | Không chỉ nhìn số lần GC |
-| **I/O latency** | Mạng, DB, file mất bao lâu để hoàn tất? | Bao gồm chờ kết nối, hàng đợi, transfer |
-| **Error / timeout rate** | Có bao nhiêu thao tác thất bại hoặc phải thử lại? | Một tối ưu nhanh hơn nhưng lỗi nhiều hơn có thể không đạt |
+| **Throughput** | How many requests or jobs complete per second? | Excessively high load can spike latency |
+| **Latency** | How long does a request take end-to-end? | Inspect percentiles rather than just the mean |
+| **p50 / p95 / p99** | What latency do 50%, 95%, and 99% of requests stay under? | Exposes the distribution tail and queuing bottlenecks |
+| **CPU utilization** | How busy is the CPU relative to usable quota? | 100% of one core differs from 100% of the host |
+| **CPU time** | How much CPU execution time did code actually consume? | Differs from **wall-clock time** |
+| **Allocation rate** | How many bytes of new objects are allocated per second / per request? | High does not necessarily mean a leak |
+| **Live heap / retained size** | How much memory must remain live after GC? | Differs from cumulative bytes allocated |
+| **GC pause / GC overhead** | How do GC pauses and CPU cost affect latency and CPU? | Do not look solely at GC count |
+| **I/O latency** | How long do network, DB, or file operations take? | Includes connection waits, queues, and transfer |
+| **Error / timeout rate** | How many operations fail or require retries? | Faster responses with more errors may fail targets |
 
-### 1.1. Chọn tiêu chí thành công trước khi sửa
+### 1.1. Choose success criteria before changing code
 
-Ví dụ một API xử lý đơn hàng có:
+Suppose an order-processing API has:
 
 ~~~text
-Throughput:       200 request/s
+Throughput:       200 requests/s
 p50 latency:       80 ms
 p95 latency:      650 ms
 p99 latency:     1500 ms
@@ -40,62 +40,62 @@ Error rate:       0.3%
 CPU utilization:  45% quota
 ~~~
 
-Các số trên là **ví dụ giả định**, không phải một kết quả đo trong dự án.
+These numbers are **hypothetical examples**, not real measurements from a project.
 
-Một mục tiêu tốt có thể là:
+A good target might be:
 
 ~~~text
-Ở mức tải 200 request/s:
-- p95 giảm dưới 350 ms
-- p99 giảm dưới 800 ms
-- error rate không tăng
-- CPU và bộ nhớ không vượt ngân sách
+At 200 requests/s load:
+- p95 reduced below 350 ms
+- p99 reduced below 800 ms
+- error rate does not increase
+- CPU and memory remain within budget
 ~~~
 
-Nếu tối ưu chỉ làm p50 giảm 10 ms nhưng p99 tăng gấp đôi, thay đổi đó có thể **không đạt mục tiêu người dùng**.
+If an optimization cuts p50 by 10 ms while doubling p99, that change may **fail user goals**.
 
-### 1.2. Không tối ưu theo một con số duy nhất
+### 1.2. Never optimize for a single number alone
 
-Giảm allocation có thể đổi lấy CPU cao hơn. Tăng buffer giúp giảm số lần đọc nhưng tăng bộ nhớ trên mỗi kết nối. Thêm cache có thể giảm I/O nhưng giữ nhiều object trong heap hơn.
+Reducing allocations can trade off for higher CPU usage. Larger buffers reduce read syscalls at the expense of higher per-connection memory. Caching can reduce I/O while retaining more objects on the heap.
 
-Mỗi thay đổi có **trade-off**, cần theo dõi các chỉ số liên quan.
+Every change involves **trade-offs**; monitor related metrics together.
 
-## 2. Nhận diện CPU-bound, allocation-heavy và I/O-bound
+## 2. Identifying CPU-Bound, Allocation-Heavy, and I/O-Bound Work
 
-Ba nhóm này không hoàn toàn tách biệt. Một request có thể chờ network, tạo nhiều object khi parse JSON, rồi sử dụng CPU để tính toán.
+These three categories are rarely completely isolated. A single request can wait on the network, allocate heavily while parsing JSON, and then burn CPU computing results.
 
-| Dạng nút thắt | Dấu hiệu gợi ý | Nên đo trước |
+| Bottleneck type | Indicative signals | Measure first |
 |---|---|---|
-| **CPU-bound** | CPU gần quota, profiler có hot methods, tăng concurrency không tăng throughput | CPU profiles, CPU time, hotspot và contention |
-| **Allocation-heavy** | Allocation rate cao, GC hoạt động nhiều, nhiều object sống rất ngắn | JFR allocation, GC logs, bytes/request |
-| **I/O-bound** | CPU còn rảnh nhưng request chờ socket, database hoặc filesystem | End-to-end spans, SocketRead/Write, file events, connection pool |
-| **Lock contention** | Threads chờ lock, CPU có thể thấp hoặc cao tùy trường hợp | JFR monitor/park events, thread dump |
-| **Memory retention** | Heap sau GC vẫn tăng theo thời gian | Live set, heap dump, retaining paths |
-| **Native memory** | RSS tăng nhưng heap tương đối ổn định | NMT, OS metrics, direct/native allocation |
-| **Tác vụ hỗn hợp** | Các chỉ số thay đổi theo giai đoạn | Tách span/timer theo từng stage |
+| **CPU-bound** | CPU near quota, hot methods in profiler, more concurrency does not raise throughput | CPU profiles, CPU time, hotspots, and contention |
+| **Allocation-heavy** | High allocation rate, frequent GC, many short-lived objects | JFR allocations, GC logs, bytes/request |
+| **I/O-bound** | Spare CPU available while requests wait on sockets, databases, or filesystems | End-to-end spans, `SocketRead`/`Write`, file events, connection pools |
+| **Lock contention** | Threads waiting on locks; CPU may be low or high depending on the case | JFR monitor/park events, thread dumps |
+| **Memory retention** | Post-GC heap climbs over time | Live set, heap dumps, retaining paths |
+| **Native memory** | RSS climbs while heap stays relatively steady | NMT, OS metrics, direct/native allocations |
+| **Mixed workload** | Dominant cost shifts by stage | Split spans/timers per stage |
 
-**CPU sử dụng thấp không chứng minh ứng dụng còn nhiều năng lực để phục vụ thêm yêu cầu.** Có thể connection pool đã đầy, database chậm hoặc mọi request đang đứng ở một lock.
+**Low CPU utilization does not prove the application has spare capacity to handle more requests.** The connection pool may be full, the database slow, or every request queued behind a single lock.
 
-**CPU sử dụng cao cũng không chứng minh chỉ cần tăng CPU**: có thể phần lớn thời gian CPU bị tiêu bởi GC, mã hóa dữ liệu lặp hoặc retry storm.
+**High CPU utilization does not prove you merely need more CPU cores either**: most CPU might be consumed by GC, redundant encoding, or a retry storm.
 
-## 3. Phân biệt wall time với CPU time
+## 3. Distinguishing Wall Time from CPU Time
 
-**Wall time** là thời gian thực trôi qua từ đầu đến cuối một hoạt động.
+**Wall time** is the actual elapsed time from start to finish of an operation.
 
-**CPU time** là tổng thời gian thread thực sự được CPU thực thi trong khoảng đó theo cách đo của JVM/OS.
+**CPU time** is the total time a thread actually spent executing on a CPU during that interval as measured by the JVM/OS.
 
-Ví dụ giả định:
+Hypothetical examples:
 
-| Công việc | Wall time | CPU time | Đọc kết quả |
+| Task | Wall time | CPU time | Interpretation |
 |---|---:|---:|---|
-| Tính toán số nguyên tố | 300 ms | 280 ms | Chủ yếu chạy CPU |
-| Chờ một HTTP response | 300 ms | 8 ms | Chủ yếu chờ |
-| Parse response JSON lớn | 300 ms | 230 ms | Có thể chủ yếu CPU |
-| Chờ lấy connection từ pool | 300 ms | 2 ms | Nghẽn tài nguyên, không phải CPU |
+| Prime calculation | 300 ms | 280 ms | Primarily CPU-bound |
+| Waiting on an HTTP response | 300 ms | 8 ms | Primarily waiting |
+| Parsing a large JSON response | 300 ms | 230 ms | Likely CPU-heavy |
+| Waiting for a connection from a pool | 300 ms | 2 ms | Resource contention, not CPU |
 
-**Wall time không phải tổng CPU time đơn thuần.** Trong chương trình có nhiều thread song song, tổng CPU time của các thread có thể lớn hơn wall time của một request.
+**Wall time is not simply total CPU time.** In multi-threaded programs, total CPU time summed across threads can exceed the wall time of a request.
 
-### 3.1. Đo thời lượng bằng System.nanoTime()
+### 3.1. Measuring duration with `System.nanoTime()`
 
 ~~~java
 long started = System.nanoTime();
@@ -108,15 +108,15 @@ double elapsedMillis = elapsedNanos / 1_000_000.0;
 System.out.printf("Elapsed: %.3f ms%n", elapsedMillis);
 ~~~
 
-**doWork()** là hàm giả định của ứng dụng. **System.nanoTime()** thích hợp để đo **hiệu thời gian** trong cùng một tiến trình, không phải timestamp trên lịch.
+`doWork()` is a placeholder application method. **`System.nanoTime()`** is intended for measuring **elapsed intervals** within the same process, not calendar timestamps.
 
-Không dùng **Instant.now()**, **LocalDateTime.now()** hay **System.currentTimeMillis()** để làm công cụ đo benchmark chính xác: thời gian trên đồng hồ hệ thống có thể được điều chỉnh.
+Do not use **`Instant.now()`**, **`LocalDateTime.now()`**, or **`System.currentTimeMillis()`** for precise benchmark timing: wall-clock system time can be adjusted.
 
-### 3.2. ThreadMXBean và các giới hạn
+### 3.2. `ThreadMXBean` and its limitations
 
-**java.lang.management.ThreadMXBean** có thể cung cấp CPU time cho thread khi JVM hỗ trợ và chức năng này được bật.
+**`java.lang.management.ThreadMXBean`** can provide per-thread CPU time when supported and enabled by the JVM.
 
-Ví dụ đầy đủ **CpuVsWaitDemo.java**:
+Complete example **`CpuVsWaitDemo.java`**:
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -196,7 +196,7 @@ public class CpuVsWaitDemo {
             result = countPrimes(150_000);
         });
 
-        measure("WAIT (mô phỏng)", () -> {
+        measure("WAIT (simulated)", () -> {
             Thread.sleep(300);
         });
 
@@ -205,102 +205,102 @@ public class CpuVsWaitDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac CpuVsWaitDemo.java
 java CpuVsWaitDemo
 ~~~
 
-**WAIT** dùng **Thread.sleep(300)** chỉ để mô phỏng chờ, **không phải benchmark I/O thật**. ThreadMXBean có thể không hỗ trợ CPU time trên một môi trường, có thể trả **-1**, và khả năng đo CPU time của virtual threads khác platform threads. Ví dụ cố ý đo trên **platform main thread**, không khẳng định đây là số đo chính xác cho mọi virtual thread.
+**WAIT** uses **`Thread.sleep(300)`** purely to simulate waiting, **not as a real I/O benchmark**. `ThreadMXBean` may not support CPU time in every environment, may return **`-1`**, and CPU-time behavior for virtual threads differs from platform threads. The example deliberately measures the **platform main thread**, and makes no claim that this gives exact CPU time for every virtual thread.
 
-Chạy chương trình một lần chỉ minh họa cách đo, chưa đủ để kết luận performance. JIT warmup, scheduling và tải nền có thể làm kết quả thay đổi.
+Running the program once illustrates measurement mechanics, not a conclusive performance benchmark. JIT warm-up, scheduling, and background load vary timings.
 
-## 4. Quy trình tối ưu dựa trên bằng chứng
+## 4. Evidence-Based Optimization Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục tiêu và workload"]
-    B["Ghi baseline: throughput, latency, errors, CPU, memory"]
-    C["Khoanh vùng CPU / allocation / I-O / contention"]
-    D["Profiler và traces: tìm đoạn nóng"]
-    E["Giả thuyết thay đổi có thể kiểm chứng"]
-    F["Chỉ thay đổi một yếu tố chính"]
-    G["Chạy lại cùng workload"]
-    H{"Đạt mục tiêu và không gây regression?"}
-    I["Giữ thay đổi, ghi nhận evidence"]
-    J["Hoàn tác hoặc đặt giả thuyết mới"]
+    A["Define goals and workload"]
+    B["Record baseline: throughput, latency, errors, CPU, memory"]
+    C["Isolate CPU / allocation / I-O / contention"]
+    D["Profiler and traces: locate hot paths"]
+    E["Testable change hypothesis"]
+    F["Change one primary factor"]
+    G["Re-run identical workload"]
+    H{"Goals met with no regressions?"}
+    I["Keep change, record evidence"]
+    J["Revert or form a new hypothesis"]
     A --> B --> C --> D --> E --> F --> G --> H
-    H -->|Có| I
-    H -->|Không| J --> C
+    H -->|Yes| I
+    H -->|No| J --> C
 ~~~
 
-### 4.1. Một baseline tốt cần những gì?
+### 4.1. What makes a good baseline?
 
-- **JDK**: phiên bản, bản build, vendor, JVM flags, collector.
-- **Máy chạy**: số CPU khả dụng, container CPU quota, giới hạn RAM.
-- **Ứng dụng**: commit/build, cấu hình connection pool, cache, logging.
-- **Workload**: endpoint, request mix, payload size, số người dùng đồng thời.
-- **Thời gian đo**: warmup, steady-state, tổng thời lượng, thời gian lấy sample.
-- **Dependencies**: database, cache ngoài, network, rate limit, thời gian phản hồi.
-- **Kết quả**: p50/p95/p99, throughput, error, CPU, allocation, GC, I/O.
-- **Sự kiện bất thường**: deploy, autoscaling, GC, lỗi mạng, tải của hệ thống khác.
+- **JDK:** version, build, vendor, JVM flags, collector.
+- **Host:** available CPUs, container CPU quota, RAM limit.
+- **Application:** commit/build, connection pool settings, caches, logging.
+- **Workload:** endpoints, request mix, payload sizes, concurrent users.
+- **Timing:** warm-up, steady-state, total duration, sampling period.
+- **Dependencies:** database, external caches, network, rate limits, response times.
+- **Results:** p50/p95/p99, throughput, errors, CPU, allocations, GC, I/O.
+- **Anomalies:** deploys, autoscaling, GC spikes, network errors, noisy neighbors.
 
-Nếu dùng một endpoint với payload 1 KB để đo baseline và payload 2 MB để đo sau tối ưu, phép so sánh không có ý nghĩa.
+If you measure the baseline with a 1 KB payload and measure post-optimization with a 2 MB payload, the comparison is meaningless.
 
-### 4.2. Đo ở mức người dùng và ở mức JVM
+### 4.2. User-level vs. JVM-level measurement
 
-**Black-box metrics**: người dùng chờ bao lâu, có bao nhiêu request thành công, p99 thế nào.
+**Black-box metrics:** how long users wait, how many requests succeed, what p99 looks like.
 
-**White-box diagnostics**: CPU samples, allocations, GC pause, socket waits, locks, thread states.
+**White-box diagnostics:** CPU samples, allocations, GC pauses, socket waits, locks, thread states.
 
-Hai lớp thông tin bổ sung nhau. Profile cho thấy một method nóng chưa nói được method đó có phải nguyên nhân của p99 latency hay không; cần đối chiếu với đường đi request.
+Both layers complement each other. A profile showing a hot method does not tell you whether that method drives p99 latency; correlate it with the request path.
 
-## 5. Công cụ chẩn đoán hiện hành trong Java 27
+## 5. Current Diagnostic Tools in Java 27
 
-| Công cụ | Mục tiêu | Ghi chú |
+| Tool | Purpose | Notes |
 |---|---|---|
-| **Java Flight Recorder (JFR)** | Ghi sự kiện JVM và ứng dụng: CPU samples, allocation, GC, I/O, locks | API trong module **jdk.jfr**; cấu hình ảnh hưởng overhead |
-| **JDK Mission Control (JMC)** | Xem và phân tích recording JFR | Công cụ/ứng dụng riêng, không đồng nghĩa JDK luôn cài sẵn JMC |
-| **jcmd** | Ra lệnh chẩn đoán tới JVM đang chạy | Có command **JFR.start**, **JFR.dump**, **Thread.print**, **GC.heap_info** |
-| **jfr** | Xem thống kê và nội dung tệp **.jfr** | Ví dụ **summary**, **print** |
-| **Unified Logging** | Đọc GC, safepoint, class loading và các sự kiện JVM | Tham số **-Xlog** |
-| **ThreadMXBean** | CPU time / thread diagnostics khi JVM hỗ trợ | Không phải profiler toàn diện |
-| **JMH** | Benchmark micro-level có warmup và thống kê hợp lý | OpenJDK project ngoài API chuẩn của JDK |
-| **Native Memory Tracking** | Theo dõi phân bổ bộ nhớ native trong HotSpot | Cần bật từ lúc JVM khởi động; có overhead |
-| **APM / tracing / metrics** | Đo end-to-end latency và call tới dependency | Cần hiểu phương pháp lấy mẫu và chi phí instrumentation |
-| **OS/container metrics** | CPU quota/throttling, RSS, network, disk | Giúp phân biệt nghẽn JVM với nghẽn môi trường |
+| **Java Flight Recorder (JFR)** | Records JVM and app events: CPU samples, allocations, GC, I/O, locks | API in module **`jdk.jfr`**; settings affect overhead |
+| **JDK Mission Control (JMC)** | Inspect and analyze JFR recordings | Standalone tool/app; not always bundled with JDK |
+| **`jcmd`** | Sends diagnostic commands to a running JVM | Includes **`JFR.start`**, **`JFR.dump`**, **`Thread.print`**, **`GC.heap_info`** |
+| **`jfr`** | Views summaries and contents of **`.jfr`** files | E.g., **`summary`**, **`print`** |
+| **Unified Logging** | Captures GC, safepoint, class loading, and JVM events | Configured via **`-Xlog`** |
+| **`ThreadMXBean`** | CPU time / thread diagnostics where supported by JVM | Not a comprehensive profiler |
+| **JMH** | Microbenchmarks with proper warm-up and statistics | OpenJDK project outside standard JDK APIs |
+| **Native Memory Tracking** | Tracks HotSpot-managed native memory allocations | Must be enabled at JVM startup; adds overhead |
+| **APM / tracing / metrics** | Measures end-to-end latency and dependency calls | Understand sampling method and instrumentation cost |
+| **OS/container metrics** | CPU quota/throttling, RSS, network, disk | Separates JVM bottlenecks from environment limits |
 
-### 5.1. JFR không phải “công cụ thương mại cần mở khóa”
+### 5.1. JFR is not a "commercial feature requiring unlocking"
 
-Các hướng dẫn rất cũ về **VM.unlock_commercial_features** hoặc bắt buộc bật **-XX:+FlightRecorder** không phù hợp để hướng dẫn cho Java 27. Trên JDK hiện hành, JFR sẵn có; hãy dùng **-XX:StartFlightRecording** hoặc lệnh **jcmd JFR.start**.
+Very old guides referencing **`VM.unlock_commercial_features`** or requiring **`-XX:+FlightRecorder`** are outdated for Java 27. In current JDKs, JFR is built in; use **`-XX:StartFlightRecording`** or **`jcmd JFR.start`**.
 
-### 5.2. Không tự đoán event nào đã được ghi
+### 5.2. Do not assume which events were recorded
 
-JFR có các cấu hình **default.jfc** và **profile.jfc**:
+JFR provides **`default.jfc`** and **`profile.jfc`** configurations:
 
-- **default.jfc** nhằm quan sát với chi phí thấp, phù hợp thời gian dài hơn.
-- **profile.jfc** ghi nhiều sự kiện hơn để phân tích hiệu năng trong cửa sổ có giới hạn.
+- **`default.jfc`** targets low-overhead continuous observation over longer periods.
+- **`profile.jfc`** records more events for deeper analysis within bounded windows.
 
-Một event có thể bị tắt hoặc có threshold/sampling settings làm một số lần xảy ra không xuất hiện. **Không thấy event trong recording không chứng minh event chưa từng xảy ra**.
+An event may be disabled or subject to thresholds/sampling that omit short occurrences. **Not seeing an event in a recording does not prove it never happened.**
 
-## 6. Ghi JFR khi khởi động Java
+## 6. Recording JFR at Java Startup
 
-Ví dụ ứng dụng có main class **MyApplication**:
+Example with main class **`MyApplication`**:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=app.jfr,settings=profile,dumponexit=true MyApplication
 ~~~
 
-Với chương trình chạy dài, nên giới hạn cửa sổ ghi hoặc theo chính sách lưu trữ:
+For long-running programs, bound the recording window or retention per storage policy:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=app.jfr,settings=profile,duration=60s MyApplication
 ~~~
 
-Đây là lệnh **minh họa** cho người vận hành, không phải lệnh đã chạy khi viết tài liệu.
+These are **illustrative commands** for operators, not commands executed during authoring.
 
-Mở tệp JFR bằng JDK Mission Control hoặc dùng CLI:
+Open `.jfr` files in JDK Mission Control or inspect with the CLI:
 
 ~~~bash
 jfr summary app.jfr
@@ -310,107 +310,107 @@ jfr summary app.jfr
 jfr print --events jdk.SocketRead,jdk.SocketWrite app.jfr
 ~~~
 
-Lệnh **jfr print** chỉ in các sự kiện đã tồn tại trong file. Tên event và trạng thái enable/threshold có thể được xem trong cấu hình và metadata của recording. Không nên in hàng triệu events ra terminal production; hãy lọc và phân tích theo một cửa sổ thời gian phù hợp.
+**`jfr print`** prints only events already present in the file. Event names and enabled/threshold states appear in the recording configuration and metadata. Never dump millions of events straight to a production terminal; filter and analyze within an appropriate time window.
 
-### 6.1. Ghi JFR vào JVM đang chạy
+### 6.1. Attaching JFR to a running JVM
 
-Xác định PID Java được phép chẩn đoán, sau đó:
+Identify an authorized Java PID, then run:
 
 ~~~bash
 jcmd <pid> JFR.start name=perf-check settings=profile duration=60s filename=perf-check.jfr
 ~~~
 
-Kiểm tra recording:
+Check recording status:
 
 ~~~bash
 jcmd <pid> JFR.check
 ~~~
 
-Khi muốn trích xuất một recording đang chạy:
+To extract data from a running recording:
 
 ~~~bash
 jcmd <pid> JFR.dump name=perf-check filename=perf-snapshot.jfr
 ~~~
 
-**JFR.dump** tạo bản ghi ra file, **không được hiểu là luôn dừng recording**. Dùng **JFR.stop** nếu cần dừng một recording đang chạy:
+**`JFR.dump`** writes a file **without stopping the recording**. Use **`JFR.stop`** when you want to stop a running recording:
 
 ~~~bash
 jcmd <pid> JFR.stop name=perf-check
 ~~~
 
-Thay **<pid>** bằng PID hợp lệ, và kiểm tra nơi file được ghi; quyền ghi, không gian đĩa, mount/container và việc JVM có cho phép attach đều ảnh hưởng kết quả.
+Replace **`<pid>`** with a valid PID and verify where files are written; write permissions, disk space, container mounts, and JVM attach policy all affect execution.
 
-### 6.2. Một cửa sổ đo phải đại diện
+### 6.2. Pick a representative capture window
 
-Không chọn 60 giây ngẫu nhiên khi traffic đang giảm xuống gần 0. Nên thu vào lúc phát sinh vấn đề, hoặc tái hiện workload với **cùng request mix và mức tải** như baseline.
+Do not pick a random 60 seconds when traffic has dropped near zero. Capture while the symptom is occurring, or replay a workload with the **same request mix and load level** as the baseline.
 
-Với sự cố chỉ xảy ra 2 phút sau khi warmup, một recording trước thời điểm đó có thể bỏ lỡ nguyên nhân.
+For an issue appearing 2 minutes after warm-up, a recording taken earlier misses the cause.
 
-## 7. Đọc JFR: CPU samples, allocation, I/O và locks
+## 7. Reading JFR: CPU Samples, Allocations, I/O, and Locks
 
 ### 7.1. CPU samples
 
-Trong JFR/JMC, xem những **execution samples**, call tree và các stack traces chiếm tỉ trọng lớn.
+In JFR/JMC, inspect **execution samples**, call trees, and heavily represented stack traces.
 
-Các câu hỏi:
+Questions to ask:
 
-1. Method/package nào xuất hiện nhiều trong samples?
-2. CPU đang nằm ở business code, JSON parser, compression, crypto, GC hay code framework?
-3. Hot method có thực sự nằm trên critical path của request chậm không?
-4. Thời gian CPU có tăng theo kích thước dữ liệu hoặc số request không?
-5. Có CPU throttling hoặc tranh chấp lõi trên host/container không?
+1. Which methods/packages dominate samples?
+2. Is CPU spent in business logic, JSON parsing, compression, crypto, GC, or framework code?
+3. Does the hot method actually lie on the critical path of slow requests?
+4. Does CPU time scale with input size or request count?
+5. Is there CPU throttling or core contention on the host/container?
 
-**Sampling không phải phép đếm từng instruction.** Tần suất sample, JIT inlining, stack unwinding và profile duration ảnh hưởng độ chính xác. Không diễn giải sự khác biệt 0,1% giữa hai stack như bằng chứng chắc chắn.
+**Sampling is not exact instruction counting.** Sampling rate, JIT inlining, stack unwinding, and recording duration affect accuracy. Never treat a 0.1% difference between two stacks as conclusive proof.
 
 ### 7.2. Allocation profiling
 
-Một số sự kiện JFR liên quan allocation gồm **jdk.ObjectAllocationSample**, **jdk.ObjectAllocationInNewTLAB** và **jdk.ObjectAllocationOutsideTLAB**; việc loại nào được ghi phụ thuộc JDK và cấu hình recording.
+Allocation-related JFR events include **`jdk.ObjectAllocationSample`**, **`jdk.ObjectAllocationInNewTLAB`**, and **`jdk.ObjectAllocationOutsideTLAB`**; which appear depends on JDK version and configuration.
 
-Tập trung vào:
+Focus on:
 
-- Loại object nào được tạo nhiều?
-- Stack trace nào tạo ra lượng byte lớn?
-- Bao nhiêu byte mỗi request?
-- Có tạo byte arrays hoặc String tạm trong vòng lặp nóng không?
-- Allocation rate có tương quan với GC pauses hoặc CPU GC không?
+- Which object types are allocated most?
+- Which stack traces allocate large byte volumes?
+- How many bytes per request?
+- Are temporary `byte[]` or `String` instances created inside hot loops?
+- Does the allocation rate correlate with GC pauses or GC CPU time?
 
-Allocation samples **không phải bản liệt kê mọi object đã cấp phát**. Dùng chúng để nhận diện pattern và ưu tiên điều tra, không dùng số event như số byte tuyệt đối nếu chưa hiểu cách sampling.
+Allocation samples **are not a complete inventory of every allocated object**. Use them to spot patterns and prioritize investigation rather than treating event counts as exact byte totals unless you understand the sampling scheme.
 
-### 7.3. I/O và contention
+### 7.3. I/O and contention
 
-Các sự kiện như **jdk.SocketRead**, **jdk.SocketWrite**, **jdk.FileRead**, **jdk.FileWrite**, **jdk.JavaMonitorEnter** và **jdk.ThreadPark** có thể giúp khoanh vùng chờ.
+Events like **`jdk.SocketRead`**, **`jdk.SocketWrite`**, **`jdk.FileRead`**, **`jdk.FileWrite`**, **`jdk.JavaMonitorEnter`**, and **`jdk.ThreadPark`** help isolate waits.
 
-Hãy xem **duration**, endpoint, thread, stack trace và số lần xuất hiện theo ngữ cảnh. Một lần **SocketRead** kéo dài có thể phản ánh thời gian chờ server, không đồng nghĩa CPU JVM đang chậm.
+Inspect **durations**, endpoints, threads, stack traces, and occurrence counts in context. A long **`SocketRead`** may reflect waiting on a remote server rather than slow JVM CPU.
 
-Đặc biệt, **JFR thread event không phải tất cả đều biểu diễn nguyên nhân chờ với độ chính xác tuyệt đối**; cần kết hợp trace ứng dụng, thời gian trong connection pool và metrics của hệ thống phụ trợ.
+In particular, **JFR thread events do not capture every waiting cause with absolute precision**; combine them with application traces, connection pool timers, and downstream metrics.
 
-### 7.4. Flame graph và call tree
+### 7.4. Flame graphs and call trees
 
-Flame graph dùng bề ngang để biểu diễn tỉ lệ samples trong một tập quan sát, **không phải timeline** và không mặc định là số mili giây thực của từng method.
+A flame graph uses horizontal width to represent sample proportions across an observation set—it is **not a timeline** and does not automatically equal exact milliseconds per method.
 
-Đối với một hot path:
+For a hot path:
 
-- Mở từ request/service package xuống caller/callee.
-- Tách code đang tiêu CPU khỏi code bị chặn bởi I/O.
-- Tìm nguyên nhân ở tầng cao hơn: một method parse nóng có thể do bị gọi **20 lần không cần thiết**, không chỉ vì bản thân parser chậm.
+- Read from the request/service package down through callers and callees.
+- Separate CPU-burning code from I/O-blocked code.
+- Look higher up the stack: a hot parser method might simply be called **20 unnecessary times** rather than the parser itself being slow.
 
-## 8. CPU: ưu tiên thuật toán và khối lượng công việc
+## 8. CPU: Prioritize Algorithms and Work Reduction
 
-Trước khi tối ưu những phép toán nhỏ, hỏi:
+Before micro-optimizing small arithmetic, ask:
 
-- Có đang xử lý cùng dữ liệu lặp lại không?
-- Có thuật toán độ phức tạp cao không?
-- Có truy cập database thêm một lần cho mỗi phần tử (N+1) không?
-- Có cần xử lý toàn bộ dữ liệu, hay có thể lọc từ nguồn?
-- Có phải JSON serialization/logging đang tiêu tốn CPU không?
+- Are we processing the exact same data repeatedly?
+- Is there a high-complexity algorithm?
+- Are we hitting the database once per item (N+1 queries)?
+- Can we filter earlier at the source instead of processing everything?
+- Is JSON serialization or logging eating significant CPU?
 
-**Giảm số lần làm việc thường mang lợi ích lớn hơn việc thay đổi cú pháp Java.**
+**Doing less work usually yields larger gains than tweaking Java syntax.**
 
-### 8.1. Ví dụ: tìm phần tử trong List so với Set
+### 8.1. Example: Lookup in a `List` vs. a `Set`
 
-Nếu cần kiểm tra membership của nhiều khóa trong một danh sách lớn, sử dụng **List.contains** bên trong vòng lặp có thể tạo độ phức tạp xấp xỉ **O(n × m)**.
+Testing membership of many keys against a large list with **`List.contains`** inside a loop yields roughly **O(n × m)** complexity.
 
-Chuẩn bị một **HashSet** trước khi kiểm tra nhiều query có chi phí xây dựng khoảng **O(n)**, sau đó trung bình thao tác membership gần **O(1)** nếu hash phân bố phù hợp.
+Building a **`HashSet`** once before running many queries costs roughly **O(n)** up front, then averages near **O(1)** per lookup given reasonable hash distribution.
 
 ~~~java
 import java.util.ArrayList;
@@ -426,12 +426,12 @@ for (int i = 0; i < 20_000; i++) {
 
 List<Integer> queries = List.of(4, 100, 45_000);
 
-// Đơn giản nhưng có thể phải duyệt list cho mỗi query.
+// Simple, yet scans the list for every query.
 long listHits = queries.stream()
     .filter(allowed::contains)
     .count();
 
-// Xây một index set và sử dụng lại.
+// Build an indexed set and reuse it.
 Set<Integer> lookup = new HashSet<>(allowed);
 
 long setHits = queries.stream()
@@ -441,11 +441,11 @@ long setHits = queries.stream()
 System.out.println(listHits == setHits);
 ~~~
 
-**Không kết luận HashSet luôn nhanh hơn**: nếu danh sách cực nhỏ, số lần tra cứu ít hoặc chi phí hash/khởi tạo lớn hơn lợi ích, List có thể phù hợp hơn. Hãy đo với kích thước/đặc điểm dữ liệu thực tế.
+**Do not conclude `HashSet` is always faster**: for tiny lists, very few lookups, or when hashing/allocation overhead outweighs lookup savings, a `List` can be better. Measure with real sizes and distributions.
 
-### 8.2. Ví dụ độc lập có kiểm tra tính đúng
+### 8.2. Standalone example with correctness checks
 
-Tạo **MembershipComparisonDemo.java**:
+Create **`MembershipComparisonDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -515,7 +515,7 @@ public class MembershipComparisonDemo {
         long indexed = timed("HashSet", queries, lookup::contains);
 
         if (slow != indexed) {
-            throw new AssertionError("Kết quả không tương đương");
+            throw new AssertionError("Mismatched results");
         }
 
         System.out.println("Observed: " + observed);
@@ -523,26 +523,26 @@ public class MembershipComparisonDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac MembershipComparisonDemo.java
 java MembershipComparisonDemo
 ~~~
 
-Ví dụ này nhằm dạy **so sánh cùng đầu vào và giữ kết quả đúng**, **không phải benchmark đáng tin cậy**. Thứ tự chạy, warmup, dữ liệu và JIT có thể làm chênh lệch thời gian của một lần chạy.
+This example teaches **comparing identical inputs and checking correctness**, **not reliable microbenchmarking**. Execution order, warm-up, data, and JIT behavior can shift timings on a single run.
 
-**Chi phí xây dựng HashSet** trong ví dụ nằm ngoài khoảng đo membership; trong hệ thống thật, phải cộng cả chi phí đó nếu bạn xây set mới cho mỗi request.
+**The cost of constructing `HashSet`** lies outside the timed membership call here; in real systems, include that build cost if you construct a new set per request.
 
-### 8.3. Đừng nhầm nhiều thread với tối ưu CPU
+### 8.3. Do not confuse more threads with CPU optimization
 
-Nếu CPU đã ở sát quota, tăng concurrency có thể tăng context switching, cache misses và p99 latency.
+If CPU is already near quota, adding concurrency can increase context switches, cache misses, and p99 latency.
 
-Với CPU-heavy independent tasks, giới hạn parallelism theo số core/quota và bằng chứng đo. **Virtual threads** có ích cho nhiều tác vụ chờ I/O; chúng **không làm một phép tính CPU đơn lẻ nhanh hơn**.
+For CPU-heavy independent tasks, bound parallelism to core counts/quotas and measured evidence. **Virtual threads** help many I/O-waiting tasks; they **do not make a single CPU calculation run faster**.
 
-## 9. CPU profiling: method nóng chưa chắc là nguyên nhân gốc
+## 9. CPU Profiling: A Hot Method May Not Be the Root Cause
 
-Ví dụ profiler cho thấy:
+Suppose a profiler shows:
 
 ~~~text
 OrderController.handle
@@ -551,67 +551,67 @@ OrderController.handle
             └─ CurrencyConverter.convert    35% samples
 ~~~
 
-Hai giả thuyết:
+Two hypotheses:
 
-1. **CurrencyConverter.convert** có thuật toán chậm.
-2. **PriceService.calculate** gọi convert **lặp lại 100 lần** dù chỉ cần một lần.
+1. **`CurrencyConverter.convert`** uses a slow algorithm.
+2. **`PriceService.calculate`** calls `convert` **100 times unnecessarily** when once would suffice.
 
-Tối ưu method convert mà không sửa số lần gọi có thể chỉ giảm nhỏ chi phí. Hãy bổ sung **operation count**, kích thước đầu vào và context của call path.
+Optimizing `convert` without fixing the call count may yield small savings. Pair CPU samples with **operation counts**, input sizes, and call-path context.
 
-### 9.1. Khi nghi ngờ lock contention
+### 9.1. When suspecting lock contention
 
-Nếu JFR chỉ ra các sự kiện monitor enter/park dài:
+If JFR highlights long monitor enter or park events:
 
-- Xác định lock nào giữ lâu, ai sở hữu, vì sao thời gian trong critical section lớn.
-- Tách I/O chậm ra khỏi critical section nếu hợp đồng cho phép.
-- Giảm shared mutable state hoặc thời gian giữ lock.
-- Không tự động thay synchronized bằng lock-free code phức tạp khi chưa có số liệu.
+- Identify which lock is held longest, who owns it, and why critical sections take long.
+- Move slow I/O out of critical sections if contracts permit.
+- Reduce shared mutable state or lock hold duration.
+- Do not rewrite `synchronized` into complex lock-free code without measurements.
 
-Trên Java 27, **JEP 491** đã thay đổi hiện tượng virtual-thread pinning do synchronized từ JDK 24; đừng tối ưu theo những giả định cũ về pinning mà không kiểm tra runtime hiện tại.
+In Java 27, **JEP 491** changed virtual-thread pinning behavior for `synchronized` back in JDK 24; do not optimize based on outdated pinning assumptions without checking your current runtime.
 
-## 10. Allocation: tạo object nhiều không đồng nghĩa memory leak
+## 10. Allocation: High Object Creation Does Not Equal a Memory Leak
 
-**Allocation rate** là lượng object mới được cấp phát trong một đơn vị thời gian; **retained heap** là lượng bộ nhớ vẫn còn reachable.
+**Allocation rate** is the rate at which new objects are allocated; **retained heap** is the memory that remains reachable.
 
-| Trạng thái | Ý nghĩa |
+| State | Interpretation |
 |---|---|
-| Allocation cao, live heap ổn định | Nhiều object ngắn hạn; có thể tăng tải cho GC |
-| Allocation thấp, live heap tăng | Có thể dữ liệu bị giữ lại lâu; cần phân tích retention |
-| Allocation cao, live heap tăng | Vừa cấp phát nhiều vừa giữ nhiều; cần xem từng nguồn |
-| Heap thấp nhưng RSS tăng | Có thể là native/direct memory, thread stacks hoặc phần khác |
+| High allocation, stable live heap | Many short-lived objects; may add GC load |
+| Low allocation, rising live heap | Data likely retained long-term; investigate retention |
+| High allocation, rising live heap | Both heavy churn and retention; inspect both |
+| Low heap, rising RSS | Likely native/direct memory, thread stacks, or off-heap regions |
 
-Một JVM có thể cấp phát nhiều đối tượng ngắn hạn rất hiệu quả. **Mục tiêu không phải đưa allocation về 0**, mà là giảm allocation không cần thiết nếu nó đang gây CPU/GC/latency đáng kể.
+The JVM allocates short-lived objects very efficiently. **The goal is not zero allocation**, but trimming unnecessary allocation when it measurably hurts CPU, GC, or latency.
 
-### 10.1. Đơn vị đo nên dùng
+### 10.1. Units to track
 
-- **bytes/request**: đã cấp phát bao nhiêu byte cho mỗi yêu cầu?
-- **MB/s hoặc GB/s**: tốc độ cấp phát trong thời gian ổn định.
-- **top allocating types / stacks**: nơi tạo object.
-- **post-GC occupancy**: lượng dữ liệu còn sống sau GC.
-- **GC pause distribution**: thời gian ngừng ứng dụng.
-- **GC CPU time**: phần CPU dành cho GC.
+- **bytes/request:** how many bytes are allocated per request?
+- **MB/s or GB/s:** allocation rate during steady state.
+- **top allocating types / stacks:** where objects are created.
+- **post-GC occupancy:** how much data survives GC.
+- **GC pause distribution:** application stop times.
+- **GC CPU time:** fraction of CPU spent on GC.
 
-Ví dụ, nếu một service thực sự cấp phát trung bình **2 MB/request** và xử lý **500 request/s**, tổng allocation có thể xấp xỉ **1 GB/s**. Điều này **không** đồng nghĩa heap phải tăng 1 GB mỗi giây, vì GC có thể thu hồi các đối tượng ngắn hạn.
+For example, if a service averages **2 MB/request** at **500 requests/s**, total allocation is roughly **1 GB/s**. That does **not** mean the heap grows by 1 GB every second, because GC reclaims short-lived objects.
 
-### 10.2. Những nguồn cấp phát thường gặp
+### 10.2. Common allocation sources
 
-- Tạo **String** và **byte[]** qua chuyển đổi encoding lặp lại.
-- Tạo collection trung gian cho mỗi record.
-- Chia chuỗi/regex không cần thiết trong hot loop.
-- Boxing primitive vào wrapper không cần thiết trong dữ liệu lớn.
-- Lặp lại parse hoặc serialize cùng dữ liệu.
-- Tạo response body trong RAM khi có thể streaming.
-- Tạo exception/stack trace trong một đường nóng mà lỗi đã trở thành điều kiện thường xuyên.
+- Creating **`String`** and **`byte[]`** via repeated encoding conversions.
+- Allocating intermediate collections per record.
+- Unnecessary string splitting or regex compilation inside hot loops.
+- Boxing primitives into wrapper objects across large datasets.
+- Repeatedly parsing or serializing identical payloads.
+- Materializing entire response bodies in RAM when streaming works.
+- Constructing exceptions and stack traces on hot paths where errors occur routinely.
 
-**Không có quy tắc cấm String, Stream hoặc Optional.** Chúng thường làm code tốt hơn; chỉ thay đổi nếu profile cho thấy chi phí đáng kể trên workload của bạn.
+**There is no rule banning `String`, `Stream`, or `Optional`.** They often make code cleaner; change them only when profiles show a meaningful cost on your workload.
 
-## 11. Tối ưu allocation có chọn lọc
+## 11. Selective Allocation Optimization
 
-### 11.1. Tránh tạo cả cây dữ liệu khi chỉ cần tính tổng
+### 11.1. Avoid materializing entire structures just to get a size
 
-Giả sử mỗi request chỉ cần tổng số byte của dữ liệu đã đọc.
+Suppose a request only needs the total byte size of a file.
 
-Cách có thể gây memory pressure:
+An approach that creates memory pressure:
 
 ~~~java
 byte[] allBytes = java.nio.file.Files.readAllBytes(path);
@@ -619,20 +619,20 @@ byte[] allBytes = java.nio.file.Files.readAllBytes(path);
 long size = allBytes.length;
 ~~~
 
-Nếu file cực lớn, **readAllBytes** có thể cấp phát một mảng lớn trong heap. Khi chỉ cần kích thước file:
+For huge files, **`readAllBytes`** allocates a massive heap array. When only the file size is needed:
 
 ~~~java
 long size = java.nio.file.Files.size(path);
 ~~~
 
-Hai cách có **ngữ nghĩa khác nhau**:
+These two have **different semantics**:
 
-- **Files.size** trả metadata kích thước theo filesystem tại thời điểm gọi; không kiểm tra nội dung và có thể thay đổi nếu file được ghi đồng thời.
-- **readAllBytes** đọc nội dung file vào RAM; phù hợp khi thực sự cần xử lý toàn bộ byte.
+- **`Files.size`** returns filesystem size metadata at call time; it does not inspect contents and can race with concurrent writers.
+- **`readAllBytes`** loads file contents into RAM; use it when you actually need to process all bytes.
 
-Không thay thế máy móc nếu nghiệp vụ yêu cầu đọc và xác minh nội dung. Đây là ví dụ về **giảm công việc không cần thiết**, không phải mẹo cú pháp.
+Do not swap blindly if business logic requires reading and validating contents. This illustrates **eliminating unnecessary work**, not a syntax trick.
 
-### 11.2. Giảm boxing trong đường dữ liệu lớn
+### 11.2. Reducing boxing on large data paths
 
 ~~~java
 long total = 0;
@@ -642,13 +642,13 @@ for (int i = 0; i < values.length; i++) {
 }
 ~~~
 
-Với **values** là **int[]**, vòng lặp dùng primitive trực tiếp; nếu đổi thành **List<Integer>**, chương trình có thể thêm chi phí boxing/unboxing và object representation.
+With **`values`** as **`int[]`**, the loop operates directly on primitives; using **`List<Integer>`** adds boxing/unboxing and object overhead.
 
-Đừng tự thay mọi collection thành mảng. Hãy đo throughput, allocation và complexity của API trước.
+Do not blindly turn every collection into a raw array. Measure throughput, allocation, and API complexity first.
 
-### 11.3. Tái sử dụng buffer có trách nhiệm
+### 11.3. Reusing buffers responsibly
 
-Tái sử dụng một byte buffer trong một vòng đọc tuần tự có thể giảm cấp phát so với tạo một buffer mới mỗi lần đọc:
+Reusing a single byte buffer in a sequential read loop avoids allocating a fresh buffer on every read:
 
 ~~~java
 byte[] buffer = new byte[64 * 1024];
@@ -660,147 +660,147 @@ while ((read = input.read(buffer)) != -1) {
 }
 ~~~
 
-**input** và **output** phải là stream đã được mở/quản lý trong phạm vi thích hợp. Ví dụ không tự bảo đảm thread-safety nếu buffer bị chia sẻ qua nhiều request.
+**`input`** and **`output`** must be streams opened and managed in the proper scope. This does not make a buffer thread-safe if shared across concurrent requests.
 
-Không đặt một **static mutable buffer** dùng chung nhiều thread mà không có hợp đồng đồng bộ; giảm allocation nhưng gây race và sai dữ liệu là thất bại.
+Never share a **static mutable buffer** across threads without a synchronization contract; cutting allocations at the cost of data races and corruption is a failure.
 
-### 11.4. Khi nào allocation thấp hơn lại tệ hơn?
+### 11.4. When can lower allocation perform worse?
 
-Một custom object pool có thể giảm allocation nhưng tăng:
+A custom object pool may reduce allocations while increasing:
 
-- Số live objects và old-generation occupancy.
+- Live object count and old-generation occupancy.
 - Lock contention.
-- Thời gian reset và nguy cơ dùng lại object còn trạng thái cũ.
-- Rủi ro bảo mật khi dữ liệu request trước còn trong buffer.
+- Reset overhead and bugs from stale object state.
+- Security risks if prior request data lingers in pooled buffers.
 
-Với các object Java nhỏ, JVM/GC hiện đại thường xử lý tốt; object pooling không phải lời khuyên mặc định. Chỉ áp dụng nếu **đã đo**, có chủ sở hữu rõ ràng và kiểm thử đầy đủ.
+Modern JVM/GCs handle small Java objects well; object pooling is not a default recommendation. Use it only when **measured**, with clear ownership and thorough testing.
 
-## 12. GC: đọc kết quả đo trước khi chỉnh collector
+## 12. GC: Read Measurements Before Tuning the Collector
 
-Unified Logging là cơ chế logging JVM hiện hành; không dùng các cờ GC logging đời cũ làm hướng dẫn mặc định.
+Unified Logging is the current JVM logging mechanism; do not use obsolete GC logging flags as default advice.
 
 ~~~bash
 java -Xlog:gc*:file=gc.log:time,uptime,level,tags MyApplication
 ~~~
 
-Có thể giới hạn file rotation:
+You can bound output via log rotation:
 
 ~~~bash
 java -Xlog:gc*:file=gc.log:time,uptime,level,tags:filecount=5,filesize=20M MyApplication
 ~~~
 
-Kiểm tra những tag/level JVM đang hỗ trợ:
+Check which tags/levels your JVM supports:
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-### 12.1. Đọc một GC log cần chú ý gì?
+### 12.1. What to examine in a GC log
 
-- Heap sử dụng trước và sau GC, có xu hướng ổn định hay tăng.
-- Lịch sử pauses, phân bố các pause dài, không chỉ trung bình.
-- GC diễn ra thường xuyên vì allocation rate cao hay do heap quá nhỏ.
-- GC sử dụng bao nhiêu CPU trong điều kiện tải.
-- Có các sự kiện bất thường như allocation failure, humongous allocations hoặc promotion pressure không.
-- Dữ liệu sau GC tăng liên tục có tương quan với cache/retention không.
+- Pre- and post-GC heap usage: flat or climbing?
+- Pause history and tail pause distribution, not just averages.
+- Is GC running often because allocation rate is high or because heap is too small?
+- How much CPU does GC consume under load?
+- Are there anomalies like allocation failures, humongous allocations, or promotion pressure?
+- Does rising post-GC occupancy correlate with caches or retention?
 
-**GC logs không tự chứng minh object nào bị giữ sống**. Nếu nghi memory leak, cần heap histogram, heap dump hoặc phân tích paths to GC roots.
+**GC logs cannot identify which objects are kept alive.** If you suspect a memory leak, inspect class histograms, heap dumps, or paths to GC roots.
 
-### 12.2. Khi nào nên chỉnh -Xmx hoặc collector?
+### 12.2. When should you tune `-Xmx` or the collector?
 
-Chỉ sau khi có baseline và biết nguyên nhân. Ví dụ:
+Only after capturing a baseline and identifying the cause. For example:
 
-- Heap quá nhỏ so với live set thực tế có thể gây GC thường xuyên.
-- Heap quá lớn có thể khiến memory budget của container vượt khả năng.
-- Collector được chọn có trade-off về throughput, pauses và tài nguyên CPU.
-- Concurrent collector có thể giảm pause nhưng tiêu tài nguyên concurrent đáng kể.
+- A heap too small for the true live set triggers excessive GC.
+- A heap too large can breach container memory budgets.
+- Different collectors trade off throughput, pause times, and CPU overhead.
+- Concurrent collectors can cut pauses while consuming significant concurrent CPU.
 
-Các lựa chọn GC hiện hành như **G1**, **ZGC** hoặc **Shenandoah** (tùy bản phân phối/JVM) có đặc tính khác nhau. Không khẳng định một collector luôn tốt nhất cho mọi ứng dụng Java 27.
+Modern options such as **G1**, **ZGC**, or **Shenandoah** (depending on JDK build/distribution) have distinct profiles. Never declare one collector universally optimal for all Java 27 applications.
 
-**Không đổi collector, heap size và đồng thời thay code trong cùng một phép thử**: bạn sẽ không biết yếu tố nào tạo ra kết quả.
+**Never change collector, heap size, and application code in the same test**: you will not know which change caused the outcome.
 
-## 13. Phân biệt allocation cao và retention leak
+## 13. Distinguishing High Allocation from Retention Leaks
 
-Khi heap sau nhiều lần GC cứ tăng:
+When post-GC heap keeps growing across cycles:
 
-1. Xác nhận mức tải/working set không tăng tương ứng.
-2. Xem class histogram và top growing types.
-3. Khi được phép, chụp heap dump trong môi trường bảo mật.
-4. Phân tích đường giữ **GC roots → đối tượng lớn**.
-5. Xem static caches, listeners, ThreadLocal, Futures, queues, classloaders.
-6. Sửa vòng đời/eviction, đo lại post-GC heap và p99.
+1. Confirm traffic or working-set data has not grown proportionally.
+2. Inspect class histograms and top growing types.
+3. When authorized, take a heap dump in a secure environment.
+4. Trace retaining paths (**GC roots → large objects**).
+5. Check static caches, listeners, `ThreadLocal`s, `Future`s, queues, and class loaders.
+6. Fix lifecycles/eviction, then re-measure post-GC heap and p99.
 
-Ví dụ lệnh chẩn đoán:
+Example diagnostic commands:
 
 ~~~bash
 jcmd <pid> GC.heap_info
 jcmd <pid> GC.class_histogram
 ~~~
 
-Trong trường hợp điều tra chuyên sâu:
+For deeper investigation:
 
 ~~~bash
 jcmd <pid> GC.heap_dump heap.hprof
 ~~~
 
-**Cảnh báo:** heap dump có thể gây pause, tiêu tốn đĩa và chứa **token, mật khẩu, dữ liệu cá nhân**. Không chạy trên hệ thống production khi chưa có quyền, kế hoạch bảo mật và đánh giá tác động. Một số diagnostic commands có thể có chi phí rất cao so với JFR lấy mẫu.
+**Warning:** heap dumps can cause pauses, consume disk, and contain **tokens, passwords, and personal data**. Never run them on production without authorization, security planning, and impact assessment. Some diagnostic commands carry far higher cost than sampled JFR recordings.
 
-## 14. Native memory không nằm hoàn toàn trong heap
+## 14. Native Memory Does Not Live Entirely in the Heap
 
-Một JVM có thể có:
+A JVM process includes:
 
 - Java heap.
 - Metaspace/class metadata.
 - JIT code cache.
-- Thread stacks và cấu trúc runtime.
+- Thread stacks and runtime structures.
 - Direct buffers/native allocations.
 - Memory-mapped regions.
-- Các thư viện JNI/foreign code.
+- JNI/foreign-code libraries.
 
-Vì vậy **RSS** của tiến trình có thể cao hơn **-Xmx**. Không kết luận leak Java heap chỉ từ RSS.
+Hence process **RSS** can exceed **`-Xmx`**. Never diagnose a Java heap leak from RSS alone.
 
 ### 14.1. Native Memory Tracking
 
-Để theo dõi phần bộ nhớ native mà **HotSpot JVM tự quản lý**, bật khi khởi động:
+To inspect native memory **managed by HotSpot JVM itself**, enable NMT at startup:
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary MyApplication
 ~~~
 
-Sau khi JVM chạy:
+Once the JVM is running:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary
 jcmd <pid> VM.native_memory baseline
 ~~~
 
-Chạy workload một khoảng thời gian rồi:
+Run the workload for an interval, then:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary.diff
 ~~~
 
-**NMT phải được bật từ khi JVM khởi động**; không có cơ chế đơn giản để bật lại đầy đủ cho một tiến trình đã khởi động mà không bật NMT.
+**NMT must be enabled at JVM startup**; there is no simple way to turn full tracking on after launch.
 
-NMT có overhead hiệu năng và bộ nhớ, nên cân nhắc trước khi bật ở production. Nó **không theo dõi mọi native allocation do thư viện bên ngoài/JNI tự thực hiện**, do đó vẫn cần công cụ cấp OS hoặc chuyên dụng nếu nghi leak nằm ngoài JVM.
+NMT carries performance and memory overhead, so weigh carefully before enabling in production. It **does not track native allocations made directly by third-party/JNI libraries**, so OS or native tools are still needed if leaks live outside the JVM.
 
-## 15. I/O-bound: đo nơi chờ trước khi thêm thread
+## 15. I/O-Bound Work: Measure Wait Locations Before Adding Threads
 
-Một request có thể bị giới hạn bởi:
+A request may be bottlenecked by:
 
-- Đợi lấy connection từ database pool.
-- Truy vấn database thực thi chậm.
-- Network RTT, DNS, TLS handshake.
-- Đợi server HTTP khác xử lý.
-- Đọc file trên volume chậm hoặc shared filesystem.
-- Serialization/deserialization sau khi nhận dữ liệu.
-- Queue chờ vì concurrency limit của service.
+- Waiting for a connection from a database pool.
+- Slow database query execution.
+- Network RTT, DNS, or TLS handshakes.
+- Waiting on an upstream/downstream HTTP server.
+- Reading files on slow volumes or shared filesystems.
+- Serialization/deserialization after receiving data.
+- Queuing behind a service concurrency limit.
 
-Các nguyên nhân đó cần **giải pháp khác nhau**. Thêm 1.000 virtual threads có thể giúp chi phí chờ rẻ hơn về mặt thread nhưng không làm database chạy nhanh hơn hoặc tăng số kết nối có sẵn.
+Each cause requires a **different remedy**. Spawning 1,000 virtual threads makes waiting cheaper per thread, yet does not speed up the database or increase available connections.
 
-### 15.1. Chia thời gian request thành các stage
+### 15.1. Breaking request time into stages
 
-Ví dụ:
+Example:
 
 ~~~text
 Total:                  450 ms
@@ -811,46 +811,46 @@ Total:                  450 ms
 - Other:                 15 ms
 ~~~
 
-Các số chỉ là **giả định minh họa**.
+These numbers are **illustrative placeholders**.
 
-Nếu chi phí chờ connection là **180 ms**, tối ưu đoạn parse **70 ms** tới mức không tốn CPU cũng chỉ tiết kiệm tối đa khoảng 70 ms trong trường hợp đơn giản. Quan trọng hơn, vấn đề trước mắt có thể là capacity/queue ở connection pool.
+If acquiring a connection takes **180 ms**, optimizing the **70 ms** parse step down to zero CPU saves at most ~70 ms in a simple sequential flow. More importantly, the immediate issue may be connection pool capacity or queuing.
 
-### 15.2. Dùng tracing và metric theo stage
+### 15.2. Using per-stage tracing and metrics
 
-Khi đo:
+When instrumenting:
 
-- Ghi **request-id/trace-id** để nối các span.
-- Ghi thời gian **acquire connection** riêng với thời gian **execute query**.
-- Với HTTP, tách lỗi DNS/connect/TLS/first byte/receive body nếu công cụ hỗ trợ.
-- Ghi status, timeout, số retry và kích thước body.
-- Phân biệt thời gian queue tại client với thời gian server xử lý.
-- Không log body, token hoặc query parameter nhạy cảm chỉ để phục vụ tracing.
+- Propagate **`request-id`/`trace-id`** to correlate spans.
+- Time **connection acquisition** separately from **query execution**.
+- For HTTP, separate DNS/connect/TLS/time-to-first-byte/body-receive when supported by your client.
+- Record status codes, timeouts, retry counts, and payload sizes.
+- Distinguish client-side queuing time from server processing time.
+- Never log sensitive bodies, tokens, or query parameters solely for tracing.
 
-Nếu một HTTP client có connection pooling, thời gian chờ lấy connection có thể là nút thắt ngay cả khi endpoint đáp ứng nhanh khi được gọi.
+With pooled HTTP clients, waiting for a pooled connection can be the real bottleneck even when the remote endpoint responds quickly once called.
 
-## 16. Tối ưu I/O: giảm công việc thay vì chỉ tăng concurrency
+## 16. Optimizing I/O: Reduce Work Instead of Just Raising Concurrency
 
-Một số thay đổi có thể mang lại lợi ích, nhưng đều cần đo:
+Changes that can help, each requiring measurement:
 
-| Nguyên nhân đo được | Thử thay đổi | Chỉ số xác minh |
+| Measured cause | Candidate change | Verification metrics |
 |---|---|---|
-| DB N+1 queries | Batch hoặc query phù hợp hơn | Số query/request, DB time, p95 |
-| Payload HTTP quá lớn | Phân trang, projection hoặc nén theo hợp đồng | Bytes/request, CPU encode/decode, latency |
-| Đọc file lớn vào RAM | Stream với buffer có giới hạn | Peak heap, allocation, throughput |
-| Mở kết nối liên tục | Dùng lại **HttpClient**/connection pool phù hợp | Handshake count, connection latency |
-| Too many concurrent DB calls | Giới hạn in-flight bằng pool/semaphore | Queue wait, timeout, DB saturation |
-| Ghi log đồng bộ quá nhiều | Điều chỉnh log level/batch an toàn | Disk I/O, CPU, dropped logs |
-| Retry storm | Backoff, jitter, circuit breaking theo hợp đồng | Retry rate, error rate, downstream load |
-| Băng thông nghẽn | Giảm payload, đặt cache phù hợp | Network bytes, throughput |
-| Đọc file tuần tự tốn syscalls | Buffer hoặc API copy thích hợp | File read count, IO latency |
+| DB N+1 queries | Batching or consolidated queries | Queries/request, DB time, p95 |
+| Oversized HTTP payloads | Pagination, field projection, or agreed compression | Bytes/request, encode/decode CPU, latency |
+| Reading huge files into RAM | Stream with bounded buffers | Peak heap, allocations, throughput |
+| Repeatedly opening connections | Reuse **`HttpClient`** / proper connection pools | Handshake count, connection latency |
+| Too many concurrent DB calls | Bound in-flight calls via pools/semaphores | Queue wait, timeouts, DB saturation |
+| Excessive synchronous logging | Adjust log levels/safe batching | Disk I/O, CPU, dropped logs |
+| Retry storms | Backoff, jitter, circuit breaking per contract | Retry rate, error rate, downstream load |
+| Saturated bandwidth | Trim payloads, apply appropriate caching | Network bytes, throughput |
+| Sequential file reads with excessive syscalls | Proper buffering or copy APIs | File read count, I/O latency |
 
-**Không mặc định batching, compression hay caching luôn giảm latency**. Compression tăng CPU; batch lớn làm tăng thời gian chờ gom dữ liệu; cache có nguy cơ stale và tốn bộ nhớ.
+**Do not assume batching, compression, or caching always cuts latency.** Compression costs CPU; large batches increase wait time while accumulating items; caches introduce staleness risk and memory consumption.
 
-## 17. Ví dụ streaming file và đo thời gian thực tế
+## 17. Example: Streaming a File and Measuring Real Elapsed Time
 
-Nếu chỉ cần tính checksum SHA-256 của một file lớn, không cần đọc toàn bộ file vào một mảng byte.
+To compute the SHA-256 checksum of a large file, you do not need to read the entire file into a single `byte[]`.
 
-Tạo **StreamingDigestDemo.java**:
+Create **`StreamingDigestDemo.java`**:
 
 ~~~java
 import java.io.InputStream;
@@ -900,57 +900,57 @@ public class StreamingDigestDemo {
 }
 ~~~
 
-Chạy trên file **do bạn kiểm soát**:
+Run on a file **you control**:
 
 ~~~bash
 javac StreamingDigestDemo.java
 java StreamingDigestDemo data.bin
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Buffer sử dụng có kích thước cố định.
-- Không cần tạo mảng chứa toàn bộ file.
-- Có thể chạy trên file lớn mà không tương ứng tăng heap theo dung lượng file.
-- Có kết quả SHA-256 để đối chiếu tính đúng sau thay đổi.
+- Uses a fixed-size buffer.
+- Never allocates an array holding the entire file.
+- Processes huge files without scaling heap proportionally to file size.
+- Outputs the SHA-256 digest to verify correctness after changes.
 
-**Giới hạn của phép đo:** thời gian đo gồm cả đọc file và tính digest; OS page cache, loại ổ đĩa, trạng thái cache và mã hóa checksum ảnh hưởng mạnh. Không được kết luận một loại I/O nhanh hơn từ một lần chạy lệnh.
+**Measurement limits:** elapsed time includes both disk reads and digest hashing; OS page cache, drive speed, cache warmth, and crypto acceleration strongly influence timings. Never declare one I/O approach faster from a single run.
 
-### 17.1. Khi nào nên dùng Files.readAllBytes?
+### 17.1. When is `Files.readAllBytes` appropriate?
 
-Nếu file nhỏ, toàn bộ nội dung cần xử lý nhiều lần và điều kiện bộ nhớ được bảo đảm, **Files.readAllBytes** có thể đơn giản và phù hợp hơn.
+If files are small, their full contents must be processed repeatedly, and memory constraints are guaranteed, **`Files.readAllBytes`** can be simpler and well suited.
 
-Chọn streaming vì **giới hạn memory footprint / tăng khả năng xử lý file lớn**, không vì giả định streaming luôn nhanh hơn trong mọi workload.
+Choose streaming to **bound memory footprint and handle large files**, not under the assumption that streaming is always faster across every workload.
 
-## 18. Little's Law và giới hạn đồng thời
+## 18. Little's Law and Concurrency Bounds
 
-Một hệ thống ổn định có quan hệ gần đúng:
+A stable system obeys the approximate relation:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- **L**: số request trung bình đang ở trong hệ thống.
-- **λ**: throughput (request/giây).
-- **W**: thời gian trung bình một request ở trong hệ thống (giây).
+- **L**: average number of requests currently in the system.
+- **λ**: throughput (requests/second).
+- **W**: average time a request stays in the system (seconds).
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-Throughput ổn định:    400 request/s
-Thời gian trung bình:  0,25 s
-Số request đang bay:   400 × 0,25 = 100
+Steady-state throughput: 400 requests/s
+Average residence time:  0.25 s
+In-flight requests:      400 × 0.25 = 100
 ~~~
 
-Nếu latency tăng từ **0,25 s** lên **1 s** tại cùng throughput, số request in-flight trung bình tăng tới **400**. Điều này có thể tăng bộ nhớ giữ request state, queue length và áp lực lên connection pool.
+If latency climbs from **0.25 s** to **1 s** at the same throughput, average in-flight requests rise to **400**. That increases memory holding request state, queue lengths, and pressure on connection pools.
 
-**Little's Law không bảo đảm** cứ mở 400 threads là đạt 400 request/s; nó mô tả một quan hệ trung bình của hệ thống ổn định.
+**Little's Law does not guarantee** that opening 400 threads yields 400 requests/s; it describes an average identity for stable systems.
 
-### 18.1. Semaphore và concurrency limit
+### 18.1. `Semaphore` and concurrency limits
 
-Với một dịch vụ ngoài có capacity hữu hạn:
+For an external service with finite capacity:
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -969,25 +969,25 @@ final class LimitedRemoteClient {
     }
 
     private String performRemoteCall() {
-        // Thay bằng HTTP/JDBC call đồng bộ thực tế.
+        // Replace with real synchronous HTTP/JDBC call.
         return "OK";
     }
 }
 ~~~
 
-**Semaphore(20)** chỉ minh họa giới hạn, không phải con số chuẩn cho mọi hệ thống. Mức tối ưu phải dựa vào số liệu: throughput, queue wait, error/timeout và tải phía downstream.
+**`Semaphore(20)`** illustrates a bound, not a universal magic number. Tune limits based on throughput, queue wait, error/timeout rates, and downstream saturation.
 
-### 18.2. Virtual threads và CPU bound
+### 18.2. Virtual threads and CPU-bound tasks
 
-Virtual threads rất phù hợp cho nhiều lời gọi blocking I/O trên Java 27. Nhưng chúng không tạo thêm lõi CPU. Nếu nhiều tác vụ đang tính toán liên tục, throughput vẫn bị giới hạn bởi CPU và mức contention.
+Virtual threads excel at large numbers of blocking I/O calls in Java 27. However, they do not add CPU cores. When tasks compute continuously, throughput remains capped by CPU capacity and contention.
 
-Khi I/O là bottleneck, tăng khả năng concurrent waits có thể có ích cho tới khi downstream bão hòa. Khi CPU là bottleneck, tăng virtual threads thường không giải quyết nguyên nhân.
+When I/O is the bottleneck, higher wait concurrency helps until downstream saturates. When CPU is the bottleneck, adding virtual threads will not fix it.
 
-## 19. Dùng JFR custom events để đo pha nghiệp vụ
+## 19. Using Custom JFR Events to Time Business Phases
 
-Các sự kiện JFR tích hợp cho biết hoạt động JVM, nhưng ứng dụng có thể bổ sung **custom event** để nối thông tin với tên pha nghiệp vụ.
+Built-in JFR events show JVM activity, while applications can add **custom events** to attach business phase names.
 
-Ví dụ độc lập **JfrPhaseDemo.java**:
+Standalone example **`JfrPhaseDemo.java`**:
 
 ~~~java
 import jdk.jfr.Event;
@@ -1037,53 +1037,53 @@ public class JfrPhaseDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac JfrPhaseDemo.java
 java -XX:StartFlightRecording=filename=demo.jfr,settings=profile,dumponexit=true JfrPhaseDemo
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 jfr summary demo.jfr
 jfr print --events demo.BusinessPhase demo.jfr
 ~~~
 
-Lưu ý:
+Notes:
 
-- **@Name("demo.BusinessPhase")** xác định tên sự kiện.
-- **begin/commit** bao lấy pha cần đo, không yêu cầu in log từng iteration.
-- Sự kiện cần được **enable** trong cấu hình JFR; threshold/sampling và độ ngắn của chương trình có thể ảnh hưởng file kết quả.
-- Đây là ví dụ tính toán, không mô tả một luồng CPU thực tế của sản phẩm.
-- Khi dùng module Java riêng, có thể phải thêm **requires jdk.jfr** trong module descriptor do project của bạn quản lý.
+- **`@Name("demo.BusinessPhase")`** defines the event name.
+- **`begin`/`commit`** bracket the measured phase without printing logs on every iteration.
+- The event must be **enabled** in JFR configuration; thresholds, sampling, and short program runtimes affect the recorded file.
+- This is a compute example, not a model of a real production CPU flow.
+- In modular Java projects, you may need **`requires jdk.jfr`** in your project's module descriptor.
 
-**Không gắn giá trị nhạy cảm** như token, mật khẩu, dữ liệu khách hàng vào field của JFR event.
+**Never put sensitive values** such as tokens, passwords, or customer data into JFR event fields.
 
-## 20. JMH: benchmark method không phải tự viết vòng lặp đo
+## 20. JMH: Benchmarking Methods Without Writing Ad-Hoc Timing Loops
 
-Khi muốn trả lời câu hỏi hẹp như:
+To answer narrow questions such as:
 
-> **HashSet.contains có nhanh hơn List.contains với 10.000 key và 1.000 query không?**
+> **Is `HashSet.contains` faster than `List.contains` for 10,000 keys and 1,000 queries?**
 
-một vòng **System.nanoTime()** quanh method thường không đủ đáng tin do:
+a **`System.nanoTime()`** loop around a method is usually untrustworthy due to:
 
-- JIT compilation và warmup.
+- JIT compilation and warm-up.
 - Dead-code elimination.
 - Constant folding.
-- Escape analysis và allocation elimination.
-- Tác động của GC.
-- CPU frequency scaling hoặc tải nền.
-- Thứ tự chạy phiên bản A/B.
+- Escape analysis and scalar replacement.
+- GC interference.
+- CPU frequency scaling or background load.
+- Execution ordering effects between A and B.
 
-**JMH (Java Microbenchmark Harness)** của OpenJDK được thiết kế cho benchmark mức method, có warmup, iterations, forks và cách tiêu thụ kết quả hợp lý.
+OpenJDK's **JMH (Java Microbenchmark Harness)** is built for method-level benchmarking with warm-up, iterations, forks, and proper result consumption.
 
-**JMH không nằm sẵn trong module java.base hay bản cài JDK.** Muốn chạy code có annotation **org.openjdk.jmh.annotations**, dự án phải cấu hình dependency và annotation processor JMH phù hợp.
+**JMH is not included in `java.base` or the JDK installation.** To compile code using **`org.openjdk.jmh.annotations`**, configure JMH dependencies and its annotation processor in your build.
 
-### 20.1. Ví dụ benchmark JMH
+### 20.1. JMH benchmark example
 
-Đoạn sau là **mẫu JMH**, không phải file Java có thể chạy bằng **javac** đơn lẻ khi chưa thêm dependency:
+The snippet below is a **JMH template**, not a standalone Java file runnable directly with **`javac`** without adding JMH dependencies:
 
 ~~~java
 import java.util.ArrayList;
@@ -1129,114 +1129,114 @@ public class MembershipBenchmark {
 }
 ~~~
 
-Điểm học thuật quan trọng:
+Key takeaways:
 
-- **@Param** cho nhiều kích thước input.
-- **@Setup(Level.Trial)** đặt việc tạo dữ liệu ngoài đoạn cần đo.
-- **@Benchmark** là hai phép kiểm tra membership.
-- Return value là kết quả có thể được JMH tiêu thụ, tránh phép đo bị bỏ vì kết quả không được dùng.
-- Nếu bài toán production xây lại set ở mỗi request, cần **đo chi phí build set** trong một benchmark hoặc phép đo khác, chứ không chỉ benchmark contains.
-- Một benchmark cho **một needle cố định** không đại diện mọi tỷ lệ hit/miss hay phân bố truy vấn. Hãy mở rộng dữ liệu đầu vào theo workload thật.
+- **`@Param`** sweeps multiple input sizes.
+- **`@Setup(Level.Trial)`** keeps dataset construction out of timed code.
+- **`@Benchmark`** defines the two membership checks.
+- Returning the `boolean` lets JMH consume the result so the JIT cannot discard the lookup.
+- If production rebuilds the set on every request, **measure set construction cost** in a separate benchmark or combined workflow rather than benchmarking `contains` alone.
+- Testing only **one fixed `needle`** does not represent real hit/miss ratios or query distributions. Broaden inputs to match reality.
 
-### 20.2. Không dùng microbenchmark thay cho load test
+### 20.2. Never substitute microbenchmarks for load tests
 
-Một tối ưu method nhanh hơn 20% không có nghĩa API nhanh hơn 20%. Nếu method chỉ chiếm 5% tổng request time, lợi ích end-to-end có thể rất nhỏ.
+A 20% faster method does not mean a 20% faster API. If that method accounts for 5% of total request time, end-to-end improvement will be tiny.
 
-Vì vậy, workflow hợp lý:
+Therefore, follow this workflow:
 
-1. **JFR/tracing** chỉ ra method quan trọng.
-2. **JMH** trả lời câu hỏi vi mô về cách triển khai.
-3. **Load test end-to-end** xác minh kết quả với dependency và concurrency thực tế.
-4. **Production metrics** theo dõi sau rollout.
+1. **JFR/tracing** identifies impactful methods.
+2. **JMH** answers micro-level implementation questions.
+3. **End-to-end load tests** verify results under real dependencies and concurrency.
+4. **Production metrics** monitor behavior after rollout.
 
-## 21. Amdahl's Law: giới hạn lợi ích tối ưu cục bộ
+## 21. Amdahl's Law: Limits of Local Optimization
 
-Nếu một phần chiếm tỉ lệ **p** trong thời gian xử lý, và làm phần đó nhanh hơn **s** lần, tốc độ tối đa tổng thể theo mô hình đơn giản là:
+If a component represents fraction **p** of total processing time and you speed it up by factor **s**, the simple theoretical maximum overall speedup is:
 
 \[
 \text{Speedup} = \frac{1}{(1-p)+p/s}
 \]
 
-Ví dụ, **parse JSON** chiếm **20%** thời gian request (p = 0,2), và ta làm phần này nhanh gấp đôi (s = 2):
+For instance, if **JSON parsing** takes **20%** of request time (p = 0.2) and you double its speed (s = 2):
 
 \[
-\text{Speedup} = \frac{1}{0,8 + 0,1}
-\approx 1,11
+\text{Speedup} = \frac{1}{0.8 + 0.1}
+\approx 1.11
 \]
 
-Tức tổng thể chỉ nhanh khoảng **11%**, không phải 100%.
+Overall speedup is only about **11%**, not 100%.
 
-Đây là mô hình đơn giản khi tỷ lệ phần việc ổn định và không có hiệu ứng queueing. Với hệ thống server chịu tải, giảm thời gian giữ một tài nguyên bão hòa có thể có tác động **phi tuyến** lên queue wait và p99. Hãy đo end-to-end thay vì dùng Amdahl như con số dự đoán chắc chắn.
+This simplified model assumes stable work proportions without queuing effects. In loaded servers, shortening hold time on a saturated resource can have **nonlinear** effects on queue wait and p99. Measure end-to-end instead of treating Amdahl's Law as an exact prediction.
 
-## 22. Đo và so sánh A/B đúng cách
+## 22. Running Valid A/B Comparisons
 
-Một thay đổi đáng tin cậy cần:
+Reliable comparisons require:
 
-### 22.1. Giữ biến thử nghiệm ổn định
+### 22.1. Hold experimental variables steady
 
-- Cùng JDK/JVM flags/GC/memory quota.
-- Cùng máy hoặc môi trường đối chứng tương đương.
-- Cùng traffic mix, data size, DB state trong phạm vi có thể.
-- Cùng warmup và thời gian steady-state.
-- Không đồng thời thay cache, connection pool, collector và thuật toán.
-- Chạy lặp nhiều lần, không chỉ một kết quả đẹp nhất.
+- Same JDK, JVM flags, GC, and memory quota.
+- Same hardware or equivalent controlled test environment.
+- Same traffic mix, data sizes, and DB state as far as possible.
+- Same warm-up and steady-state durations.
+- Never change cache, connection pool, collector, and algorithm simultaneously.
+- Repeat runs multiple times rather than cherry-picking the best run.
 
-### 22.2. Tránh thứ tự A rồi B luôn cố định
+### 22.2. Avoid always running A then B in fixed order
 
-Nếu A chạy lúc CPU mát và B chạy lúc máy chịu tải lớn, bạn có thể kết luận sai. Đổi thứ tự hoặc xen kẽ các lượt đo khi thích hợp, đồng thời giữ isolation cần thiết.
+If A runs on an idle cool host and B runs when the host is warm or busy, conclusions can invert. Alternate or interleave runs when appropriate while maintaining proper isolation.
 
-### 22.3. Quan sát phân bố
+### 22.3. Inspect full distributions
 
-Ưu tiên so sánh:
+Compare:
 
-- Throughput tại **cùng error/latency budget**, hoặc latency tại **cùng throughput**.
-- p50, p95, p99 và số lượng samples.
-- CPU time/request, CPU utilization.
-- Allocation bytes/request và GC pauses.
-- Network bytes/request, DB time, queue wait.
-- Confidence interval hoặc mức biến thiên giữa các lần đo nếu có.
+- Throughput at the **same error/latency budget**, or latency at the **same throughput**.
+- p50, p95, p99, and sample counts.
+- CPU time/request and CPU utilization.
+- Allocated bytes/request and GC pauses.
+- Network bytes/request, DB time, and queue wait.
+- Confidence intervals or run-to-run variance where available.
 
-Một thay đổi p99 từ **800 ms** xuống **790 ms** trong khi kết quả dao động ±100 ms chưa phải bằng chứng đủ mạnh.
+A p99 shift from **800 ms** to **790 ms** amid ±100 ms noise is not strong evidence.
 
-### 22.4. Tính cải thiện bằng công thức có ngữ nghĩa
+### 22.4. Compute improvements with meaningful formulas
 
-Với latency thấp hơn là tốt:
+For latency (lower is better):
 
 \[
-\text{Giảm latency (\%)} =
-\frac{L_{\text{trước}}-L_{\text{sau}}}{L_{\text{trước}}}\times100
+\text{Latency reduction (\%)} =
+\frac{L_{\text{before}}-L_{\text{after}}}{L_{\text{before}}}\times100
 \]
 
-Với throughput cao hơn là tốt:
+For throughput (higher is better):
 
 \[
-\text{Tăng throughput (\%)} =
-\frac{T_{\text{sau}}-T_{\text{trước}}}{T_{\text{trước}}}\times100
+\text{Throughput gain (\%)} =
+\frac{T_{\text{after}}-T_{\text{before}}}{T_{\text{before}}}\times100
 \]
 
-Không trộn hai tỷ lệ này hoặc gọi cải thiện latency 20% là throughput chắc chắn tăng 20%; quan hệ thực tế phụ thuộc giới hạn và tải.
+Do not conflate these two percentages or claim a 20% latency drop guarantees 20% higher throughput; the actual relationship depends on bottlenecks and load.
 
-## 23. Case study: API tạo ảnh thumbnail
+## 23. Case Study: Thumbnail Generation API
 
-Giả sử một endpoint nhận ảnh và trả thumbnail. Pipeline:
+Suppose an endpoint receives an image and returns a thumbnail. Pipeline:
 
 ~~~mermaid
 flowchart LR
-    A["Nhận request"] --> B["Đọc upload từ mạng"]
-    B --> C["Decode ảnh"]
+    A["Receive request"] --> B["Read upload over network"]
+    B --> C["Decode image"]
     C --> D["Resize thumbnail"]
     D --> E["Encode JPEG/WebP"]
-    E --> F["Lưu object storage"]
-    F --> G["Trả response"]
+    E --> F["Save to object storage"]
+    F --> G["Return response"]
 ~~~
 
-Các khả năng:
+Potential bottlenecks:
 
-- **I/O**: chờ upload, chờ object storage.
-- **CPU**: decode, resize, encode.
-- **Allocation**: pixel arrays, object trung gian, buffers, response serialization.
+- **I/O:** reading the upload, writing to object storage.
+- **CPU:** decode, resize, encode.
+- **Allocation:** pixel arrays, intermediate images, buffers, response serialization.
 
-### 23.1. Giả định baseline
+### 23.1. Hypothetical baseline
 
 ~~~text
 p95 latency:                  1200 ms
@@ -1246,145 +1246,145 @@ Top CPU:                       image encoding
 Slow external storage call:    60 ms
 ~~~
 
-Số liệu chỉ là **tình huống giả định**.
+These figures are **hypothetical**.
 
-**Phân tích:** CPU đang gần bão hòa và phần encode xuất hiện ở top CPU. Vì vậy, thêm nhiều I/O concurrency hoặc tăng connection pool chưa chắc giúp; có thể làm thêm request xếp hàng chờ CPU.
+**Analysis:** CPU is near saturation and encoding dominates CPU samples. Adding more I/O concurrency or enlarging connection pools is unlikely to help and may pile more requests onto the CPU queue.
 
-### 23.2. Thay đổi có giả thuyết
+### 23.2. Hypothesis-driven changes
 
-Ví dụ:
+Examples:
 
-- Giảm kích thước ảnh trước những bước xử lý không cần độ phân giải gốc, nếu chất lượng/hợp đồng cho phép.
-- Không giải mã cùng ảnh hai lần.
-- Tránh tạo nhiều intermediate images không cần thiết.
-- Đánh giá cấu hình encoder/quality và tính đúng của thumbnail.
+- Downscale earlier before steps that do not need full resolution, if quality/contract allows.
+- Avoid decoding the same image twice.
+- Eliminate unnecessary intermediate image copies.
+- Evaluate encoder settings/quality and output correctness.
 
-**Chỉ thay đổi một nhóm có thể đo rõ**. Sau đó ghi JFR và load test lại với cùng tập ảnh/mức tải.
+**Apply one clearly measurable change group.** Then capture JFR and re-run the load test with identical images and load.
 
-### 23.3. Diễn giải kết quả giả định
+### 23.3. Interpreting hypothetical results
 
 ~~~text
 p95 latency:                  850 ms
 CPU utilization:              70% quota
 Allocation:                   8 MB/request
-Error rate:                   không đổi
-Output quality:               đạt tiêu chí kiểm tra
+Error rate:                   unchanged
+Output quality:               passes validation checks
 ~~~
 
-Thay đổi này có bằng chứng ủng hộ nếu kết quả lặp lại ổn định và không đánh đổi chất lượng ảnh ngoài yêu cầu.
+Evidence supports keeping the change if results repeat consistently without violating image quality requirements.
 
-Nếu allocation giảm mà latency không đổi, cần xem lại giả thuyết: có thể bottleneck đã chuyển sang I/O hoặc một stage khác.
+If allocations drop while latency stays flat, revisit your hypothesis: the bottleneck may have shifted to I/O or another stage.
 
-## 24. Mô hình ưu tiên theo dữ liệu
+## 24. Data-Driven Prioritization Model
 
-Một danh sách công việc thường có nhiều ý tưởng tối ưu. Ưu tiên dựa trên:
+Optimization backlogs accumulate many ideas. Prioritize by:
 
-1. **Mức ảnh hưởng** tới p95/p99, throughput hoặc chi phí.
-2. **Mức tin cậy của bằng chứng** từ profile/traces.
-3. **Chi phí và rủi ro triển khai**.
-4. **Khả năng kiểm chứng/rollback**.
-5. **Tính tương thích và correctness**.
+1. **Impact** on p95/p99, throughput, or cost.
+2. **Confidence in evidence** from profiles/traces.
+3. **Implementation cost and risk**.
+4. **Verifiability and rollback ease**.
+5. **Compatibility and correctness**.
 
-| Hiện tượng đo được | Giả thuyết mạnh | Hành động ưu tiên |
+| Measured symptom | Strong hypothesis | Priority action |
 |---|---|---|
-| CPU 95%, encode chiếm 60% samples | Encoder là hot path | Profile sâu, giảm work hoặc tối ưu thuật toán |
-| CPU 30%, 300 ms chờ pool connection | Pool/DB là bottleneck | Đo query vs queue, điều chỉnh capacity/tải |
-| Allocation 1 GB/s, GC CPU cao | Tạo nhiều object tạm trong hot path | Xem allocation stacks, giảm cấu trúc trung gian |
-| Heap sau GC tăng nhiều giờ | Retention leak | Heap dump/retaining path, sửa vòng đời |
-| RSS tăng nhưng heap ổn định | Native/direct memory | NMT + OS tools, xem giới hạn NMT |
-| p99 tăng sau retry storm | Retry làm tăng tải downstream | Backoff, giới hạn retry, rate limit |
-| Rất nhiều log lines / request | Logging tốn CPU/I/O | Đo log volume, giảm log không cần thiết |
-| Vấn đề chỉ ở payload lớn | Complexity/buffer behavior phụ thuộc kích thước | Phân nhóm dữ liệu đo theo payload size |
+| CPU 95%, encoder takes 60% of samples | Encoder is the hot path | Profile deeply, cut redundant work or improve algorithm |
+| CPU 30%, 300 ms waiting on DB pool | Pool/DB is the bottleneck | Measure query vs. queue wait, tune capacity/load |
+| Allocation 1 GB/s, high GC CPU | Heavy temporary allocation on hot path | Inspect allocation stacks, eliminate intermediate objects |
+| Post-GC heap climbs over hours | Retention leak | Heap dump/retaining paths, fix lifecycle |
+| RSS rises while heap is stable | Native/direct memory | NMT + OS tools, check NMT scope |
+| p99 spikes after retry storm | Retries amplify downstream load | Backoff, retry caps, rate limits |
+| Huge log lines per request | Logging costs CPU/I/O | Measure log volume, trim unnecessary logging |
+| Issues appear only on large payloads | Size-dependent complexity/buffering | Bucket measurements by payload size |
 
-**Không dùng bảng này như một tập quy tắc thay thế profiler.** Nó chỉ giúp đặt giả thuyết ban đầu.
+**Do not treat this table as a rulebook replacing profilers.** Use it only to form initial hypotheses.
 
-## 25. Anti-patterns khi chẩn đoán và tối ưu
+## 25. Diagnostic and Optimization Anti-Patterns
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm đúng |
+| Mistake | Why it is dangerous | Right approach |
 |---|---|---|
-| Tối ưu theo cảm giác | Có thể sửa phần không nằm trên critical path | Đo và ưu tiên hot path |
-| Dựa vào average latency | Che khuất p95/p99 và queueing | Đo phân vị, error, throughput |
-| Chạy System.nanoTime một lần rồi kết luận | JIT/warmup/tải nền làm sai lệch | JMH và phép đo lặp |
-| Bỏ qua CPU quota của container | Diễn giải CPU utilization sai | Đo theo quota và throttling |
-| Thấy CPU cao là tăng thread | Tăng contention và p99 | Profile, giới hạn concurrency |
-| Thấy GC nhiều là đổi GC ngay | Không biết nguồn allocation/retention | Đọc allocation stacks và GC logs trước |
-| Xem allocation rate là live heap | Hai đại lượng khác nhau | Đo cả bytes/request và retained heap |
-| Giảm allocation bằng shared mutable buffers | Race, sai dữ liệu | Chỉ reuse trong ownership rõ |
-| Dùng object pooling cho mọi object | Tăng live set và complexity | Chỉ pool khi profile chứng minh có ích |
-| Dùng System.gc() trong request | Không giải quyết root retention, có thể gây pause | Sửa retaining references |
-| Dùng -Xloggc theo hướng dẫn cũ | Cờ cũ đã được thay bằng Unified Logging | Dùng **-Xlog:gc** |
-| Bật JFR profile nặng không giới hạn | Gây overhead và tốn dung lượng | Chọn settings/cửa sổ ghi phù hợp |
-| In toàn bộ JFR/heap dump vào log | Lộ dữ liệu, tốn đĩa và khó phân tích | Hạn chế quyền, lưu trữ và xử lý an toàn |
-| Tin rằng JFR sample bằng exact CPU milliseconds | Sampling/threshold có sai số | Kết hợp CPU metrics và nhiều lần đo |
-| Thấy NMT bình thường là không có native leak | NMT không theo dõi mọi thư viện native ngoài JVM | Kết hợp OS/native profiler |
-| Tối ưu I/O bằng retry vô hạn | Tạo retry storm | Timeouts, backoff, cancellation, idempotency |
-| Tăng cache không giới hạn | Giảm I/O nhưng gây memory retention | TTL, maximum weight và invalidation |
-| Thay nhiều yếu tố cùng lúc | Không biết nguyên nhân cải thiện/xấu đi | A/B có kiểm soát |
-| Benchmark sai workload thực tế | Tối ưu mẫu dữ liệu không đại diện | Dùng mix/size/concurrency phù hợp |
-| Giảm latency nhưng tăng lỗi | Mất độ tin cậy hệ thống | Bắt buộc regression checks |
+| Optimizing by intuition | Wastes effort off the critical path | Measure and target hot paths |
+| Relying on average latency | Masks p95/p99 and queuing | Track percentiles, errors, throughput |
+| Running `System.nanoTime` once and concluding | Skewed by JIT/warm-up/background load | Use JMH and repeated measurements |
+| Ignoring container CPU quotas | Misinterprets CPU utilization | Measure against quota and throttling |
+| Raising thread count when CPU is high | Worsens contention and p99 | Profile and bound concurrency |
+| Switching GC immediately on frequent GC | Ignores allocation/retention source | Read allocation stacks and GC logs first |
+| Treating allocation rate as live heap | Two distinct metrics | Measure both bytes/request and retained heap |
+| Cutting allocations via shared mutable buffers | Races and data corruption | Reuse only under clear ownership |
+| Pooling every small object | Grows live set and complexity | Pool only when profiles prove benefit |
+| Calling `System.gc()` inside requests | Doesn't fix root retention; causes pauses | Fix retaining references |
+| Using legacy `-Xloggc` flags | Replaced by Unified Logging | Use **`-Xlog:gc`** |
+| Leaving heavy JFR `profile` on unboundedly | Overhead and disk exhaustion | Pick proper settings and time windows |
+| Dumping raw JFR/HPROF into logs | Data exposure, disk waste, hard to parse | Restrict access, store, and sanitize safely |
+| Treating JFR samples as exact CPU milliseconds | Sampling/thresholds have variance | Combine with CPU metrics and repeated runs |
+| Assuming clean NMT means no native leak | NMT misses non-JVM native libraries | Combine with OS/native profilers |
+| Optimizing I/O with unlimited retries | Creates retry storms | Timeouts, backoff, cancellation, idempotency |
+| Adding unbounded caches | Cuts I/O at the cost of memory leaks | TTLs, max weight, and invalidation |
+| Changing multiple factors at once | Impossible to attribute gains/regressions | Controlled A/B experiments |
+| Benchmarking unrepresentative workloads | Optimizes for unrealistic inputs | Match real mix, sizes, and concurrency |
+| Trading correctness/errors for latency | Erodes system reliability | Enforce regression checks |
 
-## 26. Checklist cho một vòng tối ưu
+## 26. Checklist for an Optimization Cycle
 
-Trước khi bắt đầu:
+Before starting:
 
-- [ ] Xác định SLO/tiêu chí latency, throughput, error và memory.
-- [ ] Ghi commit/build, Java 27 vendor/build, JVM flags và cấu hình môi trường.
-- [ ] Xác nhận CPU quota, heap limit và tài nguyên của database/network.
-- [ ] Có workload đại diện, dữ liệu đầu vào và thời gian warmup.
-- [ ] Đo baseline với cùng phương pháp sẽ đo sau tối ưu.
+- [ ] Define latency, throughput, error, and memory SLOs/criteria.
+- [ ] Record commit/build, Java 27 vendor/build, JVM flags, and environment config.
+- [ ] Confirm CPU quota, heap limit, and database/network resources.
+- [ ] Prepare representative workloads, inputs, and warm-up duration.
+- [ ] Measure baseline using the exact methodology you will use post-change.
 
-Trong khi phân tích:
+During analysis:
 
-- [ ] Có JFR/traces hoặc thông tin CPU/allocation/I/O đủ để nêu giả thuyết.
-- [ ] Phân biệt CPU time với wall time, allocation với retained heap.
-- [ ] Đã xác định method/stage và input size làm xuất hiện bottleneck.
-- [ ] Xem thêm GC, queue wait, retry và lock contention nếu cần.
-- [ ] Đánh giá overhead và rủi ro dữ liệu của công cụ chẩn đoán.
+- [ ] Have JFR/traces or CPU/allocation/I/O data supporting your hypothesis.
+- [ ] Distinguish CPU time from wall time, and allocation from retained heap.
+- [ ] Identify the exact method/stage and input sizes triggering the bottleneck.
+- [ ] Inspect GC, queue wait, retries, and lock contention where relevant.
+- [ ] Assess diagnostic overhead and data sensitivity risks.
 
-Sau khi thay đổi:
+After changing code:
 
-- [ ] Kiểm thử chức năng, dữ liệu đầu ra và quy tắc nghiệp vụ không bị sai.
-- [ ] Chỉ một thay đổi chính được đưa vào phép so sánh.
-- [ ] Chạy đủ lượt đo với warmup, load mix và điều kiện tương đương.
-- [ ] So sánh p50/p95/p99, throughput, error, CPU, allocation, GC và I/O.
-- [ ] Ghi lại bằng chứng, độ biến thiên, trade-off và quyết định giữ/hoàn tác.
-- [ ] Theo dõi sau triển khai và có kế hoạch rollback.
+- [ ] Verify functional tests, output values, and business rules remain intact.
+- [ ] Introduce only one primary change per comparison.
+- [ ] Run sufficient iterations with matching warm-up, load mix, and conditions.
+- [ ] Compare p50/p95/p99, throughput, errors, CPU, allocations, GC, and I/O.
+- [ ] Document evidence, variance, trade-offs, and keep/revert decision.
+- [ ] Monitor after deployment with a rollback plan ready.
 
-## 27. Bài thực hành
+## 27. Hands-On Exercises
 
-### Bài 1 — CPU và đo khối lượng công việc
+### Exercise 1 — CPU and work measurement
 
-1. Chạy **MembershipComparisonDemo** với List và HashSet.
-2. Thay kích thước **allowed** thành 100, 1.000 và 20.000.
-3. Thay tỷ lệ hit/miss của queries.
-4. Đo cả chi phí tạo HashSet nếu ứng dụng phải tạo nó mỗi lần.
-5. Ghi giả thuyết và so sánh sau nhiều lần chạy.
-6. Viết lại benchmark bằng **JMH** nếu có môi trường dependency thích hợp.
-7. Xác nhận kết quả của hai phương án luôn tương đương.
+1. Run **`MembershipComparisonDemo`** with `List` and `HashSet`.
+2. Vary **`allowed`** sizes to 100, 1,000, and 20,000.
+3. Vary query hit/miss ratios.
+4. Measure `HashSet` construction cost as well if the app would rebuild it per call.
+5. Record a hypothesis and compare across multiple runs.
+6. Rewrite the benchmark in **JMH** if your dependency environment supports it.
+7. Verify both variants always produce identical results.
 
-### Bài 2 — Allocation và GC
+### Exercise 2 — Allocation and GC
 
-1. Đo baseline của một service xử lý văn bản hoặc JSON.
-2. Chạy JFR profile trong một khoảng tải được kiểm soát.
-3. Tìm top allocating types và các call stacks tương ứng.
-4. Chọn một chỗ tạo đối tượng trung gian không cần thiết.
-5. Giảm allocation nhưng giữ đúng dữ liệu đầu ra.
-6. So sánh bytes/request, CPU time, p95/p99 và GC logs.
-7. Giải thích vì sao allocation giảm mà latency có thể không giảm.
+1. Measure the baseline of a text- or JSON-processing service.
+2. Run a JFR `profile` capture during a controlled load window.
+3. Locate top allocating types and their call stacks.
+4. Pick one unnecessary intermediate object creation site.
+5. Reduce allocations while preserving exact output data.
+6. Compare bytes/request, CPU time, p95/p99, and GC logs.
+7. Explain why latency might stay unchanged even after allocations drop.
 
-### Bài 3 — I/O streaming
+### Exercise 3 — I/O streaming
 
-1. Tạo một file dữ liệu lớn trong môi trường test riêng.
-2. Chạy **StreamingDigestDemo** và ghi checksum/elapsed time.
-3. Thử buffer 4 KiB, 64 KiB và 1 MiB với cùng file.
-4. Cân nhắc ảnh hưởng OS page cache và số lần chạy.
-5. Đo heap/GC và throughput.
-6. Đảm bảo checksum không thay đổi.
-7. Phân tích kích thước buffer tối ưu có thật sự ổn định hay không.
+1. Generate a large data file in an isolated test environment.
+2. Run **`StreamingDigestDemo`** and record checksum and elapsed time.
+3. Test 4 KiB, 64 KiB, and 1 MiB buffers on the same file.
+4. Account for OS page cache effects and repeat runs.
+5. Measure heap/GC and throughput.
+6. Verify the checksum remains identical.
+7. Analyze whether the fastest buffer size holds consistently.
 
-### Bài 4 — Case study production
+### Exercise 4 — Production case study
 
-Một API có:
+An API shows:
 
 ~~~text
 p99 latency:               2.0 s
@@ -1395,55 +1395,55 @@ DB query p95:              80 ms
 Retry rate:                12%
 ~~~
 
-Hãy lập giả thuyết ưu tiên, đề xuất cách đo thêm và phác thảo thử nghiệm A/B.
+Form a prioritized hypothesis, propose follow-up measurements, and sketch an A/B test.
 
-Gợi ý: đầu tiên nên điều tra **thời gian chờ connection, mức bão hòa downstream và retry**, không bắt đầu bằng việc đổi GC chỉ vì thấy allocation 300 MB/s.
+Hint: investigate **connection wait times, downstream saturation, and retries** first—do not start by switching GCs merely because allocation rate is 300 MB/s.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Vì sao tối ưu một method nóng chưa chắc giảm p99 end-to-end?
-2. Wall time và CPU time khác nhau thế nào khi thread phải chờ I/O?
-3. Khi allocation rate cao nhưng post-GC heap ổn định, có nhất thiết leak không?
-4. Vì sao GC log không chỉ ra trực tiếp retaining path?
-5. Điều gì khiến RSS tăng dù Java heap không tăng?
-6. JFR **default.jfc** và **profile.jfc** khác nhau về mục đích gì?
-7. Vì sao event không xuất hiện trong JFR không chứng minh nó chưa từng xảy ra?
-8. JMH giải quyết những vấn đề nào so với đo System.nanoTime một lần?
-9. Vì sao cần đo chi phí tạo HashSet, không chỉ contains?
-10. Khi CPU thấp nhưng DB wait cao, bạn thử điều gì trước?
-11. Bounded concurrency khác gì tăng số virtual threads vô hạn?
-12. Amdahl's Law giúp đặt kỳ vọng thế nào?
-13. Vì sao cần kiểm tra correctness sau thay đổi tối ưu?
-14. Một heap dump có những rủi ro bảo mật và vận hành nào?
-15. Tiêu chí nào khiến bạn quyết định hoàn tác một thay đổi dù một microbenchmark nhanh hơn?
+1. Why might optimizing a hot method fail to lower end-to-end p99?
+2. How do wall time and CPU time differ when a thread waits on I/O?
+3. When allocation rate is high while post-GC heap is flat, is there necessarily a leak?
+4. Why do GC logs not directly show retaining paths?
+5. What causes RSS to grow even when the Java heap stays flat?
+6. How do JFR **`default.jfc`** and **`profile.jfc`** differ in purpose?
+7. Why does an absent event in JFR not prove the event never occurred?
+8. Which issues does JMH solve compared to a single `System.nanoTime` timing loop?
+9. Why must you measure `HashSet` construction cost, not just `contains`?
+10. When CPU is low but DB wait is high, what do you check first?
+11. How does bounded concurrency differ from spawning unlimited virtual threads?
+12. How does Amdahl's Law set realistic expectations?
+13. Why must you verify correctness after performance optimizations?
+14. What security and operational risks does a heap dump pose?
+15. Under what criteria would you revert a change even if a microbenchmark scored faster?
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-- **Tối ưu phải dựa trên dữ liệu đo và tiêu chí thành công rõ ràng**, không phải cảm giác.
-- Đo **latency phân vị, throughput, error** cùng với CPU, allocation, heap, GC và I/O.
-- **CPU time** khác **wall time**; chờ mạng/DB có thể làm wall time cao trong khi CPU thấp.
-- **JFR/JMC** thích hợp để quan sát CPU samples, allocation, GC, I/O và contention trên Java 27.
-- **jcmd** và **jfr** cho phép ghi, xem và phân tích JFR; dùng cấu hình/cửa sổ phù hợp để kiểm soát overhead.
-- Với CPU, ưu tiên **giảm công việc và cải thiện thuật toán** trước khi tăng thread.
-- Với allocation, phân biệt **byte đã cấp phát** với **đối tượng còn được giữ**; giảm allocation khi nó thật sự gây GC/CPU/latency.
-- Với GC, dùng **-Xlog**, đo pauses và live set trước khi đổi collector hoặc heap flags.
-- Với I/O, đo **queue wait, network/database latency, connection pool và retry**, không chỉ tăng concurrency.
-- **JMH** là công cụ microbenchmark ngoài JDK; load test end-to-end vẫn cần thiết.
-- **NMT** giúp quan sát bộ nhớ native do HotSpot quản lý, nhưng không thay thế OS profiler.
-- Dùng cùng workload, giữ biến thử nghiệm ổn định, đo nhiều lần và kiểm tra tính đúng.
-- Mỗi tối ưu tốt phải có **bằng chứng trước/sau, giới hạn áp dụng và khả năng hoàn tác**.
+- **Optimize based on measured data and clear success criteria**, never gut feelings.
+- Measure **latency percentiles, throughput, and errors** alongside CPU, allocation, heap, GC, and I/O.
+- **CPU time** differs from **wall time**; network/DB waits push wall time up while CPU stays low.
+- **JFR/JMC** excel at observing CPU samples, allocations, GC, I/O, and contention on Java 27.
+- **`jcmd`** and **`jfr`** capture, inspect, and analyze JFR; use appropriate settings and windows to control overhead.
+- For CPU, prioritize **reducing work and improving algorithms** before adding threads.
+- For allocations, separate **bytes allocated** from **objects retained**; cut allocations when they genuinely burden GC, CPU, or latency.
+- For GC, use **`-Xlog`**, measure pauses and live sets before changing collectors or heap flags.
+- For I/O, measure **queue wait, network/database latency, connection pools, and retries**, rather than blindly raising concurrency.
+- **JMH** is an external microbenchmarking toolkit; end-to-end load tests remain essential.
+- **NMT** observes JVM-managed native memory, yet does not replace OS profilers.
+- Use identical workloads, hold variables steady, repeat measurements, and verify correctness.
+- Every solid optimization comes with **before/after evidence, known scope limits, and a rollback path**.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html)
-- [Oracle Java SE 27 — The java Command / Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
+- [Oracle Java SE 27 — The `java` Command / Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
 - [Oracle Java SE 27 — JFR Configurations](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html)
 - [Oracle Java SE 27 — Creating and Recording Your First Event](https://docs.oracle.com/en/java/javase/27/jfapi/creating-recording-your-first-event.html)
 - [Oracle Java SE 27 — Troubleshoot Memory Leaks](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshooting-memory-leaks.html)
-- [Oracle Java SE 27 API — ThreadMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadMXBean.html)
-- [Oracle Java SE 27 API — Flight Recorder Event](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.jfr/jdk/jfr/Event.html)
-- [Oracle Java SE 27 API — System.nanoTime](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#nanoTime())
-- [Oracle Java SE 27 API — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html)
+- [Oracle Java SE 27 API — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadMXBean.html)
+- [Oracle Java SE 27 API — Flight Recorder `Event`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.jfr/jdk/jfr/Event.html)
+- [Oracle Java SE 27 API — `System.nanoTime`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#nanoTime())
+- [Oracle Java SE 27 API — `Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html)
 - [Oracle Java SE 27 — Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/)
 - [OpenJDK — Java Microbenchmark Harness (JMH)](https://openjdk.org/projects/code-tools/jmh/)
 - [OpenJDK — JDK Mission Control](https://openjdk.org/projects/jmc/)

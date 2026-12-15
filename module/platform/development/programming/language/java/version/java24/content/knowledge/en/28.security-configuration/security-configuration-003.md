@@ -1,226 +1,226 @@
-# Vô hiệu hóa TLS cipher suite bằng pattern trong `jdk.tls.disabledAlgorithms`
+# Disabling TLS Cipher Suites by Pattern in `jdk.tls.disabledAlgorithms`
 
-> **Chương: Cấu hình bảo mật JDK 24.** Từ **JDK 24**, thay đổi **JDK-8341964 — Mechanism to Disable TLS Cipher Suites by Pattern Matching** cho phép dùng ký tự đại diện `*` trong **tên TLS cipher suite bắt đầu bằng `TLS_`** tại security property `jdk.tls.disabledAlgorithms` của **SunJSSE**. Chẳng hạn `TLS_RSA_*` chặn toàn bộ nhóm TLS cipher suite sử dụng **RSA key exchange tĩnh**; cũng từ JDK 24, các suite `TLS_RSA_*` được **vô hiệu hóa mặc định** theo **JDK-8245545**, vì không có *forward secrecy*. Đây là cải tiến **cấu hình triển khai JSSE**, không phải Java language preview, không cần `--enable-preview`. Tại **29/11/2026**, cơ chế pattern vẫn xuất hiện trong tài liệu **JDK 25 LTS và JDK 27**; khi triển khai dài hạn nên chọn JDK/vendor còn cập nhật bảo mật, đồng thời **kiểm tra cấu hình thực tế của bản build** thay vì sao chép nguyên một danh sách cipher từ Java 24.
+> **Chapter: JDK 24 Security Configuration.** Starting in **JDK 24**, **JDK-8341964 — Mechanism to Disable TLS Cipher Suites by Pattern Matching** allows using the wildcard character `*` in **TLS cipher suite names starting with `TLS_`** in **SunJSSE's** `jdk.tls.disabledAlgorithms` security property. For instance, `TLS_RSA_*` blocks the entire group of TLS cipher suites using **static RSA key exchange**; also starting in JDK 24, `TLS_RSA_*` suites are **disabled by default** per **JDK-8245545** because they lack *forward secrecy*. This is a **JSSE deployment configuration** enhancement, not a Java language preview feature, and does not require `--enable-preview`. As of **2026-11-29**, the pattern mechanism remains documented in **JDK 25 LTS and JDK 27**; for long-term deployments, choose a JDK/vendor still receiving security updates and **inspect the actual build's configuration** rather than copying a cipher list verbatim from Java 24.
 
-## 1. Vì sao phải vô hiệu hóa theo pattern?
+## 1. Why disable by pattern?
 
-Trong TLS, **cipher suite** là tên của một tập thuật toán được dùng theo quy định của phiên bản giao thức. Chẳng hạn:
+In TLS, a **cipher suite** names a set of algorithms used as specified by the protocol version. For example:
 
-- `TLS_RSA_WITH_AES_128_GCM_SHA256` — tên suite TLS 1.2 dùng **RSA key exchange tĩnh** và AES-GCM.
-- `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` — tên suite TLS 1.2 dùng **ephemeral ECDHE key exchange** với RSA authentication; **khác** `TLS_RSA_*`.
-- `TLS_AES_128_GCM_SHA256` — tên suite của **TLS 1.3**, không chứa key exchange hoặc chữ ký trong tên suite như TLS 1.2.
+- `TLS_RSA_WITH_AES_128_GCM_SHA256` — TLS 1.2 suite name using **static RSA key exchange** and AES-GCM.
+- `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` — TLS 1.2 suite name using **ephemeral ECDHE key exchange** with RSA authentication; **distinct from** `TLS_RSA_*`.
+- `TLS_AES_128_GCM_SHA256` — **TLS 1.3** suite name, which does not encode key exchange or signature algorithms in the suite name the way TLS 1.2 does.
 
-Khi cần loại một **nhóm** suite, việc liệt kê từng tên dễ thiếu trường hợp và khó bảo trì. Trước cơ chế mới, một security property như `RSA` lại có thể cấm **quá rộng**, ảnh hưởng cả những cấu phần RSA khác mà ứng dụng vẫn cần. Pattern giúp cấm **đúng các tên suite** có chung tiền tố hoặc phân đoạn.
+When excluding a **family** of suites, listing every individual name is error-prone and hard to maintain. Before this mechanism, a security property entry such as `RSA` could block **too broadly**, affecting other RSA components the application still needed. Patterns allow banning **precisely those suite names** sharing a prefix or segment.
 
-Ví dụ: `TLS_RSA_*` không đồng nghĩa cấm mọi dạng RSA trong TLS. Cụ thể:
+For example, `TLS_RSA_*` does not mean banning every form of RSA in TLS. Specifically:
 
-| Tên cipher suite | Khớp `TLS_RSA_*`? | Lý do |
+| Cipher suite name | Matches `TLS_RSA_*`? | Reason |
 | --- | --- | --- |
-| `TLS_RSA_WITH_AES_128_GCM_SHA256` | **Có** | Bắt đầu bằng `TLS_RSA_` |
-| `TLS_RSA_WITH_AES_256_CBC_SHA256` | **Có** | Bắt đầu bằng `TLS_RSA_` |
-| `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` | **Không** | Bắt đầu bằng `TLS_ECDHE_`; RSA ở đây là cơ chế xác thực |
-| `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` | **Không** | Không khớp tiền tố `TLS_RSA_` |
-| `TLS_AES_128_GCM_SHA256` | **Không** | TLS 1.3 suite không có phần `RSA_` ở vị trí đó |
+| `TLS_RSA_WITH_AES_128_GCM_SHA256` | **Yes** | Starts with `TLS_RSA_` |
+| `TLS_RSA_WITH_AES_256_CBC_SHA256` | **Yes** | Starts with `TLS_RSA_` |
+| `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` | **No** | Starts with `TLS_ECDHE_`; RSA here is the authentication mechanism |
+| `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` | **No** | Does not match the `TLS_RSA_` prefix |
+| `TLS_AES_128_GCM_SHA256` | **No** | TLS 1.3 suite does not contain an `RSA_` segment in that position |
 
-**Mấu chốt:** `TLS_RSA_*` loại nhóm **static RSA key exchange**; nó **không loại tất cả TLS sessions sử dụng RSA certificate**, và cũng **không phải một chính sách vô hiệu hóa toàn bộ RSA trong Java**.
+**Key point:** `TLS_RSA_*` removes the **static RSA key exchange** group; it **does not exclude all TLS sessions using RSA certificates**, nor is it **a policy disabling all RSA across Java**.
 
-## 2. Phạm vi và hành vi của security property
+## 2. Scope and behavior of the security property
 
-`jdk.tls.disabledAlgorithms` là **security property** cấu hình các ràng buộc thuật toán đối với đàm phán **TLS/DTLS trong SunJSSE**. Giá trị mặc định được khai báo trong:
+`jdk.tls.disabledAlgorithms` is a **security property** configuring algorithm constraints for **TLS/DTLS negotiation in SunJSSE**. Its default value is declared in:
 
 ```text
 <JAVA_HOME>/conf/security/java.security
 ```
 
-Từ Java 9, đây là vị trí chuẩn trong JDK thông dụng; các vendor có thể áp dụng chính sách/patch riêng. Property có thể chứa **nhiều loại điều kiện** chứ không chỉ cipher suite patterns:
+Since Java 9, this has been the standard location in common JDKs; vendors may apply custom policies or patches. The property can contain **many types of conditions**, not only cipher suite patterns:
 
 ```properties
-# Ví dụ mang tính cấu trúc, KHÔNG thay nguyên giá trị của JDK hiện tại:
+# Structural example ONLY — DO NOT replace the current JDK's full value with this:
 jdk.tls.disabledAlgorithms=SSLv3, TLSv1, TLSv1.1, \
     RC4, DES, DH keySize < 1024, EC keySize < 224, TLS_RSA_*
 ```
 
-Chú thích trên **không phải cấu hình hoàn chỉnh an toàn để copy-paste**: bản JDK thực tế có thể cấm thêm DTLSv1.0, MD5withRSA, 3DES, NULL, anonymous, ECDH và các signature schemes/constraints mới.
+The comment above **is not a complete, safe configuration to copy-paste**: an actual JDK release may also disable DTLSv1.0, MD5withRSA, 3DES, NULL, anonymous, ECDH, and newer signature schemes/constraints.
 
-### Những loại constraint thường thấy
+### Commonly seen constraint types
 
-| Loại restriction | Ví dụ | Ý nghĩa |
+| Restriction type | Example | Meaning |
 | --- | --- | --- |
-| Phiên bản protocol | `TLSv1`, `TLSv1.1`, `SSLv3`, `DTLSv1.0` | Không cho đàm phán protocol đó |
-| Thuật toán hoặc thành phần | `RC4`, `3DES_EDE_CBC`, `ECDH` | Loại những lựa chọn phụ thuộc thành phần bị cấm |
-| Giới hạn kích thước khóa | `DH keySize < 1024` | Không cho khóa DH nhỏ hơn mức đã chỉ định |
-| **Pattern tên suite** từ JDK 24 | `TLS_RSA_*` | Chặn toàn nhóm cipher suite có tên phù hợp |
-| Policy mới theo bản vá | Ví dụ `rsa_pkcs1_sha1 usage HandshakeSignature` ở JDK 27 | Kiểm soát thuật toán chữ ký trong ngữ cảnh bắt tay |
+| Protocol version | `TLSv1`, `TLSv1.1`, `SSLv3`, `DTLSv1.0` | Disallows negotiating that protocol |
+| Algorithm or component | `RC4`, `3DES_EDE_CBC`, `ECDH` | Excludes options relying on the banned component |
+| Key size limit | `DH keySize < 1024` | Disallows DH keys smaller than the specified size |
+| **Suite name pattern** from JDK 24 | `TLS_RSA_*` | Blocks an entire cipher suite family with matching names |
+| Patch-level policy additions | E.g. `rsa_pkcs1_sha1 usage HandshakeSignature` in JDK 27 | Controls signature algorithms in the handshake context |
 
-**Tính cập nhật quan trọng:** tài liệu Oracle JDK 27 ghi thêm những hạn chế **SHA-1 handshake signatures** so với bảng mặc định JDK 24. Vì vậy không được lấy một danh sách cũ, ghi đè toàn bộ security property trên JDK mới rồi vô tình **cho phép lại** những thuật toán vừa được vendor chặn trong bản vá.
+**Important currency note:** Oracle JDK 27 documentation adds restrictions on **SHA-1 handshake signatures** compared with the JDK 24 default list. Therefore, never take an old list, overwrite the entire security property on a newer JDK, and inadvertently **re-allow** algorithms that the vendor just blocked in a patch.
 
-### Tác động của security property đến handshake
+### Effect of the security property on handshakes
 
-Một suite có thể thuộc ba nhóm:
+A suite can fall into three categories:
 
-1. **Supported**: JSSE provider triển khai tên suite.
-2. **Enabled / not enabled**: cấu hình của application hoặc defaults quyết định các suite nào được đề xuất.
-3. **Disabled by security policy**: suite bị ràng buộc `jdk.tls.disabledAlgorithms` loại trừ dù ứng dụng cố yêu cầu.
+1. **Supported**: the JSSE provider implements the suite name.
+2. **Enabled / not enabled**: application configuration or defaults decide which suites are offered.
+3. **Disabled by security policy**: the suite is excluded by `jdk.tls.disabledAlgorithms` constraints even if the application tries to request it.
 
-Khi ứng dụng gọi `SSLSocket.setEnabledCipherSuites(...)` hoặc `SSLParameters.setCipherSuites(...)`, lời gọi **có thể được chấp nhận** với suite mà provider biết, nhưng **suite bị security policy cấm vẫn không được thương lượng khi handshake**. Vì thế **in ra danh sách supported/enabled không đủ chứng minh** một suite còn thực sự được phép dùng.
+When an application calls `SSLSocket.setEnabledCipherSuites(...)` or `SSLParameters.setCipherSuites(...)`, the call **may succeed** for a suite the provider knows, yet a **suite banned by security policy still will not be negotiated during the handshake**. Therefore, **printing supported/enabled lists is insufficient to prove** a suite is actually permitted.
 
-## 3. Ký pháp wildcard `*` trong JDK 24+
+## 3. Wildcard `*` syntax in JDK 24+
 
-**JDK-8341964** hỗ trợ **một hoặc nhiều dấu sao `*`** trong **tên cipher suite bắt đầu bằng `TLS_`**. Dấu `*` là **wildcard cho một chuỗi ký tự**, **không phải** Java regex và không phải biểu thức Glob của hệ điều hành.
+**JDK-8341964** supports **one or more `*` asterisks** inside **cipher suite names starting with `TLS_`**. The `*` acts as a **wildcard for a character sequence**, **not** a Java regex and not an OS glob expression.
 
-| Pattern | Khớp những tên gì? | Lưu ý |
+| Pattern | What names does it match? | Notes |
 | --- | --- | --- |
-| `TLS_RSA_*` | Các tên bắt đầu bằng `TLS_RSA_` | **Đã nằm trong mặc định JDK 24+ của Oracle/SunJSSE** |
-| `TLS_*_CBC_*` | Nhiều tên TLS suite chứa phân đoạn `_CBC_` | Ví dụ chính sách muốn loại nhóm CBC; **phải thử compatibility** |
-| `TLS_ECDHE_RSA_WITH_AES_*_CBC_*` | CBC suites dùng ECDHE_RSA và AES | Có **nhiều wildcard**, cần xác minh tên suite thực tế |
-| `TLS_AES_*` | Nhiều suite AES của TLS 1.3 | **Quá rộng nếu không chủ định**: có thể làm giảm lựa chọn TLS 1.3 |
-| `TLS_*` | Rất nhiều suite có tiền tố TLS_ | **Nguy hiểm**, có thể khiến không còn cipher suite chung |
-| `RSA*` | Không bắt đầu bằng `TLS_` | **Không phải pattern tên suite hợp lệ theo cơ chế mới** |
-| `TLS_RSA_.*` | Dùng cú pháp quen thuộc của regex | **Không phải cú pháp regex**; dấu chấm không mang nghĩa “mọi ký tự” |
+| `TLS_RSA_*` | Names starting with `TLS_RSA_` | **Already in Oracle/SunJSSE defaults since JDK 24+** |
+| `TLS_*_CBC_*` | Many TLS suite names containing the `_CBC_` segment | Example policy to remove CBC suites; **must test compatibility** |
+| `TLS_ECDHE_RSA_WITH_AES_*_CBC_*` | CBC suites using ECDHE_RSA and AES | Contains **multiple wildcards**; verify actual suite names |
+| `TLS_AES_*` | Several TLS 1.3 AES suites | **Too broad unless intended**: can reduce TLS 1.3 options |
+| `TLS_*` | Many suites with the `TLS_` prefix | **Dangerous**, can leave no cipher suites in common |
+| `RSA*` | Does not start with `TLS_` | **Not a valid suite-name pattern under the new mechanism** |
+| `TLS_RSA_.*` | Uses familiar regex syntax | **Not regex syntax**; the dot does not mean “any character” |
 
-### Không dùng `*` để “khớp” mọi thuật toán khác
+### Do not use `*` to “match” arbitrary other algorithms
 
-Chỉ những **cipher-suite names bắt đầu bằng `TLS_`** được sử dụng wildcard theo cơ chế này. Không được suy rằng có thể tạo biểu thức `SHA*`, `*RSA` hoặc `RSA keySize *` để thay thế parser constraint có sẵn. Các algorithm/key-size/usage constraints vẫn tuân theo **cú pháp riêng của security properties**.
+Only **cipher-suite names starting with `TLS_`** can use wildcards under this mechanism. Do not assume you can write `SHA*`, `*RSA`, or `RSA keySize *` to replace the existing constraint parser. Algorithm, key-size, and usage constraints continue to follow **security-property syntax**.
 
-**Pattern matching không phải tên nhóm chuẩn TLS do ứng dụng tự đặt**: chỉ các cipher suites thực sự được JSSE provider hỗ trợ mới có thể tham gia negotiation. Nếu một vendor/JSSE provider khác không đọc property này, JVM flag cũng không bảo đảm chính sách đã được thực thi.
+**Pattern matching does not invent custom TLS group names**: only cipher suites actually supported by the JSSE provider can participate in negotiation. If another vendor/JSSE provider does not read this property, a JVM flag does not guarantee the policy is enforced.
 
-## 4. Vì sao JDK 24 mặc định chặn `TLS_RSA_*`?
+## 4. Why does JDK 24 block `TLS_RSA_*` by default?
 
-Cần tách hai thay đổi trong release notes JDK 24:
+Two changes in the JDK 24 release notes must be kept distinct:
 
-| Mã thay đổi | Nội dung | Tác động |
+| Change ID | Content | Impact |
 | --- | --- | --- |
-| **JDK-8341964** | Hỗ trợ **wildcard pattern** ở `jdk.tls.disabledAlgorithms` | Cho phép viết policy theo nhóm cipher suite |
-| **JDK-8245545** | Thêm **`TLS_RSA_*` vào danh sách bị vô hiệu hóa mặc định** | Loại các TLS 1.2 **static RSA key-exchange suites** |
+| **JDK-8341964** | Supports **wildcard patterns** in `jdk.tls.disabledAlgorithms` | Allows writing policies by cipher suite family |
+| **JDK-8245545** | Adds **`TLS_RSA_*` to the default disabled list** | Removes TLS 1.2 **static RSA key-exchange suites** |
 
-**Lý do bảo mật:** static RSA key exchange không mang lại **forward secrecy**; nếu private key dài hạn của server sau này bị lộ, kẻ tấn công từng ghi lại những phiên TLS cũ có thể giải mã dữ liệu theo mô hình đe dọa tương ứng. Các suite có **ephemeral (EC)DHE** mang lại tính chất khác khi được triển khai và vận hành đúng.
+**Security rationale:** static RSA key exchange does not provide **forward secrecy**; if the server's long-term private key is later compromised, an attacker who recorded past TLS sessions can decrypt the data under the corresponding threat model. Suites with **ephemeral (EC)DHE** provide a different property when properly implemented and operated.
 
-**Đừng giải thích sai tên suite:**
+**Do not misinterpret suite names:**
 
-- `TLS_RSA_WITH_AES_128_GCM_SHA256` — RSA dùng cho **trao đổi khóa tĩnh**.
-- `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` — ECDHE cho trao đổi khóa, RSA **xác thực bằng chữ ký**; không bị `TLS_RSA_*` chặn chỉ vì có chữ `RSA`.
-- `TLS_AES_128_GCM_SHA256` — TLS 1.3, key exchange và authentication được thương lượng ở các phần handshake khác, không nằm trong tên cipher suite.
+- `TLS_RSA_WITH_AES_128_GCM_SHA256` — RSA used for **static key exchange**.
+- `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` — ECDHE for key exchange, RSA **for signature authentication**; not blocked by `TLS_RSA_*` merely because it contains `RSA`.
+- `TLS_AES_128_GCM_SHA256` — TLS 1.3, where key exchange and authentication are negotiated in other handshake extensions rather than in the cipher suite name.
 
-Đây là lý do **không thay pattern `TLS_RSA_*` bằng `RSA`** nếu chính sách chỉ có mục tiêu loại **static RSA key exchange**.
+This is why **you should not replace the `TLS_RSA_*` pattern with `RSA`** when the policy's goal is only to disable **static RSA key exchange**.
 
-### Hành vi khi peer cũ chỉ có static RSA
+### Behavior when a legacy peer only supports static RSA
 
-Nếu client hoặc server chỉ hỗ trợ những suite thuộc `TLS_RSA_*`, sau JDK 24 có thể gặp:
+If a client or server only supports suites in `TLS_RSA_*`, starting with JDK 24 you may encounter:
 
 ```text
 javax.net.ssl.SSLHandshakeException:
     no cipher suites in common
 ```
 
-Hoặc thông báo handshake failure khác tùy bên gửi alert, TLS version và JSSE implementation. **Không bỏ restriction để “sửa nhanh” production**: nâng cấp peer để hỗ trợ các suite TLS 1.2 ECDHE + AEAD hoặc TLS 1.3 và xác nhận chứng chỉ/thuật toán phù hợp.
+Or another handshake failure message depending on which side sends the alert, the TLS version, and the JSSE implementation. **Do not remove the restriction as a “quick fix” in production**: upgrade the peer to support TLS 1.2 ECDHE + AEAD or TLS 1.3 suites and verify appropriate certificates/algorithms.
 
-## 5. Ba nhóm điều khiển: disabled, enabled, legacy
+## 5. Three control groups: disabled, enabled, legacy
 
-Các property và API có **vai trò khác nhau**:
+Properties and APIs have **different roles**:
 
-| Công cụ / thuộc tính | Phạm vi | Có vượt được danh sách disabled không? |
+| Tool / property | Scope | Can it override the disabled list? |
 | --- | --- | --- |
-| **`jdk.tls.disabledAlgorithms`** — security property | Cấm protocol/suites/thuật toán/khóa theo chính sách SunJSSE | **Không**: đây là ràng buộc ưu tiên trong handshake |
-| `jdk.tls.client.cipherSuites` — system property | Default enabled suites phía client | **Không** |
-| `jdk.tls.server.cipherSuites` — system property | Default enabled suites phía server | **Không** |
-| `SSLParameters.setCipherSuites(...)` | Cấu hình suite theo connection/context | **Không** |
-| `SSLSocket.setEnabledCipherSuites(...)` | Cấu hình suite theo socket | **Không** |
-| `SSLParameters.setAlgorithmConstraints(...)` | Thêm constraints cho một connection | Có thể **hạn chế thêm**, không bỏ policy nền |
-| `jdk.tls.legacyAlgorithms` — security property | Thuật toán legacy ít được ưu tiên khi thương lượng | **Không**: disabled vẫn bị cấm |
-| `jdk.certpath.disabledAlgorithms` — security property | Quy tắc xác minh certificate path | **Không thay thế** chính sách cipher suite của JSSE |
+| **`jdk.tls.disabledAlgorithms`** — security property | Bans protocols/suites/algorithms/keys per SunJSSE policy | **No**: this constraint takes precedence during handshake |
+| `jdk.tls.client.cipherSuites` — system property | Default enabled suites on the client side | **No** |
+| `jdk.tls.server.cipherSuites` — system property | Default enabled suites on the server side | **No** |
+| `SSLParameters.setCipherSuites(...)` | Configures suites per connection/context | **No** |
+| `SSLSocket.setEnabledCipherSuites(...)` | Configures suites per socket | **No** |
+| `SSLParameters.setAlgorithmConstraints(...)` | Adds constraints for a single connection | Can **restrict further**, cannot remove baseline policy |
+| `jdk.tls.legacyAlgorithms` — security property | Legacy algorithms given lower priority during negotiation | **No**: disabled entries remain banned |
+| `jdk.certpath.disabledAlgorithms` — security property | Certificate path validation rules | **Does not replace** JSSE cipher suite policy |
 
-**Disabled khác “not enabled by default”.** Một cipher suite **supported nhưng chưa enabled** có thể được ứng dụng bật theo API, nếu không bị chính sách cấm. Nhưng một cipher suite đã **disabled by policy** không trở thành hợp lệ chỉ nhờ gọi setter.
+**Disabled differs from “not enabled by default”.** A cipher suite that is **supported but not enabled** can be enabled by the application via API if policy allows it. However, a cipher suite that is **disabled by policy** does not become valid merely by calling a setter.
 
-**Một TLS/DTLS handshake thành công chưa bảo đảm cấu hình tốt** nếu bạn chỉ nhìn kết nối sống được: phải kiểm tra **TLS version, negotiated cipher suite, authentication, certificate validation và thuật toán ký/nhóm trao đổi khóa** theo chính sách tổ chức.
+**A successful TLS/DTLS handshake does not guarantee a sound configuration** if you only check that the connection stays up: you must verify the **TLS version, negotiated cipher suite, authentication, certificate validation, and signing algorithms/key-exchange groups** against organizational policy.
 
-## 6. Cấu hình ở đâu để không làm yếu policy mặc định?
+## 6. Where to configure without weakening default policy?
 
-Cách an toàn là **giữ nguyên mọi constraint mà bản JDK/vendor đang cung cấp**, chỉ **bổ sung** restriction mong muốn. Nếu ứng dụng nhiều nhóm dùng cùng JDK, nên cấu hình theo từng deployment/runtime image thay vì sửa âm thầm một bản cài dùng chung.
+The safe approach is to **preserve every constraint provided by the JDK/vendor build** and only **append** the desired restrictions. If applications from multiple teams share a JDK, configure per deployment/runtime image rather than silently modifying a shared installation.
 
-### Cách A — Chỉnh `java.security` trong runtime image do ứng dụng sở hữu
+### Method A — Edit `java.security` in an application-owned runtime image
 
-Trên bản JDK/runtime image được quản lý riêng, sao lưu và kiểm tra:
+On a separately managed JDK/runtime image, back up and inspect:
 
 ```text
 <JAVA_HOME>/conf/security/java.security
 ```
 
-Tìm khóa `jdk.tls.disabledAlgorithms` rồi nối một **phần tử cách bằng dấu phẩy** vào **toàn bộ danh sách hiện có**, ví dụ `TLS_*_CBC_*`, **không bỏ các phần tử mặc định**. Chú ý dấu `\` nối dòng trong Java properties.
+Find the `jdk.tls.disabledAlgorithms` key and append a **comma-separated entry** to the **entire existing list**, such as `TLS_*_CBC_*`, **without removing default entries**. Pay attention to `\` line continuations in Java properties files.
 
-**Minh họa ý tưởng, không phải file cấu hình có thể copy nguyên văn:**
+**Conceptual illustration, not a configuration file to copy verbatim:**
 
 ```properties
-# Trước: toàn bộ giá trị do JDK/vendor phát hành:
-jdk.tls.disabledAlgorithms=<GIA_TRI_GOC_DAY_DU_CUA_JDK_DICH>
+# Before: full value shipped by the JDK/vendor:
+jdk.tls.disabledAlgorithms=<FULL_ORIGINAL_VALUE_OF_TARGET_JDK>
 
-# Sau: vẫn giữ đầy đủ mọi restriction cũ rồi nối phần tử mới:
-jdk.tls.disabledAlgorithms=<GIA_TRI_GOC_DAY_DU_CUA_JDK_DICH>, TLS_*_CBC_*
+# After: retain all old restrictions and append the new entry:
+jdk.tls.disabledAlgorithms=<FULL_ORIGINAL_VALUE_OF_TARGET_JDK>, TLS_*_CBC_*
 ```
 
-Trong cấu hình thật **chỉ có một giá trị cuối cùng**, không giữ cả hai dòng "trước/sau" làm bản cấu hình. Dấu `<...>` là **placeholder**, phải thay bằng **giá trị đầy đủ từ chính runtime đích**.
+In a real configuration there is **only one final value**; do not keep both “before/after” lines in the file. `<...>` is a **placeholder** that must be replaced with the **full value from the exact target runtime**.
 
-**Không xóa các lệnh cấm cũ** (ví dụ `TLS_RSA_*`, `TLSv1` hay các signature-scheme restrictions mới) chỉ để cho một server cũ kết nối. Việc mở lại thuật toán yếu là **một thay đổi chính sách bảo mật riêng** cần được duyệt và thử nghiệm.
+**Do not delete existing bans** (such as `TLS_RSA_*`, `TLSv1`, or new signature-scheme restrictions) just to let an old server connect. Re-enabling weak algorithms is **a separate security policy change** requiring approval and testing.
 
-### Cách B — Dùng security-properties overlay theo ứng dụng
+### Method B — Use an application-specific security-properties overlay
 
-Có thể nạp file bổ sung lúc khởi động:
+You can load an additional file at startup:
 
 ```sh
 java -Djava.security.properties=file:/opt/myapp/jsse-extra.security -jar app.jar
 ```
 
-PowerShell trên Windows:
+PowerShell on Windows:
 
 ```powershell
 & "$env:JAVA_HOME\bin\java.exe" '-Djava.security.properties=file:C:/app/config/jsse-extra.security' -jar .\app.jar
 ```
 
-**Phải hiểu đúng ý nghĩa:**
+**Understand the exact semantics:**
 
-- `-Djava.security.properties=file:...` với **một dấu bằng**: nạp **security configuration bổ sung** lên chính sách mặc định.
-- Nếu file bổ sung đặt **cùng key** `jdk.tls.disabledAlgorithms` thì giá trị mới **thay thế toàn bộ giá trị cũ**; **không tự nối hai danh sách**.
-- Do đó file bổ sung phải chép **toàn bộ restriction gốc của đúng JDK/vendor/patch + pattern bổ sung**. Mỗi khi nâng JDK, phải rà và cập nhật overlay để giữ các lệnh cấm mới.
-- `-Djava.security.properties==...` với **hai dấu bằng** nghĩa là **thay thế toàn bộ security configuration**, có nguy cơ làm mất JCA providers và chính sách nền — **không dùng làm mặc định**.
-- Không viết nhầm `-Djdk.tls.disabledAlgorithms=TLS_RSA_*`: `jdk.tls.disabledAlgorithms` là **security property**, không được khuyến nghị đặt trực tiếp như một system property thông thường.
+- `-Djava.security.properties=file:...` with **one equals sign**: loads **additional security configuration** on top of the default policy.
+- If the additional file sets the **same key** `jdk.tls.disabledAlgorithms`, the new value **replaces the entire previous value**; **it does not auto-append the two lists**.
+- Therefore, the additional file must copy **all original restrictions from that exact JDK/vendor/patch + the added pattern**. Whenever upgrading the JDK, review and update the overlay to retain newly added bans.
+- `-Djava.security.properties==...` with **two equals signs** means **replace the entire security configuration**, risking the loss of JCA providers and baseline policies — **do not use as a default**.
+- Do not mistakenly write `-Djdk.tls.disabledAlgorithms=TLS_RSA_*`: `jdk.tls.disabledAlgorithms` is a **security property**, not recommended to be set directly as a plain system property.
 
-**Gợi ý vận hành:** với container hoặc application image, gắn file overlay theo revision JDK/vendor, lưu checksum và kiểm thử policy từ startup. Đừng copy giá trị Java 24 sang Java 27 mà bỏ qua các restrictions bổ sung ở Java 27.
+**Operational tip:** for containers or application images, version the overlay file alongside the JDK/vendor revision, record checksums, and test policy from startup. Do not copy Java 24 values to Java 27 and drop restrictions added in Java 27.
 
-### Cách C — Bổ sung restriction từ Java trước khi khởi tạo JSSE
+### Method C — Append restrictions from Java before JSSE initializes
 
-Trong chương trình **kiểm soát chính xác thời điểm khởi tạo TLS**, có thể nối restriction vào baseline ngay khi JVM bắt đầu chạy:
+In programs that **precisely control when TLS initializes**, you can append restrictions to the baseline right as the JVM starts:
 
 ```java
 import java.security.Security;
 
-// Phải thực hiện TRƯỚC khi tạo SSLContext/JSSE hoặc library TLS caches.
+// Must run BEFORE creating SSLContext/JSSE or library TLS caches.
 String property = "jdk.tls.disabledAlgorithms";
 String baseline = Security.getProperty(property);
 if (baseline == null || baseline.isBlank()) {
-    throw new IllegalStateException("Không xác định được TLS baseline");
+    throw new IllegalStateException("Cannot determine TLS baseline");
 }
 Security.setProperty(property, baseline + ", TLS_*_CBC_*");
 ```
 
-Cách này **giữ nguyên mọi restriction đang có** nhưng **không phải live reconfiguration**: các thư viện có thể đã cache policy. Hãy chạy nó ở startup **trước** khi tạo `SSLContext`, `SSLSocketFactory`, `SSLEngine`, `HttpClient`, hoặc TLS endpoints.
+This **preserves all existing restrictions**, yet **is not live reconfiguration**: libraries may already have cached the policy. Run it at startup **before** creating `SSLContext`, `SSLSocketFactory`, `SSLEngine`, `HttpClient`, or TLS endpoints.
 
-Phân biệt hai API:
+Distinguish the two APIs:
 
 ```java
-Security.getProperty("jdk.tls.disabledAlgorithms");  // Đúng: Security property
-System.getProperty("jdk.tls.disabledAlgorithms");    // Không đọc security property
+Security.getProperty("jdk.tls.disabledAlgorithms");  // Correct: Security property
+System.getProperty("jdk.tls.disabledAlgorithms");    // Does NOT read security properties
 ```
 
-Không đổi `Security.setProperty` khi dịch vụ đang vận hành rồi kỳ vọng mọi TLS session lập tức thay chính sách. Khi triển khai, sử dụng restart/canary theo quy trình đã kiểm soát.
+Do not mutate `Security.setProperty` while a service is running and expect active TLS sessions to adopt the new policy immediately. During deployment, use controlled restarts/canaries.
 
-## 7. Ví dụ Java 24 hoàn chỉnh: đọc policy và xem cipher suites
+## 7. Complete Java 24 example: read policy and inspect cipher suites
 
-Chương trình này:
+This program:
 
-1. In giá trị security property **thực tế trong JVM đang dùng**.
-2. Tùy chọn nối `TLS_*_CBC_*` vào baseline **trước khi JSSE khởi tạo**, không sửa JDK trên ổ đĩa.
-3. In supported/default-enabled suites và minh họa tại sao **setter chấp nhận tên suite không chứng minh handshake hợp lệ**.
+1. Prints the **actual security property value active in the JVM**.
+2. Optionally appends `TLS_*_CBC_*` to the baseline **before JSSE initializes**, without modifying the JDK on disk.
+3. Prints supported/default-enabled suites and illustrates why **a setter accepting a suite name does not prove a handshake is allowed**.
 
-Tạo **`TlsCipherPolicyProbe.java`**:
+Create **`TlsCipherPolicyProbe.java`**:
 
 ```java
 import java.security.Security;
@@ -241,13 +241,13 @@ public final class TlsCipherPolicyProbe {
 
         if (args.length != 0 && !addCbc) {
             throw new IllegalArgumentException(
-                    "Chỉ hỗ trợ --add-cbc hoặc không truyền tham số");
+                    "Only --add-cbc or no arguments are supported");
         }
 
         String current = Security.getProperty(PROPERTY);
         if (current == null || current.isBlank()) {
             throw new IllegalStateException(
-                    "Không có TLS disabledAlgorithms baseline");
+                    "Missing TLS disabledAlgorithms baseline");
         }
 
         System.out.println("Before: " + current);
@@ -261,7 +261,7 @@ public final class TlsCipherPolicyProbe {
             }
         }
 
-        // Chỉ đến đây mới khởi tạo TLS/JSSE.
+        // Only initialize TLS/JSSE here.
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(null, null, null);
 
@@ -299,27 +299,27 @@ public final class TlsCipherPolicyProbe {
 }
 ```
 
-Biên dịch/chạy bằng JDK 24:
+Compile and run with JDK 24:
 
 ```sh
 javac --release 24 TlsCipherPolicyProbe.java
 
-# Chỉ đọc policy, supported và default-enabled lists.
+# Only read policy, supported, and default-enabled lists.
 java TlsCipherPolicyProbe
 
-# Trong JVM thử nghiệm mới: nối thêm chặn các CBC suites.
+# In a fresh test JVM: append blocking of CBC suites.
 java TlsCipherPolicyProbe --add-cbc
 ```
 
-**Diễn giải:** nếu thấy `TLS_RSA_WITH_AES_128_GCM_SHA256` trong danh sách **supported**, không có nghĩa suite đó được **phép thương lượng**. Ví dụ chỉ thiết lập một `SSLEngine`, **chưa thực hiện handshake**. Phải làm phép thử âm tính/dương tính ở mục tiếp theo.
+**Interpretation:** seeing `TLS_RSA_WITH_AES_128_GCM_SHA256` in the **supported** list does not mean that suite is **allowed to negotiate**. The example only configures an `SSLEngine`; **it does not perform a handshake**. You must run the negative/positive tests in the next section.
 
-## 8. Kiểm tra bằng TLS handshake thật
+## 8. Verifying with a real TLS handshake
 
-**Bằng chứng cuối cùng** không phải danh sách supported/default mà là **cipher suite được negotiated** hoặc handshake **không thành công** khi peer chỉ cho phép nhóm bị chặn.
+**Final proof** is not the supported/default list, but rather the **negotiated cipher suite** or a **failed handshake** when a peer only allows a blocked group.
 
-### 8.1. Client Java có kiểm tra chứng chỉ và hostname
+### 8.1. Java client with certificate and hostname verification
 
-Tạo **`TlsHandshakeProbe.java`**:
+Create **`TlsHandshakeProbe.java`**:
 
 ```java
 import javax.net.ssl.SSLContext;
@@ -364,7 +364,7 @@ public final class TlsHandshakeProbe {
 }
 ```
 
-Chạy trên **một endpoint thử nghiệm do bạn quản lý**, có chứng chỉ được JDK tin cậy:
+Run against a **test endpoint you manage** with a certificate trusted by the JDK:
 
 ```sh
 javac --release 24 TlsHandshakeProbe.java
@@ -373,42 +373,42 @@ java -Djavax.net.debug=ssl,handshake \
      TlsHandshakeProbe test.example.com 443
 ```
 
-`test.example.com` là **hostname placeholder**: thay bằng test server thực tế; không kỳ vọng hostname minh họa có thể kết nối. Với internal CA, cấu hình **truststore đúng CA**; **không xây “trust-all” TrustManager** để làm test thành công.
+`test.example.com` is a **placeholder hostname**: replace it with a real test server; do not expect the illustrative hostname to connect. For an internal CA, configure a **truststore with the proper CA**; **do not build a “trust-all” TrustManager** to make tests pass.
 
-Để chứng minh restriction `TLS_*_CBC_*`, hãy bật thêm nó từ **startup của JVM test** và xác nhận cipher suite negotiated không khớp pattern. Handshake thành công ở TLS 1.3 với GCM chỉ chứng minh **kết nối đó** đã chọn suite hợp lệ, chưa chứng minh mọi TLS 1.2/mTLS/legacy peers đều qua được.
+To prove the `TLS_*_CBC_*` restriction, enable it from the **startup of the test JVM** and confirm the negotiated cipher suite does not match the pattern. A successful TLS 1.3 handshake with GCM only proves **that connection** selected a valid suite; it does not prove every TLS 1.2/mTLS/legacy peer will succeed.
 
-### 8.2. Test âm tính với peer chỉ hỗ trợ suite bị chặn
+### 8.2. Negative test with a peer supporting only blocked suites
 
-Trong **môi trường cô lập**, một server TLS 1.2 giả lập chỉ cho phép `TLS_RSA_*` là fixture hữu ích để kiểm chứng:
+In an **isolated environment**, a mock TLS 1.2 server allowing only `TLS_RSA_*` is a useful fixture to verify:
 
-- SunJSSE JDK 24+ mặc định có `TLS_RSA_*` bị disabled, nên **không được negotiate** suite ấy.
-- Handshake thường thất bại bằng `SSLHandshakeException`, có thể với thông báo `no cipher suites in common` hoặc TLS alert khác tùy hai phía.
-- **Không gỡ restriction trên production** để dựng ca test. Test fixture có thể chạy bằng thư viện/peer kiểm thử riêng, cấu hình và thông tin truy cập hạn chế.
+- SunJSSE on JDK 24+ has `TLS_RSA_*` disabled by default, so it **must not negotiate** that suite.
+- The handshake typically fails with `SSLHandshakeException`, possibly with `no cipher suites in common` or another TLS alert depending on both sides.
+- **Do not remove restrictions in production** to construct the test case. A test fixture can run using a separate test library/peer with restricted configuration and access credentials.
 
-**Đừng dùng ngoại lệ handshake như bằng chứng duy nhất**: thất bại còn có thể do chứng chỉ không đáng tin, hostname mismatch, TLS version, named groups hoặc chữ ký. Phải xem log và cấu hình của cả hai phía.
+**Do not treat a handshake exception as sole proof**: failures can also come from untrusted certificates, hostname mismatches, TLS versions, named groups, or signatures. Inspect logs and configuration on both sides.
 
-### 8.3. Bật log JSSE để quan sát đúng
+### 8.3. Enabling JSSE logs for proper observation
 
 ```sh
 java -Djavax.net.debug=ssl,handshake -jar app.jar
 ```
 
-Xem:
+Inspect:
 
-- **ClientHello**: TLS versions và suites đề xuất.
-- **ServerHello**: phiên bản TLS và suite **đã chọn**.
-- Các thông báo **disabled cipher suite / algorithm constraints** nếu có.
-- Lỗi `no cipher suites in common`, `handshake_failure` hoặc lỗi certificate validation.
+- **ClientHello**: proposed TLS versions and suites.
+- **ServerHello**: **chosen** TLS version and suite.
+- **Disabled cipher suite / algorithm constraints** messages if present.
+- Errors like `no cipher suites in common`, `handshake_failure`, or certificate validation errors.
 
-**Bảo vệ log:** JSSE debug có thể chứa endpoint identifiers, chứng chỉ, hostname và handshake metadata. Bật ngắn hạn trên test/staging, hạn chế quyền truy cập và không công khai raw debug logs.
+**Protect logs:** JSSE debug output can contain endpoint identifiers, certificates, hostnames, and handshake metadata. Enable briefly on test/staging, restrict access, and never publish raw debug logs.
 
-## 9. Các giới hạn khi dùng wildcard trong TLS 1.2 và TLS 1.3
+## 9. Limitations of wildcards in TLS 1.2 and TLS 1.3
 
-Điểm khó là **tên cipher suite không mô tả cùng một lượng thông tin ở các phiên bản TLS**.
+The subtlety is that **cipher suite names do not describe the same amount of information across TLS versions**.
 
 ### TLS 1.2
 
-Tên suite có thể bao gồm:
+Suite names can encode:
 
 ```text
 TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
@@ -416,11 +416,11 @@ TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
     KEX    auth      cipher  hash/PRF
 ```
 
-Chẳng hạn `TLS_RSA_*` chặn **static RSA key exchange**, còn `TLS_ECDHE_RSA_*` có **ECDHE ephemeral** và vẫn có thể sử dụng RSA certificate cho authentication. Vì vậy phải phân biệt **key exchange** và **authentication** trong tên suite.
+For instance, `TLS_RSA_*` blocks **static RSA key exchange**, whereas `TLS_ECDHE_RSA_*` uses **ephemeral ECDHE** and can still use an RSA certificate for authentication. Therefore, distinguish **key exchange** from **authentication** in suite names.
 
 ### TLS 1.3
 
-Ví dụ:
+Examples:
 
 ```text
 TLS_AES_128_GCM_SHA256
@@ -428,192 +428,192 @@ TLS_AES_256_GCM_SHA384
 TLS_CHACHA20_POLY1305_SHA256
 ```
 
-Tên suite TLS 1.3 tập trung vào **symmetric encryption / integrity**, còn key exchange, signature schemes và named groups được xử lý ở phần khác của handshake. Các pattern:
+TLS 1.3 suite names focus on **symmetric encryption / integrity**, while key exchange, signature schemes, and named groups are handled elsewhere in the handshake. Patterns behave as follows:
 
-- `TLS_RSA_*` **không tự cấm một TLS 1.3 handshake sử dụng chứng chỉ RSA**.
-- `TLS_*_CBC_*` **không nhằm chặn TLS 1.3 GCM/ChaCha20-Poly1305**.
-- `TLS_AES_*` có thể chặn các lựa chọn **TLS 1.3 AES-GCM** — rất rộng và có thể khiến client không còn suite chung.
-- `TLS_*` có thể chặn cả nhóm TLS 1.2 và TLS 1.3 suites được SunJSSE triển khai — **không dùng làm mẫu policy production**.
+- `TLS_RSA_*` **does not by itself block a TLS 1.3 handshake using an RSA certificate**.
+- `TLS_*_CBC_*` **is not meant to block TLS 1.3 GCM/ChaCha20-Poly1305**.
+- `TLS_AES_*` can block **TLS 1.3 AES-GCM** options — very broad and can leave a client with no common suite.
+- `TLS_*` can block both TLS 1.2 and TLS 1.3 suites implemented by SunJSSE — **do not use as a production policy template**.
 
-Nếu mục tiêu là ngăn **signature scheme yếu**, **key exchange group** không được chấp nhận hoặc **protocol TLS version** cụ thể, đừng cố suy ra mọi thứ từ tên suite; dùng security constraints/JSSE settings tương ứng và xác minh bản JSSE đích.
+If the goal is to prevent **weak signature schemes**, unacceptable **key exchange groups**, or specific **TLS protocol versions**, do not try to infer everything from suite names; use the corresponding security constraints/JSSE settings and verify the target JSSE build.
 
-### Không nhầm “TLS dùng RSA” với “TLS_RSA_*”
+### Do not confuse “TLS using RSA” with “TLS_RSA_*”
 
-Một website TLS 1.3 hoặc TLS 1.2 ECDHE vẫn có thể dùng chứng chỉ **RSA** hợp lệ mà không đàm phán **static RSA key exchange**. Điều này bình thường và không trái với việc JDK 24 chặn `TLS_RSA_*`.
+A TLS 1.3 or TLS 1.2 ECDHE website can still validly use an **RSA** certificate without negotiating **static RSA key exchange**. This is normal and does not conflict with JDK 24 blocking `TLS_RSA_*`.
 
-## 10. Kiểm tra tính cập nhật giữa Java 24 và JDK mới hơn
+## 10. Checking currency between Java 24 and newer JDKs
 
-| Mốc/version | Cơ chế liên quan | Cần làm khi áp dụng hiện nay |
+| Milestone/version | Relevant mechanism | What to do when applying today |
 | --- | --- | --- |
-| Các JDK cũ trước JDK 24 mainline | Chưa có wildcard suite pattern trong bản mainline trước thay đổi JDK-8341964 | **Không copy pattern một cách mù quáng**; bản cập nhật LTS có thể đã backport |
-| **JDK 24 (03/2025)** | **JDK-8341964** hỗ trợ một/nhiều ký tự `*` trong suite name bắt đầu `TLS_` | Có thể áp dụng pattern, xác minh SunJSSE provider |
-| **JDK 24 (03/2025)** | **JDK-8245545** đưa `TLS_RSA_*` vào mặc định disabled algorithms | Không re-enable static RSA chỉ để qua test |
-| **JDK 25 LTS (09/2025)** | Cơ chế pattern tiếp tục tồn tại; mặc định có `TLS_RSA_*` | Ưu tiên JDK/vendor còn vá bảo mật, giữ policy tương ứng phiên bản |
-| **JDK 27 (09/2026)** | Pattern vẫn áp dụng, danh sách mặc định còn bổ sung **các chữ ký SHA-1 bị hạn chế ở HandshakeSignature** | **Không ghi đè giá trị JDK 27 bằng baseline JDK 24 cũ** |
-| Các bản cập nhật JDK 8/11/17/21 từ vendor | Có thể nhận backport của JDK-8341964/JDK-8245545 | Xác minh patch release/JSSE implementation thay vì đoán theo major version |
+| Older JDKs before JDK 24 mainline | No wildcard suite pattern in mainline before JDK-8341964 | **Do not copy patterns blindly**; LTS updates may have backported it |
+| **JDK 24 (2025-03)** | **JDK-8341964** supports one/more `*` wildcards in suite names starting with `TLS_` | Pattern can be applied; verify SunJSSE provider |
+| **JDK 24 (2025-03)** | **JDK-8245545** adds `TLS_RSA_*` to default disabled algorithms | Do not re-enable static RSA just to pass tests |
+| **JDK 25 LTS (2025-09)** | Pattern mechanism continues; defaults include `TLS_RSA_*` | Prefer a JDK/vendor still receiving security patches; keep version-matched policy |
+| **JDK 27 (2026-09)** | Patterns still apply; default list adds **SHA-1 signature restrictions in HandshakeSignature** | **Do not overwrite JDK 27 values with an old JDK 24 baseline** |
+| Vendor updates of JDK 8/11/17/21 | May receive backports of JDK-8341964/JDK-8245545 | Check patch release/JSSE implementation instead of guessing by major version |
 
-**Không coi JDK 24 là lựa chọn production phải dùng chỉ để có wildcard**: dùng bản JDK còn được hỗ trợ và có capability phù hợp. Cũng **không suy rằng tất cả bản 17/21 đều không hỗ trợ pattern**; các bản vá vendor có thể khác.
+**Do not treat JDK 24 as a required production choice just to get wildcards**: use a supported JDK with appropriate capabilities. Also **do not assume all 17/21 builds lack pattern support**; vendor patches can differ.
 
-### Chế độ “hiện hành” thực sự nằm ở binary đang chạy
+### What is “current” actually lives in the running binary
 
-Một ứng dụng có thể build bằng JDK 27 nhưng **chạy trên JDK 25**, container có thể cài JDK của vendor khác, hoặc native TLS stack có thể hoàn toàn bỏ qua cấu hình SunJSSE. Vì vậy kiểm tra:
+An application might be built with JDK 27 yet **run on JDK 25**, a container might install a different vendor's JDK, or a native TLS stack might completely ignore SunJSSE configuration. Therefore verify:
 
-- `java --version` của **runtime**.
-- `java.home` và file `conf/security/java.security` tương ứng.
-- `Security.getProperty("jdk.tls.disabledAlgorithms")` trước khi khởi tạo JSSE.
-- Tên provider trong `SSLContext.getProvider().getName()`.
-- Kết quả TLS handshake giữa các peers thật và named cipher đã negotiated.
-- Thư viện/network stack dùng **SunJSSE** hay **OpenSSL/tcnative/provider khác**.
+- `java --version` of the **runtime**.
+- `java.home` and the corresponding `conf/security/java.security` file.
+- `Security.getProperty("jdk.tls.disabledAlgorithms")` before JSSE initializes.
+- The provider name in `SSLContext.getProvider().getName()`.
+- Actual TLS handshake results between real peers and the negotiated cipher name.
+- Whether the library/network stack uses **SunJSSE** or **OpenSSL/tcnative/another provider**.
 
-## 11. Kiểm tra phạm vi của một policy trong hệ thống nhiều lớp
+## 11. Verifying policy scope in a multi-layered system
 
-Không phải TLS traffic nào trong hạ tầng cũng do Java process quản lý:
+Not all TLS traffic in infrastructure is handled by a Java process:
 
-| Kết nối hoặc thành phần | Ai thường làm TLS? | `jdk.tls.disabledAlgorithms` có tác dụng trực tiếp? |
+| Connection or component | Who typically handles TLS? | Does `jdk.tls.disabledAlgorithms` apply directly? |
 | --- | --- | --- |
-| Java `HttpClient` mặc định với SunJSSE | JSSE của JDK | **Có**, trong phạm vi provider |
-| Java `HttpsURLConnection` với SunJSSE | JSSE của JDK | **Có** |
-| Java `SSLSocket`/`SSLEngine` với SunJSSE | JSSE của JDK | **Có** |
-| Netty dùng **JDK SSL provider** | `SSLEngine`/JSSE | **Có**, theo provider |
-| Netty dùng **OpenSSL/native provider** | Native OpenSSL | **Không mặc nhiên**; phải cấu hình riêng |
-| Reverse proxy/ingress (NGINX/Envoy) | TLS stack của proxy | **Không**; cấu hình trên proxy |
-| Load balancer ngoài JVM | TLS termination ngoài Java | **Không** |
-| Client bên thứ ba (browser/curl) | TLS implementation của client | **Không**; nó có policy riêng |
+| Default Java `HttpClient` with SunJSSE | JDK's JSSE | **Yes**, within the provider's scope |
+| Java `HttpsURLConnection` with SunJSSE | JDK's JSSE | **Yes** |
+| Java `SSLSocket`/`SSLEngine` with SunJSSE | JDK's JSSE | **Yes** |
+| Netty using **JDK SSL provider** | `SSLEngine`/JSSE | **Yes**, per provider |
+| Netty using **OpenSSL/native provider** | Native OpenSSL | **Not by default**; must be configured separately |
+| Reverse proxy/ingress (NGINX/Envoy) | Proxy's TLS stack | **No**; configure on the proxy |
+| External load balancer outside JVM | TLS termination outside Java | **No** |
+| Third-party client (browser/curl) | Client's TLS implementation | **No**; it has its own policy |
 
-Đôi khi **một request đi qua nhiều TLS hops**:
+Sometimes **a single request traverses multiple TLS hops**:
 
 ```mermaid
 flowchart LR
     C["Browser TLS policy"] --> P["Ingress / LB TLS policy"]
     P --> J["Java service - SunJSSE policy"]
-    J --> D["Upstream service - TLS policy riêng"]
+    J --> D["Upstream service - separate TLS policy"]
 ```
 
-Thay đổi `jdk.tls.disabledAlgorithms` trong Java service chỉ tác động lên **TLS được JVM/provider đó xử lý**, không áp đặt lên các thành phần termination/peers bên ngoài. Nếu một endpoint bị lỗi, xác định **hop và phía đàm phán** trước khi sửa.
+Changing `jdk.tls.disabledAlgorithms` in a Java service only affects **TLS handled by that JVM/provider**, not external termination points or peers. If an endpoint fails, identify the **hop and negotiating side** before changing anything.
 
-## 12. Những lỗi cấu hình thường gặp
+## 12. Common configuration mistakes
 
-| Triệu chứng | Nguyên nhân có thể xảy ra | Cách kiểm tra và sửa |
+| Symptom | Possible cause | How to check and fix |
 | --- | --- | --- |
-| Chạy `-Djdk.tls.disabledAlgorithms=...` nhưng policy không đổi | Nhầm **system** với **security** property | Đọc `Security.getProperty`; dùng overlay hoặc `Security.setProperty` đúng lúc |
-| Ghi file overlay với **chỉ** `TLS_*_CBC_*` | Giá trị mới **ghi đè** tất cả hạn chế mặc định | Khôi phục/giữ trọn baseline của JDK đích rồi nối pattern |
-| Vô tình dùng `-Djava.security.properties==...` | Thay toàn bộ cấu hình bảo mật | Dùng **một dấu bằng** và file overlay đã kiểm thử |
-| Thêm `TLS_RSA_*` nhưng legacy TLS 1.2 peer hỏng | Peer chỉ có static RSA suites | Nâng cấp peer dùng ECDHE/TLS 1.3; không gỡ mặc định tùy tiện |
-| `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` vẫn kết nối | `TLS_RSA_*` **không khớp** với ECDHE_RSA | Đúng theo thiết kế, không phải bypass |
-| TLS 1.3 vẫn dùng RSA certificate | `TLS_RSA_*` chặn static RSA KEX, **không chặn RSA signature tự thân** | Xem `ServerHello` và certificate/sig scheme |
-| Setter bật suite nhưng handshake thất bại | Suite được support nhưng **bị policy cấm** hoặc không có peer tương thích | Đọc debug log, không kết luận setter override policy |
-| Vẫn thấy suite bị cấm trong `getSupportedCipherSuites()` | Supported không đồng nghĩa được phép negotiated | Test handshake thực, xem disabled policy |
-| Sau nâng từ JDK 24 lên 27, suite yếu dùng lại được | File overlay ghi đè restrictions mới của JDK 27 | Diff/rebase toàn bộ baseline với bản JDK mới |
-| Đặt `Security.setProperty` sau khi framework khởi tạo TLS | JSSE có thể đã cache constraints | Thiết lập từ startup/JVM mới và thử lại |
-| Java process không ảnh hưởng TLS ingress | TLS do proxy/OpenSSL thực hiện | Áp dụng policy vào đúng tầng TLS termination |
-| Handshake fail dù không khớp pattern | Chứng chỉ, truststore, named groups, signatures, TLS versions | Phân tích full logs/certificate path và peer config |
-| Cấu hình `TLS_*` làm toàn bộ TLS hỏng | Pattern quá rộng | Thu hẹp constraint; test các suites mạnh và giữ baseline |
-| HTTPS test “thành công” vì dùng TrustManager bỏ xác minh | Test đã bỏ bước authentication | Dùng truststore đúng CA và hostname verification |
+| Passing `-Djdk.tls.disabledAlgorithms=...` does not change policy | Confused **system** with **security** property | Read `Security.getProperty`; use overlay or timely `Security.setProperty` |
+| Wrote overlay file with **only** `TLS_*_CBC_*` | New value **overrides** all default restrictions | Restore/retain full target JDK baseline and append pattern |
+| Accidentally used `-Djava.security.properties==...` | Replaces entire security configuration | Use **one equals sign** and a tested overlay file |
+| Added `TLS_RSA_*` and legacy TLS 1.2 peer broke | Peer only has static RSA suites | Upgrade peer to ECDHE/TLS 1.3; do not arbitrarily remove defaults |
+| `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` still connects | `TLS_RSA_*` **does not match** `ECDHE_RSA` | Working as designed, not a bypass |
+| TLS 1.3 still uses an RSA certificate | `TLS_RSA_*` blocks static RSA KEX, **not RSA signatures themselves** | Inspect `ServerHello` and certificate/sig scheme |
+| Setter enables suite yet handshake fails | Suite is supported yet **policy-disabled** or no compatible peer | Read debug logs; do not assume setters override policy |
+| Banned suite still appears in `getSupportedCipherSuites()` | Supported does not mean allowed to negotiate | Test real handshake, inspect disabled policy |
+| After upgrading from JDK 24 to 27, weak suite works again | Overlay file shadows JDK 27's new restrictions | Diff/rebase entire baseline against the new JDK |
+| Called `Security.setProperty` after framework initialized TLS | JSSE may already have cached constraints | Set from startup/fresh JVM and retry |
+| Java process does not affect ingress TLS | TLS handled by proxy/OpenSSL | Apply policy at the right TLS termination layer |
+| Handshake fails despite no pattern match | Certificates, truststore, named groups, signatures, TLS versions | Analyze full logs/certificate path and peer config |
+| Setting `TLS_*` breaks all TLS | Pattern too broad | Narrow constraint; test strong suites and keep baseline |
+| HTTPS test “succeeds” because a no-op TrustManager is used | Test skipped authentication | Use a proper CA truststore and hostname verification |
 
-### Tại sao không sửa bằng cách bật cipher yếu?
+### Why not fix by enabling weak ciphers?
 
-Thành công khi bắt tay không phải tiêu chí duy nhất. Nếu một peer chỉ hỗ trợ static RSA/TLS 1.0, lựa chọn an toàn hơn là:
+Handshake success is not the only criterion. If a peer only supports static RSA/TLS 1.0, safer options are:
 
-1. Nâng cấp hoặc thay endpoint để hỗ trợ **TLS 1.2 ECDHE + AEAD**, ưu tiên **TLS 1.3** khi hai phía cho phép.
-2. Phân loại hệ thống thực sự còn cần giao tiếp với peer đó; xác định owner, SLA và thời hạn thay thế.
-3. Nếu phải cô lập hệ thống không thể nâng cấp, thảo luận với security architect về segmentation/gateway và compensating controls; **không khuyến nghị gỡ `TLS_RSA_*` toàn hệ thống**.
-4. Thử lại xác thực certificate/hostname, mTLS nếu có và các policy mới sau vá JDK.
+1. Upgrade or replace the endpoint to support **TLS 1.2 ECDHE + AEAD**, preferring **TLS 1.3** when both sides allow it.
+2. Inventory systems that still must communicate with that peer; identify owner, SLA, and sunset date.
+3. If an un-upgradable system must be isolated, work with a security architect on segmentation/gateways and compensating controls; **removing `TLS_RSA_*` system-wide is not recommended**.
+4. Re-test certificate/hostname verification, mTLS if applicable, and new policies after JDK patches.
 
-## 13. Ma trận kiểm thử trước khi triển khai
+## 13. Pre-deployment test matrix
 
-| Test case | Kỹ thuật | Tiêu chí thành công |
+| Test case | Technique | Success criterion |
 | --- | --- | --- |
-| Baseline security property | `Security.getProperty` với JDK vendor/patch đích | Mặc định giữ đầy đủ các restrictions, có `TLS_RSA_*` nếu thuộc cấu hình Oracle/SunJSSE từ 24 |
-| Cú pháp wildcard | Thêm `TLS_*_CBC_*` đúng cách | Property phản ánh restriction bổ sung trước JSSE startup |
-| Exact suite name | So `TLS_RSA_WITH_AES_128_GCM_SHA256` với `TLS_RSA_*` | Nằm trong nhóm bị chặn |
-| Prefix distinction | So `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` | **Không** bị chặn chỉ vì `TLS_RSA_*` |
-| TLS 1.3 connection | Thử peer hỗ trợ TLS 1.3 và GCM/ChaCha20 | Có negotiated suite hợp lệ |
-| TLS 1.2 ECDHE | Thử peer có ECDHE + AEAD | Còn kết nối được nếu không có constraint khác |
-| TLS 1.2 static RSA only | Fixture cô lập có `TLS_RSA_*` | Handshake bị từ chối |
-| Disabled-vs-supported | In danh sách và gọi setter | Không coi setter là bằng chứng được phép handshake |
-| Application SSLContext | Dùng socket/engine thật | Có cipher và protocol đã thương lượng |
-| Overlay một dấu bằng | `-Djava.security.properties=file:...` | Giá trị key được ghi đè có kiểm soát và giữ baseline |
-| Overlay double-equals | **Không chạy trong production** | Policy review loại cấu hình thay toàn bộ security |
-| Cross-vendor/patch | Khởi động JVM khác trong test | Restriction/behavior được xác minh cho đúng build |
-| TLS provider khác | Thử OpenSSL/native hoặc custom JSSE | Xác nhận đã đặt policy trên đúng provider |
-| mTLS/certificates | Test truststore, signer, client auth | Chứng chỉ/hostname/algorithm constraints còn hợp lệ |
-| Proxy và ingress | Test từng TLS hop | Không kỳ vọng Java property cấu hình external LB |
-| Regression & performance | Load test, handshake p99, lỗi kết nối | Không có outage ngoài dự tính, log và metrics đầy đủ |
-| Nâng JDK mới | Cập nhật overlay từ baseline mới | Không vô tình re-enable cipher/sig scheme bị cấm |
+| Baseline security property | `Security.getProperty` on target JDK vendor/patch | Defaults keep all restrictions, including `TLS_RSA_*` if part of Oracle/SunJSSE config from 24 |
+| Wildcard syntax | Append `TLS_*_CBC_*` properly | Property reflects added restriction before JSSE startup |
+| Exact suite name | Compare `TLS_RSA_WITH_AES_128_GCM_SHA256` against `TLS_RSA_*` | Included in the blocked group |
+| Prefix distinction | Compare `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` | **Not** blocked solely by `TLS_RSA_*` |
+| TLS 1.3 connection | Test peer supporting TLS 1.3 and GCM/ChaCha20 | Valid suite negotiated |
+| TLS 1.2 ECDHE | Test peer with ECDHE + AEAD | Still connects if no other constraint blocks it |
+| TLS 1.2 static RSA only | Isolated fixture with `TLS_RSA_*` | Handshake rejected |
+| Disabled-vs-supported | Print lists and call setter | Do not treat setter as proof of handshake eligibility |
+| Application SSLContext | Use real socket/engine | Negotiated cipher and protocol observed |
+| Single-equals overlay | `-Djava.security.properties=file:...` | Key overridden cleanly while preserving baseline |
+| Double-equals overlay | **Do not run in production** | Policy review rejects full-security-replacement config |
+| Cross-vendor/patch | Start different JVMs in tests | Restrictions/behavior verified on the exact build |
+| Other TLS providers | Test OpenSSL/native or custom JSSE | Confirm policy applied to the right provider |
+| mTLS/certificates | Test truststore, signer, client auth | Certificate/hostname/algorithm constraints remain valid |
+| Proxy and ingress | Test each TLS hop | Do not expect a Java property to configure an external LB |
+| Regression & performance | Load test, handshake p99, connection errors | No unexpected outages; logs and metrics complete |
+| New JDK upgrade | Rebase overlay from new baseline | Do not inadvertently re-enable banned ciphers/sig schemes |
 
-**Không sử dụng một bản cấu hình “đủ chạy” trên developer machine để kết luận production an toàn.** Đường đi qua proxy, chính sách TLS của server, certificate trust, JDK vendor và load balancer đều có thể khác.
+**Do not use a configuration that “happens to run” on a developer machine to conclude production is safe.** Proxy paths, server TLS policies, certificate trust, JDK vendors, and load balancers can all differ.
 
-## 14. Chẩn đoán khi có `SSLHandshakeException`
+## 14. Diagnosing `SSLHandshakeException`
 
-Một lỗi `SSLHandshakeException` không tự chứng minh vấn đề nằm ở pattern. Quy trình kiểm tra:
+An `SSLHandshakeException` alone does not prove the problem lies in a pattern. Inspection workflow:
 
-1. Xác định **JVM client hay server**, provider, JDK major/patch và TLS termination hop.
-2. Kiểm tra security property hiện tại và **SSLParameters** của đúng connection.
-3. Xem `ClientHello` và `ServerHello`; nếu không có ServerHello, xem điểm dừng và alert.
-4. Phân loại nguyên nhân: **không có cipher chung**, protocol bị cấm, certificate/trust path, key size, signature scheme, named group, SNI hoặc hostname verification.
-5. Nếu được cho là pattern `TLS_RSA_*`, xác minh peer **có hỗ trợ ECDHE+AEAD/TLS 1.3** hay không.
-6. Không bỏ qua xác thực hostname/certificate để “chứng minh cipher đã chạy”.
-7. Sửa đúng peer/dependency/provider, cập nhật security controls và chạy lại integration tests.
+1. Identify **client vs server JVM**, provider, JDK major/patch, and TLS termination hop.
+2. Check current security properties and **`SSLParameters`** for that exact connection.
+3. Inspect `ClientHello` and `ServerHello`; if there is no `ServerHello`, inspect where it stopped and the alert.
+4. Classify the cause: **no common ciphers**, banned protocol, certificate/trust path, key size, signature scheme, named group, SNI, or hostname verification.
+5. If attributed to the `TLS_RSA_*` pattern, verify whether the peer **supports ECDHE+AEAD/TLS 1.3**.
+6. Do not bypass hostname/certificate validation to “prove the cipher worked”.
+7. Fix the proper peer/dependency/provider, update security controls, and re-run integration tests.
 
-**Một TLS connection thật có thể lỗi vì CertPath dù cipher suite hoàn toàn hợp lệ**. `jdk.certpath.disabledAlgorithms` và `jdk.tls.disabledAlgorithms` có trách nhiệm liên quan nhưng khác nhau; không thay một giá trị để vô tình tắt cả chính sách khác.
+**A real TLS connection can fail due to CertPath even when the cipher suite is completely valid**. `jdk.certpath.disabledAlgorithms` and `jdk.tls.disabledAlgorithms` have related but distinct responsibilities; do not alter one in a way that accidentally disables the other policy.
 
-## 15. Các ngộ nhận thường gặp
+## 15. Common misconceptions
 
-| Nhận định | Sự thật |
+| Claim | Reality |
 | --- | --- |
-| “Pattern là regex, có thể viết `TLS_RSA_.*`.” | **Sai**: ký tự đại diện của thay đổi này là `*` |
-| “Wildcard có thể dùng cho bất kỳ tên thuật toán nào.” | **Sai**: chỉ tên **TLS cipher suite bắt đầu `TLS_`** |
-| “`TLS_RSA_*` chặn tất cả RSA certificates.” | **Sai**: chặn **static RSA key-exchange cipher suites**, không phải mọi ECDHE_RSA |
-| “JDK 24 phải thêm `TLS_RSA_*` vào cấu hình.” | Oracle/SunJSSE JDK 24 **đã thêm mặc định**; chỉ bổ sung nếu policy vendor thiếu và tổ chức yêu cầu |
-| “Có `SSLParameters.setCipherSuites` là vượt được policy.” | **Sai**: JSSE có thể nhận setter nhưng handshake vẫn loại suite bị disabled |
-| “`getSupportedCipherSuites` là danh sách chắc chắn sẽ thương lượng.” | **Sai**: supported khác enabled và disabled by policy |
-| “Bật `-Djdk.tls.disabledAlgorithms=...` là xong.” | **Sai**: là **security property**, cần cấu hình đúng cách |
-| “File overlay tự động nối values cùng một key.” | **Sai**: duplicate key **thay thế toàn bộ giá trị** |
-| “Giữ bản baseline JDK 24 khi lên JDK 27 là đủ.” | **Sai**: có thể xóa mất SHA-1 signature restrictions mới |
-| “Dùng pattern để cấm RSA key exchange sẽ tự tắt TLS 1.3.” | **Sai**: `TLS_RSA_*` không phải tên suite TLS 1.3 |
-| “Mọi TLS session của Java app dùng SunJSSE.” | **Sai**: provider hoặc proxy/native OpenSSL có chính sách riêng |
-| “Tắt `TLS_RSA_*` phá HTTPS hiện đại nên phải mở lại.” | Với TLS 1.3/ECDHE+AEAD thông thường **không cần static RSA**; test peer thật |
-| “Wildcard là preview feature cần `--enable-preview`.” | **Sai**: là cải tiến cấu hình **đã phát hành từ JDK 24** |
+| “Patterns are regex, so you can write `TLS_RSA_.*`.” | **False**: the wildcard in this change is `*` |
+| “Wildcards work for any algorithm name.” | **False**: only **TLS cipher suite names starting with `TLS_`** |
+| “`TLS_RSA_*` blocks all RSA certificates.” | **False**: blocks **static RSA key-exchange cipher suites**, not all `ECDHE_RSA` |
+| “On JDK 24 you must manually add `TLS_RSA_*` to config.” | Oracle/SunJSSE JDK 24 **already includes it by default**; only add it if a vendor policy lacks it and your org requires it |
+| “Calling `SSLParameters.setCipherSuites` bypasses policy.” | **False**: JSSE may accept the setter, yet the handshake still excludes disabled suites |
+| “`getSupportedCipherSuites` is the list guaranteed to negotiate.” | **False**: supported differs from enabled and policy-disabled |
+| “Setting `-Djdk.tls.disabledAlgorithms=...` is enough.” | **False**: it is a **security property** and must be configured properly |
+| “An overlay file auto-appends values for the same key.” | **False**: duplicate keys **replace the entire value** |
+| “Keeping the JDK 24 baseline when moving to JDK 27 is fine.” | **False**: it can wipe out new SHA-1 signature restrictions |
+| “Using a pattern to ban RSA key exchange turns off TLS 1.3.” | **False**: `TLS_RSA_*` is not a TLS 1.3 suite name |
+| “Every TLS session in a Java app uses SunJSSE.” | **False**: another provider or proxy/native OpenSSL has its own policy |
+| “Disabling `TLS_RSA_*` breaks modern HTTPS so it must be re-enabled.” | Ordinary TLS 1.3/ECDHE+AEAD **does not need static RSA**; test real peers |
+| “Wildcards are a preview feature requiring `--enable-preview`.” | **False**: it is a configuration improvement **released since JDK 24** |
 
-## 16. Checklist cấu hình bảo mật bền vững
+## 16. Sustainable security configuration checklist
 
-- [ ] Chạy trên **JDK/vendor còn cập nhật**; không giữ JDK 24 non-LTS làm đích production mặc định.
-- [ ] Đối chiếu **JDK-8341964** (pattern matching) với **JDK-8245545** (tắt `TLS_RSA_*` mặc định).
-- [ ] Phân biệt **SunJSSE Security property** và **JVM System property**.
-- [ ] Pattern dùng đúng `*`, chỉ áp dụng với tên suite bắt đầu bằng `TLS_`.
-- [ ] Chặn các nhóm cần thiết **có chọn lọc**, không dùng `TLS_*` vô điều kiện.
-- [ ] Kiểm tra pattern không vô tình chặn **TLS 1.3 GCM** hoặc các suite mạnh cần cho SLO.
-- [ ] Khi dùng overlay, **sao chép toàn bộ baseline của chính JDK/vendor/patch** rồi nối phần tử mới.
-- [ ] Không dùng double-equals `java.security.properties==...` trừ khi có quy trình quản trị security config đầy đủ.
-- [ ] Thực hiện thay đổi **trước khi JSSE/SSLContext khởi tạo** và restart JVM khi rollout.
-- [ ] Nếu dùng `Security.setProperty`, không suy tác dụng tức thời lên contexts đã cache.
-- [ ] Không nhầm ***static RSA KEX*** với RSA **certificate authentication**.
-- [ ] Không dựa vào danh sách supported/enabled hay setter thay cho **handshake tests**.
-- [ ] Có test TLS 1.2 ECDHE, TLS 1.3 và các peer legacy được phép giao tiếp.
-- [ ] Có negative test cấm suite mong muốn trong môi trường cô lập.
-- [ ] Có **hostname/certificate validation**, không dùng TrustManager “trust all”.
-- [ ] Kiểm tra provider SunJSSE vs OpenSSL/native, proxy/ingress và các TLS hops khác.
-- [ ] Theo dõi `SSLHandshakeException`, TLS protocol/cipher đã negotiated và lỗi certificates trong telemetry.
-- [ ] Review toàn bộ property mỗi khi cập nhật JDK để không vô hiệu hóa các restrictions mới.
-- [ ] Có owner, rollout/canary/rollback plan và phê duyệt của bộ phận bảo mật cho thay đổi crypto policy.
+- [ ] Run on a **currently updated JDK/vendor**; do not keep non-LTS JDK 24 as a default production target.
+- [ ] Cross-check **JDK-8341964** (pattern matching) with **JDK-8245545** (disabling `TLS_RSA_*` by default).
+- [ ] Distinguish **SunJSSE Security property** from **JVM System property**.
+- [ ] Patterns use `*` properly and apply only to suite names starting with `TLS_`.
+- [ ] Block needed groups **selectively**; never use `TLS_*` unconditionally.
+- [ ] Verify patterns do not accidentally block **TLS 1.3 GCM** or strong suites needed for SLOs.
+- [ ] When using overlays, **copy the entire baseline of that exact JDK/vendor/patch** and then append new items.
+- [ ] Do not use double-equals `java.security.properties==...` unless full security-config governance is in place.
+- [ ] Apply changes **before JSSE/SSLContext initializes** and restart the JVM during rollout.
+- [ ] If using `Security.setProperty`, do not assume immediate effect on already-cached contexts.
+- [ ] Do not confuse ***static RSA KEX*** with RSA **certificate authentication**.
+- [ ] Do not rely on supported/enabled lists or setters in place of **handshake tests**.
+- [ ] Include tests for TLS 1.2 ECDHE, TLS 1.3, and authorized legacy peers.
+- [ ] Include negative tests banning target suites in an isolated environment.
+- [ ] Enforce **hostname/certificate validation**; never use a “trust all” TrustManager.
+- [ ] Verify SunJSSE vs OpenSSL/native providers, proxy/ingress, and other TLS hops.
+- [ ] Monitor `SSLHandshakeException`, negotiated TLS protocol/cipher, and certificate errors in telemetry.
+- [ ] Review the full property on every JDK update so new restrictions are not disabled.
+- [ ] Maintain an owner, rollout/canary/rollback plan, and security team approval for crypto policy changes.
 
-**Kết luận:** JDK 24 cho phép **cấm nhóm TLS cipher suites bằng `*` tại `jdk.tls.disabledAlgorithms`**, thay vì phải viết từng tên hoặc dùng một thuật toán quá rộng. Nhưng pattern chỉ là **một lớp của chính sách TLS**; hiệu lực thực nằm ở **SunJSSE handshake**, phụ thuộc provider, TLS version, certificate validation và security baseline đang chạy. Cách dùng đúng hiện nay là **giữ nguyên những restrictions của JDK được vá, thêm pattern có chủ đích, xác minh bằng handshake và cập nhật chính sách cùng vòng đời JDK**, không tìm cách mở lại `TLS_RSA_*` vì một endpoint lỗi thời.
+**Conclusion:** JDK 24 allows **banning groups of TLS cipher suites using `*` in `jdk.tls.disabledAlgorithms`**, rather than listing each name individually or banning too broad an algorithm. However, patterns are only **one layer of TLS policy**; actual enforcement occurs during the **SunJSSE handshake**, depending on provider, TLS version, certificate validation, and the active security baseline. Proper practice today is to **preserve restrictions from patched JDKs, add targeted patterns, verify with real handshakes, and update policies alongside the JDK lifecycle**, rather than re-enabling `TLS_RSA_*` for an outdated endpoint.
 
-## Tài liệu tham khảo chính thức và cập nhật
+## Official and current references
 
-- [Oracle — JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — **JDK-8341964** wildcard patterns và **JDK-8245545** vô hiệu hóa mặc định `TLS_RSA_*`.
-- [OpenJDK JDK-8341964 — Mechanism to Disable TLS Cipher Suites by Pattern Matching](https://bugs.openjdk.org/browse/JDK-8341964) — issue gốc của cú pháp wildcard.
-- [OpenJDK JDK-8245545 — Disable TLS_RSA Cipher Suites](https://bugs.openjdk.org/browse/JDK-8245545) — thay đổi mặc định để tránh static RSA key exchange.
-- [Inside Java — JDK 24 Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/) — diễn giải hai cải tiến TLS và những cập nhật bảo mật trong JDK 24.
-- [Oracle Java 24 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/24/security/java-secure-socket-extension-jsse-reference-guide.html) — phân biệt disabled, enabled, supported/legacy, config và handshake.
-- [Oracle Java 27 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html) — kiểm tra chính sách mới, default TLS restrictions và tình trạng trên JDK mới.
-- [Oracle Java 27 — The Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html) — cấu hình `java.security` và bản chất security properties.
-- [Oracle Java 24 — Security](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/Security.html) — `Security.getProperty` và `Security.setProperty`.
-- [Oracle Java 24 — SSLContext](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/net/ssl/SSLContext.html) — tạo context, provider, supported/default SSLParameters.
+- [Oracle — JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — **JDK-8341964** wildcard patterns and **JDK-8245545** default disabling of `TLS_RSA_*`.
+- [OpenJDK JDK-8341964 — Mechanism to Disable TLS Cipher Suites by Pattern Matching](https://bugs.openjdk.org/browse/JDK-8341964) — original issue for wildcard syntax.
+- [OpenJDK JDK-8245545 — Disable TLS_RSA Cipher Suites](https://bugs.openjdk.org/browse/JDK-8245545) — default change avoiding static RSA key exchange.
+- [Inside Java — JDK 24 Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/) — explanation of both TLS enhancements and security updates in JDK 24.
+- [Oracle Java 24 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/24/security/java-secure-socket-extension-jsse-reference-guide.html) — distinguishing disabled, enabled, supported/legacy, configuration, and handshakes.
+- [Oracle Java 27 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html) — checking new policies, default TLS restrictions, and status on newer JDKs.
+- [Oracle Java 27 — The Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html) — `java.security` configuration and the nature of security properties.
+- [Oracle Java 24 — Security](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/Security.html) — `Security.getProperty` and `Security.setProperty`.
+- [Oracle Java 24 — SSLContext](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/net/ssl/SSLContext.html) — creating contexts, providers, supported/default `SSLParameters`.
 - [Oracle Java 24 — SSLParameters](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/net/ssl/SSLParameters.html) — cipher suites, endpoint identification, algorithm constraints.
-- [Oracle Java 24 — SSLSocket](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/net/ssl/SSLSocket.html) — handshake và negotiated SSLSession.
-- [Oracle Java 24 — java Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — `-Djava.security.properties` và TLS debug options.
-- [Oracle / ops.java — Disabling and Restricting Cryptographic Algorithms](https://ops.java/security/articles/disabling-crypto-algorithms/) — security property vs system property, file overlay và default/override semantics; review 02/2026.
-- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325.html) — tránh các cơ chế TLS yếu, bao gồm static RSA key exchange.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html) — cipher suite naming và TLS 1.3 handshake model.
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — chọn JDK còn nhận cập nhật bảo mật.
+- [Oracle Java 24 — SSLSocket](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/net/ssl/SSLSocket.html) — handshakes and negotiated `SSLSession`.
+- [Oracle Java 24 — java Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — `-Djava.security.properties` and TLS debug options.
+- [Oracle / ops.java — Disabling and Restricting Cryptographic Algorithms](https://ops.java/security/articles/disabling-crypto-algorithms/) — security property vs system property, file overlays, and default/override semantics; reviewed 2026-02.
+- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325.html) — avoiding weak TLS mechanisms, including static RSA key exchange.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html) — cipher suite naming and TLS 1.3 handshake model.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — choosing a JDK still receiving security updates.

@@ -1,66 +1,66 @@
-# Đối chiếu primitive type pattern với reference type pattern
+# Comparing primitive type patterns and reference type patterns
 
-> **Chương:** Pattern với kiểu nguyên thủy  
-> **Phạm vi học:** `JAVA_VERSION_JAVA24` — tìm hiểu tính năng có giá trị khi phát triển trên JDK mới, phân biệt tính năng Java đã chuẩn với cơ chế phụ thuộc phiên bản để áp dụng và nâng cấp an toàn.  
-> **Cập nhật:** 29/11/2026. `Primitive Types in Patterns, instanceof, and switch` là **Second Preview ở JDK 24** (JEP 488) và **vẫn là Fifth Preview trong JDK 27** (JEP 532). Các ví dụ về *reference pattern* đã chuẩn hóa được trình bày riêng để có thể dùng trong dự án dài hạn mà không phải bật preview.
+> **Chapter:** Primitive Patterns  
+> **Learning scope:** `JAVA_VERSION_JAVA24` — explore a useful capability when developing on newer JDKs, distinguishing standardized Java features from version-dependent mechanisms for safe adoption and upgrades.  
+> **Updated:** 2026-11-29. `Primitive Types in Patterns, instanceof, and switch` is **Second Preview in JDK 24** (JEP 488) and **remains Fifth Preview in JDK 27** (JEP 532). Examples of already standardized *reference patterns* are presented separately so they can be used in long-term projects without enabling preview.
 
-## 1. Vì sao phải phân biệt hai loại type pattern?
+## 1. Why must we distinguish between the two kinds of type patterns?
 
-Trong Java, *type pattern* gồm một **kiểu** và một **biến pattern**. Khi giá trị đầu vào khớp với pattern, Java gán giá trị đã kiểm tra/chuyển đổi cho biến đó và cho phép dùng biến trong phạm vi hợp lệ:
+In Java, a *type pattern* consists of a **type** and a **pattern variable**. When an input value matches the pattern, Java assigns the checked/converted value to that variable and makes it usable within the valid scope:
 
 ```java
-// Reference type pattern: kiểu String và biến text
+// Reference type pattern: type String and variable text
 if (value instanceof String text) {
     System.out.println(text.length());
 }
 
-// Primitive type pattern: kiểu byte và biến small
+// Primitive type pattern: type byte and variable small
 if (number instanceof byte small) {
     System.out.println(small);
 }
 ```
 
-Hai đoạn có hình thức tương tự, nhưng điều kiện **khớp** của chúng khác nhau:
+The two snippets look similar in form, yet their **matching** conditions differ:
 
-- Với `String text`, Java chủ yếu kiểm tra đối tượng tham chiếu có phải một `String` hay không. Kiểu tham chiếu (reference type) được xác định từ quan hệ kiểu và lớp của đối tượng tại thời điểm chạy.
-- Với `byte small`, Java kiểm tra giá trị có thể chuyển sang `byte` **chính xác, không mất thông tin** hay không. Một `int` mang giá trị `127` khớp; `128` không khớp dù phép ép kiểu `(byte) 128` vẫn được Java cho phép và cho ra kết quả khác.
+- With `String text`, Java mainly checks whether the referenced object is a `String`. A reference type is determined by type relationships and the object's class at runtime.
+- With `byte small`, Java checks whether the value can be converted to `byte` **exactly, without losing information**. An `int` holding `127` matches; `128` does not match even though the cast `(byte) 128` is still allowed by Java and produces a different result.
 
-Tính năng này hữu ích khi dữ liệu số đi qua pipeline, xử lý record, `switch` hoặc bước xác thực kiểu trước khi thu hẹp miền giá trị. Nó không làm cho mọi phép ép kiểu số trở nên an toàn theo mặc định: phải có **phép kiểm tra thành công** và dùng đúng biến pattern được compiler cho phép.
+This feature is helpful when numeric data passes through pipelines, record processing, `switch`, or a type-validation step before narrowing a value range. It does not make every numeric cast safe by default: there must be a **successful check** and proper use of the pattern variable allowed by the compiler.
 
-### 1.1. Mốc phiên bản: tính năng nào ổn định, tính năng nào đang thử nghiệm?
+### 1.1. Version milestones: which features are stable and which are experimental?
 
-| Tính năng | Phiên bản trở thành chuẩn / vòng preview | Trạng thái tính đến tháng 11/2026 |
+| Feature | Release standardized / preview cycle | Status as of November 2026 |
 |---|---|---|
-| `instanceof` với **reference type pattern**, ví dụ `obj instanceof String s` | Java 16, [JEP 394](https://openjdk.org/jeps/394) | **Chuẩn**; dùng không cần `--enable-preview`. |
-| Pattern matching trong `switch` với kiểu tham chiếu, ví dụ `case String s` | Java 21, [JEP 441](https://openjdk.org/jeps/441) | **Chuẩn**; có thể dùng guards `when` và `case null` theo đặc tả. |
-| Record patterns, bao gồm tách component với `var` và pattern có kiểu phù hợp | Java 21, [JEP 440](https://openjdk.org/jeps/440) | **Chuẩn**; phân biệt với khả năng thử phép chuyển đổi số mới của JEP 488. |
-| Primitive type patterns trong `instanceof` / `switch` và mở rộng các kiểu selector `switch` | Java 23: JEP 455 First Preview; Java 24: [JEP 488](https://openjdk.org/jeps/488) Second Preview | **Chưa chuẩn tại JDK 24.** |
-| Cùng nhóm primitive patterns tại Java 25 | [JEP 507](https://openjdk.org/jeps/507), Third Preview | Vẫn preview, chưa phải API/cú pháp chuẩn. |
-| Cùng nhóm primitive patterns tại Java 26 | [JEP 530](https://openjdk.org/jeps/530), Fourth Preview | Có cập nhật định nghĩa về chuyển đổi *unconditionally exact* và kiểm tra *dominance* của `switch`. |
-| Cùng nhóm primitive patterns tại Java 27 | [JEP 532](https://openjdk.org/jeps/532), Fifth Preview | **Vẫn preview**, không có thay đổi nội dung chuẩn tắc đáng kể so với vòng thứ tư. |
+| `instanceof` with **reference type patterns**, e.g., `obj instanceof String s` | Java 16, [JEP 394](https://openjdk.org/jeps/394) | **Standard**; usable without `--enable-preview`. |
+| Pattern matching in `switch` with reference types, e.g., `case String s` | Java 21, [JEP 441](https://openjdk.org/jeps/441) | **Standard**; supports `when` guards and `case null` per specification. |
+| Record patterns, including deconstructing components with `var` and appropriately typed patterns | Java 21, [JEP 440](https://openjdk.org/jeps/440) | **Standard**; distinct from JEP 488's new numeric conversion testing capability. |
+| Primitive type patterns in `instanceof` / `switch` and extended `switch` selector types | Java 23: JEP 455 First Preview; Java 24: [JEP 488](https://openjdk.org/jeps/488) Second Preview | **Not standard in JDK 24.** |
+| Same primitive patterns group in Java 25 | [JEP 507](https://openjdk.org/jeps/507), Third Preview | Still preview, not a standard API/syntax. |
+| Same primitive patterns group in Java 26 | [JEP 530](https://openjdk.org/jeps/530), Fourth Preview | Updated definition of *unconditionally exact* conversions and `switch` *dominance* checks. |
+| Same primitive patterns group in Java 27 | [JEP 532](https://openjdk.org/jeps/532), Fifth Preview | **Still preview**, no significant normative changes compared to the fourth round. |
 
-Từ việc một tính năng là preview **không** được suy ra nó sẽ sớm trở thành chuẩn. Mã production cần mục tiêu phiên bản rõ ràng, phương án di chuyển và kiểm thử với đúng JDK/bản phân phối được hỗ trợ.
+A feature being in preview does **not** imply it will soon become standard. Production code needs a clear target version, a migration strategy, and testing on the exact supported JDK/distribution.
 
-## 2. Bảng so sánh trực tiếp
+## 2. Direct comparison table
 
-| Tiêu chí | Reference type pattern | Primitive type pattern |
+| Criterion | Reference type pattern | Primitive type pattern |
 |---|---|---|
-| Cú pháp điển hình | `String s`, `Number n`, `int[] a` | `byte b`, `int i`, `long l`, `float f` |
-| Bản chất kiểu của biến | Tham chiếu tới đối tượng/array, có phương thức, có thể tham gia quan hệ kế thừa. | Giá trị thuộc một trong tám kiểu primitive; không phải đối tượng, không có phương thức instance. |
-| Mã nào đã ổn định? | `instanceof` Java 16+; `switch` Java 21+. | Mở rộng primitive type patterns vẫn preview đến JDK 27. |
-| Kiểm tra khớp | Đối tượng có thể được chuyển bằng phép kiểm tra kiểu hợp lệ (ví dụ `Object` sang `String`). | Giá trị có thể được chuyển sang kiểu primitive đích bằng *testing conversion* **exact**. |
-| Trường hợp không khớp | Ví dụ một `Integer` không khớp `String s`. | Ví dụ `int 128` không khớp `byte b`; `float 3.5f` không khớp `int i`. |
-| `null` | `null` không khớp type pattern trong `instanceof`; với `switch` có thể xử lý bằng `case null`. | Giá trị primitive không có `null`; nếu nguồn là một tham chiếu nullable thì `null` không thể khớp pattern primitive. |
-| Chuyển đổi qua boxing/unboxing | Các quy tắc testing conversion cho phép một số kết hợp, nhưng kết quả vẫn phải hợp lệ. | Có thể kiểm tra wrapper ↔ primitive qua các chuyển đổi được phép; không phải mọi cặp kiểu đều chuyển đổi được. |
-| `record` | `record Point(int x)` có thể được nhận diện bằng `Point p` (pattern tham chiếu). | Pattern trên component có thể kiểm tra chuyển đổi số, ví dụ `Point(byte x)` khi component là `int` — phần này thuộc preview. |
-| `switch` | Phân nhánh theo kiểu đối tượng như `case String s`. | Phân nhánh theo giá trị có thể chuyển đổi chính xác, ví dụ `case byte b` trên selector `int`. |
-| Giới hạn quan trọng | Type erasure của generic: không thể kiểm tra mọi tham số kiểu lúc chạy. | Mất độ lớn, độ chính xác, miền giá trị hoặc dấu khi chuyển kiểu có thể khiến pattern **không khớp**. |
+| Typical syntax | `String s`, `Number n`, `int[] a` | `byte b`, `int i`, `long l`, `float f` |
+| Nature of the variable's type | Reference to an object/array, has methods, can participate in inheritance relationships. | Value of one of the eight primitive types; not an object, no instance methods. |
+| Which code is already stable? | `instanceof` Java 16+; `switch` Java 21+. | Primitive type pattern extensions remain preview through JDK 27. |
+| Match check | Object can be converted via a valid type check (e.g., `Object` to `String`). | Value can be converted to the target primitive type via an **exact** *testing conversion*. |
+| Non-matching cases | For example, an `Integer` does not match `String s`. | For example, `int 128` does not match `byte b`; `float 3.5f` does not match `int i`. |
+| `null` | `null` does not match type patterns in `instanceof`; in `switch` it can be handled with `case null`. | Primitive values have no `null`; if the source is a nullable reference, `null` cannot match a primitive pattern. |
+| Conversion via boxing/unboxing | Testing conversion rules permit certain combinations, but the result must still be valid. | Can check wrapper ↔ primitive through allowed conversions; not every type pair is convertible. |
+| `record` | `record Point(int x)` can be matched by `Point p` (a reference pattern). | A component pattern can test numeric conversion, e.g., `Point(byte x)` when the component is `int` — this part is preview. |
+| `switch` | Branches by object type such as `case String s`. | Branches by exactly convertible value, e.g., `case byte b` on an `int` selector. |
+| Important limitation | Generic type erasure: cannot check all type arguments at runtime. | Loss of magnitude, precision, range, or sign during conversion can cause the pattern **not to match**. |
 
-**Lưu ý:** Dù khác nhau ở kiểu biến, cả hai đều sử dụng quy tắc *testing conversion* của đặc tả JLS trong các ngữ cảnh mở rộng. Không diễn giải rằng reference pattern chỉ “so sánh tên class” hoặc primitive pattern chỉ “so sánh kích thước bit”. Ví dụ, `int` và `float` cùng 32 bit nhưng nhiều giá trị `int` không thể lưu chính xác dưới dạng `float`.
+**Note:** Although they differ in variable kind, both use the JLS specification's *testing conversion* rules in extended contexts. Do not interpret a reference pattern as merely "comparing class names" or a primitive pattern as merely "comparing bit widths". For instance, `int` and `float` are both 32 bits, yet many `int` values cannot be stored accurately as `float`.
 
-## 3. Reference type pattern: hiểu kiểu runtime và phạm vi biến
+## 3. Reference type patterns: understanding runtime types and variable scope
 
-### 3.1. `instanceof String s` là cú pháp chuẩn
+### 3.1. `instanceof String s` is standard syntax
 
 File `ReferencePatternDemo.java`:
 
@@ -68,12 +68,12 @@ File `ReferencePatternDemo.java`:
 public class ReferencePatternDemo {
     static String describe(Object raw) {
         if (raw instanceof String text && !text.isBlank()) {
-            return "String dài " + text.length() + " ký tự";
+            return "String of length " + text.length() + " chars";
         }
         if (raw instanceof Integer number) {
-            return "Số nguyên đóng gói: " + number;
+            return "Boxed integer: " + number;
         }
-        return raw == null ? "null" : "Kiểu khác";
+        return raw == null ? "null" : "Other type";
     }
 
     public static void main(String[] args) {
@@ -84,37 +84,37 @@ public class ReferencePatternDemo {
 }
 ```
 
-Khi `raw instanceof String text` thành công, `text` có **kiểu biên dịch `String`** và chỉ khả dụng trong phạm vi được phép bởi *flow scoping*. Điều kiện `&& !text.isBlank()` hợp lệ vì Java biết `text` đã được gán ở vế phải của `&&` nếu vế trái đúng.
+When `raw instanceof String text` succeeds, `text` has **compile-time type `String`** and is only available within the scope permitted by *flow scoping*. The condition `&& !text.isBlank()` is valid because Java knows `text` is definitely assigned on the right-hand side of `&&` if the left-hand side is true.
 
-Mã trên dùng các khả năng đã chuẩn từ Java 16, nên có thể biên dịch không bật preview:
+The code above uses features standardized since Java 16, so it can compile without enabling preview:
 
 ```bash
 javac --release 21 ReferencePatternDemo.java
 java ReferencePatternDemo
 ```
 
-Sử dụng `--release 21` là ví dụ khi baseline Java 21; nếu dự án hỗ trợ bản khác, đặt mức đúng theo hợp đồng tương thích. Compiler phải hỗ trợ mức `--release` đó.
+Using `--release 21` is an example for a Java 21 baseline; if your project supports another version, set the level according to your compatibility contract. The compiler must support that `--release` level.
 
-### 3.2. Reference pattern trong `switch` là chuẩn từ Java 21
+### 3.2. Reference patterns in `switch` are standard since Java 21
 
 ```java
 static String describeValue(Object value) {
     return switch (value) {
-        case null -> "Không có dữ liệu";
-        case String s when !s.isBlank() -> "Văn bản: " + s;
-        case String s -> "Văn bản rỗng";
+        case null -> "No data";
+        case String s when !s.isBlank() -> "Text: " + s;
+        case String s -> "Empty text";
         case Integer i -> "Integer: " + i;
-        case Number n -> "Số: " + n;
-        default -> "Kiểu khác";
+        case Number n -> "Number: " + n;
+        default -> "Other type";
     };
 }
 ```
 
-Các nhánh được xét theo thứ tự; `case Integer i` phải đứng **trước** `case Number n` vì `Number` bao phủ mọi `Integer`. Đặt nhánh bao quát trước sẽ khiến nhánh cụ thể bị **dominated** và compiler báo lỗi. `case null` xử lý rõ ràng giá trị vắng mặt của reference selector.
+Branches are evaluated in order; `case Integer i` must appear **before** `case Number n` because `Number` covers every `Integer`. Putting the broader branch first makes the specific branch **dominated**, and the compiler reports an error. `case null` explicitly handles an absent value of the reference selector.
 
-Một array `int[]` cũng là **reference type**, mặc dù các phần tử của nó là primitive. Vì vậy `case int[] values` không phải primitive type pattern theo nghĩa của JEP 488.
+An array `int[]` is also a **reference type**, even though its elements are primitives. Therefore `case int[] values` is not a primitive type pattern in the sense of JEP 488.
 
-### 3.3. Kiểu generic là giới hạn chung của reference pattern
+### 3.3. Generic types are a general limitation of reference patterns
 
 ```java
 Object data = java.util.List.of("a", "b");
@@ -124,68 +124,68 @@ if (data instanceof java.util.List<?> values) {
 }
 ```
 
-Không thể tùy ý thay `List<?>` bằng `List<String>` để khẳng định kiểu từng phần tử: Java xóa phần lớn thông tin tham số generic khi chạy (*type erasure*). Đây là vấn đề của reference pattern và Java generics, không được giải quyết chỉ bằng primitive patterns.
+You cannot arbitrarily replace `List<?>` with `List<String>` to assert the element type: Java erases most generic type argument information at runtime (*type erasure*). This is an issue of reference patterns and Java generics, not something solved solely by primitive patterns.
 
-## 4. Primitive type pattern: kiểm tra khả năng chuyển đổi **exact**
+## 4. Primitive type patterns: checking **exact** convertibility
 
-### 4.1. Khác phép cast thông thường như thế nào?
+### 4.1. How is it different from a regular cast?
 
 ```java
 int amount = 128;
 
 byte forced = (byte) amount;
-System.out.println(forced); // -128: mất thông tin
+System.out.println(forced); // -128: information lost
 
 if (amount instanceof byte checked) {
     System.out.println(checked);
 } else {
-    System.out.println("Không thể biểu diễn chính xác bằng byte");
+    System.out.println("Cannot be represented exactly as byte");
 }
 ```
 
-Phép cast `(byte) amount` là **narrowing cast**: Java chấp nhận cú pháp dù dữ liệu bị mất. Primitive pattern `byte checked` chỉ khớp nếu phép chuyển từ `int` sang `byte` **không mất thông tin** đối với *giá trị thực tế*. Với `128`, nhánh `else` chạy. Với `127`, nhánh `if` chạy và `checked` được gán bằng `127`.
+The cast `(byte) amount` is a **narrowing cast**: Java accepts the syntax even though data is lost. The primitive pattern `byte checked` matches only if converting from `int` to `byte` **loses no information** for the *actual value*. For `128`, the `else` branch runs. For `127`, the `if` branch runs and `checked` is bound to `127`.
 
-Quy tắc gọi là **exact testing conversion**: phép chuyển phải giữ nguyên thông tin của giá trị đang thử và không gây ngoại lệ. “Exact” không đồng nghĩa với “phép widening” hay “có cùng số bit”.
+The rule is called an **exact testing conversion**: the conversion must preserve the information of the tested value and throw no exception. "Exact" is not synonymous with "widening conversion" or "having the same bit count".
 
-### 4.2. Bảng hành vi của những chuyển đổi phổ biến
+### 4.2. Behavior table of common conversions
 
-| Nguồn và đích kiểm tra | Kết quả mẫu | Giải thích |
+| Source and test target | Sample result | Explanation |
 |---|---|---|
-| `int 127` → `byte b` | **Khớp** | 127 nằm trong miền `byte` và giữ nguyên giá trị. |
-| `int 128` → `byte b` | **Không khớp** | `byte` không biểu diễn được 128. |
-| `int -1` → `byte b` | **Khớp** | `-1` biểu diễn chính xác được bằng `byte`. |
-| `int` → `long l` | **Luôn khớp** | Mọi `int` đều chuyển chính xác sang `long`. |
-| `int` → `double d` | **Luôn khớp** | `double` biểu diễn chính xác mọi giá trị `int`. |
-| `int 16_777_216` → `float f` | **Khớp** | Giá trị này biểu diễn chính xác bằng `float`. |
-| `int 16_777_217` → `float f` | **Không khớp** | `float` làm tròn và mất một đơn vị ở miền này. |
-| `float 3.0f` → `int i` | **Khớp** | Giá trị là số nguyên và nằm trong miền `int`. |
-| `float 3.5f` → `int i` | **Không khớp** | Chuyển sang `int` sẽ mất phần thập phân. |
-| `float` → `double d` | **Luôn khớp** | Giá trị nhị phân của `float` được bảo toàn khi chuyển sang `double`. |
-| `long` → `double d` | **Tùy giá trị** | Nhiều giá trị `long` lớn mất độ chính xác khi chuyển sang `double`. |
-| `boolean` → `int i` | **Không có phép testing conversion hợp lệ** | Không phải hai kiểu số có thể chuyển đổi; trường hợp này bị từ chối khi biên dịch. |
+| `int 127` → `byte b` | **Matches** | 127 is within `byte` range and preserves its value. |
+| `int 128` → `byte b` | **Does not match** | `byte` cannot represent 128. |
+| `int -1` → `byte b` | **Matches** | `-1` is exactly representable as `byte`. |
+| `int` → `long l` | **Always matches** | Every `int` converts exactly to `long`. |
+| `int` → `double d` | **Always matches** | `double` represents every `int` value exactly. |
+| `int 16_777_216` → `float f` | **Matches** | This value is exactly representable as `float`. |
+| `int 16_777_217` → `float f` | **Does not match** | `float` rounds and loses one unit in this range. |
+| `float 3.0f` → `int i` | **Matches** | Value is an integer and within `int` range. |
+| `float 3.5f` → `int i` | **Does not match** | Converting to `int` would lose the fractional part. |
+| `float` → `double d` | **Always matches** | The binary value of `float` is preserved when converted to `double`. |
+| `long` → `double d` | **Value-dependent** | Many large `long` values lose precision when converted to `double`. |
+| `boolean` → `int i` | **No valid testing conversion** | Not two convertible numeric types; rejected at compile time. |
 
-Trong phép chuyển liên quan `float` và `double`, còn có các trường hợp biên như `NaN`, vô cực và âm không (`-0.0`). Khi yêu cầu bảo toàn thông tin nghiêm ngặt, đọc quy tắc **JLS §5.7.1** của đúng bản JDK, không chỉ kiểm tra một khoảng min/max.
+In conversions involving `float` and `double`, there are also edge cases such as `NaN`, infinities, and negative zero (`-0.0`). When strict information preservation is required, consult **JLS §5.7.1** for your exact JDK release rather than merely checking a min/max range.
 
-### 4.3. `instanceof` có thể kiểm tra hoặc vừa kiểm tra vừa khai báo biến
+### 4.3. `instanceof` can only check, or both check and declare a variable
 
-Với primitive preview, hai dạng có mục đích khác nhau:
+With the primitive preview, the two forms serve different purposes:
 
 ```java
 int raw = 16_777_217;
 
-// Chỉ hỏi có thể chuyển chính xác không; không sinh biến:
+// Only asks if exact conversion is possible; creates no variable:
 System.out.println(raw instanceof float);  // false
 System.out.println(raw instanceof double); // true
 
-// Kiểm tra và lấy giá trị đã chuyển nếu thành công:
+// Checks and extracts the converted value if successful:
 if (raw instanceof double exact) {
     System.out.println("double = " + exact);
 }
 ```
 
-`instanceof float` ở đây là **type comparison**, còn `instanceof double exact` là **pattern matching** với biến `exact`. Cả việc dùng `instanceof` trên biểu thức primitive và việc dùng primitive pattern trong ngữ cảnh này đều nằm trong preview đến JDK 27.
+`instanceof float` here is a **type comparison**, whereas `instanceof double exact` is **pattern matching** with variable `exact`. Both using `instanceof` on a primitive expression and using primitive patterns in this context remain in preview through JDK 27.
 
-### 4.4. Ví dụ đầy đủ dùng primitive pattern
+### 4.4. Complete example using primitive patterns
 
 File `PrimitivePatternDemo.java`:
 
@@ -193,15 +193,15 @@ File `PrimitivePatternDemo.java`:
 public class PrimitivePatternDemo {
     static String classify(int value) {
         if (value instanceof byte small) {
-            return "Có thể lưu bằng byte: " + small;
+            return "Can be stored as byte: " + small;
         }
-        return "Cần kiểu rộng hơn byte: " + value;
+        return "Needs a type wider than byte: " + value;
     }
 
     static String label(int value) {
         return switch (value) {
-            case byte small when small >= 0 -> "Byte không âm: " + small;
-            case int original -> "Giá trị int khác: " + original;
+            case byte small when small >= 0 -> "Non-negative byte: " + small;
+            case int original -> "Other int value: " + original;
         };
     }
 
@@ -214,41 +214,41 @@ public class PrimitivePatternDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Có thể lưu bằng byte: 127
-Cần kiểu rộng hơn byte: 128
-Byte không âm: 30
-Giá trị int khác: -2
+Can be stored as byte: 127
+Needs a type wider than byte: 128
+Non-negative byte: 30
+Other int value: -2
 ```
 
-Trong `switch`, nhánh `case byte small when small >= 0` kiểm tra cả **khả năng biểu diễn bằng byte** và **điều kiện guard**. Nhánh `case int original` nằm cuối, khớp mọi giá trị `int` còn lại, bảo đảm tính bao phủ. Đổi thứ tự hai nhánh này có thể làm nhánh `byte` bị *dominated*.
+In `switch`, `case byte small when small >= 0` checks both **representability as byte** and the **guard condition**. `case int original` is placed last, matching all remaining `int` values and ensuring exhaustiveness. Swapping the order of these two branches can cause the `byte` branch to be *dominated*.
 
-## 5. Boxing, unboxing và `null`: phần giao nhau giữa hai loại pattern
+## 5. Boxing, unboxing, and `null`: the intersection of the two pattern kinds
 
-### 5.1. Primitive không phải wrapper
+### 5.1. Primitives are not wrappers
 
-`int` là một kiểu primitive; `Integer` là một **reference type** có thể bao bọc giá trị `int`. Cả hai đều xuất hiện trong pattern nhưng biến nhận được khác loại:
+`int` is a primitive type; `Integer` is a **reference type** that can wrap an `int` value. Both appear in patterns, yet the resulting bound variable differs in kind:
 
 ```java
 Object boxed = Integer.valueOf(42);
 
-// Reference pattern chuẩn:
+// Standard reference pattern:
 if (boxed instanceof Integer number) {
     System.out.println(number.intValue());
 }
 
-// Primitive pattern preview: testing conversion có thể
-// kiểm tra kiểu wrapper rồi unbox giá trị.
+// Preview primitive pattern: testing conversion can
+// check the wrapper type and then unbox the value.
 if (boxed instanceof int number) {
     System.out.println(number + 1);
 }
 ```
 
-Trong nhánh thứ nhất, `number` là `Integer`. Trong nhánh thứ hai, `number` là `int`. Đối với một biến nguồn mang kiểu `Object`, compiler phải tìm **testing conversion hợp lệ** để kiểm tra và thực hiện nếu thành công; không được kết luận rằng bất kỳ `Number` nào cũng sẽ tự động chuyển sang bất kỳ kiểu số nào.
+In the first branch, `number` is `Integer`. In the second branch, `number` is `int`. For a source variable of type `Object`, the compiler must find a **valid testing conversion** to check and perform if successful; do not conclude that any `Number` will automatically convert to any numeric type.
 
-Chiều ngược lại cũng có thể xuất hiện trong preview:
+The reverse direction can also appear in preview:
 
 ```java
 int source = 42;
@@ -258,9 +258,9 @@ if (source instanceof Integer wrapped) {
 }
 ```
 
-Dù **pattern đích là reference type `Integer`**, biểu thức đầu vào là primitive `int` nên cách dùng `instanceof` này vẫn phụ thuộc tính năng preview JEP 488/532. Không được nhầm với `Object obj instanceof Integer wrapped` vốn đã chuẩn.
+Even though the **target pattern is the reference type `Integer`**, the input expression is primitive `int`, so this use of `instanceof` still depends on preview feature JEP 488/532. Do not confuse it with `Object obj instanceof Integer wrapped`, which is already standard.
 
-### 5.2. Trường hợp nguồn có thể bằng `null`
+### 5.2. When the source may be `null`
 
 ```java
 Integer boxed = null;
@@ -274,114 +274,114 @@ if (boxed instanceof int primitive) {
 }
 ```
 
-Cả hai điều kiện đều **không khớp** với `null`. Primitive pattern không tự chuyển `null` thành `0`, và kiểm tra bằng `instanceof` không phải cách để ép unboxing không kiểm soát. Nếu viết trực tiếp `int n = boxed;`, thao tác unboxing khi `boxed == null` có thể gây `NullPointerException`.
+Neither condition **matches** `null`. A primitive pattern does not automatically convert `null` to `0`, and checking with `instanceof` is not a way to force unchecked unboxing. If you write `int n = boxed;` directly, unboxing when `boxed == null` will throw a `NullPointerException`.
 
-Trong một `switch` có selector kiểu tham chiếu, xử lý `case null` rõ ràng, sau đó mới đặt các nhánh pattern nếu cần. Khi selector có kiểu primitive thì `null` không thể là giá trị của selector.
+In a `switch` with a reference-type selector, handle `case null` explicitly, then place the pattern branches as needed. When the selector has a primitive type, `null` cannot be a selector value.
 
-## 6. Record patterns: phân biệt **component primitive** với **kiểm tra primitive**
+## 6. Record patterns: distinguishing **primitive components** from **primitive checks**
 
-Record patterns **đã là tính năng chuẩn từ JDK 21**. Điều cần phân biệt là:
+Record patterns **have been standard since JDK 21**. What needs to be distinguished is:
 
-1. Một record có **component khai báo kiểu primitive** — điều này không mới.
-2. Một record pattern **kiểm tra chuyển đổi giữa những kiểu primitive khác nhau** cho component — đây là mở rộng preview của JEP 488.
+1. A record having a **component declared with a primitive type** — this is not new.
+2. A record pattern **checking a conversion between different primitive types** for a component — this is the JEP 488 preview extension.
 
 ```java
 record Reading(double temperature) {}
 
 static void inspect(Reading reading) {
-    // Record pattern chuẩn JDK 21+:
+    // Standard JDK 21+ record pattern:
     if (reading instanceof Reading(var value)) {
-        System.out.println("Nguồn double: " + value);
+        System.out.println("double source: " + value);
     }
 
-    // Preview ở JDK 24–27: nhận component double
-    // vào int chỉ nếu việc chuyển đổi là chính xác.
+    // Preview in JDK 24–27: binds double component
+    // into int only if the conversion is exact.
     if (reading instanceof Reading(int whole)) {
-        System.out.println("Nhiệt độ nguyên: " + whole);
+        System.out.println("Integral temperature: " + whole);
     } else {
-        System.out.println("Không phải số nguyên biểu diễn được bằng int");
+        System.out.println("Not an integer representable by int");
     }
 }
 ```
 
-Với `new Reading(22.0)`, nhánh `int whole` khớp. Với `new Reading(22.5)`, nhánh đó không khớp; với `new Reading(Double.NaN)`, không được coi NaN là số nguyên `0` chỉ vì một phép cast số có thể cho ra `0`. Biến `whole` chỉ tồn tại trong nhánh đã kiểm tra thành công.
+With `new Reading(22.0)`, the `int whole` branch matches. With `new Reading(22.5)`, that branch does not match; with `new Reading(Double.NaN)`, NaN is not treated as the integer `0` just because a numeric cast would yield `0`. The variable `whole` exists only in the branch where the check succeeded.
 
-Để tránh preview trên Java 21+, có thể tách component rồi tự thực hiện chính sách làm tròn/giới hạn bằng các API ổn định. Khi yêu cầu so sánh dữ liệu tài chính, không thay thế `BigDecimal` bằng các primitive pattern vì nhu cầu về độ chính xác thập phân là một vấn đề khác.
+To avoid preview on Java 21+, you can extract the component and then apply your rounding/bounds policy using stable APIs. When comparing financial data is required, do not replace `BigDecimal` with primitive patterns because decimal precision requirements are a separate problem.
 
-## 7. `switch`: áp dụng pattern, tính bao phủ và dominance
+## 7. `switch`: applying patterns, exhaustiveness, and dominance
 
-### 7.1. `switch` trên đối tượng: mã chuẩn
+### 7.1. `switch` on objects: standard code
 
 ```java
 static String referenceSwitch(Object input) {
     return switch (input) {
         case null -> "null";
-        case String s -> "Chuỗi: " + s;
+        case String s -> "String: " + s;
         case Integer i -> "Integer: " + i;
-        default -> "Khác";
+        default -> "Other";
     };
 }
 ```
 
-Đây là cách phân loại **kiểu đối tượng** và xử lý `null`. Các nhánh kiểu tham chiếu như trên đã ổn định ở Java 21; không cần primitive preview.
+This classifies **object types** and handles `null`. Reference-type branches like those above have been stable since Java 21; no primitive preview is needed.
 
-### 7.2. `switch` trên giá trị số: chuyển đổi phải exact
+### 7.2. `switch` on numeric values: conversions must be exact
 
 ```java
 static String numericSwitch(double input) {
     return switch (input) {
-        case int whole -> "Vừa int: " + whole;
-        case double original -> "Giữ double: " + original;
+        case int whole -> "Fits in int: " + whole;
+        case double original -> "Keep double: " + original;
     };
 }
 ```
 
-Nếu `input = 23.0`, `case int whole` khớp vì chuyển sang `int` không mất thông tin. Nếu `input = 23.5`, nhánh `int` không khớp và nhánh `double` nhận giá trị ban đầu. Tương tự, `switch` có thể có selector `long`, `float`, `double`, `boolean` trong phạm vi preview. Trước khi dùng, cần kiểm tra chính xác loại literal `case` tương thích với selector theo JLS.
+If `input = 23.0`, `case int whole` matches because converting to `int` loses no information. If `input = 23.5`, the `int` branch does not match and the `double` branch receives the original value. Similarly, `switch` can have selectors `long`, `float`, `double`, `boolean` within the preview scope. Before using them, verify the exact `case` literal types compatible with the selector per the JLS.
 
-Khái niệm liên quan:
+Related concepts:
 
-| Khái niệm | Với reference pattern | Với primitive pattern |
+| Concept | With reference patterns | With primitive patterns |
 |---|---|---|
-| **Exhaustiveness** — tính bao phủ | Dùng `default`, pattern bao quát, sealed hierarchy... tùy loại selector. | Một pattern chuyển đổi chính xác vô điều kiện như `case double d` cho selector `double` có thể bao phủ mọi giá trị; `case int i` trên selector `double` thì không. |
-| **Dominance** — nhánh bị bao phủ trước | `case Number n` đứng trước `case Integer i` khiến nhánh sau không thể tới. | `case int i` đứng trước `case byte b` trên selector `int` có thể khiến nhánh `byte` bị phủ, vì giá trị khớp `byte` cũng khớp `int`. |
-| **Guards** — `when` | `case String s when s.length() > 3` thêm điều kiện cho nhánh. | `case byte b when b >= 0` kết hợp kiểm tra exact với điều kiện nghiệp vụ. |
-| **Null handling** | `case null` khi selector có reference type. | Primitive selector không có `null`; nếu selector là wrapper, cần xét `null` riêng. |
+| **Exhaustiveness** | Uses `default`, catch-all pattern, sealed hierarchy, etc., depending on selector type. | An unconditionally exact conversion pattern like `case double d` for a `double` selector can cover all values; `case int i` on a `double` selector cannot. |
+| **Dominance** — earlier branch shadows later ones | `case Number n` before `case Integer i` makes the latter unreachable. | `case int i` before `case byte b` on an `int` selector can shadow the `byte` branch, since any value matching `byte` also matches `int`. |
+| **Guards** — `when` | `case String s when s.length() > 3` adds a condition to the branch. | `case byte b when b >= 0` combines exact checking with a business condition. |
+| **Null handling** | `case null` when the selector has a reference type. | Primitive selectors have no `null`; if the selector is a wrapper, `null` must be considered separately. |
 
-**Lưu ý thay đổi phiên bản:** JDK 26 (JEP 530) đã điều chỉnh định nghĩa `unconditional exactness` và kiểm tra dominance; JDK 27 tiếp tục dùng quy tắc mới đó. Vì vậy không lấy ví dụ về thứ tự nhánh `switch` ở vòng preview JDK 24 làm bằng chứng rằng nó luôn biên dịch trên JDK 27. Trong các ví dụ thực tế, đặt nhánh cụ thể trước nhánh tổng quát và chạy kiểm thử biên dịch trên JDK đích.
+**Version change note:** JDK 26 (JEP 530) adjusted the definition of `unconditional exactness` and dominance checking; JDK 27 continues using those updated rules. Therefore do not take a `switch` branch-ordering example from the JDK 24 preview as proof that it will always compile on JDK 27. In real examples, place specific branches before general ones and run compilation tests on the target JDK.
 
-### 7.3. Hai ví dụ sai cần biết
+### 7.3. Two incorrect examples to know
 
-**Sai 1 — thiếu nhánh bao phủ cho selector số (preview):**
+**Error 1 — missing exhaustive coverage for a numeric selector (preview):**
 
 ```java
 static String wrong(double input) {
     return switch (input) {
         case int i -> "int: " + i;
-        // LỖI: không bao phủ các double không thể chuyển chính xác sang int.
+        // ERROR: does not cover doubles that cannot convert exactly to int.
     };
 }
 ```
 
-Thêm `case double d -> ...` hoặc một nhánh `default` phù hợp để bao phủ những giá trị chưa được xử lý.
+Add `case double d -> ...` or an appropriate `default` branch to cover unhandled values.
 
-**Sai 2 — nhánh cụ thể đứng sau nhánh tổng quát:**
+**Error 2 — specific branch after general branch:**
 
 ```java
 static String wrongOrder(int input) {
     return switch (input) {
-        case int i -> "Bất kỳ int nào";
-        case byte b -> "Byte: " + b; // LỖI dominance
+        case int i -> "Any int";
+        case byte b -> "Byte: " + b; // dominance ERROR
     };
 }
 ```
 
-Compiler từ chối một nhánh không thể được chọn. Sửa bằng cách đặt nhánh `case byte b` trước `case int i` khi thật sự muốn phân loại các giá trị vừa `byte`; thứ tự `case` là một phần của ngữ nghĩa.
+The compiler rejects an unreachable branch. Fix by placing `case byte b` before `case int i` when you truly want to classify values that fit in a `byte`; `case` ordering is part of the semantics.
 
-## 8. Cách biên dịch và chạy theo đúng phiên bản
+## 8. How to compile and run for the right version
 
-### 8.1. Mã reference pattern đã chuẩn
+### 8.1. Standard reference pattern code
 
-Với `ReferencePatternDemo.java` ở mục 3, dùng JDK hỗ trợ baseline Java 21:
+For `ReferencePatternDemo.java` in section 3, use a JDK supporting the Java 21 baseline:
 
 ```bash
 java --version
@@ -390,44 +390,44 @@ javac --release 21 ReferencePatternDemo.java
 java ReferencePatternDemo
 ```
 
-Không cần `--enable-preview` chỉ vì đang dùng `instanceof String s`, `case Integer i` hoặc record pattern Java 21 đã chuẩn. Nếu source dùng thêm preview độc lập khác, đánh giá cờ theo tính năng đó.
+You do not need `--enable-preview` merely because you use `instanceof String s`, `case Integer i`, or standard Java 21 record patterns. If the source uses another independent preview feature, evaluate flags for that feature.
 
-### 8.2. Mã primitive preview trong JDK 24
+### 8.2. Primitive preview code in JDK 24
 
-Chỉ khi cần nghiên cứu và duy trì preview **trên chính JDK 24**:
+Only when you need to study and maintain preview features **on JDK 24 itself**:
 
 ```bash
-# Dùng java và javac thật sự thuộc JDK 24
+# Use java and javac that actually belong to JDK 24
 javac --enable-preview --release 24 -Xlint:preview PrimitivePatternDemo.java
 java --enable-preview PrimitivePatternDemo
 ```
 
-`-Xlint:preview` cung cấp cảnh báo cụ thể về vị trí đang dùng preview; nó **không thay** `--enable-preview`. Với các mã primitive pattern khác trong bài, dùng cùng cách biên dịch nếu chạy trên JDK 24.
+`-Xlint:preview` provides specific warnings about where preview features are used; it **does not replace** `--enable-preview`. For the other primitive pattern snippets in this article, use the same compilation approach if running on JDK 24.
 
-### 8.3. Mã primitive preview trên JDK 27 hiện hành
+### 8.3. Primitive preview code on current JDK 27
 
-Khi thử nghiệm tính năng trên JDK 27:
+When experimenting with the feature on JDK 27:
 
 ```bash
-# Dùng java và javac thật sự thuộc JDK 27
+# Use java and javac that actually belong to JDK 27
 javac --enable-preview --release 27 -Xlint:preview PrimitivePatternDemo.java
 java --enable-preview PrimitivePatternDemo
 ```
 
-Mọi lệnh có `--release 27` yêu cầu compiler hỗ trợ release đó. Không sử dụng `javac` của JDK 27 với `--enable-preview --release 24` để kích hoạt lại preview JDK 24. Class file biên dịch với preview gắn với phiên bản JDK tương ứng; khi nâng cấp, cần **biên dịch lại và kiểm thử lại**.
+Every command with `--release 27` requires a compiler supporting that release. Do not use JDK 27's `javac` with `--enable-preview --release 24` to re-enable JDK 24 preview. Class files compiled with preview are tied to the corresponding JDK version; when upgrading, you must **recompile and retest**.
 
-## 9. Chọn cách dùng trong ứng dụng đang phát triển
+## 9. Choosing an approach in an actively developed application
 
-| Bài toán | Hướng nên chọn nếu muốn mã ổn định | Khi nào xem xét primitive preview? |
+| Problem | Recommended direction for stable code | When to consider primitive preview? |
 |---|---|---|
-| Nhận biết loại payload `String`, `Integer`, `record` | Reference pattern `instanceof` / `switch` đã chuẩn. | Hầu như không cần nếu chỉ phân loại loại đối tượng. |
-| Xác nhận `int` có vừa `byte` không | `value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE`. | Muốn thử `value instanceof byte b` và dùng ngay biến đã xác nhận, với JDK hỗ trợ preview. |
-| Xử lý `int` và `float` mà không muốn mất bit | Kiểm tra rõ tính biểu diễn chính xác, dùng kiểu phù hợp và kiểm thử giá trị biên. | Muốn dùng primitive pattern cho *testing conversion* đúng theo đặc tả, không tự cài quy tắc. |
-| Tách dữ liệu từ `record` có số nguyên/số thực | Record pattern chuẩn với `var` và kiểm tra giá trị tách ra. | Muốn kiểm tra kiểu primitive khác ngay trong nested pattern. |
-| Phân nhánh dữ liệu theo miền giá trị | `if/else`, guard, `switch` chuẩn tùy kiểu và phiên bản. | Muốn dùng `case byte b`, `case int i` hoặc selector `double` theo preview. |
-| Thư viện công khai cần chạy nhiều baseline Java | Dùng ngôn ngữ chuẩn ở baseline thấp nhất được hỗ trợ. | Nên đặt đoạn thử nghiệm trong module/nhánh riêng, không buộc người dùng bật preview ngoài ý muốn. |
+| Identifying payload type `String`, `Integer`, `record` | Standard `instanceof` / `switch` reference patterns. | Almost never needed if only classifying object types. |
+| Checking if an `int` fits in a `byte` | `value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE`. | Want to try `value instanceof byte b` and immediately use the verified variable, on a JDK supporting preview. |
+| Handling `int` and `float` without losing bits | Explicitly check exact representability, use an appropriate type, and test boundary values. | Want to use primitive patterns for specification-compliant *testing conversion* without hand-coding rules. |
+| Extracting data from a `record` containing integers/floats | Standard record pattern with `var` and checks on extracted values. | Want to test a different primitive type right inside a nested pattern. |
+| Branching data by value range | `if/else`, guards, standard `switch` depending on type and version. | Want to use `case byte b`, `case int i`, or a `double` selector in preview. |
+| Public library needing to run across multiple Java baselines | Use standard language features at the lowest supported baseline. | Experimental code should be isolated in a separate module/branch, never forcing users to enable preview unexpectedly. |
 
-**Cách thay thế không phụ thuộc preview** cho bài toán kiểm tra miền byte:
+**Preview-independent alternative** for the byte-range check problem:
 
 ```java
 public class StableByteCheck {
@@ -437,62 +437,62 @@ public class StableByteCheck {
 
     static void printByteIfPossible(int value) {
         if (fitsByte(value)) {
-            byte small = (byte) value; // Đã bảo đảm trong miền byte
+            byte small = (byte) value; // Guaranteed within byte range
             System.out.println(small);
         }
     }
 }
 ```
 
-Đây là giải pháp tương thích với nhiều JDK đã hỗ trợ Java truyền thống. Với các phép chuyển số thực, đừng suy rằng `(int) (float) x == x` luôn chứng minh chuyển đổi chính xác: một cast về `int` có thể **bão hòa** khi vượt miền và che giấu mất dữ liệu. Cần kiểm thử các giá trị biên, các giá trị không biểu diễn chính xác và tuân theo JLS.
+This solution is compatible with many JDKs supporting traditional Java. For floating-point conversions, do not assume `(int) (float) x == x` always proves an exact conversion: a cast to `int` can **saturate** when out of range and hide data loss. You must test boundary values, non-exact values, and follow the JLS.
 
-### 9.1. Không suy diễn lợi ích hiệu năng
+### 9.1. Do not infer performance gains
 
-Primitive pattern giúp **diễn đạt điều kiện an toàn chuyển kiểu**, chứ không phải lời hứa có tốc độ xử lý hay khả năng vector hóa nhanh hơn `if`/range check. Với Stream Gatherers, Class-File API, virtual threads, AOT hay thư viện mật mã hậu lượng tử của Java 24, primitive pattern chỉ có thể hỗ trợ phần logic kiểm tra/chuyển đổi giá trị nếu ứng dụng dùng tới nó; hiệu năng, độ tương thích và bảo mật của từng thành phần vẫn cần kiểm thử riêng.
+Primitive patterns help **express type-conversion safety conditions**, not promise faster processing speed or better vectorization than `if`/range checks. With Java 24's Stream Gatherers, Class-File API, virtual threads, AOT, or post-quantum cryptography libraries, primitive patterns can only assist with value-checking/conversion logic if the application uses them; performance, compatibility, and security of each component still need separate testing.
 
-## 10. Bài tập và đáp án gợi ý
+## 10. Exercises and suggested answers
 
-**Bài 1 — Phân biệt runtime type và numeric exactness.** Cho:
+**Exercise 1 — Distinguish runtime type from numeric exactness.** Given:
 
 ```java
 Object obj = Integer.valueOf(128);
 int number = 128;
 ```
 
-Hãy dự đoán `obj instanceof Integer i`, `obj instanceof String s` và `number instanceof byte b`. **Gợi ý:** lần lượt khớp, không khớp, không khớp. Biến `i` thuộc kiểu reference; biến `b` thuộc primitive và chỉ có giá trị khi kiểm tra thành công.
+Predict `obj instanceof Integer i`, `obj instanceof String s`, and `number instanceof byte b`. **Hint:** matches, does not match, does not match, respectively. Variable `i` has a reference type; variable `b` is primitive and holds a value only when the check succeeds.
 
-**Bài 2 — Độ chính xác của `float`.** Giải thích vì sao `16_777_216 instanceof float` (với biến `int` chứa giá trị đó) khác `16_777_217 instanceof float`. **Gợi ý:** `float` có giới hạn độ chính xác của phần trị; hai giá trị `int` liền nhau không nhất thiết đều biểu diễn được.
+**Exercise 2 — Precision of `float`.** Explain why `16_777_216 instanceof float` (with an `int` variable holding that value) differs from `16_777_217 instanceof float`. **Hint:** `float` has limited significand precision; two consecutive `int` values are not necessarily both representable.
 
-**Bài 3 — Tìm dominance trong `switch`.** Thử chuyển `case int original` lên trước `case byte small when ...` của `PrimitivePatternDemo`. **Gợi ý:** nhánh tổng quát có thể bao phủ nhánh đến sau; compiler từ chối thay vì âm thầm chấp nhận.
+**Exercise 3 — Find dominance in `switch`.** Try moving `case int original` before `case byte small when ...` in `PrimitivePatternDemo`. **Hint:** the general branch can shadow the following branch; the compiler rejects it rather than silently accepting it.
 
-**Bài 4 — Record pattern và null.** Với `Reading(22.0)`, `Reading(22.5)`, `Reading(Double.NaN)`, xác định nhánh `Reading(int whole)` nào khớp. Sau đó thử `Reading reading = null`. **Gợi ý:** một record bằng `null` không khớp record pattern; các giá trị double không thể chuyển chính xác sang int cũng không khớp.
+**Exercise 4 — Record pattern and null.** With `Reading(22.0)`, `Reading(22.5)`, and `Reading(Double.NaN)`, determine which ones match `Reading(int whole)`. Then try `Reading reading = null`. **Hint:** a `null` record does not match a record pattern; `double` values that cannot convert exactly to `int` also do not match.
 
-**Bài 5 — Migration.** Một dự án dùng JDK 24 và `case byte b` phải chuyển sang JDK 27. **Gợi ý:** tra JEP 532, dùng đúng `--enable-preview --release 27`, kiểm tra lại `dominance/exhaustiveness`, build và kiểm thử trên runtime đích. Nếu dự án không chấp nhận preview, thay bằng các kiểm tra miền giá trị và nhánh `if`/`switch` đã chuẩn.
+**Exercise 5 — Migration.** A project using JDK 24 and `case byte b` must move to JDK 27. **Hint:** consult JEP 532, use the proper `--enable-preview --release 27`, recheck `dominance/exhaustiveness`, build, and test on the target runtime. If the project does not permit preview features, replace them with standard range checks and `if`/`switch` branches.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common errors and how to resolve them
 
-| Triệu chứng | Lý do | Cách xử lý |
+| Symptom | Reason | Resolution |
 |---|---|---|
-| `patterns in switch ... are a preview feature` hoặc lỗi tương tự | Primitive pattern dùng tính năng preview nhưng compiler chưa bật. | Đảm bảo dùng đúng compiler JDK 24/25/26/27, thêm `--enable-preview` và `--release` cùng phiên bản. |
-| `invalid source release` / `preview language features are only supported for release ...` | Ghép preview flag của compiler bản mới với release cũ. | Dùng JDK cùng phiên bản preview muốn kiểm chứng, hoặc di chuyển nguồn sang preview mới. |
-| `cannot find symbol` với biến pattern | Biến nằm ngoài phạm vi được compiler chứng minh đã gán. | Chỉ dùng sau điều kiện thành công; chú ý `&&`, `||`, `!` và flow scoping. |
-| `switch` báo không exhaustive | Một số giá trị không khớp nhánh chuyển đổi exact. | Thêm nhánh bao phủ (ví dụ `case double d` cho selector `double`), kiểm tra ngữ nghĩa. |
-| `case label is dominated` | Một pattern rộng đã bao phủ nhánh phía sau. | Đặt nhánh hẹp lên trước, bỏ nhánh không thể tới hoặc chỉnh thiết kế. |
-| Giá trị sau cast thông thường khác trước | Chuyển kiểu mất miền, độ chính xác hoặc dấu. | Dùng kiểm tra chuyển đổi exact (preview) hoặc validation ổn định trước cast. |
-| `null` gây lỗi lúc gán wrapper cho primitive | Unboxing trực tiếp một tham chiếu bằng `null`. | Kiểm tra `null` rõ ràng, đặt giá trị mặc định theo nghiệp vụ hoặc dùng kiểu phù hợp. |
-| Pattern generic không xác nhận được `List<String>` | Type erasure của Java generics. | Dùng pattern có kiểu reifiable như `List<?>` và kiểm tra phần tử riêng. |
+| `patterns in switch ... are a preview feature` or similar error | Primitive pattern uses a preview feature without the compiler enabling it. | Ensure you use the exact JDK 24/25/26/27 compiler, adding `--enable-preview` and matching `--release`. |
+| `invalid source release` / `preview language features are only supported for release ...` | Mixing a newer compiler's preview flag with an older release. | Use the JDK matching the preview version you want to verify, or migrate the source to the newer preview. |
+| `cannot find symbol` for a pattern variable | Variable is used outside the scope where the compiler proves it is assigned. | Use only after a successful condition; watch `&&`, `||`, `!`, and flow scoping. |
+| `switch` reports not exhaustive | Some values do not match an exact conversion branch. | Add a covering branch (e.g., `case double d` for a `double` selector), check semantics. |
+| `case label is dominated` | A broader pattern already covers a subsequent branch. | Place narrower branches first, remove unreachable branches, or adjust design. |
+| Value after ordinary cast differs from before | Conversion lost range, precision, or sign. | Use exact conversion checks (preview) or stable validation before casting. |
+| `null` causes an error when assigning a wrapper to a primitive | Direct unboxing of a `null` reference. | Check `null` explicitly, supply a business default, or use an appropriate type. |
+| Generic pattern cannot verify `List<String>` | Java generics type erasure. | Use a reifiable type pattern like `List<?>` and check elements separately. |
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official references
 
-1. [OpenJDK — JEP 488: Primitive Types in Patterns, instanceof, and switch (Second Preview)](https://openjdk.org/jeps/488) — trạng thái tại Java 24.
-2. [Oracle Java SE 24 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/24/language/primitive-types-patterns-instanceof-switch.html) — khái niệm và ví dụ của vòng Second Preview.
-3. [Java SE 24 — Đặc tả bổ sung JLS của primitive patterns (Second Preview)](https://docs.oracle.com/en/java/javase/24/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — `testing conversion` và quy tắc kiểm tra exact ở Java 24.
-4. [Oracle Java SE 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html) — trạng thái hiện hành.
-5. [OpenJDK — JEP 532: Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532) — vòng preview tại Java 27.
-6. [Java SE 27 — Đặc tả bổ sung JLS của primitive patterns (Fifth Preview)](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — exactness, dominance và các cập nhật so với JDK cũ.
-7. [Oracle Java SE 27 — Type Patterns](https://docs.oracle.com/en/java/javase/27/language/type-patterns.html), [Record Patterns](https://docs.oracle.com/en/java/javase/27/language/record-patterns.html) — so sánh reference/primitive và record components.
-8. [Oracle Java SE 27 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html), [Pattern Matching with switch](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html) — ví dụ kiểm tra exact/dominance.
-9. [Oracle Java SE 27 — Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — lịch sử JEP 455 → 488 → 507 → 530 → 532.
-10. [Oracle Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — cách biên dịch/chạy preview đúng phiên bản.
+1. [OpenJDK — JEP 488: Primitive Types in Patterns, instanceof, and switch (Second Preview)](https://openjdk.org/jeps/488) — status in Java 24.
+2. [Oracle Java SE 24 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/24/language/primitive-types-patterns-instanceof-switch.html) — concepts and examples of the Second Preview round.
+3. [Java SE 24 — JLS Supplement for Primitive Patterns (Second Preview)](https://docs.oracle.com/en/java/javase/24/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — `testing conversion` and exact checking rules in Java 24.
+4. [Oracle Java SE 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html) — current status.
+5. [OpenJDK — JEP 532: Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532) — preview round in Java 27.
+6. [Java SE 27 — JLS Supplement for Primitive Patterns (Fifth Preview)](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — exactness, dominance, and updates compared to older JDKs.
+7. [Oracle Java SE 27 — Type Patterns](https://docs.oracle.com/en/java/javase/27/language/type-patterns.html), [Record Patterns](https://docs.oracle.com/en/java/javase/27/language/record-patterns.html) — comparing reference/primitive and record components.
+8. [Oracle Java SE 27 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html), [Pattern Matching with switch](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html) — exactness/dominance checking examples.
+9. [Oracle Java SE 27 — Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — history of JEP 455 → 488 → 507 → 530 → 532.
+10. [Oracle Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — how to compile/run preview features for the right version.
 
-> **Phạm vi khuyến nghị:** Khi xây dựng ứng dụng lâu dài, dùng reference type patterns đã chuẩn ở Java 16/21 và các phép kiểm tra số rõ ràng nếu cần hỗ trợ nhiều JDK. Primitive type patterns vẫn đáng thử nghiệm, nhưng tại thời điểm cập nhật **chưa phải tính năng ngôn ngữ ổn định ở Java 27**; cần quản lý phụ thuộc preview, kiểm thử edge cases và chuẩn bị khả năng thay đổi cú pháp/quy tắc ở các bản tương lai.
+> **Recommended scope:** When building long-lived applications, use reference type patterns standardized in Java 16/21 and explicit numeric checks if you must support multiple JDKs. Primitive type patterns remain worth experimenting with, yet as of this update they are **not a stable language feature in Java 27**; manage preview dependencies, test edge cases, and prepare for potential syntax/rule changes in future releases.

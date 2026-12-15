@@ -1,23 +1,23 @@
-# String.formatted cho các vị trí thay thế theo định dạng trong Java
+# `String.formatted` for Formatted Replacement Placeholders in Java
 
-> **Phạm vi:** Bài thuộc **Java 14 → Escape và chuỗi**, nhưng sử dụng **kiến thức còn áp dụng trong Java hiện hành**. `String.formatted(Object... args)` là API chính thức từ **Java 15**, được hỗ trợ trong Java 17+; không phải cú pháp preview và **không** tồn tại trên runtime Java 14. Các ví dụ sử dụng Java 17+ và không cần `--enable-preview`. Trọng tâm là cách viết placeholder theo chuẩn `java.util.Formatter`, đặc biệt **chỉ số đối số** như `%2$s`, `%1$d` và **tái sử dụng đối số** bằng `%<s`.
+> **Scope:** This lesson belongs to **Java 14 → Escapes and Strings**, but covers **knowledge still applicable in current Java**. `String.formatted(Object... args)` has been an official API since **Java 15**, supported in Java 17+; it is not preview syntax and does **not** exist on a Java 14 runtime. Examples use Java 17+ without `--enable-preview`. The focus is writing placeholders per `java.util.Formatter` rules, especially **argument indexing** such as `%2$s`, `%1$d` and **reusing the previous argument** via `%<s`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Dùng `template.formatted(args...)` để thay vị trí định dạng trong một `String` bằng các giá trị.
-2. Giải thích cấu trúc `%[argument_index$][flags][width][.precision]conversion`; xác định đâu là kiểu chuyển đổi, độ rộng, độ chính xác và chỉ số tham số.
-3. Phân biệt **đối số theo thứ tự**, **đối số đánh chỉ số tường minh** (`%2$s`) và **tái dùng đối số trước** (`%<s`).
-4. In dấu phần trăm thực bằng `%%`, xuống dòng theo nền tảng bằng `%n`, và không nhầm chúng với escape `\n` hay `\r` trong Java.
-5. Dùng `%s`, `%d`, `%f`, `%tF`, độ rộng, căn lề và precision một cách đúng kiểu dữ liệu.
-6. Hiểu `String.formatted` dùng locale mặc định dành cho FORMAT, và khi nào cần dùng `String.format(Locale, ...)` để có đầu ra ổn định.
-7. Đọc và sửa lỗi `IllegalFormatException` khi thiếu đối số, sai conversion hoặc chuỗi định dạng không hợp lệ.
-8. Kết hợp `formatted` với text block, nhưng không coi `formatted` là một công cụ tự động escape SQL, HTML hay JSON.
+1. Use `template.formatted(args...)` to replace format placeholders in a `String` with values.
+2. Explain the structure `%[argument_index$][flags][width][.precision]conversion`; identify conversion type, width, precision, and argument index.
+3. Distinguish **ordinary (positional) indexing**, **explicit indexing** (`%2$s`), and **relative indexing** (`%<s`).
+4. Print a literal percent sign with `%%`, a platform line break with `%n`, and avoid confusing them with Java escapes `\n` or `\r`.
+5. Use `%s`, `%d`, `%f`, `%tF`, width, alignment, and precision with matching data types.
+6. Understand that `String.formatted` uses the default FORMAT locale, and when to use `String.format(Locale, ...)` for deterministic output.
+7. Read and fix `IllegalFormatException` errors caused by missing arguments, mismatched conversions, or invalid format strings.
+8. Combine `formatted` with text blocks without treating `formatted` as an automatic escaping tool for SQL, HTML, or JSON.
 
-## 2. `String.formatted` là gì?
+## 2. What Is `String.formatted`?
 
-`String.formatted(Object... args)` là **instance method của `java.lang.String`**. Nó lấy **chính chuỗi nhận lời gọi** làm *format string*, thay các format specifiers bằng các đối số được cung cấp và trả về **một `String` mới**.
+`String.formatted(Object... args)` is an **instance method on `java.lang.String`**. It uses **the receiver string itself** as the *format string*, replaces format specifiers with the supplied arguments, and returns **a new `String`**.
 
 ```java
 String template = "Xin chào %s, bạn có %d thông báo.";
@@ -26,255 +26,255 @@ String output = template.formatted("Lan", 3);
 System.out.println(output);
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào Lan, bạn có 3 thông báo.
 ```
 
-Trong đó:
+Here:
 
-- `template` chứa **format specifiers** `%s` và `%d`.
-- `"Lan"` là đối số đầu tiên, được `%s` chuyển thành chuỗi.
-- `3` là đối số thứ hai, được `%d` định dạng như số nguyên thập phân.
-- `formatted` không chỉnh sửa `template`: `String` bất biến; `output` là chuỗi kết quả.
+- `template` contains the **format specifiers** `%s` and `%d`.
+- `"Lan"` is the first argument, converted to text by `%s`.
+- `3` is the second argument, formatted as a decimal integer by `%d`.
+- `formatted` does not modify `template`: `String` is immutable; `output` is the resulting string.
 
-Theo Javadoc, lời gọi:
+According to the Javadoc, calling:
 
 ```java
 String result = template.formatted(a, b);
 ```
 
-có ý nghĩa tương đương:
+is equivalent to:
 
 ```java
 String result = String.format(template, a, b);
 ```
 
-Cả hai dùng **hệ thống định dạng của `java.util.Formatter`**. Không có quy tắc mới dành riêng cho `formatted`; các specifier hợp lệ và ngoại lệ xuất phát từ Formatter.
+Both use the **`java.util.Formatter` formatting system**. There are no new rules unique to `formatted`; valid specifiers and exceptions come from `Formatter`.
 
-**Khác biệt về kiểu API:**
+**API style differences:**
 
-| Cách gọi | Nơi chứa template | Khi nào dùng |
+| Call style | Where the template sits | When to use |
 | --- | --- | --- |
-| `"Xin chào %s".formatted(name)` | Chuỗi nhận method | Code gọn, nhất là với text block hoặc literal đã có. |
-| `String.format("Xin chào %s", name)` | Tham số thứ nhất của static method | Cách dùng quen thuộc, hợp lý khi muốn template là biến. |
-| `String.format(Locale.ROOT, "%.2f", price)` | Static method và locale tường minh | Muốn định dạng số/ngày có locale xác định. |
+| `"Xin chào %s".formatted(name)` | Receiver string of the method | Concise code, especially with text blocks or inline literals. |
+| `String.format("Xin chào %s", name)` | First parameter of the static method | Familiar style, natural when the template is a variable. |
+| `String.format(Locale.ROOT, "%.2f", price)` | Static method with explicit locale | When formatting numbers/dates with a fixed locale. |
 
-**Không có overload `template.formatted(Locale, args...)` để chọn locale.** Nếu muốn chọn locale cho phép chuyển đổi phụ thuộc vùng, dùng `String.format(Locale, template, args...)`. Truyền một `Locale` vào danh sách `args` chỉ khiến nó trở thành **một đối số định dạng bình thường**, không thay đổi locale của formatter.
+**There is no `template.formatted(Locale, args...)` overload to pick a locale.** If you need a specific locale for locale-sensitive conversions, use `String.format(Locale, template, args...)`. Passing a `Locale` into `args` merely makes it **an ordinary formatted argument**, without changing the formatter's locale.
 
-## 3. Cú pháp format specifier
+## 3. Format Specifier Syntax
 
-Một specifier thông thường có dạng:
+A typical specifier has the form:
 
 ```text
 %[argument_index$][flags][width][.precision]conversion
 ```
 
-Các phần trong ngoặc vuông là **tùy chọn**:
+Parts in square brackets are **optional**:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| `%` | `%s` | Bắt đầu một format specifier. |
-| `argument_index$` | `%2$s` | Chọn **đối số thứ 2** (đếm từ 1). |
-| `flags` | `%-8s`, `%04d` | Căn trái, đệm zero hoặc điều chỉnh cách hiển thị theo conversion. |
-| `width` | `%8s` | **Độ rộng tối thiểu** của trường kết quả. |
-| `.precision` | `%.2f`, `%.4s` | Với số thực: số chữ số thập phân; với `%s`: giới hạn độ dài theo quy tắc Formatter. |
-| `conversion` | `s`, `d`, `f`, `x`, `tF` | Xác định **kiểu chuyển đổi** và cách trình bày. |
+| `%` | `%s` | Starts a format specifier. |
+| `argument_index$` | `%2$s` | Selects **the 2nd argument** (1-based). |
+| `flags` | `%-8s`, `%04d` | Left alignment, zero-padding, or display modifiers per conversion. |
+| `width` | `%8s` | **Minimum width** of the formatted field. |
+| `.precision` | `%.2f`, `%.4s` | For floating-point: digits after decimal point; for `%s`: max character length per `Formatter` rules. |
+| `conversion` | `s`, `d`, `f`, `x`, `tF` | Specifies **conversion type** and presentation. |
 
-Ví dụ:
+Example:
 
 ```java
 String line = "[%1$-8s] [%2$04d]".formatted("Java", 7);
 ```
 
-Kết quả:
+Output:
 
 ```text
 [Java    ] [0007]
 ```
 
-Phân tích:
+Breakdown:
 
-- `%1$-8s` lấy **đối số 1** là `"Java"`, căn trái `-`, độ rộng tối thiểu 8 và chuyển thành chuỗi.
-- `%2$04d` lấy **đối số 2** là số nguyên `7`, dùng độ rộng 4 và đệm ký tự `0` ở bên trái.
+- `%1$-8s` takes **argument 1** (`"Java"`), left-aligns with `-`, sets minimum width 8, and formats as a string.
+- `%2$04d` takes **argument 2** (integer `7`), uses width 4, and pads with `0` on the left.
 
-**Không phải flags/width/precision nào cũng dùng được với mọi conversion.** Chẳng hạn precision không áp dụng cho `%d`, và `%n` không nhận width hoặc đối số. Formatter kiểm tra các ràng buộc này tại runtime và có thể ném ngoại lệ.
+**Not every flag/width/precision works with every conversion.** For instance, precision does not apply to `%d`, and `%n` takes neither width nor arguments. `Formatter` enforces these constraints at runtime and throws an exception on violations.
 
-## 4. Các conversion hữu ích còn được hỗ trợ
+## 4. Other Useful Supported Conversions
 
-| Format specifier | Kiểu đối số điển hình | Kết quả minh họa | Ghi chú |
+| Format specifier | Typical argument type | Illustrative result | Notes |
 | --- | --- | --- | --- |
-| `%s` | Chuỗi, object, giá trị bất kỳ | `"%s".formatted("Java")` → `Java` | Chuyển thành văn bản, có quy tắc riêng cho `Formattable` và `null`. |
-| `%S` | Chuỗi hoặc object | `"%S".formatted("java")` → `JAVA` | Viết hoa theo locale áp dụng. |
-| `%d` | `byte`, `short`, `int`, `long`, `BigInteger` hoặc boxed tương ứng | `"%d".formatted(42)` → `42` | Không nhận chuỗi `"42"` như số nguyên. |
-| `%x` | Kiểu số nguyên thích hợp | `"%x".formatted(255)` → `ff` | Hex thường. |
-| `%f` | `float`, `double`, `BigDecimal` hoặc boxed tương ứng | `String.format(Locale.ROOT, "%.2f", 12.5)` → `12.50` | Phụ thuộc locale, precision. |
-| `%b` | Boolean, object | `"%b".formatted(true)` → `true` | Với object không null và không phải Boolean, thường là `true`. |
-| `%c` | Character hoặc code point hợp lệ | `"%c".formatted('A')` → `A` | Không nhận tùy ý một `String` nhiều ký tự. |
-| `%tF` | Đối tượng ngày/giờ phù hợp như `LocalDate` | `2026-11-07` | Định dạng ngày ISO-like `yyyy-MM-dd` theo quy tắc Formatter. |
-| `%%` | **Không lấy đối số** | `"100%%".formatted()` → `100%` | In dấu phần trăm thật. |
-| `%n` | **Không lấy đối số** | Một line separator của nền tảng | Tương đương giá trị `System.lineSeparator()`, không nhất thiết là LF. |
+| `%s` | String, object, any value | `"%s".formatted("Java")` → `Java` | Converts to text, with special handling for `Formattable` and `null`. |
+| `%S` | String or object | `"%S".formatted("java")` → `JAVA` | Uppercases per the active locale. |
+| `%d` | `byte`, `short`, `int`, `long`, `BigInteger`, or boxed equivalents | `"%d".formatted(42)` → `42` | Does not accept a string `"42"` as an integer. |
+| `%x` | Suitable integer type | `"%x".formatted(255)` → `ff` | Lowercase hex. |
+| `%f` | `float`, `double`, `BigDecimal`, or boxed equivalents | `String.format(Locale.ROOT, "%.2f", 12.5)` → `12.50` | Depends on locale and precision. |
+| `%b` | Boolean, object | `"%b".formatted(true)` → `true` | For non-null non-Boolean objects, always `true`. |
+| `%c` | Character or valid code point | `"%c".formatted('A')` → `A` | Does not accept an arbitrary multi-character `String`. |
+| `%tF` | Suitable date/time object like `LocalDate` | `2026-11-07` | ISO-like date `yyyy-MM-dd` per `Formatter` rules. |
+| `%%` | **Takes no argument** | `"100%%".formatted()` → `100%` | Prints a literal percent sign. |
+| `%n` | **Takes no argument** | Platform line separator | Equivalent to `System.lineSeparator()`, not necessarily LF. |
 
-Các giá trị ví dụ có định dạng locale-sensitive được ghi với `Locale.ROOT` khi cần stdout ổn định. `%f` hoặc dấu phân cách nhóm có thể cho kết quả khác nếu chạy với default FORMAT locale khác.
+Locale-sensitive example values are written with `Locale.ROOT` when deterministic stdout is required. `%f` or grouping separators can produce different output if run under another default FORMAT locale.
 
-**Lưu ý về số:** `%d`, `%f`, `%x` không có nghĩa «Java sẽ thử tự parse mọi đối số». Formatter không tự đổi `"7"` thành `7` cho `%d`. Nếu dữ liệu đến từ text, parse và validate trước khi truyền cho formatter.
+**Note on numbers:** `%d`, `%f`, `%x` do not mean "Java will try to parse any argument." `Formatter` never converts `"7"` to `7` for `%d`. If data arrives as text, parse and validate it before passing it to the formatter.
 
-## 5. Ba cách chỉ vị trí đối số
+## 5. Three Ways to Reference Argument Positions
 
-Đây là phần trọng tâm của chủ đề **các vị trí thay thế theo định dạng**. `Formatter` có ba cơ chế chọn argument:
+This is the core of **formatted replacement placeholders**. `Formatter` has three argument-selection mechanisms:
 
-### 5.1. Ordinary indexing — theo thứ tự xuất hiện
+### 5.1. Ordinary Indexing — By Order of Appearance
 
 ```java
 String result = "%s có %d điểm".formatted("Lan", 12);
 ```
 
-Các specifier thông thường không ghi chỉ số:
+Ordinary specifiers omit an index:
 
-- `%s` đầu tiên dùng argument thứ 1;
-- `%d` tiếp theo dùng argument thứ 2.
+- the first `%s` uses argument 1;
+- the next `%d` uses argument 2.
 
-Kết quả:
+Output:
 
 ```text
 Lan có 12 điểm
 ```
 
-Nếu đổi thứ tự đối số thành `(12, "Lan")`, `%s` có thể in `12` nhưng `%d` nhận `String` và gây lỗi. Compiler Java không kiểm tra mối liên hệ kiểu conversion với từng varargs argument tại compile time; Formatter kiểm tra khi thực thi.
+If you swap the argument order to `(12, "Lan")`, `%s` can print `12` while `%d` receives a `String` and throws an exception. The Java compiler does not check conversion-to-varargs type compatibility at compile time; `Formatter` checks it at runtime.
 
-### 5.2. Explicit indexing — chọn tham số bằng `N$`
+### 5.2. Explicit Indexing — Selecting Parameters via `N$`
 
-Chỉ số bắt đầu từ **1**, không phải 0:
+Indices are **1-based**, not 0-based:
 
 ```java
 String result = "thứ hai=%2$s, thứ nhất=%1$s".formatted("A", "B");
 ```
 
-Kết quả:
+Output:
 
 ```text
 thứ hai=B, thứ nhất=A
 ```
 
-Khi có yêu cầu đổi thứ tự từ hoặc dịch câu theo ngôn ngữ khác, explicit indexing giúp dùng đúng đối số mà không phải thay đổi signature hay thứ tự tham số:
+When reordering words or translating sentences across languages, explicit indexing lets you pick the right argument without changing method signatures or parameter order:
 
 ```java
 String vi = "%1$s đã gửi %2$d tài liệu".formatted("Mai", 3);
 String en = "%1$s submitted %2$d documents".formatted("Mai", 3);
 ```
 
-Cả hai vẫn dùng **argument 1 là người**, **argument 2 là số lượng**. Nếu bản dịch cần đảo vị trí thành phần câu, ta có thể viết format mới có `%2$d` trước `%1$s` mà không đảo tham số khi gọi.
+Both keep **argument 1 as the person** and **argument 2 as the count**. If a translation needs `%2$d` before `%1$s`, the new format string can reorder them without swapping arguments at the call site.
 
-Một argument có thể xuất hiện nhiều lần:
+One argument can appear multiple times:
 
 ```java
 String result = "%1$s / %1$s / %2$s".formatted("left", "right");
 ```
 
-Kết quả:
+Output:
 
 ```text
 left / left / right
 ```
 
-**Sai thường gặp:** Viết `%0$s`. Chỉ số argument hợp lệ bắt đầu ở 1; số 0 không hợp lệ. Chỉ số lớn hơn số lượng argument được cung cấp có thể gây `MissingFormatArgumentException`.
+**Common mistake:** writing `%0$s`. Valid argument indices start at 1; 0 is invalid. An index higher than the number of supplied arguments throws `MissingFormatArgumentException`.
 
-### 5.3. Relative indexing — `%<s` dùng lại đối số trước
+### 5.3. Relative Indexing — `%<s` Reuses the Previous Argument
 
-Cờ **`<`** cho phép specifier hiện tại dùng lại **argument mà specifier có đối số trước đó đã sử dụng**:
+The **`<`** flag lets the current specifier reuse **the argument used by the preceding argument-taking specifier**:
 
 ```java
 String result =
         "id=%1$s, again=%<s, upper=%<S".formatted("ab-7");
 ```
 
-Kết quả:
+Output:
 
 ```text
 id=ab-7, again=ab-7, upper=AB-7
 ```
 
-Trong đó:
+Here:
 
-- `%1$s` dùng argument 1;
-- `%<s` dùng lại argument đó;
-- `%<S` vẫn dùng argument đó nhưng chuyển sang chữ hoa.
+- `%1$s` uses argument 1;
+- `%<s` reuses that argument;
+- `%<S` still reuses that argument, formatted in uppercase.
 
-Một ví dụ khác:
+Another example:
 
 ```java
 String result =
         "second=%2$s, first=%1$s, again=%<s".formatted("A", "B");
 ```
 
-Kết quả:
+Output:
 
 ```text
 second=B, first=A, again=A
 ```
 
-Specifier cuối dùng lại **`%1$s` ngay trước nó**, vì vậy kết quả là `A`, không phải `B`. `%<s` **không** có nghĩa «luôn dùng argument 1»; nó là quan hệ tới argument của **specifier trước**.
+The final specifier reuses **`%1$s` immediately before it**, so the result is `A`, not `B`. `%<s` does **not** mean "always use argument 1"; it is relative to the argument of the **preceding specifier**.
 
-**Quan trọng:** `<` chỉ phù hợp với các conversion có argument. Không thể mở đầu một format string bằng `%<s` khi chưa có argument trước để tái sử dụng; Formatter sẽ báo thiếu argument.
+**Important:** `<` applies only to conversions that take an argument. You cannot start a format string with `%<s` when there is no previous argument to reuse; `Formatter` will report a missing argument.
 
-### 5.4. Trộn explicit và ordinary indexing có quy tắc riêng
+### 5.4. Mixing Explicit and Ordinary Indexing Has Its Own Rule
 
-Theo Javadoc Formatter, chỉ số **ordinary** được đếm tuần tự **độc lập** với các specifier có explicit index.
+Per the `Formatter` Javadoc, **ordinary** indices are counted sequentially **independently** of specifiers with explicit indices.
 
 ```java
 String mixed = "[%2$s|%s|%<s|%s]".formatted("A", "B");
 ```
 
-Kết quả:
+Output:
 
 ```text
 [B|A|A|B]
 ```
 
-Phân tích chi tiết:
+Step-by-step analysis:
 
-1. `%2$s` lấy argument 2 → `B`.
-2. `%s` ordinary đầu tiên lấy argument 1 → `A`, **không** nhảy sang argument 3 chỉ vì `%2$s` đã xuất hiện.
-3. `%<s` lặp lại argument mà specifier trước đã dùng → `A`.
-4. `%s` ordinary thứ hai lấy argument 2 → `B`.
+1. `%2$s` takes argument 2 → `B`.
+2. The first ordinary `%s` takes argument 1 → `A`, **without** jumping to argument 3 just because `%2$s` already appeared.
+3. `%<s` repeats the argument used by the previous specifier → `A`.
+4. The second ordinary `%s` takes argument 2 → `B`.
 
-Quy tắc này hợp lệ nhưng dễ gây nhầm khi sửa template. **Khuyến nghị:** Trong template phức tạp, ưu tiên một chiến lược index rõ ràng; nếu dùng nhiều argument lặp hoặc thứ tự linh hoạt, dùng toàn bộ `%1$s`/`%2$s` thay vì trộn mặc dù Formatter cho phép.
+This rule is valid, though confusing when editing templates. **Recommendation:** in complex templates, stick to one clear indexing strategy; if arguments repeat or reorder frequently, use `%1$s`/`%2$s` throughout rather than mixing, even though `Formatter` permits it.
 
-## 6. `%%` và `%n` không dùng argument
+## 6. `%%` and `%n` Consume No Arguments
 
-### 6.1. Viết dấu phần trăm thật
+### 6.1. Writing a Literal Percent Sign
 
-Dấu `%` là ký hiệu bắt đầu format specifier. Nếu format string cần chứa một dấu phần trăm **ở vị trí literal**, hãy viết `%%`:
+`%` begins a format specifier. If a format string needs a percent sign **as literal text**, write `%%`:
 
 ```java
 String ratio = "Tiến độ: %d%%".formatted(75);
 ```
 
-Kết quả:
+Output:
 
 ```text
 Tiến độ: 75%
 ```
 
-Ở đây:
+Here:
 
-- `%d` tiêu thụ `75`;
-- `%%` tạo đúng một ký tự `%`, **không** tiêu thụ argument.
+- `%d` consumes `75`;
+- `%%` produces one `%` character and **consumes no argument**.
 
-Khác với dấu phần trăm **bên trong argument đã thay vào**:
+Contrast with a percent sign **inside an already-substituted argument**:
 
 ```java
 String value = "Tiến độ: %s".formatted("75%");
 ```
 
-Kết quả cũng là `Tiến độ: 75%`. Formatter **không chạy thêm một vòng parse** đối với ký tự `%` có trong argument `"75%"`. Chỉ **format string** được phân tích các placeholder.
+The output is also `Tiến độ: 75%`. `Formatter` **does not run a second parse pass** on `%` characters inside the argument `"75%"`. Only the **format string** is parsed for placeholders.
 
-**Ví dụ sai:** `"Tiến độ 75%".formatted()` có thể ném `IllegalFormatException` vì `%` đơn lẻ ở cuối template không phải conversion hoàn chỉnh. Viết `"Tiến độ 75%%".formatted()` hoặc dùng chuỗi thường nếu không hề có định dạng.
+**Wrong example:** `"Tiến độ 75%".formatted()` can throw `IllegalFormatException` because the lone `%` at the end of the template is not a complete conversion. Write `"Tiến độ 75%%".formatted()` or use a plain string without formatting.
 
-### 6.2. `%n` — newline theo nền tảng, không phải escape `\n`
+### 6.2. `%n` — Platform Newline, Not the `\n` Escape
 
-Trong Formatter, `%n` chèn **line separator của hệ thống**, tương ứng với `System.lineSeparator()`.
+In `Formatter`, `%n` inserts the **system line separator**, matching `System.lineSeparator()`.
 
 ```java
 String message = "first%nsecond".formatted();
@@ -283,49 +283,49 @@ boolean same = message.equals(
 System.out.println(same);
 ```
 
-Kết quả ở mọi nền tảng Java tuân thủ API:
+Output on any compliant Java platform:
 
 ```text
 true
 ```
 
-Không nên khẳng định `"first%nsecond".formatted()` luôn bằng `"first\nsecond"`: trên nhiều môi trường `%n` là LF nhưng nơi khác có thể là CRLF.
+Do not assert that `"first%nsecond".formatted()` always equals `"first\nsecond"`: on many environments `%n` is LF, whereas elsewhere it may be CRLF.
 
-`%n` là **format conversion**, không phải Java escape; ngược lại `\n` được Java lexer/escape processing chuyển thành LF ngay từ string literal:
+`%n` is a **format conversion**, not a Java escape; conversely, `\n` is converted to LF by Java's lexer/escape processing directly in the string literal:
 
 ```java
 String platform = "A%nB".formatted();
 String fixedLf = "A\nB".formatted();
 ```
 
-Hai giá trị có thể giống nhau hoặc khác nhau tùy nền tảng. Nếu một giao thức yêu cầu **LF cố định**, dùng `\n`. Nếu muốn ngắt dòng theo nền tảng khi làm thông báo văn bản, `%n` có thể phù hợp.
+The two values may match or differ depending on the platform. If a protocol requires **fixed LF**, use `\n`. If you want platform-native line breaks in user-facing text messages, `%n` may be appropriate.
 
-**Đừng viết `%1$n` hay `%5n`:** `%n` không nhận argument index, width hoặc precision như conversion có đối số; dùng những thành phần không phù hợp sẽ tạo lỗi Formatter.
+**Do not write `%1$n` or `%5n`:** `%n` does not take an argument index, width, or precision like argument-bearing conversions; using unsupported components triggers a `Formatter` exception.
 
-## 7. Phân biệt dấu `%` với dấu `\` của Java String
+## 7. Distinguishing `%` from Java String `\`
 
-Một format string là **`String` hợp lệ trước khi gọi `formatted`**. Vì vậy có hai tầng xử lý tách biệt:
+A format string is already a **valid `String` before `formatted` is called**. Thus there are two separate processing layers:
 
-1. **Java xử lý literal/text block**: escape như `\n`, `\r`, `\t`, `\\`, và quy tắc text block.
-2. **Formatter xử lý format string runtime**: tìm `%s`, `%d`, `%2$s`, `%%`, `%n` và dùng argument tương ứng.
+1. **Java processes the literal/text block**: escapes like `\n`, `\r`, `\t`, `\\`, and text block rules.
+2. **Formatter processes the runtime format string**: finds `%s`, `%d`, `%2$s`, `%%`, `%n` and consumes the matching arguments.
 
-| Cú pháp trong source | Tầng xử lý | Giá trị kết quả |
+| Source syntax | Processing layer | Resulting value |
 | --- | --- | --- |
-| `"\n"` | Java escape | LF cố định `U+000A` |
-| `"\r\n"` | Java escape | CR rồi LF |
-| `"\\n"` | Java escape | Backslash và chữ `n`, không phải LF |
+| `"\n"` | Java escape | Fixed LF `U+000A` |
+| `"\r\n"` | Java escape | CR then LF |
+| `"\\n"` | Java escape | Backslash and `n`, not LF |
 | `"%n".formatted()` | Formatter | Platform line separator |
-| `"%%".formatted()` | Formatter | Dấu `%` thật |
+| `"%%".formatted()` | Formatter | Literal `%` character |
 | `"%s".formatted("A")` | Formatter | `A` |
-| `"\\%s".formatted("A")` | Java xử lý `\\` thành backslash; Formatter xử lý `%s` | Backslash rồi `A` |
+| `"\\%s".formatted("A")` | Java turns `\\` into backslash; Formatter handles `%s` | Backslash then `A` |
 
-**Đừng dùng `\%`** với ý định escape dấu phần trăm: `\%` không phải một escape hợp lệ của Java string literal. Trong **format string**, dấu phần trăm literal cần `%%`.
+**Do not use `\%`** to escape a percent sign: `\%` is not a valid escape in Java string literals. Inside a **format string**, a literal percent sign requires `%%`.
 
-**Đừng dùng `String.replace("%s",...)` thay cho formatter một cách máy móc.** `replace` chỉ thay văn bản literal, không hiểu type conversion, width, precision, argument indexing, `%%` hay `%n`. Chọn `replace` khi bài toán thực sự là thay chuỗi literal; chọn `formatted` khi muốn hợp đồng Formatter.
+**Do not mechanically substitute `String.replace("%s", ...)` for a formatter.** `replace` only performs literal substring substitution and understands neither type conversions, width, precision, argument indexing, `%%`, nor `%n`. Pick `replace` when the problem is truly literal text replacement; pick `formatted` when you want the `Formatter` contract.
 
-## 8. `formatted` với text block
+## 8. `formatted` with Text Blocks
 
-Text block phù hợp để tạo template nhiều dòng. Compiler tạo giá trị String của text block **trước**; lời gọi `formatted` thay placeholder **sau**, tại runtime.
+Text blocks are convenient for multiline templates. The compiler produces the text block's `String` value **first**; the `formatted` call substitutes placeholders **afterward**, at runtime.
 
 ```java
 String template = """
@@ -337,35 +337,35 @@ String template = """
 String output = template.formatted("Mai", 7, "READY");
 ```
 
-Giá trị tương đương:
+Equivalent value:
 
 ```java
 "Name: Mai\nQuantity: 007\nStatus: READY\n"
 ```
 
-Nếu delimiter đóng `"""` nằm trên dòng riêng, text block thường có **LF ở cuối String**. Nếu format specifier nằm bên trong text block, nó sẽ được thay trong chính chuỗi nhiều dòng đó; các bước normalize line ending và strip indentation của text block không diễn ra lại sau `formatted`.
+If the closing delimiter `"""` sits on its own line, the text block usually has **a trailing LF**. If a format specifier sits inside the text block, it is replaced inside that multiline string; the text block's line-ending normalization and indentation stripping do not re-run after `formatted`.
 
-### 8.1. Thứ tự xử lý quan trọng
+### 8.1. Why Processing Order Matters
 
 ```text
-Mã nguồn text block chứa %s, %d, v.v.
+Text block source containing %s, %d, etc.
             |
             v
-Compiler: chuẩn hóa line terminators / stripIndent / xử lý escapes
+Compiler: normalize line terminators / stripIndent / translate escapes
             |
             v
-String template tại runtime, có các ký tự %s, %d
+Runtime template String containing %s, %d characters
             |
             v
 template.formatted(arguments)
             |
             v
-String mới chứa giá trị đã định dạng
+New String containing formatted values
 ```
 
-Vì thế, một argument `"A\nB"` có thể thêm newline vào kết quả của `%s` **sau** khi text block ban đầu đã strip indentation. Không có bước compiler nào tự căn lề lại nội dung được chèn vào. Nếu cần căn lề multiline của dữ liệu chèn, bạn phải chuẩn hóa/indent argument hoặc dùng thuật toán trình bày phù hợp.
+Because of this order, an argument `"A\nB"` can introduce a newline into `%s`'s output **after** the original text block already stripped indentation. No compiler step re-indents inserted content. If multiline inserted data needs indentation, normalize/indent the argument or use a suitable formatting helper.
 
-### 8.2. Dấu phần trăm literal trong template
+### 8.2. Literal Percent Signs in Templates
 
 ```java
 String template = """
@@ -375,17 +375,17 @@ String template = """
 String output = template.formatted(75);
 ```
 
-Giá trị:
+Value:
 
 ```java
 "Completion: 75%\n"
 ```
 
-Nếu một text block chứa CSS, SQL hoặc tài liệu có nhiều dấu phần trăm literal, hãy kiểm tra mọi ký tự `%` **trong template**. Các dấu `%` cần được escape thành `%%` nếu format string được xử lý bằng Formatter, trừ khi chúng là specifier thật. Không nên gọi `formatted` bừa bãi trên text block chứa phần trăm không phục vụ format.
+If a text block contains CSS, SQL, or text with many literal percent signs, inspect every `%` character **in the template**. Non-specifier `%` characters must be escaped as `%%` if the format string goes through `Formatter`. Avoid calling `formatted` unnecessarily on text blocks whose percent signs are not meant for formatting.
 
-## 9. Chương trình Java 17+ hoàn chỉnh với stdout xác định
+## 9. Complete Java 17+ Program with Deterministic Stdout
 
-Lưu file dưới tên **`FormattedPositionsDemo.java`**:
+Save the file as **`FormattedPositionsDemo.java`**:
 
 ```java
 import java.time.LocalDate;
@@ -417,7 +417,7 @@ public class FormattedPositionsDemo {
                 """.formatted("Mai", 2);
         System.out.println("block=" + visible(card));
 
-        // Chọn locale rõ ràng cho ví dụ có số thực/ngày.
+        // Specify locale explicitly for floating-point/date examples.
         System.out.println("fixed-locale=" +
                 String.format(Locale.ROOT, "price=%.2f", 12.5));
         System.out.println("date=" +
@@ -436,7 +436,7 @@ public class FormattedPositionsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+ có hỗ trợ `--release 17`:
+Compile and run with JDK 17+ supporting `--release 17`:
 
 ```bash
 javac --release 17 FormattedPositionsDemo.java
@@ -460,30 +460,30 @@ argument-percent=value=50%
 literal-percent=100%
 ```
 
-**Kiểm tra từng điểm:**
+**Checking each point:**
 
-1. `greeting` là chuỗi mới đã định dạng, còn `template` vẫn chứa `%s`.
-2. `%04d` hiển thị số 7 với độ rộng 4, thêm ba ký tự `0`.
-3. `%d%%` in số 75 rồi một `%` literal; `%%` không lấy đối số.
-4. Trong `position`, `%2$s` lấy `B`, `%1$s` lấy `A`, rồi `%<s` lặp lại đối số vừa dùng: `A`.
-5. Trong `mixed`, ordinary index chạy độc lập với explicit index nên có kết quả `[B|A|A|B]`.
-6. `card` là text block có LF vật lý cuối; hàm `visible` thay ký tự điều khiển bằng các nhãn `<LF>` để output không phụ thuộc cách terminal hiển thị.
-7. `fixed-locale` và `date` dùng `Locale.ROOT` nên không phụ thuộc default locale của máy.
-8. `platform` chỉ kiểm tra biểu thức boolean, không giả định newline của OS luôn là một ký tự `\n`.
-9. Dấu phần trăm bên trong argument `"50%"` không bị parser xử lý lần nữa; `100%%` trong template phải viết hai dấu `%` để in một.
+1. `greeting` is the newly formatted string, while `template` still holds `%s`.
+2. `%04d` renders `7` with width 4, padded with three `0` characters.
+3. `%d%%` prints `75` followed by a literal `%`; `%%` consumes no argument.
+4. In `position`, `%2$s` picks `B`, `%1$s` picks `A`, and `%<s` repeats the just-used argument: `A`.
+5. In `mixed`, ordinary indexing runs independently of explicit indexing, yielding `[B|A|A|B]`.
+6. `card` is a text block with a trailing physical LF; `visible` replaces control characters with `<LF>` tags so output does not depend on terminal rendering.
+7. `fixed-locale` and `date` use `Locale.ROOT`, making them independent of the machine's default locale.
+8. `platform` checks only a boolean equality, avoiding the assumption that the OS newline is always a single `\n`.
+9. The percent sign inside argument `"50%"` is not re-parsed; `100%%` in the template requires two `%` characters to print one.
 
-**Tại sao không dùng ví dụ `"%.2f".formatted(12.5)` với stdout cố định?** Vì `formatted` dùng default FORMAT locale. Ở một máy dùng dấu phẩy làm dấu thập phân, kết quả có thể khác dấu chấm. Chương trình cố ý dùng `String.format(Locale.ROOT, ...)` cho phần phụ thuộc locale để đảm bảo kết quả dự kiến.
+**Why not use `"%.2f".formatted(12.5)` with fixed stdout?** Because `formatted` uses the default FORMAT locale. On a machine using a comma as decimal separator, the output would differ from a dot. The program deliberately uses `String.format(Locale.ROOT, ...)` for locale-sensitive portions to guarantee predictable output.
 
-## 10. Locale: khác biệt giữa `formatted` và `String.format(Locale, ...)`
+## 10. Locale: Difference Between `formatted` and `String.format(Locale, ...)`
 
-Mặc định, `String.formatted(...)` dùng `String.format(String, Object...)`, và bản không truyền locale này dùng locale mặc định theo **`Locale.Category.FORMAT`** của môi trường Java. Điều này ảnh hưởng một số định dạng:
+By default, `String.formatted(...)` delegates to `String.format(String, Object...)`, and that locale-free overload uses the Java environment's default **`Locale.Category.FORMAT`** locale. This affects several formats:
 
-- `%,d` có thể dùng dấu phân cách nhóm số theo locale.
-- `%.2f` có thể dùng dấu phẩy hoặc dấu chấm làm dấu thập phân.
-- Một số định dạng ngày/giờ và chữ viết hoa cũng phụ thuộc locale.
-- Cách viết số thông dụng giữa ngôn ngữ/quốc gia có thể khác nhau.
+- `%,d` may use locale-specific grouping separators.
+- `%.2f` may use a comma or a dot as the decimal separator.
+- Certain date/time formats and uppercase conversions also depend on locale.
+- Number formatting conventions can vary across languages and countries.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Locale;
@@ -495,34 +495,34 @@ class LocaleExample {
 }
 ```
 
-Đây là **lớp minh họa** chưa có `main`. Với `value = 12.5`, kết quả là `price=12.50` theo `Locale.ROOT`. Khi cần hiển thị cho người dùng, chọn locale cụ thể của họ, ví dụ `Locale.forLanguageTag("vi-VN")`; khi tạo nội dung máy đọc/so khớp bằng test, chọn locale theo **hợp đồng định dạng**.
+This is an **illustrative class** without `main`. With `value = 12.5`, the result is `price=12.50` under `Locale.ROOT`. When formatting for end users, pick their specific locale, such as `Locale.forLanguageTag("vi-VN")`; when producing machine-readable or test-matched text, pick the locale specified by the **format contract**.
 
-**Không dùng `Locale.setDefault(...)` chỉ để ép một chỗ `formatted` ra dấu chấm**: thay đổi default locale có thể tác động đến những phần khác của ứng dụng. Nếu cần một locale cụ thể, dùng overload có locale tường minh.
+**Do not call `Locale.setDefault(...)` just to force one `formatted` call to emit a dot**: changing the default locale affects other parts of the application. If you need a specific locale, call the overload taking an explicit locale.
 
-**Không nhầm `Locale.ROOT` với bảo đảm an toàn cho mọi giao thức.** Hãy đối chiếu chính xác format được đích yêu cầu, kể cả ký tự phân cách, precision, rounding, encoding và newline.
+**Do not confuse `Locale.ROOT` with universal protocol safety.** Always verify the exact format required by the target, including separators, precision, rounding, encoding, and newlines.
 
-## 11. Kiểu đối số, `null` và lỗi runtime
+## 11. Argument Types, `null`, and Runtime Errors
 
-Formatter kiểm tra định dạng khi thực thi. Những lỗi dưới đây phổ biến khi số lượng placeholder hoặc kiểu argument không khớp template.
+`Formatter` validates formatting at runtime. The errors below are common when placeholder counts or argument types do not match the template.
 
-| Format string và arguments | Kết quả | Giải thích |
+| Format string and arguments | Result | Explanation |
 | --- | --- | --- |
-| `"%s %d".formatted("A", 2)` | `A 2` | Khớp conversion và số lượng arguments. |
-| `"%s %s".formatted("A")` | `MissingFormatArgumentException` | Thiếu đối số cho `%s` thứ hai. |
-| `"%d".formatted("7")` | `IllegalFormatConversionException` | `%d` không nhận `String` như số nguyên. |
-| `"%f".formatted(7)` | `IllegalFormatConversionException` | `int` không thuộc nhóm floating-point conversion `%f`. |
-| `"%1$s %1$s".formatted("A")` | `A A` | Một argument dùng nhiều lần. |
-| `"x".formatted(1, 2)` | `x` | Đối số thừa không được tham chiếu thì bị bỏ qua. |
-| `"100%%".formatted()` | `100%` | `%%` không cần argument. |
-| `"x=%s".formatted((Object) null)` | `x=null` | Cast giúp truyền **một argument null**, không phải một mảng varargs null. |
+| `"%s %d".formatted("A", 2)` | `A 2` | Conversion and argument count match. |
+| `"%s %s".formatted("A")` | `MissingFormatArgumentException` | Missing argument for the second `%s`. |
+| `"%d".formatted("7")` | `IllegalFormatConversionException` | `%d` does not accept a `String` as an integer. |
+| `"%f".formatted(7)` | `IllegalFormatConversionException` | `int` is not in the `%f` floating-point conversion group. |
+| `"%1$s %1$s".formatted("A")` | `A A` | One argument used multiple times. |
+| `"x".formatted(1, 2)` | `x` | Extra unreferenced arguments are ignored. |
+| `"100%%".formatted()` | `100%` | `%%` needs no argument. |
+| `"x=%s".formatted((Object) null)` | `x=null` | Cast ensures passing **one null argument**, not a null varargs array. |
 
-`IllegalFormatException` là lớp nền cho nhiều lỗi cú pháp/đối số của Formatter, trong đó có `MissingFormatArgumentException` và `IllegalFormatConversionException`.
+`IllegalFormatException` is the superclass for many `Formatter` syntax/argument errors, including `MissingFormatArgumentException` and `IllegalFormatConversionException`.
 
-Đừng viết `"x=%s".formatted(null)` khi muốn thể hiện một đối số `null` mà không kiểm tra overload/varargs. Với varargs `Object...`, `null` không cast có thể được hiểu là **mảng arguments null**, không phải một phần tử null như bạn tưởng. Cách minh bạch là `.formatted((Object) null)` hoặc `.formatted(new Object[]{null})`.
+Do not write `"x=%s".formatted(null)` to pass a single `null` argument without checking overload/varargs resolution. With `Object...` varargs, an uncast `null` can be interpreted as a **null arguments array**, rather than a single null element as intended. Write `.formatted((Object) null)` or `.formatted(new Object[]{null})` to make the intent explicit.
 
-### 11.1. Chương trình kiểm tra lỗi một cách có kiểm soát
+### 11.1. Controlled Error-Inspection Program
 
-Lưu file **`FormattedErrorsDemo.java`**:
+Save as **`FormattedErrorsDemo.java`**:
 
 ```java
 import java.util.IllegalFormatConversionException;
@@ -572,13 +572,13 @@ null=value=null
 extra=value=A
 ```
 
-Đoạn này **không** nuốt mọi lỗi một cách mù quáng trong code production; nó chủ đích catch những exception để dạy cách nhận biết lỗi Formatter. Trong ứng dụng thực tế, hãy đảm bảo template được kiểm thử và validation đúng trước khi gọi. Không nên dùng `catch (Exception)` để biến mọi lỗi lập trình thành một chuỗi «OK» giả.
+This snippet does **not** recommend blindly swallowing errors in production code; it intentionally catches these exceptions to demonstrate how to recognize `Formatter` errors. In real applications, ensure templates are tested and inputs are validated before calling. Never use `catch (Exception)` to turn programming errors into a fake "OK" string.
 
-### 11.2. Khi nào cần đối số tường minh thay vì dùng `%s` cho tất cả?
+### 11.2. When to Pass Typed Arguments Instead of `%s` Everywhere?
 
-Việc dùng `%s` với mọi đầu vào có thể tạo output, nhưng làm mất khả năng compiler/test phát hiện sai ý nghĩa dữ liệu. Nếu một trường có hợp đồng «số lượng là số nguyên» hoặc «giá đã làm tròn hai chữ số», dùng conversion tương ứng và truyền đúng kiểu.
+Using `%s` for every input may still produce output, but forfeits the compiler/test ability to catch semantic data mismatches. If a field has a contract such as "quantity is an integer" or "price rounded to two decimals", use the matching conversion and pass the right type.
 
-Ví dụ:
+Example:
 
 ```java
 String quantity = "12";
@@ -586,13 +586,13 @@ int parsed = Integer.parseInt(quantity);
 String message = "count=%d".formatted(parsed);
 ```
 
-Đây là **đoạn lệnh minh họa trong phương thức**, không phải một file có `main`. `Integer.parseInt` có thể ném `NumberFormatException` nếu đầu vào không đúng định dạng. Với dữ liệu không tin cậy, phải có xử lý/validation riêng trước khi format.
+This is an **illustrative snippet inside a method**, not a file with `main`. `Integer.parseInt` can throw `NumberFormatException` if the input is malformed. For untrusted data, validate/handle parsing separately before formatting.
 
-## 12. Formatting ngày, giờ và số: áp dụng có chủ đích
+## 12. Formatting Dates, Times, and Numbers Intentionally
 
-### 12.1. Ngày tháng bằng `%tF`
+### 12.1. Dates with `%tF`
 
-`Formatter` có nhóm **date/time conversions**. `%tF` là một ví dụ:
+`Formatter` includes **date/time conversions**. `%tF` is one example:
 
 ```java
 import java.time.LocalDate;
@@ -605,36 +605,36 @@ class DateExample {
 }
 ```
 
-Với `date = LocalDate.of(2026, 11, 7)`, kết quả là `2026-11-07`. `LocalDate` là `TemporalAccessor` phù hợp với nhóm conversion ngày/giờ mà Formatter hỗ trợ.
+With `date = LocalDate.of(2026, 11, 7)`, the result is `2026-11-07`. `LocalDate` is a `TemporalAccessor` compatible with the date/time conversions supported by `Formatter`.
 
-Bạn cũng có thể gọi:
+You can also call:
 
 ```java
 String text = "date=%tF".formatted(
         java.time.LocalDate.of(2026, 11, 7));
 ```
 
-Cách này hợp lệ, nhưng khi dùng mặc định locale, không nên lấy một số định dạng hiển thị như tên tháng/ngày ở mọi máy làm golden output trừ khi dự án cố định locale.
+This is valid, though when relying on the default locale, avoid treating locale-dependent displays like month or weekday names across machines as golden outputs unless the project pins the locale.
 
-**Đừng nhầm `%tF` với `%f`:** `t` là prefix chỉ định date/time và `F` là hậu tố format, còn `f` thường là conversion dành cho số thực.
+**Do not confuse `%tF` with `%f`:** `t` is the date/time prefix and `F` is its format suffix, whereas `f` is the floating-point conversion.
 
-### 12.2. Độ rộng và precision không thay đổi kiểu dữ liệu gốc
+### 12.2. Width and Precision Do Not Change the Underlying Value
 
 ```java
 String id = "id=[%04d]".formatted(7);
 String item = "item=[%-6s]".formatted("AB");
 ```
 
-Giá trị:
+Values:
 
 ```text
 id=[0007]
 item=[AB    ]
 ```
 
-Việc thêm padding chỉ thay đổi chuỗi kết quả, không thay đổi giá trị số `7` hay object `"AB"`.
+Adding padding changes only the resulting string, not the number `7` or the object `"AB"`.
 
-Với số thực, precision tác động cách **biểu diễn** trong output; đó không phải phép làm tròn dữ liệu nguồn để lưu trữ nghiệp vụ:
+For floating-point numbers, precision controls only **output presentation**; it is not business-logic rounding of source data:
 
 ```java
 double original = 12.345;
@@ -642,123 +642,123 @@ String view = String.format(
         java.util.Locale.ROOT, "value=%.2f", original);
 ```
 
-Dữ liệu `original` vẫn là `12.345`; `view` là chuỗi đã format theo precision 2. Với nghiệp vụ tài chính cần quy tắc tiền tệ/rounding rõ ràng, dùng kiểu số và API phù hợp (ví dụ `BigDecimal` hoặc `NumberFormat` theo chính sách), không dựa vào output text để tính lại giá trị.
+`original` remains `12.345`; `view` is the string formatted to precision 2. In financial logic requiring exact currency/rounding rules, use proper numeric types and APIs (such as `BigDecimal` or `NumberFormat` per policy) rather than deriving values back from formatted text.
 
-## 13. `formatted` không phải interpolation theo tên và không phải escaping an toàn
+## 13. `formatted` Is Neither Named Interpolation Nor Safe Escaping
 
-### 13.1. Không có named placeholders tự động
+### 13.1. No Automatic Named Placeholders
 
-`String.formatted` hiểu format specifiers kiểu `%1$s`, `%2$d`, **không tự phân giải các tên biến** trong source:
+`String.formatted` understands specifiers like `%1$s` and `%2$d`; it **does not resolve variable names** from source code:
 
 ```java
 String name = "Lan";
 String text = "Hello, %s".formatted(name);
 ```
 
-Đoạn này hợp lệ. Ngược lại, một chuỗi chứa dạng ký hiệu tên do bạn tự đặt như `{name}` **không** được `formatted` tự hiểu và thay bằng local variable `name`. Nó sẽ chỉ còn nguyên ký tự nếu không phải format specifier của Formatter.
+This is valid. Conversely, a string containing custom name notation like `{name}` is **not** recognized by `formatted` or replaced with the local variable `name`. It stays literal text since it is not a `Formatter` specifier.
 
-Nếu dự án muốn template theo tên, cần một thư viện/template engine phù hợp hoặc cơ chế ánh xạ tên do bạn triển khai, không gọi `formatted` rồi mong cú pháp tên biến tự được thay.
+If your project needs named templates, use a suitable template engine/library or your own name-mapping mechanism instead of calling `formatted` expecting variable names to be substituted.
 
-### 13.2. Không có escaping HTML, JSON, SQL, URL
+### 13.2. No HTML, JSON, SQL, or URL Escaping
 
-`%s` biến argument thành văn bản nhưng **không có nghĩa đã escape cho ngữ cảnh đích**. Ví dụ:
+`%s` turns an argument into text, which **does not mean it is escaped for the target context**. Example:
 
 ```java
 String userText = "<b>hello</b>";
 String html = "<p>%s</p>".formatted(userText);
 ```
 
-Giá trị `html` chứa chính chuỗi markup `<b>hello</b>`. Nó không tự đổi thành text HTML an toàn. Đối với HTML cần escape đúng context; với JSON dùng JSON serializer; với URL dùng URL encoding đúng nơi; với SQL có tham số, ưu tiên **`PreparedStatement` với bind parameters** thay vì ghép câu SQL trực tiếp bằng `formatted`.
+The value of `html` contains the literal markup `<b>hello</b>`. It does not automatically turn into safe HTML text. For HTML, apply context-appropriate escaping; for JSON, use a JSON serializer; for URLs, apply proper URL encoding; for parameterized SQL, prefer **`PreparedStatement` with bind parameters** over building SQL directly with `formatted`.
 
-Đặc biệt, dùng giá trị người dùng làm **format string** có thể gây lỗi specifier, output không dự đoán hoặc tiêu tốn tài nguyên với width/precision quá lớn. Template nên do ứng dụng kiểm soát; dữ liệu người dùng nên đưa vào dưới dạng **arguments** đã được validate.
+In particular, using user-supplied input as the **format string** can cause invalid specifier errors, unexpected output, or excessive resource usage via huge width/precision values. Keep the template application-controlled; pass user data only as validated **arguments**.
 
-### 13.3. Format một lần, không xử lý đệ quy arguments
+### 13.3. Formats Once, Does Not Recurse Into Arguments
 
 ```java
 String payload = "%1$s".formatted("%d");
 ```
 
-Kết quả là ký tự `%d`, không phải một lần format thứ hai. Sau khi chèn argument, Formatter không đọc lại nội dung argument như một format string mới. Nếu chương trình tự gọi `formatted` thêm lần nữa trên output, đó là **một lời gọi mới** do chính chương trình thực hiện, với rủi ro áp dụng format specifier lên nội dung dữ liệu trước đó.
+The result is the literal characters `%d`, not a second formatting pass. After inserting an argument, `Formatter` does not re-parse the argument's content as a new format string. If your program calls `formatted` a second time on the output, that is **a separate call** initiated by the program, carrying the risk of interpreting data contents as format specifiers.
 
-## 14. So sánh với các cách tạo chuỗi khác
+## 14. Comparison with Other String-Building Approaches
 
-| Cách làm | Phù hợp khi | Cần chú ý |
+| Approach | Suitable when | Caveats |
 | --- | --- | --- |
-| `"Hello " + name` | Nối vài giá trị đơn giản | Không hỗ trợ positional specifiers, width, precision. |
-| `"Hello %s".formatted(name)` | Template đơn giản hoặc text block đã chứa placeholder | Dùng default FORMAT locale cho conversion phụ thuộc locale. |
-| `String.format(locale, template, args)` | Muốn locale cố định hoặc được người dùng chọn | Dùng cùng quy tắc specifier của Formatter. |
-| `StringBuilder.append(...)` | Xây chuỗi qua nhiều bước/đoạn liên tục | Không tự có Formatter syntax trừ khi dùng Formatter riêng. |
-| `MessageFormat` | Template địa phương hóa theo cơ chế argument index của `java.text` | **Cú pháp khác Formatter**, không thay thế bằng `%s` hay `%d` máy móc. |
-| `NumberFormat` / `DateTimeFormatter` | Định dạng số/ngày theo chính sách chuyên biệt | Hợp đồng riêng, cần chọn locale/format. |
+| `"Hello " + name` | Concatenating a few simple values | No positional specifiers, width, or precision. |
+| `"Hello %s".formatted(name)` | Simple templates or text blocks containing placeholders | Uses default FORMAT locale for locale-sensitive conversions. |
+| `String.format(locale, template, args)` | You want a fixed or user-selected locale | Uses the same `Formatter` specifier rules. |
+| `StringBuilder.append(...)` | Building strings incrementally across many steps/loops | No built-in `Formatter` syntax unless paired with a `Formatter`. |
+| `MessageFormat` | Localized templates using `java.text` argument indices | **Different syntax from `Formatter`**; do not mechanically swap `%s` or `%d`. |
+| `NumberFormat` / `DateTimeFormatter` | Formatting numbers/dates under specialized policies | Separate contracts; requires choosing locale/format. |
 
-Không có câu trả lời rằng `formatted` luôn tốt hơn mọi phương án. Đối với một hoặc hai phép nối đơn giản, `+` rất dễ đọc. Đối với template nhiều vị trí với định dạng số, chỉ số rõ ràng hoặc text block, `formatted` làm ý định gọn hơn.
+`formatted` is not automatically better than every alternative. For one or two simple concatenations, `+` is very readable. For multi-placeholder templates with number formatting, explicit indexing, or text blocks, `formatted` expresses intent cleanly.
 
-## 15. Cách review template có nhiều placeholder
+## 15. How to Review Templates with Many Placeholders
 
-Trước khi merge code sử dụng `formatted`, nên thực hiện:
+Before merging code using `formatted`, verify:
 
-1. **Liệt kê các specifier**: `%s`, `%d`, `%.2f`, `%tF`, `%%`, `%n` có đúng ngữ nghĩa không?
-2. **Kiểm tra chỉ số**: `%1$s` bắt đầu từ 1; `%<s` thực sự đang tái sử dụng argument của specifier nào?
-3. **Đếm argument**: Có đủ cho mọi specifier có đối số không? `%%` và `%n` không được tính như argument mới.
-4. **Kiểm tra kiểu**: Đối số cho `%d` có thực sự là integer, cho `%f` là loại số thực được hỗ trợ không?
-5. **Kiểm tra locale**: Golden tests hoặc protocol có yêu cầu dấu thập phân, grouping, tên tháng hoặc ngày cụ thể không? Nếu có, dùng `String.format(Locale, ...)`.
-6. **Kiểm tra newline**: `%n` theo platform; `\n` cố định LF; text block đã có LF vật lý sau quá trình compiler normalize. Không thêm newline ngoài ý muốn.
-7. **Kiểm tra phần trăm literal**: Template có dấu `%` ngoài placeholder? Viết `%%`.
-8. **Kiểm tra đầu vào không tin cậy**: Không dùng user input làm format string; không coi `%s` là cơ chế chống injection.
-9. **Test giá trị tiêu biểu**: Một argument, nhiều argument, đảo vị trí, argument lặp, dấu `%` trong dữ liệu, `null`, số âm và case thiếu/sai kiểu.
-10. **Chọn Java release đúng**: `formatted` có từ Java 15; dùng Java 17+ ổn định theo yêu cầu bài, không giả định runtime Java 14 đã có API này.
+1. **List all specifiers**: do `%s`, `%d`, `%.2f`, `%tF`, `%%`, `%n` match the intended semantics?
+2. **Check indices**: `%1$s` is 1-based; which specifier's argument is `%<s` actually reusing?
+3. **Count arguments**: are there enough for all argument-taking specifiers? `%%` and `%n` do not consume arguments.
+4. **Check types**: is the argument for `%d` truly an integer, and for `%f` a supported floating-point type?
+5. **Check locale**: do golden tests or protocols require specific decimal points, grouping, month names, or dates? If so, use `String.format(Locale, ...)`.
+6. **Check newlines**: `%n` is platform-dependent; `\n` is fixed LF; text blocks already contain physical LF after compiler normalization. Avoid unintended newlines.
+7. **Check literal percent signs**: does the template have `%` outside placeholders? Write `%%`.
+8. **Check untrusted input**: never use user input as the format string; never treat `%s` as injection protection.
+9. **Test representative cases**: single argument, multiple arguments, reordered positions, repeated arguments, `%` inside data, `null`, negative numbers, and missing/wrong-type cases.
+10. **Target the right Java release**: `formatted` was added in Java 15; use stable Java 17+ as required by the lesson, and do not assume Java 14 runtime already has this API.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1 — Chỉ số tường minh
+### Exercise 1 — Explicit Indexing
 
 ```java
 String r = "%2$s-%1$s-%2$s".formatted("ONE", "TWO");
 System.out.println(r);
 ```
 
-**Đáp án:** `TWO-ONE-TWO`. `%2$s` dùng argument thứ hai, `%1$s` dùng thứ nhất; một argument có thể xuất hiện nhiều lần.
+**Answer:** `TWO-ONE-TWO`. `%2$s` uses the second argument, `%1$s` uses the first; one argument may appear multiple times.
 
-### Bài 2 — Reuse với `%<s`
+### Exercise 2 — Reusing with `%<s`
 
 ```java
 String r = "A=%2$s; B=%1$s; C=%<s".formatted("x", "y");
 System.out.println(r);
 ```
 
-**Đáp án:** `A=y; B=x; C=x`. `%<s` dùng lại argument của specifier ngay trước là `%1$s`.
+**Answer:** `A=y; B=x; C=x`. `%<s` reuses the argument of the immediately preceding specifier, `%1$s`.
 
-### Bài 3 — Trộn ordinary và explicit indexes
+### Exercise 3 — Mixing Ordinary and Explicit Indices
 
 ```java
 String r = "%2$s|%s|%<s|%s".formatted("x", "y");
 System.out.println(r);
 ```
 
-**Đáp án:** `y|x|x|y`. Ordinary indexing duy trì bộ đếm riêng, không tự nhảy sau explicit index.
+**Answer:** `y|x|x|y`. Ordinary indexing keeps its own counter and does not advance past explicit indices.
 
-### Bài 4 — Dấu phần trăm và số lượng argument
+### Exercise 4 — Percent Signs and Argument Counts
 
 ```java
 String r = "%d%% finished".formatted(90);
 System.out.println(r);
 ```
 
-**Đáp án:** `90% finished`. Chỉ `%d` cần argument; `%%` tạo một dấu phần trăm thật.
+**Answer:** `90% finished`. Only `%d` requires an argument; `%%` produces one literal percent sign.
 
-### Bài 5 — `%n` khác `\n` ở đâu?
+### Exercise 5 — How Does `%n` Differ from `\n`?
 
-**Đáp án:** `%n` là conversion của Formatter, tạo line separator do `System.lineSeparator()` cung cấp. `\n` là Java escape tạo LF `U+000A` cố định. Trên một số OS hai giá trị giống nhau, nhưng không được giả định luôn vậy.
+**Answer:** `%n` is a `Formatter` conversion producing the line separator from `System.lineSeparator()`. `\n` is a Java escape producing fixed LF `U+000A`. On some OSes both values match, though you must not assume they always do.
 
-### Bài 6 — Đoán lỗi khi truyền sai kiểu
+### Exercise 6 — Predict the Error on Mismatched Type
 
 ```java
 String r = "count=%d".formatted("10");
 ```
 
-**Đáp án:** Khi thực thi sẽ ném `IllegalFormatConversionException` vì `%d` không tự parse String `"10"`. Nếu cần số, parse/validate trước khi format.
+**Answer:** At runtime it throws `IllegalFormatConversionException` because `%d` does not auto-parse the `String` `"10"`. If a number is needed, parse/validate before formatting.
 
-### Bài 7 — Text block và newline cuối
+### Exercise 7 — Text Blocks and Trailing Newline
 
 ```java
 String r = """
@@ -767,43 +767,43 @@ String r = """
 System.out.println(r.equals("user=An\n"));
 ```
 
-**Đáp án:** `true`. Text block có một LF cuối do vị trí delimiter đóng trên dòng riêng; `formatted` chỉ thay `%s` bằng `"An"`, không xóa newline.
+**Answer:** `true`. The text block has a trailing LF because the closing delimiter is on its own line; `formatted` only replaces `%s` with `"An"` without stripping the newline.
 
-### Bài 8 — Argument có dấu `%` thì sao?
+### Exercise 8 — What If an Argument Contains `%`?
 
 ```java
 String r = "data=%s".formatted("A%B");
 System.out.println(r);
 ```
 
-**Đáp án:** `data=A%B`. Dấu `%` trong argument không được parse lại như specifier; đây không phải `format string`.
+**Answer:** `data=A%B`. A `%` inside an argument is not re-parsed as a specifier; it is not the `format string`.
 
-### Bài 9 — Loại conversion cần Locale
+### Exercise 9 — Conversions Needing `Locale`
 
 ```java
 String a = "%.2f".formatted(12.5);
 String b = String.format(java.util.Locale.ROOT, "%.2f", 12.5);
 ```
 
-**Đáp án:** `b` là `12.50`. Với `a`, dấu thập phân có thể khác theo default FORMAT locale; không khẳng định cố định `12.50` cho mọi máy.
+**Answer:** `b` is `12.50`. For `a`, the decimal separator can vary with the default FORMAT locale; do not assert it is always `12.50` across all machines.
 
-### Bài 10 — Cần truyền `null` như một argument đơn lẻ
+### Exercise 10 — Passing `null` as a Single Argument
 
 ```java
 String r = "arg=%s".formatted((Object) null);
 System.out.println(r);
 ```
 
-**Đáp án:** `arg=null`. Cast `(Object) null` làm rõ đây là **một phần tử** của varargs, thay vì một reference mảng `Object[]` bằng null.
+**Answer:** `arg=null`. Casting `(Object) null` clarifies that this is **one element** in varargs, rather than a null `Object[]` array reference.
 
-## 17. Tài liệu chính thức còn áp dụng
+## 17. Official Documentation Still Applicable
 
-1. [Javadoc Java SE 25 — `String.formatted(Object... args)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#formatted(java.lang.Object...)): hợp đồng instance method, sử dụng String hiện tại làm format string, tương đương `String.format(this, args)`.
-2. [Javadoc Java SE 25 — `String.format`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#format(java.lang.String,java.lang.Object...)): format theo default FORMAT locale, ngoại lệ Formatter và overload có locale.
-3. [Javadoc Java SE 25 — `java.util.Formatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html): cú pháp specifier, conversion, độ rộng/precision, explicit/relative/ordinary argument index, `%%` và `%n`.
-4. [Javadoc Java SE 25 — `java.util.Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): default locale, category FORMAT và cách chọn locale rõ ràng.
-5. [JLS Java SE 25 — `3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): nếu dùng multiline format string dạng text block, thứ tự chuẩn hóa line endings, indentation và escapes.
-6. [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text block là cú pháp chuẩn từ Java 15; dùng JDK hỗ trợ release phù hợp.
-7. [Java SE 17 API — `String.formatted`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#formatted(java.lang.Object...)): tham chiếu phù hợp với các lệnh `javac --release 17` trong bài.
+1. [Javadoc Java SE 25 — `String.formatted(Object... args)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#formatted(java.lang.Object...)): instance method contract using the current `String` as the format string, equivalent to `String.format(this, args)`.
+2. [Javadoc Java SE 25 — `String.format`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#format(java.lang.String,java.lang.Object...)): formatting under default FORMAT locale, `Formatter` exceptions, and locale-taking overloads.
+3. [Javadoc Java SE 25 — `java.util.Formatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html): specifier syntax, conversions, width/precision, explicit/relative/ordinary argument indices, `%%`, and `%n`.
+4. [Javadoc Java SE 25 — `java.util.Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): default locale, `FORMAT` category, and choosing locales explicitly.
+5. [JLS Java SE 25 — §3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): when using multiline format strings via text blocks, order of normalizing line endings, indentation, and escapes.
+6. [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks are standard syntax since Java 15; use a JDK supporting the target release.
+7. [Java SE 17 API — `String.formatted`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#formatted(java.lang.Object...)): reference matching the `javac --release 17` commands in this lesson.
 
-**Ghi nhớ:** `String.formatted` là cách gọi thuận tiện của **Formatter** trên một `String` có sẵn. Các vị trí thay thế có thể theo thứ tự (`%s`, `%d`), **chỉ số tường minh** (`%2$s`, `%1$s`) hoặc **tái sử dụng** (`%<s`). Dùng `%%` cho dấu phần trăm literal và `%n` cho platform newline; dùng `String.format(Locale, ...)` nếu cần locale cụ thể. Luôn kiểm tra số lượng/kiểu đối số và **không coi định dạng chuỗi là cơ chế escaping dữ liệu không tin cậy**.
+**Remember:** `String.formatted` is a convenient way to invoke **`Formatter`** on an existing `String`. Replacement placeholders can use positional order (`%s`, `%d`), **explicit indices** (`%2$s`, `%1$s`), or **argument reuse** (`%<s`). Use `%%` for literal percent signs and `%n` for platform newlines; use `String.format(Locale, ...)` when a specific locale is required. Always check argument counts and types, and **never treat string formatting as an escaping mechanism for untrusted data**.

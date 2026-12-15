@@ -1,32 +1,32 @@
-# JDBC kết nối: Client info, setClientInfo và getClientInfo
+# JDBC Connections: Client Info, setClientInfo, and getClientInfo
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong JDBC, **java.sql.Connection** đại diện cho một phiên làm việc với database thông qua driver. Bên cạnh transaction và những thiết lập kết nối, JDBC có **client information properties**: các cặp tên/giá trị chuỗi dùng cho **accounting, diagnostics và debugging** của kết nối. Chúng có thể giúp quản trị viên CSDL nhận biết ứng dụng hoặc loại công việc đang dùng session, nhưng **không phải cơ chế xác thực hay phân quyền**.
+In JDBC, **`java.sql.Connection`** represents a session with the database through a driver. Alongside transactions and connection settings, JDBC has **client information properties**: string name/value pairs used for **accounting, diagnostics, and debugging** of the connection. They can help database administrators identify which application or workload is using a session, but they are **not an authentication or authorization mechanism**.
 
-Bài này tập trung trực tiếp vào bốn API:
+This lesson focuses directly on four APIs:
 
-- **Connection.setClientInfo(String name, String value)**: thay đổi một client-info property.
-- **Connection.setClientInfo(Properties properties)**: thay thế tập client-info properties hiện tại.
-- **Connection.getClientInfo(String name)**: đọc giá trị một property.
-- **Connection.getClientInfo()**: lấy một Properties biểu diễn những client-info properties hiện tại mà driver hỗ trợ.
+- **`Connection.setClientInfo(String name, String value)`**: modifies a single client-info property.
+- **`Connection.setClientInfo(Properties properties)`**: replaces the current set of client-info properties.
+- **`Connection.getClientInfo(String name)`**: reads one property's value.
+- **`Connection.getClientInfo()`**: retrieves a `Properties` object representing the current client-info properties supported by the driver.
 
-Sau bài học bạn sẽ:
+After this lesson, you will be able to:
 
-1. Hiểu client info được lưu ở đâu, giới hạn của nó và khi nào nên/không nên dùng.
-2. Phân biệt overload setter **một property** với overload **Properties thay thế toàn tập**.
-3. Tìm danh sách tên hỗ trợ và **MAX_LEN** bằng **DatabaseMetaData.getClientInfoProperties()**, thay vì giả định driver nào cũng có ApplicationName.
-4. Hiểu **null**, cảnh báo **SQLWarning**, ngoại lệ **SQLClientInfoException** và map **getFailedProperties()**.
-5. Xử lý **bulk update có thể không atomic**, tránh suy luận sai về transaction rollback.
-6. Đặt client info đúng lifecycle trong ứng dụng dùng **DataSource/connection pool** và không làm lộ dữ liệu nhạy cảm.
-7. Biên dịch/chạy một chương trình Java 17+ tự kiểm tra contract bằng **test double** không cần JDBC driver bên ngoài; phân biệt rõ kết quả mô phỏng và kết quả database thực tế.
-8. Xây integration tests với driver thật để xác nhận hỗ trợ, độ dài, readback và database-side monitoring.
+1. Understand where client info is stored, its limitations, and when it should or should not be used.
+2. Distinguish the **single-property** setter overload from the **full-set replacement `Properties`** overload.
+3. Discover supported property names and **`MAX_LEN`** via **`DatabaseMetaData.getClientInfoProperties()`**, instead of assuming every driver supports `ApplicationName`.
+4. Understand **`null`**, **`SQLWarning`** warnings, **`SQLClientInfoException`**, and the **`getFailedProperties()`** map.
+5. Handle **potentially non-atomic bulk updates**, avoiding false assumptions about transaction rollback.
+6. Place client info properly in the lifecycle of applications using **`DataSource`/connection pools** without exposing sensitive data.
+7. Compile/run a Java 17+ program self-testing the contract using a **test double** without external JDBC drivers; clearly distinguish simulated results from real database behavior.
+8. Build integration tests against a real driver to confirm support, lengths, readback, and database-side monitoring.
 
-**Phạm vi:** API chuẩn **java.sql** tiếp tục có mặt trong Java SE hiện đại, ví dụ chạy với **OpenJDK 24.0.2 --release 17**. Chỉ dùng kiến thức còn áp dụng hiện nay.
+**Scope:** Standard **`java.sql`** APIs remain present in modern Java SE, e.g., running with **OpenJDK 24.0.2 --release 17**. Only current, applicable knowledge is covered.
 
-## 1. Client info dùng để làm gì?
+## 1. What Is Client Info Used For?
 
-Một hệ thống thường có nhiều service dùng chung một database:
+A system often has multiple services sharing one database:
 
 ~~~text
 orders-api ───────┐
@@ -38,41 +38,41 @@ report-service ───┘            │
                                    ClientHostname  = node-7
 ~~~
 
-Nếu driver/server hỗ trợ, những thông tin này có thể xuất hiện trong **session parameters, special registers, system tables hoặc metadata/monitoring views**, giúp chẩn đoán kết nối nào đến từ ứng dụng nào.
+If supported by the driver/server, this information can appear in **session parameters, special registers, system tables, or metadata/monitoring views**, helping diagnose which application a connection originates from.
 
-**JDBC không bắt buộc mọi driver hỗ trợ các tên giống nhau hoặc lưu theo cùng một cơ chế.** Driver có thể trì hoãn việc cập nhật metadata ở phía server đến lần prepare/execute SQL tiếp theo nhằm tránh round trip không cần thiết. Đừng giả định setClientInfo xong là mọi monitoring view sẽ nhìn thấy giá trị ngay lập tức.
+**JDBC does not require every driver to support the same names or store them via the same mechanism.** A driver may defer updating metadata on the server side until the next SQL prepare/execute to avoid extra round trips. Do not assume every monitoring view reflects a value immediately after `setClientInfo`.
 
-### 1.1. Client info không phải authentication
+### 1.1. Client Info Is Not Authentication
 
-Các giá trị client info do phía ứng dụng cung cấp; ví dụ ghi **ClientUser=admin** không biến session DB thành tài khoản admin. Quyền thực tế vẫn được kiểm soát bởi database authentication, role/grant và application authorization.
+Client info values are supplied by the application; for instance, setting **`ClientUser=admin`** does not turn the DB session into an admin account. Real privileges remain controlled by database authentication, roles/grants, and application authorization.
 
-Một bảng so sánh:
+Comparison table:
 
-| API/cơ chế | Mục đích |
+| API / mechanism | Purpose |
 | --- | --- |
-| **setClientInfo/getClientInfo** | Mô tả client, phục vụ accounting/diagnostics/debug |
-| **DataSource.getConnection / DriverManager.getConnection** | Tạo kết nối và truyền cấu hình mở kết nối |
-| **setAutoCommit, commit, rollback** | Điều khiển transaction |
-| **setSchema, setCatalog** | Chọn namespace/schema của connection |
-| **setTransactionIsolation** | Điều chỉnh mức cô lập transaction |
-| **setNetworkTimeout** | Điều khiển giới hạn chờ network theo JDBC |
-| **Tracing/logging** | Theo dõi request và distributed context |
-| **Database roles/grants** | Kiểm soát quyền truy cập dữ liệu |
+| **`setClientInfo`/`getClientInfo`** | Describes the client for accounting/diagnostics/debugging |
+| **`DataSource.getConnection` / `DriverManager.getConnection`** | Creates connections and passes connection-opening settings |
+| **`setAutoCommit`, `commit`, `rollback`** | Controls transactions |
+| **`setSchema`, `setCatalog`** | Selects the connection's namespace/schema |
+| **`setTransactionIsolation`** | Adjusts transaction isolation level |
+| **`setNetworkTimeout`** | Controls JDBC network wait limits |
+| **Tracing/logging** | Tracks requests and distributed context |
+| **Database roles/grants** | Controls data access permissions |
 
-Đừng dùng client info để thay các API cấu hình JDBC đã có. Theo contract, ngoài việc lưu thông tin cho diagnostics, setClientInfo **không được làm thay đổi cách hoạt động khác của Connection**.
+Do not use client info to replace existing JDBC configuration APIs. By contract, aside from storing information for diagnostics, `setClientInfo` **must not alter any other behavior of the `Connection`**.
 
-### 1.2. Thuộc tính thuộc scope Connection
+### 1.2. Properties Belong to Connection Scope
 
-Mỗi **Connection** mang một tập client info riêng. Nếu có nhiều kết nối hoạt động đồng thời, đặt property ở connection A không tự đặt trên connection B.
+Each **`Connection`** carries its own client info set. With multiple concurrent connections, setting a property on connection A does not set it on connection B.
 
-Khi connection pool tái sử dụng session vật lý, một property đã set cho công việc trước có thể còn đó nếu driver/pool/application không reset. Vì vậy client info cần được quản lý theo **quyền sở hữu và vòng đời kết nối**, nhất là các property thay đổi theo request.
+When a connection pool reuses a physical session, a property set for earlier work may still be present if the driver/pool/application does not reset it. Thus client info must be managed alongside **connection ownership and lifecycle**, especially for per-request properties.
 
-## 2. Các phương thức chuẩn của Connection
+## 2. Standard Connection Methods
 
-Chữ ký chính:
+Primary signatures:
 
 ~~~java
-// Tóm tắt các chữ ký API, không phải một class độc lập.
+// Summary of API signatures, not a standalone class.
 void setClientInfo(String name, String value)
         throws SQLClientInfoException;
 
@@ -86,89 +86,89 @@ Properties getClientInfo()
         throws SQLException;
 ~~~
 
-| Method | Hành vi |
+| Method | Behavior |
 | --- | --- |
-| **setClientInfo(name,value)** | Set một key, value **null** sẽ xóa giá trị của key đó |
-| **setClientInfo(Properties)** | Tập truyền vào **thay thế** tập client info đang có |
-| **getClientInfo(name)** | Trả giá trị hoặc **null** khi unset/không có default hay không hỗ trợ |
-| **getClientInfo()** | Trả danh sách client-info property values dưới dạng Properties |
+| **`setClientInfo(name,value)`** | Sets one key; a **`null`** value clears that key's value |
+| **`setClientInfo(Properties)`** | The passed set **replaces** the existing client info set |
+| **`getClientInfo(name)`** | Returns the value or **`null`** when unset/no default or unsupported |
+| **`getClientInfo()`** | Returns current client-info property values as `Properties` |
 
-**getClientInfo(name) trả null không chứng minh key không được hỗ trợ.** Nó có thể là một key được hỗ trợ nhưng chưa có giá trị và không có default. Để xác minh support, phải đọc metadata.
+**`getClientInfo(name)` returning `null` does not prove the key is unsupported.** It could be a supported key that has no value yet and no default. To confirm support, read the metadata.
 
-### 2.1. Setter một property
+### 2.1. Single-Property Setter
 
 ~~~java
-// Mảnh code minh họa khi biến connection đã có Connection hợp lệ.
+// Illustrative snippet when variable connection holds a valid Connection.
 connection.setClientInfo("ApplicationName", "orders-api");
 String name = connection.getClientInfo("ApplicationName");
 
-// Dọn một key khi không còn cần.
+// Clear a key when no longer needed.
 connection.setClientInfo("ApplicationName", null);
 ~~~
 
-Không mặc định rằng getter sẽ phản ánh được mọi chi tiết ở database server hoặc driver sẽ luôn hỗ trợ property. Nếu tên không được nhận diện, driver cần sinh **warning**; một số lỗi khác có thể làm phát sinh **SQLClientInfoException**.
+Do not assume the getter reflects every detail on the database server or that the driver always supports the property. If a name is unrecognized, the driver should generate a **warning**; other errors can raise **`SQLClientInfoException`**.
 
-### 2.2. Setter với Properties thay thế, không merge
+### 2.2. Setter with Properties Replaces, Does Not Merge
 
 ~~~java
-// Mảnh code minh họa.
+// Illustrative snippet.
 Properties replacement = new Properties();
 replacement.setProperty("ClientUser", "job-42");
 connection.setClientInfo(replacement);
 ~~~
 
-Nếu trước đó ApplicationName đã được set nhưng **replacement không chứa ApplicationName**, overload Properties **xóa giá trị cũ** theo contract. Đây không phải thao tác thêm ClientUser mà giữ nguyên các key khác.
+If `ApplicationName` was previously set yet **`replacement` does not contain `ApplicationName`**, the `Properties` overload **clears the old value** per contract. It does not append `ClientUser` while keeping other keys intact.
 
-**Muốn thay đổi một property**, ưu tiên overload String,String.
+**To update a single property**, prefer the `String,String` overload.
 
-**Muốn thay toàn bộ bộ metadata**, dùng overload Properties khi bạn thực sự sở hữu toàn bộ tập và đã xác định cách xử lý lỗi. Không lấy getClientInfo() rồi sửa Properties local mà nghĩ Connection tự cập nhật; phải gọi setter phù hợp.
+**To replace the entire metadata set**, use the `Properties` overload when you truly own the entire set and have defined error handling. Do not call `getClientInfo()` and mutate the local `Properties` expecting the `Connection` to update itself; call the appropriate setter.
 
-### 2.3. Properties rỗng và giá trị null
+### 2.3. Empty Properties and Null Values
 
 ~~~java
-connection.setClientInfo(new Properties()); // Xóa tập client info.
-connection.setClientInfo("ClientUser", null); // Chỉ xóa ClientUser.
+connection.setClientInfo(new Properties()); // Clears the entire client info set.
+connection.setClientInfo("ClientUser", null); // Clears only ClientUser.
 ~~~
 
-Hai lệnh có phạm vi khác nhau. Với connection pool, việc xóa **toàn tập** có thể vô tình mất ApplicationName do pool hoặc monitoring agent giữ. Nếu mục tiêu chỉ là bỏ metadata theo request, dọn riêng property của request hoặc khôi phục giá trị trước đó theo pool policy.
+The two calls have different scopes. With a connection pool, clearing the **entire set** could accidentally wipe an `ApplicationName` managed by the pool or a monitoring agent. If the goal is merely removing per-request metadata, clear only the request's key or restore prior values per pool policy.
 
-**Properties là một class Java dành cho String keys/values**, không nên cố lưu null values vào nó. Dùng overload String,String và null khi muốn xóa riêng key.
+**`Properties` is a Java class for `String` keys/values**; do not try storing `null` values in it. Use the `String,String` overload with `null` to clear a single key.
 
-## 3. Các tên client info chuẩn nhưng không bắt buộc
+## 3. Standard Yet Optional Client Info Names
 
-JDBC Connection Javadoc nêu những tên chuẩn:
+The JDBC `Connection` Javadoc lists standard names:
 
-| Tên | Mô tả |
+| Name | Description |
 | --- | --- |
-| **ApplicationName** | Tên ứng dụng hiện đang dùng connection |
-| **ClientUser** | Người dùng/ngữ cảnh mà ứng dụng đang thực hiện công việc thay cho; có thể khác DB username |
-| **ClientHostname** | Hostname của máy chạy client application |
+| **`ApplicationName`** | Name of the application currently using the connection |
+| **`ClientUser`** | User/context on whose behalf the application is working; may differ from DB username |
+| **`ClientHostname`** | Hostname of the machine running the client application |
 
-**Driver không bắt buộc hỗ trợ đủ ba tên trên.** Nếu driver có một property đúng ngữ nghĩa một trong ba tên chuẩn, nên dùng tên chuẩn ấy. Một số DBMS/driver cung cấp các tên thêm, ví dụ thông tin accounting, nhưng chúng không phải một tập universal names có thể dùng trên mọi CSDL.
+**Drivers are not required to support all three names.** If a driver has a property matching the semantics of one of these three standard names, it should use the standard name. Some DBMSs/drivers provide extra names, such as accounting info, though they are not a universal set usable across every DBMS.
 
-Không tự set ClientUser là email, access token hoặc session ID chứa dữ liệu nhạy cảm. Client info thường phục vụ diagnostics/monitoring với access control và retention khác hệ thống ứng dụng.
+Never set `ClientUser` to an email address, access token, or session ID containing sensitive data. Client info serves diagnostics/monitoring, which often has different access controls and retention than the application itself.
 
-### 3.1. ClientUser không phải SQL login
+### 3.1. ClientUser Is Not the SQL Login
 
 ~~~text
-DB account thực tế: service_account
+Actual DB account: service_account
 ClientUser metadata: report-job-42
 ~~~
 
-Database vẫn kiểm tra quyền bằng **service_account** và quyền thực tế của session. ClientUser chỉ là mô tả có thể bị caller tự đặt sai.
+The database still checks permissions using **`service_account`** and the session's actual privileges. `ClientUser` is merely descriptive and can be arbitrarily mis-set by a caller.
 
-### 3.2. Phân biệt connection properties
+### 3.2. Distinguishing Connection Properties
 
-**DriverPropertyInfo** và các properties truyền vào **DriverManager.getConnection(...)** liên quan **cấu hình tạo kết nối**. Chúng không giống **Connection client-info properties** có thể đọc/ghi sau khi kết nối được tạo.
+**`DriverPropertyInfo`** and properties passed into **`DriverManager.getConnection(...)`** govern **connection creation configuration**. They are distinct from **Connection client-info properties** read/written after the connection is created.
 
-Ví dụ một JDBC URL có tùy chọn **applicationName** do driver riêng định nghĩa không tự chứng minh **setClientInfo("ApplicationName",...)** được driver đó hỗ trợ; phải xem tài liệu và metadata của đúng driver/version.
+For example, a JDBC URL having a driver-specific **`applicationName`** option does not prove **`setClientInfo("ApplicationName",...)`** is supported by that driver; verify against that exact driver/version's documentation and metadata.
 
-## 4. Khám phá khả năng driver qua DatabaseMetaData
+## 4. Discovering Driver Capabilities via DatabaseMetaData
 
-Đừng đoán. **DatabaseMetaData.getClientInfoProperties()** trả **ResultSet** mô tả tập property driver thực sự hỗ trợ:
+Do not guess. **`DatabaseMetaData.getClientInfoProperties()`** returns a **`ResultSet`** describing the properties the driver actually supports:
 
 ~~~java
-// Mảnh minh họa với Connection connection có thật.
+// Illustrative snippet with a real Connection connection.
 try (ResultSet rs =
         connection.getMetaData().getClientInfoProperties()) {
     while (rs.next()) {
@@ -181,65 +181,65 @@ try (ResultSet rs =
 }
 ~~~
 
-Các columns chuẩn:
+Standard columns:
 
-| Column | Kiểu | Ý nghĩa |
+| Column | Type | Meaning |
 | --- | --- | --- |
-| **NAME** | String | Tên property được driver hỗ trợ |
-| **MAX_LEN** | int | Độ dài tối đa cho value |
-| **DEFAULT_VALUE** | String | Giá trị mặc định, có thể null |
-| **DESCRIPTION** | String | Mô tả, thường nói nơi property được lưu trên server |
+| **`NAME`** | `String` | Property name supported by the driver |
+| **`MAX_LEN`** | `int` | Maximum length for the value |
+| **`DEFAULT_VALUE`** | `String` | Default value, may be null |
+| **`DESCRIPTION`** | `String` | Description, typically stating where the property is stored on the server |
 
-Theo Javadoc, ResultSet được sắp theo **NAME**. Nếu driver không hỗ trợ client info nào, kết quả có thể là tập rỗng.
+Per Javadoc, the `ResultSet` is ordered by **`NAME`**. If the driver supports no client info, the result may be an empty set.
 
-### 4.1. Quy trình sử dụng metadata
+### 4.1. Workflow Using Metadata
 
-1. Lấy Connection từ DataSource.
-2. Dùng **connection.getMetaData().getClientInfoProperties()**.
-3. Tìm **NAME** đúng với property dự định dùng.
-4. Đọc **MAX_LEN**, mô tả, default.
-5. Kiểm tra value của ứng dụng theo quy tắc driver.
-6. Set đúng overload, xem warning/exception.
-7. Đọc lại bằng getter nếu cần, hoặc xác minh qua monitoring DBMS theo driver docs.
+1. Obtain a `Connection` from `DataSource`.
+2. Call **`connection.getMetaData().getClientInfoProperties()`**.
+3. Look for a **`NAME`** matching the property you plan to use.
+4. Read **`MAX_LEN`**, description, and default.
+5. Validate the application's value against driver rules.
+6. Set using the appropriate overload and check warnings/exceptions.
+7. Read back with the getter if needed, or verify via DBMS monitoring per driver docs.
 
-Nếu property vắng khỏi metadata, không mặc định gửi nó đi rồi yêu cầu DBMS phải lưu lại.
+If a property is absent from metadata, do not assume sending it will force the DBMS to store it.
 
-### 4.2. Cẩn thận với Unicode và MAX_LEN
+### 4.2. Watch Out for Unicode and MAX_LEN
 
-MAX_LEN là giới hạn do JDBC metadata trả, nhưng khi áp dụng vào text Unicode, hãy kiểm tra tài liệu driver/DBMS có dùng **UTF-16 code units, Unicode code points, bytes, hay cách tính riêng**. Một chuỗi tiếng Việt hoặc emoji có thể có kích thước khác nhau theo các phép đếm.
+`MAX_LEN` is the limit reported by JDBC metadata, but when applying it to Unicode text, check driver/DBMS docs to see if it counts **UTF-16 code units, Unicode code points, bytes, or uses a custom rule**. A Vietnamese string or emoji can have different sizes under those counts.
 
-**Không assume rằng value.length() luôn bằng giới hạn thực trên server.** Nó là kiểm tra sơ bộ hữu ích trong một số môi trường nhưng không thay thế integration test.
+**Do not assume `value.length()` always equals the real server limit.** It is a useful preliminary check in some environments, not a replacement for integration tests.
 
-## 5. Driver lưu client info như thế nào?
+## 5. How Do Drivers Store Client Info?
 
-Theo JDBC spec, driver lưu property tại một nơi thích hợp phía database, ví dụ special register, session parameter hoặc system table column. Để tối ưu hiệu năng, driver **có thể defer** việc đưa giá trị sang server cho đến khi câu SQL được prepare/execute.
+Per the JDBC spec, a driver stores properties in an appropriate database-side location, such as a special register, session parameter, or system table column. For performance, a driver **may defer** sending the value to the server until a SQL statement is prepared/executed.
 
-Điều này dẫn tới các điểm cần thận trọng:
+This leads to important precautions:
 
-- Setter có thể trả về trước khi monitoring view của DBMS cập nhật.
-- Driver có thể dùng quy tắc khác nhau để kiểm tra/giới hạn value.
-- Một database có thể có session metadata riêng cho monitoring nhưng không có API readback đầy đủ qua getter.
-- Tên property, giới hạn, cách reset và cách quan sát là **vendor-dependent**.
-- Client info được khai báo dành cho diagnostics/accounting, không làm thay đổi SQL permission, transaction isolation hoặc query planner theo contract chuẩn.
+- The setter can return before the DBMS monitoring view updates.
+- Drivers can apply different rules to validate/bound values.
+- A database may expose session metadata for monitoring without full getter readback APIs.
+- Property names, limits, reset behavior, and observability are **vendor-dependent**.
+- Client info is specified for diagnostics/accounting and does not alter SQL permissions, transaction isolation, or query plans under the standard contract.
 
-Nếu ứng dụng cần correlating request tại DBMS, cần test cả **thời điểm metadata xuất hiện** và **hành vi của pool**, không chỉ gọi setter một lần rồi tin rằng server đã lưu.
+If the application needs request correlation inside the DBMS, test both **when metadata becomes visible** and **pool behavior**, rather than calling the setter once and trusting the server stored it.
 
-### 5.1. Không phải transaction data
+### 5.1. Not Transaction Data
 
-**setClientInfo** không được chuẩn hóa thành một thao tác transaction có thể rollback như INSERT/UPDATE. Đừng dùng **connection.rollback()** để nghĩ rằng metadata của request A sẽ tự trở về mặc định. Hãy quản lý cleanup theo lifecycle của Connection.
+**`setClientInfo`** is not standardized as a transactional operation that rolls back like `INSERT`/`UPDATE`. Do not call **`connection.rollback()`** expecting request A's metadata to revert to defaults. Manage cleanup via `Connection` lifecycle instead.
 
-### 5.2. Không dùng thay tracing
+### 5.2. Not a Replacement for Tracing
 
-Client info thuộc **một Connection**. Một request có thể chạy qua nhiều database connections, microservices hoặc background jobs. Nó không tự cung cấp distributed tracing context, transaction spans hoặc security audit. Khi cần end-to-end tracing, dùng tracing pipeline phù hợp và chỉ gắn các thuộc tính không nhạy cảm vào JDBC client info nếu driver hỗ trợ.
+Client info belongs to **one `Connection`**. A single request may span multiple database connections, microservices, or background jobs. It does not automatically provide distributed tracing context, transaction spans, or security auditing. When end-to-end tracing is needed, use a proper tracing pipeline and attach only non-sensitive attributes to JDBC client info if supported by the driver.
 
-## 6. SQLWarning, SQLClientInfoException và ClientInfoStatus
+## 6. SQLWarning, SQLClientInfoException, and ClientInfoStatus
 
-### 6.1. Warning khi tên không được nhận diện
+### 6.1. Warning When a Name Is Unrecognized
 
-JDBC yêu cầu driver sinh warning khi tên client info được set không được nhận diện. Nếu cần, kiểm tra chain:
+JDBC requires drivers to generate a warning when a client info name being set is unrecognized. When needed, inspect the chain:
 
 ~~~java
-// Mảnh minh họa.
+// Illustrative snippet.
 SQLWarning warning = connection.getWarnings();
 while (warning != null) {
     System.err.println(
@@ -249,66 +249,66 @@ while (warning != null) {
 }
 ~~~
 
-**Đừng log secret/value** trong warning diagnostics. Khi đã xử lý theo policy, có thể gọi **connection.clearWarnings()**, nhưng không xóa warning trước khi code quan sát kịp đọc.
+**Do not log secrets/values** in warning diagnostics. Once processed per policy, **`connection.clearWarnings()`** can be called, though do not clear warnings before observing code reads them.
 
-### 6.2. Trường hợp quá dài
+### 6.2. Values Exceeding Maximum Length
 
-Khi value dài hơn giới hạn, driver có thể:
+When a value exceeds the limit, a driver may:
 
-- **Truncate và tạo SQLWarning**.
-- **Ném SQLClientInfoException**, theo contract setter một property thì value được yêu cầu không set thành công.
+- **Truncate and generate a `SQLWarning`**.
+- **Throw `SQLClientInfoException`**, since under the single-property setter contract the requested value was not set successfully.
 
-Vì vậy một ứng dụng không nên assert rằng **mọi driver nhất thiết phải throw** hoặc **mọi driver nhất thiết phải truncate**. Test hai behavior theo driver dùng trong production.
+Therefore an application should not assert that **every driver must throw** or **every driver must truncate**. Test both behaviors on the driver used in production.
 
-### 6.3. SQLClientInfoException có thêm failedProperties
+### 6.3. SQLClientInfoException Adds failedProperties
 
-**SQLClientInfoException** extends SQLException và cung cấp:
+**`SQLClientInfoException`** extends `SQLException` and provides:
 
 ~~~java
-// Mảnh minh họa bên trong catch (SQLClientInfoException e).
+// Illustrative snippet inside catch (SQLClientInfoException e).
 Map<String, ClientInfoStatus> reasons = e.getFailedProperties();
 ~~~
 
-**ClientInfoStatus** có bốn enum values:
+**`ClientInfoStatus`** defines four enum values:
 
-| Value | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| **REASON_UNKNOWN** | Không rõ nguyên nhân từ chối |
-| **REASON_UNKNOWN_PROPERTY** | Tên property không được driver nhận diện |
-| **REASON_VALUE_INVALID** | Value không hợp lệ |
-| **REASON_VALUE_TRUNCATED** | Value quá dài |
+| **`REASON_UNKNOWN`** | Unknown reason for rejection |
+| **`REASON_UNKNOWN_PROPERTY`** | Property name not recognized by driver |
+| **`REASON_VALUE_INVALID`** | Value is invalid |
+| **`REASON_VALUE_TRUNCATED`** | Value is too long |
 
-Trong diagnostics, có thể đọc **getFailedProperties()**, SQLState, vendor error code và error chain. Không dựa vào exception message duy nhất; không tự suy đoán status khi driver không cung cấp reason cụ thể.
+In diagnostics, read **`getFailedProperties()`**, SQLState, vendor error code, and the error chain. Do not rely solely on the exception message; do not guess a status when the driver provides no specific reason.
 
-### 6.4. Bulk update có thể không atomic
+### 6.4. Bulk Updates May Not Be Atomic
 
-**setClientInfo(Properties)** thay thế toàn tập. Nếu có lỗi khi set một trong nhiều property, JDBC cho phép một số DBMS **đã áp dụng một số property trước khi ném exception**. Vì vậy sau lỗi:
+**`setClientInfo(Properties)`** replaces the entire set. If setting one of several properties fails, JDBC allows some DBMSs to **have already applied some properties before throwing the exception**. Therefore, after a failure:
 
-- Đừng giả định tất cả giá trị vẫn ở trạng thái trước đó.
-- Đừng giả định không có giá trị nào được ghi.
-- Đọc **getFailedProperties()** để biết những key bị từ chối.
-- Nếu cần, đọc lại state và thực hiện restore trong phạm vi mà ứng dụng sở hữu.
-- Nếu session pool có nguy cơ rò metadata và không thể khôi phục, loại physical connection khỏi pool bằng cơ chế được pool hỗ trợ.
-- Không dùng rollback để trông chờ undo metadata.
+- Do not assume all values remain in their previous state.
+- Do not assume no values were written.
+- Read **`getFailedProperties()`** to identify rejected keys.
+- If needed, read back state and restore within the scope owned by the application.
+- If a pooled session risks metadata leakage and cannot be recovered, evict the physical connection using pool-supported mechanisms.
+- Do not use `rollback` expecting to undo metadata.
 
-Một bulk client-info update **không phải** một atomic SQL transaction theo contract JDBC.
+A bulk client-info update is **not** an atomic SQL transaction under the JDBC contract.
 
-## 7. Ví dụ Java 17+ chạy độc lập: test double của Connection
+## 7. Standalone Java 17+ Example: Connection Test Double
 
-Để code chạy được không cần DB server, URL hoặc password, ví dụ dùng **java.lang.reflect.Proxy** tạo test double tối thiểu cho **Connection**, **DatabaseMetaData** và **ResultSet**. Nó mô phỏng một số behavior mà JDBC spec cho phép.
+To run without a DB server, URL, or password, the example uses **`java.lang.reflect.Proxy`** to build a minimal test double for **`Connection`**, **`DatabaseMetaData`**, and **`ResultSet`**. It simulates several behaviors permitted by the JDBC spec.
 
-**Phân biệt rõ:** Đây **không phải JDBC driver thật**. Các giá trị, warning, MAX_LEN và thứ tự áp dụng bulk được **chủ động mô phỏng** để dễ quan sát và kiểm thử. Bạn vẫn phải chạy integration test trên JDBC driver thật trước khi tin behavior trong production.
+**Clear distinction:** This is **not a real JDBC driver**. Values, warnings, `MAX_LEN`, and bulk application order are **deliberately simulated** for observability and testing. You must still run integration tests on a real JDBC driver before trusting behavior in production.
 
-Chương trình minh họa:
+The program demonstrates:
 
-1. Metadata công bố ApplicationName và ClientUser, mỗi value tối đa 16 ký tự.
-2. Getter ban đầu trả null.
-3. Setter một property đặt ApplicationName.
-4. Bulk setter với chỉ ClientUser xóa ApplicationName.
-5. Setter một key với null xóa ClientUser.
-6. Property lạ được mô phỏng tạo SQLWarning.
-7. Value quá dài ném SQLClientInfoException kèm REASON_VALUE_TRUNCATED.
-8. Bulk update lỗi sau khi áp dụng một property, cho thấy tại sao không được mặc định atomicity.
+1. Metadata advertises `ApplicationName` and `ClientUser`, each up to 16 characters.
+2. Initial getter returns `null`.
+3. Single-property setter sets `ApplicationName`.
+4. Bulk setter with only `ClientUser` clears `ApplicationName`.
+5. Single-key setter with `null` clears `ClientUser`.
+6. An unknown property is simulated to generate a `SQLWarning`.
+7. An oversized value throws `SQLClientInfoException` with `REASON_VALUE_TRUNCATED`.
+8. A bulk update fails after applying one property, showing why atomicity must not be assumed.
 
 ### 7.1. File ClientInfoContractDemo.java
 
@@ -515,18 +515,18 @@ public final class ClientInfoContractDemo {
 }
 ~~~
 
-### 7.2. Lệnh biên dịch và chạy
+### 7.2. Compile and Run Commands
 
-Chạy trong thư mục chứa file ở trên, với **JDK 17 trở lên**:
+Run in the directory containing the file above, with **JDK 17 or higher**:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ClientInfoContractDemo.java
 java ClientInfoContractDemo
 ~~~
 
-Các lệnh này cũng hợp lệ trong Windows PowerShell. Chương trình không cần network, CSDL, thư viện driver, URL hoặc credentials.
+These commands are also valid in Windows PowerShell. The program requires no network, DBMS, driver library, URL, or credentials.
 
-### 7.3. Stdout chính xác
+### 7.3. Exact Stdout
 
 ~~~text
 supported=ApplicationName:16,ClientUser:16
@@ -543,35 +543,35 @@ bulkFailure=REASON_VALUE_TRUNCATED
 partialApp=partial-ok
 ~~~
 
-**Đã kiểm chứng 12 dòng stdout** khi compile bằng **javac 24.0.2 --release 17** và chạy trên OpenJDK 24.0.2. Đây là output **của fake**, không phải output cam kết từ driver thực.
+**Verified 12 lines of stdout** when compiled with **javac 24.0.2 --release 17** and run on OpenJDK 24.0.2. This is **the fake's output**, not guaranteed output from a real driver.
 
-### 7.4. Cách đọc kết quả test
+### 7.4. Reading the Test Results
 
-- **supported=...**: fake metadata cung cấp hai tên và giới hạn 16.
-- **before=null**: ApplicationName chưa có giá trị.
-- **single=orders-api**: setter một key cập nhật thành công.
-- **afterBulkApp=null**: setClientInfo(Properties) thay toàn tập và xóa key vắng mặt.
-- **afterBulkUser=batch-7**: key có trong Properties được set.
-- **allKeys=[ClientUser]**: fake snapshot hiện có một key được set.
-- **cleared=null**: null qua overload String,String xóa value.
-- **unknownRead=null**: fake không lưu key lạ.
-- **warning=unknown property**: fake chủ động tạo SQLWarning.
-- **invalidReason=REASON_VALUE_TRUNCATED**: fake mô phỏng driver chọn exception khi value quá dài.
-- **bulkFailure=...**: key ClientUser bị từ chối trong một bulk update.
-- **partialApp=partial-ok**: fake áp dụng key đầu trước khi lỗi ở key sau; đây là minh họa **partial failure** chứ không phải yêu cầu mọi driver áp dụng theo cùng thứ tự.
+- **supported=...**: fake metadata provides two names and a limit of 16.
+- **before=null**: `ApplicationName` has no value yet.
+- **single=orders-api**: single-key setter updates successfully.
+- **afterBulkApp=null**: `setClientInfo(Properties)` replaces the entire set and clears absent keys.
+- **afterBulkUser=batch-7**: keys present in `Properties` are set.
+- **allKeys=[ClientUser]**: fake snapshot currently has one key set.
+- **cleared=null**: `null` via the `String,String` overload clears the value.
+- **unknownRead=null**: the fake does not store unknown keys.
+- **warning=unknown property**: the fake explicitly produces a `SQLWarning`.
+- **invalidReason=REASON_VALUE_TRUNCATED**: the fake simulates a driver choosing an exception when a value is too long.
+- **bulkFailure=...**: the `ClientUser` key is rejected in a bulk update.
+- **partialApp=partial-ok**: the fake applies the first key before failing on the second key; this illustrates **partial failure**, not a requirement that every driver applies keys in the same order.
 
-### 7.5. Vì sao dùng dynamic Proxy?
+### 7.5. Why Use a Dynamic Proxy?
 
-**Connection** có nhiều method không liên quan tới bài client info. Nếu tự implements toàn bộ Connection chỉ để test hai setter/getter, code bị loãng. **java.lang.reflect.Proxy** là cơ chế JDK hiện hành để dựng test double tập trung vào một số method cần kiểm tra.
+**`Connection`** has many methods unrelated to the client info topic. Implementing all of `Connection` manually just to test two setters/getters would bloat the code. **`java.lang.reflect.Proxy`** is the current JDK mechanism to build a test double focused on the specific methods being tested.
 
-Handler cố ý ném **SQLFeatureNotSupportedException** cho những phương thức khác. **Không dùng proxy giả này làm JDBC driver production**, không dùng để chứng minh network/transaction/server monitoring và không đưa dữ liệu thật vào nó.
+The handler intentionally throws **`SQLFeatureNotSupportedException`** for all other methods. **Do not use this fake proxy as a production JDBC driver**, do not use it to prove networking/transactions/server monitoring, and do not feed real data into it.
 
-## 8. Khi dùng Connection thật
+## 8. When Using a Real Connection
 
-Trong ứng dụng, Connection thường đến từ **DataSource** hoặc pool. Với một Connection đã được mượn, có thể kiểm tra hỗ trợ và đặt ApplicationName theo pattern sau:
+In applications, `Connection` typically comes from a **`DataSource`** or pool. With a borrowed `Connection`, support can be checked and `ApplicationName` set following this pattern:
 
 ~~~java
-// Mảnh minh họa: dataSource do ứng dụng cấu hình sẵn.
+// Illustrative snippet: dataSource pre-configured by the application.
 try (Connection connection = dataSource.getConnection()) {
     boolean supportsApplicationName = false;
     try (ResultSet metadata =
@@ -588,7 +588,7 @@ try (Connection connection = dataSource.getConnection()) {
         String prior = connection.getClientInfo("ApplicationName");
         try {
             connection.setClientInfo("ApplicationName", "orders-api");
-            // Thực hiện công việc JDBC ở đúng connection này.
+            // Perform JDBC work on this exact connection.
         } finally {
             connection.setClientInfo("ApplicationName", prior);
         }
@@ -596,174 +596,174 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-**Đây là mảnh minh họa, không phải chương trình độc lập**, vì dataSource và thao tác nghiệp vụ là do ứng dụng cung cấp. Code production còn phải xử lý: length MAX_LEN, warnings, SQLClientInfoException, reset failure, original failure bị che bởi exception từ finally, và cách pool invalidate connection khi không thể dọn state.
+**This is an illustrative snippet, not a standalone program**, because `dataSource` and business operations are supplied by the application. Production code must also handle: `MAX_LEN` length, warnings, `SQLClientInfoException`, reset failure, original failures being masked by exceptions from `finally`, and how the pool invalidates a connection when state cannot be cleaned.
 
-Nếu property không được hỗ trợ, nghiệp vụ thường vẫn phải chạy nhưng không có metadata bổ sung đó. Tách lớp gắn metadata tùy chọn khỏi lớp thực thi SQL thay vì vô tình bỏ qua nghiệp vụ khi support=false.
+If a property is unsupported, business logic should normally still execute without that extra metadata. Separate optional metadata tagging from SQL execution instead of accidentally skipping business work when `support=false`.
 
-### 8.1. Dùng DataSource thay vì hard-code URL/password
+### 8.1. Use DataSource Instead of Hardcoding URLs/Passwords
 
-Không đưa user/password vào source hay command line của ví dụ chỉ để minh họa API. Trong ứng dụng thực tế, **DataSource** nên được cấu hình với secret management, network security và pool settings theo chuẩn triển khai. Client info không mang credentials và không bảo đảm bí mật.
+Do not place users/passwords in example source code or command lines merely to demonstrate APIs. In real applications, **`DataSource`** should be configured with secret management, network security, and pool settings per deployment standards. Client info carries no credentials and provides no secrecy guarantees.
 
-### 8.2. Kiểm tra warning/exception sau set
+### 8.2. Checking Warnings/Exceptions After Setting
 
-Ngoài **getClientInfo()**, nên kiểm tra **getWarnings()** nếu cần biết driver có cảnh báo unsupported/truncation. Với exception, đọc map failedProperties và bảo toàn error chain. Nếu setup metadata là tùy chọn, chính sách cần quyết định liệu lỗi đó là warning vận hành hay phải làm request fail; tránh mặc định bỏ qua mọi SQLException.
+In addition to **`getClientInfo()`**, check **`getWarnings()`** if you need to know whether the driver warned about unsupported keys or truncation. On exceptions, inspect `failedProperties` and preserve the error chain. If metadata setup is optional, policy must decide whether such a failure is an operational warning or should fail the request; avoid silently ignoring every `SQLException` by default.
 
-### 8.3. Driver có thể defer update
+### 8.3. Drivers May Defer Updates
 
-Có trường hợp client-info value chưa hiện ngay trên server view cho đến khi Connection prepare/execute statement. Việc test getClientInfo trả đúng không phải bằng chứng mọi hệ thống monitoring phía DB đã nhìn thấy giá trị tại cùng thời điểm. Kiểm tra timing với chính driver/server trong integration environment.
+A client-info value may not appear immediately on server views until the `Connection` prepares/executes a statement. Testing that `getClientInfo` returns the expected value does not prove every DB-side monitoring tool sees the value at the same instant. Verify timing with your exact driver/server in an integration environment.
 
-## 9. Connection pooling và trách nhiệm cleanup
+## 9. Connection Pooling and Cleanup Responsibilities
 
-Ví dụ hai request liên tiếp:
+Example of two consecutive requests:
 
 ~~~text
-Pool giữ physical session P1
+Pool holds physical session P1
     │
     ├─ Request A: setClientInfo("ClientUser", "request-A")
-    │             thực hiện SQL
-    │             trả Connection handle
+    │             executes SQL
+    │             returns Connection handle
     │
-    └─ Request B: mượn lại session P1
-                  có thể thấy metadata cũ nếu chưa reset
+    └─ Request B: borrows session P1 again
+                  may see stale metadata if not reset
 ~~~
 
-**Connection.close() trong pool thường trả handle về pool**, không nhất thiết đóng session vật lý ngay. Không có bảo đảm phổ quát rằng pool tự reset mọi client-info property; phải xem contract của pool/driver.
+**`Connection.close()` in a pool usually returns the handle to the pool**, not necessarily closing the physical session immediately. There is no universal guarantee that a pool automatically resets every client-info property; check the pool/driver contract.
 
-Để tránh rò attribution:
+To avoid attribution leaks:
 
-1. Chọn rõ key nào là **application-level** (ít thay đổi) và key nào là **request-level**.
-2. Khi mượn Connection, thiết lập request metadata nếu được hỗ trợ.
-3. Khi công việc kết thúc, restore/clear key mà request sở hữu.
-4. Đưa cleanup vào **finally**, kể cả khi SQL lỗi.
-5. Nếu restore thất bại, ghi lỗi phù hợp và **evict/invalidate** connection theo pool API khi có nguy cơ session state không sạch.
-6. Kiểm thử hai lần borrow liên tiếp, không chỉ một request thành công.
-7. Không giả định **rollback** hay gọi **close()** đều reset client-info metadata.
-8. Tránh **setClientInfo(new Properties())** nếu việc đó xóa những key do pool hoặc monitoring component quản lý.
+1. Clearly distinguish **application-level** keys (rarely changed) from **request-level** keys.
+2. On borrowing a `Connection`, set request metadata if supported.
+3. When work finishes, restore/clear the keys owned by the request.
+4. Put cleanup inside **`finally`**, even when SQL fails.
+5. If restoring fails, log appropriately and **evict/invalidate** the connection via pool API when dirty session state is risked.
+6. Test two consecutive borrows, not just a single successful request.
+7. Do not assume **`rollback`** or **`close()`** resets client-info metadata.
+8. Avoid **`setClientInfo(new Properties())`** if doing so erases keys managed by the pool or monitoring components.
 
-**Cẩn thận với exception trong finally:** nếu SQL nghiệp vụ đã ném SQLException và phần cleanup lại ném SQLClientInfoException, exception cleanup có thể che lỗi gốc nếu code không chủ động giữ/suppress đúng. Với hệ thống quan trọng, dùng một scope helper hoặc pool hook có chính sách bảo toàn primary failure.
+**Beware of exceptions in `finally`:** if business SQL threw a `SQLException` and cleanup throws `SQLClientInfoException`, the cleanup exception can mask the original error unless code explicitly preserves/suppresses it properly. For critical systems, use a scope helper or pool hook with a policy that preserves the primary failure.
 
-### 9.1. Đừng gắn thông tin user nhạy cảm vào client info
+### 9.1. Do Not Attach Sensitive User Data to Client Info
 
-ClientUser là metadata tự khai, có thể xuất hiện ở DB administration views. Không gắn email, số điện thoại, JWT, password, session token, PII hoặc nội dung query vào properties. Một mã tác vụ/tracing identifier đã được đánh giá có thể phù hợp hơn, nhưng cần xem retention/access controls.
+`ClientUser` is self-reported metadata that can show up in DB administration views. Never attach emails, phone numbers, JWTs, passwords, session tokens, PII, or query payloads to properties. A vetted job/tracing identifier may be more suitable, subject to retention/access controls.
 
-### 9.2. Không dùng metadata để ra quyết định an ninh
+### 9.2. Do Not Use Metadata for Security Decisions
 
-Một session có ClientUser=alice không chứng minh Alice đã được xác thực ở ứng dụng. Quyền database vẫn gắn với DB account/roles; authorization nghiệp vụ do hệ thống thực hiện. Không dùng một chuỗi có thể set từ client để cấp quyền hoặc tính phí nếu chưa có nguồn xác thực độc lập.
+A session with `ClientUser=alice` does not prove Alice was authenticated by the application. Database privileges remain bound to DB accounts/roles; business authorization is performed by the system. Never use a client-settable string to grant privileges or bill accounts without an independent authentication source.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| getClientInfo(ApplicationName) trả null | Property unset, không default hoặc không hỗ trợ | Tra metadata, không dựa vào null để suy support |
-| setClientInfo không ném lỗi nhưng server chưa thấy | Driver defer hoặc driver-specific behavior | Test monitoring timing, warnings và docs |
-| Bulk setter làm mất key đang có | Overload Properties thay toàn tập | Dùng setter String,String khi chỉ đổi một key |
-| Bulk failure để lại trạng thái khác | Một phần update đã được áp dụng | Readback và restore/evict tùy pool |
-| Unknown property không throw | Driver tạo SQLWarning | Đọc getWarnings, kiểm tra NAME support |
-| Value quá dài bị cắt | Driver chọn truncate+warning | Kiểm tra MAX_LEN, warning và readback |
-| SQLClientInfoException | Property bị từ chối hoặc connection/DB error | Xem getFailedProperties, SQLState, vendor code |
-| ClientUser được set nhưng quyền SQL không đổi | Client info không phải authorization | Dùng authentication/roles/grants |
-| Metadata vẫn ở session sau rollback | Client info không phải transaction state | Reset riêng trong lifecycle |
-| Request B thấy ClientUser của A | Pool tái sử dụng session chưa reset | Cleanup trong finally, kiểm thử borrow/return |
-| Không thấy ApplicationName trên vendor B | Tập properties là vendor-dependent | Discovery qua DatabaseMetaData |
-| Unicode bị truncate bất ngờ | Giới hạn được driver đo khác với Java length | Test theo docs và encoding vendor |
-| Logs DB có token/user identifier | Dữ liệu nhạy cảm bị gửi thành metadata | Không truyền secret/PII qua client info |
-| getClientInfo(Properties) không phản ánh mọi tên supported | Values unset/default hoặc cách biểu diễn Properties | Dùng DatabaseMetaData cho names, getter cho current values |
-| Sau close không thể set | Connection đã đóng | Quản lý đúng scope; không dùng handle sau close |
+| `getClientInfo("ApplicationName")` returns `null` | Unset property, no default, or unsupported | Query metadata; do not rely on `null` to infer support |
+| `setClientInfo` throws no error yet server does not show it | Driver deferral or driver-specific behavior | Test monitoring timing, warnings, and docs |
+| Bulk setter wipes existing keys | `Properties` overload replaces the whole set | Use `String,String` setter when changing one key |
+| Bulk failure leaves different state | Partial update was already applied | Read back and restore/evict depending on pool |
+| Unknown property does not throw | Driver created a `SQLWarning` | Read `getWarnings`, verify `NAME` support |
+| Overly long value gets truncated | Driver chose truncate + warning | Check `MAX_LEN`, warnings, and readback |
+| `SQLClientInfoException` | Property rejected or connection/DB error | Check `getFailedProperties`, SQLState, vendor code |
+| `ClientUser` set yet SQL permissions unchanged | Client info is not authorization | Use authentication/roles/grants |
+| Metadata remains on session after rollback | Client info is not transaction state | Reset explicitly in lifecycle |
+| Request B sees A's `ClientUser` | Pool reused unreset session | Clean up in `finally`, test borrow/return |
+| `ApplicationName` missing on vendor B | Property set is vendor-dependent | Discover via `DatabaseMetaData` |
+| Unicode unexpectedly truncated | Driver measures limit differently from Java `length` | Test against vendor docs and encoding |
+| DB logs contain tokens/user identifiers | Sensitive data sent as metadata | Never pass secrets/PII via client info |
+| `getClientInfo()` omits supported names | Unset/default values or `Properties` representation | Use `DatabaseMetaData` for names, getter for current values |
+| Cannot set after `close` | Connection is closed | Manage proper scope; do not use handle after close |
 
-### 10.1. Quy trình debug
+### 10.1. Debugging Workflow
 
-1. Ghi metadata môi trường không nhạy cảm: **driver version, DBMS version, pool version**.
-2. Dùng **getClientInfoProperties()** để liệt kê NAME/MAX_LEN/DEFAULT_VALUE/DESCRIPTION.
-3. Xem spelling/case tên property, giới hạn và validation rules.
-4. Đặt key qua overload đúng; nếu chỉ thay một key không dùng bulk Properties.
-5. Đọc getter và SQLWarning chain.
-6. Nếu exception, đọc failedProperties, SQLState, vendor code.
-7. Nếu bulk failure, không coi trạng thái đã rollback.
-8. Nếu server monitoring khác, test prepare/execute timing.
-9. Nếu dùng pool, test borrowed connection trước và sau cleanup.
-10. Đối chiếu tài liệu JDBC driver cụ thể; không suy từ test double rằng vendor có cùng behavior.
+1. Record non-sensitive environment metadata: **driver version, DBMS version, pool version**.
+2. Use **`getClientInfoProperties()`** to list `NAME`/`MAX_LEN`/`DEFAULT_VALUE`/`DESCRIPTION`.
+3. Check spelling/casing of property names, limits, and validation rules.
+4. Set keys with the right overload; if modifying a single key, do not use bulk `Properties`.
+5. Read getters and the `SQLWarning` chain.
+6. On exception, inspect `failedProperties`, SQLState, and vendor code.
+7. On bulk failure, do not treat state as rolled back.
+8. If server monitoring differs, test prepare/execute timing.
+9. When using a pool, test borrowed connections before and after cleanup.
+10. Cross-check specific JDBC driver documentation; do not infer vendor behavior from the test double.
 
-## 11. Integration test với database thật
+## 11. Integration Testing with a Real Database
 
-**Test double không thay thế integration testing**. Một ma trận tối thiểu:
+**A test double does not replace integration testing.** A minimal matrix:
 
-| Tình huống | Cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Đọc metadata | Driver hỗ trợ keys nào, MAX_LEN/default/description ra sao |
-| ApplicationName | Set/get có thành công, trường hợp null/empty |
-| Unsupported key | Warning và behavior khi tên không được nhận diện |
-| Value vượt giới hạn | Truncate+warning hoặc SQLClientInfoException |
-| Unicode value | Cách driver tính giới hạn và encoding |
-| Bulk replacement | Keys vắng mặt có bị xóa đúng contract không |
-| Bulk partial failure | Readback và phương án khôi phục |
-| Server monitoring | Session view nào chứa metadata; xuất hiện sau hoạt động nào |
-| Commit/rollback | Không tự giả định metadata được undo |
-| Pool reuse | Request A không làm metadata của request B bị sai |
-| Closed connection | Error của setter/getter theo contract |
-| Reconnect/failover | Driver/pool có tái đặt metadata không |
-| Logging/privacy | Không có credential/PII trong DB monitoring/logs |
+| Read metadata | Which keys the driver supports, their `MAX_LEN`/defaults/descriptions |
+| `ApplicationName` | Whether set/get succeeds, null/empty cases |
+| Unsupported key | Warning and behavior when a name is unrecognized |
+| Value exceeding limit | Truncate + warning or `SQLClientInfoException` |
+| Unicode values | How the driver counts limits and handles encoding |
+| Bulk replacement | Whether absent keys are cleared per contract |
+| Bulk partial failure | Readback and recovery strategy |
+| Server monitoring | Which session view shows metadata; after which operation it appears |
+| Commit/rollback | Do not assume metadata is undone |
+| Pool reuse | Request A does not corrupt Request B's metadata |
+| Closed connection | Setter/getter errors per contract |
+| Reconnect/failover | Whether driver/pool re-applies metadata |
+| Logging/privacy | No credentials/PII in DB monitoring/logs |
 
-Mỗi lần nâng JDBC driver hoặc DBMS nên chạy lại các integration tests này, bởi tập tên/độ dài/thời điểm server nhận metadata có thể thay đổi.
+Whenever upgrading the JDBC driver or DBMS, re-run these integration tests because supported names, lengths, and server propagation timing can change.
 
-### 11.1. Kiểm thử pool reuse
+### 11.1. Testing Pool Reuse
 
-Mượn Connection A, gắn metadata test và chạy một câu SQL không gây thay đổi dữ liệu; trả vào pool. Mượn tiếp Connection B dưới điều kiện tái sử dụng session có kiểm soát; xác minh metadata không bị rò từ A sang B. Lặp lại khi SQL ném lỗi và khi reset metadata thất bại.
+Borrow Connection A, attach test metadata, and execute a non-mutating SQL query; return it to the pool. Borrow Connection B under controlled session reuse conditions; verify metadata did not leak from A to B. Repeat when SQL throws an error and when metadata reset fails.
 
-Không chạy bài test với secret/user thật hoặc trên production database khi không được phép.
+Do not run tests using real secrets/users or on unauthorized production databases.
 
-### 11.2. Quản lý observability
+### 11.2. Managing Observability
 
-Nếu cần dùng client info để chẩn đoán, ghi các sự kiện như:
+When using client info for diagnostics, record events such as:
 
-- Property nào được set/reset.
-- Driver có hỗ trợ property đó không.
-- Warning/error code, không chứa value nhạy cảm.
-- Mối liên hệ với Connection/borrow scope đã được thiết kế.
-- Phiên bản driver/DBMS và timestamp nếu phù hợp.
+- Which property was set/reset.
+- Whether the driver supported that property.
+- Warning/error codes, without sensitive values.
+- Association with the designed `Connection`/borrow scope.
+- Driver/DBMS versions and timestamps where appropriate.
 
-Không biến client info thành hệ thống lưu event logs hoặc audit trail đáng tin. Nó chỉ là metadata theo session, có thể bị thay đổi và không có cùng security guarantees.
+Never turn client info into an event log store or trusted audit trail. It is only session metadata that can be overwritten and lacks equivalent security guarantees.
 
-## 12. Bài tập
+## 12. Exercises
 
-1. Thay ApplicationName trong chương trình test bằng value dài hơn 16 ký tự; dự đoán status của SQLClientInfoException.
-2. Sau khi set ApplicationName, dùng **setClientInfo("ClientUser", "job-42")** thay cho bulk setter; kiểm tra ApplicationName có còn không.
-3. Dùng **setClientInfo(new Properties())** rồi đọc getClientInfo() và getClientInfo("ApplicationName") trong test double.
-4. Thêm **ClientHostname** vào LIMITS và fake metadata, kiểm tra ResultSet sắp theo NAME.
-5. Thay implementation fake để **truncate+SQLWarning** thay vì exception khi value dài, so sánh behavior hợp lệ.
-6. Mô phỏng REASON_VALUE_INVALID cho một value bị từ chối và thiết kế cách report key/reason không ghi nội dung bí mật.
-7. Dựng một test bulk failure trong đó một key được ghi trước khi lỗi xảy ra; viết logic restore phù hợp.
-8. Viết helper đọc metadata và trả một Map immutable gồm property name/max length; kiểm tra ResultSet được đóng.
-9. Trong test DB với driver thực, xác minh khi setClientInfo không có warning thì database monitoring có phản ánh metadata ngay hay sau SQL prepare/execute.
-10. Thiết kế test connection pool borrow/return, bảo đảm request B không thấy ClientUser của A.
-11. Giải thích vì sao ClientUser=admin không làm thay đổi DB privileges.
-12. Tạo logging policy: chỉ tên property, status, SQLState và reason; không log value hoặc token.
+1. Replace `ApplicationName` in the test program with a value longer than 16 characters; predict the status in `SQLClientInfoException`.
+2. After setting `ApplicationName`, call **`setClientInfo("ClientUser", "job-42")`** instead of the bulk setter; verify whether `ApplicationName` remains.
+3. Call **`setClientInfo(new Properties())`** then read `getClientInfo()` and `getClientInfo("ApplicationName")` in the test double.
+4. Add **`ClientHostname`** to `LIMITS` and fake metadata, and verify the `ResultSet` is sorted by `NAME`.
+5. Modify the fake implementation to **truncate + `SQLWarning`** instead of throwing on oversized values, and compare valid behaviors.
+6. Simulate `REASON_VALUE_INVALID` for a rejected value and design a way to report key/reason without logging secret contents.
+7. Build a bulk-failure test where one key is written before the failure occurs; write appropriate restoration logic.
+8. Write a helper that reads metadata and returns an immutable `Map` of property name to max length; verify the `ResultSet` is closed.
+9. In a DB test with a real driver, verify whether database monitoring reflects metadata immediately when `setClientInfo` produces no warning, or only after SQL prepare/execute.
+10. Design a connection pool borrow/return test ensuring request B never sees request A's `ClientUser`.
+11. Explain why `ClientUser=admin` does not change DB privileges.
+12. Create a logging policy: log only property name, status, SQLState, and reason; never log values or tokens.
 
-## 13. Checklist trước production
+## 13. Pre-Production Checklist
 
-- [ ] Client info chỉ dùng cho **accounting/diagnostics/debug**, không cho authorization.
-- [ ] Driver hỗ trợ key qua **DatabaseMetaData.getClientInfoProperties**.
-- [ ] Đọc **NAME/MAX_LEN/DEFAULT_VALUE/DESCRIPTION** và validation theo driver.
-- [ ] Không giả định ApplicationName/ClientUser/ClientHostname luôn có.
-- [ ] Không gửi secret, token, user PII hoặc thông tin nhạy cảm.
-- [ ] Khi đổi một key, dùng đúng setter String,String.
-- [ ] Khi dùng Properties, hiểu rõ đây là **thay toàn tập**, không merge.
-- [ ] Null xóa một key; Properties rỗng xóa tập metadata.
-- [ ] Kiểm tra warning chain và lỗi SQLClientInfoException.getFailedProperties().
-- [ ] Không giả định bulk update atomic hoặc rollback khôi phục client info.
-- [ ] Xét defer-to-next-statement behavior của driver/server.
-- [ ] Quản lý lifecycle/pool, reset hoặc restore metadata đã dùng.
-- [ ] Khi reset thất bại, không trả session nghi ngờ sạch lại vào pool.
-- [ ] Mỗi ResultSet/Connection được đóng đúng scope qua try-with-resources.
-- [ ] Đã chạy integration tests trên driver/DBMS/pool thực tế.
-- [ ] Có quy tắc versioning và diagnostics nếu behavior driver thay đổi.
+- [ ] Client info is used only for **accounting/diagnostics/debugging**, not authorization.
+- [ ] Driver support for keys is checked via **`DatabaseMetaData.getClientInfoProperties`**.
+- [ ] Read **`NAME`/`MAX_LEN`/`DEFAULT_VALUE`/`DESCRIPTION`** and validate per driver.
+- [ ] Do not assume `ApplicationName`/`ClientUser`/`ClientHostname` are always available.
+- [ ] Never send secrets, tokens, user PII, or sensitive data.
+- [ ] When updating a single key, use the `String,String` setter.
+- [ ] When using `Properties`, understand it is a **full replacement**, not a merge.
+- [ ] `null` clears one key; empty `Properties` clears the metadata set.
+- [ ] Inspect warning chains and `SQLClientInfoException.getFailedProperties()`.
+- [ ] Do not assume bulk updates are atomic or that rollback restores client info.
+- [ ] Account for driver/server defer-to-next-statement behavior.
+- [ ] Manage lifecycle/pooling; reset or restore used metadata.
+- [ ] When reset fails, do not return potentially dirty sessions to the pool.
+- [ ] Every `ResultSet`/`Connection` is properly scoped and closed via try-with-resources.
+- [ ] Integration tests have run against the actual driver/DBMS/pool.
+- [ ] Versioning and diagnostics rules are in place in case driver behavior changes.
 
-## Kết luận
+## Conclusion
 
-**Connection.setClientInfo/getClientInfo** là API chuẩn để đặt và đọc **client metadata** trên một JDBC Connection. Tập properties được hỗ trợ không giống nhau ở mọi driver; cần hỏi **DatabaseMetaData.getClientInfoProperties()**. Setter **String,String** thay một key và nhận null để xóa, còn setter **Properties** **thay toàn bộ tập** và có thể thất bại một phần.
+**`Connection.setClientInfo`/`getClientInfo`** is the standard API for setting and reading **client metadata** on a JDBC `Connection`. Supported property sets vary across drivers; always query **`DatabaseMetaData.getClientInfoProperties()`**. The **`String,String`** setter modifies one key and accepts `null` to clear it, whereas the **`Properties`** setter **replaces the entire set** and can fail partially.
 
-Đọc **SQLWarning** và **SQLClientInfoException.getFailedProperties()** khi cần, quản lý cleanup cho connection pool và đừng coi client info như authentication, transaction state hay distributed tracing. Mô phỏng giúp hiểu API, nhưng chỉ **integration test trên driver/server thật** mới xác định một property được hỗ trợ, được lưu và quan sát thế nào.
+Inspect **`SQLWarning`** and **`SQLClientInfoException.getFailedProperties()`** when needed, manage cleanup for connection pools, and never mistake client info for authentication, transaction state, or distributed tracing. Simulations help understand the API, yet only **integration tests on a real driver/server** determine how a property is supported, stored, and observed.
 
-**Tài liệu JDK chính thức hiện hành:**
+**Current official JDK documentation:**
 
 - [Connection — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html)
 - [DatabaseMetaData — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html)

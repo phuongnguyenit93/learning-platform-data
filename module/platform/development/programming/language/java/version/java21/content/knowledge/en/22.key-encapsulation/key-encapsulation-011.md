@@ -1,24 +1,24 @@
-# Phân biệt API KEM với khả năng kháng lượng tử của thuật toán được chọn
+# Distinguishing the KEM API from the Quantum Resistance of the Chosen Algorithm
 
-Java 21 chuẩn hóa API Key Encapsulation Mechanism (KEM) qua JEP 452. API này cung cấp một giao diện thống nhất để một bên tạo shared secret cùng dữ liệu encapsulation, còn bên kia dùng private key tương ứng để khôi phục shared secret. Tuy nhiên, việc sử dụng `javax.crypto.KEM` không tự làm cho kết nối có khả năng kháng lượng tử.
+Java 21 standardizes the Key Encapsulation Mechanism (KEM) API via JEP 452. This API provides a unified interface for one party to generate a shared secret together with encapsulation data, while the other party uses the corresponding private key to recover the shared secret. However, using `javax.crypto.KEM` does not automatically make a connection quantum-resistant.
 
-Khả năng kháng lượng tử phụ thuộc vào thuật toán KEM cụ thể, bộ tham số, cách triển khai của security provider và giao thức sử dụng kết quả KEM. Ví dụ, DHKEM dựa trên Diffie–Hellman cổ điển như X25519 không có khả năng kháng máy tính lượng tử đủ mạnh; ML-KEM được chuẩn hóa trong FIPS 203 mới được thiết kế cho mục tiêu kháng lượng tử. API Java chỉ là lớp trừu tượng để gọi thuật toán mà provider cung cấp.
+Quantum resistance depends on the specific KEM algorithm, parameter set, security provider implementation, and the protocol consuming the KEM output. For instance, DHKEM based on classical Diffie–Hellman such as X25519 is not resistant to a sufficiently powerful quantum computer; ML-KEM standardized in FIPS 203 is designed for quantum resistance. The Java API is only an abstraction layer for calling algorithms supplied by providers.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), cần hiểu riêng ba lớp: API KEM của Java, thuật toán KEM được chọn và giao thức bảo vệ dữ liệu sử dụng shared secret. Không suy luận mức an toàn hậu lượng tử chỉ từ việc chương trình biên dịch hoặc chạy thành công với `KEM`.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), three layers must be understood separately: Java's KEM API, the chosen KEM algorithm, and the data-protection protocol using the shared secret. Never infer post-quantum security merely from a program compiling or running successfully with `KEM`.
 
-## KEM làm nhiệm vụ gì?
+## What Role Does KEM Perform?
 
-Key Encapsulation Mechanism là cơ chế thiết lập một bí mật chung thông qua khóa công khai. Người gửi sử dụng public key của người nhận để tạo:
+A Key Encapsulation Mechanism is a mechanism for establishing a shared secret through public keys. The sender uses the recipient's public key to produce:
 
-- Một shared secret chỉ người có private key tương ứng mới có thể khôi phục theo thuật toán KEM.
-- Một chuỗi dữ liệu encapsulation được gửi tới người nhận.
+- A shared secret that only the holder of the corresponding private key can recover under the KEM algorithm.
+- A sequence of encapsulation data sent to the recipient.
 
-Người nhận dùng private key và dữ liệu encapsulation để decapsulate, thu được shared secret tương ứng. Hai bên sau đó có thể dùng secret này làm đầu vào cho một KDF để dẫn xuất khóa mã hóa đối xứng.
+The recipient uses its private key and the encapsulation data to decapsulate, obtaining the corresponding shared secret. Both parties can then use this secret as input to a KDF to derive symmetric encryption keys.
 
 ```text
-Người gửi                                      Người nhận
+Sender                                         Recipient
    |                                               |
-   | <---------- Public key đã xác thực ---------- |
+   | <--------- Authenticated public key --------- |
    |                                               |
    | Encapsulate(public key)                       |
    |       |                                       |
@@ -28,30 +28,30 @@ Người gửi                                      Người nhận
    |                                               |             encapsulation)
    |                                               +--> Shared secret
    |                                               |
-   +------ Hai bên dẫn xuất khóa từ secret --------+
+   +------ Both parties derive keys from secret ---+
                           |
                           v
                    KDF + AEAD
 ```
 
-KEM không phải là thuật toán mã hóa dữ liệu ứng dụng. Nó không tự mã hóa một file hay HTTP body, cũng không tự xác thực danh tính người gửi. Trong một hệ thống hoàn chỉnh, KEM thường là một bước trong quy trình thiết lập khóa; KDF và AEAD đảm nhiệm dẫn xuất khóa và bảo vệ dữ liệu.
+KEM is not an application data encryption algorithm. It does not encrypt a file or HTTP body on its own, nor does it authenticate the sender's identity. In a complete system, KEM is normally one step in key establishment; KDF and AEAD handle key derivation and data protection.
 
-## API KEM trong Java 21 cung cấp điều gì?
+## What Does the KEM API in Java 21 Provide?
 
-API `javax.crypto.KEM` được đưa vào Java 21 để ứng dụng có thể làm việc với nhiều cơ chế encapsulation thông qua một mô hình chung. Các thành phần chính gồm:
+The `javax.crypto.KEM` API was introduced in Java 21 so applications can work with multiple encapsulation mechanisms through a common model. Key components include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `KEM.getInstance(algorithm)` | Lấy implementation KEM theo tên thuật toán từ security provider |
-| `KEM.newEncapsulator(publicKey)` | Tạo đối tượng dùng public key để encapsulate |
-| `KEM.Encapsulator.encapsulate()` | Sinh dữ liệu encapsulation và shared secret phía người gửi |
-| `KEM.Encapsulated` | Mang `SecretKey`, dữ liệu encapsulation và tham số liên quan |
-| `KEM.newDecapsulator(privateKey)` | Tạo đối tượng dùng private key để decapsulate |
-| `KEM.Decapsulator.decapsulate(encapsulation)` | Khôi phục shared secret phía người nhận |
+| `KEM.getInstance(algorithm)` | Obtains a KEM implementation by algorithm name from a security provider |
+| `KEM.newEncapsulator(publicKey)` | Creates an object that uses a public key to encapsulate |
+| `KEM.Encapsulator.encapsulate()` | Generates encapsulation data and shared secret on the sender side |
+| `KEM.Encapsulated` | Carries `SecretKey`, encapsulation data, and associated parameters |
+| `KEM.newDecapsulator(privateKey)` | Creates an object that uses a private key to decapsulate |
+| `KEM.Decapsulator.decapsulate(encapsulation)` | Recovers the shared secret on the recipient side |
 
-`KEM` là API provider-based. Java định nghĩa hợp đồng gọi, còn provider cung cấp implementation của thuật toán. `KEM.getInstance("...")` chỉ thành công nếu một provider đã đăng ký service có tên tương ứng. Vì vậy, tên thuật toán có thể biên dịch trong mã nguồn nhưng không nhất thiết có sẵn trên mọi runtime hoặc mọi provider.
+`KEM` is a provider-based API. Java defines the calling contract, while providers supply algorithm implementations. `KEM.getInstance("...")` succeeds only if a provider has registered a service with the matching name. Thus, an algorithm name may compile in source code without necessarily being available on every runtime or every provider.
 
-Có thể kiểm tra implementation thực tế sau khi lấy instance:
+You can inspect the actual implementation after obtaining an instance:
 
 ```java
 KEM kem = KEM.getInstance("DHKEM");
@@ -60,11 +60,11 @@ System.out.println("Algorithm: " + kem.getAlgorithm());
 System.out.println("Provider: " + kem.getProvider().getName());
 ```
 
-Việc ghi nhận tên provider và phiên bản provider trong triển khai giúp kiểm soát thay đổi khi nâng cấp JDK hoặc cài đặt provider mới. Nếu chính sách bảo mật yêu cầu một provider cụ thể, hãy chọn provider theo cấu hình đã được kiểm duyệt thay vì phụ thuộc ngầm vào thứ tự provider toàn cục.
+Recording the provider name and provider version in deployments helps control changes when upgrading the JDK or installing new providers. If security policy requires a specific provider, select the provider via an approved configuration rather than relying implicitly on global provider ordering.
 
-## Ví dụ KEM cổ điển với DHKEM và X25519
+## Classical KEM Example with DHKEM and X25519
 
-Ví dụ sau minh họa luồng encapsulate/decapsulate trên một provider có hỗ trợ thuật toán `DHKEM` với khóa X25519:
+The following example demonstrates the encapsulate/decapsulate flow on a provider supporting the `DHKEM` algorithm with X25519 keys:
 
 ```java
 import java.security.KeyPair;
@@ -79,7 +79,7 @@ public class DhKemExample {
 
         KEM kem = KEM.getInstance("DHKEM");
 
-        // Phía gửi: dùng public key của người nhận.
+        // Sender side: use the recipient's public key.
         KEM.Encapsulated encapsulated = kem
                 .newEncapsulator(recipientKeys.getPublic())
                 .encapsulate();
@@ -87,122 +87,122 @@ public class DhKemExample {
         SecretKey senderSecret = encapsulated.key();
         byte[] encapsulation = encapsulated.encapsulation();
 
-        // Gửi encapsulation tới người nhận qua giao thức đã xác thực.
+        // Send encapsulation to the recipient over an authenticated protocol.
 
-        // Phía nhận: dùng private key tương ứng để khôi phục secret.
+        // Receiver side: use the corresponding private key to recover the secret.
         SecretKey recipientSecret = kem
                 .newDecapsulator(recipientKeys.getPrivate())
                 .decapsulate(encapsulation);
 
-        // Hai SecretKey đại diện cho shared secret tương ứng.
-        // Không ghi secret hoặc private key vào log.
+        // The two SecretKey objects represent the corresponding shared secret.
+        // Never log secrets or private keys.
         System.out.println("Encapsulation bytes: " + encapsulation.length);
         System.out.println("KEM provider: " + kem.getProvider().getName());
     }
 }
 ```
 
-Ví dụ yêu cầu runtime/provider hỗ trợ cả `DHKEM` và loại khóa X25519 tương ứng; nếu không, thao tác lấy instance hoặc tạo encapsulator sẽ thất bại. Tên service và tập khóa hỗ trợ phải được xác nhận trên provider thực tế.
+The example requires the runtime/provider to support both `DHKEM` and the corresponding X25519 key type; otherwise, getting the instance or creating the encapsulator will fail. The service name and supported key set must be confirmed on the actual provider.
 
-`DHKEM` dựa trên Diffie–Hellman. Khi dùng với X25519, độ an toàn dựa trên bài toán logarithm rời rạc trên đường cong elliptic, là nền tảng mật mã khóa công khai cổ điển. Một máy tính lượng tử đủ lớn chạy thuật toán Shor có thể phá vỡ giả định này. Vì vậy, ví dụ trên minh họa API KEM của Java, nhưng không phải ví dụ về KEM kháng lượng tử.
+`DHKEM` relies on Diffie–Hellman. When used with X25519, security rests on the elliptic-curve discrete logarithm problem, which is classical public-key cryptography. A sufficiently large quantum computer running Shor's algorithm can break this assumption. Therefore, the example above illustrates Java's KEM API, not a quantum-resistant KEM.
 
-`senderSecret` và `recipientSecret` là các đối tượng `SecretKey`; không nên in nội dung khóa ra console hoặc log. Trong hệ thống thực tế, cần dùng KDF được giao thức quy định để dẫn xuất khóa AEAD, quản lý nonce và associated data đúng cách. Không tự thiết kế cách ghép secret thành khóa mã hóa nếu giao thức đã định nghĩa quy trình dẫn xuất.
+`senderSecret` and `recipientSecret` are `SecretKey` objects; key contents should not be printed to the console or logs. In real systems, use a protocol-prescribed KDF to derive AEAD keys, and manage nonces and associated data properly. Do not design custom ways to assemble secrets into encryption keys when a protocol defines the derivation procedure.
 
-## API KEM không quyết định thuật toán có kháng lượng tử hay không
+## The KEM API Does Not Decide Whether an Algorithm Is Quantum-Resistant
 
-API KEM mô tả cách gọi, không áp đặt một thuật toán duy nhất. Cùng một chuỗi thao tác `newEncapsulator()`, `encapsulate()` và `decapsulate()` có thể được provider thực hiện bằng các họ thuật toán có giả định an toàn rất khác nhau.
+The KEM API describes the invocation pattern, not a single algorithm. The exact same sequence of `newEncapsulator()`, `encapsulate()`, and `decapsulate()` calls can be backed by provider algorithm families with vastly different security assumptions.
 
-| Thuật toán/họ thuật toán | Nền tảng mật mã | Kháng lượng tử? | Ghi chú |
+| Algorithm / Family | Cryptographic Basis | Quantum-Resistant? | Notes |
 | --- | --- | --- | --- |
-| DHKEM với X25519 hoặc đường cong elliptic cổ điển | Diffie–Hellman trên nhóm elliptic | Không | Phù hợp với mô hình an toàn cổ điển, không phải post-quantum KEM |
-| DHKEM với nhóm Diffie–Hellman cổ điển khác | Bài toán logarithm rời rạc hoặc biến thể cổ điển | Không | Đổi nhóm hoặc tăng kích thước khóa cổ điển không biến nó thành PQC |
-| ML-KEM-512 | Module-lattice, chuẩn FIPS 203 | Có, được thiết kế cho mục tiêu hậu lượng tử | Mức tham số thấp nhất trong ba bộ ML-KEM chuẩn hóa |
-| ML-KEM-768 | Module-lattice, chuẩn FIPS 203 | Có, được thiết kế cho mục tiêu hậu lượng tử | Thường được cân nhắc cho mức bảo vệ cân bằng; phải theo chính sách và đánh giá triển khai |
-| ML-KEM-1024 | Module-lattice, chuẩn FIPS 203 | Có, được thiết kế cho mục tiêu hậu lượng tử | Bộ tham số lớn hơn; có chi phí và kích thước dữ liệu khác |
+| DHKEM with X25519 or classical elliptic curves | Diffie–Hellman on elliptic-curve groups | No | Suitable for classical security models, not a post-quantum KEM |
+| DHKEM with other classical Diffie–Hellman groups | Discrete logarithm problem or classical variants | No | Changing groups or increasing classical key sizes does not make it PQC |
+| ML-KEM-512 | Module-lattice, FIPS 203 standard | Yes, designed for post-quantum goals | Lowest parameter level among the three standardized ML-KEM sets |
+| ML-KEM-768 | Module-lattice, FIPS 203 standard | Yes, designed for post-quantum goals | Commonly considered for balanced protection; must follow policy and deployment review |
+| ML-KEM-1024 | Module-lattice, FIPS 203 standard | Yes, designed for post-quantum goals | Larger parameter set; different data sizes and computational cost |
 
-ML-KEM là tên chuẩn hóa của thuật toán trước đây được biết đến rộng rãi qua họ CRYSTALS-Kyber. FIPS 203 xác định ba bộ tham số ML-KEM-512, ML-KEM-768 và ML-KEM-1024. Khả năng kháng lượng tử đến từ cấu trúc toán học và phân tích an toàn của thuật toán cùng bộ tham số, không đến từ interface Java.
+ML-KEM is the standardized name of the algorithm previously widely known through the CRYSTALS-Kyber family. FIPS 203 defines three parameter sets: ML-KEM-512, ML-KEM-768, and ML-KEM-1024. Quantum resistance comes from the mathematical structure and security analysis of the algorithm and parameter set, not from the Java interface.
 
-Không nên gọi một thuật toán là “quantum-safe tuyệt đối”. Các thuật toán hậu lượng tử được thiết kế để chống lại những tấn công đã biết, bao gồm mô hình đối thủ có máy tính lượng tử đủ năng lực; việc đánh giá vẫn phụ thuộc vào nghiên cứu mật mã, triển khai, tham số và các cập nhật tiêu chuẩn.
+Never label an algorithm as "absolutely quantum-safe." Post-quantum algorithms are designed to withstand known attacks, including adversaries with capable quantum computers; evaluation remains subject to cryptographic research, implementations, parameters, and standard updates.
 
-## ML-KEM có sẵn trong Java 21 hay không?
+## Is ML-KEM Available in Java 21?
 
-Java 21 cung cấp API KEM qua JEP 452, nhưng việc có API không đồng nghĩa mọi thuật toán KEM đã được triển khai trong mọi JDK 21 provider. ML-KEM được chuẩn hóa trong FIPS 203 sau khi Java 21 phát hành. Do đó, không thể giả định một bản cài đặt Java 21 bất kỳ đã có service ML-KEM trong provider mặc định.
+Java 21 provides the KEM API via JEP 452, but having the API does not mean every KEM algorithm is implemented in every JDK 21 provider. ML-KEM was standardized in FIPS 203 after Java 21's release. Therefore, you cannot assume an arbitrary Java 21 installation already contains an ML-KEM service in its default provider.
 
-Nếu ứng dụng cần ML-KEM trên nền Java 21, phải kiểm tra provider đã cài đặt và cấu hình có đăng ký implementation tương ứng hay không. Provider có thể dùng tên service hoặc cách cấu hình bộ tham số theo tài liệu riêng. Ví dụ về cách lấy instance dưới đây chỉ thành công khi provider thực tế đã đăng ký tên được yêu cầu:
+If an application needs ML-KEM on Java 21, verify whether installed and configured providers register a matching implementation. A provider may use service names or parameter set configurations per its own documentation. The lookup example below only succeeds when an installed provider has registered the requested name:
 
 ```java
 import javax.crypto.KEM;
 
-// Chỉ hoạt động nếu provider đã cài đặt đăng ký service tên ML-KEM.
+// Only works if an installed provider registers a service named ML-KEM.
 KEM kem = KEM.getInstance("ML-KEM");
 System.out.println(kem.getProvider().getName());
 ```
 
-Đoạn mã trên minh họa việc tra cứu service; nó không chứng minh ML-KEM có sẵn trong mọi JDK 21. Một số provider có thể yêu cầu chỉ định tham số ML-KEM-768 hoặc chọn biến thể theo tên/parameter spec riêng. Hãy dùng đúng tài liệu của provider, kiểm tra khả năng tương thích với Java 21 và thử nghiệm interoperability trước khi triển khai.
+This snippet illustrates service lookup; it does not prove ML-KEM is present in every JDK 21. Some providers may require specifying ML-KEM-768 or selecting variants via specific names/parameter specs. Follow the exact provider documentation, check Java 21 compatibility, and test interoperability before deployment.
 
-Không tự thay `"DHKEM"` thành `"ML-KEM"` rồi cho rằng hệ thống đã chuyển sang hậu lượng tử. Cần xác minh thuật toán được provider thực thi, bộ tham số, định dạng public key, private key, encapsulation và khả năng hai đầu giao tiếp tương thích.
+Never simply swap `"DHKEM"` for `"ML-KEM"` and assume the system has transitioned to post-quantum security. You must verify the algorithm executed by the provider, parameter sets, public key, private key, encapsulation formats, and communication compatibility between both ends.
 
-## Bộ tham số quan trọng như thế nào?
+## How Important Are Parameter Sets?
 
-Ngay cả khi hai implementation đều gọi là ML-KEM, ứng dụng vẫn cần thống nhất bộ tham số. FIPS 203 định nghĩa ba lựa chọn:
+Even when two implementations are both called ML-KEM, the application must agree on the parameter set. FIPS 203 defines three choices:
 
-| Bộ tham số | Mức phân loại an toàn NIST tương ứng | Cân nhắc |
+| Parameter Set | Corresponding NIST Security Category | Considerations |
 | --- | --- | --- |
-| ML-KEM-512 | Category 1 | Kích thước và chi phí thấp hơn; chỉ chọn khi chính sách và phân tích rủi ro cho phép |
-| ML-KEM-768 | Category 3 | Mức cân bằng thường được đánh giá cho nhiều hệ thống tổng quát |
-| ML-KEM-1024 | Category 5 | Mức phân loại cao hơn, đi kèm dữ liệu và chi phí tính toán lớn hơn |
+| ML-KEM-512 | Category 1 | Smaller size and lower cost; select only when permitted by policy and risk analysis |
+| ML-KEM-768 | Category 3 | Balanced level often evaluated for many general-purpose systems |
+| ML-KEM-1024 | Category 5 | Higher category, accompanied by larger data and computational cost |
 
-Category là phân loại mức an toàn theo tiêu chí của NIST, không phải số bit khóa đối xứng. Không thể so sánh trực tiếp con số 768 với khóa AES-768 hay suy ra kích thước ciphertext từ tên bộ tham số. Hãy kiểm tra bảng kích thước và yêu cầu của FIPS 203 cùng tài liệu provider.
+Category is a NIST security strength classification, not a symmetric key bit count. You cannot directly compare the number 768 with an AES-768 key or deduce ciphertext sizes from the parameter set name. Consult the size tables and requirements in FIPS 203 and provider documentation.
 
-Hai đầu giao tiếp phải thống nhất thuật toán, bộ tham số, encoding và cách dẫn xuất khóa. Nếu một bên dùng ML-KEM-768 còn bên kia dùng ML-KEM-1024, chúng không thể tự động decapsulate dữ liệu của nhau chỉ vì đều gọi API `KEM`.
+Both communicating endpoints must agree on the algorithm, parameter set, encoding, and key derivation method. If one side uses ML-KEM-768 and the other uses ML-KEM-1024, they cannot automatically decapsulate each other's data merely because both call the `KEM` API.
 
-## KEM không thay thế xác thực và giao thức bảo mật
+## KEM Does Not Replace Authentication and Security Protocols
 
-KEM giải quyết việc tạo shared secret, nhưng tự nó không xác minh public key thuộc về đúng người nhận. Nếu kẻ tấn công thay public key trên đường truyền bằng khóa của họ, người gửi có thể encapsulate với khóa giả và thiết lập secret với kẻ tấn công.
+KEM solves establishing a shared secret, but by itself does not verify that a public key belongs to the right recipient. If an attacker replaces a public key in transit with their own, the sender can encapsulate to the forged key and establish a secret with the attacker.
 
-Vì vậy, public key dùng cho KEM phải được xác thực bằng một cơ chế phù hợp, chẳng hạn chứng thư số, chữ ký số, pinning hoặc một giao thức đã xác định danh tính peer. Cần xem xét cả thuật toán chữ ký: nếu hệ thống cần khả năng kháng lượng tử đầu cuối, việc chỉ thay KEM nhưng vẫn dùng chữ ký cổ điển có thể để lại điểm yếu hậu lượng tử.
+Therefore, a public key used for KEM must be authenticated by an appropriate mechanism, such as digital certificates, digital signatures, pinning, or a protocol that establishes peer identity. Signature algorithms must also be considered: if the system needs end-to-end quantum resistance, replacing only the KEM while keeping classical signatures can leave a post-quantum weakness.
 
-Sau khi có shared secret, giao thức thường cần:
+Once a shared secret is obtained, the protocol typically needs to:
 
-1. Dẫn xuất khóa bằng KDF có thiết kế phù hợp, gắn context và transcript cần thiết.
-2. Dùng AEAD như AES-GCM hoặc ChaCha20-Poly1305 để bảo vệ dữ liệu, với nonce duy nhất theo yêu cầu của thuật toán.
-3. Xác thực danh tính và ràng buộc public key, tham số, phiên bản giao thức vào quá trình handshake.
-4. Xử lý lỗi decapsulation, replay, downgrade và thay đổi tham số một cách nhất quán.
-5. Quản lý vòng đời private key, backup, rotation, quyền truy cập và xóa khóa an toàn.
+1. Derive keys using a properly designed KDF, binding required context and transcript.
+2. Use AEAD such as AES-GCM or ChaCha20-Poly1305 to protect data, with unique nonces per algorithm requirements.
+3. Authenticate identities and bind public keys, parameters, and protocol versions into the handshake.
+4. Handle decapsulation errors, replay, downgrades, and parameter changes consistently.
+5. Manage private key lifecycles, backups, rotation, access controls, and secure key deletion.
 
-Không tự ghép KEM, KDF và AEAD thành giao thức mới nếu chưa có chuyên môn mật mã và đánh giá độc lập. Ưu tiên giao thức chuẩn hóa, thư viện được kiểm toán và cấu hình được tổ chức phê duyệt.
+Do not assemble KEM, KDF, and AEAD into a new protocol without cryptographic expertise and independent review. Prefer standardized protocols, audited libraries, and organization-approved configurations.
 
-## Hybrid KEM trong giai đoạn chuyển đổi
+## Hybrid KEM During Transition Periods
 
-Một số hệ thống có thể cần kết hợp cơ chế cổ điển và hậu lượng tử trong giai đoạn chuyển đổi để bảo vệ trước rủi ro triển khai mới hoặc tương thích với peer cũ. Đây thường được gọi là hybrid key establishment.
+Some systems may need to combine classical and post-quantum mechanisms during a transition period to guard against implementation risks or maintain compatibility with older peers. This is commonly referred to as hybrid key establishment.
 
-Việc kết hợp không nên được thực hiện bằng cách nối hai shared secret theo một quy tắc tự nghĩ ra. Giao thức phải định nghĩa rõ cách kết hợp secret, domain separation, transcript binding, định dạng thông điệp và cách thương lượng thuật toán. Nếu một giao thức chuẩn hóa hỗ trợ hybrid KEM hoặc hybrid key exchange, hãy tuân thủ đúng đặc tả và profile triển khai của nó.
+Combining them should not be done by concatenating two shared secrets using an ad-hoc rule. The protocol must explicitly define secret combination, domain separation, transcript binding, message formatting, and algorithm negotiation. If a standardized protocol supports hybrid KEM or hybrid key exchange, adhere strictly to its specification and deployment profile.
 
-Java `KEM` API cung cấp primitive để gọi KEM; nó không tự định nghĩa chính sách hybrid, thương lượng thuật toán, xác thực peer hay wire protocol. Những phần này thuộc về giao thức và thư viện cấp cao hơn.
+Java's `KEM` API provides primitives for invoking a KEM; it does not define hybrid policies, algorithm negotiation, peer authentication, or wire protocols. Those responsibilities belong to higher-level protocols and libraries.
 
-## Cách kiểm tra thuật toán đang thực sự được sử dụng
+## How to Verify Which Algorithm Is Actually Being Used
 
-Trong triển khai, cần kiểm tra không chỉ mã nguồn mà cả cấu hình runtime:
+In deployment, inspect not only the source code, but also the runtime configuration:
 
-- Ghi nhận `kem.getAlgorithm()` và `kem.getProvider()` sau khi tạo instance.
-- Kiểm tra provider version, nguồn phân phối và chính sách cập nhật bảo mật.
-- Xác nhận bộ tham số thực tế được chọn, không dựa vào tên lớp hoặc giả định mặc định.
-- Kiểm tra thuật toán được hỗ trợ trên cả phía encapsulation và decapsulation.
-- Thử nghiệm interoperability với implementation độc lập hoặc peer thực tế.
-- Kiểm tra kích thước key/encapsulation, hiệu năng, lỗi input không hợp lệ và xử lý side-channel theo tài liệu provider.
-- Đảm bảo private key và shared secret không xuất hiện trong log, exception message hoặc telemetry.
+- Record `kem.getAlgorithm()` and `kem.getProvider()` after instantiating.
+- Check provider version, distribution source, and security update policy.
+- Confirm the actual selected parameter set rather than relying on class names or default assumptions.
+- Verify algorithm support on both the encapsulation and decapsulation sides.
+- Test interoperability against an independent implementation or real peer.
+- Check key/encapsulation sizes, performance, invalid input handling, and side-channel considerations per provider documentation.
+- Ensure private keys and shared secrets never appear in logs, exception messages, or telemetry.
 
-Việc gọi thành công `KEM.getInstance()` chỉ xác nhận provider có một service với tên đó. Nó không chứng minh thuật toán đạt mức bảo vệ hậu lượng tử, được cấu hình đúng hoặc phù hợp với chính sách mật mã của hệ thống.
+Calling `KEM.getInstance()` successfully only confirms that a provider has a service by that name. It does not prove the algorithm provides post-quantum protection, is properly configured, or complies with the system's cryptographic policy.
 
-## Quy trình chọn KEM cho ứng dụng Java 21
+## Process for Choosing a KEM for Java 21 Applications
 
-1. **Xác định mục tiêu an toàn.** Hệ thống chỉ cần bảo vệ theo giả định cổ điển hay phải chống lại đối thủ có năng lực lượng tử trong vòng đời dữ liệu?
-2. **Chọn thuật toán và bộ tham số.** Phân biệt DHKEM cổ điển với ML-KEM theo FIPS 203; chọn bộ tham số theo chính sách an toàn và hiệu năng.
-3. **Kiểm tra provider.** Xác nhận provider triển khai thuật toán, tên service, tham số, key format và tương thích Java 21.
-4. **Dùng API KEM đúng vai trò.** Public key để encapsulate; private key tương ứng để decapsulate; chuyển encapsulation qua giao thức đã xác thực.
-5. **Xác thực public key và peer.** Không để KEM trở thành điểm trao khóa không xác thực.
-6. **Dùng giao thức hoàn chỉnh.** Dẫn xuất khóa bằng KDF và bảo vệ payload bằng AEAD; ưu tiên chuẩn/giao thức đã được đánh giá.
-7. **Kiểm thử interoperability và vận hành.** Đo kích thước dữ liệu, độ trễ, lỗi decapsulation, khả năng rotation và tương thích giữa các provider.
-8. **Ghi nhận cấu hình mật mã.** Lưu thuật toán, bộ tham số, provider và phiên bản để có thể kiểm toán và nâng cấp có kiểm soát.
+1. **Define the security goal.** Does the system only need protection under classical assumptions, or must it resist quantum-capable adversaries over the data's lifetime?
+2. **Choose the algorithm and parameter set.** Distinguish classical DHKEM from ML-KEM per FIPS 203; select parameter sets according to security policy and performance.
+3. **Verify the provider.** Confirm the provider implements the algorithm, service name, parameters, key format, and Java 21 compatibility.
+4. **Use the KEM API in its proper role.** Public key to encapsulate; corresponding private key to decapsulate; transmit encapsulation over an authenticated protocol.
+5. **Authenticate public keys and peers.** Never let KEM become an unauthenticated key exchange point.
+6. **Use a complete protocol.** Derive keys with a KDF and protect payloads with AEAD; prefer vetted standards/protocols.
+7. **Test interoperability and operations.** Measure data sizes, latency, decapsulation errors, rotation capability, and cross-provider compatibility.
+8. **Record cryptographic configuration.** Log algorithm, parameter set, provider, and version for auditability and controlled upgrades.
 
-API KEM của Java 21 giúp ứng dụng gọi các cơ chế encapsulation theo một giao diện thống nhất. Khả năng kháng lượng tử lại do thuật toán và bộ tham số được provider thực thi quyết định. DHKEM với X25519 vẫn là cơ chế cổ điển; ML-KEM theo FIPS 203 được thiết kế cho môi trường hậu lượng tử nhưng phải được cung cấp và cấu hình thực sự. Hãy đánh giá cả xác thực, KDF, AEAD và giao thức bao quanh trước khi kết luận một hệ thống đã sẵn sàng cho mật mã hậu lượng tử.
+Java 21's KEM API allows applications to call encapsulation mechanisms through a uniform interface. Quantum resistance is determined by the algorithm and parameter set executed by the provider. DHKEM with X25519 remains a classical mechanism; ML-KEM per FIPS 203 is designed for post-quantum environments, but must actually be supplied and configured. Evaluate authentication, KDF, AEAD, and the surrounding protocol before concluding a system is ready for post-quantum cryptography.

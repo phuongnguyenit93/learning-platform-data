@@ -1,20 +1,20 @@
-# Quan hệ giữa method reference với lambda trong Java
+# Relationship Between Method References and Lambdas in Java
 
-**Method reference** (tham chiếu phương thức, dùng cú pháp `::`) và **lambda expression** (biểu thức lambda, dùng cú pháp `->`) là hai cách diễn đạt hành vi khi Java cần một **functional interface**. Method reference thường là cách viết ngắn gọn khi phần thân lambda chủ yếu **chuyển các đối số tới một phương thức hoặc constructor có sẵn**. Lambda tổng quát hơn: có thể kiểm tra điều kiện, xử lý nhiều bước, biến đổi tham số, kết hợp nhiều lời gọi, hoặc chủ động bắt ngoại lệ.
+A **method reference** (using the `::` syntax) and a **lambda expression** (using the `->` syntax) are two ways to express behavior when Java expects a **functional interface**. A method reference is often a concise shorthand when the lambda body primarily **forwards arguments to an existing method or constructor**. A lambda is more general: it can check conditions, perform multiple steps, transform parameters, combine multiple calls, or explicitly catch exceptions.
 
-Quan hệ cốt lõi:
+Core relationship:
 
-- **Giống nhau:** cả hai đều được gõ kiểu theo **target functional interface**; đều có thể tạo đối tượng tương thích với phương thức trừu tượng duy nhất (*single abstract method*, SAM); hành vi chạy khi SAM được gọi, không phải chỉ vì ta vừa khai báo một biến.
-- **Khác nhau:** lambda chứa **thân code do bạn viết**; method reference **trỏ tới một phương thức/constructor cụ thể** và để compiler nối chữ ký của nó với chữ ký SAM.
-- **Không phải phép thay thế văn bản 100%:** thời điểm tính toán receiver, chọn overload, ràng buộc kiểu generic, checked exception và cả trường hợp có thể viết method reference nhưng không biểu đạt được bằng lambda trực tiếp đều có thể khác.
+- **Similarities:** both are typed against a **target functional interface**; both can create an object compatible with the single abstract method (*SAM*); the behavior executes when the SAM is invoked, not merely when a variable is declared.
+- **Differences:** a lambda contains **a code body that you write**; a method reference **points to a specific method/constructor** and lets the compiler wire its signature to the SAM signature.
+- **Not a 100% textual substitution:** the timing of receiver evaluation, overload selection, generic type constraints, checked exceptions, and even cases where a method reference can be written but cannot be expressed directly as a lambda can all differ.
 
-Bài này tập trung vào mối quan hệ và các điểm **còn áp dụng trong Java hiện đại**. Java 8 đã hỗ trợ cả lambda lẫn method reference; chương trình minh họa có thể biên dịch bằng Java 17 và chỉ rõ API nào đòi phiên bản mới hơn.
+This lesson focuses on the relationship and the points that **still apply in modern Java**. Java 8 already supported both lambdas and method references; the demonstration program can be compiled with Java 17 and explicitly notes which APIs require a newer version.
 
-## 1. Cùng đích: một hợp đồng functional interface
+## 1. Same Target: A Functional Interface Contract
 
-Java không có kiểu hàm độc lập như `(String) -> String` để khai báo biến theo kiểu đó. Thay vào đó, compiler dựa vào **functional interface** chứa một hợp đồng phương thức trừu tượng, chẳng hạn:
+Java does not have a standalone function type like `(String) -> String` for declaring variables of that type. Instead, the compiler relies on a **functional interface** containing a single abstract method contract, for example:
 
-| Target type | Phương thức chức năng | Lambda | Method reference |
+| Target type | Functional method | Lambda | Method reference |
 | --- | --- | --- | --- |
 | `Function<String,String>` | `String apply(String)` | `s -> s.trim()` | `String::trim` |
 | `Predicate<String>` | `boolean test(String)` | `s -> s.isEmpty()` | `String::isEmpty` |
@@ -23,48 +23,48 @@ Java không có kiểu hàm độc lập như `(String) -> String` để khai b�
 | `Comparator<String>` | `int compare(String,String)` | `(a,b) -> a.compareToIgnoreCase(b)` | `String::compareToIgnoreCase` |
 | `Function<String,Integer>` | `Integer apply(String)` | `s -> Integer.parseInt(s)` | `Integer::parseInt` |
 
-Các khai báo trên là **minh họa trong một phương thức**; khi tự chạy phải import `java.util.*`, `java.util.function.*` và dùng interface `java.util.Comparator` (được bao gồm trong `java.util.*`). Với `Function<String,Integer>`, phương thức `Integer.parseInt` trả primitive `int`, rồi boxing thành `Integer` khi phù hợp target.
+The declarations above are **illustrations inside a method**; when running them yourself, you must import `java.util.*`, `java.util.function.*`, and use the `java.util.Comparator` interface (included in `java.util.*`). With `Function<String,Integer>`, the `Integer.parseInt` method returns a primitive `int`, which is then boxed into `Integer` to match the target.
 
-Với `Function<String,String> normalize = String::trim;`, compiler hiểu target cần một phương thức nhận `String`, trả `String`. `String::trim` là tham chiếu tới phương thức instance không có đối số tường minh; chuỗi từ `apply` được dùng làm **receiver** của lời gọi. Ý nghĩa tương ứng thường là `s -> s.trim()`.
+With `Function<String,String> normalize = String::trim;`, the compiler understands the target requires a method taking `String` and returning `String`. `String::trim` is a reference to an instance method with no explicit arguments; the string from `apply` is used as the **receiver** of the call. The corresponding meaning is typically `s -> s.trim()`.
 
-**Cả lambda và method reference đều là *poly expressions*.** Chúng không có kiểu được xác định độc lập trong mọi ngữ cảnh; kiểu đích từ phép gán, tham số của phương thức gọi hoặc ép kiểu quyết định chúng có hợp lệ không. Do đó:
+**Both lambdas and method references are *poly expressions*.** They do not have an independently determined type in every context; the target type from an assignment, a method call parameter, or a cast determines whether they are valid. Therefore:
 
 ~~~java
 Function<String, String> trim1 = String::trim;
 Function<String, String> trim2 = s -> s.trim();
 ~~~
 
-là hợp lệ (trong một phương thức, có import `Function`), còn:
+is valid (inside a method, with `Function` imported), whereas:
 
 ~~~java
-// SAI: var không đưa ra target functional-interface type.
+// INVALID: var does not provide a target functional-interface type.
 var unknownReference = String::trim;
 var unknownLambda = s -> s.trim();
 ~~~
 
-không biên dịch. Dùng một target type tường minh hoặc truyền chúng vào API có tham số functional interface rõ ràng.
+does not compile. Use an explicit target type or pass them to an API that has a clear functional interface parameter.
 
-## 2. Bốn cách viết method reference quan trọng
+## 2. Four Important Ways to Write Method References
 
-### 2.1. Tham chiếu phương thức static — `Type::staticMethod`
+### 2.1. Static Method Reference — `Type::staticMethod`
 
 ~~~java
 Function<String, Integer> parse1 = Integer::parseInt;
 Function<String, Integer> parse2 = text -> Integer.parseInt(text);
 ~~~
 
-`parse1.apply("42")` và `parse2.apply("42")` cùng trả `42`. Method reference ở đây không cần receiver instance vì `parseInt` là static method.
+`parse1.apply("42")` and `parse2.apply("42")` both return `42`. The method reference here does not need a receiver instance because `parseInt` is a static method.
 
-Ví dụ khác:
+Another example:
 
 ~~~java
 Predicate<Object> isNull = Objects::isNull;
 Function<String, String> uppercase = text -> text.toUpperCase(Locale.ROOT);
 ~~~
 
-Với `Objects::isNull`, logic tương đương thường là `value -> Objects.isNull(value)`. Với `uppercase`, ta cố ý chọn lambda để truyền `Locale.ROOT`, vì method reference `String::toUpperCase` không tự thêm đối số locale theo ý muốn. Dùng lambda khi cần **chèn tham số cố định, biến đổi tham số, kiểm soát null hoặc ghép thao tác**.
+With `Objects::isNull`, the typical equivalent logic is `value -> Objects.isNull(value)`. With `uppercase`, we intentionally choose a lambda to pass `Locale.ROOT`, because the method reference `String::toUpperCase` does not automatically add a locale argument as desired. Use a lambda when you need to **insert fixed parameters, transform parameters, check for null, or combine operations**.
 
-### 2.2. Tham chiếu phương thức instance đã có receiver — `expression::instanceMethod`
+### 2.2. Instance Method Reference with an Existing Receiver — `expression::instanceMethod`
 
 ~~~java
 String prefix = "ID:";
@@ -72,9 +72,9 @@ Function<String, String> addPrefixRef = prefix::concat;
 Function<String, String> addPrefixLambda = s -> prefix.concat(s);
 ~~~
 
-Cả hai đều tạo chuỗi có prefix, ví dụ `"ID:A"` khi nhận `"A"`. Ở method reference `prefix::concat`, **receiver là chính đối tượng `prefix` đã được chọn tại thời điểm tạo tham chiếu**; đối số được truyền vào `concat`.
+Both produce a prefixed string, for example `"ID:A"` when given `"A"`. In the method reference `prefix::concat`, **the receiver is the exact `prefix` object selected at the time the reference is created**; the argument is passed to `concat`.
 
-Method reference với receiver đã có cũng rất thường gặp ở callback:
+Method references with an existing receiver are also very common in callbacks:
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -82,18 +82,18 @@ Consumer<String> add = names::add;
 Consumer<String> print = System.out::println;
 ~~~
 
-`names::add` gọi vào **danh sách `names` cụ thể**, còn `System.out::println` chọn PrintStream hiện tại khi biểu thức tạo tham chiếu được đánh giá. `List.add` trả `boolean` nhưng có thể nối vào `Consumer<String>` trả `void`: kết quả boolean bị bỏ, **thao tác thêm vào danh sách vẫn xảy ra**.
+`names::add` calls into the **specific `names` list**, while `System.out::println` selects the current `PrintStream` when the reference creation expression is evaluated. `List.add` returns `boolean` yet can be bound to a `Consumer<String>` returning `void`: the boolean result is discarded, and **the list insertion still takes place**.
 
-Với receiver expression có side effect hoặc có khả năng trả `null`, thời điểm đánh giá rất quan trọng. Phần 5 giải thích và chạy thử chính xác.
+When a receiver expression has side effects or might return `null`, evaluation timing is critical. Section 5 explains and runs an exact test for this.
 
-### 2.3. Tham chiếu phương thức instance của một kiểu — `Type::instanceMethod`
+### 2.3. Instance Method Reference of a Type — `Type::instanceMethod`
 
 ~~~java
 Function<String, String> trimRef = String::trim;
 Function<String, String> trimLambda = text -> text.trim();
 ~~~
 
-Không có đối tượng `String` được cố định khi tạo `String::trim`. Thay vào đó, đối số **đầu tiên** của SAM đóng vai receiver. Nếu instance method còn có tham số, các đối số **tiếp theo** của SAM cung cấp tham số đó:
+No `String` object is fixed when creating `String::trim`. Instead, the **first** argument of the SAM acts as the receiver. If the instance method also has parameters, the **subsequent** arguments of the SAM supply those parameters:
 
 ~~~java
 BiFunction<String, String, Boolean> startsWithRef = String::startsWith;
@@ -101,9 +101,9 @@ BiFunction<String, String, Boolean> startsWithLambda =
         (text, prefix) -> text.startsWith(prefix);
 ~~~
 
-Lời gọi `startsWithRef.apply("lambda", "lam")` trả `true`. Đừng nhầm `String::startsWith` là một static method; chữ ký SAM của `BiFunction` có hai đối số vì đối số đầu là **receiver**.
+Calling `startsWithRef.apply("lambda", "lam")` returns `true`. Do not mistake `String::startsWith` for a static method; the SAM signature of `BiFunction` has two arguments because the first argument is the **receiver**.
 
-Một trường hợp quen thuộc:
+A familiar case:
 
 ~~~java
 Comparator<String> compare = String::compareToIgnoreCase;
@@ -111,9 +111,9 @@ List<String> words = new ArrayList<>(List.of("b", "A", "c"));
 words.sort(compare);
 ~~~
 
-`String::compareToIgnoreCase` ở đây tương ứng với `(left,right) -> left.compareToIgnoreCase(right)`. `List.of` có từ Java 9; phần semantics method reference đã có từ Java 8.
+`String::compareToIgnoreCase` here corresponds to `(left,right) -> left.compareToIgnoreCase(right)`. `List.of` has existed since Java 9; the method reference semantics themselves have existed since Java 8.
 
-### 2.4. Tham chiếu constructor hoặc array constructor — `Type::new`
+### 2.4. Constructor or Array Constructor Reference — `Type::new`
 
 ~~~java
 Supplier<ArrayList<String>> makeList = ArrayList::new;
@@ -121,7 +121,7 @@ Function<Integer, String[]> makeArray = String[]::new;
 Function<String, StringBuilder> makeBuilder = StringBuilder::new;
 ~~~
 
-Tương ứng theo ý nghĩa với:
+Equivalent in meaning to:
 
 ~~~java
 Supplier<ArrayList<String>> makeList2 = () -> new ArrayList<>();
@@ -129,37 +129,37 @@ Function<Integer, String[]> makeArray2 = n -> new String[n];
 Function<String, StringBuilder> makeBuilder2 = text -> new StringBuilder(text);
 ~~~
 
-Method reference constructor **không dựng object ngay khi khai báo**. Mỗi lần gọi `makeList.get()` hoặc `makeArray.apply(n)`, constructor/array creation tương ứng mới thực hiện. Khác với tham chiếu tới **receiver object đã có**, trường hợp `ArrayList::new` không capture một `ArrayList` duy nhất.
+A constructor reference **does not construct an object immediately upon declaration**. Each time `makeList.get()` or `makeArray.apply(n)` is invoked, the corresponding constructor or array creation executes. Unlike referencing an **existing receiver object**, `ArrayList::new` does not capture a single `ArrayList`.
 
-Cùng cú pháp `::new`, compiler phải lựa chọn constructor phù hợp theo **đối số và kết quả SAM**. Khi overload nhiều constructor, target functional interface giúp chọn bản tương thích.
+With the same `::new` syntax, the compiler must select the appropriate constructor based on **the SAM arguments and result**. When multiple constructors are overloaded, the target functional interface helps select the compatible one.
 
-**Ghi chú bổ sung:** JLS còn có dạng `super::method` hoặc `TypeName.super::method` trong ngữ cảnh instance hợp lệ để tham chiếu implementation của superclass/superinterface. Chúng không phải một “kiểu hàm” mới; vẫn cần target functional interface. Dùng khi thực sự muốn gọi implementation từ cha, không phải làm mẫu thay cho mọi lambda.
+**Additional note:** The JLS also includes forms like `super::method` or `TypeName.super::method` in valid instance contexts to reference a superclass/superinterface implementation. They are not a new "function type"; they still require a target functional interface. Use them when you genuinely want to invoke a parent implementation, not as a template to replace every lambda.
 
-## 3. Quy tắc ánh xạ đối số: nắm receiver và chữ ký SAM
+## 3. Argument Mapping Rules: Grasping the Receiver and SAM Signature
 
-Một cách đọc hữu ích:
+A helpful way to read them:
 
-| Cú pháp | Có receiver khi tạo tham chiếu? | Đối số SAM đi đâu? | Lambda tương ứng thông thường |
+| Syntax | Has receiver when creating reference? | Where do SAM arguments go? | Typical equivalent lambda |
 | --- | --- | --- | --- |
-| `Util::parse` (static) | Không | Truyền thành tham số cho static method | `x -> Util.parse(x)` |
-| `object::save` (bound) | Có, đánh giá ngay | Truyền cho method của object đã chọn | `x -> object.save(x)` (nếu receiver bất biến trong ngữ cảnh) |
-| `String::trim` (unbound) | Không | Đối số SAM đầu là receiver | `s -> s.trim()` |
-| `String::startsWith` (unbound) | Không | Đối số 1 là receiver, đối số 2 là prefix | `(s,p) -> s.startsWith(p)` |
-| `Task::new` (constructor) | Không có instance đích trước | Tham số truyền vào constructor | `x -> new Task(x)` |
-| `String[]::new` (array) | Không | Đối số là kích thước array | `size -> new String[size]` |
+| `Util::parse` (static) | No | Passed as arguments to the static method | `x -> Util.parse(x)` |
+| `object::save` (bound) | Yes, evaluated immediately | Passed to the method of the selected object | `x -> object.save(x)` (if receiver is unchanging in context) |
+| `String::trim` (unbound) | No | First SAM argument is the receiver | `s -> s.trim()` |
+| `String::startsWith` (unbound) | No | Argument 1 is receiver, argument 2 is prefix | `(s,p) -> s.startsWith(p)` |
+| `Task::new` (constructor) | No pre-existing target instance | Arguments passed to the constructor | `x -> new Task(x)` |
+| `String[]::new` (array) | No | Argument is the array size | `size -> new String[size]` |
 
-**Số tham số phải khớp hợp đồng SAM.** Chẳng hạn `String::trim` không phù hợp trực tiếp với `Supplier<String>`, vì Supplier có 0 tham số nhưng phương thức unbound cần một đối tượng String làm receiver. Ngược lại `"  hi  "::trim` là **bound reference**, nên có thể dùng với `Supplier<String>`:
+**Parameter counts must match the SAM contract.** For example, `String::trim` is not directly compatible with `Supplier<String>`, because `Supplier` takes 0 parameters while the unbound method requires a `String` object as its receiver. Conversely, `"  hi  "::trim` is a **bound reference**, so it can be used with `Supplier<String>`:
 
 ~~~java
 Supplier<String> bound = " hi "::trim;
 String value = bound.get(); // "hi"
 ~~~
 
-Với ví dụ khai báo `BiFunction<String,String,Boolean> starts = String::startsWith;`, compiler phải xét overload `startsWith(String)` và `startsWith(String,int)` để tìm ra thành viên phù hợp chữ ký mục tiêu. Không đơn giản cứ thấy một tên method là mặc định compiler chọn một phiên bản tùy ý.
+In the declaration `BiFunction<String,String,Boolean> starts = String::startsWith;`, the compiler must examine the overloads `startsWith(String)` and `startsWith(String,int)` to find the member matching the target signature. It is not the case that seeing a method name makes the compiler arbitrarily pick any version by default.
 
-## 4. Lambda và method reference đều dùng target typing
+## 4. Both Lambdas and Method References Use Target Typing
 
-Ví dụ biểu thức truyền trực tiếp vào API:
+Example of expressions passed directly into an API:
 
 ~~~java
 List<String> names = List.of(" Lan ", " An ");
@@ -169,9 +169,9 @@ List<String> normalized = names.stream()
     .toList();
 ~~~
 
-`Stream.map` có tham số kiểu `Function<? super T,? extends R>`, nên `String::trim` được hiểu là function từ `String` sang `String`. `filter` cần `Predicate<? super T>`, nên lambda trả boolean. `toList()` (Java 16+) trả danh sách **không sửa được**; với dữ liệu trên, `normalized` chứa `["Lan", "An"]`. Khi cần danh sách sửa được, dùng `collect(Collectors.toCollection(ArrayList::new))`.
+`Stream.map` has a parameter of type `Function<? super T,? extends R>`, so `String::trim` is interpreted as a function from `String` to `String`. `filter` expects `Predicate<? super T>`, so the lambda returns a boolean. `toList()` (Java 16+) returns an **unmodifiable** list; with the data above, `normalized` contains `["Lan", "An"]`. When a modifiable list is needed, use `collect(Collectors.toCollection(ArrayList::new))`.
 
-Thay bằng lambda tương đương:
+Replacing it with equivalent lambdas:
 
 ~~~java
 List<String> normalizedLambda = names.stream()
@@ -180,9 +180,9 @@ List<String> normalizedLambda = names.stream()
     .toList();
 ~~~
 
-Kết quả giống nhau trong trường hợp này. Từ góc nhìn người đọc, method reference diễn tả “áp dụng đúng phương thức đang có”; lambda cho thấy trực tiếp đối số và dễ bổ sung logic.
+The result is identical in this case. From a reader's perspective, a method reference expresses "apply this exact existing method"; a lambda shows the parameter directly and makes it easy to add logic.
 
-**Không nên ép mọi lambda thành method reference.** Nếu nghiệp vụ cần nhiều bước, viết lambda rõ hơn:
+**Do not force every lambda into a method reference.** If business logic requires multiple steps, writing a lambda is clearer:
 
 ~~~java
 Function<String, String> normalizeName = name -> {
@@ -192,70 +192,70 @@ Function<String, String> normalizeName = name -> {
 };
 ~~~
 
-Không có một tham chiếu trực tiếp tới một method có sẵn nào thể hiện đầy đủ quy tắc này nếu không tự viết method helper mới. Nếu helper đã có và tạo tên tốt, lúc đó `ClassName::normalizeName` có thể phù hợp.
+No direct reference to an existing method can express this entire rule without writing a new helper method. If such a helper already exists and has a good name, then `ClassName::normalizeName` may be appropriate.
 
-## 5. Khác biệt lớn: thời điểm đánh giá receiver và tác dụng phụ
+## 5. Major Difference: Receiver Evaluation Timing and Side Effects
 
-**Method reference dạng `expression::method` đánh giá receiver expression ngay lúc tạo reference.** Phương thức đích chưa được gọi ngay, nhưng phần biểu thức **chọn receiver** đã chạy. Nếu receiver tính ra `null`, Java ném `NullPointerException` ngay tại **thời điểm tạo bound reference**. Ngược lại lambda `() -> expression.method()` chỉ tính `expression` khi SAM được gọi.
+**A method reference of the form `expression::method` evaluates the receiver expression immediately when the reference is created.** The target method is not invoked yet, but the expression **selecting the receiver** has already run. If the receiver evaluates to `null`, Java throws `NullPointerException` immediately at **the time the bound reference is created**. Conversely, the lambda `() -> expression.method()` evaluates `expression` only when the SAM is invoked.
 
-Phân biệt:
+Distinguishing the two:
 
 ~~~java
-Supplier<String> reference = select()::toUpperCase;   // select() chạy NGAY
-Supplier<String> lambda = () -> select().toUpperCase(); // select() chạy khi get()
+Supplier<String> reference = select()::toUpperCase;   // select() runs IMMEDIATELY
+Supplier<String> lambda = () -> select().toUpperCase(); // select() runs when get() is called
 ~~~
 
-Đây là đoạn minh họa phụ thuộc phương thức `select()` và `Supplier` được định nghĩa trước đó, không phải chương trình chạy độc lập. Nếu `select()` có thể trả đối tượng khác ở các thời điểm, hai biến có thể có kết quả khác.
+This snippet is an illustration that depends on a previously defined `select()` method and `Supplier`, not a standalone runnable program. If `select()` can return different objects at different times, the two variables can yield different results.
 
-Trong chương trình đầy đủ ở phần 8:
+In the complete program in Section 8:
 
-- Ban đầu `active = "alpha"`. Tạo `fixedReceiver = select()::toUpperCase` gọi `select()` ngay và capture chuỗi `"alpha"`.
-- Tạo `reevaluate = () -> select().toUpperCase()` không gọi `select()`.
-- Đổi `active = "beta"`, rồi gọi `fixedReceiver.get()`: kết quả `"ALPHA"`.
-- Gọi `reevaluate.get()`: `select()` chạy lúc này, nên kết quả `"BETA"`.
+- Initially `active = "alpha"`. Creating `fixedReceiver = select()::toUpperCase` invokes `select()` immediately and captures the string `"alpha"`.
+- Creating `reevaluate = () -> select().toUpperCase()` does not invoke `select()`.
+- Changing `active = "beta"`, then calling `fixedReceiver.get()`: the result is `"ALPHA"`.
+- Calling `reevaluate.get()`: `select()` runs at this moment, so the result is `"BETA"`.
 
-**Capture receiver không đồng nghĩa đóng băng trạng thái của receiver.** Nếu đó là một đối tượng có thể thay đổi, method reference giữ **tham chiếu tới cùng object**, và các thay đổi nội bộ sau đó vẫn được quan sát khi phương thức được gọi. Trường hợp string ở trên dễ quan sát vì `String` bất biến và biến `active` được trỏ tới chuỗi khác.
+**Capturing a receiver does not mean freezing the receiver's state.** If it is a mutable object, the method reference holds **a reference to the same object**, and subsequent internal mutations are still observed when the method is called. The string case above is easy to observe because `String` is immutable and the `active` variable is reassigned to point to a different string.
 
-### Null receiver: hai thời điểm khác nhau
+### Null Receiver: Two Different Points in Time
 
 ~~~java
 String missing = null;
 
-// Nếu thực sự thực thi dòng sau, NPE xảy ra NGAY tại đây:
+// If the following line is actually executed, NPE occurs IMMEDIATELY here:
 Supplier<String> invalid = missing::trim;
 
-// Chỉ tạo lambda thì chưa ném lỗi:
+// Creating the lambda alone does not throw an error yet:
 Supplier<String> delayed = () -> missing.trim();
-// NPE chỉ xuất hiện khi gọi delayed.get().
+// NPE only appears when calling delayed.get().
 ~~~
 
-Đây là **minh họa về thời điểm lỗi**, không đặt hai biến vào đường chạy bình thường nếu muốn chương trình không ném exception. Với kiểu `Type::instanceMethod` không capture receiver cụ thể, ví dụ `Function<String,String> trim = String::trim;`, lỗi vì đối số nhận vào `null` sẽ xuất hiện khi gọi `trim.apply(null)`.
+This is an **illustration of error timing**; do not place both variables on a normal execution path if you do not want the program to throw an exception. With `Type::instanceMethod` which does not capture a specific receiver, such as `Function<String,String> trim = String::trim;`, an error due to a `null` argument occurs when calling `trim.apply(null)`.
 
-Điểm thực hành: khi chuyển `() -> obtainService().run()` thành `obtainService()::run`, hãy kiểm tra xem `obtainService()` có side effect, lựa chọn service động, null hoặc throw exception không; **không mặc định hai biểu thức hoàn toàn thay thế được nhau**.
+Practical takeaway: when converting `() -> obtainService().run()` to `obtainService()::run`, check whether `obtainService()` has side effects, selects a service dynamically, can be null, or can throw an exception; **never assume the two expressions are completely interchangeable**.
 
-## 6. Method reference không phải phép chuyển đổi lambda bằng tìm-và-thay
+## 6. A Method Reference Is Not a Find-and-Replace Conversion of a Lambda
 
-### 6.1. Hành vi lambda có thể gồm nhiều bước
+### 6.1. Lambda Behavior Can Involve Multiple Steps
 
 ~~~java
 Function<String, String> safeTrim = value ->
     value == null ? "" : value.trim();
 ~~~
 
-`String::trim` không thay thế trực tiếp cho hành vi **null thành chuỗi rỗng**. Nếu tạo utility `static String safeTrim(String)` riêng, `Utils::safeTrim` có thể gọn, nhưng lúc đó logic nằm ở utility, không biến mất.
+`String::trim` cannot directly replace the **null-to-empty-string** behavior. If you create a separate `static String safeTrim(String)` utility, `Utils::safeTrim` can be concise, but then the logic resides in the utility rather than disappearing.
 
-### 6.2. Lambda có thể sắp xếp lại/thêm đối số
+### 6.2. A Lambda Can Reorder or Add Arguments
 
 ~~~java
 BiFunction<String, String, String> join =
     (left, right) -> right.concat(left);
 ~~~
 
-Không thể thay nguyên nghĩa bằng `String::concat` vì dạng unbound mặc định ánh xạ đối số đầu thành receiver `left` và kết quả là `left.concat(right)`. Nếu muốn đảo thứ tự đối số hoặc gán một hằng số vào giữa, giữ lambda hoặc tạo helper rõ nghĩa.
+This cannot be replaced literally with `String::concat` because the unbound form maps the first argument as the receiver `left` by default, resulting in `left.concat(right)`. If you want to reverse argument order or insert a constant in between, keep the lambda or create a clearly named helper.
 
-### 6.3. Không phải reference nào cũng có một lambda cùng hình thức
+### 6.3. Not Every Reference Has a Lambda of the Same Form
 
-JLS `15.13.2` chỉ rõ method reference có thể tương thích với một số **generic function types** mà cú pháp lambda không trực tiếp diễn tả được, do lambda không được tự khai báo type parameters ở mức phương thức trừu tượng. Đây là trường hợp nâng cao, nhưng là lý do quan trọng để không đồng nhất khái niệm method reference với “lambda chỉ được viết tắt”.
+JLS §15.13.2 specifies that a method reference can be compatible with certain **generic function types** that lambda syntax cannot express directly, because a lambda cannot declare type parameters at the abstract method level. This is an advanced case, yet an important reason not to equate the concept of a method reference with "just a shorthand lambda."
 
 ~~~java
 interface ListFactory {
@@ -267,55 +267,55 @@ List<String> words = factory.make();
 List<Integer> numbers = factory.make();
 ~~~
 
-Đây là đoạn **minh họa đặt trong lớp/phương thức thích hợp**: `ListFactory` được khai báo ở phạm vi kiểu, các biến trong phương thức, import `java.util.*`. Compiler chấp nhận constructor reference `ArrayList::new` cho method generic của interface; ta không thể viết cú pháp lambda kiểu `<T>() -> new ArrayList<T>()` vì Java không hỗ trợ khai báo tham số kiểu của SAM ngay ở đầu lambda. Trong khi viết API, ưu tiên thiết kế target type rõ ràng; kiến thức ngoại lệ này chủ yếu giúp hiểu đặc tả.
+This is an **illustrative snippet to be placed in an appropriate class/method**: `ListFactory` is declared at type scope, the variables inside a method, importing `java.util.*`. The compiler accepts the constructor reference `ArrayList::new` for the interface's generic method; you cannot write lambda syntax like `<T>() -> new ArrayList<T>()` because Java does not support declaring SAM type parameters at the start of a lambda. When designing APIs, prefer clear target types; knowing this exception mainly helps in understanding the specification.
 
-### 6.4. Đừng suy luận bằng việc compiler chọn overload “có vẻ hợp lý”
+### 6.4. Do Not Reason by Assuming the Compiler Picks a "Reasonable-Looking" Overload
 
-Khi tham chiếu đến một tên phương thức có nhiều overload, compiler dựa trên **số/kiểu đối số của functional interface**, cách target type được suy ra, khả năng áp dụng và quy tắc chọn phương thức cụ thể nhất. Method reference có thể là *exact* hoặc *inexact* theo JLS; với một số lời gọi overload chứa lambda hoặc inexact method reference, thông tin kiểu chỉ trở nên rõ sau khi biết target type.
+When referencing an overloaded method name, the compiler relies on **the number/types of arguments of the functional interface**, how the target type is inferred, applicability, and most-specific method selection rules. A method reference can be *exact* or *inexact* per the JLS; for some overloaded calls containing lambdas or inexact method references, type information only becomes clear once the target type is known.
 
 ~~~java
 Function<String, Integer> parse = Integer::parseInt;
 ToIntFunction<String> parsePrimitive = Integer::parseInt;
 ~~~
 
-Cả hai hợp lệ; chúng có hợp đồng khác nhau (`Integer` và `int`). Khi gọi `parse.apply("10")` kết quả boxed; `parsePrimitive.applyAsInt("10")` trả primitive. Không nên đọc `Integer::parseInt` rồi kết luận nó có một kiểu Java duy nhất, độc lập với ngữ cảnh.
+Both are valid; they have different contracts (`Integer` vs. `int`). Calling `parse.apply("10")` produces a boxed result; `parsePrimitive.applyAsInt("10")` returns a primitive. You should not look at `Integer::parseInt` and conclude it has a single Java type independent of context.
 
-Nếu một lời gọi overload khó hiểu hoặc báo `reference to ... is ambiguous`, hãy:
-1. Xác định chữ ký từng overload và target functional interface.
-2. Khai báo biến có type tường minh trước khi truyền, hoặc ép kiểu functional interface nếu thực sự cần.
-3. Dùng lambda có tham số và thân rõ ràng khi cần chọn overload/chuyển đổi tham số.
-4. Cân nhắc đổi thiết kế API nếu nhiều overload nhận functional interface rất dễ gây nhầm.
+If an overload call is confusing or reports `reference to ... is ambiguous`, you should:
+1. Identify the signature of each overload and the target functional interface.
+2. Declare a variable with an explicit type before passing it, or cast to the functional interface if truly needed.
+3. Use a lambda with explicit parameters and body when you need to choose an overload or convert parameters.
+4. Consider changing the API design if multiple overloads accepting functional interfaces easily cause confusion.
 
-## 7. Return type `void`, method reference và kiểu kết quả
+## 7. `void` Return Type, Method References, and Result Types
 
-Target trả `void` có thể nhận tham chiếu đến một method **có giá trị trả về** nếu phần gọi tương thích về tham số; kết quả sẽ bị bỏ. Đây cũng là điều xảy ra với lambda expression body là một **method invocation**.
+A `void`-returning target can accept a reference to a method that **has a return value** if the invocation is parameter-compatible; the result is discarded. The same thing happens with a lambda expression whose body is a **method invocation**.
 
 ~~~java
 List<String> names = new ArrayList<>();
-Consumer<String> add1 = names::add;        // List.add trả boolean
-Consumer<String> add2 = s -> names.add(s); // lambda cũng bỏ boolean
-Function<String, Boolean> testAdd = names::add; // Function giữ boolean
+Consumer<String> add1 = names::add;        // List.add returns boolean
+Consumer<String> add2 = s -> names.add(s); // lambda also discards boolean
+Function<String, Boolean> testAdd = names::add; // Function keeps boolean
 ~~~
 
-Đây là đoạn minh họa trong phương thức; hai dạng Consumer chỉ thích hợp khi mục tiêu là **thực hiện hành động thêm phần tử**, không quan tâm boolean `add` trả về. `Function<String,Boolean>` là lựa chọn khác khi cần kết quả, nhưng hãy chú ý gọi các biến này sẽ thêm phần tử thật, không chỉ kiểm tra giả lập.
+This is an illustrative snippet inside a method; the two `Consumer` forms are only appropriate when the goal is to **perform the action of adding an element**, regardless of the boolean `add` returns. `Function<String,Boolean>` is another option when the result is needed, though note that calling these variables actually adds the element rather than merely running a dry-run check.
 
-Ngược lại, target cần kết quả không thể được đáp ứng bởi một method trả `void`:
+Conversely, a target that requires a result cannot be satisfied by a method returning `void`:
 
 ~~~java
-// SAI – println trả void, Function cần String:
+// INVALID – println returns void, Function requires String:
 Function<String, String> broken = System.out::println;
 
-// ĐÚNG – có side effect, không trả dữ liệu:
+// VALID – has side effect, returns no data:
 Consumer<String> print = System.out::println;
 ~~~
 
-Sự tương thích còn đòi hỏi **return type phải gán được** với kiểu trả về của SAM (bao gồm boxing/unboxing khi phù hợp). Ví dụ `Predicate<String> p = String::isEmpty;` trả primitive `boolean` phù hợp; nhưng `Function<String,String> f = String::length;` không hợp lệ, vì `int` không chuyển thành `String`.
+Compatibility also requires that the **return type be assignable** to the SAM's return type (including boxing/unboxing where applicable). For example, `Predicate<String> p = String::isEmpty;` returns primitive `boolean`, which fits; however, `Function<String,String> f = String::length;` is invalid because `int` does not convert to `String`.
 
-## 8. Chương trình độc lập: các dạng tham chiếu, lambda và capture receiver
+## 8. Standalone Program: Reference Forms, Lambdas, and Receiver Capture
 
-Ví dụ sau kiểm chứng trên **JDK 17** và minh họa static, unbound instance, bound instance, constructor, array constructor, callback void, giới hạn của method reference và thời điểm receiver expression được đánh giá.
+The following example is verified on **JDK 17** and demonstrates static, unbound instance, bound instance, constructor, array constructor, void callbacks, limitations of method references, and when the receiver expression is evaluated.
 
-Lưu thành **MethodRefLambdaDemo.java**:
+Save as **MethodRefLambdaDemo.java**:
 
 ~~~java
 import java.util.*;
@@ -360,7 +360,7 @@ public class MethodRefLambdaDemo {
 
         Supplier<ArrayList<String>> createList = ArrayList::new;
         ArrayList<String> names = createList.get();
-        Consumer<String> add = names::add; // add trả boolean; Consumer bỏ kết quả
+        Consumer<String> add = names::add; // add returns boolean; Consumer discards result
         add.accept("Lan");
         Function<Integer, String[]> createArray = String[]::new;
         Function<String, Code> createCode = Code::new;
@@ -379,14 +379,14 @@ public class MethodRefLambdaDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 MethodRefLambdaDemo.java
 java MethodRefLambdaDemo
 ~~~
 
-Stdout **đã biên dịch và xác minh thực tế**:
+Stdout **compiled and verified**:
 
 ~~~text
 lambda=[AN, BINH]
@@ -402,22 +402,22 @@ dynamic=BETA
 lambdaOnly=true
 ~~~
 
-### Giải thích
+### Explanation
 
-1. Hai `Function<String,String>` đầu cùng gọi `normalize` trên mỗi phần tử. `Stream.toList()` có từ **Java 16**; nó giữ dữ liệu đã biến đổi thành danh sách không sửa được. `Locale.ROOT` tránh phụ thuộc locale mặc định khi viết hoa.
-2. `String::trim` lấy đối số `" x "` làm receiver, trả `"x"`. `String::startsWith` dùng đối số `"lambda"` làm receiver và `"lam"` làm tham số; kết quả `true`.
-3. `prefix::concat` cố định receiver `"ID:"` khi tạo tham chiếu, nên `apply("A")` cho `"ID:A"`.
-4. `ArrayList::new`, `String[]::new` và `Code::new` là constructor/array constructor references. `Supplier.get` và `Function.apply` tạo instance ở lúc gọi; `createArray.apply(3)` tạo array dài 3.
-5. `names::add` là bound method reference tới danh sách đã tạo; `Consumer<String>` gọi `List.add` nhưng bỏ giá trị boolean. Bản thân danh sách thay đổi thành `[Lan]`.
-6. Khi tạo `fixedReceiver`, receiver expression `select()` chạy **ngay lập tức** và in `select=alpha`. `reevaluate` chỉ là lambda, nên chưa in gì.
-7. Sau khi đổi `active`, `fixedReceiver.get()` gọi phương thức trên receiver chuỗi `"alpha"` đã capture, còn `reevaluate.get()` chạy lại `select()` tại thời điểm gọi và nhận `"beta"`.
-8. Cuối cùng, `nonBlank` là một lambda có điều kiện và kiểm tra null. Ở đây lambda diễn đạt logic kết hợp rõ hơn một method reference đơn lẻ. `String.isBlank()` có từ **Java 11**, phù hợp JDK 17+.
+1. The first two `Function<String,String>` instances both call `normalize` on each element. `Stream.toList()` has existed since **Java 16**; it holds the transformed data in an unmodifiable list. `Locale.ROOT` avoids relying on the default locale when uppercasing.
+2. `String::trim` takes the argument `" x "` as its receiver and returns `"x"`. `String::startsWith` uses the argument `"lambda"` as its receiver and `"lam"` as its parameter; the result is `true`.
+3. `prefix::concat` fixes the receiver `"ID:"` when creating the reference, so `apply("A")` produces `"ID:A"`.
+4. `ArrayList::new`, `String[]::new`, and `Code::new` are constructor/array constructor references. `Supplier.get` and `Function.apply` create instances at invocation time; `createArray.apply(3)` creates an array of length 3.
+5. `names::add` is a bound method reference to the created list; `Consumer<String>` calls `List.add` but discards the boolean value. The list itself mutates to `[Lan]`.
+6. When creating `fixedReceiver`, the receiver expression `select()` runs **immediately** and prints `select=alpha`. `reevaluate` is just a lambda, so nothing is printed yet.
+7. After changing `active`, `fixedReceiver.get()` calls the method on the already captured `"alpha"` string receiver, while `reevaluate.get()` runs `select()` again at invocation time and receives `"beta"`.
+8. Finally, `nonBlank` is a lambda with a condition and null check. Here a lambda expresses the combined logic more clearly than any single method reference. `String.isBlank()` has existed since **Java 11**, suitable for JDK 17+.
 
-Ví dụ trên dùng các API và cơ chế vẫn được hỗ trợ; các dòng cố ý không biên dịch nằm ở những phần giải thích riêng, không được đưa vào tệp thực thi.
+The example above uses APIs and mechanisms that remain supported; the intentionally non-compiling lines are in separate explanatory sections and are not included in the executable file.
 
-## 9. Stream, Comparator và Optional: khi nào nên dùng dạng nào?
+## 9. Stream, Comparator, and Optional: When to Use Which Form?
 
-Trong code nghiệp vụ, method reference giúp pipeline ngắn gọn khi gọi **đúng method hiện có**:
+In business code, method references keep pipelines concise when calling **an exact existing method**:
 
 ~~~java
 List<String> names = List.of(" Lan ", " An ", " ");
@@ -428,9 +428,9 @@ List<String> cleaned = names.stream()
     .toList();                  // Java 16+
 ~~~
 
-Đây là đoạn minh họa trong phương thức, cần import `java.util.*`, `java.util.function.*`. Kết quả là `["An", "Lan"]`, vì strip bỏ khoảng trắng, filter bỏ chuỗi rỗng, sorted sắp theo alphabet không phân biệt hoa/thường. Không nên viết `forEach(String::strip)` để mong “cập nhật chuỗi”: `String` bất biến; nếu kết quả bị bỏ thì không có danh sách được chuẩn hóa.
+This is an illustrative snippet inside a method, requiring imports `java.util.*`, `java.util.function.*`. The result is `["An", "Lan"]`, because `strip` removes whitespace, `filter` drops blank strings, and `sorted` sorts alphabetically case-insensitively. Do not write `forEach(String::strip)` expecting to "update the strings": `String` is immutable; if the return value is discarded, there is no normalized list.
 
-Đôi khi lambda khiến ý nghĩa rõ hơn:
+Sometimes a lambda makes the meaning clearer:
 
 ~~~java
 List<String> cleaned = names.stream()
@@ -440,9 +440,9 @@ List<String> cleaned = names.stream()
     .toList();
 ~~~
 
-Hai cách trong ngữ cảnh này giống về **kết quả dữ liệu**, nhưng không mặc nhiên cam kết đối tượng callback có cùng identity, cùng biểu diễn runtime hoặc cùng chi tiết triển khai.
+Both approaches in this context yield the same **data result**, though they do not inherently guarantee the callback objects have the same identity, runtime representation, or implementation details.
 
-Tương tự với `Optional`:
+Similarly with `Optional`:
 
 ~~~java
 Optional<String> maybe = Optional.of(" ok ");
@@ -450,15 +450,15 @@ String value = maybe.map(String::trim).orElse("missing");
 maybe.ifPresent(System.out::println);
 ~~~
 
-`map` nhận `Function` để biến đổi và giữ kết quả `String`; `ifPresent` nhận `Consumer` để thực thi side effect và không trả giá trị. Nếu cần xử lý giá trị `null` hoặc nhiều nhánh logic, lambda thường phù hợp hơn một method reference đơn giản.
+`map` takes a `Function` to transform and keep the `String` result; `ifPresent` takes a `Consumer` to execute a side effect and returns no value. If you need to handle `null` values or multiple logic branches, a lambda is usually more appropriate than a simple method reference.
 
-**Một tiêu chí đáng tin:** chọn hình thức nào giúp người đọc nhận ra nguồn dữ liệu, biến đổi, side effect và thứ tự thực thi dễ nhất. “Ít ký tự hơn” không phải luôn là “tốt hơn”.
+**A reliable criterion:** choose whichever form makes it easiest for the reader to identify the data source, transformation, side effects, and execution order. "Fewer characters" is not always "better."
 
-## 10. Checked exceptions và khả năng tương thích chữ ký
+## 10. Checked Exceptions and Signature Compatibility
 
-Method reference không giúp bỏ qua kiểm tra checked exception. Nếu phương thức được tham chiếu khai báo ném checked exception, chữ ký SAM target phải cho phép nó (hoặc cần viết adapter xử lý lỗi).
+A method reference does not let you bypass checked exception checks. If the referenced method declares that it throws a checked exception, the target SAM signature must allow it (or you must write an adapter to handle the error).
 
-Ví dụ giả lập:
+Hypothetical example:
 
 ~~~java
 static String load(java.nio.file.Path path)
@@ -467,14 +467,14 @@ static String load(java.nio.file.Path path)
 }
 ~~~
 
-Với `Function<Path,String>`, `apply` không khai báo checked exception. Do đó trong một lớp chứa `load`:
+With `Function<Path,String>`, `apply` does not declare any checked exceptions. Therefore, inside a class containing `load`:
 
 ~~~java
-// SAI – Function.apply không khai báo IOException:
+// INVALID – Function.apply does not declare IOException:
 Function<java.nio.file.Path, String> broken = MyClass::load;
 ~~~
 
-Nếu cần chuẩn hóa lỗi ở ranh giới, lambda có thể bắt lỗi và biến thành unchecked exception có ý nghĩa:
+If you need to normalize errors at a boundary, a lambda can catch the error and turn it into a meaningful unchecked exception:
 
 ~~~java
 Function<java.nio.file.Path, String> safe = path -> {
@@ -486,15 +486,15 @@ Function<java.nio.file.Path, String> safe = path -> {
 };
 ~~~
 
-Đây là **các đoạn minh họa không độc lập**: `MyClass` tượng trưng cho lớp thực sự chứa `load`; đoạn `safe` cũng phải được đặt trong lớp nhìn thấy `load`. `Files.readString` từ Java 11. Đừng tự chuyển mọi checked exception sang unchecked chỉ để dùng method reference hay lambda: lựa chọn theo hợp đồng API, xử lý retry/lỗi nghiệp vụ, hoặc định nghĩa functional interface có `throws` khi cần.
+These are **non-standalone illustrative snippets**: `MyClass` stands for the class actually containing `load`; the `safe` snippet must also be placed in a class that can see `load`. `Files.readString` is from Java 11. Do not blindly convert every checked exception into an unchecked one just to use a method reference or lambda: choose according to the API contract, handle retries/business errors, or define a functional interface with `throws` when needed.
 
-Khác với method reference trỏ thẳng vào method ném lỗi, lambda cung cấp không gian để **bắt ngoại lệ, ghi log có ngữ cảnh, chuyển dạng lỗi, fallback và thực hiện nhiều bước**. Nhưng lambda cũng không miễn trừ quy tắc checked exception; phải xử lý hợp lệ.
+Unlike a method reference pointing directly to a throwing method, a lambda provides room to **catch exceptions, log with context, convert error types, provide fallbacks, and execute multiple steps**. However, a lambda is not exempt from checked exception rules either; it must handle them validly.
 
-## 11. Một số khác biệt cần chú ý ngoài cú pháp
+## 11. Important Differences Beyond Syntax
 
-### 11.1. Capture và *effectively final*
+### 11.1. Capture and *Effectively Final*
 
-Cả hai có thể dùng đối tượng từ phạm vi ngoài, nhưng lambda được phép capture biến local chỉ nếu biến đó **final hoặc effectively final**. Bound method reference dùng receiver expression được đánh giá lúc tạo; vẫn phải tuân thủ quy tắc Java về truy cập/biến local và target type.
+Both can use objects from the enclosing scope, but a lambda is allowed to capture a local variable only if that variable is **final or effectively final**. A bound method reference uses a receiver expression evaluated at creation time; it must still obey Java's rules on local variable access and target types.
 
 ~~~java
 String prefix = "id:";
@@ -502,65 +502,65 @@ Function<String, String> a = value -> prefix.concat(value);
 Function<String, String> b = prefix::concat;
 ~~~
 
-Khi `prefix` là biến local được capture, không được gán lại biến này rồi vẫn mong cả lambda và method reference ở trên biên dịch. Nếu cần thay đổi receiver theo thời gian, có thể tham chiếu một field hoặc hàm truy xuất receiver **và chủ động kiểm tra thời điểm đánh giá**, như ví dụ `select()`.
+When `prefix` is a captured local variable, you cannot reassign it and still expect both the lambda and method reference above to compile. If you need the receiver to change over time, you can reference a field or receiver-lookup function **and actively verify the evaluation timing**, as in the `select()` example.
 
-### 11.2. Không có cam kết identity tương đương
+### 11.2. No Guarantee of Equivalent Identity
 
-Cả lambda và method reference đều tạo đối tượng thực thi functional interface với chi tiết implementation do JVM/compiler quyết định. Không nên dùng `==`, `System.identityHashCode` hay tên lớp runtime của callback để quyết định tính đúng đắn của nghiệp vụ. **Tương đương về kết quả không đồng nghĩa là cùng một đối tượng hoặc cùng identity**.
+Both lambdas and method references produce objects implementing the functional interface with implementation details decided by the JVM/compiler. Do not use `==`, `System.identityHashCode`, or the callback's runtime class name to determine business correctness. **Equivalence in result does not mean the same object or the same identity**.
 
-### 11.3. Không thể nhận xét hiệu năng chỉ từ cách viết
+### 11.3. Performance Cannot Be Judged From Syntax Alone
 
-Method reference không tự động nhanh hơn lambda. Với code tương đương, JVM có thể dùng các cơ chế chuyển đổi/biên dịch tối ưu hóa, và chi phí quan sát được phụ thuộc đường gọi thực tế. Ưu tiên độ rõ ràng, dữ liệu cần thiết, allocation/boxing và hiệu năng đo được bằng benchmark phù hợp nếu đó là điểm nghẽn.
+A method reference is not automatically faster than a lambda. For equivalent code, the JVM may apply optimizing translation/compilation strategies, and observed cost depends on the actual call path. Prioritize clarity, necessary data, allocation/boxing, and performance measured with proper benchmarks if it becomes a bottleneck.
 
-### 11.4. Overload, generic và boxing
+### 11.4. Overloads, Generics, and Boxing
 
-Method reference được liên kết với target type: `ToIntFunction<String> f = Integer::parseInt;` trả `int`, còn `Function<String,Integer> g = Integer::parseInt;` cho `Integer` sau boxing. Nếu overload hoặc generic làm compiler khó suy diễn, **khai báo target type rõ ràng** hoặc viết lambda có tham số tường minh khi cần thiết. Đừng tự chọn overload dựa vào tên phương thức mà không xem SAM signature.
+A method reference is tied to its target type: `ToIntFunction<String> f = Integer::parseInt;` returns `int`, whereas `Function<String,Integer> g = Integer::parseInt;` gives `Integer` after boxing. If overloads or generics make inference difficult for the compiler, **declare an explicit target type** or write a lambda with explicit parameters when necessary. Do not choose an overload yourself based on the method name without checking the SAM signature.
 
-### 11.5. Tác dụng phụ của bound reference có thể bị bỏ qua khi refactor
+### 11.5. Side Effects of Bound References Can Be Overlooked During Refactoring
 
-Nếu đoạn code `() -> serviceProvider.get().send()` được thay bằng `serviceProvider.get()::send`, lời gọi `get()` đổi từ *mỗi invocation* sang *ngay lúc tạo reference*. Điều này có thể đổi service thực hiện hành động, thời điểm xảy ra exception, số lần truy xuất, tính chất cache hoặc kết quả khi cấu hình chạy thay đổi. Đặc biệt cẩn thận trong dependency injection, đa tenant và callback có vòng đời dài.
+If `() -> serviceProvider.get().send()` is replaced with `serviceProvider.get()::send`, the `get()` call shifts from *every invocation* to *immediately upon reference creation*. This can change which service executes the action, when an exception occurs, access counts, cache behavior, or results when runtime configuration changes. Be especially careful with dependency injection, multi-tenancy, and long-lived callbacks.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vì sao không đúng | Giải pháp |
+| Mistake | Why it is wrong | Solution |
 | --- | --- | --- |
-| `var trim = String::trim;` | Không có target functional-interface type | Khai báo `Function<String,String>` hoặc truyền vào API có target |
-| Xem `String::trim` là static method | Đây là unbound instance method | Đối số SAM đầu trở thành receiver |
-| Xem `prefix::concat` giống hệt mọi `() -> obtainPrefix().concat(...)` | Receiver expression trong bound reference được đánh giá sớm | Phân tích thời điểm capture, dùng lambda nếu cần chọn lại receiver |
-| Đổi mọi lambda thành method reference | Lambda có thể có nhiều bước/đảo đối số/kiểm tra null | Chỉ đổi khi giữ đúng hành vi và rõ hơn |
-| `Supplier<String> s = String::trim;` | Unbound instance method cần receiver từ SAM, Supplier không có đối số | Dùng `Function<String,String>`, hoặc bound `"abc"::trim` với Supplier |
-| Mong `Consumer<String> c = list::add;` trả boolean | Consumer trả void, boolean bị bỏ | Dùng `Function<String,Boolean>` nếu cần giá trị |
-| `Function<String,String> f = System.out::println;` | `println` trả void, không cung cấp String | Dùng `Consumer<String>` hoặc lambda có return String thật |
-| `Function<String,String> f = String::length;` | `length` trả int, không chuyển thành String | Chọn `ToIntFunction<String>` hoặc `Function<String,Integer>` |
-| Tham chiếu checked-exception method vào `Function` | `Function.apply` không khai báo checked throws | Bắt lỗi trong lambda adapter hoặc đổi interface |
-| Dùng `String::strip` trong dự án khóa ở Java 8 | `strip` được thêm vào Java 11 | Kiểm tra JDK target, dùng API được hỗ trợ phù hợp |
-| Dùng `Stream.toList()` trong JDK 8 | `toList()` là API của Java 16+ | Với Java 8: `collect(Collectors.toList())`; trong code mới, dùng `toList()` nếu cần list không sửa được |
-| Mong `Class::method` tránh được lỗi overload | Target type vẫn chi phối chọn method | Khai báo target tường minh, kiểm tra overload |
-| So sánh callbacks bằng `==` để suy ra hai cách viết “giống nhau” | JLS không cam kết identity của lambda/reference | So sánh **hành vi**, không dựa identity |
-| Cho rằng reference tạo từ object biến đổi state sẽ snapshot toàn bộ object | Bound reference giữ receiver, không đóng băng fields | Phân biệt receiver identity với mutable state |
+| `var trim = String::trim;` | No target functional-interface type | Declare `Function<String,String>` or pass into an API with a target |
+| Treating `String::trim` as a static method | It is an unbound instance method | The first SAM argument becomes the receiver |
+| Treating `prefix::concat` as identical to every `() -> obtainPrefix().concat(...)` | The receiver expression in a bound reference is evaluated early | Analyze capture timing; use a lambda if the receiver must be re-selected |
+| Converting every lambda into a method reference | Lambdas can have multiple steps / reversed args / null checks | Convert only when behavior is preserved and readability improves |
+| `Supplier<String> s = String::trim;` | Unbound instance method needs a receiver from SAM; `Supplier` has no args | Use `Function<String,String>`, or bound `"abc"::trim` with `Supplier` |
+| Expecting `Consumer<String> c = list::add;` to return boolean | `Consumer` returns void; the boolean is discarded | Use `Function<String,Boolean>` if the return value is needed |
+| `Function<String,String> f = System.out::println;` | `println` returns void, does not supply a `String` | Use `Consumer<String>` or a lambda that actually returns a `String` |
+| `Function<String,String> f = String::length;` | `length` returns `int`, does not convert to `String` | Choose `ToIntFunction<String>` or `Function<String,Integer>` |
+| Referencing a checked-exception method in `Function` | `Function.apply` does not declare checked throws | Catch the error in a lambda adapter or change the interface |
+| Using `String::strip` in a project locked to Java 8 | `strip` was added in Java 11 | Check the target JDK and use a supported API |
+| Using `Stream.toList()` in JDK 8 | `toList()` is a Java 16+ API | For Java 8: `collect(Collectors.toList())`; in new code, use `toList()` when an unmodifiable list is desired |
+| Expecting `Class::method` to avoid overload errors | Target type still governs method selection | Declare an explicit target and check overloads |
+| Comparing callbacks with `==` to infer two forms are "the same" | JLS does not guarantee identity of lambdas/references | Compare **behavior**, do not rely on identity |
+| Assuming a reference created from a stateful object snapshots the whole object | Bound reference keeps the receiver, does not freeze fields | Distinguish receiver identity from mutable state |
 
-## 13. Câu hỏi luyện tập và bài tập tự thực hành
+## 13. Practice Questions and Hands-On Exercises
 
-1. Viết một cặp `Function<String,String>`: bản lambda `s -> s.trim()` và bản method reference. Giải thích SAM target và đối số làm receiver trong mỗi trường hợp.
-2. So sánh `Integer::parseInt` và `s -> Integer.parseInt(s)` khi gán cho `ToIntFunction<String>`. Kết quả nhận được là primitive hay wrapper?
-3. Với `String::startsWith`, giải thích vì sao `BiFunction<String,String,Boolean>` là target phù hợp. Đối số thứ nhất và thứ hai đi vào vị trí nào?
-4. Viết method reference constructor tạo `StringBuilder` từ `String` và tạo `String[]` từ kích thước `int`. So sánh với lambda dùng `new`.
-5. Vì sao `Supplier<String> s = " abc "::trim;` hợp lệ nhưng `Supplier<String> s = String::trim;` không khớp?
-6. Dự đoán thời điểm gọi `getService()` trong `getService()::run` và `() -> getService().run()`. Điều gì thay đổi nếu `getService()` trả null?
-7. Nếu `List.add` trả boolean, vì sao `Consumer<String> c = list::add;` vẫn biên dịch? Khi nào cách này là lỗi logic?
-8. Viết lambda kiểm tra null rồi `strip` và uppercase với `Locale.ROOT`. Giải thích vì sao `String::strip` một mình không biểu diễn toàn bộ yêu cầu.
-9. Trong Stream, thay `map(s -> s.trim())` bằng `map(String::trim)`. Khi nào việc thay sẽ không làm đổi kết quả và khi nào nên giữ lambda để diễn đạt logic khác?
-10. Với một API overload nhận hai functional interfaces khác nhau, giải thích vai trò của target typing và cách khai báo biến trung gian để tránh ambiguous overload.
-11. Vì sao `Function<Path,String> f = MyClass::load;` có thể lỗi nếu `load` khai báo `throws IOException`? Đưa ra cách viết lambda xử lý lỗi có ngữ cảnh.
-12. Có nên so sánh hai function được tạo từ `String::trim` và `s -> s.trim()` bằng `==` để kết luận chúng tương đương? Vì sao không?
+1. Write a pair of `Function<String,String>`: the lambda version `s -> s.trim()` and the method reference version. Explain the SAM target and the argument acting as receiver in each case.
+2. Compare `Integer::parseInt` and `s -> Integer.parseInt(s)` when assigned to `ToIntFunction<String>`. Is the returned result a primitive or a wrapper?
+3. For `String::startsWith`, explain why `BiFunction<String,String,Boolean>` is a suitable target. Where do the first and second arguments go?
+4. Write constructor method references to create a `StringBuilder` from a `String` and a `String[]` from an `int` size. Compare them with lambdas using `new`.
+5. Why is `Supplier<String> s = " abc "::trim;` valid while `Supplier<String> s = String::trim;` does not match?
+6. Predict when `getService()` is called in `getService()::run` versus `() -> getService().run()`. What changes if `getService()` returns null?
+7. If `List.add` returns boolean, why does `Consumer<String> c = list::add;` still compile? When is this a logic bug?
+8. Write a lambda that checks for null, then calls `strip`, and uppercases with `Locale.ROOT`. Explain why `String::strip` alone cannot express the entire requirement.
+9. In a Stream, replace `map(s -> s.trim())` with `map(String::trim)`. When will this replacement not alter the result, and when should you keep the lambda to express different logic?
+10. Given an overloaded API taking two different functional interfaces, explain the role of target typing and how declaring an intermediate variable avoids ambiguous overload errors.
+11. Why can `Function<Path,String> f = MyClass::load;` fail if `load` declares `throws IOException`? Provide a lambda that handles the error with context.
+12. Should you compare two functions created from `String::trim` and `s -> s.trim()` using `==` to conclude they are equivalent? Why not?
 
-## Tài liệu chuẩn còn áp dụng
+## Authoritative References Still Applicable
 
-- [Java Language Specification, `15.13 – Method Reference Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.13)
-- [Java Language Specification, `15.13.3 – Run-Time Evaluation of Method References](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.13.3)
-- [Java Language Specification, `15.27 – Lambda Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.27)
-- [Java Language Specification, `9.8 – Functional Interfaces](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.8)
+- [Java Language Specification, §15.13 – Method Reference Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.13)
+- [Java Language Specification, §15.13.3 – Run-Time Evaluation of Method References](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.13.3)
+- [Java Language Specification, §15.27 – Lambda Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.27)
+- [Java Language Specification, §9.8 – Functional Interfaces](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.8)
 - [Java SE 17 – `java.util.function`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html)
 - [Java SE 17 – Stream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html)
 
-**Ghi nhớ:** Method reference thường là **cách diễn đạt gọn cho một lambda chuyển thẳng lời gọi**, nhưng cả hai đều phải phù hợp **functional interface đích**. Khi refactor, hãy kiểm tra receiver là **bound hay unbound**, đối số được ánh xạ như thế nào, return/throws có phù hợp không, và thời điểm đánh giá receiver có bị thay đổi không. Chọn method reference khi nó nói rõ ý định; giữ lambda khi cần logic hoặc kiểm soát hành vi tường minh.
+**Takeaway:** A method reference is often a **concise expression for a lambda that forwards a call directly**, yet both must fit the **target functional interface**. When refactoring, check whether the receiver is **bound or unbound**, how arguments are mapped, whether return/throws match, and whether receiver evaluation timing changes. Choose a method reference when it clearly states intent; keep a lambda when you need logic or explicit behavioral control.

@@ -1,120 +1,120 @@
-# Java 10 – CPU trong container: Quan sát giới hạn container bằng nhật ký JVM hiện hành
+# Java 10 – CPU in Containers: Observing Container Limits with Current JVM Logs
 
-> **Phạm vi bài học:** Java 10 → **CPU trong container** → **Quan sát giới hạn container bằng nhật ký JVM hiện hành**. Từ Java 10, HotSpot có cơ chế nhận diện giới hạn tài nguyên Linux container (`UseContainerSupport`, liên quan JDK-8146115). Bài tập trung vào các công cụ chẩn đoán **vẫn áp dụng trên JDK 17+ và các bản JDK hiện đại**: `-Xlog:os+container=trace`, `-XshowSettings:system`, `-Xlog:gc+init=info`, `-XX:+PrintFlagsFinal`, `jcmd ... VM.info`, API `Runtime.availableProcessors()` và các tệp cgroup v1/v2. Không dùng các tùy chọn container/GC cũ đã bị thay thế. **Điểm quan trọng:** thông tin JVM báo là **điều JVM nhận diện hoặc được cấu hình để dùng**; muốn khẳng định container có CPU quota nào thì còn phải kiểm **cgroup/Kubernetes thực tế**.
+> **Lesson scope:** Java 10 → **CPU in containers** → **Observing container limits with current JVM logs**. Starting in Java 10, HotSpot gained Linux container resource limit detection (`UseContainerSupport`, related to JDK-8146115). This article focuses on diagnostic tools **that still apply on JDK 17+ and modern JDK releases**: `-Xlog:os+container=trace`, `-XshowSettings:system`, `-Xlog:gc+init=info`, `-XX:+PrintFlagsFinal`, `jcmd ... VM.info`, the `Runtime.availableProcessors()` API, and cgroup v1/v2 files. Replaced legacy container/GC options are not used. **Important point:** information reported by the JVM is **what the JVM detects or is configured to use**; to confirm which CPU quota a container actually has, you must also inspect **the actual cgroup/Kubernetes configuration**.
 
-## 1. Mục tiêu và kết luận chính
+## 1. Objectives and Key Takeaways
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu vì sao CPU host có thể nhiều hơn CPU container được phép dùng.
-2. Mô tả đường đi **Kubernetes/Docker → Linux cgroups → HotSpot container detection → JVM ergonomics → GC/concurrency**.
-3. Đọc đúng **CPU request**, **CPU limit/quota**, **CPU weight/shares**, **cpuset/affinity**, **CPU usage** và **CPU throttling**.
-4. Dùng `java -Xlog:os+container=trace -version` trên **Linux/HotSpot có hỗ trợ** để xem việc phát hiện cgroup và giới hạn.
-5. Dùng `java -XshowSettings:system -version` để xem bảng thông số hệ thống/cgroup do JVM xuất.
-6. Dùng `-Xlog:gc+init=info` để xác minh `CPUs: ... total, ... available` và số G1 workers.
-7. Dùng `-XX:+PrintFlagsFinal` hoặc `jcmd` để tìm `UseContainerSupport`, `ActiveProcessorCount` và các cờ liên quan.
-8. Nhận diện cgroup **v2** với `cpu.max`, `cpu.stat`, `cpu.weight`, `cpuset.cpus.effective`; hiểu sự khác biệt cgroup **v1**.
-9. Biết cách tính quota tương đương CPU từ **microseconds quota / microseconds period**, không nhầm với số core vật lý chuyên dụng.
-10. Hiểu `Runtime.availableProcessors()`, `OperatingSystemMXBean` và `-XX:ActiveProcessorCount=N` phản ánh gì và không phản ánh gì.
-11. Phân biệt `UseContainerSupport=true` với việc **đã phát hiện một container hợp lệ**; flag có thể không tồn tại trên VM/platform khác.
-12. Chẩn đoán trường hợp `No metrics available for this platform`, không có tag `os+container` hoặc quota hiển thị `-1`/`max`.
-13. Liên hệ số CPU JVM nhận diện với mặc định số GC workers, ForkJoinPool và thread pools, nhưng không coi `ActiveProcessorCount` là cgroup limit.
-14. Chạy ví dụ Java 17+ có kết quả xác định bằng những flags tường minh, tách **kiểm thử tính năng JVM** khỏi **thử nghiệm trên Linux container thật**.
-15. Lập checklist log/metrics cho incident CPU throttling hoặc hiệu năng kém trong Docker/Kubernetes.
+1. Understand why host CPUs can exceed the CPUs a container is permitted to use.
+2. Describe the pipeline **Kubernetes/Docker → Linux cgroups → HotSpot container detection → JVM ergonomics → GC/concurrency**.
+3. Properly read **CPU request**, **CPU limit/quota**, **CPU weight/shares**, **cpuset/affinity**, **CPU usage**, and **CPU throttling**.
+4. Use `java -Xlog:os+container=trace -version` on **supported Linux/HotSpot** to inspect cgroup and limit detection.
+5. Use `java -XshowSettings:system -version` to view the system/cgroup metrics table output by the JVM.
+6. Use `-Xlog:gc+init=info` to verify `CPUs: ... total, ... available` and G1 worker counts.
+7. Use `-XX:+PrintFlagsFinal` or `jcmd` to find `UseContainerSupport`, `ActiveProcessorCount`, and related flags.
+8. Identify cgroup **v2** via `cpu.max`, `cpu.stat`, `cpu.weight`, `cpuset.cpus.effective`; understand differences from cgroup **v1**.
+9. Know how to compute CPU-equivalent quota from **microseconds quota / microseconds period**, without confusing it with dedicated physical cores.
+10. Understand what `Runtime.availableProcessors()`, `OperatingSystemMXBean`, and `-XX:ActiveProcessorCount=N` reflect and what they do not reflect.
+11. Distinguish `UseContainerSupport=true` from **having detected a valid container**; the flag may not exist on other VMs/platforms.
+12. Diagnose cases of `No metrics available for this platform`, missing `os+container` tag, or quota showing `-1`/`max`.
+13. Relate the JVM-detected CPU count to default GC workers, `ForkJoinPool`, and thread pools, without treating `ActiveProcessorCount` as a cgroup limit.
+14. Run a Java 17+ example with deterministic results via explicit flags, separating **JVM feature testing** from **testing inside a real Linux container**.
+15. Build a log/metrics checklist for CPU throttling or poor performance incidents in Docker/Kubernetes.
 
-**Kết luận:** Để biết **CPU container đang bị giới hạn thế nào**, cần xem **cấu hình orchestration**, **cgroup đang có hiệu lực**, **JVM nhìn thấy gì** và **throttling/usage trong thực tế**. Một dòng `availableProcessors()=2` không chứng minh có đúng hai physical cores riêng; một dòng `UseContainerSupport=true` không chứng minh VM đã đọc được cgroup limit.
+**Conclusion:** To know **how a container's CPU is being limited**, inspect **orchestration configuration**, **effective cgroups**, **what the JVM sees**, and **actual throttling/usage**. A line showing `availableProcessors()=2` does not prove there are two dedicated physical cores; a line showing `UseContainerSupport=true` does not prove the VM successfully read a cgroup limit.
 
-## 2. Java 10 bổ sung điều gì?
+## 2. What Did Java 10 Add?
 
-Trước khi JVM hiểu container tốt hơn, một tiến trình Java chạy trong Docker có thể nhận diện CPU/memory của **host** thay vì những giới hạn dành cho container. Khi đó các mặc định như số GC workers, cỡ heap hoặc concurrency pools có thể quá lớn so với ngân sách tài nguyên thực tế.
+Before the JVM understood containers better, a Java process running inside Docker could detect the **host's** CPU/memory rather than the limits meant for the container. Consequently, defaults such as GC worker count, heap size, or concurrency pools could be too large for the actual resource budget.
 
-**JDK-8146115 – Java Improvements for Docker Containers** đưa khả năng container-aware resource detection vào **JDK 10**. Trên **HotSpot Linux được hỗ trợ**, tùy chọn `-XX:+UseContainerSupport` được bật mặc định và cho phép JVM dùng thông tin cgroup để ước tính số processors/bộ nhớ khả dụng. JVM cũng có `-XX:ActiveProcessorCount=N` để ghi đè con số CPU dùng cho heuristics.
+**JDK-8146115 – Java Improvements for Docker Containers** brought container-aware resource detection into **JDK 10**. On **supported Linux HotSpot**, the `-XX:+UseContainerSupport` option is enabled by default and lets the JVM use cgroup information to estimate available processors/memory. The JVM also provides `-XX:ActiveProcessorCount=N` to override the CPU count used for heuristics.
 
-Lộ trình hỗ trợ về sau tiếp tục thay đổi:
+Subsequent support continued to evolve:
 
-- **Java 10:** mốc quan trọng của nhận diện Linux Docker/cgroups ở HotSpot. Đây là **lịch sử nguồn gốc**, không phải khuyến nghị dùng JDK 10 để triển khai mới.
-- **JDK 15:** có hỗ trợ cgroups **v2** trong OpenJDK; một số dòng JDK 8/11 nhận backport ở các bản update phù hợp. **Đúng update version** rất quan trọng.
-- **JDK 17+ và các JDK hiện đại:** cơ chế chẩn đoán `-Xlog:os+container=trace` và `-XshowSettings:system` vẫn hữu ích trong môi trường Linux được hỗ trợ; mặc định và cách dùng CPU shares/weights đã có những thay đổi giữa các release.
-- **JDK và OS khác nhau:** OpenJDK/HotSpot trên Windows không nhất thiết có tag `os+container` hoặc VM option `UseContainerSupport` như trên Linux. Không sao chép cờ Linux-only vào tất cả môi trường.
+- **Java 10:** an important milestone for Linux Docker/cgroups detection in HotSpot. This is **historical origin**, not a recommendation to use JDK 10 for new deployments.
+- **JDK 15:** added cgroups **v2** support in OpenJDK; several JDK 8/11 lines received backports in appropriate update releases. **Exact update version** matters greatly.
+- **JDK 17+ and modern JDKs:** diagnostic mechanisms `-Xlog:os+container=trace` and `-XshowSettings:system` remain useful in supported Linux environments; defaults and handling of CPU shares/weights changed across releases.
+- **Different JDKs and OSes:** OpenJDK/HotSpot on Windows does not necessarily have the `os+container` tag or the `UseContainerSupport` VM option as on Linux. Do not copy Linux-only flags across all environments.
 
-**Không dùng `-XX:+UseCGroupMemoryLimitForHeap` hoặc các workaround cũ làm hướng dẫn hiện hành.** Cần kiểm tài liệu của đúng Java distribution và release đang triển khai, đặc biệt với cgroups v2.
+**Do not use `-XX:+UseCGroupMemoryLimitForHeap` or old workarounds as current guidance.** Check documentation for the exact Java distribution and release deployed, especially with cgroups v2.
 
-Nguồn chính thức: [Oracle Java 10 launcher](https://docs.oracle.com/javase/10/tools/java.htm), [Oracle Java 25 launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html), [Kubernetes – About cgroup v2](https://kubernetes.io/docs/concepts/architecture/cgroups/).
+Official sources: [Oracle Java 10 launcher](https://docs.oracle.com/javase/10/tools/java.htm), [Oracle Java 25 launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html), [Kubernetes – About cgroup v2](https://kubernetes.io/docs/concepts/architecture/cgroups/).
 
-## 3. “CPU trong container” gồm những đại lượng khác nhau
+## 3. "CPU in Containers" Consists of Different Quantities
 
-| Thuật ngữ | Ý nghĩa | Có giới hạn CPU cứng không? |
+| Term | Meaning | Hard CPU limit? |
 | --- | --- | --- |
-| **Host logical CPUs** | Số logical processors host sở hữu/OS nhìn thấy | Không thể suy quyền dùng của pod |
-| **CPU affinity/cpuset** | Tập logical CPUs task được phép được scheduler chạy trên đó | Giới hạn **nơi** chạy, không tự nói CPU-time quota |
-| **CPU quota/period** | Tổng CPU time cgroup được sử dụng trong mỗi chu kỳ | Có thể là **hard bandwidth limit** |
-| **CPU request** (Kubernetes) | Lượng tài nguyên scheduler xét khi đặt pod; ảnh hưởng chia sẻ theo cấu hình | **Không tự là hard CPU cap** |
-| **CPU limit** (Kubernetes) | Giới hạn CPU time container; thường thực thi bằng CFS bandwidth/quota | Có, tùy runtime/kernel policy |
-| **CPU shares/weight** | Trọng số ưu tiên chia CPU khi có contention | Không phải số core cố định |
-| **CPU usage** | CPU time đã dùng trong khoảng đo | Không phải quota đã cấp |
-| **Throttling** | Thời gian/số lần workload bị giới hạn bởi bandwidth quota | Tín hiệu runtime bị hạn chế |
-| **JVM active processors** | Số processors HotSpot dùng trong các heuristics; có thể override | Không phải bảo đảm sở hữu CPUs |
-| **GC parallel workers** | Threads GC dừng ứng dụng có thể dùng | Không phải số CPU thực sự được scheduler cấp |
+| **Host logical CPUs** | Number of logical processors owned by the host / seen by OS | Cannot infer pod entitlement |
+| **CPU affinity/cpuset** | Set of logical CPUs on which tasks are permitted to be scheduled | Limits **where** it runs, not CPU-time quota by itself |
+| **CPU quota/period** | Total CPU time a cgroup may consume per period | Can be a **hard bandwidth limit** |
+| **CPU request** (Kubernetes) | Resource amount considered by scheduler when placing pods; affects sharing per config | **Not a hard CPU cap by itself** |
+| **CPU limit** (Kubernetes) | Container CPU time limit; usually enforced via CFS bandwidth/quota | Yes, depending on runtime/kernel policy |
+| **CPU shares/weight** | Priority weight for dividing CPU under contention | Not a fixed core count |
+| **CPU usage** | CPU time consumed over the measurement interval | Not allocated quota |
+| **Throttling** | Time/frequency a workload is restricted by bandwidth quota | Runtime signal of being constrained |
+| **JVM active processors** | Processor count HotSpot uses in heuristics; overridable | Not a guarantee of owning CPUs |
+| **GC parallel workers** | Threads GC can use during application pauses | Not actual CPUs granted by scheduler |
 
-Một ứng dụng có thể **thấy 8 CPUs trong cpuset** nhưng có **CPU quota tương đương 2 CPU**; tức là được scheduler chạy trên một trong 8 logical CPUs cho phép nhưng tổng CPU time bị giới hạn theo quota. Không có mâu thuẫn: **cpuset và quota kiểm soát hai thứ khác nhau**.
+An application may **see 8 CPUs in cpuset** yet have a **CPU quota equivalent to 2 CPUs**; that is, the scheduler can run it on any of the 8 allowed logical CPUs while total CPU time is capped by the quota. There is no contradiction: **cpuset and quota control two different things**.
 
-### 3.1. Con số “CPU 2” cần gắn nguồn
+### 3.1. The Number "2 CPUs" Must Be Tied to Its Source
 
-Thấy chữ số `2` ở những nơi sau không đồng nghĩa:
+Seeing the digit `2` in the following places does not mean the same thing:
 
 - `resources.requests.cpu: "2"`: scheduling request.
-- `resources.limits.cpu: "2"`: hard quota nếu được runtime thực thi.
-- `cpu.max: 200000 100000`: bandwidth quota tương đương 2 CPU ở cgroup v2.
-- `cpuset.cpus.effective: 0-1`: được chạy trên hai logical CPU IDs.
-- `Runtime.availableProcessors(): 2`: JVM báo hai processors cho chương trình.
-- `-XX:ActiveProcessorCount=2`: người vận hành yêu cầu JVM **giả định hai CPU** cho ergonomics.
+- `resources.limits.cpu: "2"`: hard quota if enforced by runtime.
+- `cpu.max: 200000 100000`: bandwidth quota equivalent to 2 CPUs in cgroup v2.
+- `cpuset.cpus.effective: 0-1`: permitted to run on two logical CPU IDs.
+- `Runtime.availableProcessors(): 2`: JVM reports two processors to the program.
+- `-XX:ActiveProcessorCount=2`: operator instructs the JVM to **assume two CPUs** for ergonomics.
 - `ParallelGCThreads=2`: configured GC workers.
 
-Có thể các giá trị này cùng bằng 2, nhưng một thí nghiệm tin cậy phải kiểm **từng nguồn**, không coi chúng là các biểu diễn tương đương.
+All of these values can happen to be 2, yet a reliable experiment must check **each source**, rather than treating them as equivalent representations.
 
-## 4. Đường đi của thông tin giới hạn CPU
+## 4. Flow of CPU Limit Information
 
 ~~~text
-Ứng dụng triển khai: Pod / Container
-  ├─ CPU request: lượng scheduler dùng
-  ├─ CPU limit: quota nếu cấu hình
+Deployed application: Pod / Container
+  ├─ CPU request: amount used by scheduler
+  ├─ CPU limit: quota if configured
   └─ cpuset / affinity / weights / node contention
                  │
                  ▼
-Linux kernel / cgroups v1 hoặc v2
+Linux kernel / cgroups v1 or v2
   ├─ Quota + period
-  ├─ Cpuset được phép
+  ├─ Permitted cpuset
   ├─ Shares / weight
   └─ Usage / throttling counters
                  │
                  ▼
 HotSpot Linux container support
-  ├─ Phát hiện cgroup path, provider, giới hạn
-  ├─ Tính active processor count (theo VM release)
-  └─ Chọn resource ergonomics
+  ├─ Detect cgroup path, provider, limits
+  ├─ Compute active processor count (per VM release)
+  └─ Select resource ergonomics
                  │
                  ▼
 JVM/application
   ├─ Runtime.availableProcessors()
   ├─ OperatingSystemMXBean
   ├─ Default GC workers, ForkJoinPool, ...
-  └─ Chẩn đoán bằng -Xlog / -XshowSettings / jcmd
+  └─ Diagnose via -Xlog / -XshowSettings / jcmd
 ~~~
 
-**Hai mũi tên dễ hiểu sai:**
+**Two easily misunderstood arrows:**
 
-1. `UseContainerSupport` là **cơ chế phát hiện/tham khảo cgroup**, không phải nơi **đặt** limit. Kernel/container runtime mới là nơi thực thi quota.
-2. `ActiveProcessorCount` ghi đè số CPU JVM dùng để tính một số mặc định, **không ghi thay file `cpu.max`** và không biến CPU request thành hard limit.
+1. `UseContainerSupport` is a **cgroup detection/reference mechanism**, not where limits are **set**. The kernel/container runtime enforces the quota.
+2. `ActiveProcessorCount` overrides the CPU count the JVM uses to compute certain defaults; **it does not overwrite `cpu.max`** and does not turn a CPU request into a hard limit.
 
-## 5. Lệnh quan sát đầu tiên: `-XshowSettings:system`
+## 5. First Inspection Command: `-XshowSettings:system`
 
-Trong một **container Linux chạy HotSpot/OpenJDK có hỗ trợ**:
+Inside a **Linux container running supported HotSpot/OpenJDK**:
 
 ~~~bash
 java -XshowSettings:system -version
 ~~~
 
-Đây là cách gọn để xem metrics do JVM phát hiện mà chưa cần sửa source code. Với cgroups v2, bạn có thể thấy một cấu trúc **minh họa** như sau:
+This is a concise way to view JVM-detected metrics without editing source code. With cgroups v2, you might see an **illustrative** structure like:
 
 ~~~text
 Operating System Metrics:
@@ -126,62 +126,62 @@ Operating System Metrics:
     0 1 2 3
 ~~~
 
-**Quan trọng:** Đoạn trên mô phỏng **định dạng** được tài liệu ví dụ Red Hat/OpenJDK công bố, **không phải output đã đo từ Linux container của bài này**. Tên fields, giá trị và cách trình bày tùy JDK/OS/cgroup. Đừng ép unit test phải khớp nguyên văn toàn bộ đoạn.
+**Important:** The block above models a **format** published in Red Hat/OpenJDK example docs, **not output measured from a Linux container in this article**. Field names, values, and formatting depend on JDK/OS/cgroups. Do not force unit tests to match the entire block verbatim.
 
-Cách đọc:
+How to read it:
 
-- **Provider:** JVM xác định loại source metrics, ví dụ `cgroupv1` hoặc `cgroupv2`.
-- **Effective CPU Count:** số processors JVM dự định dùng cho các ergonomics có liên quan.
-- **CPU Quota / CPU Period:** các thông số bandwidth do cgroup cung cấp, nếu có.
-- **List of Effective Processors:** cpuset/affinity CPUs có hiệu lực nếu có số liệu; con số này có thể **khác** Effective CPU Count.
-- **Memory fields:** có thể xuất hiện nhưng không nên suy CPU quota từ memory limit.
+- **Provider:** the metrics source type identified by the JVM, e.g., `cgroupv1` or `cgroupv2`.
+- **Effective CPU Count:** the number of processors the JVM intends to use for relevant ergonomics.
+- **CPU Quota / CPU Period:** bandwidth parameters provided by the cgroup, if any.
+- **List of Effective Processors:** effective cpuset/affinity CPUs if available; this number can **differ from** Effective CPU Count.
+- **Memory fields:** may appear, yet you must not infer CPU quota from memory limit.
 
-### 5.1. Không thấy thông số không đồng nghĩa không có container
+### 5.1. Seeing No Metrics Does Not Mean There Is No Container
 
-Trên Windows hoặc VM không hỗ trợ Linux container metrics, lệnh trên có thể in:
+On Windows or VMs without Linux container metrics support, the command above may print:
 
 ~~~text
 Operating System Metrics:
     No metrics available for this platform
 ~~~
 
-Trường hợp này đã được quan sát trên máy kiểm thử Windows JDK của bài. Nó **không** chứng minh host không chạy một container kiểu Windows, hoặc Java bị hỏng; chỉ có nghĩa **bộ metrics mà launcher yêu cầu không được cung cấp ở nền tảng/JDK đó**.
+This case was observed on this article's Windows JDK test machine. It **does not** prove the host isn't running a Windows container or that Java is broken; it only means **the metrics suite requested by the launcher is not provided on that platform/JDK**.
 
-Trong Linux container, nếu xuất hiện thông báo tương tự dù cgroup đang áp giới hạn, cần kiểm **JDK version/update, cgroups v2 support, mount permissions/path, VM distribution và flags**. Đừng chỉ tăng heap hoặc đặt `ActiveProcessorCount` khi chưa biết nguyên nhân.
+In a Linux container, if a similar message appears even though cgroups enforce limits, check **JDK version/update, cgroups v2 support, mount permissions/paths, VM distribution, and flags**. Do not simply raise heap or set `ActiveProcessorCount` without knowing the root cause.
 
-### 5.2. Kiểm tra startup trong image thực
+### 5.2. Inspecting Startup Inside the Real Image
 
-Ví dụ Docker, thay `IMAGE` bằng image hợp lệ trong môi trường của bạn:
+Docker example, replacing `IMAGE` with a valid image in your environment:
 
 ~~~bash
 docker run --rm IMAGE java -XshowSettings:system -version
 ~~~
 
-**Giả định:** image có Java launcher và entrypoint cho phép truyền lệnh như trên. Một image có `ENTRYPOINT` riêng có thể đòi `--entrypoint java` hoặc cách chạy khác. Cần đối chiếu lệnh thực sự được chạy trong image. **Không đổi image sang bản khác** chỉ vì lệnh kiểm tra trên host cho ra kết quả đẹp.
+**Assumption:** the image contains a Java launcher and an entrypoint allowing commands like the above. An image with a custom `ENTRYPOINT` may require `--entrypoint java` or a different invocation. Verify the actual command executed inside the image. **Do not switch to a different image** just because a host check prints nice output.
 
-Với pod đang chạy, có thể sử dụng `kubectl exec` theo chính sách truy cập để chạy Java diagnostic **bên trong đúng container**. Bất kỳ output nào chạy **trên host** có thể khác với output chạy trong cgroup của pod.
+With a running pod, you can use `kubectl exec` per access policies to run Java diagnostics **inside the exact container**. Any output run **on the host** can differ from output run inside the pod's cgroup.
 
-## 6. Lệnh chi tiết: `-Xlog:os+container=trace`
+## 6. Detailed Command: `-Xlog:os+container=trace`
 
-Tài liệu Java launcher JDK 17/25 giới thiệu:
+Oracle Java launcher documentation for JDK 17/25 introduces:
 
 ~~~bash
 java -Xlog:os+container=trace -version
 ~~~
 
-**Chỉ áp dụng khi HotSpot runtime cung cấp tag `os+container`**, chủ yếu trong hỗ trợ Linux. `trace` là mức chi tiết cao, hữu ích khi JVM cần xác định cgroup hierarchy, quota, period, cpuset, shares và paths. Dòng log cụ thể tùy version, không phải cấu trúc máy-máy ổn định.
+**Applies only when the HotSpot runtime provides the `os+container` tag**, primarily in Linux support. `trace` is a high verbosity level, useful when the JVM needs to resolve cgroup hierarchy, quota, period, cpuset, shares, and paths. Exact log lines vary by version and are not a stable machine-to-machine structure.
 
-### 6.1. Dùng cùng ứng dụng
+### 6.1. Using Along with the Application
 
 ~~~bash
 java -Xlog:os+container=trace -jar app.jar
 ~~~
 
-Các thông tin container thường xuất hiện trong giai đoạn **JVM khởi tạo**, trước khi ứng dụng in log nghiệp vụ. Vì vậy chạy riêng `java -version` cùng cờ là cách tốt để kiểm cấp VM, chưa cần khởi động service hoặc kết nối database.
+Container details typically appear during **JVM initialization**, before the application prints business logs. Thus running `java -version` alone with the flag is a good way to inspect at the VM level without starting the service or connecting to a database.
 
-### 6.2. Ghi log ra file và rotation khi cần
+### 6.2. Writing Logs to a File and Rotating When Needed
 
-Ví dụ cho image Linux có filesystem cho phép ghi:
+Example for a Linux image with a writable filesystem:
 
 ~~~bash
 java \
@@ -189,51 +189,51 @@ java \
   -jar app.jar
 ~~~
 
-Đây là cú pháp POSIX shell; dấu `\` ở cuối dòng **không** phải dấu nối lệnh của Windows PowerShell.
+This is POSIX shell syntax; trailing `\` is **not** Windows PowerShell line continuation.
 
-- `os+container`: tập tags, **không phải hai tags độc lập nối bởi dấu phẩy**.
-- `trace`: nhiều thông tin hơn `debug` hoặc `info`.
-- `file=container.log`: file log.
+- `os+container`: tag set, **not two independent tags joined by a comma**.
+- `trace`: more detailed than `debug` or `info`.
+- `file=container.log`: log file.
 - `uptime,level,tags`: decorators.
-- `filecount`/`filesize`: rotation/giới hạn file; các giá trị được đặt theo nhu cầu.
-- Thử bằng `java -Xlog:help` để xem tags/levels mà **bản JDK đang chạy** hỗ trợ.
-- Khi thu log trong pod, cân nhắc disk quota, log collection, retention và thông tin môi trường nhạy cảm.
+- `filecount`/`filesize`: rotation/file limits; values set per need.
+- Try `java -Xlog:help` to inspect tags/levels supported by **the running JDK version**.
+- When collecting logs inside a pod, consider disk quota, log collection, retention, and sensitive environment info.
 
-### 6.3. Trường hợp tag không tồn tại
+### 6.3. When the Tag Does Not Exist
 
-Trên môi trường kiểm thử **Windows** của bài này, dùng `-Xlog:os+container=trace` đã xuất cảnh báo dạng:
+On this article's **Windows** test environment, using `-Xlog:os+container=trace` emitted a warning like:
 
 ~~~text
 No tag set matches selection: os+container
 ~~~
 
-Thông báo cảnh báo **không phải bằng chứng container quota bằng 0**. Nó là dấu hiệu JVM build/OS đó **không đăng ký tag**. Hãy kiểm `java -Xlog:help` và dùng `-Xlog:gc+init=info` cùng các API portable thay vì gán ý nghĩa Linux cho Windows.
+This warning **is not proof that container quota equals 0**. It indicates that JDK build/OS **does not register the tag**. Check `java -Xlog:help` and use `-Xlog:gc+init=info` along with portable APIs instead of attributing Linux meanings to Windows.
 
-**Không thiết kế một health-check production bắt buộc mọi JDK trên mọi OS phải in tag này.** Nếu mục tiêu là Linux container, chỉ bật nó trong Linux image/VM đã được xác minh hỗ trợ.
+**Do not design a production health check requiring every JDK on every OS to print this tag.** If targeting Linux containers, enable it only in verified Linux images/VMs.
 
-### 6.4. Đọc đúng những nhóm thông tin trong trace
+### 6.4. Properly Reading Information Groups in the Trace
 
-Tùy HotSpot version, có thể gặp thông tin về:
+Depending on HotSpot version, you may encounter info on:
 
-- Cgroup subsystem được phát hiện: v1, v2 hoặc không khả dụng.
-- CPU quota và CPU period.
+- Detected cgroup subsystem: v1, v2, or unavailable.
+- CPU quota and CPU period.
 - CPU set/affinity/processor list.
-- CPU shares hoặc weight.
-- Memory limit/swap limit liên quan resource detection.
-- Lỗi mở/đọc cgroup files, permission hoặc mount/hierarchy bất thường.
-- Calculated active processors/đường fallback.
+- CPU shares or weight.
+- Memory limit/swap limit related to resource detection.
+- Errors opening/reading cgroup files, permissions, or unusual mounts/hierarchies.
+- Calculated active processors / fallback paths.
 
-**Không mặc định mỗi trường luôn được in, tên dòng chính xác không đổi hoặc mỗi lần start JVM đều quét toàn bộ cgroup tree.** Log có thể thay khi VM cải tiến container support. Kết luận quan trọng phải được **đối chiếu với số liệu kernel và runtime**.
+**Do not assume every field is always printed, exact line names stay constant, or every JVM start scans the entire cgroup tree.** Logs can change as the VM improves container support. Important conclusions must be **cross-checked against kernel metrics and runtime values**.
 
-## 7. Lệnh kiểm tra GC ergonomics: `-Xlog:gc+init=info`
+## 7. Command to Inspect GC Ergonomics: `-Xlog:gc+init=info`
 
-Ngay cả khi không có `os+container` (ví dụ trên Windows), bạn vẫn có thể hỏi JVM đang **dùng bao nhiêu processors cho GC ergonomics**:
+Even without `os+container` (for example on Windows), you can still ask the JVM **how many processors it is using for GC ergonomics**:
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc+init=info -version
 ~~~
 
-Khi ứng dụng chạy, log HotSpot có thể ghi những dòng như:
+When the application runs, HotSpot logs can print lines like:
 
 ~~~text
 [info][gc,init] CPUs: 28 total, 2 available
@@ -241,18 +241,18 @@ Khi ứng dụng chạy, log HotSpot có thể ghi những dòng như:
 [info][gc,init] Concurrent Workers: 1
 ~~~
 
-Đây là **trích log đã được kiểm thử trong môi trường Windows hiện có với** `-XX:ActiveProcessorCount=2`, `-XX:ParallelGCThreads=2`, `-XX:ConcGCThreads=1`. Chữ số `28 total` là của máy thử, **không** phải thông số của container Linux, cũng không phải số phổ quát.
+This is a **log excerpt tested in the available Windows environment with** `-XX:ActiveProcessorCount=2`, `-XX:ParallelGCThreads=2`, and `-XX:ConcGCThreads=1`. The number `28 total` comes from the test machine, **not** a Linux container parameter, nor a universal number.
 
-Cách hiểu:
+How to interpret:
 
-- **Total CPUs:** CPUs tổng thể mà VM log theo nền tảng.
-- **Available CPUs:** số processors JVM đang dùng theo detection/override.
-- **Parallel Workers:** cỡ nhóm GC parallel workers được init cho G1.
-- **Concurrent Workers:** cỡ nhóm GC concurrent workers.
+- **Total CPUs:** total CPUs logged by the VM per platform.
+- **Available CPUs:** processor count the JVM is using per detection/override.
+- **Parallel Workers:** size of the GC parallel worker group initialized for G1.
+- **Concurrent Workers:** size of the GC concurrent worker group.
 
-### 7.1. Vì sao có thể khác tổng host?
+### 7.1. Why Can It Differ from Host Total?
 
-Cấu hình thử:
+Test configuration:
 
 ~~~bash
 java -XX:+UseG1GC \
@@ -262,17 +262,17 @@ java -XX:+UseG1GC \
      -Xlog:gc+init=info -version
 ~~~
 
-Với `ActiveProcessorCount=2`, JVM báo **2 available** ngay cả khi host có nhiều hơn, vì bạn đã **ghi đè giá trị JVM sử dụng**. Điều này **không chứng minh** cgroup limit đã đặt 2 CPUs.
+With `ActiveProcessorCount=2`, the JVM reports **2 available** even when the host has more, because you **overrode the value the JVM uses**. This **does not prove** a cgroup limit set 2 CPUs.
 
-Nếu muốn **kiểm xem container support tự phát hiện thế nào**, hãy **không đặt `ActiveProcessorCount` trong lượt đo đầu tiên**, kiểm các flags startup thực và đối chiếu `-XshowSettings:system`/cgroup. Sau đó mới thử overrides với mục tiêu tuning riêng.
+If you want to **inspect how container support auto-detects**, **omit `ActiveProcessorCount` on the first measurement pass**, check actual startup flags, and cross-check `-XshowSettings:system`/cgroups. Only then test overrides with specific tuning goals.
 
-### 7.2. Không dùng log GC để suy “CPU đã được cấp riêng”
+### 7.2. Do Not Use GC Logs to Infer "Dedicated CPUs Granted"
 
-GC init log nói JVM chọn số worker như thế nào; nó không chứng minh OS sẽ cấp N cores đồng thời, rằng pod không bị CPU throttling, hoặc rằng 100% thời gian CPU thuộc riêng JVM. Khi có request/limit và contention, cần metrics kernel/cgroup.
+GC init logs state how the JVM chose worker counts; they do not prove the OS will grant N concurrent cores, that the pod experiences no CPU throttling, or that 100% of CPU time belongs exclusively to the JVM. When requests/limits and contention exist, kernel/cgroup metrics are needed.
 
-## 8. Cgroup v2: đọc nguồn dữ liệu của Linux kernel
+## 8. Cgroup v2: Reading the Linux Kernel's Data Source
 
-Cgroups v2 dùng một hierarchy thống nhất. Khi đang ở **đúng container/cgroup namespace** được mount theo cách phổ biến, các tệp có thể nằm tại:
+Cgroups v2 uses a unified hierarchy. When inside the **right container/cgroup namespace** mounted in the common way, files may reside at:
 
 ~~~text
 /sys/fs/cgroup/cgroup.controllers
@@ -283,30 +283,30 @@ Cgroups v2 dùng một hierarchy thống nhất. Khi đang ở **đúng containe
 /sys/fs/cgroup/cpuset.cpus.effective
 ~~~
 
-**Đừng mặc định chúng nằm chính xác ở root `/sys/fs/cgroup` trên mọi host/pod.** Mount namespace, nested cgroups và delegation có thể khiến đường dẫn tương ứng với tiến trình khác đi. Khi nghi ngờ, kiểm `/proc/self/cgroup` và `/proc/self/mountinfo` hoặc công cụ hệ thống để xác định cgroup thật.
+**Do not assume they reside directly at `/sys/fs/cgroup` on every host/pod.** Mount namespaces, nested cgroups, and delegation can alter the process's paths. When in doubt, inspect `/proc/self/cgroup` and `/proc/self/mountinfo` or system tools to identify the real cgroup.
 
-### 8.1. `cpu.max`: quota và period
+### 8.1. `cpu.max`: Quota and Period
 
-Ví dụ:
+Example:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.max
 ~~~
 
-Kết quả giả định:
+Hypothetical output:
 
 ~~~text
 200000 100000
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `quota = 200000 μs` CPU time được cấp trong mỗi `period = 100000 μs` của cgroup.
-- CPU bandwidth tương đương **2 CPU trung bình** trên một chu kỳ khi có đủ công việc.
-- Điều này **không** chứng minh cgroup có hai dedicated physical cores.
-- Cgroup có thể chạy trên nhiều logical CPUs cùng một lúc rồi hết quota trước khi hết period và bị throttled.
+- `quota = 200000 μs` of CPU time granted per `period = 100000 μs` for the cgroup.
+- CPU bandwidth equivalent to **2 CPUs on average** over a period when enough work exists.
+- This **does not** prove the cgroup has two dedicated physical cores.
+- The cgroup can run across multiple logical CPUs simultaneously and exhaust quota before the period ends, getting throttled.
 
-Công thức cho quota có giá trị hữu hạn:
+Formula for a finite quota:
 
 ~~~text
 equivalent_cpu_budget = quota_microseconds / period_microseconds
@@ -316,21 +316,21 @@ equivalent_cpu_budget = quota_microseconds / period_microseconds
 50000  / 100000 = 0.5 CPU
 ~~~
 
-Nếu output là:
+If the output is:
 
 ~~~text
 max 100000
 ~~~
 
-thì **không có quota bandwidth hard limit tại cấp đó**. Không được hiểu “container đã được cấp vô hạn CPU”: còn giới hạn cấp cha (ancestor cgroups), cpuset, affinity, CPU contention và policy runtime.
+then **there is no hard bandwidth quota cap at that level**. Do not interpret this as "the container was granted infinite CPU": ancestor limits (ancestor cgroups), cpuset, affinity, CPU contention, and runtime policies still apply.
 
-### 8.2. `cpu.stat`: kiểm tra có bị throttling không
+### 8.2. `cpu.stat`: Checking Whether Throttling Occurs
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.stat
 ~~~
 
-Một file có thể chứa các keys như:
+A file may contain keys like:
 
 ~~~text
 usage_usec 12345678
@@ -341,17 +341,17 @@ nr_throttled 45
 throttled_usec 1100000
 ~~~
 
-**Chỉ là ví dụ cấu trúc, không phải output từ container thật trong bài.**
+**Only a structural example, not output from a real container in this article.**
 
-- `usage_usec`: tổng CPU time cgroup đã dùng, đo bằng microseconds.
-- `user_usec` / `system_usec`: tách phần CPU time user/kernel khi được cung cấp.
-- `nr_periods`: số accounting periods (khi controller báo).
-- `nr_throttled`: số lần/chu kỳ gặp throttling do bandwidth controller theo định nghĩa kernel.
-- `throttled_usec`: thời gian throttling theo cgroup accounting, không phải “latency tăng chính xác bằng từng đó” của mọi request.
+- `usage_usec`: total CPU time consumed by the cgroup, in microseconds.
+- `user_usec` / `system_usec`: user/kernel CPU time breakdown when provided.
+- `nr_periods`: number of accounting periods (when reported by the controller).
+- `nr_throttled`: number of times/periods throttled by the bandwidth controller per kernel definition.
+- `throttled_usec`: throttling time per cgroup accounting, not "exact latency added to every request."
 
-**Quan trọng:** Với cgroup v2 hiện đại, một số throttling counters có ngữ nghĩa **non-hierarchical** đối với quota của chính cgroup. Việc bị giới hạn từ ancestor có thể cần số liệu cấp cha hoặc `cpu.stat.local` khi kernel hỗ trợ. Không kết luận “không throttling” chỉ vì một counter cgroup con bằng 0 nếu hệ thống còn các giới hạn cấp trên.
+**Important:** In modern cgroup v2, certain throttling counters have **non-hierarchical** semantics for the cgroup's own quota. Limits imposed by ancestors may require parent metrics or `cpu.stat.local` when supported by the kernel. Do not conclude "no throttling" just because a child cgroup counter is 0 if ancestor limits remain active.
 
-Cần đo **chênh lệch theo thời gian**, không chỉ một snapshot:
+You must measure **differences over time**, not a single snapshot:
 
 ~~~text
 Δnr_throttled = value_after - value_before
@@ -359,41 +359,41 @@ Cần đo **chênh lệch theo thời gian**, không chỉ một snapshot:
 elapsed_seconds = end_time - start_time
 ~~~
 
-Kết quả phải gắn với **khoảng đo, workload, CPU limit và cgroup đúng của tiến trình**. Một số counter không tồn tại nếu controller bị disable hoặc kernel khác, cần xử lý thiếu dữ liệu thay vì tự mặc định 0.
+Results must be tied to **the measurement interval, workload, CPU limit, and the process's exact cgroup**. Some counters do not exist if a controller is disabled or kernels differ; handle missing data rather than defaulting to 0.
 
-### 8.3. `cpuset.cpus.effective`: CPU IDs thực được cho phép
+### 8.3. `cpuset.cpus.effective`: Actually Permitted CPU IDs
 
 ~~~bash
 cat /sys/fs/cgroup/cpuset.cpus.effective
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 0-3
 ~~~
 
-Nghĩa là tập **4 logical CPU IDs** có hiệu lực theo cpuset của cgroup. Nó **không** đồng nghĩa quota=4. Một cgroup có thể có `cpuset 0-3` nhưng `cpu.max 200000 100000`, tức được chạy trên bốn CPU IDs nhưng tổng CPU time tương đương khoảng 2 CPUs.
+Means a set of **4 logical CPU IDs** effective per the cgroup's cpuset. It **does not** mean quota=4. A cgroup can have `cpuset 0-3` yet `cpu.max 200000 100000`, meaning it can run on four CPU IDs while total CPU time equals about 2 CPUs.
 
-`cpuset.cpus` có thể rỗng do kế thừa parent; hãy ưu tiên `cpuset.cpus.effective` khi muốn biết tập CPUs có hiệu lực.
+`cpuset.cpus` may be empty due to parent inheritance; prefer `cpuset.cpus.effective` when checking the effective CPU set.
 
-### 8.4. `cpu.weight`: relative share, không phải quota
+### 8.4. `cpu.weight`: Relative Share, Not Quota
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.weight
 ~~~
 
-`cpu.weight` ảnh hưởng **tỷ trọng chia CPU giữa các cgroups đang cạnh tranh**, **không** quy định container “chỉ được 2 CPUs” bằng một số tương đương trực tiếp. Với CPU rảnh, workload có thể tận dụng nhiều hơn tỷ trọng danh nghĩa (khi không có hard cap khác).
+`cpu.weight` affects **CPU sharing ratios among contending cgroups**, **not** dictating that a container "only gets 2 CPUs" as a direct equivalent count. When CPU is idle, a workload can utilize more than its nominal share (when no other hard cap exists).
 
-Không lấy `cpu.weight=100` rồi đặt `-XX:ActiveProcessorCount=100`. Một bên là relative scheduling weight; một bên là số CPU nguyên JVM dùng cho ergonomics.
+Do not read `cpu.weight=100` and set `-XX:ActiveProcessorCount=100`. One is a relative scheduling weight; the other is an integer CPU count used by the JVM for ergonomics.
 
-### 8.5. Nguồn chính thống
+### 8.5. Authoritative Source
 
-Tham khảo [Linux Kernel – Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html) cho chính xác định dạng `cpu.max`, `cpu.stat`, `cpu.weight` và `cpuset.cpus.effective`. Không học cgroup file semantics từ một log JVM duy nhất.
+Consult [Linux Kernel – Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html) for the exact format of `cpu.max`, `cpu.stat`, `cpu.weight`, and `cpuset.cpus.effective`. Do not learn cgroup file semantics from a single JVM log.
 
-## 9. Cgroup v1: các đường dẫn và field khác
+## 9. Cgroup v1: Different Paths and Fields
 
-Cgroup v1 thường dùng nhiều controller hierarchies riêng. Những tệp CPU quan trọng:
+Cgroup v1 typically uses separate controller hierarchies. Key CPU files:
 
 ~~~text
 cpu.cfs_quota_us
@@ -403,7 +403,7 @@ cpu.stat
 cpuset.cpus
 ~~~
 
-Ví dụ vị trí được mount thường gặp (chỉ minh họa):
+Common mount location examples (illustrative only):
 
 ~~~bash
 cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us
@@ -412,27 +412,27 @@ cat /sys/fs/cgroup/cpu/cpu.stat
 cat /sys/fs/cgroup/cpuset/cpuset.cpus
 ~~~
 
-Những path trên **không bảo đảm tồn tại** trong mọi Linux distribution/container; có thể là `/sys/fs/cgroup/cpu,cpuacct` hoặc nested paths. Luôn căn cứ mountinfo/cgroup membership.
+These paths **are not guaranteed to exist** in every Linux distribution/container; they may be `/sys/fs/cgroup/cpu,cpuacct` or nested paths. Always verify via mountinfo/cgroup membership.
 
-### 9.1. Diễn giải v1
+### 9.1. Interpreting v1
 
-- `cpu.cfs_quota_us`: CPU-time quota theo microseconds, `-1` thường chỉ không có quota ở controller đó.
-- `cpu.cfs_period_us`: period; ví dụ `100000` microseconds.
-- `cpu.shares`: relative weight, không phải absolute CPU count.
-- `cpu.stat`: có thể có `nr_periods`, `nr_throttled`, `throttled_time`; **đơn vị v1 `throttled_time` thường là nanoseconds**, khác cgroup v2 `throttled_usec`.
-- `cpuset.cpus`: tập CPU IDs cho phép trong cpuset hierarchy.
+- `cpu.cfs_quota_us`: CPU-time quota in microseconds; `-1` usually indicates no quota on that controller.
+- `cpu.cfs_period_us`: period; e.g., `100000` microseconds.
+- `cpu.shares`: relative weight, not absolute CPU count.
+- `cpu.stat`: may contain `nr_periods`, `nr_throttled`, `throttled_time`; **the v1 `throttled_time` unit is usually nanoseconds**, unlike cgroup v2 `throttled_usec`.
+- `cpuset.cpus`: permitted CPU IDs in the cpuset hierarchy.
 
-Đừng copy parser v1 để đọc v2 và ngược lại. Key names và units **khác nhau**; đặc biệt nhầm **ns vs µs** có thể khiến báo cáo throttling sai 1000 lần.
+Do not copy a v1 parser to read v2 or vice versa. Key names and units **differ**; in particular, confusing **ns vs. µs** can make throttling reports off by 1000x.
 
-### 9.2. Phiên bản JDK có đọc cgroup v2 không?
+### 9.2. Does the JDK Version Read Cgroup v2?
 
-Không phải mọi Java 10–14 hoặc Java 11 update cũ đều có hỗ trợ cgroups v2 tương đương các bản hiện nay. Theo tài liệu Kubernetes, hãy ưu tiên JDK version/update có hỗ trợ đầy đủ cgroups v2, ví dụ **OpenJDK 15+**, hoặc bản backport tương ứng của 8/11. Với môi trường production mới, nên dùng **JDK được nhà cung cấp hỗ trợ hiện hành** thay vì giữ runtime cổ chỉ để thử container flags.
+Not every Java 10–14 or old Java 11 update has cgroups v2 support equivalent to modern releases. Per Kubernetes documentation, prefer a JDK version/update with full cgroups v2 support, such as **OpenJDK 15+**, or corresponding backports for 8/11. For new production environments, use a **currently vendor-supported JDK** instead of keeping an ancient runtime just to test container flags.
 
-Khi `-XshowSettings:system` báo `No metrics available` trên Linux cgroups v2, đây là một giả thuyết quan trọng để kiểm, không nhất thiết là ứng dụng không nằm trong container.
+When `-XshowSettings:system` reports `No metrics available` on Linux cgroups v2, this is a primary hypothesis to check, not necessarily that the app is outside a container.
 
-## 10. Kubernetes requests và limits: khác nhau khi đọc log
+## 10. Kubernetes Requests and Limits: Differing When Reading Logs
 
-Một ví dụ Pod manifest **thu gọn**:
+A **condensed** Pod manifest example:
 
 ~~~yaml
 apiVersion: v1
@@ -450,114 +450,114 @@ spec:
           cpu: "1500m"
 ~~~
 
-Đây là **manifest cấu trúc minh họa**, không phải tên image tồn tại sẵn để copy/deploy. Khi triển khai thật, chọn image JDK được hỗ trợ, xác thực registry, security context và application command.
+This is an **illustrative structural manifest**, not a ready-made existing image name to copy/deploy. In real deployments, choose a supported JDK image and verify registry, security context, and application command.
 
-Giải thích:
+Explanation:
 
-- `500m` = **0,5 CPU** được request phục vụ scheduler/resource accounting.
-- `1500m` = **1,5 CPU** maximum CPU bandwidth, thường được runtime diễn dịch ra cgroup quota.
-- Hard CPU cap được kiểm bằng **cgroup trên container** chứ không suy từ request.
-- JVM có thể báo một **số nguyên** qua `availableProcessors()`; với quota phân số, cách quy đổi/rounding tùy JDK version, cgroup/cpuset và flags.
-- CPU request có thể được phản ánh thành shares/weight theo runtime, nhưng **không tự là hard cap**.
+- `500m` = **0.5 CPU** requested for scheduling/resource accounting.
+- `1500m` = **1.5 CPU** maximum CPU bandwidth, typically translated by the runtime into a cgroup quota.
+- Hard CPU caps are verified via the **container's cgroup**, not inferred from requests.
+- The JVM may report an **integer** via `availableProcessors()`; with fractional quotas, conversion/rounding rules depend on JDK version, cgroup/cpuset, and flags.
+- CPU requests may be reflected as shares/weights by the runtime, yet **are not hard caps on their own**.
 
-### 10.1. Xem Pod spec đã được admission xử lý
+### 10.1. Inspecting the Pod Spec After Admission Processing
 
-Ví dụ với quyền truy cập phù hợp:
+Example with appropriate access permissions:
 
 ~~~bash
 kubectl get pod java-cpu-demo -n YOUR_NAMESPACE -o yaml
 kubectl describe pod java-cpu-demo -n YOUR_NAMESPACE
 ~~~
 
-`YOUR_NAMESPACE` là chỗ cần thay bằng namespace thực; lệnh được đưa ra như **mẫu cú pháp**, không chạy với một cluster thật. Admission controllers, LimitRanges hoặc policy của cluster có thể thêm/đổi defaults so với YAML ban đầu. Do đó kiểm **Pod spec thực tế** khi giải thích log.
+`YOUR_NAMESPACE` is a placeholder to replace with a real namespace; commands are shown as **syntax templates**, not run against a real cluster. Admission controllers, LimitRanges, or cluster policies may add/modify defaults compared to the original YAML. Therefore, inspect the **actual Pod spec** when explaining logs.
 
-### 10.2. Vào đúng container để đọc JVM và cgroup
+### 10.2. Entering the Exact Container to Read JVM and Cgroups
 
 ~~~bash
 kubectl exec -n YOUR_NAMESPACE java-cpu-demo -c app -- \
   java -XshowSettings:system -version
 ~~~
 
-Đây là lệnh mẫu cho image có Java launcher tại PATH. Một distroless/JRE image có thể thiếu `sh`, `jcmd` hoặc tools; không vì thiếu shell mà kết luận container không có giới hạn CPU.
+This is a sample command for an image with a Java launcher on `PATH`. A distroless/JRE image may lack `sh`, `jcmd`, or tools; do not conclude a container lacks CPU limits simply because a shell is missing.
 
-Nếu có shell và quyền đọc cgroup v2, có thể dùng:
+If a shell and cgroup v2 read permissions exist, you can use:
 
 ~~~bash
 kubectl exec -n YOUR_NAMESPACE java-cpu-demo -c app -- \
   sh -c 'cat /sys/fs/cgroup/cpu.max; cat /sys/fs/cgroup/cpu.stat'
 ~~~
 
-**Kiểm tra đúng container**: pod có thể có sidecars hoặc init containers với resources khác nhau. Cgroup path của container/ancestor có thể ảnh hưởng budget thực. Không chạy lệnh với một container khác rồi suy sang JVM chính.
+**Verify the exact container**: a pod may have sidecars or init containers with different resources. Container/ancestor cgroup paths can affect the real budget. Do not run commands against a different container and extrapolate to the main JVM.
 
-### 10.3. CPU metrics sau khởi động
+### 10.3. CPU Metrics After Startup
 
-`kubectl top pod` hoặc Prometheus/container metrics có thể cho usage/working set; muốn chẩn đoán **CPU throttling**, cần time series tương ứng (ví dụ cAdvisor counters với quota/throttled time), không chỉ một mẫu CPU usage tức thời. CPU quota có thể làm tăng tail latency dù average usage trông không cao.
+`kubectl top pod` or Prometheus/container metrics can provide usage/working set; to diagnose **CPU throttling**, you need corresponding time series (e.g., cAdvisor counters for quota/throttled time), not just an instantaneous CPU usage sample. CPU quotas can elevate tail latency even when average usage looks low.
 
-## 11. `UseContainerSupport`: hiểu đúng ý nghĩa
+## 11. `UseContainerSupport`: Understanding Its Meaning Properly
 
-Trên HotSpot/Linux hỗ trợ container metrics:
+On HotSpot/Linux supporting container metrics:
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version 2>&1 |
   grep -E 'UseContainerSupport|ActiveProcessorCount'
 ~~~
 
-Thông thường `UseContainerSupport` được bật mặc định và có thể tắt bằng `-XX:-UseContainerSupport`. Nhưng việc flag **đang true** chỉ chứng minh **tính năng nhận diện được phép hoạt động**, không chứng minh:
+Normally `UseContainerSupport` is enabled by default and can be disabled via `-XX:-UseContainerSupport`. However, the flag **being true** only proves **the detection feature is allowed to run**; it does not prove:
 
-- JVM chắc chắn đang ở Docker/Kubernetes.
-- Runtime có cgroup CPU hard limit.
-- JVM đã nhận đúng cgroups v2.
-- Số CPU báo là quota chính xác của kernel.
-- Các thread pools sử dụng chính xác từng CPU-time slot.
+- The JVM is definitely in Docker/Kubernetes.
+- The runtime has a cgroup CPU hard limit.
+- The JVM accurately detected cgroups v2.
+- The reported CPU count is the kernel's exact quota.
+- Thread pools use each CPU-time slot accurately.
 
-### 11.1. Không tắt container awareness chỉ để sửa một con số
+### 11.1. Do Not Disable Container Awareness Just to Fix a Number
 
 ~~~bash
 java -XX:-UseContainerSupport -jar app.jar
 ~~~
 
-Lệnh trên **vô hiệu container detection** trên nền tảng hỗ trợ, nên có thể khiến JVM dựa vào host resources và chọn heap/thread defaults không phù hợp container. Không coi nó là “mẹo tăng CPU cho app” trong production. Nếu cần so sánh, chỉ thử trong benchmark/diagnostics được kiểm soát.
+The command above **disables container detection** on supported platforms, potentially causing the JVM to rely on host resources and pick heap/thread defaults ill-suited for the container. Do not treat it as a production "trick to give the app more CPU." If comparison is needed, test only in controlled benchmarks/diagnostics.
 
-### 11.2. Flag có thể không tồn tại ngoài Linux
+### 11.2. The Flag May Not Exist Outside Linux
 
-Trên **Windows HotSpot JDK** đã dùng để kiểm thử bài này, `HotSpotDiagnosticMXBean.getVMOption("UseContainerSupport")` ném lỗi **option không tồn tại**, dù các options `ActiveProcessorCount` và GC worker settings vẫn có. Tương tự, `-Xlog:os+container` không được đăng ký ở bản VM ấy.
+On the **Windows HotSpot JDK** used to test this article, `HotSpotDiagnosticMXBean.getVMOption("UseContainerSupport")` threw an **option does not exist** error, even though `ActiveProcessorCount` and GC worker settings existed. Similarly, `-Xlog:os+container` was not registered on that VM build.
 
-**Bài học:** một Java code hoặc startup script hỗ trợ nhiều OS phải **kiểm xem option/tag có tồn tại trước khi đọc/bật**. Không dùng lỗi thiếu flag để suy container CPU quota. Nếu thật sự cần chạy trên Linux, hãy thử trong đúng Linux image.
+**Lesson:** Java code or startup scripts supporting multiple OSes must **check whether an option/tag exists before reading/enabling it**. Do not use a missing-flag error to infer container CPU quota. If it genuinely needs to run on Linux, test inside the exact Linux image.
 
-### 11.3. Cách xem flags trên Windows
+### 11.3. How to View Flags on Windows
 
 ~~~powershell
 java -XX:+PrintFlagsFinal -version 2>&1 |
     Select-String "ActiveProcessorCount|ParallelGCThreads|ConcGCThreads"
 ~~~
 
-Trên Linux, bổ sung `UseContainerSupport` vào pattern khi hỗ trợ. Kết quả flags cho biết **giá trị trong JVM**, không phải hoàn toàn thay thế cgroup files.
+On Linux, add `UseContainerSupport` to the pattern where supported. Flag output shows **values inside the JVM**, not a full replacement for cgroup files.
 
-## 12. `ActiveProcessorCount`: override để chẩn đoán, không phải CPU limit
+## 12. `ActiveProcessorCount`: Override for Diagnostics, Not a CPU Limit
 
-`-XX:ActiveProcessorCount=N` đặt số processors mà HotSpot dùng khi quyết định các default thread pools (GC, ForkJoinPool và một số thành phần khác). Oracle JDK 25 cũng nêu rõ cờ này **vẫn có hiệu lực khi container support bị tắt**.
+`-XX:ActiveProcessorCount=N` sets the number of processors HotSpot uses when sizing default thread pools (GC, `ForkJoinPool`, and certain other components). Oracle JDK 25 also states this flag **remains effective when container support is disabled**.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:ActiveProcessorCount=2 -XX:+UseG1GC -jar app.jar
 ~~~
 
-Lệnh này có thể làm:
+This command can cause:
 
-- `Runtime.availableProcessors()` trả `2`;
-- G1 chọn lượng parallel/concurrent workers mặc định theo mức CPU giả định ấy (nếu không override worker flags);
-- Một số concurrency defaults thay đổi.
+- `Runtime.availableProcessors()` to return `2`;
+- G1 to pick default parallel/concurrent worker counts for that assumed CPU level (unless worker flags are overridden);
+- Certain concurrency defaults to change.
 
-Nó **không**:
+It **does not**:
 
-- Đặt `cpu.max` hoặc thay Kubernetes CPU limit.
-- Cấp 2 cores riêng biệt.
-- Ngăn OS throttling.
-- Làm mọi Executor/thread pool buộc có đúng 2 threads.
-- Thay thế việc theo dõi CPU request/limit thực tế.
+- Set `cpu.max` or change Kubernetes CPU limit.
+- Grant 2 dedicated cores.
+- Prevent OS throttling.
+- Force every `Executor`/thread pool to have exactly 2 threads.
+- Replace monitoring actual CPU requests/limits.
 
-### 12.1. Nếu cả `ActiveProcessorCount` và GC thread flags đều được đặt?
+### 12.1. What If Both `ActiveProcessorCount` and GC Thread Flags Are Set?
 
 ~~~bash
 java -XX:+UseG1GC \
@@ -567,30 +567,30 @@ java -XX:+UseG1GC \
   -jar app.jar
 ~~~
 
-Ở đây JVM dùng **2 active processors** làm thông tin đầu vào cho một số ergonomics, nhưng **`ParallelGCThreads` đã được đặt rõ là 4**. Không thể suy “active CPU=2 nên mọi GC thread flag=2”. Và nếu container chỉ có quota tương đương 1 CPU, GC vẫn có thể bị throttled khi nhiều workers hoạt động.
+Here the JVM uses **2 active processors** as input to certain ergonomics, yet **`ParallelGCThreads` was explicitly set to 4**. You cannot infer "active CPU=2 so every GC thread flag=2." And if the container only has a 1-CPU-equivalent quota, GC can still be throttled when many workers are active.
 
-### 12.2. Vì sao không dùng cờ này để “chữa” mọi trường hợp?
+### 12.2. Why Not Use This Flag to "Fix" Every Case?
 
-Khi giá trị JVM báo sai, việc đặt `ActiveProcessorCount` tạm thời có thể là **biện pháp kiểm soát ergonomics** phù hợp nếu đã có bằng chứng. Tuy vậy, phải tìm nguyên nhân: JDK thiếu cgroup v2 support, container không có limit, cpuset bị kế thừa, ancestor cgroup giới hạn, launcher đã truyền các flags cũ hoặc CPU request đang bị hiểu nhầm là quota.
+When the JVM reports the wrong value, temporarily setting `ActiveProcessorCount` can be an appropriate **ergonomics control measure** once evidence exists. Still, find the root cause: JDK missing cgroup v2 support, container lacking a limit, inherited cpuset, ancestor cgroup constraint, launcher passing old flags, or CPU request mistaken for quota.
 
-Nếu không xác minh nguồn gốc, ghi đè một con số có thể che một lỗi cấu hình hoặc tạo thêm CPU contention.
+Without verifying the source, overriding a number can mask a misconfiguration or create additional CPU contention.
 
-## 13. Chương trình Java 17+ chạy được: quan sát JVM-visible CPUs
+## 13. Runnable Java 17+ Program: Observing JVM-Visible CPUs
 
-Bài thực hành cung cấp **một chương trình Java độc lập**. Nó cố ý không đọc trực tiếp `/sys/fs/cgroup` vì những files đó là **Linux-specific**, còn Java source cần chạy ổn trên cả máy phát triển Windows lẫn Linux.
+This hands-on section provides **one standalone Java program**. It intentionally avoids reading `/sys/fs/cgroup` directly because those files are **Linux-specific**, whereas Java source needs to run cleanly on both Windows dev machines and Linux.
 
-Chương trình:
+The program:
 
-- In `Runtime.availableProcessors()`.
-- In `OperatingSystemMXBean.getAvailableProcessors()` từ API Java Management.
-- Đọc các HotSpot VM options `ActiveProcessorCount`, `ParallelGCThreads` và `ConcGCThreads` qua `HotSpotDiagnosticMXBean`.
-- Kiểm `Runtime.maxMemory()` là số dương và không vượt giới hạn explicit `-Xmx128m`.
-- **Không in `UseContainerSupport`**, vì option có thể vắng mặt trên Windows/VM khác.
-- Dùng flags cố định để ví dụ có **stdout chính xác**; việc xác nhận CPU quota container thực tế thực hiện bằng **Linux logs/cgroups** ở phần 5–12.
+- Prints `Runtime.availableProcessors()`.
+- Prints `OperatingSystemMXBean.getAvailableProcessors()` from the Java Management API.
+- Reads HotSpot VM options `ActiveProcessorCount`, `ParallelGCThreads`, and `ConcGCThreads` via `HotSpotDiagnosticMXBean`.
+- Checks `Runtime.maxMemory()` is positive and does not exceed the explicit `-Xmx128m` limit.
+- **Does not print `UseContainerSupport`**, because that option may be absent on Windows/other VMs.
+- Uses fixed flags so the example has **deterministic stdout**; confirming actual container CPU quota is done via **Linux logs/cgroups** in sections 5–12.
 
-**Giới hạn portability:** `com.sun.management.HotSpotDiagnosticMXBean` nằm trong module `jdk.management` và có mặt trên các JDK HotSpot tương ứng; các VM khác có thể không cung cấp cùng cờ. Đây là ví dụ diagnostic phù hợp với HotSpot, không phải cách lấy cgroup CPU limit portable cho mọi Java runtime.
+**Portability limit:** `com.sun.management.HotSpotDiagnosticMXBean` resides in module `jdk.management` and is present on matching HotSpot JDKs; other VMs may not provide identical flags. This is a diagnostic example suited to HotSpot, not a portable way to obtain cgroup CPU limits across every Java runtime.
 
-Lưu đúng file **`ContainerCpuDiagnosticsDemo.java`**:
+Save the exact file **`ContainerCpuDiagnosticsDemo.java`**:
 
 ~~~java
 import com.sun.management.HotSpotDiagnosticMXBean;
@@ -623,13 +623,13 @@ public final class ContainerCpuDiagnosticsDemo {
 }
 ~~~
 
-### 13.1. Biên dịch
+### 13.1. Compilation
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ContainerCpuDiagnosticsDemo.java
 ~~~
 
-### 13.2. Chạy với giá trị tường minh
+### 13.2. Run with Explicit Values
 
 ~~~bash
 java -XX:+UseG1GC \
@@ -641,14 +641,14 @@ java -XX:+UseG1GC \
      ContainerCpuDiagnosticsDemo
 ~~~
 
-Cú pháp trên là POSIX shell với `\` nối dòng. Trên Windows PowerShell:
+The syntax above is POSIX shell with `\` line continuation. On Windows PowerShell:
 
 ~~~powershell
 javac --release 17 -encoding UTF-8 ContainerCpuDiagnosticsDemo.java
 java -XX:+UseG1GC -XX:ActiveProcessorCount=2 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -Xms64m -Xmx128m "-Xlog:gc+init=info:file=gc-init.log" ContainerCpuDiagnosticsDemo
 ~~~
 
-### 13.3. Stdout chính xác đã kiểm chứng
+### 13.3. Verified Exact Stdout
 
 ~~~text
 runtime-cpus=2
@@ -660,29 +660,29 @@ max-heap-positive=true
 max-heap-at-most-128MiB=true
 ~~~
 
-Chương trình đã được biên dịch thành công với `javac --release 17 -encoding UTF-8` và chạy trên HotSpot JDK hiện có; **bảy dòng** ở trên khớp output thực tế.
+The program compiled successfully with `javac --release 17 -encoding UTF-8` and ran on the available HotSpot JDK; the **seven lines** above match actual output.
 
-### 13.4. Cần hiểu đúng vì sao stdout này luôn là 2
+### 13.4. Understand Clearly Why This Stdout Is Always 2
 
-Khi chạy lệnh trên, ta **cố ý đặt** `ActiveProcessorCount=2` và GC worker flags. Bảy dòng chỉ chứng minh JVM **nhận các flags và API trả giá trị phù hợp**. Chúng **không chứng minh** kernel cgroup CPU quota=2 hoặc machine chạy trong Docker.
+When running the command above, we **intentionally set** `ActiveProcessorCount=2` and GC worker flags. The seven lines prove only that the JVM **accepted the flags and APIs returned matching values**. They **do not prove** kernel cgroup CPU quota=2 or that the machine runs inside Docker.
 
-Để xác minh container detection thật:
+To verify real container detection:
 
-1. Trên Linux container, chạy **một lượt không có** `ActiveProcessorCount`.
-2. Xem `-XshowSettings:system`.
-3. Xem `-Xlog:os+container=trace` trên HotSpot có tag ấy.
-4. Đối chiếu `cpu.max`/`cpu.stat`/`cpuset.cpus.effective` ở cgroup đúng.
-5. Chỉ sau đó mới cân nhắc override cho benchmarking/tuning.
+1. On a Linux container, run **a pass without** `ActiveProcessorCount`.
+2. Check `-XshowSettings:system`.
+3. Check `-Xlog:os+container=trace` on HotSpot supporting that tag.
+4. Cross-check `cpu.max`/`cpu.stat`/`cpuset.cpus.effective` in the exact cgroup.
+5. Only afterward consider overrides for benchmarking/tuning.
 
-### 13.5. Xác minh qua GC init log
+### 13.5. Verifying via the GC Init Log
 
-Sau demo:
+After the demo:
 
 ~~~bash
 grep -E 'CPUs:|Parallel Workers:|Concurrent Workers:' gc-init.log
 ~~~
 
-Trong môi trường kiểm thử Windows JDK hiện có, logfile chứa các thông tin:
+In our Windows JDK test environment, the logfile contained:
 
 ~~~text
 CPUs: 28 total, 2 available
@@ -690,13 +690,13 @@ Parallel Workers: 2
 Concurrent Workers: 1
 ~~~
 
-Trích đoạn **đã bỏ các prefix timestamps/tags**, chỉ là quan sát môi trường, **không phải expected output cố định trên mọi host**. Nó chứng minh GC init xác nhận 2 CPUs được JVM coi là available, 2 parallel workers và 1 concurrent worker theo flags. **Số host 28** đến từ máy thử, không phải số CPUs được mọi JVM nhìn thấy.
+This excerpt **omits timestamp/tag prefixes** and is merely an environmental observation, **not a fixed expected output across all hosts**. It confirms GC init saw 2 available CPUs, 2 parallel workers, and 1 concurrent worker per the flags. **The host count 28** comes from the test machine, not a CPU count seen by every JVM.
 
-## 14. Cách quan sát thực tế trong Docker/Linux mà không ghi đè CPU detection
+## 14. How to Observe in Real Docker/Linux Without Overriding CPU Detection
 
-### 14.1. Tạo đối chứng CPU có quota
+### 14.1. Create a Quota-Limited CPU Control Run
 
-Với môi trường Docker hợp lệ và quyền phù hợp:
+With a valid Docker environment and appropriate permissions:
 
 ~~~bash
 docker run --rm --cpus=1.5 \
@@ -704,13 +704,13 @@ docker run --rm --cpus=1.5 \
   java -XshowSettings:system -version
 ~~~
 
-- `--cpus=1.5` yêu cầu container engine đặt CPU bandwidth quota tương đương khoảng **1,5 CPU**.
-- `YOUR_JDK_IMAGE` phải là tên image thực có Java launcher, hỗ trợ kiến trúc/nền tảng đang dùng.
-- Ví dụ chỉ có tính **mẫu quy trình**, bài không tự chạy Docker Linux container trong môi trường kiểm chứng.
-- Số `Effective CPU Count` thường là **số nguyên do JVM tính**, không phải output `1.5` dưới dạng float; cách tính phụ thuộc JVM/version.
-- Thêm một lượt không có `--cpus`, giữ mọi yếu tố khác giống nhau để so.
+- `--cpus=1.5` tells the container engine to set a CPU bandwidth quota equivalent to about **1.5 CPUs**.
+- `YOUR_JDK_IMAGE` must be a real image containing a Java launcher supporting the active architecture/platform.
+- This example is purely a **procedure template**; this article did not run Linux Docker containers in the verification environment.
+- `Effective CPU Count` is typically an **integer computed by the JVM**, not float output `1.5`; calculation depends on JVM/version.
+- Add a run without `--cpus`, keeping everything else identical, to compare.
 
-### 14.2. Kiểm trace JVM trong cùng quota
+### 14.2. Inspect JVM Trace Under the Same Quota
 
 ~~~bash
 docker run --rm --cpus=1.5 \
@@ -718,11 +718,11 @@ docker run --rm --cpus=1.5 \
   java -Xlog:os+container=trace -version
 ~~~
 
-Chỉ dùng với image HotSpot/Linux hỗ trợ. Nếu output không thấy quota, hãy kiểm container thật đang được cấp limit nào, cgroup v1/v2 và quyền/mount.
+Use only with supported Linux/HotSpot images. If the output shows no quota, check what limit the real container was granted, cgroup v1/v2, and permissions/mounts.
 
-### 14.3. Kiểm thêm từ cgroup
+### 14.3. Check Further from Cgroups
 
-Nếu image có `sh` và file cgroup v2 ở location phù hợp:
+If the image has `sh` and cgroup v2 files at the expected location:
 
 ~~~bash
 docker run --rm --cpus=1.5 \
@@ -730,22 +730,22 @@ docker run --rm --cpus=1.5 \
   -c 'cat /sys/fs/cgroup/cpu.max; cat /sys/fs/cgroup/cpu.stat'
 ~~~
 
-Ví dụ này cần image có `/bin/sh`. Với distroless image, dùng một môi trường debug/cách đọc metrics được platform cho phép; **không thay container production** chỉ để truy cập shell. Không tự cho rằng file ở root cgroup nếu runtime mount khác.
+This example requires an image with `/bin/sh`. For distroless images, use a debug environment/metrics reader permitted by the platform; **do not modify immutable production runtime images** just to get shell access. Do not assume files sit at the cgroup root if runtime mounts differ.
 
-### 14.4. Điều kiện so sánh công bằng
+### 14.4. Conditions for Fair Comparison
 
-Không dùng:
+Do not compare:
 
-- JDK 17 trên host và JDK 25 trong container;
-- container có quota nhưng lượt đối chứng trên host không có CPU affinity tương tự;
-- flags `ActiveProcessorCount` được bật ở một bên, tắt bên còn lại;
-- workloads khác hoặc image dependencies khác;
+- JDK 17 on host vs. JDK 25 inside container;
+- a quota-limited container vs. a host control run lacking equivalent CPU affinity;
+- `ActiveProcessorCount` flags enabled on one side and disabled on the other;
+- different workloads or different image dependencies;
 
-rồi kết luận chênh lệch do container CPU detection. Chốt **JDK build, image, flags, CPU quota, cgroup mode và khoảng đo**.
+and then conclude the difference is due to container CPU detection. Pin **JDK build, image, flags, CPU quota, cgroup mode, and measurement window**.
 
-## 15. Khi chương trình đã chạy: `jcmd` và VM diagnostics
+## 15. When the Program Is Already Running: `jcmd` and VM Diagnostics
 
-Trong một JVM đang hoạt động, khi attach được cho phép:
+In a running JVM, when attach is permitted:
 
 ~~~bash
 jcmd PID VM.info
@@ -753,11 +753,11 @@ jcmd PID VM.flags
 jcmd PID VM.command_line
 ~~~
 
-**Thay `PID` bằng process ID thật**. Lệnh `jcmd` đòi runtime/tool/permissions phù hợp và thường phải chạy từ cùng host hoặc context được phép. Với Kubernetes, jcmd có thể không có trong minimal runtime image; có thể dùng diagnostic tooling ở môi trường đã được quản lý thay vì sửa image production.
+**Replace `PID` with the real process ID**. `jcmd` requires matching runtime/tools/permissions and usually must run from the same host or authorized context. In Kubernetes, `jcmd` may be missing in minimal runtime images; diagnostic tooling in a managed environment can be used instead of altering production images.
 
 ### 15.1. `VM.info`
 
-Trên HotSpot/Linux có container awareness, `VM.info` có thể bao gồm phần tương đương:
+On Linux/HotSpot with container awareness, `VM.info` may include a section equivalent to:
 
 ~~~text
 container (cgroup) information:
@@ -767,399 +767,399 @@ container (cgroup) information:
     cpu_period: ...
 ~~~
 
-Đây là **định dạng minh họa**, không phải dump thực tế đã chạy từ pod. Các trường/tên field phụ thuộc JDK. Nó giúp kiểm runtime **sau khi startup**, đặc biệt khi service entrypoint có nhiều flags/env khác với lệnh test.
+This is an **illustrative format**, not an actual dump captured from a pod. Field names/fields depend on JDK. It helps inspect the runtime **after startup**, especially when a service entrypoint adds many flags/env vars differing from test commands.
 
 ### 15.2. `VM.flags`
 
-Giúp xác định các flag values JVM đang dùng, trong đó có những override được hỗ trợ. Nếu một script thêm `ActiveProcessorCount` qua `JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS`, giá trị runtime có thể khác dự tính ban đầu.
+Helps identify flag values the JVM is using, including supported overrides. If a script injects `ActiveProcessorCount` via `JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS`, runtime values may differ from initial expectations.
 
 ### 15.3. `VM.command_line`
 
-Giúp kiểm command line JVM thực được dùng, nhưng có thể chứa **path/tokens/parameters nhạy cảm** tùy deployment. Thu thập/log command line phải tuân thủ quy định bảo mật; đừng gửi nguyên output chứa credentials lên kênh không được phép.
+Helps verify the actual JVM command line used, though it may contain **sensitive paths/tokens/parameters** depending on deployment. Collecting/logging command lines must obey security policies; never send raw output containing credentials to unauthorized channels.
 
-### 15.4. Không thay đổi settings trong lúc incident nếu chưa có căn cứ
+### 15.4. Do Not Change Settings Mid-Incident Without Basis
 
-Mục tiêu của bài là **quan sát**, không phải chỉnh JVM giữa lúc production đang chịu tải. `jcmd VM.log` có khả năng cấu hình logging động ở JVM hỗ trợ, nhưng cần phân quyền và kiểm overhead. Ưu tiên startup flags hoặc chiến dịch đo có giới hạn, không bật trace dài hạn vô điều kiện.
+The goal of this article is **observation**, not modifying a JVM while production is under load. `jcmd VM.log` can configure dynamic logging on supported JVMs, yet requires authorization and overhead checks. Prefer startup flags or bounded measurement campaigns rather than leaving verbose tracing on unconditionally.
 
-## 16. Đối chiếu bốn nguồn chẩn đoán
+## 16. Cross-Checking Four Diagnostic Sources
 
-Lập một bảng cho **đúng process/container và cùng thời điểm**:
+Build a table for **the exact process/container at the same timestamp**:
 
-| Nguồn | Ví dụ giá trị | Kết luận cho phép |
+| Source | Example value | Permitted conclusion |
 | --- | --- | --- |
-| Kubernetes Pod spec | `limits.cpu=1500m` | Kubernetes dự định áp CPU limit 1,5 CPU |
-| Linux cgroup v2 `cpu.max` | `150000 100000` | Kernel quota ở cgroup đó tương đương 1,5 CPU |
-| HotSpot `-XshowSettings:system` | `Effective CPU Count: 2` | JVM suy ra/đang dùng count 2 cho ergonomics |
-| Java `availableProcessors()` | `2` | Application thấy JVM CPU count 2 |
-| `-Xlog:gc+init` | `Parallel Workers: 2` | G1 khởi tạo mức parallel workers này |
-| `cpu.stat` theo thời gian | `Δnr_throttled > 0` | Có tình trạng throttling trong khoảng đo tại cấp accounting liên quan |
+| Kubernetes Pod spec | `limits.cpu=1500m` | Kubernetes intends to apply a 1.5 CPU limit |
+| Linux cgroup v2 `cpu.max` | `150000 100000` | Kernel quota at that cgroup equals 1.5 CPUs |
+| HotSpot `-XshowSettings:system` | `Effective CPU Count: 2` | JVM derived/is using count 2 for ergonomics |
+| Java `availableProcessors()` | `2` | Application sees JVM CPU count 2 |
+| `-Xlog:gc+init` | `Parallel Workers: 2` | G1 initializes this many parallel workers |
+| `cpu.stat` over time | `Δnr_throttled > 0` | Throttling occurred during measurement interval at the relevant accounting level |
 
-Đây là các **giá trị giả định có logic nhất quán**, không phải quan sát trực tiếp của cùng một container đã triển khai.
+These are **logically consistent hypothetical values**, not direct observations of a single deployed container.
 
-### 16.1. Nếu chúng không khớp thì sao?
+### 16.1. What If They Do Not Match?
 
-Sự khác nhau **không tự chứng minh lỗi**:
+Differences **do not automatically prove a bug**:
 
-- Quota 1,5 CPU nhưng `availableProcessors` cần một số nguyên; có thể dùng 2 theo heuristic của một runtime.
-- Cpuset có 4 logical CPUs nhưng quota chỉ 1,5 CPU.
-- G1 có thể dùng ít hơn active count vì heap hoặc ergonomics.
-- CPU request 0,5 khác CPU limit 1,5.
-- `ActiveProcessorCount` được override nên `availableProcessors` không phản ánh cgroup detection ban đầu.
-- Thông tin được đọc ở **cgroup cha hoặc container khác**.
-- JDK update/version có algorithm tính active CPUs khác.
+- Quota is 1.5 CPUs yet `availableProcessors` needs an integer; 2 may be used per a runtime's heuristic.
+- Cpuset has 4 logical CPUs yet quota is only 1.5 CPUs.
+- G1 may use fewer than active count due to heap or ergonomics.
+- CPU request 0.5 differs from CPU limit 1.5.
+- `ActiveProcessorCount` was overridden so `availableProcessors` does not reflect initial cgroup detection.
+- Information was read from a **parent cgroup or a different container**.
+- JDK update/version has a different algorithm for computing active CPUs.
 
-Hãy tìm **nguồn chênh lệch cụ thể** trước khi đổi flags.
+Find the **exact source of discrepancy** before changing flags.
 
-## 17. CPU request/weight không tự là số CPU cứng
+## 17. CPU Request/Weight Is Not Automatically a Hard CPU Count
 
-Nhiều tài liệu cũ mô tả cách JVM dùng `cpu.shares`/`cpu.weight` để ước lượng active processor count. **Hành vi này đã thay đổi qua các JDK releases và backports**, đặc biệt trong các bản JDK hiện đại mà shares/weight không còn được diễn giải như một hard CPU limit cho active processor count theo cách cũ.
+Many older documents describe how the JVM used `cpu.shares`/`cpu.weight` to estimate active processor count. **This behavior changed across JDK releases and backports**, especially in modern JDKs where shares/weights are no longer interpreted as a hard CPU limit for active processor count in the old way.
 
-Vì vậy:
+Therefore:
 
-- Không giả định `cpu.shares / 1024` luôn bằng `availableProcessors`.
-- Không giả định `cpu.weight / 100` là số CPUs.
-- Không giả định Kubernetes CPU **request** quyết định số GC threads theo một công thức cố định.
-- Không lấy hướng dẫn dành cho Java 8 update cũ áp nguyên vào JDK 17/21/25.
-- Không dùng các cờ compatibility nội bộ hoặc đã bị loại bỏ để khôi phục heuristic cũ.
+- Do not assume `cpu.shares / 1024` always equals `availableProcessors`.
+- Do not assume `cpu.weight / 100` is the CPU count.
+- Do not assume Kubernetes CPU **requests** determine GC thread count via a fixed formula.
+- Do not copy guides written for old Java 8 updates straight onto JDK 17/21/25.
+- Do not use internal or removed compatibility flags to restore the old heuristic.
 
-### 17.1. Khi container chỉ có CPU request, không có CPU limit
+### 17.1. When a Container Has Only a CPU Request and No CPU Limit
 
-Pod có thể được cấu hình request, ví dụ `500m`, mà **không có hard quota**. Trong môi trường có CPU rảnh, nó có thể dùng hơn 0,5 CPU. Nếu JVM dựa vào cpuset/host count, `availableProcessors()` có thể lớn hơn 1.
+A Pod may be configured with a request, e.g., `500m`, and **no hard quota**. In an environment with idle CPU, it can use more than 0.5 CPU. If the JVM relies on cpuset/host count, `availableProcessors()` can exceed 1.
 
-Điều đó không tự là “JVM không tôn trọng request”. Request là **tín hiệu scheduling/resource sharing**, không mặc định là hard cap. Nếu business muốn JVM concurrency thấp hơn dù không có hard quota, cân nhắc `ActiveProcessorCount=N` với đầy đủ performance testing, không giả vờ kernel đã enforce quota.
+That does not mean "the JVM is disrespecting the request." A request is a **scheduling/resource-sharing signal**, not a hard cap by default. If the business wants lower JVM concurrency even without a hard quota, consider `ActiveProcessorCount=N` with thorough performance testing, without pretending the kernel enforced a quota.
 
-### 17.2. Khi một bản JDK cũ xử lý shares khác
+### 17.2. When an Old JDK Handles Shares Differently
 
-Đừng đối chiếu từ trí nhớ. Ghi rõ `java -version`, vendor, update/build, cgroup v1/v2 và startup flags, rồi đọc tài liệu/issue của đúng bản. Một số thay đổi được **backport** nên không thể suy behavior chỉ từ major Java version.
+Do not compare from memory. Record `java -version`, vendor, update/build, cgroup v1/v2, and startup flags, then consult documentation/issues for that exact release. Some changes were **backported**, so behavior cannot be inferred solely from the major Java version.
 
-## 18. Phân tích CPU throttling: log JVM chỉ là một nửa câu chuyện
+## 18. Analyzing CPU Throttling: JVM Logs Are Only Half the Story
 
-### 18.1. Vì sao `availableProcessors()` không nói được throttling?
+### 18.1. Why Can't `availableProcessors()` Reveal Throttling?
 
-`availableProcessors()` là một **số mô tả khả năng CPU/ergonomics tại thời điểm đọc**. Throttling là **hiện tượng theo thời gian**: cgroup đã dùng hết CPU time quota ở một khoảng nào đó và bị giới hạn.
+`availableProcessors()` is a **number describing CPU capability/ergonomics at read time**. Throttling is a **time-based phenomenon**: the cgroup exhausted its CPU time quota during some window and got restricted.
 
-Một tiến trình có thể báo `availableProcessors()=2` nhưng:
+A process can report `availableProcessors()=2` yet:
 
-- Không hề bị throttling vì workload nhẹ.
-- Bị throttling liên tục vì CPU quota thực thấp hơn workload yêu cầu.
-- Bị chậm vì tranh CPU host dù không có quota hard cap.
-- Bị chậm vì database/network chứ không phải CPU.
-- Bị giới hạn bởi cpuset/affinity khác với quota.
-- Có nhiều threads runnable hơn số CPUs khả dụng.
+- Experience zero throttling because the workload is light.
+- Experience continuous throttling because actual CPU quota is lower than workload demand.
+- Be slow due to host CPU contention despite having no hard quota cap.
+- Be slow due to database/network rather than CPU.
+- Be constrained by cpuset/affinity differing from quota.
+- Have more runnable threads than available CPUs.
 
-### 18.2. Cần time series
+### 18.2. Time Series Are Needed
 
-Ví dụ đọc cgroup v2 trước/sau một workload có tải:
+Example reading cgroup v2 before/after a loaded workload:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.stat
-# Chạy workload quan sát trong khoảng thời gian được kiểm soát
+# Run observed workload over a controlled interval
 cat /sys/fs/cgroup/cpu.stat
 ~~~
 
-So sánh `nr_throttled` và `throttled_usec` giữa hai mẫu. Không dùng một giá trị tích lũy từ lúc container start để suy rằng một request cụ thể bị chậm bao nhiêu. Khi có nhiều processes trong một cgroup, counters là của **cgroup**, không tách riêng Java process.
+Compare `nr_throttled` and `throttled_usec` between the two samples. Do not use a cumulative value since container start to infer how much a specific request was delayed. When multiple processes share one cgroup, counters belong to the **cgroup**, not isolated to the Java process.
 
-Với Prometheus/container monitoring, đối chiếu:
+With Prometheus/container monitoring, cross-check:
 
 - Total CPU seconds/usage rate.
-- CFS periods và throttled periods.
-- Throttled time rate theo metrics tương ứng.
-- CPU quota/limits/requests và node contention.
+- CFS periods and throttled periods.
+- Throttled time rate per corresponding metrics.
+- CPU quotas/limits/requests and node contention.
 - Application p95/p99 latency.
-- JVM GC pause/thread pool queues.
+- JVM GC pauses/thread pool queues.
 
-### 18.3. Throttling cao và GC
+### 18.3. High Throttling and GC
 
-Nếu `ParallelGCThreads` hoặc các thread pools quá lớn so với CPU quota, nhiều threads runnable tranh cùng quota; GC stop-the-world pause có thể dài hơn theo wall time. Tuy nhiên không nên **ngay lập tức** giảm GC threads hoặc tăng `ActiveProcessorCount`. Cần xác định:
+If `ParallelGCThreads` or thread pools are too large relative to CPU quota, many runnable threads contend for the same quota; GC stop-the-world pauses can lengthen in wall time. However, do not **immediately** lower GC threads or raise `ActiveProcessorCount`. Determine:
 
-1. JVM nhìn thấy số CPU nào?
-2. Có override không?
-3. G1 thực dùng bao nhiêu workers?
-4. Quota/cpuset từ cgroup là gì?
-5. Có throttling theo counters không?
-6. Heap pressure có tạo GC thường xuyên không?
-7. Application thread pool có quá lớn không?
+1. How many CPUs does the JVM see?
+2. Is there an override?
+3. How many workers does G1 actually use?
+4. What are the quota/cpuset from cgroups?
+5. Is throttling occurring per the counters?
+6. Is heap pressure triggering frequent GCs?
+7. Are application thread pools too large?
 
-**CPU starvation** có thể làm cả application và concurrent GC chậm; giải pháp có thể nằm ở **CPU limit/request, heap sizing, thread pool, GC tuning hoặc workload design**, tùy đo đạc.
+**CPU starvation** can slow down both the application and concurrent GC; the solution may lie in **CPU limits/requests, heap sizing, thread pools, GC tuning, or workload design**, depending on measurements.
 
-## 19. Kịch bản lỗi điển hình và cách xử lý
+## 19. Typical Failure Scenarios and How to Handle Them
 
-### Kịch bản A – Host 32 CPUs, pod limit 2 CPUs, JVM báo 32
+### Scenario A – Host 32 CPUs, Pod Limit 2 CPUs, JVM Reports 32
 
-**Khả năng:** HotSpot không đọc được quota; cgroups v2 không được JDK cũ hỗ trợ; `UseContainerSupport` bị tắt; cgroup mount/path không nhận diện; container không có quota như tưởng; hoặc output lấy nhầm từ host.
+**Possibilities:** HotSpot failed to read quota; cgroups v2 unsupported by old JDK; `UseContainerSupport` disabled; cgroup mount/path unrecognized; container lacks the expected quota; or output was captured from the host by mistake.
 
-Điều tra:
+Investigate:
 
-1. Xác minh `java -version` trong chính pod.
-2. Đọc Pod spec sau admission.
-3. Đọc `cpu.max` hoặc v1 quota/period từ đúng cgroup.
-4. Chạy `-XshowSettings:system` và `-Xlog:os+container=trace`.
-5. Kiểm `UseContainerSupport` và `ActiveProcessorCount`.
-6. Nếu runtime thiếu cgroups v2 support, nâng JDK tới bản được hỗ trợ/chứa backport phù hợp.
-7. Nếu cần xử lý tạm resource ergonomics, cân nhắc `ActiveProcessorCount=2` sau khi kiểm chứng, **không coi đây là sửa cgroup**.
+1. Verify `java -version` inside the exact pod.
+2. Read the Pod spec after admission.
+3. Read `cpu.max` or v1 quota/period from the exact cgroup.
+4. Run `-XshowSettings:system` and `-Xlog:os+container=trace`.
+5. Check `UseContainerSupport` and `ActiveProcessorCount`.
+6. If the runtime lacks cgroups v2 support, upgrade the JDK to a supported version/suitable backport.
+7. If temporary ergonomics control is needed, consider `ActiveProcessorCount=2` after verification, **without treating it as fixing cgroups**.
 
-### Kịch bản B – JVM báo 2 CPUs, pod vẫn bị throttled
+### Scenario B – JVM Reports 2 CPUs, Pod Still Gets Throttled
 
-**Khả năng:** CPU load cao hơn quota, quá nhiều runnable threads, GC/concurrent work cạnh tranh, hoặc quota từ ancestor/pod level tác động. `availableProcessors()=2` không đảm bảo pod sẽ không bị throttled.
+**Possibilities:** CPU load exceeds quota, too many runnable threads, GC/concurrent work contention, or ancestor/pod-level quota impacts. `availableProcessors()=2` does not guarantee the pod won't be throttled.
 
-Hướng xử lý: đo `cpu.stat` time series, request latency, GC workers, thread pools và node contention. Nếu workload thật cần nhiều CPU hơn, tối ưu hoặc cấp thêm CPU theo policy; không chỉ sửa log flags.
+Resolution: measure `cpu.stat` time series, request latency, GC workers, thread pools, and node contention. If the real workload needs more CPU, optimize or allocate more CPU per policy; do not merely tweak log flags.
 
-### Kịch bản C – Chạy Windows: `No metrics available`
+### Scenario C – Running on Windows: `No metrics available`
 
-**Không mặc định là lỗi.** `-XshowSettings:system`/`-Xlog:os+container` có phạm vi hỗ trợ theo OS/JDK; trên Windows test đã thấy không có container metrics và tag os+container bị cảnh báo. Dùng GC init log, Java APIs và hệ thống metrics của Windows/Windows Containers nếu có, thay vì cố đọc `/sys/fs/cgroup`.
+**Do not assume it's a bug.** `-XshowSettings:system`/`-Xlog:os+container` have OS/JDK support scopes; Windows tests showed no container metrics and a tag warning for `os+container`. Use GC init logs, Java APIs, and Windows/Windows Container metrics systems if applicable, instead of trying to read `/sys/fs/cgroup`.
 
-### Kịch bản D – Cgroup v2 `cpu.max = max 100000`
+### Scenario D – Cgroup v2 `cpu.max = max 100000`
 
-Ý nghĩa: **không có quota CPU bandwidth ở cấp cgroup đó**. Vẫn có thể có cpuset, node contention, CPU weights, ancestor constraints và application throttling ở cấp khác. Không suy “CPU vô hạn”. Kiểm các nguồn điều phối trước khi tự ghi đè `ActiveProcessorCount`.
+Meaning: **no CPU bandwidth quota at that cgroup level**. Cpuset, node contention, CPU weights, ancestor constraints, and application-level throttling may still apply. Do not infer "infinite CPU." Check orchestration sources before manually overriding `ActiveProcessorCount`.
 
-### Kịch bản E – CPU request 500m, JVM trả 8 CPUs
+### Scenario E – CPU Request 500m, JVM Returns 8 CPUs
 
-Nếu pod không có CPU limit, JVM trả 8 có thể hợp lý theo **cpuset/host/VM heuristics hiện hành**. CPU request 500m không phải limit 0,5 CPU. Nếu muốn giới hạn default pool sizes để phù hợp performance profile, đó là quyết định tuning **khác** với container quota.
+If the pod has no CPU limit, the JVM returning 8 can be valid under **current cpuset/host/VM heuristics**. A 500m CPU request is not a 0.5 CPU limit. If you want to cap default pool sizes to match a performance profile, that is a tuning decision **separate** from container quota.
 
-### Kịch bản F – Thấy `cpu.weight=100`, operator kết luận 100 CPU
+### Scenario F – Seeing `cpu.weight=100`, Operator Concludes 100 CPUs
 
-Sai. Weight là trọng số tương đối giữa các cgroups khi tranh chấp. Cần `cpu.max` hoặc cpuset và thông số CPU thực, không lấy weight làm số cores.
+Wrong. Weight is a relative weight among contending cgroups. You need `cpu.max` or cpuset and real CPU metrics, not treating weight as core count.
 
-### Kịch bản G – Pod đã được nâng CPU limit nhưng `availableProcessors()` không đổi
+### Scenario G – Pod's CPU Limit Was Raised, Yet `availableProcessors()` Didn't Change
 
-Khả năng: JVM tính count khi startup hoặc cache/ergonomics không tự cập nhật theo thay đổi cgroup; cũng có thể flags explicit đang override. **Không giả định mọi JVM thay ngay heap/worker counts khi cgroup quota thay đổi nóng**. Kiểm chính xác JDK version và test restart/quy trình rollout nếu policy yêu cầu.
+Possibilities: the JVM computed the count at startup or caches/ergonomics do not auto-refresh upon cgroup changes; or explicit flags are overriding. **Do not assume every JVM immediately changes heap/worker counts upon hot cgroup quota updates.** Check the exact JDK version and test restart/rollout procedures if policy requires.
 
-### Kịch bản H – Chẩn đoán thiếu vì image distroless
+### Scenario H – Missing Diagnostics Because of a Distroless Image
 
-Image không có `bash`/`jcmd`/`cat` không đồng nghĩa không có container support. Dùng startup logs, metrics từ orchestration/sidecar được phép hoặc debug container theo chính sách, nhưng **không sửa immutable runtime image** chỉ để một lệnh demo chạy.
+An image lacking `bash`/`jcmd`/`cat` does not mean it lacks container support. Use startup logs, authorized orchestration/sidecar metrics, or policy-approved debug containers, yet **do not alter immutable runtime images** just to run a demo command.
 
-## 20. CPU và memory detection là hai bài toán khác nhau
+## 20. CPU and Memory Detection Are Two Different Problems
 
-JVM container-aware còn có thể dùng cgroup **memory limits** để đặt ergonomics/heap size. Nhưng:
+A container-aware JVM can also use cgroup **memory limits** to set ergonomics/heap size. However:
 
-- CPU quota/limit không quyết định trực tiếp `-Xmx`.
-- `memory.max` của cgroup v2 là giới hạn bộ nhớ, không phải CPU quota.
-- `-Xmx` chỉ giới hạn Java heap; JVM còn metaspace, native memory, thread stacks, code cache, direct buffers.
-- Đặt `-Xmx` bằng 100% container memory limit có thể gây OOMKill do native overhead.
-- `UseContainerSupport` có thể ảnh hưởng cả CPU và memory detection, nên tắt nó có tác động rộng hơn việc “chỉnh số CPU”.
-- Khi chỉ điều tra CPU, đừng thay heap flags nếu không có dữ liệu memory pressure.
+- CPU quota/limit does not directly determine `-Xmx`.
+- Cgroup v2's `memory.max` is a memory limit, not a CPU quota.
+- `-Xmx` limits only Java heap; the JVM also has metaspace, native memory, thread stacks, code cache, and direct buffers.
+- Setting `-Xmx` to 100% of the container memory limit can cause OOMKill due to native overhead.
+- `UseContainerSupport` can affect both CPU and memory detection, so disabling it has broader impact than "tweaking CPU count."
+- When investigating CPU only, do not alter heap flags without memory pressure data.
 
-Ví dụ chương trình phần 13 đặt `-Xmx128m` chỉ để kiểm **heap cap** dưới một số byte rõ ràng; nó không lấy mẫu memory limit của cgroup. Vì vậy `max-heap-at-most-128MiB=true` **không** chứng minh một container Linux được cấp 128 MiB RAM.
+The example program in section 13 sets `-Xmx128m` solely to verify a **heap cap** under an explicit byte bound; it does not sample cgroup memory limits. Thus `max-heap-at-most-128MiB=true` **does not** prove a Linux container was allocated 128 MiB of RAM.
 
-## 21. Xây quy trình kiểm thử tái lập được trong CI hoặc staging
+## 21. Building a Reproducible Verification Workflow in CI or Staging
 
-Một quy trình tốt để kiểm JVM container awareness:
+A solid procedure to test JVM container awareness:
 
 ~~~text
-1. Chọn đúng Linux JDK image và ghi version/vendor/build.
-2. Ghi Docker/Kubernetes CPU request/limit, cpuset và policy.
-3. Khởi chạy JVM không có ActiveProcessorCount override.
-4. Thu -XshowSettings:system vào startup diagnostics.
-5. Thu -Xlog:os+container=trace ngắn hạn khi cần phân tích sâu.
-6. Thu -Xlog:gc+init=info để biết workers/CPU count JVM dùng.
-7. Đọc cgroup v1/v2 CPU quota, cpuset và cpu.stat đúng process.
-8. Chạy workload có tải, đo usage/throttling theo thời gian.
-9. So JVM availableProcessors, CPU limit và request latency.
-10. Nếu có mismatch, chẩn đoán JDK/cgroup/override trước khi tuning.
-11. Thử ActiveProcessorCount chỉ như một biến độc lập có chủ đích.
-12. Lưu kết quả, không log credentials hay dữ liệu vận hành nhạy cảm.
+1. Select the exact Linux JDK image and record version/vendor/build.
+2. Record Docker/Kubernetes CPU request/limit, cpuset, and policy.
+3. Launch the JVM without an ActiveProcessorCount override.
+4. Capture -XshowSettings:system in startup diagnostics.
+5. Capture -Xlog:os+container=trace short-term when deep analysis is needed.
+6. Capture -Xlog:gc+init=info to see workers/CPU count used by the JVM.
+7. Read cgroup v1/v2 CPU quota, cpuset, and cpu.stat for the exact process.
+8. Run a loaded workload, measuring usage/throttling over time.
+9. Compare JVM availableProcessors, CPU limit, and request latency.
+10. If mismatched, diagnose JDK/cgroup/override before tuning.
+11. Test ActiveProcessorCount only as an intentional independent variable.
+12. Save results; do not log credentials or sensitive operational data.
 ~~~
 
-### 21.1. Ma trận thử đề nghị
+### 21.1. Suggested Test Matrix
 
-| Trường hợp | Cgroup condition | Điều muốn xem |
+| Case | Cgroup condition | What to observe |
 | --- | --- | --- |
-| A – Không hard quota | `cpu.max = max ...` hoặc v1 quota `-1` | JVM dựa vào cpuset/OS/heuristics thế nào |
-| B – Quota 1 CPU | `100000 100000` | JVM effective count và GC worker defaults |
-| C – Quota 1,5 CPU | `150000 100000` | Quy tắc làm tròn/active count của JDK cụ thể |
-| D – Cpuset hẹp | Có thể chỉ có 2 logical CPU IDs | JVM và OS phản ánh affinity thế nào |
-| E – Weight khác | Quota/cpuset không đổi, weight khác | Thông tin weight không đồng nghĩa hard limit |
-| F – Manual override | `ActiveProcessorCount=2` | JVM APIs/GC flags thay dù kernel quota giữ nguyên |
-| G – cgroup v1/v2 | Cùng quota danh nghĩa, kernel/provider khác | Detection và log formats có khớp không |
-| H – CPU load cao | Cgroup có quota rõ ràng | Throttling tăng thế nào theo khoảng thời gian |
+| A – No hard quota | `cpu.max = max ...` or v1 quota `-1` | How the JVM relies on cpuset/OS/heuristics |
+| B – 1 CPU quota | `100000 100000` | JVM effective count and GC worker defaults |
+| C – 1.5 CPU quota | `150000 100000` | Rounding/active count rules of the specific JDK |
+| D – Narrow cpuset | Perhaps only 2 logical CPU IDs | How JVM and OS reflect affinity |
+| E – Different weight | Quota/cpuset unchanged, weight changed | Weight info does not mean hard limit |
+| F – Manual override | `ActiveProcessorCount=2` | JVM APIs/GC flags change while kernel quota stays fixed |
+| G – cgroup v1/v2 | Same nominal quota, different kernel/provider | Whether detection and log formats match |
+| H – High CPU load | Cgroup with explicit quota | How throttling increases over the time interval |
 
-**Không cần** tạo các Pod thật trong môi trường production để làm bài học. Chạy CI/staging với quyền được phép; không ép CPU stress lên shared nodes hoặc customer workloads.
+**You do not need** to spin up real Pods in production for this lesson. Run in CI/staging with proper permissions; do not impose CPU stress onto shared nodes or customer workloads.
 
-### 21.2. Vì sao phải kiểm sau khi nâng JDK?
+### 21.2. Why Re-Test After Upgrading the JDK?
 
-Ergonomics và container support đã thay đổi giữa JDK releases. Khi nâng JDK 17 → JDK mới hơn, những thứ có thể thay:
+Ergonomics and container support changed across JDK releases. When upgrading from JDK 17 → newer JDKs, things that can change include:
 
-- Cách đọc cgroups v1/v2.
-- Quy tắc tính active CPU count từ quota/cpuset.
-- Cách xem shares/weights và số processors khi không có quota.
-- Mặc định GC/thread pool sizing.
+- How cgroups v1/v2 are read.
+- Rules for computing active CPU count from quota/cpuset.
+- How shares/weights and processor counts without quotas are handled.
+- Default GC/thread pool sizing.
 - Log lines/diagnostic fields.
-- JVM option availability theo OS.
+- JVM option availability per OS.
 
-Bài học bền vững không ghi cứng “Java N luôn lấy request.cpu chia 1000” hoặc “JDK nào cũng in một mẫu log như nhau”. Hãy coi **command + cgroup evidence + runtime metrics** là nguồn sự thật.
+Sustainable lessons do not hardcode "Java N always takes `requests.cpu` divided by 1000" or "every JDK prints an identical log template." Treat **commands + cgroup evidence + runtime metrics** as the source of truth.
 
-## 22. Những nhầm lẫn phổ biến cần loại bỏ
+## 22. Common Misconceptions to Eliminate
 
-| Nhận định sai | Lý do sai | Cách kiểm đúng |
+| Misconception | Why it is wrong | Proper check |
 | --- | --- | --- |
-| “`UseContainerSupport=true` nghĩa JVM đang ở container” | Flag chỉ cho phép detection | Xem provider/cgroup/Pod spec |
-| “`-Xlog:os+container=trace` chạy mọi OS” | Tag/feature Linux-specific theo VM build | Kiểm `-Xlog:help`, chạy trong Linux HotSpot |
-| “`No metrics available` nghĩa không có quota” | Có thể OS/JDK không hỗ trợ metrics | Kiểm kernel/runtime và đúng JDK update |
-| “`availableProcessors=2` nghĩa 2 cores độc quyền” | Số JVM dùng cho heuristics | Đối chiếu quota/cpuset/scheduler |
-| “`ActiveProcessorCount=2` đặt cgroup CPU limit=2” | Cờ chỉ override JVM count | Xem `cpu.max`/limits |
-| “CPU request 500m là hard cap 0,5 core” | Request khác limit | Kiểm Pod requests/limits |
-| “`cpu.weight=100` là 100 CPUs” | Weight là relative priority | Kiểm quota/cpuset |
-| “`cpu.max = max 100000` nghĩa infinite hardware” | Chỉ không quota ở cgroup đó | Kiểm ancestor/cpuset/contending pods |
-| “Cpuset 0-3 tức quota 4 CPUs” | Cpuset là tập CPUs được chạy | Đọc cả `cpu.max` |
-| “Quota 150000/100000 phải in 1.5 processors” | JVM CPU count là nguyên | Xem actual JDK heuristics |
-| “GC parallel workers luôn bằng available CPUs” | GC ergonomics/explicit flags khác | Xem GC init flags và worker logs |
-| “`ParallelGCThreads=8` nghĩa 8 CPU thực” | Thread runnable khác CPU quota | Đo throttling/CPU time |
-| “Thấy host CPU 28 nên pod có 28 CPU” | Host và container khác | Kiểm inside container |
-| “Một lần `cpu.stat` đủ biết incident” | Counters tích lũy | Đo delta theo thời gian |
-| “v1 `throttled_time` và v2 `throttled_usec` cùng unit” | Một cái thường ns, một cái µs | Đọc docs cgroup version |
-| “Chỉ cần nâng JDK thì CPU throttling biến mất” | Quota/CPU contention vẫn tồn tại | Đo workloads và resources |
-| “Không có `sh` trong image nghĩa không có cgroup” | Image tối giản thiếu tools | Dùng orchestration diagnostics |
-| “Tắt `UseContainerSupport` giúp JVM tối ưu hơn trong pod” | Có thể dùng host ergonomics quá lớn | Đo và giữ detection phù hợp |
-| “JDK 10 hỗ trợ cgroup v2 đầy đủ như JDK 25” | Support được bổ sung/backport sau này | Kiểm update/release |
-| “GC log CPU available chính là quota” | Có thể bị `ActiveProcessorCount` override | Kiểm flags và cgroup |
-| “Không throttling nhưng request chậm thì chắc CPU không liên quan” | CPU contention/affinity có thể vẫn ảnh hưởng | Đo OS scheduler/CPU usage và app profiling |
-| “Kết quả Windows chứng minh Linux container behavior” | Windows không cung cấp cùng cgroup tags | Chạy Linux integration test |
-| “Một CPU count đủ xác minh container awareness” | Cần nhiều nguồn bằng chứng | Pod spec + cgroup + JVM + metrics |
+| "`UseContainerSupport=true` means the JVM is in a container" | Flag only permits detection | Check provider/cgroup/Pod spec |
+| "`-Xlog:os+container=trace` runs on all OSes" | Linux-specific tag/feature per VM build | Check `-Xlog:help`, run in Linux HotSpot |
+| "`No metrics available` means no quota" | OS/JDK may not support metrics | Check kernel/runtime and exact JDK update |
+| "`availableProcessors=2` means 2 dedicated cores" | Count JVM uses for heuristics | Cross-check quota/cpuset/scheduler |
+| "`ActiveProcessorCount=2` sets cgroup CPU limit=2" | Flag only overrides JVM count | Inspect `cpu.max`/limits |
+| "CPU request 500m is a 0.5 core hard cap" | Request differs from limit | Check Pod requests/limits |
+| "`cpu.weight=100` is 100 CPUs" | Weight is relative priority | Check quota/cpuset |
+| "`cpu.max = max 100000` means infinite hardware" | Only no quota at that cgroup | Check ancestors/cpuset/contending pods |
+| "Cpuset 0-3 means a 4-CPU quota" | Cpuset is set of runnable CPUs | Also read `cpu.max` |
+| "Quota 150000/100000 must print 1.5 processors" | JVM CPU count is integer | Inspect actual JDK heuristics |
+| "GC parallel workers always equal available CPUs" | GC ergonomics/explicit flags differ | Check GC init flags and worker logs |
+| "`ParallelGCThreads=8` means 8 real CPUs" | Runnable threads differ from CPU quota | Measure throttling/CPU time |
+| "Seeing 28 host CPUs means the pod has 28 CPUs" | Host and container differ | Inspect inside container |
+| "One `cpu.stat` read suffices for an incident" | Counters are cumulative | Measure delta over time |
+| "v1 `throttled_time` and v2 `throttled_usec` share units" | One is typically ns, one is µs | Read cgroup version docs |
+| "Just upgrading the JDK eliminates CPU throttling" | Quota/CPU contention still exists | Measure workloads and resources |
+| "No `sh` in the image means no cgroups" | Minimal image lacks tools | Use orchestration diagnostics |
+| "Disabling `UseContainerSupport` optimizes the JVM in pods" | May adopt overly large host ergonomics | Measure and keep suitable detection |
+| "JDK 10 supports cgroup v2 fully like JDK 25" | Support was added/backported later | Check updates/releases |
+| "GC log CPU available is the quota" | May be overridden by `ActiveProcessorCount` | Check flags and cgroups |
+| "No throttling yet slow requests means CPU isn't involved" | CPU contention/affinity can still affect | Measure OS scheduler/CPU usage and app profiling |
+| "Windows results prove Linux container behavior" | Windows lacks the same cgroup tags | Run Linux integration tests |
+| "One CPU count suffices to verify container awareness" | Multiple sources of evidence required | Pod spec + cgroup + JVM + metrics |
 
-## 23. Câu hỏi tự kiểm tra có đáp án
+## 23. Self-Check Questions with Answers
 
-**Câu 1.** Java version nào đánh dấu cải tiến container resource detection `UseContainerSupport` trong HotSpot?
+**Question 1.** Which Java version marked the `UseContainerSupport` container resource detection improvement in HotSpot?
 
-**Đáp án:** **Java 10** (JDK-8146115) là mốc liên quan trong bài; cơ chế tiếp tục được cập nhật trên JDK hiện đại.
+**Answer:** **Java 10** (JDK-8146115) is the relevant milestone in this article; the mechanism continues to be updated in modern JDKs.
 
-**Câu 2.** Lệnh nào được Oracle gợi ý cho log container chi tiết trên HotSpot/Linux?
+**Question 2.** Which command is suggested by Oracle for detailed container logs on HotSpot/Linux?
 
-**Đáp án:** `java -Xlog:os+container=trace -version`.
+**Answer:** `java -Xlog:os+container=trace -version`.
 
-**Câu 3.** Có thể dùng `-Xlog:os+container=trace` trên Windows JDK như một yêu cầu bắt buộc không?
+**Question 3.** Can `-Xlog:os+container=trace` be required on a Windows JDK?
 
-**Đáp án:** Không. Tag có thể không tồn tại; trên Windows JDK thử nghiệm đã xuất cảnh báo không tìm thấy tag set.
+**Answer:** No. The tag may not exist; on the tested Windows JDK it emitted a warning that no tag set matched.
 
-**Câu 4.** Lệnh nào cho bảng Operating System Metrics của JVM?
+**Question 4.** Which command prints the JVM's Operating System Metrics table?
 
-**Đáp án:** `java -XshowSettings:system -version`, khi VM/platform có hỗ trợ metrics thích hợp.
+**Answer:** `java -XshowSettings:system -version`, when the VM/platform supports appropriate metrics.
 
-**Câu 5.** `No metrics available for this platform` có chứng minh container không có CPU quota không?
+**Question 5.** Does `No metrics available for this platform` prove the container has no CPU quota?
 
-**Đáp án:** Không. Có thể JDK/OS/cgroups version không hỗ trợ, hoặc mount/permission không cho đọc; phải kiểm nguồn khác.
+**Answer:** No. The JDK/OS/cgroups version might not support it, or mounts/permissions prevent reading; check other sources.
 
-**Câu 6.** `cpu.max = 200000 100000` tương đương bao nhiêu CPU bandwidth?
+**Question 6.** How much CPU bandwidth does `cpu.max = 200000 100000` equal?
 
-**Đáp án:** Khoảng **2 CPU** (200000/100000), không phải hai CPU vật lý được dành riêng.
+**Answer:** About **2 CPUs** (200000/100000), not two dedicated physical CPUs.
 
-**Câu 7.** `cpu.max = max 100000` nghĩa gì?
+**Question 7.** What does `cpu.max = max 100000` mean?
 
-**Đáp án:** Không có hard bandwidth quota ở cấp cgroup đó; vẫn có thể có giới hạn khác.
+**Answer:** No hard bandwidth quota at that cgroup level; other limits may still exist.
 
-**Câu 8.** `cpu.max = 150000 100000`, JVM bắt buộc `availableProcessors()=1.5`?
+**Question 8.** With `cpu.max = 150000 100000`, must the JVM return `availableProcessors()=1.5`?
 
-**Đáp án:** Không. API trả một số nguyên; quy tắc quy đổi thuộc JDK/runtime cụ thể.
+**Answer:** No. The API returns an integer; conversion rules belong to the specific JDK/runtime.
 
-**Câu 9.** `cpu.weight` có phải absolute CPU limit không?
+**Question 9.** Is `cpu.weight` an absolute CPU limit?
 
-**Đáp án:** Không. Đây là relative weight chia CPU khi tranh chấp.
+**Answer:** No. It is a relative weight dividing CPU under contention.
 
-**Câu 10.** Kubernetes `requests.cpu: 500m` có phải limit 500m không?
+**Question 10.** Is Kubernetes `requests.cpu: 500m` a 500m limit?
 
-**Đáp án:** Không; chỉ là request. Limit phải xem `limits.cpu`/cgroup và admission policy.
+**Answer:** No; it is only a request. Limits must be checked in `limits.cpu`/cgroups and admission policies.
 
-**Câu 11.** `cpuset.cpus.effective=0-3` nói gì?
+**Question 11.** What does `cpuset.cpus.effective=0-3` say?
 
-**Đáp án:** Task được phép chạy trên bốn logical CPU IDs. Nó không xác định CPU time quota.
+**Answer:** Tasks are allowed to run on four logical CPU IDs. It does not define CPU time quota.
 
-**Câu 12.** Chỉ nhìn `Runtime.availableProcessors()=2` có thể chứng minh Docker limit=2 không?
+**Question 12.** Can looking only at `Runtime.availableProcessors()=2` prove Docker limit=2?
 
-**Đáp án:** Không. Có thể do `ActiveProcessorCount`, affinity hoặc JVM heuristics.
+**Answer:** No. It could be due to `ActiveProcessorCount`, affinity, or JVM heuristics.
 
-**Câu 13.** `-XX:ActiveProcessorCount=2` có sửa Linux `cpu.max` không?
+**Question 13.** Does `-XX:ActiveProcessorCount=2` edit Linux `cpu.max`?
 
-**Đáp án:** Không; đó là JVM-only override cho CPU count/ergonomics.
+**Answer:** No; it is a JVM-only override for CPU count/ergonomics.
 
-**Câu 14.** Trong Java demo có `parallel-gc-threads=2` vì sao?
+**Question 14.** Why did the Java demo output `parallel-gc-threads=2`?
 
-**Đáp án:** Vì lệnh chạy **đặt tường minh** `-XX:ParallelGCThreads=2`.
+**Answer:** Because the run command **explicitly set** `-XX:ParallelGCThreads=2`.
 
-**Câu 15.** `Runtime.maxMemory()` có tự cho biết CPU quota không?
+**Question 15.** Does `Runtime.maxMemory()` indicate CPU quota on its own?
 
-**Đáp án:** Không. Đó là thông tin Java heap, không liên quan trực tiếp quota CPU.
+**Answer:** No. That is Java heap information, unrelated directly to CPU quota.
 
-**Câu 16.** Cgroup v2 dùng file nào theo dõi CPU throttling?
+**Question 16.** Which file does cgroup v2 use to monitor CPU throttling?
 
-**Đáp án:** `cpu.stat`, xem `nr_throttled` và `throttled_usec` cùng các trường liên quan khi có.
+**Answer:** `cpu.stat`, checking `nr_throttled` and `throttled_usec` plus related fields when present.
 
-**Câu 17.** Vì sao đọc `cpu.stat` hai lần tốt hơn một lần?
+**Question 17.** Why is reading `cpu.stat` twice better than once?
 
-**Đáp án:** Để tính delta trong một khoảng workload; counters là tích lũy, không mô tả riêng request hiện tại.
+**Answer:** To compute deltas over a workload interval; counters are cumulative and do not describe a current request alone.
 
-**Câu 18.** Cgroup v1 `throttled_time` và cgroup v2 `throttled_usec` có cùng unit không?
+**Question 18.** Do cgroup v1 `throttled_time` and cgroup v2 `throttled_usec` use the same unit?
 
-**Đáp án:** Không. v1 thường báo nanoseconds; v2 báo microseconds.
+**Answer:** No. v1 usually reports nanoseconds; v2 reports microseconds.
 
-**Câu 19.** Nếu Windows không có `UseContainerSupport` option, `ActiveProcessorCount` còn dùng được không?
+**Question 19.** If Windows lacks the `UseContainerSupport` option, can `ActiveProcessorCount` still be used?
 
-**Đáp án:** Có thể có; trong JDK Windows đã kiểm thử, `ActiveProcessorCount` tồn tại và chương trình nhận giá trị 2. Chỉ cần không suy Linux container support từ đó.
+**Answer:** Potentially yes; in the tested Windows JDK, `ActiveProcessorCount` existed and the program received 2. Just do not infer Linux container support from it.
 
-**Câu 20.** Khi nào cần `jcmd PID VM.info`?
+**Question 20.** When is `jcmd PID VM.info` useful?
 
-**Đáp án:** Khi cần xem thông tin JVM đang chạy, bao gồm container section nếu platform/JDK hỗ trợ; dùng đúng quyền và lưu ý thông tin nhạy cảm.
+**Answer:** When inspecting a running JVM, including its container section if supported by platform/JDK; use proper permissions and mind sensitive data.
 
-**Câu 21.** Vì sao một pod vẫn bị CPU throttling dù JVM báo đúng 2 CPUs?
+**Question 21.** Why does a pod still suffer CPU throttling even though the JVM accurately reports 2 CPUs?
 
-**Đáp án:** Workload/GC/concurrency có thể cần nhiều hơn quota, hoặc có ancestor constraints; CPU count đúng không bảo đảm đủ CPU time.
+**Answer:** Workload/GC/concurrency may demand more than the quota, or ancestor constraints apply; an accurate CPU count does not guarantee sufficient CPU time.
 
-**Câu 22.** Khi chỉ có CPU request mà không có limit, JVM báo host/cpuset count có tự sai không?
+**Question 22.** When only a CPU request exists without a limit, is a JVM reporting host/cpuset count automatically broken?
 
-**Đáp án:** Không nhất thiết. Request không phải hard cap; phải xét policy/runtime/algorithm của JDK.
+**Answer:** Not necessarily. Request is not a hard cap; consider policy/runtime/JDK algorithm.
 
-**Câu 23.** JDK 10 có thể nhận cgroups v2 y hệt JDK 17+ không?
+**Question 23.** Can JDK 10 detect cgroups v2 identically to JDK 17+?
 
-**Đáp án:** Không. Hỗ trợ v2 được bổ sung về sau và backport theo những bản update cụ thể.
+**Answer:** No. v2 support was added later and backported in specific update releases.
 
-**Câu 24.** Cần những nguồn nào trước khi kết luận JVM đã hiểu đúng CPU limit?
+**Question 24.** Which sources are needed before concluding the JVM understood the CPU limit properly?
 
-**Đáp án:** **Pod/container config**, **cgroup v1/v2 thực tế**, **JVM diagnostics** và **usage/throttling metrics theo thời gian**, cùng JDK version/flags.
+**Answer:** **Pod/container config**, **actual cgroup v1/v2**, **JVM diagnostics**, and **usage/throttling metrics over time**, plus JDK version/flags.
 
-## 24. Checklist vận hành ngắn gọn
+## 24. Concise Operational Checklist
 
-Trước khi báo cáo “JVM nhận sai CPU container”, xác minh:
+Before reporting "the JVM detected the wrong container CPU," verify:
 
-1. **Đúng Java process/container/pod/namespace** chưa?
-2. **JDK vendor/version/update và OS** đang là gì?
-3. **JVM có hỗ trợ Linux container metrics/cgroup v2** không?
-4. **`UseContainerSupport`** có khả dụng/đang bật trên HotSpot/Linux không?
-5. **`ActiveProcessorCount`** có bị override qua args, env hoặc launcher không?
-6. **CPU request và CPU limit thực** sau admission là bao nhiêu?
-7. **Cgroup v1 hay v2**, path/mount đã xác định đúng chưa?
-8. **Quota/period** hữu hạn hay unlimited?
-9. **Cpuset/affinity** effective cho tiến trình là gì?
-10. **Shares/weight** đang là relative priority hay bạn nhầm nó thành hard limit?
-11. **`-XshowSettings:system`** có provider và CPU fields hợp lệ không?
-12. **`-Xlog:os+container=trace`** có tag hỗ trợ và nội dung phát hiện cgroup không?
-13. **`-Xlog:gc+init=info`** báo CPU available/GC workers bao nhiêu?
-14. **`Runtime.availableProcessors()`** có khớp JVM flags không?
-15. **Có số liệu `cpu.stat` delta/throttling** trong khoảng phát sinh chậm không?
-16. **Có giới hạn cgroup parent/pod level** mà file con không mô tả hết không?
-17. **Node CPU contention** có xảy ra không?
-18. **GC/JIT/ForkJoin/executor thread pools** có quá mức CPU budget không?
-19. **Có logging overhead/retention/security** khi bật trace không?
-20. **Có test lại với JVM mặc định không override trước khi tuning** không?
-21. **Có so sánh cùng JDK image, workload, quota và môi trường** không?
-22. **Có ghi rõ phần nào là output đã chạy, phần nào là ví dụ minh họa** không?
-23. **Có plan nâng JDK cũ lên bản đang được hỗ trợ** thay vì dựa flags lỗi thời không?
-24. **Sau khi sửa cấu hình, có xác minh cả JVM count, cgroup limit, throttling và application latency** không?
+1. **Exact Java process/container/pod/namespace**?
+2. **JDK vendor/version/update and OS**?
+3. **Does the JVM support Linux container metrics/cgroup v2**?
+4. **Is `UseContainerSupport` available/enabled on HotSpot/Linux**?
+5. **Is `ActiveProcessorCount` overridden via args, env, or launcher**?
+6. **What are the real CPU request and CPU limit after admission**?
+7. **Cgroup v1 or v2**, and are paths/mounts resolved accurately?
+8. **Is quota/period** finite or unlimited?
+9. **What is the effective cpuset/affinity** for the process?
+10. **Are shares/weight** relative priority or are you mistaking them for a hard limit?
+11. **Does `-XshowSettings:system`** show valid provider and CPU fields?
+12. **Does `-Xlog:os+container=trace`** have the supported tag and cgroup detection details?
+13. **What do `-Xlog:gc+init=info`** report for available CPUs/GC workers?
+14. **Does `Runtime.availableProcessors()`** match JVM flags?
+15. **Is there `cpu.stat` delta/throttling data** during the slowdown window?
+16. **Are there parent/pod-level cgroup limits** not shown in child files alone?
+17. **Is node CPU contention** occurring?
+18. **Are GC/JIT/ForkJoin/executor thread pools** exceeding the CPU budget?
+19. **Have logging overhead/retention/security** been considered when enabling trace?
+20. **Did you re-test with default JVM without overrides before tuning**?
+21. **Did you compare the same JDK image, workload, quota, and environment**?
+22. **Did you clearly distinguish executed output from illustrative examples**?
+23. **Is there a plan to upgrade old JDKs to a supported release** instead of relying on obsolete flags?
+24. **After config changes, did you verify JVM count, cgroup limit, throttling, and application latency**?
 
-## 25. Nguồn tham khảo chính thức còn áp dụng
+## 25. Official References That Still Apply
 
-1. [Oracle Java SE 10 – java launcher](https://docs.oracle.com/javase/10/tools/java.htm): tài liệu gốc về `UseContainerSupport` và `ActiveProcessorCount` tại mốc Java 10.
-2. [Oracle Java SE 17 – java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): các tùy chọn JVM và unified logging liên quan.
-3. [Oracle Java SE 25 – java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:-UseContainerSupport` Linux-only, `-Xlog:os+container=trace` và `-XX:ActiveProcessorCount` vẫn áp dụng.
-4. [OpenJDK – JDK-8146115](https://bugs.openjdk.org/browse/JDK-8146115): container detection/resource configuration và nguồn gốc Java 10.
-5. [OpenJDK – JDK-8230305](https://bugs.openjdk.org/browse/JDK-8230305): hỗ trợ cgroups v2 được bổ sung cho HotSpot.
-6. [OpenJDK – JDK-8281571](https://bugs.openjdk.org/browse/JDK-8281571): thay đổi liên quan cách JVM xử lý CPU shares/cgroups và active processor count.
-7. [Kubernetes – Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU requests/limits và enforcement.
-8. [Kubernetes – About cgroup v2](https://kubernetes.io/docs/concepts/architecture/cgroups/): lưu ý cgroups v2, JDK versions tương thích và kernel requirements.
+1. [Oracle Java SE 10 – java launcher](https://docs.oracle.com/javase/10/tools/java.htm): original docs on `UseContainerSupport` and `ActiveProcessorCount` at the Java 10 milestone.
+2. [Oracle Java SE 17 – java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): related JVM options and unified logging.
+3. [Oracle Java SE 25 – java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:-UseContainerSupport` Linux-only, `-Xlog:os+container=trace`, and `-XX:ActiveProcessorCount` still apply.
+4. [OpenJDK – JDK-8146115](https://bugs.openjdk.org/browse/JDK-8146115): container detection/resource configuration and Java 10 origin.
+5. [OpenJDK – JDK-8230305](https://bugs.openjdk.org/browse/JDK-8230305): cgroups v2 support added to HotSpot.
+6. [OpenJDK – JDK-8281571](https://bugs.openjdk.org/browse/JDK-8281571): changes regarding how the JVM handles CPU shares/cgroups and active processor count.
+7. [Kubernetes – Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU requests/limits and enforcement.
+8. [Kubernetes – About cgroup v2](https://kubernetes.io/docs/concepts/architecture/cgroups/): notes on cgroups v2, compatible JDK versions, and kernel requirements.
 9. [Linux Kernel – Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `cpu.max`, `cpu.stat`, `cpu.weight`, `cpuset.cpus.effective`.
-10. [Linux Kernel – CFS Bandwidth Control](https://docs.kernel.org/scheduler/sched-bwc.html): nguyên tắc quota/period, bandwidth và throttling trong Linux.
-11. [Red Hat – Java 17: What's new in OpenJDK's container awareness](https://developers.redhat.com/articles/2022/04/19/java-17-whats-new-openjdks-container-awareness): ví dụ `-XshowSettings:system`/`VM.info`, cgroups v1/v2 và container-aware MXBeans.
-12. [Red Hat – How to use Java container awareness in OpenShift 4](https://developers.redhat.com/articles/2024/03/14/how-use-java-container-awareness-openshift-4): đối chiếu output container-aware và output host như `lscpu`.
-13. [Java SE 17 – Runtime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html): `availableProcessors()` và `maxMemory()`.
+10. [Linux Kernel – CFS Bandwidth Control](https://docs.kernel.org/scheduler/sched-bwc.html): quota/period, bandwidth, and throttling principles in Linux.
+11. [Red Hat – Java 17: What's new in OpenJDK's container awareness](https://developers.redhat.com/articles/2022/04/19/java-17-whats-new-openjdks-container-awareness): `-XshowSettings:system`/`VM.info` examples, cgroups v1/v2, and container-aware MXBeans.
+12. [Red Hat – How to use Java container awareness in OpenShift 4](https://developers.redhat.com/articles/2024/03/14/how-use-java-container-awareness-openshift-4): comparing container-aware output with host outputs such as `lscpu`.
+13. [Java SE 17 – Runtime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html): `availableProcessors()` and `maxMemory()`.
 14. [Java SE 17 – OperatingSystemMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/OperatingSystemMXBean.html): `getAvailableProcessors()`.
-15. [Java SE 17 – HotSpotDiagnosticMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/HotSpotDiagnosticMXBean.html): cách đọc các VM options có hỗ trợ.
+15. [Java SE 17 – HotSpotDiagnosticMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/HotSpotDiagnosticMXBean.html): how to read supported VM options.
 16. [Oracle Java SE 17 – jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `VM.info`, `VM.flags`, `VM.command_line`.
 
-**Tóm tắt cuối:** Khả năng hiểu giới hạn CPU Docker/Linux container của HotSpot được cải tiến từ Java 10 và tiếp tục phát triển trên các JDK hiện đại. Để **quan sát** thay vì suy đoán, hãy dùng **`-XshowSettings:system`** và **`-Xlog:os+container=trace` trên Linux/HotSpot hỗ trợ**, rồi đối chiếu **`cpu.max`/`cpu.stat`/cpuset**, **`Runtime.availableProcessors()`**, **`-Xlog:gc+init=info`**, JDK flags và **Kubernetes requests/limits**. Phân biệt quota với weight, số CPU JVM nhìn thấy với CPU scheduler thực sự cấp, và CPU count với throttling theo thời gian. **`ActiveProcessorCount` chỉ ghi đè JVM ergonomics, không đặt hard CPU limit của container.**
+**Final summary:** HotSpot's ability to understand Docker/Linux container CPU limits improved starting in Java 10 and continued evolving in modern JDKs. To **observe** rather than guess, use **`-XshowSettings:system`** and **`-Xlog:os+container=trace` on supported Linux/HotSpot**, then cross-check **`cpu.max`/`cpu.stat`/cpuset**, **`Runtime.availableProcessors()`**, **`-Xlog:gc+init=info`**, JDK flags, and **Kubernetes requests/limits**. Distinguish quota from weight, JVM-visible CPUs from CPUs actually granted by the scheduler, and CPU count from throttling over time. **`ActiveProcessorCount` only overrides JVM ergonomics; it does not set a container's hard CPU limit.**

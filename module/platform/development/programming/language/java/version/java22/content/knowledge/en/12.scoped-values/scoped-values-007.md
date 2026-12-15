@@ -1,71 +1,71 @@
-# Truyền ngữ cảnh theo cơ chế kế thừa được hỗ trợ bởi StructuredTaskScope của JDK sử dụng
+# Passing Context via Inheritance Supported by the JDK's StructuredTaskScope
 
-## Phạm vi và phiên bản sử dụng
+## Scope and Version Used
 
-Bài học thuộc chương **Scoped Value** của module **JAVA_VERSION_JAVA22**, dành cho việc học các tính năng có mặt ở Java 22 và còn hữu ích trong Java hiện đại. Trọng tâm là truyền ngữ cảnh từ tác vụ cha xuống các tác vụ con bằng `ScopedValue`, với vòng đời do `StructuredTaskScope` quản lý.
+This lesson belongs to the **Scoped Value** chapter of the **JAVA_VERSION_JAVA22** module, intended for learning features present in Java 22 that remain useful in modern Java. The focus is passing context from a parent task to child tasks using `ScopedValue`, with lifetimes managed by `StructuredTaskScope`.
 
-Ở Java 22, cả hai API đều ở trạng thái preview; đây không phải phiên bản đầu tiên xuất hiện của chúng. Cơ chế kế thừa ngữ cảnh vẫn còn giá trị, nhưng chữ ký API đã thay đổi qua các phiên bản. Có thể đối chiếu trạng thái ban đầu tại tài liệu [ScopedValue của Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html) và [StructuredTaskScope của Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+In Java 22, both APIs were in preview; that was not the first release in which they appeared. The context inheritance mechanism remains valuable, though the API signatures have changed across versions. You can compare the initial state in the [Java 22 ScopedValue docs](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html) and [Java 22 StructuredTaskScope docs](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-**Mốc đối chiếu của bài là ngày 25/11/2026, với ví dụ dùng JDK 27:**
+**The reference date for this lesson is 2026-11-25, with examples using JDK 27:**
 
-| Thành phần | Trạng thái và cách sử dụng trong bài |
+| Component | Status and Usage in This Lesson |
 | --- | --- |
-| `ScopedValue` | API chính thức từ Java 25; riêng API này không còn yêu cầu bật preview. |
-| `StructuredTaskScope` | Vẫn là API preview trong Java 27; ví dụ kết hợp hai API cần bật preview. |
-| Cú pháp mở task scope | Dùng `StructuredTaskScope.open()` theo API Java 27. |
-| Khả năng chạy trên JDK 22 | Ví dụ không nhắm biên dịch nguyên trạng trên JDK 22. Học cơ chế từ Java 22 bằng hình thức API hiện hành. |
+| `ScopedValue` | Final API since Java 25; this API alone no longer requires enabling preview. |
+| `StructuredTaskScope` | Still a preview API in Java 27; examples combining the two APIs require enabling preview. |
+| Task scope opening syntax | Uses `StructuredTaskScope.open()` per the Java 27 API. |
+| Running on JDK 22 | Examples are not aimed at compiling verbatim on JDK 22. Learn the mechanism from Java 22 using the current API form. |
 
-Thông tin này được xác nhận trong [ScopedValue của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html) và [các thay đổi của JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html). Bài không dùng các biến thể API preview cũ làm mẫu triển khai mới.
+This information is confirmed in [Java 27 ScopedValue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html) and [JDK 27 release changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html). This lesson does not use old preview API variants as templates for new implementations.
 
-## 1. Bài toán: nhiều tác vụ con cần cùng một ngữ cảnh yêu cầu
+## 1. The Problem: Multiple Subtasks Need the Same Request Context
 
-Giả sử một endpoint tổng hợp màn hình người dùng cần thực hiện đồng thời hai công việc:
+Suppose an endpoint aggregating a user screen needs to perform two tasks concurrently:
 
-- Đọc hồ sơ người dùng trong tenant hiện tại.
-- Đếm thông báo chưa đọc của cùng người dùng.
+- Read the user profile within the current tenant.
+- Count unread notifications for that same user.
 
-Cả hai cần `requestId`, `tenantId` và `userId`. Các phương thức trung gian chỉ điều phối công việc có thể không cần xử lý trực tiếp những giá trị này.
+Both need `requestId`, `tenantId`, and `userId`. Intermediate methods that only coordinate work may not need to handle these values directly.
 
-Truyền một đối tượng ngữ cảnh qua tham số vẫn là lựa chọn rõ ràng khi quan hệ gọi đơn giản. `ScopedValue` phù hợp khi ngữ cảnh phục vụ xuyên suốt một chuỗi lời gọi và cần đến được những lớp xử lý sâu hơn. Thiết kế ở đây gồm ba phần:
+Passing a context object via parameters remains the clearest option when call relationships are simple. `ScopedValue` fits when context serves across a call chain and needs to reach deeper processing layers. The design here has three parts:
 
-1. Biên xử lý yêu cầu tạo một bản ngữ cảnh đã được xác thực.
-2. Biên đó bind ngữ cảnh vào một khóa `ScopedValue` cho thời gian xử lý.
-3. Các tác vụ con được fork trong `StructuredTaskScope` kế thừa binding để đọc ngữ cảnh.
+1. The request handling boundary creates a validated context instance.
+2. That boundary binds the context to a `ScopedValue` key for the duration of processing.
+3. Subtasks forked inside `StructuredTaskScope` inherit the binding to read the context.
 
-Trong bài, **binding** là liên kết giữa một khóa `ScopedValue` và giá trị đang có hiệu lực. **Kế thừa** nghĩa là tác vụ con có thể đọc giá trị qua chính khóa đó; không có nghĩa là Java sao chép sâu đối tượng ngữ cảnh cho từng tác vụ.
+In this article, a **binding** is the association between a `ScopedValue` key and an active value. **Inheritance** means a subtask can read the value through that exact key; it does not mean Java deep-copies the context object for each task.
 
-Luồng dữ liệu có chủ đích đi từ nơi thiết lập ngữ cảnh xuống nơi sử dụng. Kết quả nghiệp vụ đi ngược về cha qua kết quả của các `Subtask`, giúp phân biệt dữ liệu đầu vào dùng chung với kết quả của từng công việc.
+Data flow intentionally goes from where the context is established down to where it is used. Business results flow back up to the parent through `Subtask` results, separating shared input data from each task's output.
 
-## 2. Hai phạm vi cần lồng đúng thứ tự
+## 2. Two Scopes That Must Be Nested in the Right Order
 
-Có hai loại scope trong cùng một đoạn chương trình:
+There are two kinds of scope in the same piece of code:
 
-| Loại scope | Điều nó giới hạn |
+| Scope Type | What It Bounds |
 | --- | --- |
-| Scope binding của `ScopedValue` | Khoảng thực thi mà liên kết ngữ cảnh có hiệu lực. |
-| Task scope của `StructuredTaskScope` | Vòng đời của nhóm tác vụ con được fork trong scope. |
+| `ScopedValue` binding scope | The execution span during which the context association is active. |
+| `StructuredTaskScope` task scope | The lifetime of the group of subtasks forked within the scope. |
 
-Task scope phải nằm bên trong khoảng thực thi có binding mà các tác vụ cần kế thừa:
+The task scope must sit inside the execution span that holds the bindings the tasks need to inherit:
 
 ```text
-Bắt đầu binding CONTEXT = ngữ cảnh yêu cầu
+Start binding CONTEXT = request context
 │
-├─ Mở StructuredTaskScope: ghi nhận các bindings hiện hành
-│  ├─ Fork tác vụ A: kế thừa bindings đã ghi nhận
-│  ├─ Fork tác vụ B: kế thừa bindings đã ghi nhận
-│  ├─ Join: nhận kết quả hoặc lỗi theo chính sách của scope
-│  └─ Close: chờ các luồng tác vụ con kết thúc
+├─ Open StructuredTaskScope: capture current bindings
+│  ├─ Fork task A: inherits captured bindings
+│  ├─ Fork task B: inherits captured bindings
+│  ├─ Join: receive results or errors per the scope's policy
+│  └─ Close: wait for subtask threads to finish
 │
-└─ Kết thúc binding: trở lại binding trước đó hoặc trạng thái chưa bound
+└─ End binding: revert to prior binding or unbound state
 ```
 
-Điểm quan trọng là **bindings được chụp khi mở task scope**. Khi `fork`, JDK kiểm tra bindings hiện hành có khớp với lúc mở hay không. Quy tắc này được mô tả trong phần [kế thừa scoped value bindings của StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#scoped-value-inheritance).
+The crucial point is that **bindings are captured when the task scope is opened**. Upon `fork`, the JDK checks whether the current bindings match those at open time. This rule is described in [StructuredTaskScope scoped value bindings inheritance](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#scoped-value-inheritance).
 
-Với cách lồng trên, không còn luồng con của task scope tiếp tục dùng binding sau khi scope ngoài đã kết thúc. Trên đường có lỗi, `close()` vẫn chờ các luồng con kết thúc; đây là phần bảo đảm vòng đời mà riêng việc gọi `join()` chưa thể thay thế.
+With the nesting above, no child thread of the task scope continues using the binding after the outer scope has ended. On an error path, `close()` still waits for child threads to finish; this is a lifecycle guarantee that calling `join()` alone cannot replace.
 
-## 3. Ví dụ đầy đủ: hai tác vụ con đọc chung ngữ cảnh
+## 3. Complete Example: Two Subtasks Reading Shared Context
 
-Lưu đoạn sau thành `ScopedContextDemo.java` trong môi trường học có JDK 27. Các hàm đọc dữ liệu dùng giá trị mô phỏng để tập trung vào việc truyền ngữ cảnh.
+Save the following as `ScopedContextDemo.java` in a learning environment with JDK 27. Data-reading functions use simulated values to focus on context propagation.
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -123,51 +123,51 @@ public class ScopedContextDemo {
 
         Dashboard dashboard = handle(context);
         System.out.println(dashboard);
-        System.out.println("Context còn bound: " + CONTEXT.isBound());
+        System.out.println("Context still bound: " + CONTEXT.isBound());
     }
 }
 ```
 
-Biên dịch và chạy bằng công cụ của **cùng JDK 27**:
+Compile and run using tools from **the same JDK 27**:
 
 ```shell
 javac --enable-preview --release 27 ScopedContextDemo.java
 java --enable-preview ScopedContextDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Dashboard[requestId=req-007, profile=tenant-acme/user-42, unreadCount=3]
-Context còn bound: false
+Context still bound: false
 ```
 
-Các cờ preview cần thiết vì ví dụ dùng `StructuredTaskScope`. Khi chuyển sang một bản JDK khác, cần kiểm tra API và biên dịch lại bằng bản đó; không chỉ sửa con số ở `--release`. Hướng dẫn nền tảng được trình bày trong [Structured Concurrency của Java 27](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
+The preview flags are required because the example uses `StructuredTaskScope`. When switching to another JDK release, check the API and recompile with that release; do not just change the number in `--release`. Background guidance is presented in [Java 27 Structured Concurrency](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
 
-### Ngữ cảnh đi qua ví dụ như thế nào?
+### How Context Flows Through the Example
 
-`CONTEXT` là khóa dùng chung có quyền truy cập giới hạn trong lớp. Giá trị theo từng yêu cầu được bind khi `handle` gọi `call`; trường `static final` không biến ngữ cảnh yêu cầu thành một biến toàn cục chứa giá trị duy nhất.
+`CONTEXT` is a shared key with access restricted within the class. The per-request value is bound when `handle` calls `call`; the `static final` field does not turn the request context into a global variable holding a single value.
 
-`loadDashboard` chạy trong scope binding đó và mở task scope. Hai phương thức `loadProfile` và `loadUnreadCount` chạy trong các luồng do task scope tạo ra. Chúng gọi `CONTEXT.get()` mà không cần nhận thêm tham số ngữ cảnh.
+`loadDashboard` runs inside that binding scope and opens a task scope. The two methods `loadProfile` and `loadUnreadCount` run on threads created by the task scope. They call `CONTEXT.get()` without receiving additional context parameters.
 
-Với cấu hình mặc định, mỗi tác vụ được fork chạy trên một virtual thread. Chính task scope cung cấp cơ chế kế thừa; việc các luồng mặc định là virtual thread không phải điều kiện đủ để một luồng bất kỳ nhận được binding.
+With the default configuration, each forked task runs on a virtual thread. It is the task scope itself that provides the inheritance mechanism; the fact that default threads are virtual threads is not a sufficient condition for an arbitrary thread to receive a binding.
 
-Sau `join()` thành công, chương trình lấy hai kết quả và tạo `Dashboard`. `Subtask.get()` ở đây là đọc kết quả của tác vụ đã hoàn tất thành công, không thay thế thao tác chờ của `join()`. Điều kiện truy xuất kết quả được quy định tại [StructuredTaskScope.Subtask của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
+After `join()` succeeds, the program retrieves both results and builds a `Dashboard`. `Subtask.get()` here reads the result of a task that has already completed successfully; it does not replace the waiting operation of `join()`. Result retrieval conditions are specified in [Java 27 `StructuredTaskScope.Subtask`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
 
-Khi `handle` hoàn tất, binding đã thiết lập được gỡ khỏi phạm vi thực thi hiện tại. Trong ví dụ không có binding ngoài, nên `isBound()` trả về `false`. Nếu có binding ngoài cho cùng khóa, giá trị ngoài được khôi phục. Cơ chế khôi phục cũng áp dụng khi callback kết thúc bằng exception, theo [ScopedValue.Carrier.call](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.Carrier.html#call(java.lang.ScopedValue.CallableOp)).
+When `handle` completes, the established binding is removed from the current execution scope. In the example there is no outer binding, so `isBound()` returns `false`. If there were an outer binding for the same key, the outer value would be restored. The restoration mechanism also applies when the callback terminates with an exception, per [`ScopedValue.Carrier.call`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.Carrier.html#call(java.lang.ScopedValue.CallableOp)).
 
-## 4. Vì sao bind trước khi fork vẫn có thể sai?
+## 4. Why Binding Before `fork` Can Still Be Wrong
 
-Một cách hiểu dễ nhầm là: “Chỉ cần bind trước lệnh `fork` thì tác vụ con sẽ nhận ngữ cảnh mới”. Điều này bỏ qua thời điểm mở task scope.
+A common misconception is: “As long as you bind before calling `fork`, the subtask will receive the new context.” This overlooks when the task scope is opened.
 
-Đoạn dưới minh họa **cách lồng sai**. Các tên `CONTEXT` và `RequestContext` dùng lại từ ví dụ đầy đủ; đoạn mã được đặt trong một phương thức khai báo `throws Exception`:
+The snippet below illustrates **incorrect nesting**. The names `CONTEXT` and `RequestContext` are reused from the full example; assume the snippet is placed in a method declaring `throws Exception`:
 
 ```java
 RequestContext context = new RequestContext(
         "req-wrong", "tenant-acme", "user-42");
 
 try (var scope = StructuredTaskScope.open()) {
-    // Task scope đã chụp bindings trước khi có binding mới này.
+    // The task scope already captured bindings before this new binding existed.
     ScopedValue.where(CONTEXT, context).run(() -> {
         scope.fork(() -> CONTEXT.get().tenantId());
     });
@@ -176,9 +176,9 @@ try (var scope = StructuredTaskScope.open()) {
 }
 ```
 
-Tại `fork`, bindings không khớp với thời điểm mở scope, dẫn đến `StructureViolationException`. Lỗi này cũng có thể xuất hiện khi scope được mở dưới một binding cũ, rồi mã cha rebind cùng khóa trước khi fork. Đây là vi phạm cấu trúc scope, không phải một cách truyền ngữ cảnh khác cho riêng tác vụ mới.
+At `fork`, the bindings do not match those at scope-open time, resulting in `StructureViolationException`. This error can also occur when a scope is opened under an old binding and parent code then rebinds the same key before forking. This is a scope-structure violation, not a way to pass a different context to just the new task.
 
-Sửa bằng cách đưa **cả việc mở, fork, join và đóng task scope** vào bên trong binding cần sử dụng:
+Fix this by placing **opening, forking, joining, and closing the task scope** all inside the binding to be used:
 
 ```java
 String tenant = ScopedValue.where(CONTEXT, context).call(() -> {
@@ -190,15 +190,15 @@ String tenant = ScopedValue.where(CONTEXT, context).call(() -> {
 });
 ```
 
-Quy tắc cần nhớ là **bind → mở scope → fork → join → đóng scope → kết thúc binding**. Nếu một nhánh cần ngữ cảnh khác, hãy thiết lập một phạm vi lồng đúng rồi mở task scope riêng cho nhánh đó.
+The rule to remember is **bind → open scope → fork → join → close scope → end binding**. If one branch needs a different context, establish a proper nested scope and open a separate task scope for that branch.
 
-## 5. Kế thừa nhiều tầng và rebinding trong tác vụ con
+## 5. Multi-Level Inheritance and Rebinding in Subtasks
 
-Tác vụ con có thể mở một task scope mới để chia nhỏ công việc. Nếu nó đang dùng ngữ cảnh kế thừa từ cha, các tác vụ ở tầng tiếp theo cũng nhận được ngữ cảnh đó.
+A subtask can open a new task scope to subdivide work. If it is using a context inherited from the parent, tasks at the next level also receive that context.
 
-Rebinding cho phép một nhánh có giá trị khác trong một khoảng thực thi lồng. Việc này không thay binding của cha hoặc của nhánh anh em. Sau khi khoảng lồng kết thúc, tác vụ con lại nhìn thấy binding đã kế thừa trước đó.
+Rebinding allows a branch to have a different value within a nested execution span. This does not change the binding of the parent or sibling branches. Once the nested span ends, the subtask sees the previously inherited binding again.
 
-Ví dụ sau tiếp tục dùng các kiểu của `ScopedContextDemo`. Giả sử đoạn mã nằm trong một phương thức `throws Exception`, được gọi **bên trong binding của một yêu cầu**:
+The following example continues using the types from `ScopedContextDemo`. Assume the snippet is in a method declaring `throws Exception`, called **inside a request binding**:
 
 ```java
 try (var outer = StructuredTaskScope.open()) {
@@ -210,7 +210,7 @@ try (var outer = StructuredTaskScope.open()) {
                 inherited.userId());
 
         return ScopedValue.where(CONTEXT, branchContext).call(() -> {
-            // Scope mới được mở sau rebinding của nhánh.
+            // A new scope is opened after the branch's rebinding.
             try (var inner = StructuredTaskScope.open()) {
                 var leaf = inner.fork(() -> CONTEXT.get().requestId());
                 inner.join();
@@ -228,7 +228,7 @@ try (var outer = StructuredTaskScope.open()) {
 }
 ```
 
-Với ngữ cảnh ngoài có `requestId = "req-007"`, ba dòng in lần lượt là:
+With the outer context having `requestId = "req-007"`, the three printed lines are, in order:
 
 ```text
 req-007/branch
@@ -236,26 +236,26 @@ req-007
 req-007
 ```
 
-`leaf` kế thừa ngữ cảnh nhánh vì `inner` mở trong rebinding đó. `sibling` thuộc task scope ngoài nên tiếp tục dùng ngữ cảnh gốc. Hậu tố `/branch` chỉ giúp quan sát ví dụ; dịch vụ thực tế có thể giữ nguyên request ID và dùng trường riêng để nhận diện nhánh.
+`leaf` inherits the branch context because `inner` is opened inside that rebinding. `sibling` belongs to the outer task scope and continues using the original context. The `/branch` suffix only helps observe the example; real services may keep the same request ID and use a separate field to identify the branch.
 
-Điểm phân biệt với lỗi ở mục trước: tác vụ con không dùng lại `outer` để fork dưới binding mới. Nó mở `inner` sau khi rebind. Tác vụ con cũng không sở hữu `outer`, nên không được thay cha gọi các thao tác `fork`, `join` hay `close` trên scope đó.
+What distinguishes this from the mistake in the previous section: the subtask does not reuse `outer` to fork under the new binding. It opens `inner` after rebinding. Nor does the subtask own `outer`, so it must not call `fork`, `join`, or `close` on that scope on behalf of the parent.
 
-## 6. Ranh giới kế thừa: không tự lan sang mọi công việc bất đồng bộ
+## 6. Inheritance Boundaries: Does Not Automatically Spread to All Asynchronous Work
 
-Một lambda được tạo ra trong scope binding không tự đóng gói binding để mang tới bất kỳ nơi thực thi nào. Cần phân biệt việc lambda giữ tham chiếu đến biến Java với việc luồng thực thi có binding của `ScopedValue`.
+A lambda created inside a binding scope does not package the binding to carry it anywhere it executes. Distinguish a lambda capturing a Java variable reference from an execution thread having a `ScopedValue` binding.
 
-| Cách thực thi | Cách hiểu về ngữ cảnh |
+| Execution Style | How to Understand the Context |
 | --- | --- |
-| Gọi phương thức trực tiếp trong callback `call` hoặc `run` | Chạy trên luồng hiện tại, trong binding đang có hiệu lực. |
-| `scope.fork(...)` với bindings hợp lệ | Tác vụ nhận bindings mà task scope đã chụp. |
-| Tác vụ con mở một task scope mới | Scope mới chụp bindings hiện hành của tác vụ con. |
-| `Thread.startVirtualThread(...)` hoặc tạo thread trực tiếp | Không tự kế thừa scoped value bindings chỉ vì được tạo trong callback. |
-| Gửi việc vào executor hoặc `CompletableFuture` | Không có bảo đảm truyền binding của `StructuredTaskScope`; phải xem cơ chế thực thi cụ thể. |
-| Gửi thông điệp sang dịch vụ khác | Cần truyền metadata qua giao thức rồi thiết lập ngữ cảnh ở nơi nhận. |
+| Calling a method directly inside a `call` or `run` callback | Runs on the current thread, within the currently active binding. |
+| `scope.fork(...)` with valid bindings | The task receives the bindings captured by the task scope. |
+| Subtask opens a new task scope | The new scope captures the subtask's current bindings. |
+| `Thread.startVirtualThread(...)` or creating a thread directly | Does not automatically inherit scoped value bindings merely because it was created inside the callback. |
+| Submitting work to an executor or `CompletableFuture` | No `StructuredTaskScope` binding propagation guarantee; the specific execution mechanism must be checked. |
+| Sending a message to another service | Metadata must be passed over the protocol and context established on the receiving side. |
 
-Với executor hoặc một stage của `CompletableFuture`, mã đôi khi chạy ngay trên luồng hiện tại và vì thế đọc được binding đang có. Không nên lấy trường hợp đó làm cam kết truyền ngữ cảnh sang một luồng khác.
+With an executor or a `CompletableFuture` stage, code sometimes runs immediately on the calling thread and therefore reads the active binding. Do not treat that case as a guarantee of context propagation to another thread.
 
-Đoạn sau cho thấy việc tạo virtual thread trực tiếp không cung cấp kế thừa. Đặt trong một phương thức `throws Exception` của lớp ví dụ:
+The snippet below shows that creating a virtual thread directly does not provide inheritance. Place inside a method declaring `throws Exception` of the example class:
 
 ```java
 RequestContext context = new RequestContext(
@@ -270,17 +270,17 @@ ScopedValue.where(CONTEXT, context).call(() -> {
 });
 ```
 
-Chủ động `join` luồng này giúp quản lý vòng đời trong đoạn mã, nhưng không biến nó thành tác vụ được fork bởi `StructuredTaskScope`. Giới hạn chia sẻ giữa các luồng được nêu ở phần [Inheritance của ScopedValue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html#inheritance).
+Explicitly calling `join` on this thread helps manage lifecycle in the snippet, but does not turn it into a task forked by `StructuredTaskScope`. Cross-thread sharing limits are stated in [`ScopedValue` Inheritance](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html#inheritance).
 
-Nếu công việc cần tiếp tục sau khi yêu cầu đã kết thúc, hãy thiết kế dữ liệu đầu vào riêng cho công việc đó. Ví dụ, một job gửi email có thể nhận `tenantId`, mã thông báo và thông tin định tuyến cần thiết trong payload. Giữ cả ngữ cảnh của yêu cầu để dùng về sau làm mờ ranh giới vòng đời và dễ giữ lại dữ liệu thừa.
+If work needs to continue after the request has finished, design dedicated input data for that work. For example, an email-sending job can receive `tenantId`, message ID, and necessary routing info in its payload. Keeping the entire request context for later use blurs lifecycle boundaries and easily retains excess data.
 
-## 7. Binding ổn định không làm đối tượng tự trở thành bất biến
+## 7. A Stable Binding Does Not Make the Object Automatically Immutable
 
-Trong ví dụ đầy đủ, `RequestContext` chỉ chứa `String`, nên có thể chia sẻ mà không có các trường dữ liệu bị sửa đồng thời. Tất cả tác vụ kế thừa có thể cùng nhìn tới một đối tượng ngữ cảnh.
+In the complete example, `RequestContext` contains only `String`s, so it can be shared without data fields being mutated concurrently. All inheriting tasks can look at the same context object.
 
-Nếu đổi thành `record RequestContext(List<String> roles)`, khai báo `record` chỉ làm trường tham chiếu không bị gán lại sau khi tạo; một `ArrayList` được truyền vào vẫn có thể bị sửa. Binding không thay thế khóa, collection an toàn luồng hoặc thiết kế đối tượng bất biến.
+If changed to `record RequestContext(List<String> roles)`, the `record` declaration only prevents the reference field from being reassigned after construction; a passed-in `ArrayList` can still be modified. A binding does not replace locks, thread-safe collections, or immutable object design.
 
-Một cách xây dựng bản chụp quyền đọc là:
+One way to build a read-only permission snapshot is:
 
 ```java
 import java.util.List;
@@ -292,52 +292,52 @@ record AuthorizationSnapshot(List<String> permissions) {
 }
 ```
 
-Với các phần tử `String`, bản sao danh sách không cho phép thay đổi này phù hợp để chia sẻ. Nếu phần tử là đối tượng có trạng thái thay đổi được, vẫn phải xử lý tính bất biến hoặc đồng bộ hóa của từng phần tử.
+With `String` elements, this unmodifiable list copy is suitable for sharing. If elements are objects with mutable state, element-level immutability or synchronization must still be handled.
 
-Yêu cầu giá trị dùng chung phải bất biến hoặc được đồng bộ hóa thích hợp được ghi trong [ScopedValue của Java 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.html). Khi thiết kế ngữ cảnh, ưu tiên metadata nhỏ và ổn định: định danh yêu cầu, tenant, người dùng, locale hoặc bản chụp quyền cần thiết.
+The requirement that shared values be immutable or appropriately synchronized is documented in [Java 26 `ScopedValue`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.html). When designing context, prefer small, stable metadata: request ID, tenant, user, locale, or a required permission snapshot.
 
-Không dùng ngữ cảnh làm nơi gom kết quả có thể bị nhiều nhánh sửa cùng lúc. Với ví dụ dashboard, hồ sơ và số thông báo nên được trả về từ từng tác vụ rồi tổng hợp ở cha. Cũng không nên chia sẻ một kết nối cơ sở dữ liệu hay session chỉ vì có thể đặt nó vào `ScopedValue`; tính an toàn luồng và vòng đời của tài nguyên vẫn cần được đánh giá riêng.
+Do not use context as a place to collect results that multiple branches can modify concurrently. In the dashboard example, profile and notification count should be returned from each task and aggregated in the parent. Nor should a database connection or session be shared simply because it can be placed in a `ScopedValue`; thread safety and resource lifecycle still need separate evaluation.
 
-## 8. Lỗi, hủy tác vụ và kết thúc binding
+## 8. Errors, Task Cancellation, and Binding Termination
 
-Trong ví dụ dùng `StructuredTaskScope.open()` mặc định của JDK 27:
+In the example using JDK 27's default `StructuredTaskScope.open()`:
 
-- Nếu mọi tác vụ thành công, `join()` hoàn tất bình thường; cha có thể đọc kết quả thành công.
-- Nếu một tác vụ thất bại, scope hủy công việc còn lại và `join()` ném `ExecutionException`, với lỗi tác vụ làm nguyên nhân.
-- Nếu luồng cha bị ngắt khi chờ `join()`, phương thức có thể ném `InterruptedException`.
-- Khi rời `try-with-resources`, `close()` vẫn bảo đảm chờ các luồng tác vụ con kết thúc.
+- If all tasks succeed, `join()` completes normally; the parent can read the successful results.
+- If one task fails, the scope cancels remaining work and `join()` throws `ExecutionException`, with the task's error as the cause.
+- If the parent thread is interrupted while waiting in `join()`, the method can throw `InterruptedException`.
+- When leaving `try-with-resources`, `close()` still ensures waiting for subtask threads to finish.
 
-Chính sách tổng hợp kết quả có thể thay đổi khi chọn một `Joiner` khác. Vì vậy, không áp dụng giả định “mọi tác vụ đều thành công khi join trả về” cho mọi cấu hình; cần đọc hợp đồng của joiner. Các chính sách được mô tả tại [StructuredTaskScope.Joiner của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
+Result aggregation policies can change when choosing a different `Joiner`. Therefore, do not apply the assumption “all tasks succeeded when `join` returns” to every configuration; read the joiner's contract. Policies are described in [Java 27 `StructuredTaskScope.Joiner`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
 
-Hủy tác vụ dựa vào khả năng hợp tác với interruption. Một tác vụ bỏ qua ngắt hoặc mắc kẹt trong thao tác không ngắt được có thể khiến `close()` chờ rất lâu. Binding ngoài vẫn bao quanh giai đoạn đóng scope; cơ chế này không cung cấp cam kết rằng yêu cầu luôn kết thúc ngay khi một nhánh lỗi. Chi tiết chờ khi đóng scope được nêu trong [StructuredTaskScope của Java 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
+Task cancellation relies on cooperation with interruption. A task that ignores interruption or gets stuck in an uninterruptible operation can cause `close()` to wait for a very long time. The outer binding still wraps the scope-closing phase; this mechanism does not guarantee that a request always ends immediately when one branch fails. Waiting behavior on scope close is described in [Java 26 `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
 
-Ở tầng xử lý thực tế, hãy lan truyền `InterruptedException` khi có thể. Nếu bắt nó tại ranh giới không cho phép ném tiếp, cần có chính sách giữ tín hiệu ngắt, thường bằng `Thread.currentThread().interrupt()`, và kết thúc công việc thích hợp.
+At practical processing layers, propagate `InterruptedException` whenever possible. If caught at a boundary that cannot rethrow it, have a policy to preserve the interrupt flag, typically via `Thread.currentThread().interrupt()`, and terminate work appropriately.
 
-Kết thúc binding là khôi phục cách tra cứu ngữ cảnh trên luồng hiện tại. Nó không tự đóng tài nguyên chứa trong giá trị, không xóa mọi tham chiếu tới đối tượng và không thu hồi dữ liệu đã được mã khác sao chép. Vì thế, cần giữ `ScopedValue` đúng vai trò truyền ngữ cảnh có phạm vi.
+Ending a binding restores context lookup on the current thread. It does not automatically close resources held in the value, clear all references to the object, or reclaim data copied by other code. Therefore, keep `ScopedValue` focused on its role of passing scoped context.
 
-## 9. Áp dụng vào một dịch vụ xử lý yêu cầu
+## 9. Applying This to a Request-Handling Service
 
-Với endpoint tổng hợp dữ liệu theo tenant, một thiết kế dễ theo dõi là:
+For an endpoint aggregating data by tenant, an easy-to-follow design is:
 
-1. Tầng biên xác thực người dùng, xác định tenant được phép truy cập và tạo đối tượng ngữ cảnh bất biến.
-2. Tầng biên bind đối tượng rồi gọi phần xử lý yêu cầu.
-3. Phần điều phối mở task scope và fork những công việc cần hoàn tất trong yêu cầu đó.
-4. Mỗi tác vụ đọc ngữ cảnh qua một API nội bộ có tên rõ nghĩa, chẳng hạn `currentRequestContext()`.
-5. Cha join, tổng hợp kết quả và đóng task scope trước khi rời binding.
+1. The boundary layer authenticates the user, determines the allowed tenant, and creates an immutable context object.
+2. The boundary layer binds the object and calls the request handler.
+3. The coordinator opens a task scope and forks the work needed to complete that request.
+4. Each task reads context through an internal API with a clear name, such as `currentRequestContext()`.
+5. The parent joins, aggregates results, and closes the task scope before leaving the binding.
 
-Việc một repository đọc được `tenantId` không tự tạo ra điều kiện lọc tenant cho truy vấn. Repository vẫn phải dùng giá trị đó trong logic truy cập dữ liệu. Tương tự, logger không tự bổ sung `requestId` nếu thư viện logging chưa có phần tích hợp đọc ngữ cảnh.
+The fact that a repository can read `tenantId` does not automatically add a tenant filter condition to queries. The repository must still use that value in its data-access logic. Similarly, a logger does not automatically append `requestId` unless the logging library has integration to read the context.
 
-Nếu một tác vụ gọi HTTP sang dịch vụ khác, client phải chủ động chuyển metadata được phép vào header hoặc payload. Dịch vụ nhận xác minh dữ liệu đầu vào rồi tạo binding của riêng nó. `ScopedValue` không truyền đối tượng Java qua mạng và cũng không thay thế việc kiểm tra quyền.
+If a task makes an HTTP call to another service, the client must explicitly put allowed metadata into headers or payload. The receiving service verifies incoming data and creates its own binding. `ScopedValue` does not transmit Java objects over the network and does not replace authorization checks.
 
-Các dấu hiệu cần xem lại thiết kế:
+Signs that warrant reviewing the design:
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| `CONTEXT.get()` báo chưa có giá trị | Lời gọi đã ra ngoài binding hoặc chạy trên luồng không được kế thừa; với ngữ cảnh bắt buộc, đừng che lỗi bằng một tenant mặc định. |
-| `StructureViolationException` tại `fork` | Task scope có được mở trước khi bind hoặc rebind hay không. |
-| Hai nhánh cùng làm thay đổi dữ liệu ngữ cảnh | Giá trị có chứa collection hoặc đối tượng thay đổi được hay không. |
-| Một nhánh cần ngữ cảnh riêng | Rebind trong nhánh và mở task scope con nếu cần fork thêm. |
-| Yêu cầu chờ lâu sau khi hủy | Tác vụ và lời gọi I/O có phản hồi interruption hay không. |
-| Job nền cần chạy sau khi trả response | Job cần payload và vòng đời riêng thay cho phụ thuộc vào binding của yêu cầu. |
+| `CONTEXT.get()` reports no value | The call went outside the binding or ran on a non-inheriting thread; for mandatory context, do not mask errors with a default tenant. |
+| `StructureViolationException` at `fork` | Whether the task scope was opened before binding or rebinding. |
+| Two branches modify context data concurrently | Whether the value contains mutable collections or objects. |
+| One branch needs its own context | Rebind inside the branch and open a child task scope if further forking is needed. |
+| Request waits long after cancellation | Whether tasks and I/O calls respond to interruption. |
+| Background job needs to run after sending response | The job needs its own payload and lifecycle instead of relying on the request's binding. |
 
-Khi bảo trì mã, hãy thể hiện rõ nơi thiết lập ngữ cảnh và nơi mở task scope. Thứ tự lồng này giúp người đọc kiểm tra được cả dữ liệu mà tác vụ con nhận lẫn thời điểm những tác vụ đó chắc chắn đã kết thúc.
+When maintaining code, clearly show where context is established and where the task scope is opened. This nesting order lets readers verify both what data subtasks receive and when those tasks are guaranteed to have finished.

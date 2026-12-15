@@ -1,128 +1,128 @@
-# Kho dữ liệu lớp được ánh xạ vào bộ nhớ: cơ chế AppCDS trong Java 10 và JDK hiện đại
+# Memory-Mapped Class Data Store: AppCDS Mechanics in Java 10 and Modern JDKs
 
-## 1. Bài học giải quyết vấn đề gì?
+## 1. What Problem Does This Lesson Solve?
 
-Khi một chương trình Java khởi động, JVM cần tìm và nạp nhiều lớp: lớp trong JDK, lớp thư viện và lớp của ứng dụng. Việc đọc JAR, phân tích bytecode và tạo những cấu trúc dữ liệu nội bộ cho lớp có thể làm tăng thời gian khởi động. Nếu cùng một ứng dụng chạy ở nhiều tiến trình JVM, một phần dữ liệu mô tả các lớp ấy thường có tính chất giống nhau.
+When a Java program starts up, the JVM needs to find and load many classes: JDK classes, library classes, and application classes. Reading JARs, parsing bytecode, and creating internal data structures for classes can increase startup time. If the same application runs in multiple JVM processes, part of the data describing those classes tends to be identical.
 
-**Class Data Sharing (CDS)** và **Application Class-Data Sharing (AppCDS)** cho phép HotSpot lưu trước **một phần dữ liệu lớp đã được xử lý** vào một **archive file**. Khi khởi động, JVM có thể **memory-map** các vùng phù hợp của archive vào không gian địa chỉ ảo của tiến trình. Những trang ánh xạ **chỉ đọc và có thể chia sẻ** có cơ hội dùng chung trang vật lý giữa nhiều JVM trên cùng máy, thay vì mỗi tiến trình phải tạo một bản metadata riêng.
+**Class Data Sharing (CDS)** and **Application Class-Data Sharing (AppCDS)** allow HotSpot to pre-save **part of the processed class data** into an **archive file**. At startup, the JVM can **memory-map** eligible regions of the archive into the process's virtual address space. Mapped pages that are **read-only and shareable** have the opportunity to share physical pages across multiple JVMs on the same machine, instead of each process creating a separate metadata copy.
 
-**AppCDS** mở rộng CDS để lưu các lớp liên quan **ứng dụng** chứ không chỉ các lớp lõi JDK. Nó được giới thiệu trong **Java 10 qua JEP 310**. Cơ chế này vẫn có giá trị, đồng thời đã được mở rộng bởi **AOT cache** trên JDK hiện đại.
+**AppCDS** extends CDS to store classes related to the **application**, not just core JDK classes. It was introduced in **Java 10 via JEP 310**. This mechanism remains valuable, while also having been expanded by the **AOT cache** on modern JDKs.
 
-Nội dung trọng tâm: **“Kho dữ liệu lớp được ánh xạ vào bộ nhớ”** thuộc chủ đề **“Nền tảng AppCDS”**. Chúng ta giải thích đúng ba tầng:
+Core focus: **"Memory-mapped class data store"** under the topic **"AppCDS Foundations"**. We accurately explain the three layers:
 
-1. **Đĩa:** archive chứa dữ liệu lớp đã chuẩn bị để tái sử dụng.
-2. **Bộ nhớ ảo của từng JVM:** hệ điều hành ánh xạ các vùng archive vào address space của tiến trình.
-3. **Bộ nhớ vật lý:** những trang file-backed phù hợp, thường là read-only, có thể được chia sẻ giữa các tiến trình.
+1. **Disk:** the archive holds prepared class data for reuse.
+2. **Each JVM's virtual memory:** the operating system maps archive regions into the process's address space.
+3. **Physical memory:** eligible file-backed pages, typically read-only, can be shared across processes.
 
-Đây là tối ưu hóa triển khai của **HotSpot JVM**, không phải một đặc tính của ngôn ngữ Java bắt buộc mọi JVM trên mọi nền tảng phải hỗ trợ với cùng tùy chọn.
+This is an implementation optimization of the **HotSpot JVM**, not a Java language specification feature requiring every JVM on every platform to support it with identical options.
 
-### Mục tiêu sau bài học
+### Learning objectives
 
-- Phân biệt CDS, AppCDS, archive mặc định, archive ứng dụng và AOT cache.
-- Hiểu **memory-mapped class metadata** khác với heap object, JAR gốc và bytecode.
-- Giải thích vì sao mapping có thể giảm startup và memory footprint, nhưng **không cam kết** mọi trang được chia sẻ hay mọi ứng dụng đều nhanh hơn.
-- Thực hành bằng `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile` và các log `-Xlog:cds`, `-Xlog:class+load`.
-- Hiểu classpath/JAR/JDK build, khả năng tương thích archive và lý do cần tạo lại sau khi thay đổi môi trường.
-- Phân biệt `-Xshare:auto`, `-Xshare:on` và `-Xshare:off`.
-- Biết trên JDK 24+ có AOT cache, và trên JDK 25+ quy trình tạo AOT cache được đơn giản hóa; không coi thao tác AppCDS đời đầu là lựa chọn duy nhất.
-- Đo đạc, kiểm chứng và triển khai an toàn, đặc biệt với container và nhiều JVM.
+- Distinguish CDS, AppCDS, default archive, application archive, and AOT cache.
+- Understand how **memory-mapped class metadata** differs from heap objects, original JARs, and bytecode.
+- Explain why mapping can reduce startup and memory footprint, yet **does not guarantee** all pages are shared or every application becomes faster.
+- Practice using `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile`, and logs `-Xlog:cds`, `-Xlog:class+load`.
+- Understand classpath/JAR/JDK builds, archive compatibility, and why regeneration is needed after environment changes.
+- Distinguish `-Xshare:auto`, `-Xshare:on`, and `-Xshare:off`.
+- Know that JDK 24+ has AOT cache, and JDK 25+ simplifies AOT cache creation; do not treat early AppCDS procedures as the only option.
+- Measure, verify, and deploy safely, especially with containers and multiple JVMs.
 
-## 2. CDS khác AppCDS như thế nào?
+## 2. How Does CDS Differ From AppCDS?
 
-**CDS (Class Data Sharing)** là cơ chế chia sẻ dữ liệu lớp mà các JVM có thể tái sử dụng. Một số lớp dùng phổ biến có thể được đưa vào **archive mặc định đi kèm JDK**. Với các bản phân phối HotSpot hiện đại, CDS thường đã được bật sẵn ở chế độ tự động.
+**CDS (Class Data Sharing)** is a class-data sharing mechanism that JVMs can reuse. Commonly used classes can be placed into a **default archive shipped with the JDK**. On modern HotSpot distributions, CDS is typically already enabled in automatic mode.
 
-**AppCDS (Application Class-Data Sharing)** mở rộng khả năng tạo và sử dụng archive sang **lớp ứng dụng và thư viện**, trong phạm vi những lớp và class loaders được hỗ trợ.
+**AppCDS (Application Class-Data Sharing)** extends the ability to create and use archives to **application and library classes**, within the scope of supported classes and class loaders.
 
-| Khái niệm | Vai trò | Điểm cần nhớ |
+| Concept | Role | Key Point to Remember |
 | --- | --- | --- |
-| **CDS** | Archive và dùng lại metadata của các lớp được hỗ trợ, đặc biệt lớp lõi JDK. | Có thể dùng archive mặc định mà không cần tự tạo. |
-| **AppCDS** | Bao gồm thêm lớp ứng dụng và thư viện đủ điều kiện. | JEP 310, Java 10; không phải một ngôn ngữ lập trình mới. |
-| **Static/base archive** | Archive nền, có thể là archive do JDK cung cấp hoặc tạo riêng. | Dùng làm cơ sở cho dữ liệu chia sẻ. |
-| **Dynamic/top archive** | Archive bổ sung lớp được ghi nhận lúc chương trình chạy. | Thường tạo bằng `-XX:ArchiveClassesAtExit`. |
-| **Memory mapping** | Ánh xạ vùng archive file thành vùng địa chỉ ảo của tiến trình JVM. | Cho phép dùng trang file-backed và chia sẻ read-only pages. |
-| **AOT cache** | Container tối ưu hóa ahead-of-time mới hơn, xây trên những ý tưởng của CDS. | JDK 24+; có thể chứa thêm sản phẩm tối ưu hóa ngoài metadata CDS truyền thống. |
+| **CDS** | Archive and reuse metadata of supported classes, especially core JDK classes. | Can use the default archive without manually creating one. |
+| **AppCDS** | Additionally includes eligible application and library classes. | JEP 310, Java 10; not a new programming language. |
+| **Static/base archive** | Base archive, either provided by the JDK or created separately. | Serves as the foundation for shared data. |
+| **Dynamic/top archive** | Archive supplementing classes recorded while the program runs. | Commonly created with `-XX:ArchiveClassesAtExit`. |
+| **Memory mapping** | OS maps archive file regions into the JVM process's virtual address space. | Allows using file-backed pages and sharing read-only pages. |
+| **AOT cache** | Newer ahead-of-time optimization container built on CDS ideas. | JDK 24+; may contain additional optimization artifacts beyond traditional CDS metadata. |
 
-**Từ vựng:** Trong tài liệu JDK hiện nay, đôi khi “CDS” được dùng như tên chung bao gồm cả lớp ứng dụng; không nhất thiết mọi tài liệu đều phân biệt rạch ròi “CDS” và “AppCDS” như tên hai sản phẩm hoàn toàn tách biệt.
+**Terminology:** In current JDK documentation, "CDS" is sometimes used as a general term encompassing application classes as well; not every document strictly distinguishes "CDS" and "AppCDS" as names of two completely separate products.
 
-### 2.1. Mốc phiên bản cần phân biệt
+### 2.1. Version milestones to distinguish
 
-- **Java 10:** JEP 310 bổ sung khả năng đưa lớp ứng dụng vào archive — AppCDS.
-- **JDK 12:** Oracle JDK bắt đầu cung cấp archive CDS mặc định được đóng gói sẵn cùng bản phân phối, giúp phần lớn chương trình nhận lợi ích mà không cần tự dump.
-- **Các JDK tiếp theo:** Công cụ tạo archive ứng dụng và hỗ trợ các lớp/file source được mở rộng; cách tạo dynamic archive bằng `-XX:ArchiveClassesAtExit` vẫn được hỗ trợ trong tài liệu JDK hiện đại.
-- **JDK 24:** JEP 483 giới thiệu AOT class loading & linking và **AOT cache**, mở rộng khả năng chuẩn bị lớp trước khi ứng dụng chạy.
-- **JDK 25:** JEP 514 đơn giản hóa quy trình tạo AOT cache, với `-XX:AOTCacheOutput` cho kịch bản thông dụng.
+- **Java 10:** JEP 310 added the ability to include application classes in an archive — AppCDS.
+- **JDK 12:** Oracle JDK began shipping a pre-packaged default CDS archive with the distribution, allowing most programs to benefit without dumping manually.
+- **Subsequent JDKs:** Application archive tooling and class/file source support expanded; creating dynamic archives with `-XX:ArchiveClassesAtExit` remains supported in modern JDK documentation.
+- **JDK 24:** JEP 483 introduced AOT class loading & linking and the **AOT cache**, expanding class preparation before application execution.
+- **JDK 25:** JEP 514 simplified the AOT cache creation workflow, with `-XX:AOTCacheOutput` for common scenarios.
 
-**Special Note về kiến thức hiện hành:** Bài sử dụng cú pháp và hành vi đang có trong tài liệu Java SE/JDK hiện đại. Không lấy những lệnh/cờ từng có trong tài liệu Java 10 làm mặc định triển khai hôm nay nếu đã có quy trình hiện đại hơn.
+**Special Note on current knowledge:** This lesson uses syntax and behavior currently found in modern Java SE/JDK documentation. Do not treat commands/flags from old Java 10 documentation as today's deployment defaults where more modern workflows exist.
 
-## 3. Thực chất archive lưu những gì?
+## 3. What Does the Archive Actually Store?
 
-Archive không đơn thuần là một bản sao nguyên xi của các file `.class` rồi nén thành JAR khác. JAR thường chứa **class-file bytes** và tài nguyên ứng dụng. Khi HotSpot dùng CDS/AppCDS, dữ liệu lớp đủ điều kiện được chuẩn bị dưới dạng tối ưu cho việc nạp và sử dụng của JVM.
+An archive is not simply a verbatim copy of `.class` files compressed into another JAR. A JAR typically holds **class-file bytes** and application resources. When HotSpot uses CDS/AppCDS, eligible class data is prepared in a form optimized for JVM loading and usage.
 
-Về mặt khái niệm, JVM thường thực hiện:
+Conceptually, the JVM typically performs:
 
 ~~~text
-Không có archive phù hợp:
+Without a matching archive:
 
 application.jar / modules
           |
           v
- tìm và đọc class bytes
+ find and read class bytes
           |
           v
- kiểm tra + phân tích định dạng lớp
+ verify + parse class format
           |
           v
- tạo metadata/cấu trúc nội bộ
+ build internal metadata/structures
           |
           v
- thực hiện chương trình
+ execute program
 
-Có archive phù hợp:
+With a matching archive:
 
        app.jsa / CDS archive
                  |
                  v
-    OS ánh xạ các vùng file phù hợp
+    OS maps eligible file regions
                  |
                  v
-      JVM dùng class metadata đã chuẩn bị
+     JVM uses pre-prepared class metadata
                  |
                  v
-           thực hiện chương trình
+          execute program
 ~~~
 
-Trong thực tế, HotSpot vẫn thực hiện **những kiểm tra và thao tác runtime cần thiết**; archive không cho phép bỏ qua toàn bộ cơ chế an toàn hay tất cả các bước nạp lớp. Những lớp không có trong archive, không còn phù hợp hoặc không đủ điều kiện vẫn có thể được nạp theo đường thông thường.
+In practice, HotSpot still performs **necessary runtime checks and operations**; an archive does not permit bypassing all security mechanisms or all class loading steps. Classes not in the archive, no longer matching, or ineligible can still be loaded via the regular path.
 
-### 3.1. Archive không phải một “JAR thay thế”
+### 3.1. An archive is not a "JAR replacement"
 
-JAR gốc vẫn quan trọng:
+The original JAR remains essential:
 
-- Nó xác định các lớp/tài nguyên thuộc ứng dụng và là đầu vào cho classpath/module path.
-- Archive chỉ chứa **những phần được chọn và tối ưu hóa** cho một cấu hình xác định.
-- Tài nguyên ngoài lớp, service files và nội dung ứng dụng khác không tự biến thành “memory-mapped class metadata” chỉ vì AppCDS được bật.
-- Nếu JAR thay đổi sau khi tạo archive, các kiểm tra nhất quán có thể khiến archive bị từ chối hoặc chỉ dùng một phần trong những trường hợp được quy định.
+- It defines classes/resources belonging to the application and is the input for the classpath/module path.
+- The archive contains only **selected and optimized parts** for a specific configuration.
+- Non-class resources, service files, and other application contents do not automatically become "memory-mapped class metadata" just because AppCDS is enabled.
+- If the JAR changes after archive creation, consistency checks may cause the archive to be rejected or only partially used in documented cases.
 
-**Không** xóa JAR ứng dụng sau khi tạo archive với suy nghĩ `app.jsa` là executable độc lập.
+**Do not** delete the application JAR after creating an archive under the assumption that `app.jsa` is a standalone executable.
 
-### 3.2. Không phải mọi class đều được archive
+### 3.2. Not every class gets archived
 
-Phạm vi lớp được ghi/đọc phụ thuộc JDK, provider, classloader, module/class path và điều kiện hỗ trợ. Một lần chạy huấn luyện chỉ kích hoạt **một tập lớp nhất định**; những lớp chỉ sử dụng ở nhánh code hiếm gặp có thể không có trong archive.
+The scope of classes written/read depends on JDK, provider, classloader, module/class path, and support conditions. A training run only activates **a certain set of classes**; classes only used in rare code paths may not appear in the archive.
 
-Ví dụ, chạy thử chỉ endpoint health check có thể chưa kích hoạt lớp xử lý báo cáo, kết nối dữ liệu hoặc serialization. Khi production gọi các nhánh đó, JVM sẽ cần nạp những lớp bổ sung bình thường.
+For example, testing only a health check endpoint may not trigger classes handling reporting, data connections, or serialization. When production invokes those branches, the JVM will need to load those additional classes normally.
 
-Vì vậy, việc chọn **workload huấn luyện đại diện** là quan trọng. Không thể suy ra “tất cả class của ứng dụng đã được archive” chỉ vì đã tạo được một file `.jsa`.
+Therefore, choosing a **representative training workload** is important. One cannot conclude "all application classes have been archived" simply because a `.jsa` file was generated.
 
-## 4. “Memory-mapped” nghĩa là gì?
+## 4. What Does "Memory-Mapped" Mean?
 
-**Memory mapping** là kỹ thuật của hệ điều hành cho phép ánh xạ nội dung một file hoặc vùng file vào **không gian địa chỉ ảo** của tiến trình. Thay vì ứng dụng tự gọi `read` để sao chép toàn bộ file vào một `byte[]` rồi giữ trong Java heap, runtime có thể để hệ điều hành quản lý việc ánh xạ các trang file vào tiến trình.
+**Memory mapping** is an operating system technique that allows mapping the contents of a file or file region into a process's **virtual address space**. Instead of an application calling `read` to copy the entire file into a `byte[]` held in the Java heap, the runtime can let the operating system manage mapping file pages into the process.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-                 ĐĨA / HỆ THỐNG TỆP
+                 DISK / FILESYSTEM
             +--------------------------+
             | shared / app CDS archive |
-            |  metadata lớp A, B, C... |
+            |  metadata class A, B, C  |
             +-------------+------------+
                           |
                        file mapping
@@ -140,56 +140,56 @@ Sơ đồ:
                             |
                     PHYSICAL MEMORY
             +-----------------------------+
-            | Các file-backed pages       |
-            | có thể được dùng chung      |
+            | File-backed pages           |
+            | eligible to be shared       |
             +-----------------------------+
 
-     Mỗi JVM vẫn có Java heap, thread, stack và state riêng.
+     Each JVM still has its own Java heap, threads, stacks, and state.
 ~~~
 
-Đây là sơ đồ **khái niệm**, không phải cam kết mọi vùng archive của mọi JVM đều trỏ tới đúng một trang vật lý. Cơ chế ánh xạ, quyền truy cập, tái định vị, cache và tính chia sẻ thực tế phụ thuộc HotSpot/OS/JDK.
+This is a **conceptual** diagram, not a guarantee that every archive region of every JVM points to the exact same physical page. Actual mapping mechanics, permissions, relocation, caching, and sharing depend on HotSpot/OS/JDK.
 
-### 4.1. “Ánh xạ” không có nghĩa đã nạp toàn bộ file vào RAM
+### 4.1. "Mapped" does not mean the entire file is loaded into RAM
 
-File được memory-map có thể xuất hiện trong **không gian địa chỉ ảo** của tiến trình, nhưng điều đó **không chứng minh** mọi trang của file đang thường trú trong RAM.
+A memory-mapped file may appear in a process's **virtual address space**, but that **does not prove** every page of the file is resident in RAM.
 
-Hệ điều hành có thể:
+The operating system may:
 
-1. Thiết lập vùng ánh xạ trong address space.
-2. Nạp trang cần thiết khi JVM thực sự truy cập (page fault).
-3. Tái sử dụng những trang file-backed đã có trong bộ nhớ đệm.
-4. Thu hồi một số trang sạch khi thiếu bộ nhớ và nạp lại khi cần.
+1. Set up the mapped region in address space.
+2. Load required pages when the JVM actually accesses them (page fault).
+3. Reuse file-backed pages already present in cache.
+4. Reclaim some clean pages under memory pressure and reload them as needed.
 
-Vì thế **kích thước archive trên đĩa**, **kích thước vùng mapped trong virtual memory**, **RSS** và **bộ nhớ vật lý được dùng duy nhất** là những đại lượng khác nhau.
+Therefore, **archive size on disk**, **mapped size in virtual memory**, **RSS**, and **unique physical memory used** are distinct quantities.
 
-### 4.2. Vì sao các trang chỉ đọc có thể chia sẻ?
+### 4.2. Why can read-only pages be shared?
 
-Các trang dữ liệu lớp được lưu ở dạng chỉ đọc và **không cần sửa riêng theo từng tiến trình** là ứng viên tốt để dùng chung physical pages của hệ điều hành.
+Class data pages stored in read-only form that **do not need per-process modification** are strong candidates for sharing OS physical pages.
 
-Khi hai JVM cùng ánh xạ một archive tương thích:
+When two JVMs map the same compatible archive:
 
-- Mỗi JVM có **bảng ánh xạ địa chỉ ảo riêng**.
-- Những địa chỉ ảo có thể khác nhau do bố cục address space và cơ chế bảo mật.
-- Hệ điều hành có thể cho nhiều mapping cùng tham chiếu tới **một trang vật lý file-backed**.
-- Nhờ không sao chép mọi metadata giống nhau thành bản riêng, tổng physical footprint có thể giảm.
+- Each JVM has its own **virtual address mapping table**.
+- Virtual addresses may differ due to address space layout and security mechanisms.
+- The OS can let multiple mappings reference **a single file-backed physical page**.
+- By not duplicating all identical metadata into private copies, total physical footprint can decrease.
 
-**Không suy ra** rằng mỗi trang của archive chắc chắn chia sẻ được. Một số vùng cần sửa, relocation hoặc cấu trúc runtime có thể được xử lý riêng theo tiến trình; kết quả thực tế phụ thuộc bản JVM và OS.
+**Do not infer** that every page of an archive is guaranteed to be shareable. Certain regions needing patching, relocation, or runtime structures may be handled privately per process; actual results depend on the JVM build and OS.
 
-### 4.3. Read-only, writable và copy-on-write
+### 4.3. Read-only, writable, and copy-on-write
 
-Nội dung archive có thể có những vùng với quyền truy cập khác nhau. Tài liệu CDS nhấn mạnh lợi ích từ **read-only shared metadata**. Nếu một trang cần writable semantics riêng cho từng JVM, cơ chế copy-on-write hoặc vùng dữ liệu riêng có thể khiến trang đó **không còn chia sẻ vật lý** theo cách của read-only mapping.
+Archive contents may include regions with different access permissions. CDS documentation emphasizes benefits from **read-only shared metadata**. If a page requires writable semantics private to each JVM, copy-on-write or private data regions may cause that page to **no longer be physically shared** in the manner of a read-only mapping.
 
-Vì vậy, lời giải thích đúng là:
+Thus, the accurate statement is:
 
-> AppCDS cho phép **những phần metadata phù hợp** được memory-map và chia sẻ, chứ không làm **toàn bộ bộ nhớ của các JVM** trở thành vùng chung.
+> AppCDS allows **eligible parts of metadata** to be memory-mapped and shared, rather than turning **the entire memory of JVMs** into a shared region.
 
-Không nên viết “một file 50 MiB được map vào ba JVM thì tổng RAM chỉ đúng 50 MiB” như một phép tính tuyệt đối. Heap riêng, runtime state và số trang thực sự chia sẻ vẫn ảnh hưởng.
+Do not write "a 50 MiB file mapped into three JVMs uses only 50 MiB total RAM" as an absolute formula. Private heap, runtime state, and the fraction of pages actually shared still contribute.
 
-## 5. AppCDS không chia sẻ Java heap của ứng dụng
+## 5. AppCDS Does Not Share the Application's Java Heap
 
-Một nhầm lẫn quan trọng: **chia sẻ metadata lớp** khác với **chia sẻ các đối tượng ứng dụng**.
+A crucial distinction: **sharing class metadata** is different from **sharing application objects**.
 
-Xét:
+Consider:
 
 ~~~java
 static final class Counter {
@@ -202,29 +202,29 @@ public static void main(String[] args) {
 }
 ~~~
 
-Nếu chạy trong **hai JVM độc lập**, mỗi tiến trình vẫn có state riêng. Mỗi JVM có thể in `1` ở lần chạy đầu, chứ AppCDS không biến `Counter.total` thành một biến toàn cục chia sẻ giữa hai tiến trình.
+If run in **two independent JVMs**, each process still has its own state. Each JVM may print `1` on its first run; AppCDS does not turn `Counter.total` into a global variable shared between the two processes.
 
-Dù metadata của lớp `Counter` đủ điều kiện được lưu trong archive:
+Even if metadata for class `Counter` qualifies to be stored in the archive:
 
-- Java heap của JVM A **không được hợp nhất** với heap của JVM B.
-- `static` fields không tự trở thành bộ nhớ chia sẻ cho mọi tiến trình.
-- Class initialization vẫn có ngữ nghĩa **riêng đối với tiến trình/runtime** theo hợp đồng JVM.
-- Những đối tượng mới tạo bằng `new` không tự được chia sẻ chỉ vì lớp của chúng nằm trong archive.
-- Thread, stack, socket, JDBC connection và các biến môi trường là trạng thái runtime cần quản lý riêng.
+- JVM A's Java heap **is not merged** with JVM B's heap.
+- `static` fields do not automatically become shared memory for all processes.
+- Class initialization retains **process/runtime-private semantics** per the JVM contract.
+- Objects newly created with `new` are not automatically shared just because their class is in the archive.
+- Threads, stacks, sockets, JDBC connections, and environment variables are runtime state requiring separate management.
 
-**Cảnh báo:** Những cơ chế tối ưu AOT hiện đại có thể cache một số đối tượng heap với quy tắc riêng. Điều đó **không** biến CDS/AppCDS truyền thống thành một **shared mutable Java heap** giữa các JVM.
+**Warning:** Modern AOT optimizations can cache certain heap objects under specific rules. That **does not** turn traditional CDS/AppCDS into a **shared mutable Java heap** across JVMs.
 
-### 5.1. Thế metadata lớp là gì?
+### 5.1. What is class metadata then?
 
-Metadata là thông tin JVM cần để biểu diễn và xử lý lớp: cấu trúc kiểu, quan hệ kế thừa, phương thức, trường, liên kết tới các thành phần runtime và những cấu trúc được triển khai trong HotSpot.
+Metadata is the information the JVM needs to represent and process a class: type structure, inheritance relationships, methods, fields, links to runtime components, and structures implemented inside HotSpot.
 
-Cách lưu cụ thể của HotSpot có thể thay đổi giữa các bản JDK. Không nên buộc bài học vào một layout nội bộ cố định, địa chỉ con trỏ cố định hoặc danh sách field private chưa được Java SE bảo đảm.
+HotSpot's exact storage layout can change across JDK releases. Do not tie a lesson to a fixed internal layout, fixed pointer addresses, or unguaranteed private field lists in Java SE.
 
-Điều cần hiểu ở cấp ứng dụng là: **CDS/AppCDS chuẩn bị dữ liệu về lớp để giảm công việc khởi động**, không làm thay đổi giao diện của `Class<?>` hay hợp đồng đối tượng Java.
+What must be understood at the application level is: **CDS/AppCDS prepares class-level data to reduce startup work**, without changing the `Class<?>` interface or Java object contracts.
 
-## 6. Quá trình tạo và sử dụng một archive
+## 6. Process of Creating and Using an Archive
 
-Một vòng đời điển hình:
+A typical lifecycle:
 
 ~~~text
 [BUILD]
@@ -232,8 +232,8 @@ compile classes, package immutable JAR
            |
            v
 [TRAIN / ARCHIVE CREATION]
-khởi chạy ứng dụng với workload đại diện
-HotSpot ghi nhận những lớp đủ điều kiện
+launch application with representative workload
+HotSpot records eligible classes
            |
            v
 [ARCHIVE FILE]
@@ -241,69 +241,69 @@ HotSpot ghi nhận những lớp đủ điều kiện
            |
            v
 [DEPLOY / STARTUP]
-HotSpot xác thực archive với JDK + application
+HotSpot validates archive against JDK + application
            |
      +-----+------+
      |            |
-  Phù hợp     Không phù hợp
+  Matches     Mismatch
      |            |
-  Map và dùng   Bỏ qua / từ chối
-  được archive  tùy chế độ/config
+  Map and use  Skip / reject
+  archive      per mode/config
      |            |
      +-----+------+
            |
            v
- ứng dụng có hành vi nghiệp vụ bình thường
+ application has normal business behavior
 ~~~
 
-Các bước trên mô tả **dynamic AppCDS** ở mức tổng quan. Ngày nay còn nhiều hình thức như tạo static archive, `jcmd VM.cds`, `-XX:+AutoCreateSharedArchive` và AOT cache. Không phải mọi phương thức đều cần cùng một chuỗi lệnh.
+These steps describe **dynamic AppCDS** at a high level. Today there are also forms like static archive creation, `jcmd VM.cds`, `-XX:+AutoCreateSharedArchive`, and AOT cache. Not every method requires the same command sequence.
 
-### 6.1. Base archive và dynamic archive
+### 6.1. Base archive and dynamic archive
 
-**Base/static archive** có thể chứa những lớp JDK được dùng phổ biến. **Dynamic/top archive** bổ sung lớp thư viện/ứng dụng được quan sát khi chạy, dựa vào base archive phù hợp.
+A **base/static archive** can hold commonly used JDK classes. A **dynamic/top archive** supplements library/application classes observed at runtime, building upon a matching base archive.
 
-Một lệnh thông dụng:
+A common command:
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=app.jsa -cp app.jar SharedMetadataDemo
 ~~~
 
-Trong cấu hình hỗ trợ, HotSpot tạo **dynamic archive** khi JVM kết thúc bình thường. Archive này ghi nhận các lớp đủ điều kiện **chưa được lưu trong base archive**. Nếu không chỉ định base archive riêng, JVM có thể dùng archive mặc định của JDK làm nền.
+In supported configurations, HotSpot creates a **dynamic archive** when the JVM exits normally. This archive records eligible classes **not already stored in the base archive**. If no separate base archive is specified, the JVM can use the JDK's default archive as the base.
 
-Khi chạy lại:
+On subsequent runs:
 
 ~~~bash
 java -XX:SharedArchiveFile=app.jsa -cp app.jar SharedMetadataDemo
 ~~~
 
-Với dynamic archive, JDK có thể biết và tự tham chiếu tới base archive tương ứng, nên ví dụ không cần liệt kê hai file. Trên môi trường dùng nhiều archive tường minh, cú pháp `base:top` được tài liệu JDK mô tả; **Windows sử dụng dấu `;` thay cho `:`** khi liệt kê hai archive.
+With a dynamic archive, the JDK can know and automatically reference the corresponding base archive, so the example does not need to list two files. In environments specifying multiple archives explicitly, `base:top` syntax is documented by the JDK; **Windows uses `;` instead of `:`** when listing two archives.
 
-### 6.2. Tạo archive không làm thay đổi logic chương trình
+### 6.2. Creating an archive does not alter program logic
 
-Dù lần đầu chạy để huấn luyện hay chạy sử dụng archive, chương trình vẫn phải cho cùng **kết quả nghiệp vụ** với đầu vào giống nhau. Archive là tối ưu hóa, không phải một cách cho phép cache giá trị mutable của ứng dụng rồi bỏ qua logic trong những lần chạy sau.
+Whether running the first time to train or running with the archive, the program must yield the same **business results** for identical inputs. The archive is an optimization, not a way to cache mutable application values and skip logic on later runs.
 
-Nếu output của ứng dụng đổi chỉ vì bật AppCDS, cần điều tra:
+If application output changes solely because AppCDS was enabled, investigate:
 
-- Có benchmark nào dựa vào timing/thread scheduling không?
-- Có dùng thông tin class loader hoặc internal behavior làm logic nghiệp vụ không?
-- Có khác nhau về phiên bản JAR, JVM flags hoặc input giữa hai lần chạy không?
-- Có sai sót do side effects, shared external services hay dữ liệu không ổn định không?
+- Is any benchmark relying on timing/thread scheduling?
+- Is class loader information or internal behavior used as business logic?
+- Do JAR versions, JVM flags, or inputs differ between the two runs?
+- Are there bugs due to side effects, shared external services, or unstable data?
 
-**Không** thiết kế code đòi archive nhất định phải được dùng để tính đúng kết quả.
+**Do not** design code requiring an archive to be used in order to compute correct results.
 
-## 7. Chương trình Java 17+ hoàn chỉnh, đã chạy kiểm chứng trên JDK 24
+## 7. Complete Java 17+ Program, Verified on JDK 24
 
-Mục tiêu của demo:
+Goals of the demo:
 
-1. Compile ứng dụng nhỏ gồm lớp chính và lớp lồng nhau.
-2. Gói các file class vào **JAR**.
-3. Chạy bình thường.
-4. Tạo một **dynamic AppCDS archive**.
-5. Chạy lại với archive và ghi log nạp lớp.
-6. Xác nhận lớp ứng dụng có thể được nạp từ vùng archive.
-7. Chạy với `-Xshare:off` để thấy **output nghiệp vụ vẫn giống**.
+1. Compile a small application with a main class and a nested class.
+2. Package class files into a **JAR**.
+3. Run normally.
+4. Create a **dynamic AppCDS archive**.
+5. Re-run with the archive and log class loading.
+6. Confirm application classes can be loaded from the archive region.
+7. Run with `-Xshare:off` to see **business output stays identical**.
 
-### 7.1. Mã nguồn `SharedMetadataDemo.java`
+### 7.1. Source code `SharedMetadataDemo.java`
 
 ~~~java
 import java.util.List;
@@ -326,7 +326,7 @@ public class SharedMetadataDemo {
 }
 ~~~
 
-**Stdout của mỗi lần chạy thành công:**
+**Stdout of each successful run:**
 
 ~~~text
 message=AppCDS
@@ -334,11 +334,11 @@ sum=10
 items=3
 ~~~
 
-Cùng một kết quả ở chế độ bình thường, khi dùng archive và khi tắt CDS. Chúng ta chỉ xem **log nạp lớp** để phân biệt đường xử lý nội bộ, không dùng stdout ứng dụng làm bằng chứng lớp đã được map.
+Identical results in normal mode, when using the archive, and with CDS disabled. We only inspect **class loading logs** to distinguish internal loading paths, rather than using application stdout as proof classes were mapped.
 
-### 7.2. Biên dịch và tạo JAR
+### 7.2. Compile and create the JAR
 
-Trên Linux/macOS, chạy trong thư mục chứa file:
+On Linux/macOS, run in the directory containing the file:
 
 ~~~bash
 mkdir -p classes
@@ -346,7 +346,7 @@ javac -encoding UTF-8 -d classes SharedMetadataDemo.java
 jar --create --file app.jar -C classes .
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory classes -Force | Out-Null
@@ -354,9 +354,9 @@ javac -encoding UTF-8 -d classes SharedMetadataDemo.java
 jar --create --file app.jar -C classes .
 ~~~
 
-Dùng `-d classes` để ghi class files vào thư mục build, sau đó `jar` đóng gói đúng các class. **Bước chạy AppCDS lấy class từ JAR**, không dùng đường dẫn tới thư mục `classes` làm classpath.
+Use `-d classes` to write class files to the build directory, then `jar` packages those exact classes. **The AppCDS run loads classes from the JAR**, rather than using the `classes` directory path as the classpath.
 
-### 7.3. Chạy bình thường
+### 7.3. Normal run
 
 ~~~bash
 java -cp app.jar SharedMetadataDemo
@@ -370,25 +370,25 @@ sum=10
 items=3
 ~~~
 
-Ở bước này, một JDK hiện đại vẫn có thể dùng **CDS archive mặc định** cho các lớp JDK. “Chạy bình thường” không đồng nghĩa “tắt hoàn toàn CDS”.
+At this step, a modern JDK may still use the **default CDS archive** for JDK classes. "Normal run" does not mean "CDS completely disabled."
 
-### 7.4. Tạo dynamic archive
+### 7.4. Create the dynamic archive
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=app.jsa -cp app.jar SharedMetadataDemo
 ~~~
 
-Chương trình in cùng ba dòng. Khi kết thúc bình thường, JVM tạo `app.jsa` trong thư mục làm việc, nếu môi trường/classpath/JDK hỗ trợ và không có lỗi I/O. Nếu gặp thông báo lỗi, đọc log để biết archive có được tạo và những lớp nào đủ điều kiện.
+The program prints the same three lines. On normal exit, the JVM creates `app.jsa` in the working directory, if the environment/classpath/JDK supports it and no I/O error occurs. If an error message appears, read the log to see whether the archive was created and which classes qualified.
 
-**Đã kiểm chứng:** Trên JDK 24 với JAR chứa lớp của demo, lệnh tạo được file archive và trả exit code 0.
+**Verified:** On JDK 24 with the JAR containing the demo classes, the command created the archive file and returned exit code 0.
 
-### 7.5. Chạy với archive và ghi log nạp lớp
+### 7.5. Run with the archive and record class loading logs
 
 ~~~bash
 java -XX:SharedArchiveFile=app.jsa -Xlog:class+load=info:file=classload.log -cp app.jar SharedMetadataDemo
 ~~~
 
-Ứng dụng vẫn in:
+The application still prints:
 
 ~~~text
 message=AppCDS
@@ -396,445 +396,445 @@ sum=10
 items=3
 ~~~
 
-Để tìm log lớp ứng dụng trên Linux/macOS:
+To find application class logs on Linux/macOS:
 
 ~~~bash
 grep SharedMetadataDemo classload.log
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Select-String -Path classload.log -Pattern SharedMetadataDemo
 ~~~
 
-**Trích log đã quan sát trên JDK 24:**
+**Observed log excerpt on JDK 24:**
 
 ~~~text
 [class,load] SharedMetadataDemo source: shared objects file (top)
 [class,load] SharedMetadataDemo$Greeting source: shared objects file (top)
 ~~~
 
-Bản log thực còn chứa timestamp, level và nhiều lớp khác. Định dạng thời gian, thứ tự dòng, tập lớp và nội dung chi tiết có thể thay đổi theo JDK; phần trích chỉ cho thấy **bằng chứng lớp demo được nạp từ top shared archive**. Không buộc unit test bình thường phải khớp nguyên văn các dòng log đó.
+The full log also contains timestamps, level, and many other classes. Timestamp formatting, line ordering, class set, and detailed content may vary across JDKs; the excerpt only shows **evidence that demo classes were loaded from the top shared archive**. Do not force ordinary unit tests to match those log lines verbatim.
 
-### 7.6. Tắt CDS để đối chiếu hành vi
+### 7.6. Disable CDS to compare behavior
 
 ~~~bash
 java -Xshare:off -cp app.jar SharedMetadataDemo
 ~~~
 
-Stdout vẫn là ba dòng đã biết. Cờ `-Xshare:off` chỉ dùng **làm baseline/kiểm chứng**, không phải khuyến nghị vô hiệu hóa CDS trong production nếu ứng dụng có lợi từ nó.
+Stdout remains the familiar three lines. The `-Xshare:off` flag is only used **as a baseline/verification**, not a recommendation to disable CDS in production if an application benefits from it.
 
-**Kết quả kiểm chứng đầy đủ trên JDK 24:**
+**Full verification results on JDK 24:**
 
-| Bước | Kết quả |
+| Step | Result |
 | --- | --- |
-| `javac` compile | Thành công. |
-| `jar` package | Thành công. |
-| Chạy bình thường | Đúng ba dòng stdout. |
-| `-XX:ArchiveClassesAtExit=app.jsa` | Exit code 0; archive tồn tại. |
-| Chạy `-XX:SharedArchiveFile=app.jsa` | Đúng ba dòng stdout. |
-| `-Xlog:class+load` | Lớp chính và lớp `Greeting` ghi `source: shared objects file (top)`. |
-| Chạy `-Xshare:off` | Đúng ba dòng stdout. |
+| `javac` compile | Succeeded. |
+| `jar` package | Succeeded. |
+| Normal run | Exact three stdout lines. |
+| `-XX:ArchiveClassesAtExit=app.jsa` | Exit code 0; archive exists. |
+| Run `-XX:SharedArchiveFile=app.jsa` | Exact three stdout lines. |
+| `-Xlog:class+load` | Main class and `Greeting` class report `source: shared objects file (top)`. |
+| Run `-Xshare:off` | Exact three stdout lines. |
 
-**Giới hạn:** Lệnh và kết quả được xác minh trên **HotSpot JDK 24**. Trên JDK khác, tùy chọn, định dạng log, điều kiện archive và lựa chọn AOT/CDS có thể khác. Ví dụ được viết bằng Java 17+ và không yêu cầu lập trình API nội bộ HotSpot.
+**Scope limit:** Commands and results were verified on **HotSpot JDK 24**. On other JDKs, options, log format, archive conditions, and AOT/CDS choices may differ. The example is written in Java 17+ and does not require programming against internal HotSpot APIs.
 
-## 8. Archive được memory-map lúc khởi động như thế nào?
+## 8. How Is an Archive Memory-Mapped at Startup?
 
-Mô tả thực thi ở mức khái niệm:
+Conceptual execution description:
 
-1. JVM nhận đường dẫn archive (hoặc dùng archive mặc định).
-2. HotSpot kiểm tra **file và metadata tương thích** với cấu hình JDK, ứng dụng, classpath/module path cùng những VM options liên quan.
-3. HotSpot thiết lập vùng memory mapping thích hợp trong **virtual address space** của JVM.
-4. Hệ điều hành quản lý truy cập các trang file-backed; những trang read-only phù hợp có thể chia sẻ giữa nhiều process.
-5. Khi cần lớp đã được archive và đủ điều kiện dùng lại, HotSpot có thể dùng dữ liệu đã được chuẩn bị thay vì thực hiện toàn bộ công việc nạp thông thường.
-6. Những lớp chưa lưu, không phù hợp hoặc không được hỗ trợ đi qua cơ chế nạp bình thường.
+1. The JVM receives the archive path (or uses the default archive).
+2. HotSpot verifies **file and metadata compatibility** with the JDK configuration, application, classpath/module path, and relevant VM options.
+3. HotSpot establishes suitable memory mapping regions in the JVM's **virtual address space**.
+4. The OS manages access to file-backed pages; eligible read-only pages can be shared across multiple processes.
+5. When a class archived and eligible for reuse is needed, HotSpot can use pre-prepared data instead of executing all normal loading work.
+6. Unsaved, mismatched, or unsupported classes go through the normal loading mechanism.
 
-**Không** hiểu đây là một quy trình của `java.nio.MappedByteBuffer` do code ứng dụng phải tự gọi. Memory mapping của CDS diễn ra trong **JVM/native runtime**, ứng dụng Java bình thường không cần mở `FileChannel.map` để kích hoạt CDS.
+**Do not** think of this as a `java.nio.MappedByteBuffer` workflow that application code must invoke itself. CDS memory mapping happens inside the **JVM/native runtime**; ordinary Java applications do not need to open `FileChannel.map` to activate CDS.
 
-### 8.1. Giới hạn: JVM có thể chọn đường khác
+### 8.1. Limitation: the JVM may choose another path
 
-Memory mapping có thể không dùng được vì:
+Memory mapping may be unusable because:
 
-- Archive không tồn tại, không đọc được hoặc được tạo bằng build JDK không phù hợp.
-- JAR/module bị thay đổi so với lúc tạo archive.
-- Classpath/module path hoặc VM options không nhất quán với lúc archive creation.
-- OS/CPU architecture hoặc đặc tính runtime không tương thích.
-- Lớp không đủ điều kiện hoặc có hành vi classloading khác với lần ghi nhận.
-- Ánh xạ tại địa chỉ dự kiến không khả thi; HotSpot có thể xử lý/tái định vị hoặc fallback tùy JDK.
+- The archive does not exist, cannot be read, or was created with an incompatible JDK build.
+- JARs/modules changed relative to archive creation time.
+- Classpath/module path or VM options are inconsistent with archive creation time.
+- OS/CPU architecture or runtime characteristics are incompatible.
+- Classes are ineligible or exhibit classloading behavior different from recording time.
+- Mapping at the expected address is infeasible; HotSpot may handle/relocate or fall back depending on the JDK.
 
-Với chế độ tự động thông thường, JVM có thể **bỏ qua** archive không phù hợp và tiếp tục khởi động theo đường không dùng archive. Với chế độ kiểm tra nghiêm ngặt, có thể thoát khi không dùng được; không nhầm hai chính sách này.
+In typical automatic mode, the JVM can **skip** an unsuitable archive and continue starting up via the non-archive path. In strict verification mode, it may exit if unusable; do not confuse these two policies.
 
-### 8.2. ASLR và việc chia sẻ metadata
+### 8.2. ASLR and metadata sharing
 
-Các hệ điều hành hiện đại dùng **Address Space Layout Randomization (ASLR)** và mỗi process có address space độc lập. Vì vậy không được giả định một page trong archive sẽ có cùng **địa chỉ ảo** trong hai JVM.
+Modern operating systems use **Address Space Layout Randomization (ASLR)**, and each process has an independent address space. Therefore, never assume a page in the archive will sit at the exact same **virtual address** in two JVMs.
 
-HotSpot có cơ chế hỗ trợ relocation/address mapping ở những phiên bản được hỗ trợ; nhưng chi phí, vùng được chia sẻ và hiệu quả còn phụ thuộc cách runtime xử lý dữ liệu chứa tham chiếu địa chỉ. Mô hình đúng là **chia sẻ physical file-backed pages khi có thể**, không phải “hai JVM dùng cùng một con trỏ Java”.
+HotSpot has mechanisms supporting relocation/address mapping in supported releases; however, overhead, shared regions, and effectiveness still depend on how the runtime handles address-referencing data. The accurate model is **sharing physical file-backed pages when possible**, not "two JVMs sharing the same Java pointer."
 
-### 8.3. Memory mapping và caching ở hệ điều hành
+### 8.3. Memory mapping and OS caching
 
-Khi nhiều JVM cùng map archive trên một host, file-backed pages có thể nằm trong **page cache**. Một JVM khởi động sau có thể hưởng lợi khi trang đã hiện diện trong RAM, nhưng nếu trang chưa resident, OS vẫn phải đọc từ storage.
+When multiple JVMs map an archive on one host, file-backed pages can reside in the **page cache**. A later-starting JVM can benefit when pages are already resident in RAM, though if pages are not yet resident, the OS still has to read from storage.
 
-**Không** nói memory mapping làm hoàn toàn biến mất I/O đĩa, hay tất cả khởi động đều có tốc độ như nhau. Cold start, warm start, dung lượng RAM, page cache, filesystem và workload có thể tạo kết quả khác nhau.
+**Do not** claim memory mapping makes disk I/O vanish completely, or that all startups have identical speed. Cold start, warm start, available RAM, page cache, filesystem, and workload can yield different results.
 
-## 9. Vì sao AppCDS có thể làm startup nhanh hơn?
+## 9. Why Can AppCDS Make Startup Faster?
 
-Giảm startup time có thể đến từ:
+Startup time reductions can come from:
 
-- Ít công việc đọc/giải mã/class metadata preparation cho các lớp đủ điều kiện.
-- Tránh lặp lại một phần phân tích lớp đã thực hiện lúc archive creation.
-- Truy cập metadata tối ưu từ vùng mapped thay vì khởi dựng toàn bộ từ JAR/runtime image.
-- Tái sử dụng những trang dữ liệu lớp đã được OS page-cache khi nhiều JVM chạy cùng ứng dụng.
+- Less reading/decoding/class metadata preparation work for eligible classes.
+- Avoiding repeating part of class parsing already performed at archive creation time.
+- Optimized metadata access from mapped regions instead of constructing everything from JAR/runtime image.
+- Reusing class data pages already OS page-cached when multiple JVMs run the same application.
 
-Nhưng một ứng dụng không chỉ làm class loading lúc khởi động. Nó còn có thể:
+However, an application does more than class loading at startup. It may also:
 
-- Kết nối cơ sở dữ liệu, DNS, network.
-- Khởi tạo dependency injection/container.
-- Đọc cấu hình và secrets.
-- Khởi tạo thread pools, TLS, native libraries.
-- Thực hiện JIT compilation và các bước warmup khác.
+- Connect to databases, DNS, network.
+- Initialize dependency injection/containers.
+- Read configuration and secrets.
+- Initialize thread pools, TLS, native libraries.
+- Perform JIT compilation and other warmup steps.
 
-Nếu thời gian khởi động chủ yếu nằm ở network hay dependency injection, AppCDS **không thể đảm bảo** mức tăng tốc lớn. Hiệu quả phải **đo bằng benchmark** trên môi trường và workload thực.
+If startup time is primarily spent on network or dependency injection, AppCDS **cannot guarantee** a large speedup. Effectiveness must be **measured by benchmarking** on the real environment and workload.
 
-### 9.1. Archive file trên đĩa có thể lớn hơn class bytes
+### 9.1. Archive file on disk may be larger than class bytes
 
-Tài liệu launcher JDK lưu ý archive chứa dữ liệu lớp ở dạng tối ưu của VM; **dung lượng archive có thể lớn hơn tổng các class-file bytes trong JAR**. Đây là sự đánh đổi: chấp nhận artifact đã chuẩn bị ở đĩa để giảm công việc khởi động và có cơ hội chia sẻ các trang runtime.
+JDK launcher documentation notes that the archive holds class data in a VM-optimized form; **archive size can exceed the total class-file bytes in the JAR**. This is a trade-off: accepting a prepared artifact on disk to reduce startup work and gain opportunities to share runtime pages.
 
-**Không** kỳ vọng “có AppCDS thì app.jar nhỏ hơn” hoặc “file archive tự làm giảm kích thước deployment” — thường bạn cần giữ cả JAR và archive, tăng số artifact phải triển khai.
+**Do not** expect "with AppCDS, app.jar shrinks" or "the archive file automatically reduces deployment size" — typically you must keep both the JAR and archive, increasing the number of artifacts to deploy.
 
-### 9.2. Memory footprint giảm theo tập lớp và số tiến trình
+### 9.2. Memory footprint shrinks depending on class set and process count
 
-Một process đơn lẻ có thể tiết kiệm thời gian/metadata private memory nhờ CDS. Lợi ích chia sẻ trang càng đáng quan tâm khi **nhiều JVM tương tự cùng chạy trên một host** và có thể cùng dùng một archive hợp lệ.
+A single process may save time/private metadata memory via CDS. Page sharing benefits become even more relevant when **multiple similar JVMs run concurrently on one host** and can share a valid archive.
 
-Không suy từ số JVM để tính tiết kiệm tuyến tính tuyệt đối: một số trang vẫn private; Java heap, native allocations, JIT code cache và thread stacks thuộc từng process.
+Do not extrapolate linear absolute savings from JVM count: some pages remain private; Java heap, native allocations, JIT code cache, and thread stacks belong to each process.
 
-## 10. Tại sao số đo RAM đôi khi dễ gây hiểu lầm?
+## 10. Why Are RAM Measurements Sometimes Misleading?
 
-Có ít nhất bốn đại lượng cần phân biệt:
+At least four quantities should be distinguished:
 
-| Đại lượng | Ý nghĩa | Cạm bẫy khi đánh giá CDS |
+| Quantity | Meaning | Pitfall When Evaluating CDS |
 | --- | --- | --- |
-| **Archive file size** | Byte của file `.jsa` trên đĩa. | Không phải số RAM đã tiết kiệm. |
-| **Virtual memory / address space** | Vùng địa chỉ ánh xạ, có thể lớn. | Mapping không có nghĩa tất cả trang đã nạp vào RAM. |
-| **RSS** | Các trang resident được process nhìn thấy. | Shared pages có thể được tính trong RSS của **mỗi** process. |
-| **PSS** | Proportional Set Size, phân bổ trọng số trang chia sẻ cho từng process (trên OS hỗ trợ). | Hữu ích hơn để hiểu chia sẻ nhưng vẫn tùy OS và công cụ. |
-| **Private memory / heap** | Phần RAM riêng và Java heap của process. | CDS không hợp nhất toàn bộ private allocations. |
-| **Startup latency** | Thời gian ứng dụng đạt trạng thái sẵn sàng. | Phụ thuộc cả filesystem, classloading lẫn I/O khác. |
+| **Archive file size** | Bytes of the `.jsa` file on disk. | Not the amount of RAM saved. |
+| **Virtual memory / address space** | Mapped address region, which can be large. | Mapping does not mean all pages are loaded into RAM. |
+| **RSS** | Resident pages visible to the process. | Shared pages can be counted in **each** process's RSS. |
+| **PSS** | Proportional Set Size, allocates shared page weight per process (on supported OSes). | More useful for understanding sharing, though still OS- and tool-dependent. |
+| **Private memory / heap** | Process's private RAM and Java heap. | CDS does not merge all private allocations. |
+| **Startup latency** | Time until the application reaches ready state. | Depends on filesystem, classloading, and other I/O. |
 
-Giả sử hai JVM cùng dùng một trang 4 KiB đã resident:
+Suppose two JVMs share a single resident 4 KiB page:
 
-- Trong báo cáo RSS, trang đó **có thể được tính cho cả hai JVM** vì cả hai đều map.
-- Về bộ nhớ vật lý, trang file-backed thực tế **có thể chỉ tồn tại một bản**.
-- Nếu cộng RSS của hai JVM mà không xét shared pages, bạn có thể **đếm hai lần**.
-- Trên Linux, PSS của mỗi process thường phản ánh phần chia sẻ của trang đó tốt hơn.
+- In RSS reports, that page **may be counted for both JVMs** because both map it.
+- In physical memory, the file-backed page **may actually exist as a single copy**.
+- If you sum the RSS of two JVMs without considering shared pages, you may **double-count**.
+- On Linux, each process's PSS generally reflects its share of that page better.
 
-**Không** lấy việc RSS không giảm rõ để kết luận chắc chắn CDS không chia sẻ trang; cần xem các chỉ số phù hợp và điều kiện chạy.
+**Do not** take a lack of clear RSS drop as definitive proof CDS is not sharing pages; inspect appropriate metrics and run conditions.
 
-### 10.1. Cách đo đúng
+### 10.1. How to measure properly
 
-Một thí nghiệm có giá trị nên:
+A valid experiment should:
 
-1. Cố định **cùng build JDK**, cùng JAR, cấu hình, input, CPU/memory giới hạn và OS.
-2. Có baseline **không dùng CDS** khi cần: `-Xshare:off`.
-3. Có một lượt **dùng archive mặc định**.
-4. Có một lượt **dùng archive ứng dụng**.
-5. Dùng công cụ quan sát classloading/CDS để xác nhận archive thực sự được áp dụng.
-6. Chạy nhiều lượt, phân biệt cold/warm caches, tính median hoặc percentile.
-7. Đo **startup time** tới trạng thái sẵn sàng có định nghĩa, không chỉ đo thời gian JVM bắt đầu.
-8. Nếu đo footprint nhiều tiến trình, xem shared/private mappings hoặc chỉ số OS phù hợp.
-9. Tách kết quả về **startup**, **warmup**, **throughput** và **memory footprint**.
+1. Fix the **same JDK build**, same JAR, configuration, inputs, CPU/memory limits, and OS.
+2. Include a baseline **without CDS** when needed: `-Xshare:off`.
+3. Include a run **using the default archive**.
+4. Include a run **using the application archive**.
+5. Use classloading/CDS observation tools to confirm the archive is actually applied.
+6. Run multiple iterations, separate cold/warm caches, compute median or percentiles.
+7. Measure **startup time** to a defined ready state, not just JVM launch time.
+8. If measuring multi-process footprint, examine shared/private mappings or appropriate OS metrics.
+9. Separate results for **startup**, **warmup**, **throughput**, and **memory footprint**.
 
-Với container, hãy dùng metric tài nguyên ở cấp container/cgroup đúng ngữ nghĩa. Không coi memory usage của một JVM là tổng mức tiêu thụ vật lý độc nhất của tất cả container trên host nếu có shared file pages.
+With containers, use semantically accurate container/cgroup-level resource metrics. Do not treat one JVM's memory usage as the exclusive physical consumption per container across all containers on the host when shared file pages exist.
 
-### 10.2. Dùng log để xác nhận archive có được sử dụng
+### 10.2. Using logs to confirm archive usage
 
 ~~~bash
 java -Xlog:cds=info -XX:SharedArchiveFile=app.jsa -cp app.jar SharedMetadataDemo
 ~~~
 
-Log `cds` giúp biết quá trình kiểm tra và mapping archive; nội dung chi tiết thay đổi giữa JDK. Nếu muốn biết một lớp cụ thể đến từ đâu:
+The `cds` log helps verify archive validation and mapping; exact details vary across JDKs. To see where a specific class comes from:
 
 ~~~bash
 java -Xlog:class+load=info -XX:SharedArchiveFile=app.jsa -cp app.jar SharedMetadataDemo
 ~~~
 
-Tìm những dòng class load có `source: shared objects file` hoặc `source: shared objects file (top)` trên các HotSpot hỗ trợ. **Đừng** coi việc file `app.jsa` tồn tại là bằng chứng chắc chắn mọi class đã được nạp từ archive.
+Look for class load lines showing `source: shared objects file` or `source: shared objects file (top)` on supported HotSpot builds. **Do not** treat the existence of `app.jsa` as conclusive proof every class was loaded from the archive.
 
-## 11. Điều kiện tương thích: archive không phải artifact portable tùy ý
+## 11. Compatibility Conditions: An Archive Is Not an Arbitrarily Portable Artifact
 
-CDS archives thường gắn chặt với **bản JDK**, nội dung ứng dụng và những chi tiết VM/OS liên quan. Không tự sao chép archive từ mọi máy hoặc JDK sang mọi môi trường rồi mặc định tái sử dụng được.
+CDS archives are typically tightly coupled to the **JDK build**, application contents, and relevant VM/OS details. Do not copy an archive from arbitrary machines or JDKs to any environment and assume it is reusable.
 
-Các điều kiện cần kiểm soát:
+Conditions that must be controlled:
 
-| Yếu tố | Vì sao ảnh hưởng? | Thực hành |
+| Factor | Why It Matters | Practice |
 | --- | --- | --- |
-| **JDK build/release** | Bố cục metadata và cấu trúc runtime có thể khác. | Tạo lại archive khi đổi JDK build theo tài liệu. |
-| **JAR/classpath** | Lớp phải khớp nội dung lúc archive tạo. | Giữ artifact immutable, tạo cache theo release. |
-| **Module path / module options** | Có thể ảnh hưởng tập lớp và module graph. | Dùng options nhất quán giữa train và run. |
-| **OS/CPU architecture** | Native layout và cơ chế mapping có thể khác. | Tạo archive trên môi trường deployment tương thích. |
-| **VM flags / agent** | Một số cờ/JVMTI agent thay đổi cách classes được nạp/biến đổi. | Xác minh tương thích; kiểm tra log/fallback. |
-| **Class loaders** | Không phải mọi loader/hành vi nạp đều đủ điều kiện. | Quan sát class-load logs; không suy từ class name. |
-| **File permissions** | JVM cần đọc file archive; quyền ghi tùy môi trường tạo archive. | Cung cấp đúng quyền, bảo vệ artifact. |
+| **JDK build/release** | Metadata layout and runtime structures may differ. | Regenerate archive when changing JDK builds per documentation. |
+| **JAR/classpath** | Classes must match contents at archive creation time. | Keep artifacts immutable, create caches per release. |
+| **Module path / module options** | May affect class set and module graph. | Use consistent options between training and run. |
+| **OS/CPU architecture** | Native layout and mapping mechanics may differ. | Create the archive on a compatible deployment environment. |
+| **VM flags / agents** | Certain flags/JVMTI agents alter how classes are loaded/transformed. | Verify compatibility; inspect logs/fallbacks. |
+| **Class loaders** | Not every loader/loading behavior is eligible. | Observe class-load logs; do not infer from class name. |
+| **File permissions** | JVM needs read access to the archive; write access depends on creation environment. | Set proper permissions, protect artifacts. |
 
-**Chú ý với classpath:** tài liệu launcher hiện đại nêu các giới hạn khi archive creation, đặc biệt classpath/module path chứa **non-empty directories**. Ví dụ thực hành gói các class vào **JAR** để tránh dựa vào hành vi ngoài phạm vi hỗ trợ. Classpath dùng khi tạo archive cần tương thích với lúc chạy, các JAR liên quan phải không đổi.
+**Note on classpath:** modern launcher documentation notes restrictions during archive creation, especially when classpath/module path contains **non-empty directories**. The practical example packages classes into a **JAR** to avoid relying on out-of-scope behavior. The classpath used during archive creation must be compatible with runtime, and relevant JARs must remain unchanged.
 
-### 11.1. Vì sao không ghi đè archive đang dùng tùy tiện?
+### 11.1. Why not overwrite an in-use archive arbitrarily?
 
-Những tiến trình đang chạy có thể đã **memory-map** archive file. Chính sách triển khai tốt là tạo archive mới từ release/JDK mới, sau đó trỏ **các JVM mới** tới artifact đó, thay vì tùy tiện sửa byte của một archive đang được dùng.
+Running processes may already have the archive file **memory-mapped**. A good deployment policy is to create a new archive from the new release/JDK and point **new JVMs** to that artifact, rather than arbitrarily modifying the bytes of an archive currently in use.
 
-Điều này vừa bảo vệ tính nhất quán, vừa giảm nguy cơ file thay đổi giữa bước validation và mapping. Trong môi trường vận hành, nên dùng artifact path/version rõ ràng và chiến lược rollout/rollback có kiểm soát.
+This protects consistency and reduces the risk of a file changing between validation and mapping. In operations, use explicit versioned artifact paths and controlled rollout/rollback strategies.
 
-### 11.2. Archive phải là artifact đáng tin
+### 11.2. The archive must be a trusted artifact
 
-Tệp archive có dữ liệu nội bộ mà JVM đọc hoặc ánh xạ. **Không tải archive không tin cậy từ Internet rồi dùng với JVM production**.
+An archive file contains internal data that the JVM reads or maps. **Do not download untrusted archives from the Internet and use them with production JVMs**.
 
-Thực hành:
+Practices:
 
-- Tạo trong CI/CD hoặc môi trường build được kiểm soát.
-- Phân quyền để tiến trình không tin cậy không thể sửa archive.
-- Giữ version/build provenance cùng các JAR tương ứng.
-- Dùng quy trình artifact integrity/signature của hệ thống khi cần bảo đảm nguồn gốc.
-- Coi archive như một phần của **supply chain** ứng dụng, không phải một file cache vô hại.
+- Create within CI/CD or a controlled build environment.
+- Set permissions so untrusted processes cannot modify the archive.
+- Retain version/build provenance alongside corresponding JARs.
+- Use the system's artifact integrity/signature workflow when provenance assurance is required.
+- Treat the archive as part of the application **supply chain**, not a harmless cache file.
 
-Một số cờ kiểm tra checksums có thể phát hiện **hỏng dữ liệu không chủ ý**; checksum như CRC32 **không phải chữ ký mật mã**, không thay xác minh nguồn gốc và quyền truy cập.
+Some checksum flags can detect **unintentional data corruption**; checksums such as CRC32 **are not cryptographic signatures** and do not replace provenance verification or access controls.
 
-## 12. `-Xshare:on`, `auto`, `off` và fallback
+## 12. `-Xshare:on`, `auto`, `off`, and Fallback
 
-| Chế độ | Hành vi khái quát | Dùng khi |
+| Mode | General Behavior | When to Use |
 | --- | --- | --- |
-| `-Xshare:auto` | Cho phép dùng CDS khi phù hợp, thường tiếp tục bình thường khi không áp dụng được. | Kịch bản production điển hình; nhiều JDK bật CDS mặc định. |
-| `-Xshare:on` | Buộc CDS; có thể khiến JVM thoát nếu không dùng được archive. | **Kiểm thử/diagnostics**, không nên là mặc định production. |
-| `-Xshare:off` | Không dùng CDS archives. | Baseline benchmark, tìm nguyên nhân lỗi, so sánh. |
+| `-Xshare:auto` | Allows using CDS when eligible, typically continues normally when inapplicable. | Typical production scenarios; many JDKs enable CDS by default. |
+| `-Xshare:on` | Forces CDS; can cause JVM to exit if the archive cannot be used. | **Testing/diagnostics**, should not be a production default. |
+| `-Xshare:off` | Does not use CDS archives. | Baseline benchmarks, root-cause investigation, comparison. |
 
-Oracle JDK hiện đại cảnh báo `-Xshare:on` có thể làm startup thất bại nếu archive hoặc VM options không tương thích; vì thế **không khuyến nghị dùng trong production**.
+Modern Oracle JDK warns that `-Xshare:on` can cause startup failure if the archive or VM options are incompatible; hence it is **not recommended for production**.
 
-Mấu chốt: CDS là **tối ưu hóa**. Ứng dụng nên vẫn chạy đúng khi archive không được dùng, miễn môi trường JVM và chương trình nói chung hợp lệ.
+Key takeaway: CDS is an **optimization**. The application should still run correctly when the archive is not used, provided the JVM environment and program are generally valid.
 
-Nếu cần CI xác thực lớp cụ thể đã dùng archive, có thể dùng log hoặc chế độ diagnostics cho test có kiểm soát. Đừng áp chính sách “không có archive thì dịch vụ không chạy” cho mọi môi trường chỉ để kiếm lợi hiệu năng nhỏ.
+If CI needs to verify specific classes used the archive, use logs or diagnostic mode in controlled tests. Do not enforce a "without the archive, the service refuses to run" policy across all environments just for a minor performance gain.
 
-## 13. AppCDS trên Java hiện đại: AOT cache không phải là kiến thức đã lỗi thời
+## 13. AppCDS in Modern Java: AOT Cache Does Not Make This Knowledge Obsolete
 
-Cơ chế memory-mapped class metadata của CDS vẫn còn liên quan trong các HotSpot hiện đại. Tuy nhiên, nếu đang tối ưu **ứng dụng mới** trên JDK 24/25/26, cần biết tiến hóa của AOT.
+The memory-mapped class metadata mechanism of CDS remains relevant in modern HotSpot builds. However, if optimizing **new applications** on JDK 24/25/26, you should know the evolution of AOT.
 
 ### 13.1. JDK 24 — AOT class loading and linking
 
-**JEP 483** giới thiệu **Ahead-of-Time Class Loading & Linking**. AOT cache có thể chứa thêm trạng thái **lớp được nạp và liên kết trước**, bên cạnh ý tưởng lưu metadata class. Điều này nhằm giảm chi phí **startup và warmup** mà AppCDS truyền thống không giải quyết toàn diện.
+**JEP 483** introduced **Ahead-of-Time Class Loading & Linking**. An AOT cache can additionally contain **pre-loaded and pre-linked class states**, alongside the idea of storing class metadata. This aims to reduce **startup and warmup** costs that traditional AppCDS does not fully address.
 
-AOT cache cũng có ràng buộc về **JDK, ứng dụng, OS/CPU, VM options và độ nhất quán giữa lúc huấn luyện với lúc chạy**. Không mặc định archive CDS truyền thống và AOT cache có định dạng hoặc cách sử dụng như nhau.
+An AOT cache also carries constraints on **JDK, application, OS/CPU, VM options, and consistency between training and run time**. Do not assume traditional CDS archives and AOT caches share the same format or usage.
 
-### 13.2. JDK 25+ — tạo AOT cache dễ hơn
+### 13.2. JDK 25+ — easier AOT cache creation
 
-Theo **JEP 514**, có một cách tạo AOT cache cho trường hợp phổ biến:
+Per **JEP 514**, there is a simpler way to create an AOT cache for common cases:
 
 ~~~bash
-# Ví dụ cú pháp dành cho HotSpot JDK 25+:
+# Example syntax for HotSpot JDK 25+:
 java -XX:AOTCacheOutput=app.aot -cp app.jar SharedMetadataDemo
 
-# Chạy những lần tiếp theo với cache:
+# Subsequent runs using the cache:
 java -XX:AOTCache=app.aot -cp app.jar SharedMetadataDemo
 ~~~
 
-Đây là **mẫu cho JDK 25+**, **không** phải lệnh đã được kiểm chứng bằng máy JDK 24 của ví dụ ở phần 7. Vùng cache là `app.aot`, **không phải cùng ý nghĩa với `app.jsa`** do `-XX:ArchiveClassesAtExit` tạo ra.
+This is an **example for JDK 25+**, **not** a command verified on the JDK 24 machine used for Section 7's example. The cache file is `app.aot`, **which does not mean the same thing as `app.jsa`** produced by `-XX:ArchiveClassesAtExit`.
 
-Các workload thực tế (ví dụ ứng dụng Spring Boot lớn) cần **training run đại diện** và có thể phải điều chỉnh packaging/startup options; tham khảo tài liệu framework để dùng đúng cách.
+Real-world workloads (such as large Spring Boot applications) require **representative training runs** and may need packaging/startup option adjustments; consult framework documentation for proper usage.
 
-### 13.3. Cái gì vẫn đúng khi chuyển sang AOT cache?
+### 13.3. What remains true when moving to AOT cache?
 
-- Chuẩn bị dữ liệu lớp trước khi khởi động vẫn có thể giúp giảm startup.
-- OS/JVM vẫn cần **đọc, map hoặc khôi phục** các artifact AOT theo format phù hợp.
-- Tính tương thích JDK/application vẫn quan trọng.
-- Dữ liệu runtime mutable của ứng dụng vẫn không trở thành shared mutable Java heap giữa mọi JVM.
-- Không suy ra mọi thứ được memory-map chỉ bởi từ “cache”: một số artifact có thể được **khôi phục/khởi tạo theo cách khác** tùy tính năng và JDK.
-- Phải đo trên workload thực, không lấy benchmark của JDK khác làm cam kết.
+- Preparing class data before startup can still help reduce startup time.
+- The OS/JVM still needs to **read, map, or restore** AOT artifacts in the appropriate format.
+- JDK/application compatibility remains crucial.
+- Mutable application runtime data still does not become a shared mutable Java heap across all JVMs.
+- Do not infer everything is memory-mapped merely from the word "cache": some artifacts may be **restored/initialized differently** depending on the feature and JDK.
+- Measure on real workloads; do not treat benchmarks from another JDK as guarantees.
 
-Từ JDK 25+, một số framework khuyến nghị **AOT cache** thay cho quy trình CDS thủ công trong trường hợp hỗ trợ. AppCDS và cú pháp CDS vẫn có trong tài liệu launcher hiện đại, nhưng việc lựa chọn nên dựa trên **runtime, framework và mục tiêu vận hành**.
+Starting with JDK 25+, some frameworks recommend **AOT cache** over manual CDS workflows where supported. AppCDS and CDS syntax remain in modern launcher documentation, though the choice should depend on **runtime, framework, and operational goals**.
 
-### 13.4. Không gộp metadata lớp và cached heap objects làm một
+### 13.4. Do not lump class metadata and cached heap objects together
 
-AOT cache có thể chứa các thành phần tối ưu hóa khác như dữ liệu liên quan class loading/linking, object state hoặc thông tin phục vụ warmup theo bản JDK. Đặc biệt trong những JDK mới, cách biểu diễn một số cached heap objects có thể khác cơ chế memory-map read-only class metadata.
+An AOT cache can contain other optimization components such as data related to class loading/linking, object state, or warmup information depending on the JDK version. Especially in newer JDKs, how certain cached heap objects are represented may differ from the read-only class metadata memory-mapping mechanism.
 
-Vì thế **không tuyên bố** “mọi đối tượng được AOT cache lưu đều được map read-only và chia sẻ giữa nhiều JVM”. Những khẳng định về loại artifact và cơ chế chia sẻ phải dựa vào **JEP và JavaDoc đúng phiên bản**.
+Therefore **do not claim** "every object stored by an AOT cache is mapped read-only and shared across multiple JVMs." Claims about artifact types and sharing mechanisms must be grounded in **version-accurate JEPs and Javadocs**.
 
-## 14. AppCDS trong container và quy trình build/deploy
+## 14. AppCDS in Containers and Build/Deploy Pipelines
 
-Một mô hình triển khai thường gặp:
+A common deployment pattern:
 
 ~~~text
 Build image / CI
       |
       |-- compile + package application JAR
-      |-- tạo archive phù hợp với image/runtime
-      |-- giữ archive/JAR với quyền đọc phù hợp
+      |-- create archive matching image/runtime
+      |-- keep archive/JAR with proper read permissions
       v
-Container image immutable
+Immutable container image
       |
-      +--> JVM process A (mở archive)
+      +--> JVM process A (opens archive)
       |
-      +--> JVM process B (mở cùng archive nếu cùng host/mount)
+      +--> JVM process B (opens same archive if same host/mount)
       |
-      +--> JVM process C (mở cùng archive nếu cùng host/mount)
+      +--> JVM process C (opens same archive if same host/mount)
 ~~~
 
-**Hiệu quả chia sẻ physical pages** phụ thuộc các tiến trình có thực sự dùng cùng file-backed data trên **cùng host** hay không và cơ chế kernel/filesystem. Hai container trên hai máy khác nhau **không thể cùng chia sẻ RAM vật lý** dù chúng dùng image giống nhau.
+**Physical page sharing effectiveness** depends on whether the processes actually use the same file-backed data on the **same host** and on kernel/filesystem mechanics. Two containers on two different machines **cannot share physical RAM** even if they use the exact same image.
 
-### 14.1. Archive và container image
+### 14.1. Archive and container images
 
-- Tạo archive với **runtime JDK khớp** image production.
-- Nếu dùng multi-stage build, cẩn thận không tạo archive trên JDK/OS/architecture khác với runtime cuối.
-- Giữ application JAR và archive cùng lifecycle release.
-- Không sửa JAR hoặc thư viện sau bước tạo archive.
-- Kiểm tra file path/permissions và log trong image thật.
-- Khi update JDK hoặc JAR, tạo lại archive/cache.
-- Không mặc định shared memory sẽ xuất hiện trong mọi cấu hình overlay filesystem/mount giống nhau.
+- Create the archive with a **runtime JDK matching** the production image.
+- If using multi-stage builds, be careful not to create the archive on a different JDK/OS/architecture than the final runtime.
+- Keep the application JAR and archive on the same release lifecycle.
+- Do not modify JARs or libraries after the archive creation step.
+- Verify file paths/permissions and logs inside the actual image.
+- When updating the JDK or JAR, regenerate the archive/cache.
+- Do not assume shared memory will behave identically across every overlay filesystem/mount configuration.
 
-### 14.2. Khác biệt giữa nhiều JVM và một JVM nhiều thread
+### 14.2. Difference between multiple JVMs and one JVM with many threads
 
-CDS/AppCDS có mục tiêu đặc biệt đáng chú ý khi **nhiều JVM processes** dùng những lớp giống nhau. Nếu một ứng dụng chạy 100 threads **bên trong một JVM**, các threads vốn đã dùng chung nhiều cấu trúc runtime của chính JVM đó; AppCDS không phải cơ chế làm chúng chia sẻ class metadata lần đầu tiên.
+CDS/AppCDS has a particularly notable target when **multiple JVM processes** use identical classes. If an application runs 100 threads **inside one JVM**, those threads already share many runtime structures of that JVM itself; AppCDS is not the mechanism enabling them to share class metadata for the first time.
 
-Không nhầm vấn đề **nhiều process** với **nhiều thread**.
+Do not confuse **multi-process** with **multi-thread**.
 
-## 15. Các ngộ nhận phổ biến
+## 15. Common Misconceptions
 
-| Ngộ nhận | Vì sao không chính xác | Cách hiểu đúng |
+| Misconception | Why It Is Incorrect | Correct Understanding |
 | --- | --- | --- |
-| “AppCDS là một file JAR thứ hai.” | Archive lưu dữ liệu lớp dạng tối ưu của VM. | JAR gốc và archive có vai trò khác nhau. |
-| “JVM đọc toàn bộ archive vào Java heap.” | CDS dùng memory mapping/native runtime; không phải mảng byte trong heap ứng dụng. | Phân biệt virtual mapping và Java heap. |
-| “Có memory mapping nghĩa là tất cả byte đã ở RAM.” | Trang có thể được nạp theo nhu cầu. | Phân biệt mapped address space với resident pages. |
-| “Mọi trang archive đều được chia sẻ giữa các JVM.” | Có những trang/vùng riêng hoặc không thể chia sẻ. | Nói rõ **phần read-only phù hợp** có thể chia sẻ. |
-| “AppCDS làm static fields trở thành biến toàn cục liên tiến trình.” | Mỗi JVM vẫn có state/class initialization riêng. | Metadata lớp khác mutable state. |
-| “AppCDS chia sẻ tất cả Java heap objects.” | Đó không phải hợp đồng CDS truyền thống. | Heap riêng; AOT object caching là cơ chế khác. |
-| “Chỉ cần thấy app.jsa là chương trình đã dùng archive.” | Archive có thể không tương thích và bị bỏ qua. | Xác minh `-Xlog:cds`/`class+load`. |
-| “CDS luôn tiết kiệm đúng kích thước archive nhân số JVM.” | RSS/PSS/shared mappings/private heap khác nhau. | Đo bằng metric đúng ngữ nghĩa. |
-| “Có AppCDS thì không cần JAR.” | Classpath/bytecode resources vẫn thuộc ứng dụng. | Triển khai JAR và archive theo đúng hợp đồng. |
-| “Tạo archive bằng JVM A rồi dùng với bất kỳ JVM B.” | Nội dung gắn với JDK build/application/platform. | Tạo lại khi thay đổi môi trường. |
-| “Training chạy một endpoint đã archive tất cả classes.” | Chỉ ghi lớp được kích hoạt và đủ điều kiện. | Dùng workload huấn luyện đại diện. |
-| “Bật `-Xshare:on` là nên làm ở production.” | Nó có thể fail startup khi archive không dùng được. | Dùng chế độ tự động, `on` chỉ diagnostics. |
-| “`-Xshare:off` làm tăng performance.” | Tắt một tối ưu; đôi khi hữu ích để đo baseline. | Bật/tắt có số liệu thực nghiệm. |
-| “AOT cache JDK 25 là cùng định dạng với AppCDS .jsa.” | Cache chứa phạm vi tối ưu hóa rộng hơn. | Dùng đúng flags và docs của JDK. |
-| “JDK 24+ AOT cache không liên quan đến CDS.” | AOT được phát triển trên nền các tối ưu class sharing, nhưng phạm vi đã mở rộng. | Phân biệt cơ chế kế thừa và tính năng mới. |
-| “Một trang shared được tính đúng một lần trong tổng RSS các process.” | Mỗi RSS có thể tính cùng trang. | Xem PSS/shared/private metrics. |
-| “Một file archive từ nguồn bất kỳ là an toàn.” | Runtime đọc dữ liệu nội bộ từ artifact đó. | Chỉ dùng archive tin cậy và kiểm soát integrity. |
-| “Nếu stdout giống nhau tức class đã được nạp từ archive.” | Kết quả nghiệp vụ phải giống dù bật/tắt. | Kiểm tra class-load/ CDS logs để biết đường nạp. |
+| "AppCDS is a second JAR file." | The archive stores VM-optimized class data. | Original JAR and archive serve different roles. |
+| "The JVM reads the entire archive into the Java heap." | CDS uses memory mapping/native runtime; not a byte array in application heap. | Distinguish virtual mapping and Java heap. |
+| "Memory mapping means all bytes are already in RAM." | Pages can be faulted in on demand. | Distinguish mapped address space from resident pages. |
+| "Every archive page is shared across JVMs." | Some pages/regions are private or non-shareable. | State clearly that **eligible read-only parts** can be shared. |
+| "AppCDS turns static fields into inter-process globals." | Each JVM retains its own state/class initialization. | Class metadata differs from mutable state. |
+| "AppCDS shares all Java heap objects." | That is not the traditional CDS contract. | Heaps are separate; AOT object caching is a different mechanism. |
+| "Simply seeing app.jsa means the program used the archive." | The archive may be incompatible and skipped. | Verify via `-Xlog:cds`/`class+load`. |
+| "CDS always saves exactly archive size times JVM count." | RSS/PSS/shared mappings/private heap differ. | Measure with semantically accurate metrics. |
+| "With AppCDS, the JAR is no longer needed." | Classpath/bytecode resources still belong to the application. | Deploy JAR and archive per contract. |
+| "Create an archive with JVM A then use it with any JVM B." | Contents are tied to JDK build/application/platform. | Regenerate when changing environments. |
+| "Training run hitting one endpoint archives all classes." | Only records triggered and eligible classes. | Use a representative training workload. |
+| "Enabling `-Xshare:on` is recommended in production." | It can fail startup when the archive is unusable. | Use auto mode; `on` is for diagnostics only. |
+| "`-Xshare:off` increases performance." | Disables an optimization; sometimes useful for baseline measurement. | Enable/disable based on empirical data. |
+| "JDK 25 AOT cache is the same format as AppCDS .jsa." | Cache covers a broader optimization scope. | Use exact JDK flags and docs. |
+| "JDK 24+ AOT cache is unrelated to CDS." | AOT evolved on top of class sharing optimizations, with expanded scope. | Distinguish inherited mechanics and new features. |
+| "A shared page is counted exactly once in total RSS across processes." | Each RSS can count the same page. | Check PSS/shared/private metrics. |
+| "An archive file from any source is safe." | Runtime reads internal data from that artifact. | Use only trusted archives and enforce integrity controls. |
+| "If stdout is identical, classes were loaded from the archive." | Business results must match whether enabled or disabled. | Check class-load/CDS logs for loading paths. |
 
-## 16. Bài tập và đáp án
+## 16. Exercises and Answers
 
-### Câu 1 — Memory mapping là gì?
+### Question 1 — What is memory mapping?
 
-Một JVM “map” AppCDS archive vào bộ nhớ. Có nhất thiết toàn bộ archive đã nằm trong RAM không?
+A JVM "maps" an AppCDS archive into memory. Does that mean the entire archive is necessarily already resident in RAM?
 
-**Đáp án:** Không. Mapping thiết lập vùng **virtual address space**; trang được nạp và quản lý theo cơ chế OS. “Mapped” khác với “resident”. Cũng không có nghĩa toàn bộ archive nằm trong **Java heap**.
+**Answer:** No. Mapping establishes a **virtual address space** region; pages are loaded and managed by the OS. "Mapped" differs from "resident." Nor does it mean the entire archive sits in the **Java heap**.
 
-### Câu 2 — Hai tiến trình JVM
+### Question 2 — Two JVM processes
 
-Hai JVM chạy cùng ứng dụng, dùng cùng archive. Cái gì có thể chia sẻ?
+Two JVMs run the same application, using the same archive. What can be shared?
 
-**Đáp án:** Những **trang metadata read-only file-backed** đủ điều kiện có thể được chia sẻ. Mỗi JVM vẫn có heap, stacks, threads và mutable state riêng. Không có một `static int` duy nhất cho cả hai process.
+**Answer:** Eligible **file-backed read-only metadata pages** can be shared. Each JVM still has its own heap, stacks, threads, and mutable state. There is no single `static int` shared by both processes.
 
-### Câu 3 — Class trong archive có phải bytecode JAR nguyên bản?
+### Question 3 — Are classes in the archive raw JAR bytecode?
 
-**Đáp án:** Không đơn thuần. CDS archive lưu dữ liệu lớp ở định dạng tối ưu cho HotSpot. JAR vẫn chứa lớp/tài nguyên ứng dụng và là một phần của cấu hình chạy.
+**Answer:** Not simply. A CDS archive stores class data in a format optimized for HotSpot. The JAR still holds application classes/resources and remains part of the runtime configuration.
 
-### Câu 4 — Đánh giá hiệu năng
+### Question 4 — Performance evaluation
 
-Một app có 200 ms startup, trong đó 180 ms chờ kết nối database. Có chắc AppCDS giảm hơn 50% startup không?
+An app has a 200 ms startup, of which 180 ms waits on database connection. Is AppCDS guaranteed to reduce startup by over 50%?
 
-**Đáp án:** Không. CDS chủ yếu tối ưu đường nạp/xử lý lớp; kết nối DB không tự biến mất. Phải benchmark trong điều kiện tương đương để biết hiệu quả thật.
+**Answer:** No. CDS primarily optimizes the class loading/processing path; database connections do not vanish automatically. Benchmark under equivalent conditions to know actual effectiveness.
 
-### Câu 5 — File `app.jsa` tồn tại
+### Question 5 — `app.jsa` file exists
 
-Điều đó đủ chứng minh lớp `Greeting` được nạp từ archive không?
+Is that enough to prove class `Greeting` was loaded from the archive?
 
-**Đáp án:** Không. Cần chạy với archive phù hợp và xem log `-Xlog:class+load`; ví dụ JDK 24 trong bài xuất hiện `SharedMetadataDemo$Greeting source: shared objects file (top)`.
+**Answer:** No. You must run with the matching archive and inspect `-Xlog:class+load`; for example, JDK 24 in this lesson outputs `SharedMetadataDemo$Greeting source: shared objects file (top)`.
 
-### Câu 6 — `-Xshare:on` và `auto`
+### Question 6 — `-Xshare:on` vs `auto`
 
-Tại sao không khuyến nghị buộc `-Xshare:on` ở production?
+Why is forcing `-Xshare:on` not recommended in production?
 
-**Đáp án:** `on` có thể khiến JVM thoát nếu CDS không khả dụng do archive/options không tương thích. `auto` ưu tiên chạy ứng dụng đúng và dùng CDS khi có thể.
+**Answer:** `on` can cause the JVM to exit if CDS is unavailable due to incompatible archive/options. `auto` prioritizes running the application correctly and uses CDS when possible.
 
-### Câu 7 — RSS của hai JVM
+### Question 7 — RSS of two JVMs
 
-Hai process cùng map một trang chỉ đọc. Vì sao cộng RSS có thể đếm hai lần RAM?
+Two processes map the same read-only page. Why might summing RSS double-count RAM?
 
-**Đáp án:** RSS của mỗi process có thể chứa **cùng một shared resident page**. Để phân tích memory-sharing tốt hơn, dùng công cụ và metric như PSS trên OS có hỗ trợ.
+**Answer:** Each process's RSS can include **the exact same shared resident page**. To better analyze memory sharing, use tools and metrics like PSS on supported OSes.
 
-### Câu 8 — Thay JAR sau khi training
+### Question 8 — Modifying the JAR after training
 
-Bạn sửa `app.jar` nhưng giữ `app.jsa` cũ. Có nên mặc định archive vẫn hoạt động?
+You edit `app.jar` while keeping the old `app.jsa`. Should you assume the archive still works?
 
-**Đáp án:** Không. CDS kiểm tra tính tương thích của lớp/classpath/JAR. Cần tạo lại archive tương ứng với release mới và xác minh log khi deploy.
+**Answer:** No. CDS checks class/classpath/JAR compatibility. You must regenerate the archive matching the new release and verify logs on deployment.
 
-### Câu 9 — Khác host
+### Question 9 — Different hosts
 
-Hai container chạy cùng image trên hai host khác nhau có chia sẻ vật lý cùng một RAM archive không?
+Do two containers running the same image on two different hosts physically share the same archive RAM?
 
-**Đáp án:** Không. Mỗi host có RAM/kernel riêng. Chúng có thể dùng những file archive có nội dung giống nhau nhưng không dùng chung trang vật lý giữa hai máy.
+**Answer:** No. Each host has separate RAM/kernel. They can use archive files with identical content, but do not share physical pages across two machines.
 
-### Câu 10 — Dynamic archive
+### Question 10 — Dynamic archive
 
-`-XX:ArchiveClassesAtExit=app.jsa` dùng để làm gì?
+What is `-XX:ArchiveClassesAtExit=app.jsa` used for?
 
-**Đáp án:** Tạo dynamic archive từ những lớp đủ điều kiện đã được sử dụng trong một lần chạy; archive được ghi khi JVM kết thúc bình thường. Lần chạy sau có thể dùng `-XX:SharedArchiveFile=app.jsa` với cấu hình tương thích.
+**Answer:** Creates a dynamic archive from eligible classes used during a run; the archive is written when the JVM exits normally. Subsequent runs can pass `-XX:SharedArchiveFile=app.jsa` with compatible configuration.
 
-### Câu 11 — AOT cache hiện đại
+### Question 11 — Modern AOT cache
 
-Có nên viết hướng dẫn cho JDK 25+ mà chỉ biết cách tạo AppCDS .jsa của Java 10 không?
+Should someone write a guide for JDK 25+ knowing only Java 10's AppCDS `.jsa` creation method?
 
-**Đáp án:** Không. CDS vẫn còn được hỗ trợ, nhưng JDK 24 thêm AOT cache và JDK 25 đơn giản hóa workflow qua `-XX:AOTCacheOutput`. Hãy đánh giá tài liệu/runtime/framework hiện tại và chọn giải pháp phù hợp.
+**Answer:** No. CDS remains supported, but JDK 24 added AOT cache and JDK 25 simplified the workflow via `-XX:AOTCacheOutput`. Evaluate current documentation/runtime/framework and pick the appropriate solution.
 
-### Câu 12 — Mutable Java heap
+### Question 12 — Mutable Java heap
 
-AOT cache có thể lưu một số object artifacts; có thể kết luận tất cả objects dùng chung giữa JVM và mọi ghi object đều được chia sẻ?
+AOT cache can store certain object artifacts; can we conclude all objects are shared across JVMs and every object write is shared?
 
-**Đáp án:** Không. Mô hình Java heap của mỗi process vẫn riêng và cách lưu/khôi phục AOT artifacts phụ thuộc bản JDK. Không nhầm AOT object caching với chia sẻ mutable heap xuyên tiến trình.
+**Answer:** No. Each process's Java heap model remains private, and how AOT artifacts are stored/restored depends on the JDK version. Do not confuse AOT object caching with cross-process mutable heap sharing.
 
-### Câu 13 — Archive không đáng tin
+### Question 13 — Untrusted archive
 
-Vì sao không tải một archive từ nguồn lạ rồi chạy với JVM production?
+Why should you not download an archive from an unknown source and run it with a production JVM?
 
-**Đáp án:** Archive có dữ liệu VM nội bộ và được runtime dùng trong quá trình khởi động. Nên tạo từ JDK/JAR đáng tin và bảo vệ quyền ghi, integrity và provenance.
+**Answer:** The archive contains internal VM data and is used by the runtime during startup. Create it from trusted JDK/JARs and protect write permissions, integrity, and provenance.
 
-### Câu 14 — Lớp không được kích hoạt lúc train
+### Question 14 — Class not triggered during training
 
-Một endpoint chỉ dùng ở production không xuất hiện trong training run; chương trình có bị “thiếu class” chỉ vì archive không có lớp đó không?
+An endpoint only used in production did not appear in the training run; will the program suffer a "missing class" error just because the archive lacks that class?
 
-**Đáp án:** Không do bản thân sự thiếu vắng trong archive. JVM vẫn có thể tải lớp từ nguồn thông thường khi cần, nếu classpath và chương trình hợp lệ. Nhưng lợi ích startup của lớp đó có thể không đạt được.
+**Answer:** Not due to absence from the archive itself. The JVM can still load the class from its normal source when needed, provided the classpath and program are valid. However, startup benefits for that class will not be realized.
 
-## 17. Checklist vận hành AppCDS/AOT
+## 17. AppCDS/AOT Operations Checklist
 
-- [ ] Tôi hiểu CDS/AppCDS là **tối ưu hóa dữ liệu lớp**, không phải một heap chung.
-- [ ] Tôi biết AppCDS được bổ sung trong Java 10, JEP 310.
-- [ ] Tôi không nhầm class archive với JAR chứa bytecode hoặc các tài nguyên của app.
-- [ ] Tôi phân biệt archive file bytes, virtual mapping, RSS, PSS và physical sharing.
-- [ ] Tôi không hứa mọi trang archive đều resident hoặc đều shareable.
-- [ ] Tôi hiểu mọi JVM có state/heap/static fields riêng.
-- [ ] Tôi tạo archive theo **JDK build, JAR và môi trường** phù hợp với deployment.
-- [ ] Tôi dùng JAR/classpath/module path nhất quán giữa training và runtime.
-- [ ] Tôi không tự tin rằng archive chứa mọi lớp chỉ từ việc file tồn tại.
-- [ ] Tôi đã nhìn `-Xlog:cds` và `-Xlog:class+load` để xác minh lớp cần thiết lấy từ archive.
-- [ ] Tôi không dùng `-Xshare:on` như chế độ production mặc định.
-- [ ] Tôi giữ nguyên kết quả nghiệp vụ khi bật/tắt CDS.
-- [ ] Tôi bảo vệ archive như artifact được tin cậy, có provenance và quyền truy cập phù hợp.
-- [ ] Tôi không ghi đè byte của archive đang dùng tùy tiện.
-- [ ] Tôi đo startup và footprint bằng workload đại diện, nhiều lần, cùng điều kiện.
-- [ ] Tôi nhớ startup còn phụ thuộc DB/network/framework/JIT chứ không chỉ classloading.
-- [ ] Với container, tôi phân biệt sharing trên **cùng host** với các host khác nhau.
-- [ ] Tôi biết JDK 24 có AOT cache, JDK 25 có `-XX:AOTCacheOutput` và quy trình mới.
-- [ ] Tôi kiểm tra tính tương thích AOT/CDS với JDK, framework và VM flags của dự án.
-- [ ] Tôi không mô tả AOT cache như một bản sao y hệt AppCDS .jsa hay tuyên bố mọi AOT object memory-mapped.
-- [ ] Khi cập nhật JDK/JAR, tôi tạo lại cache cần thiết và xác nhận bằng logs/benchmark.
+- [ ] I understand CDS/AppCDS is a **class data optimization**, not a shared heap.
+- [ ] I know AppCDS was added in Java 10, JEP 310.
+- [ ] I do not confuse a class archive with a JAR containing bytecode or app resources.
+- [ ] I distinguish archive file bytes, virtual mapping, RSS, PSS, and physical sharing.
+- [ ] I do not promise all archive pages are resident or all are shareable.
+- [ ] I understand every JVM has private state/heap/static fields.
+- [ ] I create the archive with the **JDK build, JAR, and environment** matching deployment.
+- [ ] I use consistent JAR/classpath/module path between training and runtime.
+- [ ] I do not assume an archive contains every class solely from file existence.
+- [ ] I have checked `-Xlog:cds` and `-Xlog:class+load` to verify needed classes come from the archive.
+- [ ] I do not use `-Xshare:on` as the default production mode.
+- [ ] I keep business output identical with CDS enabled or disabled.
+- [ ] I protect the archive as a trusted artifact with proper provenance and access permissions.
+- [ ] I do not arbitrarily overwrite bytes of an in-use archive.
+- [ ] I measure startup and footprint using a representative workload, multiple times, under identical conditions.
+- [ ] I remember startup also depends on DB/network/framework/JIT, not just classloading.
+- [ ] With containers, I distinguish **same-host** sharing from different hosts.
+- [ ] I know JDK 24 has AOT cache and JDK 25 has `-XX:AOTCacheOutput` and the newer workflow.
+- [ ] I verify AOT/CDS compatibility with the project's JDK, framework, and VM flags.
+- [ ] I do not describe AOT cache as an exact replica of AppCDS `.jsa` or claim every AOT object is memory-mapped.
+- [ ] When updating JDK/JAR, I regenerate needed caches and confirm via logs/benchmarks.
 
-## 18. Tài liệu tham khảo chính thức còn áp dụng
+## 18. Official References Still Applicable
 
-1. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): giới thiệu AppCDS trong Java 10, cho phép đưa các lớp ứng dụng vào shared archive.
-2. [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): memory-mapped read-only JVM metadata, chia sẻ giữa processes, giảm startup/footprint và cảnh báo `-Xshare:on`.
-3. [Oracle Java SE 25 — The java Command, Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): archive mặc định, static/dynamic archives, `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile`, classpath restrictions và các tùy chọn.
-4. [Dev.java — Java Launcher: Dynamic CDS archive](https://dev.java/learn/jvm/tools/core/java/): cách tạo dynamic archive khi ứng dụng kết thúc và sử dụng trong các lần chạy sau.
-5. [OpenJDK JEP 341 — Default CDS Archives](https://openjdk.org/jeps/341): lịch sử chuyển sang archive CDS mặc định đóng gói sẵn từ JDK 12.
-6. [OpenJDK JEP 350 — Dynamic CDS Archives](https://openjdk.org/jeps/350): tạo dynamic archive dựa trên lớp ứng dụng được nạp.
-7. [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): tiến hóa từ CDS sang AOT cache trên JDK 24.
-8. [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): đơn giản hóa AOT cache workflow trên JDK 25.
-9. [Inside Java — AOT Cache Optimizations (2026)](https://inside.java/2026/01/09/run-aot-cache/): hướng dẫn các bước tạo và sử dụng cache trên JDK mới.
-10. [Oracle Java SE 25 — Java Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): các tag `cds` và `class+load` để chẩn đoán quá trình nạp lớp/áp dụng archive.
+1. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): introduced AppCDS in Java 10, allowing application classes to be placed in the shared archive.
+2. [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): memory-mapped read-only JVM metadata, cross-process sharing, startup/footprint reduction, and `-Xshare:on` warning.
+3. [Oracle Java SE 25 — The java Command, Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): default archive, static/dynamic archives, `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile`, classpath restrictions, and options.
+4. [Dev.java — Java Launcher: Dynamic CDS archive](https://dev.java/learn/jvm/tools/core/java/): how to create a dynamic archive on application exit and use it in subsequent runs.
+5. [OpenJDK JEP 341 — Default CDS Archives](https://openjdk.org/jeps/341): history of transitioning to a pre-packaged default CDS archive since JDK 12.
+6. [OpenJDK JEP 350 — Dynamic CDS Archives](https://openjdk.org/jeps/350): creating a dynamic archive based on loaded application classes.
+7. [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): evolution from CDS to AOT cache in JDK 24.
+8. [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): simplifying the AOT cache workflow in JDK 25.
+9. [Inside Java — AOT Cache Optimizations (2026)](https://inside.java/2026/01/09/run-aot-cache/): step-by-step guide to creating and using caches on newer JDKs.
+10. [Oracle Java SE 25 — Java Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `cds` and `class+load` tags for diagnosing class loading/archive application.
 
-**Kết luận:** AppCDS (Java 10, JEP 310) cho phép lưu một phần dữ liệu lớp ứng dụng vào **archive** ở dạng đã chuẩn bị. Khi HotSpot khởi động, những vùng phù hợp được **memory-map** để giảm công việc nạp lớp và có thể chia sẻ **các trang metadata read-only** giữa JVM processes trên cùng host. Điều đó **không** làm Java heap hoặc static fields trở thành chung, không bảo đảm mọi trang đều resident, và không tự làm mọi ứng dụng nhanh hơn. Với Java mới, tiếp tục hiểu cơ chế CDS nhưng cũng cần đánh giá **AOT cache JDK 24+ và workflow JDK 25+**, cùng các ràng buộc JDK/JAR/platform/security trước khi triển khai.
+**Conclusion:** AppCDS (Java 10, JEP 310) allows storing part of application class data in an **archive** in pre-prepared form. When HotSpot starts, eligible regions are **memory-mapped** to reduce class loading work and can share **read-only metadata pages** across JVM processes on the same host. That **does not** make the Java heap or static fields shared, does not guarantee every page is resident, and does not automatically make every application faster. With modern Java, continue understanding CDS mechanics while also evaluating **JDK 24+ AOT cache and JDK 25+ workflows**, along with JDK/JAR/platform/security constraints before deployment.

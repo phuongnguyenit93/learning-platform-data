@@ -1,32 +1,32 @@
-# pollFirstEntry, pollLastEntry và thao tác lấy kèm xóa
+# pollFirstEntry, pollLastEntry, and Retrieve-and-Remove Operations
 
-`SequencedMap` trong Java 21 cung cấp hai phương thức `pollFirstEntry()` và `pollLastEntry()` để lấy một mapping ở đầu hoặc cuối encounter order đồng thời xóa mapping đó khỏi map. Mỗi phương thức trả về một `Map.Entry<K,V>` chứa key và value vừa bị xóa; nếu map rỗng, phương thức trả về `null`.
+`SequencedMap` in Java 21 provides two methods, `pollFirstEntry()` and `pollLastEntry()`, to retrieve a mapping at the beginning or end of the encounter order while simultaneously removing that mapping from the map. Each method returns a `Map.Entry<K,V>` containing the removed key and value; if the map is empty, the method returns `null`.
 
-`SequencedMap` được bổ sung trong Java 21 để chuẩn hóa thao tác trên map có thứ tự. Các phương thức `firstEntry()`, `lastEntry()`, `pollFirstEntry()` và `pollLastEntry()` vốn đã có trong `NavigableMap`; Java 21 đưa chúng vào hợp đồng chung `SequencedMap` để các map có encounter order như `LinkedHashMap` cũng có thể cung cấp cùng nhóm thao tác ở hai đầu.
+`SequencedMap` was added in Java 21 to standardize operations on ordered maps. The methods `firstEntry()`, `lastEntry()`, `pollFirstEntry()`, and `pollLastEntry()` already existed in `NavigableMap`; Java 21 brings them into the common `SequencedMap` contract so that maps with an encounter order such as `LinkedHashMap` can also provide the same group of two-ended operations.
 
-Hai phương thức này phù hợp khi cần xử lý lần lượt phần tử ở hai đầu của một map có thứ tự, chẳng hạn lấy công việc cũ nhất/mới nhất trong hàng đợi hoặc loại bỏ mapping ở đầu/cuối cache. Muốn dùng đúng, cần hiểu encounter order của implementation, trạng thái map sau thao tác, snapshot `Map.Entry` được trả về và cách phân biệt map rỗng với entry có value null.
+These two methods are suitable when you need to sequentially process elements at either end of an ordered map, such as taking the oldest/newest job in a queue or evicting a mapping at the beginning/end of a cache. To use them properly, you need to understand the implementation's encounter order, the map's state after the operation, the returned `Map.Entry` snapshot, and how to distinguish an empty map from an entry with a null value.
 
-## 1. Ý nghĩa của pollFirstEntry và pollLastEntry
+## 1. Meaning of pollFirstEntry and pollLastEntry
 
-Hai phương thức có cùng kiểu trả về và cùng quy tắc, chỉ khác vị trí được chọn:
+Both methods have the same return type and the same rules, differing only in the selected position:
 
 ```java
 Map.Entry<K, V> pollFirstEntry();
 Map.Entry<K, V> pollLastEntry();
 ```
 
-| Phương thức | Mapping được chọn | Tác động lên map | Kết quả khi map rỗng |
+| Method | Selected mapping | Effect on the map | Result when map is empty |
 |---|---|---|---|
-| `pollFirstEntry()` | Mapping đầu tiên trong encounter order hiện tại | Xóa mapping đầu tiên rồi trả entry của mapping đó | Trả `null` |
-| `pollLastEntry()` | Mapping cuối cùng trong encounter order hiện tại | Xóa mapping cuối cùng rồi trả entry của mapping đó | Trả `null` |
+| `pollFirstEntry()` | First mapping in the current encounter order | Removes the first mapping and returns its entry | Returns `null` |
+| `pollLastEntry()` | Last mapping in the current encounter order | Removes the last mapping and returns its entry | Returns `null` |
 
-Tên `poll` thể hiện thao tác lấy kèm loại bỏ mapping. Sau khi gọi thành công, key của entry trả về không còn là key được lưu trong map do mapping tương ứng đã bị xóa. Phương thức không chỉ đọc entry như `firstEntry()` hoặc `lastEntry()`.
+The name `poll` expresses an operation that retrieves while removing the mapping. After a successful call, the key of the returned entry is no longer stored in the map because the corresponding mapping has been removed. These methods do not merely read the entry like `firstEntry()` or `lastEntry()`.
 
-Các phương thức này là thao tác tùy chọn (*optional operation*). Nếu implementation không hỗ trợ xóa mapping, lời gọi có thể ném `UnsupportedOperationException`.
+These methods are *optional operations*. If the implementation does not support removing mappings, the call may throw `UnsupportedOperationException`.
 
-## 2. Ví dụ với LinkedHashMap
+## 2. Example with LinkedHashMap
 
-`LinkedHashMap` là implementation phổ biến của `SequencedMap`. Với constructor mặc định, encounter order là thứ tự thêm key vào map. `pollFirstEntry()` lấy mapping được thêm sớm nhất còn tồn tại; `pollLastEntry()` lấy mapping được thêm muộn nhất còn tồn tại.
+`LinkedHashMap` is a common implementation of `SequencedMap`. With the default constructor, the encounter order is the order in which keys were added to the map. `pollFirstEntry()` retrieves the earliest remaining added mapping; `pollLastEntry()` retrieves the most recently remaining added mapping.
 
 ```java
 import java.util.LinkedHashMap;
@@ -51,7 +51,7 @@ public class PollEntriesExample {
 }
 ```
 
-Kết quả theo thứ tự:
+Output in order:
 
 ```text
 An = 8
@@ -60,24 +60,24 @@ Chi = 10
 {Binh=9}
 ```
 
-Khai báo biến bằng interface `SequencedMap` giúp code phụ thuộc vào hợp đồng thao tác theo thứ tự. Implementation thực tế ở đây là `LinkedHashMap`, nhưng có thể thay bằng một implementation khác miễn là đáp ứng yêu cầu về encounter order và hỗ trợ xóa.
+Declaring the variable with the `SequencedMap` interface makes the code depend on the ordered-operation contract. The actual implementation here is `LinkedHashMap`, but it can be replaced with another implementation as long as it meets the encounter order requirement and supports removal.
 
-## 3. Encounter order phụ thuộc implementation
+## 3. Encounter Order Depends on the Implementation
 
-Không được mặc định rằng “first” luôn là key được thêm đầu tiên. `SequencedMap` định nghĩa first và last theo encounter order của map. Cách tạo ra thứ tự này phụ thuộc implementation:
+You must not assume that "first" is always the key that was added first. `SequencedMap` defines first and last according to the map's encounter order. How this order is produced depends on the implementation:
 
-| Implementation | Encounter order | `pollFirstEntry()` thường lấy |
+| Implementation | Encounter order | `pollFirstEntry()` typically retrieves |
 |---|---|---|
-| `LinkedHashMap` với insertion-order mặc định | Thứ tự thêm mapping | Mapping được thêm sớm nhất còn lại |
-| `LinkedHashMap` với access-order | Từ ít được truy cập gần đây nhất đến được truy cập gần đây nhất | Mapping ít được truy cập gần đây nhất |
-| `TreeMap` | Thứ tự key theo natural ordering hoặc comparator | Mapping có key nhỏ nhất theo thứ tự đó |
-| `ConcurrentSkipListMap` | Thứ tự key theo comparator | Mapping có key nhỏ nhất theo thứ tự đó |
+| `LinkedHashMap` with default insertion-order | Order in which mappings were added | Earliest remaining added mapping |
+| `LinkedHashMap` with access-order | From least-recently accessed to most-recently accessed | Least-recently accessed mapping |
+| `TreeMap` | Key order by natural ordering or comparator | Mapping with the smallest key according to that order |
+| `ConcurrentSkipListMap` | Key order by comparator | Mapping with the smallest key according to that order |
 
-Với `TreeMap`, `pollLastEntry()` lấy mapping có key lớn nhất theo comparator. Với `LinkedHashMap`, nó lấy mapping cuối cùng trong encounter order hiện tại. Đây là lý do nên mô tả thao tác theo đầu/cuối của thứ tự, thay vì gắn ý nghĩa “nhỏ nhất/lớn nhất” hoặc “cũ nhất/mới nhất” cho mọi loại map.
+With `TreeMap`, `pollLastEntry()` retrieves the mapping with the largest key according to the comparator. With `LinkedHashMap`, it retrieves the last mapping in the current encounter order. This is why operations should be described in terms of the beginning/end of the order, rather than attaching the meaning "smallest/largest" or "oldest/newest" to every kind of map.
 
-### Lưu ý về LinkedHashMap access-order
+### Note on Access-Order LinkedHashMap
 
-`LinkedHashMap` có constructor cho phép bật access-order:
+`LinkedHashMap` has a constructor that enables access-order:
 
 ```java
 LinkedHashMap<String, Integer> cache =
@@ -94,11 +94,11 @@ System.out.println(leastRecent.getKey()); // B
 System.out.println(cache);                // {C=3, A=1}
 ```
 
-Sau `get("A")`, thứ tự truy cập chuyển thành `B`, `C`, `A`. Vì vậy, `pollFirstEntry()` lấy `B`, mapping ít được truy cập gần đây nhất. Mẫu này hữu ích khi quản lý cache theo chính sách LRU; nếu muốn tự triển khai chính sách cache hoàn chỉnh, vẫn cần xử lý giới hạn dung lượng, cập nhật truy cập và đồng bộ phù hợp.
+After `get("A")`, the access order becomes `B`, `C`, `A`. Therefore, `pollFirstEntry()` retrieves `B`, the least-recently accessed mapping. This pattern is useful when managing a cache with an LRU policy; if you want to implement a complete caching policy yourself, you still need to handle capacity limits, access updates, and appropriate synchronization.
 
-## 4. So sánh với firstEntry và lastEntry
+## 4. Comparison with firstEntry and lastEntry
 
-`SequencedMap` còn có `firstEntry()` và `lastEntry()`. Hai phương thức này chỉ đọc mapping ở hai đầu, không xóa mapping khỏi map.
+`SequencedMap` also has `firstEntry()` and `lastEntry()`. These two methods only read the mappings at both ends without removing them from the map.
 
 ```java
 SequencedMap<String, Integer> map = new LinkedHashMap<>();
@@ -114,20 +114,20 @@ System.out.println(removed);  // A=1
 System.out.println(map);      // {B=2}
 ```
 
-| Phương thức | Đọc mapping | Xóa mapping | Khi map rỗng |
+| Method | Reads mapping | Removes mapping | When map is empty |
 |---|---:|---:|---|
-| `firstEntry()` | Có | Không | `null` |
-| `lastEntry()` | Có | Không | `null` |
-| `pollFirstEntry()` | Có | Có | `null` |
-| `pollLastEntry()` | Có | Có | `null` |
+| `firstEntry()` | Yes | No | `null` |
+| `lastEntry()` | Yes | No | `null` |
+| `pollFirstEntry()` | Yes | Yes | `null` |
+| `pollLastEntry()` | Yes | Yes | `null` |
 
-Cả bốn phương thức đều trả `Map.Entry` dạng snapshot tại thời điểm gọi. Entry trả về không phải view liên kết để thay đổi map. Phương thức `setValue()` trên entry này không được hỗ trợ và sẽ ném `UnsupportedOperationException`. Snapshot lưu cặp key/value tại thời điểm lấy; nếu value là một object mutable, bản thân object value vẫn có thể được thay đổi theo hành vi của class đó.
+All four methods return a `Map.Entry` snapshot at the time of the call. The returned entry is not a connected view for modifying the map. The `setValue()` method on this entry is unsupported and will throw `UnsupportedOperationException`. The snapshot stores the key/value pair at the time of retrieval; if the value is a mutable object, the value object itself can still be mutated according to that class's behavior.
 
-Do `firstEntry()` và `lastEntry()` cũng trả snapshot, không nên lấy entry bằng một trong hai phương thức rồi gọi `setValue()` với kỳ vọng cập nhật map. Nếu cần cập nhật mapping, dùng `put`, `replace` hoặc API cập nhật phù hợp của map.
+Because `firstEntry()` and `lastEntry()` also return snapshots, you should not retrieve an entry using either method and then call `setValue()` expecting to update the map. If you need to update a mapping, use `put`, `replace`, or an appropriate map update API.
 
-## 5. Xử lý map rỗng và value null
+## 5. Handling Empty Maps and Null Values
 
-`pollFirstEntry()` và `pollLastEntry()` trả `null` khi map rỗng. Nhưng một mapping hợp lệ có thể chứa value null nếu implementation cho phép. Vì vậy, phải kiểm tra chính đối tượng `Map.Entry` trả về, không kiểm tra `entry.getValue()` để kết luận map rỗng.
+`pollFirstEntry()` and `pollLastEntry()` return `null` when the map is empty. However, a valid mapping may contain a null value if the implementation permits it. Therefore, you must check the returned `Map.Entry` object itself, rather than checking `entry.getValue()` to conclude the map is empty.
 
 ```java
 SequencedMap<String, String> map = new LinkedHashMap<>();
@@ -136,34 +136,34 @@ map.put("no-description", null);
 Map.Entry<String, String> removed = map.pollFirstEntry();
 
 if (removed == null) {
-    System.out.println("Map rỗng");
+    System.out.println("Map is empty");
 } else {
     System.out.println("Key: " + removed.getKey());
     if (removed.getValue() == null) {
-        System.out.println("Mapping tồn tại nhưng value là null");
+        System.out.println("Mapping existed but value is null");
     }
 }
 ```
 
-`LinkedHashMap` cho phép null key và null value. Nếu implementation cho phép null key, entry trả về vẫn là một `Map.Entry` khác null dù `getKey()` trả null. Các implementation như `TreeMap` hoặc `ConcurrentSkipListMap` có quy tắc về null key riêng; cần xem hợp đồng của implementation và comparator đang dùng. Không suy ra mọi `SequencedMap` đều chấp nhận null key/value.
+`LinkedHashMap` permits null keys and null values. If the implementation permits null keys, the returned entry is still a non-null `Map.Entry` even though `getKey()` returns null. Implementations such as `TreeMap` or `ConcurrentSkipListMap` have their own rules regarding null keys; refer to the contract of the implementation and comparator in use. Do not infer that every `SequencedMap` accepts null keys/values.
 
-Quy tắc kiểm tra an toàn:
+Safe check rule:
 
 ```java
 Map.Entry<K, V> entry = map.pollFirstEntry();
 
 if (entry == null) {
-    // Không có mapping để lấy.
+    // No mapping to retrieve.
 } else {
     K key = entry.getKey();
     V value = entry.getValue();
-    // key hoặc value có thể null nếu implementation cho phép.
+    // key or value may be null if the implementation permits it.
 }
 ```
 
-## 6. Dùng reversed để lấy từ đầu đối diện
+## 6. Using reversed to Poll from the Opposite End
 
-`SequencedMap.reversed()` trả về view có encounter order đảo ngược. Vì vậy, first của reverse view chính là last của map ban đầu; tương tự, last của reverse view là first của map ban đầu.
+`SequencedMap.reversed()` returns a view with the reversed encounter order. Therefore, the first of the reversed view is the last of the original map; similarly, the last of the reversed view is the first of the original map.
 
 ```java
 SequencedMap<String, Integer> map = new LinkedHashMap<>();
@@ -178,11 +178,11 @@ System.out.println(fromOriginalLast); // C=3
 System.out.println(map);              // {A=1, B=2}
 ```
 
-Với implementation hỗ trợ sửa đổi reverse view như `LinkedHashMap`, thao tác xóa trên view được ghi xuống map gốc. Cách này có thể hữu ích khi một thuật toán đang duyệt theo chiều đảo nhưng vẫn muốn dùng cùng thao tác `pollFirstEntry()`.
+With implementations that support modifying the reversed view, such as `LinkedHashMap`, a removal operation on the view is written through to the original map. This approach can be useful when an algorithm is iterating in reverse order and still wants to use the same `pollFirstEntry()` operation.
 
-## 7. Xử lý hết các mapping ở một đầu
+## 7. Draining All Mappings from One End
 
-Có thể dùng `pollFirstEntry()` để lấy và xóa lần lượt tất cả mapping theo encounter order. Cần kiểm tra `null` ở entry trả về để dừng vòng lặp:
+You can use `pollFirstEntry()` to sequentially retrieve and remove all mappings in encounter order. You must check the returned entry for `null` to stop the loop:
 
 ```java
 static <K, V> void drainFromFront(SequencedMap<K, V> map) {
@@ -198,33 +198,33 @@ static <K, V> void process(K key, V value) {
 }
 ```
 
-Sau vòng lặp, map đã rỗng nếu các lần poll hoàn tất bình thường. Nếu quá trình xử lý có thể thất bại, hãy quyết định rõ liệu mapping có được xóa trước khi xử lý hay không. `pollFirstEntry()` xóa mapping ngay khi trả entry; nếu `process` ném exception, mapping đó không tự động được đưa trở lại map.
+After the loop, the map is empty if the poll calls completed normally. If processing can fail, decide clearly whether the mapping should be removed before processing. `pollFirstEntry()` removes the mapping immediately upon returning the entry; if `process` throws an exception, that mapping is not automatically placed back into the map.
 
-Với `pollLastEntry()`, có thể xử lý theo thứ tự ngược từ cuối map. Lựa chọn đầu hay cuối cần phản ánh quy tắc nghiệp vụ, ví dụ FIFO thường lấy đầu, còn xử lý ưu tiên phần tử mới nhất có thể lấy cuối.
+With `pollLastEntry()`, you can process in reverse order from the end of the map. Choosing the front or back should reflect business rules—for example, FIFO typically takes from the front, while processing that prioritizes the newest element may take from the back.
 
-## 8. Khả năng thay đổi và an toàn luồng
+## 8. Modifiability and Thread Safety
 
-`pollFirstEntry()` và `pollLastEntry()` là thao tác đọc kèm xóa, nhưng không nên suy ra rằng mọi `SequencedMap` đều an toàn khi nhiều thread cùng truy cập. `LinkedHashMap` không được đồng bộ hóa; nếu nhiều thread sửa cấu trúc map, ứng dụng phải tự đồng bộ hoặc chọn cấu trúc dữ liệu đồng thời phù hợp.
+`pollFirstEntry()` and `pollLastEntry()` are read-and-remove operations, but you should not infer that every `SequencedMap` is safe for concurrent access by multiple threads. `LinkedHashMap` is not synchronized; if multiple threads structurally modify the map, the application must synchronize externally or choose an appropriate concurrent data structure.
 
-`ConcurrentSkipListMap` triển khai `SequencedMap` và cung cấp các thao tác poll theo thứ tự key trong môi trường concurrent. Nếu cần thao tác đồng thời, hãy dùng đúng hợp đồng concurrency của implementation thay vì bao một `LinkedHashMap` bằng các lời gọi riêng lẻ rồi giả định thao tác lấy và xóa sẽ trở thành atomic.
+`ConcurrentSkipListMap` implements `SequencedMap` and provides poll operations in key order in a concurrent environment. If concurrent operations are needed, rely on the concurrency contract of the implementation rather than wrapping a `LinkedHashMap` in separate calls and assuming the retrieve-and-remove sequence will become atomic.
 
-Ngoài ra, `SequencedMap` cho phép implementation không hỗ trợ một số thao tác tùy chọn. Với map chỉ đọc hoặc wrapper không cho phép xóa, `pollFirstEntry()` và `pollLastEntry()` có thể ném `UnsupportedOperationException`. Hãy xác nhận map được truyền vào có hỗ trợ removal trước khi dùng chúng như thao tác tiêu thụ dữ liệu.
+Additionally, `SequencedMap` allows implementations not to support certain optional operations. For read-only maps or wrappers that disallow removal, `pollFirstEntry()` and `pollLastEntry()` may throw `UnsupportedOperationException`. Verify that the passed-in map supports removal before using them as data-consuming operations.
 
-## 9. Checklist sử dụng pollFirstEntry và pollLastEntry
+## 9. Checklist for Using pollFirstEntry and pollLastEntry
 
-- [ ] Kiểu map thực tế triển khai `SequencedMap`.
-- [ ] Đã hiểu encounter order của implementation: insertion-order, access-order hay thứ tự theo comparator.
-- [ ] Dùng `pollFirstEntry()` khi cần lấy và xóa mapping đầu; dùng `pollLastEntry()` cho mapping cuối.
-- [ ] Kiểm tra `entry == null` để nhận biết map rỗng.
-- [ ] Không dùng `entry.getValue() == null` để kết luận map rỗng.
-- [ ] Đã kiểm tra implementation có hỗ trợ removal hay có thể ném `UnsupportedOperationException`.
-- [ ] Không gọi `setValue()` trên entry snapshot trả về.
-- [ ] Không giả định `LinkedHashMap` an toàn luồng khi có nhiều thread sửa map.
-- [ ] Nếu dùng `reversed()`, đã xác định first/last của view tương ứng với đầu nào của map gốc.
+- [ ] The actual map type implements `SequencedMap`.
+- [ ] You understand the implementation's encounter order: insertion-order, access-order, or comparator order.
+- [ ] Use `pollFirstEntry()` when you need to retrieve and remove the first mapping; use `pollLastEntry()` for the last mapping.
+- [ ] Check `entry == null` to detect an empty map.
+- [ ] Do not use `entry.getValue() == null` to conclude that the map is empty.
+- [ ] Check whether the implementation supports removal or may throw `UnsupportedOperationException`.
+- [ ] Do not call `setValue()` on the returned entry snapshot.
+- [ ] Do not assume `LinkedHashMap` is thread-safe when multiple threads modify the map.
+- [ ] If using `reversed()`, verify which end of the original map corresponds to the view's first/last.
 
-## Tài liệu tham khảo
+## References
 
-- [SequencedMap — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): chữ ký, giá trị trả về, optional operation, snapshot entry và reverse-ordered view.
-- [LinkedHashMap — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html): insertion-order, access-order, khả năng chứa null và hỗ trợ các thao tác `SequencedMap`.
-- [Creating Sequenced Collections, Sets, and Maps — Java SE 21](https://docs.oracle.com/en/java/javase/21/core/creating-sequenced-collections-sets-and-maps.html): encounter order, reverse view và các phương thức lấy/xóa mapping ở hai đầu.
-- [ConcurrentSkipListMap — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html): thao tác poll đầu/cuối theo thứ tự key trong map đồng thời.
+- [SequencedMap — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): signatures, return values, optional operations, entry snapshots, and reverse-ordered views.
+- [LinkedHashMap — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html): insertion-order, access-order, null support, and support for `SequencedMap` operations.
+- [Creating Sequenced Collections, Sets, and Maps — Java SE 21](https://docs.oracle.com/en/java/javase/21/core/creating-sequenced-collections-sets-and-maps.html): encounter order, reverse views, and methods to retrieve/remove mappings at both ends.
+- [ConcurrentSkipListMap — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html): key-ordered first/last poll operations in a concurrent map.

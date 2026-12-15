@@ -1,81 +1,81 @@
-# `ByteArrayOutputStream.writeBytes(byte[])` và cách ghi mảng byte trong Java 11+
+# `ByteArrayOutputStream.writeBytes(byte[])` and Writing Byte Arrays in Java 11+
 
-## 1. `ByteArrayOutputStream` dùng để làm gì?
+## 1. What Is `ByteArrayOutputStream` Used For?
 
-`java.io.ByteArrayOutputStream` là một `OutputStream` tích lũy dữ liệu **ngay trong bộ nhớ**, vào một vùng đệm byte có thể tự mở rộng. Mỗi lần ghi, dữ liệu mới được **nối vào cuối** những byte đã có. Có thể lấy kết quả qua `toByteArray()`, xem số byte đang chứa bằng `size()`, hoặc dùng `reset()` để bắt đầu tích lũy lại.
+`java.io.ByteArrayOutputStream` is an `OutputStream` that accumulates data **directly in memory**, inside a byte buffer that automatically expands. Each write **appends** new data after the bytes already present. You can retrieve the result via `toByteArray()`, check the stored byte count with `size()`, or call `reset()` to start accumulating again.
 
-Từ **Java 11**, lớp này có thêm phương thức:
+Starting in **Java 11**, this class adds the method:
 
 ```java
 public void writeBytes(byte[] b)
 ```
 
-Phương thức nhận **một mảng `byte[]`** và ghi **toàn bộ byte** của mảng vào cuối bộ đệm. API này vẫn tồn tại và được hỗ trợ trên các JDK hiện đại.
+The method takes **a `byte[]` array** and writes **all bytes** of the array to the end of the buffer. This API still exists and is supported on modern JDKs.
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 ByteArrayOutputStream output = new ByteArrayOutputStream();
 output.writeBytes(new byte[] {1, 2, 3});
 output.writeBytes(new byte[] {4, 5});
-// output.toByteArray() chứa [1, 2, 3, 4, 5].
+// output.toByteArray() contains [1, 2, 3, 4, 5].
 ```
 
-Đoạn trên minh họa API và cần `import java.io.ByteArrayOutputStream;` khi đưa vào chương trình hoàn chỉnh. `writeBytes` **không tự thêm dấu phân cách**, **không chuyển byte thành ký tự**, **không tạo tệp** và **không gửi dữ liệu ra mạng**: nó chỉ tích lũy các byte đã cung cấp vào bộ đệm trong RAM.
+The snippet illustrates the API and needs `import java.io.ByteArrayOutputStream;` in a complete program. `writeBytes` **does not insert separators**, **does not convert bytes to characters**, **does not create files**, and **does not send data over a network**: it only accumulates the supplied bytes into an in-RAM buffer.
 
-## 2. `writeBytes` hoạt động như thế nào?
+## 2. How Does `writeBytes` Work?
 
-Theo hợp đồng API, lời gọi:
+By API contract, the call:
 
 ```java
 output.writeBytes(data);
 ```
 
-tương đương về hành vi ghi với:
+is equivalent in write behavior to:
 
 ```java
 output.write(data, 0, data.length);
 ```
 
-Trong đó:
+Where:
 
-- `data` là mảng nguồn không được `null`.
-- Vị trí `0` là byte đầu tiên cần lấy trong mảng.
-- `data.length` là **số byte** cần ghi. Toàn bộ mảng được nối vào cuối dữ liệu đã tích lũy.
-- `writeBytes` trả về `void`. Nó **không khai báo checked exception `IOException`**; nhưng vẫn có thể ném ngoại lệ runtime, chẳng hạn `NullPointerException` khi nhận `null`.
+- `data` is a non-`null` source array.
+- Index `0` is the first byte to take from the array.
+- `data.length` is the **number of bytes** to write. The entire array is appended to the end of already-accumulated data.
+- `writeBytes` returns `void`. It **does not declare checked exception `IOException`**; however, it can still throw runtime exceptions, such as `NullPointerException` when passed `null`.
 
-Điểm quan trọng: `writeBytes` **sao chép các byte** vào bộ đệm. Thay đổi mảng đầu vào **sau khi ghi** không làm thay đổi những byte đã ghi. `toByteArray()` lại tạo một **mảng mới** chứa bản sao phần dữ liệu hợp lệ; sửa mảng kết quả cũng không sửa bộ đệm bên trong.
+Important point: `writeBytes` **copies the bytes** into the buffer. Mutating the input array **after writing** does not change the written bytes. `toByteArray()` likewise creates a **new array** containing a copy of the valid data; modifying the returned array does not alter the internal buffer.
 
-Vì vùng đệm tự tăng khi cần, không phải tự tạo trước mảng có kích thước chính xác. Tuy nhiên, bộ nhớ dùng cho bộ đệm và các bản sao vẫn tăng theo tổng dữ liệu tích lũy.
+Because the buffer grows automatically as needed, you do not have to pre-allocate an exact-sized array. However, memory used by the buffer and its copies still grows with total accumulated data.
 
-## 3. Phân biệt các cách ghi byte
+## 3. Distinguishing Ways to Write Bytes
 
-| Cách gọi trên biến kiểu `ByteArrayOutputStream` | Ý nghĩa | Checked `IOException` ở chữ ký phương thức được gọi |
+| Call on a `ByteArrayOutputStream` variable | Meaning | Checked `IOException` in called method signature |
 | --- | --- | --- |
-| `out.writeBytes(byte[] bytes)` | Ghi **toàn bộ** mảng byte; API có từ Java 11 | **Không** |
-| `out.write(byte[] bytes, int offset, int length)` | Ghi `length` byte bắt đầu từ `offset` | **Không**, vì `ByteArrayOutputStream` override phương thức này |
-| `out.write(int value)` | Ghi một byte, lấy **8 bit thấp** của `value` | **Không**, vì `ByteArrayOutputStream` override phương thức này |
-| `out.write(byte[] bytes)` | Ghi toàn bộ mảng theo phương thức kế thừa từ `OutputStream` | **Có**: chữ ký `OutputStream.write(byte[])` khai báo `throws IOException` |
+| `out.writeBytes(byte[] bytes)` | Writes the **entire** byte array; API since Java 11 | **No** |
+| `out.write(byte[] bytes, int offset, int length)` | Writes `length` bytes starting at `offset` | **No**, because `ByteArrayOutputStream` overrides this method |
+| `out.write(int value)` | Writes one byte, taking the **low 8 bits** of `value` | **No**, because `ByteArrayOutputStream` overrides this method |
+| `out.write(byte[] bytes)` | Writes the entire array via the method inherited from `OutputStream` | **Yes**: `OutputStream.write(byte[])` declares `throws IOException` |
 
-Dòng cuối là một chi tiết Java thường gây bất ngờ: `ByteArrayOutputStream` **không override** `write(byte[])` riêng, nên lời gọi một đối số này vẫn sử dụng chữ ký kế thừa có `throws IOException`, mặc dù đích thực tế là bộ đệm trong RAM. Nếu viết mã:
+The last row is a Java detail that often surprises developers: `ByteArrayOutputStream` **does not override** `write(byte[])` itself, so this single-argument call still uses the inherited signature with `throws IOException`, even though the actual destination is an in-RAM buffer. If you write:
 
 ```java
 ByteArrayOutputStream out = new ByteArrayOutputStream();
 out.write(new byte[] {1, 2, 3});
 ```
 
-thì phương thức chứa lời gọi phải **xử lý hoặc khai báo `IOException`**. Ngược lại, hai cách sau không đòi xử lý checked `IOException` khi biến được khai báo là `ByteArrayOutputStream`:
+the enclosing method must **handle or declare `IOException`**. Conversely, the following two forms do not require handling checked `IOException` when the variable is declared as `ByteArrayOutputStream`:
 
 ```java
 out.writeBytes(new byte[] {1, 2, 3});   // Java 11+
-out.write(new byte[] {1, 2, 3}, 0, 3);  // Các Java hiện đại
+out.write(new byte[] {1, 2, 3}, 0, 3);  // Modern Java versions
 ```
 
-Nếu biến chỉ được khai báo bằng kiểu cha `OutputStream`, các phương thức thấy được và checked exceptions dựa vào **kiểu tĩnh** ấy; `writeBytes` không phải phương thức của `OutputStream`. Không thể gọi `writeBytes` trên một biến chỉ có kiểu `OutputStream` mà không đổi thiết kế hoặc kiểm tra/ép kiểu phù hợp.
+If the variable is declared only as the supertype `OutputStream`, visible methods and checked exceptions depend on that **static type**; `writeBytes` is not a method of `OutputStream`. You cannot call `writeBytes` on a variable typed only as `OutputStream` without changing the design or performing an appropriate check/cast.
 
-## 4. Ví dụ Java hoàn chỉnh và kết quả chạy chính xác
+## 4. Complete Java Example and Exact Output
 
-Tạo tệp **`WriteBytesDemo.java`**:
+Create the file **`WriteBytesDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -119,14 +119,14 @@ public class WriteBytesDemo {
 }
 ```
 
-Lệnh chạy với **JDK 17+** (chương trình cũng dùng được từ Java 11):
+Command to run with **JDK 17+** (the program also works from Java 11):
 
 ```bash
 javac WriteBytesDemo.java
 java WriteBytesDemo
 ```
 
-**Stdout chính xác**:
+**Exact stdout**:
 
 ```text
 text=Java 11
@@ -140,42 +140,42 @@ afterReset=Chào
 utf8ByteCount=5
 ```
 
-Cách đọc kết quả:
+How to read the output:
 
-1. `first` chứa 4 byte UTF-8 (`Java`), `second` chứa 3 byte (` 11`), nên sau hai lần `writeBytes`, chuỗi giải mã là `Java 11` và `size() == 7`.
-2. Khi đổi `first[0]` thành `'X'`, bộ đệm vẫn giữ `Java 11`: dữ liệu đầu vào đã được **sao chép** khi ghi.
-3. `toByteArray()` trả về bản sao. Đổi `snapshot[0]` thành `'Y'` chỉ khiến bản sao hiển thị `Yava 11`, còn `out` vẫn là `Java 11`.
-4. `out.write(numbers, 1, 2)` chỉ nối `20, 30` (hai phần tử bắt đầu từ chỉ số 1), khiến tổng độ dài tăng từ 7 lên 9 byte. Dãy số `74, 97, 118, 97, 32, 49, 49` là mã byte ASCII/UTF-8 của `Java 11`.
-5. `reset()` làm kích thước dữ liệu hợp lệ trở về 0 để tái sử dụng bộ đệm. Sau đó `writeBytes` ghi `Chào` dưới dạng UTF-8. Chuỗi có **4 ký tự Java** nhưng được biểu diễn bằng **5 byte UTF-8**, nên `utf8ByteCount=5`.
+1. `first` has 4 UTF-8 bytes (`Java`) and `second` has 3 bytes (` 11`), so after two `writeBytes` calls, the decoded string is `Java 11` and `size() == 7`.
+2. When `first[0]` is changed to `'X'`, the buffer still holds `Java 11`: the input data was **copied** during the write.
+3. `toByteArray()` returns a copy. Changing `snapshot[0]` to `'Y'` only makes the copy display `Yava 11`, while `out` remains `Java 11`.
+4. `out.write(numbers, 1, 2)` appends only `20, 30` (two elements starting from index 1), increasing total length from 7 to 9 bytes. The numbers `74, 97, 118, 97, 32, 49, 49` are the ASCII/UTF-8 byte codes of `Java 11`.
+5. `reset()` resets the valid data size back to 0 to reuse the buffer. Then `writeBytes` writes `Chào` in UTF-8. The string has **4 Java characters** (`char`) but is represented by **5 UTF-8 bytes**, so `utf8ByteCount=5`.
 
-## 5. Ghi toàn bộ mảng hay chỉ một đoạn mảng?
+## 5. Writing the Whole Array or Only a Slice?
 
-Giả sử một giao thức có mảng dữ liệu `payload` chứa 5 byte, nhưng chỉ muốn lấy 3 byte ở giữa:
+Suppose a protocol has a `payload` array of 5 bytes, but only wants the middle 3 bytes:
 
 ```java
 byte[] payload = {10, 20, 30, 40, 50};
 ByteArrayOutputStream out = new ByteArrayOutputStream();
 
-out.writeBytes(payload);       // Kết quả: [10, 20, 30, 40, 50].
+out.writeBytes(payload);       // Result: [10, 20, 30, 40, 50].
 out.reset();
 
-out.write(payload, 1, 3);      // Kết quả: [20, 30, 40].
+out.write(payload, 1, 3);      // Result: [20, 30, 40].
 ```
 
-Đây là một **đoạn minh họa** trong chương trình có import `java.io.ByteArrayOutputStream`. Không có overload `writeBytes(byte[], offset, length)` trong API `ByteArrayOutputStream`. Khi chỉ ghi một đoạn, dùng `write(byte[], int, int)`.
+This is an **illustrative snippet** in a program importing `java.io.ByteArrayOutputStream`. There is no `writeBytes(byte[], offset, length)` overload in the `ByteArrayOutputStream` API. To write only a slice, use `write(byte[], int, int)`.
 
-Đối với `write(payload, off, len)`:
+For `write(payload, off, len)`:
 
-- `off` là chỉ số bắt đầu, đếm từ 0.
-- `len` là **số byte**, không phải chỉ số kết thúc.
-- `off` và `len` phải không âm, đồng thời `len` không được lớn hơn `payload.length - off`. Vi phạm gây `IndexOutOfBoundsException`.
-- `payload == null` gây `NullPointerException`. Nếu `len == 0` với mảng hợp lệ và `off` hợp lệ, không có byte nào được ghi.
+- `off` is the 0-based start index.
+- `len` is the **byte count**, not the end index.
+- `off` and `len` must be non-negative, and `len` must not exceed `payload.length - off`. Violations throw `IndexOutOfBoundsException`.
+- `payload == null` throws `NullPointerException`. If `len == 0` with a valid array and valid `off`, no bytes are written.
 
-Nhờ cách phân biệt này, một mảng làm bộ đệm dùng chung có thể chứa phần dữ liệu chưa sử dụng; lập trình viên chỉ ghi các byte thực sự có ý nghĩa, thay vì vô tình đưa cả vùng trống vào đầu ra.
+Because of this distinction, a shared buffer array can contain unused regions; the developer writes only the meaningful bytes rather than accidentally emitting blank space to the output.
 
-## 6. Chuỗi và byte: chỉ rõ encoding
+## 6. Strings and Bytes: Specify the Encoding Explicitly
 
-`writeBytes` **không nhận `String`** và không mã hóa văn bản. Muốn tích lũy văn bản, hãy quyết định bảng mã rồi chuyển thành byte trước khi ghi:
+`writeBytes` **does not accept `String`** and does not encode text. To accumulate text, choose a charset and convert it to bytes before writing:
 
 ```java
 ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -185,45 +185,45 @@ byte[] encoded = out.toByteArray();
 String decoded = out.toString(StandardCharsets.UTF_8);
 ```
 
-Đoạn này minh họa API và cần import `ByteArrayOutputStream`, `StandardCharsets`. Ở đây `encoded` chứa byte UTF-8; `decoded` là chuỗi `"Xin chào"`.
+This snippet illustrates the API and requires importing `ByteArrayOutputStream` and `StandardCharsets`. Here `encoded` holds UTF-8 bytes; `decoded` is the string `"Xin chào"`.
 
-Nên dùng `StandardCharsets.UTF_8` nhất quán ở hai đầu nếu dữ liệu cần biểu diễn tiếng Việt và trao đổi giữa hệ thống. **Không suy ra số byte từ `String.length()`**: một ký tự Unicode có thể dùng nhiều byte UTF-8, và số phần tử `byte[]` là số byte thực tế. Nếu dữ liệu là ảnh, tệp ZIP, mã hóa nhị phân hoặc giao thức mạng, giữ chúng dưới dạng `byte[]`; không cố biến thành `String` để ghi.
+Use `StandardCharsets.UTF_8` consistently on both ends when representing Vietnamese text or exchanging across systems. **Never infer byte counts from `String.length()`**: a single Unicode character can take multiple UTF-8 bytes, and the `byte[]` element count is the actual byte count. If the data is an image, ZIP file, binary encoding, or network protocol, keep it as `byte[]`; do not try to turn it into a `String` for writing.
 
-Lưu ý tên phương thức: `ByteArrayOutputStream.writeBytes(byte[])` **khác** `DataOutputStream.writeBytes(String)`. Chúng thuộc hai lớp khác nhau, nhận hai loại dữ liệu khác nhau và có quy tắc ghi khác nhau. Không chọn API chỉ vì trùng tên `writeBytes`.
+Note on method naming: `ByteArrayOutputStream.writeBytes(byte[])` **differs** from `DataOutputStream.writeBytes(String)`. They belong to two different classes, accept different types, and have different write semantics. Do not pick an API merely because the name `writeBytes` matches.
 
-## 7. Trường hợp biên và ngoại lệ
+## 7. Edge Cases and Exceptions
 
-**Mảng rỗng:** `out.writeBytes(new byte[0])` hợp lệ và không thêm byte nào. `size()` không đổi.
+**Empty array:** `out.writeBytes(new byte[0])` is valid and adds no bytes. `size()` stays unchanged.
 
-**Mảng `null`:**
+**`null` array:**
 
 ```java
-out.writeBytes(null); // Biên dịch được nhưng ném NullPointerException khi chạy.
+out.writeBytes(null); // Compiles, but throws NullPointerException at runtime.
 ```
 
-Đây là lỗi runtime do đầu vào không hợp lệ; không có chuyện `null` được hiểu thành mảng rỗng.
+This is a runtime error due to invalid input; `null` is never treated as an empty array.
 
-**Ghi lỗi do bộ nhớ:** `ByteArrayOutputStream` lưu toàn bộ dữ liệu trong RAM; với dữ liệu rất lớn, vùng đệm và các bản sao `toByteArray()` có thể gây áp lực bộ nhớ hoặc `OutOfMemoryError`. Nếu dữ liệu quá lớn hoặc phải xử lý liên tục, ưu tiên xử lý theo từng khối tới một `OutputStream` thật (tệp, mạng...) hoặc một API streaming thích hợp thay vì luôn gom toàn bộ vào RAM.
+**Memory errors on write:** `ByteArrayOutputStream` stores all data in RAM; with very large data, the internal buffer and `toByteArray()` copies can cause memory pressure or `OutOfMemoryError`. If data is too large or continuous, prefer chunked processing to a real `OutputStream` (file, network, etc.) or an appropriate streaming API instead of always collecting everything in RAM.
 
-**Đóng bộ đệm:** `close()` trên `ByteArrayOutputStream` không có tác dụng đối với nội dung và các phương thức vẫn sử dụng được sau khi gọi `close()`. Không cần `close()` để “đẩy” dữ liệu ra tệp; muốn gửi nội dung tới một `OutputStream` khác có thể dùng `writeTo(target)` hoặc `target.write(out.toByteArray())`. Với đích là file/socket, thao tác thật có thể ném `IOException` và cần xử lý tài nguyên của **đích**.
+**Closing the buffer:** `close()` on `ByteArrayOutputStream` has no effect on its contents, and methods remain usable after calling `close()`. You do not need `close()` to "flush" data to a file; to send contents to another `OutputStream`, use `writeTo(target)` or `target.write(out.toByteArray())`. When the destination is a file/socket, the real operation can throw `IOException` and requires managing the **destination's** resources.
 
-**`toByteArray()` tạo bản sao:** gọi nhiều lần trên bộ đệm lớn có thể tốn thời gian và bộ nhớ. Khi chỉ cần đếm byte, dùng `size()`; khi muốn chuyển nội dung sang `OutputStream` khác, cân nhắc `writeTo(target)` để tránh tự tạo một bản sao trung gian không cần thiết.
+**`toByteArray()` creates a copy:** calling it repeatedly on a large buffer can cost time and memory. When you only need the byte count, use `size()`; when transferring contents to another `OutputStream`, consider `writeTo(target)` to avoid creating an unnecessary intermediate copy.
 
-## 8. Những nhầm lẫn phổ biến
+## 8. Common Confusions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Confusion | Correct understanding |
 | --- | --- |
-| `writeBytes` ghi ra file | Nó nối dữ liệu vào `ByteArrayOutputStream` trong bộ nhớ. Muốn ghi file, sử dụng stream/file API phù hợp. |
-| `writeBytes` tự chuyển `String` thành byte | Phương thức nhận `byte[]`; hãy mã hóa `String` bằng charset rõ ràng trước. |
-| `writeBytes` thay thế toàn bộ byte cũ | Phương thức **nối thêm**. Dùng `reset()` nếu thực sự muốn bắt đầu lại. |
-| `writeBytes` và `write(b, off, len)` giống nhau mọi trường hợp | `writeBytes` luôn ghi **toàn bộ** mảng; `write` ba tham số ghi được **một đoạn**. |
-| `toByteArray()` trả mảng nội bộ có thể sửa trực tiếp | Nó trả một **bản sao mới**; sửa bản sao không tác động bộ đệm. |
-| `size()` cho biết số ký tự | `size()` đếm **byte**, không đếm ký tự Unicode. |
-| `out.write(byte[])` trên `ByteArrayOutputStream` không cần bắt checked exception | Phương thức một đối số `write(byte[])` được kế thừa từ `OutputStream`, nên chữ ký vẫn có `throws IOException`. Dùng `writeBytes(byte[])` nếu muốn API chuyên biệt Java 11+. |
+| `writeBytes` writes to a file | It appends data to a `ByteArrayOutputStream` in memory. To write a file, use an appropriate stream/file API. |
+| `writeBytes` automatically converts `String` to bytes | The method accepts `byte[]`; encode `String` with an explicit charset beforehand. |
+| `writeBytes` replaces all previous bytes | The method **appends**. Use `reset()` if you actually want to start over. |
+| `writeBytes` and `write(b, off, len)` behave identically in all cases | `writeBytes` always writes the **entire** array; three-arg `write` writes **a slice**. |
+| `toByteArray()` returns an internal array you can edit directly | It returns a **new copy**; modifying the copy does not affect the buffer. |
+| `size()` gives the character count | `size()` counts **bytes**, not Unicode characters. |
+| `out.write(byte[])` on `ByteArrayOutputStream` needs no checked exception handling | The single-arg `write(byte[])` is inherited from `OutputStream`, so its signature still has `throws IOException`. Use `writeBytes(byte[])` for the Java 11+ dedicated API. |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-Giả sử:
+Suppose:
 
 ```java
 ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -232,22 +232,22 @@ out.writeBytes(new byte[] {3});
 out.write(new byte[] {4, 5, 6}, 1, 2);
 ```
 
-**Câu 1.** `Arrays.toString(out.toByteArray())` là gì?
+**Question 1.** What is `Arrays.toString(out.toByteArray())`?
 
-**Đáp án:** `[1, 2, 3, 5, 6]`: hai lần `writeBytes` nối 1, 2, 3; lời gọi `write` cuối chỉ lấy 5, 6.
+**Answer:** `[1, 2, 3, 5, 6]`: two `writeBytes` calls append 1, 2, 3; the final `write` takes only 5, 6.
 
-**Câu 2.** `out.size()` bằng bao nhiêu?
+**Question 2.** What is `out.size()`?
 
-**Đáp án:** `5` byte.
+**Answer:** `5` bytes.
 
-**Câu 3.** Nếu thực hiện `out.reset(); out.writeBytes(new byte[] {9});`, kết quả là gì?
+**Question 3.** If you execute `out.reset(); out.writeBytes(new byte[] {9});`, what is the result?
 
-**Đáp án:** `[9]` và `size() == 1`.
+**Answer:** `[9]` and `size() == 1`.
 
-**Câu 4.** Đưa một đoạn nhỏ của mảng vào stream thì nên dùng cách nào?
+**Question 4.** Which method should be used to put a small slice of an array into the stream?
 
-**Đáp án:** `out.write(array, offset, length)`. Nếu cần ghi toàn bộ mảng thì dùng `out.writeBytes(array)`.
+**Answer:** `out.write(array, offset, length)`. If writing the whole array, use `out.writeBytes(array)`.
 
-**Ghi nhớ:** `ByteArrayOutputStream.writeBytes(byte[])` (Java 11+) giúp **nối toàn bộ một mảng byte** vào bộ đệm trong RAM, tương đương `write(b, 0, b.length)`, không khai báo checked `IOException`. Dùng `write(byte[], off, len)` khi cần ghi một đoạn; dùng `toByteArray()` để lấy bản sao dữ liệu; dùng `StandardCharsets.UTF_8` khi có chuyển đổi văn bản.
+**Takeaway:** `ByteArrayOutputStream.writeBytes(byte[])` (Java 11+) **appends an entire byte array** to an in-RAM buffer, equivalent to `write(b, 0, b.length)`, without declaring checked `IOException`. Use `write(byte[], off, len)` to write a slice; use `toByteArray()` to obtain a data copy; use `StandardCharsets.UTF_8` whenever converting text.
 
-**Tham khảo API chính thức:** [Oracle Java SE 11 — `ByteArrayOutputStream`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/ByteArrayOutputStream.html) và [Oracle Java SE 25 — `ByteArrayOutputStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ByteArrayOutputStream.html).
+**Official API references:** [Oracle Java SE 11 — `ByteArrayOutputStream`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/ByteArrayOutputStream.html) and [Oracle Java SE 25 — `ByteArrayOutputStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ByteArrayOutputStream.html).

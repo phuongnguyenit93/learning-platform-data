@@ -1,30 +1,30 @@
-# Kiểm tra điều kiện hợp lệ của dữ liệu đầu vào khi khởi tạo record
+# Validating Input Data When Constructing a Record
 
-## Mục tiêu
+## Objectives
 
-Một `record` mô tả dữ liệu thông qua các **record components**; các trường tương ứng là `private final`, nhưng **Java không tự kiểm tra dữ liệu nghiệp vụ** chỉ vì bạn khai báo `record`. Ví dụ, `record Quantity(int value) {}` vẫn cho phép `new Quantity(-3)` trừ khi có quy tắc kiểm tra do bạn viết.
+A `record` describes data through **record components**; the corresponding fields are `private final`, yet **Java does not automatically validate business rules** just because you declare a `record`. For example, `record Quantity(int value) {}` still allows `new Quantity(-3)` unless you write validation rules yourself.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Xác định **bất biến (invariant)** mà mọi thể hiện `record` hợp lệ phải duy trì.
-- Thực hiện kiểm tra `null`, chuỗi rỗng, giới hạn số, quan hệ giữa các components và phần tử trong tập hợp **ngay trong canonical constructor**.
-- Dùng **compact canonical constructor** để kiểm tra và chuẩn hóa tham số mà không tự gán các component fields.
-- Biết khi nào dùng **normal canonical constructor**, cách để các constructor bổ sung không bỏ qua validation và cách xử lý lỗi có ý nghĩa.
-- Phòng trường hợp dữ liệu hợp lệ lúc khởi tạo nhưng sau đó bị thay đổi qua một tham chiếu mutable, nhờ **defensive copy**.
-- Biên dịch và chạy chương trình Java 17+ có kiểm tra cả đầu vào hợp lệ lẫn đầu vào sai.
+- Identify the **invariants** that every valid `record` instance must maintain.
+- Perform checks for `null`, empty strings, numeric bounds, relationships between components, and collection elements **directly inside the canonical constructor**.
+- Use a **compact canonical constructor** to validate and normalize parameters without manually assigning component fields.
+- Know when to use a **normal canonical constructor**, how to keep additional constructors from bypassing validation, and how to handle errors meaningfully.
+- Guard against data that is valid at construction time but later mutated via a mutable reference, using **defensive copying**.
+- Compile and run a Java 17+ program testing both valid and invalid inputs.
 
-**Phạm vi phiên bản:** Records được giới thiệu dạng **preview ở Java 14**, nhưng đã trở thành **tính năng chuẩn từ Java 16** ([JEP 395](https://openjdk.org/jeps/395)). Nội dung dưới đây sử dụng cú pháp và hành vi **đang được hỗ trợ trong Java hiện đại**, với ví dụ biên dịch bằng `--release 17`. Không dùng cú pháp preview cũ hay `--enable-preview`.
+**Version scope:** Records were introduced as a **preview feature in Java 14**, but became a **standard feature in Java 16** ([JEP 395](https://openjdk.org/jeps/395)). The content below uses syntax and behavior **currently supported in modern Java**, with examples compiled using `--release 17`. Do not use old preview syntax or `--enable-preview`.
 
-## 1. Vì sao phải kiểm tra tại thời điểm khởi tạo?
+## 1. Why validate at construction time?
 
-Giả sử ta mô hình hóa một dòng hàng:
+Suppose we model a line item:
 
 ~~~java
-// Mã minh họa (không phải một chương trình độc lập).
+// Illustrative code (not a standalone program).
 record Item(String code, int quantity) {}
 ~~~
 
-Mọi lệnh sau đều hợp lệ với bản khai báo trên:
+All of the following statements are valid with the declaration above:
 
 ~~~java
 Item a = new Item(null, 3);
@@ -32,88 +32,88 @@ Item b = new Item("   ", 2);
 Item c = new Item("ABC", -5);
 ~~~
 
-Java sinh canonical constructor nhận `String code` và `int quantity`, rồi lưu chúng vào các component fields. Trình biên dịch biết **kiểu** của từng tham số, nhưng không biết quy tắc miền nghiệp vụ như “mã không được trống” hoặc “số lượng phải dương”.
+Java generates a canonical constructor accepting `String code` and `int quantity`, then stores them in the component fields. The compiler knows the **type** of each parameter, but does not know business domain rules such as "the code must not be blank" or "quantity must be positive."
 
-**Bất biến của record** là các điều kiện phải đúng đối với **mọi đối tượng khởi tạo thành công**. Ví dụ:
+**Record invariants** are the conditions that must hold true for **every successfully constructed object**. For example:
 
-- `code != null` và `!code.isBlank()` sau bước chuẩn hóa.
+- `code != null` and `!code.isBlank()` after the normalization step.
 - `quantity > 0`.
-- `unitPrice != null` và `unitPrice.signum() >= 0` nếu giá bằng 0 được phép.
-- `startDate.isBefore(endDate)` đối với một khoảng ngày có độ dài dương.
-- Danh sách components không có phần tử `null`/trống và không thể bị sửa từ bên ngoài nếu API muốn dữ liệu bất biến.
+- `unitPrice != null` and `unitPrice.signum() >= 0` if a zero price is permitted.
+- `startDate.isBefore(endDate)` for a date range of positive length.
+- A component list has no `null`/blank elements and cannot be mutated from outside if the API intends immutable data.
 
-Đưa validation vào canonical constructor bảo vệ chính đường khởi tạo thường dùng `new RecordName(...)`, đồng thời giúp mọi constructor bổ sung phải đi qua cùng logic nếu chúng ủy quyền đúng cách. Nếu vi phạm, ném ngoại lệ: đối tượng không được tạo thành công với trạng thái sai.
+Putting validation in the canonical constructor protects the primary construction path `new RecordName(...)`, while ensuring any additional constructors must pass through the same logic if they delegate properly. On violation, throw an exception: no object is successfully created in an invalid state.
 
-## 2. Dùng compact canonical constructor để kiểm tra
+## 2. Using a compact canonical constructor for validation
 
-### 2.1. Cú pháp cơ bản
+### 2.1. Basic syntax
 
 ~~~java
 record Quantity(int value) {
     public Quantity {
         if (value <= 0) {
-            throw new IllegalArgumentException("value phải dương");
+            throw new IllegalArgumentException("value must be positive");
         }
     }
 }
 ~~~
 
-**Đoạn minh họa** này có thể đặt tại cấp tệp (không có `public` trước `record`) hoặc trong phạm vi khai báo kiểu hợp lệ. Với `new Quantity(3)`, kiểm tra vượt qua và đối tượng chứa `3`. Với `new Quantity(0)`, constructor ném `IllegalArgumentException`.
+This **illustrative snippet** can be placed at file level (without `public` before `record`) or inside a valid type declaration scope. With `new Quantity(3)`, the check passes and the object holds `3`. With `new Quantity(0)`, the constructor throws `IllegalArgumentException`.
 
-Một **compact canonical constructor** có dạng `public Quantity { ... }`; tên tham số và danh sách tham số được **suy ra từ header của record**. Sau khi body chạy bình thường, trình biên dịch **tự gán** các tham số này vào component fields theo thứ tự đã khai báo.
+A **compact canonical constructor** takes the form `public Quantity { ... }`; the parameter names and parameter list are **inferred from the record header**. After the body completes normally, the compiler **automatically assigns** these parameters to the component fields in their declared order.
 
-Không viết:
+Do not write:
 
 ~~~java
-// KHÔNG HỢP LỆ trong compact constructor:
+// INVALID in a compact constructor:
 record WrongQuantity(int value) {
     WrongQuantity {
-        // this.value = value; // Lỗi biên dịch nếu bỏ comment.
+        // this.value = value; // Compile-time error if uncommented.
     }
 }
 ~~~
 
-Ở compact constructor, **không được tự gán `this.value`**, và cũng không dùng `return` để kết thúc constructor. Có thể đọc, kiểm tra và **gán lại tham số `value`** trước bước gán ngầm cuối cùng.
+In a compact constructor, **you must not manually assign `this.value`**, nor use `return` to exit the constructor. You can read, check, and **reassign the `value` parameter** before the final implicit assignment step.
 
-> **Phân biệt:** `value` trong body compact constructor là **tham số**; `this.value` là **trường của record**. Trong lúc body đang thực thi, component fields chưa được gán bởi bước khởi tạo ngầm. Hãy kiểm tra các tham số và chỉ dùng chúng để xác định giá trị cần lưu.
+> **Distinction:** `value` inside a compact constructor body is the **parameter**; `this.value` is the **record field**. While the body is executing, the component fields have not yet been assigned by the implicit initialization step. Validate the parameters and use only them to determine the values to store.
 
-### 2.2. Vừa chuẩn hóa vừa kiểm tra
+### 2.2. Normalizing and validating together
 
 ~~~java
 import java.util.Locale;
 import java.util.Objects;
 
-// Đoạn minh họa; cần đặt import ở đầu tệp nếu dùng nguyên văn.
+// Illustrative snippet; imports must be at the top of the file if used verbatim.
 record ProductCode(String value) {
     public ProductCode {
         value = Objects.requireNonNull(value, "value")
                 .strip().toUpperCase(Locale.ROOT);
         if (value.isBlank()) {
-            throw new IllegalArgumentException("Mã sản phẩm trống");
+            throw new IllegalArgumentException("Product code is empty");
         }
     }
 }
 ~~~
 
-Thứ tự rất quan trọng:
+The order is very important:
 
-1. `Objects.requireNonNull(value, "value")` từ chối tham chiếu `null` trước khi gọi phương thức trên chuỗi.
-2. `strip()` bỏ khoảng trắng đầu/cuối theo quy tắc Unicode của Java.
-3. `toUpperCase(Locale.ROOT)` tạo mã hoa theo quy tắc không phụ thuộc ngôn ngữ mặc định của máy (chỉ dùng nếu miền nghiệp vụ quy định mã không phân biệt hoa/thường).
-4. `isBlank()` kiểm tra **giá trị sau khi chuẩn hóa**.
-5. Khi constructor hoàn tất, trình biên dịch lưu **tham số `value` đã được gán lại**, không lưu chuỗi ban đầu.
+1. `Objects.requireNonNull(value, "value")` rejects a `null` reference before calling methods on the string.
+2. `strip()` removes leading/trailing whitespace according to Java's Unicode whitespace rules.
+3. `toUpperCase(Locale.ROOT)` produces an uppercase code independent of the machine's default locale (use only if the business domain defines codes as case-insensitive).
+4. `isBlank()` validates **the value after normalization**.
+5. When the constructor completes, the compiler stores the **reassigned `value` parameter**, not the original string.
 
-**Không phải lúc nào cũng được tự chuẩn hóa.** Với mật khẩu, mã định danh phân biệt chữ hoa/thường hoặc chuỗi có khoảng trắng mang nghĩa, tự ý `strip()`/đổi chữ hoa có thể làm sai dữ liệu. Viết rõ chính sách của từng component rồi mới quyết định bước chuẩn hóa.
+**Automatic normalization is not always appropriate.** For passwords, case-sensitive identifiers, or strings where whitespace is meaningful, arbitrarily calling `strip()` or changing case can corrupt data. Document the policy for each component before deciding on a normalization step.
 
-### 2.3. Normal canonical constructor khi cần gán tường minh
+### 2.3. Normal canonical constructor when explicit assignment is needed
 
-Java cũng cho phép viết constructor đầy đủ với đúng danh sách component:
+Java also allows writing the full constructor with the exact component list:
 
 ~~~java
 record Range(int start, int end) {
     public Range(int start, int end) {
         if (start > end) {
-            throw new IllegalArgumentException("start phải <= end");
+            throw new IllegalArgumentException("start must be <= end");
         }
         this.start = start;
         this.end = end;
@@ -121,97 +121,97 @@ record Range(int start, int end) {
 }
 ~~~
 
-Đây là **normal canonical constructor**: bạn phải tự khởi tạo **tất cả component fields**; chỉ thêm một phần và bỏ quên phần khác sẽ gây lỗi biên dịch.
+This is a **normal canonical constructor**: you must initialize **all component fields** yourself; assigning only some and forgetting others causes a compile-time error.
 
-Hai lựa chọn đều hợp lệ trong Java hiện đại:
+Both options are valid in modern Java:
 
-| Dạng | Đặc điểm | Thường chọn khi |
+| Form | Characteristics | Typically chosen when |
 |---|---|---|
-| `public Range { ... }` | Nhận tham số ngầm định; chỉ cần logic kiểm tra/chuẩn hóa; trình biên dịch tự gán fields | Đa số record cần validate dữ liệu |
-| `public Range(int start, int end) { ... }` | Viết tham số đầy đủ; phải tự gán `this.start`, `this.end` | Cần thể hiện rõ logic khởi tạo tường minh |
+| `public Range { ... }` | Receives implicit parameters; only validation/normalization logic needed; compiler auto-assigns fields | Most records that need data validation |
+| `public Range(int start, int end) { ... }` | Writes full parameters; must manually assign `this.start`, `this.end` | Explicit initialization logic needs to be shown |
 
-**Không khai báo cả compact và normal canonical constructor trong cùng một record.** Chúng cùng biểu diễn canonical constructor cho các components đó.
+**Do not declare both a compact and a normal canonical constructor in the same record.** They both represent the canonical constructor for those components.
 
-## 3. Những nhóm điều kiện cần kiểm tra
+## 3. Categories of conditions to validate
 
-| Loại điều kiện | Ví dụ | Cách kiểm tra phù hợp |
+| Condition category | Example | Appropriate check |
 |---|---|---|
-| Tham chiếu bắt buộc không được `null` | `code`, `unitPrice`, `tags` | `Objects.requireNonNull(x, "tên")` |
-| Chuỗi không được rỗng sau chuẩn hóa | Mã khách hàng | `x = x.strip(); if (x.isBlank()) throw ...` |
-| Miền số hợp lệ | `quantity > 0`, `amount >= 0` | So sánh rõ ràng với biên; thông điệp nêu đúng tham số |
-| Điều kiện giữa components | `start < end`, `min <= max` | Kiểm tra sau khi từng component bắt buộc đã được kiểm tra `null` |
-| Danh sách không có phần tử không hợp lệ | Mỗi tag khác `null` và không blank | Duyệt từng phần tử và báo lỗi; sau đó tạo defensive copy |
-| Tập giá trị rời rạc | `status` trong một số trạng thái hợp lệ | Cân nhắc `enum` thay cho chuỗi tự do; nếu nhận chuỗi ngoài hệ thống, parse/validate rõ ràng |
-| Số thực có điều kiện hữu hạn | Tọa độ hoặc đo lường không được `NaN`/vô cực | `Double.isFinite(x)` trước khi so sánh ngưỡng |
+| Required reference must not be `null` | `code`, `unitPrice`, `tags` | `Objects.requireNonNull(x, "name")` |
+| String must not be empty after normalization | Customer code | `x = x.strip(); if (x.isBlank()) throw ...` |
+| Valid numeric domain | `quantity > 0`, `amount >= 0` | Explicit comparison against bounds; message names the parameter |
+| Cross-component condition | `start < end`, `min <= max` | Check after each required component has been checked for `null` |
+| List has no invalid elements | Each tag is non-`null` and non-blank | Iterate through elements and report errors; then create a defensive copy |
+| Discrete set of values | `status` among valid states | Consider an `enum` instead of free-form strings; if receiving external strings, parse/validate explicitly |
+| Floating-point finite condition | Coordinates or measurements must not be `NaN`/infinite | `Double.isFinite(x)` before threshold comparisons |
 
-**Chọn loại ngoại lệ phù hợp:**
+**Choosing the appropriate exception type:**
 
-- `NullPointerException` qua `Objects.requireNonNull` là lựa chọn Java thông dụng khi tham chiếu bắt buộc bị `null`.
-- `IllegalArgumentException` thường phù hợp khi tham số khác `null` nhưng **sai miền giá trị** (số âm, chuỗi trống, thứ tự ngày sai…).
-- Có thể chọn quy ước riêng của API; cần **nhất quán** và thông điệp đủ rõ để người gọi sửa dữ liệu. Tránh đưa dữ liệu nhạy cảm như mật khẩu, token vào thông điệp lỗi.
+- `NullPointerException` via `Objects.requireNonNull` is the standard Java choice when a required reference is `null`.
+- `IllegalArgumentException` is usually appropriate when a parameter is non-`null` but **outside the valid value domain** (negative number, blank string, invalid date order, etc.).
+- You may adopt your API's own convention; be **consistent** and keep messages clear enough for callers to fix the data. Avoid placing sensitive data such as passwords or tokens into error messages.
 
-**Chú ý ranh giới:** Quy tắc nghiệp vụ “giá tiền không được âm” không đồng nghĩa “giá luôn lớn hơn 0”; hệ thống có thể có hàng miễn phí. Chọn `< 0` hoặc `<= 0` theo hợp đồng thực tế thay vì copy nguyên ví dụ.
+**Watch boundaries:** A business rule stating "price cannot be negative" does not mean "price is always greater than 0"; the system might have free items. Choose `< 0` or `<= 0` according to the actual contract rather than copying examples verbatim.
 
-## 4. Kiểm tra nhiều components có quan hệ với nhau
+## 4. Validating multiple related components
 
-Một record có thể có từng trường hợp lệ nhưng **tổ hợp lại không hợp lệ**. Ví dụ một kỳ đặt lịch cần ngày kết thúc sau ngày bắt đầu:
+A record may have individually valid fields whose **combination is invalid**. For example, a booking period requires the end date to be after the start date:
 
 ~~~java
 import java.time.LocalDate;
 import java.util.Objects;
 
-// Đoạn minh họa; chưa phải chương trình độc lập.
+// Illustrative snippet; not yet a standalone program.
 record BookingPeriod(LocalDate start, LocalDate end) {
     public BookingPeriod {
         Objects.requireNonNull(start, "start");
         Objects.requireNonNull(end, "end");
         if (!end.isAfter(start)) {
             throw new IllegalArgumentException(
-                    "end phải sau start");
+                    "end must be after start");
         }
     }
 }
 ~~~
 
-Đây là bất biến **liên component**. Không thể bảo đảm nó chỉ bằng cách thêm kiểm tra `start != null` và `end != null` riêng lẻ.
+This is a **cross-component** invariant. It cannot be guaranteed merely by adding separate `start != null` and `end != null` checks.
 
-Khi thêm điều kiện khác, hãy chọn thứ tự kiểm tra hợp lý:
+When adding multiple conditions, pick a sensible check order:
 
-1. Kiểm tra `null`/kiểu/định dạng ở từng component, để tránh lỗi phát sinh tình cờ.
-2. Chuẩn hóa nếu đặc tả cho phép, trước khi kiểm tra điều kiện dựa trên dạng đã chuẩn hóa.
-3. Kiểm tra miền giá trị cục bộ: ví dụ số lượng dương.
-4. Kiểm tra quan hệ giữa các components: ngày bắt đầu/kết thúc, giá trị tối thiểu/tối đa.
-5. Chụp bản sao bảo vệ các dữ liệu mutable được giữ lại trong record.
+1. Check `null`/type/format on each component to avoid accidental errors.
+2. Normalize if allowed by the specification, before checking conditions on the normalized form.
+3. Validate local value domains: e.g., positive quantity.
+4. Validate relationships between components: start/end dates, min/max values.
+5. Take defensive copies of mutable data retained inside the record.
 
-Với hệ thống có yêu cầu *luôn ném lỗi A trước lỗi B*, thứ tự này trở thành một phần hợp đồng API và nên có kiểm thử tương ứng. Với validation đơn giản, ưu tiên thông báo lỗi dễ hiểu và tính nhất quán.
+In systems that require *always throwing error A before error B*, this order becomes part of the API contract and should have corresponding tests. For simple validation, prioritize clear error messages and consistency.
 
-## 5. Kiểm tra dữ liệu tham chiếu mutable: defensive copy
+## 5. Validating mutable reference data: defensive copying
 
-### 5.1. `final` không đồng nghĩa “bất biến sâu”
+### 5.1. `final` does not mean "deeply immutable"
 
-Record fields là `final`, nhưng bản thân đối tượng được trường tham chiếu đến có thể vẫn thay đổi:
+Record fields are `final`, yet the object referenced by a field can still change:
 
 ~~~java
-// Mã minh họa một cách viết thiếu an toàn khi caller giữ List mutable.
+// Snippet illustrating an unsafe pattern when the caller retains a mutable List.
 record Tags(List<String> values) {}
 ~~~
 
-Nếu truyền một `ArrayList` vào `new Tags(list)`, rồi gọi `list.add(...)` sau đó, nội dung của `Tags.values()` cũng thay đổi bởi vì **hai tham chiếu chỉ cùng một danh sách**. Nếu cho phép caller gọi `tags.values().add(...)`, đối tượng còn có thể bị sửa thông qua accessor.
+If you pass an `ArrayList` to `new Tags(list)` and later call `list.add(...)`, the contents of `Tags.values()` change too because **both references point to the same list**. If callers are allowed to invoke `tags.values().add(...)`, the object can also be mutated through its accessor.
 
-Cách bảo vệ với danh sách chứa các phần tử **bất biến** như `String`:
+How to protect a list containing **immutable** elements like `String`:
 
 ~~~java
 import java.util.List;
 import java.util.Objects;
 
-// Mã minh họa.
+// Illustrative code.
 record Tags(List<String> values) {
     public Tags {
         Objects.requireNonNull(values, "values");
         for (String value : values) {
             if (value == null || value.isBlank()) {
                 throw new IllegalArgumentException(
-                        "values không được chứa null hoặc chuỗi trống");
+                        "values must not contain null or blank strings");
             }
         }
         values = List.copyOf(values);
@@ -219,41 +219,41 @@ record Tags(List<String> values) {
 }
 ~~~
 
-`List.copyOf(values)` lưu **snapshot không thể sửa bằng API của List** và tách dữ liệu khỏi bản `ArrayList` do caller sở hữu. Nếu danh sách đầu vào chứa `null`, `List.copyOf` cũng ném `NullPointerException`; ví dụ kiểm tra trước để thông điệp về lỗi nghiệp vụ rõ ràng hơn.
+`List.copyOf(values)` stores an **unmodifiable snapshot via the List API** and detaches the data from the caller-owned `ArrayList`. If the input list contains `null`, `List.copyOf` also throws `NullPointerException`; the example checks earlier so the business error message is clearer.
 
-**Lưu ý giới hạn:** `List.copyOf` chỉ copy **cấu trúc danh sách**, không clone từng phần tử. Nếu phần tử là `String` hoặc kiểu bất biến, đây là lựa chọn tốt. Nếu phần tử là đối tượng mutable, caller vẫn có thể thay đổi trạng thái bên trong phần tử đó; muốn bất biến sâu, cần thiết kế dữ liệu con bất biến hoặc copy phù hợp từng phần tử.
+**Note the limitation:** `List.copyOf` copies only the **list structure**, not cloning individual elements. If elements are `String` or another immutable type, this is a good choice. If elements are mutable objects, the caller can still mutate internal state of those elements; for deep immutability, design immutable child types or copy each element appropriately.
 
-`Collections.unmodifiableList(original)` chỉ tạo **view không cho sửa qua tham chiếu đó**; nếu caller vẫn giữ `original` và chỉnh sửa nó, view có thể phản ánh thay đổi. Vì vậy view không thay thế được defensive copy.
+`Collections.unmodifiableList(original)` only creates an **unmodifiable view through that reference**; if the caller keeps `original` and edits it, the view can reflect the changes. Thus, a view cannot replace a defensive copy.
 
-### 5.2. Với mảng hay đối tượng mutable khác
+### 5.2. For arrays or other mutable objects
 
-Nếu component là `int[]`, `Date` hay một đối tượng mutable:
+If a component is `int[]`, `Date`, or a mutable object:
 
-- Cần cân nhắc **copy lúc nhập vào** để bảo vệ khỏi thay đổi do caller giữ tham chiếu.
-- Có thể phải **copy lúc trả ra từ accessor** để không lộ tham chiếu mutable bên trong.
-- Với component dạng mảng, `equals`/`hashCode` do record sinh ra mặc định dùng quy tắc so sánh của mảng qua `equals`/`hashCode` (dựa trên danh tính), **không tự so sánh nội dung phần tử**. Đừng mặc định một record chứa mảng hoạt động như “giá trị bất biến sâu”.
+- Consider **copying on input** to protect against changes made by callers holding the reference.
+- You may need to **copy on return from the accessor** so internal mutable references are not exposed.
+- With an array component, the record's default generated `equals`/`hashCode` uses the array's `equals`/`hashCode` rules (identity-based), **not comparing element contents automatically**. Do not assume a record holding an array behaves like a "deeply immutable value."
 
-Nếu một dữ liệu được dùng làm record vì cần **value semantics**, ưu tiên các kiểu bất biến (`String`, `BigDecimal`, `LocalDate`, record khác đã bảo vệ bất biến) hoặc các tập hợp đã được copy và có phần tử bất biến.
+If a piece of data is modeled as a record for **value semantics**, prefer immutable types (`String`, `BigDecimal`, `LocalDate`, another invariant-protected record) or copied collections with immutable elements.
 
-## 6. Constructor bổ sung không được bỏ qua kiểm tra
+## 6. Additional constructors must not bypass validation
 
-Một record có thể có constructor ít tham số hơn để cung cấp **giá trị mặc định hợp lệ**, nhưng nó phải ủy quyền về canonical constructor:
+A record may have constructors with fewer parameters to supply **valid default values**, but they must delegate to the canonical constructor:
 
 ~~~java
 import java.math.BigDecimal;
 import java.util.List;
 
-// Mã minh họa.
+// Illustrative code.
 record OrderLine(String sku, int quantity, BigDecimal price, List<String> labels) {
     public OrderLine {
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("sku không hợp lệ");
+            throw new IllegalArgumentException("invalid sku");
         }
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải dương");
+            throw new IllegalArgumentException("quantity must be positive");
         }
         if (price == null || price.signum() < 0) {
-            throw new IllegalArgumentException("price không hợp lệ");
+            throw new IllegalArgumentException("invalid price");
         }
         labels = List.copyOf(labels);
     }
@@ -264,15 +264,15 @@ record OrderLine(String sku, int quantity, BigDecimal price, List<String> labels
 }
 ~~~
 
-Trong ví dụ, `new OrderLine("SKU", 0, BigDecimal.ONE)` vẫn ném ngoại lệ vì constructor ba tham số gọi constructor bốn tham số có validation. Một constructor bổ sung **không được tạo đường vòng để tạo record sai invariant**.
+In the example, `new OrderLine("SKU", 0, BigDecimal.ONE)` still throws an exception because the three-parameter constructor calls the four-parameter constructor containing the validation. An additional constructor **must not create a side path to construct a record violating invariants**.
 
-**Trong Java 17**, constructor record bổ sung dùng `this(...)` để chuyển sang canonical constructor theo quy tắc constructor chaining. Không nên cố tạo logic gán trực tiếp các component fields để tránh gọi constructor chính.
+**In Java 17**, additional record constructors use `this(...)` to forward to the canonical constructor per constructor chaining rules. Do not attempt to write logic that assigns component fields directly to avoid calling the primary constructor.
 
-Static factory như `OrderLine.of(...)` cũng có thể hỗ trợ parse/chuẩn hóa dữ liệu đến từ API; nhưng factory **không thay thế validation canonical constructor** nếu code bên ngoài vẫn có thể gọi `new OrderLine(...)`. Một cách thiết kế nhất quán là factory tạo ra giá trị, còn canonical constructor vẫn giữ bất biến tối thiểu của đối tượng.
+Static factories like `OrderLine.of(...)` can also help parse/normalize data coming from an API; however, a factory **does not replace canonical constructor validation** if external code can still call `new OrderLine(...)` directly. A consistent design has the factory produce values while the canonical constructor still enforces the object's minimum invariants.
 
-## 7. Chương trình Java 17+ đầy đủ: kiểm tra, chuẩn hóa, chống sửa dữ liệu
+## 7. Complete Java 17+ program: validation, normalization, and mutation protection
 
-Tạo tệp **`RecordInputValidationDemo.java`**:
+Create the file **`RecordInputValidationDemo.java`**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -288,19 +288,19 @@ public class RecordInputValidationDemo {
             code = Objects.requireNonNull(code, "code")
                     .strip().toUpperCase(Locale.ROOT);
             if (code.isBlank()) {
-                throw new IllegalArgumentException("code trống");
+                throw new IllegalArgumentException("code is blank");
             }
             if (quantity <= 0) {
-                throw new IllegalArgumentException("quantity phải dương");
+                throw new IllegalArgumentException("quantity must be positive");
             }
             Objects.requireNonNull(unitPrice, "unitPrice");
             if (unitPrice.signum() < 0) {
-                throw new IllegalArgumentException("unitPrice không được âm");
+                throw new IllegalArgumentException("unitPrice must not be negative");
             }
             Objects.requireNonNull(tags, "tags");
             for (String tag : tags) {
                 if (tag == null || tag.isBlank()) {
-                    throw new IllegalArgumentException("tags có phần tử trống");
+                    throw new IllegalArgumentException("tags contains a blank element");
                 }
             }
             tags = List.copyOf(tags);
@@ -358,143 +358,143 @@ public class RecordInputValidationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 RecordInputValidationDemo.java
 java RecordInputValidationDemo
 ~~~
 
-**Đầu ra đã kiểm tra khi biên dịch/chạy:**
+**Verified output when compiled and run:**
 
 ~~~text
 code=AB-01
 amount=25.00
 tags=[fragile]
 readonly=true
-invalidCode=code trống
-invalidQuantity=quantity phải dương
-invalidPrice=unitPrice không được âm
-invalidTag=tags có phần tử trống
+invalidCode=code is blank
+invalidQuantity=quantity must be positive
+invalidPrice=unitPrice must not be negative
+invalidTag=tags contains a blank element
 nullCode=code
 overload=[]
 ~~~
 
-**Diễn giải:**
+**Explanation:**
 
-1. `" ab-01 "` thành `"AB-01"` vì compact constructor gán lại tham số `code` trước khi compiler tự lưu trường.
-2. `quantity = 2` và `unitPrice = 12.50` hợp lệ; `BigDecimal` nhân ra `25.00`, dùng `toPlainString()` để in đúng giá trị.
-3. `editable.add("late")` thay đổi danh sách gốc, **không** làm thay đổi `ok.tags()`; record đã lưu bản sao.
-4. `ok.tags().add("extra")` ném `UnsupportedOperationException` vì danh sách lưu trong record là unmodifiable.
-5. Mã trống, số lượng bằng 0, giá âm và tag `null` bị từ chối bởi các điều kiện rõ ràng trong compact constructor.
-6. `code == null` bị `Objects.requireNonNull` từ chối; thông điệp `"code"` được in ra trong `catch (NullPointerException e)`.
-7. Constructor ba tham số đi qua canonical constructor nên mặc định `List.of()` và vẫn giữ toàn bộ validation.
+1. `" ab-01 "` becomes `"AB-01"` because the compact constructor reassigns the `code` parameter before the compiler stores the field.
+2. `quantity = 2` and `unitPrice = 12.50` are valid; `BigDecimal` multiplies to `25.00`, using `toPlainString()` to print the exact value.
+3. `editable.add("late")` modifies the original list, **not** `ok.tags()`; the record stored a copy.
+4. `ok.tags().add("extra")` throws `UnsupportedOperationException` because the list stored in the record is unmodifiable.
+5. An empty code, zero quantity, negative price, and `null` tag are rejected by the explicit conditions in the compact constructor.
+6. `code == null` is rejected by `Objects.requireNonNull`; the message `"code"` is printed inside `catch (NullPointerException e)`.
+7. The three-parameter constructor goes through the canonical constructor, so it defaults to `List.of()` while retaining all validation.
 
-**Kết quả bất biến sau khởi tạo:** mọi `Item` tạo thành công có `code` khác null và không blank, `quantity > 0`, `unitPrice >= 0`, danh sách tag không có null/blank và không thể bị thay đổi qua danh sách gốc hoặc accessor. Trong ví dụ này phần tử `String` là bất biến; vì vậy không phát sinh vấn đề mutable element.
+**Post-construction invariant guarantee:** every successfully created `Item` has a non-null, non-blank `code`, `quantity > 0`, `unitPrice >= 0`, and a tag list with no nulls/blanks that cannot be altered via the original list or accessor. In this example the `String` elements are immutable, so no mutable-element issue arises.
 
-## 8. Kiểm tra những đường đi quan trọng
+## 8. Testing critical paths
 
-Đừng chỉ thử một đầu vào hợp lệ. Nên thử cả **giá trị biên**, dữ liệu không hợp lệ và trường hợp có thể phá invariant sau khi constructor trả về.
+Do not test only one valid input. Also test **boundary values**, invalid data, and cases that could break invariants after the constructor returns.
 
-| Nhóm | Đầu vào thử | Kết quả mong đợi |
+| Category | Test input | Expected result |
 |---|---|---|
-| Hợp lệ | `code="A"`, `quantity=1`, `unitPrice=BigDecimal.ZERO` | Khởi tạo thành công nếu giá 0 hợp lệ theo chính sách |
-| Thiếu mã | `code=null` | Từ chối rõ ràng (ví dụ NPE với tên component) |
-| Mã chỉ có khoảng trắng | `code="   "` | Từ chối sau khi chuẩn hóa |
-| Biên số lượng | `quantity=0`, `quantity=-1` | `IllegalArgumentException` |
-| Biên giá | `unitPrice=-0.01`, `unitPrice=0` | Số âm bị từ chối, 0 được chấp nhận theo ví dụ |
-| Sai quan hệ | `start=end` khi yêu cầu `start<end` | Từ chối |
-| Danh sách có `null` | `tags=["ok", null]` | Từ chối với lý do cụ thể |
-| Danh sách mutable | Sửa `ArrayList` gốc sau khi tạo record | Component không bị sửa theo |
-| Sửa qua accessor | Gọi `record.tags().add(...)` | Không cho sửa danh sách đã copy |
-| Constructor bổ sung | Dùng overload với `quantity=0` | Validation canonical vẫn chạy |
+| Valid | `code="A"`, `quantity=1`, `unitPrice=BigDecimal.ZERO` | Constructed successfully if price 0 is valid per policy |
+| Missing code | `code=null` | Explicitly rejected (e.g., NPE with component name) |
+| Whitespace-only code | `code="   "` | Rejected after normalization |
+| Quantity boundary | `quantity=0`, `quantity=-1` | `IllegalArgumentException` |
+| Price boundary | `unitPrice=-0.01`, `unitPrice=0` | Negative rejected, 0 accepted per example |
+| Invalid relationship | `start=end` when `start<end` is required | Rejected |
+| List with `null` | `tags=["ok", null]` | Rejected with specific reason |
+| Mutable list | Mutate original `ArrayList` after creating record | Component is not mutated |
+| Mutate via accessor | Call `record.tags().add(...)` | Modification of copied list blocked |
+| Additional constructor | Use overload with `quantity=0` | Canonical validation still runs |
 
-**Thiết kế test tốt:** kiểm tra cả **loại ngoại lệ** và **giá trị được chuẩn hóa**; nếu có defensive copy, kiểm tra cả hai hướng: sửa **đầu vào gốc** và sửa **đối tượng trả từ accessor**. Với JUnit, có thể dùng `assertThrows(...)`, nhưng chương trình ở phần 7 không cần thư viện kiểm thử ngoài JDK.
+**Good test design:** check both the **exception type** and the **normalized stored values**; if defensive copying is used, test both directions: mutating the **original input** and mutating the **object returned by the accessor**. With JUnit, you can use `assertThrows(...)`, though the program in section 7 requires no testing libraries outside the JDK.
 
-Nếu record chứa số thực `double`/`float` với invariant số hữu hạn, phải thử thêm `Double.NaN`, `Double.POSITIVE_INFINITY` và `Double.NEGATIVE_INFINITY`. Ví dụ điều kiện `x < 0` **không bắt được NaN**, vì so sánh với NaN trả `false`; dùng `Double.isFinite(x)` khi cần loại cả NaN và vô cực.
+If a record contains `double`/`float` numbers with a finiteness invariant, also test `Double.NaN`, `Double.POSITIVE_INFINITY`, and `Double.NEGATIVE_INFINITY`. For instance, the condition `x < 0` **does not catch NaN**, because comparing with NaN returns `false`; use `Double.isFinite(x)` when both NaN and infinity must be excluded.
 
-## 9. Những lỗi phổ biến
+## 9. Common mistakes
 
-### Lỗi 1: Tin rằng `record` tự validate business rule
+### Mistake 1: Believing `record` automatically validates business rules
 
 ~~~java
-// Chỉ định nghĩa kiểu dữ liệu, không kiểm tra quantity.
+// Only defines the data type, does not check quantity.
 record SimpleItem(int quantity) {}
 ~~~
 
-`new SimpleItem(-2)` vẫn tạo thành công. Cần khai báo canonical/compact constructor với quy tắc domain.
+`new SimpleItem(-2)` still succeeds. You need to declare a canonical/compact constructor with the domain rules.
 
-### Lỗi 2: Gán trực tiếp component field trong compact constructor
+### Mistake 2: Directly assigning component fields in a compact constructor
 
-Viết `this.code = code;` trong body `public Item { ... }` gây **lỗi biên dịch**. Tham số có thể được gán lại như `code = code.strip();`; trình biên dịch thực hiện bước lưu field sau body.
+Writing `this.code = code;` inside the `public Item { ... }` body causes a **compile-time error**. Parameters can be reassigned like `code = code.strip();`; the compiler performs the field-storing step after the body.
 
-### Lỗi 3: Gọi phương thức trên `null` trước khi kiểm tra
+### Mistake 3: Calling a method on `null` before checking
 
-`code.strip()` với `code == null` ném NPE khó truy vết nếu không có thông điệp. Dùng `Objects.requireNonNull(code, "code")` hoặc kiểm tra tham số trước rồi mới chuẩn hóa.
+`code.strip()` when `code == null` throws an NPE that is harder to trace without a message. Use `Objects.requireNonNull(code, "code")` or validate the parameter before normalizing.
 
-### Lỗi 4: Kiểm tra sai ranh giới hoặc sai thứ tự
+### Mistake 4: Wrong boundary check or wrong order
 
-Nếu yêu cầu `quantity > 0` thì điều kiện từ chối là `quantity <= 0`. Nếu yêu cầu khoảng ngày **có ít nhất một ngày**, `end.isAfter(start)` khác với `!end.isBefore(start)` (cho phép bằng nhau). Biên phải phản ánh đặc tả miền nghiệp vụ.
+If `quantity > 0` is required, the rejection condition is `quantity <= 0`. If a date range requires **at least one day**, `end.isAfter(start)` differs from `!end.isBefore(start)` (which allows equal dates). Boundaries must reflect the domain specification.
 
-### Lỗi 5: Chỉ dùng `Collections.unmodifiableList(original)`
+### Mistake 5: Using only `Collections.unmodifiableList(original)`
 
-View có thể vẫn thay đổi khi caller chỉnh sửa `original`. Dùng `List.copyOf(original)` để lưu snapshot khi phần tử bên trong bất biến; nếu phần tử mutable, cần chiến lược copy sâu hoặc kiểu dữ liệu khác.
+The view can still change when the caller edits `original`. Use `List.copyOf(original)` to store a snapshot when the inner elements are immutable; if elements are mutable, a deep-copy strategy or different data type is needed.
 
-### Lỗi 6: Chỉ validate ở factory/controller/annotation
+### Mistake 6: Validating only in a factory, controller, or annotation
 
-Nếu yêu cầu invariant luôn đúng đối với mọi đối tượng được tạo bằng public canonical constructor, validation ở factory hoặc controller **không đủ**, vì code khác có thể gọi `new` trực tiếp.
+If invariants must always hold for every object created via a public canonical constructor, validation in a factory or controller is **not enough**, because other code can call `new` directly.
 
-Các annotation như `@NotNull`, `@NotBlank` theo Jakarta Bean Validation **không tự kích hoạt chỉ vì gọi `new SomeRecord(...)`**; cần có cơ chế validator/framework thực sự chạy chúng. Có thể dùng Bean Validation ở ranh giới HTTP/API như lớp bổ sung, còn các bất biến căn bản vẫn nên được thực thi trong constructor nếu cần đảm bảo cho mọi đường tạo record.
+Annotations such as `@NotNull` or `@NotBlank` in Jakarta Bean Validation **do not trigger automatically just from calling `new SomeRecord(...)`**; a validator/framework mechanism must actually execute them. You can use Bean Validation at the HTTP/API boundary as an extra layer, while fundamental invariants should still be enforced in the constructor when guaranteed across all record construction paths.
 
-### Lỗi 7: Chuẩn hóa làm mất thông tin hoặc làm thay đổi hợp đồng
+### Mistake 7: Normalization that loses information or changes the contract
 
-Không `toUpperCase` mật khẩu, không tự cắt khoảng trắng của chuỗi mà khoảng trắng là dữ liệu, không xóa phần tử sai để “biến thành dữ liệu hợp lệ” nếu hệ thống phải trả lỗi. Chuẩn hóa phải được đặc tả, nhất quán và **idempotent** khi có thể: đưa giá trị đã chuẩn hóa qua constructor lần nữa sẽ có ý nghĩa tương đương.
+Do not `toUpperCase` passwords, do not strip whitespace from strings where whitespace is meaningful data, and do not remove invalid elements to "turn bad data into valid data" when the system ought to return an error. Normalization should be specified, consistent, and **idempotent** whenever possible: passing a normalized value through the constructor again yields an equivalent meaning.
 
-### Lỗi 8: Nhầm bất biến của tham chiếu với bất biến của đối tượng
+### Mistake 8: Confusing reference immutability with object immutability
 
-`private final List<T>` không ngăn phần tử mutable thay đổi; `private final int[]` cũng không ngăn sửa phần tử mảng. Kiểm tra hợp lệ tại lúc tạo chỉ giữ được tác dụng dài hạn nếu dữ liệu bên trong không bị sửa theo con đường khác.
+`private final List<T>` does not prevent mutable elements from changing; `private final int[]` does not prevent array elements from being modified either. Validation at creation time remains effective over time only if internal data cannot be mutated through another path.
 
-## 10. Quy trình thiết kế validation cho một record mới
+## 10. Process for designing validation for a new record
 
-1. **Đặt tên invariant**: mỗi component phải thỏa điều kiện gì, cặp/tập components phải thỏa quan hệ gì?
-2. **Chọn kiểu dữ liệu** phù hợp: `int` cho đếm, `BigDecimal` cho giá, `LocalDate` cho ngày, `enum` cho trạng thái đóng; giảm dữ liệu tự do khó kiểm chứng.
-3. **Định nghĩa chính sách null và giá trị biên**: chấp nhận `0` không? chuỗi rỗng có nghĩa không? danh sách null là lỗi hay được thay bằng danh sách rỗng?
-4. **Quyết định chuẩn hóa**: có `strip`/đổi hoa thường/giảm độ chính xác? Lỗi phải được báo hay tự sửa? Chọn một chính sách rõ.
-5. **Đặt validation trong canonical/compact constructor** nếu invariant phải đúng với mọi đối tượng được khởi tạo thành công.
-6. **Chụp bản sao** cho dữ liệu mutable sau kiểm tra, cân nhắc liệu cần copy sâu và bảo vệ accessor hay không.
-7. **Cho các constructor phụ ủy quyền vào canonical constructor**; không tạo đường vòng bỏ qua điều kiện.
-8. **Kiểm tra cả happy path, boundary, negative path và mutation path**. Chạy lại khi quy tắc nghiệp vụ thay đổi.
+1. **Name the invariants:** what condition must each component satisfy, and what relationships must pairs/sets of components satisfy?
+2. **Choose appropriate data types:** `int` for counts, `BigDecimal` for prices, `LocalDate` for dates, `enum` for closed states; reduce free-form data that is hard to verify.
+3. **Define the null and boundary policy:** is `0` accepted? is an empty string meaningful? is a null list an error or replaced with an empty list?
+4. **Decide on normalization:** strip whitespace, normalize case, or reduce precision? Should errors be reported or auto-corrected? Choose a clear policy.
+5. **Place validation in the canonical/compact constructor** if invariants must hold for every successfully constructed object.
+6. **Take snapshots** of mutable data after checking, considering whether deep copying and accessor protection are needed.
+7. **Have secondary constructors delegate to the canonical constructor**; do not create side paths that bypass checks.
+8. **Test the happy path, boundary, negative path, and mutation path.** Re-run whenever business rules change.
 
-## 11. Tự luyện tập
+## 11. Self-practice
 
-**Bài 1.** Viết record `Age(int value)` chỉ chấp nhận tuổi trong khoảng 0–120, bao gồm hai đầu mút.
+**Exercise 1.** Write `record Age(int value)` that only accepts ages from 0 to 120, inclusive at both ends.
 
-*Gợi ý/đáp án:* Trong `public Age { ... }`, ném `IllegalArgumentException` nếu `value < 0 || value > 120`. Kiểm tra thêm `-1`, `0`, `120`, `121`.
+*Hint/Answer:* In `public Age { ... }`, throw `IllegalArgumentException` if `value < 0 || value > 120`. Also test `-1`, `0`, `120`, `121`.
 
-**Bài 2.** Với `record Period(LocalDate start, LocalDate end)`, điều kiện nào phải kiểm tra nếu `end` phải sau `start` ít nhất một ngày?
+**Exercise 2.** For `record Period(LocalDate start, LocalDate end)`, what condition must be checked if `end` must be at least one day after `start`?
 
-*Đáp án:* Kiểm tra cả hai giá trị không null, rồi từ chối khi `!end.isAfter(start)`. Nếu nghiệp vụ cho phép ngày bằng nhau, phải thay điều kiện.
+*Answer:* Check that both values are non-null, then reject when `!end.isAfter(start)`. If business rules allow equal dates, adjust the condition accordingly.
 
-**Bài 3.** Một record nhận `List<String> labels`; sau khi tạo, caller thay đổi danh sách gốc. Chỉ khai báo component là `List<String>` có đủ không?
+**Exercise 3.** A record receives `List<String> labels`; after construction, the caller modifies the original list. Is merely declaring the component as `List<String>` enough?
 
-*Đáp án:* Không. Component field là `final` nhưng danh sách vẫn mutable. Kiểm tra từng phần tử rồi lưu `List.copyOf(labels)` (giả sử phần tử `String` bất biến). Việc gọi `Collections.unmodifiableList(labels)` đơn thuần tạo view và không ngăn sửa qua danh sách gốc.
+*Answer:* No. The component field is `final`, but the list remains mutable. Validate each element and store `List.copyOf(labels)` (assuming immutable `String` elements). Calling `Collections.unmodifiableList(labels)` alone creates a view and does not prevent changes through the original list.
 
-**Bài 4.** Trong `public ProductCode { value = value.strip(); }`, tham số `value` có được sửa không, và có cần `this.value = value` không?
+**Exercise 4.** In `public ProductCode { value = value.strip(); }`, can the `value` parameter be modified, and is `this.value = value` needed?
 
-*Đáp án:* Có thể gán lại tham số `value`. Không được gán component field trực tiếp trong compact constructor; compiler tự làm việc đó sau body.
+*Answer:* The `value` parameter can be reassigned. You must not directly assign the component field in a compact constructor; the compiler does that after the body.
 
-**Bài 5.** Nếu thêm overload `Item(String code, int quantity, BigDecimal price)` thì làm sao đảm bảo kiểm tra giống overload đủ bốn tham số?
+**Exercise 5.** If you add an overload `Item(String code, int quantity, BigDecimal price)`, how do you ensure the same validation runs as the four-parameter overload?
 
-*Đáp án:* Gọi `this(code, quantity, price, List.of())`; mọi đường khởi tạo sẽ đi qua canonical constructor có kiểm tra.
+*Answer:* Call `this(code, quantity, price, List.of());`; every construction path will go through the validated canonical constructor.
 
-## Tài liệu đối chiếu
+## References
 
-- [JEP 395 — Records](https://openjdk.org/jeps/395): records chính thức ở Java 16, mục đích dữ liệu dạng value carrier và compact constructors.
-- [Oracle Java 17 — Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html): normal/compact canonical constructors, kiểm tra dữ liệu, giới hạn field và cách khởi tạo.
-- [Java Language Specification SE 17 — `8.10 Record Classes](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10): các thành phần/fields/constructors của record.
-- [Java Language Specification SE 17 — `8.10.4 Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10.4): quy tắc chính xác cho canonical và compact constructors.
-- [Dev.java — Using Records to Model Immutable Data](https://dev.java/learn/using-record-to-model-immutable-data/): defensive copy, getter và constructor bổ sung.
-- [Java SE 17 API — `List.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): bản sao unmodifiable và quy tắc null.
-- [Java SE 17 API — `Objects.requireNonNull`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)): kiểm tra tham chiếu bắt buộc.
+- [JEP 395 — Records](https://openjdk.org/jeps/395): records standardized in Java 16, value-carrier data purpose, and compact constructors.
+- [Oracle Java 17 — Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html): normal/compact canonical constructors, data validation, field limits, and initialization rules.
+- [Java Language Specification SE 17 — `8.10 Record Classes](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10): record components/fields/constructors.
+- [Java Language Specification SE 17 — `8.10.4 Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10.4): exact rules for canonical and compact constructors.
+- [Dev.java — Using Records to Model Immutable Data](https://dev.java/learn/using-record-to-model-immutable-data/): defensive copying, getters, and additional constructors.
+- [Java SE 17 API — `List.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): unmodifiable copy and null rules.
+- [Java SE 17 API — `Objects.requireNonNull`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)): required reference checks.
 
-**Ghi nhớ:** Record giúp giảm mã lặp khi định nghĩa dữ liệu, còn **validation là trách nhiệm của thiết kế**. Hãy bảo vệ các bất biến ngay trong canonical constructor, chuẩn hóa có chủ đích, chụp bản sao với dữ liệu mutable và kiểm tra cả trường hợp sai để mọi đối tượng tạo thành công đều mang dữ liệu có ý nghĩa.
+**Takeaway:** Records reduce boilerplate when defining data, whereas **validation is a design responsibility**. Enforce invariants directly in the canonical constructor, normalize deliberately, take defensive copies of mutable data, and test invalid cases so every successfully constructed object carries meaningful data.

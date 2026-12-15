@@ -1,22 +1,22 @@
-# ServiceLoader, service provider và nhu cầu bind service trong runtime
+# ServiceLoader, Service Providers, and Binding Services in the Runtime
 
-## 1. Service và service provider giải quyết vấn đề gì?
+## 1. What Problem Do Services and Service Providers Solve?
 
-Trong một ứng dụng có thể có nhiều implementation cho cùng một chức năng: nhiều bộ mã hóa, driver cơ sở dữ liệu, bộ chuyển đổi tài liệu hoặc nhà cung cấp bảo mật. Nếu lớp ứng dụng gọi trực tiếp từng implementation, mã ứng dụng sẽ phụ thuộc vào tên lớp cụ thể và phải thay đổi khi thêm hoặc thay provider.
+An application may have multiple implementations for the same capability: multiple encoders, database drivers, document converters, or security providers. If application classes call each implementation directly, application code becomes coupled to concrete class names and must change whenever providers are added or replaced.
 
-Java cung cấp cơ chế Service Provider Interface (SPI) để tách hợp đồng khỏi implementation:
+Java provides the Service Provider Interface (SPI) mechanism to decouple contracts from implementations:
 
-- **Service:** một interface hoặc lớp trừu tượng mô tả khả năng mà ứng dụng cần.
-- **Service provider:** implementation cung cấp khả năng đó.
-- **ServiceLoader:** API tìm và nạp provider ở runtime.
+- **Service:** an interface or abstract class describing a capability that the application needs.
+- **Service provider:** an implementation that supplies that capability.
+- **ServiceLoader:** an API that discovers and loads providers at runtime.
 
-Ứng dụng chỉ tham chiếu service contract. Provider có thể được triển khai trong named module hoặc được đóng gói thành JAR trên classpath. Cơ chế này hữu ích cho plugin, driver và kiến trúc mở rộng.
+The application references only the service contract. Providers can be implemented in named modules or packaged as JARs on the classpath. This mechanism is useful for plugins, drivers, and extensible architectures.
 
-`ServiceLoader` là API ổn định từ các phiên bản Java cũ. Từ Java 9, JPMS bổ sung cách khai báo service và provider trong module descriptor bằng `uses` và `provides`. `jlink --bind-services` dùng thông tin service trong module graph để liên kết provider module vào runtime image.
+`ServiceLoader` has been a stable API since older Java versions. Since Java 9, JPMS added declarations for services and providers in module descriptors via `uses` and `provides`. `jlink --bind-services` uses service information in the module graph to link provider modules into the runtime image.
 
-## 2. Khai báo service contract
+## 2. Declaring a Service Contract
 
-Ví dụ một ứng dụng cần các bộ tạo codec. Service contract có thể là:
+Suppose an application needs codec factories. The service contract can be:
 
 ~~~java
 package com.example.codec.api;
@@ -27,7 +27,7 @@ public interface CodecFactory {
 }
 ~~~
 
-Interface này thuộc module API riêng:
+This interface resides in a separate API module:
 
 ~~~java
 module com.example.codec.api {
@@ -35,13 +35,13 @@ module com.example.codec.api {
 }
 ~~~
 
-Module export package API để module ứng dụng và provider có thể tham chiếu kiểu `CodecFactory`. Interface không cần biết provider nằm ở đâu hoặc có bao nhiêu implementation.
+The module exports the API package so application and provider modules can reference the `CodecFactory` type. The interface does not need to know where providers live or how many implementations exist.
 
-## 3. Khai báo provider trong module descriptor
+## 3. Declaring a Provider in a Module Descriptor
 
-Một provider dạng module khai báo service mà nó cung cấp bằng directive `provides ... with ...`.
+A modular provider declares the service it provides using the `provides ... with ...` directive.
 
-Ví dụ module cung cấp codec cho định dạng PNG:
+Example module providing a codec for the PNG format:
 
 ~~~java
 package com.example.codec.png;
@@ -59,7 +59,7 @@ public final class PngCodecFactory implements CodecFactory {
 
     @Override
     public byte[] encode(byte[] input) {
-        // Ví dụ minh họa: phần mã hóa thực tế do thư viện xử lý.
+        // Illustrative example: actual encoding is handled by a library.
         return input.clone();
     }
 }
@@ -75,18 +75,18 @@ module com.example.codec.png {
 }
 ~~~
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Provider module phải có mặt trên module path khi giải quyết module graph.
-- Directive `provides` ghi rõ service type và provider type.
-- Provider class thông thường phải là kiểu public, cụ thể và có public constructor không tham số; module cũng có thể khai báo provider method `public static provider()` theo quy tắc của `ServiceLoader`.
-- Package chứa implementation provider thường không cần export. Ứng dụng làm việc qua service contract, giúp provider giữ kín chi tiết triển khai.
+- The provider module must be present on the module path when resolving the module graph.
+- The `provides` directive specifies the service type and the provider type.
+- A regular provider class must be a public, concrete type with a public no-argument constructor; a module may also declare a `public static provider()` method following `ServiceLoader` rules.
+- The package containing the provider implementation usually does not need to be exported. The application interacts through the service contract, keeping implementation details encapsulated.
 
-Không khai báo provider module như một dependency `requires` thông thường của ứng dụng chỉ để tìm provider. Service binding được thiết kế để ứng dụng phụ thuộc vào service contract và phát hiện implementation thông qua `ServiceLoader`.
+Do not declare a provider module as a regular `requires` dependency of the application just to discover the provider. Service binding is designed so the application depends on the service contract and discovers implementations via `ServiceLoader`.
 
-## 4. Khai báo ứng dụng sử dụng service
+## 4. Declaring That an Application Uses a Service
 
-Module ứng dụng cần đọc module API và khai báo service bằng directive `uses`:
+The application module must read the API module and declare the service using the `uses` directive:
 
 ~~~java
 module com.example.imageapp {
@@ -95,13 +95,13 @@ module com.example.imageapp {
 }
 ~~~
 
-`requires` cho phép ứng dụng tham chiếu interface `CodecFactory`. `uses` khai báo rằng module sẽ tìm provider cho service đó.
+`requires` allows the application to reference the `CodecFactory` interface. `uses` declares that the module will look up providers for that service.
 
-Nếu mã trong named module gọi `ServiceLoader.load(CodecFactory.class)` mà module descriptor thiếu `uses`, việc tìm provider sẽ thất bại với `ServiceConfigurationError`. Đây là lỗi cấu hình module, không phải lỗi thiếu module trong runtime image.
+If code in a named module calls `ServiceLoader.load(CodecFactory.class)` while its module descriptor lacks `uses`, provider lookup fails with `ServiceConfigurationError`. That is a module configuration error, not a missing-module error in the runtime image.
 
-## 5. Tìm và sử dụng provider bằng ServiceLoader
+## 5. Discovering and Using Providers with ServiceLoader
 
-Ứng dụng lấy provider thông qua service contract:
+The application obtains providers through the service contract:
 
 ~~~java
 package com.example.imageapp;
@@ -122,15 +122,15 @@ public class Main {
         }
 
         if (!found) {
-            System.out.println("Không tìm thấy codec provider");
+            System.out.println("No codec provider found");
         }
     }
 }
 ~~~
 
-`ServiceLoader` tìm provider khi ứng dụng duyệt iterator hoặc stream. Việc nạp thường được thực hiện lười; tạo đối tượng `ServiceLoader` không có nghĩa tất cả provider đã được khởi tạo ngay.
+`ServiceLoader` locates providers as the application iterates over the iterator or stream. Loading is generally lazy; creating a `ServiceLoader` instance does not mean all providers have been instantiated immediately.
 
-Nếu cần xem metadata hoặc lọc provider trước khi khởi tạo, có thể dùng `stream()`:
+If you need to inspect metadata or filter providers before instantiation, you can use `stream()`:
 
 ~~~java
 ServiceLoader<CodecFactory> loader =
@@ -142,169 +142,169 @@ loader.stream()
         .forEach(factory -> System.out.println(factory.format()));
 ~~~
 
-Ứng dụng cần xử lý trường hợp không có provider và lỗi cấu hình provider. Khi duyệt provider, `ServiceLoader` có thể ném `ServiceConfigurationError` nếu khai báo hoặc khởi tạo provider không hợp lệ. Không nên giả định luôn có đúng một provider; thiết kế service nên cho phép chọn provider theo tính năng hoặc chất lượng triển khai.
+The application should handle the case of no providers as well as provider configuration errors. When iterating providers, `ServiceLoader` can throw `ServiceConfigurationError` if a provider declaration or instantiation is invalid. Do not assume there is always exactly one provider; service design should allow choosing providers based on capabilities or implementation quality.
 
-## 6. Provider đóng gói trên classpath
+## 6. Providers Packaged on the Classpath
 
-SPI không bắt buộc mọi provider phải là named module. Một provider có thể được đóng gói trong JAR trên classpath. Khi đó, Java nhận diện provider qua file cấu hình trong thư mục `META-INF/services`.
+SPI does not require every provider to be a named module. A provider can be packaged inside a JAR on the classpath. In that case, Java discovers the provider via a configuration file in the `META-INF/services` directory.
 
-Với service `com.example.codec.api.CodecFactory`, JAR provider chứa file:
+For the service `com.example.codec.api.CodecFactory`, the provider JAR contains the file:
 
 ~~~text
 META-INF/services/com.example.codec.api.CodecFactory
 ~~~
 
-Nội dung file UTF-8, mỗi provider class trên một dòng:
+UTF-8 file contents, one provider class per line:
 
 ~~~text
 com.example.codec.png.PngCodecFactory
 ~~~
 
-Provider được khai báo trong file này phải là lớp public, cụ thể và có public constructor không tham số để `ServiceLoader` có thể khởi tạo theo cơ chế classpath.
+The provider declared in this file must be a public, concrete class with a public no-argument constructor so `ServiceLoader` can instantiate it using the classpath mechanism.
 
-Ứng dụng classpath có thể tìm provider bằng cùng API:
+A classpath application can discover providers using the same API:
 
 ~~~java
 ServiceLoader<CodecFactory> loader =
         ServiceLoader.load(CodecFactory.class);
 ~~~
 
-Điểm khác biệt là cách khai báo provider:
+The difference is how the provider is declared:
 
-| Kiểu triển khai | Cách khai báo provider |
+| Deployment style | Provider declaration |
 | --- | --- |
-| Named module | Directive `provides Service with Provider` trong `module-info.java` |
-| JAR trên classpath | File `META-INF/services/<tên-đầy-đủ-của-service>` |
+| Named module | `provides Service with Provider` directive in `module-info.java` |
+| JAR on the classpath | `META-INF/services/<fully-qualified-service-name>` file |
 
-JAR provider trên classpath và provider module là hai cách triển khai SPI khác nhau. Với JAR classpath, provider và các dependency của nó phải được phân phối cùng ứng dụng và nằm trong classpath mà launcher sử dụng.
+Classpath provider JARs and provider modules are two different SPI deployment styles. With classpath JARs, the provider and its dependencies must be distributed with the application and placed on the classpath used by the launcher.
 
-## 7. Service binding và vai trò của jlink --bind-services
+## 7. Service Binding and the Role of jlink --bind-services
 
-Khi tạo runtime image tối giản, `jlink` bắt đầu từ các module roots được chọn bằng `--add-modules`, sau đó giải quyết dependency module. Nếu một provider module chỉ được tìm qua `ServiceLoader`, nó có thể không nằm trong dependency `requires` trực tiếp của ứng dụng.
+When creating a minimal runtime image, `jlink` starts from the root modules selected with `--add-modules` and then resolves module dependencies. If a provider module is discovered only via `ServiceLoader`, it may not be in the application's direct `requires` dependencies.
 
-Tùy chọn `jlink --bind-services` yêu cầu công cụ liên kết các module cung cấp service cùng dependency của chúng theo service binding. Module consumer cần khai báo `uses`; provider module cần khai báo `provides`; các provider phải quan sát được trên module path.
+The `jlink --bind-services` option instructs the tool to link service-provider modules together with their dependencies via service binding. The consumer module must declare `uses`; provider modules must declare `provides`; and providers must be observable on the module path.
 
-Ví dụ:
+Example:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods;providers" --add-modules com.example.imageapp --bind-services --strip-debug --no-header-files --no-man-pages --output build\runtime
 ~~~
 
-Trong lệnh này:
+In this command:
 
-1. `com.example.imageapp` là module root.
-2. `uses com.example.codec.api.CodecFactory` cho biết service mà ứng dụng cần.
-3. Provider module có directive `provides` cho service đó và nằm trong `providers`.
-4. `--bind-services` liên kết provider module phù hợp cùng dependency của chúng vào runtime image.
+1. `com.example.imageapp` is the root module.
+2. `uses com.example.codec.api.CodecFactory` indicates the service needed by the application.
+3. The provider module has a `provides` directive for that service and resides in `providers`.
+4. `--bind-services` links matching provider modules along with their dependencies into the runtime image.
 
-Không cần liệt kê thủ công từng provider nếu service binding có thể tìm thấy provider từ module path. Nếu ứng dụng chọn implementation bằng tên lớp từ cấu hình mà không dùng SPI, `--bind-services` không thể suy ra lựa chọn đó; cần thêm module tương ứng bằng `--add-modules`.
+There is no need to list every provider manually if service binding can locate providers on the module path. If the application selects an implementation by class name from configuration without using SPI, `--bind-services` cannot infer that selection; the corresponding module must be added with `--add-modules`.
 
-## 8. Tìm provider có sẵn trên module path
+## 8. Discovering Available Providers on the Module Path
 
-JDK cung cấp tùy chọn `jlink --suggest-providers` để gợi ý module cung cấp một service type:
+The JDK provides the `jlink --suggest-providers` option to suggest modules that provide a given service type:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods;providers" --suggest-providers com.example.codec.api.CodecFactory
 ~~~
 
-Kết quả cho biết các module quan sát được có khai báo provider cho service được yêu cầu. Đây là công cụ hỗ trợ kiểm tra module path trước khi tạo runtime image.
+The output shows observable modules that declare providers for the requested service. This tool helps inspect the module path before building the runtime image.
 
-Nếu không thấy provider:
+If a provider does not appear:
 
-- Kiểm tra provider JAR có trên module path hay chỉ có trên classpath.
-- Kiểm tra module descriptor có directive `provides` đúng service type không.
-- Kiểm tra module API chứa service type có được đưa vào module path không.
-- Kiểm tra tên service và tên provider có khớp package/module thực tế không.
+- Check whether the provider JAR is on the module path or only on the classpath.
+- Check whether the module descriptor has a `provides` directive for the exact service type.
+- Check whether the API module containing the service type is included on the module path.
+- Check whether the service name and provider name match the actual packages and modules.
 
-`--suggest-providers` chỉ gợi ý provider mà công cụ quan sát được. Nó không thay thế test `ServiceLoader` trên runtime image cuối cùng.
+`--suggest-providers` only suggests providers observable to the tool. It does not replace testing `ServiceLoader` on the final runtime image.
 
-## 9. Thay đổi mặc định của jpackage từ JDK 25
+## 9. Default Behavior Change in jpackage Starting in JDK 25
 
-Đây là điểm cần chú ý khi chuyển ứng dụng giữa các JDK hiện đại. Trước JDK 25, `jpackage` tự tạo runtime image có service bindings. Bắt đầu từ JDK 25, runtime image do `jpackage` tạo không còn tự động bao gồm service bindings.
+This is an important detail when migrating applications across modern JDKs. Before JDK 25, `jpackage` automatically created runtime images with service bindings enabled. Starting in JDK 25, runtime images created by `jpackage` no longer automatically include service bindings.
 
-Vì vậy, một ứng dụng modular sử dụng provider module qua `ServiceLoader` có thể hoạt động khi đóng gói bằng JDK cũ nhưng không tìm thấy provider sau khi chuyển sang `jpackage` JDK 25+ nếu không bật service binding.
+Consequently, a modular application using provider modules via `ServiceLoader` might work when packaged with an older JDK yet fail to find providers after moving to `jpackage` from JDK 25+ unless service binding is enabled.
 
-Để yêu cầu `jpackage` chuyển `--bind-services` cho `jlink`, dùng `--jlink-options`:
+To tell `jpackage` to pass `--bind-services` to `jlink`, use `--jlink-options`:
 
 ~~~powershell
 jpackage --type app-image --name ImageApp --module-path "mods;providers" --module com.example.imageapp/com.example.imageapp.Main --jlink-options "--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services" --dest dist
 ~~~
 
-Khi chỉ định `--jlink-options`, hãy giữ lại các tùy chọn tối ưu mặc định mà bạn cần. Ví dụ trên giữ `--strip-native-commands`, `--strip-debug`, `--no-man-pages`, `--no-header-files` và bổ sung `--bind-services`.
+When specifying `--jlink-options`, keep the default optimization options you need. The example above preserves `--strip-native-commands`, `--strip-debug`, `--no-man-pages`, and `--no-header-files`, while adding `--bind-services`.
 
-Nếu đã tự tạo runtime bằng `jlink --bind-services`, truyền runtime đó cho `jpackage --runtime-image`. Trong trường hợp này `jpackage` sử dụng runtime image có sẵn; service binding phải được thực hiện ở bước `jlink`.
+If you already created the runtime separately using `jlink --bind-services`, pass that runtime to `jpackage --runtime-image`. In that case `jpackage` uses the existing runtime image; service binding must be done during the `jlink` step.
 
-Không nên dựa vào hành vi mặc định của `jpackage` ở JDK cũ khi triển khai bằng JDK 25 trở lên. Hãy khai báo service binding tường minh và kiểm thử ứng dụng sau đóng gói.
+Do not rely on older JDK `jpackage` defaults when deploying with JDK 25 or later. Configure service binding explicitly and test the application after packaging.
 
-## 10. Service provider trên classpath không được jlink bind như provider module
+## 10. Classpath Service Providers Are Not Bound by jlink Like Provider Modules
 
-`jlink --bind-services` làm việc với service provider được khai báo trong module descriptor và quan sát được trên module path. Nó không đọc mọi file `META-INF/services` trong các JAR classpath để biến các JAR đó thành module provider trong runtime image.
+`jlink --bind-services` works with service providers declared in module descriptors and observable on the module path. It does not inspect `META-INF/services` files inside classpath JARs to turn those JARs into provider modules in the runtime image.
 
-Nếu provider là JAR classpath:
+If the provider is a classpath JAR:
 
-- Đưa JAR provider vào thư mục input của `jpackage`.
-- Đảm bảo file `META-INF/services` được giữ nguyên trong JAR.
-- Đảm bảo launcher đưa JAR đó vào classpath.
-- Kiểm thử `ServiceLoader.load(Service.class)` bằng launcher của application image.
+- Place the provider JAR in `jpackage`'s input directory.
+- Ensure the `META-INF/services` file is preserved inside the JAR.
+- Ensure the launcher includes that JAR on the classpath.
+- Test `ServiceLoader.load(Service.class)` using the application image's launcher.
 
-Với classpath application, runtime image chứa các module JDK cần thiết; các JAR ứng dụng và provider vẫn nằm trong application image. `--bind-services` không thay thế việc đóng gói các JAR classpath.
+For classpath applications, the runtime image contains the required JDK modules; the application and provider JARs still reside in the application image. `--bind-services` does not replace packaging classpath JARs.
 
-Nếu provider được triển khai trong named module, đặt module trên module path và khai báo `provides`. Khi đó service binding có thể đưa provider module vào runtime image.
+If the provider is implemented in a named module, place the module on the module path and declare `provides`. Service binding can then include the provider module in the runtime image.
 
-## 11. Kiểm tra runtime image và service discovery
+## 11. Verifying the Runtime Image and Service Discovery
 
-Sau khi tạo runtime image, có thể xem module đã được liên kết:
+After creating the runtime image, you can inspect linked modules:
 
 ~~~powershell
 .\build\runtime\bin\java.exe --list-modules
 ~~~
 
-Nếu dùng provider module, xác nhận tên module provider có trong danh sách. Tuy nhiên, việc module có mặt trong image chưa chứng minh `ServiceLoader` tìm thấy hoặc khởi tạo provider thành công.
+If using provider modules, verify the provider module name appears in the list. However, the module's presence in the image does not prove `ServiceLoader` finds or instantiates the provider successfully.
 
-Hãy chạy ứng dụng bằng chính runtime image:
+Run the application using the runtime image itself:
 
 ~~~powershell
 .\build\runtime\bin\java.exe -m com.example.imageapp/com.example.imageapp.Main
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Module consumer có `uses` đúng service.
-- Provider module có `provides` đúng service và implementation.
-- Provider module được resolve và có trong runtime image.
-- Constructor hoặc provider method khởi tạo thành công.
-- Dependency của provider có mặt.
-- Nếu dùng classpath provider, JAR và file `META-INF/services` có trong application image.
-- Ứng dụng xử lý được trường hợp không có provider hoặc có nhiều provider.
+- The consumer module declares `uses` for the right service.
+- The provider module declares `provides` for the right service and implementation.
+- The provider module is resolved and present in the runtime image.
+- The constructor or provider method initializes successfully.
+- The provider's dependencies are present.
+- If using a classpath provider, the JAR and `META-INF/services` file are inside the application image.
+- The application handles the case of zero providers or multiple providers.
 
-Với plugin module được đặt trong module layer riêng, có thể dùng `ServiceLoader.load(layer, Service.class)` để tìm provider trong layer đó và các parent layer. API này tìm provider trong named modules của layer, không tìm provider trong unnamed module trên classpath.
+For plugin modules placed in a separate module layer, you can use `ServiceLoader.load(layer, Service.class)` to look up providers in that layer and its parent layers. This API finds providers in named modules of the layer, not providers in unnamed modules on the classpath.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | What to check |
 | --- | --- | --- |
-| `ServiceConfigurationError` do module consumer | Thiếu directive `uses` | Bổ sung `uses` trong module descriptor |
-| Không tìm thấy provider module | Thiếu directive `provides`, module không có trên module path hoặc runtime image | Kiểm tra descriptor, `--module-path` và `--bind-services` |
-| Provider class không khởi tạo được | Constructor/provider method sai hoặc dependency thiếu | Kiểm tra provider type và dependency |
-| Chạy bằng JDK đầy đủ được nhưng runtime image không được | Provider module không được bind khi tạo image | Dùng `jlink --bind-services` hoặc `jpackage --jlink-options` |
-| Chuyển sang JDK 25+ thì mất provider | `jpackage` không còn bind service mặc định | Bổ sung `--bind-services` vào `--jlink-options` |
-| Provider classpath không được tìm thấy | JAR không có trong classpath hoặc thiếu `META-INF/services` | Kiểm tra thư mục input, launcher và file service configuration |
-| `ServiceLoader` không tìm provider trong plugin layer | Đang dùng overload với class loader hoặc layer không phù hợp | Chọn `ServiceLoader.load(layer, Service.class)` khi provider thuộc layer riêng |
+| `ServiceConfigurationError` from consumer module | Missing `uses` directive | Add `uses` in the module descriptor |
+| Provider module not found | Missing `provides` directive, or module absent from module path or runtime image | Check descriptor, `--module-path`, and `--bind-services` |
+| Provider class fails to instantiate | Invalid constructor/provider method or missing dependency | Check provider type and dependencies |
+| Works on full JDK but fails on runtime image | Provider module was not bound when creating the image | Use `jlink --bind-services` or `jpackage --jlink-options` |
+| Providers disappear after upgrading to JDK 25+ | `jpackage` no longer binds services by default | Add `--bind-services` to `--jlink-options` |
+| Classpath provider not found | JAR missing from classpath or missing `META-INF/services` | Check input directory, launcher, and service configuration file |
+| `ServiceLoader` misses providers in plugin layer | Using overload with wrong class loader or layer | Use `ServiceLoader.load(layer, Service.class)` when providers belong to a separate layer |
 
-## 13. Quy trình triển khai đề xuất
+## 13. Recommended Implementation Workflow
 
-1. Xác định service contract và module export service API.
-2. Khai báo `uses` trong module consumer.
-3. Khai báo `provides ... with ...` trong từng provider module; với provider classpath, tạo file `META-INF/services`.
-4. Đặt provider module trên module path hoặc provider JAR trên classpath theo mô hình triển khai.
-5. Với runtime image modular, dùng `jlink --bind-services` nếu cần tự động liên kết provider module.
-6. Với `jpackage` JDK 25+, truyền `--bind-services` qua `--jlink-options` nếu ứng dụng cần service binding.
-7. Kiểm tra module list và chạy test `ServiceLoader` bằng runtime/application image thực tế.
-8. Kiểm thử trường hợp không có provider, nhiều provider và provider khởi tạo lỗi.
+1. Define the service contract and a module exporting the service API.
+2. Declare `uses` in the consumer module.
+3. Declare `provides ... with ...` in each provider module; for classpath providers, create `META-INF/services` files.
+4. Place provider modules on the module path or provider JARs on the classpath according to the deployment model.
+5. For modular runtime images, use `jlink --bind-services` if automatic linking of provider modules is needed.
+6. With `jpackage` JDK 25+, pass `--bind-services` via `--jlink-options` if the application needs service binding.
+7. Inspect the module list and run `ServiceLoader` tests against the actual runtime/application image.
+8. Test edge cases with no providers, multiple providers, and provider initialization failures.
 
-**Ghi nhớ:** `ServiceLoader` tách service contract khỏi implementation; `uses` và `provides` mô tả quan hệ service trong JPMS; `jlink --bind-services` liên kết provider module cùng dependency của chúng vào runtime image. Provider JAR trên classpath dùng `META-INF/services` và phải được đóng gói riêng. Từ JDK 25, `jpackage` không còn tự bind service mặc định, vì vậy hãy bật `--bind-services` tường minh khi ứng dụng cần cơ chế này.
+**Remember:** `ServiceLoader` decouples service contracts from implementations; `uses` and `provides` describe service relationships in JPMS; `jlink --bind-services` links provider modules and their dependencies into the runtime image. Classpath provider JARs use `META-INF/services` and must be packaged separately. Starting in JDK 25, `jpackage` no longer binds services automatically by default, so enable `--bind-services` explicitly when your application relies on this mechanism.
 
-## Nguồn tham khảo chính thức
+## Official References
 
 - [ServiceLoader — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html)
 - [The jlink Command — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html)

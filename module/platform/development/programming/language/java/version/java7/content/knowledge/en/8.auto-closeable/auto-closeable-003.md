@@ -1,55 +1,55 @@
-# Phân biệt `AutoCloseable` với `Closeable` trong Java
+# Distinguishing `AutoCloseable` from `Closeable` in Java
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Trong Java, những đối tượng nắm giữ tài nguyên như luồng I/O, kết nối, phiên làm việc hay một phạm vi tác vụ thường cần được **đóng** sau khi sử dụng. Hai interface hay gặp nhất là:
+In Java, objects holding resources such as I/O streams, connections, sessions, or a task scope typically need to be **closed** after use. The two most common interfaces are:
 
-- `java.lang.AutoCloseable`: hợp đồng tổng quát cho một đối tượng có thể được đóng, đồng thời là nền tảng của `try-with-resources`.
-- `java.io.Closeable`: hợp đồng đóng **nguồn hoặc đích dữ liệu**, kế thừa `AutoCloseable` và thu hẹp kiểu checked exception của `close()` về `IOException`.
+- `java.lang.AutoCloseable`: a general contract for an object that can be closed, as well as the foundation of `try-with-resources`.
+- `java.io.Closeable`: a contract for closing a **source or destination of data**, extending `AutoCloseable` and narrowing the checked exception type of `close()` to `IOException`.
 
-Hai interface có quan hệ kế thừa nhưng **không hoàn toàn giống nhau**. Sự khác biệt ảnh hưởng đến cách thiết kế API, khai báo `throws`, hành vi khi đóng nhiều lần và lựa chọn kiểu tham chiếu trong `try-with-resources`.
+The two interfaces share an inheritance relationship, yet are **not completely identical**. Their differences affect API design, `throws` declarations, behavior on repeated closes, and reference type selection in `try-with-resources`.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Nhìn đúng quan hệ kiểu: **`Closeable extends AutoCloseable`**, không phải ngược lại.
-2. Giải thích vì sao một `try` dùng `Closeable` thường chỉ cần khai báo `IOException`, còn cùng đối tượng qua biến `AutoCloseable` có thể cần `Exception`.
-3. Phân biệt **hợp đồng đóng lặp lại** (`idempotence`), và việc một interface có thể hoặc không thể ném checked exception khi đóng.
-4. Dùng `try-with-resources` đúng cách cho cả hai và bảo toàn thông tin lỗi bị *suppressed*.
-5. Chọn interface phù hợp cho loại tài nguyên thực tế, không dùng kiểu quá rộng chỉ để viết ít code.
+1. See the type relationship accurately: **`Closeable extends AutoCloseable`**, not the other way around.
+2. Explain why a `try` using `Closeable` often only needs to declare `IOException`, whereas the same object via an `AutoCloseable` variable may require `Exception`.
+3. Distinguish the **repeated-close contract** (`idempotence`), and the fact that an interface may or may not throw a checked exception on close.
+4. Use `try-with-resources` properly for both and preserve *suppressed* error information.
+5. Choose the right interface for real resource types instead of using an overly broad type just to write less code.
 
-**Phiên bản hiện hành:** `Closeable` có từ Java 5 và `AutoCloseable` được đưa vào Java 7 cùng `try-with-resources`. Cả hai **vẫn là API chuẩn được sử dụng trong Java hiện đại**; bài tập kiểm thử trên **Java 21** mà không phụ thuộc JDK cũ hoặc API legacy.
+**Current versions:** `Closeable` dates from Java 5 and `AutoCloseable` was introduced in Java 7 alongside `try-with-resources`. Both **remain standard APIs used in modern Java**; the exercises are tested on **Java 21** without depending on old JDKs or legacy APIs.
 
-## 2. Bảng so sánh cốt lõi
+## 2. Core comparison table
 
-| Tiêu chí | `AutoCloseable` | `Closeable` |
+| Criterion | `AutoCloseable` | `Closeable` |
 | --- | --- | --- |
-| Package | `java.lang` (được import mặc định) | `java.io` (phải import khi cần) |
-| Mục đích | Hợp đồng đóng **tài nguyên nói chung** | Nguồn/đích dữ liệu có thể đóng, điển hình I/O |
-| Quan hệ kế thừa | Interface gốc | `extends AutoCloseable` |
-| Chữ ký khai báo | `void close() throws Exception` | `void close() throws IOException` |
-| Kiểu checked exception khai báo | Rộng: `Exception` | Hẹp hơn: `IOException` |
-| Gọi `close()` nhiều lần | **Không bắt buộc** idempotent; được khuyến khích idempotent | Đã đóng thì gọi lại **không có tác dụng** theo hợp đồng |
-| Dùng trong `try-with-resources` | Có | Có, vì là subtype của `AutoCloseable` |
-| Ví dụ điển hình | Phạm vi tác vụ, resource tùy biến, API quản lý tài nguyên không phải I/O | `InputStream`, `OutputStream`, `Reader`, `Writer` |
-| Có bắt buộc `close()` thực sự ném exception? | Không | Không |
+| Package | `java.lang` (imported by default) | `java.io` (must be imported when needed) |
+| Purpose | Contract for closing **general resources** | Closable data source/destination, typically I/O |
+| Inheritance relationship | Root interface | `extends AutoCloseable` |
+| Declared signature | `void close() throws Exception` | `void close() throws IOException` |
+| Declared checked exception type | Broad: `Exception` | Narrower: `IOException` |
+| Calling `close()` multiple times | **Not required** to be idempotent; encouraged to be idempotent | If already closed, calling again **has no effect** by contract |
+| Usable in `try-with-resources` | Yes | Yes, because it is a subtype of `AutoCloseable` |
+| Typical examples | Task scopes, custom resources, non-I/O resource management APIs | `InputStream`, `OutputStream`, `Reader`, `Writer` |
+| Must `close()` actually throw an exception? | No | No |
 
-**Chú ý:** `throws Exception` là **khả năng được phép khai báo**, không có nghĩa mọi lần đóng đều ném `Exception`. Một lớp triển khai `AutoCloseable` có thể dùng `close()` **không khai báo checked exception**, hoặc khai báo loại hẹp hơn, chẳng hạn `IOException`. Tương tự, lớp triển khai `Closeable` có thể có `close()` không ném checked exception nếu việc đóng không thể thất bại.
+**Note:** `throws Exception` is a **permitted declaration capability**, not a rule that every close throws `Exception`. A class implementing `AutoCloseable` can have a `close()` **declaring no checked exception**, or declare a narrower type such as `IOException`. Likewise, a class implementing `Closeable` can have a `close()` that throws no checked exception if closing cannot fail.
 
-### Hai chữ ký quan trọng
+### Two key signatures
 
 ~~~java
-// Trong java.lang.AutoCloseable:
+// In java.lang.AutoCloseable:
 void close() throws Exception;
 
-// Trong java.io.Closeable:
+// In java.io.Closeable:
 void close() throws IOException;
 ~~~
 
-Đây là **chữ ký API minh họa**, không phải file chứa hai phương thức tự đứng độc lập. `IOException` kế thừa `Exception` nên việc `Closeable` thu hẹp tập checked exception là hợp lệ khi ghi đè/hình thành subtype.
+These are **illustrative API signatures**, not a standalone file containing two independent methods. `IOException` extends `Exception`, so `Closeable` narrowing the checked exception set is valid when overriding/forming a subtype.
 
-## 3. Quan hệ kiểu: `Closeable` là một `AutoCloseable`
+## 3. Type relationship: a `Closeable` is an `AutoCloseable`
 
-Trong mã Java hiện đại:
+In modern Java code:
 
 ~~~java
 import java.io.Closeable;
@@ -62,32 +62,32 @@ class Sample {
 
     static void example() throws Exception {
         Closeable input = () -> System.out.println("closed");
-        AutoCloseable general = input; // Hợp lệ: upcast
+        AutoCloseable general = input; // Valid: upcast
         consume(general);
     }
 }
 ~~~
 
-Đây là một lớp minh họa có thể biên dịch (lời gọi `example()` cần được thực thi từ một phương thức thích hợp). `Closeable` là *functional interface*: biểu thức lambda `() -> ...` cung cấp cách triển khai `close()` trong ví dụ.
+This is a compilable illustrative class (calling `example()` needs to be invoked from an appropriate method). `Closeable` is a *functional interface*: the lambda expression `() -> ...` provides the `close()` implementation in the example.
 
-Chiều ngược lại **không tự động hợp lệ**:
+The reverse direction is **not automatically valid**:
 
 ~~~java
 AutoCloseable general = () -> System.out.println("closed");
-// Closeable specific = general; // LỖI BIÊN DỊCH: không thể gán tổng quát vào subtype
+// Closeable specific = general; // COMPILE ERROR: cannot assign broad type to subtype
 ~~~
 
-Một `AutoCloseable` bất kỳ **không nhất thiết** là `Closeable`. Việc ép kiểu có thể phát sinh `ClassCastException` nếu đối tượng không triển khai `Closeable`; đừng ép kiểu chỉ để cố làm cho chữ ký `throws` ngắn đi.
+An arbitrary `AutoCloseable` is **not necessarily** a `Closeable`. Casting can raise `ClassCastException` if the object does not implement `Closeable`; do not cast merely to try to shorten a `throws` signature.
 
-### Kiểu giao diện ảnh hưởng tới hợp đồng API
+### Interface type affects the API contract
 
-Một API chỉ cần đóng được tài nguyên có thể nhận `AutoCloseable`, nhưng khi gọi `close()` qua tham chiếu đó, compiler phải xét khả năng `Exception`. Với API chỉ xử lý nguồn/đích dữ liệu có hợp đồng `Closeable`, nhận `Closeable` giúp biểu diễn rõ hơn bản chất I/O và ngoại lệ đã thu hẹp.
+An API that merely needs to close a resource can accept `AutoCloseable`, but when calling `close()` through that reference, the compiler must account for `Exception`. For an API handling only data sources/destinations with a `Closeable` contract, accepting `Closeable` expresses the I/O nature and narrowed exception more clearly.
 
-Tuy nhiên, **chọn interface theo khả năng nghiệp vụ**, không chỉ theo loại checked exception. Một đối tượng quản lý giao dịch hoặc phạm vi tác vụ không nên giả vờ là luồng dữ liệu chỉ để có `throws IOException`.
+However, **choose the interface by business capability**, not merely by checked exception type. An object managing a transaction or task scope should not pretend to be a data stream just to get `throws IOException`.
 
-## 4. Khác biệt ở ngoại lệ checked và **kiểu tĩnh của biến**
+## 4. Differences in checked exceptions and **variable static type**
 
-Ví dụ:
+Example:
 
 ~~~java
 static void useIo() throws IOException {
@@ -103,15 +103,15 @@ static void useGeneral() throws Exception {
 }
 ~~~
 
-Đây là **mã minh họa cấu trúc**; `openIoResource`, `process` và `processGeneral` cần được định nghĩa và bảo đảm kiểu, ngoại lệ tương thích. Giả sử hai hàm `process` không ném checked exception khác:
+This is **structural illustrative code**; `openIoResource`, `process`, and `processGeneral` need to be defined with compatible types and exceptions. Assuming neither `process` function throws other checked exceptions:
 
-- `try (Closeable resource = ...)` xem chữ ký `close()` là `throws IOException`, nên `throws IOException` có thể đủ.
-- `try (AutoCloseable resource = ...)` xem chữ ký `close()` là `throws Exception`, nên `throws IOException` **không đủ** nếu không bắt hoặc xử lý `Exception`.
-- Dù `openIoResource()` trả cùng một đối tượng triển khai `Closeable`, **kiểu tĩnh khai báo trong header** vẫn ảnh hưởng đến phân tích ngoại lệ checked khi compiler chèn lời gọi `close()` tự động.
+- `try (Closeable resource = ...)` sees the `close()` signature as `throws IOException`, so `throws IOException` can suffice.
+- `try (AutoCloseable resource = ...)` sees the `close()` signature as `throws Exception`, so `throws IOException` is **insufficient** without catching or handling `Exception`.
+- Even though `openIoResource()` returns the exact same `Closeable`-implementing object, the **static type declared in the header** still affects checked-exception analysis when the compiler inserts the automatic `close()` call.
 
-Đó không phải sự khác biệt trong đối tượng runtime: `close()` vẫn được điều phối động đến implementation thật. Sự khác biệt nằm ở **hợp đồng mà trình biên dịch thấy**.
+This is not a difference in the runtime object: `close()` is still dynamically dispatched to the real implementation. The difference lies in the **contract visible to the compiler**.
 
-### Cụ thể: lớp tùy biến có `close()` không ném checked exception
+### Specifically: a custom class whose `close()` throws no checked exception
 
 ~~~java
 final class TaskScope implements AutoCloseable {
@@ -128,20 +128,20 @@ static void work() {
 }
 ~~~
 
-Đây là **mã minh họa phải đặt trong một lớp ngoài phù hợp**, không phải chương trình độc lập. Vì header khai báo tài nguyên với kiểu cụ thể `TaskScope` và `TaskScope.close()` **không khai báo checked exception**, phương thức `work()` không phải thêm `throws Exception` chỉ vì `TaskScope implements AutoCloseable`.
+This is **illustrative code that must be placed inside an appropriate outer class**, not a standalone program. Because the header declares the resource with the concrete type `TaskScope` and `TaskScope.close()` **declares no checked exception**, the `work()` method does not have to add `throws Exception` just because `TaskScope implements AutoCloseable`.
 
-Đừng suy ra rằng **mọi** `try-with-resources` dùng đối tượng `AutoCloseable` bắt buộc phải khai báo `throws Exception`. Điều này tùy **kiểu tĩnh và chữ ký `close()`** mà compiler sử dụng.
+Do not infer that **every** `try-with-resources` using an `AutoCloseable` object must declare `throws Exception`. That depends on the **static type and `close()` signature** used by the compiler.
 
-## 5. Khác biệt ở việc gọi `close()` nhiều lần
+## 5. Difference in calling `close()` multiple times
 
-Javadoc quy định:
+The Javadoc specifies:
 
-- Với `Closeable.close()`, nếu đối tượng đã đóng thì **gọi lại không có tác dụng**. Đây là hợp đồng mà implementation cần thực hiện.
-- Với `AutoCloseable.close()`, **không bắt buộc** gọi lại có cùng hiệu ứng như lần đầu. Một số implementation có thể có tác dụng phụ rõ ràng khi đóng nhiều lần, dù tài liệu **khuyến khích** viết `close()` idempotent.
+- For `Closeable.close()`, if the object is already closed, **calling it again has no effect**. This is a contract implementations must fulfill.
+- For `AutoCloseable.close()`, calling it again is **not required** to have the same effect as the first call. Some implementations may have noticeable side effects when closed multiple times, even though the documentation **encourages** writing `close()` idempotently.
 
-Từ *idempotent* trong ngữ cảnh này có nghĩa là: đóng lại một resource đã đóng không tạo ra thao tác thay đổi mới có ý nghĩa. Đừng nhầm với việc các resource khác nhau có cùng trạng thái hay việc gọi `close()` lần đầu chắc chắn thành công.
+The word *idempotent* in this context means: closing an already closed resource again produces no new meaningful state-changing operation. Do not confuse this with different resources having the same state or the first `close()` call being guaranteed to succeed.
 
-Ví dụ implementation `Closeable` đơn giản:
+A simple `Closeable` implementation example:
 
 ~~~java
 final class IoResource implements Closeable {
@@ -153,40 +153,40 @@ final class IoResource implements Closeable {
             return;
         }
         closed = true;
-        // Giải phóng tài nguyên đang sở hữu.
+        // Release owned resources.
     }
 }
 ~~~
 
-Đoạn này minh họa **thành viên lớp**, cần import `java.io.Closeable` và `java.io.IOException`, chưa phải chương trình độc lập. Cách dùng cờ `closed` là một lựa chọn thiết kế; với tài nguyên thật, cần xem việc đóng có đồng bộ, thread-safe hay không và bảo đảm giải phóng đúng handle.
+This snippet illustrates a **class member**; it requires importing `java.io.Closeable` and `java.io.IOException`, and is not yet a standalone program. Using a `closed` flag is a design choice; with real resources, consider whether closing is synchronized, thread-safe, and ensures proper handle release.
 
-**Đặc biệt:** `AutoCloseable` cho phép non-idempotent không có nghĩa nên cố tình gọi `close()` lặp lại. Trong chương trình thực tế, quản lý **quyền sở hữu** của tài nguyên rõ ràng và để một phạm vi chịu trách nhiệm đóng sẽ ít lỗi hơn.
+**Specifically:** `AutoCloseable` permitting non-idempotence does not mean you should intentionally call `close()` repeatedly. In real programs, managing resource **ownership** clearly and letting a single scope take responsibility for closing is less error-prone.
 
-## 6. Cả hai đều sử dụng được với `try-with-resources`
+## 6. Both work with `try-with-resources`
 
-Điều kiện ngôn ngữ đối với tài nguyên trong header `try-with-resources` là kiểu của biến thuộc `AutoCloseable` hoặc subtype của nó. Do đó:
+The language requirement for resources in a `try-with-resources` header is that the variable's type is `AutoCloseable` or a subtype of it. Thus:
 
 ~~~java
 try (Closeable io = openIoResource();
      AutoCloseable scope = openTaskScope()) {
-    // Sử dụng cả hai tài nguyên.
+    // Use both resources.
 }
 ~~~
 
-Đây là **đoạn minh họa**, các hàm khởi tạo cần được định nghĩa và phải xử lý checked exception phù hợp. `Closeable` không cần thêm phương thức nào mới để dùng `try-with-resources` vì nó đã **extends AutoCloseable**.
+This is an **illustrative snippet**; initializer functions need to be defined and checked exceptions handled properly. `Closeable` needs no new methods to work with `try-with-resources` because it already **extends AutoCloseable**.
 
-Quy tắc `try-with-resources` giống nhau cho cả hai:
+The `try-with-resources` rules are identical for both:
 
-1. Khởi tạo các tài nguyên trong header **từ trái sang phải**.
-2. Khi hoàn thành, Java đóng tài nguyên đã khởi tạo **theo thứ tự ngược**, ở đây đóng `scope` trước `io`.
-3. Nếu một initializer thất bại, những tài nguyên khởi tạo thành công trước đó vẫn được cố gắng đóng.
-4. Nếu thân `try` ném và `close()` cũng ném, lỗi thân `try` vẫn là ngoại lệ chính, còn lỗi đóng được gắn vào `getSuppressed()`.
-5. Nếu đóng một tài nguyên lỗi, Java vẫn cố đóng các tài nguyên khác còn nằm trong phạm vi quản lý.
-6. Một tài nguyên trả về `null` không được gọi `close()`, nhưng dùng `null` trong thân `try` mà không kiểm tra vẫn có thể gây `NullPointerException`.
+1. Header resources are initialized **from left to right**.
+2. Upon completion, Java closes initialized resources **in reverse order**, here closing `scope` before `io`.
+3. If an initializer fails, previously successfully initialized resources are still attempted to be closed.
+4. If the `try` body throws and `close()` also throws, the `try` body error remains the primary exception, and the close error is attached to `getSuppressed()`.
+5. If closing one resource fails, Java still attempts to close the other resources remaining in managed scope.
+6. A resource evaluating to `null` does not have `close()` called on it, though using `null` inside the `try` body without checking can still cause a `NullPointerException`.
 
-`try-with-resources` không tự quyết định bạn nên dùng `AutoCloseable` hay `Closeable`; nó sử dụng **hợp đồng `close()` của kiểu tĩnh**, và runtime gọi đúng phương thức trên đối tượng. Không tự động rollback transaction, phục hồi I/O hoặc biến một operation thất bại thành thành công.
+`try-with-resources` does not decide for you whether to use `AutoCloseable` or `Closeable`; it uses the **static type's `close()` contract**, and the runtime calls the actual method on the object. It does not automatically roll back transactions, recover I/O, or turn a failed operation into a success.
 
-### Suppressed exception không phải cause
+### Suppressed exceptions are not causes
 
 ~~~java
 catch (Exception ex) {
@@ -197,11 +197,11 @@ catch (Exception ex) {
 }
 ~~~
 
-Đây là **đoạn mã trong khối xử lý lỗi**, không phải chương trình độc lập. `getSuppressed()` và `getCause()` là hai API khác nhau. Khi một lỗi công việc đã tồn tại, lỗi từ `close()` thường được **suppressed** để không che mất nguyên nhân ban đầu.
+This is a **snippet inside an error-handling block**, not a standalone program. `getSuppressed()` and `getCause()` are two different APIs. When a work error already exists, an error from `close()` is usually **suppressed** so it does not mask the original cause.
 
-## 7. Chương trình Java hoàn chỉnh: cả hai interface, kiểu tĩnh, đóng lặp, lỗi bị suppress
+## 7. Complete Java program: both interfaces, static types, repeated close, suppressed errors
 
-Tạo file `src/main/java/demo/CloseableComparison.java`:
+Create the file `src/main/java/demo/CloseableComparison.java`:
 
 ~~~java
 package demo;
@@ -297,14 +297,14 @@ public final class CloseableComparison {
 }
 ~~~
 
-Từ thư mục chứa `src/`, dùng JDK hỗ trợ `--release 21`:
+From the directory containing `src/`, using a JDK supporting `--release 21`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/CloseableComparison.java
 java -cp out demo.CloseableComparison
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 body:io:IoResource
@@ -320,23 +320,23 @@ primary:work failed
 suppressed:cleanup failed
 ~~~
 
-### Giải thích từng phần
+### Explanation of each part
 
-**`useCloseable()`:** `Closeable resource` có chữ ký `close() throws IOException`, nên phương thức chỉ cần khai báo `throws IOException` (vì thân `try` không có checked exception khác). Nó in tên class thật `IoResource`, rồi tự động đóng và in `close:io:typed`.
+**`useCloseable()`:** `Closeable resource` has signature `close() throws IOException`, so the method only needs to declare `throws IOException` (since the `try` body has no other checked exceptions). It prints the actual class name `IoResource`, then automatically closes and prints `close:io:typed`.
 
-**`useSpecificAutoCloseable()`:** `TaskScope` triển khai `AutoCloseable` nhưng `close()` **không ném checked exception**. Hàm `useSpecificAutoCloseable()` vì thế không cần `throws`. Dòng `closed=false` cho biết body chạy trước khi đóng; khi rời `try`, `close()` mới in `close:task`.
+**`useSpecificAutoCloseable()`:** `TaskScope` implements `AutoCloseable`, but `close()` **throws no checked exception**. `useSpecificAutoCloseable()` therefore needs no `throws`. The line `closed=false` shows the body ran before closing; upon leaving `try`, `close()` prints `close:task`.
 
-**`useBroadAutoCloseable()`:** Runtime vẫn là một `IoResource`, nhưng biến được khai báo theo kiểu **`AutoCloseable`**. Vì chữ ký nhìn thấy là `close() throws Exception`, phương thức khai báo `throws Exception`. Việc đối tượng thực tế là `Closeable` **không tự làm compiler thu hẹp** hợp đồng kiểu tĩnh.
+**`useBroadAutoCloseable()`:** At runtime this is still an `IoResource`, but the variable is declared with type **`AutoCloseable`**. Because the visible signature is `close() throws Exception`, the method declares `throws Exception`. The actual object being a `Closeable` **does not automatically make the compiler narrow** the static-type contract.
 
-**`reusable.close()` hai lần:** `IoResource` có cờ `closed` và in `close:io:again` đúng **một lần**. Đó là cách ví dụ thực hiện hợp đồng gọi đóng lại không có tác dụng của `Closeable`.
+**`reusable.close()` twice:** `IoResource` has a `closed` flag and prints `close:io:again` exactly **once**. That is how the example implements `Closeable`'s contract that calling close again has no effect.
 
-**`showSuppressed()`:** công việc ném `IllegalStateException("work failed")`; khi Java cố đóng `FailingCleanup`, `close()` ném `IOException("cleanup failed")`. Kết quả nhận `primary:work failed` và `suppressed:cleanup failed`, không làm mất lỗi công việc. `FailingCleanup` vẫn là một `AutoCloseable` dù `close()` của nó khai báo kiểu hẹp `IOException`.
+**`showSuppressed()`:** the work throws `IllegalStateException("work failed")`; when Java attempts to close `FailingCleanup`, `close()` throws `IOException("cleanup failed")`. The output receives `primary:work failed` and `suppressed:cleanup failed`, without losing the work error. `FailingCleanup` is still an `AutoCloseable` even though its `close()` declares the narrow type `IOException`.
 
-Chương trình dùng tài nguyên mô phỏng để kết quả ổn định, không cần mạng, file, thư viện ngoài hay cấu hình hệ thống.
+The program uses simulated resources so results are deterministic, requiring no network, files, external libraries, or system configuration.
 
-## 8. Bài kiểm tra lỗi biên dịch: cùng đối tượng, khác kiểu tĩnh
+## 8. Compile-error test: same object, different static type
 
-Tạo **file riêng** `src/main/java/demo/InvalidNarrowThrows.java`, nằm cùng package và bên cạnh file `CloseableComparison.java`:
+Create a **separate file** `src/main/java/demo/InvalidNarrowThrows.java`, in the same package and alongside `CloseableComparison.java`:
 
 ~~~java
 package demo;
@@ -359,132 +359,132 @@ final class InvalidNarrowThrows {
 }
 ~~~
 
-Đây là **negative compile test**; dòng `incorrectlyNarrow` cố ý không biên dịch. Biên dịch chương trình đúng trước, rồi biên dịch file minh họa lỗi riêng:
+This is a **negative compile test**; `incorrectlyNarrow` intentionally fails to compile. Compile the valid program first, then compile the illustrative error file separately:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -d out src/main/java/demo/CloseableComparison.java
 javac --release 21 -encoding UTF-8 -cp out -d out src/main/java/demo/InvalidNarrowThrows.java
 ~~~
 
-Kết quả dự kiến là lệnh `javac` thứ hai trả mã khác 0; thông báo lỗi trọng tâm:
+The expected result is that the second `javac` command returns a non-zero exit code; the core error message:
 
 ~~~text
 error: unreported exception Exception; must be caught or declared to be thrown
 ~~~
 
-Lỗi nằm ở **lời gọi `close()` ngầm định** của tài nguyên kiểu `AutoCloseable`, không phải ở `resource.toString()` hoặc ở constructor của `IoResource`. Đường dẫn, số dòng và vị trí dấu `^` trong diagnostic có thể khác.
+The error is at the **implicit `close()` call** on the `AutoCloseable`-typed resource, not at `resource.toString()` or the `IoResource` constructor. File paths, line numbers, and the `^` caret position in diagnostics may vary.
 
-**Cách sửa hợp lệ:** nếu đây thực chất là tài nguyên I/O, đổi khai báo về `Closeable resource` (và dùng hợp đồng I/O); hoặc để phương thức xử lý/khai báo `Exception` nếu thực sự cần chấp nhận một `AutoCloseable` tổng quát. Không nên dùng unchecked cast chỉ để né việc khai báo ngoại lệ.
+**Valid fix:** if this is genuinely an I/O resource, change the declaration back to `Closeable resource` (and use the I/O contract); or have the method handle/declare `Exception` if it truly needs to accept a general `AutoCloseable`. Do not use unchecked casts merely to dodge declaring exceptions.
 
-### Phân biệt lỗi biên dịch với lỗi runtime
+### Distinguishing compile errors from runtime errors
 
-Ở ví dụ này, không có chương trình `InvalidNarrowThrows` được chạy: compiler từ chối trước khi tạo bytecode vì hợp đồng ngoại lệ checked chưa đầy đủ. Điều này khác với tình huống một `close()` thực sự ném `IOException` khi chương trình đang chạy. Lỗi thực tế ở runtime vẫn cần được xử lý, ghi nhận và/hoặc ném lại có chủ đích.
+In this example, no `InvalidNarrowThrows` program is run: the compiler rejects it before generating bytecode because the checked-exception contract is incomplete. This differs from a `close()` actually throwing `IOException` while the program is running. Real runtime errors still need to be handled, logged, and/or intentionally rethrown.
 
-## 9. Nên chọn interface nào trong dự án?
+## 9. Which interface should you choose in a project?
 
-### 9.1. Ưu tiên `Closeable` khi interface mô tả nguồn/đích dữ liệu
+### 9.1. Prefer `Closeable` when the interface describes a data source/destination
 
-Với stream, reader, writer hoặc abstraction nguồn/đích dữ liệu cần giải phóng, `Closeable` có lợi thế:
+For streams, readers, writers, or data source/destination abstractions needing release, `Closeable` has advantages:
 
-- Diễn tả rõ **ngữ nghĩa I/O**.
-- Giới hạn checked exception khai báo của `close()` về `IOException`.
-- Quy định đóng lần nữa không có tác dụng, giúp code gọi giảm rủi ro khi tái dọn dẹp.
+- Clearly expresses **I/O semantics**.
+- Restricts `close()`'s declared checked exception to `IOException`.
+- Mandates that calling close again has no effect, reducing risk in calling code during duplicate cleanup.
 
-Ví dụ các API đang dùng phổ biến: `InputStream`, `OutputStream`, `Reader` và `Writer` thực hiện `Closeable`. Dùng trực tiếp kiểu API phù hợp thay vì luôn đổi biến về `AutoCloseable`.
+Commonly used API examples: `InputStream`, `OutputStream`, `Reader`, and `Writer` implement `Closeable`. Use the appropriate API type directly instead of always widening variables to `AutoCloseable`.
 
-### 9.2. Dùng `AutoCloseable` cho resource không nhất thiết là luồng I/O
+### 9.2. Use `AutoCloseable` for resources that are not necessarily I/O streams
 
-Một phiên làm việc, đối tượng quản lý lock theo phạm vi hoặc một resource gắn với giao dịch có thể cần hành động khi ra khỏi scope mà không phải “nguồn/đích dữ liệu”. `AutoCloseable` diễn đạt hợp đồng chung này.
+A session, a scoped lock-management object, or a transaction-bound resource may require an action upon exiting scope without being a "data source/destination". `AutoCloseable` expresses this general contract.
 
-Tuy nhiên, việc triển khai `AutoCloseable` **không tự quy định** đóng nghĩa là commit, rollback, release lock hay cancel. Mỗi API phải công bố chính xác tác dụng của `close()`. Một số API hạ tầng như JDBC có các resource `AutoCloseable` vì vòng đời của chúng quan trọng nhưng không hoàn toàn giống một stream đơn giản.
+However, implementing `AutoCloseable` **does not automatically define** whether closing means commit, rollback, release lock, or cancel. Each API must publish the exact effect of `close()`. Some infrastructure APIs like JDBC have `AutoCloseable` resources because their lifecycle matters even though they are not identical to a simple stream.
 
-### 9.3. Với lớp tự viết, thu hẹp checked exception của `close()`
+### 9.3. For custom classes, narrow `close()`'s checked exception
 
-Nếu thao tác đóng không thể phát sinh checked exception:
+If the close operation cannot raise a checked exception:
 
 ~~~java
 final class Scope implements AutoCloseable {
     @Override
     public void close() {
-        // Dọn dẹp không phát sinh checked exception.
+        // Cleanup produces no checked exception.
     }
 }
 ~~~
 
-Nếu có thể phát sinh lỗi đóng cụ thể, khai báo đúng loại:
+If a specific close error can occur, declare the exact type:
 
 ~~~java
 final class FileLikeResource implements AutoCloseable {
     @Override
     public void close() throws IOException {
-        // Việc đóng có thể ném IOException.
+        // Closing may throw IOException.
     }
 }
 ~~~
 
-Hai ví dụ trên là các lớp minh họa riêng (cần import `java.io.IOException` ở ví dụ thứ hai). Javadoc `AutoCloseable` **khuyến nghị** implementation khai báo exception cụ thể hoặc không khai báo exception nếu không cần, thay vì giữ `throws Exception` một cách không cần thiết.
+The two examples above are separate illustrative classes (requiring `import java.io.IOException` in the second example). The `AutoCloseable` Javadoc **recommends** that implementations declare specific exceptions or none if unnecessary, instead of keeping `throws Exception` needlessly.
 
-Nếu resource là nguồn/đích dữ liệu thật sự, có thể cân nhắc triển khai `Closeable` thay cho `AutoCloseable` để tận dụng hợp đồng I/O/idempotence.
+If the resource is a genuine data source/destination, consider implementing `Closeable` instead of `AutoCloseable` to leverage the I/O and idempotence contract.
 
-### 9.4. Đừng lạm dụng `InterruptedException` trong `close()`
+### 9.4. Do not misuse `InterruptedException` in `close()`
 
-Javadoc `AutoCloseable` khuyến nghị mạnh mẽ **không** để `close()` ném `InterruptedException`: lỗi đóng có thể bị suppress khi thân `try` đã có lỗi trước đó, trong khi `InterruptedException` có quan hệ đặc biệt với trạng thái interrupt của thread. Nếu resource cần hủy công việc có thể bị ngắt, hãy thiết kế hợp đồng và cách bảo toàn tín hiệu interrupt rõ ràng, thay vì chỉ tuyên bố `throws InterruptedException` cho mọi `close()`.
+The `AutoCloseable` Javadoc strongly recommends **against** having `close()` throw `InterruptedException`: a close error can be suppressed when the `try` body already had a prior error, whereas `InterruptedException` has a special relationship with the thread's interrupt status. If a resource must cancel interruptible work, design an explicit contract and interrupt-preservation strategy rather than simply declaring `throws InterruptedException` on every `close()`.
 
-## 10. Lỗi phổ biến và cách phòng tránh
+## 10. Common mistakes and how to avoid them
 
-| Hiểu nhầm hoặc lỗi | Hậu quả | Cách làm đúng |
+| Misconception or mistake | Consequence | Correct practice |
 | --- | --- | --- |
-| “`Closeable` và `AutoCloseable` là hai interface không liên quan” | Bỏ sót khả năng dùng cùng `try-with-resources` | Nhớ `Closeable extends AutoCloseable` |
-| “Mọi `AutoCloseable.close()` đều buộc phải `throws Exception`” | API trở nên rộng và khó sử dụng | Override `close()` với kiểu checked cụ thể hoặc không ném checked exception |
-| “`AutoCloseable` đảm bảo đóng hai lần an toàn như `Closeable`” | Có thể lặp tác dụng phụ ngoài ý muốn | Không tự đóng trùng; implementation nên idempotent nếu khả thi |
-| “`Closeable.close()` được phép ném checked exception bất kỳ” | Không phù hợp hợp đồng Java | Chỉ khai báo `IOException` hoặc subtype checked tương ứng |
-| “Chỉ runtime type quyết định `throws` cần khai báo” | Lỗi biên dịch khi biến ở header kiểu `AutoCloseable` | Đọc kiểu tĩnh và chữ ký `close()` tại điểm sử dụng |
-| “`try-with-resources` chỉ chấp nhận `Closeable`” | Bỏ qua resource tùy biến không phải I/O | Chấp nhận mọi kiểu là subtype của `AutoCloseable` |
-| “`close()` thất bại sẽ che lỗi thân `try`” | Dễ bỏ sót lỗi nguồn và lỗi cleanup | Xem primary exception và `getSuppressed()` |
-| “Có `try-with-resources` là có thể quên quyền sở hữu” | Có thể đóng tài nguyên mà nơi khác vẫn cần | Xác định rõ ai mở, ai dùng, ai đóng |
-| “`close()` tự rollback hoặc đảm bảo cleanup không thể thất bại” | Sai giả định transaction/khả năng phục hồi | Đọc hợp đồng tài nguyên và xử lý exception riêng |
+| "`Closeable` and `AutoCloseable` are unrelated interfaces" | Overlooking compatibility with `try-with-resources` | Remember `Closeable extends AutoCloseable` |
+| "Every `AutoCloseable.close()` must have `throws Exception`" | API becomes overly broad and hard to use | Override `close()` with a specific checked type or throw no checked exception |
+| "`AutoCloseable` guarantees closing twice is safe like `Closeable`" | Can repeat unintended side effects | Do not close redundantly; implementations should be idempotent if feasible |
+| "`Closeable.close()` is allowed to throw any checked exception" | Violates the Java contract | Only declare `IOException` or a compatible checked subtype |
+| "Only the runtime type determines which `throws` must be declared" | Compile error when the header variable has type `AutoCloseable` | Check the static type and `close()` signature at the usage site |
+| "`try-with-resources` only accepts `Closeable`" | Overlooking custom non-I/O resources | It accepts any subtype of `AutoCloseable` |
+| "A `close()` failure masks the `try` body error" | Easy to miss source and cleanup errors | Inspect the primary exception and `getSuppressed()` |
+| "With `try-with-resources`, you can forget ownership" | Can close a resource another place still needs | Define clearly who opens, who uses, and who closes |
+| "`close()` automatically rolls back or guarantees infallible cleanup" | Wrong assumptions about transactions/recoverability | Read the resource contract and handle exceptions explicitly |
 
-## 11. Tự luyện và đáp án
+## 11. Self-practice and answers
 
-**Câu 1.** Một lớp `WriterResource implements Closeable` được truyền vào tham số `AutoCloseable`. Vì sao truyền hợp lệ, và lúc gọi `close()` qua tham số đó phải cân nhắc kiểu checked nào?
+**Question 1.** A class `WriterResource implements Closeable` is passed to an `AutoCloseable` parameter. Why is passing it valid, and when calling `close()` via that parameter, which checked type must be considered?
 
-**Đáp án:** Vì `Closeable` là subtype của `AutoCloseable`. Với tham số khai báo là `AutoCloseable`, chữ ký nhìn thấy là `close() throws Exception`, nên caller phải xử lý/khai báo `Exception` (trừ khi có cấu trúc xử lý khác phù hợp).
+**Answer:** Because `Closeable` is a subtype of `AutoCloseable`. With a parameter declared as `AutoCloseable`, the visible signature is `close() throws Exception`, so the caller must handle/declare `Exception` (unless another appropriate handling structure is used).
 
-**Câu 2.** `try (TaskScope s = new TaskScope())` dùng một lớp `TaskScope.close()` không khai báo checked exception. Phương thức bao quanh có bắt buộc `throws Exception` không?
+**Question 2.** `try (TaskScope s = new TaskScope())` uses a class whose `TaskScope.close()` declares no checked exception. Must the enclosing method declare `throws Exception`?
 
-**Đáp án:** Không chỉ vì resource triển khai `AutoCloseable`. Compiler sử dụng chữ ký `TaskScope.close()` ở kiểu tĩnh `TaskScope`; nếu thân `try` và initializer cũng không ném checked exception khác, không cần `throws Exception`.
+**Answer:** Not just because the resource implements `AutoCloseable`. The compiler uses the `TaskScope.close()` signature on static type `TaskScope`; if the `try` body and initializer also throw no other checked exceptions, `throws Exception` is not needed.
 
-**Câu 3.** Một implementation `AutoCloseable` có hành động phụ khi gọi `close()` hai lần, có trái hợp đồng interface không?
+**Question 3.** An `AutoCloseable` implementation has side effects when `close()` is called twice; does that violate the interface contract?
 
-**Đáp án:** Không nhất thiết; `AutoCloseable` không bắt buộc `close()` idempotent. Tuy nhiên, Javadoc khuyến khích implementer làm idempotent và code sử dụng nên tránh đóng nhiều lần ngoài ý muốn.
+**Answer:** Not necessarily; `AutoCloseable` does not require `close()` to be idempotent. However, Javadoc encourages implementers to make it idempotent and calling code should avoid unintended multiple closes.
 
-**Câu 4.** Một implementation `Closeable` làm gì nếu đã đóng rồi nhưng bị gọi `close()` tiếp?
+**Question 4.** What does a `Closeable` implementation do if it is already closed and `close()` is called again?
 
-**Đáp án:** Theo hợp đồng `Closeable.close()`, lần gọi sau khi đã đóng **không có tác dụng**. Đây là khác biệt quan trọng so với yêu cầu tối thiểu của `AutoCloseable`.
+**Answer:** By the `Closeable.close()` contract, calling it again when already closed **has no effect**. This is an important difference from `AutoCloseable`'s minimum requirement.
 
-**Câu 5.** Thân `try` ném `IllegalStateException("work failed")`, `close()` ném `IOException("cleanup failed")`. Ngoại lệ nào được ném chính?
+**Question 5.** The `try` body throws `IllegalStateException("work failed")`, and `close()` throws `IOException("cleanup failed")`. Which exception is thrown as primary?
 
-**Đáp án:** Lỗi từ thân `try` là chính; lỗi đóng được gắn trong `getSuppressed()` của ngoại lệ chính, như minh họa bằng stdout ở chương trình chạy được.
+**Answer:** The error from the `try` body is primary; the close error is attached to `getSuppressed()` on the primary exception, as demonstrated by the stdout of the runnable program.
 
-**Câu 6.** Viết một API nhận `Closeable` có giúp quản lý kết nối JDBC hoặc một scope tác vụ chung tốt hơn trong mọi trường hợp không?
+**Question 6.** Does writing an API that accepts `Closeable` improve managing a JDBC connection or a general task scope in all cases?
 
-**Đáp án:** Không. Interface phải thể hiện đúng bản chất và trách nhiệm resource. `Closeable` là hợp đồng nguồn/đích dữ liệu I/O; resource khác có thể phù hợp với `AutoCloseable` hoặc một subtype chuyên biệt hơn.
+**Answer:** No. The interface must reflect the resource's true nature and responsibility. `Closeable` is an I/O data source/destination contract; other resources may better fit `AutoCloseable` or a more specialized subtype.
 
-## 12. Checklist cuối bài
+## 12. End-of-lesson checklist
 
-- [ ] Phân biệt đúng package, quan hệ `Closeable extends AutoCloseable` và chữ ký `close()`.
-- [ ] Chọn interface theo **ngữ nghĩa resource**, không theo ý muốn né checked exception.
-- [ ] Với resource kiểu cụ thể, kiểm tra chính xác `close()` khai báo exception nào; không tự mặc định mọi `AutoCloseable` phải `throws Exception`.
-- [ ] Không nhầm **hợp đồng idempotence** của `Closeable` với khuyến nghị (không bắt buộc) của `AutoCloseable`.
-- [ ] Dùng `try-with-resources` để đóng tự động và xem `getSuppressed()` khi cleanup cũng thất bại.
-- [ ] Giao quyền sở hữu tài nguyên rõ ràng; tránh trả tài nguyên đã đóng hoặc đóng hai lần ngoài ý muốn.
-- [ ] Kiểm thử đường đi bình thường, lỗi công việc và lỗi khi đóng.
-- [ ] Biên dịch Java 21 với `javac --release 21 -Xlint:all` và đối chiếu stdout, tách file cố ý lỗi biên dịch khỏi chương trình hợp lệ.
+- [ ] Correctly distinguish packages, the `Closeable extends AutoCloseable` relationship, and `close()` signatures.
+- [ ] Choose interfaces by **resource semantics**, not to evade checked exceptions.
+- [ ] For concretely typed resources, check exactly which exception `close()` declares; do not assume every `AutoCloseable` must `throws Exception`.
+- [ ] Do not confuse `Closeable`'s **idempotence contract** with `AutoCloseable`'s (non-mandatory) recommendation.
+- [ ] Use `try-with-resources` for automatic closing and inspect `getSuppressed()` when cleanup also fails.
+- [ ] Assign resource ownership clearly; avoid returning already closed resources or closing twice unintentionally.
+- [ ] Test normal paths, work errors, and close errors.
+- [ ] Compile Java 21 with `javac --release 21 -Xlint:all` and verify stdout, keeping intentional compile-error files separate from valid programs.
 
-**Nguồn tài liệu chính thức, vẫn còn áp dụng:**
+**Official sources, still applicable:**
 
-- [AutoCloseable — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/AutoCloseable.html): `close() throws Exception`, khuyến nghị khai báo ngoại lệ cụ thể, và khác biệt idempotence.
-- [Closeable — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Closeable.html): `extends AutoCloseable`, `close() throws IOException`, đóng lại không có tác dụng.
-- [Java Language Specification SE 21 `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): yêu cầu kiểu subtype của `AutoCloseable`, thứ tự đóng và suppressed exception.
+- [AutoCloseable — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/AutoCloseable.html): `close() throws Exception`, recommendation to declare specific exceptions, and idempotence difference.
+- [Closeable — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Closeable.html): `extends AutoCloseable`, `close() throws IOException`, closing again has no effect.
+- [Java Language Specification SE 21 §14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): `AutoCloseable` subtype requirement, close order, and suppressed exceptions.
 
-Các ví dụ dùng API và quy tắc Java vẫn được hỗ trợ hiện nay; không lấy kiến thức đã legacy làm cách triển khai được khuyến nghị.
+The examples use Java APIs and rules still supported today; do not treat legacy knowledge as the recommended implementation approach.

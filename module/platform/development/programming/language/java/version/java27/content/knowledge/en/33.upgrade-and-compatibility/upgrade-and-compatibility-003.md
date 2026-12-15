@@ -1,212 +1,212 @@
-# Đối chiếu thay đổi của Java 27 với phiên bản nguồn đang sử dụng
+# Comparing Java 27 Changes Against Your Current Source Version
 
-Nâng ứng dụng lên **Java 27** không chỉ là thay JAVA_HOME hoặc sửa một con số trong file build. Điều cần chứng minh là: **mã nguồn, bytecode, thư viện, hành vi runtime và quy trình vận hành còn phù hợp với yêu cầu của dự án hay không?**
+Upgrading an application to **Java 27** is not just changing `JAVA_HOME` or updating a number in a build file. What must be proven is: **do the source code, bytecode, libraries, runtime behavior, and operational procedures still meet the project's requirements?**
 
-Ví dụ, một ứng dụng Java 21 có thể chạy trên JDK 27 mà không cần biên dịch lại, nhưng vẫn có thể gặp vấn đề ở ORM dùng deep reflection, startup flag cũ, TLS, agent đọc bytecode hoặc khác biệt về locale và hiệu năng. Ngược lại, một ứng dụng được biên dịch trên JDK 27 không tự chạy được trên runtime 21 nếu tạo class file dành riêng cho 27.
+For example, a Java 21 application may run on JDK 27 without recompilation, yet still encounter issues with ORMs using deep reflection, removed startup flags, TLS, bytecode-reading agents, or differences in locale and performance. Conversely, an application compiled on JDK 27 cannot automatically run on a 21 runtime if it emits class files targeting 27.
 
-Bài thuộc chương **Nâng cấp và tương thích Java 27** của học phần **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Đề bài là **đối chiếu thay đổi của Java 27 với phiên bản nguồn đang sử dụng**. Bài không giả định source baseline luôn là Java 8, 17, 21 hay 25. Các tính năng đã final, có thể dùng trong Java 27 được phân biệt với các thử nghiệm preview/incubator và những cơ chế legacy cần loại bỏ, không phải khuyến nghị áp dụng mới.
+This lesson belongs to the **Java 27 Upgrade and Compatibility** chapter of module **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge**. The task is **comparing Java 27 changes against your current source version**. The lesson does not assume the source baseline is always Java 8, 17, 21, or 25. Final features usable in Java 27 are distinguished from preview/incubator experiments and legacy mechanisms that should be eliminated rather than recommended for new adoption.
 
-Mục tiêu học tập:
+Learning objectives:
 
-- Xác nhận phiên bản nguồn, phiên bản build, mức API và runtime thực tế.
-- Phân biệt tương thích mã nguồn, nhị phân, hành vi và vận hành.
-- Lập bản đồ các thay đổi từ **baseline B** tới Java 27 qua tất cả release trung gian.
-- Hiểu những điểm mới chính thức của JDK 27 và mức ổn định của chúng.
-- Dùng **javac --release**, **jdeps**, **jdeprscan** và các công cụ JDK hiện hành.
-- Kiểm tra dependency, JVM flags, reflection, bảo mật, GC, locale và native integration.
-- Xây ma trận kiểm thử và quy trình rollout/rollback dựa trên bằng chứng.
+- Confirm the actual source version, build version, API level, and runtime.
+- Distinguish source, binary, behavioral, and operational compatibility.
+- Map changes from **baseline B** to Java 27 across all intermediate releases.
+- Understand official JDK 27 additions and their stability levels.
+- Use **`javac --release`**, **`jdeps`**, **`jdeprscan`**, and current JDK tools.
+- Inspect dependencies, JVM flags, reflection, security, GC, locale, and native integration.
+- Build a test matrix and evidence-based rollout/rollback process.
 
-## 1. Nguồn đối chiếu không chỉ là phiên bản java -version
+## 1. The Comparison Baseline Is Not Just `java -version`
 
-Một dự án thường có nhiều mức phiên bản Java khác nhau:
+A project often has multiple distinct Java version levels:
 
-| Khái niệm | Ý nghĩa | Ví dụ minh họa |
+| Concept | Meaning | Illustrative Example |
 |---|---|---|
-| **Build JDK** | JDK chạy javac và build plugins | JDK 27 |
-| **Source level** | Cú pháp/ngôn ngữ được phép sử dụng | Java 21 |
-| **API baseline** | API Java SE tối thiểu có thể sử dụng | Java SE 21 |
-| **Class-file target** | Mức bytecode được tạo | Major version 65 |
-| **Runtime JDK** | JVM và thư viện nền khi chạy | JDK 21 hoặc JDK 27 |
-| **Library baseline** | Bản Java tối thiểu mà thư viện hứa hỗ trợ | Java 17 |
-| **Toolchain CI** | Maven/Gradle/JDK thực tế trong pipeline | Có thể khác máy local |
+| **Build JDK** | JDK running `javac` and build plugins | JDK 27 |
+| **Source level** | Syntax/language features permitted | Java 21 |
+| **API baseline** | Minimum Java SE APIs usable | Java SE 21 |
+| **Class-file target** | Emitted bytecode level | Major version 65 |
+| **Runtime JDK** | JVM and standard libraries at execution time | JDK 21 or JDK 27 |
+| **Library baseline** | Minimum Java version promised by a library | Java 17 |
+| **CI toolchain** | Actual Maven/Gradle/JDK in the pipeline | May differ from local machine |
 
-Ví dụ: **biên dịch bằng JDK 27 với --release 21** là một lựa chọn có chủ đích để vẫn phát hành code hỗ trợ Java 21. Nếu muốn sử dụng API chỉ có trong Java 27, phải **nâng mức API và runtime được cam kết** hoặc xây giải pháp phân nhánh tương thích rõ ràng.
+For example: **compiling with JDK 27 using `--release 21`** is an intentional choice to keep shipping code that supports Java 21. To use APIs introduced only in Java 27, you must **raise the committed API and runtime floor** or build an explicit compatibility branching strategy.
 
-Đừng nhìn thấy JDK 27 trong IDE rồi kết luận rằng ứng dụng đã hoàn tất migration.
+Do not see JDK 27 in an IDE and conclude the application has completed migration.
 
-## 2. Lập baseline trước khi đọc release notes
+## 2. Establish the Baseline Before Reading Release Notes
 
-Nguồn xác định baseline nên là **cấu hình dự án và artifact đã được kiểm chứng**, không chỉ trí nhớ của người phát triển.
+The baseline source of truth should be **verified project configuration and artifacts**, not developer memory.
 
-Cần kiểm kê:
+Inventory the following:
 
-1. **Java tối thiểu được công bố hỗ trợ** cho người dùng hoặc các service nội bộ.
-2. **JDK đang build và đang chạy production**, bao gồm update version và vendor.
-3. **Maven/Gradle toolchain** cùng compiler release/source/target.
-4. **Base image runtime**, kiến trúc CPU, OS, container CPU/RAM limits.
-5. **Dependency tree** cả direct và transitive.
-6. **JVM options, Java agents, annotation processors và JNI libraries**.
-7. **Định dạng dữ liệu** trao đổi với database/service khác.
-8. **Số liệu baseline** cho unit tests, integration tests, latency, GC, heap và CPU.
-9. **Phiên bản artifact và môi trường rollback**.
+1. **Minimum officially supported Java** advertised to users or internal services.
+2. **JDK used to build and run production**, including update version and vendor.
+3. **Maven/Gradle toolchains** along with compiler release/source/target settings.
+4. **Runtime base images**, CPU architecture, OS, and container CPU/RAM limits.
+5. **Dependency tree**, both direct and transitive.
+6. **JVM options, Java agents, annotation processors, and JNI libraries**.
+7. **Data formats** exchanged with databases and other services.
+8. **Baseline metrics** for unit tests, integration tests, latency, GC, heap, and CPU.
+9. **Rollback artifacts and environments**.
 
-Ví dụ một báo cáo:
+Example report:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 |---|---|
 | Source/API baseline | 21 |
-| Build JDK hiện tại | 21.0.x |
-| Runtime production | 21.0.x |
-| Target runtime thử nghiệm | 27.x |
-| Runtime tối thiểu muốn giữ | 21 |
-| Kế hoạch sau migration | Giữ API 21, đổi runtime thành 27 |
-| Điều kiện không được thay đổi | API công khai, định dạng dữ liệu, SLO |
+| Current build JDK | 21.0.x |
+| Production runtime | 21.0.x |
+| Trial target runtime | 27.x |
+| Minimum runtime to retain | 21 |
+| Post-migration plan | Keep API 21, switch runtime to 27 |
+| Invariants that must not change | Public API, data formats, SLOs |
 
-Các con số trên là **ví dụ**, không phải trạng thái một dự án cụ thể.
+These numbers are **examples**, not the state of any specific project.
 
-Với repository nhiều module, xác nhận baseline **theo từng module**; tránh áp một con số chung nếu một module là thư viện hỗ trợ Java cũ trong khi một ứng dụng backend đã nâng lên Java 27.
+For multi-module repositories, confirm the baseline **per module**; avoid applying one blanket number if one module is a library supporting older Java while a backend service has moved to Java 27.
 
-## 3. Java 27 và các mốc phát hành
+## 3. Java 27 and Release Milestones
 
-**JDK 27 GA ngày 15/09/2026**, tương ứng đặc tả **Java SE 27 / JSR 402**. Đây là **feature release không thuộc nhánh LTS theo lịch Java thông thường**; lựa chọn cho production còn phụ thuộc chính sách hỗ trợ của nhà cung cấp JDK và chu kỳ nâng cấp của tổ chức.
+**JDK 27 GA on 15/09/2026** corresponds to the **Java SE 27 / JSR 402** specification. It is a **feature release outside the standard LTS cadence**; production adoption also depends on your JDK vendor's support policy and organizational upgrade cycle.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Java SE 27 specification**: hợp đồng ngôn ngữ, API chuẩn và JVM.
-- **JDK 27 implementation**: javac, java, JFR, GCs, các thư viện thực thi và tooling.
-- **Các update 27.x**: sửa lỗi, cập nhật bảo mật, timezone và những thay đổi phù hợp chính sách cập nhật.
+- **Java SE 27 specification**: the language, standard API, and JVM contract.
+- **JDK 27 implementation**: `javac`, `java`, JFR, GCs, runtime libraries, and tooling.
+- **27.x updates**: bug fixes, security patches, timezone updates, and changes matching update policies.
 
-Khi đánh giá, lấy **JDK 27 Release Notes** và **Oracle JDK Migration Guide 27** làm nguồn chính, sau đó đối chiếu release notes **từng bản trung gian**.
+When evaluating, use the **JDK 27 Release Notes** and **Oracle JDK Migration Guide 27** as primary sources, then cross-check release notes for **every intermediate release**.
 
-**Không nhầm tính năng có mặt trong Java 27 với tính năng lần đầu được thêm ở Java 27.** Ví dụ virtual threads đã final ở Java 21, FFM API final ở Java 22 và Markdown documentation comments xuất hiện từ Java 23.
+**Do not confuse a feature present in Java 27 with a feature first added in Java 27.** For instance, virtual threads became final in Java 21, the FFM API became final in Java 22, and Markdown documentation comments arrived in Java 23.
 
-## 4. Bốn lớp tương thích phải được kiểm chứng
+## 4. Four Compatibility Layers That Must Be Verified
 
-| Loại tương thích | Câu hỏi kiểm tra | Ví dụ sự cố |
+| Compatibility Type | Verification Question | Failure Example |
 |---|---|---|
-| **Source** | Source cũ có compile với compiler mới không? | Cú pháp, từ khóa, API bị xóa |
-| **Binary** | Class file và JAR đã build có link với runtime mới không? | NoSuchMethodError, NoClassDefFoundError |
-| **Behavioral** | Cùng input có hành vi đúng không? | TLS, locale, timezone, serialization, concurrency |
-| **Operational** | Startup, build, metrics, container và observability còn đúng không? | JVM flag bị loại, agent không hỗ trợ, GC khác |
+| **Source** | Does old source compile with the new compiler? | Syntax, keywords, removed APIs |
+| **Binary** | Do prebuilt class files and JARs link with the new runtime? | `NoSuchMethodError`, `NoClassDefFoundError` |
+| **Behavioral** | Do identical inputs yield correct behavior? | TLS, locale, timezone, serialization, concurrency |
+| **Operational** | Do startup, builds, metrics, containers, and observability remain intact? | Removed JVM flags, unsupported agents, different GC |
 
-**Source compatible chưa chắc behavioral compatible.** Ví dụ đổi default GC không yêu cầu sửa Java source nhưng có thể làm thay đổi CPU, pause và memory footprint.
+**Source-compatible does not guarantee behavior-compatible.** For example, changing the default GC requires no Java source edits yet can alter CPU, pauses, and memory footprint.
 
-**Binary compatible cũng không đối xứng:** một class Java 21 thường có thể chạy trên runtime 27, nhưng class được biên dịch cho release 27 không được JVM 21 hỗ trợ.
+**Binary compatibility is also asymmetric:** a Java 21 class generally runs on a 27 runtime, whereas a class compiled for release 27 is not supported by a Java 21 JVM.
 
-Nên lập bằng chứng riêng cho từng loại thay vì chỉ ghi một nhãn “compatible”.
+Capture separate evidence for each layer rather than applying a single "compatible" label.
 
-## 5. Đối chiếu tập thay đổi từ baseline B tới 27
+## 5. Mapping Changes from Baseline B to 27
 
-Quy trình:
+Process:
 
 ~~~text
-Lấy baseline B
+Identify baseline B
       |
       v
-Liệt kê B+1, B+2, ..., 27
+List B+1, B+2, ..., 27
       |
       v
-Đọc release notes và migration guide của từng bản
+Read release notes and migration guide for each release
       |
       v
-Phân loại: final / preview / removed / default changed
+Classify: final / preview / removed / default changed
       |
       v
-Đối chiếu mã, dependency, startup flags và workload
+Cross-check code, dependencies, startup flags, and workloads
       |
       v
-Chạy tests, phân loại rủi ro, lên kế hoạch remediation
+Run tests, triage risks, plan remediation
 ~~~
 
-Ví dụ:
+Examples:
 
-- **Nguồn 26 → 27**: xem trực tiếp JDK 27, plus update release chính xác đang triển khai.
-- **Nguồn 25 → 27**: xem cả thay đổi ở JDK 26 lẫn 27.
-- **Nguồn 21 → 27**: xem 22, 23, 24, 25, 26 và 27.
-- **Nguồn 17 → 27**: cộng thêm các thay đổi 18–21.
-- **Nguồn 8 → 27**: xét cả JPMS từ Java 9, strong encapsulation và những loại bỏ tích lũy trong nhiều năm.
+- **Source 26 → 27**: inspect JDK 27 directly, plus the exact update release being deployed.
+- **Source 25 → 27**: inspect changes in both JDK 26 and 27.
+- **Source 21 → 27**: inspect 22, 23, 24, 25, 26, and 27.
+- **Source 17 → 27**: additionally include changes from 18–21.
+- **Source 8 → 27**: also account for JPMS since Java 9, strong encapsulation, and years of cumulative removals.
 
-**Không chỉ xem chín JEP của Java 27 nếu dự án xuất phát từ phiên bản cũ.**
+**Do not inspect only Java 27's nine JEPs if the project starts from an older release.**
 
-Có thể lập issue tracker theo các trường: **release xuất hiện**, **component bị ảnh hưởng**, **mức nghiêm trọng**, **điều kiện kích hoạt**, **cách khắc phục**, **test chứng minh**, **owner** và **trạng thái**.
+Track findings in an issue tracker with fields such as: **release introduced**, **affected component**, **severity**, **trigger condition**, **remediation**, **verifying test**, **owner**, and **status**.
 
-## 6. Chín JEP chính thức của JDK 27
+## 6. The Nine Official JEPs of JDK 27
 
-Java 27 GA có **9 JEP nổi bật**: bốn thay đổi final, bốn preview và một incubator.
+Java 27 GA includes **9 notable JEPs**: four final changes, four preview features, and one incubator module.
 
-| JEP | Thay đổi | Trạng thái ở 27 | Cần kiểm tra |
+| JEP | Change | Status in 27 | What to Check |
 |---|---|---|---|
-| **523** | G1 làm GC mặc định trong mọi môi trường | Final | Default GC trên máy ít tài nguyên |
-| **527** | Post-Quantum Hybrid Key Exchange for TLS 1.3 | Final | TLS handshake, peer và security policies |
-| **531** | Lazy Constants | Third Preview | API còn preview, không mặc định là ổn định |
-| **532** | Primitive Types in Patterns, instanceof, switch | Fifth Preview | Cú pháp preview, flags và source compatibility |
-| **533** | Structured Concurrency | Seventh Preview | API concurrency còn preview |
-| **534** | Compact Object Headers by Default | Final | Heap footprint và profiling |
-| **536** | JFR In-Process Data Redaction | Final | Logging/recording dữ liệu nhạy cảm |
-| **537** | Vector API | Twelfth Incubator | Module incubator, rủi ro thay đổi |
-| **538** | PEM Encodings of Cryptographic Objects | Third Preview | API xử lý PEM còn preview |
+| **523** | G1 as the Default Collector in All Environments | Final | Default GC on resource-constrained hosts |
+| **527** | Post-Quantum Hybrid Key Exchange for TLS 1.3 | Final | TLS handshakes, peers, and security policies |
+| **531** | Lazy Constants | Third Preview | API still in preview; do not assume stability |
+| **532** | Primitive Types in Patterns, instanceof, switch | Fifth Preview | Preview syntax, flags, and source compatibility |
+| **533** | Structured Concurrency | Seventh Preview | Concurrency API still in preview |
+| **534** | Compact Object Headers by Default | Final | Heap footprint and profiling |
+| **536** | JFR In-Process Data Redaction | Final | Logging/recording of sensitive data |
+| **537** | Vector API | Twelfth Incubator | Incubator module, risk of API changes |
+| **538** | PEM Encodings of Cryptographic Objects | Third Preview | PEM processing API still in preview |
 
-**Final** nghĩa tính năng đã được đưa vào platform/implementation theo trạng thái chính thức tương ứng. **Preview/incubator** phục vụ thu thập phản hồi và có thể thay đổi ở các release tiếp theo.
+**Final** means the feature has been integrated into the platform/implementation at its corresponding official status. **Preview/incubator** features exist to gather feedback and may change in subsequent releases.
 
-Một số tính năng trải qua nhiều vòng preview trước Java 27; nếu hệ thống dùng bản preview ở Java 25/26, phải kiểm tra lại **chữ ký API và hành vi** trên JDK 27.
+Several features went through multiple preview rounds before Java 27; if a system used a preview version in Java 25/26, re-verify **API signatures and behavior** on JDK 27.
 
-## 7. Những thay đổi có thể ảnh hưởng ngay khi chỉ đổi runtime
+## 7. Changes That Can Take Effect Immediately on Runtime Swap Alone
 
-Khi chạy binary cũ trên JDK 27, đặc biệt chú ý:
+When running old binaries on JDK 27, pay special attention to:
 
-- **JEP 523**: G1 được chọn làm GC mặc định trong mọi môi trường được áp dụng.
-- **JEP 534**: compact object headers được bật mặc định cho HotSpot trên kiến trúc phù hợp.
-- **JEP 527**: lựa chọn thuật toán khi thương lượng TLS 1.3 có thể thay đổi.
-- **JEP 536**: JFR redacts một số dữ liệu nhạy cảm trong recordings theo chính sách mặc định.
+- **JEP 523**: G1 is chosen as the default GC across all applicable environments.
+- **JEP 534**: compact object headers are enabled by default in HotSpot on supported architectures.
+- **JEP 527**: algorithm selection during TLS 1.3 negotiation may change.
+- **JEP 536**: JFR redacts certain sensitive data in recordings under its default policy.
 
-Các thay đổi này có thể quan sát được mà **không cần sử dụng API Java 27 trong source**.
+These changes can be observed **without using any Java 27 APIs in source code**.
 
-Với mỗi điểm, trả lời:
+For each item, answer:
 
-1. Có thực sự bật mặc định trên OS/JVM đang chạy không?
-2. Ứng dụng có cấu hình tường minh làm ghi đè mặc định không?
-3. Cần đo metric hoặc hành vi nào trước/sau?
-4. Có liên quan TLS, security policy, agent hay native code không?
-5. Có cách rollback an toàn khi bản đích gây vấn đề không?
+1. Is it actually enabled by default on your target OS/JVM?
+2. Does the application explicitly configure settings that override the default?
+3. Which metrics or behaviors need before/after measurement?
+4. Does it touch TLS, security policies, agents, or native code?
+5. Is there a safe rollback path if the target release causes problems?
 
-Không tự động quy mọi thay đổi performance quan sát được thành lỗi của một JEP; cần baseline có kiểm soát.
+Do not automatically attribute every observed performance change to a JEP bug; establish a controlled baseline.
 
-## 8. Preview/incubator: không trộn với migration ổn định
+## 8. Preview/Incubator: Do Not Mix with Stable Migration
 
-Những tính năng preview của Java 27 gồm primitive patterns, Lazy Constants, Structured Concurrency và PEM Encoding APIs. Vector API thuộc incubator module.
+Java 27 preview features include primitive patterns, Lazy Constants, Structured Concurrency, and PEM Encoding APIs. The Vector API resides in an incubator module.
 
-Ví dụ lệnh dành cho **mã thực sự sử dụng preview**:
+Example commands for **code that genuinely uses preview features**:
 
 ~~~text
 javac --enable-preview --release 27 -d out PreviewExample.java
 java --enable-preview -cp out PreviewExample
 ~~~
 
-Đây là ví dụ cú pháp lệnh, cần một source PreviewExample.java phù hợp.
+This is command syntax only and requires a suitable `PreviewExample.java` source file.
 
-Với Vector API incubator, có thể cần module riêng:
+For the Vector API incubator, an explicit module flag may be needed:
 
 ~~~text
 javac --add-modules jdk.incubator.vector -d out VectorExample.java
 java --add-modules jdk.incubator.vector -cp out VectorExample
 ~~~
 
-**--enable-preview** và **--add-modules** không phải cùng một cơ chế.
+**`--enable-preview`** and **`--add-modules`** are not the same mechanism.
 
-Các giới hạn:
+Limitations:
 
-- Code preview có thể thay đổi chữ ký hoặc semantics giữa các release.
-- Bật preview cần compiler/runtime phù hợp của release tương ứng.
-- Bytecode có sử dụng preview không tự trở thành binary portable giữa các JDK khác nhau.
-- Incubator module không được xem là API ổn định cho contract hỗ trợ lâu dài.
+- Preview code can change signatures or semantics between releases.
+- Enabling preview requires matching compiler and runtime flags for that release.
+- Bytecode using preview features is not binary-portable across different JDK releases.
+- Incubator modules are not considered stable APIs for long-term support contracts.
 
-**Chiến lược hợp lý:** nâng runtime và chứng minh phần code hiện tại chạy đúng trước; đánh giá preview/incubator ở nhánh nghiên cứu riêng nếu cần.
+**Sensible strategy:** upgrade the runtime and prove existing code runs properly first; evaluate preview/incubator features in a separate research branch if needed.
 
-## 9. Những tính năng hiện đại đã final trước JDK 27
+## 9. Modern Features Finalized Before JDK 27
 
-Để tránh gắn nhãn sai, một số mốc đáng nhớ:
+To avoid mislabeling, notable milestones include:
 
-| Tính năng | Mốc final |
+| Feature | Finalized In |
 |---|---|
 | Switch expressions | Java 14 |
 | Records | Java 16 |
@@ -214,76 +214,76 @@ Các giới hạn:
 | Virtual threads | Java 21 |
 | Pattern matching for switch | Java 21 |
 | Foreign Function & Memory API | Java 22 |
-| Markdown documentation comments | Có từ Java 23 |
+| Markdown documentation comments | Available since Java 23 |
 | Module import declarations | Java 25 |
-| Compact source files và instance main methods | Java 25 |
+| Compact source files and instance main methods | Java 25 |
 
-Ví dụ: nếu nguồn là Java 17, có thể cân nhắc dùng virtual threads sau khi nâng. Tuy nhiên, đây là **thay đổi kiến trúc/concurrency riêng**, không phải điều kiện cần để chạy binary cũ trên Java 27.
+For example: if starting from Java 17, you might consider adopting virtual threads after upgrading. However, that is a **separate architecture/concurrency change**, not a prerequisite for running old binaries on Java 27.
 
-Nếu nguồn đã là Java 25, các tính năng đã final trước đó có thể đang được sử dụng và trọng tâm đối chiếu là các thay đổi từ **26 và 27**.
+If starting from Java 25, previously finalized features may already be in use, and the comparison focuses mainly on changes from **26 and 27**.
 
-## 10. Chọn lộ trình: runtime trước, source sau
+## 10. Choosing a Path: Runtime First, Source Later
 
-Có thể chia migration thành hai mục tiêu.
+Migration can be split into two targets.
 
-### A. Giữ source/bytecode cũ, thay runtime
+### A. Keep Old Source/Bytecode, Swap Runtime
 
 ~~~text
-Source Java 21
+Java 21 source
    |
 javac --release 21
    |
-Artifact tương thích Java 21
+Java 21 compatible artifact
    |
-java 27: kiểm tra binary, dependencies, runtime behavior
+java 27: verify binaries, dependencies, runtime behavior
 ~~~
 
-Lợi ích: giảm số thay đổi trong lần thử nghiệm đầu, dễ xác định lỗi do runtime.
+Benefit: reduces the number of moving parts during initial testing, making runtime-induced issues easier to isolate.
 
-### B. Dùng toolchain mới và thay baseline khi cần
+### B. Use the New Toolchain and Raise Baseline Only When Needed
 
 ~~~text
 JDK 27 compiler
    |
-   +-- --release 21 -> Artifact vẫn hướng Java 21
+   +-- --release 21 -> Artifact still targets Java 21
    |
-   +-- --release 27 -> Artifact yêu cầu Java 27
+   +-- --release 27 -> Artifact requires Java 27
 ~~~
 
-Lựa chọn thứ hai cho phép dùng API/source final ở mức 27 nhưng **tăng yêu cầu Java tối thiểu** nếu đây là artifact được phân phối.
+The second option unlocks final APIs/source features at level 27, but **raises the minimum Java requirement** if the artifact is distributed.
 
-Một thư viện còn tuyên bố hỗ trợ Java 21 **không nên vô tình phát hành bytecode 27** chỉ vì máy build đã chuyển lên JDK 27.
+A library still promising Java 21 support **must not accidentally ship level-27 bytecode** merely because the build machine moved to JDK 27.
 
-## 11. Dùng javac --release để giữ hợp đồng cũ
+## 11. Using `javac --release` to Preserve Older Contracts
 
-Khi build bằng JDK 27 nhưng vẫn hỗ trợ Java 21:
+When building with JDK 27 while still supporting Java 21:
 
 ~~~text
 javac --release 21 -encoding UTF-8 -d out src/Example.java
 ~~~
 
-**--release 21** yêu cầu javac tuân theo bộ cú pháp, class-file target và **public Java SE API tương ứng với release 21**.
+**`--release 21`** instructs `javac` to enforce the syntax rules, class-file target, and **public Java SE APIs corresponding to release 21**.
 
-Chỉ dùng:
+Using only:
 
 ~~~text
 javac -source 21 -target 21 -d out src/Example.java
 ~~~
 
-không cung cấp cùng mức bảo đảm ngăn code vô tình tham chiếu API chỉ có ở JDK build mới.
+does not provide the same guarantee preventing source from accidentally referencing APIs present only in the newer build JDK.
 
-Lưu ý:
+Notes:
 
-- **--release** không được dùng cùng **-source**/**-target** trong một lệnh.
-- Các release được một bản javac hỗ trợ là tập hữu hạn; kiểm tra javac --help của đúng bản JDK.
-- Thư viện bên ngoài vẫn phải cung cấp bytecode và API tương thích với runtime cũ.
-- Build thành công không thay thế test thực tế trên JDK 21 nếu còn cam kết hỗ trợ bản đó.
+- **`--release`** cannot be combined with **`-source`/`-target`** in the same invocation.
+- The releases supported by a `javac` binary are finite; check `javac --help` on the exact JDK.
+- External libraries must still provide bytecode and APIs compatible with the older runtime.
+- A successful build does not replace real testing on JDK 21 if support for that release is still promised.
 
-**Không phải mọi plugin, annotation processor hoặc generated source đều tự tuân theo --release.** Kiểm tra sản phẩm build cuối cùng.
+**Not every plugin, annotation processor, or generated source automatically respects `--release`.** Inspect the final build outputs.
 
-## 12. Class-file version: tại sao runtime cũ từ chối binary mới?
+## 12. Class-File Version: Why Do Older Runtimes Reject New Binaries?
 
-| Java release | Major version thông thường |
+| Java release | Typical Major Version |
 |---|---:|
 | 8 | 52 |
 | 11 | 55 |
@@ -293,44 +293,44 @@ Lưu ý:
 | 26 | 70 |
 | **27** | **71** |
 
-Một class thông thường compile hướng Java 27 có **major version 71**. JVM Java 21 không nạp được class file ở version này.
+A regular class compiled targeting Java 27 has **major version 71**. A Java 21 JVM cannot load class files at this version.
 
-Lỗi hay gặp:
+Common error:
 
 ~~~text
 java.lang.UnsupportedClassVersionError
 ~~~
 
-Kiểm tra class:
+Inspect a class:
 
 ~~~text
 javap -verbose -classpath build/classes com.example.Main
 ~~~
 
-Xem dòng **major version**. Với JAR nhiều bản (multi-release JAR), cần xét các lớp theo phiên bản runtime phù hợp.
+Check the **major version** line. For multi-release JARs, inspect classes per target runtime version.
 
-**Tên file JAR hoặc thông số toolchain không phải bằng chứng chắc chắn** rằng mọi class bên trong đều đúng baseline; kiểm tra artifact thực tế khi cần.
+**JAR filenames or toolchain settings are not conclusive proof** that every class inside matches the baseline; inspect actual artifacts when necessary.
 
-## 13. Ma trận build và runtime cần kiểm tra
+## 13. Build and Runtime Matrix to Verify
 
-Giả sử baseline là Java 21, một ma trận hợp lý:
+Assuming a Java 21 baseline, a reasonable matrix is:
 
-| Trường hợp | Artifact | Runtime | Mục tiêu |
+| Case | Artifact | Runtime | Purpose |
 |---|---|---|---|
-| Baseline hiện tại | Build cho 21 | JDK 21 | So sánh chức năng và hiệu năng |
-| Runtime migration | Binary cũ cho 21 | JDK 27 | Đánh giá runtime/dependency |
-| Toolchain mới, API cũ | JDK 27 --release 21 | JDK 21 | Giữ cam kết hỗ trợ cũ |
-| Toolchain mới, runtime mới | JDK 27 --release 21 | JDK 27 | Kiểm tra cross-build |
-| Nâng minimum Java | JDK 27 --release 27 | JDK 27 | Chủ động sử dụng Java 27 |
-| Preview riêng | JDK 27 có --enable-preview | JDK 27 có --enable-preview | Chỉ thử tính năng preview |
+| Current baseline | Built for 21 | JDK 21 | Compare functionality and performance |
+| Runtime migration | Old binary for 21 | JDK 27 | Evaluate runtime/dependency compatibility |
+| New toolchain, old API | JDK 27 `--release 21` | JDK 21 | Preserve legacy support commitment |
+| New toolchain, new runtime | JDK 27 `--release 21` | JDK 27 | Verify cross-build |
+| Raise minimum Java | JDK 27 `--release 27` | JDK 27 | Actively target Java 27 |
+| Separate preview | JDK 27 with `--enable-preview` | JDK 27 with `--enable-preview` | Experiment with preview features only |
 
-Ma trận này không bắt buộc cho tất cả dự án. Một ứng dụng backend chỉ chạy runtime 27 có thể không cần tiếp tục test trên Java 21 sau khi đã quyết định bỏ baseline đó. Nhưng **một thư viện còn hỗ trợ Java 21 phải giữ kiểm thử trên Java 21 thật**.
+Not every project needs all rows. A backend service running solely on runtime 27 may drop Java 21 testing once it commits to retiring that baseline. However, **a library still supporting Java 21 must retain real Java 21 testing**.
 
-Thêm các biến số khi cần: Windows/Linux, x64/ARM64, container CPU quota, database driver, TLS peer và bản update JDK chính xác.
+Add variables as needed: Windows/Linux, x64/ARM64, container CPU quotas, database drivers, TLS peers, and exact JDK update builds.
 
-## 14. Maven: compiler release khác JDK chạy Maven
+## 14. Maven: Compiler Release Differs from the JDK Running Maven
 
-Ví dụ vẫn hỗ trợ Java 21:
+Example while still supporting Java 21:
 
 ~~~xml
 <properties>
@@ -338,19 +338,19 @@ Ví dụ vẫn hỗ trợ Java 21:
 </properties>
 ~~~
 
-Mức release không nhất thiết phải trùng với JDK đang dùng để build. Nếu nhóm muốn chuyển minimum Java lên 27, có thể cập nhật thành **27**, nhưng đó là một thay đổi API/binary support cần được công bố.
+The release level need not match the JDK executing the build. If the team decides to raise minimum Java to 27, it can update to **27**, though that is a public API/binary support change that must be communicated.
 
-Khi nâng công cụ, kiểm tra:
+When upgrading tooling, verify:
 
-- **Maven** chạy được trên JDK 27.
-- **Maven Compiler Plugin** và toolchains chọn đúng javac.
-- **Surefire/Failsafe** chạy tests bằng JDK cần kiểm chứng.
-- **Shade/assembly** và những plugin thay đổi class files.
-- **Annotation processors**, code generator và generated sources.
-- **Javadoc, code coverage, static analysis** và các plugin dùng javac/bytecode API.
-- Maven Wrapper, CI images và JAVA_HOME.
+- **Maven** itself runs cleanly on JDK 27.
+- **Maven Compiler Plugin** and toolchains select the intended `javac`.
+- **Surefire/Failsafe** run tests on the JDK under verification.
+- **Shade/assembly** and plugins that rewrite class files.
+- **Annotation processors**, code generators, and generated sources.
+- **Javadoc, code coverage, static analysis**, and plugins using `javac`/bytecode APIs.
+- Maven Wrapper, CI images, and `JAVA_HOME`.
 
-Lệnh cơ bản:
+Basic commands:
 
 ~~~text
 mvn -version
@@ -358,13 +358,13 @@ java -version
 javac -version
 ~~~
 
-Kết quả giúp xác định môi trường nhưng không tự khẳng định mọi plugin đã hỗ trợ runtime 27.
+The output identifies the environment, though it does not prove every plugin supports runtime 27.
 
-**Không chọn bừa một phiên bản Maven/plugin chỉ vì tên trông mới.** Chọn phiên bản đã được xác nhận hỗ trợ JDK và dự án, sau đó khóa version để build tái lập được.
+**Do not pick a Maven or plugin version arbitrarily just because its name looks new.** Choose a version verified to support both the JDK and your project, then pin versions for reproducible builds.
 
-## 15. Gradle: toolchain và options.release
+## 15. Gradle: Toolchain and `options.release`
 
-Ví dụ **build.gradle (Groovy DSL)**:
+Example **`build.gradle` (Groovy DSL)**:
 
 ~~~groovy
 java {
@@ -378,147 +378,147 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Toolchain cung cấp **JDK 27** để compile.
-- Artifact vẫn nhắm tới Java SE **21**.
-- Nếu nâng baseline lên 27, cần thay **options.release = 27**, kiểm thử và công bố minimum runtime mới.
+- Toolchain selects **JDK 27** for compilation.
+- The artifact still targets Java SE **21**.
+- To raise the baseline to 27, change **`options.release = 27`**, run tests, and announce the new minimum runtime.
 
-Kiểm tra Gradle Wrapper:
+Check Gradle Wrapper:
 
 ~~~text
 ./gradlew --version
 ./gradlew clean test
 ~~~
 
-Trên Windows có thể dùng **gradlew.bat**.
+On Windows, **`gradlew.bat`** can be used.
 
-**Gradle chạy trên JDK 27** và **Gradle dùng JDK 27 làm toolchain** là hai điều kiện khác nhau theo khả năng của phiên bản Gradle. Với dự án có Kotlin/Groovy/plugins phức tạp, kiểm tra release notes của cả plugin và ngôn ngữ.
+**Gradle running on JDK 27** and **Gradle using JDK 27 as a toolchain** are distinct requirements depending on Gradle version capabilities. For projects with Kotlin/Groovy/complex plugins, inspect release notes for both plugins and languages.
 
-Dùng Wrapper và build images được kiểm soát, tránh máy local/CI vô tình chạy các version công cụ khác nhau.
+Use the Wrapper and controlled build images so local machines and CI do not inadvertently run different tool versions.
 
-## 16. Dependency và transitive dependency thường gây rủi ro
+## 16. Dependencies and Transitive Dependencies That Commonly Pose Risks
 
-Một ứng dụng có thể không trực tiếp gọi API nội bộ JDK nhưng thư viện vẫn dùng:
+An application might not directly call internal JDK APIs, yet its libraries still do:
 
-- ORM/JPA, serializer, reflection và proxy.
-- Framework server, dependency injection.
+- ORM/JPA, serializers, reflection, and proxies.
+- Server frameworks, dependency injection.
 - HTTP clients, JDBC/database drivers, TLS providers.
 - Logging/metrics/tracing, APM agents.
 - Bytecode libraries, code instrumentation.
 - JNI/native libraries.
 - Test runners, mocking, assertion frameworks.
-- Annotation processors và build plugins.
+- Annotation processors and build plugins.
 
-Lập danh sách đánh giá:
+Build an assessment checklist:
 
-| Thành phần | Điều cần xác minh | Bằng chứng |
+| Component | What to Verify | Evidence |
 |---|---|---|
-| Framework | Bản hỗ trợ JDK 27, không dùng nội bộ bị chặn | Vendor docs và integration test |
-| ORM/serializer | Final-field mutation, proxy, reflective access | Test entities, round-trip |
-| JDBC driver | TLS, metadata, DB compatibility | Integration test |
-| Bytecode tool | Hỗ trợ class-file major 71 | Compatibility release notes |
-| APM/agent | JVM internals, tracing và JFR | Staging test |
-| Native library | ABI/OS/CPU và quyền native access | Smoke test từng environment |
-| Build plugin | Compiler/tooling integration | CI build sạch |
+| Framework | Release supporting JDK 27, no blocked internals | Vendor docs and integration tests |
+| ORM/serializer | Final-field mutation, proxies, reflective access | Test entities, round-trips |
+| JDBC driver | TLS, metadata, DB compatibility | Integration tests |
+| Bytecode tool | Supports class-file major 71 | Compatibility release notes |
+| APM/agent | JVM internals, tracing, and JFR | Staging tests |
+| Native library | ABI/OS/CPU and native access rights | Smoke tests per environment |
+| Build plugin | Compiler/tooling integration | Clean CI build |
 
-Không bỏ qua **transitive dependencies**. Một framework đã được nâng có thể vẫn kéo một thư viện parser/agent cũ không hiểu Java 27.
+Do not overlook **transitive dependencies**. An upgraded framework may still pull in an older parser or agent that does not understand Java 27.
 
-**Không bịa phiên bản thư viện “được hỗ trợ” nếu chưa xác minh compatibility matrix**. Với dependency không còn được bảo trì, lập kế hoạch thay thế thay vì che warning vô hạn.
+**Do not fabricate "supported" library versions without verifying compatibility matrices.** For unmaintained dependencies, plan replacements rather than suppressing warnings indefinitely.
 
-## 17. Dùng jdeps phát hiện JDK internals
+## 17. Using `jdeps` to Detect JDK Internals
 
-**jdeps** là công cụ của JDK phân tích phụ thuộc module/package/class.
+**`jdeps`** is the JDK tool for analyzing module/package/class dependencies.
 
-Ví dụ với JAR:
+Example with a JAR:
 
 ~~~text
 jdeps --summary app.jar
 jdeps --jdk-internals app.jar
 ~~~
 
-Nếu cần dependency classpath:
+If dependency classpath entries are required:
 
 ~~~text
 jdeps --jdk-internals --class-path "lib/*" app.jar
 ~~~
 
-Với multi-release JAR:
+For multi-release JARs:
 
 ~~~text
 jdeps --multi-release 27 --jdk-internals --class-path "lib/*" app.jar
 ~~~
 
-**--jdk-internals** tìm tham chiếu tĩnh tới JDK internal APIs. Nó hữu ích khi baseline cũ dùng **sun.misc.Unsafe** hoặc những class không nằm trong hợp đồng public Java SE.
+**`--jdk-internals`** finds static references to internal JDK APIs. It is especially helpful when an older baseline uses **`sun.misc.Unsafe`** or classes outside the public Java SE contract.
 
-Hướng thay thế tùy nhu cầu:
+Replacement directions depending on need:
 
-- **java.util.Base64** thay Base64 encoder nội bộ.
-- **VarHandle** cho thao tác atomic/memory ordering ở mức biến.
-- **Foreign Function & Memory API** cho native/off-heap memory hiện đại.
-- API công khai khác hoặc library được duy trì.
+- **`java.util.Base64`** instead of internal Base64 encoders.
+- **`VarHandle`** for atomic/memory-ordering variable operations.
+- **Foreign Function & Memory API** for modern native/off-heap memory.
+- Other public APIs or actively maintained libraries.
 
-**jdeps không nhìn thấy mọi đường reflection, ServiceLoader, native lookup hoặc class name tạo động.** Không kết luận hệ thống sạch chỉ vì tool không hiển thị phụ thuộc nội bộ.
+**`jdeps` cannot see all reflection, `ServiceLoader`, native lookups, or dynamically constructed class names.** Do not conclude a system is clean solely because the tool prints no internal dependencies.
 
-## 18. Dùng jdeprscan cho API deprecated
+## 18. Using `jdeprscan` for Deprecated APIs
 
-**jdeprscan** tìm những lời gọi tới API Java SE đã deprecated trong class/JAR:
+**`jdeprscan`** scans classes/JARs for calls to deprecated Java SE APIs:
 
 ~~~text
 jdeprscan app.jar
 jdeprscan --for-removal app.jar
 ~~~
 
-Nếu có dependency ngoài cần giải quyết type:
+If external dependencies are needed to resolve types:
 
 ~~~text
 jdeprscan --class-path "lib/*" app.jar
 ~~~
 
-Phân biệt:
+Distinguish:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| **Deprecated** | Vẫn có thể tồn tại, nhưng không nên tiếp tục dựa vào lâu dài |
-| **Deprecated for removal** | Có kế hoạch loại trong tương lai, cần ưu tiên migration |
-| **Removed** | Có thể gây lỗi compile/link/runtime ở release đã bỏ API |
+| **Deprecated** | May still exist, though not recommended for long-term reliance |
+| **Deprecated for removal** | Scheduled for future removal; prioritize migration |
+| **Removed** | Can cause compile/link/runtime errors in releases that dropped the API |
 
-**jdeprscan không thay thế dependency scanner của bên thứ ba**: phạm vi chính là những API deprecated thuộc Java SE.
+**`jdeprscan` does not replace third-party dependency scanners**: its primary scope is deprecated Java SE APIs.
 
-Khi công cụ báo không tìm được class, sửa classpath trước khi đánh giá kết quả. Không coi thiếu dữ liệu là bằng chứng không có lỗi.
+When the tool reports missing classes, fix the classpath before evaluating results. Do not treat incomplete data as proof of zero errors.
 
-## 19. Strong encapsulation, modules và deep reflection
+## 19. Strong Encapsulation, Modules, and Deep Reflection
 
-Một ứng dụng nguồn cũ có thể truy cập class hoặc field nội bộ JVM bằng reflection. Từ Java 9, module system và quá trình strong encapsulation của JDK làm những cách này ngày càng không phù hợp.
+An older codebase may access internal JVM classes or fields via reflection. Since Java 9, the module system and the JDK's strong encapsulation make these patterns increasingly unsuitable.
 
-Một lỗi thường gặp:
+A common error:
 
 ~~~text
 java.lang.reflect.InaccessibleObjectException
 ~~~
 
-Cách xử lý theo thứ tự ưu tiên:
+Remediation order of priority:
 
-1. Xác định thư viện và stack trace gây reflection.
-2. Nâng thư viện lên bản tương thích với runtime.
-3. Dùng API public hoặc extension point được hỗ trợ.
-4. Nếu thật sự không thể thay ngay, cân nhắc **--add-opens** hay **--add-exports** trong phạm vi hẹp, có lý do và thời hạn loại bỏ.
-5. Kiểm tra lại trên runtime 27 và trong CI.
+1. Identify the library and stack trace triggering reflection.
+2. Upgrade the library to a release compatible with the target runtime.
+3. Use public APIs or supported extension points.
+4. If genuinely unable to replace immediately, consider **`--add-opens`** or **`--add-exports`** narrowly scoped, with documented justification and a removal deadline.
+5. Re-verify on runtime 27 and in CI.
 
-**Không khuyến nghị thiết kế mới dựa vào access nội bộ JDK**, ngay cả khi có flag tạm thời cho phép.
+**New designs must not rely on internal JDK access**, even when temporary flags allow it.
 
-### Không nhầm exports và opens
+### Do Not Confuse `exports` and `opens`
 
-- **exports** quyết định khả năng truy cập public types qua module boundary theo hợp đồng JPMS.
-- **opens** liên quan quyền deep reflection vào package.
+- **`exports`** controls compile-time/runtime access to public types across module boundaries per the JPMS contract.
+- **`opens`** grants deep reflective access into a package.
 
-Chọn đúng cách và không mở rộng không cần thiết.
+Choose the right mechanism and avoid over-exposing packages.
 
-## 20. Final-field mutation warnings từ JDK 26 vẫn cần xử lý ở 27
+## 20. Final-Field Mutation Warnings from JDK 26 Still Require Attention in 27
 
-Khi nâng từ Java 21/25 lên 27, cần lưu ý thay đổi ở **bản trung gian JDK 26**: JVM cảnh báo các thao tác **deep reflection thay đổi final instance fields**.
+When upgrading from Java 21/25 to 27, account for the change introduced in **intermediate release JDK 26**: the JVM warns when **deep reflection mutates final instance fields**.
 
-Ví dụ về hành vi cần điều tra:
+Example of behavior requiring investigation:
 
 ~~~java
 import java.lang.reflect.Field;
@@ -529,137 +529,137 @@ final class Config {
 
 Field field = Config.class.getDeclaredField("retries");
 field.setAccessible(true);
-// Code cố gán vào final instance field qua reflection.
+// Code attempts to assign to a final instance field via reflection.
 ~~~
 
-Đoạn trên minh họa rủi ro, **không phải cách chỉnh cấu hình được khuyên dùng**.
+The snippet above illustrates the risk, **not a recommended configuration pattern**.
 
-Để phát hiện trong môi trường kiểm thử:
+To detect this in test environments:
 
 ~~~text
 java --illegal-final-field-mutation=debug -jar app.jar
 ~~~
 
-Có thể kiểm thử tính sẵn sàng cho hạn chế trong tương lai:
+You can test readiness for future restrictions with:
 
 ~~~text
 java --illegal-final-field-mutation=deny -jar app.jar
 ~~~
 
-**--enable-final-field-mutation** có thể được sử dụng có phạm vi khi chưa thể sửa thư viện, nhưng giải pháp dài hạn vẫn là **nâng cấp/thay thế thư viện gây deep reflection**.
+**`--enable-final-field-mutation`** can be used in a narrow scope when a library cannot yet be modified, though the long-term fix remains **upgrading or replacing the library performing deep reflection**.
 
-Không ghi rằng final-field mutation warning là tính năng lần đầu xuất hiện trong 27: nó đã bắt đầu ở **JDK 26**. Java 27 là một môi trường cần tiếp tục kiểm thử.
+Do not state that final-field mutation warnings first appeared in 27: they began in **JDK 26**. Java 27 is simply an environment where testing must continue.
 
-## 21. Removed features và options của JDK 27
+## 21. Removed Features and Options in JDK 27
 
-Bên cạnh chín JEP, release notes của JDK 27 liệt kê một số removals và thay đổi defaults. Những ví dụ liên quan migration:
+Alongside the nine JEPs, the JDK 27 release notes list several removals and default changes. Migration-relevant examples include:
 
-| Thay đổi ở 27 | Nguy cơ | Kiểm tra |
+| Change in 27 | Risk | Verification |
 |---|---|---|
-| Loại bỏ **-noclassgc**, **-noverify**, **-verifyremote**, **-Xverify:none** | JVM startup thất bại nếu script dùng option đã bỏ | Audit startup flags |
-| Loại bỏ **ThreadPoolExecutor.finalize()** | Code/lib lệ thuộc lifecycle cũ | Quản lý ExecutorService bằng shutdown/close rõ |
-| Loại bỏ launch mechanism **VFORK** trên Linux | Process launcher tùy biến có thể bị ảnh hưởng | ProcessBuilder/OS tests |
-| Loại bỏ system property **java.locale.useOldISOCodes** | Hành vi locale/mapping không còn như cấu hình cũ | Locale tests và loại property cũ |
-| Một số **JNDI LDAP standard environment properties** không còn được đặt mặc định | LDAP integration có thể thay hành vi | Đặt cấu hình tường minh/test |
-| Loại bỏ **JVM Compiler Interface (JVMCI)** | Compiler/tooling dùng giao diện này có thể gặp lỗi | Kiểm tra vendor/runtime và dependency |
-| Loại bỏ các translation resources lỗi thời | Hiển thị i18n dùng resource cũ có thể đổi | So sánh golden outputs |
+| Removal of **`-noclassgc`**, **`-noverify`**, **`-verifyremote`**, **`-Xverify:none`** | JVM startup fails if scripts pass removed options | Audit startup flags |
+| Removal of **`ThreadPoolExecutor.finalize()`** | Code/libs relying on old lifecycle | Manage `ExecutorService` with explicit shutdown/close |
+| Removal of **`VFORK`** launch mechanism on Linux | Custom process launchers may be impacted | `ProcessBuilder`/OS tests |
+| Removal of **`java.locale.useOldISOCodes`** system property | Locale/mapping behavior no longer matches old flag | Locale tests and remove old property |
+| Certain **JNDI LDAP standard environment properties** no longer set by default | LDAP integration may behave differently | Set configuration explicitly and test |
+| Removal of **JVM Compiler Interface (JVMCI)** | Compilers/tooling using this interface may fail | Check vendor/runtime and dependencies |
+| Removal of obsolete translation resources | i18n displays using legacy resources may change | Compare golden outputs |
 
-**Đây không phải danh sách mọi thay đổi.** Nếu nguồn là Java 17/21, phải xem thêm removals từ các release trước đó. Release notes của bản update JDK cụ thể còn có thể bổ sung bug fix và thay đổi bảo mật quan trọng.
+**This is not an exhaustive list of all changes.** If starting from Java 17/21, also review removals from intervening releases. Specific JDK update release notes may also include important bug fixes and security changes.
 
-Không dùng flag legacy khác để “vá” startup mà chưa hiểu ý nghĩa; ưu tiên bỏ cấu hình không còn hợp lệ và kiểm thử lại.
+Do not patch startup failures with another legacy flag without understanding what it does; prefer removing invalid configuration and re-testing.
 
-## 22. G1 mặc định trong mọi môi trường: JEP 523
+## 22. Default G1 in All Environments: JEP 523
 
-JDK 27 chọn **Garbage-First (G1) GC** làm default trong mọi môi trường thuộc phạm vi tính năng, thay vì một số môi trường tài nguyên hạn chế trước đó được chọn Serial GC.
+JDK 27 selects **Garbage-First (G1) GC** as the default across all applicable environments, replacing Serial GC previously chosen on certain resource-constrained environments.
 
-So sánh trước/sau trên cùng workload:
+Compare before and after on the same workload:
 
-- GC pause distribution và p95/p99 latency.
-- Successful throughput, CPU utilization và CPU throttling.
-- Heap used/committed, allocation rate, native RSS.
-- Memory footprint trong container ít RAM.
-- Hành vi khi tải tăng đột biến và trong soak test.
+- GC pause distribution and p95/p99 latency.
+- Successful throughput, CPU utilization, and CPU throttling.
+- Heap used/committed, allocation rate, and native RSS.
+- Memory footprint in low-RAM containers.
+- Behavior during traffic spikes and soak tests.
 
-Ví dụ bật GC log khi chẩn đoán:
+Example enabling GC logs during diagnostics:
 
 ~~~text
 java -Xlog:gc* -jar app.jar
 ~~~
 
-**Nếu ứng dụng đã cấu hình collector tường minh**, default GC mới không nhất thiết thay đổi collector đang chạy. Phải kiểm chứng GC thực tế.
+**If an application already configures a collector explicitly**, the new default GC may not change the active collector. Verify the actual GC in use.
 
-Không chọn GC chỉ theo cảm tính: cùng một collector có thể khác hiệu quả giữa dịch vụ CPU-bound, bộ nhớ nhỏ, nhiều object ngắn hạn hoặc workload nhạy cảm tail latency.
+Do not choose a GC by intuition alone: effectiveness varies across CPU-bound services, small-memory footprints, high short-lived object allocation, or tail-latency-sensitive workloads.
 
-## 23. Compact Object Headers mặc định: JEP 534
+## 23. Compact Object Headers by Default: JEP 534
 
-JDK 27 bật **Compact Object Headers** theo mặc định trong HotSpot ở những nền tảng được hỗ trợ. Trong cấu hình 64-bit phù hợp, bố cục object header có thể giảm từ kích thước thường gặp 96 bit xuống 64 bit theo JEP.
+JDK 27 enables **Compact Object Headers** by default in HotSpot on supported platforms. In qualifying 64-bit configurations, object header layout can shrink from the common 96 bits down to 64 bits per the JEP.
 
-Kết quả có thể ảnh hưởng:
+Outcomes may affect:
 
-- Heap footprint và mật độ object.
+- Heap footprint and object density.
 - Cache locality.
-- Allocation và GC behavior.
-- Latency/throughput của workload nhiều object nhỏ.
-- Một số agent/profiler hoặc native tooling phụ thuộc JVM internals.
+- Allocation and GC behavior.
+- Latency/throughput for workloads with many small objects.
+- Certain agents, profilers, or native tools dependent on JVM internals.
 
-**Không hứa mọi ứng dụng tiết kiệm một tỷ lệ RAM cố định.** Kết quả phụ thuộc object layout, alignment và dữ liệu thực.
+**Do not promise a fixed RAM savings percentage for every application.** Results depend on object layout, alignment, and real data.
 
-Cách đánh giá:
+How to evaluate:
 
-1. Đo baseline runtime cũ cùng mức tải.
-2. Đo JDK 27 với cấu hình mặc định.
-3. Quan sát heap/GC/CPU/RSS.
-4. Kiểm tra các native agents hoặc tools chuyên sâu.
-5. Chỉ thay đổi cấu hình khi có bằng chứng.
+1. Measure the old runtime baseline under identical load.
+2. Measure JDK 27 with default settings.
+3. Observe heap/GC/CPU/RSS.
+4. Check native agents or specialized low-level tools.
+5. Change configuration only with supporting evidence.
 
-Đây là thay đổi HotSpot runtime; không cần viết lại từng class Java để nhận được bố cục mới.
+This is a HotSpot runtime change; individual Java classes do not need to be rewritten to use the new layout.
 
-## 24. Hybrid post-quantum TLS 1.3: JEP 527
+## 24. Hybrid Post-Quantum TLS 1.3: JEP 527
 
-JDK 27 bổ sung **hybrid key exchange** cho TLS 1.3, kết hợp thuật toán truyền thống và cơ chế kháng lượng tử. Các ứng dụng sử dụng **javax.net.ssl/JSSE** có thể nhận lợi ích từ hỗ trợ này khi các bên thực sự thương lượng được thuật toán phù hợp.
+JDK 27 adds **hybrid key exchange** for TLS 1.3, combining traditional algorithms with post-quantum mechanisms. Applications using **`javax.net.ssl`/JSSE** can benefit when peers negotiate compatible algorithms.
 
-Kiểm tra:
+Verify:
 
-- TLS handshake với đúng upstream/downstream production.
-- Proxy, load balancer, gateway, network appliance hỗ trợ.
-- Certificate, truststore, keystore và security providers.
-- TLS policy/compliance và lựa chọn cipher/key exchange.
-- Handshake latency, CPU và kích thước trao đổi.
-- Client hoặc server cũ không chấp nhận một số cấu hình.
+- TLS handshakes with actual production upstreams and downstreams.
+- Support across proxies, load balancers, gateways, and network appliances.
+- Certificates, truststores, keystores, and security providers.
+- TLS policy/compliance and cipher/key-exchange selection.
+- Handshake latency, CPU, and exchange message sizes.
+- Older clients or servers rejecting certain configurations.
 
-**Không suy rằng mọi kết nối JDK 27 tự động dùng post-quantum hybrid**. Kết quả phụ thuộc hai đầu giao tiếp và chính sách cấu hình.
+**Do not assume every JDK 27 connection automatically uses post-quantum hybrid.** Outcomes depend on both endpoints and configuration policies.
 
-Nếu thư viện dùng OpenSSL/native TLS stack riêng, phải kiểm thử cơ chế đó độc lập thay vì suy ra mọi hành vi từ JSSE.
+If a library uses its own OpenSSL/native TLS stack, test that stack independently rather than inferring behavior from JSSE.
 
 ## 25. JFR In-Process Data Redaction: JEP 536
 
-JDK 27 bổ sung redaction cho **một số dữ liệu nhạy cảm** ngay trong quá trình tạo JFR recordings. Theo release notes, JFR có chính sách mặc định xử lý **command-line arguments** và các giá trị khởi tạo của **environment variables/system properties**.
+JDK 27 adds redaction for **certain sensitive data** directly while producing JFR recordings. Per release notes, JFR applies a default policy handling **command-line arguments** and initial values of **environment variables/system properties**.
 
-Đối với hệ thống theo dõi hiệu năng:
+For performance monitoring systems:
 
-- Xem recording có che các trường đúng kỳ vọng không.
-- Sửa parser/dashboard phụ thuộc vào giá trị bị che.
-- Kiểm tra quyền truy cập recording, retention và nơi xuất dữ liệu.
-- Không đặt credentials trong logs/JFR custom events mà không có kiểm soát.
-- Không tắt redaction chỉ để sửa một dashboard mà bỏ qua an toàn dữ liệu.
+- Verify whether recordings mask fields as expected.
+- Update parsers/dashboards that depended on redacted values.
+- Review recording access permissions, retention, and export destinations.
+- Never place credentials in logs or custom JFR events without controls.
+- Do not disable redaction just to fix a dashboard at the expense of data security.
 
-**JFR redaction không chứng minh tất cả secret trong mọi custom event đã được loại bỏ.** Ứng dụng vẫn phải quản lý dữ liệu nhạy cảm trong logging/observability.
+**JFR redaction does not guarantee all secrets in every custom event are removed.** Applications must still manage sensitive data in logging and observability.
 
-## 26. Locale, timezone và định dạng dữ liệu
+## 26. Locale, Timezone, and Data Formatting
 
-Khi nâng qua nhiều release, dữ liệu **CLDR, timezone/tzdata, currency symbol, date/time format** và những lựa chọn i18n có thể thay đổi dù source API vẫn giống nhau.
+When skipping across multiple releases, **CLDR data, timezone/tzdata, currency symbols, date/time formats**, and i18n defaults may change even when the source API remains identical.
 
-Test những trường hợp:
+Test the following cases:
 
-- **DateTimeFormatter** theo locale và zone cụ thể.
-- Các mốc daylight saving time và timezone lịch sử.
-- Currency/display names và phân tách số.
-- **Collator** hoặc sắp xếp chuỗi theo locale.
-- Input/outputs phụ thuộc default locale/timezone.
-- Property cũ **java.locale.useOldISOCodes** không còn áp dụng trong JDK 27.
-- Snapshot tests chứa chuỗi format theo máy.
+- **`DateTimeFormatter`** with explicit locales and zones.
+- Daylight saving time transitions and historical timezones.
+- Currency/display names and number grouping/decimal separators.
+- **`Collator`** or locale-sensitive string sorting.
+- Inputs/outputs relying on default locale/timezone.
+- The legacy **`java.locale.useOldISOCodes`** property no longer applies in JDK 27.
+- Snapshot tests containing machine-formatted strings.
 
-Ví dụ nên dùng timestamp máy-máy theo chuẩn tường minh:
+Example using an explicit machine-to-machine timestamp standard:
 
 ~~~java
 import java.time.Instant;
@@ -668,57 +668,57 @@ import java.time.format.DateTimeFormatter;
 String stored = DateTimeFormatter.ISO_INSTANT.format(Instant.now());
 ~~~
 
-Đối với hiển thị cho người dùng, xác định **Locale** và **ZoneId** theo yêu cầu, không phụ thuộc vào default của host nếu không có hợp đồng rõ.
+For user-facing display, specify **`Locale`** and **`ZoneId`** explicitly per requirements, rather than relying on host defaults without a clear contract.
 
-Đừng lưu định dạng chỉ dành cho con người làm wire protocol khi cần độ ổn định qua nhiều phiên bản.
+Do not persist human-oriented display formats as wire protocols when stability across versions is required.
 
-## 27. JNI, FFM, JVM agents và bytecode instrumentation
+## 27. JNI, FFM, JVM Agents, and Bytecode Instrumentation
 
-Ứng dụng gọi native code hoặc dùng công cụ phân tích JVM cần kiểm tra các lớp tương thích riêng:
+Applications invoking native code or JVM instrumentation tools must inspect dedicated compatibility layers:
 
-| Thành phần | Rủi ro | Bằng chứng cần có |
+| Component | Risk | Required Evidence |
 |---|---|---|
-| **JNI** | Native ABI, OS/CPU hoặc version library | Smoke/integration test trên target image |
-| **Foreign Function & Memory (FFM)** | Native access policy, layout, pointer lifecycle | Test dùng FFM final API và cấu hình đúng |
-| **APM/profiler agent** | JVM internals, sự kiện hoặc attach behavior khác | Compatibility list và staging test |
-| **Bytecode transformer** | Chưa hiểu class-file major version 71 | Nâng ASM/Byte Buddy/tool tương ứng |
-| **ORM/serializer** | Deep reflection, constructor/final-field restrictions | Round-trip data và diagnostics |
-| **Native TLS provider** | Không dùng JSSE mặc định | TLS integration test riêng |
+| **JNI** | Native ABI, OS/CPU, or library version | Smoke/integration tests on the target image |
+| **Foreign Function & Memory (FFM)** | Native access policy, layouts, pointer lifecycle | Tests using final FFM APIs with proper flags |
+| **APM/profiler agent** | JVM internals, events, or attach behavior differences | Compatibility list and staging tests |
+| **Bytecode transformer** | Lack of support for class-file major version 71 | Upgrade ASM/Byte Buddy/corresponding tools |
+| **ORM/serializer** | Deep reflection, constructor/final-field restrictions | Data round-trips and diagnostics |
+| **Native TLS provider** | Bypassing default JSSE | Separate TLS integration tests |
 
-**FFM API đã final từ Java 22**, vì vậy nó là lựa chọn hiện hành khi cần thao tác native/off-heap. Tuy nhiên, thay JNI bằng FFM trong cùng đợt nâng runtime có thể mở rộng đáng kể phạm vi thay đổi. Nên xem đó là một dự án hiện đại hóa tách biệt, có benchmark và kiểm thử ABI.
+**The FFM API has been final since Java 22**, making it the current choice for native/off-heap operations. However, replacing JNI with FFM during the same runtime upgrade can substantially expand scope. Treat it as a separate modernization project with benchmarks and ABI tests.
 
-**sun.misc.Unsafe** và các cách thao tác bộ nhớ JDK-internal không nên được sử dụng làm API mới. Ưu tiên **VarHandle**, FFM hoặc API Java SE chuẩn theo loại tác vụ.
+**`sun.misc.Unsafe`** and JDK-internal memory manipulation mechanisms should not be used for new APIs. Prefer **`VarHandle`**, FFM, or standard Java SE APIs appropriate to the task.
 
-## 28. Hệ thống nguồn rất cũ: đừng khôi phục cơ chế legacy
+## 28. Very Old Source Systems: Do Not Restore Legacy Mechanisms
 
-Đối với baseline từ Java 8/11/17, một số thành phần có thể **đã bị loại trước JDK 27**:
+For baselines from Java 8/11/17, some components may **already have been removed before JDK 27**:
 
-- Java Security Manager đã bị thay đổi/loại bỏ như một cơ chế sandbox thực dụng trên các release gần đây.
-- Những module Java EE/CORBA từng đi kèm JDK 8 không còn trong Java SE hiện đại.
-- Một số JVM flags, launcher tools và API nội bộ đời cũ không còn tồn tại.
-- Các nguồn locale legacy đã được thay thế bằng dữ liệu CLDR.
-- Một số hành vi reflective access từng hoạt động ở JDK cũ không còn được cho phép mặc định.
-- Một số cơ chế finalization đã bị deprecated for removal và không nên làm nền tảng cho cleanup mới.
+- The Java Security Manager has been disabled/removed as a practical sandbox mechanism in recent releases.
+- Java EE/CORBA modules formerly bundled with JDK 8 are absent in modern Java SE.
+- Certain legacy JVM flags, launcher tools, and internal APIs no longer exist.
+- Legacy locale sources have been replaced by CLDR data.
+- Reflective access patterns permitted in older JDKs are no longer allowed by default.
+- Certain finalization mechanisms have been deprecated for removal and must not anchor new cleanup logic.
 
-**Không khuyến nghị thiết kế mới dựa vào Security Manager, applet, Unsupported JDK internals hoặc finalization.** Với ứng dụng cần sandbox, quản lý tài nguyên, native memory hay security policy, hãy dùng các cơ chế hiện hành được hỗ trợ.
+**New designs must not depend on the Security Manager, applets, unsupported JDK internals, or finalization.** For sandboxing, resource management, native memory, or security policies, use currently supported mechanisms.
 
-Mấu chốt của phép so sánh là xác định **release đầu tiên xuất hiện thay đổi**. Đừng gọi mọi lỗi khi chạy Java 27 là “breaking change của riêng Java 27”.
+The crux of the comparison is identifying **the first release where a change appeared**. Never call every error encountered when running Java 27 a "Java 27-specific breaking change."
 
-## 29. Kiểm tra JVM flags, startup scripts và container
+## 29. Checking JVM Flags, Startup Scripts, and Containers
 
-Nhiều vấn đề xuất hiện trước khi ứng dụng nhận request.
+Many issues occur before the application accepts a single request.
 
-Kiểm kê toàn bộ nơi cấu hình JVM:
+Inventory all places where JVM options are configured:
 
-- **JAVA_TOOL_OPTIONS**, **JDK_JAVA_OPTIONS**, launcher script.
-- Dockerfile, ENTRYPOINT, Kubernetes manifests, Helm, system services.
-- Application server và các file JVM options.
-- **-javaagent** và native agent.
-- GC, logging, memory limit, CPU quota.
-- TLS/truststore và security properties.
+- **`JAVA_TOOL_OPTIONS`**, **`JDK_JAVA_OPTIONS`**, launcher scripts.
+- Dockerfiles, `ENTRYPOINT`, Kubernetes manifests, Helm charts, system services.
+- Application servers and JVM option files.
+- **`-javaagent`** and native agents.
+- GC, logging, memory limits, CPU quotas.
+- TLS/truststores and security properties.
 - Gradle/Maven daemon JVM settings.
 
-Lệnh xác minh môi trường:
+Environment verification commands:
 
 ~~~text
 java -version
@@ -726,64 +726,64 @@ javac -version
 java -XshowSettings:vm -version
 ~~~
 
-Trong môi trường chẩn đoán được phép, có thể xem cấu hình JVM đang chạy bằng:
+In authorized diagnostic environments, inspect the flags of a running JVM with:
 
 ~~~text
 jcmd <PID> VM.flags
 ~~~
 
-Thay **<PID>** bằng process ID thật. Lệnh chẩn đoán có thể yêu cầu quyền thích hợp và output cần được xử lý theo chính sách bảo mật.
+Replace **`<PID>`** with the real process ID. Diagnostic commands may require appropriate privileges, and outputs must be handled according to security policies.
 
-Nếu JVM báo không hiểu một startup option:
+If the JVM rejects a startup option:
 
-1. Tìm nguồn cấu hình thật sự thêm option đó.
-2. Đối chiếu mục removed/deprecated options của đúng release.
-3. Bỏ hoặc thay thế bằng cách đang được hỗ trợ, có mục đích rõ.
-4. Chạy lại smoke test và so sánh metric.
+1. Locate the exact configuration source adding that option.
+2. Cross-check the removed/deprecated options section of the relevant release.
+3. Remove it or replace it with a currently supported option with clear intent.
+4. Re-run smoke tests and compare metrics.
 
-**Không sao chép toàn bộ flags cũ vào JDK 27 mà không đánh giá từng flag.**
+**Do not copy all old flags into JDK 27 without evaluating each flag individually.**
 
-## 30. Kiểm thử behavior: build thành công là chưa đủ
+## 30. Behavioral Testing: A Green Build Is Not Enough
 
-Một chiến lược migration nên gồm:
+A migration strategy should include:
 
-1. **Unit tests**: kết quả và xử lý lỗi.
-2. **Integration tests**: database, HTTP, queues, cache, filesystem.
-3. **Serialization tests**: JSON, XML và binary formats đang dùng.
-4. **Security/TLS tests**: authentication, certificates, truststore, providers.
-5. **Reflection/ORM tests**: mapping, proxy, final-field warnings.
+1. **Unit tests**: outputs and error handling.
+2. **Integration tests**: databases, HTTP, queues, caches, filesystems.
+3. **Serialization tests**: JSON, XML, and binary formats in use.
+4. **Security/TLS tests**: authentication, certificates, truststores, providers.
+5. **Reflection/ORM tests**: mapping, proxies, final-field warnings.
 6. **Concurrency tests**: task cancellation, executor lifecycle, timeouts.
-7. **Internationalization tests**: Locale, ZoneId, DST, currency.
+7. **Internationalization tests**: `Locale`, `ZoneId`, DST, currencies.
 8. **Performance tests**: p95/p99 latency, successful throughput, CPU, heap, GC, RSS.
 9. **Startup/deployment tests**: JVM flags, container probes, resources.
-10. **Rollback tests**: app/config cũ có thể quay lại khi cần.
+10. **Rollback tests**: old app/config can be restored when needed.
 
-Cần giữ dữ liệu và điều kiện chạy **càng giống baseline càng tốt**:
+Keep data and execution conditions **as close to the baseline as possible**:
 
-- Cùng request mix, payload sizes và dữ liệu thử.
-- Cùng topology/instance count, CPU quota, RAM limit.
-- Cùng retry/timeout/rate limit.
-- Cùng cache warm-up và kết nối dependency.
-- Chỉ thay từng nhóm biến số có chủ đích.
+- Same request mix, payload sizes, and test data.
+- Same topology/instance count, CPU quota, and RAM limit.
+- Same retries/timeouts/rate limits.
+- Same cache warm-up and dependency connections.
+- Change only one intentional variable group at a time.
 
-Nếu thay runtime, ORM, framework major version và database schema cùng lúc, khó xác định nguyên nhân khi có sự cố.
+If runtime, ORM, framework major version, and database schema change together, isolating the root cause of an incident becomes difficult.
 
-### Tests nào dễ bỏ sót?
+### Which Tests Are Easily Missed?
 
-- Một vài request thành công nhưng phần đuôi p99 chậm.
-- Công việc nền không kết thúc khi shutdown.
-- Locale test chỉ chạy trên máy của developer.
-- Framework dùng reflection chỉ kích hoạt trong một luồng hiếm.
-- Native agent chưa được load trong test environment.
-- Dependency bị lỗi khi chạy trên kiến trúc ARM64 dù x64 vẫn ổn.
+- Most requests succeed, yet tail p99 slows down.
+- Background work fails to terminate during shutdown.
+- Locale tests run only on developer laptops.
+- Framework reflection triggers only on a rare code path.
+- Native agents are not loaded in the test environment.
+- A dependency fails on ARM64 architecture even though x64 works fine.
 
-Chọn kịch bản theo những đường code và cấu hình **có thực trong production**.
+Select scenarios based on code paths and configurations **that actually exist in production**.
 
-## 31. Ví dụ Java chạy được từ baseline 17 để đo runtime
+## 31. A Java Example Runnable from Baseline 17 to Probe the Runtime
 
-Đoạn ví dụ chỉ sử dụng những API có từ Java 17. Khi chạy trên những runtime khác nhau, nó in thông tin **JVM, GC, heap và CPU count**, giúp xác nhận môi trường thật.
+This example uses only APIs available since Java 17. When executed on different runtimes, it prints **JVM, GC, heap, and CPU count** details to verify the actual environment.
 
-Lưu ví dụ minh họa thành **UpgradeProbe.java**:
+Save the illustrative example as **`UpgradeProbe.java`**:
 
 ~~~java
 import java.lang.management.GarbageCollectorMXBean;
@@ -829,193 +829,193 @@ public final class UpgradeProbe {
 }
 ~~~
 
-Biên dịch bằng JDK 27 nhưng giữ mức Java 17:
+Compile with JDK 27 while keeping the Java 17 level:
 
 ~~~text
 javac --release 17 -encoding UTF-8 -d out UpgradeProbe.java
 ~~~
 
-Chạy cùng artifact trên runtime baseline và runtime 27:
+Run the exact same artifact on both the baseline runtime and runtime 27:
 
 ~~~text
 java -cp out UpgradeProbe
 ~~~
 
-Output phụ thuộc môi trường và thời điểm chạy, **không nên hardcode một giá trị heap/CPU làm kết quả đúng**. Khi chạy trên JDK 27, **javaFeature** thường là 27; danh sách collectors còn phụ thuộc cấu hình collector thật.
+Output depends on the environment and execution time; **do not hardcode heap/CPU values as expected constants**. On JDK 27, **`javaFeature`** is typically 27; the list of collectors depends on actual GC configuration.
 
-### Ví dụ giúp được gì?
+### What Does This Example Help With?
 
-- Xác định đang dùng JVM nào.
-- Quan sát một số đặc điểm baseline và runtime đích.
-- Ghi nhận collector và memory hints để so sánh.
+- Confirming which JVM is executing.
+- Observing baseline vs. target runtime characteristics.
+- Recording collector and memory hints for comparison.
 
-### Ví dụ không chứng minh điều gì?
+### What Does This Example NOT Prove?
 
-- Không biết mọi dependency đều tương thích.
-- Không đo end-to-end latency hoặc TLS.
-- Không kiểm tra mọi reflection path hoặc JNI library.
-- Không xác định mọi class file bên trong application artifact.
-- Không thay thế full integration/performance tests.
+- Does not prove all dependencies are compatible.
+- Does not measure end-to-end latency or TLS.
+- Does not exercise every reflection path or JNI library.
+- Does not inspect all class files inside an application artifact.
+- Does not replace full integration/performance tests.
 
-Hãy xem đây là **runtime probe**, không phải công cụ tự động chứng nhận migration.
+Treat this as a **runtime probe**, not an automated migration certification tool.
 
-## 32. Quy trình thực tế: từ Java 21 lên Java 27
+## 32. Practical Workflow: From Java 21 to Java 27
 
-Giả sử ứng dụng production đang ở Java 21 và vẫn muốn giữ Java 21 là mức tối thiểu trong giai đoạn đầu.
+Suppose a production application is on Java 21 and wants to retain Java 21 as its minimum during the initial phase.
 
-### Bước 1 — Chụp baseline
+### Step 1 — Capture the Baseline
 
-Ghi nhận:
+Record:
 
 ~~~text
 java -version
 mvn -version
 ~~~
 
-Thu thập build config, test reports, dependency tree, GC/latency/throughput baseline và cấu hình container.
+Collect build configs, test reports, dependency trees, GC/latency/throughput baselines, and container configurations.
 
-### Bước 2 — Chạy binary cũ trên runtime 27
+### Step 2 — Run the Old Binary on Runtime 27
 
-Dùng artifact hiện tại:
+Use the existing artifact:
 
 ~~~text
 java -jar app.jar
 ~~~
 
-Chạy trên staging với runtime 27; theo dõi startup warnings, flags, reflection, TLS, database/driver, output và hiệu năng.
+Run on staging with runtime 27; monitor startup warnings, flags, reflection, TLS, database/driver behavior, outputs, and performance.
 
-### Bước 3 — Kiểm kê rủi ro tĩnh
+### Step 3 — Inventory Static Risks
 
 ~~~text
 jdeps --jdk-internals app.jar
 jdeprscan --for-removal app.jar
 ~~~
 
-Nếu tool báo thiếu type, cung cấp classpath/module path phù hợp. Đừng xem kết quả tĩnh là đầy đủ cho reflection động.
+If the tools report missing types, supply the proper classpath/module path. Do not treat static output as sufficient for dynamic reflection.
 
-### Bước 4 — Build bằng JDK 27, giữ API baseline 21
+### Step 4 — Build with JDK 27, Keeping API Baseline 21
 
 ~~~text
 javac --release 21 -d out src/Example.java
 ~~~
 
-Lệnh minh họa. Dự án thật nên dùng đúng compiler plugin trong Maven/Gradle. Kiểm thử build mới trên **runtime 21 và 27** nếu vẫn cam kết hỗ trợ cả hai.
+Illustrative command. Real projects should use the appropriate Maven/Gradle compiler plugin. Test the new build on **both runtime 21 and 27** if backward support for both remains committed.
 
-### Bước 5 — Quyết định có nâng minimum Java lên 27 không
+### Step 5 — Decide Whether to Raise Minimum Java to 27
 
-Nếu muốn dùng API final của Java 27, đánh giá lợi ích, thông báo minimum JDK mới, cập nhật CI/test matrix và release notes của sản phẩm. Preview/incubator nên được đánh giá tách biệt.
+To adopt final Java 27 APIs, weigh the benefits, announce the new minimum JDK, and update CI/test matrices and product release notes. Preview/incubator features should be evaluated separately.
 
-### Bước 6 — Canary và rollback
+### Step 6 — Canary and Rollback
 
-Triển khai một phần nhỏ, so sánh success rate, p95/p99, CPU, heap/GC/RSS và lỗi runtime với nhóm baseline. Chỉ mở rộng khi vượt qua tiêu chí acceptance.
+Deploy to a small slice, comparing success rate, p95/p99, CPU, heap/GC/RSS, and runtime errors against the baseline group. Expand only after passing acceptance criteria.
 
-Nếu đợt nâng cấp đi kèm thay đổi schema hoặc định dạng dữ liệu, rollback phải được thiết kế cho cả **dữ liệu**, không chỉ thay JDK.
+If the upgrade includes schema or data format changes, rollback must be designed for **data as well**, not just swapping the JDK.
 
-## 33. Tiêu chí chấp nhận migration
+## 33. Migration Acceptance Criteria
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Nhóm | Điều kiện cần xác minh |
+| Category | Conditions to Verify |
 |---|---|
-| **Startup** | Không còn lỗi option bị loại; service health checks đạt |
-| **Source/binary** | Compile đúng release; không có class version mismatch |
-| **Dependencies** | Framework, agent, driver và native libraries được kiểm chứng |
-| **Functional** | Unit/integration/contract tests đạt |
-| **Security** | TLS/auth/certificates/permissions hoạt động đúng |
-| **Diagnostics** | Warnings final-field/native/reflection đã được xử lý |
-| **Performance** | p95/p99 và successful throughput đạt SLO |
-| **Memory** | Heap, GC, native RSS trong budget |
-| **Observability** | Logs/JFR/metrics/traces đủ và không làm lộ secrets |
-| **Rollback** | Có đường quay lại đã được kiểm thử |
+| **Startup** | No removed-option errors; service health checks pass |
+| **Source/binary** | Compiles at target release; no class version mismatches |
+| **Dependencies** | Frameworks, agents, drivers, and native libraries verified |
+| **Functional** | Unit/integration/contract tests pass |
+| **Security** | TLS/auth/certificates/permissions operate correctly |
+| **Diagnostics** | Final-field/native/reflection warnings resolved |
+| **Performance** | p95/p99 and successful throughput meet SLOs |
+| **Memory** | Heap, GC, and native RSS within budget |
+| **Observability** | Logs/JFR/metrics/traces complete without leaking secrets |
+| **Rollback** | Verified path to revert |
 
-Mỗi dự án cần ngưỡng và kịch bản cụ thể. Không có một con số CPU hoặc p99 duy nhất thích hợp cho mọi ứng dụng Java.
+Each project needs concrete thresholds and scenarios. No single CPU or p99 number fits every Java application.
 
-## 34. Bảng chẩn đoán những lỗi hay gặp
+## 34. Diagnostic Table for Common Errors
 
-| Triệu chứng | Khả năng cần điều tra | Hướng xử lý |
+| Symptom | Likely Investigation Area | Remediation |
 |---|---|---|
-| **UnsupportedClassVersionError** | Class compile cho Java mới hơn runtime | Xem major version, --release |
-| **NoClassDefFoundError** | Thiếu class/module/dependency | Xem dependency tree và classpath |
-| **NoSuchMethodError** | Binary mismatch giữa library versions | Đồng bộ versions/artifact |
-| **IllegalAccessError** | Quyền truy cập/module boundaries | Xem exports và API public |
-| **InaccessibleObjectException** | Deep reflection không được phép | Upgrade framework, giảm internals |
-| JVM không nhận startup flag | Option đã bị loại | Audit config, bỏ legacy option |
-| Warning về final field mutation | ORM/serializer/agent sửa final field qua reflection | Debug/JFR, nâng dependency |
-| TLS handshake lỗi | Provider, certificates hoặc peer không phù hợp | Integration test security |
-| Locale/timezone output khác | CLDR/tzdata/default locale thay đổi | Explicit Locale/ZoneId, golden tests |
-| p99 hoặc GC thay đổi | GC defaults, object header, workload/config | GC logs/JFR, test có kiểm soát |
-| Instrumentation fail | Bytecode agent không hỗ trợ classfile 71 | Nâng agent/bytecode tool |
-| RSS tăng, heap ổn | Native/off-heap/process memory | NMT/OS/container metrics |
-| CI khác local | JDK, plugin hoặc image khác | Lock toolchain và build environment |
+| **`UnsupportedClassVersionError`** | Class compiled for a newer Java than runtime | Check major version, `--release` |
+| **`NoClassDefFoundError`** | Missing class/module/dependency | Check dependency tree and classpath |
+| **`NoSuchMethodError`** | Binary mismatch between library versions | Align versions/artifacts |
+| **`IllegalAccessError`** | Access permissions/module boundaries | Check exports and public APIs |
+| **`InaccessibleObjectException`** | Deep reflection disallowed | Upgrade framework, reduce internal access |
+| JVM rejects startup flag | Removed option | Audit configs, drop legacy option |
+| Final-field mutation warning | ORM/serializer/agent mutates final field via reflection | Debug/JFR, upgrade dependency |
+| TLS handshake error | Incompatible provider, certificates, or peer | Run security integration tests |
+| Locale/timezone output differs | CLDR/tzdata/default locale changed | Explicit `Locale`/`ZoneId`, golden tests |
+| p99 or GC changes | GC defaults, object headers, workload/config | GC logs/JFR, controlled tests |
+| Instrumentation fails | Bytecode agent lacks classfile 71 support | Upgrade agent/bytecode tool |
+| RSS grows, heap stable | Native/off-heap/process memory | NMT/OS/container metrics |
+| CI differs from local | Different JDK, plugin, or image | Lock toolchain and build environment |
 
-**Tương quan không chứng minh nguyên nhân.** Một lỗi chỉ xuất hiện sau migration có thể đến từ dependency, OS, dữ liệu hoặc thay đổi cấu hình đi kèm.
+**Correlation does not prove causation.** An error appearing right after migration may come from a dependency, OS, data, or accompanying configuration change.
 
-## 35. Anti-pattern cần tránh
+## 35. Anti-Patterns to Avoid
 
-- Đổi **JDK, framework major version, database schema và kiến trúc concurrency cùng lúc** mà không có baseline.
-- Build bằng JDK 27 rồi vô tình phát hành bytecode 27 cho thư viện còn hỗ trợ Java 17/21.
-- Tắt warnings hoặc mở tràn lan package nội bộ JDK để che sự cố reflection.
-- Sử dụng preview API trong production mà không kiểm soát phiên bản.
-- Chỉ chạy unit tests rồi coi hệ thống tương thích.
-- Chỉ đo throughput, không đo tail latency và error rate.
-- Bỏ qua Java agents, annotation processors hoặc native libraries.
-- Cho rằng mọi thay đổi từ Java 17 trở đi đều là thay đổi riêng của Java 27.
-- Không đo locale/timezone hoặc TLS ở các môi trường thật.
-- Không có rollback khi cập nhật runtime hoặc định dạng dữ liệu.
-- Đặt yêu cầu tối thiểu Java mới mà không thông báo người dùng thư viện.
+- Changing **JDK, framework major version, database schema, and concurrency architecture simultaneously** without a baseline.
+- Building with JDK 27 and accidentally shipping 27 bytecode for a library that still supports Java 17/21.
+- Disabling warnings or broadly opening JDK internal packages to hide reflection issues.
+- Using preview APIs in production without version controls.
+- Running only unit tests and declaring the system compatible.
+- Measuring only throughput while ignoring tail latency and error rate.
+- Neglecting Java agents, annotation processors, or native libraries.
+- Assuming every change since Java 17 is unique to Java 27.
+- Skipping locale/timezone or TLS measurements in real environments.
+- Lacking a rollback plan when updating runtimes or data formats.
+- Raising the minimum Java requirement without notifying library users.
 
-Migration hiệu quả thường **ít thay đổi cùng lúc, có bằng chứng trước/sau và có cơ chế dừng an toàn**.
+Effective migrations typically **change little at once, collect before/after evidence, and have safe stop mechanisms**.
 
-## 36. Checklist đối chiếu Java nguồn với Java 27
+## 36. Checklist for Comparing Your Source Java to Java 27
 
-- [ ] Xác nhận source/API baseline, build JDK, runtime JDK và vendor.
-- [ ] Kiểm kê tất cả release trung gian giữa baseline và Java 27.
-- [ ] Đọc JDK 27 Release Notes, Migration Guide và release notes trung gian.
-- [ ] Tách source/binary/behavioral/operational compatibility.
-- [ ] Quyết định có giữ minimum Java cũ không.
-- [ ] Dùng javac --release đúng với API/bytecode được cam kết.
-- [ ] Kiểm thử artifact trên mọi runtime còn được hỗ trợ.
-- [ ] Kiểm tra classfile major version và multi-release JAR khi cần.
-- [ ] Xác nhận Maven/Gradle, compiler plugins, test runner, CI toolchain.
-- [ ] Inventory cả direct và transitive dependencies.
-- [ ] Chạy jdeps --jdk-internals và đánh giá reflection động.
-- [ ] Chạy jdeprscan, ưu tiên deprecated-for-removal.
-- [ ] Kiểm tra final-field mutation warnings qua ORM/serializer.
-- [ ] Xóa hoặc thay JVM startup flags đã bị loại.
-- [ ] Đo GC/compact-header ảnh hưởng tới latency và memory.
-- [ ] Test TLS 1.3, security providers và certificates.
-- [ ] Đánh giá JFR redaction/observability và dữ liệu nhạy cảm.
-- [ ] Test i18n/timezone, serialization và data contracts.
-- [ ] Xác nhận native libraries, agents và bytecode tooling hỗ trợ 27.
-- [ ] Không bật preview/incubator vô tình trong production.
-- [ ] Chạy functional/integration/performance/soak và recovery tests.
-- [ ] Có canary rollout, tiêu chí acceptance và rollback.
-- [ ] Cập nhật release notes của sản phẩm và minimum supported Java.
-- [ ] Ghi nhận evidence, owner và kết quả từng hạng mục.
+- [ ] Confirmed source/API baseline, build JDK, runtime JDK, and vendor.
+- [ ] Inventoried all intermediate releases between baseline and Java 27.
+- [ ] Read JDK 27 Release Notes, Migration Guide, and intermediate release notes.
+- [ ] Separated source/binary/behavioral/operational compatibility.
+- [ ] Decided whether to retain the older minimum Java version.
+- [ ] Used `javac --release` matching committed APIs/bytecode.
+- [ ] Tested artifacts on every still-supported runtime.
+- [ ] Checked classfile major versions and multi-release JARs as needed.
+- [ ] Confirmed Maven/Gradle, compiler plugins, test runners, and CI toolchains.
+- [ ] Inventoried both direct and transitive dependencies.
+- [ ] Ran `jdeps --jdk-internals` and evaluated dynamic reflection.
+- [ ] Ran `jdeprscan`, prioritizing deprecated-for-removal items.
+- [ ] Checked final-field mutation warnings from ORMs/serializers.
+- [ ] Removed or replaced eliminated JVM startup flags.
+- [ ] Measured GC/compact-header impacts on latency and memory.
+- [ ] Tested TLS 1.3, security providers, and certificates.
+- [ ] Evaluated JFR redaction/observability and sensitive data handling.
+- [ ] Tested i18n/timezone, serialization, and data contracts.
+- [ ] Confirmed native libraries, agents, and bytecode tooling support 27.
+- [ ] Ensured preview/incubator features are not enabled accidentally in production.
+- [ ] Executed functional/integration/performance/soak and recovery tests.
+- [ ] Established canary rollout, acceptance criteria, and rollback.
+- [ ] Updated product release notes and minimum supported Java version.
+- [ ] Recorded evidence, owners, and results for every item.
 
-## 37. Tài liệu chính thức để đối chiếu
+## 37. Official Reference Documentation
 
-Các nguồn nên dùng khi đánh giá Java 27:
+Recommended sources when evaluating Java 27:
 
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): JEP, tính năng, removals và thay đổi hành vi của JDK 27.
-- [JDK 27 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html): GA và các update releases của nhánh 27.
-- [Oracle JDK Migration Guide — Release 27](https://docs.oracle.com/en/java/javase/27/migrate/): hướng dẫn migration và khả năng tương thích.
-- [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): các điểm thay đổi nổi bật trong 27.
-- [Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html): chạy binary cũ, update dependencies, javac và jdeps.
-- [Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html): các thành phần bị loại qua các bản Java.
-- [Preparing for final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/preparing-final-field-mutation-restrictions.html): warnings, debug và giảm phụ thuộc deep reflection.
-- [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): --release, --enable-preview và compilation.
-- [The jdeps Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): dependency và JDK internals.
-- [The jdeprscan Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html): Java SE deprecated API usage.
-- [Preview Features — Java 27](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): quy tắc preview.
-- [OpenJDK JEP Index](https://openjdk.org/jeps/0): kiểm tra JEP và vòng đời đề xuất.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): JEPs, features, removals, and behavioral changes of JDK 27.
+- [JDK 27 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html): GA and update releases of the 27 line.
+- [Oracle JDK Migration Guide — Release 27](https://docs.oracle.com/en/java/javase/27/migrate/): migration guidance and compatibility notes.
+- [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): notable changes in 27.
+- [Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html): running old binaries, updating dependencies, `javac`, and `jdeps`.
+- [Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html): components removed across Java releases.
+- [Preparing for final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/preparing-final-field-mutation-restrictions.html): warnings, debugging, and reducing deep reflection reliance.
+- [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release`, `--enable-preview`, and compilation.
+- [The jdeps Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): dependencies and JDK internals.
+- [The jdeprscan Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html): deprecated Java SE API usage.
+- [Preview Features — Java 27](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): preview rules.
+- [OpenJDK JEP Index](https://openjdk.org/jeps/0): checking JEPs and proposal lifecycles.
 
-Khi triển khai, cần đọc **release notes của bản cập nhật JDK chính xác** sẽ đưa vào production, không chỉ release notes của JDK 27 GA.
+When deploying, read the **release notes for the exact JDK update build** entering production, not only the JDK 27 GA release notes.
 
-## Kết luận
+## Conclusion
 
-Đối chiếu thay đổi của Java 27 phải bắt đầu từ **phiên bản nguồn thật của dự án và hợp đồng tương thích đã công bố**. Ba lớp **source, binary, behavioral compatibility** cùng với khả năng vận hành quyết định ứng dụng đã sẵn sàng nâng cấp hay chưa.
+Comparing Java 27 changes must begin from **your project's actual source version and published compatibility contracts**. The three layers — **source, binary, and behavioral compatibility** — together with operational readiness determine whether an application is ready to upgrade.
 
-JDK 27 mang những điểm đáng chú ý như **G1 mặc định trong mọi môi trường**, **Compact Object Headers mặc định**, **hybrid post-quantum key exchange cho TLS 1.3** và **JFR in-process data redaction**. Các preview/incubator trong 27 phải được dùng có chủ đích và không nên nhầm với API final. Nếu nguồn nằm trước Java 26, còn phải xét những thay đổi trung gian, gồm cảnh báo final-field mutation và các API/flags đã bị loại từ trước.
+JDK 27 brings notable changes such as **G1 as default GC in all environments**, **Compact Object Headers by default**, **hybrid post-quantum key exchange for TLS 1.3**, and **JFR in-process data redaction**. Preview/incubator features in 27 must be adopted intentionally and never mistaken for final APIs. If starting before Java 26, intermediate changes must also be accounted for, including final-field mutation warnings and previously removed APIs and flags.
 
-Quy trình bền vững là **xác nhận baseline → chạy binary cũ trên runtime 27 → kiểm kê dependencies và JDK internals → build đúng --release → kiểm thử chức năng, bảo mật và hiệu năng → canary và rollback**. Chỉ khi mỗi giai đoạn có bằng chứng tương ứng, nhóm phát triển mới có thể nói ứng dụng **tương thích Java 27**, thay vì chỉ nói rằng nó “đã build bằng JDK 27”.
+A sustainable workflow is **confirm baseline → run old binaries on runtime 27 → inventory dependencies and JDK internals → build with the right `--release` → test functionality, security, and performance → canary and rollback**. Only when each stage has corresponding evidence can a team state the application is **Java 27 compatible**, rather than merely "built with JDK 27."

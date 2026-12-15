@@ -1,24 +1,24 @@
-# Objects.isNull, Objects.nonNull và lọc dữ liệu trong Java
+# `Objects.isNull`, `Objects.nonNull`, and Data Filtering in Java
 
-> **Module:** Java 8 — **Số học**. Bài giải thích `Objects.isNull` và `Objects.nonNull`, sử dụng với `Stream.filter`, xử lý danh sách số dạng wrapper có giá trị `null`, phân biệt **thiếu dữ liệu** với **số 0**, lọc an toàn trước khi unbox/cộng/trung bình, và tránh những lỗi khi lọc các record lồng nhau, grouping, sorting, `Optional` hoặc dữ liệu thực. Các API được trình bày thuộc Java 8 và **vẫn áp dụng trên Java hiện hành**.
+> **Module:** Java 8 — **Arithmetic**. This lesson explains `Objects.isNull` and `Objects.nonNull`, using them with `Stream.filter`, handling lists of boxed numbers containing `null`, distinguishing **missing data** from **zero**, filtering safely before unboxing/summing/averaging, and avoiding pitfalls when filtering nested records, grouping, sorting, `Optional`, or floating-point data. The APIs covered are from Java 8 and **remain applicable in current Java**.
 
-## 1. Tư duy đúng: null là trạng thái thiếu tham chiếu, không phải con số
+## 1. Right mindset: `null` is a missing reference, not a number
 
-Hãy hình dung một danh sách kết quả đo số lượng:
+Imagine a list of quantity measurements:
 
 ~~~text
 [null, 0, 12, null, -3, 5]
 ~~~
 
-Ở đây:
+Here:
 
-- `null` là **không có đối tượng Integer tại vị trí đó**. Nghiệp vụ có thể hiểu là missing, chưa đo, dữ liệu không hợp lệ hoặc không áp dụng — nhưng Java không tự xác định nghĩa nào đúng.
-- `0` là **một số nguyên hợp lệ**. Không thể tự coi bằng “chưa có dữ liệu”.
-- `-3` là số âm hợp lệ; chỉ loại nếu nghiệp vụ không cho giá trị âm.
-- `12`, `5` là số dương hợp lệ.
-- Nếu dữ liệu có dạng `Double`, `NaN` và `Infinity` cũng là **giá trị double** chứ không phải `null`.
+- `null` means **there is no `Integer` object at that position**. Business logic might interpret this as missing, unmeasured, invalid data, or not applicable — yet Java does not decide which meaning is right.
+- `0` is **a valid integer**. It must not automatically be equated with "no data".
+- `-3` is a valid negative number; drop it only if the domain forbids negative values.
+- `12` and `5` are valid positive numbers.
+- If the data uses `Double`, `NaN` and `Infinity` are also **non-null `Double` values**, not `null`.
 
-Cách tính tổng trên các số **đã có giá trị**:
+Summing the numbers that **have values**:
 
 ~~~java
 List<Integer> numbers =
@@ -32,40 +32,40 @@ long total = numbers.stream()
 // total == 14.
 ~~~
 
-Đây là **đoạn Java 8 minh họa**, cần import `java.util.Arrays`, `java.util.List` và `java.util.Objects`. Nó loại hai tham chiếu null, **giữ số 0 và số âm** rồi cộng 0+12-3+5=14.
+This is an **illustrative Java 8 snippet** requiring imports for `java.util.Arrays`, `java.util.List`, and `java.util.Objects`. It drops the two `null` references, **keeps 0 and negative values**, and sums `0+12-3+5=14`.
 
-Nhưng **bỏ các phần tử null là quyết định nghiệp vụ**, không phải quy tắc số học phổ quát. Nếu số liệu ảnh hưởng thanh toán, audit hoặc báo cáo chất lượng, việc lặng lẽ bỏ hai lần đo thiếu có thể gây hiểu lầm nghiêm trọng. Nên theo dõi số lượng giá trị thiếu và nêu rõ chính sách thống kê.
+However, **dropping `null` elements is a business decision**, not a universal arithmetic rule. If numbers drive billing, auditing, or quality reporting, silently ignoring two missing measurements can be seriously misleading. Track missing-value counts and state statistical policies explicitly.
 
-### 1.1. Ba câu hỏi phải trả lời trước khi lọc
+### 1.1. Three questions to answer before filtering
 
-1. **Null có được phép xuất hiện không?** Danh sách từ CSV, JSON, JDBC, map hoặc dịch vụ khác có thể chứa null.
-2. **Null mang nghĩa gì?** Thiếu quan sát, lỗi dữ liệu, không áp dụng hay thực sự cần reject toàn bộ batch?
-3. **Sau khi xử lý null, thống kê dùng mẫu nào?** Tổng có thể bằng nhau nhưng trung bình theo số phần tử hợp lệ khác trung bình coi missing là zero.
+1. **Is `null` permitted to appear?** Lists from CSV, JSON, JDBC, maps, or external services can contain `null`.
+2. **What does `null` mean?** Missing observation, data error, not applicable, or a condition requiring the whole batch to be rejected?
+3. **After handling `null`, what denominator do statistics use?** Sums may match, yet the mean over valid elements differs from the mean treating missing as zero.
 
-**Nguyên tắc:** `Objects.nonNull` là công cụ lọc tham chiếu; nó **không thay thế data contract**.
+**Principle:** `Objects.nonNull` is a reference-filtering tool; it **does not replace a data contract**.
 
-## 2. Định nghĩa chính xác theo Java 8 API
+## 2. Exact definitions per the Java 8 API
 
-`java.util.Objects` là utility class chứa các static methods cho object references. Hai phương thức Java 8:
+`java.util.Objects` is a utility class containing static methods for object references. Two Java 8 methods:
 
 ~~~java
 public static boolean isNull(Object obj)
 public static boolean nonNull(Object obj)
 ~~~
 
-Hợp đồng:
+Contract:
 
-| Giá trị đầu vào | `Objects.isNull` | `Objects.nonNull` |
+| Input value | `Objects.isNull` | `Objects.nonNull` |
 | --- | --- | --- |
 | `null` | `true` | `false` |
 | `Integer.valueOf(0)` | `false` | `true` |
-| `""` (chuỗi rỗng) | `false` | `true` |
-| `"   "` (chuỗi chỉ khoảng trắng) | `false` | `true` |
-| `Double.NaN` đóng hộp | `false` | `true` |
+| `""` (empty string) | `false` | `true` |
+| `"   "` (whitespace-only string) | `false` | `true` |
+| Boxed `Double.NaN` | `false` | `true` |
 | `Collections.emptyList()` | `false` | `true` |
-| Object đã được khởi tạo | `false` | `true` |
+| Any initialized object | `false` | `true` |
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println(Objects.isNull(null)); // true
@@ -73,18 +73,18 @@ System.out.println(Objects.nonNull(null)); // false
 System.out.println(Objects.nonNull(0));    // true
 ~~~
 
-Ở dòng cuối, `0` là primitive `int` và có thể được **autobox** thành Integer để truyền tới tham số Object; object đó không null. Đừng dùng `Objects.nonNull` để kiểm tra một số có khác zero hay không.
+On the last line, `0` is a primitive `int` that gets **autoboxed** into an `Integer` to match the `Object` parameter; that object is non-null. Never use `Objects.nonNull` to test whether a number is non-zero.
 
-### 2.1. Tương đương với == null và != null
+### 2.1. Equivalent to `== null` and `!= null`
 
-Về logic kiểm tra tham chiếu:
+For reference checking:
 
 ~~~java
-Objects.isNull(value)   // tương đương value == null
-Objects.nonNull(value)  // tương đương value != null
+Objects.isNull(value)   // equivalent to value == null
+Objects.nonNull(value)  // equivalent to value != null
 ~~~
 
-Cả hai cách đều hợp lệ. Trong câu lệnh `if`, cú pháp `value == null` thường là cách ngắn và rõ ràng:
+Both forms are valid. Inside an `if` statement, `value == null` is usually shorter and clearer:
 
 ~~~java
 if (value == null) {
@@ -92,39 +92,39 @@ if (value == null) {
 }
 ~~~
 
-Trong `Stream.filter`, method reference có thể gọn hơn lambda:
+Inside `Stream.filter`, a method reference is often cleaner than a lambda:
 
 ~~~java
 stream.filter(Objects::nonNull)
 stream.filter(Objects::isNull)
 ~~~
 
-Javadoc Java 8 thậm chí ghi chú chính hai method này được thiết kế để dùng dưới dạng **Predicate** cho `filter`.
+Java 8 Javadoc even notes that these two methods were specifically designed for use as **`Predicate`s** in `filter`.
 
-### 2.2. Những gì chúng KHÔNG làm
+### 2.2. What they do NOT do
 
 `Objects.isNull/nonNull`:
 
-- Không lấy giá trị mặc định.
-- Không tạo mới object nếu null.
-- Không gọi validation trên nội dung String hay object.
-- Không kiểm tra số bằng 0 hay âm.
-- Không kiểm tra `NaN`/`Infinity`.
-- Không giải quyết null của các field nằm bên trong object khác.
-- Không đảm bảo một object sẽ **mãi không null** nếu một reference được cập nhật đồng thời.
-- Không kiểm tra dữ liệu business có hợp lệ không.
+- Do not supply a default value.
+- Do not instantiate a new object when `null`.
+- Do not validate the contents of a `String` or object.
+- Do not check whether a number is zero or negative.
+- Do not check for `NaN`/`Infinity`.
+- Do not check nested fields inside another object for `null`.
+- Do not guarantee an object will **stay non-null** if a reference is updated concurrently.
+- Do not validate business-rule validity.
 
-**Nullness check** chỉ trả một boolean dựa trên reference tại lúc đánh giá.
+**Nullness checks** merely return a boolean based on the reference at evaluation time.
 
-### 2.3. Khác với Objects.requireNonNull
+### 2.3. Difference from `Objects.requireNonNull`
 
 ~~~java
 Objects.requireNonNull(value, "value is required");
 ~~~
 
-`requireNonNull` kiểm tra object và **ném `NullPointerException` nếu null**. Nó phù hợp ở method boundary/constructor khi tham số bắt buộc phải có; ngược lại `nonNull` chỉ trả boolean và phù hợp với pipeline muốn bỏ qua phần tử vắng mặt.
+`requireNonNull` checks an object and **throws `NullPointerException` if `null`**. It fits method boundaries and constructors where an argument is mandatory; conversely, `nonNull` returns a boolean and fits pipelines that want to skip absent elements.
 
-### 2.4. Khác với Objects.equals
+### 2.4. Difference from `Objects.equals`
 
 ~~~java
 Objects.equals(null, null);       // true
@@ -132,11 +132,11 @@ Objects.equals(null, "hello");    // false
 Objects.equals("a", "a");         // true
 ~~~
 
-`Objects.equals(a,b)` so sánh hai references null-safe theo equality contract; nó không thay cho việc lọc phần tử null. Đừng nhầm `Objects.isNull(x)` với `Objects.equals(x, null)` chỉ vì có thể cho cùng boolean trong một số trường hợp; `isNull` bộc lộ ý định trực tiếp hơn.
+`Objects.equals(a,b)` compares two references null-safely per the equality contract; it does not replace filtering out `null` elements. Do not write `Objects.equals(x, null)` instead of `Objects.isNull(x)` just because both return the same boolean; `isNull` states intent directly.
 
-## 3. Vì sao Objects::nonNull phù hợp Stream.filter?
+## 3. Why does `Objects::nonNull` fit `Stream.filter`?
 
-`Stream.filter` nhận một `Predicate<? super T>`, tức hàm kiểm tra mỗi phần tử có được giữ lại không. Còn `Objects.nonNull(Object)` trả boolean. Method reference `Objects::nonNull` tạo predicate có thể nhận phần tử kiểu T (nhờ Object là kiểu tổng quát).
+`Stream.filter` accepts a `Predicate<? super T>`, a function testing whether each element is retained. `Objects.nonNull(Object)` returns `boolean`. The method reference `Objects::nonNull` adapts into a predicate accepting any type `T` (because `Object` is the universal supertype).
 
 ~~~java
 List<String> raw = Arrays.asList(
@@ -149,17 +149,17 @@ List<String> clean = raw.stream()
 // clean == ["Java", "Stream", "NIO"].
 ~~~
 
-Đây là **đoạn minh họa** cần thêm import `Collectors`.
+This is an **illustrative snippet** requiring an import for `Collectors`.
 
-Dòng `filter(Objects::nonNull)` tương đương về logic với:
+`filter(Objects::nonNull)` is logically equivalent to:
 
 ~~~java
 .filter(item -> item != null)
 ~~~
 
-Với null-only filter, **không nên tuyên bố method reference luôn nhanh hơn lambda**. JIT có thể tối ưu cả hai; chọn cách dễ đọc, và benchmark nếu hot path thật sự là vấn đề.
+For a null-only filter, **do not claim a method reference is always faster than a lambda**. The JIT can optimize both; choose readability, and benchmark if a hot path actually matters.
 
-### 3.1. Objects::isNull giữ lại phần tử thiếu
+### 3.1. `Objects::isNull` retains missing elements
 
 ~~~java
 long missingCount = numbers.stream()
@@ -169,73 +169,73 @@ long missingCount = numbers.stream()
 // missingCount == 2.
 ~~~
 
-Vì `isNull` trả true chính xác cho những tham chiếu null, `filter` sẽ **giữ null**, sau đó `count()` cho biết số phần tử null. Pattern này thường hữu ích để đo tỷ lệ thiếu dữ liệu trước khi tính thống kê.
+Because `isNull` returns `true` exclusively for `null` references, `filter` **retains `null`s** and `count()` reports how many are `null`. This pattern is useful for measuring missing-data rates before computing statistics.
 
-### 3.2. Stream.filter là intermediate operation
+### 3.2. `Stream.filter` is an intermediate operation
 
 ~~~java
 Stream<Integer> pipeline = numbers.stream()
         .filter(Objects::nonNull);
 ~~~
 
-`filter` là **lazy**: không có chuyện toàn bộ danh sách lập tức bị lọc khi tạo pipeline. Các phần tử được xử lý khi chạy terminal operation như `collect`, `count`, `sum` hay `forEach`.
+`filter` is **lazy**: the list is not filtered immediately when building the pipeline. Elements are evaluated only when a terminal operation such as `collect`, `count`, `sum`, or `forEach` runs.
 
-Đồng thời, `filter` **không sửa danh sách gốc**. Nếu `numbers` ban đầu vẫn chứa null, sau `collect` nó vẫn giữ các phần tử ấy, trừ khi code bên ngoài thực sự biến đổi danh sách.
+Moreover, `filter` **does not mutate the source list**. If `numbers` initially contains `null`, it still contains them after `collect`, unless external code explicitly modifies the list.
 
-### 3.3. Stream một lần dùng
+### 3.3. Single-use streams
 
-Một instance `Stream` không được dùng lặp terminal operations:
+A `Stream` instance cannot execute multiple terminal operations:
 
 ~~~java
-// PHẢN VÍ DỤ:
+// ANTI-PATTERN:
 Stream<Integer> stream = numbers.stream()
         .filter(Objects::nonNull);
 long count = stream.count();
-// long total = stream.mapToInt(Integer::intValue).sum(); // Sai: reuse.
+// long total = stream.mapToInt(Integer::intValue).sum(); // Error: stream already operated upon.
 ~~~
 
-Để tính hai thống kê, tạo stream mới từ collection hoặc dùng collector/tập dữ liệu trung gian phù hợp.
+To compute two metrics, open a new stream from the collection or use a collector/intermediate container.
 
-### 3.4. Null element khác null stream
+### 3.4. A `null` element vs. an empty stream
 
 ~~~java
 Stream<String> oneMissing = Stream.of((String) null);
 long elements = oneMissing.count(); // 1.
 ~~~
 
-`Stream.of((String)null)` là một stream **có một phần tử null**, không phải stream rỗng. Ngược lại:
+`Stream.of((String)null)` is a stream **containing one `null` element**, not an empty stream. By contrast:
 
 ~~~java
 Stream<String> empty = Stream.empty();
 long elements = empty.count(); // 0.
 ~~~
 
-Và nếu **biến chứa collection** là null, gọi `collection.stream()` sẽ NPE **trước khi** `filter` có cơ hội chạy. `Objects::nonNull` chỉ lọc phần tử **sau khi đã có Stream hợp lệ**, không bảo vệ mọi tầng.
+And if **the collection variable itself** is `null`, calling `collection.stream()` throws NPE **before** `filter` ever has a chance to run. `Objects::nonNull` filters elements **only after a valid `Stream` exists**, not at outer layers.
 
-## 4. Số 0, thiếu dữ liệu, dữ liệu không hợp lệ: ba trạng thái
+## 4. Zero, missing data, and invalid data: three states
 
-Danh sách:
+List:
 
 ~~~text
 [null, 0, 12, null, -3, 5]
 ~~~
 
-Có tổng 6 vị trí:
+There are 6 positions in total:
 
-| Thống kê | Kết quả | Vì sao |
+| Statistic | Result | Why |
 | --- | --- | --- |
-| Tổng vị trí | 6 | Bao gồm cả missing |
-| Số missing | 2 | Hai giá trị null |
-| Số present | 4 | 0,12,-3,5 |
-| Tổng present | 14 | 0+12−3+5 |
-| Trung bình present | 3.5 | 14/4 |
-| Tổng positive only | 17 | 12+5 |
-| Số giá trị bằng zero | 1 | Zero là số hợp lệ |
-| Số giá trị âm | 1 | -3 vẫn present |
+| Total positions | 6 | Includes missing entries |
+| Missing count | 2 | Two `null` values |
+| Present count | 4 | `0, 12, -3, 5` |
+| Present sum | 14 | `0+12−3+5` |
+| Present average | 3.5 | `14/4` |
+| Positive-only sum | 17 | `12+5` |
+| Count equal to zero | 1 | Zero is a valid number |
+| Negative count | 1 | `-3` is still present |
 
-Nếu business muốn “null được coi là 0”, trung bình theo **6 vị trí** sẽ là 14/6, **khác** 14/4. Không dùng `filter(Objects::nonNull)` rồi tuyên bố mẫu số vẫn là số lượng bản ghi ban đầu.
+If business rules say "treat `null` as 0", the mean over **6 positions** is `14/6`, which **differs** from `14/4`. Never apply `filter(Objects::nonNull)` and then claim the denominator is still the original record count.
 
-### 4.1. Loại thiếu không đồng nghĩa tự gán zero
+### 4.1. Filtering out missing values does not insert zeros
 
 ~~~java
 List<Integer> present = numbers.stream()
@@ -243,9 +243,9 @@ List<Integer> present = numbers.stream()
         .collect(Collectors.toList());
 ~~~
 
-Đoạn này bỏ hai phần tử missing. Nó **không** tạo `0` để lấp vào hai vị trí. Nếu thuật toán cần số phần tử bằng nhau với dữ liệu gốc, việc loại phần tử có thể làm sai alignment với danh sách timestamp tương ứng.
+This drops the two missing entries. It **does not** insert `0`s into those two slots. If an algorithm requires equal length or positional alignment with a corresponding timestamp list, dropping elements breaks alignment.
 
-### 4.2. Gán zero mặc định có thể làm biến đổi ý nghĩa
+### 4.2. Defaulting to zero can distort meaning
 
 ~~~java
 List<Integer> withZeroDefault = numbers.stream()
@@ -255,45 +255,45 @@ List<Integer> withZeroDefault = numbers.stream()
 // [0, 0, 12, 0, -3, 5].
 ~~~
 
-Đây là code Java 8 hợp lệ, nhưng nó làm mất khả năng phân biệt “đã quan sát số 0” với “không có quan sát”. Chỉ làm như vậy **nếu domain rule định nghĩa missing là zero**, không tự động vì thuận tiện cho `sum`.
+This is valid Java 8 code, yet erases the distinction between "observed 0" and "no observation". Do this **only if domain rules define missing as zero**, never merely for convenience when calling `sum`.
 
-### 4.3. Dữ liệu lỗi đôi khi phải reject, không lọc
+### 4.3. Bad data sometimes must be rejected, not filtered
 
-Nếu một trong các số là **giá giao dịch**, một mục null có thể chỉ ra lỗi nhập thiếu giá. Im lặng loại mục rồi cộng phần còn lại sẽ tạo báo cáo sai mà không có exception. Thay vào đó, hãy kiểm tra input và báo lỗi tường minh khi dữ liệu bắt buộc.
+If these numbers are **transaction prices**, a `null` entry may indicate a missing price bug. Silently dropping the item and summing the rest creates a wrong report with no error. Validate inputs and fail explicitly when fields are mandatory.
 
-### 4.4. Phân loại dữ liệu thay vì chỉ có boolean
+### 4.4. Classifying data rather than a bare boolean
 
-Trong hệ thống thực, nhiều tình huống cần phân loại:
+In real systems, you often need three categories:
 
-- PRESENT: có giá trị số (kể cả zero/âm).
-- MISSING: không có số.
-- INVALID: có value nhưng vi phạm schema, chẳng hạn số âm ở trường không được âm, hoặc NaN nếu domain không cho phép.
+- `PRESENT`: a numeric value exists (including zero or negative).
+- `MISSING`: no number provided.
+- `INVALID`: a value exists yet violates schema, such as negative where forbidden, or `NaN` when disallowed.
 
-`Objects.nonNull` chỉ phân biệt PRESENT-REFERENCE và NULL. Muốn phân loại INVALID, phải có predicates bổ sung và không tự đánh đồng null với invalid.
+`Objects.nonNull` distinguishes only `PRESENT-REFERENCE` from `NULL`. Identifying `INVALID` requires additional predicates and must not be conflated with `null`.
 
-## 5. Lọc trước khi unbox và tính toán
+## 5. Filtering before unboxing and arithmetic
 
-### 5.1. Autounboxing của wrapper null gây NPE
+### 5.1. Autounboxing a `null` wrapper throws NPE
 
 ~~~java
 Integer amount = null;
 
-// PHẢN VÍ DỤ:
-int value = amount; // NullPointerException khi unbox.
+// ANTI-PATTERN:
+int value = amount; // NullPointerException on unbox.
 ~~~
 
-Trong pipeline:
+In a pipeline:
 
 ~~~java
-// PHẢN VÍ DỤ nếu numbers chứa null:
+// ANTI-PATTERN if numbers contains null:
 long sum = numbers.stream()
         .mapToInt(Integer::intValue)
         .sum();
 ~~~
 
-`Integer::intValue` phải được gọi trên mỗi phần tử. Khi phần tử null, method invocation/unboxing thất bại với `NullPointerException`.
+`Integer::intValue` must be invoked on each element. When an element is `null`, method invocation/unboxing fails with `NullPointerException`.
 
-**Cách đúng khi policy cho phép bỏ missing:**
+**Correct when policy permits skipping missing entries:**
 
 ~~~java
 long sum = numbers.stream()
@@ -302,9 +302,9 @@ long sum = numbers.stream()
         .sum();
 ~~~
 
-Ở đây null filter diễn ra **trước** khi gọi method trên Integer. `mapToLong` cho phép tích lũy kiểu `long` thay vì `int`, giảm rủi ro tràn số khi tổng vượt miền int, nhưng **không loại bỏ nguy cơ overflow long** nếu dữ liệu cực lớn.
+Here the `null` filter runs **before** invoking any method on `Integer`. `mapToLong` accumulates in `long` rather than `int`, reducing overflow risk when sums exceed `int`, though it **does not eliminate `long` overflow** on massive inputs.
 
-### 5.2. mapToInt dùng khi miền kết quả đủ
+### 5.2. Use `mapToInt` when the result range fits
 
 ~~~java
 int sum = numbers.stream()
@@ -313,9 +313,9 @@ int sum = numbers.stream()
         .sum();
 ~~~
 
-Phép cộng trên int **có thể overflow** khi tổng lớn hơn `Integer.MAX_VALUE` hoặc nhỏ hơn `Integer.MIN_VALUE`. Đừng cho rằng việc lọc null tự giải quyết độ chính xác số học.
+Adding `int`s **can overflow** if the sum exceeds `Integer.MAX_VALUE` or drops below `Integer.MIN_VALUE`. Never assume null filtering ensures arithmetic safety.
 
-### 5.3. Trung bình và OptionalDouble
+### 5.3. Average and `OptionalDouble`
 
 ~~~java
 OptionalDouble average = numbers.stream()
@@ -328,9 +328,9 @@ if (average.isPresent()) {
 }
 ~~~
 
-`IntStream.average()` trả `OptionalDouble` vì một stream không có giá trị có **trung bình không xác định** theo cách hiểu thông thường.
+`IntStream.average()` returns `OptionalDouble` because an empty stream has an **undefined average** under standard semantics.
 
-Khi mọi giá trị đều null:
+When all elements are `null`:
 
 ~~~java
 OptionalDouble none = Arrays.asList(
@@ -342,11 +342,11 @@ OptionalDouble none = Arrays.asList(
 // none.isPresent() == false.
 ~~~
 
-Không gọi `getAsDouble()` trên `OptionalDouble.empty()`. Cũng không mặc định `orElse(0.0)` là quyết định thống kê đúng; chỉ dùng fallback zero khi business rule muốn vậy.
+Never call `getAsDouble()` on `OptionalDouble.empty()`. Also do not assume `orElse(0.0)` is statistically right; substitute zero only when business rules dictate it.
 
-### 5.4. Count và average phải sử dụng cùng chính sách lọc
+### 5.4. Count and average must use the same filter policy
 
-Nếu cần số mẫu và trung bình, hãy xác định mẫu đang được dùng: chỉ giá trị present, chỉ positive, hoặc cả zero. Ví dụ:
+When reporting both sample count and average, ensure both share the exact same sample definition: present-only, positive-only, or including zero. Example:
 
 ~~~java
 long presentCount = numbers.stream()
@@ -360,23 +360,23 @@ double average = numbers.stream()
         .orElse(Double.NaN);
 ~~~
 
-Đây là minh họa policy hiển thị: khi không có mẫu, dùng NaN để biểu thị “không có trung bình” **chỉ khi downstream xử lý được NaN**. Một domain model dùng `OptionalDouble` thường rõ ràng hơn khi thiếu dữ liệu.
+This illustrates a display policy: returning `NaN` for "no average" **only if downstream handles `NaN`**. Returning `OptionalDouble` in a domain model is usually clearer when data can be absent.
 
-### 5.5. Primitive streams không chứa null
+### 5.5. Primitive streams cannot contain `null`
 
-`IntStream`, `LongStream` và `DoubleStream` chứa primitive numeric values, không có phần tử null. Do đó:
+`IntStream`, `LongStream`, and `DoubleStream` hold primitive numeric values, never `null`. Therefore:
 
 ~~~java
-// PHẢN VÍ DỤ: IntStream.filter cần IntPredicate,
-// không nhận Objects::nonNull cho một int element.
+// ANTI-PATTERN: IntStream.filter expects an IntPredicate,
+// not Objects::nonNull for an int element.
 // IntStream.of(1, 2, 3).filter(Objects::nonNull);
 ~~~
 
-Chỉ dùng `Objects::nonNull` **trên Stream của reference types** như `Stream<Integer>`, `Stream<Double>` hoặc `Stream<Record>`; sau khi đã chuyển sang primitive stream, không còn null để lọc.
+Use `Objects::nonNull` **only on `Stream` of reference types** such as `Stream<Integer>`, `Stream<Double>`, or `Stream<Record>`; once converted to a primitive stream, no `null` exists to filter.
 
-## 6. Vị trí của filter trong pipeline quyết định tính an toàn
+## 6. Filter placement in a pipeline determines safety
 
-### 6.1. Đúng: lọc trước method có thể dereference
+### 6.1. Right: filter before any dereferencing method
 
 ~~~java
 List<String> cleaned = raw.stream()
@@ -386,30 +386,30 @@ List<String> cleaned = raw.stream()
         .collect(Collectors.toList());
 ~~~
 
-Nếu `raw = [" A ", null, "  ", "B"]`, kết quả là `["A", "B"]`.
+If `raw = [" A ", null, "  ", "B"]`, the result is `["A", "B"]`.
 
-Giải thích:
+Step by step:
 
-1. `Objects::nonNull` bỏ null.
-2. `String::trim` chỉ chạy trên String không null.
-3. `isEmpty` loại String rỗng sau trim.
-4. `collect` tạo List mới.
+1. `Objects::nonNull` drops `null`.
+2. `String::trim` runs only on non-null `String`s.
+3. `isEmpty` drops empty strings remaining after trim.
+4. `collect` builds a new `List`.
 
-### 6.2. Sai: map trước khi lọc phần tử null
+### 6.2. Wrong: mapping before filtering `null` elements
 
 ~~~java
-// PHẢN VÍ DỤ khi raw chứa null:
+// ANTI-PATTERN when raw contains null:
 raw.stream()
         .map(String::trim)
         .filter(Objects::nonNull)
         .collect(Collectors.toList());
 ~~~
 
-`String::trim` dereference null và NPE **trước** khi filter. Đặt filter ở cuối không sửa được lỗi xảy ra ở bước trước.
+`String::trim` dereferences `null` and throws NPE **before** the filter runs. Putting the filter at the end cannot fix an error thrown earlier.
 
-### 6.3. Mapper có thể tạo ra null mới
+### 6.3. A mapper can introduce new `null`s
 
-Ngay cả khi đã lọc phần tử đầu vào, một mapper có thể trả null:
+Even after filtering input elements, a mapper can return `null`:
 
 ~~~java
 List<String> normalized = rows.stream()
@@ -420,21 +420,21 @@ List<String> normalized = rows.stream()
         .collect(Collectors.toList());
 ~~~
 
-Đây là **đoạn minh họa**, giả định class `Row` có getter `getLabel()` trả `String` nullable. Bộ lọc thứ nhất bảo vệ `Row::getLabel`, bộ lọc thứ hai bảo vệ `String::trim`.
+This is an **illustrative snippet** assuming a `Row` class with a nullable `getLabel()` returning `String`. The first filter protects `Row::getLabel`, and the second filter protects `String::trim`.
 
-**Điểm cần nhớ:** `filter(Objects::nonNull)` không phải chứng minh từ đầu đến cuối rằng **mọi bước sau luôn non-null**, vì bước `map` có thể sinh null mới.
+**Key takeaway:** `filter(Objects::nonNull)` does not guarantee **all downstream steps stay non-null**, because `map` can produce new `null`s.
 
-### 6.4. Method reference không có quyền kiểm tra nested field tự động
+### 6.4. Method references do not automatically check nested fields
 
 ~~~java
-// PHẢN VÍ DỤ: user object không null nhưng user.getAge() có thể null.
+// ANTI-PATTERN: user object is non-null, yet user.getAge() can be null.
 users.stream()
         .filter(Objects::nonNull)
         .mapToInt(user -> user.getAge())
         .sum();
 ~~~
 
-Nếu `getAge()` trả `Integer` null, mapToInt sẽ unbox và NPE. Cần biểu diễn rõ:
+If `getAge()` returns a `null` `Integer`, `mapToInt` unboxes and throws NPE. Write this explicitly:
 
 ~~~java
 users.stream()
@@ -445,17 +445,17 @@ users.stream()
         .sum();
 ~~~
 
-Hai đoạn là **minh họa** về class `User` có getter trả Integer nullable. Không có class User trong chương trình độc lập, nên không copy hai fragment vào một file mà chưa khai báo model.
+Both snippets are **illustrative** for a `User` class with a nullable `Integer` getter. There is no `User` class in the standalone demo, so do not copy these two fragments without declaring the model.
 
-### 6.5. Không dùng peek để “sửa null”
+### 6.5. Never use `peek` to "fix nulls"
 
-`Stream.peek` chủ yếu để quan sát/debug, không phải nơi áp dụng business transformation và side effect quan trọng. Viết `peek(x -> ...)` rồi dựa vào thứ tự/số lần callback để sửa collection đang stream có thể sai, nhất là khi short-circuit/parallel.
+`Stream.peek` is mainly for observation/debugging, not business transformations or critical side effects. Writing `peek(x -> ...)` and relying on execution order or invocation count to mutate streamed elements can fail, especially with short-circuiting or parallel streams.
 
-Dùng `map` để biến đổi, `filter` để chọn/loại, `collect` để tổng hợp theo contract.
+Use `map` to transform, `filter` to keep/drop, and `collect` to aggregate per contract.
 
-## 7. Lọc record có field nullable: hai cấp dữ liệu
+## 7. Filtering records with nullable fields: two levels of data
 
-Ví dụ một record:
+Example record:
 
 ~~~java
 static final class Reading {
@@ -469,7 +469,7 @@ static final class Reading {
 }
 ~~~
 
-Mẫu dữ liệu:
+Sample data:
 
 ~~~text
 Reading("math", 10)
@@ -480,14 +480,14 @@ Reading(null, 7)
 Reading("science", -2)
 ~~~
 
-Cần phân biệt:
+Distinguish:
 
-1. **Cả Reading object là null**.
-2. **Reading tồn tại nhưng `value` null**.
-3. **Reading tồn tại nhưng `group` null**.
-4. **Reading có `value=0`**, hoàn toàn khác missing.
+1. **The `Reading` object itself is `null`**.
+2. **`Reading` exists, yet `value` is `null`**.
+3. **`Reading` exists, yet `group` is `null`**.
+4. **`Reading` has `value=0`**, completely distinct from missing.
 
-### 7.1. Lấy các giá trị số hợp lệ
+### 7.1. Extracting valid numeric values
 
 ~~~java
 List<Integer> values = readings.stream()
@@ -499,9 +499,9 @@ List<Integer> values = readings.stream()
 // [10, 0, 7, -2].
 ~~~
 
-Lưu ý record với `group=null` **vẫn có số 7**. Việc có bỏ nó khỏi **tổng giá trị số** hay không là domain rule; không tự bỏ theo group vì hai mục tiêu lọc khác nhau.
+Notice that the record with `group=null` **still contributes 7**. Whether to exclude it from the **numeric total** is a domain rule; do not drop it automatically by `group`, as the two filters serve different goals.
 
-### 7.2. Grouping theo group name: bỏ khóa null nếu policy như vậy
+### 7.2. Grouping by group name: drop null keys if policy permits
 
 ~~~java
 Map<String, Long> groupCounts = readings.stream()
@@ -514,9 +514,9 @@ Map<String, Long> groupCounts = readings.stream()
 // {math=2, science=2}
 ~~~
 
-Đây là đoạn minh họa Java 8, cần imports `Map`, `TreeMap`, `Collectors`. Những record có `group=null` hoặc cả record null bị loại khỏi grouping. Một Reading có `value=null` vẫn được đếm vì yêu cầu thống kê **số record theo group**, không phải số record có giá trị số.
+This is an illustrative Java 8 snippet needing imports `Map`, `TreeMap`, and `Collectors`. Records with `group=null` or `null` records are excluded from grouping. A `Reading` with `value=null` is still counted because the goal is **record count per group**, not count of records with numeric values.
 
-### 7.3. Cần group theo record có value hợp lệ? Thêm điều kiện riêng
+### 7.3. Grouping only records with valid values? Add an explicit condition
 
 ~~~java
 Map<String, Long> validCounts = readings.stream()
@@ -527,41 +527,41 @@ Map<String, Long> validCounts = readings.stream()
                 Collectors.counting()));
 ~~~
 
-Ở ví dụ mẫu, `math=1`, `science=2`. `&&` trong Java có short-circuit, nên check `r.value!=null` chỉ chạy sau khi `r.group!=null` không có vấn đề; cả hai fields đều được kiểm tra tường minh.
+On the sample data, `math=1` and `science=2`. `&&` in Java short-circuits, so checking `r.value!=null` runs safely after `r.group!=null`; both fields are checked explicitly.
 
-**Khác thống kê:** “bao nhiêu records mỗi group” và “bao nhiêu records có số hợp lệ mỗi group” không phải cùng một số.
+**Different metrics:** "how many records per group" and "how many records with valid numbers per group" are not the same number.
 
-### 7.4. Tránh rơi vào NPE khi gọi equals
+### 7.4. Avoid NPE when calling `equals`
 
 ~~~java
-// PHẢN VÍ DỤ nếu r.group là null:
+// ANTI-PATTERN if r.group is null:
 r.group.equals("math")
 ~~~
 
-Thay bằng:
+Replace with:
 
 ~~~java
 "math".equals(r.group)
 ~~~
 
-nếu r đã non-null, hoặc:
+when `r` is already non-null, or:
 
 ~~~java
 Objects.equals(r.group, "math")
 ~~~
 
-Cả hai đều null-safe với field group. Cách dùng phụ thuộc readability và chính sách domain, nhưng không nên cố lọc null ở chỗ khác rồi giả định mọi nested reference đã được bảo vệ.
+Both are null-safe for the `group` field. Choice depends on readability and domain policy, yet never filter `null` elsewhere and assume every nested reference is now protected.
 
-## 8. Stream terminal operations có thể vẫn nhạy cảm với null
+## 8. Stream terminal operations can still be null-sensitive
 
-### 8.1. findFirst và findAny
+### 8.1. `findFirst` and `findAny`
 
 ~~~java
-// PHẢN VÍ DỤ: phần tử đầu là null.
+// ANTI-PATTERN: first element is null.
 Stream.of((String) null, "A").findFirst();
 ~~~
 
-`Stream.findFirst()` trả `Optional<T>` và ném `NullPointerException` nếu phần tử được chọn là null theo Javadoc. Vì vậy, nếu stream có null:
+`Stream.findFirst()` returns `Optional<T>` and throws `NullPointerException` per Javadoc if the selected element is `null`. Therefore, if a stream can contain `null`:
 
 ~~~java
 Optional<String> first = Stream.of((String) null, "A")
@@ -571,48 +571,48 @@ Optional<String> first = Stream.of((String) null, "A")
 // first.get().equals("A") == true.
 ~~~
 
-Với `findAny()`, phần tử được chọn có thể phụ thuộc lịch chạy khi stream không có order cố định; lọc nonNull trước nếu cần chắc chắn không nhận null.
+With `findAny()`, the selected element can vary with scheduling when the stream has no encounter order; filter `nonNull` beforehand if you must never observe `null`.
 
-### 8.2. min/max và các bộ sưu tập khác
+### 8.2. `min`/`max` and other terminal collectors
 
-Một số terminal operations chứa cơ chế bọc result bằng Optional, nên kết quả null có thể gây NPE. Với numeric values có null, **lọc** trước khi dùng `min`, `max` hoặc primitive numeric reductions.
+Several terminal operations wrap results in `Optional`, so a `null` element can trigger NPE. For numeric wrapper streams containing `null`, **filter** before invoking `min`, `max`, or primitive numeric reductions.
 
-### 8.3. Collector.toList có thể chứa null
+### 8.3. `Collectors.toList` can retain `null`s
 
 ~~~java
 List<String> list = Stream.of(
         (String) null, "A").collect(Collectors.toList());
 
-// List có thể chứa phần tử null (với collector toList Java 8).
+// The list can contain a null element (with Java 8 Collectors.toList).
 ~~~
 
-Collector `toList` không tự trở thành null filter. Nếu policy muốn List toàn non-null, phải viết `filter(Objects::nonNull)`.
+The `toList` collector is not a null filter. If policy requires a null-free `List`, add `filter(Objects::nonNull)`.
 
-### 8.4. groupingBy với classifier trả null
+### 8.4. `groupingBy` when the classifier returns `null`
 
 ~~~java
-// PHẢN VÍ DỤ trong Java 8:
+// ANTI-PATTERN in Java 8:
 Stream.of("A", (String) null)
         .collect(Collectors.groupingBy(s -> s));
 ~~~
 
-Trong triển khai/hợp đồng `Collectors.groupingBy` của Java 8, classifier trả null gây `NullPointerException`. Chương trình đầy đủ ở mục 17 kiểm chứng điều này.
+In Java 8's `Collectors.groupingBy` contract/implementation, a classifier returning `null` throws `NullPointerException`. The standalone program in Section 17 verifies this.
 
-Nếu key là optional field, cần:
+When keys are optional fields, choose one of:
 
-- Bỏ các record có key null **nếu business cho phép**.
-- Hoặc ánh xạ sang một nhóm sentinel **có định nghĩa rõ**, ví dụ `"UNKNOWN"`, nhưng phải bảo đảm sentinel không va chạm tên thật hoặc dùng kiểu key riêng.
-- Không cho rằng Map implementation cho phép null key thì `groupingBy` cũng nhất định cho phép classifier null.
+- Drop records with `null` keys **if business rules allow**.
+- Or map to a **well-defined sentinel group**, such as `"UNKNOWN"`, ensuring the sentinel cannot collide with real names or using a dedicated key type.
+- Never assume that because a `Map` implementation permits `null` keys, `groupingBy` must accept `null` classifier outputs.
 
-### 8.5. toMap và null values
+### 8.5. `toMap` and `null` values
 
-`Collectors.toMap` trong nhiều trường hợp từ chối null mapped values và cũng có chính sách về **duplicate keys**. Đừng cố dùng nó như phép “gom mọi null tự động” từ records chưa chuẩn hóa. Lọc/validate key và value trước, đồng thời cung cấp merge function khi dữ liệu có thể trùng keys.
+`Collectors.toMap` often rejects `null` mapped values and enforces rules on **duplicate keys**. Do not expect it to "handle all nulls automatically" on uncleaned records. Filter/validate keys and values first, and supply a merge function when duplicate keys are possible.
 
-## 9. Objects::isNull dùng để kiểm tra chất lượng dữ liệu
+## 9. Using `Objects::isNull` to audit data quality
 
-Khi yêu cầu là đếm missing, cần giữ nguyên thông tin về dữ liệu nguồn.
+When the task is counting missing entries, preserve source completeness information.
 
-### 9.1. Đếm null trực tiếp
+### 9.1. Counting `null`s directly
 
 ~~~java
 long missing = numbers.stream()
@@ -620,9 +620,9 @@ long missing = numbers.stream()
         .count();
 ~~~
 
-Đây là cách dễ đọc, nhưng không cần gọi stream nếu một vòng for đơn giản phù hợp hơn. Đặc biệt khi cần vừa đếm missing vừa cộng present, có thể duyệt một lần để tránh nhiều traversals.
+This is readable, though a simple `for` loop can be even clearer—especially if you need both the missing count and the present sum in a single pass without traversing twice.
 
-### 9.2. Partition missing và present
+### 9.2. Partitioning missing and present elements
 
 ~~~java
 Map<Boolean, List<Integer>> buckets = numbers.stream()
@@ -632,11 +632,11 @@ List<Integer> missingValues = buckets.get(true);
 List<Integer> presentValues = buckets.get(false);
 ~~~
 
-`partitioningBy` chia stream thành hai bucket theo predicate. **Bucket true chứa những phần tử null**, còn bucket false chứa số hiện diện. Cách này giữ lại phân loại nhưng vẫn cần cẩn trọng nếu collect một tập rất lớn vào RAM.
+`partitioningBy` splits the stream into two buckets by predicate. **The `true` bucket holds `null` elements**, while the `false` bucket holds present numbers. This retains both groups, though collecting huge streams into RAM requires care.
 
-Với dữ liệu nguồn mẫu, true bucket có 2 null, false bucket chứa `[0,12,-3,5]`.
+For our sample input, the `true` bucket holds 2 `null`s and the `false` bucket holds `[0,12,-3,5]`.
 
-### 9.3. Đếm theo partition mà không lưu toàn bộ dữ liệu
+### 9.3. Counting partitions without storing all elements
 
 ~~~java
 Map<Boolean, Long> counts = numbers.stream()
@@ -647,25 +647,25 @@ long missing = counts.get(true);
 long present = counts.get(false);
 ~~~
 
-Đây là một lần traversal để đếm hai nhóm. Với dữ liệu lớn, nó tránh tạo hai danh sách trong memory. Không dùng Map iteration order để in deterministic output; lấy rõ keys `true` và `false`.
+This counts both groups in a single pass. On large datasets, it avoids allocating two lists in memory. Do not rely on `Map` iteration order for deterministic output; look up keys `true` and `false` explicitly.
 
-### 9.4. Dấu hiệu chất lượng có thể quan trọng hơn tổng
+### 9.4. Quality signals can matter more than totals
 
-Khi kiểm tra một batch cảm biến, tổng các sample present có thể ổn nhưng số phần tử missing rất lớn. Hãy báo cả:
+When inspecting a sensor batch, the sum of present samples might look fine while missingness is severe. Report:
 
-- Tổng số observations.
-- Số present và missing.
-- Tỷ lệ completeness, theo mẫu số chính xác.
-- Các giá trị ngoài miền cho phép (âm, quá ngưỡng).
-- Lỗi schema/parse riêng với null đã hợp lệ.
+- Total observation count.
+- Present and missing counts.
+- Completeness ratio using the accurate denominator.
+- Out-of-range values (negative, over threshold).
+- Schema/parse errors separately from valid `null`s.
 
-Không “xóa dấu vết thiếu dữ liệu” bằng cách chỉ lưu kết quả của `filter(nonNull)` nếu ứng dụng cần audit chất lượng đầu vào.
+Never "erase missing-data traces" by keeping only `filter(nonNull)` output if your application needs input-quality auditing.
 
-## 10. Sắp xếp null: loại bỏ hay giữ lại?
+## 10. Sorting with `null`: remove or retain?
 
-### 10.1. Lọc rồi sort
+### 10.1. Filter then sort
 
-Nếu mục tiêu chỉ lấy các giá trị present:
+If you want only present values:
 
 ~~~java
 List<Integer> sortedPresent = numbers.stream()
@@ -674,11 +674,11 @@ List<Integer> sortedPresent = numbers.stream()
         .collect(Collectors.toList());
 ~~~
 
-Với dữ liệu mẫu, kết quả là `[-3,0,5,12]`. Null bị loại và **số vị trí thay đổi**.
+On the sample data, the result is `[-3,0,5,12]`. `null`s are removed and **positions shift**.
 
-### 10.2. Giữ null và đặt xuống cuối
+### 10.2. Keep `null`s and place them last
 
-Nếu business cần **giữ số lượng phần tử**, ví dụ bảng nhập liệu có missing cần hiển thị ở cuối:
+If business rules require **preserving element count**, e.g. an input table displaying missing entries at the bottom:
 
 ~~~java
 List<Integer> input = new ArrayList<>(
@@ -689,26 +689,26 @@ input.sort(Comparator.nullsLast(Comparator.naturalOrder()));
 // [-1, 0, 3, null, null].
 ~~~
 
-Đây là Java 8, cần import `ArrayList` và `Comparator`. `Comparator.nullsFirst` cũng có thể đưa null lên đầu.
+This is Java 8, requiring imports `ArrayList` and `Comparator`. `Comparator.nullsFirst` can also place `null`s at the front.
 
-**Khác nhau về dữ liệu:** Sort với comparator null-safe **không xóa null**, còn `filter(Objects::nonNull)` xóa chúng khỏi kết quả.
+**Data difference:** Sorting with a null-safe comparator **preserves `null`s**, whereas `filter(Objects::nonNull)` removes them from the result.
 
-### 10.3. Không tự dùng Comparator.naturalOrder với null
+### 10.3. Never pass `Comparator.naturalOrder` directly when `null` is present
 
 ~~~java
-// PHẢN VÍ DỤ nếu input có null:
+// ANTI-PATTERN if input contains null:
 input.sort(Comparator.naturalOrder());
 ~~~
 
-`naturalOrder` không hỗ trợ null. Nếu không loại null, dùng `Comparator.nullsFirst/nullsLast` với comparator thích hợp.
+`naturalOrder` does not handle `null`. If you keep `null`s, wrap with `Comparator.nullsFirst`/`nullsLast` around an appropriate comparator.
 
-### 10.4. Null ordering phải có business meaning
+### 10.4. Null ordering must reflect business meaning
 
-Đừng tự dùng “null nhỏ hơn mọi số” cho báo cáo tài chính/scoreboard nếu domain không quy định. Thường bảng dữ liệu hiển thị missing ở cuối, nhưng tính thống kê phải theo sample policy rõ ràng.
+Never silently treat "`null` is smaller than every number" in financial reports or scoreboards unless the domain defines it. Tables often display missing values last, while statistics follow an explicit sample policy.
 
-## 11. BigDecimal và tiền: null khác 0.00
+## 11. `BigDecimal` and money: `null` is not `0.00`
 
-Trong các nghiệp vụ tiền tệ, một số tiền chưa nhập **không tự bằng 0**. Nếu được phép bỏ số liệu thiếu để thống kê, `Objects::nonNull` có thể dùng với `BigDecimal`:
+In monetary domains, an unentered amount **does not automatically mean 0**. If missing entries are allowed to be skipped in an aggregate, `Objects::nonNull` works with `BigDecimal`:
 
 ~~~java
 List<BigDecimal> amounts = Arrays.asList(
@@ -724,15 +724,15 @@ BigDecimal total = amounts.stream()
 // total.toPlainString().equals("4.00") == true.
 ~~~
 
-`BigDecimal` giữ phép toán thập phân theo scale/rules phù hợp và tránh sai số từ phép cộng `double` khi dùng đúng. Nhưng:
+`BigDecimal` preserves decimal arithmetic with explicit scale/rules and avoids `double` addition errors when used properly. However:
 
-- Bỏ null chỉ đúng nếu **missing được phép bỏ**.
-- Nếu mỗi record bắt buộc có amount, cần **reject null** chứ không lọc.
-- `BigDecimal.ZERO` là identity cho phép cộng, **không chứng minh** đã có ít nhất một giá trị.
-- Scale và rounding cần quy định khi phép toán phức tạp, ví dụ chia trung bình số tiền.
-- Numeric total không tự thay thế transaction/ledger correctness.
+- Skipping `null` is right only if **missing entries are permitted to be skipped**.
+- If every record requires an amount, **reject `null`** instead of filtering.
+- `BigDecimal.ZERO` is the additive identity and **does not prove** at least one element existed.
+- Scale and rounding must be defined for complex operations such as averaging amounts.
+- Numeric sums alone do not guarantee transaction or ledger correctness.
 
-### 11.1. Coi null bằng ZERO có thể sai
+### 11.1. Treating `null` as `ZERO` can be wrong
 
 ~~~java
 List<BigDecimal> replaced = amounts.stream()
@@ -740,15 +740,15 @@ List<BigDecimal> replaced = amounts.stream()
         .collect(Collectors.toList());
 ~~~
 
-Đây là Java 8 minh họa. Nó biến một record thiếu amount thành một record amount=0. Nếu hệ thống dùng để thanh toán, chuyển đổi này cần explicit domain rule, không nên thực hiện vì mục tiêu “không cho NPE”.
+This is an illustrative Java 8 snippet. It turns a missing-amount record into an amount=0 record. In payment systems, this requires an explicit domain rule, not a shortcut just to avoid NPE.
 
-### 11.2. Empty sum vs no data
+### 11.2. Empty sum vs. no data
 
-`Stream<BigDecimal>` rỗng khi reduce với `BigDecimal.ZERO` trả ZERO. Về mặt số học, identity hợp lệ; về mặt thống kê, kết quả ZERO có thể **không phân biệt** “không có mẫu” với “có mẫu nhưng tổng bằng 0”. Khi cần phân biệt, trả thêm presentCount hoặc một result type có trạng thái.
+An empty `Stream<BigDecimal>` reduced with `BigDecimal.ZERO` returns `ZERO`. Arithmetically, the identity is valid; statistically, `ZERO` **cannot distinguish** "no samples" from "samples whose sum is 0". When distinction matters, return `presentCount` or a structured result type.
 
-## 12. Double.NaN và Infinity không phải null
+## 12. `Double.NaN` and `Infinity` are not `null`
 
-### 12.1. Objects.nonNull không lọc NaN
+### 12.1. `Objects.nonNull` does not filter out `NaN`
 
 ~~~java
 List<Double> samples = Arrays.asList(
@@ -756,7 +756,7 @@ List<Double> samples = Arrays.asList(
         Double.POSITIVE_INFINITY, 2.5);
 ~~~
 
-Sau `filter(Objects::nonNull)`, stream vẫn chứa `Double.NaN` và `POSITIVE_INFINITY` vì chúng là những object Double có giá trị.
+After `filter(Objects::nonNull)`, the stream still holds `Double.NaN` and `POSITIVE_INFINITY` because both are valid non-null `Double` objects.
 
 ~~~java
 double sum = samples.stream()
@@ -765,7 +765,7 @@ double sum = samples.stream()
         .sum();
 ~~~
 
-Phép cộng với NaN thường cho NaN. Nếu business yêu cầu **chỉ số hữu hạn**, phải thêm predicate:
+Adding `NaN` propagates `NaN`. If business rules require **finite numbers only**, add a predicate:
 
 ~~~java
 double finiteSum = samples.stream()
@@ -777,25 +777,25 @@ double finiteSum = samples.stream()
 // finiteSum == 4.0.
 ~~~
 
-`Double.isFinite(double)` có từ Java 8, trả false với NaN và infinities. Method reference `Double::isFinite` ở stream Double được Java tự unbox để kiểm tra primitive double; chạy được ở Java 8.
+`Double.isFinite(double)` has existed since Java 8 and returns `false` for `NaN` and infinities. Passing `Double::isFinite` on `Stream<Double>` unboxes automatically to check the primitive `double`; this compiles and runs on Java 8.
 
-### 12.2. Thiếu không đồng nghĩa không hữu hạn
+### 12.2. Missing does not mean non-finite
 
-Có ít nhất ba nhóm phải phân loại khác nhau:
+At least three categories must be kept distinct:
 
-- Null: không có Double object.
-- Non-null nhưng non-finite: NaN/positive infinity/negative infinity.
-- Non-null và finite: giá trị thực phù hợp miền biểu diễn.
+- `null`: no `Double` object.
+- Non-null yet non-finite: `NaN` / positive infinity / negative infinity.
+- Non-null and finite: real values within representable bounds.
 
-Nếu API trả dữ liệu môi trường có thể chứa NaN/Infinity, filter non-null **chưa đủ**. Hãy xác định rõ có cho bỏ non-finite không hay phải fail validation.
+If an API returns environmental readings that can contain `NaN`/`Infinity`, null filtering **is not enough**. Specify whether non-finite values are skipped or fail validation.
 
-### 12.3. Floating-point sum không luôn chính xác thập phân
+### 12.3. Floating-point sums are not always decimal-exact
 
-Ngay cả khi đã lọc null và non-finite, phép cộng `double` vẫn có vấn đề làm tròn nhị phân và thứ tự cộng trong parallel stream. Đối với tiền hoặc số cần chính xác thập phân, xem xét `BigDecimal` và quy định scale/rounding.
+Even after filtering `null` and non-finite values, `double` addition still has binary rounding and parallel summation-order effects. For money or exact decimal numbers, consider `BigDecimal` with explicit scale and rounding rules.
 
-## 13. Optional: biểu diễn giá trị có thể vắng mặt, không phải bộ lọc toàn diện
+## 13. `Optional`: representing possible absence, not a universal filter
 
-### 13.1. Optional.ofNullable
+### 13.1. `Optional.ofNullable`
 
 ~~~java
 Optional<Integer> maybe = Optional.ofNullable(possiblyNull);
@@ -803,40 +803,40 @@ Optional<Integer> maybe = Optional.ofNullable(possiblyNull);
 Integer result = maybe.orElse(0);
 ~~~
 
-Đây là **đoạn minh họa**, cần `possiblyNull` được khai báo và import `Optional`. `Optional.ofNullable(null)` trả `Optional.empty()` thay vì ném exception; nó hữu ích để biểu diễn một giá trị có thể vắng mặt.
+This is an **illustrative snippet** requiring `possiblyNull` and an `Optional` import. `Optional.ofNullable(null)` returns `Optional.empty()` rather than throwing; it cleanly models a single potentially absent value.
 
-Nhưng `orElse(0)` vẫn **biến missing thành zero ở tầng kết quả**. Chỉ dùng khi rule cho phép, không nên coi đó là mặc định nghiệp vụ.
+Yet `orElse(0)` still **converts missing to zero at the result layer**. Use it only when domain rules allow, never as an unthinking business default.
 
-### 13.2. Optional.of khác ofNullable
+### 13.2. `Optional.of` vs. `ofNullable`
 
 ~~~java
-Optional.of(null);         // Ném NullPointerException.
+Optional.of(null);         // Throws NullPointerException.
 Optional.ofNullable(null); // Optional.empty().
 ~~~
 
-`Optional.of` phù hợp khi tham số được yêu cầu chắc chắn non-null. Khi nullable hợp lệ, `ofNullable` phù hợp hơn.
+`Optional.of` suits cases where the argument is required to be non-null. When `null` is valid, use `ofNullable`.
 
-### 13.3. Optional.empty khác Stream rỗng và Stream chứa null
+### 13.3. `Optional.empty` vs. empty `Stream` vs. `Stream` containing `null`
 
-- `Optional.empty()`: một container “không có giá trị”.
-- `Stream.empty()`: một chuỗi phần tử rỗng.
-- `Stream.of((String)null)`: chuỗi có **một phần tử null**.
+- `Optional.empty()`: a container holding "no value".
+- `Stream.empty()`: an empty sequence of elements.
+- `Stream.of((String)null)`: a sequence with **one `null` element**.
 
-Không nhầm các abstraction này khi thiết kế APIs.
+Never conflate these abstractions when designing APIs.
 
-### 13.4. Java 8 chưa có Stream.ofNullable
+### 13.4. Java 8 lacks `Stream.ofNullable`
 
-`Stream.ofNullable(value)` được giới thiệu **sau Java 8** (Java 9), và vẫn còn dùng ở các phiên bản Java hiện hành, nhưng **không thể biên dịch với `--release 8`**. Với module Java 8, chỉ dùng `filter(Objects::nonNull)` trên stream đã có, hoặc các patterns Java 8 khác được thiết kế rõ ràng.
+`Stream.ofNullable(value)` was added **after Java 8** (Java 9); it remains supported in current Java, yet **does not compile with `--release 8`**. For Java 8 modules, stick to `filter(Objects::nonNull)` on existing streams or explicit Java 8 idioms.
 
-Tránh sao chép đoạn code từ bài Java 17 vào build Java 8 rồi thắc mắc vì sao IDE báo “cannot find symbol”.
+Avoid pasting Java 17 snippets into a Java 8 build and wondering why the IDE reports "cannot find symbol".
 
-### 13.5. Không nên dùng Optional làm vật chứa mọi field
+### 13.5. Avoid wrapping every field in `Optional`
 
-Optional hữu ích cho **return type có thể thiếu**, nhưng việc đưa Optional vào mọi field/collection không tự giải quyết schema hay serialization. Nếu record có nhiều trạng thái missing/invalid/zero, một domain model rõ ràng và contract validation có thể diễn đạt tốt hơn.
+`Optional` is great for **nullable return types**, yet putting `Optional` into every field or collection does not solve schema or serialization contracts. If records have multiple missing/invalid/zero states, an explicit domain model and validation contract express intent much better.
 
-## 14. Objects.requireNonNull cho dữ liệu bắt buộc, Objects.nonNull cho dữ liệu tùy chọn
+## 14. `Objects.requireNonNull` for mandatory data, `Objects.nonNull` for optional data
 
-### 14.1. Parameter bắt buộc
+### 14.1. Mandatory parameters
 
 ~~~java
 public static int requirePort(Integer port) {
@@ -844,9 +844,9 @@ public static int requirePort(Integer port) {
 }
 ~~~
 
-Đây là method của chương trình runnable ở mục 17. Với port null, nó ném `NullPointerException` có thông điệp rõ; với `port=0`, nó trả 0 (vì null check không biết 0 có hợp lệ làm port theo domain hay không).
+This is a method from the runnable program in Section 17. On `null` port, it throws `NullPointerException` with a clear message; on `port=0`, it returns 0 (because null-checking does not know whether 0 is a valid domain port).
 
-Nếu business yêu cầu port trong khoảng 1 đến 65535, cần **validation số** riêng:
+If business logic requires ports between 1 and 65535, write explicit **numeric validation**:
 
 ~~~java
 if (port == null || port < 1 || port > 65535) {
@@ -854,11 +854,11 @@ if (port == null || port < 1 || port > 65535) {
 }
 ~~~
 
-`Objects.requireNonNull` bảo vệ null, không kiểm tra khoảng.
+`Objects.requireNonNull` guards against `null`, not numeric range.
 
-### 14.2. Dữ liệu thiếu hợp lệ trong pipeline
+### 14.2. Valid missing entries in a pipeline
 
-Một hệ thống log lưu optional latency:
+A logging system storing optional latencies:
 
 ~~~java
 long latencySum = latencies.stream()
@@ -867,47 +867,47 @@ long latencySum = latencies.stream()
         .sum();
 ~~~
 
-Đây là **đoạn minh họa** với `List<Long> latencies`. Không có lý do ném exception nếu từng missing là hợp lệ theo domain, nhưng kết quả nên đi kèm sampleCount/completeness.
+This is an **illustrative snippet** with `List<Long> latencies`. There is no reason to throw if missing entries are expected by the domain, though the aggregate should be paired with `sampleCount`/completeness.
 
-### 14.3. Không nhầm exception với loại bỏ
+### 14.3. Do not confuse throwing with filtering
 
-- `requireNonNull`: **từ chối** dữ liệu null bằng exception.
-- `filter(Objects::nonNull)`: **bỏ qua** dữ liệu null khỏi stream kết quả.
-- `map(n -> n==null?fallback:n)`: **điền giá trị thay thế**.
-- `partitioningBy(Objects::isNull)`: **phân loại** missing/present.
+- `requireNonNull`: **reject** `null` with an exception.
+- `filter(Objects::nonNull)`: **skip** `null` elements in the output stream.
+- `map(n -> n==null?fallback:n)`: **substitute a fallback value**.
+- `partitioningBy(Objects::isNull)`: **classify** missing vs. present.
 
-Bốn hành vi mang nghĩa nghiệp vụ khác nhau. Chọn hành vi trước khi tối ưu cú pháp.
+These four behaviors carry distinct business meanings. Choose the behavior before optimizing syntax.
 
-## 15. Đầu vào từ JDBC, JSON, CSV và tính nhất quán dữ liệu
+## 15. Inputs from JDBC, JSON, CSV, and data consistency
 
-### 15.1. Java Integer có thể biểu diễn null, int thì không
+### 15.1. Java `Integer` can represent `null`, `int` cannot
 
-Một cột database nullable có thể được ánh xạ vào `Integer`. Nếu code chuyển thẳng sang `int`, null bị unbox và NPE hoặc một mapper nào đó có thể áp default sai.
+A nullable database column can map to `Integer`. Converting directly to `int` either unboxes `null` (throwing NPE) or causes a mapper to apply a hidden default.
 
-Khi đọc JDBC primitive getter như `ResultSet.getInt`, giá trị SQL NULL thường được biểu diễn là 0 và cần gọi `wasNull()` để phân biệt. Đây là **điểm quan trọng với bài toán số học**: đừng cho rằng 0 từ JDBC luôn là số 0 thật của database.
+When calling JDBC primitive getters like `ResultSet.getInt`, SQL `NULL` typically returns `0` and requires `wasNull()` to tell them apart. This is **critical for arithmetic**: never assume `0` from JDBC always means a real database `0`.
 
 ~~~java
 int value = rs.getInt("amount");
 boolean missing = rs.wasNull();
 ~~~
 
-Đây là **đoạn minh họa** trong ngữ cảnh có `ResultSet rs`, không phải source độc lập. `wasNull()` phải được dùng đúng sau getter cần kiểm tra theo contract JDBC.
+This is an **illustrative snippet** assuming a `ResultSet rs`, not standalone code. `wasNull()` must be called immediately after the getter per the JDBC contract.
 
-### 15.2. JSON null khác omitted field
+### 15.2. JSON `null` vs. omitted field
 
-Trong JSON, một thuộc tính có giá trị `null` và một thuộc tính **không hiện diện** có thể khác nhau theo schema. Nhiều Java mappers có policy riêng về default values. Khi nhận DTO, xác định rõ các states:
+In JSON, a property set to `null` and an **omitted** property can differ under the schema. Many Java mappers apply their own default policies. When receiving DTOs, clarify the states:
 
 ~~~text
-{"amount": 0}      -> giá trị hiện diện và bằng 0
-{"amount": null}   -> trường hiện diện nhưng null
-{}                 -> trường không được cung cấp
+{"amount": 0}      -> field present and equal to 0
+{"amount": null}   -> field present and null
+{}                 -> field omitted
 ~~~
 
-Đây là **JSON minh họa**, không nhất thiết được một DTO mapper cụ thể phân biệt nếu model không thiết kế thêm presence flag. `Objects.nonNull(amount)` trên DTO chỉ biết reference hiện tại, không biết field đã có trong JSON gốc hay bị omit.
+This **illustrative JSON** is not automatically distinguished by a typical DTO mapper unless the model tracks presence explicitly. `Objects.nonNull(amount)` on a DTO inspects only the current reference, not whether the key appeared in the JSON payload.
 
-### 15.3. CSV “trống” không tự là null
+### 15.3. Empty CSV cells are not automatically `null`
 
-Một CSV parser có thể trả `""` cho ô trống, không phải `null`. `Objects.nonNull("")` trả true. Để chuyển text thành số, cần trim, kiểm tra blank, parse và phân loại lỗi.
+A CSV parser may return `""` for an empty cell rather than `null`. `Objects.nonNull("")` returns `true`. To parse text as numbers, trim, check blankness, parse, and classify errors.
 
 ~~~java
 String token = "   ";
@@ -915,21 +915,21 @@ boolean blank = token.trim().isEmpty(); // true
 boolean present = Objects.nonNull(token); // true
 ~~~
 
-Trong Java 8, `String.isBlank()` chưa có; nếu target Java 8, dùng logic phù hợp như `trim` (lưu ý Unicode whitespace semantics không hoàn toàn giống `isBlank` trên Java mới).
+Java 8 lacks `String.isBlank()`; when targeting Java 8, use compatible logic such as `trim()` (note that Unicode whitespace semantics differ slightly from `isBlank` in newer Java).
 
-### 15.4. Lọc không thay thế validate parse
+### 15.4. Filtering does not replace parse validation
 
-`Objects.nonNull("abc")` true, nhưng `Integer.parseInt("abc")` ném `NumberFormatException`. Nếu API nhận dữ liệu numeric dạng text, cần phân biệt null, blank và malformed number, không chỉ một non-null predicate.
+`Objects.nonNull("abc")` is `true`, yet `Integer.parseInt("abc")` throws `NumberFormatException`. When APIs receive numeric text, separate `null`, blank, and malformed numbers rather than relying on a single non-null predicate.
 
-### 15.5. Cẩn trọng khi dùng dữ liệu ngoài tin cậy
+### 15.5. Be cautious with untrusted external inputs
 
-Đối với thanh toán/định danh/giới hạn quota, “bỏ giá trị invalid và tiếp tục” có thể tạo ra kết quả nguy hiểm. Lọc chỉ nên diễn ra khi business cho phép incomplete data; nếu không, phải fail validation và báo nguyên nhân.
+For payments, identifiers, or quota limits, "skip invalid entries and proceed" can cause dangerous results. Filter only when the domain explicitly permits incomplete data; otherwise fail validation and report the cause.
 
-## 16. Hiệu năng, đọc hiểu và xử lý song song
+## 16. Performance, readability, and parallel processing
 
-### 16.1. Lọc null là thao tác rẻ nhưng pipeline còn nhiều chi phí khác
+### 16.1. Null filtering is cheap, yet pipelines have other costs
 
-`Objects.nonNull` chỉ là một tham chiếu null check. Với tập dữ liệu nhỏ, một vòng for đơn giản có thể dễ debug và có hiệu năng cạnh tranh; Stream pipeline có lợi về cách diễn đạt compositional transformations.
+`Objects.nonNull` is a single reference check. On small datasets, a plain `for` loop can be easy to debug and competitive in speed; Stream pipelines excel at composing transformations clearly.
 
 ~~~java
 long sum = 0L;
@@ -944,26 +944,26 @@ for (Integer n : numbers) {
 }
 ~~~
 
-Đoạn Java 8 minh họa này vừa cộng present vừa đếm missing trong **một lượt**, không cần tạo stream hai lần. Dùng nó khi việc phải báo cả hai chỉ số hoặc performance profile khiến vòng loop rõ ràng hơn.
+This illustrative Java 8 snippet sums present values and counts missing entries in **a single pass**, avoiding two streams. Use it when reporting both metrics or when performance profiles favor a loop.
 
-### 16.2. Không tuyên bố method reference luôn nhanh
+### 16.2. Do not claim method references are always faster
 
-`filter(Objects::nonNull)` và `filter(x -> x != null)` có logic giống nhau. JIT, inlining, boxing, allocation và workload sẽ quyết định tốc độ. Đừng chọn dựa trên microbenchmark thiếu warmup. Nếu có contention hoặc hot path thật, dùng benchmark phù hợp như JMH.
+`filter(Objects::nonNull)` and `filter(x -> x != null)` have identical logic. JIT compilation, inlining, boxing, allocation, and workload determine speed. Never decide based on un-warmed microbenchmarks. For real hot paths or contention, measure with a proper tool like JMH.
 
-### 16.3. Tránh boxing khi có thể
+### 16.3. Avoid boxing where possible
 
-Nếu dữ liệu vốn có thể được lưu trong `int[]` và **không cần thiếu/nullable**, `IntStream` hoặc vòng for trên primitive tránh overhead boxing. Nếu dữ liệu thực sự có missing, phải có một data model biểu diễn presence (ví dụ wrapper, bitset, optional marker) và cân nhắc footprint.
+If data fits naturally in an `int[]` and **has no missing/nullable concept**, `IntStream` or a primitive loop avoids boxing overhead. If missingness actually exists, choose an explicit representation (wrapper, bitset, optional marker) and consider memory footprint.
 
-Không dùng một magic number như `-1` làm null thay thế nếu `-1` có thể là giá trị hợp lệ.
+Never use a magic number like `-1` as a `null` substitute if `-1` can be a valid value.
 
-### 16.4. Parallel streams không tự bảo đảm correctness từ mutable source
+### 16.4. Parallel streams do not guarantee correctness over mutable sources
 
-`Objects::nonNull` là predicate stateless, phù hợp cho parallel pipeline. Nhưng nếu List nguồn bị thread khác sửa đồng thời mà không có contract concurrency phù hợp, đọc stream có thể cho kết quả không nhất quán hoặc exception. Không cho rằng thêm `parallelStream` tạo snapshot hay thread safety.
+`Objects::nonNull` is a stateless predicate suitable for parallel pipelines. Yet if the backing `List` is modified concurrently by another thread without synchronization, streaming can yield inconsistent data or exceptions. Never assume `parallelStream()` creates a snapshot or thread safety.
 
-### 16.5. Không mutate nguồn trong filter
+### 16.5. Never mutate the source inside `filter`
 
 ~~~java
-// PHẢN VÍ DỤ: side effect và interference với nguồn.
+// ANTI-PATTERN: side effects and source interference.
 numbers.stream()
         .filter(n -> {
             numbers.remove(n);
@@ -972,30 +972,30 @@ numbers.stream()
         .count();
 ~~~
 
-Source có thể bị sửa giữa traversal, gây lỗi hoặc kết quả bất định. Dùng một pipeline thuần tạo List mới, hoặc sửa collection bằng method thiết kế riêng như `removeIf` khi thực sự muốn biến đổi nguồn và có chính sách mutability/concurrency rõ.
+Mutating the source mid-traversal causes exceptions or undefined behavior. Use a pure pipeline producing a new `List`, or use a dedicated mutation API like `removeIf` when in-place mutation is genuinely desired under proper mutability/concurrency control.
 
-### 16.6. API tách filtering và persistence
+### 16.6. Separate filtering from audit persistence
 
-Nếu dữ liệu được dùng cho audit, nên giữ raw input hoặc record về số missing cùng cleaned result. Một stream filtered tạo ra object list mới nhưng **không giải thích vì sao mất record** trừ khi logging/metadata được thiết kế.
+For auditable workflows, retain raw inputs or record the missing count alongside cleaned results. A filtered stream returns a new list of objects without **explaining why records vanished** unless logging or metadata records it.
 
-## 17. Chương trình Java 8 chạy độc lập, có stdout được xác minh
+## 17. Standalone runnable Java 8 program with verified stdout
 
-Chương trình **NullFilteringArithmeticDemo.java** dưới đây minh họa đầy đủ:
+**`NullFilteringArithmeticDemo.java`** below thoroughly demonstrates:
 
-1. `Objects.isNull`, `Objects.nonNull` cho null và zero.
-2. Lọc List<Integer> chứa hai null, tính missing count, total, average, positive sum.
-3. Empty average không giả làm zero.
-4. Unboxing null gây NPE; lọc trước khi unbox.
-5. Làm sạch String sau khi lọc null.
-6. Lọc record null và field value nullable ở hai bước.
-7. Grouping bỏ null group key và đếm records.
-8. Sort giữ null ở cuối bằng comparator null-safe.
-9. Tổng BigDecimal có nullable amount.
-10. Double finite filter xử lý NaN/Infinity.
-11. Phân biệt Stream có một null với Stream rỗng.
-12. `Objects.requireNonNull` để validate tham số và `Collectors.groupingBy` từ chối null key.
+1. `Objects.isNull`, `Objects.nonNull` on `null` and zero.
+2. Filtering `List<Integer>` with two `null`s, computing missing count, total, average, and positive sum.
+3. Empty average not faked as zero.
+4. Unboxing `null` causing NPE; filtering before unboxing.
+5. Cleaning `String`s after null filtering.
+6. Filtering `null` records and nullable `value` fields in two stages.
+7. Grouping while dropping `null` group keys and counting records.
+8. Sorting with `null`s placed last via a null-safe comparator.
+9. `BigDecimal` sum with nullable amounts.
+10. `Double` finite filter handling `NaN`/`Infinity`.
+11. Distinguishing a `Stream` with one `null` from an empty `Stream`.
+12. `Objects.requireNonNull` for parameter validation and `Collectors.groupingBy` rejecting `null` keys.
 
-Lưu thành **NullFilteringArithmeticDemo.java**:
+Save as **`NullFilteringArithmeticDemo.java`**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -1148,16 +1148,16 @@ public final class NullFilteringArithmeticDemo {
 }
 ~~~
 
-Biên dịch với một JDK có hỗ trợ target Java 8:
+Compile with a JDK supporting Java 8 target:
 
 ~~~bash
 javac --release 8 NullFilteringArithmeticDemo.java
 java NullFilteringArithmeticDemo
 ~~~
 
-Nếu dùng trực tiếp JDK 8, lệnh biên dịch là `javac NullFilteringArithmeticDemo.java`. Các APIs trong file có từ Java 8. Một JDK mới hơn có thể phát cảnh báo khi compiler target Java 8, nhưng đó không phải lỗi logic của các API.
+If using JDK 8 directly, compile with `javac NullFilteringArithmeticDemo.java`. All APIs in the file have existed since Java 8. A newer JDK may emit a warning when targeting Java 8, which is not a logic error in the APIs.
 
-**Stdout thực tế đã được xác minh:**
+**Verified actual stdout:**
 
 ~~~text
 isNull(null) = true
@@ -1187,374 +1187,374 @@ grouping null key rejected = true
 Objects.equals(null,null) = true
 ~~~
 
-### 17.1. Vì sao nonNull(0) trả true?
+### 17.1. Why does `nonNull(0)` return `true`?
 
-`0` là giá trị primitive int, được autobox khi chuyển thành Object. Reference Integer không null. Một số zero là dữ liệu present, không phải missing.
+`0` is a primitive `int`, autoboxed when passed as `Object`. The `Integer` reference is non-null. Zero is present data, not missing.
 
-### 17.2. Vì sao total=14 và average=3.5?
+### 17.2. Why are `total=14` and `average=3.5`?
 
-Sau khi bỏ hai null, các giá trị còn lại là `0,12,-3,5`. Tổng = 14, số mẫu = 4, average = 3.5. Nếu tất cả giá trị đều null, `average()` trả OptionalDouble empty, nên chương trình in `all missing average present = false`.
+After dropping two `null`s, the remaining values are `0,12,-3,5`. Sum = 14, sample count = 4, average = 3.5. When all values are `null`, `average()` returns an empty `OptionalDouble`, so the program prints `all missing average present = false`.
 
-### 17.3. Vì sao không lọc thì unboxing bị lỗi?
+### 17.3. Why does unboxing fail without filtering?
 
-`numbers` chứa null. Phép `Integer::intValue` trên null ném NullPointerException; code cố ý bắt để minh họa. Đây là đường failure đã được test, không phải behavior production khuyến nghị.
+`numbers` contains `null`. Calling `Integer::intValue` on `null` throws `NullPointerException`; the code catches it intentionally to demonstrate. This is a tested failure path, not recommended production behavior.
 
-### 17.4. Vì sao nested sum=15 nhưng grouping bỏ một record?
+### 17.4. Why is `nested sum=15` while grouping dropped one record?
 
-Giá trị `7` thuộc `Reading(group=null,value=7)`, vẫn là số non-null nên tham gia tổng 10+0+7-2=15. Nhưng grouping có policy **bỏ group null**, nên chỉ đếm math=2 và science=2. Các thống kê được tính theo **hai điều kiện khác nhau**.
+The value `7` belongs to `Reading(group=null,value=7)`, which has a non-null number and contributes to `10+0+7-2=15`. However, grouping follows a policy of **dropping `null` groups**, counting only `math=2` and `science=2`. These statistics use **two different filter criteria**.
 
-### 17.5. Vì sao decimal sum có dạng 4.00?
+### 17.5. Why does decimal sum print as `4.00`?
 
-`BigDecimal` cộng các values có scale tương ứng: `1.20-0.20+3.00=4.00`, và `toPlainString()` giữ dạng thập phân. Điều này không nghĩa tất cả BigDecimal operations luôn tự chọn scale đúng cho mọi yêu cầu; division/rounding cần policy rõ.
+`BigDecimal` adds values preserving scale: `1.20-0.20+3.00=4.00`, and `toPlainString()` formats the decimal representation. This does not imply all `BigDecimal` operations select scale automatically for every need; division and rounding require explicit policies.
 
-### 17.6. Vì sao NaN/Infinity cần bộ lọc riêng?
+### 17.6. Why do `NaN`/`Infinity` require a separate filter?
 
-`Objects::nonNull` chỉ loại null Double object. `Double::isFinite` loại NaN/Infinity, để lại 1.5 và 2.5, tổng 4.0. Null filtering không thay thế numeric validity.
+`Objects::nonNull` removes only `null` `Double` objects. `Double::isFinite` removes `NaN`/`Infinity`, leaving `1.5` and `2.5` for a sum of `4.0`. Null filtering does not replace numeric validity checks.
 
-### 17.7. Vì sao groupingBy null key bị từ chối?
+### 17.7. Why does `groupingBy` reject a `null` key?
 
-`Collectors.groupingBy(s -> s)` nhận một phần tử null làm classifier result null, và JDK ném NPE. Filter trước hoặc đưa vào nhóm “unknown” có rule rõ ràng nếu cần giữ record.
+`Collectors.groupingBy(s -> s)` receives a `null` element and produces a `null` classifier result, so the JDK throws NPE. Filter beforehand or map to an explicit `"unknown"` group if the record must be kept.
 
-### 17.8. Code demo không phải benchmark
+### 17.8. The demo is not a benchmark
 
-Nó xác minh semantics của API và các ví dụ dữ liệu. Không dùng kết quả này để kết luận Stream nhanh hơn for-loop; muốn đo performance, dùng benchmark phù hợp với workload và lượng dữ liệu thực tế.
+It verifies API semantics and data edge cases. Do not use it to claim `Stream` is faster than a `for` loop; measure performance with a proper benchmark matching real workloads and data sizes.
 
-## 18. Ba mươi lỗi thường gặp và cách sửa
+## 18. Thirty-five common pitfalls and fixes
 
-### Lỗi 1 — Xem null như số 0
+### Pitfall 1 — Treating `null` as zero
 
-Sai domain semantics. **Sửa:** phân biệt MISSING và số 0, không tự `orElse(0)` hay filter bỏ missing nếu chính sách không cho.
+Wrong domain semantics. **Fix:** distinguish `MISSING` from `0`; do not blindly `orElse(0)` or drop missing entries unless policy allows.
 
-### Lỗi 2 — Xem Objects.nonNull(0) là false
+### Pitfall 2 — Thinking `Objects.nonNull(0)` is `false`
 
-Sai: autobox thành Integer non-null nên true. **Sửa:** muốn lọc zero, dùng numeric predicate `n -> n != 0` sau khi đã loại null.
+Wrong: `0` autoboxes to a non-null `Integer`, returning `true`. **Fix:** to filter out zero, apply numeric predicate `n -> n != 0` after removing `null`.
 
-### Lỗi 3 — Nghĩ Objects.nonNull kiểm tra String không rỗng
+### Pitfall 3 — Thinking `Objects.nonNull` checks for non-empty `String`
 
-`""` cũng non-null. **Sửa:** filter null trước, rồi `String::trim` và `isEmpty` hoặc rule Unicode whitespace phù hợp.
+`""` is also non-null. **Fix:** filter `null` first, then `String::trim` and `isEmpty`, or apply Unicode-aware whitespace rules.
 
-### Lỗi 4 — Đặt mapToInt trước filter nonNull
+### Pitfall 4 — Placing `mapToInt` before the `nonNull` filter
 
-Null wrapper bị unbox và NPE. **Sửa:** `filter(Objects::nonNull)` trước `mapToInt/mapToLong`.
+`null` wrappers get unboxed and throw NPE. **Fix:** `filter(Objects::nonNull)` before `mapToInt`/`mapToLong`.
 
-### Lỗi 5 — Lọc object ngoài rồi tin nested field chắc non-null
+### Pitfall 5 — Filtering the outer object and assuming nested fields are non-null
 
-`Reading` không null không chứng minh `Reading.value` có giá trị. **Sửa:** kiểm tra hoặc lọc nested field ở đúng tầng.
+A non-null `Reading` does not prove `Reading.value` is present. **Fix:** check or filter nested fields at their own level.
 
-### Lỗi 6 — Chỉ lọc trước map mà map có thể trả null
+### Pitfall 6 — Filtering only before `map` when `map` can return `null`
 
-Mapper có thể tạo null mới. **Sửa:** filter lại trước thao tác dereference kế tiếp.
+A mapper can introduce new `null`s. **Fix:** filter again before the next dereferencing step.
 
-### Lỗi 7 — Xem Objects.isNull là biến thể equals tổng quát
+### Pitfall 7 — Treating `Objects.isNull` as a general equality check
 
-Nó chỉ kiểm tra null, không so sánh hai objects. **Sửa:** dùng `Objects.equals` khi mục tiêu là equality.
+It only checks nullness, not equality between two objects. **Fix:** use `Objects.equals` for equality.
 
-### Lỗi 8 — Nhầm nonNull với requireNonNull
+### Pitfall 8 — Confusing `nonNull` with `requireNonNull`
 
-`nonNull` trả boolean; `requireNonNull` throw nếu null. **Sửa:** chọn skip hay reject theo contract.
+`nonNull` returns a boolean; `requireNonNull` throws on `null`. **Fix:** choose skipping vs. rejecting per contract.
 
-### Lỗi 9 — Nghĩ Stream.filter làm thay đổi collection nguồn
+### Pitfall 9 — Thinking `Stream.filter` mutates the source collection
 
-Không. **Sửa:** collect List mới hoặc dùng một mutation API nếu thực sự cần sửa nguồn.
+It does not. **Fix:** collect into a new `List` or use a mutation API when source modification is genuinely intended.
 
-### Lỗi 10 — Nghĩ Stream.of((String)null) rỗng
+### Pitfall 10 — Thinking `Stream.of((String)null)` is empty
 
-Nó có một phần tử null. **Sửa:** dùng `Stream.empty()` khi cần stream rỗng.
+It has one `null` element. **Fix:** use `Stream.empty()` for an empty stream.
 
-### Lỗi 11 — Gọi collection.stream trên collection null
+### Pitfall 11 — Calling `collection.stream()` on a `null` collection
 
-NPE xảy ra trước filter. **Sửa:** validate collection reference ở boundary hoặc thiết kế source default rõ ràng.
+NPE happens before `filter` can run. **Fix:** validate the collection reference at the boundary or supply an explicit empty default.
 
-### Lỗi 12 — Dùng Stream.of(null) mà không xem varargs overload
+### Pitfall 12 — Calling `Stream.of(null)` without checking varargs overload
 
-Có thể gây overload ambiguity/warning hoặc behavior không như ý. **Sửa:** cast `(String)null` khi cố ý tạo một phần tử null, hoặc tạo source rõ ràng.
+Can cause overload ambiguity, warnings, or unexpected NPE. **Fix:** cast `(String)null` when intentionally creating a one-element `null` stream, or construct the source cleanly.
 
-### Lỗi 13 — Dùng findFirst/findAny trên stream có null mà không lọc
+### Pitfall 13 — Calling `findFirst`/`findAny` on streams containing `null` without filtering
 
-Có thể NPE nếu Optional phải chứa phần tử được chọn null. **Sửa:** filter nonNull trước terminal operation.
+Throws NPE if `Optional` would receive the selected `null` element. **Fix:** filter `nonNull` before the terminal operation.
 
-### Lỗi 14 — Gọi OptionalDouble.getAsDouble khi stream rỗng
+### Pitfall 14 — Calling `OptionalDouble.getAsDouble` on an empty stream
 
-Không có average. **Sửa:** kiểm tra `isPresent` hoặc trả OptionalDouble cho caller.
+No average exists. **Fix:** check `isPresent()` or return `OptionalDouble` to the caller.
 
-### Lỗi 15 — Coi average của missing là 0
+### Pitfall 15 — Treating the average of missing values as 0
 
-Giá trị thống kê không xác định, không phải tự động zero. **Sửa:** giữ OptionalDouble/empty state.
+The statistic is undefined, not automatically zero. **Fix:** preserve `OptionalDouble`/empty state.
 
-### Lỗi 16 — Dùng mapToInt cho tổng rất lớn
+### Pitfall 16 — Using `mapToInt` for very large totals
 
-`int` sum có thể overflow. **Sửa:** xem `mapToLong`, BigDecimal hay arithmetic policy theo miền số thực tế.
+`int` sum can overflow. **Fix:** consider `mapToLong`, `BigDecimal`, or checked arithmetic per actual value range.
 
-### Lỗi 17 — Nghĩ mapToLong loại mọi overflow
+### Pitfall 17 — Thinking `mapToLong` eliminates all overflow
 
-`long` cũng có giới hạn 64-bit. **Sửa:** nếu tổng có thể vượt long, dùng BigInteger/BigDecimal hoặc tính toán phát hiện overflow.
+`long` still has a 64-bit limit. **Fix:** if totals can exceed `long`, use `BigInteger`/`BigDecimal` or overflow-checked math.
 
-### Lỗi 18 — Dùng Objects::nonNull với IntStream.filter
+### Pitfall 18 — Using `Objects::nonNull` with `IntStream.filter`
 
-`IntStream` không có null và predicate nhận int. **Sửa:** lọc wrapper stream trước unbox; primitive stream dùng numeric predicates.
+`IntStream` has no `null` and its predicate takes `int`. **Fix:** filter wrapper streams before unboxing; primitive streams use numeric predicates.
 
-### Lỗi 19 — Dùng nonNull để lọc NaN/Infinity
+### Pitfall 19 — Using `nonNull` to filter out `NaN`/`Infinity`
 
-Chúng là Double references non-null. **Sửa:** thêm `Double::isFinite` nếu policy cần dữ liệu hữu hạn.
+Both are non-null `Double` references. **Fix:** add `Double::isFinite` if policy requires finite values.
 
-### Lỗi 20 — Dùng naturalOrder để sort List còn null
+### Pitfall 20 — Using `naturalOrder` to sort a `List` containing `null`
 
-Comparator natural order không null-safe. **Sửa:** filter nonNull hoặc `Comparator.nullsFirst/nullsLast`.
+The natural-order comparator is not null-safe. **Fix:** filter `nonNull` or use `Comparator.nullsFirst/nullsLast`.
 
-### Lỗi 21 — Nhầm sort giữ null với filter xóa null
+### Pitfall 21 — Confusing null-preserving sorting with null-removing filtering
 
-Hai operation có hậu quả khác nhau về số phần tử. **Sửa:** xác định cần giữ vị trí dữ liệu hay chỉ chọn sample present.
+The two operations produce different element counts. **Fix:** decide whether positions must be kept or only present samples selected.
 
-### Lỗi 22 — Dùng groupingBy khi classifier có thể trả null
+### Pitfall 22 — Using `groupingBy` when the classifier can return `null`
 
-JDK Java 8 ném NPE với classifier null key. **Sửa:** filter group nullable hoặc dùng mapping key sentinel có policy.
+Java 8 throws NPE on a `null` classifier key. **Fix:** filter nullable groups or map to an explicit sentinel key per policy.
 
-### Lỗi 23 — Tin groupingBy sẽ tự bỏ null ở value
+### Pitfall 23 — Expecting `groupingBy` to automatically ignore `null` values
 
-Grouping không phải null filter của mọi nested field. **Sửa:** quyết định thống kê cần record count hay valid numeric count.
+Grouping does not filter nested fields. **Fix:** decide whether statistics count records or valid numeric entries.
 
-### Lỗi 24 — Dùng Collectors.toMap mà không quản lý duplicate/null
+### Pitfall 24 — Using `Collectors.toMap` without managing duplicates or `null`s
 
-Duplicate keys có thể lỗi, null mapped values không được bảo đảm xử lý như mong đợi. **Sửa:** validate, filter và chọn merge function phù hợp.
+Duplicate keys can fail, and `null` mapped values behave unexpectedly. **Fix:** validate, filter, and pass a merge function.
 
-### Lỗi 25 — Nghĩ Optional.of(null) cho empty
+### Pitfall 25 — Thinking `Optional.of(null)` returns empty
 
-Nó ném NPE. **Sửa:** dùng `Optional.ofNullable` khi nullable hợp lệ.
+It throws NPE. **Fix:** use `Optional.ofNullable` when `null` is valid.
 
-### Lỗi 26 — Dùng String.isBlank trong project target Java 8
+### Pitfall 26 — Using `String.isBlank` in a Java 8 target project
 
-`String.isBlank` chỉ có ở Java mới hơn. **Sửa:** dùng logic tương thích Java 8 hoặc nâng target có chủ đích.
+`String.isBlank` exists only in newer Java. **Fix:** use Java 8-compatible checks or intentionally raise the target version.
 
-### Lỗi 27 — Dùng Stream.ofNullable trong `--release 8`
+### Pitfall 27 — Using `Stream.ofNullable` under `--release 8`
 
-Method này là Java 9+. **Sửa:** dùng pipeline/filter hoặc idiom Java 8 phù hợp.
+This method is Java 9+. **Fix:** use a Java 8 pipeline/filter or compatible idiom.
 
-### Lỗi 28 — Xem dữ liệu CSV trống như null một cách tự động
+### Pitfall 28 — Automatically treating empty CSV values as `null`
 
-Parser có thể trả empty String. **Sửa:** parse/normalize theo schema rồi phân biệt MISSING, INVALID, PRESENT.
+Parsers may yield empty `String`s. **Fix:** parse/normalize per schema and distinguish `MISSING`, `INVALID`, and `PRESENT`.
 
-### Lỗi 29 — Nhầm JDBC getInt 0 với SQL NULL
+### Pitfall 29 — Confusing JDBC `getInt` returning `0` with SQL `NULL`
 
-`getInt` có thể trả 0 khi SQL NULL, cần `wasNull()`. **Sửa:** dùng API truy vấn nullable và domain mapping phù hợp.
+`getInt` returns `0` for SQL `NULL`, requiring `wasNull()`. **Fix:** use nullable query APIs and explicit domain mapping.
 
-### Lỗi 30 — Bỏ missing trong tính tiền mà không báo
+### Pitfall 30 — Skipping missing amounts in invoices without reporting
 
-Một số giao dịch có amount null bị loại có thể làm tổng sai. **Sửa:** reject hoặc theo dõi đầy đủ số record missing theo business requirement.
+Dropping `null`-amount transactions silently corrupts totals. **Fix:** reject or accurately track missing records per business rules.
 
-### Lỗi 31 — Dùng Double sum cho tiền chính xác
+### Pitfall 31 — Using `Double` sum for exact currency
 
-Floating-point rounding có thể sai đơn vị nhỏ nhất. **Sửa:** BigDecimal với scale/rounding/validation phù hợp.
+Floating-point rounding can lose minor units. **Fix:** `BigDecimal` with proper scale, rounding, and validation.
 
-### Lỗi 32 — Mutate source collection trong filter
+### Pitfall 32 — Mutating the source collection inside `filter`
 
-Can thiệp nguồn đang stream có thể gây lỗi/trạng thái không ổn định. **Sửa:** dùng pure predicates, trả collection mới.
+Interfering with a live stream causes errors or nondeterminism. **Fix:** use pure predicates and return a new collection.
 
-### Lỗi 33 — Tin parallelStream tự làm source thread-safe
+### Pitfall 33 — Assuming `parallelStream` makes a source thread-safe
 
-Nó không bảo vệ collection đang bị sửa đồng thời. **Sửa:** kiểm soát lifecycle nguồn hoặc dùng concurrent structure có semantics phù hợp.
+It does not protect a collection modified concurrently. **Fix:** control source lifecycle or use concurrent structures with matching semantics.
 
-### Lỗi 34 — Chạy nhiều terminal operations trên một Stream
+### Pitfall 34 — Running multiple terminal operations on a single `Stream`
 
-Stream là single-use. **Sửa:** tạo stream mới từ nguồn hoặc dùng collector một lượt.
+Streams are single-use. **Fix:** create a new stream from the source or use a single-pass collector.
 
-### Lỗi 35 — Xóa missing rồi mất dữ liệu audit
+### Pitfall 35 — Dropping missing entries and losing audit provenance
 
-Có thể không biết bao nhiêu giá trị thiếu từng batch. **Sửa:** ghi lại total/missing/present counts hoặc kết quả phân loại có provenance.
+You lose visibility into how many items were missing per batch. **Fix:** record total/missing/present counts or provenance-preserving results.
 
-## 19. Checklist khi thiết kế pipeline lọc dữ liệu
+## 19. Checklist when designing data-filtering pipelines
 
-Trước khi dùng `Objects.nonNull`, trả lời:
+Before using `Objects.nonNull`, answer:
 
-1. Input stream có thể chứa **null elements** không?
-2. Collection/source itself có thể null không?
-3. Null nghĩa missing, invalid, not applicable hay không được phép?
-4. Cần **bỏ**, **điền default**, **reject** hay **phân loại** null?
-5. Có yêu cầu giữ số vị trí/timestamp alignment không?
-6. Có phải ghi record count và missing count cho audit không?
-7. Numeric zero là giá trị hợp lệ hay domain không cho phép?
-8. Negative values có được chấp nhận không?
-9. Dữ liệu là Integer/Long/Double/BigDecimal hay String số?
-10. Có overflow risk khi sum với int hoặc long không?
-11. Average tính trên present count hay all original count?
-12. Empty data trả OptionalDouble hay 0 theo contract?
-13. Field getter có thể trả null **sau** khi outer object đã được lọc không?
-14. Các mapper có tạo null mới không?
-15. `findFirst` hoặc `groupingBy` có được đặt sau null filter phù hợp chưa?
-16. Group classifier có thể null không?
-17. Null group có bị bỏ hay cần nhóm Unknown rõ ràng?
-18. Cần sort loại null hay sắp null trước/cuối?
-19. Với double, có NaN và infinities không?
-20. Với tiền, có dùng BigDecimal và scale/rounding policy không?
-21. Có dữ liệu CSV/JDBC/JSON phân biệt blank, omitted, null, zero không?
-22. Source collection có bị mutate concurrent không?
-23. Pipeline có stateless/non-interfering không?
-24. Sử dụng target Java 8 hay Java mới hơn?
-25. Code đã test trên các trường hợp missing/zero/negative/empty/nested null chưa?
+1. Can the input stream contain **`null` elements**?
+2. Can the collection or source itself be `null`?
+3. Does `null` mean missing, invalid, not applicable, or forbidden?
+4. Should `null` be **dropped**, **defaulted**, **rejected**, or **classified**?
+5. Must element count or timestamp alignment be preserved?
+6. Must record counts and missing counts be logged for audit?
+7. Is numeric zero a valid value or domain-disallowed?
+8. Are negative values permitted?
+9. Is the data `Integer`/`Long`/`Double`/`BigDecimal` or numeric `String`s?
+10. Is there overflow risk when summing in `int` or `long`?
+11. Is average computed over present count or original total count?
+12. Does empty data return `OptionalDouble` or `0` per contract?
+13. Can a field getter return `null` **after** the outer object passed filtering?
+14. Can mappers produce new `null`s?
+15. Are `findFirst` or `groupingBy` placed after appropriate null filters?
+16. Can the grouping classifier return `null`?
+17. Should `null` groups be dropped or mapped to an explicit `Unknown` group?
+18. Should sorting drop `null`s or place them first/last?
+19. For `double`, can `NaN` and infinities appear?
+20. For money, are `BigDecimal` and scale/rounding policies used?
+21. Does CSV/JDBC/JSON handling distinguish blank, omitted, `null`, and zero?
+22. Can the source collection be mutated concurrently?
+23. Is the pipeline stateless and non-interfering?
+24. Are you targeting Java 8 or a newer Java release?
+25. Has the code been tested for missing, zero, negative, empty, and nested-null cases?
 
-### 19.1. Ma trận kiểm thử tối thiểu
+### 19.1. Minimum test matrix
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| `Objects.isNull(null)` | true |
-| `Objects.nonNull(null)` | false |
-| `Objects.nonNull(0)` | true |
-| `Objects.nonNull("")` | true |
-| List chỉ có null | Present stream rỗng |
-| List chỉ có null | Average empty, không tự zero |
-| List có zero | Zero vẫn được giữ sau nonNull filter |
-| List có số âm | Số âm vẫn được giữ nếu không có numeric predicate |
-| List có null rồi unbox trực tiếp | NPE |
-| Lọc null trước khi unbox | Không NPE do chính null element |
-| Outer object null | Bị loại trước getter |
-| Nested field null | Bị loại bằng một filter ở bước sau map |
-| Classifier group null | Không truyền thẳng cho groupingBy |
-| Sort có null | Sử dụng comparator null-safe |
-| BigDecimal có null | Không gọi BigDecimal::add trên null nếu chưa xử lý |
-| Double.NaN có object | nonNull true; filter isFinite nếu cần |
-| Stream.of((String)null) | count=1 |
-| Stream.empty() | count=0 |
-| requireNonNull(null) | NPE |
-| Optional.ofNullable(null) | Optional.empty |
-| Input absent trong JSON | Không đồng nhất tự động với explicit null |
-| JDBC getInt khi SQL NULL | Đọc `wasNull` đúng thời điểm |
-| Parallel stream trên mutable source | Phải có contract concurrency riêng |
+| `Objects.isNull(null)` | `true` |
+| `Objects.nonNull(null)` | `false` |
+| `Objects.nonNull(0)` | `true` |
+| `Objects.nonNull("")` | `true` |
+| All-null list | Present stream is empty |
+| All-null list | Average is empty, not defaulted to zero |
+| List with zero | Zero is retained after `nonNull` filter |
+| List with negative numbers | Negatives retained unless filtered numerically |
+| List with `null` unboxed directly | NPE |
+| Filtered `null` before unboxing | No NPE from `null` elements |
+| `null` outer object | Dropped before getter |
+| `null` nested field | Dropped by filter after `map` |
+| `null` group classifier | Not passed raw to `groupingBy` |
+| Sorting with `null`s | Uses null-safe comparator |
+| `BigDecimal` with `null` | Never calls `BigDecimal::add` on unhandled `null` |
+| `Double.NaN` object | `nonNull` is `true`; filter `isFinite` if needed |
+| `Stream.of((String)null)` | `count=1` |
+| `Stream.empty()` | `count=0` |
+| `requireNonNull(null)` | NPE |
+| `Optional.ofNullable(null)` | `Optional.empty` |
+| Omitted field in JSON | Not silently equated with explicit `null` |
+| JDBC `getInt` on SQL `NULL` | Checks `wasNull` at the right moment |
+| Parallel stream on mutable source | Requires explicit concurrency contract |
 
-### 19.2. Bài tập unit test bổ sung
+### 19.2. Additional unit test exercises
 
-Có thể viết JUnit tests cho các pure transformations với danh sách đầu vào được thiết kế kiểm soát:
+Write JUnit tests for pure transformations using controlled input lists:
 
 - All-missing, no-missing, mixed.
-- Duplicate zero và negative numbers.
-- Integer.MIN_VALUE/Integer.MAX_VALUE và sum overflow.
-- Double.NaN, Infinity, -0.0.
-- Null record và null nested amount/group.
-- Grouping có null key trước/sau filter.
-- Sorting với nullsFirst/nullsLast.
-- Collections unmodifiable hoặc source streams chỉ một lượt.
-- Result objects phải bảo tồn count + missing metadata nếu nghiệp vụ yêu cầu.
+- Duplicate zeros and negative numbers.
+- `Integer.MIN_VALUE`/`Integer.MAX_VALUE` and sum overflow.
+- `Double.NaN`, `Infinity`, `-0.0`.
+- `null` record and `null` nested amount/group.
+- Grouping with `null` keys before/after filtering.
+- Sorting with `nullsFirst`/`nullsLast`.
+- Unmodifiable collections and single-use source streams.
+- Result objects preserving `count` + `missing` metadata when business rules require it.
 
-Kiểm thử phải xác nhận **hợp đồng nghiệp vụ**, không chỉ “pipeline không ném exception”.
+Tests must verify **business contracts**, not merely that "the pipeline didn't throw".
 
-## 20. Hỏi đáp tự kiểm tra
+## 20. Self-check Q&A
 
-**Câu 1.** `Objects.nonNull` khác `Objects.isNull` như thế nào?
+**Question 1.** How do `Objects.nonNull` and `Objects.isNull` differ?
 
-**Đáp án:** `nonNull` trả true nếu tham chiếu không null; `isNull` trả true nếu tham chiếu null. Chúng là hai kiểm tra đối nhau.
+**Answer:** `nonNull` returns `true` when the reference is not `null`; `isNull` returns `true` when the reference is `null`. They are logical opposites.
 
-**Câu 2.** Vì sao `Objects.nonNull(0)` true?
+**Question 2.** Why is `Objects.nonNull(0)` `true`?
 
-**Đáp án:** Số nguyên 0 được autobox thành Integer reference non-null. Nó không phải kiểm tra numeric zero.
+**Answer:** Integer `0` is autoboxed to a non-null `Integer` reference. It does not check for numeric zero.
 
-**Câu 3.** `Objects.nonNull("")` có true không?
+**Question 3.** Is `Objects.nonNull("")` `true`?
 
-**Đáp án:** Có. Empty String là object; muốn lọc blank cần predicate nội dung riêng.
+**Answer:** Yes. An empty `String` is an object; filtering blank strings requires a separate content predicate.
 
-**Câu 4.** `Stream.filter(Objects::nonNull)` có sửa List nguồn không?
+**Question 4.** Does `Stream.filter(Objects::nonNull)` mutate the source `List`?
 
-**Đáp án:** Không. Filter tạo stream trung gian; source không bị xóa phần tử, trừ code khác sửa nguồn.
+**Answer:** No. `filter` creates an intermediate stream; elements are not removed from the source unless other code modifies it.
 
-**Câu 5.** Vì sao phải filter trước `mapToInt(Integer::intValue)`?
+**Question 5.** Why must you filter before `mapToInt(Integer::intValue)`?
 
-**Đáp án:** Vì Integer null không thể unbox; nếu unbox trước sẽ NPE.
+**Answer:** Because a `null` `Integer` cannot be unboxed; unboxing first throws NPE.
 
-**Câu 6.** Stream có hai null và hai zero, sau nonNull filter còn bao nhiêu phần tử?
+**Question 6.** A stream has two `null`s and two zeros; how many elements remain after `nonNull` filtering?
 
-**Đáp án:** Hai zero; null bị bỏ, zero vẫn present.
+**Answer:** Two zeros; `null`s are removed while zeros remain present.
 
-**Câu 7.** Muốn đếm số missing, dùng gì?
+**Question 7.** How do you count missing elements?
 
-**Đáp án:** `stream.filter(Objects::isNull).count()` hoặc `Collectors.partitioningBy` phù hợp.
+**Answer:** `stream.filter(Objects::isNull).count()` or `Collectors.partitioningBy` as appropriate.
 
-**Câu 8.** Một String sau map có thể null dù input đã non-null không?
+**Question 8.** Can a `String` after `map` be `null` even if inputs were non-null?
 
-**Đáp án:** Có, getter hoặc mapper có thể trả null. Lọc lại ở đúng bước.
+**Answer:** Yes, a getter or mapper can return `null`. Filter again at the proper step.
 
-**Câu 9.** Có thể dùng `Objects::nonNull` trực tiếp với `IntStream.filter` không?
+**Question 9.** Can `Objects::nonNull` be passed directly to `IntStream.filter`?
 
-**Đáp án:** Không. IntStream chứa int primitives, không có null; IntPredicate kiểm tra numeric value.
+**Answer:** No. `IntStream` contains primitive `int`s with no `null`; `IntPredicate` checks numeric values.
 
-**Câu 10.** `Stream.of((String)null)` có bao nhiêu phần tử?
+**Question 10.** How many elements does `Stream.of((String)null)` have?
 
-**Đáp án:** Một phần tử null, count=1, khác Stream.empty.
+**Answer:** One `null` element, `count=1`, unlike `Stream.empty`.
 
-**Câu 11.** `findFirst()` gặp phần tử được chọn là null thì sao?
+**Question 11.** What happens when `findFirst()` encounters a selected element that is `null`?
 
-**Đáp án:** Ném NullPointerException theo contract vì Optional không chứa null. Lọc trước.
+**Answer:** Throws `NullPointerException` per contract because `Optional` cannot hold `null`. Filter beforehand.
 
-**Câu 12.** `Collectors.groupingBy` có chấp nhận classifier trả null không?
+**Question 12.** Does `Collectors.groupingBy` accept a classifier returning `null`?
 
-**Đáp án:** Không trong Java 8: gây NullPointerException. Filter/group sentinel theo policy.
+**Answer:** Not in Java 8: it throws `NullPointerException`. Filter or map to a sentinel per policy.
 
-**Câu 13.** Vì sao `Objects.nonNull` không loại NaN?
+**Question 13.** Why doesn't `Objects.nonNull` remove `NaN`?
 
-**Đáp án:** NaN là một giá trị double/Double không null. Muốn finite numbers, thêm `Double::isFinite`.
+**Answer:** `NaN` is a non-null `double`/`Double` value. For finite numbers only, add `Double::isFinite`.
 
-**Câu 14.** Một tổng present bằng zero có chứng minh đã có mẫu không?
+**Question 14.** Does a present sum of zero prove samples existed?
 
-**Đáp án:** Không. Tổng các số có thể triệt tiêu hoặc stream rỗng cũng có sum zero. Cần theo dõi count.
+**Answer:** No. Values can cancel to zero or an empty stream can also sum to zero. Track sample count.
 
-**Câu 15.** `IntStream.average()` trả kiểu gì khi không có mẫu?
+**Question 15.** What does `IntStream.average()` return when there are no samples?
 
-**Đáp án:** `OptionalDouble.empty()`, không phải zero mặc định.
+**Answer:** `OptionalDouble.empty()`, not a default zero.
 
-**Câu 16.** Khi nào dùng `Objects.requireNonNull`?
+**Question 16.** When should you use `Objects.requireNonNull`?
 
-**Đáp án:** Khi input/reference bắt buộc phải có và muốn fail fast; khác bỏ missing trong Stream.
+**Answer:** When an input or reference is mandatory and you want fail-fast rejection; distinct from skipping missing items in a `Stream`.
 
-**Câu 17.** Có nên bỏ null amounts trong hóa đơn không?
+**Question 17.** Should `null` amounts on invoices be skipped automatically?
 
-**Đáp án:** Không tự động; phải theo data contract, thường cần reject hoặc báo lỗi để không mất giao dịch.
+**Answer:** Not automatically; follow the data contract, typically rejecting or reporting an error so transactions are not lost.
 
-**Câu 18.** Lọc nonNull rồi tính average có giữ số phần tử ban đầu không?
+**Question 18.** Does filtering `nonNull` before computing `average` keep the original element count?
 
-**Đáp án:** Không. Mẫu số là số phần tử còn lại, trừ khi ứng dụng có rule riêng.
+**Answer:** No. The denominator is the remaining element count unless the application defines a separate rule.
 
-**Câu 19.** `Comparator.nullsLast` khác nonNull filter ở đâu?
+**Question 19.** How does `Comparator.nullsLast` differ from a `nonNull` filter?
 
-**Đáp án:** Nó giữ null và chỉ định thứ tự sắp xếp; filter xóa null khỏi stream kết quả.
+**Answer:** It keeps `null`s and defines their sort position; filtering removes `null`s from the resulting stream.
 
-**Câu 20.** `Objects.equals(null,null)` trả gì?
+**Question 20.** What does `Objects.equals(null,null)` return?
 
-**Đáp án:** True, vì null-safe equality coi hai references null bằng nhau.
+**Answer:** `true`, because null-safe equality treats two `null` references as equal.
 
-**Câu 21.** `Optional.ofNullable(null)` trả gì?
+**Question 21.** What does `Optional.ofNullable(null)` return?
 
-**Đáp án:** Optional.empty; khác Optional.of(null) ném NPE.
+**Answer:** `Optional.empty`, unlike `Optional.of(null)` which throws NPE.
 
-**Câu 22.** Java 8 có `Stream.ofNullable` và `String.isBlank` không?
+**Question 22.** Does Java 8 have `Stream.ofNullable` and `String.isBlank`?
 
-**Đáp án:** Không. Đây là API Java mới hơn; với target Java 8 dùng patterns có sẵn tương ứng.
+**Answer:** No. Those are newer Java APIs; when targeting Java 8, use the corresponding available patterns.
 
-**Câu 23.** Nên chọn loop hay Stream để tính sum và count missing?
+**Question 23.** Should you choose a loop or a `Stream` to compute sum and missing count?
 
-**Đáp án:** Chọn cách diễn đạt rõ, đúng và hiệu quả theo workload; vòng loop có thể tính hai số trong một traversal, Stream pipelines dễ ghép transformations. Đo nếu performance quan trọng.
+**Answer:** Choose whichever is clearest, correct, and efficient for your workload; a loop computes both in one pass, while Stream pipelines compose transformations cleanly. Measure if performance matters.
 
-**Câu 24.** `filter(Objects::nonNull)` có đảm bảo mọi input ngoài hệ thống đều hợp lệ không?
+**Question 24.** Does `filter(Objects::nonNull)` guarantee all external inputs are valid?
 
-**Đáp án:** Không. Nó chỉ lọc null references; schema, numeric range, parse errors, NaN/Infinity và business validation là các bước riêng.
+**Answer:** No. It only removes `null` references; schema, numeric range, parse errors, `NaN`/`Infinity`, and business validation are separate steps.
 
-## 21. Tổng kết
+## 21. Summary
 
-- **`Objects.isNull(x)` kiểm tra null; `Objects.nonNull(x)` kiểm tra không null.** Đây là methods Java 8 vẫn dùng hiện nay; Javadoc thiết kế để làm predicates với `Stream.filter`.
-- **Null không phải số 0**, không phải empty String và không phải NaN/Infinity. Cần xác định domain meaning trước khi bỏ, điền giá trị mặc định hoặc reject.
-- **Lọc null trước khi unbox**: `stream.filter(Objects::nonNull).mapToLong(Integer::longValue)` tránh NPE do Integer null.
-- **Lọc nhiều cấp khi dữ liệu lồng nhau**: object không null không bảo đảm field/ggetter không null; mapper có thể tạo null mới.
-- **Không làm sai thống kê**: tổng và trung bình cần cùng sample policy; empty average là OptionalDouble.empty, không mặc định 0.
-- **Terminal operations/collectors vẫn có rules riêng**: `findFirst` và `groupingBy` có trường hợp từ chối null; sorting dùng `Comparator.nullsFirst/nullsLast` nếu muốn giữ null.
-- **Số học nâng cao vẫn cần kiểm soát**: int/long overflow, BigDecimal scale/rounding, Double.NaN/Infinity là các vấn đề khác null filtering.
-- **`Objects.requireNonNull` để fail-fast input bắt buộc**, `Objects.nonNull` để chọn các phần tử present và `Objects.isNull` để đếm missing.
-- **Stream pipelines nên stateless/non-interfering**, không tự làm mutable source thread-safe; performance cần đo theo workload.
-- **Chương trình Java 8 đã biên dịch và chạy xác minh**, bao gồm tất cả các tình huống missing/zero/unboxing/nested/grouping/sorting/BigDecimal/finite double.
+- **`Objects.isNull(x)` checks for `null`; `Objects.nonNull(x)` checks for non-null.** These Java 8 methods remain widely used today; Javadoc designed them as predicates for `Stream.filter`.
+- **`null` is not zero**, not an empty `String`, and not `NaN`/`Infinity`. Clarify domain meaning before skipping, defaulting, or rejecting.
+- **Filter `null`s before unboxing**: `stream.filter(Objects::nonNull).mapToLong(Integer::longValue)` avoids NPE from `null` `Integer`s.
+- **Filter at multiple levels for nested data**: a non-null outer object does not guarantee non-null fields or getters; mappers can also return `null`.
+- **Do not skew statistics**: sums and averages must share the same sample policy; an empty average is `OptionalDouble.empty`, not a default `0`.
+- **Terminal operations and collectors have their own rules**: `findFirst` and `groupingBy` reject `null` in certain cases; sorting uses `Comparator.nullsFirst/nullsLast` when keeping `null`s.
+- **Advanced numeric concerns still require control**: `int`/`long` overflow, `BigDecimal` scale/rounding, and `Double.NaN`/`Infinity` are orthogonal to null filtering.
+- **`Objects.requireNonNull` fails fast on mandatory inputs**, `Objects.nonNull` selects present elements, and `Objects.isNull` counts missing ones.
+- **Stream pipelines should be stateless and non-interfering** and do not make mutable sources thread-safe; benchmark performance on actual workloads.
+- **The Java 8 program compiled and ran verified**, covering missing, zero, unboxing, nested fields, grouping, sorting, `BigDecimal`, and finite `double` cases.
 
-### Tài liệu tham khảo chính thức
+### Official reference documentation
 
 - [Oracle Java SE 8 — Objects](https://docs.oracle.com/javase/8/docs/api/java/util/Objects.html)
-- [Oracle Java SE 26 — Objects, isNull và nonNull](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html)
+- [Oracle Java SE 26 — Objects, `isNull` and `nonNull`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html)
 - [Oracle Java SE 8 — Stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html)
 - [Oracle Java SE 8 — Collectors](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collectors.html)
-- [Oracle Java SE 8 — IntStream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/IntStream.html)
+- [Oracle Java SE 8 — IntStream](https://docs.oracle.com/javase/8/docs/api/java.base/java/util/stream/IntStream.html)
 - [Oracle Java SE 8 — Comparator](https://docs.oracle.com/javase/8/docs/api/java/util/Comparator.html)
-- [Oracle Java SE 8 — Optional và OptionalDouble](https://docs.oracle.com/javase/8/docs/api/java/util/OptionalDouble.html)
-- [Oracle Java SE 8 — BigDecimal](https://docs.oracle.com/javase/8/docs/api/java/math/BigDecimal.html)
+- [Oracle Java SE 8 — Optional and OptionalDouble](https://docs.oracle.com/javase/8/docs/api/java/util/OptionalDouble.html)
+- [Oracle Java SE 8 — BigDecimal](https://docs.oracle.com/javase/8/docs/api/java.math/BigDecimal.html)
 - [Oracle Java SE 8 — Double.isFinite](https://docs.oracle.com/javase/8/docs/api/java/lang/Double.html)
 - [Oracle Java SE 8 — ResultSet.wasNull](https://docs.oracle.com/javase/8/docs/api/java/sql/ResultSet.html)

@@ -1,10 +1,10 @@
-# Gatherers.windowSliding để xử lý cửa sổ trượt và dữ liệu liên tiếp
+# Gatherers.windowSliding for Sliding Windows and Consecutive Data
 
-## 1. Cửa sổ trượt là gì?
+## 1. What Is a Sliding Window?
 
-Trong nhiều bài toán, một phần tử riêng lẻ chưa đủ để đưa ra quyết định. Ta cần xem một nhóm phần tử liên tiếp, tính giá trị tổng hợp của nhóm đó, rồi dịch nhóm đi một phần tử để tiếp tục phân tích.
+In many problems, a single element alone is not enough to make a decision. We need to inspect a group of consecutive elements, compute an aggregate value for that group, and then advance the group by one element to continue the analysis.
 
-Ví dụ, với dãy số `10, 12, 15, 13, 18` và kích thước cửa sổ là `3`, các cửa sổ trượt lần lượt là:
+For example, given the number sequence `10, 12, 15, 13, 18` and a window size of `3`, the sliding windows are:
 
 ```text
 [10, 12, 15]
@@ -12,19 +12,19 @@ Ví dụ, với dãy số `10, 12, 15, 13, 18` và kích thước cửa sổ là
           [15, 13, 18]
 ```
 
-Hai cửa sổ kế tiếp dùng chung hai phần tử. Mỗi lần dịch, phần tử cũ nhất bị loại bỏ và phần tử tiếp theo được thêm vào. Đây là cách tính trung bình trượt, so sánh các lần đo gần nhau, phát hiện xu hướng tăng giảm hoặc phân tích chuỗi sự kiện liên tiếp.
+Two consecutive windows share two elements. On each shift, the oldest element is dropped and the next element is added. This is how moving averages are calculated, nearby measurements are compared, upward or downward trends are detected, or sequences of consecutive events are analyzed.
 
-`Gatherers.windowSliding(int windowSize)` cung cấp thao tác này cho Stream API. Nó gom các phần tử theo encounter order thành các nhóm chồng lấn có kích thước được chỉ định.
+`Gatherers.windowSliding(int windowSize)` brings this operation to the Stream API. It groups elements in encounter order into overlapping groups of the specified size.
 
-## 2. Trạng thái API và cách sử dụng hiện nay
+## 2. API Status and Current Usage
 
-Stream Gatherers được giới thiệu ở Java 22 dưới dạng preview qua JEP 461, tiếp tục preview trong Java 23 qua JEP 473 và trở thành API chính thức trong Java 24 qua JEP 485. `Gatherers.windowSliding` hiện là API ổn định trong package `java.util.stream`.
+Stream Gatherers was introduced in Java 22 as a preview feature via JEP 461, continued in preview in Java 23 via JEP 473, and became an official API in Java 24 via JEP 485. `Gatherers.windowSliding` is now a stable API in the `java.util.stream` package.
 
-Các ví dụ trong bài dùng Java 24 trở lên và không cần bật `--enable-preview`. Phần preview ở Java 22/23 chỉ là lịch sử phát triển, không phải cách cấu hình cần dùng cho dự án hiện đại.
+The examples in this lesson use Java 24 or later and do not require `--enable-preview`. The preview phase in Java 22/23 is purely historical development context, not a configuration that modern projects should use.
 
-## 3. Cú pháp cơ bản
+## 3. Basic Syntax
 
-`windowSliding` nhận một số nguyên dương là kích thước cửa sổ và trả về một `Gatherer`:
+`windowSliding` takes a positive integer as the window size and returns a `Gatherer`:
 
 ```java
 import java.util.List;
@@ -43,21 +43,21 @@ public class SlidingWindowExample {
 }
 ```
 
-`Stream.gather(...)` là intermediate operation nên kết quả vẫn là Stream. Có thể nối tiếp `map`, `filter`, `peek`, `limit`, `toList`, `forEach` hoặc các terminal operation khác.
+Because `Stream.gather(...)` is an intermediate operation, the result is still a Stream. You can chain `map`, `filter`, `peek`, `limit`, `toList`, `forEach`, or other terminal operations.
 
-Mỗi cửa sổ chứa các phần tử liên tiếp trong thứ tự gặp của Stream. Với Stream có encounter order như `List.stream()`, thứ tự này thường chính là thứ tự phần tử trong danh sách. Nếu dữ liệu cần phân tích theo thời gian, hãy bảo đảm nguồn đã được sắp theo thời gian trước khi tạo cửa sổ.
+Each window contains consecutive elements in the Stream's encounter order. For a Stream with an encounter order such as `List.stream()`, this order is typically the order of elements in the list. If data must be analyzed chronologically, ensure the source is already sorted by timestamp before creating windows.
 
-## 4. Cách cửa sổ dịch chuyển
+## 4. How the Window Slides
 
-Giả sử đầu vào có `N` phần tử và kích thước cửa sổ là `W`:
+Suppose the input has `N` elements and the window size is `W`:
 
-- Khi `N == 0`, không có cửa sổ nào được phát ra.
-- Khi `0 < N < W`, chỉ có một cửa sổ chứa toàn bộ `N` phần tử.
-- Khi `N >= W`, có `N - W + 1` cửa sổ, mỗi cửa sổ có đúng `W` phần tử.
-- `W` phải lớn hơn hoặc bằng `1`; nếu `W < 1`, phương thức ném `IllegalArgumentException`.
-- Khi `W == 1`, mỗi phần tử đầu vào tạo một cửa sổ chỉ chứa phần tử đó.
+- When `N == 0`, no windows are emitted.
+- When `0 < N < W`, there is only one window containing all `N` elements.
+- When `N >= W`, there are `N - W + 1` windows, each containing exactly `W` elements.
+- `W` must be greater than or equal to `1`; if `W < 1`, the method throws `IllegalArgumentException`.
+- When `W == 1`, each input element produces a window containing only that element.
 
-Ví dụ với tám phần tử:
+Example with eight elements:
 
 ```java
 List<List<Integer>> windows = Stream.of(1, 2, 3, 4, 5, 6, 7, 8)
@@ -72,11 +72,11 @@ List<List<Integer>> windows = Stream.of(1, 2, 3, 4, 5, 6, 7, 8)
 // [6, 7, 8]
 ```
 
-Có sáu cửa sổ vì `8 - 3 + 1 = 6`. Phần tử đầu tiên chỉ xuất hiện ở cửa sổ đầu; phần tử cuối cùng chỉ xuất hiện ở cửa sổ cuối; các phần tử ở giữa có thể xuất hiện trong nhiều cửa sổ.
+There are six windows because `8 - 3 + 1 = 6`. The first element appears only in the first window; the last element appears only in the last window; middle elements can appear in multiple windows.
 
-### 4.1. Khi Stream ngắn hơn kích thước cửa sổ
+### 4.1. When the Stream Is Shorter Than the Window Size
 
-Khác với suy đoán thường gặp rằng cửa sổ chưa đủ kích thước sẽ bị bỏ qua, `windowSliding` phát ra một cửa sổ chứa tất cả phần tử nếu Stream không rỗng nhưng ngắn hơn `windowSize`:
+Contrary to the common assumption that undersized windows are discarded, `windowSliding` emits a single window containing all elements if the Stream is non-empty but shorter than `windowSize`:
 
 ```java
 List<List<Integer>> windows = Stream.of(4, 5)
@@ -86,7 +86,7 @@ List<List<Integer>> windows = Stream.of(4, 5)
 System.out.println(windows); // [[4, 5]]
 ```
 
-Nếu Stream rỗng, kết quả là danh sách rỗng:
+If the Stream is empty, the result is an empty list:
 
 ```java
 List<List<Integer>> windows = Stream.<Integer>empty()
@@ -96,11 +96,11 @@ List<List<Integer>> windows = Stream.<Integer>empty()
 System.out.println(windows); // []
 ```
 
-Điều này hữu ích khi xử lý tập dữ liệu nhỏ: chương trình vẫn có thể nhận một nhóm dữ liệu hiện có để phân tích. Tuy nhiên, nếu nghiệp vụ yêu cầu mỗi nhóm phải có đủ `W` mẫu, hãy kiểm tra `window.size() == W` trước khi tính toán.
+This is useful when processing small datasets: the program still receives a group of the available data to analyze. However, if business rules require every group to have a full `W` samples, check `window.size() == W` before computing.
 
-### 4.2. Dùng với Stream vô hạn
+### 4.2. Using with Infinite Streams
 
-Vì `gather` là intermediate operation, có thể nối `limit` ở downstream để chỉ lấy một số cửa sổ đầu tiên từ nguồn vô hạn:
+Because `gather` is an intermediate operation, you can chain `limit` downstream to take only the first few windows from an infinite source:
 
 ```java
 List<List<Integer>> firstWindows = Stream.iterate(1, n -> n + 1)
@@ -112,21 +112,21 @@ System.out.println(firstWindows);
 // [[1, 2, 3], [2, 3, 4], [3, 4, 5], [4, 5, 6]]
 ```
 
-Với nguồn vô hạn, Gatherer phát cửa sổ đầu tiên sau khi nhận đủ ba phần tử, rồi phát thêm một cửa sổ sau mỗi phần tử mới. Không có cửa sổ ngắn ở cuối vì nguồn không kết thúc. Terminal operation `toList()` ở ví dụ chỉ nhận bốn cửa sổ nhờ `limit(4)`.
+With an infinite source, the Gatherer emits the first window after receiving three elements, and then emits another window after each new element. There is no short trailing window because the source never ends. The terminal operation `toList()` in the example receives only four windows thanks to `limit(4)`.
 
-## 5. Khác biệt giữa `windowSliding` và `windowFixed`
+## 5. Differences Between `windowSliding` and `windowFixed`
 
-Hai Gatherer đều gom nhiều phần tử thành một danh sách, nhưng quy tắc dịch chuyển khác nhau:
+Both Gatherers group multiple elements into lists, but their shifting rules differ:
 
-| Tiêu chí | `windowSliding(W)` | `windowFixed(W)` |
+| Criterion | `windowSliding(W)` | `windowFixed(W)` |
 |---|---|---|
-| Phần tử chung giữa hai nhóm liên tiếp | Có, tối đa `W - 1` phần tử | Không |
-| Cách dịch | Mỗi lần thêm một phần tử mới | Mỗi lần gom đủ một nhóm mới |
-| Số nhóm khi `N >= W` | `N - W + 1` | `ceil(N / W)` |
-| Nhóm cuối | Đủ `W` phần tử khi `N >= W` | Có thể ngắn hơn `W` |
-| Mục đích thường gặp | Moving average, phát hiện xu hướng, so sánh các sự kiện liền kề | Chia batch, gửi dữ liệu theo lô, xử lý trang |
+| Shared elements between consecutive groups | Yes, up to `W - 1` elements | No |
+| Shifting behavior | Advances by one new element at a time | Advances once a full new group is collected |
+| Number of groups when `N >= W` | `N - W + 1` | `ceil(N / W)` |
+| Last group | Full `W` elements when `N >= W` | Can be shorter than `W` |
+| Common use cases | Moving average, trend detection, comparing adjacent events | Batching, sending data in chunks, pagination |
 
-Ví dụ cùng đầu vào `[1, 2, 3, 4, 5]` với kích thước `3`:
+Example with the same input `[1, 2, 3, 4, 5]` and size `3`:
 
 ```java
 var sliding = Stream.of(1, 2, 3, 4, 5)
@@ -141,11 +141,11 @@ System.out.println(sliding); // [[1, 2, 3], [2, 3, 4], [3, 4, 5]]
 System.out.println(fixed);   // [[1, 2, 3], [4, 5]]
 ```
 
-Chọn `windowSliding` khi cần so sánh các nhóm liền kề có phần tử chồng lấn. Chọn `windowFixed` khi cần chia dữ liệu thành các lô độc lập.
+Choose `windowSliding` when you need to compare adjacent groups with overlapping elements. Choose `windowFixed` when you need to split data into independent batches.
 
-## 6. Tính trung bình trượt của dữ liệu đo
+## 6. Computing a Moving Average of Measurement Data
 
-Một trường hợp phổ biến là tính trung bình của ba lần đo gần nhất để giảm ảnh hưởng của dao động tức thời.
+A common case is computing the average of the last three measurements to smooth out transient fluctuations.
 
 ```java
 import java.time.Instant;
@@ -177,19 +177,19 @@ public class MovingAverageExample {
 }
 ```
 
-Kết quả được tính theo ba nhóm:
+The results are computed across three groups:
 
-| Cửa sổ | Nhiệt độ | Trung bình |
+| Window | Temperatures | Average |
 |---|---|---:|
-| 1 | 20, 21, 23 | 21,33 |
-| 2 | 21, 23, 22 | 22,00 |
-| 3 | 23, 22, 24 | 23,00 |
+| 1 | 20, 21, 23 | 21.33 |
+| 2 | 21, 23, 22 | 22.00 |
+| 3 | 23, 22, 24 | 23.00 |
 
-Đoạn mã giả định `measurements` đã ở đúng thứ tự thời gian. `windowSliding(3)` chỉ dựa vào encounter order; nó không tự đọc trường `time`, không sắp xếp timestamp và cũng không bảo đảm khoảng cách thời gian giữa hai mẫu bằng nhau.
+The snippet assumes `measurements` is already in chronological order. `windowSliding(3)` relies solely on encounter order; it does not inspect the `time` field, does not sort timestamps, and does not guarantee equal time intervals between samples.
 
-## 7. Phát hiện dữ liệu liên tiếp tăng hoặc giảm
+## 7. Detecting Consecutive Increasing or Decreasing Data
 
-Vì mỗi cửa sổ chứa các phần tử kề nhau, có thể kiểm tra quy luật trên một chuỗi ngắn. Ví dụ, tìm ba lần đo liên tiếp có giá trị tăng nghiêm ngặt:
+Because each window contains adjacent elements, you can test patterns over a short sequence. For example, finding three consecutive measurements with strictly increasing values:
 
 ```java
 record Reading(int sequence, double value) {}
@@ -203,13 +203,13 @@ static boolean hasThreeIncreasingValues(List<Reading> readings) {
 }
 ```
 
-`anyMatch` là terminal operation có short-circuit. Khi một cửa sổ thỏa điều kiện, Stream có thể dừng xử lý phần tử tiếp theo. Không cần tạo trước danh sách toàn bộ cửa sổ nếu chỉ cần biết có tồn tại một chuỗi phù hợp hay không.
+`anyMatch` is a short-circuiting terminal operation. Once a window satisfies the condition, the Stream can stop processing subsequent elements. There is no need to pre-build a list of all windows when you only need to know whether a matching sequence exists.
 
-Có thể dùng cùng cách để tìm ba lần đo giảm liên tiếp, hai trạng thái liên tiếp không hợp lệ hoặc một mẫu giao dịch đáng chú ý. Điều kiện bên trong `anyMatch` quyết định ý nghĩa nghiệp vụ; Gatherer chỉ tạo các nhóm liên tiếp.
+You can use the same approach to detect three consecutive decreasing measurements, two consecutive invalid states, or a notable transaction pattern. The predicate inside `anyMatch` defines the business meaning; the Gatherer merely produces the consecutive groups.
 
-## 8. Phân tích cặp sự kiện liền kề
+## 8. Analyzing Pairs of Adjacent Events
 
-Với `windowSize = 2`, mỗi cửa sổ biểu diễn một cặp sự kiện liền kề. Cách này phù hợp để tạo các chuyển trạng thái hoặc đo khoảng cách giữa các sự kiện:
+With `windowSize = 2`, each window represents a pair of adjacent events. This fits generating state transitions or measuring intervals between events:
 
 ```java
 import java.time.Instant;
@@ -233,26 +233,26 @@ static List<Duration> gaps(List<Event> events) {
 }
 ```
 
-Với các sự kiện `CREATED`, `PAID`, `SHIPPED`, kết quả chuyển trạng thái là `CREATED -> PAID` và `PAID -> SHIPPED`. Khi tính khoảng cách thời gian, dữ liệu đầu vào phải được sắp theo timestamp và cần quyết định cách xử lý timestamp trùng hoặc đi ngược.
+Given the events `CREATED`, `PAID`, `SHIPPED`, the transitions output is `CREATED -> PAID` and `PAID -> SHIPPED`. When calculating time gaps, the input data must be sorted by timestamp, and you need to decide how to handle duplicate or out-of-order timestamps.
 
-## 9. Cửa sổ theo số lượng phần tử không phải cửa sổ theo thời gian
+## 9. Element-Count Windows Are Not Time-Based Windows
 
-`windowSliding(W)` xác định cửa sổ bằng **số phần tử**, không phải khoảng thời gian. Ví dụ, với `windowSliding(5)`, mỗi cửa sổ chứa tối đa năm bản ghi liên tiếp dù năm bản ghi đó trải dài một giây hay một ngày.
+`windowSliding(W)` defines windows by **element count**, not by time duration. For instance, with `windowSliding(5)`, each window contains at most five consecutive records regardless of whether those five records span one second or one day.
 
-Nếu yêu cầu là “trung bình trong 10 phút gần nhất” hoặc “gom tất cả sự kiện trong mỗi giờ”, chỉ dùng `windowSliding` là chưa đủ. Cần xác định thêm:
+If the requirement is "average over the last 10 minutes" or "group all events in each hour," `windowSliding` alone is not enough. You must also determine:
 
-- Timestamp nào được dùng: thời gian sự kiện (*event time*) hay thời gian nhận dữ liệu (*processing time*).
-- Cách xử lý dữ liệu đến trễ và timestamp không theo thứ tự.
-- Cửa sổ có dịch từng giây, từng phút hay theo mỗi sự kiện mới.
-- Cách xử lý phần tử nằm đúng ranh giới và khoảng thời gian không có dữ liệu.
+- Which timestamp is used: event time or processing time.
+- How late-arriving data and out-of-order timestamps are handled.
+- Whether the window advances every second, every minute, or on every new event.
+- How boundary elements and intervals with no data are handled.
 
-Với dữ liệu hữu hạn đã sắp thời gian, có thể lọc theo một mốc thời gian rồi dùng Gatherer cho nhóm mẫu có số lượng cố định. Với luồng sự kiện liên tục, cửa sổ theo thời gian, watermark hoặc dữ liệu đến trễ cần logic chuyên biệt; hãy dùng một stream-processing framework hoặc tự triển khai Gatherer phù hợp với hợp đồng thời gian đó.
+For finite, timestamp-sorted datasets, you can filter by a time cutoff and then use a Gatherer for fixed-count sample groups. For continuous event streams, time-based windows, watermarks, or late-arriving data require specialized logic; use a stream-processing framework or implement a custom Gatherer tailored to that time contract.
 
-## 10. Encounter order, tính bất biến và chi phí bộ nhớ
+## 10. Encounter Order, Immutability, and Memory Cost
 
-`windowSliding` tạo các nhóm theo encounter order. Vì vậy, tính “liên tiếp” chỉ có ý nghĩa khi thứ tự nguồn dữ liệu có ý nghĩa. Không nên gọi `unordered()` trước Gatherer nếu kết quả phụ thuộc vào phần tử trước và sau.
+`windowSliding` creates groups according to encounter order. Therefore, being "consecutive" is only meaningful when the source's order is meaningful. Avoid calling `unordered()` before the Gatherer if results depend on preceding and succeeding elements.
 
-Mỗi danh sách cửa sổ được phát ra là *unmodifiable*. Các thao tác sửa như `add`, `remove`, `set` sẽ ném `UnsupportedOperationException`:
+Each emitted window list is *unmodifiable*. Mutating operations such as `add`, `remove`, or `set` throw `UnsupportedOperationException`:
 
 ```java
 var firstWindow = Stream.of(1, 2, 3, 4)
@@ -263,14 +263,14 @@ var firstWindow = Stream.of(1, 2, 3, 4)
 // firstWindow.add(99); // UnsupportedOperationException
 
 var editableCopy = new java.util.ArrayList<>(firstWindow);
-editableCopy.add(99); // Có thể sửa bản sao.
+editableCopy.add(99); // The copy can be modified.
 ```
 
-Unmodifiable chỉ áp dụng cho cấu trúc danh sách cửa sổ, không biến các đối tượng bên trong thành immutable. Nếu cửa sổ chứa object mutable, các object đó vẫn có thể bị thay đổi qua tham chiếu khác. Danh sách cửa sổ cũng không bảo đảm một implementation type hoặc khả năng serialization cụ thể.
+Unmodifiability applies only to the window list structure; it does not make the objects inside immutable. If a window holds mutable objects, those objects can still be mutated through another reference. Window lists also do not guarantee a specific implementation type or serializability.
 
-Javadoc lưu ý các cửa sổ có thể được cấp phát liền kề và sớm để tăng hiệu quả. Do đó, `windowSize` lớn có thể dùng nhiều bộ nhớ trong lúc đánh giá. Nếu sau đó gọi `toList()` để giữ tất cả cửa sổ, ứng dụng còn giữ lại toàn bộ kết quả; với dữ liệu lớn, hãy cân nhắc xử lý từng cửa sổ bằng `map` rồi tổng hợp hoặc dùng terminal operation phù hợp thay vì lưu mọi danh sách.
+The Javadoc notes that windows may be allocated contiguously and eagerly for efficiency. Consequently, a large `windowSize` can use considerable memory during evaluation. If you subsequently call `toList()` to retain all windows, the application holds all results in memory as well; for large datasets, consider processing each window with `map` and aggregating or using an appropriate terminal operation instead of retaining every list.
 
-Ví dụ chỉ giữ lại trung bình của mỗi cửa sổ:
+Example keeping only the average of each window:
 
 ```java
 List<Double> averages = values.stream()
@@ -282,24 +282,24 @@ List<Double> averages = values.stream()
         .toList();
 ```
 
-Kết quả chỉ lưu một số thực cho mỗi cửa sổ, thay vì giữ toàn bộ danh sách các cửa sổ trong kết quả cuối.
+The result stores only one floating-point number per window, rather than retaining all window lists in the final output.
 
-## 11. Giới hạn và trường hợp nên dùng Gatherer khác
+## 11. Limitations and When to Use Another Gatherer
 
-`windowSliding` phù hợp khi mọi cửa sổ có cùng kích thước và mỗi cửa sổ mới dịch đúng một phần tử. Hãy cân nhắc giải pháp khác nếu nghiệp vụ yêu cầu:
+`windowSliding` fits when all windows have the same size and each new window advances by exactly one element. Consider other solutions if business requirements call for:
 
-- Cửa sổ không chồng lấn: dùng `Gatherers.windowFixed`.
-- Bước dịch chuyển lớn hơn một phần tử: tự viết Gatherer hoặc lọc các cửa sổ theo chỉ số sau khi tạo, tùy chi phí và ý nghĩa dữ liệu.
-- Kích thước cửa sổ thay đổi theo dữ liệu: tự viết Gatherer có state.
-- Cửa sổ theo thời gian hoặc theo điều kiện kết thúc: tự xây dựng logic stateful có xét timestamp/điều kiện, hoặc dùng framework xử lý luồng chuyên dụng.
-- Chỉ cần so sánh hai phần tử kế tiếp: `windowSliding(2)` là lựa chọn ngắn gọn; nếu chỉ cần ánh xạ từng phần tử độc lập, `map` vẫn phù hợp hơn.
+- Non-overlapping windows: use `Gatherers.windowFixed`.
+- Step sizes larger than one element: write a custom Gatherer or filter windows by index after creation, depending on cost and data semantics.
+- Data-dependent variable window sizes: write a custom stateful Gatherer.
+- Time-based windows or termination-condition windows: build stateful logic checking timestamps/conditions, or use a dedicated stream-processing framework.
+- Simply comparing two consecutive elements: `windowSliding(2)` is concise; if you only need to map each element independently, `map` remains more appropriate.
 
-Ngoài ra, `windowSize` phải lớn hơn 0. Kiểm tra tham số trước khi tạo pipeline nếu kích thước đến từ cấu hình hoặc người dùng:
+Additionally, `windowSize` must be greater than 0. Validate the parameter before constructing the pipeline if the size comes from configuration or user input:
 
 ```java
 static <T> List<List<T>> slidingWindows(List<T> input, int windowSize) {
     if (windowSize < 1) {
-        throw new IllegalArgumentException("windowSize phải lớn hơn 0");
+        throw new IllegalArgumentException("windowSize must be greater than 0");
     }
 
     return input.stream()
@@ -308,9 +308,9 @@ static <T> List<List<T>> slidingWindows(List<T> input, int windowSize) {
 }
 ```
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Java SE 26 API: Gatherers.windowSliding](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherers.html#windowSliding(int)) — quy tắc cửa sổ, trường hợp Stream rỗng/ngắn, kích thước hợp lệ và tính unmodifiable của từng danh sách.
-- [Java SE 26 API: Stream.gather](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)) — vị trí của Gatherer trong Stream pipeline.
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — trạng thái hoàn thiện API trong Java 24.
-- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — lịch sử giới thiệu tính năng ở Java 22.
+- [Java SE 26 API: Gatherers.windowSliding](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherers.html#windowSliding(int)) — window rules, empty/short Stream cases, valid sizes, and list unmodifiability.
+- [Java SE 26 API: Stream.gather](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)) — position of a Gatherer in a Stream pipeline.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — API finalization status in Java 24.
+- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — history of the feature's introduction in Java 22.

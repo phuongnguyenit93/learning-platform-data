@@ -1,16 +1,16 @@
-# HTTP server gọn: Filter và tách logic dùng chung
+# Lightweight HTTP Server: Filter and Separating Shared Logic
 
-## Mục tiêu học tập
+## Lesson Objectives
 
-Trong Java, module chuẩn **`jdk.httpserver`** cung cấp `com.sun.net.httpserver.HttpServer`, một HTTP server tối giản thích hợp cho ví dụ học tập, công cụ nội bộ, test fixture và các dịch vụ có nhu cầu cụ thể. Với nhiều endpoints, các đoạn logic như **request ID, xác thực, kiểm tra method, response headers, logging, metrics và giới hạn request** rất dễ bị sao chép vào nhiều `HttpHandler`. Kết quả là code lặp, ranh giới bảo mật không thống nhất và thay đổi policy phải sửa hàng loạt file.
+In Java, the standard module **`jdk.httpserver`** provides `com.sun.net.httpserver.HttpServer`, a minimal HTTP server suited for learning examples, internal tools, test fixtures, and services with well-defined requirements. When managing multiple endpoints, concerns such as **request IDs, authentication, method checking, response headers, logging, metrics, and request limits** easily get duplicated across many `HttpHandler` implementations. This causes code duplication, inconsistent security boundaries, and widespread edits whenever policies change.
 
-**`Filter`** giúp tách **cross-cutting concerns** ra khỏi handler, cho phép xử lý request **trước** và quan sát response **sau** logic nghiệp vụ. Các filters được sắp xếp thành một **chain gắn với `HttpContext`**.
+**`Filter`** helps separate **cross-cutting concerns** from handlers, letting you process requests **before** and observe responses **after** business logic. Filters are arranged into a **chain attached to an `HttpContext`**.
 
 ~~~text
 Incoming HTTP request
           │
           ▼
-HttpServer chọn HttpContext theo request path
+HttpServer selects HttpContext by request path
           │
           ▼
 Filter A: metadata/observability (before)
@@ -19,45 +19,45 @@ Filter A: metadata/observability (before)
 Filter B: requestId/tracing (before)
           │
           ▼
-Filter C: authentication → 401 nếu fail
+Filter C: authentication → 401 if failed
           │
           ▼
-Filter D: HTTP method   → 405 nếu fail
+Filter D: HTTP method   → 405 if failed
           │
           ▼
 HttpHandler: endpoint business logic → response
           │
           ▼
-Dòng control quay ngược: D → C → B → A (after)
+Control returns in reverse: D → C → B → A (after)
           │
           ▼
-HTTP response tới client
+HTTP response to client
 ~~~
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt **`HttpServer`**, **`HttpContext`**, **`HttpHandler`**, **`HttpExchange`**, **`Filter`** và **`Filter.Chain`**.
-2. Hiểu **chain-of-responsibility** trong `Filter.doFilter(exchange, chain)` và tác dụng của việc gọi hoặc không gọi `chain.doFilter(exchange)`.
-3. Thêm filters theo thứ tự vào `HttpContext.getFilters()`, biết thứ tự **before** và **after** là hai chiều khác nhau.
-4. Sử dụng **`Filter.beforeHandler(...)`**, **`Filter.afterHandler(...)`** và hiểu trường hợp phù hợp với **`Filter.adaptRequest(...)`** (API còn được hỗ trợ trong Java 17+).
-5. Viết **custom Filter** khi cần trả 401/403/405, ngắt chain hoặc dùng `try/finally` cho metrics/cleanup.
-6. Chia sẻ metadata của một request bằng **`HttpExchange.setAttribute/getAttribute`** thay vì biến global hoặc instance fields thiếu thread-safety.
-7. Tách shared HTTP infrastructure logic khỏi domain/service, gắn filter đúng **HttpContext**, không nhầm context filter với global middleware.
-8. Quản lý **response headers/body, content-length tính theo bytes, exchange.close, request body, executor và shutdown** đúng cách.
-9. Hiểu giới hạn của **longest-prefix matching**, 401 vs 403 vs 405, response đã gửi, auth, CORS, TLS và input limits.
-10. Chạy ví dụ **Java 17+ độc lập** trên loopback bằng `HttpServer` và `java.net.http.HttpClient`, so khớp 9 dòng output kiểm thử: 200, 401, 405, 404, health 200 và audit chain.
-11. Xây unit/integration tests cho short-circuit, ordering, concurrency, exception paths và tài nguyên I/O.
-12. Nhận biết anti-pattern: duplicate handlers, log credentials, gửi response hai lần, catch IOException rồi bỏ, giữ `HttpExchange` vượt khỏi request lifecycle.
+1. Distinguish **`HttpServer`**, **`HttpContext`**, **`HttpHandler`**, **`HttpExchange`**, **`Filter`**, and **`Filter.Chain`**.
+2. Understand **chain-of-responsibility** in `Filter.doFilter(exchange, chain)` and the effect of calling or omitting `chain.doFilter(exchange)`.
+3. Add filters in order to `HttpContext.getFilters()`, understanding that **before** and **after** run in opposite directions.
+4. Use **`Filter.beforeHandler(...)`**, **`Filter.afterHandler(...)`**, and know when **`Filter.adaptRequest(...)`** applies (APIs still supported in Java 17+).
+5. Write a **custom `Filter`** when you need to return 401/403/405, short-circuit the chain, or use `try/finally` for metrics and cleanup.
+6. Share per-request metadata via **`HttpExchange.setAttribute/getAttribute`** instead of globals or non-thread-safe instance fields.
+7. Separate shared HTTP infrastructure logic from domain/service logic, attach filters to the right **`HttpContext`**, and avoid confusing context filters with global middleware.
+8. Properly manage **response headers/body, byte-counted Content-Length, `exchange.close`, request bodies, executors, and shutdown**.
+9. Understand the limits of **longest-prefix matching**, 401 vs. 403 vs. 405, committed responses, auth, CORS, TLS, and input bounds.
+10. Run a standalone **Java 17+ example** on loopback using `HttpServer` and `java.net.http.HttpClient`, matching 9 lines of test output: 200, 401, 405, 404, health 200, and the audit chain.
+11. Build unit/integration tests for short-circuiting, ordering, concurrency, exception paths, and I/O resources.
+12. Spot anti-patterns: duplicate handlers, logging credentials, sending responses twice, swallowing `IOException`, and retaining `HttpExchange` beyond a request's lifecycle.
 
-**Phiên bản hiện hành:** `Filter`, `HttpServer` và `HttpExchange` là API chuẩn của module **`jdk.httpserver`** còn có trong Java SE/JDK 17 và 26. `Filter.beforeHandler`, `Filter.afterHandler` và `Filter.adaptRequest` được giới thiệu từ Java 17. Ví dụ được biên dịch trên **OpenJDK 24.0.2** với `javac --release 17`. Không dùng Servlet Filter hoặc API cũ đã lỗi thời.
+**Current Version Note:** `Filter`, `HttpServer`, and `HttpExchange` are standard APIs in the **`jdk.httpserver`** module still present in Java SE/JDK 17 and 26. `Filter.beforeHandler`, `Filter.afterHandler`, and `Filter.adaptRequest` were introduced in Java 17. Examples were compiled on **OpenJDK 24.0.2** with `javac --release 17`. Do not use Servlet Filters or deprecated APIs.
 
 ---
 
-## 1. Tại sao cần Filter thay vì viết hết trong HttpHandler?
+## 1. Why Use Filter Instead of Putting Everything in HttpHandler?
 
-### 1.1. Vấn đề handler ôm nhiều trách nhiệm
+### 1.1. The Problem of Overloaded Handlers
 
-Giả sử ba endpoints đều yêu cầu một API key và request ID:
+Suppose three endpoints all require an API key and a request ID:
 
 ~~~text
 GET /api/orders
@@ -65,39 +65,39 @@ GET /api/customers
 GET /api/products
 ~~~
 
-Một cách làm dễ mắc lỗi:
+An error-prone approach:
 
 ~~~java
-// MẢNH MINH HỌA — không phải source runnable độc lập.
+// ILLUSTRATIVE FRAGMENT — not standalone runnable source.
 void handleOrders(HttpExchange exchange) throws IOException {
     // validate API key
     // validate request method
-    // tạo request ID
+    // generate request ID
     // set response headers
-    // ghi access log và duration
-    // truy vấn orders rồi gửi response
+    // write access log and duration
+    // query orders then send response
 }
 ~~~
 
-Nếu mỗi handler lặp sáu bước đầu, chỉ cần một handler mới quên auth đã tạo ra lỗ hổng. Nếu policy đổi từ GET-only sang GET+HEAD, phải sửa nhiều nơi. Nếu logging vô tình ghi cả `Authorization` header, rủi ro tăng trên mọi endpoint.
+If every handler repeats the first six steps, a single new handler forgetting auth opens a vulnerability. Changing policy from GET-only to GET+HEAD requires editing multiple places. Accidentally logging the `Authorization` header spreads risk across every endpoint.
 
-Một cách tách trách nhiệm hợp lý:
+A clean separation of responsibilities:
 
-| Thành phần | Nên đảm nhận | Tránh đảm nhận |
+| Component | Should Handle | Should Avoid |
 | --- | --- | --- |
-| `HttpServer` | Bind address/port, dispatch, server lifecycle | Domain validation, authorization rules riêng resource |
-| `HttpContext` | Mapping path + handler + filter list | Tự triển khai route params/framework |
-| `HttpHandler` | Đọc input cụ thể, gọi service, tạo endpoint response | Copy/paste tracing/auth/log chung |
-| `Filter` | Cross-cutting request/response policy | Toàn bộ xử lý đơn hàng/thanh toán |
-| `Filter.Chain` | Gọi filter/handler tiếp theo | Tự ý gọi handler nhiều lần |
-| `HttpExchange` | Request method, URI, headers/body, attributes, response | Lưu giữ sang request kế tiếp |
-| Service/domain | Quy tắc nghiệp vụ và business authorization | Phụ thuộc trực tiếp vào HTTP implementation nếu không cần |
+| `HttpServer` | Bind address/port, dispatch, server lifecycle | Domain validation, per-resource authorization rules |
+| `HttpContext` | Path + handler + filter list mapping | Rolling custom route params/framework |
+| `HttpHandler` | Read specific inputs, call service, build endpoint response | Copy/pasting shared tracing/auth/logging |
+| `Filter` | Cross-cutting request/response policies | Entire order or payment business processing |
+| `Filter.Chain` | Invoke next filter/handler | Arbitrarily invoking the handler multiple times |
+| `HttpExchange` | Request method, URI, headers/body, attributes, response | Retaining across subsequent requests |
+| Service/domain | Business rules and business authorization | Direct coupling to HTTP implementation when unnecessary |
 
-**Nguyên tắc:** đặt một concern vào Filter nếu nó thực sự áp dụng cho nhiều handlers và không phụ thuộc sâu vào một use case. Đặt các business invariants trong service/domain. Đặt việc chuyển request/response của endpoint trong handler.
+**Rule of thumb:** put a concern in a `Filter` if it genuinely applies across multiple handlers and does not depend deeply on one specific use case. Put business invariants in the service/domain layer. Put endpoint request/response translation in the handler.
 
-### 1.2. Filter là một chuỗi, không phải decorator tĩnh
+### 1.2. Filter Is a Chain, Not a Static Decorator
 
-`Filter` có cả **pre-processing** và **post-processing**. Nó khác việc chỉ gọi một utility method trước khi handler bắt đầu.
+`Filter` supports both **pre-processing** and **post-processing**. It differs from simply calling a utility method before a handler starts.
 
 ~~~text
 Filter A: pre
@@ -109,13 +109,13 @@ Filter A: pre
 Filter A: post
 ~~~
 
-Nếu Filter B từ chối và **không gọi chain**, Filter C và handler **không chạy**. Tuy vậy, Filter A vẫn có thể chạy phần sau khi lời gọi chain của nó trả về, vì A đã bắt đầu bao quanh B. Điều này rất hữu ích cho logging status của requests bị từ chối.
+If Filter B rejects the request and **does not invoke the chain**, Filter C and the handler **do not run**. However, Filter A still runs its post-processing after its chain call returns, because A wrapped B. This is very useful for logging status codes of rejected requests.
 
 ---
 
-## 2. API `Filter` và `Filter.Chain`
+## 2. `Filter` and `Filter.Chain` API
 
-### 2.1. Import và khai báo
+### 2.1. Imports and Declaration
 
 ~~~java
 import com.sun.net.httpserver.Filter;
@@ -125,10 +125,10 @@ import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 ~~~
 
-`Filter` là **abstract class**. Custom class phải override **`description()`** và **`doFilter(HttpExchange, Filter.Chain)`**.
+`Filter` is an **abstract class**. Custom subclasses must override **`description()`** and **`doFilter(HttpExchange, Filter.Chain)`**.
 
 ~~~java
-// MẢNH MINH HỌA — lớp tối giản.
+// ILLUSTRATIVE FRAGMENT — minimal class.
 public final class SampleFilter extends Filter {
     @Override
     public String description() {
@@ -138,34 +138,34 @@ public final class SampleFilter extends Filter {
     @Override
     public void doFilter(HttpExchange exchange, Filter.Chain chain)
             throws IOException {
-        // Tiền xử lý trước:
+        // Pre-processing before:
         chain.doFilter(exchange);
-        // Hậu xử lý sau:
+        // Post-processing after:
     }
 }
 ~~~
 
-Một filter có thể:
+A filter can:
 
-- Đọc request headers/method/path.
-- Thêm/sửa response headers **trước khi response bắt đầu**.
-- Lưu metadata bằng `exchange.setAttribute`.
-- Bọc request/response streams qua `exchange.setStreams` khi thật sự cần.
-- Gọi `chain.doFilter(exchange)` để xử lý tiếp.
-- Không gọi chain và **tự hoàn tất response** khi request bị từ chối.
+- Read request headers/method/path.
+- Add/modify response headers **before the response starts**.
+- Store metadata via `exchange.setAttribute`.
+- Wrap request/response streams via `exchange.setStreams` when truly necessary.
+- Call `chain.doFilter(exchange)` to continue processing.
+- Skip calling the chain and **complete the response itself** when rejecting a request.
 
-**`Filter.Chain.doFilter(exchange)`** sẽ gọi Filter tiếp theo hoặc handler cuối cùng. Nó có thể ném **`IOException`**. Theo Javadoc, một `IOException` phát sinh từ chuỗi cần được rethrow nếu filter bắt nó; không nên im lặng bỏ lỗi I/O.
+**`Filter.Chain.doFilter(exchange)`** invokes the next Filter or the final handler. It can throw **`IOException`**. Per the Javadoc, an `IOException` thrown from the chain must be rethrown if caught by a filter; never silently swallow I/O errors.
 
-### 2.2. Thứ tự filters
+### 2.2. Filter Ordering
 
 ~~~java
-// MẢNH MINH HỌA: ctx là một HttpContext đã tạo.
+// ILLUSTRATIVE FRAGMENT: ctx is an already-created HttpContext.
 ctx.getFilters().add(new FilterA());
 ctx.getFilters().add(new FilterB());
 ctx.getFilters().add(new FilterC());
 ~~~
 
-Giả sử mọi filter có một đoạn trước và một đoạn sau:
+Assuming every filter has a before section and an after section:
 
 ~~~text
 A.before
@@ -177,41 +177,41 @@ B.after
 A.after
 ~~~
 
-Do đó **thứ tự đăng ký** là một phần của security/observability behavior. Nếu đặt auth trước trace, những requests bị auth chặn trước trace sẽ không có request ID do tracing tạo. Nếu đặt status observer ngoài cùng, nó thấy normal returns của cả những requests bị filters bên trong short-circuit.
+Therefore **registration order** is part of your security and observability behavior. If auth runs before tracing, requests blocked by auth will lack a tracing-generated request ID. If a status observer sits outermost, it observes normal returns even for requests short-circuited by inner filters.
 
-### 2.3. Khi nào được short-circuit?
+### 2.3. When to Short-Circuit
 
 ~~~java
-// MẢNH MINH HỌA trong doFilter — respond là helper có gửi response.
+// ILLUSTRATIVE FRAGMENT inside doFilter — respond is a helper that sends a response.
 if (!isAllowed(exchange)) {
     respond(exchange, 403, "forbidden");
-    return; // Không gọi chain.doFilter nữa.
+    return; // Do not call chain.doFilter.
 }
 chain.doFilter(exchange);
 ~~~
 
-Nếu Filter không gọi chain, nó **phải trả response thích hợp** hoặc kết thúc exchange theo error policy. Chỉ `return` không gửi gì có thể khiến client chờ đến timeout.
+If a Filter does not call the chain, it **must send an appropriate response** or terminate the exchange per error policy. Simply returning without sending anything can leave the client waiting until timeout.
 
-**Không gọi chain hai lần** với cùng một `HttpExchange` để “kiểm tra lại”: handler có thể đã đọc request body, gửi response, ghi database hoặc phát event. Thực thi lần hai có thể gây side effects lặp và lỗi double send.
+**Do not call `chain` twice** on the same `HttpExchange` to "re-check": the handler may already have read the request body, sent the response, written to a database, or emitted an event. Executing it a second time can cause duplicate side effects and double-send errors.
 
-### 2.4. IOException và cleanup
+### 2.4. IOException and Cleanup
 
 ~~~java
-// MẢNH MINH HỌA bên trong doFilter.
+// ILLUSTRATIVE FRAGMENT inside doFilter.
 long start = System.nanoTime();
 try {
     chain.doFilter(exchange);
 } finally {
     long elapsedNanos = System.nanoTime() - start;
-    // Ghi metrics an toàn; không thay đổi response đã gửi.
+    // Record metrics safely; do not alter an already-sent response.
 }
 ~~~
 
-`finally` chạy khi `chain.doFilter` trở về hoặc ném exception. Nhưng nếu mã trong finally ném lỗi khác thì có thể che exception gốc. Hệ thống logging/metrics nên chịu lỗi, giới hạn tài nguyên và không tự phá response.
+`finally` executes whether `chain.doFilter` returns normally or throws an exception. However, if code inside `finally` throws another exception, it can mask the original one. Logging and metrics code should be fault-tolerant, resource-bounded, and avoid corrupting the response.
 
 ---
 
-## 3. Ba factory methods hữu ích của Filter trong Java 17+
+## 3. Three Useful Filter Factory Methods in Java 17+
 
 ### 3.1. `Filter.beforeHandler(...)`
 
@@ -224,9 +224,9 @@ Filter headerFilter = Filter.beforeHandler(
 ctx.getFilters().add(headerFilter);
 ~~~
 
-`beforeHandler` chạy `Consumer<HttpExchange>` **trước khi gọi filter/handler tiếp theo**. Phù hợp để gắn headers, đặt attributes hoặc xử lý metadata không cần trả response riêng.
+`beforeHandler` executes a `Consumer<HttpExchange>` **before calling the next filter/handler**. It works well for setting headers, storing attributes, or handling metadata without sending a separate response.
 
-**Không nên gửi response hay làm authentication short-circuit trong `beforeHandler`** vì loại filter này được thiết kế để **tiếp tục gọi chain**. Consumer cũng không khai báo checked `IOException`, nên custom Filter phù hợp hơn nếu logic cần I/O và ngắt chain.
+**Do not send a response or short-circuit authentication in `beforeHandler`** because this filter type is designed to **continue calling the chain**. The `Consumer` also does not declare checked `IOException`, so a custom `Filter` is more suitable when I/O and short-circuiting are required.
 
 ### 3.2. `Filter.afterHandler(...)`
 
@@ -239,16 +239,16 @@ Filter statusObserver = Filter.afterHandler(
 ctx.getFilters().add(statusObserver);
 ~~~
 
-Operation chạy **sau filter tiếp theo hoặc handler đã trở về**. Lúc này response headers/body thường đã gửi; dùng nó để **quan sát status hoặc exchange attributes**, không cố thêm response header hoặc thay HTTP status.
+The operation runs **after the next filter or handler has returned**. By then, response headers/body are usually already sent; use it to **observe status or exchange attributes**, not to try adding response headers or changing the HTTP status.
 
-Nếu có hai filters dạng after:
+If two after-filters are registered:
 
 ~~~text
-Đăng ký: afterA, afterB
-Thực thi: handler → afterB → afterA
+Registered: afterA, afterB
+Execution:  handler → afterB → afterA
 ~~~
 
-**Đừng nhầm `afterHandler` với một `finally` chắc chắn chạy khi inner chain ném exception**. API mô tả operation sau khi chain thực hiện xong. Muốn ghi metrics kể cả exception paths, dùng custom Filter `try/finally`.
+**Do not confuse `afterHandler` with a `finally` block guaranteed to run when the inner chain throws an exception.** The API specifies the operation runs after the chain completes normally. To record metrics on exception paths too, use a custom `Filter` with `try/finally`.
 
 ### 3.3. `Filter.adaptRequest(...)`
 
@@ -260,67 +260,67 @@ Filter addFoo = Filter.adaptRequest(
 ctx.getFilters().add(addFoo);
 ~~~
 
-`adaptRequest` tạo một filter tiền xử lý, có thể inspect/adapt request state được truyền cho downstream. Nó **không tự xác thực danh tính**. Không dùng nó để giả mạo một `X-User` rồi tin rằng client đã được authenticated.
+`adaptRequest` creates a pre-processing filter that can inspect/adapt the request view passed downstream. It **does not authenticate identity**. Never use it to inject a fake `X-User` and assume the client is authenticated.
 
-Nếu chỉ cần request-local metadata, **`exchange.setAttribute`** thường thích hợp hơn việc đổi request header view. Chỉ adapt request khi yêu cầu protocol/architecture rõ ràng và không tạo nhầm lẫn về dữ liệu client thực gửi.
+If you only need request-local metadata, **`exchange.setAttribute`** is usually preferable to altering the request header view. Adapt requests only when protocol/architecture clearly demands it and without creating confusion over what the client actually sent.
 
-### 3.4. Nên dùng helper nào?
+### 3.4. Which Helper Should You Choose?
 
-| Bài toán | Giải pháp |
+| Problem | Solution |
 | --- | --- |
-| Set header `X-Application` trước handler | `beforeHandler` |
-| Ghi status sau handler | `afterHandler` |
-| Adapt view của request | `adaptRequest` |
-| Trả 401/403 khi chưa có quyền | **Custom Filter** |
-| Trả 405 và `Allow` cho method sai | **Custom Filter** |
-| Ghi thời gian thành công/lỗi bằng finally | **Custom Filter** |
-| Bọc body stream/đếm bytes | **Custom Filter** |
-| Gắn `requestId` vào exchange | beforeHandler hoặc custom Filter |
-| Validate giá trị nghiệp vụ | **Domain/service**, không nhét vào filter |
+| Set `X-Application` header before handler | `beforeHandler` |
+| Log status after handler | `afterHandler` |
+| Adapt the request view | `adaptRequest` |
+| Return 401/403 when unauthorized | **Custom Filter** |
+| Return 405 and `Allow` for wrong method | **Custom Filter** |
+| Measure duration on success/error via `finally` | **Custom Filter** |
+| Wrap body stream / count bytes | **Custom Filter** |
+| Attach `requestId` to exchange | `beforeHandler` or custom `Filter` |
+| Validate business rules | **Domain/service**, do not cram into filters |
 
 ---
 
-## 4. Tách concern: tracing, auth, method, response helper
+## 4. Separating Concerns: Tracing, Auth, Method, Response Helper
 
-### 4.1. Tracing và attributes
+### 4.1. Tracing and Attributes
 
 ~~~java
-// MẢNH MINH HỌA trong custom Filter:
+// ILLUSTRATIVE FRAGMENT inside custom Filter:
 String traceId = "req-" + idGenerator.incrementAndGet();
 exchange.setAttribute("app.requestId", traceId);
 exchange.getResponseHeaders().set("X-Request-Id", traceId);
 chain.doFilter(exchange);
 
-// MẢNH MINH HỌA trong handler:
+// ILLUSTRATIVE FRAGMENT inside handler:
 String requestId = (String) exchange.getAttribute("app.requestId");
 ~~~
 
-`exchange.setAttribute` lưu dữ liệu gắn với **một exchange**, tránh race condition giữa requests. Nếu filter dùng chung giữa contexts/threads, **không đặt requestId vào một mutable instance field của Filter**.
+`exchange.setAttribute` stores data bound to **one exchange**, avoiding race conditions across requests. If a filter is shared across contexts/threads, **do not store `requestId` in a mutable instance field of the Filter**.
 
-Trên production, `req-1` không đủ vì trùng khi server restart hoặc có nhiều instances. Dùng một format correlation ID/trace context thích hợp, có policy chống injection/guessing, không tin mù quáng raw ID do client tự gửi.
+In production, `req-1` is insufficient because it collides across server restarts or multiple instances. Use a proper correlation ID / trace context format with anti-injection/anti-guessing rules, and never blindly trust raw IDs sent by clients.
 
-### 4.2. Auth filter
+### 4.2. Auth Filter
 
-Custom Filter có thể kiểm tra một header/identity rồi:
+A custom `Filter` can inspect a header/identity and then:
 
 ~~~text
-Nếu credential không hợp lệ:
+If credentials are invalid:
     sendResponseHeaders(401, ...)
     write/close body
-    return (không gọi chain)
-Nếu hợp lệ:
+    return (do not invoke chain)
+If valid:
     setAttribute(verified identity, ...)
     chain.doFilter(exchange)
 ~~~
 
-Đây là **authentication**, chưa chắc là **authorization**. Một token hợp lệ thuộc customer A không tự có quyền xem order của customer B; service/handler còn phải kiểm tra resource ownership, tenant, role và business policy.
+This is **authentication**, not necessarily **authorization**. A valid token belonging to customer A does not grant permission to view customer B's orders; the service/handler must still enforce resource ownership, tenant, role, and business policies.
 
-### 4.3. Method policy filter
+### 4.3. Method Policy Filter
 
-Nếu context chỉ chấp nhận GET:
+If a context accepts only GET:
 
 ~~~java
-// MẢNH MINH HỌA trong doFilter.
+// ILLUSTRATIVE FRAGMENT inside doFilter.
 if (!"GET".equals(exchange.getRequestMethod())) {
     exchange.getResponseHeaders().set("Allow", "GET");
     respond(exchange, 405, "method-not-allowed");
@@ -329,13 +329,13 @@ if (!"GET".equals(exchange.getRequestMethod())) {
 chain.doFilter(exchange);
 ~~~
 
-HTTP method có phân biệt chữ hoa/thường theo protocol. Nếu cần HEAD/OPTIONS/CORS preflight, thiết kế policy cụ thể, không trả body tùy ý cho HEAD hoặc chặn OPTIONS một cách vô ý.
+HTTP methods are case-sensitive per protocol. If HEAD/OPTIONS/CORS preflight is required, design explicit policies rather than arbitrarily sending a body for HEAD or accidentally blocking OPTIONS.
 
-### 4.4. Response helper chung
+### 4.4. Shared Response Helper
 
 ~~~java
-// MẢNH MINH HỌA có các imports HttpExchange, IOException,
-// OutputStream và StandardCharsets.
+// ILLUSTRATIVE FRAGMENT requiring imports HttpExchange, IOException,
+// OutputStream, and StandardCharsets.
 static void respond(HttpExchange exchange, int status, String text)
         throws IOException {
     byte[] payload = text.getBytes(StandardCharsets.UTF_8);
@@ -350,84 +350,84 @@ static void respond(HttpExchange exchange, int status, String text)
 }
 ~~~
 
-Trong `sendResponseHeaders`, `responseLength > 0` nghĩa là số **bytes** body cố định và phải ghi **đúng** số bytes đó. `responseLength == 0` là chunked response; `-1` là không có body. **Đừng truyền `String.length()` cho UTF-8 có dấu hoặc emoji**.
+In `sendResponseHeaders`, `responseLength > 0` specifies a fixed body **byte** count, and you must write that **exact** number of bytes. `responseLength == 0` selects chunked response; `-1` means no body. **Never pass `String.length()` for accented UTF-8 or emoji**.
 
-Khi closing OutputStream, InputStream của request cũng được đóng nếu chưa đóng. Tuy nhiên nếu body chưa được consume đủ, TCP connection có thể không được reuse. Application phải có body-size/time limits và chính sách drain/abort hợp lý.
+Closing `OutputStream` also closes the request `InputStream` if still open. However, if the body was not sufficiently consumed, the TCP connection may not be reused. Applications must enforce body-size/time limits and sound drain/abort policies.
 
-### 4.5. Status codes chuẩn
+### 4.5. Standard Status Codes
 
-| Status | Tình huống | Ghi chú |
+| Status | Situation | Notes |
 | --- | --- | --- |
-| 200 | Thành công, trả nội dung | Method/body/encoding phù hợp |
-| 401 | Chưa được xác thực | Với auth scheme chuẩn cần header/challenge thích hợp |
-| 403 | Có identity nhưng thiếu quyền | Không tiết lộ chi tiết nhạy cảm |
-| 404 | Không tìm thấy route/resource | Có thể áp dụng visibility policy |
-| 405 | HTTP method không được phép | Gắn `Allow` đúng các methods cho resource |
-| 413 | Request body quá lớn | Size enforcement trước/khi streaming |
-| 429 | Rate limiting | Cần quota đúng và retry policy |
-| 500 | Internal failure | Chỉ có thể gửi khi response chưa bắt đầu |
-| 503 | Service unavailable | Không mặc định dùng cho mọi exception |
+| 200 | Success, returns content | Matching method/body/encoding |
+| 401 | Unauthenticated | Standard auth schemes need appropriate challenge headers |
+| 403 | Authenticated identity lacks permission | Avoid leaking sensitive details |
+| 404 | Route/resource not found | Visibility policies may apply |
+| 405 | HTTP method not allowed | Attach accurate `Allow` for the resource |
+| 413 | Request body too large | Size enforcement before/during streaming |
+| 429 | Rate limiting | Needs proper quotas and retry policy |
+| 500 | Internal failure | Can only be sent before response has started |
+| 503 | Service unavailable | Do not use by default for every exception |
 
-Trong demo, 401/405/404 là short-circuit và exact route guard, không phải một auth framework hoàn chỉnh. Không tự lấy một message từ exception rồi gửi ra client khi nó có thể chứa token/PII.
+In the demo, 401/405/404 are short-circuits and exact route guards, not a full authentication framework. Never take a raw exception message and send it to the client if it could contain tokens or PII.
 
 ---
 
-## 5. Filter chỉ gắn với HttpContext và context path không phải exact route
+## 5. Filters Attach Only to an HttpContext, and Context Paths Are Not Exact Routes
 
-### 5.1. Mỗi context có filter list riêng
+### 5.1. Each Context Has Its Own Filter List
 
 ~~~java
-// MẢNH MINH HỌA.
+// ILLUSTRATIVE FRAGMENT.
 HttpContext orders = server.createContext("/api/orders", ordersHandler);
 orders.getFilters().addAll(apiFilters);
 
 HttpContext health = server.createContext("/health", healthHandler);
-// Không có apiFilters; health không đi qua auth/tracing API.
+// No apiFilters; health does not pass through API auth/tracing.
 ~~~
 
-Đây là behavior quan trọng: **Filter không tự chạy cho toàn bộ HttpServer**. Một endpoint mới nếu quên gắn auth filter vẫn có thể hoạt động không bảo vệ. Nên có helper dùng chung để cấu hình contexts hoặc audit danh sách contexts/filters trong tests.
+This is an important behavior: **a Filter does not automatically run for the entire `HttpServer`**. A new endpoint that forgets to attach the auth filter will remain unprotected. Use a shared helper to configure contexts or audit the list of contexts and filters in tests.
 
-Có thể gắn cùng filter instance vào nhiều contexts nếu filter **thread-safe**, nhưng tốt hơn dùng immutable configuration và không lưu per-request state vào instance fields.
+You can attach the same filter instance to multiple contexts if the filter is **thread-safe**, though immutable configuration with no per-request state in instance fields is best.
 
-### 5.2. Longest matching literal prefix
+### 5.2. Longest Matching Literal Prefix
 
-Theo tài liệu `HttpServer`, path được chọn dựa trên **longest matching literal prefix**, case-sensitive, không có một route matcher linh hoạt như nhiều web frameworks.
+Per `HttpServer` documentation, paths are selected by **longest matching literal prefix**, case-sensitively, without a flexible route matcher like many web frameworks.
 
 ~~~text
 Context = /api/hello
 
-GET /api/hello          → match
+GET /api/hello          → matches
 GET /api/hello/extra    → prefix match
 GET /api/helloXYZ       → prefix match
-GET /API/hello          → không match do case
+GET /API/hello          → does not match due to case
 ~~~
 
-Nếu handler chỉ cho đúng `/api/hello`:
+If the handler is meant only for `/api/hello`:
 
 ~~~java
-// MẢNH MINH HỌA.
+// ILLUSTRATIVE FRAGMENT.
 if (!"/api/hello".equals(exchange.getRequestURI().getPath())) {
     respond(exchange, 404, "not-found");
     return;
 }
 ~~~
 
-**Đây là kiểm tra path đơn giản cho demo**, không thay thế route/path canonicalization có tính bảo mật. Với reverse proxy, percent encoding, decoded path, `getRawPath()` và normalize, cần một policy nhất quán để tránh bypass hoặc route confusion.
+**This is a simple path check for the demo**, not a replacement for security-grade path canonicalization. With reverse proxies, percent encoding, decoded paths, `getRawPath()`, and normalization, maintain a consistent policy to avoid bypasses or route confusion.
 
-### 5.3. Reuse filters và concurrency
+### 5.3. Reusing Filters and Concurrency
 
 ~~~java
-// MẢNH MINH HỌA.
+// ILLUSTRATIVE FRAGMENT.
 Filter commonTrace = new TraceFilter();
 orders.getFilters().add(commonTrace);
 customers.getFilters().add(commonTrace);
 ~~~
 
-Nếu filter dùng `AtomicLong`, thread-safe metrics hoặc immutable settings, có thể chia sẻ an toàn. Nếu dùng một `StringBuilder` field rồi append request IDs của các threads, sẽ race và trộn dữ liệu.
+If a filter uses `AtomicLong`, thread-safe metrics, or immutable settings, it can be shared safely. If it stores a `StringBuilder` field and appends request IDs across threads, races and data corruption occur.
 
-**Khuyến nghị:** tất cả request-local data nằm trong local variables/attributes, không ghi thẳng vào static fields, shared mutable lists không đồng bộ hay ThreadLocal không có cleanup rõ. Test nhiều requests đồng thời.
+**Recommendation:** keep all request-local data in local variables/attributes; never write to static fields, unsynchronized shared mutable lists, or `ThreadLocal` without explicit cleanup. Test concurrent requests.
 
-### 5.4. Đăng ký trước `server.start()`
+### 5.4. Register Before `server.start()`
 
 ~~~java
 HttpServer server = HttpServer.create(address, backlog);
@@ -437,26 +437,26 @@ server.setExecutor(executor);
 server.start();
 ~~~
 
-Đăng ký filter/config **trước start** giúp giữ một cấu hình xác định. Không chỉnh sửa danh sách filters tùy tiện trong lúc nhiều threads đang xử lý requests. Nếu cần cập nhật policy động, thiết kế immutable snapshot/hot reload một cách thread-safe.
+Registering filters and configuration **before starting** keeps the configuration deterministic. Do not mutate filter lists arbitrarily while multiple threads are serving requests. If dynamic policy updates are required, design thread-safe immutable snapshots or hot reloads.
 
 ---
 
-## 6. Chương trình Java 17+ hoàn chỉnh: 5 requests và chain có thứ tự
+## 6. Complete Java 17+ Program: 5 Requests and an Ordered Chain
 
-File **`HttpFilterSharedLogicDemo.java`** chứa toàn bộ chương trình. Nó:
+File **`HttpFilterSharedLogicDemo.java`** contains the entire program. It:
 
-1. Tạo `HttpServer` trên **`127.0.0.1:0`** (chỉ loopback; OS cấp port ngẫu nhiên).
-2. Dùng `Executors.newFixedThreadPool(2)` để server có executor xác định.
-3. Đăng ký context `/api/hello` và **5 filters**: `Filter.afterHandler`, `Filter.beforeHandler`, `TraceFilter`, `DemoAuthFilter`, `GetOnlyFilter`.
-4. Đăng ký `/health` không có API filters.
-5. Gửi tuần tự 5 HTTP requests bằng `HttpClient`.
-6. In mã phản hồi, body, trace IDs, header `Allow`, header từ beforeHandler và audit sequence.
-7. Gọi `server.stop(0)` và shutdown executor trong `finally`.
-8. Không cần dependency nào ngoài JDK; không mở public listener.
+1. Creates an `HttpServer` on **`127.0.0.1:0`** (loopback only; OS picks an ephemeral port).
+2. Uses `Executors.newFixedThreadPool(2)` for a deterministic executor.
+3. Registers context `/api/hello` and **5 filters**: `Filter.afterHandler`, `Filter.beforeHandler`, `TraceFilter`, `DemoAuthFilter`, `GetOnlyFilter`.
+4. Registers `/health` without the API filters.
+5. Sends 5 sequential HTTP requests using `HttpClient`.
+6. Prints response codes, bodies, trace IDs, `Allow` header, `beforeHandler` header, and the audit sequence.
+7. Calls `server.stop(0)` and shuts down the executor in `finally`.
+8. Requires no dependencies outside the JDK and opens no public listener.
 
-**Cảnh báo:** `DEMO_KEY` là chuỗi giả chỉ dùng trong unit/integration demo trên loopback. Đây **không phải hệ thống xác thực production**, vì hardcoded key và plain HTTP không an toàn khi đưa ra mạng. Hệ thống thực cần TLS/trusted proxy, authentication provider, key rotation, quota và security review.
+**Warning:** `DEMO_KEY` is a dummy string used solely in this loopback integration demo. This is **not a production authentication system**, as hardcoded keys and plain HTTP are unsafe on a network. Real systems require TLS/trusted proxies, an authentication provider, key rotation, quotas, and security reviews.
 
-### 6.1. Source duy nhất: HttpFilterSharedLogicDemo.java
+### 6.1. Single Source File: HttpFilterSharedLogicDemo.java
 
 ~~~java
 import com.sun.net.httpserver.Filter;
@@ -656,20 +656,20 @@ public final class HttpFilterSharedLogicDemo {
 }
 ~~~
 
-### 6.2. Biên dịch và chạy
+### 6.2. Compiling and Running
 
-Lưu source đúng tên **`HttpFilterSharedLogicDemo.java`**, dùng JDK 17+:
+Save the source under the exact name **`HttpFilterSharedLogicDemo.java`**, using JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 --add-modules jdk.httpserver HttpFilterSharedLogicDemo.java
 java --add-modules jdk.httpserver HttpFilterSharedLogicDemo
 ~~~
 
-`jdk.httpserver` là JDK module còn được hỗ trợ. `--add-modules jdk.httpserver` nêu rõ requirement, tránh phụ thuộc module resolution mặc định. Trong dự án có `module-info.java`, khai báo `requires jdk.httpserver;` và `requires java.net.http;` khi sử dụng HttpClient.
+`jdk.httpserver` is a currently supported JDK module. `--add-modules jdk.httpserver` states the requirement explicitly rather than relying on default module resolution. In a project with `module-info.java`, declare `requires jdk.httpserver;` and `requires java.net.http;` when using `HttpClient`.
 
-Chương trình chỉ bind loopback và tự gửi requests nội bộ; port ngẫu nhiên được dùng nên có thể chạy khi port 8000/8080 đã có dịch vụ khác. Trong sandbox cấm mở loopback socket, ứng dụng có thể thất bại do network policy; đó không phản ánh sai logic Filter.
+The program binds loopback only and sends internal requests to itself; an ephemeral port is used so it runs even when ports 8000/8080 are occupied. In a sandbox forbidding loopback sockets, the app may fail due to network policy, not a Filter logic bug.
 
-### 6.3. Stdout chính xác đã kiểm chứng
+### 6.3. Exact Verified Stdout
 
 ~~~text
 ok=200:hello:req-1:req-1
@@ -683,35 +683,35 @@ requestsWithTrace=4
 events=before|trace-enter|auth-allowed|method-allowed|handler|trace-exit|after:200|before|trace-enter|auth-denied|trace-exit|after:401|before|trace-enter|auth-allowed|method-denied|trace-exit|after:405|before|trace-enter|auth-allowed|method-allowed|path-denied|trace-exit|after:404
 ~~~
 
-**Đã biên dịch và chạy trên OpenJDK 24.0.2 với `--release 17`, khớp chính xác cả 9 dòng.** Requests được gửi tuần tự để audit sequence xác định; thread-safe list/counter chỉ phục vụ demo, không phải một observability backend sản xuất.
+**Compiled and executed on OpenJDK 24.0.2 with `--release 17`, matching all 9 lines exactly.** Requests are sent sequentially so the audit sequence is deterministic; the thread-safe list and counter are for demonstration only, not a production observability backend.
 
-### 6.4. Đọc từng request
+### 6.4. Reading Each Request
 
-**GET có key:** `ok=200:hello:req-1:req-1` nghĩa là handler nhận `requestId=req-1` từ attribute, response có `X-Request-Id:req-1`, xác thực/method pass.
+**GET with key:** `ok=200:hello:req-1:req-1` means the handler read `requestId=req-1` from the attribute, the response had `X-Request-Id: req-1`, and auth/method checks passed.
 
-**GET thiếu key:** `unauthorized=401:unauthorized:req-2` nghĩa là auth filter đã gửi response và **không gọi chain**. Sau đó method filter/handler không chạy, dù outer tracing filter vẫn ghi exit và afterHandler observer vẫn ghi status.
+**GET missing key:** `unauthorized=401:unauthorized:req-2` means the auth filter sent the response and **did not invoke the chain**. Neither the method filter nor the handler ran, though the outer tracing filter still recorded exit and `afterHandler` still observed the status.
 
-**POST có key:** `wrongMethod=405:method-not-allowed:req-3` kèm `allow=GET`, nghĩa là method filter từ chối trước handler.
+**POST with key:** `wrongMethod=405:method-not-allowed:req-3` with `allow=GET`, meaning the method filter rejected the request before the handler.
 
-**GET `/api/hello/extra`:** `prefixMismatch=404:not-found:req-4` cho thấy HttpServer prefix dispatch đã đến handler; exact path guard mới phát hiện path không hợp lệ.
+**GET `/api/hello/extra`:** `prefixMismatch=404:not-found:req-4` shows `HttpServer` prefix dispatch reached the handler, where the exact-path guard caught the invalid path.
 
-**GET `/health`:** `health=200:ok:none`, nghĩa là không có X-Request-Id do API filter tạo vì đây là context khác.
+**GET `/health`:** `health=200:ok:none`, meaning there is no `X-Request-Id` from the API filter because it belongs to a separate context.
 
-**Audit:** mỗi request qua API có `before → trace-enter` rồi `trace-exit → after:status`. Handler chỉ xuất hiện khi cả auth và method pass, đúng short-circuit semantics.
+**Audit:** every request through the API executes `before → trace-enter` and then `trace-exit → after:status`. The handler runs only when both auth and method pass, demonstrating proper short-circuit semantics.
 
-### 6.5. Vì sao không dùng afterHandler để đặt X-Mode?
+### 6.5. Why Not Use `afterHandler` to Set `X-Mode`?
 
-`Filter.afterHandler` chạy khi handler đã gửi xong response. Nếu lúc đó mới đặt header, nó có thể không được gửi hoặc API có thể ném lỗi tùy state. Vì vậy **`Filter.beforeHandler` mới là vị trí đúng để thiết lập response headers**. `afterHandler` chỉ đọc status và thu metrics.
+`Filter.afterHandler` executes after the handler has already sent the response. Setting a header then may fail to be transmitted or throw depending on state. Thus **`Filter.beforeHandler` is the right place to set response headers**. `afterHandler` only reads status and gathers metrics.
 
-### 6.6. Vì sao không giữ requestId trong Filter field?
+### 6.6. Why Not Store `requestId` in a Filter Field?
 
-Một `Filter` được dùng cho nhiều requests và có thể chạy trên nhiều threads. Instance field kiểu `String currentRequestId` sẽ bị requests khác ghi đè; handler có thể nhận sai ID. `exchange.setAttribute` là nơi lưu metadata riêng cho request, còn `AtomicInteger` chỉ minh họa ID generation có đồng bộ. Ở production, cần định danh phù hợp trace/correlation policy.
+A `Filter` serves many requests and can execute on multiple threads. An instance field like `String currentRequestId` would be overwritten by other requests; handlers could read the wrong ID. `exchange.setAttribute` is the right place for request-local metadata, while `AtomicInteger` merely illustrates synchronized ID generation. In production, use an ID scheme aligned with your trace/correlation policy.
 
 ---
 
-## 7. HTTP response lifecycle và xử lý lỗi
+## 7. HTTP Response Lifecycle and Error Handling
 
-### 7.1. Response headers phải có trước `sendResponseHeaders`
+### 7.1. Response Headers Must Come Before `sendResponseHeaders`
 
 ~~~text
 Filter pre-processing
@@ -719,7 +719,7 @@ Filter pre-processing
     ├── exchange.getResponseHeaders().set(...)
     │
     ▼
-Handler (hoặc Filter short-circuit)
+Handler (or short-circuiting Filter)
     │
     ├── exchange.sendResponseHeaders(status, length)
     │
@@ -728,285 +728,285 @@ Handler (hoặc Filter short-circuit)
     └── close response body/exchange
     │
     ▼
-Post-processing chỉ quan sát outcome
+Post-processing observes outcome only
 ~~~
 
-`sendResponseHeaders(int,long)` phải gọi **trước** khi lấy `getResponseBody()`. Khi dùng fixed-length body, phải ghi đúng số bytes hoặc stream có thể báo IOException và connection bị abort. Không thể gửi response thứ hai sau khi đã gửi status headers của response thứ nhất.
+`sendResponseHeaders(int,long)` must be called **before** obtaining `getResponseBody()`. For fixed-length bodies, you must write the exact byte count or the stream may throw `IOException` and abort the connection. You cannot send a second response after the first response's status headers have already been sent.
 
-### 7.2. Đóng request body
+### 7.2. Closing the Request Body
 
-`HttpExchange.close()` kết thúc exchange bằng cách đóng request InputStream và response OutputStream. Nếu response stream đóng trước, request InputStream cũng được đóng nếu chưa đóng. Tuy nhiên, **khuyến nghị consume request body nếu muốn reuse keep-alive connection**; nếu filter từ chối một request có upload lớn thì không nên đọc vô hạn chỉ để reuse connection, hãy áp quota/timeouts và policy abort phù hợp.
+`HttpExchange.close()` ends the exchange by closing the request `InputStream` and response `OutputStream`. If the response stream closes first, the request `InputStream` is also closed if still open. However, **consuming the request body is recommended if you want to reuse keep-alive connections**; if a filter rejects a request with a huge upload, do not read endlessly just to keep the connection alive—enforce quotas, timeouts, and an appropriate abort policy.
 
-### 7.3. Error boundary và `getResponseCode()`
+### 7.3. Error Boundary and `getResponseCode()`
 
-`exchange.getResponseCode()` trả status nếu đã có, hoặc **-1** khi chưa set. Nếu handler throw trước khi send headers, một error-handling filter có thể cân nhắc trả 500 khi an toàn. Nếu headers/body đã gửi một phần, **không cố gửi status 500 lần hai**; đóng exchange, log đã redacted và để client xử lý network/partial-response failure.
+`exchange.getResponseCode()` returns the status if already set, or **-1** if not yet set. If a handler throws before sending headers, an error-handling filter can consider returning 500 when safe. If headers/body were partially sent, **do not attempt to send status 500 a second time**; close the exchange, log redacted diagnostics, and let the client handle the network/partial-response failure.
 
-### 7.4. `Filter.afterHandler` không phải exception resolver
+### 7.4. `Filter.afterHandler` Is Not an Exception Resolver
 
-Một status observer **không tự động biến exception thành HTTP response**. Khi cần xử lý lỗi tập trung, custom filter/error boundary phải định nghĩa:
+A status observer **does not automatically turn exceptions into HTTP responses**. For centralized error handling, a custom filter/error boundary must define:
 
-- Những exception nào được map thành 4xx/5xx.
-- Có response headers đã gửi chưa.
-- Có được đọc/ghi body không.
-- Có giữ/cung cấp error ID không.
-- Có bảo toàn IOException và cleanup failures không.
-- Tránh logging trùng ở nhiều tầng.
+- Which exceptions map to 4xx/5xx.
+- Whether response headers have already been sent.
+- Whether reading/writing bodies is safe.
+- Whether an error ID is preserved/returned.
+- How `IOException` and cleanup failures are preserved.
+- Avoiding duplicate logging across layers.
 
-`try/finally` cho metrics là lựa chọn thích hợp trên cả success/error paths, nhưng code trong finally cũng phải không gây lỗi mới.
+`try/finally` for metrics is suitable on both success and error paths, provided the `finally` block itself does not throw new errors.
 
 ---
 
-## 8. Vòng đời server và executor
+## 8. Server Lifecycle and Executor
 
-### 8.1. Tại sao cần executor?
+### 8.1. Why Is an Executor Needed?
 
-`HttpServer.setExecutor(Executor)` quyết định task runner xử lý requests. Nếu không cấu hình, JDK dùng default executor, không tự phù hợp mọi workload. Demo dùng:
+`HttpServer.setExecutor(Executor)` controls the task runner executing requests. If unconfigured, the JDK uses a default executor that is not automatically suited for every workload. The demo uses:
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(2);
 server.setExecutor(executor);
 ~~~
 
-Hãy giới hạn concurrency theo CPU/I/O workload, xác định queue capacity/backpressure, timeouts và resource limits. Một `newFixedThreadPool` có queue **không giới hạn theo constructor chuẩn**, nên chỉ giới hạn số threads **chưa đủ để chặn mọi overload**; trong sản phẩm, cân nhắc bounded executor hoặc admission control.
+Bound concurrency to match CPU/I/O workloads, and define queue capacity/backpressure, timeouts, and resource limits. A `newFixedThreadPool` has an **unbounded queue in its standard constructor**, so capping threads alone **is not enough to prevent overload**; in production, consider a bounded executor or admission control.
 
-### 8.2. Shutdown đúng
+### 8.2. Proper Shutdown
 
 ~~~java
 try {
     server.start();
-    // xử lý hoặc test requests.
+    // process or test requests.
 } finally {
     server.stop(0);
     executor.shutdown();
 }
 ~~~
 
-`stop(0)` là dừng ngay theo cơ chế server; nếu muốn graceful drain, cần chọn delay/operational protocol phù hợp. Demo có `awaitTermination` và `shutdownNow` fallback. Không dùng một code sample dừng ngay như một bằng chứng đã xử lý graceful shutdown toàn hệ thống.
+`stop(0)` stops immediately per server mechanics; for graceful draining, choose an appropriate delay and operational protocol. The demo includes `awaitTermination` and a `shutdownNow` fallback. Never treat an immediate-stop code sample as proof of system-wide graceful shutdown.
 
-### 8.3. Auth state và shared instances
+### 8.3. Auth State and Shared Instances
 
-Không giữ `HttpExchange`, request body stream, mutable response state hoặc client secrets trong long-lived singleton services. Khi request kết thúc, resources phải được giải phóng. Các filters có thể được share giữa contexts nếu không có per-request mutable fields và dependencies thread-safe.
-
----
-
-## 9. Bảo mật request/response theo bối cảnh hiện hành
-
-### 9.1. Localhost demonstration không phải production auth
-
-`X-Demo-Key` chứa key hardcoded trong source và được gửi qua HTTP không mã hóa, nhưng server chỉ bind loopback và dùng input giả cho mục đích học tập. **Không triển khai nguyên mã đó ra public interface.**
-
-Với production:
-
-- Dùng **TLS** trực tiếp bằng HttpsServer hoặc trusted reverse proxy/TLS termination có network restrictions.
-- Chọn auth scheme được quản lý và reviewed; không so sánh plaintext key hardcoded trong code.
-- Secrets cần storage, access controls, rotation, lifecycle và không bị log.
-- Authentication không tự thay authorization theo tenant/resource/role.
-- Khi dùng shared-secret comparison, cân nhắc timing-safe verification và validation behavior phù hợp threat model.
-- Rate limit và request body/headers limits để chống DoS.
-- Sử dụng request IDs/trace context an toàn, không tin unvalidated client headers.
-- Trả response errors an toàn, không dump stack traces/PII.
-
-### 9.2. CORS và OPTIONS
-
-Nếu browser gọi API cross-origin, cần policy cho **Origin, Access-Control-Allow-Methods, Access-Control-Allow-Headers, credentials và OPTIONS preflight**. Đừng chỉ thêm `Access-Control-Allow-Origin: *` rồi xem đó là authentication. Với requests có credentials, wildcard không phải một lựa chọn thay cho origin allowlist. CORS là kiểm soát browser sharing, **không thay auth**.
-
-### 9.3. Request body limit qua Filter
-
-`HttpExchange.setStreams(InputStream,OutputStream)` cho phép bọc streams để đếm bytes hoặc áp input limit. Nhưng khi triển khai:
-
-- Không đọc toàn bộ body trong filter rồi mong handler đọc lại.
-- Chặn bytes thực sự đọc, không chỉ tin `Content-Length` (có chunked encoding).
-- Đặt limit cho decompressed data nếu chấp nhận Content-Encoding.
-- Dùng timeout/cancellation.
-- Đóng streams đúng ownership.
-- Không log raw request body chứa secrets.
-- Không tự sửa Content-Length/chunked framing bừa bãi.
-
-Đoạn minh họa này không dùng setStreams vì GET requests không có request body; bài tập mở rộng mới cần cài một bounded stream wrapper và kiểm thử riêng.
-
-### 9.4. Không tin route exact match từ prefix
-
-Context `/api/hello` có thể bắt `/api/helloXYZ`; đường dẫn còn có percent encoding, Unicode, proxy rewrites và path normalization. Ứng dụng thật cần quy ước canonical routing thống nhất, hoặc dùng một router/framework phù hợp. Nếu security policy phụ thuộc path, test cả raw path/decoded path dưới các kiểu input không chuẩn.
-
-### 9.5. Health endpoint
-
-`/health` không có API filters trong demo nhằm chứng minh context isolation. Ở production, liveness/readiness có thể được expose cho orchestrator/trusted network; chỉ trả trạng thái tối thiểu, không chứa secrets, backend config hoặc stack traces.
+Never retain `HttpExchange`, request body streams, mutable response state, or client secrets in long-lived singleton services. When a request completes, resources must be freed. Filters can be shared across contexts if they have no per-request mutable fields and only thread-safe dependencies.
 
 ---
 
-## 10. Kiểm thử Filter đúng đắn
+## 9. Request/Response Security in Current Context
 
-### 10.1. Test ma trận hành vi
+### 9.1. Localhost Demonstration Is Not Production Auth
 
-| Tình huống | Kỳ vọng | Kiểm tra thêm |
+`X-Demo-Key` uses a key hardcoded in source over unencrypted HTTP, acceptable only because the server binds loopback with dummy data for learning. **Never deploy that code directly to a public interface.**
+
+For production:
+
+- Use **TLS** directly via `HttpsServer` or a trusted reverse proxy/TLS termination with network restrictions.
+- Choose a managed and reviewed auth scheme; never compare hardcoded plaintext keys in code.
+- Secrets need proper storage, access controls, rotation, lifecycle, and must never be logged.
+- Authentication does not replace per-tenant/resource/role authorization.
+- When comparing shared secrets, consider timing-safe verification and validation behavior matching your threat model.
+- Rate limits and request body/header limits to defend against DoS.
+- Use safe request IDs/trace contexts; do not trust unvalidated client headers.
+- Return safe error responses without dumping stack traces or PII.
+
+### 9.2. CORS and OPTIONS
+
+If browsers call an API cross-origin, establish policies for **Origin, Access-Control-Allow-Methods, Access-Control-Allow-Headers, credentials, and OPTIONS preflight**. Never just add `Access-Control-Allow-Origin: *` and treat it as authentication. For requests with credentials, wildcard is not a valid substitute for an origin allowlist. CORS controls browser sharing, **never replacing auth**.
+
+### 9.3. Request Body Limits via Filter
+
+`HttpExchange.setStreams(InputStream, OutputStream)` allows wrapping streams to count bytes or enforce input limits. When implementing this:
+
+- Do not read the entire body in the filter and expect the handler to read it again.
+- Cap actual bytes read, rather than trusting `Content-Length` alone (consider chunked encoding).
+- Cap decompressed data if `Content-Encoding` is accepted.
+- Use timeouts and cancellation.
+- Close streams with clear ownership.
+- Never log raw request bodies containing secrets.
+- Do not arbitrarily tamper with `Content-Length`/chunked framing.
+
+This demonstration does not use `setStreams` because GET requests have no body; follow-on exercises cover building and testing a bounded stream wrapper.
+
+### 9.4. Do Not Trust Exact Route Matches from Prefixes
+
+Context `/api/hello` can capture `/api/helloXYZ`; paths also involve percent encoding, Unicode, proxy rewrites, and path normalization. Real applications need consistent canonical routing rules or a suitable router/framework. When security policies depend on paths, test both raw and decoded paths against non-standard inputs.
+
+### 9.5. Health Endpoint
+
+`/health` has no API filters in the demo to demonstrate context isolation. In production, liveness/readiness probes may be exposed to orchestrators/trusted networks; return minimal status only, with no secrets, backend configuration, or stack traces.
+
+---
+
+## 10. Testing Filters Properly
+
+### 10.1. Behavior Test Matrix
+
+| Scenario | Expectation | Additional Checks |
 | --- | --- | --- |
-| GET đúng path có auth | 200 | handler chạy một lần, requestId có |
-| GET đúng path thiếu auth | 401 | handler không chạy |
-| POST đúng path có auth | 405 | Allow: GET, handler không chạy |
-| POST đúng path không auth | 401 theo thứ tự demo | method filter không được gọi |
-| GET `/api/hello/extra` có auth | 404 | Context prefix match nhưng exact guard từ chối |
-| GET `/health` không auth | 200 | Không có API trace header |
-| GET `/API/hello` | Không match context | Case-sensitive match |
-| GET `/api/helloXYZ` | Prefix match rồi 404 | Exact path guard |
-| GET với Unicode response | 200 | Content-Length đúng bytes |
-| Nhiều requests đồng thời | Tách requestId | Không chia sẻ request-local state |
-| Inner handler throw IOException | Propagate | Cleanup/metrics policy đúng |
-| Client disconnect khi ghi body | I/O error | Không gửi response lần hai |
-| Request body quá lớn | Từ chối theo policy | Không OOM |
-| Request có header token sai | 401 | Không log token |
-| Response đang gửi dở rồi lỗi | Connection/partial outcome | Không thay status đã gửi |
+| Authorized GET exact path | 200 | Handler runs once, `requestId` present |
+| Unauthorized GET exact path | 401 | Handler does not run |
+| Authorized POST exact path | 405 | `Allow: GET`, handler does not run |
+| Unauthorized POST exact path | 401 per demo order | Method filter is not invoked |
+| Authorized GET `/api/hello/extra` | 404 | Context prefix matches but exact guard rejects |
+| Unauthenticated GET `/health` | 200 | No API trace header |
+| GET `/API/hello` | Does not match context | Case-sensitive match |
+| GET `/api/helloXYZ` | Prefix matches then 404 | Exact path guard |
+| GET with Unicode response | 200 | `Content-Length` matches byte count |
+| Concurrent requests | Isolated `requestId` | No shared request-local state |
+| Inner handler throws `IOException` | Propagates | Cleanup/metrics policy runs |
+| Client disconnects while writing body | I/O error | Does not send response twice |
+| Oversized request body | Rejected per policy | No OOM |
+| Request with bad token header | 401 | Token is not logged |
+| Error mid-response after starting | Connection/partial outcome | Does not alter already-sent status |
 
-Năm requests đầu tương ứng các tình huống chạy trong demo, các trường hợp còn lại là **đề xuất mở rộng QA**, không phải kết quả đã chạy.
+The first five rows correspond to scenarios executed in the demo; the remaining rows are **recommended QA extensions**, not already-executed results.
 
-### 10.2. Unit test chain và integration test socket
+### 10.2. Unit Testing Chains and Socket Integration Tests
 
-**Unit test** có thể dùng `Filter.Chain` với handler giả và `HttpExchange` test double để assert số lần gọi chain, short-circuit, attributes và exceptions. Nhưng mock dễ bỏ sót HTTP socket/body lifecycle. **Integration test** dùng loopback `HttpServer` + `HttpClient` như demo xác minh status/headers/response trên JDK implementation thật.
+**Unit tests** can pass a fake handler in `Filter.Chain` and a test double `HttpExchange` to assert chain invocation counts, short-circuiting, attributes, and exceptions. However, mocks easily miss HTTP socket/body lifecycles. **Integration tests** using loopback `HttpServer` + `HttpClient` as in the demo verify statuses, headers, and responses on the real JDK implementation.
 
-### 10.3. Kiểm tra audit sequence
+### 10.3. Verifying the Audit Sequence
 
-Request thành công:
+Successful request:
 
 ~~~text
 before → trace-enter → auth-allowed → method-allowed
        → handler → trace-exit → after:200
 ~~~
 
-Thiếu key:
+Missing key:
 
 ~~~text
 before → trace-enter → auth-denied
        → trace-exit → after:401
 ~~~
 
-Sai method:
+Wrong method:
 
 ~~~text
 before → trace-enter → auth-allowed → method-denied
        → trace-exit → after:405
 ~~~
 
-Các sequences cho thấy **handler không được gọi** khi filter chặn. Chỉ test status 401 là chưa đủ nếu một handler vẫn âm thầm thực hiện side effect do code lọt qua.
+These sequences confirm **the handler is not called** when a filter blocks. Testing only status 401 is insufficient if a handler still quietly executes side effects due to code slipping through.
 
-### 10.4. Kiểm thử lỗi và leak
+### 10.4. Testing Errors and Leaks
 
-Thử tạo các tình huống:
+Simulate these scenarios:
 
-- Handler ném IOException trước headers, kiểm tra trace cleanup.
-- Handler throw sau headers, không thể gửi response mới.
-- OutputStream fail giữa chừng.
-- Client hủy kết nối hoặc timeout.
-- API key bị lặp headers/độ dài quá lớn.
-- Concurrent requests, long-running handler.
-- Server stop khi requests đang active.
-- POST với body rất lớn nhưng auth chặn.
-- Provider/OS không thể bind port.
-- Filter lỡ nuốt IOException.
-- Context mới quên gắn auth filter.
+- Handler throws `IOException` before headers; verify trace cleanup.
+- Handler throws after headers; verify no second response is sent.
+- `OutputStream` fails mid-write.
+- Client cancels connection or times out.
+- Repeated API key headers / oversized lengths.
+- Concurrent requests and long-running handlers.
+- Server stops while requests are active.
+- POST with huge body blocked by auth.
+- Provider/OS fails to bind port.
+- Filter accidentally swallows `IOException`.
+- New context forgets to attach auth filter.
 
-**Không dùng các bài test gây disk-full hoặc tấn công DoS trên production**; dùng môi trường test cô lập.
+**Do not run disk-filling or DoS tests against production**; use isolated test environments.
 
 ---
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Giải pháp |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Copy auth/tracing vào mọi handler | Không nhất quán, dễ quên | Shared Filter |
-| Custom filter chặn nhưng gọi chain | Handler vẫn chạy, side effects | `respond` + `return` |
-| Custom filter không gọi chain và không trả response | Client treo/timeout | Short-circuit phải hoàn tất exchange |
-| Gọi chain hai lần | Duplicate execution/response | Gọi một lần khi cho phép |
-| Đổi header trong afterHandler | Headers có thể đã gửi | Set trong beforeHandler/pre-processing |
-| Coi afterHandler là finally toàn năng | Bỏ sót exceptional path | Custom Filter `try/finally` |
-| Catch IOException rồi bỏ qua | Che I/O error | Propagate theo contract |
-| Lưu requestId trong field dùng chung | Data race | Exchange attribute/local |
-| Tưởng context filters là global | Route khác bỏ qua auth | Audit per-context |
-| Thay danh sách filters sau start | Rủi ro concurrency | Config trước start |
-| Nhầm context prefix với exact route | URI ngoài dự kiến vẫn vào handler | Exact/canonical path validation |
-| Truyền String.length làm Content-Length | Unicode bytes bị tính sai | `payload.getBytes(UTF_8).length` |
-| Không đóng response body/exchange | Resource leak | Close ở success/failure |
-| Gửi response status lần hai | IOException/connection abort | Xem response started state |
-| Gửi plaintext demo API key qua public network | Lộ credential | TLS và auth scheme thực |
-| Tin request header `X-User` là identity | Authentication bypass | Verify trước khi đặt principal |
-| Log Authorization/cookie/token/body | Lộ secrets/PII | Redact, logging policy |
-| Không giới hạn body/thread queue | DoS/heap pressure | Quotas + bounded concurrency |
-| Xử lý business validation hoàn toàn trong Filter | Rối trách nhiệm, khó test | Domain service |
-| Health công khai thông tin hệ thống | Information disclosure | Minimal liveness/readiness |
-| Test chỉ status codes | Handler có thể vẫn chạy | Kiểm tra chain invocation/audit |
-| Chỉ dùng demo loopback để khẳng định production security | Thiếu TLS/limits/edge cases | Security reviews + integration tests |
+| Copy/pasting auth/tracing into every handler | Inconsistent, easy to forget | Shared `Filter` |
+| Blocking custom filter still calls chain | Handler still runs, side effects occur | `respond` + `return` |
+| Blocking custom filter neither calls chain nor responds | Client hangs/times out | Short-circuit must finish the exchange |
+| Calling `chain` twice | Duplicate execution/response | Call once when allowed |
+| Setting headers in `afterHandler` | Headers may already be sent | Set in `beforeHandler`/pre-processing |
+| Treating `afterHandler` as a universal `finally` | Misses exception paths | Custom `Filter` with `try/finally` |
+| Catching `IOException` and ignoring it | Hides I/O errors | Propagate per contract |
+| Storing `requestId` in shared field | Data race | Exchange attribute / local variable |
+| Assuming context filters are global | Other routes bypass auth | Audit per-context |
+| Mutating filter list after `start` | Concurrency hazards | Configure before starting |
+| Confusing context prefix with exact route | Unexpected URIs enter handler | Exact/canonical path validation |
+| Passing `String.length` as `Content-Length` | Unicode bytes miscalculated | `payload.getBytes(UTF_8).length` |
+| Not closing response body/exchange | Resource leak | Close on success and failure |
+| Sending response status twice | `IOException`/connection abort | Track response-started state |
+| Sending plaintext demo API key over public network | Credential exposure | TLS and real auth scheme |
+| Trusting `X-User` request header as identity | Authentication bypass | Verify before setting principal |
+| Logging `Authorization`/cookie/token/body | Secrets/PII leaked | Redact, enforce logging policy |
+| Unbounded body/thread queues | DoS / heap pressure | Quotas + bounded concurrency |
+| Putting all business validation in `Filter` | Tangled responsibilities, hard to test | Domain service |
+| Exposing system details on `/health` | Information disclosure | Minimal liveness/readiness |
+| Testing only status codes | Handler might still run | Assert chain invocations/audit |
+| Treating local-only demo as proof of production security | Missing TLS/limits/edge cases | Security reviews + integration tests |
 
 ---
 
-## 12. Bài tập tự luyện
+## 12. Practice Exercises
 
-1. Chạy chương trình, giải thích vì sao `requestsWithTrace=4` dù có 5 requests.
-2. Giải thích vì sao `unauthorized` vẫn có `X-Request-Id`.
-3. Đổi thứ tự `DemoAuthFilter` và `GetOnlyFilter`, dự đoán POST không có key trả status nào.
-4. Chuyển `beforeHandler` sau auth filter, xem response 401 có `X-Mode` không.
-5. Đăng ký hai `afterHandler` rồi kiểm tra thứ tự post operations ngược nhau.
-6. Thêm custom `TimingFilter` dùng System.nanoTime, ghi cả khi inner chain ném IOException.
-7. Thêm một filter gắn `Cache-Control: no-store` cho endpoint nhạy cảm.
-8. Thêm `/api/orders` và sử dụng lại tracing/auth/method policy không copy code handler.
-9. Tạo test để phát hiện `/api/orders` quên gắn auth filter.
-10. Test GET `/api/helloXYZ` để hiểu longest-prefix matching.
-11. Thêm một response tiếng Việt/emoji và xác minh `bytes.length` khác String.length.
-12. Thay `CopyOnWriteArrayList` bằng metrics aggregator phù hợp throughput cao.
-13. Thay `AtomicInteger` bằng UUID hoặc trace ID policy có uniqueness giữa nhiều instances.
-14. Tách authentication và resource-level authorization bằng principal trong exchange attribute.
-15. Viết một `Filter` chặn thiếu `Content-Type` theo API contract.
-16. Thử `Filter.adaptRequest` với một header vô hại, giải thích sự khác nhau với attributes.
-17. Thử `Filter.setStreams` để đếm input bytes và reject khi vượt quota.
-18. Viết một bounded concurrency executor policy và mô tả behavior khi overload.
-19. Thêm một OPTIONS preflight test với origin allowlist.
-20. Test malformed headers và duplicate credentials.
-21. Mô phỏng client disconnect và kiểm tra IOException propagation.
-22. Mô phỏng handler throw sau khi đã send headers; không gửi 500 lần hai.
-23. Kiểm tra response body/HttpExchange được đóng khi filter short-circuit.
-24. Thêm audit correlation ID nhưng không log secrets/PII.
-25. Thêm graceful shutdown và test khi nhiều active exchanges.
-26. Xây ma trận acceptance gồm 200/401/403/404/405, route, method và authorization.
-27. So sánh `HttpServer` với một framework chuyên dụng khi cần HTTP/2, TLS, routing và operational controls.
+1. Run the program and explain why `requestsWithTrace=4` despite 5 requests.
+2. Explain why `unauthorized` still receives `X-Request-Id`.
+3. Swap the order of `DemoAuthFilter` and `GetOnlyFilter`, and predict which status a POST without a key returns.
+4. Move `beforeHandler` after the auth filter and check whether the 401 response includes `X-Mode`.
+5. Register two `afterHandler` filters and verify their post-processing runs in reverse order.
+6. Add a custom `TimingFilter` using `System.nanoTime`, logging even when the inner chain throws `IOException`.
+7. Add a filter setting `Cache-Control: no-store` for sensitive endpoints.
+8. Add `/api/orders` reusing tracing/auth/method policies without duplicating handler code.
+9. Write a test detecting if `/api/orders` forgot to attach the auth filter.
+10. Test `GET /api/helloXYZ` to observe longest-prefix matching.
+11. Return a Vietnamese/emoji response and verify `bytes.length` differs from `String.length()`.
+12. Replace `CopyOnWriteArrayList` with a metrics aggregator suitable for high throughput.
+13. Replace `AtomicInteger` with UUID or a trace ID policy unique across multiple instances.
+14. Separate authentication from resource-level authorization via principal in an exchange attribute.
+15. Write a `Filter` blocking missing `Content-Type` per API contract.
+16. Try `Filter.adaptRequest` with a harmless header and explain how it differs from attributes.
+17. Try `Filter.setStreams` to count input bytes and reject when exceeding a quota.
+18. Implement a bounded concurrency executor policy and describe overload behavior.
+19. Add an OPTIONS preflight test with an origin allowlist.
+20. Test malformed headers and duplicate credentials.
+21. Simulate client disconnect and verify `IOException` propagation.
+2. Simulate handler throwing after sending headers; do not send 500 a second time.
+23. Verify response body/`HttpExchange` closes when a filter short-circuits.
+24. Add audit correlation IDs without logging secrets/PII.
+25. Add graceful shutdown and test with multiple active exchanges.
+26. Build an acceptance matrix covering 200/401/403/404/405, routes, methods, and authorization.
+27. Compare `HttpServer` with a dedicated framework when HTTP/2, TLS, routing, and operational controls are required.
 
 ---
 
-## 13. Checklist trước production
+## 13. Pre-Production Checklist
 
-- [ ] `jdk.httpserver` là module hiện hành, không nhầm với Servlet Filter.
-- [ ] Filter dành cho cross-cutting concerns, handler/service dành cho nghiệp vụ.
-- [ ] Mỗi context phải có danh sách filters đúng policy.
-- [ ] Thứ tự filters được kiểm thử: pre → handler → post.
-- [ ] Khi cho phép, custom filter gọi chain đúng một lần.
-- [ ] Khi từ chối, filter không gọi chain và tự gửi response/close.
-- [ ] beforeHandler dùng trước response; afterHandler chủ yếu quan sát.
-- [ ] Dùng try/finally để quan sát exception paths, không nuốt IOException.
-- [ ] Không tạo request-local state trong mutable instance fields.
-- [ ] Nếu tái dùng Filter giữa contexts, xác nhận thread safety.
-- [ ] Đăng ký filters trước `server.start()`.
-- [ ] Context longest-prefix matching được hiểu đúng.
-- [ ] Exact path, normalization/encoding policy rõ ràng.
-- [ ] Request method validation, `Allow` header và OPTIONS/HEAD đúng contract.
-- [ ] Response headers được thiết lập trước sendResponseHeaders.
-- [ ] Fixed response length dùng **UTF-8 bytes**, không dùng String.length.
-- [ ] Đóng OutputStream/InputStream/HttpExchange theo lifecycle.
-- [ ] Không gửi response headers lần thứ hai sau khi đã bắt đầu.
-- [ ] Authn/authz độc lập và không tin raw client identity headers.
-- [ ] API internet-facing có TLS/trusted proxy, credential storage/rotation.
-- [ ] Không log secrets/raw credentials/PII.
-- [ ] CORS/preflight đúng origin/credential policy.
-- [ ] Giới hạn body/header sizes, concurrency, executor queues và timeouts.
-- [ ] Audit/metrics không high-cardinality theo raw URI hoặc user IDs.
-- [ ] Health endpoints không công bố sensitive diagnostics.
-- [ ] Test short-circuit bảo đảm handler không chạy.
-- [ ] Test IOException, client disconnect, response-started và cleanup.
-- [ ] Shutdown có drain/timeout theo operational requirements.
-- [ ] Không suy demo local-only là production-ready.
+- [ ] `jdk.httpserver` is the active module; do not confuse with Servlet Filter.
+- [ ] Filters handle cross-cutting concerns; handlers/services handle business logic.
+- [ ] Every context has the policy-required filter list.
+- [ ] Filter order is tested: pre → handler → post.
+- [ ] When permitting, custom filters invoke the chain exactly once.
+- [ ] When rejecting, filters do not invoke the chain and send/close the response themselves.
+- [ ] `beforeHandler` runs before response; `afterHandler` is used primarily to observe.
+- [ ] `try/finally` is used to observe exception paths without swallowing `IOException`.
+- [ ] No request-local state stored in mutable instance fields.
+- [ ] If reusing a `Filter` across contexts, thread safety is verified.
+- [ ] Filters are registered before `server.start()`.
+- [ ] Context longest-prefix matching is properly understood.
+- [ ] Exact path, normalization/encoding policies are clear.
+- [ ] Request method validation, `Allow` header, and OPTIONS/HEAD match the contract.
+- [ ] Response headers are set before `sendResponseHeaders`.
+- [ ] Fixed response lengths use **UTF-8 bytes**, not `String.length`.
+- [ ] `OutputStream`/`InputStream`/`HttpExchange` close per lifecycle.
+- [ ] Response headers are never sent a second time after starting.
+- [ ] Authn/authz are independent and do not trust raw client identity headers.
+- [ ] Internet-facing APIs use TLS/trusted proxy and proper credential storage/rotation.
+- [ ] Never log secrets/raw credentials/PII.
+- [ ] CORS/preflight adhere to origin/credential policies.
+- [ ] Body/header sizes, concurrency, executor queues, and timeouts are bounded.
+- [ ] Audit/metrics avoid high cardinality from raw URIs or user IDs.
+- [ ] Health endpoints do not expose sensitive diagnostics.
+- [ ] Short-circuit tests confirm the handler does not run.
+- [ ] Tested `IOException`, client disconnect, response-started errors, and cleanup.
+- [ ] Shutdown includes draining/timeouts per operational requirements.
+- [ ] Local-only demos are never assumed to be production-ready.
 
-## Kết luận
+## Conclusion
 
-**Filter trong `com.sun.net.httpserver`** cho phép tách logic dùng chung khỏi handlers bằng một **chain có thứ tự** được cấu hình trên từng `HttpContext`. `chain.doFilter(exchange)` điều khiển việc đi tiếp: gọi khi request hợp lệ; bỏ qua và **trả response ngay** khi filter phải chặn. `Filter.beforeHandler` thích hợp cho pre-processing đơn giản; `Filter.afterHandler` phù hợp để đọc status sau khi xử lý; custom Filter cần thiết cho short-circuit, streams và try/finally.
+**`Filter` in `com.sun.net.httpserver`** lets you extract shared logic from handlers into an **ordered chain** configured per `HttpContext`. `chain.doFilter(exchange)` controls continuation: invoke it when a request is valid; skip it and **return a response immediately** when a filter must block. `Filter.beforeHandler` suits simple pre-processing; `Filter.afterHandler` fits reading statuses post-processing; custom `Filter` implementations are needed for short-circuiting, stream wrapping, and `try/finally`.
 
-Hãy lưu request-specific metadata trong `HttpExchange` attributes, không trong mutable shared fields. Khi ghi HTTP response, hãy đếm bytes đúng và đóng exchange. Context matching là prefix, vì vậy cần route validation bổ sung nếu nghiệp vụ yêu cầu exact path. Ví dụ Java 17+ trong bài đã chạy thực tế với các kết quả 200/401/405/404 và audit xác nhận thứ tự chain; khi dùng production cần **TLS/auth, authorization, input limits, observability, exception handling và resource lifecycle** chặt chẽ.
+Store request-specific metadata in `HttpExchange` attributes rather than mutable shared fields. When writing HTTP responses, count bytes accurately and close the exchange. Context matching is prefix-based, so add explicit route validation if business rules require exact paths. The Java 17+ example here ran for real with 200/401/405/404 results and an audit confirming chain ordering; for production, enforce strict **TLS/auth, authorization, input limits, observability, exception handling, and resource lifecycles**.
 
-**Tài liệu chính thức còn áp dụng:**
+**Current Official Documentation:**
 
 - [Filter — Java SE 26 (Chain, beforeHandler, afterHandler, adaptRequest)](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/Filter.html)
 - [Filter — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/Filter.html)

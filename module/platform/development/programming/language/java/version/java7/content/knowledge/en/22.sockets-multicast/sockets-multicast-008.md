@@ -1,31 +1,31 @@
-# Kiểm thử mạng có hỗ trợ multicast trong Java: từ kiểm tra giao diện tới xác nhận gói UDP
+# Testing Whether a Network Supports Multicast in Java: From Interface Checks to UDP Packet Verification
 
-## 1. Mục tiêu học tập và định nghĩa “mạng có hỗ trợ multicast”
+## 1. Learning Objectives and Defining "Network Supports Multicast"
 
-Trong module **Socket và multicast** của Java 7, câu hỏi “**Kiểm thử mạng có hỗ trợ multicast**” không thể trả lời bằng một `boolean` duy nhất. `NetworkInterface.supportsMulticast()` là kiểm tra năng lực được hệ điều hành báo cáo cho một interface; nó **không chứng minh** gói UDP multicast sẽ đi qua firewall, switch, router, VPN hoặc container và đến được máy nhận.
+In Java 7's **Sockets and Multicast** module, the question "**Testing whether a network supports multicast**" cannot be answered with a single `boolean`. `NetworkInterface.supportsMulticast()` is a capability check reported by the OS for an interface; it **does not prove** UDP multicast packets will pass through firewalls, switches, routers, VPNs, or containers and reach a receiving host.
 
-Java NIO.2 hỗ trợ `DatagramChannel` và `MulticastChannel` từ Java 7. Đây vẫn là các API áp dụng trong **Java 17+**. Bài học sử dụng chúng để triển khai quy trình thử có kiểm soát:
+Java NIO.2 has supported `DatagramChannel` and `MulticastChannel` since Java 7. These remain the active APIs in **Java 17+**. This lesson uses them to build a controlled testing workflow:
 
-1. **L0 – kiểm tra cú pháp và địa chỉ:** nhóm thử là IPv4/IPv6 multicast hợp lệ; chọn đúng family của kênh.
-2. **L1 – kiểm tra giao diện:** network interface tồn tại, đang hoạt động, có địa chỉ đúng family, `supportsMulticast()`.
-3. **L2 – kiểm thử UDP unicast nội bộ:** xác minh socket cơ bản, `DatagramChannel`, `Selector` và firewall loopback—**chưa có bằng chứng về multicast**.
-4. **L3 – kiểm thử multicast trên cùng host:** bind, `join` group trên interface được chọn, gửi datagram và nhận lại qua multicast loopback—chứng minh đường đi cục bộ nếu thành công, **chưa chứng minh LAN/routing**.
-5. **L4 – kiểm thử hai host:** cho receiver trên máy A tham gia group, sender trên máy B gửi; xác nhận đúng payload/token qua đường mạng đích. Chỉ cấp độ này mới thực sự kiểm tra thành công trên tuyến mạng giữa hai máy.
-6. **L5 – kiểm thử triển khai:** lặp lại với nhiều NIC, VLAN, subnet, container, VPN, IPv6 nếu hệ thống có dùng, đồng thời đo loss, jitter, timeout và hành vi khi một thành phần mạng thay đổi.
+1. **L0 – syntax and address check:** the test group is a valid IPv4/IPv6 multicast address; choose the matching channel family.
+2. **L1 – interface check:** the network interface exists, is active, has an address of the right family, and `supportsMulticast()`.
+3. **L2 – local UDP unicast test:** verifies basic sockets, `DatagramChannel`, `Selector`, and loopback firewall—**provides no evidence about multicast**.
+4. **L3 – same-host multicast test:** bind, `join` the group on the chosen interface, send a datagram, and receive it back via multicast loopback—proves the local path if successful, **does not prove LAN/routing**.
+5. **L4 – two-host test:** receiver on machine A joins the group, sender on machine B sends; verify matching payload/token across the target network path. Only this level actually verifies success on the network path between two machines.
+6. **L5 – deployment test:** repeat across multiple NICs, VLANs, subnets, containers, VPNs, and IPv6 if used by the system, while measuring loss, jitter, timeouts, and behavior when network components change.
 
-**Không đánh đồng các kết quả:** “interface hỗ trợ multicast” khác “join thành công”, “send trả số byte” khác “receiver đã nhận”, và “cùng host nhận được” khác “hai máy khác nhau nhận được”.
+**Do not conflate results:** "interface supports multicast" differs from "join succeeded," "send returned byte count" differs from "receiver got it," and "same host received" differs from "two different machines received."
 
-Bài có chương trình **Java 17+ độc lập đã biên dịch/chạy** với các mode: `--self-test`, `--interfaces`, `--probe-local`, `--receive`, `--send`. Mặc định chỉ chạy kiểm thử unicast loopback **không phát multicast ra mạng**. Các mode thực sự gửi multicast phải được người vận hành chủ động gọi trên mạng được phép kiểm thử.
+This lesson includes a **standalone compiled/runnable Java 17+ program** with modes: `--self-test`, `--interfaces`, `--probe-local`, `--receive`, and `--send`. By default it runs only a deterministic unicast loopback test **without emitting multicast onto the network**. Modes that actually send multicast must be explicitly invoked by an operator on an authorized test network.
 
-## 2. Multicast khác unicast và broadcast ở đâu?
+## 2. Where Does Multicast Differ from Unicast and Broadcast?
 
 ### 2.1. Unicast
 
-UDP unicast gửi datagram từ một socket tới **một địa chỉ IP và port đích**. Ví dụ `127.0.0.1:12345` là loopback unicast. Thành công ở đây cho thấy UDP nội bộ hoạt động trong môi trường thử; không nói gì về IGMP, multicast subscription hoặc switch forwarding.
+UDP unicast sends a datagram from one socket to **a single destination IP address and port**. For example, `127.0.0.1:12345` is loopback unicast. Success here shows local UDP works in the test environment; it says nothing about IGMP, multicast subscriptions, or switch forwarding.
 
-### 2.2. IP multicast
+### 2.2. IP Multicast
 
-Với multicast, sender gửi tới **một địa chỉ group** (ví dụ IPv4 `239.255.42.99`). Các hosts có socket tham gia group trên interface thích hợp có thể nhận datagram nếu hệ điều hành và mạng chuyển gói tương ứng. Receiver thường dùng:
+With multicast, a sender transmits to **a group address** (e.g., IPv4 `239.255.42.99`). Hosts with sockets joined to the group on an appropriate interface can receive datagrams if the OS and network forward those packets. A receiver typically uses:
 
 ```java
 try (DatagramChannel ch =
@@ -34,26 +34,26 @@ try (DatagramChannel ch =
     ch.bind(new InetSocketAddress(port));
     MembershipKey key = ch.join(group, networkInterface);
     try {
-        // Nhận datagram; kiểm tra payload và thời hạn chờ.
+        // Receive datagram; verify payload and deadline.
     } finally {
         key.drop();
     }
 }
 ```
 
-Đây là **snippet minh họa** bên trong phương thức có các biến `port`, `group`, `networkInterface` đã được chọn đúng. `join` không tạo một kết nối TCP; membership chỉ là đăng ký nhận group trên interface.
+This is an **illustrative snippet** inside a method where `port`, `group`, and `networkInterface` have been properly chosen. `join` does not establish a TCP connection; membership is only a group receive subscription on an interface.
 
-### 2.3. Broadcast khác multicast
+### 2.3. Broadcast Differs from Multicast
 
-IPv4 broadcast gửi tới địa chỉ broadcast được cho phép trên một vùng mạng; nó không dùng membership `MulticastChannel.join(...)`. `SO_BROADCAST` và `SO_REUSEADDR` không phải “bật multicast”. Bài này thử **IP multicast**, không dùng broadcast như đường thay thế khi group fail.
+IPv4 broadcast sends to an allowed broadcast address on a network segment; it does not use `MulticastChannel.join(...)` membership. `SO_BROADCAST` and `SO_REUSEADDR` do not "enable multicast." This lesson tests **IP multicast**, not broadcast as a fallback when a group fails.
 
-### 2.4. Multicast không đảm bảo tin cậy
+### 2.4. Multicast Does Not Guarantee Reliability
 
-UDP multicast không tự bảo đảm nhận gói, thứ tự, không trùng, retry hay xác thực. Một `join` thành công vẫn có thể không nhận được do gói không được gửi, bị chặn hoặc mất. Vì vậy thiết kế test cần **nonce/token riêng, deadline, kiểm tra nội dung**, và đánh giá failure chính xác.
+UDP multicast does not inherently guarantee delivery, ordering, deduplication, retries, or authentication. A successful `join` can still receive nothing if packets are unsent, blocked, or lost. Therefore, tests need **a distinct nonce/token, a deadline, content verification**, and accurate failure reporting.
 
-## 3. Kiểm tra interface với `NetworkInterface`
+## 3. Inspecting Interfaces with `NetworkInterface`
 
-### 3.1. Các API nên xem
+### 3.1. APIs to Inspect
 
 ```java
 NetworkInterface ni = NetworkInterface.getByName("eth0");
@@ -65,21 +65,21 @@ if (ni != null) {
 }
 ```
 
-Đây là **mã minh họa**; `eth0` chỉ là ví dụ tên interface của một số hệ Linux. Windows, macOS, containers hay VPN có cách đặt tên khác; phải dùng tên xuất hiện trong hệ thống thực.
+This is **illustrative code**; `eth0` is merely an example interface name on some Linux systems. Windows, macOS, containers, and VPNs use different naming; use the exact names reported on the target system.
 
-| Phép kiểm tra | Thông tin thu được | Không thể suy ra |
+| Check | Information Obtained | Cannot Be Inferred |
 | --- | --- | --- |
-| `getNetworkInterfaces()` | Những NIC/virtual interfaces Java nhìn thấy | NIC nào đi tới group |
-| `NetworkInterface.getByName(name)` | Interface cụ thể tồn tại | Interface đang usable |
-| `isUp()` | Trạng thái hệ điều hành báo interface đang up | Có route ra đúng subnet |
-| `supportsMulticast()` | Khả năng multicast theo thông tin OS | UDP multicast sẽ đi xuyên firewall/switch |
-| `isLoopback()` | Interface loopback local | Test thành công trên LAN |
-| `isVirtual()` | Interface logic/virtual | Có/chưa có route multicast |
-| `getInetAddresses()` | Các địa chỉ được gán cho interface | Group hiện được NIC/router chuyển tới |
+| `getNetworkInterfaces()` | NICs/virtual interfaces visible to Java | Which NIC reaches the group |
+| `NetworkInterface.getByName(name)` | Whether a specific interface exists | Whether the interface is usable |
+| `isUp()` | OS-reported up status of the interface | Whether there is a route to the right subnet |
+| `supportsMulticast()` | OS-reported multicast capability | Whether UDP multicast crosses firewalls/switches |
+| `isLoopback()` | Local loopback interface | Whether LAN tests will succeed |
+| `isVirtual()` | Logical/virtual interface | Whether multicast routing exists |
+| `getInetAddresses()` | Addresses assigned to the interface | Whether the group is forwarded by NIC/router |
 
-### 3.2. Chọn interface tương ứng với họ địa chỉ
+### 3.2. Selecting an Interface Matching the Address Family
 
-Nếu group IPv4, chương trình cần chọn một interface có **`Inet4Address`** thích hợp. Nếu group IPv6, cần interface có địa chỉ IPv6 và cấu hình scope thích hợp; không thể thay bằng việc chọn một NIC “multicast=true” nhưng không có địa chỉ family đích.
+If the group is IPv4, the program must select an interface with a suitable **`Inet4Address`**. If the group is IPv6, it needs an interface with an IPv6 address and proper scope configuration; you cannot substitute a NIC with `multicast=true` that lacks an address in the target family.
 
 ```java
 static boolean hasIpv4(NetworkInterface ni) {
@@ -93,26 +93,26 @@ static boolean hasIpv4(NetworkInterface ni) {
 }
 ```
 
-Đây là method có thể dùng trong class import `java.net.*`, `java.util.Enumeration`. Kết quả `true` là một **điều kiện hữu ích**, không chứng minh interface đã join group hoặc có thể nhận traffic từ máy khác.
+This is a method usable in a class importing `java.net.*` and `java.util.Enumeration`. Returning `true` is a **helpful condition**, not proof the interface joined the group or can receive traffic from another host.
 
-### 3.3. Chọn NIC đúng với đường đi thực
+### 3.3. Choosing the NIC That Matches the Real Path
 
-Trong máy có Ethernet, Wi-Fi, VPN, vEthernet, Docker bridge, loopback, không chọn bừa interface đầu tiên thỏa `supportsMulticast()`. Người vận hành nên biết:
+On a host with Ethernet, Wi-Fi, VPN, vEthernet, Docker bridge, and loopback, do not blindly pick the first interface satisfying `supportsMulticast()`. Operators should know:
 
-- Sender nằm trên mạng nào?
-- Máy receiver có NIC nào nối tới mạng đó?
-- Các máy cùng Layer 2, khác VLAN hay khác subnet?
-- Có VPN/container bridge/NAT chen giữa?
-- Router có cho multicast forwarding trên tuyến đó không?
-- Group IPv4/IPv6 và phạm vi được phép là gì?
+- Which network is the sender on?
+- Which NIC on the receiver connects to that network?
+- Are the machines on the same Layer 2, different VLANs, or different subnets?
+- Is there a VPN/container bridge/NAT in between?
+- Do routers permit multicast forwarding along that path?
+- What are the IPv4/IPv6 group and permitted scope?
 
-`NetworkInterface` không biết toàn bộ topology vật lý/ảo; nó không thể trả lời thay cho phép thử đường truyền thật.
+`NetworkInterface` has no visibility into the full physical/virtual topology; it cannot substitute for testing the real transmission path.
 
-## 4. Địa chỉ multicast và họ giao thức
+## 4. Multicast Addresses and Protocol Families
 
 ### 4.1. IPv4
 
-Dải IPv4 multicast là `224.0.0.0/4`. Bài thực hành chọn `239.255.42.99`, một địa chỉ trong không gian multicast quản trị (`239/8`), dùng làm ví dụ **trong lab được phép thử**. Không coi đó là group được phân bổ độc quyền; trong mạng thật nên dùng group được quản trị mạng phê duyệt, tránh trùng group của dịch vụ đang chạy.
+The IPv4 multicast range is `224.0.0.0/4`. This lab chooses `239.255.42.99`, an address in the administratively scoped multicast space (`239/8`), as an example **in an authorized test lab**. Do not treat it as exclusively allocated; on real networks use a group approved by network administrators to avoid colliding with active services.
 
 ```java
 InetAddress group = InetAddress.getByAddress(
@@ -124,26 +124,26 @@ if (!(group instanceof Inet4Address)
 }
 ```
 
-Đây là snippet có thể đưa vào phương thức `throws IOException`. Tạo `InetAddress` từ bytes tránh việc DNS/hostname vô tình resolve sang họ khác.
+This is a snippet suitable inside a method with `throws IOException`. Constructing `InetAddress` from raw bytes avoids DNS/hostname accidentally resolving to a different family.
 
 ### 4.2. IPv6
 
-IPv6 multicast thuộc `ff00::/8`; địa chỉ và scope mang các thông tin về phạm vi. Bài demo chạy thực tế là **IPv4** vì hầu hết môi trường học có thể chạy nó độc lập với IPv6 availability. Nếu ứng dụng cần IPv6, mở:
+IPv6 multicast falls under `ff00::/8`; address and scope carry propagation scope information. The runnable demo uses **IPv4** so most learning environments can run it independently of IPv6 availability. If an application needs IPv6, open:
 
 ```java
 DatagramChannel dc =
         DatagramChannel.open(StandardProtocolFamily.INET6);
 ```
 
-Đây là snippet phải đóng `dc`. Chọn group `Inet6Address` và network interface có IPv6, lưu ý scoped addresses/link-local và MLD. Không sử dụng cùng group IPv4 với kênh IPv6 rồi kỳ vọng multicast cross-family hoạt động portable.
+This snippet must close `dc`. Select an `Inet6Address` group and an IPv6-capable network interface, paying attention to scoped/link-local addresses and MLD. Do not use an IPv4 group with an IPv6 channel expecting portable cross-family multicast.
 
-### 4.3. Tại sao không dùng `DatagramChannel.open()` mặc định cho bài test?
+### 4.3. Why Not Use Default `DatagramChannel.open()` for the Test?
 
-Overload không tham số của `DatagramChannel.open()` có **protocol family phụ thuộc nền tảng và không được đặc tả**. Kiểm thử cần reproducibility nên dùng `DatagramChannel.open(StandardProtocolFamily.INET)` khi group là IPv4. Đây là quyết định về **tính đúng**, không phải thủ thuật tăng tốc.
+The no-argument overload of `DatagramChannel.open()` has a **platform-dependent and unspecified protocol family**. Testing requires reproducibility, so use `DatagramChannel.open(StandardProtocolFamily.INET)` when the group is IPv4. This is a **correctness** decision, not a performance trick.
 
-## 5. Cấu hình nhận multicast đúng thứ tự
+## 5. Configuring Multicast Reception in the Right Order
 
-### 5.1. Tạo socket và bind wildcard
+### 5.1. Create the Socket and Bind Wildcard
 
 ```java
 DatagramChannel receiver =
@@ -153,24 +153,24 @@ receiver.setOption(StandardSocketOptions.SO_REUSEADDR, true);
 receiver.bind(new InetSocketAddress(port));
 ```
 
-Đây là đoạn minh họa, `receiver` phải được đóng. `new InetSocketAddress(port)` bind với **wildcard address**, thường được khuyến nghị để nhận multicast; việc bind một địa chỉ IP cụ thể rồi nhận multicast phụ thuộc provider.
+This is an illustrative snippet; `receiver` must be closed. `new InetSocketAddress(port)` binds the **wildcard address**, which is usually recommended for receiving multicast; binding a specific IP address for multicast reception is provider-dependent.
 
-`SO_REUSEADDR` được đặt **trước `bind`** để hỗ trợ nhiều membership listeners cùng port trên các OS cho phép. Tuy nhiên không hứa mọi hệ điều hành hoặc cấu hình bảo mật đều cho phép nhiều tiến trình dùng chung port.
+`SO_REUSEADDR` is set **before `bind`** to support multiple membership listeners on the same port on OSes that permit it. However, there is no promise that every OS or security configuration allows multiple processes to share a port.
 
-### 5.2. Tham gia group trên interface đúng
+### 5.2. Join the Group on the Right Interface
 
 ```java
 MembershipKey membership = receiver.join(group, ni);
 try {
-    // Dùng receive/Selector để thu datagram.
+    // Use receive/Selector to collect datagrams.
 } finally {
     membership.drop();
 }
 ```
 
-`join(group, ni)` trả `MembershipKey`, và `drop()` rời group; đóng channel cũng làm các memberships tương ứng mất hiệu lực. Một `join` thành công nói rằng **provider đã chấp nhận yêu cầu membership** tại thời điểm đó, không phải xác minh packet delivery xuyên mạng.
+`join(group, ni)` returns a `MembershipKey`, and `drop()` leaves the group; closing the channel also invalidates its memberships. A successful `join` means **the provider accepted the membership request** at that time, not verification of cross-network packet delivery.
 
-### 5.3. Cấu hình sender
+### 5.3. Configure the Sender
 
 ```java
 try (DatagramChannel sender =
@@ -185,101 +185,101 @@ try (DatagramChannel sender =
 }
 ```
 
-Đây là snippet minh họa với `ni`, `group`, `payload` và `port` hợp lệ. `IP_MULTICAST_IF` chọn interface để **gửi** multicast; nó không tự join group và không đổi protocol family. `IP_MULTICAST_TTL=1` giới hạn số hop (không phải cam kết gói tin chắc chắn ở lại local host). `IP_MULTICAST_LOOP=true` yêu cầu cho phép loopback multicast, nhưng **semantics chi tiết phụ thuộc OS/provider**, nên test trên cùng host có thể không phản ánh LAN.
+This is an illustrative snippet with valid `ni`, `group`, `payload`, and `port`. `IP_MULTICAST_IF` selects the interface for **sending** multicast; it does not join a group or change the protocol family. `IP_MULTICAST_TTL=1` limits hop count (it is not a guarantee packets stay on the local host). `IP_MULTICAST_LOOP=true` requests enabling multicast loopback, yet **exact semantics depend on OS/provider**, so same-host tests may not reflect the LAN.
 
-### 5.4. Không bật tính năng network không cần thiết trong test
+### 5.4. Do Not Enable Unnecessary Network Scope in Tests
 
-Không sử dụng TTL rất lớn hay group/cổng của hệ thống production khi đang học. Không gửi hàng nghìn packets để ép kết quả. Một test có một payload nhỏ và deadline vài giây đủ chứng minh một chiều dữ liệu trong lab.
+Do not use huge TTLs or production groups/ports while learning. Do not blast thousands of packets to force a result. A test with one small payload and a deadline of a few seconds is enough to verify one-way data flow in a lab.
 
-## 6. Ba cấp độ phép thử cần tách rời
+## 6. Three Test Levels That Must Be Kept Separate
 
-### 6.1. Kiểm tra capability: không có network traffic
+### 6.1. Capability Check: Zero Network Traffic
 
-Gọi `NetworkInterface.getNetworkInterfaces()`, `isUp()`, `supportsMulticast()`, `isLoopback()`, và kiểm tra IPv4/IPv6 addresses. Từ đó lọc **ứng viên** để test.
+Call `NetworkInterface.getNetworkInterfaces()`, `isUp()`, `supportsMulticast()`, `isLoopback()`, and inspect IPv4/IPv6 addresses. This filters **candidates** to test.
 
-Nếu `supportsMulticast()==false`, interface đó không đáp ứng điều kiện multicast theo OS ở thời điểm kiểm tra. Nếu `true`, vẫn cần kiểm tra join/receive.
+If `supportsMulticast()==false`, that interface does not meet multicast capability per the OS at check time. If `true`, you still must test join/receive.
 
-### 6.2. UDP loopback unicast baseline
+### 6.2. UDP Loopback Unicast Baseline
 
-Mở hai `DatagramChannel.open(INET)`, bind receiver trên `127.0.0.1` với port `0` (OS cấp port tạm), gửi `PING` qua unicast, dùng `Selector` có timeout và đọc lại.
+Open two `DatagramChannel.open(INET)` channels, bind the receiver on `127.0.0.1` with port `0` (OS assigns an ephemeral port), send `PING` via unicast, and use `Selector` with a timeout to read it back.
 
-Kết quả `PING` chứng minh network stack UDP trên local host và code xử lý `DatagramChannel/ByteBuffer/Selector` hoạt động. Nó **không gửi multicast**, không chứng minh `join` hay hạ tầng multicast.
+A `PING` result proves the local host's UDP stack and `DatagramChannel`/`ByteBuffer`/`Selector` code work. It **does not send multicast** and does not prove `join` or multicast infrastructure.
 
-### 6.3. Multicast trên cùng máy
+### 6.3. Multicast on the Same Machine
 
-Sau khi người vận hành chỉ định một interface ứng viên:
+Once the operator designates a candidate interface:
 
-1. Mở receiver IPv4.
-2. `SO_REUSEADDR` rồi bind wildcard vào port.
-3. `join(239.255.42.99, chosenInterface)`.
-4. Mở sender, đặt `IP_MULTICAST_IF=chosenInterface`, `IP_MULTICAST_LOOP=true` và `TTL=1`.
-5. Gửi một datagram có token ngẫu nhiên vào group/port của receiver.
-6. Đợi qua `Selector` với deadline 4 giây.
-7. Chỉ báo PASS khi receiver nhận đúng **token** đó.
-8. Gọi `MembershipKey.drop` và đóng cả hai channels.
+1. Open IPv4 receiver.
+2. Set `SO_REUSEADDR`, then bind wildcard to a port.
+3. Call `join(239.255.42.99, chosenInterface)`.
+4. Open sender, set `IP_MULTICAST_IF=chosenInterface`, `IP_MULTICAST_LOOP=true`, and `TTL=1`.
+5. Send a datagram with a random token to the receiver's group/port.
+6. Wait via `Selector` with a 4-second deadline.
+7. Report PASS only when the receiver reads that exact **token**.
+8. Call `MembershipKey.drop` and close both channels.
 
-PASS ở đây xác minh **đường đi multicast cục bộ thông qua interface/test stack**. Nó không chứng minh switch hoặc router chuyển packet tới máy khác.
+A PASS here verifies **the local multicast path through the test interface/stack**. It does not prove switches or routers forward packets to other hosts.
 
-### 6.4. Multicast giữa hai host
+### 6.4. Multicast Between Two Hosts
 
-Chạy receiver và sender trên **hai máy khác nhau** trong mạng lab được phép dùng. Receiver báo `joined=true` và `ready=true`, sender gửi datagram có một token đã thỏa thuận. Receiver chỉ báo PASS khi nhận token đúng trước timeout.
+Run receiver and sender on **two separate hosts** in an authorized lab network. The receiver prints `joined=true` and `ready=true`, and the sender sends a datagram containing an agreed token. The receiver reports PASS only if it receives the exact token before timeout.
 
-Nếu FAIL, cần chẩn đoán:
-- Đúng interface/network path chưa?
-- Có firewall ingress/egress cho UDP port không?
-- IGMP membership và switch snooping có hoạt động không?
-- Có router multicast giữa VLAN/subnets không?
-- Group/TTL/port có phù hợp không?
-- VPN, NAT, Docker bridge, cloud VPC có hỗ trợ multicast không?
+If FAIL, diagnose:
+- Are the interface and network path correct?
+- Is there an ingress/egress firewall blocking the UDP port?
+- Are IGMP membership and switch snooping working?
+- Is there multicast routing across VLANs/subnets?
+- Are group/TTL/port appropriate?
+- Do VPN, NAT, Docker bridge, or cloud VPC support multicast?
 
-**Đặc biệt:** send trả số byte **không đủ** để khẳng định receiver nhận được. Phải nhìn kết quả ở **receiver**.
+**Specifically:** `send` returning byte count **is not enough** to claim the receiver got it. You must observe the result on the **receiver**.
 
-## 7. Tại sao có thể `join` được mà không nhận gói?
+## 7. Why Can `join` Succeed While No Packets Arrive?
 
-| Tình huống | Biểu hiện | Điều nên kiểm tra |
+| Situation | Symptom | What to Check |
 | --- | --- | --- |
-| Sai interface nhận | `join` thành công nhưng không thấy packet từ sender | NIC/subnet/route, tên interface |
-| Group sai | Không có packet phù hợp | Địa chỉ group và family |
-| Sender gửi cổng khác | Receiver chỉ chờ sai UDP port | Port của sender/receiver |
-| Firewall endpoint | Máy A nhận, máy B không nhận | Inbound UDP policy, endpoint security |
-| Switch có IGMP snooping | Traffic không đến một số switch ports | IGMP membership reports/querier/snooping config |
-| Router không forward multicast | Cùng VLAN pass, khác VLAN fail | Multicast routing/PIM và TTL/scope |
-| Container/cloud | Host pass, container fail | Bridge, overlay, namespace, VPC support |
-| VPN | Local LAN pass, VPN fail | VPN multicast routing/tunneling policy |
-| Interface up nhưng không có IPv4 | `INET` group không được nhận đúng | `getInetAddresses` và cấu hình IP |
-| Loopback multicast bị OS chặn | Same-host test fail | `IP_MULTICAST_LOOP`, OS semantics |
-| Gói được gửi trước khi join | Receiver bỏ lỡ | Receiver phải join trước sender send |
-| Datagram buffer nhỏ | Payload cắt mất token | Buffer size và protocol bounds |
-| Test có nhiều group listeners | Nhận datagram người khác | Token ngẫu nhiên và kiểm tra payload |
-| Mạng quá tải | Mất gói ngẫu nhiên | Thử lặp có kiểm soát, loss metrics |
-| Source-specific filtering | Chỉ chấp nhận sender cụ thể | Kiểm tra `MembershipKey`/SSM config |
+| Wrong receive interface | `join` succeeds, no packets from sender | NIC/subnet/route, interface name |
+| Wrong group | No matching packets | Group address and family |
+| Sender uses wrong port | Receiver waits on the wrong UDP port | Sender/receiver ports |
+| Endpoint firewall | Host A receives, host B does not | Inbound UDP policy, endpoint security |
+| Switch with IGMP snooping | Traffic fails to reach some switch ports | IGMP membership reports/querier/snooping config |
+| Router not forwarding multicast | Same VLAN passes, cross-VLAN fails | Multicast routing/PIM and TTL/scope |
+| Container/cloud | Host passes, container fails | Bridge, overlay, namespace, VPC support |
+| VPN | Local LAN passes, VPN fails | VPN multicast routing/tunneling policy |
+| Interface up without IPv4 | `INET` group not received properly | `getInetAddresses` and IP configuration |
+| Multicast loopback blocked by OS | Same-host test fails | `IP_MULTICAST_LOOP`, OS semantics |
+| Packet sent before `join` | Receiver misses it | Receiver must `join` before sender sends |
+| Datagram buffer too small | Payload truncated, losing token | Buffer size and protocol bounds |
+| Test has multiple group listeners | Receives someone else's datagrams | Random token and payload validation |
+| Congested network | Random packet loss | Controlled retries, loss metrics |
+| Source-specific filtering | Accepts only specific sender | Check `MembershipKey`/SSM config |
 
-Lỗi “không nhận được” là một **triệu chứng**, không tự xác định “NIC không hỗ trợ multicast”. Cần tách các tầng nói trên.
+"Not receiving" is a **symptom**, not automatic proof that "the NIC does not support multicast." Separate the layers listed above.
 
-## 8. Chương trình Java 17+ hoàn chỉnh có kiểm thử
+## 8. Complete Tested Java 17+ Program
 
-Chương trình `MulticastNetworkTest.java` có năm mode:
+`MulticastNetworkTest.java` has five modes:
 
-| Mode | Ý nghĩa | Có gửi multicast? |
+| Mode | Meaning | Sends Multicast? |
 | --- | --- | --- |
-| `--self-test` | Group classification + UDP loopback unicast deterministic | **Không** |
-| `--interfaces` | In trạng thái interface/up/multicastFlag/loopback/IPv4 | **Không** |
-| `--probe-local IFACE` | Join một group trên interface, gửi token và nhận lại ngay trên host | **Có – chỉ chạy khi chủ động chọn** |
-| `--receive IFACE PORT TOKEN` | Join multicast và đợi token từ sender trong 12 giây | Không gửi |
-| `--send IFACE PORT TOKEN` | Gửi một gói multicast TTL=1 tới group/port | **Có – chỉ chạy khi chủ động chọn** |
+| `--self-test` | Group classification + deterministic UDP loopback unicast | **No** |
+| `--interfaces` | Prints interface/up/multicastFlag/loopback/IPv4 status | **No** |
+| `--probe-local IFACE` | Joins a group on interface, sends token, and receives it back on the host | **Yes – only when explicitly selected** |
+| `--receive IFACE PORT TOKEN` | Joins multicast and waits 12 seconds for token from sender | Does not send |
+| `--send IFACE PORT TOKEN` | Sends one multicast packet with TTL=1 to group/port | **Yes – only when explicitly selected** |
 
-Chương trình dùng:
+The program uses:
 - `DatagramChannel` + `StandardProtocolFamily.INET` (IPv4);
-- `NetworkInterface.isUp(), supportsMulticast(), getInetAddresses()`;
-- `MembershipKey` và `drop()` trong `AutoCloseable`;
-- `SO_REUSEADDR` trước wildcard bind;
-- `IP_MULTICAST_IF`, `IP_MULTICAST_LOOP` và `IP_MULTICAST_TTL`;
-- `Selector` với timeout, `ByteBuffer`, token exact-match;
-- `try-with-resources` để tránh rò network channels.
+- `NetworkInterface.isUp()`, `supportsMulticast()`, `getInetAddresses()`;
+- `MembershipKey` and `drop()` in `AutoCloseable`;
+- `SO_REUSEADDR` before wildcard bind;
+- `IP_MULTICAST_IF`, `IP_MULTICAST_LOOP`, and `IP_MULTICAST_TTL`;
+- `Selector` with timeout, `ByteBuffer`, exact token match;
+- `try-with-resources` to avoid leaking network channels.
 
-**Lưu ý:** Trong môi trường bị giới hạn bởi sandbox/firewall, `--probe-local` hoặc `--receive` có thể timeout dù interface có `supportsMulticast=true`. Đây là bằng chứng chưa quan sát thấy gói theo cấu hình thử, không phải kết luận tuyệt đối về khả năng của toàn mạng. Mode `--self-test` chỉ là kiểm tra nền tảng, không đánh tráo thành kiểm thử multicast.
+**Note:** In environments restricted by sandboxes/firewalls, `--probe-local` or `--receive` may time out even when the interface has `supportsMulticast=true`. That is evidence packets were not observed under the test config, not an absolute conclusion about the entire network's capability. `--self-test` is only a baseline check and must not be misrepresented as a multicast test.
 
-Tạo file **`MulticastNetworkTest.java`**:
+Create **`MulticastNetworkTest.java`**:
 
 ```java
 import java.io.IOException;
@@ -541,14 +541,14 @@ public final class MulticastNetworkTest {
 }
 ```
 
-### 8.1. Biên dịch và chạy chế độ an toàn mặc định
+### 8.1. Compile and Run the Safe Default Mode
 
 ```bash
 javac -encoding UTF-8 MulticastNetworkTest.java
 java MulticastNetworkTest --self-test
 ```
 
-**Stdout chính xác đã kiểm chứng thực tế bằng JDK 17+:**
+**Exact stdout verified on JDK 17+:**
 
 ```text
 selftest.groupIsMulticast=true
@@ -558,38 +558,38 @@ selftest.multicastTrafficSent=false
 checks=PASS
 ```
 
-`selftest.multicastTrafficSent=false` là một **chỉ báo quan trọng về độ trung thực của kiểm thử**: chưa gửi multicast. Chỉ có thể kết luận code/UDP loopback local hoạt động và group bytes đã được phân loại đúng.
+`selftest.multicastTrafficSent=false` is an **important indicator of test honesty**: no multicast was sent. You can only conclude that the code and local UDP loopback work and that the group bytes were classified properly.
 
-### 8.2. Liệt kê giao diện mạng
+### 8.2. List Network Interfaces
 
 ```bash
 java MulticastNetworkTest --interfaces
 ```
 
-Kết quả có dòng tiêu đề:
+Output begins with the header line:
 
 ```text
 name | up | multicastFlag | loopback | ipv4
 ```
 
-Các dòng tiếp theo **phụ thuộc máy thật**. Ví dụ minh họa (không phải stdout cố định):
+Subsequent lines **depend on the actual machine**. Illustrative example (not fixed stdout):
 
 ```text
 eth0 | true | true | false | true
 lo | true | false | true | true
 ```
 
-Không phải hệ nào có interface tên `eth0` hoặc `lo`; xem chính xác những tên được lệnh trả về. Một interface báo `multicastFlag=true` chỉ là **ứng viên để thử**, không tự kết luận đường mạng giữa hai hosts hoạt động.
+Not every system has interfaces named `eth0` or `lo`; check the exact names returned by the command. An interface reporting `multicastFlag=true` is only a **candidate to test**, not proof that the path between two hosts works.
 
-### 8.3. Kiểm thử multicast trên một host theo NIC đã chọn
+### 8.3. Testing Multicast on One Host via a Chosen NIC
 
-Chỉ chạy khi được phép phát một datagram multicast trên interface trong môi trường test. Chọn `IFACE` từ kết quả `--interfaces`:
+Run only when permitted to emit a multicast datagram on the interface in the test environment. Pick `IFACE` from `--interfaces` output:
 
 ```bash
 java MulticastNetworkTest --probe-local "eth0"
 ```
 
-Ví dụ khi thành công, output chính có dạng:
+When successful, output looks like:
 
 ```text
 probe.sentBytes=15
@@ -597,307 +597,307 @@ probe.receivedMatching=true
 probe.result=PASS_LOCAL_ONLY
 ```
 
-Đây chỉ là **minh họa dạng output**, không phải kết quả đã được kiểm chứng trên mọi NIC/OS. Độ dài token trong chương trình là 7 byte `MCTEST:` cộng 8 ký tự token random, vì vậy `sentBytes=15` trong mode này.
+This is only an **illustration of output format**, not a result verified on every NIC/OS. The token length in the program is 7 bytes `MCTEST:` plus 8 random token characters, so `sentBytes=15` in this mode.
 
-Nếu không nhận được packet trong 4 giây, chương trình ném lỗi `Local multicast delivery not observed`. Điều đó nói rằng **trong cấu hình thử này** không quan sát được local multicast loopback, không đủ bằng chứng để kết luận card mạng “không hỗ trợ multicast” ở mọi trường hợp.
+If no packet arrives within 4 seconds, the program throws `Local multicast delivery not observed`. That states that **under this test configuration**, local multicast loopback was not observed—insufficient evidence to conclude the NIC "never supports multicast."
 
-### 8.4. Kiểm thử multicast giữa hai host
+### 8.4. Testing Multicast Between Two Hosts
 
-Chuẩn bị **hai máy trên mạng được phép thử**, tên interface có thể khác nhau. Đảm bảo receiver lắng nghe đúng group `239.255.42.99`, UDP port cùng nhau, và không có dịch vụ khác sử dụng port. Ví dụ chọn port `49876` và token `test2026`:
+Prepare **two machines on an authorized test network**; their interface names may differ. Ensure the receiver listens on the matching group `239.255.42.99` and same UDP port, and that no other service uses the port. For example, pick port `49876` and token `test2026`:
 
-Trên **máy nhận A** (chạy trước):
+On **receiving host A** (run first):
 
 ```bash
 java MulticastNetworkTest --receive "eth0" 49876 test2026
 ```
 
-Chờ thấy:
+Wait until you see:
 
 ```text
 receiver.joined=true
 receiver.ready=true
 ```
 
-Sau đó chạy **ngay** trên máy gửi B trước deadline 12 giây:
+Then run **immediately** on sending host B before the 12-second deadline:
 
 ```bash
 java MulticastNetworkTest --send "eth0" 49876 test2026
 ```
 
-Sender có thể in:
+The sender may print:
 
 ```text
 sender.sentBytes=15
 sender.deliveryUnconfirmed=true
 ```
 
-Đây là **output minh họa** cho token `MCTEST:test2026`. `deliveryUnconfirmed=true` cố ý nhắc rằng **send thành công không chứng minh delivery**.
+This is **illustrative output** for token `MCTEST:test2026`. `deliveryUnconfirmed=true` intentionally reminds you that **a successful send does not prove delivery**.
 
-Nếu thực sự có multicast delivery giữa hai host trong thời hạn chờ, receiver báo:
+If multicast delivery actually occurs between the two hosts within the deadline, the receiver prints:
 
 ```text
 receiver.receivedMatching=true
 receiver.result=PASS
 ```
 
-Đây là **output kỳ vọng nếu mạng đủ điều kiện**, không phải stdout mặc định đã chạy thử trong môi trường này. Nếu timeout, receiver in `receiver.receivedMatching=false` rồi báo lỗi. Không che giấu timeout hoặc biến nó thành PASS.
+This is **expected output if network conditions allow**, not default stdout verified in this environment. On timeout, the receiver prints `receiver.receivedMatching=false` and throws an error. Never hide a timeout or turn it into PASS.
 
-Với Windows hoặc macOS, thay `eth0` bằng đúng **tên interface Java trả từ `--interfaces`**, đặt trong dấu nháy nếu tên chứa khoảng trắng.
+On Windows or macOS, replace `eth0` with the exact **interface name Java returns from `--interfaces`**, quoted if it contains spaces.
 
-### 8.5. Tại sao receiver phải chạy trước sender?
+### 8.5. Why Must the Receiver Start Before the Sender?
 
-UDP multicast không lưu gói để một thành viên join sau được nhận lại. Nếu sender phát trước khi receiver join, receiver có thể bỏ lỡ gói. Bài kiểm thử chỉ chờ tối đa 12 giây; hãy mở receiver trước, quan sát `ready=true` rồi phát ngay từ sender.
+UDP multicast does not buffer packets for a later-joining member to receive retroactively. If the sender transmits before the receiver joins, the receiver may miss the packet. The test waits at most 12 seconds; start the receiver first, observe `ready=true`, and then send immediately from the sender.
 
-### 8.6. Khi nào `--receive` PASS vẫn chưa đủ?
+### 8.6. When Is a `--receive` PASS Still Not Enough?
 
-Một lần nhận đúng datagram chỉ xác nhận **một đường đi tại một thời điểm**. Muốn vận hành dịch vụ multicast dài hạn, cần kiểm thử lặp:
-- Loss rate và jitter trong điều kiện tải hợp lý.
-- Đổi Wi-Fi/Ethernet hoặc mất/khôi phục NIC.
-- Router reboot và IGMP membership refresh.
-- Nhiều receivers, nhiều nguồn và source filtering.
-- Khác VLAN/subnet nếu có thiết kế multicast routing.
-- IPv6 multicast riêng nếu triển khai thực sự dùng IPv6.
-- Các chính sách firewall và mạng cloud/container.
+Receiving one valid datagram only confirms **one path at one moment in time**. To operate a long-lived multicast service, repeat tests for:
+- Loss rate and jitter under realistic load.
+- Wi-Fi/Ethernet switching or NIC loss/recovery.
+- Router reboots and IGMP membership refreshes.
+- Multiple receivers, multiple sources, and source filtering.
+- Different VLANs/subnets if multicast routing is designed.
+- Separate IPv6 multicast tests if deployment actually uses IPv6.
+- Firewall policies and cloud/container networking.
 
-Không tăng tốc bắn traffic lên mạng production để “thử cho chắc”; phải dùng lab hoặc kế hoạch thử nghiệm được cấp phép.
+Do not blast traffic onto a production network to "be sure"; use a lab or an authorized test plan.
 
-## 9. Diễn giải kết quả theo từng tầng
+## 9. Interpreting Results Layer by Layer
 
-| Kết quả quan sát | Được phép kết luận | Không được phép kết luận |
+| Observed Result | Permitted Conclusion | Prohibited Conclusion |
 | --- | --- | --- |
-| `supportsMulticast=true` | OS báo NIC có capability multicast | Group packet đến nơi |
-| `--self-test` PASS | UDP loopback unicast trên host hoạt động | Network hỗ trợ multicast |
-| `join` trả `MembershipKey` | Membership request được provider chấp nhận | Có packet từ sender |
-| `send` trả đúng số bytes | Sender đã chấp nhận datagram local | Remote receiver nhận |
-| `--probe-local` PASS | Multicast local delivery qua cấu hình test | Cross-host multicast hoạt động |
-| Receiver host B nhận đúng token | Một chiều multicast A→B thành công trong lần thử | Không có packet loss dài hạn |
-| Test cùng VLAN PASS, khác VLAN FAIL | Có thể có vấn đề multicast routing/scope | Chắc chắn do code Java sai |
-| Timeout khi chờ | Không thấy đúng token trong deadline | “Thiết bị hoàn toàn không hỗ trợ multicast” |
-| `MembershipKey.isValid=true` | Membership key còn valid tại JVM/channel | Switch/router thực sự forwarding |
-| Join source-specific fail | Platform/config chưa hỗ trợ kiểu membership đó | Mọi multicast đều không hoạt động |
+| `supportsMulticast=true` | OS reports the NIC has multicast capability | Group packets reach their destination |
+| `--self-test` PASS | Local UDP loopback unicast on the host works | Network supports multicast |
+| `join` returns `MembershipKey` | Membership request accepted by provider | Packets arrive from sender |
+| `send` returns right byte count | Sender accepted datagram locally | Remote receiver received it |
+| `--probe-local` PASS | Local multicast delivery works under test config | Cross-host multicast works |
+| Receiver on host B receives matching token | One-way multicast A→B succeeded in this trial | Zero long-term packet loss |
+| Same-VLAN PASS, cross-VLAN FAIL | Possible multicast routing/scope issue | Definitely a Java code bug |
+| Timeout while waiting | Matching token not seen within deadline | "Device completely lacks multicast support" |
+| `MembershipKey.isValid=true` | Membership key still valid on JVM/channel | Switches/routers are actually forwarding |
+| Source-specific join fails | Platform/config lacks support for that membership mode | All multicast is broken |
 
-**Nguyên tắc:** luận điểm phải có bằng chứng tương ứng. Không đánh giá network capability bằng một `println(true)` duy nhất.
+**Principle:** claims must have corresponding evidence. Never assess network capability from a single `println(true)`.
 
-## 10. Bảo mật và an toàn khi kiểm thử
+## 10. Security and Safety During Testing
 
-### 10.1. Chỉ gửi multicast có chủ đích
+### 10.1. Send Multicast Only Deliberately
 
-Chương trình mặc định `--self-test` không phát multicast ra NIC. Hai mode `--probe-local` và `--send` **có** gửi một datagram tới group được cấu hình. Chỉ dùng chúng trên mạng được phép; TTL=1 làm giới hạn số hop, không đồng nghĩa “không ra ngoài máy”.
+The default `--self-test` mode does not emit multicast onto any NIC. `--probe-local` and `--send` **do** transmit a datagram to the configured group. Use them only on authorized networks; `TTL=1` limits hop count, which does not mean "never leaves the machine."
 
-Group `239.255.42.99` không phải group bí mật hay được cấp riêng cho ứng dụng; lựa chọn nhóm sản xuất cần theo điều phối địa chỉ của tổ chức.
+Group `239.255.42.99` is neither secret nor exclusively reserved; production group selection must follow organizational address coordination.
 
-### 10.2. Không tin payload từ network
+### 10.2. Do Not Trust Payloads from the Network
 
-Một UDP datagram có thể đến từ nguồn không tin cậy. Chương trình kiểm thử:
-- Dùng token ASCII đã biết hoặc token ngẫu nhiên.
-- So khớp **toàn bộ payload** bằng `String.equals`.
-- Giới hạn receive buffer 1024 byte.
-- Có deadline không block vô hạn.
-- Đóng network resources khi kết thúc.
+A UDP datagram may originate from an untrusted source. The test program:
+- Uses a known ASCII token or random token.
+- Matches the **entire payload** via `String.equals`.
+- Caps the receive buffer at 1024 bytes.
+- Uses a deadline so it does not block forever.
+- Closes network resources on exit.
 
-Trong sản phẩm, token chỉ dùng để **phân biệt gói thử**, không thay thế authentication hay encryption. Nếu dữ liệu nhạy cảm, phải dùng cơ chế bảo mật phù hợp với threat model; IP multicast không tự cung cấp bảo mật nội dung.
+In production, a token only **distinguishes test packets**; it does not replace authentication or encryption. For sensitive data, use mechanisms appropriate to your threat model; IP multicast does not provide content security by itself.
 
-### 10.3. Không tự động “sửa” firewall hay route
+### 10.3. Do Not Automatically "Fix" Firewalls or Routes
 
-Nếu test FAIL, nên báo nguyên nhân nghi ngờ và hướng kiểm tra. Không tự thay đổi firewall rules, route tables, NIC settings hay nâng quyền hệ thống nếu chưa được người vận hành cho phép.
+If a test FAILS, report the suspected cause and diagnostic steps. Never modify firewall rules, routing tables, NIC settings, or elevate system privileges without operator authorization.
 
-### 10.4. Giới hạn thời gian và tài nguyên
+### 10.4. Time and Resource Limits
 
-- `--probe-local` chờ tối đa 4 giây.
-- `--receive` chờ tối đa 12 giây.
-- `--self-test` đợi UDP loopback tối đa 2 giây.
-- `--send` chỉ gửi một datagram nhỏ.
+- `--probe-local` waits at most 4 seconds.
+- `--receive` waits at most 12 seconds.
+- `--self-test` waits at most 2 seconds for UDP loopback.
+- `--send` sends only a single small datagram.
 
-Các mốc trên phù hợp bài demo nhỏ, không phải cấu hình bắt buộc cho production. `Selector` và `ByteBuffer` giúp tránh vòng chờ vô hạn; `try-with-resources` và `MembershipKey.drop` tránh giữ membership sau test.
+These limits suit a small demo, not mandatory production defaults. `Selector` and `ByteBuffer` prevent infinite wait loops; `try-with-resources` and `MembershipKey.drop` avoid leaving active memberships after tests.
 
-## 11. Quy trình chẩn đoán khi multicast không tới
+## 11. Diagnostic Workflow When Multicast Does Not Arrive
 
-Để khoanh vùng nguyên nhân, dùng thứ tự:
+To isolate the cause, follow this order:
 
-1. **Kiểm tra family**: địa chỉ group `Inet4Address` thì mở `DatagramChannel.open(INET)`; group IPv6 thì `INET6`. Không dựa vào `DatagramChannel.open()` mặc định vì family không được đặc tả.
-2. **Kiểm tra NIC**: `isUp`, `supportsMulticast`, IPv4/IPv6, route tới sender/receiver, VLAN.
-3. **Kiểm tra socket configuration**: `SO_REUSEADDR` trước bind, receiver bind wildcard, same port/group, proper `join` và `MembershipKey` valid.
-4. **Kiểm tra outgoing interface**: `IP_MULTICAST_IF` là NIC thật dùng để phát. Không chọn nhầm VPN/loopback.
-5. **Kiểm tra phạm vi**: `IP_MULTICAST_TTL=1` không đi qua nhiều router; nếu cần cross-subnet, phải có multicast-routing được thiết kế và cho phép. Không chỉ tăng TTL để bỏ qua policy.
-6. **Kiểm tra firewall**: host firewall/endpoint security cho phép UDP port/group cần thiết; có thể khác nhau giữa ingress/egress.
-7. **Kiểm tra switch**: IGMP snooping và querier cho IPv4 multicast. Nếu thiếu querier hoặc membership reports không được xử lý, switch có thể không chuyển group traffic tới port mong muốn.
-8. **Kiểm tra router**: multicast routing (ví dụ PIM khi được vận hành) khác với unicast routing, NAT/VPN/cloud không nhất thiết hỗ trợ group.
-9. **Kiểm tra payload**: token đúng, byte encoding, port đúng, buffer đủ; gói đã tới nhưng parse sai khác với gói không tới.
-10. **Quan sát tại hai đầu**: receiver log readiness/membership và received count; sender log send count. Nếu có quyền, dùng network capture được tổ chức cho phép để xem IGMP/UDP, chú ý bảo mật dữ liệu.
-11. **So sánh tầng**: nếu unicast PASS, join PASS, local multicast PASS nhưng cross-host FAIL, ưu tiên điều tra network path chứ không đổ lỗi ngay cho `ByteBuffer`.
-12. **Đánh giá kết luận**: một lần fail không nhất thiết là không hỗ trợ; thử lại có kiểm soát sau khi cấu hình được xác minh.
+1. **Check family**: for an `Inet4Address` group open `DatagramChannel.open(INET)`; for IPv6 use `INET6`. Do not rely on default `DatagramChannel.open()` because its family is unspecified.
+2. **Check NIC**: `isUp`, `supportsMulticast`, IPv4/IPv6, route between sender/receiver, VLAN.
+3. **Check socket configuration**: `SO_REUSEADDR` before bind, wildcard bind on receiver, matching port/group, proper `join`, and valid `MembershipKey`.
+4. **Check outgoing interface**: `IP_MULTICAST_IF` is the real NIC used for sending. Do not accidentally pick VPN/loopback.
+5. **Check scope**: `IP_MULTICAST_TTL=1` does not cross multiple routers; cross-subnet delivery requires designed and permitted multicast routing. Do not merely raise TTL to bypass policy.
+6. **Check firewall**: host firewall/endpoint security allows the required UDP port/group; ingress and egress rules may differ.
+7. **Check switch**: IGMP snooping and querier for IPv4 multicast. Without a querier or if membership reports are mishandled, switches may not forward group traffic to the right port.
+8. **Check router**: multicast routing (e.g., PIM when operated) differs from unicast routing; NAT/VPN/cloud may not support groups.
+9. **Check payload**: matching token, byte encoding, matching port, adequate buffer; packets arriving and failing parsing differ from packets never arriving.
+10. **Observe both ends**: receiver logs readiness/membership and received count; sender logs send count. If authorized, use approved network captures to inspect IGMP/UDP while safeguarding data privacy.
+11. **Compare layers**: if unicast PASSES, `join` PASSES, local multicast PASSES, yet cross-host FAILS, investigate the network path first rather than blaming `ByteBuffer`.
+12. **Assess conclusions**: one failure does not automatically mean unsupported; retry cleanly after verifying configuration.
 
-### 11.1. IGMP và MLD
+### 11.1. IGMP and MLD
 
-Đối với IPv4 multicast, hệ thống thường dùng IGMP để thể hiện membership tới mạng; với IPv6 multicast, cơ chế tương ứng là MLD. Java `join` yêu cầu hệ thống tham gia nhóm nhưng không tự cấu hình switch/router/querier trên hạ tầng.
+For IPv4 multicast, systems typically use IGMP to signal membership to the network; for IPv6 multicast, MLD. Java's `join` asks the system to join the group, but does not configure switches/routers/queriers in the infrastructure.
 
-Một số mạng triển khai IGMP snooping để chuyển multicast hiệu quả. Khi các thiết bị bị cấu hình sai, gói có thể bị drop, flood hoặc không tới đúng port. Không dùng `supportsMulticast()` như bằng chứng switch snooping đã đúng.
+Many networks deploy IGMP snooping to forward multicast efficiently. When devices are misconfigured, packets may be dropped, flooded, or fail to reach the right port. Never use `supportsMulticast()` as proof that switch snooping is configured properly.
 
-### 11.2. Wi-Fi, VPN, VM, cloud và containers
+### 11.2. Wi-Fi, VPN, VM, Cloud, and Containers
 
-- Access point có thể hạn chế multicast/broadcast, tối ưu power-save hoặc chuyển thành unicast theo thiết kế.
-- VPN có thể chỉ forward unicast.
-- VM virtual NIC và NAT networking có thể có flag hỗ trợ nhưng path multicast bị giới hạn.
-- Container bridge và overlay network có thể không truyền multicast group theo cách mạng vật lý đang truyền.
-- Cloud VPC thường có giới hạn về multicast tùy nhà cung cấp và sản phẩm; cần kiểm tra tài liệu môi trường đang dùng.
-- Nhiều NIC cùng up không đồng nghĩa outbound multicast đi ra NIC bạn mong muốn; đặt `IP_MULTICAST_IF`.
+- Access points may restrict multicast/broadcast, optimize for power saving, or convert to unicast by design.
+- VPNs may forward only unicast.
+- VM virtual NICs and NAT networking may report capability flags while restricting multicast paths.
+- Container bridges and overlay networks may not carry multicast groups the way physical networks do.
+- Cloud VPCs often restrict multicast depending on vendor and product; check your environment's docs.
+- Multiple interfaces being up does not mean outbound multicast exits via the NIC you expect; set `IP_MULTICAST_IF`.
 
-**Đừng khẳng định tất cả công nghệ trên luôn chặn multicast.** Đây là các lớp cần kiểm tra, phụ thuộc kiến trúc cụ thể.
+**Do not assert that all of these technologies always block multicast.** They are layers to inspect depending on the specific architecture.
 
-## 12. Kiểm thử âm tính và ma trận QA
+## 12. Negative Testing and QA Matrix
 
-### 12.1. Unit tests không dùng mạng
+### 12.1. Network-Free Unit Tests
 
-Một số trường hợp có thể kiểm thử độc lập hệ điều hành:
-- Địa chỉ `239.255.42.99` được phân loại IPv4 multicast.
-- `127.0.0.1` không phải multicast.
-- `checkedPort("0")` bị từ chối theo policy CLI (mode two-host chỉ nhận 1024–65535).
-- `checkedPort("49876")` được chấp nhận.
-- `checkedToken("test2026")` trả `MCTEST:test2026`.
-- Token có dấu cách/ký tự điều khiển bị từ chối.
-- Chọn đúng `INET` cho group IPv4.
-- Bài học không gửi multicast tự động khi chưa chọn mode chủ động.
+Several cases can be tested independently of the OS:
+- Address `239.255.42.99` is classified as IPv4 multicast.
+- `127.0.0.1` is not multicast.
+- `checkedPort("0")` is rejected per CLI policy (two-host mode accepts only `1024–65535`).
+- `checkedPort("49876")` is accepted.
+- `checkedToken("test2026")` returns `MCTEST:test2026`.
+- Tokens with spaces/control characters are rejected.
+- `INET` is chosen for IPv4 groups.
+- Lesson does not send multicast automatically without an explicit mode selected.
 
-Các unit tests này **không cần** giả định LAN có hỗ trợ multicast.
+These unit tests **need not** assume the LAN supports multicast.
 
-### 12.2. Integration tests theo tầng
+### 12.2. Layered Integration Tests
 
-| Test | Điều kiện | Điều cần assert |
+| Test | Condition | What to Assert |
 | --- | --- | --- |
-| UDP loopback unicast | Host cho phép UDP loopback | Nhận đúng `PING` |
-| Interface enumeration | Java có quyền đọc interfaces | In đúng các flags hiện có, không hard-code tên |
-| Join thử trên NIC | NIC up, IPv4, multicastFlag | Membership được chấp nhận hoặc lỗi rõ |
-| Local multicast | NIC có loopback multicast theo OS | Nhận đúng token hoặc timeout rõ |
-| Hai hosts cùng subnet | NIC/UDP/firewall/group đúng | Receiver nhận đúng token |
-| Khác subnet/VLAN | Router multicast được cấu hình | Receiver nhận đúng token nếu route cho phép |
-| Port đang được dùng | Đối tượng cạnh tranh port | Đo đúng failure, không overwrite |
-| Group không hợp lệ | `InetAddress` unicast | Fail trước `join` |
-| Interface không tồn tại | `--probe-local` với tên sai | `IllegalArgumentException` rõ |
-| Interface chỉ có IPv6 | Demo IPv4 | Reject theo policy, không chọn family sai |
-| Receiver chạy quá muộn | Sender phát trước membership | Timeout có thể xảy ra, không báo PASS |
-| Không có sender | Receiver chờ quá deadline | In `receivedMatching=false` và fail |
-| Tác vụ bị interrupt/close | Channel/Selector dừng | Resource được cleanup |
-| Nhiều packet lạ | Traffic chung group | Chỉ token đúng mới được chấp nhận |
+| UDP loopback unicast | Host permits UDP loopback | Exact `PING` received |
+| Interface enumeration | Java has permission to read interfaces | Prints existing flags accurately without hardcoding names |
+| Test join on NIC | NIC up, IPv4, `multicastFlag` | Membership accepted or clear error |
+| Local multicast | NIC supports loopback multicast per OS | Matching token received or clear timeout |
+| Two hosts on same subnet | NIC/UDP/firewall/group match | Receiver gets matching token |
+| Cross-subnet/VLAN | Multicast router configured | Receiver gets matching token if route allows |
+| Port already in use | Port contention | Failure reported accurately without overwriting |
+| Invalid group | Unicast `InetAddress` | Fails before `join` |
+| Nonexistent interface | `--probe-local` with invalid name | Clear `IllegalArgumentException` |
+| IPv6-only interface | IPv4 demo | Rejected per policy; does not pick wrong family |
+| Receiver starts too late | Sender transmits before membership | Timeout may happen; do not report PASS |
+| No sender | Receiver waits past deadline | Prints `receivedMatching=false` and fails |
+| Interrupted/closed task | Channel/Selector stops | Resources cleaned up |
+| Unrelated traffic | Shared group traffic | Only exact matching token accepted |
 
-### 12.3. Không có stdout cố định cho live network
+### 12.3. No Fixed Stdout for Live Networks
 
-Tránh đưa ra lời khẳng định như “trên mọi máy `--interfaces` sẽ có `eth0 true true`”. Interface names, IPs, trạng thái route, firewall và tốc độ mạng thay đổi. Chỉ stdout `--self-test` đã được chạy xác minh ở môi trường kiểm thử. Các dòng `--probe-local`/`--receive` là **kỳ vọng có điều kiện** khi đường multicast thực sự hoạt động.
+Avoid claiming "on every machine `--interfaces` will output `eth0 true true`." Interface names, IPs, route state, firewalls, and network speeds vary. Only `--self-test` stdout was verified in the test environment. `--probe-local`/`--receive` lines are **conditional expectations** when a multicast path actually works.
 
-### 12.4. CI và test automation
+### 12.4. CI and Test Automation
 
-Trong CI thông thường, không nên bắt mọi build phải chạy multicast giữa hai máy thật vì cloud runner có thể không có multicast routing. Có thể tách:
+In standard CI, do not require every build to run two-host multicast because cloud runners may lack multicast routing. Separate into:
 
-- **Unit tests:** xác minh address/family/port/token validation; không network.
-- **Local unicast smoke test:** chỉ khi runner cho phép UDP loopback.
-- **Multicast integration test:** chỉ trên runner/lab có NIC và mạng được xác nhận hỗ trợ; cấu hình rõ group, port và interface.
-- **Pre-deployment test:** kiểm tra trực tiếp topology production-like được phép và lưu evidence nhận ở hai phía.
+- **Unit tests:** verify address/family/port/token validation; no network.
+- **Local unicast smoke test:** only when the runner permits UDP loopback.
+- **Multicast integration test:** only on runners/labs with verified NIC and network support; configure group, port, and interface explicitly.
+- **Pre-deployment test:** test directly on an authorized production-like topology and preserve two-sided reception evidence.
 
-Không cho test thất bại âm thầm chỉ vì cấu hình thiếu; dùng trạng thái **SKIPPED_UNSUPPORTED_ENVIRONMENT** hoặc thông báo khả năng không đủ, khác với test **FAILED_DELIVERY** đã chạy trên môi trường phù hợp. Trong code CLI demo, thiếu interface/timeout sẽ ném lỗi rõ; hệ CI cần tự phân loại log đó.
+Do not let tests fail silently due to missing configuration; distinguish **SKIPPED_UNSUPPORTED_ENVIRONMENT** or insufficient-capability notices from **FAILED_DELIVERY** on a qualifying environment. In the demo CLI code, missing interfaces/timeouts throw clear errors; CI pipelines should classify those logs appropriately.
 
-## 13. Vấn đề thường bị hiểu nhầm
+## 13. Commonly Misunderstood Issues
 
-| Nhận định sai | Thực tế đúng |
+| Misconception | Actual Reality |
 | --- | --- |
-| “`supportsMulticast()==true` là mạng đang chạy multicast tốt” | Đó chỉ là cờ capability theo OS |
-| “Gửi UDP thành công tức bên kia đã nhận” | `DatagramChannel.send` chỉ xác nhận phía gửi |
-| “UDP loopback unicast PASS chứng minh multicast” | Unicast không kiểm tra `join`/IGMP |
-| “Local multicast PASS đủ để production” | Chưa kiểm tra switch/router/firewall giữa hosts |
-| “Không có packet trong 4 giây thì NIC chắc chắn không hỗ trợ” | Có nhiều nguyên nhân: sender, route, loopback, deadline |
-| “Một kênh IPv6 tự nhận IPv4 group” | Cross-family multicast không portable |
-| “`IP_MULTICAST_IF` chọn family socket” | Nó chọn interface gửi multicast, family chọn khi mở kênh |
-| “`SO_REUSEADDR` bật multicast” | Chỉ liên quan address/port reuse |
-| “`join` giống `connect` TCP” | Membership không cung cấp reliable connection |
-| “TTL=1 nghĩa gói không rời host” | TTL=1 có thể tới cùng subnet; không phải host-only |
-| “Token là xác thực bảo mật” | Token chỉ phân biệt gói thử, có thể bị bắt chước |
-| “Receiver bound một IP cụ thể luôn nhận group” | Java MulticastChannel khuyến nghị wildcard bind |
-| “Một lần `receive` lấy được bao nhiêu byte tùy ý” | Datagram có ranh giới và có thể bị truncate nếu buffer nhỏ |
-| “Đóng channel không cần drop MembershipKey” | Đóng channel sẽ vô hiệu membership, nhưng `drop` làm ý định vòng đời rõ |
-| “Có `isUp=true` thì firewall chắc chắn cho UDP qua” | Host/network policy vẫn có thể chặn |
+| "`supportsMulticast()==true` means the network runs multicast fine" | It is only an OS-reported capability flag |
+| "Successful UDP send means the other side received it" | `DatagramChannel.send` only confirms the sending side |
+| "UDP loopback unicast PASS proves multicast" | Unicast does not test `join`/IGMP |
+| "Local multicast PASS is enough for production" | Does not test switches/routers/firewalls between hosts |
+| "No packet in 4 seconds means the NIC definitely lacks support" | Many causes: sender, route, loopback, deadline |
+| "An IPv6 channel automatically receives IPv4 groups" | Cross-family multicast is not portable |
+| "`IP_MULTICAST_IF` selects the socket family" | It selects the outgoing multicast interface; family is chosen at open |
+| "`SO_REUSEADDR` enables multicast" | Only relates to address/port reuse |
+| "`join` is like TCP `connect`" | Membership does not provide a reliable connection |
+| "`TTL=1` means packets never leave the host" | `TTL=1` can reach the same subnet; it is not host-only |
+| "The token is security authentication" | Token only distinguishes test packets and can be mimicked |
+| "A receiver bound to a specific IP always receives the group" | Java `MulticastChannel` recommends wildcard bind |
+| "One `receive` reads any number of bytes arbitrarily" | Datagrams have boundaries and truncate if the buffer is too small |
+| "Closing the channel makes `MembershipKey` drop unnecessary" | Closing invalidates membership, though `drop` makes lifecycle intent explicit |
+| "`isUp=true` means the firewall definitely allows UDP" | Host/network policies can still block traffic |
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-**Câu 1.** `NetworkInterface.supportsMulticast()` kiểm tra điều gì?  
-**Đáp án:** Khả năng multicast do OS báo về interface. Không chứng minh packet delivery.
+**Q1.** What does `NetworkInterface.supportsMulticast()` check?  
+**Answer:** OS-reported multicast capability on the interface. It does not prove packet delivery.
 
-**Câu 2.** Tại sao phải có `--self-test` trước khi thử multicast?  
-**Đáp án:** Để loại bỏ lỗi cơ bản của UDP loopback/`DatagramChannel`/`Selector` mà không gửi multicast ra mạng.
+**Q2.** Why have `--self-test` before testing multicast?  
+**Answer:** To rule out basic UDP loopback/`DatagramChannel`/`Selector` failures without sending multicast onto the network.
 
-**Câu 3.** `--self-test` PASS có đủ kết luận mạng hỗ trợ multicast không?  
-**Đáp án:** Không. Mode đó chỉ gửi unicast trên `127.0.0.1`.
+**Q3.** Is `--self-test` PASS enough to conclude the network supports multicast?  
+**Answer:** No. That mode only sends unicast on `127.0.0.1`.
 
-**Câu 4.** Cần gì để join IPv4 multicast group?  
-**Đáp án:** Một `DatagramChannel` họ `INET`, địa chỉ group `Inet4Address` hợp lệ, `NetworkInterface` thích hợp và `join(group, ni)`.
+**Q4.** What is needed to join an IPv4 multicast group?  
+**Answer:** A `DatagramChannel` of family `INET`, a valid `Inet4Address` group, a suitable `NetworkInterface`, and `join(group, ni)`.
 
-**Câu 5.** Vì sao bind wildcard khi nhận multicast?  
-**Đáp án:** Việc nhận multicast với socket bind tới một IP cụ thể là phụ thuộc implementation; wildcard được khuyến nghị.
+**Q5.** Why bind wildcard when receiving multicast?  
+**Answer:** Multicast reception on a socket bound to a specific IP is implementation-dependent; wildcard is recommended.
 
-**Câu 6.** `IP_MULTICAST_IF` làm gì?  
-**Đáp án:** Chọn interface cho multicast outgoing datagrams, không thay đổi family socket.
+**Q6.** What does `IP_MULTICAST_IF` do?  
+**Answer:** Selects the interface for outgoing multicast datagrams; it does not change the socket's family.
 
-**Câu 7.** `IP_MULTICAST_LOOP=true` có đảm bảo trên mọi OS sẽ nhận gói gửi bởi chính host không?  
-**Đáp án:** Không. Semantics loopback option phụ thuộc hệ thống và chính sách mạng.
+**Q7.** Does `IP_MULTICAST_LOOP=true` guarantee on every OS that a host receives its own sent packets?  
+**Answer:** No. Loopback option semantics depend on the system and network policy.
 
-**Câu 8.** Tại sao phải đợi receiver báo `ready=true` rồi mới chạy sender?  
-**Đáp án:** UDP không replay datagrams đã phát trước khi receiver tham gia group.
+**Q8.** Why wait for the receiver to report `ready=true` before running the sender?  
+**Answer:** UDP does not replay datagrams sent before the receiver joined the group.
 
-**Câu 9.** Tại sao `send` in `deliveryUnconfirmed=true`?  
-**Đáp án:** Vì trả số byte gửi không phải acknowledgement từ receiver.
+**Q9.** Why does `send` print `deliveryUnconfirmed=true`?  
+**Answer:** Because returning the number of sent bytes is not an acknowledgment from the receiver.
 
-**Câu 10.** Cần gì để kết luận có delivery giữa hai hosts?  
-**Đáp án:** Receiver trên host khác nhận đúng payload/token trong cùng group/port, với NIC và tuyến mạng được xác minh.
+**Q10.** What is required to conclude delivery works between two hosts?  
+**Answer:** A receiver on another host receives the matching payload/token on the same group/port, with verified NIC and network path.
 
-**Câu 11.** Nếu local multicast PASS nhưng cross-host FAIL, nên kiểm tra gì trước?  
-**Đáp án:** Interface, firewall, IGMP snooping, VLAN/router multicast, TTL và container/VPN path.
+**Q11.** If local multicast PASSES but cross-host FAILS, what should be checked first?  
+**Answer:** Interface, firewall, IGMP snooping, VLAN/router multicast, TTL, and container/VPN path.
 
-**Câu 12.** Vì sao không coi `MembershipKey.isValid()` là bằng chứng packet đến?  
-**Đáp án:** Nó phản ánh trạng thái membership ở channel, không chứng minh một gói đã đi qua toàn bộ network path.
+**Q12.** Why not treat `MembershipKey.isValid()` as proof packets arrive?  
+**Answer:** It reflects membership state on the channel, not that a packet traversed the entire network path.
 
-**Câu 13.** Chương trình mẫu có hỗ trợ thực thi IPv6 multicast không?  
-**Đáp án:** Code thử thực tế chọn IPv4/`INET` để dễ kiểm soát; IPv6 cần triển khai một phép thử riêng với `INET6`, `Inet6Address`, NIC/scope và MLD phù hợp.
+**Q13.** Does the sample program support executing IPv6 multicast?  
+**Answer:** The runnable test code selects IPv4/`INET` for ease of control; IPv6 requires a separate test with `INET6`, `Inet6Address`, matching NIC/scope, and MLD.
 
-**Câu 14.** Vì sao không dùng nhóm/port của hệ thống production để học?  
-**Đáp án:** Có thể gây trùng traffic, ảnh hưởng dịch vụ hoặc phát gói ngoài phạm vi được phép.
+**Q14.** Why not use production groups/ports while learning?  
+**Answer:** It can collide with traffic, disrupt services, or transmit packets outside authorized scope.
 
-**Câu 15.** Nếu receiver timeout, test ghi PASS hay FAIL?  
-**Đáp án:** Không có bằng chứng delivery, nên phải báo timeout/failure cho cấu hình đã thử, không thể báo PASS.
+**Q15.** If the receiver times out, does the test record PASS or FAIL?  
+**Answer:** There is no evidence of delivery, so it must report timeout/failure for the tested configuration, never PASS.
 
-## 15. Checklist triển khai trước khi kết luận network multicast hoạt động
+## 15. Pre-Conclusion Deployment Checklist
 
-- [ ] Group IPv4/IPv6 thuộc dải multicast phù hợp và được phép dùng.
-- [ ] Kênh mở bằng `StandardProtocolFamily.INET` hoặc `INET6` tương ứng.
-- [ ] Network interface thực sự tồn tại, up và có địa chỉ cùng family.
-- [ ] `supportsMulticast` được đọc nhưng không bị lạm dụng thành kết luận.
-- [ ] Chọn interface chính xác thay vì interface đầu tiên.
-- [ ] Receiver dùng `SO_REUSEADDR` trước wildcard bind nếu cần.
-- [ ] Đã gọi `join(group, ni)` và quản lý `MembershipKey`.
-- [ ] Sender dùng `IP_MULTICAST_IF` đúng interface và scope.
-- [ ] `IP_MULTICAST_TTL` không vượt phạm vi kiểm thử được phép.
-- [ ] Test local unicast và multicast riêng biệt.
-- [ ] Mặc định không phát multicast ngoài khi chưa chỉ định.
-- [ ] Dùng token duy nhất, verify payload exact, deadline, giới hạn buffer.
-- [ ] Ghi nhận sender result **và** receiver result.
-- [ ] Test hai hosts nếu muốn kiểm chứng đường truyền hai máy.
-- [ ] Với khác VLAN/subnet, xác minh router multicast, IGMP/MLD, TTL.
-- [ ] Xác minh firewall, Wi-Fi, VPN, container, cloud policy tùy triển khai.
-- [ ] Không coi một packet test PASS chứng minh độ tin cậy lâu dài.
-- [ ] Có logging/metrics/tình huống timeout và yêu cầu bảo mật.
-- [ ] Tắt test, drop membership và close channels sau khi hoàn tất.
-- [ ] Phân loại unsupported environment khác với failed delivery.
-- [ ] Không thay đổi cấu hình mạng trái phép để làm cho test PASS.
+- [ ] IPv4/IPv6 group is in a suitable, authorized multicast range.
+- [ ] Channel opened with matching `StandardProtocolFamily.INET` or `INET6`.
+- [ ] Network interface actually exists, is up, and has an address in the same family.
+- [ ] `supportsMulticast` is checked without over-interpreting it as a final conclusion.
+- [ ] Exact interface chosen rather than the first interface.
+- [ ] Receiver sets `SO_REUSEADDR` before wildcard bind if needed.
+- [ ] `join(group, ni)` called and `MembershipKey` managed.
+- [ ] Sender sets `IP_MULTICAST_IF` to the matching interface and scope.
+- [ ] `IP_MULTICAST_TTL` does not exceed the permitted test scope.
+- [ ] Local unicast and multicast tested separately.
+- [ ] Does not emit external multicast by default unless requested.
+- [ ] Uses unique token, exact payload verification, deadline, and bounded buffer.
+- [ ] Records both sender result **and** receiver result.
+- [ ] Tests across two hosts if verifying a two-machine transmission path.
+- [ ] Across VLANs/subnets, verifies multicast routing, IGMP/MLD, and TTL.
+- [ ] Verifies firewall, Wi-Fi, VPN, container, and cloud policies per deployment.
+- [ ] Does not treat a single passing test packet as long-term reliability.
+- [ ] Includes logging/metrics/timeout handling and security requirements.
+- [ ] Shuts down tests, drops membership, and closes channels when done.
+- [ ] Classifies unsupported environments separately from failed delivery.
+- [ ] Does not make unauthorized network configuration changes just to make tests PASS.
 
-## 16. Kết luận và tài liệu chính thức còn hiệu lực
+## 16. Conclusion and Applicable Official Documentation
 
-“**Kiểm thử mạng có hỗ trợ multicast**” phải được hiểu thành **chuỗi kiểm tra tăng dần về bằng chứng**. Java `NetworkInterface.supportsMulticast()` chỉ hỗ trợ bước phát hiện capability. `DatagramChannel.open(INET/INET6)`, `join` và `MembershipKey` xác lập membership. `send` phát datagram. Chỉ khi một **receiver nhận đúng token từ sender** mới có bằng chứng delivery cho mạng, interface, group, port và thời điểm đã kiểm thử.
+"**Testing whether a network supports multicast**" must be understood as **a progressive chain of increasing evidence**. Java's `NetworkInterface.supportsMulticast()` only supports the capability-discovery step. `DatagramChannel.open(INET/INET6)`, `join`, and `MembershipKey` establish membership. `send` transmits the datagram. Only when a **receiver receives the matching token from the sender** is there delivery evidence for that network, interface, group, port, and point in time.
 
-Bài sử dụng Java NIO.2 còn áp dụng trong Java 17+, không dựa vào những phương thức socket đã lỗi thời. Với các phép thử mạng, cần nêu rõ môi trường: self-test nội bộ, local multicast hay kiểm thử giữa hai hosts, để không biến một PASS cục bộ thành tuyên bố quá mức.
+This lesson uses Java NIO.2 APIs still current in Java 17+, without relying on obsolete socket methods. For network tests, always state the scope explicitly—local self-test, local multicast, or two-host test—so a local PASS is never overstated as a broader claim.
 
-### Tài liệu Oracle Java SE 17
+### Oracle Java SE 17 Documentation
 
-- [`NetworkInterface`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/NetworkInterface.html): `getNetworkInterfaces`, `getByName`, `isUp`, `supportsMulticast`, địa chỉ giao diện.
-- [`MulticastChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MulticastChannel.html): `join`, wildcard bind, `SO_REUSEADDR`, source filtering, khả năng phụ thuộc hệ thống.
+- [`NetworkInterface`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/NetworkInterface.html): `getNetworkInterfaces`, `getByName`, `isUp`, `supportsMulticast`, interface addresses.
+- [`MulticastChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MulticastChannel.html): `join`, wildcard bind, `SO_REUSEADDR`, source filtering, system-dependent capabilities.
 - [`DatagramChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/DatagramChannel.html): open family, bind, send/receive, nonblocking channels.
 - [`StandardProtocolFamily`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET`, `INET6`, `UNIX`.
 - [`StandardSocketOptions`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/StandardSocketOptions.html): `SO_REUSEADDR`, `IP_MULTICAST_IF`, `IP_MULTICAST_LOOP`, `IP_MULTICAST_TTL`.
-- [`MembershipKey`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MembershipKey.html): membership validity và `drop`.
-- [`Selector`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/Selector.html): readiness-based nonblocking I/O và deadline.
-- [`InetAddress`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/InetAddress.html): địa chỉ IP và `isMulticastAddress`.
+- [`MembershipKey`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MembershipKey.html): membership validity and `drop`.
+- [`Selector`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/Selector.html): readiness-based nonblocking I/O and deadlines.
+- [`InetAddress`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/InetAddress.html): IP addresses and `isMulticastAddress`.

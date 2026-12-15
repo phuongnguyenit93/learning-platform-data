@@ -1,162 +1,162 @@
-# Reduction trong Java Streams: phép tổng hợp và yêu cầu associativity
+# Reduction in Java Streams: Aggregation Operations and the Associativity Requirement
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích reduction (phép tổng hợp) biến nhiều phần tử của Stream thành một kết quả như tổng, tích, giá trị lớn nhất hoặc thống kê.
-2. Phân biệt identity, accumulator và combiner trong các overload của Stream.reduce(...).
-3. Chứng minh vì sao phép kết hợp phải có tính **associative** để reduction có thể chia nhỏ và tính song song đúng.
-4. Nhận ra sai lầm khi dùng phép trừ, identity sai, trạng thái dùng chung, phép làm tròn hoặc cấu trúc mutable.
-5. Chọn reduce, collect hay các terminal operation chuyên biệt phù hợp với yêu cầu thực tế.
+1. Explain how reduction transforms multiple Stream elements into a single result such as a sum, product, maximum value, or summary statistics.
+2. Distinguish `identity`, `accumulator`, and `combiner` across the overloads of `Stream.reduce(...)`.
+3. Prove why the combining operation must be **associative** so that a reduction can be split and computed in parallel correctly.
+4. Recognize mistakes when using subtraction, a wrong identity, shared state, rounding operations, or mutable structures.
+5. Choose `reduce`, `collect`, or specialized terminal operations suited to real-world requirements.
 
-Bài tập trung vào API Stream được giới thiệu ở Java 8 và **vẫn là API hiện hành trong các phiên bản Java hiện đại**. Ví dụ độc lập sử dụng Java 17 trở lên; không dựa vào API đã lỗi thời.
+This lesson focuses on the Stream API introduced in Java 8, which **remains the current API in modern Java versions**. Standalone examples use Java 17 or later; they do not rely on deprecated APIs.
 
-## 1. Reduction là gì?
+## 1. What Is Reduction?
 
-Reduction (còn gọi là *fold*) là quá trình kết hợp các phần tử thành một kết quả tổng hợp:
+Reduction (also known as *fold*) is the process of combining elements into an aggregated result:
 
-- Danh sách số → tổng, tích, min, max.
-- Danh sách chuỗi → chuỗi được ghép.
-- Danh sách đối tượng → một thống kê bất biến, chẳng hạn số lượng và tổng giá trị.
+- A list of numbers → sum, product, min, max.
+- A list of strings → a concatenated string.
+- A list of objects → an immutable summary, such as a count and total value.
 
-Ví dụ, với các số [2, 3, 5] và phép cộng:
+For example, with the numbers [2, 3, 5] and addition:
 
 ~~~text
          2    3    5
          \    |    /
-          cộng dồn
+          accumulate
               |
              10
 ~~~
 
-Một vòng lặp có thể giữ biến tổng và cập nhật tuần tự. Stream.reduce diễn đạt phép toán tổng hợp ở mức cao hơn và cho phép thư viện thực hiện theo nhiều cách, bao gồm chia thành các phần rồi ghép kết quả. Tính đúng đắn của phép chia và ghép đó phụ thuộc vào các quy tắc đại số bên dưới.
+A loop can maintain a total variable and update it sequentially. `Stream.reduce` expresses the aggregation operation at a higher level and allows the library to execute it in various ways, including splitting it into chunks and then combining the results. The correctness of that splitting and combining depends on the underlying algebraic rules.
 
-Các thao tác reduction là terminal operation: chúng kích hoạt pipeline Stream và tạo ra kết quả. Một Stream đã được tiêu thụ không được tái sử dụng để chạy terminal operation lần nữa; hãy tạo Stream mới từ nguồn khi cần.
+Reduction operations are terminal operations: they trigger the Stream pipeline and produce a result. Once a Stream has been consumed, it must not be reused to run another terminal operation; create a new Stream from the source when needed.
 
-## 2. Associativity: điều kiện cốt lõi
+## 2. Associativity: The Core Condition
 
-Một phép nhị phân op là **associative (có tính kết hợp)** nếu với mọi a, b, c thuộc miền giá trị hợp lệ:
+A binary operation `op` is **associative** if for all `a`, `b`, `c` in the valid value domain:
 
 ~~~text
 op(op(a, b), c) = op(a, op(b, c))
 
-Viết ngắn: (a op b) op c = a op (b op c)
+Short form: (a op b) op c = a op (b op c)
 ~~~
 
-Điều kiện này nói rằng **được đổi cách đặt ngoặc**, tức cách gom nhóm phép tính, mà vẫn giữ cùng kết quả. Nó không cho phép tự ý đổi thứ tự phần tử.
+This condition states that **you may change the parenthesization**, meaning how operations are grouped, while keeping the same result. It does not permit arbitrarily reordering elements.
 
-Ví dụ với phép cộng số nguyên (xét theo ngữ nghĩa số nguyên Java):
+Example with integer addition (under Java integer semantics):
 
 ~~~text
 (2 + 3) + 5 = 10
 2 + (3 + 5) = 10
 ~~~
 
-Ngược lại, phép trừ không associative:
+Conversely, subtraction is not associative:
 
 ~~~text
 (10 - 5) - 2 = 3
 10 - (5 - 2) = 7
 ~~~
 
-Khi reduction chạy song song, hệ thống có thể chia [a, b, c, d] thành các nhóm rồi tổng hợp:
+When a reduction runs in parallel, the system can split `[a, b, c, d]` into groups and then aggregate:
 
 ~~~text
-Tuần tự:  (((a op b) op c) op d)
-Chia đôi: (a op b) op (c op d)
+Sequential:  (((a op b) op c) op d)
+Split in half: (a op b) op (c op d)
 ~~~
 
-Nếu op associative, hai cách nhóm tương đương về mặt phép toán. Nếu không, kết quả có thể phụ thuộc vào cách Stream được phân hoạch và ghép lại. Đừng coi kết quả của một lần chạy thử parallelStream() là bảo đảm cho những lần chạy khác.
+If `op` is associative, the two groupings are mathematically equivalent. If not, the result may depend on how the Stream is partitioned and combined. Do not treat the result of a single test run of `parallelStream()` as a guarantee for other runs.
 
-### Associative khác commutative
+### Associative vs. Commutative
 
-- **Associative:** (a op b) op c = a op (b op c), chỉ đổi cách nhóm.
-- **Commutative (giao hoán):** a op b = b op a, đổi vị trí hai toán hạng.
+- **Associative:** `(a op b) op c = a op (b op c)`, changing only the grouping.
+- **Commutative:** `a op b = b op a`, swapping the positions of the two operands.
 
-Ghép chuỗi có tính associative, vì ("A" + "B") + "C" bằng "A" + ("B" + "C"), nhưng không giao hoán: "AB" khác "BA". Vì vậy **không bắt buộc commutative để dùng reduce**. Tuy nhiên, nếu kết quả nhạy với thứ tự, nguồn Stream và encounter order phải được xem xét: Stream từ List có thứ tự xác định, còn nguồn như HashSet không bảo đảm thứ tự duyệt cố định.
+String concatenation is associative because `("A" + "B") + "C"` equals `"A" + ("B" + "C")`, but it is not commutative: `"AB"` differs from `"BA"`. Therefore, **commutativity is not required to use `reduce`**. However, if the result is order-sensitive, the Stream source and encounter order must be considered: a Stream from a `List` has a deterministic order, whereas a source such as a `HashSet` does not guarantee a fixed iteration order.
 
-Cũng cần tách biệt **tính kết hợp toán học** khỏi **tính chính xác của biểu diễn máy tính**: phép cộng double có thể không associative do làm tròn; xem mục 8.
+It is also necessary to separate **mathematical associativity** from **precision in computer representation**: `double` addition may fail to be associative due to rounding; see section 8.
 
-## 3. Ba thành phần: identity, accumulator, combiner
+## 3. Three Components: identity, accumulator, combiner
 
-| Thành phần | Vai trò | Ví dụ tính tổng |
+| Component | Role | Sum example |
 |---|---|---|
-| **identity** | Giá trị trung hòa; khởi tạo một kết quả bộ phận và đại diện kết quả khi Stream rỗng ở overload có identity | 0 |
-| **accumulator** | Gộp kết quả đã có với một phần tử mới | (sum, x) → sum + x |
-| **combiner** | Gộp hai kết quả bộ phận, đặc biệt khi xử lý song song | (left, right) → left + right |
+| **identity** | Neutral value; initializes a partial result and represents the result when the Stream is empty in overloads with identity | `0` |
+| **accumulator** | Combines an existing result with a new element | `(sum, x) → sum + x` |
+| **combiner** | Combines two partial results, especially during parallel processing | `(left, right) → left + right` |
 
-### Identity phải thực sự trung hòa
+### Identity Must Be Truly Neutral
 
-Với phép nhị phân op, giá trị e là identity khi ghép e với một giá trị không làm thay đổi giá trị ấy (theo phía ghép mà hợp đồng yêu cầu). Những ví dụ quen thuộc:
+For a binary operation `op`, a value `e` is an identity when combining `e` with a value does not change that value (on the side required by the contract). Familiar examples:
 
-| Phép tổng hợp | Identity đúng | Lý do |
+| Aggregation operation | Correct identity | Reason |
 |---|---|---|
-| Cộng số nguyên | 0 | 0 + x = x |
-| Nhân số nguyên | 1 | 1 × x = x |
-| Ghép chuỗi | Chuỗi rỗng "" | "" + s = s |
-| OR boolean | false | false OR b = b |
-| AND boolean | true | true AND b = b |
+| Integer addition | `0` | `0 + x = x` |
+| Integer multiplication | `1` | `1 × x = x` |
+| String concatenation | Empty string `""` | `"" + s = s` |
+| Boolean OR | `false` | `false OR b = b` |
+| Boolean AND | `true` | `true AND b = b` |
 
-**Identity không phải “giá trị bắt đầu tùy ý”.** Nếu muốn cộng thêm một hằng số sau khi tính tổng, hãy tổng hợp bằng identity = 0 rồi cộng hằng số vào kết quả cuối cùng.
+**Identity is not an "arbitrary starting value."** If you want to add a constant after computing the sum, aggregate using `identity = 0` and then add the constant to the final result.
 
-Ví dụ sai: numbers.parallelStream().reduce(10, Integer::sum). Trong một reduction song song, 10 có thể được dùng làm giá trị đầu của **nhiều** kết quả bộ phận, nên phép cộng này không thực hiện ý nghĩa “tổng phần tử + 10” một cách ổn định. Với [1, 2, 3], luồng tuần tự trả 16; số lần cộng thêm 10 ở luồng song song phụ thuộc cách phân nhóm. Cách đúng:
+Incorrect example: `numbers.parallelStream().reduce(10, Integer::sum)`. In a parallel reduction, `10` can be used as the initial value of **multiple** partial results, so this addition does not reliably express "sum of elements + 10." With `[1, 2, 3]`, a sequential stream returns `16`; how many times `10` is added in a parallel stream depends on how it is partitioned. Correct approach:
 
 ~~~java
 int sumPlusTen = numbers.parallelStream()
         .reduce(0, Integer::sum) + 10;
 ~~~
 
-Đây là một mảnh mã minh họa, với biến numbers là List<Integer> đã được khai báo.
+This is an illustrative code snippet, with the variable `numbers` already declared as `List<Integer>`.
 
-### Những quy tắc bổ sung
+### Additional Rules
 
-Hàm accumulation và combination phải:
+The accumulation and combination functions must be:
 
-- Có tính associative theo yêu cầu của overload.
-- **Stateless:** không phụ thuộc vào biến đếm hoặc kết quả mutable bên ngoài thay đổi giữa các lần gọi.
-- **Non-interfering:** không sửa nguồn dữ liệu của Stream trong lúc pipeline chạy.
-- Cung cấp kết quả có ý nghĩa độc lập với chiến lược phân hoạch; các phép toán được yêu cầu phải tương thích với nhau.
+- Associative as required by the overload.
+- **Stateless:** not dependent on external counters or mutable results that change between calls.
+- **Non-interfering:** not modifying the Stream's data source while the pipeline runs.
+- Producing meaningful results independent of the partitioning strategy; the required operations must be compatible with one another.
 
-Các hàm có side effect dễ tạo race condition, kết quả thiếu ổn định và lỗi khó tái hiện. Nên sử dụng các phép toán thuần (pure function), đặc biệt khi parallelStream() xuất hiện.
+Functions with side effects easily cause race conditions, inconsistent results, and hard-to-reproduce bugs. Use pure functions, especially when `parallelStream()` is involved.
 
-## 4. Ba overload của Stream.reduce
+## 4. Three Overloads of Stream.reduce
 
-### 4.1. reduce(BinaryOperator<T>) — không có identity
+### 4.1. reduce(BinaryOperator<T>) — without identity
 
 ~~~java
 Optional<T> reduce(BinaryOperator<T> accumulator)
 ~~~
 
-Thư viện lấy phần tử đầu tiên làm giá trị tích lũy ban đầu. Stream rỗng trả Optional.empty(); Stream có phần tử trả Optional chứa kết quả. Accumulator phải associative.
+The library takes the first element as the initial accumulated value. An empty Stream returns `Optional.empty()`; a non-empty Stream returns an `Optional` containing the result. The accumulator must be associative.
 
 ~~~java
 Optional<Integer> maximum = numbers.stream()
         .reduce(Integer::max);
 ~~~
 
-Dạng này hữu ích khi **không có giá trị trung hòa tự nhiên phù hợp với miền dữ liệu**, như tìm max mà không muốn tự chọn một giá trị giả làm max của Stream rỗng. Dùng orElse, orElseThrow hoặc xử lý Optional một cách chủ động; không gọi get() khi chưa kiểm tra có giá trị.
+This form is useful when **there is no natural neutral value suited to the data domain**, such as finding a maximum without wanting to choose a dummy value as the maximum of an empty Stream. Use `orElse`, `orElseThrow`, or handle the `Optional` explicitly; do not call `get()` without checking whether a value is present.
 
-Hàm reduction không được trả null để đại diện “không tìm thấy”: overload này có thể ném NullPointerException nếu kết quả reduce là null.
+The reduction function must not return `null` to represent "not found": this overload can throw `NullPointerException` if the reduction result is `null`.
 
-### 4.2. reduce(T identity, BinaryOperator<T>) — cùng kiểu đầu vào/đầu ra
+### 4.2. reduce(T identity, BinaryOperator<T>) — same input/output type
 
 ~~~java
 T reduce(T identity, BinaryOperator<T> accumulator)
 ~~~
 
-Identity phải trung hòa đối với accumulator; accumulator phải associative, stateless và non-interfering.
+`identity` must be neutral with respect to `accumulator`; `accumulator` must be associative, stateless, and non-interfering.
 
 ~~~java
 int total = numbers.stream().reduce(0, Integer::sum);
 int product = numbers.stream().reduce(1, (a, b) -> a * b);
 ~~~
 
-Dạng này trả trực tiếp T, kể cả khi Stream rỗng (khi đó kết quả là identity). Không dùng identity sai chỉ để tránh xử lý trường hợp rỗng.
+This form returns `T` directly, even when the Stream is empty (in which case the result is `identity`). Do not use an incorrect identity merely to avoid handling the empty case.
 
 ### 4.3. reduce(U identity, BiFunction<U,T,U>, BinaryOperator<U>)
 
-Ký hiệu khái quát (bỏ các wildcard để dễ đọc):
+General signature (with wildcards omitted for readability in the heading):
 
 ~~~java
 <U> U reduce(
@@ -166,9 +166,9 @@ Ký hiệu khái quát (bỏ các wildcard để dễ đọc):
 )
 ~~~
 
-Kiểu phần tử T có thể khác kiểu kết quả U. Accumulator thêm một phần tử T vào kết quả trung gian U; combiner gộp hai kết quả U.
+The element type `T` can differ from the result type `U`. The `accumulator` adds a `T` element into an intermediate `U` result; the `combiner` merges two `U` results.
 
-Với mọi kết quả trung gian u và phần tử t, các điều kiện cần giữ là:
+For every intermediate result `u` and element `t`, the conditions that must hold are:
 
 ~~~text
 combine(identity, u) = u
@@ -176,9 +176,9 @@ combine(combine(a, b), c) = combine(a, combine(b, c))
 combine(u, accumulate(identity, t)) = accumulate(u, t)
 ~~~
 
-Điều kiện thứ ba gọi là **tính tương thích giữa combiner và accumulator**. Nó bảo đảm rằng “tự tích lũy phần tử t vào u” tương đương “tính phần đóng góp của t rồi kết hợp vào u”. Chỉ kiểm tra combiner associative mà bỏ điều kiện tương thích vẫn có thể cho kết quả sai.
+The third condition is called **compatibility between the combiner and the accumulator**. It guarantees that "accumulating element `t` directly into `u`" is equivalent to "computing the contribution of `t` and then combining it into `u`." Checking only that the combiner is associative while omitting the compatibility condition can still yield wrong results.
 
-Ví dụ tính tổng độ dài chuỗi:
+Example of summing string lengths:
 
 ~~~java
 List<String> names = List.of("An", "Binh", "Chi");
@@ -190,14 +190,14 @@ int totalLength = names.parallelStream().reduce(
 );
 ~~~
 
-Ở đây T = String và U = Integer. Identity là 0; accumulator biến chuỗi thành phần đóng góp số lượng ký tự; combiner cộng hai tổng trung gian. Với u = 5 và t = "An":
+Here `T = String` and `U = Integer`. The identity is `0`; the accumulator converts a string into its character count contribution; the combiner adds two intermediate totals. With `u = 5` and `t = "An"`:
 
 ~~~text
 combine(5, accumulate(0, "An")) = 5 + 2 = 7
 accumulate(5, "An")             = 5 + 2 = 7
 ~~~
 
-Trong trường hợp chỉ cần chuyển kiểu rồi cộng, cách dưới thường sáng sủa và chuyên biệt hơn:
+In cases where you only need to transform the type and then sum, the approach below is usually clearer and more specialized:
 
 ~~~java
 int totalLength = names.parallelStream()
@@ -205,11 +205,11 @@ int totalLength = names.parallelStream()
         .sum();
 ~~~
 
-Không phải lúc nào overload ba tham số cũng cần thiết; ưu tiên API dễ đọc khi khả năng diễn đạt và hiệu năng phù hợp.
+The three-parameter overload is not always necessary; prefer more readable APIs when expressiveness and performance fit.
 
-## 5. Chương trình thực hành: phép tổng hợp đúng
+## 5. Practice Program: Correct Aggregations
 
-Lưu thành tệp ReductionBasics.java rồi chạy bằng JDK 17 trở lên:
+Save as `ReductionBasics.java` and run with JDK 17 or later:
 
 ~~~java
 import java.util.List;
@@ -265,17 +265,17 @@ emptyMaximum=none
 totalLength=9
 ~~~
 
-Tổng và tích dùng identity phù hợp. Integer::sum và phép nhân số nguyên có tính kết hợp theo phép toán của kiểu int trong Java. Nếu mục tiêu là tổng **toán học chính xác vượt phạm vi int**, dùng kiểu dữ liệu thích hợp (chẳng hạn BigInteger) thay vì mặc nhiên chấp nhận tràn số.
+The sum and product use appropriate identities. `Integer::sum` and integer multiplication are associative under Java's `int` arithmetic. If the goal is an **exact mathematical sum beyond the `int` range**, use an appropriate data type (such as `BigInteger`) instead of silently accepting overflow.
 
-## 6. Thiết kế reduction cho kết quả tổng hợp riêng
+## 6. Designing a Reduction for Custom Aggregated Results
 
-Có trường hợp cần đồng thời số lượng và tổng để tính trung bình. **Trung bình của hai nhóm không được tự động lấy trung bình cộng của hai giá trị trung bình**, vì số phần tử mỗi nhóm có thể khác nhau.
+Sometimes you need both count and sum simultaneously to compute an average. **The average of two groups must not automatically be computed as the arithmetic mean of the two averages**, because the number of elements in each group may differ.
 
-Ví dụ hai nhóm {10} và {20, 30, 40}: trung bình nhóm lần lượt 10 và 30; trung bình đúng của toàn bộ bốn số là 25, không phải (10 + 30) / 2 = 20.
+For example, consider two groups `{10}` and `{20, 30, 40}`: the group averages are `10` and `30` respectively; the true average of all four numbers is `25`, not `(10 + 30) / 2 = 20`.
 
-Thay vào đó, giữ trạng thái tổng hợp **bất biến** gồm (count, sum). Ghép hai nhóm bằng cách cộng count và sum tương ứng. Phép này associative và có identity (0, 0).
+Instead, maintain an **immutable** aggregated state consisting of `(count, sum)`. Merge two groups by adding their `count` and `sum` respectively. This operation is associative and has identity `(0, 0)`.
 
-Tệp StatsReduction.java, chạy được trên Java 17 trở lên:
+File `StatsReduction.java`, runnable on Java 17 or later:
 
 ~~~java
 import java.util.stream.Stream;
@@ -316,33 +316,33 @@ count=3, sum=18
 average=6.0
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. **Stats(0, 0)** là identity: kết hợp với bất kỳ Stats hợp lệ nào cũng giữ nguyên count và sum.
-2. **add(int value)** tạo một Stats mới, tăng count và cộng giá trị vào sum; không thay đổi đối tượng cũ.
-3. **combine(Stats other)** gộp hai kết quả trung gian với phép cộng ở cả hai thành phần.
-4. Tính tương thích: combine(u, add(identity, t)) tạo đúng kết quả như add(u, t).
-5. Chia Stream thành các nhóm bất kỳ rồi combine vẫn cho cùng cặp (count, sum), miễn không xảy ra tràn số. Không chia khi count = 0; dùng OptionalDouble hoặc xử lý trạng thái rỗng riêng.
+1. **`Stats(0, 0)`** is the identity: combining it with any valid `Stats` keeps `count` and `sum` unchanged.
+2. **`add(int value)`** creates a new `Stats`, incrementing `count` and adding the value to `sum`; it does not mutate the old object.
+3. **`combine(Stats other)`** merges two intermediate results using addition on both components.
+4. Compatibility: `combine(u, add(identity, t))` produces the exact same result as `add(u, t)`.
+5. Splitting the Stream into arbitrary groups and then calling `combine` still yields the same `(count, sum)` pair, provided no overflow occurs. Do not divide when `count = 0`; use `OptionalDouble` or handle the empty state separately.
 
-Trong công việc thực tế, với nhu cầu thống kê số nguyên thông thường, có thể dùng IntStream.summaryStatistics() (hoặc DoubleStream.summaryStatistics()) thay vì viết lại kiểu Stats. Mẫu tự thiết kế ở trên giúp hiểu chính xác các hợp đồng cần đáp ứng khi tổng hợp dữ liệu tùy biến.
+In practical work, for standard integer statistics, you can use `IntStream.summaryStatistics()` (or `DoubleStream.summaryStatistics()`) instead of rewriting a `Stats` type. The custom-designed pattern above helps you understand the exact contracts that must be satisfied when aggregating custom data.
 
-## 7. Khi nào dùng reduce, khi nào dùng collect?
+## 7. When to Use reduce vs. collect?
 
-Cả hai đều thuộc nhóm reduction nhưng có cơ chế phù hợp với những kiểu kết quả khác nhau:
+Both belong to the reduction family, but their mechanisms suit different result types:
 
-| Nhu cầu | Gợi ý | Vì sao |
+| Need | Recommendation | Why |
 |---|---|---|
-| Tổng số nguyên | mapToInt(...).sum() hoặc IntStream.sum() | API chuyên biệt, rõ ý định |
-| Min/max không muốn tự đặt identity | min(...), max(...) hoặc reduce(... ) trả Optional | Xử lý Stream rỗng rõ ràng |
-| Tạo giá trị bất biến từ nhiều phần tử | reduce với toán tử pure | Kết quả trung gian có thể ghép an toàn |
-| Thu thập thành List/Set/Map | collect(...) hoặc Stream.toList() khi phù hợp | Cơ chế mutable reduction được thiết kế riêng |
-| Ghép nhiều chuỗi | Collectors.joining(delimiter) | Tránh tạo chuỗi tạm lặp lại không cần thiết |
-| Đếm/tổng/thống kê nhiều trường | summaryStatistics(), collectingAndThen(), teeing() hoặc Collector phù hợp | Diễn đạt cấu trúc kết quả rõ ràng |
+| Sum of integers | `mapToInt(...).sum()` or `IntStream.sum()` | Specialized API, clear intent |
+| Min/max without wanting to invent an identity | `min(...)`, `max(...)`, or `reduce(...)` returning `Optional` | Handles empty Streams cleanly |
+| Producing an immutable value from multiple elements | `reduce` with pure operators | Intermediate results can be merged safely |
+| Gathering into a List/Set/Map | `collect(...)` or `Stream.toList()` when appropriate | Purpose-built mutable reduction mechanism |
+| Joining multiple strings | `Collectors.joining(delimiter)` | Avoids unnecessary repeated temporary string creation |
+| Counting/summing/multi-field statistics | `summaryStatistics()`, `collectingAndThen()`, `teeing()`, or an appropriate `Collector` | Expresses result structure clearly |
 
-**Lỗi nguy hiểm:** dùng một ArrayList mutable làm identity rồi add trực tiếp vào nó trong reduce ba tham số.
+**Dangerous bug:** using a mutable `ArrayList` as the identity and calling `add` directly on it inside the three-parameter `reduce`.
 
 ~~~java
-// PHẢN VÍ DỤ: không dùng cho production.
+// ANTI-PATTERN: do not use in production.
 List<String> unsafe = names.parallelStream().reduce(
         new java.util.ArrayList<String>(),
         (list, name) -> {
@@ -356,16 +356,16 @@ List<String> unsafe = names.parallelStream().reduce(
 );
 ~~~
 
-Đây là mảnh mã minh họa với names là List<String> đã khai báo. Nó vi phạm tinh thần identity trung hòa và reduction không dùng chung trạng thái: cùng một object ArrayList ban đầu có thể tham gia nhiều tác vụ, dẫn đến race, lặp kết quả hoặc lỗi. **Đổi parallelStream() thành stream() không biến mẫu này thành một thiết kế reduction đúng hợp đồng.**
+This is an illustrative snippet with `names` already declared as `List<String>`. It violates the neutral identity contract and non-shared-state reduction: the same initial `ArrayList` object may participate in multiple tasks, leading to races, duplicated results, or errors. **Changing `parallelStream()` to `stream()` does not turn this pattern into a contract-compliant reduction design.**
 
-Cách đúng:
+Correct approach:
 
 ~~~java
 List<String> safe = names.parallelStream()
         .toList();
 ~~~
 
-Từ Java 16, Stream.toList() trả một List không sửa được. Nếu thật sự cần một ArrayList mutable, dùng:
+Since Java 16, `Stream.toList()` returns an unmodifiable `List`. If you genuinely need a mutable `ArrayList`, use:
 
 ~~~java
 List<String> mutable = names.parallelStream()
@@ -373,24 +373,24 @@ List<String> mutable = names.parallelStream()
                 java.util.ArrayList::new));
 ~~~
 
-collect cung cấp container mới cho các phần tổng hợp, accumulator để thêm phần tử và combiner để gộp container; không dùng chung identity mutable theo cách của reduce.
+`collect` provides fresh containers for partial aggregations, an accumulator to add elements, and a combiner to merge containers; it does not share a mutable identity the way `reduce` does.
 
-## 8. Những bẫy quan trọng về associativity
+## 8. Important Pitfalls Regarding Associativity
 
-### 8.1. Phép trừ và phép chia
+### 8.1. Subtraction and Division
 
-Các phép này không associative nói chung. Không dùng (a, b) -> a - b hoặc (a, b) -> a / b làm toán tử reduce với kỳ vọng kết quả bất biến khi xử lý song song.
+These operations are not associative in general. Do not use `(a, b) -> a - b` or `(a, b) -> a / b` as a `reduce` operator while expecting invariant results under parallel processing.
 
 ~~~text
-(10 - 5) - 2 = 3, nhưng 10 - (5 - 2) = 7
-(24 / 6) / 2 = 2, nhưng 24 / (6 / 2) = 8
+(10 - 5) - 2 = 3, but 10 - (5 - 2) = 7
+(24 / 6) / 2 = 2, but 24 / (6 / 2) = 8
 ~~~
 
-Nếu bài toán thực sự yêu cầu phép trừ từ trái sang phải, hãy dùng vòng lặp tuần tự rõ ràng hoặc thiết kế lại phép tổng hợp thành một cấu trúc có phép ghép associative; đừng dựa vào một chiến lược gom nhóm ngầm định.
+If the problem genuinely requires left-to-right subtraction, use an explicit sequential loop or redesign the aggregation into a structure with an associative combine operation; do not rely on an implicit grouping strategy.
 
-### 8.2. Số thực dấu chấm động
+### 8.2. Floating-Point Numbers
 
-Vì IEEE 754 làm tròn sau phép tính, cộng double có thể cho kết quả khác nhau khi đổi ngoặc:
+Because of IEEE 754 rounding after operations, `double` addition can produce different results when parenthesization changes:
 
 ~~~java
 double a = 1.0e16;
@@ -401,36 +401,36 @@ System.out.println((a + b) + c); // 1.0
 System.out.println(a + (b + c)); // 0.0
 ~~~
 
-Do đó, không bảo đảm tính nhất quán bit-for-bit giữa mọi cách phân hoạch và thứ tự tính của một reduction dùng double. Với các tổng lớn, cần đánh giá sai số và độ ổn định số; DoubleStream.sum() dùng thuật toán cải thiện độ chính xác nhưng **không hứa kết quả luôn giống nhau cho mọi thứ tự cộng**. Với tiền tệ hoặc phép cộng thập phân đòi hỏi chính xác, có thể dùng BigDecimal khởi tạo từ chuỗi thập phân và phép cộng không đặt MathContext làm tròn mỗi bước. Làm tròn một lần ở cuối theo quy tắc nghiệp vụ.
+Consequently, bit-for-bit consistency is not guaranteed across all partitioning schemes and evaluation orders of a `double` reduction. For large sums, evaluate error bounds and numerical stability; `DoubleStream.sum()` uses an algorithm that improves accuracy, but **does not promise identical results across every summation order**. For currency or decimal addition requiring exactness, you can use `BigDecimal` initialized from decimal strings with addition that does not apply a rounding `MathContext` at every step. Round once at the end according to business rules.
 
-### 8.3. Sai identity hoặc combiner
+### 8.3. Wrong Identity or Combiner
 
-Những lỗi thường gặp:
+Common mistakes:
 
-- Cộng nhưng identity = 1 hoặc 10, làm lệch kết quả giữa các phân hoạch.
-- Accumulator tính tổng nhưng combiner lại lấy max: hai phép không tương thích.
-- Combiner bỏ mất một nhánh, ví dụ (left, right) -> left.
-- Combiner có side effect cập nhật chung một Map, List hoặc biến đếm bên ngoài.
+- Addition with `identity = 1` or `10`, skewing results across partitions.
+- Accumulator computes sum while combiner takes max: the two operations are incompatible.
+- Combiner discards one branch, e.g., `(left, right) -> left`.
+- Combiner has side effects updating a shared `Map`, `List`, or external counter.
 
-Kiểm tra không chỉ kết quả cuối cùng của vài input; hãy viết rõ phương trình identity, associativity và compatibility.
+Verify not just the final output on a few inputs; explicitly write out the identity, associativity, and compatibility equations.
 
-### 8.4. Trạng thái ngoài, nguồn bị sửa và null
+### 8.4. External State, Mutated Sources, and null
 
-Không cập nhật biến mutable bên ngoài từ lambda của reduce, không thay đổi collection nguồn khi pipeline đang chạy và không dựa vào thứ tự gọi accumulator. Tránh trả null từ các toán tử reduction; với overload trả Optional, null là lỗi được Java chỉ rõ.
+Do not update external mutable variables from a `reduce` lambda, do not modify the source collection while the pipeline is running, and do not depend on the invocation order of the accumulator. Avoid returning `null` from reduction operators; for the overload returning `Optional`, `null` is explicitly an error in Java.
 
-### 8.5. Tràn số nguyên
+### 8.5. Integer Overflow
 
-Phép cộng int Java có thể tràn số và tạo kết quả wraparound. Dù tính kết hợp vẫn giữ dưới ngữ nghĩa số nguyên modulo 2^32 của phép cộng int, **giá trị đó có thể sai so với tổng toán học nghiệp vụ cần có**. Dùng long nếu đủ miền, BigInteger nếu cần số nguyên chính xác không giới hạn kích thước; cân nhắc Math.addExact khi muốn phát hiện tràn thay vì nhận kết quả âm/dương bất ngờ.
+Java `int` addition can overflow and produce wraparound results. Even though associativity still holds under modulo $2^{32}$ integer semantics for `int` addition, **that value may be wrong relative to the required business mathematical sum**. Use `long` if the range suffices, `BigInteger` if arbitrary-precision exact integers are needed, and consider `Math.addExact` when you want to detect overflow rather than receiving an unexpected negative or positive result.
 
-### 8.6. Parallel không tự động nhanh hơn
+### 8.6. Parallel Is Not Automatically Faster
 
-parallelStream() có chi phí phân hoạch, lập lịch và ghép kết quả. Với dữ liệu nhỏ, công việc rất nhẹ, thao tác chặn I/O hoặc combiner tốn kém, nó có thể chậm hơn Stream tuần tự. Chỉ bật sau khi có phép toán đúng hợp đồng và đo hiệu năng trên workload thật. Associativity là điều kiện **đúng đắn**, không phải lời hứa **tăng tốc**.
+`parallelStream()` incurs partitioning, scheduling, and result-merging overhead. For small datasets, very lightweight work, blocking I/O operations, or expensive combiners, it can be slower than a sequential Stream. Enable it only after having a contract-compliant operation and measuring performance on realistic workloads. Associativity is a condition for **correctness**, not a promise of **speedup**.
 
-## 9. Kiểm tra tính associative một cách chủ động
+## 9. Proactively Checking Associativity
 
-Với một phép op, hãy tự đối chiếu hai cách nhóm trên nhiều bộ (a, b, c). Ví dụ sau kiểm tra miền nhỏ [-2, 2] và cho thấy phép trừ thất bại ngay trong tập mẫu:
+For an operation `op`, compare the two groupings across multiple `(a, b, c)` triples. The following example checks the small range `[-2, 2]` and shows that subtraction fails immediately within the sample set:
 
-Tệp AssociativityCheck.java:
+File `AssociativityCheck.java`:
 
 ~~~java
 import java.util.function.IntBinaryOperator;
@@ -470,46 +470,46 @@ add=true
 subtract=false
 ~~~
 
-**Giới hạn:** kiểm tra trên tập hữu hạn chỉ giúp phát hiện phản ví dụ, không chứng minh cho mọi phần tử. Với phép tổng hợp tùy biến, cần lập luận đại số hoặc kiểm định tính chất (property-based tests), kiểm tra Stream rỗng, một phần tử, nhiều phần tử và so sánh kết quả tuần tự/song song trên các tập dữ liệu có ý nghĩa. Cần kiểm tra thêm phương trình identity và compatibility của overload ba tham số.
+**Limitation:** testing on a finite set only helps find counterexamples; it does not prove the property for all elements. For custom aggregations, use algebraic reasoning or property-based tests, test empty Streams, single-element Streams, multi-element Streams, and compare sequential vs. parallel results on meaningful datasets. Also check the identity and compatibility equations for the three-parameter overload.
 
-## 10. Checklist trước khi viết reduction
+## 10. Checklist Before Writing a Reduction
 
-1. Kết quả cần là một giá trị bất biến hay một container mutable? Container thường nên dùng collect.
-2. Toán tử của bạn associative trong **miền dữ liệu và kiểu biểu diễn đang dùng** hay chưa? Có thể viết chứng minh/phản ví dụ?
-3. Identity có đúng là giá trị trung hòa, kể cả lúc phân hoạch song song và lúc Stream rỗng?
-4. Với reduce ba tham số: combiner có associative và tương thích với accumulator không?
-5. Lambda có stateless, non-interfering, không side effect và không chia sẻ object mutable không?
-6. Thứ tự phần tử có ý nghĩa không? Nguồn có encounter order xác định không? Có đang nhầm associative với commutative?
-7. Có nguy cơ overflow, sai số floating point hoặc phép làm tròn làm thay đổi kết quả?
-8. Có terminal operation chuyên biệt rõ ràng hơn, chẳng hạn sum, max, summaryStatistics, joining hoặc toList không?
-9. Có kiểm tra trường hợp rỗng, một phần tử, nhiều phần tử và so sánh sequential với parallel? Đã đo hiệu năng trước khi dùng parallel?
+1. Should the result be an immutable value or a mutable container? Containers usually belong with `collect`.
+2. Is your operator associative within the **data domain and representation type in use**? Can you write a proof or counterexample?
+3. Is `identity` truly a neutral value, including during parallel partitioning and for an empty Stream?
+4. For the three-parameter `reduce`: is the combiner associative and compatible with the accumulator?
+5. Are the lambdas stateless, non-interfering, free of side effects, and not sharing mutable objects?
+6. Does element order matter? Does the source have a deterministic encounter order? Are you confusing associative with commutative?
+7. Is there a risk of overflow, floating-point error, or rounding changing the result?
+8. Is there a clearer specialized terminal operation, such as `sum`, `max`, `summaryStatistics`, `joining`, or `toList`?
+9. Have you tested empty, single-element, and multi-element cases, and compared sequential against parallel? Have you benchmarked before using parallel?
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Vì sao reduce(0, Integer::sum) phù hợp để tính tổng các số nguyên, còn reduce(10, Integer::sum) không phù hợp để tính “tổng + 10”?
+**Question 1.** Why is `reduce(0, Integer::sum)` suitable for summing integers, while `reduce(10, Integer::sum)` is unsuitable for computing "sum + 10"?
 
-*Gợi ý đáp án:* 0 là identity của phép cộng; 10 không trung hòa và có thể được đưa vào nhiều lần ở các nhánh reduction song song. Hãy cộng 10 sau reduce với identity 0.
+*Suggested answer:* `0` is the identity for addition; `10` is not neutral and can be introduced multiple times across branches of a parallel reduction. Add `10` after reducing with identity `0`.
 
-**Câu 2.** Ghép chuỗi có associative không? Có cần commutative để dùng reduce không?
+**Question 2.** Is string concatenation associative? Does `reduce` require commutativity?
 
-*Gợi ý đáp án:* Ghép chuỗi associative nhưng không commutative. Reduce không bắt buộc giao hoán; nếu kết quả phụ thuộc thứ tự, phải giữ đúng encounter order từ nguồn.
+*Suggested answer:* String concatenation is associative but not commutative. `reduce` does not require commutativity; if the result depends on order, the encounter order from the source must be preserved.
 
-**Câu 3.** Trong reduce(identity, accumulator, combiner), vì sao chỉ kiểm tra combiner associative là chưa đủ?
+**Question 3.** In `reduce(identity, accumulator, combiner)`, why is checking only that the combiner is associative insufficient?
 
-*Gợi ý đáp án:* Accumulator và combiner còn phải thỏa combine(u, accumulate(identity, t)) = accumulate(u, t); nếu không, gộp các phần sẽ khác tích lũy trực tiếp.
+*Suggested answer:* The accumulator and combiner must also satisfy `combine(u, accumulate(identity, t)) = accumulate(u, t)`; otherwise, merging partial results will differ from direct accumulation.
 
-**Câu 4.** Muốn chuyển một Stream<String> thành List<String>, nên dùng reduce với ArrayList hay collect/toList?
+**Question 4.** To convert a `Stream<String>` into a `List<String>`, should you use `reduce` with an `ArrayList` or `collect`/`toList`?
 
-*Gợi ý đáp án:* Dùng collect hoặc toList; reduce có identity mutable chia sẻ là thiết kế sai, đặc biệt nguy hiểm khi song song.
+*Suggested answer:* Use `collect` or `toList`; `reduce` with a shared mutable identity is a flawed design, especially dangerous in parallel.
 
-**Câu 5.** Hai kết quả double được cộng theo hai cách đặt ngoặc khác nhau có thể khác nhau không?
+**Question 5.** Can two `double` results summed under different parenthesizations differ?
 
-*Gợi ý đáp án:* Có, vì làm tròn floating point; hãy chọn chiến lược số học phù hợp với độ chính xác nghiệp vụ yêu cầu.
+*Suggested answer:* Yes, because of floating-point rounding; choose a numerical strategy appropriate for the required business precision.
 
-## Tài liệu tham khảo hiện hành
+## Current Reference Documentation
 
 - Oracle Java SE 25 (LTS), Stream API: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
 - Oracle Java SE 25 (LTS), Stream package — Reduction operations & Associativity: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
 - Oracle Java SE 25 (LTS), Collectors API: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
 
-Các hợp đồng về associativity, identity, combiner và reduction nêu trên vẫn là nền tảng để dùng Stream đúng trong Java hiện đại.
+The contracts for associativity, identity, combiner, and reduction presented above remain the foundation for using Streams correctly in modern Java.

@@ -1,20 +1,20 @@
-# Thông điệp bản địa hóa qua ResourceBundle trong Java Logging
+# Localized Messages via ResourceBundle in Java Logging
 
-**ResourceBundle** cho phép tách nội dung thông điệp khỏi mã nguồn để ứng dụng chọn câu chữ theo **Locale**. Trong Java Logging (**java.util.logging**), logger có thể ghi một khóa thông điệp cùng tham số; formatter dùng ResourceBundle để chuyển khóa thành câu chữ đúng ngôn ngữ khi hiển thị log.
+**ResourceBundle** lets you separate message text from source code so an application can choose wording by **Locale**. In Java Logging (**java.util.logging**), a logger can record a message key along with parameters; the formatter uses the `ResourceBundle` to resolve the key into text in the right language when displaying the log.
 
-Cách này giúp một sự kiện nghiệp vụ có cùng ý nghĩa và mức log ở mọi ngôn ngữ, trong khi câu chữ có thể thay đổi theo người vận hành hoặc giao diện xem log. Với hệ thống cần phân tích tự động, nên giữ event key, logger name và level ổn định; bản dịch là lớp trình bày, không phải định danh sự kiện.
+This approach allows a business event to keep the same meaning and log level across all languages, while the wording can vary by operator or log viewer interface. For systems requiring automated analysis, keep the event key, logger name, and level stable; translations belong to the presentation layer, not the event identifier.
 
-## 1. ResourceBundle giải quyết vấn đề gì?
+## 1. What Problem Does ResourceBundle Solve?
 
-Nếu viết trực tiếp câu chữ vào mã nguồn:
+If wording is hard-coded directly in source code:
 
 ~~~java
 logger.info("User signed in");
 ~~~
 
-thì mọi nơi dùng thông điệp đó phải thay đổi mã khi cần thêm ngôn ngữ. Câu chữ cũng dễ bị sao chép khác nhau giữa các module.
+then every place using that message must modify code when adding a language. Wording can also easily be duplicated inconsistently across modules.
 
-ResourceBundle chuyển câu chữ thành dữ liệu bên ngoài:
+`ResourceBundle` externalizes wording as data:
 
 ~~~java
 logger.logrb(
@@ -27,25 +27,25 @@ logger.logrb(
 );
 ~~~
 
-Ở đây:
+Here:
 
-- **bundle** là bộ thông điệp cho một locale cụ thể.
-- **user.login** là khóa ổn định trong file tài nguyên.
-- **An** là tham số được chèn vào mẫu câu.
-- **Level.INFO** và tên logger vẫn giữ nguyên dù thông điệp được dịch.
+- **bundle** is the message set for a specific locale.
+- **user.login** is the stable key in the resource file.
+- **An** is the parameter inserted into the message pattern.
+- **Level.INFO** and the logger name remain unchanged even though the message is translated.
 
-Mã nghiệp vụ phát ra cùng một sự kiện. Resource bundle quyết định câu chữ cho tiếng Việt, tiếng Anh hoặc locale khác.
+Business code emits the same event. The resource bundle determines the wording for Vietnamese, English, or another locale.
 
-## 2. Locale và quy tắc tìm bundle
+## 2. Locale and Bundle Lookup Rules
 
-Locale mô tả ngôn ngữ, vùng và có thể cả script hoặc biến thể. Nên dùng mã ngôn ngữ theo BCP 47:
+`Locale` describes a language, region, and optionally a script or variant. Use BCP 47 language tags:
 
 ~~~java
 Locale vietnamese = Locale.forLanguageTag("vi-VN");
 Locale english = Locale.forLanguageTag("en-US");
 ~~~
 
-Giả sử base name là **messages.LogMessages**, Java tìm các file theo quy ước:
+Suppose the base name is **messages.LogMessages**; Java looks up files by convention:
 
 ~~~text
 messages/
@@ -55,31 +55,31 @@ messages/
   LogMessages_en.properties
 ~~~
 
-Tên file được tạo từ base name và phần locale:
+File names are built from the base name and locale parts:
 
-| File | Mục đích |
+| File | Purpose |
 |---|---|
-| LogMessages.properties | Bundle gốc, dùng làm fallback |
-| LogMessages_vi.properties | Tiếng Việt nói chung |
-| LogMessages_vi_VN.properties | Tiếng Việt cho Việt Nam |
-| LogMessages_en.properties | Tiếng Anh |
+| LogMessages.properties | Root bundle, used as fallback |
+| LogMessages_vi.properties | General Vietnamese |
+| LogMessages_vi_VN.properties | Vietnamese for Vietnam |
+| LogMessages_en.properties | English |
 
-Với locale **vi-VN**, Java thử bundle phù hợp cụ thể trước, sau đó lùi về locale ít cụ thể hơn như **vi**, rồi tới bundle gốc. Quy tắc candidate có thể bao gồm script và variant nếu locale có các thành phần đó.
+For locale **vi-VN**, Java tries the most specific matching bundle first, then falls back to a less specific locale such as **vi**, and then to the root bundle. Candidate rules may also include script and variant if the locale has those components.
 
-Tạo bundle:
+Creating a bundle:
 
 ~~~java
 ResourceBundle bundle =
     ResourceBundle.getBundle("messages.LogMessages", vietnamese);
 ~~~
 
-**bundle.getLocale()** cho biết locale của bundle thực tế được chọn. Nếu chỉ có **LogMessages_vi.properties**, kết quả là locale **vi**, dù locale yêu cầu là **vi-VN**.
+**bundle.getLocale()** indicates the locale of the bundle actually selected. If only **LogMessages_vi.properties** exists, the result is locale **vi**, even though the requested locale was **vi-VN**.
 
-Nếu không có bundle phù hợp cho locale yêu cầu, cơ chế lookup còn có thể thử default locale của JVM trước khi dùng bundle gốc. Vì vậy, hãy cung cấp bundle gốc và các bản dịch cần thiết; đừng dựa vào default locale của máy chủ để quyết định ngôn ngữ nghiệp vụ.
+If no bundle matches the requested locale, the lookup mechanism may also try the JVM's default locale before using the root bundle. Therefore, provide a root bundle and the needed translations; do not rely on the server's default locale to determine the business language.
 
-## 3. Cấu trúc file properties và UTF-8
+## 3. Properties File Structure and UTF-8
 
-Một file gốc có thể là:
+A root file might be:
 
 ~~~properties
 app.started=Application started.
@@ -88,7 +88,7 @@ requests.processed=Processed {0} requests.
 connection.closed=Connection closed: {0}
 ~~~
 
-Bản tiếng Việt:
+Vietnamese version:
 
 ~~~properties
 app.started=Ứng dụng đã khởi động.
@@ -96,20 +96,20 @@ user.login=Người dùng {0} đã đăng nhập.
 requests.processed=Đã xử lý {0} yêu cầu.
 ~~~
 
-Các điểm cần lưu ý:
+Points to note:
 
-- Mỗi dòng chứa một cặp key=value.
-- Key nên ổn định, có ý nghĩa nghiệp vụ và không phụ thuộc ngôn ngữ.
-- Giá trị là câu chữ được dịch; giữ nguyên placeholder như {0} và {1}.
-- Dùng UTF-8 để lưu file, đặc biệt khi có dấu tiếng Việt.
-- Tránh duplicate key vì giá trị được khai báo sau có thể thay thế giá trị trước.
-- Dấu =, :, khoảng trắng đầu dòng, dấu # và ! có quy tắc escape riêng trong properties; nếu câu chữ có ký tự đặc biệt ở đầu hoặc cần xuống dòng, hãy escape đúng cú pháp.
+- Each line contains a `key=value` pair.
+- Keys should be stable, carry business meaning, and be language-independent.
+- Values are translated text; preserve placeholders such as `{0}` and `{1}`.
+- Save files in UTF-8, especially when Vietnamese diacritics are present.
+- Avoid duplicate keys because a later declaration can overwrite an earlier value.
+- `=`, `:`, leading whitespace, `#`, and `!` have special escape rules in properties files; if text starts with special characters or spans multiple lines, escape them properly.
 
-Từ Java 9, properties bundle do ResourceBundle nạp mặc định dùng UTF-8. Điều này thuận tiện cho bản dịch Unicode mà không phải chuyển ký tự sang dạng \uXXXX. Quy tắc này áp dụng cho resource bundle properties; không được suy ra rằng mọi cách đọc file bằng Properties.load(InputStream) cũng tự động dùng UTF-8. Với Properties, encoding còn phụ thuộc overload: load(InputStream) có quy tắc riêng, còn load(Reader) dùng encoding của Reader.
+Since Java 9, properties bundles loaded by `ResourceBundle` default to UTF-8. This is convenient for Unicode translations without converting characters to `\uXXXX` escapes. This rule applies to resource bundle properties; do not infer that every way of reading files via `Properties.load(InputStream)` automatically uses UTF-8. With `Properties`, encoding still depends on the overload: `load(InputStream)` has its own rules, whereas `load(Reader)` uses the `Reader`'s encoding.
 
-## 4. Lấy thông điệp theo key
+## 4. Retrieving Messages by Key
 
-Ví dụ nạp bundle và đọc chuỗi:
+Example loading a bundle and reading a string:
 
 ~~~java
 Locale locale = Locale.forLanguageTag("vi-VN");
@@ -119,11 +119,11 @@ ResourceBundle bundle =
 String title = bundle.getString("app.started");
 ~~~
 
-getString(key) tìm key trong bundle được chọn và các bundle cha theo fallback chain. Nếu key không có ở bundle cụ thể nhưng tồn tại trong bundle cha, giá trị cha được dùng.
+`getString(key)` searches for the key in the selected bundle and its parent bundles along the fallback chain. If the key is absent from the specific bundle but exists in a parent bundle, the parent value is used.
 
-Nếu key không tồn tại trong toàn bộ chuỗi, getString ném MissingResourceException. Đây thường là lỗi cấu hình hoặc lỗi đóng gói tài nguyên; không nên âm thầm thay bằng một chuỗi rỗng vì log có thể mất thông tin.
+If the key does not exist anywhere in the chain, `getString` throws `MissingResourceException`. This is usually a configuration or resource-packaging bug; do not silently replace it with an empty string because logs would lose information.
 
-Có thể kiểm tra trước:
+You can check beforehand:
 
 ~~~java
 if (bundle.containsKey("user.login")) {
@@ -131,15 +131,15 @@ if (bundle.containsKey("user.login")) {
 }
 ~~~
 
-Không nên gọi containsKey cho mọi thông điệp trong hot path nếu bundle và key đã được kiểm tra trong quá trình build/test. Tốt hơn là kiểm tra tính đầy đủ của các bundle khi đóng gói ứng dụng.
+Do not call `containsKey` for every message on a hot path if bundles and keys are already verified during build/test. It is better to validate bundle completeness when packaging the application.
 
-## 5. Tích hợp ResourceBundle với java.util.logging
+## 5. Integrating ResourceBundle with java.util.logging
 
-Java Logging hỗ trợ resource bundle trực tiếp trên LogRecord.
+Java Logging supports resource bundles directly on `LogRecord`.
 
-### Dùng logrb với bundle cụ thể
+### Using logrb with a Specific Bundle
 
-Overload nhận ResourceBundle:
+Overload accepting `ResourceBundle`:
 
 ~~~java
 logger.logrb(
@@ -152,38 +152,38 @@ logger.logrb(
 );
 ~~~
 
-Các tham số gồm level, tên class nguồn, tên method nguồn, bundle, message key và danh sách tham số.
+The parameters include level, source class name, source method name, bundle, message key, and parameter array.
 
-Khi handler dùng Formatter.formatMessage(record), formatter lấy key từ LogRecord, tra nội dung trong resource bundle rồi thay placeholder bằng các tham số. Ví dụ key user.login có thể được hiển thị thành:
+When a handler uses `Formatter.formatMessage(record)`, the formatter gets the key from `LogRecord`, looks up the text in the resource bundle, and substitutes the placeholders with the parameters. For example, the key `user.login` can be formatted as:
 
 ~~~text
 Người dùng An đã đăng nhập.
 ~~~
 
-Dùng overload có bundle cụ thể hữu ích khi locale được chọn theo user, tenant hoặc request. Mỗi lần ghi log có thể mang bundle phù hợp mà không phải thay đổi locale mặc định toàn JVM.
+Using the overload with a specific bundle is useful when the locale is selected per user, tenant, or request. Each log call can carry the appropriate bundle without mutating the JVM-wide default locale.
 
-### Gắn bundle name vào Logger
+### Attaching a Bundle Name to a Logger
 
-Có thể tạo logger với tên bundle:
+You can obtain a logger with a bundle name:
 
 ~~~java
 Logger logger =
     Logger.getLogger("com.example.account", "messages.LogMessages");
 ~~~
 
-Sau đó các phương thức log thông thường có thể dùng message key của bundle gắn với logger:
+Then regular `log` methods can use message keys from the bundle attached to the logger:
 
 ~~~java
 logger.log(Level.INFO, "user.login", new Object[] {"An"});
 ~~~
 
-Cách này phù hợp khi một logger luôn sử dụng một bundle và locale theo cơ chế cấu hình của logging. Nếu cần chọn bundle theo locale tại từng lần ghi, logrb với đối tượng ResourceBundle tường minh dễ kiểm soát hơn.
+This approach fits when a logger always uses a single bundle and locale according to the logging configuration. If you need to choose a bundle by locale on each log call, `logrb` with an explicit `ResourceBundle` object is easier to control.
 
-### Formatter chịu trách nhiệm trình bày
+### Formatter Is Responsible for Presentation
 
-LogRecord lưu message key, tham số và thông tin resource bundle. Formatter quyết định cách chuyển record thành văn bản.
+`LogRecord` stores the message key, parameters, and resource bundle metadata. The formatter decides how to turn the record into text.
 
-Formatter đơn giản có thể dùng formatMessage:
+A simple formatter can use `formatMessage`:
 
 ~~~java
 final class MessageOnlyFormatter extends java.util.logging.Formatter {
@@ -194,13 +194,13 @@ final class MessageOnlyFormatter extends java.util.logging.Formatter {
 }
 ~~~
 
-Formatter mặc định của JDK cũng có cơ chế định dạng thông điệp qua resource bundle. Ứng dụng có thể tạo formatter riêng nếu cần thêm timestamp, logger name, thread, event id hoặc định dạng JSON.
+The JDK's default formatter also has a mechanism to format messages through a resource bundle. Applications can create custom formatters if they need timestamps, logger names, threads, event IDs, or JSON formatting.
 
-Không nên tự gọi bundle.getString(key) ở mọi nơi rồi ghi chuỗi đã dịch nếu hệ thống logging đã có thể mang bundle và key trong LogRecord. Giữ record có đủ metadata giúp handler có thể chọn cách hiển thị hoặc xuất dữ liệu phù hợp.
+Do not manually call `bundle.getString(key)` everywhere and log the already-translated string if the logging system can carry the bundle and key in `LogRecord`. Keeping full metadata on the record lets handlers choose the appropriate display or export format.
 
-## 6. MessageFormat và tham số động
+## 6. MessageFormat and Dynamic Parameters
 
-Thông điệp thường chứa dữ liệu thay đổi theo sự kiện:
+Messages often contain data that varies per event:
 
 ~~~properties
 user.login=Người dùng {0} đã đăng nhập.
@@ -208,7 +208,7 @@ file.deleted=Đã xóa tệp {0} khỏi thư mục {1}.
 requests.processed=Đã xử lý {0} yêu cầu.
 ~~~
 
-Ghi log với tham số:
+Logging with parameters:
 
 ~~~java
 logger.logrb(
@@ -221,7 +221,7 @@ logger.logrb(
 );
 ~~~
 
-Formatter.formatMessage dùng quy tắc MessageFormat khi record có tham số. Nếu tự định dạng ngoài logging, có thể tạo MessageFormat với locale cụ thể:
+`Formatter.formatMessage` uses `MessageFormat` rules when the record has parameters. When formatting outside logging, you can create a `MessageFormat` with a specific locale:
 
 ~~~java
 MessageFormat format =
@@ -230,85 +230,85 @@ MessageFormat format =
 String message = format.format(new Object[] {"An"});
 ~~~
 
-Một số kiểu placeholder thường gặp:
+Common placeholder types:
 
-| Placeholder | Ý nghĩa |
+| Placeholder | Meaning |
 |---|---|
-| {0} | Chèn đối số thứ nhất |
-| {0,number} | Định dạng số |
-| {0,number,integer} | Định dạng số nguyên |
-| {0,date,short} | Định dạng ngày |
-| {0,time,short} | Định dạng thời gian |
-| {0,choice,...} | Chọn mẫu theo khoảng giá trị |
+| {0} | Inserts the first argument |
+| {0,number} | Formats a number |
+| {0,number,integer} | Formats an integer |
+| {0,date,short} | Formats a date |
+| {0,time,short} | Formats a time |
+| {0,choice,...} | Chooses a pattern by value range |
 
-### Định dạng số và ngày theo locale
+### Formatting Numbers and Dates by Locale
 
-Không nên định dạng số hoặc ngày bằng nối chuỗi thủ công. Dùng formatter gắn với locale cần hiển thị:
+Do not format numbers or dates by manual string concatenation. Use a formatter bound to the display locale:
 
 ~~~java
 NumberFormat numbers = NumberFormat.getIntegerInstance(locale);
 String countText = numbers.format(12500);
 ~~~
 
-Nếu đưa chuỗi đã định dạng vào {0}, kết quả không phụ thuộc default locale của thread đang xử lý record. Trong formatter tùy chỉnh, có thể tạo MessageFormat(pattern, locale) để MessageFormat dùng đúng locale.
+If you pass an already-formatted string into `{0}`, the result does not depend on the default locale of the thread processing the record. In a custom formatter, you can construct `MessageFormat(pattern, locale)` so `MessageFormat` uses the intended locale.
 
-Đối với ngày/giờ, cân nhắc DateTimeFormatter cùng locale và ZoneId phù hợp. Locale quyết định cách trình bày; time zone quyết định thời điểm địa phương. Hai khái niệm này không thay thế nhau.
+For dates/times, consider `DateTimeFormatter` with an appropriate locale and `ZoneId`. Locale determines presentation; time zone determines local wall-clock time. These two concepts are not interchangeable.
 
-### Escape dấu nháy trong MessageFormat
+### Escaping Quotes in MessageFormat
 
-MessageFormat dùng dấu nháy đơn để quote cú pháp đặc biệt. Muốn hiển thị dấu nháy đơn trong kết quả, cần viết hai dấu nháy đơn liên tiếp trong pattern:
+`MessageFormat` uses single quotes to quote special syntax. To display a single quote in the output, write two consecutive single quotes in the pattern:
 
 ~~~properties
 quote.example=Người dùng ''{0}'' đã đăng nhập.
 ~~~
 
-Khi dịch, không xóa hoặc đổi thứ tự placeholder tùy tiện. Translator có thể đổi thứ tự {0}, {1} theo ngữ pháp của ngôn ngữ, nhưng số lượng và ý nghĩa tham số phải được giữ đúng.
+When translating, do not remove or reorder placeholders arbitrarily. Translators may reorder `{0}`, `{1}` to fit a language's grammar, but the count and meaning of parameters must be preserved.
 
-## 7. Fallback và tính đầy đủ của bản dịch
+## 7. Fallback and Translation Completeness
 
-Giả sử bundle gốc có:
+Suppose the root bundle has:
 
 ~~~properties
 connection.closed=Connection closed: {0}
 ~~~
 
-nhưng bundle tiếng Việt không khai báo key đó. Khi gọi bundle.getString("connection.closed"), Java tìm tiếp ở bundle cha và lấy câu tiếng Anh từ file gốc.
+but the Vietnamese bundle does not declare that key. When calling `bundle.getString("connection.closed")`, Java searches the parent bundle and retrieves the English sentence from the root file.
 
-Fallback theo key giúp ứng dụng không thất bại chỉ vì một bản dịch thiếu. Tuy nhiên, nó có thể tạo log trộn nhiều ngôn ngữ trong cùng một phiên. Với ứng dụng vận hành, hãy kiểm tra độ đầy đủ của từng bundle và quyết định rõ key nào được phép fallback.
+Key-level fallback prevents the application from failing just because one translation is missing. However, it can produce logs mixing multiple languages in the same session. For production applications, verify the completeness of each bundle and decide clearly which keys are allowed to fall back.
 
-Một số nguyên tắc:
+Some principles:
 
-- Bundle gốc phải có đầy đủ các key chuẩn.
-- Bản dịch nên được kiểm tra so với danh sách key gốc trong CI.
-- Khi thiếu key, fallback phải được ghi nhận trong quá trình kiểm thử hoặc monitoring.
-- Không dùng một câu dịch mặc định chung cho mọi key; nó làm mất ngữ nghĩa.
-- Không để key thay đổi theo ngôn ngữ hoặc theo câu chữ đã dịch.
+- The root bundle must contain all standard keys.
+- Translations should be checked against the root key list in CI.
+- Missing keys causing fallback should be surfaced during testing or monitoring.
+- Do not use a single generic default translation for every key; it destroys semantics.
+- Do not let keys change by language or by translated wording.
 
-ResourceBundle được cache theo base name, locale và class loader/module. Không nên nạp lại bundle ở mọi lần ghi log. Khi cập nhật file tài nguyên lúc ứng dụng đang chạy, cần có chiến lược reload rõ ràng; ResourceBundle.clearCache() chỉ nên dùng khi thực sự cần làm mới cache, không gọi trong hot path.
+`ResourceBundle` is cached by base name, locale, and class loader/module. Do not reload bundles on every log call. When updating resource files while an application is running, establish a clear reload strategy; `ResourceBundle.clearCache()` should only be used when cache refresh is truly needed, never on a hot path.
 
-## 8. Chọn locale cho log ở đâu?
+## 8. Where Should Log Locale Be Chosen?
 
-Locale của log là quyết định kiến trúc. Một máy chủ có thể phục vụ nhiều người dùng với locale khác nhau, trong khi log vận hành thường được đọc bởi đội hỗ trợ ở một locale chung.
+Log locale is an architectural decision. One server may serve users with different locales, while operational logs are typically read by support teams in one common locale.
 
-Các lựa chọn:
+Options:
 
-1. **Locale cố định theo dịch vụ:** log server luôn dùng một ngôn ngữ chuẩn để tìm kiếm và vận hành dễ dàng.
-2. **Locale theo tenant hoặc user:** phù hợp khi log được trả về trong giao diện riêng của tenant/user; cần chọn bundle tường minh theo request.
-3. **Locale theo người xem:** lưu event key và tham số, sau đó dịch ở dashboard. Đây thường là cách tốt khi cùng một log cần được xem bằng nhiều ngôn ngữ.
+1. **Service-fixed locale:** server logs always use one standard language for easy searching and operations.
+2. **Per-tenant or per-user locale:** suitable when logs are surfaced in a tenant/user-specific UI; select the bundle explicitly per request.
+3. **Viewer-side locale:** store the event key and parameters, then translate in the dashboard. This is often best when the same log must be viewed in multiple languages.
 
-Không nên gọi Locale.setDefault() theo từng request. Đây là trạng thái toàn JVM và có thể ảnh hưởng thread khác, formatter khác và thư viện khác. Hãy truyền Locale hoặc ResourceBundle tường minh tới nơi cần định dạng.
+Do not call `Locale.setDefault()` per request. It is JVM-wide state and can affect other threads, other formatters, and other libraries. Pass `Locale` or `ResourceBundle` explicitly to where formatting occurs.
 
-## 9. Log có cấu trúc và thông điệp đã dịch
+## 9. Structured Logs and Translated Messages
 
-Thông điệp bản địa hóa không nên làm mất khả năng tìm kiếm và phân tích log.
+Localized messages should not sacrifice log searchability and analysis.
 
-Ví dụ, nếu chỉ lưu:
+For example, if you only store:
 
 ~~~text
 Người dùng An đã đăng nhập.
 ~~~
 
-hệ thống phân tích phải hiểu nhiều bản dịch của cùng một sự kiện. Tốt hơn là giữ event key ổn định:
+an analytics system must understand multiple translations of the same event. It is better to keep a stable event key:
 
 ~~~text
 event=user.login
@@ -317,30 +317,30 @@ locale=vi-VN
 message=Người dùng An đã đăng nhập.
 ~~~
 
-java.util.logging cung cấp LogRecord với level, logger name, source class/method, message, parameters, throwable và resource bundle. Handler tùy chỉnh có thể xuất các trường ổn định này sang JSON hoặc hệ thống tập trung.
+`java.util.logging` provides `LogRecord` with level, logger name, source class/method, message, parameters, throwable, and resource bundle. A custom handler can export these stable fields to JSON or a centralized system.
 
-Khuyến nghị:
+Recommendations:
 
-- Giữ event key ổn định, ví dụ user.login, payment.declined.
-- Giữ Level và logger name không phụ thuộc bản dịch.
-- Đưa dữ liệu biến đổi vào parameters hoặc trường có cấu trúc.
-- Chỉ dịch câu chữ ở lớp formatter hoặc giao diện xem log.
-- Không đưa password, token, session secret hoặc dữ liệu cá nhân không cần thiết vào log.
-- Không dùng câu chữ đã dịch làm khóa truy vấn chính.
+- Keep event keys stable, such as `user.login` or `payment.declined`.
+- Keep `Level` and logger name independent of translation.
+- Put variable data in `parameters` or structured fields.
+- Translate wording only at the formatter or log-viewer layer.
+- Do not put passwords, tokens, session secrets, or unnecessary personal data in logs.
+- Do not use translated wording as the primary query key.
 
-Đối với log kỹ thuật và cảnh báo máy chủ, một ngôn ngữ chuẩn cùng event key ổn định thường giúp on-call, alerting và phân tích xuyên dịch vụ dễ hơn. Bản dịch có thể được tạo ở giao diện quản trị nếu cần.
+For technical logs and server alerts, a standard language paired with stable event keys generally makes on-call response, alerting, and cross-service analysis easier. Translations can be rendered in the admin UI if needed.
 
-## 10. Ứng dụng trong named module
+## 10. Applications in Named Modules
 
-Trong ứng dụng chạy trên classpath, file bundle thường được đặt theo đường dẫn tương ứng với base name, ví dụ messages/LogMessages_vi.properties.
+In classpath applications, bundle files are typically placed along a path matching the base name, such as `messages/LogMessages_vi.properties`.
 
-Trong ứng dụng dùng Java Platform Module System, việc tìm tài nguyên còn chịu quy tắc đóng gói và encapsulation của module. Bundle nên được đặt trong module phù hợp với code gọi; khi cần cung cấp bundle từ module khác, có thể dùng SPI ResourceBundleProvider và khai báo uses/provides trong module-info.java.
+In applications using the Java Platform Module System, resource lookup is also subject to module packaging and encapsulation rules. Bundles should reside in an appropriate module relative to calling code; when bundles need to be provided from another module, you can use the `ResourceBundleProvider` SPI and declare `uses`/`provides` in `module-info.java`.
 
-Không nên giả định một resource bundle nhìn thấy trên classpath sẽ tự động được phát hiện giống hệt khi chuyển ứng dụng sang named module. Hãy kiểm thử đóng gói module và đường dẫn tài nguyên trong chính cấu hình triển khai.
+Do not assume a resource bundle visible on the classpath will be discovered identically when migrating an application to named modules. Test module packaging and resource paths in the actual deployment configuration.
 
-## 11. Ví dụ Java chạy được: Java Logging với bundle tiếng Việt
+## 11. Runnable Java Example: Java Logging with a Vietnamese Bundle
 
-Cấu trúc tệp:
+File structure:
 
 ~~~text
 project/
@@ -350,7 +350,7 @@ project/
     LogMessages_vi.properties
 ~~~
 
-messages/LogMessages.properties:
+`messages/LogMessages.properties`:
 
 ~~~properties
 app.started=Application started.
@@ -359,7 +359,7 @@ requests.processed=Processed {0} requests.
 connection.closed=Connection closed: {0}
 ~~~
 
-messages/LogMessages_vi.properties:
+`messages/LogMessages_vi.properties`:
 
 ~~~properties
 app.started=Ứng dụng đã khởi động.
@@ -367,7 +367,7 @@ user.login=Người dùng {0} đã đăng nhập.
 requests.processed=Đã xử lý {0} yêu cầu.
 ~~~
 
-Chương trình LocalizedLoggingExample.java:
+Program `LocalizedLoggingExample.java`:
 
 ~~~java
 import java.text.NumberFormat;
@@ -442,7 +442,7 @@ public class LocalizedLoggingExample {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục project với Java 17 trở lên:
+Compile and run from the `project` directory with Java 17 or later:
 
 ~~~shell
 javac --release 17 -Xlint:all -d out LocalizedLoggingExample.java
@@ -450,7 +450,7 @@ cp -R messages out/
 java -cp out LocalizedLoggingExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact `stdout` output:
 
 ~~~text
 bundle locale=vi
@@ -460,35 +460,35 @@ Người dùng An đã đăng nhập.
 Connection closed: api.example.test
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Locale yêu cầu là vi-VN, nhưng chỉ có bundle LogMessages_vi.properties; vì vậy bundle.getLocale() trả về vi.
-2. Logger tắt parent handlers để ví dụ chỉ in thông điệp, không thêm timestamp hoặc metadata của ConsoleHandler mặc định.
-3. logrb nhận bundle tường minh và key; MessageOnlyFormatter dùng formatMessage để tra key và chèn tham số.
-4. Số 12.500 được định dạng bằng NumberFormat với locale vi-VN trước khi truyền vào message. Điều này tránh phụ thuộc default locale của formatter.
-5. Key connection.closed không có trong bundle tiếng Việt, nên ResourceBundle lấy giá trị từ bundle gốc. Đây là ví dụ fallback theo key; ứng dụng thực tế nên kiểm tra tính đầy đủ của bản dịch để tránh trộn ngôn ngữ ngoài ý muốn.
+1. The requested locale is `vi-VN`, but only `LogMessages_vi.properties` exists; therefore `bundle.getLocale()` returns `vi`.
+2. The logger disables parent handlers so the example prints only the message, without adding the default `ConsoleHandler`'s timestamp or metadata.
+3. `logrb` takes the explicit bundle and key; `MessageOnlyFormatter` uses `formatMessage` to look up the key and insert parameters.
+4. The number `12.500` is formatted using `NumberFormat` with locale `vi-VN` before being passed into the message. This avoids relying on the formatter's default locale.
+5. The key `connection.closed` is absent from the Vietnamese bundle, so `ResourceBundle` retrieves the value from the root bundle. This demonstrates key-based fallback; real applications should verify translation completeness to avoid unintended mixed languages.
 
-Ví dụ dùng logrb thay vì ghi câu đã dịch trực tiếp để LogRecord vẫn mang resource bundle và message key. Formatter quyết định câu chữ cuối cùng khi record được xuất.
+The example uses `logrb` rather than logging already-translated sentences directly so that `LogRecord` retains the resource bundle and message key. The formatter determines the final wording when the record is emitted.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Ghi câu chữ trực tiếp ở mọi nơi:** khó dịch đồng nhất và khó thay đổi câu chữ.
-- **Dùng câu đã dịch làm key:** key nên ổn định, độc lập ngôn ngữ.
-- **Quên bundle gốc:** locale không có bản dịch có thể không tìm được resource phù hợp.
-- **Thiếu key trong bundle cụ thể:** Java có thể lấy key từ bundle cha, dẫn tới log trộn ngôn ngữ.
-- **Thay đổi placeholder khi dịch:** có thể gây lỗi định dạng hoặc hiển thị sai dữ liệu.
-- **Nhầm ResourceBundle với Properties.load(InputStream):** quy tắc encoding không giống nhau; Java 9 UTF-8 default của ResourceBundle không làm mọi cách đọc Properties tự động thành UTF-8.
-- **Gọi Locale.setDefault() trong request:** thay đổi trạng thái toàn JVM và ảnh hưởng thread khác.
-- **Định dạng số theo locale mặc định của máy:** kết quả có thể khác locale mà người xem log yêu cầu.
-- **Chỉ lưu câu đã dịch:** khó tổng hợp cùng sự kiện giữa nhiều ngôn ngữ; giữ event key và trường có cấu trúc.
-- **Nạp bundle cho từng log record:** ResourceBundle có cache; không cần tự tạo lại hoặc clear cache trong hot path.
-- **Dùng logrb nhưng formatter bỏ qua bundle:** record có bundle không đồng nghĩa mọi formatter tùy chỉnh tự động hiển thị đúng; formatter phải định dạng message từ LogRecord.
-- **Đưa dữ liệu nhạy cảm vào placeholder:** bản dịch không làm dữ liệu log trở nên an toàn; vẫn cần chính sách redaction và kiểm soát truy cập.
+- **Hard-coding wording everywhere:** Hard to translate consistently and hard to update text.
+- **Using translated text as keys:** Keys should be stable and language-independent.
+- **Forgetting the root bundle:** Locales without translations may fail to find a suitable resource.
+- **Missing keys in a specific bundle:** Java may pull keys from a parent bundle, leading to mixed-language logs.
+- **Altering placeholders while translating:** Can cause formatting errors or display wrong data.
+- **Confusing ResourceBundle with Properties.load(InputStream):** Encoding rules differ; Java 9's UTF-8 default for `ResourceBundle` does not make all `Properties` reading methods automatically use UTF-8.
+- **Calling Locale.setDefault() inside a request:** Mutates JVM-wide state and affects other threads.
+- **Formatting numbers using the machine's default locale:** Results may differ from the locale requested by the log viewer.
+- **Storing only translated sentences:** Makes aggregating the same event across languages difficult; keep event keys and structured fields.
+- **Loading bundles for every log record:** `ResourceBundle` is cached; no need to recreate it or clear the cache on hot paths.
+- **Using logrb while the formatter ignores the bundle:** Having a bundle on a record does not guarantee every custom formatter displays it properly; the formatter must format the message from `LogRecord`.
+- **Putting sensitive data in placeholders:** Translation does not make log data safe; redaction policies and access controls are still required.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- ResourceBundle — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html — bundle lookup, locale candidate, parent fallback, cache và ResourceBundleProvider.
-- Logger — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Logger.html — logrb, logger resource bundle và ghi log với tham số.
-- Formatter — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Formatter.html — formatMessage và cách formatter giải quyết bundle key.
-- MessageFormat — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/MessageFormat.html — placeholder, number/date formatting và cú pháp pattern.
-- JEP 226: UTF-8 Property Resource Bundles: https://openjdk.org/jeps/226 — thay đổi encoding mặc định cho properties resource bundles từ Java 9.
+- ResourceBundle — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html — bundle lookup, locale candidates, parent fallback, caching, and `ResourceBundleProvider`.
+- Logger — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Logger.html — `logrb`, logger resource bundles, and parameterized logging.
+- Formatter — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Formatter.html — `formatMessage` and how formatters resolve bundle keys.
+- MessageFormat — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/MessageFormat.html — placeholders, number/date formatting, and pattern syntax.
+- JEP 226: UTF-8 Property Resource Bundles: https://openjdk.org/jeps/226 — change to UTF-8 default encoding for properties resource bundles since Java 9.

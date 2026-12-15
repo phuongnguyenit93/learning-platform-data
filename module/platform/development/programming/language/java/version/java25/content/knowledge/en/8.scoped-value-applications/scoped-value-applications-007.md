@@ -1,62 +1,62 @@
-# Chuyển ngữ cảnh chỉ đọc phù hợp từ ThreadLocal sang ScopedValue
+# Migrating Suitable Read-Only Context from ThreadLocal to ScopedValue
 
-## 1. Mục tiêu: chuyển đúng loại context, không thay ThreadLocal một cách máy móc
+## 1. Objective: Migrate the Right Contexts, Never Replace ThreadLocal Mechanically
 
-Trong ứng dụng Java, nhiều tầng xử lý cần đọc chung một số thông tin của lần thực thi hiện tại: request ID, tenant đã được xác thực, locale, correlation metadata hoặc principal đã được kiểm tra. Nếu truyền các giá trị này qua mọi tham số của mọi phương thức, chữ ký API có thể trở nên dài và lặp lại.
+In Java applications, many processing layers need to read shared metadata for the current execution: request ID, verified tenant, locale, correlation metadata, or verified principal. Passing these values through every parameter of every method can make API signatures verbose and repetitive.
 
-Một cách làm lâu đời là dùng **`ThreadLocal`**: đặt giá trị ở đầu request, để các method phía dưới đọc qua cùng một key, rồi gọi `remove()` khi hoàn tất. Cách này vẫn được Java hỗ trợ và vẫn có use case phù hợp. Nhưng với dữ liệu chỉ cần **truyền một chiều, đọc trong một phạm vi có giới hạn**, Java 25 cung cấp **`ScopedValue`** như một mô hình rõ ràng hơn về vòng đời.
+A longstanding approach is **`ThreadLocal`**: set the value at the start of a request, let downstream methods read via the same key, and call `remove()` when finished. That pattern remains supported in Java and still has valid use cases. However, for data that only needs **one-way propagation, read-only within a bounded scope**, Java 25 provides **`ScopedValue`** as a clearer lifecycle model.
 
-Bài **Chuyển ngữ cảnh chỉ đọc phù hợp từ ThreadLocal sang ScopedValue** thuộc chương **Ứng dụng ScopedValue** của module **JAVA_VERSION_JAVA25**. Nội dung tập trung vào việc phân loại use case, chuyển đổi boundary, thay đổi cách đọc, xử lý nested scope và kiểm tra các điểm bất đồng bộ.
+The lesson **Migrating Suitable Read-Only Context from ThreadLocal to ScopedValue** belongs to the **ScopedValue Applications** chapter of module **JAVA_VERSION_JAVA25**. It focuses on classifying use cases, migrating boundaries, updating reads, handling nested scopes, and inspecting asynchronous boundaries.
 
-### Sau bài này, người học có thể
+### After This Lesson, Learners Will Be Able To
 
-1. Nhận biết ThreadLocal nào đang truyền context chỉ đọc và ThreadLocal nào thật sự giữ trạng thái mutable theo thread.
-2. Thay cặp `set()/try/finally/remove()` bằng `ScopedValue.where(...).run(...)` hoặc `call(...)`.
-3. Thiết kế một key có phạm vi truy cập phù hợp và một context object bất biến.
-4. Xử lý nested context mà không làm mất giá trị của scope bên ngoài.
-5. Phân biệt hành vi mặc định của `ThreadLocal.get()` với `ScopedValue.get()` khi chưa có giá trị.
-6. Truyền context qua executor một cách tường minh và hiểu giới hạn inheritance của StructuredTaskScope trong Java 25.
-7. Tránh thay nhầm ThreadLocal do framework quản lý như MDC, security context hoặc transaction context.
-8. Viết test để chứng minh binding được phục hồi, không rò context và không chia sẻ mutable state thiếu đồng bộ.
+1. Distinguish which `ThreadLocal`s carry read-only context versus which genuinely hold mutable per-thread state.
+2. Replace `set()/try/finally/remove()` pairs with `ScopedValue.where(...).run(...)` or `call(...)`.
+3. Design a key with appropriate access visibility and an immutable context object.
+4. Handle nested contexts without losing the outer scope's value.
+5. Distinguish `ThreadLocal.get()` default behavior from `ScopedValue.get()` when unbound.
+6. Pass context across executors explicitly and understand `StructuredTaskScope` inheritance limits in Java 25.
+7. Avoid accidentally replacing framework-managed `ThreadLocal`s such as MDC, security context, or transaction context.
+8. Write tests proving bindings are restored, context does not leak, and mutable state is not shared without synchronization.
 
-> **Phạm vi phiên bản:** `ScopedValue` đã là API chính thức trong Java 25 theo **JEP 506**. Ví dụ chính trong bài dùng JDK 25 mà không cần `--enable-preview`. **Structured Concurrency** vẫn ở trạng thái preview trong JDK 25; phần này chỉ giải thích mối liên hệ và không yêu cầu dùng API preview để hoàn thành bài.
+> **Version Scope:** `ScopedValue` is an official API in Java 25 per **JEP 506**. Core examples in this lesson use JDK 25 without `--enable-preview`. **Structured Concurrency** remains preview in JDK 25; that section only explains the relationship and does not require preview APIs to complete the lesson.
 
-## 2. Phân loại ThreadLocal trước khi migration
+## 2. Classifying ThreadLocal Usages Before Migration
 
-Không phải mọi `ThreadLocal` đều nên được thay bằng `ScopedValue`. Hãy bắt đầu bằng cách tìm các khai báo:
+Not every `ThreadLocal` should be replaced with `ScopedValue`. Begin by locating declarations like:
 
 ~~~java
 private static final ThreadLocal<?> CURRENT = new ThreadLocal<>();
 ~~~
 
-Sau đó truy vết ba việc: nơi ghi, nơi đọc và nơi xóa. Đừng chỉ đổi tên API rồi giữ nguyên thiết kế cũ.
+Then trace three things: where it is written, where it is read, and where it is cleared. Never just rename the API while keeping the old design intact.
 
-| Kiểu sử dụng hiện tại | Ví dụ | Hướng xử lý |
+| Current Usage Pattern | Example | Recommended Action |
 | --- | --- | --- |
-| Context đặt một lần ở boundary, nhiều tầng chỉ đọc | request ID, locale, immutable request metadata | **Ứng viên tốt cho ScopedValue** |
-| Context có thể được thay trong một phạm vi lồng nhau có chủ đích | locale override cho một tác vụ con | ScopedValue với nested binding |
-| Mutable state riêng của từng thread | formatter/cache/accumulator có lifecycle theo thread | Giữ ThreadLocal hoặc thiết kế lại ownership |
-| Giá trị thay đổi nhiều lần bởi các callee | mutable workflow state | Truyền tham số/result hoặc dùng state owner rõ ràng |
-| Framework tự quản lý | logging MDC, security context, transaction context | Dùng cơ chế tích hợp của framework; không thay nội bộ tùy tiện |
-| Context cần đi qua HTTP/message broker | trace context, correlation metadata liên service | Dùng chuẩn propagation của framework/giao thức |
-| Giá trị chỉ có ở một thread lâu dài | cache theo thread hoặc thư viện cũ yêu cầu ThreadLocal | Đánh giá giữ nguyên, giới hạn lifecycle và cleanup |
+| Context set once at boundary, read-only across layers | Request ID, locale, immutable request metadata | **Strong candidate for `ScopedValue`** |
+| Context intentionally overridden in a nested scope | Locale override for a sub-task | `ScopedValue` with nested binding |
+| Mutable per-thread state | Thread-scoped formatter/cache/accumulator | Keep `ThreadLocal` or redesign ownership |
+| Value mutated repeatedly by callees | Mutable workflow state | Pass parameters/results or use an explicit state owner |
+| Framework-managed state | Logging MDC, security context, transaction context | Use framework integration mechanisms; do not swap internals arbitrarily |
+| Context crossing HTTP/message broker | Trace context, cross-service correlation metadata | Use framework/protocol propagation standards |
+| Value bound to a long-lived thread | Per-thread cache or legacy library requiring `ThreadLocal` | Evaluate keeping it with strict lifecycle and cleanup |
 
-### 2.1. Dấu hiệu một ThreadLocal phù hợp để chuyển
+### 2.1. Signs a ThreadLocal Is a Good Migration Candidate
 
-Một use case thường phù hợp nếu tất cả điều sau đúng:
+A use case is typically suitable if all of the following hold:
 
-- Có **một điểm thiết lập** dễ xác định, chẳng hạn request filter hoặc command handler.
-- Các phương thức downstream chủ yếu gọi `get()` để đọc.
-- Giá trị không cần được thay tùy ý bởi một helper bất kỳ.
-- Có thể giới hạn thời gian truy cập bằng một khối xử lý cụ thể.
-- Object được bind là immutable hoặc được chia sẻ theo quy tắc đồng bộ hóa rõ ràng.
-- Khi công việc kết thúc, context phải hết hiệu lực tự nhiên.
+- There is an easily identified **single setup point**, such as a request filter or command handler.
+- Downstream methods primarily call `get()` to read.
+- Arbitrary helpers do not need to mutate the value freely.
+- Access lifetime can be bounded by a specific execution block.
+- The bound object is immutable or shared under explicit synchronization rules.
+- When the work finishes, the context should expire naturally.
 
-Nếu code hiện tại gọi `set()` ở nhiều tầng, thay đổi giá trị liên tục hoặc dựa vào một cache mutable theo thread, cần thiết kế lại trước khi migration.
+If existing code calls `set()` across multiple layers, mutates values continuously, or relies on a mutable per-thread cache, redesign before migrating.
 
-## 3. ThreadLocal và ScopedValue khác nhau ở đâu?
+## 3. Where Do ThreadLocal and ScopedValue Differ?
 
-### 3.1. Mẫu ThreadLocal quen thuộc
+### 3.1. The Familiar ThreadLocal Pattern
 
 ~~~java
 public final class LegacyRequestContext {
@@ -86,11 +86,11 @@ public final class LegacyRequestContext {
 }
 ~~~
 
-Cách này hợp lệ, nhưng lifecycle phụ thuộc vào việc mọi đường thoát đều chạy cleanup. Nếu quên `remove()` trong một thread pool, worker có thể giữ lại dữ liệu của request trước đó.
+This pattern works, yet its lifecycle depends on every exit path executing cleanup. Forgetting `remove()` in a thread pool can leave a worker holding data from a previous request.
 
-Một điểm nữa: nếu `runWith()` được gọi lồng nhau, việc inner call gọi `remove()` sẽ xóa luôn giá trị outer. Muốn hỗ trợ nested scope đúng, wrapper ThreadLocal phải lưu và phục hồi giá trị cũ.
+Another point: if `runWith()` is nested, an inner `remove()` clears the outer value as well. Supporting nested scopes cleanly requires the `ThreadLocal` wrapper to save and restore the prior value manually.
 
-### 3.2. Mẫu ScopedValue tương ứng
+### 3.2. The Equivalent ScopedValue Pattern
 
 ~~~java
 public final class RequestContextScope {
@@ -112,7 +112,7 @@ public final class RequestContextScope {
 }
 ~~~
 
-Cách sử dụng ở boundary:
+Boundary usage:
 
 ~~~java
 RequestContextScope.runWith("req-2025-001", () -> {
@@ -120,7 +120,7 @@ RequestContextScope.runWith("req-2025-001", () -> {
 });
 ~~~
 
-Ở downstream service:
+In a downstream service:
 
 ~~~java
 public void submit() {
@@ -129,36 +129,36 @@ public void submit() {
 }
 ~~~
 
-Khác biệt chính:
+Key differences:
 
-- `ThreadLocal.set()` thay giá trị hiện tại của thread và có thể được gọi ở bất cứ nơi nào giữ reference tới key.
-- `ScopedValue.where(key, value).run(action)` tạo một **binding có phạm vi**, chỉ hoạt động trong khi action đang chạy.
-- Khi action kết thúc bình thường hoặc ném exception, binding được phục hồi về trạng thái trước đó.
-- Không có `ScopedValue.set()` hoặc `remove()` tương ứng; cấu trúc lời gọi xác định thời gian sống của binding.
-- `ScopedValue` phù hợp cho **one-way transmission**: caller bind, callee đọc.
+- `ThreadLocal.set()` mutates the thread's current slot and can be invoked anywhere holding a reference to the key.
+- `ScopedValue.where(key, value).run(action)` creates a **scoped binding**, active only while `action` runs.
+- When `action` returns normally or throws an exception, the binding is restored to its previous state.
+- There is no `ScopedValue.set()` or `remove()` equivalent; the call structure defines the binding's lifetime.
+- `ScopedValue` fits **one-way transmission**: caller binds, callee reads.
 
-### 3.3. Bảng so sánh
+### 3.3. Comparison Table
 
-| Tiêu chí | ThreadLocal | ScopedValue |
+| Criterion | ThreadLocal | ScopedValue |
 | --- | --- | --- |
-| Cách thiết lập | `set(value)` | `where(key, value).run/call(action)` |
-| Cách đọc | `get()` | `get()` |
-| Thay binding trong cùng phạm vi | Có thể `set()` lại | Không; dùng nested `where` để rebind |
-| Kết thúc context | `remove()`/quản lý thủ công | Tự phục hồi khi action kết thúc |
-| Mặc định khi chưa có giá trị | `null` hoặc `initialValue()` | `get()` ném `NoSuchElementException` |
-| Nested scope | Phải tự lưu/khôi phục giá trị trước | Có sẵn nested rebinding |
-| Dữ liệu mutable | Có thể, nhưng phải quản lý ownership | Không bị cấm, nhưng không tự an toàn; ưu tiên immutable |
-| Chia sẻ sang StructuredTaskScope | Không phải cơ chế context mặc định của ThreadLocal | Binding được capture và inherit theo structured scope |
-| Chia sẻ sang executor bất kỳ | Không tự động trừ khi có cơ chế riêng | Không tự động |
-| Mục tiêu điển hình | Per-thread state | Context truyền một chiều trong dynamic scope |
+| How it is set | `set(value)` | `where(key, value).run/call(action)` |
+| How it is read | `get()` | `get()` |
+| Replacing binding in same scope | Can call `set()` again | No; use nested `where` to rebind |
+| Ending context | `remove()` / manual management | Auto-restored when action ends |
+| Default when unset | `null` or `initialValue()` | `get()` throws `NoSuchElementException` |
+| Nested scopes | Must manually save/restore prior value | Built-in nested rebinding |
+| Mutable data | Possible, but ownership must be managed | Not forbidden, but not auto-thread-safe; prefer immutable |
+| Sharing with `StructuredTaskScope` | Not `ThreadLocal`'s default context model | Bindings captured and inherited per structured scope |
+| Sharing with arbitrary executors | Not automatic without dedicated mechanism | Not automatic |
+| Typical goal | Per-thread state | One-way context in a dynamic scope |
 
-**ThreadLocal không phải API lỗi thời.** Nó vẫn cần thiết trong một số thư viện và use case per-thread mutable. Quyết định migration dựa trên semantics của dữ liệu và lifecycle, không dựa trên việc API nào mới hơn.
+**`ThreadLocal` is not deprecated or obsolete.** It remains necessary for certain libraries and mutable per-thread use cases. Migration decisions should be driven by data semantics and lifecycle, not merely by which API is newer.
 
-## 4. Chuyển từ set/remove sang where/run
+## 4. Moving from set/remove to where/run
 
-Ví dụ có một tác vụ không trả kết quả.
+Suppose an operation returns no value.
 
-**Trước migration:**
+**Before migration:**
 
 ~~~java
 private static final ThreadLocal<RequestInfo> CURRENT =
@@ -174,7 +174,7 @@ void handle(RequestInfo requestInfo) {
 }
 ~~~
 
-**Sau migration:**
+**After migration:**
 
 ~~~java
 private static final ScopedValue<RequestInfo> CURRENT =
@@ -186,7 +186,7 @@ void handle(RequestInfo requestInfo) {
 }
 ~~~
 
-Các phương thức phía dưới tiếp tục đọc qua `CURRENT.get()`:
+Downstream methods continue reading via `CURRENT.get()`:
 
 ~~~java
 void audit() {
@@ -195,11 +195,11 @@ void audit() {
 }
 ~~~
 
-Điểm quan trọng: binding chỉ có hiệu lực **trong quá trình thực thi lambda và các lời gọi đồng bộ từ nó**. Không lấy giá trị trong lambda rồi lưu reference vào một static field hoặc dùng sau khi scope đã đóng mà vẫn kỳ vọng binding còn hiệu lực.
+Crucial point: the binding is active **only during the lambda execution and synchronous calls made from it**. Never read the value inside the lambda, stash the reference in a static field, or use it after the scope closes while expecting the binding to remain valid.
 
-### 4.1. Khi cần kết quả, dùng call()
+### 4.1. When Returning a Result, Use call()
 
-`run()` phù hợp với `Runnable`. Nếu muốn nhận kết quả, dùng `call()`:
+`run()` fits `Runnable`. When a return value is needed, use `call()`:
 
 ~~~java
 private static final ScopedValue<String> TENANT =
@@ -209,11 +209,11 @@ String result = ScopedValue.where(TENANT, "tenant-a")
     .call(() -> reportService.generate());
 ~~~
 
-Trong method có checked exception, xử lý theo chữ ký exception của method gọi hoặc bắt exception tại boundary. Không bọc mọi exception thành một giá trị mặc định chỉ để tránh khai báo throws.
+In methods with checked exceptions, declare them per the caller's exception signature or handle them at the boundary. Never swallow every exception into a default return value just to avoid a `throws` clause.
 
-## 5. Xây dựng context object thay vì nhiều ThreadLocal rời rạc
+## 5. Building One Context Object Instead of Many Scattered ThreadLocals
 
-Một codebase cũ có thể chứa:
+Legacy codebases often contain:
 
 ~~~java
 static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
@@ -222,9 +222,9 @@ static final ThreadLocal<Locale> LOCALE = new ThreadLocal<>();
 static final ThreadLocal<String> ACTOR_ID = new ThreadLocal<>();
 ~~~
 
-Chuyển máy móc thành bốn `ScopedValue` riêng biệt sẽ tạo nhiều binding và khiến việc xác định context đầy đủ khó hơn. Tài liệu Java 25 cũng khuyến nghị dùng một record để gom nhiều giá trị khi cần truyền chúng cùng nhau.
+Mechanically converting these into four separate `ScopedValue`s creates excessive bindings and makes reasoning about the complete context harder. Java 25 documentation likewise recommends grouping multiple values into a single record when they travel together.
 
-### 5.1. Tạo immutable record
+### 5.1. Creating an Immutable Record
 
 ~~~java
 import java.util.Locale;
@@ -253,11 +253,11 @@ public record RequestContext(
 }
 ~~~
 
-Record có component fields final, còn `Set.copyOf` và `Map.copyOf` tạo collection không sửa được qua API collection. Ở ví dụ này, các phần tử là `String` immutable nên context có cấu trúc an toàn hơn để chia sẻ chỉ đọc.
+Records have `final` component fields, while `Set.copyOf` and `Map.copyOf` produce collections that cannot be mutated through collection APIs. Here, elements are immutable `String`s, giving the context a safer read-only structure.
 
-**Lưu ý:** record không tự đảm bảo immutable sâu nếu component chứa object mutable. Nếu `Map<String, UserProfile>` giữ các `UserProfile` mutable, map không sửa được nhưng object profile vẫn có thể bị thay đổi.
+**Note:** a record does not guarantee deep immutability if components hold mutable objects. If `Map<String, UserProfile>` holds mutable `UserProfile` instances, the map itself cannot be modified yet profile objects still can.
 
-### 5.2. Một key cho toàn bộ request context
+### 5.2. One Key for the Entire Request Context
 
 ~~~java
 import java.util.Objects;
@@ -292,11 +292,11 @@ public final class RequestContexts {
 }
 ~~~
 
-Việc giữ key ở dạng `private static final` giúp giới hạn code có quyền bind/rebind trực tiếp. Những nơi khác chỉ được đọc qua API `current()`. Đây là một cách dùng `ScopedValue` như **capability key**: code muốn truy cập giá trị phải có quyền truy cập tới chính key hoặc facade được cung cấp.
+Keeping the key `private static final` restricts which code can bind or rebind directly. Other callers can read only via `current()`. This uses `ScopedValue` as a **capability key**: code wanting access to the value must hold access to the key itself or the provided facade.
 
-### 5.3. Dùng ở request boundary
+### 5.3. Using It at the Request Boundary
 
-Ví dụ controller/application entrypoint đã xác thực thông tin request:
+Example of a controller/application entry point with verified request information:
 
 ~~~java
 RequestContext context = new RequestContext(
@@ -312,9 +312,9 @@ RequestContexts.runWith(context, () -> {
 });
 ~~~
 
-`requestId` có thể lấy từ correlation middleware; `tenantId` và `actorId` phải lấy từ **principal đã xác thực/ủy quyền**. Không dùng trực tiếp header tùy ý của client để tạo danh tính hoặc quyền truy cập.
+`requestId` can come from correlation middleware; `tenantId` and `actorId` must come from an **authenticated/authorized principal**. Never use arbitrary client headers directly to establish identity or permissions.
 
-### 5.4. Đọc ở nhiều tầng
+### 5.4. Reading Across Layers
 
 ~~~java
 public final class OrderAuditService {
@@ -332,13 +332,13 @@ public final class OrderAuditService {
 }
 ~~~
 
-Các method không cần thêm ba tham số context nếu đây thực sự là metadata xuyên tầng. Nhưng dữ liệu nghiệp vụ ảnh hưởng kết quả xử lý — như account ID, order ID hoặc số lượng — vẫn nên truyền qua API một cách tường minh.
+Methods avoid adding three extra context parameters when these fields truly represent cross-cutting metadata. However, business inputs driving computation—such as account ID, order ID, or quantity—should still be passed explicitly through the API.
 
-## 6. Xử lý nested request context
+## 6. Handling Nested Request Contexts
 
-Một số use case hợp lệ cần một context con: chạy tác vụ với locale khác, gắn correlation ID cho một operation con hoặc chuyển sang tenant scope đã được kiểm tra theo một quy tắc rõ ràng.
+Some valid use cases need a child context: running a sub-task under a different locale, attaching a child correlation ID to a sub-operation, or switching to a tenant scope validated under explicit rules.
 
-`ScopedValue` hỗ trợ **nested rebinding**:
+`ScopedValue` supports **nested rebinding**:
 
 ~~~java
 private static final ScopedValue<String> OPERATION =
@@ -355,11 +355,11 @@ ScopedValue.where(OPERATION, "request").run(() -> {
 });
 ~~~
 
-Khi scope con kết thúc, binding bên ngoài được phục hồi tự động.
+When the child scope completes, the outer binding is restored automatically.
 
-### 6.1. So sánh với ThreadLocal lồng nhau
+### 6.1. Comparing with Nested ThreadLocal
 
-Nếu dùng `ThreadLocal` và chỉ `remove()` sau mỗi lần gọi, inner scope sẽ xóa giá trị outer. Muốn xử lý nested scope đúng, phải lưu previous value:
+If using `ThreadLocal` and simply calling `remove()` after each invocation, the inner scope wipes out the outer value. To handle nested scopes correctly, you must save the previous value:
 
 ~~~java
 static void runWithThreadLocal(
@@ -382,17 +382,17 @@ static void runWithThreadLocal(
 }
 ~~~
 
-Ví dụ giả định `null` nghĩa là “không có binding”. Nếu hệ thống cho phép giá trị null hoặc dùng `ThreadLocal.withInitial`, cần một cách phân biệt trạng thái ban đầu và giá trị cũ chính xác hơn.
+This snippet assumes `null` means "unbound." If the system permits `null` values or uses `ThreadLocal.withInitial`, a more accurate way to distinguish initial state from prior values is required.
 
-Với `ScopedValue`, không phải viết logic lưu/khôi phục này; cấu trúc nested `where` thể hiện rõ vùng override.
+With `ScopedValue`, you do not write any save/restore boilerplate; nested `where` blocks express the override region cleanly.
 
-### 6.2. Không dùng nested binding để lách security
+### 6.2. Never Use Nested Binding to Bypass Security
 
-Nested context có thể bind một actor/tenant khác về mặt kỹ thuật, nhưng **không chứng minh caller được phép hành động dưới danh tính đó**. Chỉ bind principal đã được kiểm tra bởi security layer, và mọi thay đổi danh tính/ủy quyền phải qua quy trình impersonation/delegation có audit riêng.
+A nested context can technically bind a different actor or tenant, yet **that does not prove the caller is allowed to act under that identity**. Only bind principals verified by the security layer, and route any identity/authorization switches through audited impersonation/delegation workflows.
 
-## 7. Xử lý context không tồn tại
+## 7. Handling Missing Context
 
-Một khác biệt dễ gây lỗi khi migration là giá trị trả về lúc chưa bind.
+One migration pitfall is the value returned when unbound.
 
 ### ThreadLocal
 
@@ -400,10 +400,10 @@ Một khác biệt dễ gây lỗi khi migration là giá trị trả về lúc 
 private static final ThreadLocal<String> USER =
     new ThreadLocal<>();
 
-String user = USER.get(); // null nếu chưa set
+String user = USER.get(); // null if not set
 ~~~
 
-Nếu dùng `ThreadLocal.withInitial(...)`, `get()` có thể gọi initializer và trả về giá trị mặc định.
+If using `ThreadLocal.withInitial(...)`, `get()` invokes the initializer and returns a default value.
 
 ### ScopedValue
 
@@ -411,10 +411,10 @@ Nếu dùng `ThreadLocal.withInitial(...)`, `get()` có thể gọi initializer 
 private static final ScopedValue<String> USER =
     ScopedValue.newInstance();
 
-String user = USER.get(); // NoSuchElementException nếu chưa bind
+String user = USER.get(); // NoSuchElementException if unbound
 ~~~
 
-API Java 25 có các cách đọc rõ nghĩa:
+The Java 25 API provides explicit read options:
 
 ~~~java
 String optionalUser = USER.orElse("anonymous");
@@ -423,7 +423,7 @@ String requiredUser = USER.orElseThrow(
     () -> new IllegalStateException("User context is required"));
 ~~~
 
-Hoặc kiểm tra:
+Or check first:
 
 ~~~java
 if (USER.isBound()) {
@@ -431,26 +431,26 @@ if (USER.isBound()) {
 }
 ~~~
 
-### Chọn chính sách
+### Choosing a Policy
 
-| Trường hợp | Cách dùng |
+| Scenario | Usage |
 | --- | --- |
-| Request context bắt buộc | `orElseThrow(...)` hoặc `get()` và để lỗi thiếu context lộ rõ |
-| Metadata tùy chọn | `orElse(defaultValue)` |
-| Chỉ chạy logic khi có binding | `isBound()` |
-| Trước đây dùng `withInitial` | Khởi tạo context ở boundary hoặc dùng `orElse(...)` nếu default thật sự an toàn |
+| Mandatory request context | `orElseThrow(...)` or `get()`, letting missing-context errors surface loudly |
+| Optional metadata | `orElse(defaultValue)` |
+| Run logic only when bound | `isBound()` |
+| Previously used `withInitial` | Initialize context at the boundary or use `orElse(...)` only if the default is genuinely safe |
 
-Không chuyển `ThreadLocal.withInitial(() -> ADMIN)` thành `ScopedValue.orElse(ADMIN)` một cách máy móc. Default quyền cao là lỗi bảo mật. Với principal/tenant, thiếu context thường phải **fail closed**.
+Never mechanically turn `ThreadLocal.withInitial(() -> ADMIN)` into `ScopedValue.orElse(ADMIN)`. Privileged defaults are security vulnerabilities. For principals and tenants, missing context should usually **fail closed**.
 
-### Giá trị null
+### Null Values
 
-API `ScopedValue.where(key, value)` cho phép bind `null`; khi đó `isBound()` vẫn có thể là true trong khi `get()` trả về null. Tuy nhiên, context nghiệp vụ nên tránh null vì nó làm mơ hồ giữa “đã bind nhưng không có dữ liệu” và “chưa thiết lập boundary”. Ưu tiên object không null, `Optional` hoặc trạng thái domain tường minh.
+`ScopedValue.where(key, value)` permits binding `null`; `isBound()` then returns `true` while `get()` returns `null`. Business contexts should avoid `null`, however, because it blurs "bound with no data" and "boundary never established." Prefer non-null objects, `Optional`, or explicit domain states.
 
-## 8. Đưa dữ liệu vào scope mà không làm rò reference mutable
+## 8. Passing Data into Scope Without Leaking Mutable References
 
-`ScopedValue` cố định binding, không đóng băng object. Khi chuyển context từ ThreadLocal sang ScopedValue, cần kiểm tra **referent** được bind có thực sự phù hợp với mô hình read-only hay không.
+`ScopedValue` fixes the binding, not the object's mutability. When migrating a context from `ThreadLocal` to `ScopedValue`, check whether the bound **referent** genuinely fits a read-only model.
 
-### 8.1. Rủi ro với collection mutable
+### 8.1. Risk with Mutable Collections
 
 ~~~java
 var roles = new java.util.ArrayList<String>();
@@ -463,9 +463,9 @@ ScopedValue.where(CONTEXT, context).run(() -> {
 });
 ~~~
 
-Nếu `LegacyContext.roles()` trả về chính `ArrayList`, callee đã thay đổi context mặc dù không có API để thay binding. Mọi nơi đang giữ cùng reference đều nhìn thấy thay đổi.
+If `LegacyContext.roles()` returns the underlying `ArrayList` directly, the callee mutated the context despite having no API to change the binding. Anyone holding the same reference sees the mutation.
 
-### 8.2. Defensive copy tại boundary
+### 8.2. Defensive Copying at the Boundary
 
 ~~~java
 import java.util.List;
@@ -482,25 +482,25 @@ public record AccessContext(
 }
 ~~~
 
-Bản sao này ngăn caller thêm/xóa phần tử thông qua list gốc sau khi tạo context và ngăn code downstream sửa cấu trúc list trả ra. Nếu các phần tử là object mutable, phải bảo đảm chúng immutable hoặc copy theo chính sách phù hợp.
+This copy prevents callers from adding/removing elements through the original list after creating the context, and prevents downstream code from mutating the returned list structure. If elements themselves are mutable objects, ensure they are immutable or copied according to policy.
 
-### 8.3. Quy tắc cho context dùng chung
+### 8.3. Rules for Shared Contexts
 
-- Ưu tiên String, primitive wrappers, enum, UUID, Locale và immutable records.
-- Với List/Set/Map, tạo snapshot bằng `copyOf` khi boundary cần cô lập cấu trúc.
-- Không bind một mutable request bag rồi để nhiều tầng tùy ý `put()`.
-- Không chia sẻ một mutable referent giữa nhiều worker nếu chưa có synchronization/ownership rõ.
-- Không xem `ScopedValue` là cơ chế transaction hay rollback.
+- Prefer `String`, primitive wrappers, `enum`, `UUID`, `Locale`, and immutable records.
+- For `List`/`Set`/`Map`, create snapshots with `copyOf` whenever the boundary needs structural isolation.
+- Never bind a mutable request bag and let layers call `put()` arbitrarily.
+- Never share a mutable referent across workers without clear synchronization/ownership.
+- Never treat `ScopedValue` as a transaction or rollback mechanism.
 
-## 9. Context propagation qua async boundary
+## 9. Context Propagation Across Async Boundaries
 
-Một migration dễ bị sai khi ứng dụng chuyển từ xử lý đồng bộ sang executor, callback hoặc virtual thread.
+Migrations often break when an application moves from synchronous execution to executors, callbacks, or virtual threads.
 
-### 9.1. Binding là per-thread
+### 9.1. Bindings Are Per-Thread
 
-Theo API Java 25, binding `ScopedValue` gắn với thread hiện tại. Một thread khác không tự động có binding chỉ vì nó được tạo trong lúc parent đang ở scope.
+Per the Java 25 API, `ScopedValue` bindings belong to the current thread. Another thread does not automatically inherit bindings merely because it was spawned while a parent was in scope.
 
-Ví dụ minh họa với executor:
+Illustrative example with an executor:
 
 ~~~java
 private static final ScopedValue<String> REQUEST_ID =
@@ -524,9 +524,9 @@ try {
 }
 ~~~
 
-Worker của executor là thread thực thi task độc lập; nó không tự nhận binding từ caller. Không giả định `Thread.ofVirtual().start(...)`, callback của framework hay `CompletableFuture.supplyAsync(...)` đều tự truyền scoped binding.
+The executor worker executes tasks independently; it does not inherit bindings from the caller. Never assume `Thread.ofVirtual().start(...)`, framework callbacks, or `CompletableFuture.supplyAsync(...)` automatically carry scoped bindings.
 
-### 9.2. Cách đơn giản: truyền snapshot và bind lại ở worker
+### 9.2. Simple Approach: Pass a Snapshot and Rebind in the Worker
 
 ~~~java
 RequestContext snapshot = RequestContexts.current();
@@ -536,9 +536,9 @@ Future<Receipt> future = executor.submit(() ->
         () -> shippingService.createReceipt()));
 ~~~
 
-Trong code production, nếu key là `private` bên trong `RequestContexts`, hãy cung cấp method facade như `RequestContexts.callWith(snapshot, action)` để worker bind đúng key mà không phải mở quyền truy cập trực tiếp.
+In production code, if the key is `private` inside `RequestContexts`, provide a facade method such as `RequestContexts.callWith(snapshot, action)` so workers bind the proper key without exposing direct access.
 
-Ví dụ facade:
+Facade example:
 
 ~~~java
 public static <T> T callWith(
@@ -549,45 +549,45 @@ public static <T> T callWith(
 }
 ~~~
 
-Đoạn facade minh họa kiểu kết quả và exception unchecked; nếu action có checked exception, khai báo generic exception tương ứng theo chữ ký `ScopedValue.CallableOp`/`Carrier.call` của JDK 25 hoặc bắt exception tại boundary. Không nuốt lỗi chỉ để giữ một chữ ký đơn giản.
+This facade illustrates a return type and unchecked exceptions; if the action throws checked exceptions, declare the corresponding generic exception parameter matching JDK 25's `ScopedValue.CallableOp`/`Carrier.call` signature, or handle exceptions at the boundary. Never swallow errors just to keep a signature simple.
 
-### 9.3. StructuredTaskScope trong Java 25
+### 9.3. StructuredTaskScope in Java 25
 
-`ScopedValue` hỗ trợ inheritance trong **các trường hợp có cấu trúc**. Khi dùng `StructuredTaskScope`, binding hiện hành được capture lúc tạo task scope và được inherit bởi các subtask được fork trong scope đó. Điều này giúp các task con đọc cùng context mà không phải truyền tham số qua từng tầng.
+`ScopedValue` supports inheritance in **structured cases**. When using `StructuredTaskScope`, active bindings are captured at task-scope creation and inherited by subtasks forked inside that scope. This lets child tasks read the same context without threading parameters through every layer.
 
-Tuy nhiên, trong **JDK 25, Structured Concurrency vẫn là preview** (JEP 505). Nếu dự án chọn sử dụng, phải quyết định rõ việc bật preview ở compiler/runtime và chấp nhận API preview cho đúng môi trường triển khai. Bài này không dùng nó làm cơ chế bắt buộc cho migration production; giải pháp snapshot + bind lại ở worker có thể áp dụng với API ổn định.
+However, in **JDK 25, Structured Concurrency remains preview** (JEP 505). If a project opts into it, it must explicitly enable preview at compile/runtime and accept a preview API for its deployment target. This lesson does not mandate it for production migration; the snapshot + worker rebind pattern works entirely with finalized APIs.
 
-### 9.4. Không truyền nguyên context nhạy cảm vô điều kiện
+### 9.4. Do Not Unconditionally Propagate Entire Sensitive Contexts
 
-Trước khi gửi snapshot tới worker, hãy hỏi:
+Before sending a snapshot to a worker, ask:
 
-- Task có cần toàn bộ context hay chỉ request ID?
-- Principal có còn hợp lệ trong thời gian task chạy?
-- Task có thể tồn tại lâu hơn request ban đầu không?
-- Có cần truyền trace context qua API tracing thay vì tự mang trace ID?
-- Dữ liệu nào cần loại bỏ hoặc redact?
-- Retry có thể sử dụng context cũ sau khi quyền truy cập đã thay đổi không?
+- Does the task need the entire context or only the request ID?
+- Will the principal remain valid for the duration of the task?
+- Can the task outlive the original request?
+- Should trace context be propagated through tracing APIs rather than carrying a manual trace ID?
+- Which fields must be stripped or redacted?
+- Could a retry reuse stale context after permissions have changed?
 
-Context propagation là quyết định **về phạm vi dữ liệu và quyền truy cập**, không chỉ là một thao tác copy object.
+Context propagation is a **data-scope and access-control decision**, not just an object copy.
 
-## 10. Không thay thế ThreadLocal do framework quản lý một cách tùy tiện
+## 10. Do Not Arbitrarily Replace Framework-Managed ThreadLocals
 
-Một ứng dụng Spring Boot hoặc framework khác có thể dùng ThreadLocal ở bên trong để quản lý:
+Spring Boot and other frameworks may internally rely on `ThreadLocal` to manage:
 
 - MDC/logging context;
 - transaction synchronization;
 - security context;
-- tracing context và baggage;
-- locale hoặc request attributes;
-- framework callback/interceptor lifecycle.
+- tracing context and baggage;
+- locale or request attributes;
+- framework callback/interceptor lifecycles.
 
-Không nên đổi trực tiếp những ThreadLocal này thành ScopedValue chỉ vì muốn đồng bộ code ứng dụng. Framework có thể có API propagation và cleanup riêng, hoặc còn phụ thuộc ThreadLocal trong phiên bản hiện tại.
+Do not swap these internal `ThreadLocal`s for `ScopedValue` solely for codebase uniformity. Frameworks may provide dedicated propagation and cleanup APIs, or still rely on `ThreadLocal` in your current version.
 
 ### 10.1. Logging MDC
 
-MDC của nhiều logging backend hoạt động dựa trên dữ liệu gắn với thread. Bạn có thể lưu request ID trong immutable RequestContext và khi ghi log đưa field vào structured logging hoặc adapter MDC theo lifecycle của framework.
+Many logging backends implement MDC using thread-bound storage. You can hold the request ID in an immutable `RequestContext` and feed the field into structured logs or an MDC adapter aligned with the framework lifecycle.
 
-Không giả định:
+Never assume:
 
 ~~~java
 ScopedValue.where(REQUEST_ID, id).run(() -> {
@@ -595,88 +595,88 @@ ScopedValue.where(REQUEST_ID, id).run(() -> {
 });
 ~~~
 
-sẽ tự động làm `%X{requestId}` xuất hiện trong mọi logger. ScopedValue không tự đồng bộ sang MDC.
+will automatically populate `%X{requestId}` in every logger. `ScopedValue` does not auto-sync with MDC.
 
 ### 10.2. Spring Security
 
-Không tự thay `SecurityContextHolder` bằng ScopedValue trong ứng dụng Spring Security. Hãy sử dụng cơ chế security context propagation được framework hỗ trợ và đảm bảo authorization được thực hiện theo principal đã xác thực.
+Do not replace `SecurityContextHolder` with `ScopedValue` in Spring Security applications. Use the framework's supported security context propagation mechanisms and ensure authorization checks run against the authenticated principal.
 
-Nếu muốn cung cấp một read-only projection của principal cho code nghiệp vụ, có thể tạo immutable context sau khi security layer đã xác minh danh tính. Projection đó không phải nguồn thẩm quyền thay thế framework.
+If you want to expose a read-only projection of the principal to business code, construct an immutable context after the security layer verifies identity. That projection is not an authority replacing the framework.
 
-### 10.3. Transaction và tracing
+### 10.3. Transactions and Tracing
 
-Transaction context cần tuân theo transaction manager; trace context cần tuân theo Micrometer/OpenTelemetry propagation. `ScopedValue` có thể mang metadata bổ trợ trong một call tree, nhưng không tự tạo transaction, không tự export span và không tự truyền header qua HTTP.
+Transaction contexts must follow the transaction manager; trace contexts must follow Micrometer/OpenTelemetry propagation. `ScopedValue` can carry supplemental metadata down a call tree, but it neither initiates transactions, exports spans, nor injects HTTP headers.
 
-## 11. Tổ chức một migration an toàn theo từng bước
+## 11. Organizing a Safe Step-by-Step Migration
 
-Giả sử ứng dụng có một `ThreadLocal<RequestContext>` được set tại request filter và đọc bởi service/audit layer.
+Suppose an application has a `ThreadLocal<RequestContext>` set in a request filter and read by service/audit layers.
 
 ~~~mermaid
 flowchart TD
-    A[Kiểm kê ThreadLocal và call sites] --> B{Context chỉ đọc trong scope?}
-    B -- Không --> C[Giữ ThreadLocal hoặc thiết kế lại state]
-    B -- Có --> D[Thiết kế immutable RequestContext]
-    D --> E[Tạo ScopedValue key và facade]
-    E --> F[Đổi boundary set/remove thành where/run]
-    F --> G[Đổi downstream reads và nested scope]
-    G --> H[Kiểm tra async/framework integration]
+    A[Inventory ThreadLocals and call sites] --> B{Read-only context within scope?}
+    B -- No --> C[Keep ThreadLocal or redesign state]
+    B -- Yes --> D[Design immutable RequestContext]
+    D --> E[Create ScopedValue key and facade]
+    E --> F[Replace boundary set/remove with where/run]
+    F --> G[Update downstream reads and nested scopes]
+    G --> H[Verify async and framework integrations]
     H --> I[Unit + integration + concurrency tests]
-    I --> J[Build, deploy canary và quan sát]
-    J --> K[Loại bỏ ThreadLocal cũ sau khi không còn consumer]
+    I --> J[Build, canary deploy, and observe]
+    J --> K[Remove legacy ThreadLocal once no consumers remain]
 ~~~
 
-### Bước 1 — kiểm kê mọi nơi dùng key
+### Step 1 — Inventory Every Usage of the Key
 
-Tìm:
+Locate:
 
-- Khai báo `ThreadLocal` và `withInitial`.
-- Tất cả lời gọi `set()`, `get()`, `remove()`.
-- Method nào được gọi đồng bộ, method nào chạy callback/async.
-- Nơi lưu lại reference ra ngoài request.
-- Tests hoặc thư viện đang phụ thuộc trực tiếp vào key.
+- `ThreadLocal` and `withInitial` declarations.
+- All `set()`, `get()`, and `remove()` calls.
+- Which methods are called synchronously versus via callbacks/async.
+- Places storing references beyond the request.
+- Tests or libraries directly referencing the key.
 
-Nếu chỉ thấy một `set` và một `remove` không có nghĩa mọi use case đều an toàn; cần kiểm tra toàn bộ call graph và đường exception.
+Finding only one `set` and one `remove` does not guarantee every case is safe; inspect the full call graph and exception paths.
 
-### Bước 2 — phân loại từng giá trị
+### Step 2 — Classify Each Value
 
-Tách dữ liệu thành:
+Separate data into:
 
-- **Context chỉ đọc:** request ID, locale, immutable principal snapshot.
-- **Mutable per-thread state:** cache hoặc accumulator.
-- **Framework-managed state:** MDC, transaction, security, tracing.
-- **Cross-process metadata:** cần serialize/propagate theo protocol.
+- **Read-only context:** request ID, locale, immutable principal snapshot.
+- **Mutable per-thread state:** caches or accumulators.
+- **Framework-managed state:** MDC, transactions, security, tracing.
+- **Cross-process metadata:** requires protocol serialization/propagation.
 
-Chỉ nhóm đầu là ứng viên chuyển trực tiếp.
+Only the first category is a direct migration candidate.
 
-### Bước 3 — tạo immutable snapshot
+### Step 3 — Create an Immutable Snapshot
 
-Dùng record có constructor kiểm tra null và defensive-copy collection. Không lưu object request mutable, entity đang được Hibernate quản lý hoặc connection vào context chỉ để tiện truy cập.
+Use a record whose constructor checks for nulls and defensively copies collections. Never put mutable request objects, Hibernate-managed entities, or connections into the context just for convenience.
 
-### Bước 4 — đặt binding ở boundary
+### Step 4 — Place the Binding at the Boundary
 
-Một request boundary chỉ bind một lần, bao quanh đoạn xử lý cần context. Với Servlet Filter/Web framework, hãy đặt boundary ở lifecycle callback tương ứng và bảo đảm phần xử lý đồng bộ thực sự chạy bên trong lambda.
+A request boundary binds once, wrapping the processing block that needs the context. In a Servlet Filter or web framework, place the boundary at the matching lifecycle callback and ensure synchronous work runs inside the lambda.
 
-Không bọc một đoạn code quá ngắn nếu các callback thực tế chạy sau khi lambda đã kết thúc.
+Never wrap too small a block if actual callbacks execute after the lambda returns.
 
-### Bước 5 — đổi downstream access
+### Step 5 — Migrate Downstream Access
 
-Thay `THREAD_LOCAL.get()` bằng facade `RequestContexts.current()`. Tránh để mọi package truy cập key trực tiếp; encapsulation giúp kiểm soát ai có quyền đọc/bind.
+Replace `THREAD_LOCAL.get()` with a facade such as `RequestContexts.current()`. Avoid letting every package touch the key directly; encapsulation controls who can read and bind.
 
-### Bước 6 — xác định nested behavior
+### Step 6 — Define Nested Behavior
 
-Nếu code cũ ghi đè context cho operation con, chuyển thành nested binding có mục tiêu. Test rằng khi scope con kết thúc, outer context được phục hồi.
+If legacy code overwrote context for child operations, convert that to targeted nested bindings. Test that exiting the child scope restores the outer context.
 
-### Bước 7 — xác định async behavior
+### Step 7 — Define Async Behavior
 
-Với executor/queue không có structured inheritance, chụp snapshot ở nơi được phép và bind lại ở worker. Không chuyển một mutable context object rồi chia sẻ cho nhiều workers.
+For executors/queues lacking structured inheritance, capture a snapshot where permitted and rebind in the worker. Never pass a mutable context object and share it across workers.
 
-### Bước 8 — kiểm thử và rollout
+### Step 8 — Test and Roll Out
 
-Chạy test thiếu context, nested scope, exception, request song song, async worker, retry và framework integration. Triển khai canary, quan sát lỗi “context not bound”, rồi mới xóa ThreadLocal cũ khi không còn consumer.
+Run tests for missing context, nested scopes, exceptions, concurrent requests, async workers, retries, and framework integrations. Deploy a canary, monitor for "context not bound" errors, and remove the old `ThreadLocal` only after no consumers remain.
 
-## 12. Một ví dụ hoàn chỉnh cho command handler
+## 12. Complete Example for a Command Handler
 
-Dưới đây là một ví dụ độc lập dùng Java 25, không cần preview API.
+Below is a standalone Java 25 example requiring no preview APIs.
 
 ~~~java
 import java.util.Locale;
@@ -738,14 +738,14 @@ public class ScopedCommandDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 25 -encoding UTF-8 ScopedCommandDemo.java
 java ScopedCommandDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 request=req-25-001 tenant=tenant-vn locale=vi_VN action=validate
@@ -753,19 +753,19 @@ request=req-25-001 tenant=tenant-vn locale=vi_VN action=persist
 Bound after execute: false
 ~~~
 
-Điểm thiết kế:
+Design highlights:
 
-- Context được tạo tại boundary, không phải trong từng service.
-- Metadata dùng Map snapshot, không cho downstream sửa cấu trúc.
-- `audit()` đọc context nhưng không có API để thay binding.
-- Sau `execute()`, binding không còn hoạt động.
-- Business command vẫn được truyền rõ ràng; ScopedValue chỉ mang metadata xuyên tầng.
+- Context is constructed at the boundary, not inside individual services.
+- Metadata uses a `Map` snapshot, preventing downstream structural mutation.
+- `audit()` reads the context but has no API to alter the binding.
+- After `execute()`, the binding is no longer active.
+- Business commands remain passed explicitly; `ScopedValue` carries only cross-cutting metadata.
 
-## 13. Viết test cho hành vi migration
+## 13. Writing Tests for Migration Behavior
 
-Các test sau dùng JUnit Jupiter. Mỗi test xác minh một contract cụ thể, không dựa vào thứ tự chạy test hoặc giá trị thread ID.
+The following tests use JUnit Jupiter. Each test verifies a specific contract without relying on test execution order or thread IDs.
 
-### 13.1. Không có binding ngoài boundary
+### 13.1. No Binding Outside the Boundary
 
 ~~~java
 import java.util.NoSuchElementException;
@@ -788,7 +788,7 @@ class RequestScopeTests {
 }
 ~~~
 
-### 13.2. Binding kết thúc sau thành công và exception
+### 13.2. Binding Ends on Success and Exception
 
 ~~~java
 @Test
@@ -813,9 +813,9 @@ void bindingIsRestoredAfterException() {
 }
 ~~~
 
-Hai method test này nằm trong cùng class với khai báo `REQUEST` ở phần 13.1. Exception không làm binding tồn tại ngoài scope.
+These two test methods belong to the same class declaring `REQUEST` in Section 13.1. Exceptions do not leave bindings active outside the scope.
 
-### 13.3. Nested scope phục hồi outer context
+### 13.3. Nested Scope Restores Outer Context
 
 ~~~java
 @Test
@@ -833,9 +833,9 @@ void nestedBindingRestoresOuterValue() {
 }
 ~~~
 
-Test này quan trọng khi ThreadLocal cũ có helper tự lưu previous value. Hãy bảo đảm hành vi nested của code mới khớp ý định nghiệp vụ.
+This test is crucial when the legacy `ThreadLocal` used a helper that saved the previous value. Verify that the new nested behavior matches business intent.
 
-### 13.4. Hai thread có binding độc lập
+### 13.4. Two Threads Have Independent Bindings
 
 ~~~java
 @Test
@@ -858,9 +858,9 @@ void bindingsArePerThread() throws Exception {
 }
 ~~~
 
-Mỗi worker tự bind giá trị cho thread của chính nó. Test này **không** kiểm tra inheritance từ thread cha; nó kiểm tra binding độc lập khi task chủ động thiết lập scope.
+Each worker binds a value on its own thread. This test **does not** test inheritance from a parent thread; it tests independent bindings when tasks explicitly establish scopes.
 
-### 13.5. Executor không tự nhận binding từ caller
+### 13.5. Executor Does Not Automatically Receive Caller's Binding
 
 ~~~java
 @Test
@@ -884,9 +884,9 @@ void executorTaskDoesNotImplicitlyInheritBinding() throws Exception {
 }
 ~~~
 
-Đây là test bảo vệ migration khỏi giả định rằng mọi async task đều nhìn thấy context của caller. Nếu thiết kế yêu cầu context ở worker, hãy truyền snapshot và bind lại rõ ràng rồi viết test tương ứng.
+This test guards the migration against assuming every async task sees the caller's context. If the design requires context in the worker, pass a snapshot, rebind explicitly, and write a corresponding test.
 
-### 13.6. Kiểm tra snapshot không bị caller sửa sau khi bind
+### 13.6. Verifying Snapshot Is Unaffected by Caller Mutations After Binding
 
 ~~~java
 record TestContext(String requestId, java.util.List<String> roles) {
@@ -913,148 +913,148 @@ void snapshotDoesNotTrackMutationsToInputList() {
 }
 ~~~
 
-Test này xác minh **defensive copy của context**, không phải tính năng copy tự động của ScopedValue.
+This test verifies **defensive copying in the context**, not an automatic copy feature of `ScopedValue`.
 
-## 14. Các vấn đề cần kiểm tra trước khi xóa ThreadLocal
+## 14. Checks Before Removing ThreadLocal
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Có nơi nào vẫn gọi `ThreadLocal.set()` không? | Search toàn bộ source và test, review call sites |
-| Có đường thoát nào trước đây bỏ quên `remove()`? | Exception/cancellation tests |
-| Nested context có đúng không? | Test outer → inner → outer |
-| Context có mutable collection/entity không? | Review type graph và defensive copy |
-| Worker async có cần context không? | Explicit snapshot + bind test |
-| Framework còn phụ thuộc ThreadLocal cũ không? | Integration tests với framework/version thực tế |
-| Context thiếu có xử lý an toàn không? | Test `get()`/`orElseThrow` và security fail-closed |
-| Có dữ liệu nhạy cảm bị log/export không? | Structured log/trace review và redaction |
-| Có code dùng key trực tiếp ngoài module sở hữu? | Encapsulation/access review |
-| ThreadLocal có use case per-thread mutable còn hợp lệ? | Giữ lại có lý do, lifecycle và cleanup rõ |
+| Are any callers still invoking `ThreadLocal.set()`? | Search entire source and tests; review call sites |
+| Were there exit paths previously missing `remove()`? | Exception and cancellation tests |
+| Is nested context behavior accurate? | Outer → inner → outer tests |
+| Does context hold mutable collections/entities? | Review type graph and defensive copies |
+| Do async workers need context? | Explicit snapshot + bind tests |
+| Does the framework still depend on the old `ThreadLocal`? | Integration tests against real framework/version |
+| Is missing context handled safely? | Tests for `get()`/`orElseThrow` and fail-closed security |
+| Is any sensitive data logged or exported? | Structured log/trace review and redaction |
+| Does code outside the owning module use the key directly? | Encapsulation/access review |
+| Does `ThreadLocal` still serve a valid mutable per-thread case? | Retain with documented justification, lifecycle, and cleanup |
 
-Không xóa ThreadLocal trước khi tất cả consumer đã chuyển hoặc đã được xác nhận không còn sử dụng. Nếu một thư viện bên ngoài yêu cầu ThreadLocal, có thể giữ một adapter ở integration boundary thay vì duy trì hai nguồn context độc lập trong toàn bộ ứng dụng.
+Never delete the `ThreadLocal` before all consumers have migrated or been confirmed inactive. If an external library requires a `ThreadLocal`, keep a narrow adapter at the integration boundary rather than maintaining two independent context sources across the whole application.
 
-## 15. Những trường hợp nên giữ ThreadLocal
+## 15. Cases Where ThreadLocal Should Be Kept
 
-**Giữ ThreadLocal** nếu use case thật sự cần một giá trị mutable hoặc cache riêng theo thread, ví dụ:
+**Keep `ThreadLocal`** when a use case genuinely requires a mutable value or per-thread cache, such as:
 
-- Một thư viện hiện tại yêu cầu ThreadLocal để duy trì trạng thái theo thread và không cung cấp API khác.
-- Một cache per-thread được thiết kế có chủ đích, có giới hạn kích thước và lifecycle rõ ràng.
-- Một formatter hoặc adapter mutable chỉ được một thread sở hữu và không được chia sẻ ra ngoài.
-- Framework quản lý ThreadLocal nội bộ và có contract riêng cho propagation/cleanup.
+- An existing library requires `ThreadLocal` for thread-scoped state and offers no alternative API.
+- An intentional per-thread cache with bounded size and explicit lifecycle.
+- A mutable formatter or adapter owned solely by a single thread and never shared externally.
+- Framework-managed internal `ThreadLocal`s with dedicated propagation/cleanup contracts.
 
-Tuy nhiên, khi sử dụng thread pools hoặc virtual threads, phải xem lại chi phí/lifecycle của per-thread state. Đừng tạo ThreadLocal cache lớn trên mỗi virtual thread mà không đo memory/behavior thực tế.
+However, with thread pools or virtual threads, revisit the cost and lifecycle of per-thread state. Avoid allocating large `ThreadLocal` caches on every virtual thread without measuring actual memory and behavior.
 
-**Chuyển sang ScopedValue** nếu use case chỉ là caller bind một context bất biến, các tầng dưới đọc, và phạm vi thực thi xác định được. Đây là sự phù hợp về semantics, không phải một quy tắc bắt buộc thay toàn bộ ThreadLocal trong codebase.
+**Migrate to `ScopedValue`** when the use case is strictly a caller binding an immutable context, downstream layers reading it, and a well-defined execution scope. This is a semantic match, not a blanket mandate to replace every `ThreadLocal` in the codebase.
 
-## 16. Các lỗi migration thường gặp
+## 16. Common Migration Mistakes
 
-### 16.1. Đổi ThreadLocal thành ScopedValue nhưng vẫn tìm set/remove
+### 16.1. Swapping ThreadLocal for ScopedValue While Looking for set/remove
 
-ScopedValue không có setter/remove. Hãy chuyển điểm thiết lập sang `where(...).run(...)` hoặc `call(...)`, và để scope kết thúc theo control flow.
+`ScopedValue` has no setter or `remove`. Move setup to `where(...).run(...)` or `call(...)`, and let control flow terminate the scope.
 
-### 16.2. Gọi get() ngoài scope
+### 16.2. Calling get() Outside Scope
 
-ThreadLocal cũ có thể trả null hoặc initializer default; ScopedValue `get()` ném `NoSuchElementException` nếu unbound. Dùng `orElse`/`orElseThrow` theo chính sách domain.
+Legacy `ThreadLocal` might return `null` or an `initialValue` default; `ScopedValue.get()` throws `NoSuchElementException` when unbound. Use `orElse`/`orElseThrow` per domain policy.
 
-### 16.3. Dùng nhiều ScopedValue rời rạc cho một context lớn
+### 16.3. Using Many Separate ScopedValues for One Large Context
 
-API được thiết kế cho số lượng scoped keys tương đối nhỏ. Nếu cần truyền nhiều trường cùng nhau, gom vào immutable record rồi bind một key.
+The API is designed for a relatively small number of scoped keys. When multiple fields travel together, group them into an immutable record and bind a single key.
 
-### 16.4. Giả định executor tự truyền context
+### 16.4. Assuming Executors Auto-Propagate Context
 
-Executor thread không tự nhận binding của caller. Capture immutable snapshot và bind ở worker, hoặc sử dụng cơ chế structured inheritance được hỗ trợ.
+Executor threads do not automatically receive caller bindings. Capture an immutable snapshot and rebind on the worker, or use a supported structured-inheritance mechanism.
 
-### 16.5. Dùng mutable object trong context rồi gọi nó là read-only
+### 16.5. Putting a Mutable Object in Context and Calling It Read-Only
 
-Binding chỉ ngăn thay key → value reference trong scope. Nó không khóa object. Dùng immutable record/collection hoặc thiết kế synchronization/ownership rõ ràng.
+A binding only prevents reassigning key → value reference within the scope. It does not freeze the object. Use immutable records/collections or explicit synchronization/ownership.
 
-### 16.6. Thay ThreadLocal của framework
+### 16.6. Replacing Framework ThreadLocals
 
-MDC, transaction manager, Spring Security và tracing có lifecycle riêng. Không thay implementation nội bộ; hãy tích hợp ở boundary theo API chính thức của framework.
+MDC, transaction managers, Spring Security, and tracing each own their lifecycles. Do not replace their internals; integrate at boundaries using the framework's official APIs.
 
-### 16.7. Cho phép fallback quyền cao khi context thiếu
+### 16.7. Allowing High-Privilege Fallbacks When Context Is Missing
 
-Không dùng anonymous/default principal có quyền cao. Thiếu security context phải được xử lý theo nguyên tắc fail-closed.
+Never fall back to an anonymous or default principal with elevated privileges. Missing security context must be handled fail-closed.
 
-### 16.8. Đưa context qua network bằng ScopedValue
+### 16.8. Sending Context Across the Network via ScopedValue
 
-ScopedValue không serialize hoặc tạo HTTP header. Dùng W3C Trace Context, framework propagation hoặc protocol của hệ thống tích hợp.
+`ScopedValue` neither serializes nor creates HTTP headers. Use W3C Trace Context, framework propagation, or integration protocols.
 
-### 16.9. Đánh giá migration chỉ bằng benchmark
+### 16.9. Evaluating Migration Solely by Microbenchmarks
 
-Hiệu năng phụ thuộc workload, số keys, cache, thread model và object graph. Trước tiên chứng minh semantics và correctness; benchmark trên workload thật sau đó.
+Performance depends on workload, key count, cache behavior, thread model, and object graphs. Prove semantics and correctness first; benchmark realistic workloads afterward.
 
-## 17. Quy ước code review đề xuất
+## 17. Recommended Code Review Conventions
 
-Một nhóm phát triển có thể áp dụng các quy tắc sau:
+A development team can adopt these rules:
 
-1. `ScopedValue` chỉ mang **metadata/context read-mostly**; dữ liệu nghiệp vụ thay đổi vẫn đi qua tham số, result, event hoặc persistence.
-2. Key nằm trong `private static final` field hoặc một API context được đóng gói.
-3. Context là record/value object immutable; collection phải được snapshot.
-4. Bind ở boundary rõ ràng, không bind rải rác trong mọi service.
-5. Downstream dùng `get()`/`orElseThrow()` để đọc; không có API cập nhật context tùy tiện.
-6. Nested override phải có lý do và test phục hồi outer context.
-7. Mọi async boundary phải có policy propagation rõ: structured scope được hỗ trợ hoặc explicit snapshot + rebind.
-8. Không thay ThreadLocal do framework quản lý khi chưa có hướng dẫn tích hợp.
-9. Không log/export secret, token hoặc thông tin cá nhân chỉ vì context dễ truy cập.
-10. Không thêm `--enable-preview` cho `ScopedValue` trong JDK 25.
+1. `ScopedValue` carries only **read-mostly metadata/context**; mutable business data flows through parameters, return values, events, or persistence.
+2. Keys live in `private static final` fields or an encapsulated context API.
+3. Contexts are immutable records/value objects; collections must be snapshotted.
+4. Bind once at clear boundaries rather than scattering binds across services.
+5. Downstream code uses `get()`/`orElseThrow()` to read; there is no API to mutate context arbitrarily.
+6. Nested overrides require clear justification and tests verifying outer-context restoration.
+7. Every async boundary has an explicit propagation policy: supported structured scope or explicit snapshot + rebind.
+8. Do not replace framework-managed `ThreadLocal`s without an integration guide.
+9. Never log or export secrets, tokens, or personal data merely because the context is easy to reach.
+10. Do not add `--enable-preview` for `ScopedValue` in JDK 25.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài tập A — migration một request ID
+### Exercise A — Migrating a Request ID
 
-Bắt đầu với ThreadLocal request ID có `set()/try/finally/remove()`. Tạo wrapper ScopedValue, bind quanh request handler và đổi các helper downstream sang đọc qua facade.
+Start with a `ThreadLocal` request ID using `set()/try/finally/remove()`. Create a `ScopedValue` wrapper, bind it around the request handler, and switch downstream helpers to read via the facade.
 
-**Đạt khi:** request ID có mặt trong toàn bộ synchronous call tree và unbound sau khi handler kết thúc cả khi exception.
+**Passing criteria:** the request ID is available throughout the synchronous call tree and unbound after the handler exits, including on exceptions.
 
-### Bài tập B — nested context
+### Exercise B — Nested Context
 
-Tạo operation ngoài dùng tenant A và một sub-operation dùng locale khác. Dùng nested binding cho context con, sau đó xác minh outer context được phục hồi.
+Create an outer operation using tenant A and a sub-operation using a different locale. Use nested binding for the child context, then verify the outer context is restored.
 
-**Đạt khi:** không tự lưu/restore reference như cách làm ThreadLocal cũ và có test outer → inner → outer.
+**Passing criteria:** no manual saving/restoring of references as in legacy `ThreadLocal` code, with an outer → inner → outer test.
 
-### Bài tập C — context record
+### Exercise C — Context Record
 
-Gom request ID, tenant, actor, locale và attributes vào một record. Thêm defensive copies cho collections; thử sửa collection đầu vào sau khi tạo record.
+Group request ID, tenant, actor, locale, and attributes into a single record. Add defensive copies for collections; attempt to mutate the input collection after constructing the record.
 
-**Đạt khi:** context không thay đổi theo collection gốc và code downstream không thể sửa cấu trúc snapshot.
+**Passing criteria:** the context does not reflect changes to the original collection and downstream code cannot alter snapshot structure.
 
-### Bài tập D — async boundary
+### Exercise D — Async Boundary
 
-Dùng một executor cố định. Chứng minh worker không có binding từ caller; sau đó capture snapshot và bind lại trong task.
+Use a fixed executor. Prove the worker lacks the caller's binding; then capture a snapshot and rebind inside the task.
 
-**Đạt khi:** task có context đúng theo policy và không giữ reference mutable không an toàn.
+**Passing criteria:** the task receives the right context per policy and holds no unsafe mutable references.
 
-### Bài tập E — kiểm kê framework
+### Exercise E — Framework Inventory
 
-Tìm MDC, security context, transaction và tracing trong ứng dụng. Ghi rõ thành phần nào thuộc ứng dụng, thành phần nào thuộc framework; đề xuất cách tích hợp mà không thay nội bộ ThreadLocal của framework.
+Locate MDC, security context, transactions, and tracing in your application. Document which belong to the application and which belong to the framework; propose an integration approach without replacing framework-internal `ThreadLocal`s.
 
-**Đạt khi:** có danh sách các ThreadLocal giữ lại và lý do, không đặt mục tiêu xóa sạch ThreadLocal.
+**Passing criteria:** produce a list of retained `ThreadLocal`s with rationales, rather than aiming to eliminate every `ThreadLocal`.
 
-### Bài tập F — rollout
+### Exercise F — Rollout
 
-Tạo migration PR nhỏ cho một context cụ thể. Chạy unit tests, integration tests, security tests và kiểm tra lỗi thiếu binding; quan sát canary trước khi xóa implementation cũ.
+Open a small migration PR for a single context. Run unit tests, integration tests, security tests, and checks for missing-binding errors; observe a canary deployment before deleting the old implementation.
 
-**Đạt khi:** có bằng chứng correctness, rollback plan và không còn consumer nào dùng key ThreadLocal cũ.
+**Passing criteria:** documented proof of correctness, a rollback plan, and zero remaining consumers of the legacy `ThreadLocal` key.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Đã kiểm kê nơi khai báo, set, get và remove của ThreadLocal.
-- [ ] Chỉ chuyển các context read-only có dynamic scope rõ ràng.
-- [ ] Có một ScopedValue key được đóng gói và một boundary bind rõ ràng.
-- [ ] Context object immutable hoặc có ownership/synchronization phù hợp.
-- [ ] Đã chuyển cách xử lý missing binding và default value.
-- [ ] Nested binding phục hồi context ngoài.
-- [ ] Async/executor propagation được kiểm thử, không dựa trên giả định.
-- [ ] ThreadLocal của framework được xử lý qua integration API.
-- [ ] Có test cho exception, request song song, context leakage và security fail-closed.
-- [ ] Chỉ xóa ThreadLocal cũ sau khi không còn consumer.
+- [ ] Inventoried all `ThreadLocal` declarations, `set`, `get`, and `remove` calls.
+- [ ] Migrated only read-only contexts with clear dynamic scopes.
+- [ ] One encapsulated `ScopedValue` key and a clear boundary binder exist.
+- [ ] Context objects are immutable or have proper ownership/synchronization.
+- [ ] Migrated handling of missing bindings and default values.
+- [ ] Nested bindings restore the outer context.
+- [ ] Async/executor propagation is tested rather than assumed.
+- [ ] Framework `ThreadLocal`s are handled through official integration APIs.
+- [ ] Tests cover exceptions, concurrent requests, context leakage, and fail-closed security.
+- [ ] Legacy `ThreadLocal` removed only after zero consumers remain.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): lý do chọn ScopedValue cho truyền dữ liệu một chiều và trạng thái final trong JDK 25.
-- [Java SE 25 API — ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `newInstance`, `where`, `run`, `call`, `get`, `isBound`, `orElse`, nested binding và structured inheritance.
-- [Java SE 25 API — ThreadLocal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ThreadLocal.html): contract của `get`, `set`, `remove` và `withInitial`.
-- [JEP 505 — Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): trạng thái preview của Structured Concurrency trong Java 25 và quan hệ với scoped-value inheritance.
-- [Java SE 25 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): cách binding được capture và inherit bởi subtasks trong task scope.
+- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): rationale for choosing `ScopedValue` for one-way data transmission and finalized status in JDK 25.
+- [Java SE 25 API — ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `newInstance`, `where`, `run`, `call`, `get`, `isBound`, `orElse`, nested binding, and structured inheritance.
+- [Java SE 25 API — ThreadLocal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ThreadLocal.html): contract for `get`, `set`, `remove`, and `withInitial`.
+- [JEP 505 — Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): preview status of Structured Concurrency in Java 25 and its relationship to scoped-value inheritance.
+- [Java SE 25 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): how bindings are captured and inherited by subtasks within a task scope.
 
-**Kết quả mong đợi:** người học có thể chọn đúng ThreadLocal để migration, thay lifecycle set/remove bằng scoped binding, truyền một immutable context qua call tree và xử lý async boundary có chủ đích. Ứng dụng Java 25 nhờ đó có context rõ phạm vi, giảm rủi ro rò dữ liệu giữa các request và giữ lại ThreadLocal ở những nơi thực sự cần trạng thái per-thread hoặc framework integration.
+**Expected outcome:** learners can select the right `ThreadLocal`s to migrate, replace `set/remove` lifecycles with scoped bindings, propagate an immutable context down a call tree, and handle async boundaries intentionally. Java 25 applications gain clearly scoped contexts, reduced cross-request data-leakage risks, and retain `ThreadLocal` where per-thread state or framework integration genuinely requires it.

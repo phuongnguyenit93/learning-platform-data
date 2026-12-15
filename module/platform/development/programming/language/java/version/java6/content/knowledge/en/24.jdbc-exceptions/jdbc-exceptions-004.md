@@ -1,17 +1,17 @@
-# SQLSyntaxErrorException và SQLInvalidAuthorizationSpecException trong JDBC (Java 17+)
+# SQLSyntaxErrorException and SQLInvalidAuthorizationSpecException in JDBC (Java 17+)
 
-## 1. Khi nào gặp hai ngoại lệ này?
+## 1. When Do These Two Exceptions Occur?
 
-Trong ứng dụng Java dùng JDBC, lỗi không chỉ xuất hiện khi server ngắt kết nối. Hai tình huống thường gặp ở các giai đoạn khác nhau:
+In a Java application using JDBC, errors do not appear only when the server drops the connection. Two common scenarios occur at different stages:
 
-- **Câu lệnh SQL không hợp lệ**: SQL viết sai ngữ pháp, gọi bảng/cột không tồn tại, dùng cú pháp không tương thích dialect DBMS, hoặc vi phạm các quy tắc truy cập liên quan SQL. JDBC có subclass `java.sql.SQLSyntaxErrorException` dành cho nhóm lỗi có SQLState **class `42`** hoặc các trường hợp khác do driver vendor quy định.
-- **Thông tin xác thực/ủy quyền khi thiết lập kết nối không hợp lệ**: sai username/password, cấu hình authentication không phù hợp, credential hết hiệu lực hoặc một quy tắc đăng nhập bị từ chối tùy DBMS. JDBC có subclass `java.sql.SQLInvalidAuthorizationSpecException` dành cho SQLState **class `28`** hoặc trường hợp do driver vendor quy định.
+- **Invalid SQL statement**: SQL has syntax errors, references a nonexistent table/column, uses syntax incompatible with the DBMS dialect, or violates SQL-related access rules. JDBC has the subclass `java.sql.SQLSyntaxErrorException` for errors with SQLState **class `42`** or other cases defined by the driver vendor.
+- **Invalid authentication/authorization credentials when establishing a connection**: wrong username/password, mismatched authentication configuration, expired credentials, or a login rule rejected depending on the DBMS. JDBC has the subclass `java.sql.SQLInvalidAuthorizationSpecException` for SQLState **class `28`** or cases defined by the driver vendor.
 
-Cả hai là **`SQLNonTransientException`**: theo phân loại JDBC, retry **cùng yêu cầu với cùng điều kiện** không được kỳ vọng sẽ tự thành công nếu chưa sửa nguyên nhân. Không giải quyết bằng vòng lặp retry nhanh vô hạn.
+Both are **`SQLNonTransientException`s**: under JDBC classification, retrying **the exact same request under the same conditions** is not expected to succeed automatically unless the cause is fixed. Do not solve them with an infinite fast retry loop.
 
-Hai ngoại lệ được khai báo trong **module `java.sql`**, có mặt từ JDBC 4 và vẫn được hỗ trợ ở Java 17, 21, 25 và các JDK hiện đại. Không cần dùng API legacy hoặc tự tạo thư viện lỗi để đọc các thông tin mà `SQLException` đã cung cấp.
+Both exceptions are declared in **module `java.sql`**, available since JDBC 4 and still supported in Java 17, 21, 25, and modern JDKs. There is no need for legacy APIs or custom error libraries to read the information that `SQLException` already provides.
 
-Tình huống điển hình:
+Typical scenarios:
 
 ```text
         Java application
@@ -22,7 +22,7 @@ Tình huống điển hình:
                 |
        credential/authentication
                 |
-             lỗi class 28
+             class 28 error
                 |
     SQLInvalidAuthorizationSpecException
 
@@ -32,22 +32,22 @@ Tình huống điển hình:
                 |
       parse/bind/plan/check rules
                 |
-            lỗi class 42
+            class 42 error
                 |
        SQLSyntaxErrorException
 ```
 
-**Quan trọng:** sơ đồ giúp hiểu nguyên nhân phổ biến, **không bảo đảm một JDBC driver nhất định sẽ ném đúng subclass** trong mọi trường hợp. Một driver có thể ném `SQLException` chung với SQLState phù hợp, hoặc một loại ngoại lệ riêng theo vendor. Cần kiểm tra **subclass + SQLState + vendor code + tài liệu driver**, không chỉ kiểm tra tên class.
+**Important:** the diagram helps explain common causes, **not guarantee that a given JDBC driver will throw the exact subclass** in all cases. A driver may throw a generic `SQLException` with the appropriate SQLState, or a vendor-specific exception type. You must inspect **subclass + SQLState + vendor code + driver documentation**, not just check the class name.
 
-Mục tiêu bài học:
-1. Biết chính xác class hierarchy và ý nghĩa SQLState `42`/`28`.
-2. Phân biệt lỗi cú pháp SQL, lỗi quyền truy cập bảng và lỗi xác thực lúc kết nối.
-3. Đọc `getSQLState()`, `getErrorCode()`, `getNextException()`, `getCause()` an toàn.
-4. Bắt ngoại lệ theo đúng thứ tự, thiết kế retry/fallback thực tế.
-5. Viết code JDBC parameterized, cấu hình credentials an toàn và observability phù hợp.
-6. Chạy ví dụ Java 17+ độc lập không cần database, sau đó áp dụng vào integration test với driver thật.
+Lesson objectives:
+1. Know the exact class hierarchy and meaning of SQLState `42`/`28`.
+2. Distinguish SQL syntax errors, table access privilege errors, and connection-time authentication errors.
+3. Safely read `getSQLState()`, `getErrorCode()`, `getNextException()`, and `getCause()`.
+4. Catch exceptions in the right order and design realistic retry/fallback strategies.
+5. Write parameterized JDBC code, configure credentials safely, and set up appropriate observability.
+6. Run a standalone Java 17+ example without a database, then apply it to integration tests with a real driver.
 
-## 2. Cây kế thừa: SQLException → SQLNonTransientException
+## 2. Inheritance Hierarchy: SQLException → SQLNonTransientException
 
 ```text
 java.lang.Exception
@@ -60,30 +60,30 @@ java.lang.Exception
                    |
                    +-- SQLInvalidAuthorizationSpecException
 
-Các nhánh khác của SQLException:
-  +-- SQLTransientException       (một nhóm lỗi có thể thử lại)
-  +-- SQLRecoverableException     (cần bước recovery)
-  +-- SQLWarning                  (cảnh báo)
+Other branches of SQLException:
+  +-- SQLTransientException       (an error group that may be retried)
+  +-- SQLRecoverableException     (requires recovery steps)
+  +-- SQLWarning                  (warning)
 ```
 
-Hai class trong chủ đề **không trực tiếp extends SQLException**; chúng extends `SQLNonTransientException`, mà lớp này extends `SQLException`.
+The two classes in this topic **do not extend SQLException directly**; they extend `SQLNonTransientException`, which itself extends `SQLException`.
 
-| Class | Nhóm | Ý nghĩa chung |
+| Class | Group | General Meaning |
 | --- | --- | --- |
-| `SQLException` | Gốc | Lỗi truy cập dữ liệu/JDBC có SQLState, vendor code và chain. |
-| `SQLNonTransientException` | Không tạm thời theo contract | Sửa điều kiện/nguyên nhân trước khi thử lại. |
-| `SQLSyntaxErrorException` | Non-transient | SQLState class `42` hoặc điều kiện do vendor chỉ định; vấn đề câu lệnh SQL/quy tắc truy cập. |
-| `SQLInvalidAuthorizationSpecException` | Non-transient | SQLState class `28` hoặc điều kiện do vendor chỉ định; credential/authorization lúc lập kết nối không hợp lệ. |
-| `SQLTransientException` | Có khả năng tạm thời | Cùng operation có thể thành công khi retry nếu điều kiện thay đổi tự nhiên, nhưng vẫn cần policy giới hạn. |
-| `SQLRecoverableException` | Cần recovery | Có thể phải tái tạo connection hoặc khôi phục trạng thái trước khi retry toàn bộ transaction. |
+| `SQLException` | Root | Data access/JDBC error with SQLState, vendor code, and chain. |
+| `SQLNonTransientException` | Non-temporary per contract | Fix the condition/cause before retrying. |
+| `SQLSyntaxErrorException` | Non-transient | SQLState class `42` or vendor-specified condition; issue with SQL statement/access rules. |
+| `SQLInvalidAuthorizationSpecException` | Non-transient | SQLState class `28` or vendor-specified condition; invalid credential/authorization when establishing connection. |
+| `SQLTransientException` | Potentially temporary | Same operation may succeed on retry if conditions change naturally, though still needs a bounded policy. |
+| `SQLRecoverableException` | Requires recovery | May need to recreate connection or restore state before retrying the entire transaction. |
 
-**Từ “non-transient” không đồng nghĩa “sự cố vĩnh viễn”**. Nếu sửa SQL, hoàn tất migration, cấp quyền đúng hoặc xoay credential hợp lệ, operation có thể thành công. Nó có nghĩa **retry y nguyên mà không sửa nguyên nhân** không được xem là cách xử lý thích hợp.
+**The word “non-transient” does not mean “permanent incident”.** After fixing SQL, completing a migration, granting proper privileges, or rotating valid credentials, the operation can succeed. It means **retrying as-is without fixing the cause** is not considered an appropriate handling strategy.
 
-Cũng không suy kết luận ngược: nếu driver chỉ ném `SQLException` chung, không thể kết luận lỗi transient. **Runtime subclass** và **khả năng retry thực tế** là hai thông tin khác nhau.
+Nor should you infer the reverse: if a driver only throws a generic `SQLException`, you cannot conclude the error is transient. **Runtime subclass** and **actual retryability** are two different pieces of information.
 
-### 2.1. Constructor của hai lớp
+### 2.1. Constructors of the Two Classes
 
-Hai lớp đều có những constructor phổ biến:
+Both classes have common constructors:
 
 ```java
 new SQLSyntaxErrorException(
@@ -93,145 +93,145 @@ new SQLInvalidAuthorizationSpecException(
         "Invalid credentials", "28P01", 0);
 ```
 
-Đây là **snippet để tạo lỗi mô phỏng**, không phải lỗi đã được driver tạo ra. SQLState minh họa theo cách đặt mã thường gặp ở PostgreSQL: `42601` liên quan syntax error, `28P01` liên quan invalid password. Những chuỗi này **không phải output bắt buộc của mọi DBMS**. `vendorCode=0` được truyền trực tiếp vào constructor chứ không phải mã mặc định phải xuất hiện khi database lỗi.
+This is a **snippet to construct simulated errors**, not errors produced by a driver. The SQLStates follow common PostgreSQL conventions: `42601` relates to syntax error, `28P01` relates to invalid password. These strings are **not mandatory outputs of every DBMS**. `vendorCode=0` is passed directly into the constructor rather than being a default code expected from a failing database.
 
-Ngoài constructor ba tham số còn có overload với `Throwable cause`:
+Besides the three-argument constructor, there is an overload taking `Throwable cause`:
 
 ```java
 new SQLSyntaxErrorException(
         "Database rejected SQL", "42000", 101, cause);
 ```
 
-Đây là snippet, với `Throwable cause` đã có; không phải file Java độc lập. `reason` là diagnostic message, `SQLState` thường gồm năm ký tự, `vendorCode` là số do vendor xác định, `cause` lưu lỗi gốc. Tự tạo subclass không khiến JDBC engine tự thực thi SQL hay kiểm tra credential.
+This is a snippet assuming `Throwable cause` already exists; not a standalone Java file. `reason` is the diagnostic message, `SQLState` is usually five characters, `vendorCode` is a vendor-defined number, and `cause` holds the underlying error. Instantiating a subclass yourself does not make the JDBC engine execute SQL or check credentials.
 
-## 3. SQLSyntaxErrorException: SQLState class 42
+## 3. SQLSyntaxErrorException: SQLState Class 42
 
-Theo Javadoc Java SE 17/25, `SQLSyntaxErrorException` là subclass của `SQLNonTransientException` được dùng khi **SQLState class `42`** hoặc dưới các điều kiện vendor-specific.
+According to Java SE 17/25 Javadoc, `SQLSyntaxErrorException` is a subclass of `SQLNonTransientException` used when **SQLState class is `42`** or under vendor-specific conditions.
 
-**SQLState class** là hai ký tự đầu của chuỗi SQLState. Trong quy ước SQL chuẩn, class `42` thường được mô tả là **“syntax error or access rule violation”**. Vì vậy, khi xử lý ứng dụng, nhóm này rộng hơn câu chữ “SQL typo” trong tên Java class.
+**SQLState class** is the first two characters of the SQLState string. In standard SQL conventions, class `42` is typically described as **“syntax error or access rule violation”**. Therefore, in application handling, this group is broader than the phrase “SQL typo” suggested by the Java class name.
 
-Ví dụ:
-- `SELECT` thiếu từ khóa, dấu phẩy, dấu ngoặc hoặc biểu thức không hợp lệ.
-- Truy vấn nhầm cột/bảng/schema sau khi thay đổi migration.
-- SQL dialect khác nhau: cú pháp hợp lệ ở DBMS A nhưng không hợp lệ ở B.
-- Câu SQL bị từ chối do **SQL access rule** hoặc thiếu quyền cho bảng/view theo cách driver biểu diễn.
-- Tham chiếu object bị ẩn hoặc không tồn tại với principal hiện tại.
-- Query tạo bởi ứng dụng có dấu nháy/identifier không đúng dialect.
+Examples:
+- `SELECT` missing a keyword, comma, parenthesis, or having an invalid expression.
+- Querying the wrong column/table/schema after a migration change.
+- SQL dialect mismatch: syntax valid on DBMS A but invalid on B.
+- SQL statement rejected due to an **SQL access rule** or missing table/view privilege as represented by the driver.
+- Referencing an object hidden or nonexistent for the current principal.
+- Application-generated query using wrong quote/identifier style for the dialect.
 
-**Không khẳng định mọi lỗi thiếu bảng hoặc thiếu quyền đều thuộc class `42` trên mọi driver.** DBMS thường có nhiều error codes và subclass mapping khác nhau; driver có thể ném `SQLException` chung hoặc loại khác dù SQLState có tiền tố `42`.
+**Do not claim every missing-table or missing-privilege error belongs to class `42` across all drivers.** DBMSs often have varied error codes and subclass mappings; a driver may throw a generic `SQLException` or another type even when SQLState starts with `42`.
 
-### 3.1. SQLState class 42 và vendor codes: ví dụ, không phải bảng chuẩn toàn cầu
+### 3.1. SQLState Class 42 and Vendor Codes: Examples, Not a Global Standard Table
 
-| SQLState ví dụ | Diễn giải thường gặp | Chú ý tính portable |
+| Example SQLState | Common Interpretation | Portability Note |
 | --- | --- | --- |
-| `42000` | Syntax error/access rule violation tổng quát. | Nhiều driver dùng code này nhưng ngữ cảnh và vendor code khác nhau. |
-| `42601` | PostgreSQL: syntax_error. | Vendor-specific subclass code, không phải mọi DBMS đều sử dụng. |
-| `42501` | PostgreSQL: insufficient_privilege. | Thuộc class `42` dù vấn đề chính là privilege; không nhất thiết là câu SQL viết sai. |
-| `42S02` | SQLSTATE thường dùng ở một số hệ để báo base table/view not found. | Không đồng nhất trên các DBMS; cần vendor docs. |
+| `42000` | General syntax error/access rule violation. | Many drivers use this code, though context and vendor codes vary. |
+| `42601` | PostgreSQL: syntax_error. | Vendor-specific subclass code, not used by all DBMSs. |
+| `42501` | PostgreSQL: insufficient_privilege. | Belongs to class `42` even though the main issue is privilege; not necessarily malformed SQL. |
+| `42S02` | SQLSTATE commonly used in some systems for base table/view not found. | Not uniform across DBMSs; check vendor docs. |
 
-**Điểm dễ nhầm:** `SQLSyntaxErrorException` không phải một trình phân tích cú pháp Java có thể sửa SQL cho bạn. Nó chỉ mô tả **nhóm lỗi do driver cung cấp**. App không nên lấy SQL text từ exception rồi tự thêm/bỏ ký tự để retry, vì có thể tạo SQL injection hoặc thao tác sai dữ liệu.
+**Common misconception:** `SQLSyntaxErrorException` is not a Java parser that can fix your SQL. It only describes an **error category provided by the driver**. The app should not extract SQL text from the exception and add/remove characters to retry, as that can introduce SQL injection or wrong data operations.
 
-### 3.2. Sửa lỗi loại 42 trong vòng đời triển khai
+### 3.2. Fixing Class 42 Errors in the Deployment Lifecycle
 
-Khi lỗi này xuất hiện:
-1. Xác định operation và SQL statement **đã được chuẩn hóa/kiểm soát**, tránh in raw user input hoặc secrets.
-2. Kiểm tra `getSQLState()`, `getErrorCode()` và error chain.
-3. Đối chiếu **schema thực**, migrations đã áp dụng, tên cột/bảng, schema search path và identifier quoting.
-4. Kiểm tra dialect SQL của database đang chạy và JDBC driver version.
-5. Nếu SQLState thể hiện **access rule violation**, kiểm tra database principal/roles/grants. Không tự đổi mật khẩu chỉ vì subclass tên “syntax”.
-6. Sửa SQL/migration/cấp quyền theo nguyên tắc least privilege và chạy integration test.
-7. **Không retry nhanh vô hạn** với cùng SQL chưa sửa.
+When this error occurs:
+1. Identify the operation and the **normalized/controlled** SQL statement, avoiding printing raw user input or secrets.
+2. Inspect `getSQLState()`, `getErrorCode()`, and the error chain.
+3. Cross-check the **actual schema**, applied migrations, column/table names, schema search path, and identifier quoting.
+4. Check the running database's SQL dialect and JDBC driver version.
+5. If SQLState indicates an **access rule violation**, check database principals/roles/grants. Do not change passwords just because the subclass name says “syntax”.
+6. Fix SQL/migrations/privileges following least privilege and run integration tests.
+7. **Do not fast-retry infinitely** with the same unfixed SQL.
 
-Ví dụ câu SQL sau là *sai có chủ ý*:
+The following SQL statement is *intentionally invalid*:
 
 ```sql
 SELEC user_id FROM app_users WHERE user_id = ?
 ```
 
-Khi thực thi, DBMS có thể báo lỗi parser, thường liên quan class `42`, nhưng **không có nghĩa mọi JDBC driver chắc chắn ném `SQLSyntaxErrorException`**. Với câu SQL hợp lệ, dùng placeholder cho dữ liệu:
+When executed, the DBMS may report a parser error, often linked to class `42`, but **that does not mean every JDBC driver is guaranteed to throw `SQLSyntaxErrorException`**. For valid SQL, use placeholders for data:
 
 ```sql
 SELECT user_id FROM app_users WHERE user_id = ?
 ```
 
-Dấu `?` là bind parameter cho **giá trị**, không thay thế được tên bảng/cột hay từ khóa SQL. Không tạo SQL bằng cách nối `"WHERE name = '" + input + "'"`. Khi SQL object name phải động, dùng allowlist và quoting phù hợp DBMS.
+The `?` is a bind parameter for **values**, and cannot substitute for table/column names or SQL keywords. Do not build SQL by concatenating `"WHERE name = '" + input + "'"`. When an SQL object name must be dynamic, use an allowlist and DBMS-appropriate quoting.
 
-## 4. SQLInvalidAuthorizationSpecException: SQLState class 28
+## 4. SQLInvalidAuthorizationSpecException: SQLState Class 28
 
-`SQLInvalidAuthorizationSpecException` là subclass `SQLNonTransientException` được dùng khi **SQLState class `28`** hoặc điều kiện vendor-specific. Theo Javadoc, nó chỉ ra **authorization credentials gửi trong quá trình thiết lập kết nối không hợp lệ**.
+`SQLInvalidAuthorizationSpecException` is a subclass of `SQLNonTransientException` used when **SQLState class is `28`** or under vendor-specific conditions. Per Javadoc, it indicates that the **authorization credentials presented during connection establishment are not valid**.
 
-Các khả năng cần điều tra (phụ thuộc DBMS/driver):
-- Username/password không đúng hoặc tài khoản bị khóa/hết hạn.
-- Ứng dụng đang dùng nhầm secret của môi trường dev/staging/prod.
-- Credential rotation đã diễn ra nhưng service/pool chưa được cập nhật.
-- Authentication method, database principal hoặc connection endpoint không phù hợp.
-- Server policy từ chối một principal trong bước connection authorization.
-- Driver/server phát sinh thông báo class `28` với mã cụ thể về truy cập.
+Possibilities to investigate (depending on DBMS/driver):
+- Incorrect username/password or locked/expired account.
+- Application using the wrong secret from dev/staging/prod environment.
+- Credential rotation occurred, but the service/pool was not updated yet.
+- Mismatched authentication method, database principal, or connection endpoint.
+- Server policy rejects a principal during connection authorization.
+- Driver/server emits a class `28` message with a specific access code.
 
-Ví dụ:
-- SQLState `28000` thường dùng cho nhóm *invalid authorization specification*.
-- SQLState `28P01` ở PostgreSQL thường nghĩa *invalid_password*.
+Examples:
+- SQLState `28000` is commonly used for *invalid authorization specification*.
+- SQLState `28P01` in PostgreSQL commonly means *invalid_password*.
 
-Đây là **ví dụ theo quy ước SQLState/vendor**, không phải tất cả database đều trả `28000` hoặc `28P01` trong trường hợp password sai. Có driver báo `SQLException` chung, `SQLNonTransientConnectionException` hoặc mã khác; cần tài liệu của chính vendor.
+These are **examples per SQLState/vendor conventions**, not a rule that every database returns `28000` or `28P01` for a wrong password. Some drivers report generic `SQLException`, `SQLNonTransientConnectionException`, or other codes; consult your vendor's documentation.
 
-### 4.1. Xác thực lúc kết nối khác quyền thực thi SQL
+### 4.1. Connection-Time Authentication Differs from SQL Execution Privileges
 
-Đây là phân biệt trung tâm của chủ đề.
+This is the central distinction of this topic.
 
-| Tình huống | Ví dụ | Nhóm cần điều tra |
+| Scenario | Example | Group to Investigate |
 | --- | --- | --- |
-| Không đăng nhập được DB | Credential sai, tài khoản hết quyền CONNECT. | Authentication/authorization khi **connection establishment**, thường class `28`. |
-| Đăng nhập DB được nhưng không được `SELECT` bảng | Connection OK, query bị từ chối do GRANT/role. | Quy tắc truy cập **ở mức SQL statement**, có thể class `42`/`42501` tùy vendor. |
-| Câu SQL sai cú pháp | Gõ `SELEC`. | SQL parser/dialect, thường class `42`. |
-| Kết nối bị ngắt | Network/socket/server restart. | Có thể class `08` và các connection exceptions; **không tự gán** là class `28`. |
-| Vi phạm foreign key/unique key | INSERT duplicate key, FK không tồn tại. | Thường class `23`/`SQLIntegrityConstraintViolationException`, không phải hai class này. |
+| Cannot log in to DB | Wrong credentials, account lost CONNECT privilege. | Authentication/authorization during **connection establishment**, usually class `28`. |
+| Logged in to DB, but cannot `SELECT` table | Connection OK, query rejected due to GRANT/role. | Access rules **at the SQL statement level**, possibly class `42`/`42501` depending on vendor. |
+| Malformed SQL syntax | Typed `SELEC`. | SQL parser/dialect, usually class `42`. |
+| Connection dropped | Network/socket/server restart. | Possibly class `08` and connection exceptions; **do not automatically classify** as class `28`. |
+| Foreign key/unique key violation | Duplicate key INSERT, nonexistent FK. | Usually class `23`/`SQLIntegrityConstraintViolationException`, not these two classes. |
 
-**Không đánh đồng database login với end-user login.** Nếu ứng dụng web dùng service account để nối DB mà secret bị sai, lỗi `SQLInvalidAuthorizationSpecException` là sự cố **cấu hình/backend**. Không tự trả thông báo “mật khẩu của người dùng cuối sai” chỉ vì database connection thất bại.
+**Do not equate database login with end-user login.** If a web application uses a service account to connect to the DB and the secret is wrong, `SQLInvalidAuthorizationSpecException` is a **configuration/backend** incident. Never return “end user's password is wrong” simply because the database connection failed.
 
-**Không giải quyết mọi permission failure bằng đổi database password.** Nếu connection đã thành công và statement bị từ chối do `GRANT`, sửa roles/quyền/schema mới là hướng liên quan; giữ nguyên nguyên tắc cấp quyền tối thiểu.
+**Do not solve every permission failure by changing the database password.** If connection succeeded and the statement was rejected due to `GRANT`, fixing roles/privileges/schema is the relevant path; preserve least privilege.
 
-### 4.2. Kiểm tra quyền an toàn
+### 4.2. Checking Privileges Safely
 
-Một quy trình điều tra:
-1. Xác định environment/endpoint đang được kết nối (không in toàn bộ JDBC URL chứa secret).
-2. Kiểm tra datasource/connection pool sử dụng **đúng principal**, chính sách authentication, mật khẩu/token mới.
-3. Kiểm tra secret manager, vòng đời rotation, version của config và thời gian cache credential.
-4. Kiểm tra account lock/expiration, quyền CONNECT hoặc mapping auth do DBMS quy định.
-5. Nếu SSL/TLS handshake lỗi, xác định đó là lỗi network/TLS hay credentials, không tự suy dựa trên thông báo ngắn.
-6. Sửa cấu hình/credential theo quy trình của tổ chức, không retry hàng nghìn lần khiến account lockout nặng hơn.
-7. Sau khi sửa, thiết lập lại connection pool (nếu cần), test connection có kiểm soát và khôi phục hoạt động.
+An investigation procedure:
+1. Identify the environment/endpoint being connected to (without printing the full JDBC URL containing secrets).
+2. Verify the datasource/connection pool uses the **right principal**, authentication policy, and current password/token.
+3. Check the secret manager, rotation lifecycle, config version, and credential cache TTL.
+4. Check account lock/expiration, CONNECT privilege, or DBMS-defined auth mapping.
+5. If SSL/TLS handshake failed, determine whether it is a network/TLS error or credentials error rather than guessing from a short message.
+6. Fix configuration/credentials per organizational process without retrying thousands of times and worsening account lockout.
+7. After fixing, re-establish the connection pool (if needed), run a controlled connection test, and restore traffic.
 
-**Cảnh báo:** Không log password, token, private key, connection string chứa credentials hoặc nội dung SQL tham số nhạy cảm. Một số driver exception message/cause có thể bao gồm thông tin kết nối; không xuất nguyên message ra log công khai nếu chưa rà soát.
+**Warning:** Do not log passwords, tokens, private keys, connection strings containing credentials, or sensitive parameterized SQL content. Some driver exception messages/causes may include connection details; do not output raw messages to public logs without reviewing them.
 
-## 5. SQLException cung cấp thông tin chẩn đoán nào?
+## 5. What Diagnostic Information Does SQLException Provide?
 
-Hai subclass kế thừa các method của `SQLException`:
+Both subclasses inherit `SQLException` methods:
 
-| Method | Trả về | Ứng dụng |
+| Method | Returns | Usage |
 | --- | --- | --- |
-| `getSQLState()` | `String` (có thể null) | Xem nhóm class `42`, `28` và các trạng thái chi tiết. |
-| `getErrorCode()` | `int` | Mã lỗi vendor-specific; code `0` không tự kết luận “không có lỗi”. |
-| `getMessage()` | `String` | Lời giải thích của driver, có thể chứa thông tin nhạy cảm. |
-| `getNextException()` | `SQLException` hoặc null | Đọc các lỗi SQL được driver chain. |
-| `getCause()` | `Throwable` hoặc null | Lỗi underlying network/auth/parser/driver. |
-| `iterator()` | `Iterator<Throwable>` | Duyệt SQLExceptions và causes theo iterator API. |
-| `getSuppressed()` | `Throwable[]` | Các lỗi khác bị suppress trong try-with-resources/rollback. |
+| `getSQLState()` | `String` (nullable) | Inspect class `42`, `28`, and detailed sub-states. |
+| `getErrorCode()` | `int` | Vendor-specific error code; code `0` does not by itself mean “no error”. |
+| `getMessage()` | `String` | Driver explanation, may contain sensitive info. |
+| `getNextException()` | `SQLException` or null | Read driver-chained SQL errors. |
+| `getCause()` | `Throwable` or null | Underlying network/auth/parser/driver error. |
+| `iterator()` | `Iterator<Throwable>` | Traverse SQLExceptions and causes per iterator API. |
+| `getSuppressed()` | `Throwable[]` | Other errors suppressed during try-with-resources/rollback. |
 
-**SQLState không nhất thiết luôn có:** constructor `new SQLException("message")` không tự tạo SQLState, nên `getSQLState()` có thể là `null`. Vì thế, **đừng viết `ex.getSQLState().startsWith("42")`** khi chưa kiểm tra null.
+**SQLState is not guaranteed to be present:** constructor `new SQLException("message")` does not populate SQLState, so `getSQLState()` can be `null`. Therefore, **do not write `ex.getSQLState().startsWith("42")`** without checking null first.
 
-**SQLState không phải vendor code:** `getSQLState()` là mã chuỗi theo quy tắc XOPEN/SQL standard mà driver công bố; `getErrorCode()` là số nguyên vendor-specific. Chúng không thay thế nhau.
+**SQLState is not the vendor code:** `getSQLState()` is a string code per XOPEN/SQL standard rules declared by the driver; `getErrorCode()` is a vendor-specific integer. They do not replace each other.
 
-**SQLState class** thường là hai ký tự đầu, còn ba ký tự sau cho subcondition. Muốn quyết định hành động theo SQLState nên dùng **bảng mapping có test cho driver thực tế**, thay vì chỉ tiền tố hai ký tự để quyết định hướng recovery phức tạp. Đặc biệt class `42` bao gồm cả SQL access rule violation, không thuần parser typo.
+**SQLState class** is usually the first two characters, while the last three indicate subcondition. To choose actions from SQLState, use a **tested mapping table for the real driver**, rather than relying solely on the two-character prefix for complex recovery paths. In particular, class `42` includes SQL access rule violations, not purely parser typos.
 
 ### 5.1. getSQLStateType
 
-`DatabaseMetaData.getSQLStateType()` có thể cho biết driver sử dụng quy ước SQLState kiểu XOPEN hay SQL-standard. Với một môi trường tích hợp cần tương thích nhiều driver, kiểm tra metadata/vendor docs thay vì giả định mọi subcode có cùng ý nghĩa. Chỉ phân nhóm `28`/`42` là một bước chẩn đoán sơ bộ, không phải cơ chế phiên dịch SQLState hoàn chỉnh.
+`DatabaseMetaData.getSQLStateType()` can indicate whether the driver uses XOPEN or SQL-standard SQLState conventions. For an integration environment needing multi-driver compatibility, check metadata/vendor docs rather than assuming every subcode shares the same meaning. Grouping into `28`/`42` is only a preliminary diagnostic step, not a complete SQLState translator.
 
-### 5.2. getNextException khác getCause
+### 5.2. getNextException Differs from getCause
 
-`SQLException.getNextException()` tạo **chuỗi các SQL exceptions** mà driver cung cấp thêm; `Throwable.getCause()` là nguyên nhân gốc của **một lỗi**. Một exception có thể đồng thời có cả hai. `SQLException` cũng implements `Iterable<Throwable>` để duyệt chain và causes.
+`SQLException.getNextException()` forms a **chain of SQL exceptions** supplied additionally by the driver; `Throwable.getCause()` is the underlying cause of **a single error**. One exception can have both simultaneously. `SQLException` also implements `Iterable<Throwable>` to traverse the chain and causes.
 
-Ví dụ:
+Example:
 
 ```java
 SQLException head =
@@ -248,20 +248,20 @@ for (SQLException current = head;
 }
 ```
 
-Đây là **snippet**, có imports `java.sql.SQLException`, `SQLSyntaxErrorException`. Nó duyệt chain `getNextException()`, **không tự duyệt cause/suppressed exceptions**. Với driver tạo chain bất thường hoặc rất dài, production cần giới hạn số items log; không in nguyên messages chứa thông tin nhạy cảm.
+This is a **snippet**, requiring imports `java.sql.SQLException`, `SQLSyntaxErrorException`. It traverses the `getNextException()` chain and **does not automatically traverse cause/suppressed exceptions**. If a driver creates an unusually long chain, production code should cap logged items; do not print raw messages containing sensitive information.
 
-`getNextException` không phải `getSuppressed()`. Try-with-resources có thể suppress lỗi khi đóng `Connection`/`Statement`; đọc suppressed khi điều tra cleanup thất bại, không coi suppressed là lỗi gốc của SQL statement.
+`getNextException` is not `getSuppressed()`. Try-with-resources may suppress errors when closing `Connection`/`Statement`; read suppressed when investigating cleanup failures, and do not treat suppressed as the primary SQL statement error.
 
-## 6. Demo Java 17+ chạy độc lập: phân loại hai nhóm và SQLState
+## 6. Standalone Java 17+ Demo: Classifying the Two Groups and SQLState
 
-Để học contract mà không phụ thuộc JDBC driver, chúng ta **tự tạo exception bằng constructor chính thức của JDK**. Ví dụ kiểm tra:
-- `instanceof SQLSyntaxErrorException` và `instanceof SQLInvalidAuthorizationSpecException`.
-- SQLState class `42`/`28` khi driver **chỉ đưa ra `SQLException`**.
-- `SQLNonTransientException` là class-hierarchy runtime, không phải thuật toán quyết định retry tự động.
-- SQLState `null` xử lý an toàn.
-- `getNextException()` duyệt chuỗi SQL exceptions.
+To learn the contract without depending on a JDBC driver, we **construct exceptions directly using official JDK constructors**. The example verifies:
+- `instanceof SQLSyntaxErrorException` and `instanceof SQLInvalidAuthorizationSpecException`.
+- SQLState class `42`/`28` when the driver **only returns `SQLException`**.
+- `SQLNonTransientException` as a runtime class hierarchy check, not an automatic retry decision algorithm.
+- Safe handling of `null` SQLState.
+- `getNextException()` traversing the SQL exception chain.
 
-Tạo file **`JdbcExceptionClassifierDemo.java`**:
+Create file **`JdbcExceptionClassifierDemo.java`**:
 
 ```java
 import java.sql.SQLException;
@@ -331,16 +331,16 @@ public final class JdbcExceptionClassifierDemo {
 }
 ```
 
-### 6.1. Biên dịch và chạy
+### 6.1. Compile and Run
 
-Với **JDK 17 trở lên**, không cần tải JDBC driver:
+With **JDK 17 or higher**, no JDBC driver download needed:
 
 ```bash
 javac -encoding UTF-8 JdbcExceptionClassifierDemo.java
 java JdbcExceptionClassifierDemo
 ```
 
-**Stdout chính xác đã kiểm chứng bằng `javac` và `java`:**
+**Exact stdout verified with `javac` and `java`:**
 
 ```text
 SQLSyntaxErrorException state=42601 category=SQL_STATEMENT_OR_ACCESS_RULE nonTransientType=true
@@ -351,37 +351,37 @@ chain[0]=HY000 vendorCode=5
 chain[1]=42000 vendorCode=7
 ```
 
-### 6.2. Giải thích từng phần output
+### 6.2. Explanation of Each Output Line
 
-1. `SQLSyntaxErrorException` với `42601` được phân loại **SQL_STATEMENT_OR_ACCESS_RULE**, bởi subclass đúng và class `42`.
-2. `SQLInvalidAuthorizationSpecException` với `28P01` được phân loại **INVALID_LOGIN_AUTHORIZATION**, bởi subclass đúng và class `28`.
-3. `SQLException` chung với `42501` **không** là instance của `SQLNonTransientException` nên `nonTransientType=false`; tuy nhiên classifier vẫn nhận class `42` từ SQLState. Điều này chứng minh **phân loại qua SQLState khác phân loại theo runtime class**.
-4. `SQLException` không có SQLState trả `null`, không làm chương trình lỗi `NullPointerException` vì đã kiểm tra.
-5. Hai dòng `chain` chứng minh `setNextException` và `getNextException` có thể lưu/đọc thêm SQL exceptions với state và vendor code khác nhau.
+1. `SQLSyntaxErrorException` with `42601` is classified as **SQL_STATEMENT_OR_ACCESS_RULE**, by both subclass and class `42`.
+2. `SQLInvalidAuthorizationSpecException` with `28P01` is classified as **INVALID_LOGIN_AUTHORIZATION**, by both subclass and class `28`.
+3. Generic `SQLException` with `42501` is **not** an instance of `SQLNonTransientException`, so `nonTransientType=false`; however, the classifier still recognizes class `42` from SQLState. This proves **classification by SQLState differs from classification by runtime class**.
+4. `SQLException` without SQLState returns `null` and does not cause a `NullPointerException` because it was checked.
+5. The two `chain` lines prove `setNextException` and `getNextException` can store/read additional SQL exceptions with different states and vendor codes.
 
-**Giới hạn của ví dụ:** Nó tự tạo exception; không kiểm tra JDBC driver nào ném type nào, không kết nối database và không chứng minh `42601`/`28P01` là mã portable toàn cầu. `classify` trả loại chẩn đoán **sơ bộ**; không quyết định xử lý đặc thù như đổi credential, chỉnh quyền SQL hoặc retry khi chưa có bằng chứng từ hệ thống thực.
+**Limitations of the example:** It constructs exceptions itself; it does not test which JDBC driver throws which type, does not connect to a database, and does not prove `42601`/`28P01` are globally portable codes. `classify` returns a **preliminary** diagnostic category; it does not decide specific actions like rotating credentials, adjusting SQL privileges, or retrying without evidence from the real system.
 
-### 6.3. Tại sao đặt tên SQL_STATEMENT_OR_ACCESS_RULE?
+### 6.3. Why Name It SQL_STATEMENT_OR_ACCESS_RULE?
 
-Nếu đặt tên `SYNTAX_TYPO` cho mọi SQLState bắt đầu bằng `42`, bạn có thể hướng người vận hành sửa câu SQL trong khi lỗi thật là `42501`: principal không có `SELECT` hoặc quy tắc truy cập bị từ chối. Nhóm rộng hơn giúp tránh kết luận sai; sau đó dùng SQLState đầy đủ, vendor code và driver docs để chẩn đoán.
+If you named every SQLState starting with `42` `SYNTAX_TYPO`, you might send an operator to fix the SQL query when the real error is `42501`: the principal lacks `SELECT` or an access rule was denied. A broader group prevents false conclusions; then use the full SQLState, vendor code, and driver docs to diagnose.
 
-### 6.4. Khi subtype và SQLState mâu thuẫn
+### 6.4. When Subtype and SQLState Conflict
 
-Javadoc cho phép **vendor-specified conditions**. Nếu nhận `SQLSyntaxErrorException` nhưng SQLState khác `42`, hay `SQLInvalidAuthorizationSpecException` với SQLState null, đó không nhất thiết là bug trong code của bạn. Trong ví dụ, classifier xét subtype trước và SQLState fallback sau; production nên ghi nhận cả hai và có logic không tự động retry/rotate secret khi tín hiệu mâu thuẫn.
+Javadoc allows **vendor-specified conditions**. Receiving `SQLSyntaxErrorException` with an SQLState other than `42`, or `SQLInvalidAuthorizationSpecException` with a null SQLState, is not necessarily a bug in your code. In the example, the classifier checks subtype first and falls back to SQLState; production should log both and avoid automatic retries or secret rotation when signals conflict.
 
-## 7. Chương trình JDBC Java 17+ có thể biên dịch, cần driver/DB để chạy
+## 7. Compilable Java 17+ JDBC Program Requiring Driver/DB to Run
 
-Đoạn sau minh họa lỗi đăng nhập có thể xảy ra khi **mở connection**, trong khi lỗi class `42` có thể xảy ra khi **prepare hoặc execute câu SQL**. Code không yêu cầu driver ở compile time (chỉ dùng `java.sql`), nhưng để chạy phải có database/driver và schema tương ứng.
+The following snippet illustrates that login errors can occur when **opening a connection**, while class `42` errors can occur when **preparing or executing an SQL statement**. The code requires no driver at compile time (using only `java.sql`), but running it requires a database/driver and matching schema.
 
-Ứng dụng giả định một bảng:
+The application assumes a table:
 
 ```sql
--- SQL chỉ minh họa, cần tạo bảng theo dialect/schema của DBMS.
+-- Illustrative SQL only; create table per DBMS dialect/schema.
 -- app_users(user_id BIGINT, display_name VARCHAR(...))
 SELECT display_name FROM app_users WHERE user_id = ?
 ```
 
-Bảng/SQL phải được chỉnh cho database thật. Không khẳng định driver nào cũng hỗ trợ bảng tên `app_users`. SQL `?` dùng để bind **userId**, không nối user input vào câu SQL.
+Table/SQL must be adapted for a real database. There is no claim that every driver has a table named `app_users`. SQL `?` binds **userId**; do not concatenate user input into SQL.
 
 ### 7.1. File JdbcFailureHandling.java
 
@@ -461,44 +461,44 @@ public final class JdbcFailureHandling {
 }
 ```
 
-### 7.2. Biên dịch
+### 7.2. Compile
 
 ```bash
 javac -encoding UTF-8 JdbcFailureHandling.java
 ```
 
-Cả chương trình `JdbcFailureHandling.java` và `JdbcExceptionClassifierDemo.java` đã được **biên dịch thành công** trên JDK hiện đại. `JdbcFailureHandling` không có stdout cố định khi chưa biết URL, driver, credentials, schema và dữ liệu. Chỉ chương trình mô phỏng đầu tiên có **stdout xác định đã chạy kiểm chứng**.
+Both `JdbcFailureHandling.java` and `JdbcExceptionClassifierDemo.java` **compiled successfully** on a modern JDK. `JdbcFailureHandling` has no fixed stdout without knowing the URL, driver, credentials, schema, and data. Only the first simulated program has **verified deterministic stdout**.
 
-### 7.3. Chạy trên Linux/macOS
+### 7.3. Running on Linux/macOS
 
-Giả sử driver JAR của vendor được đặt tên `driver.jar` (đây là **tên giả định**); sử dụng JDBC URL của môi trường kiểm thử trong biến `JDBC_URL`:
+Assuming the vendor driver JAR is named `driver.jar` (a **hypothetical filename**); supply your test environment's JDBC URL in `JDBC_URL`:
 
 ```bash
 java -cp ".:driver.jar" JdbcFailureHandling "$JDBC_URL" 42
 ```
 
-Trên **Windows PowerShell** (classpath separator khác):
+On **Windows PowerShell** (different classpath separator):
 
 ```powershell
 java -cp '.;driver.jar' JdbcFailureHandling $env:JDBC_URL 42
 ```
 
-Nếu cần credentials, demo đọc `DB_USER` và `DB_PASSWORD` từ environment. **Environment không phải secret vault**; production nên dùng secret manager, datasource/pool quản lý credentials và cấu hình TLS/connection security thích hợp. Không đặt password trong source, Git, JDBC URL, process arguments hoặc stdout. Trong công cụ build Maven/Gradle, đặt driver trong runtime dependencies; `driver.jar` không phải một artifact được JDK tự cài.
+If credentials are required, the demo reads `DB_USER` and `DB_PASSWORD` from the environment. **Environment variables are not a secret vault**; production should use a secret manager, datasource/pool-managed credentials, and proper TLS/connection security configuration. Do not place passwords in source code, Git, JDBC URLs, process arguments, or stdout. In Maven/Gradle builds, place the driver in runtime dependencies; `driver.jar` is not an artifact pre-installed by the JDK.
 
-### 7.4. Vì sao catch một SQLException chung trong ví dụ JDBC?
+### 7.4. Why Catch a General SQLException in the JDBC Example?
 
-Vì không thể bắt tất cả sự khác biệt driver chỉ bằng hai subclass. Code:
-- Bắt một lần `SQLException` bao gồm lỗi khi connect, prepare hoặc execute.
-- Xét `instanceof` trước, rồi xét SQLState **class `28`/`42`** nếu driver trả superclass.
-- Duyệt `getNextException()` và chỉ in **category, SQLState, vendor code**, tránh in password/SQL values/message.
-- Ném lại exception gốc để caller/connection pool có thể quản lý fail state; không giả định cứ log là có thể tiếp tục.
-- **Không** tự retry khi category là `LOGIN_AUTHORIZATION` hoặc `SQL_STATEMENT_OR_ACCESS_RULE`.
+Because two subclasses alone cannot capture all driver differences. The code:
+- Catches `SQLException` once covering errors on connect, prepare, or execute.
+- Checks `instanceof` first, then SQLState **class `28`/`42`** if the driver returns the superclass.
+- Traverses `getNextException()` and prints only **category, SQLState, vendor code**, avoiding printing passwords/SQL values/messages.
+- Rethrows the original exception so the caller/connection pool can manage failure state; does not assume logging allows continuing.
+- **Does not** auto-retry when category is `LOGIN_AUTHORIZATION` or `SQL_STATEMENT_OR_ACCESS_RULE`.
 
-Ví dụ chỉ là bước observability. Trong ứng dụng thật, trả response/health status thích hợp, quản lý rollback, pool reset và incident escalation theo bối cảnh service. Không tự sửa schema, cấp quyền hay đổi secret từ error handler.
+The example is only an observability step. In a real application, return appropriate responses/health status, manage rollback, pool reset, and incident escalation per service context. Do not alter schema, grant privileges, or rotate secrets from an error handler.
 
-## 8. Cách bắt chuyên biệt hai subclass trong service
+## 8. Catching the Two Subclasses Specifically in a Service
 
-Nếu driver xác nhận dùng đúng JDBC subclasses, có thể dùng nhiều nhánh catch:
+If the driver is confirmed to use the specific JDBC subclasses, multiple catch branches can be used:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -508,80 +508,80 @@ try (Connection connection = dataSource.getConnection();
     ps.setLong(1, userId);
 
     try (ResultSet rs = ps.executeQuery()) {
-        // Tiêu thụ dữ liệu khi ResultSet còn mở.
+        // Consume data while ResultSet is open.
     }
 
 } catch (SQLInvalidAuthorizationSpecException e) {
-    // Xác thực/ủy quyền lúc mở connection: kiểm tra secret,
-    // principal và chính sách authentication.
+    // Authentication/authorization on connection open: check secret,
+    // principal, and authentication policy.
 } catch (SQLSyntaxErrorException e) {
-    // Kiểm tra SQL dialect/schema, và có thể GRANT/access rules.
+    // Check SQL dialect/schema, and possibly GRANT/access rules.
 } catch (SQLException e) {
-    // Các lỗi JDBC khác hoặc driver không dùng subclass cụ thể.
+    // Other JDBC errors or driver not using specific subclasses.
 }
 ```
 
-Đây là **snippet**, không phải file Java độc lập: `dataSource` là `javax.sql.DataSource` đã cấu hình, `userId` là long/biến hợp lệ; cần import các JDBC classes. Nhánh exception cụ thể nên **đặt trước** `catch (SQLException e)` vì chúng kế thừa `SQLException`; nếu catch superclass trước, các catch subclass sẽ không thể tới và compiler báo lỗi.
+This is a **snippet**, not a standalone Java file: `dataSource` is a configured `javax.sql.DataSource`, `userId` is a valid long/variable; JDBC classes must be imported. Specific exception branches must be **placed before** `catch (SQLException e)` because they inherit from `SQLException`; catching the superclass first makes subclass catches unreachable and causes a compiler error.
 
-**Nhưng ngay cả khi dùng catch chuyên biệt, vẫn nên có nhánh SQLException chung**. Một số driver trả generic SQLException với SQLState có ý nghĩa; chỉ bắt hai subclass có thể làm mất phân loại. Nếu một JDBC operation đang chạy trong transaction có lỗi, xử lý rollback phù hợp và không tiếp tục sử dụng transaction/connection với giả định nó khỏe mạnh.
+**Even when using specific catches, still keep a general SQLException branch.** Some drivers return generic SQLException with a meaningful SQLState; catching only two subclasses could lose classification. If a JDBC operation running inside a transaction fails, handle rollback appropriately and do not continue using the transaction/connection assuming it is healthy.
 
-### 8.1. Không bắt sai chỗ
+### 8.1. Do Not Catch in the Wrong Place
 
-**`SQLInvalidAuthorizationSpecException` thường xuất hiện khi tạo connection**, trước khi code có PreparedStatement. Bắt nó chỉ quanh `ps.executeQuery()` không bao quát lỗi xác thực trong `dataSource.getConnection()`. Dùng try-with-resources hoặc try/catch bao cả connect + SQL execution, như hai ví dụ.
+**`SQLInvalidAuthorizationSpecException` usually occurs during connection creation**, before code even has a PreparedStatement. Catching it only around `ps.executeQuery()` does not cover authentication failures in `dataSource.getConnection()`. Use try-with-resources or try/catch spanning both connect and SQL execution, as in the two examples.
 
-**`SQLSyntaxErrorException` có thể được phát hiện ở `prepareStatement` hoặc `executeQuery`** tùy driver/server có prepare trên server lúc nào. Không viết test phụ thuộc tuyệt đối rằng parser error chỉ ném khi gọi `executeQuery`.
+**`SQLSyntaxErrorException` may be detected at `prepareStatement` or `executeQuery`** depending on when the driver/server prepares on the server. Do not write tests that strictly assume parser errors are only thrown during `executeQuery`.
 
-## 9. Retry policy: vì sao hai loại lỗi này khác deadlock?
+## 9. Retry Policy: Why These Two Error Types Differ from Deadlock
 
-**Không retry y nguyên**:
-- SQL viết sai cú pháp: câu SQL vẫn sai trong mỗi lần gửi.
-- Thiếu bảng/schema: migration/schema chưa sửa.
-- Thiếu privilege: chưa cấp quyền phù hợp.
-- Credential đăng nhập sai: cùng password vẫn bị từ chối, retry dồn dập còn có thể khóa account hoặc tăng alert noise.
+**Do not retry as-is**:
+- Malformed SQL syntax: the SQL remains invalid on every send.
+- Missing table/schema: migration/schema is still unfixed.
+- Missing privilege: required permissions have not been granted.
+- Wrong login credentials: the same password keeps getting rejected, and rapid retries can also lock the account or increase alert noise.
 
-**Chỉ thử lại sau khi đã có hành động sửa nguyên nhân**, ví dụ:
-- Deploy phiên bản SQL đúng/sửa migration.
-- DBA cấp quyền chuẩn theo process, không tự động cấp đặc quyền mở rộng.
-- Secret rotation hoàn tất, pool lấy credential mới và kết nối được tạo lại.
-- DB configuration/role policy đã sửa.
+**Retry only after corrective action has fixed the cause**, for example:
+- Deploying the corrected SQL/migration.
+- DBA granting standard permissions per process, not automatically granting broad privileges.
+- Secret rotation completed, pool picks up new credentials, and connections are recreated.
+- DB configuration/role policy fixed.
 
-So sánh với những lớp khác:
-- `SQLTransientException`: lỗi được mô tả là có thể thành công khi retry không có thay đổi ở application-level, ví dụ một số contention/transient connection cases; vẫn phải có backoff và giới hạn.
-- `SQLTransactionRollbackException`: có thể liên quan deadlock/serialization failure; nếu retry, phải thiết kế idempotency và **retry toàn bộ transaction** theo contract của DBMS.
-- `SQLRecoverableException`: có thể cần đóng/tạo lại connection hoặc các bước recovery trước khi thử lại operation.
-- `SQLNonTransientException`: nguyên nhân cần được sửa; retry-loop tự động thường vô ích.
+Compare with other classes:
+- `SQLTransientException`: errors described as potentially succeeding on retry without application-level changes, e.g., some contention/transient connection cases; still requires backoff and limits.
+- `SQLTransactionRollbackException`: may involve deadlock/serialization failure; if retried, must design idempotency and **retry the entire transaction** per DBMS contract.
+- `SQLRecoverableException`: may require closing/recreating the connection or recovery steps before retrying the operation.
+- `SQLNonTransientException`: the cause must be fixed; an automatic retry loop is usually futile.
 
-**Không đưa mọi SQLState prefix vào một bảng “retry true/false” toàn cục** mà bỏ qua vendor docs và business semantics. Ví dụ `42501` là quyền SQL, không phải parsing typo, và hành động khắc phục khác. Một số lỗi hiển thị transient sau khi deployment/config rollout nhưng không vì vậy mà nên retry vô hạn ở tầng request.
+**Do not put every SQLState prefix into a global “retry true/false” table** ignoring vendor docs and business semantics. For instance, `42501` is an SQL privilege error, not a parsing typo, and requires a different fix. Some errors appear transient during a deployment/config rollout, yet that is no reason to retry infinitely at the request layer.
 
-### 9.1. Vòng lặp retry sai có chủ ý
+### 9.1. Intentionally Incorrect Retry Loop
 
 ```java
-// Mẫu SAI: không sử dụng trong production.
+// WRONG pattern: do not use in production.
 for (;;) {
     try {
         executeBrokenSql();
         break;
     } catch (SQLSyntaxErrorException error) {
-        // Lặp lại cùng câu SQL sai; không bao giờ sửa được nguyên nhân.
+        // Repeats the same broken SQL; never fixes the cause.
     }
 }
 ```
 
-Đây là **pseudocode**; `executeBrokenSql()` chưa được định nghĩa. Nó minh họa anti-pattern chứ không phải chương trình Java có thể chạy. Đối với `SQLInvalidAuthorizationSpecException`, vòng lặp tương tự với password cũ vừa không giúp gì vừa gây account lock hoặc làm DB authentication service quá tải.
+This is **pseudocode**; `executeBrokenSql()` is undefined. It illustrates an anti-pattern, not a runnable Java program. For `SQLInvalidAuthorizationSpecException`, a similar loop with an old password accomplishes nothing while causing account locks or overloading the DB authentication service.
 
-## 10. SQL injection, quyền database và ranh giới tin cậy
+## 10. SQL Injection, Database Privileges, and Trust Boundaries
 
-Một backend có thể nhận “syntax error” không phải do developer viết sai, mà do **nối chuỗi SQL từ dữ liệu không tin cậy**:
+A backend can receive a “syntax error” not because a developer made a typo, but because **SQL strings were concatenated from untrusted data**:
 
 ```java
-// SAI: SQL injection và quoting lỗi.
+// WRONG: SQL injection and quoting bug.
 String sql = "SELECT * FROM app_users WHERE name = '"
         + userInput + "'";
 ```
 
-Đây là snippet sai có chủ ý, không dùng trong thực tế. Nếu `userInput` chứa dấu quote hay SQL markup, có thể phát sinh lỗi syntax hoặc truy vấn bị thay đổi trái phép. **Không chữa bằng cách catch SQLSyntaxErrorException rồi xóa dấu quote và thử lại**.
+This is an intentionally wrong snippet; never use in practice. If `userInput` contains quote characters or SQL markup, syntax errors or unauthorized query alteration can occur. **Do not fix this by catching SQLSyntaxErrorException, stripping quotes, and retrying**.
 
-Sử dụng parameter binding:
+Use parameter binding:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -590,27 +590,27 @@ try (PreparedStatement ps = connection.prepareStatement(
     ps.setString(1, userInput);
 
     try (ResultSet rs = ps.executeQuery()) {
-        // Đọc kết quả, không nối giá trị vào SQL text.
+        // Read results; do not concatenate values into SQL text.
     }
 }
 ```
 
-Đây là snippet trong method có `Connection connection`, `String userInput`. `PreparedStatement` bind dữ liệu thành parameter, giúp giảm nguy cơ SQL injection và lỗi quoting. Nó **không** cho phép bind table name/column name qua `?`; với SQL identifiers động phải có allowlist và identifier quoting theo vendor.
+This is a snippet inside a method having `Connection connection` and `String userInput`. `PreparedStatement` binds data as parameters, reducing SQL injection and quoting errors. It does **not** allow binding table names/column names via `?`; dynamic SQL identifiers require an allowlist and vendor-appropriate identifier quoting.
 
-**Nguyên tắc least privilege**: kết nối chỉ cần quyền SQL phù hợp service. Khi gặp `42501`, việc cấp rộng `SUPERUSER` hoặc bỏ toàn bộ policy chỉ để query chạy là rủi ro nghiêm trọng. Kiểm tra grants cụ thể và migrations.
+**Least privilege principle**: connections should only have the SQL privileges needed by the service. When encountering `42501`, granting broad `SUPERUSER` or dropping all policies just to make a query run is a serious risk. Check specific grants and migrations.
 
-## 11. Quan sát lỗi: log an toàn và đủ dùng
+## 11. Observing Errors: Safe and Sufficient Logging
 
-Các trường tương đối an toàn để đưa vào log/metric **sau khi kiểm tra theo quy định tổ chức**:
-- Một **operation ID** tự định nghĩa từ ứng dụng (không cần raw SQL text).
-- Tên loại lỗi JDBC runtime (`SQLSyntaxErrorException`, `SQLException`…).
-- SQLState đầy đủ (hoặc prefix) và vendor error code.
-- Service/environment code không chứa secret.
-- Connection pool identifier hoặc datasource alias không bao gồm URL có password.
-- Correlation ID/trace ID đã được cấp phát theo policy.
-- Số lần xảy ra/latency/endpoint ở mức aggregate, hạn chế cardinality.
+Relatively safe fields to include in logs/metrics **after checking organizational policies**:
+- An application-defined **operation ID** (no need for raw SQL text).
+- Runtime JDBC exception class name (`SQLSyntaxErrorException`, `SQLException`…).
+- Full SQLState (or prefix) and vendor error code.
+- Service/environment code containing no secrets.
+- Connection pool identifier or datasource alias excluding URLs with passwords.
+- Correlation ID/trace ID assigned per policy.
+- Occurrence counts/latency/endpoint at aggregate levels, keeping cardinality bounded.
 
-Ví dụ:
+Example:
 
 ```java
 String state = ex.getSQLState();
@@ -619,267 +619,267 @@ logger.warn("jdbc.failure operation={} sqlState={} vendorCode={}",
         operationName, state, ex.getErrorCode());
 ```
 
-Đây là **snippet**, `logger` của logging framework ứng dụng, `SQLException ex` và `String operationName` phải có sẵn. API placeholder `{}` là phong cách của nhiều logger như SLF4J; **JDK không cung cấp sẵn một logger tên `logger`** trong snippet này. Không biên dịch độc lập nếu chưa cấu hình thư viện logger.
+This is a **snippet**; `logger` from the application's logging framework, `SQLException ex`, and `String operationName` must exist. The `{}` placeholder API matches many loggers like SLF4J; **the JDK does not provide a built-in logger named `logger`** in this snippet. It will not compile standalone without configuring a logging library.
 
-Không log vô điều kiện:
+Never log unconditionally:
 - Raw username/password/token.
-- SQL có giá trị nhạy cảm được nối trực tiếp.
-- JDBC URL chứa credentials hoặc network secrets.
-- Entire exception chain/message/cause từ driver nếu chưa scrub.
-- User-provided form input hoặc PII.
+- SQL containing directly interpolated sensitive values.
+- JDBC URLs containing credentials or network secrets.
+- Unscrubbed full exception chains/messages/causes from the driver.
+- User-provided form input or PII.
 
-**SQLState `28` không nên được trả chi tiết cho người dùng cuối.** Nếu service account của backend hết hiệu lực, đó là lỗi nội bộ cần alert đội vận hành; không nên để public API nói tài khoản DB cụ thể đã bị khóa hoặc gợi ý chính sách xác thực.
+**SQLState `28` details should not be returned to end users.** If a backend service account expired, that is an internal incident requiring an operations alert; do not let a public API state that a specific DB account was locked or hint at authentication policies.
 
-### 11.1. SQLState và metrics
+### 11.1. SQLState and Metrics
 
-Để tránh metrics cardinality bùng nổ:
-- Gắn label bằng **class prefix `28`/`42`** hoặc nhãn phân loại đã chuẩn hóa.
-- Không gắn dynamic SQL string, query parameters hoặc entire exception message làm label.
-- Theo dõi xu hướng sau mỗi deployment/migration/credential rotation.
-- Tách lỗi **connection establishment** khỏi lỗi **statement execution** nếu application có dữ liệu phase đó.
+To prevent metrics cardinality explosion:
+- Label by **class prefix `28`/`42`** or normalized classification tags.
+- Do not use dynamic SQL strings, query parameters, or full exception messages as labels.
+- Monitor trends after every deployment/migration/credential rotation.
+- Separate **connection establishment** errors from **statement execution** errors if the application has phase data.
 
-Đừng tự gắn label `retryable=true` chỉ vì SQLState không rõ. Unknown state cần quyết định theo policy riêng.
+Do not automatically label `retryable=true` just because SQLState is unknown. Unknown states require an explicit policy decision.
 
-## 12. Connection pooling và xoay thông tin xác thực
+## 12. Connection Pooling and Credential Rotation
 
-Trong ứng dụng thực tế, `DataSource` hoặc pool thường tạo và tái sử dụng connections. Một lỗi `SQLInvalidAuthorizationSpecException` có thể ảnh hưởng:
-- **Pool startup**: tạo connection ban đầu thất bại vì secret sai.
-- **Pool refill**: những connection cũ vẫn còn chạy, nhưng pool không tạo connection mới vì credential đã đổi.
-- **Credential rotation**: token mới được cập nhật nhưng pool vẫn cache secret hoặc physical connections cũ; cần cơ chế reload/recreate theo vendor/pool.
-- **Multi-tenant setup**: định danh/principal bị chọn sai do map tenant → connection config.
-- **Failover**: endpoint mới có quy tắc authentication khác hoặc user chưa được provision đúng.
+In real applications, a `DataSource` or pool typically creates and reuses connections. An `SQLInvalidAuthorizationSpecException` can affect:
+- **Pool startup**: initial connection creation fails due to wrong secret.
+- **Pool refill**: existing connections keep running, but the pool fails to create new connections because credentials changed.
+- **Credential rotation**: a new token is updated, yet the pool still caches old secrets or physical connections; requires a reload/recreate mechanism per vendor/pool.
+- **Multi-tenant setup**: wrong principal/identity chosen due to tenant → connection config mapping.
+- **Failover**: the new endpoint has different authentication rules or the user was not provisioned properly.
 
-Quy trình vận hành nên gồm:
-1. Dùng secret manager và datasource config theo môi trường.
-2. Xác minh quyền database của service principal theo least privilege.
-3. Theo dõi login failures có rate limiting và cảnh báo đúng mức.
-4. Sau rotation, cập nhật pool/connection factories theo hướng dẫn của thư viện.
-5. Kiểm tra credential mới bằng connection test có kiểm soát, không retry không giới hạn.
-6. Xóa/rotate secrets cũ theo chính sách, không giữ password trong logs hay ticket screenshots.
-7. Không tự mở lại connection vào endpoint không tin cậy chỉ để “vượt” lỗi authentication.
+Operational procedures should include:
+1. Using a secret manager and per-environment datasource config.
+2. Verifying database privileges of the service principal per least privilege.
+3. Monitoring login failures with rate limiting and properly tuned alerts.
+4. After rotation, updating pool/connection factories according to library guidelines.
+5. Testing new credentials with a controlled connection test, not unbounded retries.
+6. Deleting/rotating old secrets per policy; never keep passwords in logs or ticket screenshots.
+7. Never opening connections to an untrusted endpoint just to “bypass” authentication errors.
 
-**Đừng dùng `Connection.setClientInfo("ClientUser", "...")` để đổi principal**. Client info chỉ là metadata chẩn đoán, không thực hiện authentication/authorization cho JDBC connection.
+**Do not use `Connection.setClientInfo("ClientUser", "...")` to switch principals**. Client info is only diagnostic metadata and does not perform authentication/authorization for the JDBC connection.
 
-### 12.1. Quyền SELECT và login có thể thất bại khác nhau
+### 12.1. SELECT Privileges and Login Can Fail Differently
 
-Một account có thể connect thành công nhưng không có `SELECT` trên bảng `app_users`. Khi đó, lỗi có thể là `42501`/class `42` hoặc mã vendor khác, **không nhất thiết `SQLInvalidAuthorizationSpecException`**. Phải tách kiểm tra identity của connection với grants trên object.
+An account can connect successfully yet lack `SELECT` on table `app_users`. In that case, the error may be `42501`/class `42` or another vendor code, **not necessarily `SQLInvalidAuthorizationSpecException`**. Separate checking connection identity from checking object grants.
 
-Khi schema migrations thay đổi owner/grants, có thể vừa có syntax/undefined-table errors vừa có access errors trong nhóm `42`. Thực hành tốt là migration tests chạy với chính **role của service**, không chỉ với admin role trên developer machine.
+When schema migrations change owners/grants, both syntax/undefined-table errors and access errors in group `42` can occur. Good practice is running migration tests using the **service's own role**, not only an admin role on a developer machine.
 
-## 13. Sai lầm phổ biến và cách khắc phục
+## 13. Common Mistakes and How to Fix Them
 
-| Hiểu sai | Hậu quả | Điều đúng |
+| Misconception | Consequence | Correct Understanding |
 | --- | --- | --- |
-| “Tên class SQLSyntaxErrorException nghĩa là chỉ có typo.” | Bỏ sót SQL access rule violation. | SQLState class `42` có thể gồm access rule; xem mã chi tiết/vendor. |
-| “Bất kỳ permission error nào cũng là SQLInvalidAuthorizationSpecException.” | Sai hướng sửa credential. | Class `28` chủ yếu liên quan credentials lúc connection; query privilege có thể class `42`. |
-| “Cứ ném SQLSyntaxErrorException thì SQLState luôn 42.” | Bỏ qua vendor-specific conditions/null state. | Ghi nhận subtype và SQLState riêng. |
-| “Driver phải ném đúng hai JDBC subclasses.” | Bỏ sót generic SQLException. | Catch SQLException chung và xem SQLState/vendor code. |
-| “Non-transient nghĩa là sự cố không bao giờ sửa được.” | Ngại sửa và phục hồi. | Phải sửa nguyên nhân rồi mới thử lại. |
-| “Non-transient có thể retry 10.000 lần chờ tự hết.” | Tăng tải, lockout và log spam. | Không retry không giới hạn; có cơ chế recovery rõ ràng. |
-| “42501 là lỗi cú pháp cần sửa SQL text.” | Có thể cấp nhầm hướng fix. | Kiểm tra thiếu quyền SQL theo vendor. |
-| “28P01 được mọi DBMS dùng cho password sai.” | Chẩn đoán sai vendor khác. | Mã ví dụ PostgreSQL, kiểm tra driver docs. |
-| “getErrorCode() giống getSQLState().” | Sai kiểu và ý nghĩa. | SQLState chuỗi, vendor code số. |
-| “getSQLState() không bao giờ null.” | NullPointerException trong error handler. | Kiểm tra null và độ dài trước khi phân loại prefix. |
-| “getNextException giống getCause.” | Mất dữ liệu chain hoặc cause. | Duyệt đúng chuỗi SQL exceptions và Throwable causes riêng. |
-| “Không có SQLNonTransientException subtype nghĩa là retry được.” | Retry sai với generic SQLException. | Runtime class không tự bảo đảm transient semantics. |
-| “Đặt catch SQLException trước catch subclasses.” | Java báo unreachable catch. | Catch subclass trước superclass hoặc xử lý chung một lần. |
-| “DataSource.getConnection thành công thì mọi query có quyền.” | Query fail vì grants/schema. | Test quyền trên chính tables/views với service principal. |
-| “SQLSTATE 42 là SQL injection.” | Kết luận bảo mật vội. | Lỗi syntax/access rule không chứng minh attack; dùng bind parameters/validation. |
-| “SQLSTATE 28 là người dùng cuối nhập sai password.” | Lộ nội bộ và trả response sai. | Phân biệt DB service principal với end-user auth. |
-| “Log toàn bộ JDBC exception luôn an toàn.” | Rò connection info/PII/secrets. | Scrub logs và metric labels, dùng operation ID. |
-| “Tạo lại pool một lần sẽ luôn sửa login failure.” | Vẫn thất bại nếu secret/role sai. | Sửa nguyên nhân, kiểm tra connection rồi quản lý pool. |
+| “Class name SQLSyntaxErrorException means only typos.” | Missing SQL access rule violations. | SQLState class `42` can include access rules; check detailed/vendor code. |
+| “Any permission error is SQLInvalidAuthorizationSpecException.” | Fixing credentials in the wrong direction. | Class `28` mostly relates to connection-time credentials; query privileges can be class `42`. |
+| “Throwing SQLSyntaxErrorException always means SQLState 42.” | Ignoring vendor-specific conditions/null state. | Record both subtype and separate SQLState. |
+| “Drivers must throw these exact two JDBC subclasses.” | Missing generic SQLExceptions. | Catch general SQLException and inspect SQLState/vendor code. |
+| “Non-transient means an issue that can never be fixed.” | Hesitating to fix and recover. | Fix the cause, then try again. |
+| “Non-transient can be retried 10,000 times waiting for it to clear.” | Extra load, lockouts, and log spam. | Do not retry unboundedly; have a clear recovery mechanism. |
+| “42501 is a syntax error requiring SQL text changes.” | Applying the wrong fix. | Check missing SQL privilege per vendor. |
+| “28P01 is used by every DBMS for wrong password.” | Misdiagnosing other vendors. | PostgreSQL example code; check driver docs. |
+| “getErrorCode() is the same as getSQLState().” | Wrong type and meaning. | SQLState is a String, vendor code is an int. |
+| “getSQLState() is never null.” | NullPointerException in error handler. | Check null and length before prefix classification. |
+| “getNextException is the same as getCause.” | Losing chain or cause data. | Traverse the SQL exception chain and Throwable causes separately. |
+| “No SQLNonTransientException subtype means retryable.” | Wrongly retrying generic SQLException. | Runtime class does not guarantee transient semantics. |
+| “Putting catch SQLException before subclass catches.” | Java reports unreachable catch. | Catch subclasses before superclass or handle together once. |
+| “DataSource.getConnection succeeded so all queries are authorized.” | Queries fail due to grants/schema. | Test permissions on actual tables/views with the service principal. |
+| “SQLSTATE 42 means SQL injection.” | Jumping to security conclusions. | Syntax/access rule errors do not prove an attack; use bind parameters/validation. |
+| “SQLSTATE 28 means the end user entered the wrong password.” | Internal leak and wrong response. | Distinguish DB service principal from end-user auth. |
+| “Logging entire JDBC exceptions is always safe.” | Leaks connection info/PII/secrets. | Scrub logs and metric labels; use operation ID. |
+| “Recreating the pool once will always fix login failure.” | Still fails if secret/role is wrong. | Fix the cause, verify connection, then manage the pool. |
 
-## 14. Phân biệt với những SQLException khác
+## 14. Distinguishing from Other SQLExceptions
 
-Hai class trong bài là một phần của hierarchy rộng hơn. Khi thiết kế code bắt lỗi, cần tránh gom sai:
+The two classes in this lesson are part of a wider hierarchy. When designing error-handling code, avoid grouping them incorrectly:
 
-| Subclass/SQLState class thường gặp | Dấu hiệu | Vì sao không dùng hai class này? |
+| Common Subclass/SQLState Class | Signal | Why Not These Two Classes? |
 | --- | --- | --- |
-| `SQLIntegrityConstraintViolationException` / `23` | Unique key, foreign key, check violation. | Dữ liệu vi phạm constraint; sửa data/transaction. |
-| `SQLDataException` / `22` | Numeric overflow, invalid conversion, data exceptions. | Sai giá trị/kiểu dữ liệu, không thuần SQL syntax. |
-| `SQLTransactionRollbackException` / `40` | Transaction rollback/deadlock/serialization. | Có thể cần retry toàn transaction sau điều kiện tạm. |
-| `SQLTransientConnectionException` / `08` trong vài trường hợp | Connection tạm thời lỗi. | Liên quan availability/connectivity, không nhất thiết credentials. |
-| `SQLNonTransientConnectionException` / `08` trong vài trường hợp | Connection không thể khôi phục tự nhiên. | Sai trạng thái connection/network, không đồng nghĩa SQLState 28. |
-| `SQLTimeoutException` | Timeout ở query/login theo API. | Hết thời gian; cần kiểm soát timeout/cancellation. |
-| `SQLFeatureNotSupportedException` / `0A` | Driver không hỗ trợ JDBC feature. | Cần đổi feature/mapping/driver, không phải syntax/login. |
+| `SQLIntegrityConstraintViolationException` / `23` | Unique key, foreign key, check violation. | Data violates constraint; fix data/transaction. |
+| `SQLDataException` / `22` | Numeric overflow, invalid conversion, data exceptions. | Invalid data value/type, not purely SQL syntax. |
+| `SQLTransactionRollbackException` / `40` | Transaction rollback/deadlock/serialization. | May need whole-transaction retry after temporary conditions. |
+| `SQLTransientConnectionException` / `08` in some cases | Temporary connection failure. | Related to availability/connectivity, not necessarily credentials. |
+| `SQLNonTransientConnectionException` / `08` in some cases | Connection cannot recover naturally. | Wrong connection/network state, not equivalent to SQLState 28. |
+| `SQLTimeoutException` | Query/login timeout per API. | Time expired; requires timeout/cancellation control. |
+| `SQLFeatureNotSupportedException` / `0A` | Driver does not support JDBC feature. | Change feature/mapping/driver, not syntax/login. |
 
-Bảng chỉ giúp định hướng. SQLState class và JDBC subclass còn phụ thuộc vendor-specific behavior, ví dụ cùng `08` có thể được các subclass khác nhau phản ánh theo tình huống và driver.
+This table is only for orientation. SQLState class and JDBC subclass also depend on vendor-specific behavior; for example, the same `08` may be reflected by different subclasses depending on scenario and driver.
 
-Không suy từ hierarchy rằng mọi `SQLException` có thể được phân loại hoàn chỉnh bằng hai ký tự SQLState. Khi cần retry policy đáng tin, phải có **test integration** và chính sách cụ thể cho từng database.
+Do not infer from the hierarchy that every `SQLException` can be fully classified using two SQLState characters. When a reliable retry policy is needed, you must have **integration tests** and database-specific policies.
 
-## 15. Kiểm thử có hệ thống
+## 15. Systematic Testing
 
-### 15.1. Unit tests không cần DB
+### 15.1. Unit Tests Without a DB
 
-Dùng `JdbcExceptionClassifierDemo` ở mục 6 để xác minh:
-- `instanceof` phát hiện đúng hai subclass.
-- SQLState `"42601"` được phân loại `42`.
-- `"28P01"` được phân loại `28`.
-- Generic `SQLException("...", "42501")` vẫn được nhận `42` qua SQLState.
-- SQLState null không gây exception trong handler.
-- `getNextException` được duyệt và in mã chính xác.
+Use `JdbcExceptionClassifierDemo` in section 6 to verify:
+- `instanceof` accurately detects both subclasses.
+- SQLState `"42601"` classifies as `42`.
+- `"28P01"` classifies as `28`.
+- Generic `SQLException("...", "42501")` still gets classified as `42` via SQLState.
+- Null SQLState does not throw an exception in the handler.
+- `getNextException` is traversed and prints codes accurately.
 
-Có thể thêm unit cases cho SQLState `""`, `"4"` hoặc vendor-specific nonstandard codes để đảm bảo fallback `OTHER` an toàn, không dùng `substring` mà không kiểm tra độ dài.
+You can add unit cases for SQLState `""`, `"4"`, or vendor-specific nonstandard codes to ensure safe `OTHER` fallback without calling `substring` before checking length.
 
-### 15.2. Integration tests với JDBC driver/DBMS thực
+### 15.2. Integration Tests with a Real JDBC Driver/DBMS
 
-**Test 1 — SQL syntax:** chạy một câu SQL sai có chủ ý trên database test. Bắt `SQLException`, ghi runtime class, SQLState và vendor code. **Không khẳng định subclass trước khi test**.
+**Test 1 — SQL syntax:** run an intentionally invalid SQL statement on a test database. Catch `SQLException` and record runtime class, SQLState, and vendor code. **Do not assert the subclass before testing**.
 
-**Test 2 — Missing table/column:** dùng schema test, gọi object không tồn tại. Kiểm tra SQLState có theo class `42` trên driver không và diagnostic message thực.
+**Test 2 — Missing table/column:** use a test schema and query a nonexistent object. Check whether SQLState follows class `42` on the driver and inspect the real diagnostic message.
 
-**Test 3 — Privilege:** tạo principal với quyền kết nối nhưng thiếu `SELECT` trên một table test; xác minh type/SQLState. Không làm thử nghiệm với production user/role.
+**Test 3 — Privilege:** create a principal with connect privilege but lacking `SELECT` on a test table; verify type/SQLState. Do not experiment with production users/roles.
 
-**Test 4 — Invalid login:** dùng credential test cố ý sai và giới hạn số lần; tránh brute force/account lockout. Đọc exception từ `getConnection`; không log secret.
+**Test 4 — Invalid login:** use intentionally wrong test credentials with bounded attempts; avoid brute force/account lockout. Read the exception from `getConnection`; do not log secrets.
 
-**Test 5 — Credential rotation:** sau khi cập nhật đúng secret, kiểm tra pool refresh và tạo physical connection mới theo hướng dẫn của driver/pool.
+**Test 5 — Credential rotation:** after updating to the correct secret, test pool refresh and creating new physical connections per driver/pool guidelines.
 
-**Test 6 — SQLState missing/generic:** nếu driver ném generic SQLException, handler vẫn phân loại theo state mà không mất lỗi gốc; nếu state null, trả `OTHER`.
+**Test 6 — Missing/generic SQLState:** if the driver throws generic SQLException, verify the handler still classifies by state without losing the original error; if state is null, return `OTHER`.
 
-**Test 7 — Exception chain:** với driver có `getNextException`, xác minh logging/metrics không bỏ mất các lỗi phụ nhưng cũng không làm lộ dữ liệu.
+**Test 7 — Exception chain:** with a driver populating `getNextException`, verify logging/metrics do not drop secondary errors while also not leaking data.
 
-**Test 8 — Transaction:** nếu lỗi xảy ra giữa transaction, rollback và kiểm tra connection state. Không tiếp tục commit khi statement đã thất bại mà chưa xử lý.
+**Test 8 — Transaction:** if an error occurs mid-transaction, roll back and check connection state. Do not continue committing after a statement fails without handling it.
 
-**Test 9 — Multi-vendor:** chạy trên DBMS/driver versions thực tế, so sánh subclass + SQLState + code; không clone logic PostgreSQL sang SQL Server/Oracle/MySQL mà không kiểm chứng.
+**Test 9 — Multi-vendor:** run against real DBMS/driver versions, comparing subclass + SQLState + code; do not clone PostgreSQL logic to SQL Server/Oracle/MySQL without verification.
 
-**Test 10 — Security:** xác nhận logs không chứa password, raw SQL với PII hoặc JDBC URL bí mật; parameter binding chống injection.
+**Test 10 — Security:** confirm logs contain no passwords, raw SQL with PII, or secret JDBC URLs; confirm parameter binding prevents injection.
 
-**Test 11 — Observability:** dashboard đếm class `28` riêng class `42`, alert khi deployment làm class `42` tăng đột biến hoặc credential rotation làm class `28` tăng.
+**Test 11 — Observability:** dashboards count class `28` separately from class `42`, alerting when a deployment spikes class `42` or credential rotation spikes class `28`.
 
-**Test 12 — Recovery:** thay đổi SQL/schema/grants/credential trong môi trường test rồi xác nhận operation **sau sửa nguyên nhân** mới thành công, không phải do retry y nguyên.
+**Test 12 — Recovery:** change SQL/schema/grants/credentials in a test environment and confirm the operation **only succeeds after fixing the cause**, not by retrying unchanged.
 
-### 15.3. JDBC driver version và schema migration là phần của test
+### 15.3. JDBC Driver Version and Schema Migrations Are Part of Testing
 
-Một JDBC code snippet biên dịch trên JDK không chứng minh driver sẽ trả đúng exception subclass. Integration suite cần cố định/mô tả:
-- Java runtime và JDBC driver version.
+A JDBC code snippet compiling on the JDK does not prove the driver will return the expected exception subclass. The integration suite should pin/describe:
+- Java runtime and JDBC driver version.
 - DBMS version, SQL dialect, database/schema name.
-- Connection principal và role grants trong môi trường test.
-- Migration version và trạng thái schema.
-- SQLState + vendor code dự kiến cho *từng* test/vendor.
+- Connection principal and role grants in the test environment.
+- Migration version and schema state.
+- Expected SQLState + vendor code for *each* test/vendor.
 - Expected application action (fail fast, alert, blocked retry, correction).
 
-Khi nâng JDBC driver, database server hoặc đổi authentication plugin, chạy lại test. Java exception APIs ổn định, nhưng ánh xạ lỗi cụ thể từ server sang subclass thường là logic của vendor driver.
+When upgrading the JDBC driver, database server, or changing authentication plugins, rerun the tests. Java exception APIs are stable, whereas mapping specific server errors to subclasses is typically vendor driver logic.
 
-## 16. Thiết kế xử lý sự cố trong ứng dụng backend
+## 16. Designing Incident Handling in Backend Applications
 
-### 16.1. Khi lỗi class 42 xuất hiện sau deploy
+### 16.1. When Class 42 Errors Appear After Deploy
 
-Ví dụ deployment vừa đổi tên `display_name` thành `name_display` nhưng một service còn dùng truy vấn cũ. Mọi request đọc user thất bại:
+Suppose a deployment renamed `display_name` to `name_display`, yet one service still runs the old query. Every user-read request fails:
 
-1. Alert dựa trên lỗi statement với class `42`/vendor code.
-2. So sánh schema migration của database và SQL trong release.
-3. Khoanh vùng service/revision gây lỗi; rollback deployment hoặc phát hành fix theo quy trình.
-4. Không retry mỗi request hàng chục lần vì chỉ tăng tải.
-5. Sau sửa, chạy smoke test với database role của service, không chỉ admin.
-6. Không tiết lộ raw SQL/personal data ra public response.
+1. Alert based on statement errors with class `42`/vendor code.
+2. Compare database schema migrations with SQL in the release.
+3. Isolate the failing service/revision; roll back deployment or ship a fix per procedure.
+4. Do not retry every request dozens of times, as that only increases load.
+5. After fixing, run smoke tests with the service's database role, not just admin.
+6. Do not expose raw SQL/personal data in public responses.
 
-### 16.2. Khi lỗi class 28 xuất hiện lúc startup
+### 16.2. When Class 28 Errors Appear at Startup
 
-Ví dụ secret rotation hoàn tất nhưng deployment vẫn dùng password cũ:
+Suppose secret rotation completed, yet the deployment still uses the old password:
 
-1. Fail connection initialization có kiểm soát, tránh trả service “healthy” nếu chức năng cần DB.
-2. Alert nhóm vận hành, kiểm tra secret version và pool configuration.
-3. Chỉ cập nhật secret/roles thông qua kênh an toàn, không tự in password.
-4. Refresh pool hoặc restart được quản lý nếu cần.
-5. Test connection đã có principal đúng sau sửa, rồi phục hồi traffic.
-6. Không áp dụng “retry vô hạn cho đến khi hết lỗi”, có thể gây account lockout.
+1. Fail connection initialization in a controlled way; avoid reporting the service “healthy” if features require the DB.
+2. Alert the operations team, check secret version and pool configuration.
+3. Update secrets/roles only through secure channels; never print passwords.
+4. Refresh the pool or perform a managed restart if needed.
+5. Test connections with the corrected principal, then restore traffic.
+6. Do not apply “infinite retry until fixed”, which can trigger account lockout.
 
-### 16.3. Khi query permission bị từ chối
+### 16.3. When Query Permissions Are Rejected
 
-Đây có thể là SQLState class `42` nhưng không phải parser bug:
-1. Xác định principal đang kết nối.
-2. Kiểm tra quyền cụ thể trên table, view, sequence hoặc function mà statement cần.
-3. Xem schema ownership/default privileges và quyền được tạo trong migration.
-4. Đề xuất cấp **chỉ quyền cần thiết**, không mở rộng vai trò admin.
-5. Test lại bằng service role trong integration environment.
+This may be SQLState class `42` rather than a parser bug:
+1. Identify the connected principal.
+2. Check specific privileges on the table, view, sequence, or function required by the statement.
+3. Review schema ownership/default privileges and grants created in migrations.
+4. Propose granting **only the required privileges**, without broadening to admin roles.
+5. Retest with the service role in the integration environment.
 
-**Ba kịch bản dùng ba hành động khác nhau** dù tất cả có thể bị bọc trong `SQLException`. Vì vậy, handler cần phân loại nhưng không thay con người hoặc quy trình vận hành quyết định cấp quyền/credential.
+**Three scenarios require three different actions** even though all may be wrapped in `SQLException`. Therefore, handlers should classify errors without replacing humans or operational workflows for granting permissions/credentials.
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**Câu 1.** `SQLSyntaxErrorException` và `SQLInvalidAuthorizationSpecException` có chung superclass nào?
+**Question 1.** What common superclass do `SQLSyntaxErrorException` and `SQLInvalidAuthorizationSpecException` share?
 
-**Đáp án:** Cả hai extends `SQLNonTransientException`, lớp này extends `SQLException`.
+**Answer:** Both extend `SQLNonTransientException`, which extends `SQLException`.
 
-**Câu 2.** SQLState class nào gắn với SQLSyntaxErrorException?
+**Question 2.** Which SQLState class is associated with SQLSyntaxErrorException?
 
-**Đáp án:** Class `42`, theo API là syntax rules, trong quy ước SQL có thể bao gồm syntax error hoặc access rule violation. Các điều kiện vendor-specific cũng có thể tồn tại.
+**Answer:** Class `42`, per API syntax rules, which in SQL conventions can include syntax errors or access rule violations. Vendor-specific conditions may also exist.
 
-**Câu 3.** SQLState class nào gắn với SQLInvalidAuthorizationSpecException?
+**Question 3.** Which SQLState class is associated with SQLInvalidAuthorizationSpecException?
 
-**Đáp án:** Class `28`, liên quan thông tin xác thực/ủy quyền không hợp lệ được cung cấp khi thiết lập kết nối, hoặc điều kiện do vendor định nghĩa.
+**Answer:** Class `28`, relating to invalid authentication/authorization credentials provided during connection establishment, or vendor-defined conditions.
 
-**Câu 4.** `42501` luôn là lỗi SQL viết sai cú pháp không?
+**Question 4.** Is `42501` always an SQL syntax typo?
 
-**Đáp án:** Không. Với PostgreSQL, mã đó thường là insufficient_privilege; cần kiểm tra grants, SQL access rule và vendor docs.
+**Answer:** No. In PostgreSQL, that code usually means insufficient_privilege; check grants, SQL access rules, and vendor docs.
 
-**Câu 5.** `28P01` có phải mã password sai universal không?
+**Question 5.** Is `28P01` a universal wrong-password code?
 
-**Đáp án:** Không. Đó là mã thường gặp ở PostgreSQL; database khác có mã và exception mapping khác.
+**Answer:** No. It is a common PostgreSQL code; other databases have different codes and exception mappings.
 
-**Câu 6.** Vì sao `nonTransientType=false` ở generic `SQLException` với state `42501` trong demo?
+**Question 6.** Why is `nonTransientType=false` for the generic `SQLException` with state `42501` in the demo?
 
-**Đáp án:** Vì `instanceof SQLNonTransientException` kiểm tra runtime class, còn instance được tạo là `SQLException` chung. Không suy từ `false` rằng lỗi có thể retry an toàn.
+**Answer:** Because `instanceof SQLNonTransientException` checks the runtime class, and the created instance is a generic `SQLException`. Do not infer from `false` that the error can be safely retried.
 
-**Câu 7.** `SQLException.getSQLState()` có thể null không?
+**Question 7.** Can `SQLException.getSQLState()` be null?
 
-**Đáp án:** Có. Constructor hoặc driver có thể không cung cấp SQLState. Kiểm tra null/length trước khi dùng `startsWith` hoặc `substring`.
+**Answer:** Yes. Constructors or drivers may not provide an SQLState. Check null/length before calling `startsWith` or `substring`.
 
-**Câu 8.** `getNextException()` có giống `getCause()` không?
+**Question 8.** Is `getNextException()` the same as `getCause()`?
 
-**Đáp án:** Không. `getNextException` là chuỗi SQLExceptions bổ sung; `getCause` là nguyên nhân Throwable của một exception.
+**Answer:** No. `getNextException` is a chain of additional SQLExceptions; `getCause` is the Throwable cause of one exception.
 
-**Câu 9.** Tại sao không retry cùng password hoặc cùng SQL sai nhiều lần?
+**Question 9.** Why shouldn't you retry the same wrong password or broken SQL many times?
 
-**Đáp án:** Đây thường là lỗi non-transient cần sửa nguyên nhân; retry vô hạn không cải thiện, tăng tải và có thể khóa tài khoản database.
+**Answer:** These are typically non-transient errors requiring fixing the root cause; infinite retries do not help, add load, and can lock database accounts.
 
-**Câu 10.** App dùng service account kết nối DB và gặp SQLInvalidAuthorizationSpecException có nên trả “người dùng cuối nhập sai mật khẩu” không?
+**Question 10.** Should an app using a service account to connect to a DB return “end user entered wrong password” when getting SQLInvalidAuthorizationSpecException?
 
-**Đáp án:** Không. Đó là lỗi đăng nhập/authorization của backend database principal, không chứng minh end-user password sai.
+**Answer:** No. That is a login/authorization error of the backend database principal, not proof of an invalid end-user password.
 
-**Câu 11.** Làm sao ngăn SQLSyntaxErrorException do SQL injection/quoting?
+**Question 11.** How do you prevent SQLSyntaxErrorException caused by SQL injection/quoting?
 
-**Đáp án:** Dùng `PreparedStatement` bind dữ liệu, validate input, allowlist SQL identifiers động và không nối raw input vào SQL.
+**Answer:** Use `PreparedStatement` to bind data, validate inputs, allowlist dynamic SQL identifiers, and never concatenate raw input into SQL.
 
-**Câu 12.** Vì sao bắt hai subclasses thôi chưa đủ?
+**Question 12.** Why is catching only the two subclasses not enough?
 
-**Đáp án:** Driver có thể ném `SQLException` chung với SQLState `28`/`42` hoặc class khác. Cần catch chung và kiểm tra SQLState/vendor code.
+**Answer:** Drivers may throw a generic `SQLException` with SQLState `28`/`42` or another class. You need a general catch and must inspect SQLState/vendor code.
 
-**Câu 13.** `SQLNonTransientException` có nghĩa sau khi sửa migration/credential không thể thử lại không?
+**Question 13.** Does `SQLNonTransientException` mean you cannot retry even after fixing a migration/credential?
 
-**Đáp án:** Không. Sửa nguyên nhân rồi thử lại có kiểm soát là hợp lý; chỉ không kỳ vọng retry **không sửa nguyên nhân** tự giải quyết lỗi.
+**Answer:** No. Fixing the cause and then retrying in a controlled manner is reasonable; just do not expect retrying **without fixing the cause** to resolve the error.
 
-**Câu 14.** Catch `SQLException` trước `SQLSyntaxErrorException` có compile được không?
+**Question 14.** Will catching `SQLException` before `SQLSyntaxErrorException` compile?
 
-**Đáp án:** Không nếu là các catch tuần tự cho cùng try và catch subclass sau superclass; subclass catch sẽ không thể đạt, compiler báo lỗi.
+**Answer:** No, if they are sequential catches for the same try block with the subclass catch after the superclass; the subclass catch will be unreachable and the compiler reports an error.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-1. Bắt đủ `SQLException`, có nhánh chuyên biệt hoặc classifier cho class `42`/`28`.
-2. Kiểm tra `instanceof` nhưng cũng đọc `getSQLState()`, `getErrorCode()` và vendor docs.
-3. Không giả định mọi driver ném đúng subclass; không gán subtype khi SQLState null.
-4. Đừng nhầm **SQL access rule** với **DB login credential**.
-5. Xử lý lỗi SQL syntax bằng sửa SQL/dialect/schema/migration và integration test.
-6. Xử lý lỗi authentication bằng kiểm tra principal, secret rotation, endpoint và pool lifecycle.
-7. Xử lý quyền SQL bằng least privilege, không cấp admin để bỏ qua lỗi.
-8. Không retry vô hạn các lỗi non-transient; chỉ thử lại sau sửa nguyên nhân có kiểm soát.
-9. Dùng `PreparedStatement` bind parameters, whitelist SQL identifiers nếu cần tạo SQL động.
-10. Với connection/transaction lỗi, rollback/close/recreate theo tài liệu driver và pool.
-11. Không log password, tokens, raw SQL chứa PII, JDBC URL với credentials hoặc exception message chưa scrub.
-12. Quan sát SQLState/vendor code có giới hạn cardinality; tách lỗi connect khỏi lỗi execute.
-13. Chạy unit tests với SQLState null/generic/subclass/exception chain.
-14. Chạy integration tests trên driver + DBMS + service role thực tế, kiểm tra migration/grants.
-15. Khi nâng Java/driver/server hoặc auth plugin, chạy lại contract tests, không dựa vào mappings cũ.
-16. Giữ các API hiện hành của `java.sql` trên Java 17+; không cần thêm thư viện legacy cho hai classes này.
+1. Catch `SQLException` completely, with specific branches or a classifier for class `42`/`28`.
+2. Check `instanceof`, but also read `getSQLState()`, `getErrorCode()`, and vendor docs.
+3. Do not assume every driver throws the exact subclass; do not infer subtype when SQLState is null.
+4. Do not confuse **SQL access rules** with **DB login credentials**.
+5. Fix SQL syntax errors by fixing SQL/dialect/schema/migrations and running integration tests.
+6. Fix authentication errors by checking principal, secret rotation, endpoint, and pool lifecycle.
+7. Fix SQL permissions using least privilege, never granting admin to bypass errors.
+8. Do not infinitely retry non-transient errors; only retry in a controlled way after fixing the cause.
+9. Use `PreparedStatement` to bind parameters; whitelist SQL identifiers if dynamic SQL is required.
+10. For failed connections/transactions, roll back/close/recreate per driver and pool documentation.
+11. Do not log passwords, tokens, raw SQL containing PII, JDBC URLs with credentials, or unscrubbed exception messages.
+12. Monitor SQLState/vendor codes with bounded cardinality; separate connect errors from execute errors.
+13. Run unit tests for null/generic/subclass/exception-chain SQLStates.
+14. Run integration tests against real driver + DBMS + service role, verifying migrations/grants.
+15. When upgrading Java/driver/server or auth plugins, re-run contract tests instead of relying on old mappings.
+16. Keep current `java.sql` APIs on Java 17+; no legacy libraries are needed for these two classes.
 
-## 19. Tài liệu chính thức
+## 19. Official Documentation
 
-- [Java SE 17 — SQLSyntaxErrorException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLSyntaxErrorException.html): contract SQLState class 42 và vendor-specified conditions.
-- [Java SE 25 — SQLSyntaxErrorException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLSyntaxErrorException.html): đối chiếu API vẫn được hỗ trợ trong JDK mới.
-- [Java SE 17 — SQLInvalidAuthorizationSpecException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLInvalidAuthorizationSpecException.html): contract SQLState class 28 và authorization credentials khi kết nối.
-- [Java SE 25 — SQLInvalidAuthorizationSpecException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLInvalidAuthorizationSpecException.html): API và constructor hiện hành.
-- [Java SE 17 — SQLNonTransientException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLNonTransientException.html): ý nghĩa lỗi cần sửa nguyên nhân.
+- [Java SE 17 — SQLSyntaxErrorException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLSyntaxErrorException.html): SQLState class 42 contract and vendor-specified conditions.
+- [Java SE 25 — SQLSyntaxErrorException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLSyntaxErrorException.html): reference confirming API remains supported in newer JDKs.
+- [Java SE 17 — SQLInvalidAuthorizationSpecException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLInvalidAuthorizationSpecException.html): SQLState class 28 contract and connection-time authorization credentials.
+- [Java SE 25 — SQLInvalidAuthorizationSpecException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLInvalidAuthorizationSpecException.html): current API and constructors.
+- [Java SE 17 — SQLNonTransientException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLNonTransientException.html): meaning of errors requiring root-cause fixes.
 - [Java SE 25 — SQLException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code, getNextException, iterator, cause.
-- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): bind parameters và execute.
-- [Java SE 17 — DatabaseMetaData](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DatabaseMetaData.html): `getSQLStateType()` và driver metadata.
-- [Java SE 17 — DriverManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DriverManager.html): tạo JDBC connection.
-- [Java SE 17 — SQLTransactionRollbackException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLTransactionRollbackException.html): phân biệt nhóm lỗi transaction rollback.
+- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): bind parameters and execute.
+- [Java SE 17 — DatabaseMetaData](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DatabaseMetaData.html): `getSQLStateType()` and driver metadata.
+- [Java SE 17 — DriverManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DriverManager.html): creating JDBC connections.
+- [Java SE 17 — SQLTransactionRollbackException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLTransactionRollbackException.html): distinguishing transaction rollback errors.

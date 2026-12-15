@@ -1,32 +1,32 @@
-# Đọc số carrier thread, virtual thread đang mount và hàng đợi scheduler
+# Reading Carrier Thread Count, Mounted Virtual Threads, and Scheduler Queue
 
-## 1. Mục tiêu: quan sát virtual-thread scheduler của Java 24
+## 1. Objective: Observing Java 24's Virtual-Thread Scheduler
 
-**Virtual threads** (tính năng chính thức từ **Java 21, JEP 444**) cho phép ứng dụng tạo rất nhiều tác vụ I/O đồng thời mà không phải dành một OS thread riêng cho mỗi tác vụ. Nhưng khi sử dụng virtual threads, nhìn số **Java platform threads** trong `ThreadMXBean` hoặc nhìn số kết nối đang chờ chưa đủ để biết scheduler có đang bị quá tải hay không.
+**Virtual threads** (a final feature since **Java 21, JEP 444**) allow applications to create many concurrent I/O tasks without dedicating a separate OS thread to each task. However, when using virtual threads, looking at the number of **Java platform threads** in `ThreadMXBean` or the number of waiting connections is not enough to tell whether the scheduler is overloaded.
 
-**Java 24** bổ sung hai công cụ quan sát đáng chú ý:
+**Java 24** adds two notable observability tools:
 
-- **`jdk.management.VirtualThreadSchedulerMXBean`** (**JDK-8338890**): MXBean để đọc **target parallelism**, số **platform threads trong pool**, số **virtual threads đang mounted** và số **virtual threads chờ scheduler**; có thể thay đổi target parallelism khi cần và được hỗ trợ.
-- **`jcmd <pid> Thread.vthread_scheduler`** (**JDK-8337199**): lệnh chẩn đoán trực tiếp từ bên ngoài tiến trình, in scheduler và các bộ lập lịch tác vụ hẹn giờ liên quan; đi kèm `Thread.vthread_pollers` để quan sát I/O pollers.
+- **`jdk.management.VirtualThreadSchedulerMXBean`** (**JDK-8338890**): an MXBean for reading **target parallelism**, the number of **platform threads in the pool**, the number of **mounted virtual threads**, and the number of **virtual threads waiting on the scheduler**; it can also change target parallelism when needed and supported.
+- **`jcmd <pid> Thread.vthread_scheduler`** (**JDK-8337199**): an external diagnostic command for a running process that prints the scheduler and associated delayed-task schedulers; accompanied by `Thread.vthread_pollers` to inspect I/O pollers.
 
-Đây là bài thuộc chương **Công cụ và quan sát runtime** của module `JAVA_VERSION_JAVA24`. Ta sẽ học cách **đọc đúng số carrier thread, virtual threads đang mount và hàng đợi scheduler**, chứ không chỉ ghi nhớ tên lệnh. Nội dung còn áp dụng trên các JDK mới hơn như Java 25–27, nhưng các số liệu và cấu trúc log vẫn phụ thuộc implementation và runtime thực.
+This lesson belongs to the **Runtime Tools and Observability** chapter of the `JAVA_VERSION_JAVA24` module. We will learn how to **accurately read carrier thread counts, mounted virtual threads, and the scheduler queue**, rather than merely memorizing command names. The content also applies to newer JDKs such as Java 25–27, though exact counts and log structures still depend on the actual implementation and runtime.
 
-> **Trạng thái phiên bản đến tháng 11/2026:** Virtual threads đã final từ Java 21; **MXBean và hai lệnh `jcmd` nói trên được thêm trong Java 24** và vẫn có trên Java 25–27. Java 24 là non-LTS đã qua chu kỳ cập nhật thông thường; với ứng dụng mới, nên chọn JDK còn được hỗ trợ, ví dụ Java 25 LTS. Không cần `--enable-preview` hoặc module incubator cho virtual threads.
+> **Version status as of November 2026:** Virtual threads have been final since Java 21; **the MXBean and two `jcmd` commands mentioned above were added in Java 24** and remain present in Java 25–27. Java 24 is a non-LTS release past its regular update cycle; for new applications, choose a supported JDK such as Java 25 LTS. Neither `--enable-preview` nor incubator modules are required for virtual threads.
 
-## 2. Hiểu chính xác carrier, mount, unmount và hàng đợi
+## 2. Understanding Carrier, Mount, Unmount, and Queue Accurately
 
-Virtual thread là đối tượng `java.lang.Thread` do JVM lập lịch. Khi nó cần **chạy mã Java**, scheduler có thể **mount** virtual thread lên một **platform thread**; platform thread đang mang virtual thread ấy gọi là **carrier thread**. OS lập lịch carrier, còn JVM lập lịch virtual thread.
+A virtual thread is a `java.lang.Thread` instance scheduled by the JVM. When it needs to **execute Java code**, the scheduler can **mount** the virtual thread onto a **platform thread**; the platform thread carrying that virtual thread is called a **carrier thread**. The OS schedules the carrier, while the JVM schedules the virtual thread.
 
-Khi virtual thread thực hiện một thao tác blocking **có khả năng unmount** (ví dụ chờ I/O mạng hoặc `CountDownLatch.await()`), JVM có thể **tháo virtual thread khỏi carrier**. Carrier đó được dùng để chạy virtual thread khác.
+When a virtual thread performs a blocking operation **capable of unmounting** (such as waiting on network I/O or `CountDownLatch.await()`), the JVM can **unmount the virtual thread from its carrier**. That carrier can then be used to run another virtual thread.
 
 ```text
                          Virtual threads
              ┌───────────────────────────────┐
              │ VT-1    VT-2     VT-3    VT-4│
              └───┬───────┬────────┬─────────┘
-                 │       │        └── queued (chưa được chạy)
+                 │       │        └── queued (not yet running)
                  │       ▼
-                 │   await / I/O  ── unmounted (đang chờ)
+                 │   await / I/O  ── unmounted (waiting)
                  ▼
            JVM virtual-thread scheduler
                  │                 │
@@ -35,62 +35,62 @@ Khi virtual thread thực hiện một thao tác blocking **có khả năng unmo
                  │                 │
                  └──── OS scheduler ┘
 
-          VT đang chờ I/O ≠ VT đang chờ scheduler.
+          VT waiting on I/O ≠ VT waiting on scheduler.
 ```
 
-**Ba trạng thái cần phân biệt:**
+**Three states to distinguish:**
 
-1. **Mounted:** virtual thread đang được scheduler gắn lên một carrier để thực thi. Có thể chuyển sang trạng thái unmounted khi gặp điểm blocking được hỗ trợ.
-2. **Queued:** virtual thread đang chờ scheduler **bắt đầu hoặc tiếp tục thực thi**. Đây là hàng đợi runnable/schedulable tasks của scheduler, không phải tất cả tác vụ đang đợi I/O.
-3. **Unmounted và đang chờ:** virtual thread vẫn **sống** nhưng chưa cần chiếm carrier (ví dụ chờ latch hoặc network response). Nó có thể **không nằm trong `getQueuedVirtualThreadCount()`** khi chưa được đánh thức.
+1. **Mounted:** the virtual thread is attached by the scheduler to a carrier for execution. It can transition to unmounted when hitting a supported blocking point.
+2. **Queued:** the virtual thread is waiting for the scheduler to **start or resume execution**. This is the scheduler's queue of runnable/schedulable tasks, not all tasks waiting on I/O.
+3. **Unmounted and waiting:** the virtual thread is still **alive** but does not currently need to occupy a carrier (e.g., waiting on a latch or network response). It may **not be included in `getQueuedVirtualThreadCount()`** until woken up.
 
-**Không suy ra `mounted + queued = số virtual threads sống`.** Một ứng dụng có thể duy trì hàng nghìn virtual threads đang chờ request/response, nhưng chỉ vài virtual threads mounted và rất ít queued.
+**Do not deduce `mounted + queued = number of live virtual threads`.** An application may maintain thousands of virtual threads waiting on requests/responses while having only a few mounted and very few queued.
 
-### Khi một virtual thread bị pin vào carrier
+### When a Virtual Thread Is Pinned to a Carrier
 
-Virtual thread **không thể unmount** ở một số điểm blocking khi còn native/foreign-function frames hoặc một số tình huống VM đặc thù. Điều này gọi là **pinning**. Khi bị pin, virtual thread có thể làm một carrier không phục vụ virtual threads khác trong thời gian đó.
+A virtual thread **cannot unmount** at certain blocking points when native/foreign-function frames are present or in specific VM situations. This is called **pinning**. When pinned, a virtual thread can prevent a carrier from serving other virtual threads during that period.
 
-**Khác biệt phiên bản quan trọng:** Trước Java 24, blocking trong một khối `synchronized` từng là nguồn pinning phổ biến. **JDK 24 (JEP 491)** loại bỏ pinning **do monitor synchronization** trong HotSpot. Vì vậy **không khuyên chuyển mọi `synchronized` sang `ReentrantLock` chỉ để tránh pinning** trên Java 24+. Pinning liên quan JNI/native/FFM và một số đường chạy đặc biệt vẫn đáng đo bằng thread dump, JFR và scheduler metrics.
+**Important version difference:** Prior to Java 24, blocking inside a `synchronized` block was a common source of pinning. **JDK 24 (JEP 491)** eliminates pinning **caused by monitor synchronization** in HotSpot. Therefore, **do not recommend converting every `synchronized` to `ReentrantLock` solely to avoid pinning** on Java 24+. Pinning involving JNI/native/FFM and certain special code paths is still worth measuring using thread dumps, JFR, and scheduler metrics.
 
-## 3. Bốn số liệu của `VirtualThreadSchedulerMXBean`
+## 3. Four Metrics of `VirtualThreadSchedulerMXBean`
 
-`VirtualThreadSchedulerMXBean` nằm trong package **`jdk.management`**, thuộc module JDK-specific **`jdk.management`**, **không phải** `java.lang.management.ThreadMXBean` truyền thống. MXBean được đăng ký với ObjectName:
+`VirtualThreadSchedulerMXBean` resides in the **`jdk.management`** package, inside the JDK-specific **`jdk.management`** module, **not** the traditional `java.lang.management.ThreadMXBean`. The MXBean is registered under the ObjectName:
 
 ```text
 jdk.management:type=VirtualThreadScheduler
 ```
 
-| Method | Đơn vị | Nghĩa chính xác trên HotSpot JDK 24 |
+| Method | Unit | Exact meaning on HotSpot JDK 24 |
 | --- | --- | --- |
-| `getParallelism()` | Số platform threads mục tiêu | **Target parallelism** của scheduler, mặc định theo `Runtime.availableProcessors()`. Không nhất thiết bằng số worker hiện có. |
-| `getPoolSize()` | Số platform threads | Các platform threads scheduler **đã tạo mà chưa kết thúc**, gồm carrier đang mang virtual threads **và** worker chưa mang virtual thread. Có thể lớn hơn target parallelism; `-1` nếu không xác định. |
-| `getMountedVirtualThreadCount()` | Số virtual threads, **ước lượng** | Số virtual threads **đang mounted** trong scheduler; lý tưởng bằng số platform threads đang làm carrier tại thời điểm đó. Có thể **ước lượng cao hơn thực tế** hoặc trả `-1`. |
-| `getQueuedVirtualThreadCount()` | Số virtual threads, **ước lượng** | Số virtual threads chờ scheduler **khởi chạy hoặc chạy tiếp**. Có thể **ước lượng cao hơn thực tế**, có thể trả `-1`; **không gồm mọi virtual thread đang blocked/unmounted**. |
+| `getParallelism()` | Target platform threads | Scheduler **target parallelism**, defaulting to `Runtime.availableProcessors()`. Not necessarily equal to current worker count. |
+| `getPoolSize()` | Platform threads | Platform threads the scheduler **has created and not yet terminated**, including carriers holding virtual threads **and** workers without a virtual thread. Can exceed target parallelism; `-1` if unknown. |
+| `getMountedVirtualThreadCount()` | Virtual threads, **estimate** | Number of virtual threads **currently mounted** in the scheduler; ideally equals the number of platform threads acting as carriers at that instant. May **overestimate** or return `-1`. |
+| `getQueuedVirtualThreadCount()` | Virtual threads, **estimate** | Number of virtual threads waiting for the scheduler to **start or resume**. May **overestimate** or return `-1`; **excludes blocked/unmounted virtual threads**. |
 
-**Công thức cần tránh:** `poolSize = parallelism`, `mounted = poolSize` hay `queued = tất cả pending requests` **không phải bất biến**. Worker có thể đang idle, một số carrier có thể được bổ sung do điều kiện runtime, và mọi chỉ số là **ảnh chụp ở thời điểm đọc**, không phải báo cáo chính xác toàn bộ vòng đời tác vụ.
+**Formulas to avoid:** `poolSize = parallelism`, `mounted = poolSize`, or `queued = all pending requests` **are not invariants**. Workers can be idle, extra carriers may be added due to runtime conditions, and all metrics are **point-in-time snapshots**, not an exact report of the entire task lifecycle.
 
-### Ví dụ cách đọc một ảnh chụp
+### Example of Reading a Snapshot
 
-Giả sử một ứng dụng báo:
+Suppose an application reports:
 
 ```text
 parallelism=8 poolSize=9 mounted=4 queued=120
 ```
 
-**Đây là số minh họa, không phải đo thực tế.** Cách diễn giải hợp lý:
+**These are illustrative numbers, not actual measurements.** A reasonable interpretation:
 
-- **`parallelism=8`**: scheduler nhắm tới 8 worker song song, **không** phải ứng dụng chỉ được tạo tối đa 8 virtual threads.
-- **`poolSize=9`**: có 9 platform threads thuộc pool, bao gồm threads có thể đang idle; pool có thể vượt target.
-- **`mounted≈4`**: ước lượng 4 virtual threads đang được carrier gánh trong thời điểm lấy mẫu.
-- **`queued≈120`**: khoảng 120 virtual threads đang chờ cơ hội chạy; nếu tình trạng kéo dài, cần phân tích CPU, pinning, blocking hoặc load.
+- **`parallelism=8`**: the scheduler targets 8 concurrent workers, **not** that the application may create at most 8 virtual threads.
+- **`poolSize=9`**: 9 platform threads belong to the pool, including potentially idle threads; the pool can exceed the target.
+- **`mounted≈4`**: an estimated 4 virtual threads are carried by carriers at the sampling instant.
+- **`queued≈120`**: roughly 120 virtual threads are waiting for a turn to run; if this persists, analyze CPU, pinning, blocking, or load.
 
-Nếu `mounted=0` và `queued=0` nhưng HTTP server vẫn có **2.000 requests đang đợi DB**, điều này có thể **hoàn toàn bình thường**: các virtual threads đang parked/unmounted, chờ kết quả I/O, **không yêu cầu carrier** trong lúc chờ.
+If `mounted=0` and `queued=0` while the HTTP server still has **2,000 requests waiting on the DB**, this can be **completely normal**: those virtual threads are parked/unmounted, awaiting I/O results, and **require no carriers** while waiting.
 
-## 4. Đọc nhanh bằng `jcmd`: không cần sửa source ứng dụng
+## 4. Quick Reading with `jcmd`: No Application Source Changes Required
 
-Hai lệnh `jcmd` mới của JDK 24 có ích khi bạn phải điều tra một JVM đang chạy mà chưa có monitoring code/JMX dashboard.
+The two new JDK 24 `jcmd` commands are useful when investigating a running JVM that lacks monitoring code or a JMX dashboard.
 
-### 4.1. Xác định tiến trình và runtime
+### 4.1. Identifying the Process and Runtime
 
 ```bash
 java -version
@@ -99,50 +99,50 @@ jcmd <PID> VM.version
 jcmd <PID> help Thread.vthread_scheduler
 ```
 
-Thay `<PID>` bằng ID tiến trình Java thực. Các lệnh `jcmd` yêu cầu **quyền phù hợp để attach**, thường là cùng user và trên cùng host/process namespace; trong container có thể phải dùng `jcmd` **bên trong container** hoặc xác định PID theo namespace thực. Không chạy `jcmd 0` trên production nhiều JVM chỉ để lấy dữ liệu một ứng dụng, vì có thể gửi lệnh cho tất cả JVM được tìm thấy.
+Replace `<PID>` with the actual Java process ID. `jcmd` commands require **appropriate attach permissions**, typically the same user and on the same host/process namespace; inside containers, you may need to run `jcmd` **inside the container** or locate the PID in the real namespace. Do not run `jcmd 0` in multi-JVM production environments just to inspect one app, as it can send commands to every discovered JVM.
 
-### 4.2. In thông tin scheduler
+### 4.2. Printing Scheduler Information
 
 ```bash
 jcmd <PID> Thread.vthread_scheduler
 ```
 
-Lệnh này được bổ sung trong **JDK 24** và có **impact: Low** theo Oracle `jcmd` manual. Nó in thông tin về scheduler virtual threads và các **delayed task schedulers** hỗ trợ hoạt động có thời hạn chờ. Hãy tìm các trường/cụm tương ứng với:
+This command was added in **JDK 24** and has **impact: Low** according to the Oracle `jcmd` manual. It prints information about the virtual thread scheduler and **delayed task schedulers** supporting timed operations. Look for fields/sections corresponding to:
 
 - **Parallelism/target parallelism**.
-- **Size/pool size** của worker platform threads.
-- **Mounted/active virtual threads** (khi được implementation báo cáo).
+- **Size/pool size** of worker platform threads.
+- **Mounted/active virtual threads** (when reported by the implementation).
 - **Queued virtual threads**.
-- Thông tin **delayed/scheduled tasks** nếu có.
+- **Delayed/scheduled tasks** information if present.
 
-**Không hard-code parser dựa vào một dòng output**: nhãn, bố cục và chi tiết hiển thị có thể thay đổi theo bản JDK/vendor. Không cộng hàng đợi delayed timer vào hàng đợi virtual thread runnable mà không hiểu loại dữ liệu.
+**Do not hard-code a parser relying on a single output line**: labels, layout, and displayed details can vary across JDK builds/vendors. Do not add delayed timer queues into the runnable virtual thread queue without understanding the data types.
 
-### 4.3. In I/O pollers
+### 4.3. Printing I/O Pollers
 
 ```bash
 jcmd <PID> Thread.vthread_pollers
 ```
 
-Lệnh này in thông tin về **I/O pollers** hỗ trợ virtual threads bị chặn ở network I/O. Nó **không** trực tiếp trả số toàn bộ socket/chủ thể request bị blocked; dùng làm dấu hiệu bổ sung khi điều tra lưu lượng I/O hoặc virtual threads đang chờ.
+This command prints information about **I/O pollers** supporting virtual threads blocked on network I/O. It **does not** directly return the total count of all blocked sockets/requests; use it as a supplementary signal when investigating I/O traffic or waiting virtual threads.
 
-### 4.4. Thread dump và vì sao `Thread.print` không đủ
+### 4.4. Thread Dumps and Why `Thread.print` Is Not Enough
 
 ```bash
-# Các platform threads và virtual threads đang mounted (ảnh chụp):
+# Platform threads and mounted virtual threads (snapshot):
 jcmd <PID> Thread.print
 
-# Thread dump giàu thông tin về virtual threads, ghi file:
+# Thread dump rich in virtual thread info, written to file:
 jcmd <PID> Thread.dump_to_file -format=text vt-threads.txt
 jcmd <PID> Thread.dump_to_file -format=json vt-threads.json
 ```
 
-`Thread.print` là kiểu HotSpot dump truyền thống, hữu ích để thấy **carrier và mounted virtual threads**, nhưng **không liệt kê tất cả virtual threads đang unmounted**. `Thread.dump_to_file` phù hợp hơn để xem virtual threads, tuy nhiên **không bảo đảm liệt kê mọi VT đang sống**: hướng dẫn Oracle JDK 24 nêu các virtual threads đang chờ **network I/O** và các virtual threads được tạo qua **`ExecutorService`**. Một VT tạo trực tiếp bằng `Thread.ofVirtual().start(...)` rồi chờ latch như trong demo có thể **không xuất hiện** trong dump. JSON thích hợp cho công cụ phân tích tự động; muốn đếm chính xác số task của ứng dụng vẫn cần application-level instrumentation.
+`Thread.print` is the traditional HotSpot dump, useful for seeing **carriers and mounted virtual threads**, but **does not list all unmounted virtual threads**. `Thread.dump_to_file` is better suited for viewing virtual threads, yet **is not guaranteed to list every live VT**: Oracle JDK 24 documentation mentions virtual threads waiting on **network I/O** and virtual threads created via **`ExecutorService`**. A VT created directly with `Thread.ofVirtual().start(...)` and waiting on a latch as in a demo might **not appear** in the dump. JSON is suitable for automated analysis tools; if you need an exact count of application tasks, application-level instrumentation is still required.
 
-**Thread dumps có thể chứa dữ liệu nhạy cảm trong stack traces**, tên tác vụ hoặc thông tin nội bộ. Lưu vào đường dẫn an toàn, kiểm soát quyền đọc và chính sách lưu giữ; không upload thread dump production lên dịch vụ công cộng.
+**Thread dumps can contain sensitive data in stack traces**, task names, or internal details. Save them to secure paths with controlled read permissions and retention policies; do not upload production thread dumps to public services.
 
-## 5. Đọc bằng Java: `VirtualThreadSchedulerMXBean`
+## 5. Reading in Java: `VirtualThreadSchedulerMXBean`
 
-Tạo MXBean qua **`ManagementFactory.getPlatformMXBean`**:
+Obtain the MXBean via **`ManagementFactory.getPlatformMXBean`**:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -154,7 +154,7 @@ VirtualThreadSchedulerMXBean scheduler =
 
 if (scheduler == null) {
     throw new IllegalStateException(
-            "Runtime không cung cấp VirtualThreadSchedulerMXBean");
+            "Runtime does not provide VirtualThreadSchedulerMXBean");
 }
 
 System.out.println("parallelism=" + scheduler.getParallelism());
@@ -163,33 +163,33 @@ System.out.println("mounted=" + scheduler.getMountedVirtualThreadCount());
 System.out.println("queued=" + scheduler.getQueuedVirtualThreadCount());
 ```
 
-Đây là **fragment nằm trong method**. Khi biên dịch bằng JDK 24, nên ghi rõ module JDK-specific được dùng:
+This is a **fragment inside a method**. When compiling with JDK 24, specify the JDK-specific module being used:
 
 ```bash
 javac --add-modules jdk.management MyApp.java
 java --add-modules jdk.management MyApp
 ```
 
-`MyApp.java` chỉ là tên thay thế cho file nguồn của ứng dụng. Ví dụ hoàn chỉnh ở mục sau mang tên **`VirtualSchedulerProbe.java`**.
+`MyApp.java` is only a placeholder name for the application source file. The complete example in the next section is named **`VirtualSchedulerProbe.java`**.
 
-### Từ JMX đến monitoring dashboard
+### From JMX to Monitoring Dashboards
 
-MXBean được đăng ký tại **`jdk.management:type=VirtualThreadScheduler`**, nên các công cụ JMX có quyền truy cập có thể đọc thuộc tính **Parallelism**, **PoolSize**, **MountedVirtualThreadCount** và **QueuedVirtualThreadCount**. Đây là cách tích hợp với **JMX exporters**, dashboard và alerting.
+The MXBean is registered at **`jdk.management:type=VirtualThreadScheduler`**, so JMX tools with access can read the **Parallelism**, **PoolSize**, **MountedVirtualThreadCount**, and **QueuedVirtualThreadCount** attributes. This is how you integrate with **JMX exporters**, dashboards, and alerting.
 
-**Phạm vi áp dụng:** `jdk.management.VirtualThreadSchedulerMXBean` là **JDK-specific extension** có từ **Java 24**, không phải một JMX API chuẩn buộc mọi JVM thứ ba phải triển khai. Java 25–27 trong các bản JDK phù hợp vẫn có API đó. Khi dùng custom `jlink` image, đừng loại module `jdk.management` nếu ứng dụng cần truy cập interface này.
+**Scope of applicability:** `jdk.management.VirtualThreadSchedulerMXBean` is a **JDK-specific extension** introduced in **Java 24**, not a standard JMX API required of every third-party JVM. Java 25–27 in compatible JDK builds continue to provide this API. When using a custom `jlink` image, do not omit the `jdk.management` module if the application needs to access this interface.
 
-**Bảo mật:** Không tự bật **remote JMX không xác thực** trên môi trường thật. Chỉ expose metrics qua endpoint có kiểm soát, TLS, xác thực và network policy; tránh công khai khả năng quản lý `setParallelism` cho bên không được phép.
+**Security:** Do not enable **unauthenticated remote JMX** in real environments. Only expose metrics through controlled endpoints with TLS, authentication, and network policies; avoid exposing `setParallelism` management capability to unauthorized parties.
 
-## 6. Demo Java hoàn chỉnh: hàng đợi có tải CPU rồi chuyển sang parked
+## 6. Complete Java Demo: Queue Under CPU Load Then Transitioning to Parked
 
-Demo tạo ra **hai giai đoạn khác nhau**, cùng số virtual threads nhưng trạng thái scheduling rất khác:
+The demo creates **two distinct phases** with the same number of virtual threads but very different scheduling states:
 
-1. **CPU-saturated:** Hai virtual threads liên tục chạy CPU trên **hai carrier**; 80 virtual threads khác được tạo nhưng phải **chờ vào scheduler queue**.
-2. **Parked:** Khi giải phóng hai CPU workers, 80 virtual threads được chạy rồi **`CountDownLatch.await()`**. Chúng vẫn **sống** nhưng có thể **unmount**; số queued giảm đáng kể ngay cả khi còn 80 tasks chưa hoàn tất.
+1. **CPU-saturated:** Two virtual threads continuously consume CPU on **two carriers**; 80 other virtual threads are created and must **wait in the scheduler queue**.
+2. **Parked:** When the two CPU workers are released, the 80 virtual threads run and then enter **`CountDownLatch.await()`**. They remain **alive** but can **unmount**; the queued count drops significantly even while 80 tasks are still incomplete.
 
-> Đây là **thí nghiệm chẩn đoán trên máy thử nghiệm**, không phải mô hình lập lịch hoặc benchmarking để triển khai production. Demo chủ động dùng `-Djdk.virtualThreadScheduler.parallelism=2` nhằm tạo ra hàng đợi dễ quan sát; không áp cố định `parallelism=2` cho ứng dụng thật mà không đo throughput/latency.
+> This is a **diagnostic experiment on a test machine**, not a scheduling model or benchmark for production deployment. The demo intentionally sets `-Djdk.virtualThreadScheduler.parallelism=2` to produce an easily observable queue; do not hard-code `parallelism=2` for real applications without measuring throughput/latency.
 
-Tạo file **`VirtualSchedulerProbe.java`**:
+Create **`VirtualSchedulerProbe.java`**:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -237,7 +237,7 @@ public class VirtualSchedulerProbe {
         List<Thread> waitingThreads = new ArrayList<>();
 
         try {
-            // Hai VT chiếm CPU trong khi cờ stopCpu là false.
+            // Two VTs occupy CPU while stopCpu flag is false.
             for (int i = 0; i < burners; i++) {
                 Thread t = Thread.ofVirtual().name("cpu-" + i)
                         .start(() -> {
@@ -250,16 +250,16 @@ public class VirtualSchedulerProbe {
             }
             if (!burnersStarted.await(5, TimeUnit.SECONDS)) {
                 System.err.println(
-                        "CPU workers chưa đều được chạy; kiểm tra scheduler");
+                        "Not all CPU workers started; check scheduler");
             }
 
-            // Những VT này ban đầu chờ scheduler do carrier đang bận.
+            // These VTs initially wait on the scheduler because carriers are busy.
             for (int i = 0; i < WAITING_TASKS; i++) {
                 Thread t = Thread.ofVirtual().name("wait-" + i)
                         .start(() -> {
                             waitersStarted.countDown();
                             try {
-                                releaseWaiters.await(); // unmount khi parked
+                                releaseWaiters.await(); // unmount while parked
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
                             }
@@ -267,23 +267,23 @@ public class VirtualSchedulerProbe {
                 waitingThreads.add(t);
             }
 
-            System.out.println("PHASE 1: CPU đang chiếm carrier");
+            System.out.println("PHASE 1: CPU occupying carriers");
             for (int i = 0; i < 5; i++) {
                 Thread.sleep(1_000);
                 sample("CPU busy", scheduler);
             }
 
-            // Khi CPU workers kết thúc, các VT queued được chạy.
+            // Once CPU workers finish, queued VTs get to run.
             stopCpu.set(true);
             for (Thread t : cpuThreads) {
                 t.join();
             }
             if (!waitersStarted.await(5, TimeUnit.SECONDS)) {
-                System.err.println("Không phải mọi waiter đã được chạy");
+                System.err.println("Not all waiters ran");
             }
-            Thread.sleep(200); // để các waiter có thời gian park
+            Thread.sleep(200); // give waiters time to park
 
-            System.out.println("PHASE 2: VT còn sống nhưng parked");
+            System.out.println("PHASE 2: VTs alive but parked");
             for (int i = 0; i < 5; i++) {
                 Thread.sleep(1_000);
                 sample("parked", scheduler);
@@ -304,7 +304,7 @@ public class VirtualSchedulerProbe {
 }
 ```
 
-### Biên dịch và chạy trên JDK 24
+### Compiling and Running on JDK 24
 
 ```bash
 java -version
@@ -315,36 +315,36 @@ java --add-modules jdk.management \
      VirtualSchedulerProbe
 ```
 
-**PowerShell** có thể dùng một dòng cho lệnh chạy:
+**PowerShell** can use a single line for the run command:
 
 ```powershell
 java --add-modules jdk.management -Djdk.virtualThreadScheduler.parallelism=2 VirtualSchedulerProbe
 ```
 
-**Không cần `--enable-preview`.** Lệnh dùng compiler của đúng JDK 24 để minh họa API mới, không trộn compiler JDK 23 (chưa có MXBean) với runtime 24. Trên JDK 25/26/27 có API tương ứng, có thể dùng lệnh tương tự để so sánh, nhưng không giả định các con số giống hệt nhau.
+**No `--enable-preview` needed.** The commands use the JDK 24 compiler to demonstrate the new API; do not mix a JDK 23 compiler (which lacks the MXBean) with a JDK 24 runtime. On JDK 25/26/27, the corresponding API exists and similar commands can be used for comparison, though do not assume identical numbers.
 
-### Đọc đầu ra theo ý nghĩa, không dự đoán số cụ thể
+### Reading Output by Meaning, Not Predicting Specific Numbers
 
 ```text
 JDK=24...
 PID=...
 startup        | parallelism=2 poolSize=... mounted=... queued=...
-PHASE 1: CPU đang chiếm carrier
+PHASE 1: CPU occupying carriers
 CPU busy       | parallelism=2 poolSize=... mounted=... queued=...
 ...
-PHASE 2: VT còn sống nhưng parked
+PHASE 2: VTs alive but parked
 parked         | parallelism=2 poolSize=... mounted=... queued=...
 ...
 completed      | parallelism=2 poolSize=... mounted=... queued=...
 ```
 
-**Kỳ vọng định tính:** trong `CPU busy`, `queued` thường cao do các waiting tasks chưa được mount. Sau khi CPU workers kết thúc, 80 tasks vào `await` và unmount, nên `queued` thường giảm dù các task vẫn chưa hoàn tất. `mounted` và `poolSize` cũng có thể thay đổi.
+**Qualitative expectation:** during `CPU busy`, `queued` is typically high because waiting tasks have not yet been mounted. After the CPU workers finish, the 80 tasks enter `await` and unmount, so `queued` usually drops even though the tasks have not completed yet. `mounted` and `poolSize` may also vary.
 
-**Không yêu cầu `queued` luôn đúng bằng 80**: các số liệu là ước lượng; runtime có thể bổ sung hoặc dùng lại worker, và việc sampling ảnh hưởng kết quả. Nếu `parallelism` không phải 2, kiểm tra đúng `java` và startup property. Demo cố tình tạo CPU spin trong một khoảng ngắn để làm rõ hành vi; **không sử dụng CPU spin loop** như cách chờ xử lý request thật.
+**Do not expect `queued` to always equal exactly 80**: metrics are estimates; the runtime may add or reuse workers, and sampling affects results. If `parallelism` is not 2, check the `java` binary and startup property. The demo intentionally creates a short CPU spin to clarify behavior; **never use CPU spin loops** to wait on real requests.
 
-### Quan sát song song từ terminal khác
+### Observing Simultaneously from Another Terminal
 
-Trong lúc chương trình đang ở một trong hai pha, lấy **PID được in** rồi chạy:
+While the program is in either phase, take the **printed PID** and run:
 
 ```bash
 jcmd <PID> Thread.vthread_scheduler
@@ -352,11 +352,11 @@ jcmd <PID> Thread.vthread_pollers
 jcmd <PID> Thread.dump_to_file -format=json virtual-threads.json
 ```
 
-So sánh ảnh chụp `jcmd` với các dòng `sample(...)` có thời điểm gần nhau. **Chúng có thể không bằng nhau** vì scheduler đang thay đổi liên tục; sai khác nhỏ không tự chứng minh có bug.
+Compare the `jcmd` snapshot with nearby `sample(...)` lines. **They may not match** because the scheduler changes continuously; small differences alone do not prove a bug.
 
-## 7. `ThreadMXBean` truyền thống **không đếm virtual threads**
+## 7. Traditional `ThreadMXBean` **Does Not Count Virtual Threads**
 
-Một nhầm lẫn thường gặp là dùng:
+A common mistake is using:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -365,35 +365,35 @@ int liveThreads = ManagementFactory.getThreadMXBean()
         .getThreadCount();
 ```
 
-`java.lang.management.ThreadMXBean` chủ yếu quản lý **platform threads**. Trên Java 24, `getThreadCount()`, `getPeakThreadCount()`, `getDaemonThreadCount()` và `getTotalStartedThreadCount()` **không bao gồm virtual threads**. Vì vậy 10.000 virtual threads đang tồn tại không đồng nghĩa `getThreadCount()` tăng thêm 10.000.
+`java.lang.management.ThreadMXBean` primarily manages **platform threads**. On Java 24, `getThreadCount()`, `getPeakThreadCount()`, `getDaemonThreadCount()`, and `getTotalStartedThreadCount()` **exclude virtual threads**. Thus, 10,000 existing virtual threads does not mean `getThreadCount()` increases by 10,000.
 
-| Cần biết điều gì? | Dùng nguồn nào? |
+| What do you want to know? | Which source to use? |
 | --- | --- |
-| Số platform threads JVM đang sống | `ManagementFactory.getThreadMXBean().getThreadCount()` |
-| Số platform threads trong **virtual-thread scheduler** | `VirtualThreadSchedulerMXBean.getPoolSize()` |
-| Số VT đang **mounted** | `getMountedVirtualThreadCount()` |
-| Số VT đang chờ scheduler | `getQueuedVirtualThreadCount()` |
-| VT bị blocked/parked và stack trace | `jcmd Thread.dump_to_file` (phạm vi không đầy đủ), JFR và application instrumentation |
-| Số requests đang in-flight hoặc task đang sống | **Application-level metrics**, không thể suy ra đầy đủ từ MXBean scheduler |
+| Number of live JVM platform threads | `ManagementFactory.getThreadMXBean().getThreadCount()` |
+| Number of platform threads in the **virtual-thread scheduler** | `VirtualThreadSchedulerMXBean.getPoolSize()` |
+| Number of **mounted** VTs | `getMountedVirtualThreadCount()` |
+| Number of VTs waiting on the scheduler | `getQueuedVirtualThreadCount()` |
+| Blocked/parked VTs and stack traces | `jcmd Thread.dump_to_file` (incomplete scope), JFR, and application instrumentation |
+| Number of in-flight requests or live tasks | **Application-level metrics**, cannot be fully derived from the scheduler MXBean |
 
-**Không tự tính “tổng virtual threads = threadCount + queued”**. `ThreadMXBean` và scheduler MXBean đếm **hai tập khác nhau**, và queued không bao trùm các VT unmounted.
+**Do not calculate "total virtual threads = threadCount + queued".** `ThreadMXBean` and the scheduler MXBean count **two different sets**, and queued does not cover unmounted VTs.
 
-## 8. Kết hợp JFR để phân tích nguyên nhân queue tăng
+## 8. Combining JFR to Analyze Causes of Queue Growth
 
-`jcmd` và MXBean trả ảnh chụp hiện tại, còn **JDK Flight Recorder (JFR)** cung cấp sự kiện theo thời gian để truy tìm **pinning**, lỗi submit và đặc tính vòng đời virtual threads.
+`jcmd` and the MXBean return current snapshots, while **JDK Flight Recorder (JFR)** provides time-ordered events to trace **pinning**, submission failures, and virtual thread lifecycle characteristics.
 
-### Các sự kiện JFR đáng theo dõi
+### JFR Events Worth Monitoring
 
-| Sự kiện | Mặc định theo tài liệu Java 24 | Ý nghĩa |
+| Event | Default per Java 24 docs | Meaning |
 | --- | --- | --- |
-| `jdk.VirtualThreadPinned` | **Được bật**, threshold mặc định **20 ms** | VT bị pin đủ lâu, carrier không được giải phóng trong khoảng đó. |
-| `jdk.VirtualThreadSubmitFailed` | **Được bật** | JVM không thể start/unpark/schedule một VT, có thể vì thiếu tài nguyên. |
-| `jdk.VirtualThreadStart` | **Tắt** | Nhìn sự kiện bắt đầu VT, nhưng khối lượng dữ liệu có thể lớn. |
-| `jdk.VirtualThreadEnd` | **Tắt** | Nhìn sự kiện kết thúc VT; dùng cấu hình recording tùy chọn. |
+| `jdk.VirtualThreadPinned` | **Enabled**, default threshold **20 ms** | VT was pinned long enough that the carrier was not released during that interval. |
+| `jdk.VirtualThreadSubmitFailed` | **Enabled** | JVM failed to start/unpark/schedule a VT, possibly due to resource exhaustion. |
+| `jdk.VirtualThreadStart` | **Disabled** | View VT start events, though data volume can be high. |
+| `jdk.VirtualThreadEnd` | **Disabled** | View VT end events; use a custom recording configuration. |
 
-**JEP 491 trên Java 24 làm thay đổi cách diễn giải pinning:** `synchronized` thông thường **không còn gây monitor-related pinning** như ở JDK 21–23; native/FFM và các điểm runtime đặc thù vẫn có thể gây pinning. JFR event có ngưỡng; **không có event** không chứng minh tuyệt đối không tồn tại tình huống blocked hoặc scheduler saturation.
+**JEP 491 on Java 24 changes how pinning is interpreted:** ordinary `synchronized` **no longer causes monitor-related pinning** as in JDK 21–23; native/FFM and specific runtime points can still cause pinning. JFR events have thresholds; **having no events** does not strictly prove no blocking or scheduler saturation occurred.
 
-### Tạo JFR recording cho một ứng dụng
+### Creating a JFR Recording for an Application
 
 ```bash
 java -XX:StartFlightRecording=filename=virtual-threads.jfr,settings=profile,dumponexit=true \
@@ -405,170 +405,170 @@ jfr print --events jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed \
      virtual-threads.jfr
 ```
 
-**Kết quả có thể trống** vì demo không cố ý dùng JNI/FFM hoặc thực hiện pinning; điều đó **không phải lỗi**. `VirtualThreadStart/End` mặc định tắt; nếu thật sự cần audit số VT bắt đầu/kết thúc, hãy dùng một **JFR configuration tùy chỉnh** có bật hai event, hoặc công cụ JDK Mission Control, và đánh giá tác động dữ liệu/CPU khi có hàng triệu virtual threads.
+**Output may be empty** because the demo does not intentionally use JNI/FFM or trigger pinning; that is **not an error**. `VirtualThreadStart/End` are disabled by default; if you truly need to audit VT start/end counts, use a **custom JFR configuration** enabling those two events, or JDK Mission Control, and evaluate data/CPU impact when millions of virtual threads exist.
 
-**Không kết luận** từ một recording đơn lẻ rằng queue cao “chắc chắn do pinning”. Hãy kết hợp scheduler metrics, CPU, JFR events, thread dump, request latency và downstream metrics.
+**Do not conclude** from a single recording that a high queue is "definitely caused by pinning." Combine scheduler metrics, CPU, JFR events, thread dumps, request latency, and downstream metrics.
 
-## 9. Cách đọc ba số chính trong vận hành
+## 9. How to Read the Three Key Numbers in Operations
 
-### Tình huống A — nhiều virtual threads, queue thấp
+### Scenario A — Many Virtual Threads, Low Queue
 
-Một dịch vụ I/O-bound có hàng chục nghìn request đang chờ DB. MXBean có thể báo:
+An I/O-bound service has tens of thousands of requests waiting on the DB. The MXBean might report:
 
 ```text
 parallelism=16  poolSize=16  mounted=2  queued=0
 ```
 
-Đó **có thể là hành vi bình thường**: phần lớn virtual threads đang **unmounted**, chờ DB/socket. Cần xem **DB connection pool**, downstream response time và request timeout, không tăng scheduler parallelism chỉ vì số request lớn.
+This **can be normal behavior**: most virtual threads are **unmounted**, waiting on DB/sockets. Inspect the **DB connection pool**, downstream response time, and request timeouts rather than increasing scheduler parallelism just because the request count is large.
 
-### Tình huống B — queue cao kéo dài, CPU bận
+### Scenario B — Sustainably High Queue, Busy CPU
 
 ```text
 parallelism=8  poolSize=8  mounted=8  queued=2500
 ```
 
-Khi hàng đợi tăng nhiều lần đo liên tiếp cùng lúc CPU gần đầy, có thể có quá nhiều virtual threads thực hiện **CPU-bound work** hoặc nhiều tác vụ runnable tranh carrier. Kiểm tra CPU profiles, allocation/GC, stack traces và request concurrency. **Virtual threads không làm phép tính CPU chạy nhanh hơn**; chúng phù hợp nhất với workload blocking I/O.
+When the queue remains elevated across consecutive samples while CPU is near capacity, too many virtual threads may be doing **CPU-bound work** or runnable tasks are competing for carriers. Check CPU profiles, allocation/GC, stack traces, and request concurrency. **Virtual threads do not make CPU computations run faster**; they are best suited for blocking I/O workloads.
 
-### Tình huống C — queue cao nhưng CPU không đầy
+### Scenario C — High Queue but CPU Not Full
 
 ```text
 parallelism=8  poolSize=20  mounted=7  queued=1200
 ```
 
-Đây **không đủ bằng chứng** để quy lỗi cho scheduler. Cần xem sự kiện JFR pinning, native calls, class loading, lock contention, GC/safepoints, cgroup CPU throttling và số worker bổ sung. `poolSize` vượt `parallelism` **có thể hợp lệ**, nên không dùng riêng tỷ lệ đó làm alarm.
+This is **not enough evidence** to blame the scheduler. Inspect JFR pinning events, native calls, class loading, lock contention, GC/safepoints, cgroup CPU throttling, and extra workers. `poolSize` exceeding `parallelism` **can be valid**, so do not use that ratio alone as an alarm.
 
-### Tình huống D — queue bằng 0 nhưng người dùng vẫn chờ
+### Scenario D — Queue Equals 0 but Users Still Wait
 
 ```text
 parallelism=8  poolSize=8  mounted=1  queued=0
 ```
 
-Nếu p99 latency vẫn cao, vấn đề có thể nằm ở **database locks, network, queue của application executor/connection pool**, hoặc virtual threads unmounted đang chờ dữ liệu. `getQueuedVirtualThreadCount()` **không phải** thước đo tất cả backpressure.
+If p99 latency remains high, the issue may lie in **database locks, network, application executor/connection pool queues**, or unmounted virtual threads waiting for data. `getQueuedVirtualThreadCount()` **is not** a measure of all backpressure.
 
-> Các số ở bốn tình huống đều **minh họa**, không lấy từ phép benchmark hay JVM thật. Quan trọng nhất là **xu hướng trong nhiều mẫu liên tiếp**, có tương quan với workload và các chỉ số khác.
+> The numbers in all four scenarios are **illustrative**, not taken from a benchmark or real JVM. What matters most is the **trend across multiple consecutive samples**, correlated with workload and other metrics.
 
-## 10. Thu thập và đặt cảnh báo đúng cách
+## 10. Collecting Metrics and Setting Alerts Properly
 
-Trong dashboard, nên thu ít nhất các chuỗi sau:
+In dashboards, collect at least the following series:
 
-| Metric gợi ý | Nguồn | Lưu ý khi diễn giải |
+| Suggested metric | Source | Interpretation notes |
 | --- | --- | --- |
-| `vt_scheduler_parallelism` | `getParallelism()` | Target; mặc định theo `availableProcessors()`, có thể ảnh hưởng bởi container CPU/quota. |
-| `vt_scheduler_pool_size` | `getPoolSize()` | Số platform worker threads đã tạo; không phải mọi OS thread của JVM. |
-| `vt_scheduler_mounted` | `getMountedVirtualThreadCount()` | **Estimate**; không mặc định là số chính xác tuyệt đối. |
-| `vt_scheduler_queued` | `getQueuedVirtualThreadCount()` | **Estimate** runnable/continuation queue; không gồm mọi blocked VT. |
-| `app_requests_inflight` | Application metrics | Là số request/tác vụ, hoàn toàn khác số scheduled virtual threads. |
-| `app_queue_length` | Application executor/connection pool | Hàng đợi nghiệp vụ có thể tăng khi scheduler queue vẫn thấp. |
-| `cpu_utilization` / `cpu_throttling` | OS/container | Dùng để kiểm tra starvation hoặc thiếu CPU quota. |
-| `jfr_virtual_thread_pinned` | JFR | Chỉ những sự kiện đủ điều kiện/đã bật; không phải mọi VT bị block. |
-| `db_pool_pending` / `downstream_latency` | DB/client metrics | Giải thích trường hợp VT parked/unmounted nhưng request chậm. |
+| `vt_scheduler_parallelism` | `getParallelism()` | Target; defaults to `availableProcessors()`, may be affected by container CPU/quota. |
+| `vt_scheduler_pool_size` | `getPoolSize()` | Created platform worker threads; not all JVM OS threads. |
+| `vt_scheduler_mounted` | `getMountedVirtualThreadCount()` | **Estimate**; do not assume exact precision. |
+| `vt_scheduler_queued` | `getQueuedVirtualThreadCount()` | **Estimate** of runnable/continuation queue; excludes blocked VTs. |
+| `app_requests_inflight` | Application metrics | Request/task count, completely distinct from scheduled virtual threads. |
+| `app_queue_length` | Application executor/connection pool | Business queues can grow while the scheduler queue stays low. |
+| `cpu_utilization` / `cpu_throttling` | OS/container | Used to detect starvation or insufficient CPU quota. |
+| `jfr_virtual_thread_pinned` | JFR | Only qualifying/enabled events; not every blocked VT. |
+| `db_pool_pending` / `downstream_latency` | DB/client metrics | Explains cases where VTs are parked/unmounted yet requests are slow. |
 
-### Nguyên tắc ghi metrics
+### Principles for Recording Metrics
 
-1. **Loại bỏ hoặc đánh dấu missing** khi `getPoolSize`, `getMountedVirtualThreadCount` hay `getQueuedVirtualThreadCount` trả `-1`; **không ghi `-1` như một số lượng thật** hoặc tự đổi thành 0.
-2. Lấy mẫu theo chu kỳ hợp lý, ví dụ **1–5 giây**, theo mức tải và chi phí của exporter; ghi timestamp và JDK version/vendor.
-3. Nhìn **queue duy trì liên tục** trong nhiều chu kỳ, kết hợp p95/p99 latency, CPU, GC và số tác vụ đã hoàn tất. Không báo sự cố chỉ vì một spike ngắn.
-4. Không so sánh tuyệt đối `queued` giữa hai JDK builds như một chỉ tiêu chuẩn hóa quốc tế; đây là **JDK-specific, estimated metric**.
-5. Bảo đảm application-level cancellation/timeout và resource limits; virtual threads có thể tăng concurrency đến mức làm cạn connection pools hoặc downstream quotas.
+1. **Drop or mark missing** when `getPoolSize`, `getMountedVirtualThreadCount`, or `getQueuedVirtualThreadCount` returns `-1`; **do not record `-1` as a real count** or convert it to 0.
+2. Sample at a reasonable interval, e.g. **1–5 seconds**, based on load and exporter cost; record timestamps and JDK version/vendor.
+3. Watch for **sustained queuing** across multiple intervals, combined with p95/p99 latency, CPU, GC, and completed task counts. Do not page on a brief spike.
+4. Do not compare absolute `queued` values between two JDK builds as a standardized international benchmark; this is a **JDK-specific, estimated metric**.
+5. Ensure application-level cancellation/timeouts and resource limits; virtual threads can raise concurrency high enough to exhaust connection pools or downstream quotas.
 
-### Có nên thay đổi `setParallelism`?
+### Should You Change `setParallelism`?
 
-`VirtualThreadSchedulerMXBean.setParallelism(int)` cho phép **điều chỉnh target parallelism** ở runtime (khi implementation hỗ trợ). Mặc định là số processor sẵn có; chỉ số này **không phải giới hạn tổng số virtual threads**.
+`VirtualThreadSchedulerMXBean.setParallelism(int)` allows **adjusting target parallelism** at runtime (when supported by the implementation). The default is available processors; this value **is not a cap on total virtual threads**.
 
-**Không vội tăng parallelism khi queued cao.** Nếu CPU-bound workload đã dùng hết CPU, thêm carrier thường không tăng throughput mà còn tăng contention. Nếu nguồn gây tắc là pinned/native blocking, cần tối ưu code và kiểm tra pinning trước. Với I/O-bound workload đã unmount đúng cách, queue có thể thấp dù đang có nhiều request.
+**Do not rush to raise parallelism when queued is high.** If a CPU-bound workload already saturates CPU, adding carriers usually fails to boost throughput and increases contention. If the bottleneck is pinned/native blocking, optimize code and inspect pinning first. For properly unmounting I/O-bound workloads, the queue can stay low even under many requests.
 
-Trong thử nghiệm có kiểm soát, có thể đặt startup property HotSpot:
+In controlled experiments, you can set the HotSpot startup property:
 
 ```bash
 java -Djdk.virtualThreadScheduler.parallelism=4 \
      --add-modules jdk.management VirtualSchedulerProbe
 ```
 
-Đây là **tùy chọn implementation-specific** của JDK Reference Implementation, không được Java SE bảo đảm ở mọi VM. Không kết luận giá trị 4 là tối ưu: đo throughput, p95/p99, CPU và GC trên môi trường đích. Không cần chỉnh `jdk.virtualThreadScheduler.maxPoolSize` nếu chưa có số liệu và hiểu rõ giới hạn runtime.
+This is an **implementation-specific option** of the JDK Reference Implementation, not guaranteed by Java SE across all VMs. Do not conclude 4 is optimal: measure throughput, p95/p99, CPU, and GC in the target environment. There is no need to tune `jdk.virtualThreadScheduler.maxPoolSize` without data and understanding of runtime limits.
 
-## 11. Vấn đề triển khai với container, JMX và toolchain
+## 11. Deployment Issues with Containers, JMX, and Toolchains
 
-### 11.1. Container/CPU quota
+### 11.1. Containers and CPU Quotas
 
-`Runtime.availableProcessors()` có thể phản ánh CPU count hoặc quota trong container tùy cấu hình JVM. Vì **parallelism mặc định theo số processor mà JVM thấy**, cùng JAR có thể báo parallelism khác giữa laptop và production Kubernetes. Dùng:
+`Runtime.availableProcessors()` can reflect host CPU count or container quota depending on JVM configuration. Because **default parallelism follows the processor count seen by the JVM**, the same JAR can report different parallelism between a laptop and production Kubernetes. Use:
 
 ```bash
 jcmd <PID> VM.flags
 jcmd <PID> Thread.vthread_scheduler
 ```
 
-Kết hợp cgroup CPU metrics, thread dumps và application metrics để hiểu nguyên nhân. Không giả định số carrier cần luôn bằng số vCPU mà cloud provider quảng cáo.
+Combine cgroup CPU metrics, thread dumps, and application metrics to understand causes. Never assume carrier count must always equal the vCPU count advertised by a cloud provider.
 
-### 11.2. Môi trường thiếu `jdk.management` hoặc quyền attach
+### 11.2. Environments Lacking `jdk.management` or Attach Permissions
 
-- Nếu `VirtualThreadSchedulerMXBean` không có do custom runtime image thiếu module, **đóng gói lại `jlink` runtime** có module `jdk.management`, hoặc dùng lệnh `jcmd` khi có JDK tools/permission phù hợp.
-- Nếu `jcmd` không attach được, kiểm tra user, PID namespace, container setup và chính sách bảo mật. Đừng tự bật debug port/JMX public để “vượt rào”.
-- Với ứng dụng chạy trên JDK **trước 24**, interface MXBean và `Thread.vthread_scheduler` **chưa tồn tại**; đừng tìm cờ `--enable-preview` để làm chúng xuất hiện.
-- Một số tooling chỉ thu **platform ThreadMXBean** sẽ bỏ sót virtual-thread scheduling. Cần nâng exporter/JMX dashboards phù hợp JDK 24+.
+- If `VirtualThreadSchedulerMXBean` is missing because a custom runtime image lacks the module, **repackage the `jlink` runtime** with `jdk.management`, or use `jcmd` when JDK tools and permissions are available.
+- If `jcmd` cannot attach, check user, PID namespace, container setup, and security policy. Never open public debug/JMX ports just to "bypass" restrictions.
+- For apps running on JDKs **older than 24**, the MXBean interface and `Thread.vthread_scheduler` **do not exist**; do not look for `--enable-preview` flags to make them appear.
+- Tooling that collects only **platform ThreadMXBean** misses virtual-thread scheduling. Upgrade exporters/JMX dashboards to match JDK 24+.
 
-### 11.3. Không đưa overhead quan sát vào đường nóng
+### 11.3. Keep Observation Overhead Out of the Hot Path
 
-Đọc MXBean là thao tác quan sát, không nên gọi hàng chục nghìn lần mỗi request. Thu thập theo định kỳ/từ monitoring subsystem, còn `Thread.dump_to_file` và JFR event streams nên giới hạn phạm vi. Khi phát hiện queue tăng, lấy **một số thread dump theo thời gian** thay vì liên tục dump mọi VT ở hệ có hàng triệu threads.
+Reading the MXBean is an observability operation and should not be called tens of thousands of times per request. Collect periodically from the monitoring subsystem, and scope `Thread.dump_to_file` and JFR event streams carefully. When queue growth occurs, take **a few thread dumps over time** instead of continuously dumping every VT in systems with millions of threads.
 
-## 12. Lỗi hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Triệu chứng / nhận định | Nguyên nhân thật | Cách xử lý |
+| Symptom / assertion | Actual cause | Resolution |
 | --- | --- | --- |
-| “`poolSize=16` nên có 16 virtual threads.” | `poolSize` đếm **platform worker threads**, không phải VT. | Xem `mounted`/`queued` và metrics số task của ứng dụng. |
-| “`mounted=2` nghĩa là chỉ có 2 request.” | Hàng nghìn VT có thể đang parked, không chiếm carrier. | Đo requests in-flight và dump/JFR; đừng dùng mounted làm số request. |
-| “`queued=0` chứng tỏ không có tác vụ chờ.” | Queue scheduler khác waiters của DB, latch, socket, executor. | Kết hợp downstream latency và application queues. |
-| “`queued=500` luôn là memory leak.” | Có thể là spike CPU/load hợp lệ hoặc ngắn hạn. | Xem xu hướng, completion rate, CPU/p99 và tình trạng ổn định. |
-| “`poolSize > parallelism` là lỗi JVM.” | Scheduler có thể có nhiều platform worker hơn target. | Kiểm tra pinning/blocking và dữ liệu trong JFR/dump. |
-| “`getMountedVirtualThreadCount` phải chính xác từng thread.” | Javadoc nói **ước lượng**, có thể overestimate/`-1`. | Dùng để theo dõi xu hướng, không cho làm invariant tuyệt đối. |
-| `getQueuedVirtualThreadCount()==-1` | Implementation không biết/không cung cấp chỉ số. | Ghi missing, không coi là queue âm hoặc bằng 0. |
-| `ThreadMXBean.getThreadCount` ít dù có 10.000 VT | API truyền thống chỉ quản lý platform threads. | Dùng `VirtualThreadSchedulerMXBean` và application telemetry. |
-| `jcmd Thread.vthread_scheduler` không nhận lệnh | JDK trước 24 hoặc VM/vendor không có diagnostic command. | Kiểm tra `java -version`, `jcmd <PID> help`, công cụ từ đúng JDK. |
-| `Thread.print` bỏ sót nhiều VT parked | Chỉ thấy mounted VT cùng platform threads. | Dùng `Thread.dump_to_file -format=json` để có góc nhìn rộng hơn, nhưng vẫn không bảo đảm đủ mọi VT. |
-| “`synchronized` luôn pin carrier.” | Đây là hiểu biết **trước JDK 24**. | JEP 491 đã khắc phục monitor-related pinning; kiểm tra native/FFM và các blocking paths khác. |
-| Không có `jdk.VirtualThreadPinned` event | Event có threshold, cấu hình và loại blocking khác nhau. | Kiểm tra recording/JFR config, dump, CPU và queue; không kết luận chắc chắn không pin. |
-| Queue tăng trong container dù laptop bình thường | CPU quota/availableProcessors khác, downstream hoặc load khác. | Đo cgroup CPU throttling, parallelism, workload và p99 trên staging. |
-| Bật remote JMX để đọc scheduler rồi lộ endpoint | Thiếu auth/TLS/network policy. | Dùng exporter có kiểm soát, chỉ mở quyền cần thiết. |
+| "`poolSize=16` means there are 16 virtual threads." | `poolSize` counts **platform worker threads**, not VTs. | Check `mounted`/`queued` and application task metrics. |
+| "`mounted=2` means only 2 requests." | Thousands of VTs may be parked without holding carriers. | Measure in-flight requests and dump/JFR; do not use mounted as request count. |
+| "`queued=0` proves no tasks are waiting." | Scheduler queue differs from DB, latch, socket, or executor waiters. | Correlate downstream latency and application queues. |
+| "`queued=500` is always a memory leak." | Could be legitimate CPU/load spike or transient burst. | Check trend, completion rate, CPU/p99, and stability. |
+| "`poolSize > parallelism` is a JVM bug." | The scheduler can hold more platform workers than the target. | Inspect pinning/blocking and data in JFR/dumps. |
+| "`getMountedVirtualThreadCount` must be thread-exact." | Javadoc specifies **estimate**, may overestimate/`-1`. | Use for trend tracking, not as a strict invariant. |
+| `getQueuedVirtualThreadCount()==-1` | Implementation cannot determine/provide metric. | Record missing; do not treat as negative or zero queue. |
+| `ThreadMXBean.getThreadCount` low despite 10,000 VTs | Legacy API only tracks platform threads. | Use `VirtualThreadSchedulerMXBean` and application telemetry. |
+| `jcmd Thread.vthread_scheduler` not recognized | Pre-24 JDK or VM/vendor lacks diagnostic command. | Check `java -version`, `jcmd <PID> help`, tools from matching JDK. |
+| `Thread.print` omits many parked VTs | Shows only mounted VTs alongside platform threads. | Use `Thread.dump_to_file -format=json` for broader view, still not guaranteed complete for all VTs. |
+| "`synchronized` always pins the carrier." | That is **pre-JDK 24** knowledge. | JEP 491 resolved monitor-related pinning; check native/FFM and other blocking paths. |
+| No `jdk.VirtualThreadPinned` event | Events have thresholds, configs, and varying blocking types. | Check recording/JFR config, dumps, CPU, and queue; do not conclude zero pinning with certainty. |
+| Queue grows in container though laptop is fine | Different CPU quota/`availableProcessors`, downstream, or load. | Measure cgroup CPU throttling, parallelism, workload, and p99 in staging. |
+| Enabling remote JMX to read scheduler exposes endpoint | Missing auth/TLS/network policy. | Use a controlled exporter with minimal required privileges. |
 
-## 13. Bài tập và checklist
+## 13. Exercises and Checklist
 
-**Bài 1 — Nhận diện số:** `parallelism=4`, `poolSize=6`, `mounted=3`, `queued=100`. Có bao nhiêu virtual threads đang sống? **Không thể suy ra chính xác**. Trong 100 queued chưa chắc có mọi VT parked, còn poolSize là platform workers.
+**Exercise 1 — Reading the numbers:** `parallelism=4`, `poolSize=6`, `mounted=3`, `queued=100`. How many virtual threads are alive? **Cannot be determined accurately**. The 100 queued do not necessarily include parked VTs, and poolSize counts platform workers.
 
-**Bài 2 — Parked vs queued:** 500 VT đang `CountDownLatch.await()` và đã unmount; queue có bắt buộc là 500? **Không**. Chúng vẫn sống nhưng chưa chờ scheduler tiếp tục, chỉ được lên lịch khi được đánh thức.
+**Exercise 2 — Parked vs queued:** 500 VTs are in `CountDownLatch.await()` and unmounted; must queue equal 500? **No**. They remain alive without waiting on the scheduler to resume; they are scheduled only when woken up.
 
-**Bài 3 — Công cụ:** Muốn đọc thông số scheduler từ terminal trên JDK 24, dùng lệnh nào? **`jcmd <PID> Thread.vthread_scheduler`**; để xem pollers dùng **`Thread.vthread_pollers`**.
+**Exercise 3 — Tooling:** To read scheduler stats from a terminal on JDK 24, which command do you run? **`jcmd <PID> Thread.vthread_scheduler`**; to inspect pollers use **`Thread.vthread_pollers`**.
 
-**Bài 4 — API:** `ThreadMXBean.getThreadCount()` có tính virtual threads không? **Không**. Dùng **`VirtualThreadSchedulerMXBean`** cho thông số scheduler và application metrics cho live tasks.
+**Exercise 4 — API:** Does `ThreadMXBean.getThreadCount()` include virtual threads? **No**. Use **`VirtualThreadSchedulerMXBean`** for scheduler metrics and application metrics for live tasks.
 
-**Bài 5 — JVM flag:** Vì sao demo dùng `-Djdk.virtualThreadScheduler.parallelism=2`? Để cố ý tạo **CPU contention** dễ quan sát, **không phải tuning production**.
+**Exercise 5 — JVM flag:** Why does the demo use `-Djdk.virtualThreadScheduler.parallelism=2`? To deliberately create easily observable **CPU contention**, **not for production tuning**.
 
-**Bài 6 — Java 24:** `synchronized` còn mặc định pin carrier khi chờ I/O như Java 21? **Không theo cơ chế monitor cũ** nhờ JEP 491; các trường hợp native/FFM vẫn cần chú ý.
+**Exercise 6 — Java 24:** Does `synchronized` still pin the carrier by default during I/O waits like in Java 21? **Not under the old monitor mechanism** thanks to JEP 491; native/FFM cases still require attention.
 
-**Bài 7 — Cảnh báo:** Scheduler queue tăng 5 giây, CPU 95%, p99 tăng. Có cần tăng parallelism? **Chưa thể kết luận**. Kiểm tra CPU-bound tasks, pinning, GC và downstream; chỉ đổi sau A/B.
+**Exercise 7 — Alerting:** Scheduler queue increases for 5 seconds, CPU 95%, p99 increases. Should you increase parallelism? **Inconclusive**. Inspect CPU-bound tasks, pinning, GC, and downstream; only change after A/B testing.
 
-**Bài 8 — Nguồn dữ liệu:** `getMountedVirtualThreadCount()` trả `-1`. Có nên báo 0 trên dashboard? **Không**; đây là **unknown/unavailable**, không phải đo bằng 0.
+**Exercise 8 — Data source:** `getMountedVirtualThreadCount()` returns `-1`. Should dashboards report 0? **No**; this indicates **unknown/unavailable**, not a measurement of 0.
 
-### Checklist triển khai
+### Implementation Checklist
 
-- [ ] Xác nhận **JDK 24+** và `jdk.management` có sẵn trong runtime.
-- [ ] Phân biệt **carrier platform threads**, **mounted VT**, **queued VT** và **parked/unmounted VT**.
-- [ ] Đọc `parallelism`, `poolSize`, `mounted`, `queued` từ MXBean hoặc `jcmd`.
-- [ ] Nhớ `mounted` và `queued` là **ước lượng**, `-1` là unavailable.
-- [ ] Không dùng `ThreadMXBean` thông thường để đếm virtual threads.
-- [ ] Biết `Thread.dump_to_file` cho góc nhìn rộng hơn `Thread.print`, nhưng **không bảo đảm liệt kê mọi parked VT**.
-- [ ] Kết hợp JFR `VirtualThreadPinned`/`SubmitFailed`, CPU, GC và downstream latency.
-- [ ] Không áp lời khuyên cũ “thay mọi `synchronized`” trên **Java 24+**.
-- [ ] Kiểm soát remote JMX, file dump và JFR artifacts vì có thể chứa thông tin nhạy cảm.
-- [ ] Đo nhiều lần với **cùng JDK/build, CPU quota và workload** trước khi tuning scheduler.
-- [ ] Ưu tiên quy trình quan sát và backpressure thay vì tăng vô điều kiện parallelism.
+- [ ] Confirm **JDK 24+** and `jdk.management` availability in the runtime.
+- [ ] Distinguish **carrier platform threads**, **mounted VTs**, **queued VTs**, and **parked/unmounted VTs**.
+- [ ] Read `parallelism`, `poolSize`, `mounted`, `queued` from the MXBean or `jcmd`.
+- [ ] Remember `mounted` and `queued` are **estimates**, and `-1` means unavailable.
+- [ ] Do not use legacy `ThreadMXBean` to count virtual threads.
+- [ ] Know `Thread.dump_to_file` gives a broader view than `Thread.print`, but **does not guarantee listing every parked VT**.
+- [ ] Combine JFR `VirtualThreadPinned`/`SubmitFailed`, CPU, GC, and downstream latency.
+- [ ] Do not apply outdated advice to "replace all `synchronized`" on **Java 24+**.
+- [ ] Secure remote JMX, dump files, and JFR artifacts as they may contain sensitive data.
+- [ ] Measure repeatedly under the **same JDK/build, CPU quota, and workload** before tuning the scheduler.
+- [ ] Prioritize observability workflows and backpressure over blindly increasing parallelism.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-1. [Oracle — Consolidated JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html): **JDK-8338890**, MXBean để monitor/manage scheduler; **JDK-8337199**, hai lệnh `jcmd` mới.
-2. [Oracle Java SE 24 — `VirtualThreadSchedulerMXBean`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html): bốn số liệu, `-1`/estimate, `setParallelism`, JMX ObjectName, JDK-specific interface.
-3. [Oracle Java SE 24 — `jcmd`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jcmd.html): `Thread.vthread_scheduler`, `Thread.vthread_pollers`, `Thread.print`, `Thread.dump_to_file` và impact.
-4. [Oracle Java SE 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): mount/unmount, carrier, pinning, JFR virtual-thread events và thread dumps.
-5. [Oracle Java SE 24 — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/24/docs/api/java.management/java/lang/management/ThreadMXBean.html): chỉ quản lý platform threads, không giám sát virtual threads.
-6. [Oracle Java SE 24 — `Thread`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Thread.html): `Thread.ofVirtual`, scheduler implementation properties và các API lập lịch.
-7. [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): virtual threads chính thức từ Java 21 và mô hình thread-per-request.
-8. [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): loại bỏ monitor-related pinning ở Java 24, phân biệt native/foreign pinning.
-9. [Oracle Java SE 27 — `VirtualThreadSchedulerMXBean`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html): xác nhận API và ý nghĩa số liệu vẫn áp dụng khi nâng lên JDK mới.
+1. [Oracle — Consolidated JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html): **JDK-8338890**, MXBean to monitor/manage scheduler; **JDK-8337199**, two new `jcmd` commands.
+2. [Oracle Java SE 24 — `VirtualThreadSchedulerMXBean`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html): four metrics, `-1`/estimates, `setParallelism`, JMX ObjectName, JDK-specific interface.
+3. [Oracle Java SE 24 — `jcmd`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jcmd.html): `Thread.vthread_scheduler`, `Thread.vthread_pollers`, `Thread.print`, `Thread.dump_to_file`, and impact.
+4. [Oracle Java SE 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): mount/unmount, carrier, pinning, JFR virtual-thread events, and thread dumps.
+5. [Oracle Java SE 24 — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/24/docs/api/java.management/java/lang/management/ThreadMXBean.html): manages only platform threads, does not monitor virtual threads.
+6. [Oracle Java SE 24 — `Thread`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Thread.html): `Thread.ofVirtual`, scheduler implementation properties, and scheduling APIs.
+7. [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): virtual threads finalized in Java 21 and the thread-per-request model.
+8. [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): eliminates monitor-related pinning in Java 24, distinguishes native/foreign pinning.
+9. [Oracle Java SE 27 — `VirtualThreadSchedulerMXBean`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html): confirms the API and metric semantics still apply when upgrading to newer JDKs.

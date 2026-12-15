@@ -1,14 +1,14 @@
-# `createOutputFilter()`: xuất log UTF-8 đến OutputStream và quản lý vòng đời luồng đích
+# `createOutputFilter()`: Writing UTF-8 Logs to an OutputStream and Managing Target Stream Lifecycle
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** JAVA_VERSION_JAVA18 — SimpleFileServer được bổ sung từ Java 18 và vẫn có trong JDK hiện đại.  
-> **Mục tiêu:** Tạo output filter, hiểu dữ liệu log được ghi bằng UTF-8 vào OutputStream, chọn mức log hợp lệ và quản lý stream đúng thứ tự với vòng đời HttpServer.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** JAVA_VERSION_JAVA18 — SimpleFileServer was added in Java 18 and remains in modern JDKs.  
+> **Goal:** Create an output filter, understand that log data is written in UTF-8 to an OutputStream, choose a valid log level, and manage the stream in the right order relative to the HttpServer lifecycle.
 
-## 1. createOutputFilter() trả về gì?
+## 1. What does createOutputFilter() return?
 
-`SimpleFileServer.createOutputFilter(OutputStream out, OutputLevel outputLevel)` là static factory method trả về một **Filter hậu xử lý** (*post-processing filter*). Filter ghi thông tin log liên quan đến các HTTP exchange đã được xử lý qua chuỗi handler của context.
+`SimpleFileServer.createOutputFilter(OutputStream out, OutputLevel outputLevel)` is a static factory method that returns a **post-processing Filter**. The filter logs information about HTTP exchanges processed through the context's handler chain.
 
-Chữ ký API:
+API signature:
 
 ~~~java
 public static Filter createOutputFilter(
@@ -16,29 +16,29 @@ public static Filter createOutputFilter(
         SimpleFileServer.OutputLevel outputLevel)
 ~~~
 
-Hai tham số:
+Two parameters:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `out` | Luồng byte nhận dữ liệu log. Có thể là `System.out`, file stream, `ByteArrayOutputStream` hoặc OutputStream do ứng dụng quản lý. |
-| `outputLevel` | Mức chi tiết log: `INFO` hoặc `VERBOSE`. `NONE` không hợp lệ với factory này. |
+| `out` | Byte stream receiving log data. Can be `System.out`, a file stream, `ByteArrayOutputStream`, or an application-managed OutputStream. |
+| `outputLevel` | Log detail level: `INFO` or `VERBOSE`. `NONE` is invalid for this factory. |
 
-Kết quả là một `Filter` có thể gắn vào `HttpContext.getFilters()`. Filter không tự tạo server, không tự tạo context và không tự quyết định địa chỉ/cổng. Ứng dụng phải tạo server, gắn filter vào đúng context và gọi `start()`.
+The result is a `Filter` that can be attached to `HttpContext.getFilters()`. The filter does not create a server, create a context, or determine the address/port. The application must create the server, attach the filter to the right context, and call `start()`.
 
-## 2. Hợp đồng UTF-8: OutputStream nhận byte, không nhận ký tự
+## 2. The UTF-8 contract: OutputStream accepts bytes, not characters
 
-Javadoc quy định log được ghi vào OutputStream được truyền vào bằng **UTF-8**. Đây là điểm quan trọng vì `OutputStream` làm việc với byte; bản thân stream không mang thông tin charset như một Reader/Writer.
+The Javadoc specifies that logs are written to the supplied OutputStream using **UTF-8**. This matters because `OutputStream` works with bytes; the stream itself carries no charset metadata like a Reader/Writer does.
 
-Luồng dữ liệu:
+Data flow:
 
 ~~~text
 HTTP exchange
      |
      v
-Filter hậu xử lý của SimpleFileServer
+SimpleFileServer post-processing Filter
      |
      v
-Mã hóa nội dung log thành UTF-8
+Encode log content as UTF-8
      |
      v
 OutputStream out
@@ -47,18 +47,18 @@ OutputStream out
      |
      +----> file
      |
-     +----> bộ nhớ (ByteArrayOutputStream)
+     +----> memory (ByteArrayOutputStream)
      |
-     +----> đích ghi do ứng dụng tự cung cấp
+     +----> application-supplied destination
 ~~~
 
-Khi đọc lại log, phải giải mã byte bằng UTF-8 để khôi phục văn bản chính xác:
+When reading the log back, decode the bytes as UTF-8 to recover text accurately:
 
 ~~~java
 String text = Files.readString(logPath, StandardCharsets.UTF_8);
 ~~~
 
-Với byte đang nằm trong bộ nhớ:
+For bytes currently in memory:
 
 ~~~java
 String text = new String(
@@ -66,11 +66,11 @@ String text = new String(
         StandardCharsets.UTF_8);
 ~~~
 
-Không dùng charset mặc định của máy để đọc file log nếu muốn kết quả nhất quán giữa Windows, Linux và macOS. Mặc dù JDK hiện đại mặc định charset của nhiều API đã chuyển sang UTF-8, việc chỉ định UTF-8 tại điểm đọc vẫn làm hợp đồng dữ liệu rõ ràng và tránh phụ thuộc môi trường.
+Do not rely on the machine's default charset when reading log files if you want consistent results across Windows, Linux, and macOS. Even though modern JDKs have shifted the default charset of many APIs to UTF-8, specifying UTF-8 at the read site keeps the data contract explicit and avoids environment dependencies.
 
-### Không bọc stream bằng Writer để tự mã hóa lần nữa
+### Do not wrap the stream in a Writer to re-encode manually
 
-Factory nhận OutputStream và tự ghi log theo UTF-8. Không cần bọc OutputStream bằng `OutputStreamWriter` hoặc tự tạo `PrintWriter` để chuyển đổi charset trước khi truyền vào. Hãy truyền stream byte trực tiếp:
+The factory accepts an OutputStream and writes UTF-8 logs itself. There is no need to wrap the OutputStream in `OutputStreamWriter` or create a `PrintWriter` to convert charsets before passing it in. Pass the byte stream directly:
 
 ~~~java
 OutputStream out = Files.newOutputStream(logPath);
@@ -78,33 +78,33 @@ Filter filter = SimpleFileServer.createOutputFilter(
         out, SimpleFileServer.OutputLevel.INFO);
 ~~~
 
-Khi đọc file, chỉ định `StandardCharsets.UTF_8`. Không chuyển byte UTF-8 thành chuỗi bằng charset khác rồi ghi lại, vì thao tác đó có thể làm sai ký tự.
+When reading the file, specify `StandardCharsets.UTF-8`. Do not decode UTF-8 bytes into a string using another charset and write it back, as that can corrupt characters.
 
-Với `System.out`, output filter vẫn ghi byte UTF-8. Nếu terminal hiển thị sai ký tự, hãy kiểm tra encoding mà terminal dùng để giải mã byte; điều đó không có nghĩa filter đã ghi bằng charset mặc định khác.
+With `System.out`, the output filter still writes UTF-8 bytes. If the terminal displays garbled characters, check the encoding the terminal uses to decode bytes; it does not mean the filter wrote in a different default charset.
 
-## 3. Chọn OutputLevel hợp lệ
+## 3. Choosing a valid OutputLevel
 
-Factory `createOutputFilter` nhận:
+The `createOutputFilter` factory accepts:
 
-| Giá trị | Hợp lệ? | Nội dung |
+| Value | Valid? | Content |
 | --- | --- | --- |
-| `OutputLevel.INFO` | Có | Log thông tin cơ bản theo Common Logfile Format. |
-| `OutputLevel.VERBOSE` | Có | Log chi tiết hơn, gồm request/response headers và đường dẫn tuyệt đối của tài nguyên. |
-| `OutputLevel.NONE` | **Không** | Factory ném `IllegalArgumentException`. |
+| `OutputLevel.INFO` | Yes | Basic information logs following Common Logfile Format. |
+| `OutputLevel.VERBOSE` | Yes | More detailed logs, including request/response headers and absolute path of the resource. |
+| `OutputLevel.NONE` | **No** | Factory throws `IllegalArgumentException`. |
 
-Nếu không muốn ghi log, **không gắn output filter** vào context. Đây là khuyến nghị được ghi trong API Note của Javadoc. Không truyền `NONE` rồi mong filter tự bỏ qua mọi exchange.
+If you do not want logging, **do not attach an output filter** to the context. This is the recommendation stated in the Javadoc's API Note. Do not pass `NONE` expecting the filter to skip every exchange.
 
-Các trường hợp ngoại lệ:
+Exception cases:
 
-- `out == null`: ném `NullPointerException`.
-- `outputLevel == null`: ném `NullPointerException`.
-- `outputLevel == OutputLevel.NONE`: ném `IllegalArgumentException`.
+- `out == null`: throws `NullPointerException`.
+- `outputLevel == null`: throws `NullPointerException`.
+- `outputLevel == OutputLevel.NONE`: throws `IllegalArgumentException`.
 
-Mức log càng chi tiết, dữ liệu có thể lộ ra càng nhiều. Đặc biệt, `VERBOSE` có thể ghi các header như `Authorization`, `Cookie`, `Set-Cookie` hoặc header tùy biến chứa token. Chỉ bật khi cần chẩn đoán và dùng dữ liệu thử nghiệm không nhạy cảm.
+The more verbose the log level, the more data can be exposed. In particular, `VERBOSE` can log headers such as `Authorization`, `Cookie`, `Set-Cookie`, or custom headers containing tokens. Enable it only for diagnostics and with non-sensitive test data.
 
-## 4. Gắn output filter vào HttpContext
+## 4. Attaching the output filter to an HttpContext
 
-Output filter được gắn theo **context**, không mặc nhiên áp dụng cho mọi route của một HttpServer:
+An output filter is attached **per context**, and does not automatically apply to every route on an HttpServer:
 
 ~~~java
 HttpServer server = HttpServer.create(address, 0);
@@ -118,85 +118,85 @@ files.getFilters().add(logFilter);
 server.start();
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. Ứng dụng tạo HttpServer.
-2. File handler được gắn vào context `/files/`.
-3. Output filter được thêm vào danh sách filter của context `files`.
-4. Khi request được định tuyến vào context này, filter ghi log sau khi handler xử lý exchange.
+1. The application creates an HttpServer.
+2. The file handler is attached to the `/files/` context.
+3. The output filter is added to the `files` context's filter list.
+4. When a request is routed to this context, the filter logs after the handler finishes the exchange.
 
-Nếu server có thêm context `/health/`, filter trên không tự động ghi log cho context đó. Muốn log health endpoint, phải gắn filter vào context tương ứng hoặc dùng một cơ chế logging chung do ứng dụng quản lý.
+If the server also has a `/health/` context, that filter will not automatically log requests for `/health/`. To log the health endpoint, attach a filter to that context as well or use a shared application-managed logging mechanism.
 
-## 5. Ai sở hữu và đóng OutputStream?
+## 5. Who owns and closes the OutputStream?
 
-Đây là phần quan trọng khi dùng `createOutputFilter` trong một server chạy lâu dài.
+This is an important detail when using `createOutputFilter` in a long-running server.
 
-Javadoc quy định factory ghi log vào OutputStream được truyền vào, nhưng không mô tả rằng quyền sở hữu stream được chuyển cho Filter, cũng không cam kết Filter tự đóng stream khi server dừng. Vì vậy, thiết kế an toàn là **ứng dụng cung cấp stream thì ứng dụng quản lý vòng đời stream**:
+The Javadoc states that the factory writes logs to the passed OutputStream, but does not transfer stream ownership to the Filter, nor does it promise that the Filter closes the stream when the server stops. Therefore, the safe design is that **the application providing the stream manages the stream's lifecycle**:
 
-1. Mở OutputStream trước khi server nhận request.
-2. Tạo filter bằng stream đó và gắn vào context.
-3. Giữ stream mở trong toàn bộ thời gian server có thể xử lý exchange.
-4. Dừng server trước để ngừng nhận request và cho exchange đang xử lý cơ hội hoàn tất theo thời gian chờ đã chọn.
-5. Sau đó mới flush/close stream do ứng dụng sở hữu.
+1. Open the OutputStream before the server accepts requests.
+2. Create the filter with that stream and attach it to the context.
+3. Keep the stream open for the entire time the server might process exchanges.
+4. Stop the server first to stop accepting requests and allow in-flight exchanges to finish within the chosen timeout.
+5. Only then flush/close the application-owned stream.
 
-Không đóng stream khi server vẫn đang chạy. Filter là post-processing filter, nên việc ghi log xảy ra sau khi handler xử lý exchange. Nếu ứng dụng đóng stream quá sớm, request đang hoàn tất có thể cần ghi vào một stream đã đóng.
+Do not close the stream while the server is still running. The filter is a post-processing filter, so logging occurs after the handler processes the exchange. If the application closes the stream too early, a completing request may try to write to an already-closed stream.
 
-### Quy tắc theo loại stream
+### Rules by stream type
 
-| Stream truyền vào | Ai quản lý? | Cách kết thúc |
+| Passed stream | Who manages it? | How to finish |
 | --- | --- | --- |
-| `System.out` | JVM/tiến trình quản lý | Không đóng. Không bọc `System.out` trong try-with-resources để rồi đóng nó. |
-| `Files.newOutputStream(...)` | Ứng dụng | Dừng server, sau đó đóng stream bằng try-with-resources hoặc finally. |
-| `FileOutputStream` do ứng dụng mở | Ứng dụng | Dừng server, flush nếu cần, rồi close. |
-| `ByteArrayOutputStream` dùng để test | Ứng dụng | Đọc `toByteArray()` sau khi exchange đã xử lý; close không giải phóng tài nguyên hệ điều hành nhưng vẫn nên giữ lifecycle rõ ràng. |
-| Stream tùy biến hoặc stream mạng | Ứng dụng/đơn vị tạo stream | Tuân thủ hợp đồng riêng của stream; dừng server trước khi đóng đích ghi. |
+| `System.out` | Managed by JVM/process | Do not close. Do not wrap `System.out` in try-with-resources to close it. |
+| `Files.newOutputStream(...)` | Application | Stop server, then close stream via try-with-resources or finally. |
+| `FileOutputStream` opened by application | Application | Stop server, flush if needed, then close. |
+| `ByteArrayOutputStream` used for testing | Application | Read `toByteArray()` after exchanges complete; close does not release OS resources, though keeping a clear lifecycle is still good practice. |
+| Custom or network stream | Application/stream creator | Follow the stream's own contract; stop server before closing the target stream. |
 
-### Vì sao phải stop server trước close stream?
+### Why stop the server before closing the stream?
 
-Giả sử một request đang xử lý:
+Suppose a request is being processed:
 
 ~~~text
 Client request
      |
      v
-HttpHandler xử lý file
+HttpHandler processes file
      |
      v
-Handler hoàn tất
+Handler completes
      |
      v
-Output filter ghi log vào out
+Output filter writes log to out
 ~~~
 
-Nếu ứng dụng đóng `out` trước khi chuỗi xử lý kết thúc, bước ghi log có thể gặp IOException. Trình tự phù hợp:
+If the application closes `out` before the processing chain finishes, the logging step can hit an IOException. The proper sequence is:
 
 ~~~text
 server.stop(delay)
         |
         v
-Ngừng nhận request mới / chờ exchange trong giới hạn delay
+Stops accepting new requests / waits for exchanges within delay limit
         |
         v
-Đóng OutputStream do ứng dụng sở hữu
+Close application-owned OutputStream
 ~~~
 
-`stop(delay)` có giới hạn thời gian chờ. Nếu delay hết trước khi exchange hoàn tất, không nên giả định mọi request đã hoàn thành thành công. Với ứng dụng cần shutdown có kiểm soát, chọn delay phù hợp và thiết kế xử lý request đang chạy theo yêu cầu của hệ thống.
+`stop(delay)` has a wait timeout. If the delay expires before an exchange completes, do not assume every request finished successfully. For applications needing controlled shutdown, choose an appropriate delay and design in-flight request handling per system requirements.
 
-Javadoc của `createOutputFilter` không cam kết chính sách flush/close của stream. Nếu cần đọc log ngay sau khi server dừng, ứng dụng nên flush hoặc close stream theo quyền sở hữu của mình trước khi đọc lại file.
+The `createOutputFilter` Javadoc does not guarantee stream flush/close policies. If you need to read the log right after the server stops, the application should flush or close the stream under its own ownership before reading the file back.
 
-## 6. Ví dụ hoàn chỉnh: ghi log UTF-8 vào file
+## 6. Complete example: writing UTF-8 logs to a file
 
-Ví dụ sau:
+The following example:
 
-- Tạo thư mục tạm chứa file được phục vụ.
-- Tạo file log riêng nằm ngoài thư mục gốc.
-- Mở OutputStream ở chế độ append.
-- Gắn `createOutputFilter(..., INFO)` vào file context.
-- Chạy request bằng HttpClient.
-- Dừng server trước khi đóng log stream.
-- Đọc log bằng UTF-8.
+- Creates a temporary directory holding served files.
+- Creates a separate log file outside the root directory.
+- Opens an OutputStream in append mode.
+- Attaches `createOutputFilter(..., INFO)` to the file context.
+- Sends a request with HttpClient.
+- Stops the server before closing the log stream.
+- Reads the log using UTF-8.
 
-Lưu thành `OutputFilterFileDemo.java`:
+Save as `OutputFilterFileDemo.java`:
 
 ~~~java
 import com.sun.net.httpserver.Filter;
@@ -227,10 +227,10 @@ public class OutputFilterFileDemo {
         try {
             Files.writeString(
                     root.resolve("hello.txt"),
-                    "Xin chào từ SimpleFileServer",
+                    "Hello from SimpleFileServer",
                     StandardCharsets.UTF_8);
 
-            // Ứng dụng mở và sở hữu stream; log file nằm ngoài root được phục vụ.
+            // Application opens and owns the stream; log file is outside served root.
             try (OutputStream logOut = Files.newOutputStream(
                     logFile,
                     StandardOpenOption.WRITE,
@@ -277,15 +277,15 @@ public class OutputFilterFileDemo {
                     System.out.println("HTTP " + response.statusCode());
                     System.out.println("Body: " + response.body());
                 } finally {
-                    // Phải dừng server trước khi try-with-resources đóng logOut.
+                    // Must stop server before try-with-resources closes logOut.
                     server.stop(1);
                 }
             }
 
-            // Đọc log sau khi stream đã được đóng và flush.
+            // Read log after stream has been closed and flushed.
             String logText = Files.readString(
                     logFile, StandardCharsets.UTF_8);
-            System.out.println("Log UTF-8:");
+            System.out.println("UTF-8 Log:");
             System.out.println(logText);
         } finally {
             try (var paths = Files.walk(root)) {
@@ -299,20 +299,20 @@ public class OutputFilterFileDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~bash
 javac OutputFilterFileDemo.java
 java OutputFilterFileDemo
 ~~~
 
-Ví dụ dùng địa chỉ loopback và cổng `0`, nên không cần giả định cổng cố định. URL được dựng từ địa chỉ thực tế mà server đã bind; nếu JDK chọn IPv6 loopback, host được đặt trong dấu ngoặc vuông theo cú pháp URL.
+The example uses a loopback address and port `0`, so there is no need to assume a fixed port. The URL is constructed from the actual address the server bound to; if the JDK picks IPv6 loopback, the host is enclosed in square brackets per URL syntax.
 
-File log được tạo ngoài `root`, vì vậy file handler không công khai log đó. Sau khi response hoàn tất, server dừng; try-with-resources đóng stream và flush dữ liệu trước khi chương trình đọc log.
+The log file is created outside `root`, so the file handler does not expose that log. After the response completes, the server stops; try-with-resources closes the stream and flushes data before the program reads the log.
 
-## 7. Ví dụ kiểm thử trong bộ nhớ bằng ByteArrayOutputStream
+## 7. In-memory testing example with ByteArrayOutputStream
 
-Trong unit test hoặc ví dụ học tập, không nhất thiết phải tạo file log. `ByteArrayOutputStream` cho phép giữ byte log trong bộ nhớ:
+In unit tests or learning examples, creating a log file on disk is unnecessary. `ByteArrayOutputStream` lets you capture log bytes in memory:
 
 ~~~java
 ByteArrayOutputStream captured = new ByteArrayOutputStream();
@@ -322,24 +322,24 @@ Filter filter = SimpleFileServer.createOutputFilter(
 context.getFilters().add(filter);
 ~~~
 
-Sau khi gửi request và bảo đảm exchange đã được xử lý:
+After sending requests and ensuring the exchanges have finished:
 
 ~~~java
 String logText = new String(
         captured.toByteArray(), StandardCharsets.UTF_8);
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Test không phải tạo và xóa log file.
-- Có thể kiểm tra log chứa request path hoặc status mong đợi.
-- Không phụ thuộc charset mặc định của máy.
+- Tests do not need to create and delete log files.
+- You can verify the log contains the expected request path or status.
+- Does not depend on the machine's default charset.
 
-Không nên assert toàn bộ dòng log với thời gian, địa chỉ client hoặc định dạng phụ thuộc runtime nếu test không có mục tiêu kiểm tra các trường đó. Hãy kiểm tra phần ổn định mà bài test thực sự cần, chẳng hạn request method/path hoặc status code.
+Do not assert the entire log line with timestamps, client addresses, or runtime-dependent formatting unless the test specifically targets those fields. Check only the stable parts the test actually cares about, such as the request method/path or status code.
 
-## 8. System.out và OutputStream file: khác nhau ở quyền sở hữu
+## 8. System.out vs. file OutputStream: ownership differences
 
-### Dùng System.out
+### Using System.out
 
 ~~~java
 Filter filter = SimpleFileServer.createOutputFilter(
@@ -347,9 +347,9 @@ Filter filter = SimpleFileServer.createOutputFilter(
 context.getFilters().add(filter);
 ~~~
 
-`System.out` là stream dùng chung của tiến trình. Ứng dụng không nên đóng nó sau khi server dừng; chỉ dừng server là đủ. Nếu dùng `System.out` cho nhiều thành phần, log có thể xen kẽ với thông báo khác của ứng dụng.
+`System.out` is a shared process-wide stream. The application should not close it after stopping the server; simply stopping the server is enough. If `System.out` is used by multiple components, logs may interleave with other application output.
 
-### Dùng file stream
+### Using a file stream
 
 ~~~java
 try (OutputStream out = Files.newOutputStream(
@@ -358,54 +358,54 @@ try (OutputStream out = Files.newOutputStream(
         StandardOpenOption.APPEND)) {
     Filter filter = SimpleFileServer.createOutputFilter(out, OutputLevel.INFO);
     context.getFilters().add(filter);
-    // Giữ out mở trong suốt thời gian server có thể ghi log.
+    // Keep out open for the entire time the server might write logs.
 }
 ~~~
 
-Đoạn trên chỉ minh họa cách mở stream và tạo filter; trong chương trình chạy thật, phải gọi `server.stop(delay)` **trước khi thoát khỏi try-with-resources**. Nếu thoát khỏi block khi server còn chạy, stream sẽ bị đóng trong lúc filter vẫn có thể được gọi.
+The snippet above only demonstrates opening the stream and creating the filter; in a real running program, you must call `server.stop(delay)` **before exiting the try-with-resources block**. Exiting the block while the server is still running closes the stream while the filter may still be invoked.
 
-Với file log dài hạn, cần tự thiết kế thêm chính sách:
+For long-term log files, design additional policies yourself:
 
-- Đặt log ở thư mục riêng, ngoài root đang phục vụ.
-- Kiểm soát quyền đọc/ghi file log.
-- Xoay vòng file và giới hạn dung lượng nếu cần.
-- Xác định thời gian lưu và cách xóa log.
-- Che dữ liệu nhạy cảm trước khi ghi nếu nghiệp vụ yêu cầu.
+- Place logs in a dedicated directory outside the served root.
+- Control read/write permissions on log files.
+- Rotate files and bound size if needed.
+- Define retention periods and log deletion rules.
+- Mask sensitive data before writing if business requirements dictate.
 
-`createOutputFilter` chỉ nhận một OutputStream; nó không cung cấp tham số cấu hình rotation, retention hoặc redaction.
+`createOutputFilter` accepts only an OutputStream; it provides no parameters for configuring rotation, retention, or redaction.
 
-## 9. Lỗi thường gặp khi quản lý stream
+## 9. Common errors when managing streams
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| `IllegalArgumentException` khi tạo filter | Truyền `OutputLevel.NONE`. | Không gắn filter nếu không cần log. |
-| `NullPointerException` | `out` hoặc `outputLevel` là null. | Truyền stream và mức log hợp lệ. |
-| Log có ký tự lỗi khi đọc file trên máy khác | Đọc bằng charset không phải UTF-8. | Dùng `Files.readString(path, UTF_8)` hoặc `new String(bytes, UTF_8)`. |
-| Không thấy nội dung log ngay khi đọc | Stream còn mở hoặc dữ liệu đang được buffer. | Dừng server rồi flush/close stream trước khi đọc. |
-| IOException khi ghi log | Stream đã đóng, đích ghi gặp lỗi hoặc không còn khả dụng. | Giữ stream mở trong thời gian server chạy; kiểm tra quyền và dung lượng đích ghi. |
-| Server vẫn xử lý request nhưng log không được ghi | Filter không gắn vào context đã xử lý request hoặc filter được thêm quá muộn. | Gắn filter trước `start()` vào đúng context. |
-| Đóng System.out làm các log khác biến mất | Đóng stream dùng chung của tiến trình. | Không đóng System.out. |
-| File log có thể tải qua HTTP | Log nằm trong root directory đang phục vụ. | Đặt log ngoài root và giới hạn quyền file. |
-| Nhiều request ghi vào stream tùy biến gây lỗi | Stream tự viết không hỗ trợ ghi đồng thời an toàn. | Dùng stream phù hợp hoặc đồng bộ thao tác ghi theo hợp đồng stream. |
+| `IllegalArgumentException` when creating filter | Passed `OutputLevel.NONE`. | Omit the filter if no logging is needed. |
+| `NullPointerException` | `out` or `outputLevel` is null. | Pass a valid stream and log level. |
+| Log has garbled characters when read on another machine | Read with a charset other than UTF-8. | Use `Files.readString(path, UTF_8)` or `new String(bytes, UTF_8)`. |
+| Log content not visible immediately on read | Stream is still open or data is buffered. | Stop server, then flush/close stream before reading. |
+| IOException while writing logs | Stream closed, target errored, or destination unavailable. | Keep stream open while server runs; check target permissions and disk space. |
+| Server still serves requests but logs are not written | Filter not attached to the handling context, or added too late. | Attach filter before `start()` to the right context. |
+| Closing System.out causes other logs to vanish | Closed the shared process stream. | Do not close `System.out`. |
+| Log file can be downloaded over HTTP | Log lies inside the served root directory. | Place logs outside root and restrict file permissions. |
+| Concurrent requests writing to a custom stream fail | Custom stream does not support thread-safe concurrent writes. | Use a suitable stream or synchronize writes per the stream's contract. |
 
-## 10. Quy trình lifecycle nên áp dụng
+## 10. Recommended lifecycle workflow
 
-Với stream do ứng dụng sở hữu, giữ thứ tự sau:
+For application-owned streams, keep the following order:
 
 ~~~text
-1. Mở OutputStream
+1. Open OutputStream
        |
        v
-2. Tạo createOutputFilter(out, INFO/VERBOSE)
+2. Create createOutputFilter(out, INFO/VERBOSE)
        |
        v
-3. Gắn Filter vào HttpContext
+3. Attach Filter to HttpContext
        |
        v
 4. server.start()
        |
        v
-5. Xử lý HTTP exchanges và ghi log
+5. Handle HTTP exchanges and write logs
        |
        v
 6. server.stop(delay)
@@ -414,31 +414,31 @@ Với stream do ứng dụng sở hữu, giữ thứ tự sau:
 7. flush/close OutputStream
        |
        v
-8. Đọc, lưu trữ hoặc xoay vòng log
+8. Read, archive, or rotate logs
 ~~~
 
-Nếu stream là `System.out`, bỏ bước close. Nếu stream là file hoặc resource do ứng dụng mở, dùng try-with-resources để đóng tự động sau khi server đã dừng. Nếu nhiều server/context dùng chung một stream, chỉ đóng sau khi **tất cả** server có thể ghi vào stream đó đã dừng.
+If the stream is `System.out`, skip the close step. If the stream is a file or application-opened resource, use try-with-resources to close automatically after the server has stopped. If multiple servers/contexts share one stream, close it only after **all** servers that might write to it have stopped.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. `createOutputFilter(out, level)` trả về kiểu gì và filter chạy ở giai đoạn nào của exchange?
-2. Vì sao log được ghi vào OutputStream theo UTF-8 dù OutputStream chỉ xử lý byte?
-3. Những giá trị OutputLevel nào hợp lệ với factory này? Vì sao NONE không hợp lệ?
-4. Ai nên sở hữu và đóng file OutputStream được truyền vào filter?
-5. Vì sao phải dừng server trước khi đóng stream log?
-6. Khác biệt lifecycle giữa System.out và FileOutputStream do ứng dụng mở là gì?
-7. Khi đọc log file, vì sao cần chỉ định StandardCharsets.UTF_8?
-8. Vì sao không nên đặt file log bên trong rootDirectory của SimpleFileServer?
-9. Nếu nhiều context dùng cùng filter/stream, khi nào mới được đóng stream?
-10. createOutputFilter có tự cung cấp rotation, retention hoặc redaction không?
+1. What type does `createOutputFilter(out, level)` return, and at which stage of the exchange does the filter run?
+2. Why are logs written to OutputStream in UTF-8 even though OutputStream handles only bytes?
+3. Which OutputLevel values are valid for this factory? Why is NONE invalid?
+4. Who should own and close a file OutputStream passed to the filter?
+5. Why must the server be stopped before closing the log stream?
+6. What is the lifecycle difference between `System.out` and an application-opened `FileOutputStream`?
+7. When reading a log file, why should `StandardCharsets.UTF_8` be specified?
+8. Why should the log file not be placed inside SimpleFileServer's `rootDirectory`?
+9. If multiple contexts share the same filter/stream, when is it safe to close the stream?
+10. Does `createOutputFilter` provide rotation, retention, or redaction out of the box?
 
-**Bài thực hành:** chạy `OutputFilterFileDemo`, kiểm tra log được tạo và đọc bằng UTF-8. Thay `INFO` bằng `VERBOSE` trên dữ liệu giả lập để so sánh mức chi tiết. Sau đó thử cố ý đóng log stream trước khi gửi request để hiểu vì sao lifecycle sai có thể làm lỗi bước ghi log; khôi phục thứ tự stop server rồi close stream.
+**Hands-on exercise:** run `OutputFilterFileDemo`, inspect the generated log, and read it as UTF-8. Change `INFO` to `VERBOSE` on mock data to compare detail levels. Then intentionally close the log stream before sending a request to see why the wrong lifecycle breaks logging; restore the order of stopping the server before closing the stream.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — `SimpleFileServer.createOutputFilter`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): hợp đồng OutputStream, UTF-8, post-processing filter, OutputLevel.NONE và ngoại lệ.
-- [Oracle JDK 27 — `Filter`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/Filter.html): cách filter tham gia chuỗi xử lý HTTP exchange.
-- [Oracle JDK 27 — `HttpContext`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): danh sách filter gắn theo context.
-- [Oracle JDK 27 — `HttpServer.stop(int)`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): dừng server và thời gian chờ xử lý exchange.
-- [Oracle JDK 27 — `OutputStream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/OutputStream.html): hợp đồng ghi, flush và close stream byte.
-- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): API được giới thiệu từ Java 18.
+- [Oracle JDK 27 — `SimpleFileServer.createOutputFilter`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): OutputStream contract, UTF-8, post-processing filter, `OutputLevel.NONE`, and exceptions.
+- [Oracle JDK 27 — `Filter`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/Filter.html): how filters participate in the HTTP exchange processing chain.
+- [Oracle JDK 27 — `HttpContext`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): per-context filter list.
+- [Oracle JDK 27 — `HttpServer.stop(int)`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): stopping the server and wait delay for active exchanges.
+- [Oracle JDK 27 — `OutputStream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/OutputStream.html): write, flush, and close contract for byte streams.
+- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): API introduced in Java 18.

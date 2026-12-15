@@ -1,17 +1,17 @@
-# `URLDecoder.decode(String, Charset)` — Giải mã dữ liệu biểu mẫu tường minh từ Java 10
+# `URLDecoder.decode(String, Charset)` — Explicit Form Data Decoding Since Java 10
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and context
 
-Trong ứng dụng web, dữ liệu biểu mẫu HTML hoặc tham số truy vấn được gửi theo quy ước **`application/x-www-form-urlencoded`** thường chứa các ký tự như `+` và các đoạn bắt đầu bằng `%`. Muốn chuyển dữ liệu đã mã hóa thành văn bản có nghĩa, Java cung cấp phương thức:
+In web applications, HTML form data or query parameters sent under the **`application/x-www-form-urlencoded`** convention often contain characters like `+` and sequences starting with `%`. To convert the encoded data back into meaningful text, Java provides the method:
 
 ```java
 String decoded = java.net.URLDecoder.decode(
         encoded, java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Overload **`URLDecoder.decode(String, Charset)` được bổ sung ở Java 10** và vẫn được hỗ trợ trong Java hiện hành. Nó nhận một `String` đã được mã hóa theo quy ước **form URL encoding** và một đối tượng `Charset`, rồi trả về `String` đã giải mã.
+The **`URLDecoder.decode(String, Charset)` overload was added in Java 10** and remains supported in current Java. It takes a `String` encoded according to the **form URL encoding** convention and a `Charset` object, and returns the decoded `String`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.net.URLDecoder;
@@ -22,79 +22,79 @@ String text = URLDecoder.decode(
 System.out.println(text); // ten=Nguyễn An
 ```
 
-Đoạn mã minh họa trên là các lệnh đặt trong phương thức và có import phù hợp; file chạy đầy đủ nằm ở phần 9.
+The illustrative snippet above consists of statements inside a method with appropriate imports; the full runnable file is in section 9.
 
-Có ba điều cần nhớ ngay từ đầu:
+There are three things to remember right from the start:
 
-1. **`+` được giải mã thành dấu cách** trong `application/x-www-form-urlencoded`. Muốn biểu diễn dấu cộng thật, nguồn thường phải dùng `%2B`.
-2. **`%HH` biểu diễn một byte**, với `HH` là hai chữ số hex. Dãy nhiều byte liền nhau được giải mã theo `Charset` đã truyền, chẳng hạn UTF-8 cho chữ tiếng Việt.
-3. **`URLDecoder` là decoder cho dữ liệu biểu mẫu, không phải decoder tổng quát cho toàn bộ URI**. Không áp dụng bừa lên path hoặc URL hoàn chỉnh, không giải mã trước khi tách các cặp tên–giá trị và không tự động giải mã lần hai.
+1. **`+` is decoded as a space** in `application/x-www-form-urlencoded`. To represent a literal plus sign, the source must usually use `%2B`.
+2. **`%HH` represents one byte**, where `HH` is two hex digits. Consecutive multi-byte sequences are decoded using the passed `Charset`, such as UTF-8 for Vietnamese characters.
+3. **`URLDecoder` is a decoder for form data, not a general-purpose decoder for an entire URI**. Do not apply it indiscriminately to paths or complete URLs, do not decode before splitting name–value pairs, and do not automatically decode a second time.
 
-## 2. Chữ ký API, phiên bản và hợp đồng chính xác
+## 2. API signature, version, and exact contract
 
-Chữ ký chuẩn:
+Standard signature:
 
 ```java
 public static String decode(String s, Charset charset)
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `String s` | Chuỗi đã được mã hóa theo `application/x-www-form-urlencoded`. |
-| `Charset charset` | Charset dùng để chuyển các **byte được biểu diễn bằng `%HH`** thành ký tự. |
-| Kiểu trả về `String` | Văn bản sau khi giải mã các escape và chuyển `+` thành dấu cách. |
-| `NullPointerException` | Xảy ra nếu `s` hoặc `charset` là `null`. |
-| `IllegalArgumentException` | Có thể xảy ra nếu gặp escape không hợp lệ; cách xử lý chuỗi lỗi có phần phụ thuộc triển khai. |
+| `String s` | A string encoded according to `application/x-www-form-urlencoded`. |
+| `Charset charset` | The charset used to convert **bytes represented by `%HH`** into characters. |
+| Return type `String` | Text after decoding escapes and converting `+` to spaces. |
+| `NullPointerException` | Thrown if `s` or `charset` is `null`. |
+| `IllegalArgumentException` | May occur if an invalid escape is encountered; handling of malformed strings is partly implementation-dependent. |
 
-Java 10 có ba overload nổi bật:
+Java 10 has three notable overloads:
 
 ```java
-// Không nên dùng cho giao thức trao đổi dữ liệu:
+// Should not be used for data exchange protocols:
 URLDecoder.decode(String s)
 
-// Có từ Java 1.4, nhận tên charset:
+// Available since Java 1.4, accepts charset name:
 URLDecoder.decode(String s, String enc)
 
-// Có từ Java 10, nhận trực tiếp đối tượng Charset:
+// Available since Java 10, directly accepts a Charset object:
 URLDecoder.decode(String s, Charset charset)
 ```
 
-Các dòng trên biểu diễn **chữ ký và cách lựa chọn overload**, không phải những câu lệnh Java có thể biên dịch nguyên xi vì thiếu đối số thực.
+The lines above represent **signatures and overload selection**, not Java statements that can be compiled verbatim because actual arguments are missing.
 
-### Vì sao ưu tiên overload `Charset`?
+### Why prefer the `Charset` overload?
 
 ```java
 String value = URLDecoder.decode(
         "caf%C3%A9", StandardCharsets.UTF_8);
 ```
 
-- `StandardCharsets.UTF_8` là một đối tượng `Charset` được khai báo chuẩn, không cần tra cứu chuỗi tên `"UTF-8"`.
-- Overload `decode(String, Charset)` **không khai báo checked exception `UnsupportedEncodingException`**. Vì vậy mã nguồn dễ dùng và không cần `throws`/`catch` chỉ để xử lý tra cứu một charset đã biết.
-- Charset do caller lựa chọn tường minh, nên hành vi xử lý các escape byte không phụ thuộc **default charset**.
-- Khi tham số đã là `Charset` từ cấu hình hợp lệ, có thể truyền trực tiếp; khi chỉ có tên charset, cần chuyển đổi/kiểm tra tên trước bằng API `Charset.forName` nếu phù hợp.
+- `StandardCharsets.UTF_8` is a standard predefined `Charset` object, requiring no lookup of the name string `"UTF-8"`.
+- The `decode(String, Charset)` overload **does not declare the checked exception `UnsupportedEncodingException`**. Thus the code is easier to use and avoids `throws`/`catch` just to handle looking up a known charset.
+- The charset is explicitly chosen by the caller, so the handling of escaped bytes does not depend on the **default charset**.
+- When the parameter is already a `Charset` from valid configuration, it can be passed directly; when only a charset name is available, convert/validate the name beforehand using `Charset.forName` if appropriate.
 
-So sánh:
+Compare:
 
 ```java
 String one = URLDecoder.decode(
         "caf%C3%A9", StandardCharsets.UTF_8);
 
-// Overload nhận String tên charset vẫn có thể dùng,
-// nhưng có checked UnsupportedEncodingException:
+// The overload accepting a String charset name can still be used,
+// but has checked UnsupportedEncodingException:
 String two = URLDecoder.decode("caf%C3%A9", "UTF-8");
 ```
 
-Không nên nhầm `UnsupportedEncodingException` với `IllegalArgumentException` do escape bị hỏng: chúng liên quan **hai loại lỗi khác nhau**. Với overload `Charset`, đối tượng charset đã được cung cấp, nhưng chuỗi form vẫn có thể không hợp lệ.
+Do not confuse `UnsupportedEncodingException` with `IllegalArgumentException` caused by malformed escapes: they relate to **two different kinds of errors**. With the `Charset` overload, the charset object is already provided, yet the form string can still be invalid.
 
-## 3. Cơ chế giải mã theo từng nhóm ký tự
+## 3. Decoding mechanism by character group
 
-`URLDecoder` làm ngược lại `URLEncoder` trong khuôn khổ `application/x-www-form-urlencoded`.
+`URLDecoder` does the reverse of `URLEncoder` within the scope of `application/x-www-form-urlencoded`.
 
-### 3.1. Các ký tự thông thường được giữ nguyên
+### 3.1. Ordinary characters are preserved
 
-Những ký tự alphanumeric `a-z`, `A-Z`, `0-9` cùng `.`, `-`, `*`, `_` không cần biểu diễn bằng escape trong quy tắc form encoding thông thường:
+Alphanumeric characters `a-z`, `A-Z`, `0-9` along with `.`, `-`, `*`, `_` do not need to be escaped in standard form encoding rules:
 
 ```java
 System.out.println(URLDecoder.decode(
@@ -102,9 +102,9 @@ System.out.println(URLDecoder.decode(
 // Java_10.File-1
 ```
 
-Không nên từ ví dụ đó suy ra mọi ký tự đặc biệt có thể đặt trực tiếp vào mọi vị trí của URL. **Quy tắc URL/URI và quy tắc biểu mẫu là hai ngữ cảnh khác nhau**.
+Do not infer from that example that any special character can be placed directly in any position of a URL. **URL/URI rules and form rules are two different contexts**.
 
-### 3.2. Dấu cộng `+` có nghĩa là khoảng trắng
+### 3.2. Plus sign `+` means space
 
 ```java
 System.out.println(URLDecoder.decode(
@@ -112,7 +112,7 @@ System.out.println(URLDecoder.decode(
 // Java 10
 ```
 
-Với một giá trị text thực sự chứa dấu cộng `a+b`, dữ liệu form cần mã hóa dấu cộng bằng `%2B`:
+For a text value that actually contains a plus sign `a+b`, form data needs to encode the plus sign as `%2B`:
 
 ```java
 System.out.println(URLDecoder.decode(
@@ -120,9 +120,9 @@ System.out.println(URLDecoder.decode(
 // a+b
 ```
 
-Bảng quan trọng:
+Important table:
 
-| Chuỗi form đầu vào | Kết quả giải mã |
+| Input form string | Decoded result |
 | --- | --- |
 | `a+b` | `a b` |
 | `a%20b` | `a b` |
@@ -132,30 +132,30 @@ Bảng quan trọng:
 | `x%3Dy` | `x=y` |
 | `a%26b` | `a&b` |
 
-**Không được đánh đồng `+` và `%2B`**. Dấu cộng chưa escape mang ý nghĩa *space* trong form encoding; `%2B` là một byte `2B` đại diện dấu cộng thực sự.
+**Do not equate `+` and `%2B`**. An unescaped plus sign means *space* in form encoding; `%2B` is a byte `2B` representing a literal plus sign.
 
-### 3.3. Escape `%HH` là byte, không phải mã Unicode trực tiếp
+### 3.3. `%HH` escapes are bytes, not direct Unicode codes
 
-Mỗi `%HH` đại diện một byte (8 bit) có giá trị hex `HH`. Ví dụ:
+Each `%HH` represents one byte (8 bits) with hex value `HH`. Example:
 
 ```text
 caf%C3%A9
    ^^  ^^
-   C3  A9 — hai byte UTF-8 mã hóa chữ é
+   C3  A9 — two UTF-8 bytes encoding the letter é
 ```
 
-`URLDecoder.decode("caf%C3%A9", StandardCharsets.UTF_8)` cho `"café"`.
+`URLDecoder.decode("caf%C3%A9", StandardCharsets.UTF_8)` yields `"café"`.
 
-Đặc biệt:
+Specifically:
 
-- Các escape liên tiếp như `%C3%A9` được hiểu như **một chuỗi byte**, sau đó giải mã cùng charset.
-- Không được diễn giải từng escape thành **một ký tự Java riêng lẻ** khi nó thuộc ký tự UTF-8 nhiều byte.
-- Dùng UTF-8 với dữ liệu thực sự mã hóa theo UTF-8. Nếu byte nguồn được mã hóa theo Latin-1 thì phải giải mã theo charset thực tế.
-- Hex có thể viết thường hoặc hoa; ví dụ `%2b` và `%2B` đều là escape hợp lệ cho byte `2B`.
+- Consecutive escapes like `%C3%A9` are interpreted as **a byte sequence**, then decoded together with the charset.
+- Do not interpret each escape as **a separate Java character** when it belongs to a multi-byte UTF-8 character.
+- Use UTF-8 for data actually encoded in UTF-8. If the source bytes were encoded in Latin-1, they must be decoded with the actual charset.
+- Hex digits can be lowercase or uppercase; for example, `%2b` and `%2B` are both valid escapes for byte `2B`.
 
-### 3.4. UTF-8 cho chữ tiếng Việt
+### 3.4. UTF-8 for Vietnamese text
 
-Ví dụ:
+Example:
 
 ```java
 String name = URLDecoder.decode(
@@ -164,27 +164,27 @@ String name = URLDecoder.decode(
 System.out.println(name); // Nguyễn An
 ```
 
-Dãy `%E1%BB%85` tương ứng với ba byte UTF-8 mã hóa `ễ`; dấu `+` làm khoảng trắng. Tương tự, dữ liệu form cho `café` thường được tạo bởi UTF-8 thành `caf%C3%A9`.
+The sequence `%E1%BB%85` corresponds to the three UTF-8 bytes encoding `ễ`; the `+` acts as a space. Similarly, form data for `café` is typically produced in UTF-8 as `caf%C3%A9`.
 
-## 4. Phân biệt form decoding với URI/URL decoding tổng quát
+## 4. Distinguishing form decoding from general URI/URL decoding
 
-Tên lớp **`URLDecoder` rất dễ gây hiểu nhầm**. Javadoc mô tả nó là utility cho **HTML form decoding**, chứ không phải một hàm chuẩn để giải mã mọi component của URL.
+The class name **`URLDecoder` is very misleading**. The Javadoc describes it as a utility for **HTML form decoding**, not a standard function to decode every component of a URL.
 
-### 4.1. Không dùng cho toàn bộ URL
+### 4.1. Do not use for the entire URL
 
-**Cách làm sai:**
+**Wrong approach:**
 
 ```java
 String url = "https://example.test/search?q=a%2Bb";
-// Không nên:
+// Do not do this:
 String decodedUrl = URLDecoder.decode(url, StandardCharsets.UTF_8);
 ```
 
-Lời gọi trên coi toàn bộ URL như dữ liệu biểu mẫu. Nếu URL có dấu `+` hợp lệ với ý nghĩa riêng ở path hoặc query không theo form convention, kết quả có thể bị đổi thành dấu cách, làm thay đổi nội dung URI.
+The call above treats the entire URL as form data. If the URL has a valid `+` sign with its own meaning in a path or query that does not follow form conventions, it can be converted into a space, altering the URI's content.
 
-**Cách tiếp cận đúng:** dùng `java.net.URI` để xác định từng thành phần, sau đó chỉ dùng `URLDecoder` cho **giá trị nào thực sự theo quy ước form encoding**.
+**Right approach:** use `java.net.URI` to identify each component, and then use `URLDecoder` only for **values that actually follow the form encoding convention**.
 
-### 4.2. `URI.getRawQuery()` và `URI.getQuery()` khác nhau
+### 4.2. `URI.getRawQuery()` and `URI.getQuery()` are different
 
 ```java
 URI uri = URI.create(
@@ -194,68 +194,68 @@ System.out.println(uri.getRawQuery()); // q=a%2Bb
 System.out.println(uri.getQuery());    // q=a+b
 ```
 
-Hai lời gọi này làm việc với **query component**:
+These two calls work with the **query component**:
 
-- `getRawQuery()` giữ nguyên các escape `%HH`; đây thường là đầu vào thích hợp nếu ứng dụng cần tự tách và giải mã các **form parameters**.
-- `getQuery()` đã giải mã các escaped octets theo quy tắc `URI`. Nó **không biến `+` thành dấu cách theo form encoding**; trong ví dụ, kết quả có dấu cộng thật.
-- **Không đưa tùy tiện `uri.getQuery()` vào `URLDecoder.decode(...)`**. Làm vậy có thể giải mã **lần thứ hai**, và dấu cộng đã được khôi phục từ `%2B` sẽ bị chuyển thành dấu cách.
+- `getRawQuery()` preserves `%HH` escapes; this is usually the appropriate input if the application needs to split and decode **form parameters** itself.
+- `getQuery()` has already decoded escaped octets according to `URI` rules. It **does not turn `+` into a space per form encoding**; in the example, the result has a literal plus sign.
+- **Do not arbitrarily pass `uri.getQuery()` into `URLDecoder.decode(...)`**. Doing so can decode a **second time**, and a plus sign already restored from `%2B` will be converted into a space.
 
-Nếu query không dùng quy tắc form encoding mà là một component URI với quy ước riêng, không mặc định áp dụng `+` → space.
+If the query does not use form encoding rules and is instead a URI component with its own convention, do not default to applying `+` → space.
 
-### 4.3. Không dùng trên path segment
+### 4.3. Do not use on path segments
 
-Đối với path, dấu `+` có thể là một ký tự literal hợp lệ, không mang ý nghĩa dấu cách. Nếu:
+For a path, `+` can be a valid literal character rather than meaning a space. If:
 
 ```text
 /files/a+b
 ```
 
-được đưa vào `URLDecoder.decode(...)` thì `a+b` sẽ thành `a b`, thay đổi tên đường dẫn. Với path đã percent-encoded, hãy dùng **API xử lý URI path thích hợp**, xác định rõ khi nào cần giữ dạng raw và khi nào giải mã.
+is passed into `URLDecoder.decode(...)`, then `a+b` becomes `a b`, changing the path name. For a percent-encoded path, use **an appropriate URI path handling API**, clearly distinguishing when to keep raw form and when to decode.
 
-Tương tự, `%2F` có thể trở thành `/` khi decode; nếu ta giải mã **trước khi chia các path segment**, dấu slash mới tạo có thể thay đổi cấu trúc. Đây là lý do không dùng form decoder để thay thế một URI parser.
+Similarly, `%2F` can become `/` when decoded; if you decode **before splitting path segments**, the newly created slash can alter the structure. This is why you do not use a form decoder as a substitute for a URI parser.
 
-## 5. Khi có `&` và `=`: tách cặp trước, giải mã sau
+## 5. When `&` and `=` are present: split pairs first, decode later
 
-Một query biểu mẫu thường có cấu trúc:
+A form query typically has the structure:
 
 ```text
 name=value&name2=value2
 ```
 
-Các dấu `&` và `=` **chưa escape** đóng vai trò dấu phân cách khi quy ước ứng dụng áp dụng. Ngược lại, `%26` và `%3D` là ký tự dữ liệu được escape.
+**Unescaped** `&` and `=` signs act as separators when the application convention applies. Conversely, `%26` and `%3D` are escaped data characters.
 
-Ví dụ:
+Example:
 
 ```text
 q=caf%C3%A9+%26+th%C3%A9&tag=a%2Bb&tag=c%20d
 ```
 
-Sau khi parse đúng, ta muốn:
+After proper parsing, we want:
 
 ```text
 q   = ["café & thé"]
 tag = ["a+b", "c d"]
 ```
 
-**Cách sai:**
+**Wrong approach:**
 
 ```java
 String allDecoded = URLDecoder.decode(rawForm, StandardCharsets.UTF_8);
-// Sau decode, %26 thành '&' nên có thêm một '&' vốn là dữ liệu.
-// Nếu tiếp tục split theo '&', ta sẽ chia nhầm giá trị q.
+// After decoding, %26 becomes '&' so there is an extra '&' that was data.
+// If we proceed to split on '&', we will split the value of q by mistake.
 ```
 
-**Quy trình đúng với trường hợp form thông dụng:**
+**Correct process for the common form case:**
 
-1. Xác định input là phần **raw form/query** chứ không phải URL đã giải mã.
-2. Chia thành các cặp theo **dấu `&` còn ở dạng raw**.
-3. Với mỗi cặp, tách tại **dấu `=` đầu tiên** để phân biệt tên và giá trị; các dấu `=` tiếp theo là dữ liệu của giá trị nếu ứng dụng chấp nhận.
-4. **Giải mã tên và giá trị riêng biệt** bằng `URLDecoder.decode(..., StandardCharsets.UTF_8)`.
-5. Giữ cấu trúc dữ liệu phù hợp, ví dụ `Map<String, List<String>>` nếu một tên có nhiều giá trị.
+1. Ensure the input is the **raw form/query** part, not an already decoded URL.
+2. Split into pairs on **raw `&` signs**.
+3. For each pair, split at the **first `=` sign** to separate name and value; subsequent `=` signs belong to the value's data if accepted by the application.
+4. **Decode name and value separately** using `URLDecoder.decode(..., StandardCharsets.UTF_8)`.
+5. Keep an appropriate data structure, such as `Map<String, List<String>>` if a name can have multiple values.
 
-Đừng dùng `Map<String,String>` với `put` đơn giản nếu phải giữ **nhiều giá trị của cùng khóa**: cặp xuất hiện sau sẽ ghi đè cặp trước. Trong ví dụ trên, `tag` xuất hiện hai lần nên cần lưu cả `"a+b"` lẫn `"c d"`.
+Do not use `Map<String,String>` with simple `put` if you must retain **multiple values for the same key**: a later pair will overwrite an earlier one. In the example above, `tag` appears twice so both `"a+b"` and `"c d"` must be stored.
 
-### Đoạn parser minh họa
+### Illustrative parser snippet
 
 ```java
 static Map<String, List<String>> parseForm(String rawForm) {
@@ -287,22 +287,22 @@ static Map<String, List<String>> parseForm(String rawForm) {
 }
 ```
 
-Đây là **phương thức đặt trong một lớp** có import `java.net.URLDecoder`, `java.nio.charset.StandardCharsets` và các lớp `java.util` cần thiết. Chương trình đầy đủ có thể chạy ở phần 9.
+This is a **method placed inside a class** with imports for `java.net.URLDecoder`, `java.nio.charset.StandardCharsets`, and the required `java.util` classes. The complete runnable program is in section 9.
 
-**Giới hạn có chủ đích:** đây là parser giáo dục, không phải framework web hoàn chỉnh. Nó giữ cả tên rỗng và cặp rỗng theo quy tắc của đoạn code; chính sách xử lý `;`, byte stream request, Content-Type, kích thước tối đa, số tham số tối đa, tên lặp, lỗi escape và những trường hợp đặc thù phải được xác định rõ theo protocol/framework thực tế. Với ứng dụng web production, ưu tiên parser tin cậy sẵn có của framework khi phù hợp.
+**Intentional limitations:** this is an educational parser, not a complete web framework. It preserves empty names and empty pairs according to the code's rules; policies for handling `;`, request byte streams, Content-Type, maximum size, maximum parameter count, repeated names, escape errors, and special cases must be explicitly defined according to the actual protocol/framework. For production web applications, prefer the framework's proven built-in parser when appropriate.
 
-## 6. Dùng `URLEncoder.encode(String, Charset)` để tạo dữ liệu tương ứng
+## 6. Using `URLEncoder.encode(String, Charset)` to produce matching data
 
-`URLDecoder` thực hiện giải mã. Khi cần **tạo** dữ liệu `application/x-www-form-urlencoded`, API đối xứng là:
+`URLDecoder` performs decoding. When you need to **create** `application/x-www-form-urlencoded` data, the symmetric API is:
 
 ```java
 String encoded = java.net.URLEncoder.encode(
         value, StandardCharsets.UTF_8);
 ```
 
-Overload nhận `Charset` của `URLEncoder.encode` cũng được bổ sung từ **Java 10**.
+The `Charset`-accepting overload of `URLEncoder.encode` was also added in **Java 10**.
 
-Ví dụ:
+Example:
 
 ```java
 String value = "A+B & café";
@@ -319,19 +319,19 @@ String restored = URLDecoder.decode(
 System.out.println(value.equals(restored)); // true
 ```
 
-Phân tích:
+Analysis:
 
-| Ký tự trong giá trị gốc | Sau `URLEncoder.encode` với UTF-8 | Khi `URLDecoder.decode` |
+| Character in original value | After `URLEncoder.encode` with UTF-8 | Upon `URLDecoder.decode` |
 | --- | --- | --- |
-| Khoảng trắng | `+` | Khoảng trắng |
-| Dấu cộng literal `+` | `%2B` | Dấu cộng |
-| Dấu `&` | `%26` | Dấu `&` |
-| Chữ `é` | `%C3%A9` | `é` |
-| Chữ `A` | `A` | `A` |
+| Space | `+` | Space |
+| Literal plus `+` | `%2B` | Plus sign |
+| Ampersand `&` | `%26` | Ampersand `&` |
+| Letter `é` | `%C3%A9` | `é` |
+| Letter `A` | `A` | `A` |
 
-### Mã hóa riêng từng key và value
+### Encode each key and value separately
 
-Nếu cần tự dựng query form:
+If you need to build a form query manually:
 
 ```java
 String rawKey = "search term";
@@ -344,22 +344,22 @@ String query = URLEncoder.encode(
                 rawValue, StandardCharsets.UTF_8);
 ```
 
-Điều này bảo đảm dấu `&` và `=` **bên trong value** được escape theo quy tắc biểu mẫu trước khi ghép dấu phân cách. **Không dùng `URLEncoder.encode` để encode cả URL hoàn chỉnh**: nó sẽ encode luôn các ký tự cấu trúc như `:`, `/`, `?`, `&` theo ngữ cảnh của chuỗi đầu vào, khiến URL không giữ đúng cấu trúc ban đầu.
+This ensures `&` and `=` **inside the value** are escaped per form rules before concatenating the separator. **Do not use `URLEncoder.encode` to encode an entire complete URL**: it will also encode structural characters such as `:`, `/`, `?`, `&` depending on the input string context, causing the URL to lose its original structure.
 
-Khi hệ thống có API tạo URI hoặc cấu trúc request/form riêng, hãy ưu tiên API đó để tránh lỗi nối chuỗi.
+When the system has its own API for constructing URIs or request/form structures, prefer that API to avoid string concatenation errors.
 
-## 7. Các tình huống charset: UTF-8, Latin-1 và dữ liệu lỗi
+## 7. Charset scenarios: UTF-8, Latin-1, and malformed data
 
-### 7.1. Charset phải khớp với nguồn
+### 7.1. The charset must match the source
 
-Dữ liệu `"café"` có thể được encode khác nhau:
+The data `"café"` can be encoded differently:
 
 ```text
 UTF-8:       caf%C3%A9
 ISO-8859-1:  caf%E9
 ```
 
-Giải mã đúng:
+Decoding correctly:
 
 ```java
 String fromUtf8 = URLDecoder.decode(
@@ -371,11 +371,11 @@ String fromLatin1 = URLDecoder.decode(
 System.out.println(fromUtf8.equals(fromLatin1)); // true
 ```
 
-Chọn charset không đúng có thể khiến văn bản sai hoặc xuất hiện ký tự thay thế. **Chỉ định UTF-8 không thể tự sửa byte thực tế được tạo theo charset khác.**
+Choosing the wrong charset can corrupt text or introduce replacement characters. **Specifying UTF-8 cannot automatically fix bytes that were actually generated in another charset.**
 
-### 7.2. Byte không hợp lệ và ký tự thay thế
+### 7.2. Invalid bytes and replacement characters
 
-Javadoc hiện hành nêu rằng khi các byte biểu diễn bằng `%HH` bị lỗi đối với charset đã chọn, decoder sử dụng **replacement value của Charset**. Ví dụ `%E9` là một byte Latin-1 hợp lệ cho `é`, nhưng đứng riêng lẻ không tạo thành một chuỗi UTF-8 hợp lệ.
+Current Javadoc states that when bytes represented by `%HH` are invalid for the selected charset, the decoder uses the **Charset's replacement value**. For example, `%E9` is a valid Latin-1 byte for `é`, but on its own it does not form a valid UTF-8 sequence.
 
 ```java
 String mistaken = URLDecoder.decode(
@@ -385,15 +385,15 @@ boolean replacementSeen = mistaken.contains(
         String.valueOf((char) 0xFFFD));
 ```
 
-Trong ví dụ được kiểm thử với JDK, `replacementSeen` là `true` vì chuỗi chứa ký tự Unicode replacement `U+FFFD`.
+In the example tested with the JDK, `replacementSeen` is `true` because the string contains the Unicode replacement character `U+FFFD`.
 
-**Quan trọng:** điều này khác với chuỗi form có escape syntax bị lỗi như `%GG` hoặc `%2`. Một bên là **escape hợp lệ về cú pháp nhưng byte không giải mã thành ký tự hợp lệ theo charset**, bên kia là **escape không hợp lệ về cú pháp**. Chính sách xử lý hai trường hợp không giống nhau.
+**Important:** this is different from a form string with malformed escape syntax such as `%GG` or `%2`. One is **syntactically valid escapes whose bytes do not decode into valid characters under the charset**, while the other is **syntactically invalid escapes**. The handling policies for these two cases are not the same.
 
-Nếu hệ thống không được phép chấp nhận byte được thay thế lặng lẽ (ví dụ dữ liệu ký số hoặc identifier bắt buộc nguyên vẹn), đừng coi `URLDecoder.decode` là một bộ kiểm tra tính hợp lệ UTF-8 nghiêm ngặt. Cần áp dụng quy trình phân tích byte/decoder nghiêm ngặt ở ranh giới tin cậy hoặc dùng thư viện/framework có chính sách validation được xác định.
+If the system must not accept silently replaced bytes (for example, digitally signed data or identifiers required to remain intact), do not treat `URLDecoder.decode` as a strict UTF-8 validator. Apply strict byte/decoder validation at the trust boundary or use a library/framework with an explicit validation policy.
 
-### 7.3. Dữ liệu lỗi `%` có thể dẫn tới `IllegalArgumentException`
+### 7.3. Malformed `%` data may lead to `IllegalArgumentException`
 
-Ví dụ escape không hoàn chỉnh hoặc không phải hex:
+Examples of incomplete or non-hex escapes:
 
 ```text
 %
@@ -401,7 +401,7 @@ Ví dụ escape không hoàn chỉnh hoặc không phải hex:
 %GG
 ```
 
-Javadoc của `URLDecoder` cho biết **một triển khai có thể** xử lý các chuỗi bất hợp lệ bằng cách giữ nguyên hoặc ném `IllegalArgumentException`. Trên JDK/OpenJDK được kiểm thử ở bài này, cả ba chuỗi trên **đều ném `IllegalArgumentException`**.
+The `URLDecoder` Javadoc indicates that **an implementation may** handle illegal strings by leaving them unchanged or throwing `IllegalArgumentException`. On the JDK/OpenJDK tested in this lesson, all three strings above **throw `IllegalArgumentException`**.
 
 ```java
 try {
@@ -411,27 +411,27 @@ try {
 }
 ```
 
-**Không nên tự diễn giải `%GG` thành một ký tự bình thường**, cũng không nên xây dựng contract phụ thuộc câu thông báo exception cố định. Với đầu vào từ bên ngoài, parser phải có chính sách rõ ràng: từ chối, ghi log an toàn và trả lỗi phù hợp; nếu cần tính tương thích nghiêm ngặt giữa triển khai, xác thực cú pháp escape theo định dạng trước khi decode.
+**Do not interpret `%GG` as an ordinary character**, and do not build contracts relying on a fixed exception message string. For external input, the parser must have a clear policy: reject, log safely, and return an appropriate error; if strict compatibility across implementations is needed, validate escape syntax format before decoding.
 
-### 7.4. `null` không có nghĩa “chuỗi rỗng”
+### 7.4. `null` does not mean "empty string"
 
 ```java
 String empty = URLDecoder.decode("", StandardCharsets.UTF_8);
 // empty.equals("") == true
 ```
 
-Nhưng:
+But:
 
 ```java
 // URLDecoder.decode(null, StandardCharsets.UTF_8); // NullPointerException
 // URLDecoder.decode("x", (Charset) null);           // NullPointerException
 ```
 
-Một `String` rỗng là đối số hợp lệ; **reference `null` là không hợp lệ**. Nếu dữ liệu có thể vắng mặt, hãy xử lý tình trạng thiếu input **trước khi gọi** decoder, thay vì mặc định nó sẽ trả chuỗi rỗng.
+An empty `String` is a valid argument; a **`null` reference is invalid**. If data may be absent, handle the missing input **before calling** the decoder, instead of assuming it returns an empty string.
 
-## 8. Những lỗi bảo mật và logic liên quan trực tiếp đến decode
+## 8. Security and logic bugs directly related to decoding
 
-### 8.1. Không decode hai lần
+### 8.1. Do not decode twice
 
 ```java
 String once = URLDecoder.decode(
@@ -443,36 +443,36 @@ String twice = URLDecoder.decode(
 // twice = "a+b"
 ```
 
-Dấu `%25` được decode thành `%` ở lần đầu; chuỗi mới `%2B` trở thành một escape hợp lệ ở lần thứ hai. Vì vậy kết quả **thay đổi** khi decode hai lần.
+The `%25` is decoded to `%` on the first pass; the new sequence `%2B` becomes a valid escape on the second pass. Therefore the result **changes** when decoded twice.
 
-Một request có thể đi qua nhiều tầng framework, proxy hoặc code ứng dụng. Nếu một tầng đã decode và tầng sau decode lại, dữ liệu có thể vượt qua bước kiểm tra hoặc bị hiểu thành dấu phân cách không mong muốn. **Xác định chính xác tầng nào chịu trách nhiệm decode một lần, rồi validate dữ liệu đã chuẩn hóa**.
+A request can pass through multiple framework layers, proxies, or application code. If one layer has already decoded and a later layer decodes again, data can bypass validation checks or be interpreted as unintended separators. **Define exactly which layer is responsible for decoding once, then validate the normalized data**.
 
-### 8.2. Không validate chuỗi chưa giải mã rồi giả định vẫn đúng sau decode
+### 8.2. Do not validate an unencoded/undecoded string and assume it still holds after decoding
 
-Ví dụ nếu một kiểm tra chỉ cấm ký tự `/` trong tên file nhưng không xét dữ liệu `%2F`, sau decode có thể xuất hiện slash. Đây là một minh họa về lỗi **kiểm tra sai thời điểm**, không phải bằng chứng rằng mọi `URLDecoder` phù hợp cho path.
+For instance, if a check only forbids the `/` character in a filename without checking `%2F`, a slash can appear after decoding. This illustrates a **wrong-timing validation** error, not evidence that `URLDecoder` is suitable for paths.
 
-Chính sách an toàn:
+Safe policy:
 
-- Xác định rõ ngữ cảnh đang xử lý **form value, query component hay path**.
-- Thực hiện decode/normalization theo đúng quy tắc đó **một lần**.
-- Validate **giá trị cuối cùng được sử dụng**, không chỉ chuỗi raw đầu vào.
-- Không ghép kết quả decode trực tiếp vào SQL, HTML, shell command hoặc đường dẫn file rồi cho rằng percent decoding đã bảo đảm an toàn. Cần sử dụng các API tham số hóa/escaping và quy tắc kiểm soát truy cập tương ứng.
+- Clearly identify whether the context is handling **form value, query component, or path**.
+- Perform decoding/normalization according to that exact rule **once**.
+- Validate **the final value that is used**, not merely the raw input string.
+- Do not concatenate decoded results directly into SQL, HTML, shell commands, or file paths assuming percent decoding ensures safety. Use appropriate parameterized/escaping APIs and access control rules.
 
-### 8.3. Đừng coi form decoder là HTML decoder
+### 8.3. Do not treat a form decoder as an HTML decoder
 
-`URLDecoder` không xử lý HTML entities như `&amp;` theo nghĩa của HTML escaping. Nó cũng không thay thế validation của JSON, Unicode normalization hay kiểm tra Content-Type.
+`URLDecoder` does not process HTML entities like `&amp;` in the sense of HTML escaping. Nor does it replace JSON validation, Unicode normalization, or Content-Type checks.
 
-Ví dụ `%26` được biến thành ký tự `&` theo percent decoding, nhưng **`&amp;` là một chuỗi theo quy tắc HTML khác**, không phải escape `%HH` của form encoding.
+For example, `%26` is turned into `&` by percent decoding, whereas **`&amp;` is a sequence under different HTML rules**, not a `%HH` escape of form encoding.
 
-### 8.4. Giới hạn độ lớn input và số lượng parameter
+### 8.4. Limit input size and parameter count
 
-Với request do người khác gửi, cần giới hạn byte length, số cặp field, độ dài key/value và số lượng giá trị trùng key theo chính sách ứng dụng/framework. `URLDecoder.decode(String, Charset)` nhận một `String`, không tự đóng vai trò bộ quản lý resource, giới hạn HTTP body hoặc chống denial-of-service cho cả parser.
+For requests sent by others, bound the byte length, number of field pairs, key/value lengths, and number of duplicate-key values according to application/framework policy. `URLDecoder.decode(String, Charset)` takes a `String`; it does not act as a resource manager, HTTP body limiter, or denial-of-service guard for an entire parser.
 
-Một ví dụ parser nhỏ phục vụ học thuật không nên được dùng nguyên xi ở server production nếu thiếu các kiểm soát này.
+A small educational parser example should not be used verbatim on a production server without these controls.
 
-## 9. Chương trình Java 17+ hoàn chỉnh, đã kiểm thử
+## 9. Complete, tested Java 17+ program
 
-Lưu file có tên chính xác **`FormDecoderDemo.java`**:
+Save the file with the exact name **`FormDecoderDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -576,14 +576,14 @@ public class FormDecoderDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FormDecoderDemo.java
 java FormDecoderDemo
 ```
 
-**Stdout đã được kiểm chứng với JDK chạy ở môi trường thử nghiệm:**
+**Stdout verified with the JDK running in the test environment:**
 
 ```text
 plusAsSpace=a b
@@ -604,119 +604,119 @@ decodeOnce=a%2Bb
 decodeTwice=a+b
 ```
 
-**Cách đọc kết quả:**
+**How to read the output:**
 
-1. `plusAsSpace` khác `encodedPlus`: dấu `+` raw thành khoảng trắng; `%2B` thành dấu cộng thật.
-2. `percentSpace` và `percentUtf8` xác nhận percent-decoding và UTF-8 cho các byte có escape.
-3. `formQuery` thể hiện **tách cặp trước rồi decode từng key/value**, giữ nguyên ký tự `&` của dữ liệu trong `q` và giữ **hai giá trị `tag`**. `LinkedHashMap` giữ thứ tự insert của key trong minh họa.
-4. `encoded` và `roundTripOk` cho thấy `URLEncoder.encode` + `URLDecoder.decode` dùng cùng UTF-8 có thể round-trip một giá trị biểu mẫu hợp lệ.
-5. `latin1=café` nhưng `wrongCharsetHasReplacement=true` minh họa chọn sai charset có thể làm xuất hiện ký tự thay thế.
-6. `malformedRejected=3` phản ánh **hành vi của JDK được thử nghiệm** với ba chuỗi escape lỗi; tài liệu API cho phép cách xử lý chuỗi bất hợp lệ phụ thuộc triển khai, nên đừng coi `3` là một ràng buộc phổ quát với mọi implementation.
-7. Hai dòng `null...Rejected` phản ánh hợp đồng `NullPointerException` khi `s` hoặc `charset` là `null`.
-8. `rawQuery` và `uriDecodedQuery` cho thấy **getRawQuery** giữ percent escapes trong khi **getQuery** đã giải mã chúng.
-9. `decodeOnce` và `decodeTwice` chứng minh vì sao decode lại một chuỗi đã xử lý có thể thay đổi ý nghĩa.
+1. `plusAsSpace` differs from `encodedPlus`: raw `+` becomes a space; `%2B` becomes a literal plus sign.
+2. `percentSpace` and `percentUtf8` confirm percent-decoding and UTF-8 for escaped bytes.
+3. `formQuery` demonstrates **splitting pairs first and then decoding each key/value**, keeping the data `&` character in `q` and retaining **both `tag` values**. `LinkedHashMap` preserves key insertion order in the demo.
+4. `encoded` and `roundTripOk` show that `URLEncoder.encode` + `URLDecoder.decode` using the same UTF-8 can round-trip a valid form value.
+5. `latin1=café` while `wrongCharsetHasReplacement=true` illustrates that choosing the wrong charset can introduce replacement characters.
+6. `malformedRejected=3` reflects the **behavior of the tested JDK** for the three malformed escape strings; the API docs allow handling of invalid strings to be implementation-dependent, so do not treat `3` as a universal guarantee across all implementations.
+7. The two `null...Rejected` lines reflect the `NullPointerException` contract when `s` or `charset` is `null`.
+8. `rawQuery` and `uriDecodedQuery` show that **getRawQuery** preserves percent escapes while **getQuery** decodes them.
+9. `decodeOnce` and `decodeTwice` prove why re-decoding an already processed string can alter its meaning.
 
-Chương trình dùng tính năng ổn định, biên dịch với `--release 17` và có thể chạy trên JDK 17 trở lên; **chính overload `URLDecoder.decode(String, Charset)` đã có từ Java 10**.
+The program uses stable features, compiles with `--release 17`, and runs on JDK 17 or later; **the `URLDecoder.decode(String, Charset)` overload itself has existed since Java 10**.
 
-## 10. So sánh với một số phương án dễ nhầm
+## 10. Comparison with commonly confused alternatives
 
-| Tình huống | Nên dùng gì? | Không nên làm |
+| Situation | What to use? | What not to do |
 | --- | --- | --- |
-| Decode một field `application/x-www-form-urlencoded` UTF-8 | `URLDecoder.decode(field, StandardCharsets.UTF_8)` | Dùng overload không charset |
-| Encode một field form UTF-8 | `URLEncoder.encode(value, StandardCharsets.UTF_8)` | Encode cả URL hoàn chỉnh |
-| Phân tích URL đầy đủ | `URI` hoặc URL/request parser phù hợp | Đưa cả URL vào `URLDecoder` |
-| Parse raw form query `a=1&b=2` | Tách pair/`=` raw, rồi decode từng component | Decode cả query trước khi split |
-| Giữ nhiều giá trị của cùng key | `Map<String, List<String>>` hoặc API multimap của framework | `Map.put` ghi đè các key lặp |
-| Xử lý URL path | API xử lý URI/path đúng ngữ cảnh | Dùng form decoding làm mất nghĩa `+` |
-| Kiểm tra byte UTF-8 nghiêm ngặt | Decoder/validator có chính sách lỗi rõ ràng | Dựa vào replacement của `URLDecoder` để chứng nhận dữ liệu hợp lệ |
-| Request không đáng tin | Giới hạn kích thước, parse theo contract, validate sau decode | Decode lặp lại rồi ghép trực tiếp vào câu lệnh/đường dẫn |
+| Decode a UTF-8 `application/x-www-form-urlencoded` field | `URLDecoder.decode(field, StandardCharsets.UTF_8)` | Use the overload without charset |
+| Encode a UTF-8 form field | `URLEncoder.encode(value, StandardCharsets.UTF_8)` | Encode the entire complete URL |
+| Parse a full URL | `URI` or an appropriate URL/request parser | Pass the entire URL into `URLDecoder` |
+| Parse a raw form query `a=1&b=2` | Split raw pairs/`=` first, then decode each component | Decode the entire query before splitting |
+| Keep multiple values of the same key | `Map<String, List<String>>` or a framework multimap API | `Map.put` overwriting repeated keys |
+| Handle URL paths | Context-appropriate URI/path handling API | Use form decoding that loses the meaning of `+` |
+| Strictly validate UTF-8 bytes | Decoder/validator with explicit error policy | Rely on `URLDecoder` replacement to certify valid data |
+| Untrusted requests | Limit size, parse per contract, validate after decoding | Decode repeatedly and concatenate directly into commands/paths |
 
-### Overload không charset có còn phù hợp không?
+### Is the overload without charset still appropriate?
 
-`URLDecoder.decode(String)` vẫn tồn tại nhưng được đánh dấu **deprecated** vì kết quả có thể phụ thuộc default charset. Với Java 10–17, default charset có thể thay đổi theo môi trường; JDK 18+ có JEP 400 đặt UTF-8 làm default cho nhiều API, nhưng điều đó **không thay thế việc chỉ định charset theo hợp đồng** cho dữ liệu trao đổi.
+`URLDecoder.decode(String)` still exists but is marked **deprecated** because its result can depend on the default charset. For Java 10–17, the default charset can vary by environment; JDK 18+ has JEP 400 making UTF-8 the default for many APIs, but that **does not replace specifying the charset by contract** for exchanged data.
 
-Vì đề bài là overload `decode(String, Charset)`, hãy ưu tiên cách viết:
+Since the topic is the `decode(String, Charset)` overload, prefer writing:
 
 ```java
 URLDecoder.decode(rawField, StandardCharsets.UTF_8);
 ```
 
-Khi các đối số không `null` và percent encoding đúng theo charset nguồn, mã sẽ rõ ràng và ít bị ảnh hưởng bởi thiết lập hệ thống.
+When arguments are non-`null` and percent encoding matches the source charset, the code is clear and less affected by system settings.
 
-## 11. Lỗi thường gặp và cách tránh
+## 11. Common mistakes and how to avoid them
 
-**Lỗi 1 — Nhầm `+` với dấu cộng thật.**  
-Trong form encoding, `+` là dấu cách. Dấu cộng thật phải được escape thành `%2B`.
+**Mistake 1 — Confusing `+` with a literal plus sign.**  
+In form encoding, `+` is a space. A literal plus sign must be escaped as `%2B`.
 
-**Lỗi 2 — Decode query rồi mới split tại `&`.**  
-`%26` có thể trở thành `&` là **dữ liệu value**; split sau decode sẽ chia nhầm cặp. Hãy split raw trước, decode key/value sau.
+**Mistake 2 — Decoding the query first and then splitting on `&`.**  
+`%26` can become `&` inside **value data**; splitting after decoding will break pairs incorrectly. Split raw first, decode key/value later.
 
-**Lỗi 3 — Dùng `URLDecoder` với path hoặc URL hoàn chỉnh.**  
-Hàm này tuân theo quy tắc biểu mẫu, không phải mọi quy tắc URI. Với path chứa `+` hoặc `%2F`, dùng nó thiếu cân nhắc có thể đổi nghĩa.
+**Mistake 3 — Using `URLDecoder` with a path or complete URL.**  
+This function follows form rules, not all URI rules. For paths containing `+` or `%2F`, using it carelessly can alter the meaning.
 
-**Lỗi 4 — Dùng `uri.getQuery()` rồi gọi `URLDecoder.decode`.**  
-`getQuery()` đã percent-decode; decode lại vừa có nguy cơ biến `+` thành space, vừa xử lý thêm escape mới tạo. Ưu tiên raw query khi thật sự cần parse form.
+**Mistake 4 — Using `uri.getQuery()` and then calling `URLDecoder.decode`.**  
+`getQuery()` has already percent-decoded; decoding again risks turning `+` into a space as well as processing newly created escapes. Prefer raw query when genuinely needing to parse a form.
 
-**Lỗi 5 — Dùng charset tùy môi trường.**  
-Đừng để `decode(String)` quyết định charset ngoài ý muốn. Truyền `StandardCharsets.UTF_8` hoặc charset do format quy định.
+**Mistake 5 — Using an environment-dependent charset.**  
+Do not let `decode(String)` decide the charset unintentionally. Pass `StandardCharsets.UTF_8` or the charset specified by the format.
 
-**Lỗi 6 — Cho rằng `%HH` là một ký tự Unicode độc lập.**  
-Nó là một **byte**. UTF-8 nhiều byte như `%C3%A9` phải được giải mã thành một ký tự `é`, không xử lý từng byte thành ký tự riêng.
+**Mistake 6 — Assuming `%HH` is an independent Unicode character.**  
+It is one **byte**. Multi-byte UTF-8 like `%C3%A9` must be decoded into one `é` character, not processed byte by byte into separate characters.
 
-**Lỗi 7 — Coi byte UTF-8 lỗi luôn ném `IllegalArgumentException`.**  
-Javadoc hiện hành mô tả chính sách **replacement** cho byte lỗi trong chuỗi `%HH`. Escape syntax lỗi và byte lỗi là hai nhóm khác nhau.
+**Mistake 7 — Assuming invalid UTF-8 bytes always throw `IllegalArgumentException`.**  
+Current Javadoc describes a **replacement** policy for invalid bytes in `%HH` sequences. Malformed escape syntax and invalid bytes are two different categories.
 
-**Lỗi 8 — Coi `IllegalArgumentException` cho mọi chuỗi malformed là bắt buộc tuyệt đối trên mọi JDK.**  
-Javadoc mô tả hành vi xử lý chuỗi escape không hợp lệ có thể phụ thuộc implementation. Cần kiểm tra/validate theo hợp đồng ứng dụng nếu yêu cầu nghiêm ngặt.
+**Mistake 8 — Treating `IllegalArgumentException` for all malformed strings as strictly guaranteed on every JDK.**  
+Javadoc states that handling of invalid escape strings can be implementation-dependent. Check/validate per application contract if strictness is required.
 
-**Lỗi 9 — Parse key trùng bằng `Map<String,String>`.**  
-Cặp `tag=a&tag=b` không nên tự động mất giá trị đầu nếu use case cần multivalue; chọn kiểu dữ liệu giữ toàn bộ giá trị.
+**Mistake 9 — Parsing duplicate keys using `Map<String,String>`.**  
+A `tag=a&tag=b` pair should not silently drop the first value if the use case requires multivalue; choose a data type that preserves all values.
 
-**Lỗi 10 — Dùng decode làm bước bảo mật đủ dùng.**  
-Percent decode không thay thế input validation, HTML output encoding, parameterized SQL, đường dẫn hợp lệ hoặc ranh giới tin cậy. Quy tắc an toàn phải được áp dụng sau khi chuẩn hóa dữ liệu.
+**Mistake 10 — Treating decoding as sufficient security.**  
+Percent decoding does not replace input validation, HTML output encoding, parameterized SQL, path validation, or trust boundaries. Security rules must be applied after normalizing data.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** `URLDecoder.decode("a+b", UTF_8)` trả gì?  
-**Đáp án:** `"a b"` vì dấu `+` raw trong form encoding nghĩa là khoảng trắng.
+**Question 1.** What does `URLDecoder.decode("a+b", UTF_8)` return?  
+**Answer:** `"a b"` because raw `+` in form encoding means a space.
 
-**Câu 2.** Để nhận `"a+b"`, nguồn biểu mẫu phải chứa gì?  
-**Đáp án:** `"a%2Bb"` — `%2B` được giải mã thành dấu cộng thật.
+**Question 2.** To receive `"a+b"`, what must the form source contain?  
+**Answer:** `"a%2Bb"` — `%2B` is decoded into a literal plus sign.
 
-**Câu 3.** Vì sao `decode("caf%C3%A9", UTF_8)` cho `"café"`?  
-**Đáp án:** Hai byte `C3 A9` đứng trong các escape liên tiếp là byte sequence UTF-8 của chữ `é`.
+**Question 3.** Why does `decode("caf%C3%A9", UTF_8)` give `"café"`?  
+**Answer:** The two bytes `C3 A9` in consecutive escapes form the UTF-8 byte sequence for the letter `é`.
 
-**Câu 4.** Vì sao không nên decode toàn bộ chuỗi `q=x%26y&tag=z` trước khi tách query?  
-**Đáp án:** `%26` ở value sẽ thành dấu `&`, dễ bị hiểu sai là dấu phân cách cặp tham số. Tách raw pair trước rồi decode từng component.
+**Question 4.** Why shouldn't you decode the entire string `q=x%26y&tag=z` before splitting the query?  
+**Answer:** `%26` in the value becomes `&`, easily mistaken for a parameter pair separator. Split raw pairs first and then decode each component.
 
-**Câu 5.** `decode("caf%E9", UTF_8)` và `decode("caf%E9", ISO_8859_1)` có luôn cho cùng văn bản?  
-**Đáp án:** Không. Byte `E9` đứng một mình hợp lệ trong Latin-1 với `é` nhưng không phải chuỗi UTF-8 đầy đủ. Chọn charset theo byte nguồn.
+**Question 5.** Do `decode("caf%E9", UTF_8)` and `decode("caf%E9", ISO_8859_1)` always produce the same text?  
+**Answer:** No. Byte `E9` alone is valid in Latin-1 for `é` but is not a complete UTF-8 sequence. Choose the charset matching the source bytes.
 
-**Câu 6.** `URLDecoder.decode(null, UTF_8)` có trả chuỗi rỗng không?  
-**Đáp án:** Không. Javadoc quy định `NullPointerException` khi input hoặc charset là `null`.
+**Question 6.** Does `URLDecoder.decode(null, UTF_8)` return an empty string?  
+**Answer:** No. The Javadoc specifies `NullPointerException` when input or charset is `null`.
 
-**Câu 7.** `URI.getRawQuery()` và `URI.getQuery()` khác gì?  
-**Đáp án:** `getRawQuery()` giữ các escape percent; `getQuery()` giải mã escaped octets. Vì vậy không đưa `getQuery()` qua form decoder một cách máy móc.
+**Question 7.** How do `URI.getRawQuery()` and `URI.getQuery()` differ?  
+**Answer:** `getRawQuery()` preserves percent escapes; `getQuery()` decodes escaped octets. Therefore, do not mechanically pass `getQuery()` through a form decoder.
 
-**Câu 8.** Vì sao `decode("a%252Bb", UTF_8)` hai lần cho kết quả khác một lần?  
-**Đáp án:** Lần đầu `%25` thành `%`, sinh `a%2Bb`; lần hai `%2B` thành dấu cộng. Đây là rủi ro double decoding.
+**Question 8.** Why does `decode("a%252Bb", UTF_8)` twice give a different result from once?  
+**Answer:** First `%25` becomes `%`, producing `a%2Bb`; second `%2B` becomes a plus sign. This is a double-decoding risk.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-1. `URLDecoder.decode(String, Charset)` là API **từ Java 10**, dùng cho **`application/x-www-form-urlencoded`**, vẫn được hỗ trợ.
-2. Nó chuyển `+` thành **space**, `%2B` thành **dấu cộng thật** và giải mã chuỗi **byte `%HH`** liên tiếp theo `Charset` đã truyền.
-3. Ưu tiên `StandardCharsets.UTF_8` khi dữ liệu form được mã hóa UTF-8. Overload nhận `Charset` tránh checked `UnsupportedEncodingException` của overload nhận tên charset.
-4. **Phân tích URI và phân tích form là hai công việc khác nhau**. Không decode toàn bộ URL hoặc path; nếu parse raw form query, tách cặp raw trước, decode từng key/value sau.
-5. Byte sai charset có thể bị thay thế bằng ký tự replacement; escape syntax malformed có thể dẫn đến `IllegalArgumentException` tùy implementation. Input hoặc charset `null` ném `NullPointerException`.
-6. Không decode hai lần, không dựa vào parser đơn giản như công cụ bảo mật hoàn chỉnh; validate và giới hạn dữ liệu **sau bước decode đúng ngữ cảnh**.
-7. Khi cần tạo form value, dùng `URLEncoder.encode(value, Charset)` rồi ghép các component đã encode đúng dấu phân cách, không encode toàn bộ URL.
+1. `URLDecoder.decode(String, Charset)` is an API **since Java 10**, used for **`application/x-www-form-urlencoded`**, and remains supported.
+2. It converts `+` to a **space**, `%2B` to a **literal plus sign**, and decodes consecutive **`%HH` byte** sequences using the passed `Charset`.
+3. Prefer `StandardCharsets.UTF_8` when form data is UTF-8 encoded. The `Charset` overload avoids the checked `UnsupportedEncodingException` of the charset-name overload.
+4. **URI parsing and form parsing are two separate tasks**. Do not decode an entire URL or path; when parsing a raw form query, split raw pairs first and decode each key/value afterward.
+5. Wrong-charset bytes may be replaced with replacement characters; malformed escape syntax may result in `IllegalArgumentException` depending on implementation. A `null` input or charset throws `NullPointerException`.
+6. Do not decode twice, and do not rely on a simple parser as a complete security control; validate and limit data **after a context-appropriate decoding step**.
+7. When needing to construct form values, use `URLEncoder.encode(value, Charset)` and join encoded components with proper separators rather than encoding the whole URL.
 
-## Tài liệu chính thức và tham khảo còn áp dụng
+## Official and applicable references
 
-- Java SE 26 API — `URLDecoder.decode(String, Charset)`, *Since 10*, ký tự `+`, percent escapes và lỗi: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLDecoder.html
+- Java SE 26 API — `URLDecoder.decode(String, Charset)`, *Since 10*, `+` character, percent escapes, and errors: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLDecoder.html
 - Java SE 26 API — `URLEncoder.encode(String, Charset)`, *Since 10*: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLEncoder.html
-- Java SE 10 API — `URLDecoder` và mốc bổ sung overload nhận `Charset`: https://docs.oracle.com/javase/10/docs/api/java/net/URLDecoder.html
-- Java SE 26 API — `URI.getRawQuery()` và `URI.getQuery()`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URI.html
+- Java SE 10 API — `URLDecoder` and the milestone adding the `Charset` overload: https://docs.oracle.com/javase/10/docs/api/java/net/URLDecoder.html
+- Java SE 26 API — `URI.getRawQuery()` and `URI.getQuery()`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URI.html
 - Java SE 26 API — `StandardCharsets.UTF_8`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html
-- OpenJDK JEP 400 — UTF-8 by Default, giải thích thay đổi default charset ở JDK 18: https://openjdk.org/jeps/400
-- OWASP — Double Encoding, rủi ro decode nhiều lớp: https://owasp.org/www-community/Double_Encoding
+- OpenJDK JEP 400 — UTF-8 by Default, explaining the default charset change in JDK 18: https://openjdk.org/jeps/400
+- OWASP — Double Encoding, risks of multi-layer decoding: https://owasp.org/www-community/Double_Encoding

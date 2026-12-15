@@ -1,10 +1,10 @@
-# Bản sao nông của khóa và giá trị với `Map.copyOf`
+# Shallow Copy of Keys and Values with `Map.copyOf`
 
-**Chủ đề:** `Map.copyOf` — Java 10 trở lên. Bài học giải thích chính xác điều gì được sao chép khi gọi `Map.copyOf(source)`, vì sao **cấu trúc ánh xạ** không còn sửa được nhưng **đối tượng khóa và giá trị** có thể vẫn thay đổi, và cách tạo một bản sao an toàn hơn khi map chứa dữ liệu mutable. Đây là kiến thức Java hiện còn áp dụng; các ví dụ hoàn chỉnh được kiểm tra với `javac --release 10`.
+**Topic:** `Map.copyOf` — Java 10 and later. This lesson explains exactly what is copied when calling `Map.copyOf(source)`, why the **mapping structure** can no longer be modified while **key and value objects** may still change, and how to create a safer copy when a map contains mutable data. This is still applicable Java knowledge; complete examples are verified with `javac --release 10`.
 
-## 1. `Map.copyOf` cam kết những gì?
+## 1. What does `Map.copyOf` guarantee?
 
-`Map.copyOf` là phương thức factory tĩnh được bổ sung trong Java 10. Nó nhận một `Map` và trả về **unmodifiable Map** chứa các ánh xạ khóa–giá trị của đầu vào tại thời điểm sao chép.
+`Map.copyOf` is a static factory method added in Java 10. It accepts a `Map` and returns an **unmodifiable Map** containing the key–value mappings of the input at the time of copying.
 
 ~~~java
 Map<String, Integer> source = new HashMap<>();
@@ -13,28 +13,28 @@ source.put("java", 10);
 Map<String, Integer> snapshot = Map.copyOf(source);
 ~~~
 
-Đây là **đoạn mã minh họa trong một phương thức**, giả sử đã import `Map` và `HashMap`.
+This is an **illustrative snippet inside a method**, assuming `Map` and `HashMap` are imported.
 
-Hai kết quả quan trọng:
+Two important consequences:
 
-1. **Không thể sửa map trả về:** các thao tác cập nhật ánh xạ, ví dụ `put`, `remove`, `clear` hoặc `replace`, không được hỗ trợ. Với thao tác sửa thực sự trên map không sửa được, có thể nhận `UnsupportedOperationException`.
-2. **Sửa ánh xạ trong `source` sau đó không làm thay đổi tập ánh xạ trong `snapshot`:** nếu gọi `source.put("other", 20)`, `snapshot` không tự xuất hiện khóa `"other"`.
+1. **The returned map cannot be modified:** operations that update mappings, such as `put`, `remove`, `clear`, or `replace`, are unsupported. On actual modification attempts against an unmodifiable map, you may get `UnsupportedOperationException`.
+2. **Modifying mappings in `source` afterward does not change the mappings in `snapshot`:** if you call `source.put("other", 20)`, `snapshot` does not automatically gain the key `"other"`.
 
-Nhưng cam kết này **không có nghĩa mỗi khóa và mỗi giá trị đã được sao chép sâu**. Nếu `source` chứa đối tượng mutable, map kết quả vẫn có thể giữ **cùng tham chiếu** đến chính những đối tượng đó.
+However, this guarantee **does not mean every key and every value has been deep-copied**. If `source` contains mutable objects, the result map can still hold the **same references** to those exact objects.
 
-### Ba tầng phải phân biệt
+### Three layers to distinguish
 
-| Tầng dữ liệu | `Map.copyOf` thực hiện gì? | Điều có thể còn thay đổi |
+| Data layer | What does `Map.copyOf` do? | What can still change? |
 | --- | --- | --- |
-| Tập cặp khóa–giá trị của map | Tạo kết quả logic không sửa được, tách khỏi thay đổi cấu trúc của source | Không thể thêm/xóa/thay entry qua kết quả |
-| Đối tượng làm **khóa** | Giữ đối tượng khóa được cung cấp, không tự deep-copy | Nếu khóa mutable, trạng thái/`equals`/`hashCode` có thể đổi |
-| Đối tượng làm **giá trị** | Giữ đối tượng giá trị được cung cấp, không tự deep-copy | Thuộc tính của value, list/map lồng trong value có thể bị sửa qua reference khác |
+| The map's set of key–value pairs | Creates a logically unmodifiable result, decoupled from structural changes to source | Cannot add/remove/replace entries through the result |
+| Objects used as **keys** | Retains the supplied key objects, does not automatically deep-copy | If a key is mutable, its state/`equals`/`hashCode` can change |
+| Objects used as **values** | Retains the supplied value objects, does not automatically deep-copy | Properties of the value, or nested lists/maps inside the value, can be mutated through another reference |
 
-Nói cách khác, **unmodifiable map** là thuộc tính của cấu trúc ánh xạ ở tầng ngoài; nó không bảo đảm **deep immutability** của toàn bộ đồ thị object.
+In other words, an **unmodifiable map** is a property of the outer mapping structure; it does not guarantee **deep immutability** of the entire object graph.
 
-## 2. Một ví dụ ngắn: bản sao giữ cấu trúc, không đóng băng giá trị
+## 2. A short example: the copy preserves structure, not freezing values
 
-Giả sử giá trị của map là danh sách quyền của người dùng:
+Suppose a map's values are user permission lists:
 
 ~~~java
 var permissions = new ArrayList<>(List.of("read"));
@@ -45,24 +45,24 @@ source.put("alice", permissions);
 Map<String, List<String>> copied = Map.copyOf(source);
 ~~~
 
-Đây là **đoạn mã minh họa bên trong một phương thức**. Có hai loại thay đổi hoàn toàn khác nhau:
+This is an **illustrative snippet inside a method**. There are two completely different kinds of mutations:
 
 ~~~java
-source.put("bob", List.of("write")); // chỉ sửa cấu trúc source
-permissions.add("admin");          // sửa đối tượng List dùng làm value
+source.put("bob", List.of("write")); // modifies only source structure
+permissions.add("admin");          // mutates the List object used as value
 ~~~
 
-Sau đó:
+Afterward:
 
-- `copied.containsKey("bob")` vẫn là `false`, vì `Map.copyOf` đã giữ một tập ánh xạ riêng.
-- `copied.get("alice")` vẫn trỏ đến **danh sách `permissions`**; nó có thể đã chứa thêm `"admin"`.
-- `copied.put("carol", List.of("read"))` bị từ chối, nhưng `copied.get("alice").add("audit")` có thể thành công vì phương thức `add` được gọi trên **ArrayList làm value**, không trên map ngoài.
+- `copied.containsKey("bob")` remains `false`, because `Map.copyOf` kept a separate set of mappings.
+- `copied.get("alice")` still points to the **`permissions` list**; it may already contain `"admin"`.
+- `copied.put("carol", List.of("read"))` is rejected, yet `copied.get("alice").add("audit")` can succeed because `add` is called on the **ArrayList used as value**, not on the outer map.
 
-Điểm dễ sai nhất là nhầm **“không được `put` vào map”** với **“không được sửa bất cứ thứ gì truy cập qua map”**. Với `Map<K, V>`, `V` có thể là một cấu trúc dữ liệu mutable hoàn toàn độc lập.
+The easiest mistake to make is confusing **"cannot `put` into the map"** with **"cannot modify anything accessed through the map"**. With `Map<K, V>`, `V` can be a completely independent mutable data structure.
 
-## 3. Ví dụ chạy được: thay đổi source và value sau khi `copyOf`
+## 3. Runnable example: mutating source and value after `copyOf`
 
-Lưu đúng tên tệp **`MapCopyShallowValuesDemo.java`**:
+Save with the exact filename **`MapCopyShallowValuesDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -99,14 +99,14 @@ public class MapCopyShallowValuesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK hỗ trợ `--release 10`:
+Compile and run with a JDK supporting `--release 10`:
 
 ~~~bash
 javac --release 10 MapCopyShallowValuesDemo.java
 java MapCopyShallowValuesDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 snapshot-size=1
@@ -118,20 +118,20 @@ put=UnsupportedOperationException
 after-inner-add=[read, admin, audit]
 ~~~
 
-Phân tích theo thứ tự:
+Step-by-step analysis:
 
-1. `snapshot` được tạo khi `source` chỉ có khóa `alice`. Sau `source.remove("alice")` và `source.put("bob", ...)`, bản sao vẫn có đúng một ánh xạ, giữ khóa `alice` và không có `bob`.
-2. `roles.add("admin")` thay đổi object danh sách đã được đưa vào map trước khi sao chép. Vì `snapshot.get("alice") == roles` là `true`, giá trị trả về cũng thấy `admin`.
-3. `snapshot.put(...)` gọi phương thức sửa trên map ngoài, vì vậy ném `UnsupportedOperationException`.
-4. `snapshot.get("alice").add("audit")` sửa trực tiếp danh sách làm value. Danh sách ấy là `ArrayList` mutable, nên thao tác thành công; unmodifiable map không ngăn được.
+1. `snapshot` was created when `source` only had the key `alice`. After `source.remove("alice")` and `source.put("bob", ...)`, the copy still has exactly one mapping, keeps key `alice`, and does not have `bob`.
+2. `roles.add("admin")` mutates the list object that had been put into the map before copying. Because `snapshot.get("alice") == roles` is `true`, the returned value also shows `admin`.
+3. `snapshot.put(...)` calls a mutator method on the outer map, so it throws `UnsupportedOperationException`.
+4. `snapshot.get("alice").add("audit")` directly mutates the list serving as the value. That list is a mutable `ArrayList`, so the operation succeeds; an unmodifiable map cannot prevent it.
 
-**Hệ quả:** `Map.copyOf` là một *defensive copy* đối với **cấu trúc map**, chưa phải một bản sao bảo vệ trạng thái của các value mutable. Cần sao chép value riêng nếu muốn bất biến sâu hơn.
+**Consequence:** `Map.copyOf` is a *defensive copy* for the **map structure**, not yet a copy that protects the state of mutable values. You must copy values separately if deeper immutability is desired.
 
-## 4. Khóa cũng được sao chép nông — nguy hiểm đặc biệt với `hashCode` và `equals`
+## 4. Keys are also shallow-copied — especially dangerous for `hashCode` and `equals`
 
-Rủi ro với **key mutable** không chỉ là màn hình hiển thị tên khóa bị đổi. Hợp đồng map dựa vào `equals` và, trong nhiều implementation, `hashCode` để nhận diện và tìm kiếm khóa.
+The risk with **mutable keys** is not just that a displayed key name changes. The map contract relies on `equals` and, in many implementations, `hashCode` to identify and look up keys.
 
-Giả sử dùng một đối tượng tự định nghĩa làm khóa:
+Suppose a custom object is used as a key:
 
 ~~~java
 static final class Key {
@@ -158,11 +158,11 @@ static final class Key {
 }
 ~~~
 
-Đây là **đoạn khai báo lớp lồng** để giải thích, không phải chương trình độc lập. Nếu `name` thay đổi sau khi khóa đã được thêm vào map, kết quả `hashCode`/`equals` cũng có thể đổi. Điều đó vi phạm kỳ vọng về **khóa ổn định** và có thể làm tìm kiếm bằng `get`/`containsKey` cho kết quả bất ngờ. `Map.copyOf` **không tự chuyển khóa thành immutable key** để sửa sai thiết kế này.
+This is a **nested class declaration snippet** for explanation, not a standalone program. If `name` changes after the key has been added to the map, the `hashCode`/`equals` results can change too. That violates the expectation of **stable keys** and can cause lookups via `get`/`containsKey` to produce unexpected results. `Map.copyOf` **does not automatically convert keys into immutable keys** to fix this design flaw.
 
-### Ví dụ chạy được: reference của khóa vẫn là cùng object
+### Runnable example: the key reference is still the same object
 
-Lưu **`MapCopyMutableKeyDemo.java`**:
+Save **`MapCopyMutableKeyDemo.java`**:
 
 ~~~java
 import java.util.HashMap;
@@ -214,14 +214,14 @@ public class MapCopyMutableKeyDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 MapCopyMutableKeyDemo.java
 java MapCopyMutableKeyDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 same-key-ref=true
@@ -230,33 +230,33 @@ key-after=renamed
 size=1
 ~~~
 
-Ví dụ cố ý **không gọi `get` sau khi đổi `hashCode`** để tránh phụ thuộc vào chi tiết bucket/index của implementation. Nó chứng minh hai điều ổn định: bản sao giữ cùng **reference đến khóa** và trạng thái khóa quan sát qua map thay đổi khi object được sửa. Hợp đồng `Map.copyOf` không bảo đảm rằng mutate key sau khi chèn là thao tác an toàn.
+The example intentionally **does not call `get` after changing `hashCode`** to avoid depending on bucket/index details of the implementation. It proves two stable facts: the copy keeps the same **reference to the key**, and the key state observed through the map changes when the object is mutated. The `Map.copyOf` contract does not guarantee that mutating a key after insertion is a safe operation.
 
-**Nguyên tắc thực hành:**
+**Practical guidelines:**
 
-- Ưu tiên dùng khóa **immutable**, ví dụ `String`, `UUID`, các wrapper số hoặc lớp value object được thiết kế bất biến.
-- Nếu khóa là object tự định nghĩa, những thuộc tính tham gia `equals` và `hashCode` phải **ổn định trong suốt thời gian object được sử dụng làm khóa**.
-- Đừng nghĩ gọi `Map.copyOf` sẽ “đóng băng” field của khóa. Nó không tạo bản sao sâu và không vô hiệu hóa setter.
-- Với key mutable bắt buộc phải có, thường nên chuyển sang một **key value object immutable** mới từ các thông tin cần định danh rồi xây map mới; chỉ sao chép map ngoài không giải quyết được.
+- Prefer **immutable** keys, such as `String`, `UUID`, numeric wrappers, or value object classes designed to be immutable.
+- If a key is a custom object, the properties participating in `equals` and `hashCode` must remain **stable for as long as the object is used as a key**.
+- Do not think calling `Map.copyOf` will "freeze" a key's fields. It does not perform a deep copy and does not disable setters.
+- When a mutable key is unavoidable, you should usually convert it to a new **immutable key value object** from the identifying fields and build a new map; copying only the outer map will not solve it.
 
-## 5. So sánh `Map.copyOf` với các phương thức tạo map khác
+## 5. Comparing `Map.copyOf` with Other Ways to Create Maps
 
-| Cách tạo | Thay đổi cấu trúc qua kết quả | Thay đổi source có phản ánh ở kết quả? | Đối tượng key/value |
+| Creation method | Structural changes through result | Do source changes reflect in result? | Key/value objects |
 | --- | --- | --- | --- |
-| `Map.copyOf(source)` (Java 10+) | Không hỗ trợ | Không phản ánh thay đổi ánh xạ của source về sau | Giữ tham chiếu key/value; sao chép nông |
-| `Collections.unmodifiableMap(source)` | Không hỗ trợ qua wrapper | **Có thể phản ánh**, vì là view bọc source | Giữ tham chiếu của backing map |
-| `new HashMap<>(source)` | Hỗ trợ (map mới mutable) | Không phản ánh thay đổi cấu trúc source về sau | Giữ tham chiếu key/value; sao chép nông |
-| `Map.of("x", value)` (Java 9+) | Không hỗ trợ | Không có source map để quan sát | Giữ reference value được truyền vào |
-| `Map.ofEntries(...)` (Java 9+) | Không hỗ trợ | Không có source map để quan sát | Không tự deep-copy object key/value |
-| Map tự tạo từ key/value immutable đã sao chép | Phụ thuộc cách hoàn thiện kết quả | Có thể tách khỏi cả trạng thái lồng bên trong nếu thiết kế đúng | Do người viết chủ động quyết định mức copy |
+| `Map.copyOf(source)` (Java 10+) | Not supported | Does not reflect subsequent mapping changes in source | Retains key/value references; shallow copy |
+| `Collections.unmodifiableMap(source)` | Not supported through wrapper | **May reflect**, because it is a view wrapping source | Retains references of backing map |
+| `new HashMap<>(source)` | Supported (new map is mutable) | Does not reflect subsequent structural changes in source | Retains key/value references; shallow copy |
+| `Map.of("x", value)` (Java 9+) | Not supported | No source map to observe | Retains passed-in value references |
+| `Map.ofEntries(...)` (Java 9+) | Not supported | No source map to observe | Does not automatically deep-copy key/value objects |
+| Map built manually from copied immutable keys/values | Depends on how result is finalized | Can isolate even nested internal state if designed properly | Author actively decides the copy depth |
 
-**`Map.copyOf` có thể tái sử dụng đầu vào vốn đã là một map không sửa được thích hợp**, vì thế “copy” không phải lời hứa luôn cấp phát một object mới hoặc luôn có reference khác. Hợp đồng cần tin cậy là khả năng sửa đổi và nội dung ánh xạ, không phải `snapshot != source`.
+**`Map.copyOf` can reuse an input that is already a suitable unmodifiable map**, so "copy" is not a promise to always allocate a new object or always have a different reference. The contract to rely on is modifiability and mapping content, not `snapshot != source`.
 
-Với `Collections.unmodifiableMap(source)`, caller không thể sửa thông qua wrapper, nhưng **ai còn giữ source mutable** vẫn có thể thay đổi dữ liệu hiện ra qua view. Khi cần snapshot không theo source, dùng `Map.copyOf` hoặc một bản sao phù hợp thay vì unmodifiable wrapper đơn thuần.
+With `Collections.unmodifiableMap(source)`, callers cannot modify through the wrapper, but **anyone still holding the mutable source** can still change the data visible through the view. When you need a snapshot that does not follow the source, use `Map.copyOf` or an appropriate copy instead of a plain unmodifiable wrapper.
 
-### Ví dụ kiểm tra view và snapshot
+### Example checking a view and a snapshot
 
-Đoạn mã dưới đây giả sử nằm trong một phương thức và đã import `Map`, `HashMap`, `Collections`:
+The code below is assumed to be inside a method and have imported `Map`, `HashMap`, `Collections`:
 
 ~~~java
 Map<String, String> source = new HashMap<>();
@@ -271,21 +271,21 @@ System.out.println(view.size());     // 2
 System.out.println(snapshot.size()); // 1
 ~~~
 
-`view` là live view; `snapshot` giữ ánh xạ tại lúc sao chép. Vì các value là `String` immutable, ví dụ này cũng không có rủi ro sửa trạng thái bên trong value.
+`view` is a live view; `snapshot` preserves the mappings at copy time. Since the values are immutable `String`s, this example also has no risk of mutating internal value state.
 
-## 6. Cách sao chép sâu hơn cho map chứa danh sách giá trị
+## 6. How to Copy Deeper for a Map Containing Value Lists
 
-Một cách triển khai hay gặp là `Map<String, List<String>>`: khóa `String` vốn immutable, nhưng value có thể là một `ArrayList` mutable.
+A common pattern is `Map<String, List<String>>`: the `String` keys are already immutable, but values may be mutable `ArrayList`s.
 
-Nếu chỉ làm:
+If you only do:
 
 ~~~java
 Map<String, List<String>> result = Map.copyOf(source);
 ~~~
 
-thì chỉ khóa và reference của danh sách được lưu vào map mới; **list bên trong vẫn là cùng object**. Muốn caller không thể sửa danh sách lồng nhau và không phản ánh việc sửa list nguồn, ta cần sao chép mỗi list trước khi gọi `Map.copyOf`.
+then only keys and list references are stored in the new map; **the inner lists are still the same objects**. To prevent callers from modifying nested lists and from seeing source list edits, we need to copy each list before calling `Map.copyOf`.
 
-### Thuật toán theo hai tầng
+### Two-level algorithm
 
 ~~~java
 static Map<String, List<String>> freeze(Map<String, ? extends List<String>> input) {
@@ -299,16 +299,16 @@ static Map<String, List<String>> freeze(Map<String, ? extends List<String>> inpu
 }
 ~~~
 
-Đây là **đoạn khai báo phương thức**; cần import `Map`, `HashMap` và `List`. Bản sao được tạo theo hai tầng:
+This is a **method declaration snippet**; `Map`, `HashMap`, and `List` imports are required. The copy is built in two layers:
 
-1. **Tầng danh sách value:** `List.copyOf(e.getValue())` chụp cấu trúc list và từ chối sửa list trả về.
-2. **Tầng map:** `Map.copyOf(prepared)` tạo map không sửa được từ các list đã được sao chép.
+1. **Value list layer:** `List.copyOf(e.getValue())` snapshots the list structure and rejects edits to the returned list.
+2. **Map layer:** `Map.copyOf(prepared)` creates an unmodifiable map from the copied lists.
 
-Vì key là `String` và phần tử list cũng là `String` immutable, kết quả ví dụ có thể giữ ổn định cả **tập ánh xạ lẫn nội dung chuỗi**. Nếu key hoặc phần tử list là object mutable, cần thêm bước sao chép/chuyển đổi phù hợp; gọi `copyOf` ở hai tầng vẫn **không tự trở thành deep-copy tổng quát**.
+Because the keys are `String` and the list elements are also immutable `String`s, the example result keeps both **the mapping set and the string contents** stable. If keys or list elements are mutable objects, an appropriate copying/conversion step must be added; calling `copyOf` at two layers still **does not automatically become a general-purpose deep copy**.
 
-### Chương trình chạy được: freeze map và list lồng nhau
+### Runnable program: freezing a map and nested lists
 
-Lưu **`MapCopyNestedSafeDemo.java`**:
+Save **`MapCopyNestedSafeDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -354,7 +354,7 @@ public class MapCopyNestedSafeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 MapCopyNestedSafeDemo.java
@@ -370,13 +370,13 @@ nested-add=UnsupportedOperationException
 outer-put=UnsupportedOperationException
 ~~~
 
-`roles.add("write")` thay đổi list gốc, nhưng list đã `List.copyOf` trong `frozen` không đổi. `source.put("bob", ...)` cũng không thay đổi tập ánh xạ của `frozen`. Cả hai tầng đều từ chối thao tác sửa qua kết quả.
+`roles.add("write")` modifies the original list, but the `List.copyOf` list inside `frozen` does not change. `source.put("bob", ...)` also does not change `frozen`'s set of mappings. Both layers reject modifications through the result.
 
-Vì danh sách có phần tử `String`, ví dụ này đủ đơn giản để minh họa một *immutable data snapshot* theo ngữ nghĩa domain. Tuy nhiên phương thức `freeze` ở đây **cố ý dành cho `Map<String, List<String>>`**; đừng quảng bá nó như thuật toán deep-copy cho mọi `Map<K, V>`.
+Because the lists have `String` elements, this example is simple enough to illustrate an *immutable data snapshot* in domain terms. However, the `freeze` method here is **intentionally for `Map<String, List<String>>`**; do not advertise it as a deep-copy algorithm for every `Map<K, V>`.
 
-## 7. Sử dụng `Map.copyOf` trong constructor và kiểu trả về
+## 7. Using `Map.copyOf` in Constructors and Return Types
 
-Khi thiết kế một object có map trạng thái ban đầu, pattern sau giúp chặn sửa **cấu trúc map** từ caller:
+When designing an object with an initial state map, the following pattern helps block modifications to the **map structure** from callers:
 
 ~~~java
 public final class Settings {
@@ -392,13 +392,13 @@ public final class Settings {
 }
 ~~~
 
-Đây là **định nghĩa class minh họa**, cần import `java.util.Map` nếu lưu thành file. Vì key và value đều là `String` immutable, caller không sửa được cấu trúc map và không sửa được trạng thái bên trong các chuỗi. Getter có thể trả trực tiếp field đã là map không sửa được; không cần gọi `Map.copyOf(entries)` ở mỗi lần đọc chỉ để “copy thêm”.
+This is an **illustrative class definition**, requiring `import java.util.Map` if saved to a file. Because both keys and values are immutable `String`s, callers cannot modify the map structure and cannot mutate internal state of the strings. The getter can directly return the field that is already an unmodifiable map; there is no need to call `Map.copyOf(entries)` on every read just to "copy again".
 
-Nếu giá trị là một object mutable như `UserProfile` có setter, constructor `Map.copyOf(input)` **chưa bảo vệ trạng thái của value**. Nên chuyển sang immutable data transfer object hoặc copy dữ liệu cần thiết của từng value trước khi lưu. Đặc biệt cẩn thận khi đối tượng này giữ một map dùng làm cache, danh sách quyền, cấu hình, hay model trả về API.
+If values are mutable objects such as `UserProfile` with setters, `Map.copyOf(input)` in the constructor **does not yet protect value state**. You should switch to an immutable data transfer object or copy the necessary data of each value before storing. Be especially careful when this object holds a map used as a cache, permission list, configuration, or API response model.
 
-### Trạng thái nội bộ tiếp tục sửa sau constructor
+### Internal state that continues to be modified after the constructor
 
-Đôi khi class có một `HashMap` mutable vì cần nhận cập nhật:
+Sometimes a class has a mutable `HashMap` because it needs to accept updates:
 
 ~~~java
 private final Map<String, String> values = new HashMap<>();
@@ -412,25 +412,25 @@ public Map<String, String> snapshot() {
 }
 ~~~
 
-Đây là **các thành viên minh họa bên trong một class**. `snapshot()` đưa cho caller một bản sao cấu trúc không sửa được tại lúc gọi; map nội bộ vẫn có thể thay đổi qua `putValue`. Với `String` immutable, snapshot cũ không bị tác động bởi việc cập nhật các entry tiếp theo.
+These are **illustrative members inside a class**. `snapshot()` gives callers a structurally unmodifiable copy at the time of the call; the internal map can still be modified via `putValue`. With immutable `String`s, old snapshots are not affected by subsequent entry updates.
 
-Đặt tên rõ là `snapshot()` khi muốn mô tả hành vi “ảnh chụp theo thời điểm”, khác với `Collections.unmodifiableMap(values)` là một **view có thể thay đổi nội dung quan sát theo thời gian** khi backing map được sửa.
+Name it clearly as `snapshot()` when describing "point-in-time snapshot" behavior, unlike `Collections.unmodifiableMap(values)` which is a **view whose observed content can change over time** when the backing map is modified.
 
-**Lưu ý đa luồng:** nếu source `HashMap` bị sửa đồng thời mà không được đồng bộ, `Map.copyOf(source)` không tự bảo đảm snapshot nguyên tử hoặc an toàn luồng. Dùng cơ chế đồng bộ hoặc sở hữu state phù hợp trước khi tạo bản sao.
+**Multithreading note:** if the source `HashMap` is modified concurrently without synchronization, `Map.copyOf(source)` does not automatically ensure an atomic or thread-safe snapshot. Use proper synchronization or state ownership before taking a copy.
 
-## 8. Null, duplicate key và các lỗi cần phân biệt
+## 8. Null, Duplicate Keys, and Errors to Distinguish
 
-`Map.copyOf` có điều kiện đầu vào riêng:
+`Map.copyOf` has its own input preconditions:
 
-- `source == null` gây `NullPointerException`.
-- Map nguồn chứa **khóa null** gây `NullPointerException` khi sao chép.
-- Map nguồn chứa **giá trị null** cũng gây `NullPointerException` khi sao chép.
-- Một `Map` hợp lệ đã chỉ có **một mapping cho mỗi khóa theo `equals`**; vì thế lỗi “duplicate key trong một `Map.copyOf` đầu vào” không giống `Map.of("a", 1, "a", 2)`. Với `Map.of`, khóa trùng làm phát sinh `IllegalArgumentException` khi tạo.
-- Với map kết quả không sửa được, các thao tác cập nhật như `put` không được hỗ trợ. Nhưng `UnsupportedOperationException` khác với `NullPointerException` lúc **tạo map từ dữ liệu không hợp lệ**.
+- `source == null` causes `NullPointerException`.
+- A source map containing a **null key** causes `NullPointerException` when copying.
+- A source map containing a **null value** also causes `NullPointerException` when copying.
+- A valid `Map` already has only **one mapping per key under `equals`**; therefore, a "duplicate key error on a `Map.copyOf` input" is not like `Map.of("a", 1, "a", 2)`. With `Map.of`, duplicate keys throw `IllegalArgumentException` upon creation.
+- On the unmodifiable result map, update operations like `put` are unsupported. However, `UnsupportedOperationException` is different from `NullPointerException` when **creating a map from invalid data**.
 
-### Chương trình chạy được: ràng buộc null và view
+### Runnable program: null constraints and views
 
-Lưu **`MapCopyConstraintsDemo.java`**:
+Save **`MapCopyConstraintsDemo.java`**:
 
 ~~~java
 import java.util.HashMap;
@@ -470,14 +470,14 @@ public class MapCopyConstraintsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 MapCopyConstraintsDemo.java
 java MapCopyConstraintsDemo
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 null-value=NullPointerException
@@ -487,11 +487,11 @@ live-size=2
 snapshot-size=1
 ~~~
 
-Dùng `HashMap` làm nguồn vì implementation này có thể chứa null key/value; `Map.copyOf` không được phép chấp nhận các entry null đó. Hai dòng cuối đồng thời xác nhận `unmodifiableMap` là view, trong khi bản sao từ `Map.copyOf` không phản ánh việc thêm ánh xạ sau đó.
+`HashMap` is used as the source because this implementation can hold null keys/values; `Map.copyOf` is not allowed to accept those null entries. The last two lines also confirm that `unmodifiableMap` is a view, whereas the copy from `Map.copyOf` does not reflect later added mappings.
 
-## 9. Vì sao không được suy ra “immutable” từ tên biến hoặc kiểu trả về?
+## 9. Why should you not infer "immutable" from a variable name or return type?
 
-Các khai báo sau **không tương đương** về mức bảo vệ trạng thái:
+The following declarations are **not equivalent** in state protection:
 
 ~~~java
 final Map<String, List<String>> field = source;
@@ -499,63 +499,63 @@ Map<String, List<String>> shallow = Map.copyOf(source);
 Map<String, List<String>> deepEnough = freeze(source);
 ~~~
 
-Đây là **đoạn minh họa bên trong phương thức**; `freeze` là hàm ở phần 6. Ý nghĩa:
+This is an **illustrative snippet inside a method**; `freeze` is the method from section 6. Meaning:
 
-- `final` chỉ ngăn gán lại biến `field`; bản thân map và value có thể còn mutable.
-- `shallow` bảo vệ cấu trúc map ngoài nhưng các list value còn được tham chiếu trực tiếp.
-- `deepEnough` trong ví dụ tạo bản sao cấu trúc map **và** list value, với giả định key và phần tử là `String` immutable.
+- `final` only prevents reassigning the `field` variable; the map itself and its values may still be mutable.
+- `shallow` protects the outer map structure, but the value lists are still referenced directly.
+- `deepEnough` in the example copies the map structure **and** the value lists, assuming keys and elements are immutable `String`s.
 
-Việc khai báo kiểu trả về là `Map<K, V>` cũng không nói rằng caller có được `put` hay không. `Map` là interface có các thao tác sửa đổi *optional*. Cần ghi rõ hợp đồng như “returns an unmodifiable snapshot”. Ngược lại, `Collections.unmodifiableMap` không phải snapshot dù tên có “unmodifiable”.
+Declaring a return type as `Map<K, V>` also does not say whether the caller can call `put`. `Map` is an interface with *optional* modification operations. Document the contract clearly as "returns an unmodifiable snapshot". Conversely, `Collections.unmodifiableMap` is not a snapshot despite having "unmodifiable" in its name.
 
-### Khi khóa hoặc giá trị là object mutable
+### When keys or values are mutable objects
 
-Đừng cố viết một hàm “deepCopyMap” chỉ bằng:
+Do not try to write a "deepCopyMap" function simply with:
 
 ~~~java
 return Map.copyOf(original);
 ~~~
 
-và khẳng định đã có deep-copy. Với đối tượng mutable, bạn phải quyết định **ngữ nghĩa copy cụ thể**: sao chép field nào, xử lý nested collection ra sao, có cần giữ identity không, và làm thế nào để khóa có `equals`/`hashCode` ổn định. Một immutable value object hoặc DTO có thể là lựa chọn rõ ràng hơn việc sao chép tùy tiện mọi thứ.
+and claim you have a deep copy. With mutable objects, you must decide the **exact copy semantics**: which fields to copy, how to handle nested collections, whether identity needs to be preserved, and how to ensure keys have stable `equals`/`hashCode`. An immutable value object or DTO can be a clearer choice than arbitrarily copying everything.
 
-Nếu key là `String` nhưng value là `List<User>` mà `User` mutable, `Map.copyOf` + `List.copyOf` chỉ đóng băng **hai tầng collection**; các `User` vẫn có thể bị sửa. Khi cần trạng thái thực sự bất biến, phải chuyển mỗi `User` sang một giá trị immutable hoặc sao chép phần dữ liệu cần thiết của mỗi phần tử.
+If keys are `String` yet values are `List<User>` where `User` is mutable, `Map.copyOf` + `List.copyOf` only freezes **two collection layers**; the `User` objects can still be mutated. When truly immutable state is required, you must convert each `User` into an immutable value or copy the necessary data of each element.
 
-## 10. Các nhầm lẫn thường gặp và cách tránh
+## 10. Common Confusions and How to Avoid Them
 
-| Nhầm lẫn | Thực tế | Cách xử lý |
+| Confusion | Reality | How to handle |
 | --- | --- | --- |
-| “`Map.copyOf` sao chép sâu cả key và value.” | Chỉ bảo vệ cấu trúc ánh xạ; các object key/value vẫn được tham chiếu | Copy từng tầng và dùng value object immutable nếu cần |
-| “Giá trị là `ArrayList` nhưng không thể thêm vì map unmodifiable.” | `snapshot.get(key).add(...)` vẫn có thể sửa list nếu value là mutable list | `List.copyOf` cho value trước khi `Map.copyOf` map ngoài |
-| “Sửa tên key không ảnh hưởng map đã `copyOf`.” | Key mutable vẫn là cùng object; thay đổi `equals`/`hashCode` có thể phá tra cứu | Dùng khóa immutable, trạng thái định danh ổn định |
-| “`Map.copyOf` luôn tạo object mới.” | Có thể tận dụng unmodifiable input phù hợp | Kiểm tra hành vi hợp đồng, không dựa `==` |
-| “`Collections.unmodifiableMap` là snapshot.” | Đây là view của backing map | Dùng `Map.copyOf` khi cần tách khỏi thay đổi source |
-| “`new HashMap<>(source)` cũng là unmodifiable snapshot.” | HashMap mới thường có thể sửa, nhưng vẫn là copy nông | Dùng `Map.copyOf` sau bước xử lý nếu cần không sửa được |
-| “Map nguồn chứa null thì `copyOf` sẽ bỏ qua.” | Ném `NullPointerException` | Validate/chuẩn hóa dữ liệu trước khi sao chép |
-| “`Map.copyOf` tự đồng bộ khi source đang thay đổi.” | Không có cam kết snapshot nguyên tử với mutable source không đồng bộ | Quản lý đồng bộ/sở hữu state riêng |
-| “Thứ tự in `Map.copyOf` luôn giống source.” | Các unmodifiable map factory không bảo đảm thứ tự duyệt | Không dùng thứ tự iteration làm hợp đồng; nếu cần thứ tự, thiết kế API phù hợp |
-| “Bắt `UnsupportedOperationException` rồi tiếp tục là sửa được dữ liệu.” | Bỏ qua exception không thực hiện thao tác nghiệp vụ | Sửa đúng collection mutable thuộc quyền sở hữu, hoặc tạo bản sao mutable mới |
+| "`Map.copyOf` deep-copies both keys and values." | Only protects the mapping structure; key/value objects are still referenced | Copy each layer and use immutable value objects if needed |
+| "The value is an `ArrayList` but nothing can be added because the map is unmodifiable." | `snapshot.get(key).add(...)` can still mutate the list if the value is a mutable list | Call `List.copyOf` on values before `Map.copyOf` on the outer map |
+| "Renaming a key does not affect a map after `copyOf`." | A mutable key is still the same object; changing `equals`/`hashCode` can break lookup | Use immutable keys with stable identifying state |
+| "`Map.copyOf` always creates a new object." | May reuse a suitable unmodifiable input | Check contract behavior, do not rely on `==` |
+| "`Collections.unmodifiableMap` is a snapshot." | It is a view over a backing map | Use `Map.copyOf` when decoupling from source changes is needed |
+| "`new HashMap<>(source)` is also an unmodifiable snapshot." | A new HashMap is generally modifiable, yet still a shallow copy | Use `Map.copyOf` after processing if unmodifiability is needed |
+| "If the source map has null, `copyOf` will skip it." | Throws `NullPointerException` | Validate/normalize data before copying |
+| "`Map.copyOf` automatically synchronizes while the source is changing." | No atomic snapshot guarantee for unsynchronized mutable sources | Manage synchronization/state ownership explicitly |
+| "Print order of `Map.copyOf` always matches the source." | Unmodifiable map factories do not guarantee iteration order | Do not rely on iteration order as a contract; if order is needed, design the API accordingly |
+| "Catching `UnsupportedOperationException` and continuing means the data was edited." | Ignoring the exception does not perform the business operation | Edit an owned mutable collection properly, or create a new mutable copy |
 
-**Về thứ tự:** Những chương trình ví dụ cố ý in `size`, `containsKey` và value theo khóa thay vì in trực tiếp một map có nhiều entry rồi giả định thứ tự cụ thể. Không dựa vào thứ tự iteration của `Map.copyOf` để làm logic ứng dụng.
+**Regarding ordering:** the example programs intentionally print `size`, `containsKey`, and values by key rather than directly printing a multi-entry map and assuming a specific order. Do not rely on `Map.copyOf` iteration order for application logic.
 
-## 11. Checklist kiểm thử cho một API dùng `Map.copyOf`
+## 11. Testing Checklist for an API Using `Map.copyOf`
 
-Khi review một constructor, getter hoặc service trả map, đặt các câu hỏi:
+When reviewing a constructor, getter, or service returning a map, ask these questions:
 
-1. **Tầng map:** sau khi lấy snapshot, thêm/xóa/thay entry ở source có làm thay đổi `size`, `containsKey`, `get` của snapshot không?
-2. **Khả năng sửa qua kết quả:** `put`, `remove`, `clear` từ API trả về có bị từ chối không?
-3. **Tầng value:** nếu value là `List`, `Map` hoặc domain object mutable, sửa value ở nơi khác có hiện ra qua snapshot không? Nếu không mong muốn, đã copy/value-freeze chưa?
-4. **Tầng key:** có khóa nào chứa field mutable tham gia `equals` hoặc `hashCode` không? Nếu có, thay bằng khóa ổn định.
-5. **Null:** đầu vào có thể chứa key/value `null` không? Nếu có, validator phải xử lý trước `Map.copyOf`.
-6. **Sở hữu dữ liệu:** caller nào còn giữ reference đến source và nested object? Ai có quyền sửa các object đó?
-7. **Đa luồng:** lúc tạo snapshot source có thể đang được sửa từ thread khác không? Có đồng bộ phù hợp không?
-8. **Hợp đồng công khai:** tên method và tài liệu có nói rõ unmodifiable snapshot, hay chỉ viết chung chung “read-only map”?
-9. **Tương thích Java:** `Map.copyOf` yêu cầu Java 10 trở lên; dự án Java 17+ dùng bình thường, không cần API thay thế cũ.
-10. **Giá trị bất biến sâu:** nếu cấu trúc lồng nhiều lớp, đã làm rõ đến tầng nào là immutable và đến tầng nào chỉ là shallow-copy chưa?
+1. **Map layer:** after taking a snapshot, does adding/removing/replacing entries in the source change the snapshot's `size`, `containsKey`, or `get`?
+2. **Modifiability through the result:** are `put`, `remove`, `clear` on the returned API rejected?
+3. **Value layer:** if a value is a mutable `List`, `Map`, or domain object, does mutating the value elsewhere show up through the snapshot? If unwanted, has it been copied/value-frozen?
+4. **Key layer:** does any key contain mutable fields participating in `equals` or `hashCode`? If so, replace with a stable key.
+5. **Null:** could the input contain `null` keys/values? If so, the validator must handle it before `Map.copyOf`.
+6. **Data ownership:** which callers still hold references to the source and nested objects? Who is allowed to mutate those objects?
+7. **Multithreading:** could the source be mutated by another thread while taking the snapshot? Is proper synchronization in place?
+8. **Public contract:** do method names and documentation explicitly state an unmodifiable snapshot, or just say a vague "read-only map"?
+9. **Java compatibility:** `Map.copyOf` requires Java 10 or later; Java 17+ projects use it normally without needing older workarounds.
+10. **Deep value immutability:** if the structure has multiple nested layers, is it clear up to which layer it is immutable and where it is only a shallow copy?
 
-Một test chỉ xác nhận `snapshot.put(...)` ném `UnsupportedOperationException` là **chưa đủ** để khẳng định không còn aliasing. Phải kiểm thử cả **source thay đổi cấu trúc** lẫn **key/value mutable thay đổi trạng thái**.
+A test that only verifies `snapshot.put(...)` throws `UnsupportedOperationException` is **not enough** to confirm there is no aliasing. You must test both **structural source changes** and **state mutations on mutable keys/values**.
 
-## 12. Bài tập và đáp án
+## 12. Exercises and Answers
 
-**Câu 1.** Có mã:
+**Question 1.** Given the code:
 
 ~~~java
 Map<String, StringBuilder> source = new HashMap<>();
@@ -565,31 +565,31 @@ var copied = Map.copyOf(source);
 value.append("B");
 ~~~
 
-Giả sử ở trong phương thức, `copied.get("key").toString()` cho kết quả gì?
+Assuming this is inside a method, what does `copied.get("key").toString()` evaluate to?
 
-**Câu 2.** `Map.copyOf(source)` đã hoàn thành, sau đó `source.clear()`. Việc này có làm xóa các entry trong kết quả `copyOf` không?
+**Question 2.** `Map.copyOf(source)` has completed, and then `source.clear()` is called. Does this erase the entries in the `copyOf` result?
 
-**Câu 3.** Với `Map<String, List<String>>` và các list value có thể được sửa, vì sao chỉ dùng `Map.copyOf` không đủ? Cần thêm bước gì?
+**Question 3.** Given `Map<String, List<String>>` where the value lists can be modified, why is using only `Map.copyOf` insufficient? What extra step is needed?
 
-**Câu 4.** Một key có `hashCode` dựa vào trường `name` và caller có thể đổi `name` qua setter. Dùng `Map.copyOf` có sửa được rủi ro đó không?
+**Question 4.** A key has `hashCode` based on a `name` field and a caller can change `name` via a setter. Does using `Map.copyOf` fix that risk?
 
-**Câu 5.** `Collections.unmodifiableMap(source)` khác `Map.copyOf(source)` ở điều gì nếu `source` vẫn còn mutable?
+**Question 5.** How does `Collections.unmodifiableMap(source)` differ from `Map.copyOf(source)` if `source` is still mutable?
 
-**Câu 6.** `Map.copyOf` gặp map nguồn có `null` key hoặc value sẽ làm gì?
+**Question 6.** What will `Map.copyOf` do if given a source map with a `null` key or value?
 
-**Câu 7.** Khi có `Map.copyOf(Map<String, List<User>>)` và mỗi `User` có setter, gọi thêm `List.copyOf` cho các value đã đủ bảo đảm immutable sâu chưa?
+**Question 7.** Given `Map.copyOf(Map<String, List<User>>)` where each `User` has setters, is also calling `List.copyOf` on the values enough to guarantee deep immutability?
 
-**Đáp án:**
+**Answers:**
 
-1. `"AB"` — cùng reference `StringBuilder`; copy map không đóng băng nội dung value.
-2. Không — thay đổi cấu trúc source sau đó không làm mất ánh xạ ở bản sao.
-3. Sao chép từng list value bằng `List.copyOf` (hoặc chuyển sang dữ liệu immutable tương đương), rồi mới `Map.copyOf` map ngoài; với phần tử `String` immutable, cách này bảo vệ đủ các tầng của ví dụ.
-4. Không — `copyOf` giữ key object; khóa có trạng thái dùng cho `equals`/`hashCode` cần ổn định.
-5. `unmodifiableMap` là live view có thể phản ánh thay đổi của source; `copyOf` tạo snapshot ánh xạ.
-6. Ném `NullPointerException`.
-7. Chưa — `List.copyOf` cũng là sao chép nông đối với các phần tử `User`; cần chuyển/copy mỗi `User` sang dạng bất biến nếu đó là yêu cầu.
+1. `"AB"` — same `StringBuilder` reference; copying the map does not freeze value contents.
+2. No — subsequent structural changes to the source do not remove mappings from the copy.
+3. Copy each value list with `List.copyOf` (or convert to equivalent immutable data), then call `Map.copyOf` on the outer map; with immutable `String` elements, this protects all layers in the example.
+4. No — `copyOf` retains key objects; keys whose state is used for `equals`/`hashCode` must remain stable.
+5. `unmodifiableMap` is a live view that can reflect changes to the source; `copyOf` creates a snapshot of mappings.
+6. Throws `NullPointerException`.
+7. Not yet — `List.copyOf` is also a shallow copy of the `User` elements; each `User` must be converted/copied into an immutable form if that is required.
 
-## 13. Tài liệu API và ngôn ngữ đang áp dụng
+## 13. Current API and Language Documentation
 
 - **Oracle Javadoc — `Map.copyOf`:** https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)
 - **Oracle Javadoc — `List.copyOf`:** https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)
@@ -598,4 +598,4 @@ Giả sử ở trong phương thức, `copied.get("key").toString()` cho kết q
 - **Java SE collections — Unmodifiable Maps:** https://docs.oracle.com/en/java/javase/21/core/creating-immutable-lists-sets-and-maps.html
 - **JEP 286 — Local-Variable Type Inference (Java 10):** https://openjdk.org/jeps/286
 
-**Kết luận:** `Map.copyOf` chặn sửa đổi **các ánh xạ bên ngoài**, nhưng nó **giữ reference tới từng key và value**. Nếu khóa hoặc giá trị mutable, map trả về chưa phải một ảnh chụp bất biến sâu. Muốn dữ liệu an toàn tại ranh giới API, hãy dùng khóa immutable, quyết định rõ mức copy của value và sao chép từng tầng cần thiết trước khi tạo map unmodifiable.
+**Conclusion:** `Map.copyOf` prevents modification of **the outer mappings**, but it **keeps references to each key and value**. If keys or values are mutable, the returned map is not yet a deeply immutable snapshot. To keep data safe at API boundaries, use immutable keys, decide the copy depth for values explicitly, and copy each required layer before creating the unmodifiable map.

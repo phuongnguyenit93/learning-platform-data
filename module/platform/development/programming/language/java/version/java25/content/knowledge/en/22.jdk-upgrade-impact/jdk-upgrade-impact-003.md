@@ -1,55 +1,55 @@
-# Kiểm tra API bị loại bỏ, bị hạn chế hoặc có thay đổi hành vi ảnh hưởng mã đang dùng
+# Reviewing Removed, Restricted, or Behavior-Changed APIs Affecting Existing Code
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Nâng cấp JDK không chỉ là đổi phiên bản compiler hoặc thay image container. Một ứng dụng có thể vẫn biên dịch được nhưng gặp lỗi khi chạy vì một API đã bị xóa, một quyền truy cập nội bộ bị đóng, một lời gọi JNI cần khai báo quyền native access, hoặc một API vẫn tồn tại nhưng hành vi mặc định đã đổi.
+A JDK upgrade is not merely swapping a compiler version or a container image. An application may still compile yet fail at runtime because an API was removed, internal access was closed, a JNI call requires declaring native access permission, or an API still exists while its default behavior changed.
 
-Với Java 25, cần phân biệt ba dạng tương thích:
+For Java 25, three forms of compatibility must be distinguished:
 
-| Dạng | Câu hỏi cần kiểm tra | Ví dụ lỗi |
+| Form | Question to Check | Example Failure |
 | --- | --- | --- |
-| **Source compatibility** | Source hiện tại còn biên dịch được không? | Gọi constructor đã bị xóa hoặc import lớp đã bị loại bỏ. |
-| **Binary compatibility** | Class/JAR đã biên dịch có liên kết và nạp được không? | Bytecode tham chiếu method/constructor không còn trong runtime. |
-| **Behavioral compatibility** | Chương trình còn cho kết quả và hành vi như trước không? | File.delete() trả false với file read-only trên Windows; TLS handshake bị từ chối thuật toán cũ. |
+| **Source compatibility** | Does current source still compile? | Calling a removed constructor or importing a removed class. |
+| **Binary compatibility** | Do compiled classes/JARs still link and load? | Bytecode references a method/constructor no longer present in the runtime. |
+| **Behavioral compatibility** | Does the program still produce the same results and behavior as before? | `File.delete()` returns `false` on read-only files on Windows; TLS handshake rejects legacy algorithms. |
 
-**JDK 25 là một bản LTS**, nhưng việc chuyển từ JDK 8, 11, 17 hoặc 21 lên JDK 25 vẫn cần kiểm tra các thay đổi đã xuất hiện ở những release trung gian. Đặc biệt, một số thay đổi lớn xảy ra từ JDK 17, 18, 23 và 24, sau đó tiếp tục ảnh hưởng khi chạy trên JDK 25.
+**JDK 25 is an LTS release**, yet migrating from JDK 8, 11, 17, or 21 to JDK 25 still requires checking changes introduced in intermediate releases. In particular, several major changes took place in JDK 17, 18, 23, and 24 and continue to affect execution on JDK 25.
 
-Bài **Kiểm tra API bị loại bỏ, bị hạn chế hoặc có thay đổi hành vi ảnh hưởng mã đang dùng**, thuộc chương **Tác động nâng cấp** của lộ trình **JAVA_VERSION_JAVA25**, hướng dẫn:
+The lesson **Reviewing Removed, Restricted, or Behavior-Changed APIs Affecting Existing Code**, in the **Upgrade Impact** chapter of the **JAVA_VERSION_JAVA25** track, covers:
 
-1. Phân loại API đã xóa, API deprecated for removal, tính năng bị tắt và hành vi đã đổi.
-2. Xác định các thay đổi quan trọng trong JDK 24 và JDK 25.
-3. Kiểm tra những thay đổi nền tảng từ JDK 17, 18 và 23 vẫn ảnh hưởng ứng dụng.
-4. Thay thế API hoặc cấu hình cũ bằng lựa chọn được hỗ trợ.
-5. Quét bytecode, JDK internals và native access trước khi nâng cấp.
-6. Thiết kế kiểm thử tương thích, rollout và phương án quay lui.
+1. Classifying removed APIs, APIs deprecated for removal, disabled features, and changed behaviors.
+2. Identifying key changes in JDK 24 and JDK 25.
+3. Checking foundational changes from JDK 17, 18, and 23 that still impact applications.
+4. Replacing legacy APIs or configurations with supported alternatives.
+5. Scanning bytecode, JDK internals, and native access before upgrading.
+6. Designing compatibility tests, rollout, and rollback plans.
 
-**Phạm vi:** bài tập trung vào các thay đổi còn có ý nghĩa khi ứng dụng chạy trên JDK 25. Các flag, cơ chế hoặc API đã bị loại bỏ được nhắc đến để nhận diện mã cũ và lập kế hoạch chuyển đổi; không hướng dẫn dùng chúng như giải pháp mới.
+**Scope:** this lesson focuses on changes that remain relevant when running an application on JDK 25. Removed flags, mechanisms, or APIs are mentioned to help identify legacy code and plan migration; they are not presented as new solutions.
 
-## 2. Đọc đúng trạng thái của một API hoặc tính năng
+## 2. Reading the Status of an API or Feature Correctly
 
-Không phải mọi dòng cảnh báo trong tài liệu migration đều có cùng mức độ khẩn cấp.
+Not every warning line in migration documentation carries the same urgency.
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 | --- | --- | --- |
-| **Removed** | API/tính năng không còn trong release đích. | Xóa lời gọi cũ và thay bằng API hoặc cách triển khai khác. |
-| **Deprecated** | API vẫn tồn tại nhưng không nên dùng cho code mới. | Lập kế hoạch thay thế; kiểm tra lý do deprecation. |
-| **Deprecated for removal** | API có ý định bị loại bỏ trong tương lai. | Ưu tiên chuyển đổi, không thêm phụ thuộc mới. |
-| **Restricted** | API vẫn tồn tại nhưng cần quyền truy cập hoặc điều kiện runtime cụ thể. | Cấp quyền đúng phạm vi hoặc thay bằng API được khuyến nghị. |
-| **Behavior changed** | API còn tồn tại nhưng kết quả, ngoại lệ hoặc mặc định đã đổi. | Kiểm tra test và logic phụ thuộc vào hành vi cũ. |
-| **Obsolete option** | Flag có thể vẫn được nhận diện nhưng không còn tác dụng hoặc sắp bị xóa. | Gỡ khỏi startup script; không dựa vào nó để sửa lỗi. |
+| **Removed** | The API/feature no longer exists in the target release. | Remove old calls and replace with another API or implementation. |
+| **Deprecated** | The API still exists but should not be used in new code. | Plan replacement; check the reason for deprecation. |
+| **Deprecated for removal** | The API is intended to be removed in a future release. | Prioritize migration; do not add new dependencies on it. |
+| **Restricted** | The API still exists but requires specific runtime permissions or conditions. | Grant scoped permission or replace with a recommended API. |
+| **Behavior changed** | The API remains, but return values, exceptions, or defaults changed. | Check tests and logic relying on old behavior. |
+| **Obsolete option** | The flag may still be accepted but has no effect or is slated for removal. | Remove from startup scripts; do not rely on it to fix errors. |
 
-Một API deprecated chưa chắc đã bị xóa trong release kế tiếp. Ngược lại, một API không deprecated nhưng hành vi thay đổi vẫn có thể làm hỏng ứng dụng. Vì vậy, kiểm tra cả compiler warning, runtime warning, release notes và integration test.
+A deprecated API is not necessarily removed in the very next release. Conversely, an API that is not deprecated but changes behavior can still break an application. Therefore, inspect compiler warnings, runtime warnings, release notes, and integration tests together.
 
-## 3. Các API Java SE bị xóa trực tiếp trong JDK 25
+## 3. Java SE APIs Directly Removed in JDK 25
 
-Theo Oracle JDK Migration Guide, hai mục Java SE API được liệt kê là bị xóa trong Java SE 25:
+According to the Oracle JDK Migration Guide, two Java SE API items are listed as removed in Java SE 25:
 
-| API bị xóa | Lý do / ảnh hưởng | Cách chuyển đổi |
+| Removed API | Reason / Impact | Migration Path |
 | --- | --- | --- |
-| **javax.swing.plaf.synth.SynthLookAndFeel.load(URL)** | Overload cũ đã deprecated for removal. | Dùng **load(InputStream, Class<?>)** để nạp file Synth, hoặc **setStyleFactory(...)** nếu ứng dụng tự cung cấp style factory. |
-| **javax.swing.plaf.basic.BasicSliderUI()** | Constructor không tham số bị đưa vào nhầm API từ JDK 16, deprecated for removal từ JDK 23 và bị xóa trong JDK 25. | Dùng **BasicSliderUI(JSlider)** hoặc để Look and Feel tạo UI delegate qua cơ chế **createUI(JComponent)**. |
+| **`javax.swing.plaf.synth.SynthLookAndFeel.load(URL)`** | The old overload was deprecated for removal. | Use **`load(InputStream, Class<?>)`** to load Synth files, or **`setStyleFactory(...)`** if the application supplies its own style factory. |
+| **`javax.swing.plaf.basic.BasicSliderUI()`** | The no-arg constructor was accidentally exposed in JDK 16, deprecated for removal in JDK 23, and removed in JDK 25. | Use **`BasicSliderUI(JSlider)`** or let the Look and Feel create the UI delegate via **`createUI(JComponent)`**. |
 
-Ví dụ chuyển cách nạp Synth Look and Feel:
+Example migrating Synth Look and Feel loading:
 
 ~~~java
 import javax.swing.UIManager;
@@ -64,7 +64,7 @@ public final class SynthThemeLoader {
         try (InputStream input = SynthThemeLoader.class
                 .getResourceAsStream("/theme/synth.xml")) {
             if (input == null) {
-                throw new IllegalStateException("Không tìm thấy theme/synth.xml");
+                throw new IllegalStateException("theme/synth.xml not found");
             }
             lookAndFeel.load(input, SynthThemeLoader.class);
         }
@@ -74,9 +74,9 @@ public final class SynthThemeLoader {
 }
 ~~~
 
-Ví dụ này sử dụng overload còn được hỗ trợ trong Java 25. Tham số Class làm resource base để Synth giải quyết các đường dẫn tương đối trong file theme.
+This example uses the overload still supported in Java 25. The `Class` parameter serves as the resource base so Synth can resolve relative paths in the theme file.
 
-Với BasicSliderUI, nếu thật sự cần tạo delegate trực tiếp, phải truyền JSlider:
+For `BasicSliderUI`, if you genuinely need to instantiate the delegate directly, pass a `JSlider`:
 
 ~~~java
 import javax.swing.JSlider;
@@ -86,20 +86,20 @@ JSlider slider = new JSlider();
 BasicSliderUI ui = new BasicSliderUI(slider);
 ~~~
 
-Trong ứng dụng Swing thông thường, không nên tự khởi tạo UI delegate nếu Look and Feel đã quản lý vòng đời đó.
+In typical Swing applications, you should not instantiate UI delegates directly when the Look and Feel already manages that lifecycle.
 
-## 4. Constructor Socket không còn tạo được datagram socket
+## 4. `Socket` Constructors Can No Longer Create Datagram Sockets
 
-JDK 25 thay đổi hai constructor deprecated của java.net.Socket có tham số stream. Khi stream là false, chúng ném IllegalArgumentException. Không thể tiếp tục dùng các constructor này để tạo UDP/datagram socket.
+JDK 25 changes the two deprecated `java.net.Socket` constructors that take a `stream` parameter. When `stream` is `false`, they throw `IllegalArgumentException`. These constructors can no longer be used to create UDP/datagram sockets.
 
-Mẫu cũ:
+Old pattern:
 
 ~~~java
-// Mẫu cũ: không còn hợp lệ trong JDK 25
+// Old pattern: no longer valid in JDK 25
 Socket socket = new Socket(address, port, false);
 ~~~
 
-Mẫu đúng:
+Correct pattern:
 
 ~~~java
 import java.net.DatagramSocket;
@@ -108,35 +108,35 @@ import java.net.InetSocketAddress;
 try (DatagramSocket socket =
         new DatagramSocket(new InetSocketAddress(0))) {
     socket.connect(remoteAddress, remotePort);
-    // Gửi/nhận DatagramPacket theo giao thức UDP.
+    // Send/receive DatagramPacket over UDP.
 }
 ~~~
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **Socket** biểu diễn kết nối stream như TCP.
-- **DatagramSocket** biểu diễn giao tiếp datagram như UDP.
+- **`Socket`** represents a stream connection such as TCP.
+- **`DatagramSocket`** represents datagram communication such as UDP.
 
-Hai constructor cũ vẫn có mặt nhưng đã đổi hành vi và được lên kế hoạch loại bỏ trong release tương lai. Không giữ chúng chỉ vì code vẫn biên dịch được.
+The two legacy constructors remain present, but their behavior changed and they are scheduled for removal in a future release. Do not keep them simply because the code still compiles.
 
-## 5. Các thay đổi hành vi đáng chú ý trong JDK 25
+## 5. Notable Behavioral Changes in JDK 25
 
-Một số thay đổi không làm source code lỗi biên dịch nhưng có thể khiến test hoặc ứng dụng production hoạt động khác:
+Several changes do not cause compile errors in source code yet can make tests or production applications behave differently:
 
-| Khu vực | Thay đổi | Ảnh hưởng có thể gặp |
+| Area | Change | Potential Impact |
 | --- | --- | --- |
-| File trên Windows | **File.delete()** không còn tự xóa thuộc tính DOS read-only trước khi xóa file. | Lệnh xóa trả false nếu file thường có thuộc tính read-only. |
-| Path trên Windows | Path có thành phần tên file/thư mục kết thúc bằng dấu cách bị từ chối nhất quán. | mkdir() có thể trả false, createNewFile() có thể ném IOException. |
-| ICC profile | Các instance dùng chung do JDK cung cấp không còn cho phép ứng dụng sửa dữ liệu profile. | Gọi thao tác sửa trên instance dùng chung có thể ném exception. |
-| Console | System.console() mặc định không còn dựa trên JLine. | Trải nghiệm line editing/terminal nâng cao có thể khác so với JDK 22–24. |
-| jpackage | Runtime image không còn tự đưa service bindings vào mặc định. | Service provider không có trong runtime image nếu không được thêm rõ ràng. |
-| TLS 1.2/DTLS 1.2 | SHA-1 handshake signatures bị vô hiệu hóa mặc định. | Kết nối tới peer chỉ hỗ trợ chữ ký handshake SHA-1 có thể thất bại. |
+| Files on Windows | **`File.delete()`** no longer clears the DOS read-only attribute automatically before deleting a file. | Deletion returns `false` if a regular file has the read-only attribute. |
+| Paths on Windows | Paths whose file/directory name components end with a space are rejected consistently. | `mkdir()` may return `false`; `createNewFile()` may throw `IOException`. |
+| ICC profiles | Shared instances provided by the JDK no longer allow applications to modify profile data. | Calling mutating operations on shared instances may throw an exception. |
+| Console | `System.console()` is no longer backed by JLine by default. | Advanced line editing/terminal experience may differ compared to JDK 22–24. |
+| `jpackage` | Runtime images no longer include service bindings by default. | Service providers are absent from the runtime image unless explicitly added. |
+| TLS 1.2/DTLS 1.2 | SHA-1 handshake signatures are disabled by default. | Connections to peers that only support SHA-1 handshake signatures may fail. |
 
-### 5.1. Xóa file read-only trên Windows
+### 5.1. Deleting Read-Only Files on Windows
 
-Từ JDK 25, File.delete() trả false với regular file có DOS read-only attribute. Trước đó JDK tự xóa thuộc tính này rồi mới thử xóa file; hai thao tác không nguyên tử nên có thể để lại file với thuộc tính đã bị đổi nếu xóa thất bại.
+Starting in JDK 25, `File.delete()` returns `false` for regular files with the DOS read-only attribute. Previously, the JDK cleared that attribute before attempting deletion; the two operations were non-atomic and could leave the file with modified attributes if deletion failed.
 
-Nếu nghiệp vụ thực sự cho phép xóa file read-only, hãy bỏ thuộc tính một cách tường minh:
+If business logic legitimately allows deleting read-only files, clear the attribute explicitly:
 
 ~~~java
 import java.io.IOException;
@@ -156,35 +156,35 @@ static void deleteReadOnlyFile(Path path) throws IOException {
 }
 ~~~
 
-Chỉ thực hiện bước bỏ read-only khi chính sách nghiệp vụ cho phép. Không dùng thuộc tính file làm cách vượt qua quyền truy cập của hệ điều hành.
+Only clear the read-only flag when permitted by business policy. Do not treat file attributes as a way to bypass OS access controls.
 
-JDK 25 có property **jdk.io.File.allowDeleteReadOnlyFiles=true** để tạm khôi phục hành vi cũ. Đây là compatibility switch cho giai đoạn chuyển đổi; nên sửa code xóa file và gỡ property khỏi cấu hình dài hạn.
+JDK 25 provides the property **`jdk.io.File.allowDeleteReadOnlyFiles=true`** to temporarily restore the old behavior. This is a compatibility switch for the transition period; fix the deletion code and remove the property from long-term configurations.
 
-### 5.2. Path kết thúc bằng dấu cách trên Windows
+### 5.2. Paths Ending with a Space on Windows
 
-Tên file/thư mục có thành phần kết thúc bằng dấu cách không phải pathname hợp lệ trên Windows. JDK 25 khiến thao tác file thất bại nhất quán thay vì có lúc trông như thành công.
+File or directory names with components ending in a space are not valid pathnames on Windows. JDK 25 makes file operations fail consistently instead of occasionally appearing to succeed.
 
-Hãy kiểm tra dữ liệu tên file đến từ người dùng, import, batch hoặc hệ thống ngoài. Nếu chuẩn nghiệp vụ cho phép chuẩn hóa tên, thực hiện chuẩn hóa ở ranh giới nhập dữ liệu và ghi nhận thay đổi. Không âm thầm trim mọi path hệ thống vì điều đó có thể làm hai tên khác nhau trở thành cùng một file.
+Validate filenames coming from users, imports, batches, or external systems. If business rules allow normalizing names, normalize at the data ingestion boundary and log the change. Do not silently trim every system path, as that could collapse two distinct names into the same file.
 
-### 5.3. Console không còn JLine mặc định
+### 5.3. Console No Longer Uses JLine by Default
 
-Trong JDK 22–24, implementation mặc định của System.console() dựa trên JLine. JDK 25 đưa implementation JLine trở lại chế độ opt-in. Nếu ứng dụng phụ thuộc line editing, history hoặc tính năng terminal nâng cao, hãy kiểm tra trên môi trường terminal/IDE thật.
+In JDK 22–24, the default implementation of `System.console()` was based on JLine. JDK 25 returns the JLine implementation to opt-in mode. If an application depends on line editing, history, or advanced terminal features, test in real terminal/IDE environments.
 
-Nếu tính năng đó là yêu cầu sản phẩm, nên khai báo và sử dụng thư viện terminal như một dependency trực tiếp thay vì dựa vào implementation nội bộ của System.console().
+If those features are a product requirement, declare and use a terminal library as a direct dependency rather than relying on the internal implementation of `System.console()`.
 
-## 6. jpackage không còn tự bind service providers
+## 6. `jpackage` No Longer Automatically Binds Service Providers
 
-Từ JDK 25, jpackage tạo runtime image mà không tự bao gồm service bindings. Runtime image có thể chứa ít module hơn so với image tạo bằng JDK trước đó.
+Starting in JDK 25, `jpackage` creates runtime images without automatically including service bindings. The runtime image may contain fewer modules than images created with earlier JDKs.
 
-Điều này có thể ảnh hưởng ứng dụng dùng:
+This can affect applications that use:
 
-- ServiceLoader.
-- JDBC drivers được phát hiện qua service provider.
+- `ServiceLoader`.
+- JDBC drivers discovered via service providers.
 - Logging providers.
-- Plugin hoặc framework tìm implementation qua module service binding.
-- Các service implementation nằm trong module path nhưng không được thêm trực tiếp.
+- Plugins or frameworks locating implementations via module service bindings.
+- Service implementations on the module path that are not added explicitly.
 
-Nếu runtime image cần service providers, thêm --bind-services vào các jlink options của jpackage:
+If the runtime image needs service providers, add `--bind-services` to `jpackage`'s jlink options:
 
 ~~~bash
 jpackage --name OrdersApp ^
@@ -193,471 +193,471 @@ jpackage --name OrdersApp ^
   --jlink-options "--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services"
 ~~~
 
-Trong ví dụ Windows, dấu ^ là ký hiệu nối dòng của cmd.exe; khi chạy PowerShell, có thể viết lệnh trên một dòng hoặc dùng dấu backtick để nối dòng. Trên Linux/macOS dùng dấu backslash để nối dòng.
+In the Windows example, `^` is the `cmd.exe` line-continuation character; in PowerShell, you can write the command on one line or use a backtick for line continuation. On Linux/macOS, use a backslash for line continuation.
 
-Đừng thêm --bind-services theo thói quen cho mọi image. Hãy kiểm tra service provider thực tế mà ứng dụng cần, sau đó xác nhận module đã có trong image bằng java --list-modules và chạy smoke test trên đúng runtime image đã đóng gói.
+Do not add `--bind-services` out of habit to every image. Check which service providers the application actually needs, then confirm the modules are present in the image with `java --list-modules` and run a smoke test on the exact packaged runtime image.
 
-## 7. Thay đổi bảo mật TLS và provider mật mã
+## 7. TLS Security and Cryptographic Provider Changes
 
-Nâng cấp JDK có thể làm một kết nối hoặc thao tác mật mã cũ thất bại dù source code không đổi. Hai nhóm cần kiểm tra trong JDK 25:
+A JDK upgrade can break an existing connection or cryptographic operation even when source code is unchanged. Two areas to check in JDK 25:
 
-### 7.1. SHA-1 trong TLS/DTLS 1.2 handshake
+### 7.1. SHA-1 in TLS/DTLS 1.2 Handshakes
 
-JDK 25 mặc định vô hiệu hóa các chữ ký handshake SHA-1 cho TLS 1.2 và DTLS 1.2, gồm:
+JDK 25 disables SHA-1 handshake signatures by default for TLS 1.2 and DTLS 1.2, including:
 
-- **rsa_pkcs1_sha1**
-- **ecdsa_sha1**
-- **dsa_sha1**
+- **`rsa_pkcs1_sha1`**
+- **`ecdsa_sha1`**
+- **`dsa_sha1`**
 
-Điều này áp dụng cho chữ ký trong quá trình handshake, không đồng nghĩa mọi chữ ký SHA-1 ở mọi định dạng dữ liệu đều bị loại bỏ cùng lúc.
+This applies to signatures during the handshake; it does not mean every SHA-1 signature across all data formats is removed at the same time.
 
-Nếu kết nối thất bại sau nâng cấp, kiểm tra log JSSE và cấu hình thuật toán của peer. Giải pháp bền vững là cập nhật server/client, chứng chỉ và cấu hình TLS để dùng thuật toán chữ ký hiện đại được hỗ trợ. Không khôi phục SHA-1 chỉ để làm cho kết nối cũ tiếp tục hoạt động.
+If a connection fails after upgrading, inspect JSSE logs and the peer's algorithm configuration. The durable solution is to update server/client, certificates, and TLS settings to use supported modern signature algorithms. Do not re-enable SHA-1 simply to keep legacy connections working.
 
-### 7.2. SunPKCS11 bỏ một số PBE SecretKeyFactory
+### 7.2. SunPKCS11 Drops Certain PBE `SecretKeyFactory` Implementations
 
-JDK 25 loại bỏ các implementation password-based SecretKeyFactory trong provider SunPKCS11, ví dụ các nhóm:
+JDK 25 removes password-based `SecretKeyFactory` implementations in the `SunPKCS11` provider, such as:
 
-- **PBEWithHmac[MD]AndAES_128**
-- **PBEWithHmac[MD]AndAES_256**
-- **HmacPBE[MD]**
+- **`PBEWithHmac[MD]AndAES_128`**
+- **`PBEWithHmac[MD]AndAES_256`**
+- **`HmacPBE[MD]`**
 
-Trong đó [MD] có thể là SHA1, SHA224, SHA256, SHA384 hoặc SHA512. Các implementation cũ tạo key encoding khác với implementation tương ứng của SunJCE, dễ gây nhầm lẫn và lỗi liên thông.
+where `[MD]` can be `SHA1`, `SHA224`, `SHA256`, `SHA384`, or `SHA512`. The old implementations produced key encodings different from the corresponding `SunJCE` implementations, easily causing confusion and interoperability errors.
 
-Nếu ứng dụng gọi các thuật toán này qua SunPKCS11, hãy kiểm tra provider thực tế và mục đích sử dụng. Với password-based encryption thông thường, dùng provider được hỗ trợ như SunJCE nếu phù hợp; nếu yêu cầu thao tác trong HSM, kiểm tra cơ chế PKCS#11 native được thiết bị/provider hỗ trợ và kiểm thử khả năng tương thích key encoding.
+If the application calls these algorithms via `SunPKCS11`, verify the actual provider and intended use. For general password-based encryption, use a supported provider such as `SunJCE` when appropriate; if HSM execution is required, verify native PKCS#11 mechanisms supported by the device/provider and test key encoding compatibility.
 
-JDK 25 cũng cải thiện PBE của SunJCE để hỗ trợ password Unicode theo UTF-8. Nếu hệ thống dùng password không phải ASCII, hãy kiểm tra lại quá trình tạo/đọc dữ liệu mã hóa ở cả hai đầu và xác nhận cùng quy tắc chuyển password thành bytes.
+JDK 25 also improves `SunJCE` PBE to support Unicode passwords via UTF-8. If the system uses non-ASCII passwords, re-verify encryption/decryption at both ends and confirm they share the same password-to-bytes conversion rules.
 
-### 7.3. Root certificates bị loại khỏi cacerts
+### 7.3. Root Certificates Removed from `cacerts`
 
-JDK 25 loại bỏ các root certificate đã hết hạn hoặc không còn được sử dụng, gồm Baltimore CyberTrust Root sau ngày hết hạn và hai root của Camerfirma. Nếu hệ thống kết nối tới endpoint cũ, chain có thể không còn được trust như trước.
+JDK 25 removes expired or discontinued root certificates, including Baltimore CyberTrust Root after its expiration date and two Camerfirma roots. If the system connects to legacy endpoints, chains may no longer be trusted as before.
 
-Không nên thêm lại root đã bị loại một cách tự động. Kiểm tra chain, issuer và thời hạn; yêu cầu đối tác cập nhật certificate chain sang CA còn được tin cậy. Nếu tổ chức quản lý trust store riêng, rà soát chính sách tin cậy và vòng đời chứng chỉ của tổ chức.
+Do not automatically re-add removed roots. Inspect the chain, issuer, and validity period; ask partners to update their certificate chain to a currently trusted CA. If your organization manages its own truststore, review your organization's trust policies and certificate lifecycle.
 
-## 8. Security Manager đã bị vô hiệu hóa từ JDK 24
+## 8. Security Manager Has Been Disabled Since JDK 24
 
-Đây là thay đổi cần xử lý khi nâng từ JDK 17 hoặc 21 lên JDK 25. JDK 24 đã **permanently disable Security Manager**. API vẫn còn để duy trì một phần tương thích, nhưng không còn thực thi mô hình kiểm soát quyền cũ.
+This is a change that must be handled when upgrading from JDK 17 or 21 to JDK 25. JDK 24 **permanently disabled the Security Manager**. The APIs remain for partial compatibility, but they no longer enforce the old permission model.
 
-Các hành vi quan trọng:
+Important behaviors:
 
-| API/cấu hình | Hành vi trên JDK 24+ |
+| API/Configuration | Behavior on JDK 24+ |
 | --- | --- |
-| Khởi chạy với **-Djava.security.manager** | JVM báo lỗi và thoát. |
-| **System.setSecurityManager(...)** | Ném UnsupportedOperationException. |
-| **System.getSecurityManager()** | Luôn trả null. |
-| **SecurityManager.checkPermission(...)** | Ném SecurityException/AccessControlException theo API. |
-| **AccessController.doPrivileged(...)** | Thực thi action ngay, như khi không có Security Manager. |
-| **Policy.setPolicy(...)** | Ném UnsupportedOperationException. |
-| **Subject.getSubject(...)** | Ném UnsupportedOperationException. |
+| Launching with **`-Djava.security.manager`** | JVM reports an error and exits. |
+| **`System.setSecurityManager(...)`** | Throws `UnsupportedOperationException`. |
+| **`System.getSecurityManager()`** | Always returns `null`. |
+| **`SecurityManager.checkPermission(...)`** | Throws `SecurityException`/`AccessControlException` per API. |
+| **`AccessController.doPrivileged(...)`** | Executes the action immediately, as if no Security Manager is present. |
+| **`Policy.setPolicy(...)`** | Throws `UnsupportedOperationException`. |
+| **`Subject.getSubject(...)`** | Throws `UnsupportedOperationException`. |
 
-Với JAAS, chuyển:
+For JAAS, migrate:
 
-- **Subject.getSubject(AccessController.getContext())** sang **Subject.current()**.
-- **Subject.doAs(...)** sang **Subject.callAs(...)**.
+- **`Subject.getSubject(AccessController.getContext())`** to **`Subject.current()`**.
+- **`Subject.doAs(...)`** to **`Subject.callAs(...)`**.
 
-Không có API Java thay thế trực tiếp cho Security Manager. Nếu ứng dụng dùng nó để sandbox plugin hoặc mã không tin cậy, chuyển ranh giới bảo mật ra ngoài JVM: process riêng, user hệ điều hành riêng, container, quyền filesystem/network tối thiểu và IPC được kiểm soát.
+There is no direct Java API replacement for the Security Manager. If the application used it to sandbox plugins or untrusted code, move the security boundary outside the JVM: separate processes, separate OS users, containers, least-privilege filesystem/network permissions, and controlled IPC.
 
-Nếu thư viện chỉ gọi System.getSecurityManager() để kiểm tra null hoặc gọi AccessController.doPrivileged() theo idiom cũ, nó có thể vẫn chạy nhưng các lời gọi đó không còn cung cấp sandbox. Rà soát mục đích thực tế thay vì chỉ bỏ warning.
+If a library merely calls `System.getSecurityManager()` to check for `null` or calls `AccessController.doPrivileged()` in an old idiom, it may continue running, but those calls no longer provide sandboxing. Audit the actual intent rather than merely suppressing warnings.
 
-## 9. JNI, FFM và quyền native access
+## 9. JNI, FFM, and Native Access Permissions
 
-Từ JDK 24, việc dùng JNI và các restricted methods của Foreign Function & Memory API chịu native access restrictions. Mặc định, lời gọi chưa được cấp quyền vẫn có thể chạy nhưng phát cảnh báo; ở release tương lai, hành vi mặc định sẽ chuyển sang từ chối.
+Since JDK 24, JNI usage and Foreign Function & Memory API restricted methods are subject to native access restrictions. By default, ungranted calls still run while emitting warnings; in a future release, the default behavior will shift to denying them.
 
-Các trường hợp cần rà soát:
+Cases to audit:
 
-- **System.loadLibrary(...)**, **System.load(...)**.
-- **Runtime.loadLibrary(...)**, **Runtime.load(...)**.
-- Khai báo method **native**.
-- FFM restricted methods như thao tác reinterpret hoặc truy cập native memory.
+- **`System.loadLibrary(...)`**, **`System.load(...)`**.
+- **`Runtime.loadLibrary(...)`**, **`Runtime.load(...)`**.
+- **`native`** method declarations.
+- FFM restricted methods such as reinterpret operations or native memory access.
 
-Trước tiên, quét JAR:
+First, scan the JAR:
 
 ~~~bash
 jnativescan --release 25 --class-path app.jar
 ~~~
 
-Nếu ứng dụng dùng module path:
+If the application uses the module path:
 
 ~~~bash
 jnativescan --release 25 --module-path mods --add-modules com.example.app
 ~~~
 
-Để lấy danh sách module cần native access:
+To obtain the list of modules needing native access:
 
 ~~~bash
 jnativescan --release 25 --class-path app.jar --print-native-access
 ~~~
 
-Sau khi xác định module nào thực sự cần, bật native access có chọn lọc:
+After identifying which modules genuinely need it, enable native access selectively:
 
 ~~~bash
 java --enable-native-access=com.example.nativebridge -m com.example.app/com.example.Main
 ~~~
 
-Nếu code ở classpath (unnamed module), có thể dùng **--enable-native-access=ALL-UNNAMED**. Đây là quyền rộng cho toàn bộ code classpath; chỉ dùng khi đã kiểm kê và chấp nhận phạm vi đó.
+If code resides on the classpath (unnamed module), **`--enable-native-access=ALL-UNNAMED`** can be used. This grants broad permission to all classpath code; use it only after inventorying and accepting that scope.
 
-Chạy integration test với:
+Run integration tests with:
 
 ~~~bash
 java --illegal-native-access=deny --enable-native-access=com.example.nativebridge -jar app.jar
 ~~~
 
-deny giúp phát hiện lời gọi native chưa được cấp quyền trước khi JDK đổi mặc định. jnativescan là phân tích tĩnh, không thể thấy mọi đường đi được tạo động qua reflection hoặc cấu hình runtime; vẫn cần kiểm thử theo chức năng thật.
+`deny` helps catch ungranted native calls before the JDK changes its default. `jnativescan` is static analysis and cannot see every path created dynamically through reflection or runtime configuration; functional testing is still required.
 
-Lưu ý: **--illegal-native-access** cũng được đánh dấu sẽ bị loại bỏ trong một release tương lai. Chỉ dùng chế độ **deny** như một bước kiểm thử chuyển tiếp trên JDK 25; cấu hình dài hạn nên tập trung vào việc cấp **--enable-native-access** cho đúng module và loại bỏ những đường gọi native không cần thiết.
+Note: **`--illegal-native-access`** is also slated for removal in a future release. Use **`deny`** mode only as a transitional testing step on JDK 25; long-term configuration should focus on granting **`--enable-native-access`** to the right modules and eliminating unnecessary native call paths.
 
-## 10. sun.misc.Unsafe và truy cập JDK internals
+## 10. `sun.misc.Unsafe` and Accessing JDK Internals
 
-Hai nhóm vấn đề thường bị gộp chung nhưng có mức xử lý khác nhau:
+Two groups of issues are often conflated yet require different handling:
 
-### 10.1. Memory-access methods của sun.misc.Unsafe
+### 10.1. Memory-Access Methods of `sun.misc.Unsafe`
 
-Các memory-access methods của sun.misc.Unsafe đã deprecated for removal từ JDK 23. JDK 24 trở lên phát cảnh báo runtime khi chúng được gọi. Class sun.misc.Unsafe vẫn còn trong JDK 25, nhưng không nên xem đó là API được hỗ trợ ổn định.
+The memory-access methods of `sun.misc.Unsafe` have been deprecated for removal since JDK 23. JDK 24 and newer emit runtime warnings when they are called. The `sun.misc.Unsafe` class remains present in JDK 25, but it should not be treated as a stable, supported API.
 
-Hướng thay thế tùy mục tiêu:
+Replacement directions depend on the goal:
 
-| Mục đích cũ | Hướng thay thế |
+| Legacy Purpose | Replacement Direction |
 | --- | --- |
-| Đọc/ghi field hoặc memory location theo kiểu có kiểm soát | VarHandle |
-| Truy cập native memory hoặc gọi native function | Foreign Function & Memory API |
-| Atomic update và memory ordering | VarHandle với access mode phù hợp |
-| Quản lý resource native | Arena, MemorySegment và try-with-resources theo FFM API |
+| Typed read/write of fields or memory locations | `VarHandle` |
+| Accessing native memory or calling native functions | Foreign Function & Memory API |
+| Atomic updates and memory ordering | `VarHandle` with appropriate access modes |
+| Native resource management | `Arena`, `MemorySegment`, and try-with-resources via FFM API |
 
-Không chuyển máy móc từng lời gọi Unsafe thành một lời gọi VarHandle. Cần kiểm tra memory ordering, alignment, lifetime, bounds và concurrency semantics của thao tác gốc.
+Do not mechanically translate every `Unsafe` call into a `VarHandle` call. Inspect the memory ordering, alignment, lifetime, bounds, and concurrency semantics of the original operation.
 
-### 10.2. Strong encapsulation từ JDK 17
+### 10.2. Strong Encapsulation Since JDK 17
 
-JDK 17 trở đi strongly encapsulate JDK internals. Reflection truy cập private field/method trong package java.* không mở có thể ném InaccessibleObjectException. --illegal-access đã obsolete từ JDK 17 và không mở lại quyền truy cập.
+JDK 17 and later strongly encapsulate JDK internals. Reflection accessing private fields/methods in unopened `java.*` packages can throw `InaccessibleObjectException`. `--illegal-access` has been obsolete since JDK 17 and does not reopen access.
 
-Nếu thư viện cũ cần truy cập public type trong package chưa export, --add-exports có thể mở quyền truy cập compile/runtime. Nếu cần reflection vào thành viên non-public, --add-opens có thể mở package cụ thể.
+If a legacy library needs access to public types in an unexported package, `--add-exports` can open compile/runtime access. If reflection into non-public members is needed, `--add-opens` can open a specific package.
 
 ~~~bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar
 ~~~
 
-Đây chỉ là workaround có phạm vi rõ ràng để xác nhận nguyên nhân hoặc chờ nâng thư viện. Không thêm hàng loạt --add-opens cho mọi module; cập nhật thư viện để dùng API công khai và gỡ các cờ mở quyền sau khi đã chuyển đổi.
+This is only a scoped workaround to confirm root cause or while waiting for a library upgrade. Do not blindly add `--add-opens` across all modules; update the library to use public APIs and remove the opening flags once migrated.
 
-## 11. Thay đổi đã xuất hiện ở JDK 17, 18 và 23 vẫn ảnh hưởng JDK 25
+## 11. Changes Introduced in JDK 17, 18, and 23 That Still Affect JDK 25
 
-Nếu nâng từ JDK 8 hoặc 11, không thể chỉ đọc danh sách thay đổi của JDK 25. Các thay đổi trung gian dưới đây vẫn có hiệu lực:
+When upgrading from JDK 8 or 11, you cannot read only the JDK 25 change list. The following intermediate changes remain in effect:
 
-| Phiên bản | Thay đổi | Rủi ro khi ứng dụng vẫn dựa vào hành vi cũ |
+| Version | Change | Risk When Application Still Relies on Old Behavior |
 | --- | --- | --- |
-| JDK 9 | Module system, runtime image modular, rt.jar/tools.jar không còn. | Tool tìm rt.jar, đọc classpath của bootstrap loader hoặc phụ thuộc extension mechanism bị lỗi. |
-| JDK 9–17 | Strong encapsulation dần được áp dụng; JDK 17 đóng truy cập nội bộ theo mặc định. | Reflection vào private JDK fields/methods ném InaccessibleObjectException. |
-| JDK 18 | UTF-8 trở thành default charset trên mọi hệ điều hành. | Đọc/ghi file text phụ thuộc code page Windows cũ có thể đổi nội dung. |
-| JDK 23 | Legacy locale data JRE/COMPAT bị loại bỏ. | java.locale.providers=JRE,CLDR không còn khôi phục locale cũ. |
-| JDK 23 | Memory-access methods của sun.misc.Unsafe deprecated for removal. | JDK 24+ phát warning runtime khi gọi. |
-| JDK 24 | Security Manager bị vô hiệu hóa. | Sandbox hoặc kiểm tra quyền dựa vào Security Manager không còn hiệu lực. |
-| JDK 24 | JNI/FFM native access phát warning nếu chưa được cấp quyền. | Ứng dụng cần native access sẽ phải khai báo module được phép; tương lai sẽ bị từ chối mặc định. |
-| JDK 24 | ZGC chỉ còn generational mode. | Cấu hình hoặc script còn yêu cầu non-generational ZGC cần được gỡ. |
+| JDK 9 | Module system, modular runtime image, `rt.jar`/`tools.jar` removed. | Tools looking for `rt.jar`, reading bootstrap loader classpath, or relying on extension mechanism fail. |
+| JDK 9–17 | Strong encapsulation applied progressively; JDK 17 closes internal access by default. | Reflection into private JDK fields/methods throws `InaccessibleObjectException`. |
+| JDK 18 | UTF-8 becomes default charset across all operating systems. | Reading/writing text files relying on legacy Windows code pages may alter content. |
+| JDK 23 | Legacy `JRE`/`COMPAT` locale data removed. | `java.locale.providers=JRE,CLDR` no longer restores legacy locales. |
+| JDK 23 | Memory-access methods of `sun.misc.Unsafe` deprecated for removal. | JDK 24+ emits runtime warnings when called. |
+| JDK 24 | Security Manager disabled. | Sandboxes or permission checks based on Security Manager no longer take effect. |
+| JDK 24 | JNI/FFM native access emits warnings unless granted. | Applications needing native access must declare permitted modules; future releases will deny by default. |
+| JDK 24 | ZGC supports only generational mode. | Configurations or scripts requesting non-generational ZGC must be removed. |
 
-### Default charset
+### Default Charset
 
-Trên JDK 17 trở xuống, charset mặc định phụ thuộc môi trường. Từ JDK 18, default charset là UTF-8. Hãy chỉ định charset rõ ràng khi đọc/ghi dữ liệu có định dạng:
+On JDK 17 and earlier, the default charset depended on the environment. Since JDK 18, the default charset is UTF-8. Specify the charset explicitly when reading/writing formatted data:
 
 ~~~java
 Files.readString(path, StandardCharsets.UTF_8);
 Files.writeString(path, content, StandardCharsets.UTF_8);
 ~~~
 
-Đối với giao thức hoặc file có encoding cố định, luôn truyền charset rõ ràng thay vì dựa vào Charset.defaultCharset().
+For protocols or files with a fixed encoding, always pass an explicit charset instead of relying on `Charset.defaultCharset()`.
 
-### Locale và định dạng ngày/giờ
+### Locale and Date/Time Formatting
 
-CLDR là locale data mặc định từ JDK 9; legacy locale provider đã bị loại bỏ từ JDK 23. Nếu ứng dụng phụ thuộc vào chuỗi ngày/tháng, tiền tệ hoặc tên quốc gia chính xác theo từng locale, hãy kiểm thử cả format và parse.
+CLDR has been the default locale data since JDK 9; the legacy locale provider was removed in JDK 23. If the application depends on exact date/month strings, currencies, or country names per locale, test both formatting and parsing.
 
-Không dùng chuỗi hiển thị đã format làm định dạng trao đổi giữa hệ thống. Dùng định dạng giao thức cố định, ví dụ ISO-8601 cho ngày/giờ, và locale rõ ràng cho nội dung hiển thị.
+Do not use formatted display strings as an interchange format between systems. Use fixed protocol formats, such as ISO-8601 for dates/times, and explicit locales for display content.
 
-## 12. Các API và flag bị deprecated for removal trong JDK 25
+## 12. APIs and Flags Deprecated for Removal in JDK 25
 
-Một số mục vẫn có thể chạy nhưng cần được rà soát trước khi nâng cấp:
+Several items still run but must be reviewed before upgrading:
 
-| API/flag | Trạng thái trong JDK 25 | Hướng xử lý |
+| API/Flag | Status in JDK 25 | Handling Guidance |
 | --- | --- | --- |
-| **UseCompressedClassPointers** | Deprecated; lựa chọn uncompressed dự kiến bị loại bỏ. | Gỡ cờ + hoặc - khỏi startup options; compressed class pointers đã là mặc định. |
-| **java.locale.useOldISOCodes** | Deprecated; đặt true không còn tác dụng. | Gỡ property và cập nhật mã/đầu ra theo mã ISO hiện hành. |
-| **DescriptorSupport** XML interchange | Các constructor/method XML và XMLParseException deprecated for removal. | Không dùng XML interchange cũ; nếu cần lưu metadata, chọn định dạng và serializer được ứng dụng quản lý. |
-| **Object.finalize()** | Deprecated for removal từ JDK 18; vẫn tồn tại nhưng không nên dùng cho cleanup. | Dùng AutoCloseable và try-with-resources cho resource cần đóng tường minh; Cleaner chỉ là phương án dự phòng. |
-| Các lớp **Permission** liên quan Security Manager | Nhiều lớp deprecated for removal. | Rà soát phần code dùng Permission để kiểm soát Security Manager; chuyển chính sách bảo vệ ra ngoài JVM. |
-| **-Djdk.lang.Process.launchMechanism=VFORK** trên Linux | Deprecated do rủi ro vốn có. | Dùng cơ chế mặc định dựa trên posix_spawn; chỉ cân nhắc FORK khi có lý do đã kiểm chứng. |
+| **`UseCompressedClassPointers`** | Deprecated; uncompressed option slated for removal. | Remove `+` or `-` flag from startup options; compressed class pointers are already the default. |
+| **`java.locale.useOldISOCodes`** | Deprecated; setting `true` has no effect. | Remove the property and update code/outputs to current ISO codes. |
+| **`DescriptorSupport`** XML interchange | XML constructors/methods and `XMLParseException` deprecated for removal. | Stop using legacy XML interchange; if metadata storage is needed, choose an application-managed format and serializer. |
+| **`Object.finalize()`** | Deprecated for removal since JDK 18; still exists but should not be used for cleanup. | Use `AutoCloseable` and try-with-resources for resources needing explicit closing; `Cleaner` is only a fallback safeguard. |
+| **`Permission` classes** tied to Security Manager | Multiple classes deprecated for removal. | Audit code using `Permission` for Security Manager checks; move protection boundaries outside the JVM. |
+| **`-Djdk.lang.Process.launchMechanism=VFORK`** on Linux | Deprecated due to inherent risks. | Use the default `posix_spawn`-based mechanism; consider `FORK` only with verified justification. |
 
-Các permission class được deprecated for removal gồm nhiều lớp trong java.security, java.io, java.net, JMX, JFR và Attach API. Điều này không có nghĩa toàn bộ API JMX, JFR hoặc Attach đã bị xóa; chỉ các lớp/quyền phụ thuộc Security Manager được nêu trong release notes bị đánh dấu.
+The permission classes deprecated for removal include several classes across `java.security`, `java.io`, `java.net`, JMX, JFR, and the Attach API. This does not mean the entire JMX, JFR, or Attach APIs were removed; only the Security Manager-dependent classes/permissions cited in the release notes are marked.
 
-Không nên tiếp tục cấu hình cờ đã deprecated chỉ vì chúng không gây lỗi ngay. Mỗi cờ như vậy tạo thêm gánh nặng khi nâng JDK tiếp theo.
+Do not keep configuring deprecated flags simply because they do not fail immediately. Each such flag adds burden for the next JDK upgrade.
 
-## 13. Các thay đổi giám sát và JMX
+## 13. Monitoring and JMX Changes
 
-JDK 25 loại bỏ một số JMX system properties rất cũ, vốn chỉ tồn tại để hỗ trợ hành vi tương thích trước đây:
+JDK 25 removes several very old JMX system properties that existed only for legacy compatibility behavior:
 
-- **jmx.extend.open.types**
-- **jmx.invoke.getters**
-- **jdk.jmx.mbeans.allowNonPublic**
-- **jmx.mxbean.multiname**
-- **jmx.tabular.data.hash.map**
-- **jmx.remote.x.buffer.size**
+- **`jmx.extend.open.types`**
+- **`jmx.invoke.getters`**
+- **`jdk.jmx.mbeans.allowNonPublic`**
+- **`jmx.mxbean.multiname`**
+- **`jmx.tabular.data.hash.map`**
+- **`jmx.remote.x.buffer.size`**
 
-Đối với buffer notification từ xa, tên property đúng đã tồn tại từ JDK 6 là **jmx.remote.x.notification.buffer.size**. Gỡ alias cũ và dùng tên đúng.
+For the remote notification buffer, the proper property name since JDK 6 has been **`jmx.remote.x.notification.buffer.size`**. Remove the old alias and use the proper name.
 
-JDK 25 loại bỏ periodic sampling functionality trong PerfData, bao gồm StatSampler. Flag **-XX:PerfDataSamplingInterval** được đánh dấu obsolete và dự kiến bị xóa trong một release tương lai; không nên mô tả flag này như đã bị xóa hoàn toàn trong JDK 25. Một số **sun.rt._sync*** counters cũng bị xóa. Nếu agent giám sát đọc trực tiếp PerfData hoặc các counter nội bộ này, cập nhật agent.
+JDK 25 removes periodic sampling functionality in PerfData, including `StatSampler`. The **`-XX:PerfDataSamplingInterval`** flag is marked obsolete and slated for removal in a future release; it should not be described as completely removed in JDK 25. Several **`sun.rt._sync*`** counters were also removed. If monitoring agents read PerfData or these internal counters directly, update the agents.
 
-Các hướng thay thế được duy trì:
+Maintained alternatives:
 
-- Dùng JMX API chuẩn để đọc heap, runtime và garbage collector metrics.
-- Dùng JFR events cho monitor contention và hoạt động JVM chi tiết.
-- Dùng Micrometer/metrics endpoint của ứng dụng cho metric nghiệp vụ.
+- Use standard JMX APIs for heap, runtime, and garbage collector metrics.
+- Use JFR events for monitor contention and detailed JVM activity.
+- Use Micrometer/application metrics endpoints for business metrics.
 
-Đối với các monitor counters đã bị xóa, JDK release notes gợi ý các event JFR như **jdk.JavaMonitorEnter**, **jdk.JavaMonitorWait**, **jdk.JavaMonitorNotify**, **jdk.JavaMonitorInflate**, **jdk.JavaMonitorDeflate** và **jdk.JavaMonitorStatistics** tùy chỉ số cần theo dõi.
+For the removed monitor counters, the JDK release notes suggest JFR events such as **`jdk.JavaMonitorEnter`**, **`jdk.JavaMonitorWait`**, **`jdk.JavaMonitorNotify`**, **`jdk.JavaMonitorInflate`**, **`jdk.JavaMonitorDeflate`**, and **`jdk.JavaMonitorStatistics`** depending on the metric needed.
 
-## 14. Quét API deprecated và API nội bộ trước khi nâng cấp
+## 14. Scanning Deprecated and Internal APIs Before Upgrading
 
-Không nên chỉ tìm kiếm source code bằng tên API. Dependency bên thứ ba có thể đã biên dịch sẵn và chứa bytecode gọi API cũ.
+Do not search only source code by API name. Third-party dependencies are precompiled and can contain bytecode calling old APIs.
 
-### 14.1. jdeprscan
+### 14.1. `jdeprscan`
 
-jdeprscan quét JAR hoặc class files để tìm lời gọi tới Java SE APIs đã deprecated:
+`jdeprscan` scans JARs or class files for calls to deprecated Java SE APIs:
 
 ~~~bash
-# Liệt kê API deprecated for removal trong Java SE 25
+# List APIs deprecated for removal in Java SE 25
 jdeprscan --release 25 --list --for-removal
 
-# Quét JAR của ứng dụng
+# Scan the application JAR
 jdeprscan --release 25 --for-removal build/orders-app.jar
 
-# Quét tất cả deprecated Java SE APIs
+# Scan all deprecated Java SE APIs
 jdeprscan --release 25 build/orders-app.jar
 ~~~
 
-Nếu tool không tìm thấy class dependency, cung cấp classpath bằng --class-path. jdeprscan chỉ báo deprecated APIs thuộc Java SE; nó không quét deprecation của thư viện bên thứ ba.
+If the tool cannot find dependency classes, provide the classpath with `--class-path`. `jdeprscan` reports only deprecated APIs belonging to Java SE; it does not scan third-party library deprecations.
 
-### 14.2. jdeps
+### 14.2. `jdeps`
 
-jdeps tìm phụ thuộc tới JDK internal APIs:
+`jdeps` finds dependencies on JDK-internal APIs:
 
 ~~~bash
 jdeps --jdk-internals --recursive build/orders-app.jar
 ~~~
 
-Để xem dependency modules:
+To view dependency modules:
 
 ~~~bash
 jdeps --list-deps build/orders-app.jar
 ~~~
 
-Nếu JAR là multi-release JAR, chọn version cần phân tích bằng --multi-release 25.
+If the JAR is a multi-release JAR, select the version to analyze with `--multi-release 25`.
 
-### 14.3. jnativescan
+### 14.3. `jnativescan`
 
-jnativescan quét native method declarations và restricted method calls:
+`jnativescan` scans native method declarations and restricted method calls:
 
 ~~~bash
 jnativescan --release 25 --class-path build/orders-app.jar
 ~~~
 
-Với module path, truyền --module-path và --add-modules. Dùng --print-native-access để lấy danh sách module cần khai báo native access.
+With a module path, pass `--module-path` and `--add-modules`. Use `--print-native-access` to get the list of modules needing native access declarations.
 
-### 14.4. Giới hạn của công cụ quét
+### 14.4. Limitations of Scanning Tools
 
-Không công cụ nào thay thế hoàn toàn test runtime:
+No tool completely replaces runtime testing:
 
-- jdeprscan không tìm deprecation trong dependency bên thứ ba.
-- jdeps không phát hiện mọi reflection dựa trên chuỗi hoặc mọi đường truy cập được tạo động.
-- jnativescan không audit mã native C/C++ và không thể biết mọi đường nạp thư viện động theo cấu hình.
-- Công cụ không chứng minh TLS peer, database driver hoặc HSM tương thích với chính sách mới.
+- `jdeprscan` does not find deprecations in third-party dependencies.
+- `jdeps` does not detect all string-based reflection or dynamically generated access paths.
+- `jnativescan` does not audit C/C++ native code and cannot know every dynamically configured library loading path.
+- Tools do not prove that a TLS peer, database driver, or HSM is compatible with new policies.
 
-Kết hợp quét bytecode, tìm kiếm source, cập nhật dependency và integration test trên JDK đích.
+Combine bytecode scanning, source searching, dependency updates, and integration tests on the target JDK.
 
-## 15. Kiểm tra dependency và runtime image
+## 15. Inspecting Dependencies and Runtime Images
 
-Trước khi nâng cấp, lập danh sách:
+Before upgrading, list:
 
-1. JDK vendor, build, OS và architecture.
-2. Framework, application server, JDBC driver, logging provider và agent.
-3. JAR có sử dụng reflection hoặc JDK internals.
-4. JNI libraries, FFM code, native image/agent và HSM provider.
-5. JVM flags, system properties, security properties và environment variables.
-6. Runtime image được tạo bằng jlink hoặc jpackage.
+1. JDK vendor, build, OS, and architecture.
+2. Frameworks, application servers, JDBC drivers, logging providers, and agents.
+3. JARs using reflection or JDK internals.
+4. JNI libraries, FFM code, native images/agents, and HSM providers.
+5. JVM flags, system properties, security properties, and environment variables.
+6. Runtime images built with `jlink` or `jpackage`.
 
-Kiểm tra thư viện bằng release notes của chính vendor và phiên bản framework. Đừng giả định một thư viện chạy được trên JDK 21 sẽ tự động chạy đúng trên JDK 25 chỉ vì nó dùng bytecode class file tương thích.
+Verify libraries via the vendor's own release notes and framework versions. Do not assume a library that ran on JDK 21 automatically runs properly on JDK 25 just because its bytecode class-file version is compatible.
 
-### Kiểm tra jpackage image
+### Checking a `jpackage` Image
 
-Nếu ứng dụng dùng service loader, sau khi tạo runtime image:
+If the application uses `ServiceLoader`, after creating the runtime image:
 
 ~~~bash
 java --list-modules
 ~~~
 
-Kiểm tra provider thực sự được đóng gói và chạy smoke test bằng runtime trong image, không chỉ chạy bằng JDK cài trên máy phát triển. Runtime image có thể thiếu module service provider nếu quên --bind-services.
+Verify that the providers are actually packaged and run a smoke test using the runtime inside the image, not just the JDK installed on the development machine. The runtime image may omit service provider modules if `--bind-services` was forgotten.
 
-## 16. Thiết kế kiểm thử tương thích theo thay đổi
+## 16. Designing Change-Specific Compatibility Tests
 
-Không chỉ chạy unit test tổng quát. Mỗi thay đổi cần có test xác nhận riêng:
+Do not run only generic unit tests. Each change needs dedicated verification tests:
 
-| Nhóm thay đổi | Test cần có |
+| Change Group | Required Test |
 | --- | --- |
-| API bị xóa | Compile toàn bộ source và chạy các test khởi tạo UI/driver liên quan. |
-| Socket UDP | Kiểm thử tạo socket, gửi/nhận datagram và timeout. |
-| File Windows | Test xóa read-only file, path có trailing space và empty pathname trên Windows. |
-| Console | Test trong terminal thật, IDE và môi trường không có console. |
-| jpackage | Chạy ServiceLoader và kiểm tra module trong runtime image. |
-| Security Manager | Test startup script và các thư viện từng kiểm tra permission. |
-| Native access | Chạy với --illegal-native-access=deny, cấp quyền module cần thiết và test JNI/FFM. |
-| TLS/PKCS11 | Test handshake tới peer thật, certificate chain, provider và thao tác với HSM. |
-| Charset/locale | Test file UTF-8, parse/format ngày giờ, số và tiền tệ với locale sản xuất. |
-| Unsafe/JDK internals | Chạy test trên JDK đích và kiểm tra warning/inaccessible access. |
+| Removed API | Compile all source and run tests instantiating affected UI/drivers. |
+| UDP Socket | Test creating sockets, sending/receiving datagrams, and timeouts. |
+| Windows files | Test deleting read-only files, trailing-space paths, and empty pathnames on Windows. |
+| Console | Test in a real terminal, IDE, and console-less environments. |
+| `jpackage` | Run `ServiceLoader` and inspect modules inside the runtime image. |
+| Security Manager | Test startup scripts and libraries that previously checked permissions. |
+| Native access | Run with `--illegal-native-access=deny`, grant required module access, and test JNI/FFM. |
+| TLS/PKCS11 | Test handshake to real peers, certificate chains, providers, and HSM operations. |
+| Charset/locale | Test UTF-8 files, date/time, number, and currency parse/format with production locales. |
+| Unsafe/JDK internals | Run tests on the target JDK and inspect warnings/inaccessible access. |
 
-### So sánh kết quả trước và sau nâng cấp
+### Comparing Pre- and Post-Upgrade Results
 
-Với mỗi test quan trọng, lưu:
+For each key test, record:
 
-- JDK vendor và java -version.
-- JVM options đầy đủ.
-- Kết quả đầu ra hoặc mã lỗi.
-- Warning mới trong stderr.
-- Log của TLS, provider, native library và service loader khi liên quan.
-- Thời gian khởi động, latency và GC nếu thay đổi có ảnh hưởng hiệu năng.
+- JDK vendor and `java -version`.
+- Full JVM options.
+- Output or exit code.
+- New warnings on stderr.
+- Logs from TLS, providers, native libraries, and service loaders where relevant.
+- Startup time, latency, and GC if the change affects performance.
 
-Một test pass nhưng có warning mới vẫn cần được phân loại. Warning về native access hoặc Unsafe có thể là dấu hiệu một thư viện sẽ bị chặn ở release tương lai.
+A passing test with new warnings still needs triage. Warnings about native access or `Unsafe` can signal a library that will be blocked in a future release.
 
-## 17. Quy trình nâng cấp có kiểm soát
+## 17. Controlled Upgrade Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chốt JDK đích và môi trường"] --> B["Quét API deprecated / JDK internals / native"]
-    B --> C["Cập nhật code và dependency"]
-    C --> D["Build trên JDK đích"]
+    A["Lock target JDK and environment"] --> B["Scan deprecated APIs / JDK internals / native"]
+    B --> C["Update code and dependencies"]
+    C --> D["Build on target JDK"]
     D --> E["Unit + integration tests"]
-    E --> F["Test native access deny và TLS/provider"]
-    F --> G["Đóng gói runtime image và smoke test"]
+    E --> F["Test native access deny and TLS/provider"]
+    F --> G["Package runtime image and smoke test"]
     G --> H["Canary / staging"]
-    H --> I{"SLO và hành vi đạt?"}
-    I -->|Không| J["Khoanh vùng và rollback"]
-    I -->|Có| K["Mở rộng rollout"]
-    K --> L["Theo dõi warning và deprecation còn lại"]
+    H --> I{"SLOs and behavior pass?"}
+    I -->|No| J["Isolate and roll back"]
+    I -->|Yes| K["Expand rollout"]
+    K --> L["Monitor remaining warnings and deprecations"]
 ~~~
 
-### Giai đoạn 1 — Inventory
+### Phase 1 — Inventory
 
-Thu thập toàn bộ JDK options, property, dependency, module, provider và native library. Lưu cấu hình hiện tại để so sánh.
+Collect all JDK options, properties, dependencies, modules, providers, and native libraries. Save current configurations for comparison.
 
-### Giai đoạn 2 — Static scan
+### Phase 2 — Static Scan
 
-Chạy jdeprscan, jdeps --jdk-internals và jnativescan. Phân loại kết quả theo mức độ:
+Run `jdeprscan`, `jdeps --jdk-internals`, and `jnativescan`. Classify findings by severity:
 
 - Build blocker.
 - Runtime failure.
-- Warning cần xử lý trước release kế tiếp.
-- Internal API workaround cần loại bỏ.
+- Warning to resolve before the next release.
+- Internal API workaround to eliminate.
 
-### Giai đoạn 3 — Chuyển đổi
+### Phase 3 — Migration
 
-Thay API đã xóa, gỡ flag cũ, cập nhật dependency và thay cách cấp native access. Không gom mọi thay đổi vào một patch lớn nếu có thể tách theo nguyên nhân.
+Replace removed APIs, remove old flags, update dependencies, and update native access grants. Avoid bundling everything into one giant patch when changes can be separated by cause.
 
-### Giai đoạn 4 — Test trên JDK thật
+### Phase 4 — Test on Real JDK
 
-Dùng đúng vendor/build sẽ triển khai. Chạy test trên hệ điều hành và architecture production; kiểm tra runtime image sau đóng gói.
+Use the exact vendor/build that will be deployed. Run tests on the production OS and architecture; verify the packaged runtime image.
 
-### Giai đoạn 5 — Canary và rollout
+### Phase 5 — Canary and Rollout
 
-Triển khai một phần traffic, so sánh error rate, latency, heap, GC, TLS failures và log warning. Giữ khả năng quay về JDK/runtime image trước trong thời gian rollout.
+Roll out to a fraction of traffic; compare error rate, latency, heap, GC, TLS failures, and warning logs. Keep the ability to roll back to the previous JDK/runtime image throughout the rollout.
 
-## 18. Bảng ưu tiên khi nâng từ JDK cũ lên JDK 25
+## 18. Priority Table When Upgrading from Older JDKs to JDK 25
 
-| Mức ưu tiên | Hạng mục | Lý do |
+| Priority | Item | Reason |
 | --- | --- | --- |
-| **P0 — chặn nâng cấp** | Security Manager startup/custom policy; API Java SE đã bị xóa; native access bị deny. | JVM không khởi động hoặc code không thể thực thi. |
-| **P1 — kiểm tra sớm** | Reflection vào JDK internals; sun.misc.Unsafe; JNI/FFM; TLS SHA-1; PKCS11 provider. | Có thể gây runtime failure hoặc warning liên quan bảo mật. |
-| **P1 — kiểm thử theo nền tảng** | File delete/read-only, trailing-space paths, Console, Swing UI. | Hành vi thay đổi theo OS hoặc desktop runtime. |
-| **P1 — packaging** | jpackage service bindings và custom runtime modules. | Ứng dụng đóng gói có thể thiếu provider/module khi chạy độc lập. |
-| **P2 — dọn cấu hình** | JMX legacy properties, PerfData sampling, sun.rt._sync* counters, flags deprecated. | Agent hoặc script giám sát có thể không còn số liệu. |
-| **P2 — kiểm thử dữ liệu** | UTF-8 default, CLDR locale, mã ISO và format/parse. | Dữ liệu đầu vào/đầu ra có thể khác trước. |
-| **P2 — chuẩn bị release sau** | Finalization, permission classes, UseCompressedClassPointers, VFORK. | Chưa phải tất cả đã bị xóa nhưng đang trên lộ trình loại bỏ. |
+| **P0 — upgrade blocker** | Security Manager startup/custom policy; removed Java SE APIs; denied native access. | JVM fails to start or code cannot execute. |
+| **P1 — check early** | Reflection into JDK internals; `sun.misc.Unsafe`; JNI/FFM; TLS SHA-1; PKCS11 provider. | Can cause runtime failures or security-related warnings. |
+| **P1 — platform tests** | File delete/read-only, trailing-space paths, Console, Swing UI. | Behavior varies by OS or desktop runtime. |
+| **P1 — packaging** | `jpackage` service bindings and custom runtime modules. | Packaged application may lack providers/modules when run standalone. |
+| **P2 — config cleanup** | JMX legacy properties, PerfData sampling, `sun.rt._sync*` counters, deprecated flags. | Agents or monitoring scripts may lose metrics. |
+| **P2 — data tests** | UTF-8 default, CLDR locales, ISO codes, and format/parse. | Input/output data may differ from before. |
+| **P2 — prepare for later releases** | Finalization, permission classes, `UseCompressedClassPointers`, `VFORK`. | Not all are removed yet, but they are on the removal path. |
 
-P0/P1 không có nghĩa mọi ứng dụng đều bị ảnh hưởng. Đây là thứ tự ưu tiên để xác minh dựa trên inventory thực tế.
+P0/P1 does not mean every application is affected. This is the verification priority order based on the actual inventory.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-### Bài A — Quét một JAR trước nâng cấp
+### Exercise A — Scan a JAR Before Upgrading
 
-Chạy jdeprscan --release 25 --for-removal, jdeps --jdk-internals --recursive và jnativescan --release 25. Ghi lại dependency hoặc API cần xử lý.
+Run `jdeprscan --release 25 --for-removal`, `jdeps --jdk-internals --recursive`, and `jnativescan --release 25`. Record dependencies or APIs requiring action.
 
-**Đạt:** phân biệt được ba loại cảnh báo và nêu giới hạn của từng công cụ.
+**Pass:** distinguishes all three warning categories and states the limitations of each tool.
 
-### Bài B — Sửa API bị xóa
+### Exercise B — Fix Removed APIs
 
-Tạo nhánh thử nghiệm có đoạn gọi BasicSliderUI() hoặc SynthLookAndFeel.load(URL). Chuyển sang constructor/overload được hỗ trợ trong Java 25 và chạy test Swing.
+Create a test branch calling `BasicSliderUI()` or `SynthLookAndFeel.load(URL)`. Migrate to constructors/overloads supported in Java 25 and run Swing tests.
 
-**Đạt:** code biên dịch trên JDK 25 và không còn gọi API đã xóa.
+**Pass:** code compiles on JDK 25 and no longer calls removed APIs.
 
-### Bài C — Kiểm thử file trên Windows
+### Exercise C — Test Files on Windows
 
-Tạo file read-only và thử xóa bằng File.delete(). Kiểm tra giá trị trả về, sau đó dùng DosFileAttributeView để bỏ read-only rồi xóa.
+Create a read-only file and attempt deletion with `File.delete()`. Check the return value, then use `DosFileAttributeView` to clear read-only before deleting.
 
-**Đạt:** hiểu thay đổi JDK 25 và không phụ thuộc compatibility property lâu dài.
+**Pass:** understands the JDK 25 change and does not rely on the compatibility property long-term.
 
-### Bài D — Kiểm thử native access
+### Exercise D — Test Native Access
 
-Dùng một JAR có JNI hoặc FFM. Chạy jnativescan, sau đó chạy ứng dụng với --illegal-native-access=deny và chỉ cấp quyền cho module cần thiết.
+Use a JAR with JNI or FFM. Run `jnativescan`, then run the application with `--illegal-native-access=deny` and grant access only to the required modules.
 
-**Đạt:** xác định được module cần native access và không bật ALL-UNNAMED nếu không cần.
+**Pass:** identifies modules needing native access and avoids enabling `ALL-UNNAMED` unless required.
 
-### Bài E — Kiểm thử runtime image
+### Exercise E — Test Runtime Image
 
-Đóng gói một ứng dụng dùng ServiceLoader bằng jpackage. So sánh runtime image mặc định với image có --bind-services.
+Package an application using `ServiceLoader` with `jpackage`. Compare the default runtime image with an image built with `--bind-services`.
 
-**Đạt:** giải thích được vì sao service provider có thể biến mất trong runtime image JDK 25.
+**Pass:** explains why service providers can disappear in a JDK 25 runtime image.
 
-### Bài F — Kiểm tra Security Manager
+### Exercise F — Audit Security Manager
 
-Tìm code và dependency gọi System.setSecurityManager, AccessController, Policy hoặc Subject.getSubject. Phân loại phần nào chỉ là compatibility wrapper, phần nào từng thực thi sandbox.
+Find code and dependencies calling `System.setSecurityManager`, `AccessController`, `Policy`, or `Subject.getSubject`. Classify which parts are only compatibility wrappers and which previously enforced sandboxing.
 
-**Đạt:** đề xuất được cách thay thế phù hợp; không giả định doPrivileged còn tạo ranh giới bảo mật.
+**Pass:** proposes appropriate replacements; does not assume `doPrivileged` still provides a security boundary.
 
-### Bài G — Kiểm thử TLS và provider
+### Exercise G — Test TLS and Providers
 
-Kết nối tới một endpoint test chỉ hỗ trợ SHA-1 TLS handshake hoặc sử dụng PBE qua SunPKCS11. Xác định lỗi trên JDK 25 và đề xuất cập nhật peer/provider.
+Connect to a test endpoint supporting only SHA-1 TLS handshakes or using PBE via `SunPKCS11`. Identify the failure on JDK 25 and propose updating the peer/provider.
 
-**Đạt:** hiểu thay đổi mật mã là chính sách bảo mật và không tự động bật lại thuật toán yếu.
+**Pass:** understands cryptographic changes are security policy and does not automatically re-enable weak algorithms.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Source compatibility, binary compatibility và behavioral compatibility khác nhau như thế nào?
-2. Hai Java SE APIs nào được Oracle liệt kê là bị xóa trong Java 25?
-3. Vì sao constructor Socket với stream=false không còn tạo được UDP socket?
-4. File.delete() trên Windows thay đổi ra sao với file read-only?
-5. Vì sao runtime image từ jpackage có thể thiếu service provider trong JDK 25?
-6. Security Manager bị vô hiệu hóa từ JDK nào và System.setSecurityManager() phản ứng ra sao?
-7. Khi nào cần --enable-native-access và làm thế nào để tìm module cần quyền?
-8. jdeprscan, jdeps và jnativescan tìm những vấn đề khác nhau nào?
-9. Vì sao --illegal-access không còn là giải pháp cho strong encapsulation?
-10. sun.misc.Unsafe đã bị xóa hoàn toàn trong JDK 25 chưa? Những API nào là hướng thay thế?
-11. Vì sao default charset và locale data có thể làm thay đổi dữ liệu đầu ra dù code không đổi?
-12. SHA-1 bị vô hiệu hóa trong TLS 1.2 ở phạm vi nào?
-13. UseCompressedClassPointers và java.locale.useOldISOCodes đang ở trạng thái nào?
-14. Vì sao phải chạy test trên runtime image đã đóng gói thay vì chỉ test bằng JDK cài sẵn?
+1. How do source compatibility, binary compatibility, and behavioral compatibility differ?
+2. Which two Java SE APIs does Oracle list as removed in Java 25?
+3. Why can `Socket` constructors with `stream=false` no longer create UDP sockets?
+4. How does `File.delete()` on Windows change for read-only files?
+5. Why can a runtime image from `jpackage` miss service providers in JDK 25?
+6. In which JDK was Security Manager disabled, and how does `System.setSecurityManager()` respond?
+7. When is `--enable-native-access` needed, and how do you find which modules need permission?
+8. What distinct issues do `jdeprscan`, `jdeps`, and `jnativescan` detect?
+9. Why is `--illegal-access` no longer a solution for strong encapsulation?
+10. Has `sun.misc.Unsafe` been completely removed in JDK 25? Which APIs are replacement paths?
+11. Why can default charset and locale data alter output even when code does not change?
+12. To what scope is SHA-1 disabled in TLS 1.2?
+13. What is the status of `UseCompressedClassPointers` and `java.locale.useOldISOCodes`?
+14. Why must tests run on the packaged runtime image rather than only on the installed JDK?
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [Oracle JDK Migration Guide — Release 25](https://docs.oracle.com/en/java/javase/25/migrate/index.html): quy trình nâng cấp và các thay đổi theo release.
-- [Removed APIs — Java SE 25](https://docs.oracle.com/en/java/javase/25/migrate/removed-apis.html): danh sách Java SE APIs bị xóa từ JDK 11 đến JDK 25.
-- [Removed Tools and Components — JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/removed-tools-and-components.html): tính năng, option, property và tool bị xóa hoặc deprecated.
-- [JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): thay đổi hành vi, API, security provider và tương thích.
-- [Security Manager Is Permanently Disabled — Java SE 25](https://docs.oracle.com/en/java/javase/25/security/security-manager-is-permanently-disabled.html): hành vi API sau JEP 486.
-- [Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): UTF-8 default, CLDR, strong encapsulation, Security Manager, finalization và native access.
-- [The jdeprscan Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeprscan.html): quét deprecated Java SE APIs.
-- [The jdeps Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): phân tích dependency và JDK internal APIs.
-- [The jnativescan Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jnativescan.html): quét JNI declarations và restricted native methods.
+- [Oracle JDK Migration Guide — Release 25](https://docs.oracle.com/en/java/javase/25/migrate/index.html): upgrade workflow and changes per release.
+- [Removed APIs — Java SE 25](https://docs.oracle.com/en/java/javase/25/migrate/removed-apis.html): list of Java SE APIs removed from JDK 11 through JDK 25.
+- [Removed Tools and Components — JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/removed-tools-components.html): removed or deprecated features, options, properties, and tools.
+- [JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): behavioral, API, security provider, and compatibility changes.
+- [Security Manager Is Permanently Disabled — Java SE 25](https://docs.oracle.com/en/java/javase/25/security/security-manager-is-permanently-disabled.html): API behavior after JEP 486.
+- [Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): UTF-8 default, CLDR, strong encapsulation, Security Manager, finalization, and native access.
+- [The jdeprscan Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeprscan.html): scanning deprecated Java SE APIs.
+- [The jdeps Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): dependency analysis and JDK-internal APIs.
+- [The jnativescan Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jnativescan.html): scanning JNI declarations and restricted native methods.
 - [Restricted Methods — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/doc-files/RestrictedMethods.html): native access restrictions.
-- [Packaging Overview — jpackage](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): runtime image và service bindings.
+- [Packaging Overview — jpackage](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): runtime images and service bindings.
 - [JEP 403 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/403): strong encapsulation.
-- [JEP 421 — Deprecate Finalization for Removal](https://openjdk.org/jeps/421): lộ trình thay thế finalization.
-- [JEP 471 — Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471): thay thế memory access methods.
+- [JEP 421 — Deprecate Finalization for Removal](https://openjdk.org/jeps/421): path to replacing finalization.
+- [JEP 471 — Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471): replacing Unsafe memory-access methods.
 - [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): native access restrictions.
-- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): Security Manager bị vô hiệu hóa.
-- [JEP 498 — Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498): cảnh báo runtime cho Unsafe memory access.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset.
-- [JEP 252 — Use CLDR Locale Data by Default](https://openjdk.org/jeps/252): thay đổi locale data.
+- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): Security Manager disabled.
+- [JEP 498 — Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498): runtime warnings for Unsafe memory access.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change.
+- [JEP 252 — Use CLDR Locale Data by Default](https://openjdk.org/jeps/252): locale data change.
 
-**Ghi chú tính hiện hành:** Các ví dụ và danh sách mục tiêu trong bài lấy JDK 25 làm runtime đích. Khi chuyển lên JDK mới hơn, kiểm tra migration guide và release notes của chính release đích vì có thể có thêm API hoặc flag đã bị loại bỏ. Không coi compatibility property, --add-opens, hoặc việc bật lại thuật toán yếu là giải pháp nâng cấp lâu dài.
+**Currency note:** Examples and target lists in this lesson use JDK 25 as the target runtime. When moving to a newer JDK, inspect the migration guide and release notes for that exact target release because additional APIs or flags may have been removed. Do not treat compatibility properties, `--add-opens`, or re-enabling weak algorithms as long-term upgrade solutions.
 
-**Kết quả cần nộp:** bảng inventory API/flag/dependency, output jdeprscan/jdeps/jnativescan, danh sách thay đổi đã sửa, test tương thích theo OS và security provider, kết quả runtime image sau jpackage, cùng quyết định rollout/rollback có bằng chứng. Kết quả cần chứng minh bạn phát hiện được API bị xóa, quyền bị hạn chế và thay đổi hành vi trước khi triển khai JDK 25.
+**Required submission:** API/flag/dependency inventory table, `jdeprscan`/`jdeps`/`jnativescan` output, list of fixed changes, OS and security provider compatibility tests, `jpackage` runtime image results, and an evidence-backed rollout/rollback decision. The submission must demonstrate that you caught removed APIs, restricted access, and behavioral changes before deploying JDK 25.

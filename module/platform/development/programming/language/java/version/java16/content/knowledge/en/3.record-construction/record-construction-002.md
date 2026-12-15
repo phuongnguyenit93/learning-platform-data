@@ -1,54 +1,54 @@
-# Quyền truy cập của canonical constructor so với record
+# Access Control of the Canonical Constructor vs. the Record
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — tìm hiểu các cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này sử dụng quy tắc ngôn ngữ đã được chuẩn hóa từ Java 16, không dựa vào tính năng preview hoặc cách làm đã lỗi thời.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still useful in modern Java, especially `record`. This lesson uses language rules standardized since Java 16, without relying on preview features or deprecated practices.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **canonical constructor** (constructor chuẩn) phải có mức truy cập phù hợp với mức truy cập của `record`.
-- Phân biệt mức truy cập của canonical constructor **được trình biên dịch sinh ngầm** và canonical constructor **tự khai báo**.
-- Viết đúng modifier cho constructor chuẩn dạng đầy đủ hoặc dạng **compact**.
-- Nhận diện trường hợp constructor `public` nhưng kiểu record vẫn không được phép truy cập từ bên ngoài.
-- Thiết kế API record có kiểm tra dữ liệu đầu vào mà vẫn duy trì đúng quy tắc truy cập của Java.
+- Explain why the **canonical constructor** must have an access level compatible with the access level of the `record`.
+- Distinguish the access level of an **implicitly generated** canonical constructor from an **explicitly declared** canonical constructor.
+- Write the proper modifier for both full and **compact** canonical constructors.
+- Identify cases where a constructor is `public` yet the record type itself remains inaccessible from outside.
+- Design record APIs with input validation while upholding Java's access control rules.
 
-## 1. Quy tắc cốt lõi
+## 1. Core Rule
 
-Record là một kiểu dữ liệu có các component được nêu trong phần khai báo. Với:
+A record is a data type whose components are listed in its declaration header. Given:
 
 ```java
 public record UserId(String value) {}
 ```
 
-Java cung cấp một **canonical constructor** tương ứng với component `String value`, cho phép tạo đối tượng bằng:
+Java provides a **canonical constructor** corresponding to the `String value` component, allowing instantiation with:
 
 ```java
 UserId id = new UserId("U-001");
 ```
 
-Về **quyền truy cập**, Java áp dụng hai quy tắc:
+Regarding **access control**, Java applies two rules:
 
-1. **Không khai báo canonical constructor:** trình biên dịch tạo một constructor chuẩn có **mức truy cập giống mức truy cập của record**.
-2. **Có khai báo canonical constructor:** mức truy cập của constructor chuẩn phải **ít nhất rộng bằng mức truy cập của record**. Có thể rộng hơn nếu ngữ cảnh khai báo cho phép.
+1. **No canonical constructor declared:** the compiler generates a canonical constructor with **the same access level as the record**.
+2. **Canonical constructor declared:** the access level of the canonical constructor must be **at least as broad as the record's access level**. It may be broader if the declaration context allows it.
 
-Nói cách khác, khi một record được công khai, canonical constructor của nó cũng phải công khai. Điều này giữ cho cơ chế khởi tạo dựa trên các component của record luôn khả dụng đối với mã có quyền truy cập vào kiểu record.
+In other words, when a record is public, its canonical constructor must also be public. This ensures that component-based instantiation remains available to any code that has access to the record type.
 
-**Phân biệt hai loại quyền truy cập:** muốn thực hiện `new SomeRecord(...)`, mã gọi phải truy cập được **cả kiểu `SomeRecord` lẫn constructor phù hợp**. Một constructor `public` không tự động biến kiểu record thành `public`.
+**Distinguish two kinds of access:** to execute `new SomeRecord(...)`, the calling code must have access to **both the `SomeRecord` type and the matching constructor**. A `public` constructor does not automatically make the record type `public`.
 
-## 2. Record `public`: canonical constructor phải `public`
+## 2. `public` Record: Canonical Constructor Must Be `public`
 
-Đặt khai báo sau trong tệp `UserId.java`:
+Place the following declaration in `UserId.java`:
 
 ```java
 public record UserId(String value) {}
 ```
 
-Không có constructor tường minh, Java sinh canonical constructor có mức truy cập `public`, về ý nghĩa tương đương:
+Without an explicit constructor, Java generates a `public` canonical constructor, semantically equivalent to:
 
 ```java
-// Phiên bản thay thế để minh họa: không khai báo đồng thời
-// với phiên bản không có constructor phía trên.
+// Alternative version for illustration: do not declare both
+// alongside the constructorless version above.
 public record UserId(String value) {
     public UserId(String value) {
         this.value = value;
@@ -56,9 +56,9 @@ public record UserId(String value) {
 }
 ```
 
-Do đó mã ở package khác có thể gọi `new UserId("U-001")` khi kiểu được xuất hiện hợp lệ trên đường biên API (ví dụ, package được export nếu dùng named module).
+Thus, code in other packages can call `new UserId("U-001")` when the type is properly exposed on the API boundary (for example, an exported package if using named modules).
 
-Nếu tự viết constructor chuẩn, phải khai báo `public`:
+If you write the canonical constructor yourself, it must be declared `public`:
 
 ```java
 import java.util.Objects;
@@ -74,15 +74,15 @@ public record UserId(String value) {
 }
 ```
 
-`public UserId { ... }` là **compact canonical constructor**. Nó có tham số ngầm `value` được suy ra từ header, và trình biên dịch tự gán component field khi thân constructor kết thúc bình thường.
+`public UserId { ... }` is a **compact canonical constructor**. It has an implicit parameter `value` derived from the header, and the compiler automatically assigns the component field when the constructor body finishes normally.
 
-Điều quan trọng ở đây là **từ khóa `public` trước tên constructor**, vì quyền truy cập của bản compact cũng tuân theo quy tắc giống bản canonical đầy đủ.
+The important point here is the **`public` keyword before the constructor name**, because the compact form's access level follows the exact same rule as the full canonical form.
 
-### Ví dụ sai: thu hẹp quyền truy cập
+### Invalid example: narrowing access
 
 ```java
-// SAI: constructor chuẩn có mức package-private,
-// trong khi record được khai báo public.
+// WRONG: the canonical constructor is package-private,
+// while the record is declared public.
 public record UserId(String value) {
     UserId {
         if (value == null) {
@@ -92,12 +92,12 @@ public record UserId(String value) {
 }
 ```
 
-Java sẽ báo lỗi biên dịch vì constructor chuẩn tự khai báo có quyền truy cập hẹp hơn record. Việc bỏ modifier ở đây tạo **package-private constructor**, không có nghĩa là trình biên dịch sẽ tự thêm `public`.
+Java reports a compilation error because the explicitly declared canonical constructor has narrower access than the record. Omitting the modifier here creates a **package-private constructor**; it does not mean the compiler will automatically add `public`.
 
-Với dạng đầy đủ, lỗi tương tự:
+The same error applies to the full form:
 
 ```java
-// SAI: private canonical constructor cho public record.
+// WRONG: private canonical constructor on a public record.
 public record UserId(String value) {
     private UserId(String value) {
         this.value = value;
@@ -105,24 +105,24 @@ public record UserId(String value) {
 }
 ```
 
-Cách sửa cả hai trường hợp: đổi modifier constructor chuẩn thành `public`.
+The fix in both cases: change the canonical constructor's modifier to `public`.
 
-## 3. Record package-private có những lựa chọn nào?
+## 3. What Options Does a Package-Private Record Have?
 
-Record cấp cao nhất (top-level) có thể không khai báo `public`. Khi đó, bản thân record là **package-private**:
+A top-level record can omit `public`. In that case, the record itself is **package-private**:
 
 ```java
 // File: InternalTag.java
 record InternalTag(String code) {}
 ```
 
-Canonical constructor được sinh ngầm cũng có mức truy cập **package-private**. Mã trong cùng package có thể tạo đối tượng:
+The implicitly generated canonical constructor is also **package-private**. Code in the same package can instantiate it:
 
 ```java
 InternalTag tag = new InternalTag("INTERNAL");
 ```
 
-Có thể khai báo constructor chuẩn tường minh với mức truy cập package-private:
+You can declare an explicit canonical constructor with package-private access:
 
 ```java
 record InternalTag(String code) {
@@ -134,7 +134,7 @@ record InternalTag(String code) {
 }
 ```
 
-Hoặc khai báo **rộng hơn**, bằng `public`:
+Or declare it **broader**, with `public`:
 
 ```java
 record InternalTag(String code) {
@@ -146,53 +146,53 @@ record InternalTag(String code) {
 }
 ```
 
-Cả hai cách trên đều hợp lệ; mỗi đoạn là một **phiên bản thay thế** của `InternalTag`.
+Both options are valid; each snippet is an **alternative version** of `InternalTag`.
 
-Tuy nhiên, dù constructor của phiên bản thứ hai là `public`, mã nằm ngoài package **không thể tham chiếu trực tiếp đến kiểu `InternalTag`**, vì chính record vẫn package-private. Đây là lý do cần kiểm tra quyền truy cập của **kiểu** và **constructor** một cách riêng biệt.
+However, even though the second version's constructor is `public`, code outside the package **cannot directly reference the `InternalTag` type**, because the record itself remains package-private. This is why you must check the access level of the **type** and the **constructor** separately.
 
-Mặt khác, không được khai báo canonical constructor `private` trong một record top-level package-private: `private` hẹp hơn mức truy cập package-private của kiểu.
+On the other hand, you cannot declare a `private` canonical constructor in a package-private top-level record: `private` is narrower than the type's package-private access.
 
-## 4. Bảng quy tắc: constructor sinh ngầm và constructor tự khai báo
+## 4. Rules Table: Implicitly Generated vs. Explicitly Declared Constructors
 
-Bảng dưới đây xét các khai báo record hợp lệ trong phạm vi top-level hoặc record thành viên (member record) của một lớp:
+The table below covers valid record declarations at top-level or as a member record of a class:
 
-| Mức truy cập record | Nơi khai báo | Canonical constructor sinh ngầm | Quyền tối thiểu của canonical constructor tường minh |
+| Record access level | Declaration site | Implicitly generated canonical constructor | Minimum access of explicit canonical constructor |
 | --- | --- | --- | --- |
-| `public` | Top-level hoặc member | `public` | `public` |
-| Package-private (không ghi modifier) | Top-level hoặc member | Package-private | Package-private |
-| `protected` | Member của kiểu bao ngoài phù hợp | `protected` | `protected` |
-| `private` | Member của kiểu bao ngoài phù hợp | `private` | `private` |
+| `public` | Top-level or member | `public` | `public` |
+| Package-private (no modifier) | Top-level or member | Package-private | Package-private |
+| `protected` | Member of an eligible enclosing type | `protected` | `protected` |
+| `private` | Member of an eligible enclosing type | `private` | `private` |
 
-**Lưu ý:**
+**Notes:**
 
-- Record top-level không được khai báo `protected` hoặc `private`. Hai modifier này có thể áp dụng cho **member record** trong ngữ cảnh hợp lệ.
-- Quy tắc “ít nhất rộng bằng record” áp dụng cho cả constructor chuẩn dạng đầy đủ và dạng compact.
-- Mức truy cập sinh ngầm **bằng** record; mức truy cập của constructor khai báo tường minh **có thể rộng hơn** record. Bảng mô tả **mức tối thiểu**, không buộc các modifier phải luôn giống hệt nhau.
-- Các modifier truy cập không liên quan đến thứ tự hay kiểu của component; đó là những quy tắc khác của canonical constructor.
+- A top-level record cannot be declared `protected` or `private`. These two modifiers apply to **member records** in valid contexts.
+- The "at least as broad as the record" rule applies to both full and compact canonical constructors.
+- The implicitly generated access level **equals** the record's; an explicitly declared constructor's access **may be broader** than the record's. The table shows the **minimum** access, not a requirement that modifiers always match identically.
+- Access modifiers are unrelated to component order or types; those are separate rules of the canonical constructor.
 
-## 5. Record lồng trong lớp: phải xét cả lớp bao ngoài
+## 5. Nested Records in a Class: Consider the Enclosing Class Too
 
-Record khai báo là thành viên của một lớp là một **nested record**, và theo quy tắc ngôn ngữ nó là member class **ngầm định `static`**. Vì vậy, nó không cần một instance của lớp bao ngoài để khởi tạo.
+A record declared as a member of a class is a **nested record**, and by language rules it is an **implicitly `static`** member class. Therefore, it does not need an instance of the enclosing class to be instantiated.
 
-Ví dụ trong `Registry.java`:
+Example in `Registry.java`:
 
 ```java
 public class Registry {
 
-    // Kiểu record chỉ dùng nội bộ Registry.
+    // Record type used only internally by Registry.
     private record Entry(String key, int revision) {}
 
-    // Kiểu record được công khai qua Registry.
+    // Record type publicly exposed through Registry.
     public record Snapshot(String key, int revision) {}
 }
 ```
 
-Hai canonical constructor được sinh tự động:
+Two canonical constructors are generated automatically:
 
-- `Registry.Entry` có canonical constructor **private**, tương ứng với record `private`.
-- `Registry.Snapshot` có canonical constructor **public**, tương ứng với record `public`.
+- `Registry.Entry` has a **private** canonical constructor, matching the `private` record.
+- `Registry.Snapshot` has a **public** canonical constructor, matching the `public` record.
 
-Trong thân `Registry`, mã có thể tạo cả hai record:
+Inside `Registry`, code can instantiate both records:
 
 ```java
 public class Registry {
@@ -206,15 +206,15 @@ public class Registry {
 }
 ```
 
-Bên ngoài, có thể tạo `Registry.Snapshot` (khi `Registry` và package chứa nó có thể truy cập):
+From outside, `Registry.Snapshot` can be instantiated (when `Registry` and its package are accessible):
 
 ```java
 Registry.Snapshot snapshot = new Registry.Snapshot("A-1", 3);
 ```
 
-Ngược lại, `Registry.Entry` là kiểu `private` nên mã bên ngoài `Registry` không được tham chiếu trực tiếp đến nó.
+Conversely, `Registry.Entry` is `private`, so code outside `Registry` cannot reference it directly.
 
-### Constructor khai báo tường minh trong nested record
+### Explicit constructors in nested records
 
 ```java
 public class Registry {
@@ -237,13 +237,13 @@ public class Registry {
 }
 ```
 
-Ví dụ này dùng đúng mức truy cập tối thiểu của từng canonical constructor: `private` cho `Entry` và `public` cho `Snapshot`.
+This example uses the exact minimum access level for each canonical constructor: `private` for `Entry` and `public` for `Snapshot`.
 
-Một constructor tường minh của nested record có thể rộng hơn quyền của record; tuy vậy, **constructor công khai không mở rộng quyền truy cập của kiểu record**.
+An explicit constructor of a nested record can be broader than the record's access; however, **a public constructor does not broaden access to the record type itself**.
 
-## 6. Kiểm tra cả quyền truy cập kiểu lẫn quyền truy cập constructor
+## 6. Check Both Type Access and Constructor Access
 
-Hình dung thư viện có hai package:
+Imagine a library with two packages:
 
 ```text
 src/
@@ -252,7 +252,7 @@ src/
   com/example/client/Client.java
 ```
 
-Record package-private trong package nội bộ:
+A package-private record in the internal package:
 
 ```java
 // InternalCode.java
@@ -263,15 +263,15 @@ record InternalCode(String value) {
 }
 ```
 
-Canonical constructor ở đây là `public` và **hợp lệ**, nhưng kiểu `InternalCode` vẫn package-private. Vì vậy, mã trong `com.example.client` không thể viết:
+The canonical constructor here is `public` and **valid**, yet the `InternalCode` type remains package-private. Therefore, code in `com.example.client` cannot write:
 
 ```java
-// SAI: không thể truy cập kiểu InternalCode từ package khác.
+// WRONG: cannot access type InternalCode from another package.
 com.example.internal.InternalCode code =
         new com.example.internal.InternalCode("X");
 ```
 
-Muốn cho bên ngoài dùng trực tiếp, thư viện cần đưa kiểu vào API với mức truy cập phù hợp:
+To allow external callers to use it directly, the library must expose the type in the API with the appropriate access level:
 
 ```java
 // PublicCode.java
@@ -286,7 +286,7 @@ public record PublicCode(String value) {
 }
 ```
 
-Từ package khác trong môi trường phù hợp:
+From another package in a suitable environment:
 
 ```java
 import com.example.api.PublicCode;
@@ -294,16 +294,16 @@ import com.example.api.PublicCode;
 PublicCode code = new PublicCode("X");
 ```
 
-**Khi ứng dụng dùng Java Platform Module System (JPMS):** ngoài modifier `public`, package của API phải được module tương ứng `exports` tới mã sử dụng; các điều kiện về `requires`/khả năng đọc module vẫn áp dụng. Đây là **lớp kiểm soát truy cập cấp module**, không thay đổi quy tắc quyền truy cập của canonical constructor.
+**When the application uses the Java Platform Module System (JPMS):** in addition to the `public` modifier, the API package must be `exports`ed by its module to the consuming code; `requires`/module readability requirements still apply. This is a **module-level access control layer**, and it does not change the canonical constructor's access rules.
 
-Do đó khi một lời gọi `new` báo lỗi quyền truy cập, hãy xác định đang vướng **quyền truy cập kiểu**, **constructor**, hay **ranh giới module**.
+Therefore, whenever a `new` call fails with an access error, determine whether you are hitting **type access**, **constructor access**, or a **module boundary**.
 
-## 7. Không thể ẩn canonical constructor của một `public record`
+## 7. You Cannot Hide the Canonical Constructor of a `public record`
 
-Với class thông thường, bạn có thể viết constructor `private` để buộc bên ngoài phải qua factory method. Nhưng với **public record**, canonical constructor phải là `public`. Ví dụ này không hợp lệ:
+With an ordinary class, you can write a `private` constructor to force callers through a factory method. With a **public record**, however, the canonical constructor must be `public`. This example is invalid:
 
 ```java
-// SAI: không được ẩn canonical constructor của public record.
+// WRONG: cannot hide the canonical constructor of a public record.
 public record Port(int number) {
     private Port(int number) {
         this.number = number;
@@ -315,7 +315,7 @@ public record Port(int number) {
 }
 ```
 
-Nếu cần factory có tên dễ đọc, vẫn có thể cung cấp, nhưng canonical constructor phải công khai và **tự bảo vệ bất biến dữ liệu**:
+If you want a well-named factory method, you can still provide one, but the canonical constructor must be public and **protect the data invariants itself**:
 
 ```java
 public record Port(int number) {
@@ -334,7 +334,7 @@ public record Port(int number) {
 }
 ```
 
-Cả hai cách khởi tạo đều hợp lệ và đều đi qua kiểm tra:
+Both creation paths are valid and go through validation:
 
 ```java
 Port a = Port.of(8080);
@@ -344,11 +344,11 @@ Port b = new Port(8080);
 // new Port(0);   // IllegalArgumentException
 ```
 
-Khi chọn record cho API công khai, hãy thiết kế dựa trên đặc tính **có canonical constructor công khai**. Nếu yêu cầu thiết kế thực sự là cấm mã bên ngoài gọi constructor rồi buộc đối tượng được tạo qua factory, một **class thông thường** thường phù hợp hơn.
+When choosing a record for a public API, design around the property of **having a public canonical constructor**. If the design genuinely requires forbidding external code from calling constructors and forcing creation through a factory, an **ordinary class** is usually more suitable.
 
-## 8. Constructor nạp chồng có quyền truy cập riêng
+## 8. Overloaded Constructors Have Their Own Access Control
 
-Quy tắc không được hẹp hơn record áp dụng cho **canonical constructor**. Một **constructor nạp chồng (non-canonical)** có thể dùng modifier khác, chẳng hạn `private`, miễn là constructor đó ủy quyền đến constructor khác của cùng record theo quy tắc Java.
+The "not narrower than the record" rule applies to the **canonical constructor**. An **overloaded (non-canonical) constructor** can use a different modifier, such as `private`, provided that it delegates to another constructor of the same record per Java's rules.
 
 ```java
 public record UserId(String value) {
@@ -359,7 +359,7 @@ public record UserId(String value) {
         }
     }
 
-    // Constructor phụ, không phải canonical constructor.
+    // Secondary constructor, not the canonical constructor.
     private UserId() {
         this("GUEST");
     }
@@ -370,47 +370,47 @@ public record UserId(String value) {
 }
 ```
 
-Lời gọi từ bên ngoài:
+Calls from outside:
 
 ```java
-UserId normal = new UserId("U-001"); // Được: canonical public
-UserId guest  = UserId.guest();      // Được: factory public
+UserId normal = new UserId("U-001"); // Allowed: public canonical
+UserId guest  = UserId.guest();      // Allowed: public factory
 
-// new UserId(); // SAI từ bên ngoài: overload không tham số là private
+// new UserId(); // WRONG from outside: zero-arg overload is private
 ```
 
-Hai constructor có mục đích và quy tắc khác nhau:
+The two constructors have different purposes and rules:
 
-| Constructor | Chữ ký | Mức truy cập | Lý do |
+| Constructor | Signature | Access level | Reason |
 | --- | --- | --- | --- |
-| Canonical | `UserId(String value)` | `public` | Record `public` yêu cầu constructor chuẩn ít nhất `public`. |
-| Nạp chồng | `UserId()` | `private` | Overload có modifier riêng và phải ủy quyền qua `this(...)`. |
+| Canonical | `UserId(String value)` | `public` | A `public` record requires its canonical constructor to be at least `public`. |
+| Overloaded | `UserId()` | `private` | An overload has its own modifier and must delegate via `this(...)`. |
 
-Đừng dùng quyền `private` của constructor nạp chồng để suy ra rằng canonical constructor có thể `private`.
+Do not infer from a `private` overloaded constructor that the canonical constructor can be `private`.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng cần ghi nhớ |
+| Misconception | What to remember |
 | --- | --- |
-| “Không ghi modifier trong compact constructor của `public record` thì Java tự thêm `public`.” | Sai. Đó là constructor tường minh package-private và vi phạm quy tắc truy cập của canonical constructor. |
-| “Constructor sinh ngầm luôn `public`.” | Sai. Nó có **cùng mức truy cập với record**. |
-| “Constructor của record phải có mức truy cập giống hệt record.” | Chưa đủ chính xác. Constructor **sinh ngầm** có cùng mức; constructor **tường minh** được phép rộng hơn. |
-| “Constructor `public` thì mọi package đều dùng được.” | Sai. Bản thân kiểu record phải truy cập được; với JPMS còn phải đáp ứng ranh giới module. |
-| “Canonical constructor có thể `private` như class thường để chỉ dùng factory.” | Không hợp lệ với `public record`. |
-| “Mọi constructor trong public record phải `public`.” | Sai. Ràng buộc này áp dụng cho **canonical constructor**; overload có thể `private`. |
-| “Nested record cần instance của outer class để gọi constructor.” | Sai. Member record ngầm định `static`. |
+| "Omitting the modifier on a compact constructor in a `public record` makes Java add `public` automatically." | False. That declares an explicit package-private constructor and violates the canonical constructor's access rule. |
+| "The implicitly generated constructor is always `public`." | False. It has **the same access level as the record**. |
+| "A record's constructor must have the exact same access level as the record." | Not quite accurate. An **implicitly generated** constructor has the same level; an **explicit** constructor is allowed to be broader. |
+| "If the constructor is `public`, any package can use it." | False. The record type itself must be accessible; with JPMS, module boundaries must also be satisfied. |
+| "The canonical constructor can be `private` like in a normal class to enforce a factory." | Invalid for a `public record`. |
+| "Every constructor in a public record must be `public`." | False. This constraint applies to the **canonical constructor**; overloads can be `private`. |
+| "A nested record requires an outer class instance to call its constructor." | False. Member records are implicitly `static`. |
 
-## 10. Luyện tập và đáp án
+## 10. Practice and Answers
 
-### Bài 1: Constructor nào hợp lệ?
+### Exercise 1: Which constructor is valid?
 
-Xét record:
+Consider the record:
 
 ```java
 public record Temperature(double celsius) {}
 ```
 
-Có thể thay phần thân rỗng bằng phiên bản nào?
+Which version can replace the empty body?
 
 **A**
 
@@ -436,9 +436,9 @@ public record Temperature(double celsius) {
 }
 ```
 
-**Đáp án:** Chỉ **B** hợp lệ. A thiếu `public` nên canonical constructor tường minh có mức truy cập hẹp hơn record.
+**Answer:** Only **B** is valid. A omits `public`, giving the explicit canonical constructor narrower access than the record.
 
-### Bài 2: Vì sao không gọi được từ package khác?
+### Exercise 2: Why can't it be called from another package?
 
 ```java
 // package com.example.internal;
@@ -447,11 +447,11 @@ record SessionKey(String text) {
 }
 ```
 
-Một lớp ở `com.example.client` cố gọi `new SessionKey("abc")` và gặp lỗi truy cập.
+A class in `com.example.client` tries to call `new SessionKey("abc")` and hits an access error.
 
-**Đáp án:** `SessionKey` là kiểu package-private. Dù canonical constructor `public`, bên ngoài package vẫn không nhìn thấy kiểu. Muốn công khai type phải khai báo `public record SessionKey` và đặt trong tệp `SessionKey.java`, đồng thời đảm bảo các điều kiện module nếu dùng JPMS.
+**Answer:** `SessionKey` is a package-private type. Even though the canonical constructor is `public`, code outside the package cannot see the type. To expose the type publicly, declare `public record SessionKey` in `SessionKey.java`, and also satisfy module export/readability rules if using JPMS.
 
-### Bài 3: Constructor `private` nào có thể giữ lại?
+### Exercise 3: Can the `private` constructor be kept?
 
 ```java
 public record AccountId(String value) {
@@ -467,24 +467,24 @@ public record AccountId(String value) {
 }
 ```
 
-**Đáp án:** Cả hai constructor đều hợp lệ. `public AccountId { ... }` là canonical constructor; `private AccountId()` là constructor nạp chồng, ủy quyền bằng `this("ANONYMOUS")`. Mã bên ngoài vẫn gọi được `new AccountId("A-1")` nhưng không gọi được `new AccountId()`.
+**Answer:** Both constructors are valid. `public AccountId { ... }` is the canonical constructor; `private AccountId()` is an overloaded constructor delegating via `this("ANONYMOUS")`. External code can still call `new AccountId("A-1")` but cannot call `new AccountId()`.
 
-### Bài 4: Nên chọn record hay class?
+### Exercise 4: Record or class?
 
-Một thư viện muốn một kiểu dữ liệu công khai mà mã bên ngoài **không bao giờ được phép gọi bất kỳ constructor nào**, chỉ được tạo đối tượng thông qua một phương thức factory có thể chọn trả về instance cache sẵn.
+A library wants a public data type where external code **must never be allowed to call any constructor directly**, and instances may only be obtained through a factory method that can choose to return cached instances.
 
-**Gợi ý đáp án:** Một class thông thường có constructor `private` thường hợp hơn. Với `public record`, canonical constructor bắt buộc là `public` nên mã bên ngoài có thể trực tiếp gọi constructor đó.
+**Suggested answer:** An ordinary class with a `private` constructor is usually more appropriate. With a `public record`, the canonical constructor must be `public`, so external code can call that constructor directly.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Canonical constructor **sinh ngầm** có cùng mức truy cập với record.
-- Canonical constructor **tường minh**, kể cả compact constructor, phải có mức truy cập **ít nhất rộng bằng** record.
-- Truy cập một constructor không đảm bảo truy cập được kiểu chứa nó; phải xét thêm lớp bao ngoài, package và ranh giới module.
-- Quy tắc quyền truy cập của canonical constructor **khác** constructor nạp chồng.
-- Với `public record`, đặt các kiểm tra tính hợp lệ ngay trong canonical constructor để mọi đường khởi tạo đều được kiểm soát.
+- An **implicitly generated** canonical constructor has the same access level as its record.
+- An **explicit** canonical constructor, including a compact constructor, must have access **at least as broad as** the record.
+- Access to a constructor does not guarantee access to its enclosing type; you must also account for enclosing classes, packages, and module boundaries.
+- Access control rules for the canonical constructor **differ** from those for overloaded constructors.
+- For a `public record`, place validation checks directly in the canonical constructor so every instantiation path is enforced.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — `8.10.4, Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4).
 - [Java Language Specification — `6.6, Access Control](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.6).
-- [JEP 395 — Records (hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

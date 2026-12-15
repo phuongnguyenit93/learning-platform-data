@@ -1,69 +1,69 @@
-# Tài nguyên cục bộ và xử lý XML khi không có mạng với XML Catalog (Java 9+)
+# Local Resources and Offline XML Processing with XML Catalog (Java 9+)
 
-## Mục tiêu
+## Goal
 
-Sau bài này, bạn có thể giải thích vì sao một tài liệu XML nằm trên máy vẫn có thể khiến ứng dụng truy cập mạng, ánh xạ những tham chiếu ngoài sang tài nguyên cục bộ bằng **XML Catalog**, cấu hình JAXP trong Java 9 trở lên và kiểm thử chế độ **offline, fail-closed**. Nội dung sử dụng các API chuẩn `javax.xml.catalog` và `javax.xml.parsers` thuộc mô-đun `java.xml`, vẫn được hỗ trợ trong các JDK hiện đại.
+After this lesson, you will be able to explain why an XML document stored locally can still cause an application to access the network, map those external references to local resources using **XML Catalog**, configure JAXP in Java 9 and later, and test **offline, fail-closed** mode. The content uses the standard `javax.xml.catalog` and `javax.xml.parsers` APIs in the `java.xml` module, still supported in modern JDKs.
 
-## 1. Vì sao cần tài nguyên cục bộ?
+## 1. Why Are Local Resources Needed?
 
-Tài liệu XML có thể tham chiếu đến thành phần khác bằng địa chỉ mạng, chẳng hạn:
+An XML document can reference other components using network addresses, such as:
 
-- DTD hoặc external entity qua `<!DOCTYPE ... SYSTEM "https://...">`;
-- XSD qua `schemaLocation`, `xs:include`, `xs:import`;
-- XSLT qua `xsl:include`, `xsl:import` hoặc hàm `document()`;
-- XInclude nếu ứng dụng chủ động bật xử lý XInclude.
+- DTDs or external entities via `<!DOCTYPE ... SYSTEM "https://...">`;
+- XSDs via `schemaLocation`, `xs:include`, `xs:import`;
+- XSLTs via `xsl:include`, `xsl:import`, or the `document()` function;
+- XInclude if the application explicitly enables XInclude processing.
 
-Nếu trình xử lý XML tìm tài nguyên tại địa chỉ gốc, việc phân tích, kiểm tra schema hoặc biến đổi tài liệu có thể thất bại khi mất mạng. Kết quả cũng có thể phụ thuộc vào nội dung trên máy chủ bên ngoài tại thời điểm chạy.
+If the XML processor looks up the resource at the original address, parsing, schema validation, or transformation may fail when offline. Results may also depend on the content hosted on the external server at runtime.
 
-**XML Catalog** là tập quy tắc ánh xạ một định danh bên ngoài (system ID, public ID hoặc URI) sang tài nguyên khác, thường là bản sao cục bộ đã được kiểm soát. Catalog không tự tải hay tự tạo bản sao: ứng dụng phải cung cấp trước các DTD, XSD, XSLT hoặc XML phụ thuộc.
+An **XML Catalog** is a set of rules mapping an external identifier (system ID, public ID, or URI) to another resource, usually a controlled local copy. Catalog does not download or generate copies itself: the application must provide the dependent DTD, XSD, XSLT, or XML files beforehand.
 
 ```text
 XML / XSD / XSLT
       |
       v
-Bộ xử lý JAXP của Java
+Java JAXP Processor
       |
       v
-XML Catalog: tra định danh ngoài
+XML Catalog: look up external identifier
       |                         \
-      | khớp                    \ không khớp, resolve=strict
+      | match                   \ no match, resolve=strict
       v                           v
-DTD/XSD/XSLT cục bộ            Báo lỗi có kiểm soát
+Local DTD/XSD/XSLT             Controlled error
       |
       v
-Phân tích / xác thực / biến đổi không cần tải tài nguyên từ mạng
+Parse / validate / transform without fetching resources from the network
 ```
 
-Phân biệt hai khái niệm: **XML Catalog quyết định nơi phân giải tham chiếu**; **hạn chế truy cập ngoài của JAXP quyết định những giao thức nào được phép dùng nếu bộ xử lý muốn tự tải tài nguyên**. Cấu hình an toàn thường kết hợp cả hai.
+Distinguish two concepts: **XML Catalog decides where a reference is resolved**; **JAXP external access restrictions decide which protocols are allowed if the processor tries to fetch a resource itself**. Secure configurations typically combine both.
 
-## 2. Các thành phần hiện hành của XML Catalog
+## 2. Current Components of XML Catalog
 
-Từ Java 9, JDK cung cấp gói `javax.xml.catalog` trong `java.xml`, hỗ trợ chuẩn OASIS XML Catalog 1.1:
+Since Java 9, the JDK provides the `javax.xml.catalog` package in `java.xml`, supporting the OASIS XML Catalog 1.1 standard:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Catalog` | Tập mục ánh xạ bất biến, tra cứu theo định danh. |
-| `CatalogFeatures` / `CatalogFeatures.Feature` | Cấu hình danh sách catalog và cách xử lý khi không khớp. |
-| `CatalogManager` | Tạo `Catalog` hoặc `CatalogResolver`. |
-| `CatalogResolver` | Bộ phân giải có thể dùng với SAX, StAX, DOM/Schema Validation và XSLT thông qua các giao diện resolver tương ứng. |
+| `Catalog` | Immutable set of mapping entries, queried by identifier. |
+| `CatalogFeatures` / `CatalogFeatures.Feature` | Configures the catalog list and behavior when no match is found. |
+| `CatalogManager` | Creates `Catalog` or `CatalogResolver`. |
+| `CatalogResolver` | Resolver usable with SAX, StAX, DOM/Schema Validation, and XSLT via their respective resolver interfaces. |
 
-Một catalog XML dùng namespace chuẩn `urn:oasis:names:tc:entity:xmlns:xml:catalog`. Các mục thông dụng:
+An XML catalog uses the standard namespace `urn:oasis:names:tc:entity:xmlns:xml:catalog`. Common entries:
 
-| Mục catalog | Phù hợp với | Ý nghĩa |
+| Catalog Entry | Suited For | Meaning |
 | --- | --- | --- |
-| `<system systemId="..." uri="..."/>` | DTD / external entity có system ID | Ánh xạ chính xác system ID sang URI đích. |
-| `<public publicId="..." uri="..."/>` | DTD có public ID | Ánh xạ public ID; quy tắc chọn system/public tuân thủ chuẩn Catalog. |
-| `<uri name="..." uri="..."/>` | XSD include/import, XSLT include/import, tham chiếu URI | Ánh xạ chính xác một URI. |
-| `<rewriteSystem .../>`, `<rewriteURI .../>` | Tập tài nguyên có tiền tố URI ổn định | Thay tiền tố định danh bằng tiền tố đích. |
-| `<nextCatalog catalog="..."/>` | Tách catalog theo nhóm | Tra catalog bổ sung khi cần. |
+| `<system systemId="..." uri="..."/>` | DTD / external entity with system ID | Maps a system ID exactly to a target URI. |
+| `<public publicId="..." uri="..."/>` | DTD with public ID | Maps a public ID; system/public selection rules follow the Catalog standard. |
+| `<uri name="..." uri="..."/>` | XSD include/import, XSLT include/import, URI references | Maps a URI exactly. |
+| `<rewriteSystem .../>`, `<rewriteURI .../>` | Resource sets with a stable URI prefix | Replaces the identifier prefix with a target prefix. |
+| `<nextCatalog catalog="..."/>` | Splitting catalogs into groups | Queries an additional catalog when needed. |
 
-Ví dụ `uri="local/note.dtd"` là đường dẫn **tương đối với vị trí của file catalog** (hoặc `xml:base` nếu được thiết lập), không mặc định tương đối với thư mục chạy Java. Định danh bên ngoài phải khớp đúng ký tự, giao thức và đường dẫn; `https://...` khác `http://...`.
+For example, `uri="local/note.dtd"` is a path **relative to the location of the catalog file** (or `xml:base` if set), not relative to the Java working directory by default. External identifiers must match exact characters, protocol, and path; `https://...` differs from `http://...`.
 
-## 3. Ví dụ chạy hoàn chỉnh: đọc XML và DTD hoàn toàn cục bộ
+## 3. Complete Runnable Example: Reading XML and DTD Completely Locally
 
-Ví dụ dùng một XML khai báo DTD tại địa chỉ HTTPS giả định. DTD thực nằm trong thư mục `local`. Chính DTD khai báo entity `offline`; nếu không tải được DTD, chương trình không thể tạo ra đầu ra mong đợi.
+The example uses an XML declaring a DTD at a hypothetical HTTPS address. The actual DTD resides in the `local` directory. The DTD itself declares the `offline` entity; if the DTD cannot be loaded, the program cannot produce the expected output.
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 offline-xml/
@@ -74,7 +74,7 @@ offline-xml/
     └── note.dtd
 ```
 
-**File `catalog.xml`** — ánh xạ system ID từ tài liệu XML đến bản DTD đi kèm ứng dụng:
+**File `catalog.xml`** — maps the system ID from the XML document to the DTD bundled with the application:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -85,14 +85,14 @@ offline-xml/
 </catalog>
 ```
 
-**File `local/note.dtd`** — tài nguyên cục bộ đã chuẩn bị trước:
+**File `local/note.dtd`** — pre-prepared local resource:
 
 ```dtd
 <!ELEMENT note (#PCDATA)>
 <!ENTITY offline "Offline OK">
 ```
 
-**File `note.xml`** — vẫn tham chiếu đến URL ngoài, không cần sửa URL này để chạy offline:
+**File `note.xml`** — still references the external URL; no need to edit this URL to run offline:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -100,7 +100,7 @@ offline-xml/
 <note>&offline;</note>
 ```
 
-**File `OfflineCatalogDemo.java`** — chương trình Java 17+ độc lập, dùng API chuẩn:
+**File `OfflineCatalogDemo.java`** — standalone Java 17+ program using standard APIs:
 
 ```java
 import java.nio.file.Path;
@@ -119,14 +119,14 @@ public class OfflineCatalogDemo {
         factory.setFeature(XMLConstants.USE_CATALOG, true);
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
 
-        // JAXP dùng Catalog để thay URL DTD bằng file cục bộ.
+        // JAXP uses the Catalog to replace the DTD URL with the local file.
         factory.setAttribute(
                 CatalogFeatures.Feature.FILES.getPropertyName(),
                 catalogFile.toUri().toString());
         factory.setAttribute(
                 CatalogFeatures.Feature.RESOLVE.getPropertyName(), "strict");
 
-        // Không cho parser tự truy cập DTD/XSD bên ngoài.
+        // Do not allow the parser to access external DTDs/XSDs on its own.
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
@@ -139,67 +139,67 @@ public class OfflineCatalogDemo {
 }
 ```
 
-Mở terminal tại thư mục `offline-xml` (đã cài JDK 17 trở lên):
+Open a terminal in the `offline-xml` directory (with JDK 17 or later installed):
 
 ```sh
 javac -encoding UTF-8 OfflineCatalogDemo.java
 java OfflineCatalogDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 Offline OK
 ```
 
-**Giải thích kết quả:** JAXP gặp system ID `https://schemas.example.invalid/note.dtd` trong DOCTYPE; Catalog chỉ đến `local/note.dtd` và parser đọc khai báo `&offline;` từ file đó. `ACCESS_EXTERNAL_DTD=""` chặn đường truy cập bên ngoài nếu parser định tự tải DTD. Vì vậy ví dụ không yêu cầu DNS hay truy cập HTTP; đã kiểm chứng luồng chạy này trên OpenJDK 24, trong khi mã chỉ dùng API có từ Java 9 và cú pháp tương thích Java 17.
+**Output explanation:** JAXP encounters system ID `https://schemas.example.invalid/note.dtd` in the DOCTYPE; Catalog points to `local/note.dtd` and the parser reads the `&offline;` declaration from that file. `ACCESS_EXTERNAL_DTD=""` blocks external access paths if the parser attempts to fetch the DTD itself. Thus, the example requires neither DNS nor HTTP access; this execution flow was verified on OpenJDK 24, while the code uses only APIs available since Java 9 and Java 17-compatible syntax.
 
-Các điểm cấu hình cần hiểu:
+Configuration points to understand:
 
-1. `Path.toUri().toString()` tạo URI tuyệt đối của catalog theo hệ điều hành; đừng truyền một đường dẫn tương đối tùy tiện cho `javax.xml.catalog.files`.
-2. `XMLConstants.USE_CATALOG` là feature cho phép bộ xử lý dùng catalog (JDK mặc định bật; ví dụ đặt tường minh).
-3. `CatalogFeatures.Feature.RESOLVE = "strict"` khiến tham chiếu không khớp bị báo lỗi thay vì âm thầm quay ra mạng.
-4. `FEATURE_SECURE_PROCESSING` áp dụng giới hạn xử lý XML, còn `ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_SCHEMA` khóa các đường tự truy cập tài nguyên ngoài.
-5. `DocumentBuilderFactory` chỉ tạo parser; trong ứng dụng thật hãy giữ cấu hình cho đúng factory/processor thực sự đang đọc XML.
+1. `Path.toUri().toString()` produces an OS-appropriate absolute catalog URI; do not pass an arbitrary relative path to `javax.xml.catalog.files`.
+2. `XMLConstants.USE_CATALOG` is the feature enabling the processor to use catalogs (enabled by default in the JDK; set explicitly in the example).
+3. `CatalogFeatures.Feature.RESOLVE = "strict"` causes unmatched references to raise an error instead of silently falling back to the network.
+4. `FEATURE_SECURE_PROCESSING` applies XML processing limits, while `ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_SCHEMA` lock down automatic access to external resources.
+5. `DocumentBuilderFactory` only creates the parser; in a real application, keep configuration consistent on the exact factories/processors actually reading XML.
 
-## 4. Dùng Catalog cho XSD, XSLT và nhiều tài nguyên
+## 4. Using Catalog for XSD, XSLT, and Multiple Resources
 
-Catalog không giới hạn ở DTD. Với một XSD có phần phụ thuộc:
+Catalog is not limited to DTDs. For an XSD with a dependency:
 
 ```xml
 <xs:include xmlns:xs="http://www.w3.org/2001/XMLSchema"
             schemaLocation="https://schemas.example.invalid/xsd/common.xsd"/>
 ```
 
-Có thể đặt `common.xsd` dưới `local/xsd/` và thêm mục sau vào catalog:
+You can place `common.xsd` under `local/xsd/` and add the following entry to the catalog:
 
 ```xml
 <uri name="https://schemas.example.invalid/xsd/common.xsd"
      uri="local/xsd/common.xsd"/>
 ```
 
-Với `xsl:include href="https://schemas.example.invalid/xsl/common.xsl"`, dùng mục `uri` tương ứng tới file XSLT cục bộ. Khi nhiều URI có chung tiền tố đã kiểm soát, có thể dùng:
+For `xsl:include href="https://schemas.example.invalid/xsl/common.xsl"`, use a matching `uri` entry pointing to the local XSLT file. When many URIs share a controlled prefix, you can use:
 
 ```xml
 <rewriteURI uriStartString="https://schemas.example.invalid/xsd/"
             rewritePrefix="local/xsd/"/>
 ```
 
-Các đoạn trong mục này là **mảnh cấu hình** để ghép vào phần thân catalog XML đang có, không phải mỗi đoạn là một file XML độc lập. Quy tắc chính xác thường dễ kiểm toán hơn quy tắc đổi cả tiền tố; chỉ dùng `rewriteURI` cho phạm vi URI đáng tin và bảo đảm thư mục đích đã có đủ tài nguyên.
+The snippets in this section are **configuration fragments** to insert into the body of an existing XML catalog, not standalone XML files. Exact rules are generally easier to audit than prefix-rewriting rules; use `rewriteURI` only for trusted URI scopes and ensure the target directory contains all required resources.
 
-Ứng dụng cần cấu hình Catalog tại đúng điểm JAXP xử lý tham chiếu:
+The application must configure Catalog at the exact JAXP point handling the reference:
 
-| Công việc | Điểm cấu hình phổ biến trong JDK |
+| Task | Common Configuration Point in JDK |
 | --- | --- |
-| DOM | `DocumentBuilderFactory.setAttribute(FILES, catalogUri)` hoặc `DocumentBuilder.setEntityResolver(...)` |
-| SAX | `SAXParser.setProperty(FILES, catalogUri)` hoặc `XMLReader.setEntityResolver(...)` |
-| StAX | `XMLInputFactory.setProperty(FILES, catalogUri)` hoặc `setXMLResolver(...)` |
-| XSD validation | `SchemaFactory.setProperty(FILES, catalogUri)` hoặc `setResourceResolver(...)` |
-| XSLT transform | `TransformerFactory.setAttribute(FILES, catalogUri)` hoặc `Transformer.setURIResolver(...)` |
+| DOM | `DocumentBuilderFactory.setAttribute(FILES, catalogUri)` or `DocumentBuilder.setEntityResolver(...)` |
+| SAX | `SAXParser.setProperty(FILES, catalogUri)` or `XMLReader.setEntityResolver(...)` |
+| StAX | `XMLInputFactory.setProperty(FILES, catalogUri)` or `setXMLResolver(...)` |
+| XSD validation | `SchemaFactory.setProperty(FILES, catalogUri)` or `setResourceResolver(...)` |
+| XSLT transform | `TransformerFactory.setAttribute(FILES, catalogUri)` or `Transformer.setURIResolver(...)` |
 
-Ở bảng trên, `FILES` là `CatalogFeatures.Feature.FILES.getPropertyName()` và `catalogUri` là URI tuyệt đối của catalog. Đây là các **điểm tích hợp minh họa**, không phải các câu lệnh có thể chạy độc lập; cần tạo factory/parser và áp dụng thuộc tính bảo mật phù hợp cho từng trường hợp. Catalog chỉ giúp tìm XSD; nó **không tự bật xác thực schema**. Muốn validate, vẫn phải dùng `SchemaFactory` / `Validator` hoặc cấu hình xác thực tương ứng.
+In the table above, `FILES` is `CatalogFeatures.Feature.FILES.getPropertyName()` and `catalogUri` is the catalog's absolute URI. These are **illustrative integration points**, not standalone executable statements; you must create the factory/parser and apply appropriate security properties for each case. Catalog only helps locate XSDs; it **does not enable schema validation itself**. To validate, you still must use `SchemaFactory` / `Validator` or the corresponding validation settings.
 
-Nếu cần chủ động tạo resolver thay vì tính năng Catalog mặc định của JAXP, API chuẩn có thể dùng như sau (giả sử `catalogUri` là một `java.net.URI` hợp lệ):
+If you need to create a resolver explicitly instead of relying on JAXP's default Catalog feature, the standard API can be used as follows (assuming `catalogUri` is a valid `java.net.URI`):
 
 ```java
 CatalogResolver resolver = CatalogManager.catalogResolver(
@@ -209,95 +209,95 @@ CatalogResolver resolver = CatalogManager.catalogResolver(
         catalogUri);
 ```
 
-Đoạn này cần các import `javax.xml.catalog.CatalogManager`, `CatalogResolver` và `CatalogFeatures`. Gắn `resolver` vào `DocumentBuilder.setEntityResolver(resolver)` hoặc API resolver phù hợp của SAX/StAX/XSD/XSLT. Một custom resolver của ứng dụng có thể được ưu tiên hơn catalog mặc định; hãy kiểm tra thứ tự phân giải nếu vừa dùng resolver riêng vừa thiết lập `FILES`.
+This snippet requires importing `javax.xml.catalog.CatalogManager`, `CatalogResolver`, and `CatalogFeatures`. Attach `resolver` to `DocumentBuilder.setEntityResolver(resolver)` or the corresponding resolver API of SAX/StAX/XSD/XSLT. An application custom resolver may take precedence over the default catalog; check resolution order if using both a custom resolver and `FILES`.
 
-## 5. Cách cấu hình Catalog khi chạy ứng dụng
+## 5. Ways to Configure Catalog When Running the Application
 
-**Cấu hình trực tiếp trong Java** như ví dụ phần 3 phù hợp khi một thành phần cần tập tài nguyên riêng. Đây là lựa chọn rõ phạm vi, dễ kiểm thử và không phụ thuộc vào việc thiết lập global JVM properties quá muộn.
+**Direct configuration in Java** as in Section 3 is suitable when a component needs its own resource set. This choice has a clear scope, is easy to test, and does not depend on setting global JVM properties early enough.
 
-Với ứng dụng đang dùng bộ xử lý JAXP của JDK và muốn cấp cấu hình lúc khởi chạy, có thể dùng system properties:
+For applications using JDK JAXP processors that want to supply configuration at launch time, system properties can be used:
 
 ```sh
 java -Djavax.xml.catalog.files=file:///absolute/path/catalog.xml -Djavax.xml.catalog.resolve=strict YourApp
 ```
 
-Đây là **mẫu lệnh cấu hình**, cần thay `YourApp` và URI bằng giá trị thật; chạy ứng dụng biên dịch sẵn và **không đồng thời ghi đè `FILES` trong Java** nếu muốn áp dụng giá trị từ command line. Trên Windows, dùng URI `file:///C:/path/to/catalog.xml` hoặc tạo URI bằng `Path.toUri()`. Danh sách nhiều catalog được ngăn cách bằng dấu chấm phẩy (`;`), theo đặc tả `CatalogFeatures.FILES`.
+This is a **configuration command template**; replace `YourApp` and the URI with real values, run the compiled application, and **do not simultaneously overwrite `FILES` in Java** if you want the command-line value to take effect. On Windows, use a URI like `file:///C:/path/to/catalog.xml` or generate the URI with `Path.toUri()`. A list of multiple catalogs is separated by semicolons (`;`), per the `CatalogFeatures.FILES` specification.
 
-JAXP cũng hỗ trợ cấu hình qua `jaxp.properties` trong thư mục `conf` của JDK hoặc file cấu hình JAXP do ứng dụng chỉ định bằng `java.xml.config.file` ở các JDK hỗ trợ. Với cấu hình từ hệ thống, hãy đặt thuộc tính **trước khi khởi tạo factory JAXP đầu tiên**, vì thời điểm đọc/caching cấu hình không được bảo đảm có thể thay đổi giữa chừng.
+JAXP also supports configuration via `jaxp.properties` in the JDK's `conf` directory or an application-specified JAXP configuration file via `java.xml.config.file` on supported JDKs. For system-wide configuration, set properties **before initializing the first JAXP factory**, because when configuration is read/cached is not guaranteed to reflect mid-run changes.
 
-| Thuộc tính | Giá trị hữu ích | Tác dụng |
+| Property | Useful Value | Effect |
 | --- | --- | --- |
-| `javax.xml.catalog.files` | `file:///.../catalog.xml` | Danh sách catalog bằng URI tuyệt đối. |
-| `javax.xml.catalog.resolve` | `strict` | Không khớp thì ném `CatalogException` (mặc định của Catalog). |
-| `javax.xml.catalog.resolve` | `continue` | Cho phép parser tiếp tục xử lý như không khớp, có thể phát sinh truy cập ngoài. |
-| `javax.xml.catalog.resolve` | `ignore` | Bỏ qua tham chiếu ngoài không khớp; có thể khiến thông tin bị thiếu. |
-| `javax.xml.useCatalog` | `true` | Cho phép dùng Catalog; mặc định bật ở JDK. |
+| `javax.xml.catalog.files` | `file:///.../catalog.xml` | List of catalogs as absolute URIs. |
+| `javax.xml.catalog.resolve` | `strict` | Throws `CatalogException` on miss (Catalog default). |
+| `javax.xml.catalog.resolve` | `continue` | Allows the parser to continue processing as unmatched, potentially causing external access. |
+| `javax.xml.catalog.resolve` | `ignore` | Skips unmatched external references; may cause missing information. |
+| `javax.xml.useCatalog` | `true` | Enables Catalog usage; enabled by default in the JDK. |
 
-Với yêu cầu offline nghiêm ngặt, `strict` là lựa chọn dễ kiểm chứng nhất. `continue` không phù hợp nếu hệ thống phải bảo đảm không phát sinh yêu cầu mạng. `ignore` chỉ nên dùng khi chủ đích nghiệp vụ chấp nhận bỏ qua tài nguyên phụ thuộc.
+For strict offline requirements, `strict` is the easiest option to verify. `continue` is unsuitable when the system must guarantee no network requests occur. `ignore` should only be used when business requirements explicitly accept skipping dependent resources.
 
-## 6. An toàn XML khi dùng tài nguyên cục bộ
+## 6. XML Safety When Using Local Resources
 
-**Không có mạng không đồng nghĩa với an toàn khỏi XML External Entity (XXE).** XML độc hại vẫn có thể gây lộ file cục bộ, tiêu tốn tài nguyên vì mở rộng entity hoặc kích hoạt hành vi mà ứng dụng không dự liệu.
+**Being offline does not mean being safe from XML External Entity (XXE) attacks.** Malicious XML can still leak local files, exhaust resources via entity expansion, or trigger unexpected application behavior.
 
-Với tài liệu cần DTD/XSD đáng tin, nên áp dụng đồng thời:
+For documents requiring trusted DTDs/XSDs, apply the following together:
 
-- Chỉ đóng gói những tài nguyên đã được xem xét, khóa phiên bản và kiểm tra nguồn gốc; không trỏ catalog đến đường dẫn người dùng tùy ý cung cấp.
-- Bật `XMLConstants.FEATURE_SECURE_PROCESSING` và đặt các giới hạn tài nguyên phù hợp với độ lớn tài liệu.
-- Hạn chế truy cập ngoài, chẳng hạn `XMLConstants.ACCESS_EXTERNAL_DTD=""` và `ACCESS_EXTERNAL_SCHEMA=""` cho parser/validator; với XSLT sử dụng `XMLConstants.ACCESS_EXTERNAL_STYLESHEET=""` tại factory phù hợp.
-- Giữ `resolve=strict` và kiểm thử trường hợp thiếu mapping; đừng tự mở `http`/`https` trong các thuộc tính `ACCESS_EXTERNAL_*` chỉ để chữa lỗi catalog.
-- Không bật XInclude hoặc các tính năng phân giải tham chiếu ngoài khác nếu bài toán không cần. Nếu XML là dữ liệu không tin cậy và không cần DTD, cấu hình parser để từ chối DOCTYPE thay vì cố xử lý DTD qua catalog.
+- Package only reviewed resources, pin versions, and verify origins; never point a catalog to arbitrary user-supplied paths.
+- Enable `XMLConstants.FEATURE_SECURE_PROCESSING` and set resource limits appropriate to document sizes.
+- Restrict external access, such as `XMLConstants.ACCESS_EXTERNAL_DTD=""` and `ACCESS_EXTERNAL_SCHEMA=""` for parsers/validators; for XSLT use `XMLConstants.ACCESS_EXTERNAL_STYLESHEET=""` on the appropriate factory.
+- Keep `resolve=strict` and test missing-mapping cases; never open `http`/`https` in `ACCESS_EXTERNAL_*` attributes just to work around a catalog error.
+- Do not enable XInclude or other external-reference resolution features unless required by the problem. If XML is untrusted data and does not need DTDs, configure the parser to reject `DOCTYPE` rather than trying to handle DTDs through a catalog.
 
-Lưu ý: các hạn chế `ACCESS_EXTERNAL_*` ngăn **truy cập ngoài do JAXP tự thực hiện**. Tài nguyên được cấp tường minh thông qua resolver/catalog đã tin cậy có cơ chế xử lý riêng; đây là lý do phải kiểm soát đường dẫn đích và đầu vào, chứ không chỉ dựa vào một cờ bảo mật.
+Note: `ACCESS_EXTERNAL_*` restrictions block **external access performed by JAXP itself**. Resources supplied explicitly through a trusted resolver/catalog have separate handling; this is why target paths and inputs must be controlled rather than relying on a single security flag.
 
-## 7. Đóng gói để chạy offline trong dự án thật
+## 7. Packaging for Offline Execution in Real Projects
 
-1. **Thu thập đủ phụ thuộc:** từ XML chính, XSD gốc hoặc XSLT chính, lần theo các `import`/`include`/`DOCTYPE` để xác định mọi file cần thiết; catalog không giúp ích nếu file đích chưa có.
-2. **Đặt tài nguyên ổn định:** lưu catalog cạnh cây `local/` được đóng gói trong image/container hoặc thư mục cấu hình chỉ đọc. Dùng URI tạo từ đường dẫn thật thay vì hard-code `C:\...` hay `/home/...`.
-3. **Khóa phiên bản:** giữ đúng phiên bản DTD/XSD/XSLT mà tài liệu yêu cầu; cập nhật phải qua kiểm thử vì một bản schema mới có thể đổi nghĩa dữ liệu.
-4. **Kiểm thử khi tách khỏi mạng:** chạy trong môi trường không có outbound network và kiểm tra parse/validate/transform hoàn thành. Dùng địa chỉ mẫu `example.invalid` trong thử nghiệm để dễ phát hiện fallback sai.
-5. **Coi lỗi là tín hiệu cấu hình:** nếu tham chiếu không khớp hoặc file cục bộ mất, báo rõ lỗi và dừng bước xử lý bị ảnh hưởng. Tránh cơ chế tự tải lại trên mạng trừ khi ứng dụng có yêu cầu rõ ràng.
+1. **Gather all dependencies:** starting from the main XML, root XSD, or main XSLT, trace `import`/`include`/`DOCTYPE` declarations to identify every required file; a catalog cannot help if the target file is missing.
+2. **Use stable resource placement:** store the catalog next to the `local/` tree packaged inside the image/container or a read-only config directory. Build URIs from actual paths rather than hard-coding `C:\...` or `/home/...`.
+3. **Pin versions:** keep the exact DTD/XSD/XSLT versions required by documents; updates must pass testing because a new schema version can change data semantics.
+4. **Test disconnected from the network:** run in an environment without outbound networking and verify parse/validate/transform complete. Use dummy `example.invalid` addresses in tests to catch unintended fallbacks easily.
+5. **Treat failures as configuration signals:** if a reference fails to match or a local file is missing, report a clear error and stop the affected processing step. Avoid re-fetching over the network unless explicitly required by the application.
 
-Nếu tài nguyên được đóng **bên trong JAR**, đừng mặc định chuyển `getResource(...).toURI()` thành `Path` để tìm file: URL dạng `jar:` không luôn là file thông thường trên filesystem. Có thể triển khai tài nguyên ra một thư mục chỉ đọc tại thời điểm triển khai, hoặc cung cấp resolver đọc từ classpath `InputStream` với chính sách cho phép rõ ràng. Phải thử trên đúng cách đóng gói và JAXP implementation dùng trong production.
+If resources are packaged **inside a JAR**, do not assume `getResource(...).toURI()` can be converted directly to a `Path`: `jar:` URLs are not always regular filesystem files. You can extract resources to a read-only directory at deployment time, or provide a resolver reading from classpath `InputStream`s under an explicit allowlist policy. Always test on the exact packaging and JAXP implementation used in production.
 
-## 8. Kiểm thử và xử lý lỗi
+## 8. Testing and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xác minh/sửa |
+| Symptom | Common Cause | How to Verify/Fix |
 | --- | --- | --- |
-| Parser cố truy cập `https://...` | Không chỉ định catalog, `USE_CATALOG=false`, `RESOLVE=continue` hoặc mapping không khớp | Kiểm tra URI của catalog, định danh hệ thống và giá trị các feature. |
-| Báo không tìm thấy catalog | `FILES` là đường dẫn sai/không phải URI tuyệt đối, file không đọc được | In `catalogFile.toUri()`, kiểm tra quyền và vị trí triển khai. |
-| Có mapping nhưng vẫn không tìm thấy DTD/XSD | `uri` trỏ sai file, nhầm base URI, sai chữ hoa/thường | Đối chiếu file dưới thư mục catalog và đường dẫn `xml:base` (nếu có). |
-| Không khớp và ném `CatalogException` | `resolve=strict` hoạt động đúng, thiếu mục ánh xạ | Bổ sung tài nguyên/mapping đã được phê duyệt; không đổi sang `continue` để che lỗi. |
-| Parse XML thành công nhưng validate lỗi | Mapping chỉ cung cấp tài nguyên; tài liệu không hợp schema hoặc chưa có đúng schema | Kiểm tra namespace, `schemaLocation`, nội dung XSD và quy trình `Validator`. |
-| Hoạt động trong IDE nhưng lỗi khi chạy JAR/container | Đường dẫn tương đối, working directory hoặc tài nguyên đóng gói khác nhau | Tạo catalog URI từ vị trí triển khai thực tế; kiểm thử image/artifact đã đóng gói. |
-| Có lỗi bảo mật `accessExternalDTD` / `accessExternalSchema` | Parser vẫn tìm cách mở URL ngoài, thường do mapping thiếu hoặc resolver khác | Giữ giới hạn truy cập, xác minh catalog và thứ tự custom resolver. |
+| Parser tries to access `https://...` | Catalog not specified, `USE_CATALOG=false`, `RESOLVE=continue`, or mapping mismatch | Check catalog URI, system identifier, and feature values. |
+| Reports catalog not found | `FILES` is an invalid path/non-absolute URI, or file is unreadable | Print `catalogFile.toUri()`, verify permissions and deployment location. |
+| Mapping exists, but DTD/XSD still not found | `uri` points to wrong file, wrong base URI, or letter-case mismatch | Compare files under the catalog directory and `xml:base` path (if any). |
+| No match and throws `CatalogException` | `resolve=strict` working as expected, missing mapping entry | Add the approved resource/mapping; do not switch to `continue` to hide errors. |
+| XML parses, but validation fails | Mapping only supplies the resource; document is invalid against the schema or wrong schema used | Check namespace, `schemaLocation`, XSD contents, and `Validator` flow. |
+| Works in IDE, fails in JAR/container | Relative paths, working directory, or packaged resources differ | Build catalog URI from actual deployment location; test the packaged image/artifact. |
+| Security error `accessExternalDTD` / `accessExternalSchema` | Parser still tries to open external URL, usually due to missing mapping or another resolver | Keep access restrictions, verify catalog, and check custom resolver order. |
 
-**Bộ kiểm thử tối thiểu:**
+**Minimal test suite:**
 
-- **Đường thành công:** giữ đủ bốn file ở mục 3, chặn mạng, biên dịch và chạy; đầu ra phải là `Offline OK`.
-- **Thiếu mapping:** xóa tạm mục `<system>` trong bản sao catalog thử nghiệm rồi chạy; phải nhận lỗi, không được âm thầm tải URL.
-- **Thiếu file cục bộ:** đổi tên bản DTD trong bản sao môi trường thử; phải nhận lỗi rõ, không bỏ qua hay tự fetch HTTP.
-- **Kiểm thử triển khai:** chạy lại cùng trường hợp trong container/JAR với user và working directory thực tế, kiểm tra log/giám sát không có kết nối outbound bất ngờ.
+- **Happy path:** keep all four files from Section 3, block networking, compile and run; output must be `Offline OK`.
+- **Missing mapping:** temporarily remove the `<system>` entry in a test copy of the catalog and run; must fail with an error, never silently fetch the URL.
+- **Missing local file:** rename the DTD file in a test environment copy; must fail clearly, never skip or HTTP-fetch.
+- **Deployment test:** re-run the same cases inside the container/JAR with the real user and working directory, checking logs/monitoring for any unexpected outbound connections.
 
-## 9. Những điều dễ hiểu sai
+## 9. Common Misconceptions
 
-- **Catalog không phải cache HTTP.** Nó là bảng ánh xạ định danh; dữ liệu phải có sẵn và được quản lý phiên bản.
-- **URL trong XML không bắt buộc phải sửa thành `file:`.** Catalog giữ nguyên định danh logic và thay nguồn vật lý khi phân giải.
-- **Không phải mọi URL của ứng dụng đều đi qua JAXP.** Các HTTP client hay thư viện tự tải resource ngoài cơ chế XML resolver sẽ cần biện pháp riêng.
-- **`javax.xml.catalog` vẫn là API chuẩn của Java hiện đại.** Tiền tố `javax` của gói này không có nghĩa API đã lỗi thời; nó thuộc mô-đun chuẩn `java.xml`.
-- **Catalog không tự xác thực tính hợp lệ của XML.** Nó giúp định vị DTD/XSD; parser hay validator vẫn phải được gọi và cấu hình đúng.
-- **Chỉ bật `FEATURE_SECURE_PROCESSING` chưa đủ để bảo đảm không truy cập mạng.** Hãy đặt `ACCESS_EXTERNAL_*` và kiểm thử mất mạng thực tế.
+- **Catalog is not an HTTP cache.** It is an identifier mapping table; data must already exist and be version-managed.
+- **URLs in XML do not have to be rewritten to `file:`.** Catalog preserves logical identifiers and swaps the physical source during resolution.
+- **Not every application URL goes through JAXP.** HTTP clients or libraries fetching resources outside XML resolver mechanisms need separate controls.
+- **`javax.xml.catalog` is still a modern Java standard API.** The `javax` package prefix does not mean the API is deprecated; it belongs to the standard `java.xml` module.
+- **Catalog does not validate XML itself.** It locates DTDs/XSDs; the parser or validator must still be invoked and configured properly.
+- **Enabling `FEATURE_SECURE_PROCESSING` alone is not enough to guarantee no network access.** Also set `ACCESS_EXTERNAL_*` and test with networking actually disabled.
 
-## 10. Checklist áp dụng
+## 10. Adoption Checklist
 
-- [ ] Xác định mọi DTD/XSD/XSLT/XML phụ thuộc và lưu bản cục bộ đã kiểm soát.
-- [ ] Viết OASIS XML Catalog với đúng namespace và định danh `system`/`public`/`uri`.
-- [ ] Cung cấp URI tuyệt đối cho `javax.xml.catalog.files` và xác minh đường dẫn tương đối trong catalog.
-- [ ] Bật Catalog, chọn `resolve=strict`, áp dụng giới hạn JAXP phù hợp với nguồn XML.
-- [ ] Chạy thành công khi hoàn toàn không có mạng; kiểm tra trường hợp mapping/file bị thiếu.
-- [ ] Lặp lại kiểm thử trên đúng artifact đóng gói và cập nhật catalog có kiểm soát khi tài nguyên thay đổi.
+- [ ] Identify all dependent DTD/XSD/XSLT/XML files and store controlled local copies.
+- [ ] Write an OASIS XML Catalog with the correct namespace and `system`/`public`/`uri` identifiers.
+- [ ] Supply an absolute URI to `javax.xml.catalog.files` and verify relative paths inside the catalog.
+- [ ] Enable Catalog, choose `resolve=strict`, and apply JAXP limits suited to the XML source.
+- [ ] Run successfully with no network access at all; test missing-mapping and missing-file cases.
+- [ ] Repeat tests on the actual packaged artifact and update the catalog in a controlled manner when resources change.
 
-**Tài liệu chuẩn để tra cứu thêm:**
+**Standard references for further lookup:**
 
 - [Java SE 25 — `javax.xml.catalog` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/catalog/package-summary.html)
-- [Java SE 25 — CatalogFeatures và ý nghĩa `FILES`/`RESOLVE`](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/catalog/CatalogFeatures.html)
+- [Java SE 25 — CatalogFeatures and meaning of `FILES`/`RESOLVE`](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/catalog/CatalogFeatures.html)
 - [Java SE 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html)

@@ -1,24 +1,24 @@
-# Blocking receive và phối hợp luồng xử lý UDP trong Java 15+
+# Blocking receive and coordinating UDP processing threads in Java 15+
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong ứng dụng sử dụng **UDP**, một luồng có thể đợi datagram từ mạng bằng `DatagramSocket.receive(DatagramPacket)`. Lời gọi này thường **blocking**: nó chỉ hoàn tất khi một datagram được nhận, khi hết thời gian chờ đã cấu hình, khi socket đóng hoặc khi có lỗi I/O. Trong lúc đợi, luồng nhận không nên phải liên tục kiểm tra (*busy polling*) hay giữ trách nhiệm xử lý nghiệp vụ nặng.
+In an application using **UDP**, a thread can wait for datagrams from the network using `DatagramSocket.receive(DatagramPacket)`. This call is normally **blocking**: it completes only when a datagram is received, when the configured wait timeout expires, when the socket closes, or when an I/O error occurs. While waiting, the receiving thread should not perform continuous checking (*busy polling*) or carry heavy business-processing responsibilities.
 
-Bài học nằm trong nhóm **Điều khiển UDP** của module **Java 15**. JEP 373 của Java 15 **tái triển khai phần bên trong** của API `DatagramSocket` và `MulticastSocket` bằng cơ chế dễ bảo trì hơn; **không phải** Java 15 mới giới thiệu `DatagramSocket.receive`, `setSoTimeout` hay `close`. Các API này vẫn được hỗ trợ trên JDK hiện hành.
+This lesson belongs to the **UDP Controls** group of the **Java 15** module. JEP 373 in Java 15 **reimplemented the internals** of the `DatagramSocket` and `MulticastSocket` APIs with a more maintainable mechanism; it is **not** that Java 15 newly introduced `DatagramSocket.receive`, `setSoTimeout`, or `close`. These APIs remain supported on current JDKs.
 
-Chúng ta sẽ xây mô hình **một receiver thread + hàng đợi có giới hạn + hai worker threads**, kiểm thử trên loopback bằng Java 17+, đồng thời phân biệt rõ:
+We will build a **one receiver thread + bounded queue + two worker threads** model, test it on loopback using Java 17+, and clearly distinguish:
 
-1. Khi nào `receive()` chặn và cách áp dụng `SO_TIMEOUT`.
-2. Cách chuyển datagram vừa nhận sang worker mà **không chia sẻ sai buffer đang thay đổi**.
-3. Cách `close()` đánh thức thread bị chặn trong `receive()` và cách phối hợp dừng các worker.
-4. Hành vi liên quan đến lỗi, packet bị cắt, queue đầy và tính không bảo đảm của UDP.
-5. Khi nào cần `DatagramChannel` + `Selector` thay vì một luồng blocking trên một socket.
+1. When `receive()` blocks and how to apply `SO_TIMEOUT`.
+2. How to hand off a newly received datagram to a worker **without improperly sharing a mutable buffer**.
+3. How `close()` wakes a thread blocked in `receive()` and how to coordinate stopping the workers.
+4. Behavior related to errors, truncated packets, a full queue, and the unreliability of UDP.
+5. When `DatagramChannel` + `Selector` is needed instead of a single blocking thread per socket.
 
-**Giới hạn quan trọng:** UDP không bảo đảm gói tin đến, không bảo đảm thứ tự và có thể xảy ra mất/trùng gói. Chương trình local loopback ở mục 7 kiểm tra **một tình huống thử nghiệm xác định**, không chứng minh mọi mạng đều nhận đủ ba gói.
+**Important limitation:** UDP does not guarantee packet delivery, does not guarantee ordering, and packet loss or duplication can occur. The local loopback program in Section 7 tests **one deterministic test scenario**; it does not prove that every network will receive all three packets.
 
-## 2. Blocking receive thực sự làm gì?
+## 2. What does blocking receive actually do?
 
-Với `DatagramSocket` đang mở và đã bind:
+With an open and bound `DatagramSocket`:
 
 ~~~java
 byte[] buffer = new byte[2048];
@@ -26,16 +26,16 @@ DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
 socket.receive(packet);
 ~~~
 
-Đây là **đoạn minh họa**, trong đó `socket` đã là một `DatagramSocket` hợp lệ. `receive(packet)`:
+This is an **illustrative snippet**, where `socket` is already a valid `DatagramSocket`. `receive(packet)`:
 
-- Thường **đợi** đến khi một UDP datagram được nhận trên socket đó.
-- Ghi dữ liệu vào `packet.getData()` từ vị trí `getOffset()`; `getLength()` cho biết **số byte thực nhận**; `getSocketAddress()` cung cấp địa chỉ nguồn.
-- Xử lý **một datagram tại một lần gọi**, không phải một luồng byte liên tục như TCP. Datagram nhận được có thể đã bị **cắt phần vượt quá buffer** và phần dư bị bỏ, không có cách “đọc tiếp nửa còn lại” bằng một `receive()` mới.
-- Không tự giải mã UTF-8, không tự xác minh nguồn gửi và không tự tạo cơ chế xác nhận/khôi phục mất gói.
+- Normally **waits** until a UDP datagram is received on that socket.
+- Writes data into `packet.getData()` starting at `getOffset()`; `getLength()` indicates the **actual number of bytes received**; `getSocketAddress()` provides the source address.
+- Processes **one datagram per call**, not a continuous byte stream like TCP. A received datagram may have been **truncated beyond the buffer** with the excess discarded; there is no way to "continue reading the remaining half" with a new `receive()` call.
+- Does not automatically decode UTF-8, does not authenticate the sender, and does not provide acknowledgment or packet-loss recovery mechanisms.
 
-`DatagramPacket` **là một đối tượng có trạng thái**. Khi nhận, trường độ dài được cập nhật; nếu tái sử dụng một `DatagramPacket` sau khi nhận một gói ngắn, cần đặt lại độ dài buffer cho lần sau bằng `packet.setLength(buffer.length)` (hoặc tạo packet mới). Nếu không, lần nhận tiếp theo có thể bị giới hạn sai theo độ dài cũ.
+`DatagramPacket` **is a stateful object**. Upon receiving, its length field is updated; if reusing a `DatagramPacket` after receiving a short packet, you must reset the buffer length for the next call with `packet.setLength(buffer.length)` (or create a new packet). Otherwise, the next receive may be incorrectly capped by the old length.
 
-Ví dụ giải mã đúng **phần bytes nhận được**, không giải mã toàn bộ dung lượng buffer:
+Example of decoding only the **received bytes**, rather than decoding the entire buffer capacity:
 
 ~~~java
 String text = new String(
@@ -45,125 +45,125 @@ String text = new String(
         StandardCharsets.UTF_8);
 ~~~
 
-Nếu `buffer` có 2048 phần tử và datagram chỉ dài 4 byte, xử lý cả 2048 byte sẽ làm lẫn phần dư hoặc các byte bằng zero. `getLength()` là độ dài dữ liệu nhận được **trong packet**, không phải dung lượng buffer và cũng không phải số ký tự văn bản.
+If `buffer` has 2048 elements and the datagram is only 4 bytes long, processing all 2048 bytes mixes in leftover data or zero bytes. `getLength()` is the length of the received data **in the packet**, not the buffer capacity and not the number of text characters.
 
-## 3. Ba cách thoát khỏi lời gọi receive đang chặn
+## 3. Three ways to exit a blocking receive call
 
-### 3.1. Có datagram đến
+### 3.1. A datagram arrives
 
-Trường hợp bình thường: `receive(packet)` trả về và luồng tiếp tục. Gói có địa chỉ/port nguồn; nếu đang dùng socket không kết nối (*unconnected*) thì receiver có thể nhận từ nhiều peer khác nhau. `DatagramSocket.connect(remote)` trên UDP chỉ liên kết địa chỉ peer mặc định và lọc các gói theo địa chỉ từ xa phù hợp; **nó không tạo kết nối đáng tin cậy như TCP**.
+The normal case: `receive(packet)` returns and the thread continues. The packet has a source address/port; if using an *unconnected* socket, the receiver can receive from multiple different peers. `DatagramSocket.connect(remote)` on UDP only associates a default peer address and filters packets by the matching remote address; **it does not create a reliable connection like TCP**.
 
-### 3.2. Hết thời gian chờ SO_TIMEOUT
+### 3.2. SO_TIMEOUT expires
 
 ~~~java
-socket.setSoTimeout(500); // 500 milliseconds; cấu hình trước receive()
+socket.setSoTimeout(500); // 500 milliseconds; configure before receive()
 try {
     socket.receive(packet);
-    // Đã có một datagram.
+    // A datagram has arrived.
 } catch (SocketTimeoutException timeout) {
-    // Không nhận được datagram trong khoảng chờ; socket vẫn còn dùng được.
+    // No datagram received within the wait window; the socket is still usable.
 }
 ~~~
 
-Đây là đoạn minh họa. Theo Javadoc, `setSoTimeout(int)` quy định thời gian chờ của `receive` tính bằng **millisecond**:
+This is an illustrative snippet. According to the Javadoc, `setSoTimeout(int)` specifies the wait timeout for `receive` in **milliseconds**:
 
-- Giá trị **lớn hơn 0**: `receive` có thể ném `SocketTimeoutException` khi hết thời gian chờ; **socket không tự đóng** và có thể gọi `receive` tiếp.
-- Giá trị **0**: timeout bị tắt, tức `receive` có thể chờ **không giới hạn**.
-- Giá trị **âm**: không hợp lệ, ném `IllegalArgumentException`.
-- Timeout phải được thiết lập **trước khi bắt đầu** thao tác receive blocking mà ta muốn áp dụng.
+- Value **greater than 0**: `receive` may throw `SocketTimeoutException` when the timeout expires; **the socket does not close automatically** and `receive` can be called again.
+- Value **0**: timeout is disabled, meaning `receive` can wait **indefinitely**.
+- **Negative** value: invalid, throws `IllegalArgumentException`.
+- The timeout must be set **before starting** the blocking receive operation to which you want it applied.
 
-Timeout **không chứng minh peer offline** và cũng không có nghĩa một datagram sẽ đến đúng sau khoảng chờ. Nó chỉ giới hạn một lần đợi cụ thể. Không dùng vòng lặp timeout vài millisecond để mô phỏng non-blocking nếu ứng dụng thực chất cần `DatagramChannel` + `Selector`.
+A timeout **does not prove the peer is offline** and does not mean a datagram will arrive right after the wait window. It only bounds one specific wait. Do not use a loop with a few-millisecond timeout to simulate non-blocking I/O if the application actually needs `DatagramChannel` + `Selector`.
 
-### 3.3. Socket đóng khi thread đang nhận
+### 3.3. Socket closes while the thread is receiving
 
 ~~~java
 socket.close();
 ~~~
 
-Khi một thread đang bị chặn trong `DatagramSocket.receive(packet)` và thread khác gọi `close()`, theo API thread đang nhận sẽ bị đánh thức và **ném `SocketException`**. Đây là cơ chế dừng receiver **đáng tin cậy trên các `DatagramSocket` thông thường**; trong catch, cần phân biệt **dừng chủ động** với **lỗi mạng bất ngờ**.
+When a thread is blocked in `DatagramSocket.receive(packet)` and another thread calls `close()`, according to the API the receiving thread is woken up and **throws `SocketException`**. This is a **reliable mechanism for stopping a receiver on ordinary `DatagramSocket`s**; in the catch block, you must distinguish an **intentional stop** from an **unexpected network error**.
 
-Ví dụ một vòng lặp:
+Example loop:
 
 ~~~java
 try {
     while (running.get()) {
         DatagramPacket incoming = new DatagramPacket(new byte[2048], 2048);
         socket.receive(incoming);
-        process(incoming); // chỉ minh họa; xem thiết kế queue ở mục 5.
+        process(incoming); // illustrative only; see queue design in Section 5.
     }
 } catch (SocketException ex) {
     if (!running.get() && socket.isClosed()) {
-        // Socket đóng theo kế hoạch dừng.
+        // Socket closed according to shutdown plan.
     } else {
-        // Lỗi socket không mong đợi: báo cáo/giám sát.
+        // Unexpected socket error: report/monitor.
     }
 }
 ~~~
 
-Mã này chỉ là **đoạn minh họa**: `running`, `socket`, `process` được định nghĩa ở chương trình xung quanh. Đừng bắt mọi `SocketException` rồi âm thầm xem là dừng bình thường.
+This code is only an **illustrative snippet**: `running`, `socket`, and `process` are defined in the surrounding program. Do not catch every `SocketException` and silently treat it as a normal shutdown.
 
-**Không nên dựa vào `Thread.interrupt()` một cách chung chung để đánh thức mọi platform thread đang `receive` trên `DatagramSocket` thông thường.** Quy tắc ngắt phụ thuộc loại socket/channel và ngữ cảnh runtime. `DatagramSocket` gắn với `DatagramChannel` có hành vi interrupt thông qua channel (có thể ném `ClosedByInterruptException`); trên JDK hiện đại virtual thread cũng có quy tắc riêng. Nếu cần dừng một `DatagramSocket` theo cách rõ ràng và dễ kiểm thử, dùng **`close`** và phối hợp với trạng thái dừng.
+**Do not rely generically on `Thread.interrupt()` to wake arbitrary platform threads performing `receive` on an ordinary `DatagramSocket`.** Interruption rules depend on the socket/channel type and runtime context. A `DatagramSocket` backed by a `DatagramChannel` has interrupt behavior through the channel (which may throw `ClosedByInterruptException`); on modern JDKs, virtual threads also have their own rules. If you need to stop a `DatagramSocket` cleanly and testably, use **`close`** coordinated with a stop state.
 
-## 4. Vì sao không xử lý nghiệp vụ nặng ngay trong receiver?
+## 4. Why not run heavy business logic directly in the receiver?
 
-Giả sử `receive` vừa nhận một datagram, nhưng receiver lập tức:
+Suppose `receive` just received a datagram, and the receiver immediately:
 
-- giải mã JSON lớn;
-- gọi cơ sở dữ liệu hoặc API bên ngoài;
-- ghi file hoặc chạy tác vụ CPU kéo dài;
-- chờ một khóa đồng bộ đang bị tranh chấp.
+- parses large JSON;
+- calls a database or external API;
+- writes a file or runs a long CPU task;
+- waits on a contended synchronization lock.
 
-Trong thời gian đó receiver **không gọi `receive` tiếp**. Các datagram có thể tích tụ trong buffer nhận của hệ điều hành; khi buffer đầy, gói mới có thể bị **drop**. UDP không có cơ chế đảm bảo gửi lại ở tầng transport để khôi phục những gói đó.
+During that time, the receiver **does not call `receive` again**. Datagrams can accumulate in the operating system's receive buffer; when the buffer fills up, new packets may be **dropped**. UDP has no transport-layer retransmission guarantee to recover those packets.
 
-Mô hình cơ bản nên là:
+The basic model should be:
 
 ~~~text
-                    UDP datagrams trên mạng
-                              |
-                              v
+                    UDP datagrams on the network
+                               |
+                               v
                  DatagramSocket.receive() 
                        1 receiver thread
-                              |
-                  copy đúng bytes & metadata
-                              |
-                              v
-                    BlockingQueue hữu hạn
+                               |
+                  copy exact bytes & metadata
+                               |
+                               v
+                    Bounded BlockingQueue
                       /             \
                      v               v
                   Worker A        Worker B
                      |               |
                  decode/validate/process
-                              |
-                   giám sát lỗi + thống kê
+                               |
+                   error monitoring + metrics
 
 Shutdown: running=false -> socket.close()
-         -> receiver rời receive() -> workers hoàn tất/dừng
+         -> receiver exits receive() -> workers finish/stop
 ~~~
 
-**Một receiver đọc socket** giúp tránh chia trách nhiệm nhận gói cho nhiều luồng không cần thiết. Có thể có nhiều worker xử lý song song, nhưng khi đó **thứ tự hoàn thành các công việc có thể khác thứ tự nhận datagram**. Nếu mỗi peer cần giữ thứ tự hoặc trạng thái tuần tự, phải định tuyến theo peer, sequence number hoặc áp dụng cơ chế đồng bộ/partitioning phù hợp.
+**Having a single receiver read the socket** avoids unnecessarily splitting packet-receiving responsibility across multiple threads. Multiple workers can process in parallel, but then **task completion order may differ from datagram arrival order**. If each peer requires preserving order or sequential state, you must route by peer, sequence number, or apply an appropriate synchronization/partitioning mechanism.
 
-### Kiến trúc queue phải có giới hạn
+### Queue architecture must be bounded
 
-`ArrayBlockingQueue` là một `BlockingQueue` có kích thước tối đa cố định, giúp giới hạn dữ liệu đang chờ xử lý ở tầng ứng dụng. Dùng:
+`ArrayBlockingQueue` is a `BlockingQueue` with a fixed maximum capacity, helping cap pending data at the application layer. Use:
 
 ~~~java
 BlockingQueue<Received> jobs = new ArrayBlockingQueue<>(256);
 ~~~
 
-Với `queue.put(job)`, nếu hàng đợi đầy thì **receiver sẽ chặn ở `put`**, không đọc UDP mới, và các gói có thể bị drop ở tầng hệ điều hành. Cần lựa chọn một chính sách **rõ ràng** cho tải cao:
+With `queue.put(job)`, if the queue is full then **the receiver will block on `put`**, stop reading new UDP packets, and packets may be dropped at the OS layer. You need an **explicit** policy for high load:
 
-- `offer(job)` để từ chối/đếm số gói quá tải thay vì chờ vô hạn;
-- `offer(job, timeout, unit)` để đợi có giới hạn;
-- tăng worker hoặc xử lý nhẹ hơn, nhưng vẫn giới hạn queue/tài nguyên;
-- phân vùng theo khóa nghiệp vụ khi cần giữ thứ tự.
+- `offer(job)` to reject/count overflow packets instead of waiting indefinitely;
+- `offer(job, timeout, unit)` to wait with a bound;
+- increase workers or make processing lighter, while still bounding queues/resources;
+- partition by business key when ordering must be preserved.
 
-Đừng mặc định dùng queue vô hạn để tránh drop: backlog có thể tăng tới mức hết bộ nhớ. Cũng đừng mô tả `ArrayBlockingQueue` là cơ chế làm cho UDP trở nên đáng tin cậy — queue chỉ điều tiết **sau khi gói đã được JVM nhận**.
+Do not default to an unbounded queue to avoid drops: the backlog can grow until memory runs out. Also do not describe `ArrayBlockingQueue` as a mechanism that makes UDP reliable — the queue only regulates work **after a packet has already been received by the JVM**.
 
-## 5. Sở hữu buffer và phối hợp dữ liệu giữa các thread
+## 5. Buffer ownership and thread coordination
 
-### Copy dữ liệu trước khi giao cho worker
+### Copy data before handing off to a worker
 
-`DatagramPacket.getData()` trả **tham chiếu đến mảng byte gốc**, không tự sao chép. Nếu receiver tái sử dụng mảng đó trong `receive` kế tiếp, worker có thể đọc phải dữ liệu đã bị ghi đè. Thiết kế an toàn:
+`DatagramPacket.getData()` returns a **reference to the underlying byte array**, without copying it automatically. If the receiver reuses that array in the next `receive`, a worker might read overwritten data. Safe design:
 
 ~~~java
 DatagramPacket packet = new DatagramPacket(new byte[2048], 2048);
@@ -178,42 +178,42 @@ SocketAddress from = packet.getSocketAddress();
 queue.put(new Received(ownedBytes, from));
 ~~~
 
-Đây là đoạn minh họa; `queue` và `Received` được định nghĩa ở mục 7. Worker nhận **mảng bytes riêng** cùng **metadata nguồn**. Chỉ worker được quyền biến đổi dữ liệu nó sở hữu; nếu chia chung dữ liệu, cần quy tắc đồng bộ riêng.
+This is an illustrative snippet; `queue` and `Received` are defined in Section 7. The worker receives **its own byte array** along with **source metadata**. Only the worker is allowed to mutate the data it owns; if data is shared, separate synchronization rules are required.
 
-Có thể dùng `record Received(byte[] bytes, SocketAddress source)` để gói dữ liệu/nguồn, nhưng nhớ rằng `record` **không tự sao chép nội dung mảng** và `byte[]` bên trong vẫn có thể thay đổi. Độ an toàn ở ví dụ đến từ việc receiver **đã copy bytes** trước khi đưa vào queue và không sửa mảng đó nữa.
+You can use `record Received(byte[] bytes, SocketAddress source)` to bundle data/source, but remember that a `record` **does not automatically copy array contents** and the inner `byte[]` remains mutable. Safety in the example comes from the receiver **copying the bytes** before putting them into the queue and never modifying that array afterward.
 
-### Phối hợp dừng receiver và worker
+### Coordinating shutdown of receiver and workers
 
-Một trình tự dừng dễ hiểu:
+An easy-to-follow shutdown sequence:
 
-1. Đặt trạng thái `running=false` (ví dụ `AtomicBoolean` dùng chung).
-2. Gọi `socket.close()` để giải phóng thread đang blocking trong `receive`.
-3. `receiver.join(...)` để xác nhận thread nhận đã kết thúc.
-4. Cho worker xử lý nốt tác vụ đã nằm trong queue (hoặc có chính sách bỏ hàng đợi rõ ràng).
-5. `ExecutorService.shutdown()` và `awaitTermination(...)`; nếu hết hạn, ứng dụng quyết định có `shutdownNow()` và ghi nhận phần việc bị bỏ hay không.
+1. Set the state `running=false` (e.g., a shared `AtomicBoolean`).
+2. Call `socket.close()` to unblock the thread waiting in `receive`.
+3. `receiver.join(...)` to confirm the receiving thread has terminated.
+4. Let workers finish processing tasks already in the queue (or apply an explicit queue-discard policy).
+5. `ExecutorService.shutdown()` and `awaitTermination(...)`; if it times out, the application decides whether to call `shutdownNow()` and record dropped work.
 
-**Điểm dễ bị bỏ sót:** `socket.close()` **chỉ trực tiếp giải phóng receive đang chặn**, không tự đánh thức receiver nếu nó đang chặn ở `queue.put(job)` vì queue đầy. Với tải lớn cần thiết kế dừng thêm cho trạng thái này, ví dụ dùng `offer` có timeout, `interrupt` ở thao tác queue hoặc một cơ chế báo dừng thích hợp. Ví dụ ở mục 7 chỉ gửi ba datagram vào queue chứa tám phần tử nên không rơi vào trường hợp queue đầy.
+**An easily overlooked point:** `socket.close()` **only directly unblocks a pending receive**, and does not automatically wake the receiver if it is blocked on `queue.put(job)` because the queue is full. Under heavy load, shutdown must also account for this state, such as using `offer` with a timeout, interrupting the queue operation, or an appropriate stop signal. The example in Section 7 only sends three datagrams into an eight-slot queue, so it does not hit a full queue.
 
-`ExecutorService.shutdown()` không hủy mọi task đang chạy; nó ngừng nhận task mới. `shutdownNow()` yêu cầu dừng bằng interrupt nhưng tác vụ phải hợp tác để dừng. Không coi việc gọi shutdown là bằng chứng các worker đã rời tác vụ; cần `awaitTermination` hoặc theo dõi các `Future`.
+`ExecutorService.shutdown()` does not cancel running tasks; it stops accepting new tasks. `shutdownNow()` requests cancellation via interrupt, but tasks must cooperate to stop. Do not treat calling shutdown as proof that workers have left their tasks; use `awaitTermination` or track `Future`s.
 
-## 6. Các phương án phối hợp: blocking socket hay NIO?
+## 6. Coordination options: blocking socket or NIO?
 
-| Phương án | Cơ chế nhận | Khi nào nên dùng |
+| Option | Receive mechanism | When to use |
 | --- | --- | --- |
-| `DatagramSocket.receive` + một thread | Blocking; `setSoTimeout` hoặc `close` để kiểm soát chờ/dừng | Ứng dụng có ít socket UDP, luồng đơn giản, dễ đọc và dễ kiểm thử. |
-| `DatagramSocket.receive` + queue + worker pool | Thread nhận chuyên I/O, worker xử lý riêng; queue giới hạn backlog | Khi xử lý mỗi datagram có chi phí và cần tránh làm chậm lượt nhận tiếp. |
-| `DatagramChannel` blocking | `receive(ByteBuffer)` chờ datagram, dùng ByteBuffer | Khi muốn API NIO, kết hợp với các thao tác channel khác. |
-| `DatagramChannel.configureBlocking(false)` + `Selector` | Channel ở chế độ non-blocking, chờ sự kiện `OP_READ` | Khi quản lý nhiều socket/kênh và cần event loop. |
+| `DatagramSocket.receive` + one thread | Blocking; `setSoTimeout` or `close` to control waiting/stopping | Applications with few UDP sockets, simple flow, easy to read and test. |
+| `DatagramSocket.receive` + queue + worker pool | Dedicated I/O receive thread, separate worker processing; bounded queue | When per-datagram processing is costly and must not delay the next receive. |
+| Blocking `DatagramChannel` | `receive(ByteBuffer)` waits for datagrams, uses ByteBuffer | When wanting the NIO API or combining with other channel operations. |
+| `DatagramChannel.configureBlocking(false)` + `Selector` | Channel in non-blocking mode, waits for `OP_READ` events | When managing many sockets/channels and needing an event loop. |
 
-Với `DatagramChannel` non-blocking, `receive(ByteBuffer)` có thể **trả `null`** nếu chưa có datagram. Trong chế độ blocking, nó đợi datagram. Ngắt thread đang đọc channel có thể **đóng channel** và gây `ClosedByInterruptException`; đóng channel từ thread khác trong lúc đang đọc có thể gây `AsynchronousCloseException`. Đây là các ngoại lệ của **channel**, không phải lời hứa rằng `Thread.interrupt()` trên mọi socket UDP sẽ có cùng kết quả.
+With a non-blocking `DatagramChannel`, `receive(ByteBuffer)` may **return `null`** if no datagram is available yet. In blocking mode, it waits for a datagram. Interrupting a thread reading a channel may **close the channel** and cause `ClosedByInterruptException`; closing the channel from another thread while reading may cause `AsynchronousCloseException`. These are **channel** exceptions, not a guarantee that `Thread.interrupt()` on every UDP socket has the same effect.
 
-Một `DatagramSocket` được lấy từ `DatagramChannel.socket()` còn có liên hệ với mode của channel: nếu channel ở chế độ non-blocking mà gọi `DatagramSocket.receive`, có thể gặp `IllegalBlockingModeException`. Không vừa dùng vòng lặp `Socket.receive` vừa tùy tiện `configureBlocking(false)` trên channel liên kết.
+A `DatagramSocket` obtained from `DatagramChannel.socket()` is also tied to the channel's mode: if the channel is in non-blocking mode and you call `DatagramSocket.receive`, you may encounter `IllegalBlockingModeException`. Do not mix a `Socket.receive` loop with casually calling `configureBlocking(false)` on the associated channel.
 
-**Java 15 / JEP 373:** việc thay lớp triển khai `DatagramSocket` và `MulticastSocket` phía trong không bắt ứng dụng cũ đổi toàn bộ sang `DatagramChannel`. Hành vi API được giữ tương thích; lựa chọn blocking hoặc NIO là **quyết định kiến trúc hiện hành**, không phải yêu cầu di trú bắt buộc vì JEP 373.
+**Java 15 / JEP 373:** replacing the internal implementation classes of `DatagramSocket` and `MulticastSocket` does not force existing applications to rewrite everything to `DatagramChannel`. API behavior remains compatible; choosing blocking or NIO is a **current architectural decision**, not a mandatory migration caused by JEP 373.
 
-## 7. Chương trình hoàn chỉnh: receiver + queue + hai worker, có shutdown
+## 7. Complete program: receiver + queue + two workers, with shutdown
 
-Lưu file **`UdpReceiveCoordinationDemo.java`** bằng UTF-8. Ví dụ chỉ dùng **loopback trên máy hiện tại**, cổng UDP tự cấp (`0` khi bind), một thread nhận và hai worker. Dữ liệu thử gồm `"ping"`, `"Tiếng Việt"` và `"end"`; chương trình **không in cổng động hoặc tên luồng** để stdout ổn định.
+Save the file **`UdpReceiveCoordinationDemo.java`** as UTF-8. The example uses only **loopback on the current machine**, OS-assigned UDP ports (`0` on bind), one receiving thread, and two workers. Test payloads include `"ping"`, `"Tiếng Việt"`, and `"end"`; the program **does not print dynamic ports or thread names** so stdout remains deterministic.
 
 ~~~java
 import java.net.DatagramPacket;
@@ -361,14 +361,14 @@ public class UdpReceiveCoordinationDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 UdpReceiveCoordinationDemo.java
 java UdpReceiveCoordinationDemo
 ~~~
 
-**Stdout chuẩn cho lần chạy kiểm chứng trên loopback** (đã biên dịch và chạy với `javac --release 17`):
+**Standard stdout for the verified run on loopback** (compiled and run with `javac --release 17`):
 
 ~~~text
 timeoutKeepsSocketOpen=PASS
@@ -382,79 +382,79 @@ workersStopped=PASS
 TOTAL_PASS=8
 ~~~
 
-### Giải thích kết quả và điều kiện của test
+### Explaining the results and test conditions
 
-- **`timeoutKeepsSocketOpen`:** một socket UDP riêng với timeout `150 ms` không nhận datagram và ném `SocketTimeoutException`, nhưng vẫn chưa bị đóng.
-- **`blockedBeforeSend`:** receiver đã bắt đầu, sau khi chờ `150 ms` vẫn chưa có gói đầu tiên. Test dùng latch để quan sát **không nhận được gói trước khi gửi**, không kiểm tra trạng thái CPU hoặc trông đợi một `Thread.State` cụ thể.
-- **`processedAll`:** ba công việc đã được worker hoàn tất trong thời gian thử nghiệm. Vì UDP không bảo đảm nhận đủ gói trong mọi môi trường, một hệ thống mạng bất thường có thể làm ca thử không đạt; test báo thất bại thay vì khẳng định UDP đáng tin.
-- **`payloadsCopied`:** worker thấy đúng ba nội dung, bao gồm chữ tiếng Việt sau giải mã UTF-8; receiver đã copy đúng byte range trước khi giao cho worker.
-- **`sourceLoopback`:** metadata nguồn cho biết datagram được gửi từ địa chỉ loopback trong test.
-- **`receivedExactlyThree`:** receiver nhận chính xác ba datagram được gửi ở thử nghiệm này.
-- **`closeUnblocksReceive`:** khi dừng, main đặt `running=false` rồi `server.close()`; thread receiver thoát `receive` qua `SocketException` và kết thúc.
-- **`workersStopped`:** `ExecutorService` đã kết thúc, không có lỗi bất ngờ được ghi nhận qua `AtomicReference`.
+- **`timeoutKeepsSocketOpen`:** a separate UDP socket with a `150 ms` timeout receives no datagram and throws `SocketTimeoutException`, yet has not been closed.
+- **`blockedBeforeSend`:** the receiver has started, and after waiting `150 ms` the first packet has still not arrived. The test uses latches to observe **that no packet is received before sending**, rather than checking CPU state or expecting a specific `Thread.State`.
+- **`processedAll`:** three jobs were completed by workers within the test window. Because UDP does not guarantee receiving all packets in every environment, an abnormal network setup may cause this test case to fail; the test reports failure rather than claiming UDP is reliable.
+- **`payloadsCopied`:** workers saw the exact three payloads, including Vietnamese characters after UTF-8 decoding; the receiver copied the exact byte range before handing off to workers.
+- **`sourceLoopback`:** source metadata shows the datagrams were sent from the loopback address in the test.
+- **`receivedExactlyThree`:** the receiver received exactly the three datagrams sent in this experiment.
+- **`closeUnblocksReceive`:** on shutdown, main sets `running=false` then calls `server.close()`; the receiver thread exits `receive` via `SocketException` and terminates.
+- **`workersStopped`:** the `ExecutorService` has terminated, and no unexpected errors were recorded via `AtomicReference`.
 
-**Giới hạn chương trình mẫu:** hàng đợi chỉ có ba job trên sức chứa tám phần tử, không kiểm tra trường hợp queue đầy. Thời gian chờ kiểm thử (`150 ms` / `5 s`) là giá trị thuận tiện cho môi trường local, **không phải SLA cho mạng thực**. Chương trình đặt ra thời hạn có thể làm test thất bại trên máy quá tải; điều đó nên được báo rõ thay vì suy ra rằng Java vi phạm hợp đồng API.
+**Sample program limitations:** the queue only holds three jobs out of an eight-slot capacity, so the queue-full case is not tested. The test wait times (`150 ms` / `5 s`) are convenient values for a local environment, **not SLAs for real networks**. The program sets deadlines that may fail on an overloaded machine; this should be reported clearly rather than concluding that Java violated its API contract.
 
-## 8. Vấn đề buffer, datagram dài và bảo toàn metadata
+## 8. Buffers, long datagrams, and preserving metadata
 
-### 8.1. Packet bị cắt nếu buffer nhỏ
+### 8.1. Packets are truncated if the buffer is too small
 
 ~~~java
 byte[] receiveBuffer = new byte[4];
 DatagramPacket packet = new DatagramPacket(receiveBuffer, receiveBuffer.length);
 socket.receive(packet);
-// Nếu datagram gốc dài hơn 4 byte, phần vượt quá bị cắt.
-// Không thể tiếp tục nhận phần dư của cùng datagram ở lần receive kế tiếp.
+// If the original datagram is longer than 4 bytes, the excess is truncated.
+// You cannot continue receiving the remainder of the same datagram in the next receive.
 ~~~
 
-Đây là đoạn minh họa; `socket` phải được cấp datagram tương ứng. Chú ý `getLength() == receiveBuffer.length` **không đủ chứng minh** gói đã bị cắt: cũng có thể gói nguyên bản dài đúng 4 byte. Nếu ứng dụng đòi xác minh kích thước đầy đủ, cần **định dạng giao thức có độ dài/kiểm tra hợp lệ** hoặc cấp buffer lớn đủ cho kích thước tối đa đã thống nhất. Đừng tin length do peer tự khai báo nếu chưa kiểm tra giới hạn.
+This is an illustrative snippet; `socket` must be sent a corresponding datagram. Note that `getLength() == receiveBuffer.length` **is not enough to prove** the packet was truncated: the original packet could also have been exactly 4 bytes long. If the application requires verifying full size, it needs a **protocol format with explicit length/validation** or a buffer large enough for the agreed maximum size. Do not trust a peer-declared length without bounds checking.
 
-### 8.2. Giữ nguồn gửi cùng bytes
+### 8.2. Keeping source address with bytes
 
-`DatagramPacket.getSocketAddress()` cho địa chỉ/port nguồn trong lần nhận. Cần sao chép metadata này trước khi tái sử dụng packet và đưa cùng job tới worker. UDP source IP/port **không tự xác thực danh tính**: kẻ tấn công hoặc mạng trung gian có thể tạo/spoof datagram tùy môi trường. Các tác vụ quan trọng cần xác thực ở tầng ứng dụng (token/MAC/chữ ký/giao thức phù hợp) và hạn chế rate/size.
+`DatagramPacket.getSocketAddress()` provides the source address/port for that receive. This metadata must be copied before reusing the packet and passed alongside the job to the worker. UDP source IP/port **does not authenticate identity**: an attacker or intermediate network can forge/spoof datagrams depending on the environment. Critical operations need application-layer authentication (token/MAC/signature/appropriate protocol) and rate/size limits.
 
-### 8.3. Không suy diễn thứ tự xử lý
+### 8.3. Do not assume processing order
 
-Hai worker có thể lấy hai job và hoàn tất theo thứ tự khác nhau. Nếu giao thức cần thứ tự, định nghĩa **sequence number**, logic khử trùng lặp và xử lý out-of-order; nếu cần đảm bảo nhận đủ, phải bổ sung ACK/retry và tránh kiểm soát ùn tắc sai. Những tính năng đó **không có sẵn** chỉ bằng cách chuyển `receive` sang thread riêng.
+Two workers can pick up two jobs and finish in a different order. If the protocol requires ordering, define a **sequence number**, deduplication logic, and out-of-order handling; if reliable delivery is required, add ACK/retry while avoiding bad congestion control. Those features **do not appear automatically** just by moving `receive` to a separate thread.
 
-## 9. Các lỗi thường gặp
+## 9. Common errors
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 | --- | --- | --- |
-| Receiver đứng đợi mãi | `receive` blocking và `SO_TIMEOUT=0`; chưa có datagram | Thiết lập timeout có chủ đích hoặc gọi `close` từ luồng điều phối khi dừng. |
-| `SocketTimeoutException` | Hết thời gian chờ dương | Xử lý như không nhận được gói trong khoảng chờ, không mặc định socket hỏng. |
-| `SocketException` khi dừng | Có thread khác gọi `socket.close()` | Nếu đúng trạng thái shutdown thì kết thúc bình thường; nếu không thì báo lỗi I/O. |
-| Dừng bằng `running=false` nhưng receiver vẫn treo | Đang chặn trong `receive` và chỉ thay cờ không đánh thức I/O | Gọi `close` hoặc dùng cơ chế ngắt thích hợp của channel; kiểm tra join. |
-| Đã close socket nhưng receiver vẫn không rời queue | Receiver có thể đang chặn ở `queue.put` vì queue đầy | Dùng `offer`, timeout, interrupt tác vụ queue hoặc thiết kế shutdown cho backpressure. |
-| Worker đọc dữ liệu gói khác | Chia chung `DatagramPacket`/`byte[]` với receiver rồi ghi đè | `Arrays.copyOfRange` đúng `offset + length` trước khi publish sang queue. |
-| Nội dung có ký tự rác/zero cuối | Giải mã toàn bộ buffer thay vì `getLength()` | Chỉ đọc `getOffset()` và `getLength()`; dùng UTF-8 minh bạch. |
-| Gói dài nhận thiếu bytes | Buffer `DatagramPacket` nhỏ hơn datagram | Thỏa thuận giới hạn payload/buffer, kiểm tra length; không thể “đọc tiếp” nửa gói bị cắt. |
-| Có nhiều worker nhưng kết quả không đúng thứ tự | Worker chạy song song; UDP cũng không bảo đảm thứ tự | Sequence number, phân vùng theo peer hoặc xử lý tuần tự nơi cần thiết. |
-| Mất gói khi tải cao | Receiver bận, OS receive buffer/queue đầy, mạng drop | Tách I/O và work, đo drop/backlog, rate limiting, xử lý congestion và ứng dụng ACK nếu cần. |
-| `IllegalBlockingModeException` | `DatagramSocket` gắn với channel đã đặt non-blocking | Chọn mô hình NIO/Selector nhất quán, không gọi Socket.receive trên channel non-blocking. |
-| `PortUnreachableException` | Có thể xuất hiện ở connected socket với peer không truy cập được | Không được xem việc **không** có exception là bằng chứng peer chắc chắn reachable. |
+| Receiver waits forever | Blocking `receive` and `SO_TIMEOUT=0`; no datagram yet | Set an intentional timeout or call `close` from the coordinating thread on shutdown. |
+| `SocketTimeoutException` | Positive timeout expired | Handle as no packet received in the wait window; do not assume the socket is broken. |
+| `SocketException` on stop | Another thread called `socket.close()` | If matching shutdown state, exit normally; otherwise report an I/O error. |
+| Stopped with `running=false` but receiver stays hung | Blocked in `receive` and changing the flag alone does not wake I/O | Call `close` or use the channel's appropriate interruption mechanism; verify with join. |
+| Closed socket yet receiver still does not leave queue | Receiver may be blocked on `queue.put` because the queue is full | Use `offer`, timeout, interrupt queue operations, or design shutdown for backpressure. |
+| Worker reads data from another packet | Shared `DatagramPacket`/`byte[]` with receiver and overwritten | `Arrays.copyOfRange` for exact `offset + length` before publishing to the queue. |
+| Content has trailing garbage/zero characters | Decoded entire buffer instead of `getLength()` | Read only `getOffset()` and `getLength()`; use explicit UTF-8. |
+| Long packet receives missing bytes | `DatagramPacket` buffer smaller than datagram | Agree on payload/buffer limits, validate length; cannot "read the rest" of a truncated packet. |
+| Multiple workers produce out-of-order results | Workers run concurrently; UDP also does not guarantee order | Sequence numbers, per-peer partitioning, or sequential processing where required. |
+| Packet loss under high load | Busy receiver, OS receive buffer/queue full, network drops | Separate I/O from work, monitor drops/backlog, rate limiting, congestion handling, and app-level ACK if needed. |
+| `IllegalBlockingModeException` | `DatagramSocket` attached to a channel set to non-blocking | Choose a consistent NIO/Selector model; do not call Socket.receive on a non-blocking channel. |
+| `PortUnreachableException` | May occur on a connected socket with an unreachable peer | Do not treat the **absence** of an exception as proof the peer is definitely reachable. |
 
-## 10. Checklist thiết kế production
+## 10. Production design checklist
 
-1. **Rõ vòng đời:** owner của `DatagramSocket` là ai, ai được phép đóng, và thread nào chịu trách nhiệm receiver?
-2. **Rõ thời gian chờ:** chọn `setSoTimeout` có chủ đích; timeout không phải cơ chế cam kết delivery.
-3. **Rõ giới hạn payload:** xác định kích thước tối đa của datagram ở tầng ứng dụng, tránh phụ thuộc vào fragment IP hoặc buffer mơ hồ.
-4. **Rõ sở hữu dữ liệu:** copy bytes/metadata trước khi bàn giao sang worker; không chia một packet mutable cho nhiều tác vụ.
-5. **Rõ chính sách quá tải:** bounded queue, số worker, giới hạn công việc và hành vi khi queue đầy; thống kê `offer` thất bại, backlog, latency.
-6. **Rõ shutdown:** `running=false`, `socket.close()`, `join`, drain/stop worker, timeout dừng. Không để receiver mắc kẹt ở `queue.put`.
-7. **Rõ xử lý ngoại lệ:** phân biệt `SocketTimeoutException`, đóng socket có kế hoạch, lỗi I/O và lỗi worker.
-8. **Rõ thứ tự và độ tin cậy:** UDP có thể mất, lặp, đảo thứ tự. Nếu cần đảm bảo thứ tự hoặc delivery, thiết kế tầng giao thức phù hợp hoặc đánh giá transport khác.
-9. **Rõ bảo mật:** không tin IP/port nguồn một cách tuyệt đối, xác minh thông điệp theo nghiệp vụ, chặn payload quá lớn và hạn chế DoS.
-10. **Rõ kế hoạch kiểm thử:** test loopback, timeout, close, packet length, lỗi worker, queue full, tăng tải, và kiểm thử mạng thực với packet loss/reordering có kiểm soát.
+1. **Clear lifecycle:** who owns the `DatagramSocket`, who is allowed to close it, and which thread is responsible for receiving?
+2. **Clear timeout:** choose `setSoTimeout` intentionally; a timeout is not a delivery guarantee mechanism.
+3. **Clear payload bounds:** define maximum application-layer datagram size, avoiding reliance on IP fragmentation or ambiguous buffers.
+4. **Clear data ownership:** copy bytes/metadata before handing off to workers; do not share one mutable packet across tasks.
+5. **Clear overload policy:** bounded queue, worker count, work limits, and behavior when the queue is full; track failed `offer`s, backlog, and latency.
+6. **Clear shutdown:** `running=false`, `socket.close()`, `join`, drain/stop workers, stop timeout. Do not leave the receiver stuck in `queue.put`.
+7. **Clear exception handling:** distinguish `SocketTimeoutException`, planned socket closure, I/O errors, and worker errors.
+8. **Clear ordering and reliability:** UDP can lose, duplicate, or reorder packets. If ordering or delivery guarantees are needed, design an appropriate protocol layer or evaluate another transport.
+9. **Clear security:** do not blindly trust source IP/port, verify messages at the business level, reject oversized payloads, and mitigate DoS.
+10. **Clear test plan:** test loopback, timeout, close, packet length, worker errors, full queue, load ramp-up, and real network testing with controlled packet loss/reordering.
 
-## 11. Tài liệu chuẩn và API hiện hành
+## 11. Official documentation and current APIs
 
-- [Java SE 26 — DatagramSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/DatagramSocket.html): `receive(DatagramPacket)`, `setSoTimeout`, `close`, ngắt và ngoại lệ.
-- [Java SE 26 — DatagramPacket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/DatagramPacket.html): `getData`, `getOffset`, `getLength`, metadata nguồn, `setLength`.
-- [Java SE 26 — DatagramChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/DatagramChannel.html): blocking/non-blocking, `receive(ByteBuffer)` và các ngoại lệ đóng/ngắt channel.
-- [Java SE 26 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): `put`, `offer`, `poll` và hàng đợi có giới hạn.
+- [Java SE 26 — DatagramSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/DatagramSocket.html): `receive(DatagramPacket)`, `setSoTimeout`, `close`, interruption, and exceptions.
+- [Java SE 26 — DatagramPacket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/DatagramPacket.html): `getData`, `getOffset`, `getLength`, source metadata, `setLength`.
+- [Java SE 26 — DatagramChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/DatagramChannel.html): blocking/non-blocking, `receive(ByteBuffer)`, and channel close/interrupt exceptions.
+- [Java SE 26 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): `put`, `offer`, `poll`, and bounded queues.
 - [Java SE 26 — ExecutorService](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow`, `awaitTermination`.
-- [JEP 373 — Reimplement the Legacy Datagram Socket API](https://openjdk.org/jeps/373): tái triển khai phần bên trong API DatagramSocket/MulticastSocket ở Java 15, không thay đổi cách gọi chính của người dùng.
-- [RFC 8085 — UDP Usage Guidelines](https://www.rfc-editor.org/rfc/rfc8085): lưu ý về UDP, kích thước datagram, điều tiết gửi và mất gói.
+- [JEP 373 — Reimplement the Legacy Datagram Socket API](https://openjdk.org/jeps/373): internal reimplementation of the DatagramSocket/MulticastSocket APIs in Java 15, without changing the primary user-facing APIs.
+- [RFC 8085 — UDP Usage Guidelines](https://www.rfc-editor.org/rfc/rfc8085): guidance on UDP, datagram size, send pacing, and packet loss.
 
-**Kết luận:** `DatagramSocket.receive` là thao tác UDP **blocking**; dùng `SO_TIMEOUT` hoặc `close` để kiểm soát chờ và dừng. Một thread chuyên nhận, **copy đúng byte[]**, đưa vào **queue hữu hạn** rồi phân phối cho worker giúp tách I/O khỏi nghiệp vụ. Tuy nhiên, backpressure, shutdown, giới hạn datagram và đảm bảo giao thức vẫn là trách nhiệm của ứng dụng, không tự có từ UDP hay Java 15.
+**Conclusion:** `DatagramSocket.receive` is a **blocking** UDP operation; use `SO_TIMEOUT` or `close` to control waiting and stopping. A dedicated receiver thread that **copies exact `byte[]`**, pushes into a **bounded queue**, and dispatches to workers separates I/O from business logic. However, backpressure, shutdown, datagram limits, and protocol guarantees remain the application's responsibility, rather than coming automatically from UDP or Java 15.

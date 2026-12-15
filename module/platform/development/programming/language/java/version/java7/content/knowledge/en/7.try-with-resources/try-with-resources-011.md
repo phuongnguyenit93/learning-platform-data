@@ -1,10 +1,10 @@
-# Áp dụng try-with-resources cho tệp, kênh, cơ sở dữ liệu và tài nguyên tự định nghĩa
+# Applying try-with-resources to Files, Channels, Databases, and Custom Resources
 
-> **Chủ đề Java 7 — try-with-resources.** Cú pháp `try (Resource r = ...) { ... }` quản lý tự động vòng đời đối tượng triển khai `AutoCloseable`. Trong Java hiện đại (Java 17+), đây vẫn là lựa chọn chuẩn cho luồng đọc/ghi tệp, channel NIO, tài nguyên JDBC và nhiều đối tượng do ứng dụng tự xây dựng. Điều cốt lõi là xác định **ai sở hữu tài nguyên, lúc nào cần giải phóng và lỗi khi đóng được xử lý ra sao**. Bài dùng API còn phù hợp hiện nay, đồng thời đánh dấu các tiện ích được bổ sung sau Java 7.
+> **Java 7 Topic — try-with-resources.** The `try (Resource r = ...) { ... }` syntax automatically manages the lifecycle of objects implementing `AutoCloseable`. In modern Java (Java 17+), this remains the standard choice for file read/write streams, NIO channels, JDBC resources, and many application-defined objects. The core requirement is clarifying **who owns the resource, when it must be released, and how closing errors are handled**. This lesson uses APIs still appropriate today while noting conveniences added after Java 7.
 
-## 1. Cơ chế chung: không phải tài nguyên nào cũng chỉ là file
+## 1. General Mechanism: Not Every Resource Is Just a File
 
-Một tài nguyên có vòng đời xác định thường thực hiện chu trình **acquire → use → release**: lấy quyền truy cập, sử dụng, sau đó trả lại file descriptor, socket, connection, khóa hoặc trạng thái bên ngoài.
+A resource with a defined lifecycle typically follows the **acquire → use → release** cycle: obtain access, use it, then return the file descriptor, socket, connection, lock, or external state.
 
 ```java
 try (SomeResource resource = createResource()) {
@@ -12,26 +12,26 @@ try (SomeResource resource = createResource()) {
 }
 ```
 
-Đây là **mẫu cú pháp**, với `SomeResource` và helper do ứng dụng định nghĩa. Để đứng trong header, kiểu tài nguyên phải triển khai `java.lang.AutoCloseable` (hoặc một subtype như `java.io.Closeable`).
+This is a **syntax pattern**, with `SomeResource` and helper defined by the application. To appear in the header, the resource type must implement `java.lang.AutoCloseable` (or a subtype such as `java.io.Closeable`).
 
-Khi khối `try` kết thúc bình thường, gặp `return` hoặc phát sinh exception, Java cố gọi `resource.close()`. Nếu khai báo nhiều resource trong header, chúng được khởi tạo **từ trái sang phải**, rồi được đóng **từ phải sang trái**, kể cả khi một bước sau đó thất bại. `catch`/`finally` gắn với cùng câu lệnh chạy sau bước đóng tự động.
+When the `try` block finishes normally, hits `return`, or raises an exception, Java attempts to call `resource.close()`. If multiple resources are declared in the header, they are initialized **from left to right** and then closed **from right to left**, even when a later step fails. `catch`/`finally` attached to the same statement execute after the automatic closing step.
 
-### 1.1. Những loại tài nguyên có thể quản lý
+### 1.1. Types of Resources That Can Be Managed
 
-| Nhóm | API tiêu biểu | Tại sao cần đóng? |
+| Group | Typical APIs | Why Closing Is Needed |
 | --- | --- | --- |
-| Tệp dạng byte | `InputStream`, `OutputStream`, `FileInputStream`, `FileOutputStream` | Giải phóng file handle và tài nguyên I/O |
-| Tệp dạng ký tự | `Reader`, `Writer`, `BufferedReader`, `BufferedWriter` | Kết thúc đọc/ghi, flush khi API quy định, giải phóng handle |
-| Duyệt tệp/thư mục theo luồng | `Stream<String>` từ `Files.lines`, `Stream<Path>` từ `Files.walk`/`Files.list` | Đóng tài nguyên I/O mà stream đang nắm giữ |
-| Kênh NIO | `FileChannel`, `SeekableByteChannel`, `SocketChannel` | Giải phóng kênh, file/socket liên quan |
-| JDBC | `Connection`, `Statement`, `PreparedStatement`, `ResultSet` | Trả lại connection, giải phóng statement/cursor và tài nguyên DB |
-| Tự định nghĩa | `AutoCloseable`/`Closeable` do ứng dụng triển khai | Kết thúc session, lease, scope hoặc thao tác sở hữu tài nguyên |
+| Byte-oriented files | `InputStream`, `OutputStream`, `FileInputStream`, `FileOutputStream` | Release file handles and I/O resources |
+| Character-oriented files | `Reader`, `Writer`, `BufferedReader`, `BufferedWriter` | Finish reading/writing, flush when specified by API, release handles |
+| Stream-based file/directory traversal | `Stream<String>` from `Files.lines`, `Stream<Path>` from `Files.walk`/`Files.list` | Close I/O resources held by the stream |
+| NIO channels | `FileChannel`, `SeekableByteChannel`, `SocketChannel` | Release channel and associated file/socket |
+| JDBC | `Connection`, `Statement`, `PreparedStatement`, `ResultSet` | Return connection, release statements/cursors and DB resources |
+| Custom resources | Application-implemented `AutoCloseable`/`Closeable` | End a session, lease, scope, or resource-owning operation |
 
-**Không phải đối tượng nào cũng cần đưa vào `try-with-resources`.** Một `String`, `List` hoặc luồng tính toán thuần bộ nhớ không tự nhiên đòi hỏi `close()`. Chỉ dùng cơ chế này khi đối tượng có hợp đồng đóng rõ ràng, được sở hữu bởi phạm vi hiện tại và không cần sống lâu hơn khối `try`.
+**Not every object belongs in `try-with-resources`.** A `String`, `List`, or pure in-memory computation stream does not inherently require `close()`. Only use this mechanism when an object has an explicit close contract, is owned by the current scope, and does not need to outlive the `try` block.
 
-### 1.2. Từ khóa `close()` được định nghĩa ở đâu?
+### 1.2. Where Is `close()` Defined?
 
-`AutoCloseable` có method:
+`AutoCloseable` has the method:
 
 ```java
 public interface AutoCloseable {
@@ -39,15 +39,15 @@ public interface AutoCloseable {
 }
 ```
 
-Đây là chữ ký rút gọn để giải thích hợp đồng, không phải file cần biên dịch. Một class có thể triển khai `close()` không ném checked exception hoặc khai báo subtype hẹp hơn `Exception`.
+This is an abbreviated signature to explain the contract, not a file to compile. A class can implement `close()` throwing no checked exceptions or declaring a narrower subtype of `Exception`.
 
-`Closeable` (trong `java.io`) kế thừa `AutoCloseable` và khai báo `close() throws IOException`. Nhiều tài nguyên file/channel dùng giao diện này. Do đó compiler không mặc định mọi `close()` đều ném `IOException`: phải xét **kiểu tĩnh thật sự** của tài nguyên và chữ ký `close()`.
+`Closeable` (in `java.io`) extends `AutoCloseable` and declares `close() throws IOException`. Many file/channel resources use this interface. Consequently, the compiler does not assume every `close()` throws `IOException`: it checks the **actual static type** of the resource and its `close()` signature.
 
-## 2. Áp dụng cho tệp văn bản: `BufferedReader` và `BufferedWriter`
+## 2. Applying to Text Files: `BufferedReader` and `BufferedWriter`
 
-Trong ứng dụng sử dụng `Path` và `Files`, cách đọc/ghi nhiều dòng văn bản là tạo reader/writer trong header rồi làm việc trong thân `try`. Java tự đóng chúng khi ra khỏi scope, kể cả khi đọc/ghi thất bại.
+In applications using `Path` and `Files`, the way to read/write multi-line text is to create a reader/writer in the header and work inside the `try` body. Java closes them automatically on scope exit, even if reading/writing fails.
 
-Lưu thành `FileTextResourcesDemo.java`:
+Save as `FileTextResourcesDemo.java`:
 
 ```java
 import java.io.BufferedReader;
@@ -83,14 +83,14 @@ public class FileTextResourcesDemo {
 }
 ```
 
-Chạy bằng JDK 17+:
+Run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 --release 17 FileTextResourcesDemo.java
 java FileTextResourcesDemo
 ```
 
-Khi hệ thống cho phép tạo tệp tạm, stdout:
+When the system permits temporary file creation, stdout:
 
 ```text
 first=alpha
@@ -98,34 +98,34 @@ second=beta
 third=null
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `Files.newBufferedWriter` trả về `BufferedWriter`; `Files.newBufferedReader` trả về `BufferedReader`. Cả hai đều có hợp đồng `close()`.
-- Khối ghi kết thúc và writer được đóng **trước khi** khối đọc bắt đầu. Đây là trình tự đúng khi muốn đọc nội dung vừa ghi.
-- `writer.newLine()` dùng dấu xuống dòng theo nền tảng, nhưng `reader.readLine()` hiểu các dấu ngắt dòng được hỗ trợ nên kết quả nội dung vẫn ổn định.
-- Khi không còn dòng nào, `readLine()` trả `null`; dấu `null` ở stdout xuất hiện do phép ghép chuỗi Java.
-- `Files.createTempFile` và `Files.newBufferedReader/newBufferedWriter` thuộc NIO.2 từ Java 7. `StandardCharsets.UTF_8` cũng là API được dùng phổ biến trên Java hiện đại.
-- `Files.deleteIfExists` trong `finally` dọn file tạm do chương trình **sở hữu**; đây là việc quản lý một tài nguyên trên filesystem, khác với đóng stream. Với file người dùng, **không tự xóa file** khi reader/writer đóng.
-- `main` khai báo `throws IOException` để ví dụ không che lỗi I/O. Trong ứng dụng thật, xử lý lỗi theo chính sách API (trả trạng thái, retry hợp lệ hoặc propagate).
+- `Files.newBufferedWriter` returns `BufferedWriter`; `Files.newBufferedReader` returns `BufferedReader`. Both have a `close()` contract.
+- The write block ends and the writer closes **before** the read block starts. This is the right sequence when reading back content just written.
+- `writer.newLine()` uses the platform line separator, while `reader.readLine()` recognizes all supported line breaks so content output remains consistent.
+- When no lines remain, `readLine()` returns `null`; `"null"` in stdout comes from Java string concatenation.
+- `Files.createTempFile` and `Files.newBufferedReader/newBufferedWriter` belong to NIO.2 from Java 7. `StandardCharsets.UTF_8` is also widely used in modern Java.
+- `Files.deleteIfExists` in `finally` cleans up the temporary file **owned** by the program; that is filesystem resource management, distinct from closing a stream. For user files, **do not automatically delete files** when a reader/writer closes.
+- `main` declares `throws IOException` so the example does not hide I/O errors. In real applications, handle errors per API policy (return status, valid retry, or propagate).
 
-### 2.1. Có nên dùng try-with-resources khi gọi `Files.readString`?
+### 2.1. Should You Use try-with-resources When Calling `Files.readString`?
 
-Không phải lúc nào cũng phải tạo reader bằng tay. Từ Java 11:
+You do not always need to create a reader manually. Since Java 11:
 
 ```java
 String content = Files.readString(path, StandardCharsets.UTF_8);
 Files.writeString(path, "Hello", StandardCharsets.UTF_8);
 ```
 
-Đây là **snippet** với `Path path` đã có và import tương ứng. Các phương thức tiện ích này tự quản lý tài nguyên I/O nội bộ cần thiết; caller không nhận về một đối tượng `Closeable` để tự đóng. Nếu chỉ đọc/ghi toàn bộ tệp nhỏ, API tiện ích thường rõ ràng hơn. Với tệp lớn, luồng dữ liệu hoặc yêu cầu xử lý từng dòng, reader/writer trong `try-with-resources` giúp giới hạn bộ nhớ và quản lý scope tốt hơn.
+This is a **snippet** with an existing `Path path` and corresponding imports. These utility methods manage the required internal I/O resources themselves; the caller does not receive a `Closeable` object to close manually. When simply reading/writing an entire small file, utility APIs are usually clearer. For large files, streaming data, or line-by-line processing, a reader/writer inside `try-with-resources` provides better memory bounds and scope control.
 
-**Lưu ý:** `Files.writeString` thường ghi/truncate theo các lựa chọn mặc định phù hợp. Trước khi ghi dữ liệu quan trọng, kiểm tra `OpenOption`, quyền truy cập và chiến lược thay thế file an toàn; `try-with-resources` chỉ giải quyết vòng đời resource, không tự ngăn ghi đè dữ liệu.
+**Note:** `Files.writeString` normally writes/truncates according to appropriate default options. Before writing critical data, verify `OpenOption`, permissions, and safe file-replacement strategies; `try-with-resources` only addresses resource lifetime, not preventing data overwrites.
 
-## 3. Áp dụng cho stream byte: input và output trong cùng một try
+## 3. Applying to Byte Streams: Input and Output in the Same `try`
 
-Một thao tác truyền nội dung từ nguồn sang đích cần `InputStream` và `OutputStream`. Đặt cả hai vào header khiến chúng được đóng theo thứ tự **output trước, input sau**.
+Transferring content from a source to a destination needs an `InputStream` and an `OutputStream`. Placing both in the header ensures they close in order: **output first, input second**.
 
-Lưu thành `StreamCopyResourcesDemo.java`:
+Save as `StreamCopyResourcesDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -168,35 +168,35 @@ javac -encoding UTF-8 --release 17 StreamCopyResourcesDemo.java
 java StreamCopyResourcesDemo
 ```
 
-Stdout trong môi trường có quyền thao tác file tạm:
+Stdout in an environment permitting temporary file operations:
 
 ```text
 bytes=6
 text=Java17
 ```
 
-**Vì sao đúng?**
+**Why is this right?**
 
-- `InputStream` và `OutputStream` là hai tài nguyên implement `Closeable`.
-- Nếu mở input thành công nhưng khởi tạo output thất bại, input sẽ được đóng tự động. Java chỉ quản lý các resource **đã được khởi tạo thành công** trong header.
-- Khi thân kết thúc, output đóng trước input; dù thân có `return` hoặc exception, logic đóng tự động vẫn được áp dụng.
-- `InputStream.transferTo` được bổ sung ở **Java 9**, còn `Files.readString`/`writeString` từ **Java 11**; minh họa chạy trên Java 17+. `Files.newInputStream` và `Files.newOutputStream` vẫn là API NIO.2 hiện hành.
-- Với thao tác copy file đơn thuần, cũng có `Files.copy(...)`. Ví dụ này cố tình lấy hai stream để làm rõ tài nguyên nào thuộc quyền sở hữu của khối try.
-- Tệp đích có thể bị tạo hoặc ghi đè tùy các `OpenOption`; trong ứng dụng thực tế cần xác nhận không copy vào chính nguồn và không làm mất dữ liệu quan trọng.
+- `InputStream` and `OutputStream` are two resources implementing `Closeable`.
+- If opening `input` succeeds yet initializing `output` fails, `input` is closed automatically. Java manages only resources **that initialized successfully** in the header.
+- When the body finishes, `output` closes before `input`; whether the body has a `return` or throws an exception, automatic closing still applies.
+- `InputStream.transferTo` was added in **Java 9**, and `Files.readString`/`writeString` in **Java 11**; the demo runs on Java 17+. `Files.newInputStream` and `Files.newOutputStream` remain current NIO.2 APIs.
+- For simple file copying, `Files.copy(...)` also exists. This example intentionally uses two streams to make clear which resources are owned by the `try` block.
+- The destination file may be created or overwritten depending on `OpenOption`s; in real applications, ensure you do not copy a source onto itself or lose critical data.
 
-### 3.1. Thứ tự đóng không phải thứ tự dữ liệu chạy
+### 3.1. Closing Order Is Not Data-Flow Order
 
-Dòng chương trình đọc `input` rồi ghi `output` tùy logic trong body; nhưng thứ tự đóng là do **vị trí resource trong header**, không phụ thuộc bạn gọi `read` trước hay `write`. Có thể để output đóng cuối nếu đổi thứ tự khai báo, nhưng phải cân nhắc dependency và khả năng khởi tạo thất bại. Thứ tự hợp lý là thứ tự bảo đảm vòng đời và ownership, không chỉ thứ tự làm việc.
+The program reads `input` and writes `output` per body logic; however, close order is determined by **resource position in the header**, independent of whether `read` or `write` was called first. You could make output close last by swapping declaration order, yet you must consider dependencies and initialization failures. A sound order is one that preserves lifecycle and ownership, not merely data-flow order.
 
-### 3.2. Stream có cần flush thủ công không?
+### 3.2. Do Streams Need Manual Flushing?
 
-`BufferedWriter` và một số wrapper output thường flush trong quá trình `close()` theo hợp đồng. Tuy nhiên **không nên đồng nhất close với sự bảo đảm dữ liệu đã được lưu bền vững lên thiết bị vật lý**: việc flush ở tầng Java không tự có nghĩa dữ liệu đã được fsync hoặc commit transaction. Nếu ứng dụng đòi hỏi durability, hãy tra cứu API cụ thể như `FileChannel.force(...)` và chiến lược cập nhật file phù hợp.
+`BufferedWriter` and some output wrappers normally flush during `close()` per contract. However, **do not equate `close` with a guarantee that data is durably persisted to physical storage**: flushing at the Java layer does not automatically mean data was `fsync`ed or committed in a transaction. If an application demands durability, check specific APIs such as `FileChannel.force(...)` and safe file-update strategies.
 
-## 4. Áp dụng cho stream từ `Files.lines`, `Files.walk`, `Files.list`
+## 4. Applying to Streams from `Files.lines`, `Files.walk`, `Files.list`
 
-Một khác biệt quan trọng với stream collection thông thường: một số `Stream` được trả về từ `Files` nắm giữ **tài nguyên I/O mở** để duyệt dữ liệu một cách lazy.
+An important difference from ordinary collection streams: certain `Stream`s returned by `Files` hold **open I/O resources** to traverse data lazily.
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 try (java.util.stream.Stream<String> lines =
@@ -206,9 +206,9 @@ try (java.util.stream.Stream<String> lines =
 }
 ```
 
-Đây là **snippet trong method** với `Path path` và import `Files`/`StandardCharsets` thích hợp. `Files.lines` có từ Java 8; `String.isBlank` từ Java 11. Khi dùng stream này, hãy đóng bằng `try-with-resources` sau khi hoàn tất terminal operation như `count()`.
+This is a **snippet inside a method** with `Path path` and appropriate `Files`/`StandardCharsets` imports. `Files.lines` is from Java 8; `String.isBlank` from Java 11. When using such a stream, close it with `try-with-resources` after completing a terminal operation like `count()`.
 
-Tương tự:
+Similarly:
 
 ```java
 try (java.util.stream.Stream<Path> entries = Files.list(directory)) {
@@ -221,25 +221,25 @@ try (java.util.stream.Stream<Path> paths = Files.walk(directory)) {
 }
 ```
 
-Đây là snippet với `Path directory` đã được định nghĩa, các import phù hợp và thư mục tồn tại. `Files.list`/`Files.walk` có từ Java 8, vẫn được dùng. Không giữ stream sống bên ngoài khối try rồi tiếp tục xử lý khi tài nguyên đã đóng.
+This is a snippet with `Path directory` defined, appropriate imports, and an existing directory. `Files.list`/`Files.walk` are from Java 8 and remain in use. Do not keep the stream alive outside the `try` block and continue processing after the resource has closed.
 
-**Phân biệt:** `list.stream()` trên `List` thuần bộ nhớ không sở hữu file descriptor; `Files.lines(path)` và `Files.walk(dir)` có thể giữ handle tới file/thư mục. Cả hai cùng là `Stream` nhưng **nghĩa vụ đóng phụ thuộc nguồn dữ liệu và tài liệu API**, không chỉ kiểu generic `Stream<T>`.
+**Distinction:** `list.stream()` on a pure in-memory `List` holds no file descriptor; `Files.lines(path)` and `Files.walk(dir)` can hold handles to files/directories. Both are `Stream`s, yet **closing obligations depend on the data source and API documentation**, not merely the generic `Stream<T>` type.
 
-### 4.1. Không để API trả về stream đã đóng
+### 4.1. Do Not Let an API Return an Already-Closed Stream
 
-Ví dụ thiết kế **không nên dùng**:
+Design example **to avoid**:
 
 ```java
 static java.util.stream.Stream<String> wrong(Path path) throws IOException {
     try (var lines = Files.lines(path)) {
-        return lines; // Stream đã đóng khi method trả về.
+        return lines; // The stream is already closed when the method returns.
     }
 }
 ```
 
-Đây là đoạn code hợp lệ về mặt cú pháp trong ngữ cảnh import phù hợp, nhưng **sai vòng đời**: method trả về một `Stream` đã qua `close()`. Một consumer tiếp tục duyệt có thể gặp lỗi.
+This code is syntactically valid with appropriate imports, yet **has a broken lifecycle**: the method returns a `Stream` whose `close()` has already run. Any consumer attempting to traverse it may fail.
 
-Nếu muốn giữ việc sở hữu tài nguyên trong method, trả về dữ liệu đã materialize:
+If you want to keep resource ownership inside the method, return materialized data:
 
 ```java
 static java.util.List<String> readAll(Path path) throws IOException {
@@ -249,13 +249,13 @@ static java.util.List<String> readAll(Path path) throws IOException {
 }
 ```
 
-`Stream.toList()` được thêm ở Java 16, dùng được với Java 17+. Với file rất lớn, materialize toàn bộ danh sách không phù hợp; hãy thiết kế API nhận callback/consumer hoạt động **bên trong scope** hoặc công bố rõ caller phải đóng resource.
+`Stream.toList()` was added in Java 16 and works on Java 17+. For very large files, materializing the entire list is unsuitable; design an API taking a callback/consumer that operates **inside the scope**, or clearly document that the caller must close the resource.
 
-## 5. Áp dụng cho kênh NIO: `FileChannel` và `ByteBuffer`
+## 5. Applying to NIO Channels: `FileChannel` and `ByteBuffer`
 
-`java.nio.channels.FileChannel` làm việc với file bằng `ByteBuffer`, hỗ trợ truy cập vị trí, thao tác đọc/ghi và một số khả năng kiểm soát I/O nâng cao. `FileChannel` là một `Channel`/`Closeable` và phù hợp với `try-with-resources`.
+`java.nio.channels.FileChannel` works on files using `ByteBuffer`, supporting positional access, read/write operations, and advanced I/O control. `FileChannel` is a `Channel`/`Closeable` and works with `try-with-resources`.
 
-Lưu thành `FileChannelResourcesDemo.java`:
+Save as `FileChannelResourcesDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -285,7 +285,7 @@ public class FileChannelResourcesDemo {
                 channel.position(0);
                 ByteBuffer target = ByteBuffer.allocate((int) channel.size());
                 while (target.hasRemaining() && channel.read(target) != -1) {
-                    // Đọc cho đến khi đủ buffer hoặc tới cuối file.
+                    // Read until buffer is full or end of file is reached.
                 }
 
                 target.flip();
@@ -306,41 +306,41 @@ javac -encoding UTF-8 --release 17 FileChannelResourcesDemo.java
 java FileChannelResourcesDemo
 ```
 
-Stdout trong môi trường file tạm thông thường:
+Stdout in a normal temporary-file environment:
 
 ```text
 bytes=7
 text=channel
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- `FileChannel.open(...)` trả về một đối tượng cần được đóng. Khi thoát `try`, `channel.close()` được gọi; không cần `finally { channel.close(); }` tự viết.
-- `ByteBuffer` là vùng chứa byte trong bộ nhớ, **không implement `AutoCloseable`** theo API này, vì vậy không đưa `ByteBuffer` vào header.
-- `StandardOpenOption.READ`/`WRITE`/`TRUNCATE_EXISTING` mô tả chế độ mở. Ở đây file tạm đã tồn tại, nên có thể truncate để ghi dữ liệu kiểm thử.
-- `ByteBuffer` ban đầu chứa chuỗi ASCII dài 7 byte. Sau khi ghi, `channel.position(0)` chuyển về đầu file trước khi đọc.
-- Vòng `while` khi ghi xử lý tình huống `FileChannel.write` chỉ ghi một phần buffer; vòng khi đọc cũng không giả định một lần `read` sẽ luôn lấy hết dữ liệu.
-- Cả `FileChannel`, `ByteBuffer`, `StandardOpenOption` đều thuộc API còn được hỗ trợ và có ích trên JDK 17+.
+- `FileChannel.open(...)` returns an object that must be closed. On exiting `try`, `channel.close()` is called; no manual `finally { channel.close(); }` is needed.
+- `ByteBuffer` is an in-memory byte container and **does not implement `AutoCloseable`** in this API, so `ByteBuffer` is not placed in the header.
+- `StandardOpenOption.READ`/`WRITE`/`TRUNCATE_EXISTING` describe the open mode. Here the temporary file already exists, so it can be truncated for test writing.
+- The initial `ByteBuffer` holds a 7-byte ASCII string. After writing, `channel.position(0)` resets to the start of the file before reading.
+- The write `while` loop handles cases where `FileChannel.write` writes only part of the buffer; the read loop likewise does not assume a single `read` retrieves all data.
+- `FileChannel`, `ByteBuffer`, and `StandardOpenOption` are all supported and useful APIs on JDK 17+.
 
-### 5.1. Các channel khác
+### 5.1. Other Channels
 
-`SeekableByteChannel` từ `Files.newByteChannel(...)`, `SocketChannel` và một số channel/selector khác cũng có vòng đời cần đóng. Khi tạo channel thuộc sở hữu của một request/tác vụ, khai báo trong `try-with-resources` để tránh giữ file descriptor hoặc socket lâu hơn cần thiết.
+`SeekableByteChannel` from `Files.newByteChannel(...)`, `SocketChannel`, and several other channels/selectors also have lifecycles requiring closing. When creating a channel owned by a request/task, declare it in `try-with-resources` to avoid holding file descriptors or sockets longer than necessary.
 
-Đừng suy ra mọi đối tượng NIO đều là AutoCloseable. Ví dụ `ByteBuffer` là container dữ liệu; `Path` là biểu diễn đường dẫn, không phải file handle đang mở. Chỉ quản lý bằng try-with-resources những object thực sự có hợp đồng `close()`.
+Do not assume every NIO object is `AutoCloseable`. For instance, `ByteBuffer` is a data container; `Path` represents a path, not an open file handle. Only manage objects with an actual `close()` contract via try-with-resources.
 
-### 5.2. Tính đúng đắn của thao tác kênh không chỉ là đóng
+### 5.2. Correctness of Channel Operations Is More Than Just Closing
 
-`try-with-resources` giúp giải phóng handle. Nhưng với file cần độ bền dữ liệu, đồng bộ nhiều luồng hoặc truy cập ngẫu nhiên, cần xét thêm `FileChannel.force(...)`, kiểm soát position/locking và chính sách ghi an toàn. Với mạng không đồng bộ, không đóng channel ở cuối scope **trước khi tác vụ bất đồng bộ hoàn tất**. Tài nguyên chỉ nên được đóng khi vòng đời công việc sử dụng nó thật sự kết thúc.
+`try-with-resources` releases the handle. Yet for files needing durability, multi-threaded synchronization, or random access, also consider `FileChannel.force(...)`, position/locking control, and safe write policies. With asynchronous networking, do not close a channel at the end of a scope **before the async task finishes**. A resource should only be closed when the lifecycle of the work using it has genuinely ended.
 
-## 6. JDBC: quản lý `Connection`, `PreparedStatement`, `ResultSet`
+## 6. JDBC: Managing `Connection`, `PreparedStatement`, `ResultSet`
 
-Trong ứng dụng truy cập cơ sở dữ liệu theo JDBC, ba loại thường đi cùng nhau:
+In database applications using JDBC, three types typically appear together:
 
-- **`Connection`:** kết nối logic giữa ứng dụng và database. Nếu lấy từ connection pool, `close()` thường trả kết nối về pool thay vì đóng kết nối vật lý, tùy pool.
-- **`PreparedStatement`:** đối tượng thực thi câu SQL đã chuẩn bị và các tham số ràng buộc.
-- **`ResultSet`:** cursor/tập kết quả từ truy vấn; có thể giữ tài nguyên phía driver/database và cần đóng.
+- **`Connection`:** logical connection between the application and the database. If obtained from a connection pool, `close()` normally returns the connection to the pool rather than closing the physical connection, depending on the pool.
+- **`PreparedStatement`:** object executing a prepared SQL statement and bound parameters.
+- **`ResultSet`:** cursor/result set from a query; may hold driver/database resources and must be closed.
 
-Cả ba implement `AutoCloseable`. Java 7+ cho phép:
+All three implement `AutoCloseable`. Java 7+ allows:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -352,35 +352,35 @@ try (Connection connection = dataSource.getConnection();
     try (ResultSet rows = statement.executeQuery()) {
         if (rows.next()) {
             String name = rows.getString("name");
-            // Dùng name trong phạm vi ResultSet còn mở.
+            // Use name while ResultSet is still open.
         }
     }
 }
 ```
 
-Đây là **snippet** với `DataSource dataSource` và `long customerId` do caller cung cấp, các import `java.sql.*`/`javax.sql.DataSource`. Query và schema `customers` là ví dụ minh họa, không giả định tồn tại trong mọi database.
+This is a **snippet** with `DataSource dataSource` and `long customerId` supplied by the caller, plus imports `java.sql.*`/`javax.sql.DataSource`. The query and `customers` schema are illustrative examples and are not assumed to exist in every database.
 
-**Thứ tự ở ví dụ:** mở `connection`, tạo `statement`, thực thi truy vấn để tạo `rows`; sau khi dùng xong, đóng `rows`, rồi `statement`, cuối cùng `connection`. Khi exception xuất hiện, Java cũng cố đóng các resource đã khởi tạo thành công.
+**Order in the example:** open `connection`, create `statement`, execute query to create `rows`; after use, close `rows`, then `statement`, and finally `connection`. When an exception occurs, Java also attempts to close all successfully initialized resources.
 
-### 6.1. Tại sao thường lồng `ResultSet` trong `try` của statement?
+### 6.1. Why Nest `ResultSet` Inside the Statement's `try`?
 
-`executeQuery()` cần statement đã được cấu hình (ví dụ gọi `setLong`). Vì vậy mô hình:
+`executeQuery()` requires an already-configured statement (e.g., calling `setLong`). Therefore the pattern:
 
 ```java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setLong(1, id);
     try (ResultSet resultSet = statement.executeQuery()) {
-        // Dùng resultSet.
+        // Use resultSet.
     }
 }
 ```
 
-phù hợp tự nhiên với trình tự JDBC. Cũng có thể sắp xếp lại các scope theo API, nhưng phải giữ **statement/connection sống đủ lâu khi đang đọc ResultSet**. Một số driver tự đóng result set khi statement đóng; tuy thế không nên dựa vào hiệu ứng phụ đó thay cho ownership rõ ràng ở code ứng dụng.
+fits the JDBC sequence naturally. Scopes can also be arranged per API, provided you keep the **statement/connection alive long enough while reading `ResultSet`**. Some drivers automatically close result sets when the statement closes; nevertheless, do not rely on that side effect in place of clear ownership in application code.
 
-### 6.2. Mẫu JDBC biên dịch được bằng JDK 17
+### 6.2. JDBC Pattern That Compiles on JDK 17
 
-Lưu thành `JdbcLookupPattern.java`:
+Save as `JdbcLookupPattern.java`:
 
 ```java
 import java.sql.Connection;
@@ -416,34 +416,34 @@ public final class JdbcLookupPattern {
 }
 ```
 
-Có thể **biên dịch phần Java API chuẩn** với:
+You can **compile the standard Java API parts** with:
 
 ```bash
 javac -encoding UTF-8 --release 17 JdbcLookupPattern.java
 ```
 
-Ví dụ **không có `main` và không có stdout mặc định**, vì đây là *mẫu tích hợp JDBC*, không phải chương trình độc lập kết nối thật. Muốn thực thi truy vấn phải cung cấp **driver JDBC**, cấu hình `DataSource`/connection pool, địa chỉ và quyền truy cập database, cùng bảng `customers` với các cột thích hợp. JDK có giao diện JDBC tiêu chuẩn nhưng **không nên giả định luôn có sẵn driver cho database cụ thể**.
+The example **has no `main` and no default stdout**, because it is a *JDBC integration pattern*, not a standalone program making a real connection. To execute queries, you must supply a **JDBC driver**, `DataSource`/connection pool configuration, database address and credentials, and a `customers` table with appropriate columns. The JDK includes standard JDBC interfaces, yet **you must not assume a driver for a specific database is bundled**.
 
-**Điểm đáng học:**
+**Key lessons:**
 
-- `PreparedStatement` sử dụng placeholder `?` và `setLong` để truyền giá trị, thay vì nối trực tiếp dữ liệu đầu vào vào SQL.
-- `Optional<String>` được tạo bằng dữ liệu đã đọc trong khi `ResultSet` còn mở; caller **không nhận cursor sống** sau khi method trả về.
-- Dù có `return` trong khối `try (ResultSet ...)`, Java đóng `rows` trước, rồi statement và connection trước khi hoàn tất trả kết quả.
-- `SQLException` là checked exception, nên method công bố `throws SQLException`. Một lỗi trong query, lấy connection hoặc đóng resource cũng có thể dẫn đến SQLException.
-- Khi lấy từ pool, `connection.close()` là hành động **trả tài nguyên về pool** theo hợp đồng của pool; không tự giữ connection này trong static field hoặc gửi ra nơi sử dụng sau khi scope kết thúc.
-- Không đưa cả `DataSource` do ứng dụng sở hữu chung vào `try-with-resources` của từng request; vòng đời quản lý pool thuộc cấu hình ứng dụng và API pool cụ thể.
+- `PreparedStatement` uses placeholder `?` and `setLong` to bind values instead of concatenating user input into SQL.
+- `Optional<String>` is constructed from data read while `ResultSet` is still open; the caller **does not receive a live cursor** after the method returns.
+- Even with `return` inside `try (ResultSet ...)`, Java closes `rows` first, then `statement` and `connection` before finishing returning the result.
+- `SQLException` is a checked exception, so the method declares `throws SQLException`. Failures in querying, acquiring a connection, or closing resources can all lead to `SQLException`.
+- When obtained from a pool, `connection.close()` is the action of **returning the resource to the pool** per the pool's contract; never store this connection in a static field or pass it out for use after the scope ends.
+- Do not place an application-wide `DataSource` inside a per-request `try-with-resources`; pool lifecycle belongs to application configuration and the specific pool API.
 
-### 6.3. Điều `try-with-resources` không tự làm cho JDBC
+### 6.3. What `try-with-resources` Does Not Do for JDBC
 
-**Đóng connection không đồng nghĩa với commit transaction.** Khi tự quản lý transaction (đã `setAutoCommit(false)`), ứng dụng phải quyết định **commit khi thành công, rollback khi thất bại** theo hợp đồng database/connection pool. Không dùng việc rời scope hay `close()` như một cách thay thế `commit`/`rollback`.
+**Closing a connection does not mean committing a transaction.** When managing transactions manually (`setAutoCommit(false)`), the application must decide to **commit on success and rollback on failure** per the database/connection pool contract. Never treat leaving scope or `close()` as a replacement for `commit`/`rollback`.
 
-Ví dụ cấu trúc giao dịch với connection được sở hữu trong method:
+Example transaction structure with a connection owned by the method:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
-        // Thực hiện các thao tác SQL, mỗi statement/result set có scope riêng.
+        // Perform SQL operations, each statement/result set in its own scope.
         connection.commit();
     } catch (SQLException | RuntimeException error) {
         try {
@@ -456,13 +456,13 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đây là **snippet minh họa trong method khai báo `throws SQLException`**, với `dataSource` đã có. Trong hệ thống production, cần xét cả khôi phục `autoCommit`, trạng thái connection khi commit/rollback lỗi, giao dịch do framework quản lý và quy ước của pool. Nếu ứng dụng dùng JPA, Spring transaction manager hoặc một framework khác, thường phải để **thành phần quản lý transaction/connection** sở hữu vòng đời theo hợp đồng của nó, không tùy tiện tự đóng một connection được framework đưa cho dùng chung.
+This is an **illustrative snippet inside a method declaring `throws SQLException`**, with `dataSource` already available. In production systems, also account for restoring `autoCommit`, connection state when commit/rollback fails, framework-managed transactions, and pool conventions. If the application uses JPA, Spring transaction manager, or another framework, normally let the **transaction/connection manager** own the lifecycle under its contract rather than arbitrarily closing a shared connection provided by the framework.
 
-## 7. Tài nguyên tự định nghĩa với `AutoCloseable`
+## 7. Custom Resources with `AutoCloseable`
 
-Một class do ứng dụng viết có thể đại diện cho session, lease, lock scope, handle hoặc quá trình cần kết thúc có cấu trúc. Chỉ cần implement `AutoCloseable` và cài đặt `close()` đúng hợp đồng của resource đó.
+An application-written class may represent a session, lease, lock scope, handle, or process requiring structured termination. Simply implement `AutoCloseable` and implement `close()` matching that resource's contract.
 
-Lưu thành `CustomAutoCloseableDemo.java`:
+Save as `CustomAutoCloseableDemo.java`:
 
 ```java
 public class CustomAutoCloseableDemo {
@@ -510,34 +510,34 @@ result=done
 close session
 ```
 
-**Cơ chế hoạt động:**
+**How it works:**
 
-- `WorkSession implements AutoCloseable` làm class đủ điều kiện xuất hiện trong header `try (WorkSession session = ...)`.
-- Constructor có thể thiết lập tài nguyên; `close()` định nghĩa cách kết thúc. Ở ví dụ, đó là chuyển trạng thái và in log, giúp ta quan sát vòng đời.
-- `close()` được override **không khai báo checked exception**, nên method `main` không cần `throws Exception` chỉ để dùng tài nguyên này.
-- `execute()` kiểm tra trạng thái để tránh dùng lại session sau khi nó bị đóng.
-- Biến `closed` làm `close()` của ví dụ có thể được gọi nhiều lần mà không in/đóng lại. Đây là **quyết định triển khai của class**, không phải bảo đảm chung của mọi `AutoCloseable`.
-- Ứng dụng thực tế có thể dùng cùng mẫu này để release một lease hoặc mở/đóng context, nhưng logic phải phù hợp với resource thực tế (nhất là trong môi trường nhiều thread).
+- `WorkSession implements AutoCloseable` makes the class eligible for the `try (WorkSession session = ...)` header.
+- The constructor can set up the resource; `close()` defines termination. In the example, that means toggling state and logging so we can observe the lifecycle.
+- `close()` is overridden **declaring no checked exceptions**, so `main` does not need `throws Exception` just to use this resource.
+- `execute()` checks state to prevent reusing the session after it has been closed.
+- The `closed` flag allows `close()` in the example to be called multiple times without printing/closing again. That is an **implementation choice of this class**, not a universal guarantee of every `AutoCloseable`.
+- Real applications can use this same pattern to release a lease or open/close a context, though the logic must match the real resource (especially in multi-threaded environments).
 
-### 7.1. Khi nào nên implement `Closeable` thay vì `AutoCloseable`?
+### 7.1. When Should You Implement `Closeable` Instead of `AutoCloseable`?
 
-Nếu object đại diện cho tài nguyên I/O có hành vi đóng bằng `IOException`, implement `Closeable` có thể thể hiện hợp đồng rõ ràng hơn. Nếu class chỉ sở hữu một trạng thái/tác vụ ứng dụng và không gắn với I/O, `AutoCloseable` là lựa chọn tổng quát.
+If an object represents an I/O resource whose closing fails with `IOException`, implementing `Closeable` can express the contract more clearly. If the class only owns an application state/task unrelated to I/O, `AutoCloseable` is the general-purpose choice.
 
-| Tiêu chí | `AutoCloseable` | `Closeable` |
+| Criterion | `AutoCloseable` | `Closeable` |
 | --- | --- | --- |
 | Package | `java.lang` | `java.io` |
-| Chữ ký `close` | `throws Exception` | `throws IOException` |
-| Mục tiêu | Tài nguyên có cleanup bất kỳ | Tài nguyên I/O hoặc tương tự I/O |
-| Quan hệ | Interface nền | Kế thừa `AutoCloseable` |
-| Có dùng trong try-with-resources? | Có | Có |
+| `close` signature | `throws Exception` | `throws IOException` |
+| Target | Any resource needing cleanup | I/O or I/O-like resources |
+| Relationship | Base interface | Extends `AutoCloseable` |
+| Usable in try-with-resources? | Yes | Yes |
 
-Không cần khai báo `throws Exception` trong `close` của custom class nếu thật sự không phát sinh checked exception. Chữ ký hẹp giúp caller dễ làm việc hơn. Nếu việc đóng có thể thất bại, đừng im lặng nuốt một lỗi quan trọng chỉ để làm chữ ký “đẹp”.
+Do not declare `throws Exception` in a custom class's `close` if no checked exception is actually thrown. A narrower signature makes it easier for callers. If closing can fail, do not silently swallow a critical error just to make the signature look “clean”.
 
-## 8. Exception trong thân `try` và khi đóng custom resource
+## 8. Exceptions in the `try` Body and When Closing Custom Resources
 
-Với tài nguyên custom có `close()` ném lỗi, có thể xuất hiện đồng thời lỗi của công việc chính và lỗi cleanup. Java giữ một lỗi **primary** và gắn các lỗi đóng thành **suppressed exceptions** theo quy tắc `try-with-resources`.
+With a custom resource whose `close()` throws errors, both a main work error and cleanup errors can occur simultaneously. Java keeps one **primary** error and attaches closing errors as **suppressed exceptions** per `try-with-resources` rules.
 
-Lưu thành `CustomCloseFailuresDemo.java`:
+Save as `CustomCloseFailuresDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -594,21 +594,21 @@ suppressed=close-B
 suppressed=close-A
 ```
 
-**Giải thích từng điểm:**
+**Point-by-point explanation:**
 
-1. A khởi tạo, rồi B khởi tạo.
-2. Body ném `IllegalStateException("work-failed")`: đây là primary.
-3. Java cố đóng B trước; `B.close()` ném `IOException("close-B")` và được **suppress** vào primary.
-4. Java vẫn cố đóng A; `A.close()` ném `IOException("close-A")` và tiếp tục được suppress.
-5. `catch` chạy sau giai đoạn đóng; `getSuppressed()` trả hai lỗi đóng theo thứ tự B, A.
+1. A initializes, then B initializes.
+2. The body throws `IllegalStateException("work-failed")`: this is primary.
+3. Java tries to close B first; `B.close()` throws `IOException("close-B")` and gets **suppressed** onto the primary.
+4. Java still tries to close A; `A.close()` throws `IOException("close-A")` and is also suppressed.
+5. `catch` runs after the closing phase; `getSuppressed()` returns both close errors in order B, A.
 
-Nếu body hoàn thành bình thường mà **cả hai close** đều lỗi, lỗi từ B.close (được gọi trước) thường là **primary**, còn lỗi A.close là suppressed. Điều này bảo toàn thông tin và phù hợp với mô hình nhiều resource hiện nay.
+If the body completes normally yet **both closes** fail, the error from `B.close` (called first) is normally **primary**, while `A.close`'s error is suppressed. This preserves diagnostic information and matches the modern multi-resource model.
 
-**Cẩn thận:** suppress không có nghĩa lỗi cleanup không quan trọng. Trong database, flush/close thất bại có thể tác động đến trạng thái giao dịch hoặc độ bền dữ liệu. Hãy ghi log/diagnostic có cả primary, cause và suppressed, đồng thời tránh ghi nội dung nhạy cảm vào log.
+**Careful:** suppressed does not mean cleanup errors are unimportant. In databases, failed flush/close can impact transaction state or data durability. Log/diagnose primary, cause, and suppressed together while avoiding logging sensitive contents.
 
-## 9. Nhiều resource và khởi tạo dở dang
+## 9. Multiple Resources and Partial Initialization
 
-Với:
+With:
 
 ```java
 try (
@@ -620,36 +620,36 @@ try (
 }
 ```
 
-Đây là mã minh họa với class/helper giả định. Java đánh giá từ trái sang phải:
+This is illustrative code with hypothetical classes/helpers. Java evaluates from left to right:
 
-- Nếu A mở thành công, B mở thành công và C mở thất bại: Java đóng **B rồi A** trước khi truyền lỗi khởi tạo C ra ngoài.
-- Nếu A mở thành công nhưng B mở thất bại: Java đóng **A**, không thử tạo C.
-- Nếu A mở thất bại ngay: B và C không được tạo, cũng chưa có resource được đăng ký để tự đóng.
-- Nếu một constructor/factory tự cấp phát tài nguyên nội bộ rồi thất bại **trước khi trả đối tượng**, factory/constructor phải tự dọn phần đó. Try-with-resources không thể tự đóng một đối tượng chưa khởi tạo thành công.
+- If A opens, B opens, and C fails to open: Java closes **B then A** before propagating C's initialization error outward.
+- If A opens yet B fails to open: Java closes **A**, without attempting to create C.
+- If A fails immediately: B and C are not created, and no resource was registered for automatic closing.
+- If a constructor/factory acquires internal resources and fails **before returning the object**, the factory/constructor must clean them up itself. Try-with-resources cannot close an object that failed to initialize.
 
-Đặt thao tác `acquire...` **trong header** là ưu điểm lớn khi ghép nhiều tài nguyên. Nếu tự mở tất cả bên ngoài:
+Placing `acquire...` calls **in the header** is a major advantage when combining multiple resources. If you open them all outside:
 
 ```java
 ResourceA a = acquireA();
-ResourceB b = acquireB(); // Nếu lỗi ở đây thì chưa vào try.
+ResourceB b = acquireB(); // If this fails, we haven't entered try yet.
 try (a; b) {
     doWork(a, b);
 }
 ```
 
-Cú pháp dùng biến đã tồn tại `try (a; b)` được bổ sung từ **Java 9** cho biến final/effectively final, nhưng nó **không tự bảo vệ việc mở B trước khi vào try**. Nếu B lỗi trong ví dụ này, A có thể không được đóng. Cần đặt hoạt động cấp phát đúng bên trong phạm vi được quản lý hoặc dùng một cơ chế cleanup ngoài phù hợp.
+The existing-variable syntax `try (a; b)` was added in **Java 9** for final/effectively final variables, yet it **does not protect opening B before entering `try`**. If B fails in this example, A can fail to close. Place acquisition inside the managed scope or use an appropriate external cleanup mechanism.
 
-## 10. Ownership: khi nào không được đóng?
+## 10. Ownership: When Must You Not Close?
 
-Đây là câu hỏi quan trọng ngang với “có implement AutoCloseable không?”. Một đối tượng có `close()` không có nghĩa **method hiện tại sở hữu quyền đóng nó**.
+This question is just as important as “does it implement `AutoCloseable`?”. An object having `close()` does not mean **the current method owns the right to close it**.
 
-### 10.1. Các handle do method tự mở
+### 10.1. Handles Opened by the Method Itself
 
-Ví dụ `Files.newInputStream(path)` hoặc `FileChannel.open(path)` trong một method: nếu method sở hữu handle đó và không truyền ownership đi, nên dùng try-with-resources. Đóng ở ranh giới hẹp nhất mà công việc với tài nguyên đã hoàn tất.
+For example `Files.newInputStream(path)` or `FileChannel.open(path)` inside a method: if the method owns that handle and does not transfer ownership away, use try-with-resources. Close at the narrowest boundary where work with the resource finishes.
 
-### 10.2. Handle do caller/framework cung cấp
+### 10.2. Handles Provided by Caller/Framework
 
-Nếu method nhận `InputStream input` từ caller, **thường không tự đóng** trừ khi hợp đồng công bố method nhận ownership. Nếu đóng một stream dùng chung quá sớm, các method khác sẽ thất bại. Ví dụ tránh:
+If a method receives `InputStream input` from a caller, **normally do not close it** unless the contract states the method receives ownership. Closing a shared stream prematurely will break other callers. Example to avoid:
 
 ```java
 static void readBorrowed(java.io.InputStream input) throws IOException {
@@ -659,13 +659,13 @@ static void readBorrowed(java.io.InputStream input) throws IOException {
 }
 ```
 
-Đây là snippet hợp lệ trên Java 9+ khi tham số `input` effectively final, nhưng **chỉ đúng nếu caller chuyển quyền sở hữu cho method**. Nếu `input` là tài nguyên mượn, nên đọc mà không đóng; caller sẽ chịu trách nhiệm kết thúc vòng đời.
+This snippet is valid in Java 9+ when parameter `input` is effectively final, yet **only correct if the caller transfers ownership to the method**. If `input` is a borrowed resource, read without closing; the caller retains responsibility for ending its lifecycle.
 
-**Đặc biệt tránh** tự đặt `System.in`/`System.out`/`System.err` trong try-with-resources ở một tác vụ nhỏ: đây là các stream toàn cục của tiến trình. Một wrapper như `Scanner` trên `System.in` có thể đóng luôn stream bên dưới khi wrapper đóng; phải xác định rõ ownership.
+**Especially avoid** putting `System.in`/`System.out`/`System.err` inside try-with-resources for a small task: these are process-global streams. A wrapper like `Scanner` over `System.in` can close the underlying stream when the wrapper closes; clarify ownership first.
 
-### 10.3. Wrapper quản lý cả tài nguyên bên trong
+### 10.3. Wrappers Managing Inner Resources
 
-Ví dụ:
+Example:
 
 ```java
 try (java.io.BufferedInputStream buffered =
@@ -674,119 +674,119 @@ try (java.io.BufferedInputStream buffered =
 }
 ```
 
-Đây là snippet với `Path path` và import `Files`, chạy trong method xử lý `IOException`. `BufferedInputStream.close()` sẽ đóng underlying stream theo hợp đồng của class này, vì vậy thường chỉ cần khai báo wrapper trong header. Nếu đăng ký cả raw stream và wrapper, underlying có thể bị đóng hai lần; không phải mọi tài nguyên đều cho phép close trùng một cách an toàn.
+This is a snippet with `Path path` and `Files` imported, inside a method handling `IOException`. `BufferedInputStream.close()` closes the underlying stream per its class contract, so usually only the wrapper needs to be declared in the header. If both the raw stream and the wrapper are registered, the underlying stream can be closed twice; not every resource allows duplicate closing safely.
 
-**Không nên có hai chủ sở hữu cùng gọi close**, trừ khi API thiết kế rõ điều đó. `AutoCloseable` không yêu cầu `close()` phải idempotent.
+**Avoid having two owners both calling `close`**, unless the API explicitly designs for it. `AutoCloseable` does not require `close()` to be idempotent.
 
-### 10.4. JDBC pool và framework transaction
+### 10.4. JDBC Pools and Transaction Frameworks
 
-Connection do `DataSource` cấp cho một request thường cần được đóng/trả pool khi xong. Nhưng `DataSource` hoặc pool có vòng đời ứng dụng, thường **không** được đóng sau mỗi câu SQL. Tương tự, framework transaction manager có thể sở hữu connection hiện tại; tuân thủ API của framework thay vì tự tạo thêm một scope đóng connection mà framework đang quản lý.
+A connection issued by a `DataSource` for a request usually must be closed/returned to the pool when done. However, the `DataSource` or pool has application lifetime and is normally **not** closed after each SQL statement. Likewise, a transaction manager framework may own the current connection; follow the framework's API instead of adding another closing scope around a connection the framework manages.
 
-## 11. Chọn phạm vi scope theo công việc thực tế
+## 11. Choosing Scope Boundaries Based on Real Work
 
-Một try-with-resources tốt có ranh giới rõ:
+A well-crafted try-with-resources has clear boundaries:
 
-- **Tệp nhỏ:** dùng `Files.readString`/`writeString` khi hợp lý, không tạo reader chỉ để có `try`.
-- **File lớn/từng dòng:** dùng `BufferedReader` hoặc stream từ `Files.lines`, đóng ngay sau khi xử lý hoàn tất.
-- **Copy/transform byte:** dùng `InputStream` + `OutputStream`, quản lý đồng thời khi cả hai cùng thuộc một tác vụ.
-- **Channel:** dùng `FileChannel`/`SeekableByteChannel` trong scope mà dữ liệu được đọc/ghi; kết thúc trước khi xóa/đổi tên file nếu nền tảng yêu cầu.
-- **JDBC:** lấy connection, chuẩn bị statement và đọc result set trong scope phù hợp; trả connection về pool; tách transaction logic khỏi hành động close.
-- **Custom:** thiết kế `close` thực hiện cleanup xác định, an toàn khi lỗi và tương thích ownership của class.
+- **Small files:** use `Files.readString`/`writeString` when sensible rather than creating a reader solely to have a `try`.
+- **Large files / line-by-line:** use `BufferedReader` or a stream from `Files.lines`, closing immediately after processing completes.
+- **Byte copy/transform:** use `InputStream` + `OutputStream`, managing both together when both belong to one task.
+- **Channels:** use `FileChannel`/`SeekableByteChannel` within the scope where data is read/written; finish before deleting/renaming files if required by the platform.
+- **JDBC:** acquire connection, prepare statement, and read result set within the right scopes; return connection to the pool; separate transaction logic from closing.
+- **Custom:** design `close` to perform deterministic cleanup, safely handle errors, and align with the class's ownership model.
 
-Đừng giữ tài nguyên mở trong khi làm công việc tính toán hoặc gọi mạng không liên quan. Ngược lại, không đóng khi một callback, stream lazy, iterator hoặc tác vụ async **chưa tiêu thụ xong** dữ liệu của tài nguyên. Try-with-resources là quản lý vòng đời **đồng bộ theo phạm vi từ vựng của mã**, không tự chờ một tác vụ async kết thúc.
+Do not hold resources open while performing unrelated computations or network calls. Conversely, do not close while a callback, lazy stream, iterator, or async task **has not yet finished consuming** the resource's data. Try-with-resources is **synchronous lifecycle management bound to lexical code scope**, not something that automatically awaits an async task.
 
-### 11.1. Mã trả về dữ liệu hay tài nguyên sống?
+### 11.1. Does Code Return Data or a Live Resource?
 
-Mẫu API tốt là trả về **giá trị đã materialize** hoặc chuyển ownership một cách rõ ràng. Ví dụ `JdbcLookupPattern.findName` trả `Optional<String>`, không trả `ResultSet` đã đóng. Với đọc file, nếu cần trả dữ liệu qua stream lazy, caller phải biết có nhiệm vụ đóng stream — hoặc API cung cấp callback xử lý trong scope.
+A good API pattern returns **materialized values** or transfers ownership explicitly. For instance, `JdbcLookupPattern.findName` returns `Optional<String>`, not a closed `ResultSet`. For file reading, if returning data via a lazy stream is needed, the caller must know it is responsible for closing the stream—or the API can accept a callback that runs inside the scope.
 
-### 11.2. Resource và object lifetime không đồng nhất
+### 11.2. Resource Lifetime and Object Lifetime Are Not Identical
 
-Một `Path` hoặc `DataSource` có thể được sử dụng lâu dài mà không cần đóng ở mỗi lệnh. `FileChannel` hoặc `Connection` là handle sống cần quản lý. Chỉ vì hai đối tượng liên quan đến file/database không có nghĩa vòng đời giống nhau.
+A `Path` or `DataSource` can be used long-term without closing on every statement. A `FileChannel` or `Connection` is a live handle needing management. Just because two objects relate to files or databases does not mean they share the same lifecycle.
 
-## 12. Lỗi phổ biến khi áp dụng cho từng nhóm
+## 12. Common Mistakes When Applying to Each Group
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Quên đóng `Files.lines`/`Files.walk` | Stream có thể giữ handle file/thư mục | Dùng `try (Stream<?> lines = ...)` hoặc thiết kế ownership rõ |
-| Cho `ResultSet` thoát khỏi try của statement | Cursor có thể bị đóng khi method kết thúc | Đọc/materialize kết quả khi scope còn mở |
-| Giả định JDK có driver JDBC cho mọi DB | JDBC API chuẩn không đồng nghĩa có driver cụ thể | Cấu hình driver, DataSource và DB đúng môi trường |
-| Coi `connection.close()` là `commit()` | Không bảo đảm hoàn tất giao dịch | Quản lý commit/rollback theo transaction contract |
-| Đóng cả wrapper và underlying không cần thiết | Dễ double-close, lỗi lifecycle | Chỉ định một owner và kiểm tra wrapper contract |
-| Đóng stream do caller cho mượn | Caller có thể tiếp tục cần stream | Chỉ đóng khi nhận ownership theo hợp đồng |
-| Đặt việc acquire A và B trước `try (a; b)` rồi giả định an toàn | Nếu mở B lỗi, A chưa nằm trong scope cleanup | Acquire ngay trong header hoặc tự bảo vệ các bước trước try |
-| Giả định mọi `close()` chỉ ném `IOException` | `AutoCloseable.close` có thể khai báo `Exception` | Xem kiểu tĩnh/overridden method và checked exceptions |
-| Bỏ qua suppressed exception | Có thể mất lỗi cleanup/flush | Xem `getSuppressed()` và giữ cause khi wrap |
-| Bắt `Exception` rồi trả thành công | Có thể che lỗi đọc/ghi/database | Trả lỗi rõ hoặc truyền exception phù hợp |
-| Đóng channel khi tác vụ async vẫn đang dùng | Truy cập tài nguyên sau khi đóng | Định rõ completion và lifetime của tác vụ |
-| Dùng `try-with-resources` cho mọi object | Không phải object nào cũng AutoCloseable hoặc cần cleanup | Chỉ dùng cho resource được sở hữu |
-| Dựa vào close để đảm bảo data durability | Flush/close không đồng nghĩa đồng bộ bền vững mọi tầng | Tra API I/O, transaction/force khi cần |
-| Tự tạo custom AutoCloseable nhưng `close` không cleanup thật | Mất ý nghĩa hợp đồng, dễ leak | Xây dựng close có thể kiểm thử, dùng trạng thái và chính sách lỗi rõ |
+| Forgetting to close `Files.lines`/`Files.walk` | Stream can hold file/directory handles | Use `try (Stream<?> lines = ...)` or design clear ownership |
+| Letting `ResultSet` escape the statement's `try` | Cursor may close when the method finishes | Read/materialize results while the scope is still open |
+| Assuming the JDK includes JDBC drivers for every DB | Standard JDBC API does not include specific drivers | Configure driver, `DataSource`, and DB for the environment |
+| Treating `connection.close()` as `commit()` | Does not guarantee transaction completion | Manage commit/rollback per the transaction contract |
+| Closing both wrapper and underlying unnecessarily | Prone to double-close and lifecycle bugs | Assign a single owner and verify the wrapper contract |
+| Closing a stream borrowed from the caller | Caller may still need the stream | Close only when receiving ownership per contract |
+| Acquiring A and B before `try (a; b)` and assuming safety | If opening B fails, A is not yet inside cleanup scope | Acquire directly in header or protect pre-`try` steps yourself |
+| Assuming every `close()` only throws `IOException` | `AutoCloseable.close` may declare `Exception` | Check static type / overridden method and checked exceptions |
+| Ignoring suppressed exceptions | Can lose cleanup/flush failures | Inspect `getSuppressed()` and preserve cause when wrapping |
+| Catching `Exception` and returning success | Can hide read/write/database failures | Return explicit failure or propagate appropriate exceptions |
+| Closing a channel while an async task still uses it | Accessing resource after close | Clarify task completion and lifetime |
+| Using `try-with-resources` for every object | Not every object is `AutoCloseable` or needs cleanup | Use only for owned resources |
+| Relying on `close` to guarantee data durability | Flush/close is not durable sync across all layers | Consult I/O API, transactions/`force` when needed |
+| Writing custom `AutoCloseable` whose `close` does no real cleanup | Breaks contract purpose, easy leaks | Build testable `close` with state and clear error policy |
 
-## 13. Quy trình triển khai trong dự án
+## 13. Project Implementation Process
 
-Khi thêm một `try-with-resources`, có thể kiểm tra theo checklist:
+When adding a `try-with-resources`, verify against this checklist:
 
-1. **Tài nguyên nào được cấp phát?** Nêu class cụ thể: `BufferedReader`, `FileChannel`, `Connection`, `ResultSet` hay custom handle.
-2. **Resource có `AutoCloseable` không?** Nếu không, hãy dùng cơ chế cleanup mà API cung cấp, không giả định đóng được bằng header.
-3. **Ai sở hữu?** Method này tạo và sở hữu, hay caller/framework/pool chuyển cho mượn?
-4. **Mở ở đâu?** Nếu có nhiều resource, cố gắng acquire trong header để cleanup đúng khi bước sau thất bại.
-5. **Đóng theo thứ tự nào?** Các resource được đóng ngược thứ tự khai báo; wrapper hoặc dependency có yêu cầu riêng không?
-6. **Lỗi từ `close` là gì?** Có checked exception? Có cần giữ primary/suppressed/cause?
-7. **Tài nguyên còn được dùng sau scope không?** Tránh trả `ResultSet`/stream lazy đã đóng hoặc đóng channel trước khi async hoàn tất.
-8. **Hợp đồng bên ngoài?** Với JDBC transaction, commit/rollback rõ; với file, cập nhật/ghi đè an toàn; với custom resource, close thật sự giải phóng.
-9. **Kiểm thử lỗi:** đường thành công, lỗi khi mở resource thứ hai, lỗi trong body, lỗi khi close và tình huống nhiều lỗi cùng lúc.
-10. **Phiên bản:** kiểm tra các tiện ích được dùng trong code (`Files.readString` từ Java 11, `InputStream.transferTo` từ Java 9, `Stream.toList` từ Java 16), không nhầm chúng với cú pháp try-with-resources từ Java 7.
+1. **Which resource is allocated?** Name the concrete class: `BufferedReader`, `FileChannel`, `Connection`, `ResultSet`, or custom handle.
+2. **Is the resource `AutoCloseable`?** If not, use the cleanup mechanism provided by the API rather than assuming header management.
+3. **Who owns it?** Does this method create and own it, or is a caller/framework/pool lending it?
+4. **Where is it opened?** With multiple resources, try to acquire inside the header so cleanup runs properly if a later step fails.
+5. **In what order does it close?** Resources close in reverse declaration order; do wrappers or dependencies have special rules?
+6. **What errors come from `close`?** Are there checked exceptions? Must primary/suppressed/cause be preserved?
+7. **Is the resource used after the scope?** Avoid returning closed `ResultSet`/lazy streams or closing channels before async work finishes.
+8. **What are the external contracts?** With JDBC transactions, make commit/rollback explicit; with files, update/overwrite safely; with custom resources, ensure `close` genuinely releases.
+9. **Test error cases:** happy path, failure opening second resource, failure in body, failure on close, and simultaneous failures.
+10. **Check versions:** verify utilities used in code (`Files.readString` from Java 11, `InputStream.transferTo` from Java 9, `Stream.toList` from Java 16), without confusing them with `try-with-resources` syntax from Java 7.
 
-Không cần tự viết `finally` chứa `close` khi một resource phù hợp `AutoCloseable` đã do scope sở hữu. Tuy nhiên `finally` vẫn có thể có ích cho những hoạt động **không phải close** như dọn file tạm do chương trình tạo, hoặc phục hồi trạng thái tùy hợp đồng.
+There is no need to write a manual `finally` containing `close` when a suitable `AutoCloseable` resource is already owned by the scope. However, `finally` can still be helpful for **non-close** actions such as deleting program-created temporary files or restoring state per contract.
 
-## 14. Bài tập tự kiểm tra và đáp án
+## 14. Self-Check Exercises and Answers
 
-**Câu 1.** `Path`, `ByteBuffer`, `FileChannel` và `InputStream`: những đối tượng nào thường được đưa vào header try-with-resources?  
-**Đáp án:** `FileChannel` và `InputStream` là những resource cần đóng. `Path` mô tả đường dẫn và `ByteBuffer` chứa byte, không phải handle `AutoCloseable` tương ứng.
+**Question 1.** `Path`, `ByteBuffer`, `FileChannel`, and `InputStream`: which objects are normally placed in a try-with-resources header?  
+**Answer:** `FileChannel` and `InputStream` are resources requiring closing. `Path` describes a path and `ByteBuffer` holds bytes; they are not corresponding `AutoCloseable` handles.
 
-**Câu 2.** Mở input thành công nhưng `Files.newOutputStream(...)` ném exception trong cùng header. Input có được đóng không?  
-**Đáp án:** Có, vì input đã được khởi tạo thành công và thuộc quyền quản lý của header; Java không chạy body và vẫn cố đóng input.
+**Question 2.** Opening `input` succeeds, yet `Files.newOutputStream(...)` throws an exception in the same header. Is `input` closed?  
+**Answer:** Yes, because `input` initialized successfully and is managed by the header; Java skips the body and still attempts to close `input`.
 
-**Câu 3.** Tại sao phải dùng `try (Stream<String> lines = Files.lines(path))` trong nhiều trường hợp, còn `list.stream()` thì không có nhu cầu tương tự?  
-**Đáp án:** Stream từ `Files.lines` có thể giữ tài nguyên I/O; stream từ list thuần bộ nhớ không sở hữu file handle.
+**Question 3.** Why must `try (Stream<String> lines = Files.lines(path))` be used in many cases, whereas `list.stream()` has no similar need?  
+**Answer:** A stream from `Files.lines` can hold I/O resources; a stream from an in-memory list holds no file handles.
 
-**Câu 4.** Trong JDBC, ai thường được đóng sau cùng: `ResultSet`, `PreparedStatement` hay `Connection`?  
-**Đáp án:** Khi tạo theo trình tự connection → statement → result set và scope tương ứng, result set được đóng trước, rồi statement, connection sau cùng.
+**Question 4.** In JDBC, which is normally closed last: `ResultSet`, `PreparedStatement`, or `Connection`?  
+**Answer:** When created in sequence connection → statement → result set with corresponding scopes, `ResultSet` closes first, then `PreparedStatement`, and `Connection` last.
 
-**Câu 5.** Một method JDBC đóng connection bằng try-with-resources nhưng không commit/rollback khi đã tắt auto-commit. Có an toàn không?  
-**Đáp án:** Không thể dựa vào close để quyết định transaction. Phải quản lý commit/rollback theo hợp đồng driver/pool/framework.
+**Question 5.** A JDBC method closes its connection with try-with-resources without calling commit/rollback after disabling auto-commit. Is that safe?  
+**Answer:** You cannot rely on close to decide transaction outcomes. You must manage commit/rollback per the driver/pool/framework contract.
 
-**Câu 6.** Custom class chỉ implement `AutoCloseable`, `close()` không khai báo checked exception. Caller có bắt buộc thêm `throws Exception` không?  
-**Đáp án:** Không chỉ vì class đó, nếu kiểu tĩnh của resource là class có `close()` hẹp/không ném checked exception và các thao tác khác cũng không ném checked exception.
+**Question 6.** A custom class implements `AutoCloseable` with `close()` declaring no checked exceptions. Must the caller add `throws Exception`?  
+**Answer:** Not solely because of that class, provided the resource's static type is the class with a narrow/non-throwing `close()` and other operations throw no checked exceptions either.
 
-**Câu 7.** `close()` của B và A đều ném lỗi, trong khi body ném lỗi trước. Lỗi nào là primary?  
-**Đáp án:** Lỗi từ body; lỗi đóng B, A được thêm vào danh sách suppressed theo thứ tự đóng ngược.
+**Question 7.** Both B's and A's `close()` throw errors, while the body threw an error first. Which error is primary?  
+**Answer:** The error from the body; closing errors from B and A are added to the suppressed list in reverse closing order.
 
-**Câu 8.** Một method nhận `InputStream` do caller sở hữu. Có nên tự động đặt tham số vào `try (input)` không?  
-**Đáp án:** Không, trừ khi hợp đồng nói method nhận ownership. Nếu chỉ mượn, caller chịu trách nhiệm đóng.
+**Question 8.** A method receives an `InputStream` owned by the caller. Should it automatically put the parameter in `try (input)`?  
+**Answer:** No, unless the contract says the method takes ownership. If merely borrowed, the caller retains closing responsibility.
 
-**Câu 9.** Có nên return `ResultSet` từ một method có `try (ResultSet rows = ...)` không?  
-**Đáp án:** Không nên; khi method trả về, result set đã bị đóng. Trả dữ liệu đã trích xuất hoặc thiết kế transfer ownership hợp lệ.
+**Question 9.** Should a method return `ResultSet` from inside `try (ResultSet rows = ...)`?  
+**Answer:** No; by the time the method returns, the result set is already closed. Return extracted data or design a valid ownership transfer.
 
-**Câu 10.** Vì sao `try (existingResource)` có thể không bảo vệ được tài nguyên đầu tiên nếu việc tạo tài nguyên thứ hai trước try bị lỗi?  
-**Đáp án:** Vì cả hai phép acquire diễn ra trước khi bắt đầu scope; try-with-resources chỉ quản lý resource từ lúc bắt đầu statement đó. Dạng biến đã tồn tại cũng yêu cầu Java 9+.
+**Question 10.** Why might `try (existingResource)` fail to protect the first resource if creating the second resource before `try` fails?  
+**Answer:** Because both acquisitions happen before the scope begins; try-with-resources only manages resources from the start of that statement. The existing-variable form also requires Java 9+.
 
-**Thực hành A – File:** Chạy `FileTextResourcesDemo`, thêm dòng thứ ba, đọc đến `null`, rồi thử một đường lỗi I/O được kiểm soát để quan sát cleanup.
+**Practice A – File:** Run `FileTextResourcesDemo`, add a third line, read until `null`, then trigger a controlled I/O error path to observe cleanup.
 
-**Thực hành B – Channel:** Chạy `FileChannelResourcesDemo`, đổi `StandardOpenOption` và kiểm tra compiler/runtime; thêm `FileChannel.force(true)` khi cần tìm hiểu durability, không giả định nó cần thiết cho mọi tác vụ.
+**Practice B – Channel:** Run `FileChannelResourcesDemo`, change `StandardOpenOption`s and verify compiler/runtime behavior; add `FileChannel.force(true)` when exploring durability, without assuming it is needed for every task.
 
-**Thực hành C – JDBC:** Viết DAO nhận `DataSource` và trả `Optional<String>` hoặc một DTO đã materialize, sử dụng `Connection`, `PreparedStatement` và `ResultSet` trong scope. Sau đó tích hợp driver/DB test thật, kiểm tra pool metrics trước và sau nhiều lượt truy vấn.
+**Practice C – JDBC:** Write a DAO accepting `DataSource` and returning `Optional<String>` or a materialized DTO using `Connection`, `PreparedStatement`, and `ResultSet` in proper scopes. Then integrate a real driver/test DB and check pool metrics before and after multiple queries.
 
-**Thực hành D – Custom:** Thay `WorkSession.close()` để ném một checked exception có kiểm soát, chạy `CustomCloseFailuresDemo` và in `getSuppressed()`. Giải thích tại sao custom `close` là phần hợp đồng quản lý resource.
+**Practice D – Custom:** Modify `WorkSession.close()` to throw a controlled checked exception, run `CustomCloseFailuresDemo`, and print `getSuppressed()`. Explain why custom `close` is part of the resource-management contract.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- [Java Language Specification 17 — `14.20.3, try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): resource specification, trình tự đóng và xử lý exception.
-- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng `close`, lưu ý về tính idempotent.
-- [Java SE 17 — Closeable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Closeable.html): giao diện tài nguyên I/O.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): reader/writer, byte streams, `lines`, `walk` và các tiện ích tệp.
-- [Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): API kênh file NIO.
-- [Java SE 17 — JDBC Connection](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html), [PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html), [ResultSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html): vòng đời tài nguyên JDBC.
-- [Java SE 17 — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `getCause()`, `getSuppressed()` và truy vết lỗi.
+- [Java Language Specification 17 — `14.20.3, try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): resource specification, closing order, and exception handling.
+- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): `close` contract, notes on idempotence.
+- [Java SE 17 — Closeable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Closeable.html): I/O resource interface.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): readers/writers, byte streams, `lines`, `walk`, and file utilities.
+- [Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): NIO file channel API.
+- [Java SE 17 — JDBC Connection](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html), [PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html), [ResultSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html): JDBC resource lifecycles.
+- [Java SE 17 — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `getCause()`, `getSuppressed()`, and error tracing.
 
-**Tóm tắt cốt lõi:** `try-with-resources` không chỉ dành cho file. Nó quản lý mọi đối tượng phù hợp `AutoCloseable` **mà scope hiện tại thực sự sở hữu**: reader/writer, stream byte, stream duyệt tệp, channel, connection/statement/result set hoặc custom session. Đóng đúng phạm vi giúp giảm rò rỉ tài nguyên; thiết kế đúng ownership, transaction, ngoại lệ và thời gian sống mới bảo đảm chương trình hoạt động an toàn trong Java hiện đại.
+**Core summary:** `try-with-resources` is not only for files. It manages any `AutoCloseable`-compatible object **that the current scope genuinely owns**: readers/writers, byte streams, file-traversal streams, channels, connections/statements/result sets, or custom sessions. Closing at the right scope reduces resource leaks; properly designing ownership, transactions, exceptions, and lifetimes ensures programs operate safely in modern Java.

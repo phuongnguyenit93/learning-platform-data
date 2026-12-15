@@ -1,20 +1,20 @@
-# Descriptor mô-đun trong JAR đa phiên bản
+# Module Descriptor in a Multi-Release JAR
 
-JAR đa phiên bản (*multi-release JAR*, MR-JAR) có thể cung cấp nội dung khác nhau theo phiên bản Java đang chạy. Bên cạnh class và resource được đặt trong `META-INF/versions/<N>/`, JAR có thể chứa module descriptor tại `META-INF/versions/9/module-info.class`. Khi manifest bật `Multi-Release: true`, JDK trên module path nhận diện descriptor phiên bản 9 và sử dụng nó để xác định tên mô-đun, package được export cùng các chỉ thị JPMS khác.
+A multi-release JAR (MR-JAR) can provide different content depending on the running Java version. Alongside classes and resources placed in `META-INF/versions/<N>/`, a JAR can contain a module descriptor at `META-INF/versions/9/module-info.class`. When the manifest enables `Multi-Release: true`, the JDK on the module path recognizes the version 9 descriptor and uses it to determine the module name, exported packages, and other JPMS directives.
 
-Cách tổ chức này tách module metadata khỏi phần class ở thư mục gốc. Nó hữu ích khi một thư viện cần giữ cấu trúc JAR đa phiên bản nhưng vẫn muốn công bố một named module rõ ràng trên các JDK hiện hành.
+This layout separates module metadata from the classes in the root directory. It is useful when a library needs to preserve a multi-release JAR structure while still publishing an explicit named module on modern JDKs.
 
-## 1. Module descriptor trong MR-JAR là gì?
+## 1. What Is a Module Descriptor in an MR-JAR?
 
-Module descriptor là file `module-info.class` được biên dịch từ `module-info.java`. Nó khai báo tên mô-đun, dependency và ranh giới truy cập, ví dụ `requires`, `exports`, `opens`, `uses` và `provides`.
+A module descriptor is the compiled `module-info.class` file produced from `module-info.java`. It declares the module name, dependencies, and access boundaries—such as `requires`, `exports`, `opens`, `uses`, and `provides`.
 
-Trong một MR-JAR, descriptor có thể được đặt ở:
+In an MR-JAR, the descriptor can be placed at:
 
 ```text
 META-INF/versions/9/module-info.class
 ```
 
-JAR cần khai báo thuộc tính sau trong phần main attributes của manifest:
+The JAR must declare the following attribute in the main attributes section of its manifest:
 
 ```text
 Manifest-Version: 1.0
@@ -22,11 +22,11 @@ Multi-Release: true
 
 ```
 
-Với cấu trúc này, `module-info.class` là một entry theo phiên bản. Nó không nằm ở root của JAR. Khi JDK tạo view của MR-JAR cho release 9 trở lên, descriptor phiên bản 9 được nhìn thấy và dùng làm metadata mô-đun.
+With this layout, `module-info.class` is a versioned entry. It does not sit at the root of the JAR. When the JDK constructs a view of the MR-JAR for release 9 or later, the version 9 descriptor becomes visible and serves as the module metadata.
 
-## 2. Cấu trúc JAR sau khi đóng gói
+## 2. JAR Layout After Packaging
 
-Một MR-JAR chỉ có module descriptor theo phiên bản có thể có cấu trúc như sau:
+An MR-JAR that has only a versioned module descriptor can have a structure like this:
 
 ```text
 mr-greeter.jar
@@ -41,13 +41,13 @@ mr-greeter.jar
             └── Greeter.class
 ```
 
-Manifest bật chế độ multi-release. Class `Greeter.class` nằm ở root; module descriptor nằm trong thư mục phiên bản 9. Descriptor mô tả package API mà JAR công bố khi được sử dụng như một named module.
+The manifest enables multi-release mode. The `Greeter.class` class sits at the root; the module descriptor sits inside version directory 9. The descriptor specifies the API packages the JAR exposes when used as a named module.
 
-Đừng nhầm hai việc: đặt file trong `META-INF/versions/9/` chỉ tạo entry theo phiên bản; manifest `Multi-Release: true` mới bật cách diễn giải multi-release của JAR. Thiếu thuộc tính này, runtime không áp dụng cơ chế chọn entry theo phiên bản như một MR-JAR.
+Do not confuse the two things: placing a file in `META-INF/versions/9/` only creates a versioned entry; the `Multi-Release: true` manifest attribute is what turns on multi-release interpretation of the JAR. Without this attribute, the runtime does not apply versioned entry selection as an MR-JAR.
 
-## 3. Biên dịch module descriptor đúng phiên bản
+## 3. Compiling the Module Descriptor for the Right Version
 
-Ví dụ thư viện cung cấp API `Greeter`:
+Example library exposing the `Greeter` API:
 
 **`src-lib/com/example/mr/Greeter.java`**
 
@@ -64,7 +64,7 @@ public final class Greeter {
 }
 ```
 
-Module descriptor công bố package API:
+Module descriptor exporting the API package:
 
 **`module-src/module-info.java`**
 
@@ -74,7 +74,7 @@ module com.example.mr {
 }
 ```
 
-Biên dịch class thư viện và descriptor:
+Compile the library class and descriptor:
 
 ```powershell
 New-Item -ItemType Directory -Force lib-base, lib-module, build | Out-Null
@@ -82,11 +82,11 @@ javac --release 17 -d lib-base src-lib/com/example/mr/Greeter.java
 javac --release 9 -d lib-module module-src/module-info.java src-lib/com/example/mr/Greeter.java
 ```
 
-`module-info.class` được biên dịch với `--release 9` vì nó sẽ nằm trong thư mục phiên bản `9`. Lệnh biên dịch descriptor cũng nhận source của package được export để compiler kiểm tra package đó tồn tại. Class thư viện ở root được biên dịch riêng theo baseline mà dự án đang hỗ trợ.
+`module-info.class` is compiled with `--release 9` because it will reside in version directory `9`. The descriptor compilation command also receives the source of the exported package so the compiler verifies that the package exists. The library classes at the root are compiled separately according to the baseline the project supports.
 
-## 4. Tạo MR-JAR và thêm descriptor
+## 4. Creating the MR-JAR and Adding the Descriptor
 
-Tạo manifest có thuộc tính `Multi-Release: true`:
+Create a manifest with the `Multi-Release: true` attribute:
 
 **`MANIFEST.MF`**
 
@@ -96,22 +96,22 @@ Multi-Release: true
 
 ```
 
-Đóng gói class thư viện ở root rồi thêm riêng `module-info.class` vào release 9:
+Package the library class at the root and then add `module-info.class` separately under release 9:
 
 ```powershell
 jar --create --file build/mr-greeter.jar --manifest MANIFEST.MF -C lib-base .
 jar --update --file build/mr-greeter.jar --release 9 -C lib-module module-info.class
 ```
 
-Trong lệnh thứ hai, `--release 9` khiến file theo sau được đặt dưới `META-INF/versions/9/`. Chỉ thêm `module-info.class` vào vùng phiên bản này; không đưa lại toàn bộ class thư viện nếu chúng đã nằm ở root và không cần một implementation thay thế theo phiên bản.
+In the second command, `--release 9` causes the following file to be placed under `META-INF/versions/9/`. Add only `module-info.class` to this versioned area; do not re-add all the library classes if they already reside at the root and do not need a version-specific alternative implementation.
 
-Kiểm tra nội dung archive:
+Inspect the archive contents:
 
 ```powershell
 jar --list --file build/mr-greeter.jar
 ```
 
-Kết quả cần có các entry chính:
+The output should contain these key entries:
 
 ```text
 META-INF/MANIFEST.MF
@@ -119,18 +119,18 @@ com/example/mr/Greeter.class
 META-INF/versions/9/module-info.class
 ```
 
-Không nên có `module-info.class` ở root nếu mục tiêu là đặt descriptor trong vùng versioned. Module descriptor ở root và descriptor trong `META-INF/versions/9/` có ý nghĩa đóng gói khác nhau.
+Do not place `module-info.class` at the root if your goal is to put the descriptor in the versioned area. A module descriptor at the root and a descriptor in `META-INF/versions/9/` carry different packaging semantics.
 
-## 5. Kiểm tra descriptor theo release
+## 5. Inspecting the Descriptor by Release
 
-Vì JAR không có root module descriptor, hãy chỉ định release khi dùng `jar --describe-module`:
+Because the JAR has no root module descriptor, specify the release when running `jar --describe-module`:
 
 ```powershell
 jar --describe-module --file build/mr-greeter.jar --release 9
 jar --describe-module --file build/mr-greeter.jar --release 17
 ```
 
-Trên JDK 24, cả hai lệnh trong ví dụ đều nhận diện module `com.example.mr` từ entry `META-INF/versions/9/module-info.class`:
+On JDK 24, both commands in this example recognize module `com.example.mr` from the entry `META-INF/versions/9/module-info.class`:
 
 ```text
 com.example.mr
@@ -138,19 +138,19 @@ exports com.example.mr
 requires java.base mandated
 ```
 
-JDK 24 cho biết descriptor được đọc từ đường dẫn versioned trong archive. Nếu chạy `jar --describe-module --file build/mr-greeter.jar` mà không có `--release`, công cụ có thể báo `No root module descriptor, specify --release`; điều này phù hợp với cấu trúc không đặt descriptor ở root.
+JDK 24 indicates that the descriptor was read from the versioned path in the archive. If you run `jar --describe-module --file build/mr-greeter.jar` without `--release`, the tool may report `No root module descriptor, specify --release`, which matches a layout without a root descriptor.
 
-Tiếp theo, xác nhận JAR đa phiên bản nhất quán:
+Next, verify that the multi-release JAR is consistent:
 
 ```powershell
 jar --validate --file build/mr-greeter.jar
 ```
 
-`jar --validate` kiểm tra nội dung archive và tính nhất quán của API được export giữa các release khác nhau. Khi lệnh kết thúc thành công và không in lỗi, bước kiểm tra này không phát hiện vi phạm trong phạm vi nó kiểm tra.
+`jar --validate` checks the archive contents and the consistency of exported APIs across releases. When the command exits successfully without printing errors, this check found no violations within its scope.
 
-## 6. Dùng MR-JAR như một named module
+## 6. Using the MR-JAR as a Named Module
 
-Consumer khai báo dependency theo tên trong module descriptor của thư viện:
+The consumer declares its dependency by name on the library's module descriptor:
 
 **`app-src/com.example.consumer/module-info.java`**
 
@@ -174,14 +174,14 @@ public class Main {
 }
 ```
 
-Biên dịch consumer trên module path:
+Compile the consumer on the module path:
 
 ```powershell
 New-Item -ItemType Directory -Force app-out | Out-Null
 javac --release 17 --module-path build/mr-greeter.jar --module-source-path app-src -d app-out -m com.example.consumer
 ```
 
-Chạy ứng dụng:
+Run the application:
 
 ```powershell
 java --module-path "build/mr-greeter.jar;app-out" -m com.example.consumer/com.example.consumer.Main
@@ -193,38 +193,38 @@ STDOUT:
 Hello from the multi-release library
 ```
 
-Ví dụ này xác nhận JDK nhận diện descriptor versioned, consumer đọc được module `com.example.mr`, package được export và class trong JAR được nạp thành công.
+This example confirms that the JDK recognizes the versioned descriptor, the consumer reads module `com.example.mr`, the package is exported, and the class in the JAR loads successfully.
 
-## 7. Runtime chọn descriptor như thế nào?
+## 7. How Does the Runtime Select the Descriptor?
 
-JAR đa phiên bản tạo một view theo feature release của Java đang sử dụng. Entry versioned có phiên bản phù hợp được ưu tiên so với entry root. Trong ví dụ chỉ có descriptor tại release 9, vì vậy khi kiểm tra view release 9 hoặc 17 trên JDK 24, descriptor được chọn vẫn là `META-INF/versions/9/module-info.class`.
+A multi-release JAR creates a view corresponding to the Java feature release in use. A matching versioned entry takes precedence over a root entry. In this example, a descriptor exists only at release 9, so when inspecting the release 9 or 17 view on JDK 24, the selected descriptor remains `META-INF/versions/9/module-info.class`.
 
-Module descriptor quyết định metadata JPMS của mô-đun trong view được chọn: tên module, dependency, package export/open và service use/provision. Các class và resource versioned khác vẫn được chọn theo cùng cơ chế MR-JAR. Descriptor không tự tạo class implementation; nó chỉ mô tả ranh giới và quan hệ mô-đun.
+The module descriptor determines the JPMS metadata of the module in the selected view: module name, dependencies, exported/opened packages, and service use/provision. Other versioned classes and resources are still selected via the same MR-JAR mechanism. The descriptor does not create class implementations; it only describes module boundaries and relationships.
 
-Khi ứng dụng chạy trên module path, JDK dùng descriptor phù hợp để resolve module graph và kiểm soát khả năng đọc/truy cập package. Khi JAR được đặt trên classpath, ứng dụng chạy trong unnamed module; descriptor không làm cho ứng dụng classpath trở thành named module.
+When the application runs on the module path, the JDK uses the matching descriptor to resolve the module graph and enforce package readability/accessibility. When the JAR is placed on the classpath, the application runs in the unnamed module; the descriptor does not turn a classpath application into a named module.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Consumer báo `module not found` | JAR không nằm trên module path, tên trong `requires` sai hoặc descriptor không được nhận diện. | Kiểm tra manifest, đường dẫn versioned và `jar --describe-module --release 9`. |
-| `jar --describe-module` yêu cầu chỉ định release | JAR không có descriptor ở root, descriptor chỉ nằm trong thư mục versioned. | Dùng `--release 9` hoặc release mục tiêu cần kiểm tra. |
-| JAR bị coi như automatic module | `Multi-Release: true` thiếu/sai trong main attributes hoặc descriptor versioned không đúng vị trí. | Kiểm tra manifest và xác nhận entry `META-INF/versions/9/module-info.class`. |
-| `package ... is not visible` | Descriptor không export package mà consumer cần. | Bổ sung `exports` có chủ đích vào module descriptor và build lại. |
-| `jar --validate` báo API không nhất quán | Các release cung cấp API được export khác nhau theo cách công cụ xác định là không nhất quán. | Kiểm tra class versioned, package export và descriptor; duy trì hợp đồng API tương thích. |
-| Descriptor không compile | Package export không có trong source/module compilation hoặc descriptor được biên dịch sai release. | Biên dịch `module-info.java` cùng source của package và dùng `--release` khớp version directory. |
+| Consumer reports `module not found` | JAR is not on the module path, the name in `requires` is wrong, or the descriptor is not recognized. | Check the manifest, versioned path, and `jar --describe-module --release 9`. |
+| `jar --describe-module` asks to specify a release | JAR has no root descriptor; the descriptor resides only in a versioned directory. | Pass `--release 9` or the target release to inspect. |
+| JAR is treated as an automatic module | `Multi-Release: true` is missing/wrong in main attributes or the versioned descriptor is in the wrong location. | Check the manifest and confirm the `META-INF/versions/9/module-info.class` entry. |
+| `package ... is not visible` | The descriptor does not export the package needed by the consumer. | Intentionally add `exports` to the module descriptor and rebuild. |
+| `jar --validate` reports inconsistent API | Releases expose different exported APIs in a way the tool flags as inconsistent. | Check versioned classes, package exports, and descriptors; maintain a compatible API contract. |
+| Descriptor fails to compile | Exported package is missing from source/module compilation or the descriptor was compiled for the wrong release. | Compile `module-info.java` together with the package sources and use `--release` matching the version directory. |
 
-Không xử lý lỗi bằng cách thêm mọi package vào `exports`. Chỉ công bố package thuộc API được hỗ trợ và kiểm tra descriptor sau khi đóng gói.
+Do not fix errors by adding every package to `exports`. Expose only packages belonging to the supported API and inspect the descriptor after packaging.
 
-## 9. Checklist phát hành
+## 9. Release Checklist
 
-1. Đặt `Multi-Release: true` trong main attributes của manifest.
-2. Đặt descriptor tại `META-INF/versions/9/module-info.class` và biên dịch nó với `javac --release 9`.
-3. Giữ class/resource ở root hoặc versioned directory theo baseline và yêu cầu thực tế của thư viện.
-4. Dùng `jar --list` xác nhận đường dẫn descriptor; bảo đảm không vô tình thêm descriptor ở root.
-5. Dùng `jar --describe-module --release 9` và release mục tiêu để xác nhận tên module, exports và requires.
-6. Chạy `jar --validate` để kiểm tra tính nhất quán của API được export.
-7. Biên dịch một named consumer với `--module-path` và chạy bằng module path chứa MR-JAR.
-8. Kiểm tra manifest và module descriptor của chính artifact cuối cùng trong pipeline phát hành.
+1. Place `Multi-Release: true` in the main attributes of the manifest.
+2. Place the descriptor at `META-INF/versions/9/module-info.class` and compile it with `javac --release 9`.
+3. Keep classes and resources at the root or versioned directories according to the library's baseline and actual requirements.
+4. Use `jar --list` to verify the descriptor path; ensure no descriptor was accidentally added at the root.
+5. Use `jar --describe-module --release 9` and target releases to confirm the module name, `exports`, and `requires`.
+6. Run `jar --validate` to verify consistency of exported APIs.
+7. Compile a named consumer with `--module-path` and run via the module path containing the MR-JAR.
+8. Inspect the manifest and module descriptor of the final artifact itself in the release pipeline.
 
-Đặt module descriptor trong `META-INF/versions/9/` cho phép MR-JAR công bố ranh giới JPMS mà vẫn giữ descriptor như một entry theo phiên bản. Manifest `Multi-Release: true`, descriptor được biên dịch đúng release và kiểm tra bằng `jar --describe-module`/`jar --validate` là các điều kiện cần xác nhận trước khi dùng JAR như một named module.
+Placing the module descriptor in `META-INF/versions/9/` allows an MR-JAR to declare JPMS boundaries while keeping the descriptor as a versioned entry. The `Multi-Release: true` manifest attribute, compiling the descriptor for the proper release, and checking with `jar --describe-module` and `jar --validate` are essential conditions to verify before using the JAR as a named module.

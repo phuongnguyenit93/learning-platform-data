@@ -1,35 +1,35 @@
-# MemorySegment: vùng nhớ trên heap, ngoài heap, kích thước và địa chỉ
+# MemorySegment: On-Heap and Off-Heap Memory, Size, and Address
 
-**MemorySegment** là API trung tâm của Foreign Function & Memory (FFM) API, được hoàn thiện trong Java 22 qua JEP 454. API này vẫn được dùng trong các JDK hiện đại, bao gồm JDK 27. Bài viết sử dụng API final trong package **java.lang.foreign**, không dùng các phiên bản incubator cũ.
+**MemorySegment** is the central API of the Foreign Function & Memory (FFM) API, finalized in Java 22 through JEP 454. This API continues to be used in modern JDKs, including JDK 27. This article uses the final API in package **java.lang.foreign**, not the older incubator versions.
 
-Một **MemorySegment** mô tả một vùng nhớ liên tục và cung cấp cách đọc, ghi vùng nhớ đó. Segment không nhất thiết tự cấp phát bộ nhớ: nó có thể là một góc nhìn trên mảng Java có sẵn, một vùng nhớ native do Arena cấp phát, hoặc vùng nhớ ánh xạ từ file. Mọi segment đều có kích thước, địa chỉ, phạm vi truy cập và vòng đời xác định.
+A **MemorySegment** describes a contiguous region of memory and provides ways to read from and write to that memory. A segment does not necessarily allocate memory itself: it can be a view over an existing Java array, a native memory region allocated by an Arena, or memory mapped from a file. Every segment has a defined size, address, access scope, and lifetime.
 
-## 1. Hai loại vùng nhớ: heap và native
+## 1. Two Types of Memory: Heap and Native
 
-FFM API phân biệt hai loại segment chính:
+The FFM API distinguishes two main kinds of segments:
 
-- **Heap segment (on-heap):** vùng nhớ nằm trong Java heap và được một đối tượng Java, thường là mảng primitive, backing.
-- **Native segment (off-heap):** vùng nhớ nằm ngoài Java heap. Segment thường được tạo bởi Arena hoặc đại diện cho vùng nhớ ánh xạ từ file.
+- **Heap segment (on-heap):** a memory region located inside the Java heap and backed by a Java object, typically a primitive array.
+- **Native segment (off-heap):** a memory region located outside the Java heap. Such a segment is usually created by an Arena or represents memory mapped from a file.
 
-Cả hai loại đều dùng chung các thao tác như **get**, **set**, **getAtIndex**, **setAtIndex** và **asSlice**. Nhờ vậy, mã xử lý dữ liệu không phải thay đổi hoàn toàn chỉ vì dữ liệu chuyển từ heap sang native memory.
+Both types share common operations such as **get**, **set**, **getAtIndex**, **setAtIndex**, and **asSlice**. Because of this, data-processing code does not have to change completely just because data moves from the heap to native memory.
 
-| Đặc điểm | Heap segment | Native segment |
+| Characteristic | Heap segment | Native segment |
 |---|---|---|
-| Vị trí vùng nhớ | Bên trong Java heap | Ngoài Java heap |
-| Cách tạo thường gặp | **MemorySegment.ofArray(array)** | **arena.allocate(byteSize, byteAlignment)** |
-| Vùng nhớ backing | Mảng Java hiện có; không sao chép mảng khi tạo segment | Vùng nhớ native do Arena cấp phát, hoặc vùng nhớ ánh xạ từ file |
-| Quản lý bộ nhớ | Garbage Collector quản lý đối tượng backing; segment giữ đối tượng đó còn reachable | Arena quản lý vòng đời vùng nhớ native |
-| Địa chỉ | Địa chỉ logic/offset trong vùng backing, không phải con trỏ vật lý | Địa chỉ native của vùng nhớ |
-| Truy cập đa luồng | Có thể truy cập từ mọi thread | Phụ thuộc loại Arena, ví dụ confined hoặc shared |
-| Khi hết vòng đời | Mảng được thu hồi khi không còn reachable | Vùng nhớ được giải phóng khi Arena tương ứng đóng hoặc theo cơ chế Arena được chọn |
+| Memory location | Inside the Java heap | Outside the Java heap |
+| Common creation method | **MemorySegment.ofArray(array)** | **arena.allocate(byteSize, byteAlignment)** |
+| Backing memory | Existing Java array; does not copy the array when creating the segment | Native memory allocated by an Arena, or memory mapped from a file |
+| Memory management | The Garbage Collector manages the backing object; the segment keeps that object reachable | The Arena manages the lifetime of the native memory |
+| Address | Logical address/offset within the backing region, not a physical pointer | Native address of the memory region |
+| Multi-threaded access | Can be accessed from any thread | Depends on the Arena type, such as confined or shared |
+| End of lifetime | The array is reclaimed when no longer reachable | Memory is released when the corresponding Arena closes or according to the chosen Arena mechanism |
 
-Một heap segment không phải bản sao của mảng. Nếu ghi dữ liệu qua segment thì mảng backing cũng thay đổi; nếu ghi trực tiếp vào mảng thì đọc qua segment sẽ thấy giá trị mới.
+A heap segment is not a copy of the array. Writing data through the segment also modifies the backing array; writing directly to the array makes the new value visible when reading through the segment.
 
-Một native segment không nằm trong Java heap nên không được thu hồi theo cách thông thường của đối tượng Java. Cần xác định rõ khi nào vùng nhớ được giải phóng và bảo đảm không truy cập segment sau thời điểm đó.
+A native segment does not reside in the Java heap, so it is not reclaimed in the usual way of Java objects. You must clearly determine when the memory is released and ensure the segment is not accessed after that point.
 
-## 2. Tạo heap segment từ mảng Java
+## 2. Creating a Heap Segment from a Java Array
 
-Dùng các factory method **MemorySegment.ofArray(...)** để tạo segment từ mảng primitive. Ví dụ sau tạo segment trên một mảng int:
+Use the **MemorySegment.ofArray(...)** factory methods to create a segment from a primitive array. The following example creates a segment over an `int` array:
 
 ~~~java
 import java.lang.foreign.MemorySegment;
@@ -56,23 +56,23 @@ class HeapSegmentExample {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **MemorySegment.ofArray(values)** tạo một heap segment backing bởi chính mảng **values**; không tạo một bản sao dữ liệu.
-2. Mảng có bốn phần tử int, mỗi phần tử chiếm bốn byte, nên **byteSize()** trả về 16.
-3. **isNative()** trả về false vì segment nằm trên heap.
-4. **getAtIndex(ValueLayout.JAVA_INT, 2)** đọc phần tử int ở chỉ số logic 2.
-5. **setAtIndex(...)** ghi trực tiếp vào vùng nhớ backing, vì vậy **values[1]** nhận giá trị 99.
+1. **MemorySegment.ofArray(values)** creates a heap segment backed by the **values** array itself; it does not create a data copy.
+2. The array has four `int` elements, each occupying four bytes, so **byteSize()** returns 16.
+3. **isNative()** returns `false` because the segment resides on the heap.
+4. **getAtIndex(ValueLayout.JAVA_INT, 2)** reads the `int` element at logical index 2.
+5. **setAtIndex(...)** writes directly into the backing memory, so **values[1]** receives the value 99.
 
-Heap segment giữ mảng backing reachable trong thời gian segment còn được sử dụng. Mảng vẫn do Garbage Collector quản lý; không cần gọi hàm giải phóng thủ công.
+The heap segment keeps the backing array reachable for as long as the segment is in use. The array remains managed by the Garbage Collector; there is no need to call a manual free function.
 
-Các factory method có thể nhận những mảng primitive khác như **byte[]**, **short[]**, **char[]**, **long[]**, **float[]** và **double[]**. Kích thước segment được tính theo số byte của mảng backing. API không có overload **MemorySegment.ofArray(boolean[])**; nếu cần biểu diễn dãy boolean trong segment, hãy chọn một cách mã hóa byte rõ ràng hoặc dùng native segment với **ValueLayout.JAVA_BOOLEAN**.
+The factory methods can accept other primitive arrays such as **byte[]**, **short[]**, **char[]**, **long[]**, **float[]**, and **double[]**. The segment size is calculated from the byte size of the backing array. The API does not have a **MemorySegment.ofArray(boolean[])** overload; if you need to represent a sequence of booleans in a segment, choose an explicit byte encoding or use a native segment with **ValueLayout.JAVA_BOOLEAN**.
 
-## 3. Tạo native segment bằng Arena
+## 3. Creating a Native Segment with Arena
 
-Dùng **Arena** để cấp phát vùng nhớ ngoài heap. Arena vừa cấp phát bộ nhớ, vừa xác định vòng đời và quy tắc truy cập thread của các segment được tạo từ nó.
+Use **Arena** to allocate memory outside the heap. An Arena both allocates memory and defines the lifetime and thread-access rules for the segments created from it.
 
-Ví dụ sau cấp phát 32 byte, căn chỉnh theo biên 8 byte và lưu một giá trị long:
+The following example allocates 32 bytes, aligned on an 8-byte boundary, and stores a `long` value:
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -95,44 +95,44 @@ class NativeSegmentExample {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **Arena.ofConfined()** tạo Arena chỉ cho phép thread sở hữu nó truy cập các segment đã cấp phát.
-- **allocate(32, Long.BYTES)** cấp phát vùng nhớ native có kích thước 32 byte và alignment 8 byte.
-- **isNative()** xác nhận đây là native segment.
-- **address()** trả về địa chỉ bắt đầu của vùng nhớ native.
-- Khi thoát khỏi khối **try**, Arena tự đóng và vùng nhớ native được giải phóng.
+- **Arena.ofConfined()** creates an Arena that only allows the thread owning it to access the allocated segments.
+- **allocate(32, Long.BYTES)** allocates a native memory region of size 32 bytes and alignment 8 bytes.
+- **isNative()** confirms that this is a native segment.
+- **address()** returns the starting address of the native memory region.
+- Upon exiting the **try** block, the Arena closes automatically and the native memory is released.
 
-Tham số **byteAlignment** được tính bằng byte và phải là số dương dạng lũy thừa của hai. Chọn alignment phù hợp với kiểu dữ liệu hoặc cấu trúc native sẽ truy cập. Ví dụ, vùng nhớ chứa các giá trị long thường cần alignment 8 byte.
+The **byteAlignment** parameter is specified in bytes and must be a positive power of two. Choose an alignment suitable for the data type or native structure to be accessed. For example, memory holding `long` values typically requires 8-byte alignment.
 
-### Chọn Arena theo vòng đời và thread
+### Choosing an Arena by Lifetime and Threading
 
-| Loại Arena | Thread có thể truy cập | Cách kết thúc vòng đời | Trường hợp sử dụng |
+| Arena type | Threads that can access | How lifetime ends | Use case |
 |---|---|---|---|
-| **ofConfined()** | Chỉ thread tạo Arena | Gọi close; thường dùng try-with-resources | Công việc native memory trong một thread, cần giải phóng xác định |
-| **ofShared()** | Nhiều thread | Gọi close khi mọi thao tác đã kết thúc | Khi nhiều thread cần cùng truy cập segment |
-| **ofAuto()** | Nhiều thread | Garbage Collector quản lý; thời điểm giải phóng không xác định | Khi cần vòng đời tự động và chấp nhận không giải phóng đúng một thời điểm cụ thể |
-| **global()** | Nhiều thread | Không thể đóng; vùng nhớ không được giải phóng | Vùng nhớ cần tồn tại suốt vòng đời JVM, dùng có chủ đích |
+| **ofConfined()** | Only the thread that created the Arena | Calling close; usually via try-with-resources | Native memory work on a single thread needing deterministic release |
+| **ofShared()** | Multiple threads | Calling close after all operations have finished | When multiple threads need to access the segment together |
+| **ofAuto()** | Multiple threads | Managed by Garbage Collector; release time is non-deterministic | When automatic lifetime is needed and releasing at an exact moment is not required |
+| **global()** | Multiple threads | Cannot be closed; memory is never released | Memory that must persist for the entire JVM lifetime, used intentionally |
 
-Với cấp phát cục bộ, ưu tiên **Arena.ofConfined()** và try-with-resources để vòng đời native memory rõ ràng. Dùng **ofShared()** khi cần chia sẻ segment giữa nhiều thread; việc cùng truy cập được không tự động bảo đảm dữ liệu không có race condition.
+For local allocations, prefer **Arena.ofConfined()** with try-with-resources so that the native memory lifetime is clear. Use **ofShared()** when a segment must be shared among multiple threads; being concurrently accessible does not automatically guarantee the data is free from race conditions.
 
-Không nên dùng **Arena.global()** cho cấp phát tạm thời vì vùng nhớ được cấp phát từ Arena này không được giải phóng trong vòng đời JVM. **Arena.ofAuto()** cũng không thay thế việc quản lý vòng đời xác định khi ứng dụng cần thu hồi native memory ngay sau một công việc.
+Do not use **Arena.global()** for temporary allocations because memory allocated from this Arena is never freed during the JVM lifetime. **Arena.ofAuto()** also does not replace deterministic lifetime management when an application needs to reclaim native memory immediately after a task.
 
-## 4. Kích thước vùng nhớ với byteSize()
+## 4. Memory Size with byteSize()
 
-Mọi MemorySegment đều cung cấp phương thức **byteSize()**, trả về kích thước vùng nhớ theo byte dưới kiểu **long**. Đơn vị là byte, không phải số phần tử, số ký tự hay số giá trị Java.
+Every MemorySegment provides the **byteSize()** method, which returns the size of the memory region in bytes as a **long**. The unit is bytes, not the number of elements, characters, or Java values.
 
-Một số kích thước cơ bản:
+Some basic sizes:
 
-| Kiểu dữ liệu | Kích thước thông thường | Ví dụ với mảng có 4 phần tử |
+| Data type | Typical size | Example with a 4-element array |
 |---|---:|---:|
-| byte | 1 byte | 4 byte |
-| boolean | 1 byte trong ValueLayout | 4 byte nếu lưu 4 giá trị boolean trong segment |
-| short, char | 2 byte | 8 byte |
-| int, float | 4 byte | 16 byte |
-| long, double | 8 byte | 32 byte |
+| byte | 1 byte | 4 bytes |
+| boolean | 1 byte in ValueLayout | 4 bytes if storing 4 boolean values in a segment |
+| short, char | 2 bytes | 8 bytes |
+| int, float | 4 bytes | 16 bytes |
+| long, double | 8 bytes | 32 bytes |
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] numbers = {1, 2, 3, 4};
@@ -145,13 +145,13 @@ System.out.println(sizeInBytes);             // 16
 System.out.println(sizeInBytes == expectedSize); // true
 ~~~
 
-Ép **numbers.length** sang **long** trước phép nhân giúp biểu thức tính kích thước được thực hiện theo kiểu long. Bản thân **byteSize()** cũng trả về long để mô tả các vùng nhớ có kích thước lớn hơn giới hạn của chỉ số mảng Java.
+Casting **numbers.length** to **long** before multiplying ensures the size calculation expression is evaluated in `long` arithmetic. **byteSize()** itself also returns `long` to represent memory regions larger than Java array index limits.
 
-### Offset và chỉ số phần tử
+### Byte Offset and Element Index
 
-Các thao tác **get(layout, offset)** và **set(layout, offset, value)** nhận offset tính bằng byte, tương đối với địa chỉ bắt đầu của segment.
+The **get(layout, offset)** and **set(layout, offset, value)** operations take an offset in bytes, relative to the start address of the segment.
 
-Ví dụ với một segment chứa các giá trị int:
+Example with a segment containing `int` values:
 
 ~~~java
 int[] values = {10, 20, 30, 40};
@@ -160,36 +160,36 @@ MemorySegment segment = MemorySegment.ofArray(values);
 int second = segment.get(ValueLayout.JAVA_INT, Integer.BYTES);
 ~~~
 
-Offset 4 trỏ đến byte bắt đầu của phần tử int thứ hai vì mỗi int chiếm 4 byte.
+Offset 4 points to the starting byte of the second `int` element because each `int` occupies 4 bytes.
 
-Nếu muốn làm việc theo chỉ số phần tử, dùng **getAtIndex(layout, index)** hoặc **setAtIndex(layout, index, value)**:
+If you want to work by element index, use **getAtIndex(layout, index)** or **setAtIndex(layout, index, value)**:
 
 ~~~java
 int second = segment.getAtIndex(ValueLayout.JAVA_INT, 1);
 segment.setAtIndex(ValueLayout.JAVA_INT, 1, 200);
 ~~~
 
-Với kiểu dữ liệu có kích thước cố định, công thức quy đổi là:
+For fixed-size data types, the conversion formula is:
 
 \[
 \text{byteOffset} = \text{index} \times \text{layout.byteSize()}
 \]
 
-Các access operation vẫn kiểm tra biên segment và alignment của layout. Không nên tự tính offset bằng số phần tử nếu chưa xác định kích thước và alignment của layout.
+Access operations still check segment bounds and layout alignment. Do not calculate offsets by element count yourself without knowing the layout's size and alignment.
 
-## 5. Địa chỉ vùng nhớ với address()
+## 5. Memory Address with address()
 
-Phương thức **address()** trả về địa chỉ segment dưới kiểu **long**. Ý nghĩa của giá trị này phụ thuộc vào loại segment:
+The **address()** method returns the segment address as a **long**. The meaning of this value depends on the segment type:
 
-| Loại segment | Ý nghĩa của address() |
+| Segment type | Meaning of address() |
 |---|---|
-| Heap segment | Offset logic trong vùng backing của segment; không phải địa chỉ vật lý mà native code có thể dereference |
-| Native segment | Địa chỉ bắt đầu của vùng nhớ native |
-| Slice | Địa chỉ của segment cha cộng với offset bắt đầu slice |
+| Heap segment | Logical offset within the segment's backing region; not a physical address that native code can dereference |
+| Native segment | Starting address of the native memory region |
+| Slice | Address of the parent segment plus the slice's starting offset |
 
-Đối với segment gốc tạo từ **MemorySegment.ofArray(...)**, địa chỉ được đặt bằng 0. Nếu tạo slice từ offset 8 byte, địa chỉ logic của slice sẽ là địa chỉ segment gốc cộng 8.
+For a root segment created from **MemorySegment.ofArray(...)**, the address is set to 0. If you create a slice starting at an 8-byte offset, the slice's logical address will be the root segment's address plus 8.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] values = {10, 20, 30, 40};
@@ -205,30 +205,30 @@ System.out.println(lastTwo.address());   // 8
 System.out.println(lastTwo.byteSize());  // 8
 ~~~
 
-Địa chỉ 8 trong ví dụ là offset logic tính bằng byte trong vùng backing của mảng. Nó **không phải** con trỏ vật lý đến phần tử thứ ba. JVM có thể di chuyển đối tượng heap khi Garbage Collector hoạt động; MemorySegment trừu tượng hóa việc di chuyển đó để mã Java vẫn truy cập đúng vùng nhớ.
+The address `8` in the example is a logical offset in bytes within the array's backing region. It is **not** a physical pointer to the third element. The JVM may relocate heap objects when the Garbage Collector runs; MemorySegment abstracts away that relocation so Java code continues accessing the right memory.
 
-Với native segment, **address()** là địa chỉ native thực tế. Tuy nhiên, địa chỉ chỉ có ý nghĩa trong thời gian vùng nhớ còn hợp lệ. Nếu Arena đã đóng, địa chỉ cũ không thể được dùng để truy cập vùng nhớ đã giải phóng.
+For a native segment, **address()** is the actual native address. However, the address is meaningful only while the memory remains valid. Once the Arena has closed, the old address cannot be used to access the released memory.
 
-Trước khi diễn giải địa chỉ như một native pointer, có thể kiểm tra **isNative()**. Không lưu địa chỉ native rồi sử dụng sau khi Arena kết thúc; hãy giữ segment và Arena còn sống trong toàn bộ thời gian thao tác native.
+Before interpreting an address as a native pointer, you can check **isNative()**. Do not store a native address and use it after the Arena ends; keep the segment and Arena alive throughout the entire duration of native operations.
 
-### Không nhầm ofAddress() với cấp phát bộ nhớ
+### Do Not Confuse ofAddress() with Memory Allocation
 
-**MemorySegment.ofAddress(long)** tạo một native segment có kích thước bằng 0 để biểu diễn một địa chỉ đã có. Phương thức này không cấp phát vùng nhớ, không xác định kích thước vùng được trỏ tới và không chứng minh con trỏ còn hợp lệ.
+**MemorySegment.ofAddress(long)** creates a native segment of size 0 to represent an existing address. This method does not allocate memory, does not determine the size of the pointed-to region, and does not prove that the pointer is still valid.
 
-Một segment có kích thước 0 không cho phép đọc hoặc ghi dữ liệu. Muốn dereference một địa chỉ native cần có thông tin kích thước, alignment và vòng đời đáng tin cậy. Những thao tác gán lại bounds cho địa chỉ native là restricted methods và có thể gây crash JVM hoặc hỏng bộ nhớ nếu dùng sai. Người mới học nên dùng segment được Arena cấp phát thay vì tự dựng segment từ một con trỏ không rõ nguồn gốc.
+A segment of size 0 does not allow reading or writing data. To dereference a native address, you need reliable information about size, alignment, and lifetime. Operations that rebind bounds to a native address are restricted methods and can crash the JVM or corrupt memory if misused. Beginners should use segments allocated by an Arena rather than constructing segments from pointers of unknown origin.
 
-## 6. Chia vùng nhớ bằng asSlice()
+## 6. Splitting Memory with asSlice()
 
-**asSlice(offset, size)** tạo một segment mới đại diện cho một phần của segment ban đầu:
+**asSlice(offset, size)** creates a new segment representing a portion of the original segment:
 
-- **offset** là vị trí bắt đầu tính bằng byte.
-- **size** là kích thước slice tính bằng byte.
-- Slice dùng chung vùng nhớ backing với segment gốc, không sao chép dữ liệu.
-- Địa chỉ slice bằng địa chỉ segment gốc cộng offset.
-- Slice có giới hạn không gian riêng và kế thừa scope của segment gốc.
-- Overload **asSlice(offset, size)** mặc định đặt alignment của slice là 1 byte; khi cần đọc/ghi kiểu có alignment lớn hơn, chọn overload có alignment hoặc overload nhận **MemoryLayout**.
+- **offset** is the starting position in bytes.
+- **size** is the slice size in bytes.
+- A slice shares the backing memory with the original segment without copying data.
+- The slice's address equals the original segment's address plus the offset.
+- A slice has its own spatial bounds and inherits the scope of the original segment.
+- The **asSlice(offset, size)** overload defaults the slice's alignment to 1 byte; when reading or writing types with larger alignment requirements, choose an overload with alignment or an overload accepting a **MemoryLayout**.
 
-Ví dụ chia một vùng nhớ native thành phần header và payload:
+Example splitting a native memory region into header and payload parts:
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -254,99 +254,98 @@ class SliceExample {
 }
 ~~~
 
-Hai slice không tạo hai vùng nhớ độc lập. Ghi qua slice sẽ thay đổi chính vùng nhớ tương ứng trong segment gốc.
+The two slices do not create two independent memory regions. Writing through a slice modifies the corresponding memory inside the original segment.
 
-Nếu **offset** hoặc **size** làm slice vượt ra ngoài phạm vi segment gốc, thao tác tạo slice ném **IndexOutOfBoundsException**. Nếu Arena của segment gốc bị đóng, các slice được tạo từ nó cũng không còn truy cập được.
+If **offset** or **size** causes the slice to exceed the bounds of the original segment, creating the slice throws **IndexOutOfBoundsException**. If the original segment's Arena is closed, slices created from it also become inaccessible.
 
-Slice rất hữu ích để chia một buffer thành header, metadata và payload; giới hạn mỗi thành phần trong đúng vùng byte mà nó được phép sử dụng.
+Slices are very useful for dividing a buffer into header, metadata, and payload; they restrict each component to the exact byte range it is allowed to use.
 
-## 7. Alignment và ValueLayout
+## 7. Alignment and ValueLayout
 
-Kích thước không phải yếu tố duy nhất quyết định một thao tác đọc/ghi có hợp lệ hay không. Mỗi **ValueLayout** còn mô tả:
+Size is not the only factor determining whether a read/write operation is valid. Each **ValueLayout** also describes:
 
-- Kiểu Java dùng để đọc hoặc ghi.
-- Kích thước giá trị theo byte.
-- Byte order, ví dụ native order hoặc big-endian.
-- Alignment yêu cầu của địa chỉ truy cập.
+- The Java type used to read or write.
+- The value size in bytes.
+- The byte order, such as native order or big-endian.
+- The alignment required for the access address.
 
-Ví dụ, **ValueLayout.JAVA_INT** có kích thước 4 byte và alignment 4 byte. Khi đọc int từ native segment, offset cần phù hợp với alignment đó.
+For example, **ValueLayout.JAVA_INT** has a size of 4 bytes and an alignment of 4 bytes. When reading an `int` from a native segment, the offset needs to satisfy that alignment.
 
-Một điểm dễ nhầm là heap segment được tạo từ **byte[]** có maximum alignment bằng 1 byte. Vì vậy, truy cập bằng layout yêu cầu alignment 4 byte như **ValueLayout.JAVA_INT** sẽ không hợp lệ, dù segment có đủ số byte. Nếu dữ liệu thực sự là mảng int, hãy tạo segment từ **int[]**. Nếu đang giải mã một định dạng byte có trường int không căn chỉnh, có thể dùng **ValueLayout.JAVA_INT_UNALIGNED** khi định dạng dữ liệu cho phép:
+A common point of confusion is that a heap segment created from **byte[]** has a maximum alignment of 1 byte. Therefore, accessing it with a layout requiring 4-byte alignment such as **ValueLayout.JAVA_INT** is invalid, even if the segment has enough bytes. If the data is actually an `int` array, create the segment from **int[]**. If decoding a byte format containing unaligned `int` fields, you can use **ValueLayout.JAVA_INT_UNALIGNED** when the data format permits it:
 
 ~~~java
 byte[] raw = new byte[8];
 MemorySegment bytes = MemorySegment.ofArray(raw);
 
-// Dùng layout unaligned vì vùng backing là byte[].
+// Use an unaligned layout because the backing memory is byte[].
 bytes.set(ValueLayout.JAVA_INT_UNALIGNED, 0, 12345);
 
 int value = bytes.get(ValueLayout.JAVA_INT_UNALIGNED, 0);
 System.out.println(value); // 12345
 ~~~
 
-Dùng layout unaligned có chủ đích cho dữ liệu byte được đóng gói. Với dữ liệu native, nên thiết kế alignment phù hợp ngay khi cấp phát để các access operation tương thích với layout và phần cứng.
+Use unaligned layouts intentionally for packed byte data. For native data, design appropriate alignment right at allocation time so access operations are compatible with both the layout and the hardware.
 
-## 8. Spatial bounds, temporal bounds và thread access
+## 8. Spatial Bounds, Temporal Bounds, and Thread Access
 
-MemorySegment kết hợp ba nhóm kiểm tra giúp hạn chế lỗi truy cập bộ nhớ:
+MemorySegment combines three groups of checks that help prevent memory access errors:
 
-| Kiểm tra | Ý nghĩa | Lỗi thường gặp |
+| Check | Meaning | Common mistake |
 |---|---|---|
-| Spatial bounds | Đảm bảo thao tác nằm trong vùng segment được cấp quyền | Đọc/ghi vượt byteSize hoặc vượt slice |
-| Temporal bounds | Đảm bảo vùng nhớ backing vẫn còn tồn tại | Dùng native segment sau khi Arena đã đóng |
-| Thread confinement | Đảm bảo thread hiện tại được phép truy cập segment | Dùng segment của confined Arena từ thread khác |
+| Spatial bounds | Ensures the operation stays within the granted segment range | Reading/writing beyond byteSize or past a slice |
+| Temporal bounds | Ensures the backing memory still exists | Using a native segment after the Arena has closed |
+| Thread confinement | Ensures the current thread is allowed to access the segment | Using a confined Arena's segment from another thread |
 
-Các kiểm tra này không làm cho mọi thao tác native trở nên an toàn tuyệt đối. Khi gọi hàm native, cần bảo đảm thư viện native tuân thủ kích thước, kiểu dữ liệu, alignment và quy tắc vòng đời đã thống nhất với Java.
+These checks do not make all native operations completely safe. When calling a native function, ensure the native library adheres to the size, data type, alignment, and lifetime rules agreed upon with Java.
 
-Đặc biệt, không trả một native segment ra ngoài phạm vi Arena rồi đóng Arena ngay lập tức. Nếu một API cần giữ vùng nhớ để sử dụng bất đồng bộ, vòng đời Arena phải bao trùm toàn bộ thời gian sử dụng đó. Khi cần truy cập từ nhiều thread, cân nhắc **Arena.ofShared()** và đồng bộ hóa dữ liệu ở cấp ứng dụng.
+In particular, do not return a native segment outside an Arena's scope and immediately close the Arena. If an API needs to retain memory for asynchronous use, the Arena's lifetime must encompass that entire usage duration. When multi-thread access is needed, consider **Arena.ofShared()** along with application-level data synchronization.
 
-## 9. Những lỗi thường gặp khi làm việc với MemorySegment
+## 9. Common Mistakes When Working with MemorySegment
 
-| Cách hiểu hoặc cách làm sai | Cách xử lý đúng |
+| Misconception or mistake | Correct handling |
 |---|---|
-| Xem **byteSize()** là số phần tử | Đây là tổng kích thước theo byte; dùng layout để quy đổi sang chỉ số phần tử. |
-| Coi **address()** của heap segment là con trỏ native | Heap address chỉ là offset logic; chỉ native segment mới có địa chỉ vùng nhớ native. |
-| Nghĩ **ofArray(...)** tạo bản sao mảng | Segment dùng chung vùng nhớ với mảng backing. |
-| Nghĩ **asSlice(...)** cấp phát hoặc sao chép vùng nhớ mới | Slice là view zero-copy, dùng chung backing và kế thừa scope. |
-| Truy cập native segment sau khi đóng Arena | Chỉ truy cập khi scope còn sống; giữ Arena tồn tại trong toàn bộ thời gian sử dụng. |
-| Dùng **JAVA_INT** trên segment từ **byte[]** mà bỏ qua alignment | Chọn mảng backing phù hợp hoặc layout unaligned khi định dạng dữ liệu yêu cầu. |
-| Gọi **ofAddress(...)** rồi giả định có thể đọc dữ liệu | Segment được tạo có kích thước 0; phương thức không cấp phát hoặc tự xác định bounds. |
-| Cho rằng off-heap luôn nhanh hơn heap | Đo hiệu năng theo workload thực tế; native memory có chi phí cấp phát, sao chép, quản lý vòng đời và tương tác native. |
+| Treating **byteSize()** as the number of elements | It is the total size in bytes; use a layout to convert to element indices. |
+| Treating **address()** of a heap segment as a native pointer | A heap address is only a logical offset; only native segments have native memory addresses. |
+| Thinking **ofArray(...)** creates a copy of the array | The segment shares memory with the backing array. |
+| Thinking **asSlice(...)** allocates or copies new memory | A slice is a zero-copy view that shares backing memory and inherits scope. |
+| Accessing a native segment after closing the Arena | Access only while the scope is alive; keep the Arena alive for the entire usage duration. |
+| Using **JAVA_INT** on a segment from **byte[]** while ignoring alignment | Choose an appropriate backing array or an unaligned layout when the data format requires it. |
+| Calling **ofAddress(...)** and assuming data can be read | The created segment has size 0; the method neither allocates nor determines bounds on its own. |
+| Assuming off-heap is always faster than heap | Measure performance on real workloads; native memory carries allocation, copying, lifetime management, and native interaction overhead. |
 
-## 10. API hiện hành và ví dụ FFM cũ
+## 10. Current API vs. Legacy FFM Examples
 
-FFM API được hoàn thiện trong Java 22. Khi học hoặc nâng cấp ứng dụng, hãy dùng các thành phần hiện hành:
+The FFM API was finalized in Java 22. When learning or upgrading applications, use the current components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **MemorySegment** | Mô tả vùng nhớ, kích thước, địa chỉ và phạm vi truy cập |
-| **Arena** | Cấp phát và quản lý vòng đời native memory |
-| **MemoryLayout** | Mô tả cấu trúc, kích thước và alignment của vùng nhớ |
-| **ValueLayout** | Mô tả cách đọc/ghi một giá trị có kiểu |
-| **SegmentAllocator** | Giao diện cấp phát segment từ Arena hoặc allocator khác |
+| **MemorySegment** | Describes a memory region, its size, address, and access range |
+| **Arena** | Allocates and manages native memory lifetime |
+| **MemoryLayout** | Describes the structure, size, and alignment of memory |
+| **ValueLayout** | Describes how to read/write a typed value |
+| **SegmentAllocator** | Interface for allocating segments from an Arena or another allocator |
 
-Các ví dụ FFM từ những vòng incubator trước Java 22 có thể chứa **MemoryAddress**, **ResourceScope**, **MemorySegment.allocateNative(...)** hoặc các lớp truy cập bộ nhớ cũ. Không áp dụng nguyên trạng những ví dụ đó cho API final hiện nay. Hãy chuyển sang **Arena**, **MemorySegment**, **ValueLayout** và **MemoryLayout**.
+FFM examples from incubator rounds prior to Java 22 may contain **MemoryAddress**, **ResourceScope**, **MemorySegment.allocateNative(...)**, or older memory access classes. Do not apply those examples verbatim to the current final API. Migrate to **Arena**, **MemorySegment**, **ValueLayout**, and **MemoryLayout**.
 
-FFM API final nằm trong module **java.base**, vì vậy các ví dụ MemorySegment thông thường không cần **--enable-preview** hoặc **--add-modules jdk.incubator.foreign**. Cờ native access chỉ liên quan đến các restricted methods nhất định khi làm việc với mã native; tạo segment, đọc/ghi segment được Arena quản lý không tự yêu cầu bật cờ này.
+The final FFM API resides in the **java.base** module, so ordinary MemorySegment examples do not require **--enable-preview** or **--add-modules jdk.incubator.foreign**. The native access flag only relates to certain restricted methods when working with native code; creating segments and reading/writing Arena-managed segments do not themselves require enabling this flag.
 
-## 11. Gợi ý lựa chọn heap segment hay native segment
+## 11. Guidelines for Choosing Between Heap Segments and Native Segments
 
-| Tình huống | Lựa chọn nên cân nhắc |
+| Scenario | Option to consider |
 |---|---|
-| Xử lý dữ liệu đang nằm trong mảng Java | Heap segment qua **MemorySegment.ofArray(...)** |
-| Cần chia sẻ trực tiếp vùng nhớ với thư viện native | Native segment được cấp phát bằng Arena, cùng quy ước ABI với thư viện |
-| Cần vòng đời native memory rõ ràng trong một thao tác | **Arena.ofConfined()** và try-with-resources |
-| Nhiều thread cần truy cập cùng native memory | **Arena.ofShared()**, kèm đồng bộ hóa dữ liệu |
-| Truy cập dữ liệu trong file lớn theo vùng | Memory-mapped segment, với vòng đời và quyền ghi phù hợp |
-| Chưa có bằng chứng cần native memory | Ưu tiên cấu trúc heap đơn giản; benchmark trước khi chuyển sang off-heap |
+| Processing data already inside a Java array | Heap segment via **MemorySegment.ofArray(...)** |
+| Need to share memory directly with a native library | Native segment allocated with an Arena, matching the library's ABI conventions |
+| Need clear native memory lifetime within a single operation | **Arena.ofConfined()** and try-with-resources |
+| Multiple threads need to access the same native memory | **Arena.ofShared()**, accompanied by data synchronization |
+| Accessing data in large files by region | Memory-mapped segment, with appropriate lifetime and write permissions |
+| No evidence that native memory is needed | Prefer simple heap structures; benchmark before moving off-heap |
 
-Không nên chọn native memory chỉ vì muốn tránh Garbage Collector. Heap segment vẫn có thể được truy cập bằng cùng API và thường đơn giản hơn trong ứng dụng Java thuần. Native segment hữu ích khi cần tương tác với native code, chia sẻ dữ liệu theo ABI, ánh xạ file hoặc kiểm soát vùng nhớ ngoài heap theo một vòng đời cụ thể.
+Do not choose native memory merely to avoid the Garbage Collector. Heap segments can still be accessed with the same API and are usually simpler in pure Java applications. Native segments are useful when interacting with native code, sharing data according to an ABI, mapping files, or controlling off-heap memory under a specific lifetime.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): mục tiêu và việc hoàn thiện FFM API trong JDK 22.
-- [MemorySegment — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): loại segment, address, byteSize, slicing, alignment và bounds.
-- [Arena — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): cấp phát native memory, vòng đời và thread confinement.
-- [MemorySegment — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html): API tại phiên bản giới thiệu.
-- [Memory Segments and Arenas — Java 25 Core Libraries Guide](https://docs.oracle.com/en/java/javase/25/core/memory-segments-and-arenas.html): hướng dẫn về heap, native memory và quản lý Arena.
-
+- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): goals and finalization of the FFM API in JDK 22.
+- [MemorySegment — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): segment types, address, byteSize, slicing, alignment, and bounds.
+- [Arena — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): native memory allocation, lifetime, and thread confinement.
+- [MemorySegment — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html): API at the version of introduction.
+- [Memory Segments and Arenas — Java 25 Core Libraries Guide](https://docs.oracle.com/en/java/javase/25/core/memory-segments-and-arenas.html): guide on heap, native memory, and Arena management.

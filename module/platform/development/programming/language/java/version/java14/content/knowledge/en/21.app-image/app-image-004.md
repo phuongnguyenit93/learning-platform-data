@@ -1,39 +1,39 @@
-# Metadata tên, phiên bản, nhà cung cấp và biểu tượng của app image
+# App Image Metadata: Name, Version, Vendor, and Icon
 
-## 1. Tại sao app image cần metadata?
+## 1. Why does an app image need metadata?
 
-Khi đóng gói ứng dụng Java bằng **`jpackage`**, ứng dụng có thể được phân phối dưới dạng **application image**: một thư mục/bundle có launcher riêng, JAR/module của ứng dụng và Java runtime cần thiết. Một app image có thể chạy tốt nhưng vẫn khó nhận diện nếu tên, phiên bản, nhà phát hành hoặc icon chưa được thiết lập.
+When packaging a Java application with **`jpackage`**, the application can be distributed as an **application image**: a directory/bundle containing a dedicated launcher, the application's JARs/modules, and the required Java runtime. An app image may run fine yet remain hard to identify if its name, version, publisher, or icon has not been configured.
 
-Các tùy chọn hiện hành chính:
+Main current options:
 
-| Tùy chọn `jpackage` | Metadata | Ví dụ |
+| `jpackage` Option | Metadata | Example |
 | --- | --- | --- |
-| `--name` | Tên ứng dụng và thường là tên launcher/bundle | `--name LessonDesk` |
-| `--app-version` | Phiên bản của ứng dụng hoặc gói | `--app-version 2.4.1` |
-| `--vendor` | Tên tổ chức/người phát hành | `--vendor "Example Learning"` |
-| `--icon` | Đường dẫn biểu tượng hợp lệ theo hệ điều hành | `--icon assets/lesson.ico` |
-| `--description` | Mô tả ngắn, hữu ích khi xem thông tin ứng dụng | `--description "JPackage metadata sample"` |
+| `--name` | Application name and usually the launcher/bundle name | `--name LessonDesk` |
+| `--app-version` | Version of the application or package | `--app-version 2.4.1` |
+| `--vendor` | Name of the organization/publisher | `--vendor "Example Learning"` |
+| `--icon` | Path to a valid OS-specific icon | `--icon assets/lesson.ico` |
+| `--description` | Short description, useful when inspecting app info | `--description "JPackage metadata sample"` |
 
-Ví dụ Windows (lệnh đầy đủ sẽ được giải thích ở phần 5):
+Windows example (the full command will be explained in section 5):
 
 ```powershell
 jpackage --type app-image --name LessonDesk --app-version 2.4.1 --vendor "Example Learning" --description "JPackage metadata sample" --icon assets\lesson.ico --input input --main-jar app-demo.jar --main-class AppMetadataDemo --dest dist --win-console
 ```
 
-**Ngữ cảnh Java 14:** `jpackage` xuất hiện dưới dạng công cụ ươm tạo ở Java 14 (JEP 343), tiếp tục incubating trong Java 15, và trở thành công cụ **chính thức từ Java 16** (JEP 392). Bài này chỉ dùng **`jpackage` chính thức trong JDK 17+**, phù hợp với các JDK hiện đại. Không bật module incubator `jdk.incubator.jpackage`, không tái sử dụng cú pháp thử nghiệm đã lỗi thời.
+**Java 14 context:** `jpackage` appeared as an incubating tool in Java 14 (JEP 343), continued incubating in Java 15, and became an **official tool in Java 16** (JEP 392). This lesson uses only the **official `jpackage` in JDK 17+**, aligned with modern JDKs. Do not enable the `jdk.incubator.jpackage` incubator module or reuse obsolete experimental syntax.
 
-`--type app-image` tạo **application image**, không phải installer native. Nếu cần bộ cài Windows `.msi`/`.exe`, Linux `.deb`/`.rpm` hoặc macOS `.pkg`/`.dmg`, cần quy trình `jpackage` khác trên đúng OS đó.
+`--type app-image` creates an **application image**, not a native installer. If you need a Windows `.msi`/`.exe` installer, Linux `.deb`/`.rpm`, or macOS `.pkg`/`.dmg`, you need a separate `jpackage` workflow on that exact OS.
 
-## 2. Tên ứng dụng: `--name`
+## 2. Application name: `--name`
 
-`--name` đặt tên ứng dụng đóng gói; nếu không chỉ định, `jpackage` sẽ suy tên từ **main JAR hoặc main module**, điều này có thể không phải tên thương mại mong muốn.
+`--name` sets the packaged application name; if omitted, `jpackage` infers a name from the **main JAR or main module**, which may not be the desired product name.
 
-Giả sử:
-- Main class là `AppMetadataDemo`.
-- Tệp JAR là `app-demo.jar`.
-- Tên sản phẩm người dùng nhìn thấy là `LessonDesk`.
+Suppose:
+- The main class is `AppMetadataDemo`.
+- The JAR file is `app-demo.jar`.
+- The user-facing product name is `LessonDesk`.
 
-Ba tên này **không cần giống nhau**. Với `--name LessonDesk`, app image Windows có thể trông như:
+These three names **do not have to match**. With `--name LessonDesk`, the Windows app image may look like:
 
 ```text
 dist/
@@ -43,73 +43,73 @@ dist/
     └── runtime/
 ```
 
-Trên Linux, launcher thường nằm trong `dist/LessonDesk/bin/LessonDesk`; trên macOS, bundle thường có tên `LessonDesk.app`. **Cấu trúc thực tế tùy JDK và OS**; chỉ dựa trên launcher/bundle hiện được tạo ra chứ không xem các file nội bộ của `jpackage` là API ổn định.
+On Linux, the launcher is usually inside `dist/LessonDesk/bin/LessonDesk`; on macOS, the bundle is usually named `LessonDesk.app`. **Actual structure depends on the JDK and OS**; rely only on the generated launcher/bundle itself rather than treating internal `jpackage` files as a stable API.
 
-Nên:
-- Chọn tên nhận diện đủ ổn định qua các bản phát hành.
-- Tránh ký tự gây lỗi trong tên file/đường dẫn của OS đích.
-- Xác minh launcher và thư mục bundle mang tên mong muốn.
-- Với bản cài đặt/updater, kiểm tra tên package và identifier theo quy định riêng của nền tảng.
+Recommendations:
+- Choose an identifier name that remains sufficiently stable across releases.
+- Avoid characters that cause issues in file/path names on the target OS.
+- Verify that the launcher and bundle directory carry the desired name.
+- For installers/updaters, verify package names and identifiers per platform-specific rules.
 
-Tên ứng dụng **không phải** tên `package` Java, tên `module` JPMS, tên `Main-Class` của JAR hay thông tin nhà phát hành.
+The application name is **not** the Java `package` name, JPMS `module` name, JAR `Main-Class` name, or publisher name.
 
-## 3. Phiên bản: `--app-version`
+## 3. Version: `--app-version`
 
-Tham số `--app-version 2.4.1` đặt phiên bản của **ứng dụng/gói phân phối**. Theo hướng dẫn hiện hành của Oracle, nếu không khai báo thì ứng dụng mặc định mang phiên bản **`1.0`**.
+The `--app-version 2.4.1` parameter sets the version of the **application/distribution package**. According to current Oracle documentation, if omitted, the application defaults to version **`1.0`**.
 
-Phiên bản ứng dụng cần tách khỏi:
-- Phiên bản Java runtime được đóng kèm (ví dụ Java 17 hoặc 21).
-- Mức mã Java do `javac --release` chọn.
-- Giá trị `Implementation-Version` trong `MANIFEST.MF` của JAR.
-- Các hằng số phiên bản do chính ứng dụng khai báo.
+The application version must be kept distinct from:
+- The bundled Java runtime version (for example Java 17 or 21).
+- The Java language/API level selected by `javac --release`.
+- The `Implementation-Version` value in the JAR's `MANIFEST.MF`.
+- Version constants declared by the application itself.
 
-Ví dụ có thể **biên dịch Java 17**, dùng `jpackage` của một JDK mới, tạo app image với **`--app-version 2.4.1`**. Điều đó không biến Java runtime thành phiên bản 2.4.1.
+For example, you can **compile for Java 17**, run `jpackage` from a newer JDK, and build an app image with **`--app-version 2.4.1`**. Doing so does not turn the Java runtime into version 2.4.1.
 
-### Chú ý định dạng phiên bản và cập nhật
+### Notes on version formatting and updates
 
-Phiên bản `2.4.1` là ví dụ gồm các thành phần số thông dụng, đã được thử nghiệm trên Windows. Tuy nhiên, **installer native trên từng OS** có thể có quy định riêng đối với định dạng, so sánh và nâng cấp phiên bản. Không nên mặc định rằng mọi chuỗi SemVer có hậu tố như `2.4.1-beta+5` đều được backend Windows Installer, Debian/RPM và macOS xử lý giống nhau.
+The version `2.4.1` is an example of common numeric components, tested on Windows. However, **native installers on each OS** may have their own rules for version formatting, comparison, and upgrades. Do not assume that every SemVer string with suffixes like `2.4.1-beta+5` is handled identically by Windows Installer, Debian/RPM, and macOS backends.
 
-Trong quy trình phát hành:
-1. Chọn version nhất quán giữa artifact, ghi chú phát hành và metadata package.
-2. Kiểm tra phiên bản được công cụ đóng gói và OS đích chấp nhận.
-3. Kiểm thử đường đi **cài đặt mới → nâng cấp → gỡ cài đặt** khi tạo native installer.
-4. Khi sửa lỗi bảo mật hoặc cập nhật runtime kèm theo, phát hành bản mới thay vì lặng lẽ thay nội dung gói cũ mà không quản lý version.
+In a release workflow:
+1. Choose a version consistent across artifacts, release notes, and package metadata.
+2. Verify that the version is accepted by the packaging tool and target OS.
+3. Test the **fresh install → upgrade → uninstall** path when building native installers.
+4. When fixing security vulnerabilities or updating the bundled runtime, ship a new version instead of silently swapping old package contents without versioning.
 
-Nếu ứng dụng cần trang “About” hiển thị version, nên tạo cấu hình ứng dụng từ **cùng một nguồn build**; `--app-version` không tự sinh biến Java để ứng dụng đọc trong `main`.
+If the application needs an "About" dialog displaying its version, generate the application configuration from the **same build source**; `--app-version` does not automatically create a Java variable for the app to read in `main`.
 
-## 4. Nhà cung cấp: `--vendor`
+## 4. Vendor: `--vendor`
 
-`--vendor "Example Learning"` đặt tên tổ chức/người cung cấp ứng dụng trong metadata đóng gói. Tài liệu Oracle không quy định một tên vendor mặc định để ứng dụng có thể dựa vào.
+`--vendor "Example Learning"` sets the organization/publisher name in the packaging metadata. Oracle documentation does not mandate a default vendor name that applications should rely on.
 
-Tên có khoảng trắng cần đặt trong dấu nháy kép để shell hiểu là **một đối số**:
+Names containing spaces must be enclosed in double quotes so the shell parses them as **one argument**:
 
 ```powershell
 --vendor "Example Learning"
 ```
 
-Đây là **một đoạn đối số CLI minh họa**, chưa phải lệnh chạy độc lập. Trên Bash cũng nên quote những chuỗi có khoảng trắng.
+This is an **illustrative CLI argument fragment**, not a standalone runnable command. In Bash, you should also quote strings containing spaces.
 
-Tên vendor có thể hiển thị dưới dạng tên công ty/nhà phát hành trên các nền tảng hỗ trợ, song cách hiển thị tùy loại gói. Nó **không tương đương chữ ký số**: bất kỳ ai có thể điền một chuỗi vendor vào metadata. Khi phát hành công khai, vẫn cần xem xét chứng chỉ ký code, bảo vệ artifact và quy trình phân phối.
+The vendor name may appear as the company/publisher name on supported platforms, though presentation varies by package type. It is **not equivalent to a digital signature**: anyone can enter any vendor string into metadata. For public releases, you still need to consider code signing certificates, artifact protection, and distribution security.
 
-Đừng nhầm:
-- `--vendor`: nhãn metadata.
-- `--copyright`: tuyên bố bản quyền (tùy chọn khác).
-- `--description`: mô tả ứng dụng.
-- Code signing/notarization: quy trình bảo mật **riêng**.
+Do not confuse:
+- `--vendor`: metadata label.
+- `--copyright`: copyright notice (a different option).
+- `--description`: application description.
+- Code signing/notarization: a **separate** security process.
 
-## 5. Biểu tượng: `--icon` và định dạng theo OS
+## 5. Icon: `--icon` and OS-specific formats
 
-`--icon` nhận **đường dẫn file icon** của gói/launcher. Đường dẫn có thể tuyệt đối hoặc tương đối với **working directory hiện tại** khi chạy `jpackage`; không mặc nhiên tính từ `--input`.
+`--icon` takes the **path to the package/launcher icon file**. The path can be absolute or relative to the **current working directory** when running `jpackage`; it is not implicitly resolved relative to `--input`.
 
-| Nền tảng | Tệp icon nên chuẩn bị | Ví dụ |
+| Platform | Icon file to prepare | Example |
 | --- | --- | --- |
-| Windows | `.ico` hợp lệ | `assets/lesson.ico` |
-| Linux | `.png` hợp lệ | `assets/lesson.png` |
-| macOS | `.icns` hợp lệ | `assets/lesson.icns` |
+| Windows | Valid `.ico` | `assets/lesson.ico` |
+| Linux | Valid `.png` | `assets/lesson.png` |
+| macOS | Valid `.icns` | `assets/lesson.icns` |
 
-**Không đổi tên `.png` thành `.ico` rồi coi đó là định dạng đúng**. Tệp phải được tạo bằng công cụ xuất định dạng tương ứng, có kích thước và độ phân giải phù hợp để hiển thị rõ ở các tỷ lệ UI.
+**Do not rename a `.png` to `.ico` and treat it as a valid format**. Files must be created with an exporter for the corresponding format, with appropriate dimensions and resolutions to render sharply across UI scales.
 
-Có thể quản lý source thiết kế chung và xuất các biến thể:
+You can manage a shared design source and export the variants:
 
 ```text
 assets/
@@ -118,27 +118,27 @@ assets/
 └── lesson.icns
 ```
 
-Nếu **không dùng `--icon`**, `jpackage` áp dụng icon mặc định. Điều này đủ để thử nghiệm nhưng không thích hợp với sản phẩm cần nhận diện thương hiệu.
+If **`--icon` is not used**, `jpackage` applies a default icon. That is fine for testing, but unsuitable for products requiring brand identity.
 
-### Icon của launcher không tự đổi icon trong UI Java
+### The launcher icon does not automatically change icons inside Java UI
 
-`--icon` cấu hình **app image/launcher và gói**. Trong ứng dụng Swing hoặc JavaFX, biểu tượng cửa sổ `JFrame`/`Stage` có thể cần được thiết lập bằng API giao diện. Icon của file association cũng là một chủ đề cấu hình khác.
+`--icon` configures the **app image/launcher and package**. In Swing or JavaFX applications, window icons (`JFrame`/`Stage`) may still need to be set via UI APIs. File association icons are also a separate configuration topic.
 
-Nếu có **nhiều launcher**, `--add-launcher` có thể dùng properties riêng, trong đó có trường `icon`. Không nên kỳ vọng tất cả launcher dùng icon riêng nếu chỉ truyền một `--icon` chung.
+If there are **multiple launchers**, `--add-launcher` can use separate properties files, which may include an `icon` field. Do not expect all launchers to use individual icons if you only pass one shared `--icon`.
 
-### Phân biệt `--icon` với `--resource-dir`
+### Distinguishing `--icon` from `--resource-dir`
 
-`--icon` là cách đơn giản, chính thức để đặt **icon chính**. `--resource-dir` dành cho các tài nguyên/template đóng gói có quy tắc đặt tên riêng theo OS, bao gồm `<launcher-name>.ico` ở Windows, `<launcher-name>.png` trên Linux, `<launcher-name>.icns` ở macOS.
+`--icon` is the simple, official way to set the **main icon**. `--resource-dir` is for packaging resources/templates following OS-specific naming rules, including `<launcher-name>.ico` on Windows, `<launcher-name>.png` on Linux, and `<launcher-name>.icns` on macOS.
 
-Chỉ muốn thay icon? **Dùng `--icon` trước**. Khi cần tùy biến sâu các tài nguyên của native installer hoặc launcher phụ, đọc quy tắc `--resource-dir` cho JDK/OS cụ thể. Giá trị do tùy chọn dòng lệnh chỉ định thường ưu tiên hơn tài nguyên thay thế khi cả hai cùng áp dụng.
+Only want to change the icon? **Use `--icon` first**. When you need deep customization of native installer resources or secondary launchers, read the `--resource-dir` rules for the specific JDK/OS. Values specified via command-line options generally take precedence over override resources when both apply.
 
-## 6. Ví dụ Java 17+ đầy đủ: tạo app image với metadata
+## 6. Complete Java 17+ example: creating an app image with metadata
 
-Phần này đã được kiểm chứng thực tế trên **Windows với JDK hỗ trợ Java 17**: tạo JAR, tạo file `.ico` demo, chạy `jpackage --type app-image` và kiểm tra metadata launcher.
+This section was verified in practice on **Windows with a JDK supporting Java 17**: creating the JAR, generating a demo `.ico` file, running `jpackage --type app-image`, and inspecting launcher metadata.
 
-### 6.1. Tạo chương trình
+### 6.1. Create the program
 
-Tạo file **`src/AppMetadataDemo.java`**:
+Create the file **`src/AppMetadataDemo.java`**:
 
 ```java
 public class AppMetadataDemo {
@@ -149,11 +149,11 @@ public class AppMetadataDemo {
 }
 ```
 
-Đây là **chương trình Java hoàn chỉnh**, không cần thư viện ngoài JDK.
+This is a **complete Java program**, requiring no libraries outside the JDK.
 
-### 6.2. Chuẩn bị thư mục và icon demo (Windows PowerShell)
+### 6.2. Prepare directories and demo icon (Windows PowerShell)
 
-Tại thư mục dự án, mở Windows PowerShell 5.1:
+In the project directory, open Windows PowerShell 5.1:
 
 ```powershell
 New-Item -ItemType Directory -Force src,classes,input,assets,dist | Out-Null
@@ -171,9 +171,9 @@ finally {
 }
 ```
 
-Mã PowerShell này sinh tệp ICO **minh họa** từ icon hệ thống qua `System.Drawing`. Nó phù hợp để học cú pháp đóng gói trên Windows nhưng **không phải icon sản phẩm để phát hành**, và không được dùng để tạo icon Linux/macOS. Khi phát hành thật, dùng tệp brand icon được thiết kế và xuất đúng định dạng.
+This PowerShell code generates an **illustrative** ICO file from a system icon via `System.Drawing`. It is suitable for learning packaging syntax on Windows, but is **not a production product icon for release**, and cannot be used to generate Linux/macOS icons. For real releases, use a properly designed brand icon exported in the right format.
 
-Cấu trúc ban đầu:
+Initial structure:
 
 ```text
 project/
@@ -184,7 +184,7 @@ project/
 └── dist/
 ```
 
-### 6.3. Biên dịch, tạo JAR và chạy thử
+### 6.3. Compile, create the JAR, and test run
 
 ```powershell
 javac --release 17 -d classes src\AppMetadataDemo.java
@@ -192,63 +192,63 @@ jar --create --file input\app-demo.jar -C classes .
 java -cp input\app-demo.jar AppMetadataDemo
 ```
 
-Đầu ra của lệnh `java`:
+Output of the `java` command:
 
 ```text
 AppMetadataDemo=ready
 arguments=0
 ```
 
-`javac --release 17` đảm bảo biên dịch theo mức API/ngôn ngữ Java 17. `jar` đóng class đã biên dịch vào `input/app-demo.jar`. Lệnh `java -cp` xác nhận JAR chạy bình thường trước khi tạo app image.
+`javac --release 17` ensures compilation against Java 17 API/language levels. `jar` packages the compiled class into `input/app-demo.jar`. `java -cp` confirms the JAR runs properly before creating the app image.
 
-### 6.4. Chạy `jpackage` với đủ bốn metadata
+### 6.4. Run `jpackage` with all four metadata options
 
 ```powershell
 jpackage --type app-image --name LessonDesk --app-version 2.4.1 --vendor "Example Learning" --description "JPackage metadata sample" --icon assets\lesson.ico --input input --main-jar app-demo.jar --main-class AppMetadataDemo --dest dist --win-console
 ```
 
-Đây là lệnh **một dòng**, tránh khác biệt ký tự nối dòng giữa Bash và PowerShell.
+This is a **single-line** command, avoiding line-continuation character differences between Bash and PowerShell.
 
-| Phần lệnh | Ý nghĩa |
+| Command part | Meaning |
 | --- | --- |
-| `--type app-image` | Tạo application image, không tạo installer |
-| `--name LessonDesk` | Tên sản phẩm và launcher |
-| `--app-version 2.4.1` | Phiên bản ứng dụng |
-| `--vendor "Example Learning"` | Nhà phát hành |
-| `--description ...` | Mô tả ngắn |
-| `--icon assets\lesson.ico` | Icon Windows, tương đối với working directory |
-| `--input input` | Thư mục chứa JAR đầu vào |
-| `--main-jar app-demo.jar` | Tên JAR **tương đối với `--input`** |
-| `--main-class AppMetadataDemo` | Lớp chứa `main` |
-| `--dest dist` | Thư mục tạo sản phẩm |
-| `--win-console` | Tạo console launcher cho ví dụ dòng lệnh **chỉ trên Windows** |
+| `--type app-image` | Create an application image, not an installer |
+| `--name LessonDesk` | Product and launcher name |
+| `--app-version 2.4.1` | Application version |
+| `--vendor "Example Learning"` | Publisher name |
+| `--description ...` | Short description |
+| `--icon assets\lesson.ico` | Windows icon, relative to the working directory |
+| `--input input` | Directory containing input JARs |
+| `--main-jar app-demo.jar` | JAR filename **relative to `--input`** |
+| `--main-class AppMetadataDemo` | Class containing `main` |
+| `--dest dist` | Output directory |
+| `--win-console` | Create a console launcher for the CLI example (**Windows only**) |
 
-**Đừng nhầm đường dẫn:** với `--input input`, ghi `--main-jar app-demo.jar`, không ghi `--main-jar input\app-demo.jar`. Ngược lại, `--icon assets\lesson.ico` được xác định so với thư mục hiện tại, **không** so với `input`.
+**Do not mix up paths:** with `--input input`, write `--main-jar app-demo.jar`, not `--main-jar input\app-demo.jar`. Conversely, `--icon assets\lesson.ico` is resolved relative to the current directory, **not** relative to `input`.
 
-Sau khi thành công, launcher Windows nằm ở:
+Upon success, the Windows launcher is at:
 
 ```text
 dist/LessonDesk/LessonDesk.exe
 ```
 
-Một bản Java runtime được đóng trong app image. Người dùng cuối chạy launcher đó, không cần tự chỉ định `java -cp`.
+A Java runtime is bundled inside the app image. End users run that launcher and do not need to manually specify `java -cp`.
 
-### 6.5. Chạy launcher đã đóng gói
+### 6.5. Run the packaged launcher
 
 ```powershell
 .\dist\LessonDesk\LessonDesk.exe
 ```
 
-**Stdout đã được kiểm chứng:**
+**Verified stdout:**
 
 ```text
 AppMetadataDemo=ready
 arguments=0
 ```
 
-Kết quả giống khi chạy JAR trực tiếp, chứng tỏ launcher tìm được ứng dụng Java và chuyển điều khiển tới `main`.
+The output matches running the JAR directly, proving the launcher locates the Java application and transfers control to `main`.
 
-### 6.6. Kiểm tra metadata của Windows executable
+### 6.6. Inspect Windows executable metadata
 
 ```powershell
 $info = (Get-Item .\dist\LessonDesk\LessonDesk.exe).VersionInfo
@@ -260,7 +260,7 @@ $info = (Get-Item .\dist\LessonDesk\LessonDesk.exe).VersionInfo
 "Description=$($info.FileDescription)"
 ```
 
-**Kết quả thực nghiệm trên Windows:**
+**Observed result on Windows:**
 
 ```text
 ProductName=LessonDesk
@@ -270,15 +270,15 @@ FileVersion=2.4.1
 Description=JPackage metadata sample
 ```
 
-Vì vậy trong kiểm thử này, `--name`, `--app-version`, `--vendor` và `--description` đã được phản ánh vào metadata của launcher Windows. `--icon` cũng được công cụ chấp nhận khi tạo app image với tệp ICO hợp lệ. Để đánh giá **hình hiển thị icon**, cần quan sát launcher trong Explorer/taskbar/shortcut trên Windows thực tế; thông tin `VersionInfo` không phải cách kiểm tra pixel của icon.
+Thus in this test, `--name`, `--app-version`, `--vendor`, and `--description` were reflected in the Windows launcher metadata. `--icon` was also accepted by the tool when creating the app image with a valid ICO file. To evaluate **icon rendering**, observe the launcher in Explorer/taskbar/shortcuts on real Windows; `VersionInfo` is not a way to inspect icon pixels.
 
-Các kết quả trên được kiểm chứng với **`javac --release 17`**, `jar`, `jpackage` và chạy launcher. Không coi chi tiết `VersionInfo` của Windows là API chung của macOS/Linux.
+These results were verified using **`javac --release 17`**, `jar`, `jpackage`, and running the launcher. Do not treat Windows `VersionInfo` details as a universal macOS/Linux API.
 
-## 7. Dùng metadata trên Linux và macOS
+## 7. Using metadata on Linux and macOS
 
-Khi đã có `input/app-demo.jar`, hãy chuẩn bị icon đúng hệ điều hành và chạy lệnh tương ứng trên chính OS đích.
+Once `input/app-demo.jar` exists, prepare the OS-appropriate icon and run the corresponding command on the target OS itself.
 
-Linux (đã chuẩn bị `assets/lesson.png`):
+Linux (with `assets/lesson.png` prepared):
 
 ```bash
 jpackage --type app-image \
@@ -293,13 +293,13 @@ jpackage --type app-image \
   --dest dist
 ```
 
-Launcher Linux thường có đường dẫn:
+The Linux launcher typically has the path:
 
 ```bash
 ./dist/LessonDesk/bin/LessonDesk
 ```
 
-macOS (đã chuẩn bị `assets/lesson.icns`):
+macOS (with `assets/lesson.icns` prepared):
 
 ```bash
 jpackage --type app-image \
@@ -314,105 +314,105 @@ jpackage --type app-image \
   --dest dist
 ```
 
-Ví dụ đường dẫn executable của app bundle:
+Example path to the app bundle executable:
 
 ```bash
 ./dist/LessonDesk.app/Contents/MacOS/LessonDesk
 ```
 
-**Hai biến thể Linux/macOS là ví dụ theo tài liệu Oracle, chưa được chạy trong lần kiểm chứng Windows.** Tùy bản JDK và OS, cách hiển thị icon/metadata và chi tiết cấu trúc bundle có thể khác, cần tự kiểm tra trên môi trường phát hành thực.
+**The Linux/macOS variants are examples per Oracle documentation, not executed during the Windows verification run.** Depending on the JDK and OS, icon/metadata display and bundle structure details may differ and must be verified on the actual release environment.
 
-Đặc biệt, `--win-console` là cờ **riêng Windows** và không được thêm vào lệnh trên Linux/macOS.
+In particular, `--win-console` is a **Windows-only** flag and must not be added to Linux/macOS commands.
 
-## 8. App image metadata, manifest JAR và ký số là ba việc khác nhau
+## 8. App image metadata, JAR manifest, and digital signing are three different things
 
-| Loại dữ liệu | Ví dụ | Tác dụng |
+| Data type | Examples | Effect |
 | --- | --- | --- |
-| Metadata app image | `--name`, `--app-version`, `--vendor`, `--icon` | Nhận diện launcher/bundle và gói phân phối |
-| JAR manifest | `Main-Class`, `Implementation-Version` khi build quy định | Thông tin và cấu hình riêng của JAR |
-| Metadata runtime | `java.version`, tập module trong runtime image | Nền tảng Java chạy ứng dụng |
-| Chứng thực/phân phối | Code signing, notarization, installer signing | Xác minh nguồn gốc và tính toàn vẹn theo hệ điều hành |
+| App image metadata | `--name`, `--app-version`, `--vendor`, `--icon` | Identifies launcher/bundle and distribution package |
+| JAR manifest | `Main-Class`, `Implementation-Version` when defined by build | JAR-specific metadata and configuration |
+| Runtime metadata | `java.version`, module set in runtime image | Java platform executing the application |
+| Attestation/distribution | Code signing, notarization, installer signing | Verifies origin and integrity per OS rules |
 
-`--app-version` **không tự tạo** `Implementation-Version` trong JAR. `--vendor` **không ký số**. `--icon` **không tự đổi icon của mọi cửa sổ JavaFX/Swing**. `--name` **không đổi tên lớp Java `AppMetadataDemo`**.
+`--app-version` **does not automatically generate** `Implementation-Version` inside the JAR. `--vendor` **does not digitally sign**. `--icon` **does not automatically change the icon of every JavaFX/Swing window**. `--name` **does not rename the Java class `AppMetadataDemo`**.
 
-Nếu ứng dụng có giao diện “About” cần hiển thị đúng phiên bản phát hành, hãy thiết kế **nguồn version trong build chung** để vừa tạo thông tin cho app vừa cấp `--app-version`, thay vì đoán lại từ `java.version`.
+If an application has an "About" screen that needs to display the exact release version, design a **shared build version source** to generate both the app's version info and `--app-version`, rather than guessing from `java.version`.
 
-## 9. Thực hành QA khi phân phối
+## 9. QA practices for distribution
 
-**Đối với app image:**
+**For the app image:**
 
-1. **Tên:** thư mục, launcher, hiển thị sản phẩm đúng `--name`?
-2. **Version:** `--app-version` đúng release? Windows có thể kiểm tra `.VersionInfo`.
-3. **Vendor:** tên chính xác và được quote khi có khoảng trắng?
-4. **Icon:** file tồn tại, đúng định dạng, hiển thị sắc nét và không lẫn icon mặc định?
-5. **Đầu vào:** JAR/module cùng dependency đã nằm trong `--input` hoặc module path?
-6. **Runtime:** launcher chạy mà không cần JDK của máy build?
-7. **Bảo mật:** artifact có được quản lý, có quy trình ký phù hợp trước khi phát hành công khai?
+1. **Name:** do the directory, launcher, and product display match `--name`?
+2. **Version:** does `--app-version` match the release? On Windows you can check `.VersionInfo`.
+3. **Vendor:** is the name exact and quoted when containing spaces?
+4. **Icon:** does the file exist, use the right format, look crisp, and avoid falling back to the default icon?
+5. **Input:** are the JAR/modules and dependencies inside `--input` or the module path?
+6. **Runtime:** does the launcher run without needing the build machine's JDK?
+7. **Security:** is the artifact managed and put through an appropriate signing process before public release?
 
-**Đối với installer native (nếu tạo sau):** kiểm tra tên package, quy tắc version riêng, installer vendor metadata, icon/shortcut, quyền ghi, nâng cấp và gỡ cài đặt. `jpackage` **không hỗ trợ cross-platform packaging**: cần build trên OS mục tiêu.
+**For native installers (if created later):** verify package names, OS-specific version rules, installer vendor metadata, icons/shortcuts, write permissions, upgrades, and uninstallation. `jpackage` **does not support cross-platform packaging**: build on the target OS.
 
-**Lưu ý icon cache trên Windows:** Explorer đôi khi hiển thị icon cũ sau khi thay tài nguyên. Nên kiểm tra sản phẩm trong thư mục/tên build mới và làm mới hiển thị phù hợp trước khi kết luận icon đóng gói bị lỗi.
+**Windows icon cache note:** Explorer sometimes shows an old icon after replacing resources. Check the output in a new build directory/name and refresh the display appropriately before concluding that icon packaging failed.
 
-**Khi có nhiều launcher:** cân nhắc `--add-launcher` cùng file properties riêng (có thể chỉ định `icon` cho launcher phụ) thay vì giả định một icon chính sẽ thay được tất cả icon.
+**When there are multiple launchers:** consider `--add-launcher` with separate properties files (which can specify `icon` for secondary launchers) rather than assuming a single main icon replaces all icons.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không đặt `--name` | Tên suy từ JAR/module không đúng sản phẩm | Đặt tên sản phẩm tường minh |
-| Dùng `--app-version` làm runtime version | Hiểu nhầm JDK và app release | Phân biệt `java.version` và app version |
-| Đặt version tùy ý chứa hậu tố trên mọi OS | Backend native có thể từ chối | Kiểm thử format/version trên OS target |
-| Viết `--vendor Example Learning` không quote | Shell tách đối số | Dùng `--vendor "Example Learning"` |
-| Tưởng vendor metadata là chữ ký số | Không xác thực được người phát hành | Dùng cơ chế ký/phân phối thật |
-| Dùng ICO Windows trên Linux/macOS | Icon sai định dạng nền tảng | Xuất PNG/ICNS đúng OS |
-| Đổi tên PNG thành ICO | Icon vẫn không hợp lệ | Chuyển đổi định dạng thực sự |
-| Giả định `--icon` lấy từ `--input` | Không tìm đúng file icon | Dùng path từ working directory |
-| Thêm `--win-console` vào lệnh Linux | Sai tùy chọn nền tảng | Chỉ dùng cờ đó trên Windows |
-| Dùng `--main-jar input/app-demo.jar` cùng `--input input` | Đường dẫn JAR chính có thể sai | `--main-jar app-demo.jar` |
-| Chỉ kiểm tra output `jpackage` mà không chạy launcher | Chưa phát hiện lỗi startup/module/resource | Chạy app image thực tế |
-| Hiểu `app-image` là installer native | Không có quy trình cài/gỡ tương ứng | Tạo installer riêng nếu cần |
-| Tưởng `--icon` tự đổi JavaFX/Swing stage icon | Icon UI không theo ý muốn | Thiết lập qua API framework |
-| Build bằng JDK mới rồi quên cập nhật runtime trong bundle | Bản ứng dụng vẫn chứa runtime cũ nếu không rebuild | Repackage và phân phối bản cập nhật |
+| Omitting `--name` | Name inferred from JAR/module does not match product | Set product name explicitly |
+| Treating `--app-version` as runtime version | Confuses JDK and app release | Distinguish `java.version` from app version |
+| Using arbitrary suffixes in version across all OSes | Native backend may reject it | Test version format on target OS |
+| Writing `--vendor Example Learning` unquoted | Shell splits arguments | Use `--vendor "Example Learning"` |
+| Assuming vendor metadata is a digital signature | Publisher cannot be verified | Use real signing/distribution mechanisms |
+| Using Windows ICO on Linux/macOS | Wrong platform icon format | Export OS-appropriate PNG/ICNS |
+| Renaming PNG to ICO | Icon remains invalid | Perform real format conversion |
+| Assuming `--icon` resolves from `--input` | Icon file not found | Use path relative to working directory |
+| Adding `--win-console` to Linux command | Invalid platform option | Use that flag only on Windows |
+| Using `--main-jar input/app-demo.jar` with `--input input` | Main JAR path can fail | `--main-jar app-demo.jar` |
+| Checking `jpackage` output without running launcher | Startup/module/resource errors go undetected | Run the actual app image |
+| Treating `app-image` as a native installer | Lacks install/uninstall flow | Build a separate installer if needed |
+| Assuming `--icon` automatically changes JavaFX/Swing stage icon | UI icon does not match expectation | Set via framework API |
+| Building with a new JDK and forgetting to update bundled runtime | App still ships old runtime if not rebuilt | Repackage and distribute updated release |
 
-## 11. Bài tập có đáp án
+## 11. Exercises with answers
 
-**Câu 1.** Bốn tùy chọn quan trọng nhất của chủ đề là gì?  
-**Đáp án:** `--name`, `--app-version`, `--vendor` và `--icon`.
+**Q1.** What are the four most important options for this topic?  
+**Answer:** `--name`, `--app-version`, `--vendor`, and `--icon`.
 
-**Câu 2.** Nếu không đặt `--app-version`, mặc định theo Oracle là gì?  
-**Đáp án:** `1.0`. Với bản phát hành thật nên đặt version rõ ràng.
+**Q2.** If `--app-version` is not set, what is the default according to Oracle?  
+**Answer:** `1.0`. For real releases, set the version explicitly.
 
-**Câu 3.** `--app-version 2.4.1` có khiến `java.version` là `2.4.1` không?  
-**Đáp án:** Không. Đó là hai tầng phiên bản khác nhau.
+**Q3.** Does `--app-version 2.4.1` make `java.version` equal to `2.4.1`?  
+**Answer:** No. Those are two different version layers.
 
-**Câu 4.** Windows dùng file icon định dạng nào? Linux, macOS dùng gì?  
-**Đáp án:** Windows `.ico`, Linux `.png`, macOS `.icns`.
+**Q4.** Which icon format does Windows use? What do Linux and macOS use?  
+**Answer:** Windows `.ico`, Linux `.png`, macOS `.icns`.
 
-**Câu 5.** `--icon assets/lesson.ico` được tính đường dẫn từ đâu?  
-**Đáp án:** Từ current working directory của shell (nếu là đường dẫn tương đối), không tự từ `--input`.
+**Q5.** Where is `--icon assets/lesson.ico` resolved from?  
+**Answer:** From the shell's current working directory (if a relative path), not automatically from `--input`.
 
-**Câu 6.** Nếu `--input input` và JAR nằm ở `input/app-demo.jar` thì `--main-jar` cần ghi gì?  
-**Đáp án:** `app-demo.jar`.
+**Q6.** If `--input input` and the JAR is at `input/app-demo.jar`, what should `--main-jar` be set to?  
+**Answer:** `app-demo.jar`.
 
-**Câu 7.** Có thể dùng `--vendor` thay cho code signing không?  
-**Đáp án:** Không; vendor chỉ là chuỗi thông tin, không xác thực tác giả.
+**Q7.** Can `--vendor` be used instead of code signing?  
+**Answer:** No; vendor is just an informational string and does not verify the author.
 
-**Câu 8.** Cách kiểm tra version/vendor của launcher Windows trong demo là gì?  
-**Đáp án:** Dùng `(Get-Item .\dist\LessonDesk\LessonDesk.exe).VersionInfo` và xem `ProductVersion`, `CompanyName`, v.v.
+**Q8.** How was the Windows launcher's version/vendor checked in the demo?  
+**Answer:** Using `(Get-Item .\dist\LessonDesk\LessonDesk.exe).VersionInfo` and checking `ProductVersion`, `CompanyName`, etc.
 
-**Câu 9.** `--type app-image` tạo installer `msi` đúng không?  
-**Đáp án:** Không; nó tạo application image. Tạo installer cần `--type` thích hợp và môi trường native tương ứng.
+**Q9.** Does `--type app-image` create an `msi` installer?  
+**Answer:** No; it creates an application image. Creating an installer requires the appropriate `--type` and matching native environment.
 
-## 12. Tổng kết và tài liệu tham khảo chính thức
+## 12. Summary and official references
 
-**Tư duy đúng:** metadata cho **sản phẩm được đóng gói**, không phải các trường bắt buộc trong lớp Java. Khi phát hành, xác định một **tên sản phẩm**, một **version có thể nâng cấp**, một **vendor đúng**, một **icon phù hợp từng OS**; truyền rõ vào `jpackage`, build app image và chạy launcher thật trước khi đưa tới người dùng.
+**Right mindset:** metadata describes the **packaged product**, not mandatory fields inside Java classes. When releasing, define a **product name**, an **upgradeable version**, an **accurate vendor**, and an **OS-appropriate icon**; pass them explicitly to `jpackage`, build the app image, and run the real launcher before delivering to users.
 
-`jpackage` chính thức từ Java 16, vẫn được hỗ trợ trong Java 17+; không dùng hướng dẫn incubator Java 14 cho dự án mới.
+`jpackage` has been official since Java 16 and remains supported in Java 17+; do not use Java 14 incubator instructions for new projects.
 
-Nguồn chính thức:
+Official sources:
 
-- [Oracle Java SE 25 — Basic Packaging](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html): ý nghĩa và mặc định của tên, version, vendor, icon.
-- [Oracle Java SE 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): tham số hiện hành `--name`, `--app-version`, `--vendor`, `--icon`.
-- [Oracle Java SE 21 — Override jpackage Resources](https://docs.oracle.com/en/java/javase/21/jpackage/override-jpackage-resources.html): tài nguyên icon theo OS và `--resource-dir`.
-- [Oracle Java SE 21 — Packaging Overview](https://docs.oracle.com/en/java/javase/21/jpackage/packaging-overview.html): `app-image` và giới hạn nền tảng.
-- [Oracle JDK 16 Release Notes](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): quá trình chuẩn hóa `jpackage` từ Java 14 tới Java 16.
+- [Oracle Java SE 25 — Basic Packaging](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html): meaning and defaults of name, version, vendor, icon.
+- [Oracle Java SE 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): current `--name`, `--app-version`, `--vendor`, `--icon` options.
+- [Oracle Java SE 21 — Override jpackage Resources](https://docs.oracle.com/en/java/javase/21/jpackage/override-jpackage-resources.html): OS-specific icon resources and `--resource-dir`.
+- [Oracle Java SE 21 — Packaging Overview](https://docs.oracle.com/en/java/javase/21/jpackage/packaging-overview.html): `app-image` and platform limitations.
+- [Oracle JDK 16 Release Notes](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): standardization of `jpackage` from Java 14 to Java 16.

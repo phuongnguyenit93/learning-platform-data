@@ -1,10 +1,10 @@
-# Primitive, wrapper và Object: nhận diện khác biệt dù giá trị dữ liệu trông giống nhau
+# Primitives, Wrappers, and Object: Recognizing Differences Despite Identical-Looking Values
 
-> **Phạm vi:** Bài thuộc chương **MethodHandle** của module `JAVA_VERSION_JAVA18`. Java 18 (JEP 416) thay đổi cách triển khai core reflection dựa trên method handles, nhưng bài này sử dụng các API công khai `java.lang.invoke.MethodHandle`, `MethodType` và `MethodHandles` vẫn còn áp dụng trên JDK hiện đại. Mục tiêu là đọc đúng kiểu **primitive**, **wrapper** và **Object** trong chữ ký handle, phân biệt `invokeExact` với `invoke`/`asType` và chẩn đoán lỗi khi dữ liệu runtime trông giống nhau nhưng kiểu tại call site không tương thích. Không dùng API nội bộ, cách gọi hoặc kỹ thuật legacy.
+> **Scope:** This lesson belongs to the **MethodHandle** chapter of the `JAVA_VERSION_JAVA18` module. Java 18 (JEP 416) changed how core reflection is implemented using method handles, yet this lesson uses public `java.lang.invoke.MethodHandle`, `MethodType`, and `MethodHandles` APIs that remain valid on modern JDKs. The goal is to accurately read **primitive**, **wrapper**, and **`Object`** types in handle signatures, distinguish `invokeExact` from `invoke`/`asType`, and diagnose errors when runtime data looks alike yet call-site types are incompatible. No internal APIs, workarounds, or legacy techniques are used.
 
-## 1. Cùng giá trị 42 không có nghĩa cùng kiểu
+## 1. The Same Value 42 Does Not Mean the Same Type
 
-Ba đoạn Java sau có thể cùng in ra `42`:
+These three Java snippets can all print `42`:
 
 ~~~java
 int raw = 42;
@@ -16,30 +16,30 @@ System.out.println(boxed);  // 42
 System.out.println(erased); // 42
 ~~~
 
-Nhưng chúng có **kiểu tại compile time** khác nhau:
+Yet they have different **compile-time types**:
 
-| Biến | Kiểu tĩnh | Giá trị khi chạy | Điểm khác biệt |
+| Variable | Static Type | Runtime Value | Key Difference |
 |---|---|---|---|
-| `raw` | `int` | Primitive 42 | Không phải object; không thể giữ `null`. |
-| `boxed` | `Integer` | Wrapper chứa 42 | Là reference; có thể là `null`. |
-| `erased` | `Object` | Thực tế đang tham chiếu `Integer(42)` | Kiểu tĩnh không nói chắc object là `Integer`. |
+| `raw` | `int` | Primitive 42 | Not an object; cannot hold `null`. |
+| `boxed` | `Integer` | Wrapper holding 42 | A reference; may be `null`. |
+| `erased` | `Object` | Actually references `Integer(42)` | Static type does not guarantee the object is an `Integer`. |
 
-Các phép gán có thể được Java tự boxing/unboxing hoặc widening reference, nhưng **`MethodHandle.invokeExact` không tự áp dụng các chuyển đổi đó để sửa chữ ký call site**.
+Assignments may rely on Java's automatic boxing/unboxing or reference widening, yet **`MethodHandle.invokeExact` never applies those conversions to fix a call-site signature**.
 
 ~~~text
-Giá trị hiển thị:          42            42                42
-Kiểu compile time:         int           Integer           Object
-MethodType tương ứng:      (int)int      (Integer)Integer   (Object)Object
+Displayed value:           42            42                42
+Compile-time type:         int           Integer           Object
+Corresponding MethodType:  (int)int      (Integer)Integer   (Object)Object
                                  \          |                /
-                                Bằng nhau về dữ liệu không đồng nghĩa
-                                bằng nhau về chữ ký JVM.
+                                Equal data values do not mean
+                                equal JVM signatures.
 ~~~
 
-Cần luôn tách ba điều: **giá trị**, **kiểu tĩnh của biểu thức tại call site** và **`MethodType` của target handle**.
+Always separate three things: the **value**, the **static type of the expression at the call site**, and the **`MethodType` of the target handle**.
 
-## 2. MethodType là hợp đồng của MethodHandle
+## 2. MethodType Is the Contract of MethodHandle
 
-Mỗi `MethodHandle` có một `MethodType` xác định **kiểu trả về** và **danh sách kiểu tham số theo thứ tự**.
+Every `MethodHandle` has a `MethodType` specifying its **return type** and **ordered list of parameter types**.
 
 ~~~java
 import java.lang.invoke.MethodType;
@@ -52,7 +52,7 @@ MethodType generic =
         MethodType.methodType(Object.class, Object.class);
 ~~~
 
-Tham số **đầu tiên** của `MethodType.methodType` là **return type**, các tham số tiếp theo là **parameter types**. Ba mô tả trên lần lượt được biểu diễn:
+The **first** argument of `MethodType.methodType` is the **return type**, followed by **parameter types**. The three descriptors above are represented respectively as:
 
 ~~~text
 (int)int
@@ -60,16 +60,16 @@ Tham số **đầu tiên** của `MethodType.methodType` là **return type**, c�
 (Object)Object
 ~~~
 
-Bảng so sánh:
+Comparison table:
 
-| `MethodType` | Tham số | Kiểu trả về | Có primitive? |
+| `MethodType` | Parameter | Return Type | Has Primitive? |
 |---|---|---|---|
-| `(int)int` | `int` | `int` | Có |
-| `(Integer)Integer` | `Integer` | `Integer` | Không |
-| `(Object)Object` | `Object` | `Object` | Không |
-| `(int)Object` | `int` | `Object` | Có |
+| `(int)int` | `int` | `int` | Yes |
+| `(Integer)Integer` | `Integer` | `Integer` | No |
+| `(Object)Object` | `Object` | `Object` | No |
+| `(int)Object` | `int` | `Object` | Yes |
 
-`MethodType.equals` so sánh cả kiểu trả về lẫn **từng kiểu tham số**, không so sánh giá trị dữ liệu.
+`MethodType.equals` compares both the return type and **every parameter type**, not data values.
 
 ~~~java
 System.out.println(primitive.equals(wrapper)); // false
@@ -77,11 +77,11 @@ System.out.println(wrapper.equals(generic));   // false
 System.out.println(primitive.equals(generic)); // false
 ~~~
 
-**Lưu ý:** Kiểu trả về cũng là một phần của descriptor. `(int)int` và `(int)Object` **khác nhau** mặc dù đều nhận một `int`.
+**Note:** The return type is also part of the descriptor. `(int)int` and `(int)Object` are **different** even though both accept an `int`.
 
-### wrap(), unwrap() và generic() chỉ tạo MethodType mới
+### wrap(), unwrap(), and generic() Only Create New MethodType Objects
 
-`MethodType` cung cấp các helper:
+`MethodType` provides helper methods:
 
 ~~~java
 MethodType p = MethodType.methodType(int.class, int.class);
@@ -91,16 +91,16 @@ System.out.println(p.generic());  // (Object)Object
 System.out.println(p.wrap().unwrap().equals(p)); // true
 ~~~
 
-- `wrap()` thay các primitive bằng wrapper tương ứng.
-- `unwrap()` chuyển wrapper tương ứng về primitive.
-- `generic()` đưa tham số và return type về `Object`.
-- Các thao tác này **chỉ tạo/biến đổi đối tượng MethodType**, không tự thay đổi handle đang có.
+- `wrap()` replaces primitives with their corresponding wrappers.
+- `unwrap()` converts wrappers back to primitives.
+- `generic()` replaces parameter and return types with `Object`.
+- These operations **only construct/transform `MethodType` objects**; they do not modify any existing handle.
 
-Muốn một handle có kiểu khác cần dùng adapter như `asType(...)` và tuân thủ quy tắc chuyển đổi của API.
+To give a handle a different type, use an adapter like `asType(...)` while adhering to the API's conversion rules.
 
-## 3. Tạo ba handle tương ứng bằng MethodHandles.identity
+## 3. Creating Three Corresponding Handles via MethodHandles.identity
 
-`MethodHandles.identity(type)` tạo handle nhận một tham số `type` và trả về chính tham số đó.
+`MethodHandles.identity(type)` creates a handle taking one argument of `type` and returning that same value.
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -115,20 +115,20 @@ System.out.println(wrapper.type());   // (Integer)Integer
 System.out.println(generic.type());   // (Object)Object
 ~~~
 
-`identity(int.class)` không “giống hệt” `identity(Integer.class)` ở cấp MethodHandle. Cả hai có thể trả giá trị in ra `42`, nhưng một handle có primitive `int`, handle còn lại có reference `Integer`.
+`identity(int.class)` is not "identical" to `identity(Integer.class)` at the MethodHandle level. Both can return a value printing `42`, yet one handle carries primitive `int` while the other carries reference `Integer`.
 
-Trong ứng dụng thực tế, chữ ký tương tự được tạo bởi `MethodHandles.Lookup.findStatic`, `findVirtual` hoặc `unreflect`. Vì `identity` không phụ thuộc phương thức của ứng dụng, nó phù hợp để cô lập và kiểm chứng hành vi chuyển đổi kiểu.
+In real applications, similar signatures come from `MethodHandles.Lookup.findStatic`, `findVirtual`, or `unreflect`. Because `identity` does not depend on application methods, it is ideal for isolating and verifying type conversion behavior.
 
-## 4. invokeExact: chữ ký tại call site phải trùng hoàn toàn
+## 4. invokeExact: The Call-Site Signature Must Match Completely
 
-Theo Javadoc, `invokeExact` là phương thức **signature-polymorphic**. JVM so khớp descriptor được biên dịch tại call site với `MethodHandle.type()`:
+Per the Javadoc, `invokeExact` is a **signature-polymorphic** method. The JVM matches the descriptor compiled at the call site against `MethodHandle.type()`:
 
-- Kiểu và số lượng tham số phải trùng.
-- **Kiểu trả về** cũng phải trùng.
-- Không có boxing, unboxing hoặc ép kiểu reference tự động để sửa một descriptor không khớp.
-- Sai descriptor sẽ gây `WrongMethodTypeException` trước khi hành vi của target được gọi.
+- Parameter types and count must match.
+- **Return type** must also match.
+- There is no automatic boxing, unboxing, or reference casting to fix a mismatched descriptor.
+- Any descriptor mismatch throws `WrongMethodTypeException` before the target behavior runs.
 
-Các lời gọi **đúng**:
+**Valid** calls:
 
 ~~~java
 MethodHandle p = MethodHandles.identity(int.class);
@@ -144,103 +144,103 @@ Object ref = (Object)
         o.invokeExact((Object) Integer.valueOf(42));
 ~~~
 
-Ở dòng thứ ba, object runtime có thể là `Integer`, nhưng lời gọi được ép tĩnh thành `Object` để khớp handle `(Object)Object`.
+On the third line, the runtime object may be an `Integer`, yet the call statically casts it to `Object` to match `(Object)Object`.
 
-Các lời gọi **không khớp**:
+**Mismatched** calls:
 
 ~~~java
-// Handle (int)int; call site là (Integer)Integer:
+// Handle (int)int; call site is (Integer)Integer:
 Integer wrongArg = (Integer)
         p.invokeExact(Integer.valueOf(42));
 
-// Handle (int)int; call site là (int)Object:
+// Handle (int)int; call site is (int)Object:
 Object wrongReturn = (Object)
         p.invokeExact(42);
 
-// Runtime value là Integer nhưng biến có kiểu tĩnh Object.
-// Handle cần int, call site là (Object)int:
+// Runtime value is Integer, but variable has static type Object.
+// Handle expects int, call site is (Object)int:
 Object value = Integer.valueOf(42);
 int wrongStaticType = (int) p.invokeExact(value);
 ~~~
 
-Cả ba trường hợp đều dẫn đến `WrongMethodTypeException`. Đây là lỗi **chữ ký**, không phải vì giá trị `42` sai về toán học.
+All three cases produce `WrongMethodTypeException`. This is a **signature** error, not because the number `42` is mathematically invalid.
 
-### Kiểu trả về phụ thuộc ngữ cảnh của lời gọi
+### Return Type Depends on the Call Context
 
-Vì `invokeExact` là signature-polymorphic, kiểu ở phía **trái phép gán**, ép kiểu ngay trên expression hoặc ngữ cảnh dùng kết quả ảnh hưởng descriptor mà compiler ghi vào bytecode.
+Because `invokeExact` is signature-polymorphic, the type on the **left side**, a cast directly on the expression, or the usage context affects the descriptor emitted into bytecode by the compiler.
 
 ~~~java
-// Đúng: caller mong đợi int.
+// Right: caller expects int.
 int answer = (int) p.invokeExact(42);
 
-// Sai: caller mong đợi Object, target trả int.
+// Wrong: caller expects Object, target returns int.
 Object answerAsObject = (Object) p.invokeExact(42);
 ~~~
 
-`(Object)` ở ví dụ sai không phải “hãy boxing kết quả int” theo cơ chế của `invokeExact`; nó khiến call site mô tả return type `Object` và mismatch `(int)int`.
+`(Object)` in the failing example does not mean "box the `int` result" under `invokeExact`'s semantics; it makes the call site request return type `Object`, mismatching `(int)int`.
 
-Tương tự, nếu bỏ hẳn kết quả:
+Similarly, discarding the result altogether:
 
 ~~~java
-p.invokeExact(42); // Call site được xem như trả void; không khớp (int)int.
+p.invokeExact(42); // Call site is treated as returning void; mismatches (int)int.
 ~~~
 
-**Mẹo khi đọc stack trace:** kiểm tra `handle.type()` và các kiểu tĩnh tại dòng `invokeExact`, bao gồm return type. Đừng chỉ kiểm tra kiểu runtime của đối tượng chứa giá trị.
+**Tip when reading stack traces:** inspect `handle.type()` and the static types on the `invokeExact` line, including the return type. Do not check only the runtime class of the object holding the value.
 
-## 5. invoke: cho phép chuyển đổi như asType khi hợp lệ
+## 5. invoke: Permits Conversions Like asType When Valid
 
-`MethodHandle.invoke` cũng signature-polymorphic, nhưng linh hoạt hơn `invokeExact`. Nếu descriptor tại call site khác `handle.type()`, JVM có thể điều chỉnh **như thể** áp dụng `handle.asType(callSiteType)` rồi gọi theo kiểu chính xác.
+`MethodHandle.invoke` is also signature-polymorphic, yet more flexible than `invokeExact`. If the call-site descriptor differs from `handle.type()`, the JVM can adapt it **as if** applying `handle.asType(callSiteType)` and invoking with the exact type.
 
-Ví dụ, handle `(int)int` có thể được gọi qua các dạng:
+For example, a `(int)int` handle can be invoked in these ways:
 
 ~~~java
 MethodHandle primitive = MethodHandles.identity(int.class);
 
-// (int)int: trùng trực tiếp.
+// (int)int: direct match.
 int direct = (int) primitive.invoke(42);
 
-// (Integer)Integer: unbox tham số, box giá trị trả về.
+// (Integer)Integer: unboxes argument, boxes return value.
 Integer boxed = (Integer)
         primitive.invoke(Integer.valueOf(42));
 
-// (Object)Object: cast/unbox object đầu vào;
-// box int đầu ra thành Integer rồi xem như Object.
+// (Object)Object: casts/unboxes input object;
+// boxes output int to Integer then views as Object.
 Object generic = (Object)
         primitive.invoke((Object) Integer.valueOf(42));
 ~~~
 
-Cả ba có thể tạo giá trị `42`, nhưng đường đi chuyển đổi khác nhau.
+All three can produce `42`, yet their conversion paths differ.
 
-| Call site của `invoke` | Handle gốc | Chuyển đổi bắt buộc |
+| `invoke` Call Site | Original Handle | Required Conversions |
 |---|---|---|
-| `(int)int` | `(int)int` | Không cần adapter. |
+| `(int)int` | `(int)int` | No adapter needed. |
 | `(Integer)Integer` | `(int)int` | `Integer → int` (unbox); `int → Integer` (box). |
-| `(Object)Object` với runtime `Integer` | `(int)int` | `Object → int` (cast/unbox); `int → Integer → Object`. |
+| `(Object)Object` with runtime `Integer` | `(int)int` | `Object → int` (cast/unbox); `int → Integer → Object`. |
 
-Khả năng điều chỉnh **không đồng nghĩa chấp nhận mọi giá trị**:
+Adaptation capability **does not mean accepting arbitrary values**:
 
 ~~~java
 Object wrong = (Object) "42";
 
-// Không tự parse "42" thành int:
+// Does not automatically parse "42" into int:
 Object failed = (Object) primitive.invoke(wrong);
 ~~~
 
-Ở ví dụ trên, kiểu tĩnh `Object` cho phép tạo adapter `(Object)Object`, nhưng giá trị runtime là `String`, không phải wrapper số phù hợp. Khi cố unbox, conversion thất bại với `ClassCastException`.
+In this example, static type `Object` allows creating the `(Object)Object` adapter, yet the runtime value is a `String`, not an eligible numeric wrapper. Attempting to unbox fails with `ClassCastException`.
 
-Với `null`:
+With `null`:
 
 ~~~java
 Object missing = null;
 Object failed = (Object) primitive.invoke(missing);
-// NullPointerException khi adapter cần unbox thành int.
+// NullPointerException when adapter attempts to unbox to int.
 ~~~
 
-Nếu không tồn tại phép chuyển đổi phù hợp về mặt **kiểu**, `invoke` hoặc `asType` thất bại bằng `WrongMethodTypeException`. Nếu adapter tạo được nhưng **giá trị runtime** không dùng được, lỗi thường là `ClassCastException` hoặc `NullPointerException`.
+If no valid **type-level** conversion exists, `invoke` or `asType` fails with `WrongMethodTypeException`. If an adapter can be built yet the **runtime value** is unusable, the error is typically `ClassCastException` or `NullPointerException`.
 
-## 6. asType: tạo một góc nhìn có kiểu khác, không đổi handle gốc
+## 6. asType: Creates a Differently Typed View Without Mutating the Original Handle
 
-Có thể tạo adapter tường minh:
+You can create an adapter explicitly:
 
 ~~~java
 MethodHandle primitive = MethodHandles.identity(int.class);
@@ -257,14 +257,14 @@ Integer result = (Integer)
         boxedView.invokeExact(Integer.valueOf(42));
 ~~~
 
-Ở đây:
+Here:
 
-1. `primitive` vẫn có kiểu `(int)int` và không bị thay đổi.
-2. `boxedView` công khai kiểu `(Integer)Integer`.
-3. Khi gọi `boxedView.invokeExact` với `Integer`, descriptor trùng **adapter**.
-4. Adapter thực hiện unboxing trước khi gọi handle gốc và boxing khi trả về.
+1. `primitive` still has type `(int)int` and is unmodified.
+2. `boxedView` exposes type `(Integer)Integer`.
+3. When calling `boxedView.invokeExact` with `Integer`, the descriptor matches the **adapter**.
+4. The adapter unboxes before calling the original handle and boxes on return.
 
-Cũng có thể tạo adapter generic:
+You can also create a generic adapter:
 
 ~~~java
 MethodType objectType =
@@ -276,33 +276,33 @@ Object result = (Object) objectView.invokeExact(
         (Object) Integer.valueOf(42));
 ~~~
 
-Adapter này chấp nhận call site `(Object)Object`, nhưng **không bảo đảm mọi object runtime hợp lệ**:
+This adapter accepts a `(Object)Object` call site, yet **does not guarantee all runtime objects are valid**:
 
-| Giá trị truyền cho `objectView` | Diễn biến |
+| Value Passed to `objectView` | Outcome |
 |---|---|
-| `Integer.valueOf(42)` | Unbox được thành `int`, trả về `Integer` trong `Object`. |
-| Một wrapper có thể unbox rồi widening phù hợp | Có thể được chấp nhận theo hợp đồng `asType`. |
-| `"42"` | `ClassCastException`, vì `String` không phải wrapper có thể unbox thành `int`. |
-| `null` | `NullPointerException` khi unbox thành `int`. |
+| `Integer.valueOf(42)` | Unboxes to `int`, returns `Integer` as `Object`. |
+| A wrapper that can unbox and widen appropriately | May be accepted per `asType` contract. |
+| `"42"` | `ClassCastException`, since `String` is not a wrapper unboxable to `int`. |
+| `null` | `NullPointerException` when unboxing to `int`. |
 
-### asType không cho phép mọi chuyển đổi số
+### asType Does Not Allow All Numeric Conversions
 
-`asType` tuân theo các chuyển đổi primitive widening và chuyển đổi boxing/unboxing hợp lệ, **không** thực hiện mọi narrowing hay parse chuỗi.
+`asType` obeys valid primitive widening and boxing/unboxing conversions; it does **not** perform arbitrary narrowing or string parsing.
 
 ~~~java
 MethodHandle primitive = MethodHandles.identity(int.class);
 
-// Adapter cần nhận long rồi chuyển long -> int: narrowing,
-// không được asType tự cho phép.
+// Adapter needs to take long and convert long -> int: narrowing,
+// not permitted automatically by asType.
 primitive.asType(MethodType.methodType(int.class, long.class));
 // WrongMethodTypeException.
 ~~~
 
-Nếu thực sự cần chuyển đổi tường minh có semantics khác, xem `MethodHandles.explicitCastArguments` hoặc dựng một adapter chủ động xử lý chuyển đổi dữ liệu, với kiểm thử tràn/narrowing. Đừng mặc định chuyển đổi kiểu nguy hiểm là miễn phí hoặc giữ nguyên thông tin.
+If you truly need explicit conversions with different semantics, see `MethodHandles.explicitCastArguments` or construct a dedicated adapter that handles data conversion explicitly, with overflow/narrowing tests. Never assume hazardous type conversions are free or lossless.
 
-## 7. Một chương trình Java 18+ kiểm chứng đầy đủ
+## 7. A Complete Java 18+ Verification Program
 
-Lưu tệp `PrimitiveWrapperObjectDemo.java`. Ví dụ **không cần thư viện ngoài, DNS hoặc preview feature**; các type và giá trị được lựa chọn để cô lập từng quy tắc.
+Save `PrimitiveWrapperObjectDemo.java`. The example **needs no external libraries, DNS, or preview features**; types and values are chosen to isolate each rule.
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -358,7 +358,7 @@ public final class PrimitiveWrapperObjectDemo {
             throw new AssertionError("MethodType contract mismatch");
         }
 
-        // invokeExact: phải khớp cả parameter và return.
+        // invokeExact: must match both parameter and return.
         int exactInt = (int) p.invokeExact(42);
         Integer exactWrapper =
                 (Integer) w.invokeExact(Integer.valueOf(42));
@@ -369,11 +369,11 @@ public final class PrimitiveWrapperObjectDemo {
         System.out.println("EXACT_INTEGER=" + exactWrapper);
         System.out.println("EXACT_OBJECT=" + exactObject);
 
-        // Wrapper có thể null vì không phải primitive.
+        // Wrapper can be null since it is not primitive.
         Integer nullable = (Integer) w.invokeExact((Integer) null);
         System.out.println("EXACT_NULL_WRAPPER=" + nullable);
 
-        // invoke: tự thích ứng khi có boxing/unboxing hợp lệ.
+        // invoke: adapts when valid boxing/unboxing exists.
         Integer inexactWrapper =
                 (Integer) p.invoke(Integer.valueOf(42));
         Object inexactObject =
@@ -382,7 +382,7 @@ public final class PrimitiveWrapperObjectDemo {
         System.out.println("INVOKE_INTEGER=" + inexactWrapper);
         System.out.println("INVOKE_OBJECT=" + inexactObject);
 
-        // Adapter tường minh: handle gốc vẫn giữ type (int)int.
+        // Explicit adapter: original handle keeps type (int)int.
         MethodHandle boxedView = p.asType(wType);
         MethodHandle objectView = p.asType(oType);
 
@@ -394,11 +394,11 @@ public final class PrimitiveWrapperObjectDemo {
         System.out.println("ADAPTED_INTEGER=" + fromBoxedAdapter);
         System.out.println("ADAPTED_OBJECT=" + fromObjectAdapter);
 
-        // invokeWithArguments nhận Object và box primitive return.
+        // invokeWithArguments takes Object and boxes primitive return.
         Object viaArguments = p.invokeWithArguments(Integer.valueOf(42));
         System.out.println("WITH_ARGUMENTS=" + viaArguments);
 
-        // Sai argument descriptor: (Integer)Integer != (int)int.
+        // Wrong argument descriptor: (Integer)Integer != (int)int.
         expect("WRONG_EXACT_ARGUMENT",
                 WrongMethodTypeException.class,
                 () -> {
@@ -406,14 +406,14 @@ public final class PrimitiveWrapperObjectDemo {
                             (Integer) p.invokeExact(Integer.valueOf(42));
                 });
 
-        // Sai return descriptor: (int)Object != (int)int.
+        // Wrong return descriptor: (int)Object != (int)int.
         expect("WRONG_EXACT_RETURN",
                 WrongMethodTypeException.class,
                 () -> {
                     Object unused = (Object) p.invokeExact(42);
                 });
 
-        // Kiểu tĩnh Object khác int, dù runtime là Integer.
+        // Static type Object differs from int, even though runtime is Integer.
         expect("WRONG_STATIC_TYPE",
                 WrongMethodTypeException.class,
                 () -> {
@@ -421,7 +421,7 @@ public final class PrimitiveWrapperObjectDemo {
                     int unused = (int) p.invokeExact(value);
                 });
 
-        // Adapter tồn tại, nhưng runtime object không thể unbox.
+        // Adapter exists, yet runtime object cannot unbox.
         expect("RUNTIME_WRONG_WRAPPER",
                 ClassCastException.class,
                 () -> {
@@ -429,7 +429,7 @@ public final class PrimitiveWrapperObjectDemo {
                             (Object) objectView.invokeExact((Object) "42");
                 });
 
-        // Adapter tồn tại, nhưng unboxing null -> NPE.
+        // Adapter exists, yet unboxing null -> NPE.
         expect("RUNTIME_NULL_UNBOX",
                 NullPointerException.class,
                 () -> {
@@ -437,7 +437,7 @@ public final class PrimitiveWrapperObjectDemo {
                             (Object) objectView.invokeExact((Object) null);
                 });
 
-        // asType không tự làm narrowing primitive long -> int.
+        // asType does not perform primitive narrowing long -> int.
         expect("NARROWING_NOT_ALLOWED",
                 WrongMethodTypeException.class,
                 () -> {
@@ -447,14 +447,14 @@ public final class PrimitiveWrapperObjectDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 18+:
+Compile and run with JDK 18+:
 
 ~~~shell
 javac PrimitiveWrapperObjectDemo.java
 java PrimitiveWrapperObjectDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 TYPES: (int)int | (Integer)Integer | (Object)Object
@@ -475,22 +475,22 @@ RUNTIME_NULL_UNBOX: NullPointerException
 NARROWING_NOT_ALLOWED: WrongMethodTypeException
 ~~~
 
-**Ý nghĩa của ví dụ:** cùng các dòng chứa số `42`, nhưng `MethodHandle.type()` và kiểu ở call site quyết định cách gọi được chấp nhận. Các ca lỗi giúp tách sai **descriptor** khỏi sai **giá trị runtime**.
+**Significance of the example:** each line involves the number `42`, yet `MethodHandle.type()` and the call-site types govern which invocations are accepted. The failure cases separate **descriptor** errors from **runtime value** errors.
 
-Trong helper `expect`, `catch (Throwable)` chỉ dùng để **kiểm chứng**, nhằm quan sát chính xác lỗi từ `MethodHandle`. Code ứng dụng nên bắt các lỗi dự kiến theo chính sách cụ thể, không bắt `Throwable` rộng rồi bỏ qua `Error` của JVM.
+In the `expect` helper, `catch (Throwable)` is used purely for **verification** to observe the exact error from `MethodHandle`. Application code should catch expected exceptions under a specific policy rather than catching `Throwable` broadly and ignoring JVM `Error`s.
 
-## 8. Nhận diện lỗi theo giai đoạn thay vì nhìn giá trị
+## 8. Identifying Errors by Stage Instead of Looking at Values
 
-| Quan sát | Tầng xảy ra lỗi | Cần kiểm tra |
+| Observation | Failure Layer | What to Inspect |
 |---|---|---|
-| `WrongMethodTypeException` khi `invokeExact` | Descriptor call site không trùng `handle.type()`. | Kiểu tĩnh arguments **và return**; số lượng, thứ tự tham số. |
-| `WrongMethodTypeException` khi `invoke`/`asType` | Không tạo được adapter phù hợp về mặt kiểu. | Cặp kiểu nguồn/đích; có đang cần narrowing không được hỗ trợ? |
-| `ClassCastException` khi chuyển từ `Object` | Adapter có thể tạo được nhưng object runtime không cast/unbox được. | Object thật là kiểu gì? `String` không phải `Integer`. |
-| `NullPointerException` khi unboxing | Đối số reference là `null` nhưng target cần primitive. | Nullable data boundary; kiểm tra trước khi gọi. |
-| Kết quả `Integer` dù handle trả `int` | Chế độ gọi/adapter có boxing kiểu trả về. | `invoke`, `asType`, `invokeWithArguments`. |
-| Handle `(Object)Object` nhận `Integer` bình thường | `Object` là reference supertype; target trả chính reference. | Đừng lầm chấp nhận object với việc thực hiện arithmetic int. |
+| `WrongMethodTypeException` on `invokeExact` | Call-site descriptor does not match `handle.type()`. | Static types of arguments **and return**; parameter count and order. |
+| `WrongMethodTypeException` on `invoke`/`asType` | Cannot construct a valid type-level adapter. | Source/target type pair; is an unsupported narrowing conversion required? |
+| `ClassCastException` converting from `Object` | Adapter was constructed, yet runtime object cannot cast/unbox. | What is the actual object type? `String` is not `Integer`. |
+| `NullPointerException` when unboxing | Reference argument is `null` while target needs primitive. | Nullable data boundary; validate before calling. |
+| Result is `Integer` even though handle returns `int` | Invocation mode or adapter boxed the return value. | `invoke`, `asType`, `invokeWithArguments`. |
+| `(Object)Object` handle accepts `Integer` normally | `Object` is a reference supertype; target returns the reference itself. | Do not confuse accepting an object with performing `int` arithmetic. |
 
-Một mẹo debug hiệu quả:
+A practical debugging tip:
 
 ~~~java
 System.out.println("Target type: " + handle.type());
@@ -498,17 +498,17 @@ System.out.println("Argument runtime class: "
         + (arg == null ? "null" : arg.getClass().getName()));
 ~~~
 
-Để biết **kiểu tĩnh của call site**, phải xem source và cast trên biểu thức `invokeExact`/`invoke`, hoặc descriptor bytecode khi cần điều tra nâng cao. `arg.getClass()` chỉ cho biết kiểu runtime; nó không thay thế kiểu compile time đã được compiler ghi vào call site.
+To know the **call-site static type**, inspect the source code and casts on the `invokeExact`/`invoke` expression, or bytecode descriptors for deeper investigation. `arg.getClass()` tells you only the runtime type; it does not override the compile-time type written into the call site by the compiler.
 
-## 9. Boxing, null và dữ liệu từ collection/JSON
+## 9. Boxing, Null, and Data from Collections/JSON
 
-Trong ứng dụng thật, dữ liệu từ `Map<String, Object>`, collection hoặc parser JSON thường đi vào API dưới dạng `Object`:
+In real applications, data from a `Map<String, Object>`, collection, or JSON parser often enters an API as `Object`:
 
 ~~~java
-Object input = payload.get("quantity"); // Có thể là Integer, Long, String, null...
+Object input = payload.get("quantity"); // Could be Integer, Long, String, null...
 ~~~
 
-Nếu target handle yêu cầu `int`, cần một **ranh giới chuẩn hóa dữ liệu**:
+If the target handle requires `int`, establish a **data normalization boundary**:
 
 ~~~java
 static int requireInt(Object value) {
@@ -524,72 +524,72 @@ int quantity = requireInt(input);
 int normalized = (int) intHandle.invokeExact(quantity);
 ~~~
 
-Đây là lựa chọn hợp lý khi hợp đồng ứng dụng yêu cầu **đúng Integer**. Nếu muốn chấp nhận các `Number` khác, phải định nghĩa rõ quy tắc chuyển đổi, tràn số/narrowing và cách làm tròn. Đừng phụ thuộc `asType` để tự parse chuỗi, tự kiểm tra phạm vi dữ liệu hoặc tự sửa loại giá trị mà JSON parser trả về.
+This is a sound choice when the application contract strictly expects **an `Integer`**. If other `Number` types should be accepted, explicitly define conversion, overflow/narrowing, and rounding rules. Do not depend on `asType` to parse strings, validate ranges, or coerce whatever types a JSON parser emits.
 
-Với handle `(Integer)Integer`, `null` có thể được truyền qua hoặc xử lý bởi code mục tiêu, tùy method. Với handle `(int)int`, giá trị null bắt buộc phải được xử lý **trước khi unbox**; không có primitive `int` null.
+With a `(Integer)Integer` handle, `null` can pass through or be handled by the target method depending on its contract. With a `(int)int` handle, `null` must be handled **before unboxing**; there is no `null` primitive `int`.
 
-## 10. Đừng nhầm MethodHandle với Method.invoke của reflection
+## 10. Do Not Confuse MethodHandle with Reflection's Method.invoke
 
-`java.lang.reflect.Method.invoke` và `MethodHandle.invokeExact/invoke` **không có cùng hợp đồng gọi**:
+`java.lang.reflect.Method.invoke` and `MethodHandle.invokeExact/invoke` **do not share the same invocation contract**:
 
-| Đặc điểm | `Method.invoke` | `MethodHandle.invokeExact` | `MethodHandle.invoke` |
+| Characteristic | `Method.invoke` | `MethodHandle.invokeExact` | `MethodHandle.invoke` |
 |---|---|---|---|
-| Kiểu arguments ở API | `Object...` | Descriptor call site thực tế | Descriptor call site thực tế |
-| Matching descriptor | Theo hợp đồng reflection | Phải **khớp tuyệt đối** `MethodType` | Có thể thích ứng như `asType` |
-| Boxing/unboxing | Theo quy tắc invocation của reflection | **Không tự sửa mismatch** | Có thể chuyển đổi khi hợp lệ |
-| Lỗi target ném | Thường được bọc trong `InvocationTargetException` | Throwable từ target truyền qua không bị bọc theo cách reflection | Tương tự handle, không tự bọc như reflection |
-| Lỗi sai chữ ký | Có thể `IllegalArgumentException` | `WrongMethodTypeException` | `WrongMethodTypeException` nếu không chuyển đổi được |
+| Argument types in API | `Object...` | Actual call-site descriptor | Actual call-site descriptor |
+| Descriptor matching | Per reflection contract | Must **match `MethodType` strictly** | Can adapt like `asType` |
+| Boxing/unboxing | Per reflection invocation rules | **Never fixes mismatches** | Converts when valid |
+| Target-thrown errors | Usually wrapped in `InvocationTargetException` | Target `Throwable` propagates unwrapped by reflection | Same as handle, unwrapped |
+| Signature mismatch error | May throw `IllegalArgumentException` | `WrongMethodTypeException` | `WrongMethodTypeException` if unadaptable |
 
-JEP 416 tái triển khai core reflection bằng method handles nhưng **không xóa các khác biệt API công khai**. Không nên suy ra rằng `Method.invoke` từ Java 18 trở đi có hợp đồng `invokeExact` chỉ vì JVM dùng method handles ở tầng implementation.
+JEP 416 reimplemented core reflection with method handles, yet **did not erase public API differences**. Do not infer that `Method.invoke` from Java 18 onward behaves like `invokeExact` simply because the JVM uses method handles internally.
 
-## 11. Những lỗi phổ biến
+## 11. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | How to Handle |
 |---|---|---|
-| “Cùng in ra 42 nên kiểu giống nhau.” | `int`, `Integer`, `Object` có descriptor khác. | In `handle.type()` và xem kiểu tĩnh. |
-| Dùng `invokeExact` với biến `Object` cho target `int`. | Call site là `(Object)...`, không khớp `(int)...`. | Chuẩn hóa và ép kiểu trước, hoặc dùng adapter. |
-| Chỉ kiểm tra parameter types. | Return type cũng nằm trong `MethodType`. | Kiểm tra cả cast/ngữ cảnh nhận kết quả. |
-| Cho rằng `(Object) p.invokeExact(42)` boxing kết quả. | Call site yêu cầu `Object` nhưng handle trả `int`. | Dùng `invoke` hoặc `asType` khi cần boxing. |
-| Dùng `asType` để parse `"42"`. | Adapter không tự parse string. | Parse/validate dữ liệu ở tầng ứng dụng. |
-| Cho rằng adapter generic chấp nhận mọi object. | Runtime unboxing có thể thất bại. | Kiểm tra `getClass()` và null. |
-| Cho rằng wrapper `Integer` không thể null. | Wrapper là reference. | Kiểm tra null khi cần primitive. |
-| Nhầm `wrap()` làm thay đổi handle. | `MethodType.wrap()` chỉ trả MethodType khác. | Tạo adapter bằng `handle.asType(...)`. |
-| Lấy mọi mismatch làm `WrongMethodTypeException`. | Adapter có thể tạo được rồi runtime ném CCE/NPE. | Phân biệt type adaptation và value conversion. |
-| Mặc định chuyển primitive narrowing bằng `asType`. | `asType` không cho mọi narrowing conversion. | Dùng chuyển đổi chủ động, có test về range. |
+| "Both print 42 so their types are the same." | `int`, `Integer`, and `Object` have different descriptors. | Print `handle.type()` and inspect static types. |
+| Calling `invokeExact` with an `Object` variable for an `int` target. | Call site is `(Object)...`, mismatching `(int)...`. | Normalize and cast beforehand, or use an adapter. |
+| Checking only parameter types. | Return type is also part of `MethodType`. | Check the cast/usage context of the return value too. |
+| Assuming `(Object) p.invokeExact(42)` boxes the result. | Call site requests `Object`, yet handle returns `int`. | Use `invoke` or `asType` when boxing is needed. |
+| Using `asType` to parse `"42"`. | Adapters do not parse strings. | Parse/validate data in the application layer. |
+| Assuming a generic adapter accepts any object. | Runtime unboxing can fail. | Validate `getClass()` and null. |
+| Assuming wrapper `Integer` cannot be null. | Wrappers are reference types. | Check for null before converting to primitive. |
+| Mistaking `wrap()` as mutating the handle. | `MethodType.wrap()` only returns another `MethodType`. | Create an adapter via `handle.asType(...)`. |
+| Treating every mismatch as `WrongMethodTypeException`. | An adapter can succeed at creation, then throw CCE/NPE at runtime. | Distinguish type adaptation from value conversion. |
+| Expecting `asType` to do primitive narrowing. | `asType` forbids arbitrary narrowing conversions. | Perform explicit conversion with range tests. |
 
-## 12. Checklist kiểm chứng trên JDK đang dùng
+## 12. Verification Checklist on Your Target JDK
 
-- [ ] In `handle.type()` cho từng target.
-- [ ] Đối chiếu `MethodType.methodType`: return type **đứng trước** parameter types.
-- [ ] Thử `invokeExact` với `int`, `Integer` và `Object` theo đúng descriptor.
-- [ ] Tạo ca sai chỉ **argument type** và ca sai chỉ **return type**.
-- [ ] Thử `invoke` để quan sát boxing/unboxing khi `asType` hợp lệ.
-- [ ] Tạo `asType((Integer)Integer)` và `asType((Object)Object)` từ handle `(int)int`.
-- [ ] Thử `Object` đang giữ `Integer`, `String` và `null`.
-- [ ] Phân loại `WrongMethodTypeException`, `ClassCastException` và `NullPointerException`.
-- [ ] Thử `invokeWithArguments` để thấy primitive return được boxed.
-- [ ] Không suy ra tính đúng từ chuỗi in ra `42`; kiểm tra cả type và exception.
-- [ ] Ghi JDK/version trong báo cáo khi so sánh hành vi hoặc hiệu năng.
+- [ ] Print `handle.type()` for every target.
+- [ ] Verify `MethodType.methodType`: return type **comes before** parameter types.
+- [ ] Test `invokeExact` with `int`, `Integer`, and `Object` matching exact descriptors.
+- [ ] Create cases that mismatch only **argument type** and only **return type**.
+- [ ] Test `invoke` to observe boxing/unboxing when `asType` is valid.
+- [ ] Create `asType((Integer)Integer)` and `asType((Object)Object)` from a `(int)int` handle.
+- [ ] Test `Object` holding `Integer`, `String`, and `null`.
+- [ ] Distinguish `WrongMethodTypeException`, `ClassCastException`, and `NullPointerException`.
+- [ ] Test `invokeWithArguments` to observe primitive return boxing.
+- [ ] Do not judge correctness by printed `42`; verify both types and exceptions.
+- [ ] Record JDK/version in reports when comparing behavior or performance.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. `int raw = 42`, `Integer boxed = 42` và `Object value = 42` giống nhau ở đâu, khác nhau ở đâu?
-2. Vì sao `MethodType.methodType(int.class, int.class)` không bằng `MethodType.methodType(Integer.class, Integer.class)`?
-3. Với handle `(int)int`, tại sao `Integer result = (Integer) handle.invokeExact(Integer.valueOf(42))` ném `WrongMethodTypeException`?
-4. Tại sao kiểu trả về của biểu thức `invokeExact` quan trọng ngang với kiểu tham số?
-5. `invoke` có thể chấp nhận `Integer` cho handle cần `int` bằng cách nào?
-6. Nếu handle đã được `asType((Object)Object)`, vì sao truyền `"42"` vẫn có thể ném `ClassCastException`?
-7. Vì sao `null` hợp lệ với handle `(Integer)Integer` nhưng thất bại khi adapter phải unbox thành `int`?
-8. `MethodType.wrap()` có tự thay đổi handle `(int)int` thành `(Integer)Integer` không?
-9. `invokeWithArguments` trả kết quả primitive như thế nào?
-10. Vì sao không được suy ra hợp đồng của `Method.invoke` từ implementation nội bộ của JEP 416?
+1. How are `int raw = 42`, `Integer boxed = 42`, and `Object value = 42` alike, and how do they differ?
+2. Why does `MethodType.methodType(int.class, int.class)` not equal `MethodType.methodType(Integer.class, Integer.class)`?
+3. Given a `(int)int` handle, why does `Integer result = (Integer) handle.invokeExact(Integer.valueOf(42))` throw `WrongMethodTypeException`?
+4. Why is the return type of an `invokeExact` expression just as important as the parameter types?
+5. How can `invoke` accept an `Integer` for a handle expecting `int`?
+6. If a handle has been adapted with `asType((Object)Object)`, why can passing `"42"` still throw `ClassCastException`?
+7. Why is `null` valid for a `(Integer)Integer` handle, yet fails when an adapter must unbox it to `int`?
+8. Does `MethodType.wrap()` automatically change a `(int)int` handle into `(Integer)Integer`?
+9. How does `invokeWithArguments` return a primitive result?
+10. Why should you not infer the contract of `Method.invoke` from JEP 416's internal implementation?
 
-**Ghi nhớ:** MethodHandle được gọi theo **descriptor**, không theo “giá trị nhìn giống nhau”. `invokeExact` đòi khớp tuyệt đối `MethodType` (bao gồm return type); `invoke` có thể thích ứng như `asType`; adapter chỉ chuyển đổi trong giới hạn được cho phép và còn có thể gặp lỗi khi runtime object không phù hợp. `int`, `Integer` và `Object` là ba kiểu khác nhau dù đều có thể biểu diễn/giữ dữ liệu số 42.
+**Takeaway:** A `MethodHandle` is invoked by **descriptor**, not by "values that look alike." `invokeExact` enforces an exact `MethodType` match (including return type); `invoke` can adapt like `asType`; adapters convert only within permitted rules and can still fail when runtime objects are incompatible. `int`, `Integer`, and `Object` are three distinct types even when all represent or hold the value 42.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 26: `MethodHandle` – `invokeExact`, `invoke`, `invokeWithArguments`, `asType`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html).
-- [Java SE 26: `MethodType` – descriptor, primitive/wrapper, `wrap()` và `generic()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodType.html).
-- [Java SE 26: `MethodHandles` – `identity` và các adapter](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html).
+- [Java SE 26: `MethodType` – descriptors, primitive/wrapper, `wrap()`, and `generic()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodType.html).
+- [Java SE 26: `MethodHandles` – `identity` and adapters](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html).
 - [Java SE 26: `WrongMethodTypeException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html).
 - [OpenJDK JEP 416 – Reimplement Core Reflection with Method Handles (Java 18)](https://openjdk.org/jeps/416).

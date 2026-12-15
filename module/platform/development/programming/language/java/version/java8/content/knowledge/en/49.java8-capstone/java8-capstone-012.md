@@ -1,24 +1,24 @@
-# Xây annotation, đọc metadata và kiểm tra hợp đồng kiểu trong Java
+# Building Annotations, Reading Metadata, and Checking Type Contracts in Java
 
-## 1. Annotation là metadata có cấu trúc
+## 1. Annotations Are Typed Metadata
 
-Annotation cho phép gắn thông tin có kiểu vào declaration hoặc vị trí sử dụng kiểu trong Java. Compiler, annotation processor, framework hoặc chương trình dùng reflection có thể đọc metadata đó để kiểm tra quy ước, tạo mã, cấu hình dependency injection, mapping dữ liệu, routing hoặc validation.
+Annotations attach strongly typed metadata to declarations or type-use positions in Java. Compilers, annotation processors, frameworks, or programs using reflection can read that metadata to enforce conventions, generate code, wire dependency injection, map data, route requests, or validate constraints.
 
-Một annotation **không tự thay đổi hành vi của method hay kiểm tra dữ liệu**. Ví dụ, `@NonNull` do ứng dụng tự định nghĩa không tự ngăn `null`; cần static analyzer, annotation processor hoặc runtime validator hiểu và thực thi quy ước đó.
+An annotation **does not alter method behavior or validate data on its own**. For example, a custom `@NonNull` annotation does not prevent `null` automatically; a static analyzer, annotation processor, or runtime validator must interpret and enforce that convention.
 
-Bài này đi qua quy trình đầy đủ:
+This lesson walks through the full workflow:
 
-1. Thiết kế annotation: element hợp lệ, retention, target, default và annotation lặp.
-2. Đọc metadata lúc runtime bằng reflection, kể cả generic type và type-use annotation.
-3. Kiểm tra hợp đồng method và kiểu dữ liệu ở runtime.
-4. Dùng annotation processor để phát hiện khai báo sai ngay trong lúc compile.
-5. Chọn đúng cơ chế theo yêu cầu, hiểu giới hạn type erasure và module encapsulation.
+1. Designing annotations: valid element types, retention, targets, defaults, and repeatable annotations.
+2. Reading metadata at runtime via reflection, including generic types and type-use annotations.
+3. Checking method and type contracts at runtime.
+4. Using an annotation processor to catch invalid declarations at compile time.
+5. Choosing the right mechanism and understanding type erasure and module encapsulation limits.
 
-Ví dụ dùng annotation/reflection APIs hiện hành, tương thích nền tảng Java 8+ ở phần API cốt lõi. Các chương trình minh họa đã được biên dịch và chạy bằng JDK 24. Ví dụ processor dùng `Set.of` nên cần JDK 9+; toàn bộ phần code có thể chạy bằng JDK 17+.
+Examples use current annotation and reflection APIs, compatible with Java 8+ for the core APIs. The demo programs were compiled and run on JDK 24. The processor example uses `Set.of`, requiring JDK 9+; all code runs on JDK 17+.
 
-## 2. Khai báo annotation riêng
+## 2. Declaring Custom Annotations
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```java
 public @interface Audit {
@@ -27,7 +27,7 @@ public @interface Audit {
 }
 ```
 
-`@interface` khai báo một annotation type. Các method bên trong là **annotation elements**; chúng không có tham số và không khai báo `throws`. Khi sử dụng, caller cung cấp giá trị cho element bắt buộc:
+`@interface` declares an annotation type. Methods inside are **annotation elements**; they take no parameters and declare no `throws` clause. When applying the annotation, callers supply values for required elements:
 
 ```java
 @Audit(value = "invoice.create", actor = "billing-service")
@@ -36,7 +36,7 @@ public void createInvoice() {
 }
 ```
 
-Nếu annotation chỉ có một element tên `value`, có thể viết ngắn:
+If an annotation has a single required element named `value` (or all others have defaults), shorthand syntax works:
 
 ```java
 @Audit("invoice.create")
@@ -45,22 +45,22 @@ public void createInvoice() {
 }
 ```
 
-Nếu một element có `default`, caller được phép bỏ qua nó. Giá trị default được lấy từ định nghĩa annotation, không phải giá trị compiler tự suy ra từ context.
+When an element defines a `default`, callers may omit it. Default values come from the annotation definition, not inferred by the compiler from the call site.
 
-### 2.1. Kiểu dữ liệu được phép trong annotation element
+### 2.1. Allowed types for annotation elements
 
-Kiểu trả về của annotation element bị giới hạn ở:
+Return types of annotation elements are restricted to:
 
-- Primitive: `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `boolean`.
+- Primitives: `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `boolean`.
 - `String`.
-- `Class` hoặc `Class<?>`.
-- Enum.
-- Một annotation type khác.
-- Mảng một chiều của các kiểu được phép ở trên.
+- `Class` or `Class<?>`.
+- Enums.
+- Another annotation type.
+- One-dimensional arrays of the allowed types above.
 
-Không thể dùng `List<String>`, `Map`, kiểu generic tùy ý hoặc object runtime làm annotation element. Annotation được thiết kế như metadata khai báo, có thể lưu trong class file.
+You cannot use `List<String>`, `Map`, arbitrary generic types, or runtime objects as annotation elements. Annotations are designed as declarative metadata embeddable in class files.
 
-Ví dụ:
+Example:
 
 ```java
 public @interface Endpoint {
@@ -71,11 +71,11 @@ public @interface Endpoint {
 }
 ```
 
-`HttpMethod` phải là enum; `handler` nhận class literal như `InvoiceHandler.class`. Annotation element không thể là `new InvoiceHandler()`.
+`HttpMethod` must be an enum; `handler` accepts a class literal such as `InvoiceHandler.class`. An annotation element cannot be `new InvoiceHandler()`.
 
-### 2.2. Giá trị annotation phải ổn định
+### 2.2. Annotation values must be compile-time constants
 
-Giá trị annotation thường là literal, enum constant, class literal, annotation lồng nhau hoặc mảng các giá trị hợp lệ. Không gọi hàm để tính giá trị annotation khi runtime.
+Annotation values must be literals, enum constants, class literals, nested annotations, or arrays of valid constant values. You cannot call methods to compute annotation values at runtime.
 
 ```java
 @Endpoint(
@@ -88,33 +88,33 @@ class InvoiceController {
 }
 ```
 
-Khi đọc annotation, nếu element có default, accessor trả về default đó. Không cần tự kiểm tra caller đã viết element hay chưa nếu logic chỉ quan tâm giá trị cuối cùng.
+When reading an annotation, if an element has a default, its accessor returns that default. You do not need to check whether the caller explicitly wrote the element if your logic only cares about the effective value.
 
-## 3. Retention: metadata tồn tại đến khi nào?
+## 3. Retention: How Long Does Metadata Survive?
 
-`@Retention` quyết định annotation được giữ ở giai đoạn nào:
+`@Retention` determines which stage keeps the annotation:
 
-| Retention | Nơi tồn tại | Reflection runtime |
+| Retention | Where It Exists | Runtime Reflection |
 | --- | --- | --- |
-| `SOURCE` | Mã nguồn trong lúc compile | Không đọc được từ class đã biên dịch |
-| `CLASS` | Class file | Không được reflection runtime thông thường trả về |
-| `RUNTIME` | Class file và runtime | Đọc được bằng reflection |
+| `SOURCE` | Source code during compilation | Not readable from compiled classes |
+| `CLASS` | Class file | Not returned by standard runtime reflection |
+| `RUNTIME` | Class file and runtime | Readable via reflection |
 
-Nếu không khai báo `@Retention`, mặc định là `CLASS`. Hãy khai báo rõ retention để người dùng annotation biết framework có thể đọc nó ở giai đoạn nào.
+If `@Retention` is omitted, the default is `CLASS`. Declare retention explicitly so consumers know at which phase the annotation can be read.
 
-**`SOURCE`** phù hợp với metadata chỉ phục vụ compiler hoặc annotation processor. Sau compile, runtime không cần giữ annotation đó.
+**`SOURCE`** fits metadata consumed only by the compiler or annotation processors. After compilation, the runtime does not need it.
 
-**`CLASS`** phù hợp khi metadata cần được lưu trong bytecode nhưng không cần reflection runtime. Công cụ bytecode có thể đọc thông tin này.
+**`CLASS`** fits metadata stored in bytecode without needing runtime reflection. Bytecode tools can inspect this information.
 
-**`RUNTIME`** cần thiết khi framework/application đọc annotation bằng reflection, ví dụ routing, dependency injection, validation hoặc serialization.
+**`RUNTIME`** is required when frameworks or applications inspect annotations via reflection, such as routing, dependency injection, validation, or serialization.
 
-Không chọn `RUNTIME` theo thói quen cho mọi annotation. Metadata runtime có thể làm tăng kích thước class file và chi phí đọc/khởi tạo framework; chọn theo nhu cầu thật.
+Do not choose `RUNTIME` out of habit for every annotation. Runtime metadata increases class file size and framework scanning/startup cost; choose according to actual need.
 
-### 3.1. Annotation SOURCE vẫn dùng được trong processor
+### 3.1. `SOURCE` annotations still work in processors
 
-Annotation processor có thể đọc annotation `SOURCE` trong các processing rounds trước khi compiler hoàn tất. `SOURCE` không có nghĩa processor không nhìn thấy annotation; nó có nghĩa metadata không cần được giữ trong class file sau compile.
+Annotation processors can read `SOURCE` annotations during processing rounds before compilation finishes. `SOURCE` does not hide annotations from processors; it simply means the metadata need not remain in compiled class files.
 
-Ví dụ annotation runtime trên field:
+Example of a runtime annotation on a field:
 
 ```java
 import java.lang.annotation.Retention;
@@ -129,30 +129,30 @@ import java.lang.annotation.ElementType;
 }
 ```
 
-## 4. Target: annotation được đặt ở đâu?
+## 4. Target: Where Can an Annotation Be Placed?
 
-`@Target` giới hạn vị trí annotation được sử dụng. Những `ElementType` thường gặp:
+`@Target` restricts where an annotation may appear. Common `ElementType` values:
 
-| ElementType | Vị trí |
+| ElementType | Location |
 | --- | --- |
 | `TYPE` | Class, interface, enum, annotation type |
-| `FIELD` | Field, bao gồm enum constant |
+| `FIELD` | Field, including enum constants |
 | `METHOD` | Method |
-| `PARAMETER` | Parameter của method/constructor |
+| `PARAMETER` | Method or constructor parameter |
 | `CONSTRUCTOR` | Constructor |
 | `LOCAL_VARIABLE` | Local variable |
-| `ANNOTATION_TYPE` | Một annotation type khác |
+| `ANNOTATION_TYPE` | Another annotation type |
 | `PACKAGE` | Package declaration |
 | `MODULE` | Module declaration |
-| `TYPE_PARAMETER` | Khai báo type parameter, ví dụ `<@Marker T>` |
-| `TYPE_USE` | Vị trí sử dụng kiểu, gồm generic argument, array component, cast... |
+| `TYPE_PARAMETER` | Type parameter declaration, e.g. `<@Marker T>` |
+| `TYPE_USE` | Type-use site, including generic arguments, array components, casts, etc. |
 | `RECORD_COMPONENT` | Record component (Java 16+) |
 
-Nếu không khai báo `@Target`, annotation có thể được dùng ở nhiều declaration context theo quy tắc ngôn ngữ. Với annotation API dùng chung, khai báo target cụ thể giúp compiler bắt lỗi đặt sai chỗ.
+Without `@Target`, an annotation is permitted across standard declaration contexts per language rules. For shared annotation APIs, declaring an explicit `@Target` lets the compiler catch misplaced annotations.
 
-### 4.1. Declaration annotation và type-use annotation khác nhau
+### 4.1. Declaration annotations vs. type-use annotations
 
-Declaration annotation mô tả declaration:
+A declaration annotation describes a declaration:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -166,7 +166,7 @@ class Account {
 }
 ```
 
-Type-use annotation mô tả vị trí sử dụng một kiểu:
+A type-use annotation describes a specific use of a type:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -179,9 +179,9 @@ class Account {
 }
 ```
 
-Trong ví dụ thứ hai, `@NonNull` gắn với kiểu phần tử `String` bên trong `List`. Nó không tự kiểm tra nội dung list; code hoặc công cụ khác phải đọc metadata và áp dụng quy tắc.
+In the second example, `@NonNull` attaches to the `String` element type inside `List`. It does not validate list contents on its own; another tool or runtime check must read the metadata and enforce the rule.
 
-### 4.2. TYPE_PARAMETER và TYPE_USE không giống nhau
+### 4.2. `TYPE_PARAMETER` vs. `TYPE_USE`
 
 ```java
 @Target(ElementType.TYPE_PARAMETER)
@@ -197,33 +197,33 @@ class Box<@StableTypeParameter T> {
 }
 ```
 
-`TYPE_PARAMETER` đánh dấu **khai báo biến kiểu T**. `TYPE_USE` đánh dấu **vị trí dùng kiểu T**. Một annotation có thể hỗ trợ cả hai target nếu thiết kế yêu cầu, nhưng không nên gộp hai nghĩa nếu consumer cần phân biệt.
+`TYPE_PARAMETER` marks the **declaration of type variable `T`**. `TYPE_USE` marks **a site where type `T` is used**. An annotation can support both targets if needed, though avoid merging distinct meanings if consumers must tell them apart.
 
-## 5. Meta-annotations thường dùng
+## 5. Common Meta-Annotations
 
-Meta-annotation là annotation dùng để mô tả chính annotation type.
+Meta-annotations are annotations applied to annotation declarations themselves.
 
-### 5.1. @Documented
+### 5.1. `@Documented`
 
-`@Documented` yêu cầu Javadoc đưa annotation vào tài liệu API được tạo. Nó hữu ích cho annotation mà người dùng thư viện cần nhìn thấy trong contract công khai.
+`@Documented` instructs Javadoc to include the annotation in generated API documentation. It is useful when library users should see the annotation in public contracts.
 
-### 5.2. @Inherited
+### 5.2. `@Inherited`
 
-`@Inherited` cho phép annotation gắn trên class được kế thừa khi đọc annotation trên subclass bằng `getAnnotation()`/`getAnnotations()`.
+`@Inherited` allows a class-level annotation to be inherited when querying subclasses with `getAnnotation()`/`getAnnotations()`.
 
-Giới hạn rất quan trọng:
+Critical limitations:
 
-- Chỉ áp dụng cho annotation target `TYPE`.
-- Chỉ theo chuỗi superclass.
-- Không kế thừa annotation từ interface.
-- Không làm annotation trên method, field, parameter hay constructor tự kế thừa.
-- `getDeclaredAnnotation()` chỉ đọc annotation khai báo trực tiếp trên class hiện tại.
+- Applies only to annotations targeting `TYPE`.
+- Follows only the superclass chain.
+- Never inherits annotations from interfaces.
+- Never propagates annotations on methods, fields, parameters, or constructors.
+- `getDeclaredAnnotation()` reads only annotations declared directly on the current class.
 
-Đừng nhầm `@Inherited` với quy tắc override method. Khi subclass override một method, annotation trên method cha không tự động xuất hiện trên method con.
+Do not confuse `@Inherited` with method overriding. When a subclass overrides a method, annotations on the superclass method do not automatically appear on the subclass method.
 
-### 5.3. @Repeatable
+### 5.3. `@Repeatable`
 
-`@Repeatable` cho phép dùng một annotation nhiều lần trên cùng một element. Cần khai báo annotation container chứa mảng annotation lặp.
+`@Repeatable` allows applying the same annotation multiple times on one element. A container annotation holding an array of the repeatable annotation must be declared.
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -245,15 +245,15 @@ class InvoiceService {
 }
 ```
 
-Target và retention của container cần tương thích với annotation lặp; container phải có element `value()` trả về mảng annotation tương ứng.
+The container's target and retention must be compatible with the repeatable annotation; the container must declare a `value()` element returning an array of that annotation.
 
-Khi đọc annotation lặp, ưu tiên `getAnnotationsByType(Label.class)` hoặc `getDeclaredAnnotationsByType(...)`. Không chỉ gọi `getAnnotation(Labels.class)` vì cách đó phụ thuộc representation/container.
+When reading repeatable annotations, prefer `getAnnotationsByType(Label.class)` or `getDeclaredAnnotationsByType(...)`. Avoid calling only `getAnnotation(Labels.class)`, which depends on how the compiler wrapped multiple occurrences into the container.
 
-### 5.4. @Native
+### 5.4. `@Native`
 
-`@Native` đánh dấu field constant được dùng trong native code. Đây là annotation chuyên biệt cho tương tác Java/native; không dùng nó như annotation đánh dấu constant thông thường.
+`@Native` marks constant fields referenced from native code. It is a specialized annotation for Java/native interop; never use it as a general-purpose constant marker.
 
-## 6. Ví dụ 1 — thiết kế annotation, kế thừa và annotation lặp
+## 6. Example 1 — Designing Annotations, Inheritance, and Repeatable Annotations
 
 **AnnotationBasicsDemo.java**
 
@@ -321,7 +321,7 @@ public class AnnotationBasicsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac AnnotationBasicsDemo.java
@@ -336,27 +336,27 @@ repeatableLabels=[domain, audited]
 labelCount=2
 ```
 
-`Component` được tìm thấy trên subclass vì nó có `@Inherited`. Hai `Label` được đọc thành một mảng theo thứ tự khai báo. Nếu gọi `ChildHandler.class.getDeclaredAnnotation(Component.class)`, kết quả là `null` vì subclass không tự khai báo annotation đó.
+`Component` is found on the subclass because it carries `@Inherited`. Both `Label` annotations are returned as an array in declaration order. Calling `ChildHandler.class.getDeclaredAnnotation(Component.class)` returns `null` because the subclass did not declare it directly.
 
-## 7. Đọc annotation bằng reflection
+## 7. Reading Annotations via Reflection
 
-Các API reflection cốt lõi nằm trong `java.lang.reflect` và `java.lang.Class`. Nhiều đối tượng reflection triển khai `AnnotatedElement`, cho phép đọc annotation từ class, field, method, constructor, parameter và package.
+Core reflection APIs live in `java.lang.reflect` and `java.lang.Class`. Many reflective objects implement `AnnotatedElement`, allowing annotation lookup on classes, fields, methods, constructors, parameters, and packages.
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getAnnotation(A.class)` | Đọc annotation có thể được kế thừa theo quy tắc annotation |
-| `getDeclaredAnnotation(A.class)` | Chỉ đọc annotation khai báo trực tiếp |
-| `getAnnotations()` | Annotation nhìn thấy theo quy tắc của element |
-| `getDeclaredAnnotations()` | Annotation khai báo trực tiếp |
-| `getAnnotationsByType(A.class)` | Đọc annotation lặp, kể cả qua container |
-| `getDeclaredAnnotationsByType(A.class)` | Annotation lặp khai báo trực tiếp |
-| `getDeclaredFields()` | Field khai báo trực tiếp trên class |
-| `getDeclaredMethods()` | Method khai báo trực tiếp trên class |
-| `getDeclaredConstructors()` | Constructor khai báo trực tiếp trên class |
+| `getAnnotation(A.class)` | Reads annotation, including inherited ones per annotation rules |
+| `getDeclaredAnnotation(A.class)` | Reads only directly declared annotation |
+| `getAnnotations()` | Annotations visible per element rules |
+| `getDeclaredAnnotations()` | Directly declared annotations |
+| `getAnnotationsByType(A.class)` | Reads repeatable annotations, including through containers |
+| `getDeclaredAnnotationsByType(A.class)` | Directly declared repeatable annotations |
+| `getDeclaredFields()` | Fields declared directly on the class |
+| `getDeclaredMethods()` | Methods declared directly on the class |
+| `getDeclaredConstructors()` | Constructors declared directly on the class |
 
-`getFields()` và `getMethods()` có thể bao gồm member public kế thừa; `getDeclaredFields()` và `getDeclaredMethods()` chỉ trả member được khai báo trong class đang đọc. Chọn API theo phạm vi framework cần quét.
+`getFields()` and `getMethods()` include inherited public members; `getDeclaredFields()` and `getDeclaredMethods()` return only members declared directly on the queried class. Choose the API matching the scope your framework needs to scan.
 
-### 7.1. Đọc metadata field và method
+### 7.1. Reading field and method metadata
 
 ```java
 Field field = Settings.class.getDeclaredField("port");
@@ -371,9 +371,9 @@ System.out.println(method.getReturnType());
 System.out.println(method.getParameterCount());
 ```
 
-`getReturnType()` trả raw class. Nếu cần biết generic return type như `List<String>`, hãy dùng `getGenericReturnType()`.
+`getReturnType()` returns the raw `Class`. To inspect a generic return type like `List<String>`, use `getGenericReturnType()`.
 
-### 7.2. Ví dụ 2 — đọc metadata declaration và generic signature
+### 7.2. Example 2 — Reading declaration metadata and generic signatures
 
 **ReflectionMetadataDemo.java**
 
@@ -436,7 +436,7 @@ public class ReflectionMetadataDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ReflectionMetadataDemo.java
@@ -455,21 +455,21 @@ parameterCount=2
 parameterTypes=[class java.lang.String, int]
 ```
 
-Method trả về `List<String>`, vì vậy `getReturnType()` chỉ cho biết `List.class`, còn `getGenericReturnType()` giữ generic signature trong metadata class file.
+The method returns `List<String>`, so `getReturnType()` reports only `List.class`, whereas `getGenericReturnType()` preserves the generic signature stored in class-file metadata.
 
-## 8. Đọc generic type và hiểu type erasure
+## 8. Reading Generic Types and Understanding Type Erasure
 
-Reflection biểu diễn generic signature bằng interface `java.lang.reflect.Type`. Những dạng phổ biến:
+Reflection represents generic signatures via `java.lang.reflect.Type`. Common subtypes:
 
-| Type implementation | Ví dụ |
+| `Type` implementation | Example |
 | --- | --- |
 | `Class<?>` | `String`, `int`, `String[]` |
 | `ParameterizedType` | `List<String>`, `Map<String, Integer>` |
-| `TypeVariable<?>` | `T` trong `class Box<T>` |
+| `TypeVariable<?>` | `T` in `class Box<T>` |
 | `WildcardType` | `? extends Number`, `? super Integer` |
-| `GenericArrayType` | `T[]` khi T là type variable |
+| `GenericArrayType` | `T[]` when `T` is a type variable |
 
-Ví dụ:
+Example:
 
 ```java
 Type type = method.getGenericReturnType();
@@ -484,9 +484,9 @@ if (type instanceof ParameterizedType) {
 }
 ```
 
-Java generics dùng **type erasure**. Khi runtime tạo object từ `new ArrayList<String>()`, object không lưu một runtime class riêng là `ArrayList<String>`. `getClass()` trả về `ArrayList.class`.
+Java generics use **type erasure**. At runtime, an instance created via `new ArrayList<String>()` does not carry a separate runtime class `ArrayList<String>`. `getClass()` returns `ArrayList.class`.
 
-Tuy vậy, compiler có thể ghi generic declaration signature vào class file. Reflection có thể đọc chữ ký khai báo của field/method/class:
+However, the compiler records generic declaration signatures in the class file. Reflection can inspect declared signatures of fields, methods, and classes:
 
 - `Field.getGenericType()`
 - `Method.getGenericReturnType()`
@@ -495,15 +495,15 @@ Tuy vậy, compiler có thể ghi generic declaration signature vào class file.
 - `Class.getGenericSuperclass()`
 - `Class.getGenericInterfaces()`
 
-Không thể chỉ nhìn object runtime rồi khẳng định mọi phần tử bên trong một `List` có cùng generic type đã khai báo. Nếu cần xác minh nội dung, phải duyệt phần tử và kiểm tra từng giá trị.
+You cannot inspect a runtime `List` object alone and prove every element inside matches a declared generic type. To validate elements, iterate and check each value.
 
-`List.class` là raw class; không có literal `List<String>.class`. Khi API cần nhận generic type, thường dùng `Type`, `ParameterizedType` hoặc type-token pattern có anonymous subclass để giữ generic superclass signature. Type token không khôi phục thông tin đã bị erasure khỏi object bất kỳ.
+`List.class` is a raw class; there is no literal `List<String>.class`. When APIs need a generic type representation, they typically take `Type`, `ParameterizedType`, or use a type-token pattern with an anonymous subclass to capture a generic superclass signature. A type token cannot recover erased type arguments from an arbitrary existing object.
 
-## 9. Type-use annotations và AnnotatedType
+## 9. Type-Use Annotations and `AnnotatedType`
 
-Để đọc annotation đặt trên một vị trí kiểu, dùng các API `AnnotatedType`, không chỉ `Field.getAnnotation(...)`.
+To read annotations placed at a type-use site, use `AnnotatedType` APIs rather than just `Field.getAnnotation(...)`.
 
-Một số API:
+Key APIs:
 
 - `Field.getAnnotatedType()`
 - `Method.getAnnotatedReturnType()`
@@ -513,9 +513,9 @@ Một số API:
 - `Class.getAnnotatedSuperclass()`
 - `Class.getAnnotatedInterfaces()`
 
-Các interface chuyên biệt gồm `AnnotatedParameterizedType`, `AnnotatedArrayType`, `AnnotatedTypeVariable` và `AnnotatedWildcardType`.
+Specialized subinterfaces include `AnnotatedParameterizedType`, `AnnotatedArrayType`, `AnnotatedTypeVariable`, and `AnnotatedWildcardType`.
 
-### 9.1. Ví dụ 3 — đọc annotation trong generic argument và array component
+### 9.1. Example 3 — Reading annotations on generic arguments and array components
 
 **TypeUseMetadataDemo.java**
 
@@ -573,7 +573,7 @@ public class TypeUseMetadataDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac TypeUseMetadataDemo.java
@@ -588,37 +588,37 @@ arrayComponentIsNonNull=true
 genericType=java.util.List<java.lang.String>
 ```
 
-Đây chỉ là metadata. `@NonNull` không làm compiler từ chối `null` và cũng không tự validate phần tử được thêm vào list. Muốn có null-safety cần static analysis, processor hoặc runtime checks được cấu hình riêng.
+This is purely metadata. `@NonNull` neither makes the compiler reject `null` nor validates items added to the list. Null-safety requires static analysis, an annotation processor, or explicit runtime checks.
 
-## 10. Kiểm tra hợp đồng kiểu ở runtime
+## 10. Checking Type Contracts at Runtime
 
-Một annotation mô tả contract; chương trình phải đọc và xác minh contract. Với method, contract có thể gồm số lượng và kiểu parameter, kiểu trả về, nullability theo từng vị trí, generic argument, annotation bắt buộc trên parameter/return type hoặc quy tắc domain như range, format và quyền truy cập.
+An annotation declares a contract; your program must read and enforce it. For methods, a contract may cover parameter count and types, return type, per-position nullability, generic arguments, required annotations on parameters/return types, or domain rules such as range, format, and permissions.
 
-Cần phân biệt **kiểu khai báo** với **kiểu object thực tế**. Reflection có thể đọc `Class<?>` của parameter và return type; đối số runtime cần kiểm tra riêng.
+Distinguish **declared types** from **actual runtime object types**. Reflection inspects parameter and return `Class<?>` types; runtime arguments must be checked explicitly.
 
-### 10.1. So sánh kiểu đúng chiều
+### 10.1. Checking type compatibility in the right direction
 
-Nếu muốn kiểm tra một object có thể được truyền vào parameter:
+To test whether an object can be passed to a parameter:
 
 ```java
 Class<?> parameterType = method.getParameterTypes()[0];
 boolean accepts = parameterType.isInstance(argument);
 ```
 
-Nếu `argument` là `null`, `isInstance(null)` trả `false`; ứng dụng phải quyết định `null` có được phép không. Với primitive parameter, reflection invocation tự unbox wrapper tương ứng; cần từ chối `null` và chỉ nhận đúng wrapper có thể unbox.
+If `argument` is `null`, `isInstance(null)` returns `false`; the application must decide whether `null` is permitted. For primitive parameters, reflective invocation unboxes the corresponding wrapper; reject `null` and accept only the matching boxable wrapper.
 
-Khi so sánh quan hệ subtype giữa hai class, nhớ chiều của `isAssignableFrom`:
+When checking subtype relationships between two classes, keep the direction of `isAssignableFrom` straight:
 
 ```java
 boolean acceptsString =
     CharSequence.class.isAssignableFrom(String.class);
 ```
 
-Nghĩa là `CharSequence` có thể nhận instance của `String`. Gọi ngược `String.class.isAssignableFrom(CharSequence.class)` là sai với mục tiêu này.
+This checks whether `CharSequence` can accept an instance of `String`. Reversing it as `String.class.isAssignableFrom(CharSequence.class)` is wrong for this intent.
 
-### 10.2. Ví dụ 4 — annotation mô tả method contract
+### 10.2. Example 4 — Annotation describing a method contract
 
-Ví dụ sau kiểm tra chữ ký method, argument runtime, null đối với primitive và kiểu kết quả. Đây là contract đơn giản dùng exact signature; nó chưa kiểm tra generic element type hoặc quy tắc nghiệp vụ.
+The example below checks method signature, runtime arguments, `null` for primitives, and return value type. This is a simple contract using exact signatures; it does not yet validate generic element types or business rules.
 
 **RuntimeContractDemo.java**
 
@@ -757,7 +757,7 @@ public class RuntimeContractDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac RuntimeContractDemo.java
@@ -774,25 +774,25 @@ nullPrimitiveRejected=true
 resultSize=2
 ```
 
-Trong framework thực tế, không nên quét và parse annotation ở mỗi invocation. Hãy đọc metadata một lần, cache kết quả contract theo `Class`/`Method`, và kiểm tra cache invalidation/classloader lifecycle phù hợp. Tránh cache mạnh vô thời hạn trong ứng dụng hot reload hoặc plugin có classloader riêng.
+In a real framework, avoid scanning and parsing annotations on every invocation. Read metadata once, cache the parsed contract per `Class`/`Method`, and manage cache invalidation/classloader lifecycles properly. Avoid unbounded strong caches in hot-reloading applications or plugin architectures with separate classloaders.
 
-## 11. Kiểm tra hợp đồng ngay lúc compile bằng annotation processor
+## 11. Checking Contracts at Compile Time with an Annotation Processor
 
-Runtime validation phát hiện lỗi khi ứng dụng đang chạy hoặc khi method được gọi. Một số quy tắc có thể phát hiện sớm hơn trong quá trình compile:
+Runtime validation catches mistakes when the application runs or a method is invoked. Certain rules can be caught earlier during compilation:
 
-- Field được đánh dấu phải dùng generic type rõ ràng, không dùng raw `List`.
-- Annotation chỉ được đặt trên method có modifier nhất định.
-- Method có annotation phải trả kiểu được hỗ trợ.
-- Tên key, route hoặc schema phải duy nhất trong module.
-- Cấu hình khai báo phải tuân theo convention.
+- Annotated fields must declare explicit generic types rather than raw `List`.
+- Annotations may only sit on methods with specific modifiers.
+- Annotated methods must return supported types.
+- Key names, routes, or schema names must be unique within a module.
+- Declarative configurations must adhere to conventions.
 
-Annotation processor triển khai `javax.annotation.processing.Processor`, thường mở rộng `AbstractProcessor`. Nó nhận annotation metadata qua `RoundEnvironment`, đọc kiểu bằng `TypeMirror`/`TypeElement`, và phát diagnostic bằng `Messager`.
+An annotation processor implements `javax.annotation.processing.Processor`, typically extending `AbstractProcessor`. It reads annotation metadata through `RoundEnvironment`, inspects types via `TypeMirror`/`TypeElement`, and reports diagnostics through `Messager`.
 
-Processor có thể phát `Diagnostic.Kind.ERROR` (compile thất bại), `WARNING` (cảnh báo) hoặc `NOTE` (thông tin). Dùng `Types` và `Elements` để so sánh kiểu theo compiler model; không cần tự parse source text. Khi cần tạo source/resource, dùng `Filer`.
+Processors can emit `Diagnostic.Kind.ERROR` (fails compilation), `WARNING`, or `NOTE`. Use `Types` and `Elements` to compare types through the compiler model rather than parsing source text manually. When generating source or resource files, use `Filer`.
 
-### 11.1. Ví dụ 5 — annotation yêu cầu generic type argument tường minh
+### 11.1. Example 5 — Annotation requiring explicit generic type arguments
 
-Cấu trúc ví dụ gồm annotation, processor, một source hợp lệ và một source sai. Annotation có retention `SOURCE`; processor đọc nó trong compile round.
+This example comprises the annotation, processor, a valid source, and an invalid source. The annotation uses `SOURCE` retention; the processor inspects it during compile rounds.
 
 **RequireTypeArguments.java**
 
@@ -915,31 +915,31 @@ final class InvalidTypedCatalog {
 }
 ```
 
-Compile annotation và processor trước:
+Compile the annotation and processor first:
 
 ```bash
 javac -d out RequireTypeArguments.java RequireTypeArgumentsProcessor.java
 ```
 
-Compile source hợp lệ, chỉ định processor rõ ràng:
+Compile the valid source, specifying the processor explicitly:
 
 ```bash
 javac -cp out -processorpath out -processor demo.RequireTypeArgumentsProcessor -d out ValidTypedCatalog.java
 ```
 
-Kết quả:
+Result:
 
 ```text
 validGenericAccepted=true
 ```
 
-Compile source raw type:
+Compile the raw-type source:
 
 ```bash
 javac -cp out -processorpath out -processor demo.RequireTypeArgumentsProcessor -d out InvalidTypedCatalog.java
 ```
 
-Compiler từ chối với diagnostic tương tự:
+The compiler rejects it with a diagnostic like:
 
 ```text
 InvalidTypedCatalog.java:7: error: raw or non-generic type: write explicit type arguments
@@ -949,39 +949,39 @@ InvalidTypedCatalog.java:7: error: raw or non-generic type: write explicit type 
 rawGenericRejected=true
 ```
 
-Processor minh họa quy tắc rằng type được đánh dấu phải là declared generic type có đủ type arguments. Trong dự án thật, bổ sung test cho nested type, wildcard, generic subclass, type variable và các loại declaration mà annotation cho phép.
+The processor illustrates enforcing that annotated declarations use declared generic types with complete type arguments. In a real project, add tests for nested types, wildcards, generic subclasses, type variables, and every allowed declaration kind.
 
-### 11.2. Vì sao chỉ định processor rõ ràng?
+### 11.2. Why specify the processor explicitly?
 
-Nên dùng `-processor` và `-processorpath` (hoặc processor module path tương ứng) để xác định processor cần chạy. Cách này rõ ràng, tái lập được và phù hợp các JDK hiện đại; không phụ thuộc việc javac tự tìm processor trên application classpath.
+Use `-processor` and `-processorpath` (or the corresponding processor module path) to declare which processors run. This is explicit, reproducible, and fits modern JDKs; never rely on `javac` auto-discovering processors on the application classpath.
 
-Có thể đóng gói processor thành JAR và đăng ký service provider trong `META-INF/services/javax.annotation.processing.Processor`, nhưng cấu hình build vẫn nên chỉ rõ processor path/processor theo policy dự án. Annotation processing có thể chạy trong nhiều rounds; processor phải xử lý round cuối đúng quy tắc và tránh tạo source trùng lặp.
+You can package processors into a JAR with a service provider entry in `META-INF/services/javax.annotation.processing.Processor`, while build configurations should still specify the processor path/processor per project policy. Annotation processing can execute across multiple rounds; processors must handle the final round properly and avoid generating duplicate sources.
 
-## 12. Runtime reflection hay compile-time processor?
+## 12. Runtime Reflection vs. Compile-Time Processor?
 
-| Tiêu chí | Reflection/runtime validator | Annotation processor |
+| Criterion | Reflection / Runtime Validator | Annotation Processor |
 | --- | --- | --- |
-| Thời điểm | Khi ứng dụng chạy hoặc framework khởi tạo | Trong compile |
-| Dữ liệu có sẵn | Class metadata, object runtime | Compiler element/type model |
-| Kiểm tra object value | Có thể kiểm tra instance/argument thực tế | Không có object runtime |
-| Kiểm tra source contract | Hạn chế ở metadata đã biên dịch | Phù hợp declaration/type rule |
-| Kết quả lỗi | Exception/validation result lúc chạy | Compile error/warning |
-| Chi phí | Có thể lặp nếu không cache | Tốn thời gian compile |
-| Dùng tốt cho | Plugin, framework, dynamic configuration | Quy tắc compile-time, generated code, schema |
+| Timing | At runtime or framework startup | During compilation |
+| Available data | Class metadata, runtime objects | Compiler element/type model |
+| Checking object values | Can inspect actual instances/arguments | No runtime objects exist |
+| Checking source contracts | Limited to compiled metadata | Suits declaration/type rules |
+| Error outcome | Runtime exception / validation failure | Compile error / warning |
+| Cost | Can repeat if uncached | Adds compile time |
+| Best suited for | Plugins, frameworks, dynamic configuration | Compile-time rules, code generation, schemas |
 
-Dùng processor cho quy tắc có thể xác minh từ declaration. Dùng runtime validator khi cần kiểm tra object thật, configuration runtime, plugin hoặc class được nạp động. Có thể kết hợp cả hai: processor bắt lỗi sớm, runtime vẫn kiểm tra dữ liệu bên ngoài và cấu hình có thể thay đổi.
+Use a processor for rules verifiable from declarations. Use a runtime validator when inspecting real objects, runtime configuration, plugins, or dynamically loaded classes. Both can work together: the processor catches mistakes early, while runtime checks still validate external inputs and mutable configuration.
 
-## 13. Đọc annotation trong framework: những chi tiết dễ sai
+## 13. Reading Annotations in Frameworks: Subtle Pitfalls
 
-### 13.1. getAnnotation và getDeclaredAnnotation
+### 13.1. `getAnnotation` and `getDeclaredAnnotation`
 
-Nếu annotation có `@Inherited`, `getAnnotation()` trên class con có thể trả annotation từ superclass. `getDeclaredAnnotation()` chỉ trả annotation được ghi trực tiếp trên class đó.
+If an annotation has `@Inherited`, `getAnnotation()` on a subclass can return an annotation from a superclass. `getDeclaredAnnotation()` returns only annotations written directly on that class.
 
-Khi quét method, `@Inherited` không áp dụng. Framework cần tự xác định quy tắc method override nếu muốn annotation ở superclass được áp dụng cho subclass.
+When scanning methods, `@Inherited` does not apply. A framework must define its own method-override rules if superclass method annotations should apply to subclasses.
 
-### 13.2. Bridge method và synthetic member
+### 13.2. Bridge methods and synthetic members
 
-Compiler có thể tạo bridge method để giữ polymorphism sau type erasure, và tạo synthetic member cho một số cấu trúc ngôn ngữ. Khi quét method để tạo route/handler, cân nhắc:
+The compiler may emit bridge methods to preserve polymorphism after type erasure, and synthetic members for certain language constructs. When scanning methods to register routes or handlers, consider:
 
 ```java
 for (Method method : type.getDeclaredMethods()) {
@@ -989,206 +989,206 @@ for (Method method : type.getDeclaredMethods()) {
         continue;
     }
 
-    // Đọc annotation từ method thực.
+    // Read annotations from real methods.
 }
 ```
 
-Không loại bỏ synthetic/bridge một cách mù quáng nếu framework đang xây công cụ bytecode hoặc cần hỗ trợ generic override. Cần định nghĩa rõ method nào được coi là handler.
+Do not strip synthetic or bridge methods blindly if your framework builds bytecode tools or must support generic overrides. Define explicitly which methods qualify as handlers.
 
-### 13.3. Tên parameter không luôn có trong reflection
+### 13.3. Parameter names are not always present in reflection
 
-`Parameter.getName()` có thể trả tên dạng `arg0`, `arg1` nếu class không được compile với metadata parameter name. Nếu framework phụ thuộc tên parameter, cấu hình compiler với `-parameters`:
+`Parameter.getName()` may return synthesized names like `arg0`, `arg1` unless compiled with parameter name metadata. If a framework relies on parameter names, compile with `-parameters`:
 
 ```bash
 javac -parameters MyService.java
 ```
 
-Đừng dùng parameter name như định danh ổn định nếu build không đảm bảo flag đó.
+Never rely on parameter names as stable identifiers unless the build enforces that flag.
 
-### 13.4. Module encapsulation và truy cập private member
+### 13.4. Module encapsulation and accessing private members
 
-`setAccessible(true)` không bảo đảm có thể vượt mọi ranh giới module. Java Platform Module System có quy tắc exports/opens; truy cập reflective vào package không được mở có thể bị từ chối. `trySetAccessible()` cho phép kiểm tra khả năng mở quyền truy cập thay vì giả định thành công.
+`setAccessible(true)` is not guaranteed to cross module boundaries. The Java Platform Module System enforces exports/opens rules; reflective access into closed packages can be rejected. `trySetAccessible()` lets you check whether access could be opened rather than assuming success.
 
-Ưu tiên public API và constructor/method được thiết kế cho framework. Nếu cần reflective access sâu, module sở hữu package phải mở package theo policy. Không thiết kế thư viện phụ thuộc vào việc luôn đọc được private state của mọi module.
+Prefer public APIs and framework-friendly constructors/methods. If deep reflective access is required, the owning module must open the package per policy. Never design libraries assuming unrestricted access to private state in every module.
 
-### 13.5. Annotation proxy và giá trị mảng
+### 13.5. Annotation proxies and array values
 
-Annotation instance do reflection trả về hoạt động như proxy. Giá trị array từ annotation element được trả dưới dạng bản sao; không sửa array đó để mong thay đổi metadata gốc. Annotation metadata là mô tả bất biến của declaration.
+Annotation instances returned by reflection act as proxies. Array values returned by annotation elements are defensive copies; mutating a returned array does not alter the underlying metadata. Annotation metadata is an immutable description of a declaration.
 
-## 14. Thiết kế annotation API tốt
+## 14. Designing Clean Annotation APIs
 
-Một annotation nên có một ý nghĩa rõ, tên nói được contract và phạm vi target tối thiểu cần thiết.
+An annotation should have one clear purpose, a name expressing its contract, and the minimal necessary target scope.
 
-Checklist thiết kế:
+Design checklist:
 
-- Chọn tên mô tả mục đích, ví dụ `@Route`, `@ConfigKey`, `@RequiresRole`.
-- Chọn `RetentionPolicy` theo consumer: processor, bytecode tool hay runtime.
-- Khai báo `@Target` để giới hạn vị trí sử dụng.
-- Dùng `@Documented` nếu người dùng API cần thấy annotation trong Javadoc.
-- Chỉ dùng `@Inherited` nếu kế thừa class-level đúng với ngữ nghĩa.
-- Dùng `@Repeatable` khi nhiều occurrence thực sự có ý nghĩa.
-- Đặt default hợp lý và tránh default làm ẩn cấu hình quan trọng.
-- Không đưa object lớn, mutable hoặc giá trị runtime vào annotation.
-- Giữ annotation element có kiểu rõ ràng; dùng enum thay chuỗi tự do nếu tập giá trị hữu hạn.
-- Viết processor/validator và test cho cả case hợp lệ lẫn không hợp lệ.
-- Xác định behavior khi annotation bị thiếu, lặp, xung đột hoặc đặt sai context.
-- Cân nhắc binary/source compatibility khi thay đổi annotation public đã phát hành.
+- Pick descriptive names, e.g. `@Route`, `@ConfigKey`, `@RequiresRole`.
+- Choose `RetentionPolicy` matching the consumer: processor, bytecode tool, or runtime.
+- Declare `@Target` to constrain valid placement.
+- Add `@Documented` if API users should see the annotation in Javadoc.
+- Use `@Inherited` only when class-level inheritance matches semantics.
+- Use `@Repeatable` when multiple occurrences are genuinely meaningful.
+- Provide sensible defaults while avoiding defaults that hide critical configuration.
+- Never put large, mutable, or runtime values in annotations.
+- Keep annotation elements strongly typed; use enums instead of free-form strings for finite sets.
+- Write a processor/validator and test both valid and invalid cases.
+- Define behavior when an annotation is missing, repeated, conflicting, or misplaced.
+- Account for binary/source compatibility when evolving released public annotations.
 
-### 14.1. Đừng dùng annotation như một ngôn ngữ cấu hình quá lớn
+### 14.1. Do not turn annotations into a sprawling configuration language
 
-Annotation phù hợp với metadata nhỏ, tĩnh và gắn với code. Khi cấu hình cần expression động, danh sách lớn, bí mật, môi trường hoặc thay đổi mà không compile lại, dùng config file/service chuyên biệt. Không đặt password, token hay private key trong annotation vì giá trị có thể được lưu trong source và bytecode.
+Annotations suit small, static metadata tightly bound to code. When configuration needs dynamic expressions, large lists, secrets, environment overrides, or changes without recompiling, use dedicated config files or services. Never store passwords, tokens, or private keys in annotations because values can reside in source and bytecode.
 
-### 14.2. Annotation không thay thế type system
+### 14.2. Annotations do not replace the type system
 
-`@NonNull`, `@Range`, `@Immutable` hay `@ThreadSafe` tự định nghĩa không tạo ra guarantee của compiler/runtime. Chỉ khi có tool hiểu annotation và kiểm tra đúng quy tắc thì metadata mới tạo ra enforcement. Ghi rõ consumer nào chịu trách nhiệm thực thi contract.
+Custom `@NonNull`, `@Range`, `@Immutable`, or `@ThreadSafe` annotations create no compiler or runtime guarantees on their own. Metadata produces enforcement only when a tool understands the annotation and checks the rules. Document clearly which consumer enforces each contract.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Quên `@Retention(RUNTIME)`:** reflection không đọc được annotation sau compile nếu retention là SOURCE/CLASS.
-2. **Không khai báo retention:** mặc định CLASS, dễ khiến framework runtime không thấy annotation.
-3. **Dùng RUNTIME cho mọi annotation:** giữ metadata không cần thiết; chọn theo consumer.
-4. **Dùng `@Inherited` cho method:** annotation method không tự kế thừa.
-5. **Nghĩ annotation trên interface tự truyền xuống class:** @Inherited chỉ theo superclass.
-6. **Gọi getDeclaredAnnotation rồi mong thấy annotation superclass:** API chỉ đọc declaration hiện tại.
-7. **Đọc container trực tiếp thay vì getAnnotationsByType:** dễ bỏ sót annotation repeatable theo cách compiler lưu.
-8. **Target không phù hợp:** compiler từ chối annotation đặt ở context không được phép.
-9. **Nhầm TYPE_PARAMETER với TYPE_USE:** một cái đánh dấu khai báo type variable, một cái đánh dấu vị trí dùng kiểu.
-10. **Nghĩ @NonNull tự chặn null:** annotation không tự thêm runtime/static checking.
-11. **Dùng kiểu element không hợp lệ:** annotation element không nhận List/Map/object tùy ý.
-12. **Coi default là giá trị do caller gửi:** default được khai báo trong annotation type.
-13. **Dùng getReturnType để đọc generic:** cần getGenericReturnType.
-14. **Dùng getGenericReturnType để kiểm tra object list thực tế:** type erasure không cung cấp runtime element type của instance.
-15. **Chỉ quét getMethods mà không hiểu kế thừa:** có thể trộn method public kế thừa với method khai báo trực tiếp.
-16. **Không lọc bridge/synthetic method:** framework có thể xử lý một method logic nhiều lần.
-17. **Tin Parameter.getName luôn là tên source:** compile cần -parameters.
-18. **Dùng setAccessible(true) và giả định luôn thành công:** module encapsulation có thể chặn.
-19. **Cache Method/Field mạnh vô thời hạn:** có thể giữ classloader/plugin không được giải phóng.
-20. **Dùng reflection cho mỗi request:** đọc metadata một lần và cache contract phù hợp.
-21. **So sánh isAssignableFrom ngược chiều:** target type gọi isAssignableFrom(actualType).
-22. **Không xử lý primitive và wrapper:** reflection invocation cần wrapper tương ứng, primitive không nhận null.
-23. **Dùng processor nhưng không khai báo processor path:** build có thể không chạy processor theo cấu hình hiện đại.
-24. **Processor chỉ test case hợp lệ:** phải có negative compile test để chứng minh diagnostic hoạt động.
-25. **Dùng processor parse source text:** ưu tiên Element, TypeMirror, Types, Elements.
-26. **Phát diagnostic nhưng vẫn trả success:** lỗi contract cần Diagnostic.Kind.ERROR.
-27. **Không xử lý nhiều processing rounds:** processor có thể được gọi nhiều lần; tránh tạo output trùng.
-28. **Đưa secret vào annotation:** metadata có thể xuất hiện trong source, binary và tài liệu.
+1. **Forgetting `@Retention(RUNTIME)`:** reflection cannot read annotations after compile if retention is `SOURCE`/`CLASS`.
+2. **Omitting retention:** defaults to `CLASS`, causing runtime frameworks to miss annotations.
+3. **Using `RUNTIME` for every annotation:** retains unneeded metadata; choose per consumer.
+4. **Using `@Inherited` on methods:** method annotations are never inherited automatically.
+5. **Thinking interface annotations propagate to classes:** `@Inherited` follows superclasses only.
+6. **Calling `getDeclaredAnnotation` expecting superclass annotations:** that API inspects only the current declaration.
+7. **Reading the container directly instead of `getAnnotationsByType`:** misses how repeatable annotations are stored/resolved.
+8. **Overly broad or wrong `@Target`:** compiler rejects annotations in disallowed contexts or fails to catch misplacement.
+9. **Confusing `TYPE_PARAMETER` with `TYPE_USE`:** one marks a type variable declaration, the other marks a type usage site.
+10. **Thinking `@NonNull` blocks `null` automatically:** annotations add no runtime/static checks by themselves.
+11. **Using invalid element types:** annotation elements cannot take `List`/`Map`/arbitrary objects.
+12. **Treating `default` as a caller-supplied runtime value:** defaults belong to the annotation definition.
+13. **Using `getReturnType` to read generics:** use `getGenericReturnType`.
+14. **Using `getGenericReturnType` to verify actual runtime list elements:** type erasure does not preserve per-instance runtime element types.
+15. **Scanning `getMethods` without understanding inheritance:** can mix inherited public methods with directly declared ones.
+16. **Not filtering bridge/synthetic methods:** frameworks may register one logical method twice.
+17. **Assuming `Parameter.getName` always returns source names:** compilation requires `-parameters`.
+18. **Calling `setAccessible(true)` and assuming success:** module encapsulation can block it.
+19. **Holding strong unbounded caches of `Method`/`Field`:** can leak classloaders/plugins.
+20. **Running reflection per request:** parse metadata once and cache contracts properly.
+21. **Checking `isAssignableFrom` backward:** call `targetType.isAssignableFrom(actualType)`.
+22. **Mishandling primitives and wrappers:** reflective invocation expects matching wrappers, and primitives reject `null`.
+23. **Using processors without declaring processor path:** modern builds may skip unconfigured classpath processors.
+24. **Testing processors only on valid cases:** include negative compile tests to prove diagnostics fire.
+25. **Parsing raw source text inside processors:** prefer `Element`, `TypeMirror`, `Types`, and `Elements`.
+26. **Emitting a diagnostic yet letting compilation pass:** contract violations require `Diagnostic.Kind.ERROR`.
+27. **Ignoring multi-round processing:** processors can run across multiple rounds; avoid duplicate outputs.
+28. **Putting secrets into annotations:** metadata can appear in source, binaries, and docs.
 
-## 16. Checklist kiểm tra contract
+## 16. Contract Verification Checklist
 
-- Annotation đã có tên và ý nghĩa rõ ràng chưa?
-- Element types có đúng loại và default có hợp lý không?
-- Retention đã phù hợp consumer chưa?
-- Target có giới hạn vị trí cần thiết chưa?
-- Có cần @Documented, @Inherited hoặc @Repeatable không?
-- Container annotation có target/retention tương thích không?
-- Framework có phân biệt getAnnotation() với getDeclaredAnnotation() không?
-- Generic metadata có đọc qua getGeneric...() thay vì raw type không?
-- Type-use metadata có đọc qua AnnotatedType không?
-- Đã giải thích giới hạn type erasure chưa?
-- Runtime validator có kiểm tra null, primitive-wrapper và assignability đúng chiều không?
-- Có kiểm tra actual collection elements khi nghiệp vụ cần không?
-- Có cache metadata mà không giữ classloader ngoài vòng đời không?
-- Processor có diagnostic ERROR cho declaration sai không?
-- Build có chỉ định processor rõ ràng không?
-- Có test cả compile success và compile failure không?
-- Module access, parameter names, bridge/synthetic members đã được xử lý theo contract chưa?
+- Does the annotation have a clear name and purpose?
+- Are element types valid and defaults sensible?
+- Does retention match the consumer?
+- Does `@Target` restrict allowed sites appropriately?
+- Are `@Documented`, `@Inherited`, or `@Repeatable` needed?
+- Does a repeatable container match its element annotation's target and retention?
+- Does the framework distinguish `getAnnotation()` from `getDeclaredAnnotation()`?
+- Is generic metadata read via `getGeneric...()` instead of raw types?
+- Is type-use metadata read via `AnnotatedType`?
+- Are type erasure limits explicitly accounted for?
+- Does the runtime validator check `null`, primitive-wrapper mapping, and assignability direction?
+- Are actual collection elements validated when required by business rules?
+- Is metadata cached without leaking classloaders beyond their lifecycle?
+- Does the processor emit `Diagnostic.Kind.ERROR` for invalid declarations?
+- Does the build declare the processor explicitly?
+- Are both compile-success and compile-failure cases tested?
+- Are module access, parameter names, and bridge/synthetic members handled per contract?
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**1.** Annotation dùng để làm gì?
+**1.** What are annotations used for?
 
-**Đáp án:** Gắn metadata có kiểu vào declaration/type-use để compiler, processor, framework hoặc reflection đọc và xử lý.
+**Answer:** Attaching typed metadata to declarations or type-use sites for compilers, processors, frameworks, or reflection to inspect and act upon.
 
-**2.** Annotation có tự validate giá trị runtime không?
+**2.** Do annotations validate runtime values on their own?
 
-**Đáp án:** Không; cần processor, static analyzer hoặc runtime code hiểu và thực thi metadata.
+**Answer:** No; a processor, static analyzer, or runtime code must interpret and enforce the metadata.
 
-**3.** Retention mặc định là gì nếu không khai báo?
+**3.** What is the default retention if omitted?
 
-**Đáp án:** CLASS.
+**Answer:** `CLASS`.
 
-**4.** Khi nào cần RUNTIME retention?
+**4.** When is `RUNTIME` retention required?
 
-**Đáp án:** Khi ứng dụng/framework cần đọc annotation bằng reflection sau khi compile.
+**Answer:** When an application or framework reads annotations via reflection after compilation.
 
-**5.** Annotation SOURCE có thể được annotation processor đọc không?
+**5.** Can `SOURCE` annotations be read by an annotation processor?
 
-**Đáp án:** Có, trong compile processing rounds.
+**Answer:** Yes, during compilation processing rounds.
 
-**6.** TYPE_PARAMETER khác TYPE_USE như thế nào?
+**6.** How does `TYPE_PARAMETER` differ from `TYPE_USE`?
 
-**Đáp án:** TYPE_PARAMETER đánh dấu khai báo type variable; TYPE_USE đánh dấu vị trí sử dụng một kiểu.
+**Answer:** `TYPE_PARAMETER` marks a type variable declaration; `TYPE_USE` marks a site where a type is used.
 
-**7.** @Inherited có áp dụng cho method không?
+**7.** Does `@Inherited` apply to methods?
 
-**Đáp án:** Không; chỉ annotation class-level theo chuỗi superclass.
+**Answer:** No; only class-level annotations along the superclass chain.
 
-**8.** Làm sao đọc annotation repeatable?
+**8.** How do you read repeatable annotations?
 
-**Đáp án:** Dùng getAnnotationsByType hoặc getDeclaredAnnotationsByType.
+**Answer:** Use `getAnnotationsByType` or `getDeclaredAnnotationsByType`.
 
-**9.** Kiểu hợp lệ của annotation element gồm những gì?
+**9.** What types are valid for annotation elements?
 
-**Đáp án:** Primitive, String, Class, enum, annotation và mảng một chiều của các kiểu đó.
+**Answer:** Primitives, `String`, `Class`, enums, annotations, and one-dimensional arrays of those types.
 
-**10.** getReturnType và getGenericReturnType khác gì?
+**10.** How do `getReturnType` and `getGenericReturnType` differ?
 
-**Đáp án:** Một trả raw Class; một trả Type có thể giữ generic signature.
+**Answer:** One returns a raw `Class`; the other returns a `Type` preserving generic signatures.
 
-**11.** Type erasure ảnh hưởng gì đến List<String>?
+**11.** How does type erasure affect `List<String>`?
 
-**Đáp án:** Runtime object không có class riêng cho List<String>; reflection đọc được generic declaration signature nhưng không tự biết mọi element của instance.
+**Answer:** Runtime objects carry no separate class for `List<String>`; reflection can read generic declaration signatures but cannot infer every element of an arbitrary runtime instance.
 
-**12.** Interface nào đại diện generic declaration metadata?
+**12.** Which interfaces represent generic declaration metadata?
 
-**Đáp án:** java.lang.reflect.Type cùng ParameterizedType, TypeVariable, WildcardType và GenericArrayType.
+**Answer:** `java.lang.reflect.Type` along with `ParameterizedType`, `TypeVariable`, `WildcardType`, and `GenericArrayType`.
 
-**13.** API nào đọc type-use annotation trên field?
+**13.** Which API reads type-use annotations on a field?
 
-**Đáp án:** Field.getAnnotatedType().
+**Answer:** `Field.getAnnotatedType()`.
 
-**14.** @NonNull tự ngăn null được gán không?
+**14.** Does `@NonNull` prevent `null` assignments on its own?
 
-**Đáp án:** Không, cần tool/runtime validation thực thi.
+**Answer:** No, a tool or runtime validator must enforce it.
 
-**15.** Chiều đúng của isAssignableFrom khi kiểm tra target nhận actual type?
+**15.** What is the right direction for `isAssignableFrom` when checking whether a target accepts an actual type?
 
-**Đáp án:** targetType.isAssignableFrom(actualType).
+**Answer:** `targetType.isAssignableFrom(actualType)`.
 
-**16.** Vì sao phải xử lý null khi parameter là primitive?
+**16.** Why must `null` be handled specially when a parameter is primitive?
 
-**Đáp án:** Primitive không nhận null; reflection invocation cũng không thể unbox null.
+**Answer:** Primitives cannot hold `null`, and reflective invocation cannot unbox `null`.
 
-**17.** Annotation processor dùng API nào để đọc source model?
+**17.** Which APIs does an annotation processor use to inspect the source model?
 
-**Đáp án:** Element, TypeMirror, TypeElement, Types, Elements và RoundEnvironment.
+**Answer:** `Element`, `TypeMirror`, `TypeElement`, `Types`, `Elements`, and `RoundEnvironment`.
 
-**18.** Messager Diagnostic.Kind.ERROR có tác dụng gì?
+**18.** What does `Messager` `Diagnostic.Kind.ERROR` do?
 
-**Đáp án:** Báo lỗi compile cho declaration không thỏa contract.
+**Answer:** Reports a compile error for declarations violating the contract.
 
-**19.** Vì sao nên chỉ định -processor và -processorpath?
+**19.** Why specify `-processor` and `-processorpath` explicitly?
 
-**Đáp án:** Để build xác định rõ processor cần chạy, không phụ thuộc auto-discovery trên classpath.
+**Answer:** So builds deterministically run the intended processors rather than relying on classpath auto-discovery.
 
-**20.** Khi nào chọn runtime validator thay processor?
+**20.** When choose a runtime validator instead of a processor?
 
-**Đáp án:** Khi cần kiểm tra object/runtime configuration, plugin hoặc dữ liệu chỉ có lúc ứng dụng chạy.
+**Answer:** When validating runtime objects/configuration, plugins, or data known only while the application runs.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
-- [Oracle Java SE 25 — Annotation Interface](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Annotation.html): mô hình annotation và API cơ bản.
-- [Oracle Java SE 25 — Retention](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Retention.html): retention policy.
+- [Oracle Java SE 25 — Annotation Interface](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Annotation.html): annotation model and base API.
+- [Oracle Java SE 25 — Retention](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Retention.html): retention policies.
 - [Oracle Java SE 25 — Target](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Target.html): element targets.
-- [Oracle Java SE 25 — ElementType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html): các vị trí annotation được phép.
-- [Oracle Java SE 25 — AnnotatedType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedType.html): metadata của type-use annotation.
-- [Oracle Java SE 25 — Type](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Type.html): mô hình generic type reflection.
-- [Oracle Java SE 25 — ParameterizedType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/ParameterizedType.html): generic type argument.
-- [Oracle Java SE 25 — AbstractProcessor](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): xây annotation processor.
-- [Oracle Java SE 25 — RoundEnvironment](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): đọc element được đánh dấu trong processing round.
-- [Oracle Java SE 25 — Messager](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/Messager.html): phát diagnostic compile.
+- [Oracle Java SE 25 — ElementType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html): permitted annotation locations.
+- [Oracle Java SE 25 — AnnotatedType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedType.html): type-use annotation metadata.
+- [Oracle Java SE 25 — Type](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Type.html): generic type reflection model.
+- [Oracle Java SE 25 — ParameterizedType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/ParameterizedType.html): generic type arguments.
+- [Oracle Java SE 25 — AbstractProcessor](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): building annotation processors.
+- [Oracle Java SE 25 — RoundEnvironment](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): reading annotated elements in processing rounds.
+- [Oracle Java SE 25 — Messager](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/Messager.html): emitting compile-time diagnostics.
 - [Oracle Java SE 25 — TypeMirror](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/type/TypeMirror.html): compiler type model.
-- [Oracle Java SE 25 — javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): tùy chọn compiler và annotation processing.
-- [Oracle Java SE 25 — Java Language Specification, Annotations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html): quy tắc khai báo annotation type.
+- [Oracle Java SE 25 — javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): compiler flags and annotation processing options.
+- [Oracle Java SE 25 — Java Language Specification, Annotations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html): rules for declaring annotation types.
 
-**Ghi nhớ:** Annotation chỉ là metadata; retention quyết định metadata tồn tại ở đâu, target quyết định được đặt ở đâu, còn processor hoặc runtime framework mới thực thi contract. Reflection có thể đọc generic declaration và type-use metadata, nhưng type erasure giới hạn điều có thể biết từ object runtime. Dùng annotation processor để bắt lỗi khai báo khi compile, runtime validator khi cần kiểm tra giá trị thực, và viết negative tests cho cả hai đường kiểm tra.
+**Key takeaway:** Annotations are only metadata; retention determines where metadata survives, target determines where it can appear, and a processor or runtime framework enforces the contract. Reflection can inspect generic declarations and type-use metadata, while type erasure limits what can be inferred from runtime objects alone. Use annotation processors to catch invalid declarations at compile time, runtime validators when checking actual runtime values, and write negative tests for both verification paths.

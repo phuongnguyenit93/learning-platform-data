@@ -1,16 +1,16 @@
-# Functional interface generic và wildcard trong Java 8
+# Generic Functional Interfaces and Wildcards in Java 8
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Functional interface giúp biểu diễn một hành vi bằng lambda hoặc method reference. Trong ứng dụng thực tế, một callback thường phải xử lý nhiều kiểu dữ liệu có quan hệ kế thừa. **Generic** diễn đạt quan hệ giữa kiểu đầu vào và đầu ra, còn **wildcard** giúp tái sử dụng callback với những kiểu phù hợp mà compiler vẫn bảo vệ an toàn kiểu.
+Functional interfaces let you express a behavior using a lambda or method reference. In real applications, a single callback often has to work across multiple data types related by inheritance. **Generics** express the relationship between input and output types, while **wildcards** let you reuse callbacks with compatible types while the compiler continues to enforce type safety.
 
-Bài này tập trung vào các kiến thức của Java 8 **vẫn được sử dụng trong Java hiện đại**: `@FunctionalInterface`, `Function<T,R>`, `Predicate<T>`, `Consumer<T>`, `Supplier<T>`, target typing, `? extends`, `? super`, PECS và wildcard trong Stream API. Không sử dụng các API cũ đã bị loại bỏ.
+This lesson focuses on Java 8 knowledge that **is still used in modern Java**: `@FunctionalInterface`, `Function<T,R>`, `Predicate<T>`, `Consumer<T>`, `Supplier<T>`, target typing, `? extends`, `? super`, PECS, and wildcards in the Stream API. No obsolete or removed APIs are used.
 
-Sau khi học, bạn sẽ biết khai báo interface generic có một phương thức trừu tượng, suy luận kiểu lambda, thiết kế callback nhận kiểu cha hoặc trả kiểu con, tránh nhầm generic invariance với đa hình và viết kiểm thử biên dịch/chạy để kiểm tra contract.
+After completing it, you will know how to declare generic interfaces with a single abstract method, infer lambda types, design callbacks that accept supertypes or return subtypes, avoid confusing generic invariance with polymorphism, and write compile/run checks to verify contracts.
 
-## 2. Generic functional interface là gì?
+## 2. What is a generic functional interface?
 
-Một **functional interface** có đúng một abstract method theo quy tắc đếm phương thức của Java. Interface này có thể có **type parameter** mà vẫn là functional interface:
+A **functional interface** has exactly one abstract method under Java's method-counting rules. Such an interface can have **type parameters** and still be a functional interface:
 
 ```java
 @FunctionalInterface
@@ -19,35 +19,35 @@ interface Mapper<T, R> {
 }
 ```
 
-Ở đây, `T` là kiểu dữ liệu được nhận, `R` là kiểu được trả. Phương thức `map` là *single abstract method* (SAM). `@FunctionalInterface` làm compiler báo lỗi nếu cấu trúc interface không còn đáp ứng quy tắc SAM; annotation hữu ích nhưng không phải điều kiện bắt buộc để một interface được sử dụng bằng lambda.
+Here, `T` is the type received and `R` is the type returned. The `map` method is the *single abstract method* (SAM). `@FunctionalInterface` makes the compiler report an error if the interface structure stops meeting the SAM rule; the annotation is helpful, though not mandatory for an interface to be used with lambdas.
 
-Ví dụ bên trong một class/method có khai báo `Mapper`:
+Example inside a class/method where `Mapper` is declared:
 
 ```java
 Mapper<String, Integer> length = text -> text.length();
 Mapper<Integer, String> label = number -> "item-" + number;
 ```
 
-Với `Mapper<String,Integer>`, compiler biết `text` là `String`, `text.length()` trả `int` và kết quả được boxing thành `Integer`. Với `Mapper<Integer,String>`, đầu vào được suy luận là `Integer`.
+For `Mapper<String,Integer>`, the compiler knows `text` is `String`, `text.length()` returns `int`, and the result is boxed into `Integer`. For `Mapper<Integer,String>`, the input is inferred as `Integer`.
 
-Trong Java, **generic interface** (`interface Mapper<T,R> { R map(T x); }`) và **generic abstract method** (`<T> T map(T x)`) là hai thiết kế khác nhau. Với callback lambda thông thường, việc đưa type parameter lên interface thường đúng mục tiêu: mỗi kiểu đích của lambda cố định một cặp loại đầu vào/đầu ra. Một abstract method tự khai báo type parameter cho mỗi lần gọi đặt ra yêu cầu đa hình mạnh hơn; đừng tùy tiện thay thế hai hình thức này cho nhau.
+In Java, a **generic interface** (`interface Mapper<T,R> { R map(T x); }`) and a **generic abstract method** (`<T> T map(T x)`) are two different designs. For ordinary lambda callbacks, placing type parameters on the interface is usually the right fit: each lambda target type fixes a specific input/output pair. An abstract method that declares its own type parameter per call imposes a stronger polymorphism requirement; do not substitute one form for the other casually.
 
-### Lambda cần target type
+### Lambdas need a target type
 
-Lambda được kiểm tra dựa trên một **kiểu đích là functional interface**, chẳng hạn biến nhận kết quả, tham số của phương thức, kiểu trả về hoặc cast có chủ đích:
+A lambda is checked against a **functional interface target type**, such as the receiving variable, a method parameter, a return type, or an intentional cast:
 
 ```java
 java.util.function.Function<String, Integer> size = s -> s.length();
 java.util.function.Predicate<String> present = s -> !s.isEmpty();
 ```
 
-Nếu viết một biểu thức lambda riêng lẻ mà không có target type, compiler không biết chữ ký SAM cần thỏa mãn. Khi overload giữa nhiều functional interface khiến lời gọi nhập nhằng, hãy đặt biến trung gian có kiểu rõ ràng hoặc khai báo kiểu tham số lambda để hỗ trợ suy luận. Không xử lý vấn đề bằng raw type hay unchecked cast.
+If you write a standalone lambda expression without a target type, the compiler does not know which SAM signature to satisfy. When overloading between multiple functional interfaces makes a call ambiguous, introduce an intermediate variable with an explicit type or specify lambda parameter types to aid inference. Never work around the issue with raw types or unchecked casts.
 
-## 3. Vì sao cần wildcard: generic là invariant
+## 3. Why wildcards are needed: generics are invariant
 
-Dù `Integer extends Number`, Java **không** mặc định coi `Function<Integer,String>` là subtype của `Function<Number,String>`, hoặc ngược lại. Đó là **invariance của generic**.
+Even though `Integer extends Number`, Java **does not** automatically treat `Function<Integer,String>` as a subtype of `Function<Number,String>`, or vice versa. That is **generic invariance**.
 
-Ví dụ sau **cố ý không biên dịch** nếu mở dòng cuối:
+The following example **intentionally fails to compile** if the last line is uncommented:
 
 ```java
 java.util.function.Function<Number, String> formatter =
@@ -55,9 +55,9 @@ java.util.function.Function<Number, String> formatter =
 // java.util.function.Function<Integer, String> invalid = formatter;
 ```
 
-Không nên xem đây là thiếu sót phải sửa bằng cast. Một callback nhận `Integer` không đủ khả năng đảm bảo nhận mọi `Number` (bao gồm `Double`). Còn một callback nhận `Number` hoàn toàn xử lý được `Integer` nếu lời gọi qua API có giới hạn đúng.
+Do not treat this as a flaw to bypass with a cast. A callback accepting `Integer` cannot guarantee it can accept every `Number` (including `Double`). Conversely, a callback accepting `Number` can safely handle `Integer` if invoked through an API with the proper bounds.
 
-Java giải quyết nhu cầu này bằng **wildcard ở nơi sử dụng**:
+Java addresses this need using **use-site wildcards**:
 
 ```java
 java.util.function.Function<Number, String> formatter =
@@ -66,37 +66,37 @@ java.util.function.Function<Number, String> formatter =
 java.util.function.Function<? super Integer, ? extends CharSequence>
         flexible = formatter;
 
-CharSequence label = flexible.apply(5); // Hợp lệ: nhận một Integer.
+CharSequence label = flexible.apply(5); // Valid: accepts an Integer.
 ```
 
-Trong kiểu `Function<? super Integer, ? extends CharSequence>`:
+In the type `Function<? super Integer, ? extends CharSequence>`:
 
-- `? super Integer`: kiểu mà hàm tiêu thụ có thể là `Integer` hoặc một superclass như `Number`, `Object`; truyền `Integer` là an toàn.
-- `? extends CharSequence`: kiểu hàm trả có thể là `CharSequence` hoặc subtype như `String`; đọc kết quả dưới kiểu `CharSequence` là an toàn.
-- `flexible.apply(3.5)` không bảo đảm hợp lệ: kiểu input thực tế có thể chỉ là `Integer`. Giới hạn `? super Integer` không nói rõ đó là `Number`.
+- `? super Integer`: the type consumed by the function can be `Integer` or a superclass such as `Number` or `Object`; passing an `Integer` is safe.
+- `? extends CharSequence`: the type returned by the function can be `CharSequence` or a subtype such as `String`; reading the result as `CharSequence` is safe.
+- `flexible.apply(3.5)` is not guaranteed valid: the actual input type could be `Integer` only. The bound `? super Integer` does not guarantee it accepts `Number`.
 
-**Điểm cần nhớ:** wildcard cho phép **tham chiếu và lời gọi phù hợp**; nó không thay đổi việc generic class/interface thông thường vẫn invariant.
+**Key point:** wildcards permit **compatible references and calls**; they do not change the fact that ordinary generic classes/interfaces remain invariant.
 
-## 4. PECS áp dụng cho functional interface
+## 4. Applying PECS to functional interfaces
 
-PECS là cách ghi nhớ hướng dòng dữ liệu trong generic: **Producer Extends, Consumer Super**.
+PECS is a mnemonic for data-flow direction in generics: **Producer Extends, Consumer Super**.
 
-- Nếu một thành phần **cung cấp** đối tượng mà chúng ta đọc dưới kiểu `T`, thường dùng `? extends T`.
-- Nếu một thành phần **nhận** đối tượng `T` do chúng ta truyền vào, thường dùng `? super T`.
-- Nếu một functional interface vừa có input vừa có output, hãy xét **từng type parameter** của nó.
+- If a component **produces** objects that we read as type `T`, usually use `? extends T`.
+- If a component **consumes** objects of type `T` that we pass in, usually use `? super T`.
+- If a functional interface has both inputs and outputs, evaluate **each type parameter** individually.
 
-| Callback | Chữ ký muốn chấp nhận linh hoạt | Vai trò |
+| Callback | Signature for flexible acceptance | Role |
 | --- | --- | --- |
-| `Consumer<T>` | `Consumer<? super T>` | Nhận giá trị T hoặc subtype đã chọn. |
-| `Predicate<T>` | `Predicate<? super T>` | Kiểm tra một giá trị T. |
-| `Function<T,R>` | `Function<? super T, ? extends R>` | Nhận T, cung cấp R. |
-| `Supplier<T>` | `Supplier<? extends T>` | Cung cấp giá trị T. |
-| `Comparator<T>` | `Comparator<? super T>` | So sánh hai giá trị T. |
-| `List<T>` chỉ dùng làm nguồn | `List<? extends T>` | Cung cấp các phần tử đọc được như T. |
+| `Consumer<T>` | `Consumer<? super T>` | Accepts values of `T` or chosen subtypes. |
+| `Predicate<T>` | `Predicate<? super T>` | Tests a value of `T`. |
+| `Function<T,R>` | `Function<? super T, ? extends R>` | Accepts `T`, supplies `R`. |
+| `Supplier<T>` | `Supplier<? extends T>` | Supplies a value of `T`. |
+| `Comparator<T>` | `Comparator<? super T>` | Compares two values of `T`. |
+| `List<T>` used only as source | `List<? extends T>` | Supplies elements readable as `T`. |
 
-### Consumer và Predicate: super ở đầu vào
+### `Consumer` and `Predicate`: `super` on input
 
-Một consumer xử lý được `Number` chắc chắn xử lý được `Integer`:
+A consumer that handles `Number` can certainly handle `Integer`:
 
 ```java
 java.util.function.Consumer<Number> printNumber =
@@ -105,11 +105,11 @@ java.util.function.Consumer<? super Integer> printInteger = printNumber;
 printInteger.accept(42);
 ```
 
-Tương tự `Predicate<Number>` dùng được nơi API muốn kiểm tra `Integer` nếu tham số API được khai báo `Predicate<? super Integer>`.
+Similarly, a `Predicate<Number>` works where an API needs to test `Integer` if the API parameter is declared `Predicate<? super Integer>`.
 
-### Supplier: extends ở đầu ra
+### `Supplier`: `extends` on output
 
-Một `Supplier<Integer>` có thể làm nguồn cho API chỉ yêu cầu `Number`:
+A `Supplier<Integer>` can serve as a source for an API that only requires `Number`:
 
 ```java
 java.util.function.Supplier<Integer> integerSource = () -> 7;
@@ -117,11 +117,11 @@ java.util.function.Supplier<? extends Number> numberSource = integerSource;
 Number answer = numberSource.get();
 ```
 
-Ở đây ta **đọc Number ra**, không đưa `Number` vào supplier. Chọn `? super Number` sẽ không đảm bảo kết quả trả ra là Number, vì kiểu ẩn có thể là `Object`.
+Here we **read a `Number` out**, rather than passing a `Number` into the supplier. Choosing `? super Number` would not guarantee the returned value is a `Number`, since the underlying type could be `Object`.
 
-### Function: áp dụng cả hai hướng
+### `Function`: applying both directions
 
-`Function<T,R>` vừa **consume T** vừa **produce R**. Vì thế:
+`Function<T,R>` both **consumes `T`** and **produces `R`**. Therefore:
 
 ```java
 java.util.function.Function<Number, Integer> doubleValue =
@@ -133,11 +133,11 @@ java.util.function.Function<? super Integer, ? extends Number>
 Number result = callback.apply(5);
 ```
 
-Ở đầu vào dùng `super`; ở đầu ra dùng `extends`. Không thể kết luận tự động rằng `Function<Integer,Number>` sử dụng được ở mọi nơi cần `Function<Number,Integer>` vì hướng nhận và trả đã thay đổi.
+Use `super` on the input; use `extends` on the output. You cannot automatically assume `Function<Integer,Number>` works wherever `Function<Number,Integer>` is needed, because the directions of receiving and returning are reversed.
 
-## 5. Ví dụ Java hoàn chỉnh: generic mapper, wildcard và callback chuẩn
+## 5. Complete Java example: generic mapper, wildcards, and standard callbacks
 
-Ví dụ sử dụng `Mapper<T,R>` tự định nghĩa và những interface có sẵn từ Java 8. Toàn bộ chương trình nằm trong tệp **`GenericFunctionalDemo.java`**.
+The example uses a custom `Mapper<T,R>` along with standard interfaces from Java 8. The entire program lives in **`GenericFunctionalDemo.java`**.
 
 ```java
 import java.util.ArrayList;
@@ -213,7 +213,7 @@ public class GenericFunctionalDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+ (code cũng tương thích cú pháp và API Java 8):
+Compile and run with JDK 17+ (the code is also compatible with Java 8 syntax and APIs):
 
 ```bash
 javac GenericFunctionalDemo.java
@@ -231,51 +231,51 @@ supplied: 7
 chained: 3
 ```
 
-Chương trình sử dụng generic và wildcard an toàn, không cần unchecked cast hoặc raw type. Diễn giải từng phần:
+The program uses generics and wildcards safely, without unchecked casts or raw types. Breakdown of each part:
 
-1. `transform` lấy dữ liệu từ `List<? extends T>`. Với `values`, mỗi phần tử có thể đọc như `T`, và phương thức không thêm phần tử bất kỳ vào danh sách nguồn.
-2. `Mapper<? super T, ? extends R>` chấp nhận `Mapper<Number,String>` khi nguồn có `Integer` và đích cần `CharSequence`. Một callback nhận `Number` xử lý được `Integer`, còn `String` trả về dùng được như `CharSequence`.
-3. `countMatching` nhận `Predicate<? super T>`. Predicate viết cho `Number` dùng lại với danh sách `Integer`.
-4. `consume` nhận `Consumer<? super T>`; `Consumer<Object>` hoàn toàn có thể nhận giá trị `Integer` 42.
-5. `adaptable` minh họa đồng thời contravariance của input và covariance của output: truyền `Integer` 5, nhận kết quả dưới kiểu `Number`.
-6. `numberSource` cho thấy `Supplier<Integer>` đủ để cung cấp `Number`.
-7. `annotate.andThen(length)` là chuỗi `Integer -> String -> Integer`. Chuỗi `v=8` có độ dài 3, nên dòng cuối in `chained: 3`.
+1. `transform` reads data from `List<? extends T>`. With `values`, each element can be read as `T`, and the method does not insert any element into the source list.
+2. `Mapper<? super T, ? extends R>` accepts `Mapper<Number,String>` when the source contains `Integer` and the destination needs `CharSequence`. A callback accepting `Number` can process `Integer`, and the returned `String` can be used as `CharSequence`.
+3. `countMatching` takes `Predicate<? super T>`. A predicate written for `Number` is reused with an `Integer` list.
+4. `consume` takes `Consumer<? super T>`; `Consumer<Object>` can readily accept the `Integer` value `42`.
+5. `adaptable` illustrates input contravariance and output covariance simultaneously: pass `Integer` 5, receive the result as `Number`.
+6. `numberSource` shows that `Supplier<Integer>` suffices to supply a `Number`.
+7. `annotate.andThen(length)` forms the chain `Integer -> String -> Integer`. The string `v=8` has length 3, so the last line prints `chained: 3`.
 
-**Giới hạn của ví dụ:** các callback không tự xác định chính sách xử lý `null`, exception, concurrency hay thời gian thực thi. Những ràng buộc đó phải được chỉ rõ trong hợp đồng của API thực tế; wildcard chỉ kiểm tra **quan hệ kiểu**.
+**Scope limitation of the example:** callbacks do not themselves define policies for `null` handling, exceptions, concurrency, or execution timing. Those constraints must be specified in the contract of a real API; wildcards only verify **type relationships**.
 
-## 6. Tại sao Java API chuẩn cũng dùng wildcard?
+## 6. Why do standard Java APIs also use wildcards?
 
-Các phương thức trong `java.util.function` và `java.util.stream` dùng wildcard để caller không phải tạo callback mới chỉ vì kiểu dữ liệu là subtype.
+Methods in `java.util.function` and `java.util.stream` use wildcards so callers do not have to create a new callback merely because a data type is a subtype.
 
-### `Function.andThen` và `compose`
+### `Function.andThen` and `compose`
 
-Chữ ký cốt lõi của `andThen`:
+Core signature of `andThen`:
 
 ```java
 default <V> Function<T, V> andThen(
         Function<? super R, ? extends V> after)
 ```
 
-Nếu hàm hiện tại trả `R`, callback chạy sau có thể nhận `R` hoặc supertype, và kết quả của callback có thể là subtype của `V`. Đó là đúng thứ tự **đầu ra hàm trước → đầu vào hàm sau**.
+If the current function returns `R`, the subsequent callback can accept `R` or a supertype, and that callback's result can be a subtype of `V`. That matches the exact order **first function's output → next function's input**.
 
-`compose` là chiều ngược lại, với ý tưởng `before` tạo giá trị đầu vào cho hàm hiện tại. Chữ ký tiêu biểu:
+`compose` goes in the opposite direction, where `before` produces the input value for the current function. Representative signature:
 
 ```java
 default <V> Function<V, R> compose(
         Function<? super V, ? extends T> before)
 ```
 
-Với các phép kết hợp, hãy đọc cả kiểu dữ liệu chảy qua mỗi giai đoạn thay vì học thuộc cú pháp wildcard.
+When composing functions, trace the data types flowing through each stage rather than memorizing wildcard syntax by rote.
 
-### `Consumer.andThen` và `Predicate.and`
+### `Consumer.andThen` and `Predicate.and`
 
-`Consumer<T>.andThen(Consumer<? super T> after)` cho phép kết hợp consumer nhận supertype của `T`. `Predicate<T>.and(Predicate<? super T> other)` cho phép kiểm tra cùng dữ liệu bằng predicate viết cho kiểu rộng hơn.
+`Consumer<T>.andThen(Consumer<? super T> after)` lets you chain a consumer accepting a supertype of `T`. `Predicate<T>.and(Predicate<? super T> other)` lets you test the same data with a predicate written for a broader type.
 
-Wildcard không có nghĩa các callback có cùng hành vi; ví dụ consumer có side effect vẫn phải được đánh giá về thứ tự chạy và exception.
+Wildcards do not mean callbacks share the same runtime behavior; for example, consumers with side effects still need to be evaluated for execution order and exceptions.
 
 ### `Stream.map`, `filter`, `forEach`
 
-Những chữ ký chính:
+Key signatures:
 
 ```java
 <R> Stream<R> map(Function<? super T, ? extends R> mapper)
@@ -283,19 +283,19 @@ Stream<T> filter(Predicate<? super T> predicate)
 void forEach(Consumer<? super T> action)
 ```
 
-Ví dụ với `Stream<Integer>`, ta có thể dùng `Function<Number,String>` cho `map`, `Predicate<Number>` cho `filter` và `Consumer<Object>` cho `forEach`. Đây là áp dụng trực tiếp PECS.
+For example, on a `Stream<Integer>`, you can pass `Function<Number,String>` to `map`, `Predicate<Number>` to `filter`, and `Consumer<Object>` to `forEach`. This is a direct application of PECS.
 
-**Lưu ý độc lập với generic:** `forEach` trên parallel stream không cam kết encounter order cho action; nếu cần thứ tự trên stream có encounter order, cân nhắc `forEachOrdered`. Không biến wildcard thành một bảo đảm về thread safety hoặc thứ tự chạy.
+**Note independent of generics:** `forEach` on a parallel stream does not guarantee encounter order for the action; if order matters on a stream with an encounter order, consider `forEachOrdered`. Do not mistake wildcards for guarantees about thread safety or execution order.
 
-### Comparator
+### `Comparator`
 
-Khi một phương thức cần so sánh `Integer`, `Comparator<Number>` đủ để so sánh hai `Integer`, vì comparator **tiêu thụ** các đối số. Do đó nhiều API sử dụng `Comparator<? super T>`. Comparator vẫn cần thỏa mãn quy tắc so sánh nhất quán, bắc cầu; compiler không thể tự kiểm tra logic nghiệp vụ.
+When a method needs to compare `Integer` values, `Comparator<Number>` suffices to compare two `Integer`s, because a comparator **consumes** its arguments. Hence many APIs accept `Comparator<? super T>`. A comparator must still satisfy consistent, transitive ordering rules; the compiler cannot verify business logic automatically.
 
-## 7. Khi nào dùng `<T, R>` và khi nào dùng dấu `?`?
+## 7. When to use `<T, R>` vs. `?`?
 
-**Type parameter có tên** như `<T, R>` giúp liên kết kiểu ở nhiều vị trí. **Wildcard** cho biết một kiểu chưa biết nhưng nằm trong giới hạn được phép.
+**Named type parameters** such as `<T, R>` link types across multiple positions. **Wildcards** represent an unknown type lying within permitted bounds.
 
-So sánh:
+Compare:
 
 ```java
 static <T, R> List<R> transform(
@@ -303,33 +303,33 @@ static <T, R> List<R> transform(
         Mapper<? super T, ? extends R> mapper)
 ```
 
-Ở đây, `T` diễn tả loại dữ liệu đang xử lý và `R` diễn tả loại kết quả. Wildcard chỉ mở phạm vi các nguồn/callback chấp nhận được. Nếu thay mọi vị trí bằng `?`, chữ ký sẽ mất mối quan hệ kiểu để trả một `List<R>` hữu ích.
+Here, `T` represents the kind of data being processed and `R` represents the result type. Wildcards simply widen the range of acceptable sources and callbacks. Replacing every position with `?` would lose the type relationship needed to return a useful `List<R>`.
 
-Ví dụ với `List<? extends Number>`:
+For example, with `List<? extends Number>`:
 
-- Đọc phần tử dưới kiểu `Number` là an toàn.
-- Không được `add(1)` vào danh sách qua tham chiếu ấy, vì kiểu thực có thể là `List<Double>`. Ngoại lệ có thể thêm `null` không giải quyết nhu cầu thêm Number.
-- Với `List<? super Integer>`, có thể thêm `Integer` nhưng chỉ bảo đảm phần tử lấy ra có kiểu `Object`.
+- Reading elements as `Number` is safe.
+- You cannot call `add(1)` through that reference, because the actual list could be `List<Double>`. The special case of adding `null` does not solve adding a `Number`.
+- With `List<? super Integer>`, you can add `Integer`, but retrieved elements are only guaranteed to have type `Object`.
 
-Trong `Function<?, String>`, kiểu input chưa biết; không thể gọi `apply(5)` an toàn qua tham chiếu này dù kết quả có thể đọc dưới kiểu `String`. Hãy chọn `Function<? super Integer,String>` nếu muốn có quyền truyền Integer.
+In `Function<?, String>`, the input type is unknown; you cannot safely call `apply(5)` through that reference even though the result can be read as `String`. Choose `Function<? super Integer,String>` if you want permission to pass an `Integer`.
 
-**Gợi ý thiết kế API:** đặt wildcard tại **tham số phương thức** để tăng khả năng tái sử dụng, giữ **kiểu trả về dễ sử dụng** như `List<R>` khi có thể, và dùng type parameter có tên khi thực sự cần ràng buộc các vị trí. Đừng thêm wildcard vào API đơn giản chỉ vì muốn nó trông tổng quát.
+**API design tip:** place wildcards on **method parameters** to maximize reusability, keep **return types easy to consume** such as `List<R>` when possible, and use named type parameters when positions must be tied together. Do not add wildcards to a simple API just to make it look more generic.
 
-## 8. Những lỗi thường gặp với generic lambda và wildcard
+## 8. Common mistakes with generic lambdas and wildcards
 
-### Dùng `extends` cho callback tiêu thụ dữ liệu
+### Using `extends` for a data-consuming callback
 
-Đoạn minh họa sau có vấn đề ở lời gọi:
+The following illustrative snippet has a problem at the call site:
 
 ```java
 java.util.function.Predicate<? extends Number> p =
         (Number n) -> n.intValue() > 0;
-// p.test(1); // Lỗi: kiểu thực của ? extends Number chưa xác định.
+// p.test(1); // Error: the actual type of ? extends Number is unknown.
 ```
 
-Compiler không thể đảm bảo callback thực tế nhận `Integer`; nó có thể là callback chỉ nhận `Double`. Để kiểm tra Integer, chọn `Predicate<? super Integer>`. Nếu callback thực sự nhận mọi Number, khai báo trực tiếp `Predicate<Number>`.
+The compiler cannot guarantee that the underlying callback accepts `Integer`; it could be a callback accepting only `Double`. To test `Integer`, choose `Predicate<? super Integer>`. If the callback genuinely handles every `Number`, declare `Predicate<Number>` directly.
 
-### Gán subtype generic bằng trực giác kế thừa
+### Assigning generic subtypes using inheritance intuition
 
 ```java
 java.util.function.Function<Number, String> f = n -> n.toString();
@@ -337,16 +337,16 @@ java.util.function.Function<Number, String> f = n -> n.toString();
 java.util.function.Function<? super Integer, ? extends CharSequence> ok = f;
 ```
 
-Dòng `invalid` nếu mở sẽ không biên dịch vì invariance. Dòng `ok` hợp lệ theo vai trò input/output. Không dùng unchecked cast để cưỡng ép kiểu không tương thích.
+Uncommenting `invalid` fails to compile due to invariance. The `ok` line is valid according to input/output roles. Do not use unchecked casts to force incompatible types.
 
-### Nhầm wildcard capture với lambda capture
+### Confusing wildcard capture with lambda capture
 
-Đây là hai khái niệm khác nhau:
+These are two different concepts:
 
-- **Lambda capture** là việc lambda truy cập biến local/parameter ở scope bên ngoài; biến local đó phải `final` hoặc `effectively final`.
-- **Wildcard capture** là cách compiler biểu diễn kiểu ẩn tương ứng với `?`; thông báo lỗi có thể hiển thị `CAP#1`. Hãy đọc bound của wildcard và hướng dữ liệu khi xử lý lỗi.
+- **Lambda capture** is when a lambda accesses a local variable or parameter from an enclosing scope; that local variable must be `final` or `effectively final`.
+- **Wildcard capture** is how the compiler represents the hidden type corresponding to `?`; error messages may display `CAP#1`. Read the wildcard's bound and data flow direction when troubleshooting errors.
 
-Ví dụ capture biến local hợp lệ:
+Valid local variable capture example:
 
 ```java
 String prefix = "id-";
@@ -354,62 +354,62 @@ java.util.function.Function<Integer, String> render =
         number -> prefix + number;
 ```
 
-`prefix` không được gán lại sau khi capture. Nếu một reference effectively final trỏ đến object mutable, nội dung object vẫn có thể thay đổi; tính effectively final không làm object bất biến hay thread-safe.
+`prefix` is never reassigned after being captured. If an effectively final reference points to a mutable object, the object's contents can still change; being effectively final does not make the object immutable or thread-safe.
 
-### Bỏ target type hoặc dùng raw type
+### Omitting the target type or using raw types
 
 ```java
 java.util.function.Function<String, Integer> length =
         s -> s.length();
-// Không thể suy luận một lambda trần không có target functional interface.
+// Cannot infer a bare lambda without a target functional interface.
 ```
 
-Raw type như `Function` làm mất thông tin kiểu đầu vào/đầu ra, có thể tạo cảnh báo unchecked và dời lỗi về runtime. Khi compiler không suy luận được chuỗi generic method phức tạp, hãy tách biểu thức thành biến có kiểu rõ ràng hoặc đưa type witness hợp lệ, thay vì bỏ generic.
+Raw types like `Function` discard input/output type information, can trigger unchecked warnings, and defer errors to runtime. When the compiler cannot infer a complex chain of generic methods, break the expression into explicitly typed variables or supply a valid type witness instead of dropping generics.
 
-### Nhầm wildcard với giới hạn null/exception
+### Confusing wildcards with null/exception guarantees
 
-`? extends R` không bảo đảm kết quả khác `null`; `? super T` không bảo đảm callback nhận `null`; wildcard không can thiệp vào checked exception, side effect hay thread safety. Mỗi yếu tố cần được tài liệu hóa và kiểm thử riêng.
+`? extends R` does not guarantee a non-`null` result; `? super T` does not guarantee the callback accepts `null`; wildcards have no effect on checked exceptions, side effects, or thread safety. Each of these aspects must be documented and tested separately.
 
-## 9. Type erasure và lựa chọn interface chuẩn
+## 9. Type erasure and choosing standard interfaces
 
-Các kiểm tra generic của Java chủ yếu diễn ra ở **compile time**. Do **type erasure**, các kiểu `Function<String,Integer>` và `Function<Integer,String>` không có hai runtime class generic riêng mà bạn có thể dùng để overload hai method chỉ khác type argument.
+Java's generic checks happen primarily at **compile time**. Due to **type erasure**, `Function<String,Integer>` and `Function<Integer,String>` do not yield two distinct runtime generic classes that you could use to overload two methods differing only in type arguments.
 
-Không thể viết `instanceof List<String>` để kiểm tra chính xác phần tử ở runtime, cũng không thể tạo `new T()` từ type variable thông thường. Nếu logic runtime cần biết kiểu, hãy đưa metadata như `Class<T>` hoặc type token có thiết kế rõ ràng. Đừng cố lấy generic type từ tên class động của lambda.
+You cannot write `instanceof List<String>` to check exact element types at runtime, nor can you instantiate `new T()` from a regular type variable. If runtime logic needs type information, pass metadata such as `Class<T>` or a well-designed type token. Do not try to extract generic types from the dynamic class name of a lambda.
 
-Các functional interface còn dùng tốt trong Java hiện đại:
+Standard functional interfaces that work well in modern Java:
 
-| Mục tiêu | Interface |
+| Purpose | Interface |
 | --- | --- |
-| Nhận T, trả R | `Function<T,R>` |
-| Nhận T, trả boolean | `Predicate<T>` |
-| Nhận T, xử lý side effect | `Consumer<T>` |
-| Không nhận input, tạo T | `Supplier<T>` |
-| Nhận T, trả cùng T | `UnaryOperator<T>` |
-| Nhận T và U, trả R | `BiFunction<T,U,R>` |
-| Xử lý primitive int | `IntUnaryOperator`, `IntPredicate`, `IntConsumer`, `IntSupplier` theo mục tiêu |
+| Accept `T`, return `R` | `Function<T,R>` |
+| Accept `T`, return `boolean` | `Predicate<T>` |
+| Accept `T`, perform side effect | `Consumer<T>` |
+| Accept no input, produce `T` | `Supplier<T>` |
+| Accept `T`, return same `T` | `UnaryOperator<T>` |
+| Accept `T` and `U`, return `R` | `BiFunction<T,U,R>` |
+| Process primitive `int` | `IntUnaryOperator`, `IntPredicate`, `IntConsumer`, `IntSupplier` by role |
 
-Các primitive specialization tránh boxing/unboxing khi xử lý lượng dữ liệu lớn; hãy lựa chọn theo contract và đo lường thay vì tối ưu theo cảm tính.
+Primitive specializations avoid boxing/unboxing when processing large volumes of data; choose based on the contract and measure rather than optimizing on guesswork.
 
-### Kiểm thử một generic API
+### Testing a generic API
 
-Nên có các bài kiểm tra **biên dịch** cho callback nhận kiểu cha, callback trả kiểu con và trường hợp dùng lambda/method reference. Sau đó kiểm tra hành vi thực thi, giá trị rỗng, `null`, exception, mutation và concurrency nếu có trong contract. Code biên dịch được chứng minh quan hệ kiểu hợp lệ, chứ chưa chứng minh callback xử lý đúng nghiệp vụ.
+Include **compile-time** tests for callbacks accepting supertypes, callbacks returning subtypes, and usage with lambdas/method references. Then test runtime behavior, empty values, `null`, exceptions, mutation, and concurrency if part of the contract. Code that compiles proves the type relationship is valid, not that the callback implements the business logic properly.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-check exercises
 
-**1.** Một `Predicate<Number>` cần được truyền cho phương thức lọc `Integer`. Dùng `Predicate<? super Integer>` hay `Predicate<? extends Integer>`? **Đáp án:** `? super Integer` vì predicate tiêu thụ Integer.
+**1.** A `Predicate<Number>` needs to be passed to a method filtering `Integer` values. Use `Predicate<? super Integer>` or `Predicate<? extends Integer>`? **Answer:** `? super Integer` because the predicate consumes `Integer`.
 
-**2.** Một `Supplier<Integer>` cần được truyền cho phương thức muốn nhận `Number`. Dùng `Supplier<? extends Number>` hay `Supplier<? super Number>`? **Đáp án:** `? extends Number` vì supplier cung cấp kết quả.
+**2.** A `Supplier<Integer>` needs to be passed to a method expecting `Number`. Use `Supplier<? extends Number>` or `Supplier<? super Number>`? **Answer:** `? extends Number` because the supplier produces the result.
 
-**3.** Có `Function<Number,String>` nhưng client chỉ đưa `Integer` và cần kết quả `CharSequence`. **Đáp án:** khai báo chỗ nhận là `Function<? super Integer, ? extends CharSequence>`.
+**3.** Given `Function<Number,String>`, the client only supplies `Integer` and expects a `CharSequence` result. **Answer:** declare the receiving parameter as `Function<? super Integer, ? extends CharSequence>`.
 
-**4.** Có `Function<Integer,String>`; có an toàn khi gán thẳng vào `Function<Number,String>`? **Không**; kiểu đích cam kết nhận mọi Number, còn hàm gốc chỉ cam kết nhận Integer.
+**4.** Given `Function<Integer,String>`, is it safe to assign it directly to `Function<Number,String>`? **No**; the target type promises to accept any `Number`, whereas the original function only promises to accept `Integer`.
 
-**5.** Một `List<? extends Number>` có thể thêm `Integer` không? **Không**, vì loại danh sách thực có thể là `List<Double>`. Có thể đọc phần tử như `Number`.
+**5.** Can you add an `Integer` to a `List<? extends Number>`? **No**, because the underlying list might be `List<Double>`. You can read elements as `Number`.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Functional interface generic giúp định nghĩa **quan hệ kiểu cụ thể** giữa callback và dữ liệu. Wildcard giúp chấp nhận callback **rộng về đầu vào, hẹp về đầu ra**: `? super T` cho vị trí consume và `? extends R` cho vị trí produce. PECS là điểm bắt đầu hữu ích; để đúng trong các API phức tạp, luôn truy vết hướng dữ liệu từng type parameter.
+Generic functional interfaces let you define **concrete type relationships** between callbacks and data. Wildcards allow accepting callbacks that are **broader on input and narrower on output**: `? super T` for consumer positions and `? extends R` for producer positions. PECS is a useful starting point; to get complex APIs right, always trace the data flow of each type parameter.
 
-Đây là kiến thức vẫn áp dụng với Java hiện đại, đặc biệt khi thiết kế method nhận `Function`, `Predicate`, `Consumer`, `Supplier` hoặc Stream. Hãy ưu tiên chữ ký diễn đạt contract rõ ràng, type inference kiểm chứng được, không dùng raw type/unchecked cast và không nhầm wildcard với bảo đảm runtime.
+This knowledge continues to apply in modern Java, especially when designing methods accepting `Function`, `Predicate`, `Consumer`, `Supplier`, or Streams. Prefer signatures that state the contract clearly with verifiable type inference, avoid raw types and unchecked casts, and do not confuse wildcards with runtime guarantees.
 
-Đặc tả/API tham khảo: [JLS §15.27 — Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27), [JLS §4.5.1 — Type Arguments](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5.1), [java.util.function.Function](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html), [java.util.stream.Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html).
+Reference specs/APIs: [JLS §15.27 — Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27), [JLS §4.5.1 — Type Arguments](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5.1), [java.util.function.Function](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html), [java.util.stream.Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html).

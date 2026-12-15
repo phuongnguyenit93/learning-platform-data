@@ -1,34 +1,34 @@
-# Kiểm thử xuống dòng cuối, khoảng trắng cuối và dấu nháy trong Java text block
+# Testing Trailing Newlines, Trailing Spaces, and Quotes in Java Text Blocks
 
-## 1. Mục tiêu của bài
+## 1. Goal of This Lesson
 
-Khi dùng **text block** (chuỗi nhiều dòng viết bằng ba dấu nháy đôi `"""`) để lưu JSON, HTML, SQL, thông điệp hay dữ liệu kiểm thử, hai đoạn mã trông gần giống nhau vẫn có thể tạo ra hai giá trị `String` khác nhau. Sai khác thường nằm ở **ký tự xuống dòng cuối chuỗi**, **dấu cách cuối dòng** và **dấu nháy đôi**.
+When using a **text block** (a multiline string delimited by triple double quotes `"""`) to store JSON, HTML, SQL, messages, or test fixtures, two nearly identical-looking snippets can still produce two different `String` values. Differences usually lie in **trailing newline characters**, **trailing spaces**, and **double quotes**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định chính xác có bao nhiêu ký tự `\n` ở cuối text block, bao gồm trường hợp không có ký tự xuống dòng cuối.
-- Giữ dấu cách cuối dòng bằng escape `\s`; hiểu vì sao dấu cách nguồn cuối dòng thường bị loại bỏ.
-- Viết chuỗi chứa một, hai, ba dấu nháy đôi liên tiếp mà không vô tình đóng text block.
-- Phân biệt ký tự dữ liệu với dấu nháy `"""` dùng làm delimiter, đồng thời kiểm tra trường hợp dữ liệu kết thúc ngay bằng `"`.
-- Viết phép thử **so sánh giá trị `String` chính xác**, báo lỗi có thể đọc được và chạy được với mức ngôn ngữ Java 15.
+- Determine exactly how many `\n` characters appear at the end of a text block, including cases with no trailing newline.
+- Preserve trailing spaces using the `\s` escape; understand why literal trailing spaces in source are normally stripped.
+- Write strings containing one, two, or three consecutive double quotes without accidentally closing the text block.
+- Distinguish data characters from `"""` delimiter quotes, and verify cases where the data itself ends with `"`.
+- Write tests performing **exact `String` value comparisons** with readable failure messages that run at the Java 15 language level.
 
-Text blocks chính thức có mặt từ **Java 15**, tiếp tục là cú pháp Java thông dụng ngày nay. Các ví dụ dùng các quy tắc còn hiệu lực của Java và không dựa vào API đã bị bỏ hoặc tính năng preview.
+Text blocks became standard in **Java 15** and remain everyday Java syntax today. The examples follow current Java rules and do not rely on removed APIs or preview features.
 
-## 2. Ba bước chuyển đổi ảnh hưởng trực tiếp đến kết quả
+## 2. Three Transformation Steps That Directly Affect the Result
 
-Theo *Java Language Specification, §3.10.6*, Java xử lý **nội dung nguồn** của text block theo đúng thứ tự:
+Per *Java Language Specification, §3.10.6*, Java processes the **source content** of a text block in exact order:
 
-1. Chuẩn hóa `CRLF` hoặc `CR` của tệp nguồn về **LF** (ký tự `\n`).
-2. Loại bỏ **incidental whitespace**: mức căn lề chung, whitespace cuối dòng nguồn và whitespace trên các dòng chỉ gồm khoảng trắng, tương đương quy tắc `String.stripIndent()`.
-3. Diễn giải escape cuối cùng: `\s` thành dấu cách, `\"` thành dấu `"`, `\t` thành tab, `\n` thành LF; một dấu gạch chéo ngược đứng **ngay trước line terminator** sẽ bỏ line terminator đó.
+1. Normalize source `CRLF` or `CR` line terminators to **LF** (`\n`).
+2. Strip **incidental whitespace**: common indentation, trailing whitespace on source lines, and whitespace on blank lines, matching `String.stripIndent()` rules.
+3. Translate escapes last: `\s` becomes a space, `\"` becomes `"`, `\t` becomes a tab, `\n` becomes LF; a backslash placed **immediately before a line terminator** removes that line terminator.
 
-Do escape chỉ được dịch **sau** khi loại bỏ khoảng trắng nguồn, `\s` là cách rõ ràng để biểu thị dấu cách có ý nghĩa nằm ở cuối dòng. Tương tự, dấu `\"` giúp chứa dấu nháy đôi trong chuỗi mà không khiến ba dấu `"""` liên tiếp trong nguồn bị hiểu là ký hiệu đóng.
+Because escapes are translated only **after** source whitespace is stripped, `\s` is an explicit way to represent meaningful spaces at the end of a line. Likewise, `\"` lets you include double quotes in a string without having three consecutive `"""` in source parsed as the closing delimiter.
 
-Điểm mấu chốt: **kiểm thử giá trị đã được tạo**, không chỉ đếm dấu cách và dấu xuống dòng bằng mắt trong editor. Mọi `String` thu được từ text block có thể được so sánh trực tiếp với một string literal thông thường bằng `equals`.
+Key point: **test the resulting value**, rather than counting spaces and newlines by eye in an editor. Every `String` produced by a text block can be compared directly against an ordinary string literal using `equals`.
 
-## 3. Kiểm thử ký tự xuống dòng cuối
+## 3. Testing Trailing Newline Characters
 
-### 3.1. Dấu đóng nằm ở dòng riêng: có newline cuối
+### 3.1. Closing Delimiter on Its Own Line: Has a Trailing Newline
 
 ```java
 String withFinalLf = """
@@ -36,18 +36,18 @@ String withFinalLf = """
         """;
 ```
 
-Giá trị tương đương: `"apple\n"`. Dấu mở `"""` bắt buộc theo sau bởi một line terminator; line terminator **ngay sau dấu mở** chỉ là phần của opening delimiter, không tạo thêm dòng trống ở đầu chuỗi. Ngược lại, newline sau `apple` nằm trong nội dung vì dấu đóng ở dòng tiếp theo.
+Equivalent value: `"apple\n"`. The opening `"""` must be followed by a line terminator; the line terminator **right after the opening delimiter** is part of the opening delimiter and does not create a blank line at the start of the string. By contrast, the newline after `apple` is part of the content because the closing delimiter is on the next line.
 
-### 3.2. Dấu đóng ngay sau nội dung: không có newline cuối
+### 3.2. Closing Delimiter Right After Content: No Trailing Newline
 
 ```java
 String withoutFinalLf = """
         apple""";
 ```
 
-Giá trị tương đương: `"apple"`. Vị trí dấu đóng quyết định ở đây **có** hay **không có** một newline cuối. Không kết luận chỉ từ việc dùng dấu `"""` rằng text block luôn luôn kết thúc bằng `\n`.
+Equivalent value: `"apple"`. Here, the closing delimiter's placement decides **whether or not** there is a trailing newline. Never assume that using `"""` means a text block always ends with `\n`.
 
-### 3.3. Dòng rỗng trước dấu đóng: thêm newline cuối nữa
+### 3.3. Blank Line Before the Closing Delimiter: Adds Another Trailing Newline
 
 ```java
 String withTwoLfs = """
@@ -56,9 +56,9 @@ String withTwoLfs = """
         """;
 ```
 
-Giá trị tương đương: `"apple\n\n"`. Dòng trống vẫn có ý nghĩa đối với số ký tự xuống dòng, dù các dấu cách/tab nằm trên chính dòng trống có thể bị loại bỏ.
+Equivalent value: `"apple\n\n"`. Blank lines still count toward the number of newlines, even though spaces/tabs on the blank line itself may be stripped.
 
-### 3.4. Escape nối dòng: bỏ một line terminator cụ thể
+### 3.4. Line-Continuation Escape: Removes One Specific Line Terminator
 
 ```java
 String joined = """
@@ -67,26 +67,26 @@ String joined = """
         """;
 ```
 
-Giá trị tương đương: `"apple\n"`. Dấu `\` đứng ngay trước line terminator làm *nối* `ap` và `ple`. Vì dấu đóng vẫn ở dòng riêng sau `ple`, chuỗi **vẫn** có newline ở cuối. Đừng nhầm việc bỏ newline **ở vị trí nối dòng** với việc xóa mọi newline của text block.
+Equivalent value: `"apple\n"`. The `\` immediately before the line terminator *joins* `ap` and `ple`. Because the closing delimiter is still on its own line after `ple`, the string **still** ends with a newline. Do not confuse removing a newline **at a join point** with stripping all newlines from a text block.
 
-Nếu muốn giữ nội dung ở nhiều dòng mã Java nhưng giá trị cuối không có newline, hãy kiểm tra vị trí escape và dấu đóng trong đúng trường hợp đó, thay vì giả định trình biên dịch sẽ “tự trim”.
+If you want to keep content across multiple lines of Java code with no trailing newline in the final value, verify the escape and closing delimiter placement for that exact case rather than assuming the compiler will "auto-trim."
 
-### 3.5. So sánh kỳ vọng
+### 3.5. Comparing Expectations
 
-| Mẫu nguồn | `String` kỳ vọng | Số ký tự LF cuối |
+| Source pattern | Expected `String` | Number of trailing LFs |
 | --- | --- | ---: |
-| `apple` và dấu đóng ở dòng kế | `"apple\n"` | 1 |
-| `apple"""` trên cùng dòng cuối | `"apple"` | 0 |
-| `apple`, một dòng trống, rồi dấu đóng | `"apple\n\n"` | 2 |
-| `ap\` rồi `ple` rồi dấu đóng ở dòng kế | `"apple\n"` | 1 |
+| `apple` and closing delimiter on next line | `"apple\n"` | 1 |
+| `apple"""` on the same final line | `"apple"` | 0 |
+| `apple`, one blank line, then closing delimiter | `"apple\n\n"` | 2 |
+| `ap\` then `ple` then closing delimiter on next line | `"apple\n"` | 1 |
 
-Nếu giá trị được dùng để tạo tệp hoặc snapshot, một newline cuối có thể làm kết quả so khớp toàn bộ khác đi; khi ghi ra tệp còn cần xét **mã hóa ký tự** do lời gọi ghi tệp lựa chọn. `System.out.println(value)` tự thêm dấu kết thúc dòng để hiển thị, nên không thể nhìn console rồi kết luận newline ấy thuộc `value`.
+If the value is used to generate files or snapshots, a single trailing newline can change the entire comparison; when writing to a file, also account for the **character encoding** chosen by the write call. `System.out.println(value)` adds its own line terminator for display, so inspecting console output cannot tell you whether that newline belongs to `value`.
 
-## 4. Kiểm thử dấu cách cuối dòng
+## 4. Testing Trailing Spaces
 
-Trong text block, dấu cách/tab thật được gõ ở cuối dòng mã nguồn thường bị xóa ở bước loại bỏ incidental whitespace. Điều này tránh việc trình soạn thảo xóa trailing spaces làm thay đổi chuỗi thông thường. Tuy nhiên dữ liệu kiểm thử, dòng fixed-width, chữ ký bản tin hoặc nội dung phải khớp nguyên văn có thể **cần giữ** trailing spaces.
+In a text block, literal spaces/tabs typed at the end of a source line are normally removed during incidental-whitespace stripping. This prevents editors trimming trailing spaces from silently changing ordinary strings. However, test fixtures, fixed-width lines, message signatures, or verbatim content may **need to preserve** trailing spaces.
 
-Dùng `\s` (mỗi `\s` tương ứng **một dấu cách U+0020**):
+Use `\s` (each `\s` corresponds to **one space U+0020**):
 
 ```java
 String padded = """
@@ -94,37 +94,37 @@ String padded = """
         """;
 ```
 
-Giá trị chính xác là `"X  \n"`: sau chữ `X` là **hai dấu cách**, sau đó mới tới LF. Vì escape được dịch ở bước cuối, hai dấu cách này không bị bước loại bỏ whitespace nguồn xóa đi.
+The exact value is `"X  \n"`: `X` followed by **two spaces**, then LF. Because escapes are translated in the final step, those two spaces are not removed by source whitespace stripping.
 
-**Phân biệt ba trường hợp:**
+**Distinguish three cases:**
 
-| Trong text block | Kết quả | Ý nghĩa |
+| In the text block | Result | Meaning |
 | --- | --- | --- |
-| Dấu cách thực sự gõ cuối dòng nguồn | Thường bị loại bỏ | Incidental trailing whitespace |
-| `\s` ở cuối dòng | Dấu cách được giữ | Có chủ ý đưa U+0020 vào dữ liệu |
-| `\t` ở cuối dòng | Tab được giữ | Có chủ ý đưa U+0009 vào dữ liệu |
+| Literal space typed at the end of a source line | Normally stripped | Incidental trailing whitespace |
+| `\s` at the end of a line | Space preserved | Intentionally puts U+0020 into data |
+| `\t` at the end of a line | Tab preserved | Intentionally puts U+0009 into data |
 
-Khi phải ghi chính xác một dấu cách sau dấu nháy, dấu phẩy hoặc cuối trường, dùng escape giúp người review dễ nhận ra yêu cầu dữ liệu. Không dùng `String.strip()` hoặc `stripTrailing()` trên chuỗi vừa tạo nếu các ký tự cuối đó là dữ liệu cần giữ: hai phương thức này có thể xóa whitespace của **giá trị** thực sự.
+When you must keep an exact space after a quote, comma, or field end, using an escape makes the data requirement clear to reviewers. Do not call `String.strip()` or `stripTrailing()` on the resulting string if those trailing characters are real data: those methods strip whitespace from the **actual value**.
 
-Để kiểm tra giá trị, viết điều kiện có dấu cách trong expected literal:
+To verify the value, write a condition with spaces in the expected literal:
 
 ```java
 if (!padded.equals("X  \n")) {
-    throw new AssertionError("Hai dau cach cuoi dong da thay doi");
+    throw new AssertionError("Two trailing spaces changed");
 }
 ```
 
-Câu lệnh kiểm tra trên là đoạn bổ sung sau khi tạo `padded`, không phải chương trình Java đầy đủ đứng độc lập. Trên editor, bật chế độ hiển thị whitespace hoặc dùng hàm hiển thị ký tự ẩn trong phần mã chạy hoàn chỉnh bên dưới.
+The check above is a snippet added after creating `padded`, not a complete standalone Java program. In your editor, enable visible whitespace or use the hidden-character display helper in the complete runnable program below.
 
-### Lưu ý về `\u0020`
+### Note on `\u0020`
 
-Đừng dùng Unicode escape `\u0020` trong mã nguồn để thay `\s` nhằm giữ khoảng trắng cuối dòng: Java xử lý Unicode escapes từ rất sớm trước khi biên dịch nội dung text block. Với nhu cầu này, `\s` phù hợp và dễ hiểu hơn. Escape octal `\040` cũng biểu diễn space theo JLS, nhưng `\s` thể hiện mục đích trực tiếp hơn trong mã Java hiện nay.
+Do not use the Unicode escape `\u0020` in source code as a substitute for `\s` to preserve trailing spaces: Java processes Unicode escapes very early before compiling text block content. For this purpose, `\s` is appropriate and clearer. The octal escape `\040` also represents a space under the JLS, though `\s` communicates intent more directly in modern Java.
 
-## 5. Kiểm thử dấu nháy đôi
+## 5. Testing Double Quotes
 
-### 5.1. Một hoặc hai dấu `"` bên trong nội dung
+### 5.1. One or Two `"` Characters Inside Content
 
-Không cần escape dấu nháy đôi đơn lẻ hay cặp hai dấu khi chúng không tạo thành ba dấu liên tiếp:
+You do not need to escape single double quotes or pairs when they do not form three in a row:
 
 ```java
 String message = """
@@ -136,16 +136,16 @@ String twoAtOnce = """
         """;
 ```
 
-Giá trị lần lượt là:
+The values are, respectively:
 
 - `"She said \"ok\".\n"`.
 - `"\"\"quote\"\"\n"`.
 
-Trong hai biểu thức **kỳ vọng** viết ở trên, `\"` là cú pháp của *string literal Java thông thường* dùng để mô tả ký tự nháy đôi. Trong nội dung **text block**, dấu `"` đơn lẻ không cần escape.
+In the two **expected** expressions written above, `\"` is *ordinary Java string literal* syntax representing a double-quote character. Inside **text block** content, isolated `"` characters do not need escaping.
 
-### 5.2. Ba dấu `"""` liên tiếp là trường hợp đặc biệt
+### 5.2. Three Consecutive `"""` Are a Special Case
 
-Trong mã nguồn text block, ba dấu nháy đôi liên tiếp có thể bị nhận diện là **closing delimiter**. Để chuỗi chứa đúng ba dấu nháy đôi, hãy escape ít nhất một dấu trong cụm đó:
+In text block source code, three consecutive double quotes can be recognized as the **closing delimiter**. To store three literal double quotes in the string, escape at least one quote in that sequence:
 
 ```java
 String threeQuotes = """
@@ -153,28 +153,28 @@ String threeQuotes = """
         """;
 ```
 
-Giá trị chính xác: `"\"\"\"\n"` (ba dấu nháy đôi rồi một LF).
+Exact value: `"\"\"\"\n"` (three double quotes followed by an LF).
 
-Giải thích chuỗi ký tự trên dòng nội dung: `\"` biểu diễn dấu `"` đầu tiên, hai dấu `""` tiếp theo là nội dung bình thường. Vì vậy trình phân tích không gặp một closing delimiter `"""` tại vị trí đó.
+Explanation of the character sequence on the content line: `\"` represents the first `"`, and the next two `""` are ordinary content. Thus the parser never sees a closing `"""` delimiter at that position.
 
-Khi nhúng **mã Java có text block khác**, áp dụng nguyên tắc tương tự: escape ít nhất một dấu trong mỗi cụm ba dấu nháy liên tiếp cần xuất hiện như **dữ liệu**. Không cần escape tất cả các dấu nháy trong tài liệu nhiều dòng.
+When embedding **Java code that contains another text block**, apply the same rule: escape at least one quote in every run of three consecutive quotes meant to appear as **data**. There is no need to escape every double quote in a multiline document.
 
-### 5.3. Dấu nháy là ký tự cuối cùng của dữ liệu và không có newline
+### 5.3. Quote as the Final Data Character with No Newline
 
-Tình huống dễ nhầm: cần kết quả `answer"` nhưng lại muốn closing delimiter nằm **ngay sau ký tự `"` cuối cùng**. Dùng escape ở dấu nháy thuộc dữ liệu:
+An easily confused scenario: you want the result `answer"` while placing the closing delimiter **right after the final `"` character**. Escape the data quote:
 
 ```java
 String quoteAtEnd = """
         answer\"""";
 ```
 
-Giá trị là `"answer\""`, độ dài **7** ký tự: 6 chữ cái trong `answer` và một dấu nháy đôi; **không** có `\n` cuối chuỗi.
+The value is `"answer\""`, length **7** characters: the 6 letters in `answer` plus one double quote; **no** trailing `\n`.
 
-Nếu đặt các dấu nháy liên tiếp mà không escape thích hợp, trình phân tích cú pháp có thể coi ba dấu đầu là dấu đóng rồi gặp dấu nháy thừa, dẫn đến lỗi biên dịch. Đây là lỗi cú pháp **khi viết nguồn**; nó khác việc phép thử `equals` phát hiện giá trị không đúng **sau khi biên dịch thành công**.
+If you place consecutive quotes without proper escaping, the parser may treat the first three quotes as the closing delimiter and hit an extra stray quote, causing a compile error. That is a **source syntax error**; it differs from an `equals` test catching a wrong value **after compilation succeeds**.
 
-## 6. Chương trình kiểm thử chạy được trên Java 15
+## 6. Runnable Test Program on Java 15
 
-Lưu **nguyên vẹn** đoạn mã sau vào tệp `TextBlockBoundaryTest.java`. Chương trình chỉ dùng API chuẩn, không cần thư viện kiểm thử bên ngoài. Tất cả expected strings đều biểu diễn rõ newline, space và quote. Khi bất kỳ phép thử nào không khớp, chương trình ném `AssertionError` và in ra cả hai giá trị với ký tự ẩn được biểu thị bằng ký hiệu nhìn thấy.
+Save the following code **verbatim** into `TextBlockBoundaryTest.java`. The program uses only standard APIs and needs no external test libraries. All expected strings explicitly specify newlines, spaces, and quotes. If any test fails to match, it throws `AssertionError` printing both values with hidden characters rendered as visible symbols.
 
 ```java
 public final class TextBlockBoundaryTest {
@@ -240,14 +240,14 @@ public final class TextBlockBoundaryTest {
 }
 ```
 
-Biên dịch với JDK có hỗ trợ mục tiêu Java 15 và chạy chương trình:
+Compile with a JDK supporting target Java 15 and run the program:
 
 ```bash
 javac --release 15 TextBlockBoundaryTest.java
 java TextBlockBoundaryTest
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 PASS final-lf
@@ -262,67 +262,67 @@ PASS quote-at-end
 ALL 9 CHECKS PASSED
 ```
 
-Chương trình đã được biên dịch với `javac --release 15` và chạy để xác minh chín ca kiểm thử. Nếu dùng JDK khác, trước hết kiểm tra `javac --help` để biết bản compiler đó hỗ trợ những mức `--release` nào. Java 15 là mốc xuất hiện chính thức của text block; có thể dùng tính năng này ở các bản Java hiện đại mà không bật preview.
+The program was compiled with `javac --release 15` and run to verify all nine test cases. If using a different JDK, first check `javac --help` to see which `--release` targets that compiler supports. Java 15 is the milestone where text blocks became standard; this feature can be used in modern Java without enabling preview flags.
 
-### Tại sao hàm `check` hữu ích?
+### Why Is the `check` Method Useful?
 
-- `expected.equals(actual)` kiểm tra **toàn bộ** dữ liệu, kể cả whitespace vô hình, thay vì kiểm tra `contains` hoặc dựa vào `println`.
-- `show` biến space thành `<SP>`, newline thành `\n`, tab thành `\t`, CR thành `\r` và hiển thị backslash thành `\\`. Ký hiệu chỉ dùng trong thông báo lỗi, không sửa giá trị đang được kiểm thử.
-- Dùng `AssertionError` trực tiếp khiến chương trình kết thúc không thành công khi sai, kể cả khi không chạy với tùy chọn `-ea`. Nếu thay bằng từ khóa `assert` của Java, phải biết rằng các `assert` statement thường bị vô hiệu hóa nếu không bật assertions lúc chạy.
-- Tên file phải đúng `TextBlockBoundaryTest.java` vì có lớp `public final class TextBlockBoundaryTest`.
+- `expected.equals(actual)` verifies the **entire** payload, including invisible whitespace, instead of checking `contains` or relying on `println`.
+- `show` renders spaces as `<SP>`, newlines as `\n`, tabs as `\t`, CR as `\r`, and backslashes as `\\`. These markers are only for failure messages and do not alter the value under test.
+- Throwing `AssertionError` directly ensures the program fails when a check is wrong, even when run without the `-ea` flag. If you substitute Java's `assert` keyword, note that `assert` statements are typically disabled unless assertions are explicitly enabled at runtime.
+- The file must be named `TextBlockBoundaryTest.java` because it declares `public final class TextBlockBoundaryTest`.
 
-## 7. Cách kiểm thử chính xác khi tích hợp trong dự án
+## 7. Testing Accurately When Integrating into a Project
 
-Nếu dự án đã dùng framework test, tái sử dụng ý tưởng **kiểm tra toàn chuỗi**, thay vì dựa vào tên framework hay phiên bản phụ thuộc:
+If your project already uses a test framework, reuse the idea of **full-string comparison** rather than tying it to a specific framework name or dependency version:
 
 ```java
-// Ví dụ trong một phương thức test đã được cấu hình sẵn:
+// Example inside an already configured test method:
 String actual = """
         name: "Lan"\s
         """;
 String expected = "name: \"Lan\" \n";
 if (!actual.equals(expected)) {
-    throw new AssertionError("Text block thay doi whitespace hoac quotes");
+    throw new AssertionError("Text block changed whitespace or quotes");
 }
 ```
 
-Đoạn này minh họa nội dung một phương thức test; nó không phải một chương trình Java độc lập vì cần được đặt trong lớp/phương thức phù hợp. Với JUnit 5, có thể dùng `assertEquals(expected, actual)` thay điều kiện trên nếu dự án đã có thư viện test; cú pháp và dữ liệu kỳ vọng vẫn như nhau.
+This snippet illustrates the body of a test method; it is not a standalone Java program because it must live inside an appropriate class and method. With JUnit 5, you can replace the conditional with `assertEquals(expected, actual)` if the project already includes the test library; the syntax and expected data stay the same.
 
-**Thứ tự kiểm tra thực tế:**
+**Practical verification order:**
 
-1. Xác định hợp đồng cần giữ: newline cuối **có hay không**, chính xác **bao nhiêu** space cuối dòng, và chính xác **bao nhiêu** dấu `"`.
-2. Viết `expected` bằng ordinary string literal có escape rõ ràng (ví dụ `"x  \n"`, `"\"\"\"\n"`).
-3. Viết text block thuận mắt nhưng đặt closing delimiter và `\s`/`\"` theo hợp đồng dữ liệu.
-4. So sánh bằng `equals` hoặc assertion **toàn chuỗi**. Khi sai, hiển thị chuỗi bằng cách thay ký tự ẩn bằng các marker để tìm vị trí sai.
-5. Với dữ liệu có định dạng nhạy cảm, chạy test trên phiên bản JDK thực tế và kiểm tra kết quả sau khi serializing/ghi file nếu chức năng có bước chuyển đổi tiếp theo.
+1. Define the contract to preserve: **whether** there is a trailing newline, **how many** trailing spaces, and **how many** `"` quotes.
+2. Write `expected` as an ordinary string literal with explicit escapes (e.g., `"x  \n"`, `"\"\"\"\n"`).
+3. Write a readable text block with closing delimiter and `\s`/`\"` matching the data contract.
+4. Compare with `equals` or a **full-string** assertion. When a check fails, print the string replacing invisible characters with markers to pinpoint the mismatch.
+5. For format-sensitive data, run tests on the actual target JDK and check output after serialization or file writing if a subsequent step transforms it.
 
-Một phép thử chỉ kiểm tra `actual.trim().equals(expected.trim())` có thể cho kết quả **dương tính giả**: chính thao tác `trim()` đã làm mất khác biệt newline hoặc dấu cách mà bài test cần phát hiện. Tương tự, `strip()` và `stripTrailing()` có thể che lấp lỗi ở biên chuỗi.
+A test checking only `actual.trim().equals(expected.trim())` can give a **false positive**: `trim()` itself erases the newline or space differences the test was supposed to catch. Likewise, `strip()` and `stripTrailing()` can mask boundary bugs.
 
-## 8. Những nhầm lẫn phổ biến
+## 8. Common Misconceptions
 
-| Hiểu nhầm | Điều đúng và cách kiểm thử |
+| Misconception | Fact and how to test |
 | --- | --- |
-| “Dùng text block thì luôn tự có newline cuối.” | Không. So sánh `"x\n"` và `"x"` khi đổi vị trí dấu đóng. |
-| “Nhìn `println` là biết chuỗi chứa newline cuối.” | Không. `println` thêm line terminator; cần `equals` hoặc đọc `length()`, `charAt()`. |
-| “Space gõ trực tiếp cuối dòng text block luôn được giữ.” | Không. Dùng `\s` và xác nhận bằng `equals("x  \n")`. |
-| “Một dấu `"` trong text block luôn phải viết `\"`.” | Không. Dấu nháy đôi đơn thường được viết trực tiếp. |
-| “Ba dấu `"""` trong nội dung cũng được viết trực tiếp.” | Dễ thành closing delimiter; escape ít nhất một dấu khi cần lưu chúng như dữ liệu. |
-| “Text block giữ nguyên CRLF của tệp nguồn.” | Không. Line terminators của nguồn được chuẩn hóa về LF trước bước escape. |
-| “Escape `\r` chắc chắn cũng biến thành LF.” | Không. Escape được giải mã cuối cùng, nên có thể tạo ký tự CR trong giá trị. |
-| “Một khoảng trắng đầu dòng còn lại chắc hẳn là lỗi compiler.” | Không. Lề tương đối nhiều hơn mức incidental chung có thể là dữ liệu có chủ ý. |
-| “Nếu `trim()` xong bằng nhau là đủ.” | Không đủ cho bài kiểm thử giá trị nguyên bản; đã xóa dấu cách/newline ở rìa. |
+| "Text blocks always automatically have a trailing newline." | No. Compare `"x\n"` and `"x"` when changing the closing delimiter position. |
+| "Looking at `println` tells you if a string has a trailing newline." | No. `println` adds a line terminator; use `equals` or inspect `length()` and `charAt()`. |
+| "Literal spaces typed at the end of a text block line are always kept." | No. Use `\s` and confirm with `equals("x  \n")`. |
+| "Every `"` in a text block must be written `\"`." | No. Standalone double quotes are normally written directly. |
+| "Three `"""` in content can also be written directly." | Easily becomes the closing delimiter; escape at least one quote when storing them as data. |
+| "Text blocks preserve the source file's CRLF line endings." | No. Source line terminators are normalized to LF before escape translation. |
+| "The `\r` escape will also turn into LF." | No. Escapes are decoded last, so CR characters can be produced in the value. |
+| "A leftover leading space must be a compiler bug." | No. Indentation deeper than the common incidental indentation can be intentional data. |
+| "Checking equality after `trim()` is good enough." | Not enough for testing verbatim values; it strips boundary spaces and newlines. |
 
-### Tình huống cần điều tra thêm
+### Cases Requiring Further Investigation
 
-- **Tệp snapshot khác nhau dù nội dung nhìn giống:** xem số LF cuối và khả năng môi trường đã chuyển đổi LF sang CRLF khi ghi file.
-- **Bản ghi fixed-width bị thiếu cột:** kiểm tra `\s` ở cuối những dòng phải đủ độ dài, không dùng `stripTrailing()` trước khi ghi.
-- **JSON có dấu nháy nằm trong giá trị:** phân biệt quy tắc Java text block với quy tắc escape của **JSON**. Text block tạo ra chuỗi ký tự; nếu cần ký tự escape trong JSON, phải viết sao cho sau khi Java xử lý escape, JSON nhận được dữ liệu đúng.
-- **Nhúng mã Java có delimiter `"""`:** escape một dấu trong cụm để nguồn Java bên ngoài không bị đóng sớm; kiểm thử dữ liệu thu được chứa đúng ba dấu.
-- **Editor tự căn lề:** xem editor đã đổi vị trí dấu đóng, lề tương đối hoặc xóa dấu cách nguồn chưa. Dùng phép thử `equals` để phát hiện thay đổi có tác động tới chuỗi.
+- **Snapshot files differ even though content looks identical:** check trailing LF count and whether the environment converted LF to CRLF when writing the file.
+- **Fixed-width records are missing columns:** check `\s` at the end of lines that require exact length, and avoid `stripTrailing()` before writing.
+- **JSON with quotes inside values:** separate Java text block rules from **JSON** escape rules. A text block produces a character string; if JSON needs escape sequences, write them so JSON receives valid data after Java processes escapes.
+- **Embedding Java code with `"""` delimiters:** escape one quote in the triple so the outer Java source does not close early; test that the resulting string has the exact three quotes.
+- **Editor auto-formatting:** check whether the editor shifted the closing delimiter, relative indentation, or stripped source spaces. Use `equals` checks to catch changes that affect the string value.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Bài 1.** So sánh hai đoạn:
+**Exercise 1.** Compare two snippets:
 
 ```java
 String a = """
@@ -332,9 +332,9 @@ String b = """
         id""";
 ```
 
-`a.equals(b)` trả gì? **`false`**, vì `a` là `"id\n"`, `b` là `"id"`. Đây là khác biệt dữ liệu thực, không chỉ cách hiển thị.
+What does `a.equals(b)` return? **`false`**, because `a` is `"id\n"` and `b` is `"id"`. This is a real data difference, not just formatting.
 
-**Bài 2.** Bạn cần dữ liệu `"A \n"` (chữ `A`, một dấu cách, một LF). Viết thế nào để dấu cách cuối được giữ? **Đáp án:**
+**Exercise 2.** You need the data `"A \n"` (the letter `A`, one space, one LF). How do you write it so the trailing space is preserved? **Answer:**
 
 ```java
 String a = """
@@ -342,17 +342,17 @@ String a = """
         """;
 ```
 
-**Bài 3.** Bạn cần chuỗi chứa đúng `"""` **và không có newline cuối**. Có thể dùng một dấu nháy có escape rồi closing delimiter đặt cùng dòng không? **Có**, nhưng phải kiểm thử giá trị chính xác và đếm dấu nháy trong nguồn thật cẩn thận. Cách dễ review hơn khi không yêu cầu cùng dòng là tách dòng delimiter rồi loại newline có chủ đích bằng cách bố trí nguồn phù hợp.
+**Exercise 3.** You need a string containing exactly `"""` **with no trailing newline**. Can you escape one quote and place the closing delimiter on the same line? **Yes**, though you must test the exact value and count quotes in the source very carefully. An easier-to-review alternative when same-line closing isn't required is placing the delimiter on its own line and suppressing the newline intentionally with an appropriate source layout.
 
-**Bài 4.** Sau khi `String value` được tạo, phép so sánh `value.stripTrailing().equals(expected.stripTrailing())` có phù hợp để phát hiện lỗi trailing spaces không? **Không**, vì nó bỏ chính dữ liệu cần so sánh.
+**Exercise 4.** Once `String value` is created, is `value.stripTrailing().equals(expected.stripTrailing())` suitable for catching trailing-space bugs? **No**, because it strips away the exact data being tested.
 
-**Bài 5.** Trong kết quả `"She said \"ok\".\n"`, có bao nhiêu dấu nháy đôi **thuộc dữ liệu**? **Hai**: một trước `ok` và một sau `ok`. Chúng không phải opening/closing delimiter.
+**Exercise 5.** In the result `"She said \"ok\".\n"`, how many double quotes are **data characters**? **Two**: one before `ok` and one after `ok`. They are not opening/closing delimiters.
 
-**Tiêu chí đạt:** với từng text block, hãy viết được ordinary string literal tương đương, kiểm tra `equals` đúng với dữ liệu thực, mô tả rõ ký tự LF cuối, dấu cách cuối dòng và dấu nháy đôi là dữ liệu hay delimiter.
+**Pass criteria:** for each text block, be able to write the equivalent ordinary string literal, verify `equals` against the real data, and clearly identify trailing LFs, trailing spaces, and whether double quotes are data or delimiters.
 
-## 10. Tài liệu chính thức để tra cứu khi cần
+## 10. Official Documentation for Reference When Needed
 
-- [Java Language Specification, Java SE 15, §3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se15/html/jls-3.html#jls-3.10.6): quy tắc opening/closing delimiter, chuỗi tạo thành và ba bước biến đổi; đặc biệt có ví dụ escape dấu nháy kép.
-- [Java Language Specification, Java SE 15, §3.10.7 — Escape Sequences](https://docs.oracle.com/javase/specs/jls/se15/html/jls-3.html#jls-3.10.7): ý nghĩa chính xác của `\s`, `\"`, `\\`, `\n` và escape nối dòng.
-- [Oracle Java Text Blocks Guide](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): ví dụ trực quan về final newline, incidental whitespace, trailing spaces và ba dấu nháy đôi.
-- [Javadoc `String` của Java SE 15](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/String.html): đối chiếu `equals`, `stripIndent`, `strip` và các API liên quan khi nhắm tương thích Java 15.
+- [Java Language Specification, Java SE 15, §3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se15/html/jls-3.html#jls-3.10.6): rules for opening/closing delimiters, produced strings, and the three transformation steps; includes double-quote escaping examples.
+- [Java Language Specification, Java SE 15, §3.10.7 — Escape Sequences](https://docs.oracle.com/javase/specs/jls/se15/html/jls-3.html#jls-3.10.7): exact meaning of `\s`, `\"`, `\\`, `\n`, and line-continuation escapes.
+- [Oracle Java Text Blocks Guide](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): visual examples of final newlines, incidental whitespace, trailing spaces, and triple double quotes.
+- [Java SE 15 `String` Javadoc](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/String.html): reference for `equals`, `stripIndent`, `strip`, and related APIs when targeting Java 15 compatibility.

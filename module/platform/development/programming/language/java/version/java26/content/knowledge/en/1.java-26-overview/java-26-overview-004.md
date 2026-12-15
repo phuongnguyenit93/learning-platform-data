@@ -1,12 +1,12 @@
-# Quan hệ giữa lazy constant, final và tối ưu của JVM
+# Relationship Between Lazy Constants, `final`, and JVM Optimizations
 
-`final` và lazy constant cùng hướng tới một giá trị ổn định, nhưng giải quyết hai vấn đề khác nhau. `final` quy định một biến hoặc trường chỉ được gán một lần. Lazy constant cho phép trì hoãn việc tạo giá trị đến lần truy cập đầu tiên, sau đó giữ nguyên giá trị đó. Khi các điều kiện phù hợp được đáp ứng, JVM có thể xem nội dung lazy constant như một hằng số để thực hiện các tối ưu tương tự tối ưu dành cho trường `final`.
+`final` and lazy constants both aim for a stable value, yet they solve two different problems. `final` specifies that a variable or field can only be assigned once. A lazy constant allows deferring value creation until first access, then preserving that value. When appropriate conditions are met, the JVM can treat the lazy constant's content as a constant to perform optimizations similar to those for `final` fields.
 
-Trong Java 26, lazy constant được giới thiệu qua JEP 526 dưới dạng **preview API lần thứ hai**. Cần tách bạch ba lớp: quy tắc của ngôn ngữ Java về `final`, cơ chế khởi tạo an toàn của `LazyConstant`, và tối ưu mà JIT có thể thực hiện khi chương trình chạy.
+In Java 26, lazy constants are introduced via JEP 526 as a **second preview API**. Three layers should be kept distinct: Java language rules for `final`, the safe initialization mechanism of `LazyConstant`, and the optimizations the JIT can perform at runtime.
 
-## 1. `final` không đồng nghĩa với hằng số biên dịch hay bất biến sâu
+## 1. `final` Does Not Mean a Compile-Time Constant or Deep Immutability
 
-Một biến `final` chỉ được gán một lần. Sau khi được gán, biến giữ nguyên giá trị đó. Nếu biến giữ tham chiếu đến một đối tượng, tham chiếu không thể trỏ sang đối tượng khác, nhưng trạng thái bên trong đối tượng vẫn có thể thay đổi.
+A `final` variable can only be assigned once. Once assigned, the variable retains that value. If the variable holds a reference to an object, the reference cannot point to another object, though the internal state of the object can still change.
 
 ```java
 static final int MAX_RETRIES = 3;
@@ -15,30 +15,30 @@ static final String REGION = "ap-southeast-1";
 static final List<String> ALLOWED_REGIONS =
         new ArrayList<>(List.of("ap-southeast-1"));
 
-// Hợp lệ: tham chiếu ALLOWED_REGIONS không đổi,
-// nhưng nội dung danh sách vẫn có thể thay đổi.
+// Valid: the ALLOWED_REGIONS reference does not change,
+// but the contents of the list can still be modified.
 static void addRegion(String region) {
     ALLOWED_REGIONS.add(region);
 }
 ```
 
-Java Language Specification còn định nghĩa khái niệm **constant variable**. Một biến chỉ thuộc loại này khi đồng thời:
+The Java Language Specification also defines the concept of a **constant variable**. A variable belongs to this category only when it simultaneously:
 
-- Được khai báo `final`.
-- Có kiểu nguyên thủy hoặc `String`.
-- Được khởi tạo bằng một constant expression.
+- Is declared `final`.
+- Has a primitive type or `String`.
+- Is initialized with a constant expression.
 
-Vì vậy, `MAX_RETRIES` và `REGION` là constant variable. Một trường như `static final Pattern EMAIL = Pattern.compile(...)` hoặc `static final Parser PARSER = new Parser()` không phải constant variable, dù có từ khóa `final`.
+Thus, `MAX_RETRIES` and `REGION` are constant variables. A field like `static final Pattern EMAIL = Pattern.compile(...)` or `static final Parser PARSER = new Parser()` is not a constant variable, even with the `final` keyword.
 
-Sự phân biệt này quan trọng vì trình biên dịch Java có thể đưa giá trị của constant variable vào bytecode của lớp sử dụng nó. Nếu thư viện thay đổi giá trị hằng nhưng ứng dụng phụ thuộc không được biên dịch lại, ứng dụng có thể tiếp tục dùng giá trị cũ đã được nhúng trong bytecode. Trường `final` tham chiếu đến đối tượng được tạo lúc chạy không có cùng quy tắc nhúng hằng này.
+This distinction matters because the Java compiler can inline the value of a constant variable into the bytecode of classes that use it. If a library changes a constant's value but dependent applications are not recompiled, those applications may continue using the old value embedded in bytecode. A `final` field referencing an object created at runtime does not follow this constant-inlining rule.
 
-## 2. Trường `final` thường được khởi tạo sớm
+## 2. `final` Fields Are Usually Initialized Eagerly
 
-Trường `final` thông thường phải nhận giá trị trong quá trình tạo đối tượng hoặc khởi tạo lớp. Điều này phù hợp khi giá trị chắc chắn được dùng, nhưng có thể tạo chi phí không cần thiết nếu đối tượng đắt để tạo và một số luồng chạy không bao giờ dùng đến nó.
+An ordinary `final` field must receive its value during object construction or class initialization. This fits when the value is certain to be used, but can incur unnecessary overhead if the object is expensive to create and some execution paths never use it.
 
 ```java
 public final class ParserProvider {
-    // Parser được tạo khi ParserProvider được khởi tạo.
+    // Parser is created when ParserProvider is initialized.
     private static final Parser PARSER = new Parser();
 
     public static Parser parser() {
@@ -47,13 +47,13 @@ public final class ParserProvider {
 }
 ```
 
-Với trường instance `final`, chi phí khởi tạo xảy ra mỗi lần tạo instance chứa trường đó. Với trường `static final`, chi phí xảy ra khi lớp được khởi tạo. Từ khóa `final` tự nó không trì hoãn hai thời điểm này.
+For an instance `final` field, initialization cost occurs every time an instance containing that field is created. For a `static final` field, the cost occurs when the class is initialized. The `final` keyword itself does not defer either of these moments.
 
-Có thể tự viết cơ chế khởi tạo lười bằng trường có thể thay đổi và đồng bộ hóa, nhưng khi đó phải tự quản lý trạng thái chưa khởi tạo, truy cập đồng thời và việc công bố đối tượng. Trường có thể thay đổi cũng không cung cấp cho JVM cùng cam kết ổn định như một giá trị chỉ được thiết lập một lần.
+You can write lazy initialization manually using a mutable field and synchronization, but then you must manually manage the uninitialized state, concurrent access, and safe publication. A mutable field also does not provide the JVM with the same stability guarantee as a value set at most once.
 
-## 3. Lazy constant kết hợp khởi tạo lười với giá trị chỉ thiết lập một lần
+## 3. Lazy Constants Combine Lazy Initialization with Set-Once Values
 
-Java 26 cung cấp `java.lang.LazyConstant<T>`, một kiểu giữ một nội dung được tính từ `Supplier`. Việc tạo holder không chạy phép tính. Lần gọi `get()` đầu tiên mới chạy hàm tính và thiết lập nội dung; các lần gọi sau nhận lại nội dung đã được thiết lập.
+Java 26 provides `java.lang.LazyConstant<T>`, a type holding content computed from a `Supplier`. Creating the holder does not run the computation. The first call to `get()` runs the computing function and sets the content; subsequent calls receive the already-set content.
 
 ```java
 public final class ParserProvider {
@@ -69,46 +69,46 @@ public final class ParserProvider {
 }
 ```
 
-`LazyConstant` nằm trong `java.lang`, nên không cần import riêng. Ví dụ giả định ứng dụng có lớp `Parser` với constructor không tham số.
+`LazyConstant` resides in `java.lang`, so no separate import is needed. The example assumes the application has a `Parser` class with a no-arg constructor.
 
-Ở đây có hai lớp `final` và ổn định:
+Here there are two layers of `final` and stability:
 
-1. Trường `PARSER` là `static final`, nên tham chiếu đến holder không thể bị thay thế sau khi lớp khởi tạo.
-2. Nội dung bên trong holder ban đầu chưa có. Sau khi `PARSER.get()` tính và thiết lập nội dung thành công, nội dung đó không thể được thay bằng giá trị khác.
+1. The `PARSER` field is `static final`, so the reference to the holder cannot be replaced after class initialization.
+2. The content inside the holder is initially absent. Once `PARSER.get()` computes and successfully sets the content, that content cannot be replaced by another value.
 
-Sự kết hợp này giải quyết khác biệt giữa **thời điểm tạo** và **tính ổn định sau khi tạo**. Ứng dụng có thể trì hoãn một parser đắt tiền, nhưng không phải tự viết một trường cache có thể thay đổi để lưu kết quả.
+This combination resolves the tension between **creation time** and **stability after creation**. Applications can defer an expensive parser without writing a mutable cache field to store the result.
 
-### An toàn khi nhiều luồng cùng truy cập
+### Thread Safety Under Concurrent Access
 
-`LazyConstant` bảo đảm việc khởi tạo là nguyên tử và hàm tính được chọn chạy tối đa một lần cho một lần khởi tạo thành công. Nếu nhiều luồng cùng gọi `get()` khi nội dung chưa có, một luồng chạy hàm tính; các luồng còn lại chờ đến khi quá trình khởi tạo hoàn tất rồi nhận cùng nội dung.
+`LazyConstant` guarantees that initialization is atomic and the computing function runs at most once for a successful initialization. If multiple threads call `get()` simultaneously while the content is absent, one thread runs the computing function; the remaining threads wait until initialization completes and then receive the same content.
 
-Việc tính toán và khởi tạo nội dung có quan hệ *happens-before* với lần đọc nội dung đã khởi tạo. Vì vậy, đối tượng được tạo và các trường `final` của nó được công bố an toàn cho các luồng khác. Hàm tính chạy trên luồng gọi `get()`. Nếu hàm tính bị chặn vô thời hạn, các luồng đang chờ cùng holder cũng có thể phải chờ vô thời hạn; API không cung cấp timeout hay cơ chế hủy phép tính.
+The computation and content initialization have a *happens-before* relationship with reads of the initialized content. Consequently, the created object and its `final` fields are safely published to other threads. The computing function runs on the thread calling `get()`. If the computing function blocks indefinitely, other threads waiting on the same holder may also wait indefinitely; the API does not provide a timeout or cancellation mechanism for the computation.
 
-Không nên tạo đồ thị phụ thuộc vòng giữa các lazy constant. Nếu hàm tính của một holder gọi lại chính holder đó trực tiếp hoặc gián tiếp, việc khởi tạo đệ quy sẽ thất bại. Nội dung `null` cũng không hợp lệ; nếu nghiệp vụ cần biểu diễn giá trị có thể vắng mặt, hãy giữ một `Optional<T>` làm nội dung.
+Do not create circular dependency graphs among lazy constants. If a holder's computing function calls back into that same holder directly or indirectly, recursive initialization will fail. `null` content is also invalid; if business logic needs to represent an optional value, hold an `Optional<T>` as the content.
 
-## 4. JVM tối ưu lazy constant như thế nào?
+## 4. How Does the JVM Optimize Lazy Constants?
 
-**Constant folding** là tối ưu thay một phép đọc hoặc biểu thức có giá trị đã biết bằng chính giá trị đó, qua đó có thể bỏ các lần đọc bộ nhớ không cần thiết. Cần phân biệt hai trường hợp:
+**Constant folding** is an optimization that replaces a read or expression whose value is known with that value itself, potentially eliminating unnecessary memory reads. Two cases should be distinguished:
 
-- **Ở thời điểm biên dịch Java:** `javac` có thể nhúng constant variable vào bytecode theo quy tắc của ngôn ngữ.
-- **Khi chương trình chạy:** JIT có thể phân tích đường chạy và thực hiện constant folding cho một số trường `final`, lazy constant và cấu trúc dữ liệu được hỗ trợ. Đây là tối ưu lúc chạy, không phải việc `javac` biến mọi trường `final` thành hằng số.
+- **At Java compile time:** `javac` can embed constant variables into bytecode according to language rules.
+- **At runtime:** the JIT can analyze execution paths and perform constant folding for certain `final` fields, lazy constants, and supported data structures. This is a runtime optimization, not `javac` turning every `final` field into a constant.
 
-Nội dung lazy constant chỉ đủ điều kiện cho tối ưu constant folding khi JVM có thể lần theo một đường tham chiếu đáng tin cậy bắt đầu từ trường `static final` đến lazy constant. Đường này có thể là tham chiếu trực tiếp hoặc đi qua các trường đáng tin cậy như `static final`, trường của record, hay trường instance `final` trong hidden class. Do đó, việc đặt holder trong một trường `static final` như ví dụ trên có ý nghĩa đối với khả năng tối ưu.
+A lazy constant's content is only eligible for constant-folding optimizations when the JVM can trace a trusted reference path starting from a `static final` field to the lazy constant. This path can be a direct reference or traverse trusted fields such as `static final` fields, record fields, or `final` instance fields in hidden classes. Placing the holder in a `static final` field as in the example above is therefore meaningful for optimization eligibility.
 
-Khi lazy constant đã được khởi tạo, JVM có thể dùng nội dung đã quan sát thay cho những lần đọc nội dung tiếp theo. Từ đó, JIT có thể kết hợp constant folding với các tối ưu khác. Tuy nhiên, đặc tả cho phép JVM thực hiện tối ưu này; nó không cam kết mọi JVM, mọi đường chạy hoặc mọi lần gọi đều được tối ưu. Không nên suy luận rằng chỉ cần thêm `LazyConstant` là ứng dụng chắc chắn nhanh hơn.
+Once a lazy constant has been initialized, the JVM can substitute the observed content for subsequent reads of the content. From there, the JIT can combine constant folding with other optimizations. However, the specification permits the JVM to perform this optimization; it does not guarantee that every JVM, every code path, or every call will be optimized. Do not infer that merely adding `LazyConstant` will definitely make an application faster.
 
-Một lazy constant cũng không làm cho đối tượng được giữ bên trong trở nên bất biến sâu. Holder không cho thay nội dung sau khi khởi tạo, nhưng nội dung có thể là một đối tượng mutable, chẳng hạn `ArrayList`. Nếu cần chia sẻ an toàn theo nghĩa bất biến, bản thân kiểu đối tượng được giữ vẫn phải có thiết kế bất biến hoặc kiểm soát việc thay đổi. Holder giữ tham chiếu mạnh đến nội dung trong suốt thời gian holder còn được giữ, nên không phù hợp với dữ liệu lớn cần giải phóng hoặc làm mới theo chu kỳ.
+A lazy constant also does not make the held object deeply immutable. The holder prevents replacing the content after initialization, yet the content itself can be a mutable object such as an `ArrayList`. If safe sharing in an immutable sense is required, the held object's type itself must be immutably designed or have controlled mutation. The holder maintains a strong reference to its content for as long as the holder is retained, making it unsuitable for large data that needs to be freed or refreshed periodically.
 
-## 5. Chọn `final`, lazy constant hay một cơ chế cache khác?
+## 5. Choosing `final`, Lazy Constant, or Another Cache Mechanism?
 
-| Nhu cầu | Cách phù hợp | Lý do |
+| Need | Suitable Approach | Reason |
 |---|---|---|
-| Giá trị nguyên thủy hoặc `String` cố định, biểu diễn được bằng constant expression | Constant variable (`static final`) | Có ngữ nghĩa hằng ở cấp ngôn ngữ và có thể được nhúng vào bytecode |
-| Đối tượng luôn cần ngay khi tạo instance hoặc khởi tạo lớp | Trường `final` | Đơn giản, giá trị sẵn sàng tại thời điểm khởi tạo |
-| Đối tượng dùng chung, tốn chi phí tạo và có thể không bao giờ được truy cập | `LazyConstant<T>` | Trì hoãn phép tính, thiết lập nội dung tối đa một lần và công bố an toàn giữa các luồng |
-| Giá trị cần hết hạn, làm mới, thay thế hoặc giải phóng | Cache có chính sách vòng đời rõ ràng | Lazy constant không có thao tác đặt lại hay xóa nội dung |
+| Fixed primitive or `String` value expressible as a constant expression | Constant variable (`static final`) | Has constant semantics at the language level and can be embedded into bytecode |
+| Object always needed immediately upon instance creation or class initialization | `final` field | Simple, with the value ready at initialization time |
+| Shared object, expensive to create, and possibly never accessed | `LazyConstant<T>` | Defers computation, sets content at most once, and safely publishes across threads |
+| Value needing expiration, refresh, replacement, or eviction | Cache with an explicit lifecycle policy | Lazy constant has no reset or clear operation |
 
-Nếu cần một singleton khởi tạo lười bằng API ổn định và không muốn phụ thuộc preview, có thể dùng initialization-on-demand holder idiom:
+If you need a lazily initialized singleton using a stable API without depending on a preview feature, you can use the initialization-on-demand holder idiom:
 
 ```java
 public final class ParserProvider {
@@ -125,49 +125,49 @@ public final class ParserProvider {
 }
 ```
 
-JVM chỉ khởi tạo lớp `Holder` khi `parser()` lần đầu tham chiếu đến `Holder.INSTANCE`. Cơ chế khởi tạo lớp của Java bảo đảm an toàn giữa các luồng. Đây vẫn là lựa chọn phù hợp khi dự án cần API ổn định; `LazyConstant` hữu ích khi muốn mô hình hóa trực tiếp một nội dung được thiết lập lười và tận dụng tối ưu dành cho lazy constant.
+The JVM only initializes the `Holder` class when `parser()` first references `Holder.INSTANCE`. Java's class initialization mechanism guarantees thread safety. This remains the right choice when a project needs a stable API; `LazyConstant` is useful when you want to directly model lazily initialized content and leverage optimizations tailored to lazy constants.
 
-## 6. Phiên bản Java và trạng thái preview cần kiểm tra
+## 6. Java Versions and Preview Status to Verify
 
-Tại ngày 27/11/2026, cần đọc tài liệu theo đúng JDK đang triển khai:
+As of November 27, 2026, documentation must be read for the exact JDK being deployed:
 
-- **JDK 26:** JEP 526 đưa Lazy Constants vào preview lần thứ hai. API của JDK 26 có `of()`, `get()`, `isInitialized()` và `orElse()`.
-- **JDK 27:** JEP 531 đưa tính năng vào preview lần thứ ba và API vẫn là preview, chưa phải API ổn định. `of()` và `get()` tiếp tục được hỗ trợ, nhưng `isInitialized()` và `orElse()` đã bị loại bỏ. Ví dụ trong bài chỉ dùng phần API chung này.
-- **Xử lý lỗi cũng thay đổi giữa hai preview:** trên JDK 26, nếu hàm tính ném ngoại lệ, ngoại lệ được chuyển cho bên gọi và holder vẫn chưa khởi tạo; lần `get()` tiếp theo có thể thử tính lại. Trên JDK 27, lỗi unchecked khiến holder chuyển sang trạng thái lỗi; các lần `get()` tiếp theo ném `NoSuchElementException` và không chạy lại hàm tính. Không dựa vào hành vi lỗi của một bản preview khi nâng cấp sang JDK khác.
+- **JDK 26:** JEP 526 places Lazy Constants in second preview. The JDK 26 API includes `of()`, `get()`, `isInitialized()`, and `orElse()`.
+- **JDK 27:** JEP 531 places the feature in third preview, and the API remains preview rather than stable. `of()` and `get()` continue to be supported, whereas `isInitialized()` and `orElse()` have been removed. The examples in this lesson use only this common API subset.
+- **Error handling also changed between the two previews:** on JDK 26, if the computing function throws an exception, the exception is propagated to the caller and the holder remains uninitialized; a subsequent `get()` call may retry computation. On JDK 27, an unchecked error puts the holder into a failed state; subsequent `get()` calls throw `NoSuchElementException` without re-running the computing function. Do not rely on the error behavior of one preview version when upgrading to another JDK.
 
-Để thử nghiệm trên JDK 26, bật preview ở cả lúc biên dịch và lúc chạy:
+To test on JDK 26, enable preview at both compile time and runtime:
 
 ```bash
-# Dùng bộ JDK 26 để biên dịch và chạy
+# Use JDK 26 to compile and run
 javac --release 26 --enable-preview -d out src/ParserProvider.java
 java --enable-preview -cp out com.example.Main
 ```
 
-Nếu chuyển sang JDK 27, dùng chính bộ JDK 27 và mức phát hành 27:
+If moving to JDK 27, use the JDK 27 toolchain and release level 27:
 
 ```bash
-# Dùng bộ JDK 27 để biên dịch và chạy
+# Use JDK 27 to compile and run
 javac --release 27 --enable-preview -d out src/ParserProvider.java
 java --enable-preview -cp out com.example.Main
 ```
 
-Lớp được biên dịch phụ thuộc preview của một bản Java cụ thể và không thể dùng như lớp preview tương thích xuyên phiên bản. Vì vậy, phải thống nhất JDK biên dịch và JDK chạy; khi đổi phiên bản, biên dịch lại và kiểm tra lại API. Với thư viện hoặc hệ thống production cần cam kết tương thích dài hạn, không nên để `LazyConstant` preview trở thành kiểu công khai trong hợp đồng API trước khi tính năng được chuẩn hóa. Có thể thử nghiệm sau một lớp bao bọc nội bộ, đo thời gian khởi động, độ trễ lần truy cập đầu và hiệu năng sau khởi tạo, rồi quyết định dựa trên số đo thực tế.
+Compiled classes depend on a specific Java version's preview features and cannot be used as preview-compatible classes across versions. Therefore, unify the compile JDK and runtime JDK; when changing versions, recompile and re-verify the API. For libraries or production systems requiring long-term compatibility commitments, do not expose the preview `LazyConstant` type in public API contracts before the feature is standardized. You can experiment behind an internal wrapper, measure startup time, first-access latency, and post-initialization performance, and decide based on actual measurements.
 
-## 7. Những điểm cần nhớ
+## 7. Key Takeaways
 
-- `final` bảo vệ việc gán lại biến hoặc trường; nó không tự làm đối tượng được tham chiếu trở nên bất biến sâu.
-- Constant variable là một tập con hẹp của biến `final`: chỉ kiểu nguyên thủy hoặc `String`, được khởi tạo bằng constant expression.
-- Lazy constant tách thời điểm khởi tạo khỏi thời điểm khai báo holder; nội dung được tính ở lần `get()` đầu tiên và không thay đổi sau khi khởi tạo.
-- Trường `static final` là điểm neo quan trọng để JVM xem lazy constant là giá trị ổn định và có thể constant-fold.
-- Constant folding là khả năng tối ưu của JIT, không phải cam kết tăng tốc cho mọi chương trình.
-- JDK 26 và JDK 27 đều đánh dấu Lazy Constants là preview. Kiểm tra đúng phiên bản JDK, chữ ký API và hành vi lỗi trước khi nâng cấp hoặc đưa vào production.
+- `final` protects a variable or field from reassignment; it does not automatically make the referenced object deeply immutable.
+- A constant variable is a narrow subset of `final` variables: only primitive types or `String`, initialized with a constant expression.
+- A lazy constant decouples initialization time from holder declaration time; content is computed on the first `get()` and does not change after initialization.
+- A `static final` field is an important anchor enabling the JVM to treat a lazy constant as a stable value eligible for constant folding.
+- Constant folding is a JIT optimization capability, not a guaranteed speedup for every program.
+- Both JDK 26 and JDK 27 mark Lazy Constants as preview. Verify the exact JDK version, API signatures, and error behavior before upgrading or deploying to production.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 526: Lazy Constants (Second Preview), JDK 26](https://openjdk.org/jeps/526)
 - [Java SE 26 API: `LazyConstant`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html)
 - [Java SE 26 Core Libraries: Lazy Constants](https://docs.oracle.com/en/java/javase/26/core/lazy-constants.html)
-- [Java Language Specification, Java SE 26, mục 4.12.4 — final Variables](https://docs.oracle.com/en/java/javase/26/docs/specs/jls26.pdf)
+- [Java Language Specification, Java SE 26, section 4.12.4 — final Variables](https://docs.oracle.com/en/java/javase/26/docs/specs/jls26.pdf)
 - [JDK 27 Release Notes: Lazy Constants (Third Preview)](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 - [Java SE 27 API: `LazyConstant`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html)
 - [JEP 531: Lazy Constants (Third Preview), JDK 27](https://openjdk.org/jeps/531)

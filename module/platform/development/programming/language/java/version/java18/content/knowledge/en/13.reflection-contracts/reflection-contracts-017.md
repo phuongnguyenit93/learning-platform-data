@@ -1,23 +1,23 @@
-# Field final, static final và field của record: đối chiếu giới hạn ghi theo hợp đồng JDK hiện hành
+# final, static final, and Record Fields: Checking Write Limits Under Current JDK Contracts
 
-## 1. Tại sao cần kiểm chứng giới hạn ghi bằng reflection?
+## 1. Why verify write limits under reflection?
 
-Trong Java, từ khóa `final` ngăn mã Java thông thường gán lại một field sau khi field đã được khởi tạo hợp lệ. Khi dùng `java.lang.reflect.Field`, việc một field **có thể được đọc** hoặc **bỏ qua kiểm tra truy cập Java thông thường** không đồng nghĩa field đó **có thể bị ghi**.
+In Java, the `final` keyword prevents normal Java code from reassigning a field once it has been validly initialized. When using `java.lang.reflect.Field`, the fact that a field **can be read** or **suppresses normal Java access checks** does not mean that field **can be written**.
 
-Ví dụ, một thư viện serialization, dependency injection hoặc mapper có thể gọi:
+For example, a serialization, dependency injection, or mapping library might call:
 
 ~~~java
 field.trySetAccessible();
 field.set(object, newValue);
 ~~~
 
-Đoạn mã trên có thể thành công với field thông thường, nhưng thất bại với `static final`, field `final` của `record` hoặc với field `final` thông thường trong một số cấu hình JDK hiện đại.
+The snippet above may succeed on regular fields, yet fail on `static final`, `final` fields of a `record`, or ordinary `final` fields under some modern JDK configurations.
 
-Bài này thuộc chương **Hợp đồng reflection** của module Java 18. Mục tiêu là đối chiếu hợp đồng `Field` vẫn áp dụng trên các JDK hiện đại, nhận diện khác biệt giữa *được phép truy cập* và *được phép thay đổi giá trị*, đồng thời chọn cách thiết kế tránh phụ thuộc vào hành vi can thiệp field `final`.
+This lesson belongs to the **Reflection Contracts** chapter of the Java 18 module. The goal is to cross-check `Field` contracts still applicable on modern JDKs, identify the difference between *permitted to access* and *permitted to mutate values*, and choose designs that avoid relying on mutating `final` fields.
 
-## 2. Ba nhóm field cần phân biệt
+## 2. Three field groups to distinguish
 
-Xét các kiểu dữ liệu sau:
+Consider the following data types:
 
 ~~~java
 final class Account {
@@ -36,73 +36,73 @@ final class Defaults {
 record AccountSnapshot(String accountId, int retryCount) {}
 ~~~
 
-| Field | Bản chất | Ghi bằng `Field.set(...)` |
+| Field | Nature | Writing via `Field.set(...)` |
 | --- | --- | --- |
-| `Account.retryCount` | Instance field không `final` | Có thể ghi nếu đáp ứng kiểm tra quyền truy cập, kiểu dữ liệu và receiver hợp lệ. |
-| `Account.accountId` | Instance field `final` của lớp thông thường | Bị giới hạn. Một số trường hợp deep reflection từng cho phép ghi sau khi mở quyền truy cập; JDK mới có thể cảnh báo hoặc từ chối theo chính sách final-field mutation. Không coi việc ghi thành công là bảo đảm phổ quát. |
-| `Defaults.MAX_RETRIES` | `static final` | **Không thể** cấp quyền ghi qua `setAccessible(true)` hoặc `trySetAccessible()`. |
-| `AccountSnapshot.accountId` và `retryCount` | Instance field `private final` do record khai báo ngầm cho các component | **Không thể** cấp quyền ghi qua `setAccessible(true)` hoặc `trySetAccessible()`. |
+| `Account.retryCount` | Non-`final` instance field | Writable if access checks, data type, and valid receiver are satisfied. |
+| `Account.accountId` | `final` instance field of an ordinary class | Restricted. Some deep-reflection cases previously allowed writing after opening access; newer JDKs may warn or reject under final-field mutation policies. Never treat write success as a universal guarantee. |
+| `Defaults.MAX_RETRIES` | `static final` | **Cannot** be granted write access via `setAccessible(true)` or `trySetAccessible()`. |
+| `AccountSnapshot.accountId` and `retryCount` | `private final` instance fields implicitly declared by a record for its components | **Cannot** be granted write access via `setAccessible(true)` or `trySetAccessible()`. |
 
-Cả field `final` thông thường, `static final` và field component của `record` đều có thể báo `Modifier.isFinal(field.getModifiers()) == true`. Vì vậy, kiểm tra **chỉ** modifier `final` là chưa đủ để suy ra kết quả `Field.set`.
+Ordinary `final` fields, `static final` fields, and `record` component fields all report `Modifier.isFinal(field.getModifiers()) == true`. Hence checking **only** the `final` modifier is insufficient to deduce the outcome of `Field.set`.
 
-Một `record` vẫn có thể khai báo **static field** riêng theo quy tắc Java. Khi nói “field của record” trong bài này, trọng tâm là các **instance field `private final` tương ứng với record component**. Quy tắc “không cấp quyền ghi” áp dụng cho mọi field `final` được khai báo trong record class; nó không tự động cấm ghi vào một `static` field **không final** do record khai báo.
+A `record` can still declare its own **`static` fields** under Java rules. When saying "record field" in this lesson, the focus is on the **`private final` instance fields corresponding to record components**. The rule "write access cannot be granted" applies to all `final` fields declared in a record class; it does not automatically forbid writing to a **non-`final`** `static` field declared by a record.
 
-## 3. Các bước quyết định trước khi Field.set có thể ghi
+## 3. Decision steps before `Field.set` can write
 
-Có thể hình dung việc ghi qua reflection theo các lớp điều kiện:
+Writing via reflection can be pictured as layers of conditions:
 
 ~~~mermaid
 flowchart TD
-    A["Field.set(receiver, value)"] --> B{"Field có truy cập được?"}
-    B -->|Không| X["Từ chối: IllegalAccessException hoặc lỗi mở truy cập"]
-    B -->|Có| C{"Field thuộc nhóm không thể cấp quyền ghi?"}
-    C -->|"static final; final trong record; final trong hidden class"| D["Không được ghi: IllegalAccessException"]
-    C -->|Không| E{"Là instance final của lớp thường?"}
-    E -->|Có| F["Phụ thuộc điều kiện deep reflection và chính sách JDK; không được bảo đảm"]
-    E -->|Không| G["Kiểm tra receiver, kiểu giá trị và chuyển đổi hợp lệ"]
+    A["Field.set(receiver, value)"] --> B{"Is Field accessible?"}
+    B -->|No| X["Rejected: IllegalAccessException or access-opening error"]
+    B -->|Yes| C{"Does Field belong to non-writable group?"}
+    C -->|"static final; final in record; final in hidden class"| D["Not writable: IllegalAccessException"]
+    C -->|No| E{"Ordinary class instance final?"}
+    E -->|Yes| F["Depends on deep-reflection conditions and JDK policy; not guaranteed"]
+    E -->|No| G["Check receiver, value type, and valid conversion"]
     F --> G
-    G -->|Hợp lệ và cho phép| H["Thực hiện ghi"]
-    G -->|Không hợp lệ| I["Báo ngoại lệ phù hợp"]
+    G -->|Valid and permitted| H["Perform write"]
+    G -->|Invalid| I["Throw appropriate exception"]
 ~~~
 
-**Phần quyền truy cập** phụ thuộc vào tính nhìn thấy của lớp và field, module chứa chúng, quan hệ package/module, và việc có được phép bỏ qua kiểm tra truy cập hay không. **Phần khả năng ghi** là quy tắc riêng: mở truy cập không làm `static final` hoặc field `final` của record trở thành field có thể ghi.
+**Access permission** depends on class and field visibility, containing modules, package/module relationships, and whether suppressing access checks is permitted. **Writability** is a separate rule: enabling access does not make `static final` or record `final` fields writable.
 
-### Vai trò của các API reflection
+### Role of reflection APIs
 
-- `getDeclaredField("name")` lấy field được khai báo tại một lớp, kể cả field `private`; thao tác lấy đối tượng `Field` **không cấp quyền đọc/ghi**.
-- `canAccess(receiver)` trả lời đối tượng `Field` hiện có thể truy cập trên receiver tương ứng hay không, theo tình trạng access checks. Nó **không kiểm tra độc lập** field có được phép ghi hay không.
-- `trySetAccessible()` thử mở quyền truy cập và trả về `true` hoặc `false` nếu bị giới hạn bởi quy tắc truy cập/module. Kết quả `true` **không hứa hẹn** `Field.set` sẽ thành công.
-- `setAccessible(true)` thử mở quyền truy cập; có thể ném `InaccessibleObjectException` khi không được phép mở qua ranh giới module.
-- `Field.get(receiver)` và `Field.set(receiver, value)` là hai thao tác độc lập; đọc thành công không chứng minh ghi thành công.
+- `getDeclaredField("name")` retrieves a field declared on a class, including `private` fields; retrieving the `Field` object **grants neither read nor write permission**.
+- `canAccess(receiver)` answers whether the `Field` object is currently accessible on the given receiver according to access check state. It **does not independently check** whether the field is allowed to be written.
+- `trySetAccessible()` tries to enable access and returns `true`, or `false` if restricted by access/module rules. Returning `true` **does not promise** `Field.set` will succeed.
+- `setAccessible(true)` tries to enable access; it can throw `InaccessibleObjectException` when crossing module boundaries is disallowed.
+- `Field.get(receiver)` and `Field.set(receiver, value)` are two independent operations; reading successfully does not prove writing will succeed.
 
-Với `static` field, receiver có thể là `null`. Với instance field, receiver phải là đối tượng phù hợp; truyền sai receiver hoặc giá trị sai kiểu sẽ tạo lỗi khác với lỗi truy cập, ví dụ `IllegalArgumentException`.
+For `static` fields, the receiver can be `null`. For instance fields, the receiver must be a compatible object; passing the wrong receiver or wrong-typed value causes an error distinct from access errors, such as `IllegalArgumentException`.
 
-## 4. Tại sao setAccessible(true) không “phá được” mọi final?
+## 4. Why does `setAccessible(true)` not "break" every `final`?
 
-Javadoc của `AccessibleObject.setAccessible` và `Field.set` phân biệt rõ giữa **suppress access checks** và **write access**. Đối với những field được quy định là *non-modifiable final fields*, deep reflection chỉ có thể mở **quyền đọc**; không thể mở quyền ghi.
+The Javadoc of `AccessibleObject.setAccessible` and `Field.set` clearly distinguishes **suppressing access checks** from **write access**. For fields designated as *non-modifiable final fields*, deep reflection can only open **read access**; it cannot open write access.
 
-Nhóm quan trọng gồm:
+The key group includes:
 
-1. **`static final` field** được khai báo trong class hoặc interface.
-2. **`final` field được khai báo trong record class**, bao gồm field của record component.
-3. **`final` field được khai báo trong hidden class**.
+1. **`static final` fields** declared in a class or interface.
+2. **`final` fields declared in a record class**, including record component fields.
+3. **`final` fields declared in a hidden class**.
 
-Hidden class là trường hợp bổ sung của hợp đồng hiện đại; bài này không dựa vào thủ thuật tạo hidden class vì trọng tâm là class và record thông thường.
+Hidden classes are an additional case in modern contracts; this lesson does not rely on tricks to create hidden classes because the focus is ordinary classes and records.
 
-Hai biểu thức sau không tương đương:
+These two expressions are not equivalent:
 
 ~~~java
-boolean readable = field.trySetAccessible(); // Mở kiểm tra truy cập khi được phép.
-field.set(receiver, value);                  // Thao tác ghi có hợp đồng riêng.
+boolean readable = field.trySetAccessible(); // Suppresses access checks when permitted.
+field.set(receiver, value);                  // Write operation has its own contract.
 ~~~
 
-Chẳng hạn, trong cùng module, `trySetAccessible()` trên `static final` có thể trả về `true` để hỗ trợ `get(null)`. Sau đó `set(null, 100)` vẫn phải thất bại vì không có khả năng ghi. Đây **không phải lỗi của trySetAccessible**.
+For instance, within the same module, `trySetAccessible()` on a `static final` field can return `true` to support `get(null)`. Then `set(null, 100)` must still fail because there is no write capability. This is **not a bug in `trySetAccessible`**.
 
-## 5. Chương trình tự chạy để so sánh bốn tình huống
+## 5. Self-running program to compare four situations
 
-Đoạn dưới đây là một chương trình Java tự chứa. Nó có thể dùng trên JDK hỗ trợ record và các API reflection tương ứng. Mục đích là **quan sát hợp đồng**, không nhằm cung cấp thủ thuật sửa field `final` trong ứng dụng.
+Below is a self-contained Java program. It runs on JDKs supporting records and the corresponding reflection APIs. The purpose is **observing the contract**, not providing a trick to mutate `final` fields in applications.
 
-Tệp `ReflectionFieldContractDemo.java`:
+File `ReflectionFieldContractDemo.java`:
 
 ~~~java
 import java.lang.reflect.Field;
@@ -146,7 +146,7 @@ public class ReflectionFieldContractDemo {
         System.out.println("trySetAccessible = " + accessible);
 
         if (!accessible) {
-            System.out.println("Không thể mở quyền truy cập; bỏ qua ghi.");
+            System.out.println("Could not enable access; skipping write.");
             return;
         }
 
@@ -191,50 +191,50 @@ public class ReflectionFieldContractDemo {
 }
 ~~~
 
-Biên dịch và chạy trên một JDK đang được sử dụng:
+Compile and run on your current JDK:
 
 ~~~bash
 javac ReflectionFieldContractDemo.java
 java ReflectionFieldContractDemo
 ~~~
 
-### Cách đọc kết quả
+### How to read the results
 
-| Tình huống | Điều nên quan sát |
+| Situation | What to observe |
 | --- | --- |
-| `mutable instance` | Trong ví dụ cùng lớp bao ngoài, quyền truy cập có thể mở; `Field.set` ghi thành công và `Field.get` phản ánh giá trị mới. |
-| `ordinary final instance` | **Không ấn định một kết quả cố định cho mọi JDK.** Kết quả phụ thuộc khả năng truy cập, loại field và chính sách final-field mutation của bản JDK/cách chạy. Có thể gặp cảnh báo hoặc `IllegalAccessException`; nếu ghi thành công, không suy ra hành vi đó là hợp đồng ổn định. |
-| `static final` | Dù có thể đọc giá trị `LIMIT` bằng reflection, cố ghi phải gặp `IllegalAccessException`. |
-| `record component field` | Dù có thể đọc `count` của `Snapshot` bằng reflection, cố ghi phải gặp `IllegalAccessException`. |
+| `mutable instance` | Within the same enclosing class in the example, access can be enabled; `Field.set` writes successfully and `Field.get` reflects the new value. |
+| `ordinary final instance` | **Do not assume a single fixed outcome across all JDKs.** The result depends on accessibility, field kind, and the final-field mutation policy of the JDK version/launch flags. Warnings or `IllegalAccessException` may occur; if writing succeeds, do not treat that behavior as a stable contract. |
+| `static final` | Although `LIMIT`'s value can be read via reflection, attempting to write must encounter `IllegalAccessException`. |
+| `record component field` | Although `Snapshot`'s `count` can be read via reflection, attempting to write must encounter `IllegalAccessException`. |
 
-Đặc biệt, nếu reflection báo ghi `ordinary final instance` thành công, **không dùng kết quả ấy làm cam kết** rằng mã đã được biên dịch, mã được JIT tối ưu hoặc các thread khác đều quan sát giá trị mới một cách nhất quán. Các giả định về field `final` có ý nghĩa đối với Java Memory Model và tối ưu hóa. Việc sửa sau khi đối tượng đã được tạo hoàn chỉnh có thể dẫn tới hành vi khó dự đoán.
+In particular, if reflection reports writing `ordinary final instance` succeeded, **do not treat that result as a promise** that compiled code, JIT-optimized code, or other threads will observe the new value consistently. Assumptions about `final` fields matter to the Java Memory Model and optimizations. Mutating after object construction completes can lead to unpredictable behavior.
 
-Ví dụ không dùng thư viện ngoài, không truy cập nội bộ JDK và không phụ thuộc quyền mở package của module khác. Khi chuyển sang kiểm thử thư viện nằm trong module riêng, cần xem thêm quy tắc JPMS bên dưới.
+The example uses no external libraries, accesses no JDK internals, and does not depend on another module opening packages. When moving to test libraries in separate modules, check the JPMS rules below.
 
-## 6. JDK mới và giới hạn của việc sửa final thông thường
+## 6. Modern JDKs and limits on mutating ordinary `final` fields
 
-Trước đây, một số framework dùng deep reflection để điền dữ liệu trực tiếp vào `private final` instance field của class thông thường sau khi tạo object. Đây là một cơ chế có ràng buộc hẹp và tiềm ẩn vấn đề về tính bất biến, khởi tạo object và tối ưu hóa.
+Previously, some frameworks used deep reflection to populate `private final` instance fields of ordinary classes after object creation. That mechanism has narrow constraints and risks around immutability, object initialization, and optimization.
 
-Trên các JDK hiện đại, chính sách **final-field mutation** tiếp tục được siết theo hướng tôn trọng `final`. Vì vậy cần hiểu rõ:
+On modern JDKs, **final-field mutation** policies continue to tighten in favor of respecting `final`. Therefore, understand clearly:
 
-- **Không có bảo đảm chung** rằng gọi `setAccessible(true)` rồi `Field.set` trên instance field `final` sẽ luôn hoạt động.
-- Các bản JDK khác nhau hoặc cách khởi động khác nhau có thể cảnh báo, áp dụng quy tắc cấp quyền hoặc từ chối các thao tác deep reflection thay đổi `final`. Phải đối chiếu tài liệu và cấu hình của **đúng JDK đang chạy**.
-- Các cơ chế cho phép tương thích, nếu JDK cung cấp, không biến `static final` hoặc field `final` của record thành field có thể ghi bằng `Field.set`.
-- Ngay khi ghi được, sửa field `final` sau khởi tạo vẫn không phải kỹ thuật cập nhật trạng thái phù hợp cho business object.
+- **There is no universal guarantee** that calling `setAccessible(true)` followed by `Field.set` on a `final` instance field will always work.
+- Different JDK versions or launch options may warn, enforce permission rules, or reject deep-reflection operations mutating `final`. You must consult the documentation and settings of the **exact JDK you run**.
+- Compatibility opt-ins, if provided by a JDK, do not make `static final` or record `final` fields writable via `Field.set`.
+- Even when writable, mutating a `final` field after construction is still not an appropriate state-update technique for business objects.
 
-Đừng khắc phục lỗi bằng cách vô hiệu hóa cơ chế kiểm soát `final` trên toàn ứng dụng. Với bài toán cần khôi phục dữ liệu, hãy ưu tiên constructor, factory method hoặc cơ chế serialization/deserialization chính thức của thư viện.
+Do not fix errors by disabling `final` enforcement globally across the application. When restoring data, prefer constructors, factory methods, or official library serialization/deserialization mechanisms.
 
-### Không nhầm reflection với cơ chế truy cập khác
+### Do not confuse reflection with other access mechanisms
 
-`VarHandle`, `MethodHandle` và `MethodHandles.Lookup` cung cấp các cách truy cập member theo hợp đồng riêng. Chúng không phải “đường vòng” được khuyến nghị để sửa `static final` hoặc field `final` của record. Ví dụ, chế độ ghi của `VarHandle` trên một final field không trở thành khả dụng chỉ vì có thể đọc field đó.
+`VarHandle`, `MethodHandle`, and `MethodHandles.Lookup` provide member access under their own contracts. They are not recommended "workarounds" to mutate `static final` or record `final` fields. For instance, write mode on a `VarHandle` for a final field does not become available just because the field can be read.
 
-Không sử dụng các API nội bộ, kỹ thuật bytecode không được hỗ trợ hoặc thủ thuật thay giá trị hằng số để vượt qua quy tắc của `Field`. Đặc biệt, giá trị `static final` là hằng số compile-time có thể đã được biên dịch vào nơi sử dụng; ngay cả việc thay đổi bộ nhớ qua cơ chế ngoài hợp đồng cũng không chứng minh mọi caller nhận giá trị mới.
+Do not use internal APIs, unsupported bytecode techniques, or constant-replacement tricks to bypass `Field` rules. In particular, `static final` values that are compile-time constants may have been inlined at call sites; even altering memory through non-contract mechanisms does not mean all callers see the new value.
 
-## 7. JPMS: mở package giải quyết vấn đề truy cập, không thay đổi tính final
+## 7. JPMS: opening a package solves access, not finality
 
-Trên Java 18 và những JDK hiện đại, tính đóng gói module là một phần quan trọng của reflection.
+On Java 18 and modern JDKs, module encapsulation is a key part of reflection.
 
-Giả sử field nằm trong module có tên `com.example.model` và framework phản chiếu nằm trong module `com.example.mapper`. Để cho phép deep reflection vào package của model, module cung cấp có thể chủ động khai báo:
+Suppose a field resides in a module named `com.example.model` and the reflecting framework is in module `com.example.mapper`. To allow deep reflection into the model package, the providing module can explicitly declare:
 
 ~~~java
 module com.example.model {
@@ -243,21 +243,21 @@ module com.example.model {
 }
 ~~~
 
-`exports` chủ yếu cấp quyền truy cập Java thông thường tới các kiểu public của package được export. `opens` cho phép reflection sâu vào member không public của package đích cho module được nêu, theo quy tắc JPMS.
+`exports` mainly grants normal Java access to public types of the exported package. `opens` permits deep reflection into non-public members of the target package for the named module, per JPMS rules.
 
-Điều này dẫn đến ba kết quả khác nhau:
+This leads to three different outcomes:
 
-1. Một `private int` trong package được mở có thể được ghi qua reflection nếu receiver và kiểu dữ liệu hợp lệ.
-2. Một `private final int` trong class thông thường vẫn chịu các giới hạn final-field mutation của JDK.
-3. Một `private static final int` hoặc `private final int` là record component vẫn thuộc nhóm **không thể cấp quyền ghi**, dù package đã `opens`.
+1. A `private int` in an opened package can be written via reflection if receiver and data type are valid.
+2. A `private final int` in an ordinary class remains subject to the JDK's final-field mutation limits.
+3. A `private static final int` or a `private final int` that is a record component remains in the **non-writable** group, even if the package is `opens`-ed.
 
-Cấu hình mở module từ command line như `--add-opens` cũng chỉ là công cụ thay đổi phạm vi truy cập, không phải lệnh làm mất ràng buộc `final`.
+Command-line module-opening options like `--add-opens` only alter access scope; they are not commands that remove `final` restrictions.
 
-**Thực hành tốt:** Framework nên yêu cầu quyền tối thiểu cần thiết; thư viện dữ liệu nên cung cấp constructor hoặc API công khai để nhận giá trị thay vì yêu cầu quyền ghi sâu vào field `final`.
+**Best practice:** Frameworks should request the minimum permissions needed; data libraries should expose constructors or public APIs to accept values instead of demanding deep write access to `final` fields.
 
-## 8. Record: đọc cấu trúc, tạo bản mới thay cho sửa field
+## 8. Records: read structure, create a new instance instead of mutating fields
 
-Record được dùng để mô tả một dạng dữ liệu có cấu trúc, với các component và các thành phần do compiler tạo theo hợp đồng Java. Ví dụ:
+Records describe structured data with components and compiler-generated members per Java contracts. Example:
 
 ~~~java
 public record OrderView(String orderId, int quantity) {
@@ -277,7 +277,7 @@ public record OrderView(String orderId, int quantity) {
 }
 ~~~
 
-Để cập nhật số lượng, thay vì phản chiếu vào field `quantity`:
+To update the quantity, instead of reflecting into field `quantity`:
 
 ~~~java
 OrderView original = new OrderView("A-01", 2);
@@ -287,9 +287,9 @@ System.out.println(original.quantity()); // 2
 System.out.println(updated.quantity());  // 3
 ~~~
 
-Constructor của record là nơi kiểm tra bất biến. Tạo bản mới bằng constructor cũng giữ nguyên các điều kiện kiểm tra được khai báo.
+The record's constructor is where invariants are validated. Creating a new instance via the constructor preserves all declared validation rules.
 
-Khi muốn biết record có những component nào, ưu tiên API record thay vì tự suy luận bằng tên field:
+When you want to inspect a record's components, prefer the record API instead of inferring from field names:
 
 ~~~java
 import java.lang.reflect.RecordComponent;
@@ -302,22 +302,22 @@ Arrays.stream(components).forEach(component ->
                 + " : " + component.getType().getTypeName()));
 ~~~
 
-`getRecordComponents()` thể hiện cấu trúc record ở mức API. Việc lấy `Field` ẩn bên dưới qua `getDeclaredField("quantity")` có thể phục vụ việc đọc/chẩn đoán nhưng không cấp quyền ghi.
+`getRecordComponents()` reflects record structure at the API level. Fetching the underlying `Field` via `getDeclaredField("quantity")` may serve reading/diagnostics, yet grants no write permission.
 
-**Record bất biến nông (shallow immutability):** Component field không thể bị gán lại, nhưng object mà component trỏ tới có thể vẫn mutable. Ví dụ record chứa `List` có thể tham chiếu đến một list có thể sửa nội dung. Nếu cần snapshot bất biến, tạo defensive copy như `List.copyOf(...)` tại constructor. Ràng buộc của `Field.set` chỉ bảo vệ việc thay *tham chiếu trong field*, không tự động đóng băng toàn bộ object graph.
+**Shallow immutability of records:** Component fields cannot be reassigned, yet objects referenced by components can still be mutable. For instance, a record holding a `List` can point to a list whose contents are mutable. If an immutable snapshot is needed, create a defensive copy like `List.copyOf(...)` in the constructor. `Field.set` restrictions only guard against replacing the *reference inside the field*, not freezing the entire object graph automatically.
 
-## 9. Thiết kế mapper và deserializer không phụ thuộc vào đột biến final
+## 9. Designing mappers and deserializers without relying on `final` mutation
 
-Giả sử một dữ liệu đầu vào có hai thuộc tính `id` và `count`. Thay vì:
+Suppose input data has two properties `id` and `count`. Instead of:
 
 ~~~java
-// Mẫu nên tránh đối với final / record component:
+// Pattern to avoid for final / record components:
 // Field idField = type.getDeclaredField("id");
 // idField.setAccessible(true);
 // idField.set(instance, inputId);
 ~~~
 
-hãy tạo đối tượng qua API khởi tạo có hợp đồng rõ ràng:
+construct the object through an initialization API with a clear contract:
 
 ~~~java
 record ItemDto(String id, int count) {}
@@ -327,74 +327,73 @@ static ItemDto toDto(String id, int count) {
 }
 ~~~
 
-Nếu sử dụng một framework serializer/deserializer, cần chọn cách cấu hình để nó gọi constructor/factory hoặc hỗ trợ record theo API công khai của framework đang dùng. Khi khởi tạo object hoàn chỉnh qua constructor, các quy tắc kiểm tra bất biến, tính hiển thị của `final` và tối ưu hóa Java thông thường có thể được áp dụng theo đúng hợp đồng.
+If using a serializer/deserializer framework, configure it to invoke constructors/factories or support records through the framework's public API. When an object is fully constructed through its constructor, invariant checks, `final` visibility guarantees, and normal Java optimizations apply according to contract.
 
-Trong hệ thống dependency injection, ưu tiên constructor injection cho các dependency bắt buộc. Trong hệ thống cấu hình, ưu tiên tạo immutable configuration object mới khi cấu hình thay đổi; với trạng thái thường xuyên cập nhật, sử dụng field mutable được thiết kế có chủ đích, đồng thời xử lý đồng bộ/thread safety theo nhu cầu.
+In dependency injection systems, prefer constructor injection for required dependencies. In configuration systems, prefer creating a new immutable configuration object when settings change; for frequently updated state, use deliberately designed mutable fields alongside proper synchronization/thread safety as needed.
 
-## 10. Kiểm chứng có hệ thống khi đổi JDK
+## 10. Systematic verification when upgrading JDKs
 
-Một phép kiểm chứng đúng phải phân biệt **không tìm được field**, **không mở được truy cập**, **không ghi được do final**, và **không ghi được do receiver/kiểu sai**. Không nên gom mọi lỗi thành “reflection không hỗ trợ”.
+A proper check must distinguish **field not found**, **cannot open access**, **cannot write due to final**, and **cannot write due to wrong receiver/type**. Do not lump every error into "reflection unsupported."
 
-| Câu hỏi kiểm tra | API / tín hiệu | Cách diễn giải |
+| Verification question | API / signal | Interpretation |
 | --- | --- | --- |
-| Có tìm đúng field được khai báo không? | `getDeclaredField` | `NoSuchFieldException` nghĩa là không có field tên đó ở declaring class được hỏi. |
-| Field có `static` / `final` không? | `Modifier.isStatic / isFinal` | Phân loại trước khi ghi; chưa đủ để suy ra mọi quyền. |
-| Declaring class có phải record không? | `getDeclaringClass().isRecord()` | Với record component, field là `private final`, không được ghi qua deep reflection. |
-| Đã mở được kiểm tra truy cập chưa? | `trySetAccessible` hoặc `setAccessible` | Có thể thất bại theo luật module; mở được cũng chưa đủ điều kiện ghi. |
-| `Field.set` có báo `IllegalAccessException` không? | `try/catch` | Có thể do quyền truy cập hoặc do tính không thể ghi của final field. |
-| Có `IllegalArgumentException` không? | `Field.set` | Xem lại receiver, kiểu dữ liệu và phép chuyển đổi hợp lệ. |
-| Thay đổi JDK có làm đổi kết quả instance final không? | Chạy lại trên đúng JDK/cấu hình | Ghi lại version, module configuration, cảnh báo và loại lỗi. |
-| Có dựa vào giá trị vừa ghi sau khởi tạo không? | Kiểm tra thiết kế | Nên chuyển sang constructor/factory hoặc mutable state có chủ đích. |
+| Was the exact declared field found? | `getDeclaredField` | `NoSuchFieldException` means no field with that name on the queried declaring class. |
+| Is the field `static` / `final`? | `Modifier.isStatic / isFinal` | Classify before writing; insufficient alone to deduce all permissions. |
+| Is the declaring class a record? | `getDeclaringClass().isRecord()` | For record components, fields are `private final` and cannot be written via deep reflection. |
+| Were access checks suppressed? | `trySetAccessible` or `setAccessible` | May fail under module rules; succeeding is still not sufficient to write. |
+| Did `Field.set` throw `IllegalAccessException`? | `try/catch` | May be due to access permission or non-writability of a final field. |
+| Was there `IllegalArgumentException`? | `Field.set` | Review receiver, data type, and valid conversions. |
+| Does changing JDK alter ordinary final instance results? | Re-run on exact JDK/config | Record version, module configuration, warnings, and error types. |
+| Does code rely on values written after construction? | Review design | Switch to constructors/factories or deliberate mutable state. |
 
-Khi cần kiểm thử tự động, dùng một test khẳng định **ghi thành công** cho mutable field và hai test khẳng định **ghi bị từ chối** cho `static final` và record component, với điều kiện các field nằm trong phạm vi reflection có thể đọc. Tránh viết test buộc instance `final` thông thường phải ghi thành công trên mọi JDK.
+When writing automated tests, write one test asserting **write success** for a mutable field and two tests asserting **write rejection** for `static final` and record components, assuming the fields are readable within reflection scope. Avoid writing tests that require ordinary `final` instance fields to be writable across every JDK.
 
-Một bộ kiểm thử hợp lý gồm:
+A sound test suite includes:
 
-- **Positive:** `private int count`, package/module được phép mở, ghi đúng kiểu và xác minh giá trị đọc lại.
-- **Negative bất biến:** `private static final int LIMIT`; sau khi có quyền đọc, gọi `Field.set(null, ...)` phải gặp `IllegalAccessException`.
-- **Negative record:** `record State(int count)`; sau khi có quyền đọc, gọi `Field.set(state, ...)` phải gặp `IllegalAccessException`.
-- **Compatibility observation:** `private final int count` của class thông thường; log phiên bản JDK, kết quả/cảnh báo nếu có, nhưng không coi việc ghi thành công là một quyền phổ quát.
+- **Positive:** `private int count`, package/module permitted to open, write valid type, verify read-back value.
+- **Negative immutable:** `private static final int LIMIT`; after obtaining read access, calling `Field.set(null, ...)` must throw `IllegalAccessException`.
+- **Negative record:** `record State(int count)`; after obtaining read access, calling `Field.set(state, ...)` must throw `IllegalAccessException`.
+- **Compatibility observation:** `private final int count` of an ordinary class; log JDK version, result/warnings if any, without treating write success as a universal right.
 
-Thử thêm một trường hợp module không mở package để phân biệt lỗi do JPMS với lỗi do `final`. Mọi thử nghiệm nên dùng đối tượng tạo mới và chỉ chạy trong môi trường test; không sửa các trường bất biến của đối tượng đang được chia sẻ trong ứng dụng.
+Add a case with an unopened module package to separate JPMS errors from `final` errors. Every test should use freshly constructed objects and run only in test environments; never mutate immutable fields of objects shared inside an application.
 
-## 11. Sai lầm thường gặp
+## 11. Common mistakes
 
-### Sai lầm 1: “trySetAccessible trả true nên chắc chắn Field.set được”
+### Mistake 1: "`trySetAccessible` returned true so `Field.set` will definitely work"
 
-Sai. `trySetAccessible` kiểm tra khả năng bỏ qua access checks. Nó không biến `static final` hoặc field `final` của record thành field có thể ghi.
+False. `trySetAccessible` checks/enables suppressing access checks. It does not turn `static final` or record `final` fields into writable fields.
 
-### Sai lầm 2: “Mọi field có Modifier.FINAL đều có cùng hành vi”
+### Mistake 2: "Every field with `Modifier.FINAL` behaves the same"
 
-Sai. `final` trên instance field lớp thường khác với `static final` và `final` field trong record. Ngoài ra các JDK hiện đại có thể áp dụng chính sách nghiêm hơn đối với việc sửa `final`.
+False. `final` on an ordinary class instance field differs from `static final` and `final` fields in records. Moreover, modern JDKs may enforce stricter policies on mutating `final`.
 
-### Sai lầm 3: “Mở module là đủ để sửa record”
+### Mistake 3: "Opening the module is enough to mutate records"
 
-Sai. `opens` chỉ cho phép truy cập sâu khi hợp lệ; field component của record vẫn không được cấp quyền ghi bằng `Field.set`.
+False. `opens` only grants deep access where valid; record component fields still cannot be granted write permission via `Field.set`.
 
-### Sai lầm 4: “Đọc lại thấy giá trị mới tức là chương trình đã cập nhật an toàn”
+### Mistake 4: "Reading back the new value means the program updated safely"
 
-Sai. Việc sửa `final` sau khởi tạo có thể xung đột với các giả định của compiler/JIT và mô hình bộ nhớ. Tránh xây dựng logic nghiệp vụ dựa vào kết quả này.
+False. Mutating `final` after initialization can conflict with compiler/JIT assumptions and the memory model. Avoid building business logic on this result.
 
-### Sai lầm 5: “Record là đối tượng bất biến sâu”
+### Mistake 5: "Records are deeply immutable objects"
 
-Sai. Các tham chiếu component không thể gán lại nhưng nội dung của object mutable được trỏ tới vẫn có thể thay đổi. Dùng defensive copy khi cần.
+False. Component references cannot be reassigned, yet contents of mutable referenced objects can still change. Use defensive copies when needed.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Tại sao `getDeclaredField("count")` trả về thành công nhưng `Field.set(...)` có thể ném `IllegalAccessException`?
-2. Điều gì khác nhau giữa `trySetAccessible() == true` và khả năng ghi `static final`?
-3. Tại sao một `private final` instance field của class thường cần được xem xét khác với `private final` component field của record?
-4. `opens com.example.model.internal to com.example.mapper` thay đổi quyền gì? Vì sao nó không thay đổi giới hạn ghi của `final` trong record?
-5. Tại sao nên tạo `new OrderView(...)` thay vì phản chiếu cập nhật field `quantity`?
-6. Khi test ghi `private final` instance field cho kết quả khác sau khi nâng JDK, cần đối chiếu những yếu tố nào?
-7. Record chứa `List<String>` có bất biến sâu không? Cần làm gì để tạo snapshot an toàn?
-8. Vì sao không dùng `VarHandle` hay API nội bộ như một cách “sửa” các trường đã bị giới hạn theo hợp đồng reflection?
+1. Why can `getDeclaredField("count")` succeed while `Field.set(...)` throws `IllegalAccessException`?
+2. What is the difference between `trySetAccessible() == true` and being able to write a `static final` field?
+3. Why must a `private final` instance field of an ordinary class be treated differently from a `private final` component field of a record?
+4. What permission does `opens com.example.model.internal to com.example.mapper` change? Why does it not remove write restrictions on `final` in records?
+5. Why should you create `new OrderView(...)` instead of reflectively updating the `quantity` field?
+6. When a test writing a `private final` instance field behaves differently after a JDK upgrade, what factors should you inspect?
+7. Is a record containing `List<String>` deeply immutable? What must be done to create a safe snapshot?
+8. Why should `VarHandle` or internal APIs not be used as a way to "mutate" fields restricted by reflection contracts?
 
-## 13. Ghi nhớ
+## 13. Remember
 
-- **Quyền truy cập và quyền ghi là hai hợp đồng khác nhau.** `setAccessible`/`trySetAccessible` không bảo đảm `Field.set` thành công.
-- **`static final` và `final` field của record không thể được cấp quyền ghi bằng deep reflection.** Việc đọc được chúng không làm thay đổi quy tắc này.
-- **`final` instance field của class thông thường chịu điều kiện và chính sách JDK.** Không thiết kế chức năng phụ thuộc việc sửa nó sau khởi tạo.
-- **JPMS `opens` mở phạm vi reflection, không gỡ bỏ tính final.**
-- **Ưu tiên constructor, factory, record constructor và trạng thái mutable có chủ đích** để mã còn đúng trên các JDK hiện hành và sau khi nâng cấp.
-
+- **Access permission and write permission are two different contracts.** `setAccessible`/`trySetAccessible` does not guarantee `Field.set` succeeds.
+- **`static final` and record `final` fields cannot be granted write access via deep reflection.** Being able to read them does not change this rule.
+- **`final` instance fields of ordinary classes are subject to conditions and JDK policies.** Do not design features that rely on mutating them after initialization.
+- **JPMS `opens` widens reflection scope; it does not remove finality.**
+- **Prefer constructors, factories, record constructors, and deliberate mutable state** so code remains correct on current JDKs and after upgrades.

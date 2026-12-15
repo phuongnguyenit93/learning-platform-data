@@ -1,35 +1,35 @@
-# Overload `toArray` và trường hợp gọi `null` bị mơ hồ trong Java 11+
+# `toArray` Overloads and Ambiguous `null` Calls in Java 11+
 
-## 1. Vấn đề: vì sao `toArray(null)` có thể không biên dịch?
+## 1. Problem: Why Might `toArray(null)` Fail to Compile?
 
-Khi chuyển một `Collection` (ví dụ `List<String>`) thành mảng, Java cung cấp các cách gọi `toArray` khác nhau. Từ **Java 11**, interface `java.util.Collection` có thêm overload nhận hàm tạo mảng `IntFunction<T[]>`. Hai overload nhận **một đối số** đều có thể nhận biểu thức `null` về mặt kiểu tham chiếu; vì vậy lời gọi `collection.toArray(null)` không xác định được overload nào cần chọn.
+When converting a `Collection` (for example `List<String>`) into an array, Java offers several `toArray` calls. Since **Java 11**, the `java.util.Collection` interface adds an overload accepting an array generator `IntFunction<T[]>`. Both **single-argument** overloads can accept a `null` literal as a reference type; therefore, the call `collection.toArray(null)` cannot resolve which overload to select.
 
-Đây là **lỗi mơ hồ khi biên dịch (overload ambiguity)**. Compiler không thể biết `null` đang đại diện cho một mảng `T[]` hay một hàm tạo mảng `IntFunction<T[]>`. Đây không phải lỗi “danh sách có giá trị `null`” và cũng không phải việc runtime chọn sai overload.
+This is a **compile-time overload ambiguity error**. The compiler cannot tell whether `null` represents a `T[]` array or an `IntFunction<T[]>` array generator. This is not an error about "a list containing `null` values", nor is it the runtime picking the wrong overload.
 
-Kiến thức này **vẫn áp dụng trên các phiên bản Java hiện đại**. Cách viết an toàn và rõ nghĩa là dùng một mảng cụ thể như `new String[0]`, hoặc method reference `String[]::new` — thay vì truyền `null`.
+This knowledge **continues to apply on modern Java versions**. The safe and unambiguous approach is to pass a concrete array like `new String[0]`, or a method reference `String[]::new` — instead of passing `null`.
 
-## 2. Ba dạng `Collection.toArray` hiện hành
+## 2. Three Current Forms of `Collection.toArray`
 
-| Chữ ký | Đầu vào | Kiểu mảng trả về | Khi nào dùng |
+| Signature | Input | Returned Array Type | When to Use |
 | --- | --- | --- | --- |
-| `Object[] toArray()` | Không có đối số | `Object[]` | Khi API sử dụng `Object[]` hoặc không cần mảng có kiểu thành phần cụ thể. |
-| `<T> T[] toArray(T[] array)` | Một mảng đã có | Mảng có kiểu runtime đúng với kiểu mảng truyền vào | Khi muốn nhận `String[]`, `Integer[]`... hoặc có mảng đủ chỗ để tái sử dụng. |
-| `<T> T[] toArray(IntFunction<T[]> generator)` | Hàm tạo mảng, ví dụ `String[]::new` | Mảng do hàm tạo mảng cung cấp | Cách viết gọn, rõ kiểu mảng cần nhận; overload này có từ Java 11. |
+| `Object[] toArray()` | No arguments | `Object[]` | When the API uses `Object[]` or no specific component type is needed. |
+| `<T> T[] toArray(T[] array)` | An existing array | Array whose runtime type matches the passed-in array type | When you want `String[]`, `Integer[]`, etc., or have a sufficiently sized array to reuse. |
+| `<T> T[] toArray(IntFunction<T[]> generator)` | Array generator, e.g. `String[]::new` | Array supplied by the generator | Concise syntax clearly stating the target array type; added in Java 11. |
 
-Cả ba phương thức đều thuộc `Collection`; vì `List` mở rộng `Collection`, ta có thể gọi chúng trên `List<String>`. Với `List`, thứ tự phần tử của mảng kết quả đúng với thứ tự trong danh sách.
+All three methods belong to `Collection`; because `List` extends `Collection`, you can call them on `List<String>`. For a `List`, the element order in the resulting array matches the order in the list.
 
-Lưu ý về `toArray(T[] array)`:
+Notes on `toArray(T[] array)`:
 
-- Nếu mảng truyền vào **đủ lớn**, phương thức có thể điền phần tử và trả về **chính mảng đó**.
-- Nếu mảng **không đủ lớn**, phương thức tạo mảng mới cùng kiểu thành phần runtime và trả về mảng mới.
-- Nếu mảng lớn hơn số phần tử, ô ngay sau phần tử cuối cùng được đặt thành `null`. Không nên suy ra toàn bộ những ô còn lại đều bị xóa.
-- Đối số mảng `null` gây `NullPointerException` **nếu overload này đã được chọn**; nhưng lời gọi không ép kiểu `toArray(null)` có thể bị từ chối ngay ở giai đoạn biên dịch.
+- If the passed-in array is **large enough**, the method may populate it and return **that same array**.
+- If the array is **not large enough**, the method allocates a new array with the same runtime component type and returns the new array.
+- If the array is larger than the number of elements, the slot immediately following the last element is set to `null`. Do not assume all remaining slots are cleared.
+- A `null` array argument throws `NullPointerException` **if this overload has already been selected**; however, an uncast `toArray(null)` call can be rejected at compile time.
 
-Lưu ý về `toArray(IntFunction<T[]> generator)`: đối số là một hàm `int -> T[]` tạo mảng, không phải một `T[]` có sẵn. **Implementation mặc định của `Collection` gọi `generator.apply(0)`**, rồi chuyển mảng nhận được sang `toArray(T[])`. Vì thế, không nên mặc định cho rằng tham số của generator luôn bằng `collection.size()`; hãy dùng constructor reference `String[]::new` hoặc biểu thức `size -> new String[size]` đúng quy tắc.
+Notes on `toArray(IntFunction<T[]> generator)`: the argument is a function `int -> T[]` that creates an array, not an existing `T[]`. **The default implementation in `Collection` calls `generator.apply(0)`**, and passes the resulting array to `toArray(T[])`. Therefore, do not assume the generator's argument always equals `collection.size()`; use the constructor reference `String[]::new` or `size -> new String[size]` according to the rules.
 
-## 3. Ví dụ Java chạy được: các overload hợp lệ
+## 3. Runnable Java Example: Valid Overloads
 
-Lưu chương trình sau vào **`ToArrayOverloadsDemo.java`**:
+Save the following program as **`ToArrayOverloadsDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -62,14 +62,14 @@ public class ToArrayOverloadsDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+ (mã cũng tương thích Java 11):
+Compile and run with JDK 17+ (the code is also Java 11-compatible):
 
 ```bash
 javac ToArrayOverloadsDemo.java
 java ToArrayOverloadsDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 objects=[Lan, Minh, An]
@@ -83,123 +83,123 @@ reused=true
 nextIsNull=true
 ```
 
-Giải thích:
+Explanation:
 
-1. `names.toArray()` tạo `Object[]`, trong khi `names.toArray(new String[0])` tạo `String[]`. Kiểu **mảng lúc chạy** khác nhau dù các phần tử nhìn giống nhau.
-2. `names.toArray(String[]::new)` chọn overload `IntFunction<T[]>`. Method reference `String[]::new` tương đương về mục đích với `size -> new String[size]`.
-3. `Arrays.equals(typed, viaConstructor)` trả về `true` vì hai mảng có cùng phần tử theo đúng thứ tự. Điều đó không có nghĩa chúng là cùng một object.
-4. `buffer` có độ dài 5, đủ chứa 3 phần tử, nên `toArray(buffer)` trả lại chính `buffer` (`reused == buffer`). Ô chỉ số 3 nằm ngay sau phần tử cuối và được đặt `null`.
+1. `names.toArray()` produces `Object[]`, whereas `names.toArray(new String[0])` produces `String[]`. Their **runtime array types** differ even though the elements look identical.
+2. `names.toArray(String[]::new)` selects the `IntFunction<T[]>` overload. The method reference `String[]::new` has the same intent as `size -> new String[size]`.
+3. `Arrays.equals(typed, viaConstructor)` returns `true` because both arrays contain the same elements in the same order. That does not mean they are the same object.
+4. `buffer` has length 5, large enough for 3 elements, so `toArray(buffer)` returns `buffer` itself (`reused == buffer`). Index 3 sits immediately after the last element and is set to `null`.
 
-Mọi lệnh gọi trong chương trình trên đều chọn được overload ngay lúc biên dịch, và kết quả `String[]` không cần ép kiểu từ `Object[]`.
+Every call in the program above resolves an unambiguous overload at compile time, and the `String[]` results require no cast from `Object[]`.
 
-## 4. Phân tích chính xác lỗi `toArray(null)`
+## 4. Exact Analysis of the `toArray(null)` Error
 
-Giả sử:
+Suppose:
 
 ```java
 List<String> names = List.of("Lan", "Minh");
 ```
 
-Đoạn sau **cố ý không biên dịch**:
+The following snippet **intentionally does not compile**:
 
 ```java
 String[] result = names.toArray(null);
-// Lỗi biên dịch: reference to toArray is ambiguous.
-// Có thể khớp toArray(T[]) hoặc toArray(IntFunction<T[]>).
+// Compile error: reference to toArray is ambiguous.
+// Could match toArray(T[]) or toArray(IntFunction<T[]>).
 ```
 
-Hai chữ ký ứng viên là:
+The two candidate signatures are:
 
 ```java
 <T> T[] toArray(T[] array)
 <T> T[] toArray(java.util.function.IntFunction<T[]> generator)
 ```
 
-Trong Java, `null` literal tương thích với kiểu **tham chiếu**. Cả kiểu mảng `T[]` và `IntFunction<T[]>` đều là kiểu tham chiếu, nhưng không kiểu nào là kiểu con thích hợp của kiểu kia để tự quyết định overload cụ thể hơn trong trường hợp này. Do đó Java không thể chọn một lời gọi duy nhất. Kiểu biến nhận kết quả là `String[]` **không giải quyết được** sự mơ hồ giữa hai kiểu tham số.
+In Java, the `null` literal is compatible with any **reference** type. Both the array type `T[]` and `IntFunction<T[]>` are reference types, and neither is a proper subtype of the other to make one overload more specific in this case. Thus Java cannot pick a single method. The target variable type `String[]` **does not resolve** the ambiguity between the two parameter types.
 
-Mặc dù `Collection.toArray()` không có đối số vẫn tồn tại, overload này **không phải ứng viên** khi lời gọi truyền một đối số `null`.
+Although the no-argument `Collection.toArray()` exists, it is **not a candidate** when the call passes one `null` argument.
 
-### Giải pháp nên sử dụng
+### Recommended Solutions
 
 ```java
-String[] a = names.toArray(new String[0]);  // Chọn toArray(T[])
-String[] b = names.toArray(String[]::new);   // Chọn toArray(IntFunction<T[]>)
+String[] a = names.toArray(new String[0]);  // Selects toArray(T[])
+String[] b = names.toArray(String[]::new);   // Selects toArray(IntFunction<T[]>)
 ```
 
-Cả hai cho `String[]` chứa các tên trong danh sách. Dạng thứ nhất dùng một mảng kiểu `String[]` cụ thể, dạng thứ hai dùng hàm tạo mảng. Nếu thật sự có sẵn mảng muốn tái sử dụng, có thể truyền mảng đó vào overload `T[]`.
+Both produce a `String[]` containing the names from the list. The first uses a concrete `String[]` array, while the second uses an array generator. If you already have an array you genuinely want to reuse, you can pass it to the `T[]` overload.
 
-### Ép kiểu `null` chỉ làm hết mơ hồ, không làm lời gọi hợp lệ về dữ liệu
+### Casting `null` Only Removes Ambiguity; It Does Not Make the Call Valid Data-Wise
 
-Hai đoạn sau **biên dịch được**, vì kiểu ép tường minh đã chỉ rõ overload:
+The following two lines **compile**, because the explicit cast identifies the overload:
 
 ```java
-names.toArray((String[]) null);  // Chọn toArray(T[])
+names.toArray((String[]) null);  // Selects toArray(T[])
 names.toArray((java.util.function.IntFunction<String[]>) null);
-// Chọn toArray(IntFunction<T[]>)
+// Selects toArray(IntFunction<T[]>)
 ```
 
-Tuy nhiên, **cả hai đều ném `NullPointerException` lúc chạy** vì overload đầu cần một mảng không null, còn overload thứ hai cần một hàm tạo mảng không null. Vì vậy **không nên ép kiểu `null` như một cách sửa thực tế**. Hãy cấp `new String[0]` hoặc `String[]::new`.
+However, **both throw `NullPointerException` at runtime** because the first overload requires a non-null array and the second requires a non-null array generator. Therefore **never cast `null` as a real fix**. Supply `new String[0]` or `String[]::new`.
 
-Đặc biệt phân biệt ba tình huống:
+Specifically distinguish these three cases:
 
-| Mã | Kết quả |
+| Code | Outcome |
 | --- | --- |
-| `names.toArray(null)` | Lỗi **biên dịch** vì hai overload một tham số mơ hồ. |
-| `names.toArray((String[]) null)` | Biên dịch được, **ném NullPointerException** lúc chạy. |
-| `names.toArray((IntFunction<String[]>) null)` | Biên dịch được, **ném NullPointerException** lúc chạy. |
+| `names.toArray(null)` | **Compile error** because the two one-parameter overloads are ambiguous. |
+| `names.toArray((String[]) null)` | Compiles, **throws NullPointerException** at runtime. |
+| `names.toArray((IntFunction<String[]>) null)` | Compiles, **throws NullPointerException** at runtime. |
 
-Trong dòng thứ ba của bảng, muốn viết ngắn `IntFunction` cần `import java.util.function.IntFunction;`; viết tên đầy đủ `java.util.function.IntFunction` thì không cần import.
+In the third row of the table, writing the short name `IntFunction` requires `import java.util.function.IntFunction;`; writing the fully qualified `java.util.function.IntFunction` requires no import.
 
-## 5. Tại sao một số ví dụ cũ lại chứa `toArray(null)`?
+## 5. Why Do Some Older Examples Contain `toArray(null)`?
 
-Trước khi `Collection` bổ sung overload nhận `IntFunction<T[]>` ở Java 11, lời gọi có một đối số `null` thường chỉ khớp với overload nhận `T[]` đối với `Collection`. Khi đó, chương trình có thể biên dịch và rồi ném `NullPointerException`.
+Before `Collection` added the `IntFunction<T[]>` overload in Java 11, a call with a single `null` argument typically matched only the `T[]` overload on `Collection`. Back then, the code could compile and then throw `NullPointerException`.
 
-Sau khi xuất hiện overload thứ hai cùng số lượng đối số, `null` không có kiểu cụ thể trở thành mơ hồ. Vì vậy, mã nguồn dựa vào `collection.toArray(null)` có thể gặp **lỗi tương thích mã nguồn** khi biên dịch với API từ Java 11 trở lên.
+Once the second overload with the same arity was introduced, an untyped `null` became ambiguous. Consequently, source code relying on `collection.toArray(null)` can encounter a **source compatibility error** when compiled against Java 11+ APIs.
 
-Điều này **không đồng nghĩa** với việc mọi mã bytecode đã biên dịch trước Java 11 đều ngừng chạy. Cơ chế chọn overload diễn ra ở thời điểm biên dịch mã nguồn; lời gọi trong bytecode đã được liên kết theo chữ ký phương thức cụ thể. Khi nâng JDK, hãy kiểm tra **mã nguồn được biên dịch lại** và đổi sang đối số không null có kiểu rõ ràng. Đây là quy tắc tương thích vẫn có ý nghĩa thực tế cho mã Java hiện đại.
+This **does not mean** that bytecode compiled prior to Java 11 stops running. Overload resolution occurs at source compilation time; calls in compiled bytecode are already bound to a specific method signature. When upgrading the JDK, check **recompiled source code** and switch to a non-null argument with an explicit type. This compatibility rule remains practically relevant for modern Java codebases.
 
-Không cần duy trì kiểu gọi `toArray(null)`: bản thân việc truyền `null` cũng không phải cách chuyển collection thành mảng hợp lệ để sử dụng.
+There is no reason to preserve `toArray(null)` calls: passing `null` was never a valid way to convert a collection into an array anyway.
 
-## 6. Phân biệt với `Stream.toArray`
+## 6. Distinguishing from `Stream.toArray`
 
-Không nên nhầm `Collection.toArray` với `Stream.toArray`. Cả hai đều có thể nhận constructor reference tạo mảng, chẳng hạn:
+Do not confuse `Collection.toArray` with `Stream.toArray`. Both can accept an array-creating constructor reference, for example:
 
 ```java
 String[] viaCollection = names.toArray(String[]::new);
 String[] viaStream = names.stream().toArray(String[]::new);
 ```
 
-Hai cách đều trả về `String[]` với phần tử từ danh sách trong ví dụ này. Tuy nhiên, chúng thuộc **hai API khác nhau**: `Collection.toArray(IntFunction)` có từ Java 11, còn overload `Stream.toArray(IntFunction)` đã có từ Java 8. Cơ chế phân bổ mảng bên trong cũng không nên coi là giống hệt nhau; đối với stream, hàm tạo mảng có thể được dùng theo cách phụ thuộc cách xử lý stream, kể cả các mảng trung gian.
+Both return a `String[]` with the elements from the list in this example. However, they belong to **two different APIs**: `Collection.toArray(IntFunction)` was added in Java 11, whereas `Stream.toArray(IntFunction)` has existed since Java 8. Their internal array allocation behavior should also not be assumed identical; with a stream, the generator may be used in ways depending on stream execution, including intermediate arrays.
 
-Khi đã có `Collection` và chỉ muốn tạo mảng, có thể gọi `collection.toArray(String[]::new)` trực tiếp, không bắt buộc chuyển thành stream.
+When you already have a `Collection` and simply want an array, call `collection.toArray(String[]::new)` directly—converting to a stream is unnecessary.
 
-## 7. Những lưu ý khi áp dụng
+## 7. Notes When Applying This
 
-- **Ưu tiên cách gọi thể hiện kiểu rõ ràng:** `items.toArray(Item[]::new)` hoặc `items.toArray(new Item[0])`. Cả hai là cú pháp hợp lệ, được hỗ trợ hiện nay.
-- **Đừng mặc định `toArray()` trả về `String[]`:** overload không đối số trả về `Object[]`; một phép ép trực tiếp `(String[]) names.toArray()` không biến kiểu runtime của mảng thành `String[]` và có thể gây `ClassCastException`.
-- **Kiểu generic của collection không phải tự động đảm bảo mọi kiểu mảng truyền vào:** vì `toArray` là phương thức generic riêng, khi truyền một kiểu mảng không chứa được các phần tử thực tế, việc sao chép có thể gây `ArrayStoreException`. Hãy dùng mảng có kiểu thành phần tương thích.
-- **Không kết luận hai cách tạo mảng có tốc độ giống nhau hoặc cách nào luôn nhanh hơn:** triển khai JDK và tình huống sử dụng có thể thay đổi. Chọn cách dễ đọc, đo hiệu năng trên ứng dụng thật nếu đó là yêu cầu.
-- **Không nhầm `null` làm phần tử với `null` làm đối số:** một collection cho phép phần tử null vẫn có thể được chuyển sang mảng. Lỗi mơ hồ ở đây là do lời gọi `toArray(null)` truyền `null` tại **vị trí đối số phương thức**.
-- **Khi tra lỗi overload, nhìn cả kiểu tham số của các overload:** Java chọn overload theo kiểu ở thời điểm biên dịch, không đợi chạy chương trình để biết `null` nên mang nghĩa gì.
+- **Prefer explicitly typed calls:** `items.toArray(Item[]::new)` or `items.toArray(new Item[0])`. Both are valid syntax supported today.
+- **Do not assume `toArray()` returns `String[]`:** the zero-argument overload returns `Object[]`; a direct cast `(String[]) names.toArray()` does not change the array's runtime type and can throw `ClassCastException`.
+- **A collection's generic type does not automatically validate every array type passed in:** because `toArray` has its own generic parameter, passing an array type that cannot hold the actual elements can cause `ArrayStoreException` while copying. Use an array with a compatible component type.
+- **Do not conclude the two array-creation styles have identical speed or that one is always faster:** JDK implementations and usage scenarios vary. Pick the readable form, and benchmark on the real application if performance is a requirement.
+- **Do not confuse `null` as an element with `null` as an argument:** a collection that permits null elements can still be converted to an array. The ambiguity error here happens because `toArray(null)` passes `null` in the **method argument position**.
+- **When debugging overload errors, inspect parameter types across all overloads:** Java picks overloads based on compile-time types rather than waiting until runtime to guess what `null` should mean.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1:** `List<String> words = List.of("A", "B");` thì `words.toArray(null)` có biên dịch được trên Java 17+ không?
+**Question 1:** Given `List<String> words = List.of("A", "B");`, does `words.toArray(null)` compile on Java 17+?
 
-**Đáp án:** Không. Cả overload `T[]` và overload `IntFunction<T[]>` đều có thể nhận một đối số kiểu tham chiếu, nên `null` không xác định được phương thức cụ thể.
+**Answer:** No. Both the `T[]` overload and the `IntFunction<T[]>` overload accept a reference-type argument, so `null` cannot resolve to a specific method.
 
-**Câu 2:** Viết cách chuyển `words` thành `String[]` không bị mơ hồ.
+**Question 2:** Write an unambiguous way to convert `words` to `String[]`.
 
-**Đáp án:** `words.toArray(new String[0])` hoặc `words.toArray(String[]::new)`.
+**Answer:** `words.toArray(new String[0])` or `words.toArray(String[]::new)`.
 
-**Câu 3:** Vì sao `words.toArray((String[]) null)` không phải lời giải tốt?
+**Question 3:** Why is `words.toArray((String[]) null)` not a good fix?
 
-**Đáp án:** Ép kiểu giúp compiler chọn overload `T[]`, nhưng tham số mảng vẫn là `null`, nên lời gọi ném `NullPointerException` lúc chạy.
+**Answer:** Casting lets the compiler choose the `T[]` overload, but the array argument is still `null`, so the call throws `NullPointerException` at runtime.
 
-**Câu 4:** Với `List<String> words`, `words.toArray()` trả về `String[]` hay `Object[]`?
+**Question 4:** Given `List<String> words`, does `words.toArray()` return `String[]` or `Object[]`?
 
-**Đáp án:** `Object[]`. Muốn `String[]`, cung cấp kiểu mảng qua `T[]` hoặc `IntFunction<T[]>`.
+**Answer:** `Object[]`. To get `String[]`, specify the array type via `T[]` or `IntFunction<T[]>`.
 
-**Ghi nhớ:** Java 11 thêm `Collection.toArray(IntFunction<T[]>)`. Vì đã có `Collection.toArray(T[])`, lời gọi `toArray(null)` trở thành **mơ hồ tại thời điểm biên dịch**. Truyền đối số có kiểu rõ ràng và không null — thường là `new T[0]` hoặc `T[]::new` — để tránh lỗi và có đúng mảng mong muốn.
+**Key takeaway:** Java 11 added `Collection.toArray(IntFunction<T[]>)`. Because `Collection.toArray(T[])` already existed, calling `toArray(null)` became **ambiguous at compile time**. Pass an explicitly typed, non-null argument—typically `new T[0]` or `T[]::new`—to avoid the error and get the desired array.
 
-*Tham khảo API chính thức:* [Java SE 25 — `Collection.toArray`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html).
+*Official API reference:* [Java SE 25 — `Collection.toArray`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html).

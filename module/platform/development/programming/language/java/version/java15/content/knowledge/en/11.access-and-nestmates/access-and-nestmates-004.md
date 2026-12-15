@@ -1,22 +1,22 @@
-# Phân biệt quyền Lookup với quyền của mã được sinh (Java 15+)
+# Distinguishing Lookup Privileges from Generated Code Permissions (Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Trong Java, **MethodHandles.Lookup** là một đối tượng mang khả năng truy cập khi tìm phương thức, trường hoặc **định nghĩa hidden class**. Ngược lại, **bytecode của lớp được sinh** được JVM kiểm tra quyền theo **danh tính lớp thực thi, package, module và quan hệ nest**, không tự nhận mọi quyền từ đối tượng Lookup từng tạo ra lớp. Bài học giúp:
+In Java, **MethodHandles.Lookup** is an object carrying access capabilities when looking up methods, fields, or **defining hidden classes**. By contrast, **the bytecode of a generated class** is access-checked by the JVM according to **the executing class's identity, package, module, and nest relationship**, rather than automatically inheriting every privilege from the Lookup object that created the class. This lesson helps you:
 
-- Phân biệt **quyền để định nghĩa lớp** và **quyền của lệnh bytecode khi lớp chạy**.
-- Hiểu điều kiện **full privilege access** của **Lookup.defineHiddenClass(...)**.
-- Hiểu **ClassOption.NESTMATE** và vì sao nó thay đổi khả năng truy cập **private** trong cùng nest.
-- Phân biệt **IllegalAccessException** của một thao tác Lookup với **IllegalAccessError** của bytecode lúc liên kết/thực thi.
-- Xác minh bằng một chương trình Java 17+ có thể biên dịch và chạy độc lập.
+- Distinguish **the privilege to define a class** from **the permissions of bytecode instructions when the class runs**.
+- Understand the **full privilege access** requirement of **Lookup.defineHiddenClass(...)**.
+- Understand **ClassOption.NESTMATE** and why it changes **private** access within the same nest.
+- Distinguish an **IllegalAccessException** from a Lookup operation from an **IllegalAccessError** in bytecode at link/execution time.
+- Verify the behavior with a standalone compilable and runnable Java 17+ program.
 
-Các API trong bài chính thức có từ Java 15 hoặc sớm hơn và vẫn được hỗ trợ trong Java 17 trở lên.
+The APIs in this lesson have been official since Java 15 or earlier and remain supported in Java 17 and later.
 
-## 1. Hai lớp quyền khác nhau
+## 1. Two different layers of privileges
 
-Hãy tách bài toán thành **hai thời điểm**, với **hai chủ thể**:
+Let's split the problem into **two points in time**, with **two subjects**:
 
-**Thời điểm A — framework định nghĩa một lớp:**
+**Point A — the framework defines a class:**
 
 ~~~java
 MethodHandles.Lookup ownerLookup = MethodHandles.lookup();
@@ -25,26 +25,26 @@ MethodHandles.Lookup hiddenLookup =
 Class<?> hiddenClass = hiddenLookup.lookupClass();
 ~~~
 
-Đây là **đoạn minh họa**, không phải file Java độc lập. Biến classBytes phải chứa bytecode lớp hợp lệ, cùng package với lookup class; lời gọi có thể cần xử lý IllegalAccessException và các lỗi định dạng/liên kết. Ở thời điểm này, JVM kiểm tra **quyền của ownerLookup** để quyết định có được dùng API định nghĩa hidden class hay không.
+This is an **illustrative snippet**, not a standalone Java file. The `classBytes` variable must hold valid class bytecode in the same package as the lookup class; the call may need to handle IllegalAccessException and format/linkage errors. At this point, the JVM checks **the privileges of ownerLookup** to decide whether the hidden-class definition API may be used.
 
-**Thời điểm B — mã trong hidden class thực hiện truy cập một thành viên:**
+**Point B — code inside the hidden class accesses a member:**
 
 ~~~java
-// Nội dung của một lớp mẫu dùng làm bytecode cho hidden class.
+// Contents of a template class used as bytecode for the hidden class.
 public static int readSecret() {
     return HiddenAccessDemo.secret;
 }
 ~~~
 
-Lệnh truy cập trường **HiddenAccessDemo.secret** được JVM kiểm tra theo **quan hệ truy cập của lớp thực thi** (hidden class) với lớp khai báo trường. Việc ownerLookup có thể truy cập secret **không đồng nghĩa** mã của hidden class được phép truy cập trường đó.
+The instruction accessing **HiddenAccessDemo.secret** is checked by the JVM according to **the access relationship between the executing class** (the hidden class) and the class declaring the field. The fact that ownerLookup can access secret **does not mean** the hidden class's code is allowed to access that field.
 
-**Nguyên tắc cốt lõi:** Lookup là **năng lực của một đối tượng được cấp phép**; quyền truy cập của bytecode là **quy tắc JVM áp dụng cho lớp đang thực thi**. Chúng có liên quan khi bạn cấu hình định nghĩa lớp, nhưng **không phải cùng một loại quyền**.
+**Core principle:** A Lookup is **the capability of a privileged object**; bytecode access permission is **a JVM rule applied to the executing class**. They relate when you configure class definition, yet **they are not the same kind of permission**.
 
-## 2. Lookup mang quyền gì?
+## 2. What privileges does a Lookup carry?
 
-Đối tượng **MethodHandles.Lookup** có **lookup class** và một tập các **lookup mode** giới hạn khả năng tìm và tạo method handle. API hiện hành có các mode như **PUBLIC, PRIVATE, PROTECTED, PACKAGE, MODULE, ORIGINAL** và **UNCONDITIONAL**. Tập mode cụ thể tùy cách Lookup được tạo và chuyển giao.
+A **MethodHandles.Lookup** object has a **lookup class** and a set of **lookup modes** governing its ability to find and create method handles. Current APIs define modes such as **PUBLIC, PRIVATE, PROTECTED, PACKAGE, MODULE, ORIGINAL**, and **UNCONDITIONAL**. The exact set of modes depends on how the Lookup was created and transferred.
 
-Các cách lấy Lookup thường gặp:
+Common ways to obtain a Lookup:
 
 ~~~java
 MethodHandles.Lookup caller = MethodHandles.lookup();
@@ -52,52 +52,52 @@ MethodHandles.Lookup publicOnly = MethodHandles.publicLookup();
 MethodHandles.Lookup weaker = caller.dropLookupMode(MethodHandles.Lookup.PRIVATE);
 ~~~
 
-Đây là **đoạn minh họa bên trong một phương thức Java** đã import MethodHandles. Cả ba đối tượng không có cùng quyền:
+This is an **illustrative snippet inside a Java method** where MethodHandles is imported. The three objects do not hold the same privileges:
 
-- **MethodHandles.lookup()** tạo Lookup theo ngữ cảnh lớp thực hiện lời gọi. Khi được gọi trực tiếp từ lớp chủ, Lookup có quyền thích hợp để tạo method handle tới những thành viên mà mã lớp chủ được phép truy cập, kể cả private của chính lớp đó; thường có **full privilege access**.
-- **MethodHandles.publicLookup()** có quyền công khai bị giới hạn, không có quyền truy cập private/package/module của lớp chủ tương tự Lookup ở trên.
-- **dropLookupMode(...)** chủ động bỏ bớt quyền; thao tác hạ quyền này không thể phục hồi quyền đã bị bỏ chỉ bằng cách sử dụng lại đối tượng Lookup yếu hơn.
-- **lookup.in(SomeClass.class)** có thể đổi lookup class nhưng không tự nâng quyền. Quyền có thể bị mất khi đổi lớp, package hoặc module.
-- **MethodHandles.privateLookupIn(...)** là API xin Lookup trong ngữ cảnh lớp đích với điều kiện quyền/module thích hợp; không phải cách tự động vượt quyền truy cập của mọi module.
+- **MethodHandles.lookup()** creates a Lookup in the context of the class performing the call. When called directly from the owning class, the Lookup holds appropriate privileges to create method handles to members the owning class can access, including its own private members; it usually has **full privilege access**.
+- **MethodHandles.publicLookup()** has restricted public capabilities and lacks the private/package/module access of the owning class described above.
+- **dropLookupMode(...)** explicitly removes privileges; this privilege-reduction step cannot restore dropped modes merely by reusing the weaker Lookup object.
+- **lookup.in(SomeClass.class)** can change the lookup class but never elevates privileges. Privileges can be lost when crossing classes, packages, or modules.
+- **MethodHandles.privateLookupIn(...)** is an API to request a Lookup in the context of a target class subject to appropriate privilege/module conditions; it is not a way to automatically bypass every module's access checks.
 
-**Lookup là capability:** nếu đưa một Lookup có quyền cao cho thành phần không tin cậy, thành phần đó có thể lợi dụng các API mà Lookup cho phép. Không nên truyền một Lookup đầy đủ quyền ra ngoài chỉ vì lớp nhận là hidden class.
+**A Lookup is a capability:** if you hand a highly privileged Lookup to an untrusted component, that component can exercise whatever APIs the Lookup permits. Never pass a full-privilege Lookup out externally merely because the receiving class is a hidden class.
 
-### Full privilege access khi định nghĩa hidden class
+### Full privilege access when defining a hidden class
 
-Để gọi **Lookup.defineHiddenClass(byte[], boolean, ClassOption...)**, Lookup phải có **full privilege access** theo hợp đồng API; có thể kiểm tra bằng **hasFullPrivilegeAccess()**. Nếu thiếu quyền, API có thể ném **IllegalAccessException**.
+To call **Lookup.defineHiddenClass(byte[], boolean, ClassOption...)**, the Lookup must have **full privilege access** per the API contract; this can be checked with **hasFullPrivilegeAccess()**. If privileges are lacking, the API can throw **IllegalAccessException**.
 
-Điều kiện này chỉ cho phép **định nghĩa một lớp theo quy tắc API**. Nó **không cấp đặc quyền tự động cho tất cả bytecode bên trong lớp mới**.
+This condition only allows **defining a class according to the API rules**. It **does not automatically grant special privileges to all bytecode inside the new class**.
 
-Ngoài full privilege, class-file bytes phải hợp lệ và khai báo lớp thuộc **cùng package** với lookup class. Điều kiện package liên quan đến nơi JVM định nghĩa lớp, không tự chứng minh bytecode được quyền đọc trường private của một lớp khác.
+In addition to full privilege, the class-file bytes must be valid and declare a class in **the same package** as the lookup class. The package condition governs where the JVM defines the class; it does not by itself prove the bytecode is allowed to read another class's private fields.
 
-## 3. Quyền truy cập của bytecode được quyết định thế nào?
+## 3. How are bytecode access permissions determined?
 
-Khi bytecode thực hiện truy cập như **getstatic, putfield, invokevirtual, invokestatic**, JVM kiểm tra quy tắc truy cập tương ứng với **lớp khai báo thành viên** và **lớp thực hiện tham chiếu**.
+When bytecode performs an access such as **getstatic, putfield, invokevirtual, invokestatic**, the JVM checks the access rules corresponding to **the class declaring the member** and **the class making the reference**.
 
-Các yếu tố quan trọng:
+Key factors:
 
-| Thành viên được truy cập | Điều kiện khái quát |
+| Accessed member | General condition |
 | --- | --- |
-| **public** | Phải thỏa quyền truy cập tới lớp/chủ thể, bao gồm quy tắc module liên quan. |
-| **package-private** (không có modifier) | Cần thuộc **cùng runtime package** với lớp khai báo. |
-| **protected** | Theo quy tắc package hoặc kế thừa/protected của Java và JVM. |
-| **private** | Chỉ lớp khai báo hoặc **các lớp cùng nest hợp lệ** được truy cập trực tiếp. |
+| **public** | Must satisfy access rules to the target class/type, including applicable module rules. |
+| **package-private** (no modifier) | Must belong to **the same runtime package** as the declaring class. |
+| **protected** | Follows Java and JVM package or inheritance/protected rules. |
+| **private** | Only the declaring class or **valid classes in the same nest** may access it directly. |
 
-**Runtime package** không chỉ là một chuỗi tên package giống nhau: nó còn gắn với việc lớp được định nghĩa bởi **class loader** thích hợp. Vì vậy, hai lớp trông như cùng package trong mã nguồn không nhất thiết có quyền package-private như nhau nếu nằm trong các runtime package khác nhau.
+A **runtime package** is not just an identical package name string: it is also tied to the class being defined by the appropriate **class loader**. Therefore, two classes that look like they are in the same package in source code do not necessarily share package-private access if they belong to different runtime packages.
 
-Đặc biệt, quyền private dựa vào **nest**: các lớp thuộc cùng một nest có thể truy cập private của nhau theo quy tắc nestmate. Điều này là **quyền của các lớp**, không phải tài sản chung tự động của mọi bytecode do một Lookup có quyền cao sinh ra.
+Specifically, private access relies on the **nest**: classes in the same nest can access each other's private members under nestmate rules. This is **a property of the classes**, not an automatic entitlement of any bytecode produced by a high-privilege Lookup.
 
-Nếu JVM từ chối truy cập thành viên khi liên kết hoặc thực thi mã đã sinh, **IllegalAccessError** có thể phát sinh. Nó là một loại **LinkageError**, khác với **IllegalAccessException** được một API Lookup ném khi lời gọi cấp quyền của chính API thất bại.
+If the JVM rejects member access when linking or executing generated code, **IllegalAccessError** may be thrown. It is a kind of **LinkageError**, distinct from **IllegalAccessException**, which a Lookup API throws when its own authorization call fails.
 
-## 4. Hidden class mặc định KHÔNG tự tham gia nest của lookup class
+## 4. A hidden class does NOT automatically join the lookup class's nest by default
 
-Giả sử có lớp chủ **HiddenAccessDemo**, với trường:
+Suppose we have a host class **HiddenAccessDemo** with the field:
 
 ~~~java
 private static int secret = 42;
 ~~~
 
-Một nested class trong Java source có thể truy cập trường private của lớp chủ vì chúng được biên dịch với quan hệ nestmate thích hợp:
+A nested class in Java source can access the host class's private field because they are compiled with the appropriate nestmate relationship:
 
 ~~~java
 public static class Template {
@@ -107,21 +107,21 @@ public static class Template {
 }
 ~~~
 
-Nhưng khi lấy bytecode của **Template.class** làm đầu vào cho **defineHiddenClass(bytes, true)**, JVM định nghĩa **một hidden class mới**, không tái sử dụng chính Class object của Template.
+However, when taking the bytecode of **Template.class** as input to **defineHiddenClass(bytes, true)**, the JVM defines **a new hidden class** rather than reusing Template's Class object.
 
-**Mặc định, hidden class có nest riêng gồm chính nó**, kể cả khi class file mẫu có thông tin NestHost do compiler tạo. Quan hệ nest của hidden class được JVM xác định theo **ClassOption.NESTMATE** lúc định nghĩa; **không tự lấy quan hệ nest từ NestHost attribute trong file bytes**.
+**By default, a hidden class has its own nest consisting only of itself**, even if the template class file contains compiler-generated NestHost information. The hidden class's nest relationship is determined by the JVM from **ClassOption.NESTMATE** at definition time; **it does not automatically adopt the nest relationship from the NestHost attribute in the file bytes**.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Lookup của lớp chủ **được phép** định nghĩa hidden class.
-- Hidden class mới **được tạo thành công** và có Class object hợp lệ.
-- Nhưng nếu bytecode đó truy cập trực tiếp private của lớp chủ, JVM có thể ném **IllegalAccessError** vì hidden class **không phải nestmate** của lớp chủ.
+- The host class's Lookup **is allowed** to define the hidden class.
+- The new hidden class **is created successfully** and has a valid Class object.
+- However, if that bytecode directly accesses a private member of the host class, the JVM can throw **IllegalAccessError** because the hidden class **is not a nestmate** of the host class.
 
-Đây là ví dụ điển hình cho sự khác biệt giữa **“có quyền tạo”** và **“mã tạo ra được quyền truy cập”**.
+This is a classic illustration of the difference between **"having permission to create"** and **"the created code having permission to access"**.
 
-## 5. NESTMATE thay đổi quyền ở cấp lớp, không phải chuyển giao mọi quyền Lookup
+## 5. NESTMATE changes class-level access, not a transfer of all Lookup privileges
 
-Để hidden class tham gia nest của lớp đang thực hiện Lookup, sử dụng:
+To make the hidden class join the nest of the class performing the Lookup, use:
 
 ~~~java
 MethodHandles.Lookup hiddenLookup = ownerLookup.defineHiddenClass(
@@ -130,27 +130,27 @@ MethodHandles.Lookup hiddenLookup = ownerLookup.defineHiddenClass(
         MethodHandles.Lookup.ClassOption.NESTMATE);
 ~~~
 
-Đây cũng là **đoạn code minh họa** với ownerLookup/classBytes đã được định nghĩa và xử lý ngoại lệ phù hợp.
+This is also an **illustrative code snippet**, assuming `ownerLookup`/`classBytes` are defined and exceptions are handled appropriately.
 
-**NESTMATE** yêu cầu JVM thêm hidden class vào **nest của lookup class**. Khi ấy, hidden class có thể truy cập trực tiếp **private** của các lớp trong cùng nest theo quy tắc JVM.
+**NESTMATE** instructs the JVM to add the hidden class to **the nest of the lookup class**. When that happens, the hidden class can directly access **private** members of classes in the same nest under JVM rules.
 
-Không nên hiểu NESTMATE như một lệnh “bỏ hết kiểm tra quyền”:
+Do not treat NESTMATE as an instruction to "disable all access checks":
 
-- Nó **không** cho hidden class đọc private của **mọi** lớp bất kỳ trong chương trình.
-- Các hạn chế về **module, runtime package, loại thành viên và bytecode hợp lệ** vẫn tồn tại.
-- Nó **không** thay đổi quyền của một Lookup đã bị giới hạn.
-- Nó **không** cấp quyền cho bytecode bên ngoài nest chỉ vì nó được framework sinh ra.
-- Tham số **initialize** điều khiển khởi tạo lớp; **không** phải nút bật/tắt kiểm tra quyền.
+- It does **not** let the hidden class read private members of **arbitrary** classes in the program.
+- Restrictions on **modules, runtime packages, member kinds, and valid bytecode** still apply.
+- It does **not** alter the privileges of an already restricted Lookup.
+- It does **not** grant permissions to bytecode outside the nest merely because a framework generated it.
+- The **initialize** parameter controls class initialization; it is **not** an on/off switch for access checking.
 
-### Vì sao NESTMATE khác với truyền MethodHandle?
+### Why is NESTMATE different from passing a MethodHandle?
 
-Giả sử framework đã tìm được một MethodHandle tới phương thức private bằng Lookup hợp lệ. Framework có thể **chủ động chuyển** MethodHandle đó đến một thành phần được tin cậy, để thành phần gọi theo capability mà nó được trao. Đây là **hành động chuyển giao đối tượng mang quyền**, khác với việc một class tự được phép phát ra lệnh bytecode truy cập private.
+Suppose a framework has already looked up a MethodHandle to a private method using a valid Lookup. The framework can **intentionally pass** that MethodHandle to a trusted component so that component invokes it using the capability granted. That is **handing over a capability-bearing object**, which differs from allowing a class to emit bytecode instructions that directly access private members.
 
-Tương tự, nếu framework đưa hẳn một **Lookup có quyền cao** cho mã được sinh, mã đó có thể sử dụng những quyền mà đối tượng được trao cho phép. Nhưng việc **chỉ dùng** Lookup để gọi defineHiddenClass **không tự chuyển** toàn bộ quyền Lookup đó vào thân bytecode.
+Similarly, if a framework hands an entire **highly privileged Lookup** to generated code, that code can exercise whatever privileges the passed object allows. However, **merely using** a Lookup to call `defineHiddenClass` **does not transfer** all of that Lookup's privileges into the body of the bytecode.
 
-## 6. Lookup trả về trên hidden class có ý nghĩa gì?
+## 6. What does the Lookup returned for the hidden class mean?
 
-**defineHiddenClass** trả về **MethodHandles.Lookup mới trên chính hidden class**. Trong API hiện hành, Lookup trả về có **full privilege access** trong ngữ cảnh hidden class được tạo. Điều này giúp framework tìm method/field/constructor của lớp mới hoặc tạo MethodHandle theo các quy tắc truy cập tương ứng.
+**defineHiddenClass** returns a **new MethodHandles.Lookup on the hidden class itself**. In current APIs, the returned Lookup has **full privilege access** in the context of the newly created hidden class. This helps the framework look up methods/fields/constructors of the new class or create MethodHandles under the corresponding access rules.
 
 ~~~java
 MethodHandles.Lookup newLookup =
@@ -158,21 +158,21 @@ MethodHandles.Lookup newLookup =
 Class<?> generatedClass = newLookup.lookupClass();
 ~~~
 
-Hai câu lệnh minh họa nói trên cho thấy **newLookup.lookupClass() là hidden class**. Nó **không** có nghĩa bytecode của hidden class được mặc nhiên xem là một thành viên của nest lớp chủ.
+These two illustrative statements show that **newLookup.lookupClass() is the hidden class**. It does **not** mean the hidden class's bytecode is automatically considered a member of the host class's nest.
 
-Phân biệt ba thứ:
+Distinguish three things:
 
-1. **ownerLookup:** đối tượng có quyền của lớp chủ, dùng để định nghĩa hidden class.
-2. **newLookup:** đối tượng mới dùng để tạo method handles theo ngữ cảnh **hidden class**.
-3. **bytecode trong hidden class:** thực thi theo quyền **lớp thực thi và nest thực tế** khi JVM kiểm tra các tham chiếu của mã.
+1. **ownerLookup:** the object holding the host class's privileges, used to define the hidden class.
+2. **newLookup:** the new object used to create method handles in the context of **the hidden class**.
+3. **bytecode inside the hidden class:** executes according to the permissions of **the executing class and its actual nest** when the JVM checks the code's references.
 
-Nếu không chọn NESTMATE, newLookup vẫn có thể có quyền đầy đủ **trên hidden class**, nhưng lệnh bytecode truy cập private lớp chủ **vẫn có thể thất bại**.
+Without NESTMATE, `newLookup` still has full privileges **on the hidden class**, yet bytecode instructions accessing the host class's private members **can still fail**.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh: đủ quyền tạo nhưng chưa đủ quyền chạy
+## 7. Complete Java 17+ example: sufficient creation privilege, insufficient execution permission
 
-Chương trình sau cố tình thiết kế trường private **không phải compile-time constant**, tránh compiler thay giá trị ngay trong bytecode. Lớp mẫu Template được javac biên dịch là nested class của lớp chủ, có phương thức truy cập private. Ví dụ lấy class-file bytes hợp lệ từ classpath rồi lần lượt định nghĩa hidden class **không có NESTMATE** và **có NESTMATE**.
+The following program intentionally uses a private field **that is not a compile-time constant**, preventing the compiler from inlining the value directly into bytecode. The template class `Template` is compiled by `javac` as a nested class of the host class, containing a method that accesses the private field. The example reads valid class-file bytes from the classpath and defines a hidden class **without NESTMATE** and then **with NESTMATE**.
 
-Lưu toàn bộ mã sau vào tệp **HiddenAccessDemo.java**:
+Save all of the following code into the file **HiddenAccessDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -198,7 +198,7 @@ public class HiddenAccessDemo {
         try (InputStream in = HiddenAccessDemo.class
                 .getResourceAsStream("HiddenAccessDemo$Template.class")) {
             if (in == null) {
-                throw new IOException("Thiếu Template.class");
+                throw new IOException("Missing Template.class");
             }
             return in.readAllBytes();
         }
@@ -209,7 +209,7 @@ public class HiddenAccessDemo {
             return (int) type.getMethod("readSecret").invoke(null);
         } catch (InvocationTargetException e) {
             if (e.getCause() instanceof IllegalAccessError) {
-                System.out.println("Mã sinh không thuộc nest: IllegalAccessError");
+                System.out.println("Generated code not in nest: IllegalAccessError");
                 return -1;
             }
             throw e;
@@ -219,130 +219,130 @@ public class HiddenAccessDemo {
     public static void main(String[] args) throws Throwable {
         byte[] bytes = templateBytes();
         MethodHandles.Lookup owner = MethodHandles.lookup();
-        System.out.println("Lookup gốc có full privilege: "
+        System.out.println("Original lookup has full privilege: "
                 + owner.hasFullPrivilegeAccess());
-        System.out.println("Lookup truy cập private: "
+        System.out.println("Lookup accesses private: "
                 + (int) owner.findStatic(HiddenAccessDemo.class, "secretFromHost",
                         MethodType.methodType(int.class)).invokeExact());
 
         try {
             MethodHandles.publicLookup().defineHiddenClass(bytes, false);
         } catch (IllegalAccessException e) {
-            System.out.println("publicLookup tạo hidden: IllegalAccessException");
+            System.out.println("publicLookup defines hidden: IllegalAccessException");
         }
 
         Class<?> ordinaryHidden =
                 owner.defineHiddenClass(bytes, true).lookupClass();
-        System.out.println("Hidden mặc định cùng nest: "
+        System.out.println("Default hidden in same nest: "
                 + ordinaryHidden.isNestmateOf(HiddenAccessDemo.class));
         invokeReadSecret(ordinaryHidden);
 
         MethodHandles.Lookup nestmateLookup = owner.defineHiddenClass(
                 bytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
         Class<?> nestmate = nestmateLookup.lookupClass();
-        System.out.println("Hidden NESTMATE cùng nest: "
+        System.out.println("NESTMATE hidden in same nest: "
                 + nestmate.isNestmateOf(HiddenAccessDemo.class));
-        System.out.println("Mã sinh thuộc nest đọc private: "
+        System.out.println("Nestmate generated code reads private: "
                 + invokeReadSecret(nestmate));
-        System.out.println("Lookup trả về thuộc hidden: "
+        System.out.println("Returned lookup belongs to hidden: "
                 + (nestmateLookup.lookupClass() == nestmate));
     }
 }
 ~~~
 
-Biên dịch và chạy ở thư mục chứa file bằng JDK 17 trở lên:
+Compile and run in the directory containing the file with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 HiddenAccessDemo.java
 java HiddenAccessDemo
 ~~~
 
-**Stdout chính xác**, đã biên dịch với --release 17 và thực thi thành công trên JDK 24:
+**Exact stdout**, compiled with --release 17 and executed successfully on JDK 24:
 
 ~~~text
-Lookup gốc có full privilege: true
-Lookup truy cập private: 42
-publicLookup tạo hidden: IllegalAccessException
-Hidden mặc định cùng nest: false
-Mã sinh không thuộc nest: IllegalAccessError
-Hidden NESTMATE cùng nest: true
-Mã sinh thuộc nest đọc private: 42
-Lookup trả về thuộc hidden: true
+Original lookup has full privilege: true
+Lookup accesses private: 42
+publicLookup defines hidden: IllegalAccessException
+Default hidden in same nest: false
+Generated code not in nest: IllegalAccessError
+NESTMATE hidden in same nest: true
+Nestmate generated code reads private: 42
+Returned lookup belongs to hidden: true
 ~~~
 
-**Diễn giải từng bước:**
+**Step-by-step explanation:**
 
-1. **Lookup gốc:** tạo từ chính HiddenAccessDemo nên có full privilege. MethodHandle tới **secretFromHost()** private hoạt động và trả 42. Đây là quyền của Lookup đang được sử dụng để tìm/gọi method handle.
-2. **publicLookup:** không có full privilege, nên **defineHiddenClass(...)** thất bại với **IllegalAccessException**. Lỗi phát sinh tại bước **định nghĩa**, chưa có mã hidden class nào chạy.
-3. **Hidden mặc định:** chủ Lookup đủ quyền để định nghĩa; **ordinaryHidden** tạo thành công nhưng **không cùng nest** với HiddenAccessDemo. Khi phương thức **readSecret()** cố truy cập private của lớp chủ, JVM ném **IllegalAccessError**.
-4. **Lời gọi reflection:** Method.invoke(...) bọc lỗi bên trong **InvocationTargetException**; ví dụ lấy **getCause()** để nhận diện chính **IllegalAccessError** từ bytecode. Không nên nhầm wrapper reflection với loại lỗi gốc.
-5. **Hidden NESTMATE:** lần định nghĩa thứ hai chỉ khác **ClassOption.NESTMATE**. JVM đặt hidden class vào nest của lớp chủ, nên cùng bytecode **readSecret()** giờ truy cập private hợp lệ và trả **42**.
-6. **Lookup trả về:** **nestmateLookup.lookupClass()** chính là hidden class vừa tạo, không phải lớp chủ và không phải Template.class.
+1. **Original Lookup:** created directly from HiddenAccessDemo, so it has full privilege access. The MethodHandle to the private **secretFromHost()** works and returns 42. That reflects the privileges of the Lookup used to find/invoke the method handle.
+2. **publicLookup:** lacks full privilege access, so **defineHiddenClass(...)** fails with **IllegalAccessException**. The error occurs at the **definition** step; no hidden class code has run yet.
+3. **Default hidden:** the owner Lookup has sufficient privilege to define it; **ordinaryHidden** is created successfully, yet **does not share a nest** with HiddenAccessDemo. When **readSecret()** tries to access the host's private member, the JVM throws **IllegalAccessError**.
+4. **Reflection call:** Method.invoke(...) wraps the underlying error inside **InvocationTargetException**; the example calls **getCause()** to identify the actual **IllegalAccessError** from the bytecode. Do not confuse the reflection wrapper with the underlying error type.
+5. **NESTMATE hidden:** the second definition differs only by **ClassOption.NESTMATE**. The JVM places the hidden class into the host class's nest, so the exact same **readSecret()** bytecode now validly accesses the private member and returns **42**.
+6. **Returned Lookup:** **nestmateLookup.lookupClass()** is the newly created hidden class itself, not the host class and not Template.class.
 
-Hai hidden class trong chương trình được định nghĩa từ **cùng mảng bytes** nhưng là **hai lớp runtime khác nhau**, có **quan hệ nest khác nhau** và vì vậy **quyền thực thi khác nhau**. Bytecode không tự thay đổi.
+The two hidden classes in the program are defined from **the same byte array** yet are **two distinct runtime classes** with **different nest relationships** and therefore **different execution permissions**. The bytecode itself did not change.
 
-Để tránh nhầm lẫn, trong hàm **invokeReadSecret(...)**, giá trị **-1** chỉ là **giá trị giả bên trong ví dụ sau khi đã in lỗi**, không phải kết quả Math hoặc giá trị JVM trả về từ lệnh đọc trường private bị từ chối.
+To avoid confusion, in **invokeReadSecret(...)**, the value **-1** is only a **sentinel value returned inside the example after printing the error**, not a Math result or a value returned by the JVM from a rejected private field read.
 
-## 8. Phân biệt các loại lỗi truy cập
+## 8. Distinguishing access failure types
 
-| Tình huống | Kết quả điển hình | Cần sửa ở đâu? |
+| Scenario | Typical result | Where to fix? |
 | --- | --- | --- |
-| Gọi **defineHiddenClass** bằng Lookup không có full privilege | **IllegalAccessException** | Cách lấy và cấp quyền Lookup |
-| Class-file bytes khai báo package không trùng với lookup class | **IllegalArgumentException** | Nguồn và package của bytecode hoặc Lookup tương ứng |
-| Hidden class không phải nestmate nhưng bytecode trực tiếp truy cập private lớp chủ | **IllegalAccessError** | Quan hệ nest hoặc thiết kế truy cập trong bytecode |
-| Reflection **Method.invoke** gọi phương thức ném lỗi khi đang chạy | **InvocationTargetException** bao bọc nguyên nhân | Phân tích **getCause()**, không kết luận chỉ từ wrapper |
-| Lookup yếu cố tạo MethodHandle tới member mà nó không được phép truy cập | Thường **IllegalAccessException** từ API tìm member | Lookup class, lookup modes, module và member visibility |
-| Lớp sinh tham chiếu tới class/member không có hoặc không phù hợp | Các lỗi liên kết khác như **NoClassDefFoundError**, **NoSuchMethodError**, **IncompatibleClassChangeError** | Phụ thuộc và classpath/module path, bytecode được sinh |
+| Calling **defineHiddenClass** with a Lookup lacking full privilege | **IllegalAccessException** | How the Lookup is obtained and privileged |
+| Class-file bytes declare a package not matching the lookup class | **IllegalArgumentException** | Source and package of the bytecode or the corresponding Lookup |
+| Hidden class is not a nestmate, yet bytecode directly accesses host's private member | **IllegalAccessError** | Nest relationship or access design in the bytecode |
+| Reflection **Method.invoke** calls a method that throws an error at runtime | **InvocationTargetException** wrapping the cause | Inspect **getCause()**; do not conclude from the wrapper alone |
+| Weak Lookup tries to create a MethodHandle to a member it cannot access | Usually **IllegalAccessException** from the member-lookup API | Lookup class, lookup modes, module, and member visibility |
+| Generated class references a missing or incompatible class/member | Other linkage errors such as **NoClassDefFoundError**, **NoSuchMethodError**, **IncompatibleClassChangeError** | Dependencies and classpath/module path, generated bytecode |
 
-**IllegalAccessException** là checked exception của nhiều API truy cập; **IllegalAccessError** là lỗi liên kết thuộc họ **Error**. Không nên gộp chúng thành một thông báo chung rằng “không có quyền Lookup” vì nguyên nhân kỹ thuật khác nhau.
+**IllegalAccessException** is a checked exception of many access APIs; **IllegalAccessError** is a linkage error belonging to the **Error** family. You should not lump them together into one generic "no Lookup permission" message because their technical causes differ.
 
-Trong chương trình sản xuất, nếu bytecode không hợp lệ hoặc thiếu quyền truy cập, nên sửa cách sinh bytecode và lựa chọn Lookup/NESTMATE. **Không bắt rồi bỏ qua LinkageError** như một cách sửa lỗi truy cập.
+In production code, if bytecode is invalid or lacks access permission, fix the bytecode generation and the Lookup/NESTMATE choice. **Do not catch and ignore LinkageError** as a workaround for access failures.
 
-## 9. Khi nào dùng NESTMATE, khi nào dùng API công khai?
+## 9. When to use NESTMATE vs. public APIs?
 
-**Nên dùng NESTMATE** khi framework chủ động sinh một lớp hỗ trợ cần truy cập private của lớp chủ hoặc các thành viên khác trong cùng nest, có thể kiểm soát bytecode, và có quyền để định nghĩa lớp ẩn theo quy tắc JVM.
+**Use NESTMATE** when a framework intentionally generates a helper class that needs access to private members of the host class or other members in the same nest, can control the bytecode, and has the privileges to define a hidden class under JVM rules.
 
-**Không cần NESTMATE** khi lớp sinh chỉ dùng các **public API**, hoặc khi có thể cung cấp dữ liệu qua tham số constructor, một interface công khai hoặc method handle được cấp có chủ đích. Thiết kế dựa vào API rõ ràng dễ đánh giá quyền hơn trong nhiều trường hợp.
+**You do not need NESTMATE** when the generated class only uses **public APIs**, or when data can be supplied via constructor parameters, a public interface, or an intentionally granted method handle. Designs built on explicit APIs are easier to audit for permissions in many cases.
 
-**Không dùng NESTMATE để vượt module bất kỳ.** Tùy chọn này nói về **nest của lookup class**, không cho lớp sinh tham gia nest của một lớp xa lạ chỉ bằng cách đặt tên lớp đó trong bytecode.
+**Do not use NESTMATE to cross arbitrary modules.** This option applies to **the lookup class's nest**; it does not let generated classes join an unrelated class's nest merely by naming that class in bytecode.
 
-**Không chuyển Lookup nhạy cảm cho code không tin cậy.** Một Lookup đầy đủ quyền và method handles được tạo từ nó là capability cần quản lý rõ nơi cấp phát, nơi truyền và bên nhận. **Hidden class không phải sandbox bảo mật**; JVM kiểm tra truy cập nhưng mã bytecode không tin cậy vẫn có thể gây tác động không mong muốn theo các quyền mà nó có.
+**Do not pass sensitive Lookups to untrusted code.** A full-privilege Lookup and method handles derived from it are capabilities whose origin, transfer, and recipient must be tightly governed. **Hidden classes are not a security sandbox**; the JVM checks access rules, yet untrusted bytecode can still cause unintended effects using whatever permissions it holds.
 
-## 10. Lỗi hiểu nhầm thường gặp
+## 10. Common misconceptions
 
-1. **“Lookup được đọc private, nên hidden class nào do nó tạo cũng đọc được private.”** Sai. Mặc định hidden class không cùng nest với lớp chủ. Bytecode phải qua kiểm tra truy cập riêng.
-2. **“NESTMATE có nghĩa giữ nguyên NestHost trong file bytecode mẫu.”** Sai. Quyết định nest của hidden class nằm ở **ClassOption.NESTMATE** và lookup class theo API, không tự dựa vào NestHost attribute gốc của file mẫu.
-3. **“HiddenLookup trả về toàn quyền trên lớp chủ.”** Sai. Lookup trả về có ngữ cảnh **hidden class**. Nó có full privilege theo ngữ cảnh đó, không tự trao quyền private trên các lớp ngoài nest.
-4. **“publicLookup() đủ để định nghĩa hidden class nếu bytecode public.”** Sai. defineHiddenClass đòi **full privilege access** của Lookup, độc lập với việc lớp mẫu hay phương thức bên trong khai báo public.
-5. **“IllegalAccessException và IllegalAccessError như nhau.”** Sai. Một bên xuất phát từ API truy cập, bên kia từ kiểm tra liên kết/truy cập của bytecode.
-6. **“Trường private static final luôn là ví dụ tốt để thử quyền.”** Nếu đó là compile-time constant, javac có thể inline giá trị và không phát ra lệnh đọc trường lúc chạy. Hãy thử với trường private **không phải compile-time constant**, như **private static int secret = 42** trong ví dụ.
-7. **“Có thể bật initialize=false để né quyền private.”** Sai. initialize điều khiển khởi tạo lớp, không cấp quyền và không xóa kiểm tra truy cập khi bytecode thật sự tham chiếu thành viên.
-8. **“Chỉ cần tìm được Class object là có thể gọi private của mọi lớp.”** Sai. Có Class object không tự vượt kiểm tra truy cập của reflection, MethodHandles hay JVM.
-9. **“Lookup.in(...) hay dropLookupMode(...) có thể nâng quyền đã thiếu.”** Sai. Đây là các phép có thể giới hạn quyền; chúng không tự hồi phục quyền bị loại.
-10. **“Truyền một MethodHandle hoặc Lookup chỉ giống truyền tên phương thức.”** Sai. Đó có thể là **đối tượng mang quyền truy cập đã được xác thực**; cần bảo vệ và chỉ chuyển cho thành phần được tin cậy.
+1. **"The Lookup can read private members, so any hidden class it creates can also read private members."** False. By default, a hidden class is not in the host class's nest. Its bytecode must pass separate access checks.
+2. **"NESTMATE means keeping the original NestHost in the template bytecode file."** False. A hidden class's nest is determined by **ClassOption.NESTMATE** and the lookup class per the API, not automatically from the template file's original NestHost attribute.
+3. **"The returned hiddenLookup grants full privileges over the host class."** False. The returned Lookup is scoped to **the hidden class**. It has full privileges in that context, not automatic private privileges over classes outside its nest.
+4. **"publicLookup() is enough to define a hidden class if the bytecode is public."** False. defineHiddenClass requires **full privilege access** on the Lookup, regardless of whether the template class or its methods are declared public.
+5. **"IllegalAccessException and IllegalAccessError are the same."** False. One comes from an access API, the other from bytecode linkage/access checking.
+6. **"A private static final field is always a good example for testing access."** If it is a compile-time constant, javac may inline its value and emit no runtime field read. Test with a private field **that is not a compile-time constant**, such as **private static int secret = 42** in the example.
+7. **"Setting initialize=false bypasses private permissions."** False. `initialize` controls class initialization; it grants no permissions and does not skip access checks when bytecode actually references a member.
+8. **"Just obtaining a Class object lets you call private members of any class."** False. Having a Class object does not bypass reflection, MethodHandles, or JVM access checks.
+9. **"Lookup.in(...) or dropLookupMode(...) can restore missing privileges."** False. These operations can restrict privileges; they do not restore dropped modes.
+10. **"Passing a MethodHandle or Lookup is just like passing a method name."** False. It can be **an already-authenticated capability object**; protect it and pass it only to trusted components.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-**Câu 1.** Vì sao ownerLookup tìm được phương thức private, nhưng bytecode hidden class do nó tạo lại ném IllegalAccessError?  
-**Đáp án:** Quyền của ownerLookup dùng cho thao tác Lookup; bytecode hidden class được JVM kiểm tra theo class và nest thực tế. Mặc định hidden class không phải nestmate của lớp chủ.
+**Q1.** Why can ownerLookup find a private method, while the bytecode of a hidden class it creates throws IllegalAccessError?  
+**Answer:** ownerLookup's privileges govern Lookup operations; the hidden class's bytecode is checked by the JVM according to its actual class and nest. By default, a hidden class is not a nestmate of the host class.
 
-**Câu 2.** Thêm tùy chọn gì nếu hidden class cần trực tiếp truy cập private của lookup class và các lớp cùng nest?  
-**Đáp án:** **MethodHandles.Lookup.ClassOption.NESTMATE** khi gọi defineHiddenClass, nếu điều kiện Lookup/bytecode hợp lệ.
+**Q2.** What option should be added if the hidden class needs direct access to private members of the lookup class and classes in the same nest?  
+**Answer:** **MethodHandles.Lookup.ClassOption.NESTMATE** when calling defineHiddenClass, provided Lookup/bytecode conditions are met.
 
-**Câu 3.** publicLookup().defineHiddenClass(...) thất bại với loại lỗi nào?  
-**Đáp án:** **IllegalAccessException** vì publicLookup không có full privilege access.
+**Q3.** What type of error does publicLookup().defineHiddenClass(...) fail with?  
+**Answer:** **IllegalAccessException** because publicLookup lacks full privilege access.
 
-**Câu 4.** Lookup trả về từ defineHiddenClass gắn với lớp nào?  
-**Đáp án:** **Hidden class mới**, có thể lấy Class<?> bằng **lookupClass()**.
+**Q4.** Which class is the Lookup returned by defineHiddenClass bound to?  
+**Answer:** **The new hidden class**, whose `Class<?>` can be obtained with **lookupClass()**.
 
-**Câu 5.** Làm thế nào phân biệt lỗi JVM trong mã được gọi qua Method.invoke(...) với wrapper của reflection?  
-**Đáp án:** Bắt **InvocationTargetException**, kiểm tra **getCause()** để nhận diện nguyên nhân như **IllegalAccessError**.
+**Q5.** How do you distinguish a JVM error inside code invoked via Method.invoke(...) from the reflection wrapper?  
+**Answer:** Catch **InvocationTargetException** and inspect **getCause()** to identify the underlying cause such as **IllegalAccessError**.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-**Quyền Lookup quyết định Lookup được phép làm gì; quyền bytecode quyết định lớp được sinh có thể truy cập thành viên nào khi mã chạy.** Có quyền định nghĩa hidden class **không đồng nghĩa** hidden class được mặc nhiên dùng quyền private của lớp chủ. Khi thực sự cần cùng nest, hãy dùng **ClassOption.NESTMATE** một cách có chủ đích, kiểm thử bằng **Class.isNestmateOf()** và hành vi chạy thật, đồng thời tránh chuyển giao capability nhạy cảm không kiểm soát.
+**Lookup privileges determine what a Lookup is allowed to do; bytecode permissions determine which members a generated class can access when its code runs.** Having the privilege to define a hidden class **does not mean** the hidden class automatically inherits the host class's private permissions. When shared nest membership is genuinely needed, pass **ClassOption.NESTMATE** intentionally, verify with **Class.isNestmateOf()** and actual runtime behavior, and avoid transferring sensitive capabilities without control.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - Oracle, **MethodHandles.Lookup**, Java SE 25: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
 - Oracle, **MethodHandles.Lookup.ClassOption.NESTMATE**, Java SE 25: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html

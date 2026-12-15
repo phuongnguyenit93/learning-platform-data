@@ -1,38 +1,38 @@
-# Kiểm thử metadata, annotation và record không có component
+# Testing Metadata, Annotations, and Componentless Records
 
-Khi viết thư viện hoặc công cụ dùng Java Reflection để xử lý record, chỉ kiểm tra một record có vài component là chưa đủ. Bộ kiểm thử cần xác nhận thứ tự component, kiểu dữ liệu, accessor, canonical constructor, annotation ở đúng vị trí và các trường hợp biên như record không có component.
+When writing a library or tool that uses Java Reflection to process records, testing only a record with a few components is not enough. The test suite needs to verify component order, data types, accessors, canonical constructors, annotations in their proper locations, and edge cases such as records with no components.
 
-Một điểm dễ nhầm là **record rỗng vẫn là record**. Với `record EmptyRecord() {}`, `Class.isRecord()` trả về `true` và `getRecordComponents()` trả về mảng rỗng. Với một lớp thông thường, `isRecord()` trả về `false` và `getRecordComponents()` trả về `null`. Hai kết quả này mang ý nghĩa khác nhau và cần được kiểm thử riêng.
+An easily confused point is that **an empty record is still a record**. For `record EmptyRecord() {}`, `Class.isRecord()` returns `true` and `getRecordComponents()` returns an empty array. For an ordinary class, `isRecord()` returns `false` and `getRecordComponents()` returns `null`. These two results have different meanings and must be tested separately.
 
-Bài học thuộc chương **Metadata record** của module **JAVA_VERSION_JAVA16**. Các API record và reflection được giới thiệu chính thức từ Java 16 và vẫn dùng trong Java hiện đại. Ví dụ kiểm thử dùng JUnit Jupiter API, một lựa chọn phổ biến để kiểm tra mã Java; các bài kiểm tra không phụ thuộc vào thứ tự entry trong collection hoặc tên tham số constructor được lưu trong bytecode.
+This lesson belongs to the **Record Metadata** chapter of the **JAVA_VERSION_JAVA16** module. The record and reflection APIs were officially introduced in Java 16 and remain in use in modern Java. Testing examples use the JUnit Jupiter API, a common choice for testing Java code; the tests do not depend on collection entry ordering or constructor parameter names stored in bytecode.
 
-## 1. Những hành vi metadata cần kiểm thử
+## 1. Metadata Behaviors That Need Testing
 
-Với một record:
+For a record:
 
 ```java
 record Person(String name, int age) {}
 ```
 
-Có thể kiểm tra các hành vi sau:
+You can verify the following behaviors:
 
-| Hành vi | API | Điều cần xác nhận |
+| Behavior | API | What to assert |
 | --- | --- | --- |
-| Nhận diện record | `Class.isRecord()` | Trả về `true` với record |
-| Đọc component | `Class.getRecordComponents()` | Trả về mảng theo thứ tự record header |
-| Đọc tên component | `RecordComponent.getName()` | Tên khớp với khai báo |
-| Đọc kiểu component | `RecordComponent.getType()` | Kiểu `Class<?>` khớp, kể cả kiểu nguyên thủy |
-| Đọc accessor | `RecordComponent.getAccessor()` | Accessor đúng tên, không có tham số và có kiểu trả về tương ứng |
-| Tìm canonical constructor | `Class.getDeclaredConstructor(...)` | Chữ ký có kiểu và thứ tự tương ứng với component |
-| Đọc annotation | `getAnnotation(...)` | Annotation xuất hiện ở đúng declaration context |
-| Đọc annotation trên kiểu | `getAnnotatedType()` | Annotation type-use được đọc từ đúng tầng kiểu |
-| Record không component | `getRecordComponents()` | Trả về mảng không null có độ dài bằng 0 |
+| Identify record | `Class.isRecord()` | Returns `true` for a record |
+| Read components | `Class.getRecordComponents()` | Returns array in record header order |
+| Read component name | `RecordComponent.getName()` | Name matches declaration |
+| Read component type | `RecordComponent.getType()` | `Class<?>` type matches, including primitives |
+| Read accessor | `RecordComponent.getAccessor()` | Accessor has matching name, zero parameters, and matching return type |
+| Find canonical constructor | `Class.getDeclaredConstructor(...)` | Signature has parameter types and order matching components |
+| Read annotation | `getAnnotation(...)` | Annotation appears in the proper declaration context |
+| Read type annotation | `getAnnotatedType()` | Type-use annotation is read from the proper type layer |
+| Componentless record | `getRecordComponents()` | Returns non-null array of length 0 |
 
-Một bộ kiểm thử tốt nên xác nhận cả kết quả đúng lẫn các trường hợp không được phép nhầm lẫn.
+A good test suite should assert both expected valid results and cases that must not be confused.
 
-## 2. Phân biệt record rỗng và kiểu không phải record
+## 2. Distinguishing Empty Records and Non-Record Types
 
-Hai khai báo sau khác nhau:
+The following two declarations are different:
 
 ```java
 record EmptyRecord() {}
@@ -40,16 +40,16 @@ record EmptyRecord() {}
 class PlainClass {}
 ```
 
-Kết quả reflection:
+Reflection results:
 
-| Kiểu | `isRecord()` | `getRecordComponents()` |
+| Type | `isRecord()` | `getRecordComponents()` |
 | --- | :---: | --- |
-| `EmptyRecord.class` | `true` | Mảng rỗng, không phải `null` |
+| `EmptyRecord.class` | `true` | Empty array, not `null` |
 | `PlainClass.class` | `false` | `null` |
 
-Record rỗng vẫn có canonical constructor không tham số. Nó không có accessor component vì không có component nào.
+An empty record still has a parameterless canonical constructor. It has no component accessors because it has no components.
 
-Ví dụ kiểm tra:
+Verification example:
 
 ```java
 import java.lang.reflect.Constructor;
@@ -68,15 +68,15 @@ System.out.println(components.length);            // 0
 System.out.println(constructor.getParameterCount()); // 0
 ```
 
-Không viết logic như sau:
+Do not write logic like:
 
 ```java
 if (type.getRecordComponents().length > 0) {
-    // Kết luận đây là record
+    // Conclude this is a record
 }
 ```
 
-Với lớp thường, `getRecordComponents()` trả về `null`, nên truy cập `length` có thể gây `NullPointerException`. Với record rỗng, độ dài bằng `0` nhưng kiểu vẫn là record. Hãy dùng `isRecord()` để nhận diện, rồi mới đọc component:
+For ordinary classes, `getRecordComponents()` returns `null`, so accessing `length` can throw `NullPointerException`. For an empty record, the length is `0` even though the type is still a record. Use `isRecord()` to identify, then read components:
 
 ```java
 if (type == null || !type.isRecord()) {
@@ -84,26 +84,26 @@ if (type == null || !type.isRecord()) {
 }
 
 RecordComponent[] components = type.getRecordComponents();
-// Với record hợp lệ, components không null; có thể có length == 0.
+// For a valid record, components is non-null; length may be 0.
 ```
 
-## 3. Kiểm thử thứ tự component, kiểu và accessor
+## 3. Testing Component Order, Types, and Accessors
 
-Khai báo một record mẫu:
+Declare a sample record:
 
 ```java
 record Person(String name, int age) {}
 ```
 
-Kiểm thử cần xác nhận:
+Tests should verify:
 
-- Có đúng hai component.
-- Component đầu tiên là `name`, kiểu `String.class`.
-- Component thứ hai là `age`, kiểu `int.class`.
-- Accessor tương ứng là `name()` và `age()`.
-- Accessor không nhận tham số và trả về đúng kiểu component.
+- There are exactly two components.
+- The first component is `name`, type `String.class`.
+- The second component is `age`, type `int.class`.
+- Corresponding accessors are `name()` and `age()`.
+- Accessors take no parameters and return the exact component types.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.reflect.Method;
@@ -127,17 +127,17 @@ assert ageAccessor.getName().equals("age");
 assert ageAccessor.getReturnType() == int.class;
 ```
 
-Các lệnh `assert` của Java chỉ có hiệu lực khi JVM được chạy với tùy chọn `-ea`. Trong bộ kiểm thử tự động, nên dùng assertion của framework kiểm thử để tránh phụ thuộc vào tùy chọn chạy.
+Java `assert` statements only take effect when the JVM is run with the `-ea` option. In automated test suites, use your test framework's assertions to avoid depending on runtime flags.
 
-## 4. Kiểm thử canonical constructor
+## 4. Testing the Canonical Constructor
 
-Canonical constructor nhận các component theo đúng thứ tự record header. Với `Person`, chữ ký runtime là:
+The canonical constructor accepts components in exact record header order. For `Person`, the runtime signature is:
 
 ```java
 Person(String.class, int.class)
 ```
 
-Có thể dựng chữ ký từ metadata thay vì ghi cứng:
+You can construct the signature from metadata rather than hardcoding it:
 
 ```java
 RecordComponent[] components = Person.class.getRecordComponents();
@@ -155,7 +155,7 @@ assert constructor.getParameterTypes()[0] == String.class;
 assert constructor.getParameterTypes()[1] == int.class;
 ```
 
-Sau khi tìm được constructor, có thể tạo một instance và kiểm tra accessor:
+After finding the constructor, you can create an instance and check the accessors:
 
 ```java
 Person person = (Person) constructor.newInstance("Mai", 28);
@@ -164,15 +164,15 @@ assert person.name().equals("Mai");
 assert person.age() == 28;
 ```
 
-Kiểm thử này cũng xác nhận rằng kiểu nguyên thủy `int` phải được giữ nguyên trong chữ ký constructor. Không thay `int.class` bằng `Integer.class`.
+This test also confirms that the primitive type `int` must be preserved in the constructor signature. Do not replace `int.class` with `Integer.class`.
 
-Không chọn constructor bằng cách lấy phần tử đầu tiên của `getDeclaredConstructors()`: record có thể khai báo overloaded constructor và thứ tự mảng constructor không phải quy tắc nhận diện canonical constructor.
+Do not choose the constructor by taking the first element of `getDeclaredConstructors()`: a record can declare overloaded constructors and the constructor array order is not a rule for identifying the canonical constructor.
 
-## 5. Kiểm thử annotation ở đúng vị trí
+## 5. Testing Annotations in the Right Locations
 
-Annotation dùng cho reflection runtime cần có retention `RetentionPolicy.RUNTIME`. Target phải khớp với vị trí mà bài kiểm thử muốn xác nhận.
+Annotations used for runtime reflection need `RetentionPolicy.RUNTIME` retention. Targets must match the locations the test intends to verify.
 
-Ví dụ annotation có thể xuất hiện ở component, field, accessor và tham số canonical constructor:
+Example of an annotation that can appear on the component, field, accessor, and canonical constructor parameter:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -194,9 +194,9 @@ import java.lang.annotation.Target;
 record TracedPerson(@Trace("person-name") String name) {}
 ```
 
-Vì record không tự khai báo accessor hay canonical constructor, các thành phần tương ứng được compiler ngầm khai báo. Annotation có target phù hợp được áp dụng ở các vị trí đó.
+Because the record does not explicitly declare an accessor or canonical constructor, the corresponding members are implicitly declared by the compiler. Annotations with matching targets apply at those locations.
 
-Ví dụ đọc từng vị trí:
+Example reading each location:
 
 ```java
 import java.lang.reflect.Constructor;
@@ -219,11 +219,11 @@ assert accessor.getAnnotation(Trace.class) != null;
 assert parameter.getAnnotation(Trace.class) != null;
 ```
 
-Nếu mục tiêu chỉ là kiểm tra annotation trên component, chỉ cần `RecordComponent.getAnnotation(...)`. Các vị trí field, method và parameter nên được kiểm tra riêng vì chúng là những metadata context khác nhau.
+If the goal is solely to verify annotations on the component, `RecordComponent.getAnnotation(...)` is enough. Field, method, and parameter sites should be tested separately because they are distinct metadata contexts.
 
-## 6. Kiểm thử declaration annotation và type-use annotation
+## 6. Testing Declaration Annotations and Type-Use Annotations
 
-Một annotation chỉ có target `TYPE_USE` mô tả kiểu dữ liệu, không phải record component declaration:
+An annotation with only the `TYPE_USE` target describes the data type, not the record component declaration:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -238,7 +238,7 @@ import java.lang.annotation.Target;
 record Account(@Sensitive String secret) {}
 ```
 
-Kiểm thử đúng:
+Proper test:
 
 ```java
 RecordComponent component =
@@ -249,7 +249,7 @@ assert component.getAnnotatedType()
         .isAnnotationPresent(Sensitive.class);
 ```
 
-Nếu annotation có cả hai target `RECORD_COMPONENT` và `TYPE_USE`, annotation đặt ở vị trí component có thể áp dụng đồng thời cho declaration và kiểu:
+If an annotation has both `RECORD_COMPONENT` and `TYPE_USE` targets, an annotation placed at the component site can apply simultaneously to the declaration and the type:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -262,7 +262,7 @@ Nếu annotation có cả hai target `RECORD_COMPONENT` và `TYPE_USE`, annotati
 record TaggedAccount(@DualTag String secret) {}
 ```
 
-Khi đó, cả hai phép kiểm tra đều phải tìm thấy annotation:
+In that case, both checks must find the annotation:
 
 ```java
 RecordComponent component =
@@ -273,11 +273,11 @@ assert component.getAnnotatedType()
         .isAnnotationPresent(DualTag.class);
 ```
 
-Đây là trường hợp cần kiểm thử cả hai API. Không suy luận vị trí annotation chỉ từ cách viết annotation trước kiểu.
+This is a case where both APIs must be tested. Do not infer annotation placement solely from writing the annotation before the type.
 
-## 7. Kiểm thử annotation trong kiểu generic
+## 7. Testing Annotations in Generic Types
 
-Annotation có thể nằm ở tham số kiểu chứ không nằm trên kiểu ngoài cùng. Ví dụ:
+An annotation may sit on a type argument rather than on the outermost type. For example:
 
 ```java
 import java.util.List;
@@ -288,7 +288,7 @@ record SearchIndex(
 ) {}
 ```
 
-Muốn kiểm tra annotation trên `Integer`, cần đi qua cấu trúc `AnnotatedType`:
+To verify the annotation on `Integer`, you need to traverse the `AnnotatedType` structure:
 
 ```java
 import java.lang.reflect.AnnotatedParameterizedType;
@@ -309,15 +309,15 @@ AnnotatedType valueType =
 assert valueType.isAnnotationPresent(Sensitive.class);
 ```
 
-Chỉ gọi `component.getAnnotatedType().getAnnotation(Sensitive.class)` sẽ không tìm thấy annotation ở tầng generic lồng bên trong. Kiểm thử cần đi đúng đường dẫn tham số kiểu.
+Calling only `component.getAnnotatedType().getAnnotation(Sensitive.class)` will not find the annotation on the nested generic layer. The test must follow the exact type argument path.
 
-Với kiểu generic không có annotation, `getGenericType()` vẫn hữu ích để xác nhận cấu trúc khai báo như `List<Map<String, Integer>>`; còn `getAnnotatedType()` được dùng khi cần kiểm tra annotation trên từng tầng kiểu.
+For generic types without annotations, `getGenericType()` remains useful to verify the declared structure such as `List<Map<String, Integer>>`; whereas `getAnnotatedType()` is used when checking annotations on individual type layers.
 
-## 8. Kiểm thử retention
+## 8. Testing Retention
 
-Nếu không khai báo `@Retention`, retention mặc định của annotation là `CLASS`. Annotation có thể được lưu trong class file nhưng không đọc được qua runtime Reflection.
+If `@Retention` is omitted, the default retention of an annotation is `CLASS`. The annotation may be stored in the class file, yet cannot be read via runtime Reflection.
 
-Có thể tạo annotation để xác nhận hành vi này:
+You can create an annotation to verify this behavior:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -331,7 +331,7 @@ import java.lang.annotation.Target;
 record RetentionSample(@ClassRetentionTag("internal") String name) {}
 ```
 
-Kiểm thử:
+Test:
 
 ```java
 RecordComponent component =
@@ -340,19 +340,19 @@ RecordComponent component =
 assert component.getAnnotation(ClassRetentionTag.class) == null;
 ```
 
-Khi cần đọc annotation lúc runtime, khai báo rõ:
+When runtime reading is needed, explicitly declare:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
 ```
 
-Trong bài kiểm thử, nên phân biệt trường hợp annotation không tồn tại với trường hợp annotation có target đúng nhưng retention không cho phép runtime Reflection đọc nó.
+In tests, distinguish between the case where an annotation does not exist and the case where an annotation has the right target but its retention does not allow runtime Reflection to read it.
 
-## 9. Bộ kiểm thử tổng hợp bằng JUnit Jupiter
+## 9. Comprehensive Test Suite with JUnit Jupiter
 
-JUnit Jupiter cung cấp assertion và vòng đời test phù hợp cho kiểm thử tự động. Để chạy ví dụ, dự án cần có dependency JUnit Jupiter trong cấu hình test và test runner tương ứng. Mã dưới đây gom các tình huống quan trọng vào một test class.
+JUnit Jupiter provides assertions and a test lifecycle suitable for automated testing. To run the example, the project needs the JUnit Jupiter dependency in its test configuration and a corresponding test runner. The code below combines the key scenarios into one test class.
 
-Lưu thành `RecordMetadataTest.java`:
+Save as `RecordMetadataTest.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -538,36 +538,36 @@ class RecordMetadataTest {
 }
 ```
 
-Các test trên kiểm tra từng hợp đồng metadata độc lập. Khi thêm record mới vào ứng dụng, có thể bổ sung test tương ứng thay vì chỉ kiểm tra `isRecord()` một lần.
+The tests above verify each metadata contract independently. When adding new records to an application, you can add corresponding tests rather than checking `isRecord()` only once.
 
-## 10. Ma trận tình huống kiểm thử
+## 10. Test Scenario Matrix
 
-| Trường hợp | Kết quả mong đợi | Lỗi cần phát hiện |
+| Case | Expected result | Bug to catch |
 | --- | --- | --- |
-| Record có nhiều component | Mảng metadata theo thứ tự header | Sắp xếp nhầm theo tên hoặc kiểu |
-| Component có kiểu nguyên thủy | `getType()` trả về `int.class`, `long.class`, v.v. | Nhầm primitive với wrapper |
-| Record rỗng | `isRecord() == true`, mảng component rỗng | Coi mảng rỗng là không phải record |
-| Lớp thường | `isRecord() == false`, component array là `null` | Gọi `.length` trên `null` |
-| Annotation declaration runtime | Đọc được bằng `RecordComponent.getAnnotation()` | Sai target hoặc retention |
-| Annotation type-use runtime | Đọc được bằng `getAnnotatedType()` | Đọc nhầm qua `getAnnotation()` |
-| Annotation có cả hai target | Đọc được ở cả hai context | Chỉ kiểm tra một API |
-| Annotation retention mặc định | Không đọc được bằng runtime Reflection | Giả định mặc định là `RUNTIME` |
-| Generic lồng nhau | Duyệt đúng các tầng `AnnotatedType` | Chỉ kiểm tra kiểu ngoài cùng |
-| Record có overload constructor | Tìm canonical bằng danh sách kiểu component | Chọn constructor theo vị trí trong mảng |
+| Record with multiple components | Metadata array in header order | Erroneously sorting by name or type |
+| Component with primitive type | `getType()` returns `int.class`, `long.class`, etc. | Confusing primitive with wrapper |
+| Empty record | `isRecord() == true`, empty component array | Treating empty array as non-record |
+| Ordinary class | `isRecord() == false`, component array is `null` | Calling `.length` on `null` |
+| Runtime declaration annotation | Readable via `RecordComponent.getAnnotation()` | Wrong target or retention |
+| Runtime type-use annotation | Readable via `getAnnotatedType()` | Erroneously reading via `getAnnotation()` |
+| Annotation with both targets | Readable in both contexts | Checking only one API |
+| Default retention annotation | Not readable via runtime Reflection | Assuming default is `RUNTIME` |
+| Nested generics | Traverses `AnnotatedType` layers properly | Checking only the outermost type |
+| Record with overloaded constructors | Locates canonical via component type list | Picking constructor by array position |
 
-## 11. Các nguyên tắc để bộ kiểm thử bền vững
+## 11. Principles for a Resilient Test Suite
 
-- **Kiểm tra hợp đồng, không kiểm tra chi tiết compiler không cam kết.** Ví dụ, kiểm tra tên và thứ tự component, không phụ thuộc vào cách compiler sắp xếp các method khác trong lớp.
-- **Không dựa vào thứ tự constructor được liệt kê.** Tìm constructor bằng `getDeclaredConstructor(parameterTypes)`.
-- **Không dựa vào tên tham số reflection.** Test này không cần tùy chọn biên dịch `-parameters`; chỉ số và kiểu tham số đủ để xác minh chữ ký canonical.
-- **Phân biệt null với mảng rỗng.** Lớp thường và record rỗng có kết quả `getRecordComponents()` khác nhau.
-- **Đọc annotation ở đúng context.** Dùng `RecordComponent`, `Field`, `Method`, `Parameter` hoặc `AnnotatedType` theo target.
-- **Giữ retention runtime cho test Reflection.** Annotation có retention `CLASS` hoặc `SOURCE` không thể được xác minh bằng runtime Reflection như annotation `RUNTIME`.
-- **Chạy test bằng JDK 16 trở lên.** Record metadata API không có trong các JDK trước Java 16.
+- **Test contracts, not unguaranteed compiler details.** For example, verify component names and order without depending on how the compiler orders other methods in the class.
+- **Do not rely on listed constructor order.** Locate the constructor via `getDeclaredConstructor(parameterTypes)`.
+- **Do not rely on reflective parameter names.** These tests do not require the `-parameters` compiler option; parameter indices and types are enough to verify the canonical signature.
+- **Distinguish null from an empty array.** Ordinary classes and empty records have different `getRecordComponents()` results.
+- **Read annotations in the proper context.** Use `RecordComponent`, `Field`, `Method`, `Parameter`, or `AnnotatedType` according to target.
+- **Keep runtime retention for Reflection tests.** Annotations with `CLASS` or `SOURCE` retention cannot be verified via runtime Reflection like `RUNTIME` annotations.
+- **Run tests on JDK 16 or later.** Record metadata APIs do not exist in JDKs prior to Java 16.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercise
 
-Cho các kiểu:
+Given the types:
 
 ```java
 record Empty() {}
@@ -575,34 +575,34 @@ record Pair(String left, String right) {}
 class Ordinary {}
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. `Empty.class.isRecord()` trả về gì?
-2. `Empty.class.getRecordComponents()` là `null` hay mảng rỗng?
-3. `Ordinary.class.getRecordComponents()` trả về gì?
-4. `Pair.class.getRecordComponents()[1].getName()` trả về gì?
-5. Canonical constructor của `Pair` có thứ tự kiểu tham số nào?
-6. Vì sao không nên dùng `getDeclaredConstructors()[0]` để tìm canonical constructor?
+1. What does `Empty.class.isRecord()` return?
+2. Is `Empty.class.getRecordComponents()` `null` or an empty array?
+3. What does `Ordinary.class.getRecordComponents()` return?
+4. What does `Pair.class.getRecordComponents()[1].getName()` return?
+5. What parameter type order does `Pair`'s canonical constructor have?
+6. Why shouldn't `getDeclaredConstructors()[0]` be used to find the canonical constructor?
 
-**Đáp án:**
+**Answers:**
 
 1. `true`.
-2. Mảng rỗng có độ dài bằng `0`.
-3. `null`, vì `Ordinary` không phải record.
+2. An empty array of length `0`.
+3. `null`, because `Ordinary` is not a record.
 4. `"right"`.
-5. `String.class`, `String.class`, theo thứ tự `left`, `right`.
-6. Vì record có thể có overloaded constructor và thứ tự constructor trong mảng không phải quy tắc nhận diện canonical constructor.
+5. `String.class`, `String.class`, in the order `left`, `right`.
+6. Because a record can have overloaded constructors and constructor order in the array is not a rule for identifying the canonical constructor.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bộ kiểm thử metadata record cần phân biệt record rỗng với lớp thường, xác nhận thứ tự component và constructor, đồng thời đọc annotation ở đúng context.** Record rỗng có `isRecord() == true` và `getRecordComponents()` trả về mảng rỗng; lớp thường có `false` và `null`. Với annotation, kiểm tra target, retention và lựa chọn giữa `RecordComponent.getAnnotation()` với `getAnnotatedType()`. JUnit Jupiter giúp đóng gói các hợp đồng này thành test tự động, dễ chạy lại khi thư viện reflection hoặc mapper thay đổi.
+**A record metadata test suite must distinguish empty records from ordinary classes, verify component order and constructors, and read annotations in their proper context.** An empty record has `isRecord() == true` and `getRecordComponents()` returning an empty array; an ordinary class has `false` and `null`. For annotations, check target, retention, and choose properly between `RecordComponent.getAnnotation()` and `getAnnotatedType()`. JUnit Jupiter helps package these contracts into automated tests that are easy to re-run when reflection or mapper libraries change.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE API — `Class.isRecord()` và `Class.getRecordComponents()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html)
+- [Oracle Java SE API — `Class.isRecord()` and `Class.getRecordComponents()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html)
 - [Oracle Java SE API — `RecordComponent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html)
-- [Oracle Java SE API — `AnnotatedType` và `AnnotatedParameterizedType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedType.html)
+- [Oracle Java SE API — `AnnotatedType` and `AnnotatedParameterizedType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedType.html)
 - [Oracle Java SE API — `Constructor`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Constructor.html)
-- [Oracle Java SE API — `ElementType` và `RetentionPolicy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html)
+- [Oracle Java SE API — `ElementType` and `RetentionPolicy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html)
 - [JUnit 5 User Guide — JUnit Jupiter](https://junit.org/junit5/docs/current/user-guide/)
 - [Java Language Specification — Record Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10)

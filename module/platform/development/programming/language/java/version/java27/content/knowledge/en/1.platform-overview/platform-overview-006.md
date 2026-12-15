@@ -1,45 +1,45 @@
-# Lộ trình từ mã nguồn đến ứng dụng Java chạy thực tế
+# Roadmap from Source Code to a Live Running Java Application
 
-## 1. Nhìn toàn bộ vòng đời của một ứng dụng Java
+## 1. Looking at the Entire Lifecycle of a Java Application
 
-Một ứng dụng Java đi qua nhiều bước trước khi có thể chạy ổn định trong môi trường thật. Lập trình viên viết mã nguồn, trình biên dịch chuyển mã nguồn thành bytecode, bộ kiểm thử xác nhận hành vi, công cụ build đóng gói chương trình và môi trường triển khai cung cấp JVM cùng cấu hình cần thiết. Sau khi phát hành, ứng dụng tiếp tục cần được giám sát và cập nhật.
+A Java application passes through several stages before it can run reliably in a live environment. Developers write source code, the compiler translates source code into bytecode, test suites verify behavior, the build tool packages the program, and the deployment environment provides the JVM and required configuration. After release, the application continues to require monitoring and updates.
 
 ~~~mermaid
 flowchart LR
-    A[Ma nguon .java] --> B[Build va resolve dependencies]
-    B --> C[Compile thanh bytecode .class]
-    C --> D[Test va kiem tra chat luong]
-    D --> E[Dong goi artifact]
-    E --> F[Chuan bi runtime va cau hinh]
-    F --> G[Deploy va khoi dong JVM]
-    G --> H[Theo doi va van hanh]
-    H -->|Sua loi hoac nang cap| A
+    A[Source code .java] --> B[Build and resolve dependencies]
+    B --> C[Compile to .class bytecode]
+    C --> D[Test and quality checks]
+    D --> E[Package artifact]
+    E --> F[Prepare runtime and configuration]
+    F --> G[Deploy and start JVM]
+    G --> H[Monitor and operate]
+    H -->|Bug fixes or upgrades| A
 ~~~
 
-Mỗi bước tạo ra một đầu ra có thể kiểm tra. Mã nguồn là đầu vào của quá trình build; bytecode là đầu vào của JVM; artifact là đơn vị được lưu trữ và chuyển giao; cấu hình cùng tài nguyên môi trường quyết định cách ứng dụng hoạt động khi chạy. Hiểu rõ ranh giới này giúp xác định lỗi đang nằm ở mã nguồn, build, đóng gói hay triển khai.
+Each step produces an inspectable output. Source code is the input to the build process; bytecode is the input to the JVM; the artifact is the unit stored and handed off; configuration and environment resources determine how the application behaves at runtime. Understanding these boundaries helps pinpoint whether a failure lies in source code, building, packaging, or deployment.
 
-## 2. Chuẩn bị môi trường phát triển
+## 2. Preparing the Development Environment
 
-Để phát triển và biên dịch ứng dụng nhắm đến Java 27, hãy cài đặt JDK 27 phù hợp với hệ điều hành và kiến trúc máy. JDK cung cấp cả runtime lẫn các công cụ phát triển như **java**, **javac**, **jar**, **javadoc**, **jlink** và **jpackage**. Kiểm tra môi trường bằng:
+To develop and compile applications targeting Java 27, install a JDK 27 matching your operating system and machine architecture. The JDK provides both the runtime and development tools such as **java**, **javac**, **jar**, **javadoc**, **jlink**, and **jpackage**. Verify the environment with:
 
 ~~~bash
 java --version
 javac --version
 ~~~
 
-Hai lệnh cần hiển thị phiên bản phù hợp với JDK dự kiến sử dụng. Nếu máy có nhiều JDK, cần kiểm tra **PATH**, **JAVA_HOME** và cấu hình của IDE hoặc build tool; lệnh **java** chạy trong terminal có thể trỏ đến JDK khác với JDK mà IDE đang dùng.
+Both commands should display a version matching the intended JDK. If a machine has multiple JDKs, check **PATH**, **JAVA_HOME**, and IDE or build tool settings; the **java** command run in a terminal may point to a different JDK than the one your IDE uses.
 
-Cần phân biệt ba lựa chọn có liên quan:
+Three related choices must be distinguished:
 
-- **JDK dùng để chạy build:** cung cấp công cụ biên dịch và thực thi Maven hoặc Gradle.
-- **Phiên bản API và bytecode mục tiêu:** xác định mã nguồn được biên dịch theo mức Java nào.
-- **Runtime khi triển khai:** JVM thực sự chạy ứng dụng trong máy chủ, container hoặc máy người dùng.
+- **JDK used to run the build:** provides the compiler and executes Maven or Gradle.
+- **Target API and bytecode version:** determines which Java level source code is compiled against.
+- **Deployment runtime:** the JVM that actually runs the application on a server, in a container, or on a user's machine.
 
-Với module này, Java 27 là phiên bản mục tiêu. Khi build bằng JDK 27, cấu hình **--release 27** giúp trình biên dịch kiểm soát cú pháp, định dạng bytecode và tập API Java được phép sử dụng theo phiên bản đó. Runtime triển khai cũng phải hỗ trợ phiên bản bytecode và API mà ứng dụng yêu cầu.
+For this module, Java 27 is the target version. When building with JDK 27, configuring **--release 27** lets the compiler enforce syntax, bytecode format, and the allowed Java API surface for that version. The deployment runtime must also support the bytecode and APIs required by the application.
 
-## 3. Tổ chức mã nguồn và khai báo điểm bắt đầu
+## 3. Organizing Source Code and Declaring the Entry Point
 
-Một dự án nhỏ có thể bắt đầu với cấu trúc đơn giản:
+A small project can start with a straightforward layout:
 
 ~~~text
 orders-app/
@@ -50,9 +50,9 @@ orders-app/
 └── README.md
 ~~~
 
-**src/main/java** chứa mã nguồn ứng dụng; **src/test/java** chứa mã kiểm thử. Maven sử dụng cấu trúc này theo mặc định. Gradle cũng thường áp dụng cùng quy ước, giúp công cụ build tìm đúng mã nguồn mà không cần cấu hình đường dẫn riêng.
+**src/main/java** holds application source code; **src/test/java** holds test code. Maven uses this layout by default. Gradle also commonly follows the same convention, allowing the build tool to locate source files without custom path configuration.
 
-Một chương trình dòng lệnh tối thiểu có thể khai báo điểm bắt đầu bằng phương thức **main**:
+A minimal command-line program can declare its entry point via the **main** method:
 
 ~~~java
 package com.example.orders;
@@ -65,15 +65,15 @@ public class Main {
 }
 ~~~
 
-Khi JVM khởi chạy lớp này, nó gọi **main** và truyền các đối số dòng lệnh vào **args**. Ứng dụng lớn thường có thêm lớp cấu hình, tầng nghiệp vụ, tầng truy cập dữ liệu và điểm khởi tạo riêng; nguyên tắc vẫn là xác định rõ điểm bắt đầu và cách các thành phần được kết nối.
+When the JVM launches this class, it calls **main** and passes command-line arguments in **args**. Larger applications typically add configuration layers, business logic layers, data access layers, and their own startup wiring; the core principle remains clearly defining the entry point and how components connect.
 
-## 4. Quản lý thư viện và quá trình build
+## 4. Managing Libraries and the Build Process
 
-Ứng dụng thực tế thường sử dụng thư viện ngoài JDK để xử lý HTTP, JSON, cơ sở dữ liệu, logging hoặc các nhu cầu chuyên biệt. Build tool quản lý những thư viện này, tải artifact từ repository, giải quyết phụ thuộc bắc cầu và thực hiện các tác vụ theo một quy trình nhất quán.
+Real-world applications commonly use libraries outside the JDK for HTTP, JSON, databases, logging, or specialized needs. Build tools manage these libraries, download artifacts from repositories, resolve transitive dependencies, and execute tasks in a consistent workflow.
 
-Hai lựa chọn phổ biến là Maven và Gradle. Hãy chọn một công cụ làm chuẩn cho từng dự án, lưu cấu hình build cùng mã nguồn và sử dụng Maven Wrapper (**mvnw**) hoặc Gradle Wrapper (**gradlew**) để nhóm phát triển và CI chạy cùng phiên bản build tool.
+Two widespread choices are Maven and Gradle. Standardize on one tool per project, store the build configuration alongside the source code, and use the Maven Wrapper (**mvnw**) or Gradle Wrapper (**gradlew**) so developers and CI run the exact same build tool version.
 
-Với Maven, có thể khai báo phiên bản Java mục tiêu trong **pom.xml**:
+With Maven, you can declare the target Java version in **pom.xml**:
 
 ~~~xml
 <properties>
@@ -82,9 +82,9 @@ Với Maven, có thể khai báo phiên bản Java mục tiêu trong **pom.xml**
 </properties>
 ~~~
 
-Đồng thời, dự án cần khai báo phiên bản Maven Compiler Plugin tương thích với Java 27 trong phần **build/plugins** hoặc **pluginManagement**. Không nên phụ thuộc vào phiên bản plugin mặc định cũ của môi trường build.
+At the same time, the project should declare a Maven Compiler Plugin version compatible with Java 27 under **build/plugins** or **pluginManagement**. Do not rely on an older default plugin version from the build environment.
 
-Với Gradle Groovy DSL, cấu hình toolchain và mức API biên dịch như sau:
+With Gradle Groovy DSL, configure the toolchain and compilation API level as follows:
 
 ~~~groovy
 java {
@@ -99,130 +99,130 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Toolchain giúp Gradle chọn JDK phù hợp cho các tác vụ Java. Máy build phải có JDK 27 hoặc được cấu hình cơ chế cung cấp toolchain phù hợp. Cần xác nhận phiên bản Maven/Gradle và plugin đang dùng đã hỗ trợ Java 27 trước khi đưa cấu hình vào pipeline.
+Toolchains let Gradle select an appropriate JDK for Java tasks. The build machine must have JDK 27 or a suitable toolchain provisioning mechanism configured. Confirm that your Maven/Gradle version and plugins support Java 27 before introducing the configuration into a pipeline.
 
-Build tool thường đảm nhiệm các công việc sau:
+A build tool typically handles the following tasks:
 
-1. Đọc cấu hình dự án và tải các dependency đã khai báo.
-2. Biên dịch mã nguồn chính và mã nguồn kiểm thử.
-3. Chạy kiểm thử và các bước kiểm tra được cấu hình.
-4. Đóng gói artifact để chuyển sang bước phát hành.
+1. Reading project configuration and downloading declared dependencies.
+2. Compiling main and test source code.
+3. Running tests and configured verification checks.
+4. Packaging the artifact for handoff to release steps.
 
-Các lệnh thường dùng là **./mvnw clean verify** với Maven hoặc **./gradlew clean build** với Gradle. Trên Windows có thể chạy **mvnw.cmd clean verify** hoặc **gradlew.bat clean build**. Kết quả build cần có thể tái lập trên máy lập trình viên và máy CI; vì vậy nên khóa phiên bản dependency, kiểm soát repository, lưu wrapper và tránh phụ thuộc vào thư viện được cài thủ công trên một máy.
+Common commands are **./mvnw clean verify** for Maven or **./gradlew clean build** for Gradle. On Windows, you can run **mvnw.cmd clean verify** or **gradlew.bat clean build**. Build results should be reproducible across developer machines and CI; therefore, lock dependency versions, control repositories, commit the wrapper, and avoid relying on libraries installed manually on a single machine.
 
-## 5. Biên dịch mã nguồn thành bytecode
+## 5. Compiling Source Code into Bytecode
 
-Java không chạy trực tiếp tệp **.java** trong quy trình triển khai thông thường. **javac** kiểm tra mã nguồn, phân giải kiểu và biên dịch thành bytecode trong các tệp **.class**. Bytecode được thiết kế để JVM có thể nạp và thực thi trên những hệ điều hành hỗ trợ cùng nền tảng Java.
+Java does not directly run **.java** files in typical deployment workflows. **javac** checks source code, resolves types, and compiles it into bytecode inside **.class** files. Bytecode is designed so the JVM can load and execute it across operating systems supporting the same Java platform.
 
-Với ví dụ không có dependency ngoài, có thể biên dịch trực tiếp:
+For an example without external dependencies, you can compile directly:
 
 ~~~bash
 javac --release 27 -d out src/main/java/com/example/orders/Main.java
 ~~~
 
-Lệnh trên ghi các tệp **.class** vào thư mục **out**. Chạy lớp đã biên dịch bằng:
+This command writes **.class** files to the **out** directory. Run the compiled class with:
 
 ~~~bash
 java -cp out com.example.orders.Main production
 ~~~
 
-**-d** chỉ định thư mục đầu ra; **-cp** (hoặc **--class-path**) chỉ định nơi JVM tìm lớp và thư viện. Với dự án có dependency, cần đưa các thư viện cần thiết vào classpath hoặc module path theo cấu trúc ứng dụng.
+**-d** specifies the output directory; **-cp** (or **--class-path**) specifies where the JVM looks for classes and libraries. For projects with dependencies, add the required libraries to the classpath or module path according to the application's structure.
 
-Ưu tiên **--release** khi cần biên dịch cho một phiên bản Java xác định. Chỉ đặt riêng **-source** và **-target** có thể chưa đủ để ngăn mã nguồn sử dụng API mới hơn phiên bản runtime mục tiêu. Nếu ứng dụng được thiết kế theo Java Platform Module System, build cần biên dịch và chạy theo module path; nếu không, classpath vẫn là lựa chọn hợp lệ cho nhiều ứng dụng. Chỉ thêm **module-info.java** khi dự án có nhu cầu ranh giới module, khai báo phụ thuộc hoặc đóng gói module rõ ràng.
+Prefer **--release** when compiling for a specific Java version. Setting **-source** and **-target** alone may not be enough to prevent source code from using APIs newer than the target runtime version. If the application is designed around the Java Platform Module System, build, compile, and run using the module path; otherwise, the classpath remains a valid choice for many applications. Add **module-info.java** only when the project has a clear need for module boundaries, explicit dependency declarations, or modular packaging.
 
-## 6. Kiểm thử và kiểm tra chất lượng trước khi đóng gói
+## 6. Testing and Quality Checks Before Packaging
 
-Biên dịch thành công chỉ chứng minh mã nguồn vượt qua các kiểm tra của trình biên dịch. Nó không chứng minh logic nghiệp vụ đúng, truy vấn dữ liệu an toàn hoặc tích hợp với dịch vụ ngoài hoạt động như mong đợi.
+Successful compilation proves only that source code passed the compiler's checks. It does not prove that business logic is correct, data queries are safe, or integrations with external services behave as expected.
 
-Một pipeline có chất lượng thường kết hợp:
+A solid pipeline typically combines:
 
-- **Unit test:** kiểm tra hành vi của một lớp hoặc thành phần nhỏ, tập trung vào đầu vào, đầu ra và các trường hợp biên.
-- **Integration test:** kiểm tra tương tác giữa ứng dụng với cơ sở dữ liệu, HTTP server, hệ thống tệp hoặc dịch vụ được thay thế bằng môi trường kiểm thử.
-- **Static analysis và compiler warnings:** phát hiện lỗi tiềm ẩn, cách dùng API không phù hợp và vấn đề về chất lượng mã.
-- **Kiểm tra dependency:** phát hiện phiên bản không tương thích, thư viện có lỗ hổng đã biết hoặc artifact không rõ nguồn gốc.
-- **Kiểm tra cấu hình phát hành:** xác nhận cấu hình production, quyền truy cập, biến môi trường và tài nguyên bắt buộc.
+- **Unit tests:** verify the behavior of a class or small component, focusing on inputs, outputs, and edge cases.
+- **Integration tests:** verify interactions between the application and a database, HTTP server, filesystem, or services backed by a test environment.
+- **Static analysis and compiler warnings:** catch potential bugs, improper API usage, and code quality issues.
+- **Dependency checks:** detect incompatible versions, libraries with known vulnerabilities, or artifacts from untrusted origins.
+- **Release configuration checks:** verify production settings, permissions, environment variables, and required resources.
 
-Kiểm thử nên chạy trong môi trường gần với runtime triển khai. Nếu build bằng JDK 27 nhưng production dùng runtime khác, cần xác nhận tương thích bằng kiểm thử thực tế trên đúng runtime đó. Với tính năng preview, phải chủ động bật đúng cờ khi biên dịch và chạy; do tính chất giới hạn tương thích của preview, không nên đưa chúng vào sản phẩm production nếu chưa có quyết định và kế hoạch nâng cấp rõ ràng.
+Tests should run in an environment close to the deployment runtime. If building with JDK 27 while production runs a different runtime, verify compatibility by running actual tests on that exact runtime. For preview features, explicitly pass the required flags at compile and runtime; due to preview compatibility constraints, do not ship them in production without an explicit decision and upgrade plan.
 
-## 7. Đóng gói thành artifact có thể chuyển giao
+## 7. Packaging into a Deliverable Artifact
 
-Sau khi kiểm thử đạt yêu cầu, build tool đóng gói bytecode và metadata thành artifact. Với ứng dụng Java phổ biến, định dạng thường gặp là JAR. Một JAR có thể chứa các lớp, tài nguyên và manifest; manifest có thể khai báo lớp khởi chạy để hỗ trợ lệnh **java -jar**.
+Once tests pass, the build tool packages bytecode and metadata into an artifact. For typical Java applications, the common format is a JAR. A JAR can contain classes, resources, and a manifest; the manifest can declare the entry-point class to support **java -jar**.
 
-Ví dụ đóng gói thư mục **out** thành JAR có điểm bắt đầu:
+Example packaging the **out** directory into a JAR with an entry point:
 
 ~~~bash
 jar --create --file orders-app.jar --main-class com.example.orders.Main -C out .
 java -jar orders-app.jar
 ~~~
 
-JAR trên chỉ chứa các lớp trong **out**. Nếu ứng dụng sử dụng thư viện bên ngoài, những dependency đó cũng phải được cung cấp khi chạy. Có thể phát hành JAR mỏng kèm thư mục thư viện và cấu hình classpath, hoặc cấu hình plugin build để tạo executable/fat JAR phù hợp. Không nên giả định rằng mọi JAR đều tự chứa toàn bộ dependency.
+The JAR above contains only the classes from **out**. If the application uses external libraries, those dependencies must also be provided at runtime. You can distribute a thin JAR alongside a library directory and classpath configuration, or configure a build plugin to produce an appropriate executable/fat JAR. Do not assume that every JAR is self-contained with all dependencies.
 
-Tùy loại sản phẩm, artifact có thể là:
+Depending on the product type, the deliverable artifact may be:
 
-| Loại đầu ra | Cách sử dụng |
+| Output Type | Usage |
 |---|---|
-| JAR thư viện | Được dự án khác khai báo làm dependency |
-| JAR ứng dụng | Được khởi chạy bằng JVM cùng dependency cần thiết |
-| Runtime image tùy chỉnh | Chứa runtime và các module cần cho ứng dụng |
-| Bộ cài ứng dụng | Cung cấp cách cài đặt và khởi chạy trên nền tảng đích |
-| Container image | Đóng gói ứng dụng cùng runtime và cấu hình chạy |
+| Library JAR | Declared as a dependency by other projects |
+| Application JAR | Launched by the JVM along with required dependencies |
+| Custom runtime image | Contains the runtime and modules needed by the application |
+| Application installer | Provides platform-native installation and launch on the target OS |
+| Container image | Packages the application together with the runtime and launch configuration |
 
-Với ứng dụng modular, **jlink** có thể tạo runtime image chỉ gồm các module cần thiết. **jpackage** hỗ trợ đóng gói ứng dụng thành bộ cài hoặc application image cho nền tảng đích; công cụ có thể tạo runtime image phù hợp hoặc sử dụng runtime image đã chuẩn bị. Cần kiểm tra yêu cầu hệ điều hành, kiến trúc CPU, thư viện native và quyền truy cập trước khi phát hành gói cài đặt.
+For modular applications, **jlink** can create a runtime image containing only the required modules. **jpackage** helps package an application into an installer or application image for the target platform; the tool can generate a suitable runtime image or use a prepared runtime image. Verify OS requirements, CPU architecture, native libraries, and permissions before distributing an installer package.
 
-## 8. Chuẩn bị runtime và cấu hình triển khai
+## 8. Preparing the Runtime and Deployment Configuration
 
-JVM nạp các lớp từ artifact và các vị trí được cấu hình, kiểm tra bytecode, liên kết kiểu và khởi tạo lớp khi cần. Trong quá trình thực thi, JVM có thể diễn giải bytecode và biên dịch các đoạn mã thường chạy thành mã máy bằng JIT. Vì vậy, ứng dụng cần một runtime tương thích, đủ bộ nhớ, quyền truy cập và kết nối đến những dịch vụ mà nó sử dụng.
+The JVM loads classes from the artifact and configured locations, verifies bytecode, links types, and initializes classes as needed. During execution, the JVM may interpret bytecode and compile hot code paths into machine code with the JIT. Accordingly, the application needs a compatible runtime, sufficient memory, appropriate permissions, and connectivity to the services it uses.
 
-Ba cách triển khai thường gặp:
+Three common deployment approaches:
 
-1. **Chạy trên máy chủ có JDK/runtime cài sẵn:** phù hợp với môi trường được quản lý tập trung. Cần cố định phiên bản runtime và cấu hình đường dẫn thực thi rõ ràng.
-2. **Phân phối runtime image hoặc bộ cài:** phù hợp khi muốn cung cấp ứng dụng độc lập hơn với môi trường Java cài sẵn. Có thể dùng **jlink** cho runtime modular tùy chỉnh và **jpackage** cho gói cài đặt.
-3. **Chạy trong container:** phù hợp với dịch vụ triển khai qua nền tảng container. Thường dùng multi-stage build để tách môi trường biên dịch khỏi image chạy, chỉ đưa artifact và runtime cần thiết vào image cuối.
+1. **Running on a host with a pre-installed JDK/runtime:** suited to centrally managed environments. Pin the runtime version and configure executable paths explicitly.
+2. **Distributing a runtime image or installer:** suited when delivering an application more independent of a pre-installed Java environment. **jlink** can be used for custom modular runtimes and **jpackage** for installers.
+3. **Running in a container:** suited to services deployed on container platforms. Multi-stage builds are commonly used to separate the build environment from the runtime image, copying only the artifact and required runtime into the final image.
 
-Không nên nhúng mật khẩu, token hoặc khóa riêng vào mã nguồn, JAR hay image. Hãy đưa cấu hình môi trường ra khỏi artifact và lấy bí mật từ cơ chế quản lý secrets phù hợp. Tài khoản chạy ứng dụng nên có quyền tối thiểu; giới hạn CPU, bộ nhớ, số kết nối và dung lượng tạm cần phù hợp với tải dự kiến.
+Do not embed passwords, tokens, or private keys in source code, JARs, or images. Externalize environment configuration from the artifact and supply secrets through an appropriate secrets management mechanism. The service account running the application should have least-privilege permissions; CPU, memory, connection limits, and temporary storage must match expected load.
 
-## 9. Tự động hóa build và phát hành bằng CI/CD
+## 9. Automating Builds and Releases with CI/CD
 
-CI/CD đưa các bước build, kiểm thử và phát hành vào pipeline tự động. Một pipeline cơ bản có thể thực hiện theo thứ tự:
+CI/CD moves build, test, and release steps into an automated pipeline. A basic pipeline can proceed in this order:
 
-1. Lấy mã nguồn từ commit đã được review.
-2. Cài hoặc chọn đúng JDK 27 và phiên bản build tool được dự án hỗ trợ.
-3. Khôi phục cache dependency một cách an toàn và chạy build sạch.
-4. Chạy unit test, integration test, phân tích tĩnh và kiểm tra bảo mật dependency.
-5. Tạo artifact, ghi nhận phiên bản, checksum và thông tin build.
-6. Lưu artifact bất biến vào kho lưu trữ hoặc registry.
-7. Triển khai vào môi trường thử nghiệm, chạy smoke test rồi mới phát hành theo quy trình của tổ chức.
+1. Check out source code from a reviewed commit.
+2. Install or select the exact JDK 27 and build tool version supported by the project.
+3. Safely restore dependency caches and run a clean build.
+4. Run unit tests, integration tests, static analysis, and dependency security checks.
+5. Produce the artifact, recording version, checksum, and build metadata.
+6. Store the immutable artifact in a repository or registry.
+7. Deploy to a staging/test environment, run smoke tests, and only then promote to release per organizational process.
 
-Artifact đã kiểm thử nên được chuyển tiếp giữa các môi trường thay vì build lại với cấu hình khác nhau ở từng nơi. Cách làm này giúp xác định chính xác phiên bản nào đã được kiểm thử và phiên bản nào đang chạy. Việc phát hành cần có cơ chế rollback hoặc chuyển lưu lượng về phiên bản ổn định nếu smoke test hay kiểm tra sau triển khai thất bại.
+Tested artifacts should be promoted across environments rather than rebuilt with different settings at each stage. Doing so makes it clear exactly which version was tested and which version is running. Releases need a rollback mechanism or traffic-shifting path back to a stable version if smoke tests or post-deployment checks fail.
 
-## 10. Vận hành và theo dõi ứng dụng
+## 10. Operating and Monitoring the Application
 
-Triển khai thành công mới là điểm bắt đầu của giai đoạn vận hành. Ứng dụng cần ghi log có cấu trúc và ngữ cảnh đủ để truy vết yêu cầu; cung cấp metric về độ trễ, lưu lượng, lỗi và tài nguyên; đồng thời truyền trace qua các ranh giới dịch vụ khi hệ thống có nhiều thành phần.
+A successful deployment is only the start of the operations phase. The application should emit structured logs with enough context to trace requests; expose metrics for latency, throughput, errors, and resources; and propagate traces across service boundaries in multi-component systems.
 
-Với dịch vụ chạy lâu dài, cần có health check phù hợp, xử lý tín hiệu dừng và graceful shutdown để hoàn tất hoặc hủy tác vụ đúng cách, đóng kết nối và giải phóng tài nguyên. Cần theo dõi heap, mức sử dụng CPU, thời gian GC, số thread, pool kết nối và giới hạn của container. Các tham số JVM nên được điều chỉnh dựa trên số liệu đo trong môi trường gần production thay vì sao chép một bộ cờ cố định cho mọi ứng dụng.
+For long-running services, implement proper health checks, termination signal handling, and graceful shutdown to complete or cancel work cleanly, close connections, and release resources. Monitor heap usage, CPU consumption, GC pauses/time, thread counts, connection pools, and container limits. JVM parameters should be tuned based on measurements in a production-like environment rather than copying a fixed set of flags across every application.
 
-Khi có lỗi, hãy đối chiếu triệu chứng với từng lớp của vòng đời:
+When errors occur, map symptoms to each layer of the lifecycle:
 
-| Triệu chứng | Khu vực cần kiểm tra trước |
+| Symptom | Area to Check First |
 |---|---|
-| **javac** báo lỗi | Mã nguồn, phiên bản compiler, dependency và cấu hình **--release** |
-| **ClassNotFoundException** hoặc **NoClassDefFoundError** | Classpath/module path, dependency và cách đóng gói |
-| **UnsupportedClassVersionError** | Runtime đang cũ hơn mức bytecode ứng dụng yêu cầu |
-| Ứng dụng khởi động nhưng gọi dịch vụ thất bại | Biến môi trường, DNS, mạng, chứng thư, thông tin xác thực và timeout |
-| Ứng dụng chậm hoặc hết bộ nhớ | Log, metric, heap dump, thread dump và dữ liệu profiling |
+| **javac** reports errors | Source code, compiler version, dependencies, and **--release** setting |
+| **ClassNotFoundException** or **NoClassDefFoundError** | Classpath/module path, dependencies, and packaging |
+| **UnsupportedClassVersionError** | Runtime is older than the bytecode level required by the application |
+| Application starts but service calls fail | Environment variables, DNS, network, certificates, credentials, and timeouts |
+| Application is slow or runs out of memory | Logs, metrics, heap dumps, thread dumps, and profiling data |
 
-Sau mỗi lần cập nhật JDK, thư viện hoặc cấu hình triển khai, cần chạy lại kiểm thử tương thích và theo dõi hành vi sau phát hành. Điều này giúp phát hiện sớm thay đổi về API, hành vi runtime, hiệu năng hoặc yêu cầu hệ thống.
+After every update to the JDK, libraries, or deployment configuration, re-run compatibility tests and monitor post-release behavior. This helps detect changes in APIs, runtime behavior, performance, or system requirements early.
 
-## 11. Checklist hoàn thành một bản phát hành Java
+## 11. Checklist for Completing a Java Release
 
-- [ ] JDK dùng để build và phiên bản Java mục tiêu được khai báo rõ ràng.
-- [ ] Maven/Gradle Wrapper và phiên bản plugin tương thích được lưu trong repository.
-- [ ] Dependency có phiên bản xác định và được kiểm tra nguồn gốc.
-- [ ] Build sạch, kiểm thử và phân tích chất lượng đều đạt.
-- [ ] Artifact có điểm khởi chạy và dependency cần thiết.
-- [ ] Runtime triển khai tương thích với bytecode và API được sử dụng.
-- [ ] Cấu hình và secrets được cấp từ môi trường triển khai.
-- [ ] CI lưu artifact có thể truy vết và triển khai theo quy trình có rollback.
-- [ ] Log, metric, health check và graceful shutdown đã được kiểm tra.
+- [ ] The JDK used for building and the target Java version are explicitly declared.
+- [ ] Maven/Gradle Wrapper and compatible plugin versions are committed in the repository.
+- [ ] Dependencies have pinned versions and verified provenance.
+- [ ] Clean build, tests, and quality checks all pass.
+- [ ] The artifact includes an entry point and required dependencies.
+- [ ] The deployment runtime is compatible with the bytecode and APIs used.
+- [ ] Configuration and secrets are supplied by the deployment environment.
+- [ ] CI stores traceable artifacts and deploys through a workflow supporting rollback.
+- [ ] Logging, metrics, health checks, and graceful shutdown have been verified.
 
-Một ứng dụng Java chỉ sẵn sàng chạy thực tế khi toàn bộ chuỗi từ mã nguồn, build, kiểm thử, đóng gói đến runtime và vận hành được kiểm soát. Mỗi artifact cần có thể truy vết về mã nguồn và cấu hình đã tạo ra nó; mỗi môi trường chạy cần được xác nhận tương thích với phiên bản Java mà ứng dụng sử dụng.
+A Java application is truly ready for live execution only when the entire chain—from source code, build, testing, and packaging through runtime and operations—is under control. Every artifact should be traceable back to the source code and configuration that produced it; every execution environment must be verified compatible with the Java version the application uses.

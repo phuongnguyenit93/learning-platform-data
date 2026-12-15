@@ -1,10 +1,10 @@
-# Phương thức đối tượng bổ sung cho hành vi gắn với dữ liệu trong `record` (Java hiện đại)
+# Adding Instance Methods for Data-Coupled Behavior in `record` (Modern Java)
 
-## 1. Vì sao `record` vẫn cần phương thức đối tượng?
+## 1. Why Does a `record` Still Need Instance Methods?
 
-`record` biểu diễn một **bộ dữ liệu có các thành phần được khai báo rõ ràng** (*record components*). Khi dữ liệu cần được diễn giải, kiểm tra, tính toán hoặc tạo ra giá trị mới dựa trên trạng thái hiện có, ta có thể khai báo **phương thức đối tượng** (*instance method*) trực tiếp trong thân `record`. Nhờ đó hành vi liên quan đến dữ liệu được đặt bên cạnh dữ liệu mà nó sử dụng.
+A `record` represents a **tuple of data with explicitly declared components** (*record components*). When that data needs to be interpreted, checked, computed upon, or used to produce a new value based on existing state, you can declare **instance methods** directly inside the `record` body. This keeps data-related behavior right next to the data it operates on.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 record Rectangle(int width, int height) {
@@ -18,7 +18,7 @@ record Rectangle(int width, int height) {
 }
 ```
 
-Đây là khai báo `record` hoàn chỉnh, nhưng chưa phải chương trình có `main`. Hai phương thức `area()` và `isSquare()` được gọi trên **một instance** của `Rectangle`:
+This is a complete `record` declaration, though not yet a program with `main`. The two methods `area()` and `isSquare()` are called on **an instance** of `Rectangle`:
 
 ```java
 Rectangle shape = new Rectangle(4, 6);
@@ -26,52 +26,52 @@ System.out.println(shape.area());     // 24
 System.out.println(shape.isSquare()); // false
 ```
 
-Đoạn sử dụng nằm trong một phương thức Java có thể truy cập `Rectangle`.
+The usage snippet sits inside a Java method that can access `Rectangle`.
 
-- `width` và `height` là **thành phần lưu trữ trạng thái**; Java tự tạo trường `private final`, constructor chuẩn và các accessor `width()`/`height()` tương ứng.
-- `area()` và `isSquare()` là **hành vi bổ sung**. Chúng được khai báo bởi người lập trình; Java không tự sinh các phương thức nghiệp vụ này.
-- Giá trị diện tích là **dữ liệu suy ra** (*derived value*). Ta tính từ `width` và `height` khi cần, thay vì phải khai báo thêm trường lưu diện tích.
-- Phương thức có thể dùng trực tiếp tên thành phần bên trong thân record; từ bên ngoài phải gọi accessor như `shape.width()`.
+- `width` and `height` are **state-holding components**; Java generates `private final` fields, the canonical constructor, and the corresponding accessors `width()`/`height()`.
+- `area()` and `isSquare()` are **additional behavior**. They are declared by the programmer; Java does not generate these domain methods automatically.
+- The area value is **derived data** (*derived value*). We compute it from `width` and `height` when needed, rather than declaring an extra field to store the area.
+- Methods can use component names directly inside the record body; from the outside, callers must invoke accessors such as `shape.width()`.
 
-**Trạng thái phiên bản:** Record xuất hiện ở Java 14 dưới dạng preview, trở thành tính năng chuẩn từ Java 16 và được dùng bình thường trên JDK 17, 21 và những phiên bản mới hơn. Tất cả ví dụ trong bài dùng cú pháp ổn định; không cần `--enable-preview`.
+**Version status:** Records appeared in Java 14 as a preview feature, became a standard feature in Java 16, and work normally on JDK 17, 21, and newer releases. All examples in this lesson use stable syntax; `--enable-preview` is not needed.
 
-## 2. Cấu trúc một record có thêm hành vi
+## 2. Structure of a Record with Additional Behavior
 
-Mẫu tổng quát:
+General template:
 
 ```java
 record RecordName(TypeA first, TypeB second) {
-    // Tùy chọn: kiểm tra và chuẩn hóa đầu vào.
+    // Optional: validate and normalize inputs.
     RecordName {
         // validate / normalize first, second
     }
 
-    // Phương thức đối tượng: truy cập trạng thái của instance.
+    // Instance method: accesses the instance's state.
     ReturnType calculate() {
-        // return kết quả tính từ first và second
+        // return result computed from first and second
     }
 
-    // Phương thức static: thao tác qua tên kiểu, không có this.
+    // Static method: operates via the type name, no this.
     static RecordName factory(TypeA first, TypeB second) {
         return new RecordName(first, second);
     }
 }
 ```
 
-Đây là **khung cú pháp minh họa**: `TypeA`, `TypeB` và `ReturnType` cần được thay bằng kiểu Java thực tế; bình luận trong constructor không thiết lập quy tắc kiểm tra cụ thể.
+This is an **illustrative syntax skeleton**: `TypeA`, `TypeB`, and `ReturnType` must be replaced with actual Java types; comments inside the constructor do not establish specific validation rules.
 
-Một `record` có thể khai báo:
+A `record` may declare:
 
-- Constructor chuẩn (*canonical constructor*) hoặc compact constructor để kiểm tra/chuẩn hóa các thành phần.
-- Phương thức đối tượng thông thường, có tham số, có giá trị trả về, ném ngoại lệ, overload và dùng các modifier thích hợp như `public`, `private`.
-- Phương thức `static`, hằng `static final`, lớp hoặc interface lồng nhau và việc triển khai interface.
-- Phương thức override được phép như `toString()`, `equals(Object)`, `hashCode()` hoặc accessor thành phần khi có lý do rõ ràng. Với trường hợp bình thường, nên để các phương thức được sinh giữ ngữ nghĩa record.
+- A canonical constructor or compact constructor to validate/normalize components.
+- Regular instance methods, with parameters, return values, thrown exceptions, overloads, and appropriate modifiers such as `public` or `private`.
+- `static` methods, `static final` constants, nested classes or interfaces, and interface implementations.
+- Permitted overrides such as `toString()`, `equals(Object)`, `hashCode()`, or component accessors when there is a clear reason. In normal cases, let the generated methods preserve record semantics.
 
-Nhưng `record` **không cho phép khai báo thêm trường instance** ngoài các trường được sinh từ header; không có instance initializer; nó ngầm `final` và mở rộng từ `java.lang.Record` nên không thể kế thừa một lớp khác. Các phương thức vẫn có thể phức tạp, nhưng **không làm record trở thành một lớp có bộ nhớ trạng thái instance tùy ý**.
+However, a `record` **does not allow declaring additional instance fields** beyond those generated from the header; it cannot have instance initializers; it is implicitly `final` and extends `java.lang.Record`, so it cannot extend another class. Methods can still be sophisticated, but **they do not turn a record into a class with arbitrary mutable instance state storage**.
 
-## 3. Dùng thành phần và accessor trong phương thức đối tượng
+## 3. Using Components and Accessors Inside Instance Methods
 
-Xét record đại diện cho một dòng đơn hàng:
+Consider a record representing an order line:
 
 ```java
 record OrderLine(String sku, int quantity, long unitPriceVnd) {
@@ -85,22 +85,22 @@ record OrderLine(String sku, int quantity, long unitPriceVnd) {
 }
 ```
 
-Đây là một record hoàn chỉnh về cú pháp; ví dụ chưa có kiểm tra dữ liệu nên dành cho mục đích mô tả truy cập thành phần. Khi gọi `new OrderLine("BOOK", 2, 50_000).totalVnd()`, kết quả là `100000`.
+This is a syntactically complete record; the example omits validation to focus on demonstrating component access. Calling `new OrderLine("BOOK", 2, 50_000).totalVnd()` returns `100000`.
 
-Trong thân record:
+Inside the record body:
 
-- `sku`, `quantity` và `unitPriceVnd` là các trường của instance hiện tại và có thể được đọc trực tiếp.
-- Có thể viết `this.sku` hoặc `this.quantity()` để làm rõ ý định; đối với việc đọc component trong record, dùng tên trường hoặc accessor đều được.
-- Từ bên ngoài, các trường instance tương ứng có quyền truy cập `private`; phải dùng `line.sku()`, `line.quantity()`, `line.unitPriceVnd()`.
-- `summary()` có thể gọi `totalVnd()` như một phương thức instance khác, giúp tránh lặp công thức tính toán.
+- `sku`, `quantity`, and `unitPriceVnd` are fields of the current instance and can be read directly.
+- You can write `this.sku` or `this.quantity()` to clarify intent; when reading components inside the record, either field names or accessors work.
+- From the outside, the corresponding instance fields have `private` access; callers must use `line.sku()`, `line.quantity()`, and `line.unitPriceVnd()`.
+- `summary()` can call `totalVnd()` just like any other instance method, avoiding duplication of the calculation formula.
 
-`Math.multiplyExact(long, long)` được dùng để **phát hiện tràn số**: với hai giá trị hợp lệ riêng rẽ nhưng tích vượt phạm vi `long`, Java ném `ArithmeticException`. Đây là một lựa chọn thích hợp khi kết quả tiền/đơn vị đếm không được phép âm thầm tràn số; khi ứng dụng cần số vượt phạm vi `long` hoặc tính thuế/đơn vị tiền tệ phức tạp, cần chọn kiểu và chính sách tính phù hợp, chẳng hạn `BigDecimal`.
+`Math.multiplyExact(long, long)` is used to **detect overflow**: when two individually valid values have a product exceeding the `long` range, Java throws `ArithmeticException`. This is a sound choice when monetary or unit-count totals must not silently overflow; when an application needs numbers exceeding `long` or complex tax/currency calculations, choose an appropriate type and calculation policy such as `BigDecimal`.
 
-## 4. Ví dụ hoàn chỉnh Java 17+: hành vi gắn với dữ liệu
+## 4. Complete Java 17+ Example: Data-Coupled Behavior
 
-Chương trình sau dùng một record có validation, phương thức tính toán, truy vấn điều kiện, định dạng mô tả, phương thức tạo instance mới, hằng và factory static. Record đồng thời triển khai một interface để cho phép gọi hành vi qua hợp đồng chung.
+The following program uses a record with validation, calculation methods, conditional queries, formatted description, a method producing a new instance, a constant, and a static factory. The record also implements an interface so behavior can be invoked through a shared contract.
 
-**Tệp `Main.java`:**
+**File `Main.java`:**
 
 ```java
 import java.util.Objects;
@@ -174,14 +174,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 JDK-21
@@ -197,46 +197,46 @@ true
 0
 ```
 
-Chương trình được viết để chạy độc lập. `OrderLine` và `Billable` là các kiểu lồng trong `Main`; dùng `record` lồng như vậy vẫn hoàn toàn hợp lệ.
+The program is written to run standalone. `OrderLine` and `Billable` are nested types inside `Main`; using a nested `record` like this is completely valid.
 
-### Phân tích các phương thức
+### Method-by-Method Breakdown
 
-**`totalVnd()` — tính giá trị từ các component**
+**`totalVnd()` — computing a value from components**
 
-`3 × 120000 = 360000`. Phương thức có thể gọi nhiều lần mà không cần trường `total` lưu sẵn. Vì `unitPriceVnd` và `quantity` là các trường final của record, kết quả này không thay đổi với cùng một instance khi các component là kiểu nguyên thủy. Lựa chọn `Math.multiplyExact` giúp phát hiện phép tính không biểu diễn được bằng `long`.
+`3 × 120000 = 360000`. The method can be called repeatedly without storing a precomputed `total` field. Because `unitPriceVnd` and `quantity` are final fields of the record, this result does not change for the same instance when components are primitives. Choosing `Math.multiplyExact` catches products that cannot be represented by `long`.
 
-**`isBulk()` — diễn đạt điều kiện nghiệp vụ**
+**`isBulk()` — expressing a business condition**
 
-Điều kiện số lượng từ `10` trở lên được đặt trong một phương thức có tên rõ nghĩa. `line.isBulk()` là `false` khi `quantity = 3`, còn `larger.isBulk()` là `true` khi `quantity = 12`. Hằng `BULK_THRESHOLD` là `static final`, dùng chung cho kiểu record, không trở thành component, không xuất hiện trong constructor và không tham gia equality của record.
+The condition of quantity `10` or greater is placed in a clearly named method. `line.isBulk()` is `false` when `quantity = 3`, while `larger.isBulk()` is `true` when `quantity = 12`. The constant `BULK_THRESHOLD` is `static final`, shared by the record type, does not become a component, does not appear in the constructor, and does not participate in record equality.
 
-**`description()` — trình bày dữ liệu**
+**`description()` — presenting data**
 
-Phương thức sử dụng các component và tái sử dụng `totalVnd()` để tạo một mô tả đọc được. Đây là định dạng dành cho ví dụ; trong ứng dụng lớn, nếu trình bày phụ thuộc locale/ngôn ngữ hoặc cách xuất JSON, nên đặt nhiệm vụ định dạng phức tạp ở lớp phù hợp thay vì nhồi mọi việc vào record.
+The method uses the components and reuses `totalVnd()` to produce a readable description. This formatting is intended for the example; in large applications, if presentation depends on locale/language or JSON serialization, complex formatting responsibilities should live in a dedicated class rather than stuffing everything into the record.
 
-**`withQuantity(int)` — tạo giá trị mới, giữ bản gốc**
+**`withQuantity(int)` — creating a new value while preserving the original**
 
-`line.withQuantity(12)` tạo **một `OrderLine` mới**. Constructor được chạy lại nên các invariant được kiểm tra. Instance `line` vẫn có `quantity = 3`, còn `larger` có `quantity = 12` và tổng tiền mới `1440000`. Hai record không bằng nhau vì component `quantity` khác nhau.
+`line.withQuantity(12)` creates **a new `OrderLine`**. The constructor runs again so invariants are checked. The `line` instance still has `quantity = 3`, while `larger` has `quantity = 12` and a new total of `1440000`. The two records are not equal because their `quantity` components differ.
 
-**`gift(String)` — factory `static`**
+**`gift(String)` — `static` factory**
 
-Đây là phương thức gọi trên **tên kiểu** `OrderLine.gift("GIFT")`, tạo một dòng hàng có số lượng `1` và đơn giá `0`. Vì là `static`, nó không dùng `this` và không đọc trực tiếp trạng thái của một instance cụ thể. Giá trị trả về vẫn phải qua constructor và validation như những cách tạo khác.
+This method is called on the **type name** `OrderLine.gift("GIFT")`, creating an order line with quantity `1` and unit price `0`. Being `static`, it has no `this` and cannot directly read the state of a specific instance. The returned value still passes through the constructor and validation like any other creation path.
 
-**`implements Billable` — thực thi interface**
+**`implements Billable` — implementing an interface**
 
-`totalVnd()` có quyền truy cập `public` vì phương thức interface cũng là `public`. Sau khi gán `Billable bill = larger`, có thể gọi `bill.totalVnd()` mà không cần biết lớp triển khai cụ thể. Record được ngầm `final` nhưng **vẫn triển khai interface bình thường**.
+`totalVnd()` has `public` visibility because interface methods are also `public`. After assigning `Billable bill = larger`, callers can invoke `bill.totalVnd()` without knowing the concrete implementing class. A record is implicitly `final`, yet **implements interfaces normally**.
 
-## 5. Khác biệt quan trọng: hành vi tính toán và trạng thái lưu trữ
+## 5. Important Distinction: Computed Behavior vs. Stored State
 
-Có thể bổ sung bao nhiêu phương thức hợp lý tùy mục đích, nhưng **không thể bổ sung một trường instance mới** để ghi nhớ kết quả tính:
+You can add as many sensible methods as needed, but **you cannot add a new instance field** to cache a computed result:
 
 ```java
-// Cố ý sai: record không cho phép trường instance khai báo thêm.
+// Intentionally invalid: records do not allow extra declared instance fields.
 record InvalidRectangle(int width, int height) {
-    private long cachedArea; // Lỗi biên dịch.
+    private long cachedArea; // Compilation error.
 }
 ```
 
-Đây là mã cố ý sai để minh họa quy tắc. Record chỉ có các trường instance tương ứng với component được liệt kê ở header. Nếu cần `area`, hãy tính trong một phương thức:
+This code is intentionally invalid to illustrate the rule. A record only has instance fields corresponding to the components listed in the header. If `area` is needed, compute it in a method:
 
 ```java
 record Rectangle(int width, int height) {
@@ -252,11 +252,11 @@ record Rectangle(int width, int height) {
 }
 ```
 
-Nếu kết quả suy ra đắt đỏ và phải cache theo từng instance, cần xem lại mô hình: một lớp thông thường hoặc cache ngoài với chính sách rõ ràng có thể phù hợp hơn. Không cố lách bằng trường `static`, vì `static` được chia sẻ ở cấp kiểu, không giữ giá trị riêng cho mỗi đối tượng.
+If a derived result is expensive and must be cached per instance, reconsider the model: a regular class or an external cache with an explicit policy may be more appropriate. Do not try to work around this with a `static` field, because `static` is shared at the type level and does not hold a distinct value per object.
 
-### Phương thức có thể trả đối tượng mới
+### Methods Can Return New Objects
 
-Để thể hiện một phép biến đổi giá trị:
+To express a value transformation:
 
 ```java
 record Point(int x, int y) {
@@ -269,7 +269,7 @@ record Point(int x, int y) {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Point oldPoint = new Point(2, 5);
@@ -279,11 +279,11 @@ System.out.println(oldPoint); // Point[x=2, y=5]
 System.out.println(newPoint); // Point[x=5, y=3]
 ```
 
-Đây là các đoạn mã riêng đặt trong ngữ cảnh thích hợp, không thay thế chương trình `Main.java` ở trên. `moveBy` trả **một record mới**, không sửa `oldPoint`. Các thành phần `x`, `y` của record có trường `final` và không có setter tự sinh.
+These are standalone snippets to be placed in an appropriate context, not replacements for `Main.java` above. `moveBy` returns **a new record**, leaving `oldPoint` unchanged. The record's `x` and `y` components have `final` fields and no auto-generated setters.
 
-### Không hiểu "record bất biến" là "mọi hành vi đều thuần túy"
+### Do Not Interpret "Immutable Record" as "All Behavior Is Pure"
 
-Các component của record có trường `final`, nhưng Java **không cấm phương thức của record thực hiện I/O, thay đổi trạng thái tĩnh, hay gọi phương thức trên một đối tượng mutable mà component trỏ tới**. Chẳng hạn:
+A record's components have `final` fields, but Java **does not forbid record methods from performing I/O, mutating static state, or calling mutating methods on a mutable object referenced by a component**. For example:
 
 ```java
 record CounterView(StringBuilder builder) {
@@ -293,11 +293,11 @@ record CounterView(StringBuilder builder) {
 }
 ```
 
-Đây là mã Java hợp lệ, nhưng `StringBuilder` **mutable**: gọi `append` làm nội dung builder thay đổi dù tham chiếu component là final. Vì vậy record chỉ cung cấp **bất biến nông** (*shallow immutability*). Nếu thiết kế record cần thực sự mang ngữ nghĩa giá trị ổn định, nên chọn các component bất biến hoặc sao chép phòng vệ đúng cách.
+This is valid Java code, but `StringBuilder` is **mutable**: calling `append` modifies the builder's contents even though the component reference is final. Hence, records provide only **shallow immutability** (*shallow immutability*). If a record design genuinely requires stable value semantics, choose immutable components or perform proper defensive copying.
 
-## 6. Phương thức và invariant trong compact constructor
+## 6. Methods and Invariants in Compact Constructors
 
-Phương thức đối tượng có thể giả định rằng các invariant đã được constructor kiểm tra trước khi instance được dùng bình thường:
+Instance methods can assume that invariants were already checked by the constructor before the instance is used normally:
 
 ```java
 record Distance(int kilometers) {
@@ -318,11 +318,11 @@ record Distance(int kilometers) {
 }
 ```
 
-Đây là một khai báo record độc lập. Vì constructor không cho tạo `Distance` âm, `isLongTrip()` chỉ cần xử lý dữ liệu hợp lệ. `plus` tạo một giá trị mới, gọi constructor để bảo toàn invariant, và dùng `Math.addExact` để không âm thầm tràn số.
+This is a standalone record declaration. Because the constructor prevents creating a negative `Distance`, `isLongTrip()` only has to deal with valid data. `plus` produces a new value, invokes the constructor to preserve invariants, and uses `Math.addExact` to avoid silent overflow.
 
-**Lưu ý đặc thù compact constructor:** trong khối `Distance { ... }`, các trường component chưa được Java gán từ tham số constructor cho đến khi khối kết thúc thành công. Khi kiểm tra/chuẩn hóa, sử dụng trực tiếp các **tham số** `kilometers`; không gọi một instance method dựa trên component đang chờ gán rồi giả định nó đã có giá trị đầu vào. Sau khi construction hoàn tất, phương thức đối tượng đọc trạng thái đã được xác lập.
+**Special note on compact constructors:** inside the `Distance { ... }` block, the component fields have not yet been assigned by Java from the constructor parameters until the block finishes normally. When validating or normalizing, use the **`kilometers` parameters** directly; do not call an instance method that relies on an unassigned component field assuming it already holds the input value. Once construction completes, instance methods read the established state.
 
-Khi cần chuẩn hóa chuỗi:
+When string normalization is needed:
 
 ```java
 record Code(String value) {
@@ -339,11 +339,11 @@ record Code(String value) {
 }
 ```
 
-`new Code("  J17  ").startsWithJ()` cho kết quả `true` và accessor `value()` trả `"J17"`. Việc gán lại tham số `value` trong compact constructor làm giá trị **được lưu** là bản đã chuẩn hóa.
+`new Code("  J17  ").startsWithJ()` returns `true` and the `value()` accessor returns `"J17"`. Reassigning the `value` parameter inside the compact constructor ensures that the **stored** value is the normalized one.
 
-## 7. Phương thức record và `equals`/`hashCode`/`toString`
+## 7. Record Methods and `equals`/`hashCode`/`toString`
 
-Bên cạnh constructor và accessor, Java tự cung cấp `equals(Object)`, `hashCode()` và `toString()` dựa trên các record component (nếu người lập trình không override).
+Alongside constructors and accessors, Java automatically provides `equals(Object)`, `hashCode()`, and `toString()` based on the record components (if the developer does not override them).
 
 ```java
 record Product(String code, long priceVnd) {
@@ -353,23 +353,23 @@ record Product(String code, long priceVnd) {
 }
 ```
 
-`new Product("A", 0)` và một instance `new Product("A", 0)` khác **bằng nhau theo `equals`**, vì các component bằng nhau. Phương thức `isFree()` **không phải component** nên không trực tiếp tham gia phép so sánh. Trường hợp này hợp lý vì `isFree()` là kết quả suy ra hoàn toàn từ `priceVnd`.
+`new Product("A", 0)` and another `new Product("A", 0)` instance are **equal according to `equals`**, because their components are equal. The `isFree()` method **is not a component**, so it does not directly participate in the comparison. This makes sense because `isFree()` is completely derived from `priceVnd`.
 
-Nếu thay đổi code của `isFree()`, cách record được tạo và các thành phần dùng để so sánh **không tự thay đổi**. Nếu thêm một component mới vào header, ngược lại, constructor, accessor và equality mặc định có thể bị ảnh hưởng; đây là thay đổi hợp đồng dữ liệu cần xem xét.
+Changing the code of `isFree()` does **not automatically change** how the record is constructed or which parts are compared. By contrast, adding a new component to the header affects the constructor, accessors, and default equality; that is a data-contract change that requires careful review.
 
-Đôi khi có lý do override `toString()` để kiểm soát dữ liệu được trình bày, hoặc override `equals` và `hashCode` theo quy tắc miền đặc biệt. Nhưng khi đó phải duy trì hợp đồng equality, tính nhất quán với component và các yêu cầu của record. Với đối tượng chỉ biểu diễn một bộ dữ liệu, **giữ mặc định thường rõ ràng và ít lỗi hơn**.
+Occasionally there is reason to override `toString()` to control displayed output, or override `equals` and `hashCode` for special domain rules. When doing so, you must maintain the equality contract, consistency with components, and record requirements. For objects simply representing a data tuple, **keeping the defaults is usually clearer and less error-prone**.
 
-## 8. Phương thức instance so với phương thức `static`
+## 8. Instance Methods vs. `static` Methods
 
-| Câu hỏi | Phương thức đối tượng | Phương thức `static` |
+| Question | Instance method | `static` method |
 | --- | --- | --- |
-| Gọi như thế nào? | `line.totalVnd()` | `OrderLine.gift("GIFT")` |
-| Có `this` không? | Có | Không |
-| Có thể đọc component của instance hiện tại trực tiếp không? | Có | Không, trừ khi nhận instance làm tham số |
-| Dùng cho việc gì? | Tính toán, kiểm tra, biến đổi dựa trên trạng thái của đối tượng | Factory, tiện ích độc lập, logic áp dụng chung cho kiểu |
-| Có tự trở thành record component không? | Không | Không |
+| How is it called? | `line.totalVnd()` | `OrderLine.gift("GIFT")` |
+| Does it have `this`? | Yes | No |
+| Can it read the current instance's components directly? | Yes | No, unless it receives an instance as a parameter |
+| What is it used for? | Calculations, checks, transformations based on an object's state | Factories, standalone utilities, type-wide logic |
+| Does it become a record component? | No | No |
 
-Ví dụ về helper tĩnh hoạt động với dữ liệu được truyền vào:
+Example of a static helper vs. instance operation working with provided data:
 
 ```java
 record Pair(int left, int right) {
@@ -383,13 +383,13 @@ record Pair(int left, int right) {
 }
 ```
 
-`new Pair(1, 2).sum()` trả `3`; `Pair.zeros().sum()` trả `0`. Không thể viết `static int sum() { return left + right; }` mà không có đối tượng cụ thể, vì `left` và `right` là trạng thái instance.
+`new Pair(1, 2).sum()` returns `3`; `Pair.zeros().sum()` returns `0`. You cannot write `static int sum() { return left + right; }` without a concrete object, because `left` and `right` are instance state.
 
-**Chọn phương thức đối tượng** khi logic có ý nghĩa trực tiếp trên trạng thái record và việc gọi `object.method()` truyền đạt rõ ý định. Chọn static khi tạo instance hoặc tính toán không gắn với một đối tượng hiện có.
+**Choose an instance method** when the logic makes direct sense on the record's state and calling `object.method()` communicates intent clearly. Choose `static` when constructing instances or performing computations not tied to an existing object.
 
-## 9. Áp dụng interface và kiểm soát mức truy cập
+## 9. Implementing Interfaces and Controlling Visibility
 
-Record có thể implement interface, bao gồm interface khai báo phương thức hành vi:
+A record can implement interfaces, including interfaces declaring behavioral methods:
 
 ```java
 interface HasArea {
@@ -410,11 +410,11 @@ record Box(int width, int height) implements HasArea {
 }
 ```
 
-Đây là hai khai báo kiểu; để chạy cần đặt ở nơi hợp lệ trong tệp Java hoặc trong lớp chứa.
+These are two type declarations; to run them, place them in a valid location inside a Java file or enclosing class.
 
-`@Override` giúp trình biên dịch kiểm tra đúng chữ ký; phương thức thực hiện phương thức interface phải là `public`. Record có thể triển khai **nhiều interface**, nhưng vẫn không thể `extends` một class tự chọn hoặc tạo subclass của chính record (vì record `final`).
+`@Override` lets the compiler verify the exact signature; the method implementing an interface method must be `public`. A record can implement **multiple interfaces**, though it still cannot `extends` a chosen class or be subclassed itself (since records are `final`).
 
-Các phương thức bổ trợ không nằm trong API công khai có thể khai báo `private`:
+Helper methods that do not belong in the public API can be declared `private`:
 
 ```java
 record EmailLabel(String value) {
@@ -428,23 +428,23 @@ record EmailLabel(String value) {
 }
 ```
 
-`masked()` là phương thức instance dùng helper `private firstThree()`. Đây là ví dụ minh họa về cách tổ chức, chưa có validation cho `value` và không nên dùng quy tắc che dữ liệu ví dụ làm biện pháp bảo mật thật. Nếu ứng dụng cần ẩn dữ liệu nhạy cảm, hãy áp dụng chính sách bảo mật và kiểm tra riêng.
+`masked()` is an instance method using the `private` helper `firstThree()`. This is an illustrative example of code organization; it lacks validation for `value`, and the example's masking rule should not be used as a real security measure. If an application needs to hide sensitive data, apply proper security policies and validation.
 
-## 10. Tình huống cần đặc biệt chú ý
+## 10. Situations Requiring Special Attention
 
-### 10.1 Không cố viết setter như lớp dữ liệu mutable
+### 10.1 Do Not Try to Write Setters Like a Mutable Data Class
 
-Mã sau **cố ý sai**:
+The following code is **intentionally invalid**:
 
 ```java
 record Counter(int value) {
     void setValue(int value) {
-        this.value = value; // Lỗi: trường component là final.
+        this.value = value; // Error: component field is final.
     }
 }
 ```
 
-Muốn cập nhật kiểu giá trị, trả về record mới:
+To update a value type, return a new record:
 
 ```java
 record Counter(int value) {
@@ -454,15 +454,15 @@ record Counter(int value) {
 }
 ```
 
-`increment()` tạo giá trị mới; instance cũ vẫn giữ `value` ban đầu.
+`increment()` produces a new value; the old instance keeps its original `value`.
 
-### 10.2 Không thêm trường cache cấp instance
+### 10.2 Do Not Add Instance-Level Cache Fields
 
-`record Item(int price) { private int cachedTax; }` **không hợp lệ** vì record không cho khai báo trường instance bổ sung. Nếu bài toán thực sự yêu cầu trạng thái cache, xem xét mô hình khác hoặc cache ngoài với quy tắc rõ ràng. Không thêm một thành phần vào header chỉ để lách vấn đề mà không muốn nó trở thành phần dữ liệu công khai và equality.
+`record Item(int price) { private int cachedTax; }` is **invalid** because records forbid declaring extra instance fields. If the problem genuinely requires cached state, consider another model or an external cache with explicit rules. Do not add a component to the header merely as a workaround when you do not want it to become public data and part of equality.
 
-### 10.3 Đừng nhầm accessor với JavaBean getter
+### 10.3 Do Not Confuse Accessors with JavaBean Getters
 
-Record `record User(String name) {}` sinh phương thức `name()`. Nó **không tự sinh** `getName()`. Nếu framework cụ thể dựa vào quy ước JavaBean cũ, cần kiểm tra phiên bản và hỗ trợ record/constructor binding thực tế. Có thể viết phương thức `getName()` bổ sung khi thật sự cần:
+`record User(String name) {}` generates the `name()` method. It **does not generate** `getName()`. If a specific framework relies on legacy JavaBean conventions, check its version and actual record/constructor binding support. You can add an extra `getName()` method when genuinely necessary:
 
 ```java
 record User(String name) {
@@ -472,28 +472,28 @@ record User(String name) {
 }
 ```
 
-Nhưng thêm getter dự phòng cho mọi record không phải quy tắc bắt buộc; với API hiện đại đã hỗ trợ record, accessor `name()` thường là đủ.
+However, adding fallback getters to every record is not a mandatory rule; with modern APIs that already support records, the `name()` accessor is usually sufficient.
 
-### 10.4 Validation và tràn số
+### 10.4 Validation and Overflow
 
-Phương thức có thể ném ngoại lệ trong khi constructor vẫn tạo thành công record. Trong `Main.java`, `totalVnd()` dùng `Math.multiplyExact`; nếu tích của đơn giá và số lượng vượt `Long.MAX_VALUE`, nó ném `ArithmeticException`. Tùy yêu cầu, có thể kiểm tra tích ngay lúc xây dựng record hoặc chấp nhận phát hiện tại thời điểm tính, nhưng phải mô tả rõ hợp đồng và có test.
+A method can throw an exception even when the constructor succeeded in creating the record. In `Main.java`, `totalVnd()` uses `Math.multiplyExact`; if the product of unit price and quantity exceeds `Long.MAX_VALUE`, it throws `ArithmeticException`. Depending on requirements, you can validate the product at record construction time or detect it at calculation time, provided the contract is documented clearly and tested.
 
-### 10.5 Không coi "record có phương thức" là entity mutable
+### 10.5 Do Not Treat a "Record with Methods" as a Mutable Entity
 
-Record phù hợp với **giá trị** và ảnh chụp dữ liệu, dù có nhiều phương thức. Nếu đối tượng cần danh tính ổn định, vòng đời dài, thay đổi trạng thái liên tục, framework yêu cầu constructor không tham số hoặc có các thuộc tính mutable, lớp thường có thể hợp lý hơn. Việc thêm một phương thức `rename()` vào record không làm nó trở thành một thực thể mutable: cách rõ ràng cho thiết kế dạng giá trị là trả một record mới.
+Records fit **values** and data snapshots, even when they have many methods. If an object requires stable identity, a long lifecycle, continuous state mutation, a framework-mandated no-arg constructor, or mutable properties, a regular class may be more suitable. Adding a `rename()` method to a record does not make it a mutable entity: the clean approach for a value-oriented design is to return a new record.
 
-## 11. Kiểm thử phương thức của record
+## 11. Testing Record Methods
 
-Khi kiểm tra các phương thức bổ sung, cần bao phủ cả kết quả và hợp đồng bảo toàn giá trị:
+When testing additional methods, cover both calculation results and value-preservation contracts:
 
-1. **Tính toán đúng:** `new OrderLine("A", 2, 50_000).totalVnd()` phải là `100000`.
-2. **Biên điều kiện:** `isBulk()` phải `false` ở `9` và `true` ở `10`.
-3. **Không sửa instance cũ:** sau `withQuantity(10)`, `original.quantity()` vẫn giữ giá trị ban đầu.
-4. **Bảo toàn invariant:** `withQuantity(0)` phải bị từ chối bởi constructor như `new OrderLine(..., 0, ...)`.
-5. **Equality vẫn theo component:** hai record có cùng component bằng nhau, bất kể chúng có bao nhiêu phương thức tính toán.
-6. **Số học không tràn âm thầm:** nếu tổng tiền vượt phạm vi `long`, kỳ vọng `ArithmeticException` từ `Math.multiplyExact`.
+1. **Correct calculation:** `new OrderLine("A", 2, 50_000).totalVnd()` must equal `100000`.
+2. **Boundary conditions:** `isBulk()` must be `false` at `9` and `true` at `10`.
+3. **Original instance unchanged:** after `withQuantity(10)`, `original.quantity()` retains its initial value.
+4. **Invariant preservation:** `withQuantity(0)` must be rejected by the constructor just like `new OrderLine(..., 0, ...)`.
+5. **Equality remains component-based:** two records with identical components are equal, regardless of how many computed methods they have.
+6. **No silent arithmetic overflow:** if the total exceeds `long` range, expect `ArithmeticException` from `Math.multiplyExact`.
 
-Ví dụ kiểm tra ngay trong một phương thức `main` hoặc test Java có thể truy cập `OrderLine`:
+Example check right inside a `main` method or Java test that can access `OrderLine`:
 
 ```java
 OrderLine one = new OrderLine("A", 9, 100);
@@ -505,35 +505,35 @@ System.out.println(one.quantity());      // 9
 System.out.println(two.totalVnd());      // 1000
 ```
 
-Trong ví dụ test riêng này, `OrderLine` phải nằm trong phạm vi truy cập; nếu giữ kiểu lồng trong `Main`, có thể dùng `Main.OrderLine` từ lớp khác cùng package khi mức truy cập cho phép.
+In this standalone test snippet, `OrderLine` must be accessible; if kept nested inside `Main`, you can reference `Main.OrderLine` from another class in the same package when visibility permits.
 
-Để kiểm thử lỗi số học, có thể dùng JUnit Jupiter nếu dự án đã có dependency, ví dụ:
+To test arithmetic errors, you can use JUnit Jupiter if the project already has that dependency, for example:
 
 ```java
-// Đoạn bên trong phương thức @Test, với JUnit Jupiter:
+// Snippet inside a @Test method, with JUnit Jupiter:
 org.junit.jupiter.api.Assertions.assertThrows(
         ArithmeticException.class,
         () -> new OrderLine("A", 2, Long.MAX_VALUE).totalVnd()
 );
 ```
 
-`new OrderLine("A", 2, Long.MAX_VALUE)` được phép bởi validation hiện tại; `totalVnd()` mới ném lỗi khi nhân. Đây là **đoạn test cần có JUnit Jupiter**, không chạy độc lập bằng `javac` nếu chưa thêm thư viện.
+`new OrderLine("A", 2, Long.MAX_VALUE)` is permitted by the current validation; `totalVnd()` throws when multiplying. This is a **test snippet requiring JUnit Jupiter** and will not compile standalone with `javac` unless the library is on the classpath.
 
-## 12. Khi nào nên đưa hành vi vào record?
+## 12. When Should Behavior Live Inside a Record?
 
-Nên đưa phương thức instance vào record nếu:
+Put an instance method inside a record when:
 
-- Phương thức tính một kết quả **suy ra trực tiếp và ổn định** từ các component, ví dụ `area()`, `totalVnd()`, `isBulk()`.
-- Phương thức diễn đạt một quy tắc nhỏ của giá trị, giúp code gọi ngắn và tránh lặp điều kiện.
-- Phương thức tạo **một giá trị mới** từ giá trị cũ, chẳng hạn `withQuantity(...)`, đồng thời tái sử dụng validation.
-- Phương thức là nghĩa vụ của một interface có ý nghĩa với giá trị record.
+- The method computes a result **directly and stably derived** from its components, such as `area()`, `totalVnd()`, or `isBulk()`.
+- The method expresses a small rule on the value, making call sites shorter and avoiding duplicated conditions.
+- The method produces **a new value** from the old one, such as `withQuantity(...)`, while reusing validation.
+- The method fulfills an interface that makes sense for the record's value.
 
-Nên cân nhắc đặt logic ở nơi khác nếu thao tác cần kết nối mạng/cơ sở dữ liệu, phụ thuộc nhiều dịch vụ bên ngoài, giữ trạng thái mutable qua thời gian, hoặc là quy trình nghiệp vụ lớn không còn thuộc riêng dữ liệu của record. Việc đặt phương thức gần dữ liệu cần đem lại **tính rõ ràng về trách nhiệm**, không chỉ giảm số lớp.
+Consider placing logic elsewhere if the operation requires network/database connections, depends on multiple external services, maintains mutable state over time, or represents a large business workflow that no longer belongs specifically to the record's data. Placing methods near data should bring **clarity of responsibility**, not merely reduce the number of classes.
 
-**Ghi nhớ:** `record` cho phép định nghĩa các **instance method** thông thường để tính toán, kiểm tra, diễn giải và tạo giá trị mới dựa trên component. Các phương thức này **không tạo thêm trường instance**, không thay đổi mặc định equality theo component và không biến record thành đối tượng mutable. Kết hợp compact constructor để bảo vệ invariant, phương thức đối tượng cho hành vi gắn với dữ liệu và static factory/interface khi thực sự cần.
+**Key takeaway:** A `record` lets you define regular **instance methods** to compute, validate, interpret, and derive new values from components. These methods **do not add extra instance fields**, do not alter default component-based equality, and do not make records mutable objects. Combine compact constructors to guard invariants, instance methods for data-coupled behavior, and static factories/interfaces when genuinely needed.
 
-### Tham khảo chính thức
+### Official References
 
-- [JEP 395 — Records (chuẩn từ Java 16)](https://openjdk.org/jeps/395)
+- [JEP 395 — Records (standard since Java 16)](https://openjdk.org/jeps/395)
 - [Java Language Specification — `8.10 Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10)
 - [Java SE API — Math.multiplyExact](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html#multiplyExact(long,long))

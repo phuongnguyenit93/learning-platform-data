@@ -1,14 +1,14 @@
-# MethodTransform, CodeTransform và phạm vi biến đổi
+# MethodTransform, CodeTransform, and Transformation Scope
 
-> Cập nhật ngày 29-11-2026. Class-File API đã ổn định từ JDK 24 theo JEP 484. `MethodTransform` và `CodeTransform` trong JDK 27 là API Java SE chính thức, không cần `--enable-preview` và không cần thêm module riêng vì chúng thuộc `java.base`.
+> Updated 29-11-2026. The Class-File API has been stable since JDK 24 under JEP 484. `MethodTransform` and `CodeTransform` in JDK 27 are official Java SE APIs, requiring neither `--enable-preview` nor a separate module because they belong to `java.base`.
 
-Khi biến đổi bytecode, cần chọn đúng cấp độ của cấu trúc đang sửa. Một method gồm các thành phần như access flags, annotation, thông tin tham số, exception declaration và phần thân `Code`. Phần thân lại gồm instruction, label, exception handler, thông tin debug và một số attribute khác.
+When transforming bytecode, you need to choose the right level of the structure being modified. A method consists of components such as access flags, annotations, parameter metadata, exception declarations, and the `Code` body. The body itself contains instructions, labels, exception handlers, debug information, and several other attributes.
 
-`MethodTransform` làm việc trên các thành phần của một method. `CodeTransform` làm việc sâu hơn, chỉ trên các thành phần bên trong `Code` attribute. Chọn đúng phạm vi giúp giữ lại metadata không liên quan và tránh vô tình làm thay đổi hợp đồng của method.
+`MethodTransform` operates on the components of a method. `CodeTransform` operates deeper, only on the elements inside the `Code` attribute. Choosing the right scope helps preserve unrelated metadata and avoids accidentally altering the method's contract.
 
-## 1. Cấu trúc và phạm vi của transform
+## 1. Structure and Scope of Transforms
 
-Class-File API biểu diễn class file thành các model lồng nhau. Có thể hình dung phạm vi biến đổi như sau:
+The Class-File API represents a class file as nested models. Transformation scope can be visualized as follows:
 
 ```text
 ClassModel
@@ -30,54 +30,54 @@ ClassModel
                            └─ StackMapTableAttribute
 ```
 
-| API | Đầu vào | Phạm vi xử lý | Builder nhận kết quả |
+| API | Input | Processing Scope | Target Builder |
 | --- | --- | --- | --- |
-| `ClassTransform` | `ClassElement` | Thành phần cấp class, gồm method, field và class attributes | `ClassBuilder` |
-| `MethodTransform` | `MethodElement` | Thành phần của một method, gồm flags, metadata và `CodeModel` nếu có | `MethodBuilder` |
-| `CodeTransform` | `CodeElement` | Instruction, pseudo-instruction và attribute trong thân method | `CodeBuilder` |
+| `ClassTransform` | `ClassElement` | Class-level elements, including methods, fields, and class attributes | `ClassBuilder` |
+| `MethodTransform` | `MethodElement` | Elements of a method, including flags, metadata, and `CodeModel` if present | `MethodBuilder` |
+| `CodeTransform` | `CodeElement` | Instructions, pseudo-instructions, and attributes inside a method body | `CodeBuilder` |
 
-`MethodTransform` và `CodeTransform` đều là functional interface. Mỗi transform nhận một builder cùng một element; transform quyết định giữ element, thay thế nó bằng element khác, phát ra nhiều element hoặc loại bỏ element đó.
+Both `MethodTransform` and `CodeTransform` are functional interfaces. Each transform receives a builder and an element; the transform decides whether to keep the element, replace it with another element, emit multiple elements, or drop it.
 
-## 2. MethodModel và MethodElement
+## 2. MethodModel and MethodElement
 
-`MethodModel` mô tả một method trong class file. Có thể lấy các method từ `ClassModel.methods()` hoặc nhận `MethodModel` khi duyệt các phần tử của class.
+`MethodModel` describes a method in a class file. You can retrieve methods from `ClassModel.methods()` or receive `MethodModel` while traversing class elements.
 
-Một `MethodModel` có thể được đọc qua accessor hoặc duyệt như một `CompoundElement<MethodElement>`. Những thông tin thường dùng gồm:
+A `MethodModel` can be read through accessors or traversed as a `CompoundElement<MethodElement>`. Commonly used members include:
 
-- `methodName()`: tên method.
-- `methodType()`: descriptor của method.
-- `methodTypeSymbol()`: descriptor ở dạng `MethodTypeDesc`.
+- `methodName()`: method name.
+- `methodType()`: method descriptor.
+- `methodTypeSymbol()`: descriptor in `MethodTypeDesc` form.
 - `flags()`: access flags.
-- `code()`: `Optional<CodeModel>`, rỗng đối với method không có thân mã như abstract hoặc native method.
-- `attributes()`: các attribute gắn với method.
+- `code()`: `Optional<CodeModel>`, empty for methods without a code body such as `abstract` or `native` methods.
+- `attributes()`: attributes attached to the method.
 
-`MethodElement` là marker interface cho các phần tử bên trong method. Các loại thường gặp gồm `AccessFlags`, `CodeModel`, `ExceptionsAttribute`, `MethodParametersAttribute`, `RuntimeVisibleAnnotationsAttribute`, `RuntimeInvisibleAnnotationsAttribute`, `SignatureAttribute`, `DeprecatedAttribute`, `SyntheticAttribute` và `UnknownAttribute`.
+`MethodElement` is the marker interface for elements inside a method. Common types include `AccessFlags`, `CodeModel`, `ExceptionsAttribute`, `MethodParametersAttribute`, `RuntimeVisibleAnnotationsAttribute`, `RuntimeInvisibleAnnotationsAttribute`, `SignatureAttribute`, `DeprecatedAttribute`, `SyntheticAttribute`, and `UnknownAttribute`.
 
-`AccessFlags` xuất hiện đúng một lần khi duyệt một method. `CodeModel` chỉ xuất hiện nếu method có `Code` attribute. Vì vậy, một `MethodTransform` phải chấp nhận rằng không phải method nào cũng có phần thân để xử lý.
+`AccessFlags` appears exactly once when traversing a method. `CodeModel` appears only if the method has a `Code` attribute. Therefore, a `MethodTransform` must handle the fact that not every method has a body to process.
 
-## 3. MethodTransform xử lý toàn bộ thành phần của method
+## 3. MethodTransform Processes All Components of a Method
 
-`MethodTransform` là transform trên luồng `MethodElement`. Dùng nó khi cần thao tác ở cấp method, ví dụ:
+`MethodTransform` is a transform over a stream of `MethodElement` items. Use it when you need to operate at the method level, for example:
 
-- Giữ, thay thế hoặc loại bỏ một attribute của method.
-- Điều chỉnh access flags trong giới hạn builder cho phép.
-- Xử lý `CodeModel` thông qua một `CodeTransform`.
-- Thực hiện thao tác cuối sau khi đã duyệt hết các phần tử method.
+- Keeping, replacing, or removing a method attribute.
+- Adjusting access flags within the limits allowed by the builder.
+- Processing `CodeModel` through a `CodeTransform`.
+- Performing a final action after all method elements have been traversed.
 
-Các factory method hữu ích:
+Useful factory methods:
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `MethodTransform.ACCEPT_ALL` | Chuyển tiếp tất cả phần tử của method sang builder |
-| `MethodTransform.dropping(predicate)` | Chuyển tiếp các phần tử không khớp predicate; loại bỏ phần tử khớp |
-| `MethodTransform.transformingCode(codeTransform)` | Biến đổi `CodeModel` bằng `CodeTransform`, chuyển tiếp các phần tử method khác |
-| `MethodTransform.endHandler(consumer)` | Chuyển tiếp phần tử và gọi consumer khi hoàn tất transform method |
-| `MethodTransform.ofStateful(supplier)` | Tạo transform có trạng thái riêng cho mỗi lần duyệt |
-| `andThen(next)` | Nối transform hiện tại với transform tiếp theo |
+| `MethodTransform.ACCEPT_ALL` | Forwards all method elements to the builder |
+| `MethodTransform.dropping(predicate)` | Forwards elements not matching the predicate; drops matching elements |
+| `MethodTransform.transformingCode(codeTransform)` | Transforms `CodeModel` using `CodeTransform`, forwarding other method elements |
+| `MethodTransform.endHandler(consumer)` | Forwards elements and invokes the consumer when method transformation finishes |
+| `MethodTransform.ofStateful(supplier)` | Creates a transform with isolated state for each traversal |
+| `andThen(next)` | Chains the current transform with the next transform |
 
-### Ví dụ: bỏ metadata tên tham số của một method
+### Example: Dropping Parameter Name Metadata of a Method
 
-`MethodParametersAttribute` lưu thông tin tên và cờ của tham số. Nếu công cụ chỉ muốn loại metadata này khỏi một method, có thể dùng `MethodTransform.dropping(...)`:
+`MethodParametersAttribute` stores parameter names and flags. If a tool only wants to strip this metadata from a method, it can use `MethodTransform.dropping(...)`:
 
 ```java
 import java.lang.classfile.ClassTransform;
@@ -92,61 +92,61 @@ ClassTransform transformCreateMethod = ClassTransform.transformingMethods(
         removeParameterNames);
 ```
 
-`ClassTransform.transformingMethods(predicate, methodTransform)` áp dụng `MethodTransform` chỉ cho method có tên `create`. Các method khác và các phần tử cấp class khác được chuyển tiếp nguyên trạng.
+`ClassTransform.transformingMethods(predicate, methodTransform)` applies `MethodTransform` only to the method named `create`. Other methods and other class-level elements are forwarded intact.
 
-Việc loại `MethodParametersAttribute` không đổi descriptor của method và không thay đổi cách JVM gọi method. Tuy nhiên, reflection có thể không còn cung cấp tên tham số đã biên dịch cùng class file; `Parameter.isNamePresent()` có thể trả về `false`. Framework phụ thuộc vào tên tham số để binding dữ liệu có thể bị ảnh hưởng. Chỉ loại metadata khi đã hiểu bên tiêu thụ nó.
+Dropping `MethodParametersAttribute` does not change the method descriptor and does not alter how the JVM invokes the method. However, reflection may no longer provide parameter names compiled into the class file; `Parameter.isNamePresent()` may return `false`. Frameworks that rely on parameter names for data binding can be affected. Only strip metadata when you understand its consumers.
 
-### Giới hạn của MethodBuilder
+### Limits of MethodBuilder
 
-`MethodBuilder` hỗ trợ xây dựng thân mã bằng `withCode(...)`, biến đổi thân mã bằng `transformCode(...)` và đặt access flags bằng `withFlags(...)`. Cờ `ACC_STATIC` không thể bị thay đổi sau khi builder đã được tạo vì điều đó có thể làm mất tính nhất quán với dữ liệu đã cung cấp cho builder.
+`MethodBuilder` supports building a code body with `withCode(...)`, transforming a code body with `transformCode(...)`, and setting access flags with `withFlags(...)`. The `ACC_STATIC` flag cannot be changed after the builder has been created because doing so could break consistency with data already supplied to the builder.
 
-`MethodTransform` xử lý các phần tử của một method hiện hữu; nó không phải công cụ tổng quát để đổi tên method hoặc đổi descriptor của method đó. Những thay đổi như vậy cần tạo lại method ở cấp `ClassBuilder` và đồng bộ các lời gọi, method handle, reflection metadata, generic signature và thành phần liên quan khác.
+`MethodTransform` processes the elements of an existing method; it is not a general tool for renaming a method or changing its descriptor. Such changes require recreating the method at the `ClassBuilder` level and updating call sites, method handles, reflection metadata, generic signatures, and other related components.
 
-## 4. CodeModel và CodeElement
+## 4. CodeModel and CodeElement
 
-`CodeModel` mô tả phần thân của method, tức `Code` attribute. `CodeModel` là một `CompoundElement<CodeElement>` và có thể được truy cập qua `MethodModel.code()`.
+`CodeModel` describes a method's body—that is, its `Code` attribute. `CodeModel` is a `CompoundElement<CodeElement>` and can be accessed via `MethodModel.code()`.
 
-`CodeElement` gồm ba nhóm chính:
+`CodeElement` falls into three main groups:
 
-1. **Instruction:** lệnh bytecode thực thi như load/store, arithmetic, invoke, branch, return, throw và type check.
-2. **Pseudo-instruction:** phần tử biểu diễn cấu trúc hoặc vị trí trong code, ví dụ label target, line number, local variable scope và exception handler.
-3. **Attribute:** metadata gắn với code như stack map table, type annotation hoặc unknown attribute.
+1. **Instructions:** executable bytecode instructions such as load/store, arithmetic, invoke, branch, return, throw, and type checks.
+2. **Pseudo-instructions:** elements representing structure or positions in code, such as label targets, line numbers, local variable scopes, and exception handlers.
+3. **Attributes:** metadata attached to code such as the stack map table, type annotations, or unknown attributes.
 
-Thứ tự của instruction và một số pseudo-instruction có ý nghĩa. Nếu di chuyển hoặc loại bỏ một phần tử, phải bảo đảm branch target, exception range, local variable scope và stack map vẫn phù hợp với bytecode mới.
+The ordering of instructions and certain pseudo-instructions is significant. If you move or remove an element, you must ensure branch targets, exception ranges, local variable scopes, and stack maps still match the new bytecode.
 
-## 5. CodeTransform chỉ xử lý thân method
+## 5. CodeTransform Processes Only the Method Body
 
-`CodeTransform` là transform trên luồng `CodeElement`. Dùng nó khi muốn sửa instruction hoặc metadata nằm trong `CodeModel`, chẳng hạn:
+`CodeTransform` is a transform over a stream of `CodeElement` items. Use it when you want to modify instructions or metadata inside `CodeModel`, such as:
 
-- Thay một lời gọi method bằng lời gọi khác có cùng hợp đồng tương thích.
-- Chèn hoặc loại bỏ một instruction.
-- Thay đổi cách xử lý một hằng số hoặc phép toán.
-- Điều chỉnh label, branch hoặc một phần metadata code khi cần thiết.
+- Replacing one method call with another call that shares a compatible contract.
+- Inserting or removing an instruction.
+- Changing how a constant or operation is handled.
+- Adjusting labels, branches, or parts of code metadata when needed.
 
-`CodeTransform` không xử lý tên method, descriptor, access flags, annotation cấp method hoặc `ExceptionsAttribute`. Các phần tử đó thuộc phạm vi `MethodTransform`.
+`CodeTransform` does not handle the method name, descriptor, access flags, method-level annotations, or `ExceptionsAttribute`. Those elements fall under the scope of `MethodTransform`.
 
-Các factory method thường dùng:
+Commonly used factory methods:
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `CodeTransform.ACCEPT_ALL` | Chuyển tiếp tất cả code elements |
-| `CodeTransform.endHandler(consumer)` | Gọi consumer khi hoàn tất biến đổi code |
-| `CodeTransform.ofStateful(supplier)` | Tạo transform có state riêng cho mỗi lần duyệt |
-| `andThen(next)` | Nối nhiều code transform |
+| `CodeTransform.ACCEPT_ALL` | Forwards all code elements |
+| `CodeTransform.endHandler(consumer)` | Calls the consumer when code transformation finishes |
+| `CodeTransform.ofStateful(supplier)` | Creates a transform with separate state for each traversal |
+| `andThen(next)` | Chains multiple code transforms |
 
-`CodeBuilder` cung cấp các factory method theo mnemonic bytecode, ví dụ `aload`, `invokevirtual`, `invokestatic`, `branch`, `return_` và `athrow`. Khi phát instruction mới, cần bảo đảm thứ tự stack operand và kiểu dữ liệu phù hợp với chữ ký lệnh.
+`CodeBuilder` provides factory methods named after bytecode mnemonics, such as `aload`, `invokevirtual`, `invokestatic`, `branch`, `return_`, and `athrow`. When emitting new instructions, ensure operand stack order and data types match the instruction signature.
 
-## 6. Quy tắc quan trọng: chuyển tiếp element không thay đổi
+## 6. Key Rule: Forward Unmodified Elements
 
-Khi viết transform tùy chỉnh, nếu không muốn sửa một element thì phải chuyển tiếp element đó sang builder bằng `builder.with(element)`.
+When writing a custom transform, if you do not want to modify an element, you must forward it to the builder using `builder.with(element)`.
 
 ```java
 CodeTransform keepAll = (builder, element) -> builder.with(element);
 ```
 
-Nếu transform không thực hiện hành động nào với element, element đó sẽ bị loại khỏi kết quả. Đây là quy tắc quan trọng nhất khi viết transform theo lambda.
+If a transform takes no action on an element, that element is omitted from the output. This is the most important rule when writing transforms as lambdas.
 
-Ví dụ một transform chỉ thay `iconst_0` bằng `iconst_1` nhưng vẫn giữ tất cả element khác:
+Example of a transform that replaces `iconst_0` with `iconst_1` while preserving all other elements:
 
 ```java
 import java.lang.classfile.CodeTransform;
@@ -165,17 +165,17 @@ CodeTransform replaceZeroWithOne = (builder, element) -> {
 };
 ```
 
-Transform trên chỉ minh họa quy tắc thay thế một instruction. Trong class file thực tế, chỉ dùng nó nếu việc thay đổi hằng số không làm sai kết quả nghiệp vụ hoặc logic điều khiển. Những element khác như label, exception handler, line number và stack map được chuyển tiếp.
+The transform above merely illustrates the rule for replacing a single instruction. In a real class file, only apply such a change if altering the constant does not break business results or control logic. Other elements such as labels, exception handlers, line numbers, and stack maps are forwarded.
 
-## 7. Kết hợp MethodTransform và CodeTransform
+## 7. Combining MethodTransform and CodeTransform
 
-Một trường hợp phổ biến là chỉ biến đổi lời gọi trong thân của một method cụ thể. Có thể kết hợp hai cấp transform:
+A common case is transforming calls only inside the body of a specific method. You can combine two transform levels:
 
-1. `CodeTransform` nhận diện và thay instruction cần sửa.
-2. `MethodTransform.transformingCode(...)` đặt code transform vào phạm vi một method.
-3. `ClassTransform.transformingMethods(predicate, ...)` chọn method cần xử lý trong class.
+1. `CodeTransform` identifies and replaces the instructions to modify.
+2. `MethodTransform.transformingCode(...)` scopes the code transform to a single method.
+3. `ClassTransform.transformingMethods(predicate, ...)` selects the method to process in the class.
 
-Ví dụ sau chuyển lời gọi static từ `example.Foo` sang `example.Bar`, chỉ trong method `run`:
+The following example redirects static calls from `example.Foo` to `example.Bar`, only inside the method `run`:
 
 ```java
 import java.lang.classfile.ClassTransform;
@@ -215,11 +215,11 @@ class RedirectStaticCalls {
 }
 ```
 
-Ví dụ giữ nguyên tên method được gọi, method descriptor và thông tin interface/class từ instruction gốc. `example.Bar` phải thực sự cung cấp method static có descriptor tương thích. Nếu chữ ký hoặc kiểu trả về không tương thích, bytecode có thể không vượt qua verifier hoặc lỗi khi liên kết/thực thi.
+The example preserves the called method name, method descriptor, and interface/class flag from the original instruction. `example.Bar` must actually provide a static method with a compatible descriptor. If the signature or return type is incompatible, the bytecode may fail the verifier or fail during linking/execution.
 
-### Cách viết ngắn hơn khi chỉ biến đổi thân method
+### Shorter Way When Transforming Only Method Bodies
 
-Nếu không cần xử lý các thành phần khác của method, có thể dùng trực tiếp overload của `ClassTransform.transformingMethodBodies(...)`:
+If you do not need to process other components of the method, you can use the `ClassTransform.transformingMethodBodies(...)` overload directly:
 
 ```java
 ClassTransform transformRunBody = ClassTransform.transformingMethodBodies(
@@ -227,11 +227,11 @@ ClassTransform transformRunBody = ClassTransform.transformingMethodBodies(
         RedirectStaticCalls.redirectFooToBar());
 ```
 
-Hai cách có phạm vi thân mã tương đương. Cách qua `MethodTransform` hữu ích khi cùng một transform còn cần xử lý metadata hoặc những phần tử method khác. Cách `transformingMethodBodies` ngắn gọn hơn khi chỉ cần sửa code.
+Both approaches have the same code-body scope. Going through `MethodTransform` is useful when the same transformation also needs to handle metadata or other method elements. `transformingMethodBodies` is more concise when only the code needs to be changed.
 
-## 8. Biến đổi nhiều method hoặc mọi method
+## 8. Transforming Multiple Methods or All Methods
 
-Có thể bỏ predicate để áp dụng transform cho mọi method có `CodeModel`:
+You can omit the predicate to apply the transform to every method that has a `CodeModel`:
 
 ```java
 ClassTransform transformAllMethodBodies =
@@ -239,30 +239,30 @@ ClassTransform transformAllMethodBodies =
                 RedirectStaticCalls.redirectFooToBar());
 ```
 
-Hoặc dùng `ClassTransform.transformingMethods(methodTransform)` khi cần xử lý toàn bộ element của mọi method.
+Or use `ClassTransform.transformingMethods(methodTransform)` when you need to process all elements of every method.
 
-Nên chọn phạm vi hẹp nhất đáp ứng yêu cầu. Ví dụ, nếu chỉ cần instrument `run`, đừng biến đổi mọi method trong class. Việc giới hạn phạm vi giúp tránh sửa constructor, class initializer, bridge method, synthetic method hoặc method được framework sinh ra ngoài ý muốn.
+Choose the narrowest scope that meets your requirements. For example, if you only need to instrument `run`, do not transform every method in the class. Restricting scope avoids unintentionally modifying constructors, class initializers, bridge methods, synthetic methods, or framework-generated methods.
 
-## 9. Composition bằng andThen
+## 9. Composition with andThen
 
-`andThen(...)` ghép transform hiện tại với transform tiếp theo. Các element được transform thứ nhất gửi tới builder sẽ trở thành đầu vào của transform kế tiếp.
+`andThen(...)` composes the current transform with the next transform. Elements sent to the builder by the first transform become the input of the next transform.
 
-Ví dụ, có thể ghép hai phép sửa code:
+For example, you can compose two code edits:
 
 ```java
-CodeTransform first = ...;   // Một CodeTransform hợp lệ
-CodeTransform second = ...;  // Một CodeTransform hợp lệ
+CodeTransform first = ...;   // A valid CodeTransform
+CodeTransform second = ...;  // A valid CodeTransform
 
 CodeTransform combined = first.andThen(second);
 ```
 
-Composition cho phép nhiều transform xử lý liên tiếp mà không cần tạo một class file trung gian sau mỗi bước. Cần nhớ rằng transform thứ hai nhìn thấy output elements của transform thứ nhất, không nhất thiết là element ban đầu. Vì vậy, nếu transform đầu tiên đã thay hoặc loại một instruction, transform tiếp theo sẽ nhận trạng thái sau thay đổi đó.
+Composition lets multiple transforms run sequentially without materializing an intermediate class file after each step. Keep in mind that the second transform sees the output elements emitted by the first transform, not necessarily the original elements. Therefore, if the first transform replaces or removes an instruction, the subsequent transform receives that post-change state.
 
-API triển khai `andThen(...)` bằng builder kết hợp. Thông thường không nên tự override phương thức này trong transform do ứng dụng định nghĩa.
+The API implements `andThen(...)` via chained builders. Ordinarily, you should not override this method yourself in application-defined transforms.
 
-## 10. Stateful transform và xử lý đầu/cuối
+## 10. Stateful Transforms and Start/End Handling
 
-Một transform có thể cần nhớ thông tin đã gặp trong lúc duyệt, ví dụ đã thấy một annotation hay chưa, hoặc đã xử lý instruction đầu tiên nào. `ofStateful(...)` nhận một `Supplier` tạo transform mới cho mỗi lần duyệt:
+A transform may need to remember information encountered during traversal, such as whether an annotation has been seen or whether the first instruction has already been processed. `ofStateful(...)` takes a `Supplier` that creates a new transform for each traversal:
 
 ```java
 CodeTransform stateful = CodeTransform.ofStateful(() -> {
@@ -281,43 +281,43 @@ CodeTransform stateful = CodeTransform.ofStateful(() -> {
 });
 ```
 
-State được tạo mới cho mỗi traversal, tránh dùng chung trạng thái giữa nhiều method hoặc nhiều lần tái sử dụng transform. Nếu tự giữ mutable state trong một transform singleton rồi dùng lại cho nhiều class, kết quả có thể phụ thuộc thứ tự xử lý trước đó.
+State is freshly allocated for each traversal, avoiding shared mutable state across multiple methods or multiple reuses of the transform. If you hold mutable state inside a singleton transform and reuse it across multiple classes, results can depend on previous processing order.
 
-`atStart(builder)` và `atEnd(builder)` là hook trong vòng đời transform. Chúng chạy trước và sau khi duyệt các member element. Các factory method `endHandler(...)` tạo transform chuyển tiếp các element và thực hiện hành động cuối.
+`atStart(builder)` and `atEnd(builder)` are hooks in the transform lifecycle. They run before and after traversing member elements. The `endHandler(...)` factory methods create a transform that forwards elements and executes a final action.
 
-Lưu ý: `endHandler` là thời điểm kết thúc quá trình biến đổi khi đang xây dựng class file, không có nghĩa là mã được chèn vào đó sẽ tự động chạy tại cuối mỗi lần gọi method. Muốn instrument mọi đường return hoặc mọi đường ném exception trong method, phải phân tích control flow và chèn instruction vào đúng các nhánh tương ứng.
+Note: `endHandler` marks the end of the transformation process while building the class file; it does not mean that code inserted there will automatically execute at the end of every method invocation. To instrument every return path or every exception path in a method, you must analyze control flow and insert instructions on the corresponding branches.
 
-## 11. Những ràng buộc khi sửa CodeElement
+## 11. Constraints When Modifying CodeElement
 
-CodeTransform có quyền thay đổi thứ tự và nội dung code elements, nhưng bytecode phải vẫn tuân thủ cấu trúc JVM:
+CodeTransform can change the order and contents of code elements, but the bytecode must still conform to JVM structure rules:
 
-- **Operand stack:** instruction mới phải nhận đúng số lượng và kiểu operand; các nhánh hợp nhất phải có stack state tương thích.
-- **Return type:** opcode return phải phù hợp với descriptor của method.
-- **Branch và label:** khi xóa hoặc thay instruction có label target, phải bảo đảm mọi branch vẫn trỏ đến vị trí hợp lệ.
-- **Exception handler:** start/end/handler label phải tiếp tục mô tả đúng vùng bảo vệ.
-- **Local variable:** slot và phạm vi label phải phù hợp với biến được dùng sau biến đổi.
-- **Stack map:** thay đổi control flow có thể yêu cầu tính lại stack map; hierarchy resolver phải nhìn thấy các kiểu liên quan.
-- **Debug metadata:** line number và local variable table có thể không còn phản ánh chính xác mã nguồn nếu di chuyển instruction.
-- **Custom/unknown attributes:** attribute có tham chiếu offset hoặc label có thể cần mapper phù hợp hoặc phải loại bỏ theo chính sách rõ ràng.
+- **Operand stack:** new instructions must consume the right number and types of operands; merge points must have compatible stack states.
+- **Return type:** return opcodes must match the method descriptor.
+- **Branches and labels:** when deleting or replacing an instruction with a label target, ensure every branch still points to a valid position.
+- **Exception handlers:** start/end/handler labels must continue to describe the protected region properly.
+- **Local variables:** slots and label scopes must match the variables used after transformation.
+- **Stack maps:** control-flow changes may require recomputing stack maps; the hierarchy resolver must be able to see the relevant types.
+- **Debug metadata:** line numbers and local variable tables may no longer reflect source lines accurately if instructions are moved.
+- **Custom/unknown attributes:** attributes referencing offsets or labels may need an appropriate mapper or must be dropped under an explicit policy.
 
-Không nên thay một instruction chỉ dựa trên tên opcode mà bỏ qua descriptor, kiểu operand, owner, invoke kind hoặc cờ interface. Đặc biệt, thay `invokestatic` bằng `invokevirtual` không phải thay đổi tương đương vì nó thay đổi cách JVM lấy receiver và cách xác định method.
+Do not replace an instruction based solely on opcode name while ignoring its descriptor, operand types, owner, invoke kind, or interface flag. In particular, replacing `invokestatic` with `invokevirtual` is not an equivalent change because it changes how the JVM obtains the receiver and resolves the method.
 
-## 12. Phạm vi biến đổi và những gì không tự động được cập nhật
+## 12. Transformation Scope and What Is Not Updated Automatically
 
-Một `CodeTransform` chỉ sửa một `CodeModel`; nó không tự cập nhật những method khác đang gọi method này. Một `MethodTransform` chỉ xử lý một method model; nó không tự tìm mọi class tham chiếu đến method.
+A `CodeTransform` only modifies a single `CodeModel`; it does not automatically update other methods that call this method. A `MethodTransform` only processes one method model; it does not automatically locate every class referencing the method.
 
-Ví dụ:
+For example:
 
-- Đổi tên method cần cập nhật mọi invocation, method handle, bootstrap argument, reflection string, cấu hình framework và metadata liên quan.
-- Đổi descriptor cần cập nhật caller và kiểm tra lại overload resolution, bridge method và generic signature.
-- Xóa annotation có thể làm thay đổi hành vi dependency injection, ORM, validation, serialization hoặc proxy framework.
-- Sửa code method nhưng bỏ line number hoặc local variable metadata có thể làm debugger và profiler hiển thị thông tin kém chính xác.
+- Renaming a method requires updating all invocations, method handles, bootstrap arguments, reflection strings, framework configurations, and related metadata.
+- Changing a descriptor requires updating callers and rechecking overload resolution, bridge methods, and generic signatures.
+- Removing annotations can alter the behavior of dependency injection, ORM, validation, serialization, or proxy frameworks.
+- Modifying method code while dropping line numbers or local variable metadata can cause debuggers and profilers to display less accurate information.
 
-Vì vậy, trước khi biến đổi, cần xác định liệu yêu cầu chỉ tác động một method body hay thay đổi hợp đồng công khai của method/class. Nếu thay đổi hợp đồng, phải xây dựng quy trình cập nhật toàn bộ dependency graph và kiểm thử tích hợp.
+Therefore, before transforming, determine whether the requirement affects only a single method body or changes the public contract of the method/class. If the contract changes, you must design a pipeline that updates the entire dependency graph and runs integration tests.
 
-## 13. Kiểm tra class file sau transform
+## 13. Verifying the Class File After Transformation
 
-Sau khi tạo byte mới, nên xác minh class file và kiểm thử trong môi trường runtime mục tiêu:
+After generating the new bytes, verify the class file and test it in the target runtime environment:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -337,20 +337,20 @@ static byte[] transformAndVerify(ClassModel model, ClassTransform transform) {
 }
 ```
 
-`ClassFile.verify(...)` giúp phát hiện lỗi verifier trong class file được tạo. Nó không chứng minh class có thể liên kết với mọi dependency hoặc hành vi nghiệp vụ vẫn đúng. Cần tiếp tục load class bằng class loader mục tiêu, chạy test cho các nhánh đã sửa và kiểm tra framework sử dụng metadata của method.
+`ClassFile.verify(...)` helps detect verifier errors in the generated class file. It does not prove that the class can link against every dependency or that business behavior remains correct. You still need to load the class with the target class loader, run tests for modified branches, and verify frameworks that consume method metadata.
 
-## 14. Trạng thái theo phiên bản Java
+## 14. Status Across Java Versions
 
-| JDK | JEP | Trạng thái Class-File API |
+| JDK | JEP | Class-File API Status |
 | --- | --- | --- |
-| 22 | [JEP 457](https://openjdk.org/jeps/457) | Preview lần 1 |
-| 23 | [JEP 466](https://openjdk.org/jeps/466) | Preview lần 2 |
-| 24 | [JEP 484](https://openjdk.org/jeps/484) | Ổn định, đưa vào Java SE |
-| 25–27 | — | API ổn định; dùng trực tiếp không cần bật preview |
+| 22 | [JEP 457](https://openjdk.org/jeps/457) | Preview 1 |
+| 23 | [JEP 466](https://openjdk.org/jeps/466) | Preview 2 |
+| 24 | [JEP 484](https://openjdk.org/jeps/484) | Stable, included in Java SE |
+| 25–27 | — | Stable API; use directly without enabling preview |
 
-Java 23 là vòng preview thứ hai của Class-File API. Với JDK 27, dùng package `java.lang.classfile` ổn định trong `java.base`. Không cần `--enable-preview`, không cần `--add-modules` và không dùng các API preview cũ của JDK 22/23.
+Java 23 was the second preview round of the Class-File API. With JDK 27, use the stable `java.lang.classfile` package in `java.base`. Do not pass `--enable-preview`, do not pass `--add-modules`, and do not use old preview APIs from JDK 22/23.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 466 — Class-File API (Second Preview), JDK 23](https://openjdk.org/jeps/466)
 - [JEP 484 — Class-File API, JDK 24](https://openjdk.org/jeps/484)

@@ -1,42 +1,42 @@
-# Phân biệt cài mới, nâng cấp và gỡ cài đặt trong kế hoạch kiểm thử
+# Distinguishing Fresh Install, Upgrade, and Uninstall in a Test Plan
 
-Một native installer có thể cài ứng dụng Java thành công trên máy sạch nhưng vẫn lỗi khi nâng cấp hoặc gỡ cài đặt. Bản nâng cấp có thể ghi đè cấu hình người dùng, để lại file cũ, chạy migration nhiều lần hoặc không khôi phục được khi quá trình cài bị gián đoạn. Gỡ cài đặt có thể xóa nhầm dữ liệu cần giữ lại hoặc để sót service, shortcut và package metadata.
+A native installer may install a Java application successfully on a clean machine yet fail during upgrade or uninstallation. An upgrade may overwrite user configuration, leave old files behind, run migrations multiple times, or fail to recover when installation is interrupted. Uninstallation may mistakenly delete data that should be preserved or leave behind services, shortcuts, and package metadata.
 
-Vì vậy, kiểm thử installer phải xem **cài mới**, **nâng cấp**, **gỡ cài đặt** và **cài lại** là các luồng riêng. Cần kiểm tra cả trạng thái package manager, file trên đĩa, tiến trình đang chạy, cấu hình, dữ liệu người dùng, quyền truy cập và khả năng phục hồi sau lỗi.
+Therefore, installer testing must treat **fresh install**, **upgrade**, **uninstall**, and **reinstall** as separate flows. You must verify package manager state, files on disk, running processes, configuration, user data, access permissions, and failure recovery.
 
-Trong module Java 16, **jpackage** là công cụ đóng gói ổn định và vẫn hữu ích trong Java hiện đại. Bài này tập trung vào kế hoạch kiểm thử vòng đời cho MSI/EXE trên Windows, PKG/DMG trên macOS, DEB trên Debian/Ubuntu và RPM trên Fedora/RHEL/openSUSE. Các ví dụ dùng công cụ hệ điều hành hiện hành.
+In the Java 16 module, **jpackage** is a finalized packaging tool and remains useful in modern Java. This lesson focuses on lifecycle test planning for MSI/EXE on Windows, PKG/DMG on macOS, DEB on Debian/Ubuntu, and RPM on Fedora/RHEL/openSUSE. Examples use current operating system tools.
 
-## 1. Ba trạng thái vòng đời cần phân biệt
+## 1. Three Lifecycle States to Distinguish
 
-| Luồng | Trạng thái ban đầu | Hành động | Kết quả mong đợi |
+| Flow | Initial State | Action | Expected Outcome |
 |---|---|---|---|
-| Cài mới | Ứng dụng chưa có trên máy | Cài package lần đầu | Có đúng file, launcher, shortcut, association, service và cấu hình mặc định theo thiết kế. |
-| Nâng cấp | Phiên bản cũ đang hoạt động | Cài phiên bản mới cùng package identity | Binary được cập nhật, dữ liệu và cấu hình cần giữ được bảo toàn, migration hoàn tất. |
-| Gỡ cài đặt | Ứng dụng đã cài | Gỡ package hoặc xóa app theo kênh phân phối | Thành phần thuộc ứng dụng được xử lý đúng chính sách; dữ liệu người dùng được giữ hoặc xóa theo lựa chọn đã công bố. |
+| Fresh install | App is not yet on the machine | Install package for the first time | Exact files, launcher, shortcuts, associations, services, and default config exist per design. |
+| Upgrade | Old version is operating | Install new version with the same package identity | Binaries are updated, preserved data and configuration remain intact, and migrations complete. |
+| Uninstall | App is installed | Uninstall package or delete app per distribution channel | App components are handled per policy; user data is preserved or removed per published choice. |
 
-Nên kiểm thử thêm hai luồng liên quan:
+Two related flows should also be tested:
 
-- **Cài lại:** gỡ phiên bản hiện tại rồi cài lại cùng phiên bản hoặc phiên bản mới.
-- **Khôi phục sau lỗi:** cài đặt hoặc nâng cấp thất bại giữa chừng; máy phải ở trạng thái có thể sửa chữa, cài lại hoặc tiếp tục nâng cấp.
+- **Reinstall:** uninstall the current version and reinstall the same version or a new version.
+- **Error recovery:** installation or upgrade fails mid-way; the machine must remain in a state that can be repaired, reinstalled, or upgraded cleanly.
 
-Không gộp tất cả vào một test “installer chạy xong”. Mỗi luồng có tiền điều kiện, thao tác, trạng thái kỳ vọng và cách thu thập bằng chứng riêng.
+Do not lump everything into a single "installer finished" test. Each flow has its own preconditions, actions, expected states, and evidence collection methods.
 
-## 2. Xác định phạm vi và chính sách dữ liệu trước khi viết test
+## 2. Defining Scope and Data Policy Before Writing Tests
 
-Trước khi tạo test case, xác định installer quản lý những gì:
+Before writing test cases, determine what the installer manages:
 
-| Nhóm | Ví dụ | Chính sách cần xác định |
+| Group | Examples | Policy to Define |
 |---|---|---|
-| Binary ứng dụng | Launcher, JAR, runtime image, native library | Phải được cập nhật và gỡ theo package. |
-| File cấu hình hệ thống | File trong thư mục cài đặt hoặc thư mục cấu hình dùng chung | Giữ, hợp nhất hay tạo lại khi nâng cấp; xử lý ra sao khi gỡ. |
-| Cấu hình người dùng | Preferences, file cấu hình trong home/profile | Có được giữ khi gỡ không; người dùng có thể xuất hoặc xóa bằng lựa chọn riêng không. |
-| Dữ liệu nghiệp vụ | Database, project, tài liệu, cache có giá trị | Thông thường cần bảo toàn qua nâng cấp và gỡ ứng dụng trừ khi người dùng yêu cầu xóa. |
-| Thành phần tích hợp hệ điều hành | Shortcut, file association, service, scheduled task, registry, desktop entry | Phải được tạo đúng, cập nhật và dọn đúng khi gỡ. |
-| Log và file tạm | Log chẩn đoán, lock file, cache | Có thể giữ log cần thiết để hỗ trợ; xóa file tạm và file không còn dùng. |
+| Application binaries | Launcher, JARs, runtime image, native libraries | Must be updated and removed with the package. |
+| System configuration files | Files in install directory or shared config directory | Keep, merge, or regenerate on upgrade; how to handle on uninstall. |
+| User configuration | Preferences, config files in home/profile | Preserved on uninstall or not; whether users can export or delete via a separate option. |
+| Business data | Databases, projects, documents, valuable caches | Typically preserved across upgrades and uninstallation unless user requests deletion. |
+| OS integration components | Shortcuts, file associations, services, scheduled tasks, registry, desktop entries | Must be created accurately, updated, and cleaned up properly on uninstall. |
+| Logs and temporary files | Diagnostic logs, lock files, caches | May retain necessary logs for support; remove temporary and obsolete files. |
 
-Phân loại rõ file do package sở hữu và file do ứng dụng tạo trong lúc chạy. Không để uninstall xóa toàn bộ thư mục dữ liệu chỉ vì thư mục đó nằm gần thư mục cài đặt.
+Clearly classify files owned by the package versus files created by the application at runtime. Do not let uninstall delete an entire data folder simply because it sits near the installation directory.
 
-Ví dụ phân vùng:
+Example partitioning:
 
 ~~~text
 Application binaries:
@@ -51,47 +51,47 @@ Per-user data:
 
 Per-user configuration:
   Windows: %APPDATA%\Example\InventoryDesk\
-  macOS:   ~/Library/Preferences/ hoặc ~/Library/Application Support/
+  macOS:   ~/Library/Preferences/ or ~/Library/Application Support/
   Linux:   ~/.config/inventory-desk/
 ~~~
 
-Đây là ví dụ về cách phân vùng dữ liệu, không phải đường dẫn bắt buộc của jpackage. Chọn vị trí theo quy ước của từng nền tảng và ghi rõ chính sách giữ/xóa.
+This is an example of data partitioning, not mandatory jpackage paths. Choose locations per each platform's conventions and document retention/deletion policies clearly.
 
-## 3. Lập ma trận kiểm thử dùng chung
+## 3. Creating a Shared Test Matrix
 
-Ma trận tối thiểu nên có các tình huống sau:
+A minimal matrix should include the following cases:
 
-| ID | Tiền điều kiện | Thao tác | Kết quả cần xác nhận |
+| ID | Precondition | Action | Result to Verify |
 |---|---|---|---|
-| L01 | Máy sạch | Cài mới | Cài thành công, launcher chạy được, metadata đúng. |
-| L02 | Ứng dụng đã cài cùng version | Chạy installer lại | Kết quả đúng chính sách: repair, reinstall hoặc báo đã cài; không tạo bản cài trùng ngoài ý muốn. |
-| L03 | Phiên bản N-1 đã cài | Cài phiên bản N | Nâng cấp thành công, package identity đúng, dữ liệu được giữ. |
-| L04 | Phiên bản cũ nhất còn hỗ trợ | Nâng thẳng lên N | Migration từ trạng thái cũ nhất vẫn hoạt động. |
-| L05 | Phiên bản N đã cài | Thử cài phiên bản cũ hơn | Downgrade bị từ chối hoặc thực hiện theo quy trình rollback có kiểm soát. |
-| L06 | Đang nâng cấp | Gây lỗi trong môi trường thử nghiệm | Package manager báo lỗi; ứng dụng và dữ liệu ở trạng thái phục hồi được. |
-| L07 | Phiên bản N mới cài | Gỡ ứng dụng | Binary và tích hợp được dọn đúng; dữ liệu theo chính sách. |
-| L08 | Đã nâng từ N-1 lên N | Gỡ ứng dụng | Không để lại binary cũ, service hoặc registration lỗi thời. |
-| L09 | Đã gỡ ứng dụng | Cài lại | Ứng dụng hoạt động; dữ liệu được khôi phục hoặc khởi tạo theo chính sách. |
-| L10 | Có cấu hình người dùng đã chỉnh | Nâng cấp rồi gỡ | Cấu hình quan trọng không bị ghi đè hoặc xóa ngoài ý muốn. |
-| L11 | Ứng dụng đang chạy | Nâng cấp hoặc gỡ | Installer xử lý tiến trình và file đang khóa theo thiết kế. |
-| L12 | Có nhiều user hoặc nhiều phiên bản | Cài/gỡ trong từng context | Không xóa nhầm dữ liệu hoặc registration của user/phiên bản khác. |
+| L01 | Clean machine | Fresh install | Installs cleanly, launcher runs, metadata accurate. |
+| L02 | App already installed at same version | Re-run installer | Result matches policy: repair, reinstall, or already-installed notice; no unintended duplicate install. |
+| L03 | Version N-1 installed | Install version N | Upgrade succeeds, package identity matches, data preserved. |
+| L04 | Oldest supported version installed | Upgrade directly to N | Migration from oldest state still succeeds. |
+| L05 | Version N installed | Attempt installing older version | Downgrade is rejected or follows a controlled rollback procedure. |
+| L06 | During upgrade | Induce fault in test environment | Package manager reports error; app and data remain recoverable. |
+| L07 | Version N freshly installed | Uninstall app | Binaries and integrations cleaned up properly; data handled per policy. |
+| L08 | Upgraded from N-1 to N | Uninstall app | No stale binaries, services, or registrations left behind. |
+| L09 | App uninstalled | Reinstall | App works; data is restored or initialized per policy. |
+| L10 | Modified user configuration present | Upgrade then uninstall | Critical configuration is not overwritten or deleted unintentionally. |
+| L11 | Application is running | Upgrade or uninstall | Installer handles running processes and locked files per design. |
+| L12 | Multiple users or multiple versions exist | Install/uninstall in each context | Does not mistakenly delete another user's or version's data or registrations. |
 
-Với sản phẩm có service, database, auto-start hoặc file association, thêm test riêng cho từng thành phần.
+For products with services, databases, auto-start, or file associations, add dedicated tests for each component.
 
-## 4. Chuẩn bị dữ liệu kiểm thử có thể lặp lại
+## 4. Preparing Repeatable Test Data
 
-Một test nâng cấp chỉ có ý nghĩa khi phiên bản cũ đã có trạng thái giống máy người dùng thật. Chuẩn bị ít nhất:
+An upgrade test is only meaningful when the old version already has state resembling a real user's machine. Prepare at least:
 
-1. Máy ảo hoặc snapshot hệ điều hành sạch.
-2. Installer của phiên bản cũ còn được hỗ trợ.
-3. Installer của phiên bản mới.
-4. Dữ liệu mẫu do phiên bản cũ tạo ra.
-5. File cấu hình đã được người dùng sửa thủ công.
-6. Một file log, cache và file tạm để kiểm tra chính sách dọn dẹp.
-7. Tài khoản thường và tài khoản có quyền quản trị nếu installer hỗ trợ cả hai.
-8. Ghi lại package ID, version, đường dẫn cài đặt, service và shortcut trước test.
+1. A clean VM or OS snapshot.
+2. The installer for the oldest supported older version.
+3. The installer for the new version.
+4. Sample data created by the old version.
+5. Configuration files manually edited by a user.
+6. Log, cache, and temporary files to test cleanup policies.
+7. Standard user and administrative accounts if the installer supports both.
+8. Recorded package ID, version, installation paths, services, and shortcuts prior to testing.
 
-Ví dụ dữ liệu kiểm thử:
+Example test data:
 
 ~~~text
 test-data/
@@ -107,173 +107,173 @@ test-data/
     inventory.sha256
 ~~~
 
-Checksum có thể giúp xác nhận file dữ liệu không bị thay đổi ngoài dự kiến. Với database, kiểm tra cả tính nhất quán logic bằng ứng dụng hoặc công cụ database; checksum đơn thuần không chứng minh migration đúng.
+Checksums help confirm data files were not unexpectedly altered. For databases, also verify logical consistency using the application or database tools; checksums alone do not prove migrations succeeded.
 
-Mỗi test phải bắt đầu từ snapshot hoặc script setup có thể lặp lại. Không dùng lại máy đã trải qua nhiều lần cài/gỡ mà không biết rõ trạng thái package manager.
+Every test must start from a repeatable snapshot or setup script. Do not reuse a machine that has undergone multiple installs/uninstalls without knowing the exact package manager state.
 
-## 5. Kiểm thử cài mới
+## 5. Testing Fresh Install
 
-### Tiền điều kiện
+### Preconditions
 
-- Package chưa được cài.
-- Không còn package receipt, registry entry hoặc service cũ thuộc lần cài trước.
-- Không có thư mục cài đặt sót lại làm che lỗi.
-- Dùng tài khoản và quyền phù hợp với kịch bản phát hành.
+- Package is not installed.
+- No leftover package receipts, registry entries, or services from previous installs.
+- No leftover installation directory masking defects.
+- Use an account and permissions matching the release scenario.
 
-### Các bước
+### Steps
 
-1. Cài package theo đúng cách người dùng sẽ thực hiện.
-2. Ghi nhận exit code và log installer.
-3. Kiểm tra package manager nhận diện đúng tên và version.
-4. Kiểm tra file được cài đúng vị trí và quyền.
-5. Mở ứng dụng từ shortcut/menu và từ launcher nếu có.
-6. Xác nhận runtime đi kèm hoạt động đúng.
-7. Kiểm tra file association, service, scheduled task và auto-start nếu sản phẩm có dùng.
-8. Tạo dữ liệu mẫu và khởi động lại ứng dụng.
-9. Xác nhận dữ liệu vẫn còn sau khi đóng/mở ứng dụng.
+1. Install the package exactly as a user would.
+2. Record exit codes and installer logs.
+3. Verify the package manager recognizes the exact name and version.
+4. Verify files are installed in the right location with proper permissions.
+5. Open the application from shortcuts/menus and from the launcher if applicable.
+6. Confirm the bundled runtime operates properly.
+7. Test file associations, services, scheduled tasks, and auto-start if used by the product.
+8. Create sample data and restart the application.
+9. Confirm data persists after closing/reopening the application.
 
-### Kết quả mong đợi
+### Expected Results
 
-- Không thiếu file và không tạo file ngoài phạm vi đã thiết kế.
-- Không ghi vào thư mục hệ thống hoặc home của user khác.
-- Launcher chạy được mà không cần JDK bên ngoài nếu package được thiết kế self-contained.
-- Package metadata, shortcut, icon và file association chính xác.
-- Log không chứa mật khẩu, token hoặc dữ liệu nhạy cảm.
-- Lần chạy đầu không yêu cầu quyền quản trị nếu chức năng không cần quyền đó.
+- No missing files and no files created outside the designed scope.
+- No writes into system directories or other users' home folders.
+- Launcher runs without an external JDK if the package is designed to be self-contained.
+- Package metadata, shortcuts, icons, and file associations are accurate.
+- Logs contain no passwords, tokens, or sensitive data.
+- First launch does not require administrative rights if features do not need them.
 
-## 6. Kiểm thử nâng cấp
+## 6. Testing Upgrades
 
-Nâng cấp phải kiểm tra đồng thời package identity, binary, cấu hình và dữ liệu. Không chỉ xác nhận version hiển thị đã đổi.
+Upgrades must simultaneously check package identity, binaries, configuration, and data. Do not only confirm that the displayed version changed.
 
-### Các trường hợp nâng cấp
+### Upgrade Scenarios
 
-- N-1 lên N: đường nâng cấp thông thường.
-- Phiên bản cũ nhất còn hỗ trợ lên N: phát hiện migration tích lũy.
-- Bỏ qua nhiều bản trung gian: kiểm tra đường nâng cấp trực tiếp nếu sản phẩm công bố hỗ trợ.
-- Cài lại cùng version: kiểm tra hành vi repair/reinstall.
-- Nâng cấp khi ứng dụng đang chạy: kiểm tra xử lý process và file lock.
-- Nâng cấp khi user đã chỉnh cấu hình: xác nhận không ghi đè dữ liệu cá nhân.
-- Nâng cấp với service đang hoạt động: xác nhận stop/start và health check.
+- N-1 to N: normal upgrade path.
+- Oldest supported version to N: catches cumulative migration bugs.
+- Skipping multiple intermediate versions: verify direct upgrade paths if the product commits to supporting them.
+- Reinstalling the same version: verify repair/reinstall behavior.
+- Upgrading while the app is running: verify process and file-lock handling.
+- Upgrading when the user edited configuration: confirm personal data is not overwritten.
+- Upgrading with an active service: confirm stop/start and health checks.
 
-### Các điểm cần xác minh
+### Verification Points
 
-1. Package manager nhận đây là đúng sản phẩm đang cài.
-2. Version mới được ghi nhận.
-3. Binary và runtime cũ được thay thế đúng.
-4. File không còn dùng từ phiên bản trước được dọn nếu chính sách yêu cầu.
-5. Cấu hình người dùng được giữ hoặc migrate có kiểm soát.
-6. Database migration hoàn tất và có thể đọc/ghi bằng phiên bản mới.
-7. Shortcut, menu entry, service và file association trỏ tới phiên bản mới.
-8. Không còn process cũ hoặc file bị khóa sau khi installer kết thúc.
-9. Log nâng cấp thể hiện bước thành công và lỗi có thể chẩn đoán.
+1. Package manager recognizes it as the installed product.
+2. New version is recorded.
+3. Old binaries and runtime are properly replaced.
+4. Obsolete files from the previous version are cleaned up if required by policy.
+5. User configuration is preserved or migrated in a controlled manner.
+6. Database migration completes and the new version can read/write data.
+7. Shortcuts, menu entries, services, and file associations point to the new version.
+8. No stale processes or locked files remain after the installer finishes.
+9. Upgrade logs show successful steps and diagnosable errors.
 
-### Kiểm thử migration dữ liệu
+### Testing Data Migration
 
-Nếu schema hoặc format dữ liệu thay đổi:
+When schemas or data formats change:
 
-- Tạo dữ liệu bằng phiên bản cũ, không tạo trực tiếp bằng phiên bản mới.
-- Chạy nâng cấp và xác nhận dữ liệu cũ đọc được.
-- Thử các trường hợp dữ liệu rỗng, lớn, thiếu trường tùy chọn và có giá trị biên.
-- Chạy lại bước migration nếu quy trình có thể được gọi lại; không được nhân đôi dữ liệu hoặc làm hỏng trạng thái.
-- Kiểm tra backup trước khi migration không tương thích.
-- Xác nhận phiên bản mới ghi dữ liệu mà phiên bản cũ không thể đọc; nếu có, không cho downgrade tự động mà không có backup/restore.
+- Generate data using the old version, not directly with the new version.
+- Run the upgrade and confirm old data is readable.
+- Test empty, large, missing-optional-field, and boundary-value cases.
+- Re-run migration steps if the workflow can be re-invoked; it must not duplicate data or corrupt state.
+- Verify backup creation prior to incompatible migrations.
+- Confirm whether the new version writes data unreadable by the old version; if so, disallow automatic downgrades without backup/restore.
 
-Migration cần có version marker rõ ràng. Không chỉ kiểm tra “cột đã tồn tại” nếu nhiều bước chuyển đổi có thứ tự phụ thuộc nhau.
+Migrations need clear version markers. Do not only check "column already exists" if multiple transformation steps have ordering dependencies.
 
-## 7. Kiểm thử gỡ cài đặt
+## 7. Testing Uninstallation
 
-Gỡ cài đặt cần kiểm tra cả thành phần package quản lý và dữ liệu mà ứng dụng tạo ra.
+Uninstallation must verify both package-managed components and application-generated data.
 
-### Các bước
+### Steps
 
-1. Đóng ứng dụng và service theo đúng quy trình.
-2. Gỡ bằng giao diện hoặc package manager mà người dùng được hướng dẫn.
-3. Ghi nhận exit code và log.
-4. Kiểm tra launcher, binary, runtime và shortcut đã được dọn.
-5. Kiểm tra service, scheduled task, registry, file association hoặc desktop entry đã được xử lý.
-6. Kiểm tra package manager không còn trạng thái package đã cài.
-7. Kiểm tra dữ liệu người dùng theo chính sách đã công bố.
-8. Khởi động lại máy hoặc đăng xuất/đăng nhập nếu thành phần hệ thống yêu cầu.
-9. Xác nhận không có process hoặc auto-start entry cố khởi chạy đường dẫn đã bị xóa.
+1. Close the application and services using proper procedures.
+2. Uninstall using the GUI or package manager documented for users.
+3. Record exit codes and logs.
+4. Confirm launcher, binaries, runtime, and shortcuts were cleaned up.
+5. Confirm services, scheduled tasks, registry entries, file associations, or desktop entries were handled.
+6. Confirm the package manager no longer lists the package as installed.
+7. Inspect user data according to published policy.
+8. Reboot or log out/in if required by system components.
+9. Confirm no processes or auto-start entries attempt to launch deleted paths.
 
-Không coi việc xóa thư mục cài đặt là đủ. Có thể còn service, scheduled task, file association, package receipt, shortcut hoặc biến môi trường.
+Do not assume deleting the installation directory is enough. Services, scheduled tasks, file associations, package receipts, shortcuts, or environment variables may remain.
 
-### Dữ liệu nào nên được giữ?
+### Which Data Should Be Preserved?
 
-Đối với ứng dụng desktop, gỡ binary thường không đồng nghĩa xóa dữ liệu người dùng. Nếu sản phẩm có lựa chọn “Remove user data”, hãy kiểm thử lựa chọn này riêng, yêu cầu xác nhận rõ và mô tả chính xác phạm vi xóa.
+For desktop applications, removing binaries usually does not mean deleting user data. If the product offers a "Remove user data" option, test that option separately, require explicit confirmation, and describe the exact deletion scope.
 
-Nếu ứng dụng là server hoặc agent, chính sách có thể khác. Cần ghi rõ dữ liệu nào được giữ để cài lại, dữ liệu nào thuộc hệ thống và dữ liệu nào bị xóa khi administrator chọn purge.
+For server or agent applications, policy may differ. Explicitly document which data is preserved for reinstalls, which belongs to the system, and which is deleted when an administrator chooses purge.
 
-## 8. Windows MSI/EXE: kiểm thử cài mới, nâng cấp và gỡ
+## 8. Windows MSI/EXE: Testing Fresh Install, Upgrade, and Uninstall
 
-Windows Installer có các khái niệm ProductCode, UpgradeCode, ProductVersion và installation context. jpackage cung cấp **--win-upgrade-uuid** để liên kết các bản MSI thuộc cùng họ nâng cấp.
+Windows Installer has the concepts of ProductCode, UpgradeCode, ProductVersion, and installation context. jpackage provides **--win-upgrade-uuid** to link MSIs belonging to the same upgrade family.
 
-### Cài mới
+### Fresh Install
 
 ~~~powershell
 msiexec /i .\InventoryDesk-2.4.1.msi /qn /L*v .\install.log
 ~~~
 
-Kiểm tra package đã đăng ký, shortcut, thư mục cài và ứng dụng chạy được. Có thể đọc ProductName, ProductVersion và ProductCode bằng công cụ MSI database như Orca.
+Verify the registered package, shortcuts, installation directory, and application execution. You can inspect ProductName, ProductVersion, and ProductCode using an MSI database tool like Orca.
 
-### Nâng cấp
+### Upgrade
 
-Với major upgrade, MSI mới thường có ProductCode mới và giữ UpgradeCode của họ sản phẩm. Upgrade table cùng các action như FindRelatedProducts và RemoveExistingProducts xác định phiên bản cũ nào được thay thế. jpackage dùng **--win-upgrade-uuid** để gán UpgradeCode; vẫn phải kiểm tra MSI đầu ra và thử nâng cấp thật.
+With major upgrades, a new MSI typically has a new ProductCode and preserves the product family's UpgradeCode. The Upgrade table and actions like `FindRelatedProducts` and `RemoveExistingProducts` determine which older version is replaced. jpackage uses **--win-upgrade-uuid** to assign UpgradeCode; still inspect the generated MSI and test a real upgrade.
 
-Ví dụ cài bản mới:
+Example installing the new version:
 
 ~~~powershell
 msiexec /i .\InventoryDesk-2.4.2.msi /qn /L*v .\upgrade.log
 ~~~
 
-Kịch bản kiểm thử:
+Test scenario:
 
-- Cài bản 2.4.1, tạo dữ liệu và cấu hình mẫu.
-- Cài bản 2.4.2 với cùng Upgrade UUID.
-- Xác nhận bản cũ được nâng cấp theo thiết kế, không xuất hiện hai bản cài ngoài ý muốn.
-- Xác nhận dữ liệu người dùng và installation context được giữ.
-- Kiểm tra shortcut và uninstall entry trỏ tới bản mới.
+- Install version 2.4.1 and create sample data and configuration.
+- Install version 2.4.2 with the same Upgrade UUID.
+- Confirm the old version is upgraded as designed, without two unintended installations appearing.
+- Confirm user data and installation context are preserved.
+- Verify shortcuts and uninstall entry point to the new version.
 
-Windows Installer không nâng cấp major upgrade xuyên installation context: bản cài per-user cần được nâng cấp trong per-user context; bản per-machine cần được nâng cấp trong per-machine context. Kiểm thử cả hai context nếu sản phẩm hỗ trợ.
+Windows Installer does not perform major upgrades across installation contexts: a per-user install must be upgraded in the per-user context; a per-machine install must be upgraded in the per-machine context. Test both contexts if the product supports them.
 
-### Gỡ cài đặt
+### Uninstall
 
-Có thể gỡ theo ProductCode:
+You can uninstall by ProductCode:
 
 ~~~powershell
 msiexec /x "{PRODUCT-CODE-GUID}" /qn /L*v .\uninstall.log
 ~~~
 
-Thay GUID bằng ProductCode đọc từ MSI thực tế. Kiểm tra package đã biến mất khỏi danh sách cài đặt, binary và shortcut đã được dọn, service và registration đã được xử lý. Dữ liệu người dùng cần được giữ hoặc xóa theo chính sách.
+Replace the GUID with the ProductCode read from the actual MSI. Confirm the package disappeared from the installed apps list, binaries and shortcuts were cleaned up, and services and registrations were handled. User data should be kept or removed per policy.
 
-### Rollback và lỗi cài đặt
+### Rollback and Installation Failures
 
-Windows Installer bật rollback mặc định. Khi cài đặt thất bại, installer có thể phục hồi file và trạng thái đã thay đổi. Custom action muốn tham gia rollback phải có hành động rollback được thiết kế tương ứng.
+Windows Installer enables rollback by default. When installation fails, the installer can restore modified files and state. Custom actions wishing to participate in rollback must have matching rollback actions designed for them.
 
-Trong môi trường test:
+In a test environment:
 
-- Tạo tình huống lỗi có kiểm soát ở một bước cài đặt.
-- Xác nhận rollback log và trạng thái package.
-- Kiểm tra bản cũ vẫn chạy sau khi nâng cấp thất bại.
-- Thử cài lại để xác nhận máy không mắc kẹt ở trạng thái nửa cài.
+- Trigger a controlled failure at an installation step.
+- Inspect rollback logs and package status.
+- Confirm the old version still runs after a failed upgrade.
+- Try reinstalling to confirm the machine is not stuck in a half-installed state.
 
-Không tắt rollback chỉ để làm installer chạy nhanh hơn. Không dùng máy production để tạo lỗi giả lập.
+Do not disable rollback merely to make the installer faster. Never use a production machine to simulate failures.
 
-## 9. macOS PKG, DMG và app bundle: kiểm thử đúng kênh phân phối
+## 9. macOS PKG, DMG, and App Bundles: Testing the Right Distribution Channel
 
-macOS có các hình thức phân phối khác nhau:
+macOS has different distribution forms:
 
-- **PKG:** cài thông qua Installer và thường tạo package receipt.
-- **DMG chứa app bundle:** người dùng mở disk image rồi kéo app vào Applications; thao tác này không tương đương cài PKG.
-- **App image:** thư mục app bundle được tạo bằng jpackage; khi copy thủ công, hệ thống không có package manager receipt như PKG.
+- **PKG:** installs via Installer and typically creates a package receipt.
+- **DMG containing an app bundle:** users open the disk image and drag the app into Applications; this is not equivalent to installing a PKG.
+- **App image:** an app bundle directory created by jpackage; when copied manually, the system has no package manager receipt like a PKG.
 
-### Cài mới PKG
+### Fresh PKG Install
 
 ~~~bash
 sudo installer -pkg InventoryDesk-2.4.1.pkg -target /
 ~~~
 
-Kiểm tra package receipt:
+Check the package receipt:
 
 ~~~bash
 pkgutil --pkgs | grep -i inventory
@@ -281,66 +281,66 @@ pkgutil --pkg-info com.example.inventory.pkg
 pkgutil --files com.example.inventory.pkg
 ~~~
 
-Dùng package identifier thực tế của installer. Kiểm tra app bundle, launcher, quyền file và ứng dụng khởi chạy được.
+Use the installer's actual package identifier. Verify the app bundle, launcher, file permissions, and that the application starts.
 
-### Nâng cấp PKG
+### PKG Upgrade
 
 ~~~bash
 sudo installer -pkg InventoryDesk-2.4.2.pkg -target /
 ~~~
 
-Xác nhận:
+Verify:
 
-- Bundle identifier của app vẫn đúng.
-- Version trong Info.plist được cập nhật.
-- Package receipt có version/install time phù hợp.
-- App bundle không còn file cũ không được sử dụng.
-- Dữ liệu trong Application Support và home của user được bảo toàn.
-- App đã ký và notarize vẫn xác minh được sau khi cài.
+- The app's bundle identifier remains accurate.
+- Version in `Info.plist` is updated.
+- Package receipt has matching version/install time.
+- The app bundle contains no leftover unused old files.
+- Data in Application Support and the user's home is preserved.
+- Signed and notarized apps still verify after installation.
 
-Không giả định package receipt là trình quản lý nâng cấp đầy đủ. Receipt ghi nhận package và file được installer quản lý; hãy kiểm tra nội dung thực tế sau khi nâng cấp.
+Do not assume package receipts are a complete upgrade manager. Receipts record packages and files managed by the installer; inspect actual contents after upgrading.
 
-### Gỡ cài đặt PKG
+### PKG Uninstall
 
-macOS không cung cấp một lệnh phổ quát để gỡ mọi PKG của bên thứ ba chỉ dựa vào package ID. Ưu tiên uninstaller chính thức của nhà phát hành nếu có. Nếu không, sản phẩm cần xác định rõ danh sách file thuộc ứng dụng và cung cấp hướng dẫn gỡ an toàn.
+macOS does not provide a single universal command to uninstall every third-party PKG solely by package ID. Prefer the vendor's official uninstaller if provided. Otherwise, the product should clearly identify application files and provide safe removal instructions.
 
-Có thể dùng pkgutil để kiểm tra package receipt và file được ghi nhận:
+You can use `pkgutil` to inspect package receipts and recorded files:
 
 ~~~bash
 pkgutil --pkg-info com.example.inventory.pkg
 pkgutil --files com.example.inventory.pkg
 ~~~
 
-**pkgutil --forget** chỉ xóa receipt khỏi cơ sở dữ liệu Installer; nó không xóa file đã cài. Không dùng lệnh này như một lệnh uninstall.
+**pkgutil --forget** only removes the receipt from Installer's database; it does not delete installed files. Never use this command as an uninstall command.
 
-### Gỡ app bundle từ DMG/app-image
+### Removing an App Bundle from DMG/app-image
 
-Với app được kéo vào Applications, test theo luồng người dùng:
+For apps dragged to Applications, test the user flow:
 
-1. Thoát ứng dụng.
-2. Xóa app bundle theo hướng dẫn sản phẩm.
-3. Kiểm tra login item, helper, launch agent/daemon và file association nếu app đã tạo.
-4. Kiểm tra dữ liệu người dùng theo chính sách.
-5. Mở lại file tài liệu hoặc shortcut cũ để bảo đảm không còn trỏ tới app đã xóa.
+1. Quit the application.
+2. Delete the app bundle per product instructions.
+3. Check login items, helpers, launch agents/daemons, and file associations if created by the app.
+4. Inspect user data per policy.
+5. Reopen a document file or old shortcut to verify it no longer points to the deleted app.
 
-Việc xóa app bundle không tự động xóa mọi dữ liệu hỗ trợ trong Library. Phải phân biệt dữ liệu người dùng với file do installer tạo.
+Deleting the app bundle does not automatically delete supporting data in Library. Distinguish user data from installer-created files.
 
-## 10. Debian/Ubuntu DEB: remove và purge là hai test khác nhau
+## 10. Debian/Ubuntu DEB: Remove and Purge Are Two Different Tests
 
-DEB được quản lý bởi dpkg và thường được cài qua APT. Dùng APT để cài file cục bộ nếu cần giải quyết dependency:
+DEB packages are managed by `dpkg` and usually installed via APT. Use APT to install local files when dependency resolution is needed:
 
 ~~~bash
 sudo apt install ./inventory-desk_2.4.1-1_amd64.deb
 ~~~
 
-### Cài mới và nâng cấp
+### Fresh Install and Upgrade
 
 ~~~bash
 sudo apt install ./inventory-desk_2.4.2-1_amd64.deb
 dpkg-query -W -f='${Package} ${Version} ${Status}\n' inventory-desk
 ~~~
 
-Kiểm tra version, trạng thái Installed, file được cài, desktop entry và dependency. Với maintainer scripts, Debian có thể gọi scripts của phiên bản cũ và mới trong các giai đoạn upgrade; script phải xử lý đúng đối số và có tính idempotent.
+Check version, `Installed` status, installed files, desktop entry, and dependencies. With maintainer scripts, Debian may invoke scripts from both old and new versions during upgrade phases; scripts must handle arguments properly and be idempotent.
 
 ### Remove
 
@@ -348,7 +348,7 @@ Kiểm tra version, trạng thái Installed, file được cài, desktop entry v
 sudo apt remove inventory-desk
 ~~~
 
-Remove gỡ các file thuộc package nhưng giữ lại conffiles và một số dữ liệu cấu hình theo quy tắc dpkg. Kiểm tra package ở trạng thái đã remove nhưng còn config-files nếu có.
+Remove deletes package files while keeping `conffiles` and certain configuration data per `dpkg` rules. Check whether the package enters the removed-with-config-files state if applicable.
 
 ### Purge
 
@@ -356,29 +356,29 @@ Remove gỡ các file thuộc package nhưng giữ lại conffiles và một s�
 sudo apt purge inventory-desk
 ~~~
 
-Purge gỡ package và các conffiles mà dpkg quản lý, đồng thời gọi postrm với hành động purge. Dữ liệu trong home của người dùng hoặc file được ứng dụng tự tạo ngoài danh sách package không tự động bị dpkg xóa; nếu muốn xóa, phải có chính sách và thao tác riêng.
+Purge removes the package and `dpkg`-managed `conffiles`, and invokes `postrm` with the `purge` action. Data in a user's home directory or files created by the application outside package tracking are not automatically removed by `dpkg`; if removal is desired, it requires a dedicated policy and action.
 
-Kiểm tra trạng thái:
+Inspect status:
 
 ~~~bash
 dpkg-query -W -f='${Package} ${Status}\n' inventory-desk
 dpkg -L inventory-desk
 ~~~
 
-Sau purge, truy vấn package có thể báo không còn package tương ứng; kiểm tra bằng lệnh phù hợp và exit code, không chỉ tìm dòng text trong output.
+After purge, querying the package may report that the package is no longer present; verify with the appropriate command and exit code rather than only grepping text output.
 
-### Kiểm thử maintainer scripts
+### Testing Maintainer Scripts
 
-Nếu DEB có preinst, postinst, prerm hoặc postrm:
+If the DEB includes `preinst`, `postinst`, `prerm`, or `postrm`:
 
-- Kiểm tra luồng install, upgrade, remove, purge và failed-upgrade.
-- Script phải idempotent vì dpkg có thể gọi lại khi phục hồi lỗi.
-- Không ghi đè cấu hình người dùng một cách âm thầm.
-- Xử lý đúng trường hợp dependency chưa được cấu hình đầy đủ.
-- Không giả định mọi lệnh ngoài đều sẵn sàng trong postrm.
-- Kiểm tra exit code và trạng thái package sau khi script lỗi.
+- Test install, upgrade, remove, purge, and failed-upgrade flows.
+- Scripts must be idempotent because `dpkg` may re-invoke them during error recovery.
+- Do not silently overwrite user configuration.
+- Handle cases where dependencies are not yet fully configured.
+- Do not assume all external commands are available during `postrm`.
+- Check exit codes and package state when a script fails.
 
-Có thể xem script trong package đã cài bằng:
+You can inspect scripts in an installed package using:
 
 ~~~bash
 dpkg-query --control-show inventory-desk postinst
@@ -386,189 +386,189 @@ dpkg-query --control-show inventory-desk prerm
 dpkg-query --control-show inventory-desk postrm
 ~~~
 
-Chỉ dùng lệnh xem script khi package có các control script tương ứng. Nếu gói không có script, lệnh có thể báo không tìm thấy.
+Run script inspection commands only when the package contains those control scripts. If the package lacks a script, the command may report it as not found.
 
-## 11. Fedora/RHEL/openSUSE RPM: kiểm thử transaction upgrade
+## 11. Fedora/RHEL/openSUSE RPM: Testing Transaction Upgrades
 
-RPM được quản lý qua package manager của bản phân phối. Trên hệ thống DNF, ưu tiên dùng DNF để giải quyết dependency:
+RPM is managed via the distribution's package manager. On DNF systems, prefer DNF for dependency resolution:
 
 ~~~bash
 sudo dnf install ./inventory-desk-2.4.1-1.x86_64.rpm
 ~~~
 
-Nâng cấp bằng package mới:
+Upgrade with a new package:
 
 ~~~bash
 sudo dnf upgrade ./inventory-desk-2.4.2-1.x86_64.rpm
 rpm -q inventory-desk
 ~~~
 
-Có thể dùng rpm -U trong môi trường test chuyên biệt:
+`rpm -U` can be used in dedicated test environments:
 
 ~~~bash
 sudo rpm -Uvh inventory-desk-2.4.2-1.x86_64.rpm
 ~~~
 
-### Gỡ cài đặt
+### Uninstall
 
 ~~~bash
 sudo dnf remove inventory-desk
 ~~~
 
-Kiểm tra package đã biến mất:
+Verify the package is gone:
 
 ~~~bash
 rpm -q inventory-desk
 ~~~
 
-### Kiểm thử RPM scriptlets
+### Testing RPM Scriptlets
 
-RPM có các scriptlet như %pre, %post, %preun và %postun. Trong transaction upgrade, RPM cài phiên bản mới và xóa phiên bản cũ như các thao tác liên quan; tham số của scriptlet có thể dùng để phân biệt install lần đầu, upgrade và removal cuối cùng.
+RPM supports scriptlets such as `%pre`, `%post`, `%preun`, and `%postun`. During an upgrade transaction, RPM installs the new version and removes the old version as related operations; scriptlet arguments distinguish initial install, upgrade, and final removal.
 
-Kiểm tra scriptlet đã đóng gói:
+Inspect packaged scriptlets:
 
 ~~~bash
 rpm -q --scripts inventory-desk
 ~~~
 
-Kịch bản cần xác nhận:
+Scenarios to verify:
 
-- Cài mới không chạy cleanup của uninstall.
-- Upgrade không xóa dữ liệu hoặc service mà phiên bản mới cần.
-- Gỡ phiên bản cuối cùng mới dọn tài nguyên package-specific.
-- Scriptlet có thể chạy trong môi trường transaction với dependency và file system ở trạng thái chuyển tiếp.
-- Exit code lỗi được ghi nhận và không khiến transaction để lại trạng thái khó phục hồi.
+- Fresh install does not run uninstall cleanup.
+- Upgrade does not delete data or services needed by the new version.
+- Only removal of the final remaining version cleans up package-specific resources.
+- Scriptlets can run in a transaction environment with dependencies and filesystem in transitional states.
+- Failing exit codes are captured and do not leave the transaction in an unrecoverable state.
 
-RPM không cung cấp rollback toàn bộ side effect của scriptlet như một giao dịch database. Vì vậy, scriptlet phải ngắn, có thể lặp lại, kiểm tra điều kiện trước khi sửa hệ thống và không thực hiện migration dữ liệu không thể đảo ngược mà thiếu backup.
+RPM does not provide full rollback of all scriptlet side effects like a database transaction. Therefore, scriptlets must be short, repeatable, check conditions before altering the system, and avoid irreversible data migrations without backups.
 
-## 12. Phân biệt rollback installer và rollback dữ liệu
+## 12. Distinguishing Installer Rollback from Data Rollback
 
-Rollback của package manager thường phục hồi file package hoặc trạng thái cài đặt trong phạm vi mà công cụ quản lý. Nó không tự động đảo ngược mọi thay đổi do ứng dụng thực hiện.
+Package manager rollback typically restores package files or installation state within the scope managed by the tool. It does not automatically reverse every change made by the application.
 
-Ví dụ:
+For example:
 
-- Windows Installer có cơ chế rollback cho các thao tác được authoring trong MSI; custom action cần rollback action phù hợp.
-- dpkg có error unwind cho nhiều bước unpack/upgrade nhưng có các điểm không thể quay lui; maintainer scripts phải xử lý các trạng thái lỗi.
-- RPM scriptlet có thể tạo side effect mà transaction không tự hoàn tác.
-- macOS Installer ghi receipt và cài payload; không có cơ chế chung tự khôi phục mọi dữ liệu ứng dụng sau một script tùy chỉnh lỗi.
+- Windows Installer has a rollback mechanism for actions authored in the MSI; custom actions need matching rollback actions.
+- `dpkg` has error unwinding for many unpack/upgrade steps, though some points cannot be reversed; maintainer scripts must handle error states.
+- RPM scriptlets can create side effects that transactions do not automatically undo.
+- macOS Installer writes receipts and installs payloads; there is no universal mechanism to restore all application data after a failing custom script.
 
-Với database migration, dùng backup, migration có thể lặp lại và kế hoạch khôi phục riêng. Không dựa vào việc gỡ installer để đưa schema database về version trước.
+For database migrations, use backups, repeatable migrations, and a separate recovery plan. Never rely on uninstalling an installer to revert a database schema to a previous version.
 
-## 13. Kiểm thử downgrade và tương thích dữ liệu
+## 13. Testing Downgrades and Data Compatibility
 
-Downgrade cần được xem là một luồng riêng. Không mặc định cài version cũ lên version mới sẽ hoạt động.
+Downgrades must be treated as a separate flow. Do not assume installing an old version over a new version will work.
 
-Kiểm thử:
+Test:
 
-1. Cài phiên bản N và tạo dữ liệu bằng schema mới.
-2. Thử cài N-1 theo đúng package manager.
-3. Xác nhận installer từ chối downgrade nếu sản phẩm không hỗ trợ.
-4. Nếu hỗ trợ downgrade, xác nhận schema và format dữ liệu tương thích.
-5. Kiểm tra dữ liệu sau downgrade bằng ứng dụng cũ.
-6. Nếu không tương thích, yêu cầu restore backup hoặc giữ nguyên dữ liệu để nâng cấp lại.
+1. Install version N and create data using the new schema.
+2. Attempt installing N-1 via the package manager.
+3. Confirm the installer rejects downgrades if the product does not support them.
+4. If downgrades are supported, confirm schema and data formats are compatible.
+5. Verify data after downgrading using the older application.
+6. If incompatible, require restoring a backup or retaining data for re-upgrading.
 
-Với Windows MSI, kiểm tra bảng Upgrade và điều kiện chặn phiên bản mới hơn. Với DEB/RPM, so sánh version package theo thuật toán package manager. Với macOS, kiểm tra version bundle và chính sách cập nhật của sản phẩm.
+For Windows MSI, inspect the Upgrade table and conditions blocking newer versions. For DEB/RPM, compare package versions per the package manager's algorithm. For macOS, check bundle versions and the product's update policy.
 
-## 14. Kiểm thử tiến trình đang chạy và file bị khóa
+## 14. Testing Running Processes and Locked Files
 
-Installer có thể thất bại khi ứng dụng hoặc service đang giữ file. Cần kiểm tra:
+Installers can fail when the application or service holds open files. Test:
 
-- Nâng cấp khi cửa sổ ứng dụng đang mở.
-- Gỡ khi ứng dụng đang chạy ở background.
-- Service đang xử lý request.
-- Có file log hoặc database đang được ghi.
-- User khác đang đăng nhập và dùng ứng dụng.
-- Máy bị suspend/restart trong lúc cài nếu sản phẩm có kịch bản triển khai dài.
+- Upgrading while the application window is open.
+- Uninstalling while the application is running in the background.
+- Service actively processing requests.
+- Log files or databases actively being written.
+- Another user logged in and using the application.
+- Machine suspending/restarting during installation if the product has long deployment flows.
 
-Hành vi mong đợi phải rõ ràng: yêu cầu thoát ứng dụng, dừng service có kiểm soát, chờ tiến trình kết thúc hoặc yêu cầu restart. Không xóa binary đang được dùng theo cách khiến ứng dụng hỏng âm thầm.
+Expected behavior must be explicit: prompt to close the app, stop services cleanly, wait for processes to exit, or request a restart. Never delete actively running binaries in a way that silently breaks the application.
 
-## 15. Kiểm thử quyền và phạm vi cài đặt
+## 15. Testing Permissions and Installation Scope
 
 ### Windows
 
-- Cài per-user bằng tài khoản thường.
-- Cài per-machine với quyền quản trị.
-- Nâng cấp trong cùng installation context.
-- Thử nâng cấp chéo per-user/per-machine và xác nhận hành vi đúng chính sách.
-- Đảm bảo uninstall của một user không xóa cài đặt hoặc dữ liệu của user khác.
+- Install per-user with a standard account.
+- Install per-machine with administrative privileges.
+- Upgrade within the same installation context.
+- Attempt a cross-context upgrade (per-user/per-machine) and confirm behavior matches policy.
+- Ensure one user's uninstall does not delete another user's installation or data.
 
 ### macOS
 
-- Cài PKG yêu cầu admin và app bundle kéo thủ công vào Applications.
-- Kiểm tra quyền sở hữu file, executable bit và Gatekeeper.
-- Kiểm tra login item hoặc launch daemon có đúng phạm vi user/system.
-- Không xóa file hệ thống hoặc thư mục Library dùng chung ngoài phạm vi ứng dụng.
+- Install PKG requiring admin and manually drag app bundle to Applications.
+- Check file ownership, executable bits, and Gatekeeper.
+- Check login items or launch daemons for proper user/system scope.
+- Do not delete system files or shared Library directories outside application scope.
 
 ### Linux
 
-- Cài package hệ thống qua sudo và kiểm tra owner/group.
-- Chạy ứng dụng bằng user thường.
-- Gỡ package bằng package manager và kiểm tra dữ liệu home của user khác.
-- Kiểm tra service systemd nếu sản phẩm có service; xác nhận trạng thái enable/disable đúng sau upgrade/remove.
+- Install system package via `sudo` and verify owner/group.
+- Run the application as a standard user.
+- Remove the package via package manager and check another user's home data.
+- Check systemd services if the product includes a service; confirm enable/disable state stays right after upgrade/remove.
 
-## 16. Kiểm thử file association, shortcut và service
+## 16. Testing File Associations, Shortcuts, and Services
 
-Các thành phần tích hợp hệ điều hành cần được kiểm tra ở cả ba giai đoạn:
+OS integration components must be verified across all three stages:
 
-| Thành phần | Cài mới | Nâng cấp | Gỡ |
+| Component | Fresh Install | Upgrade | Uninstall |
 |---|---|---|---|
-| Shortcut/menu entry | Tạo đúng tên và đích | Trỏ tới launcher mới, không tạo bản trùng | Xóa entry do ứng dụng tạo |
-| File association | Đăng ký extension/MIME type | Giữ association và cập nhật icon/launcher nếu cần | Gỡ đăng ký do ứng dụng sở hữu; tôn trọng lựa chọn mặc định khác |
-| Service | Tạo và khởi động đúng | Restart sau khi cập nhật binary/config | Stop, disable và remove theo chính sách |
-| Scheduled task/auto-start | Đăng ký đúng user/system | Không nhân đôi | Xóa entry do ứng dụng tạo |
-| Environment variable/PATH | Thêm đúng phạm vi | Không nối lặp | Khôi phục đúng giá trị trước đó nếu installer sở hữu thay đổi |
-| Firewall rule | Tạo rule tối thiểu nếu cần | Cập nhật rule nếu định danh thay đổi | Xóa rule của ứng dụng |
+| Shortcut/menu entry | Created with accurate name and target | Points to new launcher, no duplicates created | Removes app-created entries |
+| File association | Registers extension/MIME type | Keeps association and updates icon/launcher if needed | Unregisters app-owned entries; respects other default choices |
+| Service | Created and started properly | Restarts after updating binaries/config | Stops, disables, and removes per policy |
+| Scheduled task/auto-start | Registered for right user/system | Not duplicated | Removes app-created entries |
+| Environment variable/PATH | Added in right scope | Not appended repeatedly | Restores prior value if installer owns the change |
+| Firewall rule | Creates minimal rule if needed | Updates rule if identifier changes | Removes app rule |
 
-Không xóa handler mặc định hoặc shortcut của ứng dụng khác. Nếu user đã thay đổi default app, uninstall nên gỡ registration thuộc sản phẩm mà không tự gán lại một ứng dụng khác.
+Do not remove another application's default handler or shortcuts. If a user switched the default app, uninstallation should remove the product's own registration without reassigning another app.
 
-## 17. Kiểm thử cài đặt lặp lại và tính idempotent
+## 17. Testing Repeated Installation and Idempotency
 
-Một số hệ thống quản lý thiết bị có thể gửi cùng lệnh cài nhiều lần. Vì vậy, test lặp lại rất hữu ích:
+Some device management systems may issue the same install command multiple times. Thus, idempotency tests are valuable:
 
-1. Chạy cài mới một lần.
-2. Chạy lại cùng installer.
-3. Kiểm tra không có shortcut, service hoặc registry entry trùng.
-4. Kiểm tra cấu hình người dùng không bị reset.
-5. Kiểm tra package manager không ghi nhận nhiều package identity ngoài dự kiến.
-6. Chạy lại tác vụ migration hoặc setup nếu có và xác nhận kết quả không đổi ngoài ý muốn.
+1. Run a fresh install once.
+2. Re-run the same installer.
+3. Verify there are no duplicate shortcuts, services, or registry entries.
+4. Verify user configuration is not reset.
+5. Verify the package manager does not record unexpected multiple package identities.
+6. Re-run migration or setup tasks if any and verify results do not change unintentionally.
 
-Với maintainer script hoặc RPM scriptlet, thiết kế thao tác có thể chạy lại an toàn. Tránh lệnh chỉ thêm dòng vào file cấu hình mà không kiểm tra dòng đó đã tồn tại.
+For maintainer scripts or RPM scriptlets, design operations to be safe to re-run. Avoid commands that blindly append lines to config files without checking whether the line already exists.
 
-## 18. Kiểm thử lỗi và phục hồi
+## 18. Testing Failures and Recovery
 
-Trong môi trường cô lập, tạo các lỗi có thể tái hiện:
+In an isolated environment, induce reproducible failures:
 
-- Thiếu dung lượng đĩa.
-- Thiếu quyền ghi vào thư mục đích.
-- File ứng dụng đang bị khóa.
-- Dependency không có trong repository.
-- Script cấu hình trả mã lỗi.
-- Migration dữ liệu thất bại.
-- Mất kết nối mạng khi package manager cần tải dependency.
-- Người dùng hủy installer giữa chừng.
+- Insufficient disk space.
+- Insufficient write permissions to target directory.
+- Application files locked.
+- Missing dependency in repository.
+- Configuration script returning an error code.
+- Data migration failure.
+- Network drop while package manager downloads dependencies.
+- User cancelling the installer mid-way.
 
-Sau lỗi, xác minh:
+After the failure, verify:
 
-1. Exit code khác 0 hoặc thông báo lỗi đúng.
-2. Log ghi rõ bước thất bại.
-3. Package manager không báo ứng dụng đã cài hoàn chỉnh nếu chưa hoàn tất.
-4. Phiên bản cũ còn chạy được nếu rollback được kỳ vọng.
-5. Dữ liệu người dùng không bị xóa hoặc truncate.
-6. Có thể chạy lại installer, repair hoặc hoàn tất cấu hình.
-7. Không còn service hoặc process ở trạng thái nửa cài.
+1. Non-zero exit code or accurate error message.
+2. Logs clearly record the failing step.
+3. Package manager does not report the app as fully installed if incomplete.
+4. Previous version still runs if rollback is expected.
+5. User data is not deleted or truncated.
+6. Installer can be re-run, repaired, or configuration completed.
+7. No service or process remains in a half-installed state.
 
-Không giả định mọi hệ package đều có rollback giống nhau. Thiết kế cách phục hồi theo khả năng thực tế của Windows Installer, dpkg, RPM và Installer.app.
+Do not assume every package system has identical rollback behavior. Design recovery around the real capabilities of Windows Installer, `dpkg`, RPM, and Installer.app.
 
-## 19. Bằng chứng và lệnh kiểm tra theo nền tảng
+## 19. Evidence and Inspection Commands by Platform
 
-| Nền tảng | Xác nhận package đã cài | Xác nhận version/file | Gỡ |
+| Platform | Verify Installed Package | Verify Version/Files | Uninstall |
 |---|---|---|---|
-| Windows MSI | Apps/Installed apps hoặc Windows Installer product registration | MSI database, log msiexec, file version | msiexec /x ProductCode |
-| macOS PKG | pkgutil --pkgs, pkgutil --pkg-info | pkgutil --files, Info.plist | Uninstaller của vendor hoặc quy trình gỡ đã thiết kế |
-| Debian | dpkg-query -W | dpkg-query, dpkg -L | apt remove hoặc apt purge |
-| RPM | rpm -q package-name | rpm -qi, rpm -ql, rpm -q --scripts | dnf remove hoặc rpm -e |
+| Windows MSI | Apps/Installed apps or Windows Installer product registration | MSI database, `msiexec` log, file versions | `msiexec /x ProductCode` |
+| macOS PKG | `pkgutil --pkgs`, `pkgutil --pkg-info` | `pkgutil --files`, `Info.plist` | Vendor uninstaller or designed removal procedure |
+| Debian | `dpkg-query -W` | `dpkg-query`, `dpkg -L` | `apt remove` or `apt purge` |
+| RPM | `rpm -q package-name` | `rpm -qi`, `rpm -ql`, `rpm -q --scripts` | `dnf remove` or `rpm -e` |
 
-Các lệnh macOS:
+macOS commands:
 
 ~~~bash
 pkgutil --pkgs
@@ -576,14 +576,14 @@ pkgutil --pkg-info com.example.inventory.pkg
 pkgutil --files com.example.inventory.pkg
 ~~~
 
-Các lệnh Debian:
+Debian commands:
 
 ~~~bash
 dpkg-query -W -f='${Package} ${Version} ${Status}\n' inventory-desk
 dpkg -L inventory-desk
 ~~~
 
-Các lệnh RPM:
+RPM commands:
 
 ~~~bash
 rpm -q inventory-desk
@@ -592,7 +592,7 @@ rpm -ql inventory-desk
 rpm -q --scripts inventory-desk
 ~~~
 
-Lệnh Windows:
+Windows commands:
 
 ~~~powershell
 Get-AuthenticodeSignature .\InventoryDesk.exe
@@ -601,68 +601,68 @@ Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
     Select-Object DisplayName, DisplayVersion, UninstallString
 ~~~
 
-Vị trí đăng ký uninstall có thể khác theo per-user/per-machine và kiến trúc. Dùng Windows Installer API hoặc công cụ inventory phù hợp khi cần kiểm tra chính xác; không hardcode một registry path duy nhất cho mọi context.
+Uninstall registration locations vary by per-user/per-machine and architecture. Use Windows Installer APIs or proper inventory tools when exact inspection is needed; do not hardcode a single registry path across all contexts.
 
-## 20. Mẫu test case cho một bản phát hành
+## 20. Sample Test Case for a Release
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Test ID | INSTALL-UPGRADE-003 |
-| Mục tiêu | Nâng từ bản 2.4.1 lên 2.4.2 và giữ dữ liệu |
-| Nền tảng | Ubuntu LTS, amd64 |
-| Tiền điều kiện | inventory-desk 2.4.1-1 đã cài; database mẫu có 100 bản ghi |
-| Thao tác | Cài inventory-desk 2.4.2-1 bằng APT |
-| Kết quả package | dpkg-query báo 2.4.2-1 và trạng thái installed |
-| Kết quả dữ liệu | 100 bản ghi còn nguyên; schema marker đã cập nhật |
-| Kết quả ứng dụng | Launcher chạy, đọc và ghi dữ liệu được |
-| Bằng chứng | Log APT, dpkg-query output, test report, checksum database |
-| Kết quả | PASS/FAIL và link tới log |
+| Objective | Upgrade from 2.4.1 to 2.4.2 while preserving data |
+| Platform | Ubuntu LTS, amd64 |
+| Precondition | `inventory-desk` 2.4.1-1 installed; sample database has 100 records |
+| Action | Install `inventory-desk` 2.4.2-1 via APT |
+| Package result | `dpkg-query` reports 2.4.2-1 and `installed` status |
+| Data result | 100 records intact; schema marker updated |
+| App result | Launcher starts, reads and writes data cleanly |
+| Evidence | APT logs, `dpkg-query` output, test report, database checksum |
+| Outcome | PASS/FAIL and link to logs |
 
-Giữ test case có thể chạy lại trên snapshot. Ghi rõ version installer, OS build, architecture, user context và dữ liệu đầu vào để có thể tái hiện lỗi.
+Keep test cases runnable on snapshots. Record installer version, OS build, architecture, user context, and input data so failures are reproducible.
 
-## 21. Lỗi thường gặp trong kiểm thử vòng đời
+## 21. Common Pitfalls in Lifecycle Testing
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Cài mới chạy được nhưng upgrade lỗi | Chỉ test trên máy sạch | Thêm test từ N-1 và phiên bản cũ nhất còn hỗ trợ. |
-| Cấu hình người dùng bị reset | Installer chép đè file cấu hình mặc định | Tách config do package sở hữu khỏi config người dùng; kiểm tra merge/migration. |
-| Uninstall xóa database | Dữ liệu nằm trong thư mục bị xóa cùng binary | Phân vùng data directory và xác định chính sách giữ/xóa. |
-| Debian remove vẫn còn config | Đây là hành vi bình thường với conffiles | Test remove và purge như hai trường hợp khác nhau. |
-| macOS pkgutil vẫn liệt kê package sau khi xóa app | Receipt còn tồn tại hoặc chỉ bị xóa file app | Kiểm tra receipt và file riêng; nhớ --forget chỉ xóa receipt. |
-| RPM upgrade xóa service/data | Scriptlet coi upgrade như uninstall cuối | Kiểm tra đối số scriptlet và chỉ cleanup khi package thực sự bị gỡ cuối cùng. |
-| MSI cài song song bản cũ | UpgradeCode hoặc Upgrade table không khớp | Kiểm tra MSI metadata và test major upgrade thực tế. |
-| Upgrade thất bại nhưng app không chạy | Migration hoặc script đã tạo side effect không thể đảo ngược | Backup, migration idempotent và quy trình phục hồi dữ liệu. |
-| Gỡ xong vẫn có auto-start | Chưa dọn service, launch agent hoặc scheduled task | Thêm kiểm tra từng integration point sau uninstall. |
-| Cài lại tạo shortcut/service trùng | Setup không idempotent | Kiểm tra trạng thái trước khi tạo và dọn đúng entry thuộc ứng dụng. |
+| Fresh install works but upgrade fails | Only tested on clean machines | Add tests from N-1 and oldest supported version. |
+| User configuration gets reset | Installer overwrites default config file | Separate package-owned config from user config; test merge/migration. |
+| Uninstall deletes database | Data located inside directory removed with binaries | Partition data directory and define retention/removal policy. |
+| Debian remove leaves configs behind | Normal behavior for `conffiles` | Test `remove` and `purge` as two distinct cases. |
+| macOS `pkgutil` still lists package after deleting app | Receipt still exists or only app file was removed | Check receipts and files separately; remember `--forget` only deletes the receipt. |
+| RPM upgrade deletes services/data | Scriptlet treats upgrade like final uninstall | Check scriptlet arguments and clean up only on final package removal. |
+| MSI installs side by side with old version | UpgradeCode or Upgrade table mismatch | Inspect MSI metadata and test real major upgrades. |
+| Upgrade fails and app no longer starts | Migration or script created irreversible side effects | Back up, make migrations idempotent, and define data recovery. |
+| Auto-start still exists after uninstall | Failed to clean up service, launch agent, or scheduled task | Add post-uninstall checks for every integration point. |
+| Reinstall creates duplicate shortcuts/services | Non-idempotent setup | Check existing state before creating and clean up app-owned entries. |
 
-## 22. Quy trình kiểm thử phát hành đề xuất
+## 22. Recommended Release Testing Workflow
 
-1. Tạo snapshot hệ điều hành sạch cho từng nền tảng và kiến trúc hỗ trợ.
-2. Cài phiên bản cũ, tạo cấu hình và dữ liệu đại diện.
-3. Kiểm thử nâng cấp lên phiên bản mới, gồm nâng cấp trực tiếp và nâng cấp qua phiên bản cũ nhất còn hỗ trợ.
-4. Kiểm tra migration, shortcut, file association, service, quyền và package metadata.
-5. Kiểm thử downgrade và lỗi cài đặt trong môi trường cô lập.
-6. Gỡ ứng dụng sau cài mới và sau nâng cấp.
-7. Kiểm tra remove/purge của DEB và receipt của PKG theo đúng semantics.
-8. Cài lại và xác nhận dữ liệu được giữ hoặc khởi tạo theo chính sách.
-9. Lặp lại các test với user thường, admin và nhiều user nếu hỗ trợ.
-10. Lưu log, version, OS build, architecture, dữ liệu đầu vào và kết quả.
+1. Create clean OS snapshots for each supported platform and architecture.
+2. Install the older version and create representative configuration and data.
+3. Test upgrading to the new version, including direct upgrades and upgrades from the oldest supported version.
+4. Check migrations, shortcuts, file associations, services, permissions, and package metadata.
+5. Test downgrades and installation failures in an isolated environment.
+6. Uninstall after fresh install and after upgrade.
+7. Verify DEB `remove`/`purge` and PKG receipts according to their exact semantics.
+8. Reinstall and confirm data is preserved or initialized per policy.
+9. Repeat tests with standard user, admin, and multiple users where supported.
+10. Store logs, versions, OS builds, architectures, input data, and results.
 
-## 23. Cách áp dụng trong quy trình Java hiện đại
+## 23. Applying This in Modern Java Workflows
 
-- Dùng **jpackage** tạo artifact cho từng nền tảng; chạy build và test trên OS tương ứng.
-- Tách test cài mới, nâng cấp, gỡ, cài lại và phục hồi lỗi.
-- Trên Windows, giữ UpgradeCode ổn định, kiểm tra ProductVersion, ProductCode và installation context.
-- Trên macOS, phân biệt PKG receipt với app bundle kéo từ DMG; không dùng **pkgutil --forget** như lệnh gỡ cài đặt.
-- Trên Debian, kiểm thử riêng **apt remove** và **apt purge**, đồng thời xác minh maintainer scripts và conffiles.
-- Trên RPM, kiểm tra **dnf upgrade/remove**, scriptlets và hành vi khi transaction lỗi.
-- Giữ dữ liệu người dùng tách khỏi binary và cấu hình mặc định; backup trước migration không tương thích.
-- Kiểm thử trên snapshot sạch, ghi log và xác minh package manager sau mỗi thao tác.
-- Chỉ phát hành khi nâng cấp, gỡ và cài lại đều cho kết quả đúng chính sách dữ liệu.
+- Use **jpackage** to build artifacts for each platform; build and test on the matching OS.
+- Separate tests for fresh install, upgrade, uninstall, reinstall, and failure recovery.
+- On Windows, keep UpgradeCode stable and check ProductVersion, ProductCode, and installation context.
+- On macOS, distinguish PKG receipts from app bundles dragged from DMG; do not use **pkgutil --forget** as an uninstall command.
+- On Debian, test **apt remove** and **apt purge** separately, and verify maintainer scripts and `conffiles`.
+- On RPM, test **dnf upgrade/remove**, scriptlets, and behavior when transactions fail.
+- Keep user data separated from binaries and default configs; back up before incompatible migrations.
+- Test on clean snapshots, capture logs, and verify package manager state after every operation.
+- Release only when upgrade, uninstall, and reinstall all match data policies.
 
-Một kế hoạch kiểm thử installer tốt chứng minh được ba điều: cài mới tạo đúng trạng thái, nâng cấp chuyển trạng thái mà không làm mất dữ liệu, và gỡ cài đặt dọn đúng thành phần mà không xóa nhầm dữ liệu người dùng. Cần xác minh từng nền tảng bằng package manager và công cụ hệ điều hành của nó, vì MSI, PKG, DEB và RPM có cơ chế vòng đời khác nhau.
+A good installer test plan proves three things: fresh installs establish the right state, upgrades transition state without data loss, and uninstallation cleans up the right components without deleting user data by mistake. Verify each platform using its own package manager and OS tools, because MSI, PKG, DEB, and RPM follow different lifecycle mechanisms.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 16 — The jpackage Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)
 - [Oracle JDK 26 — The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)

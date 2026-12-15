@@ -1,85 +1,85 @@
-# Quản lý quyền nạp agent và cấu hình tường minh theo môi trường
+# Managing Agent Loading Permissions and Explicit Environment-Based Configuration
 
-Java agent có thể quan sát hoặc thay đổi bytecode trong một JVM. Vì vậy, cho phép một thành phần nạp agent vào process đang chạy là một quyết định về tính toàn vẹn và quyền kiểm soát process, không chỉ là cách bật profiler. Trong Java 21, HotSpot phát cảnh báo khi Java agent hoặc JVM TI agent được nạp động. Quản trị viên có thể chủ động cho phép bằng `-XX:+EnableDynamicAgentLoading`, hoặc chặn bằng `-XX:-EnableDynamicAgentLoading`.
+A Java agent can observe or modify bytecode within a JVM. Therefore, allowing a component to load an agent into a running process is a decision about integrity and process control, not just a way to turn on a profiler. In Java 21, HotSpot emits a warning when a Java agent or JVM TI agent is loaded dynamically. Administrators can explicitly allow it with `-XX:+EnableDynamicAgentLoading`, or block it with `-XX:-EnableDynamicAgentLoading`.
 
-Với agent cần thiết trong mọi lần chạy, nên nạp từ đầu bằng `-javaagent`, `-agentlib` hoặc `-agentpath`. Với môi trường không cần dynamic attach, hãy đặt chính sách chặn rõ ràng. Chỉ bật dynamic loading ở môi trường chẩn đoán hoặc kiểm thử có kiểm soát, và chỉ cho phép người vận hành cùng agent JAR đáng tin cậy.
+For agents required on every run, load them upfront using `-javaagent`, `-agentlib`, or `-agentpath`. For environments that do not need dynamic attach, set an explicit blocking policy. Only enable dynamic loading in controlled diagnostic or testing environments, and only permit trusted operators and trusted agent JARs.
 
-## 1. Quyền nạp agent là một quyết định ở cấp JVM
+## 1. Agent loading permission is a JVM-level decision
 
-Agent chạy bên trong process JVM và có thể dùng Instrumentation API hoặc JVM Tool Interface (JVMTI) để instrument class, thay đổi hành vi method hoặc hỗ trợ công cụ chẩn đoán. Một agent không đáng tin cậy có thể tác động sâu đến dữ liệu và hành vi của ứng dụng.
+An agent runs inside the JVM process and can use the Instrumentation API or JVM Tool Interface (JVMTI) to instrument classes, alter method behavior, or assist diagnostic tools. An untrusted agent can deeply affect an application's data and behavior.
 
-Trong Java 21 cần phân biệt hai đường nạp:
+In Java 21, distinguish the two loading paths:
 
-| Cơ chế | Ví dụ | Thời điểm | Điều khiển bởi `EnableDynamicAgentLoading`? |
+| Mechanism | Example | Timing | Controlled by `EnableDynamicAgentLoading`? |
 |---|---|---|---|
-| Nạp khi khởi động | `-javaagent:agent.jar`, `-agentlib:agent`, `-agentpath:/path/agent` | Khi JVM khởi chạy | Không; đây là startup loading |
-| Nạp động | Attach API, `jcmd` hoặc công cụ tương thích yêu cầu nạp agent vào JVM đang chạy | Sau khi JVM đã khởi chạy | Có, trên HotSpot |
+| Startup loading | `-javaagent:agent.jar`, `-agentlib:agent`, `-agentpath:/path/agent` | At JVM startup | No; this is startup loading |
+| Dynamic loading | Attach API, `jcmd`, or compatible tools requesting agent load into a running JVM | After JVM startup | Yes, on HotSpot |
 
-`-XX:-EnableDynamicAgentLoading` chỉ chặn việc nạp agent động. Nó không chặn agent đã được khai báo ngay từ đầu bằng `-javaagent`, `-agentlib` hoặc `-agentpath`.
+`-XX:-EnableDynamicAgentLoading` only blocks dynamic agent loading. It does not block agents declared upfront using `-javaagent`, `-agentlib`, or `-agentpath`.
 
-Đây không phải một lời nhắc xác nhận của Java Security Manager hay một hộp thoại hỏi người dùng. Đây là chính sách được đặt khi khởi chạy JVM. Quyền hệ điều hành đối với process đích và tính đáng tin cậy của agent JAR vẫn phải được kiểm soát riêng.
+This is not a Java Security Manager confirmation prompt or a user dialog box. It is a policy set when launching the JVM. Operating system permissions on the target process and the trustworthiness of the agent JAR must still be controlled separately.
 
-## 2. JEP 451 và hành vi trong Java 21
+## 2. JEP 451 and behavior in Java 21
 
-JEP 451 được đưa vào JDK 21 để chuẩn bị cho việc tăng cường tính toàn vẹn của JVM. Khi agent được nạp động vào một JVM đang chạy, HotSpot in cảnh báo ra standard error. Startup agent không tạo cảnh báo này.
+JEP 451 was introduced in JDK 21 to prepare for strengthening JVM integrity. When an agent is loaded dynamically into a running JVM, HotSpot prints a warning to standard error. Startup agents do not produce this warning.
 
-Các điểm cần hiểu chính xác:
+Points to understand accurately:
 
-- Trong JDK 21 HotSpot, dynamic agent loading vẫn được cho phép mặc định.
-- `-XX:+EnableDynamicAgentLoading` thể hiện chủ đích cho phép nạp agent động và suppress cảnh báo tương ứng.
-- `-XX:-EnableDynamicAgentLoading` chặn việc nạp agent động và có thể dùng để kiểm thử xem ứng dụng hoặc thư viện có phụ thuộc vào cơ chế đó hay không.
-- Cảnh báo của JDK 21 không có nghĩa dynamic attach đã bị loại bỏ.
-- JEP 451 mô tả hướng thay đổi mặc định trong một bản JDK tương lai; không được suy luận rằng thay đổi đó đã có hiệu lực chỉ từ nội dung cảnh báo.
+- In JDK 21 HotSpot, dynamic agent loading remains permitted by default.
+- `-XX:+EnableDynamicAgentLoading` signals intent to allow dynamic agent loading and suppresses the corresponding warning.
+- `-XX:-EnableDynamicAgentLoading` blocks dynamic agent loading and can be used to test whether an application or library depends on that mechanism.
+- The JDK 21 warning does not mean dynamic attach has been removed.
+- JEP 451 outlines the direction of changing the default in a future JDK release; do not assume that change has already taken effect solely from the warning text.
 
-Tài liệu Java Instrumentation của JDK 27 vẫn mô tả cảnh báo khi agent được nạp vào JVM đang chạy và ghi nhận tùy chọn HotSpot `-XX:+EnableDynamicAgentLoading`. Mã nguồn HotSpot hiện hành cũng vẫn khai báo giá trị mặc định của flag là `true`. Vì vậy, khi nâng JDK, hãy xác minh hành vi của đúng vendor và phiên bản triển khai thay vì coi kế hoạch tương lai trong JEP là hành vi đã được áp dụng.
+JDK 27 Java Instrumentation documentation still describes the warning when an agent is loaded into a running JVM and notes the HotSpot option `-XX:+EnableDynamicAgentLoading`. Current HotSpot source code also still declares the flag's default value as `true`. Therefore, when upgrading JDKs, verify the behavior of the exact vendor and release implementation rather than treating future plans in the JEP as already enforced behavior.
 
-## 3. Hai tùy chọn HotSpot cần phân biệt
+## 3. Two HotSpot options to distinguish
 
 ### EnableDynamicAgentLoading
 
-Đây là tùy chọn có phạm vi hẹp, điều khiển việc công cụ có được nạp agent vào JVM đang chạy hay không:
+This is a narrowly scoped option controlling whether tools may load agents into a running JVM:
 
 ```bash
-# Cho phép dynamic agent loading và biểu thị đây là cấu hình có chủ đích
+# Allow dynamic agent loading and indicate this is an intentional configuration
 java -XX:+EnableDynamicAgentLoading -jar app.jar
 
-# Chặn dynamic agent loading
+# Block dynamic agent loading
 java -XX:-EnableDynamicAgentLoading -jar app.jar
 ```
 
-Khi flag bị tắt, các công cụ vẫn có thể sử dụng những khả năng attach không yêu cầu nạp agent, nếu JVM và nền tảng cho phép. Tuy nhiên, thao tác nạp Java agent hoặc JVM TI agent động sẽ bị từ chối.
+When this flag is disabled, tools can still use attach capabilities that do not require loading an agent, if permitted by the JVM and platform. However, operations to dynamically load a Java agent or JVM TI agent will be rejected.
 
 ### DisableAttachMechanism
 
-Đây là tùy chọn rộng hơn, tắt cơ chế attach cho phép công cụ kết nối vào JVM:
+This is a broader option that disables the attach mechanism allowing tools to connect to the JVM:
 
 ```bash
 java -XX:+DisableAttachMechanism -jar app.jar
 ```
 
-Khi bật, các công cụ dựa trên Attach Mechanism như `jcmd` không thể attach vào process đó. Điều này ảnh hưởng đến nhiều thao tác chẩn đoán và serviceability, không chỉ việc nạp agent.
+When enabled, tools based on the Attach Mechanism such as `jcmd` cannot attach to that process. This affects many diagnostic and serviceability operations, not just agent loading.
 
-| Tùy chọn | Mục đích | Ảnh hưởng đến `-javaagent` lúc khởi động |
+| Option | Purpose | Effect on startup `-javaagent` |
 |---|---|---|
-| `-XX:-EnableDynamicAgentLoading` | Chặn nạp agent sau khi JVM chạy | Không ảnh hưởng |
-| `-XX:+DisableAttachMechanism` | Tắt cơ chế attach của công cụ | Không ảnh hưởng |
+| `-XX:-EnableDynamicAgentLoading` | Blocks loading agents after the JVM is running | No effect |
+| `-XX:+DisableAttachMechanism` | Disables the tool attach mechanism | No effect |
 
-Nếu chỉ muốn chặn dynamic agent nhưng vẫn cần dùng `jcmd` để xem flag, thread dump hoặc thông tin JVM, hãy bắt đầu bằng `-XX:-EnableDynamicAgentLoading`. Chỉ bật `DisableAttachMechanism` khi môi trường thực sự không cần công cụ attach và đã kiểm thử tác động vận hành.
+If you only want to block dynamic agents while still needing `jcmd` to inspect flags, thread dumps, or JVM info, start with `-XX:-EnableDynamicAgentLoading`. Only enable `DisableAttachMechanism` when the environment genuinely needs no attach tools and operational impact has been tested.
 
-## 4. Chính sách nên đặt theo từng môi trường
+## 4. Recommended policies by environment
 
-Không nên dùng cùng một chính sách dynamic agent cho tất cả môi trường. Hãy xác định agent nào cần chạy, ai có thể nạp agent và công cụ vận hành nào cần attach.
+Do not apply the same dynamic agent policy across all environments. Determine which agents must run, who may load agents, and which operational tools need attach.
 
-| Môi trường | Chính sách gợi ý | Ví dụ cấu hình |
+| Environment | Recommended policy | Configuration example |
 |---|---|---|
-| Production thông thường | Chặn dynamic loading; agent APM bắt buộc được khai báo lúc khởi động | `-XX:-EnableDynamicAgentLoading -javaagent:/opt/agents/apm.jar` |
-| Production có quy trình chẩn đoán được phê duyệt | Chỉ bật trong instance hoặc cửa sổ chẩn đoán đã kiểm soát | `-XX:+EnableDynamicAgentLoading` |
-| Staging/performance test | Bật nếu profiler hoặc công cụ kiểm thử thật sự cần attach; ghi nhận công cụ và thời gian sử dụng | `-XX:+EnableDynamicAgentLoading` |
-| Development | Ưu tiên startup agent; bật dynamic loading khi IDE/profiler/test tool cần và developer hiểu tác động | Cấu hình theo run configuration của IDE |
-| Unit/integration test | Ưu tiên khai báo agent trong JVM test; chỉ bật dynamic loading nếu thư viện test chưa hỗ trợ startup loading | `-javaagent:...` hoặc flag opt-in cho test JVM riêng |
-| Runtime image tối giản, không có nhu cầu chẩn đoán attach | Có thể tắt Attach Mechanism sau khi xác nhận không cần `jcmd`/profiler | `-XX:+DisableAttachMechanism` |
+| Standard production | Block dynamic loading; required APM agents declared at startup | `-XX:-EnableDynamicAgentLoading -javaagent:/opt/agents/apm.jar` |
+| Production with approved diagnostic procedure | Enable only in controlled instances or diagnostic windows | `-XX:+EnableDynamicAgentLoading` |
+| Staging/performance testing | Enable if profilers or testing tools genuinely need attach; record tool and usage window | `-XX:+EnableDynamicAgentLoading` |
+| Development | Prefer startup agents; enable dynamic loading when IDEs/profilers/test tools require it and developers understand the impact | Configure per IDE run configuration |
+| Unit/integration testing | Prefer declaring agents in the test JVM; only enable dynamic loading if a test library does not yet support startup loading | `-javaagent:...` or opt-in flag for that specific test JVM |
+| Minimal runtime image with no attach diagnostics needed | May disable Attach Mechanism after confirming `jcmd`/profilers are unneeded | `-XX:+DisableAttachMechanism` |
 
-Ví dụ production cần APM từ request đầu tiên nhưng không cho phép thư viện tự attach:
+Example for production needing APM from the first request while disallowing libraries from self-attaching:
 
 ```bash
 java \
@@ -88,7 +88,7 @@ java \
   -jar application.jar
 ```
 
-Ví dụ một instance staging được cấp quyền cho profiler attach trong thời gian kiểm thử:
+Example of a staging instance authorized for profiler attach during testing:
 
 ```bash
 java \
@@ -96,21 +96,21 @@ java \
   -jar application.jar
 ```
 
-Flag `+` không tự nạp agent và cũng không xác thực agent JAR. Nó chỉ cho phép đường nạp động trên HotSpot và suppress cảnh báo tương ứng.
+The `+` flag does not load an agent by itself and does not validate the agent JAR. It only allows the dynamic loading path on HotSpot and suppresses the corresponding warning.
 
-## 5. Cấu hình riêng cho test JVM và công cụ phát triển
+## 5. Separate configuration for test JVMs and developer tools
 
-Một số thư viện kiểm thử hoặc công cụ bytecode có thể tự attach agent vào JVM test. Vì vậy, việc ứng dụng production không dùng dynamic attach không có nghĩa test suite sẽ không phát sinh cảnh báo.
+Some testing libraries or bytecode tools may self-attach an agent to the test JVM. Thus, the fact that a production application does not use dynamic attach does not mean the test suite will produce no warnings.
 
-Thứ tự xử lý nên là:
+The resolution order should be:
 
-1. Xác định thư viện hoặc plugin nào yêu cầu agent.
-2. Kiểm tra công cụ có hỗ trợ nạp agent khi khởi động bằng `-javaagent` hay không.
-3. Nếu có, cấu hình agent trong đúng forked test JVM hoặc run configuration.
-4. Nếu chưa thể chuyển sang startup loading, chỉ bật `-XX:+EnableDynamicAgentLoading` cho test JVM cần thiết.
-5. Không thêm flag cho toàn bộ máy developer hoặc production chỉ để làm mất một cảnh báo của test.
+1. Identify which library or plugin requires an agent.
+2. Check whether the tool supports loading the agent at startup via `-javaagent`.
+3. If so, configure the agent in the exact forked test JVM or run configuration.
+4. If moving to startup loading is not yet possible, enable `-XX:+EnableDynamicAgentLoading` only for the necessary test JVM.
+5. Do not add the flag across the entire developer machine or production merely to silence a test warning.
 
-Ví dụ khởi chạy một JVM kiểm thử với agent ngay từ đầu:
+Example launching a test JVM with an agent from the start:
 
 ```bash
 java \
@@ -118,13 +118,13 @@ java \
   -jar test-runner.jar
 ```
 
-Nếu build tool tạo forked JVM, JVM argument phải được đặt ở cấu hình fork/test tương ứng. Đặt flag cho JVM chạy Maven hoặc Gradle daemon không đảm bảo nó được truyền sang JVM fork dùng để thực thi test.
+If the build tool spawns a forked JVM, the JVM argument must be placed in the corresponding fork/test configuration. Setting a flag on the JVM running Maven or the Gradle daemon does not guarantee it is passed to the forked JVM executing tests.
 
-## 6. Quản lý cấu hình theo deployment
+## 6. Managing configuration by deployment
 
-Đặt JVM option tại nơi chịu trách nhiệm khởi chạy process để có thể review và audit cùng cấu hình triển khai. Có thể dùng command line, service definition hoặc biến môi trường tùy nền tảng.
+Place JVM options where the process launch is managed so they can be reviewed and audited alongside deployment configurations. Depending on the platform, you can use command lines, service definitions, or environment variables.
 
-Ví dụ dùng `JAVA_TOOL_OPTIONS` trong một môi trường kiểm thử riêng:
+Example using `JAVA_TOOL_OPTIONS` in an isolated test environment:
 
 ```bash
 export JAVA_TOOL_OPTIONS="-XX:+EnableDynamicAgentLoading"
@@ -138,11 +138,11 @@ $env:JAVA_TOOL_OPTIONS = "-XX:+EnableDynamicAgentLoading"
 java -jar test-runner.jar
 ```
 
-`JAVA_TOOL_OPTIONS` được JVM đọc khi khởi tạo, vì vậy nó có thể ảnh hưởng đến nhiều JVM được khởi chạy từ cùng môi trường. Chỉ đặt biến trong phạm vi job, container hoặc service cần thiết; không đặt ở cấp máy dùng chung nếu các ứng dụng có chính sách khác nhau.
+`JAVA_TOOL_OPTIONS` is read by the JVM at initialization, so it can affect multiple JVMs launched from the same environment. Set the variable only within the scope of the required job, container, or service; do not set it at a shared machine level if applications have differing policies.
 
-Trong container hoặc Kubernetes, đặt option trong command/args của container hoặc biến môi trường của đúng workload. Tránh đưa một flag opt-in dynamic agent vào base image dùng chung cho mọi ứng dụng nếu không phải tất cả ứng dụng đều cần quyền này.
+In containers or Kubernetes, place options in the container's command/args or the exact workload's environment variables. Avoid baking a dynamic agent opt-in flag into a shared base image used by all applications if not every application requires that permission.
 
-Ví dụ cấu hình cần thể hiện rõ mục tiêu:
+Configuration example clearly expressing intent:
 
 ```text
 production:
@@ -155,13 +155,13 @@ test-job:
   JAVA_TOOL_OPTIONS=-javaagent:/opt/test-tools/agent.jar
 ```
 
-Đây là sơ đồ cấu hình minh họa; cú pháp khai báo biến trong Helm, Kubernetes manifest, Docker Compose hoặc service manager phụ thuộc nền tảng triển khai.
+This is an illustrative configuration layout; exact syntax for declaring variables in Helm, Kubernetes manifests, Docker Compose, or service managers depends on the deployment platform.
 
-## 7. Phát hiện thư viện đang dùng dynamic attach
+## 7. Detecting libraries using dynamic attach
 
-Không phải mọi dynamic agent đều do người vận hành gọi `jcmd` trực tiếp. Một thư viện trong ứng dụng hoặc test framework có thể tự attach để nạp instrumentation agent.
+Not every dynamic agent comes from an operator directly invoking `jcmd`. A library inside the application or test framework can self-attach to load an instrumentation agent.
 
-JDK 21 cung cấp system property `jdk.instrument.traceUsage` để truy vết việc sử dụng `java.lang.instrument` API:
+JDK 21 provides the `jdk.instrument.traceUsage` system property to trace usage of the `java.lang.instrument` API:
 
 ```bash
 java \
@@ -169,22 +169,22 @@ java \
   -jar application.jar
 ```
 
-Property này có thể in thông báo và stack trace tại nơi API instrumentation được sử dụng. Bật tạm thời trong development/staging để xác định thư viện hoặc code path liên quan; output có thể nhiều nên không nên bật vô thời hạn trong production nếu chưa đánh giá chi phí log.
+This property can print messages and stack traces where the instrumentation API is used. Enable it temporarily in development/staging to identify the relevant library or code path; output can be verbose, so avoid leaving it enabled indefinitely in production without evaluating log overhead.
 
-Sau khi xác định thành phần tự attach:
+Once the self-attaching component is identified:
 
-- Kiểm tra tài liệu và phiên bản thư viện.
-- Ưu tiên chế độ startup agent nếu thư viện hỗ trợ.
-- Tắt tính năng instrumentation động nếu ứng dụng không cần nó.
-- Nếu vẫn cần, ghi nhận lý do và bật quyền chỉ cho JVM tương ứng.
+- Check the library's documentation and version.
+- Prefer startup agent mode if the library supports it.
+- Disable dynamic instrumentation features if the application does not need them.
+- If still needed, document the reason and enable permission only for the corresponding JVM.
 
-Không dùng `-XX:+IgnoreUnrecognizedVMOptions` để che lỗi chính sách hoặc flag không hợp lệ. Một cấu hình bị JVM bỏ qua có thể khiến ứng dụng chạy với quyền khác điều mà đội vận hành dự định.
+Do not use `-XX:+IgnoreUnrecognizedVMOptions` to mask policy errors or invalid flags. An option silently ignored by the JVM can cause the application to run with different permissions than operations intended.
 
-## 8. Xác minh cấu hình đang có hiệu lực
+## 8. Verifying the active configuration
 
-### Kiểm tra trước khi khởi chạy
+### Pre-launch check
 
-`PrintFlagsFinal` giúp xem giá trị flag của JVM đang được gọi:
+`PrintFlagsFinal` shows flag values for the invoked JVM:
 
 ```bash
 java -XX:+PrintFlagsFinal -version 2>&1 | grep EnableDynamicAgentLoading
@@ -196,71 +196,71 @@ PowerShell:
 java -XX:+PrintFlagsFinal -version 2>&1 | Select-String EnableDynamicAgentLoading
 ```
 
-Kiểm tra bằng đúng executable và đúng JDK vendor dùng trong deployment. Giá trị có thể bị ghi đè bởi command line hoặc biến môi trường.
+Check with the exact executable and JDK vendor used in deployment. Values can be overridden by command-line arguments or environment variables.
 
-### Kiểm tra process đang chạy
+### Inspecting a running process
 
-Nếu Attach Mechanism vẫn được bật, có thể xem command line và VM flags của process:
+If the Attach Mechanism remains enabled, you can inspect the process's command line and VM flags:
 
 ```bash
 jcmd <pid> VM.command_line
 jcmd <pid> VM.flags
 ```
 
-`VM.command_line` giúp kiểm tra các đối số khởi chạy; `VM.flags` giúp xem giá trị flag hiện hành. Nếu đã dùng `-XX:+DisableAttachMechanism`, không thể dựa vào `jcmd` để attach vào process đó. Khi cần audit trong trường hợp này, lưu cấu hình khởi chạy ở deployment system hoặc ghi nhận `RuntimeMXBean.getInputArguments()` từ ứng dụng.
+`VM.command_line` helps inspect launch arguments; `VM.flags` shows current flag values. If `-XX:+DisableAttachMechanism` was used, `jcmd` cannot attach to that process. When auditing is needed in that scenario, record launch configurations in the deployment system or log `RuntimeMXBean.getInputArguments()` from the application.
 
-### Kiểm thử chính sách chặn
+### Testing the blocking policy
 
-Trên một JVM kiểm thử riêng, chạy với:
+On a separate test JVM, run with:
 
 ```bash
 java -XX:-EnableDynamicAgentLoading -jar application.jar
 ```
 
-Sau đó chạy các test hoặc công cụ có khả năng dynamic attach. Những thành phần thực sự phụ thuộc dynamic loading phải thất bại ở bước nạp agent; điều này giúp tìm dependency ẩn trước khi áp dụng chính sách cho production. Không chạy phép thử này trên process production đang phục vụ traffic.
+Then run tests or tools capable of dynamic attach. Any component that genuinely relies on dynamic loading must fail at the agent loading step; this uncovers hidden dependencies before applying the policy to production. Do not run this experiment on a production process serving live traffic.
 
-## 9. Bảo vệ agent JAR và quyền attach ở cấp hệ điều hành
+## 9. Protecting agent JARs and attach permissions at the OS level
 
-JVM flag không thay thế kiểm soát truy cập hệ điều hành. Người có khả năng attach vào process có thể yêu cầu JVM nạp code chạy trong process đó. Vì vậy:
+JVM flags do not replace operating system access controls. Anyone able to attach to a process can instruct the JVM to load code running inside that process. Therefore:
 
-1. Chạy service bằng user riêng, không dùng chung tài khoản đặc quyền với người dùng hoặc workload không tin cậy.
-2. Giới hạn quyền đọc/ghi thư mục agent; chỉ pipeline phát hành được phép thay thế agent JAR.
-3. Kiểm tra nguồn phát hành, checksum và chữ ký artifact trong quy trình triển khai.
-4. Không lấy đường dẫn agent hoặc tên file agent trực tiếp từ request bên ngoài.
-5. Giới hạn quyền truy cập PID/process namespace và container host.
-6. Ghi audit agent nào được triển khai, phiên bản nào, ở process nào và ai phê duyệt.
-7. Chỉ mở dynamic loading cho instance có nhu cầu và tắt lại khi kết thúc cửa sổ chẩn đoán nếu quy trình vận hành cho phép.
+1. Run services under dedicated OS users; do not share privileged accounts with untrusted users or workloads.
+2. Restrict read/write permissions on agent directories; only release pipelines should be allowed to replace agent JARs.
+3. Verify release sources, checksums, and artifact signatures during deployment pipelines.
+4. Never take an agent path or filename directly from external requests.
+5. Restrict access to PIDs/process namespaces and container hosts.
+6. Audit which agent is deployed, which version, in which process, and who approved it.
+7. Only open dynamic loading for instances that need it and turn it back off when the diagnostic window ends if operational workflows permit.
 
-Không giả định một JAR được ký thì JVM tự động xác minh chữ ký trước khi nạp. Việc xác minh nguồn gốc và tính toàn vẹn của agent phải nằm trong quy trình phát hành và vận hành của tổ chức.
+Do not assume that signing a JAR causes the JVM to automatically verify its signature before loading. Verifying the origin and integrity of an agent must reside in the organization's release and operational processes.
 
-## 10. Phân biệt quyền nạp động với quyền dùng công cụ chẩn đoán
+## 10. Distinguishing dynamic loading permission from diagnostic tool access
 
-`-XX:-EnableDynamicAgentLoading` và `-XX:+DisableAttachMechanism` có tác động khác nhau. Chọn sai flag có thể làm mất khả năng chẩn đoán khi sự cố xảy ra.
+`-XX:-EnableDynamicAgentLoading` and `-XX:+DisableAttachMechanism` have different impacts. Choosing the wrong flag can eliminate diagnostic capabilities during an incident.
 
-| Tình huống | `-XX:-EnableDynamicAgentLoading` | `-XX:+DisableAttachMechanism` |
+| Scenario | `-XX:-EnableDynamicAgentLoading` | `-XX:+DisableAttachMechanism` |
 |---|---|---|
-| Nạp `-javaagent` lúc startup | Vẫn được phép | Vẫn được phép |
-| Nạp agent qua Attach API | Bị chặn | Không thể attach |
-| Dùng `jcmd` attach để xem VM flags | Attach mechanism vẫn có thể hoạt động | Bị chặn |
-| Dùng profiler cần dynamic agent | Không hoạt động nếu cần nạp agent động | Không thể attach |
-| Môi trường cần chẩn đoán trực tiếp | Có thể giữ lại nhiều khả năng chẩn đoán không cần agent | Có thể làm giảm đáng kể khả năng chẩn đoán |
+| Loading `-javaagent` at startup | Still permitted | Still permitted |
+| Loading an agent via Attach API | Blocked | Cannot attach |
+| Using `jcmd` attach to inspect VM flags | Attach mechanism can still work | Blocked |
+| Using a profiler requiring a dynamic agent | Fails if dynamic agent load is needed | Cannot attach |
+| Environment requiring live diagnostics | Retains many agent-free diagnostic capabilities | Can significantly reduce diagnostic capabilities |
 
-Nếu chính sách yêu cầu không có công cụ nào được attach, `DisableAttachMechanism` có thể phù hợp. Nếu chỉ muốn ngăn code agent được nạp động nhưng vẫn cần `jcmd`, thường nên dùng `-XX:-EnableDynamicAgentLoading`.
+If policy requires that no tools be able to attach at all, `DisableAttachMechanism` may be appropriate. If you only want to prevent agent code from being dynamically loaded while still needing `jcmd`, `-XX:-EnableDynamicAgentLoading` is usually preferred.
 
-## 11. Checklist trước khi triển khai
+## 11. Pre-deployment checklist
 
-1. Liệt kê agent startup và dynamic agent mà ứng dụng, framework, profiler và test tool đang sử dụng.
-2. Chuyển agent luôn cần sang startup loading nếu công cụ hỗ trợ.
-3. Chọn chính sách theo môi trường: chặn dynamic loading ở production thông thường; chỉ opt-in ở môi trường được phê duyệt.
-4. Xác nhận vendor/JDK version và hỗ trợ của `EnableDynamicAgentLoading` trên runtime thực tế.
-5. Kiểm tra mọi nguồn cấu hình: command line, `JAVA_TOOL_OPTIONS`, service definition, container args và test JVM.
-6. Dùng `-Djdk.instrument.traceUsage=true` trong môi trường kiểm thử để tìm thư viện tự sử dụng Instrumentation API.
-7. Chạy test với `-XX:-EnableDynamicAgentLoading` để phát hiện dependency vào dynamic attach.
-8. Chỉ dùng `-XX:+DisableAttachMechanism` khi đã đánh giá ảnh hưởng đến `jcmd`, profiler và công cụ vận hành.
-9. Xác minh agent JAR, quyền file, user chạy service và quyền truy cập process.
-10. Ghi lại chính sách, người phê duyệt, thời hạn và cách thu hồi quyền dynamic loading.
+1. Inventory startup and dynamic agents used by the application, frameworks, profilers, and test tools.
+2. Move permanently needed agents to startup loading if tools support it.
+3. Choose environment-specific policies: block dynamic loading in standard production; opt in only in approved environments.
+4. Confirm vendor/JDK version and `EnableDynamicAgentLoading` support on the actual runtime.
+5. Check all configuration sources: command line, `JAVA_TOOL_OPTIONS`, service definitions, container args, and test JVMs.
+6. Use `-Djdk.instrument.traceUsage=true` in test environments to find libraries self-using the Instrumentation API.
+7. Run tests with `-XX:-EnableDynamicAgentLoading` to uncover dependencies on dynamic attach.
+8. Only use `-XX:+DisableAttachMechanism` after evaluating the impact on `jcmd`, profilers, and operational tools.
+9. Verify agent JARs, file permissions, service user, and process access permissions.
+10. Document policy, approver, expiration, and revocation procedure for dynamic loading permission.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Oracle JDK 21 Release Notes — Warning Printed When an Agent Is Loaded into a Running VM](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html)
 - [Java SE 21 API — Instrumentation package](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/package-summary.html)

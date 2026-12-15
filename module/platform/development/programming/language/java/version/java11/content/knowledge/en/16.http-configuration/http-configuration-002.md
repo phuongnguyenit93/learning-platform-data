@@ -1,22 +1,22 @@
-# HttpResponse.previousResponse() và chuỗi chuyển hướng — Cấu hình HTTP trong Java 11+
+# HttpResponse.previousResponse() and Redirect Chains — HTTP Configuration in Java 11+
 
-> **Mục tiêu:** Hiểu cách Java HTTP Client theo dõi các **phản hồi trung gian** khi tự động chuyển hướng HTTP (redirect), đọc chuỗi `HttpResponse.previousResponse()` từ phản hồi cuối trở về các bước trước đó, và chọn chính sách `HttpClient.Redirect` an toàn. Các API minh họa xuất hiện trong **Java 11** và vẫn còn được hỗ trợ trên JDK hiện đại.
+> **Goal:** Understand how the Java HTTP Client tracks **intermediate responses** during automatic HTTP redirection, traverse the `HttpResponse.previousResponse()` chain from the final response back to earlier steps, and choose a safe `HttpClient.Redirect` policy. The APIs demonstrated were introduced in **Java 11** and remain supported in modern JDKs.
 
-## 1. Sau bài này bạn làm được gì?
+## 1. What will you be able to do after this lesson?
 
-1. Phân biệt **request ban đầu**, phản hồi `3xx` trung gian và **phản hồi cuối**.
-2. Giải thích kiểu trả về `Optional<HttpResponse<T>>` của `previousResponse()` và khi nào nó rỗng.
-3. Cấu hình `Redirect.NEVER`, `Redirect.NORMAL`, `Redirect.ALWAYS` đúng mục đích; biết **mặc định Java 11 là `NEVER`**.
-4. Duyệt đúng thứ tự chuỗi response, phân biệt `response.uri()`, `response.request().uri()` và `Location`.
-5. Hiểu tại sao `body()` của response lấy **qua `previousResponse()`** là **`null`**, dù response cuối có thể có `String` hoặc `byte[]`.
-6. Chạy một chương trình kiểm thử cục bộ có chuỗi `302 → 301 → 200` để nhìn thấy kết quả thực.
-7. Hiểu khác biệt giữa `302` (POST có thể chuyển GET) và `307` (giữ method và body) với một chương trình thử thứ hai.
-8. Biết khi nào phải **tự kiểm tra đích redirect** để tránh SSRF, rò rỉ credential, HTTPS downgrade, vòng lặp hoặc chuỗi quá dài.
-9. Thiết kế xử lý lỗi, timeout và kiểm thử tương thích Java 11 mà không dựa vào API lỗi thời.
+1. Distinguish the **initial request**, intermediate `3xx` responses, and the **final response**.
+2. Explain the `Optional<HttpResponse<T>>` return type of `previousResponse()` and when it is empty.
+3. Configure `Redirect.NEVER`, `Redirect.NORMAL`, and `Redirect.ALWAYS` appropriately; know that **Java 11 defaults to `NEVER`**.
+4. Traverse the response chain in the correct order and distinguish `response.uri()`, `response.request().uri()`, and `Location`.
+5. Understand why `body()` of a response obtained **via `previousResponse()`** is **`null`**, even when the final response has a `String` or `byte[]`.
+6. Run a local test program with a `302 → 301 → 200` chain to observe actual results.
+7. Understand the difference between `302` (POST can convert to GET) and `307` (preserves method and body) with a second test program.
+8. Know when to **manually validate redirect targets** to prevent SSRF, credential leakage, HTTPS downgrades, loops, or overly long chains.
+9. Design error handling, timeouts, and tests compatible with Java 11 without relying on deprecated APIs.
 
-## 2. Redirect, phản hồi trung gian và phản hồi cuối
+## 2. Redirects, intermediate responses, and the final response
 
-Máy chủ có thể trả một trạng thái thuộc nhóm `3xx` và header `Location` để cho biết tài nguyên cần truy cập tại một URI khác. Ví dụ:
+A server may return a `3xx` status and a `Location` header indicating that the resource should be accessed at another URI. For example:
 
 ~~~text
 GET /start HTTP/1.1
@@ -40,17 +40,17 @@ HTTP/1.1 200 OK
 body: finished
 ~~~
 
-Ở đây có ba lần giao tiếp HTTP:
+Here there are three HTTP exchanges:
 
-- **Lần 1:** `/start` trả `302` và đề nghị chuyển tới `/middle`.
-- **Lần 2:** `/middle` trả `301` và đề nghị chuyển tiếp tới `/final`.
-- **Lần 3:** `/final` trả `200` với body `finished`.
+- **Step 1:** `/start` returns `302` and suggests redirecting to `/middle`.
+- **Step 2:** `/middle` returns `301` and suggests redirecting onward to `/final`.
+- **Step 3:** `/final` returns `200` with body `finished`.
 
-Nếu client **được cấu hình tự theo redirect**, lời gọi `send(...)` có thể trả trực tiếp response cuối cùng là `200`. Những response trung gian không biến mất: có thể truy cập chúng qua `previousResponse()`.
+If the client is **configured to follow redirects automatically**, the `send(...)` call can directly return the final `200` response. The intermediate responses do not disappear: they can be accessed through `previousResponse()`.
 
-Nếu client **không theo redirect**, lời gọi `send(...)` trả response `302` đầu tiên. Khi ấy `previousResponse()` thường rỗng vì client không thực hiện một request tiếp theo từ redirect đó.
+If the client **does not follow redirects**, the `send(...)` call returns the initial `302` response. In that case `previousResponse()` is normally empty because the client did not issue a follow-up request from that redirect.
 
-### Dạng dữ liệu của chuỗi previousResponse
+### Shape of the previousResponse chain
 
 ~~~text
 result:       200 /final, body = "finished"
@@ -68,13 +68,13 @@ intermediate: 302 /start, body = null
 Optional.empty()
 ~~~
 
-**Hướng truy xuất là từ cuối về đầu**, chứ không phải từ `/start` đến `/final`. Muốn hiển thị theo thứ tự thời gian, bạn phải thu thập các node rồi đảo danh sách.
+**The traversal direction is from end to beginning**, not from `/start` to `/final`. To display them in chronological order, you must collect the nodes and reverse the list.
 
-**Lưu ý quan trọng:** Theo Javadoc Java 11, intermediate response có thể xuất hiện do **redirection hoặc authentication**. Vì vậy tên `previousResponse` không có nghĩa tất cả node trước đó đều phải là `3xx`. Muốn gọi một node là “redirect hop” thì kiểm `statusCode()` và header/chính sách liên quan.
+**Important note:** According to the Java 11 Javadoc, an intermediate response can appear due to **redirection or authentication**. Therefore, the name `previousResponse` does not mean every preceding node must be `3xx`. To treat a node as a "redirect hop", check `statusCode()` and the relevant headers/policy.
 
-## 3. Cấu hình chính sách chuyển hướng của HttpClient
+## 3. Configuring the redirect policy on HttpClient
 
-Java 11 dùng enum `HttpClient.Redirect`, cấu hình khi tạo client:
+Java 11 uses the `HttpClient.Redirect` enum, configured when building the client:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -83,33 +83,33 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ~~~
 
-Đây là **đoạn mã minh họa trong method**; cần import `HttpClient` và `Duration`. Một client sau khi tạo có cấu hình cố định; bạn có thể dùng lại cho nhiều request. Chính sách redirect đặt **ở client**, không phải trên từng `HttpRequest.Builder`.
+This is an **illustrative snippet inside a method**; imports for `HttpClient` and `Duration` are required. Once created, a client has fixed configuration; you can reuse it across many requests. The redirect policy is set **on the client**, not on individual `HttpRequest.Builder` instances.
 
-### Ba chính sách còn dùng được trên JDK hiện đại
+### Three policies still applicable on modern JDKs
 
-| Chính sách | Ý nghĩa | Ứng dụng điển hình |
+| Policy | Meaning | Typical use |
 | --- | --- | --- |
-| `HttpClient.Redirect.NEVER` | **Không tự động** chuyển tới Location | Cần xét/kiểm tra từng đích hoặc muốn tự xử lý 3xx |
-| `HttpClient.Redirect.NORMAL` | Theo redirect thông thường **trừ hướng HTTPS → HTTP** | Request đến nguồn đáng tin, muốn tránh tự hạ cấp TLS |
-| `HttpClient.Redirect.ALWAYS` | Cho phép tự động theo redirect, gồm cả trường hợp có thể hạ cấp HTTPS → HTTP | Chỉ cân nhắc khi có chính sách bảo mật cụ thể; không phải lựa chọn an toàn mặc định |
+| `HttpClient.Redirect.NEVER` | **Do not automatically** redirect to Location | Need to inspect/validate each target or handle 3xx manually |
+| `HttpClient.Redirect.NORMAL` | Follow normal redirects **except HTTPS → HTTP** | Requests to trusted sources where automatic TLS downgrade must be avoided |
+| `HttpClient.Redirect.ALWAYS` | Allow automatically following redirects, including potential HTTPS → HTTP downgrade | Consider only with a specific security policy; not a safe default choice |
 
-**Mặc định:** `HttpClient.newHttpClient()` tương đương một client có các thiết lập mặc định, bao gồm `Redirect.NEVER`. Tương tự, `HttpClient.newBuilder().build()` mặc định `NEVER` nếu không gọi `followRedirects`. Muốn tự theo redirect, phải cấu hình rõ ràng.
+**Default:** `HttpClient.newHttpClient()` corresponds to a client with default settings, including `Redirect.NEVER`. Likewise, `HttpClient.newBuilder().build()` defaults to `NEVER` if `followRedirects` is not called. To follow redirects automatically, you must configure it explicitly.
 
-Bạn có thể đọc lại chính sách:
+You can read back the policy:
 
 ~~~java
 System.out.println(client.followRedirects());
 ~~~
 
-Đối với một client cấu hình `NORMAL`, dòng này in `NORMAL`; với client mặc định, in `NEVER`.
+For a client configured with `NORMAL`, this line prints `NORMAL`; for a default client, it prints `NEVER`.
 
-### Vì sao NORMAL không đồng nghĩa “an toàn tuyệt đối”?
+### Why does NORMAL not mean "completely safe"?
 
-`NORMAL` chỉ định không tự chuyển từ HTTPS sang HTTP. Nó **không** thay thế kiểm tra host, port, DNS, địa chỉ mạng nội bộ, quyền gửi dữ liệu hoặc quy tắc chia sẻ credential. Một HTTPS redirect sang **HTTPS host khác** có thể vẫn làm ứng dụng đi đến đích không mong muốn nếu tin tưởng URL bên ngoài một cách mù quáng.
+`NORMAL` only specifies not automatically switching from HTTPS to HTTP. It does **not** replace checking the host, port, DNS, internal network addresses, data-sending permissions, or credential-sharing rules. An HTTPS redirect to a **different HTTPS host** can still take the application to an unintended target if external URLs are trusted blindly.
 
-`ALWAYS` không có nghĩa client bỏ qua mọi quy định của giao thức; nó chỉ biểu thị lựa chọn redirect trong API. Đối với request chứa token, cookie hay dữ liệu nhạy cảm, tuyệt đối không xem `ALWAYS` là tùy chọn “nhanh, tiện và không rủi ro”.
+`ALWAYS` does not mean the client ignores all protocol rules; it only indicates the redirect option in the API. For requests carrying tokens, cookies, or sensitive data, never treat `ALWAYS` as a "fast, convenient, and risk-free" option.
 
-### Cấu hình không cần tự viết vòng lặp gửi lại
+### Configuring without writing a manual retry loop
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -125,24 +125,24 @@ HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 ~~~
 
-**Mã minh họa**, không phải chương trình hoàn chỉnh; cần import, xử lý ngoại lệ và endpoint thực. Nếu server cho phép redirect phù hợp, client tự xử lý các bước trung gian và có thể trả response cuối; nhưng **không** có cam kết rằng `example.com` thực sự cung cấp những path trên.
+**Illustrative code**, not a complete program; imports, exception handling, and a real endpoint are required. If the server provides an eligible redirect, the client handles the intermediate steps automatically and can return the final response; however, there is **no** guarantee that `example.com` actually serves those paths.
 
-## 4. API previousResponse(): Optional chứa gì?
+## 4. The previousResponse() API: what does the Optional hold?
 
-Chữ ký Java 11:
+Java 11 signature:
 
 ~~~java
 Optional<HttpResponse<T>> previousResponse();
 ~~~
 
-`T` là kiểu body của `HttpResponse<T>`, quyết định bởi `BodyHandler<T>` lúc gửi request. Phương thức trả:
+`T` is the body type of `HttpResponse<T>`, determined by the `BodyHandler<T>` at send time. The method returns:
 
-- **`Optional.empty()`** nếu không có intermediate response nào được nhận trong lịch sử response này.
-- **`Optional.of(previous)`** nếu có một intermediate response trực tiếp đứng trước node hiện tại.
-- Mỗi `previous` lại có `previousResponse()` của riêng nó, tạo thành chuỗi liên kết.
-- Các node trung gian có thể liên quan redirect hoặc authentication, không nhất thiết chỉ các status `301`/`302`.
+- **`Optional.empty()`** if no intermediate response was received in this response's history.
+- **`Optional.of(previous)`** if there is an intermediate response directly preceding the current node.
+- Each `previous` has its own `previousResponse()`, forming a linked chain.
+- Intermediate nodes can relate to redirection or authentication, not necessarily only `301`/`302` statuses.
 
-Ví dụ đọc một bước:
+Example of reading one step:
 
 ~~~java
 Optional<HttpResponse<String>> previous =
@@ -155,11 +155,11 @@ if (previous.isPresent()) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong một method** với `response` kiểu `HttpResponse<String>`. Cần import `Optional`. Không gọi `previous.get()` khi `isPresent() == false`; điều đó làm ném `NoSuchElementException`.
+This is an **illustrative snippet inside a method** with `response` of type `HttpResponse<String>`. An `Optional` import is required. Do not call `previous.get()` when `isPresent() == false`; that throws `NoSuchElementException`.
 
-### 4.1. Body của intermediate response là null
+### 4.1. The body of an intermediate response is null
 
-Javadoc Java 11 của `HttpResponse.body()` nêu rõ: **nếu response này được trả bởi `previousResponse()`, `body()` trả `null`**.
+The Java 11 Javadoc of `HttpResponse.body()` explicitly states: **if this response was returned by `previousResponse()`, `body()` returns `null`**.
 
 ~~~java
 HttpResponse<String> hop = response
@@ -169,37 +169,37 @@ HttpResponse<String> hop = response
 System.out.println(hop.body() == null);  // true
 ~~~
 
-Đoạn code minh họa với điều kiện chuỗi có intermediate response. Nó **không** có nghĩa server không gửi body trong một phản hồi redirect; điều đó chỉ nói `HttpResponse` trung gian không giữ body cho bạn truy cập.
+Illustrative code assuming the chain has an intermediate response. It does **not** mean the server sent no body in a redirect response; it only states that the intermediate `HttpResponse` does not retain the body for you to access.
 
-Đừng nhầm:
+Do not confuse:
 
-- `body() == null` ở **intermediate response** do `previousResponse`: hành vi API.
-- `body() == null` của response cuối dùng `BodyHandlers.discarding()`: do bạn chọn kiểu `Void` và bỏ body.
-- Body rỗng `""` của response cuối dùng `BodyHandlers.ofString()`: một `String` dài 0, **không giống null**.
-- Response cuối nhận `204 No Content`: không có body theo ngữ nghĩa HTTP; handler quyết định kiểu giá trị nhận được.
+- `body() == null` on an **intermediate response** from `previousResponse`: API behavior.
+- `body() == null` on the final response using `BodyHandlers.discarding()`: because you chose type `Void` and discarded the body.
+- Empty body `""` on the final response using `BodyHandlers.ofString()`: a `String` of length 0, **not the same as null**.
+- Final response receiving `204 No Content`: no body per HTTP semantics; the handler determines the value type received.
 
-### 4.2. Những metadata vẫn đọc được từ intermediate response
+### 4.2. Metadata still readable from an intermediate response
 
-| Thuộc tính | Ý nghĩa trên một node |
+| Property | Meaning on a node |
 | --- | --- |
-| `statusCode()` | Status của **chính response đó**: có thể `301`, `302`, `401`... |
-| `uri()` | URI **đã nhận response** ở bước đó |
-| `request()` | `HttpRequest` tương ứng với bước đó, có thể **khác request ban đầu** |
-| `headers()` | Các response headers của chính bước đó, có thể gồm `Location` |
-| `version()` | Phiên bản HTTP thực tế của bước đó |
-| `previousResponse()` | Optional chứa node còn trước nữa |
-| `body()` | **null** nếu node được lấy từ `previousResponse()` |
+| `statusCode()` | Status of **that response itself**: could be `301`, `302`, `401`, etc. |
+| `uri()` | The URI **that received the response** at that step |
+| `request()` | The `HttpRequest` corresponding to that step, which may **differ from the initial request** |
+| `headers()` | The response headers of that step itself, which may include `Location` |
+| `version()` | The actual HTTP version of that step |
+| `previousResponse()` | Optional holding the even earlier node |
+| `body()` | **null** if the node was obtained from `previousResponse()` |
 
-**Ví dụ:** Với chuỗi `/start → /middle → /final`, response cuối có `uri().getPath() == "/final"`, node `previous1` có `uri().getPath() == "/middle"` và node `previous2` có `uri().getPath() == "/start"`.
+**Example:** For the chain `/start → /middle → /final`, the final response has `uri().getPath() == "/final"`, node `previous1` has `uri().getPath() == "/middle"`, and node `previous2` has `uri().getPath() == "/start"`.
 
-### 4.3. Phân biệt response.uri(), request().uri() và Location
+### 4.3. Distinguishing response.uri(), request().uri(), and Location
 
-- `response.uri()` là URI **đã nhận response tại node đang xét**.
-- `response.request().uri()` là URI request tương ứng, có thể thay đổi do redirect so với object request khởi tạo ở đầu.
-- `response.headers().firstValue("Location")` là **giá trị header do server cung cấp**. Nó có thể là đường dẫn tương đối, URL tuyệt đối hoặc không có; không tự có nghĩa client đã theo URL đó.
-- `request.uri()` của request khởi tạo vẫn thể hiện đích ban đầu; **đừng dùng nó thay cho URI cuối** sau khi client tự theo redirect.
+- `response.uri()` is the URI **that received the response at the node under inspection**.
+- `response.request().uri()` is the corresponding request URI, which may have changed due to redirects compared to the request object initially constructed.
+- `response.headers().firstValue("Location")` is the **header value provided by the server**. It may be a relative path, an absolute URL, or absent; it does not by itself mean the client followed that URL.
+- `request.uri()` of the initial request still reflects the original target; **do not use it in place of the final URI** after the client follows redirects automatically.
 
-Một Location tương đối như `/middle` có thể được diễn giải thành đích kế tiếp dựa trên URI tại bước response, ví dụ:
+A relative Location such as `/middle` can be resolved into the next target against the URI at the response step, for example:
 
 ~~~java
 URI next = currentResponse.uri().resolve(
@@ -208,16 +208,16 @@ URI next = currentResponse.uri().resolve(
                 .orElseThrow());
 ~~~
 
-**Mã minh họa**, không tự gửi tiếp request. Cần kiểm giá trị Location, scheme, host, port và chính sách ứng dụng trước khi thực sự truy cập; `URI.resolve` chỉ thực hiện giải quyết URI, **không** làm validation bảo mật. Nếu Location thiếu, `orElseThrow()` ném exception.
+**Illustrative code**, does not automatically send a follow-up request. You must inspect the Location value, scheme, host, port, and application policy before actually accessing it; `URI.resolve` only performs URI resolution, **not** security validation. If Location is missing, `orElseThrow()` throws an exception.
 
-## 5. Chương trình chạy được: chuỗi 302 → 301 → 200
+## 5. Runnable program: 302 → 301 → 200 chain
 
-Chương trình này dùng server HTTP **trên loopback** (`127.0.0.1`), cổng do hệ điều hành chọn. Không cần Internet, DNS hay tài khoản nào. Nó kiểm hai client:
+This program uses an HTTP server **on loopback** (`127.0.0.1`), with an OS-chosen port. No Internet, DNS, or accounts are required. It tests two clients:
 
-1. Client **mặc định `NEVER`** nhận `302` tại `/start` và không đi tiếp.
-2. Client `NORMAL` tự theo `/start → /middle → /final`, trả `200`, rồi duyệt chuỗi `previousResponse()`.
+1. The **default `NEVER`** client receives `302` at `/start` and does not proceed further.
+2. The `NORMAL` client automatically follows `/start → /middle → /final`, returns `200`, and then traverses the `previousResponse()` chain.
 
-Tạo tệp **`RedirectChainDemo.java`**:
+Create file **`RedirectChainDemo.java`**:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -279,7 +279,7 @@ public class RedirectChainDemo {
                     .GET()
                     .build();
 
-            // Không cấu hình redirect => mặc định NEVER.
+            // Redirect not configured => defaults to NEVER.
             HttpClient noFollow = HttpClient.newBuilder()
                     .version(HttpClient.Version.HTTP_1_1)
                     .build();
@@ -303,8 +303,8 @@ public class RedirectChainDemo {
                     "direct.hasPrevious="
                             + direct.previousResponse().isPresent());
 
-            // NORMAL cho phép các chuyển hướng http -> http
-            // của fixture cục bộ này.
+            // NORMAL allows the http -> http redirects
+            // of this local fixture.
             HttpClient follow = HttpClient.newBuilder()
                     .version(HttpClient.Version.HTTP_1_1)
                     .followRedirects(HttpClient.Redirect.NORMAL)
@@ -325,7 +325,7 @@ public class RedirectChainDemo {
             System.out.println(
                     "final.body=" + result.body());
 
-            // Duyệt ngược: từ response cuối về các hop trước.
+            // Walk backward: from final response to previous hops.
             HttpResponse<String> node = result;
             int hop = 0;
 
@@ -349,18 +349,18 @@ public class RedirectChainDemo {
 }
 ~~~
 
-### Cách chạy
+### How to run
 
-Dùng JDK đầy đủ có module `jdk.httpserver`:
+Use a full JDK that includes the `jdk.httpserver` module:
 
 ~~~bash
 javac --add-modules jdk.httpserver RedirectChainDemo.java
 java --add-modules jdk.httpserver RedirectChainDemo
 ~~~
 
-Mã client thuộc module Java SE `java.net.http`; `com.sun.net.httpserver.HttpServer` thuộc module JDK `jdk.httpserver` và **chỉ dùng để dựng server thử nghiệm**. Chương trình tương thích Java 11 và các JDK mới hỗ trợ các module này.
+The client code belongs to the Java SE module `java.net.http`; `com.sun.net.httpserver.HttpServer` belongs to the JDK module `jdk.httpserver` and is **only used to stand up a test server**. The program is compatible with Java 11 and modern JDKs supporting these modules.
 
-**Stdout đã được kiểm bằng chạy thực tế trên JDK:**
+**Stdout verified by actual execution on JDK:**
 
 ~~~text
 default.policy=NEVER
@@ -377,24 +377,24 @@ previous2=302:/start:bodyIsNull=true
 previous.count=2
 ~~~
 
-### Phân tích tại sao output đúng
+### Analysis of why the output is correct
 
-1. `noFollow.followRedirects()` trả `NEVER` vì client không có `followRedirects(...)`. `direct` nhận ngay response `302` với header `Location: /middle` và `previousResponse()` rỗng.
-2. Request đầu tiên có URI `/start`. Client `follow` được đặt `NORMAL` nên tự xử lý `302` sang `/middle` rồi `301` sang `/final`.
-3. `result.statusCode() == 200` và `result.body() == "finished"` vì response cuối của server ở `/final` chứa byte UTF-8 đó.
-4. `result.uri().getPath()` và `result.request().uri().getPath()` đều là `/final` trong trường hợp này. Không lấy chúng làm URI ban đầu.
-5. `previousResponse()` của `200` trả node **gần nhất** là `301 /middle`; đọc thêm `previousResponse()` của node đó mới đến `302 /start`.
-6. Các node trung gian được đọc qua `previousResponse()` có `body() == null` **theo hợp đồng API**, nên hai dòng `bodyIsNull=true` không phản ánh rằng chúng đã có hoặc không có body trên dây.
-7. Có **hai** intermediate response nên `previous.count=2`. Không đếm `200` cuối là một “previous” hop.
-8. Chỉ in **path**, không in port động, nên stdout có thể lặp lại chính xác dù máy chọn cổng khác nhau.
+1. `noFollow.followRedirects()` returns `NEVER` because the client has no `followRedirects(...)`. `direct` immediately receives the `302` response with header `Location: /middle` and an empty `previousResponse()`.
+2. The first request has URI `/start`. The `follow` client is set to `NORMAL`, so it automatically handles `302` to `/middle` and then `301` to `/final`.
+3. `result.statusCode() == 200` and `result.body() == "finished"` because the server's final response at `/final` contains those UTF-8 bytes.
+4. `result.uri().getPath()` and `result.request().uri().getPath()` are both `/final` in this case. Do not treat them as the initial URI.
+5. `previousResponse()` on `200` returns the **most recent** node `301 /middle`; calling `previousResponse()` again on that node reaches `302 /start`.
+6. The intermediate nodes read via `previousResponse()` have `body() == null` **by API contract**, so the two `bodyIsNull=true` lines do not indicate whether they did or did not have a body on the wire.
+7. There are **two** intermediate responses, so `previous.count=2`. The final `200` is not counted as a "previous" hop.
+8. Only the **path** is printed, not the dynamic port, so stdout is deterministically reproducible even if the OS chooses different ports.
 
-**Bài học thực hành:** nếu bạn chỉ đọc `result.statusCode()`, bạn sẽ thấy `200` và bỏ lỡ việc request đã đi qua `302`, `301`. `previousResponse()` giúp ghi nhận đường đi đó nhưng không lưu body trung gian.
+**Practical takeaway:** if you only read `result.statusCode()`, you will see `200` and miss that the request passed through `302` and `301`. `previousResponse()` helps record that path, though it does not store intermediate bodies.
 
-## 6. Duyệt chuỗi theo hướng ngược và hướng thời gian
+## 6. Traversing the chain backward and chronologically
 
-### 6.1. Duyệt ngược từ phản hồi cuối
+### 6.1. Walking backward from the final response
 
-Vì mỗi node chỉ chứa `Optional` của node ngay trước, có thể duyệt:
+Because each node only holds an `Optional` of its immediately preceding node, you can walk it as follows:
 
 ~~~java
 HttpResponse<String> node = response;
@@ -404,9 +404,9 @@ while (node.previousResponse().isPresent()) {
 }
 ~~~
 
-**Đoạn mã minh họa**, với `response` đã có. Với chuỗi demo, output sẽ lần lượt là `301 /middle` rồi `302 /start` (nếu chỉ xét phần path).
+**Illustrative snippet**, given an existing `response`. For the demo chain, the output will be `301 /middle` and then `302 /start` (considering only the path portion).
 
-Hoặc tránh lặp lời gọi `previousResponse()`:
+Or avoid calling `previousResponse()` twice per step:
 
 ~~~java
 Optional<HttpResponse<String>> previous =
@@ -419,11 +419,11 @@ while (previous.isPresent()) {
 }
 ~~~
 
-Đoạn trên cần import `java.util.Optional`. Nó tránh gọi `Optional.get()` khi Optional rỗng.
+The snippet above requires importing `java.util.Optional`. It avoids calling `Optional.get()` when the Optional is empty.
 
-### 6.2. Hiển thị lại theo thứ tự redirect đã diễn ra
+### 6.2. Reconstructing the order in which redirects occurred
 
-Nếu cần báo cáo `302 /start → 301 /middle → 200 /final`, thu thập nodes và đảo danh sách:
+If you need to report `302 /start → 301 /middle → 200 /final`, collect the nodes and reverse the list:
 
 ~~~java
 List<HttpResponse<String>> history = new ArrayList<>();
@@ -443,7 +443,7 @@ for (HttpResponse<String> item : history) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong một method**, cần import `List`, `ArrayList`, `Collections`; `response` có từ một lời gọi `send`/`sendAsync` hoàn tất. Với demo ba bước, ý nghĩa output:
+This is an **illustrative snippet inside a method**, requiring imports for `List`, `ArrayList`, `Collections`; `response` comes from a completed `send`/`sendAsync` call. With the three-step demo, meaning of the output:
 
 ~~~text
 302 /start
@@ -451,14 +451,14 @@ for (HttpResponse<String> item : history) {
 200 /final
 ~~~
 
-Phần tử cuối là **response cuối**, còn các phần tử trước là intermediate responses. Khi cần phân tích auth/redirect, nên gắn nhãn từng node theo status và không mặc định mọi node trong lịch sử là redirect.
+The last element is the **final response**, while earlier elements are intermediate responses. When analyzing auth/redirects, label each node by status and do not assume every node in the history is a redirect.
 
-### 6.3. Giới hạn độ dài lịch sử trong việc hiển thị/log
+### 6.3. Limiting history length when displaying/logging
 
-Trong code hiển thị production, đừng giả định chuỗi lịch sử vô hạn hoặc có ít hơn một số cố định. Thư viện HTTP có cơ chế xử lý việc theo redirect, nhưng ngưỡng/hành vi thực tế có thể phụ thuộc bản JDK và cấu hình. Khi tạo logger, parser hoặc redirect thủ công, đặt giới hạn phù hợp:
+In production display code, do not assume the history chain is infinite or guaranteed to be below a fixed number. The HTTP library has mechanisms for handling redirect following, but actual thresholds/behaviors can depend on the JDK version and configuration. When building a logger, parser, or manual redirect handler, set an appropriate cap:
 
 ~~~java
-int maxHistoryToShow = 20; // Giới hạn trình bày, không phải hằng số JDK.
+int maxHistoryToShow = 20; // Display limit, not a JDK constant.
 int count = 0;
 HttpResponse<String> current = response;
 
@@ -466,24 +466,24 @@ while (current.previousResponse().isPresent()
         && count < maxHistoryToShow) {
     current = current.previousResponse().get();
     count++;
-    // Ghi metadata đã được redaction, không log token nhạy cảm.
+    // Record redacted metadata; do not log sensitive tokens.
 }
 ~~~
 
-Đây là **mã minh họa**. `20` chỉ là cap do ứng dụng chọn cho việc log, **không phải số lần redirect tối đa được Java 11 bảo đảm**.
+This is **illustrative code**. `20` is just an application-chosen cap for logging, **not the maximum redirect count guaranteed by Java 11**.
 
-## 7. Header Location: URI tương đối, tuyệt đối và xử lý thủ công
+## 7. Location header: relative URIs, absolute URIs, and manual handling
 
-Header `Location` có thể là:
+The `Location` header can be:
 
-- Đường dẫn tuyệt đối trên cùng host, ví dụ `/middle`.
-- Đường dẫn tương đối, ví dụ `../next`.
-- URI tuyệt đối, ví dụ `https://other.example/path`.
-- Không có hoặc không hợp lệ, tùy phản hồi từ server.
+- An absolute path on the same host, e.g., `/middle`.
+- A relative path, e.g., `../next`.
+- An absolute URI, e.g., `https://other.example/path`.
+- Missing or invalid, depending on the server response.
 
-Đừng nhầm `Location` với `response.uri()`: một cái là **đích được đề xuất**, một cái là **nguồn response thực tế**.
+Do not confuse `Location` with `response.uri()`: one is the **proposed target**, the other is the **actual response source**.
 
-Nếu muốn **tự kiểm từng bước**, dùng client có `Redirect.NEVER` để ứng dụng tự kiểm status và Location:
+If you want to **validate each step yourself**, use a client with `Redirect.NEVER` so the application inspects the status and Location itself:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -505,42 +505,42 @@ if (status == 301 || status == 302
 
     URI candidate = response.uri().resolve(location);
 
-    // Kiểm tra candidate theo chính sách an toàn
-    // (scheme, host, port, mạng đích, quyền, hop limit ...)
-    // rồi mới quyết định có tạo request tiếp hay không.
+    // Validate candidate against security policy
+    // (scheme, host, port, destination network, permissions, hop limit, ...)
+    // before deciding whether to build the next request.
 }
 ~~~
 
-**Mã minh họa, không phải chương trình độc lập.** `client`, `request`, `URI` và xử lý `IOException`/`InterruptedException` cần có trong scope; đoạn này chủ động **không gửi tiếp** cho đến khi có validation phù hợp.
+**Illustrative code, not a standalone program.** `client`, `request`, `URI`, and `IOException`/`InterruptedException` handling must be in scope; this snippet deliberately **does not send the follow-up** until proper validation is performed.
 
-### Vì sao không chỉ dựa vào Location rồi gọi lại send ngay?
+### Why not just take Location and call send immediately?
 
-1. **Location có thể chuyển sang host khác.** Nếu bạn tự copy `Authorization`, API key, cookie hoặc body nhạy cảm của request gốc sang host mới, có thể làm rò bí mật.
-2. **Location có thể chuyển đến địa chỉ nội bộ/loopback.** Trong server-side app, redirect có thể mở đường cho SSRF nếu đích không được kiểm soát.
-3. **HTTPS → HTTP là hạ cấp bảo mật.** `Redirect.NORMAL` tránh tự động theo hướng này; một vòng lặp tự viết phải thực thi chính sách tương ứng.
-4. **Location có thể sai hoặc không tồn tại.** `URI.resolve`/`URI.create` có thể ném exception; ứng dụng cần xử lý và từ chối đúng cách.
-5. **Số bước chuyển hướng cần được giới hạn.** Một server có thể tạo loop `/a → /b → /a` hoặc chuỗi rất dài. Không gọi vô hạn trong vòng lặp tự viết.
-6. **HTTP method và body có thể thay đổi.** Không đơn giản gửi lại POST đến mọi đích bằng cách dùng cùng body publisher.
+1. **Location can redirect to a different host.** If you blindly copy `Authorization`, API keys, cookies, or sensitive bodies from the original request to the new host, you can leak secrets.
+2. **Location can point to an internal/loopback address.** In a server-side app, redirects can open an SSRF vector if the target is not controlled.
+3. **HTTPS → HTTP is a security downgrade.** `Redirect.NORMAL` avoids following this automatically; a hand-written loop must enforce the equivalent policy.
+4. **Location can be malformed or missing.** `URI.resolve`/`URI.create` can throw an exception; the application must handle and reject it properly.
+5. **The number of redirect steps must be bounded.** A server can produce a loop `/a → /b → /a` or a very long chain. Never loop infinitely in manual code.
+6. **HTTP method and body can change.** Do not simply resend a POST to every target using the same body publisher.
 
-Nếu cần manual redirect, hãy thiết kế **một bộ điều phối redirect có chính sách rõ ràng**, có limit, deadline, validation và xử lý idempotency. Không dùng vòng lặp generic sao chép mọi header và body sang Location.
+If manual redirects are needed, design **a redirect coordinator with explicit policies**, limits, deadlines, validation, and idempotency handling. Do not use a generic loop that copies every header and body to Location.
 
-## 8. Redirect với POST: 301/302 khác 307/308
+## 8. Redirects with POST: 301/302 differ from 307/308
 
-Phần này rất quan trọng khi request có side effect như tạo đơn hàng hoặc ghi dữ liệu.
+This section is critical when requests have side effects such as creating orders or writing data.
 
-Theo hành vi được ghi trong Javadoc Java 11 của `HttpClient.Redirect`:
+Per the Java 11 Javadoc behavior of `HttpClient.Redirect`:
 
-- Với **`301` và `302`**, request `POST` khi tự động redirect sẽ **được chuyển thành `GET`**.
-- Với **`307 Temporary Redirect` và `308 Permanent Redirect`**, ngữ nghĩa redirect là **giữ method** và body request; khi muốn gửi lại, BodyPublisher phải hỗ trợ việc phát lại phù hợp.
-- Với **`303 See Other`**, client thường chuyển sang GET theo ngữ nghĩa xem tài nguyên khác, ngoại trừ những khác biệt theo phương thức/cách triển khai; không dùng 303 như quy tắc bảo toàn POST body.
-- Vì vậy, **đừng suy luận từ URI cuối** rằng server đã nhận cùng phương thức và payload như request ban đầu.
-- Khi có dữ liệu không thể phát lại (stream chỉ dùng một lần), việc redirect có thể thất bại hoặc không thực hiện như bạn kỳ vọng; cần thiết kế BodyPublisher có khả năng gửi lại khi hợp đồng yêu cầu.
+- With **`301` and `302`**, a `POST` request on automatic redirect is **converted to `GET`**.
+- With **`307 Temporary Redirect` and `308 Permanent Redirect`**, redirect semantics **preserve the method** and request body; when resending, the BodyPublisher must support appropriate replay.
+- With **`303 See Other`**, the client generally switches to GET per the semantics of viewing another resource, subject to method/implementation differences; do not rely on 303 as a rule for preserving a POST body.
+- Therefore, **do not infer from the final URI** that the server received the same method and payload as the initial request.
+- When data cannot be replayed (a one-shot stream), redirection may fail or not behave as expected; design a replayable BodyPublisher when required by the contract.
 
-### Kiểm chứng thực tế bằng một server phản chiếu method
+### Empirical verification with a method-reflecting server
 
-Chương trình sau tạo `/redirect302` và `/redirect307`, cả hai chuyển tới `/reflect`. Endpoint `/reflect` trả chuỗi **method:số byte body** đã nhận.
+The following program creates `/redirect302` and `/redirect307`, both redirecting to `/reflect`. The `/reflect` endpoint returns the string **method:body-byte-count** received.
 
-Tạo tệp **`RedirectMethodDemo.java`**:
+Create file **`RedirectMethodDemo.java`**:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -574,7 +574,7 @@ public class RedirectMethodDemo {
 
         server.createContext("/reflect", exchange -> {
             try {
-                // Input trong fixture chỉ do test sinh, dài 3 byte.
+                // Input in this fixture is test-generated only, 3 bytes long.
                 byte[] received =
                         exchange.getRequestBody().readAllBytes();
 
@@ -634,14 +634,14 @@ public class RedirectMethodDemo {
 }
 ~~~
 
-Chạy trên JDK 11+:
+Run on JDK 11+:
 
 ~~~bash
 javac --add-modules jdk.httpserver RedirectMethodDemo.java
 java --add-modules jdk.httpserver RedirectMethodDemo
 ~~~
 
-**Stdout đã kiểm tra bằng chạy thực tế:**
+**Stdout verified by actual execution:**
 
 ~~~text
 redirect302.final=GET:0
@@ -650,52 +650,52 @@ redirect307.final=POST:3
 redirect307.previous=307
 ~~~
 
-### Giải thích
+### Explanation
 
-- Với status `302`, `HttpClient.Redirect.NORMAL` tạo request chuyển tới `/reflect` theo method **GET**, không gửi ba byte body gốc. Server in `GET:0`.
-- Với status `307`, method **POST** và body `abc` được giữ trong fixture này. Server in `POST:3`.
-- Response cuối của cả hai request là status `200` từ `/reflect`. `previousResponse()` của nó là node trung gian chứa `302` hoặc `307` tương ứng.
-- Phần code này **không khẳng định** mọi BodyPublisher stream đều có thể phát lại: nó dùng `BodyPublishers.ofString("abc")`, thích hợp cho ví dụ body nhỏ và có khả năng tái sử dụng.
-- `exchange.getRequestBody().readAllBytes()` chỉ xuất hiện trong **server test cục bộ nhận body 3 byte tự tạo**. Server sản xuất nhận đầu vào không đáng tin phải giới hạn số byte, không đọc vô hạn vào RAM.
-- Nếu nghiệp vụ là chuyển tiền hoặc đặt hàng, redirect POST có thể ảnh hưởng tính đúng đắn, quyền gửi dữ liệu và xử lý lặp. Kiểm tra hợp đồng server thay vì dựa vào mỗi status cuối.
+- With status `302`, `HttpClient.Redirect.NORMAL` creates a redirected request to `/reflect` using the **GET** method, without sending the original three body bytes. The server prints `GET:0`.
+- With status `307`, the **POST** method and body `abc` are preserved in this fixture. The server prints `POST:3`.
+- The final response of both requests is status `200` from `/reflect`. Its `previousResponse()` is the intermediate node holding `302` or `307` respectively.
+- This code **does not claim** every stream BodyPublisher can be replayed: it uses `BodyPublishers.ofString("abc")`, suitable for a small, reusable body example.
+- `exchange.getRequestBody().readAllBytes()` appears only in a **local test server receiving a self-generated 3-byte body**. A production server receiving untrusted input must bound byte counts rather than reading unbounded data into RAM.
+- If the business operation is transferring money or placing orders, redirecting a POST can affect correctness, data-sending authorization, and duplicate handling. Check the server contract instead of relying solely on the final status.
 
-## 9. previousResponse() với authentication và proxy
+## 9. previousResponse() with authentication and proxies
 
-Javadoc `HttpResponse.previousResponse()` định nghĩa intermediate response có thể đến từ **redirect hoặc authentication**.
+The `HttpResponse.previousResponse()` Javadoc defines that an intermediate response may come from **redirection or authentication**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
-Request không có thông tin xác thực phù hợp
+Request without suitable authentication credentials
         |
         v
 HTTP 401 Unauthorized (challenge)
         |
         v
-Authenticator / cơ chế auth của client xử lý
+Authenticator / client auth mechanism handles it
         |
         v
-Request có xác thực phù hợp
+Request with suitable authentication
         |
         v
 HTTP 200 OK
 ~~~
 
-Đây là **sơ đồ tình huống**, không phải khẳng định rằng mọi 401 đều được client tự khôi phục. Tự xử lý authentication phụ thuộc `Authenticator`, cấu hình client, server, proxy và loại auth.
+This is a **scenario diagram**, not a claim that every 401 is automatically recovered by the client. Automatic authentication handling depends on `Authenticator`, client configuration, server, proxy, and auth type.
 
-Những điều không nên giả định:
+Things you should not assume:
 
-- Có `previousResponse()` nghĩa là **chắc chắn đã redirect**. Nó cũng có thể phản ánh authentication exchange.
-- Không có `previousResponse()` nghĩa là **chưa bao giờ server gửi 3xx/401**. Ví dụ với `Redirect.NEVER`, response `302` trực tiếp có thể có `previousResponse()` rỗng.
-- Mọi status `401`/`407` đều tự tạo thêm request. Điều đó tùy cơ chế auth và cấu hình thực tế.
-- Từ một node intermediate có thể lấy lại **body lỗi/challenge** đầy đủ. Theo hợp đồng API, `body()` của node từ `previousResponse()` là `null`.
-- Header `Location` của response intermediate có thể được log nguyên văn mà không kiểm tra. Redirect URL có thể chứa query nhạy cảm; cần redaction nếu ghi log.
+- Having `previousResponse()` means **a redirect definitely occurred**. It can also reflect an authentication exchange.
+- Having no `previousResponse()` means **the server never sent 3xx/401**. For instance, with `Redirect.NEVER`, a direct `302` response can have an empty `previousResponse()`.
+- Every `401`/`407` status automatically triggers an additional request. That depends on the auth mechanism and actual configuration.
+- You can recover the full **error/challenge body** from an intermediate node. Per the API contract, `body()` on a node from `previousResponse()` is `null`.
+- The `Location` header of an intermediate response can be logged verbatim without checking. Redirect URLs can contain sensitive queries; redaction is required if logged.
 
-Nếu mục tiêu chính là chẩn đoán HTTP authentication, hãy dùng các kiểm thử tích hợp với realm/credentials kiểm soát, tuyệt đối tránh đưa token thật vào log hoặc tài liệu bài học.
+If your primary goal is diagnosing HTTP authentication, use integration tests with controlled realms/credentials, and strictly avoid putting real tokens into logs or lesson documentation.
 
-## 10. Kết quả send, sendAsync và thời điểm nhận chain
+## 10. send, sendAsync results, and when the chain is received
 
-Dùng `HttpClient.send(...)`:
+Using `HttpClient.send(...)`:
 
 ~~~java
 HttpResponse<String> response = client.send(
@@ -707,7 +707,7 @@ Optional<HttpResponse<String>> previous =
         response.previousResponse();
 ~~~
 
-Dùng `HttpClient.sendAsync(...)`:
+Using `HttpClient.sendAsync(...)`:
 
 ~~~java
 CompletableFuture<HttpResponse<String>> future =
@@ -726,31 +726,31 @@ CompletableFuture<Integer> previousCount = future.thenApply(r -> {
 });
 ~~~
 
-Hai đoạn trên là **minh họa trong method**, cần `client`, `request`, import và xử lý ngoại lệ phù hợp.
+Both snippets above are **illustrative inside a method**, requiring `client`, `request`, imports, and appropriate exception handling.
 
-- Chính sách `followRedirects` đặt trên **cùng loại HttpClient** nên áp dụng cho cả `send` lẫn `sendAsync`.
-- `send` trả response hoặc ngoại lệ sau khi chờ; `sendAsync` trả `CompletableFuture<HttpResponse<T>>`. Khi Future hoàn thành bình thường, bạn có thể duyệt `previousResponse()` như nhau.
-- HTTP status `301`, `302` hoặc `404` không tự trở thành exception chỉ vì nó không phải 2xx. Nếu redirect bị chặn bởi policy, client có thể trả trực tiếp response 3xx; ứng dụng tự kiểm `statusCode()`.
-- Nếu mạng hoặc xử lý response thất bại, `send` có thể ném `IOException`, `InterruptedException`; `sendAsync` có thể hoàn thành Future bất thường. **Không phải lúc nào cũng có response cuối để duyệt chain**.
-- Với handler `ofString`/`ofByteArray`, body cuối được tích lũy trước khi Future hoàn thành bình thường. Với `ofInputStream`, Future có thể hoàn thành khi mới có headers, còn caller phải đọc/đóng stream của response **cuối**; body của intermediate vẫn là `null`.
+- The `followRedirects` policy is configured on the **same HttpClient**, so it applies to both `send` and `sendAsync`.
+- `send` returns a response or throws an exception after waiting; `sendAsync` returns a `CompletableFuture<HttpResponse<T>>`. Once the Future completes normally, you can traverse `previousResponse()` in the same way.
+- HTTP statuses `301`, `302`, or `404` do not automatically become exceptions just because they are not 2xx. If a redirect is blocked by policy, the client can return the 3xx response directly; the application checks `statusCode()` itself.
+- If the network or response processing fails, `send` can throw `IOException` or `InterruptedException`; `sendAsync` can complete the Future exceptionally. **There is not always a final response to traverse the chain.**
+- With `ofString`/`ofByteArray` handlers, the final body is accumulated before the Future completes normally. With `ofInputStream`, the Future may complete as soon as headers arrive, and the caller must read/close the stream of the **final** response; intermediate bodies remain `null`.
 
-### Không tự động biến status 404 sau redirect thành “thành công”
+### Do not automatically treat a 404 status after a redirect as "success"
 
-Giả sử:
+Suppose:
 
 ~~~text
 GET /old -> 301 Location: /new -> 404 Not Found
 ~~~
 
-Khi client theo redirect, `response.statusCode() == 404` và `previousResponse()` có thể chứa `301`. Việc redirect xảy ra **không đảm bảo** đích cuối hợp lệ hoặc nghiệp vụ thành công. Kiểm cả status cuối và URI cuối.
+When the client follows the redirect, `response.statusCode() == 404` and `previousResponse()` may contain `301`. The fact that redirection occurred **does not guarantee** that the final target is valid or that the operation succeeded. Check both the final status and the final URI.
 
-## 11. Bảo mật khi tự theo chuyển hướng
+## 11. Security when automatically following redirects
 
-Đây là nơi cấu hình redirect ảnh hưởng trực tiếp đến quyền truy cập dữ liệu.
+This is where redirect configuration directly affects data access.
 
-### 11.1. Thay đổi origin là ranh giới tin cậy
+### 11.1. Origin change is a trust boundary
 
-Origin thường được phân biệt bởi scheme, hostname và port. Một redirect có thể đưa request từ:
+An origin is typically distinguished by scheme, hostname, and port. A redirect can move a request from:
 
 ~~~text
 https://api.example.com/private
@@ -759,12 +759,12 @@ https://api.example.com/private
 https://other.example/collect
 ~~~
 
-Ngay cả khi vẫn là HTTPS, đích mới thuộc một bên khác hoặc một ranh giới trust khác.
+Even if it remains HTTPS, the new target belongs to another party or a different trust boundary.
 
-- Không **tự động sao chép** `Authorization`, API key, cookie thủ công hay body nhạy cảm sang origin mới khi chưa kiểm chính sách.
-- Dùng các khả năng quản lý auth/cookie của client theo contract, nhưng không coi implementation là cơ chế kiểm URL phía ứng dụng thay bạn.
-- Khi request chứa bí mật, bạn có thể chọn `Redirect.NEVER` để kiểm status/Location và tự quyết định có cho follow không.
-- Hạn chế ghi full redirect URL vào log khi có query param nhạy cảm.
+- Do not **automatically copy** `Authorization`, API keys, manual cookies, or sensitive bodies to a new origin without checking policy.
+- Use the client's auth/cookie management features per their contract, but do not treat the implementation as an application-side URL validator acting on your behalf.
+- When a request carries secrets, you can choose `Redirect.NEVER` to inspect the status/Location and decide yourself whether to follow.
+- Avoid writing full redirect URLs to logs when sensitive query parameters may be present.
 
 ### 11.2. HTTPS downgrade
 
@@ -775,47 +775,47 @@ https://secure.example/path
 http://insecure.example/path
 ~~~
 
-`Redirect.NORMAL` của Java 11 **không** tự chuyển từ HTTPS sang HTTP. `Redirect.ALWAYS` cho phép chính sách redirect rộng hơn, bao gồm hướng chuyển này, nhưng **không** có nghĩa bạn nên bật nó trong ứng dụng mang dữ liệu nhạy cảm.
+Java 11's `Redirect.NORMAL` does **not** automatically redirect from HTTPS to HTTP. `Redirect.ALWAYS` allows a broader redirect policy, including this transition, but that does **not** mean you should enable it in applications carrying sensitive data.
 
-Không tắt TLS certificate validation chỉ để “redirect chạy được”. Với HTTPS, vẫn phải bảo đảm xác thực chứng chỉ/host phù hợp.
+Do not disable TLS certificate validation just to "make redirects work". With HTTPS, proper certificate/host validation must still be maintained.
 
-### 11.3. SSRF và mạng nội bộ
+### 11.3. SSRF and internal networks
 
-Trong web server/worker có khả năng gọi URL do người dùng đưa vào, redirect có thể là con đường để truy cập:
+In a web server/worker capable of calling user-supplied URLs, redirects can be an avenue to access:
 
-- `127.0.0.1` hoặc các địa chỉ loopback khác;
-- địa chỉ mạng riêng hoặc service nội bộ;
-- endpoint metadata của hạ tầng;
-- những cổng không nằm trong phạm vi nghiệp vụ.
+- `127.0.0.1` or other loopback addresses;
+- private network addresses or internal services;
+- infrastructure metadata endpoints;
+- ports outside the intended business scope.
 
-**Đừng chỉ kiểm URL ban đầu rồi cho phép auto redirect tới mọi nơi.** Việc giải quyết DNS, thay đổi địa chỉ theo thời gian và chuyển host khiến kiểm tra bằng chuỗi hostname đơn giản không đủ. Chính sách chống SSRF phải được thực thi ở tầng URL và ở **network egress boundary** phù hợp. Một số hệ thống cần khóa cả proxy, DNS, dải địa chỉ/cổng đích.
+**Do not validate only the initial URL and then allow auto redirects anywhere.** DNS resolution, address changes over time, and host switches make simple hostname string checks insufficient. SSRF protections must be enforced at the URL layer and at the appropriate **network egress boundary**. Some systems also need to lock down proxies, DNS, and allowed destination address/port ranges.
 
-### 11.4. Vòng lặp và nhiều hop
+### 11.4. Loops and excessive hops
 
-Ví dụ:
+Example:
 
 ~~~text
 /a --302--> /b --302--> /a --302--> ...
 ~~~
 
-Client có thể có cách giới hạn/chấm dứt redirect riêng theo implementation. **Không ghi cứng một số hop tối đa như một bảo đảm portable của Java 11** nếu API không tài liệu hóa. Nếu tự làm redirect, luôn có:
+The client may have implementation-specific ways to limit/terminate redirects. **Do not hard-code a maximum hop count as a portable Java 11 guarantee** if the API does not document it. If you implement redirects manually, always include:
 
-- Số hop tối đa (chính sách ứng dụng);
-- Deadline tổng và timeout cho từng request;
-- Kiểm URI đích hợp lệ;
-- Chính sách thay đổi method và body;
-- Kiểm nguồn/đích cho mỗi bước;
-- Cơ chế xử lý loop hoặc URL lặp.
+- A maximum hop count (application policy);
+- An overall deadline and per-request timeout;
+- Validation of target URIs;
+- Method and body change policies;
+- Source/target checks at every step;
+- Loop or repeated-URL detection.
 
-Đừng tạo vòng lặp `while(true)` theo Location mà không có điều kiện dừng.
+Never write a `while(true)` loop following Location without a termination condition.
 
-### 11.5. POST và idempotency
+### 11.5. POST and idempotency
 
-Với request có side effect, timeout/redirect/cancellation **không chứng minh server chưa xử lý**. Nếu ứng dụng tạo đơn hàng, chuyển tiền hoặc ghi database, retry phải dựa trên hợp đồng idempotency phù hợp (ví dụ idempotency key hoặc endpoint có semantics an toàn). Một redirect làm thay đổi method như `302 POST → GET` càng cần được kiểm thử theo API thực tế.
+For requests with side effects, timeout/redirect/cancellation **does not prove the server has not already processed the request**. If the application creates orders, transfers funds, or writes to a database, retries must rely on a suitable idempotency contract (such as an idempotency key or safe endpoint semantics). A redirect that changes the method, such as `302 POST → GET`, should especially be tested against the actual API.
 
-## 12. Timeout, lỗi và xử lý response chuyển hướng
+## 12. Timeouts, errors, and handling redirected responses
 
-### 12.1. Timeout client và request
+### 12.1. Client and request timeouts
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -829,22 +829,22 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ~~~
 
-**Đoạn minh họa** với `uri` đã tồn tại. `connectTimeout` chỉ giới hạn thời gian tạo kết nối mới; `request.timeout` quản lý hạn thời gian request theo API. Không có bảo đảm rằng mỗi hop được phép dùng trọn một timeout mới tách rời mà không tính vào deadline nghiệp vụ. Với hệ thống phức tạp, có thể thêm **deadline tổng** do ứng dụng quản lý.
+**Illustrative snippet** with an existing `uri`. `connectTimeout` only limits the time to establish a new connection; `request.timeout` manages the request time limit per the API. There is no guarantee that each hop gets a completely separate full timeout budget independent of your business deadline. For complex systems, add an application-managed **overall deadline**.
 
-### 12.2. Ngoại lệ không đồng nghĩa HTTP status
+### 12.2. Exceptions are not the same as HTTP statuses
 
-| Tình huống | Kết quả thường gặp | Điều cần làm |
+| Situation | Typical outcome | What to do |
 | --- | --- | --- |
-| Server trả 301/302 và client `NEVER` | `HttpResponse` với status 3xx | Đọc `Location` và quyết định thủ công |
-| Server trả 301/302 và client `NORMAL` | Có thể theo redirect, trả response cuối | Kiểm URI/status cuối và history |
-| Server trả 404 ở đích cuối | `HttpResponse` có status 404 | Xử lý lỗi nghiệp vụ, có thể xem previousResponse |
-| DNS/TCP/TLS thất bại | `IOException` hoặc lớp con với `send` | Xử lý I/O, logging phù hợp |
-| Bị request timeout | `HttpTimeoutException`/lớp con | Dừng/hủy theo chính sách; không tự kết luận server chưa xử lý |
-| Thread chờ `send` bị ngắt | `InterruptedException` | Truyền lên hoặc khôi phục interrupt và thoát |
-| `sendAsync` gặp lỗi | Future hoàn thành bất thường | `handle`/`exceptionally`/`whenComplete` hoặc truyền Future cho caller |
-| Location xấu khi tự resolve | Exception URI hoặc lỗi validation ứng dụng | Từ chối redirect, không gửi sang đích tùy ý |
+| Server returns 301/302 and client is `NEVER` | `HttpResponse` with 3xx status | Read `Location` and decide manually |
+| Server returns 301/302 and client is `NORMAL` | May follow redirect, return final response | Check final URI/status and history |
+| Server returns 404 at final destination | `HttpResponse` with status 404 | Handle business error; optionally inspect previousResponse |
+| DNS/TCP/TLS failure | `IOException` or subclass with `send` | Handle I/O, log appropriately |
+| Request timeout exceeded | `HttpTimeoutException`/subclass | Stop/cancel per policy; do not assume server did not process |
+| Thread waiting on `send` interrupted | `InterruptedException` | Propagate or restore interrupt flag and exit |
+| `sendAsync` encounters error | Future completes exceptionally | `handle`/`exceptionally`/`whenComplete` or pass Future to caller |
+| Bad Location during manual resolve | URI exception or application validation error | Reject redirect; do not send to arbitrary target |
 
-### 12.3. Nhìn status cuối trước khi phân tích chuỗi
+### 12.3. Inspect the final status before analyzing the chain
 
 ~~~java
 HttpResponse<String> response = client.send(
@@ -855,50 +855,50 @@ HttpResponse<String> response = client.send(
 int code = response.statusCode();
 
 if (code >= 200 && code < 300) {
-    // Đánh giá body theo hợp đồng API.
+    // Evaluate body per API contract.
 } else if (code >= 300 && code < 400) {
-    // Có thể là redirect chưa theo, hoặc 3xx khác.
-    // Kiểm Location / chính sách ứng dụng.
+    // May be an unfollowed redirect, or another 3xx.
+    // Check Location / application policy.
 } else {
-    // 4xx, 5xx hoặc mã khác: xử lý theo API.
+    // 4xx, 5xx, or other code: handle per API.
 }
 ~~~
 
-Đây là **đoạn mã minh họa**. Không tự coi “có previousResponse” là thành công, hoặc “không có previousResponse” là lỗi.
+This is an **illustrative code snippet**. Do not automatically assume "has previousResponse" means success, or "no previousResponse" means failure.
 
-### 12.4. Body của response trung gian không dùng để debug nội dung
+### 12.4. Intermediate response bodies cannot be used to debug content
 
-Nếu server trả trang HTML “Moved Permanently” ở bước `301`, nội dung HTML đó **không có trong `previous.body()`** vì API trả `null` ở intermediate node. Khi cần chẩn đoán thông điệp server trả trong một redirect, có thể gửi request bằng client `Redirect.NEVER` và chọn `BodyHandler` hợp lý cho **response trực tiếp**, với giới hạn byte và kiểm bảo mật.
+If the server returns an HTML "Moved Permanently" page on a `301` step, that HTML content is **not in `previous.body()`** because the API returns `null` on intermediate nodes. When you need to diagnose the server message returned during a redirect, send the request using a `Redirect.NEVER` client and choose an appropriate `BodyHandler` for the **direct response**, with byte limits and security checks.
 
-Không cố dùng `previous.body().toString()`: điều này có thể gây `NullPointerException`.
+Do not attempt `previous.body().toString()`: that can cause a `NullPointerException`.
 
-## 13. Kiểm thử thiết kế theo ma trận
+## 13. Designing a test matrix
 
-Bộ kiểm thử cần phân biệt **redirect policy**, **history shape** và **request semantics**.
+The test suite should separate **redirect policy**, **history shape**, and **request semantics**.
 
-| Ca test | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| `NEVER`, response `302 Location: /next` | Nhận `302` trực tiếp; `previousResponse()` rỗng |
-| `NORMAL`, `302 /start → 301 /middle → 200 /final` | Response cuối `200`, URI `/final`, hai node `301` rồi `302` khi duyệt ngược |
-| Đúng một redirect | `previousResponse()` có một node; node đó `previousResponse()` rỗng |
-| Không có redirect | `previousResponse()` rỗng |
-| `Location` tương đối | URI kế tiếp được resolve đúng với URI bước hiện tại |
-| `Location` tuyệt đối, host khác | Chính sách bảo mật/allowlist của ứng dụng xử lý |
-| HTTPS → HTTP với `NORMAL` | Không tự theo downgrade |
-| HTTP → HTTPS với `NORMAL` | Có thể được theo nếu hợp đồng/điều kiện cho phép |
-| POST nhận `302` rồi đích phản chiếu method | Trong demo, đích nhận `GET`, không giữ payload |
-| POST nhận `307` rồi đích phản chiếu method | Trong demo, đích nhận `POST` và 3 byte body |
-| Đích cuối trả `404` | Response cuối status `404`; history vẫn có thể chứa hop redirect |
-| Intermediate node được lấy qua `previousResponse()` | `body() == null`; status/headers/URI vẫn có |
-| `sendAsync` với redirect | Future khi thành công có chain tương ứng |
-| Redirect loop | Không treo vô hạn; kiểm giới hạn/deadline/cách chấm dứt theo client mục tiêu |
-| 401/407 có xác thực | History có thể chứa intermediate authentication, không mặc nhiên là redirect |
-| Thiếu `Location` hoặc Location sai | Không gửi tiếp mù quáng; xử lý theo API/chính sách |
-| Vượt thời gian chờ / lỗi mạng | Không giả định có HttpResponse cuối để đọc previousResponse |
+| `NEVER`, response `302 Location: /next` | Receives `302` directly; `previousResponse()` is empty |
+| `NORMAL`, `302 /start → 301 /middle → 200 /final` | Final response `200`, URI `/final`, two nodes `301` then `302` when walking backward |
+| Single redirect | `previousResponse()` has one node; that node's `previousResponse()` is empty |
+| No redirect | `previousResponse()` is empty |
+| Relative `Location` | Next URI resolves properly against the current step's URI |
+| Absolute `Location`, different host | Handled by the application's security/allowlist policy |
+| HTTPS → HTTP with `NORMAL` | Does not automatically follow downgrade |
+| HTTP → HTTPS with `NORMAL` | May follow if contract/conditions permit |
+| POST receives `302` and target reflects method | In demo, target receives `GET`, payload not kept |
+| POST receives `307` and target reflects method | In demo, target receives `POST` and 3 body bytes |
+| Final target returns `404` | Final response status `404`; history may still contain redirect hops |
+| Intermediate node obtained via `previousResponse()` | `body() == null`; status/headers/URI still present |
+| `sendAsync` with redirect | When Future succeeds, contains the corresponding chain |
+| Redirect loop | Does not hang indefinitely; verify limit/deadline/termination behavior on target client |
+| 401/407 with authentication | History may contain authentication intermediate, not automatically a redirect |
+| Missing or malformed `Location` | Does not follow blindly; handles per API/policy |
+| Timeout / network error | Do not assume a final HttpResponse exists to read previousResponse |
 
-### 13.1. Test có assert, không chỉ in ra console
+### 13.1. Tests with assertions, not just console prints
 
-Đối với demo chính:
+For the main demo:
 
 ~~~java
 if (direct.statusCode() != 302
@@ -920,107 +920,107 @@ if (previous.statusCode() != 301
 }
 ~~~
 
-**Đoạn minh họa**, các biến `direct` và `result` là kết quả trong `RedirectChainDemo`. Có thể đặt assertion ngay sau các lời gọi để test tự phát hiện mismatch thay vì chỉ dựa vào việc đọc stdout.
+**Illustrative snippet**, where variables `direct` and `result` are the results in `RedirectChainDemo`. Assertions can be placed right after the calls so tests detect mismatches automatically rather than relying solely on reading stdout.
 
-### 13.2. Tại sao dùng server loopback?
+### 13.2. Why use a loopback server?
 
-- Không phụ thuộc Internet, DNS, proxy và website thật;
-- Có thể xác định chính xác `Location`/status của mỗi bước;
-- Không bị thay đổi do nhà cung cấp triển khai endpoint;
-- Không đưa credential, token, URL riêng tư vào log;
-- Có thể kiểm redirect loop, method và body trong fixture riêng.
+- No dependence on the Internet, DNS, proxies, or real websites;
+- Exact `Location`/status can be defined for each step;
+- Not affected by provider changes to endpoint implementations;
+- Does not put credentials, tokens, or private URLs into logs;
+- Allows testing redirect loops, methods, and bodies in an isolated fixture.
 
-Nếu dùng JUnit, có thể thay `System.out.println` bằng `assertEquals`, `assertTrue`, `assertFalse` và dựng/dọn server trong setup/teardown. JUnit là **thư viện test bên ngoài Java SE**, nên cần cấu hình dependency phù hợp; hai chương trình `RedirectChainDemo` và `RedirectMethodDemo` ở bài này **không cần JUnit**.
+If using JUnit, you can replace `System.out.println` with `assertEquals`, `assertTrue`, `assertFalse` and start/clean up the server in setup/teardown. JUnit is an **external test library outside Java SE**, so proper dependency configuration is needed; the two programs `RedirectChainDemo` and `RedirectMethodDemo` in this lesson **do not require JUnit**.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Nhầm lẫn | Vì sao sai? | Cách đúng |
+| Misconception | Why is it wrong? | Right approach |
 | --- | --- | --- |
-| “Java HttpClient luôn tự theo redirect.” | Mặc định là `Redirect.NEVER` | Bật `NORMAL`/`ALWAYS` có chủ đích |
-| “`previousResponse()` là một list.” | Nó trả `Optional<HttpResponse<T>>` | Duyệt liên kết lùi qua từng node |
-| “`previousResponse()` trả redirect đầu tiên.” | Nó trả intermediate **gần nhất** | Duyệt ngược hoặc reverse danh sách |
-| “Node trước luôn có `String` body như node cuối.” | API trả `null` cho node từ `previousResponse` | Đọc status/headers/URI, không dereference body |
-| “Có history nghĩa là chắc chắn redirect.” | Authentication cũng tạo intermediate response | Kiểm status và ngữ cảnh |
-| “`response.uri()` luôn là URI ban đầu.” | Auto redirect có thể đổi URI cuối | Phân biệt `request.uri()` gốc và `response.uri()` |
-| “Header Location chính là URI đang được trả.” | Location đề xuất **URI kế tiếp** | Đọc `response.uri()` cho nguồn, resolve Location khi cần |
-| “Mọi 3xx đều phải tự động theo.” | Có 3xx không phù hợp để follow hoặc bị policy chặn | Dựa trên API, status và policy |
-| “`NORMAL` là an toàn với mọi URL.” | Nó chủ yếu tránh HTTPS → HTTP, không kiểm mọi SSRF | Kiểm host/port/egress và trust boundary |
-| “`ALWAYS` là chế độ nên dùng mặc định.” | Cho phép chuyển hướng rộng hơn, có thể hạ cấp HTTPS | Chọn theo chính sách và rủi ro |
-| “POST sang 302 luôn giữ POST.” | JDK HTTP Client chuyển POST→GET với 301/302 | Test method/body theo status |
-| “POST sang 307 giống 302.” | 307 có ngữ nghĩa giữ method/body | Đảm bảo publisher có thể replay khi cần |
-| “Đã theo redirect thì status cuối chắc chắn 200.” | Đích cuối có thể trả 404/500 | Kiểm `statusCode()` cuối |
-| “`previous.body() == null` nghĩa là server không gửi body.” | Body trung gian không được giữ trong API | Không suy đoán raw wire bytes từ null |
-| “Redirect loop có thể lặp vô hạn trong code tự viết.” | Không có hop limit là lỗi thiết kế | Thêm giới hạn, visited-set/deadline |
-| “Có thể log mọi Location/Authorization.” | Dễ rò URL/token/query nhạy cảm | Redaction và giới hạn logging |
-| “Một URI.parse thành công đủ để chống SSRF.” | Redirect/DNS/network có thể đổi đích thực tế | Áp chính sách ở nhiều tầng |
-| “Client trả response thì network và nghiệp vụ đều thành công.” | HTTP 4xx/5xx vẫn là response hợp lệ | Xử lý status và errors riêng |
+| "Java HttpClient always follows redirects automatically." | Default is `Redirect.NEVER` | Enable `NORMAL`/`ALWAYS` intentionally |
+| "`previousResponse()` is a list." | It returns `Optional<HttpResponse<T>>` | Walk links backward node by node |
+| "`previousResponse()` returns the first redirect." | It returns the **most recent** intermediate | Walk backward or reverse the list |
+| "Previous nodes always have a `String` body like the final node." | The API returns `null` for nodes from `previousResponse` | Read status/headers/URI; do not dereference body |
+| "Having history means a redirect definitely occurred." | Authentication also creates intermediate responses | Check status and context |
+| "`response.uri()` is always the initial URI." | Auto redirect can change the final URI | Distinguish original `request.uri()` from `response.uri()` |
+| "The Location header is the URI currently being returned." | Location proposes the **next URI** | Read `response.uri()` for the source, resolve Location when needed |
+| "Every 3xx must be followed automatically." | Some 3xx are unsuitable to follow or blocked by policy | Decide based on API, status, and policy |
+| "`NORMAL` is safe for any URL." | It mainly avoids HTTPS → HTTP, not all SSRF | Check host/port/egress and trust boundaries |
+| "`ALWAYS` should be the default mode." | Allows broader redirects, including potential HTTPS downgrade | Choose based on policy and risk |
+| "POST to 302 always stays POST." | JDK HTTP Client converts POST→GET on 301/302 | Test method/body behavior per status |
+| "POST to 307 behaves like 302." | 307 has semantics preserving method/body | Ensure the publisher can replay when needed |
+| "Once redirected, the final status is guaranteed to be 200." | The final target can return 404/500 | Check final `statusCode()` |
+| "`previous.body() == null` means the server sent no body." | Intermediate bodies are not retained by the API | Do not infer raw wire bytes from null |
+| "A redirect loop can loop forever in custom code." | Having no hop limit is a design bug | Add a limit, visited-set/deadline |
+| "All Locations/Authorizations can be logged." | Easily leaks sensitive URLs/tokens/queries | Redact and limit logging |
+| "A successful URI.parse is enough to stop SSRF." | Redirects/DNS/network can change the actual target | Enforce policies across multiple layers |
+| "If the client returns a response, both network and business succeeded." | HTTP 4xx/5xx are still valid responses | Handle status codes and errors separately |
 
-## 15. Checklist thực hành
+## 15. Practical checklist
 
-- [ ] Biết rõ client đang dùng `NEVER`, `NORMAL` hay `ALWAYS`; không giả định default tự theo redirect.
-- [ ] Đã phân biệt URI ban đầu, URI của response hiện tại và Location đề xuất cho bước sau.
-- [ ] Code duyệt `previousResponse()` theo `Optional` an toàn; không gọi `get` khi rỗng.
-- [ ] Khi cần thứ tự thời gian, duyệt lùi rồi đảo danh sách; không gán sai thứ tự hop.
-- [ ] Không đọc body ở intermediate response, vì `body() == null` theo Javadoc.
-- [ ] Có kiểm HTTP status cuối, kể cả khi đã đi qua các redirect.
-- [ ] Có kiểm điều kiện policy nếu Location chuyển host/origin hoặc hạ cấp HTTPS.
-- [ ] Không sao chép credential/body nhạy cảm sang host khác khi tự làm redirect.
-- [ ] Với POST, đã xét sự thay đổi method do `301`/`302` và bảo toàn method theo `307`/`308`.
-- [ ] Vòng lặp redirect tự viết có hop limit, deadline và xử lý Location thiếu/sai.
-- [ ] Đã cấu hình connect timeout, request timeout và error handling.
-- [ ] Test có case không redirect, một hop, nhiều hop, redirect bị chặn, POST, 404 cuối, lỗi mạng.
-- [ ] Ví dụ và code không dùng API chỉ mới xuất hiện sau Java 11 nếu dự án còn target Java 11.
+- [ ] Clearly know whether the client uses `NEVER`, `NORMAL`, or `ALWAYS`; do not assume the default follows redirects.
+- [ ] Distinguish the initial URI, the current response URI, and the proposed Location for the next step.
+- [ ] Code traversing `previousResponse()` handles `Optional` safely; never call `get` when empty.
+- [ ] When chronological order is needed, walk backward then reverse the list; do not mislabel hop order.
+- [ ] Do not read body on intermediate responses, since `body() == null` per the Javadoc.
+- [ ] Check the final HTTP status, even after passing through redirects.
+- [ ] Check policy conditions if Location switches host/origin or downgrades HTTPS.
+- [ ] Do not copy sensitive credentials/bodies to another host when handling redirects manually.
+- [ ] For POST, account for method changes on `301`/`302` and method preservation on `307`/`308`.
+- [ ] Hand-written redirect loops have a hop limit, deadline, and handling for missing/invalid Location.
+- [ ] Configure connect timeout, request timeout, and error handling.
+- [ ] Tests cover no redirect, single hop, multi-hop, blocked redirect, POST, final 404, and network errors.
+- [ ] Examples and code do not use APIs introduced only after Java 11 if the project still targets Java 11.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** Tạo `HttpClient.newHttpClient()` rồi gửi GET tới `/start` trả `302 Location: /final`. `send` có tự đến `/final` không?
+**Q1.** Create `HttpClient.newHttpClient()` and send GET to `/start` returning `302 Location: /final`. Does `send` automatically reach `/final`?
 
-**Không.** Mặc định là `Redirect.NEVER`. Bạn nhận response `302` trực tiếp trừ khi cấu hình client để theo redirect.
+**No.** The default is `Redirect.NEVER`. You receive the `302` response directly unless the client is configured to follow redirects.
 
-**Câu 2.** Sau khi theo `302 → 301 → 200`, `response.previousResponse()` đầu tiên cho status nào?
+**Q2.** After following `302 → 301 → 200`, which status does the first `response.previousResponse()` return?
 
-**`301`.** Đó là response trung gian gần nhất với `200`. Gọi `previousResponse()` trên node `301` mới đến `302`.
+**`301`.** That is the intermediate response closest to `200`. Calling `previousResponse()` on the `301` node reaches `302`.
 
-**Câu 3.** `previousResponse().orElseThrow().body()` có thể chứa body HTML của redirect không?
+**Q3.** Can `previousResponse().orElseThrow().body()` contain the redirect's HTML body?
 
-**Không.** Javadoc `HttpResponse.body()` quy định node trả bởi `previousResponse()` có `body() == null`.
+**No.** The `HttpResponse.body()` Javadoc specifies that a node returned by `previousResponse()` has `body() == null`.
 
-**Câu 4.** Nếu chuỗi redirect đến `/final` nhưng đích cuối trả `404`, có nên coi request thành công vì đã theo redirect?
+**Q4.** If the redirect chain reaches `/final` but the final target returns `404`, should the request be considered successful because it followed the redirects?
 
-**Không.** Redirect chỉ là quá trình đi qua các địa chỉ; cần kiểm status cuối và hợp đồng nghiệp vụ.
+**No.** Redirection is only the process of traversing addresses; check the final status and business contract.
 
-**Câu 5.** `Redirect.NORMAL` khác `ALWAYS` ở điểm quan trọng nào?
+**Q5.** What important difference separates `Redirect.NORMAL` from `ALWAYS`?
 
-**`NORMAL` không tự theo redirect HTTPS → HTTP**. `ALWAYS` cho phép chính sách redirect rộng hơn; điều này có rủi ro lộ dữ liệu khi dùng với đích không đáng tin.
+**`NORMAL` does not automatically follow HTTPS → HTTP redirects**. `ALWAYS` permits a broader redirect policy, which carries data-exposure risk when used with untrusted targets.
 
-**Câu 6.** POST `"abc"` nhận `302` được client theo tự động, trong demo `/reflect` thấy phương thức và độ dài nào?
+**Q6.** A POST of `"abc"` receives `302` and is followed automatically by the client; in the `/reflect` demo, what method and length are observed?
 
-**`GET:0`.** Với `302`, Java HTTP Client chuyển POST thành GET cho request theo redirect của fixture.
+**`GET:0`.** On `302`, the Java HTTP Client converts POST to GET for the fixture's redirected request.
 
-**Câu 7.** Nếu POST `"abc"` nhận `307`, trong demo `/reflect` thấy gì?
+**Q7.** If a POST of `"abc"` receives `307`, what is observed in the `/reflect` demo?
 
-**`POST:3`.** Method và body được bảo toàn trong fixture có thể phát lại body này.
+**`POST:3`.** Method and body are preserved in this fixture with a replayable body.
 
-**Câu 8.** Một node `previousResponse` có status `401`, chắc chắn là redirect?
+**Q8.** A `previousResponse` node has status `401`; is it definitely a redirect?
 
-**Không.** Nó có thể là một intermediate authentication exchange. Đừng nhầm tất cả node previous là 3xx.
+**No.** It can be an intermediate authentication exchange. Do not mistake all previous nodes for 3xx.
 
-**Câu 9.** `response.headers().firstValue("Location")` có URL tuyệt đối đến host khác. Có nên tự tạo request kế tiếp bằng toàn bộ header và token cũ?
+**Q9.** `response.headers().firstValue("Location")` has an absolute URL to a different host. Should you immediately construct the next request with all the old headers and tokens?
 
-**Không nên.** Kiểm chính sách origin, scheme, host/port, credential forwarding và SSRF trước. Với URL không đáng tin, cần kiểm network egress.
+**No.** Check origin policy, scheme, host/port, credential forwarding, and SSRF first. For untrusted URLs, enforce network egress controls.
 
-**Câu 10.** `sendAsync` và `send` có khác cách duyệt `previousResponse()` không?
+**Q10.** Do `sendAsync` and `send` differ in how `previousResponse()` is traversed?
 
-**Không.** Khi đã có `HttpResponse<T>` hoàn thành bình thường, API history dùng giống nhau. Khác biệt là `sendAsync` trả `CompletableFuture` để nhận response sau.
+**No.** Once you have a normally completed `HttpResponse<T>`, the history API works identically. The difference is that `sendAsync` returns a `CompletableFuture` to receive the response later.
 
-## 17. Tài liệu tham khảo API chính thức
+## 17. Official API references
 
-- [`HttpResponse` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html): `previousResponse()`, `uri()`, `request()`, `body()` và `statusCode()`; `body()` của intermediate response là `null`.
-- [`HttpClient.Redirect` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Redirect.html): `NEVER`, `NORMAL`, `ALWAYS`; lưu ý chuyển `POST` sang `GET` với `301`/`302`.
-- [`HttpClient.Builder` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `followRedirects(...)`, `connectTimeout(...)` và cấu hình client.
-- [`HttpClient` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `send`, `sendAsync` và chính sách redirect mặc định.
-- [`HttpRequest` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): URI/method/body của request, kể cả request theo redirect.
-- [`HttpResponse` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.html): API `previousResponse` và hợp đồng `body` vẫn có trên JDK hiện đại.
-- [`HttpServer` — JDK 11](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): server loopback dùng trong các ví dụ tự kiểm thử.
+- [`HttpResponse` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html): `previousResponse()`, `uri()`, `request()`, `body()`, and `statusCode()`; `body()` of an intermediate response is `null`.
+- [`HttpClient.Redirect` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Redirect.html): `NEVER`, `NORMAL`, `ALWAYS`; note converting `POST` to `GET` on `301`/`302`.
+- [`HttpClient.Builder` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `followRedirects(...)`, `connectTimeout(...)`, and client configuration.
+- [`HttpClient` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `send`, `sendAsync`, and default redirect policy.
+- [`HttpRequest` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): request URI/method/body, including redirected requests.
+- [`HttpResponse` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.html): the `previousResponse` API and `body` contract remain in modern JDKs.
+- [`HttpServer` — JDK 11](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): loopback server used in self-testing examples.
 
-**Tóm tắt:** `HttpResponse.previousResponse()` trả **một Optional chứa response trung gian gần nhất**, có thể lần ngược tiếp để dựng toàn bộ lịch sử. **Body của response trung gian là null** theo API; status, URI và headers vẫn đọc được. Java 11 **không tự theo redirect theo mặc định**; hãy chọn `NEVER`/`NORMAL`/`ALWAYS` đúng ý đồ, kiểm status cuối và đặc biệt lưu ý giới hạn chuyển hướng, bảo mật origin/TLS cùng sự thay đổi method của POST.
+**Summary:** `HttpResponse.previousResponse()` returns **an Optional holding the most recent intermediate response**, which can be traced backward to reconstruct the full history. **The body of an intermediate response is null** by API contract; status, URI, and headers remain readable. Java 11 **does not follow redirects by default**; choose `NEVER`/`NORMAL`/`ALWAYS` intentionally, check the final status, and pay close attention to hop limits, origin/TLS security, and POST method changes.

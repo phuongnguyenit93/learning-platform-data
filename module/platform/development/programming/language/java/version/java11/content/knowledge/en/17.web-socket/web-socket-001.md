@@ -1,58 +1,58 @@
-# WebSocket client trong java.net.http (Java 11+)
+# WebSocket Client in java.net.http (Java 11+)
 
-## 1. Khái niệm và vị trí của WebSocket trong Java 11
+## 1. Concept and Role of WebSocket in Java 11
 
-**WebSocket** là giao thức duy trì một kết nối hai chiều giữa client và server. Sau khi thực hiện **opening handshake** trên nền HTTP, hai phía trao đổi các **WebSocket frame/message** mà không cần tạo một HTTP request/response mới cho từng thông điệp. Nó phù hợp cho chat, trạng thái thời gian thực, dashboard cập nhật liên tục hoặc các ứng dụng cần nhận dữ liệu do server chủ động gửi.
+**WebSocket** is a protocol that maintains a bidirectional connection between a client and a server. After performing an **opening handshake** over HTTP, both sides exchange **WebSocket frames/messages** without needing to create a new HTTP request/response for each message. It is well suited for chat, real-time status, continuously updating dashboards, or applications that need to receive server-initiated data.
 
-Từ **Java 11**, mô-đun tiêu chuẩn `java.net.http` có sẵn API **WebSocket client**:
+Starting in **Java 11**, the standard `java.net.http` module includes a built-in **WebSocket client** API:
 
-- `java.net.http.HttpClient`: tạo một client HTTP và cấu hình chung.
-- `java.net.http.WebSocket.Builder`: thiết lập kết nối WebSocket.
-- `java.net.http.WebSocket`: gửi thông điệp, điều khiển nhận và đóng kết nối.
-- `java.net.http.WebSocket.Listener`: nhận thông báo kết nối, text, binary, ping/pong, close và lỗi.
+- `java.net.http.HttpClient`: creates an HTTP client and shared configuration.
+- `java.net.http.WebSocket.Builder`: configures and establishes a WebSocket connection.
+- `java.net.http.WebSocket`: sends messages, controls receiving, and closes the connection.
+- `java.net.http.WebSocket.Listener`: receives notifications for connection open, text, binary, ping/pong, close, and errors.
 
-Đây là API vẫn được hỗ trợ trên các JDK hiện đại. **JDK cung cấp WebSocket client, không cung cấp một WebSocket server đầy đủ trong `java.net.http`**. Server loopback trong chương trình kiểm thử ở mục 7 là mô hình tối giản để xác nhận giao thức, không phải thư viện để triển khai server sản xuất.
+This API remains supported on modern JDKs. **The JDK provides a WebSocket client, not a full WebSocket server in `java.net.http`.** The loopback server in the test program in Section 7 is a minimal model for verifying the protocol, not a library for deploying a production server.
 
-**Phân biệt:** `HttpClient.send(HttpRequest, BodyHandler)` phục vụ một HTTP request/response; WebSocket dùng `HttpClient.newWebSocketBuilder().buildAsync(uri, listener)` để tạo một kết nối được duy trì, rồi giao tiếp bằng `sendText`, `sendBinary` và callbacks. Sau handshake, các message không được biểu diễn như các đối tượng `HttpResponse<String>` lặp lại.
+**Distinction:** `HttpClient.send(HttpRequest, BodyHandler)` handles a single HTTP request/response; WebSocket uses `HttpClient.newWebSocketBuilder().buildAsync(uri, listener)` to create a persistent connection, then communicates via `sendText`, `sendBinary`, and callbacks. After the handshake, messages are not represented as repeated `HttpResponse<String>` objects.
 
-## 2. URI, handshake và quy trình kết nối
+## 2. URI, Handshake, and Connection Flow
 
-### 2.1. Sử dụng đúng URI
+### 2.1. Using the Right URI
 
-Địa chỉ WebSocket thông thường bắt đầu bằng:
+WebSocket addresses typically start with:
 
-- `ws://host/path`: kết nối WebSocket **không có TLS**, thích hợp cho loopback hoặc môi trường kiểm thử riêng.
-- `wss://host/path`: WebSocket **qua TLS**; nên dùng khi truyền dữ liệu qua mạng không đáng tin cậy hoặc có thông tin nhạy cảm.
+- `ws://host/path`: WebSocket connection **without TLS**, suitable for loopback or private test environments.
+- `wss://host/path`: WebSocket **over TLS**; should be used when transmitting data over untrusted networks or when sensitive information is involved.
 
-`wss` khác với `https` theo ý nghĩa sử dụng API: `buildAsync` nhận URI WebSocket chứ không phải dùng `HttpRequest` như HTTP thông thường. Trong sản phẩm thực, kiểm tra host, scheme, certificate và các quy tắc proxy/SSL liên quan.
+`wss` differs from `https` in terms of API usage: `buildAsync` takes a WebSocket URI rather than using `HttpRequest` like regular HTTP. In production, validate host, scheme, certificates, and relevant proxy/SSL rules.
 
-### 2.2. Opening handshake diễn ra như thế nào?
+### 2.2. How Does the Opening Handshake Work?
 
-Với WebSocket truyền thống trên HTTP/1.1, client thực hiện yêu cầu Upgrade, ví dụ rút gọn:
+With traditional WebSocket over HTTP/1.1, the client sends an Upgrade request, for example (abbreviated):
 
 ```http
 GET /echo HTTP/1.1
 Host: example.com
 Upgrade: websocket
 Connection: Upgrade
-Sec-WebSocket-Key: <giá trị do client tạo>
+Sec-WebSocket-Key: <client-generated value>
 Sec-WebSocket-Version: 13
 ```
 
-Server chấp nhận bằng `101 Switching Protocols` và `Sec-WebSocket-Accept` hợp lệ:
+The server accepts with `101 Switching Protocols` and a valid `Sec-WebSocket-Accept`:
 
 ```http
 HTTP/1.1 101 Switching Protocols
 Upgrade: websocket
 Connection: Upgrade
-Sec-WebSocket-Accept: <giá trị xác minh handshake>
+Sec-WebSocket-Accept: <handshake verification value>
 ```
 
-**Không tự ghép hoặc tự đặt các header bắt buộc của WebSocket handshake** khi dùng `WebSocket.Builder`: Java client thực hiện việc này. `Builder.header(name,value)` chỉ dành cho các **header bổ sung được phép**, và header do WebSocket Protocol quy định là không hợp lệ khi tự thêm.
+**Do not manually assemble or set required WebSocket handshake headers** when using `WebSocket.Builder`: the Java client handles this. `Builder.header(name,value)` is only for **allowed additional headers**, and headers mandated by the WebSocket Protocol are invalid if added manually.
 
-Trên kết nối WebSocket thực, dữ liệu là **frame**, không đơn giản là các dòng text kết thúc bằng ký tự xuống dòng. Các frame client→server được mask theo giao thức; Java WebSocket client tự xử lý việc đóng khung và masking.
+On an actual WebSocket connection, data consists of **frames**, not simply newline-terminated lines of text. Client→server frames are masked per the protocol; the Java WebSocket client handles framing and masking automatically.
 
-Quy trình cơ bản:
+Basic flow:
 
 ```text
 HttpClient.newHttpClient()
@@ -60,24 +60,24 @@ HttpClient.newHttpClient()
           ▼
 newWebSocketBuilder()
     ├─ connectTimeout(...)
-    ├─ header(...)         (nếu cần)
-    └─ subprotocols(...)   (nếu server hỗ trợ)
+    ├─ header(...)         (if needed)
+    └─ subprotocols(...)   (if supported by the server)
           │
           ▼
 buildAsync(wsUri, listener)
           │
-          ├─ thất bại: CompletableFuture hoàn thành exceptional
-          └─ thành công: WebSocket + onOpen
+          ├─ failure: CompletableFuture completes exceptionally
+          └─ success: WebSocket + onOpen
                           │
                           ├─ sendText/sendBinary/sendPing
                           ├─ onText/onBinary/onPing/onPong
-                          │   + request(n) để nhận tiếp
-                          └─ sendClose / onClose hoặc abort khi lỗi
+                          │   + request(n) to receive more
+                          └─ sendClose / onClose or abort on error
 ```
 
-## 3. Tạo WebSocket client bằng HttpClient.newWebSocketBuilder()
+## 3. Creating a WebSocket Client with HttpClient.newWebSocketBuilder()
 
-Mảnh mã thông dụng trên Java 11:
+Common snippet on Java 11:
 
 ```java
 import java.net.URI;
@@ -94,27 +94,27 @@ CompletableFuture<WebSocket> future = httpClient.newWebSocketBuilder()
         .buildAsync(URI.create("wss://example.com/socket"), listener);
 ```
 
-Đoạn trên là **minh họa cú pháp**, `example.com` không được khẳng định có WebSocket endpoint và **không phải ví dụ chạy độc lập**. Chương trình đầy đủ ở mục 7 kết nối tới **server loopback tự tạo**, không cần Internet.
+The snippet above is a **syntax illustration**; `example.com` is not asserted to host a WebSocket endpoint and it is **not a standalone runnable example**. The complete program in Section 7 connects to a **self-hosted loopback server** and requires no Internet access.
 
-### 3.1. Vì sao buildAsync trả CompletableFuture?
+### 3.1. Why Does buildAsync Return a CompletableFuture?
 
-`buildAsync(uri, listener)` bắt đầu quá trình kết nối và trả:
+`buildAsync(uri, listener)` initiates the connection process and returns:
 
 ```java
 CompletableFuture<WebSocket>
 ```
 
-Lúc mới nhận future, **chưa chắc handshake đã thành công**. Chỉ khi future hoàn thành bình thường mới có `WebSocket` đã kết nối. Với mã đồng bộ tại tầng gọi, có thể đợi giới hạn thời gian:
+When you first receive the future, **the handshake may not have succeeded yet**. Only when the future completes normally do you have a connected `WebSocket`. For synchronous caller-layer code, you can wait with a time limit:
 
 ```java
 WebSocket socket = future.get(5, TimeUnit.SECONDS);
 ```
 
-Mảnh này cần import `TimeUnit` và xử lý `InterruptedException`, `ExecutionException`, `TimeoutException`. Với ứng dụng bất đồng bộ, ưu tiên `thenCompose`/`whenComplete` thay vì chặn thread bằng `get()`.
+This snippet requires importing `TimeUnit` and handling `InterruptedException`, `ExecutionException`, and `TimeoutException`. For asynchronous applications, prefer `thenCompose`/`whenComplete` instead of blocking a thread with `get()`.
 
-`WebSocket.Builder.connectTimeout(Duration)` giới hạn thời gian **thiết lập kết nối/handshake**. Nó **không phải idle timeout cho toàn bộ kết nối WebSocket sau khi mở**. Trong sản phẩm, cần thiết kế heartbeat/timeout nhận dữ liệu hoặc watchdog riêng nếu muốn phát hiện kết nối im lặng.
+`WebSocket.Builder.connectTimeout(Duration)` limits the time for **establishing the connection/handshake**. It is **not an idle timeout for the entire WebSocket connection after opening**. In production, design a dedicated heartbeat/receive timeout or watchdog if you need to detect silent connections.
 
-### 3.2. Header và subprotocol
+### 3.2. Headers and Subprotocols
 
 ```java
 WebSocket.Builder builder = httpClient.newWebSocketBuilder()
@@ -123,39 +123,39 @@ WebSocket.Builder builder = httpClient.newWebSocketBuilder()
         .subprotocols("chat.v2", "chat.v1");
 ```
 
-`header(...)` thêm header cho HTTP opening handshake, nhưng **không được tự khai báo `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, `Upgrade`...** như một header tùy ý. Không đưa token/bí mật vào log. Với `wss` và xác thực, cân nhắc chính sách token, TLS và nơi server nhận credentials.
+`header(...)` adds headers to the HTTP opening handshake, but **you must not manually specify `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, `Upgrade`, etc.** as arbitrary headers. Do not log tokens or secrets. With `wss` and authentication, consider token policies, TLS, and where the server expects credentials.
 
-`subprotocols(...)` gửi các định danh giao thức ứng dụng theo thứ tự ưu tiên. Chỉ sử dụng khi server đã hỗ trợ đúng một hoặc nhiều subprotocol như vậy. Sau khi kết nối:
+`subprotocols(...)` sends application protocol identifiers in order of preference. Use this only when the server supports one or more of those subprotocols. After connecting:
 
 ```java
 String selectedProtocol = socket.getSubprotocol();
 ```
 
-Nếu không có subprotocol được chọn thì kết quả là chuỗi rỗng `""`. Việc chọn subprotocol chỉ có ý nghĩa nếu các bên thỏa thuận về cấu trúc message; nó không tự nén, tự mã hóa dữ liệu nghiệp vụ hay xác thực người dùng.
+If no subprotocol was selected, the result is the empty string `""`. Selecting a subprotocol is meaningful only if both sides agree on message structure; it does not automatically compress, encrypt business data, or authenticate users.
 
-**Builder không an toàn để nhiều thread cùng chỉnh sửa mà thiếu đồng bộ.** Có thể tái sử dụng một `HttpClient`, nhưng nên tạo builder mới cho mỗi lượt kết nối và lưu cấu hình thích hợp.
+**Builder is not safe for concurrent modification by multiple threads without synchronization.** You can reuse a single `HttpClient`, but you should create a new builder for each connection attempt and keep configuration appropriately scoped.
 
-## 4. Nhận sự kiện bằng WebSocket.Listener
+## 4. Receiving Events with WebSocket.Listener
 
-`WebSocket.Listener` định nghĩa các callback:
+`WebSocket.Listener` defines the following callbacks:
 
-| Callback | Khi nào xảy ra | Điều cần nhớ |
+| Callback | When It Occurs | Key Points to Remember |
 | --- | --- | --- |
-| `onOpen(WebSocket)` | Kết nối được mở | Gọi `webSocket.request(1)` hoặc số dương để cho phép nhận |
-| `onText(WebSocket, CharSequence, boolean last)` | Nhận một đoạn văn bản | Gộp các đoạn cho đến `last == true`; request tiếp |
-| `onBinary(WebSocket, ByteBuffer, boolean last)` | Nhận một đoạn byte | Đọc vùng `position..limit`; gộp đến `last`; request tiếp |
-| `onPing(WebSocket, ByteBuffer)` | Nhận Ping | Client tự gửi Pong; không cần tự gửi thêm Pong theo mặc định |
-| `onPong(WebSocket, ByteBuffer)` | Nhận Pong | Có thể kết hợp heartbeat để theo dõi phản hồi |
-| `onClose(WebSocket, int code, String reason)` | Nhận Close frame | Sự kiện cuối, đầu nhận đã đóng |
-| `onError(WebSocket, Throwable)` | Có lỗi kết nối/callback | Sự kiện cuối, phải ghi nhận lỗi và dừng dùng kết nối |
+| `onOpen(WebSocket)` | Connection is opened | Call `webSocket.request(1)` or a positive number to allow receiving |
+| `onText(WebSocket, CharSequence, boolean last)` | A text fragment is received | Accumulate fragments until `last == true`; request more |
+| `onBinary(WebSocket, ByteBuffer, boolean last)` | A binary fragment is received | Read the `position..limit` region; accumulate until `last`; request more |
+| `onPing(WebSocket, ByteBuffer)` | Ping is received | Client sends Pong automatically; usually no need to send another Pong |
+| `onPong(WebSocket, ByteBuffer)` | Pong is received | Can be combined with a heartbeat to monitor responses |
+| `onClose(WebSocket, int code, String reason)` | Close frame is received | Terminal event; the input side is closed |
+| `onError(WebSocket, Throwable)` | Connection or callback error | Terminal event; record the error and stop using the connection |
 
-### 4.1. request(n) là quyền nhận callback, không phải số message
+### 4.1. request(n) Grants Callback Invocations, Not Message Count
 
-**Điểm dễ sai nhất:** kết nối WebSocket mới có counter nhận bằng **0**. Java chỉ gọi các callback nhận dữ liệu nếu đã có demand. `webSocket.request(n)` cấp quyền nhận tối đa **n lần gọi callback nhận** (`onText`, `onBinary`, `onPing`, `onPong`, `onClose`), **không phải n message đầy đủ**.
+**The most common mistake:** a new WebSocket connection starts with a receive demand counter of **0**. Java invokes data-receiving callbacks only when demand exists. `webSocket.request(n)` grants permission for up to **n receive callback invocations** (`onText`, `onBinary`, `onPing`, `onPong`, `onClose`), **not n complete messages**.
 
-`onOpen` và `onError` không tiêu thụ demand. Với text/binary, một message có thể được chia thành **nhiều callback**. Nếu chỉ gọi `request(1)` khi mở rồi quên cấp tiếp, việc nhận có thể đứng sau đoạn đầu tiên.
+`onOpen` and `onError` do not consume demand. For text/binary, a single message may be split across **multiple callbacks**. If you call `request(1)` only on open and forget to replenish demand, receiving can stall after the first fragment.
 
-Mẫu đơn giản:
+Simple pattern:
 
 ```java
 @Override
@@ -166,19 +166,19 @@ public void onOpen(WebSocket ws) {
 @Override
 public CompletionStage<?> onText(WebSocket ws,
                                  CharSequence data, boolean last) {
-    // Xử lý data và last ở đây.
+    // Process data and last here.
     ws.request(1);
     return CompletableFuture.completedFuture(null);
 }
 ```
 
-Đây là **mảnh mã bên trong class implements WebSocket.Listener**; cần import `CompletionStage` và `CompletableFuture`. `request(0)` hoặc số âm gây `IllegalArgumentException`. Không nên gọi `request(Long.MAX_VALUE)` chỉ để trốn thiết kế backpressure nếu ứng dụng không chịu được lượng dữ liệu nhận.
+This is a **snippet inside a class implementing `WebSocket.Listener`**; you must import `CompletionStage` and `CompletableFuture`. Calling `request(0)` or a negative number throws `IllegalArgumentException`. Avoid calling `request(Long.MAX_VALUE)` just to bypass backpressure design if your application cannot handle unbounded incoming volume.
 
-### 4.2. Nối fragment đúng cách
+### 4.2. Assembling Fragments Properly
 
-`last == false` có nghĩa **message chưa kết thúc**; `last == true` có nghĩa đây là **đoạn cuối của message**.
+`last == false` means **the message has not ended yet**; `last == true` means this is the **final fragment of the message**.
 
-Ví dụ (mảnh mã trong listener):
+Example (snippet inside a listener):
 
 ```java
 private final StringBuilder partialText = new StringBuilder();
@@ -190,26 +190,26 @@ public CompletionStage<?> onText(WebSocket ws,
     if (last) {
         String complete = partialText.toString();
         partialText.setLength(0);
-        processMessage(complete); // Hàm nghiệp vụ do ứng dụng định nghĩa.
+        processMessage(complete); // Application-defined business method.
     }
     ws.request(1);
     return CompletableFuture.completedFuture(null);
 }
 ```
 
-Không giả định mỗi lần `onText` tương ứng **một message hoàn chỉnh**. Tương tự với `onBinary`: gộp byte từ `ByteBuffer` cho đến `last == true` rồi mới giải mã/giao cho parser của message-level protocol nếu cần.
+Do not assume every `onText` invocation corresponds to **one complete message**. Similarly for `onBinary`: accumulate bytes from `ByteBuffer` until `last == true` before decoding or handing off to a message-level protocol parser as needed.
 
-`CharSequence` và `ByteBuffer` được Listener nhận **chỉ bảo đảm có thể sử dụng trước khi `CompletionStage` trả về hoàn thành**. Nếu cần xử lý bất đồng bộ sau đó, hãy **copy dữ liệu** phù hợp. Không giữ tham chiếu mutable buffer rồi sử dụng sau khi client có quyền thu hồi/tái sử dụng nó.
+The `CharSequence` and `ByteBuffer` passed to Listener are **only guaranteed valid until the returned `CompletionStage` completes**. If asynchronous processing is needed afterward, **copy the data** appropriately. Do not retain a reference to a mutable buffer and use it after the client is allowed to reclaim or reuse it.
 
-### 4.3. CompletionStage của callback khác với request(n)
+### 4.3. Callback CompletionStage vs. request(n)
 
-`onText`, `onBinary`, `onPing`, `onPong`, `onClose` trả về `CompletionStage<?>`. Nó thông báo **khi nào listener đã xử lý xong phần dữ liệu được trao** và phía WebSocket có thể thu hồi dữ liệu. `request(n)` điều khiển **số callback được phép giao tiếp theo**. Hai cơ chế **không đồng nghĩa**.
+`onText`, `onBinary`, `onPing`, `onPong`, and `onClose` return a `CompletionStage<?>`. It signals **when the listener has finished using the delivered data** and the WebSocket implementation can reclaim it. `request(n)` controls **how many subsequent callbacks may be delivered**. The two mechanisms are **not synonymous**.
 
-Có thể trả `null` nếu muốn biểu thị đã hoàn thành ngay theo Javadoc, nhưng trả `CompletableFuture.completedFuture(null)` giúp làm rõ ý định. Trong callback thực tế, đừng block không giới hạn, vì xử lý chậm có thể khiến luồng nhận bị nghẽn.
+You may return `null` to indicate immediate completion per the Javadoc, though returning `CompletableFuture.completedFuture(null)` makes the intent explicit. In real callbacks, do not block indefinitely, because slow processing can stall the receiving pipeline.
 
-Javadoc bảo đảm những callback gắn với **cùng một WebSocket** được gọi theo thứ tự không reentrant. Nhưng nếu cùng Listener object được gán cho **nhiều kết nối**, các callback của những kết nối khác nhau có thể chạy đồng thời: trạng thái cần được tách theo kết nối hoặc đồng bộ hóa đúng cách.
+The Javadoc guarantees that callbacks associated with the **same WebSocket** are invoked sequentially and non-reentrantly. However, if the same Listener instance is attached to **multiple connections**, callbacks from different connections can run concurrently: state must be isolated per connection or synchronized properly.
 
-## 5. Gửi text, binary, Ping/Pong và đóng kết nối
+## 5. Sending Text, Binary, Ping/Pong, and Closing the Connection
 
 ### 5.1. sendText(data, last)
 
@@ -219,11 +219,11 @@ webSocket.sendText("Hello, ", false)
         .join();
 ```
 
-Đoạn trên là mảnh mã với biến `webSocket` đã được kết nối. Hai lời gọi gửi **một text message phân mảnh**: `false` báo chưa hết message, `true` báo phần cuối. Sử dụng `thenCompose` để chờ lần trước xong trước khi bắt đầu lần sau; không đua nhau gửi hai frame text hoặc binary đang pending.
+The snippet above uses an already connected `webSocket` variable. The two calls send **one fragmented text message**: `false` indicates the message is not finished, and `true` indicates the final part. Use `thenCompose` to wait for the previous operation to complete before starting the next; do not race two pending text or binary sends.
 
-Mỗi phương thức gửi trả `CompletableFuture<WebSocket>`. **Future hoàn thành bình thường nghĩa là thao tác gửi đã hoàn tất ở phía client**, **không có nghĩa server đã xử lý nghiệp vụ hoặc xác nhận message đó**. Muốn xác nhận, phải có ACK ở cấp ứng dụng.
+Each send method returns a `CompletableFuture<WebSocket>`. **Normal completion of the future means the send operation has finished on the client side**; it **does not mean the server has processed the business logic or acknowledged the message**. If confirmation is required, implement an application-level ACK.
 
-`sendText` nhận `CharSequence`. Không sửa chuỗi/đối tượng ký tự mutable trong khi future gửi còn pending. Java sẽ encode text thành UTF-8 theo giao thức WebSocket.
+`sendText` accepts a `CharSequence`. Do not mutate a mutable character sequence while the send future is still pending. Java encodes text as UTF-8 according to the WebSocket protocol.
 
 ### 5.2. sendBinary(ByteBuffer, last)
 
@@ -232,48 +232,48 @@ ByteBuffer payload = ByteBuffer.wrap(new byte[] {1, 2, 3});
 webSocket.sendBinary(payload, true).join();
 ```
 
-Chỉ các byte thuộc `payload.position()` đến trước `payload.limit()` được gửi. Sau khi future hoàn thành bình thường, `ByteBuffer` đầu vào đã được tiêu thụ đến hết phần remaining. **Không đọc/sửa buffer trong khi thao tác gửi chưa hoàn thành.**
+Only the bytes from `payload.position()` up to `payload.limit()` are sent. After the future completes normally, the input `ByteBuffer` has all of its remaining bytes consumed. **Do not read or modify the buffer while the send operation is incomplete.**
 
-Có thể gửi nhiều fragment binary với `last == false` rồi kết thúc bằng `true`, nhưng không xen các lệnh text/binary không hợp lệ làm hỏng trạng thái message đang mở.
+You can send multiple binary fragments with `last == false` and finish with `true`, but do not interleave invalid text/binary calls that violate the open message state.
 
-### 5.3. Ping, Pong và heartbeat
+### 5.3. Ping, Pong, and Heartbeat
 
 ```java
 webSocket.sendPing(ByteBuffer.wrap(new byte[] {42})).join();
 ```
 
-Payload của Ping/Pong tối đa **125 byte** theo WebSocket Protocol. `sendPing` future hoàn thành có nghĩa **Ping đã được gửi**, không tự bảo đảm một Pong đã được nhận. Muốn đo liveness, dùng `onPong` để theo dõi phản hồi và timeout riêng.
+Ping/Pong payload is at most **125 bytes** per the WebSocket Protocol. Completion of the `sendPing` future means **the Ping has been sent**, not that a Pong has been received. To measure liveness, use `onPong` to track responses with a dedicated timeout.
 
-Java WebSocket client **tự động gửi Pong tương ứng khi nhận Ping**, vì vậy thường **không cần tự gọi `sendPong` trong `onPing`**. Listener vẫn có thể quan sát Ping (và nhớ `request(1)` để nhận tiếp).
+The Java WebSocket client **automatically sends a corresponding Pong when it receives a Ping**, so you usually **do not need to call `sendPong` manually inside `onPing`**. The listener can still observe the Ping (and remember to call `request(1)` to keep receiving).
 
-### 5.4. Đóng êm với sendClose và đóng cưỡng bức bằng abort
+### 5.4. Graceful Close with sendClose and Abrupt Close with abort
 
 ```java
 webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "").join();
 ```
 
-`WebSocket.NORMAL_CLOSURE == 1000`. `sendClose` gửi Close frame và **đóng chiều gửi (output)** của WebSocket; chiều nhận **vẫn có thể đang mở** cho đến khi nhận được Close phản hồi, xảy ra lỗi hoặc gọi `abort()`.
+`WebSocket.NORMAL_CLOSURE == 1000`. `sendClose` sends a Close frame and **closes the output side** of the WebSocket; the input side **may remain open** until a Close response is received, an error occurs, or `abort()` is called.
 
-Trong `Listener.onClose`, nhận status code và reason của peer; đây là callback cuối về phía input. Java client xử lý reciprocating Close theo giao thức khi thích hợp. **Không tự gọi `sendClose` thêm lần nữa một cách vô điều kiện từ mọi onClose**.
+In `Listener.onClose`, you receive the peer's status code and reason; this is the final callback on the input side. The Java client handles reciprocal Close frames per the protocol as appropriate. **Do not unconditionally call `sendClose` a second time from every `onClose`.**
 
-`sendClose` không phù hợp để hủy ngay lập tức mọi I/O còn chờ. Khi connection bị kẹt/hỏng, dùng `webSocket.abort()` để đóng cả chiều input/output đột ngột. Nó hữu ích trong cleanup khi có lỗi, **không phải cách đóng bình thường mỗi lần**.
+`sendClose` is not suitable for immediately canceling all pending I/O. When a connection is stuck or broken, use `webSocket.abort()` to close both input and output abruptly. It is useful for error cleanup, **not for normal shutdown every time**.
 
-Các mã close hợp lệ bị giới hạn; ví dụ `1006` là mã dùng để mô tả bất thường và **không được gửi** qua `sendClose`. Chuỗi reason khi gửi có biểu diễn UTF-8 tối đa **123 byte**. Khi muốn đóng bình thường, dùng hằng số `NORMAL_CLOSURE` và reason rỗng.
+Valid close codes are restricted; for example, `1006` is used to describe abnormal closure and **must not be sent** via `sendClose`. The reason string sent must have a UTF-8 representation of at most **123 bytes**. For normal closure, use the `NORMAL_CLOSURE` constant and an empty reason.
 
-`isInputClosed()` và `isOutputClosed()` cho biết trạng thái hai chiều **riêng biệt**, không phải một flag “đã đóng toàn bộ” duy nhất.
+`isInputClosed()` and `isOutputClosed()` report the two directional states **separately**, not a single "fully closed" flag.
 
-## 6. Quy tắc về lỗi và trạng thái kết nối
+## 6. Error Rules and Connection States
 
-### 6.1. Lỗi ở opening handshake
+### 6.1. Opening Handshake Errors
 
-`buildAsync(...)` trả future có thể hoàn thành exceptional vì:
+The future returned by `buildAsync(...)` can complete exceptionally because:
 
-- Server từ chối upgrade hoặc trả response handshake không hợp lệ, có thể gây `WebSocketHandshakeException`.
-- DNS, kết nối, TLS, proxy hoặc I/O thất bại (`IOException` hoặc nguyên nhân liên quan).
-- Kết nối quá hạn `connectTimeout` (`HttpTimeoutException`).
-- URI, header, subprotocol hay tham số builder không hợp lệ.
+- The server rejects the upgrade or returns an invalid handshake response, which can cause a `WebSocketHandshakeException`.
+- DNS, connection, TLS, proxy, or I/O failure (`IOException` or related cause).
+- Connection exceeds `connectTimeout` (`HttpTimeoutException`).
+- Invalid URI, header, subprotocol, or builder argument.
 
-Khi dùng `future.get()`, lỗi kết nối thường xuất hiện qua `ExecutionException.getCause()`; với `join()` thường được bọc trong `CompletionException`. Ví dụ tách nguyên nhân:
+When using `future.get()`, connection errors usually appear via `ExecutionException.getCause()`; with `join()` they are typically wrapped in `CompletionException`. Example extracting the cause:
 
 ```java
 try {
@@ -286,49 +286,49 @@ try {
     if (cause instanceof WebSocketHandshakeException) {
         HttpResponse<?> rejected =
                 ((WebSocketHandshakeException) cause).getResponse();
-        // Kiểm tra status/headers nếu response khả dụng.
+        // Inspect status/headers if the response is available.
     }
     throw ex;
 }
 ```
 
-Đây là **mảnh mã**, không phải chương trình độc lập; cần import `ExecutionException`, `WebSocketHandshakeException`, `HttpResponse` và các biến phù hợp. Không log nguyên các header chứa token/credentials. `getResponse()` chủ yếu giúp chẩn đoán server từ chối handshake.
+This is a **code snippet**, not a standalone program; you must import `ExecutionException`, `WebSocketHandshakeException`, `HttpResponse`, and declare the appropriate variables. Do not log raw headers containing tokens/credentials. `getResponse()` is mainly useful for diagnosing why the server rejected the handshake.
 
-### 6.2. Lỗi sau khi kết nối
+### 6.2. Post-Connection Errors
 
-Nếu WebSocket gặp lỗi, `onError(WebSocket, Throwable)` được gọi. Nó là một tín hiệu kết thúc vòng đời theo Java API; đến khi bắt đầu callback, hai chiều input/output đã đóng. Cần báo lỗi cho logic ứng dụng, hủy tác vụ chờ và giải phóng trạng thái.
+If the WebSocket encounters an error, `onError(WebSocket, Throwable)` is called. It is a lifecycle-terminating signal per the Java API; by the time the callback begins, both input and output are closed. You should report the error to application logic, fail pending tasks, and release state.
 
-Ngoài `onError`, từng `sendText`/`sendBinary`/`sendClose` cũng có future **hoàn thành exceptional**. Không bỏ mặc future lỗi hoặc chặn vô hạn trên `join()`. Một request gửi message thất bại không luôn chứng minh server chưa nhìn thấy byte; với nghiệp vụ quan trọng, cần ACK/deduplication ở cấp ứng dụng.
+In addition to `onError`, each `sendText`/`sendBinary`/`sendClose` also has a future that **completes exceptionally**. Do not ignore failed futures or block indefinitely on `join()`. A failed send request does not always prove the server never saw any bytes; for critical operations, use application-level ACKs and deduplication.
 
-### 6.3. Không tự động reconnect
+### 6.3. No Automatic Reconnect
 
-API WebSocket client **không tự hứa khôi phục session, nối lại subscription hay gửi lại những message bị mất** sau khi đường truyền đứt. Nếu cần reconnect:
+The WebSocket client API **does not automatically restore sessions, re-establish subscriptions, or resend lost messages** after a connection drops. If reconnection is needed:
 
-- Tạo kết nối mới bằng `newWebSocketBuilder().buildAsync(...)`.
-- Giới hạn số lượt retry, dùng backoff/jitter, deadline và hỗ trợ hủy.
-- Xác thực lại và thiết lập lại subprotocol hoặc subscription nghiệp vụ.
-- Có cơ chế sequence ID/ACK/replay riêng để xử lý mất message hoặc trùng message.
-- Bảo vệ trạng thái khi nhiều kết nối thay thế nhau; tránh hai socket cùng xử lý một tác vụ.
+- Create a new connection using `newWebSocketBuilder().buildAsync(...)`.
+- Limit retry attempts, use backoff/jitter, deadlines, and cancellation support.
+- Re-authenticate and re-establish subprotocols or business subscriptions.
+- Implement your own sequence ID/ACK/replay mechanism to handle lost or duplicate messages.
+- Guard state when multiple connections replace one another; prevent two sockets from processing the same task simultaneously.
 
-Không “retry vô hạn” một kết nối bị từ chối handshake hoặc bị chặn xác thực mà không phân biệt nguyên nhân.
+Do not "retry forever" on a connection rejected during handshake or blocked by authentication without distinguishing the cause.
 
-## 7. Chương trình Java 11 chạy thật: WebSocket client và loopback server thử nghiệm
+## 7. Runnable Java 11 Program: WebSocket Client and Experimental Loopback Server
 
-Để kiểm thử đầy đủ **không cần Internet**, ví dụ này dùng `ServerSocket` tại `127.0.0.1` làm **server WebSocket thử nghiệm tối giản** chỉ hỗ trợ handshake và các frame nhỏ cần cho bài. Client vẫn sử dụng **đúng API Java 11 `java.net.http.WebSocket`**. Server tự gửi đúng `101 Switching Protocols` và `Sec-WebSocket-Accept` của RFC 6455, nhận frame có mask từ client và gửi frame **không mask** theo quy tắc server.
+To test thoroughly **without Internet access**, this example uses a `ServerSocket` on `127.0.0.1` as a **minimal experimental WebSocket server** supporting only the handshake and small frames needed for the exercise. The client still uses the **standard Java 11 `java.net.http.WebSocket` API**. The server sends the proper RFC 6455 `101 Switching Protocols` and `Sec-WebSocket-Accept`, reads masked frames from the client, and sends **unmasked** frames per server rules.
 
-**Những gì bài test xác minh:**
+**What the test verifies:**
 
-1. `HttpClient.newWebSocketBuilder().buildAsync` hoàn tất handshake.
-2. Client gửi **một text message phân mảnh** bằng `sendText("hello ", false)` rồi `sendText("server", true)`.
-3. Server nhận nguyên `hello server` và gửi về **text fragment** `Xin ` + `chào Java 11`.
-4. Client ghép text đúng đến `last == true`.
-5. Server gửi Ping; client nhận callback `onPing` và **tự động gửi Pong**.
-6. Server gửi binary `{1,2,3}`; client nhận `onBinary`.
-7. Client gọi `sendClose(1000, "")`; server phản hồi Close, client nhận `onClose(1000, ...)` và hai chiều đều đóng.
+1. `HttpClient.newWebSocketBuilder().buildAsync` completes the handshake.
+2. The client sends **a fragmented text message** using `sendText("hello ", false)` followed by `sendText("server", true)`.
+3. The server receives the full `hello server` and sends back **text fragments** `Xin ` + `chào Java 11`.
+4. The client assembles the text properly until `last == true`.
+5. The server sends a Ping; the client receives the `onPing` callback and **automatically sends a Pong**.
+6. The server sends binary `{1,2,3}`; the client receives `onBinary`.
+7. The client calls `sendClose(1000, "")`; the server replies with Close, the client receives `onClose(1000, ...)`, and both directions are closed.
 
-**Lưu ý:** server được viết chỉ để test các frame nhỏ có payload `≤125` byte; nó không xử lý mọi kích thước/frame/extension/timeout như server production. **Không dùng lớp server này làm WebSocket server dịch vụ thật.**
+**Note:** the server is written only to test small frames with payload `≤125` bytes; it does not handle arbitrary sizes, frame types, extensions, or timeouts like a production server. **Do not use this server class as a real production WebSocket server.**
 
-Tạo file **`WebSocketClientDemo.java`**:
+Create the file **`WebSocketClientDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -601,14 +601,14 @@ public class WebSocketClientDemo {
 }
 ```
 
-**Biên dịch và chạy:** lưu file ở thư mục bất kỳ với JDK 11 trở lên; không cần thư viện ngoài, proxy hay server trên Internet.
+**Compile and run:** save the file in any directory with JDK 11 or later; no external libraries, proxy, or Internet server required.
 
 ```bash
 javac --release 11 WebSocketClientDemo.java
 java WebSocketClientDemo
 ```
 
-**Đầu ra đã kiểm chứng bằng biên dịch/chạy thực tế:**
+**Output verified by actual compilation and execution:**
 
 ```text
 client connected = true
@@ -622,113 +622,113 @@ input/output closed = true/true
 ALL CHECKS PASSED
 ```
 
-### Giải thích kiểm thử
+### Test Explanation
 
-- `client connected = true`: future từ `buildAsync` hoàn thành bình thường, nghĩa là handshake đã được client chấp nhận.
-- `server received = hello server`: hai lời gọi `sendText` với `last=false/true` tạo đúng một message text. Server kiểm tra opcode text đầu tiên và opcode continuation ở frame tiếp theo.
-- `client text = Xin chào Java 11`: server phát hai frame text, Listener ghép đoạn và hoàn tất khi `last == true`. Số lần `onText` có thể thay đổi theo cách nhận/ghép dữ liệu của implementation; test chỉ kiểm tra message cuối.
-- `client binary = [1, 2, 3]`: `onBinary` chỉ đọc phần remaining của `ByteBuffer` và hoàn tất message khi `last == true`.
-- `ping callbacks = 1` và `automatic pong = true`: server gửi Ping một byte, client nhận callback rồi Java client trả Pong tương ứng **mà không cần gọi `sendPong` thủ công**.
-- `close code = 1000` và `input/output closed = true/true`: client gửi Close 1000, server trả Close 1000, Listener nhận sự kiện kết thúc và hai chiều của client đã đóng.
-- `ALL CHECKS PASSED`: các assertion và future có timeout đều thành công.
+- `client connected = true`: the future from `buildAsync` completed normally, meaning the handshake was accepted by the client.
+- `server received = hello server`: two `sendText` calls with `last=false/true` produced a single text message. The server checks the text opcode on the first frame and the continuation opcode on the next frame.
+- `client text = Xin chào Java 11`: the server sent two text frames, and the Listener assembled fragments and completed when `last == true`. The number of `onText` calls may vary depending on how the implementation reads/assembles data; the test only checks the final message.
+- `client binary = [1, 2, 3]`: `onBinary` reads only the remaining portion of the `ByteBuffer` and completes the message when `last == true`.
+- `ping callbacks = 1` and `automatic pong = true`: the server sent a one-byte Ping, the client received the callback, and the Java client returned the corresponding Pong **without needing a manual `sendPong` call**.
+- `close code = 1000` and `input/output closed = true/true`: the client sent Close 1000, the server replied with Close 1000, the Listener received the close event, and both sides of the client closed.
+- `ALL CHECKS PASSED`: all assertions and timed futures succeeded.
 
-**Giới hạn của server test:** bộ đọc frame chỉ hỗ trợ payload nhỏ, frame từ client có mask, và đúng luồng thao tác của bài. WebSocket thực còn có trường độ dài mở rộng, nhiều loại extension, nhiều client đồng thời và các ràng buộc RFC 6455 khác. Hãy dùng server framework được duy trì nếu xây sản phẩm, không dùng trực tiếp server test này.
+**Test server limitations:** the frame reader only supports small payloads, masked client frames, and the exact operation flow of this exercise. Real WebSocket traffic involves extended length fields, various extensions, multiple concurrent clients, and other RFC 6455 constraints. Use a maintained server framework when building production systems; do not use this test server directly.
 
-## 8. Xử lý dữ liệu thực tế và vấn đề hiệu năng
+## 8. Real-World Data Handling and Performance Considerations
 
-### 8.1. Giới hạn kích thước, không gom vô hạn
+### 8.1. Limit Size, Do Not Accumulate Unboundedly
 
-Ví dụ dùng `StringBuilder` và `ByteArrayOutputStream` để minh họa fragment. Trong ứng dụng thực, server có thể gửi message lớn hoặc vô hạn. Trước khi append, kiểm tra tổng số byte/ký tự theo chính sách; nếu vượt giới hạn thì báo lỗi và đóng/hủy kết nối phù hợp.
+The example uses `StringBuilder` and `ByteArrayOutputStream` to illustrate fragments. In a real application, a server might send huge or unbounded messages. Before appending, check total byte/character count against a policy; if the limit is exceeded, report an error and close/abort the connection appropriately.
 
-`request(n)` giúp kiểm soát số callback được giao, nhưng **không thay thế giới hạn kích thước message**, giới hạn hàng đợi xử lý và timeout.
+`request(n)` helps control the number of callbacks delivered, but **does not replace message size limits**, processing queue limits, and timeouts.
 
-### 8.2. Không block trong Listener
+### 8.2. Do Not Block in the Listener
 
-Nếu `onText` làm truy vấn database chậm, gọi mạng đồng bộ hoặc xử lý CPU lâu, thông lượng nhận sẽ bị ảnh hưởng. Có thể copy payload rồi đưa sang executor/queue có giới hạn và kiểm soát demand phù hợp. Không gọi `webSocket.request(1)` vô hạn khi hàng đợi đang quá tải, vì nó có thể làm mất ý nghĩa backpressure.
+If `onText` performs slow database queries, synchronous network calls, or heavy CPU work, receiving throughput will suffer. You can copy the payload and hand it off to a bounded executor/queue while controlling demand appropriately. Do not call `webSocket.request(1)` unboundedly while the queue is overloaded, as that defeats the purpose of backpressure.
 
-Giữ trạng thái `StringBuilder` theo từng WebSocket. Nếu ứng dụng dùng một Listener cho nhiều kết nối, cần quản lý map trạng thái riêng hoặc tạo listener mới cho mỗi kết nối.
+Keep `StringBuilder` state per WebSocket. If an application shares a single Listener across multiple connections, manage a separate state map or create a new listener per connection.
 
-### 8.3. Xác thực, TLS và thông tin nhạy cảm
+### 8.3. Authentication, TLS, and Sensitive Data
 
-- Ưu tiên `wss://` khi có token, dữ liệu cá nhân hoặc mạng không đáng tin cậy.
-- Không vô hiệu hóa kiểm tra certificate chỉ để kết nối thành công.
-- Không tự thêm WebSocket protocol header bị cấm qua `Builder.header`.
-- Kiểm tra URI được lấy từ cấu hình/người dùng theo allowlist, host và scheme để tránh kết nối tới đích không được phép.
-- Chỉ gửi token đến endpoint đáng tin; không in token và nội dung bí mật trong log/exception.
-- Đánh giá proxy, certificate và cơ chế authentication từ `HttpClient` cùng yêu cầu server.
-- Chọn subprotocol duy nhất theo hợp đồng hai phía; việc handshake thành công không chứng minh người dùng đã được xác thực hay dữ liệu hợp lệ.
+- Prefer `wss://` when tokens, personal data, or untrusted networks are involved.
+- Do not disable certificate checks just to make a connection succeed.
+- Do not manually add forbidden WebSocket protocol headers via `Builder.header`.
+- Validate URIs obtained from configuration/users against an allowlist, host, and scheme to prevent connecting to unauthorized targets.
+- Send tokens only to trusted endpoints; do not print tokens or secret contents in logs/exceptions.
+- Evaluate proxies, certificates, and authentication mechanisms from `HttpClient` along with server requirements.
+- Select a subprotocol solely based on the mutual contract; a successful handshake does not prove the user is authenticated or the data is valid.
 
-### 8.4. Mất kết nối, reconnect và idempotency thông điệp
+### 8.4. Connection Loss, Reconnect, and Message Idempotency
 
-Gửi message qua WebSocket là bất đồng bộ. Nếu tương lai gửi hoàn thành rồi kết nối mất trước khi nhận ACK của server, không thể kết luận nghiệp vụ đã hoặc chưa xử lý. Với tác vụ thanh toán, ghi dữ liệu hoặc yêu cầu phải đúng một lần, cần protocol ứng dụng có message ID, ACK, deduplication hoặc cơ chế truy vấn trạng thái.
+Sending messages over WebSocket is asynchronous. If a send future completes and then the connection drops before receiving a server ACK, you cannot conclude whether the business operation was processed or not. For payments, writes, or operations requiring exactly-once semantics, the application protocol needs message IDs, ACKs, deduplication, or status-query mechanisms.
 
-Không gửi lại toàn bộ message pending một cách mù quáng sau reconnect; nếu server đã nhận, có thể tạo tác dụng phụ trùng.
+Do not blindly resend all pending messages after reconnecting; if the server already received them, doing so can cause duplicate side effects.
 
-## 9. Bảng lỗi thường gặp
+## 9. Common Errors Reference Table
 
-| Vấn đề | Nguyên nhân thường gặp | Cách giải quyết |
+| Issue | Common Cause | Resolution |
 | --- | --- | --- |
-| `buildAsync` thất bại khi dùng URL | Dùng `http://`/`https://` sai vị trí, server không WebSocket, TLS/handshake lỗi | Dùng URI `ws://` hoặc `wss://`, kiểm tra endpoint và nguyên nhân exception |
-| Server trả 404/400 khi handshake | Đường dẫn, header hoặc xác thực không đúng | Xem `WebSocketHandshakeException.getResponse()` khi có |
-| Kết nối mở nhưng callback text không chạy | Quên `request(1)` sau `onOpen` hoặc sau callback đầu | Cấp demand đúng cho mỗi lần nhận |
-| Nhận text bị thiếu/đứt đoạn | Coi mỗi `onText` là message hoàn chỉnh | Gộp fragment tới `last == true` |
-| `sendText` tương lai lỗi `IllegalStateException` | Có send text/binary pending hoặc trộn fragment chưa kết thúc | Chờ future trước; nối `thenCompose` |
-| Không nhận được Pong như kỳ vọng | Chỉ đợi future `sendPing`, chưa theo dõi `onPong` | Ghi nhận Pong, áp dụng timeout riêng |
-| Ping lặp thêm Pong | Tự `sendPong` trong `onPing` khi client đã auto-reply | Thường không cần `sendPong` thủ công |
-| Đóng xong sendClose nhưng input vẫn mở | `sendClose` chỉ đóng chiều gửi | Chờ `onClose` hoặc abort khi quá hạn |
-| Thử gọi `sendClose(1006, ...)` | Mã 1006 không được gửi theo giao thức | Dùng `NORMAL_CLOSURE` hoặc close code hợp lệ |
-| Sau exception app vẫn chờ kết quả | Không hoàn thành future của nghiệp vụ trong `onError` | Ghi nhận lỗi, đóng kết nối, thông báo waiter |
-| Nối tiếp khi source stream đã mất | Không có reconnect/session resume tự động | Xây chính sách reconnect và ứng dụng đồng bộ trạng thái |
-| Buffer nhận bị dùng sau callback | WebSocket có thể tái sử dụng backing memory sau `CompletionStage` | Copy byte nếu xử lý bất đồng bộ |
-| OOM khi nhận message lớn | Append payload vô hạn | Giới hạn kích thước, flow demand, queue và timeouts |
-| Dùng cùng builder ở nhiều thread | `WebSocket.Builder` không thread-safe | Tạo builder riêng hoặc đồng bộ hóa |
-| Nhầm WebSocket client là WebSocket server | `java.net.http` không cung cấp server WebSocket tổng quát | Dùng server framework phù hợp |
+| `buildAsync` fails when given URL | Wrongly using `http://`/`https://`, non-WebSocket server, TLS/handshake error | Use `ws://` or `wss://` URI; check endpoint and exception cause |
+| Server returns 404/400 on handshake | Incorrect path, headers, or authentication | Inspect `WebSocketHandshakeException.getResponse()` when available |
+| Connection opens but text callback never runs | Forgot `request(1)` after `onOpen` or after the first callback | Supply proper demand for each receive step |
+| Received text is incomplete/split | Treating every `onText` as a complete message | Accumulate fragments until `last == true` |
+| `sendText` future fails with `IllegalStateException` | Another text/binary send is pending or unfinished fragments were mixed | Wait for the previous future; chain with `thenCompose` |
+| Expected Pong is not received | Only waited for `sendPing` future without monitoring `onPong` | Record Pong and apply a separate timeout |
+| Ping replies with duplicate Pong | Manually calling `sendPong` in `onPing` when client already auto-replies | Usually no manual `sendPong` is needed |
+| `sendClose` finished but input stays open | `sendClose` only closes the output side | Wait for `onClose` or `abort` on timeout |
+| Attempting `sendClose(1006, ...)` | Code 1006 must not be sent on the wire per the protocol | Use `NORMAL_CLOSURE` or a valid close code |
+| App keeps waiting after exception | Failing to complete business futures inside `onError` | Record error, close connection, notify waiters |
+| Stream fails to resume after drop | No automatic reconnect or session resume | Build reconnect policy and application state sync |
+| Received buffer used after callback | WebSocket may reclaim backing memory after `CompletionStage` | Copy bytes if processing asynchronously |
+| OOM when receiving large messages | Appending payloads unboundedly | Limit size, flow demand, queue, and timeouts |
+| Sharing the same builder across threads | `WebSocket.Builder` is not thread-safe | Create separate builders or synchronize externally |
+| Confusing WebSocket client with WebSocket server | `java.net.http` does not provide a general-purpose WebSocket server | Use a suitable server framework |
 
-## 10. Câu hỏi và bài tập
+## 10. Questions and Exercises
 
-**1.** Tại sao `HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(...)` trả `CompletableFuture<WebSocket>` chứ không trả `WebSocket` ngay?  
-**Đáp án:** Vì kết nối và opening handshake diễn ra bất đồng bộ; future có thể thất bại hoặc thành công sau đó.
+**1.** Why does `HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(...)` return `CompletableFuture<WebSocket>` instead of returning `WebSocket` immediately?  
+**Answer:** Because connection establishment and the opening handshake happen asynchronously; the future can fail or succeed later.
 
-**2.** Nếu `Listener.onOpen` không gọi `request(1)`, điều gì xảy ra?  
-**Đáp án:** Lượng demand ban đầu là `0`; nếu không có lượt cấp demand, client sẽ không gọi các callback nhận. Lưu ý *default implementation* của `onOpen` tự request(1); nhưng khi **override** mà không gọi `super`/`request`, phải chủ động yêu cầu.
+**2.** What happens if `Listener.onOpen` does not call `request(1)`?  
+**Answer:** Initial demand is `0`; without granting demand, the client will not invoke receive callbacks. Note that the *default implementation* of `onOpen` calls `request(1)` automatically; however, when **overriding** without calling `super`/`request`, you must request explicitly.
 
-**3.** `request(1)` có nghĩa “nhận đúng một text message” không?  
-**Đáp án:** Không. Nó cấp một lượt callback nhận. Một message có thể được chia thành nhiều callback với `last=false` rồi `last=true`.
+**3.** Does `request(1)` mean "receive exactly one text message"?  
+**Answer:** No. It grants one receive callback invocation. A single message may be split across multiple callbacks with `last=false` followed by `last=true`.
 
-**4.** Muốn gửi một message `"Hello world"` bằng hai đoạn thì gọi thế nào?  
-**Đáp án:** `sendText("Hello ", false)` rồi khi tương lai hoàn thành, `sendText("world", true)`. Không bắt đầu send mới khi send cũ còn pending.
+**4.** How do you send a `"Hello world"` message in two fragments?  
+**Answer:** `sendText("Hello ", false)` and then, once that future completes, `sendText("world", true)`. Do not start a new send while the previous send is still pending.
 
-**5.** Khi server gửi Ping, có cần tự gửi Pong trong `onPing` không?  
-**Đáp án:** Thường không. Java WebSocket tự gửi Pong tương ứng; callback có thể dùng để quan sát và request tiếp.
+**5.** When the server sends a Ping, do you need to manually send a Pong in `onPing`?  
+**Answer:** Usually no. Java WebSocket automatically sends the corresponding Pong; the callback can be used to observe the event and request more demand.
 
-**6.** `sendClose(1000,"")` hoàn thành có chắc kết nối đã đóng cả chiều nhận lẫn gửi không?  
-**Đáp án:** Không. Nó đóng chiều gửi; cần nhận Close phản hồi hoặc xử lý timeout/`abort`.
+**6.** Does `sendClose(1000,"")` completion guarantee that the connection is closed on both input and output sides?  
+**Answer:** No. It closes the output side; you still need to receive the peer's Close response or handle timeout/`abort`.
 
-**7.** WebSocket qua mạng Internet có token nên dùng `ws://` hay `wss://`?  
-**Đáp án:** Dùng `wss://` để bảo vệ kênh bằng TLS; kết hợp xác thực, kiểm tra server certificate và chính sách endpoint.
+**7.** Should a WebSocket carrying tokens over the Internet use `ws://` or `wss://`?  
+**Answer:** Use `wss://` to protect the channel with TLS; combine with authentication, server certificate verification, and endpoint policies.
 
-**8.** `WebSocketHandshakeException` được dùng khi nào, chẩn đoán bằng gì?  
-**Đáp án:** Khi opening handshake thất bại. Có thể lấy HTTP response tương ứng qua `getResponse()` để xem status/headers và chẩn đoán (ẩn thông tin nhạy cảm).
+**8.** When is `WebSocketHandshakeException` used, and how do you diagnose it?  
+**Answer:** When the opening handshake fails. You can retrieve the corresponding HTTP response via `getResponse()` to inspect status/headers for diagnostics (masking sensitive information).
 
-**9.** Khi kết nối đứt, client Java 11 có tự phát lại tất cả message đã gửi không?  
-**Đáp án:** Không có bảo đảm như vậy. Ứng dụng cần thiết kế reconnect, xác thực lại, protocol ACK/sequence và deduplication.
+**9.** When a connection drops, does the Java 11 client automatically replay all sent messages?  
+**Answer:** There is no such guarantee. The application must design reconnection, re-authentication, ACK/sequence protocols, and deduplication.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- WebSocket client tiêu chuẩn Java 11 nằm trong **`java.net.http`**. Tạo kết nối bằng `HttpClient.newWebSocketBuilder().buildAsync(wsUri, listener)`.
-- Dùng `ws://` cho kết nối không TLS; **ưu tiên `wss://`** khi truyền dữ liệu qua mạng và có thông tin nhạy cảm.
-- **`WebSocket.Listener` nhận sự kiện**, còn `webSocket.request(n)` cấp quyền nhận theo **số callback**. Ráp text/binary đến `last=true` mới có một message hoàn chỉnh.
-- Gửi bằng `sendText`/`sendBinary`; các `CompletableFuture` báo trạng thái **send phía client**, không phải xác nhận nghiệp vụ từ server.
-- Ping/Pong hỗ trợ theo dõi kết nối; Java **tự Pong khi nhận Ping**.
-- `sendClose` đóng êm chiều gửi, `onClose` báo peer Close; `abort()` đóng ngay khi cần. Quản lý timeout và cleanup.
-- Java không tự hứa reconnect, replay message hay đúng một lần cho nghiệp vụ. Phải tự triển khai policy cấp ứng dụng khi cần.
+- Java 11's standard WebSocket client resides in **`java.net.http`**. Create connections with `HttpClient.newWebSocketBuilder().buildAsync(wsUri, listener)`.
+- Use `ws://` for non-TLS connections; **prefer `wss://`** when transmitting data over a network or handling sensitive information.
+- **`WebSocket.Listener` receives events**, while `webSocket.request(n)` grants receive permission by **callback count**. Assemble text/binary until `last=true` to obtain a complete message.
+- Send with `sendText`/`sendBinary`; their `CompletableFuture`s report **client-side send** status, not business confirmation from the server.
+- Ping/Pong helps monitor connections; Java **automatically replies with Pong when receiving Ping**.
+- `sendClose` gracefully closes the output side, `onClose` reports peer Close; `abort()` closes immediately when needed. Manage timeouts and cleanup.
+- Java does not guarantee automatic reconnect, message replay, or exactly-once business delivery. Implement application-level policies as needed.
 
-### Nguồn tài liệu đang được hỗ trợ
+### Supported Reference Documentation
 
 - [Java SE 11 — WebSocket API, sendText/sendBinary/sendPing/sendClose/request](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html)
-- [Java SE 11 — WebSocket.Builder và buildAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html)
+- [Java SE 11 — WebSocket.Builder and buildAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html)
 - [Java SE 11 — WebSocket.Listener, onOpen/onText/onBinary/onClose/onError](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html)
 - [Java SE 11 — HttpClient.newWebSocketBuilder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Java SE 11 — WebSocketHandshakeException](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocketHandshakeException.html)
-- [Java SE 25 — WebSocket API còn áp dụng](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/WebSocket.html)
+- [Java SE 25 — WebSocket API Still Applicable](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/WebSocket.html)
 - [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html)

@@ -1,104 +1,104 @@
-# Giữ kiểu tường minh khi cần chủ động giới hạn giao diện sử dụng (Java 10+)
+# Keeping Explicit Types When Intentionally Limiting the Interface Used (Java 10+)
 
-## 1. Mục tiêu và tình huống cần áp dụng
+## 1. Objectives and Scenarios for Application
 
-`var` được bổ sung cho **khai báo biến cục bộ có biểu thức khởi tạo** từ Java 10. Nó giúp giảm việc lặp tên kiểu khi kiểu có thể suy ra rõ ràng. Tuy nhiên, đôi khi bạn muốn **chủ động lựa chọn kiểu tĩnh của biến là một interface hoặc lớp cha** thay vì để trình biên dịch suy ra lớp triển khai cụ thể.
+`var` was added for **initialized local variable declarations** starting in Java 10. It helps reduce type name repetition when the type can be clearly inferred. However, sometimes you want to **deliberately choose a variable's static type to be an interface or superclass** instead of letting the compiler infer the concrete implementation class.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> names = new ArrayList<>();
 var concreteNames = new ArrayList<String>();
 ~~~
 
-Với `import java.util.List;` và `import java.util.ArrayList;`:
+With `import java.util.List;` and `import java.util.ArrayList;`:
 
-- `names` có **kiểu tĩnh `List<String>`**: những phương thức bạn có thể gọi được xác định theo hợp đồng `List`.
-- `concreteNames` có **kiểu tĩnh `ArrayList<String>`**: bên cạnh phương thức của `List`, biến còn thấy API riêng của `ArrayList`, chẳng hạn `ensureCapacity(int)`.
-- Cả hai đều có thể trỏ tới đối tượng `ArrayList<String>`. Khác biệt nằm ở **kiểu tham chiếu tại thời điểm biên dịch**, không phải lớp đối tượng được tạo khi chạy.
+- `names` has **static type `List<String>`**: the methods you can invoke are determined by the `List` contract.
+- `concreteNames` has **static type `ArrayList<String>`**: in addition to `List` methods, the variable also exposes `ArrayList`-specific APIs such as `ensureCapacity(int)`.
+- Both can point to an `ArrayList<String>` object. The difference lies in the **compile-time reference type**, not the runtime class of the instantiated object.
 
-Bài học giúp bạn quyết định lúc nào dùng `var` và lúc nào giữ khai báo tường minh như `List<T>`, `Collection<T>`, `Map<K,V>` hoặc interface nghiệp vụ để **giới hạn những thao tác có thể gọi qua biến**, làm rõ hợp đồng và dễ thay đổi implementation.
+This lesson helps you decide when to use `var` and when to keep an explicit declaration such as `List<T>`, `Collection<T>`, `Map<K,V>`, or a domain interface to **restrict which operations can be called through the variable**, clarify the contract, and make implementations easier to swap.
 
-Nội dung sử dụng các quy tắc còn áp dụng trong Java hiện đại; các ví dụ độc lập được viết cho JDK 17+.
+The content uses rules that still apply in modern Java; standalone examples are written for JDK 17+.
 
-## 2. Kiểu tĩnh của biến quyết định API mà trình biên dịch cho phép gọi
+## 2. A Variable's Static Type Determines the API the Compiler Permits
 
-Java kiểm tra các lời gọi phương thức dựa trên **kiểu tĩnh của biểu thức nhận lời gọi**. Điều này vẫn đúng khi đối tượng lúc chạy thuộc một lớp con có thêm phương thức riêng.
+Java checks method calls based on the **static type of the receiver expression**. This remains true even when the runtime object belongs to a subclass that has extra methods of its own.
 
-Ví dụ minh họa (đặt trong một phương thức):
+Illustrative example (placed inside a method):
 
 ~~~java
 List<String> list = new ArrayList<>();
 list.add("An");
-String first = list.get(0);    // Hợp lệ: List<E> có get(int)
-// list.ensureCapacity(20);   // Lỗi biên dịch: List không khai báo phương thức này
+String first = list.get(0);    // Valid: List<E> defines get(int)
+// list.ensureCapacity(20);   // Compile error: List does not declare this method
 
 var arrayList = new ArrayList<String>();
-arrayList.ensureCapacity(20);  // Hợp lệ: kiểu tĩnh là ArrayList<String>
+arrayList.ensureCapacity(20);  // Valid: static type is ArrayList<String>
 arrayList.add("Binh");
 ~~~
 
-**Mục đích của khai báo `List<String>`:** người đọc và trình biên dịch đều nhìn thấy rằng phần code này chỉ cần hợp đồng của một danh sách, không cần điều khiển dung lượng lưu trữ nội bộ của `ArrayList`.
+**Purpose of declaring `List<String>`:** both the reader and the compiler see that this section of code only needs the contract of a list, not control over the internal storage capacity of `ArrayList`.
 
-Lợi ích quan trọng là bạn có thể đổi implementation mà không phải thay đổi code chỉ dựa vào `List`:
+An important benefit is that you can change the implementation without modifying code that relies solely on `List`:
 
 ~~~java
 List<String> names = new ArrayList<>();
-// Cũng có thể thay dòng trên bằng:
+// You could also replace the line above with:
 // List<String> names = new LinkedList<>();
 ~~~
 
-Hai dòng thay thế là **hai phương án độc lập**, không đặt cả hai khai báo `names` trong một khối. Nếu code chỉ dùng các thao tác thuộc `List`, cả hai implementation đều đáp ứng hợp đồng về mặt kiểu. Chúng vẫn có thể khác nhau về hiệu năng, bộ nhớ và những đặc điểm runtime; dùng interface không bảo đảm chúng tương đương về mọi mặt.
+The two alternatives are **independent options**, not two `names` declarations placed in the same block. If the code only uses `List` operations, both implementations satisfy the type contract. They can still differ in performance, memory usage, and runtime characteristics; using an interface does not guarantee they are equivalent in every respect.
 
-**Giới hạn ở đây là giới hạn thao tác qua tham chiếu có kiểu tĩnh đã chọn.** Đây không phải cơ chế bảo mật, cũng không làm biến đối tượng runtime thành một lớp khác.
+**The restriction here is limiting operations through a reference of the chosen static type.** It is not a security mechanism, nor does it change the runtime object into another class.
 
-## 3. Vì sao `var` có thể làm lộ API của implementation?
+## 3. Why Can `var` Expose Implementation APIs?
 
-Khi viết:
+When writing:
 
 ~~~java
 var names = new ArrayList<String>();
 ~~~
 
-Kiểu của biểu thức `new ArrayList<String>()` là `ArrayList<String>`, nên `var` suy ra **đúng kiểu ấy**. Từ đó, `names.ensureCapacity(100)` là lời gọi hợp lệ. Nếu mục tiêu của đoạn code chỉ là thao tác theo hợp đồng `List`, cách này vô tình tạo thêm khả năng phụ thuộc vào implementation.
+The type of the expression `new ArrayList<String>()` is `ArrayList<String>`, so `var` infers **that exact type**. Consequently, `names.ensureCapacity(100)` is a valid call. If the code's goal is only to work through the `List` contract, this approach unintentionally introduces coupling to the implementation.
 
-Bảng so sánh:
+Comparison table:
 
-| Khai báo | Kiểu tĩnh của biến | Có thể gọi `get(int)`? | Có thể gọi `ensureCapacity(int)`? |
+| Declaration | Variable's Static Type | Can call `get(int)`? | Can call `ensureCapacity(int)`? |
 | --- | --- | --- | --- |
-| `List<String> x = new ArrayList<>();` | `List<String>` | Có | Không |
-| `var x = new ArrayList<String>();` | `ArrayList<String>` | Có | Có |
-| `var x = (List<String>) new ArrayList<String>();` | `List<String>` | Có | Không |
-| `var x = createList();` khi `createList(): List<String>` | `List<String>` | Có | Không |
+| `List<String> x = new ArrayList<>();` | `List<String>` | Yes | No |
+| `var x = new ArrayList<String>();` | `ArrayList<String>` | Yes | Yes |
+| `var x = (List<String>) new ArrayList<String>();` | `List<String>` | Yes | No |
+| `var x = createList();` when `createList(): List<String>` | `List<String>` | Yes | No |
 
-Các tên biến `x` trong bảng là **những khai báo độc lập**.
+The `x` variables in the table are **independent declarations**.
 
-Điểm quan trọng: **`var` không tự động suy ra kiểu implementation trong mọi trường hợp**. Nó chỉ suy ra kiểu của **biểu thức khởi tạo**. Nếu biểu thức đã có kiểu interface vì một phương thức trả về interface hoặc vì một phép ép kiểu có chủ đích, `var` cũng có kiểu interface.
+Key point: **`var` does not automatically infer an implementation type in every case**. It simply infers the type of the **initializer expression**. If the expression already has an interface type because a method returns an interface or because of an intentional cast, `var` gets the interface type as well.
 
-Bạn nên ưu tiên viết trực tiếp `List<String> x = new ArrayList<>();` khi muốn thể hiện ranh giới API rõ ràng. Dùng phép ép kiểu ở initializer chỉ để buộc `var` suy ra interface thường khó đọc hơn mà không mang thêm lợi ích.
+You should prefer writing `List<String> x = new ArrayList<>();` directly when you want to state a clear API boundary. Adding a cast on the initializer merely to force `var` to infer an interface is usually harder to read with no added benefit.
 
-## 4. Lựa chọn interface vừa đủ thay vì lớp triển khai cụ thể
+## 4. Choosing a Minimal Sufficient Interface Instead of a Concrete Implementation
 
-Không phải mọi đoạn code đều cần toàn bộ API của `List`. Hãy chọn kiểu tĩnh thể hiện đúng số lượng thao tác thực sự cần:
+Not every piece of code needs the entire `List` API. Choose a static type that reflects the exact set of operations actually needed:
 
-| Hợp đồng cần dùng | Ví dụ kiểu tĩnh | Những khả năng cơ bản |
+| Required Contract | Example Static Type | Core Capabilities |
 | --- | --- | --- |
-| Chỉ duyệt các phần tử | `Iterable<String>` | Vòng `for-each`, `iterator()` |
-| Duyệt và hỏi số lượng, thêm/xóa theo hợp đồng collection | `Collection<String>` | `size()`, `add()`, `remove()`, `iterator()` |
-| Truy cập theo vị trí và thao tác danh sách | `List<String>` | `get(int)`, `set(int, E)`, `add(E)` |
-| Tương tác với ánh xạ khóa–giá trị | `Map<String, Integer>` | `get(key)`, `put(key,value)`, `containsKey(key)` |
+| Only iterating over elements | `Iterable<String>` | `for-each` loop, `iterator()` |
+| Iterating, querying size, adding/removing per collection contract | `Collection<String>` | `size()`, `add()`, `remove()`, `iterator()` |
+| Positional access and list operations | `List<String>` | `get(int)`, `set(int, E)`, `add(E)` |
+| Interacting with key-value mappings | `Map<String, Integer>` | `get(key)`, `put(key,value)`, `containsKey(key)` |
 
-Ví dụ dùng **`Iterable`** khi chỉ cần duyệt:
+Example using **`Iterable`** when only iteration is needed:
 
 ~~~java
 Iterable<String> users = new ArrayList<String>();
 for (var user : users) {
     System.out.println(user);
 }
-// users.size(); // Lỗi biên dịch: Iterable không khai báo size()
+// users.size(); // Compile error: Iterable does not declare size()
 ~~~
 
-Ví dụ dùng **`List`** khi cần chỉ số:
+Example using **`List`** when indexing is needed:
 
 ~~~java
 List<String> users = new ArrayList<>();
@@ -106,13 +106,13 @@ users.add("Lan");
 System.out.println(users.get(0)); // Lan
 ~~~
 
-Hai ví dụ là các khối độc lập; ở ví dụ thứ nhất, phần thân không được gọi `size()` qua kiểu `Iterable`, dù đối tượng runtime là `ArrayList` và có khả năng tính kích thước.
+These two examples are separate blocks; in the first example, the body cannot call `size()` through the `Iterable` type, even though the runtime object is an `ArrayList` and capable of reporting its size.
 
-Chọn interface **phù hợp với công việc**. Đừng chọn kiểu quá hẹp đến mức phải liên tục ép kiểu ngược lại; đó là dấu hiệu hợp đồng ban đầu không phù hợp. Đừng chọn `Object` khi có interface hoặc generic diễn đạt chính xác hơn.
+Pick an interface **fit for the job**. Do not pick a type so narrow that you have to keep casting back; that is a sign the initial contract was unsuitable. Do not pick `Object` when an interface or generic expresses the contract accurately.
 
-## 5. Interface nghiệp vụ: tránh phụ thuộc vào phương thức dành riêng cho triển khai
+## 5. Business Interfaces: Avoiding Dependence on Implementation-Specific Methods
 
-Cách chọn kiểu tường minh không chỉ dành cho collection. Giả sử code có một hợp đồng thông báo:
+Explicit type selection is not limited to collections. Suppose the code has a notification contract:
 
 ~~~java
 interface Notifier {
@@ -131,62 +131,62 @@ final class EmailNotifier implements Notifier {
 }
 ~~~
 
-*Đây là các định nghĩa kiểu dùng trong ví dụ; chương trình độc lập đầy đủ nằm ở mục 8.*
+*These are type definitions used in the examples; the complete standalone program is in Section 8.*
 
-So sánh:
+Compare:
 
 ~~~java
 Notifier notifier = new EmailNotifier();
-notifier.send("Lan");          // Hợp lệ
-// notifier.providerName();    // Lỗi: Notifier không khai báo providerName()
+notifier.send("Lan");          // Valid
+// notifier.providerName();    // Error: Notifier does not declare providerName()
 
 var concrete = new EmailNotifier();
-concrete.send("Lan");          // Hợp lệ
-concrete.providerName();      // Hợp lệ: kiểu tĩnh EmailNotifier
+concrete.send("Lan");          // Valid
+concrete.providerName();      // Valid: static type is EmailNotifier
 ~~~
 
-Nếu mục tiêu của phần code đang viết chỉ là gửi thông báo, khai báo **`Notifier notifier`** làm hợp đồng sử dụng rõ ràng hơn. Sau này bạn có thể tạo `SmsNotifier` hoặc một implementation thử nghiệm khác với cùng interface mà không phải viết lại logic chỉ phụ thuộc `send()`.
+If the goal of the code being written is only to send notifications, declaring **`Notifier notifier`** makes the usage contract clearer. Later you can create `SmsNotifier` or a test double implementing the same interface without rewriting logic that only relies on `send()`.
 
-**Đa hình vẫn hoạt động:** Khi gọi `notifier.send(...)`, Java có thể chạy implementation override của lớp thực tế. Tuy nhiên, lời gọi phải **hợp lệ theo kiểu tĩnh `Notifier`** trước khi xét dispatch ở runtime.
+**Polymorphism still works:** When calling `notifier.send(...)`, Java can execute the overridden implementation of the actual object. However, the call must first be **valid under the static type `Notifier`** before runtime dispatch applies.
 
-Nếu code thực sự cần `providerName()`, có thể dùng `EmailNotifier` trong phạm vi đó, hoặc xem xét thiết kế lại interface nếu hành vi ấy thực chất là một phần hợp đồng chung. Không ép kiểu tùy tiện để phá ranh giới API đã chọn.
+If the code genuinely needs `providerName()`, you can use `EmailNotifier` within that scope, or consider redesigning the interface if that behavior is truly part of the shared contract. Do not cast arbitrarily to break the chosen API boundary.
 
-## 6. Trường hợp `var` vẫn giữ được interface vì kiểu trả về của factory
+## 6. When `var` Preserves the Interface via a Factory Return Type
 
-Khi phương thức khai báo trả về một interface, `var` ở nơi gọi sẽ suy ra **interface đó**:
+When a method is declared to return an interface, `var` at the call site infers **that interface**:
 
 ~~~java
 static Notifier createNotifier() {
     return new EmailNotifier();
 }
 
-// Trong một phương thức khác:
-var notifier = createNotifier(); // Kiểu suy ra Notifier
+// Inside another method:
+var notifier = createNotifier(); // Inferred type is Notifier
 notifier.send("An");
-// notifier.providerName();      // Lỗi biên dịch
+// notifier.providerName();      // Compile error
 ~~~
 
-Hai đoạn trên thuộc cùng lớp có định nghĩa `Notifier` và `EmailNotifier`, không phải tệp chạy độc lập.
+The two snippets above belong to the same class defining `Notifier` and `EmailNotifier`, not a standalone runnable file.
 
-Ngay cả khi hiện tại `createNotifier()` luôn trả về `new EmailNotifier()`, kiểu **khai báo ở chữ ký** vẫn là `Notifier`. Trình biên dịch không quan sát đối tượng runtime để tăng khả năng truy cập API riêng của `EmailNotifier`.
+Even if `createNotifier()` currently always returns `new EmailNotifier()`, the **declared return type in the signature** is still `Notifier`. The compiler does not inspect the runtime object to widen access to `EmailNotifier`-specific APIs.
 
-Tương tự:
+Similarly:
 
 ~~~java
 static List<String> createNames() {
     return new ArrayList<>();
 }
 
-// Ở nơi gọi:
-var names = createNames(); // Kiểu suy ra List<String>
-// names.ensureCapacity(8); // Lỗi: kiểu tĩnh List<String>
+// At the call site:
+var names = createNames(); // Inferred type is List<String>
+// names.ensureCapacity(8); // Error: static type is List<String>
 ~~~
 
-Vì vậy, cách dùng `var` có thể hoàn toàn phù hợp **nếu kiểu khởi tạo đã rõ và đã được giới hạn theo hợp đồng mong muốn**. Vấn đề không nằm ở chữ `var` tự thân; vấn đề là **kiểu tĩnh được suy ra có quá cụ thể hoặc không rõ với người đọc hay không**.
+Therefore, using `var` can be completely appropriate **if the initializer's type is clear and already constrained to the desired contract**. The issue is not the `var` keyword itself; the issue is **whether the inferred static type is too concrete or unclear to the reader**.
 
-## 7. Thông tin generic cũng là một phần của hợp đồng cần giới hạn
+## 7. Generic Information Is Also Part of the Contract to Constrain
 
-Giới hạn API không chỉ là chọn `List` thay cho `ArrayList`; còn là **giữ chính xác kiểu phần tử**. Xét:
+Limiting an API is not just choosing `List` over `ArrayList`; it is also **preserving the exact element type**. Consider:
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -194,36 +194,36 @@ var concreteNames = new ArrayList<String>();
 var unknownElements = new ArrayList<>();
 ~~~
 
-- `names`: kiểu tĩnh `List<String>`.
-- `concreteNames`: kiểu tĩnh `ArrayList<String>`.
-- `unknownElements`: trong trường hợp constructor rỗng và không có kiểu đích, suy ra `ArrayList<Object>`.
+- `names`: static type `List<String>`.
+- `concreteNames`: static type `ArrayList<String>`.
+- `unknownElements`: with an empty constructor and no target type, infers `ArrayList<Object>`.
 
-Hai biến đầu đều giúp trình biên dịch ngăn thêm phần tử không phải chuỗi (trừ các trường hợp tương thích theo hệ kiểu). Biến thứ ba chỉ yêu cầu phần tử tương thích `Object`, nên có thể chứa nhiều lớp khác nhau.
+The first two variables both let the compiler prevent adding non-string elements (aside from type-compatible cases). The third only requires elements compatible with `Object`, so it can hold objects of many different classes.
 
 ~~~java
 var unknownElements = new ArrayList<>();
 unknownElements.add("Java");
-unknownElements.add(10); // Hợp lệ: kiểu phần tử là Object
+unknownElements.add(10); // Valid: element type is Object
 // unknownElements.get(0).toUpperCase();
-// Lỗi biên dịch: get(0) có kiểu Object, không có toUpperCase()
+// Compile error: get(0) has type Object, which lacks toUpperCase()
 ~~~
 
-Đây không phải hành vi kiểu động. Kiểu tĩnh đã được quyết định ngay từ biểu thức khởi tạo; các lệnh `add()` về sau không khiến Java suy lại `ArrayList<String>`.
+This is not dynamic typing behavior. The static type was decided right at the initializer expression; subsequent `add()` calls do not make Java re-infer `ArrayList<String>`.
 
-**Hai cách rõ ràng khi tạo danh sách rỗng có kiểu phần tử cụ thể:**
+**Two clear ways to create an empty list with a specific element type:**
 
 ~~~java
 List<String> names = new ArrayList<>();
 var namesConcrete = new ArrayList<String>();
 ~~~
 
-Cách đầu còn thể hiện mục tiêu phụ thuộc interface `List`. Cách thứ hai vẫn giữ generic `String`, nhưng suy ra kiểu triển khai `ArrayList<String>`.
+The first also expresses the intent to depend on the `List` interface. The second preserves the `String` generic type, while inferring the concrete implementation type `ArrayList<String>`.
 
-Nếu không cần thay đổi danh sách, một lựa chọn khác là `var names = List.of("An", "Binh");`. Biểu thức `List.of` có kiểu `List<String>` và tạo danh sách không cho sửa cấu trúc. Tuy nhiên, **khả năng sửa đổi là đặc tính của đối tượng và hợp đồng phương thức**, không chỉ của kiểu tĩnh: một biến kiểu `List<String>` vẫn có thể tham chiếu danh sách không sửa được.
+If the list does not need modification, another option is `var names = List.of("An", "Binh");`. The `List.of` expression has type `List<String>` and produces a structurally unmodifiable list. However, **mutability is a property of the object and method contract**, not solely of the static type: a `List<String>` variable can still refer to an unmodifiable list.
 
-## 8. Ví dụ hoàn chỉnh Java 17+: so sánh API và khả năng đổi implementation
+## 8. Complete Java 17+ Example: Comparing APIs and Implementation Swapping
 
-Tạo tệp **ExplicitInterfaceDemo.java**:
+Create file **ExplicitInterfaceDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -259,54 +259,54 @@ public class ExplicitInterfaceDemo {
     }
 
     public static void main(String[] args) {
-        // Giữ hợp đồng List trong kiểu khai báo.
+        // Keep the List contract in the declared type.
         List<String> names = new ArrayList<>();
         names.add("An");
         System.out.println("names[0] = " + names.get(0));
 
-        // var với constructor cụ thể suy ra ArrayList<String>.
+        // var with a concrete constructor infers ArrayList<String>.
         var concrete = new ArrayList<String>();
         concrete.ensureCapacity(8);
         concrete.add("Binh");
         System.out.println("concrete[0] = " + concrete.get(0));
 
-        // Overload được chọn từ kiểu tĩnh của biến.
+        // Overload is selected from the variable's static type.
         System.out.println("overload names = " + select(names));
         System.out.println("overload concrete = " + select(concrete));
 
-        // Giới hạn API theo interface nghiệp vụ.
+        // Limit API to the business interface.
         Notifier notifier = new EmailNotifier();
         System.out.println("notifier = " + notifier.send("Lan"));
 
-        // var với new EmailNotifier() giữ kiểu cụ thể.
+        // var with new EmailNotifier() keeps the concrete type.
         var concreteNotifier = new EmailNotifier();
         System.out.println("implementation = "
                 + concreteNotifier.providerName());
 
-        // var với factory trả interface vẫn suy ra interface.
+        // var with a factory returning an interface still infers the interface.
         var fromFactory = createNotifier();
         System.out.println("factory = " + fromFactory.send("Minh"));
 
-        // Đổi implementation, giữ kiểu tham chiếu List.
+        // Swap implementation while keeping the List reference type.
         List<String> replacement = new LinkedList<>();
         replacement.add("Hoa");
         System.out.println("replacement[0] = " + replacement.get(0));
 
-        // names.ensureCapacity(8); // Không hợp lệ: List
-        // notifier.providerName();  // Không hợp lệ: Notifier
-        // fromFactory.providerName(); // Không hợp lệ: Notifier
+        // names.ensureCapacity(8); // Invalid: List
+        // notifier.providerName();  // Invalid: Notifier
+        // fromFactory.providerName(); // Invalid: Notifier
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ExplicitInterfaceDemo.java
 java ExplicitInterfaceDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 names[0] = An
@@ -319,29 +319,29 @@ factory = email to Minh
 replacement[0] = Hoa
 ~~~
 
-Giải thích:
-1. `names` được khai báo là `List<String>`, nên code chỉ gọi được các thành viên của `List`; `ensureCapacity()` không thuộc API ấy.
-2. `concrete` suy ra `ArrayList<String>`, nên `ensureCapacity(8)` hợp lệ. Lệnh này điều chỉnh dung lượng dự phòng của `ArrayList`, **không thay đổi số phần tử** nên kết quả in vẫn chỉ có `Binh`.
-3. Hai overload `select(List<String>)` và `select(ArrayList<String>)` được trình biên dịch lựa chọn dựa trên **kiểu tĩnh tại lời gọi**. Vì vậy `select(names)` trả `List` dù đối tượng runtime cũng là `ArrayList`; `select(concrete)` trả `ArrayList`.
-4. `notifier` có kiểu interface `Notifier`, nên chỉ nhìn thấy `send()`. Trong cùng lớp, `concreteNotifier` có kiểu `EmailNotifier` và gọi thêm được `providerName()`.
-5. `fromFactory` dùng `var` nhưng được suy ra là `Notifier` vì `createNotifier()` trả về kiểu interface. `var` không làm xuất hiện phương thức riêng của lớp runtime.
-6. `replacement` tạo `LinkedList` nhưng giữ kiểu `List<String>`. Logic `add`/`get` làm việc qua hợp đồng chung, có thể dùng implementation khác khi phù hợp.
+Explanation:
+1. `names` is declared as `List<String>`, so code can only call members of `List`; `ensureCapacity()` is not part of that API.
+2. `concrete` infers `ArrayList<String>`, so `ensureCapacity(8)` is valid. This call adjusts `ArrayList`'s backing capacity without **changing the element count**, so the output still has only `Binh`.
+3. The two overloads `select(List<String>)` and `select(ArrayList<String>)` are chosen by the compiler based on the **static type at the call site**. Thus `select(names)` returns `List` even though the runtime object is also an `ArrayList`; `select(concrete)` returns `ArrayList`.
+4. `notifier` has interface type `Notifier`, so it only sees `send()`. In the same class, `concreteNotifier` has type `EmailNotifier` and can also call `providerName()`.
+5. `fromFactory` uses `var` yet is inferred as `Notifier` because `createNotifier()` returns the interface type. `var` does not expose methods specific to the runtime class.
+6. `replacement` instantiates `LinkedList` while keeping type `List<String>`. The `add`/`get` logic operates through the shared contract, allowing another implementation to be used when appropriate.
 
-Mục 8 là chương trình chạy độc lập; những đoạn mã ngắn ở các mục khác chỉ minh họa trong ngữ cảnh đã ghi.
+Section 8 is a standalone runnable program; the short snippets in other sections are illustrative within their stated context.
 
-## 9. Những giới hạn mà kiểu tường minh **không** bảo đảm
+## 9. Boundaries That Explicit Types Do **Not** Guarantee
 
-### 9.1. Interface không đồng nghĩa dữ liệu chỉ đọc
+### 9.1. An Interface Does Not Imply Read-Only Data
 
 ~~~java
 List<String> values = List.of("A", "B");
-// values.add("C"); // Cú pháp hợp lệ theo List nhưng sẽ ném
-// UnsupportedOperationException khi thực thi.
+// values.add("C"); // Valid syntax per List, but will throw
+// UnsupportedOperationException at runtime.
 ~~~
 
-`List` khai báo phương thức `add`, vì vậy trình biên dịch chấp nhận lời gọi về mặt kiểu. Nhưng đối tượng do `List.of` tạo ra không hỗ trợ sửa đổi cấu trúc; lệnh thực thi có thể ném `UnsupportedOperationException`. **Việc khai báo `List` không phải cam kết danh sách có thể sửa.** Nếu cần bảo đảm bất biến, thiết kế và lựa chọn đối tượng phù hợp; không suy luận từ `var` hay tên interface một cách máy móc.
+`List` declares the `add` method, so the compiler accepts the call as type-valid. However, the object returned by `List.of` does not support structural modification; executing it throws `UnsupportedOperationException`. **Declaring `List` is not a promise that the list is mutable.** If immutability guarantees are needed, design and choose objects accordingly; do not infer it mechanically from `var` or an interface name.
 
-### 9.2. Interface không tự cấm việc ép kiểu hoặc kiểm tra lớp runtime
+### 9.2. An Interface Does Not Prevent Casting or Runtime Class Checks
 
 ~~~java
 List<String> values = new ArrayList<>();
@@ -350,15 +350,15 @@ if (values instanceof ArrayList<String> arrayList) {
 }
 ~~~
 
-Trong Java 17+, kiểu `ArrayList<String>` là một kiểu có thể kiểm tra với mẫu `instanceof` thích hợp trong trường hợp này. Tuy nhiên, việc thường xuyên kiểm tra và truy cập API riêng của implementation làm suy yếu lợi ích thiết kế theo interface. Chỉ làm vậy khi nghiệp vụ thực sự cần thao tác riêng và có cơ sở an toàn. Với mục tiêu chỉ duyệt/thêm/xóa phần tử, hãy giữ thao tác qua `List`.
+In Java 17+, `ArrayList<String>` is a valid type to check with pattern matching `instanceof` in this case. However, frequently checking and reaching into implementation-specific APIs undermines the benefit of interface-based design. Only do so when business requirements truly need the specific operation and safety is guaranteed. When simply iterating/adding/removing elements, keep operations on `List`.
 
-### 9.3. Kiểu tĩnh không vượt qua `private`, `protected` hoặc package-private
+### 9.3. Static Types Do Not Bypass `private`, `protected`, or Package-Private Access
 
-Dù khai báo `var obj = new Concrete();` giúp suy ra `Concrete`, Java vẫn áp dụng các quy tắc quyền truy cập thành viên. Bạn không được gọi một phương thức `private` của lớp khác chỉ vì đã suy ra kiểu cụ thể.
+Even if `var obj = new Concrete();` infers `Concrete`, Java still enforces member access rules. You cannot call a `private` method of another class just because the concrete type was inferred.
 
-### 9.4. Kiểu tường minh ở biến cục bộ không tự thiết kế toàn bộ API
+### 9.4. Explicit Types on Local Variables Do Not Design the Whole API
 
-Khi thiết kế thư viện hay service, **tham số phương thức, kiểu trả về và field** thường là nơi quan trọng để thể hiện hợp đồng. `var` cho biến cục bộ không thay thế kiểu khai báo cho các vị trí đó trong Java 17. Ví dụ:
+When designing a library or service, **method parameters, return types, and fields** are usually the key places to express contracts. `var` for local variables does not replace type declarations in those positions in Java 17. For example:
 
 ~~~java
 static List<String> loadNames() {
@@ -366,88 +366,88 @@ static List<String> loadNames() {
 }
 ~~~
 
-Kiểu trả về `List<String>` nói cho người gọi biết hợp đồng được cung cấp. Tại nơi gọi, `var names = loadNames();` sẽ suy ra `List<String>`, nên giới hạn API vẫn được giữ.
+The return type `List<String>` tells callers what contract is provided. At the call site, `var names = loadNames();` will infer `List<String>`, so the API boundary is still preserved.
 
-## 10. Khi nào nên chủ động giữ kiểu tường minh?
+## 10. When Should You Intentionally Keep an Explicit Type?
 
-| Tình huống | Nên ưu tiên | Lý do |
+| Situation | Preferred Style | Reason |
 | --- | --- | --- |
-| Muốn dùng `List` mà không phụ thuộc `ArrayList` | `List<String> users = new ArrayList<>();` | Giới hạn API theo hợp đồng và dễ thay implementation |
-| Chỉ cần duyệt phần tử | `Iterable<User> users = ...;` | Thể hiện phạm vi thao tác nhỏ nhất đủ dùng |
-| Code gửi thông báo chỉ cần `send` | `Notifier notifier = new EmailNotifier();` | Làm rõ abstraction nghiệp vụ |
-| Muốn gọi phương thức riêng của `ArrayList` | `var list = new ArrayList<String>();` hoặc khai báo `ArrayList<String>` | Lớp cụ thể thực sự cần thiết |
-| Factory trả về interface đã thiết kế phù hợp | `var service = factory.create();` | `var` vẫn suy ra interface từ chữ ký trả về |
-| Tạo collection rỗng cần đảm bảo generic đúng | `List<String> list = new ArrayList<>();` | Thể hiện cả `String` lẫn interface mong muốn |
-| Tên kiểu đích giúp người đọc hiểu vai trò biến | Kiểu tường minh phù hợp | Giảm việc người đọc phải truy ngược sang expression |
+| Want to use `List` without coupling to `ArrayList` | `List<String> users = new ArrayList<>();` | Constrains API to the contract and eases swapping implementations |
+| Only need to iterate elements | `Iterable<User> users = ...;` | Expresses the smallest sufficient operation scope |
+| Notification code only needs `send` | `Notifier notifier = new EmailNotifier();` | Clarifies the business abstraction |
+| Need to call `ArrayList`-specific methods | `var list = new ArrayList<String>();` or explicit `ArrayList<String>` | Concrete class is genuinely required |
+| Factory already returns a well-designed interface | `var service = factory.create();` | `var` still infers the interface from the return signature |
+| Creating an empty collection needing exact generics | `List<String> list = new ArrayList<>();` | Expresses both `String` and the desired interface |
+| Target type name helps readers understand variable role | Appropriate explicit type | Reduces need for readers to trace back to the expression |
 
-Không cần ép mọi khai báo về `List` hay `Collection`. Nếu tính năng bạn đang viết thực sự cần API cụ thể, kiểu cụ thể là lựa chọn hợp lý. Điều quan trọng là **mức độ trừu tượng của khai báo phản ánh đúng những thao tác mà phần code được phép phụ thuộc**.
+There is no need to force every declaration to `List` or `Collection`. If the feature you are writing genuinely needs a concrete API, the concrete type is a reasonable choice. What matters is that **the abstraction level of the declaration accurately reflects the operations that the code is allowed to depend on**.
 
-## 11. Các lỗi và hiểu lầm thường gặp
+## 11. Common Mistakes and Misconceptions
 
-**Hiểu lầm 1: “`var` và `List<String>` luôn giống nhau khi cùng khởi tạo bằng `new ArrayList<String>()`.”**
+**Misconception 1: "`var` and `List<String>` are always identical when both initialize with `new ArrayList<String>()`."**
 
-Không. `var` giữ kiểu biểu thức `ArrayList<String>`; khai báo `List<String>` giữ kiểu interface. Chúng có thể cùng tham chiếu implementation nhưng có danh sách phương thức khả dụng khác nhau.
+No. `var` retains the expression type `ArrayList<String>`; declaring `List<String>` retains the interface type. Both may point to the same implementation instance, yet they expose different sets of available methods.
 
-**Hiểu lầm 2: “Dùng `var` thì chắc chắn phụ thuộc lớp triển khai.”**
+**Misconception 2: "Using `var` guarantees coupling to the implementation class."**
 
-Không. `var users = loadUsers();` vẫn suy ra `List<User>` nếu chữ ký `loadUsers()` khai báo trả về `List<User>`. Hãy xem **kiểu của initializer**.
+No. `var users = loadUsers();` still infers `List<User>` if `loadUsers()`'s signature declares a return type of `List<User>`. Look at **the type of the initializer**.
 
-**Hiểu lầm 3: “Khai báo interface làm runtime object biến thành interface.”**
+**Misconception 3: "Declaring an interface turns the runtime object into an interface."**
 
-Không. `List<String> users = new ArrayList<>();` vẫn tạo một đối tượng `ArrayList`. Lựa chọn kiểu tham chiếu chỉ ảnh hưởng khả năng truy cập API qua biến và một số quyết định compile time như overload resolution.
+No. `List<String> users = new ArrayList<>();` still creates an `ArrayList` object. Choosing the reference type only affects compile-time API visibility through that variable and compile-time decisions such as overload resolution.
 
-**Hiểu lầm 4: “Chọn interface rồi sẽ không thể đổi implementation.”**
+**Misconception 4: "Once an interface is chosen, you can never change the implementation."**
 
-Ngược lại, một biến dùng kiểu tĩnh interface giúp thay implementation phù hợp mà không phải đổi các lời gọi đã bám vào hợp đồng. Tuy nhiên, phải đánh giá lại yêu cầu hiệu năng, cách xử lý `null`, thứ tự dữ liệu, khả năng sửa đổi và các hành vi cụ thể liên quan.
+On the contrary, a variable with an interface static type makes swapping a compatible implementation easy without rewriting calls tied to the contract. Still, you must re-evaluate performance, `null` handling, element ordering, mutability, and relevant runtime behaviors.
 
-**Hiểu lầm 5: “Càng giới hạn interface càng tốt.”**
+**Misconception 5: "The narrower the interface, the better."**
 
-Giới hạn quá mức khiến code phải cast liên tục hoặc không thể biểu đạt yêu cầu. Chọn **interface nhỏ nhất nhưng đủ dùng**, rồi giữ nguyên ranh giới ấy nếu nó còn đáp ứng nghiệp vụ.
+Over-constraining forces repeated casts or prevents expressing requirements. Choose the **smallest interface that is sufficient for the job**, and maintain that boundary as long as it satisfies the business logic.
 
-**Hiểu lầm 6: “`List` chắc chắn cho phép sửa dữ liệu.”**
+**Misconception 6: "`List` guarantees data can be modified."**
 
-Không. Interface có phương thức `add` nhưng một implementation có thể từ chối thao tác tùy chọn đó. Khả năng sửa đổi của danh sách cần xem hợp đồng và đối tượng thực tế.
+No. The interface declares `add`, yet an implementation may reject that optional operation. Mutability depends on the contract and actual object.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Vì sao `List<String> list = new ArrayList<>();` không cho phép gọi `list.ensureCapacity(20)`?
+**Question 1.** Why does `List<String> list = new ArrayList<>();` disallow calling `list.ensureCapacity(20)`?
 
-**Đáp án:** Kiểu tĩnh của `list` là `List<String>`; `ensureCapacity(int)` không được khai báo trong interface `List`.
+**Answer:** The static type of `list` is `List<String>`; `ensureCapacity(int)` is not declared in the `List` interface.
 
-**Câu 2.** Kiểu suy ra của `var list = new ArrayList<String>();` là gì? Nó có gọi `ensureCapacity(20)` được không?
+**Question 2.** What is the inferred type of `var list = new ArrayList<String>();`? Can it call `ensureCapacity(20)`?
 
-**Đáp án:** `ArrayList<String>`. Có, vì `ensureCapacity` là phương thức của `ArrayList`.
+**Answer:** `ArrayList<String>`. Yes, because `ensureCapacity` is a method on `ArrayList`.
 
-**Câu 3.** Nếu `loadUsers()` khai báo trả về `List<User>` nhưng bên trong tạo `ArrayList<User>`, `var users = loadUsers();` suy ra kiểu gì?
+**Question 3.** If `loadUsers()` is declared to return `List<User>` while internally creating an `ArrayList<User>`, what type does `var users = loadUsers();` infer?
 
-**Đáp án:** `List<User>`, đúng theo kiểu trả về đã khai báo của phương thức. `var` không tự mở rộng thành `ArrayList<User>` dựa trên lớp runtime.
+**Answer:** `List<User>`, matching the method's declared return type. `var` does not widen to `ArrayList<User>` based on the runtime class.
 
-**Câu 4.** Khai báo `List<String> names = new ArrayList<>();` có giúp thay bằng `new LinkedList<>()` dễ hơn không?
+**Question 4.** Does declaring `List<String> names = new ArrayList<>();` make switching to `new LinkedList<>()` easier?
 
-**Đáp án:** Có ở mức hợp đồng tĩnh: code chỉ gọi API `List` thường không cần đổi kiểu khai báo. Nhưng vẫn phải đánh giá hành vi và hiệu năng của implementation mới theo yêu cầu thực tế.
+**Answer:** Yes at the static contract level: code calling only the `List` API usually needs no declaration change. You must still evaluate the behavior and performance of the new implementation against actual requirements.
 
-**Câu 5.** Tại sao `var names = new ArrayList<>();` là rủi ro nếu muốn danh sách chuỗi?
+**Question 5.** Why is `var names = new ArrayList<>();` risky if you want a list of strings?
 
-**Đáp án:** Constructor rỗng thiếu thông tin kiểu và không có kiểu đích, nên thường suy ra `ArrayList<Object>`. Để giữ kiểu phần tử `String`, dùng `List<String> names = new ArrayList<>();` hoặc `var names = new ArrayList<String>();`.
+**Answer:** The empty constructor lacks type information and has no target type, so it typically infers `ArrayList<Object>`. To preserve the `String` element type, use `List<String> names = new ArrayList<>();` or `var names = new ArrayList<String>();`.
 
-**Câu 6.** Dùng interface `Notifier` có chặn được mọi cách gọi API riêng của `EmailNotifier` không?
+**Question 6.** Does using the `Notifier` interface block every possible way to call `EmailNotifier`-specific APIs?
 
-**Đáp án:** Nó hạn chế các lời gọi **qua tham chiếu có kiểu tĩnh `Notifier`** khi biên dịch. Nó không thay đổi lớp runtime, không cấm một tham chiếu khác có kiểu `EmailNotifier`, và không phải ranh giới bảo mật.
+**Answer:** It restricts calls **through references of static type `Notifier`** at compile time. It does not change the runtime class, does not forbid another reference typed as `EmailNotifier`, and is not a security boundary.
 
-**Câu 7.** Trong ví dụ đầy đủ, vì sao `select(names)` và `select(concrete)` gọi hai overload khác nhau?
+**Question 7.** In the complete example, why do `select(names)` and `select(concrete)` invoke two different overloads?
 
-**Đáp án:** `names` có kiểu tĩnh `List<String>`, còn `concrete` là `ArrayList<String>`. Java giải overload dựa trên kiểu tĩnh và quy tắc áp dụng phương thức ở compile time.
+**Answer:** `names` has static type `List<String>`, whereas `concrete` has `ArrayList<String>`. Java resolves overloads based on static types and method applicability rules at compile time.
 
-## 13. Ghi nhớ cuối bài
+## 13. Lesson Summary
 
-- `var` giúp suy ra **kiểu tĩnh**, nhưng không tự thể hiện **mức độ trừu tượng mong muốn** nếu initializer dùng lớp triển khai cụ thể.
-- Khi cần chủ động giới hạn API để code phụ thuộc vào một hợp đồng, hãy viết kiểu tường minh như `List<String>`, `Collection<T>`, `Map<K,V>` hoặc interface nghiệp vụ.
-- Một biến khai báo theo interface chỉ thấy **các thành viên mà interface cho phép truy cập**; runtime vẫn có thể sử dụng implementation cụ thể và dynamic dispatch.
-- `var` **vẫn phù hợp** khi initializer trả về chính interface đó, chẳng hạn `var service = factory.create();` với kiểu trả về được khai báo rõ.
-- Đừng nhầm giới hạn API tĩnh với tính bất biến hay bảo mật; hãy thiết kế và kiểm tra các đặc tính ấy riêng.
-- Cân bằng khả năng đọc, mức độ phụ thuộc implementation và kiểu generic chính xác; chọn kiểu **đủ rõ và đủ hẹp cho công việc**.
+- `var` infers a **static type**, yet it does not express the **desired abstraction level** when the initializer instantiates a concrete implementation class.
+- When you want to intentionally limit the API so code depends on a contract, write explicit types such as `List<String>`, `Collection<T>`, `Map<K,V>`, or a domain interface.
+- A variable declared with an interface type sees only **the members exposed by that interface**; at runtime it can still use concrete implementations and dynamic dispatch.
+- `var` **remains appropriate** when the initializer already returns that interface, such as `var service = factory.create();` with a clearly declared return type.
+- Do not confuse static API boundaries with immutability or security; design and verify those properties separately.
+- Balance readability, implementation coupling, and exact generic types; choose a type **clear enough and narrow enough for the job**.
 
-**Tài liệu tham khảo hiện còn áp dụng:**
+**Currently applicable references:**
 - [Oracle — Local Variable Type Inference (JDK 17)](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html)
 - [Java Language Specification 17 — Local Variable Declarations (§14.4)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.4)
 - [OpenJDK — Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide)

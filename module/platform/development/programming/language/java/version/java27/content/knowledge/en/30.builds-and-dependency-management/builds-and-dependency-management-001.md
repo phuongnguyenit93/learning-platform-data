@@ -1,24 +1,24 @@
-# Maven, Gradle và cấu trúc vòng đời build
+# Maven, Gradle, and Build Lifecycle Structure
 
-> **Phạm vi:** Java 27 — chương **Build và quản lý phụ thuộc**. Bài học so sánh cách Maven và Gradle tổ chức dự án, giải quyết phụ thuộc, biên dịch, kiểm thử, đóng gói và phát hành; giải thích **Maven lifecycles/phases/plugin goals** khác với **Gradle initialization/configuration/execution phases và task dependency graph** ra sao. Ví dụ dùng Java 27 chính thức, không cần preview hoặc phương pháp build đã lỗi thời. Các phiên bản công cụ/plugin cần được kiểm tra và cố định theo dự án; tại thời điểm biên soạn, tài liệu Gradle ghi nhận **từ Gradle 9.8.0 có hỗ trợ Java 27 để chạy Gradle và làm toolchain**.
+> **Scope:** Java 27 — **Builds and Dependency Management** chapter. This lesson compares how Maven and Gradle organize projects, resolve dependencies, compile, test, package, and publish; it explains how **Maven lifecycles/phases/plugin goals** differ from **Gradle initialization/configuration/execution phases and the task dependency graph**. Examples use official Java 27 without requiring preview features or deprecated build approaches. Tool and plugin versions should be verified and pinned per project; at the time of writing, Gradle documentation notes that **starting from Gradle 9.8.0, Java 27 is supported for running Gradle and as a toolchain**.
 
-## 1. Build trong dự án Java nghĩa là gì?
+## 1. What Does Building Mean in a Java Project?
 
-Viết mã nguồn `.java` mới chỉ là một phần của vòng đời phần mềm. Để một ứng dụng có thể kiểm chứng và phát hành, quá trình build thường phải:
+Writing `.java` source code is only part of the software lifecycle. For an application to be verifiable and releasable, the build process typically has to:
 
-1. Xác định cấu trúc project, JDK và cấu hình liên quan.
-2. Tải hoặc chọn đúng **dependencies** (thư viện) và **build plugins**.
-3. Sinh sources/resources khi dự án thực sự có bước code generation.
-4. Biên dịch mã nguồn Java thành `.class`.
-5. Biên dịch và chạy unit tests; kiểm tra các chất lượng khác.
-6. Đóng gói JAR/WAR hoặc phân phối ứng dụng thích hợp.
-7. Kiểm chứng artifact được đóng gói và, khi được cho phép, publish lên repository.
-8. Lưu log, reports và metadata để tái hiện build trên CI.
+1. Determine the project structure, JDK, and related configuration.
+2. Download or select the right **dependencies** (libraries) and **build plugins**.
+3. Generate sources/resources when the project actually has a code generation step.
+4. Compile Java source code into `.class` files.
+5. Compile and run unit tests; run other quality checks.
+6. Package a JAR/WAR or appropriate application distribution.
+7. Verify the packaged artifact and, when authorized, publish it to a repository.
+8. Save logs, reports, and metadata to reproduce the build on CI.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
-Mã nguồn + build declarations + JDK/toolchain
+Source code + build declarations + JDK/toolchain
                       │
                       ▼
               Dependency resolution
@@ -30,54 +30,54 @@ Mã nguồn + build declarations + JDK/toolchain
         Artifact: JAR / WAR / distribution
                       │
                       ▼
-          Publish / Deploy (khi cần)
+          Publish / Deploy (when needed)
 ~~~
 
-Thứ tự trên diễn đạt **mục tiêu**. Maven và Gradle **không** tổ chức các bước bằng cùng một cơ chế:
+The sequence above expresses **goals**. Maven and Gradle **do not** organize these steps using the same mechanism:
 
-- Maven dùng các **lifecycle** với những **phase có thứ tự xác định** và các **plugin goals được bind** vào phases.
-- Gradle dùng **task graph**: người dùng yêu cầu task, Gradle xác định các task phụ thuộc cần chạy, có thể bỏ qua task `UP-TO-DATE` hoặc lấy output từ cache; ba **phases của Gradle** mô tả **cách Gradle cấu hình/thực thi build**, không phải một chuỗi compile/test/package bắt buộc như Maven.
+- Maven uses **lifecycles** with **ordered phases** and **plugin goals bound** to phases.
+- Gradle uses a **task graph**: the user requests a task, Gradle determines the dependent tasks that need to run, and can skip `UP-TO-DATE` tasks or retrieve outputs from cache; Gradle's three **phases** describe **how Gradle configures and executes a build**, not a mandatory compile/test/package sequence like Maven.
 
-### 1.1. Build tool không phải Java compiler
+### 1.1. A Build Tool Is Not a Java Compiler
 
-| Thành phần | Nhiệm vụ chính |
+| Component | Primary Responsibility |
 | --- | --- |
-| `javac` | Biên dịch mã nguồn Java ra class files |
-| `java` | Khởi động chương trình trên JVM |
-| `jar` | Tạo/kiểm tra JAR archive |
-| Maven | Quản lý project model/POM, dependencies, plugins và lifecycle |
-| Gradle | Thực thi task graph, dependency configurations và build logic |
-| JDK toolchain | Chọn JDK thực sự dùng để compile/test/javadoc |
-| Repository | Lưu artifacts/plugins cùng metadata; **không phải** runtime class loader |
+| `javac` | Compiles Java source code into class files |
+| `java` | Launches the program on the JVM |
+| `jar` | Creates/inspects JAR archives |
+| Maven | Manages the project model/POM, dependencies, plugins, and lifecycle |
+| Gradle | Executes the task graph, dependency configurations, and build logic |
+| JDK toolchain | Selects the actual JDK used for compile/test/javadoc |
+| Repository | Stores artifacts/plugins along with metadata; **not** a runtime class loader |
 
-Maven/Gradle có thể gọi `javac` và các công cụ khác thay bạn, nhưng không có nghĩa lúc chạy `java` sẽ tự tải thư viện từ Maven Central. Packaging và runtime classpath phải được cấu hình đúng.
+Maven/Gradle can invoke `javac` and other tools on your behalf, but that does not mean running `java` will automatically download libraries from Maven Central. Packaging and runtime classpath must be configured properly.
 
-## 2. Chọn Maven hay Gradle?
+## 2. Choosing Maven or Gradle?
 
-| Khía cạnh | Maven | Gradle |
+| Aspect | Maven | Gradle |
 | --- | --- | --- |
-| Khai báo build | Chủ yếu `pom.xml` theo Maven project model | `build.gradle.kts` (Kotlin DSL) hoặc `build.gradle` (Groovy DSL) |
-| Cơ chế cốt lõi | Lifecycles → phases → plugin goals | Tasks và dependency graph |
-| Build conventions | Quy ước tiêu chuẩn và plugin bindings theo packaging | Plugins cung cấp conventions và task graph |
-| Cấu hình nhiều module | Parent/aggregator POM, reactor | Multi-project build, `settings.gradle(.kts)`, project dependencies |
+| Build declaration | Primarily `pom.xml` following the Maven project model | `build.gradle.kts` (Kotlin DSL) or `build.gradle` (Groovy DSL) |
+| Core mechanism | Lifecycles → phases → plugin goals | Tasks and dependency graph |
+| Build conventions | Standard conventions and plugin bindings by packaging | Plugins provide conventions and task graph |
+| Multi-module configuration | Parent/aggregator POM, reactor | Multi-project build, `settings.gradle(.kts)`, project dependencies |
 | Dependency scope | `compile`, `runtime`, `provided`, `test`... | `api`, `implementation`, `runtimeOnly`, `testImplementation`... |
-| Tùy biến | Plugin goals, executions, profiles, extensions | Tasks, plugins, convention plugins, build logic |
-| Tăng tốc | Incremental behavior tùy compiler/plugin; Maven extensions/caching tùy thiết lập | Incremental tasks, up-to-date checks, build cache, configuration cache |
-| File output mặc định | `target/` | `build/` |
-| Chạy nhất quán trên CI | Maven Wrapper `mvnw`, pin plugins/toolchain | Gradle Wrapper `gradlew`, pin distribution/toolchain |
+| Customization | Plugin goals, executions, profiles, extensions | Tasks, plugins, convention plugins, build logic |
+| Speedups | Incremental behavior depends on compiler/plugins; Maven extensions/caching depend on setup | Incremental tasks, up-to-date checks, build cache, configuration cache |
+| Default output directory | `target/` | `build/` |
+| Consistent CI execution | Maven Wrapper `mvnw`, pin plugins/toolchain | Gradle Wrapper `gradlew`, pin distribution/toolchain |
 
-**Không có một công cụ thắng mọi dự án.** Đội ngũ có sẵn Maven conventions và plugin ecosystem ổn định thường không cần đổi sang Gradle chỉ vì Gradle có task graph. Ngược lại, hệ thống cần custom build logic, multi-project plugin setup hoặc caching tinh chỉnh có thể tận dụng Gradle.
+**No single tool wins for every project.** A team with established Maven conventions and a stable plugin ecosystem generally does not need to switch to Gradle just because Gradle has a task graph. Conversely, a system requiring custom build logic, multi-project plugin setups, or fine-tuned caching can benefit from Gradle.
 
-**Một tiêu chí quan trọng:** người mới có thể chạy và hiểu toàn bộ quy trình **trên CI** mà không phải biết máy của tác giả đang cài bản tool nào.
+**An important criterion:** a newcomer should be able to run and understand the entire process **on CI** without needing to know which tool version is installed on the author's machine.
 
-## 3. Cấu trúc nguồn Java tiêu chuẩn
+## 3. Standard Java Source Structure
 
-Cả Maven và Gradle Java plugins đều hỗ trợ layout phổ biến:
+Both Maven and Gradle Java plugins support the common layout:
 
 ~~~text
 hello-build/
-├── pom.xml                  # Maven, nếu chọn Maven
-│   hoặc build.gradle.kts    # Gradle, nếu chọn Gradle
+├── pom.xml                  # Maven, if Maven is chosen
+│   or build.gradle.kts      # Gradle, if Gradle is chosen
 ├── src/
 │   ├── main/
 │   │   ├── java/
@@ -88,12 +88,12 @@ hello-build/
 │       ├── java/
 │       │   └── com/example/app/...
 │       └── resources/
-└── ... công cụ/Wrapper files theo lựa chọn
+└── ... tool/Wrapper files according to choice
 ~~~
 
-Với cấu trúc trên, **không cần** phải tự viết lệnh tìm từng file `.java`. Compiler plugins/tasks được cấu hình để đọc source sets và resources theo quy ước.
+With this structure, you **do not need** to manually write commands to find each `.java` file. Compiler plugins/tasks are configured to read source sets and resources by convention.
 
-### 3.1. Một chương trình mẫu dùng được cho cả hai cách build
+### 3.1. A Sample Program That Works for Both Build Systems
 
 File `src/main/java/com/example/app/Main.java`:
 
@@ -117,40 +117,40 @@ public final class Main {
 }
 ~~~
 
-Mọi ví dụ POM/Gradle trong bài này cùng dùng class trên. Source không cần JUnit hay dependency bên ngoài, nên có thể kiểm tra **compile/package/run** trước khi bổ sung test framework. Chạy trên đúng JDK 27 sẽ cho:
+All POM/Gradle examples in this lesson use the same class above. The source requires no JUnit or external dependency, so you can verify **compile/package/run** before adding a test framework. Running on a proper JDK 27 will output:
 
 ~~~text
 Xin chào, Java 27
 ~~~
 
-### 3.2. Vị trí output và source không giống nhau
+### 3.2. Output and Source Locations Differ
 
-| Nội dung | Maven mặc định | Gradle Java/Application plugin mặc định |
+| Content | Maven Default | Gradle Java/Application Plugin Default |
 | --- | --- | --- |
 | Main sources | `src/main/java/` | `src/main/java/` |
 | Test sources | `src/test/java/` | `src/test/java/` |
 | Resources | `src/main/resources/` | `src/main/resources/` |
 | Compiled main classes | `target/classes/` | `build/classes/java/main/` |
-| Test results/reports | `target/surefire-reports/` nếu dùng Surefire | `build/test-results/test/` và `build/reports/tests/test/` |
+| Test results/reports | `target/surefire-reports/` when using Surefire | `build/test-results/test/` and `build/reports/tests/test/` |
 | JAR | `target/<artifactId>-<version>.jar` | `build/libs/<project-name>-<version>.jar` |
 
-Paths là **quy ước mặc định** và có thể bị plugin tùy chỉnh. Đừng coi các đường dẫn này là bất biến nếu project đã cấu hình output khác.
+Paths are **default conventions** and can be customized by plugins. Do not treat these paths as immutable if the project has configured different outputs.
 
-## 4. Maven: mô hình POM và ba build lifecycles
+## 4. Maven: The POM Model and Three Build Lifecycles
 
-Một Maven project thường có `pom.xml` (*Project Object Model*). Nó khai báo `groupId`, `artifactId`, `version`, `packaging`, dependencies, build plugins và các cấu hình khác.
+A Maven project typically has a `pom.xml` (*Project Object Model*). It declares `groupId`, `artifactId`, `version`, `packaging`, dependencies, build plugins, and other configuration.
 
-Maven có **ba built-in lifecycles độc lập**:
+Maven has **three independent built-in lifecycles**:
 
-| Lifecycle | Mục đích | Phase tiêu biểu |
+| Lifecycle | Purpose | Typical Phases |
 | --- | --- | --- |
 | **default** | Build, test, package, verify, install, deploy | `validate`, `compile`, `test`, `package`, `verify`, `install`, `deploy` |
-| **clean** | Dọn output build trước đó | `pre-clean`, `clean`, `post-clean` |
-| **site** | Sinh và phát hành website/tài liệu dự án | `pre-site`, `site`, `post-site`, `site-deploy` |
+| **clean** | Cleans previous build outputs | `pre-clean`, `clean`, `post-clean` |
+| **site** | Generates and publishes the project website/documentation | `pre-site`, `site`, `post-site`, `site-deploy` |
 
-Không nên nói “Maven lifecycle là `clean → compile → test → package`”. `clean` thuộc **lifecycle riêng**; `mvn clean verify` là yêu cầu chạy clean lifecycle đến phase clean, rồi default lifecycle đến phase verify.
+Do not say "the Maven lifecycle is `clean → compile → test → package`." `clean` belongs to a **separate lifecycle**; `mvn clean verify` requests running the clean lifecycle up to the `clean` phase, and then the default lifecycle up to the `verify` phase.
 
-### 4.1. Các phases của default lifecycle
+### 4.1. Phases of the Default Lifecycle
 
 ~~~text
 validate
@@ -178,22 +178,22 @@ install
 deploy
 ~~~
 
-Sơ đồ bỏ bớt một số phases giữa chặng để dễ đọc; **không phải** danh sách đầy đủ của mọi phase. Mỗi phase chỉ thực thi những plugin goals đã được bind vào nó theo packaging và cấu hình project.
+The diagram omits several intermediate phases for readability; it is **not** a complete list of every phase. Each phase only executes the plugin goals bound to it according to packaging and project configuration.
 
-| Phase | Ý nghĩa thực tế |
+| Phase | Practical Meaning |
 | --- | --- |
-| `validate` | Kiểm tra cấu hình và các điều kiện ban đầu |
-| `compile` | Biên dịch production classes |
-| `test` | Chạy unit tests qua test plugin theo quy tắc của build |
-| `package` | Tạo artifact, ví dụ JAR/WAR |
-| `integration-test` | Bước dành cho tích hợp, khi có plugin binding phù hợp |
-| `verify` | Kiểm chứng artifact và kết quả integration tests/checks đã được cấu hình |
-| `install` | Cài artifact vào **local Maven repository** để project khác trên máy sử dụng |
-| `deploy` | Đẩy artifact vào **remote repository** được cấu hình |
+| `validate` | Validates configuration and initial conditions |
+| `compile` | Compiles production classes |
+| `test` | Runs unit tests via the test plugin according to build rules |
+| `package` | Creates the artifact, e.g., JAR/WAR |
+| `integration-test` | Step intended for integration, when appropriate plugin bindings exist |
+| `verify` | Verifies the artifact and results of configured integration tests/checks |
+| `install` | Installs the artifact into the **local Maven repository** for use by other projects on the machine |
+| `deploy` | Pushes the artifact to the configured **remote repository** |
 
-**Đừng** mặc định gọi `mvn integration-test` là cách hoàn chỉnh chạy integration tests: các bước setup/teardown và kiểm chứng thường được liên kết tới `pre-integration-test`/`post-integration-test`/`verify`; nên dùng `mvn verify` để đi qua lifecycle được cấu hình đầy đủ.
+**Do not** assume `mvn integration-test` is the complete way to run integration tests: setup/teardown and verification steps are typically bound to `pre-integration-test`/`post-integration-test`/`verify`; use `mvn verify` to traverse the fully configured lifecycle.
 
-### 4.2. Chạy một phase sẽ chạy tất cả phases đứng trước nó
+### 4.2. Running a Phase Runs All Preceding Phases
 
 ~~~bash
 mvn compile
@@ -204,21 +204,21 @@ mvn install
 mvn deploy
 ~~~
 
-- `mvn test` đi qua các phases trước `test`, bao gồm `compile`.
-- `mvn package` cũng chạy `test` nếu có test goals được bind và không bị skip.
-- `mvn verify` bao gồm đóng gói và mọi bước kiểm chứng đã cấu hình đến phase verify.
-- `mvn install` đưa artifact vào local repository **sau** các phases trước.
-- `mvn deploy` là hành động **publish artifact** vào remote repository, **không** đồng nghĩa triển khai ứng dụng lên server production.
+- `mvn test` runs phases prior to `test`, including `compile`.
+- `mvn package` also runs `test` if test goals are bound and not skipped.
+- `mvn verify` includes packaging and all configured verification steps up to the `verify` phase.
+- `mvn install` places the artifact into the local repository **after** the preceding phases.
+- `mvn deploy` is the action of **publishing an artifact** to a remote repository; it **does not** mean deploying an application to a production server.
 
-Đối với kiểm tra chất lượng CI thông thường, `mvn verify` là điểm bắt đầu tốt; publish cần pipeline và credentials được tách biệt.
+For standard CI quality checks, `mvn verify` is a good starting point; publishing requires a separate pipeline and credentials.
 
-### 4.3. Phase khác plugin goal
+### 4.3. A Phase Is Different from a Plugin Goal
 
-Một **phase** như `compile` là vị trí trong lifecycle; một **plugin goal** như `compiler:compile` là hành động thực sự do plugin thực hiện.
+A **phase** such as `compile` is a position in the lifecycle; a **plugin goal** such as `compiler:compile` is the actual action executed by a plugin.
 
-Ví dụ với packaging `jar`, các binding thông dụng gồm:
+For example, with `jar` packaging, common bindings include:
 
-| Phase | Plugin goal thường được bind |
+| Phase | Commonly Bound Plugin Goal |
 | --- | --- |
 | `process-resources` | `resources:resources` |
 | `compile` | `compiler:compile` |
@@ -227,17 +227,17 @@ Ví dụ với packaging `jar`, các binding thông dụng gồm:
 | `test` | `surefire:test` |
 | `package` | `jar:jar` |
 
-Khi chạy `mvn compiler:compile`, bạn gọi **goal trực tiếp**, không yêu cầu Maven chạy toàn bộ default lifecycle đến `compile`. Đối với mục tiêu build thông thường, **chọn phase** là dễ dự đoán hơn; gọi goal trực tiếp hữu ích trong chẩn đoán hoặc workflow đặc biệt.
+When you run `mvn compiler:compile`, you invoke the **goal directly**, without asking Maven to run the entire default lifecycle up to `compile`. For normal build goals, **choosing a phase** is more predictable; invoking a goal directly is useful for diagnostics or special workflows.
 
-### 4.4. Packaging ảnh hưởng lifecycle bindings
+### 4.4. Packaging Affects Lifecycle Bindings
 
-`<packaging>jar</packaging>` dùng những goal khác với `war` hoặc `pom`. Packaging `pom` thường dùng cho parent/aggregator model, không tự đóng gói class thành JAR như `jar`.
+`<packaging>jar</packaging>` uses different goals than `war` or `pom`. `pom` packaging is typically used for parent/aggregator models and does not package classes into a JAR like `jar`.
 
-Điều đó giải thích vì sao hai POM cùng chạy `mvn package` có thể tạo ra những artifact khác nhau. **Phase không phải một script cứng**; nó là điểm nối tới các plugin goals.
+That explains why two POMs both running `mvn package` can produce different artifacts. **A phase is not a rigid script**; it is a hook point for plugin goals.
 
-## 5. Maven: POM tối thiểu cho Java 27
+## 5. Maven: Minimal POM for Java 27
 
-File `pom.xml` của project mẫu:
+File `pom.xml` for the sample project:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -269,18 +269,18 @@ File `pom.xml` của project mẫu:
 </project>
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- `groupId:artifactId:version` là tọa độ artifact của project.
-- `packaging=jar` chọn JAR packaging bindings.
-- `maven.compiler.release=27` yêu cầu compiler áp quy tắc source/API/class-file target của Java 27 thông qua `--release 27`.
-- `maven-compiler-plugin` được khai báo **phiên bản cụ thể** (3.16.0 theo tài liệu chính thức được đối chiếu), thay vì phụ thuộc vào version plugin được Maven ngầm chọn.
-- Build cần **JDK 27** (hoặc toolchain compiler phù hợp); khai `release=27` không tự cài compiler JDK 27.
-- POM này **chưa có test framework**, nên chưa thể kỳ vọng Maven tự chạy test JUnit. Đối với một build production thực, cần quản lý thêm phiên bản test/packaging/quality plugins theo chính sách dự án.
+- `groupId:artifactId:version` are the project's artifact coordinates.
+- `packaging=jar` selects JAR packaging bindings.
+- `maven.compiler.release=27` tells the compiler to apply Java 27 source/API/class-file target rules via `--release 27`.
+- `maven-compiler-plugin` is declared with a **specific version** (3.16.0 per the referenced official documentation), rather than relying on a plugin version implicitly chosen by Maven.
+- The build requires **JDK 27** (or a suitable compiler toolchain); declaring `release=27` does not automatically install a JDK 27 compiler.
+- This POM **does not yet have a test framework**, so you cannot expect Maven to automatically run JUnit tests. For a real production build, you also need to manage versions of test/packaging/quality plugins according to project policy.
 
-Ví dụ trên dùng POM model `4.0.0` theo cấu trúc Maven phổ biến; không yêu cầu dự án phải chuyển ngay sang một mô hình Maven 4-specific chỉ để học lifecycle.
+The example above uses POM model `4.0.0` following common Maven structure; it does not require projects to immediately migrate to a Maven 4-specific model just to learn the lifecycle.
 
-### 5.1. Kiểm tra công cụ, build và chạy
+### 5.1. Verifying Tools, Building, and Running
 
 ~~~bash
 java -version
@@ -289,36 +289,36 @@ mvn clean verify
 java --class-path target/hello-build-1.0.0.jar com.example.app.Main
 ~~~
 
-Kết quả từ `main()`:
+Output from `main()`:
 
 ~~~text
 Xin chào, Java 27
 ~~~
 
-Đây là một **JAR thư viện/ứng dụng thường**, nên chạy bằng cách chỉ rõ main class qua classpath. Không dùng `java -jar target/hello-build-1.0.0.jar` trừ khi có manifest `Main-Class` và cách đóng gói dependencies phù hợp; mặc định một JAR chưa chắc executable.
+This is a **regular library/application JAR**, so it is run by specifying the main class via the classpath. Do not use `java -jar target/hello-build-1.0.0.jar` unless there is a `Main-Class` manifest entry and appropriate dependency packaging; by default a JAR is not necessarily executable.
 
-Trên Windows PowerShell, các lệnh ở trên hoạt động tương tự nếu Maven đã có trong PATH. Nếu repository cung cấp Maven Wrapper, ưu tiên lệnh `./mvnw` (Unix) hoặc `.\mvnw.cmd` (Windows) để sử dụng bản Maven được dự án quản lý.
+On Windows PowerShell, the commands above work similarly if Maven is on `PATH`. If the repository provides Maven Wrapper, prefer `./mvnw` (Unix) or `.\mvnw.cmd` (Windows) to use the project-managed Maven version.
 
-### 5.2. Những thư mục Maven tạo ra
+### 5.2. Directories Created by Maven
 
 ~~~text
 target/
 ├── classes/
 │   └── com/example/app/Main.class
-├── maven-status/           # metadata của một số plugins
-├── ...                     # kết quả build/test tùy plugin
+├── maven-status/           # metadata of some plugins
+├── ...                     # build/test results depending on plugins
 └── hello-build-1.0.0.jar
 ~~~
 
-Thư mục `target/` là build output, thường không được commit vào source control. Nếu có pipeline cần lưu artifact, hãy upload/đăng ký artifact riêng; không xem `target/` trên một máy developer là remote release repository.
+The `target/` directory is build output and is normally not committed to source control. If a pipeline needs to store artifacts, upload/register the artifact separately; do not treat `target/` on a developer machine as a remote release repository.
 
-### 5.3. Chạy clean không phải điều kiện bắt buộc mọi lần
+### 5.3. Running clean Is Not Mandatory Every Time
 
-`mvn clean verify` phù hợp khi muốn bảo đảm output cũ được loại bỏ. Nhưng chạy `clean` mọi lần có thể làm mất lợi thế incremental build/cache của một số tools và tăng thời gian build. Chọn sạch hay incremental theo độ tin cậy và mục tiêu CI; không mặc định clean là cách chữa mọi lỗi dependency.
+`mvn clean verify` is suitable when you want to ensure previous outputs are removed. However, running `clean` every time can forfeit the incremental build/cache benefits of some tools and increase build times. Choose clean vs. incremental based on reliability and CI goals; do not treat `clean` by default as a cure for every dependency issue.
 
-## 6. Maven dependency declarations và scopes
+## 6. Maven Dependency Declarations and Scopes
 
-Dependency trực tiếp thường khai báo dưới `<dependencies>`:
+Direct dependencies are typically declared under `<dependencies>`:
 
 ~~~xml
 <dependencies>
@@ -330,39 +330,39 @@ Dependency trực tiếp thường khai báo dưới `<dependencies>`:
 </dependencies>
 ~~~
 
-Đây là **ví dụ tọa độ thư viện đã phát hành**, không phải lời khuyên dùng đúng phiên bản đó cho mọi dự án Java 27. Khi làm production, hãy xác minh release đang hỗ trợ, cảnh báo bảo mật, license và compatibility, rồi pin phiên bản cụ thể.
+This is an **example of released library coordinates**, not advice to use that exact version for every Java 27 project. In production, verify currently supported releases, security advisories, licenses, and compatibility, then pin a specific version.
 
-Các scopes quan trọng:
+Important scopes:
 
-| Maven scope | Có trong compile classpath? | Có trong runtime classpath? | Mục đích |
+| Maven Scope | On Compile Classpath? | On Runtime Classpath? | Purpose |
 | --- | --- | --- | --- |
-| `compile` (mặc định) | Có | Có | Thư viện chính dùng ở compile và runtime |
-| `provided` | Có | Không | Runtime/container cung cấp thư viện theo hợp đồng |
-| `runtime` | Không | Có | Driver/implementation chỉ cần khi chạy |
-| `test` | Chỉ test | Chỉ test | Test framework/test helper |
-| `import` | Chỉ dùng trong `dependencyManagement` với dependency type `pom` | Không trực tiếp | Nhập dependency-management entries từ BOM |
+| `compile` (default) | Yes | Yes | Primary libraries used at compile time and runtime |
+| `provided` | Yes | No | Runtime/container provides the library by contract |
+| `runtime` | No | Yes | Driver/implementation only needed at runtime |
+| `test` | Test only | Test only | Test frameworks/test helpers |
+| `import` | Only used in `dependencyManagement` with dependency type `pom` | Not directly | Imports dependency-management entries from a BOM |
 
-Maven còn có `system` scope vì lý do tương thích, nhưng **không nên chọn nó cho dependency mới** vì phụ thuộc vào đường dẫn file local cố định, khó tái tạo và quản lý. Chọn repository dependency hoặc module nội bộ được publish hợp lệ.
+Maven also has the `system` scope for compatibility reasons, but **you should not choose it for new dependencies** because it relies on fixed local file paths, which are hard to reproduce and manage. Choose repository dependencies or properly published internal modules.
 
-**Scope không phải JPMS `requires`.** Maven giải quyết artifacts/classpaths ở cấp build; khi dự án có `module-info.java`, Java compiler/runtime vẫn kiểm tra module readability và exports theo JPMS.
+**Scope is not JPMS `requires`.** Maven resolves artifacts/classpaths at the build level; when a project has `module-info.java`, the Java compiler/runtime still enforces module readability and exports per JPMS.
 
-### 6.1. Dependency transitives và xung đột phiên bản
+### 6.1. Transitive Dependencies and Version Conflicts
 
-Nếu A phụ thuộc vào B, B phụ thuộc vào C, Maven có thể đưa C vào graph **transitively**. Nhưng nếu source của A **trực tiếp import class từ C**, hãy cân nhắc khai báo C là **direct dependency** để contract rõ ràng, không dựa vào một chi tiết triển khai của B.
+If A depends on B and B depends on C, Maven can bring C into the graph **transitively**. However, if A's source **directly imports classes from C**, consider declaring C as a **direct dependency** so the contract is explicit rather than relying on an implementation detail of B.
 
-Maven dùng các quy tắc lựa chọn phiên bản dependency (trong đó có **nearest definition**, cùng độ sâu xét thứ tự khai báo) khi graph có nhiều phiên bản xung đột. Đừng suy ra cùng tọa độ `groupId:artifactId` có thể đồng thời có nhiều phiên bản hiệu dụng chỉ vì hai thư viện phụ thuộc khác nhau.
+Maven uses dependency version selection rules (including **nearest definition**, and declaration order at the same depth) when the graph has multiple conflicting versions. Do not assume the same `groupId:artifactId` coordinates can simultaneously have multiple effective versions just because two libraries depend on different ones.
 
-Kiểm tra graph bằng Maven Dependency Plugin:
+Inspect the graph using the Maven Dependency Plugin:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Lệnh trên cần dependency plugin được resolve; bản thân output có thể thay đổi theo phiên bản plugin và project. Với dự án quan trọng, pin dependency-plugin version và lưu graph trong build logs hoặc reports để so sánh khi cập nhật.
+The command above requires the dependency plugin to be resolved; the output itself may vary by plugin and project version. For important projects, pin the dependency-plugin version and save the graph in build logs or reports for comparison during updates.
 
-### 6.2. dependencyManagement không tự thêm dependency
+### 6.2. dependencyManagement Does Not Add Dependencies Automatically
 
-Một đoạn POM:
+A POM snippet:
 
 ~~~xml
 <dependencyManagement>
@@ -376,13 +376,13 @@ Một đoạn POM:
 </dependencyManagement>
 ~~~
 
-Nó **quản lý phiên bản/chính sách dependency** khi dependency xuất hiện, nhưng **không tự đưa SLF4J vào classpath**. Muốn dùng thư viện, project vẫn cần khai báo dependency trong `<dependencies>` (hoặc được đưa vào qua graph theo đúng cơ chế).
+It **manages dependency version/policy** when the dependency appears, but **does not automatically add SLF4J to the classpath**. To use the library, the project still needs to declare the dependency in `<dependencies>` (or have it brought in via the graph through the normal mechanism).
 
-**Khác biệt với pluginManagement:** `<pluginManagement>` quản lý plugin versions/configuration, không có nghĩa mọi plugin liệt kê ở đó sẽ được chạy. Goal phải có binding hợp lệ qua packaging hoặc khai báo execution/usage phù hợp.
+**Difference from pluginManagement:** `<pluginManagement>` manages plugin versions/configuration; it does not mean every plugin listed there will execute. A goal must have a valid binding via packaging or an appropriate execution/usage declaration.
 
-### 6.3. BOM và import scope
+### 6.3. BOM and import Scope
 
-BOM (Bill of Materials) trong Maven thường là POM có `dependencyManagement`. Project có thể import nó:
+A BOM (Bill of Materials) in Maven is typically a POM containing `dependencyManagement`. A project can import it:
 
 ~~~xml
 <dependencyManagement>
@@ -398,40 +398,40 @@ BOM (Bill of Materials) trong Maven thường là POM có `dependencyManagement`
 </dependencyManagement>
 ~~~
 
-Đây là **tọa độ minh họa giả định** để giải thích cú pháp, không phải một BOM có thể tải từ Maven Central. Cần thay bằng BOM thật do tổ chức hoặc framework đã xác minh phát hành. BOM giúp nhất quán các versions trong một nhóm thư viện, nhưng không tự giải quyết việc các dependency thực tế có tương thích về mặt API, JPMS và runtime hay không.
+These are **hypothetical illustrative coordinates** to explain the syntax, not a BOM downloadable from Maven Central. Replace them with a real BOM published and verified by your organization or framework. A BOM helps keep versions consistent across a group of libraries, but does not automatically verify whether actual dependencies are API-, JPMS-, and runtime-compatible.
 
-## 7. Gradle: lifecycle gồm initialization, configuration và execution
+## 7. Gradle: Lifecycle Consisting of Initialization, Configuration, and Execution
 
-Gradle không dùng các Maven phases `compile`, `test`, `package` như một timeline cứng. **Một lần chạy Gradle** gồm ba giai đoạn:
+Gradle does not use Maven's `compile`, `test`, `package` phases as a rigid timeline. **A single Gradle run** consists of three phases:
 
 ~~~text
      ./gradlew build
             │
             ▼
    1. INITIALIZATION
-   - đọc settings.gradle(.kts)
-   - xác định root/subprojects/included builds
+   - reads settings.gradle(.kts)
+   - identifies root/subprojects/included builds
             │
             ▼
    2. CONFIGURATION
-   - áp dụng plugins
-   - đánh giá build scripts khi cần
-   - đăng ký/configure tasks
-   - xây task dependency graph
+   - applies plugins
+   - evaluates build scripts as needed
+   - registers/configures tasks
+   - constructs the task dependency graph
             │
             ▼
    3. EXECUTION
-   - chạy tasks cần thiết theo graph
-   - xét UP-TO-DATE / FROM-CACHE / SKIPPED
-   - có thể song song khi không phụ thuộc nhau
+   - runs required tasks according to the graph
+   - checks UP-TO-DATE / FROM-CACHE / SKIPPED
+   - can run in parallel when independent
             │
             ▼
      Build result + outputs
 ~~~
 
-Các bước chi tiết có thể thay đổi với **configuration cache** và **isolated projects**; mô hình ba giai đoạn vẫn là nền tảng để hiểu build.
+Detailed steps can change with **configuration cache** and **isolated projects**; the three-phase model remains the foundation for understanding builds.
 
-### 7.1. Initialization: chọn những projects tham gia
+### 7.1. Initialization: Selecting Participating Projects
 
 File `settings.gradle.kts`:
 
@@ -439,20 +439,20 @@ File `settings.gradle.kts`:
 rootProject.name = "hello-build"
 ~~~
 
-Với multi-project build:
+For a multi-project build:
 
 ~~~kotlin
 rootProject.name = "platform"
 include(":core", ":api", ":app")
 ~~~
 
-Gradle xác định những project nào tồn tại trong build. Nó **không** coi mọi thư mục bất kỳ dưới root là một subproject chỉ vì thư mục chứa file Java.
+Gradle determines which projects exist in the build. It **does not** treat every arbitrary directory under root as a subproject just because the directory contains Java files.
 
-### 7.2. Configuration: plugins và đăng ký tasks
+### 7.2. Configuration: Plugins and Task Registration
 
-File `build.gradle.kts` diễn đạt tasks, dependencies và toolchains. Các lệnh cấp configuration được đánh giá trước khi task actions được chạy, trừ trường hợp Gradle tối ưu/khôi phục từ configuration cache theo contract.
+`build.gradle.kts` expresses tasks, dependencies, and toolchains. Configuration-level statements are evaluated before task actions run, except when Gradle optimizes/restores from configuration cache per contract.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 tasks.register("hello") {
@@ -462,17 +462,17 @@ tasks.register("hello") {
 }
 ~~~
 
-`tasks.register` **đăng ký task một cách lazy**, không có nghĩa `doLast` đã chạy. Khi gọi:
+`tasks.register` **registers the task lazily**; it does not mean `doLast` has already executed. When invoking:
 
 ~~~bash
 ./gradlew hello
 ~~~
 
-Gradle chọn task `hello` và thực thi action `doLast` ở execution phase.
+Gradle selects the `hello` task and executes the `doLast` action during the execution phase.
 
-### 7.3. Execution: chạy DAG thay vì theo thứ tự văn bản
+### 7.3. Execution: Running a DAG Rather Than Textual Order
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 tasks.register("compileSpecial") {
@@ -484,34 +484,34 @@ tasks.register("packageSpecial") {
 }
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew packageSpecial
 ~~~
 
-sẽ chọn `packageSpecial` cùng dependency `compileSpecial`. Không phải vì `compileSpecial` được đặt phía trên trong file, mà vì **`dependsOn` tạo dependency edge**.
+will select `packageSpecial` along with its `compileSpecial` dependency. Not because `compileSpecial` is placed earlier in the file, but because **`dependsOn` creates a dependency edge**.
 
 ~~~text
 compileSpecial ─────▶ packageSpecial
        │                     │
-       └── phải xong trước ──┘
+       └── must finish first ┘
 ~~~
 
-**Đừng** dùng thứ tự khai báo trong `build.gradle.kts` để giả định task A phải chạy trước B. Khai báo quan hệ task phù hợp bằng task inputs/outputs, `dependsOn` và các dependency contracts khác.
+**Do not** rely on declaration order in `build.gradle.kts` to assume task A must run before B. Declare proper task relationships using task inputs/outputs, `dependsOn`, and other dependency contracts.
 
-### 7.4. Configuration cache khác build cache
+### 7.4. Configuration Cache Is Different from Build Cache
 
-- **Configuration cache**: tránh cấu hình lại toàn bộ build khi inputs/configuration thích hợp không đổi; có ràng buộc về build logic có thể lưu lại được.
-- **Build cache**: tái sử dụng outputs của tasks có inputs và cache keys phù hợp.
-- **Up-to-date checks**: bỏ qua task khi Gradle xác định outputs hiện tại đã phản ánh inputs.
-- **Daemon**: tiến trình Gradle lâu sống giúp giảm chi phí khởi động; không phải cache của artifact version.
+- **Configuration cache**: avoids reconfiguring the entire build when relevant inputs/configuration have not changed; has constraints on cacheable build logic.
+- **Build cache**: reuses outputs of tasks with matching inputs and cache keys.
+- **Up-to-date checks**: skips a task when Gradle determines current outputs already reflect inputs.
+- **Daemon**: a long-lived Gradle process that reduces startup cost; not an artifact version cache.
 
-Không đánh đồng `UP-TO-DATE` với `FROM-CACHE`; thứ nhất có thể dùng output local hiện có, còn thứ hai lấy output từ cache. Cả hai cần task khai báo inputs/outputs đúng để bảo đảm tính chính xác.
+Do not equate `UP-TO-DATE` with `FROM-CACHE`; the first may reuse existing local outputs, whereas the second fetches outputs from a cache. Both require tasks to declare inputs/outputs accurately to ensure correctness.
 
-## 8. Gradle: ví dụ Java 27 với Kotlin DSL
+## 8. Gradle: Java 27 Example with Kotlin DSL
 
-Với cùng file `src/main/java/com/example/app/Main.java` từ phần 3, ta tạo một Gradle **application** project.
+Using the same `src/main/java/com/example/app/Main.java` file from section 3, we create a Gradle **application** project.
 
 File `settings.gradle.kts`:
 
@@ -548,58 +548,58 @@ application {
 }
 ~~~
 
-Đây là ví dụ **Kotlin DSL** (`.gradle.kts`), không phải Groovy DSL. Các block dùng đúng convention của Gradle `application` plugin:
+This is a **Kotlin DSL** (`.gradle.kts`) example, not Groovy DSL. The blocks follow the conventions of the Gradle `application` plugin:
 
-- `application` áp dụng Java plugin và bổ sung tasks chạy/đóng gói ứng dụng.
-- `mavenCentral()` chỉ nguồn repository cho external dependencies **khi được khai báo**; không bắt buộc ứng dụng hiện tại cần thư viện ngoài.
-- `java.toolchain.languageVersion=27` yêu cầu dùng JDK 27 cho công việc Java hỗ trợ toolchains.
-- `options.release=27` cấu hình compiler `--release 27`, giúp kiểm tra Java language/API/classfile target tương ứng.
-- `mainClass` chỉ FQN class có entry point.
-- `JavaCompile` là task type mà Kotlin DSL nhận qua Gradle API; chạy bằng bản Gradle hỗ trợ Java 27.
-- Khả năng **tự tải JDK toolchain** khi máy chưa có JDK 27 phụ thuộc cấu hình toolchain download repositories/auto-provisioning của môi trường. **Khai toolchain không bảo đảm mọi máy offline tự có JDK 27.**
+- `application` applies the Java plugin and adds tasks for running and packaging the application.
+- `mavenCentral()` specifies a repository source for external dependencies **when declared**; it does not force the current application to need external libraries.
+- `java.toolchain.languageVersion=27` requests JDK 27 for Java work that supports toolchains.
+- `options.release=27` configures the compiler `--release 27`, verifying corresponding Java language/API/classfile targets.
+- `mainClass` specifies the FQN of the class with the entry point.
+- `JavaCompile` is the task type recognized by Kotlin DSL via the Gradle API; run with a Gradle version that supports Java 27.
+- The ability to **auto-download a JDK toolchain** when the machine lacks JDK 27 depends on the environment's toolchain download repositories/auto-provisioning configuration. **Declaring a toolchain does not guarantee every offline machine automatically has JDK 27.**
 
-### 8.1. Điều kiện phiên bản Gradle để chạy Java 27
+### 8.1. Gradle Version Requirements to Run Java 27
 
-Theo **Gradle Compatibility Matrix** được kiểm tra tại thời điểm biên soạn, hỗ trợ Java **27** được công bố từ:
+According to the **Gradle Compatibility Matrix** checked at the time of writing, Java **27** support is announced starting from:
 
-| Nhu cầu | Gradle release được tài liệu xác nhận |
+| Requirement | Documented Gradle Release |
 | --- | --- |
-| Dùng Java 27 làm **toolchain** để compile/test | **9.8.0 trở lên** |
-| Dùng Java 27 làm JVM **chạy Gradle/daemon** | **9.8.0 trở lên** |
+| Using Java 27 as a **toolchain** to compile/test | **9.8.0 and later** |
+| Using Java 27 as the JVM **running Gradle/daemon** | **9.8.0 and later** |
 
-Có thể sử dụng Gradle **9.9.2** làm ví dụ của một bản tương thích được tài liệu chính thức công bố. **Đừng** coi “cài JDK 27” là đủ để bản Gradle cũ bất kỳ cũng chạy trên JDK 27; cần đọc compatibility matrix của version Gradle thực tế.
+Gradle **9.9.2** can be used as an example of an officially announced compatible release. **Do not** assume "installing JDK 27" is enough for any old Gradle version to run on JDK 27; consult the compatibility matrix of the actual Gradle version.
 
-Để kiểm tra runtime của Gradle:
+To check Gradle's runtime:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Output hiển thị Gradle version, Launcher JVM, Daemon JVM và các thông tin môi trường tùy release. Việc project compile bằng toolchain 27 **không bắt buộc** Gradle daemon luôn chạy cùng JDK nếu version Gradle hỗ trợ cấu hình như vậy. Tuy nhiên, nếu muốn Gradle daemon **chạy** trên JDK 27, phải dùng bản Gradle tương thích.
+The output displays the Gradle version, Launcher JVM, Daemon JVM, and environment details depending on the release. Compiling a project with toolchain 27 **does not force** the Gradle daemon to always run on the same JDK if the Gradle version supports such configuration. However, if you want the Gradle daemon to **run** on JDK 27, a compatible Gradle version must be used.
 
-### 8.2. Dùng Gradle Wrapper
+### 8.2. Using the Gradle Wrapper
 
-Với project đã có Wrapper:
+For a project that already has the Wrapper:
 
 ~~~bash
 ./gradlew clean build
 ./gradlew run
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat clean build
 .\gradlew.bat run
 ~~~
 
-Wrapper xác định version Gradle qua `gradle/wrapper/gradle-wrapper.properties`. Với **project mới chưa có Wrapper**, tạo từ một bản Gradle đã cài và phù hợp:
+The Wrapper determines the Gradle version via `gradle/wrapper/gradle-wrapper.properties`. For a **new project without a Wrapper**, generate it from a suitable installed Gradle version:
 
 ~~~bash
 gradle :wrapper --gradle-version 9.9.2
 ~~~
 
-Lệnh sinh hoặc cập nhật các file như:
+The command generates or updates files such as:
 
 ~~~text
 gradlew
@@ -608,37 +608,37 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-Hãy commit **các file Wrapper được công cụ tạo hợp lệ** để nhóm/CI dùng cùng Gradle version, và cân nhắc cấu hình kiểm tra checksum distribution khi chính sách supply-chain yêu cầu. **Không** tải một `gradle-wrapper.jar` không rõ nguồn rồi commit hoặc tự chép một file JAR ngẫu nhiên có tên giống Wrapper.
+Commit the **valid tool-generated Wrapper files** so the team and CI use the same Gradle version, and consider configuring distribution checksum verification when required by supply-chain policy. **Do not** download an untrusted `gradle-wrapper.jar` and commit it, or manually copy an arbitrary JAR named like the Wrapper.
 
-### 8.3. Chạy chương trình và xem output
+### 8.3. Running the Program and Viewing Output
 
 ~~~bash
 ./gradlew run
 ~~~
 
-Task `run` đến từ Application plugin; nó chạy main class với runtime classpath được Gradle cấu hình. Dòng từ ứng dụng:
+The `run` task comes from the Application plugin; it runs the main class with the runtime classpath configured by Gradle. Output from the application:
 
 ~~~text
 Xin chào, Java 27
 ~~~
 
-Để tạo JAR và kiểm chứng theo graph:
+To create the JAR and verify via the task graph:
 
 ~~~bash
 ./gradlew build
 ~~~
 
-Output JAR thông thường:
+Typical JAR output:
 
 ~~~text
 build/libs/hello-build-1.0.0.jar
 ~~~
 
-Đây thường là **thin JAR** chứa classes/resources của project. Nó **không tự nhúng tất cả external runtime dependencies**. Với Application plugin, distribution tasks như `distZip`/`installDist` có thể đóng gói scripts và dependencies theo plugin conventions; đó là lựa chọn phù hợp hơn so với tự giả định JAR là một “fat JAR”.
+This is normally a **thin JAR** containing the project's classes/resources. It **does not automatically embed all external runtime dependencies**. With the Application plugin, distribution tasks like `distZip`/`installDist` can package scripts and dependencies per plugin conventions; that is a better choice than assuming the JAR is a "fat JAR".
 
-Chạy bằng `java -cp build/libs/hello-build-1.0.0.jar com.example.app.Main` có thể hoạt động với mẫu này vì không có external dependencies. Khi thêm dependencies, phải cung cấp runtime classpath hoặc distribution đúng cách.
+Running with `java -cp build/libs/hello-build-1.0.0.jar com.example.app.Main` works for this sample because it has no external dependencies. When adding dependencies, you must provide a proper runtime classpath or distribution.
 
-### 8.4. Sơ đồ tasks của Java/Application plugin
+### 8.4. Java/Application Plugin Task Graph Diagram
 
 ~~~text
 compileJava ──┐
@@ -651,76 +651,76 @@ compileTestJava ──▶ testClasses ──▶ test ──▶ check
                           jar ──▶ assemble ──┘
 ~~~
 
-Đây là **sơ đồ ý niệm, không liệt kê tất cả edges/tasks**; các relationships cụ thể có thể gồm test runtime dependencies và tasks do plugins khác thêm vào.
+This is a **conceptual diagram and does not list all edges/tasks**; specific relationships may include test runtime dependencies and tasks added by other plugins.
 
-| Task | Vai trò |
+| Task | Role |
 | --- | --- |
-| `compileJava` | Biên dịch source `main` |
-| `processResources` | Xử lý/copied resources |
-| `classes` | Aggregate cho compiled classes/resources |
-| `compileTestJava`, `testClasses` | Chuẩn bị test classes |
-| `test` | Chạy tests đã được cấu hình qua test framework |
-| `jar` | Đóng gói JAR của project |
-| `assemble` | Gom các output artifact tasks |
-| `check` | Gom verification tasks, gồm test khi cấu hình |
-| `build` | Lifecycle task phụ thuộc `assemble` và `check` |
-| `clean` | Dọn build output theo thiết lập Gradle |
-| `run` | Chạy entry point khi có Application plugin |
+| `compileJava` | Compiles `main` sources |
+| `processResources` | Processes/copies resources |
+| `classes` | Aggregate task for compiled classes/resources |
+| `compileTestJava`, `testClasses` | Prepares test classes |
+| `test` | Runs configured tests via the test framework |
+| `jar` | Packages the project's JAR |
+| `assemble` | Aggregates output artifact tasks |
+| `check` | Aggregates verification tasks, including tests when configured |
+| `build` | Lifecycle task depending on `assemble` and `check` |
+| `clean` | Cleans build outputs per Gradle setup |
+| `run` | Runs the entry point when the Application plugin is present |
 
-Không suy ra `./gradlew assemble` tự chạy unit tests; nó chủ yếu phục vụ artifact assembly. `./gradlew build` mới có cả phần verification thông qua `check` theo Java plugin conventions.
+Do not assume `./gradlew assemble` automatically runs unit tests; it is primarily for artifact assembly. `./gradlew build` includes verification via `check` per Java plugin conventions.
 
-## 9. Maven lifecycle và Gradle task graph: đối chiếu lệnh
+## 9. Maven Lifecycle vs. Gradle Task Graph: Command Comparison
 
-| Mục tiêu | Maven | Gradle (Java/Application) |
+| Goal | Maven | Gradle (Java/Application) |
 | --- | --- | --- |
-| Kiểm tra tool version | `mvn -version` | `./gradlew --version` |
-| Chỉ compile production | `mvn compile` | `./gradlew classes` hoặc `compileJava` |
-| Chạy unit tests đã cấu hình | `mvn test` | `./gradlew test` |
-| Tạo artifact | `mvn package` | `./gradlew assemble` hoặc `jar` |
+| Check tool version | `mvn -version` | `./gradlew --version` |
+| Compile production code only | `mvn compile` | `./gradlew classes` or `compileJava` |
+| Run configured unit tests | `mvn test` | `./gradlew test` |
+| Create artifact | `mvn package` | `./gradlew assemble` or `jar` |
 | Full verification build | `mvn verify` | `./gradlew build` |
 | Fresh verification build | `mvn clean verify` | `./gradlew clean build` |
-| Publish vào local Maven repo | `mvn install` | Cần `maven-publish` và một publish-to-Maven-local task phù hợp |
-| Publish vào remote repository | `mvn deploy` | Cần publishing plugin, credentials và repository task/config |
+| Publish to local Maven repo | `mvn install` | Requires `maven-publish` and an appropriate publish-to-Maven-local task |
+| Publish to remote repository | `mvn deploy` | Requires publishing plugin, credentials, and repository task/config |
 | Inspect dependency graph | `mvn dependency:tree` | `./gradlew dependencies` |
-| Inspect lý do một version được chọn | Dependency tree/effective POM | `./gradlew dependencyInsight --dependency <name> --configuration runtimeClasspath` |
-| Chạy application main | `java -cp target/...jar ...` (hoặc plugin phù hợp) | `./gradlew run` nếu có `application` plugin |
+| Inspect why a version was chosen | Dependency tree/effective POM | `./gradlew dependencyInsight --dependency <name> --configuration runtimeClasspath` |
+| Run application main | `java -cp target/...jar ...` (or appropriate plugin) | `./gradlew run` if `application` plugin is applied |
 
-**Đây là ánh xạ theo mục tiêu**, không phải khẳng định mỗi lệnh có semantics y hệt nhau:
+**This is a goal-based mapping**, not a claim that each pair of commands has identical semantics:
 
-- `mvn package` đi qua các Maven phases tới package, thường bao gồm unit tests.
-- `./gradlew assemble` không phải tương đương tuyệt đối với Maven `package` về việc chạy tests.
-- `mvn verify` chỉ chạy các verification goals đã được bind; `./gradlew build` chỉ chạy các verification tasks nằm trong graph.
-- `mvn deploy` là artifact repository publish; nếu deploy ứng dụng lên cloud/Kubernetes cần pipeline/plugin khác.
+- `mvn package` traverses Maven phases up to package, typically including unit tests.
+- `./gradlew assemble` is not strictly equivalent to Maven `package` regarding running tests.
+- `mvn verify` only runs bound verification goals; `./gradlew build` only runs verification tasks present in the graph.
+- `mvn deploy` is artifact repository publication; deploying an application to the cloud/Kubernetes requires different pipelines/plugins.
 
-## 10. Gradle dependencies, configurations và Java Library API
+## 10. Gradle Dependencies, Configurations, and Java Library API
 
-Trong Gradle, dependencies được khai báo trong **configurations**:
+In Gradle, dependencies are declared in **configurations**:
 
 ~~~kotlin
 dependencies {
     implementation("org.slf4j:slf4j-api:2.0.17")
-    // Chỉ thêm dòng sau nếu project thực sự dùng một backend SLF4J:
+    // Only add the following line if the project actually uses an SLF4J backend:
     // runtimeOnly("org.slf4j:slf4j-simple:<version-da-xac-minh>")
 }
 ~~~
 
-Tọa độ và `version` minh họa phải được cập nhật theo dependency policy của project; `<version-da-xac-minh>` nằm trong comment, **không phải version syntax có thể resolve**.
+Illustrative coordinates and `version` must be updated according to the project's dependency policy; `<version-da-xac-minh>` is inside a comment, **not a resolvable version syntax**.
 
-Các configurations phổ biến:
+Common configurations:
 
-| Gradle configuration | Ý nghĩa |
+| Gradle Configuration | Meaning |
 | --- | --- |
-| `implementation` | Thư viện dùng compile và runtime của project; không expose như API compile cho consumers qua Java Library plugin |
-| `api` | Dependency hiện diện trong API contract của **`java-library` plugin** để consumers có thể compile |
-| `compileOnly` | Chỉ cần lúc compile, không tự có ở runtime |
-| `runtimeOnly` | Chỉ cần lúc chạy |
-| `testImplementation` | Cần cho compile/test execution |
-| `testRuntimeOnly` | Chỉ cần cho test runtime |
-| `annotationProcessor` | Tools chạy trong annotation processing, không tự thành ứng dụng runtime dependency |
+| `implementation` | Library used for project compile and runtime; not exposed as compile API to consumers via the Java Library plugin |
+| `api` | Dependency present in the API contract of the **`java-library` plugin** so consumers can compile |
+| `compileOnly` | Needed only at compile time, not automatically present at runtime |
+| `runtimeOnly` | Needed only at runtime |
+| `testImplementation` | Needed for test compilation/execution |
+| `testRuntimeOnly` | Needed only for test runtime |
+| `annotationProcessor` | Tools run during annotation processing, do not automatically become application runtime dependencies |
 
-`api` **không sẵn có** ở mọi Java project: để khai báo `api(...)` dùng `java-library` plugin (hoặc plugin có cung cấp configuration tương ứng).
+`api` **is not available** in every Java project: to declare `api(...)`, apply the `java-library` plugin (or a plugin that provides the corresponding configuration).
 
-Ví dụ library public API:
+Library public API example:
 
 ~~~kotlin
 plugins {
@@ -732,50 +732,50 @@ dependencies {
 }
 ~~~
 
-Ở một thư viện thực, chỉ nên dùng `api` nếu types từ dependency xuất hiện trong **public API** mà consumers phải compile. Nếu dependency chỉ dùng bên trong implementation, giữ ở `implementation` để giảm compile classpath coupling.
+In a real library, only use `api` if types from the dependency appear in the **public API** that consumers must compile against. If the dependency is only used internally in the implementation, keep it in `implementation` to reduce compile classpath coupling.
 
-### 10.1. Gradle dependency resolution và variant-aware selection
+### 10.1. Gradle Dependency Resolution and Variant-Aware Selection
 
-Gradle dùng metadata/configurations/attributes để chọn **variant** thích hợp cho một dependency (ví dụ API vs runtime elements). Trong multi-project build với `java-library`:
+Gradle uses metadata/configurations/attributes to select the appropriate **variant** for a dependency (e.g., API vs. runtime elements). In a multi-project build with `java-library`:
 
-- Consumer compile classpath có thể dùng `apiElements` của thư viện.
-- Runtime classpath cần `runtimeElements` và implementation dependencies phù hợp.
-- Một dependency chỉ dùng implementation không nhất thiết phải lộ trên compile classpath của consumer.
+- The consumer compile classpath can use the library's `apiElements`.
+- The runtime classpath requires `runtimeElements` and the appropriate implementation dependencies.
+- An implementation-only dependency does not necessarily get exposed on the consumer's compile classpath.
 
-Điểm này khác cách nghĩ “mọi JAR transitive đều xuất hiện giống nhau ở compile và runtime”. Khi dependency thiếu chỉ lúc chạy, hãy xem **configuration thực sự được resolve**, không chỉ dependency declaration.
+This differs from thinking "every transitive JAR appears identically at compile time and runtime." When a dependency is missing only at runtime, inspect **which configuration is actually resolved**, not just the dependency declaration.
 
-### 10.2. Debug dependency graphs
+### 10.2. Debugging Dependency Graphs
 
-Xem toàn bộ dependencies:
+View all dependencies:
 
 ~~~bash
 ./gradlew dependencies
 ~~~
 
-Chọn một configuration cụ thể:
+Select a specific configuration:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Giải thích một module được chọn do đâu:
+Explain why a module was selected:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency slf4j-api --configuration runtimeClasspath
 ~~~
 
-Khi có xung đột phiên bản, output `dependencyInsight` hữu ích để xem requested versions, constraints và selection reason. Gradle có cơ chế **conflict resolution/constraints/platforms** khác với Maven nearest-definition; không được áp quy tắc Maven vào Gradle một cách máy móc.
+When there is a version conflict, `dependencyInsight` output is useful to inspect requested versions, constraints, and selection reasons. Gradle has **conflict resolution/constraints/platforms** mechanisms that differ from Maven nearest-definition; do not mechanically apply Maven rules to Gradle.
 
-### 10.3. Gradle platforms và version catalogs
+### 10.3. Gradle Platforms and Version Catalogs
 
-Với dự án nhiều module, Gradle hỗ trợ:
+For multi-module projects, Gradle supports:
 
-- **Platform/BOM** để quản lý version constraints của nhóm dependencies.
-- **Version catalogs** (thường `gradle/libs.versions.toml`) để khai báo alias và phiên bản trung tâm.
-- **Dependency constraints** để điều khiển allowed/preferred/strict versions.
-- **Dependency locking** để ghi lại resolved dependency versions cho build có thể tái hiện.
+- **Platform/BOM** to manage version constraints for a group of dependencies.
+- **Version catalogs** (typically `gradle/libs.versions.toml`) to centrally declare aliases and versions.
+- **Dependency constraints** to control allowed/preferred/strict versions.
+- **Dependency locking** to record resolved dependency versions for reproducible builds.
 
-Một version catalog có thể chứa:
+A version catalog can contain:
 
 ~~~toml
 [versions]
@@ -785,7 +785,7 @@ slf4j = "2.0.17"
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 ~~~
 
-Dùng từ Gradle Kotlin DSL:
+Used from Gradle Kotlin DSL:
 
 ~~~kotlin
 dependencies {
@@ -793,21 +793,21 @@ dependencies {
 }
 ~~~
 
-**Version catalog không phải lock file**: alias và requested versions không bảo đảm mọi transitive version được pin. Khi cần reproducibility mạnh hơn, bổ sung locking/verification phù hợp.
+**A version catalog is not a lock file**: aliases and requested versions do not guarantee every transitive version is pinned. When stronger reproducibility is needed, add appropriate locking/verification.
 
-## 11. Unit test, integration test và quy ước build
+## 11. Unit Tests, Integration Tests, and Build Conventions
 
-Build thành công chỉ sau khi compile **không** chứng minh ứng dụng đúng nghiệp vụ. Nhưng ngược lại, viết test source vào `src/test/java` **chưa đủ** nếu project chưa khai báo test framework và task/plugin phù hợp.
+A build succeeding only after compilation **does not** prove the application has correct business logic. Conversely, writing test sources in `src/test/java` is **not enough** if the project has not declared an appropriate test framework and task/plugin.
 
-### 11.1. Maven: Surefire và Failsafe có vai trò khác nhau
+### 11.1. Maven: Surefire and Failsafe Have Different Roles
 
-Một cấu hình Maven thông dụng:
+A common Maven setup:
 
-- **Surefire**: chạy unit tests ở phase `test`.
-- **Failsafe**: chạy integration tests thông qua goals được bind vào `integration-test` và `verify`.
-- Các conventions về class name/test framework cần khớp chính xác plugin version và test engine.
+- **Surefire**: runs unit tests in the `test` phase.
+- **Failsafe**: runs integration tests via goals bound to `integration-test` and `verify`.
+- Class naming/test framework conventions must match the exact plugin version and test engine.
 
-Ví dụ block **minh họa** ranh giới plugin (cần pin các phiên bản đang được xác minh ở project):
+Example **illustrative** block for plugin boundaries (pin versions verified in the project):
 
 ~~~xml
 <build>
@@ -834,11 +834,11 @@ Ví dụ block **minh họa** ranh giới plugin (cần pin các phiên bản đ
 </build>
 ~~~
 
-Đoạn trên là **một block để ghép vào POM hợp lệ**, không phải file `pom.xml` hoàn chỉnh. Trước khi áp dụng trong production, phải kiểm tra phiên bản plugin tồn tại/được hỗ trợ, test framework provider và pattern phát hiện tests cho bản plugin tương ứng. Việc thêm plugins **không tự tạo integration tests** nếu chưa có test source/engine.
+The snippet above is **a block to integrate into a valid POM**, not a complete `pom.xml` file. Before using in production, verify plugin versions exist/are supported, the test framework provider, and test discovery patterns for that plugin version. Adding plugins **does not automatically create integration tests** if no test sources/engine exist yet.
 
-### 11.2. Gradle: test task là một task trong graph
+### 11.2. Gradle: The test Task Is a Task in the Graph
 
-Khi dùng Java plugin, Gradle cung cấp `test` task. Với JUnit Platform:
+When using the Java plugin, Gradle provides the `test` task. With JUnit Platform:
 
 ~~~kotlin
 tasks.test {
@@ -846,13 +846,13 @@ tasks.test {
 }
 ~~~
 
-Chỉ thêm `useJUnitPlatform()` **không tự thêm JUnit libraries** vào classpath. Cần khai báo JUnit API/engine (hoặc bộ thư viện phù hợp) với phiên bản được xác minh; các phiên bản JUnit có thể thay đổi qua thời gian.
+Simply adding `useJUnitPlatform()` **does not automatically add JUnit libraries** to the classpath. You must declare the JUnit API/engine (or appropriate library suite) with verified versions; JUnit versions can change over time.
 
-Có thể tạo task integration test riêng trong Gradle bằng source set/JVM test suite plugin, rồi gắn task này vào `check` nếu muốn nó thuộc full build. **Không** giả định rằng `./gradlew build` tự tìm mọi `*IT.java` trong repository khi chưa cấu hình.
+You can create a separate integration test task in Gradle using a source set/JVM test suite plugin, then attach this task to `check` if you want it part of a full build. **Do not** assume `./gradlew build` automatically finds every `*IT.java` in the repository without configuration.
 
-### 11.3. Thử một test class bằng cách nào?
+### 11.3. How to Try a Test Class?
 
-Giả sử có JUnit Jupiter và test engine phù hợp, một unit test đơn giản cho `Main.greet()` có thể là:
+Assuming JUnit Jupiter and a suitable test engine are available, a simple unit test for `Main.greet()` might be:
 
 ~~~java
 package com.example.app;
@@ -875,13 +875,13 @@ class MainTest {
 }
 ~~~
 
-Đặt file `src/test/java/com/example/app/MainTest.java`. **Lưu ý dependency**: ví dụ không chạy được chỉ với hai build files tối giản ở phần 5/8 vì chưa khai JUnit; phải thêm dependency và runner tương thích trước. Điều này thể hiện rõ sự khác nhau giữa **source layout conventions** và **dependency/plugin configuration**.
+Place the file at `src/test/java/com/example/app/MainTest.java`. **Dependency note**: this example will not run with just the two minimal build files from sections 5 and 8 because JUnit has not been declared yet; you must add a compatible dependency and runner first. This clearly illustrates the difference between **source layout conventions** and **dependency/plugin configuration**.
 
-## 12. Multi-module Maven và multi-project Gradle
+## 12. Multi-Module Maven and Multi-Project Gradle
 
-### 12.1. Maven reactor và parent/aggregator POM
+### 12.1. Maven Reactor and Parent/Aggregator POM
 
-Ví dụ repository:
+Example repository:
 
 ~~~text
 platform/
@@ -894,7 +894,7 @@ platform/
     └── pom.xml
 ~~~
 
-Parent/aggregator POM có thể khai:
+The parent/aggregator POM can declare:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -914,24 +914,24 @@ Parent/aggregator POM có thể khai:
 </project>
 ~~~
 
-Đoạn là một parent/aggregator POM minh họa; `core/pom.xml`, `api/pom.xml` và `app/pom.xml` cần khai báo tọa độ/parent/dependencies thích hợp để tạo build đầy đủ.
+The snippet is an illustrative parent/aggregator POM; `core/pom.xml`, `api/pom.xml`, and `app/pom.xml` must declare appropriate coordinates/parent/dependencies to form a complete build.
 
-Các ý quan trọng:
+Key points:
 
-- **Aggregation:** `<modules>` giúp Maven reactor xác định các project thành viên trong một build.
-- **Inheritance:** `<parent>` trong child POM giúp kế thừa một số cấu hình/version policies.
-- Một POM có thể làm aggregator mà không nhất thiết là parent của mọi module; đây là **hai quan hệ khác nhau**.
-- **Inter-module dependencies** được khai báo bằng tọa độ dependency, không tự sinh chỉ vì có `<module>api</module>`.
+- **Aggregation:** `<modules>` allows the Maven reactor to identify member projects in a build.
+- **Inheritance:** `<parent>` in child POMs allows inheriting certain configuration/version policies.
+- A POM can act as an aggregator without necessarily being the parent of every module; these are **two different relationships**.
+- **Inter-module dependencies** are declared via dependency coordinates; they are not generated automatically just by having `<module>api</module>`.
 
-Ví dụ từ root:
+Example from root:
 
 ~~~bash
 mvn -pl app -am verify
 ~~~
 
-`-pl app` chọn project `app`; `-am` cũng build những project trong reactor cần thiết cho module đã chọn. Cần dùng đúng artifact dependencies/child POM để Maven có graph hợp lệ.
+`-pl app` selects the `app` project; `-am` also builds reactor projects required by the selected module. Correct artifact dependencies/child POMs are required for Maven to form a valid graph.
 
-### 12.2. Gradle multi-project và project dependencies
+### 12.2. Gradle Multi-Project and Project Dependencies
 
 File `settings.gradle.kts`:
 
@@ -941,7 +941,7 @@ rootProject.name = "platform"
 include(":core", ":api", ":app")
 ~~~
 
-Ví dụ `app/build.gradle.kts`:
+Example `app/build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -954,55 +954,55 @@ dependencies {
 }
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ./gradlew :app:build
 ~~~
 
-Gradle chọn task `build` trong project `:app` và các task dependencies cần thiết ở những subprojects liên quan. Task path `:app:build` khác với Maven phase `install`: nó không tự publish tất cả artifacts vào local repository.
+Gradle selects the `build` task in `:app` and the necessary task dependencies in related subprojects. The task path `:app:build` differs from Maven's `install` phase: it does not automatically publish all artifacts to a local repository.
 
-**Đừng** đánh đồng `include(":api")` trong settings với `implementation(project(":api"))` trong project: một bên tạo cấu trúc project, một bên khai phụ thuộc code/artifact giữa projects.
+**Do not** equate `include(":api")` in settings with `implementation(project(":api"))` in a project: one defines the project structure, while the other declares code/artifact dependencies between projects.
 
-## 13. Build reproducibility và quản lý phiên bản công cụ
+## 13. Build Reproducibility and Tool Version Management
 
-Một build “chạy được trên máy tôi” không tự được tái hiện trên CI. Cần kiểm soát các đầu vào có thể thay đổi:
+A build that "works on my machine" is not automatically reproducible on CI. Variable inputs must be controlled:
 
-| Đầu vào | Vì sao quan trọng | Cách kiểm soát |
+| Input | Why It Matters | How to Control |
 | --- | --- | --- |
 | JDK | Syntax/API/class file/annotation processors | Java toolchain, Maven toolchains, `--release` |
-| Maven/Gradle distribution | Build engine, plugin resolution, DSL compatibility | Wrapper và version policy |
-| Build plugins | Mã chạy trong quá trình build | Pin plugin versions, xem changelog |
-| Direct dependencies | API và ABI của thư viện | Khai phiên bản rõ, kiểm tra nâng cấp |
-| Transitive dependencies | Có thể thay đổi theo metadata/constraints | BOM/platform, dependency graph, Gradle locking |
-| Repository endpoints | Artifact provenance/availability | Repository allowlist, mirror/proxy được kiểm soát |
-| OS/locale/timezone | Tests/resource processing có thể lệ thuộc môi trường | Build/test configuration tường minh |
-| Environment/secrets | Build/publish cần credentials nhưng không nên lộ | Secret store, CI credentials, không commit secret |
-| Generated artifacts | Code generation có thể phụ thuộc version tool | Pin generator, kiểm thử output và schema |
+| Maven/Gradle distribution | Build engine, plugin resolution, DSL compatibility | Wrapper and version policy |
+| Build plugins | Code executing during the build | Pin plugin versions, review changelogs |
+| Direct dependencies | Library API and ABI | Explicit version declarations, controlled upgrades |
+| Transitive dependencies | Can change via metadata/constraints | BOM/platform, dependency graph, Gradle locking |
+| Repository endpoints | Artifact provenance/availability | Repository allowlist, controlled mirror/proxy |
+| OS/locale/timezone | Tests/resource processing can depend on environment | Explicit build/test configuration |
+| Environment/secrets | Build/publish requires credentials that must not leak | Secret store, CI credentials, never commit secrets |
+| Generated artifacts | Code generation can depend on tool versions | Pin generators, test outputs and schemas |
 
-### 13.1. Maven Wrapper và Gradle Wrapper
+### 13.1. Maven Wrapper and Gradle Wrapper
 
-- Maven Wrapper: scripts `mvnw` / `mvnw.cmd` cùng configuration của wrapper trong repository. Được dùng để chọn Maven distribution theo dự án.
-- Gradle Wrapper: `gradlew` / `gradlew.bat`, `gradle-wrapper.jar` và `gradle-wrapper.properties`.
+- Maven Wrapper: `mvnw` / `mvnw.cmd` scripts along with wrapper configuration in the repository. Used to select the project's Maven distribution.
+- Gradle Wrapper: `gradlew` / `gradlew.bat`, `gradle-wrapper.jar`, and `gradle-wrapper.properties`.
 
-**Không** cho rằng Wrapper tự cài JDK 27. Wrapper cố định **build tool version**; compiler JDK vẫn phải được cài hoặc provision đúng theo toolchain policy.
+**Do not** assume the Wrapper automatically installs JDK 27. The Wrapper pins the **build tool version**; the compiler JDK still must be installed or provisioned according to toolchain policy.
 
-### 13.2. Pin versions không có nghĩa artifact luôn bất biến
+### 13.2. Pinning Versions Does Not Mean Artifacts Are Always Immutable
 
-Với Maven, phiên bản không phải `-SNAPSHOT` thường hướng đến artifact ổn định, nhưng repository cấu hình sai hoặc artifact bị thay thế có thể làm cùng tọa độ cho dữ liệu khác. Với Gradle, dynamic versions (`1.+`, ranges) hoặc changing modules làm dependency graph biến động khi không có kiểm soát.
+With Maven, non-`-SNAPSHOT` versions generally aim for stable artifacts, but a misconfigured repository or overwritten artifact can return different data for the same coordinates. With Gradle, dynamic versions (`1.+`, ranges) or changing modules cause the dependency graph to fluctuate if uncontrolled.
 
-Để tăng khả năng tái hiện:
+To improve reproducibility:
 
-- Hạn chế dynamic versions trong release builds.
-- Ghi lại dependency versions được chọn.
-- Dùng Gradle dependency locking khi phù hợp.
-- Kiểm tra checksums và chữ ký artifact, nhất là build plugins và transitive libraries.
-- Dùng repository được kiểm soát và chính sách nâng cấp an toàn.
-- Tạo artifact một lần trong pipeline, **promote chính artifact đã kiểm thử** thay vì build lại bằng môi trường khác rồi giả định chúng giống nhau.
+- Avoid dynamic versions in release builds.
+- Record selected dependency versions.
+- Use Gradle dependency locking where appropriate.
+- Verify artifact checksums and signatures, especially for build plugins and transitive libraries.
+- Use controlled repositories and safe upgrade policies.
+- Build the artifact once in the pipeline and **promote the exact tested artifact**, rather than rebuilding in a different environment and assuming they are identical.
 
-### 13.3. Gradle dependency locking
+### 13.3. Gradle Dependency Locking
 
-Ví dụ một cấu hình có thể thêm vào Gradle build:
+Example configuration that can be added to a Gradle build:
 
 ~~~kotlin
 dependencyLocking {
@@ -1010,40 +1010,40 @@ dependencyLocking {
 }
 ~~~
 
-Để tạo/update lock state, dùng các tasks khiến configurations cần lock được resolve cùng tùy chọn:
+To generate/update lock state, run tasks that resolve the configurations to lock with the option:
 
 ~~~bash
 ./gradlew dependencies --write-locks
 ~~~
 
-Lock file thường có tên `gradle.lockfile`, nên được commit khi chính sách build yêu cầu khóa phiên bản. **Chú ý:** chỉ bật locking mà chưa có lock state không tự khóa được mọi transitive artifact; các cấu hình và điều kiện resolution cần được xem xét. Locking cũng không chứng minh artifact được publish từ nguồn đáng tin.
+The lock file is typically named `gradle.lockfile` and should be committed when build policy requires version locking. **Note:** merely enabling locking without a lock state does not lock every transitive artifact; configurations and resolution conditions must be reviewed. Locking also does not prove an artifact was published from a trusted source.
 
-### 13.4. Gradle dependency verification
+### 13.4. Gradle Dependency Verification
 
-Gradle có cơ chế xác minh integrity/provenance bằng checksums và signatures qua `gradle/verification-metadata.xml`. Ví dụ tạo metadata ban đầu:
+Gradle has an integrity/provenance verification mechanism using checksums and signatures via `gradle/verification-metadata.xml`. Example to generate initial metadata:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256 help
 ~~~
 
-Sau đó **review metadata** và kiểm tra nguồn checksum/trusted keys. Lệnh bootstrapping có thể ghi lại **artifact đã bị thay thế từ trước**, nên không coi việc tạo file thành công là bảo đảm an ninh.
+Then **review the metadata** and check checksum sources/trusted keys. The bootstrapping command can record **artifacts that were already tampered with beforehand**, so generating the file successfully is not a security guarantee by itself.
 
-### 13.5. Java toolchain và --release là hai kiểm soát khác nhau
+### 13.5. Java Toolchain and --release Are Two Different Controls
 
-| Thiết lập | Chọn JDK thực tế? | Giới hạn Java SE API theo target? |
+| Setting | Selects Actual JDK? | Restricts Java SE API to Target? |
 | --- | --- | --- |
-| Maven `maven.compiler.release=27` | Không tự chọn/cài JDK | Có với compiler hỗ trợ `--release 27` |
-| Maven Toolchains Plugin/Toolchain config | Chọn JDK toolchain cho plugins tương thích | Không thay `--release` nếu muốn strict cross-compilation |
-| Gradle `java.toolchain.languageVersion=27` | Có cho tasks hỗ trợ toolchain | Chỉ chọn compiler; muốn target API cũ hơn thì cấu hình `options.release` |
-| Gradle `JavaCompile.options.release=27` | Không tự provision JDK | Có |
-| `JAVA_HOME` | Ảnh hưởng runtime mặc định của tools | Không tự chặn dùng API mới |
-| IDE Project SDK | Phục vụ IDE/build integration | Không bảo đảm CI giống IDE |
+| Maven `maven.compiler.release=27` | Does not automatically select/install JDK | Yes, with a compiler supporting `--release 27` |
+| Maven Toolchains Plugin/Toolchain config | Selects JDK toolchain for compatible plugins | Does not replace `--release` if strict cross-compilation is needed |
+| Gradle `java.toolchain.languageVersion=27` | Yes, for toolchain-aware tasks | Selects compiler only; configure `options.release` to target an older API |
+| Gradle `JavaCompile.options.release=27` | Does not auto-provision JDK | Yes |
+| `JAVA_HOME` | Affects default runtime of tools | Does not block using newer APIs |
+| IDE Project SDK | Used for IDE/build integration | Does not guarantee CI matches IDE |
 
-Khi phát hành một thư viện cho Java 21 nhưng xây từ JDK 27, dùng `--release 21` để giới hạn syntax/classfile/public Java API theo Java 21; **không** chỉ đặt target bytecode version 21 rồi mặc định mọi Java 27 API vẫn chạy trên Java 21.
+When releasing a library for Java 21 while building on JDK 27, use `--release 21` to restrict syntax/classfile/public Java APIs to Java 21; **do not** only set bytecode target version 21 and assume all Java 27 APIs still run on Java 21.
 
-## 14. CI: build, test, package, publish là các ranh giới khác nhau
+## 14. CI: Build, Test, Package, and Publish Are Distinct Boundaries
 
-Một pipeline phát hành an toàn nên tách rõ:
+A safe release pipeline should clearly separate:
 
 ~~~text
 Source checkout
@@ -1073,46 +1073,46 @@ Publish to repository (authorized release stage)
 Deploy application (separate stage, if applicable)
 ~~~
 
-Maven CI minh họa:
+Illustrative Maven CI:
 
 ~~~bash
 ./mvnw -B --no-transfer-progress verify
 ~~~
 
-Gradle CI minh họa:
+Illustrative Gradle CI:
 
 ~~~bash
 ./gradlew --no-daemon build
 ~~~
 
-Các lệnh cần Wrapper file hiện hữu, JDK/toolchains/dependencies có sẵn và build đã cấu hình tests/checks. `--no-daemon` là một lựa chọn cho môi trường CI cụ thể, **không bắt buộc Gradle luôn nhanh hơn hoặc an toàn hơn**; Gradle có chính sách daemon cho CI tùy version và tài nguyên.
+These commands require existing Wrapper files, available JDK/toolchains/dependencies, and a build with configured tests/checks. `--no-daemon` is an option for specific CI environments; it **is not guaranteed to always make Gradle faster or safer**—Gradle has daemon guidelines for CI depending on version and resources.
 
-**Không publish trong job kiểm thử thông thường** nếu chỉ cần xác nhận build. `mvn deploy` hoặc `publish` của Gradle là bước side effect cần quyền repository, version/release policy và credentials. Lưu artifact/report riêng khỏi output tạm.
+**Do not publish in regular test jobs** when you only need to verify the build. `mvn deploy` or Gradle `publish` is a side-effect step requiring repository permissions, version/release policy, and credentials. Store artifacts/reports separately from temporary outputs.
 
-## 15. Chẩn đoán khi build thất bại
+## 15. Diagnosing Build Failures
 
-Không phải mọi lỗi build đều là lỗi Java source. Phân loại theo **giai đoạn đầu tiên thất bại** sẽ tiết kiệm nhiều thời gian hơn việc xóa cache hoặc đổi plugin version một cách ngẫu nhiên.
+Not every build error is a Java source error. Classifying by the **first failing phase** saves much more time than clearing caches or randomly changing plugin versions.
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra ưu tiên |
+| Symptom | Likely Cause | Priority Check |
 | --- | --- | --- |
-| `invalid target release: 27` | Compiler JDK đang dùng thấp hơn 27 | `java -version`, `mvn -version`, Gradle toolchain/JDK settings |
-| Gradle không chạy trên Java 27 | Gradle distribution quá cũ | Compatibility Matrix, `./gradlew --version`; dùng 9.8.0+ |
-| `No matching toolchains found` | Chưa có JDK 27 và không cấu hình download repository | Installed JDKs, Gradle toolchain provisioning |
-| Maven plugin không resolve được | Plugin repository/network/credentials/version sai | POM plugin versions, `mvn -e`, `mvn -X` |
-| `Could not resolve dependencies` | Dependency coordinates hoặc repository metadata/credentials lỗi | Repository config, `dependency:tree` / Gradle `dependencies` |
-| `NoClassDefFoundError` lúc chạy | Runtime classpath thiếu library hoặc xung đột ABI | `runtimeClasspath`, JAR contents, dependency graph |
-| `NoSuchMethodError` sau nâng thư viện | Runtime JAR không khớp compile ABI | `javap -s` trên artifacts, dependencies resolved |
-| Unit test không được chạy | Chưa khai test engine/provider, test task không có inputs/đúng naming | Surefire/Failsafe/JUnit config hoặc Gradle `useJUnitPlatform()` |
-| Integration tests không được chạy | Không có Failsafe executions hoặc Gradle test suite/task wiring | `verify` hoặc `check` graph thực tế |
-| Gradle task bị `UP-TO-DATE` bất ngờ | Input/output khai báo không đúng hoặc task thực sự không đổi | `--info`, task input/output và build logic |
-| Gradle configuration cache báo lỗi | Build logic đọc state không tương thích cache | Configuration cache report, refactor task/provider usage |
-| Tests pass ở IDE nhưng fail trên CI | JDK/locale/timezone/test dependencies/OS khác | Wrapper, toolchain, test runtime classpath và env |
-| `module not found` khi chạy | Module path và `module-info.java` không khớp | Module descriptor, packaging, compiler/module run config |
-| Publish bị `401/403` hoặc thiếu repository | Credential/permission/repository target sai | CI secret scopes, publish config, network |
+| `invalid target release: 27` | Compiler JDK in use is lower than 27 | `java -version`, `mvn -version`, Gradle toolchain/JDK settings |
+| Gradle fails to run on Java 27 | Gradle distribution is too old | Compatibility Matrix, `./gradlew --version`; use 9.8.0+ |
+| `No matching toolchains found` | JDK 27 is missing and no download repository is configured | Installed JDKs, Gradle toolchain provisioning |
+| Maven plugin cannot be resolved | Wrong plugin repository/network/credentials/version | POM plugin versions, `mvn -e`, `mvn -X` |
+| `Could not resolve dependencies` | Dependency coordinates or repository metadata/credentials error | Repository config, `dependency:tree` / Gradle `dependencies` |
+| `NoClassDefFoundError` at runtime | Runtime classpath missing a library or ABI conflict | `runtimeClasspath`, JAR contents, dependency graph |
+| `NoSuchMethodError` after library upgrade | Runtime JAR does not match compile ABI | `javap -s` on artifacts, resolved dependencies |
+| Unit tests not executed | Missing test engine/provider, test task has no inputs/wrong naming | Surefire/Failsafe/JUnit config or Gradle `useJUnitPlatform()` |
+| Integration tests not executed | Missing Failsafe executions or Gradle test suite/task wiring | Actual `verify` or `check` graph |
+| Gradle task unexpectedly `UP-TO-DATE` | Incorrectly declared inputs/outputs or task truly unchanged | `--info`, task inputs/outputs, and build logic |
+| Gradle configuration cache error | Build logic reads cache-incompatible state | Configuration cache report, refactor task/provider usage |
+| Tests pass in IDE but fail on CI | Different JDK/locale/timezone/test dependencies/OS | Wrapper, toolchain, test runtime classpath, and env |
+| `module not found` at runtime | Mismatch between module path and `module-info.java` | Module descriptor, packaging, compiler/module run config |
+| Publish returns `401/403` or missing repository | Wrong credentials/permissions/target repository | CI secret scopes, publish config, network |
 
-### 15.1. Xem Maven effective POM
+### 15.1. Viewing the Maven Effective POM
 
-Một project Maven có thể kế thừa parent POM, BOM và pluginManagement, khiến cấu hình hiệu dụng khác những dòng đang thấy trong child POM.
+A Maven project can inherit a parent POM, BOM, and pluginManagement, making the effective configuration differ from the lines visible in a child POM.
 
 ~~~bash
 mvn help:effective-pom
@@ -1120,13 +1120,13 @@ mvn dependency:tree
 mvn -e verify
 ~~~
 
-- `help:effective-pom` cho biết cấu hình đã tính theo Maven model.
-- `dependency:tree` mô tả graph phụ thuộc.
-- `-e` bổ sung exception stack traces; `-X` bật debug log sâu hơn khi cần.
+- `help:effective-pom` shows the computed configuration according to the Maven model.
+- `dependency:tree` describes the dependency graph.
+- `-e` adds exception stack traces; `-X` enables deeper debug logging when needed.
 
-Cẩn trọng khi chia sẻ `-X` logs hoặc effective POM: build configurations có thể chứa URLs nội bộ, system properties và thông tin nhạy cảm. Dùng cơ chế masking/redaction trước khi đính kèm logs vào issue công khai.
+Be careful when sharing `-X` logs or effective POMs: build configurations may contain internal URLs, system properties, and sensitive information. Use masking/redaction before attaching logs to public issues.
 
-### 15.2. Xem Gradle task graph và nguyên nhân dependency version
+### 15.2. Viewing the Gradle Task Graph and Dependency Version Reasons
 
 ~~~bash
 ./gradlew tasks --all
@@ -1136,32 +1136,32 @@ Cẩn trọng khi chia sẻ `-X` logs hoặc effective POM: build configurations
 ./gradlew dependencyInsight --dependency slf4j-api --configuration runtimeClasspath
 ~~~
 
-`--dry-run` cho thấy các tasks dự kiến trong graph mà không thực thi task actions; nó không chứng minh build thật chắc chắn pass hoặc cache hit chính xác như lần chạy thực.
+`--dry-run` shows the planned tasks in the graph without executing task actions; it does not prove a real build will pass or have the same cache hits as a real run.
 
-Khi cần log:
+When logs are needed:
 
 ~~~bash
 ./gradlew build --info
 ~~~
 
-`--debug` còn chi tiết hơn nhưng có thể rất lớn và nhạy cảm. **Không** dùng `--refresh-dependencies` hoặc xóa toàn bộ `~/.gradle` như phản xạ đầu tiên khi lỗi do code/build logic: refresh có thể tăng chi phí mạng, còn việc xóa cache thường che nguyên nhân thay vì sửa.
+`--debug` is even more detailed but can be very large and sensitive. **Do not** use `--refresh-dependencies` or delete all of `~/.gradle` as a knee-jerk reaction when the error is in code/build logic: refreshing can increase network cost, while deleting cache often masks the root cause instead of fixing it.
 
-### 15.3. Phân biệt network, cache và artifact integrity
+### 15.3. Distinguishing Network, Cache, and Artifact Integrity
 
-Maven/Gradle thường cache metadata và artifacts để giảm tải repository. Khi mất mạng:
+Maven/Gradle usually cache metadata and artifacts to reduce repository load. When offline:
 
-- Maven `-o` hoặc `--offline` yêu cầu dùng artifacts/plugins đã cache **đầy đủ**; không có gì bảo đảm dependency chưa từng tải sẽ xuất hiện.
-- Gradle `--offline` cũng không thể resolve artifact chưa có trong cache phù hợp.
-- Nếu checksum/signature không khớp, **không bypass verification một cách vội vàng**; phải xác minh nguồn artifact và repository.
-- Một version bị xóa khỏi upstream repo hoặc repository credentials thay đổi cũng là lý do hợp lệ khiến build trước chạy được nhưng CI mới fail.
+- Maven `-o` or `--offline` requires **all** needed artifacts/plugins to be cached; nothing guarantees a never-downloaded dependency will appear.
+- Gradle `--offline` likewise cannot resolve artifacts missing from the appropriate cache.
+- If a checksum/signature mismatches, **do not hastily bypass verification**; verify the artifact source and repository.
+- A version removed from an upstream repo or changed repository credentials are also valid reasons why an earlier build passed while a new CI run fails.
 
-Đối với các build cần supply-chain assurance, dependency verification và logging có kiểm soát hữu ích hơn việc vô hiệu hóa TLS/checksum checks.
+For builds requiring supply-chain assurance, controlled dependency verification and logging are better than disabling TLS/checksum checks.
 
-## 16. Java 27 và module path khi build bằng Maven/Gradle
+## 16. Java 27 and the Module Path When Building with Maven/Gradle
 
-Maven và Gradle quản lý dependencies **ở cấp build**, nhưng **JPMS** quản lý readability/exports của Java named modules. Hai bài toán có giao nhau, không đồng nhất.
+Maven and Gradle manage dependencies **at the build level**, whereas **JPMS** manages readability/exports of Java named modules. The two problems overlap, but are not identical.
 
-Nếu source có `module-info.java`:
+If source contains `module-info.java`:
 
 ~~~java
 module com.example.app {
@@ -1169,15 +1169,15 @@ module com.example.app {
 }
 ~~~
 
-Một build tool có thể xác định module path để compile/chạy theo JPMS nếu plugin/tooling được cấu hình tương thích. Nhưng:
+A build tool can determine the module path to compile/run per JPMS if plugins/tooling are configured compatibly. However:
 
-- Dependency nằm trên Maven/Gradle classpath không tự là named module.
-- Tên `requires` là **module name**, không nhất thiết trùng Maven `artifactId` hoặc Gradle project path.
-- Automatic modules có tên theo manifest hoặc quy tắc suy ra của JDK, cần kiểm tra thật.
-- Package phải được `exports` đúng đối tượng; `public` không tự vượt JPMS boundary.
-- Một ứng dụng có test/annotation processor/reflection có thể cần cấu hình module path hoặc `--add-opens` cụ thể, nhưng không nên mở toàn bộ module chỉ để che lỗi cấu hình.
+- A dependency on the Maven/Gradle classpath is not automatically a named module.
+- A `requires` name is a **module name**, not necessarily identical to Maven `artifactId` or a Gradle project path.
+- Automatic modules derive their names from the manifest or JDK derivation rules and must be verified.
+- Packages must be `exports`-ed to the right targets; `public` does not automatically cross JPMS boundaries.
+- An application with tests/annotation processors/reflection may need module path configuration or specific `--add-opens`, but you should not open entire modules just to mask configuration errors.
 
-Với Gradle Application plugin, một named-module application còn khai:
+With the Gradle Application plugin, a named-module application also declares:
 
 ~~~kotlin
 application {
@@ -1186,43 +1186,43 @@ application {
 }
 ~~~
 
-Ví dụ module/entrypoint trên chỉ đúng khi nguồn thật khai báo module và class cùng tên. Với app **không** có `module-info.java`, dùng `mainClass` như phần 8 là đủ.
+The module/entrypoint example above is only valid when the real source declares a module and class of those exact names. For an app **without** `module-info.java`, `mainClass` as in section 8 is sufficient.
 
-Tách ba bước để chẩn đoán:
+Separate three steps for diagnosis:
 
 ~~~text
-Dependency manager chọn artifacts/versions
+Dependency manager selects artifacts/versions
                     │
                     ▼
-Java compiler nhìn compile classpath/module path
+Java compiler inspects compile classpath/module path
                     │
                     ▼
-JVM tại runtime nhìn đúng classpath/module graph
+JVM at runtime inspects the proper classpath/module graph
 ~~~
 
-Build success không tự chứng minh executable distribution chứa đầy đủ runtime dependencies, đặc biệt nếu đóng một thin JAR. Luôn kiểm tra artifact thực tế được phát hành.
+Build success does not automatically prove the executable distribution contains all runtime dependencies, especially when packaging a thin JAR. Always inspect the actual released artifact.
 
-## 17. Custom build logic: viết task an toàn, tránh side effect khi cấu hình
+## 17. Custom Build Logic: Writing Safe Tasks and Avoiding Configuration Side Effects
 
-Một trong những khác biệt lớn nhất là Gradle cho phép viết build logic linh hoạt bằng Kotlin/Groovy DSL. Tính linh hoạt không đồng nghĩa nên chạy mọi công việc ngay khi đánh giá file `build.gradle.kts`.
+One of the biggest differences is that Gradle lets you write flexible build logic in Kotlin/Groovy DSL. Flexibility does not mean you should run work during evaluation of `build.gradle.kts`.
 
-Ví dụ **không nên**:
+**Anti-pattern example**:
 
 ~~~kotlin
-// Chạy trong configuration phase, kể cả khi người dùng chỉ gọi "tasks":
+// Runs during the configuration phase, even when the user only invokes "tasks":
 // println(file("generated/report.txt").readText())
 // val output = java.io.File("build/out.txt")
-// output.writeText("generated") // side effect trong configuration
+// output.writeText("generated") // side effect during configuration
 ~~~
 
-Tác hại:
+Consequences:
 
-- Công việc không cần thiết vẫn chạy khi không có task yêu cầu.
-- Configuration cache khó tái sử dụng.
-- Không có task inputs/outputs rõ ràng để Gradle áp dụng up-to-date/build cache.
-- Thứ tự đánh giá script và side effects có thể gây lỗi giữa các môi trường.
+- Unnecessary work runs even when no matching task is requested.
+- Configuration cache becomes difficult to reuse.
+- Lack of clear task inputs/outputs for Gradle to apply up-to-date/build cache checks.
+- Script evaluation order and side effects can cause failures across environments.
 
-Với công việc cần thực thi theo task, dùng lazy task registration và khai báo outputs/inputs thích hợp:
+For work that should run per task, use lazy task registration and declare appropriate outputs/inputs:
 
 ~~~kotlin
 tasks.register("generateGreeting") {
@@ -1237,83 +1237,83 @@ tasks.register("generateGreeting") {
 }
 ~~~
 
-Đây là **ví dụ dạy về task action**, không phải task class tối ưu hoàn chỉnh cho configuration cache và build cache trong production. Với task phức tạp, nên định nghĩa custom task type có `@Input`, `@OutputFile`, `@TaskAction` và Providers/Property API để Gradle hiểu inputs/outputs và hỗ trợ caching/isolated execution đúng.
+This is a **teaching example for task actions**, not a fully optimized task class for configuration cache and build cache in production. For complex tasks, define a custom task type with `@Input`, `@OutputFile`, `@TaskAction`, and Providers/Property APIs so Gradle understands inputs/outputs and properly supports caching/isolated execution.
 
-Với Maven, không đưa custom logic vào POM dưới dạng shell script không kiểm soát chỉ vì Maven lifecycle có thể gọi plugin. Hãy sử dụng một plugin goal được duy trì, cấu hình execution ở phase thích hợp và ghi rõ các generated sources/resources thuộc quyền sở hữu task nào.
+With Maven, do not put custom logic into the POM as uncontrolled shell scripts just because the Maven lifecycle can invoke plugins. Use a maintained plugin goal, configure its execution in an appropriate phase, and clearly define which task owns generated sources/resources.
 
-## 18. Lỗi tư duy thường gặp
+## 18. Common Misconceptions
 
-| Ngộ nhận | Vì sao không chính xác | Cách hiểu đúng |
+| Misconception | Why It Is Incorrect | Correct Understanding |
 | --- | --- | --- |
-| “Maven và Gradle dùng cùng một build lifecycle” | Maven có phases; Gradle có task graph và ba phases cấu hình/thực thi | So sánh theo **mục tiêu** thay vì ép tên giống nhau |
-| “`mvn clean test` là một phase” | `clean` và `test` thuộc hai lifecycles | Hai yêu cầu phase nối tiếp trong một invocation |
-| “`mvn package` chỉ đóng JAR” | Nó chạy các phases trước, gồm test khi có goal | Dùng lifecycle semantics |
-| “`mvn deploy` triển khai app lên Kubernetes” | Maven deploy phase publish artifact vào repository | Tách artifact publication và application deployment |
-| “`pluginManagement` tự chạy mọi goal đã khai báo” | Nó quản lý versions/config, không tự tạo mọi execution | Bind goals hoặc dùng packaging/plugin hợp lệ |
-| “`dependencyManagement` tự thêm JAR” | Chỉ điều khiển dependency khi được dùng | Khai direct dependency phù hợp |
-| “BOM là file lock dependencies” | BOM quản lý constraints, không khóa mọi artifact resolution trong mọi tool | Dùng locking/verification tùy nhu cầu |
-| “`./gradlew assemble` luôn chạy unit tests” | `assemble` tập trung đóng gói | Dùng `build`/`check` khi cần verification |
-| “Task đặt ở trên sẽ chạy trước” | Gradle thực thi theo dependencies/task graph | Dùng `dependsOn` và task inputs/outputs |
-| “Gradle configuration phase là lúc chạy `compileJava`” | Compile là một task action thuộc execution phase | Phân biệt register/configure và execute |
-| “Có toolchain 27 thì Gradle cũ bất kỳ chạy trên JDK 27” | Gradle version có compatibility matrix | Dùng release Gradle xác nhận hỗ trợ JDK 27 |
-| “Chỉ dùng `sourceCompatibility=21` là đủ target Java 21” | Chưa chặn mọi Java 27 APIs | Dùng `options.release=21`/`--release 21` |
-| “Gradle `implementation` luôn thành public API cho consumers” | `java-library` phân biệt `api` và `implementation` | Expose chỉ dependencies thật sự trong API |
-| “Dùng test annotation là tự có test engine” | Framework/runner phải trên test classpath và được cấu hình | Pin test dependency/provider và chạy task thật |
-| “Tăng số dependencies trực tiếp không có tác động” | Bề mặt lỗi ABI/supply chain lớn hơn | Chỉ thêm những gì thực sự dùng và audit định kỳ |
-| “Mọi JAR có `Main.class` đều chạy `java -jar`” | JAR cần manifest và runtime deps phù hợp | Kiểm tra launcher/packaging/distribution |
-| “Bật build cache làm mọi task có thể cache” | Task cần inputs/outputs và cacheability đúng | Kiểm tra task implementations và build outputs |
-| “Một lần CI xanh chứng minh reproducibility” | Input ngầm/version động/remote repo có thể đổi | Pin tooling và verify artifacts qua nhiều môi trường |
+| "Maven and Gradle use the same build lifecycle" | Maven has phases; Gradle has a task graph and three configuration/execution phases | Compare by **goal** rather than forcing identical names |
+| "`mvn clean test` is one phase" | `clean` and `test` belong to two lifecycles | Two sequential phase requests in one invocation |
+| "`mvn package` only packages the JAR" | It runs preceding phases, including test when bound | Use lifecycle semantics |
+| "`mvn deploy` deploys the app to Kubernetes" | Maven's deploy phase publishes the artifact to a repository | Separate artifact publication from application deployment |
+| "`pluginManagement` automatically runs every declared goal" | It manages versions/config, not executions | Bind goals or use valid packaging/plugin configuration |
+| "`dependencyManagement` automatically adds JARs" | Only governs dependency when used | Declare direct dependencies appropriately |
+| "A BOM is a dependency lock file" | A BOM manages constraints, not locking all artifact resolution in all tools | Use locking/verification as needed |
+| "`./gradlew assemble` always runs unit tests" | `assemble` focuses on packaging | Use `build`/`check` when verification is needed |
+| "A task placed higher runs first" | Gradle executes by dependencies/task graph | Use `dependsOn` and task inputs/outputs |
+| "Gradle's configuration phase is when `compileJava` runs" | Compiling is a task action in the execution phase | Distinguish register/configure from execute |
+| "Having toolchain 27 lets any old Gradle run on JDK 27" | Gradle versions have a compatibility matrix | Use a Gradle release confirmed to support JDK 27 |
+| "Setting `sourceCompatibility=21` alone suffices for Java 21" | Does not block all Java 27 APIs | Use `options.release=21`/`--release 21` |
+| "Gradle `implementation` always becomes public API for consumers" | `java-library` distinguishes `api` and `implementation` | Expose only dependencies truly in the API |
+| "Using test annotations automatically provides a test engine" | Framework/runner must be on test classpath and configured | Pin test dependency/provider and run the actual task |
+| "Adding direct dependencies has no impact" | Larger ABI/supply-chain failure surface | Only add what is actually used and audit regularly |
+| "Every JAR with `Main.class` runs with `java -jar`" | JAR needs manifest and proper runtime deps | Check launcher/packaging/distribution |
+| "Enabling build cache makes every task cacheable" | Tasks need proper inputs/outputs and cacheability | Inspect task implementations and build outputs |
+| "One green CI run proves reproducibility" | Implicit inputs/dynamic versions/remote repos can change | Pin tooling and verify artifacts across environments |
 
-## 19. Checklist thiết kế và review build Java 27
+## 19. Java 27 Build Design and Review Checklist
 
-- [ ] Đã chọn rõ Maven hoặc Gradle làm nguồn sự thật cho build chính.
-- [ ] Repository có Wrapper tương ứng, sử dụng bản build tool đã được nhóm xác minh.
-- [ ] JDK 27/toolchain 27 khả dụng trong developer machines và CI.
-- [ ] Nếu dùng Gradle chạy trên Java 27, bản Gradle đạt mốc hỗ trợ (9.8.0+ theo Compatibility Matrix hiện tại).
-- [ ] Đã cấu hình `--release 27` hoặc target release khác đúng với hợp đồng phát hành.
-- [ ] Các source sets/resources/tests có layout nhất quán.
-- [ ] Maven POM có versions rõ cho compiler/test/packaging plugins dùng thực tế.
-- [ ] Gradle build scripts phân biệt settings, configuration và task execution.
-- [ ] Mỗi custom task có dependencies, inputs/outputs và side effects được khai báo hợp lý.
-- [ ] Dependency scopes/configurations phản ánh compile/runtime/test thật.
-- [ ] Không phụ thuộc ngầm vào transitive JAR nếu source trực tiếp dùng API của nó.
-- [ ] Dependency graphs có thể kiểm tra bằng `dependency:tree` hoặc `dependencies`/`dependencyInsight`.
-- [ ] BOM/platform/version catalogs được sử dụng đúng nghĩa và không nhầm với lock files.
-- [ ] Các versions và plugins quan trọng được pin; hạn chế dynamic versions/SNAPSHOT cho release.
-- [ ] Có kiểm tra integrity/provenance dependencies theo chính sách tổ chức.
-- [ ] Build test/verification thực sự có test engine và tasks/goals được cấu hình.
-- [ ] Integration tests không bị bỏ qua chỉ vì chạy một phase/task ngắn hơn.
-- [ ] Thin JAR, executable JAR và full distribution được phân biệt rõ.
-- [ ] Multi-module/module-path/JPMS được kiểm thử cả compile và runtime.
-- [ ] CI lưu báo cáo tests, dependency failures và artifact metadata khi cần.
-- [ ] Publish lên remote repository tách khỏi build kiểm thử thông thường.
-- [ ] Build logs không làm lộ tokens, credentials hoặc internal repository secrets.
-- [ ] Có thể tái hiện bằng một vài lệnh documented từ clean checkout.
-- [ ] Cập nhật công cụ/dependencies định kỳ có kiểm soát, sau đó so sánh build graphs và kết quả test.
+- [ ] Clearly chosen Maven or Gradle as the source of truth for the primary build.
+- [ ] Repository has the corresponding Wrapper using a team-verified build tool version.
+- [ ] JDK 27/toolchain 27 is available on developer machines and CI.
+- [ ] If running Gradle on Java 27, the Gradle version meets the support threshold (9.8.0+ per current Compatibility Matrix).
+- [ ] Configured `--release 27` or another target release matching the release contract.
+- [ ] Source sets/resources/tests have a consistent layout.
+- [ ] Maven POM has explicit versions for compiler/test/packaging plugins actually used.
+- [ ] Gradle build scripts separate settings, configuration, and task execution.
+- [ ] Each custom task declares reasonable dependencies, inputs/outputs, and side effects.
+- [ ] Dependency scopes/configurations reflect true compile/runtime/test usage.
+- [ ] Does not implicitly rely on transitive JARs when source directly uses their APIs.
+- [ ] Dependency graphs can be inspected via `dependency:tree` or `dependencies`/`dependencyInsight`.
+- [ ] BOMs/platforms/version catalogs are used properly and not confused with lock files.
+- [ ] Critical versions and plugins are pinned; dynamic versions/SNAPSHOTs are restricted for releases.
+- [ ] Dependency integrity/provenance checks exist per organization policy.
+- [ ] Build tests/verification actually have a test engine and configured tasks/goals.
+- [ ] Integration tests are not skipped merely by running a shorter phase/task.
+- [ ] Thin JAR, executable JAR, and full distribution are clearly distinguished.
+- [ ] Multi-module/module-path/JPMS builds are tested at both compile time and runtime.
+- [ ] CI archives test reports, dependency failures, and artifact metadata as needed.
+- [ ] Publishing to remote repositories is separated from regular verification builds.
+- [ ] Build logs do not leak tokens, credentials, or internal repository secrets.
+- [ ] Reproducible via a few documented commands from a clean checkout.
+- [ ] Tools/dependencies are updated periodically under control, comparing build graphs and test results afterward.
 
-## 20. Tài liệu chính thức
+## 20. Official Documentation
 
 ### Maven
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — ba lifecycles, phases và plugin goals.
-- [Apache Maven — Running Maven](https://maven.apache.org/run.html) — syntax CLI và cách chọn phase.
-- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — scopes, transitives, conflict mediation và dependencyManagement.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — cấu trúc `pom.xml`, inheritance, plugins và project metadata.
-- [Apache Maven Compiler Plugin — Setting --release](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — giới hạn Java language/API/class-file target bằng `maven.compiler.release`.
-- [Apache Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — unit tests, engines/providers và plugin goals.
-- [Apache Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/) — integration tests và goals `integration-test`/`verify`.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — three lifecycles, phases, and plugin goals.
+- [Apache Maven — Running Maven](https://maven.apache.org/run.html) — CLI syntax and choosing phases.
+- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — scopes, transitives, conflict mediation, and dependencyManagement.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — `pom.xml` structure, inheritance, plugins, and project metadata.
+- [Apache Maven Compiler Plugin — Setting --release](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — restricting Java language/API/class-file targets with `maven.compiler.release`.
+- [Apache Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — unit tests, engines/providers, and plugin goals.
+- [Apache Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/) — integration tests and `integration-test`/`verify` goals.
 
 ### Gradle
 
-- [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html) — initialization/configuration/execution và task graph.
+- [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html) — initialization/configuration/execution and the task graph.
 - [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — `compileJava`, `test`, `assemble`, `check`, `build`.
 - [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `run`, `mainClass`, `distZip`, `installDist`.
-- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — mốc hỗ trợ Java 27 và Gradle runtime/toolchains.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — `java.toolchain` và `options.release`.
+- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — Java 27 support milestones and Gradle runtime/toolchains.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — `java.toolchain` and `options.release`.
 - [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/dependency_configurations.html) — `api`, `implementation`, `runtimeOnly`, test scopes.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html) — cách tạo, dùng và pin Gradle distribution.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) — tái dùng trạng thái configuration.
-- [Gradle — Locking Versions](https://docs.gradle.org/current/userguide/dependency_locking.html) — dependency locking và lock files.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html) — hashes/signatures và supply-chain verification.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html) — creating, using, and pinning Gradle distributions.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) — reusing configuration state.
+- [Gradle — Locking Versions](https://docs.gradle.org/current/userguide/dependency_locking.html) — dependency locking and lock files.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html) — hashes/signatures and supply-chain verification.
 
-**Kết luận:** Maven và Gradle đều giúp biến dự án Java 27 thành artifacts có thể kiểm thử, đóng gói và phát hành, nhưng **vòng đời build của chúng không phải cùng một khái niệm**. Maven điều phối các plugin goals qua **lifecycle phases** có thứ tự; Gradle xác định **task dependency graph** sau **initialization/configuration** rồi thực thi các tasks cần thiết. Nắm đúng mô hình, khóa phiên bản công cụ và dependencies, chọn toolchain Java 27 phù hợp, cấu hình tests thực sự và phân tách build khỏi publish sẽ giúp kết quả nhất quán giữa máy cá nhân và CI.
+**Conclusion:** Both Maven and Gradle help turn Java 27 projects into testable, packageable, and releasable artifacts, but **their build lifecycles are not the same concept**. Maven orchestrates plugin goals across ordered **lifecycle phases**; Gradle builds a **task dependency graph** after **initialization/configuration** and executes the necessary tasks. Understanding the exact model, pinning tool and dependency versions, selecting the right Java 27 toolchain, configuring real tests, and separating building from publishing will keep results consistent between personal machines and CI.

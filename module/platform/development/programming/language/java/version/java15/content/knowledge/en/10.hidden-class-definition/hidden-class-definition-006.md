@@ -1,22 +1,22 @@
-# Java 15 — `Lookup` trả về và `lookupClass()` của lớp ẩn vừa tạo
+# Java 15 — Returned `Lookup` and `lookupClass()` of the Newly Created Hidden Class
 
-## 1. Mục tiêu và vấn đề cần hiểu
+## 1. Objective and Problem to Understand
 
-Từ Java 15, API `MethodHandles.Lookup.defineHiddenClass(...)` cho phép định nghĩa **hidden class** từ classfile bytes. Một chi tiết rất dễ gây nhầm là **giá trị trả về không phải `Class<?>`**, cũng không phải `MethodHandle`: phương thức trả về một **`MethodHandles.Lookup` mới**, mà **lookup class của nó chính là hidden class vừa được định nghĩa**.
+Since Java 15, the `MethodHandles.Lookup.defineHiddenClass(...)` API allows defining a **hidden class** from classfile bytes. An easily confused detail is that **the return value is not `Class<?>`**, nor is it a `MethodHandle`: the method returns a **new `MethodHandles.Lookup`**, whose **lookup class is the newly defined hidden class itself**.
 
-Bài học tập trung trả lời năm câu hỏi:
+This lesson focuses on answering five questions:
 
-1. `Lookup` ban đầu của lớp gọi và `Lookup` được `defineHiddenClass(...)` trả về khác nhau ở đâu?
-2. Gọi `returnedLookup.lookupClass()` thu được gì, và vì sao cần giữ `Class<?>` đó?
-3. Dùng `Lookup` trả về để tạo constructor/method handle, kể cả khi thành viên của lớp ẩn là `private`, như thế nào?
-4. Những hiểu nhầm nào dễ xảy ra với `lookupClass()`, `getClass()`, `Class.forName(...)` và ngữ cảnh quyền truy cập?
-5. Tham số `initialize`, `lookupModes` và việc truyền một `Lookup` có đặc quyền tác động ra sao trong framework sinh mã runtime?
+1. Where do the calling class's initial `Lookup` and the `Lookup` returned by `defineHiddenClass(...)` differ?
+2. What do you get by calling `returnedLookup.lookupClass()`, and why must you retain that `Class<?>`?
+3. How do you use the returned `Lookup` to obtain constructor/method handles, even when members of the hidden class are `private`?
+4. What misunderstandings commonly occur with `lookupClass()`, `getClass()`, `Class.forName(...)`, and access contexts?
+5. How do the `initialize` parameter, `lookupModes`, and passing a privileged `Lookup` affect runtime code-generation frameworks?
 
-Các API chính vẫn được hỗ trợ trong những JDK hiện đại, không cần dùng tính năng preview. Ví dụ thực hành có thể biên dịch bằng `--release 15` hoặc `--release 17` tùy API bổ sung được sử dụng.
+The core APIs remain supported in modern JDKs without needing preview features. Practical examples can be compiled with `--release 15` or `--release 17` depending on additional APIs used.
 
-## 2. Ba đối tượng khác nhau: `host Lookup`, `returned Lookup` và `Class<?>`
+## 2. Three Different Objects: `host Lookup`, `returned Lookup`, and `Class<?>`
 
-Xét phần mã minh họa nằm **trong một phương thức**:
+Consider the illustrative snippet inside **a method**:
 
 ~~~java
 MethodHandles.Lookup host = MethodHandles.lookup();
@@ -25,27 +25,27 @@ MethodHandles.Lookup generated =
 Class<?> hiddenType = generated.lookupClass();
 ~~~
 
-Trong đoạn này, `classFileBytes` là mảng `byte[]` chứa classfile hợp lệ, có package phù hợp với `host.lookupClass()`. Ý nghĩa từng biến:
+In this snippet, `classFileBytes` is a `byte[]` containing a valid classfile whose package matches `host.lookupClass()`. Meaning of each variable:
 
-| Giá trị | Kiểu Java | Đại diện cho | Điều cần nhớ |
+| Value | Java type | Represents | What to remember |
 | --- | --- | --- | --- |
-| `host` | `MethodHandles.Lookup` | Ngữ cảnh tra cứu, quyền truy cập của **lớp gọi** | `host.lookupClass()` vẫn là lớp gọi |
-| `generated` | `MethodHandles.Lookup` | Ngữ cảnh tra cứu của **hidden class mới** | `generated.lookupClass()` trả về lớp ẩn vừa tạo |
-| `hiddenType` | `Class<?>` | Đối tượng class đại diện **định nghĩa lớp ẩn cụ thể** | Có thể truyền cho `findConstructor`, `findVirtual`, reflection, kiểm tra `isHidden()` |
-| `instance` (nếu tạo sau đó) | Đối tượng triển khai interface/superclass | Một instance của lớp ẩn | `instance.getClass() == hiddenType` nếu đúng instance được tạo từ lớp ấy |
+| `host` | `MethodHandles.Lookup` | Lookup context and access privileges of the **calling class** | `host.lookupClass()` remains the calling class |
+| `generated` | `MethodHandles.Lookup` | Lookup context of the **new hidden class** | `generated.lookupClass()` returns the newly created hidden class |
+| `hiddenType` | `Class<?>` | Class object representing the **specific hidden class definition** | Can be passed to `findConstructor`, `findVirtual`, reflection, `isHidden()` checks |
+| `instance` (if created later) | Object implementing an interface/superclass | An instance of the hidden class | `instance.getClass() == hiddenType` if properly created from that class |
 
-`MethodHandles.lookup()` hoạt động dựa trên ngữ cảnh lớp đang gọi và trả một `Lookup` có quyền tương ứng. `defineHiddenClass(...)` dùng ngữ cảnh đó để định nghĩa lớp mới rồi **trả về một `Lookup` mới**. Lời gọi **không biến đổi `host` thành `generated`** và không thay đổi `host.lookupClass()`.
+`MethodHandles.lookup()` operates based on the calling class's context and returns a `Lookup` with corresponding privileges. `defineHiddenClass(...)` uses that context to define a new class and then **returns a new `Lookup`**. The call **does not mutate `host` into `generated`** and does not alter `host.lookupClass()`.
 
-**`Lookup.lookupClass()` không phải `Object.getClass()`**:
+**`Lookup.lookupClass()` is not `Object.getClass()`**:
 
 ~~~java
 Class<?> lookedUp = generated.lookupClass(); // hidden class
 Class<?> lookupType = generated.getClass();  // MethodHandles.Lookup.class
 ~~~
 
-Đoạn trên là minh họa trong phương thức. `lookupClass()` nói **lớp nào là ngữ cảnh của các phép tra cứu member**; `getClass()` nói **đối tượng `generated` thuộc loại Java gì**. Nếu gọi nhầm `getClass()` rồi truyền vào `findConstructor(...)`, bạn đang làm việc với class `MethodHandles.Lookup` thay vì hidden class vừa tạo.
+The snippet above is illustrative inside a method. `lookupClass()` states **which class is the context for member lookups**; `getClass()` states **what Java type the `generated` object itself is**. If you mistakenly call `getClass()` and pass it to `findConstructor(...)`, you are operating on `MethodHandles.Lookup` instead of the newly created hidden class.
 
-### 2.1. Sơ đồ quan hệ
+### 2.1. Relationship Diagram
 
 ~~~text
 MethodHandles.lookup()
@@ -56,7 +56,7 @@ lookupClass() = Host.class
           |
           | defineHiddenClass(classfileBytes, initialize, options...)
           v
-returned Lookup (một Lookup mới)
+returned Lookup (a new Lookup)
 lookupClass() = HiddenClass<?> (Class.isHidden() == true)
           |
           +--> findConstructor(hiddenType, ...)
@@ -67,16 +67,16 @@ lookupClass() = HiddenClass<?> (Class.isHidden() == true)
           +--> findVirtual(hiddenType, "methodName", ...)
           |          |
           |          v
-          |      MethodHandle --> gọi member
+          |      MethodHandle --> invoke member
           |
-          +--> lookupClass() --> Class<?> cụ thể của hidden class
+          +--> lookupClass() --> specific Class<?> of hidden class
 ~~~
 
-Cũng từ `host` có thể định nghĩa **nhiều hidden class**. Mỗi lần định nghĩa đều trả một `Lookup` dành cho **lớp mới của lần đó**. Nếu cùng mảng bytecode được định nghĩa hai lần thì hai `Class<?>` nhận được là **hai định nghĩa khác nhau**; đừng dùng tên bytecode nguồn để suy ra chúng phải đồng nhất.
+You can also define **multiple hidden classes** from `host`. Each definition returns a `Lookup` for **that specific new class**. If the same bytecode array is defined twice, the two resulting `Class<?>` objects are **two distinct definitions**; do not infer from the source bytecode name that they must be identical.
 
-## 3. Hợp đồng của `defineHiddenClass(...)` và `lookupClass()`
+## 3. Contract of `defineHiddenClass(...)` and `lookupClass()`
 
-Chữ ký API trung tâm:
+Core API signature:
 
 ~~~java
 MethodHandles.Lookup defineHiddenClass(
@@ -86,18 +86,18 @@ MethodHandles.Lookup defineHiddenClass(
         throws IllegalAccessException
 ~~~
 
-Đây là **chữ ký minh họa**; phương thức thuộc `MethodHandles.Lookup`, không phải hàm tự do để copy nguyên vào một file Java.
+This is an **illustrative signature**; the method belongs to `MethodHandles.Lookup`, not a standalone function to copy verbatim into a Java file.
 
-| Tham số / giá trị trả về | Ý nghĩa |
+| Parameter / return value | Meaning |
 | --- | --- |
-| `bytes` | Bytecode theo cấu trúc classfile của JVM; phải hợp lệ, có phiên bản được runtime hỗ trợ và mô tả lớp ở cùng package với lookup class |
-| `initialize` | `true` yêu cầu JVM khởi tạo hidden class trong quá trình định nghĩa; `false` cho phép trì hoãn đến lúc cần khởi tạo |
-| `options` | Các tùy chọn như `NESTMATE` hoặc `STRONG` khi thiết kế cần |
-| Giá trị trả về | Một **`Lookup` mới** với ngữ cảnh `lookupClass()` chính là hidden class vừa được định nghĩa |
+| `bytes` | Bytecode following the JVM classfile structure; must be valid, have a runtime-supported version, and describe a class in the same package as the lookup class |
+| `initialize` | `true` asks the JVM to initialize the hidden class during definition; `false` allows deferring until initialization is needed |
+| `options` | Options such as `NESTMATE` or `STRONG` when required by design |
+| Return value | A **new `Lookup`** whose `lookupClass()` context is the newly defined hidden class |
 
-Trong JDK hiện đại, `Lookup` trả về có **original access** và **full privilege access** đối với lớp ẩn mới. Điều đó cho phép framework dùng `returnedLookup.findConstructor(...)`, `findVirtual(...)` hoặc `findStatic(...)` để tạo method handles với kiểm tra quyền dựa trên **lớp ẩn**. Nó **không cấp quyền truy cập không giới hạn tới mọi lớp/module trong JVM**.
+In modern JDKs, the returned `Lookup` has **original access** and **full privilege access** for the new hidden class. That enables a framework to use `returnedLookup.findConstructor(...)`, `findVirtual(...)`, or `findStatic(...)` to create method handles with access checks anchored on the **hidden class**. It **does not grant unrestricted access to every class/module in the JVM**.
 
-`lookupClass()` trả về một `Class<?>`, không cần ép kiểu bằng tên của hidden class. Nó là **đối tượng class thực**, có thể dùng:
+`lookupClass()` returns a `Class<?>`, without needing to cast by the hidden class's name. It is a **real class object**, usable as:
 
 ~~~java
 Class<?> type = generated.lookupClass();
@@ -105,23 +105,23 @@ boolean hidden = type.isHidden();
 ClassLoader loader = type.getClassLoader();
 ~~~
 
-Đây là đoạn mã minh họa trong phương thức, với `generated` là lookup đã được định nghĩa thành công. `ClassLoader` và runtime package/module của hidden class chịu các quy tắc gắn với lookup class ban đầu; việc có defining loader **không làm hidden class trở thành lớp có tên tra được bằng loader**.
+This is an illustrative snippet inside a method, with `generated` being a successfully defined lookup. The `ClassLoader` and runtime package/module of the hidden class follow rules tied to the original lookup class; having a defining loader **does not turn the hidden class into a class lookupable by name through the loader**.
 
-### 3.1. Điều kiện cấp quyền khi định nghĩa
+### 3.1. Privilege Conditions When Defining
 
-`defineHiddenClass(...)` yêu cầu `host` có **full privilege access** và bytecode được phép định nghĩa trong module/package tương ứng. Chẳng hạn:
+`defineHiddenClass(...)` requires `host` to have **full privilege access** and the bytecode to be permitted for definition in the corresponding module/package. For instance:
 
-- `MethodHandles.lookup()` khi gọi trong class của mình thường tạo `Lookup` phù hợp để định nghĩa hidden class trong cùng package của class đó.
-- `MethodHandles.publicLookup()` chỉ có quyền truy cập public theo những giới hạn của nó, **không đủ quyền** để định nghĩa hidden class.
-- Bytecode chỉ ghi một tên class khác package sẽ không giúp vượt qua kiểm tra quyền; API kiểm tra package và cấu trúc classfile.
+- `MethodHandles.lookup()`, when called in your own class, normally produces a `Lookup` suitable for defining a hidden class in that class's package.
+- `MethodHandles.publicLookup()` only has public access rights within its limits and **lacks sufficient privileges** to define a hidden class.
+- Bytecode merely declaring a class name in another package will not bypass access checks; the API validates the package and classfile structure.
 
-Lỗi có thể phát sinh ở bước định nghĩa, liên kết, khởi tạo hay dùng handle: `IllegalAccessException` cho thiếu quyền, `IllegalArgumentException` cho khác package, `ClassFormatError` / `VerifyError` cho classfile không hợp lệ, `UnsupportedClassVersionError` cho phiên bản classfile không được hỗ trợ, và các lỗi linking khác. Không nên dùng việc bắt mọi `Throwable` rồi bỏ qua; hãy ghi nguyên nhân có giá trị chẩn đoán mà không làm lộ dữ liệu nhạy cảm.
+Errors can arise during definition, linking, initialization, or handle usage: `IllegalAccessException` for insufficient privileges, `IllegalArgumentException` for a different package, `ClassFormatError` / `VerifyError` for an invalid classfile, `UnsupportedClassVersionError` for an unsupported classfile version, and other linking errors. Avoid catching `Throwable` broadly and ignoring it; record diagnostically useful causes without leaking sensitive data.
 
-## 4. Ví dụ chạy được: lấy `Lookup` trả về, tìm constructor private và method private
+## 4. Runnable Example: Getting the Returned `Lookup`, Finding a Private Constructor and Private Method
 
-Để tập trung vào API Lookup thay vì tự viết bytecode generator, chương trình sau **đọc file `.class` của nested class vừa được `javac` tạo**. Đây là cách thử cơ chế; trong framework thực, bytes thường đến từ một trình sinh bytecode runtime.
+To focus on the `Lookup` API rather than writing a bytecode generator from scratch, the program below **reads the `.class` file of a nested class just produced by `javac`**. This is a way to demonstrate the mechanism; in real frameworks, bytes typically come from a runtime bytecode generator.
 
-Lưu toàn bộ vào **`LookupReturnDemo.java`**:
+Save the entirety as **`LookupReturnDemo.java`**:
 
 ~~~java
 import java.io.InputStream;
@@ -202,14 +202,14 @@ public class LookupReturnDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK hỗ trợ `--release 15`:
+Compile and run on a JDK supporting `--release 15`:
 
 ~~~bash
 javac --release 15 LookupReturnDemo.java
 java LookupReturnDemo
 ~~~
 
-**Stdout chính xác đã được kiểm chứng:**
+**Verified exact stdout:**
 
 ~~~text
 hostIsHost=true
@@ -223,37 +223,37 @@ hostCanAccessPrivate=false
 foundByName=false
 ~~~
 
-### 4.1. Đọc kết quả theo trình tự
+### 4.1. Reading the Output Step by Step
 
-**`hostIsHost=true`:** Sau khi tạo hidden class, `host.lookupClass()` **vẫn** là `LookupReturnDemo.class`. `host` không bị đổi lớp đích.
+**`hostIsHost=true`:** After creating the hidden class, `host.lookupClass()` **is still** `LookupReturnDemo.class`. `host` did not have its target class changed.
 
-**`generatedIsHidden=true`:** `generated.lookupClass()` trả về class vừa tạo; `Class.isHidden()` trả đúng `true`.
+**`generatedIsHidden=true`:** `generated.lookupClass()` returns the newly created class; `Class.isHidden()` properly returns `true`.
 
-**`differentFromNamed=true`:** Class `Code.class` có tên do `javac` biên dịch và class ẩn được `defineHiddenClass(...)` tạo là **hai lớp khác nhau**, dù class ẩn được xây từ bytes ban đầu của `Code`.
+**`differentFromNamed=true`:** The named `Code.class` compiled by `javac` and the hidden class created by `defineHiddenClass(...)` are **two different classes**, even though the hidden class was built from the same original bytes of `Code`.
 
-**`generatedFullPrivilege=true`:** `Lookup` trả về có full privilege trong ngữ cảnh hidden class mới, nên có thể tạo handle tới các thành viên `private` của chính lớp ấy.
+**`generatedFullPrivilege=true`:** The returned `Lookup` has full privilege in the context of the new hidden class, so it can obtain handles to `private` members of that class itself.
 
-**`result=42`:** `generated.findConstructor(actualClass, MethodType.methodType(void.class, int.class))` tạo một method handle tới constructor `private Code(int)` của hidden class. Gọi handle với `7` tạo instance, sau đó `applyAsInt(35)` trả `42`.
+**`result=42`:** `generated.findConstructor(actualClass, MethodType.methodType(void.class, int.class))` creates a method handle to the `private Code(int)` constructor of the hidden class. Calling the handle with `7` creates an instance, after which `applyAsInt(35)` returns `42`.
 
-**`private=offset=7`:** `generated.findVirtual(actualClass, "describe", MethodType.methodType(String.class))` tra method `private` trên hidden class. `describe.invoke(instance)` thành công vì handle được tạo trong **ngữ cảnh đặc quyền của returned Lookup**.
+**`private=offset=7`:** `generated.findVirtual(actualClass, "describe", MethodType.methodType(String.class))` looks up the `private` method on the hidden class. `describe.invoke(instance)` succeeds because the handle was created in the **privileged context of the returned Lookup**.
 
-**`instanceIsGenerated=true`:** Giá trị `instance.getClass()` chính là `actualClass`. Mọi đoạn code còn giữ instance có thể dùng interface `IntUnaryOperator` đã biết mà không cần tên hidden class.
+**`instanceIsGenerated=true`:** The value of `instance.getClass()` is `actualClass`. Any code holding the instance can use the known `IntUnaryOperator` interface without needing the hidden class's name.
 
-**`hostCanAccessPrivate=false`:** Ngữ cảnh `host` vốn là lớp gọi. Hidden class mặc định không được thêm vào nest của lớp gọi; vì vậy `host.findVirtual(...)` tới member `private` của hidden class bị từ chối. Đây là bằng chứng quan trọng rằng **Lookup ban đầu và returned Lookup có ngữ cảnh quyền khác nhau**. Nếu framework cần cho hidden class tham gia cùng nest, phải quyết định rõ có sử dụng `ClassOption.NESTMATE` hay không; không suy ra hai ngữ cảnh mặc định là một.
+**`hostCanAccessPrivate=false`:** The `host` context is the calling class. By default, a hidden class is not added to the calling class's nest; hence `host.findVirtual(...)` to a `private` member of the hidden class is denied. This is crucial proof that **the original Lookup and the returned Lookup have different privilege contexts**. If a framework needs the hidden class to share a nest, it must explicitly decide whether to use `ClassOption.NESTMATE`; do not assume the two contexts are identical by default.
 
-**`foundByName=false`:** `Class.forName(actualClass.getName())` không tìm được hidden class. Tên do `getName()` trả ra không phải tên nhị phân thông thường có thể dùng để liên kết trực tiếp. Vì thế cần giữ `Class<?>`, `Lookup` hoặc `MethodHandle` nhận được khi tạo.
+**`foundByName=false`:** `Class.forName(actualClass.getName())` cannot locate the hidden class. The name returned by `getName()` is not an ordinary binary name usable for direct linking. Therefore, keep the `Class<?>`, `Lookup`, or `MethodHandle` obtained upon creation.
 
-### 4.2. Vì sao dùng `findConstructor` thay cho ép kiểu `(Code)`?
+### 4.2. Why Use `findConstructor` Instead of Casting to `(Code)`?
 
-Lớp ẩn được tạo từ classfile bytes của `Code` **không đồng nhất** với `LookupReturnDemo.Code` do `javac` nạp bình thường. Ép instance của hidden class trực tiếp sang `Code` là sai về danh tính kiểu. Ví dụ sử dụng **`IntUnaryOperator`** làm hợp đồng công khai mà cả hai kiểu có thể triển khai, rồi dùng handle để tạo instance.
+The hidden class created from `Code`'s classfile bytes is **not identical** to `LookupReturnDemo.Code` loaded normally by `javac`. Casting a hidden class instance directly to `Code` is wrong in type identity. The example uses **`IntUnaryOperator`** as a public contract that both types implement, then uses the handle to instantiate the object.
 
-Một framework cũng có thể định nghĩa interface riêng, chẳng hạn `GeneratedOperation`, và trả cho phần nghiệp vụ giá trị của interface đó. Cách này giữ ranh giới rõ ràng: code sinh xử lý chi tiết runtime, còn người gọi dựa vào hợp đồng ổn định.
+A framework can also define its own interface, such as `GeneratedOperation`, and return values of that interface to business logic. This keeps a clean boundary: generated code handles runtime details, while callers rely on a stable contract.
 
-## 5. `lookupClass()` không khởi tạo class: vai trò của `initialize`
+## 5. `lookupClass()` Does Not Initialize the Class: Role of `initialize`
 
-Định nghĩa class, lấy `Lookup` và gọi `lookupClass()` không đồng nghĩa với việc **thực thi static initializer**. Tham số `initialize` của `defineHiddenClass(bytes, initialize)` quyết định có chủ động yêu cầu khởi tạo ngay không. Khi `initialize=false`, lớp được định nghĩa và liên kết nhưng có thể chỉ khởi tạo lúc lần đầu được sử dụng theo quy tắc Java.
+Defining a class, obtaining a `Lookup`, and calling `lookupClass()` is not the same as **executing the static initializer**. The `initialize` parameter of `defineHiddenClass(bytes, initialize)` decides whether to proactively request immediate initialization. When `initialize=false`, the class is defined and linked, yet may initialize only upon first use per Java rules.
 
-Lưu tệp độc lập **`LookupInitializationDemo.java`**:
+Save standalone file **`LookupInitializationDemo.java`**:
 
 ~~~java
 import java.io.InputStream;
@@ -305,7 +305,7 @@ javac --release 15 LookupInitializationDemo.java
 java LookupInitializationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 lookup returned
@@ -315,23 +315,23 @@ generated initialized
 message=ready
 ~~~
 
-Lời gọi `generatedLookup.lookupClass()` và tạo handle tới `message` chưa yêu cầu initializer chạy. Khi thực sự gọi static method qua handle, JVM khởi tạo lớp và in `generated initialized` trước khi trả `"ready"`. Nếu đổi `defineHiddenClass(bytes, false)` thành `defineHiddenClass(bytes, true)`, initializer của hidden class sẽ chạy trong bước định nghĩa, trước dòng `lookup returned`.
+Calling `generatedLookup.lookupClass()` and creating a handle to `message` did not yet require the initializer to run. When actually invoking the static method via the handle, the JVM initializes the class and prints `generated initialized` before returning `"ready"`. If you change `defineHiddenClass(bytes, false)` to `defineHiddenClass(bytes, true)`, the hidden class's initializer runs during the definition step, before the `lookup returned` line.
 
-**Điểm thực tế:** `lookupClass()` là phép lấy đối tượng `Class<?>` cho ngữ cảnh của Lookup; nó **không phải một thao tác gọi constructor** và không tự tạo instance. Điều này quan trọng với class có static initialization tốn tài nguyên hoặc có side effect.
+**Practical point:** `lookupClass()` retrieves the `Class<?>` object for the Lookup's context; it **is not a constructor invocation** and does not create an instance on its own. This matters for classes with expensive static initialization or side effects.
 
-## 6. Returned Lookup là capability đặc quyền: `lookupModes()` và giảm quyền
+## 6. The Returned Lookup Is a Privileged Capability: `lookupModes()` and Privilege Reduction
 
-Một `Lookup` không đơn thuần là “con trỏ tới class”. Nó còn ghi nhận những **quyền dùng để tìm member**. Hai lookup cùng `lookupClass()` vẫn có thể **khác `lookupModes()`**, từ đó khác khả năng lấy handle tới method, field hoặc constructor `private`.
+A `Lookup` is not merely a "pointer to a class". It also records the **privileges used to look up members**. Two lookups with the same `lookupClass()` can still **differ in `lookupModes()`**, and thus differ in their ability to obtain handles to `private` methods, fields, or constructors.
 
-Trong JDK hiện đại:
+In modern JDKs:
 
-- `hasFullPrivilegeAccess()` cho biết lookup có đủ quyền truy cập đầy đủ theo API hay không.
-- `lookupModes()` trả bit mask các chế độ truy cập đang được phép.
-- `dropLookupMode(int)` tạo **Lookup mới bị giới hạn hơn**, không làm thay đổi lookup gốc.
-- `MethodHandles.publicLookup()` chỉ dùng cho truy cập public được phép, không đủ để gọi `defineHiddenClass`.
-- Bit `MethodHandles.Lookup.ORIGINAL` hiện diện trong API từ **Java 16**; không sử dụng hằng số này khi yêu cầu biên dịch tương thích `--release 15`. Điều này khác với sự tồn tại của **returned Lookup có quyền nguyên gốc**, vốn thuộc cơ chế định nghĩa hidden class từ Java 15.
+- `hasFullPrivilegeAccess()` indicates whether the lookup has full access privileges per the API.
+- `lookupModes()` returns a bitmask of currently permitted access modes.
+- `dropLookupMode(int)` creates a **new, more restricted Lookup**, without mutating the original lookup.
+- `MethodHandles.publicLookup()` is only for permitted public access, insufficient for calling `defineHiddenClass`.
+- The `MethodHandles.Lookup.ORIGINAL` bit has been present in the API since **Java 16**; do not use this constant when targeting `--release 15` compilation compatibility. This is distinct from the existence of a **returned Lookup having original access**, which has been part of the hidden class definition mechanism since Java 15.
 
-Ví dụ sau dùng `Lookup.ORIGINAL`, nên **biên dịch với Java 17+**. Lưu **`LookupPrivilegeDemo.java`**:
+The example below uses `Lookup.ORIGINAL`, so **compile with Java 17+**. Save **`LookupPrivilegeDemo.java`**:
 
 ~~~java
 import java.io.InputStream;
@@ -401,7 +401,7 @@ javac --release 17 LookupPrivilegeDemo.java
 java LookupPrivilegeDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 generatedOriginalAccess=true
@@ -412,42 +412,42 @@ originalCanCallPrivate=private
 publicLookupCanDefine=false
 ~~~
 
-### 6.1. Diễn giải kết quả về quyền
+### 6.1. Interpreting the Privilege Results
 
-- `generatedOriginalAccess=true`: returned Lookup có bit `ORIGINAL` theo API Java 17+; đây là một phần của full privilege access.
-- `restrictedTargetsHidden=true`: giảm quyền bằng `dropLookupMode(PRIVATE)` vẫn giữ **cùng lookup class**. `lookupClass()` không tự nói hết quyền.
-- `restrictedFullPrivilege=false` và `restrictedCanCallPrivate=false`: không thể tiếp tục dùng lookup bị giới hạn để tra cứu method `private`.
-- `originalCanCallPrivate=private`: `generated` ban đầu **không bị biến đổi**, và vẫn truy cập được method `private` của hidden class qua method handle.
-- `publicLookupCanDefine=false`: public lookup không có full privilege access bắt buộc của `defineHiddenClass(...)`.
+- `generatedOriginalAccess=true`: the returned Lookup has the `ORIGINAL` bit per the Java 17+ API; this is part of full privilege access.
+- `restrictedTargetsHidden=true`: reducing privileges via `dropLookupMode(PRIVATE)` retains the **same lookup class**. `lookupClass()` alone does not tell the whole privilege story.
+- `restrictedFullPrivilege=false` and `restrictedCanCallPrivate=false`: the restricted lookup can no longer be used to look up `private` methods.
+- `originalCanCallPrivate=private`: the original `generated` lookup **was not mutated**, and can still access the hidden class's `private` method via a method handle.
+- `publicLookupCanDefine=false`: public lookup lacks the full privilege access required by `defineHiddenClass(...)`.
 
-**Nguyên tắc thiết kế:** không truyền returned Lookup có đặc quyền cho plugin hoặc code không tin cậy. Nếu thành phần khác chỉ cần chạy một hành vi, ưu tiên trả **interface instance** hoặc handle phù hợp đã được kiểm tra quyền. Việc chia sẻ toàn bộ Lookup có thể trao thêm khả năng tạo handle vào các thành viên mà thành phần nhận không nên truy cập.
+**Design principle:** do not pass a privileged returned Lookup to untrusted plugins or code. If another component only needs to run a specific behavior, prefer returning an **interface instance** or an appropriately access-checked handle. Sharing an entire Lookup may grant further ability to create handles to members the recipient should not access.
 
-## 7. `lookupClass()` không giúp tra lớp ẩn bằng tên
+## 7. `lookupClass()` Does Not Help Look Up Hidden Classes by Name
 
-Mỗi hidden class vẫn có `Class<?>` và có thể gọi `getName()`. Tuy nhiên, tên của hidden class bao gồm phần hậu tố riêng mà JVM tạo và **không phải binary name hợp lệ** để dùng làm đầu vào của `Class.forName(...)`. Không có quy tắc đặt tên ổn định để lưu vào cơ sở dữ liệu rồi tìm lại hidden class qua loader trong lần chạy sau.
+Every hidden class still has a `Class<?>` and can have `getName()` called on it. However, a hidden class's name includes a JVM-generated suffix and is **not a valid binary name** to pass into `Class.forName(...)`. There is no stable naming scheme you can save in a database and use to locate the hidden class again via a loader in a later run.
 
-So sánh các tác vụ:
+Comparing tasks:
 
-| Việc cần làm | Cách đúng |
+| Task to perform | Proper approach |
 | --- | --- |
-| Lấy kiểu Java của hidden class vừa định nghĩa | `Class<?> type = returnedLookup.lookupClass()` |
-| Biết class vừa tạo có phải hidden class | `type.isHidden()` |
-| Tạo instance qua constructor được phép | `returnedLookup.findConstructor(type, MethodType.methodType(void.class, ...))` rồi gọi handle |
-| Tìm method `private` của hidden class | `returnedLookup.findVirtual(...)` / `findStatic(...)` với đúng tên và `MethodType` |
-| Dùng object từ class không có tên công khai | Cung cấp qua interface/superclass hoặc một method handle đã biết |
-| Định danh cache của đoạn mã sinh | Key logic ổn định của biểu thức/cấu hình cùng metadata phiên bản |
-| Tìm lại hidden class qua `Class.forName(type.getName())` | **Không hỗ trợ** |
+| Get the Java type of the newly defined hidden class | `Class<?> type = returnedLookup.lookupClass()` |
+| Check whether the created class is a hidden class | `type.isHidden()` |
+| Create an instance via an accessible constructor | `returnedLookup.findConstructor(type, MethodType.methodType(void.class, ...))` then invoke the handle |
+| Find a `private` method of the hidden class | `returnedLookup.findVirtual(...)` / `findStatic(...)` with the exact name and `MethodType` |
+| Use an object of a class with no public name | Expose via an interface/superclass or a known method handle |
+| Identify cached generated code | A stable logical key of the expression/configuration plus version metadata |
+| Look up the hidden class again via `Class.forName(type.getName())` | **Unsupported** |
 
-Nếu các bytes giống nhau được định nghĩa hai lần, đừng kỳ vọng có “cùng class” để chuyển instance qua lại như một kiểu cụ thể. Có thể xử lý instance qua interface chung, nhưng hai `Class<?>` được tạo khác nhau về identity. Điều này cần được cân nhắc trước khi framework thiết kế cache, serialization, registry và phương thức gọi xuyên module.
+If the same bytes are defined twice, do not expect to get the "same class" so instances can be cast interchangeably as a concrete type. Instances can be handled via a shared interface, yet the two created `Class<?>` objects have distinct identities. Account for this before a framework designs caching, serialization, registries, and cross-module call paths.
 
-## 8. Cách dùng returned Lookup trong một framework sinh mã runtime
+## 8. Using the Returned Lookup in a Runtime Code-Generation Framework
 
-Một framework thực tế thường có chuỗi xử lý:
+A typical framework follows a pipeline:
 
-1. **Định nghĩa hợp đồng ổn định:** một interface hoặc method signature mà ứng dụng bên ngoài sẽ sử dụng.
-2. **Sinh bytecode trong runtime:** có thể từ mẫu, biểu thức, proxy, trình dịch bytecode hoặc công cụ chuyên biệt. `defineHiddenClass` **không nhận Java source text**.
-3. **Lấy Lookup phù hợp:** lookup đầy đủ quyền của class chủ trong package/module đích. Classfile phải phù hợp với package của lookup class và phiên bản JVM.
-4. **Định nghĩa và giữ kết quả:**
+1. **Define a stable contract:** an interface or method signature that external application code will use.
+2. **Generate bytecode at runtime:** possibly from templates, expressions, proxies, bytecode compilers, or specialized tools. `defineHiddenClass` **does not accept Java source text**.
+3. **Obtain an appropriate Lookup:** a full-privilege lookup of a host class in the target package/module. The classfile must match the lookup class's package and JVM version.
+4. **Define and retain the result:**
 
    ~~~java
    MethodHandles.Lookup returned =
@@ -455,118 +455,118 @@ Một framework thực tế thường có chuỗi xử lý:
    Class<?> generatedType = returned.lookupClass();
    ~~~
 
-   Đoạn này là minh họa: `ownerLookup` và `bytes` được thành phần runtime tin cậy chuẩn bị trước.
+   This snippet is illustrative: `ownerLookup` and `bytes` are prepared beforehand by a trusted runtime component.
 
-5. **Tra cứu member qua returned Lookup:** tạo handle của constructor/method cần thiết. Đảm bảo `MethodType` chính xác, ví dụ `void.class` trong mô tả constructor và đúng các tham số của constructor.
-6. **Cung cấp hợp đồng cho client:** trả instance qua interface hoặc method handle đã được xác định. Nếu client không phải thành phần tin cậy, không để lộ returned Lookup có nhiều quyền hơn cần thiết.
-7. **Quản lý cache và vòng đời:** một hidden class có thể unload khi không còn reachable nếu không chọn `STRONG`. Nhưng còn giữ `Class<?>`, method handle, Lookup, instance hoặc cache có thể kéo dài vòng đời của nó. JVM không hứa thời gian unload cố định.
+5. **Look up members via the returned Lookup:** obtain handles for the needed constructors/methods. Ensure the `MethodType` is exact, such as `void.class` in constructor descriptors and matching constructor parameter types.
+6. **Provide the contract to the client:** return an instance via an interface or an agreed-upon method handle. If the client is not trusted, do not expose a returned Lookup carrying more privileges than needed.
+7. **Manage cache and lifecycle:** a hidden class can unload when no longer reachable if `STRONG` is not chosen. However, retaining `Class<?>`, method handles, Lookups, instances, or caches can extend its lifetime. The JVM does not promise fixed unloading timing.
 
-### 8.1. Định nghĩa một lần và tái sử dụng như thế nào?
+### 8.1. Defining Once and Reusing
 
-Ví dụ nếu biểu thức `x -> x + 7` xuất hiện nhiều lần, framework thường không cần `defineHiddenClass(...)` lại mỗi request. Có thể cache **factory/handle** theo key bất biến từ biểu thức và cấu hình. Việc giữ cache cần có chính sách kích thước, thời gian sống và dọn dẹp để không tích tụ class metadata. Không dùng tên động của hidden class làm key vì nó không phải danh tính nghiệp vụ ổn định.
+For example, if the expression `x -> x + 7` appears many times, a framework normally does not need to call `defineHiddenClass(...)` on every request. It can cache a **factory/handle** by an immutable key derived from the expression and configuration. Maintaining caches requires policies for size, lifetime, and eviction so class metadata does not accumulate. Do not use the hidden class's dynamic name as a key because it is not a stable business identity.
 
-### 8.2. Khi nào cần `ClassOption.NESTMATE`?
+### 8.2. When Is `ClassOption.NESTMATE` Needed?
 
-Tùy chọn `NESTMATE` có thể cho hidden class tham gia nest của lookup class ban đầu để truy cập private members phù hợp theo luật JVM. Nhưng nó **không phải điều kiện** để returned Lookup truy cập method `private` **của chính hidden class**, như ví dụ `LookupReturnDemo` đã chứng minh.
+The `NESTMATE` option lets the hidden class join the original lookup class's nest so it can access appropriate private members under JVM rules. However, it **is not required** for the returned Lookup to access `private` methods **of the hidden class itself**, as `LookupReturnDemo` proved.
 
-Phân biệt:
+Distinguish:
 
-- **Returned Lookup truy cập private members của hidden class:** có thể làm được vì lookup có ngữ cảnh/quyền của hidden class mới.
-- **Hidden class truy cập private của host hoặc host truy cập private của hidden class:** cần xét quan hệ nest và quyền; `NESTMATE` có thể liên quan khi thiết kế muốn hai class cùng nest.
-- **Public lookup truy cập mọi private trong package:** không được phép.
+- **Returned Lookup accessing private members of the hidden class:** possible because the lookup has the context/privileges of the new hidden class.
+- **Hidden class accessing private members of the host or host accessing private members of the hidden class:** requires checking nest relationships and privileges; `NESTMATE` applies when the design intends the two classes to share a nest.
+- **Public lookup accessing arbitrary private members in a package:** not permitted.
 
-Đây là ba câu hỏi quyền truy cập khác nhau. Đừng thêm `NESTMATE` như một “cờ sửa lỗi” chung cho bất kỳ `IllegalAccessException` nào.
+These are three separate access-control questions. Do not add `NESTMATE` as a generic "bug-fix flag" for any `IllegalAccessException`.
 
-## 9. Những lỗi thường gặp và cách chẩn đoán
+## 9. Common Mistakes and How to Diagnose Them
 
-**Lỗi 1 — Tưởng `defineHiddenClass` trả trực tiếp `Class<?>`.**  
-Không đúng; nó trả `MethodHandles.Lookup`. Lấy `Class<?>` bằng `returnedLookup.lookupClass()`. Điều này cho phép ngay sau định nghĩa dùng quyền phù hợp để tìm member.
+**Mistake 1 — Assuming `defineHiddenClass` directly returns `Class<?>`.**  
+Incorrect; it returns `MethodHandles.Lookup`. Retrieve `Class<?>` via `returnedLookup.lookupClass()`. This lets you immediately use appropriate privileges to find members after definition.
 
-**Lỗi 2 — Gọi `returnedLookup.getClass()` để lấy hidden class.**  
-`getClass()` trả class của **đối tượng Lookup**. Phải gọi `lookupClass()`, không bỏ chữ “lookup”.
+**Mistake 2 — Calling `returnedLookup.getClass()` to get the hidden class.**  
+`getClass()` returns the class of the **Lookup object**. Call `lookupClass()`, without dropping the word "lookup".
 
-**Lỗi 3 — Dùng `host.lookupClass()` sau định nghĩa và nghĩ đó là hidden class.**  
-Host Lookup không tự thay ngữ cảnh. Biến `returned` giữ lookup của hidden class; kiểm tra bằng `isHidden()`.
+**Mistake 3 — Calling `host.lookupClass()` after definition and thinking it is the hidden class.**  
+The host Lookup does not mutate its context. The `returned` variable holds the hidden class's lookup; verify with `isHidden()`.
 
-**Lỗi 4 — Dùng `host.findVirtual(hiddenType, privateMethod, ...)` rồi ngạc nhiên bị từ chối.**  
-Quyền phụ thuộc **Lookup đang dùng**. Trong ví dụ, host không cùng nest mặc định với hidden class và không tra được private member; returned Lookup làm được.
+**Mistake 4 — Calling `host.findVirtual(hiddenType, privateMethod, ...)` and being surprised it is rejected.**  
+Privileges depend on the **Lookup being used**. In the example, the host is not in the hidden class's nest by default and cannot look up its private member; the returned Lookup can.
 
-**Lỗi 5 — Chuyển bytecode thành hidden class rồi đòi cast instance sang kiểu có tên ban đầu.**  
-Hidden class được định nghĩa mới là **kiểu khác**, dù classfile bytes giống. Dùng interface/superclass chung hoặc handle.
+**Mistake 5 — Converting bytecode into a hidden class and expecting to cast instances to the original named type.**  
+The newly defined hidden class is a **different type**, even with identical classfile bytes. Use a shared interface/superclass or handles.
 
-**Lỗi 6 — Lưu `type.getName()` rồi gọi `Class.forName(...)`.**  
-Hidden class không có binary name tra bằng tên như lớp thường. Giữ đối tượng `Class<?>` hoặc handle phù hợp trong vòng đời của framework.
+**Mistake 6 — Saving `type.getName()` and calling `Class.forName(...)` later.**  
+Hidden classes have no binary name lookupable by name like ordinary classes. Retain the `Class<?>` or handle within the framework's lifecycle.
 
-**Lỗi 7 — Nghĩ `lookupClass()` cũng chạy static initializer.**  
-Nó chỉ lấy Class đối tượng. Với `initialize=false`, initializer có thể chạy khi gọi static method qua handle hoặc khi JVM cần khởi tạo theo luật thường.
+**Mistake 7 — Thinking `lookupClass()` also runs the static initializer.**  
+It only retrieves the Class object. With `initialize=false`, the initializer can run when invoking a static method via a handle or when the JVM needs initialization under normal rules.
 
-**Lỗi 8 — Chỉ kiểm tra `lookupClass()` mà quên `lookupModes()`.**  
-Hai Lookup trên cùng lớp có thể khác quyền. `dropLookupMode(PRIVATE)` giảm quyền, còn original Lookup không bị sửa.
+**Mistake 8 — Checking only `lookupClass()` while forgetting `lookupModes()`.**  
+Two Lookups on the same class can have different privileges. `dropLookupMode(PRIVATE)` reduces privileges while leaving the original Lookup unmodified.
 
-**Lỗi 9 — Tra cứu constructor sai `MethodType`.**  
-`findConstructor` nhận `MethodType` có **return type `void.class`**, cùng danh sách tham số constructor. Sai signature dẫn đến lỗi tra cứu như `NoSuchMethodException`.
+**Mistake 9 — Looking up a constructor with the wrong `MethodType`.**  
+`findConstructor` takes a `MethodType` with **return type `void.class`**, plus the constructor's parameter list. Wrong signatures lead to lookup errors such as `NoSuchMethodException`.
 
-**Lỗi 10 — Tưởng `publicLookup()` cũng định nghĩa hidden class được.**  
-`defineHiddenClass` yêu cầu full privilege access. Public lookup không đủ quyền, như ví dụ thứ ba đã xác nhận.
+**Mistake 10 — Assuming `publicLookup()` can define hidden classes too.**  
+`defineHiddenClass` requires full privilege access. Public lookup lacks sufficient privileges, as confirmed by the third example.
 
-**Lỗi 11 — Đọc bytecode sai package hoặc phiên bản.**  
-Classfile phải hợp lệ, có phiên bản JVM hỗ trợ và cùng package với lookup class. Hãy bảo đảm generator sinh đúng classfile, tránh “sửa” bằng cách mở quyền không cần thiết.
+**Mistake 11 — Reading bytecode from the wrong package or version.**  
+The classfile must be valid, have a JVM-supported version, and be in the same package as the lookup class. Ensure the generator produces proper classfiles rather than "fixing" it by opening unnecessary permissions.
 
-**Lỗi 12 — Cho rằng “hidden” là cơ chế sandbox.**  
-Không. Lớp ẩn vẫn chạy bytecode với khả năng của chương trình hiện hữu; không chạy bytecode từ nguồn chưa tin cậy chỉ vì nó không thể tra bằng tên.
+**Mistake 12 — Treating "hidden" as a sandbox mechanism.**  
+No. Hidden classes still execute bytecode with the capabilities of the current program; do not run bytecode from untrusted sources merely because it cannot be looked up by name.
 
-## 10. Checklist khi review code sử dụng returned Lookup
+## 10. Code Review Checklist When Using the Returned Lookup
 
-- [ ] `MethodHandles.lookup()` hoặc một lookup hợp lệ được lấy từ class/package có quyền cần thiết.
-- [ ] Bytecode đến từ nguồn tin cậy và classfile đúng phiên bản, cùng package.
-- [ ] `defineHiddenClass(...)` được gán vào **biến `MethodHandles.Lookup`**, không nhầm với `Class<?>`.
-- [ ] `Class<?> hiddenType = returned.lookupClass()` được giữ để tìm member.
-- [ ] `hiddenType.isHidden()` được xác minh trong test của framework nếu cần.
-- [ ] `findConstructor/findVirtual/findStatic` dùng **returned Lookup** khi cần quyền của hidden class.
-- [ ] `MethodType` khớp chữ ký bytecode; constructor được mô tả với `void.class`.
-- [ ] Không dựa vào `getName()` của hidden class để tìm lại qua `Class.forName`.
-- [ ] Quyền của Lookup không bị lộ ra ngoài trust boundary; chỉ cung cấp instance/handle cần thiết.
-- [ ] `initialize` được chọn có chủ đích, đặc biệt với class có static initializer.
-- [ ] Nếu giảm quyền bằng `dropLookupMode`, đã kiểm tra `lookupModes()`/`hasFullPrivilegeAccess()` phù hợp.
-- [ ] Cache và vòng đời handle/Class/Lookup được kiểm soát; không kỳ vọng unload ngay khi rời khỏi hàm.
+- [ ] `MethodHandles.lookup()` or a valid lookup is obtained from a class/package holding the required privileges.
+- [ ] Bytecode comes from a trusted source and the classfile has the right version and same package.
+- [ ] `defineHiddenClass(...)` is assigned to a **`MethodHandles.Lookup` variable**, not confused with `Class<?>`.
+- [ ] `Class<?> hiddenType = returned.lookupClass()` is retained to look up members.
+- [ ] `hiddenType.isHidden()` is verified in framework tests where appropriate.
+- [ ] `findConstructor/findVirtual/findStatic` use the **returned Lookup** when the hidden class's privileges are needed.
+- [ ] `MethodType` matches the bytecode signature; constructors are described with `void.class`.
+- [ ] Nothing relies on the hidden class's `getName()` to find it again via `Class.forName`.
+- [ ] Lookup privileges do not leak outside trust boundaries; only necessary instances/handles are exposed.
+- [ ] `initialize` is chosen intentionally, especially for classes with static initializers.
+- [ ] When reducing privileges with `dropLookupMode`, `lookupModes()`/`hasFullPrivilegeAccess()` are checked appropriately.
+- [ ] Caches and handle/Class/Lookup lifetimes are managed; immediate unloading on function exit is not assumed.
 
-## 11. Tự kiểm tra và câu trả lời
+## 11. Self-Check and Answers
 
-**Câu 1.** `host.defineHiddenClass(bytes, true)` trả về kiểu gì?  
-**Đáp án:** `MethodHandles.Lookup`; gọi `lookupClass()` trên Lookup đó để lấy `Class<?>` của lớp ẩn vừa định nghĩa.
+**Question 1.** What type does `host.defineHiddenClass(bytes, true)` return?  
+**Answer:** `MethodHandles.Lookup`; call `lookupClass()` on that Lookup to obtain the `Class<?>` of the newly defined hidden class.
 
-**Câu 2.** Sau khi tạo lớp ẩn, `host.lookupClass()` có tự chuyển thành lớp ẩn không?  
-**Đáp án:** Không. Lookup ban đầu giữ ngữ cảnh class của nó; Lookup trả về là đối tượng mới có lookup class là hidden class.
+**Question 2.** After creating the hidden class, does `host.lookupClass()` automatically switch to the hidden class?  
+**Answer:** No. The original Lookup keeps its own class context; the returned Lookup is a new object whose lookup class is the hidden class.
 
-**Câu 3.** `generated.getClass() == generated.lookupClass()` có phải đúng không?  
-**Đáp án:** Không. Vế trái là `MethodHandles.Lookup.class`, vế phải là hidden class.
+**Question 3.** Is `generated.getClass() == generated.lookupClass()` true?  
+**Answer:** No. The left side is `MethodHandles.Lookup.class`, while the right side is the hidden class.
 
-**Câu 4.** Có thể lấy handle tới constructor `private` của hidden class thông qua returned Lookup không?  
-**Đáp án:** Có, với `findConstructor(hiddenType, MethodType.methodType(void.class, ...))` và quyền tương ứng. Ví dụ đã tạo instance qua constructor `private` và trả `result=42`.
+**Question 4.** Can you obtain a handle to a `private` constructor of a hidden class via the returned Lookup?  
+**Answer:** Yes, using `findConstructor(hiddenType, MethodType.methodType(void.class, ...))` and the corresponding privileges. The example instantiated an object via a `private` constructor and returned `result=42`.
 
-**Câu 5.** `lookupClass()` có yêu cầu chạy static initializer không?  
-**Đáp án:** Không. Với `initialize=false`, chương trình ví dụ đã lấy Class và MethodHandle trước, initializer chỉ chạy khi invoke static method.
+**Question 5.** Does `lookupClass()` require running the static initializer?  
+**Answer:** No. With `initialize=false`, the example program obtained the Class and MethodHandle first, and the initializer ran only when invoking the static method.
 
-**Câu 6.** Sau `dropLookupMode(PRIVATE)`, `restricted.lookupClass()` có đổi lớp đích không?  
-**Đáp án:** Không. Lớp đích giữ nguyên, nhưng quyền truy cập bị giảm; không còn tìm được method `private` trong ví dụ.
+**Question 6.** After `dropLookupMode(PRIVATE)`, does `restricted.lookupClass()` change its target class?  
+**Answer:** No. The target class remains the same, but access privileges are reduced; the `private` method can no longer be found in the example.
 
-**Câu 7.** `Class.forName(hiddenType.getName())` có tải lại chính hidden class không?  
-**Đáp án:** Không. Hidden class không có binary name dùng cho cơ chế tra theo tên đó.
+**Question 7.** Does `Class.forName(hiddenType.getName())` reload that same hidden class?  
+**Answer:** No. A hidden class has no binary name usable for that name-based lookup mechanism.
 
-**Câu 8.** Khi nào cần `NESTMATE`?  
-**Đáp án:** Khi thiết kế cần hidden class tham gia nest để cho phép quan hệ truy cập private giữa các nestmates theo JVM; nó không cần thiết chỉ để returned Lookup truy cập private của chính hidden class.
+**Question 8.** When is `NESTMATE` needed?  
+**Answer:** When the design requires the hidden class to join a nest to permit private access between nestmates per JVM rules; it is not needed merely for the returned Lookup to access private members of the hidden class itself.
 
-**Câu 9.** Vì sao không truyền returned Lookup cho plugin chưa tin cậy?  
-**Đáp án:** Lookup là một capability chứa quyền tạo method handles tới các member mà lookup được phép truy cập; chuyển nó có thể trao quyền vượt nhu cầu của plugin.
+**Question 9.** Why should you not pass the returned Lookup to an untrusted plugin?  
+**Answer:** A Lookup is a capability granting authority to create method handles to members accessible to that lookup; passing it can grant privileges beyond what the plugin needs.
 
-**Câu 10.** API Java 15 có dùng được `MethodHandles.Lookup.ORIGINAL` khi biên dịch với `--release 15` không?  
-**Đáp án:** Không; hằng `ORIGINAL` được thêm trong API Java 16. Ví dụ thứ ba dùng `--release 17`. `defineHiddenClass` và `lookupClass()` đã có từ trước mốc đó.
+**Question 10.** Can Java 15 API code use `MethodHandles.Lookup.ORIGINAL` when compiled with `--release 15`?  
+**Answer:** No; the `ORIGINAL` constant was added to the API in Java 16. The third example uses `--release 17`. `defineHiddenClass` and `lookupClass()` have existed since Java 15.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Java SE 26 — `MethodHandles.Lookup.defineHiddenClass`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): hợp đồng giá trị trả về Lookup trên hidden class, quyền và ngoại lệ.
-- [Java SE 26 — `Lookup.lookupClass()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#lookupClass()): ngữ cảnh lớp của một Lookup và mối liên hệ với kiểm tra quyền.
-- [Java SE 26 — `Lookup.dropLookupMode()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#dropLookupMode(int)): tạo lookup hạn chế quyền mà không sửa lookup ban đầu.
-- [Java SE 26 — `MethodHandles.lookup()` và `publicLookup()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): nguồn Lookup và khác biệt mức quyền.
-- [Java SE 15 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): API gốc khi hidden class được chuẩn hóa từ Java 15.
-- [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): lý do thiết kế, lớp ẩn và hợp đồng với class loader/JVM.
+- [Java SE 26 — `MethodHandles.Lookup.defineHiddenClass`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): contract of the returned Lookup on the hidden class, privileges, and exceptions.
+- [Java SE 26 — `Lookup.lookupClass()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#lookupClass()): class context of a Lookup and its relationship to access checks.
+- [Java SE 26 — `Lookup.dropLookupMode()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#dropLookupMode(int)): creating a privilege-restricted lookup without modifying the original lookup.
+- [Java SE 26 — `MethodHandles.lookup()` and `publicLookup()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): Lookup sources and privilege-level differences.
+- [Java SE 15 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): original API when hidden classes were standardized in Java 15.
+- [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): design rationale, hidden classes, and contract with class loaders/JVM.

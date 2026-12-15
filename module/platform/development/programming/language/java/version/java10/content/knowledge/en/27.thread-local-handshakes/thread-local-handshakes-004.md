@@ -1,386 +1,386 @@
-# Java 10 – Handshake theo luồng: Khác biệt với yêu cầu dừng tất cả luồng
+# Java 10 – Thread-Local Handshakes: Difference from Stopping All Threads
 
-> **Bối cảnh:** Java 10 → **Handshake theo luồng** → **Khác biệt với yêu cầu dừng tất cả luồng**. **JEP 312 – Thread-Local Handshakes** thêm cơ chế nội bộ cho HotSpot để thực hiện một thao tác an toàn trên **một hoặc một tập JavaThread được chọn** mà không nhất thiết phải đưa **mọi Java thread** vào một **global VM safepoint**. Trọng tâm của bài là **phạm vi phối hợp, tính nhất quán, độ trễ và những giới hạn không thể thay thế Stop-the-World (STW)**. Kiến thức được trình bày theo các khái niệm vẫn áp dụng trên Java 17+ và các JDK hiện đại; không dựa vào cờ JVM đã bị loại bỏ hoặc API không được hỗ trợ.
+> **Context:** Java 10 → **Thread-Local Handshakes** → **Difference from stopping all threads**. **JEP 312 – Thread-Local Handshakes** adds an internal mechanism to HotSpot to execute a safe operation on **one or a selected set of JavaThreads** without necessarily bringing **every Java thread** into a **global VM safepoint**. This article focuses on **coordination scope, consistency, latency, and the limits where Stop-the-World (STW) cannot be replaced**. The concepts presented still apply to Java 17+ and modern JDKs; they do not rely on removed JVM flags or unsupported APIs.
 
-## 1. Kết quả học tập và ý chính
+## 1. Learning Outcomes and Key Takeaways
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu chính xác thay đổi do **JEP 312** bổ sung từ Java 10.
-2. Phân biệt **thread-local handshake** với **global safepoint** và **Stop-the-World**.
-3. Hiểu tại sao việc thao tác trên **một thread** không nhất thiết phải dừng **toàn bộ các Java threads khác**.
-4. Mô tả các cách JVM thực thi callback: do **target JavaThread** tự xử lý hoặc bởi **VM thread** khi trạng thái target an toàn và nó đang bị chặn phù hợp.
-5. Giải thích cơ chế **per-thread polling** và tại sao handshake không được phép tùy tiện quan sát hoặc sửa stack của một thread đang chạy bất kỳ lệnh nào.
-6. Biết **all-thread handshake** vẫn khác global safepoint ở khả năng **từng thread hoàn thành rồi tiếp tục** mà không đợi tất cả thread hoàn thành cùng một thao tác.
-7. Nhận biết rằng thread-local handshake **không tạo snapshot toàn JVM tại một thời điểm duy nhất**.
-8. Hiểu vì sao **một số việc của GC, deoptimization, JVMTI/serviceability** có thể tận dụng cơ chế này nhưng **không phải mọi GC pause được thay thế**.
-9. Phân biệt một **Java-level cooperative checkpoint** với **HotSpot thread-local handshake nội bộ**; ví dụ Java thuần chỉ mô phỏng phạm vi, không trực tiếp gọi JEP 312.
-10. Dùng **unified logging** và **JFR** để điều tra global safepoints cùng các sự kiện JVM liên quan mà không dựa trên log format cố định.
-11. Hiểu giới hạn: native code/JNI, thread state, polling frequency, OS scheduling, contention và virtual threads.
-12. Tránh sử dụng `Thread.stop`, `Thread.suspend`/`resume` hoặc các giả định về public handshake API.
-13. Phân biệt **global safepoint time**, **time-to-safepoint**, **operation duration**, **thread handshake latency** và **request latency**.
-14. Thiết kế test/benchmark công bằng để đánh giá ảnh hưởng thay vì suy diễn từ số thread hay số dòng log.
-15. Biên dịch/chạy chương trình Java 17+ minh họa **checkpoint một thread** đối chiếu **checkpoint cả hai worker**, rồi nhìn thấy global safepoint trong log HotSpot.
+1. State accurately what **JEP 312** added starting in Java 10.
+2. Distinguish **thread-local handshake** from **global safepoint** and **Stop-the-World**.
+3. Understand why operating on **one thread** does not necessarily require stopping **all other Java threads**.
+4. Describe the ways the JVM executes a callback: handled by the **target JavaThread** itself or by the **VM thread** when the target's state is safe and appropriately blocked.
+5. Explain **per-thread polling** and why a handshake is not allowed to arbitrarily inspect or modify the stack of a thread executing any random instruction.
+6. Recognize that an **all-thread handshake** still differs from a global safepoint in allowing **each thread to complete and resume** without waiting for all threads to finish the same operation together.
+7. Understand that thread-local handshakes **do not create a JVM-wide snapshot at a single instant**.
+8. Explain why **certain GC, deoptimization, and JVMTI/serviceability tasks** can leverage this mechanism, yet **not all GC pauses are replaced**.
+9. Distinguish a **Java-level cooperative checkpoint** from an **internal HotSpot thread-local handshake**; pure Java examples only simulate scope and do not directly invoke JEP 312.
+10. Use **unified logging** and **JFR** to investigate global safepoints and related JVM events without relying on fixed log formatting.
+11. Understand limitations: native code/JNI, thread state, polling frequency, OS scheduling, contention, and virtual threads.
+12. Avoid using `Thread.stop`, `Thread.suspend`/`resume`, or assumptions about a public handshake API.
+13. Distinguish **global safepoint time**, **time-to-safepoint**, **operation duration**, **thread handshake latency**, and **request latency**.
+14. Design fair tests/benchmarks to evaluate impact instead of extrapolating from thread counts or log line counts.
+15. Compile and run a Java 17+ program illustrating a **single-thread checkpoint** contrasted with **holding both workers**, and then observe a real global safepoint in HotSpot logs.
 
-**Kết luận nhanh:** **Handshake cục bộ:** JVM chỉ cần phối hợp những JavaThread liên quan; JavaThreads không phải mục tiêu có thể tiếp tục. **Global safepoint:** JVM yêu cầu tập JavaThreads thích hợp đạt trạng thái an toàn toàn cục trước khi thực hiện một operation cần sự nhất quán toàn JVM. JEP 312 làm cơ chế xử lý **cục bộ** linh hoạt hơn, chứ không làm cho tất cả các công việc vốn cần STW trở thành concurrent.
+**Quick summary:** **Local handshake:** the JVM only needs to coordinate relevant JavaThreads; non-target JavaThreads can continue. **Global safepoint:** the JVM asks eligible JavaThreads to reach a globally safe state before executing an operation needing JVM-wide consistency. JEP 312 makes **local** handling more flexible; it does not make every task requiring STW concurrent.
 
-## 2. Thuật ngữ: JavaThread, safepoint và handshake
+## 2. Terminology: JavaThread, Safepoint, and Handshake
 
-### 2.1. `JavaThread` trong HotSpot không phải chỉ là object `Thread`
+### 2.1. `JavaThread` in HotSpot is not merely a `Thread` object
 
-Trong mã nguồn HotSpot, **JavaThread** là kiểu nội bộ của JVM đại diện cho một thread thực thi Java trong một số ngữ cảnh. JEP 312 nhắm vào **cơ chế JVM xử lý JavaThread**, không phải một API công khai tên `Thread.handshake(...)`.
+In HotSpot source code, **JavaThread** is the internal JVM type representing a Java execution thread in relevant contexts. JEP 312 targets **the JVM mechanism handling JavaThreads**, not a public API named `Thread.handshake(...)`.
 
-Trong Java application, bạn dùng `java.lang.Thread`, `Runnable`, `ExecutorService` hoặc virtual threads; **không có Java SE public API** cho phép truyền một callback tùy ý vào cơ chế `Handshake::execute` nội bộ HotSpot. JEP 312 là **nền tảng thực thi của VM**.
+In a Java application, you use `java.lang.Thread`, `Runnable`, `ExecutorService`, or virtual threads; **there is no Java SE public API** to pass an arbitrary callback into HotSpot's internal `Handshake::execute` mechanism. JEP 312 is **VM execution infrastructure**.
 
-### 2.2. Safepoint là trạng thái an toàn, không phải trạng thái `WAITING` của Java
+### 2.2. A safepoint is a safe state, not Java's `WAITING` state
 
-Một **safepoint** trong HotSpot là điều kiện JVM có thể thực hiện các thao tác nội bộ cần biết vị trí references/GC roots và trạng thái của Java threads một cách an toàn. JVM/JIT/interpreter cung cấp những vị trí hoặc trạng thái cho phép phối hợp này.
+A **safepoint** in HotSpot is a condition under which the JVM can safely perform internal operations that need to know the locations of references/GC roots and Java thread states. The JVM/JIT/interpreter provides locations or states permitting this coordination.
 
-**Không đồng nhất:**
+**Do not equate:**
 
-- `Thread.State.WAITING` hoặc `TIMED_WAITING`: trạng thái do Java API mô tả khi thread đang đợi.
-- **Safepoint-safe:** trạng thái nội bộ mà VM có thể quan sát/xử lý các invariants cần thiết.
-- **Global safepoint:** điều kiện phối hợp toàn JVM dành cho một VM operation.
-- **Thread-local handshake:** yêu cầu an toàn có phạm vi những JavaThreads được chọn.
+- `Thread.State.WAITING` or `TIMED_WAITING`: states described by the Java API when a thread is waiting.
+- **Safepoint-safe:** an internal state in which the VM can observe/manipulate required invariants.
+- **Global safepoint:** a JVM-wide coordination condition for a VM operation.
+- **Thread-local handshake:** a safety request scoped to selected JavaThreads.
 
-Một thread đang `RUNNABLE` ở Java-level vẫn có thể đi qua một điểm polling/safepoint rất ngắn. Một thread đang blocked/native có thể được coi là an toàn cho một số công việc VM mà không nhất thiết phải “đánh thức để đi vào Java code”.
+A thread that is `RUNNABLE` at the Java level can still pass through a very brief polling/safepoint point. A blocked/native thread can be considered safe for certain VM tasks without needing to be "woken up to enter Java code."
 
-### 2.3. Stop-the-World có nghĩa gì?
+### 2.3. What does Stop-the-World mean?
 
-**STW** có nghĩa các application mutator threads không tiếp tục thực thi Java heap-mutating code trong thời gian JVM thực hiện operation yêu cầu global safepoint. Nói “dừng tất cả luồng” là cách diễn đạt dễ học nhưng **không hoàn toàn đồng nghĩa mọi native OS thread trong tiến trình bị đóng băng**: VM/GC/compiler/non-Java threads có thể vẫn hoạt động; Java threads ở native/JNI state có các quy tắc an toàn và kiểm tra khi quay lại Java.
+**STW** means application mutator threads stop executing Java heap-mutating code while the JVM performs an operation requiring a global safepoint. Saying "stop all threads" is easy to grasp, yet **it is not strictly synonymous with freezing every native OS thread in the process**: VM/GC/compiler/non-Java threads can keep running; Java threads in native/JNI states have safety rules and checks upon returning to Java.
 
-Vì vậy khi so sánh hai cơ chế, hãy nói chính xác **“global VM safepoint đối với tập Java threads của VM”**, không tưởng tượng hệ điều hành suspend mọi thread ở mọi trạng thái.
+Therefore, when comparing the two mechanisms, phrase it accurately as **"a global VM safepoint across the VM's Java threads,"** rather than imagining the OS suspends every thread in every state.
 
-## 3. Trước Java 10: Vì sao yêu cầu dừng toàn cục gây chi phí?
+## 3. Before Java 10: Why Did Global Stop Requests Incur Overhead?
 
-Trong cơ chế truyền thống, một số thao tác VM muốn xử lý thông tin của một JavaThread phải tận dụng **global safepoint**:
+In the traditional mechanism, certain VM operations needing to process a single JavaThread's information had to use a **global safepoint**:
 
 ~~~text
-VM muốn kiểm tra/thay đổi trạng thái của thread B
+VM wants to inspect/modify state of thread B
         |
         v
-Yêu cầu global safepoint
+Request global safepoint
         |
-        +--> Thread A phải tới trạng thái an toàn
-        +--> Thread B phải tới trạng thái an toàn
-        +--> Thread C phải tới trạng thái an toàn
+        +--> Thread A must reach safe state
+        +--> Thread B must reach safe state
+        +--> Thread C must reach safe state
         +--> ...
         |
         v
-Thao tác cần thiết
+Required operation
         |
         v
-Toàn bộ Java mutators được phép chạy lại
+All Java mutators allowed to resume
 ~~~
 
-Nếu JVM có hàng trăm/hàng nghìn Java threads nhưng operation chỉ cần xử lý **B**, việc buộc **A, C và các threads khác** tham gia synchronization toàn cục có thể tạo overhead và ảnh hưởng latency không cần thiết.
+If a JVM has hundreds or thousands of Java threads while an operation only needs to handle **B**, forcing **A, C, and other threads** into global synchronization can add unnecessary overhead and hurt latency.
 
-Tuy nhiên có những operation **thật sự** cần một toàn cục nhất quán: ví dụ một số pha garbage collection cần nhìn trạng thái của mọi GC roots/heap trong điều kiện an toàn. JEP 312 không bỏ điều kiện đó.
+However, some operations **genuinely** need global consistency: for instance, certain garbage collection phases must inspect all GC roots/heap under safe conditions. JEP 312 does not remove that requirement.
 
-**JEP 312** thay đổi nền tảng phối hợp, cho phép yêu cầu **thread-local callbacks** trong một số tình huống mà trước đây thường phải dùng global VM safepoint. Điều này mở đường cho một số subsystem/serviceability/collector tối ưu các hoạt động cục bộ.
+**JEP 312** altered the coordination foundation, enabling **thread-local callbacks** in situations that previously often required a global VM safepoint. This opened the door for subsystems, serviceability tools, and collectors to optimize local operations.
 
-## 4. Mô hình cơ bản của JEP 312 – Thread-Local Handshakes
+## 4. Core Model of JEP 312 – Thread-Local Handshakes
 
-Một **handshake operation** là callback được JVM sắp xếp thực hiện cho một hoặc nhiều JavaThread khi những thread đó đang ở **safepoint-safe state**. Trong mô tả JEP:
+A **handshake operation** is a callback arranged by the JVM to execute for one or more JavaThreads when those threads are in a **safepoint-safe state**. In the JEP description:
 
-- Callback có thể do **JavaThread mục tiêu tự thực thi** tại một điểm polling thích hợp.
-- Hoặc do **VM thread** thực hiện thay khi target đang ở trạng thái đủ an toàn và được giữ blocked thích hợp.
-- Handshake có thể nhắm **một JavaThread** hoặc nhiều JavaThreads.
-- Không nhất thiết cần **global VM safepoint**.
-- Một thread **có thể tiếp tục** sau khi xử lý xong operation của riêng nó.
+- The callback can be **self-executed by the target JavaThread** at an appropriate polling point.
+- Or executed on its behalf by the **VM thread** when the target is in a sufficiently safe state and appropriately blocked.
+- A handshake can target **one JavaThread** or multiple JavaThreads.
+- A **global VM safepoint** is not necessarily required.
+- A thread **can resume** after completing its own operation.
 
 ~~~text
-Request: chỉ handshake thread B
+Request: handshake thread B only
 
-Thread A: ─────────────────────────────────────────► tiếp tục
-Thread B: ────────[safe poll / callback]───────────► tiếp tục
-Thread C: ─────────────────────────────────────────► tiếp tục
+Thread A: ─────────────────────────────────────────► continues
+Thread B: ────────[safe poll / callback]───────────► continues
+Thread C: ─────────────────────────────────────────► continues
 
-                         Không bắt buộc global safepoint
+                    Global safepoint not required
 ~~~
 
-Đây là **mô tả logic**, không phải biểu đồ một lịch chạy cụ thể. Thread A/C vẫn có thể bị scheduler tạm ngưng, bị GC STW khác chặn hoặc tự đợi lock; ý nghĩa là **yêu cầu handshake đối với B không tự đặt ra hàng rào dừng toàn bộ A/C**.
+This is a **logical description**, not a diagram of a specific execution schedule. Threads A/C can still be preempted by the OS scheduler, paused by an unrelated STW GC, or blocked on locks; the point is that **the handshake request for B does not itself impose a stop barrier across all of A/C**.
 
-### 4.1. Không phải interrupt, signal hay sleep
+### 4.1. Not an interrupt, signal, or sleep
 
-Một internal handshake không đơn giản là JVM gọi:
+An internal handshake is not simply the JVM calling:
 
 ~~~java
 target.interrupt();
 ~~~
 
-`Thread.interrupt()` là cơ chế điều khiển/hợp tác ở mức Java, đặc biệt với các thao tác đợi được hỗ trợ; nó **không** cho phép JVM tùy ý an toàn đi qua Java frames/GC roots.
+`Thread.interrupt()` is a Java-level control/cooperation mechanism, especially for supported waiting operations; it **does not** allow the JVM to safely traverse Java frames/GC roots arbitrarily.
 
-Tương tự, `Thread.sleep`, `CountDownLatch.await`, `LockSupport.park`, `ThreadLocal` hoặc synchronized block không phải API JEP 312. Chúng có thể giúp viết **mô hình trực giác**, nhưng không thay thế protocol và các invariants JVM.
+Likewise, `Thread.sleep`, `CountDownLatch.await`, `LockSupport.park`, `ThreadLocal`, or `synchronized` blocks are not JEP 312 APIs. They can help write **intuitive models**, but do not replace JVM protocols and invariants.
 
-### 4.2. Callback không luôn “chạy trên target thread”
+### 4.2. Callbacks do not always "run on the target thread"
 
-JEP mô tả hai con đường thực thi callback. Khi target tự thực hiện, đó là **self-processing**. Khi VM thread xử lý thay, target phải trong trạng thái mà thao tác an toàn theo luật VM; callback không được chạy tùy ý trên một stack đang bị chỉnh sửa.
+The JEP describes two callback execution paths. When the target executes it itself, that is **self-processing**. When the VM thread processes it on the target's behalf, the target must be in a state where the operation is safe under VM rules; callbacks are never run arbitrarily on a stack currently being mutated.
 
-Đừng dạy quy tắc sai **“handshake callback chắc chắn luôn chạy trên JavaThread mục tiêu”** hoặc **“VM thread chỉ gửi tín hiệu, không bao giờ thực thi callback”**.
+Do not teach the false rule **"a handshake callback definitely always runs on the target JavaThread"** or **"the VM thread only signals and never executes the callback."**
 
-## 5. Global safepoint: một yêu cầu phối hợp khác về phạm vi
+## 5. Global Safepoint: A Different Coordination Scope
 
-Với một **global safepoint**, VM yêu cầu tập JavaThreads thuộc protocol đạt trạng thái an toàn trước khi thực thi một operation cần điều kiện toàn cục. Mô hình logic:
+With a **global safepoint**, the VM requires JavaThreads in the protocol to reach a safe state before executing an operation needing a global condition. Logical model:
 
 ~~~text
 Request: global safepoint
 
-Thread A: ─────────[safe / blocked]········┬──────► chạy lại
-Thread B: ──────[safe / blocked]···········│──────► chạy lại
-Thread C: ────────────[safe / blocked]·····│──────► chạy lại
+Thread A: ─────────[safe / blocked]········┬──────► resumes
+Thread B: ──────[safe / blocked]···········│──────► resumes
+Thread C: ────────────[safe / blocked]·····│──────► resumes
                                            │
                                      VM operation
-                                   ở global safepoint
+                                  at global safepoint
                                            │
-                                         hoàn tất
+                                       completed
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-1. VM không chỉ quan tâm một thread; nó phải chờ những threads cần phối hợp toàn cục.
-2. **Time to reach safepoint** có thể chịu ảnh hưởng của một thread tới trạng thái an toàn chậm.
-3. Trong thời gian operation tại safepoint, mutators không chạy code Java làm thay đổi heap theo cách không được phép.
-4. Sau khi operation kết thúc, JVM cho threads tiếp tục.
-5. Global safepoint không có nghĩa mọi thread cùng thực sự chạy một callback như ở **all-thread handshake**.
+1. The VM does not care about just one thread; it must wait for the threads needing global coordination.
+2. **Time to reach safepoint** can be impacted by a single thread that reaches a safe state slowly.
+3. During the operation at the safepoint, mutators do not run Java code that modifies the heap in disallowed ways.
+4. After the operation finishes, the JVM lets threads resume.
+5. A global safepoint does not mean every thread executes a callback individually as in an **all-thread handshake**.
 
-### 5.1. Những công việc vẫn cần STW
+### 5.1. Tasks that still require STW
 
-Tùy JDK và collector, các ví dụ còn hiện hữu gồm:
+Depending on the JDK and collector, current examples include:
 
-- Một số pha **Young/Mixed/Full GC** của các collectors dừng ứng dụng.
-- Một số operation nội bộ cần invariants trên toàn bộ Java heap hoặc tập GC roots.
-- Một số hoạt động deoptimization, class metadata/serviceability hoặc VM operation cần toàn JVM nhất quán.
-- Các thao tác có event `SafepointBegin`/`SafepointEnd` trong JFR khi HotSpot thực sự thực hiện global safepoint.
+- Certain **Young/Mixed/Full GC** phases of stop-the-world collectors.
+- Certain internal operations requiring invariants across the entire Java heap or set of GC roots.
+- Certain deoptimization, class metadata/serviceability, or VM operations requiring JVM-wide consistency.
+- Operations emitting `SafepointBegin`/`SafepointEnd` events in JFR when HotSpot actually executes a global safepoint.
 
-Không khẳng định **mọi collector** hoặc **mọi GC phase** đều STW. Các collector hiện đại có nhiều công việc concurrent, và mỗi VM version có thể thay những operation trước đây toàn cục bằng cơ chế cục bộ. Phân biệt theo **event/log thực tế** và tài liệu JDK target.
+Do not claim **every collector** or **every GC phase** is STW. Modern collectors perform substantial concurrent work, and each VM version may replace formerly global operations with local mechanisms. Distinguish based on **actual events/logs** and target JDK documentation.
 
-## 6. Bảng đối chiếu trực tiếp: handshake vs dừng tất cả luồng
+## 6. Direct Comparison Table: Handshake vs. Stopping All Threads
 
-| Khía cạnh | Thread-local handshake | Global VM safepoint / STW |
+| Aspect | Thread-local handshake | Global VM safepoint / STW |
 | --- | --- | --- |
-| **Phạm vi mục tiêu** | Một/một tập JavaThread cụ thể | Tập JavaThreads cần phối hợp toàn JVM |
-| **Cần mọi JavaThread cùng đạt barrier?** | **Không nhất thiết** | **Có**, theo protocol global safepoint |
-| **Threads không phải mục tiêu** | Có thể tiếp tục chạy Java | Không tiếp tục Java mutator work trong global stop |
-| **Callback xử lý bởi ai?** | Target JavaThread hoặc VM thread khi an toàn | VM operation thực hiện khi điều kiện global đạt; chi tiết phụ thuộc operation |
-| **Khi một thread xử lý xong** | Nó có thể tiếp tục độc lập | Threads đợi VM hoàn thành operation và giải phóng global safepoint |
-| **Global snapshot đồng thời?** | **Không tự bảo đảm** | Có trạng thái global an toàn thích hợp với operation |
-| **Chi phí phạm vi** | Thường giảm synchronization không cần thiết | Có overhead phối hợp trên toàn bộ Java threads |
-| **Độ trễ chờ** | Phụ thuộc target(s), polling và trạng thái | Phụ thuộc việc toàn bộ threads cần thiết đạt safepoint |
-| **Trường hợp áp dụng** | Công việc cục bộ đủ invariants, thread/serviceability/GC optimizations | Công việc yêu cầu ngừng Java heap mutation toàn JVM |
-| **Có public Java API trực tiếp?** | **Không** | **Không** có API công khai “ép global safepoint” tổng quát |
-| **Có bảo đảm không pause?** | **Không** đối với target; có thể xảy ra concurrent STW khác | Pause toàn VM theo điều kiện |
-| **Có loại bỏ GC STW?** | Không | Chính một số GC phases sử dụng global safepoint |
-| **Khả năng dùng trên virtual threads** | Không tự ánh xạ 1:1 với từng virtual thread | Phụ thuộc mô hình JVM/carrier và subsystem |
-| **Cách quan sát** | JVM source/diagnostic log phù hợp; không mọi handshake được log | `-Xlog:safepoint`, JFR safepoint events |
-| **Tính portable** | Chi tiết HotSpot internal, thay đổi theo JVM/JDK | Khái niệm safepoint STW phổ biến nhưng chi tiết VM-specific |
+| **Target scope** | One or a specific set of JavaThreads | The set of JavaThreads needing JVM-wide coordination |
+| **Must all JavaThreads reach a barrier together?** | **Not necessarily** | **Yes**, per the global safepoint protocol |
+| **Non-target threads** | Can continue running Java | Do not continue Java mutator work during global stop |
+| **Who executes the callback?** | Target JavaThread or VM thread when safe | VM operation executes once global condition is met; details depend on operation |
+| **Once a thread finishes** | It can continue independently | Threads wait for the VM to finish the operation and exit the global safepoint |
+| **Simultaneous global snapshot?** | **Not guaranteed automatically** | Provides a safe global state appropriate for the operation |
+| **Scope cost** | Typically reduces unnecessary synchronization | Incurs coordination overhead across all Java threads |
+| **Wait latency** | Depends on target(s), polling, and state | Depends on all required threads reaching the safepoint |
+| **Applicable cases** | Local work with sufficient invariants, thread/serviceability/GC optimizations | Work requiring JVM-wide halt of Java heap mutation |
+| **Direct public Java API?** | **No** | **No** general public API to "force global safepoint" |
+| **Guarantees zero pauses?** | **No** for targets; other concurrent STWs can still occur | VM-wide pause under protocol conditions |
+| **Eliminates GC STW?** | No | Specific GC phases use global safepoints |
+| **Usability on virtual threads** | Does not auto-map 1:1 to every virtual thread | Depends on JVM/carrier model and subsystem |
+| **How to observe** | Appropriate JVM source/diagnostic logs; not all handshakes are logged | `-Xlog:safepoint`, JFR safepoint events |
+| **Portability** | HotSpot internal detail, varies by JVM/JDK | General STW safepoint concept, though details are VM-specific |
 
-### 6.1. Một câu phân biệt dễ nhớ
+### 6.1. A memorable summary
 
-**Global safepoint** như “cần tất cả nhân viên liên quan cùng tạm dừng để cập nhật toàn bộ sổ cái”. **Handshake một thread** như “chỉ cần kiểm tra trạng thái của một nhân viên khi người đó ở vị trí an toàn; đồng nghiệp vẫn có thể làm việc”.
+A **global safepoint** is like "requiring all relevant employees to pause together to update the entire ledger." A **single-thread handshake** is like "only checking one employee's status when they are at a safe checkpoint; colleagues can keep working."
 
-Ẩn dụ không thay cho specification. Trong thực tế, VM operations có hệ thống khóa/barrier/threads và yêu cầu invariants chặt hơn các động tác con người; không vì có một cơ chế cục bộ mà có thể áp nó cho mọi operation.
+Metaphors do not replace specifications. In practice, VM operations involve locks, barriers, threads, and stricter invariant requirements than human actions; having a local mechanism does not mean it can be applied to every operation.
 
-## 7. Một thread handshake và “handshake tất cả threads” cũng khác nhau
+## 7. Single-Thread Handshake and "All-Threads Handshake" Also Differ
 
-JEP 312 cho phép callback thực thi trên **một hoặc nhiều JavaThreads**. Nếu JVM yêu cầu callback cho một tập lớn, thậm chí toàn bộ JavaThreads, vẫn không tự động biến nó thành **global safepoint**.
-
-~~~text
-All-thread handshake (trực giác):
-
-A: ──[callback A]───► tiếp tục xử lý
-B: ─────────[callback B]──► tiếp tục xử lý
-C: ─────[callback C]──────► tiếp tục xử lý
-
-Mọi target nhận operation; không bắt buộc chờ kết thúc cùng một lúc.
-~~~
-
-Điểm khác:
-
-- Mỗi thread thực hiện callback khi ở **trạng thái an toàn của nó**.
-- Hoàn thành của một thread có thể cho phép **thread ấy chạy tiếp**, không phải tất cả cùng chờ một global resume barrier.
-- **Thời điểm xử lý trên A có thể khác thời điểm xử lý trên C**.
-- Một operation cần snapshot **toàn heap nhất quán tại cùng thời điểm** không thể cứ thay global safepoint bằng việc hỏi A hôm nay và hỏi C sau đó.
-- Nếu cơ chế VM cụ thể cần chờ tất cả callbacks hoàn thành để trả kết quả tổng hợp, thread **gọi yêu cầu** có thể phải đợi; điều này **không đồng nghĩa các target đã xử lý xong bị bắt đứng yên toàn thời gian**.
-
-### 7.1. Tính nhất quán: một ví dụ dữ liệu
-
-Giả sử A và B cùng tăng counters liên quan đến nhau:
+JEP 312 allows callbacks to execute on **one or more JavaThreads**. Even if the JVM requests a callback across a large set—or all JavaThreads—it does not automatically become a **global safepoint**.
 
 ~~~text
-t1: handshake A, đọc counterA=7
-t2: A và B tiếp tục thay đổi dữ liệu
-t3: handshake B, đọc counterB=10
+All-thread handshake (intuition):
+
+A: ──[callback A]───► continues processing
+B: ─────────[callback B]──► continues processing
+C: ─────[callback C]──────► continues processing
+
+All targets receive the operation; no forced wait for everyone to finish simultaneously.
 ~~~
 
-Không thể suy ra cặp `(7,10)` là một snapshot atomic của toàn hệ thống tại một thời điểm. Với nhu cầu một snapshot nhất quán, ứng dụng cần cơ chế synchronization hoặc protocol snapshot đúng theo nghiệp vụ; phía JVM cần global invariants tương ứng.
+Differences:
 
-**Nhận biết sai lầm:** “Handshakes đã gọi trên tất cả threads, vậy dữ liệu nhận được có nghĩa tất cả threads đã dừng cùng một lúc”. Điều đó **không** được JEP 312 bảo đảm.
+- Each thread executes the callback when in **its own safe state**.
+- Completion for one thread can allow **that thread to resume**, rather than all waiting on a global resume barrier.
+- **The execution timestamp on A can differ from the execution timestamp on C**.
+- An operation needing a **consistent whole-heap snapshot at one point in time** cannot simply replace a global safepoint by asking A now and C later.
+- If a specific VM mechanism must wait for all callbacks to finish to return an aggregated result, the **requesting thread** may wait; that **does not mean targets that already finished are forced to stay idle the whole time**.
 
-## 8. Cơ chế polling và trạng thái safepoint-safe
+### 7.1. Consistency: a data example
 
-HotSpot có cơ chế kiểm tra khi thread đang thực thi Java interpreted/JIT code ở những vị trí an toàn. JEP 312 gắn với **per-thread polling** để VM có thể yêu cầu một mục tiêu thay vì chỉ bật một yêu cầu global chung.
-
-Một đường đi đơn giản hóa:
+Suppose A and B both increment related counters:
 
 ~~~text
-VM/service cần handshake của JavaThread B
-           |
-           v
-Đưa operation vào trạng thái/queue tương ứng với B
-           |
-           v
-Kích hoạt polling/điều kiện xử lý tại B
-           |
-           +----> Nếu B chạy Java, B tới safe poll và tự xử lý
-           |
-           +----> Nếu VM xác minh B ở safe state thích hợp,
-                   VM thread có thể xử lý thay
-           |
-           v
-Callback được thực thi an toàn
-           |
-           v
-Dọn trạng thái handshake; B được tiếp tục khi điều kiện cho phép
+t1: handshake A, read counterA=7
+t2: A and B continue modifying data
+t3: handshake B, read counterB=10
 ~~~
 
-Đây là **mô hình kiến trúc** cho mục đích học, không phải lời hứa về cấu trúc queue cụ thể của mọi version HotSpot. Mã nguồn `handshake.cpp`/`handshake.hpp` có thể đổi chi tiết, locks, helper thread và cách poll giữa các release.
+One cannot infer that `(7,10)` is an atomic snapshot of the entire system at one instant. For a consistent snapshot, applications need business-appropriate synchronization or snapshot protocols; on the JVM side, corresponding global invariants are needed.
 
-### 8.1. Không đọc/ghi stack đang biến đổi tùy tiện
+**Spotting the fallacy:** "Handshakes were invoked on all threads, so the collected data means all threads stopped at the exact same moment." That is **not** guaranteed by JEP 312.
 
-Khi JavaThread đang chạy, stack/registers/GC roots của nó có thể thay đổi theo lệnh vừa thực thi. Nếu VM muốn kiểm tra thông tin nhạy cảm, nó phải đợi **trạng thái có invariants phù hợp** hoặc phối hợp thread đó. Callback chỉ được thực hiện khi điều kiện này đúng; đó là ý nghĩa của “handshake in safepoint-safe state”.
+## 8. Polling Mechanism and Safepoint-Safe State
 
-### 8.2. Không phải mọi request được xử lý ngay lập tức
+HotSpot has checks when a thread executes interpreted or JIT-compiled Java code at safe locations. JEP 312 ties into **per-thread polling** so the VM can signal a specific target instead of only raising a single shared global flag.
 
-Dù chỉ nhắm một thread, handshake có thể bị chậm vì:
-
-- Target chưa tới polling/safe transition thích hợp.
-- Target ở native/JNI/VM state cần protocol đặc biệt.
-- Thread đang trong điều kiện synchronization khó tiến triển.
-- Target có công việc dài ở một code path với tần suất kiểm tra hạn chế.
-- OS scheduler không cấp CPU ngay.
-- VM đang thực hiện hoặc đợi một operation khác cần phối hợp.
-- Locks/monitor contention hoặc điều kiện nội bộ của subsystem.
-
-Vì vậy **handshake nhỏ phạm vi** không phải **real-time deadline**. Nó làm giảm một **nguồn** overhead toàn cục, nhưng không bảo đảm latency bằng 0 hoặc thời gian chờ không giới hạn bằng một con số cố định.
-
-### 8.3. Native threads và JNI
-
-Một JavaThread thực thi native code không giống thread đang sửa Java heap qua bytecode. HotSpot có thể đánh giá liệu trạng thái đó safepoint-safe, cần xử lý callback thay, hay cần đợi transition. Khi quay lại Java, các safepoint/handshake checks liên quan vẫn áp dụng.
-
-**Không khẳng định** toàn bộ native OS threads bị ngừng tại global safepoint; cũng không khẳng định mọi thread JNI có thể bị thao tác callback ngay mà không cần kiểm tra trạng thái. Các chi tiết cụ thể phụ thuộc protocol và JDK.
-
-## 9. Những cải tiến mà JEP 312 cho phép, và giới hạn cần hiểu
-
-JEP 312 là một **building block** trong HotSpot:
-
-- Cho phép những subsystem chỉ cần làm việc với **một JavaThread** tránh yêu cầu global safepoint trong các trường hợp an toàn.
-- Tạo nền tảng cho các tối ưu **thread-local processing**, thread stack work/serviceability và công việc của GC ở các JDK sau.
-- Có thể giảm **tần suất hoặc phạm vi** các lần dừng toàn cục do những operation trước đây cần VM-wide coordination.
-- Có thể cải thiện scalability khi có rất nhiều JavaThreads.
-- Không bắt buộc thay đổi Java source của ứng dụng; API Java concurrency bình thường vẫn chạy.
-
-**Nhưng không được suy:**
-
-1. JEP 312 loại bỏ global safepoints.
-2. Nó biến một collector STW thành concurrent hoàn toàn.
-3. Mọi thread dump/stack trace trong mọi JDK chỉ dùng handshake.
-4. Mọi JVMTI operation có thể chạy mà không ngăn các threads khác.
-5. Các callback handshake là user-defined Java lambdas.
-6. Chi phí handshake luôn thấp hơn global safepoint trong mọi workload.
-7. Có handshake nghĩa ứng dụng không thể thấy latency spikes.
-8. Các optimization cũ/removed như **biased locking** là lời khuyên hiện đại để tận dụng JEP 312.
-
-### 9.1. Không dùng biased locking như ví dụ cấu hình ngày nay
-
-Tài liệu lịch sử về JEP 312 đôi khi nhắc khả năng hủy biased locks cục bộ thay vì dừng tất cả threads. Nhưng **biased locking đã bị vô hiệu hóa rồi bị loại bỏ trên các JDK mới hơn**. Bài học chỉ dùng ví dụ này như **bối cảnh lịch sử của động lực thiết kế**, không hướng dẫn bật `-XX:+UseBiasedLocking` hay các cờ liên quan trên JDK hiện đại.
-
-Cách học bền vững: tập trung vào **safepoint/handshake protocol**, chứ không dựa trên một tối ưu locking từng tồn tại rồi không còn.
-
-## 10. GC và handshakes: vì sao vẫn có Stop-the-World?
-
-Một bộ thu gom rác cần xem xét những object còn reachable và có thể cần cập nhật/di chuyển objects, GC roots hoặc class metadata. Cách thực hiện phụ thuộc thuật toán collector và pha cụ thể.
-
-- Với **G1**, những Young/Mixed pauses và đường Full GC vẫn có những đoạn **STW**.
-- Một số collectors hiện đại có nhiều công việc concurrent và dùng các kỹ thuật phối hợp thread tinh vi, trong đó thread-local processing có thể hữu ích.
-- Một số hoạt động trên **thread stacks/roots** có thể tối ưu bằng cơ chế per-thread handshakes khi invariants và collector cho phép.
-- Vẫn có các operation yêu cầu **global safepoint** hoặc một dạng toàn cục synchronization phù hợp.
-
-### 10.1. Không nên nói “có handshakes thì GC không pause”
-
-Hai yêu cầu khác nhau:
+A simplified path:
 
 ~~~text
-A. Operation: cập nhật/kiểm tra thông tin liên quan riêng thread B.
-   Có thể sử dụng thread-local handshake nếu invariants cho phép.
-
-B. Operation: xử lý heap/roots theo một global invariant cần
-   mutators dừng đồng thời.
-   Cần toàn cục synchronization/safepoint theo thuật toán.
+VM/service needs handshake on JavaThread B
+           |
+           v
+Enqueue operation into B's state/queue
+           |
+           v
+Arm polling / processing condition on B
+           |
+           +----> If B runs Java, B reaches safe poll and self-processes
+           |
+           +----> If VM verifies B is in an appropriate safe state,
+                  VM thread can process on its behalf
+           |
+           v
+Callback executes safely
+           |
+           v
+Clean up handshake state; B resumes when conditions allow
 ~~~
 
-JEP 312 làm trường hợp A dễ thực hiện hơn **không qua global safepoint**. Nó không tự biến B thành A.
+This is an **architectural model** for learning, not a promise about exact queue structures in every HotSpot version. `handshake.cpp`/`handshake.hpp` may change details, locks, helper threads, and polling methods between releases.
 
-### 10.2. Safepoint cho một VM operation chưa chắc là Full GC
+### 8.1. Do not arbitrarily read/write a mutating stack
 
-Log `Safepoint "G1CollectFull"` nói rõ một VM operation liên quan GC; nhưng JVM còn có safepoints cho những lý do khác. Đừng gộp **số lần safepoint** với **số lần Full GC**. Khi điều tra latency, phân loại cause và thời gian của từng loại event.
+While a JavaThread is running, its stack, registers, and GC roots can change with every executed instruction. If the VM wants to inspect sensitive info, it must wait for **a state with appropriate invariants** or coordinate that thread. Callbacks execute only when this holds; that is the meaning of "handshake in safepoint-safe state."
 
-### 10.3. G1 Full GC song song vẫn có STW
+### 8.2. Not every request is handled instantaneously
 
-**Parallel** Full GC (JEP 307, cũng của Java 10) nghĩa nhiều GC workers cùng làm việc **khi application đã tạm dừng**. Nó là khái niệm **khác** với JEP 312 thread-local handshakes. Một cơ chế song song hóa việc GC không đồng nghĩa có thể cho các Java mutators khác tiếp tục mà không ảnh hưởng invariants.
+Even when targeting a single thread, a handshake can be delayed because:
 
-## 11. Hệ quả về latency: phạm vi chờ quan trọng hơn số threads
+- The target has not yet reached a suitable polling/safe transition point.
+- The target is in a native/JNI/VM state needing a special protocol.
+- The thread is in synchronization conditions hindering progress.
+- The target has long work on a code path with limited check frequency.
+- The OS scheduler has not granted CPU time yet.
+- The VM is executing or waiting on another operation needing coordination.
+- Lock/monitor contention or subsystem-internal conditions.
 
-### 11.1. Global safepoint có hai phần độ trễ đáng phân tích
+Thus **narrow-scope handshake** does not mean **real-time deadline**. It reduces one **source** of global overhead, without guaranteeing zero latency or an upper bound fixed to a single number.
 
-Một mô hình khái niệm:
+### 8.3. Native threads and JNI
+
+A JavaThread executing native code differs from one modifying the Java heap via bytecode. HotSpot can evaluate whether that state is safepoint-safe, requires executing the callback on its behalf, or must wait for a transition. Upon returning to Java, relevant safepoint/handshake checks still apply.
+
+**Do not claim** all native OS threads are halted at a global safepoint; nor claim every JNI thread can have callbacks run immediately without state checks. Specific details depend on the protocol and JDK.
+
+## 9. Improvements Enabled by JEP 312 and Limits to Understand
+
+JEP 312 is a **building block** inside HotSpot:
+
+- Allows subsystems needing work on **a single JavaThread** to avoid requesting a global safepoint in safe cases.
+- Forms the basis for **thread-local processing** optimizations, thread stack/serviceability work, and GC improvements in later JDKs.
+- Can reduce the **frequency or scope** of global stops caused by operations that previously needed VM-wide coordination.
+- Can improve scalability when there are many JavaThreads.
+- Does not require changing application Java source; normal Java concurrency APIs continue to work.
+
+**But do not infer that:**
+
+1. JEP 312 eliminated global safepoints.
+2. It turned an STW collector into a fully concurrent one.
+3. Every thread dump/stack trace on every JDK uses only handshakes.
+4. Every JVMTI operation runs without blocking other threads.
+5. Handshake callbacks are user-defined Java lambdas.
+6. Handshake cost is always lower than a global safepoint in every workload.
+7. Having handshakes means an application can never see latency spikes.
+8. Legacy/removed optimizations such as **biased locking** are modern advice for leveraging JEP 312.
+
+### 9.1. Do not use biased locking as a modern configuration example
+
+Historical documents on JEP 312 sometimes mention revoking biased locks locally instead of stopping all threads. However, **biased locking was disabled and then removed in newer JDKs**. This lesson cites it only as **historical context for design motivation**, not as advice to enable `-XX:+UseBiasedLocking` or related flags on modern JDKs.
+
+A durable way to learn: focus on the **safepoint/handshake protocol**, rather than relying on a locking optimization that once existed and is now gone.
+
+## 10. GC and Handshakes: Why Does Stop-the-World Still Exist?
+
+A garbage collector must examine reachable objects and may need to update/relocate objects, GC roots, or class metadata. How this is done depends on the collector algorithm and specific phase.
+
+- In **G1**, Young/Mixed pauses and the Full GC path still contain **STW** phases.
+- Some modern collectors perform extensive concurrent work and use sophisticated thread coordination techniques where thread-local processing can help.
+- Certain operations on **thread stacks/roots** can be optimized via per-thread handshakes when invariants and the collector permit.
+- Operations requiring a **global safepoint** or suitable global synchronization still exist.
+
+### 10.1. Do not say "with handshakes, GC never pauses"
+
+Two different requirements:
+
+~~~text
+A. Operation: update/inspect info specific to thread B.
+   Can use a thread-local handshake if invariants permit.
+
+B. Operation: process heap/roots under a global invariant requiring
+   mutators to pause simultaneously.
+   Requires global synchronization/safepoint per the algorithm.
+~~~
+
+JEP 312 makes case A easier to do **without a global safepoint**. It does not magically turn B into A.
+
+### 10.2. A safepoint for a VM operation is not necessarily a Full GC
+
+A log `Safepoint "G1CollectFull"` explicitly names a GC-related VM operation; yet the JVM also triggers safepoints for other reasons. Do not conflate **safepoint count** with **Full GC count**. When investigating latency, classify the cause and duration of each event type.
+
+### 10.3. Parallel G1 Full GC is still STW
+
+**Parallel** Full GC (JEP 307, also in Java 10) means multiple GC workers operate concurrently with each other **while the application is paused**. It is a **different** concept from JEP 312 thread-local handshakes. Parallelizing GC work does not mean Java mutators can keep running without violating invariants.
+
+## 11. Latency Implications: Coordination Scope Matters More Than Thread Count
+
+### 11.1. Global safepoints have two main latency components to analyze
+
+A conceptual model:
 
 ~~~text
 Global elapsed time
-≈ thời gian các JavaThreads cần thiết đạt safepoint
-+ thời gian VM operation tại safepoint
-+ chi phí phát hành/khôi phục threads
+≈ time for required JavaThreads to reach safepoint
++ VM operation time at safepoint
++ thread release/resume overhead
 ~~~
 
-Trong log/JFR, các thành phần có thể được gắn tên khác nhau theo phiên bản. **Time to safepoint** lớn có thể do một thread chậm đến trạng thái an toàn; **time at safepoint** lớn có thể do chính operation như GC đang tốn thời gian.
+In logs/JFR, components may carry different names depending on version. Large **time to safepoint** can be caused by one thread reaching a safe state slowly; large **time at safepoint** can come from the operation itself (e.g., GC) taking time.
 
-Không gộp hết thành “thời gian GC dừng”, đặc biệt khi không phải event nào cũng là GC.
+Do not lump everything together as "GC stop time," especially when not every event is GC.
 
-### 11.2. Thread-local handshake có phạm vi chờ khác
+### 11.2. Thread-local handshakes have a different waiting scope
 
-Một yêu cầu chỉ nhắm B có thể cần chờ **B** trở nên safepoint-safe, xử lý callback rồi tiếp tục. Threads A/C không tự bị chặn chỉ vì B chưa hoàn thành. Nếu yêu cầu nhắm 100 threads, việc hoàn tất toàn operation có thể cần chờ 100 callbacks, nhưng từng target có thể được giải phóng độc lập.
+A request targeting only B may need to wait for **B** to become safepoint-safe, run the callback, and resume. Threads A/C are not directly blocked merely because B has not finished yet. If a request targets 100 threads, completing the whole operation may require waiting for 100 callbacks, yet each target can be released independently.
 
-**Ý nghĩa performance:** Nếu một thread C bị chậm reaching safepoint, global safepoint có thể bị chậm bởi C; handshake chỉ cho B thường **không phải đợi C**. Tuy vậy locks/VM operations/scheduler có thể gây phụ thuộc gián tiếp; đừng quảng cáo “handshake B không bao giờ chịu ảnh hưởng C”.
+**Performance implication:** If thread C is slow reaching a safepoint, a global safepoint can be delayed by C; a handshake solely for B generally **does not have to wait for C**. Still, locks, VM operations, or the scheduler can cause indirect dependencies; never advertise "handshaking B can never be affected by C."
 
-### 11.3. Không có công thức speedup universal
+### 11.3. No universal speedup formula
 
-Không thể viết “1000 threads thì handshakes nhanh gấp 1000” hay “mỗi handshake tốn đúng một poll”. Workload, thread state, machine topology, VM implementation, số targets và operations cùng lúc đều ảnh hưởng.
+You cannot state "with 1000 threads, handshakes are 1000x faster" or "each handshake costs exactly one poll." Workload, thread states, machine topology, VM implementation, target count, and concurrent operations all matter.
 
-Hãy đo **latency distribution** của request thật, **global safepoint pauses**, GC latency và số lượng VM operations. Dùng JFR/GC logs/async profiler phù hợp với môi trường, không suy hiệu quả chỉ từ tên JEP.
+Measure real request **latency distributions**, **global safepoint pauses**, GC latency, and VM operation counts. Use JFR/GC logs/async profilers suitable for your environment, rather than deducing performance solely from a JEP name.
 
-## 12. Ví dụ Java 17+ độc lập: mô phỏng phạm vi phối hợp
+## 12. Standalone Java 17+ Example: Simulating Coordination Scope
 
-**Lưu ý rất quan trọng về tính đúng đắn:** Không có public Java API để yêu cầu HotSpot thực hiện `Handshake::execute` cho một arbitrary JavaThread. Chương trình dưới đây dùng **hai application workers**, queue và `CountDownLatch` để **mô phỏng khác biệt về phạm vi phối hợp**. Nó **không phải** mã gọi JEP 312 bên trong JVM. Sau phần mô phỏng, chương trình gọi `System.gc()` trong một môi trường thử đã kiểm soát để tạo một event global safepoint có thể quan sát trong log.
+**Critical note on accuracy:** There is no public Java API to instruct HotSpot to execute `Handshake::execute` for an arbitrary JavaThread. The program below uses **two application workers**, queues, and `CountDownLatch` to **simulate the difference in coordination scope**. It is **not** code invoking JEP 312 inside the JVM. After the simulation, the program invokes `System.gc()` in a controlled test environment to trigger an observable global safepoint event in the logs.
 
-### 12.1. Mô hình logic
+### 12.1. Logical model
 
 ~~~text
-Lượt 1 – Chỉ giữ target:
-  target: [job checkpoint -> đợi release]  ... rồi tiếp tục
-  other:  [làm xong một job]               ... vẫn hoạt động
+Round 1 – Hold only target:
+  target: [job checkpoint -> wait for release]  ... then resume
+  other:  [finishes a job]                      ... stays active
 
-Lượt 2 – Giữ cả hai workers:
-  target: [checkpoint] ... bị giữ tới releaseBoth
-  other:  [checkpoint] ... bị giữ tới releaseBoth
-  jobs tiếp sau: chưa được chạy khi cả hai workers vẫn bị giữ
-  releaseBoth -> cả hai tiếp tục và chạy jobs sau barrier
+Round 2 – Hold both workers:
+  target: [checkpoint] ... held until releaseBoth
+  other:  [checkpoint] ... held until releaseBoth
+  subsequent jobs: not run while both workers are held
+  releaseBoth -> both resume and execute post-barrier jobs
 ~~~
 
-Đây là **application-level cooperative controls** để minh họa, khác hoàn toàn một VM global safepoint: ngoài hai demo workers, main thread và các JVM threads khác vẫn chạy. Khi global safepoint thật diễn ra, protocol của HotSpot áp dụng cho các JavaThreads mà JVM cần dừng.
+These are **application-level cooperative controls** for illustration, completely different from a VM global safepoint: beyond the two demo workers, the main thread and other JVM threads keep running. When a real global safepoint occurs, HotSpot's protocol applies to the JavaThreads the JVM needs to stop.
 
-### 12.2. Chương trình Java đầy đủ
+### 12.2. Complete Java program
 
-Lưu đúng tên **`HandshakeScopeDemo.java`**:
+Save with exact name **`HandshakeScopeDemo.java`**:
 
 ~~~java
 import java.util.concurrent.BlockingQueue;
@@ -496,7 +496,7 @@ public final class HandshakeScopeDemo {
 }
 ~~~
 
-### 12.3. Lệnh compile và chạy đã kiểm thử
+### 12.3. Verified compile and run commands
 
 ~~~bash
 javac --release 17 -encoding UTF-8 HandshakeScopeDemo.java
@@ -508,25 +508,25 @@ java -XX:+UseG1GC \
      HandshakeScopeDemo
 ~~~
 
-Với Windows PowerShell, dùng một dòng vì POSIX `\` không phải dấu nối dòng PowerShell:
+On Windows PowerShell, use a single line because POSIX `\` is not a PowerShell line-continuation character:
 
 ~~~powershell
 javac --release 17 -encoding UTF-8 HandshakeScopeDemo.java
 java -XX:+UseG1GC -XX:-DisableExplicitGC -XX:-ExplicitGCInvokesConcurrent "-Xlog:handshake=debug,safepoint=info:file=vm.log" HandshakeScopeDemo
 ~~~
 
-Các cờ:
+Flags:
 
-- `UseG1GC`: chọn G1 collector để event explicit GC dễ nhận diện.
-- `DisableExplicitGC` ở trạng thái `-`: không bỏ qua `System.gc()` trong môi trường thử.
-- `ExplicitGCInvokesConcurrent` ở trạng thái `-`: tránh chuyển explicit request sang đường concurrent trong cấu hình HotSpot thử.
-- `-Xlog:...:file=vm.log`: đưa diagnostic logs vào **file**, không làm lẫn stdout.
-- `handshake=debug` có thể không tạo log nếu workload không kích hoạt event được JVM log ở level ấy. **Không thấy log handshake không chứng minh JEP 312 bị tắt**.
-- `safepoint=info`: log những event global safepoint được HotSpot ghi ở level đó.
+- `UseG1GC`: selects the G1 collector so explicit GC events are easy to identify.
+- `DisableExplicitGC` with `-`: ensures `System.gc()` is not ignored in the test environment.
+- `ExplicitGCInvokesConcurrent` with `-`: avoids redirecting the explicit request to a concurrent path in the HotSpot test configuration.
+- `-Xlog:...:file=vm.log`: writes diagnostic logs to a **file**, keeping stdout clean.
+- `handshake=debug` may produce no log lines if the workload triggers no events logged at that level by the JVM. **Absence of handshake logs does not prove JEP 312 is disabled**.
+- `safepoint=info`: logs global safepoint events emitted by HotSpot at that level.
 
-**Không đặt `System.gc()` thường xuyên vào production để “giám sát handshake”**; đây là thao tác thử, có thể gây STW pause. Trên VM/collector/config khác, yêu cầu GC có thể được bỏ qua/chuyển kiểu và không tạo chính xác event như ví dụ.
+**Do not put frequent `System.gc()` calls in production to "monitor handshakes"**; this is a test operation and can cause STW pauses. On another VM/collector/config, the GC request may be ignored or redirected and might not produce the exact same event as the example.
 
-### 12.4. Stdout chính xác đã kiểm chứng
+### 12.4. Verified exact stdout
 
 ~~~text
 single-target-held=true
@@ -538,35 +538,35 @@ tasks-after-release=2
 workers-finished=true
 ~~~
 
-Các dòng này độc lập với ID thread và thời điểm scheduler chạy, vì chương trình dùng latches để đồng bộ việc in. Trong một máy cực chậm/đang bị treo lâu, timeout 5 giây có thể làm demo ném exception thay vì in hết; đây là **giới hạn chủ đích của test**, không phải một cam kết độ trễ handshake của VM.
+These lines are independent of thread IDs and scheduler timing because the program uses latches to synchronize printing. On an extremely slow or long-stalled machine, the 5-second timeout may cause the demo to throw an exception rather than print everything; this is an **intentional test guard**, not a VM handshake latency guarantee.
 
-### 12.5. Giải thích từng dòng
+### 12.5. Line-by-line explanation
 
-1. `single-target-held=true`: sau khi target báo sẵn sàng, latch release của target chưa mở.
-2. `other-progressed=true`: worker khác đã thực hiện xong job trong lúc target vẫn đang giữ checkpoint.
-3. `target-resumed=true`: target tiếp tục xử lý job sau khi riêng latch của nó được mở.
-4. `both-workers-held=true`: hai demo workers đã đạt barrier và chưa được giải phóng.
-5. `tasks-before-release=0`: hai task xếp **sau barrier** chưa được worker nào chạy khi cả hai đang bị giữ.
-6. `tasks-after-release=2`: cả hai workers xử lý xong tác vụ sau khi giải phóng barrier.
-7. `workers-finished=true`: workers đã kết thúc có kiểm soát và join thành công.
+1. `single-target-held=true`: after `target` signaled ready, `target`'s release latch was still closed.
+2. `other-progressed=true`: the other worker completed a job while `target` was still held at the checkpoint.
+3. `target-resumed=true`: `target` processed its next job once its own latch opened.
+4. `both-workers-held=true`: both demo workers reached the barrier and had not yet been released.
+5. `tasks-before-release=0`: neither of the two tasks queued **after the barrier** had run while both workers were held.
+6. `tasks-after-release=2`: both workers finished their tasks after the barrier was released.
+7. `workers-finished=true`: workers exited cleanly and joined successfully.
 
-**Cảnh báo diễn giải:** Những số `0` và `2` là **kết quả của hàng đợi/hợp tác của ứng dụng**, không phải thống kê global safepoint do HotSpot báo. Mô hình global ở đây là “chặn cả hai demo workers”, không chặn toàn bộ JVM.
+**Interpretation warning:** The numbers `0` and `2` are **results of application queues/cooperation**, not global safepoint statistics reported by HotSpot. The global model here is "blocking both demo workers," not blocking the entire JVM.
 
-### 12.6. Xác minh global safepoint thật trong log
+### 12.6. Verifying a real global safepoint in the log
 
-Sau lệnh Java:
+After the Java command:
 
 ~~~bash
 grep -i safepoint vm.log
 ~~~
 
-hoặc PowerShell:
+or in PowerShell:
 
 ~~~powershell
 Select-String -Path .\vm.log -Pattern "Safepoint"
 ~~~
 
-Trong JDK/HotSpot đã kiểm thử, log có event tương đương:
+In the tested JDK/HotSpot, the log contains an event equivalent to:
 
 ~~~text
 [info][safepoint] Safepoint "G1CollectFull",
@@ -577,13 +577,13 @@ Trong JDK/HotSpot đã kiểm thử, log có event tương đương:
   Total: ... ns
 ~~~
 
-Dòng trên **rút gọn các số/timestamp tùy môi trường**, không phải output byte-for-byte. Sự kiện này được kích hoạt bởi `System.gc()` trong cấu hình thử và là **global safepoint thật**, khác với latches mô phỏng phía trên.
+The output above **abbreviates environment-specific numbers/timestamps** and is not byte-for-byte output. This event was triggered by `System.gc()` in the test configuration and is a **real global safepoint**, distinct from the simulated latches above.
 
-Trong lần chạy HotSpot JDK hiện có, logfile có global safepoint `G1CollectFull` và không in dòng handshake debug; điều đó hoàn toàn phù hợp vì demo Java **không trực tiếp yêu cầu VM handshake**, và mức logging/operation nội bộ còn tùy version.
+In this HotSpot JDK run, the logfile recorded the global safepoint `G1CollectFull` and printed no handshake debug lines; that is completely expected because the Java demo **does not directly request a VM handshake**, and logging/internal operations also depend on the version.
 
-## 13. Tại sao `Thread.getStackTrace()` hoặc `ThreadMXBean` không phải public handshake API?
+## 13. Why Aren't `Thread.getStackTrace()` or `ThreadMXBean` Public Handshake APIs?
 
-`Thread.getStackTrace()`, `Thread.getAllStackTraces()` và `ThreadMXBean.getThreadInfo(...)` là **Java management/diagnostic APIs** dùng để lấy thông tin thread.
+`Thread.getStackTrace()`, `Thread.getAllStackTraces()`, and `ThreadMXBean.getThreadInfo(...)` are **Java management/diagnostic APIs** used to retrieve thread information.
 
 ~~~java
 Thread target = Thread.currentThread();
@@ -591,400 +591,400 @@ StackTraceElement[] stack = target.getStackTrace();
 System.out.println(stack.length > 0);
 ~~~
 
-Ví dụ này chỉ cho thấy **public stack inspection**. Nó không nói callback HotSpot handshake được phát cho target, không bảo đảm runtime dùng hay không dùng global safepoint, và không cho Java program kiểm soát cách HotSpot thu thập stack.
+This example shows only **public stack inspection**. It does not state that a HotSpot handshake callback is dispatched to the target, does not guarantee whether the runtime uses or avoids a global safepoint, and does not let a Java program control how HotSpot collects stacks.
 
-**Không suy diễn:**
+**Do not infer:**
 
-- “Vì chỉ yêu cầu stack của B nên chắc chắn JVM dùng local handshake cho B”.
-- “Vì gọi `getAllStackTraces()` nên chắc chắn JVM dừng toàn bộ ứng dụng”.
-- “Một snapshot stack do API trả về là atomic snapshot của mọi threads”.
-- “Đọc thread info là thao tác không có pause/overhead”.
+- "Because only B's stack was requested, the JVM definitely used a local handshake for B."
+- "Because `getAllStackTraces()` was called, the JVM definitely stopped the whole application."
+- "A stack snapshot returned by the API is an atomic snapshot of all threads."
+- "Reading thread info is an operation with zero pause/overhead."
 
-Điều JVM dùng để implement diagnostic API là **chi tiết có thể thay theo JDK, vendor, flags và trạng thái thread**. Nếu mục tiêu là tối ưu production profiling, đo trực tiếp với JFR/appropriate profiler và kiểm JDK release notes, không chỉ nhìn tên method.
+How the JVM implements diagnostic APIs is an **implementation detail that can vary by JDK, vendor, flags, and thread state**. If your goal is optimizing production profiling, measure directly with JFR/an appropriate profiler and check JDK release notes rather than guessing from method names.
 
-### 13.1. Public API nào liên quan đến quản lý threads?
+### 13.1. Which public APIs relate to managing threads?
 
-- `Thread.interrupt()`: yêu cầu một thread hợp tác thoát các thao tác interruptible hoặc kiểm trạng thái interrupt; không phải handshake VM.
-- `Thread.join()`: thread gọi chờ target kết thúc; không phải global safepoint.
-- `CountDownLatch`/`Phaser`/`CyclicBarrier`: đồng bộ có chủ đích của application threads; không tự thực hiện JVM safepoint.
-- `LockSupport.park/unpark`: primitive quản lý parking; không cho quyền đọc stack bất kỳ thread đang chạy.
-- `ThreadLocal`: lưu state theo thread; tên chứa “thread local” nhưng **không liên quan trực tiếp** đến JEP 312.
-- `ThreadMXBean` và `JFR`: công cụ quan sát; không phải API phát arbitrary handshake callback.
+- `Thread.interrupt()`: asks a thread to cooperatively exit interruptible operations or check interrupt state; not a VM handshake.
+- `Thread.join()`: caller waits for target to finish; not a global safepoint.
+- `CountDownLatch`/`Phaser`/`CyclicBarrier`: intentional synchronization of application threads; do not execute JVM safepoints on their own.
+- `LockSupport.park/unpark`: parking management primitives; do not grant permission to read arbitrary running thread stacks.
+- `ThreadLocal`: per-thread state storage; its name contains "thread local" yet it is **not directly related** to JEP 312.
+- `ThreadMXBean` and `JFR`: observation tools; not APIs to dispatch arbitrary handshake callbacks.
 
-### 13.2. Tránh những API dừng thread không an toàn
+### 13.2. Avoid unsafe thread-stopping APIs
 
-Các thao tác kiểu `Thread.stop`, `Thread.suspend` và `Thread.resume` đã bị deprecated/loại bỏ hoặc bị cảnh báo mạnh trong Java hiện đại vì nguy cơ làm hỏng invariants/giữ locks/corrupt state. **Không** dùng chúng để mô phỏng hoặc “tự cài đặt thread-local handshake” trong ứng dụng.
+Operations like `Thread.stop`, `Thread.suspend`, and `Thread.resume` have been deprecated/removed or strongly warned against in modern Java due to severe risks of breaking invariants, retaining locks, or corrupting state. **Do not** use them to mimic or "self-implement thread-local handshakes" in applications.
 
-Thay vào đó, dùng **cooperative cancellation**, interruption, latches, executors và structured concurrency theo API/JDK hỗ trợ khi bài toán thực là phối hợp application threads.
+Instead, use **cooperative cancellation**, interruption, latches, executors, and structured concurrency per supported API/JDK when the real problem is coordinating application threads.
 
-## 14. Logging: phân biệt event safepoint và handshake
+## 14. Logging: Distinguishing Safepoint and Handshake Events
 
-### 14.1. Hỏi JDK hiện tại có log tags nào
+### 14.1. Query which log tags the current JDK supports
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-Tìm những tags như `safepoint` và `handshake` khi HotSpot version hỗ trợ. Không ghi cứng một tổ hợp tags mà chưa kiểm runtime, vì JVM vendors và các releases có thể khác chi tiết diagnostic logging.
+Look for tags such as `safepoint` and `handshake` when supported by the HotSpot version. Do not hardcode tag combinations without checking the runtime, as JVM vendors and releases can differ in diagnostic logging details.
 
-### 14.2. Chỉ quan sát global safepoints
+### 14.2. Observing only global safepoints
 
 ~~~bash
 java -Xlog:safepoint=info:file=safepoints.log -jar app.jar
 ~~~
 
-Nếu cần chi tiết hơn trên HotSpot hỗ trợ:
+If more detail is needed on a supporting HotSpot:
 
 ~~~bash
 java -Xlog:safepoint*=debug:file=safepoint-detail.log -jar app.jar
 ~~~
 
-Giải thích:
+Explanation:
 
-- `safepoint=info` thường tập trung vào các events toàn cục.
-- `safepoint*=debug` bật thêm tag combinations/verbosity; có thể tạo nhiều log/overhead.
-- **Không có event global safepoint trong một khoảng** không đồng nghĩa “không có handshake”.
-- **Có event safepoint** không có nghĩa JEP 312 bị tắt hay mọi VM operation bắt buộc STW.
+- `safepoint=info` generally focuses on global events.
+- `safepoint*=debug` enables additional tag combinations/verbosity; can generate significant log volume/overhead.
+- **Absence of global safepoint events in an interval** does not mean "no handshakes occurred."
+- **Presence of safepoint events** does not mean JEP 312 is disabled or every VM operation requires STW.
 
-### 14.3. Quan sát handshake (best-effort)
+### 14.3. Observing handshakes (best-effort)
 
 ~~~bash
 java -Xlog:handshake=debug:file=handshakes.log -jar app.jar
 ~~~
 
-Log level/tag có thể không xuất bản tất cả internal handshakes ở mức đó; nội dung log phụ thuộc JDK và subsystem. Không cố kết luận handshake count bằng cách đếm vài dòng log khi docs JDK không cam kết mức bao phủ đó.
+Log levels/tags may not emit all internal handshakes at that level; log content depends on the JDK and subsystem. Do not try to determine exact handshake counts by counting a few log lines when JDK docs do not promise that coverage.
 
-### 14.4. Không dùng log verbose mặc định ở mọi production instance
+### 14.4. Do not enable verbose logging by default on every production instance
 
-- Logging trace/debug có thể ảnh hưởng throughput và I/O.
-- Phải giới hạn size/rotation/retention; dữ liệu thread names/stacks có thể chứa thông tin nhạy cảm.
-- Nên bật thử trong môi trường đại diện hoặc trong khoảng giới hạn, dưới các cơ chế vận hành phù hợp.
-- Đọc bản chính xác của JDK manual để xác định logging syntax và available tags.
-- Khi so latency, bảo đảm biến logging không khác giữa baseline và phương án thử.
+- Trace/debug logging can impact throughput and I/O.
+- Size/rotation/retention must be bounded; thread names/stacks can contain sensitive info.
+- Enable experimentally in representative environments or for bounded intervals under appropriate operational controls.
+- Read the exact JDK manual to confirm logging syntax and available tags.
+- When comparing latency, ensure logging variables do not differ between baseline and test configurations.
 
-## 15. JFR và safepoint analysis
+## 15. JFR and Safepoint Analysis
 
-**Java Flight Recorder (JFR)** giúp thu thập các events runtime (tùy cấu hình recording, threshold và JDK version). Các sự kiện liên quan đến safepoints có thể xuất hiện với tên như:
+**Java Flight Recorder (JFR)** helps capture runtime events (depending on recording configuration, thresholds, and JDK version). Events related to safepoints may appear with names such as:
 
 - `jdk.SafepointBegin`.
 - `jdk.SafepointEnd`.
 - `jdk.SafepointStateSynchronization`.
-- `jdk.ExecuteVMOperation` (có field về VM operation/safepoint trong bản hỗ trợ).
-- Các GC-related events khác để biết pause/cause.
+- `jdk.ExecuteVMOperation` (carrying VM operation/safepoint fields in supporting builds).
+- Other GC-related events to determine pause/cause.
 
-**Không phải JFR trên mọi JDK sẽ có cùng tập event đã bật mặc định hoặc cùng threshold**, và không phải mọi thread-local handshake đều có một event JFR riêng có thể quan sát được.
+**Not every JDK's JFR has the same default enabled event set or thresholds**, and not every thread-local handshake has its own observable JFR event.
 
-### 15.1. Một workflow quan sát hiện hành
+### 15.1. A current observation workflow
 
-1. Tạo JFR recording theo chính sách của ứng dụng/JDK.
-2. Chạy workload đại diện.
-3. Mở recording bằng JDK Mission Control hoặc dùng `jfr print` (khi CLI hỗ trợ).
-4. Xem các global safepoint events, VM operation names và thời lượng.
-5. Liên hệ với GC pause, thread counts, CPU saturation và request latency.
-6. Nếu cần hiểu một subsystem cụ thể có dùng handshakes hay không, tham khảo docs/changelog/mã nguồn HotSpot **đúng release**, không đoán chỉ từ profile đồ họa.
+1. Create a JFR recording according to application/JDK policy.
+2. Run a representative workload.
+3. Open the recording in JDK Mission Control or run `jfr print` (where supported by CLI).
+4. Inspect global safepoint events, VM operation names, and durations.
+5. Correlate with GC pauses, thread counts, CPU saturation, and request latency.
+6. If you need to know whether a specific subsystem uses handshakes, consult docs/changelogs/HotSpot source **for the exact release** rather than guessing from graphical profiles.
 
-Ví dụ CLI để xem một số event (thay file bằng recording thật):
+Example CLI to inspect some events (substitute your actual recording file):
 
 ~~~bash
 jfr print --events jdk.SafepointBegin,jdk.SafepointEnd recording.jfr
 ~~~
 
-Chỉ chạy khi file `recording.jfr` thực sự có; event nào không được thu thập sẽ không xuất hiện. Không cần dùng `Thread.stop` hoặc ép Full GC để ghi JFR trong workload production.
+Run only when `recording.jfr` actually exists; uncollected events will not appear. Never use `Thread.stop` or force Full GCs to record JFR on production workloads.
 
-### 15.2. Phân loại thời gian
+### 15.2. Classifying durations
 
-Nếu có global safepoint dài:
+If there is a long global safepoint:
 
-- **Reaching safepoint** lớn: xem vì sao JavaThreads đến điểm an toàn chậm.
-- **At safepoint** lớn: xem VM operation/GC làm việc gì.
-- **Leaving safepoint** lớn: xem thời gian giải phóng/khôi phục.
-- **Request latency** lớn nhưng không có safepoint tương ứng: kiểm CPU scheduling, locks, DB/network, JIT, OS và các nguyên nhân khác.
-- **Lượng handshake work** cao không tự đồng nghĩa có global pauses: cần phân biệt phạm vi cục bộ và chi phí tổng thể.
+- Large **Reaching safepoint**: investigate why JavaThreads reached the safe point slowly.
+- Large **At safepoint**: investigate what the VM operation/GC was doing.
+- Large **Leaving safepoint**: inspect release/restoration duration.
+- High **request latency** with no matching safepoint: check CPU scheduling, locks, DB/network, JIT, OS, and other causes.
+- High **handshake work volume** does not automatically imply global pauses: separate local scope from aggregate overhead.
 
-## 16. Thread states, native code và những cạnh biên cần hiểu
+## 16. Thread States, Native Code, and Edge Cases to Understand
 
-### 16.1. Thread không chạy Java lúc yêu cầu đến
+### 16.1. Thread not running Java when a request arrives
 
-Nếu một JavaThread đang:
+If a JavaThread is:
 
-- Blocked trong JVM primitive;
-- Chờ I/O;
-- Đang ở native code/JNI;
-- Bị preempted bởi OS;
-- Đang thực thi JIT code hoặc compiler-generated code;
+- Blocked in a JVM primitive;
+- Waiting on I/O;
+- In native code/JNI;
+- Preempted by the OS;
+- Executing JIT or compiler-generated code;
 
-HotSpot có các cơ chế/điều kiện khác nhau để xác định thread đã safepoint-safe hay cần đợi nó thực hiện một transition/poll phù hợp. **Không** tạo thuật toán đơn giản “luôn interrupt để ép đến handshake” vì nó không tương ứng protocol của VM.
+HotSpot has distinct mechanisms/conditions to determine whether the thread is already safepoint-safe or must wait until it performs a suitable transition/poll. **Do not** invent a simplistic algorithm like "always interrupt to force a handshake" because it does not match the VM protocol.
 
-### 16.2. Non-target threads có thể vẫn bị chặn bởi nguyên nhân khác
+### 16.2. Non-target threads can still be blocked for other reasons
 
-Một handshake đối với B không yêu cầu global safepoint, nhưng A có thể không tiến triển vì:
+A handshake for B does not require a global safepoint, yet A may fail to progress because:
 
-- A đang chờ lock do B nắm.
-- A bị thiếu CPU scheduler time.
-- Cùng lúc VM có GC STW.
-- A tự chờ network, I/O, conditions.
-- A bị backpressure hoặc thread pool starvation.
+- A is waiting on a lock held by B.
+- A is starved of CPU scheduler time.
+- Concurrently, the VM runs an STW GC.
+- A itself is waiting on network, I/O, or conditions.
+- A suffers backpressure or thread pool starvation.
 
-Do đó tính đúng đắn là **“cơ chế handshake cục bộ không tự buộc non-target threads dừng”**, không phải **“mọi non-target threads luôn chạy liên tục không một gián đoạn”**.
+Therefore, the accurate statement is **"the local handshake mechanism does not itself force non-target threads to stop,"** not **"all non-target threads always run continuously without any interruption."**
 
-### 16.3. Đợi tại safe state không có nghĩa ứng dụng phải gọi `Thread.yield`
+### 16.3. Waiting at a safe state does not mean the app must call `Thread.yield`
 
-Interpreter/JIT/VM quản lý safepoint polling. Developer không phải chèn `Thread.yield()` hoặc `sleep(1)` vào các loops để “JEP 312 hoạt động”. Sửa ứng dụng bằng cách thêm sleep để chữa một issue handshake chưa được chẩn đoán có thể làm throughput và latency tệ đi.
+The interpreter/JIT/VM manages safepoint polling. Developers do not need to insert `Thread.yield()` or `sleep(1)` into loops to "make JEP 312 work." Patching an application by adding sleeps to fix an undiagnosed handshake issue can worsen both throughput and latency.
 
-## 17. Java 21+ virtual threads và cách tránh kết luận sai
+## 17. Java 21+ Virtual Threads and Avoiding Wrong Conclusions
 
-Từ Java 21, **virtual threads** trở thành tính năng chuẩn (JEP 444). Virtual threads của Java API không tương ứng 1:1 với một native OS thread trong suốt vòng đời: chúng có thể được mount/unmount trên **carrier platform threads**.
+Since Java 21, **virtual threads** became a standard feature (JEP 444). Java API virtual threads do not map 1:1 to a native OS thread across their entire lifecycle: they can be mounted/unmounted onto **carrier platform threads**.
 
-JEP 312 là **cơ chế HotSpot xử lý JavaThread/VM runtime**, nên đừng suy:
+JEP 312 is a **HotSpot mechanism for handling JavaThreads/VM runtime**, so do not assume:
 
-- “Một virtual thread tương ứng một handshake poll page riêng y hệt một OS thread”.
-- “Có một triệu virtual threads thì VM phải handshake đồng thời một triệu kernel threads”.
-- “Thread-local handshake là API public để suspend một virtual thread”.
-- “Global safepoint không ảnh hưởng virtual-thread workloads”.
+- "One virtual thread corresponds to its own handshake poll page just like an OS thread."
+- "With one million virtual threads, the VM must handshake one million kernel threads simultaneously."
+- "Thread-local handshake is a public API to suspend a virtual thread."
+- "Global safepoints do not affect virtual-thread workloads."
 
-Các luồng carrier, heap roots, continuation stacks và runtime scheduler có những quy tắc an toàn riêng. Nếu nghiên cứu tác động handshake với virtual threads, cần đọc tài liệu và mã nguồn JVM **đúng JDK version**. Để học phạm vi cục bộ vs toàn cục của JEP 312, hãy dùng mô hình JavaThreads/HotSpot trước khi áp ra hệ virtual threads.
+Carriers, heap roots, continuation stacks, and runtime schedulers have their own safety rules. If investigating handshake impacts with virtual threads, read documentation and JVM source **for the exact JDK version**. To learn local vs. global scope of JEP 312, master the JavaThreads/HotSpot model before applying it to virtual-thread systems.
 
-## 18. Thí nghiệm performance: đánh giá đúng lợi ích của local coordination
+## 18. Performance Experiments: Properly Evaluating Local Coordination Benefits
 
-Một test có hai luồng trong vài mili-giây **không đủ** để đo JVM handshake improvements. Phân tích performance có trách nhiệm cần:
+A two-thread test lasting a few milliseconds **is insufficient** to measure JVM handshake improvements. Responsible performance analysis requires:
 
-1. Chốt JDK build/vendor và VM flags.
-2. Dùng workload thật hoặc workload có stress phù hợp.
-3. Xác định operation đang quan tâm có **thực sự dùng thread-local handshake** trên JDK đó không.
-4. Không giả định Java public API tương đương một internal handshake.
-5. Đo global safepoint count và các thời lượng; dùng JFR/`-Xlog:safepoint`.
-6. Đo throughput/latency application, nhất là p95/p99.
-7. Xem số platform JavaThreads, thời gian ở JNI/native và độ bận CPU.
-8. Ghi GC type/heap, JIT, allocation rate, class loading và thread dumps liên quan.
-9. So các cấu hình có cùng CPU/memory resources và IO load.
-10. Lặp nhiều lần, xem distributions thay vì một số thời gian “đẹp”.
-11. Phân biệt giảm **time-to-safepoint** với giảm **VM operation duration**.
-12. Kiểm các tác động phụ: CPU overhead của nhiều local callbacks/diagnostics.
-13. Không tự bật cờ JVM experimental/removed chỉ để kỳ vọng local handshake.
-14. Báo rõ giới hạn: kết quả một JDK không tự đúng trên mọi JVM implementation.
+1. Locking down JDK build/vendor and VM flags.
+2. Using real workloads or appropriate stress workloads.
+3. Verifying whether the operation of interest **actually uses thread-local handshakes** on that JDK.
+4. Not assuming a Java public API equals an internal handshake.
+5. Measuring global safepoint counts and durations using JFR/`-Xlog:safepoint`.
+6. Measuring application throughput/latency, especially p95/p99.
+7. Checking platform JavaThread counts, JNI/native time, and CPU busyness.
+8. Recording GC type/heap, JIT, allocation rate, class loading, and relevant thread dumps.
+9. Comparing configurations with identical CPU/memory resources and I/O load.
+10. Repeating runs and inspecting distributions instead of a single "pretty" number.
+11. Separating reductions in **time-to-safepoint** from reductions in **VM operation duration**.
+12. Checking side effects: CPU overhead from many local callbacks/diagnostics.
+13. Not enabling experimental/removed JVM flags just expecting local handshakes.
+14. Clearly stating limits: results on one JDK do not automatically hold across all JVM implementations.
 
-### 18.1. Ví dụ giả định về scope
+### 18.1. Hypothetical scope example
 
-Giả sử có 500 platform threads, một operation chỉ cần kiểm trạng thái thread số 7:
+Suppose there are 500 platform threads and an operation only needs to check the state of thread #7:
 
 ~~~text
-Trước khi có cơ chế cục bộ phù hợp:
-  có thể cần phối hợp hàng trăm threads qua global safepoint
+Before an appropriate local mechanism existed:
+  might need to coordinate hundreds of threads via a global safepoint
 
-Với JEP 312 khi operation đủ điều kiện:
-  yêu cầu handshake cho thread 7;
-  các threads còn lại không phải target của operation này
+With JEP 312 when the operation qualifies:
+  request handshake for thread 7;
+  remaining threads are not targets of this operation
 ~~~
 
-Đây là minh họa **về phạm vi**, không phải số đo giảm 500 lần. Nếu thread 7 đang ở vị trí không an toàn hoặc operation bị nghẽn bởi lock, handshake vẫn có thể chậm. Nếu operation thực sự đòi toàn heap đồng bộ, global safepoint vẫn có thể là phương án đúng.
+This illustrates **scope**, not a 500x speedup measurement. If thread 7 is in an unsafe position or the operation is blocked on a lock, the handshake can still be slow. If the operation genuinely demands whole-heap synchronization, a global safepoint may still be the right approach.
 
-## 19. Tình huống triển khai: thread dump, GC và giám sát dịch vụ
+## 19. Operational Scenarios: Thread Dumps, GC, and Service Monitoring
 
-### Tình huống A – Điều tra một thread có stack nghi vấn
+### Scenario A – Investigating a thread with a suspicious stack
 
-Một profiler/serviceability tool có thể cần thông tin của một platform JavaThread. Thread-local handshakes cho JVM một cơ chế khả dụng để phối hợp riêng thread đó ở các đường nội bộ phù hợp. Nhưng **không tuyên bố** một Java API cụ thể luôn dùng handshake; điều đó thuộc implementation.
+A profiler/serviceability tool may need info on one platform JavaThread. Thread-local handshakes give the JVM an available mechanism to coordinate that thread individually on suitable internal paths. However, **do not claim** a specific Java API always uses handshakes; that belongs to implementation.
 
-Thao tác đề xuất:
+Recommended actions:
 
-1. Dùng công cụ diagnostic/public API được hỗ trợ.
-2. Kiểm runtime JDK version.
-3. Xác minh collector/profiler/VM operation có ảnh hưởng toàn cục không.
-4. Đo overhead nếu sampling tần suất cao.
-5. Không dùng `Thread.suspend`/`stop` để “đóng băng” target cho việc đọc stack.
+1. Use supported diagnostic tools/public APIs.
+2. Check the runtime JDK version.
+3. Verify whether the collector/profiler/VM operation has global impact.
+4. Measure overhead if sampling at high frequency.
+5. Do not use `Thread.suspend`/`stop` to "freeze" the target for stack reading.
 
-### Tình huống B – Log xuất hiện `Safepoint "G1CollectFull"`
+### Scenario B – Logs show `Safepoint "G1CollectFull"`
 
-Đây là event về **global safepoint/Full GC**, không phải bằng chứng handshake trên một thread. Cần:
+This is an event about a **global safepoint/Full GC**, not proof of a single-thread handshake. You should:
 
-1. Xác định nguyên nhân Full GC và thời lượng STW.
-2. Kiểm heap occupancy, allocation rate, pause logs.
-3. Không kỳ vọng JEP 312 tự xử lý Full GC mà không dừng mutators.
-4. Tối ưu nguyên nhân GC pressure hoặc cân nhắc collector/heap sizing theo mục tiêu ứng dụng.
-5. So latency business với events GC đã ghi.
+1. Determine the cause of the Full GC and its STW duration.
+2. Inspect heap occupancy, allocation rate, and pause logs.
+3. Not expect JEP 312 to handle Full GC without pausing mutators.
+4. Address the root cause of GC pressure or consider collector/heap sizing per application goals.
+5. Compare business latency against recorded GC events.
 
-### Tình huống C – Ứng dụng có rất nhiều threads nhưng safepoint latency cao
+### Scenario C – Application has many threads and high safepoint latency
 
-Số lượng threads là một yếu tố nhưng chưa đủ. Hãy kiểm time-to-safepoint, native states, monitor contention, OS scheduling, GC work và VM operations. Cơ chế cục bộ có lợi khi operation **không cần** toàn cục; nếu operation thật cần global safepoint, chỉ tăng hoặc giảm số threads ứng dụng không tự loại bỏ yêu cầu đó.
+Thread count is one factor, not the whole story. Check time-to-safepoint, native states, monitor contention, OS scheduling, GC work, and VM operations. Local mechanisms help when operations **do not need** global scope; if an operation truly needs a global safepoint, merely increasing or decreasing application thread count will not eliminate that requirement.
 
-### Tình huống D – Tối ưu profiling và stack sampling
+### Scenario D – Optimizing profiling and stack sampling
 
-Công cụ modern profiler có thể dùng nhiều công nghệ: JVMTI, JFR, AsyncGetCallTrace/AsyncGetStackTrace tùy runtime, thread-local protocol, native sampling. Không phải tất cả sampling đều có cùng mức precision hoặc pause impact. Chọn công cụ theo mục tiêu và tài liệu hiện hành; kiểm data correctness/overhead trong môi trường sản xuất.
+Modern profilers may use multiple technologies: JVMTI, JFR, AsyncGetCallTrace/AsyncGetStackTrace depending on runtime, thread-local protocols, or native sampling. Not all sampling methods share the same precision or pause impact. Pick tools based on goals and current documentation; verify data correctness/overhead in production-like environments.
 
-### Tình huống E – Đọc số lượng handshake log
+### Scenario E – Interpreting handshake log counts
 
-Nếu `-Xlog:handshake=debug` không xuất bất kỳ event:
+If `-Xlog:handshake=debug` outputs zero events:
 
-- Có thể workload không kích hoạt log tương ứng;
-- Có thể level tag chưa đủ;
-- Có thể thao tác diễn ra theo đường không được log ở version hiện tại;
-- Có thể chưa dùng code path tạo handshake.
+- The workload may not have triggered corresponding logs;
+- The tag level may not be verbose enough;
+- The operation may have taken a path not logged in the current version;
+- No code path triggering a handshake was exercised.
 
-**Không** kết luận tính năng JEP 312 bị disable chỉ từ 0 dòng log. Ngược lại, thấy log handshake không chứng minh ứng dụng hoàn toàn không có STW events khác.
+**Do not** conclude JEP 312 is disabled solely from 0 log lines. Conversely, seeing handshake logs does not prove the application has zero other STW events.
 
-## 20. Các lỗi suy luận thường gặp
+## 20. Common Reasoning Errors
 
-| Nhận định sai | Vì sao sai | Cách hiểu đúng |
+| False claim | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| “Handshake cục bộ dừng tất cả Java threads” | Phạm vi có thể chỉ là một JavaThread | Chỉ targets cần phối hợp |
-| “Global safepoint là phải stop tất cả OS native threads” | Các threads native/VM có quy tắc khác | STW chủ yếu chặn Java mutator execution |
-| “JEP 312 loại bỏ global safepoints” | Một số VM/GC operations vẫn đòi toàn cục | Handshakes chỉ thay những trường hợp phù hợp |
-| “Handshake callback chắc chắn chạy trên target” | VM thread có thể xử lý thay khi an toàn | Self/VM-thread paths |
-| “Chỉ cần gọi `Thread.interrupt` là handshake” | Interrupt là Java cooperation primitive | Khác internal HotSpot protocol |
-| “`ThreadLocal` dùng để bật thread-local handshakes” | ThreadLocal chỉ lưu dữ liệu theo thread | Không liên quan trực tiếp JEP 312 |
-| “All-thread handshake bằng global safepoint” | Targets có thể xử lý và tiếp tục độc lập | Không cần một global barrier cho cùng một điểm thời gian |
-| “All-thread handshake cho atomic snapshot” | Callback có thể tại những thời điểm khác nhau | Cần synchronization/protocol snapshot riêng |
-| “Handshake luôn instant” | Cần safepoint-safe state/polls, scheduler | Không có hard real-time guarantee |
-| “Non-target threads không bao giờ pause” | Vẫn có locks/GC/scheduler/IO | Không bị handshake tự buộc dừng |
-| “Nếu G1 Full GC vẫn STW thì JEP 312 bị hỏng” | Full GC có phạm vi global khác | Cả hai cơ chế có thể cùng tồn tại |
-| “JEP 307 và 312 là cùng một cải tiến” | JEP 307 song song Full GC, JEP 312 handshake cục bộ | Phân biệt thuật toán GC và coordination scope |
-| “Mọi Java stack trace API chắc chắn dùng handshake” | Implementation phụ thuộc JDK/tool | Không đoán từ public method name |
-| “Thread WAITING luôn là JVM safepoint” | Java state khác VM safe state | Đọc đúng khái niệm |
-| “Bị delay đến poll nghĩa thread bị lỗi” | Delay có thể hợp lệ theo code path/JNI/OS | Phân tích state và safepoint timings |
-| “Log không có handshake tức tính năng không tồn tại” | Log coverage/tag/level không hoàn chỉnh | Xem JDK source/docs |
-| “Global safepoint count bằng Full GC count” | Safepoints có nhiều nguyên nhân | Phân loại event cause |
-| “Benchmark two-latch chứng minh HotSpot JEP 312 nhanh” | Latches chỉ mô hình application-level | Demo minh họa phạm vi, không benchmark VM |
-| “Virtual thread = mỗi OS JavaThread” | Virtual threads có carriers | Không áp mô hình 1:1 |
-| “Tắt biased locking để kích handshake” | Biased locking không còn là tối ưu hiện hành | Chỉ đọc như lịch sử, không dùng flags cũ |
+| "A local handshake stops all Java threads" | Scope can be just one JavaThread | Only targets need coordination |
+| "Global safepoint means stopping all OS native threads" | Native/VM threads follow different rules | STW primarily halts Java mutator execution |
+| "JEP 312 eliminated global safepoints" | Some VM/GC operations still require global scope | Handshakes only replace eligible cases |
+| "Handshake callback definitely runs on target" | VM thread can handle it on behalf when safe | Self/VM-thread paths |
+| "Just calling `Thread.interrupt` is a handshake" | Interrupt is a Java cooperation primitive | Distinct from internal HotSpot protocol |
+| "`ThreadLocal` enables thread-local handshakes" | ThreadLocal only stores per-thread data | Not directly related to JEP 312 |
+| "All-thread handshake equals global safepoint" | Targets can process and resume independently | No global barrier for a single shared instant |
+| "All-thread handshake gives an atomic snapshot" | Callbacks can happen at different times | Requires separate synchronization/snapshot protocol |
+| "Handshakes are always instant" | Requires safepoint-safe state/polls, scheduling | No hard real-time guarantee |
+| "Non-target threads never pause" | Locks/GC/scheduler/IO still apply | They are simply not forced to stop by the handshake |
+| "If G1 Full GC is still STW, JEP 312 is broken" | Full GC has a different global scope | Both mechanisms coexist |
+| "JEP 307 and 312 are the same improvement" | JEP 307 parallelizes Full GC; JEP 312 enables local handshakes | Distinguish GC algorithms from coordination scope |
+| "Every Java stack trace API definitely uses handshakes" | Implementation depends on JDK/tool | Do not guess from public method names |
+| "Thread WAITING is always a JVM safepoint" | Java state differs from VM safe state | Read concepts accurately |
+| "Delay reaching poll means the thread is buggy" | Delays can be valid due to code path/JNI/OS | Analyze states and safepoint timings |
+| "No handshake logs means the feature does not exist" | Log coverage/tag/level may be partial | Check JDK source/docs |
+| "Global safepoint count equals Full GC count" | Safepoints have many causes | Classify event causes |
+| "Two-latch benchmark proves HotSpot JEP 312 is fast" | Latches only model application-level behavior | Demo illustrates scope, not VM benchmark |
+| "Virtual thread = one OS JavaThread each" | Virtual threads have carriers | Do not apply a 1:1 model |
+| "Disable biased locking to trigger handshakes" | Biased locking is no longer a current optimization | Read only as history; avoid old flags |
 
-## 21. Bài tập tự kiểm tra có đáp án
+## 21. Self-Check Exercises with Answers
 
-**Bài 1.** JEP nào bổ sung thread-local handshakes ở Java 10?
+**Exercise 1.** Which JEP added thread-local handshakes in Java 10?
 
-**Đáp án:** **JEP 312 – Thread-Local Handshakes**.
+**Answer:** **JEP 312 – Thread-Local Handshakes**.
 
-**Bài 2.** Handshake cho một thread B có bắt buộc A và C dừng Java execution không?
+**Exercise 2.** Does a handshake for thread B force A and C to stop Java execution?
 
-**Đáp án:** Không; operation chỉ cần phối hợp B. A/C có thể tiếp tục, trừ các nguyên nhân độc lập như GC STW, scheduler hoặc locks.
+**Answer:** No; the operation only needs to coordinate B. A/C can continue, barring independent causes such as STW GC, scheduling, or locks.
 
-**Bài 3.** Global safepoint có nghĩa tất cả native OS threads ngừng tuyệt đối không?
+**Exercise 3.** Does a global safepoint mean all native OS threads halt completely?
 
-**Đáp án:** Không. VM/GC/non-Java threads có thể tiếp tục; Java threads ở native/JNI state có quy tắc đặc biệt. Mục tiêu là giữ Java mutators trong trạng thái an toàn toàn VM.
+**Answer:** No. VM/GC/non-Java threads can continue; Java threads in native/JNI state have special rules. The goal is holding Java mutators in a VM-wide safe state.
 
-**Bài 4.** Callback handshake chỉ có thể chạy trên chính target JavaThread?
+**Exercise 4.** Can a handshake callback run only on the target JavaThread itself?
 
-**Đáp án:** Không. JEP mô tả target tự xử lý hoặc VM thread thực hiện thay trong trạng thái target đủ an toàn.
+**Answer:** No. The JEP describes target self-processing or the VM thread performing it on the target's behalf when the target's state is sufficiently safe.
 
-**Bài 5.** Vì sao callback không nên chạy tùy ý khi target đang chỉnh stack?
+**Exercise 5.** Why shouldn't a callback run arbitrarily while the target is modifying its stack?
 
-**Đáp án:** Vì references/registers/GC roots có thể thay đổi; VM cần safepoint-safe state để giữ invariants.
+**Answer:** Because references/registers/GC roots may be changing; the VM needs a safepoint-safe state to preserve invariants.
 
-**Bài 6.** Một thread bị `WAITING` là đã thực hiện handshake chưa?
+**Exercise 6.** Does a thread being in `WAITING` mean it has executed a handshake?
 
-**Đáp án:** Không. `WAITING` là Java-level state, không chứng minh có pending/completed HotSpot handshake.
+**Answer:** No. `WAITING` is a Java-level state; it does not prove a pending or completed HotSpot handshake.
 
-**Bài 7.** All-thread handshake có tự tạo snapshot atomic cho mọi thread không?
+**Exercise 7.** Does an all-thread handshake automatically produce an atomic snapshot for all threads?
 
-**Đáp án:** Không. Các callbacks có thể diễn ra ở thời điểm khác nhau và từng thread tiếp tục độc lập.
+**Answer:** No. Callbacks can occur at different times and each thread continues independently.
 
-**Bài 8.** Vì sao Global safepoint có thể chậm khi một thread chưa an toàn?
+**Exercise 8.** Why can a global safepoint be slow when a single thread is not yet safe?
 
-**Đáp án:** Vì VM phải đợi các JavaThreads cần thiết đạt trạng thái safepoint-safe trước khi làm operation toàn cục.
+**Answer:** Because the VM must wait for required JavaThreads to reach a safepoint-safe state before performing the global operation.
 
-**Bài 9.** Có Java SE public API `Thread.handshake` không?
+**Exercise 9.** Is there a Java SE public API `Thread.handshake`?
 
-**Đáp án:** Không. JEP 312 là cơ chế nội bộ HotSpot.
+**Answer:** No. JEP 312 is an internal HotSpot mechanism.
 
-**Bài 10.** `Thread.interrupt()` có thay thế handshake JVM không?
+**Exercise 10.** Does `Thread.interrupt()` replace JVM handshakes?
 
-**Đáp án:** Không. Interrupt là tín hiệu hợp tác ở application level; không mang invariants an toàn VM như handshake.
+**Answer:** No. Interrupt is an application-level cooperative signal; it does not carry VM-safety invariants like a handshake.
 
-**Bài 11.** `ThreadLocal` có dùng để gọi JEP 312 không?
+**Exercise 11.** Is `ThreadLocal` used to invoke JEP 312?
 
-**Đáp án:** Không. `ThreadLocal` dành cho dữ liệu riêng theo Java thread.
+**Answer:** No. `ThreadLocal` is for per-Java-thread private data.
 
-**Bài 12.** Vì sao vẫn có `Pause Full` sau Java 10?
+**Exercise 12.** Why does `Pause Full` still exist after Java 10?
 
-**Đáp án:** Vì một số GC operations cần global synchronization/STW; JEP 312 không loại bỏ chúng.
+**Answer:** Because certain GC operations require global synchronization/STW; JEP 312 does not remove them.
 
-**Bài 13.** JEP 307 và JEP 312 khác nhau ở điểm nào?
+**Exercise 13.** How do JEP 307 and JEP 312 differ?
 
-**Đáp án:** JEP 307 song song hóa fallback G1 Full GC nhưng vẫn STW. JEP 312 cho phép JVM xử lý callback với phạm vi thread-local thay vì global safepoint khi đủ điều kiện.
+**Answer:** JEP 307 parallelizes the fallback G1 Full GC while remaining STW. JEP 312 allows the JVM to execute callbacks with thread-local scope instead of a global safepoint when eligible.
 
-**Bài 14.** Demo in `other-progressed=true` chứng minh điều gì?
+**Exercise 14.** What does the demo printing `other-progressed=true` prove?
 
-**Đáp án:** Trong mô hình **application-level**, worker other đã hoàn thành job trong lúc target bị giữ ở latch. Không phải bằng chứng VM đã gọi internal handshake.
+**Answer:** In an **application-level** model, worker `other` finished a job while `target` was held at a latch. It is not proof that the VM invoked an internal handshake.
 
-**Bài 15.** `tasks-before-release=0` có chứng minh cả JVM STW không?
+**Exercise 15.** Does `tasks-before-release=0` prove the whole JVM is STW?
 
-**Đáp án:** Không. Hai demo workers đang ở barrier, main thread vẫn chạy; khác global safepoint thật.
+**Answer:** No. Both demo workers were at a barrier while the main thread kept running; this differs from a real global safepoint.
 
-**Bài 16.** Event `Safepoint "G1CollectFull"` trong vm.log là gì?
+**Exercise 16.** What is the `Safepoint "G1CollectFull"` event in `vm.log`?
 
-**Đáp án:** Một global safepoint thực trong HotSpot liên quan thao tác G1 Full GC ở cấu hình kiểm thử; không phải event handshake do application trực tiếp phát.
+**Answer:** A real global safepoint in HotSpot related to a G1 Full GC operation in the test configuration; not a handshake event directly issued by the application.
 
-**Bài 17.** Không có dòng `handshake` ở debug log có chứng minh JEP 312 bị tắt không?
+**Exercise 17.** Does having no `handshake` lines in debug logs prove JEP 312 is disabled?
 
-**Đáp án:** Không. Cần xét code path, log tags/levels và JDK version; internal handshake không bắt buộc in dòng cho mọi sự kiện.
+**Answer:** No. One must consider code paths, log tags/levels, and JDK version; internal handshakes are not required to log lines for every event.
 
-**Bài 18.** Vì sao thread-local handshake không phải “miễn phí”?
+**Exercise 18.** Why aren't thread-local handshakes "free"?
 
-**Đáp án:** Vẫn có chi phí điều phối, polling, callback và có thể chờ target đạt safepoint-safe state.
+**Answer:** Coordination, polling, callbacks, and potentially waiting for the target to reach a safepoint-safe state still have cost.
 
-**Bài 19.** Nếu non-target A bị kẹt lock do B nắm, handshake cho B có bảo đảm A tiếp tục ngay không?
+**Exercise 19.** If non-target A is blocked on a lock held by B, does a handshake for B guarantee A immediately resumes?
 
-**Đáp án:** Không. A không bị handshake yêu cầu dừng, nhưng vẫn phụ thuộc lock contention đang có.
+**Answer:** No. A is not asked to stop by the handshake, yet it still depends on existing lock contention.
 
-**Bài 20.** Dùng `Thread.stop` để giả lập việc dừng mục tiêu có an toàn không?
+**Exercise 20.** Is using `Thread.stop` to simulate stopping a target safe?
 
-**Đáp án:** Không. Các APIs stop/suspend/resume đã bị deprecated/removed hoặc không được khuyến nghị vì vi phạm invariants; dùng cơ chế hợp tác và public concurrent APIs hiện hành.
+**Answer:** No. `stop`/`suspend`/`resume` APIs have been deprecated/removed or discouraged because they violate invariants; use cooperative mechanisms and current public concurrent APIs.
 
-**Bài 21.** Virtual threads từ Java 21 có ứng với mỗi OS thread riêng không?
+**Exercise 21.** Do virtual threads from Java 21 map to separate OS threads?
 
-**Đáp án:** Không. Chúng được scheduler mount lên carrier platform threads; không suy một virtual thread tương ứng một HotSpot JavaThread độc lập trong mọi trạng thái.
+**Answer:** No. They are mounted by a scheduler onto carrier platform threads; do not assume one virtual thread equals an independent HotSpot JavaThread in every state.
 
-**Bài 22.** Khi nghiên cứu latency, có nên chỉ đo thời gian một GC event không?
+**Exercise 22.** When investigating latency, should you measure only the duration of a single GC event?
 
-**Đáp án:** Không. Phải tách time-to-safepoint, at-safepoint time, GC causes, application latency, CPU scheduling và workload khác.
+**Answer:** No. Separate time-to-safepoint, at-safepoint time, GC causes, application latency, CPU scheduling, and other workload factors.
 
-**Bài 23.** Khi nào nên dùng global safepoint thay vì per-thread handshake?
+**Exercise 23.** When should a global safepoint be used instead of a per-thread handshake?
 
-**Đáp án:** Khi operation thật sự cần invariants/consistency toàn JVM trong một khoảng mà per-thread snapshots không bảo đảm.
+**Answer:** When an operation genuinely needs JVM-wide invariants/consistency across an interval that per-thread snapshots cannot guarantee.
 
-**Bài 24.** JEP 312 có buộc developer sửa `Runnable`/`Executor` code không?
+**Exercise 24.** Does JEP 312 force developers to rewrite `Runnable`/`Executor` code?
 
-**Đáp án:** Không. Nó là cơ chế VM nội bộ; ứng dụng không phải trực tiếp tích hợp để nhận những cải thiện mà runtime sử dụng.
+**Answer:** No. It is an internal VM mechanism; applications do not need to integrate directly to benefit from runtime usage of it.
 
-## 22. Checklist áp dụng khi đọc log hoặc phân tích JVM
+## 22. Checklist for Reading Logs or Analyzing the JVM
 
-1. **Đang phân tích JVM nào?** HotSpot/OpenJDK version/vendor/flags cụ thể?
-2. **Operation có thật sự cần dừng toàn VM không?** Nếu không, có thể có local coordination.
-3. **Là một thread, nhiều threads hay global synchronization?**
-4. **Có nhầm all-thread handshake với global safepoint không?**
-5. **Các callback được thực hiện trong safe state chưa?** Không đoán stack có thể đọc tùy ý.
-6. **Có phân biệt Java-level WAITING với VM safepoint-safe không?**
-7. **Có phân biệt JVM internal handshake với Java interrupt/latch/ThreadLocal không?**
-8. **Có dùng nguồn chính thức JEP 312 thay vì mẹo cờ JVM cũ không?**
-9. **Có log safepoint cause/time trên đúng JDK target không?**
-10. **Có biết event handshake có thể không được log ở level đang bật không?**
-11. **Có tính time-to-safepoint và at-safepoint riêng khi điều tra latency không?**
-12. **Có kiểm GC collector/Full GC events tách khỏi những safepoints khác không?**
-13. **Có nhìn global latency cùng request p95/p99 không?**
-14. **Có tránh dự đoán speedup chỉ từ số thread không?**
-15. **Có kiểm JNI/native code, OS scheduling và lock contention không?**
-16. **Có hiểu per-thread observation không bảo đảm global atomic snapshot không?**
-17. **Có tránh Thread.stop/suspend/resume và những thủ thuật không được hỗ trợ không?**
-18. **Có xác định platform vs virtual threads khi áp ra JDK 21+ không?**
-19. **Có dùng diagnostics với logging overhead/rotation phù hợp không?**
-20. **Có giữ demo scope tách khỏi thực nghiệm của JVM nội bộ không?**
-21. **Có so đúng runtime/build/VM flags nếu benchmark trước-sau không?**
-22. **Có lập báo cáo nêu rõ đâu là spec/JEP, đâu là quan sát môi trường, đâu là giả định không?**
+1. **Which JVM is being analyzed?** Specific HotSpot/OpenJDK version/vendor/flags?
+2. **Does the operation truly need a VM-wide stop?** If not, local coordination may be used.
+3. **Is it single-thread, multi-thread, or global synchronization?**
+4. **Are all-thread handshakes being confused with a global safepoint?**
+5. **Are callbacks executed in a safe state?** Do not assume stacks can be read arbitrarily.
+6. **Are Java-level WAITING and VM safepoint-safe distinguished?**
+7. **Are internal JVM handshakes distinguished from Java interrupt/latch/ThreadLocal?**
+8. **Is official JEP 312 used instead of old JVM flag tricks?**
+9. **Are safepoint causes/times logged on the exact target JDK?**
+10. **Is it understood that handshake events may not appear at the enabled log level?**
+11. **Are time-to-safepoint and at-safepoint measured separately when diagnosing latency?**
+12. **Are GC collector/Full GC events separated from other safepoints?**
+13. **Is global latency examined alongside request p95/p99?**
+14. **Are speedup predictions avoided based solely on thread counts?**
+15. **Are JNI/native code, OS scheduling, and lock contention checked?**
+16. **Is it understood that per-thread observation does not guarantee a global atomic snapshot?**
+17. **Are `Thread.stop/suspend/resume` and unsupported tricks avoided?**
+18. **Are platform vs. virtual threads distinguished when applying to JDK 21+?**
+19. **Are diagnostics used with appropriate logging overhead/rotation?**
+20. **Is demo scope kept separate from internal JVM experimentation?**
+21. **Are identical runtimes/builds/VM flags compared in before-and-after benchmarks?**
+22. **Does reporting clearly distinguish spec/JEP, environmental observations, and assumptions?**
 
-## 23. Tài liệu chính thức và nguồn tham khảo còn áp dụng
+## 23. Official Documentation and Still-Applicable References
 
-1. [OpenJDK JEP 312 – Thread-Local Handshakes](https://openjdk.org/jeps/312): định nghĩa mục tiêu Java 10, callback trên JavaThread ở trạng thái an toàn, và cơ chế tránh global VM safepoint trong những trường hợp phù hợp.
-2. [Oracle – Introducing Java SE 10](https://blogs.oracle.com/java/introducing-java-se-10): danh sách JEP Java 10 bao gồm JEP 312 và mô tả callback không phải global safepoint.
-3. [OpenJDK – HotSpot Handshake source (`handshake.hpp`)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.hpp): cách trình bày cấu trúc handshake trong JDK hiện hành; nội bộ VM có thể thay đổi theo release.
-4. [OpenJDK – HotSpot Handshake implementation (`handshake.cpp`)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.cpp): implementation path của VM internals, chỉ để hiểu cơ chế chứ không phải Java public API.
-5. [OpenJDK – Safepoint implementation (`safepoint.cpp`)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp): logic global safepoint và thread-state handling của HotSpot hiện đại.
-6. [Oracle Java SE 17 – java launcher / Unified JVM Logging](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `-Xlog`, log tags/levels/file syntax và tác động cấu hình Java launcher.
-7. [Oracle Java SE 25 – java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): thông tin hiện hành về logging/VM flags trên JDK hiện đại.
-8. [Oracle Java SE 17 – Java Flight Recorder CLI](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `jfr print` và xem events trong recording.
-9. [Oracle Java SE 17 – jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): VM diagnostics và start/dump JFR khi JVM cho phép.
-10. [Oracle Java SE 17 – Thread](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Thread.html): APIs public về lifecycle/interrupt/join, phân biệt với internal handshakes.
-11. [Oracle Java SE 17 – ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): public thread diagnostics, không quy định phải dùng một VM handshake implementation cụ thể.
-12. [Oracle Java SE 17 – CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html): demo cooperative synchronization và memory consistency tại application level.
-13. [OpenJDK JEP 444 – Virtual Threads](https://openjdk.org/jeps/444): mô hình virtual/platform threads từ Java 21, giúp tránh suy 1:1 OS-thread trong việc diễn giải JEP 312.
-14. [OpenJDK HotSpot JFokus – Handshaking Design](https://cr.openjdk.org/~rehn/jfokus2020/JFokus-2020-HotSpot-Handshaking-v5.pdf): slide từ các tác giả HotSpot giải thích self-processing, VM-thread processing và per-thread callback.
-15. [OpenJDK – Historical Handshake header design](https://cr.openjdk.org/~rehn/8185640/v10/Coleen-n-Test-Cleanup-4/webrev/src/hotspot/share/runtime/handshake.hpp.sdiff.html): mô tả rõ callback chỉ được gọi khi JavaThread safepoint-safe và có thể do target hoặc VM thread thực hiện.
+1. [OpenJDK JEP 312 – Thread-Local Handshakes](https://openjdk.org/jeps/312): defines the Java 10 goal, callbacks on JavaThreads in a safe state, and avoiding global VM safepoints when appropriate.
+2. [Oracle – Introducing Java SE 10](https://blogs.oracle.com/java/introducing-java-se-10): Java 10 JEP listing including JEP 312 and description of callbacks without global safepoints.
+3. [OpenJDK – HotSpot Handshake source (`handshake.hpp`)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.hpp): handshake structure in current JDKs; VM internals can change across releases.
+4. [OpenJDK – HotSpot Handshake implementation (`handshake.cpp`)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.cpp): VM-internal implementation path, for understanding mechanisms rather than Java public APIs.
+5. [OpenJDK – Safepoint implementation (`safepoint.cpp`)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp): global safepoint logic and thread-state handling in modern HotSpot.
+6. [Oracle Java SE 17 – java launcher / Unified JVM Logging](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `-Xlog`, log tags/levels/file syntax, and Java launcher configuration effects.
+7. [Oracle Java SE 25 – java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): current info on logging/VM flags on modern JDKs.
+8. [Oracle Java SE 17 – Java Flight Recorder CLI](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `jfr print` and inspecting events in recordings.
+9. [Oracle Java SE 17 – jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): VM diagnostics and starting/dumping JFR when permitted by the JVM.
+10. [Oracle Java SE 17 – Thread](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Thread.html): public APIs for lifecycle/interrupt/join, distinct from internal handshakes.
+11. [Oracle Java SE 17 – ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): public thread diagnostics, without mandating a specific VM handshake implementation.
+12. [Oracle Java SE 17 – CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html): demo cooperative synchronization and application-level memory consistency.
+13. [OpenJDK JEP 444 – Virtual Threads](https://openjdk.org/jeps/444): virtual/platform thread model since Java 21, helping avoid 1:1 OS-thread assumptions when interpreting JEP 312.
+14. [OpenJDK HotSpot JFokus – Handshaking Design](https://cr.openjdk.org/~rehn/jfokus2020/JFokus-2020-HotSpot-Handshaking-v5.pdf): slides from HotSpot authors explaining self-processing, VM-thread processing, and per-thread callbacks.
+15. [OpenJDK – Historical Handshake header design](https://cr.openjdk.org/~rehn/8185640/v10/Coleen-n-Test-Cleanup-4/webrev/src/hotspot/share/runtime/handshake.hpp.sdiff.html): explicitly notes callbacks are only invoked when JavaThread is safepoint-safe and may be executed by the target or VM thread.
 
-**Tóm tắt:** **Thread-local handshakes** (JEP 312, Java 10) cho phép HotSpot phối hợp một hoặc nhiều JavaThreads **riêng lẻ**, xử lý callbacks khi chúng ở trạng thái **safepoint-safe**, không nhất thiết dừng tất cả threads. **Global safepoint** vẫn cần thiết cho operations yêu cầu global consistency, bao gồm một số GC pauses. **All-thread handshakes** không mặc nhiên là global STW, vì các callbacks có thể xử lý tại các thời điểm khác nhau và từng thread tiếp tục độc lập. Đây là **cơ chế nội bộ HotSpot**, không phải public Java API; dùng Java concurrency primitives chỉ như ví dụ về **phạm vi** và dùng `-Xlog:safepoint`/JFR để điều tra global safepoints trong VM thực tế.
+**Summary:** **Thread-local handshakes** (JEP 312, Java 10) allow HotSpot to coordinate one or more JavaThreads **individually**, processing callbacks when they are in a **safepoint-safe** state, without necessarily stopping all threads. **Global safepoints** remain necessary for operations requiring global consistency, including certain GC pauses. **All-thread handshakes** are not global STW by default, because callbacks can run at different times and each thread resumes independently. This is a **HotSpot internal mechanism**, not a public Java API; use Java concurrency primitives only as illustrations of **scope**, and use `-Xlog:safepoint`/JFR to investigate global safepoints in a real VM.

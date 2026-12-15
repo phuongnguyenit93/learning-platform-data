@@ -1,63 +1,63 @@
-# Java 10 – Suy luận kiểu từ literal số nguyên, số thực, boolean và chuỗi
+# Java 10 – Type Inference from Integer, Floating-Point, Boolean, and String Literals
 
-> **Phạm vi:** Java 10 → `var và biểu thức` → `Suy luận kiểu từ literal số nguyên, số thực, boolean và chuỗi`. Tập trung vào những quy tắc ngôn ngữ Java còn áp dụng trên Java 17+ và các JDK hiện đại. `var` được giới thiệu ở Java 10 (JEP 286); quy tắc về kiểu của literal và phép toán là quy tắc của ngôn ngữ Java, không phải kiểu dữ liệu tự thay đổi lúc chạy.
+> **Scope:** Java 10 → `var and expressions` → `Type inference from integer, floating-point, boolean, and string literals`. Focuses on Java language rules that still apply on Java 17+ and modern JDKs. `var` was introduced in Java 10 (JEP 286); rules about literal types and operations are Java language rules, not data types that change automatically at runtime.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định chính xác kiểu suy luận của `var x = ...` với literal số nguyên, số thực, `true`/`false` và chuỗi ký tự.
-2. Dự đoán tác động của hậu tố `L`, `F`, `D`, tiền tố `0b`/`0x`, dấu gạch dưới trong số, và biểu thức chứa nhiều toán hạng.
-3. Phân biệt số nguyên `1` với số thực `1.0`, primitive `boolean` với `Boolean`, chuỗi `"A"` với ký tự `'A'`.
-4. Phát hiện lỗi biên dịch do literal vượt miền giá trị hoặc phép gán không đúng kiểu, cũng như lỗi logic do phép chia số nguyên.
-5. Viết và chạy chương trình Java 17+ để tự quan sát kiểu **tại thời điểm biên dịch** thông qua overload phương thức.
+1. Accurately determine the inferred type of `var x = ...` with integer, floating-point, `true`/`false`, and string literals.
+2. Predict the effect of `L`, `F`, `D` suffixes, `0b`/`0x` prefixes, underscores in numbers, and multi-operand expressions.
+3. Distinguish integer `1` from floating-point `1.0`, primitive `boolean` from `Boolean`, and string `"A"` from character `'A'`.
+4. Spot compilation errors caused by out-of-range literals or type-incompatible assignments, as well as logic bugs from integer division.
+5. Write and run a Java 17+ program to observe types **at compile time** through method overloading.
 
-## 2. Cơ chế: `var` suy luận kiểu từ biểu thức khởi tạo
+## 2. Mechanism: `var` Infers Type from the Initializer Expression
 
-Từ Java 10, có thể khai báo biến cục bộ theo hai cách sau:
+Since Java 10, local variables can be declared in two ways:
 
 ~~~java
-int count = 42;  // kiểu khai báo tường minh: int
-var size = 42;   // trình biên dịch suy luận: int
+int count = 42;  // explicit declared type: int
+var size = 42;   // compiler infers: int
 ~~~
 
-Ở cách thứ hai, trình biên dịch xem **toàn bộ biểu thức bên phải dấu `=`**, xác định kiểu của biểu thức đó theo các quy tắc của Java, rồi gán kiểu tĩnh ấy cho biến `size`. `var` không phải tên của một kiểu runtime, không phải `Object` mặc định và không làm Java trở thành ngôn ngữ có kiểu động.
+In the second form, the compiler examines **the entire expression on the right-hand side of `=`**, determines its type according to Java's rules, and assigns that static type to the variable `size`. `var` is not the name of a runtime type, does not default to `Object`, and does not make Java a dynamically typed language.
 
 ~~~java
 var count = 42;       // count: int
 count = 100;          // OK
-// count = 100L;      // LỖI biên dịch: long không tự ép hẹp xuống int
-// count = "100";     // LỖI biên dịch: String không thể gán cho int
+// count = 100L;      // COMPILE ERROR: long does not implicitly narrow to int
+// count = "100";     // COMPILE ERROR: String cannot be assigned to int
 ~~~
 
-Dấu `=` ở các lệnh gán tiếp theo **không kích hoạt suy luận kiểu lại**. Giá trị có thể thay đổi nếu biến không `final`; **kiểu khai báo** thì vẫn như cũ.
+The `=` in subsequent assignment statements **does not trigger type re-inference**. The value can change if the variable is not `final`; the **declared type** remains the same.
 
-Điểm quan trọng khi đọc `var`: **kiểu suy luận phụ thuộc biểu thức**, chứ không phụ thuộc tên biến, số có vẻ nhỏ hay lớn về mặt ý nghĩa nghiệp vụ, hoặc kiểu mà người viết “muốn” sử dụng về sau. Ví dụ `var taxRate = 2;` là `int` ngay cả khi tên `taxRate` gợi ý số thực.
+Key point when reading `var`: **the inferred type depends on the expression**, not on the variable name, whether the number looks small or large in business meaning, or the type the author "intends" to use later. For example, `var taxRate = 2;` is `int` even though the name `taxRate` suggests a decimal number.
 
-### 2.1. Bảng tóm tắt cần nhớ
+### 2.1. Summary Table to Remember
 
-| Biểu thức khởi tạo | Kiểu suy luận | Nguyên nhân |
+| Initializer expression | Inferred type | Reason |
 | --- | --- | --- |
-| `var a = 42;` | `int` | Literal số nguyên thập phân không có `L` mặc định là `int` |
-| `var b = 42L;` | `long` | Hậu tố `L` chỉ định literal `long` |
-| `var c = 3.14;` | `double` | Literal số thực không có hậu tố mặc định là `double` |
-| `var d = 3.14f;` | `float` | Hậu tố `f`/`F` chỉ định `float` |
-| `var e = 3.14d;` | `double` | Hậu tố `d`/`D` chỉ định `double` |
-| `var f = 1e3;` | `double` | Dạng mũ thập phân không hậu tố vẫn là `double` |
-| `var g = true;` | `boolean` | Literal boolean có kiểu nguyên thủy `boolean` |
-| `var h = false;` | `boolean` | Tương tự với `false` |
-| `var i = "Java";` | `String` | Literal chuỗi có kiểu `java.lang.String` |
-| `var j = 'J';` | `char` | Một ký tự trong dấu nháy đơn là literal `char` |
-| `var k = 1 / 2;` | `int` | Hai toán hạng số nguyên cho phép chia nguyên |
-| `var m = 1 / 2.0;` | `double` | Có toán hạng `double` nên kết quả là `double` |
-| `var n = 1 + 2L;` | `long` | Numeric promotion nâng phép cộng lên `long` |
-| `var o = "Java " + 10;` | `String` | Phép cộng có toán hạng chuỗi là nối chuỗi |
+| `var a = 42;` | `int` | Decimal integer literal without `L` defaults to `int` |
+| `var b = 42L;` | `long` | `L` suffix specifies a `long` literal |
+| `var c = 3.14;` | `double` | Floating-point literal without suffix defaults to `double` |
+| `var d = 3.14f;` | `float` | `f`/`F` suffix specifies `float` |
+| `var e = 3.14d;` | `double` | `d`/`D` suffix specifies `double` |
+| `var f = 1e3;` | `double` | Decimal exponent form without suffix is still `double` |
+| `var g = true;` | `boolean` | Boolean literal has primitive type `boolean` |
+| `var h = false;` | `boolean` | Same for `false` |
+| `var i = "Java";` | `String` | String literal has type `java.lang.String` |
+| `var j = 'J';` | `char` | A single character in single quotes is a `char` literal |
+| `var k = 1 / 2;` | `int` | Two integer operands perform integer division |
+| `var m = 1 / 2.0;` | `double` | Having a `double` operand makes the result `double` |
+| `var n = 1 + 2L;` | `long` | Numeric promotion widens the addition to `long` |
+| `var o = "Java " + 10;` | `String` | Addition with a string operand performs string concatenation |
 
-Bảng nêu **kiểu tĩnh** chứ không suy diễn kiểu qua tên lớp của object sau khi primitive được autoboxing.
+The table lists the **static type**, rather than inferring types via the class name of an object after a primitive is autoboxed.
 
-## 3. Literal số nguyên: mặc định `int`
+## 3. Integer Literals: Default `int`
 
-Một literal thập phân như `0`, `7`, `42` hoặc `1_000_000` có kiểu `int` khi không có hậu tố `L`. Khoảng giá trị của `int` là từ `-2_147_483_648` đến `2_147_483_647`.
+A decimal literal such as `0`, `7`, `42`, or `1_000_000` has type `int` when it has no `L` suffix. The range of `int` is from `-2_147_483_648` to `2_147_483_647`.
 
 ~~~java
 var zero = 0;                 // int
@@ -66,57 +66,57 @@ var million = 1_000_000;      // int
 var max = 2_147_483_647;      // int
 ~~~
 
-**Số nhỏ không tự trở thành `byte` hoặc `short`.** Ví dụ `var small = 12;` có kiểu `int`. Nếu thực sự cần loại primitive nhỏ hơn, có thể dùng kiểu tường minh hoặc ép kiểu có chủ đích:
+**Small numbers do not automatically become `byte` or `short`.** For example, `var small = 12;` has type `int`. If you genuinely need a smaller primitive type, you can use an explicit type or an intentional cast:
 
 ~~~java
-byte smallByte = 12;          // Java cho phép thu hẹp hằng int khi giá trị hợp lệ
-var inferredByte = (byte) 12; // byte nhờ biểu thức ép kiểu
+byte smallByte = 12;          // Java allows narrowing a constant int when the value is valid
+var inferredByte = (byte) 12; // byte due to cast expression
 var inferredShort = (short) 12; // short
 ~~~
 
-Đừng tự động ép kiểu nhỏ chỉ để tiết kiệm vài byte khi viết code nghiệp vụ. Hãy chọn theo hợp đồng API, dữ liệu nhị phân, giao thức hoặc cấu trúc lưu trữ cần thiết.
+Do not automatically cast to smaller types just to save a few bytes in business code. Choose according to the API contract, binary data, protocol, or required storage structure.
 
-### 3.1. Literal `long` cần hậu tố `L`
-
-~~~java
-var id = 42L;                     // long dù giá trị 42 vẫn vừa int
-var huge = 3_000_000_000L;        // long; giá trị vượt int
-var upper = 9_223_372_036_854_775_807L; // long lớn nhất
-~~~
-
-Nếu viết `var huge = 3_000_000_000;` (không có `L`), đây là lỗi biên dịch: literal thập phân vượt giới hạn `int`. Java không tự thử lần lượt `int` rồi `long` theo kích thước số. Phải chỉ rõ `L`; nên dùng **`L` viết hoa** để không nhầm với số `1`.
-
-Giới hạn `long` là từ `-9_223_372_036_854_775_808` đến `9_223_372_036_854_775_807`. Phân biệt quy tắc literal với cách viết biểu thức âm (toán tử `-` được áp dụng sau): giá trị nhỏ nhất có dạng đặc biệt `-2147483648` với `int` hoặc `-9223372036854775808L` với `long`. Trong code dễ đọc, dùng `Integer.MIN_VALUE` và `Long.MIN_VALUE` khi cần ranh giới.
-
-**Sai thường gặp:** Viết `var amount = 10_000_000_000;` rồi mong Java tự suy luận `long`. Hãy viết `10_000_000_000L` hoặc dùng phương thức/API trả `long`.
-
-### 3.2. Hệ cơ số không đổi quy tắc suy luận
-
-Java hỗ trợ các cách viết số nguyên:
+### 3.1. `long` Literals Require the `L` Suffix
 
 ~~~java
-var decimal = 10;          // int, thập phân
-var binary = 0b1010;       // int, nhị phân: 10
-var hexadecimal = 0xA;     // int, thập lục phân: 10
-var binaryLong = 0b1010L;  // long, do hậu tố L
+var id = 42L;                     // long even though 42 fits in int
+var huge = 3_000_000_000L;        // long; value exceeds int
+var upper = 9_223_372_036_854_775_807L; // largest long
 ~~~
 
-Dạng nhị phân và thập lục phân vẫn được phân loại là `int` hoặc `long` theo quy tắc literal; **không** có kiểu `binary` hay `hex` trong Java. Một số mẫu bit hex lớn có bit dấu bật có thể được diễn giải dưới dạng `int` âm hoặc `long` âm, nên đừng lấy dạng in thập phân để suy luận kiểu/bit width khi xử lý bit mask.
+If you write `var huge = 3_000_000_000;` (without `L`), it is a compile error: the decimal literal exceeds the `int` limit. Java does not try `int` and then `long` based on number size. You must specify `L` explicitly; use **uppercase `L`** to avoid confusing it with the digit `1`.
 
-Các số bắt đầu bằng `0` như `012` là literal **bát phân**, khác số thập phân `12`; trong ứng dụng thông thường nên tránh số 0 đứng đầu không cần thiết vì dễ đọc nhầm. Dấu gạch dưới chỉ để phân nhóm chữ số, ví dụ `1_000_000`, không thay đổi giá trị hay kiểu. Không đặt `_` ở đầu/cuối literal, sát dấu chấm thập phân hoặc ở vị trí tách sai cấu trúc token.
+The range of `long` is from `-9_223_372_036_854_775_808` to `9_223_372_036_854_775_807`. Distinguish literal rules from negative expression syntax (the `-` operator is applied afterward): the minimum value has the special form `-2147483648` for `int` or `-9223372036854775808L` for `long`. In readable code, use `Integer.MIN_VALUE` and `Long.MIN_VALUE` when bounds are needed.
 
-## 4. Literal số thực: mặc định `double`
+**Common mistake:** Writing `var amount = 10_000_000_000;` and expecting Java to infer `long` automatically. Write `10_000_000_000L` or use a method/API returning `long`.
 
-Literal có dấu chấm hoặc dạng số mũ, chẳng hạn `1.0`, `0.5`, `3.14` hay `1e3`, mặc định có kiểu `double`.
+### 3.2. Number Bases Do Not Change Inference Rules
+
+Java supports multiple ways to write integers:
+
+~~~java
+var decimal = 10;          // int, decimal
+var binary = 0b1010;       // int, binary: 10
+var hexadecimal = 0xA;     // int, hexadecimal: 10
+var binaryLong = 0b1010L;  // long, due to L suffix
+~~~
+
+Binary and hexadecimal forms are still classified as `int` or `long` according to literal rules; there is **no** `binary` or `hex` type in Java. Some large hex bit patterns with the sign bit set are interpreted as negative `int` or negative `long`, so do not use printed decimal form to deduce type or bit width when handling bit masks.
+
+Numbers starting with `0` like `012` are **octal** literals, different from decimal `12`; in regular applications, avoid unnecessary leading zeros because they are easy to misread. Underscores only group digits, such as `1_000_000`, and do not change the value or type. Do not place `_` at the start/end of a literal, next to a decimal point, or in positions that split token structure incorrectly.
+
+## 4. Floating-Point Literals: Default `double`
+
+Literals with a decimal point or exponent notation, such as `1.0`, `0.5`, `3.14`, or `1e3`, default to type `double`.
 
 ~~~java
 var price = 3.14;      // double
-var integerLooking = 5.0; // double dù phần thập phân bằng 0
-var exponent = 1e3;    // double, giá trị 1000.0
+var integerLooking = 5.0; // double even though fractional part is 0
+var exponent = 1e3;    // double, value 1000.0
 var doubleExplicit = 2.5D; // double
 ~~~
 
-Muốn literal `float`, ghi hậu tố `f`/`F`:
+To write a `float` literal, add the `f`/`F` suffix:
 
 ~~~java
 var ratio = 0.75f;       // float
@@ -124,31 +124,31 @@ var velocity = 1.25F;    // float
 var precision = 0.75d;  // double
 ~~~
 
-Tổng quát:
+In general:
 
-| Cách viết | Kiểu | Ghi chú |
+| Notation | Type | Notes |
 | --- | --- | --- |
-| `1` | `int` | Số nguyên, không chứa dấu chấm |
-| `1L` | `long` | Số nguyên có hậu tố |
-| `1.0` | `double` | Số thực mặc định |
-| `1.0d` hoặc `1.0D` | `double` | Chỉ rõ double |
-| `1.0f` hoặc `1.0F` | `float` | Chỉ rõ float |
-| `1e3` | `double` | Ký pháp khoa học, giá trị 1000.0 |
-| `1e3F` | `float` | Ký pháp khoa học có hậu tố float |
-| `0x1.8p1` | `double` | Số thực hệ hex, mũ nhị phân: giá trị 3.0 |
+| `1` | `int` | Integer, no decimal point |
+| `1L` | `long` | Integer with suffix |
+| `1.0` | `double` | Default floating-point number |
+| `1.0d` or `1.0D` | `double` | Explicit double |
+| `1.0f` or `1.0F` | `float` | Explicit float |
+| `1e3` | `double` | Scientific notation, value 1000.0 |
+| `1e3F` | `float` | Scientific notation with float suffix |
+| `0x1.8p1` | `double` | Hex floating-point, binary exponent: value 3.0 |
 
-Không phải cứ “có một số thập phân nhỏ” thì Java suy luận `float`. Ví dụ `var average = 0.5;` luôn có kiểu `double`, còn `var average = 0.5f;` có kiểu `float`.
+Java does not infer `float` just because a number "has a small decimal part". For example, `var average = 0.5;` always has type `double`, while `var average = 0.5f;` has type `float`.
 
-### 4.1. Giá trị gần đúng của `float` và `double`
+### 4.1. Approximate Values of `float` and `double`
 
-`float` (binary32) và `double` (binary64) biểu diễn số thực theo dấu phẩy động nhị phân. Nhiều số thập phân không có biểu diễn nhị phân hữu hạn, nên phép tính có thể làm lộ sai số:
+`float` (binary32) and `double` (binary64) represent real numbers in binary floating point. Many decimal numbers have no finite binary representation, so arithmetic can expose rounding errors:
 
 ~~~java
 var sum = 0.1 + 0.2; // double
 System.out.println(sum); // 0.30000000000000004
 ~~~
 
-`double` thường có nhiều độ chính xác và dải số lớn hơn `float`, nhưng **không** bảo đảm tính toán thập phân chính xác tuyệt đối. Với tiền tệ hoặc phép tính thập phân yêu cầu độ chính xác và quy tắc làm tròn xác định, cân nhắc `BigDecimal` từ chuỗi hoặc các giá trị nguyên biểu diễn đơn vị nhỏ nhất:
+`double` generally has higher precision and a larger range than `float`, but **does not** guarantee exact decimal arithmetic. For currency or decimal calculations requiring exactness and deterministic rounding rules, consider `BigDecimal` constructed from a string or integer values representing the smallest unit:
 
 ~~~java
 var amount = new java.math.BigDecimal("0.1")
@@ -156,59 +156,59 @@ var amount = new java.math.BigDecimal("0.1")
 System.out.println(amount); // 0.3
 ~~~
 
-Đây là **suy luận từ biểu thức constructor trả kiểu `BigDecimal`**, không phải suy luận từ literal `double`. Không nên tạo `BigDecimal` bằng `new BigDecimal(0.1)` khi muốn đúng giá trị thập phân `0.1` vì phép tạo này nhận một `double` vốn đã xấp xỉ.
+Here, **inference comes from a constructor expression returning type `BigDecimal`**, not from a `double` literal. Avoid creating `BigDecimal` with `new BigDecimal(0.1)` when you want the exact decimal value `0.1`, because that constructor receives a `double` that is already an approximation.
 
-## 5. Literal boolean: `true` và `false` có kiểu `boolean`
+## 5. Boolean Literals: `true` and `false` Have Type `boolean`
 
 ~~~java
-var active = true;     // boolean nguyên thủy
-var expired = false;   // boolean nguyên thủy
-var allowed = 10 > 3;  // boolean, kiểu kết quả của phép so sánh
+var active = true;     // primitive boolean
+var expired = false;   // primitive boolean
+var allowed = 10 > 3;  // boolean, result type of comparison
 ~~~
 
-Java không dùng số nguyên `0`/`1` như boolean một cách ngầm định. `var condition = 1;` tạo `int`, không dùng trực tiếp làm điều kiện `if (condition)` được.
+Java does not implicitly treat integers `0`/`1` as booleans. `var condition = 1;` creates an `int`, which cannot be used directly as an `if (condition)` condition.
 
-Đặc biệt, **`true` là literal boolean**, còn **`"true"` là String**:
+In particular, **`true` is a boolean literal**, whereas **`"true"` is a String**:
 
 ~~~java
 var enabled = true;     // boolean
 var enabledText = "true"; // String
-// enabled = "false";    // lỗi biên dịch: String không gán được cho boolean
+// enabled = "false";    // compile error: String cannot be assigned to boolean
 ~~~
 
-Nếu dữ liệu đến từ form, cấu hình hoặc JSON, hãy phân biệt rõ bước parse với literal:
+If data comes from a form, configuration, or JSON, clearly distinguish parsing from literals:
 
 ~~~java
-var fromText = Boolean.parseBoolean("true"); // boolean, giá trị true
-var boxed = Boolean.valueOf(true);           // Boolean object, không phải boolean primitive
+var fromText = Boolean.parseBoolean("true"); // boolean, value true
+var boxed = Boolean.valueOf(true);           // Boolean object, not primitive boolean
 ~~~
 
-`Boolean.parseBoolean` trả `true` (không phân biệt hoa/thường) khi văn bản bằng `"true"`; các chuỗi khác trả `false`, vì thế phải kiểm tra riêng nếu nghiệp vụ yêu cầu xác thực chặt chuỗi đầu vào. `Boolean.valueOf` trả object kiểu `Boolean`. `var` giữ đúng kiểu biểu thức initializer: primitive hay wrapper.
+`Boolean.parseBoolean` returns `true` (case-insensitive) when the text equals `"true"`; other strings return `false`, so you must validate separately if business logic requires strict input validation. `Boolean.valueOf` returns an object of type `Boolean`. `var` preserves the exact type of the initializer expression: primitive or wrapper.
 
-## 6. Literal chuỗi: dấu nháy kép tạo `String`
+## 6. String Literals: Double Quotes Create `String`
 
 ~~~java
 var language = "Java";     // java.lang.String
-var empty = "";            // String rỗng
+var empty = "";            // empty String
 var versionName = "Java 10"; // String
-var letter = 'J';          // char (nháy đơn), không phải String
-var oneCharText = "J";     // String (nháy kép)
+var letter = 'J';          // char (single quotes), not String
+var oneCharText = "J";     // String (double quotes)
 ~~~
 
-`String` là class bất biến: không có thao tác thay đổi nội dung của cùng object, nhưng **biến** `var language` vẫn có thể gán tham chiếu String khác nếu không có `final`.
+`String` is an immutable class: no operation modifies the contents of the same object, though the **variable** `var language` can still be reassigned a different String reference if it is not `final`.
 
 ~~~java
 var title = "Java";
-title = title + " 10";          // hợp lệ: title vẫn có kiểu String
+title = title + " 10";          // valid: title still has type String
 System.out.println(title);    // Java 10
-// title = 10;                 // lỗi biên dịch: int không gán cho String
+// title = 10;                 // compile error: int cannot be assigned to String
 ~~~
 
-Đừng nhầm độ dài và kiểu: `""` là `String` dài 0; `"A"` là `String` dài 1; `'A'` mới là `char`. Dấu nháy đơn và kép có ý nghĩa cú pháp khác nhau. Chuỗi có escape như `"A\nB"` vẫn có kiểu `String`; Java không tự phân tích chuỗi số `"123"` thành `int` chỉ vì nội dung trông như số.
+Do not confuse length and type: `""` is a `String` of length 0; `"A"` is a `String` of length 1; only `'A'` is a `char`. Single and double quotes have different syntactic meanings. Strings with escapes like `"A\nB"` still have type `String`; Java does not automatically parse numeric strings like `"123"` into `int` just because the content looks like a number.
 
-### 6.1. Nối chuỗi và thứ tự thực hiện
+### 6.1. String Concatenation and Evaluation Order
 
-Toán tử `+` có hành vi nối chuỗi khi một toán hạng là `String`. Kết quả biểu thức cũng là `String`:
+The `+` operator performs string concatenation when one operand is a `String`. The expression result is also a `String`:
 
 ~~~java
 var result = "Count: " + 10;    // String: "Count: 10"
@@ -216,54 +216,54 @@ var a = "Count: " + 1 + 2;      // String: "Count: 12"
 var b = "Count: " + (1 + 2);    // String: "Count: 3"
 ~~~
 
-Dấu ngoặc thay đổi biểu thức được tính trước. Với `a`, phép `+` kết hợp từ trái sang phải: `"Count: " + 1` đã tạo String, rồi nối tiếp `2`; với `b`, `1 + 2` là phép cộng số nguyên trước khi nối chuỗi.
+Parentheses change which expression is evaluated first. For `a`, `+` associates left-to-right: `"Count: " + 1` creates a String, then concatenates `2`; for `b`, `1 + 2` is integer addition before string concatenation.
 
-Không dùng nối chuỗi để đổi kiểu của biến `int`:
+Do not use string concatenation to change the type of an `int` variable:
 
 ~~~java
 var number = 10;           // int
-var description = "" + number; // String mới
-// number = description;   // lỗi biên dịch
+var description = "" + number; // new String
+// number = description;   // compile error
 ~~~
 
-Khi xây dựng thông điệp phức tạp, có thể dùng `String.format`, `formatted` hoặc StringBuilder tùy yêu cầu; cơ chế suy luận kiểu vẫn dựa trên kiểu trả về của biểu thức.
+When building complex messages, you can use `String.format`, `formatted`, or `StringBuilder` as needed; type inference still relies on the return type of the expression.
 
-## 7. Biểu thức mới là đối tượng được suy luận – tránh nhầm với từng literal
+## 7. The Expression Is What Gets Inferred – Avoid Confusing It with Individual Literals
 
-`var` không chỉ nhìn “literal cuối cùng” hoặc “literal đầu tiên”. Nó nhìn **kiểu của toàn bộ biểu thức khởi tạo** sau khi các toán tử và quy tắc chuyển kiểu được áp dụng.
+`var` does not look only at the "last literal" or "first literal". It looks at **the type of the entire initializer expression** after operators and type conversion rules are applied.
 
-### 7.1. Chia nguyên và chia số thực
+### 7.1. Integer Division vs. Floating-Point Division
 
 ~~~java
-var q1 = 1 / 2;           // int: giá trị 0
-var q2 = 1 / 2.0;         // double: giá trị 0.5
-var q3 = 1.0f / 2;        // float: giá trị 0.5f
-var q4 = (double) 1 / 2;  // double: giá trị 0.5
-var q5 = (double) (1 / 2); // double: giá trị 0.0
+var q1 = 1 / 2;           // int: value 0
+var q2 = 1 / 2.0;         // double: value 0.5
+var q3 = 1.0f / 2;        // float: value 0.5f
+var q4 = (double) 1 / 2;  // double: value 0.5
+var q5 = (double) (1 / 2); // double: value 0.0
 ~~~
 
-Vì cả hai toán hạng `1` và `2` đều `int`, biểu thức `1 / 2` thực hiện **phép chia nguyên** trước khi `var` suy luận `int`. Nếu ép kiểu sau phép chia thì phần lẻ đã mất. Muốn kết quả số thực, cần làm cho ít nhất một toán hạng có kiểu số thực **trước khi chia**, chẳng hạn `1.0 / 2`.
+Because both operands `1` and `2` are `int`, the expression `1 / 2` performs **integer division** before `var` infers `int`. If you cast after division, the fractional part is already lost. To get a floating-point result, make at least one operand a floating-point type **before dividing**, such as `1.0 / 2`.
 
-### 7.2. Numeric promotion trong phép toán
+### 7.2. Numeric Promotion in Arithmetic Operations
 
 ~~~java
 var a = 1 + 2;        // int: 3
 var b = 1 + 2L;       // long: 3
 var c = 1 + 2.0f;     // float: 3.0
 var d = 1 + 2.0;      // double: 3.0
-var e = 1.0f + 2.0;   // double: 3.0 (double chi phối float)
+var e = 1.0f + 2.0;   // double: 3.0 (double dominates float)
 ~~~
 
-Trong các toán tử số học nhị phân thông thường, Java áp dụng **binary numeric promotion**: nếu có `double` thì kết quả `double`; nếu không có `double` mà có `float` thì `float`; tiếp theo `long`; còn lại `int` (các loại `byte`, `short` và `char` thường được nâng lên `int`). `var` suy luận theo **kiểu kết quả** này.
+In standard binary arithmetic operators, Java applies **binary numeric promotion**: if either operand is `double`, the result is `double`; otherwise if either is `float`, `float`; next `long`; otherwise `int` (`byte`, `short`, and `char` are normally promoted to `int`). `var` infers this **result type**.
 
 ~~~java
 var character = 'A';     // char
-var nextCode = 'A' + 1;  // int do numeric promotion, giá trị 66
+var nextCode = 'A' + 1;  // int due to numeric promotion, value 66
 ~~~
 
-Hãy phân biệt phần “định kiểu literal” với phần “định kiểu biểu thức”. Một literal `'A'` có kiểu `char`, nhưng biểu thức `'A' + 1` trả `int`.
+Distinguish "literal typing" from "expression typing". A literal `'A'` has type `char`, whereas the expression `'A' + 1` yields `int`.
 
-### 7.3. Điều kiện và toán tử ba ngôi
+### 7.3. Conditions and the Ternary Operator
 
 ~~~java
 var safe = 10 > 0;         // boolean
@@ -271,42 +271,42 @@ var amount = true ? 1 : 2; // int
 var label = safe ? "yes" : "no"; // String
 ~~~
 
-Toán tử `?:` có các quy tắc xác định kiểu riêng dựa trên hai nhánh và ngữ cảnh; với các ví dụ trên, kiểu là `int` hoặc `String`. Với các nhánh khác kiểu, đặc biệt số nguyên, wrapper, null hoặc generic, hãy kiểm tra quy tắc Java Language Specification hoặc khai báo kiểu tường minh để tránh suy luận không như mong muốn.
+The `?:` operator has its own type resolution rules based on its two branches and context; in the examples above, the type is `int` or `String`. For branches of different types—especially integers, wrappers, null, or generics—check the Java Language Specification rules or declare an explicit type to avoid unexpected inference.
 
-## 8. Những trường hợp literal dễ làm sai suy luận
+## 8. Literal Cases That Commonly Cause Wrong Inference
 
-| Viết như sau | Kết quả/nhận xét | Cách làm đúng khi cần |
+| Written like this | Result / note | Correct approach when needed |
 | --- | --- | --- |
-| `var n = 127;` và nghĩ là `byte` | Suy luận `int` | `byte n = 127;` hoặc `var n = (byte) 127;` |
-| `var n = 3_000_000_000;` | Lỗi: literal thập phân vượt `int` | `var n = 3_000_000_000L;` |
-| `var rate = 5;` và đợi số thực | `rate` là `int` | `var rate = 5.0;` |
-| `var ratio = 1 / 2;` | Suy luận `int`, giá trị `0` | `var ratio = 1.0 / 2;` |
-| `var precision = 0.1;` và nghĩ là `float` | Suy luận `double` | `var precision = 0.1f;` nếu thực sự muốn `float` |
-| `var ok = "true";` | `String`, không phải `boolean` | `var ok = true;` hoặc parse text |
-| `var c = "A";` và nghĩ là `char` | `String` | `var c = 'A';` |
-| `var s = 1 + "2";` | `String` chứa `"12"` | Dùng toán học trước nếu muốn cộng số |
-| `var n = null;` | Không suy ra được kiểu; lỗi biên dịch | Khai báo `String n = null;` hoặc `var n = (String) null;` |
-| `var n;` | Thiếu initializer; lỗi biên dịch | `var n = 0;` hoặc dùng kiểu tường minh |
-| `var n = 1; n = 1L;` | Lỗi phép gán `long` sang `int` | Khởi tạo `var n = 1L;` nếu cần long |
-| `var n = Integer.valueOf(7);` | Suy luận `Integer`, không phải `int` | Dùng literal `7` nếu cần `int` |
+| `var n = 127;` thinking it is `byte` | Infers `int` | `byte n = 127;` or `var n = (byte) 127;` |
+| `var n = 3_000_000_000;` | Error: decimal literal exceeds `int` | `var n = 3_000_000_000L;` |
+| `var rate = 5;` expecting a float/double | `rate` is `int` | `var rate = 5.0;` |
+| `var ratio = 1 / 2;` | Infers `int`, value `0` | `var ratio = 1.0 / 2;` |
+| `var precision = 0.1;` thinking it is `float` | Infers `double` | `var precision = 0.1f;` if `float` is genuinely needed |
+| `var ok = "true";` | `String`, not `boolean` | `var ok = true;` or parse text |
+| `var c = "A";` thinking it is `char` | `String` | `var c = 'A';` |
+| `var s = 1 + "2";` | `String` containing `"12"` | Perform math first if numeric addition is intended |
+| `var n = null;` | Cannot infer type; compile error | Declare `String n = null;` or `var n = (String) null;` |
+| `var n;` | Missing initializer; compile error | `var n = 0;` or use an explicit type |
+| `var n = 1; n = 1L;` | Error assigning `long` to `int` | Initialize `var n = 1L;` if `long` is needed |
+| `var n = Integer.valueOf(7);` | Infers `Integer`, not `int` | Use literal `7` if `int` is needed |
 
-Lưu ý: `var n = (String) null;` hợp lệ về cú pháp vì biểu thức đã mang kiểu `String`, nhưng nếu sử dụng `n` mà không kiểm tra null vẫn có nguy cơ `NullPointerException`. Không nên dùng cast chỉ để “qua” quy tắc suy luận nếu code có thể khai báo kiểu rõ ràng và xử lý null tốt hơn.
+Note: `var n = (String) null;` is syntactically valid because the expression has type `String`, but using `n` without null checks still risks `NullPointerException`. Do not use casts just to "bypass" inference rules if the code can declare the type clearly and handle null better.
 
-### 8.1. `var` và ép kiểu
+### 8.1. `var` and Casting
 
-Ép kiểu là một phần của **biểu thức initializer**, do đó có thể chủ động thay kiểu suy luận:
+A cast is part of the **initializer expression**, so it can intentionally change the inferred type:
 
 ~~~java
 var a = 10;               // int
 var b = (long) 10;        // long
 var c = (float) 10;       // float
-var d = (double) (1 + 2); // double, giá trị 3.0
+var d = (double) (1 + 2); // double, value 3.0
 var e = (byte) 10;        // byte
 ~~~
 
-Nhưng ép kiểu không tự sửa lỗi logic: `(double) (1 / 2)` vẫn ra `0.0` vì phần chia nguyên đã xảy ra rồi.
+However, casting does not fix logic bugs: `(double) (1 / 2)` still yields `0.0` because integer division has already occurred.
 
-### 8.2. Primitive và boxed wrapper
+### 8.2. Primitives and Boxed Wrappers
 
 ~~~java
 var primitive = 7;               // int
@@ -315,15 +315,15 @@ var logical = true;              // boolean
 var logicalWrapper = Boolean.TRUE; // Boolean
 ~~~
 
-Kiểu của `var` xuất phát từ **kiểu tĩnh initializer**. Autoboxing có thể diễn ra khi gọi API hoặc gán trong ngữ cảnh khác, nhưng không nên dùng `variable.getClass()` để suy đoán kiểu nguyên thủy: primitive không gọi phương thức trực tiếp, còn khi truyền qua kiểu `Object` có thể đã bị boxed.
+The type of `var` comes from the **static type of the initializer**. Autoboxing may occur when calling an API or assigning in another context, but do not use `variable.getClass()` to inspect primitive types: primitives cannot invoke methods directly, and passing them as `Object` causes boxing.
 
-Nếu kiểu wrapper có thể mang giá trị `null`, unboxing tự động trong phép toán có thể gây `NullPointerException`. Dùng primitive khi không cần trạng thái nullable và phù hợp với API.
+If a wrapper type can hold `null`, automatic unboxing in operations can throw `NullPointerException`. Use primitives when nullable state is unnecessary and fits the API.
 
-## 9. Chương trình kiểm chứng đầy đủ trên Java 17+
+## 9. Complete Verification Program on Java 17+
 
-Chương trình sau dùng **overload phương thức** để minh họa kiểu tĩnh mà trình biên dịch xác định. Mỗi overload nhận đúng một kiểu; Java chọn overload dựa trên kiểu của biến tại **compile time**, vì vậy cách kiểm tra này dễ hiểu hơn việc ép các primitive thành `Object` rồi hỏi `getClass()`.
+The following program uses **method overloading** to demonstrate the static type determined by the compiler. Each overload accepts a single exact type; Java selects an overload based on the variable's type at **compile time**, making this check clearer than forcing primitives into `Object` and calling `getClass()`.
 
-Lưu tệp với tên chính xác **`LiteralInferenceDemo.java`**:
+Save the file with the exact name **`LiteralInferenceDemo.java`**:
 
 ~~~java
 public class LiteralInferenceDemo {
@@ -392,14 +392,14 @@ public class LiteralInferenceDemo {
 }
 ~~~
 
-Dùng JDK 17+ và chạy tại thư mục chứa file:
+Use JDK 17+ and run in the directory containing the file:
 
 ~~~bash
 javac --release 17 LiteralInferenceDemo.java
 java LiteralInferenceDemo
 ~~~
 
-**Stdout chính xác** của mã trên (đã biên dịch và chạy thử):
+**Exact stdout** of the code above (compiled and tested):
 
 ~~~text
 integer -> int: 43
@@ -421,149 +421,149 @@ sum -> double: 0.30000000000000004
 boxed -> Integer: 7
 ~~~
 
-Giải thích từng nhóm:
+Explanation by group:
 
-- `integer` in `43` vì sau khi suy luận `int` vẫn được phép **gán lại** giá trị `42` thành `43`.
-- `large` có hậu tố `L` và thuộc `long`; `binary`/`hex` chỉ đổi cách biểu diễn literal, vẫn là `int`.
-- `decimal` và `exponent` mang kiểu `double`; `singlePrecision` có hậu tố `f` nên là `float`.
-- `truth` và `comparison` đều là `boolean`; trong một trường hợp nguồn là literal, trường hợp còn lại là biểu thức so sánh.
-- `text` và `sentence` là `String`; `letter` là `char` do dùng dấu nháy đơn.
-- `intDivision` thực hiện phép chia nguyên và cho `0`; `doubleDivision` ra `0.5`.
-- `promoted` là `long` vì có toán hạng `2L`; `sum` là `double` nhưng không biểu diễn chính xác phép cộng thập phân `0.1 + 0.2`.
-- `boxed` suy luận là class `Integer` do `Integer.valueOf`; overload `show(String, Integer)` được chọn thay vì overload `int`.
+- `integer` prints `43` because after inferring `int`, **reassignment** from `42` to `43` is still allowed.
+- `large` has the `L` suffix and belongs to `long`; `binary`/`hex` only change the literal notation and remain `int`.
+- `decimal` and `exponent` have type `double`; `singlePrecision` has the `f` suffix so it is `float`.
+- `truth` and `comparison` are both `boolean`; in one case the source is a literal, in the other a comparison expression.
+- `text` and `sentence` are `String`; `letter` is `char` due to single quotes.
+- `intDivision` performs integer division and gives `0`; `doubleDivision` yields `0.5`.
+- `promoted` is `long` due to the `2L` operand; `sum` is `double` but does not represent the decimal addition `0.1 + 0.2` exactly.
+- `boxed` is inferred as the `Integer` class due to `Integer.valueOf`; the `show(String, Integer)` overload is selected rather than the `int` overload.
 
-Trong bài này, `show` có nhiều overload để dạy kiểu; code sản xuất không cần tự viết nhiều overload chỉ để in kiểu biến.
+In this lesson, `show` has multiple overloads to demonstrate types; production code does not need custom overloads just to print variable types.
 
-## 10. Những đoạn mã không biên dịch và cách sửa
+## 10. Snippets That Do Not Compile and How to Fix Them
 
-Các đoạn dưới đây **minh họa lỗi**, không phải chương trình Java độc lập. Không copy nguyên các dòng bị đánh dấu lỗi vào tệp chạy thử.
+The snippets below **demonstrate errors**, not standalone Java programs. Do not copy lines marked as errors directly into a runnable file.
 
-### 10.1. Không suy luận được kiểu từ `null`
-
-~~~java
-// var value = null;       // lỗi biên dịch: không suy luận được kiểu
-String value = null;       // cú pháp hợp lệ, nhưng phải xử lý null khi sử dụng
-~~~
-
-### 10.2. Không có biểu thức khởi tạo
+### 10.1. Cannot Infer Type from `null`
 
 ~~~java
-// var count;              // lỗi biên dịch: var cần initializer
-int count;                 // biến cục bộ có thể khai báo trước
-count = 10;                // phải được gán trước khi đọc
+// var value = null;       // compile error: cannot infer type
+String value = null;       // valid syntax, but null must be handled when used
 ~~~
 
-### 10.3. Literal vượt miền `int`
+### 10.2. Missing Initializer Expression
 
 ~~~java
-// var count = 3_000_000_000; // lỗi: literal thập phân vượt int
-var count = 3_000_000_000L;   // đúng: long
+// var count;              // compile error: var requires an initializer
+int count;                 // local variable can be declared ahead of time
+count = 10;                // must be assigned before reading
 ~~~
 
-### 10.4. Kiểu biến không đổi sau một phép gán
+### 10.3. Literal Exceeds `int` Range
+
+~~~java
+// var count = 3_000_000_000; // error: decimal literal exceeds int
+var count = 3_000_000_000L;   // correct: long
+~~~
+
+### 10.4. Variable Type Does Not Change After Assignment
 
 ~~~java
 var count = 1;     // int
-// count = 2L;     // lỗi: long không gán ngầm về int
-count = 2;         // đúng
+// count = 2L;     // error: long cannot be implicitly assigned to int
+count = 2;         // correct
 ~~~
 
-### 10.5. String không tự thành boolean hoặc số nguyên
+### 10.5. String Does Not Automatically Become boolean or int
 
 ~~~java
 var text = "true";               // String
-// if (text) { }                 // lỗi: điều kiện if cần boolean/Boolean
+// if (text) { }                 // error: if condition requires boolean/Boolean
 var flag = Boolean.parseBoolean(text); // boolean
 
 var numberText = "123";          // String
 var number = Integer.parseInt(numberText); // int
 ~~~
 
-`Integer.parseInt` có thể ném `NumberFormatException` nếu nội dung không đúng định dạng số nguyên; nên kiểm soát dữ liệu đầu vào trước khi parse. Việc parse là hoạt động **runtime**, không phải suy luận từ literal.
+`Integer.parseInt` can throw `NumberFormatException` if the text is not a valid integer format; validate input data before parsing. Parsing is a **runtime** operation, not literal inference.
 
-### 10.6. Không dùng `var` cho mọi vị trí khai báo
+### 10.6. `var` Cannot Be Used in Every Declaration Position
 
 ~~~java
 class Example {
-    // var field = 1;             // lỗi: không dùng var làm kiểu của field
+    // var field = 1;             // error: cannot use var as a field type
     int field = 1;
 
-    // var answer() { return 1; } // lỗi: không dùng var làm return type
+    // var answer() { return 1; } // error: cannot use var as a return type
     int answer() { return 1; }
 }
 ~~~
 
-Đối với lambda không có kiểu đích, `var fn = x -> x + 1;` cũng không biên dịch; hãy dùng một functional interface, ví dụ `IntUnaryOperator fn = x -> x + 1;`. Đây là giới hạn của local-variable type inference, không phải lỗi của literal số nguyên.
+For a lambda without a target type, `var fn = x -> x + 1;` also fails to compile; use a functional interface, such as `IntUnaryOperator fn = x -> x + 1;`. This is a limitation of local-variable type inference, not an error with integer literals.
 
-## 11. Nguyên tắc áp dụng trong code thật
+## 11. Guidelines for Real-World Code
 
-- **Dùng `var` khi kiểu của biểu thức bên phải rõ ràng**, ví dụ `var maxRetries = 3;` hoặc `var enabled = true;`. Với cấu hình quan trọng dễ nhầm số nguyên/số thực, dùng hậu tố hoặc kiểu tường minh: `var timeoutMillis = 5_000L;` nếu API mong `long`.
-- **Viết literal theo kiểu mong muốn, không chờ tự động suy luận:** `3.0` để được `double`; `3.0f` để được `float`; `3L` để được `long`.
-- **Kiểm tra phép toán trước khi gán `var`:** `var average = total / count;` có thể là phép chia nguyên nếu hai biến đều `int`, dù `average` nghe như số thực.
-- **Đặt tên thể hiện đơn vị và ý nghĩa:** `timeoutMillis`, `taxRate`, `userCount` giúp đọc code, nhưng tên **không** điều khiển kiểu của `var`.
-- **Không dùng `float`/`double` khi cần toán thập phân chính xác** cho tiền tệ hoặc một số quy tắc nghiệp vụ; chọn biểu diễn và làm tròn được kiểm soát.
-- **Không dùng chuỗi thay cho dữ liệu có kiểu** nếu có thể parse và validate tại ranh giới đầu vào. `"false"` và `false` thuộc hai kiểu khác nhau, không thể hoán đổi tùy ý.
-- **Biết khi nào nên khai báo tường minh:** nếu nhìn initializer mà người đọc khó đoán kiểu hoặc cần khẳng định hợp đồng API, `long count = ...`, `double rate = ...` hoặc `String label = ...` có thể rõ hơn `var`.
-- **Không đánh giá kiểu primitive bằng `getClass()`:** đó là hành vi của object và autoboxing, không chứng minh trực tiếp kiểu primitive ở compile time. Trình biên dịch, IDE và overload là công cụ phù hợp hơn.
+- **Use `var` when the right-hand expression's type is clear**, e.g., `var maxRetries = 3;` or `var enabled = true;`. For critical configuration where integer/floating-point confusion is likely, use a suffix or explicit type: `var timeoutMillis = 5_000L;` if the API expects `long`.
+- **Write literals in the desired type rather than waiting for automatic inference:** `3.0` for `double`; `3.0f` for `float`; `3L` for `long`.
+- **Check operations before assigning to `var`:** `var average = total / count;` may be integer division if both variables are `int`, even though `average` sounds like a floating-point number.
+- **Name variables to convey units and meaning:** `timeoutMillis`, `taxRate`, `userCount` aid readability, though names do **not** control the type of `var`.
+- **Do not use `float`/`double` when exact decimal arithmetic is needed** for currency or certain business rules; choose a representation and controlled rounding.
+- **Do not use strings in place of typed data** when you can parse and validate at the input boundary. `"false"` and `false` have different types and are not interchangeable at will.
+- **Know when to declare types explicitly:** if reading the initializer leaves the type unclear or an API contract should be explicit, `long count = ...`, `double rate = ...`, or `String label = ...` may be clearer than `var`.
+- **Do not evaluate primitive types using `getClass()`:** that reflects object and autoboxing behavior rather than directly proving the compile-time primitive type. The compiler, IDE, and overloads are better tools.
 
-## 12. Bài tập tự kiểm tra có đáp án
+## 12. Self-Check Exercises with Answers
 
-Dự đoán **kiểu suy luận**, **giá trị**, hoặc **lỗi biên dịch**, rồi so sánh với đáp án.
+Predict the **inferred type**, **value**, or **compile error**, then compare with the answers.
 
-**Bài 1.** `var a = 7; var b = 7L; var c = 7.0; var d = 7.0f;` có kiểu gì?
+**Exercise 1.** What are the types of `var a = 7; var b = 7L; var c = 7.0; var d = 7.0f;`?
 
-**Đáp án:** `a: int`; `b: long`; `c: double`; `d: float`. Hậu tố và cách viết literal quyết định kiểu.
+**Answer:** `a: int`; `b: long`; `c: double`; `d: float`. Suffixes and literal notation determine the types.
 
-**Bài 2.** `var x = 5 / 2;` và `var y = 5 / 2.0;` khác nhau thế nào?
+**Exercise 2.** How do `var x = 5 / 2;` and `var y = 5 / 2.0;` differ?
 
-**Đáp án:** `x` là `int`, giá trị `2`; `y` là `double`, giá trị `2.5`. Phép chia số nguyên bỏ phần dư.
+**Answer:** `x` is `int`, value `2`; `y` is `double`, value `2.5`. Integer division discards the remainder.
 
-**Bài 3.** `var n = 100; n = 100L;` hợp lệ không?
+**Exercise 3.** Is `var n = 100; n = 100L;` valid?
 
-**Đáp án:** Không; `n` đã có kiểu `int`. Muốn `long`, khởi tạo `var n = 100L;` hoặc khai báo `long n = 100;`.
+**Answer:** No; `n` already has type `int`. If `long` is needed, initialize `var n = 100L;` or declare `long n = 100;`.
 
-**Bài 4.** Tại sao `var score = 5;` không có kiểu `byte` dù số 5 vừa miền giá trị `byte`?
+**Exercise 4.** Why does `var score = 5;` not have type `byte` even though 5 fits within `byte`?
 
-**Đáp án:** Literal thập phân `5` không hậu tố là `int`. `var` không áp dụng quy tắc thu hẹp theo kích thước giá trị như một số trường hợp gán hằng cho `byte`/`short` tường minh.
+**Answer:** The unsuffixed decimal literal `5` is `int`. `var` does not apply value-range narrowing rules as explicit `byte`/`short` constant assignment does in certain cases.
 
-**Bài 5.** `var a = "5" + 2;` và `var b = 5 + 2;` có kiểu, giá trị gì?
+**Exercise 5.** What are the types and values of `var a = "5" + 2;` and `var b = 5 + 2;`?
 
-**Đáp án:** `a` là `String` chứa `"52"`, do nối chuỗi; `b` là `int` có giá trị `7`.
+**Answer:** `a` is `String` containing `"52"`, due to string concatenation; `b` is `int` with value `7`.
 
-**Bài 6.** `var flag = "true";` có thể dùng trực tiếp trong `if (flag)` không?
+**Exercise 6.** Can `var flag = "true";` be used directly in `if (flag)`?
 
-**Đáp án:** Không. `flag` là `String`; dùng literal `true` hoặc parse và kiểm tra đầu vào để có giá trị `boolean`.
+**Answer:** No. `flag` is `String`; use the `true` literal or parse and validate input to obtain a `boolean` value.
 
-**Bài 7.** `var n = 0x10;` có kiểu gì, giá trị thập phân bao nhiêu?
+**Exercise 7.** What is the type and decimal value of `var n = 0x10;`?
 
-**Đáp án:** `int`, giá trị `16`. Tiền tố `0x` đổi hệ cơ số chứ không đổi sang kiểu dữ liệu khác.
+**Answer:** `int`, value `16`. The `0x` prefix changes the number base, not the data type.
 
-**Bài 8.** `var sum = 0.1 + 0.2;` có kiểu gì và vì sao không in chính xác `0.3`?
+**Exercise 8.** What type is `var sum = 0.1 + 0.2;` and why does it not print `0.3` exactly?
 
-**Đáp án:** `double`; đây là phép cộng binary floating-point, nên các literal thập phân không được biểu diễn chính xác tuyệt đối dưới dạng nhị phân. `Double.toString` biểu diễn kết quả tương ứng là `0.30000000000000004`.
+**Answer:** `double`; this is binary floating-point addition, so the decimal literals are not represented with exact precision in binary. `Double.toString` formats the resulting value as `0.30000000000000004`.
 
-**Bài 9.** `var x = null;` và `var y = (String) null;` dòng nào hợp lệ?
+**Exercise 9.** Between `var x = null;` and `var y = (String) null;`, which line is valid?
 
-**Đáp án:** Dòng đầu không suy luận được kiểu và không biên dịch; dòng sau biên dịch vì biểu thức đã có kiểu `String`. Tuy nhiên `y` vẫn null khi chạy.
+**Answer:** The first line cannot infer a type and does not compile; the second compiles because the expression has type `String`. However, `y` is still null at runtime.
 
-**Bài 10.** `var answer = true ? 1 : 2.0;` có kiểu gì?
+**Exercise 10.** What is the type of `var answer = true ? 1 : 2.0;`?
 
-**Đáp án:** `double`, giá trị `1.0`; quy tắc của toán tử điều kiện với hai nhánh số `int` và `double` cho kết quả `double`.
+**Answer:** `double`, value `1.0`; conditional operator rules for numeric `int` and `double` branches yield `double`.
 
-**Bài 11.** `var s = 'A'; var t = "A";` có giống kiểu nhau không?
+**Exercise 11.** Do `var s = 'A'; var t = "A";` have the same type?
 
-**Đáp án:** Không. `s: char`; `t: String`. Hai literal khác nhau bởi dấu nháy đơn và nháy kép.
+**Answer:** No. `s: char`; `t: String`. The two literals differ by single vs. double quotes.
 
-**Bài 12.** `var a = 1.0f + 2.0;` có kiểu gì?
+**Exercise 12.** What is the type of `var a = 1.0f + 2.0;`?
 
-**Đáp án:** `double` vì phép cộng trộn `float` và `double` được nâng lên `double`.
+**Answer:** `double` because mixing `float` and `double` in addition promotes to `double`.
 
-## 13. Tài liệu chính thức
+## 13. Official References
 
-1. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): ý nghĩa `var`, phạm vi áp dụng và các giới hạn.
-2. [Java Language Specification – Lexical Structure, Literals](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10): literal số nguyên, số thực, boolean, ký tự, chuỗi và null.
-3. [Java Language Specification – Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): khai báo biến cục bộ và suy luận kiểu.
-4. [Java Language Specification – Numeric Promotion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.6): kiểu kết quả khi trộn các toán hạng số.
-5. [Java Language Specification – Additive Operators](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.18): phép cộng số và nối chuỗi.
+1. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): meaning of `var`, applicability scope, and limitations.
+2. [Java Language Specification – Lexical Structure, Literals](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10): integer, floating-point, boolean, character, string, and null literals.
+3. [Java Language Specification – Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): local variable declarations and type inference.
+4. [Java Language Specification – Numeric Promotion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.6): result type when mixing numeric operands.
+5. [Java Language Specification – Additive Operators](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.18): numeric addition and string concatenation.
 
-**Ghi nhớ:** Literal có **kiểu mặc định cụ thể**. `var` chỉ giúp trình biên dịch lấy kiểu đó từ initializer; `var` không tự chọn kiểu dựa theo ý định tương lai và không tự chuyển số nguyên thành số thực. Khi initializer là **biểu thức** (chia, cộng, so sánh, nối chuỗi), kết quả của toán tử được xác định trước, rồi `var` mới suy luận kiểu biến.
+**Takeaway:** Literals have **specific default types**. `var` simply lets the compiler take that type from the initializer; `var` does not pick a type based on future intent and does not convert integers to floating-point numbers automatically. When the initializer is an **expression** (division, addition, comparison, string concatenation), the operator result is determined first, and `var` then infers the variable's type.

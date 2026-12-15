@@ -1,42 +1,42 @@
-# Tạo ảnh ứng dụng bằng `jpackage --type app-image` (Java 16+)
+# Creating an Application Image with `jpackage --type app-image` (Java 16+)
 
-> Mục tiêu: biết cách **build và kiểm thử một application image** chứa ứng dụng Java, launcher gốc hệ điều hành và Java runtime đi kèm; phân biệt image với JAR, runtime image của `jlink` và native installer; nắm các tham số `--type app-image`, `--input`, `--main-jar`, `--name`, `--dest` cùng những lỗi thường gặp. `jpackage` là công cụ chính thức từ **JDK 16**, vẫn được hỗ trợ trong các JDK hiện hành. Ví dụ thực hành dùng **JDK 17+**; không dùng cách gọi module ươm tạo hay flag preview của JDK 14/15.
+> Goal: learn how to **build and test an application image** containing a Java application, an OS-native launcher, and a bundled Java runtime; distinguish an image from a JAR, a `jlink` runtime image, and a native installer; and understand the `--type app-image`, `--input`, `--main-jar`, `--name`, and `--dest` options along with common errors. `jpackage` has been an official tool since **JDK 16** and remains supported in current JDK releases. The hands-on examples use **JDK 17+**; do not use the old incubating module invocation or JDK 14/15 preview flags.
 
-## 1. App image của `jpackage` là gì?
+## 1. What is a `jpackage` app image?
 
-`jpackage` là công cụ đóng gói ứng dụng Java thành định dạng quen thuộc với hệ điều hành đích. Với tùy chọn:
+`jpackage` is a tool that packages a Java application into a format familiar to the target operating system. With the option:
 
 ```bash
-jpackage --type app-image [các tham số khác]
+jpackage --type app-image [other options]
 ```
 
-`jpackage` tạo một **thư mục/bundle application image**. Thông thường nó bao gồm: **launcher native** để khởi chạy ứng dụng, các JAR/module và tài nguyên của ứng dụng, cùng **Java runtime** được tạo bằng `jlink` hoặc được cung cấp sẵn. Người dùng chạy launcher thay vì phải thiết lập thủ công `java -cp`.
+`jpackage` creates an **application image directory/bundle**. Typically it includes: a **native launcher** to start the application, the application's JARs/modules and resources, and a **Java runtime** generated with `jlink` or supplied beforehand. Users run the launcher instead of having to manually set up `java -cp`.
 
-Cụm từ "image" ở đây **không phải ảnh đồ họa** PNG/JPEG, và cũng không phải một binary đã biên dịch AOT từ toàn bộ mã Java. Bytecode ứng dụng vẫn chạy trên JVM đi kèm, khác với công cụ GraalVM Native Image.
+The word "image" here is **not a graphical image** like PNG/JPEG, nor is it an AOT-compiled binary of all Java code. Application bytecode still runs on the bundled JVM, unlike the GraalVM Native Image tool.
 
-### Phân biệt bốn kết quả đóng gói
+### Distinguishing the four packaging outputs
 
-| Kết quả | Cách tạo thường gặp | Đặc điểm |
+| Output | Typical creation method | Characteristics |
 |---|---|---|
-| **JAR** | `jar`, Maven, Gradle | Chứa Java classes/resources; thường cần runtime Java để chạy |
-| **Runtime image** | `jlink` | Chứa tập module/runtime Java được chọn, **chưa phải bundle ứng dụng đầy đủ** |
-| **Application image** | `jpackage --type app-image` | Thư mục chứa ứng dụng, launcher OS và runtime |
-| **Native installer** | `jpackage --type exe/msi/pkg/dmg/deb/rpm` | Gói cài đặt theo hệ điều hành, có thể hỗ trợ shortcut, menu, uninstall |
+| **JAR** | `jar`, Maven, Gradle | Contains Java classes/resources; usually requires a Java runtime to run |
+| **Runtime image** | `jlink` | Contains a selected set of Java modules/runtime, **not yet a complete application bundle** |
+| **Application image** | `jpackage --type app-image` | Directory containing the application, OS launcher, and runtime |
+| **Native installer** | `jpackage --type exe/msi/pkg/dmg/deb/rpm` | OS-specific installer package, which may support shortcuts, menus, and uninstall |
 
-**Quan trọng:** Windows app image có một file launcher `AppName.exe` bên trong, nhưng file ấy **không phải installer**. `--type app-image` không tạo tệp cài đặt `.msi`/`.dmg`/`.deb`. Việc đặt cùng một đuôi `.exe` cho launcher và Windows installer dễ gây nhầm lẫn; cần nhìn vào **kiểu package đã yêu cầu** và cấu trúc đầu ra.
+**Important:** A Windows app image has an `AppName.exe` launcher file inside, but that file is **not an installer**. `--type app-image` does not create a `.msi`/`.dmg`/`.deb` installer file. Using the same `.exe` extension for both the launcher and a Windows installer easily causes confusion; you must look at the **requested package type** and the output structure.
 
-App image thích hợp để kiểm tra launcher, runtime, dependencies và tài nguyên **trước khi** tạo installer, hoặc phân phối cả thư mục được nén nếu kênh phát hành chấp nhận kiểu này.
+An app image is suitable for verifying the launcher, runtime, dependencies, and resources **before** creating an installer, or for distributing the entire archived directory if the release channel accepts this format.
 
-## 2. Điều kiện để chạy `jpackage` hiện hành
+## 2. Prerequisites for running current `jpackage`
 
-1. Dùng JDK có `javac`, `jar`, `jlink` và `jpackage`, ưu tiên JDK 17+ hoặc JDK mới đang được hỗ trợ.
-2. Ứng dụng phải được **biên dịch và đóng gói thành JAR/module trước**, cùng tất cả file tài nguyên, native libraries và JAR phụ thuộc nếu có.
-3. Tạo image **trên hệ điều hành mà image dự kiến chạy**: Windows cho image Windows, macOS cho app bundle macOS, Linux cho image Linux. `jpackage` không cung cấp khả năng cross-build một native image cho OS khác chỉ bằng đổi tên file.
-4. Xác định CPU architecture, quyền thực thi, OS libraries và phụ thuộc native cần có trên máy đích. Runtime Java đi kèm **không** thay thế toàn bộ hệ điều hành.
-5. Thư mục đầu vào và đầu ra phải được tách riêng, có quyền đọc/ghi phù hợp; không đưa build cache, thông tin nhạy cảm hoặc file thử nghiệm dư vào image.
-6. Không dùng module cũ `jdk.incubator.jpackage`: công cụ đã được nâng từ incubating (JDK 14–15) thành công cụ **production-ready từ JDK 16**.
+1. Use a JDK that includes `javac`, `jar`, `jlink`, and `jpackage`, preferring JDK 17+ or a currently supported newer JDK.
+2. The application must be **compiled and packaged into a JAR/module first**, along with all resource files, native libraries, and dependency JARs if any.
+3. Build the image **on the operating system where the image is intended to run**: Windows for a Windows image, macOS for a macOS app bundle, Linux for a Linux image. `jpackage` does not provide the ability to cross-build a native image for another OS merely by renaming files.
+4. Identify CPU architecture, execute permissions, OS libraries, and native dependencies required on the target machine. The bundled Java runtime does **not** replace the entire operating system.
+5. The input and output directories must be kept separate with appropriate read/write permissions; do not include build caches, sensitive information, or leftover test files in the image.
+6. Do not use the old `jdk.incubator.jpackage` module: the tool was promoted from incubating (JDK 14–15) to a **production-ready tool in JDK 16**.
 
-Xác nhận công cụ:
+Verify the tools:
 
 ```bash
 java -version
@@ -46,40 +46,40 @@ jpackage --version
 jpackage --help
 ```
 
-Nếu terminal báo `jpackage` không tồn tại, hãy kiểm tra `PATH` và `JAVA_HOME`. Một runtime rút gọn do `jlink` tạo ra không nhất thiết chứa công cụ build này. Nếu dùng nhiều bản JDK, nên bảo đảm các lệnh đến từ bản JDK dự kiến.
+If the terminal reports that `jpackage` does not exist, check `PATH` and `JAVA_HOME`. A minimal runtime created by `jlink` does not necessarily contain this build tool. If multiple JDK versions are installed, ensure the commands come from the intended JDK.
 
-## 3. Các tham số cấu hình app image
+## 3. Configuration options for an app image
 
-| Tùy chọn | Vai trò | Ghi chú |
+| Option | Role | Notes |
 |---|---|---|
-| `--type app-image` hoặc `-t app-image` | Chỉ tạo app image | Không bỏ qua rồi để `jpackage` chọn package type mặc định theo OS |
-| `--name DemoImage226` | Tên ứng dụng và launcher | Ảnh hưởng tên bundle/thư mục kết quả |
-| `--input input` | **Thư mục đầu vào** | Mọi file trong thư mục này đều có thể được đưa vào payload |
-| `--main-jar HelloApp.jar` | JAR chính của ứng dụng non-modular | Đường dẫn tính **tương đối với `--input`** |
-| `--main-class HelloApp` | Class chứa `public static void main(String[])` | Có thể được suy ra từ JAR manifest nếu hợp lệ; khai báo rõ giúp dễ đọc |
-| `--dest dist` | Thư mục **cha** để xuất kết quả | Ví dụ kết quả là `dist/DemoImage226/` |
-| `--app-version 1.0.0` | Version ứng dụng trong metadata | Không ảnh hưởng version Java runtime |
-| `--java-options "-Ddemo.mode=PACKAGED"` | Cờ truyền cho JVM khi chạy launcher | Đây là **system property**, không phải `args[]` |
-| `--arguments "Mai"` | Đối số `main(String[])` mặc định | Sử dụng khi không có đối số ứng dụng do người chạy launcher truyền vào |
-| `--icon path` | Icon cho ứng dụng | Định dạng theo OS, ví dụ `.ico` Windows, `.icns` macOS, `.png` Linux |
-| `--win-console` | Dùng console cho launcher **Windows** | Hữu ích khi thử `System.out.println`; không áp dụng trên Linux/macOS |
-| `--runtime-image runtimeDir` | Đóng gói runtime đã tạo sẵn | Phải chứa đúng module ứng dụng sử dụng |
-| `--module-path mods --module module/main` | Đầu vào ứng dụng modular | Không dùng đồng thời `--module` và `--main-jar` |
-| `--verbose` | In thông tin chi tiết quá trình build | Dùng khi cần debug packaging |
+| `--type app-image` or `-t app-image` | Create only an app image | Do not omit it and let `jpackage` pick the OS default package type |
+| `--name DemoImage226` | Application and launcher name | Affects the resulting bundle/directory name |
+| `--input input` | **Input directory** | Every file in this directory can be included in the payload |
+| `--main-jar HelloApp.jar` | Main JAR for a non-modular application | Path is **relative to `--input`** |
+| `--main-class HelloApp` | Class containing `public static void main(String[])` | Can be inferred from the JAR manifest if valid; specifying it explicitly improves readability |
+| `--dest dist` | **Parent** directory for output | For example, the result is `dist/DemoImage226/` |
+| `--app-version 1.0.0` | Application version in metadata | Does not affect the Java runtime version |
+| `--java-options "-Ddemo.mode=PACKAGED"` | Flags passed to the JVM when running the launcher | This is a **system property**, not `args[]` |
+| `--arguments "Mai"` | Default `main(String[])` arguments | Used when no application arguments are passed by the person running the launcher |
+| `--icon path` | Icon for the application | OS-specific format, e.g., `.ico` on Windows, `.icns` on macOS, `.png` on Linux |
+| `--win-console` | Enable console for the **Windows** launcher | Useful when testing `System.out.println`; does not apply on Linux/macOS |
+| `--runtime-image runtimeDir` | Bundle a pre-built runtime | Must contain the exact modules used by the application |
+| `--module-path mods --module module/main` | Input for a modular application | Do not use `--module` and `--main-jar` at the same time |
+| `--verbose` | Print detailed build process output | Use when debugging packaging |
  
-### `--input` khác `--dest`
+### `--input` vs. `--dest`
 
-`--input` là nơi bạn đặt **file sẽ mang vào image**; `--dest` là nơi `jpackage` **xuất** image. Nếu `--input` là `input/` chứa `HelloApp.jar`, thì `--main-jar` là `HelloApp.jar` chứ không nhất thiết là đường dẫn tuyệt đối của tệp. Đặt `--dest` khác `--input` để không vô tình đưa một image cũ vào image mới.
+`--input` is where you place the **files to be included in the image**; `--dest` is where `jpackage` **outputs** the image. If `--input` is `input/` containing `HelloApp.jar`, then `--main-jar` is `HelloApp.jar` rather than necessarily an absolute file path. Keep `--dest` separate from `--input` so you do not accidentally bundle an old image into a new image.
 
-Việc `jpackage` tạo xong thư mục **không tự chứng minh** mọi dependency của app đủ hoặc launcher đã hoạt động; cần chạy thử sản phẩm cuối.
+The fact that `jpackage` finishes creating the directory **does not by itself prove** that all app dependencies are sufficient or that the launcher works; you need to test running the final artifact.
 
-## 4. Ví dụ đầy đủ: một Java class thành Windows app image
+## 4. Complete example: one Java class into a Windows app image
 
-Ví dụ này dùng **Windows PowerShell** vì dễ xác minh sự khác biệt giữa JAR và launcher native. Lệnh ví dụ đã được biên dịch, đóng gói, chạy thật trên **OpenJDK 24 Windows**.
+This example uses **Windows PowerShell** because it makes it easy to verify the difference between a JAR and a native launcher. The example commands were compiled, packaged, and actually run on **OpenJDK 24 on Windows**.
 
-### 4.1. Tạo source Java
+### 4.1. Create the Java source
 
-Tạo tệp **`src/HelloApp.java`** (không có khai báo package):
+Create the file **`src/HelloApp.java`** (with no package declaration):
 
 ```java
 public final class HelloApp {
@@ -93,26 +93,26 @@ public final class HelloApp {
 }
 ```
 
-Lớp `HelloApp` in ba dòng để kiểm tra chương trình, giá trị `-Ddemo.mode` và đối số đầu tiên. Đầu ra của nó xác định, không phụ thuộc JDK patch version, dữ liệu hệ thống hoặc network.
+The `HelloApp` class prints three lines to check the program, the value of `-Ddemo.mode`, and the first argument. Its output is deterministic and does not depend on the JDK patch version, system data, or network.
 
-### 4.2. Build JAR và app image bằng PowerShell
+### 4.2. Build the JAR and app image with PowerShell
 
-Chạy đoạn sau trong **thư mục dự án mới/sạch**. Ký tự nháy ngược ở cuối dòng lệnh là **line continuation của PowerShell**, **không** dùng nguyên xi trên Bash/Linux/macOS.
+Run the following snippet in a **new/clean project directory**. The backtick character at the end of a line is **PowerShell line continuation**; do **not** use it verbatim in Bash/Linux/macOS.
 
 ```powershell
-# Trong Windows PowerShell ở thư mục dự án sạch.
+# In Windows PowerShell in a clean project directory.
 New-Item -ItemType Directory -Force -Path src,classes,input,dist |
     Out-Null
 
-# Tệp src\HelloApp.java chứa lớp HelloApp ở trên.
+# File src\HelloApp.java contains the HelloApp class above.
 javac -encoding UTF-8 -d classes src\HelloApp.java
 jar --create --file input\HelloApp.jar --main-class HelloApp `
     -C classes .
 
-# Chạy thử trước khi đóng gói:
+# Test run before packaging:
 java -jar input\HelloApp.jar
 
-# Tạo app image, KHÔNG tạo bộ cài:
+# Create app image, DO NOT create an installer:
 jpackage --type app-image `
     --name DemoImage226 `
     --input input `
@@ -124,17 +124,17 @@ jpackage --type app-image `
     --arguments "Mai" `
     --win-console
 
-# Chạy launcher trong image:
+# Run the launcher inside the image:
 & .\dist\DemoImage226\DemoImage226.exe
 ```
 
-Lệnh `javac` biên dịch Java code thành `HelloApp.class` trong `classes`. Lệnh `jar --create ... --main-class HelloApp` xây dựng JAR có main class, đọc class từ `classes`. `java -jar` kiểm chứng artifact **trước** đóng gói.
+The `javac` command compiles the Java code into `HelloApp.class` inside `classes`. The `jar --create ... --main-class HelloApp` command builds a JAR with a main class, reading classes from `classes`. `java -jar` verifies the artifact **before** packaging.
 
-Khi dùng `jpackage`, `--type app-image` chọn đầu ra thư mục, `--name` đặt tên image/launcher, `--input` chứa `HelloApp.jar`, `--dest` chỉ định thư mục cha `dist`. Tùy chọn `--win-console` làm launcher Windows hiển thị stdout, còn `--java-options` và `--arguments` cấu hình lúc **chạy launcher**, không sửa bytecode gốc.
+When using `jpackage`, `--type app-image` selects directory output, `--name` names the image/launcher, `--input` contains `HelloApp.jar`, and `--dest` specifies the parent directory `dist`. The `--win-console` option makes the Windows launcher display stdout, while `--java-options` and `--arguments` configure **how the launcher runs**, without modifying the original bytecode.
 
-### 4.3. Stdout đã xác minh
+### 4.3. Verified stdout
 
-Chạy JAR gốc bằng `java -jar input\HelloApp.jar`:
+Running the original JAR with `java -jar input\HelloApp.jar`:
 
 ```text
 Hello from app-image
@@ -142,7 +142,7 @@ mode=missing
 firstArg=<none>
 ```
 
-Chạy launcher đã tạo bằng `& .\dist\DemoImage226\DemoImage226.exe`:
+Running the generated launcher with `& .\dist\DemoImage226\DemoImage226.exe`:
 
 ```text
 Hello from app-image
@@ -150,28 +150,28 @@ mode=PACKAGED
 firstArg=Mai
 ```
 
-**Vì sao khác nhau?** Lệnh `java -jar` trực tiếp không nhận `-Ddemo.mode=PACKAGED` hoặc đối số `Mai`, nên in `missing` và `<none>`. Trái lại, launcher trong image được cấu hình hai giá trị này. Dù vậy cả hai vẫn chạy **cùng bytecode Java**.
+**Why do they differ?** Running `java -jar` directly does not receive `-Ddemo.mode=PACKAGED` or the argument `Mai`, so it prints `missing` and `<none>`. In contrast, the launcher inside the image is configured with these two values. Even so, both still execute **the exact same Java bytecode**.
 
-Chúng tôi cũng đã kiểm tra trên máy thử: sau `jpackage`, thư mục image tồn tại, `DemoImage226.exe` tồn tại, `app/HelloApp.jar` tồn tại và thư mục `runtime/` tồn tại. Launcher chạy thành công với đúng stdout ở trên.
+We also checked on the test machine: after `jpackage`, the image directory exists, `DemoImage226.exe` exists, `app/HelloApp.jar` exists, and the `runtime/` directory exists. The launcher ran successfully with the exact stdout shown above.
 
-## 5. Nội dung và cấu trúc thư mục app image
+## 5. App image contents and directory structure
 
-Sau khi chạy lệnh ví dụ trên **Windows**, kết quả điển hình:
+After running the example command on **Windows**, the typical output is:
 
 ```text
 dist/
   DemoImage226/
-    DemoImage226.exe        <-- launcher native (không phải installer)
+    DemoImage226.exe        <-- native launcher (not an installer)
     app/
-      HelloApp.jar          <-- JAR ứng dụng
-      DemoImage226.cfg      <-- metadata launcher
+      HelloApp.jar          <-- application JAR
+      DemoImage226.cfg      <-- launcher metadata
     runtime/
       ...                   <-- Java runtime
 ```
 
-Các file phụ và đường dẫn chi tiết có thể thay đổi theo JDK/OS; không dựa vào vị trí của từng file nội bộ như một API ổn định. Tuy vậy cần xác nhận đủ **launcher + payload + runtime**.
+Auxiliary files and exact subpaths may vary by JDK/OS; do not rely on the location of every internal file as a stable API. However, you should verify that **launcher + payload + runtime** are all present.
 
-Để kiểm tra trên Windows PowerShell:
+To check on Windows PowerShell:
 
 ```powershell
 Test-Path .\dist\DemoImage226\DemoImage226.exe
@@ -180,21 +180,21 @@ Test-Path .\dist\DemoImage226\runtime
 & .\dist\DemoImage226\DemoImage226.exe
 ```
 
-Ba kết quả `Test-Path` sẽ là `True` trong ví dụ đã thử. Đầu ra launcher phải khớp với chương trình đã thiết kế. Không chỉ kiểm tra sự tồn tại của JAR: một app có thể thiếu file cấu hình, thiếu module Java runtime hoặc phụ thuộc native dù đóng gói báo thành công.
+All three `Test-Path` results will be `True` in the tested example. The launcher output must match the designed program. Do not check only for the existence of the JAR: an app can still miss a configuration file, a Java runtime module, or a native dependency even if packaging reports success.
 
-### Kết quả trên các hệ điều hành khác
+### Output on other operating systems
 
-- **Linux:** thường có launcher ở `bin/`, ứng dụng dưới `lib/app/`, runtime ở `lib/runtime/`; launcher không có hậu tố `.exe`.
-- **macOS:** là một bundle `DemoImage226.app` với nội dung trong `Contents/` như `Contents/MacOS/`, `Contents/app/`, `Contents/runtime/`.
-- **Windows:** là thư mục `DemoImage226/` có `DemoImage226.exe`, `app/` và `runtime/`.
+- **Linux:** typically has the launcher in `bin/`, the application under `lib/app/`, and the runtime in `lib/runtime/`; the launcher has no `.exe` suffix.
+- **macOS:** is a `DemoImage226.app` bundle with contents under `Contents/` such as `Contents/MacOS/`, `Contents/app/`, and `Contents/runtime/`.
+- **Windows:** is a `DemoImage226/` directory containing `DemoImage226.exe`, `app/`, and `runtime/`.
 
-Các sơ đồ này là **bố cục phổ biến được tài liệu Oracle minh họa**, không buộc mọi phiên bản JDK phải có chính xác từng file con giống nhau. Không di chuyển **một mình** file launcher sang máy khác: phải phân phối **toàn bộ image**, giữ các thư mục tương đối và thử trên OS/CPU phù hợp.
+These layouts are **common structures illustrated by Oracle documentation**, and do not require every JDK version to have the exact same individual subfiles. Do not move the launcher file **alone** to another machine: you must distribute the **entire image**, preserve relative directories, and test on the matching OS/CPU.
 
-### Vì sao runtime được kèm theo?
+### Why is the runtime bundled?
 
-Khi không truyền `--runtime-image`, `jpackage` tạo runtime bằng `jlink`. Đối với ứng dụng Java non-modular, runtime có thể gồm nhiều module JDK hơn những gì ứng dụng thực sự cần. Vì vậy image có thể có kích thước đáng kể. Đo kích thước thực tế và cân nhắc tối ưu module nếu có mục tiêu phân phối cụ thể; đừng mặc định image nhỏ hay lớn chỉ dựa vào tên tùy chọn.
+When `--runtime-image` is not passed, `jpackage` builds a runtime using `jlink`. For non-modular Java applications, the runtime may include more JDK modules than the application actually needs. Therefore, the image can have a noticeable size. Measure the actual size and consider optimizing modules if you have specific distribution targets; do not assume an image is small or large solely from the option name.
 
-## 6. Biến thể: non-modular, modular và runtime tùy chỉnh
+## 6. Variants: non-modular, modular, and custom runtime
 
 ### 6.1. Classpath/non-modular JAR
 
@@ -204,9 +204,9 @@ jpackage --type app-image --name SampleApp \
   --main-class com.example.Main --dest dist
 ```
 
-Đây là **snippet lệnh Bash minh họa**, giả sử `SampleApp.jar` nằm trong thư mục `input` và có class `com.example.Main`. Các JAR phụ thuộc, resources hoặc native libraries cần được đưa vào staging theo yêu cầu của ứng dụng; `jpackage` không tự tìm và tải Maven dependency trên mạng.
+This is an **illustrative Bash command snippet**, assuming `SampleApp.jar` is located in the `input` directory and contains the class `com.example.Main`. Dependency JARs, resources, or native libraries need to be staged according to the application's requirements; `jpackage` does not automatically resolve and download Maven dependencies over the network.
 
-### 6.2. Java module với `module-info.java`
+### 6.2. Java modules with `module-info.java`
 
 ```bash
 jpackage --type app-image \
@@ -216,13 +216,13 @@ jpackage --type app-image \
   --dest dist
 ```
 
-Giả sử `mods` chứa module `com.example.app` đã build. `--module` chỉ định tên module và main class (nếu cần). Không kết hợp `--module` với `--main-jar` vì đó là hai cách chọn ứng dụng chính khác nhau.
+Assume `mods` contains the built `com.example.app` module. `--module` specifies the module name and main class (if needed). Do not combine `--module` with `--main-jar` because they are two different ways of selecting the main application.
 
-Mẫu lệnh này **không được thử** trong chương trình `HelloApp` (vì `HelloApp` cố tình non-modular); nó minh họa cú pháp được `jpackage` hỗ trợ theo tài liệu.
+This command pattern was **not tested** in the `HelloApp` program (because `HelloApp` is intentionally non-modular); it illustrates the syntax supported by `jpackage` according to the documentation.
 
-### 6.3. Runtime dùng `jlink`
+### 6.3. Runtime using `jlink`
 
-Có thể xây runtime riêng để giảm kích thước hoặc kiểm soát module:
+You can build a dedicated runtime to reduce size or control modules:
 
 ```bash
 jlink --add-modules java.base,java.logging \
@@ -235,82 +235,82 @@ jpackage --type app-image --name SampleApp \
   --runtime-image my-runtime --dest dist
 ```
 
-**Đây là mẫu minh họa, không phải lệnh đảm bảo runtime `java.base,java.logging` đủ cho mọi app**. Nếu app dùng Swing/JavaFX/JDBC/JFR, DNS providers, `ServiceLoader` hoặc thư viện native, cần bổ sung module phù hợp. Dùng `jdeps` và test trên máy sạch để xác nhận. Từ JDK 25, Oracle thay đổi cách service binding mặc định của runtime do `jpackage` tạo; nếu app phụ thuộc `ServiceLoader` có thể cần cấu hình `--jlink-options --bind-services` và kiểm tra provider thực tế.
+**This is an illustrative pattern, not a command guaranteeing that a `java.base,java.logging` runtime suffices for every app**. If the app uses Swing/JavaFX/JDBC/JFR, DNS providers, `ServiceLoader`, or native libraries, you must add the appropriate modules. Use `jdeps` and test on a clean machine to confirm. Starting in JDK 25, Oracle changed the default service binding behavior of the runtime generated by `jpackage`; if an app depends on `ServiceLoader`, you may need to configure `--jlink-options --bind-services` and verify the actual providers.
 
-**Phân biệt `--runtime-image` và `--app-image`:** tùy chọn thứ nhất nhận một **Java runtime image** để đưa vào app image khi tạo. Tùy chọn thứ hai nhận một **application image đã tạo** để thực hiện bước đóng gói khác (ví dụ installer). Khi chuyển image có sẵn thành installer, `--runtime-image` và `--app-image` là các tùy chọn loại trừ nhau — hãy lựa chọn runtime ở bước tạo app image ban đầu.
+**Distinguishing `--runtime-image` and `--app-image`:** the first option takes a **Java runtime image** to embed into the app image being created. The second option takes an **already-created application image** to perform another packaging step (such as an installer). When converting an existing image into an installer, `--runtime-image` and `--app-image` are mutually exclusive — select the runtime during the initial app image creation step.
 
-## 7. Khi nào cần native installer thay vì app image?
+## 7. When do you need a native installer instead of an app image?
 
-Một app image có thể được chạy trực tiếp từ thư mục nếu OS và quyền cho phép, nhưng **không tự thực hiện quy trình cài đặt hệ điều hành** như đăng ký vị trí cài đặt, tạo entry uninstall, tạo shortcut hoặc tích hợp chính sách phân phối.
+An app image can be launched directly from its directory if the OS and permissions allow, but it **does not automatically perform operating system installation steps** such as registering an install location, creating an uninstall entry, creating shortcuts, or integrating with deployment policies.
 
-Sau khi QA app image Windows, có thể chuyển thành installer (ví dụ MSI) bằng một bước **riêng**:
+After QA-ing the Windows app image, it can be turned into an installer (for example MSI) in a **separate** step:
 
 ```powershell
-# Minh họa, KHÔNG phải bước của bài demo đã chạy.
+# Illustrative, NOT a step of the executed demo.
 jpackage --type msi `
     --name DemoImage226 `
     --app-image dist\DemoImage226 `
     --dest installers
 ```
 
-Phương thức này có thể cần toolchain native installer, chẳng hạn phiên bản WiX phù hợp với JDK trên Windows. Chỉ chạy nếu có nhu cầu tạo bộ cài và đủ công cụ. **Không** nói rằng `--type app-image` tự sinh ra MSI.
+This approach may require a native installer toolchain, such as a WiX version compatible with the JDK on Windows. Only run it if you need to create an installer and have the required tools. **Never** claim that `--type app-image` automatically produces an MSI.
 
-Đối với Linux/macOS, native installer tương ứng có các định dạng `deb/rpm`, `pkg/dmg` và yêu cầu toolchain riêng. Đầu ra luôn nên build/test trên OS đích; không cross-build image macOS từ Windows bằng một lá cờ đơn giản.
+For Linux/macOS, the corresponding native installers use `deb/rpm` and `pkg/dmg` formats and require their own toolchains. Outputs should always be built/tested on the target OS; do not cross-build a macOS image from Windows with a simple flag.
 
-### Vòng đời phát hành
+### Release lifecycle
 
-1. Build/test ứng dụng và tạo JAR/module.
-2. `jpackage --type app-image` tạo image ứng dụng.
-3. Chạy **launcher của image**, kiểm tra cấu hình, module, native libs và resources.
-4. Khi cần, dùng chính image đã QA để build native installer, rồi kiểm tra cả cài đặt/gỡ cài đặt.
-5. Với phân phối ngoài tổ chức, cân nhắc ký mã, notarization trên macOS, cập nhật runtime để nhận bản vá và kiểm soát license của các thành phần đi kèm.
+1. Build/test the application and create the JAR/modules.
+2. Run `jpackage --type app-image` to create the application image.
+3. Run the **image's launcher** and verify configuration, modules, native libs, and resources.
+4. When needed, use the QA-verified image itself to build a native installer, then test both installation and uninstallation.
+5. For external distribution, consider code signing, notarization on macOS, updating the runtime to receive security patches, and auditing licenses of bundled components.
 
-Đừng bỏ bước kiểm tra app image vì installer đã build được: packaging thành công không đồng nghĩa mọi luồng nghiệp vụ trong ứng dụng thành công.
+Do not skip testing the app image just because the installer built successfully: packaging success does not mean every business flow in the application succeeds.
 
-## 8. Các lỗi phổ biến và cách khắc phục
+## 8. Common errors and how to fix them
 
-| Triệu chứng | Nguyên nhân hay gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `jpackage: command not found` | Terminal không dùng JDK có `jpackage` | Xác nhận JDK/PATH và `jpackage --version` |
-| Không tìm thấy `--main-jar` | Sai đường dẫn tương đối với `--input` | Đảm bảo `input/HelloApp.jar` có thật trước khi build |
-| Launcher không tìm thấy main class | Sai `--main-class` hoặc JAR manifest | Kiểm tra tên package/class và chạy thử `java -jar` |
-| Build được image nhưng chạy thiếu class | Thiếu JAR phụ thuộc hoặc resource trong `--input` | Đưa dependencies đúng staging và smoke test |
-| Đầu ra là một folder, không phải `.msi` | Đã yêu cầu `--type app-image` | Dùng lệnh installer tách biệt nếu cần |
-| Chỉ chép file `.exe` sang máy khác rồi lỗi | Launcher cần `app/` và `runtime/` bên cạnh | Chép **toàn bộ app image**, không cắt riêng launcher |
-| Windows launcher không hiển thị stdout | Không bật chế độ console | Dùng `--win-console` cho ứng dụng CLI Windows |
-| `--arguments` bị nhầm với JVM options | Argument cho `main` khác `-D...` cho JVM | Dùng `--arguments` và `--java-options` đúng mục đích |
-| Gõ `--main-jar` cùng `--module` | Hai cơ chế đầu vào khác nhau | Chọn non-modular **hoặc** modular |
-| `--runtime-image` gây lỗi lúc chạy | Runtime thiếu Java modules/service providers | Phân tích `jdeps`, thêm modules, kiểm tra launcher |
-| Image quá lớn | Runtime nhiều module hoặc đóng gói file không cần | Thu gọn staging, cân nhắc `jlink` tùy chỉnh |
-| Build trên Windows rồi mong chạy macOS | Launcher/runtime đặc thù OS | Build lại bằng máy/CI của OS đích |
-| Đường dẫn có dấu cách bị tách thành nhiều args | Shell parsing/quoting sai | Quote `--input`, `--dest`, `--icon` và paths |
-| Image target đã tồn tại | Thư mục output không sạch hoặc không đủ quyền | Sử dụng output mới/sạch, không ghi đè dữ liệu ngoài ý muốn |
-| Dùng `--app-image` và `--runtime-image` cùng bước installer | Tùy chọn loại trừ nhau | Chỉ định runtime khi tạo image lần đầu |
-| Cho rằng app image là native AOT binary | `jpackage` đóng gói JVM và JAR/module | Phân biệt với công cụ AOT/native compile khác |
+| `jpackage: command not found` | Terminal is not using a JDK with `jpackage` | Verify JDK/PATH and `jpackage --version` |
+| `--main-jar` not found | Wrong path relative to `--input` | Ensure `input/HelloApp.jar` actually exists before building |
+| Launcher cannot find main class | Wrong `--main-class` or JAR manifest | Check package/class name and test with `java -jar` |
+| Image builds, but running fails with missing class | Missing dependency JAR or resource in `--input` | Stage dependencies properly and smoke test |
+| Output is a folder, not `.msi` | `--type app-image` was requested | Use a separate installer command if needed |
+| Copying only the `.exe` to another machine fails | Launcher needs `app/` and `runtime/` alongside it | Copy the **entire app image**, do not extract only the launcher |
+| Windows launcher does not show stdout | Console mode not enabled | Use `--win-console` for Windows CLI applications |
+| `--arguments` confused with JVM options | Arguments for `main` differ from `-D...` for the JVM | Use `--arguments` and `--java-options` for their intended purposes |
+| Passing `--main-jar` together with `--module` | Two different input mechanisms | Choose non-modular **or** modular |
+| `--runtime-image` causes runtime errors | Runtime is missing Java modules/service providers | Analyze with `jdeps`, add modules, test the launcher |
+| Image is too large | Runtime has many modules or unnecessary files were packaged | Trim staging, consider a custom `jlink` runtime |
+| Built on Windows and expected to run on macOS | Launcher/runtime are OS-specific | Rebuild on a machine/CI runner for the target OS |
+| Path with spaces split into multiple args | Incorrect shell parsing/quoting | Quote `--input`, `--dest`, `--icon`, and paths |
+| Target image already exists | Output directory is not clean or lacks permissions | Use a new/clean output directory, avoid unintended overwrites |
+| Using `--app-image` and `--runtime-image` in the same installer step | Mutually exclusive options | Specify the runtime when creating the image initially |
+| Assuming an app image is a native AOT binary | `jpackage` bundles a JVM and JAR/modules | Distinguish from other AOT/native compilation tools |
 
-**Lưu ý về bảo mật:** không đưa `.env`, secrets, private keys, credentials, dữ liệu khách hàng hoặc file build nội bộ vào `--input`. `jpackage` sao chép dữ liệu đầu vào vào bundle; người nhận image có thể đọc nhiều file bên trong. Tương tự, giá trị trong `--java-options` và `--arguments` không phải cơ chế bí mật để giữ token vì launcher/config có thể được kiểm tra.
+**Security note:** do not place `.env`, secrets, private keys, credentials, customer data, or internal build files into `--input`. `jpackage` copies input data into the bundle; anyone who receives the image can read many files inside it. Likewise, values in `--java-options` and `--arguments` are not a secret mechanism for storing tokens because the launcher/config can be inspected.
 
-## 9. Checklist QA trước khi giao app image
+## 9. QA checklist before shipping an app image
 
-1. **Sử dụng công cụ chính thức:** `jpackage` thuộc JDK 16+; build bằng JDK 17+ phù hợp, không dùng `jdk.incubator.jpackage`.
-2. **Chạy artifact nguồn:** JAR/module chạy đúng trước khi đưa vào `jpackage`.
-3. **Chọn `--type app-image` rõ ràng:** không bỏ qua để tool tạo native installer mặc định.
-4. **Kiểm tra staging:** đúng `--input` và `--main-jar`, đầy đủ dependencies/resources, không có file nhạy cảm.
-5. **Dùng `--name` và `--dest` rõ ràng:** input và output tách nhau.
-6. **Chọn entrypoint đúng:** `--main-class` cho JAR hoặc `--module` cho modular app.
-7. **Xác minh launcher:** đúng nền tảng, đúng quyền thực thi, đúng JVM options/application arguments.
-8. **Xác minh payload:** JAR/modules, tài nguyên, native libraries và runtime hiện diện đúng.
-9. **Thực sự chạy thử image:** không chỉ kiểm tra việc thư mục được tạo.
-10. **Kiểm tra runtime module closure:** `jdeps`/`jlink` nếu có runtime tùy chỉnh; test use cases dựa trên provider nếu có.
-11. **Kiểm tra cross-platform:** mỗi OS/CPU cần build phù hợp; không phân phối image Windows cho Linux/macOS.
-12. **Xác nhận quy trình phân phối:** app image có đủ, hay cần bộ cài native ở bước sau?
-13. **Bảo vệ nguồn phát hành:** license, ký mã, công cụ antivirus/notarization và cập nhật bản vá Java runtime khi release mới.
-14. **Kiểm thử trên máy người dùng tương đương:** đặc biệt là file paths, quyền ghi và native dependencies.
+1. **Use the official tool:** `jpackage` belongs to JDK 16+; build with a suitable JDK 17+, do not use `jdk.incubator.jpackage`.
+2. **Run the source artifact:** JAR/modules run properly before being passed to `jpackage`.
+3. **Specify `--type app-image` explicitly:** do not omit it and let the tool create a default native installer.
+4. **Verify staging:** correct `--input` and `--main-jar`, complete dependencies/resources, no sensitive files.
+5. **Use explicit `--name` and `--dest`:** keep input and output separate.
+6. **Choose the right entrypoint:** `--main-class` for a JAR or `--module` for a modular app.
+7. **Verify the launcher:** right platform, proper execute permissions, correct JVM options/application arguments.
+8. **Verify the payload:** JAR/modules, resources, native libraries, and runtime are all present.
+9. **Actually run the image:** do not just check that the directory was created.
+10. **Check runtime module closure:** `jdeps`/`jlink` if using a custom runtime; test provider-based use cases if applicable.
+11. **Check cross-platform:** each OS/CPU needs a matching build; do not distribute a Windows image for Linux/macOS.
+12. **Confirm the distribution flow:** is an app image sufficient, or is a native installer needed in a subsequent step?
+13. **Protect the release:** licenses, code signing, antivirus/notarization considerations, and Java runtime patch updates on new releases.
+14. **Test on an equivalent user machine:** especially file paths, write permissions, and native dependencies.
 
-## Tài liệu chính thức
+## Official documentation
 
-- Oracle Java SE 25, `The jpackage Command` — cú pháp `--type app-image` và các options: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html
-- Oracle Java SE 25, `Packaging Overview` — Java runtime đi kèm và bố cục image Windows/Linux/macOS: https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html
-- Oracle Java SE 25, `Image and Runtime Modifications` — tạo image rồi dùng `--app-image` để tạo installer: https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html
-- OpenJDK JEP 392, `Packaging Tool` — công cụ `jpackage` chính thức từ Java 16: https://openjdk.org/jeps/392
-- Oracle Java SE 17, `The jpackage Command` — phiên bản API/cú pháp JDK LTS: https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html
+- Oracle Java SE 25, `The jpackage Command` — `--type app-image` syntax and options: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html
+- Oracle Java SE 25, `Packaging Overview` — bundled Java runtime and Windows/Linux/macOS image layouts: https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html
+- Oracle Java SE 25, `Image and Runtime Modifications` — creating an image and then using `--app-image` to build an installer: https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html
+- OpenJDK JEP 392, `Packaging Tool` — official `jpackage` tool since Java 16: https://openjdk.org/jeps/392
+- Oracle Java SE 17, `The jpackage Command` — JDK LTS API/syntax reference: https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html

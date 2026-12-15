@@ -1,10 +1,10 @@
-# Nhãn ngôn ngữ BCP 47 và phần mở rộng Unicode trong Java Locale (Java 10+)
+# BCP 47 Language Tags and Unicode Extensions in Java Locale (Java 10+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một ứng dụng quốc tế hóa không chỉ cần biết người dùng muốn **ngôn ngữ nào**, mà còn có thể cần biết họ ưu tiên **hệ chữ số**, **lịch**, **đơn vị tiền tệ**, **ngày bắt đầu tuần**, **quy ước vùng** hoặc **múi giờ** nào.
+An internationalized application does not only need to know **which language** the user wants, but may also need to know which **numbering system**, **calendar**, **currency**, **first day of week**, **regional conventions**, or **time zone** they prefer.
 
-Java biểu diễn những thông tin này bằng `java.util.Locale` cùng **nhãn ngôn ngữ BCP 47** (*language tag*). Ví dụ:
+Java represents this information using `java.util.Locale` along with **BCP 47 language tags**. For example:
 
 ```text
 vi-VN
@@ -13,104 +13,104 @@ ja-JP-u-ca-japanese
 en-US-u-cu-eur-fw-mon
 ```
 
-Nhãn đầu nói tiếng Việt tại Việt Nam. Nhãn thứ hai mô tả tiếng Anh, chữ Latin, vùng Hoa Kỳ. Hai nhãn còn lại có phần **`-u-`**: đó là **Unicode locale extension**, nơi đặt các tùy chọn bản địa hóa có cấu trúc.
+The first tag specifies Vietnamese in Vietnam. The second describes English, Latin script, United States region. The remaining two tags contain **`-u-`**: that is the **Unicode locale extension**, where structured localization preferences are placed.
 
-**Đúng phạm vi Java 10:** Java đã hỗ trợ BCP 47 trong `Locale` từ **Java 7**, kể cả các khóa Unicode `ca` (calendar) và `nu` (numbering system). **OpenJDK JEP 314, phát hành trong Java 10**, bổ sung hỗ trợ bốn khóa `cu` (currency), `fw` (first day of week), `rg` (region override) và `tz` (time zone) trong những API Java phù hợp. Những cơ chế này **vẫn được dùng trong Java hiện hành**, không phải API đã lỗi thời.
+**Accurate Java 10 Scope:** Java has supported BCP 47 in `Locale` since **Java 7**, including the Unicode keys `ca` (calendar) and `nu` (numbering system). **OpenJDK JEP 314, delivered in Java 10**, added support for four keys—`cu` (currency), `fw` (first day of week), `rg` (region override), and `tz` (time zone)—in the appropriate Java APIs. These mechanisms are **still used in current Java** and are not deprecated APIs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân tích cấu trúc nhãn BCP 47 mà không nhầm language, script, region với Unicode keyword.
-2. Tạo và đọc `Locale` bằng `forLanguageTag`, `toLanguageTag`, `getUnicodeLocaleType` và `Locale.Builder`.
-3. Hiểu chính xác bốn Unicode locale keys mà Java 10 mở rộng hỗ trợ, và API tiêu biểu thực sự đọc chúng.
-4. Phân biệt **nhãn hợp cú pháp**, **keyword được lưu trong `Locale`** và **tùy chọn được một dịch vụ bản địa hóa áp dụng**.
-5. Viết chương trình Java 17+ chạy được và kiểm chứng hành vi, tránh phụ thuộc `Locale.getDefault()` hoặc tên hiển thị khác nhau giữa JDK.
+1. Analyze BCP 47 tag structure without confusing language, script, and region with Unicode keywords.
+2. Create and read `Locale` instances using `forLanguageTag`, `toLanguageTag`, `getUnicodeLocaleType`, and `Locale.Builder`.
+3. Understand accurately the four Unicode locale keys for which Java 10 expanded support, and the representative APIs that actually read them.
+4. Distinguish between a **syntactically valid tag**, a **keyword stored in `Locale`**, and an **option applied by a localization service**.
+5. Write runnable Java 17+ programs and verify behavior while avoiding dependence on `Locale.getDefault()` or display names that vary across JDKs.
 
-## 2. BCP 47 là gì?
+## 2. What is BCP 47?
 
-**IETF BCP 47** là bộ chuẩn định danh ngôn ngữ, bao gồm RFC 5646 (*Tags for Identifying Languages*) và RFC 4647 (*Matching of Language Tags*). Trong Java, `Locale` hỗ trợ biểu diễn và trao đổi các nhãn ngôn ngữ theo BCP 47.
+**IETF BCP 47** is the standard specification for language identifiers, comprising RFC 5646 (*Tags for Identifying Languages*) and RFC 4647 (*Matching of Language Tags*). In Java, `Locale` supports representing and exchanging language tags according to BCP 47.
 
-Một nhãn có thể gồm nhiều phần:
+A tag can consist of several parts:
 
 ```text
 language[-Script][-REGION][-variant...][-extension...]
 ```
 
-Ví dụ:
+Example:
 
 ```text
 sr-Latn-RS
 │   │    └─ region: RS (Serbia)
-│   └────── script: Latn (chữ Latin)
+│   └────── script: Latn (Latin script)
 └────────── language: sr (Serbian)
 ```
 
-Các thành phần phổ biến:
+Common components:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Language | `vi`, `en`, `ja`, `sr` | Mã ngôn ngữ, thường từ ISO 639 |
-| Script | `Latn`, `Cyrl`, `Hant` | Hệ chữ, thường mã ISO 15924 |
-| Region | `VN`, `US`, `RS`, `TW` | Quốc gia/vùng theo mã được công nhận |
-| Variant | `posix` hoặc variant được BCP 47 cho phép | Biến thể cụ thể, ít gặp hơn |
-| Extension singleton | `u`, `x` | Mở đầu một nhóm thông tin mở rộng |
-| Unicode keyword | `ca-gregory`, `nu-latn` | Cặp khóa–giá trị trong `-u-` |
+| Language | `vi`, `en`, `ja`, `sr` | Language code, typically from ISO 639 |
+| Script | `Latn`, `Cyrl`, `Hant` | Writing system, typically an ISO 15924 code |
+| Region | `VN`, `US`, `RS`, `TW` | Country/region according to recognized codes |
+| Variant | `posix` or a BCP 47-permitted variant | Specific variant, less common |
+| Extension singleton | `u`, `x` | Introduces a group of extension information |
+| Unicode keyword | `ca-gregory`, `nu-latn` | Key–value pair inside `-u-` |
 
-**Dấu phân cách chuẩn của language tag là dấu gạch ngang `-`**, không phải dấu gạch dưới `_` trong một số cách hiển thị `Locale.toString()`. Nếu muốn lưu hoặc trao đổi language tag đúng mục đích, dùng `toLanguageTag()`.
+**The standard delimiter of a language tag is a hyphen `-`**, not the underscore `_` seen in some `Locale.toString()` outputs. If you want to store or exchange a language tag for its intended purpose, use `toLanguageTag()`.
 
-### 2.1. Quy ước chữ hoa–chữ thường
+### 2.1. Case Conventions
 
-`Locale` chuẩn hóa các phần quen thuộc:
+`Locale` normalizes familiar parts:
 
-- Language: thường viết thường, ví dụ `EN` → `en`.
-- Script: chữ cái đầu viết hoa, ví dụ `latn` → `Latn`.
-- Region: viết hoa, ví dụ `us` → `US`.
-- Unicode extension keys và types: chuyển về chữ thường, ví dụ `NU-LATN` → `nu-latn`.
+- Language: usually lowercase, e.g., `EN` → `en`.
+- Script: title case (first letter uppercase), e.g., `latn` → `Latn`.
+- Region: uppercase, e.g., `us` → `US`.
+- Unicode extension keys and types: converted to lowercase, e.g., `NU-LATN` → `nu-latn`.
 
-BCP 47 không dựa vào khác biệt hoa/thường để phân biệt nhãn. Vì vậy đừng tự viết logic nghiệp vụ dựa vào cách người dùng viết `EN-us` hay `en-US`; hãy parse và lấy `toLanguageTag()` khi cần dạng biểu diễn nhất quán.
+BCP 47 does not rely on case differences to distinguish tags. Therefore, do not write business logic based on whether a user wrote `EN-us` or `en-US`; parse it and retrieve `toLanguageTag()` when a consistent representation is needed.
 
-### 2.2. `Locale` là descriptor, không phải bản dịch
+### 2.2. `Locale` Is a Descriptor, Not a Translator
 
-Một `Locale` mô tả ưu tiên văn hóa/ngôn ngữ; nó **không chứa mọi bản dịch** hoặc đảm bảo tất cả thư viện sẽ xử lý từng extension. Dịch vụ như `Currency`, `NumberFormat`, `DateFormat`, `DateTimeFormatter` hay `WeekFields` mới là nơi **diễn giải những ưu tiên liên quan** khi tạo kết quả.
+A `Locale` describes cultural/linguistic preferences; it **does not contain all translations** or guarantee that every library will process every extension. Services such as `Currency`, `NumberFormat`, `DateFormat`, `DateTimeFormatter`, or `WeekFields` are what **interpret the relevant preferences** when producing results.
 
-Ví dụ:
+For example:
 
 ```java
 var locale = java.util.Locale.forLanguageTag("vi-VN-u-fw-mon");
 ```
 
-`locale` ghi rằng ngôn ngữ là tiếng Việt, vùng là Việt Nam và Unicode keyword `fw` yêu cầu thứ Hai là đầu tuần. Nhưng đoạn này **không tự thay đổi** `Locale.getDefault()`, lịch hệ thống hay cài đặt của mọi thư viện.
+`locale` records that the language is Vietnamese, the region is Vietnam, and the Unicode keyword `fw` requests Monday as the first day of the week. However, this snippet **does not automatically change** `Locale.getDefault()`, the system calendar, or the settings of every library.
 
-## 3. Unicode locale extension `-u-` hoạt động thế nào?
+## 3. How Does the `-u-` Unicode Locale Extension Work?
 
-Theo Unicode CLDR/UTS #35, nhãn BCP 47 có thể chứa **Unicode locale extension** với singleton `u`. Trong extension đó, các **keyword** thường có cấu trúc:
+According to Unicode CLDR/UTS #35, a BCP 47 tag can contain a **Unicode locale extension** with the singleton `u`. Within that extension, **keywords** typically have the structure:
 
 ```text
 -u-<key>-<type>-<key>-<type>...
 ```
 
-Ví dụ:
+Example:
 
 ```text
 en-US-u-ca-gregory-nu-latn
-      │ │        │  └─ latn: chữ số theo hệ Latin
+      │ │        │  └─ latn: Latin numbering system digits
       │ └─────── │
-      │ gregory: kiểu lịch Gregory
-      │          └─ nu: keyword hệ chữ số
-      └─ ca: keyword lịch
+      │ gregory: Gregorian calendar type
+      │          └─ nu: numbering system keyword
+      └─ ca: calendar keyword
 ```
 
-Đọc theo thứ tự:
+Reading in order:
 
-- `en-US`: phần định danh ngôn ngữ/vùng cơ sở.
-- `-u-`: bắt đầu Unicode locale extension.
-- `ca-gregory`: ưu tiên kiểu lịch Gregorian.
-- `nu-latn`: ưu tiên hệ chữ số Latin.
+- `en-US`: base language/region identifier.
+- `-u-`: begins the Unicode locale extension.
+- `ca-gregory`: Gregorian calendar preference.
+- `nu-latn`: Latin numbering system preference.
 
-Một key Unicode thường gồm **hai ký tự chữ/số**, còn type có quy tắc hình thức riêng. Một số key có type dài hơn một subtag. Vì vậy **không nên parse bằng cách giả định cứ hai thành phần là một cặp**; sử dụng `Locale`/`Locale.Builder` để parse và truy vấn.
+A Unicode key typically consists of **two alphanumeric characters**, while the type has its own formal rules. Some keys have types longer than one subtag. Therefore, **do not parse by assuming every two segments form a pair**; use `Locale`/`Locale.Builder` to parse and query.
 
-### 3.1. Các API truy vấn extension
+### 3.1. Extension Query APIs
 
-`java.util.Locale` cung cấp:
+`java.util.Locale` provides:
 
 ```java
 Locale locale = Locale.forLanguageTag(
@@ -126,17 +126,17 @@ locale.getUnicodeLocaleAttributes();
 locale.toLanguageTag();
 ```
 
-Đây là đoạn **minh họa trong một phương thức có `import java.util.Locale;`**.
+This is an **illustrative snippet inside a method with `import java.util.Locale;`**.
 
-- `getUnicodeLocaleType("ca")` trả về type của key `ca`; nếu key không có, thường trả `null`.
-- `getUnicodeLocaleKeys()` cho biết tập key Unicode hiện có.
-- `getExtension(Locale.UNICODE_LOCALE_EXTENSION)` lấy **giá trị của extension `u`**, không kèm ký tự `u-` ở đầu.
-- `getUnicodeLocaleAttributes()` dành cho các attribute Unicode nếu có; **attribute** khác với cặp key–type.
-- `toLanguageTag()` xây dựng lại nhãn BCP 47 ở dạng chuẩn hóa.
+- `getUnicodeLocaleType("ca")` returns the type of key `ca`; if the key is absent, it usually returns `null`.
+- `getUnicodeLocaleKeys()` returns the set of Unicode keys currently present.
+- `getExtension(Locale.UNICODE_LOCALE_EXTENSION)` retrieves **the value of extension `u`**, without the leading `u-`.
+- `getUnicodeLocaleAttributes()` is for Unicode attributes if present; an **attribute** differs from a key–type pair.
+- `toLanguageTag()` reconstructs the BCP 47 tag in canonicalized form.
 
-### 3.2. Thứ tự key được chuẩn hóa
+### 3.2. Normalized Key Order
 
-`Locale` có thể sắp xếp Unicode keyword keys theo thứ tự chữ cái khi xuất thành language tag:
+`Locale` can sort Unicode keyword keys alphabetically when formatting into a language tag:
 
 ```java
 var locale = java.util.Locale.forLanguageTag(
@@ -145,45 +145,45 @@ var locale = java.util.Locale.forLanguageTag(
 System.out.println(locale.toLanguageTag());
 ```
 
-Kết quả:
+Result:
 
 ```text
 en-Latn-US-u-ca-gregory-nu-latn
 ```
 
-Input viết `nu` trước `ca`, nhưng output sắp `ca` trước `nu`. Sự chuẩn hóa này **không làm thay đổi ý nghĩa** của hai keyword. Khi so sánh các tùy chọn, nên dùng `Locale` và API của nó, không so chuỗi input chưa chuẩn hóa.
+The input writes `nu` before `ca`, but the output orders `ca` before `nu`. This normalization **does not alter the meaning** of the two keywords. When comparing preferences, use `Locale` and its APIs rather than comparing unnormalized input strings.
 
-### 3.3. Extension `u` khác `x`
+### 3.3. Extension `u` Differs from `x`
 
-BCP 47 còn có singleton `x` cho **private use**. Ví dụ:
+BCP 47 also has the singleton `x` for **private use**. For example:
 
 ```text
 en-US-x-example
 ```
 
-Đó không phải Unicode locale keyword. `Locale.UNICODE_LOCALE_EXTENSION` chỉ tới `'u'`, không phải `'x'`. Không nhầm các tag chứa `-x-` với tag chứa `-u-`; thư viện chuẩn không có nghĩa vụ diễn giải arbitrary private-use subtags như lịch, tiền tệ hay múi giờ.
+That is not a Unicode locale keyword. `Locale.UNICODE_LOCALE_EXTENSION` refers only to `'u'`, not `'x'`. Do not confuse tags containing `-x-` with tags containing `-u-`; the standard library is under no obligation to interpret arbitrary private-use subtags as calendars, currencies, or time zones.
 
-## 4. Các key Unicode quan trọng và đóng góp của Java 10
+## 4. Key Unicode Keys and Java 10's Contribution
 
-**OpenJDK JEP 314** có trọng tâm cụ thể, không phải “Java 10 mới hỗ trợ toàn bộ BCP 47”.
+**OpenJDK JEP 314** has a specific focus; it is not that “Java 10 newly added all of BCP 47.”
 
-| Key | Ý nghĩa | Ví dụ type và language tag | Ghi chú phiên bản |
+| Key | Meaning | Example Type and Language Tag | Version Note |
 | --- | --- | --- | --- |
-| `ca` | Calendar type | `ja-JP-u-ca-japanese`, `en-US-u-ca-gregory` | Đã được hỗ trợ trong các API liên quan trước Java 10 |
-| `nu` | Numbering system | `th-TH-u-nu-thai`, `en-US-u-nu-latn` | Đã được hỗ trợ trước Java 10 |
-| `cu` | Currency type | `en-US-u-cu-eur` | Java 10 mở rộng hỗ trợ |
-| `fw` | First day of week | `en-US-u-fw-mon` | Java 10 mở rộng hỗ trợ |
-| `rg` | Region override | `en-US-u-rg-gbzzzz` | Java 10 mở rộng hỗ trợ |
-| `tz` | Time zone | `en-US-u-tz-usnyc` | Java 10 mở rộng hỗ trợ |
+| `ca` | Calendar type | `ja-JP-u-ca-japanese`, `en-US-u-ca-gregory` | Already supported in related APIs before Java 10 |
+| `nu` | Numbering system | `th-TH-u-nu-thai`, `en-US-u-nu-latn` | Already supported before Java 10 |
+| `cu` | Currency type | `en-US-u-cu-eur` | Java 10 expanded support |
+| `fw` | First day of week | `en-US-u-fw-mon` | Java 10 expanded support |
+| `rg` | Region override | `en-US-u-rg-gbzzzz` | Java 10 expanded support |
+| `tz` | Time zone | `en-US-u-tz-usnyc` | Java 10 expanded support |
 
-**Hãy phân biệt hai cấp độ hỗ trợ**:
+**Distinguish between two levels of support**:
 
-1. `Locale` có thể **parse/lưu/trả lại** một Unicode keyword hợp cú pháp.
-2. Một API bản địa hóa cụ thể **có thể hoặc không** diễn giải key/type đó để thay đổi hành vi.
+1. `Locale` can **parse/store/return** a syntactically valid Unicode keyword.
+2. A specific localization API **may or may not** interpret that key/type to change its behavior.
 
-JEP 314 bổ sung hỗ trợ thực tế của bốn key trong **những API có liên quan**, không bảo đảm mọi formatter của mọi nhà cung cấp hoặc mọi phiên bản xử lý mọi key Unicode trên thế giới. Locale data của JDK và các locale service provider có thể được cập nhật theo thời gian.
+JEP 314 added practical support for four keys in **relevant APIs**; it does not guarantee that every formatter from every provider or every version handles every Unicode key in the world. JDK locale data and locale service providers may be updated over time.
 
-### 4.1. `cu`: chọn loại tiền tệ
+### 4.1. `cu`: Selecting the Currency Type
 
 ```java
 var euroLocale = java.util.Locale.forLanguageTag(
@@ -193,11 +193,11 @@ var currency = java.util.Currency.getInstance(euroLocale);
 System.out.println(currency.getCurrencyCode()); // EUR
 ```
 
-Language/region cơ sở vẫn là `en-US`. Keyword `cu-eur` yêu cầu currency type là Euro trong API `Currency.getInstance(locale)`.
+The base language/region remains `en-US`. The keyword `cu-eur` requests the Euro currency type in the `Currency.getInstance(locale)` API.
 
-**Phân biệt:** `cu` không tự đổi ngôn ngữ, vùng `getCountry()` hay mọi định dạng văn bản. Nó là **tùy chọn tiền tệ** được những API liên quan diễn giải.
+**Distinction:** `cu` does not automatically change the language, `getCountry()` region, or all text formats. It is a **currency preference** interpreted by relevant APIs.
 
-### 4.2. `fw`: chọn ngày bắt đầu tuần
+### 4.2. `fw`: Selecting the First Day of the Week
 
 ```java
 var locale = java.util.Locale.forLanguageTag(
@@ -207,11 +207,11 @@ var fields = java.time.temporal.WeekFields.of(locale);
 System.out.println(fields.getFirstDayOfWeek()); // MONDAY
 ```
 
-`fw-mon` yêu cầu **Monday** là ngày đầu tuần. `WeekFields.of(locale)` là API có hợp đồng phản ánh tùy chọn này.
+`fw-mon` requests **Monday** as the first day of the week. `WeekFields.of(locale)` is an API contracted to reflect this preference.
 
-Một số vùng mặc định khác có thể bắt đầu tuần vào Chủ nhật hoặc Thứ hai. Nếu ứng dụng cần quy tắc cụ thể, dùng Unicode extension hoặc `WeekFields` được cấu hình tường minh, đừng dựa vào locale mặc định của máy đang chạy.
+Other default regions may start the week on Sunday or Monday. If an application requires a specific rule, use the Unicode extension or an explicitly configured `WeekFields` instead of relying on the default locale of the host machine.
 
-### 4.3. `rg`: ghi đè vùng dùng cho dữ liệu bản địa hóa
+### 4.3. `rg`: Overriding the Region Used for Localization Data
 
 ```java
 var locale = java.util.Locale.forLanguageTag(
@@ -223,17 +223,17 @@ System.out.println(
 // GBP
 ```
 
-`rg-gbzzzz` là dạng **region override** yêu cầu dùng dữ liệu vùng Vương quốc Anh ở các dịch vụ có hỗ trợ. Cú pháp type `rg` với mã vùng `gb` có hậu tố `zzzz` theo Unicode locale identifier.
+`rg-gbzzzz` is a **region override** requesting UK regional data in services that support it. The `rg` type syntax uses the region code `gb` with the `zzzz` suffix per Unicode locale identifier conventions.
 
-Điểm tinh tế:
+Subtlety:
 
-- `locale.getCountry()` **vẫn là `"US"`**, vì thành phần region của language tag cơ sở chưa thay đổi.
-- `Currency.getInstance(locale)` có thể áp dụng **`rg=GB`** và trả `GBP`.
-- `rg` là hướng dẫn cho **các dịch vụ đọc locale data**, không phải phép thay tất cả các trường trong `Locale` hay biến object thành một `Locale.UK` mới.
+- `locale.getCountry()` **is still `"US"`**, because the region component of the base language tag has not changed.
+- `Currency.getInstance(locale)` can apply **`rg=GB`** and return `GBP`.
+- `rg` is a directive for **services that read locale data**, not an operation that replaces all fields in `Locale` or turns the object into a new `Locale.UK`.
 
-Không viết mã tự cắt bỏ `zzzz` rồi gán nó vào `getCountry()`. Sử dụng đúng API xử lý `rg` cho nghiệp vụ liên quan.
+Do not write code that manually strips `zzzz` and assigns it to `getCountry()`. Use the appropriate API that handles `rg` for the relevant business logic.
 
-### 4.4. `tz`: chỉ định múi giờ theo Unicode short ID
+### 4.4. `tz`: Specifying a Time Zone via Unicode Short ID
 
 ```java
 var locale = java.util.Locale.forLanguageTag(
@@ -248,15 +248,15 @@ System.out.println(format.getTimeZone().getID());
 // America/New_York
 ```
 
-`tz-usnyc` là **Unicode/CLDR short time-zone ID**, biểu diễn múi giờ New York trong ví dụ. Nó **không phải** cùng cú pháp với zone ID IANA `America/New_York`.
+`tz-usnyc` is a **Unicode/CLDR short time-zone ID**, representing the New York time zone in the example. It **does not** use the same syntax as the IANA zone ID `America/New_York`.
 
-Các API định dạng liên quan như `DateFormat.get*Instance` và `DateTimeFormatter.localizedBy(locale)` có thể dùng thông tin này. **Không tự hiểu rằng mọi API thời gian hoặc `ZoneId.systemDefault()` đã thay đổi** chỉ vì có một `Locale` mang `tz`. Nếu xử lý lịch hẹn/instant thực sự, hãy xác định một `ZoneId` thích hợp và quản lý rõ thời điểm/chuyển vùng giờ trong mô hình dữ liệu.
+Relevant formatting APIs such as `DateFormat.get*Instance` and `DateTimeFormatter.localizedBy(locale)` can use this information. **Do not assume that all time APIs or `ZoneId.systemDefault()` have changed** simply because a `Locale` carries `tz`. When handling actual appointments or instants, determine an appropriate `ZoneId` and manage instants/zone conversions explicitly in your data model.
 
-## 5. API nào đã được JEP 314 bổ sung hỗ trợ?
+## 5. Which APIs Received Support in JEP 314?
 
-JEP 314 mô tả những tác động quan trọng sau:
+JEP 314 describes the following key impacts:
 
-| API tiêu biểu | Unicode keyword được xét trong JEP 314 |
+| Representative API | Unicode Keywords Considered in JEP 314 |
 | --- | --- |
 | `java.text.DateFormat.get*Instance` | `ca`, `rg`, `tz` |
 | `java.text.DateFormatSymbols.getInstance` | `rg` |
@@ -269,42 +269,42 @@ JEP 314 mô tả những tác động quan trọng sau:
 | `java.util.Calendar` (first day/minimum days) | `fw`, `rg` |
 | `java.util.Currency.getInstance` | `cu`, `rg` |
 
-Bảng trên được trình bày theo **phạm vi thay đổi JEP 314**, không phải toàn bộ các API hỗ trợ Unicode extension trên mọi JDK. Tùy dịch vụ, dữ liệu locale từ nhà cung cấp có thể khác giữa các bản Java.
+The table above is presented according to the **scope of changes in JEP 314**, not as an exhaustive list of all APIs supporting Unicode extensions across every JDK. Depending on the service, locale data from providers may differ across Java versions.
 
-### 5.1. Một keyword được hiểu khác nhau trong các dịch vụ
+### 5.1. A Single Keyword Is Interpreted Differently Across Services
 
-Ví dụ `rg-gbzzzz` có thể ảnh hưởng đến:
+For example, `rg-gbzzzz` can affect:
 
-- tiền tệ mặc định của vùng;
-- quy tắc đầu tuần;
-- một số mẫu định dạng số và ngày giờ theo vùng.
+- the region's default currency;
+- first-day-of-week rules;
+- certain regional number and date/time formatting patterns.
 
-Nhưng **language** vẫn là `en`, **country cơ sở** vẫn là `US`. Đây là một sự khác biệt thiết kế quan trọng: **locale identifier** và **locale-sensitive service behavior** không phải cùng một trường dữ liệu.
+However, the **language** remains `en`, and the **base country** remains `US`. This is an important design distinction: a **locale identifier** and **locale-sensitive service behavior** are not the same data field.
 
-### 5.2. Không ghép “mọi tùy chọn” thành một lệnh duy nhất rồi cho rằng đã được áp dụng
+### 5.2. Do Not Bundle "All Options" into One Call and Assume They Are Applied
 
-`Locale` có thể đồng thời chứa `cu`, `fw`, `rg`, `tz`. Tuy nhiên, mỗi API có trách nhiệm đọc những key liên quan tới nó. Ví dụ, `WeekFields.of` không có nhiệm vụ đổi currency; `Currency.getInstance` không điều khiển múi giờ.
+A `Locale` can simultaneously contain `cu`, `fw`, `rg`, and `tz`. However, each API is responsible for reading the keys relevant to it. For example, `WeekFields.of` is not responsible for changing currency; `Currency.getInstance` does not control the time zone.
 
-Vì vậy, muốn kiểm thử từng tùy chọn, hãy gọi **API đúng phạm vi** và kiểm tra kết quả quan sát được, không chỉ kiểm tra `locale.getUnicodeLocaleType(...)`.
+Therefore, to test each option, call the **in-scope API** and check the observable result, rather than checking only `locale.getUnicodeLocaleType(...)`.
 
-## 6. Tạo Locale từ BCP 47 bằng API chuẩn
+## 6. Creating a Locale from BCP 47 with Standard APIs
 
 ### 6.1. `Locale.forLanguageTag(String)`
 
-Đây là cách ngắn gọn khi nguồn đã là language tag:
+This is the concise way when the source is already a language tag:
 
 ```java
 var locale = java.util.Locale.forLanguageTag(
         "vi-VN-u-fw-mon-nu-latn");
 ```
 
-`locale` chứa language `vi`, region `VN` và hai Unicode keywords `fw`, `nu`. API này có từ Java 7 và vẫn là lựa chọn tốt khi parse tag BCP 47.
+`locale` contains language `vi`, region `VN`, and two Unicode keywords `fw` and `nu`. This API has existed since Java 7 and remains a good choice when parsing a BCP 47 tag.
 
-**Lưu ý về input sai cú pháp:** `Locale.forLanguageTag` **khá khoan dung**; nếu gặp subtag không hợp lệ, nó có thể bỏ subtag lỗi và các phần sau. Không dùng nó làm **validator nghiêm ngặt duy nhất** cho dữ liệu do client bên ngoài gửi nếu cần báo lỗi thay vì âm thầm cắt phần thông tin.
+**Note on malformed input:** `Locale.forLanguageTag` is **quite lenient**; if it encounters an invalid subtag, it may discard the erroneous subtag and everything after it. Do not use it as the **sole strict validator** for externally submitted client data when an error should be reported instead of silently truncating information.
 
-### 6.2. `Locale.Builder` để kiểm tra tính hợp cú pháp
+### 6.2. `Locale.Builder` for Syntactic Validation
 
-Nếu muốn phát hiện sớm một tag sai cú pháp:
+If you want to detect a malformed tag early:
 
 ```java
 var strict = new java.util.Locale.Builder()
@@ -312,9 +312,9 @@ var strict = new java.util.Locale.Builder()
         .build();
 ```
 
-`Builder.setLanguageTag` kiểm tra cú pháp, và có thể ném `IllformedLocaleException` khi nhãn không well-formed. Khác với `forLanguageTag`, Builder không chỉ bỏ đuôi lỗi rồi âm thầm tiếp tục.
+`Builder.setLanguageTag` checks syntax and can throw `IllformedLocaleException` when a tag is not well-formed. Unlike `forLanguageTag`, the Builder does not simply drop the bad tail and continue silently.
 
-Ví dụ hai cách xử lý cùng input:
+Example of the two ways of handling the same input:
 
 ```java
 var lenient = java.util.Locale.forLanguageTag("en-US-@");
@@ -329,11 +329,11 @@ try {
 }
 ```
 
-**Không nhầm strict syntax validation với semantic support:** Builder kiểm tra hình thức của BCP 47, **không xác nhận tất cả mã vùng, keyword hoặc type có được đăng ký và hỗ trợ đầy đủ bởi một nhà cung cấp dữ liệu locale**.
+**Do not confuse strict syntax validation with semantic support:** the Builder checks BCP 47 well-formedness; **it does not verify that all region codes, keywords, or types are registered and fully supported by a locale data provider**.
 
-### 6.3. Tạo từng thành phần thay vì nối chuỗi thủ công
+### 6.3. Building Component by Component Instead of Manual String Concatenation
 
-`Locale.Builder` còn hỗ trợ các setter:
+`Locale.Builder` also supports individual setters:
 
 ```java
 var locale = new java.util.Locale.Builder()
@@ -347,13 +347,13 @@ System.out.println(locale.toLanguageTag());
 // vi-VN-u-fw-mon-nu-latn
 ```
 
-Nếu có script, dùng `setScript("Latn")` hoặc mã phù hợp. Nếu muốn gỡ một Unicode keyword, `setUnicodeLocaleKeyword("fw", null)` trên Builder sẽ xóa keyword đó (không có nghĩa tạo một key với type literal `null`).
+If there is a script, use `setScript("Latn")` or the appropriate code. To remove a Unicode keyword, calling `setUnicodeLocaleKeyword("fw", null)` on the Builder deletes that keyword (it does not create a key with the literal type `null`).
 
-`Locale.Builder` giúp code tránh lỗi chèn dấu `-`, trùng singleton hoặc ghi sai vị trí keyword khi dựng một locale từ nhiều cấu hình.
+`Locale.Builder` helps code avoid errors such as misplaced `-` hyphens, duplicate singletons, or mispositioned keywords when assembling a locale from multiple configuration values.
 
-### 6.4. `Locale` có tính bất biến
+### 6.4. `Locale` Is Immutable
 
-Đối tượng `Locale` là **immutable**. Khi tạo một Locale qua Builder và muốn bổ sung/thay đổi keyword, bạn tạo Locale mới, không sửa trực tiếp object cũ:
+A `Locale` object is **immutable**. When you create a Locale via Builder and want to add or change a keyword, you create a new Locale rather than mutating the existing object directly:
 
 ```java
 var original = java.util.Locale.forLanguageTag(
@@ -365,9 +365,9 @@ var extended = new java.util.Locale.Builder()
         .build();
 ```
 
-`original` vẫn giữ tag cũ; `extended` là Locale mang thêm `fw-mon`. Đây là cách phù hợp khi điều chỉnh cấu hình per-request, không cần thay đổi `Locale.getDefault()` của cả JVM.
+`original` retains its old tag; `extended` is a Locale carrying the added `fw-mon`. This is the appropriate pattern for per-request configuration adjustments without changing the JVM-wide `Locale.getDefault()`.
 
-### 6.5. `stripExtensions()` có tác dụng gì?
+### 6.5. What Does `stripExtensions()` Do?
 
 ```java
 var withExtensions = java.util.Locale.forLanguageTag(
@@ -377,13 +377,13 @@ var base = withExtensions.stripExtensions();
 System.out.println(base.toLanguageTag()); // vi-VN
 ```
 
-`stripExtensions` trả Locale không còn extension, vẫn giữ những trường cơ bản tương ứng. Nó hữu ích khi một thuật toán thực sự chỉ cần language/script/region. Nhưng **đừng bỏ Unicode extensions chỉ để đơn giản hóa nếu ứng dụng đang cần giữ currency, calendar, numbering system hoặc time-zone preferences**.
+`stripExtensions` returns a Locale without extensions while preserving the corresponding base fields. It is useful when an algorithm genuinely needs only language/script/region. However, **do not strip Unicode extensions merely for simplification if the application needs to preserve currency, calendar, numbering system, or time-zone preferences**.
 
-## 7. BCP 47 hợp cú pháp không đồng nghĩa được áp dụng đầy đủ
+## 7. Syntactically Valid BCP 47 Does Not Mean Fully Applied
 
-### 7.1. Builder có thể chấp nhận key chưa được dịch vụ hiểu
+### 7.1. Builder Can Accept Keys Not Understood by Services
 
-Ví dụ:
+For example:
 
 ```java
 var opaque = java.util.Locale.forLanguageTag(
@@ -393,30 +393,30 @@ System.out.println(
         opaque.getUnicodeLocaleType("zz")); // abc
 ```
 
-Ở đây `zz` và `abc` có hình thức key–type chấp nhận được nên `Locale` có thể **giữ lại và trả lại** chúng. Điều đó **không** có nghĩa `NumberFormat`, `Currency` hoặc `DateFormat` sẽ hiểu `zz` là một yêu cầu hợp lệ nào đó.
+Here, `zz` and `abc` have an acceptable key–type shape, so `Locale` can **retain and return** them. That **does not** mean `NumberFormat`, `Currency`, or `DateFormat` will understand `zz` as any valid request.
 
-Đây là sự phân biệt nền tảng:
+This is the foundational distinction:
 
-1. **Well-formed:** tag thỏa ngữ pháp BCP 47 mà `Locale` chấp nhận.
-2. **Registered/valid:** các subtag/key/type có đăng ký và phù hợp với tiêu chuẩn liên quan.
-3. **Supported by a specific service:** thư viện và locale data thực sự áp dụng ý nghĩa của key/type ấy.
+1. **Well-formed:** the tag satisfies the BCP 47 grammar accepted by `Locale`.
+2. **Registered/valid:** the subtags/keys/types are registered and conform to the relevant standard.
+3. **Supported by a specific service:** the library and locale data actually apply the meaning of that key/type.
 
-**Bước 1 không tự kéo theo bước 2 hoặc bước 3.**
+**Step 1 does not automatically imply Step 2 or Step 3.**
 
-### 7.2. Dữ liệu bản địa hóa thay đổi theo JDK/provider
+### 7.2. Locale Data Varies by JDK/Provider
 
-Một bản Java có thể cung cấp quy tắc ngày giờ, tên vùng, các chuỗi dịch hoặc dữ liệu CLDR khác một bản khác. Vì vậy:
+One Java version may supply date/time rules, region names, translated strings, or CLDR data differently from another version. Therefore:
 
-- Không cố định mọi đầu ra **`getDisplayName()`** theo một câu tiếng Anh cụ thể.
-- Không khẳng định tất cả locale-sensitive formatters đều hiểu mọi Unicode keyword.
-- Nếu ứng dụng yêu cầu một quy ước nghiêm ngặt độc lập locale data, hãy xây dựng cấu hình nghiệp vụ explicit, rồi kiểm thử trên runtime mục tiêu.
-- Nếu một type không được hỗ trợ, dịch vụ có thể sử dụng quy tắc fallback của chính API đó thay vì báo lỗi lúc tạo `Locale`.
+- Do not hardcode every **`getDisplayName()`** output to a specific English string.
+- Do not assert that all locale-sensitive formatters understand every Unicode keyword.
+- If the application requires a strict convention independent of locale data, construct an explicit business configuration and test on the target runtime.
+- If a type is unsupported, the service may use that API's own fallback rules rather than throwing an error when creating the `Locale`.
 
-### 7.3. Đừng tự parse keyword bằng `split("-")`
+### 7.3. Do Not Parse Keywords Yourself Using `split("-")`
 
-Với một số Unicode locale keys, type có thể gồm **nhiều subtags**. Một chuỗi BCP 47 cũng có language, script, region, variant, nhiều extension và private-use phần khác.
+For some Unicode locale keys, a type can consist of **multiple subtags**. A BCP 47 string can also contain language, script, region, variant, multiple extensions, and private-use parts.
 
-Do đó, đừng viết thuật toán kiểu “tìm chữ `u` rồi cứ lấy lần lượt một key và một type” nếu muốn hỗ trợ BCP 47 tổng quát. Sử dụng:
+Therefore, do not write an algorithm like "find the letter `u` and take one key and one type at a time" if you want general BCP 47 support. Use:
 
 ```java
 locale.getUnicodeLocaleType("ca");
@@ -424,37 +424,37 @@ locale.getUnicodeLocaleKeys();
 locale.getExtension(Locale.UNICODE_LOCALE_EXTENSION);
 ```
 
-và `Locale.Builder` để đặt keyword.
+and `Locale.Builder` to set keywords.
 
-## 8. Không nhầm locale, default locale và HTTP language negotiation
+## 8. Do Not Confuse Locale, Default Locale, and HTTP Language Negotiation
 
-### 8.1. Chỉ định Locale theo thao tác
+### 8.1. Specify Locale per Operation
 
-Các factory như `NumberFormat.getInstance(locale)`, `DateFormat.getDateInstance(style, locale)` và `WeekFields.of(locale)` cho phép truyền **một Locale cụ thể**.
+Factories such as `NumberFormat.getInstance(locale)`, `DateFormat.getDateInstance(style, locale)`, and `WeekFields.of(locale)` accept **a specific Locale**.
 
-Ưu tiên truyền Locale của user/request vào nơi cần thiết thay vì gọi `Locale.setDefault(...)` trong một server đa người dùng. `setDefault` thay đổi trạng thái dùng chung của runtime, có thể làm các request khác ảnh hưởng nhau.
+Prefer passing the user/request Locale where needed instead of calling `Locale.setDefault(...)` in a multi-user server. `setDefault` mutates shared runtime state and can cause concurrent requests to interfere with one another.
 
-Nếu ứng dụng muốn một format cố định, hãy định nghĩa Locale/ký hiệu/zone rõ ràng. Ví dụ một request từ người dùng Việt Nam có thể mang ngôn ngữ `vi`, vùng `VN`, và lựa chọn đầu tuần riêng; không nên tự suy luận nó chỉ từ máy chủ đặt ở quốc gia nào.
+If an application wants a fixed format, define the Locale/symbols/zone explicitly. For example, a request from a user in Vietnam may carry language `vi`, region `VN`, and a separate first-day-of-week choice; this should not be inferred solely from the country where the server is hosted.
 
-### 8.2. Language tag không phải toàn bộ giá trị header `Accept-Language`
+### 8.2. A Language Tag Is Not the Entire `Accept-Language` Header Value
 
-HTTP có thể gửi:
+HTTP may send:
 
 ```text
 Accept-Language: vi-VN, en-US;q=0.8, en;q=0.6
 ```
 
-Đây là **danh sách ưu tiên với trọng số**, không phải một language tag đơn lẻ. Không đưa cả chuỗi sau dấu hai chấm vào `Locale.forLanguageTag(...)`.
+This is a **weighted preference list**, not a single language tag. Do not pass the entire string after the colon into `Locale.forLanguageTag(...)`.
 
-Java có `Locale.LanguageRange.parse(...)` và các API `Locale.lookup`/`filter` cho matching theo RFC 4647. Một ứng dụng web còn có thể dùng cơ chế locale resolution của framework. Việc **chọn Locale tốt nhất từ danh sách ngôn ngữ** là bước riêng với việc **giải thích Unicode extension của Locale đã chọn**.
+Java has `Locale.LanguageRange.parse(...)` and the `Locale.lookup`/`filter` APIs for matching per RFC 4647. A web application may also use a framework's locale resolution mechanism. **Selecting the best Locale from a language list** is a separate step from **interpreting the Unicode extensions of the selected Locale**.
 
-### 8.3. Locale không phải định danh người dùng hoặc địa chỉ
+### 8.3. A Locale Is Neither User Identity nor Physical Address
 
-Một người dùng có thể chọn `en-US-u-cu-eur` nhưng sống ở vùng khác; `rg` là override cho dữ liệu bản địa hóa, không phải bằng chứng địa chỉ cư trú. `tz` là ưu tiên timezone trong một số API, không phải phép định vị vật lý. Đừng dùng language tag để suy ra thông tin cá nhân hay quốc gia thực tế của người sử dụng.
+A user might choose `en-US-u-cu-eur` while living in another region; `rg` is an override for localization data, not proof of residential address. `tz` is a time-zone preference in certain APIs, not physical geolocation. Do not use a language tag to deduce personal information or the user's actual country.
 
-## 9. Chương trình Java 17+ độc lập, có kết quả kiểm chứng
+## 9. Standalone Java 17+ Program with Verified Output
 
-Lưu toàn bộ mã sau vào file **`LocaleTagDemo.java`**:
+Save all of the following code to **`LocaleTagDemo.java`**:
 
 ```java
 import java.text.DateFormat;
@@ -542,14 +542,14 @@ public class LocaleTagDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac --release 17 -encoding UTF-8 LocaleTagDemo.java
 java LocaleTagDemo
 ```
 
-**Stdout đã xác nhận với JDK trong môi trường thử nghiệm:**
+**Verified stdout with the JDK in the test environment:**
 
 ```text
 normalized=en-Latn-US-u-ca-gregory-nu-latn
@@ -577,140 +577,140 @@ lenientTag=en-US
 strictBuilderRejected=true
 ```
 
-### Vì sao từng nhóm kết quả đúng?
+### Why Is Each Group of Results Correct?
 
-1. **`normalized`, `language`, `script`, `country`**: Java parse các thành phần BCP 47 và chuẩn hóa hoa/thường cũng như thứ tự các Unicode keywords `ca` và `nu`.
-2. **`calendar`, `numbers`, `unicodeExtension`**: những accessor của `Locale` trả thông tin **đã được lưu**, không phụ thuộc việc có gọi formatter hay chưa.
-3. **`regionalTag` và các keyword**: cùng một Locale chứa bốn extension từ JEP 314 (`cu`, `fw`, `rg`, `tz`); `getCountry()` vẫn là `US`.
-4. **`currencyOverride=EUR`**: `Currency.getInstance` hiểu `cu-eur`. **`regionCurrency=GBP`**: cùng API hiểu `rg-gbzzzz` để lấy tiền tệ mặc định của vùng GB.
-5. **`weekStart=MONDAY`**: `WeekFields.of` áp dụng `fw-mon`.
-6. **`timezone=America/New_York`**: `DateFormat` áp dụng short time-zone ID `usnyc` theo dữ liệu JDK thử nghiệm; timezone của JVM không bị thay đổi trên toàn hệ thống bởi ví dụ.
-7. **`builderTag` và `withoutExtensions`**: Builder tạo tag canonical và `stripExtensions()` giữ lại phần ngôn ngữ/vùng cơ sở.
-8. **`unrecognizedKey=abc`**: `Locale` có thể giữ một keyword hợp cú pháp ngay cả khi các dịch vụ không hiểu ý nghĩa của nó.
-9. **`lenientTag=en-US`**: `forLanguageTag` bỏ đoạn lỗi `@`. **`strictBuilderRejected=true`**: Builder báo lỗi cú pháp bằng `IllformedLocaleException`.
+1. **`normalized`, `language`, `script`, `country`**: Java parses the BCP 47 components and normalizes casing as well as the ordering of the Unicode keywords `ca` and `nu`.
+2. **`calendar`, `numbers`, `unicodeExtension`**: these `Locale` accessors return **stored** information, independent of whether any formatter has been called.
+3. **`regionalTag` and keywords**: a single Locale holds the four extensions from JEP 314 (`cu`, `fw`, `rg`, `tz`); `getCountry()` remains `US`.
+4. **`currencyOverride=EUR`**: `Currency.getInstance` understands `cu-eur`. **`regionCurrency=GBP`**: the same API understands `rg-gbzzzz` to retrieve the default currency for region GB.
+5. **`weekStart=MONDAY`**: `WeekFields.of` applies `fw-mon`.
+6. **`timezone=America/New_York`**: `DateFormat` applies the short time-zone ID `usnyc` according to the tested JDK's data; the JVM's global time zone is not altered by the example.
+7. **`builderTag` and `withoutExtensions`**: Builder produces the canonical tag and `stripExtensions()` keeps the base language/region portion.
+8. **`unrecognizedKey=abc`**: `Locale` can retain a syntactically valid keyword even when services do not understand its meaning.
+9. **`lenientTag=en-US`**: `forLanguageTag` discards the invalid `@` portion. **`strictBuilderRejected=true`**: Builder reports the syntax error with `IllformedLocaleException`.
 
-Chương trình được thiết kế để **không dựa vào tên hiển thị phụ thuộc ngôn ngữ**. Tuy vậy, các giá trị phụ thuộc dữ liệu locale như currency/time-zone có thể chịu ảnh hưởng chính sách hỗ trợ của runtime/provider; kết quả trên đã được kiểm chứng bằng JDK 17+ với những key/type phổ biến.
+The program is designed **not to rely on language-dependent display names**. Nevertheless, values dependent on locale data such as currency/time zone may be affected by runtime/provider support policies; the output above was verified on JDK 17+ with common keys/types.
 
-## 10. Quy trình áp dụng cho ứng dụng thực tế
+## 10. Workflow for Real-World Applications
 
-### Bước 1 — Nhận một language tag đúng ngữ cảnh
+### Step 1 — Receive a Language Tag in Context
 
-Ví dụ một cấu hình người dùng chọn:
+For example, a user-selected configuration:
 
 ```text
 vi-VN-u-fw-mon-nu-latn
 ```
 
-Không tự nối subtag sai thứ tự; khi các thành phần đến từ trường nhập riêng, dùng `Locale.Builder`. Với input đã là language tag, dùng `Locale.forLanguageTag` và cân nhắc `Builder.setLanguageTag` khi cần **từ chối cú pháp không hợp lệ**.
+Do not concatenate subtags out of order manually; when components come from separate input fields, use `Locale.Builder`. When the input is already a language tag, use `Locale.forLanguageTag` and consider `Builder.setLanguageTag` when you need to **reject invalid syntax**.
 
-### Bước 2 — Giữ nguyên những keyword quan trọng
+### Step 2 — Preserve Important Keywords
 
-Sau khi parse, đọc các yêu cầu theo key:
+After parsing, read the preferences by key:
 
 ```java
 String numbering = locale.getUnicodeLocaleType("nu");
 String firstWeekday = locale.getUnicodeLocaleType("fw");
 ```
 
-Đoạn này giả định biến `locale` kiểu `Locale` đã tồn tại. Nếu keyword không có, accessor trả `null`; **đừng tự suy một giá trị luôn đúng cho mọi vùng**. Hãy dùng fallback theo yêu cầu của ứng dụng.
+This snippet assumes a variable `locale` of type `Locale` already exists. If a keyword is absent, the accessor returns `null`; **do not assume a single value that is always right for every region**. Use a fallback matching the application's requirements.
 
-### Bước 3 — Truyền Locale tới API cần thiết
+### Step 3 — Pass the Locale to the Required APIs
 
-Ví dụ tạo formatter theo locale đã lựa chọn:
+For example, creating formatters for the chosen locale:
 
 ```java
 var numberFormat = java.text.NumberFormat.getInstance(locale);
 var weekFields = java.time.temporal.WeekFields.of(locale);
 ```
 
-Nếu API không hỗ trợ một keyword cụ thể, việc nó **không đổi hành vi** có thể là phù hợp hợp đồng. Không tự viết test “cứ tag có `u-xx-yy` là formatter phải dùng `yy`”.
+If an API does not support a specific keyword, its **unchanged behavior** may conform to its contract. Do not write tests asserting "whenever a tag has `u-xx-yy`, the formatter must use `yy`."
 
-### Bước 4 — Kiểm tra đầu ra và ranh giới hỗ trợ
+### Step 4 — Verify Outputs and Support Boundaries
 
-Trong test i18n, nên kiểm thử:
+In i18n tests, you should test:
 
-- `toLanguageTag` và `getUnicodeLocaleType` cho dữ liệu định danh;
-- một API hỗ trợ rõ key đang dùng, ví dụ `Currency.getInstance` với `cu`;
-- tình huống locale data/provider khác nhau khi đó là yêu cầu thực tế;
-- input BCP 47 sai cú pháp; xác định chính sách chấp nhận hay từ chối;
-- fallback khi key/type tồn tại nhưng không được dịch vụ hỗ trợ.
+- `toLanguageTag` and `getUnicodeLocaleType` for identifier data;
+- an API that explicitly supports the key being used, such as `Currency.getInstance` for `cu`;
+- differing locale data/provider scenarios when that is an actual requirement;
+- malformed BCP 47 inputs; define an acceptance or rejection policy;
+- fallback behavior when a key/type exists but is not supported by the service.
 
-Nếu một thuộc tính có yêu cầu nghiệp vụ cứng, hãy truyền cấu hình tường minh cho API phù hợp và kiểm thử output theo phiên bản JDK/framework được hỗ trợ, thay vì chỉ tin rằng tag sẽ giải quyết mọi thứ.
+If an attribute has a hard business requirement, pass an explicit configuration to the appropriate API and test the output on the supported JDK/framework versions, rather than trusting that a tag alone will handle everything.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-**Lỗi 1 — Cho rằng Java 10 mới bắt đầu có BCP 47.**  
-Sai. `Locale` hỗ trợ BCP 47 từ Java 7. JEP 314 (Java 10) **mở rộng hỗ trợ** `cu`, `fw`, `rg`, `tz` trong những API liên quan.
+**Mistake 1 — Assuming Java 10 was the first release to support BCP 47.**  
+False. `Locale` has supported BCP 47 since Java 7. JEP 314 (Java 10) **expanded support** for `cu`, `fw`, `rg`, and `tz` in relevant APIs.
 
-**Lỗi 2 — Nhầm `getCountry()` với `rg`.**  
-`en-US-u-rg-gbzzzz` vẫn có country cơ sở `US`; region override được API như `Currency.getInstance` diễn giải để sử dụng dữ liệu vùng GB.
+**Mistake 2 — Confusing `getCountry()` with `rg`.**  
+`en-US-u-rg-gbzzzz` still has the base country `US`; the region override is interpreted by APIs such as `Currency.getInstance` to use GB regional data.
 
-**Lỗi 3 — Dùng `Locale.toString()` làm language tag.**  
-`toString()` dành chủ yếu cho biểu diễn/debug và dùng các dấu phân cách khác. `toLanguageTag()` là API khi cần chuẩn BCP 47.
+**Mistake 3 — Using `Locale.toString()` as a language tag.**  
+`toString()` is primarily for display/debugging and uses different delimiters. `toLanguageTag()` is the API to use when standard BCP 47 is needed.
 
-**Lỗi 4 — Tin mọi key hợp cú pháp đều có tác dụng với mọi formatter.**  
-Sai. `Locale` có thể lưu key/type chưa được một dịch vụ cụ thể hiểu. Cần tách syntax, registration và sự hỗ trợ của locale provider/API.
+**Mistake 4 — Believing every syntactically valid key affects every formatter.**  
+False. `Locale` can store a key/type that a specific service does not understand. Separate syntax, registration, and locale provider/API support.
 
-**Lỗi 5 — Parse Unicode keywords bằng cách split thô.**  
-Có type nhiều subtag, attribute và các extension khác. Dùng `getUnicodeLocaleType` và `Locale.Builder` thay vì tự suy từ vị trí token.
+**Mistake 5 — Parsing Unicode keywords with naive splitting.**  
+There are multi-subtag types, attributes, and other extensions. Use `getUnicodeLocaleType` and `Locale.Builder` instead of inferring from token positions.
 
-**Lỗi 6 — Dùng `forLanguageTag` làm bộ validator nghiêm ngặt.**  
-Nó có thể bỏ phần sai cú pháp. Nếu input cần từ chối khi malformed, dùng `Locale.Builder.setLanguageTag` và bắt `IllformedLocaleException`.
+**Mistake 6 — Using `forLanguageTag` as a strict validator.**  
+It may drop malformed portions. If malformed input must be rejected, use `Locale.Builder.setLanguageTag` and catch `IllformedLocaleException`.
 
-**Lỗi 7 — Coi `tz-usnyc` là `ZoneId` IANA.**  
-`usnyc` là Unicode short time-zone ID. Trong mô hình thời gian, xử lý `ZoneId` thực tế riêng, không đổi cả JVM timezone chỉ từ một Locale.
+**Mistake 7 — Treating `tz-usnyc` as an IANA `ZoneId`.**  
+`usnyc` is a Unicode short time-zone ID. In a time model, handle the actual `ZoneId` separately and do not mutate the entire JVM time zone from a Locale.
 
-**Lỗi 8 — Thay `Locale.setDefault` cho mọi request người dùng.**  
-Default Locale là trạng thái dùng chung. Trong hệ thống nhiều user, nên truyền Locale explicit theo request vào formatter, currency và week fields.
+**Mistake 8 — Calling `Locale.setDefault` for every user request.**  
+The default Locale is shared state. In multi-user systems, pass an explicit Locale per request to formatters, currency, and week fields.
 
-**Lỗi 9 — Dùng cả chuỗi header `Accept-Language` như một language tag.**  
-Header có danh sách ngôn ngữ và trọng số. Phải phân tích danh sách ưu tiên trước khi chọn từng Locale; có `Locale.LanguageRange` và cơ chế của framework.
+**Mistake 9 — Passing an entire `Accept-Language` header string as a single language tag.**  
+The header contains a list of languages and weights. Parse the preference list before choosing each Locale; use `Locale.LanguageRange` and framework mechanisms.
 
-**Lỗi 10 — Gắn identity hoặc vị trí thực tế cho nhãn `Locale`.**  
-Language, region và Unicode overrides là **ưu tiên bản địa hóa**, không phải dữ liệu địa chỉ, định vị hay quốc tịch được xác minh.
+**Mistake 10 — Attaching user identity or physical location to a `Locale` tag.**  
+Language, region, and Unicode overrides are **localization preferences**, not verified address, geolocation, or nationality data.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** `en-Latn-US-u-nu-latn-ca-gregory` gồm những phần nào?  
-**Đáp án:** Language `en`, script `Latn`, region `US`; Unicode extension `u` có hai key/type: `nu=latn` và `ca=gregory`. `toLanguageTag` có thể chuẩn hóa thứ tự thành `ca` trước `nu`.
+**Question 1.** What parts make up `en-Latn-US-u-nu-latn-ca-gregory`?  
+**Answer:** Language `en`, script `Latn`, region `US`; Unicode extension `u` with two key/type pairs: `nu=latn` and `ca=gregory`. `toLanguageTag` may normalize the order to `ca` before `nu`.
 
-**Câu 2.** `Locale.forLanguageTag("en-US-u-cu-eur")` có làm `locale.getCountry()` thành một quốc gia châu Âu không?  
-**Đáp án:** Không. Country cơ sở vẫn là `US`. `cu-eur` là tùy chọn tiền tệ mà API `Currency.getInstance` hỗ trợ.
+**Question 2.** Does `Locale.forLanguageTag("en-US-u-cu-eur")` turn `locale.getCountry()` into a European country?  
+**Answer:** No. The base country remains `US`. `cu-eur` is a currency preference supported by `Currency.getInstance`.
 
-**Câu 3.** `en-US-u-rg-gbzzzz` có country và region override nào?  
-**Đáp án:** `getCountry()` là `US`; keyword `rg` là `gbzzzz`, dùng để override dữ liệu vùng cho những dịch vụ hỗ trợ như `Currency`.
+**Question 3.** What country and region override does `en-US-u-rg-gbzzzz` have?  
+**Answer:** `getCountry()` is `US`; the `rg` keyword is `gbzzzz`, used to override regional data for supporting services such as `Currency`.
 
-**Câu 4.** `fw-mon` tác động tới API nào trong ví dụ Java?  
-**Đáp án:** `WeekFields.of(locale).getFirstDayOfWeek()` cho `MONDAY` khi key/type được hỗ trợ.
+**Question 4.** Which API in the Java examples is affected by `fw-mon`?  
+**Answer:** `WeekFields.of(locale).getFirstDayOfWeek()` yields `MONDAY` when the key/type is supported.
 
-**Câu 5.** Tại sao `Locale.forLanguageTag("en-US-@")` và Builder xử lý khác nhau?  
-**Đáp án:** `forLanguageTag` có thể cắt bỏ đoạn malformed và trả `en-US`. `Locale.Builder.setLanguageTag` kiểm tra well-formed và ném `IllformedLocaleException`.
+**Question 5.** Why do `Locale.forLanguageTag("en-US-@")` and Builder behave differently?  
+**Answer:** `forLanguageTag` may truncate the malformed portion and return `en-US`. `Locale.Builder.setLanguageTag` checks well-formedness and throws `IllformedLocaleException`.
 
-**Câu 6.** Nếu `getUnicodeLocaleType("zz")` trả `"abc"`, có nghĩa formatter phải có hành vi `zz` không?  
-**Đáp án:** Không. API có thể lưu và trả một keyword hợp cú pháp mà không có dịch vụ nào hỗ trợ ý nghĩa của nó.
+**Question 6.** If `getUnicodeLocaleType("zz")` returns `"abc"`, does that mean formatters must implement `zz` behavior?  
+**Answer:** No. The API can store and return a syntactically valid keyword even when no service supports its meaning.
 
-**Câu 7.** `tz-usnyc` có tự đổi `ZoneId.systemDefault()` cho mọi thread không?  
-**Đáp án:** Không. `Locale` là descriptor. Những API như `DateFormat` có thể dùng timezone extension khi tạo formatter, không phải thay đổi múi giờ mặc định toàn hệ thống.
+**Question 7.** Does `tz-usnyc` automatically change `ZoneId.systemDefault()` for all threads?  
+**Answer:** No. `Locale` is a descriptor. APIs such as `DateFormat` may use the time-zone extension when creating a formatter, rather than changing the system-wide default time zone.
 
-**Câu 8.** Vì sao cần phân biệt `Locale.forLanguageTag` và `Locale.LanguageRange.parse`?  
-**Đáp án:** Phương thức đầu tạo Locale từ **một nhãn**; phương thức sau giúp xử lý **danh sách ưu tiên ngôn ngữ** như HTTP `Accept-Language`, sau đó mới chọn Locale phù hợp.
+**Question 8.** Why should you distinguish `Locale.forLanguageTag` from `Locale.LanguageRange.parse`?  
+**Answer:** The former creates a Locale from **a single tag**; the latter helps process a **language preference list** such as HTTP `Accept-Language`, after which a suitable Locale is selected.
 
-## 13. Tóm tắt
+## 13. Summary
 
-1. **BCP 47** mô tả nhãn ngôn ngữ có language, script, region, variant và extensions; Java `Locale` hỗ trợ từ Java 7.
-2. **Unicode `-u-` extension** biểu diễn các thuộc tính và cặp keyword/type như `ca-gregory`, `nu-latn`.
-3. **Java 10 / JEP 314** bổ sung việc áp dụng `cu` (currency), `fw` (first weekday), `rg` (region override), `tz` (time zone) trong các API liên quan. Đây là trọng tâm phiên bản Java 10 của bài.
-4. Dùng `Locale.forLanguageTag` / `toLanguageTag` để trao đổi nhãn, `getUnicodeLocaleType` để truy vấn keyword, `Locale.Builder` để tạo hoặc kiểm tra cú pháp nghiêm ngặt.
-5. **Tag hợp cú pháp không đồng nghĩa mọi keyword được mọi service hỗ trợ.** Một API chỉ cần hiểu những extension liên quan; locale data và provider có thể thay đổi.
-6. `rg` không thay đổi `getCountry()`; `tz` không tự đổi timezone mặc định; `cu` không đổi ngôn ngữ; `fw` không phải lựa chọn tiền tệ.
-7. Khi thiết kế ứng dụng đa ngôn ngữ, truyền **Locale tường minh theo request**, kiểm tra các quy tắc có ý nghĩa nghiệp vụ và tránh phụ thuộc output phụ thuộc dữ liệu JDK.
+1. **BCP 47** describes language tags with language, script, region, variant, and extensions; Java `Locale` has supported it since Java 7.
+2. **Unicode `-u-` extension** expresses attributes and keyword/type pairs such as `ca-gregory` and `nu-latn`.
+3. **Java 10 / JEP 314** added support for applying `cu` (currency), `fw` (first weekday), `rg` (region override), and `tz` (time zone) in relevant APIs. This is the Java 10 focus of the lesson.
+4. Use `Locale.forLanguageTag` / `toLanguageTag` to exchange tags, `getUnicodeLocaleType` to query keywords, and `Locale.Builder` to construct or strictly validate syntax.
+5. **A syntactically valid tag does not mean every keyword is supported by every service.** An API only needs to understand relevant extensions; locale data and providers may vary.
+6. `rg` does not change `getCountry()`; `tz` does not automatically change the default time zone; `cu` does not change the language; `fw` is not a currency choice.
+7. When designing multilingual applications, pass an **explicit Locale per request**, verify business-meaningful rules, and avoid relying on JDK-data-dependent outputs.
 
-## Tài liệu tham khảo chính thức và còn áp dụng
+## Official and Still-Applicable References
 
 - OpenJDK **JEP 314 — Additional Unicode Language-Tag Extensions** (Delivered in Java 10): https://openjdk.org/jeps/314
-- Oracle **Java 10 Internationalization Enhancements** — bốn key `cu`, `fw`, `rg`, `tz`: https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm
+- Oracle **Java 10 Internationalization Enhancements** — four keys `cu`, `fw`, `rg`, `tz`: https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm
 - Java SE 26 API — `Locale`: BCP 47, Unicode `u` extension, `forLanguageTag`, `toLanguageTag`, `getUnicodeLocaleType`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html
-- Java SE 26 API — `Locale.Builder`: `setLanguageTag`, `setUnicodeLocaleKeyword`, `build` và lỗi cú pháp: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.Builder.html
+- Java SE 26 API — `Locale.Builder`: `setLanguageTag`, `setUnicodeLocaleKeyword`, `build`, and syntax errors: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.Builder.html
 - Java SE 26 API — `Currency.getInstance(Locale)`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Currency.html
 - Java SE 26 API — `WeekFields.of(Locale)`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/WeekFields.html
 - Java SE 26 API — `DateFormat.getDateTimeInstance`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DateFormat.html

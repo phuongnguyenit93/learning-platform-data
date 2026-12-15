@@ -1,44 +1,44 @@
-# counting, summing và averaging trong Java Collectors
+# counting, summing, and averaging in Java Collectors
 
-## 1. Mục tiêu bài học
+## 1. Lesson Goal
 
-Khi xử lý dữ liệu bằng Stream, ba nhóm collector cơ bản giúp trả lời ba câu hỏi thường gặp:
+When processing data with Streams, three basic collector groups answer three common questions:
 
-1. **`counting()`:** Có bao nhiêu phần tử?
-2. **`summingInt/Long/Double(mapper)`:** Tổng một thuộc tính số của các phần tử là bao nhiêu?
-3. **`averagingInt/Long/Double(mapper)`:** Trung bình cộng của một thuộc tính số là bao nhiêu?
+1. **`counting()`:** How many elements are there?
+2. **`summingInt/Long/Double(mapper)`:** What is the sum of a numeric property across elements?
+3. **`averagingInt/Long/Double(mapper)`:** What is the arithmetic mean of a numeric property?
 
-Chúng nằm trong `java.util.stream.Collectors`, được truyền vào terminal operation `Stream.collect(...)`. Cả ba nhóm vẫn là API tiêu chuẩn được hỗ trợ trong Java hiện đại và đã có từ Java 8.
+They reside in `java.util.stream.Collectors` and are passed to the terminal operation `Stream.collect(...)`. All three groups remain standard APIs supported in modern Java and have existed since Java 8.
 
-Ví dụ nghiệp vụ: danh sách đơn hàng có `quantity` (số lượng), `revenue` (doanh thu) và `rating` (điểm đánh giá). Ta có thể đếm đơn hàng, cộng số lượng, tính tổng doanh thu và trung bình điểm. Khi muốn tính các chỉ số đó **theo từng nhóm**, chẳng hạn theo khu vực, các collector này đặc biệt hữu ích dưới dạng *downstream collector* của `groupingBy`.
+Business example: a list of orders has `quantity`, `revenue`, and `rating`. We can count orders, sum quantities, compute total revenue, and average ratings. When we want those metrics **per group**—such as by region—these collectors are especially useful as *downstream collectors* of `groupingBy`.
 
-Điểm khác nhau với `Stream.count()` hoặc `IntStream.sum()/average()` là các collector có thể **lồng vào phép gom nhóm** để tính số liệu trong từng nhóm, thay vì chỉ tính một kết quả cho toàn bộ stream.
+The difference from `Stream.count()` or `IntStream.sum()/average()` is that collectors can be **nested inside grouping operations** to compute metrics for each group, rather than producing only a single result for the entire stream.
 
-## 2. Bảng API và kiểu dữ liệu kết quả
+## 2. API Table and Result Data Types
 
-| Collector | Mapper đầu vào | Kết quả | Ý nghĩa |
+| Collector | Input Mapper | Result | Meaning |
 | --- | --- | --- | --- |
-| `Collectors.counting()` | Không cần mapper | `Long` | Số phần tử đã đi qua các bước lọc/biến đổi trước `collect`. |
-| `Collectors.summingInt(mapper)` | `ToIntFunction<T>` | `Integer` | Tổng các giá trị `int` do mapper tạo ra. |
-| `Collectors.summingLong(mapper)` | `ToLongFunction<T>` | `Long` | Tổng các giá trị `long` do mapper tạo ra. |
-| `Collectors.summingDouble(mapper)` | `ToDoubleFunction<T>` | `Double` | Tổng các giá trị `double` do mapper tạo ra. |
-| `Collectors.averagingInt(mapper)` | `ToIntFunction<T>` | `Double` | Trung bình cộng các giá trị `int`. |
-| `Collectors.averagingLong(mapper)` | `ToLongFunction<T>` | `Double` | Trung bình cộng các giá trị `long`. |
-| `Collectors.averagingDouble(mapper)` | `ToDoubleFunction<T>` | `Double` | Trung bình cộng các giá trị `double`. |
+| `Collectors.counting()` | No mapper needed | `Long` | Number of elements that passed the filter/transform steps before `collect`. |
+| `Collectors.summingInt(mapper)` | `ToIntFunction<T>` | `Integer` | Sum of the `int` values produced by the mapper. |
+| `Collectors.summingLong(mapper)` | `ToLongFunction<T>` | `Long` | Sum of the `long` values produced by the mapper. |
+| `Collectors.summingDouble(mapper)` | `ToDoubleFunction<T>` | `Double` | Sum of the `double` values produced by the mapper. |
+| `Collectors.averagingInt(mapper)` | `ToIntFunction<T>` | `Double` | Arithmetic mean of the `int` values. |
+| `Collectors.averagingLong(mapper)` | `ToLongFunction<T>` | `Double` | Arithmetic mean of the `long` values. |
+| `Collectors.averagingDouble(mapper)` | `ToDoubleFunction<T>` | `Double` | Arithmetic mean of the `double` values. |
 
-**Mapper là gì?** Mapper là hàm biến một phần tử kiểu `T` thành giá trị số nguyên thủy, ví dụ `Order::getQuantity` trả về `int` hoặc `Order::getRevenue` trả về `long`. Collector áp dụng mapper cho từng phần tử đầu vào, sau đó tổng hợp các số đã nhận.
+**What is a mapper?** A mapper is a function turning an element of type `T` into a primitive numeric value, such as `Order::getQuantity` returning `int` or `Order::getRevenue` returning `long`. The collector applies the mapper to each incoming element and aggregates the resulting numbers.
 
-**Lưu ý về kết quả:**
+**Notes on results:**
 
-- `counting()` trả `Long` chứ không phải `Integer`. Biến `long` có thể nhận giá trị này nhờ tự động unboxing.
-- `summingInt` trả `Integer`, `summingLong` trả `Long` và `summingDouble` trả `Double`.
-- Cả ba `averaging...` đều trả `Double`, **kể cả khi giá trị đầu vào là `int` hoặc `long`**. Không nên khai báo biến kết quả là `int`.
-- Đối với **stream rỗng**, `counting()` trả `0L`, `summingInt` trả `0`, `summingLong` trả `0L`, `summingDouble` trả `0.0`, và `averaging...` trả `0.0`.
-- Với `counting()`, mỗi phần tử còn lại sau `filter` được tính là một đơn vị. Nó không tự đếm phần tử khác nhau; nếu muốn đếm giá trị khác nhau, cần đặt `distinct()` trước collector.
+- `counting()` returns `Long`, not `Integer`. A `long` variable can receive this value via automatic unboxing.
+- `summingInt` returns `Integer`, `summingLong` returns `Long`, and `summingDouble` returns `Double`.
+- All three `averaging...` methods return `Double`, **even when the input values are `int` or `long`**. Do not declare the result variable as `int`.
+- For an **empty stream**, `counting()` returns `0L`, `summingInt` returns `0`, `summingLong` returns `0L`, `summingDouble` returns `0.0`, and `averaging...` returns `0.0`.
+- With `counting()`, each element remaining after `filter` counts as one unit. It does not automatically count distinct elements; if you want to count distinct values, place `distinct()` before the collector.
 
-## 3. Ví dụ 1 — đếm, tính tổng và trung bình trên cùng một danh sách
+## 3. Example 1 — Counting, Summing, and Averaging on the Same List
 
-Tạo file **CollectorBasicsDemo.java**:
+Create file **CollectorBasicsDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -81,14 +81,14 @@ public class CollectorBasicsDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên (mã chỉ dùng những API đã có trong Java 8):
+Run with JDK 17 or higher (the code uses only APIs already available in Java 8):
 
 ```bash
 javac CollectorBasicsDemo.java
 java CollectorBasicsDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 count=4
@@ -100,24 +100,24 @@ averagingLong=25.0
 averagingDouble=25.0
 ```
 
-Giải thích từng phần:
+Step-by-step explanation:
 
-1. `counting()` đếm bốn phần tử, nên kết quả `4L`.
-2. Với `summingInt(Integer::intValue)`, mỗi phần tử `Integer` được lấy giá trị `int` rồi cộng lại: `10 + 20 + 30 + 40 = 100`.
-3. `summingLong` và `summingDouble` cũng cộng các giá trị được mapper chuyển thành `long` hoặc `double`; kiểu kết quả tương ứng là `Long` và `Double`.
-4. Ba `averaging...` lấy tổng các giá trị tương ứng chia cho số phần tử đã được tính: `100 / 4 = 25.0`.
-5. Mỗi lời gọi `numbers.stream()` tạo **stream mới**. Không thể dùng lại cùng một stream sau khi nó đã chạy terminal operation `collect`.
+1. `counting()` counts four elements, so the result is `4L`.
+2. With `summingInt(Integer::intValue)`, each `Integer` element yields its `int` value and they are summed: `10 + 20 + 30 + 40 = 100`.
+3. `summingLong` and `summingDouble` likewise sum values converted by the mapper to `long` or `double`; the return types are `Long` and `Double` respectively.
+4. The three `averaging...` collectors divide the corresponding sum by the count of processed elements: `100 / 4 = 25.0`.
+5. Each call to `numbers.stream()` creates a **new stream**. You cannot reuse the same stream after it has executed the terminal operation `collect`.
 
-Đối với `List<Integer>`, `Integer::intValue` là mapper tự nhiên. Với danh sách các đối tượng nghiệp vụ, mapper thường là method reference như `Sale::getQuantity` hoặc lambda `sale -> sale.getQuantity()`.
+For `List<Integer>`, `Integer::intValue` is the natural mapper. For lists of business objects, the mapper is usually a method reference like `Sale::getQuantity` or a lambda `sale -> sale.getQuantity()`.
 
-## 4. counting(): đếm cái gì, dùng khi nào?
+## 4. counting(): What Does It Count, and When to Use It?
 
-### 4.1. Đếm sau filter và distinct
+### 4.1. Counting After filter and distinct
 
-Giả sử danh sách chứa các trạng thái `["OPEN", "CLOSED", "OPEN", "OPEN"]`:
+Suppose a list contains statuses `["OPEN", "CLOSED", "OPEN", "OPEN"]`:
 
 ```java
-// Đoạn minh họa; biến statuses được định nghĩa ở đây.
+// Illustrative snippet; statuses variable is defined here.
 java.util.List<String> statuses =
     java.util.Arrays.asList("OPEN", "CLOSED", "OPEN", "OPEN");
 
@@ -130,56 +130,56 @@ long distinctStatuses = statuses.stream()
     .collect(java.util.stream.Collectors.counting()); // 2
 ```
 
-Sau `filter`, chỉ ba phần tử `OPEN` được đưa tới collector. Sau `distinct`, stream chỉ còn hai giá trị phân biệt, nên `counting()` trả `2`. Nếu stream còn chứa `null`, `counting()` vẫn tính `null` như một phần tử; việc lọc hay loại bỏ `null` cần được chỉ định riêng.
+After `filter`, only three `OPEN` elements reach the collector. After `distinct`, the stream has only two distinct values left, so `counting()` returns `2`. If the stream still contains `null`, `counting()` still counts `null` as an element; filtering or removing `null` must be specified separately.
 
-### 4.2. So sánh counting() với Stream.count()
+### 4.2. Comparing counting() with Stream.count()
 
-Nếu chỉ cần một số lượng trên toàn bộ stream:
+If you only need a count across the entire stream:
 
 ```java
-// Đoạn minh họa cho biến numbers ở ví dụ 1.
+// Illustrative snippet for the numbers variable in example 1.
 long count = numbers.stream().count();
 ```
 
-Đây là cách trực tiếp và thường dễ đọc hơn `numbers.stream().collect(Collectors.counting())`. Đặc biệt, `Stream.count()` có thể khai thác thông tin kích thước của nguồn và pipeline trong một số trường hợp để tối ưu.
+This is more direct and usually easier to read than `numbers.stream().collect(Collectors.counting())`. In particular, `Stream.count()` can exploit size metadata of the source and pipeline in some cases for optimization.
 
-**Chọn `Collectors.counting()` khi nó là downstream collector của `groupingBy`, `partitioningBy` hoặc một collector tổng hợp khác**, ví dụ đếm số đơn hàng trong từng khu vực. Đây là lý do chính khiến `counting()` rất hữu ích dù Stream đã có `count()`.
+**Choose `Collectors.counting()` when it serves as a downstream collector of `groupingBy`, `partitioningBy`, or another composite collector**, such as counting orders in each region. This is the main reason `counting()` is so useful even though `Stream` already has `count()`.
 
 ## 5. summingInt, summingLong, summingDouble
 
-Ba phép `summing...` đều yêu cầu **mapper**, không tự biết phải lấy trường số nào của đối tượng đầu vào.
+All three `summing...` methods require a **mapper**; they do not automatically know which numeric field to extract from input objects.
 
-- **`summingInt(Sale::getQuantity)`:** phù hợp khi tính tổng số lượng mà tổng chắc chắn nằm trong phạm vi `int`.
-- **`summingLong(Sale::getRevenue)`:** phù hợp khi doanh thu hoặc số lượng tích lũy được mô tả bằng `long`, đặc biệt khi số tổng có thể vượt `Integer.MAX_VALUE`.
-- **`summingDouble(Sale::getRating)`:** phù hợp với số đo thực như điểm số, nhiệt độ hoặc các đại lượng chấp nhận sai số số chấm động.
+- **`summingInt(Sale::getQuantity)`:** suitable when summing quantities whose total is guaranteed to stay within `int` range.
+- **`summingLong(Sale::getRevenue)`:** suitable when revenue or cumulative quantities are modeled as `long`, especially when the sum may exceed `Integer.MAX_VALUE`.
+- **`summingDouble(Sale::getRating)`:** suitable for real-valued measurements such as scores, temperatures, or quantities where floating-point error is acceptable.
 
-Mapper phải đưa ra giá trị số có ý nghĩa với phép tổng hợp. Chẳng hạn, nếu có nhiều đơn hàng bị hủy, hãy lọc chúng trước `collect`, hoặc thể hiện quy tắc nghiệp vụ trong mapper. Không nên giả định mọi bản ghi đều có dữ liệu hợp lệ.
+The mapper must produce numeric values meaningful for aggregation. For example, if there are canceled orders, filter them out before `collect`, or encode the business rule in the mapper. Do not assume every record has valid data.
 
-**Một phép tổng không phải tự động là phép tính tiền chính xác.** Kiểu `double` dùng biểu diễn nhị phân và có sai số làm tròn. Khi cần độ chính xác thập phân theo quy tắc kế toán, có thể dùng `BigDecimal` cùng `reduce(BigDecimal.ZERO, BigDecimal::add)` hoặc một collector được thiết kế cho `BigDecimal`; không có `Collectors.summingBigDecimal` tiêu chuẩn.
+**A sum is not automatically exact monetary arithmetic.** The `double` type uses binary representation and suffers rounding errors. When decimal precision per accounting rules is required, use `BigDecimal` with `reduce(BigDecimal.ZERO, BigDecimal::add)` or a collector designed for `BigDecimal`; there is no built-in `Collectors.summingBigDecimal`.
 
 ## 6. averagingInt, averagingLong, averagingDouble
 
-Cả ba phép này tính **trung bình cộng số học** của giá trị mapper trên các phần tử được đưa đến collector:
+All three compute the **arithmetic mean** of the mapper values across elements delivered to the collector:
 
 ```text
-average = tổng giá trị được lấy ra / số phần tử được lấy ra
+average = sum of extracted values / number of extracted elements
 ```
 
-Đây là **trung bình theo từng phần tử**, không phải trung bình có trọng số. Ví dụ có hai đơn hàng với `rating = 5` và `rating = 3`, `averagingDouble` cho `4.0` dù đơn thứ nhất có 100 sản phẩm và đơn thứ hai có 1 sản phẩm. Nếu nghiệp vụ yêu cầu *trung bình theo số sản phẩm*, phải tự xác định công thức tổng có trọng số chia tổng trọng số.
+This is a **per-element average**, not a weighted average. For example, given two orders with `rating = 5` and `rating = 3`, `averagingDouble` gives `4.0` even if the first order had 100 items and the second had 1 item. If business rules call for *average weighted by item count*, you must define the formula weighted sum divided by total weight yourself.
 
-### Vì sao trả Double?
+### Why Return Double?
 
-Trung bình cộng có thể là số thập phân dù đầu vào là số nguyên. Ví dụ `1` và `2` cho trung bình `1.5`. Do đó, `averagingInt`/`averagingLong` không trả về `Integer`/`Long`.
+An arithmetic mean can be fractional even when inputs are integers. For instance, `1` and `2` have an average of `1.5`. Therefore, `averagingInt`/`averagingLong` do not return `Integer`/`Long`.
 
-### Khi nào kết quả bằng 0.0 dễ gây hiểu nhầm?
+### When Is a 0.0 Result Easily Misunderstood?
 
-Collector `averaging...` trả `0.0` khi stream rỗng. Nhưng `0.0` cũng có thể là trung bình hợp lệ của dữ liệu thật, ví dụ `[-1, 1]`. Nếu ứng dụng cần phân biệt **“không có dữ liệu”** với **“trung bình bằng 0”**, hãy giữ thêm count, sử dụng primitive stream `average()` trả `OptionalDouble`, hoặc dùng `summarizingInt/Long/Double` để nhận đồng thời count và average.
+The `averaging...` collector returns `0.0` for an empty stream. Yet `0.0` can also be the valid mean of real data, such as `[-1, 1]`. If the application must distinguish **"no data"** from **"mean equals 0"**, retain a count as well, use primitive stream `average()` returning `OptionalDouble`, or use `summarizingInt/Long/Double` to obtain both count and average at once.
 
-## 7. Ví dụ 2 — dùng downstream collectors với groupingBy
+## 7. Example 2 — Using Downstream Collectors with groupingBy
 
-Đây là tình huống thực tế quan trọng: **cùng các collector, nhưng tính riêng cho từng nhóm**. Ví dụ sau có bốn giao dịch ở hai khu vực. Để stdout có thứ tự nhóm ổn định và dễ so sánh, ví dụ dùng `TreeMap::new` làm supplier cho kết quả `groupingBy`.
+This is an important real-world scenario: **the same collectors, computed separately per group**. The following example has four transactions across two regions. To make stdout group order stable and easy to compare, the example uses `TreeMap::new` as the map supplier for `groupingBy`.
 
-Tạo file **SalesGroupingDemo.java**:
+Create file **SalesGroupingDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -268,7 +268,7 @@ javac SalesGroupingDemo.java
 java SalesGroupingDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 count={North=2, South=2}
@@ -277,22 +277,22 @@ revenue={North=400, South=300}
 rating={North=3.5, South=4.5}
 ```
 
-**Cách đọc kết quả:**
+**How to read the output:**
 
-- `countByRegion`: mỗi khu vực có **2 giao dịch**, không phụ thuộc số sản phẩm trong giao dịch.
-- `quantityByRegion`: `North = 2 + 5 = 7` và `South = 3 + 1 = 4`.
-- `revenueByRegion`: `North = 100 + 300 = 400` và `South = 200 + 100 = 300`.
-- `ratingByRegion`: trung bình **theo số giao dịch**: `North = (4.0 + 3.0) / 2 = 3.5`, `South = (5.0 + 4.0) / 2 = 4.5`.
+- `countByRegion`: each region has **2 transactions**, independent of the item count in each transaction.
+- `quantityByRegion`: `North = 2 + 5 = 7` and `South = 3 + 1 = 4`.
+- `revenueByRegion`: `North = 100 + 300 = 400` and `South = 200 + 100 = 300`.
+- `ratingByRegion`: average **by transaction count**: `North = (4.0 + 3.0) / 2 = 3.5`, `South = (5.0 + 4.0) / 2 = 4.5`.
 
-`groupingBy` tạo một nhóm cho mỗi giá trị khóa `region`. Với mỗi nhóm, collector downstream tổng hợp các phần tử trong nhóm. Khi dùng overload mặc định `groupingBy(classifier, downstream)`, không nên dựa vào thứ tự duyệt của `Map`; cách dùng `TreeMap::new` ở trên khiến việc in kết quả theo thứ tự khóa có thể dự đoán được.
+`groupingBy` creates a group for each `region` key value. For each group, the downstream collector aggregates the elements belonging to that group. When using the default overload `groupingBy(classifier, downstream)`, do not rely on `Map` iteration order; using `TreeMap::new` above makes output key order predictable.
 
-Bốn biến được tính từ **bốn stream độc lập** (bốn lượt duyệt `sales`). Với dữ liệu lớn cần nhiều chỉ số cùng lúc, `summarizingInt/Long/Double` hoặc thiết kế một collector tổng hợp có thể tránh duyệt lại dữ liệu. Không bắt buộc phải tối ưu khi bài toán nhỏ và cách viết tách rời dễ hiểu hơn.
+The four variables are computed from **four independent streams** (four passes over `sales`). For large datasets needing multiple metrics at once, `summarizingInt/Long/Double` or a custom composite collector can avoid re-traversing the data. Optimizing is not mandatory when the dataset is small and separate expressions are clearer.
 
-**Một nhóm vắng mặt khác nhóm có giá trị 0:** nếu toàn bộ bản ghi của khu vực `East` bị lọc bỏ trước `groupingBy`, `Map` thông thường sẽ không có khóa `East`. Điều đó khác với stream rỗng khi gọi trực tiếp `summingInt` trả 0.
+**An absent group differs from a group with value 0:** if all records for `East` were filtered out before `groupingBy`, the resulting `Map` normally has no `East` key. That differs from an empty stream where calling `summingInt` directly returns 0.
 
-## 8. Ví dụ 3 — đầu vào rỗng và khác biệt với OptionalDouble
+## 8. Example 3 — Empty Input and Difference from OptionalDouble
 
-Tạo file **EmptyCollectorsDemo.java**:
+Create file **EmptyCollectorsDemo.java**:
 
 ```java
 import java.util.Collections;
@@ -327,7 +327,7 @@ javac EmptyCollectorsDemo.java
 java EmptyCollectorsDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 count=0
@@ -336,15 +336,15 @@ average=0.0
 primitiveAverage=OptionalDouble.empty
 ```
 
-Ở đây, `Collectors.averagingInt` định nghĩa kết quả mặc định là `0.0` khi không có phần tử. Ngược lại, `IntStream.average()` trả `OptionalDouble.empty`, buộc người dùng xử lý trường hợp không có dữ liệu một cách tường minh. Cả hai đều hợp lệ, nhưng phục vụ hai cách thiết kế API khác nhau.
+Here, `Collectors.averagingInt` defines a default result of `0.0` when there are no elements. By contrast, `IntStream.average()` returns `OptionalDouble.empty`, forcing the caller to handle the no-data case explicitly. Both are valid, serving two different API design choices.
 
-Ví dụ báo cáo nên xem xét cả hai cột `count` và `average` để không trình bày `0.0` của nhóm rỗng thành điểm số có thật.
+For example, reports should consider both `count` and `average` columns so that a `0.0` from an empty group is not presented as a real score.
 
-## 9. Khi cần nhiều chỉ số cùng lúc: summarizingInt/Long/Double
+## 9. When You Need Multiple Metrics at Once: summarizingInt/Long/Double
 
-`Collectors.summarizingInt(mapper)` cung cấp `IntSummaryStatistics` gồm `count`, `sum`, `min`, `max` và `average` trong một phép thu thập. Hai biến thể tương tự là `summarizingLong` và `summarizingDouble`.
+`Collectors.summarizingInt(mapper)` provides an `IntSummaryStatistics` containing `count`, `sum`, `min`, `max`, and `average` in a single collection pass. Two analogous variants are `summarizingLong` and `summarizingDouble`.
 
-Tạo file **SummaryAndOverflowDemo.java**:
+Create file **SummaryAndOverflowDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -383,7 +383,7 @@ javac SummaryAndOverflowDemo.java
 java SummaryAndOverflowDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 summaryCount=3
@@ -395,37 +395,37 @@ intOverflow=-2147483648
 longSum=2147483648
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `IntSummaryStatistics.getCount()` trả `long` và `getSum()` cũng trả `long`. Điều này có thể phù hợp hơn `summingInt` nếu tổng các giá trị `int` vượt quá phạm vi `int`.
-- Hai số `Integer.MAX_VALUE` (2.147.483.647) và `1` cộng lại vượt `int`, nên `summingInt` cho kết quả tràn `-2147483648` theo quy tắc số nguyên Java.
-- `summingLong(Integer::longValue)` lấy giá trị `long` ngay từ mapper nên tổng vẫn là `2147483648` trong ví dụ.
-- **`long` cũng có giới hạn**: `summingLong`, `averagingLong` hoặc tổng `long` trong thống kê có thể tràn nếu giá trị tích lũy vượt miền biểu diễn. Không nên suy ra kiểu `long` không bao giờ tràn.
-- `IntSummaryStatistics` có trạng thái thay đổi nội bộ để tổng hợp dữ liệu. Điều đó **không** làm `collect` sai khi dùng parallel stream: cơ chế collection quản lý các vùng chứa trung gian theo hợp đồng của nó. Tuy nhiên, bản thân một đối tượng `IntSummaryStatistics` không mặc nhiên là thread-safe nếu được chia sẻ và gọi `accept` trực tiếp từ nhiều thread.
+- `IntSummaryStatistics.getCount()` returns `long` and `getSum()` also returns `long`. This can be preferable to `summingInt` when the sum of `int` values exceeds `int` range.
+- Adding `Integer.MAX_VALUE` (2,147,483,647) and `1` exceeds `int`, so `summingInt` overflows to `-2147483648` per Java integer rules.
+- `summingLong(Integer::longValue)` reads `long` values directly from the mapper, so the sum stays `2147483648` in this example.
+- **`long` also has limits**: `summingLong`, `averagingLong`, or `long` sums in statistics can overflow if accumulated values exceed `long` range. Do not assume `long` can never overflow.
+- `IntSummaryStatistics` holds internal mutable state to aggregate data. That **does not** make `collect` wrong with parallel streams: the collection mechanism manages intermediate containers per its contract. However, a single `IntSummaryStatistics` object itself is not inherently thread-safe if shared and called via `accept` directly from multiple threads.
 
-Nếu dữ liệu đã là `IntStream`, có thể cân nhắc `IntStream.summaryStatistics()` để lấy đối tượng cùng loại mà không cần gọi `collect(Collectors.summarizingInt(...))`.
+If your data is already an `IntStream`, consider `IntStream.summaryStatistics()` to obtain the same type without calling `collect(Collectors.summarizingInt(...))`.
 
-## 10. Lưu ý về độ chính xác số và dữ liệu nghiệp vụ
+## 10. Notes on Numeric Precision and Business Data
 
-### 10.1. Tràn số nguyên
+### 10.1. Integer Overflow
 
-`summingInt` trả `Integer`, nên tổng lớn có thể overflow. Chọn `summingLong` ngay khi phép tổng có thể vượt `Integer.MAX_VALUE`. Với dữ liệu `long` cực lớn hoặc bài toán yêu cầu chính xác tuyệt đối vượt `long`, cần kiểu số hoặc thuật toán phù hợp hơn, như `BigInteger`/`BigDecimal`. Không chờ đến khi kết quả tràn mới phát hiện sai.
+`summingInt` returns `Integer`, so large sums can overflow. Choose `summingLong` whenever a sum could exceed `Integer.MAX_VALUE`. For huge `long` data or problems requiring exact arithmetic beyond `long`, use a more suitable numeric type or algorithm, such as `BigInteger`/`BigDecimal`. Do not wait for an overflowed result to discover an error.
 
-### 10.2. Sai số số chấm động và NaN
+### 10.2. Floating-Point Error and NaN
 
-`summingDouble` và `averagingDouble` dựa trên phép cộng các số `double`. Tổng/trung bình có thể bị ảnh hưởng bởi sai số làm tròn; thứ tự gom các phần tử, đặc biệt trong phép thu thập song song, có thể ảnh hưởng các chữ số cuối. Collector không cam kết tính toán thập phân chính xác tuyệt đối.
+`summingDouble` and `averagingDouble` rely on adding `double` numbers. Sums/averages can suffer rounding errors; element accumulation order—especially in parallel collection—can affect the least-significant digits. The collector does not guarantee exact decimal arithmetic.
 
-Nếu mapper tạo `Double.NaN` hoặc việc cộng gây `NaN`, kết quả tổng/trung bình có thể là `NaN`. Các giá trị vô cực cũng cần được xử lý theo quy tắc nghiệp vụ thay vì xem là số đo bình thường.
+If a mapper produces `Double.NaN` or summation produces `NaN`, the resulting sum/average can be `NaN`. Infinite values must also be handled by business rules rather than treated as ordinary measurements.
 
-### 10.3. Trung bình không có trọng số
+### 10.3. Unweighted Average
 
-`averagingDouble(Product::getUnitPrice)` tính trung bình **mỗi bản ghi một trọng số bằng nhau**. Nó không phải `tổng doanh thu / tổng số sản phẩm` khi mỗi bản ghi có số lượng khác nhau. Đối với trung bình có trọng số, phải xác định công thức phù hợp, ví dụ `sum(quantity * unitPrice) / sum(quantity)`, xử lý trường hợp tổng trọng số bằng 0 và chọn kiểu số đủ chính xác.
+`averagingDouble(Product::getUnitPrice)` computes an average **with equal weight per record**. It is not `total revenue / total units` when records have different quantities. For a weighted average, explicitly define the formula—such as `sum(quantity * unitPrice) / sum(quantity)`—handle zero total weight, and pick a sufficiently precise numeric type.
 
-### 10.4. Khi tính tiền: BigDecimal
+### 10.4. Handling Money: BigDecimal
 
-Java không cung cấp collector `summingBigDecimal` dựng sẵn. Với số tiền thập phân, có thể rút gọn bằng `BigDecimal::add` và tự định nghĩa quy tắc làm tròn cho trung bình.
+Java does not provide a built-in `summingBigDecimal` collector. For decimal monetary amounts, reduce with `BigDecimal::add` and define explicit rounding rules for averages.
 
-Tạo file **MoneyDemo.java**:
+Create file **MoneyDemo.java**:
 
 ```java
 import java.math.BigDecimal;
@@ -460,76 +460,76 @@ javac MoneyDemo.java
 java MoneyDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 total=11.00
 average=5.50
 ```
 
-Trong ví dụ, danh sách đã có hai phần tử nên mẫu số khác 0. Với dữ liệu thật, cần xử lý danh sách rỗng trước phép chia. Cũng nên tạo `BigDecimal` từ chuỗi thập phân hoặc giá trị nguyên phù hợp thay vì `new BigDecimal(0.1)` nếu cần giữ đúng ý nghĩa của số tiền thập phân.
+In this example, the list already has two elements so the denominator is non-zero. With real data, check for an empty list before dividing. Also prefer constructing `BigDecimal` from decimal strings or suitable integer values rather than `new BigDecimal(0.1)` when exact decimal money values must be preserved.
 
-## 11. Chọn collector hay terminal operation trực tiếp?
+## 11. Choosing a Collector or a Direct Terminal Operation?
 
-| Nhu cầu | Cách viết nên cân nhắc | Vì sao |
+| Requirement | Approach to Consider | Why |
 | --- | --- | --- |
-| Chỉ đếm số phần tử của một stream | `stream.count()` | Rõ mục tiêu; không cần collector. |
-| Đếm phần tử theo nhóm | `groupingBy(key, counting())` | Mỗi khóa nhận số lượng riêng. |
-| Tổng `int` trên stream đã chuyển sang primitive | `intStream.sum()` | Ngắn gọn, tránh boxing của kết quả collector. |
-| Tổng một trường số theo nhóm | `groupingBy(key, summingLong(mapper))` | Mapper xác định trường cần cộng; kết quả theo nhóm. |
-| Trung bình với tín hiệu “không có dữ liệu” | `intStream.average()` | Trả `OptionalDouble`; rỗng được thể hiện tường minh. |
-| Trung bình theo nhóm | `groupingBy(key, averagingDouble(mapper))` | Dễ lồng vào collector nhóm. |
-| Count, sum, min, max, average cùng lúc | `summarizingInt/Long/Double(mapper)` | Gom các chỉ số trong một phép thu thập. |
-| Tổng số tiền cần chính xác thập phân | `reduce(BigDecimal.ZERO, BigDecimal::add)` | Không chuyển tiền sang `double`. |
+| Only count elements of a stream | `stream.count()` | Clear intent; no collector needed. |
+| Count elements per group | `groupingBy(key, counting())` | Each key receives its own count. |
+| Sum `int` on a stream already converted to primitive | `intStream.sum()` | Concise, avoids boxing of the collector result. |
+| Sum a numeric field per group | `groupingBy(key, summingLong(mapper))` | Mapper picks field to sum; results grouped by key. |
+| Average with an explicit "no data" signal | `intStream.average()` | Returns `OptionalDouble`; emptiness is explicit. |
+| Average per group | `groupingBy(key, averagingDouble(mapper))` | Easily nested in a grouping collector. |
+| Count, sum, min, max, average at once | `summarizingInt/Long/Double(mapper)` | Collects all five metrics in one collection pass. |
+| Total money needing decimal accuracy | `reduce(BigDecimal.ZERO, BigDecimal::add)` | Avoids converting currency to `double`. |
 
-**Về hiệu năng và parallel:** Các collector này làm việc với Stream tuần tự hoặc song song và không đòi hỏi tự sửa một biến tổng bên ngoài. Nhưng `parallelStream()` không bảo đảm nhanh hơn; chi phí phân chia, kết hợp và cấu trúc dữ liệu có thể lớn hơn công việc tính tổng/đếm đơn giản. Hãy ưu tiên code dễ hiểu và chỉ tối ưu sau khi đo.
+**On performance and parallelism:** these collectors work with sequential or parallel Streams and do not require mutating an external sum variable. However, `parallelStream()` is not guaranteed to be faster; splitting, combining, and data-structure overhead can outweigh simple counting/summing work. Prefer readable code and optimize only after measuring.
 
-**Về null:** `counting()` đếm phần tử `null` nếu phần tử đó còn trong stream; trong khi một mapper như `Integer::intValue` sẽ gây `NullPointerException` nếu gặp `null`. Dữ liệu có trường số thiếu cần một quy tắc nghiệp vụ rõ ràng: lọc bản ghi, thay bằng giá trị hợp lệ, hay thông báo dữ liệu lỗi. Không tự động coi “thiếu điểm” là `0` rồi tính trung bình nếu điều đó làm sai ý nghĩa.
+**On null:** `counting()` counts `null` elements if they remain in the stream; meanwhile a mapper such as `Integer::intValue` throws `NullPointerException` on `null`. Data with missing numeric fields needs an explicit business rule: filter records, substitute a valid value, or report invalid data. Do not automatically treat "missing score" as `0` when computing an average if that distorts the meaning.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-1. **Nhầm `counting()` với đếm distinct:** `counting()` đếm tất cả phần tử tới collector, kể cả trùng lặp. Nếu mục tiêu là đếm số giá trị duy nhất, cần `distinct()` hoặc cấu trúc `Set` phù hợp.
-2. **Dùng `summingInt` cho tổng có thể rất lớn:** `Integer` có giới hạn; xác định miền dữ liệu trước và chọn `summingLong` hoặc kiểu số lớn hơn khi cần.
-3. **Tưởng `averagingInt` trả số nguyên:** kết quả là `Double`; ví dụ `1` và `2` cho `1.5`.
-4. **Tưởng `averaging...` trả Optional:** collector trả `Double` và dùng `0.0` cho đầu vào rỗng; primitive stream `average()` mới trả `OptionalDouble`.
-5. **Dùng `double` cho tiền và kỳ vọng số thập phân chính xác:** `double` không phù hợp khi cần quy tắc kế toán chính xác; cân nhắc `BigDecimal`.
-6. **Lấy `averaging...` để tính trung bình có trọng số:** collector tính mỗi phần tử một lần, không tự biết trọng số về số lượng hay doanh thu.
-7. **Gọi `collect` nhiều lần trên cùng một instance Stream:** Stream đã tiêu thụ sau terminal operation; tạo stream mới từ nguồn cho lần tính khác.
-8. **Sửa một collection bên ngoài trong mapper hoặc collector tùy biến:** side effect và shared mutable state có thể gây lỗi với parallel stream; dùng collector đúng hợp đồng, hoặc viết collector tùy biến có supplier/accumulator/combiner hợp lệ.
-9. **Tin vào thứ tự duyệt của `HashMap` do `groupingBy` tạo:** collector không bảo đảm một thứ tự duyệt `Map` nhất định. Nếu cần thứ tự khóa rõ ràng, dùng overload nhận `TreeMap::new` hoặc sắp xếp khi trình bày.
-10. **Không xử lý trường hợp nhóm thiếu dữ liệu:** stream rỗng cho `0` hay `0.0`; nhưng nhóm không xuất hiện sau `groupingBy` thường không có entry trong `Map`. Cần phân biệt hai trường hợp khi lên báo cáo.
+1. **Confusing `counting()` with distinct counting:** `counting()` counts every element reaching the collector, including duplicates. If the goal is counting unique values, use `distinct()` or a suitable `Set`.
+2. **Using `summingInt` for potentially very large totals:** `Integer` is bounded; analyze the domain first and pick `summingLong` or a larger numeric type when needed.
+3. **Thinking `averagingInt` returns an integer:** the result is `Double`; e.g., `1` and `2` yield `1.5`.
+4. **Thinking `averaging...` returns an Optional:** the collector returns `Double` and yields `0.0` on empty input; primitive stream `average()` is the one returning `OptionalDouble`.
+5. **Using `double` for money and expecting exact decimals:** `double` is unsuitable where exact accounting rules apply; consider `BigDecimal`.
+6. **Using `averaging...` to compute a weighted average:** the collector counts each element equally, unaware of quantity or revenue weights.
+7. **Calling `collect` multiple times on the same Stream instance:** the Stream is consumed after a terminal operation; create a new stream from the source for another computation.
+8. **Mutating an external collection inside a mapper or custom collector:** side effects and shared mutable state can break under parallel streams; use compliant collectors or write a custom collector with valid supplier/accumulator/combiner.
+9. **Trusting `HashMap` iteration order from `groupingBy`:** the collector does not guarantee a specific `Map` iteration order. When explicit key order is needed, use the overload taking `TreeMap::new` or sort at presentation time.
+10. **Failing to handle groups with missing data:** an empty stream yields `0` or `0.0`; however, a group absent after `groupingBy` usually has no entry in the `Map`. Distinguish these two cases in reports.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1:** `Arrays.asList(2, 4, 6).stream().collect(Collectors.averagingInt(Integer::intValue))` trả kiểu gì và giá trị nào?
+**Question 1:** What type and value does `Arrays.asList(2, 4, 6).stream().collect(Collectors.averagingInt(Integer::intValue))` return?
 
-**Đáp án:** `Double` với giá trị `4.0`, vì `(2 + 4 + 6) / 3 = 4.0`.
+**Answer:** `Double` with value `4.0`, because `(2 + 4 + 6) / 3 = 4.0`.
 
-**Câu 2:** `counting()` trả `0L` khi rỗng; vậy `averagingDouble(...)` trả gì?
+**Question 2:** `counting()` returns `0L` when empty; what does `averagingDouble(...)` return?
 
-**Đáp án:** `0.0` (kiểu `Double`), **không phải** `OptionalDouble.empty` và cũng không phải `NaN` theo hợp đồng collector này.
+**Answer:** `0.0` (type `Double`), **not** `OptionalDouble.empty` and not `NaN` per this collector's contract.
 
-**Câu 3:** Vì sao nên dùng `Collectors.counting()` trong `groupingBy` thay vì gọi `count()` trên từng nhóm thủ công?
+**Question 3:** Why use `Collectors.counting()` inside `groupingBy` instead of calling `count()` on each group manually?
 
-**Đáp án:** `counting()` là downstream collector, nên Stream API có thể tự gom và đếm các phần tử cho từng khóa trong một thao tác collect.
+**Answer:** `counting()` is a downstream collector, so the Stream API can automatically group and count elements per key in a single collect operation.
 
-**Câu 4:** Tổng `Integer.MAX_VALUE + 1` bằng bao nhiêu nếu dùng `summingInt`? Cần làm gì để tránh sai trong ví dụ?
+**Question 4:** What is `Integer.MAX_VALUE + 1` if computed with `summingInt`? What should be done to avoid the wrong result in this example?
 
-**Đáp án:** Kết quả tràn thành `-2147483648`; chuyển sang `summingLong(Integer::longValue)` sẽ cho `2147483648` với đầu vào này.
+**Answer:** The result overflows to `-2147483648`; switching to `summingLong(Integer::longValue)` produces `2147483648` for this input.
 
-**Câu 5:** Khi nào nên chuyển sang `summarizingInt`?
+**Question 5:** When should you switch to `summarizingInt`?
 
-**Đáp án:** Khi muốn nhận đồng thời `count`, `sum`, `min`, `max` và `average` cho cùng một trường số trong một lần thu thập.
+**Answer:** When you want `count`, `sum`, `min`, `max`, and `average` simultaneously for the same numeric field in a single collection pass.
 
-**Câu 6:** Hai nhóm `A` và `B` có giá trị lần lượt `[10, 20]` và `[100]`. Trung bình cộng của toàn bộ ba giá trị là bao nhiêu? Có thể lấy trung bình của trung bình từng nhóm không?
+**Question 6:** Two groups `A` and `B` have values `[10, 20]` and `[100]` respectively. What is the arithmetic mean of all three values? Can you average the two group averages?
 
-**Đáp án:** Tổng `130` chia `3` bằng khoảng `43.333...`. Trung bình đơn giản của hai trung bình nhóm `15` và `100` sẽ bằng `57.5` và **sai** vì nhóm có kích thước khác nhau. Phải dùng tổng và số lượng (hoặc trung bình có trọng số theo số phần tử) khi gộp kết quả từ các nhóm.
+**Answer:** The sum `130` divided by `3` is approximately `43.333...`. A simple average of the two group averages `15` and `100` gives `57.5` and is **wrong** because the groups have different sizes. You must use sums and counts (or a count-weighted average) when combining results across groups.
 
-## Tài liệu API
+## API References
 
-- [Oracle Java SE 25 — `Collectors`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html) — chữ ký và hợp đồng của `counting`, `summing...`, `averaging...` và `summarizing...`.
-- [Oracle Java SE 25 — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html) — các terminal operation `collect`, `count` và quy tắc xử lý Stream.
-- [Oracle Java SE 25 — `IntSummaryStatistics`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IntSummaryStatistics.html) — thống kê count, sum, min, max, average.
-- [Dev.java — Using a Collector as a Terminal Operation](https://dev.java/learn/using-a-collector-as-a-terminal-operation/) — giải thích chính thức về bộ collector thống kê.
+- [Oracle Java SE 25 — `Collectors`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html) — signatures and contracts of `counting`, `summing...`, `averaging...`, and `summarizing...`.
+- [Oracle Java SE 25 — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html) — terminal operations `collect`, `count`, and Stream processing rules.
+- [Oracle Java SE 25 — `IntSummaryStatistics`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IntSummaryStatistics.html) — statistics for count, sum, min, max, and average.
+- [Dev.java — Using a Collector as a Terminal Operation](https://dev.java/learn/using-a-collector-as-a-terminal-operation/) — official explanation of summary and statistical collectors.
 
-**Ghi nhớ:** `counting` đếm phần tử; `summing...` cộng thuộc tính số; `averaging...` tính trung bình cộng và trả `Double`. Chúng đặc biệt hữu ích khi kết hợp với `groupingBy`. Hãy kiểm tra giới hạn kiểu số, dữ liệu rỗng, độ chính xác và ý nghĩa của trung bình trước khi dùng cho báo cáo nghiệp vụ.
+**Takeaway:** `counting` counts elements; `summing...` sums numeric properties; `averaging...` computes the arithmetic mean and returns `Double`. They are especially useful when combined with `groupingBy`. Always verify numeric type bounds, empty data, precision, and the exact meaning of an average before using them in business reports.

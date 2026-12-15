@@ -1,47 +1,47 @@
-# NaN, vô cực và số không có dấu
+# NaN, Infinity, and Signed Zero
 
-`float` và `double` không chỉ chứa các số hữu hạn. Chúng còn có NaN, hai vô cực và hai số không có dấu. Những giá trị này giúp phép tính số thực biểu diễn các tình huống như kết quả không xác định, tràn phạm vi hoặc tiến sát không.
+`float` and `double` do not hold only finite numbers. They also include NaN, two infinities, and two signed zeros. These values allow floating-point computations to represent situations such as undefined results, range overflow, or approaching zero.
 
-Chương trình có thể tiếp tục chạy khi các giá trị đặc biệt xuất hiện. Vì vậy, “không có ngoại lệ” chưa đủ để kết luận kết quả có ý nghĩa với thuật toán.
+A program can keep running when special values appear. Therefore, "no exception thrown" is not enough to conclude that a result is meaningful to the algorithm.
 
-## 1. Bản đồ các giá trị
+## 1. Map of Values
 
-| Nhóm | Ví dụ double | Ý nghĩa cần nhớ |
+| Category | `double` example | Key meaning to remember |
 | --- | --- | --- |
-| Hữu hạn khác không | `1.5`, `-2.0` | Có độ lớn trong phạm vi biểu diễn |
-| Số không dương | `+0.0` | Giá trị không với dấu dương |
-| Số không âm | `-0.0` | Giá trị không với dấu âm |
-| Vô cực | `Double.POSITIVE_INFINITY`, `Double.NEGATIVE_INFINITY` | Giá trị vô hạn có dấu trong mô hình số thực |
-| NaN | `Double.NaN` | Not a Number, kết quả không phải một giá trị số thông thường |
+| Finite nonzero | `1.5`, `-2.0` | Has a magnitude within the representable range |
+| Positive zero | `+0.0` | Value zero with positive sign |
+| Negative zero | `-0.0` | Value zero with negative sign |
+| Infinity | `Double.POSITIVE_INFINITY`, `Double.NEGATIVE_INFINITY` | Signed infinite value in the floating-point model |
+| NaN | `Double.NaN` | Not a Number; result is not an ordinary numeric value |
 
-`float` có các nhóm tương ứng qua lớp `Float`. Các quy tắc trong bài áp dụng cùng tinh thần cho cả hai kiểu; ví dụ dùng `double` để giữ mã ngắn.
+`float` has corresponding categories via the `Float` class. The rules in this lesson apply in the same spirit to both types; examples use `double` to keep the code concise.
 
-NaN không phải `null`. NaN là một giá trị số thực; `null` là giá trị tham chiếu, không gán trực tiếp được cho biến `double`.
+NaN is not `null`. NaN is a floating-point value; `null` is a reference value and cannot be assigned directly to a `double` variable.
 
-Xem [JLS: các kiểu và giá trị số thực](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3).
+See [JLS: Floating-Point Types, Formats, and Values](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3).
 
-## 2. Những phép tính có thể tạo giá trị đặc biệt
+## 2. Operations That Can Produce Special Values
 
-Các ví dụ sau là phép tính số thực:
+The following examples are floating-point operations:
 
-| Phép tính | Kết quả |
+| Operation | Result |
 | --- | --- |
 | `0.0 / 0.0` | NaN |
 | `1.0 / +0.0` | `+Infinity` |
 | `1.0 / -0.0` | `-Infinity` |
 | `Double.MAX_VALUE * 2.0` | `+Infinity` |
-| `Infinity - Infinity` cùng dấu | NaN |
+| `Infinity - Infinity` (same sign) | NaN |
 | `0.0 * Infinity` | NaN |
 
-Phép tràn của số thực không có cùng hành vi với số nguyên. Chẳng hạn, phép chia số nguyên cho không ở lúc chạy gây `ArithmeticException`, còn phép chia số thực theo các tình huống trên cho giá trị đặc biệt.
+Floating-point overflow does not behave the same way as integer arithmetic. For instance, integer division by zero throws `ArithmeticException` at runtime, whereas floating-point division in the cases above yields special values.
 
-Xem [JLS: phép chia](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.17.2) và [các phép toán số thực](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.4).
+See [JLS: Division Operator](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.17.2) and [Floating-Point Operations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.4).
 
-Đừng ghi literal thập phân vượt phạm vi như một cách thử tràn trong mã nguồn rồi mong nó chạy: compiler có quy tắc kiểm tra literal. Ví dụ thực hành tạo tràn bằng một phép nhân giữa các giá trị hợp lệ.
+Do not write an out-of-range decimal literal in source code as a way to test overflow and expect it to run: the compiler enforces literal range checks. Practical examples trigger overflow by multiplying valid values.
 
-## 3. Chương trình hoàn chỉnh
+## 3. Complete Program
 
-Tạo tệp `SpecialFloatingPointDemo.java`:
+Create the file `SpecialFloatingPointDemo.java`:
 
 ```java
 public class SpecialFloatingPointDemo {
@@ -87,7 +87,7 @@ public class SpecialFloatingPointDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 trở lên, từ thư mục chứa tệp:
+Compile and run on JDK 17 or later, from the directory containing the file:
 
 ```powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -95,7 +95,7 @@ javac --release 17 -d out SpecialFloatingPointDemo.java
 java -cp out SpecialFloatingPointDemo
 ```
 
-Lưu mã UTF-8 không BOM. Stdout đã kiểm chứng trên Microsoft OpenJDK 21.0.9:
+Save source as UTF-8 without BOM. Stdout verified on Microsoft OpenJDK 21.0.9:
 
 ```text
 nan=NaN
@@ -125,13 +125,13 @@ compare.negative-positive-zero=-1
 integer.divide-by-zero=ArithmeticException
 ```
 
-`Double.isFinite` là API hiện đại có từ Java 8; nó được dùng ở đây để thực hành rõ ràng trên JDK đang dùng. Các khái niệm giá trị đặc biệt không phải đều mới xuất hiện ở Java 6.
+`Double.isFinite` is a modern API added in Java 8; it is used here for clear practice on the JDK being used. The special-value concepts themselves did not all originate in Java 6.
 
-## 4. NaN phá vỡ giả định “chắc chắn nhỏ hơn, bằng hoặc lớn hơn”
+## 4. NaN Breaks the Assumption "Must Be Less Than, Equal To, or Greater Than"
 
-Với `n` là NaN:
+With `n` being NaN:
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 | --- | --- |
 | `n == n` | `false` |
 | `n != n` | `true` |
@@ -140,9 +140,9 @@ Với `n` là NaN:
 | `n > x` | `false` |
 | `n >= x` | `false` |
 
-Các quan hệ thứ tự trên cũng trả `false` khi NaN ở phía còn lại. NaN không phải một số “rất lớn” mà các toán tử sẽ xếp sau vô cực.
+The ordering relations above also return `false` when NaN is on the other side. NaN is not a "very large" number that operators place after infinity.
 
-Do đó, mã minh họa này có lỗi nếu cần bảo đảm đầu vào hữu hạn trong khoảng:
+Consequently, this illustrative code has a bug if it must guarantee a finite input within the interval:
 
 ```java
 if (value < 0.0 || value > 100.0) {
@@ -150,9 +150,9 @@ if (value < 0.0 || value > 100.0) {
 }
 ```
 
-NaN khiến cả hai phép so sánh đều `false`, nên lọt qua.
+NaN makes both comparisons `false`, so it slips through.
 
-Nếu hợp đồng là “hữu hạn, từ 0 đến 100”, viết rõ:
+If the contract is "finite, from 0 to 100", write it explicitly:
 
 ```java
 if (!Double.isFinite(value) || value < 0.0 || value > 100.0) {
@@ -160,67 +160,67 @@ if (!Double.isFinite(value) || value < 0.0 || value > 100.0) {
 }
 ```
 
-Đây là đoạn áp dụng khi đã có biến `value`. Không tự thay NaN bằng không trừ khi quy tắc dữ liệu chủ động định nghĩa như vậy; việc thay có thể che giấu nguồn lỗi.
+This snippet applies when a `value` variable is already present. Do not silently replace NaN with zero unless data rules explicitly define that behavior; replacing it can mask the root cause of an error.
 
-Dùng `Double.isNaN(value)` để nhận NaN. Viết `value == Double.NaN` không phải phép kiểm tra đúng.
+Use `Double.isNaN(value)` to detect NaN. Writing `value == Double.NaN` is not a valid check.
 
-## 5. Vô cực có thứ tự, nhưng không có mọi tính chất của số hữu hạn
+## 5. Infinity Is Ordered, Yet Lacks Many Properties of Finite Numbers
 
-Với `x` hữu hạn:
+For finite `x`:
 
 ```text
 -Infinity < x < +Infinity
 ```
 
-Hai vô cực cùng dấu bằng nhau qua `==`. Chúng hữu ích trong một số thuật toán làm cận hoặc giá trị khởi tạo, nhưng phải xét hợp đồng của phép tính tiếp theo.
+Two infinities of the same sign compare equal with `==`. They are useful in some algorithms as bounds or initial values, but you must consider the contract of subsequent operations.
 
-Chẳng hạn, trừ một vô cực khỏi chính nó không khôi phục về không. Chương trình nhận:
+For instance, subtracting an infinity from itself does not restore zero. The program outputs:
 
 ```text
 infinity-minus-itself=NaN
 ```
 
-Tương tự, nhân không với vô cực không cho kết quả không. NaN có thể xuất hiện sau một bước trung gian đã tràn, dù đầu vào ban đầu đều hữu hạn.
+Similarly, multiplying zero by infinity does not produce zero. NaN can appear after an intermediate step overflows, even when all initial inputs were finite.
 
-Vì vậy, khi điều tra một chuỗi phép tính, hãy tìm **bước đầu tiên** tạo vô cực hoặc NaN. Chỉ kiểm tra kết quả cuối thường làm khó xác định nguyên nhân.
+Therefore, when investigating a chain of calculations, find the **first step** that produces infinity or NaN. Inspecting only the final result often makes root-cause analysis difficult.
 
-## 6. Hai số không bằng nhau qua == nhưng vẫn khác nhau
+## 6. Both Zeros Compare Equal with `==` Yet Still Differ
 
-Trong chương trình:
+In the program:
 
 ```text
 zeros.equal=true
 negative-zero.less=false
 ```
 
-`-0.0` không nhỏ hơn `+0.0` theo các toán tử thứ tự số học. Nhưng:
+`-0.0` is not less than `+0.0` under arithmetic ordering operators. However:
 
 ```text
 positive-zero.reciprocal=Infinity
 negative-zero.reciprocal=-Infinity
 ```
 
-cho thấy không thể thay thế tùy ý hai số không trong mọi biểu thức.
+shows that the two zeros cannot be substituted arbitrarily in every expression.
 
-`negative-underflow=-0.0` còn cho thấy số không âm có thể là kết quả của việc một số âm rất nhỏ bị làm tròn về không. Nó không chỉ đến từ cách gõ literal `-0.0`.
+`negative-underflow=-0.0` also shows that negative zero can arise when a very small negative number rounds to zero. It does not come solely from typing the literal `-0.0`.
 
-Nếu cần kiểm tra dấu bao gồm cả `-0.0`, không dùng riêng `value < 0.0`. Với nhu cầu sao chép dấu, có API như `Math.copySign`; với nhu cầu quan sát biểu diễn, có `Double.doubleToRawLongBits`. Chọn công cụ theo câu hỏi thay vì ép mọi phép kiểm tra về so sánh với không.
+If you need to check sign including `-0.0`, do not rely solely on `value < 0.0`. To copy signs, APIs like `Math.copySign` exist; to inspect representations, `Double.doubleToRawLongBits` exists. Choose the tool to match the question rather than forcing every check into a comparison with zero.
 
-Trong quy tắc phạm vi `[0,100]` ở trên, `-0.0` được chấp nhận vì nó là số hữu hạn và bằng không về số học. Nếu dữ liệu cần phân biệt dấu của không, phải thêm một điều kiện được nêu rõ.
+In the `[0,100]` range rule above, `-0.0` is accepted because it is finite and arithmetically equal to zero. If the data must distinguish zero's sign, add an explicitly stated condition.
 
-## 7. ==, Double.equals và Double.compare trả lời khác nhau
+## 7. `==`, `Double.equals`, and `Double.compare` Answer Different Questions
 
-Các toán tử trên kiểu nguyên thủy theo quy tắc số học không phải hợp đồng duy nhất trong Java. Lớp bao `Double` cung cấp quy tắc phù hợp cho so sánh đối tượng và thứ tự tổng.
+Primitive operators following arithmetic rules are not the only contract in Java. The wrapper class `Double` provides rules suitable for object comparison and total ordering.
 
-| Câu hỏi | NaN so với NaN | -0.0 so với +0.0 |
+| Question | NaN vs NaN | `-0.0` vs `+0.0` |
 | --- | --- | --- |
-| `double` qua `==` | Không bằng | Bằng |
-| `Double.equals` | Bằng | Không bằng |
-| `Double.compare` | Bằng theo thứ tự | -0.0 đứng trước +0.0 |
+| `double` via `==` | Not equal | Equal |
+| `Double.equals` | Equal | Not equal |
+| `Double.compare` | Equal in order | `-0.0` comes before `+0.0` |
 
-`Double.compare` còn đặt NaN sau `+Infinity`. Đây là hợp đồng thứ tự của phương thức, không phải thay đổi kết quả toán tử `>` trên NaN.
+`Double.compare` also orders NaN after `+Infinity`. That is the ordering contract of the method, not a change to how the `>` operator behaves on NaN.
 
-Vì vậy, stdout:
+Therefore, stdout:
 
 ```text
 nan.wrapper-equal=true
@@ -229,52 +229,52 @@ compare.nan-infinity=1
 compare.negative-positive-zero=-1
 ```
 
-không mâu thuẫn với phần so sánh trước đó. Ta đang đặt các câu hỏi theo các hợp đồng khác nhau.
+does not contradict the earlier comparisons. We are asking questions under different contracts.
 
-Tài liệu [Double: equality, equivalence và comparison](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html) giải thích các quy tắc này. Khi dữ liệu dùng làm khóa hoặc được sắp xếp bằng cơ chế lớp bao, phải đọc đúng hợp đồng thay vì áp quy tắc của `double ==`.
+The [Double: equality, equivalence, and comparison](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html) documentation explains these rules. When values are used as keys or sorted via wrapper mechanisms, read the exact contract instead of applying `double ==` rules.
 
-Ngoài ra, `==` giữa hai biến `Double` đều là tham chiếu có thể là phép so sánh tham chiếu. Đừng dùng nó thay cho `equals` hoặc phép so sánh số đã chủ động chọn.
+In addition, `==` between two `Double` reference variables can perform reference identity comparison. Do not use it in place of `equals` or an intentionally chosen numeric comparison.
 
-## 8. Phân loại đầu vào trước khi xử lý
+## 8. Classifying Inputs Before Processing
 
-Một đoạn minh họa dễ đọc:
+An easy-to-read illustrative snippet:
 
 ```java
 if (Double.isNaN(value)) {
-    // Xử lý trường hợp không phải số.
+    // Handle the non-numeric case.
 } else if (Double.isInfinite(value)) {
-    // Xử lý cận vô hạn hoặc từ chối theo hợp đồng.
+    // Handle infinite bounds or reject per contract.
 } else {
-    // Giá trị hữu hạn, bao gồm +0.0 và -0.0.
+    // Finite value, including +0.0 and -0.0.
 }
 ```
 
-Đoạn này mô tả cấu trúc phân loại, không phải một chương trình độc lập.
+This snippet illustrates a classification structure, not a standalone program.
 
-Nếu ứng dụng chỉ cho phép hữu hạn, điều kiện `Double.isFinite(value)` thể hiện trực tiếp yêu cầu. Nếu một thuật toán dùng vô cực làm cận hợp lệ, không nên từ chối nó chỉ vì một quy tắc chung không liên quan.
+If an application permits only finite numbers, `Double.isFinite(value)` expresses that requirement directly. If an algorithm uses infinity as a valid bound, do not reject it merely because of an unrelated generic rule.
 
-Những phép phân loại này cũng không chứng minh giá trị đã đáp ứng mọi điều kiện: một số hữu hạn vẫn có thể sai đơn vị, sai khoảng hoặc là kết quả tính toán không chính xác cho mục tiêu đang xét.
+These classification checks also do not prove a value meets all requirements: a finite number can still have the wrong unit, be out of range, or be an inaccurate calculation result for the goal at hand.
 
-Nếu dữ liệu được bọc trong `Double` có thể `null`, cần xử lý thiếu tham chiếu trước khi tự động mở hộp để gọi các phương thức nhận `double`.
+If data boxed in `Double` can be `null`, handle a missing reference before unboxing to call methods taking `double`.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Cách nghĩ/cách viết | Vấn đề |
+| Thinking / coding pattern | Problem |
 | --- | --- |
-| Dùng `x == Double.NaN` | Không nhận NaN |
-| Chỉ bắt ArithmeticException để phát hiện lỗi số thực | Nhiều phép tạo NaN/vô cực vẫn trả bình thường |
-| Coi NaN như vô cực dương | Sai quy tắc so sánh và ý nghĩa |
-| Từ `+0.0 == -0.0` suy ra mọi phép tính giống nhau | Bỏ qua ảnh hưởng của dấu |
-| Dùng kiểm tra ngoài khoảng mà không xét NaN | NaN có thể qua nhánh kiểm tra |
-| Áp kết quả `Double.compare` cho toán tử `>` | Trộn hai hợp đồng |
-| Thay NaN bằng 0 ngay khi nhìn thấy | Có thể mất dấu vết lỗi tính toán |
+| Using `x == Double.NaN` | Fails to detect NaN |
+| Catching only `ArithmeticException` to detect floating-point errors | Many operations producing NaN/infinity still return normally |
+| Treating NaN as positive infinity | Breaks comparison rules and semantics |
+| Inferring from `+0.0 == -0.0` that all operations behave identically | Ignores sign effects |
+| Using out-of-range checks without accounting for NaN | NaN can pass through the check branch |
+| Applying `Double.compare` results to the `>` operator | Mixes two contracts |
+| Replacing NaN with 0 as soon as it is seen | Can erase traces of calculation bugs |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao `NaN != NaN` là `true`, nhưng hai đối tượng Double chứa NaN lại có thể `equals` nhau?
-2. Vì sao kiểm tra `value <= 0` chưa đủ để từ chối mọi đầu vào không hợp lệ nếu NaN không được phép?
-3. Viết một trường hợp tạo `-0.0` mà không chỉ gán literal trực tiếp.
-4. Vì sao `Infinity - Infinity` không phải phép trừ thông thường để lấy 0?
-5. Khi nào kiểm tra hữu hạn là quy tắc phù hợp, và khi nào thuật toán có thể chủ động chấp nhận vô cực?
+1. Why is `NaN != NaN` `true`, yet two `Double` objects containing NaN can be `equals` to each other?
+2. Why is checking `value <= 0` insufficient to reject all invalid inputs if NaN is disallowed?
+3. Write a case that produces `-0.0` without assigning the literal directly.
+4. Why is `Infinity - Infinity` not an ordinary subtraction yielding 0?
+5. When is a finiteness check the right rule, and when might an algorithm intentionally accept infinity?
 
-Đọc giá trị đặc biệt theo ba lớp: **nó được tạo ra thế nào, phép so sánh nào đang dùng, và hợp đồng thuật toán có chấp nhận nó không**. Làm rõ cả ba giúp chương trình xử lý số thực đúng thay vì chỉ tiếp tục chạy.
+Read special values across three layers: **how it is produced, which comparison is being used, and whether the algorithm's contract accepts it**. Clarifying all three helps a program handle floating-point values correctly rather than merely continuing to run.

@@ -1,29 +1,29 @@
-# Giữ tương thích hợp đồng dữ liệu, serialization và giao tiếp hệ thống
+# Preserving Data Contracts, Serialization, and System Interoperability Compatibility
 
-Khi nâng ứng dụng lên Java 21, việc source code biên dịch và JVM khởi động thành công chưa đủ để kết luận migration an toàn. Ứng dụng còn phải đọc được dữ liệu đã lưu từ phiên bản cũ, trao đổi đúng định dạng với service khác và duy trì hợp đồng mà consumer đang sử dụng. Các rủi ro thường nằm ở `serialVersionUID`, thay đổi class model, default charset UTF-8 từ JDK 18, thư viện serialization dùng reflection vào JDK internals và cách các hệ thống xử lý field mới hoặc giá trị chưa biết.
+When upgrading an application to Java 21, clean compilation and successful JVM startup are not enough to declare the migration safe. The application must still read data persisted by previous versions, exchange valid formats with other services, and maintain contracts relied upon by consumers. Risks frequently lie in `serialVersionUID`, class model changes, the UTF-8 default charset since JDK 18, serialization libraries reflecting into JDK internals, and how systems handle new fields or unknown values.
 
-Nguyên tắc quan trọng là tách hợp đồng dữ liệu bên ngoài khỏi cấu trúc class Java nội bộ. Với giao tiếp giữa service hoặc lưu trữ lâu dài, ưu tiên format có schema và quy tắc versioning rõ ràng như JSON có schema, Protocol Buffers hoặc Avro. Chỉ dùng Java Object Serialization trong phạm vi đã kiểm soát và có kế hoạch tương thích cùng chính sách lọc deserialization.
+A key principle is decoupling external data contracts from internal Java class structures. For inter-service communication or long-term persistence, prefer schema-based formats with explicit versioning rules such as JSON with schemas, Protocol Buffers, or Avro. Use Java Object Serialization only within controlled boundaries with a compatibility plan and deserialization filtering policies.
 
-## 1. Xác định lớp tương thích cần bảo vệ
+## 1. Identifying Compatibility Layers to Protect
 
-Một lần nâng JDK có thể ảnh hưởng đến nhiều hợp đồng khác nhau. Không nên gom tất cả thành một kiểm tra “ứng dụng chạy được”.
+A JDK upgrade can impact multiple distinct contracts. Do not lump them all into a single "application starts" check.
 
-| Lớp tương thích | Câu hỏi cần trả lời | Ví dụ kiểm tra |
+| Compatibility Layer | Question to Answer | Example Verification |
 |---|---|---|
-| Binary/API compatibility | Class và method mà code đã biên dịch phụ thuộc còn truy cập được không? | Chạy application và thư viện trên JDK 21; kiểm tra lỗi linkage |
-| Serialized-data compatibility | Phiên bản mới có đọc được file/blob đã ghi bởi phiên bản cũ không? | Đọc fixture serialization tạo từ bản phát hành trước |
-| Wire-contract compatibility | Producer và consumer khác phiên bản có hiểu cùng message không? | Test old producer → new consumer và new producer → old consumer |
-| Text/encoding compatibility | Byte được giải mã thành đúng ký tự trên mọi môi trường không? | Kiểm tra UTF-8, file cấu hình, CSV, log và message text |
-| Semantic compatibility | Giá trị null, thiếu field, enum mới, timestamp và số thập phân có còn cùng ý nghĩa không? | Contract test và kiểm thử dữ liệu biên |
-| Security compatibility | Serializer, parser và deserializer còn hoạt động với chính sách module và filter mới không? | Test filter, quyền truy cập reflection và payload không hợp lệ |
+| Binary/API compatibility | Are classes and methods depended upon by compiled code still accessible? | Run application and libraries on JDK 21; check for linkage errors |
+| Serialized-data compatibility | Can the new version read files/blobs written by previous versions? | Read serialization fixtures created by prior releases |
+| Wire-contract compatibility | Do producers and consumers on different versions understand the same messages? | Test old producer -> new consumer and new producer -> old consumer |
+| Text/encoding compatibility | Are bytes decoded into the right characters across all environments? | Test UTF-8, config files, CSVs, logs, and text messages |
+| Semantic compatibility | Do null values, missing fields, new enums, timestamps, and decimals preserve the same meaning? | Contract tests and boundary data tests |
+| Security compatibility | Do serializers, parsers, and deserializers work under new module and filter policies? | Test filters, reflective permissions, and malformed payloads |
 
-Binary compatibility của class Java không đồng nghĩa với tương thích của dữ liệu đã serialize. Một class có thể biên dịch bình thường nhưng không đọc được blob cũ; ngược lại, một JSON payload vẫn hợp lệ nhưng consumer mới có thể diễn giải sai khi default hoặc timezone thay đổi.
+Binary compatibility of Java classes does not equal compatibility of serialized data. A class may compile fine yet fail to read legacy blobs; conversely, a JSON payload may parse validly while a new consumer misinterprets it due to changed defaults or timezones.
 
-## 2. Giữ hợp đồng dữ liệu độc lập với class Java
+## 2. Keeping Data Contracts Independent of Java Classes
 
-Class Java là chi tiết triển khai. Tên class, package, field và cấu trúc object có thể thay đổi trong quá trình refactor; hợp đồng trao đổi với service khác cần ổn định hơn.
+Java classes are implementation details. Class names, packages, fields, and object layouts may evolve during refactoring; contracts exchanged with other services must remain more stable.
 
-Ví dụ một event JSON có schema version rõ ràng:
+Example of a JSON event with an explicit schema version:
 
 ```json
 {
@@ -37,38 +37,38 @@ Ví dụ một event JSON có schema version rõ ràng:
 }
 ```
 
-Các trường trong message là tên và kiểu dữ liệu của hợp đồng. Chúng không cần trùng với tên class hoặc field Java. Ứng dụng có thể ánh xạ message sang DTO, record hoặc domain model riêng.
+Fields in the message represent contract names and types. They do not need to match Java class or field names. The application can map messages to separate DTOs, records, or domain models.
 
-Một hợp đồng tốt cần xác định rõ:
+A solid contract clearly defines:
 
-- Tên field, kiểu dữ liệu, đơn vị và ý nghĩa nghiệp vụ.
-- Field bắt buộc, field tùy chọn và giá trị mặc định khi field bị thiếu.
-- Sự khác nhau giữa field không xuất hiện, field có giá trị `null` và field có giá trị rỗng.
-- Cách consumer xử lý field chưa biết và enum value mới.
-- Định dạng timestamp, timezone, số thập phân và encoding.
-- Quy tắc versioning, thời gian hỗ trợ phiên bản cũ và cách loại bỏ field.
+- Field names, data types, units, and business meaning.
+- Required fields, optional fields, and defaults when fields are absent.
+- Differences between an absent field, a `null` value, and an empty value.
+- How consumers handle unknown fields and new enum values.
+- Formats for timestamps, timezones, decimals, and encodings.
+- Versioning rules, deprecation windows for old versions, and field removal procedures.
 
-Không dùng tên Java class làm discriminator cho message nếu không có một protocol được thiết kế riêng cho điều đó. Không để thay đổi package hoặc đổi tên class nội bộ vô tình trở thành thay đổi wire contract.
+Do not use Java class names as message discriminators unless a protocol is specifically designed for it. Do not allow internal package moves or class renames to accidentally become wire contract changes.
 
-## 3. Thay đổi schema theo hướng tương thích
+## 3. Evolving Schemas Compatibly
 
-Với JSON, Avro, Protocol Buffers hoặc format có schema, thay đổi additive thường dễ triển khai hơn thay đổi phá vỡ hợp đồng. Tuy nhiên, một field mới chỉ thực sự tương thích khi cả producer và consumer có quy tắc xử lý rõ ràng.
+With JSON, Avro, Protocol Buffers, or schema-governed formats, additive changes are usually safer to roll out than breaking changes. However, a new field is truly compatible only when both producer and consumer have explicit handling rules.
 
-| Thay đổi | Rủi ro | Hướng xử lý |
+| Change | Risk | Handling Strategy |
 |---|---|---|
-| Thêm field tùy chọn | Consumer cũ có thể từ chối field lạ | Cấu hình consumer theo schema để bỏ qua field chưa biết hoặc nâng consumer trước |
-| Thêm field bắt buộc | Consumer cũ không gửi field; producer cũ không cung cấp field | Có default tương thích hoặc triển khai theo nhiều giai đoạn |
-| Đổi tên field | Consumer cũ và mới chờ tên khác nhau | Giai đoạn chuyển tiếp đọc cả tên cũ và mới; chỉ ngừng ghi tên cũ sau khi consumer đã nâng cấp |
-| Xóa field | Consumer cũ vẫn cần field đó | Ngừng sử dụng trước, đo usage, rồi mới loại bỏ sau thời gian tương thích |
-| Đổi kiểu field | Có thể mất dữ liệu hoặc parse thất bại | Thêm field mới với tên/version mới, chuyển đổi có kiểm soát |
-| Thêm enum value | Consumer cũ có thể lỗi khi gặp giá trị chưa biết | Thiết kế nhánh unknown/other hoặc giữ mã chuỗi mở rộng |
-| Thay đổi ý nghĩa field nhưng giữ nguyên tên | Payload vẫn parse nhưng nghiệp vụ bị sai | Tạo field/version mới và ghi rõ semantics |
+| Add optional field | Older consumers may reject unknown fields | Configure consumers per schema to ignore unknown fields or upgrade consumers first |
+| Add required field | Older consumers omit it; older producers fail to supply it | Provide compatible defaults or deploy in multiple stages |
+| Rename field | Old and new consumers expect different names | During transition, read both old and new names; stop writing the old name only after consumers upgrade |
+| Remove field | Older consumers still depend on it | Deprecate first, measure usage, then remove after a compatibility window |
+| Change field type | May cause data loss or parse failures | Add a new field with a new name/version and migrate in a controlled manner |
+| Add enum value | Older consumers may fail on unknown values | Design an unknown/other branch or keep extensible string codes |
+| Change field meaning while keeping the same name | Payloads still parse but business logic breaks | Introduce a new field/version and document semantics clearly |
 
-Một quy trình rolling deployment thường an toàn hơn khi nâng consumer trước: consumer mới có thể đọc cả payload cũ và payload mới; sau đó mới nâng producer để gửi field mới. Chỉ xóa field cũ khi không còn consumer nào phụ thuộc vào nó.
+A rolling deployment is usually safer when consumers are upgraded first: new consumers can read both old and new payloads; producers are upgraded afterward to emit new fields. Remove legacy fields only once no consumer depends on them.
 
-### Phân biệt missing, null và empty
+### Distinguishing Missing, Null, and Empty
 
-Ba trạng thái sau không nhất thiết tương đương:
+These three states are not necessarily equivalent:
 
 ```json
 {}
@@ -82,19 +82,19 @@ Ba trạng thái sau không nhất thiết tương đương:
 { "note": "" }
 ```
 
-Chúng có thể lần lượt mang nghĩa “producer chưa gửi thông tin”, “producer biết giá trị không tồn tại” và “giá trị tồn tại nhưng rỗng”. Hợp đồng phải xác định ý nghĩa và consumer không nên tự gộp ba trạng thái nếu nghiệp vụ phân biệt chúng.
+They can respectively mean "producer did not send the field", "producer knows no value exists", and "a value exists and is empty." Contracts must define their meanings, and consumers should not collapse all three states if business logic distinguishes them.
 
-### Enum cần có chiến lược cho giá trị mới
+### Enums Need a Strategy for New Values
 
-Nếu consumer ánh xạ trực tiếp mọi giá trị chuỗi sang Java `enum`, một enum value mới có thể làm quá trình deserialize thất bại. Với giao thức cần khả năng mở rộng, có thể giữ giá trị gốc dưới dạng chuỗi trong DTO và ánh xạ các giá trị đã biết sang enum nội bộ; giá trị chưa biết được chuyển tới nhánh xử lý rõ ràng.
+If consumers map every string directly to a Java `enum`, a new enum value can break deserialization. For extensible protocols, retain the raw value as a string in DTOs and map known values to internal enums, routing unknown values to an explicit handling branch.
 
-Không mặc định giá trị unknown là một trạng thái nghiệp vụ an toàn. Ví dụ, consumer thanh toán không nên diễn giải một trạng thái mới thành `SUCCESS` hoặc tự động tiếp tục giao dịch. Nhánh unknown phải có quyết định nghiệp vụ: từ chối, cách ly, ghi nhận hoặc chuyển xử lý thủ công.
+Do not default unknown values to a safe business state. For example, a payment consumer should not interpret an unknown status as `SUCCESS` or automatically proceed with a transaction. The unknown branch must enforce an explicit business decision: reject, quarantine, log, or route to manual handling.
 
-## 4. Java Object Serialization và serialVersionUID
+## 4. Java Object Serialization and serialVersionUID
 
-`Serializable` cho phép Java ghi object graph thành serialization stream và khôi phục nó sau này. Runtime sử dụng `serialVersionUID` (SUID) để kiểm tra class ghi và class đọc có tương thích serialization hay không.
+`Serializable` allows Java to write object graphs to a serialization stream and reconstruct them later. The runtime uses `serialVersionUID` (SUID) to verify whether the writing class and reading class are serialization-compatible.
 
-Với class thông thường triển khai `Serializable`, nên khai báo SUID tường minh:
+For ordinary classes implementing `Serializable`, declare an explicit SUID:
 
 ```java
 import java.io.Serial;
@@ -109,27 +109,27 @@ final class CustomerSnapshot implements Serializable {
 }
 ```
 
-Nếu không khai báo, JVM tính SUID mặc định dựa trên nhiều chi tiết của class như tên, interface, field, method và constructor. Thay đổi cấu trúc class hoặc khác biệt giữa compiler có thể làm giá trị tính được thay đổi và gây `InvalidClassException` khi đọc stream cũ.
+If omitted, the JVM computes a default SUID from numerous class details such as name, interfaces, fields, methods, and constructors. Structural edits or compiler differences can alter the computed value and trigger `InvalidClassException` when reading old streams.
 
-SUID tường minh chỉ giữ ổn định mã nhận diện phiên bản serialization; nó không làm cho mọi thay đổi class trở nên tương thích. Nếu đổi kiểu field, thay đổi hierarchy hoặc thay đổi format dữ liệu tùy chỉnh, stream vẫn có thể không đọc được dù SUID giống nhau.
+An explicit SUID keeps the serialization version identifier stable; it does not make arbitrary class changes compatible. Changing field types, hierarchy positions, or custom serialization formats can still render streams unreadable even with an identical SUID.
 
-### Những thay đổi field thường gặp
+### Common Field Changes
 
-| Thay đổi class | Khi class mới đọc stream cũ | Khi class cũ đọc stream mới |
+| Class Change | New Class Reading Old Stream | Old Class Reading New Stream |
 |---|---|---|
-| Thêm field instance | Field mới nhận giá trị mặc định của kiểu nếu stream không có dữ liệu | Class cũ bỏ qua field bổ sung trong stream |
-| Bỏ field instance | Dữ liệu field cũ không còn được gán vào class mới | Field mà class cũ mong đợi có thể nhận giá trị mặc định vì stream mới không ghi nó |
-| Đổi kiểu field primitive | Có thể không tương thích với kiểu được ghi trong stream | Có thể không tương thích theo chiều ngược lại |
-| Đổi `static`/`transient` làm thay đổi tập field serialize | Có thể mất dữ liệu hoặc nhận default | Có thể mất dữ liệu hoặc nhận default |
-| Thay đổi vị trí class trong hierarchy | Có thể làm cấu trúc dữ liệu stream không khớp | Có thể làm cấu trúc dữ liệu stream không khớp |
+| Add instance field | New field gets its type's default value if absent in stream | Old class ignores the extra field in the stream |
+| Remove instance field | Old field data in stream is discarded | Field expected by old class gets a default value because new stream omits it |
+| Change primitive field type | Can be incompatible with the type recorded in the stream | Can be incompatible in the reverse direction |
+| Change `static`/`transient` affecting serialized fields | May lose data or receive defaults | May lose data or receive defaults |
+| Change class position in hierarchy | May cause stream structure mismatch | May cause stream structure mismatch |
 
-Tính tương thích có hướng. Khi lưu blob lâu dài hoặc triển khai rolling upgrade, phải kiểm tra cả old writer → new reader và new writer → old reader nếu hệ thống cần hỗ trợ cả hai chiều. Đừng kết luận “thêm field là luôn an toàn” mà không kiểm tra default value và invariant của object.
+Compatibility is directional. When storing long-lived blobs or performing rolling upgrades, test both old writer -> new reader and new writer -> old reader if both directions must work. Never assume "adding a field is always safe" without checking default values and object invariants.
 
-Nếu field mới cần giá trị khác default `null`, `0` hoặc `false`, có thể cần logic khôi phục tương thích trong `readObject` cho class thường. Logic đó phải được kiểm thử với stream của từng phiên bản được hỗ trợ.
+If a new field requires a value other than default `null`, `0`, or `false`, compatibility recovery logic in `readObject` may be needed for normal classes. That logic must be tested against streams from every supported release.
 
-## 5. Lưu ý khi dùng record làm kiểu dữ liệu Serializable
+## 5. Considerations When Using Records as Serializable Types
 
-Record có semantics serialization riêng. Record có thể triển khai `Serializable`, nhưng quá trình khôi phục object gọi canonical constructor sau khi các component được đọc. Vì vậy, validation trong constructor vẫn có thể được thực thi khi deserialization.
+Records have distinct serialization semantics. A record can implement `Serializable`, and object reconstruction invokes the canonical constructor after components are read. Consequently, constructor validation still executes during deserialization.
 
 ```java
 import java.io.Serializable;
@@ -148,23 +148,23 @@ record PaymentSnapshot(String paymentId, long amountMinorUnits)
 }
 ```
 
-Các điểm cần lưu ý khi record là dữ liệu serialization:
+Key considerations when records are serialized data:
 
-- SUID mặc định của record là `0L`; quy tắc yêu cầu SUID phải khớp giữa hai phía được miễn cho record theo serialization specification.
-- Component được khôi phục qua canonical constructor.
-- Component mới không có trong stream cũ nhận giá trị mặc định của kiểu trước khi truyền vào canonical constructor.
-- Các method tùy chỉnh `writeObject`, `readObject`, `readObjectNoData`, `writeExternal` và `readExternal` của record bị bỏ qua trong serialization process.
-- `writeReplace` và `readResolve` vẫn có thể được sử dụng theo quy tắc serialization của record.
+- A record's default SUID is `0L`; the requirement that SUIDs match on both sides is waived for records under the serialization specification.
+- Components are restored via the canonical constructor.
+- New components absent in older streams receive their type's default value before being passed to the canonical constructor.
+- Custom `writeObject`, `readObject`, `readObjectNoData`, `writeExternal`, and `readExternal` methods on records are ignored during serialization.
+- `writeReplace` and `readResolve` can still be used under record serialization rules.
 
-Nếu canonical constructor từ chối dữ liệu khi khôi phục, quá trình deserialization thất bại bằng `InvalidObjectException`. Vì vậy, invariant mới được thêm vào record có thể khiến payload cũ không còn hợp lệ; cần kiểm thử các fixture lịch sử trước khi triển khai.
+If the canonical constructor rejects data during reconstruction, deserialization fails with `InvalidObjectException`. Adding new invariants to a record can therefore invalidate legacy payloads; test historical fixtures before deploying.
 
-Chuyển một DTO class cũ thành record có thể ảnh hưởng đến cách khôi phục object, invariant và dữ liệu component. Nếu record được dùng trong file hoặc message lưu lâu dài, hãy kiểm tra bằng fixture được ghi từ phiên bản cũ; không chỉ kiểm tra round-trip trong cùng một build.
+Converting a legacy DTO class into a record can alter object reconstruction, invariants, and component layouts. If records are stored in long-lived files or messages, test against fixtures written by older releases; do not test only round-trips within the same build.
 
-## 6. Bảo vệ Java deserialization bằng ObjectInputFilter
+## 6. Protecting Java Deserialization with ObjectInputFilter
 
-Deserialization dữ liệu không đáng tin cậy vốn nguy hiểm. Object graph có thể chứa class không mong đợi, cấu trúc lồng sâu, số lượng reference lớn hoặc array rất lớn. Không dùng `ObjectInputStream.readObject()` trực tiếp với dữ liệu từ client, message broker hoặc file không kiểm soát.
+Deserializing untrusted data is inherently dangerous. Object graphs can contain unexpected classes, deeply nested structures, massive reference counts, or huge arrays. Never call `ObjectInputStream.readObject()` directly on data from clients, message brokers, or uncontrolled files.
 
-Java 21 có `ObjectInputFilter` để giới hạn class được khôi phục và các đặc tính của object graph. Có thể đặt filter cho từng stream:
+Java 21 provides `ObjectInputFilter` to constrain permitted classes and object-graph bounds. Filters can be configured per stream:
 
 ```java
 import java.io.ObjectInputFilter;
@@ -210,37 +210,37 @@ static PaymentSnapshot readSnapshot(InputStream source)
 }
 ```
 
-Danh sách class trong ví dụ chỉ là allowlist minh họa cho một object graph nhỏ; ứng dụng thực tế phải liệt kê đúng mọi kiểu cần thiết, gồm cả kiểu component, superclass và array nếu payload có sử dụng. Không mở rộng allowlist thành toàn bộ classpath chỉ để làm cho một payload bất kỳ đọc được.
+The class list in the example is an illustrative allowlist for a small object graph; real applications must list every required type, including component types, superclasses, and arrays if present in payloads. Do not widen an allowlist to the entire classpath merely to make an arbitrary payload readable.
 
-Filter giới hạn class và cấu trúc object graph; nó không thay thế kiểm tra dữ liệu nghiệp vụ sau khi khôi phục. Sau `readObject()`, vẫn cần xác minh range, độ dài chuỗi, trạng thái, quyền sở hữu và invariant của dữ liệu.
+Filters constrain classes and object-graph structure; they do not replace business data validation after reconstruction. After `readObject()`, still validate ranges, string lengths, states, ownership, and data invariants.
 
-### Filter toàn JVM và filter theo ngữ cảnh
+### JVM-Wide and Context-Specific Filters
 
-Với ứng dụng có nhiều thành phần deserialization, có thể cấu hình filter toàn JVM qua `jdk.serialFilter` hoặc `ObjectInputFilter.Config.setSerialFilter(...)`. JDK 17 trở lên còn có filter factory theo ngữ cảnh theo JEP 415; ứng dụng có thể chọn hoặc kết hợp filter cho từng `ObjectInputStream` dựa trên call path, module, class loader hoặc context đã xác định.
+For applications with multiple deserialization paths, configure a JVM-wide filter via `jdk.serialFilter` or `ObjectInputFilter.Config.setSerialFilter(...)`. JDK 17+ also provides context-specific filter factories under JEP 415; applications can select or combine filters per `ObjectInputStream` based on call path, module, class loader, or defined context.
 
-Chọn policy theo use case cụ thể. Một filter quá rộng làm giảm tác dụng bảo vệ; một filter quá hẹp có thể làm hỏng payload hợp lệ sau khi nâng thư viện. Hãy kiểm thử filter với fixture hợp lệ, payload sai định dạng và object graph vượt giới hạn.
+Tailor policies to each use case. Overly permissive filters reduce protection; overly narrow filters can break valid payloads after library upgrades. Test filters with valid fixtures, malformed payloads, and oversized object graphs.
 
-## 7. Ưu tiên schema-based format cho giao tiếp giữa hệ thống
+## 7. Preferring Schema-Based Formats for Inter-System Communication
 
-Java Object Serialization gắn dữ liệu với class descriptor và quy tắc của Java. Nó không phải một wire contract độc lập ngôn ngữ. Khi producer và consumer được viết bằng ngôn ngữ khác nhau, hoặc khi cần lưu dữ liệu qua nhiều thế hệ ứng dụng, format có schema thường dễ quản lý hơn.
+Java Object Serialization binds data to Java class descriptors and rules. It is not a language-independent wire contract. When producers and consumers are written in different languages, or when data must persist across multiple application generations, schema-based formats are easier to govern.
 
-| Nhu cầu | Hướng tiếp cận |
+| Need | Approach |
 |---|---|
-| HTTP API giữa service | JSON với OpenAPI/JSON Schema hoặc hợp đồng API tương đương |
-| Event/message có schema tiến hóa | Avro hoặc Protocol Buffers với quy tắc tương thích được kiểm tra |
-| File dữ liệu trao đổi giữa nhiều ngôn ngữ | Format công khai có schema, version và encoding được xác định |
-| Lưu object nội bộ ngắn hạn trong cùng ứng dụng | Java serialization chỉ khi có lý do rõ ràng, filter và kiểm thử versioning |
-| Cache có thể xóa và tái tạo | Cân nhắc format cache có version/key namespace rõ ràng; không dựa vào blob Java serialization lâu dài nếu không cần |
+| Inter-service HTTP APIs | JSON with OpenAPI/JSON Schema or equivalent API contracts |
+| Events/messages with evolving schemas | Avro or Protocol Buffers with checked compatibility rules |
+| Cross-language data interchange files | Public formats with explicitly defined schemas, versions, and encodings |
+| Short-lived internal object storage within one app | Java serialization only with clear justification, filters, and version tests |
+| Clearable and rebuildable caches | Prefer cache formats with explicit versions/key namespaces; avoid long-lived Java serialization blobs unless needed |
 
-Không có một format nào tự bảo đảm tương thích. JSON cũng có thể phá vỡ consumer nếu đổi field, đổi kiểu hoặc đổi semantics. Schema registry cũng không thay thế contract test. Điểm quan trọng là hợp đồng phải độc lập với class Java và có quy tắc kiểm tra compatibility trong CI.
+No format guarantees compatibility automatically. JSON can still break consumers if fields, types, or semantics change. Schema registries do not replace contract tests either. What matters is keeping contracts independent of Java classes and enforcing compatibility checks in CI.
 
-## 8. Kiểm tra UTF-8 khi nâng từ JDK 17 trở xuống
+## 8. Checking UTF-8 When Upgrading from JDK 17 or Earlier
 
-Từ JDK 18, UTF-8 là default charset của Java SE APIs trên mọi hệ điều hành. Ở JDK 17 trở xuống, default charset phụ thuộc hệ điều hành và locale; ví dụ Windows có thể dùng code page như `windows-1252` hoặc `windows-31j`.
+Since JDK 18, UTF-8 is the default charset of Java SE APIs across all operating systems. In JDK 17 and earlier, the default charset depended on the OS and locale; for instance, Windows could use code pages such as `windows-1252` or `windows-31j`.
 
-Nếu ứng dụng dùng constructor không chỉ định charset, cùng một file có thể được đọc thành ký tự khác sau khi nâng JDK. Những API cần rà soát gồm `FileReader`, `FileWriter`, `InputStreamReader`, `OutputStreamWriter`, `Scanner` và `Formatter` khi dùng constructor dựa vào default charset.
+If an application uses constructors without specifying a charset, the same file can decode into different characters after a JDK upgrade. APIs to audit include `FileReader`, `FileWriter`, `InputStreamReader`, `OutputStreamWriter`, `Scanner`, and `Formatter` when calling constructors relying on the default charset.
 
-Với file hoặc protocol có encoding xác định, chỉ định charset ngay tại boundary:
+For files or protocols with defined encodings, specify the charset right at the boundary:
 
 ```java
 import java.io.IOException;
@@ -257,7 +257,7 @@ static void writeUtf8(Path path, String content) throws IOException {
 }
 ```
 
-Với byte stream:
+For byte streams:
 
 ```java
 Reader reader = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
@@ -266,21 +266,21 @@ byte[] payload = text.getBytes(StandardCharsets.UTF_8);
 String decoded = new String(payload, StandardCharsets.UTF_8);
 ```
 
-Không dựa vào `Charset.defaultCharset()` để định nghĩa wire format. Default charset là lựa chọn runtime; encoding của protocol phải là một phần của hợp đồng.
+Do not rely on `Charset.defaultCharset()` to define wire formats. Default charset is a runtime setting; protocol encoding must be part of the contract.
 
-### Console không dùng default charset như file API
+### Console Does Not Use the Default Charset Like File APIs
 
-`System.out` và `System.err` sử dụng charset của console, không nhất thiết là `Charset.defaultCharset()`. Khi kiểm tra lỗi encoding, hãy phân biệt byte của file/protocol với cách terminal hiển thị output. Một terminal hiển thị sai không tự chứng minh dữ liệu đã được ghi sai.
+`System.out` and `System.err` use the console charset, which is not necessarily `Charset.defaultCharset()`. When diagnosing encoding issues, distinguish file/protocol bytes from terminal display rendering. A garbled terminal display does not prove data was written incorrectly.
 
-### Lưu ý đặc biệt với Properties
+### Special Note on Properties
 
-JEP 400 không thay đổi quy tắc encoding riêng của `Properties`:
+JEP 400 did not alter the dedicated encoding rules of `Properties`:
 
-- `Properties.load(InputStream)` và `store(OutputStream, ...)` sử dụng ISO-8859-1 cùng Unicode escape theo hợp đồng API.
-- `Properties.load(Reader)` và `store(Writer, ...)` làm việc với character stream; charset do Reader/Writer quyết định.
-- `loadFromXML` và `storeToXML` hỗ trợ UTF-8 và UTF-16 theo API.
+- `Properties.load(InputStream)` and `store(OutputStream, ...)` use ISO-8859-1 with Unicode escapes per API contract.
+- `Properties.load(Reader)` and `store(Writer, ...)` operate on character streams; the Reader/Writer determines the charset.
+- `loadFromXML` and `storeToXML` support UTF-8 and UTF-16 per API specification.
 
-Nếu file `.properties` của ứng dụng được định nghĩa là UTF-8, hãy tạo Reader/Writer tường minh:
+If an application's `.properties` files are defined as UTF-8, construct explicit Readers/Writers:
 
 ```java
 import java.io.InputStreamReader;
@@ -303,15 +303,15 @@ try (Writer writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Không đổi từ `load(InputStream)` sang `load(Reader)` hoặc ngược lại mà không xác định encoding thật của file hiện có. Cần giữ khả năng đọc dữ liệu cấu hình cũ hoặc chuyển đổi file một lần có kiểm tra.
+Do not switch from `load(InputStream)` to `load(Reader)` or vice versa without verifying the actual encoding of existing files. Preserve compatibility with legacy config files or perform a verified one-time conversion.
 
-## 9. Giữ timestamp, locale và số liệu ổn định trên wire
+## 9. Keeping Timestamps, Locales, and Numbers Stable on the Wire
 
-Một số lỗi migration không đến từ serializer mà từ việc ứng dụng dùng format dành cho hiển thị làm dữ liệu giao tiếp.
+Some migration bugs stem not from serializers, but from applications using display-oriented formatting for machine communication data.
 
-### Timestamp và timezone
+### Timestamps and Timezones
 
-Không gửi `LocalDateTime` nếu consumer cần biết một thời điểm tuyệt đối mà không có timezone. Dùng một instant có offset rõ ràng, thường chuẩn hóa UTC:
+Do not send `LocalDateTime` when consumers need an absolute instant without timezone context. Use an instant with an explicit offset, typically normalized to UTC:
 
 ```java
 import java.time.Instant;
@@ -321,27 +321,27 @@ Instant occurredAt = Instant.now();
 String wireValue = DateTimeFormatter.ISO_INSTANT.format(occurredAt);
 ```
 
-Ví dụ wire value: `2026-11-16T09:30:00Z`. Nếu nghiệp vụ cần giờ địa phương, truyền thêm region/offset theo hợp đồng; không dựa vào timezone mặc định của server.
+Example wire value: `2026-11-16T09:30:00Z`. If business logic requires local wall-clock time, transmit region/offset per contract; never depend on the server's default timezone.
 
-### Locale và định dạng số
+### Locale and Number Formatting
 
-Không serialize kết quả của `NumberFormat` hoặc `DateTimeFormatter` theo locale máy chủ như một giá trị máy cần parse lại. Dấu thập phân, dấu phân nhóm, tên tháng và currency display có thể phụ thuộc locale data của JDK. Dùng kiểu dữ liệu và format machine-readable được định nghĩa rõ, ví dụ decimal theo schema hoặc chuỗi ISO-8601 cho timestamp.
+Do not serialize outputs of `NumberFormat` or `DateTimeFormatter` formatted with a server locale as machine-parseable values. Decimal separators, grouping separators, month names, and currency displays can vary with JDK locale data. Use well-defined machine-readable types and formats, such as schema decimals or ISO-8601 strings for timestamps.
 
-Với tiền tệ, xác định currency code và scale/rounding rule. Nếu dùng JSON number, kiểm tra consumer có giữ độ chính xác thập phân hay không; một số runtime chuyển số thành binary floating point. Có thể dùng decimal string theo schema hoặc một kiểu decimal được hỗ trợ rõ ràng ở cả hai phía.
+For monetary values, specify currency codes and scale/rounding rules. If using JSON numbers, verify whether consumers preserve decimal precision; some runtimes convert numbers into binary floating point. You can use schema-defined decimal strings or a decimal representation explicitly supported on both sides.
 
-## 10. Thư viện serializer và strong encapsulation
+## 10. Serializer Libraries and Strong Encapsulation
 
-JDK 17 trở lên strongly encapsulate nhiều API nội bộ. Thư viện serializer, ORM hoặc mapper cũ có thể dùng reflection để truy cập private field hoặc method của `java.*` và gặp `InaccessibleObjectException` khi chạy trên Java 21.
+JDK 17 and later strongly encapsulate many internal APIs. Older serializer, ORM, or mapper libraries may use reflection to access private fields or methods of `java.*` and throw `InaccessibleObjectException` on Java 21.
 
-Khi nâng ứng dụng:
+When upgrading an application:
 
-1. Cập nhật serializer, ORM, framework HTTP, JDBC driver và message client lên phiên bản hỗ trợ JDK 21.
-2. Kiểm tra stack trace để xác định thư viện đang mở reflective access vào package nào.
-3. Ưu tiên API công khai, constructor, accessor hoặc cơ chế extension được thư viện hỗ trợ.
-4. Nếu cần `--add-opens` như giải pháp chuyển tiếp, chỉ mở đúng module/package cho đúng module đích và ghi rõ dependency cần được loại bỏ.
-5. Không dựa vào `--illegal-access`; tùy chọn này không còn khôi phục quyền truy cập reflection cũ trên JDK 17 trở lên.
+1. Update serializers, ORMs, HTTP frameworks, JDBC drivers, and message clients to JDK 21-compatible versions.
+2. Inspect stack traces to identify which library attempts reflective access and into which package.
+3. Prefer public APIs, constructors, accessors, or extension hooks supported by the library.
+4. If `--add-opens` is needed transitionally, open only the exact module/package to the exact target module and record the dependency to remove.
+5. Do not rely on `--illegal-access`; it no longer restores legacy reflection access on JDK 17+.
 
-Ví dụ cú pháp cho một package cụ thể; chỉ nên cân nhắc sau khi đã xác định chính xác thư viện và package cần truy cập:
+Example syntax for a specific package; consider this only after pinpointing the exact library and package requiring access:
 
 ```bash
 java \
@@ -349,64 +349,64 @@ java \
   -jar application.jar
 ```
 
-Đây là ví dụ cú pháp, không phải option mặc định nên thêm cho mọi ứng dụng. `ALL-UNNAMED` mở package cho tất cả code trên classpath nên phạm vi khá rộng; nếu thư viện nằm trong named module, hãy chỉ định module đích phù hợp. Giải pháp lâu dài là cập nhật thư viện để không cần truy cập JDK internals.
+This is a syntax example, not a default option to add to every application. `ALL-UNNAMED` opens the package to all classpath code, making its scope quite broad; if the library lives in a named module, specify that target module. The long-term fix is upgrading the library so it no longer accesses JDK internals.
 
-Chạy `jdeps -jdkinternals` trên artifact của ứng dụng và thư viện nội bộ để phát hiện tham chiếu đến JDK internal APIs. Công cụ phân tích tĩnh không phát hiện đầy đủ truy cập được tạo bằng reflection, vì vậy vẫn cần chạy integration test và kiểm tra log khi thực thi.
+Run `jdeps -jdkinternals` on application artifacts and internal libraries to catch references to JDK internal APIs. Static analysis does not find every reflective access, so integration tests and runtime log inspection remain necessary.
 
-## 11. Kiểm thử tương thích trước và sau khi nâng JDK
+## 11. Testing Compatibility Before and After Upgrading the JDK
 
-Một bộ kiểm thử migration nên giữ lại payload thật từ phiên bản đang chạy, không chỉ tạo fixture mới bằng class mới.
+A migration test suite should retain real payloads from currently running versions rather than generating new fixtures solely with new classes.
 
-| Kiểm thử | Mục tiêu |
+| Test | Objective |
 |---|---|
-| Old writer → new reader | Bản Java 21 đọc được file/blob đã ghi bởi bản cũ |
-| New writer → old reader | Consumer cũ đọc được payload mới trong giai đoạn rolling deployment nếu yêu cầu hỗ trợ chiều này |
-| Old producer → new consumer | Consumer mới vẫn xử lý event cũ |
-| New producer → old consumer | Producer mới không phá consumer cũ trong thời gian chuyển tiếp |
-| Missing optional field | Default và invariant được áp dụng đúng |
-| Unknown field/enum value | Consumer có chiến lược bỏ qua, giữ lại hoặc từ chối đúng nghiệp vụ |
-| Null, empty và malformed data | Validation không nhầm trạng thái hoặc gây lỗi không kiểm soát |
-| UTF-8 non-ASCII | Tiếng Việt, ký tự supplementary và dữ liệu nhiều ngôn ngữ được giữ nguyên |
-| Deserialization filter | Payload hợp lệ được đọc; class và object graph không được phép bị từ chối |
-| Library reflection | Serializer/mapper chạy được trên JDK 21 mà không phụ thuộc quyền mở rộng không cần thiết |
+| Old writer -> new reader | Java 21 release reads files/blobs written by old release |
+| New writer -> old reader | Old consumers read new payloads during rolling deployment if backward compatibility is required |
+| Old producer -> new consumer | New consumers still process legacy events |
+| New producer -> old consumer | New producers do not break old consumers during transition |
+| Missing optional field | Defaults and invariants apply properly |
+| Unknown field/enum value | Consumer ignores, preserves, or rejects per business rules |
+| Null, empty, and malformed data | Validation does not confuse states or fail uncontrollably |
+| Non-ASCII UTF-8 | Vietnamese text, supplementary characters, and multilingual data stay intact |
+| Deserialization filter | Valid payloads load; disallowed classes and object graphs are rejected |
+| Library reflection | Serializers/mappers run on JDK 21 without unnecessary broad access grants |
 
-### Dùng golden fixtures từ phiên bản cũ
+### Using Golden Fixtures from Legacy Versions
 
-Lưu payload mẫu đã được tạo bởi từng phiên bản phát hành còn được hỗ trợ. Trong test mới, đọc những file đó bằng code hiện tại và so sánh dữ liệu nghiệp vụ sau khi khôi phục. Không tạo lại toàn bộ fixture bằng class mới trong cùng test run, vì cách đó chỉ chứng minh round-trip trong một phiên bản.
+Archive sample payloads produced by every supported release. In new tests, read those files using current code and verify business data after reconstruction. Do not regenerate all fixtures with new classes in the same test run, as that only proves same-version round-tripping.
 
-Với wire contract, có thể giữ JSON/Avro/Protobuf mẫu trong repository test hoặc dùng contract test giữa producer và consumer. Mỗi thay đổi schema cần kiểm tra tương thích trước khi deploy.
+For wire contracts, store sample JSON/Avro/Protobuf fixtures in test repositories or run contract tests between producers and consumers. Every schema change should pass compatibility checks before deployment.
 
-## 12. Quy trình rollout khi producer và consumer nâng cấp khác thời điểm
+## 12. Rollout Process When Producers and Consumers Upgrade Separately
 
-Một hệ thống phân tán thường không thể nâng tất cả service cùng lúc. Quy trình expand-and-contract giúp giảm rủi ro:
+Distributed systems usually cannot upgrade every service simultaneously. The expand-and-contract workflow reduces risk:
 
-1. **Expand consumer:** triển khai consumer mới có thể đọc payload cũ và payload mới, nhưng producer vẫn chưa gửi field mới.
-2. **Expand schema:** thêm field tùy chọn hoặc version mới theo schema registry/API contract; chưa xóa field cũ.
-3. **Expand producer:** triển khai producer gửi field mới sau khi mọi consumer cần thiết đã hỗ trợ.
-4. **Observe:** theo dõi parse error, unknown value, retry, dead-letter và metric theo schema version.
-5. **Contract:** chỉ bỏ field cũ sau khi xác nhận không còn consumer hoặc dữ liệu lưu trữ cần nó.
+1. **Expand consumer:** deploy new consumers capable of reading both old and new payloads while producers do not yet emit new fields.
+2. **Expand schema:** add optional fields or new versions per schema registry/API contracts without removing old fields.
+3. **Expand producer:** deploy producers emitting new fields after all required consumers support them.
+4. **Observe:** monitor parse errors, unknown values, retries, dead-letter queues, and metrics per schema version.
+5. **Contract:** remove legacy fields only after confirming no consumers or persisted records depend on them.
 
-Đối với database, áp dụng nguyên tắc tương tự: thêm cột nullable hoặc có default tương thích trước; triển khai code đọc/ghi cả hai nếu cần; backfill dữ liệu; sau đó mới bỏ cột cũ khi tất cả phiên bản ứng dụng đã ngừng sử dụng.
+Apply the same principle to databases: add nullable columns or columns with compatible defaults first; deploy code reading/writing both if needed; backfill data; and drop legacy columns only once all application versions stop using them.
 
-Không dùng một lần deploy Java 21 để đồng thời đổi schema, đổi serializer, đổi timezone và đổi cấu trúc database nếu không cần thiết. Tách thay đổi giúp xác định nguyên nhân khi contract test hoặc production behavior thất bại.
+Do not use a Java 21 deployment to simultaneously alter schemas, swap serializers, change timezones, and migrate database layouts unless strictly necessary. Isolating changes makes root-cause analysis clear when contract tests or production behavior fail.
 
-## 13. Checklist migration dữ liệu và tích hợp
+## 13. Data and Integration Migration Checklist
 
-1. Liệt kê mọi nơi ứng dụng đọc/ghi dữ liệu: file, database blob, cache, HTTP, message broker và RPC.
-2. Xác định format, schema version, charset, timezone và owner của từng contract.
-3. Lưu fixture từ phiên bản cũ; kiểm thử old writer → new reader và chiều ngược lại khi cần.
-4. Với Java serialization, kiểm tra `serialVersionUID`, field type, class hierarchy, custom serialization và record semantics.
-5. Không deserialize dữ liệu không đáng tin cậy; cấu hình `ObjectInputFilter` theo use case và giới hạn object graph.
-6. Ưu tiên format schema-based cho giao tiếp liên service hoặc lưu trữ dài hạn.
-7. Xác định quy tắc field optional/required, missing/null/empty, enum unknown và schema evolution.
-8. Chỉ định UTF-8 hoặc charset của protocol tại mọi boundary; kiểm tra riêng `Properties.load(InputStream)`.
-9. Chuẩn hóa timestamp, timezone, locale, currency và decimal precision trong wire format.
-10. Nâng serializer, ORM, JDBC driver và client library hỗ trợ Java 21; kiểm tra strong encapsulation.
-11. Chạy `jdeps -jdkinternals` và integration test; nhớ rằng reflection động có thể không xuất hiện trong kết quả `jdeps`.
-12. Triển khai consumer trước producer khi cần rolling compatibility; chỉ xóa field cũ sau khi hết dependency.
-13. Theo dõi lỗi parse, `InvalidClassException`, `InaccessibleObjectException`, encoding mismatch và dead-letter sau rollout.
+1. Inventory every place the application reads/writes data: files, database blobs, caches, HTTP, message brokers, and RPCs.
+2. Identify format, schema version, charset, timezone, and owner for each contract.
+3. Archive fixtures from older versions; test old writer -> new reader and reverse direction where required.
+4. For Java serialization, verify `serialVersionUID`, field types, class hierarchies, custom serialization, and record semantics.
+5. Never deserialize untrusted data; configure `ObjectInputFilter` per use case and object-graph bounds.
+6. Prefer schema-based formats for inter-service messaging or long-term storage.
+7. Define rules for optional/required fields, missing/null/empty, unknown enums, and schema evolution.
+8. Specify UTF-8 or the protocol's charset at every boundary; verify `Properties.load(InputStream)` separately.
+9. Standardize timestamps, timezones, locales, currencies, and decimal precision in wire formats.
+10. Upgrade serializers, ORMs, JDBC drivers, and client libraries for Java 21; check strong encapsulation.
+11. Run `jdeps -jdkinternals` and integration tests; remember dynamic reflection may not appear in `jdeps` output.
+12. Deploy consumers before producers when rolling compatibility is needed; remove old fields only after dependencies expire.
+13. Monitor parse errors, `InvalidClassException`, `InaccessibleObjectException`, encoding mismatches, and dead-letter queues after rollout.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Oracle Java SE 21 Migration Guide — Preparing for Migration](https://docs.oracle.com/en/java/javase/21/migrate/preparing-migration.html)
 - [Oracle Java SE 21 Migration Guide — Strong Encapsulation](https://docs.oracle.com/en/java/javase/21/migrate/migrating-jdk-8-later-jdk-releases.html)

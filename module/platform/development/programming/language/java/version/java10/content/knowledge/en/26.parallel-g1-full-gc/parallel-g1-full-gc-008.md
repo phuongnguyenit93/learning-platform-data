@@ -1,144 +1,144 @@
-# Đọc nguyên nhân, thời gian và mức sử dụng heap trong nhật ký GC — G1 Full GC song song
+# Reading Cause, Duration, and Heap Usage in GC Logs — Parallel G1 Full GC
 
-## 1. Vì sao phải đọc đúng nhật ký Garbage Collection?
+## 1. Why Must Garbage Collection Logs Be Read Accurately?
 
-**Garbage Collection (GC)** là cơ chế JVM tìm và thu hồi bộ nhớ chứa đối tượng Java không còn reachable. Trong ứng dụng chạy lâu, các lần GC có thể tác động đến **độ trễ (latency)**, thông lượng, áp lực cấp phát và mức sử dụng Java heap. Với **G1 (Garbage-First Garbage Collector)**, ta cần phân biệt những lần **Young GC**, **Mixed GC**, các pha đánh dấu đồng thời và **Full GC**.
+**Garbage Collection (GC)** is the JVM mechanism that locates and reclaims memory occupied by Java objects that are no longer reachable. In long-running applications, GC events can impact **latency**, throughput, allocation pressure, and Java heap utilization. With **G1 (Garbage-First Garbage Collector)**, you must distinguish **Young GC**, **Mixed GC**, concurrent marking phases, and **Full GC**.
 
-Một tình huống cần phân tích: ứng dụng đột nhiên ngừng phản hồi trong vài trăm mili giây hoặc vài giây. Log có thể ghi:
+A scenario to analyze: the application suddenly stops responding for hundreds of milliseconds or several seconds. The log might read:
 
 ~~~text
 [0.106s][info][gc] GC(0) Pause Full (System.gc()) 9M->3M(64M) 4.042ms
 ~~~
 
-Dòng này chứa nhiều thông tin, nhưng cũng có nhiều điều **không thể** suy ra chỉ từ một dòng:
+This line carries substantial information, yet there is also much you **cannot** infer from a single line:
 
-- `Pause Full`: đây là **một lần Full GC**, khác Young/Mixed GC.
-- `System.gc()`: **nguyên nhân được JVM báo** là yêu cầu GC tường minh, không phải bằng chứng thiếu heap do ứng dụng cấp phát quá nhiều.
-- `9M->3M`: mức **heap used trước/sau** sự kiện, được hiển thị với đơn vị và độ chính xác theo log.
-- `(64M)`: **sức chứa heap ở thời điểm sự kiện**, không có nghĩa 64 MiB đều đã được dùng và cũng không luôn đồng nghĩa với `-Xmx` trong mọi cấu hình.
-- `4.042ms`: **thời lượng dừng được báo cho sự kiện GC** trong ví dụ, không phải thời gian CPU của một luồng.
-- `GC(0)`: định danh sự kiện để nối các dòng `gc,start`, `gc,task`, `gc,phases`, `gc,heap` và `gc,cpu`.
+- `Pause Full`: this is **a Full GC**, distinct from Young/Mixed GC.
+- `System.gc()`: the **cause reported by the JVM** is an explicit GC request, not proof of heap exhaustion from excessive application allocation.
+- `9M->3M`: **heap used before/after** the event, displayed with units and rounding per the log.
+- `(64M)`: **heap capacity at the time of the event**, neither meaning all 64 MiB were ever used nor always equaling `-Xmx` in every configuration.
+- `4.042ms`: **pause duration reported for the GC event** in the example, not single-thread CPU time.
+- `GC(0)`: event identifier linking `gc,start`, `gc,task`, `gc,phases`, `gc,heap`, and `gc,cpu` lines.
 
-Trong ngữ cảnh **“G1 Full GC song song”**, từ **Java 10**, **JEP 307** cải tiến G1 bằng cách dùng nhiều GC workers cho đường Full GC. Tuy nhiên, **Full GC vẫn là stop-the-world (STW)**: các luồng Java application không được chạy song song với các tác vụ Full GC đó trong khoảng dừng tương ứng. “Song song” là **các luồng GC làm việc cùng nhau**, không phải “ứng dụng vẫn chạy bình thường trong Full GC”.
+In the context of **"Parallel G1 Full GC,"** starting in **Java 10**, **JEP 307** improved G1 by using multiple GC workers for the Full GC path. However, **Full GC remains stop-the-world (STW)**: Java application threads do not run in parallel with those Full GC tasks during that pause window. "Parallel" means **GC threads work together**, not "the application keeps running normally during Full GC."
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc chính xác **nguyên nhân, loại GC, thời lượng, heap before/after/capacity** trong dòng log G1.
-2. Dùng **`GC(n)`** để nhóm các dòng cùng một GC, thay vì ghép nhầm những sự kiện khác nhau.
-3. Biết cách bật `-Xlog:gc`, `-Xlog:gc*` và những tag chuyên sâu `gc+heap`, `gc+phases`, `gc+task`, `gc+cpu` trên JDK hiện đại.
-4. Phân biệt **Full GC song song** với **Parallel GC collector** và với **concurrent marking** của G1.
-5. Đọc worker count, các pha Mark/Prepare/Adjust/Compact và thời gian pause mà không cộng nhầm thời lượng pha.
-6. Nhận biết các nguyên nhân thường gặp: `System.gc()`, áp lực cấp phát, evacuation failure, humongous objects và Full GC như phương án cuối.
-7. Không nhầm Java heap với committed/reserved memory, metaspace, direct memory hoặc RSS của process/container.
-8. Chạy ví dụ Java 17+, tạo log thật, rồi so sánh với minh họa và đề xuất cách điều tra sự cố.
-9. Tránh giả định các con số trong log mẫu cố định trên mọi JDK, OS, CPU hay workload.
-10. Viết báo cáo phân tích GC có phạm vi và bằng chứng, không kết luận quá mức từ một dòng.
+1. Accurately read **cause, GC type, duration, and heap before/after/capacity** in G1 log lines.
+2. Use **`GC(n)`** to group lines belonging to the same GC, instead of mixing unrelated events.
+3. Enable `-Xlog:gc`, `-Xlog:gc*`, and specialized tags `gc+heap`, `gc+phases`, `gc+task`, `gc+cpu` on modern JDKs.
+4. Distinguish **parallel Full GC** from the **Parallel GC collector** and from G1's **concurrent marking**.
+5. Read worker count, Mark/Prepare/Adjust/Compact phases, and pause time without mistakenly summing phase durations.
+6. Recognize common causes: `System.gc()`, allocation pressure, evacuation failure, humongous objects, and Full GC as a last resort.
+7. Avoid confusing Java heap with committed/reserved memory, metaspace, direct memory, or process/container RSS.
+8. Run a Java 17+ example, generate real logs, compare against illustrations, and propose an incident-investigation workflow.
+9. Avoid assuming sample log numbers stay fixed across JDKs, OSes, CPUs, or workloads.
+10. Write scoped, evidence-based GC analysis reports without over-concluding from one line.
 
-**Special Note — chỉ kiến thức hiện hành:** Bài sử dụng **Unified Logging `-Xlog`** và tài liệu G1/JDK còn hiệu lực. Không dùng các cờ logging đã lỗi thời để hướng dẫn vận hành mới.
+**Special Note — current knowledge only:** This lesson uses **Unified Logging `-Xlog`** and current G1/JDK documentation. Do not use obsolete logging flags for modern operational guidance.
 
-## 2. Bối cảnh Java 10: JEP 307 cải thiện Full GC của G1
+## 2. Java 10 Context: JEP 307 Improves G1 Full GC
 
-G1 là collector có thiết kế chủ yếu để hạn chế các **pause lớn** bằng cách dọn dẹp những vùng heap theo các chu kỳ young/mixed và marking đồng thời. Nhưng khi áp lực heap quá cao, không còn vùng thích hợp để di chuyển đối tượng, hoặc có yêu cầu GC tường minh theo cấu hình, JVM có thể cần **Full GC**.
+G1 is a collector designed primarily to limit **large pauses** by cleaning heap regions through young/mixed cycles and concurrent marking. Yet when heap pressure grows too high, no suitable regions remain for moving objects, or an explicit GC request occurs under a matching configuration, the JVM may need **Full GC**.
 
-Trước cải tiến trong **Java 10**, đường Full GC của G1 từng có phần thực thi chủ yếu theo một luồng, khiến Full GC trên heap lớn có thể kéo dài. **JEP 307 — Parallel Full GC for G1** thay đổi đường Full GC để tận dụng **các GC threads làm việc song song**, với số worker được lựa chọn bởi HotSpot theo tài nguyên và cấu hình.
+Before the **Java 10** improvement, G1's Full GC path ran largely single-threaded, causing Full GCs on large heaps to drag on. **JEP 307 — Parallel Full GC for G1** changed the Full GC path to leverage **parallel GC threads**, with worker count chosen by HotSpot based on resources and configuration.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **G1** | Bộ thu gom rác Garbage-First, chọn vùng heap để tối ưu mục tiêu pause và throughput. |
-| **Young GC** | Thu gom chủ yếu young generation; không đồng nghĩa quét toàn bộ heap. |
-| **Mixed GC** | Một collection của G1 có tập vùng young và một số vùng old đủ điều kiện. |
-| **Concurrent marking** | Một số công việc đánh dấu diễn ra đồng thời với ứng dụng. |
-| **Full GC (G1 Compaction Pause)** | Đường thu gom/compact toàn heap khi G1 cần; thường tốn kém, **STW**. |
-| **Parallel Full GC (G1)** | Các worker GC thực hiện một số pha Full GC song song — cải tiến từ Java 10. |
-| **Parallel GC / `-XX:+UseParallelGC`** | **Một collector khác**, không phải cách gọi “G1 Full GC dùng nhiều worker”. |
+| **G1** | Garbage-First garbage collector, picking heap regions to optimize pause goals and throughput. |
+| **Young GC** | Primarily collects the young generation; does not mean scanning the entire heap. |
+| **Mixed GC** | A G1 collection containing young regions plus eligible old regions. |
+| **Concurrent marking** | Marking tasks executed concurrently with the application. |
+| **Full GC (G1 Compaction Pause)** | Whole-heap collection/compaction path when G1 needs it; usually expensive, **STW**. |
+| **Parallel Full GC (G1)** | GC workers execute Full GC phases in parallel — improvement since Java 10. |
+| **Parallel GC / `-XX:+UseParallelGC`** | **A different collector**, not a term for "G1 Full GC using multiple workers." |
 
-**Câu hỏi QA quan trọng:** Khi thấy “Using 2 workers of 2 for full compaction”, đó là **đường Full GC của G1 dùng hai worker**, không có nghĩa JVM đã chuyển sang collector `UseParallelGC`.
+**Key QA question:** When you see "Using 2 workers of 2 for full compaction," that is **G1's Full GC path using two workers**, not the JVM switching to the `UseParallelGC` collector.
 
-### 2.1. Full GC vẫn là stop-the-world
+### 2.1. Full GC Remains Stop-the-World
 
-Với Full GC của G1:
+For G1 Full GC:
 
-- Các luồng chạy Java application phải dừng cho hoạt động thu gom của sự kiện STW.
-- Nhiều GC workers có thể phối hợp để làm các bước của Full GC nhanh hơn.
-- Thời lượng dừng vẫn ảnh hưởng trực tiếp tới độ trễ xử lý request.
-- Tăng số worker không bảo đảm pause luôn ngắn hơn: còn overhead, CPU quota, kích thước live set, cấu trúc heap và mức độ song song thực tế.
+- Threads running the Java application must pause for the STW event's collection work.
+- Multiple GC workers can collaborate to complete Full GC steps faster.
+- Pause duration still directly affects request-processing latency.
+- Raising worker count does not guarantee shorter pauses: overhead, CPU quotas, live-set size, heap layout, and actual parallelism still matter.
 
-**Không** kết luận “Parallel Full GC = concurrent with application”. **Parallel** nói về nhiều worker GC, còn **concurrent** nói về công việc GC được thực hiện trong khi application threads tiếp tục chạy.
+**Do not** conclude "Parallel Full GC = concurrent with the application." **Parallel** refers to multiple GC workers, whereas **concurrent** refers to GC work performed while application threads continue running.
 
-## 3. Bật nhật ký G1 GC theo cách hiện đại
+## 3. Enabling G1 GC Logs the Modern Way
 
-HotSpot hỗ trợ **Java Unified Logging**:
+HotSpot supports **Java Unified Logging**:
 
 ~~~text
 -Xlog:<tag-selector>=<level>:<output>:<decorators>:<output-options>
 ~~~
 
-Với GC, các mức thường dùng:
+For GC, commonly used levels:
 
-| Cờ | Thông tin điển hình | Khi nào dùng |
+| Flag | Typical Information | When to Use |
 | --- | --- | --- |
-| `-Xlog:gc` | Sự kiện GC ở mức tổng quan, nguyên nhân, before/after/capacity và duration. | Bắt đầu điều tra, log tương đối gọn. |
-| `-Xlog:gc*` | Tất cả các tag set chứa `gc` ở mức mặc định, thường thêm heap/phases/task/cpu. | Xem chi tiết G1. |
-| `-Xlog:gc*=debug` | Nhiều hoạt động GC ở mức debug. | Chẩn đoán chuyên sâu, thời gian giới hạn. |
-| `-Xlog:gc+heap=info` | Một số thay đổi vùng heap của G1. | Xem Eden/Survivor/Old/Humongous. |
-| `-Xlog:gc+heap=debug` | Thêm snapshot heap trước/sau theo hỗ trợ của HotSpot. | Khi cần byte/KB/capacity chi tiết hơn. |
-| `-Xlog:gc+phases=info` | Các pha bên trong pause. | Xác định pha tốn thời gian. |
-| `-Xlog:gc+task=info` | Thông tin worker GC. | Xem mức song song thực tế. |
-| `-Xlog:gc+cpu=info` | User/Sys/Real time trong một số event. | Đối chiếu CPU time với elapsed time. |
+| `-Xlog:gc` | Overview GC events, cause, before/after/capacity, and duration. | Starting an investigation; relatively compact logs. |
+| `-Xlog:gc*` | All tag sets containing `gc` at default level, often adding heap/phases/task/cpu. | Viewing G1 details. |
+| `-Xlog:gc*=debug` | Extensive GC activity at debug level. | Deep diagnostics, time-bounded. |
+| `-Xlog:gc+heap=info` | Some G1 heap-region changes. | Inspecting Eden/Survivor/Old/Humongous. |
+| `-Xlog:gc+heap=debug` | Additional before/after heap snapshots where HotSpot supports them. | When finer byte/KB/capacity details are needed. |
+| `-Xlog:gc+phases=info` | Internal phases inside pauses. | Pinpointing time-consuming phases. |
+| `-Xlog:gc+task=info` | GC worker details. | Checking actual parallelism. |
+| `-Xlog:gc+cpu=info` | User/Sys/Real times in certain events. | Comparing CPU time against elapsed time. |
 
-**Điểm cú pháp:** `-Xlog:gc` không tương đương `-Xlog:gc*`. Dấu `*` là wildcard chọn các tổ hợp tag có chứa `gc`; các nhóm `gc,heap` hoặc `gc,task` có thể không được chọn chỉ bằng selector `gc` đơn lẻ.
+**Syntax note:** `-Xlog:gc` is not equivalent to `-Xlog:gc*`. The `*` wildcard matches tag combinations containing `gc`; groups like `gc,heap` or `gc,task` may not be selected by the bare `gc` selector alone.
 
-### 3.1. Lệnh gọn để thu log vào file
+### 3.1. Concise Command to Log to a File
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc*:file=gc.log:time,uptime,level,tags:filecount=5,filesize=20M -jar app.jar
 ~~~
 
-Đây là **mẫu cho ứng dụng thật**, yêu cầu `app.jar` thực sự chạy được bằng `-jar`. Các thành phần:
+This is a **template for real applications**, requiring an executable `app.jar` via `-jar`. Components:
 
-- `-XX:+UseG1GC`: lựa chọn G1 một cách tường minh.
-- `gc*`: bao gồm các tag sets liên quan GC.
-- `file=gc.log`: ghi ra file, không trộn log GC với stdout ứng dụng.
-- `time,uptime,level,tags`: cung cấp timestamp, uptime, level và tag.
-- `filecount=5,filesize=20M`: cấu hình rotation để giới hạn log tăng vô hạn.
+- `-XX:+UseG1GC`: explicitly selects G1.
+- `gc*`: includes GC-related tag sets.
+- `file=gc.log`: writes to a file, keeping GC logs separate from application stdout.
+- `time,uptime,level,tags`: provides timestamp, uptime, level, and tags.
+- `filecount=5,filesize=20M`: configures rotation to prevent unbounded log growth.
 
-Không nên bật debug/trace chi tiết trong production vô thời hạn; có thể tăng I/O, tiêu thụ đĩa và làm log khó đọc.
+Do not leave verbose debug/trace logging on indefinitely in production; it can raise I/O, consume disk, and clutter logs.
 
-### 3.2. Khi cần tách chỉ số chi tiết để tái hiện
+### 3.2. When Detailed Metrics Are Needed for Reproduction
 
-Trong lab của bài này, cú pháp **đã chạy thành công**:
+In this lesson's lab, the command **ran successfully**:
 
 ~~~bash
 java -Xms64m -Xmx64m -XX:+UseG1GC -XX:ParallelGCThreads=2 -Xlog:gc*,gc+heap=debug,gc+task=debug:file=gc.log:uptime,level,tags -cp . G1GcLogDemo
 ~~~
 
-Lệnh sau sử dụng **một JVM HotSpot** với heap được cố định 64 MiB trong lab, yêu cầu hai worker GC tối đa, đồng thời ghi chi tiết heap/task trong `gc.log`.
+This command runs **a HotSpot JVM** with a heap fixed at 64 MiB for the lab, requests a maximum of two GC workers, and logs heap/task details to `gc.log`.
 
-**Không** bê nguyên `-Xms64m -Xmx64m` vào production của một ứng dụng lớn: heap quá nhỏ có thể gây GC liên tục hoặc `OutOfMemoryError`. Những giá trị này chỉ phục vụ thí nghiệm ngắn, không phải gợi ý cấu hình phổ quát.
+**Do not** copy `-Xms64m -Xmx64m` verbatim into production for a large application: an undersized heap can trigger constant GC or `OutOfMemoryError`. These values serve only a short experiment, not universal configuration advice.
 
-### 3.3. Tránh những cờ logging legacy
+### 3.3. Avoiding Legacy Logging Flags
 
-Tài liệu launcher hiện hành hướng dẫn dùng **`-Xlog`** để thay các cờ ghi GC log cũ. Khi cấu hình mới, không lấy bộ cờ cũ của thời JDK 8 làm nền; hãy chọn tag/level/output theo **JDK đang sử dụng**.
+Current launcher docs instruct using **`-Xlog`** instead of older GC log flags. For new setups, do not base configurations on JDK 8-era flags; choose tags/levels/outputs for the **JDK in use**.
 
-Kiểm tra trực tiếp HotSpot:
+Query HotSpot directly:
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-Lệnh này hiển thị tag, level, decorator và output option thực sự có trong bản runtime. Đây là cách phù hợp khi chuyển giữa các JDK/VM khác nhau.
+This command displays the tags, levels, decorators, and output options actually present in your runtime. It is the proper approach when moving across JDKs/VMs.
 
-## 4. Chương trình Java 17+ hoàn chỉnh tạo một sự kiện Full GC để học
+## 4. Complete Java 17+ Program Creating a Full GC Event for Study
 
-**Mục đích lab:** tạo lượng đối tượng tạm, giữ lại một đối tượng còn reachable, yêu cầu GC tường minh và xem log để tập đọc **cause, duration, heap usage và worker count**.
+**Lab objective:** create temporary objects, retain one reachable object, request GC explicitly, and read logs to practice reading **cause, duration, heap usage, and worker count**.
 
-**Cảnh báo:** `System.gc()` ở đây chỉ dùng để **làm bài lab dễ tái hiện**; không phải khuyến nghị chèn vào ứng dụng production để “tối ưu bộ nhớ”. `System.gc()` chỉ là một **yêu cầu**; JDK flags có thể bỏ qua hoặc đổi sang concurrent cycle. Chương trình không nên dùng GC như điều kiện logic cần thiết để chạy đúng.
+**Warning:** `System.gc()` here is only to **make the lab easy to reproduce**; it is not a recommendation to insert into production apps to "optimize memory." `System.gc()` is only a **request**; JDK flags can ignore it or switch to a concurrent cycle. Programs must never rely on GC as a logic prerequisite for correctness.
 
-Tạo file **`G1GcLogDemo.java`**:
+Create file **`G1GcLogDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -168,40 +168,40 @@ public class G1GcLogDemo {
 }
 ~~~
 
-**Giải thích code:**
+**Code explanation:**
 
-- `retained` là `static final List<byte[]>`: reference tới danh sách giữ một `byte[]` sống qua lần GC. `final` ở đây **không** có nghĩa phần tử của danh sách là immutable.
-- `allocateTemporary()` tạo 16 mảng, mỗi mảng `256 * 1024` byte; khi phương thức trả về, danh sách tạm không còn được giữ theo logic chương trình.
-- Chương trình có thể nạp thêm một số lớp và đối tượng runtime, nên **heap used không bằng đúng tổng byte của các mảng**.
-- `System.gc()` dùng để yêu cầu JVM thực hiện GC, không trả một `GcResult` hoặc cho biết số byte được thu hồi.
-- Hai dòng stdout phản ánh giá trị từ code, **không phải phép đo mức heap**. Để xem heap, đọc log JVM.
-- Việc compiler/JIT kéo dài hay rút ngắn lifetime của object, layout đối tượng và region sizing có thể làm số liệu heap khác giữa các lần chạy.
+- `retained` is a `static final List<byte[]>`: the reference to the list keeps one `byte[]` alive across GC. `final` here **does not** mean list elements are immutable.
+- `allocateTemporary()` creates 16 arrays of `256 * 1024` bytes each; once the method returns, the temporary list is no longer retained by program logic.
+- The program also loads classes and runtime objects, so **heap used does not equal the exact byte sum of the arrays**.
+- `System.gc()` asks the JVM to perform GC; it does not return a `GcResult` or report reclaimed bytes.
+- The two stdout lines reflect code values, **not heap measurements**. To inspect heap, read JVM logs.
+- Compiler/JIT extending or shortening object lifetimes, object layouts, and region sizing can cause heap figures to differ across runs.
 
-### 4.1. Biên dịch và chạy trên JDK 17+
+### 4.1. Compile and Run on JDK 17+
 
 ~~~bash
 javac -encoding UTF-8 G1GcLogDemo.java
 java -Xms64m -Xmx64m -XX:+UseG1GC -XX:ParallelGCThreads=2 -Xlog:gc*,gc+heap=debug,gc+task=debug:file=gc.log:uptime,level,tags G1GcLogDemo
 ~~~
 
-**Stdout đã kiểm chứng bằng HotSpot JDK 24.0.2:**
+**Verified stdout on HotSpot JDK 24.0.2:**
 
 ~~~text
 temporary-arrays=16
 retained-arrays=1
 ~~~
 
-Có thể dùng `-cp .` trước tên class nếu cần chạy từ thư mục hiện tại:
+You may pass `-cp .` before the class name if needed to run from the current directory:
 
 ~~~bash
 java -Xms64m -Xmx64m -XX:+UseG1GC -XX:ParallelGCThreads=2 -Xlog:gc*,gc+heap=debug,gc+task=debug:file=gc.log:uptime,level,tags -cp . G1GcLogDemo
 ~~~
 
-Lưu ý máy có thể không cho tạo file `gc.log` tại working directory nếu thiếu quyền. Trong container hoặc CI, hãy chọn đường dẫn ghi được hoặc hướng log ra stdout được quản lý.
+Note that a machine may forbid creating `gc.log` in the working directory if write permissions are missing. In containers or CI, pick a writable path or direct logs to managed stdout.
 
-### 4.2. Một log thực nghiệm đã được kiểm chứng trên JDK 24
+### 4.2. An Experimental Log Verified on JDK 24
 
-Các dòng dưới đây là **trích log của cùng sự kiện GC(0)** từ lần chạy lab, không phải giá trị “cần phải thấy” trên mọi máy:
+The lines below are **log excerpts for the same `GC(0)` event** from the lab run, not values "guaranteed to appear" on every machine:
 
 ~~~text
 [0.033s][info ][gc     ] Using G1
@@ -227,119 +227,119 @@ Các dòng dưới đây là **trích log của cùng sự kiện GC(0)** từ l
 [0.106s][info ][gc,cpu] GC(0) User=0.00s Sys=0.00s Real=0.00s
 ~~~
 
-**Lưu ý về trích log:** Để dễ học, các dòng dài về địa chỉ heap, số ký tự padding của log tag, các thống kê metaspace và các đoạn debug khác đã được rút bớt; các giá trị chính như `8304K`, `3317K`, worker count, phases và pause summary được lấy từ thử nghiệm. Không dùng đoạn trích này thay thế log gốc khi phân tích production.
+**Note on log excerpt:** For readability, long lines about heap addresses, log-tag padding widths, metaspace statistics, and other debug sections were trimmed; core values like `8304K`, `3317K`, worker count, phases, and pause summary come from the experiment. Do not use this excerpt to replace raw logs in production incident analysis.
 
-### 4.3. Những điều **không được** suy ra từ output lab
+### 4.3. What Must **Not** Be Inferred from the Lab Output
 
-- `4.042ms` **không** là thời gian Full GC cố định của G1.
-- `9M->3M` **không** nghĩa mọi lần gọi `System.gc()` đều thu hồi khoảng 6 MiB.
-- `2 workers` **không** là giá trị mặc định ở mọi máy. Nó bị tác động bởi flag lab, kích thước heap, CPU/quota và heuristics.
-- `GC(0)` chỉ là ID trong tiến trình thử nghiệm, không phải số lần Full GC trên mọi lần chạy của ứng dụng.
-- `Using G1` xác định collector thực tế ở log này; **không** có nghĩa mọi Java runtime đều mặc định chọn G1 trong mọi hoàn cảnh.
+- `4.042ms` is **not** a fixed Full GC duration for G1.
+- `9M->3M` does **not** mean every `System.gc()` call reclaims ~6 MiB.
+- `2 workers` is **not** the default on every machine. It was influenced by the lab flag, heap size, CPU/quota, and heuristics.
+- `GC(0)` is just an ID in the test process, not a universal Full GC count across application runs.
+- `Using G1` identifies the active collector in this log; it does **not** mean every Java runtime defaults to G1 in all situations.
 
-## 5. Mổ xẻ dòng tổng kết GC: loại, cause, heap, thời gian
+## 5. Dissecting the GC Summary Line: Type, Cause, Heap, Duration
 
-Xét:
+Examine:
 
 ~~~text
 [0.106s][info][gc] GC(0) Pause Full (System.gc()) 9M->3M(64M) 4.042ms
 ~~~
 
-| Phần log | Cách đọc đúng | Không nên hiểu là |
+| Log Part | Correct Reading | Do Not Interpret As |
 | --- | --- | --- |
-| `0.106s` | JVM uptime tại thời điểm log được phát. | Thời lượng GC. |
-| `info` | Mức logging. | Mức độ nghiêm trọng của pause. |
-| `gc` | Tag log. | Tên thuật toán cụ thể. |
-| `GC(0)` | ID liên kết những dòng cùng sự kiện GC. | Số thứ tự Full GC độc lập. |
-| `Pause Full` | Đây là lần Full GC stop-the-world. | Young GC hay concurrent mark. |
-| `System.gc()` | Cause JVM báo cho lần GC. | Bằng chứng heap chắc chắn đang thiếu. |
-| `9M` | Heap used trước sự kiện (đã làm tròn theo log). | Sức chứa heap tối đa. |
-| `3M` | Heap used sau sự kiện. | Tổng RAM của tiến trình. |
-| `(64M)` | Heap capacity/size mà summary báo tại sự kiện. | Số byte đã cấp phát thành đối tượng sống. |
-| `4.042ms` | GC pause duration được báo, đơn vị milliseconds. | Tổng CPU seconds của tất cả GC workers. |
+| `0.106s` | JVM uptime when the log was emitted. | GC duration. |
+| `info` | Logging level. | Pause severity. |
+| `gc` | Log tag. | Specific algorithm name. |
+| `GC(0)` | ID linking lines of the same GC event. | Standalone Full GC sequence number. |
+| `Pause Full` | This is a stop-the-world Full GC. | Young GC or concurrent mark. |
+| `System.gc()` | Cause reported by JVM for this GC. | Proof the heap is definitely short on memory. |
+| `9M` | Heap used before the event (rounded per log). | Maximum heap capacity. |
+| `3M` | Heap used after the event. | Total RAM of the process. |
+| `(64M)` | Heap capacity/size reported by summary at the event. | Bytes allocated as live objects. |
+| `4.042ms` | Reported GC pause duration, in milliseconds. | Total CPU seconds of all GC workers. |
 
-### 5.1. Dạng tổng quát
+### 5.1. General Form
 
 ~~~text
 GC(<id>) <GC-type> (<cause>) <used-before>-><used-after>(<heap-capacity>) <duration-ms>ms
 ~~~
 
-Đây là **mẫu điển hình**, không phải một grammar bất biến của mọi JDK/collector. Một số loại event có nhiều dấu ngoặc mô tả như `Pause Young (Normal) (G1 Evacuation Pause)`, nên parser không nên giả định chỉ đúng một cặp ngoặc.
+This is a **typical pattern**, not an immutable grammar across all JDKs/collectors. Some events have multiple parenthesized descriptors like `Pause Young (Normal) (G1 Evacuation Pause)`, so parsers must not assume just one pair of parentheses.
 
-### 5.2. ID `GC(0)` là chìa khóa nối log
+### 5.2. ID `GC(0)` Is the Key to Linking Logs
 
-Trong file `gc.log`, tìm `GC(0)` sẽ tập hợp:
+In `gc.log`, searching for `GC(0)` gathers:
 
-- Dòng `gc,start` mô tả sự kiện bắt đầu.
-- Dòng `gc,task` về GC workers.
-- Dòng `gc,phases` về pha xử lý.
-- Dòng `gc,heap` về mức sử dụng vùng heap.
-- Dòng `gc` tổng kết before/after và duration.
-- Dòng `gc,cpu` về thống kê thời gian CPU nếu được ghi.
+- `gc,start` line describing event start.
+- `gc,task` line about GC workers.
+- `gc,phases` lines about processing phases.
+- `gc,heap` lines about heap-region usage.
+- `gc` summary line for before/after and duration.
+- `gc,cpu` line for CPU time stats if logged.
 
-**Không** ghép `GC(1)` vào `GC(0)` chỉ vì chúng cùng gần thời điểm. Khi có nhiều sự kiện GC, phải phân nhóm theo ID **trong cùng một JVM/log stream**; ID của những JVM khác nhau có thể trùng.
+**Do not** merge `GC(1)` into `GC(0)` merely because their timestamps are close. With multiple GC events, group by ID **within the same JVM/log stream**; IDs from different JVMs will overlap.
 
-## 6. Cách đọc **nguyên nhân** Full GC: cause không phải chẩn đoán cuối cùng
+## 6. How to Read the Full GC **Cause**: Cause Is Not the Final Diagnosis
 
-Trong log:
+In the log:
 
 ~~~text
 GC(0) Pause Full (System.gc())
 ~~~
 
-Cause được báo là `System.gc()`. Đây là **lời yêu cầu thu gom tường minh** từ code, thư viện hoặc một cơ chế gọi tương đương. Nó có thể xuất hiện dù heap chưa gần hết.
+The reported cause is `System.gc()`. This is an **explicit collection request** from code, a library, or an equivalent invocation mechanism. It can appear even when the heap is nowhere near full.
 
-Trong sự cố production, cần phân biệt những nhóm:
+In production incidents, distinguish these groups:
 
-| Dấu hiệu | Giải thích hợp lý | Cần xem thêm |
+| Signal | Reasonable Explanation | What Else to Inspect |
 | --- | --- | --- |
-| `Pause Full (System.gc())` | Có yêu cầu GC tường minh và JVM xử lý thành Full GC trong cấu hình này. | Code, library, tool đã gọi; flags `DisableExplicitGC`, `ExplicitGCInvokesConcurrent`. |
-| `Pause Full (G1 Compaction Pause)` | G1 phải đi đường Full GC compaction, thường dưới áp lực cấp phát/thu hồi. | Các GC ngay trước, evacuation failures, old/humongous occupancy. |
-| `Evacuation Failure: Allocation` trước Full | G1 thiếu không gian cho một số thao tác evacuation. | Tỷ lệ cấp phát, live set, số old/humongous regions, marking progress. |
-| `G1 Humongous Allocation` trong log | Cấp phát đối tượng lớn, có thể kích hoạt một số hoạt động G1. | Không tự kết luận dòng này **chính nó** là Full GC. |
-| `Metadata GC Threshold` hoặc dấu hiệu metadata | Áp lực bộ nhớ metadata hoặc request thích hợp, tùy collector/JDK. | Metaspace/classloading, cause event cụ thể và các dòng kế cận. |
-| `Pause Young (Normal) (G1 Evacuation Pause)` | Young GC thông thường. | **Không** đếm thành Full GC. |
-| `Pause Young (Mixed)` | Mixed collection chọn thêm vùng old. | **Không** đồng nhất với Full GC. |
+| `Pause Full (System.gc())` | Explicit GC request occurred and JVM handled it as Full GC under this config. | Code, library, tool that called it; flags `DisableExplicitGC`, `ExplicitGCInvokesConcurrent`. |
+| `Pause Full (G1 Compaction Pause)` | G1 had to take the Full GC compaction path, usually under allocation/reclamation pressure. | Immediately preceding GCs, evacuation failures, old/humongous occupancy. |
+| `Evacuation Failure: Allocation` before Full | G1 lacked space for some evacuation operations. | Allocation rate, live set, old/humongous regions, marking progress. |
+| `G1 Humongous Allocation` in log | Large-object allocation, may trigger certain G1 activities. | Do not conclude this line **by itself** is Full GC. |
+| `Metadata GC Threshold` or metadata signals | Metadata memory pressure or matching request, depending on collector/JDK. | Metaspace/classloading, specific event cause, adjacent lines. |
+| `Pause Young (Normal) (G1 Evacuation Pause)` | Routine Young GC. | **Do not** count as Full GC. |
+| `Pause Young (Mixed)` | Mixed collection also selecting old regions. | **Do not** equate with Full GC. |
 
-**Đọc đúng từ log thực tế:** Không phải mọi nguyên nhân đều được thể hiện bằng một nhãn giống nhau trên mọi JDK. Ví dụ `Pause Full (G1 Compaction Pause)` mô tả loại Full GC; lý do áp lực bộ nhớ thường phải suy từ **chuỗi sự kiện trước đó**, không được tự gán một “cause” duy nhất nếu log không có chứng cứ.
+**Read accurately from real logs:** Not every cause is expressed with the same label on every JDK. For example, `Pause Full (G1 Compaction Pause)` describes the Full GC type; the underlying memory-pressure reason must usually be deduced from the **preceding sequence of events**, never fabricated if logs lack evidence.
 
-### 6.1. `System.gc()` không có nghĩa heap thiếu
+### 6.1. `System.gc()` Does Not Mean Heap Shortage
 
-Trong demo, với heap 64 MiB, chương trình chủ động gọi `System.gc()`. Một Full GC xuất hiện sau lời gọi đó không chứng minh heap đã chạm `-Xmx` hoặc sắp OOM.
+In the demo, with a 64 MiB heap, the program deliberately called `System.gc()`. A Full GC appearing after that call does not prove the heap hit `-Xmx` or is about to OOM.
 
-Trong ứng dụng thật, lời gọi có thể đến từ:
+In real applications, the call can originate from:
 
-- Code ứng dụng gọi tường minh.
-- Thư viện hoặc framework.
-- Công cụ ngoài JVM có quyền yêu cầu thu gom.
-- Một thao tác giám sát/diagnostics.
+- Explicit application code.
+- A library or framework.
+- An external tool authorized to request collection.
+- A monitoring/diagnostic operation.
 
-Phải tìm **nguồn lời yêu cầu** trước khi tăng heap hoặc thay GC tuning.
+Find the **source of the request** before raising heap or altering GC tuning.
 
-### 6.2. Những cờ có thể thay đổi hành vi yêu cầu GC
+### 6.2. Flags That Can Alter Explicit GC Request Behavior
 
-Trên HotSpot/G1 hiện đại:
+On modern HotSpot/G1:
 
-- `-XX:+DisableExplicitGC`: có thể cho JVM bỏ qua lời gọi `System.gc()`.
-- `-XX:+ExplicitGCInvokesConcurrent`: có thể cho G1 khởi phát chu trình concurrent thay vì trực tiếp đi Full GC cho yêu cầu tường minh theo cấu hình.
+- `-XX:+DisableExplicitGC`: can tell the JVM to ignore `System.gc()` calls.
+- `-XX:+ExplicitGCInvokesConcurrent`: can tell G1 to start a concurrent cycle instead of going straight to Full GC for explicit requests per config.
 
-Do đó, code gọi `System.gc()` **không cam kết** mọi JVM sẽ tạo log `Pause Full (System.gc())`. Demo được kiểm chứng trên JDK 24 với các flags đã nêu, không nên biến hành vi này thành hợp đồng của ngôn ngữ Java.
+Thus, code calling `System.gc()` **does not guarantee** every JVM logs `Pause Full (System.gc())`. The demo was verified on JDK 24 with the stated flags; do not turn this behavior into a Java language contract.
 
-### 6.3. Nguyên nhân do thiếu bộ nhớ cần nhìn chuỗi sự kiện
+### 6.3. Out-of-Memory Causes Require Inspecting Event Sequences
 
-Một Full GC dưới áp lực allocation thường có bối cảnh:
+A Full GC under allocation pressure typically has this context:
 
-1. Heap occupancy ở old hoặc các vùng humongous cao.
-2. Young/mixed GC chưa giải phóng đủ vùng.
-3. Evacuation failure hoặc áp lực cấp phát kéo dài.
-4. G1 phải dùng Full GC compact như biện pháp cuối.
-5. Nếu sau Full GC live set vẫn quá lớn, ứng dụng có thể gặp lỗi cấp phát hoặc OOME.
+1. High heap occupancy in old or humongous regions.
+2. Young/mixed GCs fail to free enough regions.
+3. Evacuation failure or sustained allocation pressure occurs.
+4. G1 must use Full GC compaction as a last resort.
+5. If post-Full-GC live set remains too large, the app may hit allocation errors or OOME.
 
-**Không đảo ngược thành kết luận tuyệt đối:** thấy một Full GC không có nghĩa chắc chắn đã có `OutOfMemoryError`, và một `OutOfMemoryError` cũng không bảo đảm luôn có Full GC ngay trước đó trong mọi cấu hình.
+**Do not reverse this into an absolute rule:** seeing a Full GC does not guarantee an `OutOfMemoryError` occurred, and an `OutOfMemoryError` does not guarantee a Full GC always preceded it under every configuration.
 
-## 7. Đọc **thời gian GC**: timestamp, pause duration và CPU time
+## 7. Reading **GC Timings**: Timestamp, Pause Duration, and CPU Time
 
-Giả sử:
+Suppose:
 
 ~~~text
 [0.102s][info][gc,start] GC(0) Pause Full (System.gc())
@@ -347,36 +347,36 @@ Giả sử:
 [0.106s][info][gc] GC(0) Pause Full (System.gc()) 9M->3M(64M) 4.042ms
 ~~~
 
-Ở log này:
+In this log:
 
-- `0.102s` và `0.106s` là những mốc uptime khi log được viết.
-- `4.042ms` là duration được JVM báo chính thức cho pause.
-- Không lấy `0.106s - 0.102s = 4ms` rồi bảo đó là phép đo chính xác hơn `4.042ms` — hai uptime values được **làm tròn** tới độ chính xác của decorator.
-- Khi một ứng dụng có nhiều Full GCs, cần xem **tần suất**, **max**, **p95/p99 pause** và **tổng thời gian STW** chứ không chỉ duration của một sự kiện.
+- `0.102s` and `0.106s` are uptime timestamps when the lines were written.
+- `4.042ms` is the official pause duration reported by the JVM.
+- Do not take `0.106s - 0.102s = 4ms` and claim it is more accurate than `4.042ms` — the two uptime values are **rounded** to the decorator's precision.
+- When an application experiences multiple Full GCs, inspect **frequency**, **max**, **p95/p99 pause**, and **total STW time** rather than one event's duration.
 
-### 7.1. `gc,cpu` khác `gc` summary
+### 7.1. `gc,cpu` Differs from `gc` Summary
 
-Dòng:
+The line:
 
 ~~~text
 [info][gc,cpu] GC(0) User=0.00s Sys=0.00s Real=0.00s
 ~~~
 
-trên JDK 24 đã thử có ba trường:
+on the tested JDK 24 has three fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `User` | CPU time ở user mode được ghi nhận trong phạm vi sự kiện. |
-| `Sys` | CPU time ở kernel/system mode. |
-| `Real` | Elapsed (wall-clock) time được tóm tắt cho thống kê CPU, thường in theo giây với độ chính xác hạn chế. |
+| `User` | User-mode CPU time recorded within the event scope. |
+| `Sys` | Kernel/system-mode CPU time. |
+| `Real` | Elapsed (wall-clock) time summarized for CPU stats, typically printed in seconds with limited precision. |
 
-Trong ví dụ, GC pause ~**4 ms**, nên `Real` được in `0.00s` do quy tắc làm tròn/định dạng. **Không được diễn giải `0.00s` là GC mất đúng 0 ms.**
+In the example, the GC pause was ~**4 ms**, so `Real` printed `0.00s` due to rounding/formatting rules. **Do not interpret `0.00s` as GC taking literally 0 ms.**
 
-Với nhiều workers song song, tổng **User CPU time** có thể lớn hơn **Real elapsed time**. Điều này không mâu thuẫn: nhiều worker chạy đồng thời có thể tiêu thụ CPU trên nhiều core. Tuy nhiên, **không dùng tỷ lệ User/Real như thước đo chính xác số workers** vì còn hệ điều hành, scheduler và độ chính xác log.
+With multiple parallel workers, total **User CPU time** can exceed **Real elapsed time**. That is no contradiction: multiple workers running simultaneously consume CPU across multiple cores. Still, **do not use the User/Real ratio as an exact worker-count meter** because of OS, scheduler, and log-precision factors.
 
-### 7.2. Phân biệt các pha và tổng pause
+### 7.2. Distinguishing Phases and Total Pause
 
-Các dòng từ demo:
+Lines from the demo:
 
 ~~~text
 GC(0) Phase 1: Mark live objects 1.898ms
@@ -386,52 +386,52 @@ GC(0) Phase 4: Compact heap 0.149ms
 GC(0) Phase 5: Reset Metadata 0.226ms
 ~~~
 
-Các pha giúp xác định **bước nào tốn thời gian** trong Full GC. Trong ví dụ, **Mark live objects** chiếm một phần đáng kể của các pha được báo.
+Phases help pinpoint **which step is costly** inside Full GC. In the example, **Mark live objects** accounts for a significant share of reported phases.
 
-Nhưng **không được cộng tất cả số ms của mọi dòng phase rồi giả định phải bằng chính xác duration cuối**:
+However, **do not add up the ms of every phase line and expect it to equal the final duration exactly**:
 
-- Có chi phí tổ chức/đồng bộ workers và công việc ngoài các phase đang được in.
-- Có log tổng cha/con, nếu cộng cả hai sẽ **đếm trùng**.
-- Một số phase nội bộ có thể được chạy song song; thời gian từng worker không tương đương elapsed time.
-- Phần trang trí thời gian và độ chính xác tùy cấp độ log/JDK.
+- There is worker setup/synchronization overhead and work outside the printed phases.
+- Parent/child summary lines may exist; summing both **double-counts**.
+- Some internal phases can run in parallel; per-worker time does not equal elapsed time.
+- Time decorators and precision vary by log level/JDK.
 
-Để phân tích pause, lấy **summary duration** làm nguồn tổng, còn **phase durations** để tìm điểm nóng (bottleneck) trong đúng JVM/collector version.
+For pause analysis, take **summary duration** as the total source, and **phase durations** to locate bottlenecks in your exact JVM/collector version.
 
-### 7.3. `MaxGCPauseMillis` không bảo đảm Full GC nằm dưới ngưỡng
+### 7.3. `MaxGCPauseMillis` Does Not Guarantee Full GC Stays Under Threshold
 
-G1 có mục tiêu pause `-XX:MaxGCPauseMillis` ở trạng thái thông thường. Đây là **mục tiêu mềm**, không phải hard real-time guarantee. Full GC là đường fallback STW nặng, có thể vượt mục tiêu đáng kể, đặc biệt khi live set lớn.
+G1 has a pause goal `-XX:MaxGCPauseMillis` for normal operation. It is a **soft goal**, not a hard real-time guarantee. Full GC is a heavy STW fallback path that can significantly exceed the goal, especially with a large live set.
 
-Không kết luận JVM lỗi chỉ vì Full GC pause lớn hơn giá trị target. Cần xem vì sao rơi vào Full GC và cách giảm khả năng kích hoạt nó.
+Do not conclude the JVM has a bug just because Full GC pause exceeded the target. Inspect why it fell into Full GC and how to reduce the chance of triggering it.
 
-## 8. Đọc **mức heap**: `usedBefore->usedAfter(capacity)`
+## 8. Reading **Heap Levels**: `usedBefore->usedAfter(capacity)`
 
-Trong summary:
+In the summary:
 
 ~~~text
 9M->3M(64M)
 ~~~
 
-nghĩa là:
+means:
 
-- **Before:** mức dùng heap ngay trước lần GC, hiện thị khoảng 9 MiB.
-- **After:** mức dùng heap sau lần GC, hiện thị khoảng 3 MiB.
-- **Capacity:** kích thước heap được JVM báo trong sự kiện, khoảng 64 MiB.
+- **Before:** heap usage right before the GC, shown as ~9 MiB.
+- **After:** heap usage after the GC, shown as ~3 MiB.
+- **Capacity:** heap size reported by the JVM in the event, ~64 MiB.
 
-Bảng tách riêng các đại lượng:
+Table separating the quantities:
 
-| Đại lượng | Trong log | Ý nghĩa |
+| Quantity | In Log | Meaning |
 | --- | --- | --- |
-| `usedBefore` | `9M` | Byte heap đang dùng trước khi GC. |
-| `usedAfter` | `3M` | Byte heap còn dùng sau khi GC. |
-| `capacity` | `64M` | Kích thước heap trong summary tại thời điểm ấy. |
-| `reclaimedApprox` | `9M - 3M ≈ 6M` | **Ước lượng** giảm mức used theo số đã làm tròn, không phải bộ đếm byte chính xác. |
-| `freeAfterApprox` | `64M - 3M ≈ 61M` | Ước lượng free trong heap capacity được log, không phải tổng RAM OS còn trống. |
+| `usedBefore` | `9M` | Heap bytes used before GC. |
+| `usedAfter` | `3M` | Heap bytes remaining used after GC. |
+| `capacity` | `64M` | Heap size in the summary at that point. |
+| `reclaimedApprox` | `9M - 3M ≈ 6M` | **Estimate** of reduced used level from rounded numbers, not a byte-exact counter. |
+| `freeAfterApprox` | `64M - 3M ≈ 61M` | Estimated free within logged heap capacity, not total free OS RAM. |
 
-**Chú ý đơn vị:** Trên HotSpot GC log, hậu tố `K/M/G` theo quy ước dung lượng nhị phân thường tương ứng 1024 đơn vị cho mỗi bậc. Không được coi `9M` là một phép đo byte chính xác đến byte: log dạng tổng kết đã làm tròn.
+**Watch the units:** In HotSpot GC logs, `K/M/G` suffixes follow binary capacity conventions, usually 1024 units per step. Do not treat `9M` as a byte-exact measurement: summary logs are rounded.
 
-### 8.1. Dùng `gc+heap=debug` để xem chi tiết hơn
+### 8.1. Using `gc+heap=debug` for Finer Detail
 
-Demo có:
+The demo includes:
 
 ~~~text
 GC(0) ... reserved 65536K, committed 65536K, used 8304K
@@ -439,43 +439,43 @@ GC(0) ... reserved 65536K, committed 65536K, used 8304K
 GC(0) ... reserved 65536K, committed 65536K, used 3317K
 ~~~
 
-Đây là **snapshot heap** ở mức debug, mang độ chi tiết cao hơn summary `9M->3M(64M)`. Không nhầm các đại lượng:
+These are **heap snapshots** at debug level, carrying finer granularity than the `9M->3M(64M)` summary. Do not mix up the quantities:
 
-- `reserved`: vùng địa chỉ ảo đã được dành trước cho heap.
-- `committed`: dung lượng heap mà JVM cam kết để có thể sử dụng; không phải cứ committed là toàn bộ trang vật lý resident.
-- `used`: phần heap đang được đánh dấu sử dụng theo accounting của runtime ở snapshot đó.
-- `-Xmx`: mức tối đa được cấu hình, không luôn bằng capacity hiện tại.
+- `reserved`: virtual address space reserved for the heap.
+- `committed`: heap capacity the JVM has committed for potential use; committed does not mean all physical pages are resident.
+- `used`: heap portion marked as in use per runtime accounting in that snapshot.
+- `-Xmx`: configured maximum, not always equal to current capacity.
 
-Trong lab đặt `-Xms64m -Xmx64m`, nên reserved/committed/capacity cùng 64 MiB ở lần thử. Trên JVM có `-Xms` nhỏ hơn `-Xmx`, **capacity có thể tăng/giảm**, vì vậy đừng lấy con số trong ngoặc của một sự kiện làm “heap được cố định mãi mãi”.
+Because the lab set `-Xms64m -Xmx64m`, reserved/committed/capacity all matched 64 MiB in the test. On JVMs with `-Xms` smaller than `-Xmx`, **capacity can grow/shrink**, so do not take the number in parentheses from one event as "the heap is permanently fixed."
 
-### 8.2. Heap used giảm không đồng nghĩa live set giảm đúng bấy nhiêu đối tượng
+### 8.2. Lower Heap Used Does Not Mean the Live Set Shrank by Exactly That Many Objects
 
-Từ `9M->3M` chỉ có thể biết **mức heap used giảm**. Không có bằng chứng rằng:
+From `9M->3M`, you only know **heap used dropped**. There is no proof that:
 
-- Chính xác 6 MiB Java objects đã bị thu hồi, tới từng byte.
-- Mọi đối tượng ở vùng young đã chết.
-- Không có đối tượng nào được di chuyển sang old region.
-- 3 MiB còn lại là toàn bộ memory footprint của process.
-- Ứng dụng không có memory leak.
-- GC đã giải quyết vĩnh viễn áp lực heap.
+- Exactly 6 MiB of Java objects were reclaimed, down to the byte.
+- Every object in the young area died.
+- No objects were promoted to old regions.
+- The remaining 3 MiB is the process's entire memory footprint.
+- The application has no memory leak.
+- GC permanently solved heap pressure.
 
-Với một lỗi memory leak, sau Full GC `usedAfter` có thể tiếp tục tăng qua nhiều chu kỳ. Để kết luận, xem **xu hướng sau GC** cùng workload, heap dump/JFR, retention paths và số liệu phân bổ, không chỉ một dòng GC.
+With a memory leak, post-Full-GC `usedAfter` can keep rising across cycles. To conclude, inspect **post-GC trends** alongside workload, heap dump/JFR, retention paths, and allocation metrics, not a single GC line.
 
-### 8.3. Heap không phải metaspace, native memory hay RSS
+### 8.3. Heap Is Not Metaspace, Native Memory, or RSS
 
-G1 log có thể kèm:
+G1 logs may include:
 
 ~~~text
 GC(0) Metaspace: 122K(320K)->122K(320K)
 ~~~
 
-Metaspace là bộ nhớ **metadata lớp** và không phải cùng đại lượng `9M->3M(64M)` của Java heap. Ngoài heap, JVM có stacks, code cache, direct buffers, native allocations và những vùng khác.
+Metaspace is **class metadata** memory and is not the same quantity as the Java heap's `9M->3M(64M)`. Outside the heap, the JVM uses stacks, code cache, direct buffers, native allocations, and other areas.
 
-Trong container, memory usage của process/cgroup cũng không đơn giản bằng heap used. **Không** dùng dòng GC summary để khẳng định “container chỉ dùng 3 MiB RAM”.
+In containers, process/cgroup memory usage is also not simply heap used. **Do not** use a GC summary line to claim "the container only uses 3 MiB of RAM."
 
-## 9. Đọc G1 regions: Eden, Survivor, Old, Humongous
+## 9. Reading G1 Regions: Eden, Survivor, Old, Humongous
 
-G1 chia heap thành **regions**, có các vai trò như Eden, Survivor, Old và Humongous. Với `-Xlog:gc+heap=info`, có thể thấy:
+G1 divides the heap into **regions**, with roles such as Eden, Survivor, Old, and Humongous. With `-Xlog:gc+heap=info`, you may see:
 
 ~~~text
 GC(0) Eden regions: 7->0(14)
@@ -484,74 +484,74 @@ GC(0) Old regions: 2->3
 GC(0) Humongous regions: 2->2
 ~~~
 
-Cách đọc:
+How to read:
 
-- `Eden regions: 7->0(14)`: số vùng Eden thay đổi từ 7 xuống 0; số trong ngoặc là **thông tin target/size** theo ngữ nghĩa của dòng log và JDK, không phải heap bytes.
-- `Survivor regions: 0->0(0)`: số vùng Survivor theo thống kê đó không đổi.
-- `Old regions: 2->3`: số vùng Old sau GC có thể tăng do **đối tượng sống được sắp xếp/chuyển vị trí**; không có mâu thuẫn khi **tổng heap used lại giảm**.
-- `Humongous regions: 2->2`: số vùng được G1 dành cho các đối tượng lớn theo cơ chế humongous không đổi trong sự kiện.
+- `Eden regions: 7->0(14)`: Eden region count changed from 7 to 0; the parenthesized number is **target/size info** per log-line semantics and JDK, not heap bytes.
+- `Survivor regions: 0->0(0)`: Survivor region count in those stats stayed unchanged.
+- `Old regions: 2->3`: Old region count after GC can rise as **live objects are arranged/relocated**; there is no contradiction when **total heap used drops**.
+- `Humongous regions: 2->2`: regions dedicated by G1 to large objects under humongous handling did not change during the event.
 
-**Không** đọc “Old regions 2->3” thành “old heap đã tăng đúng 1 MiB live data” nếu thiếu dữ liệu. Region count, số byte dùng và residency là các đại lượng khác nhau.
+**Do not** read "Old regions 2->3" as "old heap grew by exactly 1 MiB of live data" without supporting data. Region count, bytes used, and residency are distinct metrics.
 
-### 9.1. Humongous allocation có thể tăng áp lực
+### 9.1. Humongous Allocation Can Raise Pressure
 
-Đối tượng rất lớn trong G1 có thể được đặt trực tiếp trong một số vùng dành cho **humongous objects**. Điều này có thể gây áp lực lên những vùng lớn liền kề, đặc biệt trong các workload cấp phát mảng lớn.
+Very large objects in G1 can be placed directly in regions reserved for **humongous objects**. This can put pressure on contiguous large areas, especially in workloads allocating large arrays.
 
-Nếu log có Full GC liên quan áp lực allocation, hãy xem:
+If logs show Full GC tied to allocation pressure, check:
 
 - `Humongous regions: X->Y`.
 - `Old regions: X->Y`.
-- Dòng `Evacuation Failure: Allocation` nếu có.
-- Dòng GC trước đó và tình trạng concurrent marking.
-- Heap region size thực tế, ví dụ dòng `Heap Region Size: 1M` trong lab.
+- `Evacuation Failure: Allocation` lines if present.
+- Preceding GC lines and concurrent marking status.
+- Actual heap region size, e.g., `Heap Region Size: 1M` in the lab.
 
-**Không khuyến nghị thay `-XX:G1HeapRegionSize` ngay** chỉ vì thấy humongous regions. Hãy kiểm chứng allocation profile, heap sizing và tài liệu tuning của JDK hiện hành.
+**Do not recommend changing `-XX:G1HeapRegionSize` immediately** just from seeing humongous regions. Verify allocation profiles, heap sizing, and tuning docs for your active JDK.
 
-### 9.2. Region size không phải “mỗi object dùng nguyên một region”
+### 9.2. Region Size Does Not Mean "Every Object Uses a Full Region"
 
-Region là đơn vị quản lý của G1, không phải mỗi Java object đều chiếm đúng một region. Những vùng thông thường chứa nhiều đối tượng, trong khi humongous objects có quy tắc khác. Không nhân “số live objects × region size” để tính heap.
+A region is G1's management unit; not every Java object takes an entire region. Regular regions hold many objects, while humongous objects follow different rules. Do not multiply "live objects × region size" to compute heap size.
 
-## 10. Xác minh **Full GC song song** từ nhật ký workers
+## 10. Verifying **Parallel Full GC** from Worker Logs
 
-Một dòng đặc biệt quan trọng của lab:
+An especially important line from the lab:
 
 ~~~text
 GC(0) Using 2 workers of 2 for full compaction
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Sự kiện `GC(0)` đang sử dụng **hai worker** cho công việc full compaction.
-- Đây là **G1 Full GC** theo dòng `Pause Full (System.gc())` cùng ID.
-- Flag `-XX:ParallelGCThreads=2` trong lab góp phần giới hạn/định hình số worker.
-- Việc dùng nhiều workers là một **đặc tính được JEP 307 phát triển từ Java 10** và vẫn liên quan trong JDK hiện đại.
+- Event `GC(0)` is using **two workers** for full compaction work.
+- This is a **G1 Full GC** per the `Pause Full (System.gc())` line with the same ID.
+- Flag `-XX:ParallelGCThreads=2` in the lab helped cap/shape the worker count.
+- Using multiple workers is a **capability developed by JEP 307 since Java 10** and remains relevant in modern JDKs.
 
-**Không** suy ra rằng “số workers luôn bằng `ParallelGCThreads`”. JVM có thể dùng ít workers hơn mức tối đa tùy heap size, số CPU được nhìn thấy, quota và lượng việc. Dòng log **Using N workers of M** phản ánh lựa chọn thực tế của **sự kiện đó**.
+**Do not** infer that "worker count always equals `ParallelGCThreads`." The JVM can use fewer workers than the max depending on heap size, visible CPUs, quotas, and work volume. The **`Using N workers of M`** log line reflects the actual choice for **that event**.
 
-### 10.1. Ba cờ/thông số rất dễ nhầm
+### 10.1. Three Very Easily Confused Flags/Parameters
 
-| Tùy chọn | Vai trò | Không nên hiểu là |
+| Option | Role | Should Not Be Understood As |
 | --- | --- | --- |
-| `-XX:+UseG1GC` | Chọn collector **G1**. | Bật một Full GC cụ thể. |
-| `-XX:ParallelGCThreads=N` | Điều chỉnh số GC workers dùng cho các pause song song, theo heuristics. | Buộc mọi pause có đúng N threads hoặc đổi collector thành Parallel GC. |
-| `-XX:ConcGCThreads=N` | Điều chỉnh số worker cho công việc GC **concurrent** (nếu hỗ trợ/áp dụng). | Thay thế `ParallelGCThreads` để điều khiển full compaction. |
-| `-XX:+UseParallelGC` | Chọn **Parallel GC collector** khác. | Bật “G1 Parallel Full GC” trên G1. |
+| `-XX:+UseG1GC` | Selects the **G1** collector. | Enabling a specific Full GC. |
+| `-XX:ParallelGCThreads=N` | Tunes GC workers used for parallel pauses, per heuristics. | Forcing every pause to use N threads or switching collector to Parallel GC. |
+| `-XX:ConcGCThreads=N` | Tunes workers for **concurrent** GC work (where supported/applicable). | Replacing `ParallelGCThreads` to control full compaction. |
+| `-XX:+UseParallelGC` | Selects the different **Parallel GC collector**. | Enabling "G1 Parallel Full GC" on G1. |
 
-Nếu đang chẩn đoán Full GC của G1, cần biết **collector hiện dùng** và đọc `gc,task` cho **đúng GC ID**. Không so sánh worker count của Young GC với Full GC mà không phân biệt event.
+When diagnosing G1 Full GC, confirm the **active collector** and read `gc,task` for the **exact GC ID**. Do not compare Young GC worker counts with Full GC without separating events.
 
-### 10.2. Nhiều workers không bảo đảm throughput hoặc latency tốt hơn
+### 10.2. More Workers Do Not Guarantee Better Throughput or Latency
 
-- Tăng worker count có thể gây overhead đồng bộ.
-- CPU quota trong container có thể nhỏ hơn số core trên host.
-- Nếu live set thấp, nhiều workers có thể không tận dụng đủ.
-- Full GC vẫn dừng application threads.
-- Hiệu năng còn phụ thuộc layout heap, memory bandwidth, cache và tốc độ xử lý của JVM.
+- Increasing worker count can introduce synchronization overhead.
+- Container CPU quotas may be smaller than host core counts.
+- With a small live set, many workers may be underutilized.
+- Full GC still stops application threads.
+- Performance also depends on heap layout, memory bandwidth, caches, and JVM processing speed.
 
-Chỉ thay worker flags khi có **benchmark và lý do rõ ràng**; đừng coi tăng `ParallelGCThreads` là “thuốc chữa” mọi Full GC dài.
+Only change worker flags when backed by **benchmarks and clear rationale**; do not treat raising `ParallelGCThreads` as a "cure" for every long Full GC.
 
-## 11. Phân biệt Young/Mixed/Full/Concurrent trong một timeline
+## 11. Distinguishing Young/Mixed/Full/Concurrent in a Timeline
 
-Một log G1 production có thể gồm nhiều loại sự kiện. Những chuỗi nhận diện thường gặp:
+A production G1 log can include multiple event types. Common identification strings:
 
 ~~~text
 Pause Young (Normal) (G1 Evacuation Pause)
@@ -562,34 +562,34 @@ Pause Full (G1 Compaction Pause)
 Pause Full (System.gc())
 ~~~
 
-**Không được đếm tất cả các dòng có chữ `Pause` là Full GC.** Một số G1 pauses liên quan Young/Mixed hoặc giai đoạn của chu trình marking, và đều có cấu trúc riêng.
+**Do not count every line containing `Pause` as Full GC.** Some G1 pauses relate to Young/Mixed or stages of the marking cycle, each with its own structure.
 
-| Loại | Tính chất chung | Quan tâm khi phân tích |
+| Type | General Nature | What to Focus On During Analysis |
 | --- | --- | --- |
-| Young collection | STW pause cho young regions. | Tần suất, young size, allocation rate, pause ms. |
-| Mixed collection | STW pause thu cả young và một số old regions. | Old occupancy, tiến trình reclaimed space. |
-| Concurrent Mark Cycle | Có công việc concurrent với ứng dụng cùng các pause ngắn. | Marking có hoàn thành kịp trước áp lực heap không? |
-| Full GC | STW xử lý/compact heap trên đường fallback hoặc yêu cầu tường minh. | Cause, trước/sau heap, duration, workers, sự kiện trước đó. |
+| Young collection | STW pause for young regions. | Frequency, young size, allocation rate, pause ms. |
+| Mixed collection | STW pause collecting young plus some old regions. | Old occupancy, space-reclamation progress. |
+| Concurrent Mark Cycle | Has work concurrent with the app alongside short pauses. | Does marking complete in time before heap pressure? |
+| Full GC | STW whole-heap processing/compaction on fallback or explicit request. | Cause, before/after heap, duration, workers, prior events. |
 
-**Quan trọng:** Không nên lập biểu đồ “Full GC rate” bằng cách tìm mỗi chuỗi `GC(`. Mỗi GC ID có thể sinh rất nhiều dòng; cần chọn **summary events** và **loại sự kiện**.
+**Important:** Do not plot "Full GC rate" by matching every string `GC(`. A single GC ID can emit many lines; pick **summary events** and **event types**.
 
-## 12. Đọc **heap pressure** từ một chuỗi GC, không từ một ảnh tĩnh
+## 12. Reading **Heap Pressure** from a GC Sequence, Not a Static Snapshot
 
-Một Full GC dài có thể xuất phát từ áp lực old generation hoặc mất khả năng evacuation. Cách điều tra đúng:
+A long Full GC can stem from old-generation pressure or failed evacuation. Proper investigation:
 
-1. Tìm `Pause Full` summary và ghi **GC ID, cause, duration, usedBefore/After/capacity**.
-2. Xem **5–10 sự kiện GC trước đó** (hoặc khoảng thời gian phù hợp) để biết heap có liên tục tăng và dọn không hiệu quả không.
-3. Quan sát `usedAfter` ở các GC liên tiếp: live set có đang leo thang không?
-4. Tìm cảnh báo `Evacuation Failure: Allocation`, các dòngเกี่ยว tới humongous regions và concurrent marking.
-5. Kiểm tra `-Xmx`, container limits, allocation rate và workload vào thời điểm sự cố.
-6. Đối chiếu application logs/APM: timeout, request backlog, retry storm hay batch lớn có cùng timestamp không?
-7. Nếu cần, thu JFR/heap dump có kiểm soát và xem retention paths.
+1. Find the `Pause Full` summary and record **GC ID, cause, duration, usedBefore/After/capacity**.
+2. Check the **preceding 5–10 GC events** (or an appropriate time window) to see if heap usage climbed steadily and collections reclaimed poorly.
+3. Track `usedAfter` across consecutive GCs: is the live set escalating?
+4. Look for `Evacuation Failure: Allocation` warnings, lines about humongous regions, and concurrent marking.
+5. Check `-Xmx`, container limits, allocation rate, and workload at the incident time.
+6. Correlate with application logs/APM: did timeouts, request backlogs, retry storms, or large batches align in timestamp?
+7. If needed, capture JFR/heap dump under controlled conditions and check retention paths.
 
-**Không** kết luận memory leak chỉ từ một Full GC. Memory leak cần bằng chứng về các đối tượng bị giữ không cần thiết qua thời gian; GC logs giúp nhận diện áp lực và xu hướng, nhưng không tự chỉ ra reference chain gây giữ đối tượng.
+**Do not** conclude a memory leak from one Full GC. Memory leaks require evidence of objects retained unnecessarily over time; GC logs help spot pressure and trends, yet do not pinpoint reference chains holding objects.
 
-### 12.1. Đọc `usedAfter` qua nhiều GC
+### 12.1. Reading `usedAfter` Across Multiple GCs
 
-Giả sử ba lần GC cuối đều là Full GC và ghi:
+Suppose the last three GCs were all Full GCs reporting:
 
 ~~~text
 GC(101) Pause Full (...) 850M->700M(1024M) 310ms
@@ -597,25 +597,25 @@ GC(205) Pause Full (...) 910M->790M(1024M) 480ms
 GC(308) Pause Full (...) 990M->920M(1024M) 720ms
 ~~~
 
-**Đây là dữ liệu giả định để luyện phân tích, không phải log thực nghiệm của demo.**
+**This is hypothetical data for practicing analysis, not an experimental log from the demo.**
 
-Có thể rút ra:
+You can observe:
 
-- Mức `usedAfter` tăng 700→790→920 MiB trong chuỗi được quan sát.
-- Mức pause cũng tăng trong ba sự kiện.
-- Cần điều tra vì sao ngày càng nhiều heap còn sống sau Full GC: workload hợp lệ tăng, cache giữ đối tượng, hoặc memory leak.
+- `usedAfter` rose 700→790→920 MiB across the observed sequence.
+- Pause durations also climbed across the three events.
+- Investigate why more heap stayed alive after Full GC: legitimate workload growth, cache retention, or a memory leak.
 
-**Không được tự kết luận** chỉ có leak hoặc chỉ do Full GC. Cần thêm thời gian, input và dữ liệu object retention.
+**Do not auto-conclude** only a leak or only Full GC. Gather more timeline, inputs, and object-retention data.
 
-### 12.2. Tình huống heap gần đầy nhưng GC giải phóng ít
+### 12.2. Heap Nearly Full While GC Frees Very Little
 
-Nếu `usedBefore≈usedAfter≈capacity` trong các Full GCs, phần lớn dung lượng có thể đang bị giữ bởi các đối tượng còn reachable hoặc GC không đủ điều kiện thu hồi. Hệ thống có thể tiếp tục gặp áp lực allocation/OOME.
+If `usedBefore≈usedAfter≈capacity` across Full GCs, most capacity may be occupied by still-reachable objects or GC cannot reclaim enough. The system may keep suffering allocation pressure/OOME.
 
-Nhưng phải xác định **capacity đang thay đổi không**, collector, nguyên nhân Full GC và giới hạn container. Không dùng một tỉ lệ đơn lẻ để quyết định tăng heap hay sửa code.
+Still confirm **whether capacity is resizing**, the collector, Full GC cause, and container limits. Do not rely on a single ratio to decide between raising heap or changing code.
 
-## 13. Làm sao tìm đúng sự kiện trong log bằng lệnh shell?
+## 13. Finding the Right Events in Logs Using Shell Commands
 
-Sau khi có `gc.log`:
+Once you have `gc.log`:
 
 Linux/macOS:
 
@@ -633,60 +633,60 @@ Select-String -Path gc.log -Pattern 'full compaction'
 Select-String -Path gc.log -Pattern 'GC\(0\)'
 ~~~
 
-**Chú ý:** Cú pháp PowerShell `-Pattern` dùng regex. Muốn tìm các dấu ngoặc của `GC(0)` như ký tự thường, cần escape thành `GC\(0\)` trong pattern; còn `grep` không dùng `-E` với pattern đơn giản có thể có quy tắc khác tùy grep flavor.
+**Note:** PowerShell `-Pattern` uses regex. To match literal parentheses in `GC(0)`, escape them as `GC\(0\)`; meanwhile `grep` without `-E` on simple patterns may follow different escaping rules depending on the grep flavor.
 
-### 13.1. Tách summary và worker/phases bằng đúng GC ID
+### 13.1. Isolating Summary and Workers/Phases by Exact GC ID
 
-Một quy trình:
+A workflow:
 
-1. Tìm `Pause Full` để lấy **GC(n)**.
-2. Lọc **GC(n)** để xem các dòng cùng sự kiện.
-3. Tìm `Using N workers ... full compaction` trong nhóm.
-4. Đọc các pha `Mark live objects`, `Prepare compaction`, `Adjust pointers`, `Compact heap`, `Reset Metadata`.
-5. Đọc `gc+heap` trước và sau.
-6. Ghi lại **cause, before/after/capacity, pause ms**.
-7. Đối chiếu với các sự kiện khác theo timeline.
+1. Search `Pause Full` to get **GC(n)**.
+2. Filter **GC(n)** to view lines for the same event.
+3. Look for `Using N workers ... full compaction` in that group.
+4. Read `Mark live objects`, `Prepare compaction`, `Adjust pointers`, `Compact heap`, `Reset Metadata` phases.
+5. Read `gc+heap` before and after.
+6. Record **cause, before/after/capacity, pause ms**.
+7. Cross-reference with other events along the timeline.
 
-**Đừng** viết parser bằng cách lấy ngẫu nhiên chuỗi đầu tiên chứa `M->` mà chưa biết đó là GC nào và đang là summary hay region metric.
+**Do not** write a parser grabbing the first arbitrary string containing `M->` without knowing which GC it belongs to or whether it is a summary or a region metric.
 
-### 13.2. Khi định viết parser tự động
+### 13.2. When Writing an Automated Parser
 
-GC log có thể thay đổi định dạng giữa các bản JDK, các collector và log levels; tài liệu Oracle cũng lưu ý format chi tiết **không được cam kết bất biến**. Vì vậy:
+GC log formats can change across JDK versions, collectors, and log levels; Oracle documentation also notes detailed formats **are not guaranteed immutable**. Therefore:
 
-- Lưu đầy đủ JDK vendor/version, collector và command line của tiến trình.
-- Tách theo **GC ID** và tag/message type.
-- Xử lý nhiều event với nhiều cặp ngoặc trong reason.
-- Xác định rõ đơn vị `K/M/G` và làm tròn.
-- Không ép mọi collector vào cùng regex.
-- Dùng thư viện phân tích GC logs có hỗ trợ phiên bản JVM tương ứng khi cần production analytics.
+- Store full JDK vendor/version, collector, and process command line.
+- Separate by **GC ID** and tag/message type.
+- Handle events with multiple parenthesized reason groups.
+- Clarify `K/M/G` units and rounding.
+- Do not force every collector through the same regex.
+- Use GC log analysis libraries supporting your target JVM version for production analytics.
 
-Nếu chỉ cần xác minh thủ công, `grep` hoặc `Select-String` thường đủ; parser phức tạp không phải yêu cầu của bài học này.
+For manual verification, `grep` or `Select-String` usually suffices; complex parsers are outside this lesson's scope.
 
-## 14. Tổng hợp số liệu phục vụ báo cáo sự cố
+## 14. Compiling Metrics for an Incident Report
 
-Một bảng sự kiện hữu ích:
+A useful event table:
 
-| Trường | Ý nghĩa | Đơn vị |
+| Field | Meaning | Unit |
 | --- | --- | --- |
-| `jvm_id`/PID | Tiến trình Java được phân tích. | text/ID |
-| `event_id` | `GC(n)` trong JVM. | số |
-| `time` | Uptime hoặc timestamp gắn vào sự kiện. | s/ISO time |
-| `collector` | G1 hay collector khác. | text |
+| `jvm_id`/PID | Java process being analyzed. | text/ID |
+| `event_id` | `GC(n)` within the JVM. | number |
+| `time` | Uptime or timestamp attached to the event. | s/ISO time |
+| `collector` | G1 or another collector. | text |
 | `event_type` | Full / Young / Mixed / concurrent. | text |
-| `cause` | Nhãn cause thực sự trong log. | text |
-| `used_before` | Mức heap used trước sự kiện. | byte/MiB |
-| `used_after` | Mức heap used sau sự kiện. | byte/MiB |
-| `heap_capacity` | Sức chứa heap lúc sự kiện. | byte/MiB |
+| `cause` | Actual cause label in the log. | text |
+| `used_before` | Heap used before the event. | byte/MiB |
+| `used_after` | Heap used after the event. | byte/MiB |
+| `heap_capacity` | Heap capacity at the event. | byte/MiB |
 | `pause_ms` | Wall-clock pause duration. | ms |
-| `workers` | GC workers báo dùng cho Full GC nếu có. | số |
-| `notable_phases` | Pha tốn thời gian, theo log. | ms |
+| `workers` | GC workers reported for Full GC if present. | number |
+| `notable_phases` | Time-consuming phases per log. | ms |
 | `context` | Evacuation failure, humongous, marking, workload. | text |
 
-**Không lấy GC IDs từ hai process khác nhau ghép thành một timeline duy nhất** mà thiếu PID/timestamp; `GC(0)` có thể có ở hàng nghìn JVM khác nhau.
+**Do not merge GC IDs from two different processes into one timeline** without PID/timestamps; `GC(0)` appears in thousands of separate JVMs.
 
-### 14.1. Tính tỉ lệ giảm heap
+### 14.1. Computing Heap Reduction Ratio
 
-Trong demo:
+In the demo:
 
 ~~~text
 before≈9 MiB
@@ -695,223 +695,223 @@ reclaimed≈6 MiB
 reclaimed_ratio≈(9-3)/9 ≈ 66.7%
 ~~~
 
-Đây là **minh họa tính toán từ số hiển thị đã làm tròn**, không phải kết quả chính xác tới byte hoặc hiệu quả thực tế của GC. Với phân tích tự động, ưu tiên lấy dữ liệu có độ chính xác cao hơn nếu log cung cấp và giải thích rõ cách chuyển đơn vị.
+This is an **illustrative calculation from rounded display figures**, not byte-exact truth or actual GC efficiency. For automated analysis, prefer higher-precision data if logs provide it and clearly document unit conversions.
 
-Không đánh giá GC là “tốt” chỉ vì reclaimed ratio cao: việc thu hồi nhiều byte có thể vẫn mất quá lâu, còn usedAfter tăng có thể phù hợp với workload hiện tại.
+Do not judge GC as "good" just because the reclaimed ratio is high: reclaiming many bytes can still take too long, while rising `usedAfter` may match the active workload.
 
-### 14.2. Kết hợp pause duration và mức heap
+### 14.2. Combining Pause Duration and Heap Level
 
-Đối với incident review:
+For incident reviews:
 
-- **Duration dài + usedAfter thấp:** có thể dọn được nhiều nhưng pause ảnh hưởng latency; cần xem loại GC, cause và phases.
-- **Duration dài + usedAfter gần capacity:** đáng lo về live set/pressure và khả năng tiếp tục allocation.
-- **Full GC do `System.gc()` lặp lại:** ưu tiên xác định nguồn gọi tường minh; đừng tự kết luận thiếu heap.
-- **Evacuation failures + Full GC dưới tải:** xem allocation pressure, humongous objects, marking không kịp và heap size.
-- **Duration tăng cùng live set:** có thể làm Full GC nặng hơn, nhưng cần thêm dữ liệu để phân biệt tác động CPU/quota và cấu trúc heap.
+- **Long duration + low usedAfter:** may have cleaned a lot yet pause hurt latency; inspect GC type, cause, and phases.
+- **Long duration + usedAfter near capacity:** concerning for live set/pressure and continued allocation viability.
+- **Repeated Full GCs due to `System.gc()`:** prioritize locating the explicit caller; do not automatically conclude heap shortage.
+- **Evacuation failures + Full GC under load:** inspect allocation pressure, humongous objects, slow marking, and heap size.
+- **Duration rising alongside live set:** can make Full GC heavier, yet more data is needed to separate CPU/quota effects from heap layout.
 
-## 15. Điều chỉnh G1: ưu tiên bằng chứng, không chạy theo một cờ
+## 15. Tuning G1: Prioritize Evidence, Do Not Chase a Flag
 
-Oracle Garbage-First tuning guide khuyến nghị **bắt đầu từ cấu hình G1 mặc định**, thường chỉ cấu hình heap maximum `-Xmx` và mục tiêu pause nếu thật sự cần. Khi gặp nhiều Full GCs, đừng tăng hàng loạt mọi flags theo một danh sách trên mạng.
+Oracle's Garbage-First tuning guide recommends **starting from default G1 settings**, typically configuring only maximum heap `-Xmx` and a pause goal if truly needed. When facing frequent Full GCs, do not crank dozens of flags from an online list.
 
-Hướng điều tra:
+Investigation sequence:
 
-1. **Xác nhận cause:** System.gc hay áp lực allocation?
-2. **Xem old/humongous occupancy** trước các Full GCs.
-3. **Xem marking và mixed collection** có thu hồi đủ không.
-4. **Xem allocation rate** và lượng object sống lâu.
-5. **Kiểm tra giới hạn heap/container** — heap có đủ thời gian và không gian để hoàn thành concurrent marking?
-6. **Đo lại** sau thay đổi code/workload hoặc cấu hình.
+1. **Confirm cause:** `System.gc()` or allocation pressure?
+2. **Check old/humongous occupancy** before Full GCs.
+3. **Check marking and mixed collections** to see if they reclaim enough.
+4. **Check allocation rate** and volume of long-lived objects.
+5. **Check heap/container limits** — does the heap have enough time and space to finish concurrent marking?
+6. **Re-measure** after code/workload or config changes.
 
-### 15.1. Với áp lực Full GC do cấp phát
+### 15.1. For Allocation-Pressure Full GCs
 
-Các hướng có thể đáng cân nhắc **sau khi có bằng chứng**:
+Directions worth considering **once evidence exists**:
 
-- Giảm những đối tượng được giữ lâu ngoài nhu cầu.
-- Giảm allocation rate, batch size hoặc vòng đời object tạm quá lớn.
-- Xem lại các mảng lớn/humongous allocations.
-- Tăng heap nếu dữ liệu live set và giới hạn RAM cho phép, để G1 có thêm thời gian marking.
-- Kiểm tra tốc độ concurrent marking và chính sách kích hoạt marking sớm.
-- Điều chỉnh mục tiêu pause trong phạm vi hợp lý, benchmark trên tải thực.
+- Reduce objects retained longer than needed.
+- Lower allocation rate, batch size, or oversized temporary-object lifetimes.
+- Review large arrays/humongous allocations.
+- Increase heap if live data and RAM limits allow, giving G1 more marking time.
+- Inspect concurrent marking speed and early marking initiation policies.
+- Adjust the pause target within a reasonable range and benchmark under real load.
 
-Không có một cấu hình chung cho mọi ứng dụng. Việc thay đổi `-XX:ParallelGCThreads`, `-XX:ConcGCThreads` hoặc `-XX:G1HeapRegionSize` cần lý do và dữ liệu, không phải phản ứng đầu tiên cho mỗi lần Full GC.
+No single configuration fits every application. Changing `-XX:ParallelGCThreads`, `-XX:ConcGCThreads`, or `-XX:G1HeapRegionSize` requires rationale and data, not a knee-jerk reaction to every Full GC.
 
-### 15.2. Với `System.gc()` lặp lại
+### 15.2. For Repeated `System.gc()`
 
-- Tìm lớp/phần code hay công cụ phát yêu cầu.
-- Bỏ lời gọi nếu không có lý do nghiệp vụ chính đáng.
-- Nếu không sửa được source, đánh giá các cờ `DisableExplicitGC` hoặc `ExplicitGCInvokesConcurrent` trên HotSpot/G1 và kiểm thử tác động.
-- Không khẳng định cờ nào “tốt nhất” khi thiếu thông tin về libraries có semantics hoặc resource management đặc thù.
+- Locate the class/code or tool issuing requests.
+- Remove the call if there is no sound business reason.
+- If source cannot be modified, evaluate `DisableExplicitGC` or `ExplicitGCInvokesConcurrent` on HotSpot/G1 and test impact.
+- Do not claim any flag is "best" without knowing about libraries with special semantics or resource management.
 
-### 15.3. Khi `OutOfMemoryError` xuất hiện
+### 15.3. When `OutOfMemoryError` Occurs
 
-Dòng `Pause Full` không phải chứng cứ đầy đủ cho nguyên nhân OOME. Phải xác định loại lỗi: `Java heap space`, `Metaspace`, `Direct buffer memory`, `unable to create native thread` hoặc container OOM kill có bản chất khác nhau.
+A `Pause Full` line is not complete proof of the OOME cause. Identify the exact error type: `Java heap space`, `Metaspace`, `Direct buffer memory`, `unable to create native thread`, or container OOM kill have distinct natures.
 
-GC log giúp biết heap events; các lỗi liên quan native memory hoặc cgroup cần additional diagnostics. Không tăng `-Xmx` tùy tiện nếu container đang bị OOM kill do tổng RAM vượt giới hạn.
+GC logs reveal heap events; native-memory or cgroup issues require additional diagnostics. Do not raise `-Xmx` arbitrarily if the container is being OOM-killed for exceeding total RAM limits.
 
-## 16. Những sai lầm khi đọc GC log
+## 16. Mistakes When Reading GC Logs
 
-| Ngộ nhận | Vì sao sai | Cách đọc đúng |
+| Misconception | Why It Is Wrong | Correct Reading |
 | --- | --- | --- |
-| `Pause Full` nghĩa là JVM đã hết heap. | Full GC có thể do `System.gc()` tường minh. | Đọc **cause** và sự kiện trước đó. |
-| `System.gc()` luôn bắt buộc Full GC ở mọi JVM. | JVM/flags có thể bỏ qua hoặc chuyển sang concurrent. | Xem GC log thực tế của môi trường. |
-| G1 Full GC song song nghĩa là application threads vẫn chạy. | **Parallel workers** khác **concurrent with app**. | Full GC là STW. |
-| `-XX:+UseParallelGC` là cách bật parallel Full GC cho G1. | Flag này chọn một collector khác. | Dùng G1 và đọc `gc,task`; JEP 307 đã có từ Java 10. |
-| `Using 2 workers` nghĩa mọi GC đều có đúng 2 threads. | Worker count phụ thuộc từng event và heuristics. | Đọc worker count cùng `GC(n)`. |
-| `9M->3M(64M)` nghĩa “đã tiết kiệm chính xác 6 MiB RAM hệ thống”. | Đây là heap used đã làm tròn, không phải RSS. | Tách heap accounting với process/container memory. |
-| `(64M)` luôn là `-Xmx`. | Heap capacity có thể tăng/giảm. | Đọc initial/max/committed/reserved riêng. |
-| `4.042ms` là CPU time của một worker. | Là elapsed pause duration. | Xem `gc,cpu` khi cần CPU. |
-| `Real=0.00s` nghĩa dừng 0 ms. | Log giây làm tròn; pause vài ms vẫn có thể in 0.00s. | Tin summary duration ms cho pause. |
-| Cộng mọi phase time luôn bằng Full GC pause. | Có overhead/parent-child phase/parallel work. | Dùng summary tổng và phase để tìm bottleneck. |
-| Có nhiều `GC(0)` nên đã có nhiều GC. | Một GC ID có thể xuất hiện ở nhiều dòng. | Nhóm theo ID trong **một JVM**. |
-| `Eden regions 7->0` nghĩa 7 đối tượng bị xóa. | Region là đơn vị vùng bộ nhớ, không phải object. | Đọc region count đúng nghĩa. |
-| `Old regions 2->3` chắc chắn memory leak. | Có thể do sắp xếp đối tượng sống. | Xem `usedAfter` và xu hướng qua nhiều lần. |
-| G1 Mixed GC và Full GC tương đương. | Mixed chỉ chọn một số vùng old + young. | Phân loại đúng event_type. |
-| Chỉ nhìn một dòng Full GC để kết luận heap leak. | Thiếu xu hướng retention và input. | Kết hợp nhiều GC, JFR/heap dump nếu cần. |
-| Bật `-Xlog:gc*=debug` suốt đời ứng dụng không có chi phí. | Log có overhead, dữ liệu lớn. | Bật khi cần, rotation và bảo mật. |
-| Chỉ cần GC pause log để chứng minh request latency. | Request có nhiều thành phần và lịch chạy. | Ghép APM, timestamp, PID và workload. |
-| Full GC dài hơn `MaxGCPauseMillis` là lỗi JVM. | Mục tiêu pause là soft goal, Full GC fallback. | Điều tra trigger và giảm Full GC. |
+| `Pause Full` means the JVM ran out of heap. | Full GC can come from explicit `System.gc()`. | Read **cause** and prior events. |
+| `System.gc()` always forces Full GC on every JVM. | JVM/flags can ignore it or switch to concurrent. | Check actual GC logs of the environment. |
+| Parallel G1 Full GC means application threads keep running. | **Parallel workers** differ from **concurrent with app**. | Full GC is STW. |
+| `-XX:+UseParallelGC` enables parallel Full GC for G1. | That flag picks a different collector. | Use G1 and read `gc,task`; JEP 307 has existed since Java 10. |
+| `Using 2 workers` means every GC uses exactly 2 threads. | Worker count depends on each event and heuristics. | Read worker count alongside `GC(n)`. |
+| `9M->3M(64M)` means "saved exactly 6 MiB of system RAM." | This is rounded heap used, not RSS. | Separate heap accounting from process/container memory. |
+| `(64M)` is always `-Xmx`. | Heap capacity can grow/shrink. | Read initial/max/committed/reserved separately. |
+| `4.042ms` is one worker's CPU time. | It is elapsed pause duration. | Check `gc,cpu` when CPU time is needed. |
+| `Real=0.00s` means a 0 ms pause. | Seconds log is rounded; pauses of a few ms still print 0.00s. | Trust summary ms duration for pauses. |
+| Summing all phase times always equals Full GC pause. | Overhead/parent-child phases/parallel work exist. | Use total summary, and phases to spot bottlenecks. |
+| Multiple `GC(0)` lines mean multiple GCs. | One GC ID can appear on many lines. | Group by ID within **one JVM**. |
+| `Eden regions 7->0` means 7 objects were deleted. | Regions are memory-area units, not objects. | Read region counts accurately. |
+| `Old regions 2->3` definitely means a memory leak. | Can come from rearranging live objects. | Watch `usedAfter` and multi-cycle trends. |
+| G1 Mixed GC and Full GC are equivalent. | Mixed only picks some old regions + young. | Classify `event_type` properly. |
+| Looking at one Full GC line proves a heap leak. | Lacks retention trends and inputs. | Combine multiple GCs, JFR/heap dump if needed. |
+| Leaving `-Xlog:gc*=debug` on forever has zero cost. | Logging adds overhead and huge data. | Enable when needed, with rotation and security. |
+| GC pause logs alone prove request latency. | Requests involve multiple layers and scheduling. | Correlate APM, timestamps, PID, and workload. |
+| Full GC longer than `MaxGCPauseMillis` is a JVM bug. | Pause goal is a soft goal; Full GC is fallback. | Investigate triggers and reduce Full GCs. |
 
-## 17. Bài tập thực hành và đáp án
+## 17. Practice Exercises and Answers
 
-### Câu 1 — Giải mã summary
+### Q1 — Decoding a Summary
 
-Cho:
+Given:
 
 ~~~text
 GC(7) Pause Full (System.gc()) 800M->500M(1024M) 120.5ms
 ~~~
 
-**Đáp án:** GC ID 7; Full GC STW; cause JVM báo `System.gc()`; heap used khoảng 800 MiB trước và 500 MiB sau; heap capacity khoảng 1024 MiB; pause duration 120.5ms. Không được kết luận OOME hay đã thu hồi đúng 300 MiB physical RAM.
+**Answer:** GC ID 7; STW Full GC; JVM-reported cause `System.gc()`; heap used ~800 MiB before and ~500 MiB after; heap capacity ~1024 MiB; pause duration 120.5ms. You cannot conclude OOME or that exactly 300 MiB of physical RAM was freed.
 
-### Câu 2 — Vì sao 2 workers không phải Parallel GC collector?
+### Q2 — Why Aren't 2 Workers the Parallel GC Collector?
 
 ~~~text
 GC(7) Using 2 workers of 2 for full compaction
 ~~~
 
-**Đáp án:** Đây là số workers thực hiện full compaction của một GC event. Nếu collector là **G1**, nó phản ánh cơ chế parallel Full GC của G1 (Java 10+); `UseParallelGC` là tên **collector khác**.
+**Answer:** This is the worker count performing full compaction for one GC event. If the collector is **G1**, it reflects G1's parallel Full GC mechanism (Java 10+); `UseParallelGC` is the name of **a different collector**.
 
-### Câu 3 — STW và parallel
+### Q3 — STW and Parallel
 
-G1 chạy Full GC với 8 workers. Application threads có tiếp tục chạy đồng thời không?
+G1 runs Full GC with 8 workers. Do application threads continue running concurrently?
 
-**Đáp án:** Không trong thời gian Full GC stop-the-world. 8 GC workers có thể làm một số công việc Full GC song song với nhau; không có nghĩa Java application threads tiếp tục chạy như khi G1 concurrent marking.
+**Answer:** Not during a stop-the-world Full GC. Eight GC workers can do Full GC tasks in parallel with one another; that does not mean Java application threads keep running as in G1 concurrent marking.
 
-### Câu 4 — Uptime không phải duration
+### Q4 — Uptime Is Not Duration
 
-Một event có start log `[2.100s]` và summary `[2.109s] ... 8.713ms`. Nên báo pause duration nào?
+An event has start log `[2.100s]` and summary `[2.109s] ... 8.713ms`. Which pause duration should you report?
 
-**Đáp án:** **8.713ms** từ summary. Uptime được in với độ chính xác hạn chế; hiệu hai mốc in không nhất thiết chính xác bằng duration nội bộ.
+**Answer:** **8.713ms** from the summary. Uptime is printed with limited precision; subtracting two printed timestamps does not necessarily match internal duration accurately.
 
-### Câu 5 — `Real=0.00s`
+### Q5 — `Real=0.00s`
 
-Summary ghi pause `4.042ms` nhưng `gc,cpu` ghi `Real=0.00s`. Có mâu thuẫn không?
+Summary reports pause `4.042ms` yet `gc,cpu` prints `Real=0.00s`. Is there a contradiction?
 
-**Đáp án:** Không. CPU log in giây với độ chính xác làm tròn; vài ms có thể hiện `0.00s`. Dùng pause duration ms để đánh giá STW.
+**Answer:** No. CPU logs print seconds rounded; a few ms can show `0.00s`. Use the ms pause duration to evaluate STW.
 
-### Câu 6 — Used before/after
+### Q6 — Used Before/After
 
-Log `900M->300M(1200M)` cho biết mức heap used sau GC còn bao nhiêu?
+Log `900M->300M(1200M)` indicates roughly how much heap is used after GC?
 
-**Đáp án:** Khoảng **300 MiB** theo độ chính xác của log. `1200M` là capacity, không phải used. Không suy ra tổng RAM của container còn 900 MiB.
+**Answer:** Roughly **300 MiB** per log precision. `1200M` is capacity, not used. Do not infer container total RAM has 900 MiB remaining.
 
-### Câu 7 — Old regions tăng
+### Q7 — Old Regions Increasing
 
-Sau Full GC, `Old regions: 2->3` nhưng `9M->3M`. Có mâu thuẫn không?
+After Full GC, `Old regions: 2->3` yet `9M->3M`. Is that contradictory?
 
-**Đáp án:** Không. Region counts và tổng heap bytes đo hai khía cạnh khác nhau; Full GC có thể sắp xếp lại những đối tượng sống trong old regions.
+**Answer:** No. Region counts and total heap bytes measure two different aspects; Full GC can reorganize live objects across old regions.
 
-### Câu 8 — Khi nào xem `gc+task`?
+### Q8 — When to Check `gc+task`?
 
-Muốn xác nhận Full GC dùng mấy worker, cần log gì?
+To verify how many workers Full GC used, which log is needed?
 
-**Đáp án:** Bật `-Xlog:gc*` hoặc `-Xlog:gc+task=info` trong cấu hình phù hợp và tìm dòng `Using N workers ... full compaction` cho đúng `GC(n)`.
+**Answer:** Enable `-Xlog:gc*` or `-Xlog:gc+task=info` in a suitable configuration and find the `Using N workers ... full compaction` line for that exact `GC(n)`.
 
-### Câu 9 — Khi nào xem `gc+phases`?
+### Q9 — When to Check `gc+phases`?
 
-Pause tăng từ 100ms lên 500ms. Cần xác định pha nào tốn nhiều hơn.
+Pause jumped from 100ms to 500ms. You need to identify which phase took more time.
 
-**Đáp án:** Xem `gc+phases` cùng GC ID, chú ý các pha Mark/Prepare/Adjust/Compact; so với summary duration. Không cộng trùng parent-child phases.
+**Answer:** Inspect `gc+phases` for the same GC ID, paying attention to Mark/Prepare/Adjust/Compact phases; compare with summary duration. Avoid double-counting parent-child phases.
 
-### Câu 10 — Evacuation failure
+### Q10 — Evacuation Failure
 
-Log có `Evacuation Failure: Allocation` rồi một `Pause Full (G1 Compaction Pause)`. Có thể nghi ngờ điều gì?
+Logs show `Evacuation Failure: Allocation` followed by `Pause Full (G1 Compaction Pause)`. What might you suspect?
 
-**Đáp án:** G1 gặp khó khăn khi di chuyển đối tượng do thiếu không gian phù hợp, sau đó phải Full GC. Cần xem old/humongous occupancy, marking, allocation rate và heap size; chưa thể quy kết memory leak từ hai dòng.
+**Answer:** G1 struggled to move objects due to lacking suitable space, then had to Full GC. Check old/humongous occupancy, marking, allocation rate, and heap size; you cannot yet conclude a memory leak from two lines.
 
-### Câu 11 — System.gc và thiếu heap
+### Q11 — System.gc and Heap Shortage
 
-Lab có `Pause Full (System.gc())` trong heap 64 MiB. Có được khẳng định heap đã hết không?
+A lab shows `Pause Full (System.gc())` in a 64 MiB heap. Can you claim the heap ran out of space?
 
-**Đáp án:** Không. Đây là yêu cầu tường minh trong demo, không phải bằng chứng memory pressure. Phải nhìn heap used/capacity và source của yêu cầu.
+**Answer:** No. This is an explicit request in the demo, not proof of memory pressure. Check heap used/capacity and the request source.
 
-### Câu 12 — Young GC khác Full GC
+### Q12 — Young GC Differs from Full GC
 
 ~~~text
 GC(10) Pause Young (Normal) (G1 Evacuation Pause) ...
 ~~~
 
-Có nên đếm vào Full GC count?
+Should this count toward Full GC count?
 
-**Đáp án:** Không. Event type là Young; dù cũng STW pause, nó khác đường Full GC toàn heap.
+**Answer:** No. Event type is Young; although also an STW pause, it is distinct from the whole-heap Full GC path.
 
-### Câu 13 — So GC IDs
+### Q13 — Comparing GC IDs
 
-Trong một GC log có 10 dòng `GC(17)`, có nghĩa 10 lần GC?
+In a GC log there are 10 lines with `GC(17)`; does that mean 10 GCs occurred?
 
-**Đáp án:** Không. Thường đó là nhiều thông điệp cho **một** GC ID; phải nhóm đúng event và chỉ đếm summary GC events.
+**Answer:** No. Usually that is multiple messages for **one** GC ID; group events properly and count only summary GC events.
 
-### Câu 14 — Memory leak hay workload tăng?
+### Q14 — Memory Leak or Workload Growth?
 
-`usedAfter` của các Full GCs tăng 200→350→600 MiB trong vài phút. Có thể kết luận gì?
+`usedAfter` of Full GCs climbs 200→350→600 MiB over a few minutes. What can you conclude?
 
-**Đáp án:** Đây là dấu hiệu tăng live set/retained heap cần điều tra. Chưa biết nguyên nhân là cache hợp lệ, workload tăng, reference retention không mong muốn hay leak. Cần thêm application context và heap analysis.
+**Answer:** This indicates a growing live set/retained heap needing investigation. You do not yet know whether the cause is a valid cache, workload growth, unwanted reference retention, or a leak. Gather application context and heap analysis.
 
-### Câu 15 — Log và container
+### Q15 — Logs and Containers
 
-GC log ghi `3M` after GC, nhưng container báo dùng 200 MiB. JVM sai không?
+GC logs report `3M` after GC, yet the container reports 200 MiB used. Is the JVM wrong?
 
-**Đáp án:** Không. Container memory bao gồm nhiều thành phần khác Java heap used, như metaspace, native buffers, stacks, code cache, JVM runtime và page cache theo accounting của OS.
+**Answer:** No. Container memory includes many components beyond Java heap used, such as metaspace, native buffers, stacks, code cache, JVM runtime, and OS-accounted page cache.
 
-### Câu 16 — `-XX:ParallelGCThreads`
+### Q16 — `-XX:ParallelGCThreads`
 
-Có nên tăng worker từ 2 lên 32 ngay khi một Full GC mất 100ms?
+Should you raise workers from 2 to 32 immediately when one Full GC takes 100ms?
 
-**Đáp án:** Không. Số workers hiệu quả phụ thuộc CPU quota, live set, overhead và heap. Phải xem worker count thực tế, phases, workload rồi benchmark trước/sau thay đổi.
+**Answer:** No. Effective worker count depends on CPU quota, live set, overhead, and heap. Inspect actual worker count, phases, and workload, then benchmark before/after changes.
 
-## 18. Checklist khi đọc GC log của một sự cố
+## 18. Checklist When Reading Incident GC Logs
 
-- [ ] Tôi biết đúng **JVM process**, JDK vendor/build, OS/container và collector đang chạy.
-- [ ] Tôi xác minh collector thực tế là **G1**, không chỉ suy từ tên class hoặc flags tài liệu.
-- [ ] Tôi phân loại **Pause Full**, Young, Mixed và concurrent events chính xác.
-- [ ] Tôi lấy **GC ID** để nhóm dòng summary, workers, phases, heap và CPU của cùng event.
-- [ ] Tôi đọc **cause** đúng như JVM báo, không tự đặt nguyên nhân thiếu heap khi chỉ có `System.gc()`.
-- [ ] Tôi đọc **duration ms** từ summary thay vì chỉ lấy hiệu uptime đã làm tròn.
-- [ ] Tôi không nhầm **User/Sys/Real CPU** với summary pause duration.
-- [ ] Tôi hiểu `before->after(capacity)` là số liệu **Java heap**, không phải RSS/native memory.
-- [ ] Tôi kiểm tra `reserved`, `committed`, `used` khi cần phân biệt heap sizing.
-- [ ] Tôi không tự coi số trong ngoặc luôn bằng `-Xmx` nếu heap có thể resize.
-- [ ] Tôi xem **Old/Humongous regions** và các evacuation failures khi điều tra áp lực Full GC.
-- [ ] Tôi xác định số workers thực tế từ `gc+task` nếu đang đánh giá G1 Parallel Full GC.
-- [ ] Tôi nhớ **parallel GC workers không biến Full GC thành concurrent với ứng dụng**.
-- [ ] Tôi không cộng bừa mọi phase durations để suy total pause.
-- [ ] Tôi xem **xu hướng nhiều GC** và application workload, không chỉ một lần Full GC.
-- [ ] Tôi biết `MaxGCPauseMillis` là mục tiêu mềm, Full GC có thể vượt ngưỡng.
-- [ ] Tôi không dùng `System.gc()` trong production như giải pháp thường trực cho memory pressure.
-- [ ] Tôi dùng `-Xlog` hiện đại và giới hạn mức debug/rotation phù hợp.
-- [ ] Tôi không dựa vào một log GC để kết luận memory leak, OOME hoặc số RAM container chính xác.
-- [ ] Tôi đánh giá hiệu quả tuning bằng benchmark đa lượt và chỉ thay flags có lý do.
-- [ ] Tôi ghi rõ những con số nào là **thực nghiệm trên JDK 24** và những ví dụ nào **giả định**.
+- [ ] I know the exact **JVM process**, JDK vendor/build, OS/container, and active collector.
+- [ ] I verified the actual collector is **G1**, rather than guessing from class names or doc flags.
+- [ ] I classify **Pause Full**, Young, Mixed, and concurrent events accurately.
+- [ ] I use **GC ID** to group summary, workers, phases, heap, and CPU lines of the same event.
+- [ ] I read **cause** as reported by the JVM, without inventing heap shortage when only `System.gc()` occurred.
+- [ ] I read **duration ms** from the summary rather than subtracting rounded uptimes.
+- [ ] I do not confuse **User/Sys/Real CPU** with summary pause duration.
+- [ ] I understand `before->after(capacity)` measures **Java heap**, not RSS/native memory.
+- [ ] I inspect `reserved`, `committed`, and `used` when distinguishing heap sizing.
+- [ ] I do not assume the parenthesized number always equals `-Xmx` if the heap can resize.
+- [ ] I inspect **Old/Humongous regions** and evacuation failures when investigating Full GC pressure.
+- [ ] I identify actual worker counts from `gc+task` when evaluating Parallel G1 Full GC.
+- [ ] I remember **parallel GC workers do not make Full GC concurrent with the application**.
+- [ ] I do not blindly sum all phase durations to derive total pause.
+- [ ] I look at **multi-GC trends** and application workload, not just one Full GC.
+- [ ] I know `MaxGCPauseMillis` is a soft goal, and Full GC can exceed the threshold.
+- [ ] I do not use `System.gc()` in production as a routine solution for memory pressure.
+- [ ] I use modern `-Xlog` and enforce sensible debug bounds/rotation.
+- [ ] I do not rely on a single GC log to conclude a memory leak, OOME, or exact container RAM.
+- [ ] I evaluate tuning results via multi-run benchmarks and change flags only with rationale.
+- [ ] I clearly mark which figures are **experimental on JDK 24** and which examples are **hypothetical**.
 
-## 19. Tài liệu chính thức vẫn còn áp dụng
+## 19. Official Documentation Still Applicable
 
-1. [OpenJDK JEP 307 — Parallel Full GC for G1](https://openjdk.org/jeps/307): cải tiến đường Full GC của G1 bằng xử lý song song từ Java 10.
-2. [Oracle Java SE 25 — Garbage Collector Implementation](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-collector-implementation.html): ví dụ log `Pause Full (System.gc())`, ý nghĩa `usedBefore->usedAfter(capacity)`, duration, các GC phases và Unified Logging.
-3. [Oracle Java SE 25 — Garbage-First Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): hoạt động của G1, Young/Mixed/Full, concurrent marking, humongous regions và workers.
-4. [Oracle Java SE 25 — Garbage-First GC Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): Full GC, evacuation failure, memory pressure, humongous allocations, `System.gc()`, `DisableExplicitGC`, `ExplicitGCInvokesConcurrent` và hướng chẩn đoán.
-5. [Oracle Java SE 25 — java launcher: Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#enable-logging-with-the-jvm-unified-logging-framework): `-Xlog`, selectors, wildcard, levels, decorators và file rotation.
-6. [Oracle Java SE 25 — java launcher: GC logging flags](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#convert-gc-logging-flags-to-xlog): chuyển từ cờ legacy sang `-Xlog` trong HotSpot hiện đại.
-7. [Oracle Java SE 25 — java launcher: -XX:ParallelGCThreads](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cấu hình số workers cho hoạt động GC song song, phân biệt với tên collector `UseParallelGC`.
-8. [OpenJDK JEP 271 — Unified GC Logging](https://openjdk.org/jeps/271): cơ sở cho hệ thống nhật ký GC dựa trên Unified Logging.
+1. [OpenJDK JEP 307 — Parallel Full GC for G1](https://openjdk.org/jeps/307): enhancing G1's Full GC path with parallel processing since Java 10.
+2. [Oracle Java SE 25 — Garbage Collector Implementation](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-collector-implementation.html): example `Pause Full (System.gc())` log, meaning of `usedBefore->usedAfter(capacity)`, duration, GC phases, and Unified Logging.
+3. [Oracle Java SE 25 — Garbage-First Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): G1 operation, Young/Mixed/Full, concurrent marking, humongous regions, and workers.
+4. [Oracle Java SE 25 — Garbage-First GC Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): Full GC, evacuation failure, memory pressure, humongous allocations, `System.gc()`, `DisableExplicitGC`, `ExplicitGCInvokesConcurrent`, and diagnostic guidance.
+5. [Oracle Java SE 25 — java launcher: Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#enable-logging-with-the-jvm-unified-logging-framework): `-Xlog`, selectors, wildcards, levels, decorators, and file rotation.
+6. [Oracle Java SE 25 — java launcher: GC logging flags](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#convert-gc-logging-flags-to-xlog): converting from legacy flags to `-Xlog` in modern HotSpot.
+7. [Oracle Java SE 25 — java launcher: -XX:ParallelGCThreads](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): configuring worker counts for parallel GC work, distinguished from the `UseParallelGC` collector name.
+8. [OpenJDK JEP 271 — Unified GC Logging](https://openjdk.org/jeps/271): foundation for the Unified-Logging-based GC logging system.
 
-**Kết luận:** Khi phân tích **G1 Parallel Full GC** (Java 10+), bắt đầu với một dòng `Pause Full` để ghi rõ **cause, pause ms và heap before→after(capacity)**. Sau đó dùng **GC ID** nối các dòng `gc+task` để xác minh số workers, `gc+phases` để tìm pha tốn thời gian, `gc+heap` để xem các vùng và snapshot heap, `gc+cpu` để hiểu CPU vs elapsed time. Full GC vẫn **STW** dù có nhiều GC workers. Một log `Pause Full (System.gc())` không tự chứng minh heap thiếu, và số `9M->3M(64M)` không phải phép đo chính xác RAM container hay memory leak. Kết luận chỉ nên được rút ra sau khi đối chiếu **chuỗi sự kiện GC**, workload và số liệu ứng dụng thực tế.
+**Conclusion:** When analyzing **G1 Parallel Full GC** (Java 10+), start with a `Pause Full` line to record **cause, pause ms, and heap before→after(capacity)**. Then use **GC ID** to link `gc+task` to verify workers, `gc+phases` to locate costly phases, `gc+heap` to inspect regions and heap snapshots, and `gc+cpu` to understand CPU vs. elapsed time. Full GC remains **STW** despite multiple GC workers. A `Pause Full (System.gc())` log does not prove heap shortage, and `9M->3M(64M)` is neither an exact container RAM measurement nor proof of a memory leak. Conclusions should only be drawn after correlating the **GC event sequence**, workload, and real application metrics.

@@ -1,49 +1,49 @@
-# Kiểm thử mã hóa–giải mã ChaCha20: đúng khóa, sai khóa, sai nonce (Java 11+)
+# Testing ChaCha20 Encryption–Decryption: Right Key, Wrong Key, Wrong Nonce (Java 11+)
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong **Java 11**, Java Cryptography Architecture (JCA/JCE) cung cấp `Cipher.getInstance("ChaCha20")` và `Cipher.getInstance("ChaCha20-Poly1305")`. Hai thuật toán có quan hệ nhưng khác hẳn **cách kiểm tra tính đúng đắn và xử lý dữ liệu bị sửa**:
+In **Java 11**, the Java Cryptography Architecture (JCA/JCE) provides `Cipher.getInstance("ChaCha20")` and `Cipher.getInstance("ChaCha20-Poly1305")`. The two algorithms are related yet differ sharply in **how they verify correctness and handle tampered data**:
 
-- **ChaCha20 thuần** là *stream cipher*: mã hóa và giải mã bằng cùng một keystream được tạo từ **khóa bí mật 256 bit**, **nonce 96 bit** và **initial block counter 32 bit**. Nó bảo vệ tính bí mật nếu dùng đúng, nhưng **không kèm cơ chế xác thực toàn vẹn**. Sai khóa, nonce hoặc counter thường cho ra dữ liệu sai mà `Cipher.doFinal(...)` vẫn thành công.
-- **ChaCha20-Poly1305** là *AEAD* (Authenticated Encryption with Associated Data): mã hóa dữ liệu đồng thời tạo **authentication tag 16 byte**, có thể xác thực cả **AAD**. Khi giải mã sai khóa, sai nonce, sai AAD hoặc ciphertext/tag bị sửa, cơ chế xác thực từ chối kết quả, trong JDK được biểu hiện điển hình bằng **`AEADBadTagException`**.
+- **Raw ChaCha20** is a *stream cipher*: it encrypts and decrypts using the same keystream generated from a **256-bit secret key**, **96-bit nonce**, and **32-bit initial block counter**. It protects confidentiality when used properly, but **carries no integrity authentication mechanism**. A wrong key, nonce, or counter usually outputs corrupted data while `Cipher.doFinal(...)` still succeeds.
+- **ChaCha20-Poly1305** is *AEAD* (Authenticated Encryption with Associated Data): it encrypts data while producing a **16-byte authentication tag**, and can also authenticate **AAD**. When decrypting with a wrong key, wrong nonce, wrong AAD, or modified ciphertext/tag, the authenticator rejects the result—typically surfaced in the JDK as **`AEADBadTagException`**.
 
-Bài học này giải quyết trọn vẹn các câu hỏi:
+This lesson completely answers the following questions:
 
-1. Tạo một bài kiểm tra **encrypt → decrypt → so sánh plaintext** như thế nào?
-2. Với ChaCha20 thuần, điều gì thực sự xảy ra khi thử **sai khóa** và **sai nonce**?
-3. Vì sao kiểm thử âm tính không được chỉ `assert` rằng giải mã “không ném exception”?
-4. Vì sao **AEAD** báo lỗi xác thực khi sai khóa/nonce/AAD, thay vì trả plaintext rác?
-5. Thiết kế test, chọn dữ liệu, quản lý khóa/nonce và đọc kết quả ra sao để **không tạo thói quen mật mã không an toàn**?
+1. How do you build an **encrypt → decrypt → compare plaintext** test?
+2. With raw ChaCha20, what actually happens when testing a **wrong key** and **wrong nonce**?
+3. Why must negative tests never simply `assert` that decryption "throws no exception"?
+4. Why does **AEAD** throw an authentication error on wrong key/nonce/AAD instead of returning garbage plaintext?
+5. How do you design tests, choose inputs, manage keys/nonces, and interpret results so you **do not build unsafe cryptographic habits**?
 
-`ChaCha20`, `ChaCha20-Poly1305`, `ChaCha20ParameterSpec` và `IvParameterSpec` đều là API còn được duy trì trong JDK hiện đại. Nội dung áp dụng **Java 11 trở lên**, không dựa vào RC4, phương thức đã legacy hoặc kỹ thuật tắt xác thực.
+`ChaCha20`, `ChaCha20-Poly1305`, `ChaCha20ParameterSpec`, and `IvParameterSpec` are all actively maintained APIs in modern JDKs. The material applies to **Java 11 and later**, avoiding RC4, legacy methods, or techniques that disable authentication.
 
-## 2. Cơ chế căn bản để hiểu kết quả test
+## 2. Core Mechanics Needed to Understand Test Results
 
-### 2.1. ChaCha20: keystream và phép XOR
+### 2.1. ChaCha20: Keystream and XOR
 
-ChaCha20 thuần tạo dòng byte khóa từ:
+Raw ChaCha20 produces a key byte stream from:
 
 ```text
-           key[32 byte]   nonce[12 byte]   counter[32 bit]
+           key[32 bytes]  nonce[12 bytes]  counter[32 bits]
                  \              |               /
                   \             |              /
                    ChaCha20 block function
                             |
-                   keystream, mỗi block 64 byte
+                   keystream, 64 bytes per block
                             |
         plaintext XOR keystream = ciphertext
         ciphertext XOR keystream = plaintext
 ```
 
-Với cùng `key`, `nonce` và `initialCounter`, hai phía tạo cùng keystream. Giải mã vì vậy trả về plaintext ban đầu. Nếu **một trong ba tham số khác**, keystream không còn tương ứng với ciphertext và byte giải mã sẽ sai.
+With the same `key`, `nonce`, and `initialCounter`, both sides generate the exact same keystream. Decryption therefore restores the original plaintext. If **any of the three parameters differs**, the keystream no longer matches the ciphertext and decrypted bytes will be wrong.
 
-Đây là phép biến đổi trên **byte**, không phải trên ký tự Unicode: dùng `StandardCharsets.UTF_8` khi chuyển text Java thành byte[]. `String.length()` đếm số đơn vị UTF-16, không phải số byte ciphertext.
+This transformation operates on **bytes**, not Unicode characters: use `StandardCharsets.UTF_8` when converting Java text to `byte[]`. `String.length()` counts UTF-16 code units, not ciphertext byte count.
 
-**Giới hạn quan trọng:** ChaCha20 thuần không có tag để kiểm tra kết quả. Kẻ tấn công sửa một bit ciphertext có thể làm đổi bit tương ứng trong plaintext, mà phép giải mã không thông báo “tampered”. Vì vậy test với sai khóa/nonce thường xác nhận **kết quả khác plaintext gốc**, chứ không mong chờ `AEADBadTagException`.
+**Important limitation:** Raw ChaCha20 has no tag to verify output. An attacker flipping a ciphertext bit flips the corresponding plaintext bit without decryption reporting "tampered". Thus tests with wrong key/nonce typically verify **output differs from original plaintext**, rather than expecting `AEADBadTagException`.
 
-### 2.2. ChaCha20-Poly1305: mã hóa kèm xác thực
+### 2.2. ChaCha20-Poly1305: Authenticated Encryption
 
-AEAD sử dụng ChaCha20 để mã hóa payload và Poly1305 để tính một authentication tag. Sơ đồ khái niệm:
+AEAD uses ChaCha20 to encrypt the payload and Poly1305 to compute an authentication tag. Conceptual diagram:
 
 ```text
       key + nonce[12] + plaintext + AAD
@@ -52,77 +52,77 @@ AEAD sử dụng ChaCha20 để mã hóa payload và Poly1305 để tính một 
                        |
              ciphertext || tag[16]
                        |
-   DECRYPT với đúng key, nonce, AAD và tag
+   DECRYPT with matching key, nonce, AAD, and tag
                        |
-            tag hợp lệ? ---- Không ----> AEADBadTagException
+            valid tag? ---- No ----> AEADBadTagException
                   |
-                 Có
+                 Yes
                   |
-           plaintext được xác thực
+           authenticated plaintext
 ```
 
-**AAD** (*Additional Authenticated Data*) là dữ liệu được **xác thực nhưng không mã hóa**, chẳng hạn version, message type hoặc key identifier. Hai phía phải cung cấp **chính xác cùng dãy byte AAD** trước khi gọi `doFinal(...)`.
+**AAD** (*Additional Authenticated Data*) is data that is **authenticated but not encrypted**, such as version, message type, or key identifier. Both sides must supply the **exact same AAD byte sequence** before calling `doFinal(...)`.
 
-Với ChaCha20-Poly1305, nếu khóa/nonce khác hoặc bất kỳ bit nào của ciphertext/tag/AAD bị sửa, tag tính lại gần như chắc chắn không khớp. API phản ánh lỗi xác thực bằng `AEADBadTagException`; phải từ chối dữ liệu chứ không tự “thử đọc plaintext còn lại”.
+With ChaCha20-Poly1305, if the key/nonce differs or any bit of ciphertext/tag/AAD is altered, the recomputed tag almost certainly mismatches. The API surfaces authentication failure via `AEADBadTagException`; reject the data rather than trying to "read the remaining plaintext".
 
-**Phân biệt kỳ vọng:** test ChaCha20 thuần sai key/nonce **không yêu cầu exception**, còn test ChaCha20-Poly1305 sai key/nonce **phải từ chối xác thực**. Không đánh đồng hai chế độ khi thiết kế assertions.
+**Distinguish expectations:** raw ChaCha20 wrong-key/wrong-nonce tests **do not expect an exception**, whereas ChaCha20-Poly1305 wrong-key/wrong-nonce tests **must reject authentication**. Never conflate the two modes when writing assertions.
 
-## 3. Các API Java 11 liên quan
+## 3. Relevant Java 11 APIs
 
-| Thành phần | Cách dùng | Ý nghĩa khi test |
+| Component | Usage | Meaning when testing |
 | --- | --- | --- |
-| `Cipher.getInstance("ChaCha20")` | Tạo cipher mã hóa dòng | Không có authentication tag |
-| `ChaCha20ParameterSpec(nonce, counter)` | Nonce **12 byte** và block counter **int** | Phải trùng nhau khi giải mã ciphertext thuần |
-| `Cipher.getInstance("ChaCha20-Poly1305")` | Tạo cipher AEAD | Có xác thực dữ liệu và tag Poly1305 |
-| `IvParameterSpec(nonce)` | Truyền nonce 12 byte cho ChaCha20-Poly1305 | **Không** dùng `ChaCha20ParameterSpec` cho AEAD |
-| `SecretKeySpec(keyBytes, "ChaCha20")` | Bọc khóa bí mật 32 byte | Test có thể tạo key bằng `SecureRandom` |
-| `Cipher.init(ENCRYPT_MODE, key, params)` | Chuẩn bị mã hóa | Với mỗi lần mã hóa mới cần nonce duy nhất theo khóa |
-| `Cipher.init(DECRYPT_MODE, key, params)` | Chuẩn bị giải mã | Dùng **đúng nonce đã mã hóa**, không sinh nonce mới |
-| `Cipher.doFinal(byte[])` | Kết thúc mã hóa/giải mã | Trả byte[] hoặc ném lỗi theo thuật toán |
-| `Cipher.updateAAD(aad)` | Gắn metadata được xác thực | AAD phải thống nhất trước khi xử lý body |
-| `AEADBadTagException` | Lỗi authentication tag | Negative test AEAD phải bắt đúng lỗi, không chấp nhận plaintext |
+| `Cipher.getInstance("ChaCha20")` | Create stream cipher | No authentication tag |
+| `ChaCha20ParameterSpec(nonce, counter)` | **12-byte** nonce and **`int`** block counter | Must match when decrypting raw ciphertext |
+| `Cipher.getInstance("ChaCha20-Poly1305")` | Create AEAD cipher | Provides data authentication and Poly1305 tag |
+| `IvParameterSpec(nonce)` | Pass 12-byte nonce for ChaCha20-Poly1305 | **Never** use `ChaCha20ParameterSpec` for AEAD |
+| `SecretKeySpec(keyBytes, "ChaCha20")` | Wrap 32-byte secret key | Tests can create keys via `SecureRandom` |
+| `Cipher.init(ENCRYPT_MODE, key, params)` | Prepare encryption | Each new encryption requires a per-key unique nonce |
+| `Cipher.init(DECRYPT_MODE, key, params)` | Prepare decryption | Use **the exact encryption nonce**, never generate a fresh one |
+| `Cipher.doFinal(byte[])` | Complete encryption/decryption | Returns `byte[]` or throws per algorithm |
+| `Cipher.updateAAD(aad)` | Attach authenticated metadata | AAD must match before processing body |
+| `AEADBadTagException` | Authentication tag error | Negative AEAD tests must catch this error; never accept plaintext |
 
-**Lưu ý JDK/Provider:** `Cipher.getInstance(...)` chọn provider thích hợp. Ví dụ trong bài đã kiểm thử thành công trên Java với `javac --release 11`. Kết quả ciphertext ngẫu nhiên không được in; exception message của provider không nên được dùng làm tiêu chí duy nhất vì có thể khác theo JDK/provider.
+**JDK/Provider note:** `Cipher.getInstance(...)` selects an appropriate provider. Examples in this lesson were verified on Java using `javac --release 11`. Random ciphertexts must not be printed; provider exception messages should not be used as the sole assertion criterion since they can vary across JDKs/providers.
 
-### 3.1. Độ dài của khóa và nonce
+### 3.1. Key and Nonce Lengths
 
-Theo IETF ChaCha20 (RFC 8439):
+Per IETF ChaCha20 (RFC 8439):
 
-- **Key:** 32 byte = 256 bit.
-- **Nonce:** 12 byte = 96 bit.
-- **Block counter:** word 32 bit; mỗi khối ChaCha20 sinh 64 byte keystream.
-- **Tag AEAD:** 16 byte = 128 bit.
+- **Key:** 32 bytes = 256 bits.
+- **Nonce:** 12 bytes = 96 bits.
+- **Block counter:** 32-bit word; each ChaCha20 block produces 64 bytes of keystream.
+- **AEAD tag:** 16 bytes = 128 bits.
 
-**Nonce không cần bí mật nhưng không được trùng với cùng key khi mã hóa một thông điệp mới.** `SecureRandom` giúp sinh nonce khó đoán; tuy nhiên **random không chứng minh tuyệt đối không trùng** sau rất nhiều message hoặc giữa nhiều instance. Production phải thiết kế uniqueness bằng sequence/counter được cấp phát đúng hoặc một chiến lược được đánh giá phù hợp lưu lượng và tuổi khóa.
+**Nonces need not be secret, but must never collide under the same key when encrypting a new message.** `SecureRandom` generates unpredictable nonces; however, **randomness does not mathematically guarantee zero collisions** over huge message volumes or across multiple instances. Production must enforce uniqueness using properly allocated sequences/counters or a strategy evaluated against traffic and key lifetime.
 
-**Sai key** và **sai nonce** là hai test độc lập: khi thử sai key phải **giữ nonce đúng**; khi thử sai nonce phải **giữ key đúng**. Nếu đổi cả hai, test không cô lập được nguyên nhân.
+**Wrong key** and **wrong nonce** are two independent tests: when testing wrong key, **keep the nonce right**; when testing wrong nonce, **keep the key right**. Changing both fails to isolate the cause.
 
-## 4. Ma trận kiểm thử cần có
+## 4. Recommended Test Matrix
 
-| Trường hợp | ChaCha20 thuần | ChaCha20-Poly1305 |
+| Scenario | Raw ChaCha20 | ChaCha20-Poly1305 |
 | --- | --- | --- |
-| Key + nonce đúng | Plaintext khôi phục hoàn toàn | Plaintext khôi phục, tag hợp lệ |
-| **Sai key** nhưng nonce đúng | Giải mã ra byte sai, thường **không ném lỗi** | **`AEADBadTagException`** |
-| **Sai nonce** nhưng key đúng | Giải mã ra byte sai, thường **không ném lỗi** | **`AEADBadTagException`** |
-| **Sai block counter** | Keystream khác, giải mã ra byte sai | **Không đặt counter bằng app**; AEAD tự quản lý |
-| **Ciphertext bị sửa** | Có thể giải mã ra plaintext bị sửa, **không phát hiện** | **`AEADBadTagException`** |
-| **Tag bị sửa** | Không có tag | **`AEADBadTagException`** |
-| **AAD bị sửa** | Không có authenticated AAD | **`AEADBadTagException`** |
-| Nonce sai kích thước | `ChaCha20ParameterSpec` từ chối nonce khác 12 byte | `IvParameterSpec` không kiểm tra riêng mọi thuật toán; `Cipher.init` kiểm tra tính hợp lệ theo provider |
-| Ciphertext dài bằng plaintext? | **Có**, vì đây là stream cipher không padding | Thường ciphertext kèm **16-byte tag** dài hơn plaintext 16 byte |
+| Right key + nonce | Plaintext fully restored | Plaintext restored, tag valid |
+| **Wrong key** with right nonce | Decrypts to wrong bytes, usually **throws nothing** | **`AEADBadTagException`** |
+| **Wrong nonce** with right key | Decrypts to wrong bytes, usually **throws nothing** | **`AEADBadTagException`** |
+| **Wrong block counter** | Different keystream, decrypts to wrong bytes | **Not set by app**; AEAD manages internally |
+| **Modified ciphertext** | Can decrypt to modified plaintext, **undetected** | **`AEADBadTagException`** |
+| **Modified tag** | No tag | **`AEADBadTagException`** |
+| **Modified AAD** | No authenticated AAD | **`AEADBadTagException`** |
+| Wrong nonce size | `ChaCha20ParameterSpec` rejects non-12-byte nonces | `IvParameterSpec` does not check per-algorithm itself; `Cipher.init` validates per provider |
+| Ciphertext length equals plaintext? | **Yes**, unpadded stream cipher | Typically ciphertext plus **16-byte tag** (16 bytes longer) |
 
-Trong test về **sai key/nonce**, không nên giả định mọi provider đều ném cùng một exception cho ChaCha20 thuần. Lỗi bảo mật ở đây là **mất khả năng xác thực**, không phải bắt buộc có lỗi API.
+In **wrong key/nonce** tests, do not assume every provider throws the exact same exception for raw ChaCha20. The security issue here is **lack of authentication**, not a mandatory API exception.
 
-**Thứ tự thử nghiệm hợp lý:** làm baseline round-trip trước, sau đó mỗi negative case chỉ đổi **một biến**. Nếu baseline fail, không diễn giải các negative case như bằng chứng cơ chế hoạt động đúng.
+**Sensible test order:** establish the baseline round-trip first, then vary **only one parameter** per negative case. If the baseline fails, do not interpret negative cases as proof the mechanism works.
 
-## 5. Thiết kế test fixture để đáng tin và an toàn
+## 5. Designing Reliable and Safe Test Fixtures
 
-### 5.1. Mỗi test bắt đầu từ một ciphertext hợp lệ
+### 5.1. Every Test Starts from One Valid Ciphertext
 
-Luồng kiểm thử:
+Test flow:
 
 ```text
-Tạo key 256-bit + nonce 96-bit + plaintext
+Generate 256-bit key + 96-bit nonce + plaintext
                    |
                    v
       Cipher ENCRYPT_MODE -> ciphertext
@@ -140,11 +140,11 @@ Tạo key 256-bit + nonce 96-bit + plaintext
          PASS                             PASS
 ```
 
-Sử dụng một **bản mã hợp lệ đã tạo đúng một lần** rồi thay các **tham số giải mã** khi thử negative cases. Đây là cách tránh vô tình thực hiện nhiều lần **mã hóa** với cùng cặp `(key,nonce)`. Việc giải mã lại một ciphertext cũ bằng các tham số khác chỉ là phép kiểm thử, **không tạo ciphertext mới** và không phải reuse nonce cho hoạt động mã hóa.
+Use **one valid ciphertext generated once**, then vary the **decryption parameters** in negative cases. This avoids accidentally performing multiple **encryptions** with the same `(key, nonce)` pair. Decrypting an old ciphertext again with different parameters is purely a test check—it **creates no new ciphertext** and is not encryption nonce reuse.
 
-### 5.2. Khi thử sai key
+### 5.2. Testing Wrong Key
 
-Từ `key.getEncoded()`, copy sang mảng mới rồi thay một bit:
+From `key.getEncoded()`, copy into a new array and flip one bit:
 
 ```java
 byte[] changed = key.getEncoded();
@@ -152,32 +152,32 @@ changed[0] ^= 1;
 SecretKeySpec incorrectKey = new SecretKeySpec(changed, "ChaCha20");
 ```
 
-Khóa sai **vẫn dài 32 byte** và vẫn được provider chấp nhận. Test nhắm tới tình huống **sai nội dung khóa**, không phải key sai định dạng. Nếu dùng key 16 byte để test “sai khóa”, có thể nhận `InvalidKeyException` **trước khi giải mã**, làm bài test không chứng minh vấn đề ciphertext.
+The wrong key is **still 32 bytes long** and accepted by the provider. The test targets **wrong key contents**, not malformed key format. Using a 16-byte key to test "wrong key" would throw `InvalidKeyException` **before decryption**, failing to test ciphertext decryption behavior.
 
-### 5.3. Khi thử sai nonce
+### 5.3. Testing Wrong Nonce
 
-Tạo một **bản sao của nonce đúng** rồi đổi một bit:
+Create a **copy of the right nonce** and flip one bit:
 
 ```java
 byte[] changed = nonce.clone();
 changed[0] ^= 1;
 ```
 
-Nonce sai **vẫn đúng độ dài 12 byte** để provider chấp nhận tham số. Nhờ đó, negative test thực sự kiểm tra tác động của **giá trị nonce không khớp**, không bị che bởi `IllegalArgumentException` do sai length.
+The wrong nonce **still has the right 12-byte length** so the provider accepts the parameter. Consequently, the negative test actually examines the effect of a **mismatched nonce value**, rather than being masked by `IllegalArgumentException` from wrong length.
 
-**Đừng thay nonce bằng một giá trị random rồi hi vọng không tình cờ trùng**: việc đảo một bit bảo đảm byte[] sai khác nguồn trong test.
+**Do not replace the nonce with another random value hoping it won't collide by chance**: flipping one bit guarantees the byte array differs from the source in the test.
 
-### 5.4. Không in key, nonce hay ciphertext thật
+### 5.4. Never Print Real Keys, Nonces, or Ciphertexts
 
-Với key/nonce ngẫu nhiên, việc in hex ra console chỉ khiến test log chứa vật liệu nhạy cảm không cần thiết. Chỉ in các assertions: round-trip true/false, ciphertext length, loại exception và dấu hiệu integrity.
+With random keys/nonces, printing hex to the console merely puts unnecessary sensitive material into test logs. Print only assertions: round-trip true/false, ciphertext length, exception type, and integrity indicators.
 
-Không viết key production vào source hay config test. Dùng key mới do `SecureRandom` cấp cho chương trình thử nghiệm; không lưu/commit key, nonce và ciphertext của dữ liệu người dùng.
+Never put production keys into test source or config. Use fresh keys from `SecureRandom` in test programs; never save or commit keys, nonces, or ciphertexts of user data.
 
-## 6. Chương trình Java 11 hoàn chỉnh
+## 6. Complete Java 11 Program
 
-Ví dụ này **không cần Internet, database, JSON library hay JUnit**. Nó minh họa cả ChaCha20 thuần lẫn ChaCha20-Poly1305 để bạn nhìn thấy sự khác biệt của negative tests.
+This example **requires no Internet, database, JSON library, or JUnit**. It demonstrates both raw ChaCha20 and ChaCha20-Poly1305 so you can see how negative tests differ.
 
-**Tạo tệp `ChaCha20RoundTripNegativeDemo.java`:**
+**Create `ChaCha20RoundTripNegativeDemo.java`:**
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -315,16 +315,16 @@ public class ChaCha20RoundTripNegativeDemo {
 }
 ```
 
-**Chạy bằng JDK 11 trở lên:**
+**Run with JDK 11 or later:**
 
 ```bash
 javac --release 11 -encoding UTF-8 ChaCha20RoundTripNegativeDemo.java
 java ChaCha20RoundTripNegativeDemo
 ```
 
-`--release 11` bảo đảm source biên dịch chỉ dùng ngôn ngữ và API Java 11. Nếu dùng đúng JDK 11, cũng có thể chạy `javac -encoding UTF-8 ...`. Tên file phải khớp public class.
+`--release 11` ensures the source compiles strictly using Java 11 language features and APIs. If running directly on JDK 11, you can also run `javac -encoding UTF-8 ...`. Filename must match the public class.
 
-**Đầu ra chính xác đã chạy thử:**
+**Exact tested output:**
 
 ```text
 raw round-trip: true
@@ -344,13 +344,13 @@ AEAD tag modified: AEADBadTagException
 raw invalid nonce: IllegalArgumentException
 ```
 
-Chương trình chạy thử thành công với **15 dòng kết quả**. Vì key và nonce được sinh ngẫu nhiên, ciphertext thực tế thay đổi giữa các lần chạy; những dòng in ở đây được thiết kế để kiểm tra **tính chất của thuật toán** thay vì tiết lộ material mật mã.
+The tested program succeeds with **15 output lines**. Because keys and nonces are randomly generated, actual ciphertexts vary across runs; these printed lines are designed to verify **algorithmic properties** without exposing cryptographic material.
 
-**Lưu ý về test deterministic:** hai key khác nhau hoặc hai nonce khác nhau tạo các keystream khác nhau với xác suất cực cao; phép so sánh `Arrays.equals(...)` trong một test với input ngẫu nhiên là kiểm thử hành vi thực tế, không phải một chứng minh toán học tuyệt đối chống collision. Một bộ test mật mã nghiêm túc cũng nên có **Known Answer Tests (KAT)** bằng vector chuẩn RFC để kiểm tra tính tương thích byte-for-byte.
+**Note on deterministic tests:** two distinct keys or two distinct nonces produce different keystreams with overwhelming probability; comparing with `Arrays.equals(...)` in a random-input test verifies practical behavior rather than serving as an absolute mathematical proof against collisions. A rigorous cryptographic test suite should also include **Known Answer Tests (KAT)** using standard RFC vectors to verify byte-for-byte interoperability.
 
-## 7. Phân tích từng nhóm kết quả của chương trình
+## 7. Analyzing Each Output Group of the Program
 
-### 7.1. Baseline round-trip
+### 7.1. Baseline Round-Trip
 
 ```text
 raw round-trip: true
@@ -359,75 +359,75 @@ AEAD round-trip: true
 AEAD ciphertext adds 16-byte tag: true
 ```
 
-- Cặp encrypt/decrypt ChaCha20 thuần dùng **cùng key, nonce, counter=1**. Kết quả phục hồi giống plaintext gốc.
-- Stream cipher ChaCha20 không tự thêm padding: kích thước ciphertext bằng số byte plaintext.
-- AEAD dùng **cùng key, nonce, AAD** ở hai phía; decryption xác minh tag, trả plaintext đúng.
-- ChaCha20-Poly1305 theo RFC 8439 có authentication tag **16 byte**, do đó kết quả `doFinal(...)` trong ví dụ SunJCE dài hơn plaintext 16 byte.
+- Raw ChaCha20 encrypt/decrypt uses the **same key, nonce, and counter=1**. Output restores the exact original plaintext.
+- The ChaCha20 stream cipher adds no padding: ciphertext byte count equals plaintext byte count.
+- AEAD uses the **same key, nonce, and AAD** on both ends; decryption verifies the tag and returns the right plaintext.
+- ChaCha20-Poly1305 per RFC 8439 has a **16-byte** authentication tag, so `doFinal(...)` output in the SunJCE example is 16 bytes longer than plaintext.
 
-Không kết luận “mã hóa an toàn” chỉ từ `round-trip: true`. Hai lần mã hóa sai cùng nonce vẫn có thể đều giải mã thành công; test round-trip chỉ chứng minh hai phía **đồng bộ tham số**.
+Never conclude "encryption is secure" solely from `round-trip: true`. Two improper encryptions reusing a nonce can still both decrypt successfully; a round-trip test only proves both ends **agree on parameters**.
 
-### 7.2. Sai khóa khi giải mã ChaCha20 thuần
+### 7.2. Wrong Key When Decrypting Raw ChaCha20
 
 ```text
 raw wrong key restores plaintext: false
 ```
 
-Test chỉ đổi **nội dung key 256-bit**: `wrongKey(rawKey)` lật một bit ở bản sao `key.getEncoded()`, giữ nguyên nonce và counter. Vì cipher mới nhận một key vẫn hợp lệ về độ dài, `Cipher.init` thành công và `doFinal` trả byte[].
+The test modifies only **256-bit key content**: `wrongKey(rawKey)` flips one bit in a copy of `key.getEncoded()`, keeping nonce and counter intact. Because the new cipher still receives a valid-length key, `Cipher.init` succeeds and `doFinal` returns a `byte[]`.
 
-Kết quả `false` cho biết byte[] giải mã **không giống plaintext**. Không có `AEADBadTagException`, vì ChaCha20 thuần **không có tag** để biết key sai.
+`false` indicates the decrypted `byte[]` **does not match the plaintext**. There is no `AEADBadTagException`, because raw ChaCha20 **has no tag** to detect a wrong key.
 
-**Sai lầm:** dùng `assertThrows(InvalidKeyException.class, ...)` cho một key 32 byte nhưng sai nội dung. `InvalidKeyException` thường dùng cho key **không hợp lệ về dạng/độ dài**, không phải một “password incorrect” detector cho stream cipher.
+**Common mistake:** calling `assertThrows(InvalidKeyException.class, ...)` for a 32-byte key with wrong contents. `InvalidKeyException` is typically for **structurally/length-invalid** keys, not a "wrong password detector" for a stream cipher.
 
-### 7.3. Sai nonce khi giải mã ChaCha20 thuần
+### 7.3. Wrong Nonce When Decrypting Raw ChaCha20
 
 ```text
 raw wrong nonce restores plaintext: false
 ```
 
-`wrongNonce(rawNonce)` tạo mảng copy 12 byte rồi lật một bit. Key và counter giữ nguyên. Vì nonce vẫn đúng length, `ChaCha20ParameterSpec` chấp nhận; `Cipher` tạo keystream khác. Giải mã trả byte[] không khớp plaintext.
+`wrongNonce(rawNonce)` clones the 12-byte array and flips one bit. Key and counter remain intact. Because the nonce still has valid length, `ChaCha20ParameterSpec` accepts it; `Cipher` generates a different keystream. Decryption yields a `byte[]` not matching plaintext.
 
-**Phân biệt hai loại test:**
+**Distinguish two test types:**
 
-- **Nonce sai giá trị nhưng dài 12 byte:** tham số hợp lệ, plaintext thường sai, **không có dấu hiệu integrity fail** trong ChaCha20 thuần.
-- **Nonce sai độ dài, ví dụ 11 byte:** constructor `ChaCha20ParameterSpec` ném **`IllegalArgumentException`**. Đây là lỗi **validation đầu vào**, không chứng minh phát hiện dữ liệu bị sửa.
+- **12-byte nonce with wrong value:** valid parameters, plaintext usually garbage, **no integrity failure signal** in raw ChaCha20.
+- **Wrong-length nonce, e.g., 11 bytes:** `ChaCha20ParameterSpec` constructor throws **`IllegalArgumentException`**. That is **input validation**, not proof of tamper detection.
 
-Không đánh dấu test sai nonce là PASS chỉ vì ném bất kỳ exception nào: cần biết test đang nhắm tới **sai nội dung nonce** hay **sai cấu trúc nonce**.
+Never mark a wrong-nonce test as PASS merely because any exception was thrown: know whether the test targets **wrong nonce value** or **invalid nonce structure**.
 
-### 7.4. Sai counter
+### 7.4. Wrong Counter
 
 ```text
 raw wrong counter restores plaintext: false
 ```
 
-ChaCha20 tạo keystream theo **block counter**. `counter=1` và `counter=2` bắt đầu ở các khối khác nhau. Nếu giải mã ciphertext từ counter=1 bằng counter=2, keystream không khớp.
+ChaCha20 generates keystream by **block counter**. `counter=1` and `counter=2` begin at different blocks. Decrypting ciphertext from counter=1 with counter=2 misaligns the keystream.
 
-Counter là số **khối 64 byte**, không phải số byte/nhân vật/vòng gọi `update`. Đừng khởi tạo lại `Cipher` với cùng key/nonce/counter cho nhiều chunk của một message: bạn sẽ bắt đầu keystream lại từ đầu.
+Counter tracks **64-byte blocks**, not bytes, characters, or `update` calls. Never reinitialize `Cipher` with the same key/nonce/counter across multiple chunks of one message: you will restart the keystream from the beginning.
 
-**Giới hạn:** counter 32 bit có thể cạn không gian khối; không cho nó wrap về giá trị đã dùng với cùng key/nonce. Hãy giới hạn kích thước message, quản lý nonce cho từng record, và rekey theo chính sách.
+**Limit:** the 32-bit counter can exhaust its block space; never let it wrap to previously used values under the same key/nonce. Bound message sizes, manage per-record nonces, and rekey per policy.
 
-### 7.5. Ciphertext ChaCha20 thuần bị sửa
+### 7.5. Modified Raw ChaCha20 Ciphertext
 
 ```text
 raw tamper decrypts without tag: true
 raw tamper changes plaintext: true
 ```
 
-Test copy ciphertext rồi sửa một bit đầu tiên. Lời gọi decrypt ChaCha20 thuần vẫn thành công, trả byte[] đúng **độ dài**, nhưng bytes đã sai. Dòng “without tag” **không nói ciphertext đúng**; nó nhắc rằng ChaCha20 thuần không có tag để xác thực.
+The test copies ciphertext and flips one bit at the start. Raw ChaCha20 decryption still succeeds, returning a `byte[]` of the exact **length**, yet corrupted bytes. The label "without tag" **does not mean the ciphertext is valid**; it highlights that raw ChaCha20 lacks a tag to authenticate it.
 
-Đây là lý do **không nên dùng ChaCha20 thuần làm giải pháp bảo vệ dữ liệu hoàn chỉnh trong ứng dụng mới**. Nếu chưa có MAC/authentication riêng được thiết kế đúng, hãy chọn AEAD.
+This is why **raw ChaCha20 should not be used as a complete data-protection solution in new applications**. Without an independently designed, proper MAC/authenticator, choose AEAD.
 
-### 7.6. Sai key hoặc nonce với ChaCha20-Poly1305
+### 7.6. Wrong Key or Nonce with ChaCha20-Poly1305
 
 ```text
 AEAD wrong key: AEADBadTagException
 AEAD wrong nonce: AEADBadTagException
 ```
 
-Khác ChaCha20 thuần, khi giải mã AEAD, tag gắn với **key + nonce + AAD + ciphertext**. Nếu dùng sai key/nonce, xác thực tag thất bại và `Cipher.doFinal` ném `AEADBadTagException` theo hành vi JCE được kiểm thử.
+Unlike raw ChaCha20, AEAD decryption binds the tag to **key + nonce + AAD + ciphertext**. With the wrong key or nonce, tag verification fails and `Cipher.doFinal` throws `AEADBadTagException` per tested JCE behavior.
 
-**Không trả plaintext khi tag không hợp lệ.** Nếu ứng dụng có bước xử lý dữ liệu đã giải mã theo stream hoặc buffer, không sử dụng các byte chưa được xác thực từ `Cipher.update(...)` trước khi `doFinal(...)` xác minh thành công tag. Cách minh họa trong bài chỉ dùng `doFinal(byte[])`, và chỉ đọc plaintext sau khi lời gọi thành công.
+**Never return plaintext when the tag is invalid.** If the application processes decrypted bytes via streaming or buffering, never consume unauthenticated bytes from `Cipher.update(...)` before `doFinal(...)` verifies the tag. The illustration in this lesson uses `doFinal(byte[])` directly and reads plaintext only after the call succeeds.
 
-### 7.7. Sai AAD hoặc ciphertext/tag
+### 7.7. Wrong AAD or Modified Ciphertext/Tag
 
 ```text
 AEAD wrong AAD: AEADBadTagException
@@ -435,17 +435,17 @@ AEAD ciphertext modified: AEADBadTagException
 AEAD tag modified: AEADBadTagException
 ```
 
-- **Wrong AAD:** key/nonce/ciphertext đúng nhưng `"version=1"` ở bên gửi trở thành `"version=2"` khi giải mã. Dù AAD không mã hóa, nó **được xác thực**, nên tag fail.
-- **Ciphertext modified:** sửa một bit ở byte ciphertext nhưng giữ tag cũ. Tag không còn hợp lệ.
-- **Tag modified:** chỉ sửa byte cuối cùng của tag. Lời gọi decrypt cũng bị từ chối.
+- **Wrong AAD:** key/nonce/ciphertext match, yet `"version=1"` on encryption became `"version=2"` on decryption. Even though AAD is unencrypted, it **is authenticated**, so the tag fails.
+- **Ciphertext modified:** flipping one bit in ciphertext while keeping the old tag invalidates the tag.
+- **Tag modified:** modifying only the final tag byte causes decryption to be rejected as well.
 
-**Không dựa vào nội dung message của exception** để phân loại “key sai”, “nonce sai” hay “ciphertext bị sửa”: cùng `AEADBadTagException` có thể xuất hiện cho tất cả. Hãy log loại lỗi an toàn và dùng telemetry/metadata nội bộ, không tiết lộ nguyên nhân cụ thể cho người gửi dữ liệu không tin cậy.
+**Do not inspect exception message text** to classify "wrong key", "wrong nonce", or "tampered ciphertext": the same `AEADBadTagException` occurs for all of them. Log error categories safely using internal telemetry/metadata, and avoid leaking specific root causes to untrusted senders.
 
-## 8. So sánh test pass/fail đúng với test pass/fail sai
+## 8. Good Pass/Fail Tests vs. Flawed Pass/Fail Tests
 
-### 8.1. Phải fail nếu negative test AEAD decrypt thành công
+### 8.1. Negative AEAD Tests Must Fail If Decryption Succeeds
 
-Helper trong chương trình:
+Helper in the program:
 
 ```java
 static void expectBadTag(String label, SecretKeySpec key,
@@ -460,17 +460,17 @@ static void expectBadTag(String label, SecretKeySpec key,
 }
 ```
 
-Đặc điểm tốt:
+Good properties:
 
-1. Chỉ bắt đúng `AEADBadTagException`.
-2. Nếu decrypt **thành công ngoài ý muốn**, ném `AssertionError` làm test fail.
-3. Nếu có **exception khác** (ví dụ sai loại tham số hoặc provider error), để nó nổi lên, **không đánh đồng với một lần xác thực tag thất bại**.
-4. Không in plaintext, key, nonce hay authentication tag vào log.
+1. Catches specifically `AEADBadTagException`.
+2. If decryption **unexpectedly succeeds**, throws `AssertionError` so the test fails.
+3. If **another exception** occurs (e.g., wrong parameter type or provider failure), lets it propagate rather than **equating it with a tag failure**.
+4. Never prints plaintext, keys, nonces, or authentication tags to logs.
 
 **Anti-pattern:**
 
 ```java
-// SAI: bắt mọi Exception rồi tuyên bố negative test đã PASS.
+// WRONG: catching any Exception and declaring the negative test PASSED.
 // try {
 //     decryptWithWrongNonce(...);
 //     System.out.println("PASS");
@@ -479,9 +479,9 @@ static void expectBadTag(String label, SecretKeySpec key,
 // }
 ```
 
-Cách trên cho PASS cả khi lỗi là `NullPointerException`, `NoSuchAlgorithmException`, cấu hình provider sai hoặc lỗi khác chưa kiểm thử. Mỗi negative case phải chỉ rõ **expected outcome**.
+That approach reports PASS even on `NullPointerException`, `NoSuchAlgorithmException`, provider misconfiguration, or untested failures. Every negative case must specify its **expected outcome**.
 
-### 8.2. Với ChaCha20 thuần, không thể assert lỗi xác thực
+### 8.2. With Raw ChaCha20, You Cannot Assert an Authentication Error
 
 ```java
 byte[] wrong = raw(Cipher.DECRYPT_MODE,
@@ -492,93 +492,93 @@ if (Arrays.equals(plaintext, wrong)) {
 }
 ```
 
-Cách kiểm thử này kiểm tra một **tính chất mong đợi** của keystream khác với dữ liệu đã mã hóa. Nhưng nó vẫn chỉ là một bài kiểm thử: việc không trả đúng plaintext **không phải xác thực cryptographic**. Ứng dụng cần kết quả “đúng hoặc bị từ chối” phải dùng cơ chế có authentication như ChaCha20-Poly1305.
+This test checks an **expected property** of a mismatched keystream against encrypted data. Even so, it is only a test check: not returning original plaintext **is not cryptographic authentication**. Applications needing "valid or rejected" semantics must use an authenticated mechanism like ChaCha20-Poly1305.
 
-### 8.3. Tránh khẳng định quá mức từ một lần chạy
+### 8.3. Avoid Overstating Conclusions from a Single Run
 
-Các câu sau **không** phải kết luận hợp lệ:
+The following claims are **invalid**:
 
-- “ChaCha20 thuần tự biết khi sai key.” **Sai:** không có tag.
-- “Nếu không ném exception thì ciphertext đúng.” **Sai:** dữ liệu có thể sai hoàn toàn.
-- “AEADBadTagException chắc chắn do nhập sai mật khẩu.” **Sai:** có thể sai key/nonce/AAD/tag/ciphertext.
-- “Round-trip thành công chứng minh nonce chưa bao giờ bị trùng.” **Sai:** uniqueness là thuộc tính của bộ cấp phát nonce, không được kiểm chứng bằng một lần encrypt/decrypt.
-- “Dùng cùng nonce khi decrypt là lỗi bảo mật.” **Sai:** decrypt cần đúng nonce của ciphertext. Điều bị cấm là **hai hoạt động mã hóa khác nhau** dùng lại nonce dưới cùng key.
+- "Raw ChaCha20 knows when the key is wrong." **False:** there is no tag.
+- "If no exception was thrown, the ciphertext was valid." **False:** output may be completely corrupted.
+- "`AEADBadTagException` definitely means the user entered the wrong password." **False:** key, nonce, AAD, tag, or ciphertext could differ.
+- "A passing round-trip proves nonces never collided." **False:** uniqueness is a property of the nonce allocator, not proven by a single encrypt/decrypt.
+- "Reusing the same nonce on decryption is a security bug." **False:** decryption needs the ciphertext's exact nonce. What is forbidden is reusing a nonce across **two different encryption operations** under the same key.
 
-## 9. Sự khác nhau giữa việc tái sử dụng nonce để giải mã và mã hóa
+## 9. Difference Between Reusing a Nonce for Decryption vs. Encryption
 
-Đây là điểm đặc biệt dễ nhầm trong bài test.
+This is an especially easy point to mix up in tests.
 
-### 9.1. Giải mã ciphertext cũ cần đúng nonce
+### 9.1. Decrypting an Old Ciphertext Requires the Matching Nonce
 
 ```text
 ENCRYPT:
   key=K, nonce=N, counter=1, plaintext=P
   -> ciphertext=C
 
-DECRYPT cùng ciphertext:
+DECRYPT same ciphertext:
   key=K, nonce=N, counter=1, ciphertext=C
   -> P
 ```
 
-Dùng lại `N` tại **DECRYPT** là đúng; đó là tham số bắt buộc để khôi phục kết quả từ lần mã hóa tương ứng.
+Reusing `N` during **DECRYPT** is right; it is a mandatory parameter to reverse that specific encryption.
 
-### 9.2. Mã hóa thêm message mới phải dùng nonce khác
+### 9.2. Encrypting Another New Message Must Use a Different Nonce
 
 ```text
 ENCRYPT message A:
   key=K, nonce=N1, plaintext=P1 -> C1
 
-ENCRYPT message B (cùng key):
+ENCRYPT message B (same key):
   key=K, nonce=N2, plaintext=P2 -> C2
-  yêu cầu N2 khác N1
+  requires N2 != N1
 ```
 
-Nếu dùng lại `N1` với cùng key, ChaCha20 có thể tạo lại keystream, làm lộ quan hệ `C1 XOR C2 = P1 XOR P2` khi các khoảng block counter trùng nhau. Với ChaCha20-Poly1305, việc lặp nonce còn gây tổn hại nghiêm trọng cho **integrity/authentication**.
+Reusing `N1` under the same key causes ChaCha20 to regenerate the keystream, exposing `C1 XOR C2 = P1 XOR P2` wherever counter ranges overlap. With ChaCha20-Poly1305, repeating a nonce also severely damages **integrity/authentication**.
 
-**Đừng sử dụng counter khác để thay nonce khác** mà không có thiết kế chia không gian keystream được chứng minh: các message dài có thể dùng các block counter chồng lấn. Ứng dụng mới nên sử dụng **nonce duy nhất cho mỗi encryption dưới một key**, và để AEAD quản lý counter nội bộ.
+**Do not substitute a different counter for a different nonce** without a formally proven keystream-partitioning design: long messages can consume overlapping block counters. New applications should use a **unique nonce per encryption under a key**, and let AEAD manage the counter internally.
 
-### 9.3. Random nonce và giới hạn va chạm
+### 9.3. Random Nonces and Collision Limits
 
-Trong demo, `SecureRandom` sinh nonce 12 byte cho **một message duy nhất**, nên phù hợp để mô tả round-trip. Với hệ thống có nhiều message:
+In the demo, `SecureRandom` generates a 12-byte nonce for **a single message**, making it appropriate for showing a round-trip. For multi-message systems:
 
-- Đảm bảo **unique per key** qua một cơ chế có thể kiểm chứng. Ví dụ sequence number bền vững, partition theo node/sender, cấp phát atomically khi dùng chung khóa.
-- Nếu dùng random nonce 96 bit, cân nhắc **birthday bound** và số lượng encryption trên mỗi key. Random khó đoán **không đồng nghĩa** uniqueness tuyệt đối.
-- Đừng reset bộ đếm nonce về 0 sau crash/restart mà **vẫn dùng key cũ**.
-- Với **retries**, xác định rõ replay nguyên ciphertext/tag có cho phép không và khi nào cần encrypt lại bằng nonce mới.
-- Cần chính sách **rekey**, giới hạn message, quản lý lưu trữ khóa và cơ chế chống phát lại nếu giao thức yêu cầu.
-- Không log key, không hardcode password thành khóa, không dùng nonce time-based đơn giản thiếu chống trùng.
+- Guarantee **unique per key** via a verifiable mechanism, such as durable sequence numbers, node/sender partitioning, or atomic allocation when sharing keys.
+- When using 96-bit random nonces, weigh the **birthday bound** and encryption count per key. Unpredictable randomness **does not equal** absolute uniqueness.
+- Never reset nonce counters to 0 after a crash/restart while **keeping the old key**.
+- For **retries**, explicitly define when replaying the exact original ciphertext/tag is allowed vs. when re-encryption with a fresh nonce is required.
+- Establish **rekey** policies, message quotas, key-storage management, and replay protection where required by the protocol.
+- Never log keys, hardcode passwords as keys, or use naive time-based nonces without collision protection.
 
-## 10. Thế nào là bộ kiểm thử mật mã tốt?
+## 10. What Makes a Good Cryptographic Test Suite?
 
-### 10.1. Ba lớp kiểm thử nên có
+### 10.1. Three Recommended Test Layers
 
-| Lớp | Nội dung | Mục đích |
+| Layer | Contents | Purpose |
 | --- | --- | --- |
-| **Positive round-trip** | Encrypt rồi decrypt bằng tham số đúng; so sánh byte[] | Kiểm tra mã hóa/giải mã tương thích nhau |
-| **Negative / tamper tests** | Sai key/nonce/counter, sai AAD, sửa ciphertext/tag, sai độ dài tham số | Kiểm tra hành vi từ chối hoặc khác plaintext theo đúng thuật toán |
-| **Known Answer Test (KAT)** | Dùng key/nonce/plaintext **công khai cố định từ RFC 8439**, so byte ciphertext với vector chuẩn | Phát hiện implementation hoặc cách đóng gói byte sai mà round-trip đơn thuần có thể bỏ sót |
+| **Positive round-trip** | Encrypt then decrypt with matching parameters; compare `byte[]` | Verify encryption and decryption match each other |
+| **Negative / tamper tests** | Wrong key/nonce/counter, wrong AAD, modified ciphertext/tag, invalid parameter lengths | Verify rejection or altered output per algorithm semantics |
+| **Known Answer Test (KAT)** | Use **fixed public key/nonce/plaintext from RFC 8439**; compare ciphertext bytes to standard vector | Catch implementation or byte-packing bugs that round-trips alone miss |
 
-**Vì sao KAT có giá trị?** Nếu cả encrypt và decrypt đều dùng cùng một implementation **cùng sai** về byte order hoặc biến đổi input, round-trip vẫn có thể PASS. Một vector chuẩn độc lập giúp phát hiện lỗi đó. KAT phải dùng **vector public dành cho test**, không dùng khóa/nonce cố định đó bảo vệ dữ liệu thật.
+**Why are KATs valuable?** If both encrypt and decrypt use the same implementation **sharing the same bug** in byte ordering or input encoding, a round-trip can still PASS. An independent standard vector catches that bug. KATs must use **public test vectors**, never using those fixed keys/nonces to protect real data.
 
-### 10.2. Kiểm thử nhiều độ dài dữ liệu
+### 10.2. Testing Multiple Data Lengths
 
-Ngoài message ngắn trong demo, nên kiểm tra:
+Beyond the short message in the demo, test:
 
-- **0 byte**: payload rỗng. ChaCha20 thuần tạo ciphertext rỗng; AEAD vẫn có authentication tag khi mã hóa thông điệp rỗng.
-- **1 byte**: không giả định cần padding theo block 64 byte.
-- **63, 64, 65 byte**: qua ranh giới một ChaCha20 block.
-- **127, 128, 129 byte**: qua ranh giới hai block.
-- **Text Unicode UTF-8** và **byte[] nhị phân**: so sánh **byte** đầu vào/đầu ra, không chỉ in `String`.
-- **Message dài theo giới hạn của ứng dụng**: kiểm tra streaming, memory limit và tránh overflow counter. Không thử tự sinh message kích thước cực lớn không có giới hạn.
+- **0 bytes**: empty payload. Raw ChaCha20 outputs empty ciphertext; AEAD still produces an authentication tag when encrypting an empty message.
+- **1 byte**: never assume 64-byte block padding is needed.
+- **63, 64, 65 bytes**: crossing the first ChaCha20 block boundary.
+- **127, 128, 129 bytes**: crossing the second block boundary.
+- **UTF-8 Unicode text** and **binary `byte[]`**: compare input/output **bytes**, not just printed `String` values.
+- **Long messages up to application limits**: verify streaming, memory limits, and absence of counter overflow. Never generate unbounded gigantic messages.
 
-**Ý tưởng loop test bổ sung**, là đoạn minh họa không tự chạy độc lập:
+**Idea for an extra loop test** (an illustrative snippet that does not run standalone):
 
 ```java
 for (int size : new int[] {0, 1, 63, 64, 65, 127, 128, 129}) {
     byte[] plaintext = new byte[size];
     new SecureRandom().nextBytes(plaintext);
 
-    // Tạo key/nonce mới cho lần ENCRYPT cụ thể.
+    // Allocate fresh key/nonce for this specific ENCRYPT.
     byte[] ciphertext = encryptWithFreshKeyAndNonce(plaintext);
     byte[] recovered = decryptUsingSavedParameters(ciphertext);
     if (!Arrays.equals(plaintext, recovered)) {
@@ -587,26 +587,26 @@ for (int size : new int[] {0, 1, 63, 64, 65, 127, 128, 129}) {
 }
 ```
 
-Đoạn trên là **pseudocode Java có các helper chưa được định nghĩa**: phải tự xây bộ helper trả kèm key ID/nonce/ciphertext theo một test fixture, thay vì copy trực tiếp vào class demo và kỳ vọng compile. Ví dụ hoàn chỉnh ở mục 6 không dùng helper giả.
+This is **Java pseudocode calling undefined helpers**: you must build real helpers returning key ID/nonce/ciphertext for your test fixture rather than pasting directly into the demo class expecting it to compile. The full example in Section 6 uses no placeholder helpers.
 
-### 10.3. Property tests không thay các kiểm thử an toàn của giao thức
+### 10.3. Property Tests Do Not Replace Protocol Security Tests
 
-Một vòng thử hàng nghìn message với nonce/key random có thể giúp tìm lỗi xử lý dữ liệu, nhưng **không chứng minh** security architecture đã ngăn reuse nonce giữa các node, bảo vệ key, chống replay hoặc xử lý tag invalid đúng cách. Những thuộc tính đó cần **test riêng của key/nonce allocator, state persistence, serialization và boundary ứng dụng**.
+Looping over thousands of messages with random nonces/keys can uncover data-handling bugs, but **does not prove** your security architecture prevents nonce reuse across nodes, protects keys, blocks replays, or handles invalid tags properly. Those properties need **dedicated tests for the key/nonce allocator, state persistence, serialization, and application boundaries**.
 
-Test nên có:
+Tests should include:
 
-- Một **positive baseline** chắc chắn.
-- Negative cases **thay đúng một biến**.
-- Assert đúng **kiểu lỗi** hoặc đúng **khác biệt dữ liệu**.
-- Dữ liệu test được tạo trong môi trường cô lập.
-- **Không log secrets** và **không bỏ qua exceptions**.
-- Không dùng kết quả của một lần random round-trip như kiểm chứng toàn bộ security.
+- A solid **positive baseline**.
+- Negative cases **changing one variable at a time**.
+- Assertions on exact **error types** or exact **data differences**.
+- Test fixtures generated in isolation.
+- **No secret logging** and **no swallowed exceptions**.
+- Never treating a single random round-trip as proof of full security.
 
-## 11. Chọn đúng phương thức kiểm tra trong code thực tế
+## 11. Choosing the Right Checks in Real Code
 
-### 11.1. So sánh plaintext trong unit test
+### 11.1. Comparing Plaintext in Unit Tests
 
-Trong test chỉ cần so sánh hai byte array:
+In tests, compare two byte arrays directly:
 
 ```java
 if (!Arrays.equals(expectedPlaintext, actualPlaintext)) {
@@ -614,117 +614,117 @@ if (!Arrays.equals(expectedPlaintext, actualPlaintext)) {
 }
 ```
 
-`Arrays.equals` là cách thông dụng cho **test kết quả dữ liệu**, không phải phương thức đặc biệt để so sánh secret theo thời gian hằng. Nếu viết code production để kiểm tra MAC/secret thủ công, cần tránh timing side channels và **không tự làm MAC verification** khi provider AEAD đã xử lý đúng.
+`Arrays.equals` is standard for **checking data outputs in tests**, not a constant-time comparison helper for secrets. In production code, avoid timing side channels when comparing secrets/MACs manually, and **never roll manual MAC verification** when an AEAD provider already handles it properly.
 
-### 11.2. Dùng `AEADBadTagException` như lỗi xác thực
+### 11.2. Treating `AEADBadTagException` as an Authentication Failure
 
-Trong Java JCE, `AEADBadTagException` là một lớp con của `BadPaddingException` và biểu thị **authentication tag không khớp**. Khi gặp lỗi:
+In Java JCE, `AEADBadTagException` is a subclass of `BadPaddingException` indicating **authentication tag mismatch**. On failure:
 
-1. **Không sử dụng plaintext** hoặc nội dung stream được cấp trước đó cho tới khi xác thực thành công.
-2. Không tự thử các key khác một cách không kiểm soát nếu hệ thống chứa nhiều key; chỉ chọn key theo metadata/rotation policy được xác thực phù hợp.
-3. Không trả về plaintext “được một phần” để cứu dữ liệu.
-4. Không để thông báo lỗi cụ thể từ provider làm rò rỉ chi tiết nội bộ không cần thiết.
-5. Log sự kiện xác thực thất bại an toàn và áp chính sách rate-limit/abuse khi nhận dữ liệu không tin cậy.
+1. **Never use plaintext** or stream output emitted earlier until authentication succeeds.
+2. Never blindly try multiple keys if the system holds several keys; select keys strictly by validated metadata/rotation policy.
+3. Never return "partial" plaintext to salvage data.
+4. Never let detailed provider error messages leak unnecessary internal details.
+5. Log authentication failures safely and apply rate-limiting/abuse controls on untrusted inputs.
 
-**Ngoại lệ AEAD không phải giải pháp chống replay.** Một ciphertext/tag hợp lệ có thể bị gửi lại; muốn chống replay phải đưa sequence number/timestamp vào AAD hoặc payload đã xác thực và theo dõi trạng thái đã xử lý.
+**AEAD exceptions do not prevent replays.** Valid ciphertext/tag pairs can be replayed; anti-replay requires placing sequence numbers/timestamps inside AAD or authenticated payloads and tracking processed state.
 
-### 11.3. Không dùng `CipherInputStream` để che lỗi xác thực
+### 11.3. Do Not Use `CipherInputStream` to Mask Authentication Failures
 
-Khi thiết kế đường giải mã có xác thực, phải bảo đảm exception kiểm tra tag **được truyền và xử lý**, và ứng dụng **chỉ dùng dữ liệu sau khi đã xác thực**. Tránh chọn wrapper I/O che mất `AEADBadTagException` hoặc cho phép xử lý dữ liệu unauthenticated. Trong bài test, dùng `Cipher.doFinal(byte[])` là cách dễ quan sát rõ ràng kết quả thành công hoặc lỗi xác thực.
+When designing an authenticated decryption path, ensure tag-verification exceptions **propagate and are handled**, and the app **only consumes verified data**. Avoid I/O wrappers that suppress `AEADBadTagException` or expose unauthenticated bytes. In tests, calling `Cipher.doFinal(byte[])` makes success vs. authentication failure clearly observable.
 
-### 11.4. Đừng dùng một `Cipher` chung giữa các thread
+### 11.4. Never Share One `Cipher` Across Threads
 
-`Cipher` có state nội bộ (nonce, counter, buffer, chế độ encrypt/decrypt), không được giả định thread-safe. Trong demo, mỗi lời gọi `raw(...)` hoặc `aead(...)` tạo **Cipher mới**, giúp case độc lập, tránh lẫn trạng thái giữa các tests. Sau một lỗi `doFinal`, tạo một instance mới khi thử case kế tiếp thay vì cố dùng lại object có trạng thái không chắc chắn.
+`Cipher` holds internal state (nonce, counter, buffers, encrypt/decrypt mode) and must not be assumed thread-safe. In the demo, every `raw(...)` or `aead(...)` call creates a **new `Cipher`**, keeping cases independent and preventing state bleed across tests. After a `doFinal` error, create a fresh instance for the next case instead of reusing an object in an uncertain state.
 
-## 12. Những lỗi thường gặp khi kiểm thử ChaCha20
+## 12. Common Mistakes When Testing ChaCha20
 
-| Hiện tượng/hiểu nhầm | Nguyên nhân | Cách xử lý |
+| Symptom / Misconception | Cause | How to handle |
 | --- | --- | --- |
-| Test sai key ChaCha20 thuần **không ném lỗi** | Stream cipher không có authentication tag | Assert byte[] sai khác; muốn xác thực phải dùng AEAD |
-| Test sai nonce ChaCha20 thuần **không ném lỗi** | Nonce sai tạo keystream sai nhưng tham số vẫn hợp lệ | So sánh plaintext, không kỳ vọng `AEADBadTagException` |
-| Dùng key 16 byte cho negative wrong-key | Provider có thể từ chối key ngay tại `init` | Dùng **key 32 byte hợp lệ** nhưng đổi nội dung một bit |
-| Dùng nonce 11 byte cho wrong-nonce test | Constructor từ chối format trước khi decrypt | Dùng nonce 12 byte khác nội dung; tách validation test riêng |
-| Counter ở decrypt khác encrypt | Keystream bắt đầu tại block khác | Lưu/đọc đúng counter của ciphertext thuần |
-| Dùng lại key/nonce cho 2 lần encrypt | Tái sử dụng keystream, làm suy yếu confidentiality/integrity | Mỗi lần encrypt mới phải có unique nonce per key |
-| Dùng `ChaCha20ParameterSpec` cho ChaCha20-Poly1305 | AEAD dùng cơ chế counter nội bộ | Dùng `IvParameterSpec` với nonce 12 byte |
-| Dùng `GCMParameterSpec` cho ChaCha20-Poly1305 | GCM là thuật toán AEAD khác | Không nhầm tham số giữa các thuật toán |
-| Quên `updateAAD` ở decrypt | Tag không khớp nếu encrypt có AAD | Dùng cùng AAD bytes, trước dữ liệu |
-| Sửa ciphertext/tag AEAD mà decrypt vẫn được coi PASS | Test bắt exception sai hoặc bỏ qua kết quả | Assert `AEADBadTagException`, fail nếu decrypt thành công |
-| `AEADBadTagException` khi key/nonce đều đúng | AAD, ciphertext, tag, format có thể sai | Kiểm tra byte-by-byte metadata, key ID, nonce, tag, serialization |
-| In ciphertext rồi so với chuỗi cố định giữa hai lần chạy | Key/nonce random → ciphertext thay đổi | Kiểm tra round-trip hoặc dùng RFC KAT cố định |
-| Dùng `String.length()` làm ciphertext byte length | UTF-16 code unit khác UTF-8 byte | Dùng `getBytes(UTF_8).length` |
-| Bắt `Exception` chung để PASS negative test | Có thể che lỗi cấu hình/provider | Assert cụ thể expected exception |
-| Gộp nhiều biến sai vào cùng case | Không biết nguyên nhân thực sự | Chỉ đổi đúng key hoặc nonce hoặc AAD/tag |
-| Tái sử dụng `Cipher` giữa nhiều threads/cases | Cipher mutable, mang trạng thái | Dùng instance độc lập mỗi case |
-| Coi tag hợp lệ là chống replay | AEAD xác thực nội dung, không nhớ lịch sử | Xây replay-window/sequence và lưu state |
-| Copy snippet với helper chưa tồn tại rồi báo không compile | Nhầm mã minh họa và chương trình hoàn chỉnh | Dùng class chạy đầy đủ ở mục 6; helper giả chỉ là hướng triển khai |
+| Raw ChaCha20 wrong-key test **throws nothing** | Stream cipher has no authentication tag | Assert `byte[]` differs; use AEAD if authentication is needed |
+| Raw ChaCha20 wrong-nonce test **throws nothing** | Wrong nonce produces wrong keystream yet parameters are valid | Compare plaintext; do not expect `AEADBadTagException` |
+| Using a 16-byte key for negative wrong-key test | Provider may reject key at `init` | Use a **valid 32-byte key** with one bit flipped |
+| Using an 11-byte nonce for wrong-nonce test | Constructor rejects format before decryption | Use a 12-byte nonce with different content; keep validation tests separate |
+| Decryption counter differs from encryption | Keystream starts at a different block | Persist/read exact raw ciphertext counter |
+| Reusing key/nonce across 2 encryptions | Reuses keystream, weakening confidentiality/integrity | Every new encryption needs a unique nonce per key |
+| Using `ChaCha20ParameterSpec` for ChaCha20-Poly1305 | AEAD manages counter internally | Use `IvParameterSpec` with 12-byte nonce |
+| Using `GCMParameterSpec` for ChaCha20-Poly1305 | GCM is a different AEAD algorithm | Never mix parameters across algorithms |
+| Forgetting `updateAAD` on decryption | Tag mismatches if encryption used AAD | Pass identical AAD bytes before data |
+| Tampered AEAD ciphertext/tag still passes test | Test catches overly broad exception or ignores result | Assert `AEADBadTagException`; fail if decryption succeeds |
+| `AEADBadTagException` when key/nonce both match | AAD, ciphertext, tag, or framing may differ | Check metadata, key ID, nonce, tag, and serialization byte-by-byte |
+| Printing ciphertext and asserting against fixed string across runs | Random key/nonce changes ciphertext | Assert round-trip or use fixed RFC KAT |
+| Using `String.length()` for ciphertext byte length | UTF-16 code units differ from UTF-8 bytes | Use `getBytes(UTF_8).length` |
+| Catching broad `Exception` to PASS negative test | Masks config/provider errors | Assert the exact expected exception |
+| Changing multiple variables in one negative case | Obscures actual cause | Change only key, or nonce, or AAD/tag |
+| Reusing `Cipher` across threads/cases | `Cipher` is mutable and stateful | Use a fresh instance per case |
+| Treating a valid tag as replay defense | AEAD authenticates content, not history | Build replay window/sequence and state persistence |
+| Copying snippets with placeholder helpers and reporting compile errors | Confusing illustrative snippets with complete programs | Use the full runnable class in Section 6; placeholder helpers only outline structure |
 
-## 13. Thực hành tốt trong CI/CD và production
+## 13. Best Practices in CI/CD and Production
 
-**Đối với CI:**
+**For CI:**
 
-- Chạy `javac --release 11` để xác thực tương thích Java 11 (khi dùng JDK đủ mới hỗ trợ option).
-- Chạy test trên các JDK/provider mà hệ thống thực sự hỗ trợ, vì implementation hoặc policy có thể khác nhau.
-- Kiểm tra **15 dòng output**, đặc biệt 5 case AEAD expected `AEADBadTagException`; có thể viết assertions thay vì so text nếu đưa vào framework test.
-- Thêm KAT chuẩn RFC 8439 để kiểm chứng byte output độc lập với cách implementation tự decrypt.
-- Thêm cases ở ranh giới block 64 byte, body rỗng và Unicode.
-- Không đưa secret production hoặc dữ liệu khách hàng vào fixtures.
-- Không dùng flag JDK nội bộ để bỏ qua lỗi xác thực hay tái sử dụng nonce.
+- Run `javac --release 11` to verify Java 11 compatibility (when using a JDK new enough to support the flag).
+- Run tests on all JDKs/providers actually supported by the system, as implementations and policies can differ.
+- Verify the **15 output lines**, especially the 5 AEAD cases expecting `AEADBadTagException`; convert to proper test-framework assertions instead of text matching if integrating into a suite.
+- Add standard RFC 8439 KATs to verify output bytes independently of self-decryption.
+- Add tests at 64-byte block boundaries, empty bodies, and Unicode text.
+- Never put production secrets or customer data into fixtures.
+- Never use internal JDK flags to bypass authentication errors or reuse nonces.
 
-**Đối với production:**
+**For production:**
 
-- **Ưu tiên ChaCha20-Poly1305 hoặc AEAD được phê duyệt** khi cần confidentiality + integrity. ChaCha20 thuần chỉ dùng khi giao thức hiện hành có cơ chế xác thực độc lập đúng đắn.
-- Quản lý key 256-bit bằng KeyStore/KMS hoặc hạ tầng quản lý khóa phù hợp; không dùng password/username thô làm key.
-- Mỗi encryption dưới cùng key phải có **nonce duy nhất**, kể cả sau restart, failover hoặc trên nhiều node.
-- Xác thực và thống nhất format: `version`, `keyId`, nonce 12 byte, ciphertext, tag, AAD.
-- Phía giải mã **lấy nonce đã lưu trong message**, không sinh nonce mới.
-- Chỉ sử dụng plaintext **sau khi `doFinal` xác thực tag thành công**.
-- Không đặt tag/MAC bên ngoài đúng protocol hoặc tự ghép CRC/hash thường rồi coi là authentication.
-- Giới hạn kích thước message, số bản ghi trên mỗi key, dữ liệu bị lỗi và số lần retry.
-- Tách HTTP/TLS security với message-level encryption; HTTPS an toàn không thay thế xác thực ciphertext đã lưu trong storage nếu ứng dụng cần bảo vệ dữ liệu ở đó.
-- Log tối thiểu, không làm lộ keys, plaintext, token hay nội dung lỗi nội bộ.
-- Tổ chức test âm tính và security review cho trường hợp sai key, nonce, AAD, ciphertext, tag, replay và rotation.
+- **Prefer ChaCha20-Poly1305 or an approved AEAD** when confidentiality + integrity are required. Use raw ChaCha20 only when an existing protocol supplies a sound independent authenticator.
+- Manage 256-bit keys with a KeyStore/KMS or proper key management infrastructure; never use raw passwords/usernames as keys.
+- Every encryption under the same key must have a **unique nonce**, even across restarts, failovers, and multiple nodes.
+- Validate and standardize formats: `version`, `keyId`, 12-byte nonce, ciphertext, tag, AAD.
+- Decryption **reads the stored nonce from the message** rather than generating a new one.
+- Use plaintext **only after `doFinal` verifies the tag successfully**.
+- Never place tags/MACs outside proper protocols or bolt on CRCs/unkeyed hashes as authentication.
+- Bound message size, records per key, malformed data, and retries.
+- Separate HTTP/TLS transport security from message-level encryption; secure HTTPS does not replace authenticating ciphertexts stored at rest if the app needs storage protection.
+- Keep logging minimal, never exposing keys, plaintext, tokens, or internal error internals.
+- Conduct negative tests and security reviews covering wrong keys, nonces, AAD, ciphertext, tags, replays, and rotation.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Trong ChaCha20 thuần, decryption dùng một key 32 byte khác với key encrypt, nhưng nonce và counter đúng. Có nhất thiết ném exception không?  
-**Đáp án:** Không. Key vẫn hợp lệ về format, cipher tạo keystream khác, thường trả plaintext sai; không có tag để xác thực.
+**Question 1.** In raw ChaCha20, decryption uses a different 32-byte key than encryption, with matching nonce and counter. Must it throw an exception?  
+**Answer:** No. The key is format-valid, so the cipher generates a different keystream and usually returns wrong plaintext; there is no tag to authenticate.
 
-**Câu 2.** Sai nonce nhưng length vẫn 12 byte thì sao?  
-**Đáp án:** ChaCha20 thuần thường giải mã thành byte[] sai; ChaCha20-Poly1305 từ chối khi tag không khớp, thường `AEADBadTagException`.
+**Question 2.** What if the nonce is wrong yet still 12 bytes long?  
+**Answer:** Raw ChaCha20 usually decrypts to wrong `byte[]`; ChaCha20-Poly1305 rejects on tag mismatch, typically throwing `AEADBadTagException`.
 
-**Câu 3.** Nonce chỉ có 11 byte nên constructor `ChaCha20ParameterSpec` ném gì?  
-**Đáp án:** `IllegalArgumentException`. Đây là input validation, không phải kiểm thử khả năng phát hiện nonce sai nhưng vẫn đúng format.
+**Question 3.** An 11-byte nonce causes `ChaCha20ParameterSpec` constructor to throw what?  
+**Answer:** `IllegalArgumentException`. This is input validation, not a test of detecting a wrong-value yet format-valid nonce.
 
-**Câu 4.** Vì sao negative test AEAD cần fail khi decryption không ném lỗi?  
-**Đáp án:** Mục tiêu là chứng minh dữ liệu sai bị từ chối. Nếu giải mã sai key/nonce mà trả plaintext thành công, test phải phát hiện rủi ro.
+**Question 4.** Why must a negative AEAD test fail if decryption throws no error?  
+**Answer:** The goal is proving invalid data is rejected. If decrypting with a wrong key/nonce returns plaintext cleanly, the test must flag that risk.
 
-**Câu 5.** Có dùng đúng nonce khi decrypt một ciphertext đã được encrypt trước đó không?  
-**Đáp án:** Phải dùng đúng nonce, key và AAD tương ứng. Quy tắc không reuse nonce là **giữa các lần encrypt khác nhau** cùng key.
+**Question 5.** Do you use the matching nonce when decrypting a previously encrypted ciphertext?  
+**Answer:** Yes, you must use the exact corresponding nonce, key, and AAD. The rule against nonce reuse applies **across distinct encryptions** under the same key.
 
-**Câu 6.** Vì sao làm round-trip bằng cùng một implementation chưa đủ?  
-**Đáp án:** Nếu encrypt và decrypt cùng một lỗi logic, round-trip vẫn có thể PASS. Dùng vector Known Answer Test công khai RFC 8439 để kiểm tra byte output độc lập.
+**Question 6.** Why is round-trip testing with the same implementation insufficient?  
+**Answer:** If encryption and decryption share the same logic bug, round-trip still passes. Use public RFC 8439 Known Answer Test vectors to verify output bytes independently.
 
-**Câu 7.** AEAD metadata `"version=1"` được dùng làm AAD khi encrypt, nhưng decrypt dùng `"version=2"`. Kết quả?  
-**Đáp án:** Tag xác thực không khớp, gây `AEADBadTagException` trong JCE.
+**Question 7.** AEAD metadata `"version=1"` was used as AAD on encryption, while `"version=2"` is used on decryption. Result?  
+**Answer:** Authentication tag mismatch, throwing `AEADBadTagException` in JCE.
 
-**Câu 8.** Tag 16 byte bị sửa một bit, có nên bỏ tag rồi đọc phần ciphertext không?  
-**Đáp án:** Không. Phải từ chối message và không sử dụng plaintext chưa được xác thực.
+**Question 8.** One bit of the 16-byte tag was flipped; should you strip the tag and read the ciphertext?  
+**Answer:** No. Reject the message and never use unauthenticated plaintext.
 
-**Câu 9.** Vì sao không nên log key/nonce/ciphertext đầy đủ trong test?  
-**Đáp án:** Tránh rò rỉ vật liệu bảo mật và thông tin nhạy cảm; test chỉ cần log kết quả assertions, không cần in secret.
+**Question 9.** Why shouldn't full keys/nonces/ciphertexts be logged in tests?  
+**Answer:** To avoid leaking security material and sensitive data; tests only need to log assertion results, not secrets.
 
-**Câu 10.** Một ciphertext AEAD có tag hợp lệ được gửi lại nguyên xi. AEAD có tự từ chối không?  
-**Đáp án:** Không có bảo đảm chống replay. Cần sequence/nonce tracking và state ở tầng giao thức.
+**Question 10.** Valid AEAD ciphertext with a valid tag is replayed verbatim. Does AEAD automatically reject it?  
+**Answer:** There is no built-in replay defense. Sequence/nonce tracking and state are needed at the protocol layer.
 
-## 15. Tổng kết và tài liệu chính thức
+## 15. Summary and Official Documentation
 
-- **Kiểm thử baseline:** encrypt rồi decrypt với cùng `key`, `nonce`, `counter` (ChaCha20) hoặc cùng `key`, `nonce`, `AAD` (ChaCha20-Poly1305), sau đó so sánh **byte[]**.
-- **ChaCha20 thuần sai key/nonce/counter:** thường tạo plaintext sai mà không có exception xác thực. Đây là **đặc tính của stream cipher không có authentication tag**.
-- **ChaCha20-Poly1305 sai key/nonce/AAD hoặc ciphertext/tag bị sửa:** `Cipher.doFinal` từ chối vì xác thực thất bại, điển hình **`AEADBadTagException`**.
-- **Mỗi negative test chỉ thay một biến** và chỉ assert đúng outcome của thuật toán; không bắt `Exception` chung để báo PASS.
-- **Phân biệt nonce reuse khi decrypt đúng ciphertext với nonce reuse giữa hai encrypt:** chỉ trường hợp sau là vi phạm uniqueness.
-- **Không bỏ qua integrity:** với ứng dụng mới, ưu tiên AEAD và bảo vệ key, nonce, AAD, tag, format cùng cơ chế chống replay khi cần.
-- Ví dụ Java 11 đã được biên dịch và chạy đủ **15 dòng**, hoàn toàn offline.
+- **Baseline test:** encrypt then decrypt with the same `key`, `nonce`, `counter` (ChaCha20) or `key`, `nonce`, `AAD` (ChaCha20-Poly1305), then compare **`byte[]`**.
+- **Raw ChaCha20 wrong key/nonce/counter:** usually yields bad plaintext with no authentication exception. This is an **inherent property of an unauthenticated stream cipher**.
+- **ChaCha20-Poly1305 wrong key/nonce/AAD or modified ciphertext/tag:** `Cipher.doFinal` rejects on authentication failure, typically **`AEADBadTagException`**.
+- **Each negative test changes only one variable** and asserts the exact algorithmic outcome; never catch broad `Exception` to pass.
+- **Distinguish reusing a nonce to decrypt the right ciphertext from reusing a nonce across two encryptions:** only the latter violates uniqueness.
+- **Never skip integrity:** for new applications, prefer AEAD and protect keys, nonces, AAD, tags, framing, and replay defense as needed.
+- The Java 11 example compiles and runs all **15 lines** completely offline.
 
-**Tài liệu chính thức còn áp dụng:** [Oracle Java 11 — Cipher](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/Cipher.html); [Oracle Java 11 — ChaCha20ParameterSpec](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/ChaCha20ParameterSpec.html); [Oracle Java 11 — IvParameterSpec](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/IvParameterSpec.html); [Oracle Java 25 — Cipher](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html); [OpenJDK JEP 329 — ChaCha20 and Poly1305](https://openjdk.org/jeps/329); [RFC 8439 — ChaCha20 and Poly1305 for IETF Protocols](https://www.rfc-editor.org/rfc/rfc8439.html).
+**Still-applicable official documentation:** [Oracle Java 11 — Cipher](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/Cipher.html); [Oracle Java 11 — ChaCha20ParameterSpec](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/ChaCha20ParameterSpec.html); [Oracle Java 11 — IvParameterSpec](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/IvParameterSpec.html); [Oracle Java 25 — Cipher](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html); [OpenJDK JEP 329 — ChaCha20 and Poly1305](https://openjdk.org/jeps/329); [RFC 8439 — ChaCha20 and Poly1305 for IETF Protocols](https://www.rfc-editor.org/rfc/rfc8439.html).

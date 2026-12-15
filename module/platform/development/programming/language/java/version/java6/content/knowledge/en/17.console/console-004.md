@@ -1,87 +1,87 @@
-# Console.readPassword và cách tránh hiển thị mật khẩu trong Java 17+
+# Console.readPassword and Avoiding Password Display in Java 17+
 
-## 1. Tại sao cần readPassword?
+## 1. Why is readPassword needed?
 
-Ứng dụng CLI đôi khi cần hỏi người dùng mật khẩu, passphrase hoặc credential. Nếu dùng một API đọc văn bản thông thường, những ký tự người dùng gõ có thể được **echo** (hiển thị lại) trong terminal, dễ bị người đứng gần, camera, bản ghi terminal hoặc phần mềm ghi màn hình quan sát.
+CLI applications sometimes need to ask the user for a password, passphrase, or credential. If a standard text-reading API is used, characters typed by the user may be **echoed** (displayed back) in the terminal, making them observable to bystanders, cameras, terminal recordings, or screen-capture software.
 
-Java cung cấp lớp **`java.io.Console`** và hai phương thức chuẩn, vẫn được hỗ trợ trong các JDK hiện đại:
+Java provides the **`java.io.Console`** class and two standard methods that remain supported in modern JDKs:
 
 ```java
 char[] password = console.readPassword();
-char[] secret = console.readPassword("Nhập mật khẩu: ");
+char[] secret = console.readPassword("Enter password: ");
 ```
 
-Đây là snippet: `console` phải là một `Console` hợp lệ. Cả hai overload đọc với **echo bị tắt**, trả **`char[]`** chứa những ký tự đã nhập (không gồm ký tự kết thúc dòng); khi gặp **EOF**, chúng trả về **`null`**.
+These are snippets: `console` must be a valid `Console`. Both overloads read with **echo disabled**, returning a **`char[]`** containing the typed characters (excluding line-termination characters); on **EOF**, they return **`null`**.
 
-Ba trách nhiệm cần phân biệt:
+Three responsibilities must be distinguished:
 
-1. **Che nội dung trong lúc gõ:** `Console.readPassword(...)` xử lý echo cho lần đọc ở terminal.
-2. **Không làm lộ nội dung sau khi đọc:** ứng dụng không được in/log/đưa mật khẩu vào exception, telemetry hoặc object debug.
-3. **Giới hạn vòng đời secret trong bộ nhớ:** giữ trong `char[]` khi có thể, xóa phần tử bằng `Arrays.fill(...)` trong `finally` sau khi bên nhận đã xử lý xong.
+1. **Hiding input while typing:** `Console.readPassword(...)` handles echo suppression for terminal reads.
+2. **Preventing exposure after reading:** the application must not print, log, or put the password into exceptions, telemetry, or debug objects.
+3. **Limiting secret lifetime in memory:** keep it in `char[]` when possible, and clear its elements via `Arrays.fill(...)` inside `finally` after the consumer finishes processing.
 
-**Quan trọng:** `readPassword` chỉ là kỹ thuật **nhập liệu trên console**, không phải cơ chế mã hóa, lưu trữ password, xác thực tài khoản, phòng chống keylogger hay sandbox. Không dùng việc “không hiện ký tự” làm bằng chứng một hệ thống đã được bảo mật toàn diện.
+**Important:** `readPassword` is strictly a **console input technique**, not an encryption mechanism, password storage scheme, account authentication system, anti-keylogger defense, or sandbox. Never treat "not showing characters" as proof that an entire system is comprehensively secured.
 
-## 2. Phân biệt các API của Console
+## 2. Distinguishing Console APIs
 
-| Phương thức | Kết quả | Chế độ echo | Mục đích |
+| Method | Return Value | Echo Mode | Purpose |
 | --- | --- | --- | --- |
-| `readPassword()` | `char[]` hoặc `null` | **Tắt echo** | Đọc bí mật, sau khi đã hiển thị prompt riêng nếu cần. |
-| `readPassword(String fmt, Object... args)` | `char[]` hoặc `null` | **Tắt echo** | Hiển thị prompt định dạng rồi đọc bí mật. |
-| `readLine()` | `String` hoặc `null` | Không bảo đảm tắt echo | Đọc tên, lựa chọn menu hoặc văn bản không nhạy cảm. |
-| `readLine(String fmt, Object... args)` | `String` hoặc `null` | Không bảo đảm tắt echo | Prompt rồi đọc văn bản thường. |
-| `printf(...)` / `format(...)` | `Console` | Chỉ ghi dữ liệu | Hiển thị thông báo **không chứa secret**. |
+| `readPassword()` | `char[]` or `null` | **Echo disabled** | Reads a secret after displaying a separate prompt if needed. |
+| `readPassword(String fmt, Object... args)` | `char[]` or `null` | **Echo disabled** | Displays a formatted prompt then reads a secret. |
+| `readLine()` | `String` or `null` | Echo suppression not guaranteed | Reads names, menu choices, or non-sensitive text. |
+| `readLine(String fmt, Object... args)` | `String` or `null` | Echo suppression not guaranteed | Prompts then reads ordinary text. |
+| `printf(...)` / `format(...)` | `Console` | Output only | Displays messages **containing no secrets**. |
 
-Ví dụ prompt được phép:
+Allowed prompt example:
 
 ```java
-char[] password = console.readPassword("Mật khẩu: ");
+char[] password = console.readPassword("Password: ");
 ```
 
-Ví dụ prompt động nhưng **không truyền dữ liệu bí mật**:
+Dynamic prompt example that **passes no secret data**:
 
 ```java
 char[] password = console.readPassword(
-        "Mật khẩu cho %s: ", "tài khoản thử nghiệm");
+        "Password for %s: ", "test account");
 ```
 
-Hai đoạn là snippet nằm trong phương thức Java đã có `console`. `fmt` tuân theo cú pháp `Formatter`; format sai hoặc thiếu đối số có thể ném `IllegalFormatException`. Để đơn giản và an toàn, dùng format string cố định, tránh dựng prompt từ dữ liệu không kiểm soát; **không đưa mật khẩu vào prompt**.
+Both excerpts are snippets inside a Java method that already has `console`. `fmt` follows `Formatter` syntax; malformed formats or missing arguments can throw `IllegalFormatException`. For simplicity and safety, use fixed format strings and avoid constructing prompts from untrusted input; **never put passwords in prompts**.
 
-**Không sử dụng `readLine()` hoặc `Scanner.nextLine()` thay cho `readPassword()`** khi muốn ẩn ký tự trên console: các API đọc dòng này không có hợp đồng tắt echo. Việc đọc bằng `Scanner` cũng thường tạo `String` khó chủ động xóa nội dung.
+**Do not use `readLine()` or `Scanner.nextLine()` in place of `readPassword()`** when hiding characters on the console: those line-reading APIs have no echo-suppression contract. Reading with `Scanner` also produces a `String` whose contents are difficult to erase proactively.
 
-## 3. System.console() có thể không tồn tại
+## 3. System.console() May Not Exist
 
-Lấy console bằng:
+Obtain the console via:
 
 ```java
 Console console = System.console();
 ```
 
-Cần import `java.io.Console`. Theo hợp đồng API, `System.console()` **có thể trả `null`** nếu JVM không có console device phù hợp. Điều này thường gặp trong một số IDE, test runner, dịch vụ nền hoặc môi trường redirect I/O. Tùy JDK và cách host cấu hình terminal, kết quả có thể khác; không mặc định rằng mọi tiến trình Java đều có console tương tác.
+Requires `import java.io.Console;`. By API contract, `System.console()` **can return `null`** if the JVM has no suitable console device. This commonly occurs in some IDEs, test runners, background services, or environments with redirected I/O. Depending on the JDK and how the host configures the terminal, results can vary; never assume every Java process has an interactive console.
 
-Mẫu không an toàn:
+Unsafe pattern:
 
 ```java
 char[] secret = System.console().readPassword();
 ```
 
-Khi `System.console()` là `null`, đoạn trên ném `NullPointerException`. Cách phòng ngừa:
+When `System.console()` is `null`, the snippet above throws `NullPointerException`. Defensive pattern:
 
 ```java
 Console console = System.console();
 if (console == null) {
     System.err.println(
-            "Không có console tương tác; hãy chạy từ terminal.");
+            "No interactive console; please run from a terminal.");
     return;
 }
 ```
 
-Đây là snippet trong phương thức trả về `void`. Sau khi kiểm tra, mới gọi `console.readPassword(...)`. Nếu ứng dụng chạy không tương tác, cần thiết kế **kênh cung cấp credential riêng** (ví dụ credential provider/secret manager được quản lý), không tự động hạ cấp sang `System.in`, shell command arguments hoặc biến cấu hình không được bảo vệ.
+This is a snippet inside a `void`-returning method. Only after this check should `console.readPassword(...)` be called. If the application runs non-interactively, design a **separate credential-provisioning channel** (e.g., a managed credential provider or secret manager), rather than automatically downgrading to `System.in`, shell command arguments, or unprotected config variables.
 
-Việc `Console` bị thiếu là trạng thái bình thường ở một số môi trường. Nó không có nghĩa `readPassword` đã trở nên lỗi thời.
+The absence of `Console` is a normal condition in certain environments. It does not mean `readPassword` has become obsolete.
 
-## 4. Chương trình Java 17+ hoàn chỉnh: đọc, không echo, xóa char[]
+## 4. Complete Java 17+ Program: Read, No Echo, Clear char[]
 
-Bài tập có tên file **`PasswordPromptDemo.java`**. Nó nhận một giá trị bí mật, không in nội dung, kiểm tra EOF và đầu vào rỗng, rồi xóa mảng trong `finally`. **Không có logic đăng nhập hoặc kiểm tra password đúng/sai**; chương trình chỉ minh họa nhập liệu an toàn hơn.
+The exercise uses the filename **`PasswordPromptDemo.java`**. It accepts a secret value without printing its contents, checks for EOF and empty input, and clears the array in `finally`. **There is no login logic or password verification**; the program strictly demonstrates safer input handling.
 
 ```java
 import java.io.Console;
@@ -95,37 +95,37 @@ public final class PasswordPromptDemo {
 
         if (console == null) {
             System.err.println(
-                    "Không có console tương tác; hãy chạy từ terminal.");
+                    "No interactive console; please run from a terminal.");
             return;
         }
 
         char[] password = null;
 
         try {
-            // Console quản lý echo trong lần đọc này.
-            password = console.readPassword("Nhập mật khẩu: ");
+            // Console manages echo during this read.
+            password = console.readPassword("Enter password: ");
 
             if (password == null) {
-                console.printf("Đã hủy nhập (EOF).%n");
+                console.printf("Input cancelled (EOF).%n");
                 return;
             }
 
             if (password.length == 0) {
-                console.printf("Không chấp nhận dữ liệu rỗng.%n");
+                console.printf("Empty input is not accepted.%n");
                 return;
             }
 
-            // Demo chỉ xác nhận đã nhận input, KHÔNG xác thực.
-            // Với ứng dụng thật: chuyển tới API xử lý char[] phù hợp,
-            // không chuyển thành String nếu không cần.
+            // Demo only confirms input was received, NO authentication performed.
+            // In a real app: pass to a char[]-capable API,
+            // avoiding conversion to String unless necessary.
             console.printf(
-                    "Đã đọc dữ liệu bí mật; chưa thực hiện xác thực.%n");
+                    "Secret data read; no authentication performed yet.%n");
 
         } catch (IOError ex) {
-            System.err.println("Không thể đọc mật khẩu từ console.");
+            System.err.println("Could not read password from console.");
         } finally {
             if (password != null) {
-                // Giảm thời gian giá trị còn trong mảng do ta sở hữu.
+                // Reduce how long the value remains in the array we own.
                 Arrays.fill(password, '\0');
             }
         }
@@ -133,67 +133,67 @@ public final class PasswordPromptDemo {
 }
 ```
 
-### 4.1. Biên dịch và chạy
+### 4.1. Compiling and Running
 
-Từ terminal tương tác thực sự, với JDK 17 trở lên:
+From a genuine interactive terminal, with JDK 17 or higher:
 
 ```bash
 javac PasswordPromptDemo.java
 java PasswordPromptDemo
 ```
 
-Ví dụ những dòng **người sử dụng nhìn thấy** khi đã gõ một giá trị không rỗng rồi ấn Enter:
+Example lines **the user sees** after typing a non-empty value and pressing Enter:
 
 ```text
-Nhập mật khẩu:
-Đã đọc dữ liệu bí mật; chưa thực hiện xác thực.
+Enter password:
+Secret data read; no authentication performed yet.
 ```
 
-Trong lúc gõ, **ký tự mật khẩu không được echo**. Cách xuống dòng, vị trí con trỏ hoặc giao diện prompt còn tùy terminal và JDK; đây là **minh họa hiển thị**, không phải cam kết từng byte stdout cố định cho mọi host. Không chèn mật khẩu mẫu vào transcript vì dữ liệu không nên xuất hiện trên màn hình.
+While typing, **password characters are not echoed**. Exact line wrapping, cursor placement, or prompt appearance vary by terminal and JDK; this is a **display illustration**, not a byte-for-byte stdout commitment across every host. Do not insert a sample password into the transcript because typed data should not appear on screen.
 
-**Các nhánh có thể xảy ra:**
-- Không có console: in `Không có console tương tác; hãy chạy từ terminal.` lên stderr và không đọc input.
-- EOF (hết dữ liệu): `readPassword` trả `null`; in `Đã hủy nhập (EOF).` và thoát.
-- Người dùng chỉ ấn Enter: có thể nhận mảng dài 0; in `Không chấp nhận dữ liệu rỗng.` và dọn mảng.
-- Đầu vào không rỗng: in thông báo đã nhận dữ liệu; **không phải thông báo đăng nhập thành công**.
-- I/O lỗi: `readPassword` có thể phát sinh `IOError`; chương trình in lỗi trung tính.
-- Nhánh thoát sớm hoặc lỗi: `finally` xóa `password` nếu đã có mảng.
+**Possible execution branches:**
+- No console: prints `No interactive console; please run from a terminal.` to stderr and reads no input.
+- EOF (end of input): `readPassword` returns `null`; prints `Input cancelled (EOF).` and exits.
+- User only presses Enter: may yield a zero-length array; prints `Empty input is not accepted.` and cleans up the array.
+- Non-empty input: prints a confirmation that data was read; **not a successful login message**.
+- I/O error: `readPassword` can throw `IOError`; the program prints a neutral error message.
+- Early return or error branch: `finally` clears `password` if an array was obtained.
 
-**Vì sao không ghi độ dài mật khẩu?** Độ dài cũng có thể là metadata nhạy cảm. Bài học tập trung vào nhận input mà không tiết lộ nội dung hay đặc điểm không cần thiết.
+**Why not print password length?** Length itself can be sensitive metadata. This lesson focuses on reading input without leaking contents or unnecessary characteristics.
 
-## 5. Vì sao Java trả char[] chứ không trả String?
+## 5. Why does Java return char[] instead of String?
 
-`String` bất biến: sau khi tạo ra một `String` chứa password, không có API bảo đảm xóa nội dung của String theo yêu cầu. `char[]` cho phép ghi đè **mảng mà ứng dụng đang giữ**:
+`String` is immutable: once a `String` containing a password is created, there is no API guaranteed to erase the String's contents on demand. `char[]` allows overwriting **the array the application holds**:
 
 ```java
 char[] chars = { 'a', 'b', 'c' };
 try {
-    // Truyền chars cho API có thể xử lý char[].
+    // Pass chars to an API that accepts char[].
 } finally {
     Arrays.fill(chars, '\0');
 }
 ```
 
-Đây là **snippet** có import `java.util.Arrays`. Ký tự `'\0'` là ký tự NUL, không phải chuỗi gồm hai ký tự. `Arrays.fill(chars, '\0')` ghi đè từng phần tử mảng bằng NUL.
+This is a **snippet** with `import java.util.Arrays;`. The `'\0'` literal is the NUL character, not a two-character string. `Arrays.fill(chars, '\0')` overwrites every element of the array with NUL.
 
-| So sánh | `char[]` | `String` |
+| Comparison | `char[]` | `String` |
 | --- | --- | --- |
-| Có thể chủ động ghi đè nội dung? | Có, qua `Arrays.fill`. | Không, vì bất biến. |
-| `readPassword` trả trực tiếp kiểu này? | Có. | Không. |
-| Có bảo đảm không có bản sao trong heap/OS? | **Không.** | **Không.** |
-| Có tự động mã hóa thông tin? | Không. | Không. |
-| Phù hợp xử lý secret ngắn hạn? | Có, nếu downstream API hỗ trợ `char[]` và vòng đời được kiểm soát. | Chỉ khi API bắt buộc, chấp nhận hạn chế không thể xóa trực tiếp. |
+| Can contents be proactively overwritten? | Yes, via `Arrays.fill`. | No, because it is immutable. |
+| Returned directly by `readPassword`? | Yes. | No. |
+| Guaranteed zero copies in heap/OS? | **No.** | **No.** |
+| Automatically encrypts data? | No. | No. |
+| Suitable for short-lived secrets? | Yes, if downstream APIs accept `char[]` and lifecycle is controlled. | Only when an API requires it, accepting the limitation of no direct erasure. |
 
-**Giới hạn của zeroization:** việc xóa `char[]` chỉ ảnh hưởng **mảng hiện tại**. JDK, thư viện, GC, native buffers, OS hoặc logic ứng dụng có thể tạo bản sao. Không hứa rằng `Arrays.fill` loại bỏ mọi dấu vết trong tiến trình hoặc trong memory dump. Xem đó là **giảm cửa sổ phơi lộ dữ liệu**, không thay thế mã hóa, xác thực hoặc kiểm soát quyền truy cập.
+**Limits of zeroization:** clearing `char[]` only affects **the target array**. The JDK, libraries, GC, native buffers, OS, or application logic may create copies. Never promise that `Arrays.fill` wipes every trace from the process or memory dumps. Treat it as **shrinking the data exposure window**, not a substitute for encryption, authentication, or access control.
 
-Nếu một API bắt buộc nhận `String`, việc chuyển `new String(password)` tạo bản sao không thể trực tiếp zero hóa. Khi bắt buộc phải tương tác với API đó, hãy hiểu thiết kế thư viện, chỉ tạo bản sao khi cần và giảm vòng đời reference; không được khẳng định “không có String” khi thực tế có.
+If an API requires a `String`, converting via `new String(password)` creates a copy that cannot be directly zeroed. When forced to call such an API, understand the library's design, create the copy only when needed, and minimize reference lifetime; never claim "no String exists" when one actually does.
 
-## 6. Những cách vô tình làm lộ password
+## 6. Ways Passwords Are Accidentally Exposed
 
-Sau khi `readPassword` không echo input, chính code vẫn có thể **in** giá trị. Các dòng sau là **anti-pattern tuyệt đối tránh với secret thật**:
+Even after `readPassword` suppresses input echo, your own code can still **print** the value. The following lines are **anti-patterns strictly to avoid with real secrets**:
 
 ```java
-// KHÔNG làm với mật khẩu thực:
+// DO NOT do this with real passwords:
 System.out.println(password);
 System.out.print(password);
 System.out.println(Arrays.toString(password));
@@ -201,26 +201,26 @@ System.out.println(new String(password));
 logger.info("password=" + new String(password));
 ```
 
-Đây là **các đoạn phản ví dụ**, không phải chương trình khuyến nghị chạy. `PrintStream.println(char[])` và `print(char[])` có overload nhận mảng và in **từng ký tự**, nên câu `System.out.println(password)` có thể làm lộ toàn bộ mật khẩu. `Arrays.toString(password)` cũng làm lộ các phần tử dưới dạng chữ. `new String(password)` sao chép thông tin vào một String tồn tại độc lập với mảng gốc.
+These are **counterexample snippets**, not recommended code to run. `PrintStream.println(char[])` and `print(char[])` have array overloads that print **each character**, so `System.out.println(password)` can expose the entire password. `Arrays.toString(password)` also reveals elements as text. `new String(password)` copies the data into a String that persists independently of the original array.
 
-Đừng trông chờ rằng “password là `char[]` nên logging sẽ tự ẩn”. Các tình huống khác:
-- Tạo exception message bằng phép nối `String` chứa secret.
-- Đưa secret vào bản ghi log DEBUG/TRACE, telemetry, request traces, crash reports.
-- Dùng `toString()` của object có field bí mật.
-- Ghi secret trong file cấu hình hoặc test snapshot.
-- Đưa password qua process arguments (ví dụ `--password=...`) hoặc câu lệnh shell, có thể xuất hiện trong shell history hay process inspection.
-- Dán secret vào terminal recorder hoặc lệnh mẫu để debug.
+Do not assume that "because password is a `char[]`, logging will automatically hide it." Other pitfalls include:
+- Building exception messages via `String` concatenation containing secrets.
+- Putting secrets into DEBUG/TRACE logs, telemetry, request traces, or crash reports.
+- Calling `toString()` on objects with secret fields.
+- Writing secrets into configuration files or test snapshots.
+- Passing passwords via process arguments (e.g., `--password=...`) or shell commands, which can surface in shell history or process inspection.
+- Pasting secrets into terminal recorders or sample commands while debugging.
 
-**Chỉ hiển thị trạng thái trung tính.** Ví dụ: “Đã nhận dữ liệu”, “Không có console”, “Không thể đọc dữ liệu”. Đừng thêm giá trị đã nhập, ký tự đầu/cuối, số ký tự, hash debug hoặc exception chứa credential khi không có lý do bảo mật chính đáng.
+**Display only neutral status messages.** For example: "Data received", "No console available", "Unable to read data". Never include entered values, first/last characters, character counts, debug hashes, or exceptions containing credentials without a sound security justification.
 
-## 7. Finally là bắt buộc trong mọi nhánh thoát
+## 7. Finally Is Mandatory on Every Exit Path
 
-Một `char[]` phải được xóa sau khi kết thúc xử lý; viết duy nhất `Arrays.fill` ở cuối block mà bỏ qua các nhánh `return`/exception dễ gây lỗi. Mẫu kiểm soát vòng đời:
+A `char[]` must be cleared once processing ends; writing a lone `Arrays.fill` at the bottom of a block while neglecting `return` or exception paths is error-prone. Lifecycle control pattern:
 
 ```java
 char[] secret = null;
 try {
-    secret = console.readPassword("Mật khẩu: ");
+    secret = console.readPassword("Password: ");
     if (secret == null) {
         return;
     }
@@ -228,7 +228,7 @@ try {
         return;
     }
 
-    // Sử dụng secret với API xử lý phù hợp.
+    // Use secret with an appropriate processing API.
 } finally {
     if (secret != null) {
         Arrays.fill(secret, '\0');
@@ -236,30 +236,30 @@ try {
 }
 ```
 
-Đây là snippet trong method `void` đã có `console` và import `Arrays`. `finally` chạy khi thoát qua `return` hoặc exception theo ngữ nghĩa Java thông thường, nhưng **không hứa chạy nếu tiến trình/JVM bị chấm dứt đột ngột**.
+This is a snippet inside a `void` method with `console` already present and `Arrays` imported. `finally` runs when exiting via `return` or an exception under normal Java semantics, though **it is not guaranteed to run if the process/JVM is terminated abruptly**.
 
-### 7.1. Nhập hai lần để xác nhận
+### 7.1. Entering Twice for Confirmation
 
-Nếu ứng dụng muốn hỏi lại cùng một passphrase, hãy dọn **cả hai mảng**:
+If the application asks for the same passphrase twice, clean up **both arrays**:
 
 ```java
 char[] first = null;
 char[] repeated = null;
 try {
-    first = console.readPassword("Mật khẩu: ");
+    first = console.readPassword("Password: ");
     if (first == null) {
         return;
     }
 
-    repeated = console.readPassword("Nhập lại: ");
+    repeated = console.readPassword("Re-enter: ");
     if (repeated == null) {
         return;
     }
 
     boolean same = Arrays.equals(first, repeated);
     console.printf(same
-            ? "Hai lần nhập trùng nhau.%n"
-            : "Hai lần nhập không trùng nhau.%n");
+            ? "Both entries match.%n"
+            : "Entries do not match.%n");
 } finally {
     if (first != null) {
         Arrays.fill(first, '\0');
@@ -270,116 +270,116 @@ try {
 }
 ```
 
-Đây là **snippet cho UX xác nhận nhập**, không phải ví dụ xác thực người dùng. `Arrays.equals(char[],char[])` không cung cấp bảo đảm so sánh thời gian hằng cho verifier mật mã. Đối với xác thực thực tế, dùng hệ thống identity và primitive xác thực được thiết kế cho mục tiêu đó; không so sánh plaintext từ client với mật khẩu hardcode hay credential trong source.
+This is a **snippet for input-confirmation UX**, not a user-authentication example. `Arrays.equals(char[],char[])` provides no constant-time comparison guarantee for cryptographic verifiers. For real authentication, use identity systems and verification primitives designed for that purpose; never compare client plaintext against hardcoded passwords or credentials in source code.
 
-**Ownership rất quan trọng:** không xóa mảng khi một thành phần bất đồng bộ còn đang sử dụng nó. Hãy xác định rõ API nào giữ reference/copy và chỉ dọn khi consumer đã hoàn tất. Khi truyền secret sang thư viện có thể tạo bản sao, việc xóa bản gốc không tự xóa các bản sao đó.
+**Ownership matters:** do not clear an array while an asynchronous component is still using it. Establish clearly which API holds a reference or copy, and clear only once consumers are finished. When passing a secret to a library that may copy it, clearing the original does not automatically clear those copies.
 
-## 8. Phân biệt echo, zeroization, xác thực và lưu trữ
+## 8. Distinguishing Echo Suppression, Zeroization, Authentication, and Storage
 
-| Biện pháp | Bảo vệ điều gì? | Có sẵn trong readPassword? |
+| Measure | What Does It Protect? | Built Into readPassword? |
 | --- | --- | --- |
-| Tắt echo | Không hiển thị ký tự đang nhập trên console | **Có**. |
-| Trả `char[]` | Cho phép code ghi đè mảng do mình sở hữu | **Có**. |
-| Xóa mảng sau dùng | Giảm thời gian secret còn trong ứng dụng | **Không tự động**; dùng `finally`/`Arrays.fill`. |
-| TLS/mã hóa giao tiếp | Bảo vệ credential khi truyền trên mạng | Không. |
-| Password hashing có salt phía backend | Bảo vệ verifier được lưu | Không. |
-| MFA/passkeys/identity policies | Xác thực và giảm nguy cơ chiếm tài khoản | Không. |
-| Cách ly process và chống keylogger | Hạn chế xâm nhập môi trường nhập liệu | Không. |
+| Echo suppression | Prevents typed characters from showing on the console | **Yes**. |
+| Returning `char[]` | Allows code to overwrite the array it owns | **Yes**. |
+| Clearing array after use | Reduces how long secrets remain in the app | **Not automatic**; use `finally`/`Arrays.fill`. |
+| TLS/encrypted transport | Protects credentials in transit over the network | No. |
+| Salted password hashing on backend | Protects stored verifiers | No. |
+| MFA/passkeys/identity policies | Authenticates and reduces account-takeover risk | No. |
+| Process isolation and anti-keylogger | Limits compromise of the input environment | No. |
 
-Một ứng dụng CLI chuẩn có thể dùng `readPassword` để lấy credential **rồi** chuyển cho thành phần xác thực có hợp đồng API và biện pháp bảo vệ riêng. Không viết `if (new String(password).equals("secret123"))` làm bài mẫu “xác thực an toàn”; đó là so sánh secret cứng trong source, dễ tạo bản sao String và không xử lý thỏa đáng vấn đề lưu trữ/verifier.
+A proper CLI app can use `readPassword` to acquire credentials **and then** pass them to an authentication component with its own API contract and safeguards. Never write `if (new String(password).equals("secret123"))` as a "secure authentication" example; that compares a hardcoded secret in source, creates a String copy, and fails to address proper verifier storage.
 
-## 9. Làm gì khi chạy trong IDE, CI hoặc container?
+## 9. What to Do When Running in IDEs, CI, or Containers?
 
-**Terminal có người nhập:** chạy file `.class` từ PowerShell, Windows Terminal, terminal macOS/Linux có console tương tác. Kiểm tra `System.console()` để biết process có được cấp Console API phù hợp hay không; đặc điểm có thể tùy JDK/host.
+**Human-operated terminal:** run the `.class` file from PowerShell, Windows Terminal, or a macOS/Linux terminal with an interactive console. Check `System.console()` to see whether the process received a suitable Console API; specifics can vary by JDK and host.
 
-**IDE/test runner:** một số IDE chỉ cung cấp input/output giả lập nên `System.console()` trả `null`. Nếu cần test nhánh terminal, mở terminal thật hoặc cấu hình chế độ terminal phù hợp nếu IDE hỗ trợ. Không chữa bằng cách dùng `Scanner.nextLine` và giả định echo vẫn ẩn.
+**IDEs/test runners:** some IDEs provide only simulated input/output, causing `System.console()` to return `null`. When testing terminal branches, open a real terminal or configure an appropriate terminal mode if supported by the IDE. Never patch around it by calling `Scanner.nextLine` and assuming echo stays hidden.
 
-**Dịch vụ nền, cron, CI:** thông thường không cần người gõ passphrase trong lúc start. Hãy nhận credential qua secret manager, credential provider, identity service hoặc cơ chế cấp secret được nền tảng cho phép, có phân quyền và rotation. Đừng coi việc đặt password vào `args` hoặc environment variables là an toàn tuyệt đối: mức độ hiển thị và log khác nhau giữa OS, CI và container runtime.
+**Background services, cron, CI:** typically no human types a passphrase at startup. Retrieve credentials via a secret manager, credential provider, identity service, or platform-approved secret-provisioning mechanism with access controls and rotation. Do not assume placing passwords in `args` or environment variables is unconditionally safe: visibility and logging vary across OSes, CI systems, and container runtimes.
 
-**Từ xa/SSH:** `readPassword` tắt echo tại console mà JVM được gắn vào, nhưng không ngăn các thành phần có quyền cao hơn ghi lại bàn phím/terminal. Chỉ sử dụng host, kết nối và công cụ quản trị đáng tin cậy.
+**Remote/SSH:** `readPassword` disables echo at the console attached to the JVM, but does not stop higher-privileged components from capturing keystrokes or terminal traffic. Only use trusted hosts, connections, and administration tools.
 
-## 10. EOF, chuỗi rỗng và lỗi đọc
+## 10. EOF, Empty Input, and Read Errors
 
-`Console.readPassword` có ba trường hợp khác nhau cần xử lý rõ:
+`Console.readPassword` has three distinct cases to handle explicitly:
 
-1. **`null`** — EOF, không có mảng để duyệt. Không được gọi `password.length`, `new String(password)` hoặc `Arrays.fill(password, ...)` khi chưa kiểm tra null.
-2. **`char[]` rỗng** — người dùng có thể nhấn Enter ngay. Quy tắc chấp nhận hay từ chối phụ thuộc nghiệp vụ; ví dụ bài học từ chối.
-3. **`char[]` không rỗng** — ứng dụng đã nhận input. Điều này **không có nghĩa** mật khẩu hợp lệ hay xác thực thành công.
+1. **`null`** — EOF, no array to inspect. Never access `password.length`, `new String(password)`, or `Arrays.fill(password, ...)` before checking for null.
+2. **Empty `char[]`** — the user may have pressed Enter immediately. Whether to accept or reject depends on business rules; the lesson example rejects it.
+3. **Non-empty `char[]`** — the application received input. This **does not mean** the password is valid or authentication succeeded.
 
-Ngoài kết quả bình thường, `readPassword` có thể ném **`IOError`** khi có lỗi I/O. Overload nhận format có thể ném **`IllegalFormatException`** nếu prompt format sai. Những ngoại lệ này không cho phép chúng ta bỏ `finally`; nếu muốn bắt để báo lỗi thân thiện, đừng đưa dữ liệu bí mật vào thông báo.
+Beyond normal results, `readPassword` can throw **`IOError`** on I/O failure. The formatted overload can throw **`IllegalFormatException`** if the prompt format is invalid. These exceptions never justify skipping `finally`; if you catch them to show a friendly error, never include secret data in the message.
 
-Tùy phiên bản JDK/terminal, dấu xuống dòng sau khi nhập, rendering Unicode và cách hiển thị ký tự điều khiển có thể khác. Không dùng một transcript có placeholder như `[hidden]` để suy luận mật khẩu thật được in ra; `readPassword` không chủ động in nội dung đã đọc.
+Depending on JDK/terminal versions, trailing newlines after entry, Unicode rendering, and control-character display can vary. Do not interpret a transcript placeholder like `[hidden]` as meaning a real password was printed; `readPassword` does not actively print the read contents.
 
-## 11. Kiểm thử thực tế mà không lộ secret
+## 11. Practical Testing Without Exposing Secrets
 
-Để kiểm thử, **chỉ dùng mật khẩu thử nghiệm không nhạy cảm**, không đưa credential thật vào tài liệu, terminal recorder hoặc CI fixtures.
+For testing, **only use non-sensitive test passwords**; never place real credentials in documentation, terminal recorders, or CI fixtures.
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Nhập trong console có hỗ trợ | Ký tự không echo; ứng dụng chỉ in trạng thái. |
-| Không có console | Code kiểm tra `null` và thoát có kiểm soát. |
-| Gặp EOF | Nhận `null` và không dereference. |
-| Nhập rỗng | Xử lý theo policy; không nhầm với EOF. |
-| Có dữ liệu và thoát sớm | `finally` luôn ghi đè mảng khi kết thúc sử dụng. |
-| Lỗi I/O | Không in secret hay nội dung nhạy cảm trong lỗi/log. |
-| Cấu hình build/CI | Không cần hoặc không để lộ secret trong arguments/history. |
-| Tích hợp xác thực | Kiểm tra riêng kênh truyền, backend, verifier và secret lifetime. |
+| Typing in a supported console | Characters do not echo; app prints only status. |
+| No console available | Code checks `null` and exits cleanly. |
+| EOF encountered | Receives `null` and does not dereference it. |
+| Empty input | Handled per policy; not confused with EOF. |
+| Input present and early exit | `finally` always overwrites the array once use ends. |
+| I/O error | No secrets or sensitive contents printed in errors/logs. |
+| Build/CI setup | Requires no real secrets and leaks none in arguments/history. |
+| Authentication integration | Independently test transport, backend, verifier, and secret lifetime. |
 
-Unit test thường nên tách **logic xử lý credential** khỏi **lớp tương tác console** bằng abstraction do ứng dụng định nghĩa, vì không phải lúc nào unit test cũng có terminal thật. Có thể kiểm tra một `char[]` giả lập có bị xóa sau khi xử lý, mà không cần tạo `Console` mới. End-to-end test với pseudo-terminal cần tắt log keystrokes và xóa toàn bộ dữ liệu test sau khi chạy.
+Unit tests should normally decouple **credential-processing logic** from the **console interaction layer** using an application-defined abstraction, since unit tests do not always have a real terminal. You can verify that a mock `char[]` is cleared after processing without creating a new `Console`. End-to-end tests using a pseudo-terminal must disable keystroke logging and wipe all test data afterward.
 
-Không cố khẳng định chỉ nhìn stdout sạch là đã an toàn; secret có thể vẫn được giữ trong heap, object copy hoặc log của thành phần khác.
+Do not assume a clean stdout alone guarantees safety; secrets can still linger in the heap, object copies, or logs of other components.
 
-## 12. Các lỗi phổ biến cần tránh
+## 12. Common Mistakes to Avoid
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `System.console().readPassword()` không kiểm tra | `NullPointerException` khi không có console | Lấy `Console` và kiểm tra `null`. |
-| Dùng `readLine()` cho password | Không có hợp đồng tắt echo | Dùng `readPassword()`. |
-| In `System.out.println(password)` | `PrintStream.println(char[])` có thể in nội dung bí mật | Không in/log mảng ký tự. |
-| `Arrays.toString(password)` | Biểu diễn tất cả ký tự dưới dạng text | Tránh debug secret. |
-| `new String(password)` tùy tiện | Tạo bản sao bất biến không xóa trực tiếp | Ưu tiên API nhận `char[]`. |
-| Không có `finally` | Early return hoặc lỗi có thể bỏ qua xóa mảng | `Arrays.fill(password, '\0')` trong `finally`. |
-| Tưởng `Arrays.fill` xóa mọi buffer | Không bảo đảm xóa bản sao của JDK/OS/thư viện | Hiểu đây chỉ là biện pháp giảm rủi ro. |
-| Đọc thành công rồi tuyên bố “đăng nhập thành công” | Chưa có xác thực credential | Phân biệt input và authentication. |
-| In secret trong prompt hoặc exception | Phá hỏng cơ chế che ký tự | Dùng message trung tính. |
-| Tự fallback sang `Scanner` khi thiếu Console | Secret có thể echo hoặc bị ghi log | Thiết kế kênh cấp secret phù hợp. |
-| Đưa mật khẩu qua CLI arguments | Có nguy cơ lịch sử shell/process inspection | Tránh command-line plaintext credentials. |
-| So sánh mật khẩu server bằng `Arrays.equals` | Không phải verifier chuyên dụng thời gian hằng | Sử dụng cơ chế xác thực/password hashing phù hợp. |
+| Unchecked `System.console().readPassword()` | `NullPointerException` when no console exists | Obtain `Console` and check for `null`. |
+| Using `readLine()` for passwords | No echo-suppression contract | Use `readPassword()`. |
+| Calling `System.out.println(password)` | `PrintStream.println(char[])` prints secret contents | Never print or log the char array. |
+| `Arrays.toString(password)` | Renders every character as text | Avoid debugging secrets. |
+| Arbitrary `new String(password)` | Creates an immutable copy not directly erasable | Prefer APIs accepting `char[]`. |
+| Omitting `finally` | Early returns or exceptions can skip clearing | `Arrays.fill(password, '\0')` inside `finally`. |
+| Assuming `Arrays.fill` wipes all buffers | Does not guarantee erasing JDK/OS/library copies | Treat it purely as risk reduction. |
+| Reporting "login succeeded" after reading | No credential verification took place | Separate input from authentication. |
+| Printing secrets in prompts or exceptions | Defeats character masking | Use neutral messages. |
+| Auto-falling back to `Scanner` when Console is absent | Secrets may echo or enter logs | Design a proper secret-provisioning channel. |
+| Passing passwords via CLI arguments | Exposed to shell history and process inspection | Avoid plaintext CLI credentials. |
+| Comparing server passwords via `Arrays.equals` | Not a dedicated constant-time verifier | Use proper authentication and password-hashing mechanisms. |
 
-## 13. Câu hỏi ôn tập
+## 13. Review Questions
 
-**Câu 1.** `Console.readPassword()` trả gì khi người dùng nhập xong? Vì sao không nên dùng `readLine()`?
+**Question 1.** What does `Console.readPassword()` return when the user finishes typing? Why shouldn't `readLine()` be used?
 
-**Đáp án:** Nó trả `char[]` hoặc `null` nếu EOF; trong khi nhập, echo bị tắt. `readLine` không hứa tắt echo và trả `String` khó xóa trực tiếp.
+**Answer:** It returns a `char[]` or `null` on EOF; while typing, echo is disabled. `readLine` does not promise echo suppression and returns a `String` that is hard to erase directly.
 
-**Câu 2.** Sự khác nhau giữa `null` và mảng dài 0?
+**Question 2.** What is the difference between `null` and a zero-length array?
 
-**Đáp án:** `null` là EOF; mảng dài 0 thể hiện input rỗng. Phải kiểm tra `null` trước `password.length`.
+**Answer:** `null` is EOF; a zero-length array represents empty input. Always check `null` before `password.length`.
 
-**Câu 3.** Có thể log `System.out.println(password)` vì `password` là mảng, không phải String?
+**Question 3.** Can you log `System.out.println(password)` because `password` is an array rather than a String?
 
-**Đáp án:** Không. `println(char[])` in trực tiếp các ký tự của mảng, làm lộ secret.
+**Answer:** No. `println(char[])` prints the array's characters directly, exposing the secret.
 
-**Câu 4.** Vì sao phải dùng `finally` cho `Arrays.fill(password, '\0')`?
+**Question 4.** Why must `finally` be used for `Arrays.fill(password, '\0')`?
 
-**Đáp án:** Để xóa mảng đã nhận kể cả khi xử lý có `return`, exception hoặc một nhánh dừng sớm theo ngữ nghĩa Java bình thường.
+**Answer:** To ensure a received array is cleared even if processing hits a `return`, exception, or early-exit branch under normal Java execution semantics.
 
-**Câu 5.** Zero `char[]` có bảo đảm JVM không còn bản sao nào không?
+**Question 5.** Does zeroing `char[]` guarantee no copies remain in the JVM?
 
-**Đáp án:** Không; chỉ ghi đè mảng được truyền vào `Arrays.fill`. Các buffer/copy khác vẫn có thể tồn tại.
+**Answer:** No; it only overwrites the array passed to `Arrays.fill`. Other buffers or copies can still exist.
 
-**Câu 6.** Không có console trong CI thì có nên đọc từ `Scanner(System.in)` mặc định không?
+**Question 6.** Without a console in CI, should you read from `Scanner(System.in)` by default?
 
-**Đáp án:** Không nên coi nó tương đương đọc không echo. Với chạy không tương tác, dùng kênh secret được thiết kế/quản lý riêng.
+**Answer:** Never treat it as equivalent to non-echoing input. For non-interactive runs, use a separately designed and managed secret channel.
 
-**Câu 7.** Hai lần `readPassword` và `Arrays.equals` đủ để xác thực tài khoản không?
+**Question 7.** Are two `readPassword` calls and `Arrays.equals` enough to authenticate an account?
 
-**Đáp án:** Không. So sánh chỉ giúp xác nhận hai lần người dùng nhập có trùng nhau; xác thực tài khoản cần hệ thống identity và cơ chế verifier riêng.
+**Answer:** No. Comparing them only confirms the user's two entries match; account authentication requires an identity system and a dedicated verifier mechanism.
 
-## 14. Tài liệu chính thức
+## 14. Official Documentation
 
-- [Oracle Java SE 17 — Console](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Console.html): `readPassword` tắt echo, kiểu `char[]`, EOF, các overload và ghi chú chủ động xóa mảng.
-- [Oracle Java SE 25 — Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html): API vẫn được hỗ trợ trong JDK hiện đại; không cần phụ thuộc overload chỉ có ở bản JDK mới hơn để chạy ví dụ Java 17.
-- [Oracle Java SE 17 — System](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html): `System.console()` và trường hợp không có console.
+- [Oracle Java SE 17 — Console](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Console.html): echo suppression in `readPassword`, `char[]` type, EOF, overloads, and explicit array clearing notes.
+- [Oracle Java SE 25 — Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html): API remains supported in modern JDKs; no need to depend on overloads exclusive to newer JDKs to run Java 17 examples.
+- [Oracle Java SE 17 — System](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html): `System.console()` and missing-console conditions.
 - [Oracle Java SE 17 — Arrays](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Arrays.html): `Arrays.fill(char[], char)`.
-- [Oracle Java SE 17 — IOError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/IOError.html): cơ chế báo lỗi I/O từ Console API.
+- [Oracle Java SE 17 — IOError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/IOError.html): I/O error reporting mechanism for the Console API.

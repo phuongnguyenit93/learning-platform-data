@@ -1,55 +1,55 @@
-# Đo G1 và khởi động với AOT cache trên Java 26
+# Measuring G1 and Startup with AOT Cache on Java 26
 
-## Mục tiêu
+## Objectives
 
-Sau bài thực hành này, bạn có thể:
+After this lab, you will be able to:
 
-- Giải thích JEP 522 thay đổi cách G1 đồng bộ card table và vì sao điều đó có thể tăng throughput.
-- Đo GC pause, GC CPU time, heap, throughput và latency trong một workload có thể lặp lại.
-- Phân biệt ảnh hưởng của G1 với ảnh hưởng của AOT cache.
-- Tạo AOT cache bằng quy trình một bước hoặc tách training và assembly.
-- Thiết kế training workload đủ đại diện cho production mà không tạo side effect nguy hiểm.
-- Xác nhận JVM thực sự nạp cache và biết cách xử lý khi cache không tương thích.
-- So sánh startup-to-ready và thời gian warmup bằng các lần chạy có cùng điều kiện.
-- Đưa ra quyết định triển khai dựa trên số liệu thay vì chỉ dựa vào một kết quả benchmark.
+- Explain how JEP 522 changes G1 card table synchronization and why that can improve throughput.
+- Measure GC pauses, GC CPU time, heap, throughput, and latency in a repeatable workload.
+- Separate the impact of G1 from the impact of the AOT cache.
+- Create an AOT cache using either the one-step workflow or separated training and assembly.
+- Design a training workload representative enough for production without causing dangerous side effects.
+- Verify that the JVM actually loads the cache and know how to handle incompatible caches.
+- Compare startup-to-ready and warmup time across runs under identical conditions.
+- Make deployment decisions based on measured metrics rather than a single benchmark result.
 
-## 1. Bài toán thực hành
+## 1. Practice Problem
 
-Giả sử bạn vận hành một Java service có các chức năng:
+Suppose you operate a Java service with the following responsibilities:
 
-- Khởi động HTTP server, nạp cấu hình và đăng ký dependency.
-- Đọc danh mục, tìm kiếm và trả về dữ liệu JSON.
-- Xử lý request có nhiều object liên kết như đơn hàng, khách hàng và dòng chi tiết.
-- Tạo object, cập nhật các trường tham chiếu và sử dụng cache trong bộ nhớ.
-- Chạy một số tác vụ nền sau khi service sẵn sàng.
+- Starting an HTTP server, loading configuration, and registering dependencies.
+- Reading a catalog, searching, and returning JSON responses.
+- Handling requests with heavily linked object graphs such as orders, customers, and line items.
+- Allocating objects, updating reference fields, and using in-memory caches.
+- Running background tasks after the service becomes ready.
 
-Mục tiêu là kiểm tra hai thay đổi của HotSpot trong Java 26:
+The goal is to evaluate two HotSpot changes in Java 26:
 
-1. **JEP 522 – G1 GC: Improve Throughput by Reducing Synchronization:** giảm chi phí đồng bộ giữa application threads và các G1 refinement threads bằng cách thay đổi cách quản lý card table.
-2. **JEP 516 – Ahead-of-Time Object Caching with Any GC:** mở rộng AOT cache để object caching hoạt động với mọi garbage collector HotSpot, bao gồm G1 và ZGC.
+1. **JEP 522 – G1 GC: Improve Throughput by Reducing Synchronization:** reduces synchronization overhead between application threads and G1 refinement threads by changing how card tables are managed.
+2. **JEP 516 – Ahead-of-Time Object Caching with Any GC:** extends the AOT cache so object caching works with any HotSpot garbage collector, including G1 and ZGC.
 
-AOT cache còn kế thừa các cải tiến từ những release trước:
+The AOT cache also builds on improvements from earlier releases:
 
-- JEP 483 trong JDK 24: AOT class loading và linking.
-- JEP 515 trong JDK 25: lưu method execution profiles trong AOT cache để JIT có thể bắt đầu tối ưu sớm hơn.
-- JEP 516 trong JDK 26: object caching hỗ trợ mọi GC.
+- JEP 483 in JDK 24: AOT class loading and linking.
+- JEP 515 in JDK 25: storing method execution profiles in the AOT cache so the JIT can optimize earlier.
+- JEP 516 in JDK 26: object caching supporting any GC.
 
-Hai tính năng này giải quyết hai vấn đề khác nhau. JEP 522 cải thiện đường chạy của G1 khi ứng dụng đang hoạt động; AOT cache chuyển một phần công việc khởi động và warmup sang giai đoạn chuẩn bị trước. Phải đo riêng từng tác động.
+These two features solve different problems. JEP 522 improves G1's execution path while the application is running; the AOT cache shifts part of startup and warmup work into a prior preparation phase. Each impact must be measured separately.
 
-## 2. G1 trong Java 26: thay đổi card table
+## 2. G1 in Java 26: Card Table Changes
 
-G1 chia heap thành các region và duy trì remembered set để biết những vị trí bên ngoài collection set có thể tham chiếu vào region đang được thu gom. Heap được chia logic thành các card nhỏ. Khi ứng dụng ghi một tham chiếu, write barrier đánh dấu card tương ứng là dirty để G1 xử lý.
+G1 divides the heap into regions and maintains remembered sets to track where locations outside a collection set may reference regions being collected. The heap is logically partitioned into small cards. When the application writes a reference, a write barrier marks the corresponding card dirty for G1 to process.
 
-Trước JEP 522, application threads và các refinement threads cùng phối hợp trên card table. Refinement threads xử lý card dirty ở nền để cập nhật thông tin tham chiếu liên vùng. Việc phối hợp trên cùng cấu trúc cần đồng bộ và làm write barrier tốn chi phí hơn, nhất là khi workload cập nhật nhiều trường tham chiếu.
+Before JEP 522, application threads and refinement threads coordinated on the same card table. Refinement threads processed dirty cards in the background to update cross-region reference information. Coordinating on the same structure required synchronization and made the write barrier more expensive, especially on workloads that update many reference fields.
 
-JDK 26 đưa vào card table thứ hai:
+JDK 26 introduces a second card table:
 
-1. Application threads cập nhật active card table.
-2. Refinement threads làm việc độc lập trên card table còn lại.
-3. Khi G1 dự đoán quét active table có thể vượt pause-time target, G1 hoán đổi hai bảng một cách nguyên tử.
-4. Refinement threads tiếp tục xử lý bảng đã được tách khỏi application threads, còn application threads ghi lên bảng đang hoạt động mới.
+1. Application threads update the active card table.
+2. Refinement threads work independently on the other card table.
+3. When G1 predicts scanning the active table might exceed the pause-time target, G1 swaps the two tables atomically.
+4. Refinement threads continue processing the detached table while application threads write to the newly active table.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~text
                  Application threads
@@ -72,113 +72,113 @@ Sơ đồ khái quát:
                  Refinement threads
 ~~~
 
-JEP 522 không thay đổi semantics của Java, API GC hoặc cách ứng dụng cấp phát object. Đây là tối ưu implementation của G1 trong HotSpot. Không có cờ preview hoặc API ứng dụng mới cần bật để nhận cải tiến này.
+JEP 522 does not change Java semantics, GC APIs, or how applications allocate objects. It is an internal HotSpot G1 implementation optimization. No preview flag or new application API needs to be enabled to receive this improvement.
 
-Các phép đo được công bố cho thấy workload cập nhật tham chiếu nhiều có thể tăng throughput khoảng 5–15%; một số workload cập nhật tham chiếu ít hơn cũng có thể được lợi ở mức nhỏ. Trên x64, số instruction của write barrier trong một số trường hợp giảm từ khoảng 50 xuống khoảng 12. Pause time có thể giảm nhẹ. Đây là kết quả benchmark, không phải cam kết cho mọi ứng dụng. Card table bổ sung có thể tiêu thụ khoảng 2 MB native memory trên mỗi 1 GB heap.
+Published measurements indicate reference-heavy workloads can see throughput gains of around 5–15%; some less reference-intensive workloads may also see modest gains. On x64, write-barrier instruction counts in some cases drop from roughly 50 to roughly 12. Pause times may decrease slightly. These are benchmark observations, not guarantees for every application. The extra card table may consume roughly 2 MB of native memory per 1 GB of heap.
 
-JEP 522 chỉ áp dụng khi dùng G1. Nếu ứng dụng chạy ZGC, Parallel GC hoặc collector khác, không thể quy kết quả cho thay đổi card table của G1.
+JEP 522 applies only when using G1. If an application runs ZGC, Parallel GC, or another collector, results cannot be attributed to G1's card table change.
 
-## 3. AOT cache trong Java 26 lưu điều gì?
+## 3. What Does the AOT Cache Store in Java 26?
 
-AOT cache là một cơ chế của HotSpot để lưu những kết quả chuẩn bị trước cho một ứng dụng. Cache được tạo sau một lần chạy training và được sử dụng ở các lần chạy sau để giảm công việc JVM phải lặp lại.
+The AOT cache is a HotSpot mechanism for storing ahead-of-time preparation results for an application. The cache is produced after a training run and used in subsequent runs to reduce repetitive JVM work.
 
-| JDK | JEP | Đóng góp cho AOT cache |
+| JDK | JEP | Contribution to AOT cache |
 |---|---|---|
-| JDK 24 | JEP 483 | Class loading và linking được thực hiện trước và lưu vào cache |
-| JDK 25 | JEP 515 | Method profiles từ training được lưu để hỗ trợ JIT tối ưu sớm hơn |
-| JDK 26 | JEP 516 | Object caching có thể dùng với mọi GC, bao gồm ZGC |
+| JDK 24 | JEP 483 | Class loading and linking performed ahead of time and stored in the cache |
+| JDK 25 | JEP 515 | Method profiles from training stored to help the JIT optimize earlier |
+| JDK 26 | JEP 516 | Object caching works with any GC, including ZGC |
 
-Có thể hiểu ba nhóm thông tin như sau:
+The three groups of stored information can be understood as:
 
-- **Class loading/linking:** lớp nào được nạp, phân tích và liên kết trong training.
-- **Method profiles:** method nào được thực thi thường xuyên và trở thành hot method trong workload huấn luyện.
-- **Cached heap objects:** một số object của runtime, ví dụ metadata Class và các object mà chúng tham chiếu như String hoặc byte array, có thể được chuẩn bị trong cache.
+- **Class loading/linking:** which classes were loaded, resolved, and linked during training.
+- **Method profiles:** which methods executed frequently and became hot methods in the training workload.
+- **Cached heap objects:** certain runtime objects, such as Class metadata and objects they reference like Strings or byte arrays, can be prepared in the cache.
 
-AOT cache không phải snapshot trạng thái nghiệp vụ. Không dùng nó để khôi phục session, transaction, dữ liệu request hoặc trạng thái database từ lần training trước. Ứng dụng vẫn khởi tạo trạng thái nghiệp vụ theo quy trình thông thường.
+The AOT cache is not a snapshot of business state. Do not use it to restore sessions, transactions, request data, or database state from a prior training run. The application still initializes business state through normal startup procedures.
 
-JEP 516 bổ sung định dạng object cache GC-agnostic để object có thể được dựng vào heap theo quy tắc của collector đang chạy. JDK có thể lựa chọn định dạng phù hợp theo heuristic; không cần đổi collector chỉ để dùng AOT cache. Khi đo một workload G1, vẫn giữ G1 ở cả training và production để so sánh công bằng.
+JEP 516 adds a GC-agnostic object cache format so objects can be materialized into the heap following the rules of the active collector. The JDK can pick an appropriate format heuristically; there is no need to switch collectors just to use the AOT cache. When measuring a G1 workload, keep G1 in both training and production for a fair comparison.
 
-## 4. Xác định các đại lượng cần đo
+## 4. Defining Metrics to Measure
 
-Không dùng một con số duy nhất để đánh giá cả G1 và AOT.
+Do not use a single number to evaluate both G1 and AOT.
 
-| Đại lượng | Cách hiểu | Mục tiêu |
+| Metric | Interpretation | Goal |
 |---|---|---|
-| Startup-to-ready | Thời gian từ khi khởi chạy process đến khi readiness probe thành công | Đánh giá AOT class loading/linking và object caching |
-| Warmup time | Thời gian từ readiness đến khi throughput/latency đạt trạng thái ổn định | Đánh giá lợi ích của method profiles và JIT |
-| Throughput | Số request hoặc operation hoàn thành mỗi giây | Đánh giá năng lực xử lý tổng thể và tác động của G1 |
-| Latency p50/p95/p99 | Phân vị thời gian xử lý request | Đánh giá trải nghiệm người dùng |
-| GC pause | Thời gian ứng dụng bị dừng cho các pha GC stop-the-world | Đánh giá độ trễ do GC |
-| GC CPU time | CPU time tích lũy dành cho hoạt động GC | Đánh giá chi phí CPU của collector |
-| Allocation rate | Lượng object được cấp phát trong một đơn vị thời gian | Hiểu áp lực lên GC |
-| Heap used/committed | Heap đang dùng và heap đã được cấp phát cho JVM | Phân biệt live set với dung lượng heap |
-| RSS/process memory | Bộ nhớ resident của process | Kiểm tra tổng tài nguyên, gồm cả native memory |
+| Startup-to-ready | Time from process launch until readiness probe succeeds | Evaluate AOT class loading/linking and object caching |
+| Warmup time | Time from readiness until throughput/latency reaches steady state | Evaluate benefits of method profiles and JIT |
+| Throughput | Completed requests or operations per second | Evaluate overall processing capacity and G1 impact |
+| Latency p50/p95/p99 | Request processing time percentiles | Evaluate user experience |
+| GC pause | Time the application is stopped for stop-the-world GC phases | Evaluate GC-induced latency |
+| GC CPU time | Cumulative CPU time spent on GC activity | Evaluate collector CPU cost |
+| Allocation rate | Amount of objects allocated per unit time | Understand pressure on GC |
+| Heap used/committed | Heap currently in use and heap committed to the JVM | Distinguish live set from heap capacity |
+| RSS/process memory | Resident memory of the process | Check total resource footprint, including native memory |
 
-Startup-to-ready không giống thời gian từ lúc gọi main đến lúc server mở socket. Dùng cùng một readiness probe cho mọi lần chạy và ghi thời điểm bắt đầu process bằng đồng hồ monotonic của hệ thống điều phối hoặc benchmark harness.
+Startup-to-ready is not the same as time from `main` invocation until the server opens a socket. Use the exact same readiness probe for all runs and record process start time using a monotonic clock in the orchestrator or benchmark harness.
 
-Warmup cũng cần một tiêu chí thống nhất. Ví dụ, định nghĩa service đã ổn định khi throughput và latency nằm trong biên dao động đã thống nhất qua ba khoảng đo liên tiếp. Biên dao động phải dựa trên workload của hệ thống; không có một ngưỡng phần trăm đúng cho mọi ứng dụng.
+Warmup also needs a consistent criterion. For example, define the service as stabilized when throughput and latency remain within an agreed variance band across three consecutive measurement intervals. The variance band must match the system's workload; no single percentage threshold fits every application.
 
-## 5. Chuẩn bị workload huấn luyện
+## 5. Preparing the Training Workload
 
-Training run cần chạy các đường xử lý mà production thực sự sử dụng. Nếu chỉ khởi động server và gọi health check, cache có thể thiếu class và method của nghiệp vụ chính.
+The training run must exercise the code paths production actually uses. Starting the server and calling only a health check can leave core business classes and methods out of the cache.
 
-Với HTTP service, chọn một workload có các nhóm request như:
+For an HTTP service, select a workload covering request groups such as:
 
-| Nhóm request | Ví dụ | Mục đích |
+| Request group | Example | Purpose |
 |---|---|---|
-| Health/readiness | GET /health, GET /ready | Xác nhận service đã sẵn sàng |
-| Đọc danh mục | GET /products, GET /products/{id} | Nạp class truy cập dữ liệu và serialize |
-| Tìm kiếm | GET /search?q=... | Chạy validation, query, mapping và response |
-| Xem trước đơn hàng | POST /orders/preview | Chạy các đường xử lý object graph mà không ghi dữ liệu thật |
-| Xác thực | POST /login/test | Nạp security filter và token parsing nếu thuộc phạm vi ứng dụng |
-| Tác vụ nền | Refresh cache, load metadata | Bao phủ công việc thực sự chạy sau startup |
+| Health/readiness | GET /health, GET /ready | Verify service readiness |
+| Catalog reads | GET /products, GET /products/{id} | Load data-access and serialization classes |
+| Search | GET /search?q=... | Exercise validation, querying, mapping, and responses |
+| Order preview | POST /orders/preview | Exercise object-graph paths without writing real data |
+| Authentication | POST /login/test | Load security filters and token parsing if in application scope |
+| Background tasks | Cache refresh, metadata load | Cover work that actually runs after startup |
 
-Tỷ lệ request nên lấy từ application metrics hoặc access log đã được tổng hợp. Ví dụ, nếu production có 60% đọc danh mục, 25% tìm kiếm và 15% xem trước đơn hàng, training nên mô phỏng tỷ lệ gần như vậy. Không lấy tỷ lệ minh họa làm cấu hình mặc định.
+Request ratios should come from aggregated application metrics or access logs. For instance, if production sees 60% catalog reads, 25% searches, and 15% order previews, training should approximate those ratios. Do not treat illustrative ratios as universal defaults.
 
-Mức đồng thời, kích thước payload, phân bố dữ liệu và số vòng request cũng cần gần với production. Để thu thập method profile, các method phổ biến phải được thực thi đủ thường xuyên; gọi mỗi endpoint đúng một lần có thể giúp class loading nhưng chưa chắc tạo profile hữu ích.
+Concurrency levels, payload sizes, data distributions, and request iterations should also resemble production. To collect method profiles, common methods must execute frequently enough; hitting each endpoint once may help class loading without generating useful profiles.
 
-### Cô lập side effect
+### Isolating Side Effects
 
-Training run thực thi ứng dụng thật. Một request ghi có thể tạo đơn hàng, gửi email, phát message hoặc gọi dịch vụ thanh toán. Vì vậy:
+A training run executes the real application. A write request may create orders, send emails, publish messages, or call payment services. Therefore:
 
-- Dùng staging hoặc sandbox có cấu hình gần production.
-- Dùng dữ liệu tổng hợp hoặc dữ liệu đã ẩn danh.
-- Dùng namespace, topic, bucket và tài khoản riêng.
-- Chặn các tích hợp có side effect không thể đảo ngược.
-- Ưu tiên endpoint preview/read-only nếu mục tiêu chỉ là chạy qua đường xử lý.
-- Không replay message production hoặc tạo giao dịch thật chỉ để làm nóng method.
+- Use a staging or sandbox environment configured close to production.
+- Use synthetic or anonymized data.
+- Use dedicated namespaces, topics, buckets, and accounts.
+- Block integrations with irreversible side effects.
+- Prefer preview/read-only endpoints if the goal is merely exercising code paths.
+- Never replay production messages or create real transactions just to warm up methods.
 
-Không cần chạy toàn bộ test suite. Framework test và mock framework có thể nạp nhiều class không có trong production, làm cache lớn và kém tập trung. Chọn smoke/integration scenarios có mục tiêu rõ ràng.
+Do not run the entire unit test suite as training. Test and mock frameworks can load many classes absent in production, bloating and diluting the cache. Pick targeted smoke/integration scenarios.
 
-## 6. Ghi baseline G1 không dùng AOT cache
+## 6. Recording the G1 Baseline Without AOT Cache
 
-Đầu tiên, đo ứng dụng trên JDK 26 với G1 và tắt AOT cache. Dùng cùng heap, JVM flags, artifact, dataset và workload cho tất cả lần chạy.
+First, measure the application on JDK 26 with G1 and AOT cache disabled. Use identical heap, JVM flags, artifact, dataset, and workload across all runs.
 
-Ví dụ dùng G1 tường minh để loại bỏ khác biệt do lựa chọn collector:
+Example using G1 explicitly to eliminate collector-selection variance:
 
 ~~~bash
 java -XX:+UseG1GC -XX:AOTMode=off -Xms2g -Xmx2g -Xlog:gc*,safepoint:file=logs/g1-no-aot-%p.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Thay dung lượng heap theo môi trường thật. Giá trị 2 GB chỉ là ví dụ; điều quan trọng là giữ nguyên Xms/Xmx giữa các cấu hình cần so sánh.
+Adjust heap size to match the real environment. 2 GB is only an example; the key is keeping Xms/Xmx identical across compared configurations.
 
-Tạo thư mục logs trước khi chạy. Mỗi lần chạy nên có file log riêng để tránh ghi đè dữ liệu.
+Create the `logs` directory beforehand. Each run should have its own log file to avoid overwriting data.
 
-Chạy workload đã chọn, ghi lại:
+Run the chosen workload and record:
 
-- Thời gian process start đến readiness.
-- Thời gian warmup đến ngưỡng ổn định.
-- Throughput và latency p50/p95/p99.
-- GC pause count, duration và loại collection.
-- GC CPU time nếu có.
-- Heap used/committed, allocation rate và process memory.
-- Error rate và kết quả nghiệp vụ.
+- Process start-to-readiness time.
+- Warmup time to steady-state threshold.
+- Throughput and p50/p95/p99 latency.
+- GC pause count, duration, and collection types.
+- GC CPU time if available.
+- Heap used/committed, allocation rate, and process memory.
+- Error rate and business outcomes.
 
-Đây là baseline để so sánh với cùng ứng dụng khi có AOT cache.
+This serves as the baseline for comparison against the same application with the AOT cache enabled.
 
-## 7. So sánh G1 giữa JDK 25 và JDK 26
+## 7. Comparing G1 Between JDK 25 and JDK 26
 
-Để quan sát tác động của JEP 522, chạy cùng artifact và workload trên JDK 25 và JDK 26, đều dùng G1 và đều tắt AOT cache:
+To observe the impact of JEP 522, run the same artifact and workload on JDK 25 and JDK 26, both using G1 and both with AOT cache disabled:
 
 ~~~bash
 java -XX:+UseG1GC -XX:AOTMode=off -Xms2g -Xmx2g -Xlog:gc*,safepoint:file=logs/jdk25-g1-%p.log:time,uptime,level,tags -jar app.jar
@@ -188,154 +188,154 @@ java -XX:+UseG1GC -XX:AOTMode=off -Xms2g -Xmx2g -Xlog:gc*,safepoint:file=logs/jd
 java -XX:+UseG1GC -XX:AOTMode=off -Xms2g -Xmx2g -Xlog:gc*,safepoint:file=logs/jdk26-g1-%p.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Đảm bảo dependency, dữ liệu, heap, CPU quota, OS, container limit và tải nền tương đương. Chạy nhiều lần, luân phiên thứ tự JDK 25/JDK 26 nếu có thể để tránh ảnh hưởng do tải máy hoặc nhiệt độ CPU.
+Ensure dependencies, data, heap, CPU quota, OS, container limits, and background load are equivalent. Run multiple trials, alternating JDK 25 and JDK 26 order if possible to reduce bias from machine load or CPU thermals.
 
-Để chạy đúng cùng một artifact trên cả JDK 25 và JDK 26, build phần ứng dụng dùng chung với baseline Java 25 (ví dụ javac --release 25) và không tham chiếu API chỉ có từ Java 26. Nếu cần đo MemoryMXBean.getTotalGcCpuTime(), chỉ lấy metric này ở lần chạy JDK 26 hoặc qua adapter/giám sát riêng; không đưa lời gọi method mới vào artifact dùng chung cho JDK 25. Nếu ứng dụng bắt buộc dùng API Java 26, hãy build hai artifact từ cùng commit và ghi rõ khác biệt đó trong báo cáo.
+To run the exact same artifact on both JDK 25 and JDK 26, build the shared application against a Java 25 baseline (e.g., `javac --release 25`) without referencing APIs added in Java 26. If measuring `MemoryMXBean.getTotalGcCpuTime()`, collect that metric only on the JDK 26 run or via an isolated adapter/monitor; do not put calls to new methods into an artifact shared with JDK 25. If the application must use Java 26 APIs, build two artifacts from the same commit and document that difference in the report.
 
-Nếu workload cập nhật nhiều trường tham chiếu, JDK 26 có thể cải thiện throughput nhờ JEP 522. Tuy nhiên, chênh lệch giữa hai JDK còn có thể đến từ các thay đổi runtime khác. Đây là phép so sánh trước/sau release, không phải bằng chứng duy nhất để quy toàn bộ mức tăng cho JEP 522.
+If the workload updates many reference fields, JDK 26 may show improved throughput thanks to JEP 522. However, differences between two JDKs can also come from other runtime changes. This is a release-over-release comparison, not sole proof attributing the entire gain to JEP 522.
 
-JEP 522 không có cờ bật/tắt riêng. Không tìm cách tắt card table thứ hai hoặc chỉnh write barrier bằng cờ nội bộ để tạo baseline. Hãy so sánh các bản JDK và dùng workload reference-heavy để đánh giá tác động thực tế.
+JEP 522 has no toggle flag. Do not attempt to disable the second card table or alter write barriers via internal flags to synthesize a baseline. Compare the JDK releases and use a reference-heavy workload to evaluate real-world impact.
 
-## 8. Tạo AOT cache bằng quy trình một bước
+## 8. Creating an AOT Cache with the One-Step Workflow
 
-JDK 26 hỗ trợ tạo cache thuận tiện bằng tùy chọn AOTCacheOutput. Ở chế độ mặc định AOTMode=auto, khi chỉ định AOTCacheOutput, JVM tự chuyển sang training mode; khi ứng dụng kết thúc, JVM khởi chạy một JVM thứ hai để assembly và ghi cache.
+JDK 26 supports convenient cache creation via `AOTCacheOutput`. Under default `AOTMode=auto`, specifying `AOTCacheOutput` automatically puts the JVM into training mode; when the application exits, the JVM launches a second JVM to assemble and write the cache.
 
 ~~~bash
 java -XX:+UseG1GC -Xms2g -Xmx2g -XX:AOTCacheOutput=app.aot -Xlog:gc*,safepoint:file=logs/aot-training-%p.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Khởi động ứng dụng trong môi trường training.
-2. Chờ readiness probe thành công.
-3. Chạy workload đại diện theo tỷ lệ và mức đồng thời đã xác định.
-4. Đợi các bước khởi tạo quan trọng hoàn tất.
-5. Dừng ứng dụng theo graceful shutdown.
-6. JVM thực hiện assembly và tạo file app.aot.
+1. Start the application in the training environment.
+2. Wait for the readiness probe to succeed.
+3. Run the representative workload at the defined ratios and concurrency.
+4. Wait for key initialization steps to complete.
+5. Stop the application via graceful shutdown.
+6. The JVM performs assembly and writes `app.aot`.
 
-Với service chạy liên tục, cache chỉ được tạo sau khi tiến trình training kết thúc. Cần có cơ chế dừng service thử nghiệm có kiểm soát sau khi workload hoàn tất; không chờ cache xuất hiện khi process vẫn đang chạy.
+For long-running services, the cache is produced only after the training process exits. Provide a controlled shutdown mechanism for the test service after the workload finishes; do not wait for the cache file to appear while the process is still running.
 
-### Lưu ý tài nguyên khi tạo cache một bước
+### Resource Considerations for One-Step Cache Creation
 
-JVM assembly là một process thứ hai. Theo hướng dẫn Inside Java, process assembly có heap riêng với kích thước tương đương heap của training JVM; do đó môi trường có thể cần bộ nhớ đỉnh gần gấp đôi Xmx đã cấu hình cho quy trình một bước.
+The assembly JVM is a second process. Per Inside Java guidance, the assembly process has its own heap roughly matching the training JVM's heap size; therefore, the environment may require nearly double the configured Xmx in peak memory for the one-step workflow.
 
-Ví dụ, nếu training được cấu hình Xmx=2g, hãy dự trù thêm tài nguyên cho JVM assembly và các thành phần khác của hệ thống. Trong container nhỏ, quy trình một bước có thể thất bại vì thiếu RAM. Khi đó, tách training và assembly thành ba giai đoạn sẽ dễ kiểm soát hơn.
+For example, if training is configured with `Xmx=2g`, budget additional resources for the assembly JVM and other system components. In small containers, the one-step workflow may fail due to insufficient RAM. In that case, splitting training and assembly into three phases is easier to control.
 
-## 9. Tạo cache theo ba giai đoạn
+## 9. Creating a Cache in Three Phases
 
-Nếu muốn chạy training trên môi trường gần production nhưng assembly trên máy có nhiều CPU/RAM hơn, tách riêng các bước.
+If you want to run training in a production-like environment while running assembly on a machine with more CPU/RAM, separate the steps.
 
-### Giai đoạn 1: Training
+### Phase 1: Training
 
 ~~~bash
 java -XX:+UseG1GC -Xms2g -Xmx2g -XX:AOTMode=record -XX:AOTConfiguration=app.aotconfig -Xlog:gc*,safepoint:file=logs/aot-record-%p.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Chạy workload đại diện như phần trước, sau đó graceful shutdown. JVM ghi dữ liệu quan sát vào app.aotconfig.
+Run the representative workload as before, then perform a graceful shutdown. The JVM records observations into `app.aotconfig`.
 
-### Giai đoạn 2: Assembly
+### Phase 2: Assembly
 
 ~~~bash
 java -XX:+UseG1GC -Xms2g -Xmx2g -XX:AOTMode=create -XX:AOTConfiguration=app.aotconfig -XX:AOTCache=app.aot -Xlog:aot,class+path=info -cp app.jar
 ~~~
 
-JVM đọc file cấu hình và tạo app.aot. Ứng dụng không được thực thi trong giai đoạn assembly. Có thể thực hiện bước này trên máy lớn hơn cùng OS và kiến trúc CPU với môi trường triển khai.
+The JVM reads the configuration file and produces `app.aot`. The application is not executed during the assembly phase. This step can run on a larger machine with the same OS and CPU architecture as the deployment environment.
 
-### Giai đoạn 3: Production
+### Phase 3: Production
 
 ~~~bash
 java -XX:+UseG1GC -Xms2g -Xmx2g -XX:AOTCache=app.aot -Xlog:aot,class+path=info -Xlog:gc*,safepoint:file=logs/g1-aot-%p.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Ở chế độ mặc định auto, JVM thử nạp cache. Nếu cache tương thích, các tối ưu AOT được sử dụng; nếu không tương thích, JVM tiếp tục chạy ứng dụng mà không dùng cache.
+In default `auto` mode, the JVM attempts to load the cache. If compatible, AOT optimizations are used; if incompatible, the JVM continues running the application without using the cache.
 
-Dùng AOTMode=on trong staging để kiểm tra fail-fast:
+Use `AOTMode=on` in staging for fail-fast verification:
 
 ~~~bash
 java -XX:+UseG1GC -XX:AOTMode=on -XX:AOTCache=app.aot -Xlog:aot,class+path=info -jar app.jar
 ~~~
 
-Nếu cache không thể nạp, chế độ on báo lỗi và dừng. Đây là cách kiểm tra cấu hình trong CI/staging; production thường nên giữ auto để ứng dụng vẫn chạy khi cache bị thiếu hoặc không tương thích.
+If the cache cannot be loaded, `on` mode reports an error and exits. This validates configuration in CI/staging; production should generally keep `auto` so the application still starts if a cache is missing or incompatible.
 
-## 10. Kiểm tra AOT cache có thực sự được dùng
+## 10. Verifying Whether the AOT Cache Is Actually Used
 
-Không kết luận cache hoạt động chỉ vì file app.aot tồn tại. Cần kiểm tra log khi JVM khởi động:
+Do not conclude the cache is active merely because `app.aot` exists. Inspect JVM startup logs:
 
 ~~~bash
 java -XX:AOTCache=app.aot -Xlog:aot,class+path=info -jar app.jar
 ~~~
 
-Log giúp nhận biết cache có được tìm thấy và sử dụng hay bị bỏ qua vì mismatch. Nếu cache không được nạp, kiểm tra:
+The logs reveal whether the cache was found and used or skipped due to a mismatch. If the cache fails to load, check:
 
-- JDK release có đúng không.
-- Artifact và classpath/module path có giống training không.
-- OS và CPU architecture có khớp không.
-- Các JAR có bị rebuild hoặc thay đổi timestamp không.
-- JVM options hoặc agent có làm cache không tương thích không.
-- Cache file có tồn tại và có quyền đọc không.
+- Whether the JDK release matches.
+- Whether the artifact and classpath/module path match training.
+- Whether the OS and CPU architecture match.
+- Whether JARs were rebuilt or had their timestamps changed.
+- Whether JVM options or agents rendered the cache incompatible.
+- Whether the cache file exists and is readable.
 
-Trong JDK 26, AOT object caching có thể hoạt động với G1, Parallel, Serial và ZGC. JEP 516 giải quyết giới hạn trước đó khiến object caching không dùng được với ZGC. Tuy vậy, cache vẫn gắn với ứng dụng, JDK release và nền tảng cụ thể; hỗ trợ mọi GC không có nghĩa cache có thể chuyển tùy ý giữa JDK hoặc OS/CPU khác nhau.
+In JDK 26, AOT object caching works with G1, Parallel, Serial, and ZGC. JEP 516 lifted the previous limitation that prevented object caching from working with ZGC. Even so, the cache remains tied to a specific application, JDK release, and platform; supporting all GCs does not mean a cache can be moved freely across different JDKs or OS/CPU architectures.
 
-## 11. Các điều kiện để tái sử dụng cache
+## 11. Conditions for Reusing a Cache
 
-Training, assembly và production cần có cấu hình nhất quán. Trước khi phát hành cache, kiểm tra:
+Training, assembly, and production require consistent configurations. Before releasing a cache, verify:
 
-- **JDK:** dùng cùng JDK release cho training và production; nên giữ cùng vendor/build trong quy trình tạo cache để dễ tái lập.
-- **Ứng dụng:** tạo cache từ đúng artifact và dependency sẽ triển khai.
-- **Classpath/module path:** dùng danh sách JAR rõ ràng, tránh thư mục, wildcard hoặc nested JAR trong classpath training.
-- **Classpath production:** phải là superset của classpath training.
-- **JAR timestamps:** giữ nguyên timestamp của các JAR qua training và production.
-- **Nền tảng:** cùng hệ điều hành và kiến trúc CPU.
-- **JVM options:** giữ các tùy chọn tương thích giữa training và production.
-- **JVMTI agents:** tránh agent gọi AddToBootstrapClassLoaderSearch hoặc AddToSystemClassLoaderSearch.
-- **Artifact update:** build mới, thêm hoặc nâng cấp dependency thì tạo lại cache.
+- **JDK:** use the same JDK release for training and production; keep the same vendor/build in the cache-creation pipeline for reproducibility.
+- **Application:** build the cache from the exact artifact and dependencies to be deployed.
+- **Classpath/module path:** use an explicit JAR list; avoid directories, wildcards, or nested JARs in the training classpath.
+- **Production classpath:** must be a superset of the training classpath.
+- **JAR timestamps:** preserve JAR timestamps across training and production.
+- **Platform:** same operating system and CPU architecture.
+- **JVM options:** keep compatible options between training and production.
+- **JVMTI agents:** avoid agents calling `AddToBootstrapClassLoaderSearch` or `AddToSystemClassLoaderSearch`.
+- **Artifact updates:** rebuild the cache whenever creating a new build or adding/upgrading dependencies.
 
-Không dùng cache của JDK 25 cho JDK 26 hoặc ngược lại. Cache là artifact riêng cho release JDK và ứng dụng đã được huấn luyện.
+Do not use a JDK 25 cache on JDK 26 or vice versa. A cache is an artifact specific to the trained JDK release and application.
 
-## 12. Đọc G1 log để hiểu GC đang làm gì
+## 12. Reading G1 Logs to Understand What GC Is Doing
 
-Unified logging là cách hiện hành để thu thập log GC trên HotSpot.
+Unified logging is the standard way to collect GC logs on HotSpot.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc*,safepoint -jar app.jar
 ~~~
 
-Các thông tin cần quan sát:
+What to observe:
 
-- Số lượng young GC và mixed GC.
-- Pause duration và phân bố thời gian pause.
-- Heap occupancy trước/sau collection.
-- Thời gian từng pha GC nếu cần điều tra sâu.
-- Concurrent marking có hoàn tất trước khi heap cạn hay không.
-- Có evacuation failure hoặc Full GC hay không.
-- Safepoint time có khác biệt lớn so với GC pause hay không.
+- Counts of young GCs and mixed GCs.
+- Pause durations and pause-time distributions.
+- Heap occupancy before/after collection.
+- Individual GC phase durations if deep investigation is needed.
+- Whether concurrent marking finishes before the heap fills up.
+- Whether evacuation failures or Full GCs occur.
+- Whether safepoint times differ significantly from GC pauses.
 
-Khi cần xem chi tiết từng pha:
+When you need per-phase details:
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc+phases=debug -jar app.jar
 ~~~
 
-Đây là lần chạy chẩn đoán sâu. Log debug có thể tăng lượng dữ liệu và chi phí I/O; không nên dùng cùng cấu hình debug nặng cho phép đo latency cuối cùng nếu chưa đánh giá overhead.
+This is a deep-diagnostic run. Debug logging can increase log volume and I/O overhead; do not use heavy debug settings for final latency measurements without evaluating overhead.
 
-### Nhận diện dấu hiệu cần điều tra
+### Identifying Signs to Investigate
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | What to inspect |
 |---|---|
-| Young GC xảy ra dày đặc | Allocation rate, kích thước heap, tốc độ tạo object và tuổi thọ object |
-| Pause tăng dần | Live set, số object phải copy, region được chọn và pha GC chiếm thời gian |
-| Full GC | Old-generation occupancy, humongous objects, allocation pressure, concurrent marking và nguyên nhân gọi System.gc() |
-| Evacuation failure | Heap còn đủ vùng đích hay không, tốc độ promotion và object pinned |
-| GC CPU cao nhưng pause ngắn | Concurrent GC/refinement có thể đang dùng nhiều CPU ngoài pause |
-| Throughput giảm khi tải tăng | CPU contention giữa application threads và GC threads, allocation và lock ứng dụng |
+| Frequent young GCs | Allocation rate, heap size, object creation rate, and object lifetimes |
+| Rising pause times | Live set, number of copied objects, selected regions, and dominant GC phases |
+| Full GC | Old-generation occupancy, humongous objects, allocation pressure, concurrent marking, and `System.gc()` callers |
+| Evacuation failure | Whether sufficient target regions remain, promotion rate, and pinned objects |
+| High GC CPU despite short pauses | Concurrent GC/refinement may be consuming heavy CPU outside pauses |
+| Throughput drops as load grows | CPU contention between application and GC threads, allocation, and application locks |
 
-Không tăng heap hoặc chỉnh hàng loạt cờ G1 chỉ vì thấy GC xảy ra. Trước tiên xác định vấn đề là pause, throughput, allocation hay thiếu bộ nhớ. G1 được thiết kế để tự điều chỉnh young generation theo pause-time goal; đặt cố định young generation bằng các cờ như Xmn có thể hạn chế khả năng điều khiển này.
+Do not increase heap size or tweak dozens of G1 flags just because GCs occur. First determine whether the issue is pauses, throughput, allocation, or insufficient memory. G1 is designed to self-tune the young generation toward its pause-time goal; fixing the young generation via flags like `Xmn` can restrict that control.
 
-## 13. Đo GC CPU time bằng MemoryMXBean
+## 13. Measuring GC CPU Time with MemoryMXBean
 
-Java 26 bổ sung method getTotalGcCpuTime() vào java.lang.management.MemoryMXBean. Method trả về CPU time tích lũy xấp xỉ dành cho hoạt động GC, đơn vị nanosecond.
+Java 26 adds `getTotalGcCpuTime()` to `java.lang.management.MemoryMXBean`. The method returns approximate cumulative CPU time spent on GC activity, in nanoseconds.
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -345,7 +345,7 @@ MemoryMXBean memory = ManagementFactory.getMemoryMXBean();
 
 long before = memory.getTotalGcCpuTime();
 
-// Chạy workload cần đo trong cùng process.
+// Run the workload to measure in the same process.
 
 long after = memory.getTotalGcCpuTime();
 
@@ -359,118 +359,118 @@ if (before >= 0 && after >= before) {
 }
 ~~~
 
-Cần hiểu giới hạn của metric:
+Understand the metric's limitations:
 
-- Giá trị là tổng tích lũy từ khi JVM chạy, vì vậy nên lấy hai mẫu và tính delta cho khoảng đo.
-- Trả về -1 nếu JVM không hỗ trợ hoặc thông tin không khả dụng.
-- Đây là CPU time, không phải wall-clock time và không phải tổng GC pause duration.
-- Tổng CPU time có thể cộng dồn trên nhiều GC threads chạy song song.
-- HotSpot tính cả overhead và các hoạt động implementation-specific; giá trị có thể khác 0 ngay cả khi chưa có một collection cycle rõ ràng.
+- The value is cumulative since JVM start, so take two samples and compute the delta over the measurement window.
+- Returns `-1` if unsupported by the JVM or unavailable.
+- This is CPU time, not wall-clock time and not total GC pause duration.
+- Total CPU time may sum across multiple GC threads running in parallel.
+- HotSpot includes overhead and implementation-specific activity; the value may be non-zero even before a distinct collection cycle occurs.
 
-Dùng metric này cùng GC log và process CPU time để hiểu tỷ lệ tài nguyên. Không lấy nó làm SLA hoặc so sánh trực tiếp giữa các JVM vendor mà chưa xác định semantics của implementation.
+Use this metric alongside GC logs and process CPU time to understand resource ratios. Do not treat it as an SLA or compare directly across JVM vendors without checking implementation semantics.
 
-## 14. Ma trận thí nghiệm để tách ảnh hưởng
+## 14. Experiment Matrix to Isolate Effects
 
-Thực hiện tối thiểu ba cấu hình:
+Run at least three configurations:
 
-| Cấu hình | JDK | GC | AOT cache | Mục đích |
+| Configuration | JDK | GC | AOT cache | Purpose |
 |---|---|---|---|---|
-| A | 25 | G1 | Tắt | Baseline trước JEP 522 |
-| B | 26 | G1 | Tắt | Đánh giá thay đổi runtime/G1 trong JDK 26 |
-| C | 26 | G1 | Bật | Đo lợi ích startup và warmup từ AOT cache |
+| A | 25 | G1 | Off | Baseline before JEP 522 |
+| B | 26 | G1 | Off | Evaluate runtime/G1 changes in JDK 26 |
+| C | 26 | G1 | On | Measure startup and warmup gains from AOT cache |
 
-Giữ cùng artifact tương thích, dataset, request mix, concurrency, CPU quota, heap và OS. Vì JDK 25 và 26 có nhiều thay đổi runtime, chênh lệch A/B là phép so sánh release-level. Dùng kiến thức JEP 522 và workload reference-heavy để giải thích xu hướng, nhưng không khẳng định mọi chênh lệch đều do riêng JEP 522.
+Keep the compatible artifact, dataset, request mix, concurrency, CPU quota, heap, and OS identical. Because JDK 25 and 26 contain multiple runtime changes, the A/B difference is a release-level comparison. Use JEP 522 knowledge and reference-heavy workloads to interpret trends, without claiming every difference comes solely from JEP 522.
 
-Cấu hình B và C chạy cùng JDK 26, vì vậy chênh lệch startup-to-ready và warmup chủ yếu phản ánh việc dùng AOT cache, nếu các điều kiện khác được giữ nguyên.
+Configurations B and C both run on JDK 26, so differences in startup-to-ready and warmup primarily reflect using the AOT cache when other conditions are held constant.
 
-Với mỗi cấu hình:
+For each configuration:
 
-1. Thực hiện warmup theo cùng một quy trình nếu mục tiêu là steady state.
-2. Đo ít nhất 10 lần chạy độc lập; tăng số lần nếu biến động còn lớn.
-3. Luân phiên thứ tự chạy hoặc dùng máy thử nghiệm riêng để giảm ảnh hưởng tải nền.
-4. Tách cold start và warm start nếu filesystem page cache ảnh hưởng đáng kể.
-5. Ghi startup-to-ready, warmup time, throughput, p50/p95/p99, GC pause, GC CPU, heap và RSS.
-6. Kiểm tra error rate và tính đúng của kết quả.
-7. Báo cáo median, min/max và độ phân tán; không chỉ chọn lần chạy nhanh nhất.
+1. Warm up using the exact same procedure if steady state is the target.
+2. Measure at least 10 independent runs; increase trial count if variance remains high.
+3. Alternate run order or use dedicated test machines to reduce background-load bias.
+4. Separate cold starts from warm starts if filesystem page cache has a noticeable effect.
+5. Record startup-to-ready, warmup time, throughput, p50/p95/p99, GC pauses, GC CPU, heap, and RSS.
+6. Check error rates and output correctness.
+7. Report medians, min/max, and dispersion; never cherry-pick only the fastest run.
 
-Không chạy load generator trên cùng process JVM với ứng dụng được đo. Nếu cùng host, bảo đảm load generator không chiếm hết CPU hoặc RAM của service.
+Do not run the load generator in the same JVM process as the measured application. If sharing a host, ensure the load generator does not starve the service of CPU or RAM.
 
-## 15. Đọc kết quả và đưa ra quyết định
+## 15. Interpreting Results and Making Decisions
 
-Một báo cáo tốt cần giải thích điều gì thay đổi và vì sao.
+A good report explains what changed and why.
 
-### Ví dụ cách diễn giải
+### Example Interpretations
 
-- Nếu B tăng throughput so với A trong workload cập nhật nhiều tham chiếu, đồng thời GC CPU hoặc pause giảm nhẹ, kết quả phù hợp với mục tiêu của JEP 522. Vẫn cần ghi nhận các thay đổi khác giữa JDK 25 và 26.
-- Nếu C giảm startup-to-ready so với B và AOT log xác nhận cache được nạp, AOT cache đang giúp chuyển công việc class loading/linking và chuẩn bị object sang giai đoạn trước.
-- Nếu startup nhanh hơn nhưng warmup không cải thiện, hãy kiểm tra workload training đã thực thi các method nóng chưa và JDK có lưu method profile phù hợp không.
-- Nếu cache không được nạp, kiểm tra JDK, classpath, artifact, timestamp, OS/CPU và JVM options trước khi đánh giá hiệu năng.
-- Nếu GC pause không đổi nhưng throughput tăng, điều đó vẫn có thể phù hợp với JEP 522 vì mục tiêu chính là giảm chi phí đồng bộ trên đường chạy ứng dụng.
-- Nếu AOT cache làm startup chậm hơn, xem xét cold/warm filesystem cache, định dạng object cache, CPU cho streaming/materialization và dung lượng cache.
+- If B increases throughput over A on a reference-heavy workload while GC CPU or pauses dip slightly, the outcome aligns with JEP 522's goal. Still note other changes between JDK 25 and 26.
+- If C reduces startup-to-ready relative to B and AOT logs confirm the cache loaded, the AOT cache is moving class loading/linking and object preparation into the prior phase.
+- If startup is faster but warmup does not improve, check whether the training workload exercised hot methods and whether the JDK saved relevant method profiles.
+- If the cache failed to load, check JDK, classpath, artifact, timestamps, OS/CPU, and JVM options before evaluating performance.
+- If GC pauses are unchanged while throughput increases, that can still fit JEP 522 since its primary aim is reducing synchronization overhead on the application mutator path.
+- If the AOT cache slows startup, check cold/warm filesystem cache, object cache format, CPU cost for streaming/materialization, and cache size.
 
-AOT cache chủ yếu nhắm startup và warmup. Không giả định steady-state throughput sẽ tăng đáng kể chỉ vì cache được bật. G1 JEP 522 nhắm throughput của collector; không giả định nó làm startup nhanh hơn.
+The AOT cache primarily targets startup and warmup. Do not assume steady-state throughput will jump significantly just because the cache is enabled. G1 JEP 522 targets collector throughput; do not assume it accelerates startup.
 
-### Những kết quả không nên kết luận
+### Conclusions You Should Not Draw
 
-- Một lần chạy nhanh hơn không đủ chứng minh cải thiện.
-- Ít GC pause hơn không luôn đồng nghĩa GC CPU thấp hơn.
-- GC CPU time thấp không luôn đồng nghĩa p99 latency thấp.
-- File AOT tồn tại không chứng minh JVM đã sử dụng cache.
-- Throughput tăng 5–15% không phải cam kết của JEP 522 cho mọi workload.
-- AOT cache tương thích với mọi GC không có nghĩa cache tương thích với mọi JDK, OS hoặc CPU.
+- A single faster run does not prove an improvement.
+- Fewer GC pauses do not always mean lower GC CPU.
+- Lower GC CPU time does not always mean lower p99 latency.
+- The presence of an AOT file does not prove the JVM used the cache.
+- A 5–15% throughput gain is not a JEP 522 guarantee for every workload.
+- AOT cache compatibility across all GCs does not mean compatibility across different JDKs, OSes, or CPUs.
 
-## 16. Các lỗi thực hành thường gặp
+## 16. Common Practice Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Training chỉ gọi health check | Cache thiếu lớp và method nghiệp vụ | Chạy workload đại diện |
-| Training dùng test suite quá rộng | Cache chứa nhiều class không chạy trong production | Chọn smoke/integration scenario có mục tiêu |
-| Dùng dữ liệu production có side effect | Tạo giao dịch hoặc message thật nhiều lần | Dùng staging/sandbox |
-| Không graceful shutdown training app | Chưa có bước assembly nên cache chưa được tạo | Kết thúc process có kiểm soát |
-| One-step assembly thiếu RAM | JVM thứ hai cần thêm heap và tài nguyên | Tách record/create hoặc tăng tài nguyên |
-| Rebuild JAR sau training | Cache không còn khớp artifact | Tạo lại cache sau mỗi build |
-| Chuyển cache giữa JDK hoặc OS/CPU khác | JVM từ chối cache hoặc bỏ qua | Tạo cache trên đúng nền tảng |
-| Chỉ nhìn startup time | Bỏ qua warmup và GC behavior | Đo cả startup, warmup, steady state và GC |
-| Bật GC debug cho mọi benchmark | Log I/O làm sai lệch phép đo | Dùng log info cho benchmark, debug trong lần chẩn đoán riêng |
-| Tinh chỉnh nhiều cờ G1 ngay từ đầu | Không biết thay đổi nào có tác động | Bắt đầu từ mặc định, thay một biến mỗi lần |
-| Dùng AOTMode=on trong production | JVM có thể dừng nếu cache không nạp được | Dùng auto trong production, on để fail-fast ở staging |
+| Training hits only health checks | Cache lacks business classes and methods | Run a representative workload |
+| Training uses a broad test suite | Cache contains many classes absent in production | Pick targeted smoke/integration scenarios |
+| Using production data with side effects | Generates real transactions or messages repeatedly | Use staging/sandbox |
+| Skipping graceful shutdown of training app | Assembly step never runs, so no cache is created | Shut down the process cleanly |
+| One-step assembly runs out of RAM | Second JVM needs extra heap and resources | Split record/create or increase resources |
+| Rebuilding JARs after training | Cache no longer matches the artifact | Regenerate cache after each build |
+| Moving cache across different JDKs or OS/CPUs | JVM rejects or ignores the cache | Build cache on the exact target platform |
+| Looking only at startup time | Misses warmup and GC behavior | Measure startup, warmup, steady state, and GC |
+| Enabling GC debug logging for all benchmarks | Log I/O distorts measurements | Use info logging for benchmarks, debug in separate diagnostics |
+| Tuning many G1 flags upfront | Unclear which change had what effect | Start from defaults, change one variable at a time |
+| Using `AOTMode=on` in production | JVM exits if cache cannot load | Use `auto` in production, `on` to fail fast in staging |
 
-## 17. Checklist hoàn thành bài thực hành
+## 17. Lab Completion Checklist
 
-- [ ] Xác nhận ứng dụng thực sự dùng G1 trong các lần đo.
-- [ ] Giữ nguyên artifact, dữ liệu, CPU quota, heap và workload.
-- [ ] Tách baseline JDK 25/26 khỏi thí nghiệm AOT.
-- [ ] Đo startup-to-ready bằng cùng readiness probe.
-- [ ] Định nghĩa tiêu chí warmup ổn định.
-- [ ] Training bao phủ class loading, method nóng và bước khởi tạo cần thiết.
-- [ ] Side effect được cô lập bằng sandbox/staging.
-- [ ] AOT cache được tạo bằng một bước hoặc ba giai đoạn.
-- [ ] Đã dự trù RAM cho giai đoạn assembly.
-- [ ] AOT log xác nhận cache thực sự được nạp.
-- [ ] Cache được tạo từ đúng JDK, artifact, OS và CPU architecture.
-- [ ] GC log có pause, heap và safepoint data cần thiết.
-- [ ] GC CPU time được lấy delta và hiểu đúng đơn vị.
-- [ ] Đã đo ít nhất 10 lần chạy hoặc đủ lần để phân bố ổn định.
-- [ ] Báo cáo median và độ biến động, không chọn best run.
-- [ ] Kết quả được xác nhận trên môi trường production-like.
+- [ ] Verified the application actually uses G1 across measurement runs.
+- [ ] Kept artifact, data, CPU quota, heap, and workload constant.
+- [ ] Separated the JDK 25/26 baseline from the AOT experiment.
+- [ ] Measured startup-to-ready with the exact same readiness probe.
+- [ ] Defined steady-state warmup criteria.
+- [ ] Training covers class loading, hot methods, and required initialization steps.
+- [ ] Side effects isolated via sandbox/staging.
+- [ ] AOT cache built via one-step or three-phase workflow.
+- [ ] Budgeted RAM for the assembly phase.
+- [ ] AOT logs confirm the cache actually loaded.
+- [ ] Cache built with the exact JDK, artifact, OS, and CPU architecture.
+- [ ] GC logs include pauses, heap, and safepoint data as needed.
+- [ ] GC CPU time sampled as a delta with units properly understood.
+- [ ] Measured at least 10 runs or enough runs for stable distributions.
+- [ ] Reported median and variance rather than cherry-picking the best run.
+- [ ] Results validated in a production-like environment.
 
-## 18. Trạng thái tính năng trong Java 26
+## 18. Feature Status in Java 26
 
-| Thành phần | Release đầu tiên | Trạng thái trong Java 26 |
+| Component | First release | Status in Java 26 |
 |---|---:|---|
-| AOT class loading/linking – JEP 483 | JDK 24 | Tính năng HotSpot ổn định |
-| AOT method profiling – JEP 515 | JDK 25 | Có trong AOT cache |
-| AOT object caching với mọi GC – JEP 516 | JDK 26 | Tính năng HotSpot ổn định, hỗ trợ G1 và ZGC |
-| G1 giảm đồng bộ card table – JEP 522 | JDK 26 | Tối ưu implementation G1 |
-| MemoryMXBean.getTotalGcCpuTime() | JDK 26 | API Java SE ổn định, không phải preview |
+| AOT class loading/linking – JEP 483 | JDK 24 | Stable HotSpot feature |
+| AOT method profiling – JEP 515 | JDK 25 | Included in AOT cache |
+| AOT object caching with any GC – JEP 516 | JDK 26 | Stable HotSpot feature, supports G1 and ZGC |
+| G1 card table synchronization reduction – JEP 522 | JDK 26 | G1 implementation optimization |
+| MemoryMXBean.getTotalGcCpuTime() | JDK 26 | Stable Java SE API, not preview |
 
-Không cần --enable-preview cho các tính năng trên. AOT cache và các cờ -XX là chức năng HotSpot/JDK; nếu dùng JVM vendor khác, phải kiểm tra tài liệu và khả năng hỗ trợ tương ứng.
+`--enable-preview` is not needed for any of the features above. AOT cache and `-XX` flags are HotSpot/JDK functionality; if using another JVM vendor, verify their documentation and support.
 
-## Kết luận
+## Conclusion
 
-JEP 522 giảm đồng bộ card table của G1 bằng cách tách hoạt động ghi nhận của application threads khỏi refinement threads, giúp một số workload cập nhật tham chiếu có throughput tốt hơn. JEP 516 mở rộng AOT object caching cho mọi GC, còn JEP 483 và JEP 515 cung cấp nền tảng class loading/linking và method profiling từ các JDK trước. Muốn đánh giá đúng, hãy đo G1 không AOT trên JDK 25 và 26, sau đó so sánh JDK 26 không AOT với JDK 26 có AOT cache. Training phải đại diện cho production, cache phải khớp ứng dụng và nền tảng, còn kết quả cần có startup-to-ready, warmup, throughput, latency, GC pause và GC CPU time. Chỉ triển khai khi cache được nạp đúng và cải thiện có thể lặp lại trên môi trường production-like.
+JEP 522 reduces G1 card table synchronization by decoupling application-thread writes from refinement-thread scanning, improving throughput for some reference-heavy workloads. JEP 516 extends AOT object caching to all GCs, building on JEP 483 and JEP 515's class loading/linking and method profiling from earlier JDKs. To evaluate properly, measure G1 without AOT on JDK 25 and 26, then compare JDK 26 without AOT against JDK 26 with an AOT cache. Training must represent production, the cache must match the application and platform, and results should cover startup-to-ready, warmup, throughput, latency, GC pauses, and GC CPU time. Deploy only once cache loading is verified and gains repeat reliably in a production-like environment.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 522: G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522)
 - [JEP 483: Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483)

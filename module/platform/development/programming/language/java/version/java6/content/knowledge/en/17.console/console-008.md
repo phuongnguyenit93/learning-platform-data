@@ -1,33 +1,33 @@
-# IOException có nguyên nhân và bảo toàn thông tin lỗi trong Java Console và I/O
+# IOException with Cause and Preserving Error Information in Java Console and I/O
 
-Khi làm việc với console, tệp cấu hình, standard input và các luồng dữ liệu trong Java, một thao tác I/O có thể thất bại ở nhiều tầng: không mở được file, lỗi đọc từ thiết bị, giải mã hoặc ghi dữ liệu, mất kết nối, hoặc không đóng được tài nguyên. Việc báo một thông điệp chung chung như `"I/O failed"` nhưng **đánh mất exception gốc** sẽ khiến quá trình điều tra lỗi rất khó khăn.
+When working with the console, configuration files, standard input, and data streams in Java, an I/O operation can fail at multiple layers: unable to open a file, device read error, decoding or write failure, connection loss, or failure to close a resource. Reporting a generic message like `"I/O failed"` while **losing the original exception** makes investigating failures very difficult.
 
-`java.io.IOException` là **checked exception** dùng cho các lỗi I/O. Từ Java 6, lớp này hỗ trợ **exception chaining** bằng hai constructor `IOException(String message, Throwable cause)` và `IOException(Throwable cause)`. Những API đó **vẫn hiện hành trong Java 17+ và JDK 25/26**.
+`java.io.IOException` is a **checked exception** for I/O errors. Since Java 6, it supports **exception chaining** through two constructors: `IOException(String message, Throwable cause)` and `IOException(Throwable cause)`. Those APIs **remain current in Java 17+ and JDK 25/26**.
 
-Bài học này tập trung vào việc **giữ lại nguyên nhân (`cause`), ngữ cảnh (`message`), stack trace và suppressed exceptions** khi chuyển lỗi qua các tầng ứng dụng, đặc biệt lưu ý một điểm riêng của `java.io.Console`: các phương thức đọc tương tác như `readLine()` và `readPassword()` có thể ném **`IOError`** nếu thao tác console gặp lỗi; chúng không đơn giản khai báo `throws IOException` như nhiều API stream khác.
+This lesson focuses on **preserving the cause (`cause`), context (`message`), stack trace, and suppressed exceptions** when propagating errors across application layers, with special attention to a quirk of `java.io.Console`: interactive reading methods like `readLine()` and `readPassword()` can throw **`IOError`** when a console operation fails; they do not simply declare `throws IOException` like many other stream APIs.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `IOException`, `EOFException`, `UncheckedIOException` và `IOError` khi tương tác với I/O hoặc console.
-2. Chọn đúng constructor `new IOException(context, cause)` và hiểu `getMessage()`, `getCause()`, `getStackTrace()`, `getSuppressed()`.
-3. Wrap lỗi ở ranh giới abstraction mà **không làm mất nguyên nhân**, không thay thế exception thật bằng một bản sao chỉ có message.
-4. Dùng `try-with-resources` để tránh lỗi đóng tài nguyên che mất lỗi đọc/ghi ban đầu.
-5. Xử lý `Console.readLine()==null` (EOF), `System.console()==null` và `IOError` theo các nhánh khác nhau.
-6. Tạo log lỗi hữu ích nhưng không để lộ password, token, đường dẫn nhạy cảm hoặc dữ liệu người dùng.
-7. Biên dịch và chạy một ví dụ Java 17+ mô phỏng các lỗi có thể kiểm chứng ổn định mà không yêu cầu terminal tương tác thực.
+1. Distinguish `IOException`, `EOFException`, `UncheckedIOException`, and `IOError` when interacting with I/O or the console.
+2. Choose the right `new IOException(context, cause)` constructor and understand `getMessage()`, `getCause()`, `getStackTrace()`, and `getSuppressed()`.
+3. Wrap errors at abstraction boundaries **without losing the cause**, never replacing a real exception with a message-only copy.
+4. Use `try-with-resources` so resource-closing failures do not mask the initial read/write failure.
+5. Handle `Console.readLine()==null` (EOF), `System.console()==null`, and `IOError` on distinct branches.
+6. Produce useful error logs without exposing passwords, tokens, sensitive paths, or user data.
+7. Compile and run a Java 17+ example that deterministically simulates errors without requiring a real interactive terminal.
 
-## 2. IOException và ngoại lệ có nguyên nhân
+## 2. IOException and Chained Exceptions
 
-### 2.1. `IOException` là checked exception
+### 2.1. `IOException` is a checked exception
 
-`IOException extends Exception`, không phải `RuntimeException`. Vì là checked exception, code gọi một method khai báo `throws IOException` phải **bắt** hoặc **khai báo tiếp** trong `throws` của method hiện tại.
+`IOException extends Exception`, not `RuntimeException`. Because it is a checked exception, code calling a method declared with `throws IOException` must **catch** it or **declare it further** in the current method's `throws` clause.
 
-Ví dụ:
+Example:
 
 ```java
-// Mảnh code Java minh họa, chưa phải chương trình độc lập:
+// Illustrative Java code snippet, not a standalone program:
 static String firstLine(Path path) throws IOException {
     try (BufferedReader reader =
             Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -36,39 +36,39 @@ static String firstLine(Path path) throws IOException {
 }
 ```
 
-Các import tương ứng: `java.io.BufferedReader`, `java.io.IOException`, `java.nio.file.Files`, `java.nio.file.Path` và `java.nio.charset.StandardCharsets`. `Files.newBufferedReader` có thể báo `NoSuchFileException` (subclass của `IOException`), `AccessDeniedException` hoặc những lỗi I/O khác tùy tình huống.
+Relevant imports: `java.io.BufferedReader`, `java.io.IOException`, `java.nio.file.Files`, `java.nio.file.Path`, and `java.nio.charset.StandardCharsets`. `Files.newBufferedReader` can report `NoSuchFileException` (a subclass of `IOException`), `AccessDeniedException`, or other I/O errors depending on the situation.
 
-Không bắt `IOException` chỉ để ghi một log rồi tiếp tục như thể kết quả đọc đã hợp lệ. Hãy quyết định rõ: **có thể phục hồi/retry**, **phải trả lỗi cho caller**, hay **wrap thành lỗi ở tầng nghiệp vụ**.
+Never catch `IOException` just to log a message and continue as if the read succeeded. Decide explicitly: **can it recover/retry**, **must it return an error to the caller**, or **should it wrap into a domain-layer error**.
 
-### 2.2. Cause mang ý nghĩa gì?
+### 2.2. What does `cause` represent?
 
-Một exception có thể xuất hiện **vì** một exception khác:
+An exception can occur **because of** another exception:
 
 ```text
 IOException: Could not load console banner: missing.txt
     Caused by: NoSuchFileException: /some/path/missing.txt
 ```
 
-Đây là **sơ đồ**, không phải nguyên văn stack trace trên một máy cụ thể.
+This is a **diagram**, not a verbatim stack trace from a specific machine.
 
-- Exception ngoài cung cấp **ngữ cảnh của tầng hiện tại**: không thể nạp banner cho console.
-- Exception trong cung cấp **nguyên nhân kỹ thuật**: không tìm thấy tệp.
-- `getCause()` trả Throwable gốc được gắn làm nguyên nhân trực tiếp, hoặc `null` nếu chưa có/nguyên nhân không biết.
-- Một cause lại có thể có cause khác, tạo thành **chuỗi nguyên nhân** (*exception chain*).
-- Stack trace của exception ngoài cho biết nơi wrapper được tạo; stack trace của cause giữ lại vị trí lỗi gốc.
+- The outer exception supplies **current-layer context**: unable to load the console banner.
+- The inner exception supplies the **technical root cause**: file not found.
+- `getCause()` returns the underlying Throwable attached as the direct cause, or `null` if none/unknown.
+- A cause can itself have another cause, forming an **exception chain**.
+- The outer exception's stack trace shows where the wrapper was created; the cause's stack trace preserves where the original failure occurred.
 
-Một thông báo chi tiết có giá trị hơn nhưng **không thay thế** cấu trúc cause.
+A descriptive message helps, yet **does not replace** the `cause` structure.
 
-## 3. Bốn constructor của IOException và cách chọn
+## 3. Four Constructors of IOException and How to Choose
 
-| Constructor | Khi nên dùng | Điểm cần nhớ |
+| Constructor | When to Use | Key Point |
 | --- | --- | --- |
-| `new IOException()` | Lỗi I/O không có thông điệp hoặc chưa biết nguyên nhân, ít hữu ích cho báo cáo. | `getMessage()==null`, không có cause mặc định. |
-| `new IOException("message")` | Phát hiện trực tiếp một lỗi I/O mới, không có Throwable gây lỗi. | Không mang nguyên nhân trước đó nếu đang catch một exception khác. |
-| `new IOException("message", cause)` | **Lựa chọn ưu tiên** khi chuyển lỗi ở tầng thấp lên tầng có ngữ cảnh rõ hơn. | Giữ `cause`; thông điệp ngoài được cung cấp độc lập. |
-| `new IOException(cause)` | Muốn wrap nguyên nhân nhưng không cần thêm message đặc thù. | Message ngoài lấy theo `cause.toString()` nếu cause khác null. |
+| `new IOException()` | I/O error with no message or unknown cause; rarely helpful for diagnostics. | `getMessage()==null`, no default cause. |
+| `new IOException("message")` | Directly detecting a new I/O error with no preceding Throwable. | Carries no prior cause if created inside a catch block. |
+| `new IOException("message", cause)` | **Preferred choice** when translating a low-level error to a layer with clearer context. | Preserves `cause`; outer message is supplied separately. |
+| `new IOException(cause)` | Wrapping a cause without adding a custom message. | Outer message defaults to `cause.toString()` if cause is non-null. |
 
-Hai constructor nhận `Throwable cause` được bổ sung từ Java 6 và vẫn tồn tại ở JDK mới. Ví dụ chuẩn:
+The two constructors accepting `Throwable cause` were added in Java 6 and remain in modern JDKs. Standard example:
 
 ```java
 try {
@@ -80,20 +80,20 @@ try {
 }
 ```
 
-Đây là **mảnh code minh họa**, giả định `readLowerLevel()` đã có. Phần message ngoài mô tả việc đang làm, không chỉ lặp lại message lỗi tầng dưới. `IOException(String, Throwable)` **không tự động thêm message của cause vào message ngoài**; thông tin cause vẫn nằm trong trường riêng và có thể được in ra bởi stack trace logger.
+This is an **illustrative code snippet**, assuming `readLowerLevel()` exists. The outer message describes what was being attempted rather than merely repeating the lower layer's message. `IOException(String, Throwable)` **does not automatically append the cause's message to the outer message**; cause details stay in a separate field and can be printed by stack-trace loggers.
 
-### Sai lầm làm mất nguyên nhân
+### Mistake That Drops the Cause
 
 ```java
-// Không nên dùng khi đang wrap một IOException có thật:
+// Avoid when wrapping a real IOException:
 catch (IOException e) {
     throw new IOException("Cannot load input: " + e.getMessage());
 }
 ```
 
-Dù có nhắc lại chữ từ lỗi gốc, wrapper mới có `getCause()==null`, làm mất type, stack trace và các suppressed exceptions gắn với exception ban đầu.
+Even though text from the original error is repeated, the new wrapper has `getCause()==null`, losing the original exception type, stack trace, and any attached suppressed exceptions.
 
-Cách sửa:
+Fix:
 
 ```java
 catch (IOException e) {
@@ -101,47 +101,47 @@ catch (IOException e) {
 }
 ```
 
-Với caller hiểu được `IOException` gốc và không cần thêm tầng ngữ cảnh, **`throw e;`** có thể phù hợp hơn tạo wrapper thừa. Không phải cứ catch là phải wrap.
+When the caller already understands the original `IOException` and no extra context layer is needed, **`throw e;`** may be better than creating an unnecessary wrapper. Not every catch needs a wrap.
 
-### `initCause` còn phù hợp khi nào?
+### When does `initCause` still fit?
 
-`Throwable.initCause(Throwable)` tồn tại để gắn cause cho exception đã được tạo bằng constructor **chưa khởi tạo cause**. Với `IOException` hiện đại, hãy dùng constructor nhận cause trực tiếp, thay vì tạo `new IOException("...")` rồi gọi `initCause` một cách vòng vo. Nếu cause đã được khởi tạo bởi constructor nhận `Throwable` hoặc đã gọi `initCause` một lần, gọi thêm có thể ném `IllegalStateException`.
+`Throwable.initCause(Throwable)` exists to attach a cause to an exception created via a constructor **that did not initialize a cause**. For modern `IOException`, pass the cause directly to the constructor instead of calling `new IOException("...")` followed by `initCause` in a roundabout way. If the cause was already initialized by a `Throwable`-taking constructor or `initCause` was already called once, calling it again can throw `IllegalStateException`.
 
-## 4. Console khác gì API I/O thông thường?
+## 4. How Does Console Differ from Ordinary I/O APIs?
 
-`System.console()` có thể trả `null` nếu JVM không có console phù hợp, thường thấy khi chạy ứng dụng dưới IDE, CI, process nền, container không có TTY hoặc redirected streams. Đây **không phải một `IOException`**: đó là **khả năng console không tồn tại**, cần quyết định đường vào khác hoặc báo lỗi cấu hình.
+`System.console()` can return `null` if the JVM has no suitable console, common when running under an IDE, CI, background process, terminal-less container, or redirected streams. This is **not an `IOException`**: it is the **absence of a console**, requiring an alternative input path or configuration error.
 
-Ngay cả khi console tồn tại:
+Even when a console exists:
 
-- `Console.readLine(...)` trả một `String` hoặc `null` khi input tới **EOF**.
-- `Console.readPassword(...)` trả `char[]` hoặc `null` khi EOF; phải xóa mảng secret sau khi dùng.
-- Theo Java Console API, lỗi I/O trong các phương thức đọc console có thể được báo bằng **`java.io.IOError`**, một subclass của `Error`.
-- `Console.reader()` trả `Reader`; các thao tác `Reader` có thể có đường báo lỗi checked `IOException` theo API cụ thể. Tránh suy ra tất cả method thuộc Console có cùng kiểu exception.
-- `System.in` là byte stream riêng và có thể đọc từ pipe/file mà không cần Console; các method của input stream thường sử dụng checked `IOException`.
-- EOF là **điều kiện input kết thúc**, không tự động là một sự cố hệ thống. Caller có thể xử lý EOF bình thường hoặc biến thành lỗi có ý nghĩa nếu một dòng là bắt buộc.
+- `Console.readLine(...)` returns a `String`, or `null` when input reaches **EOF**.
+- `Console.readPassword(...)` returns `char[]`, or `null` on EOF; clear the secret array after use.
+- Per the Java Console API, I/O errors in console-reading methods can be reported via **`java.io.IOError`**, a subclass of `Error`.
+- `Console.reader()` returns a `Reader`; `Reader` operations can report checked `IOException` per their API. Do not assume all Console methods throw the same exception type.
+- `System.in` is a separate byte stream and can read from pipes/files without Console; input stream methods generally use checked `IOException`.
+- EOF is an **end-of-input condition**, not automatically a system failure. Callers can handle EOF normally or convert it into a meaningful error if a line is mandatory.
 
-### Phân biệt ba trạng thái
+### Distinguishing Three States
 
 ```text
 System.console() == null
-    -> Không có console tương tác phù hợp: config/usage/fallback rõ ràng
+    -> No suitable interactive console: explicit config/usage/fallback
 
 console != null && console.readLine(...) == null
-    -> EOF: người dùng đóng input hoặc input đã kết thúc
+    -> EOF: user closed input or input ended
 
 console.readLine(...) throws IOError
-    -> Lỗi I/O khi sử dụng console: giữ cause, báo sự cố
+    -> I/O error while using console: preserve cause, report failure
 ```
 
-Không viết `System.console().readLine()` rồi giả định luôn có terminal; cũng không dùng `Scanner(System.in)` để đọc password như một fallback bảo mật tự động.
+Do not write `System.console().readLine()` assuming a terminal always exists; nor should you use `Scanner(System.in)` to read passwords as an automatic security fallback.
 
-### Nếu API của ứng dụng khai báo `throws IOException`
+### If Your Application API Declares `throws IOException`
 
-Ở ranh giới một **console adapter**, đôi khi ứng dụng muốn chuyển `IOError` sang checked `IOException` để thống nhất giao diện lỗi I/O, nhưng đây là **quyết định thiết kế**, không phải hành vi tự động của Console:
+At a **console adapter** boundary, an app sometimes translates `IOError` into checked `IOException` to unify its I/O error surface—this is a **design choice**, not automatic Console behavior:
 
 ```java
-// Method ví dụ: cần import java.io.Console, java.io.EOFException,
-// java.io.IOError và java.io.IOException.
+// Example method: requires importing java.io.Console, java.io.EOFException,
+// java.io.IOError, and java.io.IOException.
 static String requiredConsoleLine(Console console) throws IOException {
     if (console == null) {
         throw new IOException("Interactive console unavailable");
@@ -158,44 +158,44 @@ static String requiredConsoleLine(Console console) throws IOException {
 }
 ```
 
-- Nếu không có console, ví dụ chọn tạo một `IOException` **không có cause**, vì không có Throwable gốc. Sản phẩm khác có thể dùng một lỗi cấu hình/`IllegalStateException` phù hợp hơn.
-- Nếu EOF, tạo `EOFException` như một cách diễn đạt “đang bắt buộc có dòng”. `EOFException extends IOException`, nhưng EOF **không phải lúc nào cũng nên coi là lỗi**.
-- Nếu có `IOError`, wrapper giữ **`IOError` là cause**; `IOError.getCause()` có thể trỏ tới lỗi I/O tầng dưới, ví dụ `IOException`. **Không bóc bỏ tầng IOError rồi làm mất ngữ cảnh của nó** nếu không có lý do rõ ràng.
-- `IOError extends Error`, vì vậy đừng bắt `Error` chung hoặc `Throwable` rồi tự động giả vờ mọi sự cố đều có thể tiếp tục. Bắt **đích danh `IOError`** ở ranh giới báo lỗi khi policy ứng dụng cho phép, hoặc để lỗi truyền lên entrypoint giám sát.
-- Đoạn method này không phải chương trình độc lập; chương trình đầy đủ ở mục 6 mô phỏng chính xác một chuỗi `IOError → IOException` mà không phụ thuộc thiết bị console thực.
+- When no console exists, the example chooses to create an `IOException` **without a cause**, because no underlying Throwable exists. Another product might prefer a configuration error or `IllegalStateException`.
+- On EOF, it creates `EOFException` to express "a line was required". `EOFException extends IOException`, though EOF **should not always be treated as an error**.
+- On `IOError`, the wrapper preserves **`IOError` as the cause**; `IOError.getCause()` may point to a lower-level I/O error such as `IOException`. **Do not unwrap the `IOError` layer and discard its context** without clear justification.
+- `IOError extends Error`, so never catch broad `Error` or `Throwable` and pretend all failures are recoverable. Catch **`IOError` specifically** at a reporting boundary when app policy allows, or let it propagate to a top-level supervisor.
+- This method snippet is not a standalone program; the full program in section 6 accurately simulates an `IOError -> IOException` chain without depending on a real console device.
 
-### Password, token và dữ liệu nhạy cảm
+### Passwords, Tokens, and Sensitive Data
 
-Với `Console.readPassword`, hãy dùng `char[]` và `Arrays.fill(secret, '\0')` trong `finally` sau khi dùng. Không đưa nội dung secret vào `IOException` message, cause, suppressed exceptions, stack traces hoặc log. Không tự fallback sang input echo ở `System.in` chỉ vì Console vắng mặt. Khi không có kênh nhập secret phù hợp, dùng secret provider đã bảo vệ hoặc **fail closed**.
+With `Console.readPassword`, use `char[]` and `Arrays.fill(secret, '\0')` in `finally` after use. Never put secret contents into `IOException` messages, causes, suppressed exceptions, stack traces, or logs. Never auto-fall back to echoing `System.in` just because Console is absent. When no suitable secret channel exists, use a protected secret provider or **fail closed**.
 
-## 5. Bảo toàn thông tin lỗi bao gồm những gì?
+## 5. What Does Preserving Error Information Include?
 
-Một exception mang nhiều dữ liệu độc lập:
+An exception carries multiple independent pieces of data:
 
-| Thông tin | API | Ý nghĩa |
+| Information | API | Meaning |
 | --- | --- | --- |
-| Thông điệp | `getMessage()` | Ngữ cảnh dành cho con người; có thể null. |
-| Nguyên nhân trực tiếp | `getCause()` | Throwable đã gây ra exception ngoài; có thể null. |
-| Stack trace | `getStackTrace()` | Các frame lúc Throwable được tạo/fill; giúp truy nơi xảy ra lỗi. |
-| Các lỗi bị suppressed | `getSuppressed()` | Những lỗi khác không được dùng làm lỗi chính, thường xảy ra lúc đóng tài nguyên. |
-| Kiểu exception cụ thể | `e.getClass()` hoặc `instanceof` | Phân biệt `NoSuchFileException`, `AccessDeniedException`, `EOFException`, v.v. |
-| Ngữ cảnh ứng dụng | Message, operation ID, file/path hoặc domain-specific fields | Biết thao tác nào thất bại; phải kiểm soát lộ thông tin. |
+| Message | `getMessage()` | Human-readable context; may be null. |
+| Direct cause | `getCause()` | Throwable that triggered the outer exception; may be null. |
+| Stack trace | `getStackTrace()` | Frames when Throwable was created/filled; helps trace failure site. |
+| Suppressed errors | `getSuppressed()` | Secondary errors suppressed so they don't hide the primary error, commonly from resource closing. |
+| Specific exception type | `e.getClass()` or `instanceof` | Distinguishes `NoSuchFileException`, `AccessDeniedException`, `EOFException`, etc. |
+| Application context | Message, operation ID, file/path, or domain fields | Identifies which operation failed; must guard against info leaks. |
 
-`printStackTrace()` và các logging frameworks hỗ trợ ghi cause chain và suppressed exceptions nếu **truyền nguyên Throwable**. Chỉ log `e.getMessage()` hoặc `e.toString()` thường không đủ để điều tra.
+`printStackTrace()` and logging frameworks print the cause chain and suppressed exceptions when **given the Throwable object directly**. Logging only `e.getMessage()` or `e.toString()` is usually insufficient for investigation.
 
-**Phân biệt:** `cause` là nguyên nhân đã dẫn tới lỗi ngoài; `suppressed` là lỗi khác bị đặt xuống thứ yếu để không che mất lỗi chính. Không nên đưa lỗi `close()` vào `cause` thay cho lỗi `read()` chỉ vì xảy ra sau.
+**Distinction:** `cause` is the underlying error that triggered the outer error; `suppressed` is an auxiliary error demoted so it does not mask the primary error. Never make a `close()` failure the `cause` of a `read()` failure merely because it happened later.
 
-## 6. Ví dụ Java 17+ đầy đủ, độc lập và có stdout kiểm chứng
+## 6. Complete, Standalone Java 17+ Example with Verified Stdout
 
-Ví dụ sau mô phỏng **ba tình huống có thể kiểm thử không cần terminal**:
+The following example simulates **three scenarios testable without a terminal**:
 
-1. Đọc banner cho console từ file không tồn tại: bắt `NoSuchFileException` và wrap vào `IOException` có message ngữ cảnh.
-2. Thao tác đọc thất bại, sau đó `close()` cũng thất bại: `try-with-resources` giữ lỗi đọc làm chính và gắn lỗi đóng thành `suppressed`.
-3. Console báo `IOError`: mô phỏng một `IOError` có nguyên nhân `IOException`, sau đó wrap ở console adapter bằng `IOException` để thấy đầy đủ hai tầng cause.
+1. Reading a console banner from a nonexistent file: catches `NoSuchFileException` and wraps it into an `IOException` with a contextual message.
+2. Read operation fails, then `close()` also fails: `try-with-resources` keeps the read error as primary and attaches the close error as `suppressed`.
+3. Console throws `IOError`: simulates an `IOError` caused by an `IOException`, then wraps it at the console adapter with `IOException` to show both cause layers.
 
-Chương trình **không tự gọi `Console.readLine()` trong `main`**, vì điều đó sẽ làm kết quả phụ thuộc terminal của người chạy. Method `readConsoleLine` được định nghĩa như adapter cho sử dụng thực tế; phần mô phỏng `IOError` tạo trực tiếp bằng constructor chuẩn.
+The program **does not call `Console.readLine()` in `main`**, because doing so would tie output to the runner's terminal. `readConsoleLine` is defined as an adapter for real use; the `IOError` simulation constructs it directly via the standard constructor.
 
-### Tạo tệp `IOExceptionCauseDemo.java`
+### Create `IOExceptionCauseDemo.java`
 
 ```java
 import java.io.BufferedReader;
@@ -289,14 +289,14 @@ public final class IOExceptionCauseDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compiling and Running
 
 ```bash
 javac --release 17 -encoding UTF-8 IOExceptionCauseDemo.java
 java IOExceptionCauseDemo
 ```
 
-**Stdout đã kiểm chứng thực tế trên JDK 24 với source target Java 17:**
+**Verified stdout on JDK 24 targeting Java 17:**
 
 ```text
 context=Could not load console banner: missing.txt
@@ -308,55 +308,55 @@ bridgeCause=IOError
 rootCause=IOException
 ```
 
-Không có stack trace trên stdout vì `main` cố ý in **các trường ổn định** thay vì in `printStackTrace()`. Nếu ứng dụng có logger, bạn có thể đưa nguyên exception cho logger để xem full trace ở log chẩn đoán.
+No stack trace appears on stdout because `main` intentionally prints **stable fields** rather than calling `printStackTrace()`. When an application has a logger, pass the entire exception to the logger to capture the full trace in diagnostic logs.
 
-### Giải thích theo thứ tự
+### Step-by-Step Explanation
 
-**Tình huống 1 — Có cause:**
+**Scenario 1 — With cause:**
 
-- `Files.newBufferedReader(temp.resolve("missing.txt"), UTF_8)` thất bại vì tệp không có trong thư mục tạm vừa tạo.
-- `readBanner` nhận exception (trong thử nghiệm là `NoSuchFileException`), rồi tạo `new IOException("Could not load console banner: missing.txt", cause)`.
-- Message ngoài trả lời **đang cố làm gì**; cause trả lời **vì sao thất bại**.
-- `error.getCause().getClass().getSimpleName()` là `NoSuchFileException` trong môi trường kiểm thử.
-- Thư mục tạm được dọn trong `finally` sau khi kiểm tra; các file/đường dẫn thật có thể khác nhưng stdout chỉ in tên cuối `missing.txt` cho ổn định.
+- `Files.newBufferedReader(temp.resolve("missing.txt"), UTF_8)` fails because the file does not exist in the newly created temp directory.
+- `readBanner` catches the exception (`NoSuchFileException` in testing) and creates `new IOException("Could not load console banner: missing.txt", cause)`.
+- The outer message answers **what was being attempted**; the cause answers **why it failed**.
+- `error.getCause().getClass().getSimpleName()` is `NoSuchFileException` in the test environment.
+- The temp directory is cleaned up in `finally` afterward; actual paths differ across runs, so stdout prints only the final filename `missing.txt` for stability.
 
-**Tình huống 2 — Có suppressed exception:**
+**Scenario 2 — With suppressed exception:**
 
-- `FailingInput.read()` ném `IOException("input read failed")`.
-- Khi rời khối `try-with-resources`, `close()` cũng ném `IOException("input close failed")`.
-- Lỗi đọc vẫn là **primary exception**; lỗi close được attach vào primary bằng `getSuppressed()`.
-- `readWithCleanup` wrap primary vào `IOException("Could not consume input", cause)`.
-- `getSuppressed()` của **wrapper ngoài** có thể rỗng; suppressed được giữ **trên cause gốc**, không tự động copy sang wrapper. Vì vậy chương trình gọi `error.getCause().getSuppressed()`.
-- Không nên đổi thứ tự để làm lỗi close che mất lỗi đọc, hoặc chỉ log wrapper message khiến suppressed bị bỏ qua.
+- `FailingInput.read()` throws `IOException("input read failed")`.
+- Upon exiting `try-with-resources`, `close()` also throws `IOException("input close failed")`.
+- The read error remains the **primary exception**; the close error is attached to the primary via `getSuppressed()`.
+- `readWithCleanup` wraps the primary inside `IOException("Could not consume input", cause)`.
+- `getSuppressed()` on the **outer wrapper** may be empty; suppressed exceptions remain **on the original cause**, not automatically copied to the wrapper. Hence the program calls `error.getCause().getSuppressed()`.
+- Never invert this order so a close failure hides the read failure, or log only the wrapper message and ignore suppressed errors.
 
-**Tình huống 3 — `IOError` có cause:**
+**Scenario 3 — `IOError` with cause:**
 
-- `new IOError(new IOException("terminal disconnected"))` mô phỏng tình huống lỗi I/O từ console API.
-- `new IOException("Console I/O failed", consoleFailure)` tạo checked IOException ở ranh giới adapter.
-- `bridged.getCause()` là `IOError`; `bridged.getCause().getCause()` là `IOException` mô phỏng lỗi gốc.
-- Đây là **mô phỏng một chuỗi Throwable hợp lệ**, không phải khẳng định tất cả `IOError` thực tế đều có cause cùng loại. Các implementation có thể cung cấp cause khác hoặc null.
-- Logic sản phẩm vẫn phải quyết định có nên catch `IOError` tại boundary hay để nó truyền lên cấp giám sát, vì `IOError` là `Error`.
+- `new IOError(new IOException("terminal disconnected"))` simulates an I/O failure from the console API.
+- `new IOException("Console I/O failed", consoleFailure)` creates a checked IOException at the adapter boundary.
+- `bridged.getCause()` is `IOError`; `bridged.getCause().getCause()` is the `IOException` simulating the root error.
+- This is a **simulation of a valid Throwable chain**, not a claim that every real `IOError` has the exact same cause type. Implementations may supply a different cause or null.
+- Production logic must still decide whether to catch `IOError` at a boundary or let it propagate to a supervisor, since `IOError` is an `Error`.
 
-## 7. Try-with-resources và suppressed exceptions
+## 7. Try-with-resources and Suppressed Exceptions
 
-`try-with-resources` có từ Java 7 và vẫn là lựa chọn mặc định để đóng `Closeable`/`AutoCloseable` được chương trình sở hữu. Nó giữ tốt hơn thông tin lỗi so với việc đóng bằng `finally` thiếu kiểm soát.
+`try-with-resources` has been available since Java 7 and remains the default choice for closing application-owned `Closeable`/`AutoCloseable` resources. It preserves error details far better than unchecked `finally` closing.
 
-### Mẫu đúng
+### Correct Pattern
 
 ```java
-// Mảnh code minh họa:
+// Illustrative code snippet:
 try (BufferedReader reader =
         Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     return reader.readLine();
 }
 ```
 
-Nếu `readLine()` ném lỗi rồi `close()` cũng ném lỗi, lỗi từ body là primary và lỗi đóng tài nguyên được **suppressed**. Nếu body không có lỗi nhưng `close()` ném exception, thì lỗi close là exception chính.
+If `readLine()` throws and then `close()` also throws, the body's exception stays primary and the close error is **suppressed**. If the body succeeds and `close()` throws, the close error becomes the primary exception.
 
-### Mẫu dễ đánh mất nguyên nhân
+### Error-Losing Pattern
 
 ```java
-// KHÔNG NÊN: close() trong finally có thể che lỗi đã xảy ra trong body.
+// AVOID: close() in finally can overwrite an exception thrown in the body.
 BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
 try {
     return reader.readLine();
@@ -365,28 +365,28 @@ try {
 }
 ```
 
-Mảnh code trên có thể khiến exception của `reader.close()` ghi đè exception của `reader.readLine()` khi cả hai đều thất bại. Sử dụng `try-with-resources` sẽ giữ primary và suppressed theo semantics chuẩn, đồng thời tự xử lý đóng khi có lỗi.
+The snippet above can let `reader.close()` overwrite an exception from `reader.readLine()` when both fail. Using `try-with-resources` preserves primary and suppressed exceptions per standard semantics while handling cleanup on failure.
 
-### Cause không giống suppressed
+### Cause Is Not Suppressed
 
 ```text
-IOException: Could not consume input             <- wrapper mới
-   Caused by: IOException: input read failed      <- primary từ body
-       Suppressed: IOException: input close failed <- lỗi close
+IOException: Could not consume input             <- new wrapper
+   Caused by: IOException: input read failed      <- primary from body
+       Suppressed: IOException: input close failed <- close error
 ```
 
-Đây là **sơ đồ cấu trúc**, không phải chính xác stack trace in bởi Java. Lỗi close **không phải** nguyên nhân làm lỗi đọc xảy ra; nó là vấn đề độc lập phát sinh trong cleanup. Bởi vậy nó thuộc `suppressed`, không phải `cause`.
+This is a **structural diagram**, not exact Java-printed stack trace text. The close error did **not** cause the read error; it is an independent failure during cleanup. Thus it belongs in `suppressed`, not `cause`.
 
-`Throwable.getSuppressed()` trả một array (có thể rỗng) chứa lỗi suppressed. Khi wrap primary bằng constructor nhận cause, **danh sách suppressed vẫn nằm ở primary**; nếu muốn hiển thị đầy đủ phải cho logger đi theo cause chain và suppressed ở từng tầng.
+`Throwable.getSuppressed()` returns a (possibly empty) array of suppressed errors. When wrapping the primary with a cause-accepting constructor, **the suppressed list stays on the primary**; to display everything, the logger must walk both the cause chain and suppressed exceptions at every level.
 
-## 8. Cách chuyển lỗi qua tầng ứng dụng
+## 8. Propagating Errors Across Application Layers
 
-### 8.1. Tầng truy cập tệp
+### 8.1. File Access Layer
 
-Tại nơi code biết **đang mở/đọc file nào**, có thể gắn thông tin tên file và mục đích:
+Where code knows **which file is being opened/read**, attach the filename and purpose:
 
 ```java
-// Mảnh code bên trong một method đã có path:
+// Code snippet inside a method that has path:
 try (var reader = Files.newBufferedReader(
         path, StandardCharsets.UTF_8)) {
     return reader.readLine();
@@ -395,21 +395,21 @@ try (var reader = Files.newBufferedReader(
 }
 ```
 
-Đừng thêm đường dẫn tuyệt đối hoặc dữ liệu nhạy cảm vào message nếu message sẽ đi vào log gửi cho người dùng không đáng tin. Thông điệp công khai có thể dùng **request ID** hoặc tên tệp tương đối đã sanitize; logger nội bộ có quyền mới được thấy chi tiết kỹ thuật cần thiết.
+Never put absolute paths or sensitive data into messages that might reach untrusted users. Public messages can use a **request ID** or sanitized relative filename; authorized internal logs receive the technical details needed.
 
-### 8.2. Tầng service
+### 8.2. Service Layer
 
-Nếu service chỉ biết một nghiệp vụ như “khởi tạo phiên CLI”, có thể:
+If a service represents a business step like "initialize CLI session", it can:
 
-- Giữ nguyên `IOException` nếu API công khai của service đã chấp nhận việc lộ loại lỗi I/O.
-- Wrap thành một exception domain có constructor nhận cause để tăng tính rõ ràng (ví dụ `SessionSetupException`), **nếu tầng domain không nên phụ thuộc chi tiết I/O**.
-- Không tạo 3–4 wrapper liên tiếp nếu không có ngữ cảnh mới; chuỗi dài không cần thiết làm log khó đọc.
-- Phân biệt lỗi vĩnh viễn (file không tồn tại, option sai) với lỗi có thể retry (mất kết nối tạm thời). Không retry vô hạn chỉ vì loại exception là `IOException`.
+- Keep `IOException` if the service's public API intentionally exposes I/O failure types.
+- Wrap into a domain exception with a cause-accepting constructor for clarity (e.g., `SessionSetupException`), **if the domain layer should not depend on I/O details**.
+- Avoid stacking 3–4 wrappers in a row without adding new context; bloated chains make logs harder to read.
+- Distinguish permanent errors (missing file, bad option) from retryable ones (transient disconnect). Never retry infinitely simply because the exception type is `IOException`.
 
-Mẫu domain exception tùy chọn:
+Optional domain exception template:
 
 ```java
-// Mảnh class minh họa, không phải entrypoint chạy độc lập:
+// Illustrative class snippet, not a standalone entrypoint:
 final class ConsoleSetupException extends RuntimeException {
     ConsoleSetupException(String message, Throwable cause) {
         super(message, cause);
@@ -417,37 +417,37 @@ final class ConsoleSetupException extends RuntimeException {
 }
 ```
 
-Chọn checked vs unchecked dựa trên contract của tầng. Dù đổi loại exception, **giữ cause**.
+Choose checked vs. unchecked based on the layer's contract. Even when switching exception types, **keep the cause**.
 
-### 8.3. Tầng CLI/GUI/API
+### 8.3. CLI/GUI/API Layer
 
-Ở boundary:
+At the boundary:
 
-- CLI: in thông báo ngắn, hướng dẫn hành động phù hợp trên `System.err` và trả exit code có chủ đích.
-- GUI: hiển thị message có ý nghĩa, cho phép người dùng retry hoặc thay cấu hình; đừng dán raw stack trace vào hộp thoại.
-- HTTP API: map lỗi vào status/body phù hợp, không đưa đường dẫn filesystem hay stack trace của server ra response.
-- Logging/monitoring: gửi **exception object** (không chỉ chuỗi message), kèm operation ID và metadata đã được redacted.
-- Khi thật sự không thể phục hồi, đừng nuốt exception rồi tiếp tục sử dụng dữ liệu thiếu làm như thành công.
+- CLI: print a concise, actionable message to `System.err` and return an intentional exit code.
+- GUI: display a helpful message allowing the user to retry or adjust settings; never paste raw stack traces into dialogs.
+- HTTP API: map failures to appropriate status codes/bodies, without exposing server filesystem paths or stack traces in responses.
+- Logging/monitoring: pass the **exception object** (not just the message string), along with operation IDs and redacted metadata.
+- When truly unrecoverable, never swallow the exception and continue using missing data as if nothing went wrong.
 
-Việc log exception và rethrow ở **mỗi tầng** thường tạo nhiều bản ghi giống nhau. Quy ước phổ biến: các tầng dưới **propagate/wrap**, log một lần ở boundary chịu trách nhiệm.
+Logging and rethrowing at **every layer** creates noisy duplicate logs. A common convention is: lower layers **propagate/wrap**, and the responsible boundary logs once.
 
-## 9. UncheckedIOException và IOError: cùng “I/O” nhưng khác bản chất
+## 9. UncheckedIOException and IOError: Both "I/O", Different Natures
 
-| Loại | Kế thừa | Checked? | Dùng thế nào? |
+| Type | Superclass | Checked? | How to Use |
 | --- | --- | --- | --- |
-| `IOException` | `Exception` | **Có** | API stream/file I/O truyền thống và những boundary khai báo `throws IOException`. |
-| `EOFException` | `IOException` | **Có** | Biểu đạt kết thúc luồng không mong đợi trong contract yêu cầu còn dữ liệu; không có nghĩa mọi EOF là exception. |
-| `UncheckedIOException` | `RuntimeException` | **Không** | Wrapper có nguyên nhân kiểu `IOException` khi API không thích hợp khai báo checked exception, ví dụ vài luồng stream/lambda. |
-| `IOError` | `Error` | **Không** | Lỗi I/O nghiêm trọng, như một số thao tác `Console`; không phải subtype của `IOException`. |
+| `IOException` | `Exception` | **Yes** | Traditional stream/file I/O APIs and boundaries declaring `throws IOException`. |
+| `EOFException` | `IOException` | **Yes** | Expresses unexpected end-of-stream under a contract requiring more data; does not mean every EOF is an exception. |
+| `UncheckedIOException` | `RuntimeException` | **No** | Wrapper with an `IOException` cause when APIs cannot cleanly declare checked exceptions, such as streams/lambdas. |
+| `IOError` | `Error` | **No** | Serious I/O error, such as certain `Console` operations; not a subtype of `IOException`. |
 
-`UncheckedIOException` có constructor `(IOException cause)` và `(String message, IOException cause)`; `getCause()` trả `IOException`. Không đưa nguyên nhân bất kỳ không thuộc `IOException` cho wrapper này. Nó hữu ích trong một số boundary yêu cầu unchecked error, nhưng chỉ đổi exception thành unchecked **không tự làm sự cố trở nên an toàn để bỏ qua**.
+`UncheckedIOException` has `(IOException cause)` and `(String message, IOException cause)` constructors; `getCause()` returns `IOException`. Do not pass non-`IOException` causes to this wrapper. It helps at boundaries requiring unchecked errors, though converting to unchecked **does not make failures safe to ignore**.
 
-`IOError` nhận `Throwable cause` trong constructor. Nó thuộc nhánh `Error` của Java; một `catch(IOException e)` **không bắt được** `IOError`. Không nên viết `catch(Throwable t)` khắp nơi rồi chuyển mọi lỗi hệ thống thành `IOException` — có những lỗi nên dừng ứng dụng hoặc cho tầng giám sát xử lý.
+`IOError` takes `Throwable cause` in its constructor. It belongs to Java's `Error` branch; a `catch(IOException e)` **will not catch** `IOError`. Never write `catch(Throwable t)` everywhere turning every system error into `IOException`—some errors should halt the app or be handled by a supervisor layer.
 
-Ví dụ chuyển rõ ràng:
+Clear conversion example:
 
 ```java
-// Mảnh code: việc wrap tùy policy console adapter của bạn.
+// Code snippet: wrapping depends on your console adapter policy.
 try {
     return console.readLine("Input: ");
 } catch (IOError e) {
@@ -455,72 +455,72 @@ try {
 }
 ```
 
-`console` là `Console` đã kiểm tra khác null. Nếu gọi `readLine` trả null (EOF), đoạn này trả null bình thường; caller phải xử lý riêng. Nếu nguồn I/O dưới `IOError` có cause kiểu khác, cứ giữ nguyên exception chain thay vì cast mạo hiểm.
+`console` is a `Console` already verified non-null. If `readLine` returns null (EOF), this snippet returns null normally; the caller handles it separately. If the underlying cause inside `IOError` has a different type, preserve the exception chain rather than casting recklessly.
 
-## 10. Những mẫu xử lý lỗi nên tránh
+## 10. Error-Handling Patterns to Avoid
 
-| Mẫu sai | Hậu quả | Thay thế |
+| Wrong Pattern | Consequence | Alternative |
 | --- | --- | --- |
-| `throw new IOException(e.getMessage());` | Mất nguyên nhân, type và stack trace cũ. | `throw new IOException(context, e);` |
-| `throw new IOException("I/O failed");` trong `catch` | Mất thông tin về exception thực sự. | Dùng constructor nhận `cause` nếu đang chuyển lỗi. |
-| `System.err.println(e.getMessage())` rồi tiếp tục như thành công | Che dấu lỗi và có thể làm hỏng trạng thái chương trình. | Rethrow/return failure hoặc recover có kiểm soát. |
-| `throw new IOException("Error: " + e);` | Chỉ sao chép text `toString()`. | Gắn `e` làm cause. |
-| `throw e;` ở mọi tầng dù API cần ngữ cảnh mới | Caller không biết thao tác nghiệp vụ đang thất bại. | Wrap có context thực sự ở boundary phù hợp. |
-| `catch(Exception e) { return ""; }` | Giả tạo thành công, xóa dấu vết lỗi. | Trả lỗi có kiểu, cung cấp fallback có điều kiện. |
-| `catch(IOException e)` để xử lý tất cả lỗi `Console.readLine` | Không bắt `IOError` do Console ném. | Phân biệt `IOError`, EOF và absence của Console. |
-| `catch(Throwable t)` rồi bỏ qua | Che lỗi nghiêm trọng như `OutOfMemoryError`. | Bắt kiểu cụ thể, để tầng phù hợp quyết định recovery. |
-| `finally { resource.close(); }` thiếu bảo vệ | Lỗi close có thể che lỗi body. | `try-with-resources`. |
-| Chỉ đọc `wrapper.getSuppressed()` | Không thấy suppressed gắn với **cause bên trong**. | Dùng logger đi theo cả cause chain và suppressed. |
-| `e.fillInStackTrace()` trước khi rethrow | Thay đổi stack snapshot, có thể xóa dấu nơi lỗi bắt đầu. | Rethrow đúng exception hoặc wrap với cause, không sửa trace tùy tiện. |
-| `new IOException(context, null)` khi có cause thật | Thông tin gây lỗi đã bị bỏ. | Truyền đúng exception thật thay vì null. |
-| Log raw path/token/password trong message | Có thể rò rỉ bí mật qua log, telemetry, UI. | Redact, phân cấp diagnostic và lưu ID liên hệ. |
-| Dùng type name/message để suy ra policy retry | Dễ nhầm thiếu file/quyền truy cập/mạng. | Phân loại ngoại lệ và quy tắc nghiệp vụ rõ ràng. |
+| `throw new IOException(e.getMessage());` | Drops original cause, type, and stack trace. | `throw new IOException(context, e);` |
+| `throw new IOException("I/O failed");` inside `catch` | Discards information about the actual exception. | Use a `cause`-taking constructor when translating errors. |
+| `System.err.println(e.getMessage())` then continuing as success | Hides errors and can corrupt program state. | Rethrow/return failure or perform controlled recovery. |
+| `throw new IOException("Error: " + e);` | Copies only `toString()` text. | Attach `e` as the cause. |
+| `throw e;` at every layer when API needs fresh context | Caller cannot tell which business operation failed. | Wrap with genuine context at the appropriate boundary. |
+| `catch(Exception e) { return ""; }` | Fakes success, erases failure evidence. | Return typed failure or provide conditional fallback. |
+| `catch(IOException e)` to handle all `Console.readLine` errors | Misses `IOError` thrown by Console. | Distinguish `IOError`, EOF, and Console absence. |
+| `catch(Throwable t)` then ignoring | Hides critical errors like `OutOfMemoryError`. | Catch specific types; let appropriate layers decide recovery. |
+| Unguarded `finally { resource.close(); }` | Close failure can mask body failure. | `try-with-resources`. |
+| Reading only `wrapper.getSuppressed()` | Misses suppressed errors attached to the **inner cause**. | Use a logger traversing the entire cause and suppressed tree. |
+| `e.fillInStackTrace()` before rethrowing | Resets stack snapshot, erasing where the error started. | Rethrow the original or wrap with cause; don't alter trace lightly. |
+| `new IOException(context, null)` when a real cause exists | Causing exception discarded. | Pass the real exception instead of null. |
+| Logging raw paths/tokens/passwords in messages | Can leak secrets into logs, telemetry, or UI. | Redact, stratify diagnostics, and log correlation IDs. |
+| Inferring retry policy from type name or message text | Easy to confuse missing file, permissions, and network issues. | Classify exceptions and business rules explicitly. |
 
-## 11. Dùng exception chain trong logging và monitoring
+## 11. Using Exception Chains in Logging and Monitoring
 
-Thực tế, caller thường cần trả câu ngắn:
+In practice, callers often need a short summary:
 
 ```text
 Cannot start interactive session: configuration unavailable
 ```
 
-Nhưng logging nội bộ nên giữ đủ `Throwable`:
+Internal logging, however, should retain the full `Throwable`:
 
 ```java
-// Mảnh code minh họa bên trong một catch(IOException e):
+// Illustrative code inside a catch(IOException e):
 logger.error("Cannot start CLI session, operationId={}", operationId, e);
 ```
 
-Đây là **cú pháp logger thường gặp của SLF4J**, **không nằm trong Java standard library**, nên đoạn trên **không phải chương trình chạy độc lập nếu chưa có dependency/biến logger và operationId**. Ý nghĩa quan trọng là truyền **`e` dưới dạng Throwable** cho logging API hỗ trợ, chứ không truyền duy nhất `e.getMessage()`.
+This uses **common SLF4J logger syntax**, which is **not in the Java standard library**, so the snippet **is not standalone without dependencies/logger and operationId variables**. The key principle is passing **`e` as a Throwable** to a logging API that supports it, rather than passing only `e.getMessage()`.
 
-Nếu chỉ có JDK standard library, có thể dùng `java.util.logging.Logger`:
+With only the JDK standard library, use `java.util.logging.Logger`:
 
 ```java
-// Mảnh code trong catch(IOException e), giả sử có Logger logger:
+// Code snippet inside catch(IOException e), assuming Logger logger:
 logger.log(java.util.logging.Level.SEVERE,
         "Cannot start CLI session", e);
 ```
 
-Đừng đưa thông tin nhạy cảm vào cause message rồi nghĩ “không log cause là an toàn”: sau này một logger khác có thể in cả chuỗi. Hãy thiết kế từ đầu để exceptions có context nhưng **không chứa raw secrets**.
+Never put sensitive data into a cause message thinking "we don't log causes so it's safe": another logger later might print the whole chain. Design from the start so exceptions carry context **without raw secrets**.
 
-### Kiểm tra cause và suppressed trong test
+### Verifying Causes and Suppressed Exceptions in Tests
 
-Các unit test có thể assert:
+Unit tests can assert:
 
-- Wrapper `getMessage()` nói đúng thao tác.
-- `getCause()` không null và có subtype được mong đợi.
-- `getCause().getSuppressed()` gồm lỗi cleanup phù hợp.
-- Không leak message secret hoặc input nhạy cảm.
-- Lỗi được propagate (không biến thành giá trị bình thường).
-- Không phụ thuộc vào path tuyệt đối hay dòng stack trace cụ thể giữa OS/JDK.
+- Wrapper `getMessage()` names the right operation.
+- `getCause()` is non-null and has the expected subtype.
+- `getCause().getSuppressed()` contains the expected cleanup failure.
+- No secret messages or sensitive input leak.
+- Errors propagate (never silently turned into normal values).
+- No dependence on OS-specific absolute paths or exact stack-trace line numbers.
 
-Với integration test, khóa toolchain/JDK và filesystem fixture nếu muốn kiểm tra exact subtype. Ví dụ `NoSuchFileException` là một subtype chuẩn của `IOException`, nhưng không nên assume mọi provider filesystem đều phát đúng subtype này cho mọi hoàn cảnh.
+For integration tests, pin the toolchain/JDK and filesystem fixtures if asserting exact subtypes. For example, `NoSuchFileException` is a standard `IOException` subtype, though you shouldn't assume every filesystem provider emits that exact subtype in every circumstance.
 
-## 12. Tính đúng đắn khi thông tin lỗi không có sẵn
+## 12. Correctness When Error Details Are Unavailable
 
-`Throwable.getCause()` có thể trả `null`: một số exception được tạo tại nguồn mà không có một exception gây lỗi khác. Không viết `error.getCause().getMessage()` trong generic error formatter mà không kiểm tra null.
+`Throwable.getCause()` can return `null`: some exceptions originate at the source without an underlying causing exception. Never write `error.getCause().getMessage()` in a generic error formatter without checking for null.
 
-Đoạn helper dưới đây là **mảnh code tích hợp**, dùng để tạo bản tóm tắt chuỗi cause ở mức đơn giản:
+The helper below is an **integratable code snippet** that produces a simple cause-chain summary:
 
 ```java
 static void reportCauses(Throwable failure) {
@@ -535,18 +535,18 @@ static void reportCauses(Throwable failure) {
 }
 ```
 
-Giới hạn `depth` giúp tránh output vô hạn do cause graph bất thường hoặc malicious exception. Helper này chỉ mô tả chuỗi nguyên nhân, **chưa duyệt `getSuppressed()`** và không phải logger đầy đủ. Khi cần log kỹ thuật, ưu tiên logging framework hoặc `Throwable.printStackTrace` ở kênh nội bộ được kiểm soát.
+Bounding `depth` prevents infinite output on cyclic or malicious cause graphs. This helper only walks the cause chain—it **does not inspect `getSuppressed()`** and is not a full logger. For technical logs, prefer a logging framework or `Throwable.printStackTrace` on a controlled internal channel.
 
-### Khi nào *không có* underlying Throwable?
+### When is there *no* underlying Throwable?
 
-- `System.console()==null`: vắng thiết bị tương tác không tự phát sinh lỗi I/O tầng dưới. Có thể trả lỗi cấu hình `IllegalStateException` hoặc error result riêng.
-- `readLine()==null`: EOF. Nếu nghiệp vụ yêu cầu có một dòng, có thể chủ động tạo `EOFException("Required input ended")` nhưng không bịa một cause không tồn tại.
-- Giá trị input sai định dạng: thường là lỗi validation, không phải `IOException`; đừng dùng exception I/O cho mọi tình huống người dùng nhập sai.
-- Missing config: có thể là lỗi cấu hình, trong khi **đọc file config thất bại do OS** mới là nguyên nhân `IOException` thích hợp.
+- `System.console()==null`: absence of an interactive device does not generate an OS-level I/O exception. Return a configuration error `IllegalStateException` or a dedicated error result.
+- `readLine()==null`: EOF. If business rules require a line, you can create `EOFException("Required input ended")`, without fabricating a nonexistent cause.
+- Malformed input value: typically a validation error, not an `IOException`; avoid using I/O exceptions for every invalid user entry.
+- Missing config: may be a configuration error, whereas **an OS failure while reading the config file** warrants an `IOException`.
 
-## 13. Case study: CLI đọc file cấu hình trước khi hỏi Console
+## 13. Case Study: CLI Reading a Config File Before Prompting Console
 
-Một chương trình CLI có thể cần đọc file `prompt.txt` để hiển thị hướng dẫn:
+A CLI program may need to read `prompt.txt` to display instructions:
 
 ```text
 CLI entrypoint
@@ -564,7 +564,7 @@ CLI entrypoint
          +-- valid String -> continue
 ```
 
-Khi log, một entry đủ hữu ích là:
+When logged, a useful entry looks like:
 
 ```text
 operation=load-console-prompt
@@ -574,77 +574,77 @@ causeType=NoSuchFileException
 userMessage=Cannot start interactive session
 ```
 
-Đây là **mô hình log**, không phải output bắt buộc của Java. Nếu dùng structured logging, có thể thêm operation ID, request ID và metadata đã qua redaction, nhưng tránh in password, path tuyệt đối hoặc toàn bộ input khi dữ liệu nhạy cảm.
+This is a **logging model**, not mandatory Java output. With structured logging, you can add operation IDs, request IDs, and redacted metadata, while avoiding printing passwords, absolute paths, or raw sensitive input.
 
-Ở tầng entrypoint, CLI nên kết thúc với exit code khác 0 và thông điệp hữu ích cho người vận hành. Không cần báo raw stack trace cho người dùng cuối nếu đó là path/config lỗi nhạy cảm.
+At the entrypoint, the CLI should exit with a non-zero exit code and a helpful message for operators. Avoid showing raw stack traces to end users when paths/configs could reveal sensitive details.
 
-## 14. Checklist khi bảo toàn thông tin I/O error
+## 14. Checklist for Preserving I/O Error Details
 
-1. Xác định **nguồn thực tế** của lỗi: stream/file, Console, EOF hay không có Console.
-2. Chọn loại exception phù hợp thay vì dùng `IOException` cho mọi lỗi người dùng.
-3. Nếu đang catch một Throwable thật, truyền nó làm **cause** khi wrap: `new IOException(context, e)`.
-4. Context message nên mô tả thao tác, không chỉ sao lại message tầng dưới.
-5. Nếu caller đã hiểu lỗi I/O và không cần thêm context, cân nhắc `throw e;` thay vì wrap dư thừa.
-6. Dùng `try-with-resources` cho tài nguyên ứng dụng tự sở hữu để giữ **primary + suppressed** khi cleanup thất bại.
-7. Khi log, đính kèm Throwable object và giữ cause/suppressed, không chỉ string.
-8. Trên Console, kiểm tra `System.console() != null`, `readLine()/readPassword() != null` và đường đi `IOError`.
-9. Không bao giờ log password/token; `readPassword` sử dụng `char[]` và xóa mảng khi xong.
-10. Không làm mất `InterruptedException`/cờ interrupt bằng catch chuyển đổi tùy tiện; nếu tầng I/O có semantics interruption, cần giữ chính sách hủy hợp lệ.
-11. Không dùng broad `catch(Throwable)` rồi tiếp tục một cách nguy hiểm.
-12. Tách thông tin kỹ thuật cho log khỏi thông điệp an toàn dành cho người dùng.
-13. Test wrapper cause, suppressed, EOF, thiếu console và mã lỗi của CLI.
-14. Đừng để test phụ thuộc stack trace dòng/đường dẫn tuyệt đối theo OS; assert semantic fields.
+1. Identify the **actual origin** of the error: stream/file, Console, EOF, or missing Console.
+2. Pick the right exception type rather than throwing `IOException` for all user errors.
+3. If catching a real Throwable, pass it as the **cause** when wrapping: `new IOException(context, e)`.
+4. Context messages should describe the operation, not merely echo the lower-level message.
+5. If the caller already understands the I/O error and needs no added context, consider `throw e;` over redundant wrapping.
+6. Use `try-with-resources` for application-owned resources to preserve **primary + suppressed** on cleanup failures.
+7. When logging, attach the Throwable object preserving causes/suppressed, not just a string.
+8. For Console, check `System.console() != null`, `readLine()/readPassword() != null`, and the `IOError` path.
+9. Never log passwords/tokens; `readPassword` uses `char[]` and clears the array when done.
+10. Never discard `InterruptedException`/interrupt flags via careless catch-and-wrap; if an I/O layer has interruption semantics, preserve a proper cancellation policy.
+11. Never use broad `catch(Throwable)` and blindly continue execution.
+12. Separate technical details for internal logs from safe user-facing messages.
+13. Test wrapper causes, suppressed exceptions, EOF, missing console, and CLI exit codes.
+14. Keep tests independent of OS-specific stack-trace lines or absolute paths; assert semantic fields.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài tập A — Hiện cause chain.** Sửa chương trình để in `bridged.getCause().getCause().getMessage()`. Dự đoán kết quả từ constructor tạo `IOException("terminal disconnected")`. Sau đó thử thay bằng một Throwable không có message và xử lý null an toàn.
+**Exercise A — Print the cause chain.** Modify the program to print `bridged.getCause().getCause().getMessage()`. Predict the output from the constructor creating `IOException("terminal disconnected")`. Then replace it with a Throwable having no message and handle null safely.
 
-**Bài tập B — So sánh constructor.** Trong một `catch(IOException e)`, tạo hai exception: `new IOException("read failed")` và `new IOException("read failed", e)`. Kiểm tra `getCause()` từng trường hợp; giải thích vì sao một cách làm mất thông tin.
+**Exercise B — Compare constructors.** Inside a `catch(IOException e)`, create two exceptions: `new IOException("read failed")` and `new IOException("read failed", e)`. Inspect `getCause()` for each; explain why one loses information.
 
-**Bài tập C — Lỗi đóng tài nguyên.** Trong `FailingInput`, bỏ exception ở `read()` nhưng vẫn ném ở `close()`. Sau khi chạy, xác định exception chính và số lỗi suppressed. Vì sao khác trường hợp cả body và close đều thất bại?
+**Exercise C — Resource closing failure.** In `FailingInput`, remove the exception in `read()` while keeping the throw in `close()`. After running, identify the primary exception and the suppressed count. Why does it differ from when both body and close fail?
 
-**Bài tập D — Thiết kế console boundary.** Viết test cho `requiredConsoleLine` thông qua một abstraction hoặc adapter có thể inject, không phụ thuộc `System.console()` của môi trường test. Phân biệt console vắng, console EOF và lỗi I/O.
+**Exercise D — Console boundary design.** Write tests for `requiredConsoleLine` through an injectable abstraction or adapter, without relying on the test environment's `System.console()`. Distinguish missing console, console EOF, and I/O errors.
 
-**Bài tập E — Log an toàn.** Xây hàm ánh xạ một `IOException` sang message công khai, operation ID và log nội bộ. Đảm bảo secret/token không nằm trong bất kỳ message nào được in hoặc ghi.
+**Exercise E — Safe logging.** Build a function mapping an `IOException` to a public message, operation ID, and internal log entry. Verify secrets/tokens never appear in anything printed or logged.
 
-## 16. Câu hỏi kiểm tra kiến thức
+## 16. Knowledge Check Questions
 
-**Câu 1.** `throw new IOException(e.getMessage())` có giữ nguyên exception gốc không?
+**Question 1.** Does `throw new IOException(e.getMessage())` preserve the original exception?
 
-**Đáp án:** Không. Nó chỉ sao chép text, khiến `getCause() == null`, không bảo toàn type, stack trace và suppressed của exception gốc. Dùng `new IOException(context, e)` nếu cần wrap.
+**Answer:** No. It only copies text, leaving `getCause() == null` and losing the original type, stack trace, and suppressed exceptions. Use `new IOException(context, e)` when wrapping.
 
-**Câu 2.** Nếu `IOException(String, Throwable)` có cause, message ngoài có tự nối message của cause không?
+**Question 2.** When `IOException(String, Throwable)` has a cause, does the outer message automatically append the cause's message?
 
-**Đáp án:** Không. Message được lưu đúng chuỗi truyền vào; cause được lưu riêng và có thể xem qua `getCause()` hoặc logger hiển thị full chain.
+**Answer:** No. The outer message stores the exact string passed in; the cause is stored separately and visible via `getCause()` or a logger printing the full chain.
 
-**Câu 3.** Nếu body ném IOException rồi close cũng ném IOException, `try-with-resources` ưu tiên lỗi nào?
+**Question 3.** If the try body throws IOException and close also throws IOException, which error does `try-with-resources` prioritize?
 
-**Đáp án:** Lỗi body vẫn là **primary**; lỗi close thành **suppressed** trên primary. Nếu primary được wrap, suppressed vẫn nằm trên cause bên trong.
+**Answer:** The body's error stays **primary**; the close error becomes **suppressed** on the primary. If the primary is later wrapped, the suppressed error remains on the inner cause.
 
-**Câu 4.** `Console.readLine()` có luôn ném checked `IOException` khi I/O bị lỗi không?
+**Question 4.** Does `Console.readLine()` always throw checked `IOException` on I/O failure?
 
-**Đáp án:** Không. Console API mô tả việc ném `IOError`, là subclass của `Error`. Chỉ bắt `IOException` sẽ không bắt lỗi này; cân nhắc boundary adapter và policy xử lý phù hợp.
+**Answer:** No. The Console API specifies throwing `IOError`, a subclass of `Error`. Catching only `IOException` will miss it; design boundary adapters and policies appropriately.
 
-**Câu 5.** `System.console()==null` hoặc `Console.readLine()==null` có tự có cause để wrap không?
+**Question 5.** Do `System.console()==null` or `Console.readLine()==null` inherently have a cause to wrap?
 
-**Đáp án:** Không. Trạng thái đầu là thiếu khả năng tương tác, trạng thái sau là EOF. Có thể báo lỗi contract nếu bắt buộc input, nhưng không được bịa một Throwable gốc.
+**Answer:** No. The first is missing interactive capability and the second is EOF. You can raise a contract error if input is mandatory, but never fabricate an underlying Throwable.
 
-**Câu 6.** Vì sao `getSuppressed()` của wrapper ngoài có thể rỗng dù lỗi close đã xảy ra?
+**Question 6.** Why might `getSuppressed()` on an outer wrapper be empty even though a close error occurred?
 
-**Đáp án:** Lỗi close được suppressed **trên primary**, primary sau đó trở thành cause của wrapper. Duyệt `wrapper.getCause().getSuppressed()` hoặc logger hỗ trợ toàn bộ cây lỗi.
+**Answer:** The close error was suppressed **on the primary**, which then became the wrapper's cause. Inspect `wrapper.getCause().getSuppressed()` or use a logger supporting the full error tree.
 
-**Câu 7.** Khi nào nên dùng `UncheckedIOException` thay vì `IOException`?
+**Question 7.** When should you use `UncheckedIOException` instead of `IOException`?
 
-**Đáp án:** Khi boundary không thể/không thích hợp khai báo checked exception, trong khi vẫn muốn giữ một `IOException` thật làm cause. Đừng đổi sang unchecked chỉ để tránh xử lý lỗi.
+**Answer:** When a boundary cannot or should not declare checked exceptions, yet still needs to preserve a real `IOException` as the cause. Never switch to unchecked just to avoid handling errors.
 
-## 17. Tài liệu Java chính thức vẫn còn áp dụng
+## 17. Applicable Official Java Documentation
 
-- [IOException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/IOException.html): constructors `(String, Throwable)` và `(Throwable)` có từ Java 6.
-- [Throwable — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Throwable.html): cause chain, `getCause`, `getSuppressed`, `getStackTrace` và `initCause`.
-- [Console — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Console.html): `readLine`, `readPassword`, EOF và `IOError`.
-- [IOError — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/IOError.html): lỗi I/O nghiêm trọng, kế thừa `Error` và constructor nhận cause.
-- [UncheckedIOException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html): unchecked wrapper cho cause kiểu `IOException`.
-- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): đọc dữ liệu từ file, danh sách lỗi có thể phát sinh.
-- [Java Language Specification — try-with-resources](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3): cấu trúc try-with-resources và semantics suppressed exceptions.
+- [IOException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/IOException.html): `(String, Throwable)` and `(Throwable)` constructors available since Java 6.
+- [Throwable — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Throwable.html): cause chain, `getCause`, `getSuppressed`, `getStackTrace`, and `initCause`.
+- [Console — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Console.html): `readLine`, `readPassword`, EOF, and `IOError`.
+- [IOError — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/IOError.html): serious I/O error extending `Error` with a cause constructor.
+- [UncheckedIOException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html): unchecked wrapper for an `IOException` cause.
+- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): reading data from files and errors that may occur.
+- [Java Language Specification — try-with-resources](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3): try-with-resources structure and suppressed exception semantics.
 
-**Ghi nhớ:** `IOException` có thể chứa **message có ngữ cảnh** và **cause có thông tin kỹ thuật gốc**. Dùng `new IOException(message, cause)` khi chuyển lỗi, `try-with-resources` để giữ primary/suppressed, và log nguyên Throwable ở boundary được bảo vệ. Riêng `Console` phải phân biệt **thiếu Console**, **EOF** và **`IOError`**; đừng đánh mất nguyên nhân hoặc nuốt những lỗi hệ thống chỉ để cho chương trình “tiếp tục chạy”.
+**Takeaway:** `IOException` can carry a **contextual message** and a **cause holding the original technical details**. Use `new IOException(message, cause)` when translating errors, `try-with-resources` to retain primary/suppressed errors, and log the full Throwable at protected boundaries. Specifically for `Console`, distinguish **missing Console**, **EOF**, and **`IOError`**; never discard causes or swallow system errors just to keep a program "running".

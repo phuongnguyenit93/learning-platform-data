@@ -1,10 +1,10 @@
-# Kiểu quan sát được của tham số catch trong Java multi-catch
+# Observed Type of the Catch Parameter in Java Multi-catch
 
-**Chủ đề:** Java 7 — Multi-catch  
-**Bài học:** Kiểu quan sát được của tham số catch  
-**Phạm vi:** Quy tắc kiểu mà compiler áp dụng cho biến exception trong `catch (A | B ex)`, sự khác biệt với lớp ngoại lệ thực tế khi chạy, khả năng truy cập phương thức, giao diện chung, `instanceof`, `final` và `precise rethrow`. Đây đều là kiến thức **vẫn còn áp dụng trên JDK hiện đại**; các ví dụ chạy với Java 17+.
+**Topic:** Java 7 — Multi-catch  
+**Lesson:** Observed type of the catch parameter  
+**Scope:** Type rules applied by the compiler to the exception variable in `catch (A | B ex)`, the difference from the actual runtime class, method accessibility, common interfaces, `instanceof`, `final`, and `precise rethrow`. All of this knowledge **still applies on modern JDKs**; the examples run on Java 17+.
 
-Multi-catch là tính năng Java 7 cho phép xử lý **nhiều loại ngoại lệ trong cùng một khối** khi chúng thực sự có cùng chính sách xử lý:
+Multi-catch is a Java 7 feature that lets you handle **multiple exception types in a single block** when they genuinely share the same handling policy:
 
 ```java
 try {
@@ -14,32 +14,32 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa**, giả sử `operation()` có thể ném hai checked exception và các lớp đã được import. Câu hỏi then chốt không chỉ là “bắt được lỗi nào?” mà là **“trong thân catch, trình biên dịch nhìn biến ex theo kiểu gì?”**
+This is an **illustrative snippet**, assuming `operation()` can throw both checked exceptions and the classes are imported. The key question is not only “which errors are caught?” but **“inside the catch body, what type does the compiler view `ex` as having?”**
 
-## 1. Kiểu tĩnh của tham số catch khác kiểu runtime của ngoại lệ
+## 1. The static type of the catch parameter differs from the runtime type of the exception
 
-Cần tách hai ý:
+Separate two concepts:
 
-- **Kiểu tĩnh / kiểu được khai báo (*declared type*)** của tham số là kiểu mà compiler sử dụng để kiểm tra phép gán, gọi phương thức, truy cập thành viên và lựa chọn overload. Với multi-catch, kiểu này là **least upper bound** (`lub`) của các loại exception được liệt kê.
-- **Kiểu runtime** là lớp thực sự của đối tượng đã được `throw`, như `IOException`, `FileNotFoundException` hoặc `SQLException`. Multi-catch **không tạo đối tượng exception mới**, không sửa cause hay stack trace, và không biến một `SQLException` thành instance `IOException`.
+- **Static / declared type** of the parameter is the type the compiler uses to check assignments, method calls, member access, and overload resolution. For multi-catch, this type is the **least upper bound** (`lub`) of the listed exception types.
+- **Runtime type** is the actual class of the object that was `throw`n, such as `IOException`, `FileNotFoundException`, or `SQLException`. Multi-catch **does not create a new exception object**, does not alter the cause or stack trace, and does not turn an `SQLException` into an `IOException` instance.
 
-Ví dụ:
+Example:
 
 ```java
 catch (IOException | SQLException ex) {
-    Exception general = ex; // Hợp lệ.
-    // IOException onlyIo = ex; // Không hợp lệ.
+    Exception general = ex; // Valid.
+    // IOException onlyIo = ex; // Invalid.
     System.out.println(ex.getClass().getSimpleName());
 }
 ```
 
-Đây là code **minh họa**, chưa phải lớp Java hoàn chỉnh. Hai loại exception ở lựa chọn này cùng có superclass phù hợp là `Exception`, nên compiler có thể cho phép `Exception general = ex`; nhưng không thể bảo đảm `ex` là `IOException` trong mọi lần chạy.
+This is **illustrative** code, not a complete Java class. The two exception types in these alternatives share the appropriate superclass `Exception`, so the compiler permits `Exception general = ex`; however, it cannot guarantee `ex` is an `IOException` on every execution.
 
-**Điều thường gây nhầm:** một lần log in ra `SQLException` không khiến biến `ex` được xem là `SQLException` ở mọi dòng trong thân `catch`. Compiler phải bảo vệ **cả hai khả năng** của multi-catch.
+**A common pitfall:** seeing a log line print `SQLException` does not make the compiler treat `ex` as `SQLException` on every line inside the `catch` body. The compiler must safeguard **both possibilities** of the multi-catch.
 
-## 2. Công thức chính xác: least upper bound (LUB)
+## 2. Exact formula: least upper bound (LUB)
 
-Theo Java Language Specification (JLS `14.20), nếu tham số được viết là `catch (D1 | D2 | ... | Dn ex)` thì **kiểu khai báo của `ex` là `lub(D1, D2, ..., Dn)`**. Với một `catch (D ex)` chỉ có một loại, kiểu khai báo là `D`.
+According to the Java Language Specification (JLS §14.20), if a parameter is written as `catch (D1 | D2 | ... | Dn ex)`, then **the declared type of `ex` is `lub(D1, D2, ..., Dn)`**. For a single-type `catch (D ex)`, the declared type is `D`.
 
 ```text
     catch (D1 | D2 | ... | Dn ex)
@@ -48,54 +48,54 @@ Theo Java Language Specification (JLS `14.20), nếu tham số được viết l
   declared type = lub(D1, ..., Dn)
              |
              v
-  compiler kiểm tra thành viên, phép gán,
-  overload và biểu thức sử dụng ex
+  compiler checks members, assignments,
+  overloads, and expressions using ex
 ```
 
-LUB không có nghĩa “luôn chọn `Exception`” và cũng không phải kiểu union để sử dụng tùy ý ở mọi chỗ trong chương trình. Nó là kết quả phân tích **hệ phân cấp class + interface** của những kiểu được liệt kê.
+LUB does not mean “always pick `Exception`”, nor is it a general-purpose union type usable anywhere in the program. It is the result of analyzing the **class + interface hierarchy** of the listed types.
 
-| Các lựa chọn | Kiểu được compiler quan sát trong thân catch | Lý do |
+| Alternatives | Type observed by compiler in catch body | Reason |
 | --- | --- | --- |
-| `IOException | SQLException` | `Exception` | Hai lớp không có superclass chung cụ thể hơn `Exception`. |
-| `ClassNotFoundException | IllegalAccessException` | `ReflectiveOperationException` | Hai exception cùng kế thừa từ `ReflectiveOperationException`. |
-| Hai exception khác nhau cùng triển khai `Retryable` | LUB có thể mang thêm thành phần interface `Retryable` | Phương thức của interface chung có thể gọi trực tiếp nếu Java chứng minh được. |
+| `IOException \| SQLException` | `Exception` | The two classes have no common superclass more specific than `Exception`. |
+| `ClassNotFoundException \| IllegalAccessException` | `ReflectiveOperationException` | Both exceptions inherit from `ReflectiveOperationException`. |
+| Two different exceptions implementing `Retryable` | LUB can include the `Retryable` interface component | Methods of the shared interface can be called directly if Java can prove it. |
 
-**Cần chính xác khi diễn đạt:** LUB có thể là một kiểu giao (*intersection type*) chứa thông tin từ interface. Vì thế, khẳng định “một multi-catch chỉ gọi được method của `Exception`” là **quá đơn giản và có thể sai**.
+**Be precise when phrasing this:** LUB can be an *intersection type* containing interface information. Therefore, claiming “a multi-catch can only call methods of `Exception`” is **oversimplified and can be wrong**.
 
-### 2.1. Sơ đồ cho cặp IOException và SQLException
+### 2.1. Diagram for the IOException and SQLException pair
 
 ```text
                  Throwable
                      |
-                 Exception <-- nhìn thấy ở compile time trong ví dụ
+                 Exception <-- observed at compile time in the example
                  /       \
          IOException   SQLException
               |
     FileNotFoundException
 ```
 
-Tại runtime, tham số vẫn giữ đối tượng thực tế. Ví dụ `ex.getClass()` có thể cho biết lớp con, nhưng compiler lựa chọn overload và xác nhận method theo kiểu tĩnh của `ex`.
+At runtime, the parameter still holds the actual object. For example, `ex.getClass()` can reveal the subclass, while the compiler selects overloads and validates methods based on the static type of `ex`.
 
-### 2.2. Multi-catch không tạo union type đa dụng
+### 2.2. Multi-catch does not create a general-purpose union type
 
-Dấu `|` này chỉ là cú pháp **các lựa chọn ngoại lệ trong tham số catch**:
+This `|` symbol is syntax exclusively for **exception alternatives in a catch parameter**:
 
 ```java
-// Sai: khai báo biến bằng một union type:
+// Wrong: declaring a variable with a union type:
 // IOException | SQLException ex;
 
-// Sai: ngăn cách ngoại lệ của throws bằng dấu |:
+// Wrong: separating exceptions in throws with |:
 // void work() throws IOException | SQLException { }
 
-// Đúng ở khai báo throws:
+// Correct in a throws declaration:
 // void work() throws IOException, SQLException { }
 ```
 
-Các dòng trên đều được comment nên không phải một chương trình độc lập. Đừng dùng kiểu union của multi-catch để suy luận cú pháp Java cho field, local variable hoặc return type.
+All lines above are commented out, so they are not a standalone program. Do not extrapolate the multi-catch union syntax to Java syntax for fields, local variables, or return types.
 
-## 3. Ví dụ hoàn chỉnh: kiểu tĩnh quyết định overload
+## 3. Complete example: static type determines overload resolution
 
-Tạo tệp `CatchObservedTypeDemo.java`:
+Create the file `CatchObservedTypeDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -138,14 +138,14 @@ public class CatchObservedTypeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 CatchObservedTypeDemo.java
 java CatchObservedTypeDemo
 ```
 
-**Kết quả stdout chính xác:**
+**Exact stdout output:**
 
 ```text
 runtime=IOException
@@ -157,37 +157,37 @@ message=database
 sqlState=42000
 ```
 
-Phân tích từng điểm:
+Point-by-point analysis:
 
-1. `process(true)` tạo `IOException` thật; `process(false)` tạo `SQLException` thật. Dòng `runtime=...` phản ánh đúng **kiểu runtime**.
-2. Tuy có overload `describe(IOException)`, cả hai lần `describe(ex)` đều gọi **`describe(Exception)`**. **Overloading được giải quyết lúc biên dịch** từ kiểu tĩnh của `ex`, tức `Exception` trong multi-catch này.
-3. `Exception general = ex` biên dịch và tham chiếu **cùng đối tượng**; việc gán sang superclass không xóa cause/stack trace.
-4. `getMessage()` có sẵn trong API kế thừa từ `Throwable` nên được gọi trên kiểu chung.
-5. `SQLException.getSQLState()` **không** thuộc API của `Exception`. Chỉ sau `if (ex instanceof SQLException sql)`, Java 17 mới cho phép gọi `sql.getSQLState()` vì biến mẫu `sql` được compiler xác nhận là `SQLException`.
+1. `process(true)` creates a real `IOException`; `process(false)` creates a real `SQLException`. The `runtime=...` lines accurately reflect the **runtime type**.
+2. Even though `describe(IOException)` exists, both calls to `describe(ex)` invoke **`describe(Exception)`**. **Overloading is resolved at compile time** using the static type of `ex`, which is `Exception` in this multi-catch.
+3. `Exception general = ex` compiles and references **the same object**; assigning to a superclass does not strip the cause or stack trace.
+4. `getMessage()` is available in the API inherited from `Throwable`, so it can be called on the common type.
+5. `SQLException.getSQLState()` is **not** part of the `Exception` API. Only after `if (ex instanceof SQLException sql)` does Java 17 allow calling `sql.getSQLState()`, because the pattern variable `sql` is confirmed by the compiler to be `SQLException`.
 
-Đoạn `instanceof SQLException sql` sử dụng **pattern matching for instanceof** (chính thức từ Java 16). Nó phù hợp khi học Java hiện đại nhưng không thuộc cú pháp Java 7 ban đầu.
+The `instanceof SQLException sql` snippet uses **pattern matching for instanceof** (finalized in Java 16). It is appropriate when learning modern Java, though it was not part of the original Java 7 syntax.
 
-### 3.1. Thành viên của subtype không tự hiện ra
+### 3.1. Subtype members do not appear automatically
 
-Các dòng sau **không hợp lệ nếu bỏ comment** bên trong `catch (IOException | SQLException ex)`:
+The following lines **are invalid if uncommented** inside `catch (IOException | SQLException ex)`:
 
 ```java
-// IOException io = ex;          // ex cũng có thể là SQLException.
-// ex.getSQLState();             // Exception không có method này.
-// SQLException sql = ex;        // ex cũng có thể là IOException.
+// IOException io = ex;          // ex could also be SQLException.
+// ex.getSQLState();             // Exception does not have this method.
+// SQLException sql = ex;        // ex could also be IOException.
 ```
 
-Đây là **mã cố ý sai đã comment**. Khi cần thành viên riêng của một subtype, dùng `instanceof` để thu hẹp kiểu hoặc tách các `catch`.
+These are **intentionally invalid commented lines**. When subtype-specific members are needed, use `instanceof` to narrow the type or split the `catch` clauses.
 
-### 3.2. Phân biệt overload với override
+### 3.2. Distinguishing overload from override
 
-Ví dụ chọn giữa `describe(Exception)` và `describe(IOException)` là **overload**, xét theo kiểu tĩnh của biểu thức đối số. Nếu exception subclass **override một instance method**, Java vẫn thực hiện dynamic dispatch theo lớp runtime khi gọi method đó qua biến `ex`. Multi-catch không tắt đa hình của đối tượng.
+The example choosing between `describe(Exception)` and `describe(IOException)` is **overloading**, evaluated by the static type of the argument expression. If an exception subclass **overrides an instance method**, Java still performs dynamic dispatch according to the runtime class when invoking that method through `ex`. Multi-catch does not disable object polymorphism.
 
-## 4. Khi các ngoại lệ cùng có superclass cụ thể hơn
+## 4. When exceptions share a more specific superclass
 
-`ClassNotFoundException` và `IllegalAccessException` đều kế thừa `ReflectiveOperationException`. Trong trường hợp này LUB của chúng là `ReflectiveOperationException`, cụ thể hơn `Exception`.
+`ClassNotFoundException` and `IllegalAccessException` both extend `ReflectiveOperationException`. In this case, their LUB is `ReflectiveOperationException`, which is more specific than `Exception`.
 
-Tạo `CommonParentCatchDemo.java`:
+Create `CommonParentCatchDemo.java`:
 
 ```java
 public class CommonParentCatchDemo {
@@ -227,15 +227,15 @@ ClassNotFoundException:missing class
 IllegalAccessException:private member
 ```
 
-Dòng `ReflectiveOperationException common = ex;` chứng minh **compiler biết loại cha cụ thể hơn**. Lúc chạy, `getClass().getSimpleName()` vẫn trả lớp thực được ném.
+The line `ReflectiveOperationException common = ex;` proves that **the compiler knows the more specific parent type**. At runtime, `getClass().getSimpleName()` still returns the actual thrown class.
 
-Các kiểu được liệt kê trong multi-catch phải có quan hệ phù hợp để khối catch hợp lệ; không nhất thiết phải có cùng một superclass mới dùng được, nhưng compiler chỉ cho phép gọi những thành viên mà LUB bảo đảm.
+The types listed in a multi-catch must satisfy the validity rules for the catch block; they do not have to share a narrow superclass to be used, though the compiler permits calling only those members guaranteed by the LUB.
 
-## 5. Khi các ngoại lệ chia sẻ interface
+## 5. When exceptions share an interface
 
-Java cho phép ngoại lệ triển khai interface mô tả hợp đồng nghiệp vụ chung. Ví dụ sau kiểm tra xem lỗi có phù hợp để thử lại không mà không cần biết cụ thể exception nào đã được ném.
+Java allows exceptions to implement an interface describing a shared business contract. The following example checks whether an error is suitable for retrying without knowing specifically which exception was thrown.
 
-Tạo `SharedInterfaceCatchDemo.java`:
+Create `SharedInterfaceCatchDemo.java`:
 
 ```java
 public class SharedInterfaceCatchDemo {
@@ -300,23 +300,23 @@ input:retry=true
 output:retry=false
 ```
 
-Phương thức `canRetry()` chỉ có trong `Retryable`, không thuộc `Exception`. Dòng `ex.canRetry()` **vẫn biên dịch** vì cả `InputProblem` và `OutputProblem` đều triển khai interface này và phép suy luận LUB giữ được hợp đồng chung tương ứng.
+The `canRetry()` method exists only on `Retryable`, not on `Exception`. The line `ex.canRetry()` **still compiles** because both `InputProblem` and `OutputProblem` implement this interface and LUB inference preserves the shared contract.
 
-**Ý nghĩa:** “kiểu quan sát được” có thể mang thành phần interface, nên **không nhất thiết chỉ có các method của superclass gần nhất**. Nếu bỏ `implements Retryable` khỏi một exception, code trên sẽ không được bảo đảm có method `canRetry()` đối với mọi lựa chọn; compiler sẽ từ chối lời gọi trực tiếp.
+**Takeaway:** the “observed type” can carry interface components, so it **does not necessarily contain only methods of the nearest superclass**. If you remove `implements Retryable` from one exception, the code above is no longer guaranteed to have `canRetry()` for every alternative; the compiler will reject the direct call.
 
-Thiết kế interface này chỉ nên dùng khi **đúng là một hợp đồng chung** giữa hai lỗi. Không nên thay toàn bộ thiết kế xử lý ngoại lệ bằng hàng loạt interface chỉ nhằm cố làm multi-catch ngắn hơn.
+This interface design should only be used when **there is genuinely a shared contract** between the two errors. Do not replace your entire exception-handling design with a proliferation of interfaces solely to make multi-catch shorter.
 
-## 6. Thu hẹp kiểu khi cần xử lý riêng
+## 6. Narrowing the type when specialized handling is needed
 
-Nếu phần lớn công việc chung nhưng một số thao tác riêng, có ba lựa chọn:
+If most work is shared but a few operations differ, there are three options:
 
-| Cách viết | Phù hợp khi | Giới hạn |
+| Pattern | Appropriate when | Limitation |
 | --- | --- | --- |
-| `catch (A | B ex)` rồi dùng method chung | Hai lỗi có chính sách xử lý giống nhau: log, wrap, chuyển thành một trạng thái | Method riêng không tự có trên kiểu LUB. |
-| `catch (A | B ex)` + `instanceof` | Xử lý chung nhưng cần một vài nhánh phụ có thông tin loại cụ thể | Khi nhiều nhánh riêng, code có thể khó đọc. |
-| `catch (A ex)` và `catch (B ex)` riêng | Hai lỗi cần retry, rollback, báo lỗi hoặc phân quyền khác nhau | Có thể có ít đoạn code xử lý chung cần tách helper để tránh lặp. |
+| `catch (A \| B ex)` using common methods | Both errors share the same handling policy: logging, wrapping, mapping to one status | Specific methods are not automatically available on the LUB type. |
+| `catch (A \| B ex)` + `instanceof` | Shared handling, with a few minor branches needing type-specific info | When there are many separate branches, the code becomes hard to read. |
+| Separate `catch (A ex)` and `catch (B ex)` | Both errors need different retry, rollback, error reporting, or authorization | May have a small amount of shared code to extract into a helper to avoid duplication. |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 try {
@@ -332,34 +332,34 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa**, cần `operation()` và import thích hợp. `instanceof` kiểm tra **lớp runtime**, và compiler chỉ cho biến `sql`/`io` kiểu hẹp trong nhánh đã được kiểm chứng. Không cast `(SQLException) ex` ngay trong body nếu chưa kiểm tra, vì exception thực tế có thể là `IOException` và cast sẽ ném `ClassCastException` ngoài ý muốn.
+This is an **illustrative snippet**, requiring `operation()` and appropriate imports. `instanceof` checks the **runtime class**, and the compiler gives the `sql`/`io` variables a narrowed type only inside the verified branch. Do not cast `(SQLException) ex` unconditionally in the body without checking, because the actual exception could be `IOException` and the cast would throw an unintended `ClassCastException`.
 
-Với những thao tác thực sự khác nhau (chẳng hạn SQL rollback riêng, lỗi file retry riêng), hãy ưu tiên tách hai `catch` cho rõ hợp đồng hơn.
+For operations that genuinely differ (such as SQL-specific rollback versus file-specific retry), prefer splitting into two `catch` clauses for a clearer contract.
 
-## 7. Tham số multi-catch ngầm final
+## 7. Multi-catch parameter is implicitly final
 
-JLS quy định tham số của multi-catch **implicitly final**, kể cả khi không viết từ khóa `final`. Vì vậy không được gán lại:
+The JLS specifies that a multi-catch parameter is **implicitly final**, even when the `final` keyword is not written. Therefore it cannot be reassigned:
 
 ```java
-// Giả sử nằm trong catch (IOException | SQLException ex):
-// ex = new IOException("changed"); // Lỗi biên dịch.
+// Assuming inside catch (IOException | SQLException ex):
+// ex = new IOException("changed"); // Compile error.
 ```
 
-Đây là **đoạn code cố ý sai đã comment**. Tính `final` áp dụng cho **tham chiếu biến** `ex`, không biến đối tượng exception thành immutable. Nếu hợp lệ theo API, ta vẫn có thể gọi phương thức trên đối tượng exception hoặc thêm suppressed exception; điều bị cấm là gán lại biến tham số.
+This is **intentionally invalid commented code**. The `final` modifier applies to the **variable reference** `ex`; it does not make the exception object immutable. Where permitted by the API, you can still call methods on the exception object or add suppressed exceptions; what is forbidden is reassigning the parameter variable.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Multi-catch:** tham số **implicitly final**, không thể gán lại trong block.
-- **Uni-catch `catch (Exception ex)`:** tham số **không implicitly final**; nếu không bị gán lại, nó có thể **effectively final**. Đây là một quy tắc khác với “implicitly final”, dù đều giúp compiler kiểm soát một số tình huống.
-- Có thể viết `catch (final IOException | SQLException ex)` khi cần biểu đạt rõ, nhưng bản thân multi-catch đã cấm gán lại nên không cần thêm `final` để bảo vệ hành vi ấy.
+- **Multi-catch:** the parameter is **implicitly final** and cannot be reassigned in the block.
+- **Uni-catch `catch (Exception ex)`:** the parameter is **not implicitly final**; if not reassigned, it can be **effectively final**. This is a different rule from “implicitly final”, even though both help the compiler regulate certain situations.
+- You may write `catch (final IOException | SQLException ex)` to express it explicitly, but multi-catch itself already prohibits reassignment, so adding `final` is not required to enforce that behavior.
 
-## 8. Precise rethrow và kiểu mà compiler nhìn thấy
+## 8. Precise rethrow and what the compiler sees
 
-Java 7 còn bổ sung **precise rethrow**: khi ném lại đúng tham số `catch` đủ điều kiện, compiler phân tích những checked exception mà `try` thực sự có thể ném, thay vì luôn buộc phương thức khai báo một kiểu quá rộng.
+Java 7 also introduced **precise rethrow**: when rethrowing an eligible `catch` parameter directly, the compiler analyzes which checked exceptions `try` can actually throw, instead of always forcing the method to declare an overly broad type.
 
-Điều này **khác** với kiểu tĩnh của biến trong thân catch. Ví dụ `catch (Exception ex)` cho phép compiler xem `ex` là `Exception` để gọi method, nhưng `throw ex` có thể được phân tích chính xác hơn nếu `ex` **effectively final**.
+This is **different** from the static type of the variable inside the catch body. For example, `catch (Exception ex)` lets the compiler treat `ex` as `Exception` for method calls, yet `throw ex` can be analyzed more precisely if `ex` is **effectively final**.
 
-Tạo `PreciseRethrowDemo.java`:
+Create `PreciseRethrowDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -426,102 +426,102 @@ single:SQLException
 caller:db
 ```
 
-**Lưu ý về hai phương thức:**
+**Notes on the two methods:**
 
-- `viaMultiCatch` bắt hai checked exception và tham số `ex` ngầm final. `throw ex;` được phép, và chữ ký vẫn là `throws IOException, SQLException`.
-- `viaSingleCatch` bắt kiểu rộng `Exception` nhưng **không gán lại `ex`**, nên tham số effectively final. Compiler biết `perform` chỉ có thể ném `IOException` hoặc `SQLException`; do đó phương thức vẫn có thể khai báo chính xác hai loại ấy, **không nhất thiết phải mở rộng thành `throws Exception`**.
-- Nếu thêm phép gán lại vào tham số của **uni-catch**, điều kiện effectively final mất và phân tích `throw ex` có thể yêu cầu kiểu `throws` rộng hơn. Multi-catch không cho phép gán lại ngay từ đầu.
+- `viaMultiCatch` catches two checked exceptions and parameter `ex` is implicitly final. `throw ex;` is allowed, and the signature remains `throws IOException, SQLException`.
+- `viaSingleCatch` catches the broad type `Exception` but **does not reassign `ex`**, so the parameter is effectively final. The compiler knows `perform` can only throw `IOException` or `SQLException`; thus the method can still accurately declare just those two types, **without having to widen to `throws Exception`**.
+- If you add a reassignment to the parameter of a **uni-catch**, the effectively final condition is lost and the analysis of `throw ex` may require a wider `throws` type. Multi-catch disallows reassignment from the start.
 
-Cơ chế này giúp giữ hợp đồng checked exception chặt chẽ mà không phải bắt rồi chuyển hết thành `Exception`. Nó **không** khiến mọi biểu thức `ex` trong thân catch tự trở thành `IOException` hay `SQLException`.
+This mechanism helps keep checked-exception contracts tight without catching and converting everything into `Exception`. It **does not** turn every expression `ex` inside the catch body into `IOException` or `SQLException`.
 
-**Không dùng cast để ép hợp đồng throws:** `throw (IOException) ex;` sẽ thất bại nếu ngoại lệ thực tế là `SQLException`. Khi muốn chuyển lỗi thành một loại ngoại lệ nghiệp vụ, hãy wrap đúng cách và **giữ cause**, chẳng hạn `new IllegalStateException("operation failed", ex)` nếu chính sách ứng dụng chấp nhận.
+**Do not use casts to force a throws contract:** `throw (IOException) ex;` will fail if the actual exception is `SQLException`. When translating an error into a business exception type, wrap it properly and **preserve the cause**, such as `new IllegalStateException("operation failed", ex)` if application policy permits.
 
-## 9. Các hạn chế cú pháp phải nhớ
+## 9. Syntax restrictions to remember
 
-### 9.1. Không được dùng hai lựa chọn có quan hệ subtype/supertype
+### 9.1. Cannot use two alternatives with a subtype/supertype relationship
 
-Những câu sau không biên dịch nếu bỏ comment:
+The following lines will not compile if uncommented:
 
 ```java
-// FileNotFoundException là subtype của IOException:
+// FileNotFoundException is a subtype of IOException:
 // catch (FileNotFoundException | IOException ex) { }
 
-// SQLException là subtype của Exception:
+// SQLException is a subtype of Exception:
 // catch (SQLException | Exception ex) { }
 ```
 
-Khi kiểu con đã được kiểu cha bao phủ, Java **không cho phép** đặt cả hai trong cùng union của multi-catch. Nếu cần chính sách khác nhau, tách thành hai `catch` và bắt **loại cụ thể trước** rồi đến loại cha.
+When a child type is already covered by a parent type, Java **forbids** placing both in the same multi-catch union. If different policies are required, split into two `catch` clauses and catch the **specific type first**, followed by the parent type.
 
-### 9.2. Checked exception phải có đường có thể ném
+### 9.2. Checked exceptions must have a throwable path
 
-Đối với checked exception, compiler kiểm tra khối `try` có thể phát sinh kiểu ngoại lệ được bắt theo quy tắc reachability/exception analysis. Nếu khối `try` chỉ gọi một API có `throws IOException` mà không có khả năng `SQLException`, viết `catch (IOException | SQLException ex)` có thể dẫn tới lỗi vì `SQLException` không bao giờ được ném trong ngữ cảnh ấy.
+For checked exceptions, the compiler checks whether the `try` block can produce the caught exception type according to reachability/exception analysis rules. If the `try` block only calls an API with `throws IOException` and has no possibility of `SQLException`, writing `catch (IOException | SQLException ex)` can cause an error because `SQLException` is never thrown in that context.
 
-Đây là lý do các ví dụ runnable chủ động tạo đường ném cả hai exception. Đừng liệt kê mọi kiểu exception của chương trình vào `catch` cho “đủ”; chỉ bắt các loại mà khối `try` thực sự có thể ném.
+This is why the runnable examples actively create paths throwing both exceptions. Do not list every exception type in the program inside `catch` “just to be thorough”; catch only the types that the `try` block can genuinely throw.
 
-### 9.3. Không dùng `var` làm exception parameter
+### 9.3. Do not use `var` as the exception parameter
 
-`catch (var ex)` không phải cú pháp Java hợp lệ. Multi-catch đòi hỏi **class types của `Throwable` hoặc các subtype** được phân cách bằng `|`; không được dùng generic type variable `T extends Exception` trực tiếp làm exception parameter.
+`catch (var ex)` is not valid Java syntax. Multi-catch requires **class types of `Throwable` or its subtypes** separated by `|`; you cannot use a generic type variable `T extends Exception` directly as an exception parameter.
 
-### 9.4. `catch` không tự thay chính sách xử lý
+### 9.4. `catch` does not substitute for a handling policy
 
-Cặp exception hợp lệ về cú pháp **không đồng nghĩa** chúng có cùng ý nghĩa nghiệp vụ. Nếu lỗi file cần retry còn lỗi cơ sở dữ liệu cần rollback hoặc chặn request, tách xử lý sẽ rõ ràng hơn. Multi-catch là công cụ gom **logic trùng nhau**, không phải cách ẩn đi những khác biệt quan trọng.
+A syntactically valid pair of exceptions **does not mean** they share the same business meaning. If a file error requires a retry while a database error requires a rollback or rejecting the request, separating the handlers is clearer. Multi-catch is a tool for consolidating **duplicate logic**, not a way to hide important differences.
 
-## 10. Những hiểu nhầm khi xem kiểu quan sát được
+## 10. Misconceptions about the observed type
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “`ex` là `IOException` khi dòng đầu ném IOException.” | Đối tượng runtime có thể là IOException; nhưng trong `catch(IOException | SQLException ex)`, compiler xem `ex` theo LUB của **cả hai** lựa chọn. |
-| “Tham số multi-catch luôn có kiểu `Exception`.” | Có thể là `ReflectiveOperationException` hoặc LUB bao gồm interface chung; phụ thuộc hệ phân cấp. |
-| “`ex.getClass()` cho phép gọi method riêng ngay.” | `getClass()` cung cấp thông tin runtime; muốn gọi member riêng phải có kiểu tĩnh phù hợp, ví dụ sau `instanceof`. |
-| “Overload sẽ chọn `describe(IOException)` ở runtime.” | Overload dựa trên **kiểu tĩnh**; dynamic dispatch chỉ xảy ra với instance method đã được chọn để gọi. |
-| “`A | B` có thể dùng để khai báo field, biến hay `throws`.” | Trong trường hợp này `|` là cú pháp riêng của multi-catch; `throws` dùng dấu phẩy. |
-| “Có thể gán lại `ex` để đổi loại lỗi được xử lý.” | Tham số multi-catch implicitly final; việc gán lại bị compiler chặn. |
-| “`catch(Exception ex) { throw ex; }` luôn cần `throws Exception`.” | Precise rethrow có thể giữ tập checked exception hẹp hơn nếu điều kiện compile-time được đáp ứng. |
-| “Gộp catch không ảnh hưởng đường đi của API.” | Thay kiểu tĩnh có thể thay overload được chọn; logic riêng biệt nên đánh giá trước khi gom. |
-| “`instanceof` là cú pháp bắt buộc cho mọi multi-catch.” | Không; nếu dùng method chung và xử lý chung thì không cần; chỉ narrowing khi thật sự cần subtype-specific API. |
+| “`ex` is `IOException` when the first line throws IOException.” | The runtime object may be IOException; however, inside `catch(IOException \| SQLException ex)`, the compiler treats `ex` as the LUB of **both** alternatives. |
+| “A multi-catch parameter always has type `Exception`.” | It can be `ReflectiveOperationException` or an LUB including a shared interface; it depends on the hierarchy. |
+| “`ex.getClass()` lets you call specific methods right away.” | `getClass()` provides runtime info; calling specific members requires an appropriate static type, e.g., after `instanceof`. |
+| “Overloading will pick `describe(IOException)` at runtime.” | Overloading is based on **static type**; dynamic dispatch applies only to an instance method already chosen for invocation. |
+| “`A \| B` can be used to declare fields, variables, or `throws`.” | Here `\|` is multi-catch-only syntax; `throws` uses commas. |
+| “You can reassign `ex` to change the handled error type.” | A multi-catch parameter is implicitly final; reassignment is blocked by the compiler. |
+| “`catch(Exception ex) { throw ex; }` always requires `throws Exception`.” | Precise rethrow can preserve a narrower set of checked exceptions if compile-time conditions are met. |
+| “Combining catches does not affect API call paths.” | Changing the static type can change which overload is selected; evaluate separate logic before combining. |
+| “`instanceof` is mandatory syntax for every multi-catch.” | No; if using common methods and shared handling, it is unnecessary; narrow only when a subtype-specific API is truly needed. |
 
-## 11. Checklist cho code review
+## 11. Code review checklist
 
-Khi đọc hoặc sửa mã chứa multi-catch:
+When reading or modifying code containing multi-catch:
 
-1. **Xác định hai (hoặc nhiều) exception types** được liệt kê; kiểm tra không có cặp subtype/supertype.
-2. **Tìm LUB** bằng hệ phân cấp class/interface; thử biên dịch phép gán tới kiểu chung nếu cần xác minh.
-3. **Kiểm tra member access:** method gọi trực tiếp trên `ex` có tồn tại trong kiểu chung không? Nếu không, tách catch hay thu hẹp kiểu hợp lệ.
-4. **Rà soát overload:** method overload nào sẽ được chọn từ kiểu tĩnh của `ex`? Kết quả có giống điều kiện nghiệp vụ trước khi gộp catch không?
-5. **Kiểm tra kiểu runtime:** khi cần phân nhánh theo subclass, dùng `instanceof`/pattern matching, không phụ thuộc vào chuỗi tên lớp.
-6. **Xem tham số bị gán lại không:** multi-catch implicitly final. Với uni-catch có rethrow, giữ tham số effectively final khi cần precise rethrow.
-7. **Kiểm tra hợp đồng `throws` và cause:** nếu ném lại hoặc wrap, giữ nguyên thông tin gốc, tránh biến checked exception thành một lỗi phụ `ClassCastException`.
-8. **Chạy thử đủ loại exception:** một lần ném từng loại, kiểm tra output, các nhánh xử lý và trường hợp lỗi.
-9. **Đánh giá chính sách vận hành:** việc gom catch có thực sự giảm trùng lặp mà không làm mất khác biệt retry, rollback, báo lỗi hay logging?
+1. **Identify the two (or more) exception types** listed; verify there is no subtype/supertype pair.
+2. **Find the LUB** using the class/interface hierarchy; test compiling an assignment to the common type if verification is needed.
+3. **Check member access:** do methods called directly on `ex` exist on the common type? If not, split the catch or narrow the type validly.
+4. **Review overloads:** which overloaded method will be selected from the static type of `ex`? Does the result match the business logic before combining catches?
+5. **Check runtime types:** when branching by subclass is needed, use `instanceof`/pattern matching rather than relying on class name strings.
+6. **Check parameter reassignment:** multi-catch is implicitly final. For uni-catch with rethrow, keep the parameter effectively final when precise rethrow is needed.
+7. **Check `throws` contracts and causes:** when rethrowing or wrapping, preserve original information and avoid turning a checked exception into a secondary `ClassCastException`.
+8. **Test every exception type:** trigger each type individually and verify outputs, execution branches, and error cases.
+9. **Evaluate operational policy:** does combining catches genuinely reduce duplication without losing differences in retry, rollback, alerting, or logging?
 
-Trong code xử lý lỗi thật, nên log **đối tượng exception** để giữ nguyên cause/stack trace thay vì chỉ in `getMessage()` hoặc `getSimpleName()`. Các ví dụ nhỏ trong bài in chuỗi để kiểm tra hành vi có thể dự đoán được; đó không phải mẫu logging đầy đủ cho production.
+In real error-handling code, log the **exception object** to preserve the cause/stack trace instead of printing only `getMessage()` or `getSimpleName()`. The small examples in this lesson print strings to check predictable behavior; they are not complete production logging patterns.
 
-## 12. Bài thực hành
+## 12. Hands-on exercises
 
-**Bài 1 — Dự đoán overload:** Chạy `CatchObservedTypeDemo`. Vì sao khi runtime là `IOException`, kết quả vẫn là `overload=Exception`? Hãy thử tách thành hai `catch` và so sánh lời gọi `describe(...)`.
+**Exercise 1 — Predict overload resolution:** Run `CatchObservedTypeDemo`. Why is the result still `overload=Exception` when the runtime type is `IOException`? Try splitting into two `catch` blocks and compare the `describe(...)` calls.
 
-**Bài 2 — Đọc LUB:** Chạy `CommonParentCatchDemo`, thử thêm `ReflectiveOperationException r = ex;` và sau đó thử `ClassNotFoundException x = ex;`. Giải thích tại sao phép gán đầu biên dịch còn phép gán sau không.
+**Exercise 2 — Determine the LUB:** Run `CommonParentCatchDemo`, try adding `ReflectiveOperationException r = ex;` and then try `ClassNotFoundException x = ex;`. Explain why the first assignment compiles while the second does not.
 
-**Bài 3 — Interface chung:** Chạy `SharedInterfaceCatchDemo`, thử bỏ `implements Retryable` khỏi `OutputProblem` rồi biên dịch lại. Vì sao `ex.canRetry()` không còn được compiler bảo đảm cho cả hai lựa chọn?
+**Exercise 3 — Shared interface:** Run `SharedInterfaceCatchDemo`, try removing `implements Retryable` from `OutputProblem`, and recompile. Why is `ex.canRetry()` no longer guaranteed by the compiler for both alternatives?
 
-**Bài 4 — Thu hẹp kiểu:** Trong `CatchObservedTypeDemo`, dùng nhánh `instanceof SQLException sql` để gọi `getSQLState()`. Viết phiên bản dùng hai `catch` riêng và so sánh mức độ rõ ràng.
+**Exercise 4 — Narrowing the type:** In `CatchObservedTypeDemo`, use the `instanceof SQLException sql` branch to call `getSQLState()`. Write a version using two separate `catch` blocks and compare clarity.
 
-**Bài 5 — Precise rethrow:** Chạy `PreciseRethrowDemo`. Giữ chữ ký `throws IOException, SQLException` trên cả hai phương thức. Thử gán lại `ex` trong uni-catch rồi xem tác động tới việc phân tích `throw ex;`; trong multi-catch, compiler phản ứng ra sao?
+**Exercise 5 — Precise rethrow:** Run `PreciseRethrowDemo`. Keep the `throws IOException, SQLException` signature on both methods. Try reassigning `ex` in the uni-catch and observe the impact on analyzing `throw ex;`; in the multi-catch, how does the compiler react?
 
-**Bài 6 — Quyết định xử lý:** Một API đọc file rồi ghi dữ liệu. Chỉ gom lỗi I/O và SQL nếu có cùng cách xử lý; nếu một loại cần thử lại còn loại kia phải rollback, viết hai `catch` riêng. Kiểm tra không nuốt ngoại lệ và vẫn giữ cause khi wrap.
+**Exercise 6 — Handling decision:** An API reads a file and then writes data. Combine I/O and SQL errors only if they share the same handling; if one type needs a retry while the other must roll back, write two separate `catch` blocks. Verify that no exceptions are swallowed and the cause is preserved when wrapping.
 
-## 13. Kết luận
+## 13. Conclusion
 
-- **Kiểu khai báo trong multi-catch là LUB của các lựa chọn**, không phải kiểu runtime của lần ném cụ thể.
-- **Runtime class vẫn nguyên**, nhưng compiler xét LUB cho member access, phép gán và overload.
-- **LUB có thể giữ superclass hoặc interface chung**, như `ReflectiveOperationException` hoặc `Retryable`; không tự mặc định mọi trường hợp chỉ là `Exception`.
-- **Dùng `instanceof` hoặc catch riêng** nếu cần method chuyên biệt, không dựa vào ép kiểu chưa được kiểm chứng.
-- **Tham số multi-catch implicitly final**, và quy tắc precise rethrow giúp giữ hợp đồng checked exception hẹp trong trường hợp hợp lệ.
-- **Multi-catch từ Java 7 vẫn hiện hành**; mã mới trên JDK 17+ có thể kết hợp pattern matching for `instanceof` để thu hẹp kiểu rõ ràng, an toàn.
-- **Chỉ gom ngoại lệ khi chung chính sách xử lý**, bảo toàn cause và kiểm tra từng loại exception khi test.
+- **The declared type in multi-catch is the LUB of the alternatives**, not the runtime type of a specific throw.
+- **The runtime class remains intact**, yet the compiler evaluates the LUB for member access, assignments, and overloads.
+- **LUB can preserve a common superclass or interface**, such as `ReflectiveOperationException` or `Retryable`; do not assume every case defaults to `Exception`.
+- **Use `instanceof` or separate catches** when specialized methods are needed, rather than relying on unchecked casts.
+- **Multi-catch parameters are implicitly final**, and precise rethrow rules help keep checked-exception contracts narrow where valid.
+- **Multi-catch from Java 7 remains current**; new code on JDK 17+ can pair it with pattern matching for `instanceof` for clear, safe type narrowing.
+- **Combine exceptions only when they share a handling policy**, preserve causes, and test every exception type.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Java Language Specification, `14.20 — The try statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20): LUB, kiểu khai báo của tham số catch, implicitly final và điều kiện lựa chọn.
-- [Java Language Specification, `11.2.2 — Exception analysis](https://docs.oracle.com/javase/specs/jls/se21/html/jls-11.html#jls-11.2.2): phân tích những ngoại lệ có thể được ném.
-- [Dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): hướng dẫn multi-catch hiện đại.
+- [Java Language Specification, §14.20 — The try statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20): LUB, declared type of catch parameter, implicitly final, and alternative constraints.
+- [Java Language Specification, §11.2.2 — Exception analysis](https://docs.oracle.com/javase/specs/jls/se21/html/jls-11.html#jls-11.2.2): analysis of throwable exceptions.
+- [Dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): modern multi-catch guide.

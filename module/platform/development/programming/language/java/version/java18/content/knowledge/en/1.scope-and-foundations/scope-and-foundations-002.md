@@ -1,64 +1,64 @@
-# Phân biệt API có từ trước với thay đổi được đưa vào Java 18, đặc biệt là MethodHandle
+# Distinguishing Pre-Existing APIs from Changes Introduced in Java 18, Especially MethodHandle
 
-> **Chương:** Phạm vi và nền tảng  
+> **Chapter:** Scope and Foundations  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Xác định rõ một API được **giới thiệu khi nào**, hành vi nào **thực sự thay đổi từ Java 18**, và điều gì vẫn được **đảm bảo bởi đặc tả API** trên JDK hiện đại. Trọng tâm là `MethodHandle`, `MethodHandles.Lookup` và việc **core reflection dùng method handles bên trong**.
+> **Goal:** Clearly identify **when** an API was introduced, which behaviors **actually changed starting in Java 18**, and what remains **guaranteed by the API specification** on modern JDKs. The focus is on `MethodHandle`, `MethodHandles.Lookup`, and **core reflection using method handles internally**.
 
-## 1. Vì sao cần phân biệt nguồn gốc API và thời điểm thay đổi?
+## 1. Why Distinguish API Origin from Change Timing?
 
-Khi đọc tài liệu Java 18, hai câu sau trông giống nhau nhưng nói về hai điều khác nhau:
+When reading Java 18 documentation, the following two statements look similar but describe different things:
 
-- “`MethodHandle` được giới thiệu trong Java 18.” → **Sai.** `java.lang.invoke.MethodHandle` đã có từ **Java 7**.
-- “Java 18 thay đổi cách JDK triển khai core reflection bằng method handles.” → **Đúng.** Đây là nội dung **JEP 416**.
+- "`MethodHandle` was introduced in Java 18." → **False.** `java.lang.invoke.MethodHandle` has existed since **Java 7**.
+- "Java 18 changed how the JDK implements core reflection to use method handles." → **True.** This is **JEP 416**.
 
-Sự khác biệt có ý nghĩa thực tế. Một đoạn mã sử dụng `MethodHandles.lookup().findVirtual(...)` không phải bằng chứng rằng ứng dụng cần Java 18: API này đã tồn tại trước đó. Ngược lại, mã chỉ dùng `java.lang.reflect.Method.invoke(...)` vẫn có thể chạy qua phần thực thi được tái triển khai từ Java 18, dù **không sửa một dòng mã nguồn nào**.
+The distinction has practical significance. Code using `MethodHandles.lookup().findVirtual(...)` is not proof that an application requires Java 18: that API already existed earlier. Conversely, code using only `java.lang.reflect.Method.invoke(...)` can run through the execution path reimplemented in Java 18 without **changing a single line of source code**.
 
-Khi phân tích thay đổi nền tảng, nên tách thành ba lớp:
+When analyzing platform changes, separate them into three layers:
 
-1. **API công khai:** Tên lớp, phương thức, chữ ký, hợp đồng lỗi, quyền truy cập; có thể kiểm chứng qua Javadoc và mục `Since`.
-2. **Hành vi mặc định hoặc khả năng mới:** Ví dụ Java 18 chuẩn hóa charset mặc định thành UTF-8 (JEP 400) hoặc bổ sung SPI phân giải tên (JEP 418).
-3. **Cách JDK thực thi API:** Ví dụ Java 18 thay phần lõi của reflection dùng method handles (JEP 416). Lớp này có thể thay đổi mà chương trình không phải đổi API.
+1. **Public API:** Class names, methods, signatures, error contracts, access permissions; verifiable via Javadoc and `Since` tags.
+2. **New default behavior or capability:** For example, Java 18 standardizes the default charset to UTF-8 (JEP 400) or adds a name-resolution SPI (JEP 418).
+3. **How the JDK implements an API:** For example, Java 18 replaces the core of reflection using method handles (JEP 416). This layer can change without programs changing their API usage.
 
-**Quy tắc khi nâng cấp JDK:** Ưu tiên hợp đồng công khai được đặc tả và kiểm chứng trên phiên bản JDK đang chạy. Không gắn tính đúng đắn của ứng dụng với tên lớp nội bộ, chiến lược JIT hay kết quả benchmark từng thời điểm.
+**Rule when upgrading JDKs:** Prioritize specified public contracts and verify on the running JDK version. Do not tie application correctness to internal class names, JIT strategies, or point-in-time benchmark numbers.
 
-## 2. Bản đồ thời gian: cái nào đã có, cái nào thực sự đến từ Java 18?
+## 2. Timeline Map: What Already Existed vs. What Actually Came from Java 18?
 
-| Thành phần | Xuất hiện trước Java 18? | Java 18 thay đổi gì? | Cách hiểu đúng trên JDK hiện đại |
+| Component | Existed before Java 18? | What did Java 18 change? | Proper understanding on modern JDKs |
 |---|---|---|---|
-| `java.lang.reflect.Method`, `Field`, `Constructor` | Có; core reflection đã xuất hiện từ các JDK đầu tiên, `Method` có `Since: 1.1` | **JEP 416** thay cơ chế thực thi của core reflection | Tiếp tục sử dụng API reflection bình thường, tuân theo đặc tả |
-| `java.lang.invoke.MethodHandle`, `MethodType`, `MethodHandles` | Có; **Java 7** | Không phải API mới do JEP 416 tạo ra | Dùng để biểu diễn, gọi và biến đổi thao tác có kiểu động |
-| JVM `invokedynamic` | Có; **Java 7** | Không được Java 18 giới thiệu lại | Cơ chế liên kết lời gọi động của JVM, có quan hệ với method handles |
-| `VarHandle` | Có; **Java 9** | Không phải nội dung JEP 416 | API xử lý biến với chế độ truy cập và memory ordering riêng |
-| `MethodHandles.privateLookupIn(...)` | Có; **Java 9** | Không phải API mới của Java 18 | Vẫn chịu điều kiện truy cập, nhất là `opens` trong JPMS |
-| JPMS (`module-info.java`, `exports`, `opens`) | Có; **Java 9** | JEP 416 không xóa các ràng buộc module | Reflection và method handles đều phải tôn trọng đóng gói |
-| Charset mặc định UTF-8 | Trước Java 18 có API UTF-8, nhưng default charset phụ thuộc môi trường | **JEP 400** thay giá trị mặc định trong các trường hợp được quy định | Cần phân biệt charset mặc định với `StandardCharsets.UTF_8` |
-| `jwebserver` / `SimpleFileServer` | Chưa có trong JDK trước 18 | **JEP 408** giới thiệu công cụ và API web server tĩnh đơn giản | Có thể dùng để xem nội dung tĩnh khi phát triển |
-| Javadoc `{@snippet}` | Chưa có trong standard doclet trước 18 | **JEP 413** bổ sung snippet tag | Tạo ví dụ tài liệu rõ ràng hơn; vẫn phải kiểm thử riêng |
-| `InetAddressResolverProvider` | Chưa có trước 18 | **JEP 418** đưa SPI phân giải tên vào Java SE | Có thể cài resolver tùy biến trong phạm vi JVM |
+| `java.lang.reflect.Method`, `Field`, `Constructor` | Yes; core reflection appeared in the earliest JDKs, `Method` has `Since: 1.1` | **JEP 416** changed core reflection's execution mechanism | Continue using reflection APIs normally, following the specification |
+| `java.lang.invoke.MethodHandle`, `MethodType`, `MethodHandles` | Yes; **Java 7** | Not a new API created by JEP 416 | Used to represent, invoke, and transform dynamically typed operations |
+| JVM `invokedynamic` | Yes; **Java 7** | Not re-introduced by Java 18 | JVM dynamic call-site linkage mechanism, related to method handles |
+| `VarHandle` | Yes; **Java 9** | Not part of JEP 416 | API for variable access with specific access modes and memory ordering |
+| `MethodHandles.privateLookupIn(...)` | Yes; **Java 9** | Not a new API of Java 18 | Still subject to access conditions, especially `opens` in JPMS |
+| JPMS (`module-info.java`, `exports`, `opens`) | Yes; **Java 9** | JEP 416 did not remove module constraints | Both reflection and method handles must respect encapsulation |
+| UTF-8 default charset | UTF-8 APIs existed before Java 18, but default charset depended on environment | **JEP 400** changed the default value in specified cases | Distinguish the default charset from `StandardCharsets.UTF_8` |
+| `jwebserver` / `SimpleFileServer` | Not in the JDK before 18 | **JEP 408** introduced the simple static web server tool and API | Can be used to preview static content during development |
+| Javadoc `{@snippet}` | Not in the standard doclet before 18 | **JEP 413** added the snippet tag | Produces clearer documentation examples; still requires separate testing |
+| `InetAddressResolverProvider` | Did not exist before 18 | **JEP 418** added the name-resolution SPI to Java SE | Enables installing a custom JVM-wide resolver |
 
-Bảng này dùng **mốc của lớp/khả năng tiêu biểu**, không giả định mọi phương thức bên trong một lớp đều xuất hiện cùng lúc. Đọc `Since` của **từng thành phần** khi xác định mức JDK tối thiểu của mã.
+This table uses **representative class/capability milestones** and does not assume every method in a class appeared at the same time. Check `Since` on **each member** when determining a codebase's minimum JDK level.
 
-### Nhìn theo mốc phiên bản
+### Version Milestone View
 
 ~~~text
 Java 1.1      Java 7                 Java 9                 Java 18                 Java 22+
    |             |                      |                       |                        |
-Reflection    MethodHandle,          VarHandle,             JEP 416: core           Bỏ triển khai
-Method        MethodType,            JPMS,                   reflection dùng         core reflection
-              MethodHandles,         privateLookupIn         method handles          cũ của JDK
-              invokedynamic                                  bên trong
+Reflection    MethodHandle,          VarHandle,             JEP 416: core           Removed the
+Method        MethodType,            JPMS,                  reflection uses         old JDK core
+              MethodHandles,         privateLookupIn        method handles          reflection
+              invokedynamic                                 internally              implementation
                                                                |
                                                     JEP 400/408/413/418
-                                                    mang các thay đổi khác
+                                                    bring other changes
 ~~~
 
-Từ **JDK 22**, triển khai core reflection cũ đã bị loại bỏ. Cờ `-Djdk.reflect.useDirectMethodHandle=false` từng được đề cập để quay về cơ chế cũ trong giai đoạn Java 18 **không còn hiệu lực từ JDK 22**. Vì vậy, không nên đưa cờ này vào cấu hình hoặc hướng dẫn khắc phục sự cố cho JDK hiện đại. Đây là ví dụ cho thấy cần tách **tùy chọn lịch sử** khỏi **hành vi vẫn được hỗ trợ**.
+Starting in **JDK 22**, the old core reflection implementation was removed. The flag `-Djdk.reflect.useDirectMethodHandle=false`, once mentioned during the Java 18 era to revert to the old mechanism, **no longer has any effect as of JDK 22**. Therefore, do not include this flag in configurations or troubleshooting guides for modern JDKs. This is an example of separating **historical options** from **still-supported behavior**.
 
-## 3. MethodHandle thực chất là gì? (API có từ Java 7)
+## 3. What Is a `MethodHandle` Really? (An API Since Java 7)
 
-`MethodHandle` là tham chiếu có thể thực thi đến một thao tác: gọi phương thức, khởi tạo đối tượng, truy cập trường hoặc một thao tác đã biến đổi từ những handle khác. Mỗi handle có **`MethodType`** mô tả **kiểu trả về** và **các kiểu tham số**, bao gồm cả tham số receiver đối với phương thức instance.
+A `MethodHandle` is an executable reference to an operation: invoking a method, instantiating an object, accessing a field, or an operation transformed from other handles. Every handle has a **`MethodType`** describing its **return type** and **parameter types**, including the receiver parameter for instance methods.
 
-Ví dụ phương thức:
+Example method:
 
 ~~~java
 public String greet(String name) {
@@ -66,33 +66,33 @@ public String greet(String name) {
 }
 ~~~
 
-Một handle tìm bằng `findVirtual` có thể mang kiểu:
+A handle looked up with `findVirtual` can have the type:
 
 ~~~text
 (Greeter, String)String
    |        |        |
-receiver   tham số   kiểu trả về
+receiver  param   return type
 ~~~
 
-Trong khi phương thức Java được khai báo chỉ có một tham số `String`, một handle gọi phương thức instance có thêm receiver làm tham số đầu tiên.
+While the declared Java method has only one `String` parameter, an instance-method handle includes the receiver as its first parameter.
 
-### 3.1. Ba API cốt lõi đã có từ trước
+### 3.1. Three Core Pre-Existing APIs
 
-| API | Trách nhiệm | Điều cần kiểm chứng |
+| API | Responsibility | What to verify |
 |---|---|---|
-| `MethodHandles.lookup()` | Tạo `Lookup` gắn với ngữ cảnh quyền của caller | Không đồng nghĩa “có quyền xem mọi private member” |
-| `Lookup.findStatic`, `findVirtual`, `findConstructor` | Tìm handle đến thành phần có chữ ký cụ thể | Tên, kiểu tham số, kiểu trả về và quyền truy cập |
-| `MethodType.methodType(...)` | Mô tả kiểu gọi của handle | Chữ ký phải khớp; primitive `int` khác `Integer` |
-| `MethodHandle.type()` | Đọc `MethodType` của handle đã tạo | Receiver có thể là tham số đầu |
-| `invokeExact(...)` | Gọi với descriptor trùng chính xác | Kiểm tra cả kiểu tham số **và kiểu trả về** tại call site |
-| `invoke(...)` | Gọi với chuyển đổi kiểu được `asType` cho phép | Không phải mọi chuyển đổi đều hợp lệ |
-| `asType(...)`, `bindTo(...)` | Tạo handle mới bằng phép thích nghi hoặc gắn receiver | Không tự động nâng quyền truy cập |
+| `MethodHandles.lookup()` | Creates a `Lookup` bound to the caller's access context | Does not mean "permission to see every private member" |
+| `Lookup.findStatic`, `findVirtual`, `findConstructor` | Finds a handle to a member with a specific signature | Name, parameter types, return type, and access rights |
+| `MethodType.methodType(...)` | Describes a handle's invocation type | Signature must match; primitive `int` differs from `Integer` |
+| `MethodHandle.type()` | Reads the `MethodType` of a created handle | Receiver may be the first parameter |
+| `invokeExact(...)` | Invokes with an exact matching descriptor | Checks both parameter types **and return type** at the call site |
+| `invoke(...)` | Invokes with type conversions permitted by `asType` | Not every conversion is valid |
+| `asType(...)`, `bindTo(...)` | Creates a new handle via adaptation or receiver binding | Does not automatically elevate access rights |
 
-`MethodHandle` là đối tượng bất biến, nhưng **phương thức hoặc dữ liệu mà nó tham chiếu có thể thay đổi trạng thái**. Không được suy ra “handle bất biến” đồng nghĩa với “lời gọi không có side effect”.
+`MethodHandle` is an immutable object, but **the method or data it references can mutate state**. Do not infer "immutable handle" means "side-effect-free call."
 
-### 3.2. Ví dụ chạy được: cùng một phương thức, ba cách gọi
+### 3.2. Runnable Example: Same Method, Three Invocation Paths
 
-Lưu mã sau vào `InvocationPaths.java`:
+Save the following code in `InvocationPaths.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -110,14 +110,14 @@ public class InvocationPaths {
     public static void main(String[] args) throws Throwable {
         Greeter receiver = new Greeter();
 
-        // Cách 1: lời gọi Java thông thường.
+        // Path 1: ordinary Java call.
         String normal = receiver.greet("An");
 
-        // Cách 2: API reflection đã có từ trước Java 18.
+        // Path 2: reflection API existing prior to Java 18.
         Method reflected = Greeter.class.getMethod("greet", String.class);
         String throughReflection = (String) reflected.invoke(receiver, "An");
 
-        // Cách 3: MethodHandle đã có từ Java 7.
+        // Path 3: MethodHandle existing since Java 7.
         MethodType declaredType =
                 MethodType.methodType(String.class, String.class);
         MethodHandle handle = MethodHandles.lookup().findVirtual(
@@ -131,44 +131,44 @@ public class InvocationPaths {
 
         if (!normal.equals(throughReflection)
                 || !normal.equals(throughHandle)) {
-            throw new AssertionError("Kết quả không đồng nhất");
+            throw new AssertionError("Inconsistent results");
         }
         System.out.println(throughHandle);
     }
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~shell
 javac -encoding UTF-8 InvocationPaths.java
 java InvocationPaths
 ~~~
 
-Dòng `handle.type()` cho thấy chữ ký runtime của handle. Cả ba cách đều có thể cho kết quả `Xin chào, An`.
+`handle.type()` shows the runtime signature of the handle. All three paths can produce `Xin chào, An`.
 
-**Điểm cốt lõi:** Bất kể chương trình chạy trên Java 17 hay một JDK hiện đại, *cách viết* của lời gọi reflection và method handle không đột nhiên được tạo ra tại Java 18. JEP 416 thay phần triển khai mà lời gọi reflection đi qua **khi chạy trên JDK có thay đổi đó**.
+**Key point:** Whether the program runs on Java 17 or a modern JDK, *the syntax* of reflection and method handle calls was not suddenly invented in Java 18. JEP 416 changed the implementation that reflection calls go through **when running on a JDK with that change**.
 
-### 3.3. Chuyển từ reflection sang MethodHandle bằng API có sẵn
+### 3.3. Converting From Reflection to MethodHandle Using an Existing API
 
-Không nhất thiết tìm lại phương thức bằng tên và `MethodType`. `Lookup.unreflect(Method)` chuyển một `Method` thành handle khi quyền truy cập cho phép:
+You do not necessarily have to look up a method again by name and `MethodType`. `Lookup.unreflect(Method)` converts a `Method` into a handle when access permissions allow:
 
 ~~~java
 Method method = Greeter.class.getMethod("greet", String.class);
 MethodHandle handle = MethodHandles.lookup().unreflect(method);
 
-// Kiểu của handle instance vẫn gồm receiver:
+// An instance handle's type still includes the receiver:
 System.out.println(handle.type()); // (Greeter,String)String
 
 String result = (String) handle.invokeExact(new Greeter(), "Bình");
 System.out.println(result); // Xin chào, Bình
 ~~~
 
-Đoạn trên có thể đặt **bên trong phương thức `main` của lớp `InvocationPaths`** ở ví dụ trước, nơi `Greeter` đã được định nghĩa và đã import các kiểu cần thiết. `unreflect` là **API cũ**, không phải tên gọi của JEP 416. API này vẫn thực hiện kiểm tra quyền thích hợp; nó không tự mở thành phần private của module khác.
+The snippet above can be placed **inside the `main` method of `InvocationPaths`** from the previous example, where `Greeter` is already defined and the required types are imported. `unreflect` is an **older API**, not a name for JEP 416. This API still performs appropriate access checks; it does not automatically open private members of other modules.
 
-## 4. Tại sao `invokeExact` không giống `Method.invoke`?
+## 4. Why Is `invokeExact` Different from `Method.invoke`?
 
-Hãy xét một đối tượng cung cấp phép tính:
+Consider an object providing arithmetic:
 
 ~~~java
 public static class Calculator {
@@ -178,15 +178,15 @@ public static class Calculator {
 }
 ~~~
 
-Với `findVirtual(Calculator.class, "plus", MethodType.methodType(int.class, int.class, int.class))`, kiểu handle là:
+With `findVirtual(Calculator.class, "plus", MethodType.methodType(int.class, int.class, int.class))`, the handle type is:
 
 ~~~text
 (Calculator,int,int)int
 ~~~
 
-Nó chấp nhận một receiver kiểu `Calculator`, hai `int`, và trả về `int`.
+It accepts a `Calculator` receiver, two `int`s, and returns an `int`.
 
-### 4.1. Kiểu trả về cũng là một phần chữ ký
+### 4.1. The Return Type Is Also Part of the Signature
 
 ~~~java
 MethodHandle h = MethodHandles.lookup().findVirtual(
@@ -195,27 +195,27 @@ MethodHandle h = MethodHandles.lookup().findVirtual(
 
 Calculator calculator = new Calculator();
 
-// Đúng: call site là (Calculator,int,int)int.
+// Correct: the call site is (Calculator,int,int)int.
 int correct = (int) h.invokeExact(calculator, 2, 3);
 
-// Sai: call site yêu cầu trả về long thay vì int.
+// Wrong: the call site requests long instead of int.
 try {
     long wrong = (long) h.invokeExact(calculator, 2, 3);
-    throw new AssertionError("Không được chạy đến đây: " + wrong);
+    throw new AssertionError("Should not reach here: " + wrong);
 } catch (java.lang.invoke.WrongMethodTypeException expected) {
     System.out.println(expected.getClass().getSimpleName());
 }
 
-// Hợp lệ: invoke có thể thích nghi kết quả int sang long.
+// Valid: invoke can adapt the int result to long.
 long adapted = (long) h.invoke(calculator, 2, 3);
 System.out.println(correct + ", " + adapted); // 5, 5
 ~~~
 
-`invokeExact` kiểm tra descriptor do trình biên dịch tạo từ **kiểu thực tế ở call site**. Phép ép kiểu `(int)` hoặc `(long)` trong biểu thức gọi đóng vai trò xác định kiểu trả về mà call site yêu cầu; vì vậy không thể bỏ qua nó khi phân tích lỗi `WrongMethodTypeException`.
+`invokeExact` checks the descriptor generated by the compiler from the **actual types at the call site**. The `(int)` or `(long)` cast in the call expression determines the return type requested by the call site; therefore it cannot be ignored when diagnosing `WrongMethodTypeException`.
 
-`invoke` linh hoạt hơn `invokeExact` vì nó có thể áp dụng những chuyển đổi hợp lệ theo `asType` (chẳng hạn widening từ `int` sang `long` ở vị trí trả về). Nó vẫn có thể ném `WrongMethodTypeException` hoặc `ClassCastException` tùy kiểu và giá trị thực tế.
+`invoke` is more flexible than `invokeExact` because it can apply valid `asType` conversions (such as widening from `int` to `long` on the return value). It can still throw `WrongMethodTypeException` or `ClassCastException` depending on actual types and values.
 
-### 4.2. Reflection gọi động theo hợp đồng khác
+### 4.2. Reflection Invokes Dynamically Under a Different Contract
 
 ~~~java
 Method method = Calculator.class.getMethod(
@@ -226,29 +226,29 @@ int answer = (Integer) value;
 System.out.println(answer); // 5
 ~~~
 
-`Method.invoke` nhận danh sách đối số qua `Object...` và trả `Object`, do đó boxing/unboxing thường xuất hiện với kiểu nguyên thủy. Nó cho phép các chuyển đổi widening hợp lệ ở tham số, nhưng không chấp nhận mọi chuyển đổi kiểu tùy ý.
+`Method.invoke` takes arguments as `Object...` and returns `Object`, so boxing/unboxing commonly occurs with primitives. It allows valid widening conversions on parameters, but does not accept arbitrary type conversions.
 
-| Khía cạnh | `Method.invoke` | `MethodHandle.invokeExact` | `MethodHandle.invoke` |
+| Aspect | `Method.invoke` | `MethodHandle.invokeExact` | `MethodHandle.invoke` |
 |---|---|---|---|
-| Đầu vào về mặt API | `Object` receiver và `Object...` arguments | Call site có descriptor cụ thể | Call site có descriptor cụ thể, có thể thích nghi |
-| Trả về | `Object` (hoặc `null` với phương thức `void`) | Đúng kiểu trả về tại call site | Có thể chuyển đổi kiểu trả về hợp lệ |
-| Kiểm tra quyền | Kiểm tra truy cập khi gọi, trừ khi được phép bỏ qua | Kiểm tra quyền khi **tạo** handle | Tương tự `invokeExact` |
-| Sai số lượng/kiểu đối số | Thường `IllegalArgumentException` | `WrongMethodTypeException` nếu descriptor không khớp | Có thể `WrongMethodTypeException` hoặc lỗi chuyển đổi |
-| Ngoại lệ từ phương thức đích | Bọc trong `InvocationTargetException` | Truyền ngoại lệ đích trực tiếp | Truyền ngoại lệ đích trực tiếp |
+| API-level inputs | `Object` receiver and `Object...` arguments | Call site with concrete descriptor | Call site with concrete descriptor, adaptable |
+| Return value | `Object` (or `null` for `void` methods) | Exact return type at call site | Can perform valid return-type conversions |
+| Access checks | Checks access on invocation, unless allowed to bypass | Checks access when **creating** the handle | Same as `invokeExact` |
+| Wrong argument count/types | Usually `IllegalArgumentException` | `WrongMethodTypeException` if descriptor mismatches | May throw `WrongMethodTypeException` or conversion error |
+| Exceptions from target method | Wrapped in `InvocationTargetException` | Propagates target exception directly | Propagates target exception directly |
 
-Không nên lấy “cả hai đều gọi phương thức” làm lý do thay thế `Method.invoke` bằng `invokeExact` mà không đổi thiết kế bộ xử lý kiểu và ngoại lệ.
+You should not treat "both invoke methods" as a reason to replace `Method.invoke` with `invokeExact` without redesigning type and exception handling.
 
-### 4.3. Ngoại lệ của phương thức đích: một khác biệt dễ bỏ sót
+### 4.3. Target Method Exceptions: An Easy-to-Miss Difference
 
 ~~~java
 public static class FailingService {
     public void fail() {
-        throw new IllegalStateException("Lỗi nghiệp vụ");
+        throw new IllegalStateException("Business error");
     }
 }
 ~~~
 
-Với reflection:
+With reflection:
 
 ~~~java
 Method m = FailingService.class.getMethod("fail");
@@ -260,7 +260,7 @@ try {
 }
 ~~~
 
-Với method handle:
+With method handle:
 
 ~~~java
 MethodHandle h = MethodHandles.lookup().findVirtual(
@@ -268,104 +268,104 @@ MethodHandle h = MethodHandles.lookup().findVirtual(
         MethodType.methodType(void.class));
 
 try {
-    h.invokeExact(new FailingService()); // Trả về void.
+    h.invokeExact(new FailingService()); // Returns void.
 } catch (IllegalStateException e) {
-    System.out.println(e.getMessage()); // Lỗi nghiệp vụ
+    System.out.println(e.getMessage()); // Business error
 }
 ~~~
 
-Các đoạn minh họa thuộc ngữ cảnh đã import `java.lang.invoke.*` và `java.lang.reflect.*` như ở ví dụ trước. Trong ứng dụng thật, một `MethodHandle` có thể ném nhiều kiểu ngoại lệ khác và phương thức gọi khai báo `throws Throwable` hoặc xử lý theo yêu cầu. **Không** được dùng cùng logic `catch (InvocationTargetException)` cho cả hai con đường.
+These snippets assume `java.lang.invoke.*` and `java.lang.reflect.*` are imported as in the earlier example. In real applications, a `MethodHandle` can throw many other exception types and the calling method declares `throws Throwable` or handles them as needed. Do **not** use the same `catch (InvocationTargetException)` logic for both paths.
 
-## 5. JEP 416 thay đổi chính xác điều gì?
+## 5. What Exactly Did JEP 416 Change?
 
-### 5.1. Phần được thay đổi trong Java 18
+### 5.1. What Changed in Java 18
 
-Trước JEP 416, HotSpot/JDK có các cơ chế thực thi core reflection khác nhau, trong đó có lời gọi native và các lớp truy cập sinh mã phục vụ lời gọi reflection. JEP 416 đơn giản hóa bằng cách triển khai các thao tác qua hạ tầng method handles.
+Before JEP 416, HotSpot/the JDK had separate core reflection execution mechanisms, including native calls and generated accessor classes for reflective invocation. JEP 416 simplified this by implementing the operations on top of the method handles infrastructure.
 
 ~~~text
-Ứng dụng Java
+Java Application
     |
-    |  API công khai ổn định
+    |  Stable public API
     v
 Method.invoke / Constructor.newInstance / Field.get
     |
-    |  JEP 416: thay cơ chế thực thi trong JDK 18
+    |  JEP 416: changed execution mechanism in JDK 18
     v
-Hạ tầng java.lang.invoke / MethodHandle
+java.lang.invoke / MethodHandle infrastructure
     |
     v
-Thao tác trên phương thức, constructor, field đích
+Operation on target method, constructor, or field
 ~~~
 
-Mục tiêu của JEP 416 là giảm chi phí duy trì các cơ chế song song, làm đơn giản nội bộ HotSpot và tạo nền tảng thuận lợi hơn cho việc hỗ trợ thay đổi ngôn ngữ tương lai. Đây là **thay đổi triển khai**, không phải lời hứa rằng mọi lời gọi reflection chạy nhanh hơn hoặc rằng các hạn chế truy cập đã được gỡ bỏ.
+JEP 416's goal is to reduce the maintenance cost of parallel mechanisms, simplify HotSpot internals, and provide a better foundation for supporting future language changes. This is an **implementation change**, not a promise that every reflective call runs faster or that access restrictions were lifted.
 
-Các lớp API vẫn được dùng theo hợp đồng của `java.lang.reflect`:
+The API classes continue to be used according to `java.lang.reflect`'s contract:
 
-- `Method.invoke(Object, Object...)` vẫn trả `Object` và bọc ngoại lệ do đích ném trong `InvocationTargetException`.
-- `Constructor.newInstance(Object...)` vẫn hoạt động theo hợp đồng constructor reflection.
-- `Field.get`/`set` vẫn tuân theo quy tắc truy cập, kiểu và tính bất biến của trường tương ứng.
+- `Method.invoke(Object, Object...)` still returns `Object` and wraps exceptions thrown by the target in `InvocationTargetException`.
+- `Constructor.newInstance(Object...)` still follows the constructor reflection contract.
+- `Field.get`/`set` still obey access, type, and immutability rules of the respective field.
 
-Để bảo đảm mã có thể chạy lâu dài, **không truy cập** lớp nội bộ của trình thực thi reflection, không sửa các trường private của `java.lang.reflect` và không phụ thuộc tên lớp do JDK tự tạo. Đây không phải các API được bảo đảm tương thích.
+To ensure code remains portable long-term, **do not access** internal classes of the reflection executor, do not mutate private fields of `java.lang.reflect`, and do not depend on JDK-generated class names. These are not APIs with compatibility guarantees.
 
-### 5.2. Có phải từ Java 18 mọi API đều trở thành MethodHandle?
+### 5.2. Did Every API Become MethodHandle in Java 18?
 
-**Không.** Method handles là nền tảng bên trong **core reflection** theo phạm vi JEP 416. Ứng dụng vẫn tự chọn API:
+**No.** Method handles sit beneath **core reflection** within the scope of JEP 416. Applications still choose their API:
 
-- Dùng `java.lang.reflect` khi cần liệt kê phương thức, đọc annotation, hoặc gọi member theo dữ liệu cấu hình.
-- Dùng `MethodHandle` khi cần thao tác có `MethodType` rõ ràng và có nhu cầu thích nghi hoặc tái sử dụng điểm gọi.
-- Dùng lời gọi Java trực tiếp khi thành phần được biết sẵn lúc biên dịch và không có nhu cầu động.
-- Dùng `VarHandle` nếu bài toán thuộc về truy cập biến với memory ordering/atomic operations; **VarHandle không phải alias của MethodHandle**.
+- Use `java.lang.reflect` when listing methods, reading annotations, or invoking members from configuration metadata.
+- Use `MethodHandle` when you need operations with explicit `MethodType` and need to adapt or reuse call sites.
+- Use direct Java calls when the target member is known at compile time and dynamic invocation is unnecessary.
+- Use `VarHandle` if the task involves variable access with memory ordering/atomic operations; **VarHandle is not an alias for MethodHandle**.
 
-API nào được chọn nên theo thiết kế chương trình; JEP 416 không bắt ứng dụng phải viết lại các điểm sử dụng reflection hiện hữu.
+Which API to choose should follow program design; JEP 416 does not require applications to rewrite existing reflection call sites.
 
-### 5.3. Không khôi phục cơ chế reflection cũ trên JDK hiện đại
+### 5.3. Do Not Restore the Old Reflection Mechanism on Modern JDKs
 
-Tài liệu Java 18 từng nhắc `-Djdk.reflect.useDirectMethodHandle=false` để tạm quay lại cơ chế trước JEP 416. Theo ghi chú chính thức của **JDK 22**, triển khai cũ đã bị xóa và tùy chọn này chỉ còn là `no-op`. Do đó:
+Java 18 documentation once mentioned `-Djdk.reflect.useDirectMethodHandle=false` to temporarily fall back to the pre-JEP 416 mechanism. Per official **JDK 22** release notes, the old implementation has been removed and this option is now a `no-op`. Therefore:
 
-- Không dùng cờ đó để “sửa” ứng dụng chạy trên JDK 22+.
-- Không kiểm tra hoặc sửa mã dựa trên sự tồn tại của lớp nội bộ reflection trước Java 18.
-- Khi có lỗi nâng cấp, đối chiếu **hợp đồng API**, **quyền truy cập module**, **thư viện phụ thuộc** và **stack trace hiện tại**, sau đó tái hiện với bài test nhỏ.
+- Do not use that flag to "fix" applications running on JDK 22+.
+- Do not inspect or patch code based on the presence of pre-Java 18 internal reflection classes.
+- When an upgrade error occurs, check the **API contract**, **module access rights**, **dependencies**, and the **current stack trace**, then reproduce with a small test.
 
-Điều còn áp dụng lâu dài là kiến trúc dùng method handles bên trong reflection và hợp đồng Java SE; cách quay về triển khai lịch sử đã hết giá trị.
+What remains applicable long-term is the architecture using method handles inside reflection and the Java SE contract; falling back to the historical implementation is no longer valid.
 
-## 6. Quyền truy cập: JEP 416 không bỏ qua Java access control hay JPMS
+## 6. Access Rights: JEP 416 Does Not Bypass Java Access Control or JPMS
 
-### 6.1. Hai con đường kiểm tra quyền
+### 6.1. Two Access-Checking Paths
 
-**Reflection:** `Class.getDeclaredMethod` có thể trả về mô tả của phương thức private, nhưng điều đó **không** chứng minh caller có thể gọi phương thức ấy. `Method.invoke` kiểm tra quyền; `trySetAccessible()` chỉ thành công trong điều kiện API và module cho phép.
+**Reflection:** `Class.getDeclaredMethod` can return a descriptor for a private method, but that does **not** prove the caller can invoke it. `Method.invoke` checks access; `trySetAccessible()` succeeds only under conditions allowed by the API and modules.
 
-**MethodHandle:** `MethodHandles.Lookup` kiểm tra quyền tại thời điểm lấy handle. Một khi đã tạo handle hợp lệ, có thể truyền nó như một năng lực gọi cho nơi khác; mỗi lần `invokeExact` không thực hiện lại phép kiểm tra của `Lookup` theo danh tính caller mới. Vì vậy **không chia sẻ handle tới member nhạy cảm** cho mã không đáng tin cậy.
+**MethodHandle:** `MethodHandles.Lookup` checks access when obtaining the handle. Once a valid handle is created, it can be passed as an invocation capability elsewhere; each `invokeExact` does not re-run `Lookup`'s check against the new caller's identity. Therefore **do not share handles to sensitive members** with untrusted code.
 
-Ví dụ:
+Example:
 
 ~~~java
 MethodHandles.Lookup callerLookup = MethodHandles.lookup();
 
-// publicLookup chỉ có khả năng công khai tương ứng.
+// publicLookup only has corresponding public capabilities.
 MethodHandles.Lookup publicLookup = MethodHandles.publicLookup();
 
-// Khi được phép deep reflection, có thể lấy lookup cho lớp đích.
-// API này xuất hiện ở Java 9, không phải Java 18.
+// When deep reflection is permitted, a lookup for the target class can be obtained.
+// This API appeared in Java 9, not Java 18.
 MethodHandles.Lookup targetLookup =
         MethodHandles.privateLookupIn(Target.class, callerLookup);
 ~~~
 
-`Target` ở đây là lớp đích minh họa. Câu lệnh cuối có thể ném `IllegalAccessException` nếu caller không đáp ứng điều kiện. Đừng xem nó như cách vượt qua mọi ranh giới module.
+`Target` here is an illustrative target class. The last statement can throw `IllegalAccessException` if the caller does not meet the conditions. Do not view it as a way to bypass all module boundaries.
 
-### 6.2. Ví dụ JPMS với `exports` và `opens`
+### 6.2. JPMS Example with `exports` and `opens`
 
-Giả sử module thư viện chứa package `com.example.library` và module plugin là `com.example.plugin`.
+Suppose a library module contains package `com.example.library` and a plugin module is `com.example.plugin`.
 
 ~~~java
-// module-info.java của thư viện
+// module-info.java of the library
 module com.example.library {
     exports com.example.library;
-    // Chỉ thêm dòng sau nếu thực sự cần cho phép deep reflection:
+    // Only add the following line if deep reflection truly needs to be permitted:
     opens com.example.library to com.example.plugin;
 }
 ~~~
 
-Ở module plugin:
+In the plugin module:
 
 ~~~java
 module com.example.plugin {
@@ -373,150 +373,150 @@ module com.example.plugin {
 }
 ~~~
 
-`exports` cho phép truy cập các thành phần public phù hợp từ module đọc được thư viện. `opens` cho phép deep reflection trong phạm vi được nêu (ở đây chỉ cho module plugin). Quyền deep reflection liên quan cả `setAccessible` và `privateLookupIn`; JEP 416 **không tạo ra quyền mới**.
+`exports` allows access to appropriate public members from modules that read the library. `opens` permits deep reflection within the stated scope (here only to the plugin module). Deep reflection access relates to both `setAccessible` and `privateLookupIn`; JEP 416 **creates no new privileges**.
 
-Dùng `--add-opens` chỉ như giải pháp tạm khi cần xử lý thư viện bên thứ ba và có hiểu biết về quyền bị mở. Thiết kế bền vững thường là định nghĩa API public rõ ràng hoặc khai báo `opens ... to ...` một cách có kiểm soát.
+Use `--add-opens` only as a temporary workaround when dealing with third-party libraries and with clear awareness of the opened permissions. A durable design usually defines a clear public API or declares `opens ... to ...` in a controlled manner.
 
-### 6.3. Một số trường hợp báo lỗi cần phân loại
+### 6.3. Error Cases to Categorize
 
-| Hiện tượng | Khả năng nguyên nhân | Hướng kiểm chứng |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| `NoSuchMethodException` khi tìm bằng reflection/Lookup | Sai tên hoặc chữ ký; phân biệt public/inherited và declared | Xem `getMethod` với `getDeclaredMethod`, đối chiếu tham số chính xác |
-| `IllegalAccessException` khi tạo handle | `Lookup` không đủ quyền truy cập | Kiểm tra caller class, module readability, `exports`/`opens` |
-| `InaccessibleObjectException` tại `setAccessible(true)` | Không được quyền bỏ qua kiểm tra truy cập | Kiểm tra cấu hình module của class đích |
-| `WrongMethodTypeException` ở `invokeExact` | Kiểu call site không khớp `MethodType` của handle | In `handle.type()`; kiểm tra receiver, primitive và kiểu trả về |
-| `InvocationTargetException` tại `Method.invoke` | Phương thức đích đã ném ngoại lệ | Xem `getCause()` để tìm lỗi thực của nghiệp vụ |
-| `ClassCastException` sau `invoke`/`Method.invoke` | Ép hoặc chuyển đổi tham chiếu không phù hợp | Kiểm tra kiểu runtime và hợp đồng trả về |
+| `NoSuchMethodException` on reflection/Lookup | Wrong name or signature; public/inherited vs. declared | Check `getMethod` vs. `getDeclaredMethod`, verify exact parameters |
+| `IllegalAccessException` when creating a handle | `Lookup` lacks sufficient access rights | Check caller class, module readability, `exports`/`opens` |
+| `InaccessibleObjectException` at `setAccessible(true)` | Not permitted to suppress access checks | Check module configuration of the target class |
+| `WrongMethodTypeException` at `invokeExact` | Call-site types do not match handle's `MethodType` | Print `handle.type()`; check receiver, primitives, and return type |
+| `InvocationTargetException` at `Method.invoke` | Target method threw an exception | Inspect `getCause()` to find the real business error |
+| `ClassCastException` after `invoke`/`Method.invoke` | Incompatible cast or reference conversion | Check runtime type and return contract |
 
-Cùng một lỗi quyền truy cập có thể xuất hiện ở **thời điểm khác nhau** tùy API: lookup method handle có thể thất bại ngay khi tạo, còn reflection thường phát hiện lúc gọi hoặc lúc thử thay đổi cờ accessibility.
+The same access-control error can surface at **different times** depending on the API: a method handle lookup may fail immediately at creation time, whereas reflection often surfaces it at invocation time or when attempting to change the accessibility flag.
 
-## 7. Hiệu năng: vấn đề cần đo, không phải kết luận từ JEP
+## 7. Performance: Something to Measure, Not Conclude From the JEP
 
-Từ “tái triển khai core reflection bằng method handles” không đủ để suy luận “reflection luôn nhanh hơn kể từ Java 18”. JEP 416 phân tích những kết quả microbenchmark có khác biệt theo cách các đối tượng `Method`, `Field` và `Constructor` được lưu và tối ưu hóa, đặc biệt khi đối tượng phản chiếu được giữ ổn định ở vị trí giúp JIT nhận diện.
+"Reimplement core reflection with method handles" is not enough to infer "reflection is always faster since Java 18." JEP 416 analyzes microbenchmark results that vary depending on how `Method`, `Field`, and `Constructor` objects are stored and optimized, especially when reflective objects are held stably in a way the JIT can recognize.
 
-Hiệu năng thực tế còn phụ thuộc:
+Real-world performance also depends on:
 
-- **Kiểu member:** phương thức, constructor, đọc/ghi field.
-- **Cách xây dựng và lưu handle/member:** tạo mới mỗi lần so với cache; đối tượng có thể được JIT xem như hằng số hay không.
-- **Chữ ký và chuyển đổi:** boxing, varargs, `asType`, `invokeWithArguments`.
-- **Profile thực tế:** chi phí thao tác I/O, parse dữ liệu hoặc xử lý nghiệp vụ có thể lớn hơn nhiều chi phí reflection.
-- **JDK và JVM cụ thể:** phiên bản, cấu hình tối ưu hóa, warmup, GC và workload.
+- **Member kind:** method, constructor, field read/write.
+- **How handles/members are built and stored:** recreated each time vs. cached; whether the object can be treated as a constant by the JIT.
+- **Signatures and conversions:** boxing, varargs, `asType`, `invokeWithArguments`.
+- **Actual profile:** I/O, data parsing, or business logic costs may far outweigh reflection overhead.
+- **Specific JDK and JVM:** version, optimizer flags, warmup, GC, and workload.
 
-### Ví dụ quyết định kỹ thuật
+### Technical Decision Example
 
-Một bộ ánh xạ DTO đọc annotation, sau đó gọi getter trên hàng triệu đối tượng. Có thể:
+A DTO mapper reads annotations, then invokes getters across millions of objects. You can:
 
-1. Dùng reflection một lần để **khám phá metadata**.
-2. Lưu `Method` và thực thi `Method.invoke`; bắt đầu bằng phương án đơn giản, có test rõ ràng.
-3. Nếu benchmark xác nhận bottleneck, cân nhắc tạo và cache `MethodHandle` từ `Lookup.unreflect`, đồng thời kiểm tra kiểu và quyền truy cập.
-4. Đo lại trên **JDK mục tiêu**, dữ liệu đại diện và tải có ý nghĩa.
+1. Use reflection once to **discover metadata**.
+2. Store `Method` and invoke `Method.invoke`; start with the simple approach with clear tests.
+3. If benchmarks confirm a bottleneck, consider creating and caching `MethodHandle` via `Lookup.unreflect`, while verifying types and access rights.
+4. Re-measure on the **target JDK**, representative data, and meaningful load.
 
-Một handle đã tạo không bảo đảm luôn nhanh hơn reflection. Cũng không cần tái viết mọi thư viện reflection chỉ vì JEP 416 đã được đưa vào JDK.
+A created handle is not guaranteed to always be faster than reflection. Nor is there any need to rewrite every reflection library just because JEP 416 landed in the JDK.
 
-Nếu cần đo lường microbenchmark, nên dùng một framework đo phù hợp như JMH, bao gồm warmup, lặp lại, nhiều fork khi cần và tránh phép đo bị JIT loại bỏ. Không rút kết luận từ một vòng lặp duy nhất dùng `System.nanoTime()`.
+If microbenchmarking is needed, use an appropriate benchmarking framework such as JMH, including warmup, iterations, multiple forks where needed, and avoiding measurements eliminated by the JIT. Do not draw conclusions from a single loop using `System.nanoTime()`.
 
-## 8. “Chạy được trên JDK mới” không có nghĩa “API xuất hiện trên JDK mới”
+## 8. "Runs on a New JDK" Does Not Mean "API Appeared in That New JDK"
 
-Đây là quy trình xác định đúng mốc API:
+Here is a procedure for accurately identifying API milestones:
 
-1. **Xác định lớp và phương thức cụ thể.** `MethodHandle` và `MethodHandle.asSpreader` có thể có mốc `Since` khác nhau dù nằm cùng lớp.
-2. **Đọc Javadoc của phiên bản JDK mục tiêu** và mục `Since` cho class hoặc member được dùng.
-3. **Đối chiếu JEP / release notes** để biết JDK thay đổi API, hành vi mặc định hay triển khai.
-4. **Biên dịch bằng `--release` khi cần kiểm tra tương thích mã nguồn/API.** Ví dụ `--release 17` kiểm tra khả năng tham chiếu API trong Java 17; tùy chọn đó **không đổi** engine reflection của JDK dùng để chạy chương trình.
-5. **Chạy kiểm thử trên từng JDK mục tiêu** khi cần xác nhận hành vi runtime; chỉ biên dịch được chưa đủ để kết luận các đặc điểm như hiệu năng hoặc chi tiết reflection.
+1. **Identify the exact class and method.** `MethodHandle` and `MethodHandle.asSpreader` may have different `Since` versions despite being in the same class.
+2. **Read the Javadoc of the target JDK version** and check `Since` for the class or member used.
+3. **Cross-reference JEPs / release notes** to see whether the JDK changed an API, default behavior, or implementation.
+4. **Compile with `--release` when checking source/API compatibility.** For example, `--release 17` checks API references in Java 17; that option **does not change** the reflection engine of the JDK used to run the program.
+5. **Run tests on each target JDK** when verifying runtime behavior; compiling alone is insufficient to conclude characteristics like performance or reflection details.
 
-Ví dụ:
+Example:
 
 ~~~shell
 java -version
 javac -version
 
-# Dùng JDK hiện tại để biên dịch với bộ API tương thích Java 17.
+# Use the current JDK to compile against Java 17-compatible APIs.
 javac --release 17 InvocationPaths.java
 
-# Chạy bằng Java hiện tại; runtime quyết định cách triển khai.
+# Run with the current Java; the runtime determines the implementation.
 java InvocationPaths
 ~~~
 
-Vì `MethodHandle` đã tồn tại từ Java 7, ví dụ này không cần API mới của Java 18. Nếu muốn kiểm chứng phần triển khai reflection, phải quan sát hành vi trên JDK thực tế, không thể suy ra chỉ từ `--release 17`. Đừng dùng các tùy chọn nội bộ/đã loại bỏ của JDK để làm “bằng chứng”.
+Because `MethodHandle` has existed since Java 7, this example needs no new Java 18 API. If you want to verify the reflection implementation, you must observe behavior on an actual JDK rather than inferring it solely from `--release 17`. Do not use internal/removed JDK options as "proof."
 
-### Checklist phân loại một phát biểu kỹ thuật
+### Checklist for Classifying a Technical Claim
 
-| Phát biểu | Phân loại | Dựa vào đâu để xác minh |
+| Statement | Classification | Where to verify |
 |---|---|---|
-| “`MethodHandle` được thêm ở Java 18.” | Sai mốc | Javadoc `MethodHandle` ghi `Since: 1.7` |
-| “`VarHandle` là API mới của Java 18.” | Sai mốc | Javadoc `VarHandle` ghi `Since: 9` |
-| “`Method.invoke` đã có trước Java 18.” | Đúng | Javadoc `Method` ghi `Since: 1.1` |
-| “JEP 416 đổi cơ chế core reflection.” | Đúng, thay đổi triển khai | JEP 416 và ghi chú phát hành JDK 18 |
-| “Java 18 cho phép truy cập mọi member private bằng reflection.” | Sai hợp đồng | `AccessibleObject`, `Lookup`, điều kiện JPMS |
-| “JDK 22+ có thể bật lại core reflection cũ bằng cờ của JEP 416.” | Sai ở JDK hiện đại | Ghi chú phát hành JDK 22: cờ trở thành `no-op` |
-| “Một benchmark Java 18 đủ để bảo đảm MethodHandle luôn nhanh hơn.” | Sai về suy luận | Cần benchmark trên JDK và workload cụ thể |
+| "`MethodHandle` was added in Java 18." | Wrong milestone | `MethodHandle` Javadoc states `Since: 1.7` |
+| "`VarHandle` is a new API of Java 18." | Wrong milestone | `VarHandle` Javadoc states `Since: 9` |
+| "`Method.invoke` existed before Java 18." | True | `Method` Javadoc states `Since: 1.1` |
+| "JEP 416 changed core reflection's mechanism." | True, implementation change | JEP 416 and JDK 18 release notes |
+| "Java 18 allows accessing all private members via reflection." | Wrong contract | `AccessibleObject`, `Lookup`, JPMS conditions |
+| "JDK 22+ can re-enable old core reflection with JEP 416's flag." | False on modern JDKs | JDK 22 release notes: flag became a `no-op` |
+| "One Java 18 benchmark suffices to guarantee MethodHandle is always faster." | Flawed inference | Need benchmarks on the specific JDK and workload |
 
-## 9. Các lỗi tư duy phổ biến khi học Java 18
+## 9. Common Thinking Traps When Learning Java 18
 
-### 9.1. “JEP nhắc đến API” ⇒ “JEP đã giới thiệu API”
+### 9.1. "A JEP Mentions an API" ⇒ "The JEP Introduced That API"
 
-Không đúng. Một JEP có thể **sử dụng** cơ chế cũ để thay phần triển khai của API khác. JEP 416 nhắc `MethodHandle` vì JDK dùng nó làm nền tảng; mốc ra đời của `MethodHandle` vẫn là Java 7.
+False. A JEP can **use** an older mechanism to replace the implementation of another API. JEP 416 mentions `MethodHandle` because the JDK uses it as a foundation; `MethodHandle`'s origin milestone remains Java 7.
 
-### 9.2. “Reflection dùng MethodHandle bên trong” ⇒ “Hai API có cùng cách gọi và lỗi”
+### 9.2. "Reflection Uses MethodHandle Internally" ⇒ "Both APIs Have the Same Call Syntax and Exceptions"
 
-Không đúng. `Method.invoke` vẫn trả `Object`, hỗ trợ truyền `Object...` và bọc lỗi đích. `invokeExact` xét đúng descriptor, bao gồm kiểu trả về, và truyền trực tiếp ngoại lệ đích. Đây là **hợp đồng quan sát được** của hai API, tồn tại độc lập với chi tiết tối ưu hóa của JDK.
+False. `Method.invoke` still returns `Object`, supports `Object...`, and wraps target exceptions. `invokeExact` checks the exact descriptor, including return type, and propagates target exceptions directly. This is the **observable contract** of the two APIs, independent of JDK optimization details.
 
-### 9.3. “MethodHandle” ⇒ “Có thể bỏ qua private access”
+### 9.3. "MethodHandle" ⇒ "Can Bypass Private Access"
 
-Không đúng. Quyền của `Lookup` được kiểm tra khi tạo handle; `privateLookupIn` còn chịu ràng buộc module. Handle có thể là năng lực nhạy cảm nên việc trao nó cho mã khác cần được xem xét.
+False. `Lookup` permissions are checked when creating the handle; `privateLookupIn` is also subject to module constraints. A handle can be a sensitive capability, so passing it to other code must be reviewed.
 
-### 9.4. “Thay nội bộ bằng MethodHandle” ⇒ “Phải migrate hết reflection”
+### 9.4. "Internal Replacement with MethodHandle" ⇒ "Must Migrate All Reflection"
 
-Không đúng. Không có yêu cầu chuyển `Method.invoke` sang `MethodHandle.invokeExact`. Chỉ thay cách xây dựng lời gọi nếu thiết kế hoặc phép đo thực tế cho thấy cần thiết.
+False. There is no requirement to convert `Method.invoke` to `MethodHandle.invokeExact`. Change how calls are built only if design or real measurements show it is needed.
 
-### 9.5. “Tùy chọn chạy được trên một bản cũ” ⇒ “Còn đáng dùng trên JDK hiện nay”
+### 9.5. "An Option Worked on an Older Release" ⇒ "Still Worth Using on Current JDKs"
 
-Không đúng. Ví dụ rõ ràng là cờ bật lại triển khai core reflection cũ đã hết tác dụng từ JDK 22. Khi đọc blog hoặc ví dụ từ thời Java 18 mới ra mắt, hãy kiểm tra release notes của JDK mục tiêu.
+False. A clear example is the flag to re-enable the old core reflection implementation, which ceased to have effect starting in JDK 22. When reading blogs or examples from when Java 18 first shipped, check the release notes of your target JDK.
 
-## 10. Bài thực hành có tiêu chí kiểm chứng
+## 10. Practice Exercises with Verification Criteria
 
-### Bài 1 — Phân loại mốc API
+### Exercise 1 — Classify API Milestones
 
-Xác định mốc `Since` cho `Method`, `MethodHandle`, `VarHandle` và `MethodHandles.privateLookupIn` trên Javadoc JDK hiện đại. Tìm JEP 416 và giải thích vì sao nó không chứng minh `MethodHandle` ra đời ở Java 18.
+Look up the `Since` version for `Method`, `MethodHandle`, `VarHandle`, and `MethodHandles.privateLookupIn` in modern JDK Javadoc. Locate JEP 416 and explain why it does not prove `MethodHandle` originated in Java 18.
 
-**Đạt khi:** Phân biệt được “API được giới thiệu” với “triển khai của API khác được thay đổi”.
+**Pass when:** You distinguish "an API was introduced" from "another API's implementation was changed."
 
-### Bài 2 — Kiểm tra kiểu lời gọi
+### Exercise 2 — Check Invocation Types
 
-Chạy `InvocationPaths.java`. Thêm `Calculator` và tạo handle cho `plus(int,int)`. In `handle.type()`, chạy một lệnh `invokeExact` đúng kiểu, rồi cố ý đổi kiểu trả về mong đợi sang `long`.
+Run `InvocationPaths.java`. Add `Calculator` and create a handle for `plus(int,int)`. Print `handle.type()`, run a correctly typed `invokeExact`, then intentionally change the expected return type to `long`.
 
-**Đạt khi:** Dự đoán đúng `WrongMethodTypeException` và giải thích được vì sao `invoke` có thể thích nghi `int` thành `long`.
+**Pass when:** You accurately predict `WrongMethodTypeException` and explain why `invoke` can adapt `int` to `long`.
 
-### Bài 3 — So sánh ngoại lệ
+### Exercise 3 — Compare Exceptions
 
-Tạo `FailingService.fail()` ném `IllegalStateException`. Gọi cùng phương thức qua reflection và MethodHandle.
+Create `FailingService.fail()` throwing `IllegalStateException`. Invoke the same method via reflection and via `MethodHandle`.
 
-**Đạt khi:** Nhìn thấy `InvocationTargetException.getCause()` ở reflection và lỗi đích trực tiếp ở MethodHandle.
+**Pass when:** You observe `InvocationTargetException.getCause()` in reflection and the direct target error in `MethodHandle`.
 
-### Bài 4 — Ranh giới module
+### Exercise 4 — Module Boundaries
 
-Tạo hai module: thư viện export một package và plugin đọc package đó. Thử `getDeclaredMethod` trên private method, `trySetAccessible()`, rồi `privateLookupIn`. Thay đổi `module-info.java` để cấp `opens` cho plugin có kiểm soát.
+Create two modules: a library exporting a package and a plugin reading that package. Try `getDeclaredMethod` on a private method, `trySetAccessible()`, and then `privateLookupIn`. Update `module-info.java` to grant `opens` to the plugin in a controlled way.
 
-**Đạt khi:** Giải thích được sự khác biệt giữa `exports` và `opens`, đồng thời chỉ ra JEP 416 không nới quyền truy cập.
+**Pass when:** You explain the difference between `exports` and `opens`, and point out that JEP 416 does not relax access rights.
 
-### Bài 5 — Đánh giá phát biểu về hiệu năng
+### Exercise 5 — Evaluate a Performance Claim
 
-Một đồng nghiệp nói: “Đã lên Java 18 nên mọi lời gọi `Method.invoke` chắc chắn nhanh hơn phiên bản cũ.” Hãy đưa ra cách kiểm chứng và các biến số cần giữ ổn định.
+A colleague says: "Now that we upgraded to Java 18, every `Method.invoke` call is definitely faster than in older versions." Provide a verification approach and the variables that must be held constant.
 
-**Đạt khi:** Không khẳng định hiệu năng tuyệt đối; đề xuất đo trên JDK mục tiêu, kiểm tra cache/call site và workload thực tế.
+**Pass when:** You do not assert absolute performance; you propose measuring on the target JDK, checking caching/call sites, and using a realistic workload.
 
-## 11. Nguồn tra cứu chính thức
+## 11. Official Reference Sources
 
-Dùng tài liệu đúng phiên bản JDK đang triển khai. Các liên kết dưới đây ưu tiên đặc tả và ghi chú chính thức, tránh ví dụ dựa vào API nội bộ hoặc cờ đã hết hiệu lực:
+Use documentation matching the JDK version being deployed. The links below prioritize official specifications and release notes, avoiding examples based on internal APIs or obsolete flags:
 
-1. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): xác định rõ phạm vi **thay đổi triển khai** ở Java 18.
-2. [Oracle JDK 18 Release Notes — JEP 416](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html): mô tả thay đổi reflection và những phụ thuộc vào cơ chế nội bộ có thể bị ảnh hưởng.
-3. [Oracle JDK 22 Release Notes — Old Core Reflection Implementation Removed](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html): xác nhận cơ chế cũ đã loại bỏ và cờ quay về cũ trở thành `no-op`.
-4. [`Method` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): `Since: 1.1`, hợp đồng `invoke` và xử lý lỗi.
-5. [`MethodHandle` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html): `Since: 1.7`, `invokeExact`, `invoke`, `MethodType` và kiểm tra chữ ký.
-6. [`MethodHandles.Lookup` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): tạo handle và quy tắc quyền truy cập.
-7. [`VarHandle` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html): `Since: 9` và memory ordering.
-8. [`AccessibleObject` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessibleObject.html): điều kiện `setAccessible` và `trySetAccessible`.
+1. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): clearly defines the scope of the **implementation change** in Java 18.
+2. [Oracle JDK 18 Release Notes — JEP 416](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html): describes the reflection change and internal-mechanism dependencies that may be affected.
+3. [Oracle JDK 22 Release Notes — Old Core Reflection Implementation Removed](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html): confirms the old mechanism was removed and the fallback flag became a `no-op`.
+4. [`Method` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): `Since: 1.1`, `invoke` contract and error handling.
+5. [`MethodHandle` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html): `Since: 1.7`, `invokeExact`, `invoke`, `MethodType`, and signature checks.
+6. [`MethodHandles.Lookup` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): handle creation and access-control rules.
+7. [`VarHandle` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html): `Since: 9` and memory ordering.
+8. [`AccessibleObject` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessibleObject.html): conditions for `setAccessible` and `trySetAccessible`.
 
-**Ghi nhớ khi học module Java 18:** Điều đáng học lâu dài không chỉ là ghi nhớ số JEP, mà là đọc đúng lớp thay đổi: **API mới**, **hành vi mặc định mới**, hay **triển khai bên trong JDK được cải tiến**. Với MethodHandle, mốc Java 7 và với core reflection, mốc tái triển khai Java 18 phải được phân biệt rõ để viết mã có thể duy trì trên JDK hiện đại.
+**Key takeaway for the Java 18 module:** What is worth learning long-term is not merely memorizing JEP numbers, but reading the right layer of change: **new API**, **new default behavior**, or **improved internal JDK implementation**. For `MethodHandle` (Java 7 milestone) and core reflection (Java 18 reimplementation milestone), the distinction must be kept clear to write maintainable code on modern JDKs.

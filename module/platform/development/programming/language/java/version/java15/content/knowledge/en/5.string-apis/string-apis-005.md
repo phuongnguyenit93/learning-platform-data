@@ -1,12 +1,12 @@
-# IllegalFormatException và dữ liệu định dạng không hợp lệ trong Java
+# IllegalFormatException and Invalid Format Data in Java
 
-Các API `String.format(...)` và `String.formatted(...)` tạo một chuỗi theo **mẫu định dạng** (*format string*). Nếu mẫu có cú pháp không hợp lệ, tham chiếu đến đối số không tồn tại, hoặc dùng kiểu chuyển đổi không tương thích với đối số được cung cấp, Java có thể ném `java.util.IllegalFormatException`.
+The `String.format(...)` and `String.formatted(...)` APIs build a string from a **format string**. If the template has invalid syntax, references a nonexistent argument, or uses a conversion incompatible with the supplied argument, Java may throw `java.util.IllegalFormatException`.
 
-`String.formatted(Object... args)` được bổ sung từ **Java 15**; `String.format(...)` và `java.util.Formatter` đã có từ trước và vẫn hoạt động trong Java hiện đại. Các ngoại lệ định dạng là kiến thức cần thiết khi dùng API chuỗi hiện nay. Cần phân biệt rõ **lỗi định dạng** với **dữ liệu sai cú pháp hoặc sai quy tắc nghiệp vụ**: mỗi lỗi phát sinh ở một bước khác nhau và có cách xử lý riêng.
+`String.formatted(Object... args)` was added in **Java 15**; `String.format(...)` and `java.util.Formatter` existed earlier and continue to work in modern Java. Formatting exceptions are essential knowledge when using modern string APIs. Distinguish clearly between **formatting errors** and **malformed input data or business rule violations**: each occurs at a different stage and has its own handling strategy.
 
-## 1. Cơ chế tạo chuỗi có định dạng
+## 1. How Formatted Strings Are Built
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 import java.util.Locale;
@@ -16,34 +16,34 @@ String output = String.format(
 // output = "Age: 24; Balance: 12,345.50"
 ```
 
-`%d` là vị trí cho số nguyên, `%,.2f` là vị trí cho số thực với phân nhóm hàng nghìn và hai chữ số thập phân. Các ký hiệu bắt đầu bằng `%` được gọi là *format specifier*.
+`%d` is a slot for an integer, `%,.2f` is a slot for a floating-point number with thousands grouping and two decimal digits. Tokens starting with `%` are called *format specifiers*.
 
-Với `String.formatted`, chính chuỗi nhận phương thức là mẫu:
+With `String.formatted`, the receiver string itself is the template:
 
 ```java
 String message = "User: %s, age: %d".formatted("Lan", 24);
 // message = "User: Lan, age: 24"
 ```
 
-`String.formatted(args)` tương đương `String.format(this, args)`. Phiên bản này dùng ngữ cảnh `Locale` mặc định khi biểu diễn những giá trị nhạy với ngôn ngữ/khu vực. Nếu cần dấu phân tách số nhất quán, dùng overload `String.format(Locale, String, Object...)` như ví dụ đầu.
+`String.formatted(args)` is equivalent to `String.format(this, args)`. This version uses the default `Locale` context when representing language/region-sensitive values. When consistent numeric separators are needed, use the `String.format(Locale, String, Object...)` overload as in the first example.
 
-**Lỗi định dạng thường xuất hiện lúc chạy**, khi `Formatter` phân tích mẫu và ghép đối số. Một chương trình có thể biên dịch thành công nhưng vẫn lỗi khi nhận dữ liệu khác với loại mong đợi.
+**Formatting errors typically appear at runtime**, when `Formatter` parses the template and binds arguments. A program can compile cleanly yet still fail when receiving data of a different type than expected.
 
-## 2. IllegalFormatException là loại ngoại lệ nào?
+## 2. What Kind of Exception Is IllegalFormatException?
 
-`java.util.IllegalFormatException` nằm trong nhánh `RuntimeException → IllegalArgumentException → IllegalFormatException`. Nó là **unchecked exception**: người gọi không bị bắt buộc phải khai báo `throws` hoặc dùng `catch`.
+`java.util.IllegalFormatException` sits in the branch `RuntimeException → IllegalArgumentException → IllegalFormatException`. It is an **unchecked exception**: callers are not forced to declare `throws` or use `catch`.
 
-Đây là **lớp cơ sở của nhiều lớp ngoại lệ định dạng cụ thể**, ví dụ:
+It is the **base class of many specific formatting exception classes**, for example:
 
-- `IllegalFormatConversionException`: kiểu đối số không tương thích với conversion.
-- `MissingFormatArgumentException`: thiếu đối số được tham chiếu trong mẫu.
-- `UnknownFormatConversionException`: ký hiệu chuyển đổi không được hỗ trợ.
-- `IllegalFormatPrecisionException`: precision không hợp lệ hoặc không được conversion hỗ trợ.
-- `MissingFormatWidthException`: dùng flag cần width nhưng lại thiếu width.
-- `FormatFlagsConversionMismatchException`: một flag không phù hợp với conversion.
-- `DuplicateFormatFlagsException`: flag bị lặp.
+- `IllegalFormatConversionException`: argument type is incompatible with the conversion.
+- `MissingFormatArgumentException`: an argument referenced in the template is missing.
+- `UnknownFormatConversionException`: the conversion character is unsupported.
+- `IllegalFormatPrecisionException`: precision is invalid or unsupported by the conversion.
+- `MissingFormatWidthException`: a flag requiring width was used without a width.
+- `FormatFlagsConversionMismatchException`: a flag is incompatible with the conversion.
+- `DuplicateFormatFlagsException`: a flag was repeated.
 
-Có thể bắt lớp cha khi cần xử lý chung mọi lỗi định dạng:
+You can catch the superclass when you need to handle all formatting errors uniformly:
 
 ```java
 import java.util.IllegalFormatException;
@@ -56,61 +56,61 @@ try {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 IllegalFormatConversionException
 ```
 
-`"24"` là `String`, không phải số nguyên. Java không tự gọi `Integer.parseInt` chỉ vì mẫu yêu cầu `%d`. Nếu dùng `%s`, chuỗi `"24"` được hiển thị nguyên văn; nếu cần tính toán số thì phải chuyển đổi và xác thực trước.
+`"24"` is a `String`, not an integer. Java does not automatically call `Integer.parseInt` just because the template asks for `%d`. If you use `%s`, the string `"24"` is displayed literally; if numeric computation is needed, parse and validate it beforehand.
 
-## 3. Hiểu cấu trúc format specifier để xác định lỗi
+## 3. Understanding Format Specifier Structure to Pinpoint Errors
 
-Dạng tổng quát của ký hiệu định dạng thông dụng:
+General form of common format specifiers:
 
 ```text
 %[argument_index$][flags][width][.precision]conversion
 ```
 
-Các phần trong dấu ngoặc vuông là tùy chọn. Có thể chỉ rõ vị trí đối số, cờ trình bày, độ rộng, độ chính xác và kiểu chuyển đổi, nhưng **không phải conversion nào cũng chấp nhận mọi flag hay precision**.
+Parts in square brackets are optional. You can specify argument position, presentation flags, width, precision, and conversion type, but **not every conversion accepts every flag or precision**.
 
-| Cú pháp | Ý nghĩa | Đối số ví dụ |
+| Syntax | Meaning | Example Argument |
 | --- | --- | --- |
-| `%s` | Biểu diễn dạng chuỗi của đối tượng | `"Lan"` |
-| `%d` | Số nguyên thập phân | `42` |
-| `%f` | Số thực | `3.5` |
-| `%.2f` | Số thực với hai chữ số thập phân | `3.5` → `3.50` |
-| `%04d` | Số nguyên, độ rộng ít nhất 4, thêm số 0 bên trái | `7` → `0007` |
-| `%2$d` | Lấy đối số **thứ hai** để in dạng số nguyên | `String.format("%2$d", 7, 8)` → `8` |
-| `%%` | Dấu phần trăm thật, không tiêu thụ đối số | `%%` → `%` |
-| `%n` | Ký tự xuống dòng theo nền tảng, không tiêu thụ đối số | Dùng trong bản tin nhiều dòng |
+| `%s` | String representation of the object | `"Lan"` |
+| `%d` | Decimal integer | `42` |
+| `%f` | Floating-point number | `3.5` |
+| `%.2f` | Floating-point number with two decimal places | `3.5` → `3.50` |
+| `%04d` | Integer, minimum width 4, zero-padded on the left | `7` → `0007` |
+| `%2$d` | Takes the **second** argument to print as an integer | `String.format("%2$d", 7, 8)` → `8` |
+| `%%` | Literal percent sign, consumes no argument | `%%` → `%` |
+| `%n` | Platform line separator, consumes no argument | Used in multi-line messages |
 
-Một vài giới hạn cần nhớ:
+A few limits to remember:
 
-- `%d` không dùng cho `String` hoặc `double`; `%f` dùng cho kiểu số thực được hỗ trợ như `double`, `float`, `BigDecimal`.
-- `%.2d` sai vì conversion `d` **không hỗ trợ precision**. Nếu muốn điền 0 phía trước số nguyên, dùng width và flag `0`, ví dụ `%02d`.
-- `%0d` sai vì flag `0` cần một width; `%03d` là ví dụ đúng.
-- Chỉ số đối số bắt đầu từ **1**. `%2$d` cần có ít nhất hai đối số, kể cả khi chỉ tham chiếu đối số thứ hai.
-- `%%` dùng để in dấu `%` từ mẫu. Một dấu `%` trần trong mẫu có thể dẫn đến lỗi cú pháp.
+- `%d` is not for `String` or `double`; `%f` is for supported floating-point types such as `double`, `float`, `BigDecimal`.
+- `%.2d` is wrong because conversion `d` **does not support precision**. To zero-pad an integer, use width and the `0` flag, e.g., `%02d`.
+- `%0d` is wrong because flag `0` requires a width; `%03d` is a valid example.
+- Argument indices start at **1**. `%2$d` requires at least two arguments, even if only the second argument is referenced.
+- `%%` prints a `%` sign from the template. A bare `%` in a template can cause a syntax error.
 
-## 4. Những ví dụ lỗi thường gặp và cách khắc phục
+## 4. Common Error Examples and Fixes
 
-| Câu lệnh | Ngoại lệ | Cách sửa |
+| Statement | Exception | Fix |
 | --- | --- | --- |
-| `String.format("%d", "12")` | `IllegalFormatConversionException` | Chuyển dữ liệu sang số nguyên hợp lệ hoặc dùng `%s` nếu chỉ hiển thị |
-| `String.format("%d %s", 7)` | `MissingFormatArgumentException` | Thêm đối số thứ hai hoặc bỏ specifier thừa |
-| `String.format("%2$d", 7)` | `MissingFormatArgumentException` | Dùng `%1$d` hoặc truyền ít nhất hai đối số |
-| `String.format("%q", 7)` | `UnknownFormatConversionException` | Thay `q` bằng conversion hợp lệ |
-| `String.format("%.2d", 7)` | `IllegalFormatPrecisionException` | Bỏ precision hoặc chuyển sang định dạng thích hợp |
-| `String.format("%0d", 7)` | `MissingFormatWidthException` | Ví dụ sửa thành `%03d` |
-| `String.format("%#d", 7)` | `FormatFlagsConversionMismatchException` | Bỏ flag `#` |
-| `String.format("%--5d", 7)` | `DuplicateFormatFlagsException` | Không lặp flag `-` |
+| `String.format("%d", "12")` | `IllegalFormatConversionException` | Convert data to a valid integer or use `%s` if only displaying |
+| `String.format("%d %s", 7)` | `MissingFormatArgumentException` | Add the second argument or remove the extra specifier |
+| `String.format("%2$d", 7)` | `MissingFormatArgumentException` | Use `%1$d` or pass at least two arguments |
+| `String.format("%q", 7)` | `UnknownFormatConversionException` | Replace `q` with a valid conversion |
+| `String.format("%.2d", 7)` | `IllegalFormatPrecisionException` | Remove precision or switch to an appropriate format |
+| `String.format("%0d", 7)` | `MissingFormatWidthException` | For example, fix to `%03d` |
+| `String.format("%#d", 7)` | `FormatFlagsConversionMismatchException` | Remove the `#` flag |
+| `String.format("%--5d", 7)` | `DuplicateFormatFlagsException` | Do not repeat the `-` flag |
 
-Ngoài những lớp trên, Java còn có `IllegalFormatFlagsException`, `IllegalFormatWidthException`, `IllegalFormatCodePointException` và `UnknownFormatFlagsException`. Khi khắc phục lỗi, hãy xem **tên lớp thực tế**, specifier bị lỗi và **kiểu đối số được truyền**. Không nên chỉ tìm cách sửa một đoạn thông báo `getMessage()` cố định vì nội dung thông báo không phải giao thức xử lý nghiệp vụ.
+In addition to those above, Java also has `IllegalFormatFlagsException`, `IllegalFormatWidthException`, `IllegalFormatCodePointException`, and `UnknownFormatFlagsException`. When troubleshooting, inspect the **actual exception class name**, the offending specifier, and **the argument types passed**. Do not rely on matching a fixed `getMessage()` string, as message text is not a stable business-processing contract.
 
-## 5. Chương trình Java 17+ chạy được và kết quả chính xác
+## 5. Runnable Java 17+ Program and Exact Output
 
-Lưu đoạn mã sau thành file `FormatFailureDemo.java`:
+Save the following code as `FormatFailureDemo.java`:
 
 ```java
 import java.util.IllegalFormatException;
@@ -148,14 +148,14 @@ public class FormatFailureDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 FormatFailureDemo.java
 java FormatFailureDemo
 ```
 
-Đầu ra (đã chọn `Locale.US` để định dạng số không phụ thuộc máy):
+Output (`Locale.US` chosen so number formatting does not depend on the machine):
 
 ```text
 type: IllegalFormatConversionException
@@ -169,15 +169,15 @@ formatted=User: Lan, age: 24
 parse: NumberFormatException
 ```
 
-Hàm `check` cố ý thử các mẫu lỗi rồi bắt lớp cha `IllegalFormatException`, vì vậy chương trình tiếp tục chạy để minh họa toàn bộ trường hợp. Trường hợp `parse` dùng một `catch` khác, bởi `NumberFormatException` xảy ra khi **phân tích dữ liệu đầu vào**, không phải khi xử lý mẫu định dạng. Các tên lớp ngoại lệ và kết quả trong ví dụ đã được đối chiếu với hành vi của JDK hiện đại.
+The `check` method intentionally tests invalid templates and catches the superclass `IllegalFormatException`, so the program keeps running to demonstrate all cases. The `parse` case uses a separate `catch`, because `NumberFormatException` occurs when **parsing input data**, not when processing a format template. The exception class names and results in this example have been verified against modern JDK behavior.
 
-## 6. Phân biệt format sai với dữ liệu sai
+## 6. Distinguishing Invalid Format from Invalid Data
 
-### Dữ liệu đầu vào là chữ, mẫu lại cần số
+### Input Is Text, While Template Expects a Number
 
-Thông tin từ biểu mẫu, tệp CSV hoặc API thường đến dưới dạng `String`, kể cả khi người dùng nhập chữ số.
+Information from forms, CSV files, or APIs often arrives as `String`, even when the user enters digits.
 
-Cách sai khi nghiệp vụ đòi tuổi là số nguyên:
+Wrong approach when business logic requires age to be an integer:
 
 ```java
 String ageText = "27";
@@ -185,7 +185,7 @@ String output = "Age: %d".formatted(ageText);
 // IllegalFormatConversionException
 ```
 
-Cách đúng là phân tích và xác thực dữ liệu **trước** khi định dạng:
+The right approach is to parse and validate data **before** formatting:
 
 ```java
 String ageText = "27";
@@ -193,18 +193,18 @@ String ageText = "27";
 try {
     int age = Integer.parseInt(ageText);
     if (age < 0 || age > 130) {
-        throw new IllegalArgumentException("Tuổi ngoài phạm vi cho phép");
+        throw new IllegalArgumentException("Age out of allowed range");
     }
     String output = "Age: %d".formatted(age);
     System.out.println(output); // Age: 27
 } catch (NumberFormatException e) {
-    System.out.println("Vui lòng nhập số nguyên hợp lệ");
+    System.out.println("Please enter a valid integer");
 }
 ```
 
-Trong ví dụ này, phép `parseInt` xác nhận **cú pháp số nguyên**, câu lệnh `if` kiểm tra **quy tắc minh họa của ứng dụng** về khoảng tuổi, và `formatted` chỉ trình bày một giá trị đã được kiểm tra. Quy tắc 0–130 do ứng dụng đặt ra, không phải một giới hạn của Java.
+In this example, `parseInt` verifies **integer syntax**, the `if` statement checks the **application's illustrative age-range rule**, and `formatted` merely presents an already-validated value. The 0–130 rule is set by the application, not a Java limitation.
 
-Nếu chỉ muốn hiển thị nguyên văn chuỗi người dùng nhập, dùng `%s` là hợp lý:
+If you only want to display the user's input string verbatim, using `%s` is reasonable:
 
 ```java
 String ageText = "27x";
@@ -212,33 +212,33 @@ String output = "Input: %s".formatted(ageText);
 // output = "Input: 27x"
 ```
 
-Nhưng nếu cần thực sự tính toán hoặc lưu một tuổi hợp lệ, **đổi `%d` thành `%s` không thay thế được việc xác thực dữ liệu**.
+However, if you actually need to compute with or store a valid age, **changing `%d` to `%s` is no substitute for data validation**.
 
-### Lỗi parse không phải IllegalFormatException
+### Parse Errors Are Not IllegalFormatException
 
-`Integer.parseInt("27x")` ném `NumberFormatException`, còn `String.format("%d", "27x")` ném `IllegalFormatConversionException`. Hai thao tác thất bại ở hai thời điểm khác nhau:
+`Integer.parseInt("27x")` throws `NumberFormatException`, whereas `String.format("%d", "27x")` throws `IllegalFormatConversionException`. The two operations fail at different stages:
 
 ```text
-Chuỗi đầu vào
+Input string
     |
     v
-Phân tích / xác thực dữ liệu  ---> NumberFormatException hoặc lỗi nghiệp vụ
+Parse / validate data       ---> NumberFormatException or business error
     |
     v
-Giá trị đúng kiểu
+Properly typed value
     |
     v
-Áp dụng mẫu định dạng       ---> IllegalFormatException và các lớp con
+Apply format template       ---> IllegalFormatException and subclasses
     |
     v
-Chuỗi kết quả
+Result string
 ```
 
-Không nên dùng một `catch (IllegalArgumentException e)` quá rộng cho cả hai bước nếu ứng dụng cần trả thông báo lỗi chính xác; `IllegalFormatException` và `NumberFormatException` đều nằm dưới `IllegalArgumentException`.
+Do not use an overly broad `catch (IllegalArgumentException e)` for both steps if the application needs to return accurate error messages; both `IllegalFormatException` and `NumberFormatException` extend `IllegalArgumentException`.
 
-## 7. Dùng mẫu định dạng và dữ liệu động một cách an toàn
+## 7. Using Format Templates and Dynamic Data Safely
 
-**Mẫu định dạng** nên là mẫu được ứng dụng kiểm soát, còn **dữ liệu người dùng** là đối số được cung cấp cho mẫu.
+**The format template** should be controlled by the application, while **user data** is supplied as arguments to the template.
 
 ```java
 String userText = "Discount 20%";
@@ -246,38 +246,38 @@ String text = "%s".formatted(userText);
 // text = "Discount 20%"
 ```
 
-Nếu vô tình dùng `userText` làm **mẫu** trong `String.format(userText)`, ký tự `%` bên trong dữ liệu sẽ bị phân tích như một phần của cú pháp định dạng và có thể gây lỗi. Dùng mẫu cố định `%s` khi chỉ cần hiển thị dữ liệu thô.
+If you accidentally pass `userText` as the **template** in `String.format(userText)`, `%` characters inside the data will be parsed as part of format syntax and can fail. Use a fixed `%s` template when you only need to display raw data.
 
-Khi ứng dụng bắt buộc nhận mẫu từ cấu hình, nên kiểm tra và thử định dạng với kiểu/đủ số lượng đối số đại diện trước khi đưa vào sử dụng. Nếu mẫu không hợp lệ, ghi nhận nguyên nhân và báo lỗi cấu hình phù hợp thay vì âm thầm tạo nội dung sai.
+When an application must accept templates from configuration, validate and test formatting with representative argument types and counts before putting them into service. If a template is invalid, log the cause and report a clear configuration error instead of silently generating wrong content.
 
-**Đối số thừa chưa chắc gây lỗi**:
+**Extra arguments do not necessarily cause an error**:
 
 ```java
 String text = String.format("%s", "Lan", 24);
-// text = "Lan"; đối số 24 không được dùng
+// text = "Lan"; argument 24 is unused
 ```
 
-`Formatter` có thể bỏ qua đối số không được tham chiếu. Ngược lại, specifier tham chiếu đến đối số không tồn tại gây `MissingFormatArgumentException`. Vì vậy, kiểm tra số lượng và **thứ tự** các đối số khi chỉnh sửa mẫu là cần thiết, kể cả khi chương trình không báo lỗi.
+`Formatter` can ignore unreferenced arguments. Conversely, a specifier referencing a nonexistent argument causes `MissingFormatArgumentException`. Therefore, check the count and **order** of arguments when editing templates, even if the program reports no error.
 
-**Locale không đồng nghĩa với định dạng sai**:
+**Locale differences do not mean invalid formatting**:
 
 ```java
 String total = String.format(Locale.US, "%,.2f", 12345.5);
 // total = "12,345.50"
 ```
 
-Số thập phân có thể được hiển thị bằng ký hiệu khác khi locale thay đổi; đó có thể là biểu diễn hợp lệ, không phải `IllegalFormatException`. Chỉ định locale khi dữ liệu đầu ra phải nhất quán theo một quy ước cụ thể.
+Decimals may be displayed with different symbols when the locale changes; that can be a valid representation, not an `IllegalFormatException`. Specify a locale when output must remain consistent with a specific convention.
 
-## 8. Khi nào nên bắt IllegalFormatException?
+## 8. When Should You Catch IllegalFormatException?
 
-| Bối cảnh | Hướng xử lý |
+| Context | Handling Approach |
 | --- | --- |
-| Mẫu định dạng cố định trong code | Sửa ngay lỗi mẫu, kiểu và số lượng đối số; thêm kiểm thử cho nhánh liên quan |
-| Mẫu lấy từ cấu hình được phép thay đổi | Xác thực cấu hình khi nhận và báo lỗi cấu hình rõ ràng nếu mẫu sai |
-| Dữ liệu đầu vào từ người dùng hoặc API | Parse, xác thực kiểu và quy tắc nghiệp vụ trước khi định dạng |
-| Cần duy trì một luồng xử lý khi format lỗi | Bắt `IllegalFormatException` ở ranh giới phù hợp, ghi lại bối cảnh chẩn đoán cần thiết và xử lý lỗi có chủ đích |
+| Fixed format template in code | Fix the template, types, and argument count immediately; add tests for the relevant branch |
+| Template loaded from editable configuration | Validate configuration on load and report a clear configuration error if the template is invalid |
+| Input data from users or APIs | Parse, validate types, and enforce business rules before formatting |
+| Must keep a processing flow alive if formatting fails | Catch `IllegalFormatException` at an appropriate boundary, log necessary diagnostic context, and handle the error intentionally |
 
-Ví dụ bắt lỗi định dạng tại ranh giới:
+Example catching formatting errors at a boundary:
 
 ```java
 import java.util.IllegalFormatException;
@@ -290,30 +290,30 @@ try {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Format failed: IllegalFormatConversionException
 ```
 
-**Không dùng `catch` để che một mẫu sai cố định trong chương trình.** Ngoại lệ cho biết cần sửa mẫu hoặc giá trị truyền vào. Nếu nghiệp vụ buộc phải xử lý mẫu cấu hình ngoài mã nguồn, có thể bắt ngoại lệ rồi trả lỗi/đường xử lý dự phòng đã kiểm chứng.
+**Do not use `catch` to mask a broken hardcoded template in the program.** The exception signals that the template or passed values must be fixed. If business requirements compel handling external configuration templates, catch the exception and return an error or verified fallback path.
 
-## 9. Những nhầm lẫn phổ biến
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| `"42"` dùng được với `%d` vì nội dung là số | Kiểu Java vẫn là `String`; cần parse hoặc dùng `%s` để hiển thị |
-| `%.2d` dùng để tạo số nguyên hai chữ số | `d` không hỗ trợ precision; dùng width như `%02d` khi cần thêm 0 |
-| `%f` chấp nhận mọi đối tượng kiểu `Number` | Mỗi conversion có tập kiểu được hỗ trợ riêng |
-| Sai dữ liệu luôn dẫn tới `IllegalFormatException` | Parse số có thể ném `NumberFormatException`; quy tắc nghiệp vụ do ứng dụng tự kiểm tra |
-| Truyền nhiều đối số hơn mẫu luôn gây lỗi | Đối số thừa không được sử dụng có thể bị bỏ qua |
-| Mẫu định dạng chính là dữ liệu người dùng | Dấu `%` trong mẫu được phân tích như cú pháp, nên dữ liệu nên truyền ở vị trí đối số |
-| Cùng một mẫu luôn hiển thị số giống hệt trên mọi máy | Locale mặc định có thể ảnh hưởng dấu phân tách và cách trình bày |
-| Biên dịch thành công nghĩa là mọi phép format đều an toàn | Mẫu và đối số có thể chỉ được phát hiện không tương thích khi chương trình chạy |
+| `"42"` works with `%d` because its content is numeric | The Java type is still `String`; parse it or use `%s` for display |
+| `%.2d` produces a two-digit integer | `d` does not support precision; use width such as `%02d` when zero-padding is needed |
+| `%f` accepts any `Number` object | Each conversion has its own set of supported types |
+| Invalid data always leads to `IllegalFormatException` | Parsing numbers can throw `NumberFormatException`; business rules are checked by the application |
+| Passing more arguments than the template always fails | Unused extra arguments can be ignored |
+| The format template is the user's data | `%` signs in a template are parsed as syntax, so data should be passed as arguments |
+| The same template always displays numbers identically everywhere | Default locale can alter separators and formatting |
+| Compiling cleanly means every formatting call is safe | Template and argument incompatibilities may only be detected at runtime |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-Hãy đoán các biểu thức sau trả về chuỗi nào hoặc ném ngoại lệ nào (đây là các biểu thức minh họa; để biên dịch trong lớp cần đặt vào phương thức và import `java.util.Locale`):
+Predict what string each expression returns or what exception it throws (these are illustrative expressions; to compile inside a class, place them in a method and import `java.util.Locale`):
 
 ```java
 String a = "%d".formatted(12);
@@ -323,9 +323,9 @@ String d = "Completed: %d%%".formatted(50);
 String e = String.format(Locale.US, "%.2f", 3.5);
 ```
 
-**Đáp án:** `a` trả `"12"`; `b` ném `IllegalFormatConversionException`; `c` ném `MissingFormatArgumentException` vì không có đối số thứ hai; `d` trả `"Completed: 50%"`; `e` trả `"3.50"`.
+**Answers:** `a` returns `"12"`; `b` throws `IllegalFormatConversionException`; `c` throws `MissingFormatArgumentException` because there is no second argument; `d` returns `"Completed: 50%"`; `e` returns `"3.50"`.
 
-**Tài liệu chính thức còn áp dụng:**
+**Applicable Official Documentation:**
 - [Java SE 26 API — IllegalFormatException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/IllegalFormatException.html).
-- [Java SE 26 API — Formatter (cú pháp, loại chuyển đổi và lỗi)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Formatter.html).
-- [Java SE 26 API — String.format và String.formatted](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html).
+- [Java SE 26 API — Formatter (syntax, conversion types, and errors)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Formatter.html).
+- [Java SE 26 API — String.format and String.formatted](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html).

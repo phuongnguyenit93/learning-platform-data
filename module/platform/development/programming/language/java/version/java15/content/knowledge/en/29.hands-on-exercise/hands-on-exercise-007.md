@@ -1,34 +1,34 @@
-# Ký và xác minh tài liệu bằng Ed25519 hoặc Ed448
+# Signing and Verifying Documents with Ed25519 or Ed448
 
-**Bài thực hành Java 15+**: dùng Java Security API (`java.security`) để tạo cặp khóa Ed25519/Ed448, ký chính xác **các byte** của một tài liệu, lưu chữ ký và kiểm tra rằng tài liệu không bị thay đổi. Bài thực hành có chương trình CLI Java 17+ chạy độc lập và các kiểm thử hồi quy bằng JUnit Jupiter. Kiến thức dùng ở đây vẫn áp dụng trên các JDK hiện đại; hỗ trợ chuẩn EdDSA được đưa vào OpenJDK từ **JDK 15 (JEP 339)**.
+**Java 15+ Hands-on Exercise**: use the Java Security API (`java.security`) to generate an Ed25519/Ed448 key pair, sign the exact **bytes** of a document, store the signature, and verify that the document has not been altered. The exercise includes a standalone Java 17+ CLI program and JUnit Jupiter regression tests. The concepts apply across modern JDKs; EdDSA support was added to OpenJDK in **JDK 15 (JEP 339)**.
 
-**Kết quả mong đợi:** bạn có thể tạo khóa một lần, ký tệp bằng khóa **bí mật**, kiểm tra chữ ký bằng khóa **công khai** ở tiến trình khác, nhận biết tệp/chữ ký/khóa không khớp và hiểu giới hạn an toàn của thao tác xác minh.
+**Expected outcome:** you can generate keys once, sign a file with the **private** key, verify the signature with the **public** key in another process, detect mismatched files/signatures/keys, and understand the security boundaries of verification.
 
-> **Phạm vi an toàn:** ví dụ tạo tệp khóa bí mật dưới dạng **PKCS#8 DER chưa mã hóa** để dễ thực hành trong thư mục thử nghiệm cá nhân. Khi triển khai thực tế, bảo vệ khóa bằng keystore, KMS hoặc HSM và quy trình phân quyền/luân chuyển khóa phù hợp. Đừng đưa khóa bí mật vào Git, log, artifact CI hoặc gửi cho bên xác minh.
+> **Security scope:** the example writes the private key as **unencrypted PKCS#8 DER** for convenience inside a personal test directory. In production, protect private keys with a keystore, KMS, or HSM and proper access control and rotation processes. Never commit private keys to Git, logs, CI artifacts, or send them to verifiers.
 
-## 1. Ký số giải quyết vấn đề gì?
+## 1. What Problem Do Digital Signatures Solve?
 
-Chữ ký số được tạo từ nội dung tài liệu và **private key** của người ký. Người nhận dùng **public key** tương ứng cùng nội dung và chữ ký để xác minh.
+A digital signature is computed from the document content and the signer's **private key**. The recipient uses the corresponding **public key**, the content, and the signature to verify it.
 
 ```text
-                         NGƯỜI KÝ
-tài liệu (byte[]) ─┐
-                   ├── Signature(Ed25519/Ed448) ── chữ ký (byte[])
+                          SIGNER
+document (byte[]) ─┐
+                   ├── Signature(Ed25519/Ed448) ── signature (byte[])
 private key ───────┘
 
-                       NGƯỜI XÁC MINH
-tài liệu nhận ─────┐
-chữ ký nhận ───────┼── Signature.verify(...) ── true / false
-public key đã tin ─┘
+                         VERIFIER
+received document ─┐
+received signature ┼── Signature.verify(...) ── true / false
+trusted public key ┘
 ```
 
-Một kết quả `true` khẳng định chữ ký hợp lệ với **đúng chuỗi byte**, thuật toán và khóa công khai được cung cấp. Nó không tự chứng minh danh tính pháp lý của người ký: người nhận phải biết vì sao có thể **tin cậy public key**, ví dụ khóa được phân phối qua kênh đã xác thực, một chứng thư và hệ thống PKI, hoặc định danh khóa đã ghim theo chính sách.
+A `true` result confirms that the signature is valid for the **exact byte sequence**, algorithm, and public key supplied. It does not by itself prove the legal identity of the signer: the recipient must know why the **public key can be trusted**, such as distribution over an authenticated channel, a certificate and PKI, or a key identifier pinned by policy.
 
-Chữ ký số cung cấp khả năng kiểm tra **tính toàn vẹn** và **nguồn gốc gắn với khóa**. Nó **không mã hóa** nội dung: người sở hữu tệp được ký vẫn có thể đọc tệp nếu tệp không được mã hóa riêng. Chữ ký cũng không tự cung cấp timestamp đáng tin, không chống phát lại một thông điệp cũ và không thay thế quy trình phê duyệt tài liệu.
+Digital signatures provide verification of **integrity** and **key-bound origin**. They **do not encrypt** content: anyone holding the signed file can still read it unless it is encrypted separately. Signatures also do not inherently provide trusted timestamps, prevent replay of an old message, or replace document approval workflows.
 
-### 1.1. EdDSA, Ed25519 và Ed448
+### 1.1. EdDSA, Ed25519, and Ed448
 
-**EdDSA** là họ thuật toán chữ ký số dùng đường cong Edwards, được mô tả trong [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032). **Ed25519** và **Ed448** là hai lựa chọn cụ thể. Trong Java hiện đại có thể dùng trực tiếp các tên chuẩn này với:
+**EdDSA** is a family of digital signature algorithms over Edwards curves, specified in [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032). **Ed25519** and **Ed448** are two concrete choices. In modern Java, use these standard names directly with:
 
 ```java
 KeyPairGenerator.getInstance("Ed25519");
@@ -38,22 +38,22 @@ KeyPairGenerator.getInstance("Ed448");
 Signature.getInstance("Ed448");
 ```
 
-| Đặc điểm | Ed25519 | Ed448 |
+| Characteristic | Ed25519 | Ed448 |
 | --- | --- | --- |
-| Mục đích | Chữ ký số | Chữ ký số |
-| Kích thước chữ ký chuẩn | **64 byte** | **114 byte** |
-| Kích thước khóa công khai thô theo RFC 8032 | 32 byte | 57 byte |
-| Kích thước secret seed thô theo RFC 8032 | 32 byte | 57 byte |
-| Mức an toàn mục tiêu xấp xỉ | 128-bit | 224-bit |
-| Lựa chọn thực tế | Thường là điểm khởi đầu thuận tiện nhờ chữ ký ngắn và độ phổ biến | Dùng khi yêu cầu chính sách, độ an toàn hoặc giao thức quy định Ed448 |
+| Purpose | Digital signatures | Digital signatures |
+| Standard signature size | **64 bytes** | **114 bytes** |
+| Raw public key size per RFC 8032 | 32 bytes | 57 bytes |
+| Raw secret seed size per RFC 8032 | 32 bytes | 57 bytes |
+| Approximate target security level | 128-bit | 224-bit |
+| Practical choice | Often a convenient starting point for compact signatures and wide adoption | Used when policy, security target, or protocol mandates Ed448 |
 
-Các con số **khóa thô** trong bảng không phải kích thước tệp `*.spki`/`*.pk8` do Java xuất: những tệp đó chứa cấu trúc mã hóa và metadata thuật toán, nên dài hơn. Cũng không suy ra Ed448 luôn nhanh hơn hoặc an toàn hơn trong **mọi** hệ thống: phải xét khả năng tương tác, thư viện nhận chữ ký, chính sách bảo mật và hiệu năng.
+The **raw key** numbers in the table are not the sizes of `*.spki`/`*.pk8` files exported by Java: those files wrap encoding structures and algorithm metadata, so they are larger. Nor should you assume Ed448 is always faster or safer in **every** system: evaluate interoperability, verifying libraries, security policy, and performance.
 
-Đây là các biến thể chữ ký **Ed25519/Ed448 chuẩn**. `X25519`/`X448` là các thuật toán **trao đổi khóa** thuộc mục đích khác; không dùng khóa X25519 để thay thế Ed25519 chỉ vì tên gần giống. `SHA256withECDSA` là họ chữ ký khác và không thể thay bằng Ed25519 mà giữ nguyên dữ liệu/định dạng cũ.
+These are the standard **Ed25519/Ed448** signature variants. `X25519`/`X448` are **key-agreement** algorithms for a different purpose; never substitute an X25519 key for Ed25519 simply due to similar naming. `SHA256withECDSA` is a different signature family and cannot be swapped for Ed25519 while keeping existing data/formats unchanged.
 
-### 1.2. Vì sao không tự gọi `MessageDigest` trước khi ký?
+### 1.2. Why Not Call `MessageDigest` Yourself Before Signing?
 
-Thông thường dùng:
+Normally you write:
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
@@ -62,52 +62,52 @@ signer.update(documentBytes);
 byte[] signature = signer.sign();
 ```
 
-**Hãy đưa chính các byte tài liệu** vào `Signature.update(...)`. Thuật toán Ed25519/Ed448 chuẩn thực hiện xử lý băm cần thiết bên trong. Nếu tự tính `SHA-256` trước rồi ký 32 byte digest, bạn đang ký **một thông điệp khác** (digest), không còn tương đương với giao thức ký tài liệu thô ở ví dụ này. Hai bên sẽ không xác minh chéo được nếu một bên ký tài liệu còn bên kia ký digest.
+**Feed the document bytes themselves** into `Signature.update(...)`. Standard Ed25519/Ed448 performs its required internal hashing. If you compute `SHA-256` first and sign the 32-byte digest, you are signing **a different message** (the digest), no longer matching the raw-document signing protocol in this example. Two parties will fail to cross-verify if one signs the document and the other signs a digest.
 
-Các biến thể prehash/context được RFC 8032 mô tả là chủ đề giao thức riêng. Bài này chỉ dùng cách gọi chuẩn có sẵn `Ed25519` hoặc `Ed448`; không tự pha trộn các biến thể, domain separator hoặc encoding tùy ý.
+Prehash/context variants described in RFC 8032 are separate protocol topics. This exercise uses only the standard built-in `Ed25519` or `Ed448` calls; do not mix variants, domain separators, or encodings arbitrarily.
 
-## 2. Các bước Java Security API
+## 2. Java Security API Steps
 
-Quy trình luôn có ba giai đoạn rõ ràng:
+The workflow always has three clear stages:
 
-1. **Tạo khóa:** `KeyPairGenerator.getInstance(algorithm).generateKeyPair()` trả `PrivateKey` và `PublicKey`.
-2. **Ký:** `Signature.getInstance(algorithm)` → `initSign(privateKey)` → một hoặc nhiều `update(bytes)` → `sign()`.
-3. **Xác minh:** `Signature.getInstance(algorithm)` → `initVerify(publicKey)` → `update` **đúng dữ liệu đã ký** → `verify(signatureBytes)`.
+1. **Key generation:** `KeyPairGenerator.getInstance(algorithm).generateKeyPair()` returns `PrivateKey` and `PublicKey`.
+2. **Signing:** `Signature.getInstance(algorithm)` -> `initSign(privateKey)` -> one or more `update(bytes)` -> `sign()`.
+3. **Verification:** `Signature.getInstance(algorithm)` -> `initVerify(publicKey)` -> `update` with the **exact signed data** -> `verify(signatureBytes)`.
 
-`Signature` là đối tượng có trạng thái. Tránh dùng cùng một instance cho hai luồng đồng thời hoặc cho nhiều tài liệu mà không khởi tạo lại đúng chế độ. Để mã dễ kiểm tra, ví dụ tạo một `Signature` mới cho mỗi lần ký/xác minh.
+`Signature` is stateful. Avoid sharing one instance across concurrent threads or multiple documents without proper re-initialization. To keep code easy to reason about, the example creates a fresh `Signature` per sign/verify call.
 
-### 2.1. Ký byte, không ký cách hiển thị
+### 2.1. Sign Bytes, Not Visual Rendering
 
-Ví dụ hai văn bản trông giống nhau nhưng khác byte:
+Examples of two texts that look identical yet differ in bytes:
 
-- `"A\nB\n"` dùng LF, còn `"A\r\nB\r\n"` dùng CRLF.
-- Unicode có thể được biểu diễn theo các chuỗi code point khác nhau nhưng nhìn tương tự.
-- Thêm dấu cách, BOM, đổi encoding, chuyển PDF sang phiên bản khác hoặc chỉ thay metadata cũng có thể làm byte khác.
+- `"A\nB\n"` uses LF, whereas `"A\r\nB\r\n"` uses CRLF.
+- Unicode can be represented as different code-point sequences that render similarly.
+- Adding spaces, a BOM, changing encoding, re-saving a PDF, or updating metadata all alter bytes.
 
-**Chữ ký có thể không còn hợp lệ sau bất kỳ thay đổi byte nào**, dù giao diện hiển thị vẫn tương tự. Phải thống nhất rõ mình ký toàn bộ file thô, một dạng biểu diễn chuẩn hóa hay một cấu trúc dữ liệu được serial hóa nhất quán. Bài thực hành chọn **ký byte file nguyên trạng** để không có bước chuẩn hóa ngầm.
+**A signature becomes invalid after any byte change**, even if the visual display appears unchanged. Agree explicitly whether you sign raw file bytes, a canonical representation, or a deterministic serialization. This exercise signs **raw file bytes as-is** so no implicit normalization occurs.
 
-Nếu sản phẩm muốn chữ ký giữ hiệu lực sau khi JSON được sắp xếp lại thuộc tính hoặc thay line endings, cần định nghĩa một chuẩn canonicalization và kiểm thử chính chuẩn đó. Không tự dùng `trim()`, `replace()` hoặc parse rồi stringify ngay trong luồng xác minh để “sửa” dữ liệu.
+If a product requires signatures to remain valid after JSON keys are reordered or line endings change, define a canonicalization standard and test that standard explicitly. Never call `trim()`, `replace()`, or parse-and-reserialize inside the verification path to "fix" data.
 
-### 2.2. Key encoding khi lưu và khôi phục
+### 2.2. Key Encoding When Saving and Loading
 
-Java thường cung cấp:
+Java typically provides:
 
-- `privateKey.getEncoded()`: dữ liệu **PKCS#8 DER**, khi provider cho phép xuất private key.
-- `publicKey.getEncoded()`: dữ liệu **X.509 SubjectPublicKeyInfo DER (SPKI)**, không phải một chứng thư X.509 hoàn chỉnh.
-- `new PKCS8EncodedKeySpec(bytes)` và `new X509EncodedKeySpec(bytes)` để nạp lại qua `KeyFactory.getInstance("Ed25519")` hoặc `"Ed448"`.
+- `privateKey.getEncoded()`: **PKCS#8 DER** bytes, when the provider allows private-key export.
+- `publicKey.getEncoded()`: **X.509 SubjectPublicKeyInfo DER (SPKI)** bytes—not a full X.509 certificate.
+- `new PKCS8EncodedKeySpec(bytes)` and `new X509EncodedKeySpec(bytes)` to reconstruct keys via `KeyFactory.getInstance("Ed25519")` or `"Ed448"`.
 
-Tệp SPKI công khai **không xác nhận ai sở hữu khóa**; phải có cơ chế phân phối và liên kết khóa với danh tính độc lập. Không trộn PKCS#8 với tệp PEM, SSH public key hoặc các blob seed thô. Nếu dữ liệu xuất/nhập là PEM, chỉ mã hóa Base64 quanh đúng đối tượng DER và đúng nhãn PEM theo giao thức của hai phía.
+A public SPKI file **does not confirm who owns the key**; an independent mechanism must distribute and bind the key to an identity. Do not mix PKCS#8 with PEM files, SSH public keys, or raw seed blobs. If importing/exporting PEM, Base64-encode the exact DER object with the exact PEM headers agreed upon by both sides.
 
-## 3. Bài thực hành đầy đủ: chương trình `SignedFiles.java`
+## 3. Complete Exercise: `SignedFiles.java`
 
-Chương trình sau dùng API có sẵn trên JDK 17+, không cần thư viện bên ngoài và hỗ trợ bốn thao tác:
+The program below uses standard JDK 17+ APIs with no external libraries and supports four operations:
 
-- `keygen <algorithm> <private.pk8> <public.spki>`: tạo cặp khóa để dùng qua nhiều lượt chạy.
-- `sign <algorithm> <private.pk8> <document> <signature.bin>`: ký byte tài liệu bằng private key đã lưu.
-- `verify <algorithm> <public.spki> <document> <signature.bin>`: kiểm tra với public key, in `VALID` hoặc `INVALID`.
-- Chỉ chấp nhận `Ed25519` hoặc `Ed448` để người học không vô tình chọn nhầm họ thuật toán.
+- `keygen <algorithm> <private.pk8> <public.spki>`: generates a key pair for reuse across runs.
+- `sign <algorithm> <private.pk8> <document> <signature.bin>`: signs document bytes using the saved private key.
+- `verify <algorithm> <public.spki> <document> <signature.bin>`: verifies using the public key, printing `VALID` or `INVALID`.
+- Accepts only `Ed25519` or `Ed448` so learners do not accidentally pick the wrong algorithm family.
 
-Lưu vào **`SignedFiles.java`**:
+Save as **`SignedFiles.java`**:
 
 ```java
 import java.io.IOException;
@@ -209,7 +209,7 @@ public final class SignedFiles {
                 KeyPair pair = KeyPairGenerator.getInstance(algorithm)
                                               .generateKeyPair();
 
-                // Chỉ dùng trong thư mục demo: PKCS#8 chưa mã hóa.
+                // Demo directory only: unencrypted PKCS#8.
                 Files.write(Path.of(args[2]), pair.getPrivate().getEncoded(),
                             StandardOpenOption.CREATE_NEW,
                             StandardOpenOption.WRITE);
@@ -256,42 +256,42 @@ public final class SignedFiles {
 }
 ```
 
-**Giải thích cấu trúc:**
+**Structure explanation:**
 
-- `checkedAlgorithm` chọn tường minh Ed25519/Ed448, tránh dùng nhầm `X25519` hoặc đổi thuật toán giữa các phía.
-- `feedFile` đọc file theo từng khối 8192 byte, chuyển đúng các byte đọc được vào `Signature.update`. Nhờ vậy code không cần tạo `byte[]` chứa toàn bộ tài liệu ở tầng ứng dụng. **Không được suy luận** rằng mọi provider EdDSA đều dùng RAM hằng số: một số implementation có thể đệm thông điệp nội bộ; đo RAM với file lớn trên đúng JVM/provider.
-- `signFile` và `verifyFile` có thể được gọi trực tiếp từ unit test; không gắn logic ký với việc ghi console.
-- `KeyFactory` dùng đúng chuẩn encoding của hai loại khóa; ký dùng private key, xác minh dùng public key.
-- `Files.write(..., CREATE_NEW)` không ghi đè tệp đã tồn tại. Nếu lệnh `keygen` tạo được tệp private rồi gặp lỗi khi ghi public, thao tác **không có tính transaction**: hãy xử lý cặp tệp chưa hoàn chỉnh, tránh giữ private key bị bỏ quên.
-- `verify` trả về kết quả qua stdout và **exit code**: `0` khi hợp lệ; `2` khi nội dung/chữ ký không hợp lệ; lỗi môi trường như thiếu file, key encoding sai hoặc thuật toán/provider không có sẽ ném exception và kết thúc bất thường. Một ứng dụng sản xuất nên phân loại lỗi rõ và không in dữ liệu nhạy cảm vào log.
-- Chỉ bắt `SignatureException` khi chữ ký sai định dạng để coi đó là không hợp lệ. Không nên gộp mọi lỗi như mất file hoặc sai quyền truy cập thành `INVALID`, vì khi đó hệ thống giám sát không phân biệt được lỗi vận hành với chữ ký bị sửa.
+- `checkedAlgorithm` explicitly enforces `Ed25519`/`Ed448`, preventing accidental use of `X25519` or algorithm mismatches between sides.
+- `feedFile` reads the file in 8192-byte chunks and passes exact read counts to `Signature.update`. That avoids allocating a single `byte[]` for the whole document at the application layer. **Do not assume** every EdDSA provider uses constant RAM: some implementations buffer the message internally; measure RAM on large files with your actual JVM/provider.
+- `signFile` and `verifyFile` can be called directly from unit tests without tying signing logic to console output.
+- `KeyFactory` uses the matching encoding specs for the two key types; signing uses the private key and verification uses the public key.
+- `Files.write(..., CREATE_NEW)` refuses to overwrite existing files. If `keygen` writes the private key and then fails writing the public key, the operation is **not transactional**: clean up partial pairs so orphaned private keys are not left behind.
+- `verify` reports via stdout and **exit code**: `0` when valid; `2` when content/signature is invalid; operational errors such as missing files, bad key encoding, or unavailable algorithm/provider throw exceptions and exit abnormally. Production apps should categorize failures clearly and never log sensitive data.
+- Only `SignatureException` for malformed signatures is mapped to invalid. Do not lump I/O failures or permission errors into `INVALID`, or monitoring cannot distinguish operational failures from tampered signatures.
 
-**Lưu ý khóa:** `getEncoded()` ở ví dụ hoạt động với khóa có thể xuất từ provider điển hình. Khóa nằm trong HSM, KMS hoặc một provider khác có thể **không cho xuất private key** (`getEncoded()` có thể trả `null`). Với khóa được quản lý, hãy yêu cầu provider thực hiện chữ ký trực tiếp và dùng luồng phân quyền của hệ thống đó.
+**Key note:** `getEncoded()` works here for exportable keys from typical providers. Keys stored in an HSM, KMS, or specialized provider may **disallow private-key export** (`getEncoded()` may return `null`). With managed keys, invoke signing directly through the provider using that system's authorization flow.
 
-## 4. Chạy thử trên Java 17+
+## 4. Running on Java 17+
 
-Kiểm tra JDK:
+Check JDK:
 
 ```bash
 java -version
 javac -version
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac -encoding UTF-8 SignedFiles.java
 ```
 
-Tạo một tài liệu văn bản UTF-8 thật để ký. Ví dụ trên shell POSIX:
+Create a real UTF-8 text document to sign. Example in a POSIX shell:
 
 ```bash
-printf 'Hop dong so 42\nGia tri 100\n' > document.txt
+printf 'Contract no 42\nValue 100\n' > document.txt
 ```
 
-Ở đây ta cố tình dùng nội dung ASCII và LF để dễ tái hiện; trên PowerShell có thể tạo file tương ứng bằng API ghi UTF-8, nhưng **đừng mặc định hai công cụ tạo cùng byte** nếu một phía chèn BOM hoặc đổi line ending. Vì chữ ký phụ thuộc byte, hãy ký và xác minh đúng cùng file.
+Here we intentionally use ASCII and LF for reproducibility; on PowerShell you can create the corresponding file via UTF-8 APIs, but **never assume two tools emit identical bytes** if one inserts a BOM or swaps line endings. Because signatures depend on exact bytes, sign and verify the exact same file.
 
-Tạo cặp khóa:
+Generate a key pair:
 
 ```bash
 java SignedFiles keygen Ed25519 signer.pk8 signer.spki
@@ -303,7 +303,7 @@ java SignedFiles keygen Ed25519 signer.pk8 signer.spki
 KEYGEN Ed25519
 ```
 
-Ký tài liệu:
+Sign the document:
 
 ```bash
 java SignedFiles sign Ed25519 signer.pk8 document.txt document.sig
@@ -315,7 +315,7 @@ java SignedFiles sign Ed25519 signer.pk8 document.txt document.sig
 SIGNED Ed25519 64 bytes
 ```
 
-Xác minh chữ ký bằng **khóa công khai**:
+Verify the signature with the **public key**:
 
 ```bash
 java SignedFiles verify Ed25519 signer.spki document.txt document.sig
@@ -327,22 +327,22 @@ java SignedFiles verify Ed25519 signer.spki document.txt document.sig
 VALID
 ```
 
-Thử sửa đúng một byte bằng một file khác, để giữ nguyên tài liệu gốc:
+Modify a single byte in a separate file to keep the original document intact:
 
 ```bash
-printf 'Hop dong so 42\nGia tri 101\n' > changed.txt
+printf 'Contract no 42\nValue 101\n' > changed.txt
 java SignedFiles verify Ed25519 signer.spki changed.txt document.sig
 ```
 
-**Stdout của lần xác minh thất bại:**
+**Stdout for failed verification:**
 
 ```text
 INVALID
 ```
 
-Lệnh cuối trả mã thoát `2`; trong CI, shell hoặc script hãy coi đây là **kết quả chữ ký không đạt**. Chữ ký và public key không biến tài liệu bị sửa thành tài liệu gốc. Nếu sửa luôn `document.txt` rồi khôi phục, cần giữ bản gốc chính xác từng byte để test kết quả trở lại `VALID`.
+The final command exits with code `2`; in CI, shells, or scripts treat this as **signature verification failed**. Neither the signature nor the public key turns a modified file back into the original. If you edit `document.txt` in place and restore it, preserve the exact original bytes for verification to return `VALID` again.
 
-Đổi sang **Ed448** bằng bộ file mới và thay đúng tên thuật toán trong cả ba lệnh:
+Switch to **Ed448** using a separate set of files and updating the algorithm name in all three commands:
 
 ```bash
 java SignedFiles keygen Ed448 signer448.pk8 signer448.spki
@@ -350,7 +350,7 @@ java SignedFiles sign Ed448 signer448.pk8 document.txt document448.sig
 java SignedFiles verify Ed448 signer448.spki document.txt document448.sig
 ```
 
-**Stdout tương ứng:**
+**Corresponding stdout:**
 
 ```text
 KEYGEN Ed448
@@ -358,21 +358,21 @@ SIGNED Ed448 114 bytes
 VALID
 ```
 
-Kích thước **chữ ký thô** 64/114 byte là theo RFC 8032; tệp khóa DER không có kích thước giống hệt seed/public key thô. Nếu bộ JDK đã lược bỏ provider hoặc hệ thống bảo mật giới hạn thuật toán, có thể gặp `NoSuchAlgorithmException`; hãy kiểm tra bản phân phối JDK và provider thực tế.
+The **raw signature** sizes of 64/114 bytes match RFC 8032; DER key files do not match the sizes of raw seeds/public keys. If a stripped-down JDK omits the provider or security policy restricts the algorithm, `NoSuchAlgorithmException` may occur; verify your actual JDK distribution and providers.
 
-### 4.1. Kết quả chữ ký EdDSA có lặp lại được không?
+### 4.1. Are EdDSA Signatures Reproducible?
 
-Với biến thể Ed25519/Ed448 **pure** đúng RFC 8032, cùng private key và cùng thông điệp tạo chữ ký tất định (*deterministic*). Bạn có thể ký lại cùng nội dung và so sánh hai file chữ ký:
+For **pure** Ed25519/Ed448 per RFC 8032, the same private key and exact message produce a deterministic signature. You can re-sign the same file and compare the two signature files:
 
 ```bash
 java SignedFiles sign Ed25519 signer.pk8 document.txt document2.sig
 ```
 
-Nếu dùng cùng key, cùng file và thuật toán, `document.sig` và `document2.sig` phải có **cùng byte**. Tên tệp đầu ra khác không làm thay đổi chữ ký. Tính tất định **không đồng nghĩa** với an toàn khi khóa bí mật bị lộ hoặc khi dữ liệu ký không có phiên bản/domain rõ ràng.
+With the same key, file, and algorithm, `document.sig` and `document2.sig` must have **identical bytes**. Changing the output filename does not alter the signature. Determinism **does not imply** safety if the private key leaks or if signed messages lack explicit versioning/domain separation.
 
-### 4.2. Kiểm chứng byte thực của tài liệu
+### 4.2. Verifying Actual Document Bytes
 
-Nếu quá trình xuất tài liệu có nguy cơ chuyển encoding hoặc line endings, dùng `MessageDigest` **để quan sát fingerprint của file**, tách biệt với hoạt động ký:
+If an export pipeline risks altering encoding or line endings, use `MessageDigest` **to inspect file fingerprints**, separate from signing:
 
 ```java
 import java.nio.file.Files;
@@ -380,31 +380,31 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 
-// Trong một phương thức đã khai báo throws Exception:
+// Inside a method declaring throws Exception:
 byte[] data = Files.readAllBytes(Path.of("document.txt"));
 byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
 System.out.println(HexFormat.of().formatHex(digest));
 ```
 
-Đây là **đoạn minh họa đặt trong một lớp/phương thức Java**, không phải chương trình độc lập. Nó đọc toàn bộ file vào RAM, phù hợp để debug các file nhỏ; với file lớn có thể dùng streaming digest. SHA-256 ở đây giúp so sánh hai phiên bản byte **và không thay thế chữ ký Ed25519/Ed448**. Hàm băm không tự chứng minh ai đã tạo tài liệu.
+This is an **illustrative snippet inside a Java class/method**, not a standalone program. It loads the entire file into RAM, suitable for debugging small files; use a streaming digest for large files. SHA-256 here helps compare two byte versions **and does not replace Ed25519/Ed448 signatures**. A hash alone never proves who created a document.
 
-## 5. Kiểm thử hồi quy bằng JUnit Jupiter
+## 5. Regression Testing with JUnit Jupiter
 
-Bài kiểm thử cần xác minh **cả ca thành công và thất bại**. Các trường hợp quan trọng:
+Tests must verify **both success and failure cases**. Important scenarios:
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| Tài liệu gốc + chữ ký hợp lệ + public key đúng | `verifyFile(...) == true` |
-| Tài liệu bị sửa một byte | `false` |
-| Chữ ký gốc nhưng public key của cặp khóa khác, cùng thuật toán | `false` |
-| File rỗng được ký bởi private key đúng | `true` |
-| Ký lại cùng byte bằng cùng khóa Ed25519/Ed448 | `byte[]` chữ ký giống nhau |
-| Nạp lại public key từ SPKI DER | Vẫn xác minh đúng |
-| Chữ ký bị cắt hoặc sai định dạng | `false` hoặc `SignatureException`; cả hai đều phải được coi là không hợp lệ |
-| Khóa private/public khác họ thuật toán | Từ chối ở bước nạp khóa/khởi tạo hoặc thao tác ký/xác minh |
-| Thiếu file, sai quyền hoặc provider không hỗ trợ | Báo lỗi vận hành; không coi là xác minh thành công |
+| Original document + valid signature + matching public key | `verifyFile(...) == true` |
+| Document modified by one byte | `false` |
+| Original signature + public key from another pair, same algorithm | `false` |
+| Empty file signed by the right private key | `true` |
+| Re-signing identical bytes with the same Ed25519/Ed448 key | Identical signature `byte[]` |
+| Public key reloaded from SPKI DER | Still verifies cleanly |
+| Truncated or malformed signature | `false` or `SignatureException`; both must be treated as invalid |
+| Private/public key from wrong algorithm family | Rejected when loading/initializing or signing/verifying |
+| Missing file, permission failure, or unsupported provider | Surfaces operational error; never treated as successful verification |
 
-Thêm dependency **JUnit Jupiter** và bộ chạy JUnit Platform theo cấu hình sẵn của dự án. Ví dụ với Gradle Groovy DSL và một version JUnit được dự án quản lý:
+Add the **JUnit Jupiter** dependency and JUnit Platform runner per your project setup. Example using Gradle Groovy DSL with a project-managed JUnit version:
 
 ```groovy
 dependencies {
@@ -416,9 +416,9 @@ test {
 }
 ```
 
-Nếu dự án chưa quản lý version bằng BOM/version catalog, phải chọn một phiên bản JUnit Jupiter hiện được hỗ trợ thay vì dùng dependency thiếu version. Các đoạn sau là **tệp test JUnit**, không chạy bằng `javac` thuần nếu thiếu JUnit trên classpath.
+If the project does not manage versions via a BOM/version catalog, choose a currently supported JUnit Jupiter version rather than omitting the version. The code below is a **JUnit test file** and will not compile with plain `javac` without JUnit on the classpath.
 
-Lưu **`SignedFilesTest.java`** trong test source set, cùng package với `SignedFiles`:
+Save **`SignedFilesTest.java`** in the test source set, in the same package as `SignedFiles`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -445,7 +445,7 @@ class SignedFilesTest {
     @ValueSource(strings = {"Ed25519", "Ed448"})
     void validSignaturesAndTampering(String algorithm) throws Exception {
         Path file = tempDir.resolve(algorithm + ".txt");
-        Files.writeString(file, "Hop dong A\nGia tri: 100\n",
+        Files.writeString(file, "Contract A\nValue: 100\n",
                           StandardCharsets.UTF_8);
 
         KeyPair pair = KeyPairGenerator.getInstance(algorithm)
@@ -458,25 +458,25 @@ class SignedFilesTest {
         assertTrue(SignedFiles.verifyFile(
                 algorithm, pair.getPublic(), file, signature));
 
-        // Pure Ed25519/Ed448 là tất định với cùng khóa và byte.
+        // Pure Ed25519/Ed448 is deterministic for the same key and bytes.
         assertArrayEquals(signature,
                 SignedFiles.signFile(algorithm, pair.getPrivate(), file));
 
-        // Một public key khác không xác minh được chữ ký cũ.
+        // Another public key cannot verify the original signature.
         KeyPair other = KeyPairGenerator.getInstance(algorithm)
                                        .generateKeyPair();
         assertFalse(SignedFiles.verifyFile(
                 algorithm, other.getPublic(), file, signature));
 
-        // Nạp lại public key từ SubjectPublicKeyInfo DER.
+        // Reload public key from SubjectPublicKeyInfo DER.
         PublicKey decoded = KeyFactory.getInstance(algorithm)
                 .generatePublic(new X509EncodedKeySpec(
                         pair.getPublic().getEncoded()));
         assertTrue(SignedFiles.verifyFile(
                 algorithm, decoded, file, signature));
 
-        // Thay nội dung dù chỉ một con số.
-        Files.writeString(file, "Hop dong A\nGia tri: 101\n",
+        // Alter content even by a single digit.
+        Files.writeString(file, "Contract A\nValue: 101\n",
                           StandardCharsets.UTF_8);
         assertFalse(SignedFiles.verifyFile(
                 algorithm, pair.getPublic(), file, signature));
@@ -506,94 +506,94 @@ class SignedFilesTest {
 }
 ```
 
-Giải thích `rejectsUnexpectedAlgorithm`: `signFile()` kiểm tra thuật toán ngay khi gọi `Signature.getInstance(checkedAlgorithm(...))`, **trước** khi truy cập private key hoặc file, nên ném `IllegalArgumentException` ổn định. Test này kiểm tra cơ chế chỉ cho phép Ed25519/Ed448, không cần một file thật.
+Explanation of `rejectsUnexpectedAlgorithm`: `signFile()` validates the algorithm inside `Signature.getInstance(checkedAlgorithm(...))`, **before** touching the private key or file, so it reliably throws `IllegalArgumentException`. This tests the allowlist restricting algorithms to Ed25519/Ed448 without requiring a real file.
 
-**Tính năng kiểm thử quan trọng:**
+**Important test features:**
 
-- `@TempDir` tạo thư mục tạm để các test độc lập và tự dọn sau khi chạy.
-- `@ParameterizedTest` chạy cùng phép kiểm chứng cho **cả Ed25519 và Ed448**, tránh chỉ kiểm tra một thuật toán nhưng tuyên bố chương trình hỗ trợ cả hai.
-- Test `validSignaturesAndTampering` chứng minh đúng key/content → `true`; sai key/sửa content → `false`.
-- Test signature deterministic chỉ áp dụng cho các biến thể pure đang dùng; không mở rộng tuyên bố đó sang mọi thuật toán chữ ký số khác.
-- Empty file được ký hợp lệ, vì EdDSA xử lý thông điệp có độ dài 0 theo RFC 8032.
+- `@TempDir` creates a temporary directory so tests stay isolated and clean up afterward.
+- `@ParameterizedTest` runs identical checks for **both Ed25519 and Ed448**, avoiding testing only one algorithm while claiming support for both.
+- `validSignaturesAndTampering` proves right key/content -> `true`; wrong key/tampered content -> `false`.
+- The deterministic-signature check applies only to the pure variants used here; do not generalize that claim to every digital signature algorithm.
+- Empty files sign validly, since EdDSA handles zero-length messages per RFC 8032.
 
-Một test bổ sung đáng làm khi tích hợp thực tế là xác minh ở **hai tiến trình** hoặc **hai service** khác nhau sau khi chuyển public key và chữ ký theo giao thức. Việc gọi `verifyFile()` trong cùng JVM chủ yếu kiểm chứng API; test tích hợp mới xác nhận encoding, phân phối khóa, metadata và file bytes qua mạng/đĩa được giữ nguyên.
+A valuable additional test in real integration is verifying in **two separate processes** or **two services** after transmitting the public key and signature over the protocol. Calling `verifyFile()` in the same JVM primarily validates the API; integration tests verify that encoding, key distribution, metadata, and file bytes survive transport/storage intact.
 
-## 6. Thiết kế gói dữ liệu ký để hai hệ thống hiểu nhau
+## 6. Designing Signed Payloads So Two Systems Agree
 
-Ba thành phần cốt lõi phải được giữ nguyên:
+Three core components must remain intact:
 
-1. **Tài liệu hoặc hash đã được quy định đúng trong giao thức** (ở bài này là tài liệu byte-thô; không ký hash rời).
-2. **Chữ ký**, dưới dạng byte array; nếu truyền qua JSON thì mã hóa Base64 của **chính chữ ký thô**, không phải một chữ ký khác do serializer tạo.
-3. **Thuật toán và thông tin định danh khóa công khai đáng tin** để bên nhận biết phải dùng Ed25519 hay Ed448 và khóa nào.
+1. **The document or protocol-specified hash** (in this exercise, raw document bytes; do not sign a detached hash).
+2. **The signature**, as a byte array; when sent over JSON, Base64-encode the **exact raw signature**, not an altered representation produced by a serializer.
+3. **The algorithm and trusted public-key identifier** so the recipient knows whether to use Ed25519 or Ed448 and which key to select.
 
-Một manifest giả định:
+An illustrative manifest:
 
 ```json
 {
   "signatureAlgorithm": "Ed25519",
   "keyId": "signing-key-v3",
   "signatureEncoding": "base64",
-  "signature": "<base64-cua-64-byte-chu-ky>"
+  "signature": "<base64-of-64-byte-signature>"
 }
 ```
 
-Đây là **ví dụ hình dạng dữ liệu**, không phải chữ ký thật và không tự định nghĩa một chuẩn file ký. Một gói triển khai có thể bổ sung `contentType`, `documentVersion`, `signedAt` và chính sách xác minh. `keyId` chỉ dùng để **chọn** khóa từ kho đã tin cậy; không chấp nhận một public key tùy ý từ chính manifest không xác thực rồi suy luận người gửi đáng tin. Các trường metadata nào cần chống sửa đổi phải được đưa vào **chính dữ liệu được ký** theo đặc tả giao thức. Ở bài demo chỉ các **byte của document** được ký: sửa metadata bên ngoài mà không sửa document sẽ không làm chữ ký document thất bại.
+This is an **illustrative data shape**, not a real signature and not a formal signed-file specification. A production envelope may add `contentType`, `documentVersion`, `signedAt`, and verification policy. `keyId` is only for **selecting** a key from a trusted store; never accept an arbitrary public key embedded in an untrusted manifest and conclude the sender is trusted. Any metadata fields that must resist tampering must be included in the **signed data itself** per protocol specification. In this demo, only the **document bytes** are signed: modifying external metadata without altering the document will not invalidate the document signature.
 
-### 6.1. Chuẩn hóa dữ liệu khi ký JSON, XML hoặc PDF
+### 6.1. Canonicalization When Signing JSON, XML, or PDF
 
-- **JSON:** thứ tự trường, dấu cách và biểu diễn Unicode có thể khác nhau sau khi serialize. Nếu hai hệ thống muốn ký “cùng nội dung logic”, phải thống nhất một chuẩn canonical JSON, chẳng hạn một chuẩn được cả hai bên hỗ trợ, thay vì tự `toString()` theo từng thư viện.
-- **XML:** namespace và whitespace có ngữ nghĩa riêng; cần chuẩn hóa đúng chuẩn chữ ký XML nếu hệ thống yêu cầu.
-- **PDF:** nhiều thao tác lưu/chèn metadata tạo byte mới. Chữ ký PDF có quy tắc byte range và cấu trúc riêng; ký toàn bộ byte PDF bằng `SignedFiles` **không tự tạo chữ ký PDF hiển thị trong phần mềm đọc PDF**.
+- **JSON:** field order, whitespace, and Unicode representations can differ after serialization. If two systems want to sign "the same logical content", agree on a canonical JSON standard supported by both sides rather than relying on library-specific `toString()`.
+- **XML:** namespaces and whitespace carry distinct semantics; apply XML signature canonicalization if required by the system.
+- **PDF:** many save/metadata operations create new bytes. PDF signatures have specific byte-range and structure rules; signing the entire PDF file with `SignedFiles` **does not produce a PDF signature displayed inside PDF viewers**.
 
-Trong chương trình thực hành, tệp được ký là **byte file nguyên trạng**. Đây là một chữ ký tách rời (*detached signature*): `document.sig` nằm ngoài `document.txt`. Để tích hợp với định dạng tài liệu có đặc tả chữ ký riêng, phải dùng hoặc tuân theo đặc tả đó.
+In this exercise, what gets signed is **raw file bytes**. This is a **detached signature**: `document.sig` lives outside `document.txt`. To integrate with document formats that define embedded signature specs, follow or use those specifications.
 
-### 6.2. Phân phối và luân chuyển public key
+### 6.2. Public-Key Distribution and Rotation
 
-Hãy lưu khóa trong một danh mục có `keyId`, thuật toán, trạng thái và thời điểm còn hiệu lực. Khi luân chuyển khóa, cần giữ bản public key cũ theo chính sách để xác minh tài liệu đã ký trước đây, đồng thời không tiếp tục cho phép ký bằng khóa đã hết hiệu lực hoặc đã bị lộ. Chữ ký có thể **hợp lệ toán học** ngay cả khi khóa đã bị thu hồi; quyết định **chấp nhận** còn phụ thuộc chính sách tin cậy và thời gian ký được xác thực.
+Maintain keys in a registry with `keyId`, algorithm, status, and validity window. During key rotation, retain older public keys per policy to verify previously signed documents while disallowing new signatures from expired or compromised keys. A signature can remain **mathematically valid** even after key revocation; **acceptance** also depends on trust policy and authenticated signing time.
 
-Không lấy fingerprint/public key từ cùng nguồn không tin cậy với tài liệu rồi gọi đó là xác minh nguồn gốc. Nếu cần gắn người ký với một danh tính, dùng kênh phân phối khóa đã xác thực hoặc một hạ tầng chứng thư đáng tin.
+Never fetch a fingerprint/public key from the same untrusted source as the document and treat that as origin verification. To bind a signer to an identity, use an authenticated distribution channel or a trusted certificate infrastructure.
 
-## 7. Các lỗi phổ biến khi triển khai
+## 7. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Dùng private key để xác minh hoặc public key để ký | API lỗi hoặc không thực hiện được thao tác | `initSign(privateKey)`, `initVerify(publicKey)` |
-| Đổi LF thành CRLF, thêm BOM hoặc sửa một ký tự | Chữ ký cũ không còn hợp lệ | Ký/xác minh byte nguyên trạng; test encoding |
-| Tự hash tài liệu ở bên ký, bên nhận xác minh byte gốc | Giao thức hai phía không tương đương | Thống nhất chính xác message bytes trước khi ký |
-| Tin public key lấy từ chính đối tượng chưa được xác thực | Kẻ tấn công có thể thay cả nội dung, chữ ký và khóa | Liên kết `keyId` với trust store đáng tin |
-| Nhầm `Ed25519` với `X25519` | Sai mục đích và không tương thích thuật toán | Chỉ dùng tên `Ed25519`/`Ed448` trong JCA chữ ký |
-| Coi SPKI `.spki` là certificate | Không có chuỗi tin cậy hay danh tính được chứng thực | Phân biệt public-key encoding và X.509 certificate |
-| Đưa private PKCS#8 chưa mã hóa lên Git/CI | Mất khóa bí mật, ai có khóa cũng có thể ký | Keystore/KMS/HSM, phân quyền và kiểm soát secret |
-| Chuyển raw signature sang định dạng riêng mà không mô tả | Bên nhận không thể verify | Chuẩn hóa Base64/DER/PEM/metadata theo hợp đồng |
-| Dùng kết quả `verify == true` như bằng chứng timestamp hoặc quyền ký | Quyết định nghiệp vụ sai | Kiểm tra chính sách khóa, nguồn cấp khóa và thời điểm được chứng thực |
-| Dùng một `Signature` chung giữa nhiều request/luồng | Trạng thái ký/xác minh bị trộn | Khởi tạo `Signature` riêng theo yêu cầu |
-| Giả định `update` theo buffer là không tốn RAM | Có thể thiếu bộ nhớ với file rất lớn ở provider cụ thể | Benchmark/giám sát memory và kiểm tra giới hạn provider |
-| Chấp nhận exception từ việc đọc file như một chữ ký “INVALID” | Che lỗi triển khai hoặc storage | Phân loại lỗi I/O, lỗi khóa và xác minh sai |
-| Sao chép hướng dẫn yêu cầu preview/incubator từ bản JDK cũ | Cấu hình thừa hoặc không khởi động | EdDSA JCA đã là API chuẩn từ JDK 15; xác nhận hỗ trợ trên JVM hiện dùng |
+| Using private key to verify or public key to sign | API failure or invalid operation | `initSign(privateKey)`, `initVerify(publicKey)` |
+| Converting LF to CRLF, adding BOM, or altering one char | Prior signature stops verifying | Sign/verify exact bytes; test encodings |
+| Hashing document on signer side while verifier checks raw bytes | Two-party protocol mismatch | Agree on exact signed message bytes |
+| Trusting a public key taken from the untrusted payload itself | Attacker can replace content, signature, and key | Resolve `keyId` against a trusted store |
+| Confusing `Ed25519` with `X25519` | Wrong purpose and algorithm incompatibility | Use `Ed25519`/`Ed448` names for JCA signatures |
+| Treating SPKI `.spki` as a certificate | No trust chain or certified identity | Distinguish public-key encoding from X.509 certificates |
+| Committing unencrypted PKCS#8 private keys to Git/CI | Key compromise; anyone with key can sign | Use keystore/KMS/HSM, access control, secret scanning |
+| Re-encoding raw signatures into custom format undocumented | Verifier cannot verify | Standardize Base64/DER/PEM/metadata by contract |
+| Treating `verify == true` as proof of timestamp or authority | Flawed business decisions | Check key policy, key provenance, and authenticated time |
+| Sharing one `Signature` instance across requests/threads | Signing/verification state corruption | Create a fresh `Signature` per operation |
+| Assuming buffered `update` uses zero extra RAM | Very large files may exhaust memory in certain providers | Benchmark/monitor memory and check provider limits |
+| Treating file-read exceptions as `"INVALID"` signature | Masks deployment or storage failures | Separate I/O, key errors, and invalid signatures |
+| Copying preview/incubator flags from old JDK guides | Unnecessary configuration or startup failures | EdDSA JCA is standard since JDK 15; verify on target JVM |
 
-## 8. Checklist hoàn thành và mở rộng bài tập
+## 8. Completion Checklist and Follow-up Exercises
 
-- [ ] Có một JDK 17+ hỗ trợ Ed25519/Ed448 trong cấu hình provider thực tế.
-- [ ] Tạo hai cặp khóa **riêng** để kiểm tra cả khóa đúng và khóa sai.
-- [ ] Ký và xác minh **cùng byte tài liệu**, bao gồm cả newline ở cuối.
-- [ ] Chỉnh một chữ số hoặc một byte trong bản sao tài liệu → xác minh `INVALID`.
-- [ ] Chạy Ed25519 và Ed448, kiểm tra độ dài chữ ký 64 và 114 byte.
-- [ ] Xác minh từ **public key khôi phục bằng SPKI DER** ở tiến trình chạy khác.
-- [ ] Thử tài liệu rỗng và ký lặp cùng nội dung; có test bảo vệ các bất biến.
-- [ ] Không in hoặc commit private key và không gọi API ký cho dữ liệu không được phép ký.
-- [ ] Ghi rõ định dạng và nguồn tin cậy của public key, không đánh đồng việc verify với xác minh danh tính.
-- [ ] Khi làm production, chuyển khỏi tệp PKCS#8 chưa mã hóa sang hệ quản lý khóa có kiểm soát.
-- [ ] Theo dõi lỗi key/algorithm/provider và version giao thức khi triển khai đa hệ thống.
+- [ ] Have a JDK 17+ supporting Ed25519/Ed448 in the active provider configuration.
+- [ ] Generated two **distinct** key pairs to test both matching and mismatching keys.
+- [ ] Signed and verified the **exact document bytes**, including trailing newlines.
+- [ ] Edited one digit or byte in a copy of the document -> verified `INVALID`.
+- [ ] Ran both Ed25519 and Ed448, confirming signature lengths of 64 and 114 bytes.
+- [ ] Verified in another process using the **public key restored from SPKI DER**.
+- [ ] Tested an empty document and re-signing identical content, with tests guarding invariants.
+- [ ] Never printed or committed private keys and never signed unauthorized data.
+- [ ] Documented public-key format and trust source without equating verification with identity proof.
+- [ ] For production, migrated off unencrypted PKCS#8 files to controlled key management.
+- [ ] Tracked key/algorithm/provider errors and protocol versions across multi-system deployments.
 
-**Bài tập tự làm:** đổi tên thư mục đích và thử xác minh từ một JVM mới; thử sửa một byte ngay giữa tệp, thêm LF cuối, và dùng public key của cặp khóa khác. Sau đó bổ sung `keyId` từ một kho khóa tin cậy và viết test chứng minh rằng khi `keyId` sai hoặc khóa đã bị thu hồi, hệ thống **từ chối** tài liệu dù chữ ký có thể đúng về mặt toán học.
+**Self-directed exercise:** rename the target directory and verify from a fresh JVM process; try flipping a byte in the middle of the file, appending a trailing LF, and verifying with a public key from another key pair. Then add `keyId` lookup from a trusted store and write a test proving that when `keyId` is wrong or a key has been revoked, the system **rejects** the document even when the signature is mathematically valid.
 
-## 9. Tài liệu chính thức và tiêu chuẩn
+## 9. Official Documentation and Standards
 
 - [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA), JDK 15](https://openjdk.org/jeps/339).
 - [RFC 8032 — Edwards-Curve Digital Signature Algorithm: Ed25519 and Ed448](https://www.rfc-editor.org/rfc/rfc8032).
 - [Java SE 25 — Security Standard Algorithm Names: Ed25519, Ed448, EdDSA](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html).
 - [Java SE 25 — `Signature`: initSign, update, sign, initVerify, verify](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html).
-- [Java SE 25 — `KeyFactory`: khôi phục khóa từ key specifications](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyFactory.html).
-- [Java SE 25 — `KeyPairGenerator` và quy trình tạo khóa](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyPairGenerator.html).
+- [Java SE 25 — `KeyFactory`: restoring keys from key specifications](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyFactory.html).
+- [Java SE 25 — `KeyPairGenerator` and key generation workflow](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyPairGenerator.html).
 
-**Kết quả cốt lõi:** thực hành ký file bằng Ed25519/Ed448 không khó khi dùng API chuẩn của Java. Độ tin cậy của hệ thống nằm ở việc bảo toàn **đúng byte tài liệu**, quản lý private key, phân phối đúng public key và kiểm thử cả ca hợp lệ lẫn ca bị sửa. Chữ ký hợp lệ là một kiểm chứng mật mã; quyết định tin người ký vẫn cần một chính sách riêng.
+**Core takeaway:** signing files with Ed25519/Ed448 is straightforward using Java's standard APIs. System reliability rests on preserving **exact document bytes**, safeguarding private keys, distributing the right public keys, and testing both valid and tampered cases. A valid signature is a cryptographic check; trusting the signer still requires an explicit policy.

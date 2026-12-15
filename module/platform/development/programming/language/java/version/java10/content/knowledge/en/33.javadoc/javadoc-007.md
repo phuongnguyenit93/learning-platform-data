@@ -1,79 +1,79 @@
-# Javadoc `--override-methods`: phân biệt chế độ `summary` và `detail` (Java 10+)
+# Javadoc `--override-methods`: Distinguishing `summary` and `detail` Modes (Java 10+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi sinh tài liệu API Java, một lớp con có thể **ghi đè (override)** rất nhiều phương thức từ lớp cha hoặc interface. Không phải lần override nào cũng thay đổi **hợp đồng API**: có phương thức chỉ tối ưu implementation nhưng giữ nguyên ý nghĩa, còn có phương thức bổ sung hành vi/điều kiện riêng cần người đọc thấy rõ.
+When generating Java API documentation, a subclass may **override** many methods from a superclass or interface. Not every override changes the **API contract**: some methods only optimize the implementation while keeping the meaning unchanged, whereas others add distinct behavior or conditions that readers need to see clearly.
 
-Javadoc cung cấp tùy chọn chuẩn của **standard doclet**:
+Javadoc provides a standard option in the **standard doclet**:
 
 ```bash
 javadoc --override-methods detail ...
 javadoc --override-methods summary ...
 ```
 
-Hai chế độ điều khiển **cách trình bày các phương thức được override** trên trang tài liệu HTML được sinh ra.
+The two modes control **how overridden methods are presented** on the generated HTML documentation page.
 
-- `detail`: trình bày phương thức override trong **phần chi tiết** của lớp, kể cả nhiều phương thức không thay đổi mô tả/hợp đồng. **Đây là mặc định**.
-- `summary`: cho phép **thu gọn các override không làm thay đổi đặc tả API** về cách hiển thị tổng quan/nhóm phương thức thừa kế, giúp trang lớp con đỡ lặp lại nội dung. **Những override có đặc tả riêng vẫn có thể xuất hiện trong Method Details**.
-- Tùy chọn này chỉ đổi **đầu ra tài liệu của standard doclet**; nó **không** sửa mã nguồn, không đổi dispatch tại runtime, không loại bỏ phương thức khỏi `.class` và không biến override thành inheritance.
-- `summary` **không** có nghĩa “chỉ tạo trang tóm tắt, bỏ mọi phần chi tiết”; `detail` cũng **không** có nghĩa “sinh tài liệu cho cả private methods”.
+- `detail`: presents overridden methods in the **details section** of the class, including many methods that do not change description or contract. **This is the default**.
+- `summary`: allows **collapsing overrides that do not change the API specification** into the overview/inherited-method presentation, keeping subclass pages less repetitive. **Overrides with their own specification can still appear in Method Details**.
+- This option changes only the **documentation output of the standard doclet**; it **does not** modify source code, alter runtime dispatch, remove methods from `.class` files, or turn overriding into mere inheritance.
+- `summary` **does not** mean "generate only a summary page and drop all detail sections"; `detail` likewise **does not** mean "document private methods too".
 
-Đây là cách sử dụng **vẫn được Oracle JDK 25 document hóa và chạy được trên JDK 24**. Bài tập thực nghiệm có đầy đủ mã Java 17+, ba lệnh `javadoc`, cách đọc HTML, một chương trình tự kiểm tra và kết quả đã xác minh.
+This usage is **still documented in Oracle JDK 25 and runnable on JDK 24**. The hands-on exercise includes complete Java 17+ code, three `javadoc` commands, instructions for reading the HTML, a self-verification program, and verified output.
 
-**Điểm mấu chốt:** muốn kiểm soát tài liệu của lớp nhiều override, trước hết phải phân biệt **override giữ nguyên specification** với **override bổ sung specification riêng**. Hai chế độ không đơn giản là bật/tắt toàn bộ phần Method Detail.
+**Key takeaway:** to control documentation for a class with many overrides, first distinguish **overrides that preserve the specification** from **overrides that add their own specification**. The two modes are not simply an on/off toggle for the entire Method Detail section.
 
-## 2. Vì sao Javadoc cần tùy chọn này?
+## 2. Why Does Javadoc Need This Option?
 
-Xét một thư viện có lớp cơ sở `BaseService` cung cấp 30 phương thức. Lớp con `SpecialService` override 20 phương thức để ghi log, caching hoặc tối ưu hiệu năng nhưng **không thay đổi hợp đồng**; đồng thời nó override thêm một phương thức mà **hành vi được công bố khác**.
+Consider a library with a base class `BaseService` providing 30 methods. A subclass `SpecialService` overrides 20 methods for logging, caching, or performance tuning **without changing the contract**; at the same time, it overrides one more method whose **published behavior differs**.
 
-Nếu mọi override đều có khu vực chi tiết giống nhau, trang Javadoc của lớp con có thể dài và gây khó tìm các thay đổi thực sự đáng chú ý.
+If every override gets an identical detail block, the subclass's Javadoc page becomes long and obscures changes that actually matter.
 
-Vì vậy standard doclet cho phép lựa chọn một cách diễn đạt:
+Accordingly, the standard doclet lets you choose how they are presented:
 
 ```text
-Tài liệu lớp con SpecialService
+Subclass SpecialService documentation
 |
 +-- Method Summary
 |     |
-|     +-- Các phương thức lớp con cung cấp
-|     +-- Các phương thức được kế thừa / override theo cách trình bày
+|     +-- Methods provided by the subclass
+|     +-- Inherited / overridden methods per presentation mode
 |
 +-- Method Details
       |
-      +-- detail: override giữ nguyên spec cũng có detail
-      +-- summary: override giữ nguyên spec có thể được thu gọn
-      +-- cả hai: override có spec riêng vẫn được mô tả chi tiết
-      +-- cả hai: phương thức mới của lớp con có detail
+      +-- detail: spec-preserving overrides also get details
+      +-- summary: spec-preserving overrides can be collapsed
+      +-- both: overrides with custom spec still receive detailed docs
+      +-- both: new subclass methods get details
 ```
 
-Sơ đồ chỉ mô tả ý nghĩa, không cam kết Javadoc HTML luôn có đúng một bảng hoặc tiêu đề tiếng Anh giống nhau. **Phiên bản JDK khác có thể đổi CSS, tab, anchor, heading**, nhưng hợp đồng của tùy chọn và mục đích học bài vẫn như trên.
+This diagram illustrates meaning, not a promise that Javadoc HTML always uses identical tables or English headings. **Different JDK versions may change CSS, tabs, anchors, and headings**, yet the option's contract and learning goals remain as above.
 
-### Đối tượng sử dụng
+### Intended Audience
 
-- Người viết thư viện muốn trang API của lớp con **ngắn và dễ tập trung**.
-- Người làm tài liệu cần **so sánh Javadoc** trước và sau khi chuyển mode.
-- Đội CI/CD muốn sinh API reference có layout nhất quán.
-- Người bảo trì cần biết **khi nào một override cần bổ sung tài liệu riêng**, tránh ẩn thay đổi hành vi quan trọng.
-- Người học Java 10 muốn hiểu một khả năng Javadoc được bổ sung trong giai đoạn Java 10 và vẫn dùng được trong JDK hiện hành.
+- Library authors wanting subclass API pages to stay **concise and focused**.
+- Documentation maintainers needing to **compare Javadoc** before and after switching modes.
+- CI/CD teams generating API references with consistent layout.
+- Maintainers needing to know **when an override requires dedicated documentation**, avoiding hiding important behavioral changes.
+- Java 10 learners wanting to understand a Javadoc capability introduced in the Java 10 timeframe that remains usable in modern JDKs.
 
-Không nên chọn chế độ dựa trên tên flag mà không xem HTML thực; với thư viện public API, **trải nghiệm đọc tài liệu** mới là tiêu chí.
+Do not pick a mode based solely on the flag name without inspecting actual HTML; for public library APIs, **reading experience** is the deciding criterion.
 
-## 3. Cú pháp hiện hành và giá trị hợp lệ
+## 3. Current Syntax and Valid Values
 
-Trong tài liệu Oracle JDK 25, cú pháp của standard doclet:
+In Oracle JDK 25 documentation, the standard doclet syntax is:
 
 ```text
 --override-methods (detail|summary)
 ```
 
-Nó có đúng hai mode:
+It has exactly two modes:
 
-| Mode | Ý nghĩa | Thực trạng |
+| Mode | Meaning | Status |
 | --- | --- | --- |
-| `detail` | Tài liệu phương thức override trong phần chi tiết, kể cả các override chỉ kế thừa mô tả | **Mặc định** |
-| `summary` | Giảm chi tiết lặp lại cho override không đổi đặc tả; nhóm/tóm tắt thay thế | **Tùy chọn chủ động** |
+| `detail` | Documents overridden methods in the details section, including overrides that only inherit descriptions | **Default** |
+| `summary` | Reduces repetitive details for spec-preserving overrides; groups/summarizes instead | **Opt-in option** |
 
-Các lệnh đều dùng được với standard doclet được kiểm chứng:
+All commands work with the verified standard doclet:
 
 ```bash
 javadoc -d docs-detail --override-methods detail ...
@@ -81,58 +81,58 @@ javadoc -d docs-summary --override-methods summary ...
 javadoc -d docs-default ...
 ```
 
-Ở đây `...` đại diện các tham số source/package hợp lệ, không phải ký tự cần gõ nguyên vào terminal.
+Here `...` represents valid source/package arguments, not literal characters to type into the terminal.
 
-Cách viết GNU-style với dấu bằng cũng được Javadoc hiện hành hỗ trợ cho các long options:
+GNU-style syntax with an equals sign is also supported by modern Javadoc for long options:
 
 ```bash
 javadoc --override-methods=summary -d docs-summary ...
 ```
 
-**Không bỏ giá trị mode**, và không tự đặt `all`/`none`/`full` làm mode thứ ba. Nếu cung cấp giá trị không được chấp nhận, tool sẽ báo lỗi sử dụng, chứ không im lặng chọn mode khác.
+**Do not omit the mode value**, and do not invent `all`/`none`/`full` as a third mode. Supplying an unaccepted value causes the tool to report a usage error rather than silently choosing another mode.
 
-**Lưu ý thuật ngữ lịch sử:** tài liệu phát hành JDK 10 từng nhắc cách viết cũ `--overridden-methods`. Trong bài học và lệnh cho **JDK hiện hành**, hãy theo đúng tên đang được launcher manual công bố: **`--override-methods`**. Không khuyến nghị sao chép syntax từ tài liệu cũ mà không kiểm tra JDK đang chạy.
+**Historical terminology note:** JDK 10 release notes once mentioned an older spelling `--overridden-methods`. In this lesson and commands for **modern JDKs**, follow the exact name published in the launcher manual: **`--override-methods`**. Do not copy syntax from old documents without checking the running JDK.
 
-## 4. `detail` — chế độ mặc định
+## 4. `detail` — The Default Mode
 
-Lệnh:
+Command:
 
 ```bash
 javadoc --override-methods detail -d docs-detail \
         -sourcepath src sample
 ```
 
-Ở chế độ `detail`, các override của lớp con được mô tả trong **Method Details**. Người đọc có thể thấy chữ ký, mô tả, tham số/trả về và liên kết về phương thức mà nó ghi đè theo dữ liệu của standard doclet.
+In `detail` mode, subclass overrides are documented in **Method Details**. Readers can see the signature, description, parameters/return, and links back to the overridden method per standard doclet data.
 
-Điều này thuận tiện khi:
+This is convenient when:
 
-- Cần xem **từng phương thức override** mà không phụ thuộc cách nhóm summary.
-- Muốn audit tài liệu lớp con theo method declaration.
-- Đội duy trì API quen đọc vùng “Overrides” hoặc “Specified by” trong Method Details.
-- Muốn bảo toàn layout chi tiết mặc định khi so sánh bằng hình hoặc HTML.
+- You want to inspect **every overridden method** independently of summary grouping.
+- You want to audit subclass documentation by method declaration.
+- The API maintenance team is accustomed to reading "Overrides" or "Specified by" inside Method Details.
+- You want to preserve default detail layout when comparing visually or via HTML.
 
-**Không đồng nghĩa** tất cả phương thức *được kế thừa nhưng không hề được override* của lớp con cũng xuất hiện thành từng đoạn chi tiết trong trang lớp con. Các phương thức đó thường được liên kết đến trang khai báo gốc ở superclass/interface. Cần phân biệt **overridden** với **inherited unchanged**.
+**This does not mean** every method *inherited without being overridden* by the subclass also gets its own detail block on the subclass page. Those methods typically link back to the original declaration page on the superclass/interface. Distinguish **overridden** from **inherited unchanged**.
 
-Nếu không truyền option, default là `detail`:
+When the option is omitted, the default is `detail`:
 
 ```bash
 javadoc -d docs-default -sourcepath src sample
 ```
 
-Không nên khẳng định HTML của hai lệnh luôn **byte-for-byte giống nhau**: time stamps, liên kết vị trí output, metadata và các lựa chọn khác có thể tạo khác biệt. Điều đáng kiểm tra là **cách bố trí overridden methods**.
+Do not claim the HTML from those two commands is always **byte-for-byte identical**: timestamps, output path links, metadata, and other flags can introduce differences. What to check is the **layout of overridden methods**.
 
-## 5. `summary` — thu gọn override không đổi đặc tả
+## 5. `summary` — Collapsing Spec-Preserving Overrides
 
-Lệnh:
+Command:
 
 ```bash
 javadoc --override-methods summary -d docs-summary \
         -sourcepath src sample
 ```
 
-Với một override **chỉ thừa hưởng hợp đồng tài liệu cũ**, Javadoc có thể nhóm nó vào khu vực phương thức kế thừa hoặc hiển thị nó như một mục summary thay vì tạo **Method Details** riêng cho lớp con.
+For an override that **simply inherits the existing documentation contract**, Javadoc can group it into the inherited-methods region or display it as a summary entry instead of creating a dedicated **Method Details** block on the subclass.
 
-Ví dụ một lớp con giữ nguyên tác dụng `normalize(String)` của lớp cha:
+For example, a subclass preserving the superclass's `normalize(String)` behavior:
 
 ```java
 /** {@inheritDoc} */
@@ -142,9 +142,9 @@ public String normalize(String value) {
 }
 ```
 
-Đây là một phương thức **minh họa trong lớp con**. Nếu documentation comment của lớp cha đã mô tả đầy đủ cách normalize, override này có thể không cần viết lại cùng hợp đồng ở phần chi tiết.
+This is an **illustrative method in the subclass**. If the superclass's documentation comment already fully describes how normalization works, this override need not repeat the same contract in the details section.
 
-**Nhưng** với override viết **specification riêng**, ví dụ:
+**However**, for an override with a **custom specification**, for example:
 
 ```java
 /**
@@ -158,22 +158,22 @@ public String mode() {
 }
 ```
 
-standard doclet vẫn có thể giữ **Method Details** cho phương thức đó ngay cả khi mode là `summary`, vì nội dung này không đơn thuần là lặp lại từ lớp cha.
+the standard doclet can still retain **Method Details** for that method even in `summary` mode, because this content is not simply a repetition from the superclass.
 
-**Đây là sự khác biệt quan trọng nhất của bài:** `summary` không phải quy tắc xóa tất cả đoạn chi tiết của tất cả method có `@Override`.
+**This is the most important distinction in this lesson:** `summary` is not a rule that deletes detail blocks for every method bearing `@Override`.
 
-Trong thực nghiệm JDK 24 bên dưới, `normalize(String)` được thu gọn, nhưng `mode()` vẫn được trình bày chi tiết. `extra()` là phương thức hoàn toàn mới và cũng vẫn có chi tiết.
+In the JDK 24 experiment below, `normalize(String)` was collapsed, whereas `mode()` remained detailed. `extra()` is a brand-new method and also kept its details.
 
-## 6. Ba khái niệm dễ nhầm: override, inherited method và Javadoc inheritance
+## 6. Three Easily Confused Concepts: Override, Inherited Method, and Javadoc Inheritance
 
-| Khái niệm | Xảy ra ở đâu? | Ý nghĩa |
+| Concept | Where It Happens | Meaning |
 | --- | --- | --- |
-| **Java overriding** | Ngôn ngữ/JVM | Lớp con cung cấp implementation cho instance method tương ứng |
-| **Inherited but not overridden** | Quan hệ lớp/interface | Lớp con dùng phương thức có sẵn, không khai báo lại |
-| **Javadoc comment inheritance** | Công cụ tài liệu | Mượn mô tả, `@param`, `@return`, `@throws` từ declaration được override nếu hợp lệ |
-| **`--override-methods`** | Standard doclet | Quyết định cách bố trí HTML của overridden methods |
+| **Java overriding** | Language/JVM | Subclass provides an implementation for the corresponding instance method |
+| **Inherited but not overridden** | Class/interface relationship | Subclass uses the existing method without redeclaring it |
+| **Javadoc comment inheritance** | Documentation tool | Borrows description, `@param`, `@return`, `@throws` from the overridden declaration when eligible |
+| **`--override-methods`** | Standard doclet | Controls HTML layout of overridden methods |
 
-Ví dụ:
+Example:
 
 ```java
 class Base {
@@ -186,15 +186,15 @@ class Child extends Base {
 }
 ```
 
-`Child.name()` là **override**; `Child.tag()` là **method được kế thừa nhưng không override**.
+`Child.name()` is an **override**; `Child.tag()` is an **inherited but non-overridden method**.
 
-Tùy chọn Javadoc không sửa điều đó. Nếu ở `summary` và HTML của `Child` không còn một khối `Method Details` cho `name()`, bản thân mã Java **vẫn override** và runtime dispatch **vẫn gọi implementation của Child** theo quy tắc Java.
+The Javadoc option does not change that. Even if in `summary` mode `Child`'s HTML no longer has a `Method Details` block for `name()`, the Java code **still overrides** it and runtime dispatch **still invokes `Child`'s implementation** per Java rules.
 
-**Không dùng hình thức Javadoc để suy ra bytecode/API symbol đã bị xóa.** Để kiểm tra binary API, dùng build/tests, `javap` hoặc API compatibility checker phù hợp. Javadoc ở đây chỉ sinh mô tả HTML.
+**Do not infer from Javadoc formatting that bytecode/API symbols were removed.** To inspect binary APIs, use builds/tests, `javap`, or an appropriate API compatibility checker. Javadoc here only generates HTML descriptions.
 
-## 7. Vai trò của `@Override` và `{@inheritDoc}`
+## 7. Roles of `@Override` and `{@inheritDoc}`
 
-Hai cú pháp rất khác nhau:
+These two syntaxes are very different:
 
 ### `@Override`
 
@@ -205,9 +205,9 @@ public String normalize(String value) {
 }
 ```
 
-Đây là **annotation** được compiler kiểm tra để xác nhận method thật sự override/implement theo quy tắc ngôn ngữ. Nó không tự tạo nội dung documentation comment và không phải một cách chọn `summary` hay `detail`.
+This is an **annotation** checked by the compiler to verify a method truly overrides/implements per language rules. It does not generate documentation comment content and is not a way to select `summary` or `detail`.
 
-Nếu không có `@Override` nhưng method thực sự override hợp lệ, Javadoc vẫn có thể nhận biết quan hệ từ khai báo kiểu/method. **Không coi có annotation là điều kiện duy nhất để mode hoạt động.** Tuy nhiên, nên dùng `@Override` trong code mới để compiler cảnh báo khi tên/chữ ký không còn khớp.
+If `@Override` is absent yet a method legitimately overrides, Javadoc can still recognize the relationship from type/method declarations. **Do not treat the annotation as the sole condition for the mode to work.** Still, always use `@Override` in new code so the compiler warns if names or signatures drift.
 
 ### `{@inheritDoc}`
 
@@ -219,24 +219,24 @@ public String normalize(String value) {
 }
 ```
 
-Đây là **inline tag trong Javadoc comment**, nói rằng phần mô tả tương ứng được **kế thừa từ method được override** nếu hợp lệ. Nó không tạo ra implementation và không thay dispatch tại runtime.
+This is an **inline tag inside a Javadoc comment**, stating that the corresponding description is **inherited from the overridden method** when valid. It generates no implementation and does not alter runtime dispatch.
 
-Trong Javadoc hiện hành, nếu một method override bỏ thiếu một số phần documentation, các phần như **main description, `@param`, `@return` và `@throws`** có thể được **kế thừa ngầm** khi nguồn có sẵn và điều kiện hợp lệ. Theo đặc tả JDK 25, comment chỉ gồm `{@inheritDoc}` chủ động kế thừa **main description**, còn các mục khác có thể được kế thừa theo cơ chế omission.
+In modern Javadoc, if an overriding method omits parts of documentation, items such as **main description, `@param`, `@return`, and `@throws`** can be **implicitly inherited** when sources are available and conditions match. Per the JDK 25 specification, a comment consisting only of `{@inheritDoc}` actively inherits the **main description**, while other items can be inherited by omission.
 
-**Lỗi thường gặp:** viết `{@inheritDoc}` ở một method **không override method nào có phần tương ứng**. Javadoc có thể báo lỗi DocLint/inheritance vì không xác định được nguồn mô tả hợp lệ.
+**Common error:** writing `{@inheritDoc}` on a method that **overrides no method with a corresponding section**. Javadoc may report a DocLint/inheritance error because no valid source description can be found.
 
-**Lưu ý tinh tế:** một method có annotation `@Override` không đồng nghĩa nội dung documentation **không thay đổi hợp đồng**. Nếu override có đặc tả mới, cần document rõ khác biệt. Trong `summary`, standard doclet có thể giữ phần chi tiết cho nó, như ví dụ `mode()`.
+**Subtle note:** having the `@Override` annotation does not mean the documentation content **leaves the contract unchanged**. If an override introduces a new specification, document the difference clearly. In `summary` mode, the standard doclet can keep details for it, as seen with `mode()`.
 
-## 8. Ví dụ đầy đủ: `BaseService` và `SpecialService`
+## 8. Complete Example: `BaseService` and `SpecialService`
 
-Chúng ta sẽ tạo package `sample` gồm hai lớp, có ba kiểu method đáng quan sát:
+We will create package `sample` containing two classes with three observable method kinds:
 
-- `normalize(String)`: lớp con override nhưng **kế thừa tài liệu** qua `{@inheritDoc}`.
-- `mode()`: lớp con override và **mô tả hợp đồng riêng**.
-- `extra()`: phương thức **mới**, không override.
-- `inheritedOnly()`: method lớp cha không override, được **kế thừa nguyên**.
+- `normalize(String)`: subclass overrides while **inheriting documentation** via `{@inheritDoc}`.
+- `mode()`: subclass overrides and **documents a specialized contract**.
+- `extra()`: **new** method, not an override.
+- `inheritedOnly()`: superclass method not overridden, **inherited as-is**.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 javadoc-override-demo/
@@ -245,13 +245,13 @@ javadoc-override-demo/
 │       ├── BaseService.java
 │       └── SpecialService.java
 ├── DocLayoutCheck.java
-├── bin/                 (được tạo sau khi biên dịch)
-├── detail/              (được javadoc tạo)
-├── summary/             (được javadoc tạo)
-└── default/             (được javadoc tạo)
+├── bin/                 (created after compilation)
+├── detail/              (created by javadoc)
+├── summary/             (created by javadoc)
+└── default/             (created by javadoc)
 ```
 
-Phần này chỉ cần **JDK 17+**, không cần Maven/Gradle hoặc thư viện ngoài. Các file và thư mục `bin/detail/summary/default` dùng cho ví dụ, không phải file có sẵn.
+This section requires only **JDK 17+**, with no Maven/Gradle or external libraries. The files and `bin/detail/summary/default` directories are for the demo, not pre-existing files.
 
 ### 8.1. `src/sample/BaseService.java`
 
@@ -293,14 +293,14 @@ public class BaseService {
 }
 ```
 
-Chú ý ở Javadoc cha:
+Notice in the parent Javadoc:
 
-- `normalize` có **main description**, `@param` và `@return` đầy đủ. Đó là nguồn tài liệu cho `{@inheritDoc}` ở lớp con.
-- `mode` trả giá trị mode mặc định, lớp con sẽ có mô tả khác.
-- `inheritedOnly` là method mà lớp con **không khai báo lại**.
-- Mỗi constructor public có Javadoc để `-Xdoclint:all` không báo thiếu mô tả constructor.
+- `normalize` has a complete **main description**, `@param`, and `@return`. That serves as the documentation source for `{@inheritDoc}` in the subclass.
+- `mode` returns the default mode value; the subclass will document a different one.
+- `inheritedOnly` is a method the subclass **does not redeclare**.
+- Every public constructor has Javadoc so `-Xdoclint:all` does not warn about missing constructor descriptions.
 
-Đoạn mã dùng `String.strip()`, API hợp lệ trong Java 17+. Đây không phải cách tính whitespace cho mọi locale; đó chỉ là một behavior đơn giản để tập trung vào Javadoc.
+The snippet uses `String.strip()`, a valid API in Java 17+. This is not meant as whitespace handling for every locale; it is simply minimal behavior to keep focus on Javadoc.
 
 ### 8.2. `src/sample/SpecialService.java`
 
@@ -339,20 +339,20 @@ public class SpecialService extends BaseService {
 }
 ```
 
-**Cách phân loại từng declaration:**
+**Classification of each declaration:**
 
-| Phương thức | Java relation | Tài liệu trong lớp con | Kỳ vọng khi `summary` |
+| Method | Java Relation | Subclass Docs | Expectation Under `summary` |
 | --- | --- | --- | --- |
-| `normalize(String)` | Override | Chỉ `{@inheritDoc}`, cùng hợp đồng | Không cần khối Method Details riêng |
-| `mode()` | Override | Mô tả/`@return` chuyên biệt | **Vẫn có** Method Details |
-| `extra()` | Phương thức mới | Mô tả/`@return` riêng | **Vẫn có** Method Details |
-| `inheritedOnly()` | Kế thừa, không override | Không có declaration ở lớp con | Không có Method Details ở lớp con |
+| `normalize(String)` | Override | Only `{@inheritDoc}`, same contract | No separate Method Details block needed |
+| `mode()` | Override | Specialized description/`@return` | **Still has** Method Details |
+| `extra()` | New method | Own description/`@return` | **Still has** Method Details |
+| `inheritedOnly()` | Inherited, not overridden | No declaration in subclass | No Method Details on subclass |
 
-**Quan trọng:** `normalize` thật sự override và gọi `String.strip()` ở cả cha/con, nên ý nghĩa code tương thích mô tả kế thừa. `mode()` trả mode mới, nên **tài liệu riêng** là có chủ đích; không nên ghi `{@inheritDoc}` đơn thuần rồi làm người đọc tin rằng hợp đồng luôn giống cha.
+**Important:** `normalize` genuinely overrides and calls `String.strip()` in both parent and child, so code semantics match the inherited description. `mode()` returns a new mode, so **dedicated documentation** is intentional; you should not merely write `{@inheritDoc}` and mislead readers into believing the contract stayed identical to the parent.
 
-## 9. Sinh Javadoc ở cả ba chế độ
+## 9. Generating Javadoc in All Three Modes
 
-Đứng tại thư mục gốc `javadoc-override-demo` sau khi đã tạo hai file. Chạy:
+From the `javadoc-override-demo` root directory after creating both files, run:
 
 ```bash
 javadoc -quiet -Xdoclint:all \
@@ -371,7 +371,7 @@ javadoc -quiet -Xdoclint:all \
   -sourcepath src sample
 ```
 
-Đây là các lệnh **Bash/sh**; nếu dùng PowerShell hoặc Windows CMD, có thể viết **mỗi lệnh trên một dòng** (không dùng `\` để xuống dòng):
+These are **Bash/sh** commands; on PowerShell or Windows CMD, write **each command on a single line** (without `\` line continuations):
 
 ```text
 javadoc -quiet -Xdoclint:all --release 17 -encoding UTF-8 -notimestamp -d detail --override-methods detail -sourcepath src sample
@@ -379,20 +379,20 @@ javadoc -quiet -Xdoclint:all --release 17 -encoding UTF-8 -notimestamp -d summar
 javadoc -quiet -Xdoclint:all --release 17 -encoding UTF-8 -notimestamp -d default -sourcepath src sample
 ```
 
-**Giải thích từng option:**
+**Explanation of each option:**
 
-| Option | Mục đích |
+| Option | Purpose |
 | --- | --- |
-| `-quiet` | Giảm thông báo tiến trình, vẫn để warning/error có thể thấy |
-| `-Xdoclint:all` | Phát hiện vấn đề documentation comment/link/HTML theo nhóm lint |
-| `--release 17` | Xử lý source/API tương ứng release đích trong JDK có hỗ trợ |
-| `-encoding UTF-8` | Xác định encoding của Java source comments |
-| `-notimestamp` | Bỏ timestamp trong HTML comment để dễ so sánh output |
-| `-d detail`/`summary`/`default` | **Ba thư mục HTML độc lập**, tránh ghi đè kết quả |
-| `--override-methods detail` hoặc `summary` | Điều khiển bố cục override |
-| `-sourcepath src sample` | Tìm nguồn của package `sample` trong `src` |
+| `-quiet` | Reduces progress messages while keeping warnings/errors visible |
+| `-Xdoclint:all` | Detects documentation comment/link/HTML issues across lint groups |
+| `--release 17` | Processes sources/APIs per target release where supported by the JDK |
+| `-encoding UTF-8` | Specifies encoding of Java source comments |
+| `-notimestamp` | Omits timestamps from HTML comments for easier output comparison |
+| `-d detail`/`summary`/`default` | **Three independent HTML directories**, avoiding overwriting results |
+| `--override-methods detail` or `summary` | Controls override layout |
+| `-sourcepath src sample` | Locates sources of package `sample` under `src` |
 
-Sau khi chạy, mở bằng trình duyệt cục bộ:
+After running, open in a local browser:
 
 ```text
 detail/sample/SpecialService.html
@@ -400,36 +400,36 @@ summary/sample/SpecialService.html
 default/sample/SpecialService.html
 ```
 
-**Không trộn lẫn đầu ra của ba lần chạy trong cùng thư mục.** Javadoc ghi HTML, stylesheet, index và một số file khác; ghi chồng làm phép so sánh khó tin cậy, nhất là khi file cũ còn tồn tại.
+**Do not mix outputs of the three runs into the same directory.** Javadoc writes HTML, stylesheets, indexes, and other files; overwriting makes comparisons unreliable, especially when stale files remain.
 
-Javadoc hiện đại có thể tạo navigation/search UI khác bản cũ. Cần phân biệt phần **Method Summary** và **Method Details** thay vì đòi đúng vị trí pixel hoặc CSS class của một phiên bản JDK duy nhất.
+Modern Javadoc may generate different navigation/search UI than older versions. Distinguish **Method Summary** and **Method Details** rather than insisting on exact pixel positions or CSS classes from a single JDK release.
 
-## 10. Kết quả quan sát trên JDK 24 với source ở mục 8
+## 10. Observed Results on JDK 24 with the Section 8 Source
 
-Các file Java được chạy qua `javac --release 17` và Javadoc HotSpot JDK 24.0.2. Khi so hai trang `SpecialService.html`:
+The Java files were compiled via `javac --release 17` and Javadoc HotSpot JDK 24.0.2. Comparing the `SpecialService.html` pages:
 
-| Method trên trang `SpecialService` | `detail` | `summary` |
+| Method on `SpecialService` Page | `detail` | `summary` |
 | --- | --- | --- |
-| `normalize(String)`, chỉ `{@inheritDoc}` | Có Method Details | **Không** có Method Details riêng |
-| `mode()`, comment đặc thù lớp con | Có Method Details | **Có** Method Details |
-| `extra()`, method mới | Có Method Details | **Có** Method Details |
-| `inheritedOnly()`, thừa kế nguyên | Không có Method Details riêng | Không có Method Details riêng |
+| `normalize(String)`, `{@inheritDoc}` only | Has Method Details | **No** separate Method Details |
+| `mode()`, subclass-specific comment | Has Method Details | **Has** Method Details |
+| `extra()`, new method | Has Method Details | **Has** Method Details |
+| `inheritedOnly()`, inherited as-is | No separate Method Details | No separate Method Details |
 
-Mặc định không truyền `--override-methods` tương đương `detail` về **quy tắc bố trí overridden methods**, và trong test JDK 24 có Method Details cho `normalize(String)`.
+Omitting `--override-methods` defaults to `detail` regarding **overridden method layout rules**, and in the JDK 24 test produced Method Details for `normalize(String)`.
 
-**Điểm dễ sai:** Nếu chỉ nhìn hai method `normalize` và `extra` rồi kết luận “summary xóa mọi override”, bạn sẽ bỏ qua `mode()` — chính nó chứng minh **override có hợp đồng riêng vẫn được tài liệu hóa chi tiết**.
+**Common pitfall:** If you look only at `normalize` and `extra` and conclude "summary removes all overrides", you miss `mode()` — which proves that **overrides with their own contract remain documented in detail**.
 
-**Không phải mất API:** Phương thức `normalize` vẫn nằm trong source, được `javac` biên dịch và được gọi khi code runtime dispatch. Chỉ có **khối tài liệu chi tiết trên trang HTML lớp con** được thu gọn.
+**Not a lost API:** `normalize` remains in source, is compiled by `javac`, and is invoked by runtime dispatch. Only the **detailed documentation block on the subclass HTML page** was collapsed.
 
-**Không phải mất mô tả hoàn toàn:** Javadoc vẫn có cơ chế hiển thị/tìm được phương thức và tài liệu ở cấp thừa kế/tóm tắt; khi cần thông tin hợp đồng gốc, xem trang `BaseService`. Cách link/tab cụ thể thay đổi theo doclet version, nên phải xem trang HTML được sinh bởi JDK của dự án.
+**Not lost documentation altogether:** Javadoc still provides ways to display/locate the method and its documentation under inherited/summary sections; for the original contract, check the `BaseService` page. Exact link/tab placement varies by doclet version, so inspect the HTML generated by your project's JDK.
 
-## 11. Chương trình Java 17+ kiểm tra sự khác biệt HTML
+## 11. Java 17+ Program Checking HTML Differences
 
-Vì nội dung Javadoc là **HTML**, ta không thể xác nhận mode có hiệu lực bằng cách chạy `java SpecialService` rồi xem stdout. Cần kiểm tra **đầu ra của công cụ tài liệu**.
+Because Javadoc output is **HTML**, you cannot verify whether the mode took effect by running `java SpecialService` and inspecting stdout. You must inspect the **output of the documentation tool**.
 
-Chương trình dưới đây là một **smoke test giới hạn cho HTML của JDK 24 đang kiểm chứng**, không phải HTML parser tổng quát. Nó tìm anchor của những phương thức trong **vùng Method Details**, qua các `id` mà standard doclet phát hành ở phiên bản đã thử.
+The program below is a **smoke test scoped to the verified JDK 24 HTML**, not a general-purpose HTML parser. It looks for method anchors inside the **Method Details region**, via the `id` attributes emitted by the standard doclet in the tested version.
 
-Tạo file `DocLayoutCheck.java` tại gốc `javadoc-override-demo`:
+Create `DocLayoutCheck.java` at the `javadoc-override-demo` root:
 
 ```java
 import java.nio.file.Files;
@@ -506,14 +506,14 @@ public final class DocLayoutCheck {
 }
 ```
 
-Lệnh biên dịch và chạy (sau khi đã sinh đủ ba thư mục HTML):
+Compile and run commands (after generating all three HTML directories):
 
 ```bash
 javac --release 17 -d bin DocLayoutCheck.java
 java -cp bin DocLayoutCheck .
 ```
 
-Đây là output **thực tế đã kiểm chứng trên JDK 24**:
+Here is the **exact verified output on JDK 24**:
 
 ```text
 detail.normalizeInDetails=true
@@ -526,23 +526,23 @@ inheritedOnly.hasNoDetails=true
 tests=PASS
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `detail.normalizeInDetails=true`: override kế thừa comment vẫn có detail ở mode mặc định.
-2. `summary.normalizeInDetails=false`: override không thay đổi specification được thu gọn.
-3. `detail.modeInDetails=true` và `summary.modeInDetails=true`: override có comment hợp đồng riêng **vẫn được giữ detail**.
-4. `summary.extraInDetails=true`: method mới có detail bình thường.
-5. `default.normalizeInDetails=true`: default match mode `detail` theo ý nghĩa thiết yếu.
-6. `inheritedOnly.hasNoDetails=true`: method không override không bị ép thành detail riêng ở trang con.
-7. `tests=PASS`: các điều kiện quan sát được thỏa trong cấu hình JDK đã thử.
+1. `detail.normalizeInDetails=true`: an override inheriting its comment still has details in default mode.
+2. `summary.normalizeInDetails=false`: a spec-preserving override is collapsed.
+3. `detail.modeInDetails=true` and `summary.modeInDetails=true`: an override with its own contract comment **retains details**.
+4. `summary.extraInDetails=true`: a new method has details normally.
+5. `default.normalizeInDetails=true`: default matches `detail` mode in essential behavior.
+6. `inheritedOnly.hasNoDetails=true`: a non-overridden method is not forced into a separate detail block on the child page.
+7. `tests=PASS`: all observed conditions hold in the tested JDK setup.
 
-**Quan trọng với CI:** anchor strings, bố cục HTML và class/id có thể thay đổi theo JDK/doclet. Không khuyến nghị giữ script substring này làm **tiêu chuẩn lâu dài** cho mọi Javadoc release. Trong sản phẩm, test cấu trúc HTML bằng công cụ phân tích DOM phù hợp, hoặc dùng snapshot test đã được quản lý theo version, đồng thời kiểm tra đầy đủ hyperlink và nội dung. Script trên là phép **minh họa có thể tái lập với JDK 24**.
+**Important for CI:** anchor strings, HTML layout, and classes/ids can change across JDK/doclet versions. Keeping this substring script as a **long-term standard** across every Javadoc release is not recommended. In production, test HTML structure with a proper DOM parser or version-managed snapshot tests while thoroughly checking hyperlinks and content. The script above is a **reproducible illustration for JDK 24**.
 
-Chương trình kiểm tra layout không tự sửa tài liệu, không ghi vào source Javadoc và không cần mạng.
+The layout checker does not modify docs, write to Javadoc sources, or require network access.
 
-## 12. Nếu method override có comment mới nhưng chỉ đổi cách triển khai?
+## 12. What If an Overriding Method Has a New Comment Only Explaining Implementation Changes?
 
-Ví dụ một subclass dùng thuật toán nhanh hơn nhưng **hợp đồng công bố cho người dùng không đổi**:
+Suppose a subclass uses a faster algorithm while **the public contract for callers stays unchanged**:
 
 ```java
 /** {@inheritDoc} */
@@ -552,7 +552,7 @@ public String normalize(String value) {
 }
 ```
 
-Đây là ứng viên thích hợp cho `summary`. Nhưng nếu comment lớp con nêu điều kiện/ràng buộc mới, ví dụ độ dài tối đa hoặc trạng thái exception khác, thì cần mô tả cụ thể:
+This is a suitable candidate for `summary`. However, if the subclass comment states new conditions/constraints, such as a maximum length or different exception state, document them specifically:
 
 ```java
 /**
@@ -566,23 +566,23 @@ public String mode() {
 }
 ```
 
-Khi dùng `summary`, Javadoc đã thử trên JDK 24 **vẫn giữ detail** cho override đó. Vì vậy không phải **cứ annotation `@Override` là bị gộp**.
+When using `summary`, tested JDK 24 Javadoc **still kept details** for that override. Hence, **having `@Override` does not automatically collapse the method**.
 
-**Không cố viết lại comment chỉ để ép layout** nếu điều đó làm tài liệu không còn phản ánh hành vi thực. Nội dung đúng của API contract quan trọng hơn việc giấu một method vào mục tóm tắt.
+**Do not rewrite comments solely to force a layout** if doing so prevents documentation from reflecting real behavior. Accuracy of the API contract matters more than tucking a method into the summary section.
 
-Nếu một override **đổi preconditions, postconditions hoặc checked exception behavior**, xem thêm quy tắc Java overriding và nghĩa của API contract; không chỉ dựa vào mode Javadoc để quyết định việc thay đổi có tương thích hay không.
+If an override **changes preconditions, postconditions, or checked exception behavior**, consult Java overriding rules and API contract semantics; never rely solely on Javadoc mode to decide whether a change is compatible.
 
-## 13. `{@inheritDoc}` và implicit inheritance: tránh nhầm nguồn tài liệu
+## 13. `{@inheritDoc}` and Implicit Inheritance: Avoiding Missing Documentation Sources
 
-Đặc tả Oracle JDK 25 về doc-comment inheritance đưa ra các nguyên tắc:
+The Oracle JDK 25 specification on doc-comment inheritance establishes these principles:
 
-- Một overriding method có thể kế thừa **main description**, ``@param`, ``@return` và ``@throws` tương ứng nếu nguồn tài liệu hợp lệ.
-- Nếu comment bỏ thiếu một mục có thể được kế thừa, Javadoc coi mục đó như được cung cấp qua `{@inheritDoc}`.
-- Comment chỉ chứa `{@inheritDoc}` chủ động ghi phần **main description**; các mục khác được kế thừa theo omission nếu đủ điều kiện.
-- Khi không có method cha hợp lệ hoặc thiếu nội dung tương ứng để inherit, Javadoc có thể báo lỗi, không nên giấu bằng `-quiet`.
-- `@Override` là annotation ngôn ngữ; `{@inheritDoc}` là tag tài liệu; chúng giải quyết hai bài toán khác nhau.
+- An overriding method can inherit the **main description**, `@param`, `@return`, and `@throws` when valid documentation sources exist.
+- If a comment omits an inheritable item, Javadoc treats it as supplied via `{@inheritDoc}`.
+- A comment containing only `{@inheritDoc}` explicitly supplies the **main description**; other items are inherited by omission where eligible.
+- When no valid parent method exists or corresponding content is missing to inherit, Javadoc may report an error; do not hide it with `-quiet`.
+- `@Override` is a language annotation; `{@inheritDoc}` is a documentation tag; they solve two different problems.
 
-Ví dụ `BaseService.normalize` có:
+Example `BaseService.normalize`:
 
 ```java
 /**
@@ -596,7 +596,7 @@ public String normalize(String value) {
 }
 ```
 
-Và `SpecialService.normalize`:
+And `SpecialService.normalize`:
 
 ```java
 /** {@inheritDoc} */
@@ -606,88 +606,88 @@ public String normalize(String value) {
 }
 ```
 
-Khi sinh doc với `-Xdoclint:all` trong môi trường đã thử, phương thức con có thể nhận mô tả kế thừa hợp lệ. Trong mode `summary`, doclet quyết định hiển thị ngắn gọn, nhưng **việc Javadoc inheritance không ngừng hoạt động**.
+When generating docs with `-Xdoclint:all` in the tested environment, the child method receives valid inherited descriptions. In `summary` mode, the doclet chooses compact presentation, yet **Javadoc inheritance does not stop working**.
 
-**Lưu ý về mã nguồn:** nếu lớp cha nằm trong dependency binary và source/documentation của nó không sẵn có trên source path hoặc external docs, không thể mặc định mọi đoạn Javadoc sẽ được kế thừa. Oracle mô tả khi dùng `inheritDoc`, **source file** chứa tài liệu cần kế thừa phải có thể truy cập theo source path phù hợp. Khi thiếu, việc tổng hợp API docs có thể lỗi hoặc mất mô tả; phải sửa nguồn documentation, không chỉ đổi `summary/detail`.
+**Source-availability note:** if the superclass lives in a binary dependency and its source/documentation is unavailable on the source path or external docs, do not assume all Javadoc blocks will be inherited. Oracle notes that when using `inheritDoc`, the **source file** containing the documentation to inherit must be accessible via an appropriate source path. When missing, API docs synthesis can fail or lose descriptions; fix the documentation source, not just `summary/detail`.
 
-## 14. Khi nào nên chọn `detail`?
+## 14. When Should You Choose `detail`?
 
-Chọn `detail` hoặc giữ default nếu:
+Choose `detail` or keep the default if:
 
-- Tài liệu dành cho người bảo trì implementation, muốn xem mỗi overriding declaration tại lớp con.
-- Cần audit class hierarchy theo các method override cụ thể.
-- Đội review sử dụng liên kết trực tiếp tới **Method Details** của lớp con.
-- Muốn tránh thay đổi anchor/layout đáng kể khi đang có liên kết tài liệu ở ngoài.
-- Số lượng override không quá nhiều, nên detail không gây rối.
-- Có yêu cầu xuất bản tài liệu chi tiết và muốn cấu hình explicit dễ đọc trong build.
+- Docs target implementation maintainers who want to see every overriding declaration on the subclass.
+- You need to audit the class hierarchy by concrete method overrides.
+- Review teams link directly to subclass **Method Details**.
+- You want to avoid major anchor/layout shifts when external docs already link into pages.
+- Overrides are few, so details do not cause clutter.
+- Detailed documentation is required and you want explicit configuration visible in the build.
 
-Ví dụ:
+Example:
 
 ```bash
 javadoc -Xdoclint:all --override-methods detail \
   -d build/docs/api -sourcepath src sample
 ```
 
-Trong dự án thực, nên khóa release target, encoding và tham số build cùng toolchain JDK; không dựa vào máy developer ngẫu nhiên. `detail` là mode mặc định theo manual JDK 25, nhưng ghi rõ trong pipeline có thể giúp người đọc hiểu chủ đích.
+In real projects, lock down the release target, encoding, and build flags alongside the JDK toolchain rather than relying on random developer machines. `detail` is the default mode per the JDK 25 manual, yet writing it explicitly in pipelines clarifies intent.
 
-**Không có nghĩa detail “luôn nhiều thông tin hơn về specification thực tế”**. Nếu overriding method chỉ inherit mô tả, một đoạn detail lặp lại có thể không cung cấp thêm thông tin hữu ích so với trang cha.
+**`detail` does not mean "always more informative about actual specifications"**. If an overriding method merely inherits its description, a repeated detail block may add no useful information beyond the parent page.
 
-## 15. Khi nào nên chọn `summary`?
+## 15. When Should You Choose `summary`?
 
-Chọn `summary` nếu:
+Choose `summary` if:
 
-- API có nhiều lớp con override những method **giữ nguyên hợp đồng**.
-- Người dùng thư viện cần thấy **khác biệt có ý nghĩa**, không phải hàng chục đoạn lặp cùng Javadoc.
-- Muốn trang subclass dễ điều hướng tới các phương thức được bổ sung hoặc thay đổi specification.
-- Đã xem HTML sinh ra và xác nhận những override quan trọng **vẫn có mô tả đúng mức**.
-- Có test/snapshot cho documentation quality theo JDK đang dùng.
+- The API has many subclasses overriding methods **without changing the contract**.
+- Library users need to spot **meaningful differences**, rather than dozens of repeated Javadoc blocks.
+- You want subclass pages easier to navigate toward added or contract-changed methods.
+- You have inspected generated HTML and verified important overrides **still have proper descriptions**.
+- You have tests/snapshots for documentation quality tied to your active JDK.
 
-Ví dụ:
+Example:
 
 ```bash
 javadoc -Xdoclint:all --override-methods summary \
   -d build/docs/api -sourcepath src sample
 ```
 
-**Không khuyến nghị** chọn summary mà không xem output khi có method công bố điều kiện mới. Nếu tài liệu đặc thù bị thu gọn ngoài ý muốn vì comment sai/thiếu, cần chỉnh comment để phản ánh đúng API contract trước khi xuất bản.
+**Do not** pick `summary` without inspecting output when methods declare new conditions. If a specialized description was collapsed unintentionally due to wrong/missing comments, fix the comments to reflect the API contract accurately before publishing.
 
-**Không nên tuyên bố summary làm output JAR nhỏ hơn, chương trình chạy nhanh hơn hay rút bớt code.** Đây là cấu hình của quá trình tạo **HTML reference**, không phải tối ưu runtime.
+**Do not claim `summary` shrinks output JARs, speeds up execution, or trims code.** It configures **HTML reference generation**, not runtime optimization.
 
-## 16. Đọc đúng trang Javadoc được sinh
+## 16. Reading the Generated Javadoc Page Properly
 
-Sau khi mở `summary/sample/SpecialService.html`:
+After opening `summary/sample/SpecialService.html`:
 
-1. Tìm **Method Summary**.
-2. Xem mục liên quan phương thức được **declared/inherited**.
-3. Xác định có thể tìm hoặc nhấp đến `normalize(String)` và tới tài liệu nguồn ở `BaseService` hay không.
-4. Cuộn xuống **Method Details**.
-5. Kiểm tra `mode()` vẫn có phần mô tả riêng.
-6. Kiểm tra `extra()` có detail vì là method mới.
-7. So với `detail/sample/SpecialService.html` để nhìn khác biệt của `normalize(String)`.
-8. Xem `default/sample/SpecialService.html` để đối chiếu default.
+1. Locate **Method Summary**.
+2. Inspect entries for **declared/inherited** methods.
+3. Verify you can find or click `normalize(String)` and reach its source documentation on `BaseService`.
+4. Scroll down to **Method Details**.
+5. Verify `mode()` still has its own descriptive block.
+6. Verify `extra()` has details because it is a new method.
+7. Compare against `detail/sample/SpecialService.html` to see the difference for `normalize(String)`.
+8. Check `default/sample/SpecialService.html` to verify default behavior.
 
-**Đừng dùng việc một method không có heading detail riêng làm kết luận “method biến mất khỏi public API”.** Hãy nhìn cả phương thức trong phần tóm tắt, liên kết tới nguồn kế thừa và source code.
+**Do not interpret a method lacking its own detail heading as "the method disappeared from the public API".** Look at the method in the summary table, the link to its inherited source, and the source code.
 
-Trong standard doclet, “Overrides” và “Specified by” có ý nghĩa khác nhau theo quan hệ superclass và interface; nếu khối detailed documentation bị thu gọn, vị trí các nhãn/liên kết tương ứng cũng có thể khác. Điều đó là **trình bày**, không phải thay đổi quan hệ inheritance/implementation.
+In the standard doclet, "Overrides" and "Specified by" carry distinct meanings for superclass vs. interface relationships; when detailed documentation blocks are collapsed, the placement of those labels/links may shift too. That is **presentation**, not a change in inheritance/implementation relationships.
 
-### Ba mức kiểm tra
+### Three Check Levels
 
-- **Nội dung:** comment có đủ, đúng nghĩa, link tới method/parameter hợp lệ?
-- **Bố cục:** override vô nghĩa có được thu gọn, override đặc thù còn chi tiết?
-- **Khả năng sử dụng:** search, index, link và navigation vẫn dẫn người đọc tới API cần tìm?
+- **Content:** are comments complete and accurate, with valid links to methods/parameters?
+- **Layout:** are redundant overrides collapsed while specialized overrides retain details?
+- **Usability:** do search, index, links, and navigation still guide readers to the target API?
 
-Không nên chỉ đếm số ký tự HTML vì output thay đổi do các yếu tố khác như styling, version và index metadata.
+Do not merely count HTML characters because output varies with styling, versions, and index metadata.
 
-## 17. Kết hợp với `-Xdoclint:all` và `-Werror`
+## 17. Combining with `-Xdoclint:all` and `-Werror`
 
-Javadoc hiện đại hỗ trợ **DocLint** để phát hiện vấn đề của documentation comments; có thể dùng:
+Modern Javadoc provides **DocLint** to catch issues in documentation comments; you can run:
 
 ```bash
 javadoc -Xdoclint:all --override-methods summary \
   -d docs -sourcepath src sample
 ```
 
-Nếu dự án yêu cầu không có warning, có thể bật thêm:
+If your project requires zero warnings, also enable:
 
 ```bash
 javadoc -Xdoclint:all -Werror \
@@ -695,39 +695,39 @@ javadoc -Xdoclint:all -Werror \
   -d docs -sourcepath src sample
 ```
 
-**Lưu ý về `-Werror`:** flag sẽ báo lỗi khi có warning, bao gồm cả những cảnh báo không trực tiếp liên quan `--override-methods`. Với dự án đang tồn đọng lỗi comment, cần xử lý warning có chủ đích; không bật `-quiet` để che cảnh báo và cũng không lạm dụng tắt toàn bộ DocLint.
+**Note on `-Werror`:** this flag turns any warning into an error, including warnings unrelated to `--override-methods`. On projects with existing comment issues, address warnings intentionally; do not pass `-quiet` to hide warnings or disable DocLint wholesale.
 
-Các vấn đề thường gặp:
+Common issues caught:
 
-- `{@inheritDoc}` không tìm được comment cha hợp lệ.
-- Thiếu `@param` hoặc `@return` của non-overriding method.
-- Link Javadoc `{@link ...}` sai.
-- Dùng HTML sai cấu trúc trong doc comment.
-- Comment mô tả khác hành vi thật (DocLint không thể tự hiểu mọi semantics, nên review thủ công vẫn cần).
+- `{@inheritDoc}` unable to find a valid parent comment.
+- Missing `@param` or `@return` on non-overriding methods.
+- Broken `{@link ...}` Javadoc links.
+- Malformed HTML structure in doc comments.
+- Comments contradicting actual behavior (DocLint cannot understand all semantics, so manual review remains essential).
 
-**Tác dụng của `--override-methods` không bao gồm tự sửa những lỗi này**. Chỉ đổi vị trí mô tả; chất lượng văn bản Javadoc vẫn do tác giả và quy trình QA đảm bảo.
+**`--override-methods` does not fix these issues automatically.** It only changes where descriptions appear; documentation prose quality remains the responsibility of authors and QA.
 
-## 18. Dùng trong Maven hoặc Gradle ở thời điểm hiện hành
+## 18. Using with Maven or Gradle Today
 
-Lệnh `javadoc` là chuẩn nền để hiểu; trong dự án thật nên truyền options qua cấu hình công cụ build và khóa **JDK toolchain**.
+The `javadoc` CLI is the baseline to understand; in real projects pass options via build-tool config and lock the **JDK toolchain**.
 
 ### Maven Javadoc Plugin
 
-Maven Javadoc Plugin có cơ chế khai báo **additional options** cho executable Javadoc của JDK đang dùng. Các tên cấu hình plugin có thể thay đổi theo phiên bản plugin; cần tra **tài liệu plugin của phiên bản thực tế** khi triển khai. Một cách ít mơ hồ là kiểm tra **effective Javadoc command**/plugin configuration rồi xác nhận nó có:
+The Maven Javadoc Plugin provides a way to pass **additional options** to the active JDK's `javadoc` executable. Plugin config property names can vary across plugin versions; check the **exact plugin version's documentation** when implementing. An unambiguous check is inspecting the **effective Javadoc command**/plugin configuration and confirming it includes:
 
 ```text
 --override-methods summary
 ```
 
-Và chạy doc generation bằng **JDK được chọn trong build/toolchains**; đừng trộn compiler JDK 17 với một Javadoc binary không rõ version rồi so layout.
+And run doc generation using the **JDK configured in build/toolchains**; do not mix a JDK 17 compiler with an unknown `javadoc` binary and compare layouts.
 
-Không copy XML plugin không được chứng thực bởi version hiện dùng. Cách xác nhận đúng là xem tài liệu Maven Javadoc Plugin tương ứng, sinh HTML và kiểm tra kết quả.
+Do not copy unverified XML snippets from arbitrary versions. The right check is reading the matching Maven Javadoc Plugin docs, generating HTML, and inspecting the output.
 
-### Gradle Javadoc task
+### Gradle Javadoc Task
 
-Gradle có `Javadoc` task và có thể thêm options của Javadoc tool. Cách cấu hình phụ thuộc Gradle version, JVM toolchain và loại option (boolean, string, multivalue); nên kiểm tra generated command line và output theo docs Gradle hiện tại.
+Gradle provides a `Javadoc` task where tool options can be added. Configuration syntax depends on Gradle version, JVM toolchain, and option kind (boolean, string, multivalue); inspect the generated command line and output per current Gradle docs.
 
-Về mục tiêu, cần đạt:
+Your goal should be:
 
 ```text
 Javadoc task executes a JDK javadoc tool
@@ -736,48 +736,48 @@ Javadoc task executes a JDK javadoc tool
   then writes HTML to a deterministic output directory
 ```
 
-Không coi việc Gradle/Maven có task tên “javadoc” là bằng chứng flag của **standard doclet** đã được truyền đúng. **Kiểm tra HTML thực** theo một ví dụ override đã biết.
+Do not assume that merely having a task named `javadoc` in Gradle/Maven proves the **standard doclet** flag was passed properly. **Inspect actual HTML** on a known override example.
 
-### CI repeatability
+### CI Repeatability
 
-Nếu tài liệu là deliverable, nên xác định:
+When documentation is a deliverable, lock down:
 
-- JDK vendor/build cho tool `javadoc`.
+- JDK vendor/build for the `javadoc` tool.
 - Source/release target.
-- Encoding UTF-8 cho comments.
-- Tên mode explicit.
-- Output directory sạch, không sót HTML của build cũ.
-- Kết quả `-Xdoclint:all` và cảnh báo.
-- Snapshot/HTML inspection cho vài class đại diện.
+- UTF-8 encoding for comments.
+- Explicit mode name.
+- Clean output directory with no leftover HTML from prior builds.
+- `-Xdoclint:all` results and warnings.
+- Snapshot/HTML inspection for representative classes.
 
-Tùy chọn này là **định dạng tài liệu**, không phải một phần của cách đóng gói bytecode.
+This option governs **documentation formatting**, not bytecode packaging.
 
-## 19. Những lỗi hiểu nhầm thường gặp
+## 19. Common Misconceptions
 
-| Cách hiểu sai | Thực tế | Cách kiểm tra |
+| Misconception | Reality | How to Verify |
 | --- | --- | --- |
-| “`summary` xóa hết mọi override khỏi Method Details.” | Override có specification riêng **có thể vẫn ở detail** | `mode()` trong ví dụ |
-| “`detail` nghĩa là Javadoc cho mọi private method.” | Đây là chế độ bố trí override, không phải visibility | Dùng `--show-members`/`-private` khi cần theo policy |
-| “Mặc định là summary.” | Theo manual JDK 25, **mặc định là detail** | Sinh doc không flag và so với detail |
-| “`--override-methods=full` là mode hợp lệ.” | Chỉ `summary` hoặc `detail` | Xem `javadoc --help` của JDK |
-| “`@Override` và `{@inheritDoc}` tương đương.” | Một cái annotation Java, một cái Javadoc tag | Kiểm tra compilation và generated docs |
-| “Không có `@Override` thì Javadoc không biết có override.” | Quan hệ override do khai báo kiểu/method quyết định | Xem signature và JLS |
-| “`summary` làm Java dispatch gọi method cha.” | Javadoc không tác động runtime | Chạy unit test dispatch |
-| “Method ở summary nghĩa code method bị xóa.” | Chỉ thay layout HTML | Kiểm tra `javap`/source |
-| “`-Xdoclint:all` là lựa chọn thứ ba của override-methods.” | DocLint là nhóm flag độc lập | Đọc lệnh Javadoc |
-| “Mọi override đều có comment kế thừa hợp lệ.” | Có thể thiếu nguồn docs hoặc thay đổi contract | Review `{@inheritDoc}` |
-| “Inherited method và overridden method giống nhau.” | Một loại không khai báo lại, loại kia có declaration mới | Nhìn `extends`/`@Override` |
-| “Chỉ cần số lượng Method Details ít hơn thì QA đạt.” | Cần thấy thay đổi đúng method, spec còn đủ, links hoạt động | Test positive/negative |
-| “HTML anchor sẽ cố định trên mọi JDK tương lai.” | Doclet có thể đổi cấu trúc output | Test theo toolchain; ưu tiên DOM |
-| “Chuyển mode giúp giảm dung lượng JAR.” | Sinh documentation HTML, không tác động compiled artifact | So bytecode/output JAR |
-| “Đặt `-quiet` là không có warning.” | `-quiet` chỉ giảm thông báo bình thường | Kiểm tra exit code, dùng DocLint/Werror |
-| “Cần dùng JDK 10 vì tùy chọn xuất hiện từ Java 10.” | Flag còn dùng được trên JDK mới | Chạy JDK được bảo trì |
+| “`summary` removes every override from Method Details.” | Overrides with custom specifications **can remain in details** | `mode()` in the example |
+| “`detail` means Javadoc for all private methods.” | It is an override layout mode, not visibility | Use `--show-members`/`-private` per policy |
+| “Default is `summary`.” | Per the JDK 25 manual, **default is `detail`** | Generate docs with no flag and compare with `detail` |
+| “`--override-methods=full` is a valid mode.” | Only `summary` or `detail` | Run `javadoc --help` on your JDK |
+| “`@Override` and `{@inheritDoc}` are equivalent.” | One is a Java annotation, one is a Javadoc tag | Check compilation and generated docs |
+| “Without `@Override`, Javadoc doesn't know it's an override.” | Override relationships come from type/method declarations | Check signatures and JLS |
+| “`summary` makes Java dispatch call the parent method.” | Javadoc has zero runtime effect | Run dispatch unit tests |
+| “Method in summary means the method code was deleted.” | Only HTML layout changed | Inspect `javap`/source |
+| “`-Xdoclint:all` is a third choice for override-methods.” | DocLint is an independent flag group | Read the Javadoc command |
+| “Every override has a valid inherited comment.” | Docs source may be missing or contract changed | Review `{@inheritDoc}` |
+| “Inherited method and overridden method are identical.” | One is not redeclared; the other has a new declaration | Look for `extends`/`@Override` |
+| “Fewer Method Details blocks means QA passed.” | Must verify right methods changed, specs intact, links work | Run positive/negative tests |
+| “HTML anchors stay fixed across all future JDKs.” | Doclet can change output structure | Test per toolchain; prefer DOM |
+| “Switching modes shrinks the JAR size.” | Affects HTML docs generation, not compiled artifacts | Compare bytecode/output JAR |
+| “Setting `-quiet` eliminates warnings.” | `-quiet` only reduces normal output | Check exit code, use DocLint/Werror |
+| “Must use JDK 10 since the option came from Java 10.” | The flag still works on modern JDKs | Run on a maintained JDK |
 
-## 20. Bài tập thực hành và câu hỏi tự kiểm tra
+## 20. Hands-On Exercises and Self-Check Questions
 
-### Bài 1: dự đoán chi tiết của method kế thừa comment
+### Exercise 1: Predicting Details of a Comment-Inheriting Method
 
-Một lớp con có:
+A subclass contains:
 
 ```java
 /** {@inheritDoc} */
@@ -787,11 +787,11 @@ public String normalize(String value) {
 }
 ```
 
-**Hỏi:** sau khi sinh `--override-methods summary`, nó có bắt buộc còn một Method Details riêng không?
+**Q:** After generating with `--override-methods summary`, must it still have a separate Method Details block?
 
-**Đáp án:** Không. Trong ví dụ JDK 24 đã kiểm chứng, method chỉ thừa hưởng specification được thu gọn, không có detail riêng trên trang lớp con; ở `detail` thì có.
+**A:** No. In the verified JDK 24 example, a method that only inherits the specification is collapsed without a separate detail block on the subclass page; in `detail` mode it has one.
 
-### Bài 2: override có mô tả riêng
+### Exercise 2: Override with a Custom Description
 
 ```java
 /**
@@ -803,89 +803,89 @@ public String normalize(String value) {
 }
 ```
 
-**Hỏi:** `summary` có chắc xóa detail của method này không?
+**Q:** Does `summary` definitely delete this method's detail block?
 
-**Đáp án:** Không. Trong ví dụ đã thử, `mode()` vẫn nằm ở Method Details vì có đặc tả chuyên biệt. Điều này cho thấy logic của doclet **không chỉ dựa vào annotation `@Override`**.
+**A:** No. In the tested example, `mode()` stayed in Method Details because it has a specialized specification. This shows doclet logic **does not rely solely on the `@Override` annotation**.
 
-### Bài 3: method được kế thừa không override
+### Exercise 3: Non-Overridden Inherited Method
 
-`BaseService` có `inheritedOnly()`; `SpecialService` không khai báo lại.
+`BaseService` defines `inheritedOnly()`; `SpecialService` does not redeclare it.
 
-**Hỏi:** vì sao cả `detail` và `summary` đều không cần khối detail riêng của method đó trên trang `SpecialService`?
+**Q:** Why do neither `detail` nor `summary` need a dedicated detail block for that method on the `SpecialService` page?
 
-**Đáp án:** Vì đó là method **được kế thừa nguyên**, không phải override declared in subclass. Người đọc có thể xem tài liệu ở superclass.
+**A:** Because it is an **inherited unchanged** method, not an override declared in the subclass. Readers can view its documentation on the superclass.
 
-### Bài 4: `@Override` và `{@inheritDoc}`
+### Exercise 4: `@Override` and `{@inheritDoc}`
 
-**Hỏi:** annotation và Javadoc tag khác nhau thế nào?
+**Q:** How do the annotation and the Javadoc tag differ?
 
-**Đáp án:** `@Override` giúp compiler kiểm tra một method thật sự override; `{@inheritDoc}` yêu cầu kế thừa phần comment thích hợp. Cả hai **không** chọn mode; mode do tham số `javadoc` quyết định.
+**A:** `@Override` lets the compiler verify a method genuinely overrides; `{@inheritDoc}` requests inheriting the appropriate comment section. Neither chooses the mode; the `javadoc` option decides the mode.
 
-### Bài 5: default
+### Exercise 5: Default
 
 ```bash
 javadoc -d docs -sourcepath src sample
 ```
 
-**Hỏi:** JDK 25 standard doclet mặc định chọn mode gì?
+**Q:** What mode does the JDK 25 standard doclet select by default?
 
-**Đáp án:** `detail`. Thêm `--override-methods detail` chủ yếu làm quyết định ấy rõ ràng trong script.
+**A:** `detail`. Adding `--override-methods detail` mainly makes that choice explicit in scripts.
 
-### Bài 6: yêu cầu build reproducible
+### Exercise 6: Reproducible Build Requirement
 
-**Hỏi:** hai lần sinh doc khác mode nhưng cùng thư mục `-d docs`, sau đó kiểm tra số h3 trong HTML. Có đáng tin không?
+**Q:** Running two doc builds with different modes into the same `-d docs` folder and then counting `h3` elements in HTML — is that reliable?
 
-**Đáp án:** Không nên. File còn sót từ run trước hoặc metadata khác có thể làm phép đo nhiễu. Dùng **hai output directories sạch**, cùng JDK/source/options trừ mode, rồi so vùng Method Details của class đại diện.
+**A:** No. Leftover files from the prior run or varying metadata can skew measurements. Use **two clean output directories**, identical JDK/sources/options except mode, and compare the Method Details region of representative classes.
 
-### Bài 7: bài tập mở rộng interface
+### Exercise 7: Interface Extension Exercise
 
-Tạo interface `Formatter` có method `format(String)` và một class implements nó. Dùng `{@inheritDoc}` ở implementation; sinh hai mode và kiểm tra cách Javadoc hiển thị `Specified by` hoặc liên kết tới interface method.
+Create an interface `Formatter` with `format(String)` and a class implementing it. Use `{@inheritDoc}` on the implementation; generate both modes and inspect how Javadoc renders `Specified by` or links to the interface method.
 
-**Đáp án tham khảo:** Quan hệ “implements/overrides method interface” là quan hệ type system; Javadoc có thể sinh nhãn `Specified by` trong detailed documentation. Khi thay mode, bố cục/link có thể khác nhưng method implementation **không bị xóa**. Trước khi kết luận trường hợp cụ thể, hãy kiểm tra HTML đầu ra của JDK/standard doclet đang dùng.
+**Reference Answer:** The "implements/overrides interface method" relationship belongs to the type system; Javadoc may generate a `Specified by` label in detailed documentation. Changing mode can change layout/links, yet the implementation method **is not deleted**. Before concluding for a specific case, inspect the HTML output of your active JDK/standard doclet.
 
-### Bài 8: API docs trong thư viện public
+### Exercise 8: API Docs in a Public Library
 
-**Hỏi:** thư viện có nhiều override chỉ khác implementation, tài liệu lớp con dài nhưng người đọc cần thấy method có hợp đồng thay đổi. Nên thử mode nào?
+**Q:** A library has many overrides differing only in implementation, making subclass docs long while readers need to spot methods with changed contracts. Which mode should you try?
 
-**Đáp án:** Thử `summary`, kết hợp review các method thay đổi specification và kiểm tra links/DocLint. Không chuyển mode mà bỏ review documentation comments.
+**A:** Try `summary`, paired with reviewing methods that change specifications and checking links/DocLint. Do not switch modes while skipping documentation comment reviews.
 
-## 21. Checklist QA trước khi xuất bản Javadoc
+## 21. QA Checklist Before Publishing Javadoc
 
-1. Dùng **JDK javadoc hiện hành**, kiểm tra toolchain và `javadoc --help`.
-2. Dùng đúng option **`--override-methods`**, giá trị `detail` hoặc `summary`.
-3. Biết mặc định là `detail`; ghi explicit nếu pipeline cần rõ.
-4. Xác định source/package path và target release, encoding.
-5. Phân biệt method override, inherited unchanged và method mới.
-6. Đảm bảo method override có **specification riêng** được mô tả đầy đủ.
-7. Nếu dùng `{@inheritDoc}`, xác nhận nguồn comment cha có thể được tìm thấy và hợp lệ.
-8. Sinh riêng hai bộ output `detail`/`summary`, không ghi đè.
-9. So **Method Summary** và **Method Details** của vài class đại diện.
-10. Kiểm tra override không đổi spec được thu gọn như mong đợi ở mode `summary`.
-11. Kiểm tra override có spec riêng **vẫn có detail** và nội dung chính xác.
-12. Kiểm tra method mới và inherited-only vẫn được điều hướng đúng.
-13. Dùng `-Xdoclint:all` để tìm lỗi documentation; xem warning/error thực.
-14. Nếu dùng `-Werror`, xem đó là policy build riêng, không phải chế độ thứ ba của override.
-15. Không diễn giải việc thiếu một HTML anchor thành việc Java API/bytecode bị xóa.
-16. Nếu kiểm thử HTML tự động, **khóa JDK/doclet version** hoặc dùng parser/snapshot có bảo trì.
-17. Khi đổi mode trên public docs, kiểm tra những **external deep links** cũ tới method details.
-18. Xác nhận generated docs không lộ mã nội bộ ngoài ý định do các option khác như `-linksource`.
-19. Chỉ chọn mode sau khi xem chất lượng tài liệu thật; không tối ưu số dòng HTML bằng mọi giá.
+1. Use a **modern JDK `javadoc`**, verifying toolchain and `javadoc --help`.
+2. Use the exact **`--override-methods`** option with value `detail` or `summary`.
+3. Know that default is `detail`; specify explicitly if the pipeline values clarity.
+4. Confirm source/package paths, target release, and encoding.
+5. Distinguish overridden methods, inherited unchanged methods, and new methods.
+6. Ensure overrides with **custom specifications** are documented thoroughly.
+7. When using `{@inheritDoc}`, verify the parent comment source is reachable and valid.
+8. Generate `detail` and `summary` outputs separately without overwriting.
+9. Compare **Method Summary** and **Method Details** on several representative classes.
+10. Verify spec-preserving overrides are collapsed as expected in `summary` mode.
+11. Verify overrides with custom specs **still have details** and accurate content.
+12. Verify new methods and inherited-only methods still navigate cleanly.
+13. Run `-Xdoclint:all` to spot doc issues; review real warnings/errors.
+14. If using `-Werror`, treat it as a separate build policy, not a third override mode.
+15. Never interpret a missing HTML anchor as a deleted Java API/bytecode symbol.
+16. If testing HTML automatically, **lock the JDK/doclet version** or maintain parser/snapshot tests.
+17. When changing modes on public docs, check older **external deep links** to method details.
+18. Ensure generated docs do not expose unintended internal code via other flags like `-linksource`.
+19. Pick a mode only after inspecting real doc quality; do not optimize HTML line count at all costs.
 
-## Kết luận
+## Conclusion
 
-`--override-methods` là tùy chọn **standard doclet của Javadoc** điều khiển cách hiển thị các **phương thức đã được override**:
+`--override-methods` is a **Javadoc standard doclet** option controlling how **overridden methods** are displayed:
 
-- **`detail` (mặc định):** các override được trình bày trong phần Method Details.
-- **`summary`:** thu gọn nhiều override **không đổi API specification**, để trang lớp con tập trung vào API đáng chú ý; một override **có mô tả riêng vẫn có thể được giữ Method Details**.
-- Hai mode **không thay đổi code Java, quan hệ override, runtime dispatch, bytecode, visibility hay hoạt động của GC/JVM**.
+- **`detail` (default):** overrides are presented in the Method Details section.
+- **`summary`:** collapses many overrides **that do not change the API specification**, keeping subclass pages focused on notable APIs; overrides **with dedicated descriptions can still retain Method Details**.
+- Neither mode **changes Java code, override relationships, runtime dispatch, bytecode, visibility, or GC/JVM behavior**.
 
-Ví dụ Java 17+ đã được sinh và kiểm tra trên JDK 24: `normalize()` với `{@inheritDoc}` bị thu gọn ở `summary`, `mode()` với specification riêng và `extra()` vẫn có detail, còn default trùng với `detail` về bố cục cần kiểm tra. Đây là kiến thức **vẫn áp dụng trong Javadoc hiện đại** và giúp đội dự án chọn cách trình bày tài liệu API chính xác thay vì sao chép những option hoặc giả định lỗi thời.
+The Java 17+ example was generated and verified on JDK 24: `normalize()` with `{@inheritDoc}` collapsed under `summary`, `mode()` with its own specification and `extra()` retained details, and default matched `detail` on the inspected layout. This knowledge **remains applicable in modern Javadoc** and helps project teams choose API documentation presentation accurately rather than copying obsolete options or assumptions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Oracle Java SE 25 — `javadoc` command, `--override-methods (detail|summary)`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): hai mode được hỗ trợ, mode mặc định `detail` và các tùy chọn standard doclet.
-- [Oracle Java SE 25 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): `{@inheritDoc}`, comment inheritance by omission, main description/`@param`/`@return`/`@throws` và quy tắc overriding methods.
-- [Oracle Java SE 25 — Standard Doclet Output](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): mối quan hệ method inheritance, “Overrides” và “Specified by”.
-- [Oracle Java SE 25 — API Help](https://docs.oracle.com/en/java/javase/25/docs/api/help-doc.html): bố cục Method Summary, Method Details và trang API HTML.
-- [Oracle JDK 10 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): bối cảnh lịch sử việc bổ sung tùy chọn nhóm overriding methods; với code hiện nay dùng tên option ở JDK 25 manual.
-- [Java SE 17 — `String.strip()` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#strip()): phương thức Java 17+ dùng trong ví dụ demo.
+- [Oracle Java SE 25 — `javadoc` command, `--override-methods (detail|summary)`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): both supported modes, default `detail`, and standard doclet options.
+- [Oracle Java SE 25 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): `{@inheritDoc}`, comment inheritance by omission, main description/`@param`/`@return`/`@throws`, and overriding method rules.
+- [Oracle Java SE 25 — Standard Doclet Output](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): method inheritance relationships, "Overrides" and "Specified by".
+- [Oracle Java SE 25 — API Help](https://docs.oracle.com/en/java/javase/25/docs/api/help-doc.html): Method Summary, Method Details layout, and API HTML pages.
+- [Oracle JDK 10 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): historical context for adding the overriding-methods grouping option; for current code use the option name from the JDK 25 manual.
+- [Java SE 17 — `String.strip()` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#strip()): Java 17+ method used in the demo example.

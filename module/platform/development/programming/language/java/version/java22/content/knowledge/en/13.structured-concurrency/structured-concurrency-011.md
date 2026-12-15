@@ -1,89 +1,89 @@
-# Chuyển ví dụ Java 22 sang JDK mục tiêu và quản lý yêu cầu --enable-preview
+# Migrating Java 22 Examples to a Target JDK and Managing `--enable-preview` Requirements
 
-## 1. Xác định đích trước khi chuyển mã
+## 1. Identify the Target Before Migrating Code
 
-Trong chương **Đồng thời có cấu trúc** của module `JAVA_VERSION_JAVA22`, việc đọc ví dụ Java 22 giúp hiểu nguồn gốc của cách tổ chức tác vụ. Khi áp dụng vào Java hiện đại, cần chuyển cả **hợp đồng API** lẫn **cấu hình biên dịch và thực thi**.
+In the **Structured Concurrency** chapter of the `JAVA_VERSION_JAVA22` module, reading Java 22 examples helps understand the origin of this task-organization style. When applying it to modern Java, you must migrate both **the API contract** and **compilation and runtime configuration**.
 
-Bài này chọn **JDK 27 làm đích minh họa**, theo mốc tài liệu ngày 25/11/2026. Structured Concurrency trong JDK 27 vẫn là **preview lần thứ bảy**, theo JEP 533. Đừng suy ra rằng API đã chính thức chỉ vì đã xuất hiện qua nhiều phiên bản. [Oracle: thay đổi trong JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
+This article chooses **JDK 27 as the illustrative target**, per reference documentation dated 2026-11-25. Structured Concurrency in JDK 27 is still in its **seventh preview**, under JEP 533. Do not infer that the API is finalized merely because it has appeared across many releases. [Oracle: Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
 
-Nếu dự án chọn JDK khác, hãy dùng Javadoc của đúng phiên bản đó. Các số `27` trong bài đi cùng API JDK 27; thay chúng bằng `25` hoặc `26` chưa tạo ra một bản chuyển đổi hợp lệ.
+If your project selects a different JDK, use the Javadoc for that exact version. The `27` numbers in this article go with the JDK 27 API; simply replacing them with `25` or `26` does not produce a valid migration.
 
-Hai công việc cần được phân biệt:
+Two tasks must be kept distinct:
 
-| Công việc | Câu hỏi cần trả lời |
+| Task | Questions to Answer |
 | --- | --- |
-| Chuyển mã nguồn | Tên kiểu, phương thức, policy, kết quả và exception đã thay đổi thế nào? |
-| Quản lý preview | Compiler và các JVM nào cần bật preview, dùng JDK nào? |
+| Migrating source code | How have type names, methods, policies, results, and exceptions changed? |
+| Managing preview | Which compiler and JVMs need preview enabled, and which JDK is used? |
 
-Một ví dụ chỉ hoàn tất việc chuyển đổi khi cả hai phần cùng đúng.
+An example is only completely migrated when both parts are right.
 
-## 2. Preview gắn với phiên bản JDK
+## 2. Preview Is Tied to a JDK Version
 
-Để biên dịch mã dùng preview của phiên bản `N`, dùng compiler JDK `N` với `--enable-preview` và `--release N` hoặc `-source N`. Khi chạy, JVM cũng phải được bật preview. Bật ở compiler không tự bật cho tiến trình chạy chương trình. [Oracle: Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html).
+To compile code using preview features of version `N`, run the JDK `N` compiler with `--enable-preview` and `--release N` or `-source N`. At runtime, the JVM must also have preview enabled. Enabling it in the compiler does not enable it for the process running the program. [Oracle: Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html).
 
-Với đích của bài:
+For this article's target:
 
 ```text
-Mã đã chuyển sang API JDK 27
-    → javac JDK 27 + --release 27 + --enable-preview
-    → bytecode mới
-    → JVM JDK 27 + --enable-preview
+Code migrated to JDK 27 API
+    → JDK 27 javac + --release 27 + --enable-preview
+    → new bytecode
+    → JDK 27 JVM + --enable-preview
 ```
 
-Không dùng `javac` JDK 27 với `--enable-preview --release 22` để yêu cầu tái hiện preview của Java 22. Khả năng biên dịch cho một bản Java cũ bằng `--release` không đồng nghĩa hỗ trợ preview cũ. [Oracle: javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
+Do not run JDK 27 `javac` with `--enable-preview --release 22` expecting it to reproduce Java 22's preview features. Being able to target an older Java release via `--release` does not imply support for older preview APIs. [Oracle: javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
 
-### Vì sao phải biên dịch lại?
+### Why Must You Recompile?
 
-Class file phụ thuộc preview được đánh dấu bằng minor version `65535`. JVM Java 27 chỉ chấp nhận dạng preview của chính Java 27 khi preview được bật; nó không nạp class file preview của phiên bản cũ bằng cách thêm cờ này. Vì vậy, JAR chứa bytecode preview Java 22 không trở thành ứng dụng JDK 27 chỉ nhờ đổi lệnh khởi động. [JVMS 27, §4.1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1).
+Class files relying on preview features are tagged with minor version `65535`. A Java 27 JVM only accepts Java 27's own preview format when preview is enabled; it will not load preview class files from an older release just by passing that flag. Thus, a JAR containing Java 22 preview bytecode does not become a JDK 27 application simply by changing the launch command. [JVMS 27, §4.1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1).
 
-Cần giữ mã nguồn, sửa theo API đích và tạo lại artifact. Khi chẩn đoán, hãy phân biệt bytecode quá mới đối với JVM đang chạy với bytecode preview không đúng phiên bản hoặc chưa được phép nạp.
+Keep the source code, update it to the target API, and rebuild the artifact. When diagnosing errors, distinguish bytecode that is too new for the active JVM from preview bytecode that has the wrong version or is not permitted to load.
 
-## 3. Đọc ví dụ Java 22 để xác định policy cần giữ
+## 3. Reading Java 22 Examples to Identify the Policy to Preserve
 
-Một dấu hiệu thường gặp trong ví dụ Java 22 là đoạn sau:
+A common signature pattern in Java 22 examples is:
 
 ```java
-// Dấu hiệu nhận diện API Java 22 cần chuyển.
+// Identifying signature of Java 22 API to migrate.
 try (var scope = new StructuredTaskScope.ShutdownOnFailure()) {
-    // fork các tác vụ cần đủ kết quả
+    // fork tasks requiring all results
     scope.join().throwIfFailed();
-    // đọc kết quả thành công
+    // read successful results
 }
 ```
 
-`ShutdownOnFailure` biểu đạt yêu cầu: cần tất cả kết quả; một tác vụ lỗi thì phần việc chưa hoàn tất không còn cần thiết. Trong API này, chờ bằng `join()` và kiểm tra thất bại bằng `throwIfFailed()` là hai thao tác tách biệt. Đoạn trên phục vụ nhận diện mã cần chuyển, không phải mẫu đích để viết chương trình mới. [Javadoc Java 22: ShutdownOnFailure](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnFailure.html).
+`ShutdownOnFailure` expresses the requirement: all results are needed; if one task fails, incomplete work is no longer needed. In this API, waiting via `join()` and checking failure via `throwIfFailed()` are two separate operations. The snippet above serves to recognize code needing migration, not as a target template for new programs. [Java 22 Javadoc: ShutdownOnFailure](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnFailure.html).
 
-Trước khi sửa, ghi rõ ý định của ví dụ:
+Before editing, write down the example's intent:
 
-- Công việc cha cần mọi kết quả hay chỉ một kết quả thành công?
-- Một lỗi có làm hủy các tác vụ còn lại không?
-- Timeout tính theo deadline nào?
-- Bên gọi đang bắt loại exception nào?
+- Does the parent task need all results or only one successful result?
+- Should one error cancel the remaining tasks?
+- What deadline governs timeout?
+- Which exception types is the caller catching?
 
-Những câu trả lời này quyết định cách chuyển. Đừng chỉ tìm và thay tên lớp.
+Those answers determine how to migrate. Do not merely search-and-replace class names.
 
-## 4. Những điểm chuyển quan trọng sang API JDK 27
+## 4. Key Migration Points to the JDK 27 API
 
-| Thành phần trong mã Java 22 | Cách thể hiện trên đích JDK 27 |
+| Element in Java 22 Code | Expression on JDK 27 Target |
 | --- | --- |
-| `new StructuredTaskScope.ShutdownOnFailure()` | `StructuredTaskScope.open()` với policy mặc định cần mọi tác vụ thành công |
-| `scope.join().throwIfFailed()` | `scope.join()`; policy mặc định ném `ExecutionException` nếu có tác vụ thất bại |
-| Lớp con của `StructuredTaskScope` để định nghĩa policy | Thiết kế bằng `StructuredTaskScope.Joiner` theo hợp đồng đích |
-| Kiểu scope với một tham số generic | API JDK 27 có `StructuredTaskScope<T, R, R_X>`; trong biến cục bộ thường dùng `var` |
+| `new StructuredTaskScope.ShutdownOnFailure()` | `StructuredTaskScope.open()` with default policy requiring all tasks to succeed |
+| `scope.join().throwIfFailed()` | `scope.join()`; default policy throws `ExecutionException` if any task fails |
+| Subclassing `StructuredTaskScope` to define policy | Design with `StructuredTaskScope.Joiner` per target contract |
+| Scope type with one generic parameter | JDK 27 API has `StructuredTaskScope<T, R, R_X>`; local variables typically use `var` |
 
-Ở JDK 27, `T` mô tả kiểu kết quả tác vụ con, `R` là kết quả của join, `R_X` là kiểu exception theo joiner. `StructuredTaskScope` là interface được mở qua factory, nên thay constructor bằng factory chỉ là một phần của việc chuyển. [Javadoc JDK 27: StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+In JDK 27, `T` describes subtask result type, `R` is the join result type, and `R_X` is the joiner's exception type. `StructuredTaskScope` is an interface opened via factories, so replacing constructors with factories is only part of the migration. [JDK 27 Javadoc: StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-### Không đồng nhất scope cơ sở Java 22 với policy mặc định JDK 27
+### Do Not Equate Java 22's Base Scope with JDK 27's Default Policy
 
-Scope cơ sở Java 22 chờ nhóm tác vụ và cho mã gọi tự xử lý kết quả hoặc lỗi. Nó không mặc nhiên có policy của `ShutdownOnFailure`. [Javadoc Java 22: StructuredTaskScope](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+Java 22's base scope waits for the task group and lets calling code handle results or errors manually. It does not automatically carry `ShutdownOnFailure`'s policy. [Java 22 Javadoc: StructuredTaskScope](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-Nếu mã cũ cần thu cả thành công lẫn thất bại, có thể xem xét `Joiner.<T>allUntil(task -> false)` trên JDK 27 rồi xử lý các handle theo trạng thái. Nếu chỉ cần một kết quả thành công, xem xét `Joiner.<T>anySuccessfulOrThrow()`. Nếu cần danh sách mọi giá trị thành công, `allSuccessfulOrThrow()` trả `List<T>` theo thứ tự fork. [Javadoc JDK 27: Joiner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
+If old code needs to collect both successes and failures, consider `Joiner.<T>allUntil(task -> false)` on JDK 27 and inspect handles by state. If only one successful result is needed, consider `Joiner.<T>anySuccessfulOrThrow()`. If a list of all succeeded values is needed, `allSuccessfulOrThrow()` returns `List<T>` in fork order. [JDK 27 Javadoc: Joiner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
 
-Đây là lựa chọn theo nghiệp vụ, không phải các phép thay thế giống nhau cho mọi ví dụ.
+These are business-driven choices, not identical substitutions across every example.
 
-## 5. Ví dụ đích hoàn chỉnh trên JDK 27
+## 5. Complete Target Example on JDK 27
 
-Giả sử màn hình tổng quan cần tên khách hàng và số đơn hàng. Một trong hai công việc thất bại thì không tạo kết quả tổng quan. Lưu thành `MigrationDemo.java`:
+Suppose an overview screen needs customer name and order count. If either task fails, do not build the overview result. Save as `MigrationDemo.java`:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -126,13 +126,13 @@ public class MigrationDemo {
 }
 ```
 
-Các phương thức dùng `Thread.sleep` để mô phỏng chờ; không gọi hệ thống bên ngoài.
+Methods use `Thread.sleep` to simulate waiting; no external systems are called.
 
-So với dấu hiệu Java 22 ở mục 3, ví dụ đã đổi cách mở scope và đưa xử lý thất bại vào `join()`. Hai `get()` vẫn nằm sau join. Trong mã owner, `Subtask.get()` không thay thế bước chờ và chỉ đọc được kết quả thành công theo hợp đồng. [Javadoc JDK 27: Subtask](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
+Compared to the Java 22 snippet in section 3, the example updates how the scope opens and moves failure handling into `join()`. Both `get()` calls remain after join. In owner code, `Subtask.get()` does not replace waiting and only reads succeeded outcomes per contract. [JDK 27 Javadoc: Subtask](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
 
-## 6. Chạy trực tiếp để xác nhận cấu hình JDK
+## 6. Running Directly to Verify JDK Configuration
 
-Đầu tiên, kiểm tra các executable mà terminal tìm được:
+First, check the executables found by the terminal:
 
 ```powershell
 java --version
@@ -140,54 +140,54 @@ javac --version
 Get-Command java, javac | Select-Object Name, Source
 ```
 
-Các lệnh phía dưới giả định cả `java` lẫn `javac` đều thuộc JDK 27. Biên dịch vào thư mục đầu ra riêng:
+The commands below assume both `java` and `javac` belong to JDK 27. Compile into a dedicated output directory:
 
 ```powershell
 javac --enable-preview --release 27 -encoding UTF-8 -d out MigrationDemo.java
 java --enable-preview --class-path out MigrationDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Dashboard[customer=Lan, orders=4]
 ```
 
-Quan sát nhánh thất bại:
+Observe the failing branch:
 
 ```powershell
 java --enable-preview --class-path out MigrationDemo fail
 ```
 
-Lần này chương trình không in một `Dashboard` thành công; exception từ join có nguyên nhân là lỗi `orders unavailable`. Stack trace cụ thể có thể khác giữa các bản JDK.
+This time the program does not print a successful `Dashboard`; the exception from join has the `orders unavailable` error as its cause. Exact stack traces can vary across JDK builds.
 
-Có thể dùng `-Xlint:preview` khi biên dịch để xem vị trí sử dụng preview:
+You can pass `-Xlint:preview` when compiling to see where preview features are used:
 
 ```powershell
 javac --enable-preview --release 27 -Xlint:preview -d out MigrationDemo.java
 ```
 
-`-Xlint:preview` phục vụ chẩn đoán; nó không thay thế `--enable-preview`. [Oracle: tùy chọn javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
+`-Xlint:preview` is diagnostic; it does not replace `--enable-preview`. [Oracle: javac options](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
 
-Khi chạy từ nguồn, compiler được launcher gọi trong cùng chế độ:
+When running directly from source, the compiler is invoked by the launcher in the same mode:
 
 ```powershell
 java --enable-preview --source 27 MigrationDemo.java
 ```
 
-Nếu đã đóng gói ứng dụng thành JAR có điểm vào, cờ vẫn thuộc JVM:
+If packaged as a JAR with an entry point, the flag still belongs to the JVM:
 
 ```powershell
 java --enable-preview -jar application.jar
 ```
 
-Các tùy chọn launcher đặt trước tên lớp, tên tệp nguồn hoặc `-jar`. Cờ đặt sau tên lớp hay JAR trở thành đối số chương trình và không bật preview cho JVM. [Oracle: lệnh java](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+Launcher options go before the class name, source file name, or `-jar`. Flags placed after the class name or JAR become program arguments and do not enable preview for the JVM. [Oracle: java command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-## 7. Chuyển timeout và xử lý lỗi theo API đích
+## 7. Migrating Timeouts and Error Handling to the Target API
 
-Ví dụ Java 22 có thể dùng `joinUntil(Instant deadline)`. Đích JDK 27 cấu hình timeout bằng `Configuration.withTimeout(Duration)` khi mở scope. Nếu cần giữ deadline tuyệt đối, tính ngân sách còn lại gần lúc mở scope và xử lý trường hợp đã hết hạn; không chỉ đổi tên phương thức. [Javadoc Java 22: joinUntil](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnFailure.html#joinUntil(java.time.Instant)), [Javadoc JDK 27: Configuration](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html).
+Java 22 examples may use `joinUntil(Instant deadline)`. The JDK 27 target configures timeout via `Configuration.withTimeout(Duration)` when opening the scope. If an absolute deadline must be preserved, compute remaining budget close to opening the scope and handle already-expired cases; do not merely rename the method. [Java 22 Javadoc: joinUntil](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnFailure.html#joinUntil(java.time.Instant)), [JDK 27 Javadoc: Configuration](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html).
 
-Ví dụ phương thức bổ sung trong `MigrationDemo`, thêm import `java.time.Duration`:
+Example additional method in `MigrationDemo`, adding `import java.time.Duration`:
 
 ```java
 static Dashboard loadDashboard(Duration timeout, boolean fail)
@@ -203,13 +203,13 @@ static Dashboard loadDashboard(Duration timeout, boolean fail)
 }
 ```
 
-Trên policy mặc định JDK 27, timeout dẫn tới `ExecutionException` có cause là `StructuredTaskScope.CancelledByTimeoutException`. Vì vậy, nhánh bắt `TimeoutException` của mã Java 22 cần được xem lại cùng lời gọi chờ. [Javadoc JDK 27: CancelledByTimeoutException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.CancelledByTimeoutException.html).
+Under JDK 27's default policy, timeout results in `ExecutionException` with cause `StructuredTaskScope.CancelledByTimeoutException`. Therefore, `catch (TimeoutException)` blocks from Java 22 code must be revisited alongside the wait call. [JDK 27 Javadoc: CancelledByTimeoutException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.CancelledByTimeoutException.html).
 
-Không dùng thời lượng cấu hình làm cam kết về thời gian tối đa của cả phương thức. `close()` vẫn chờ các luồng con kết thúc; tác vụ cần phản hồi interruption để việc dọn scope có thể hoàn tất. [Javadoc JDK 27: close](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
+Do not use the configured duration as a guarantee on the entire method's maximum duration. `close()` still waits for child threads to finish; tasks must respond to interruption so scope cleanup can complete. [JDK 27 Javadoc: close](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
 
-## 8. Maven: cấu hình compiler và JVM test riêng
+## 8. Maven: Configuring Compiler and Test JVM Separately
 
-Nếu đưa ví dụ vào dự án Maven, đặt nguồn ở `src/main/java/MigrationDemo.java`. Đoạn cấu hình dưới đây dành cho Maven chạy bằng **JDK 27**, không có toolchain hoặc JVM test ghi đè sang JDK khác. Ghép vào các phần tương ứng của POM hiện có:
+If placing the example into a Maven project, put the source at `src/main/java/MigrationDemo.java`. The configuration snippet below is for Maven running on **JDK 27**, with no toolchain or test JVM overriding to another JDK. Merge it into the corresponding sections of an existing POM:
 
 ```xml
 <properties>
@@ -239,17 +239,17 @@ Nếu đưa ví dụ vào dự án Maven, đặt nguồn ở `src/main/java/Migr
 </build>
 ```
 
-Compiler Plugin cung cấp `enablePreview` và cấu hình release; điều này không cấu hình JVM test. Surefire truyền `argLine` cho JVM được fork để chạy test. Nếu dự án đã dùng `argLine` cho agent hoặc coverage, ghép thêm cờ vào cấu hình hiện có. [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html), [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html).
+The Compiler Plugin provides `enablePreview` and release configuration; this does not configure the test JVM. Surefire passes `argLine` to the forked JVM running tests. If the project already uses `argLine` for agents or coverage, append the flag to the existing setting. [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html), [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html).
 
-Kiểm tra JDK thực sự bằng `mvn --version`. Nếu dùng toolchain, kiểm tra thêm compiler và JVM test do toolchain chọn; không suy ra chúng từ riêng phiên bản JVM chạy Maven.
+Verify the actual JDK with `mvn --version`. If using toolchains, also check the compiler and test JVM selected by the toolchain; do not infer them solely from the JVM running Maven.
 
-`argLine` chỉ có tác dụng với test được fork. Nếu cấu hình chạy test ngay trong JVM Maven, cờ phải có từ lúc khởi động JVM đó. Với integration test chạy bằng một runner khác, cấu hình tương ứng cho runner ấy. Cấu hình test cũng không tự truyền vào lệnh chạy JAR khi triển khai.
+`argLine` only takes effect for forked tests. If configured to run tests in-process inside the Maven JVM, the flag must be present when that JVM starts. For integration tests run by another runner, configure that runner accordingly. Test configuration also does not carry over into the JAR launch command in deployment.
 
-## 9. Gradle: toolchain và ba loại task
+## 9. Gradle: Toolchain and Three Task Types
 
-Với Gradle, phân biệt JDK chạy Gradle với toolchain biên dịch/chạy mã dự án. Bảng tương thích chính thức ghi nhận hỗ trợ Java 27 từ Gradle **9.8.0** cho toolchain và chạy Gradle. Hãy đối chiếu phiên bản wrapper của dự án. [Gradle: Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html).
+With Gradle, distinguish the JDK running Gradle from the toolchain compiling/running project code. The official compatibility matrix notes Java 27 support starting from Gradle **9.8.0** for toolchains and running Gradle. Check your project's wrapper version. [Gradle: Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html).
 
-Ví dụ `build.gradle.kts` cho ứng dụng học tập, nguồn đặt ở `src/main/java/MigrationDemo.java`:
+Example `build.gradle.kts` for the learning app, with source at `src/main/java/MigrationDemo.java`:
 
 ```kotlin
 plugins {
@@ -280,64 +280,64 @@ tasks.withType<JavaExec>().configureEach {
 }
 ```
 
-`JavaCompile` áp dụng cho biên dịch, `Test` cho JVM test và `JavaExec` cho các lần chạy theo loại task đó. Chỉ cấu hình compiler là chưa đủ. [Gradle: bật Java preview features](https://docs.gradle.org/current/userguide/building_java_projects.html#sec:java_preview_features).
+`JavaCompile` applies to compilation, `Test` to the test JVM, and `JavaExec` to runs of that task type. Configuring only the compiler is not enough. [Gradle: Enabling Java preview features](https://docs.gradle.org/current/userguide/building_java_projects.html#sec:java_preview_features).
 
-Với ví dụ này, task `run` dùng cấu hình `JavaExec`. Nếu phân phối bằng start script hoặc một entrypoint bên ngoài Gradle, thêm cờ vào cấu hình khởi chạy tương ứng; việc task `run` thành công không chứng minh lệnh triển khai đã có cờ.
+In this example, the `run` task uses `JavaExec` configuration. If distributed via start scripts or an entry point outside Gradle, add the flag to the corresponding launch configuration; a passing `run` task does not prove deployment commands include the flag.
 
-## 10. IDE, CI và môi trường chạy phải cùng hợp đồng
+## 10. IDE, CI, and Runtime Environment Must Share the Same Contract
 
-Có thể dùng bảng sau làm bản ghi cấu hình của ứng dụng mẫu:
+You can use the following table as a configuration checklist for the sample app:
 
-| Thành phần | Giá trị cần xác nhận |
+| Component | Value to Confirm |
 | --- | --- |
-| API tham chiếu | Javadoc JDK 27 |
-| Compiler thực sự | JDK 27 |
-| Mức release | `27` |
-| Tùy chọn compiler | Có `--enable-preview` |
-| JVM test | JDK 27, có `--enable-preview` |
-| JVM ứng dụng | JDK 27, có `--enable-preview` |
-| Build tool | Phiên bản tương thích; toolchain được kiểm soát |
+| Reference API | JDK 27 Javadoc |
+| Actual compiler | JDK 27 |
+| Release level | `27` |
+| Compiler options | Includes `--enable-preview` |
+| Test JVM | JDK 27, with `--enable-preview` |
+| Application JVM | JDK 27, with `--enable-preview` |
+| Build tool | Compatible version; toolchain controlled |
 
-Trong IDE, SDK dự án, mức ngôn ngữ, cấu hình test và VM options của ứng dụng là các thiết lập cần kiểm tra riêng. Không đặt cờ JVM vào ô đối số chương trình.
+In IDEs, project SDK, language level, test configuration, and application VM options are separate settings to check individually. Do not put JVM flags into the program arguments field.
 
-Trong CI, ghi nhận JDK được chọn cho compiler và test, sau đó build lại từ nguồn. Khi chuyển JDK, tránh trộn đầu ra biên dịch của nhiều phiên bản trong cùng artifact. Môi trường chạy phải được kiểm tra bằng chính entrypoint dùng để khởi động ứng dụng, thay vì dựa vào một lần chạy thành công trong IDE.
+In CI, log which JDK is selected for compiler and tests, then rebuild from source. When changing JDKs, avoid mixing compiled outputs from multiple versions in the same artifact. Runtime environments must be verified via the exact entry point used to launch the app, rather than relying on a successful run inside the IDE.
 
-Một sự cố điển hình là máy phát triển biên dịch được, CI test được nhưng container thất bại. Khi đó, kiểm tra JVM và tham số của container trước khi thay đổi logic tác vụ.
+A classic incident is compiling on a dev machine and passing CI tests, only to fail in a container. When that happens, check the container's JVM and arguments before modifying task logic.
 
-## 11. Chẩn đoán theo lớp lỗi
+## 11. Diagnosing by Error Category
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| Không tìm thấy `ShutdownOnFailure` trên JDK đích | Mã vẫn dùng API Java 22; chuyển API theo policy |
-| Không thể dùng `join().throwIfFailed()` | Hợp đồng join của đích đã khác; tách việc đọc kết quả và xử lý exception đúng phiên bản |
-| Compiler báo preview chưa được bật | Kiểm tra lệnh compiler thực sự và `enablePreview`/compiler arguments |
-| Báo preview chỉ được hỗ trợ cho release hiện tại | Đối chiếu compiler với release; không bật preview cũ qua compiler mới |
-| Chạy báo không cho phép class file preview | Kiểm tra JVM nhận `--enable-preview` và đúng feature version |
-| Test lỗi nhưng compile thành công | Kiểm tra JVM test riêng, đặc biệt Surefire hoặc Gradle `Test` |
-| JVM không hỗ trợ phiên bản class file | Kiểm tra JDK đã tạo bytecode và JVM thực sự đang nạp nó |
-| Chạy được nhưng kết quả hoặc cách hủy đã đổi | So sánh policy, outcome, timeout và cause của exception |
+| `ShutdownOnFailure` not found on target JDK | Code still uses Java 22 API; migrate API per policy |
+| Cannot use `join().throwIfFailed()` | Target join contract changed; separate result reading and exception handling for the version |
+| Compiler reports preview is not enabled | Check actual compiler command and `enablePreview`/compiler arguments |
+| Reports preview is only supported for current release | Match compiler to release; do not enable old previews via a newer compiler |
+| Runtime rejects preview class file | Verify JVM receives `--enable-preview` and matches feature version |
+| Tests fail while compilation succeeds | Check test JVM separately, especially Surefire or Gradle `Test` |
+| JVM does not support class file version | Check which JDK produced bytecode and which JVM is loading it |
+| Runs yet results or cancellation changed | Compare policy, outcomes, timeout, and exception causes |
 
-Với class file cần điều tra, có thể xem thông tin phiên bản bằng công cụ `javap` của JDK:
+For class files needing investigation, inspect version info with the JDK's `javap` tool:
 
 ```powershell
 javap -verbose -classpath out MigrationDemo |
     Select-String 'major version|minor version'
 ```
 
-Đánh dấu preview là đặc điểm của class file phụ thuộc preview, không phải bằng chứng mọi lớp trong cùng JAR đều được đánh dấu giống nhau. Dùng kết quả này để đối chiếu quy tắc nạp class file, không để sửa bytecode nhằm bỏ yêu cầu preview.
+Preview tagging is a property of class files that depend on preview features, not proof that every class in the same JAR is tagged identically. Use this output to verify class-loading rules, not to patch bytecode to bypass preview requirements.
 
-## 12. Đánh giá kết quả chuyển đổi theo hành vi
+## 12. Evaluating Migration Results by Behavior
 
-Đối với ví dụ `MigrationDemo`, một lượt kiểm tra chuyển đổi nên bao gồm các tình huống sau:
+For the `MigrationDemo` example, a migration verification pass should cover the following scenarios:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Confirm |
 | --- | --- |
-| Cả hai tác vụ thành công | Tạo đúng `Dashboard`; không đọc handle trước join |
-| Tác vụ đơn hàng thất bại | Không tạo kết quả thành công; giữ nguyên nhân lỗi để bên gọi xử lý |
-| Owner bị interrupt hoặc scope hết hạn | Hành vi dừng và kiểu lỗi phù hợp hợp đồng đích |
-| Tác vụ đang dọn tài nguyên khi bị hủy | Phạm vi không kết thúc trước khi luồng con dừng |
-| Chạy bằng entrypoint triển khai | Đúng JDK và cờ preview, không chỉ đúng trong IDE |
+| Both tasks succeed | Builds `Dashboard` properly; does not read handles before join |
+| Orders task fails | Does not build a success result; preserves failure cause for caller |
+| Owner interrupted or scope expires | Stopping behavior and error types match target contract |
+| Task is cleaning up resources when cancelled | Scope does not exit before child threads stop |
+| Running via deployment entry point | Correct JDK and preview flags, not just working inside the IDE |
 
-Nếu môi trường dự án không cho phép preview, cần chọn cách triển khai bằng API đã ổn định và thiết kế quản lý tác vụ tương ứng. Việc xóa riêng cờ không biến mã còn tham chiếu Structured Concurrency preview thành mã ổn định.
+If your project environment does not permit preview features, choose an implementation using finalized APIs and design corresponding task management. Simply removing flags does not turn code still referencing preview Structured Concurrency into finalized code.
 
-Khi một phiên bản đích tương lai chính thức hóa tính năng, hãy kiểm tra tài liệu và mọi chỗ dùng preview khác trước khi bỏ cờ, rồi biên dịch lại. Quyết định đó dựa trên API và artifact thực tế của dự án, không dựa riêng vào tên tính năng trong bài Java 22.
+When a future target release finalizes the feature, check documentation and any other preview usages before removing the flags, and recompile. That decision rests on the actual target API and project artifacts, not solely on the feature name in the Java 22 lesson.

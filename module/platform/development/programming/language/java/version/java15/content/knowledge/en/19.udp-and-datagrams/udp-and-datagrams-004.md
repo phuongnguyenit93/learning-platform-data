@@ -1,33 +1,33 @@
-# connect, disconnect và lọc peer với UDP datagram trong Java 15+
+# `connect`, `disconnect`, and Peer Filtering with UDP Datagrams in Java 15+
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-UDP (*User Datagram Protocol*) là giao thức **hướng datagram**, **không thiết lập kết nối vận chuyển** như TCP. Mỗi datagram mang thông tin endpoint nguồn/đích và có thể đến, mất, lặp hoặc đảo thứ tự. Trong Java, bạn vẫn có thể gọi `DatagramSocket.connect(...)` hoặc `DatagramChannel.connect(...)`. Tên `connect` dễ gây hiểu lầm: đây là thao tác **chọn một peer IP + port cho socket cục bộ**, **không phải TCP handshake**, không xác minh bên kia đang tồn tại, không tạo luồng byte tin cậy, không tự mã hóa và không tự xác thực danh tính.
+UDP (*User Datagram Protocol*) is a **datagram-oriented** protocol that **does not establish a transport connection** like TCP. Each datagram carries source/destination endpoint information and may arrive, be lost, duplicated, or reordered. In Java, you can still call `DatagramSocket.connect(...)` or `DatagramChannel.connect(...)`. The name `connect` is misleading: it is an operation to **select a peer IP + port for the local socket**—**not a TCP handshake**—and it does not verify that the other side exists, create a reliable byte stream, automatically encrypt data, or automatically authenticate identity.
 
-Bài học dưới nhóm **UDP và datagram** tập trung vào việc lựa chọn peer và thay đổi bộ lọc khi socket đang hoạt động:
+This lesson under the **UDP and Datagrams** group focuses on selecting a peer and changing the filter while a socket is active:
 
-1. Phân biệt `bind`, `connect`, `disconnect` và `close`.
-2. Nêu chính xác cách `DatagramSocket` **lọc peer nhận** và **hạn chế đích gửi** khi đã connected.
-3. Hiểu một peer được xác định bằng **địa chỉ IP và cổng UDP**, không chỉ hostname hoặc cổng.
-4. Biết trạng thái socket sau `disconnect()`, những datagram đã đợi trong bộ đệm và lỗi thường gặp.
-5. So sánh `DatagramSocket` với `java.nio.channels.DatagramChannel`, đặc biệt `read/write` chỉ dành cho channel đã connect.
-6. Viết chương trình Java 15+ chạy trên **loopback**, chứng minh peer khác không được nhận khi connected nhưng được nhận sau disconnect.
-7. Chọn chiến lược lọc peer và xác thực dữ liệu cho ứng dụng nhiều client mà không coi UDP connect là một cơ chế bảo mật.
+1. Distinguish `bind`, `connect`, `disconnect`, and `close`.
+2. State accurately how `DatagramSocket` **filters incoming peers** and **restricts outgoing destinations** when connected.
+3. Understand that a peer is identified by **both IP address and UDP port**, not just a hostname or port alone.
+4. Know the socket state after `disconnect()`, buffered datagrams waiting in the receive queue, and common errors.
+5. Compare `DatagramSocket` with `java.nio.channels.DatagramChannel`, especially `read/write` which are restricted to a connected channel.
+6. Write a Java 15+ program running on **loopback** proving that another peer is excluded while connected, then accepted after disconnect.
+7. Choose peer-filtering and data-validation strategies for multi-client applications without treating UDP connect as a security mechanism.
 
-Toàn bộ API được trình bày vẫn tồn tại trong Java hiện đại; không sử dụng `SecurityManager` như thiết kế bảo mật mới hay các API nội bộ/lỗi thời. Để chạy ứng dụng thực tế, hãy dùng JDK/JVM còn được nhà cung cấp hỗ trợ. Ví dụ có thể biên dịch với mức Java 15.
+All APIs presented remain available in modern Java; do not use `SecurityManager` as a new security design or internal/deprecated APIs. To run production applications, use a vendor-supported JDK/JVM. Examples can be compiled at Java 15 level.
 
-## 2. UDP socket và địa chỉ peer
+## 2. UDP Sockets and Peer Addresses
 
-Một UDP datagram có các thành phần định tuyến cơ bản:
+A UDP datagram has basic routing components:
 
-- **Source IP** và **source UDP port**: nơi datagram được gửi từ, theo thông tin packet đã nhận.
-- **Destination IP** và **destination UDP port**: endpoint mà datagram được gửi đến.
-- **Payload bytes**: nội dung ứng dụng tự định nghĩa; UDP không gắn message ID, phiên đăng nhập hoặc bảo đảm tính hợp lệ cho ứng dụng.
-- **Length**: datagram được nhận thành một đơn vị. Nó không phải một phần của một luồng vô hạn như TCP.
+- **Source IP** and **source UDP port**: where the datagram was sent from, as reported by the received packet.
+- **Destination IP** and **destination UDP port**: the endpoint to which the datagram is sent.
+- **Payload bytes**: application-defined content; UDP does not attach a message ID, login session, or validity guarantees for the application.
+- **Length**: a datagram is received as a single unit. It is not part of an unbounded stream like TCP.
 
-Trong Java, `InetAddress` biểu diễn địa chỉ IP, `InetSocketAddress` biểu diễn một endpoint **IP + port**, còn `DatagramPacket` chứa buffer dữ liệu và metadata endpoint gửi/nhận.
+In Java, `InetAddress` represents an IP address, `InetSocketAddress` represents an **IP + port** endpoint, and `DatagramPacket` holds the data buffer along with send/receive endpoint metadata.
 
-Ví dụ tạo một UDP socket lắng nghe trên loopback và yêu cầu hệ điều hành cấp **cổng tạm**:
+Example creating a UDP socket listening on loopback and asking the OS for an **ephemeral port**:
 
 ```java
 InetAddress loopback = InetAddress.getLoopbackAddress();
@@ -37,59 +37,59 @@ try (DatagramSocket socket = new DatagramSocket(0, loopback)) {
 }
 ```
 
-Đoạn này có thể đặt vào một `main` khai báo `throws Exception`, với import `java.net.*`. Cổng hệ điều hành chọn là **không cố định**, vì vậy không đặt số cổng ngẫu nhiên vào expected stdout. `DatagramSocket(0, loopback)` **bind** một endpoint cục bộ, chưa chọn peer từ xa.
+This snippet can be placed inside a `main` method declaring `throws Exception`, with `import java.net.*`. The OS-chosen port is **not fixed**, so do not put a random port number into expected stdout. `DatagramSocket(0, loopback)` **binds** a local endpoint; it has not yet selected a remote peer.
 
-**Bind trả lời:** “Socket này nhận datagram gửi tới địa chỉ/cổng cục bộ nào?”
+**Bind answers:** "Which local address/port does this socket receive datagrams for?"
 
-**Connect trả lời:** “Trên socket UDP này, chỉ làm việc với peer từ xa IP/cổng nào?”
+**Connect answers:** "On this UDP socket, which remote peer IP/port should be communicated with exclusively?"
 
-Đừng nhập nhằng **local port** với **remote port**. Sau `connect`, `getLocalPort()` vẫn là cổng local; `getPort()` là cổng của **remote peer**.
+Do not confuse **local port** with **remote port**. After `connect`, `getLocalPort()` is still the local port; `getPort()` is the **remote peer's** port.
 
-## 3. Bốn thao tác dễ nhầm
+## 3. Four Easily Confused Operations
 
-| Thao tác | Chức năng | Có TCP handshake không? | Có thể tiếp tục dùng socket không? |
+| Operation | Function | TCP handshake? | Can the socket still be used? |
 | --- | --- | --- | --- |
-| `bind(localAddress)` | Gắn socket vào IP/cổng **cục bộ** | Không | Có |
-| `connect(remoteAddress)` | Gắn **remote peer IP + port**, lọc datagram nhận và giới hạn đích gửi | **Không** | Có |
-| `disconnect()` | Xóa gắn kết peer, trở về trạng thái UDP **unconnected** | Không | **Có**, nếu không xảy ra lỗi và socket chưa đóng |
-| `close()` | Đóng socket, giải phóng tài nguyên | Không | **Không**; muốn dùng tiếp phải tạo socket mới |
+| `bind(localAddress)` | Binds the socket to a **local** IP/port | No | Yes |
+| `connect(remoteAddress)` | Associates a **remote peer IP + port**, filters received datagrams, and restricts send destination | **No** | Yes |
+| `disconnect()` | Removes the peer association, returning to **unconnected** UDP state | No | **Yes**, if no error occurred and the socket is not closed |
+| `close()` | Closes the socket and releases resources | No | **No**; a new socket must be created to continue |
 
-Đây là bảng ý nghĩa của **API DatagramSocket**, không phải vòng đời TCP. Dù method đặt tên `connect`, một socket UDP có thể `connect` tới cổng **không có process nào lắng nghe** mà lời gọi vẫn hoàn thành. Phản hồi ICMP lỗi đích không tới (*port unreachable*) nếu có có thể khiến thao tác gửi/nhận về sau ném `PortUnreachableException`, nhưng **không có bảo đảm** nhận được lỗi này.
+This is the semantics table of the **`DatagramSocket` API**, not a TCP lifecycle. Despite the method name `connect`, a UDP socket can `connect` to a port with **no listening process** and the call still completes. An ICMP destination unreachable (*port unreachable*) response, if any, may cause later send/receive operations to throw `PortUnreachableException`, but **there is no guarantee** this error will be received.
 
-### Trạng thái của `DatagramSocket`
+### State of `DatagramSocket`
 
-| Trạng thái | `isBound()` | `isConnected()` | `getRemoteSocketAddress()` |
+| State | `isBound()` | `isConnected()` | `getRemoteSocketAddress()` |
 | --- | --- | --- | --- |
-| Socket mới được bind nhưng chưa connect | `true` | `false` | `null` |
-| Đã `connect` thành công | `true` | `true` | Endpoint của peer đã chọn |
-| Đã `disconnect` thành công | `true` | `false` | `null` |
-| Đã `close` | Có thể vẫn báo từng được bind | Có thể phản ánh trạng thái kết nối trước khi close, tùy API | Không dùng những cờ cũ thay cho `isClosed()` |
+| Newly bound socket, not yet connected | `true` | `false` | `null` |
+| Successfully `connect`ed | `true` | `true` | Endpoint of the selected peer |
+| Successfully `disconnect`ed | `true` | `false` | `null` |
+| `close`d | May still report previously bound | May reflect connected state prior to close, depending on API | Do not use old flags instead of `isClosed()` |
 
-**Cảnh báo nhỏ:** Javadoc ghi `isBound()` và `isConnected()` có thể còn phản ánh trạng thái trước `close()`. Vì thế, nếu quan tâm socket còn dùng được không, kiểm tra `isClosed()`/quản lý lifecycle rõ ràng, đừng chỉ nhìn `isConnected()`.
+**Small warning:** The Javadoc notes that `isBound()` and `isConnected()` may still reflect the state prior to `close()`. Therefore, if you care whether the socket is still usable, check `isClosed()` and manage its lifecycle explicitly rather than looking only at `isConnected()`.
 
-## 4. `DatagramSocket.connect(...)`: chọn và lọc remote peer
+## 4. `DatagramSocket.connect(...)`: Selecting and Filtering a Remote Peer
 
-Hai overload thường dùng:
+Two common overloads:
 
 ```java
 socket.connect(InetAddress remoteAddress, int remotePort);
 socket.connect(new InetSocketAddress(remoteAddress, remotePort));
 ```
 
-Đoạn minh họa giả định `socket`, `remoteAddress` và `remotePort` đã được chuẩn bị. Nếu chưa `bind`, gọi `connect` có thể khiến socket tự bind đến local endpoint mà hệ thống chọn.
+The illustrative snippet assumes `socket`, `remoteAddress`, and `remotePort` are already prepared. If not yet `bind`ed, calling `connect` may cause the socket to automatically bind to a system-chosen local endpoint.
 
-Với socket UDP đã connected đến `192.0.2.10:5000` (địa chỉ trong khối minh họa dành cho tài liệu), Java chỉ cho trao đổi datagram với **endpoint ấy** trên socket đó:
+With a UDP socket connected to `192.0.2.10:5000` (an address from the documentation-reserved block), Java allows datagram exchange only with **that endpoint** on that socket:
 
-- `receive(DatagramPacket)` chỉ trả các datagram phù hợp remote **IP và port** đã connect. Datagram từ `192.0.2.11:5000` hoặc `192.0.2.10:5001` không phải peer đã chọn.
-- `send(DatagramPacket)` chỉ được gửi tới peer đã connect. Nếu packet chỉ định địa chỉ/cổng **khác** peer, Javadoc quy định có thể ném `IllegalArgumentException`.
-- `isConnected()` trả `true`, `getInetAddress()` và `getPort()` phản ánh IP/port của peer; `getRemoteSocketAddress()` là endpoint remote.
-- `connect` không tạo session có authentication, ACK, congestion control, retransmission hoặc message ordering. UDP vẫn là UDP.
+- `receive(DatagramPacket)` only returns datagrams matching the connected remote **IP and port**. Datagrams from `192.0.2.11:5000` or `192.0.2.10:5001` are not from the selected peer.
+- `send(DatagramPacket)` may only send to the connected peer. If the packet specifies a **different** address/port, the Javadoc specifies it may throw `IllegalArgumentException`.
+- `isConnected()` returns `true`, `getInetAddress()` and `getPort()` reflect the peer's IP/port, and `getRemoteSocketAddress()` is the remote endpoint.
+- `connect` does not create a session with authentication, ACKs, congestion control, retransmission, or message ordering. UDP remains UDP.
 
-**Lọc peer ở đây là điều kiện endpoint trên socket**, không phải đăng nhập thành công. Một datagram có source IP/port giống peer mong đợi vẫn không tự chứng minh danh tính ứng dụng; địa chỉ có thể bị giả mạo trong một số kịch bản, NAT có thể thay đổi endpoint, và payload có thể là dữ liệu chưa tin cậy.
+**Peer filtering here is an endpoint condition on the socket**, not a successful login. A datagram whose source IP/port matches the expected peer still does not prove application identity; addresses can be spoofed in some scenarios, NAT can alter endpoints, and the payload can be untrusted data.
 
-### 4.1. Sender IP **và** sender port đều quan trọng
+### 4.1. Both Sender IP **and** Sender Port Matter
 
-Giả sử hai process cùng host:
+Suppose two processes are on the same host:
 
 ```text
 Peer A: 127.0.0.1:41001
@@ -97,13 +97,13 @@ Peer B: 127.0.0.1:41002
 Receiver: 127.0.0.1:42000
 ```
 
-Nếu receiver connect tới `127.0.0.1:41001`, thì B **khác peer** dù có cùng IP `127.0.0.1`. Trong một ứng dụng NAT, nhiều client có thể xuất hiện cùng public IP nhưng khác source port; lọc theo IP đơn thuần dễ nhận nhầm người gửi.
+If the receiver connects to `127.0.0.1:41001`, then B is a **different peer** even though it shares the same IP `127.0.0.1`. In a NATed setup, multiple clients can share the same public IP but have different source ports; filtering by IP alone easily confuses senders.
 
-Ngược lại, nếu bạn muốn một **server UDP nhiều client** cùng lắng nghe cổng `42000` thì connect server socket vào một peer cố định thường **không phù hợp**. Hãy để socket unconnected, đọc metadata từ packet, định tuyến request theo endpoint/client ID và áp dụng kiểm tra quyền trong **giao thức ứng dụng**.
+Conversely, if you want a **multi-client UDP server** listening on port `42000`, connecting the server socket to one fixed peer is usually **inappropriate**. Leave the socket unconnected, read metadata from each packet, route requests by endpoint/client ID, and enforce authorization in the **application protocol**.
 
-### 4.2. Gửi packet khi đã connect
+### 4.2. Sending Packets While Connected
 
-Dữ liệu gửi là **bytes**. Với socket đã connected, packet cần nhắm đúng peer. Mẫu dễ đọc:
+Outgoing data is **bytes**. With a connected socket, the packet must target the right peer. Readable pattern:
 
 ```java
 byte[] bytes = "ping".getBytes(StandardCharsets.UTF_8);
@@ -113,15 +113,15 @@ DatagramPacket packet = new DatagramPacket(
 socket.send(packet);
 ```
 
-Đây là mảnh mã minh họa, cần import `java.net.*`, `java.nio.charset.StandardCharsets` và có biến `remoteAddress`, `remotePort`, `socket` hợp lệ. Thao tác `send` có thể trả về **mà không đảm bảo datagram được peer nhận**. Không coi thành công của `send` như một ACK.
+This is an illustrative code fragment requiring `import java.net.*`, `java.nio.charset.StandardCharsets`, and valid `remoteAddress`, `remotePort`, and `socket` variables. `send` can return **without guaranteeing the datagram was received by the peer**. Do not treat a successful `send` as an ACK.
 
-### 4.3. UDP connect tới multicast không giống peer unicast
+### 4.3. UDP Connect to Multicast Is Not Like a Unicast Peer
 
-Javadoc của `DatagramSocket` nêu rằng socket **connected tới địa chỉ multicast chỉ dùng để gửi packet**, không dùng như cách nhận multicast thông thường. Muốn làm multicast, phải thiết kế riêng theo API nhóm multicast và network interface phù hợp; không dùng `connect(multicastAddress, port)` làm phép lọc peer cho server nhận multicast.
+The `DatagramSocket` Javadoc states that a socket **connected to a multicast address is only used for sending packets**, not for receiving multicast normally. For multicast, you must design explicitly around multicast group APIs and appropriate network interfaces; do not use `connect(multicastAddress, port)` as a peer filter for a multicast-receiving server.
 
-Bài này dùng **unicast loopback** để minh họa đúng một remote peer.
+This lesson uses **unicast loopback** to illustrate a single remote peer.
 
-## 5. `DatagramSocket.disconnect()`: bỏ bộ lọc nhưng **không đóng socket**
+## 5. `DatagramSocket.disconnect()`: Removing the Filter Without **Closing the Socket**
 
 ```java
 socket.disconnect();
@@ -129,25 +129,25 @@ boolean unconnected = !socket.isConnected();
 int unchangedLocalPort = socket.getLocalPort();
 ```
 
-Đây là các câu lệnh minh họa. Sau `disconnect()` thành công, socket không còn gắn remote peer, nên bạn có thể:
+These are illustrative statements. After `disconnect()` succeeds, the socket is no longer associated with a remote peer, so you can:
 
-- Gửi datagram đến **nhiều endpoint** khác nhau, bằng `DatagramPacket` mang địa chỉ/cổng đích phù hợp.
-- Nhận datagram từ **các peer khác nhau** qua `receive()` trên cùng local endpoint.
-- `connect()` lại với một peer mới nếu ứng dụng muốn chuyển sang connected mode.
-- Tiếp tục dùng **local port** đã bind; `disconnect` không phải `close`, không cần xây lại socket chỉ vì muốn bỏ peer filter.
+- Send datagrams to **multiple different endpoints** using `DatagramPacket` instances carrying the appropriate destination address/port.
+- Receive datagrams from **different peers** via `receive()` on the same local endpoint.
+- `connect()` again to a new peer if the application wants to switch back to connected mode.
+- Continue using the bound **local port**; `disconnect` is not `close`, so there is no need to rebuild the socket just to clear the peer filter.
 
-**Không dùng `disconnect` như cách “xóa hết mọi packet” hoặc “chặn packet cũ”**. Các datagram trong receive queue có thể đã bị lọc/bỏ khi connect; kết quả dữ liệu đợi trong buffer và các packet đến sát lúc thay trạng thái có thể phụ thuộc JVM/OS. Với thay peer ở runtime, định nghĩa rõ **ranh giới phiên và validation theo message ID/session ID**, tránh nhận nhầm response cũ sau khi filter được mở.
+**Do not use `disconnect` as a way to "flush all packets" or "block stale packets".** Datagrams already in the receive queue may have been filtered/dropped when connecting; the state of buffered data and packets arriving near the transition can depend on the JVM/OS. When switching peers at runtime, clearly define **session boundaries and validation by message ID/session ID** to avoid accepting stale responses after the filter is opened.
 
-### 5.1. Trường hợp thay peer
+### 5.1. Switching Peers
 
-Một workflow đơn giản cho client có thể là:
+A simple workflow for a client might look like:
 
 ```text
 UNCONNECTED
     |
     | connect(A)
     v
-CONNECTED_TO_A  -- datagram nhận chỉ từ A; gửi chỉ tới A
+CONNECTED_TO_A  -- received datagrams only from A; sends only to A
     |
     | disconnect()
     v
@@ -155,36 +155,36 @@ UNCONNECTED
     |
     | connect(B)
     v
-CONNECTED_TO_B  -- datagram nhận chỉ từ B; gửi chỉ tới B
+CONNECTED_TO_B  -- received datagrams only from B; sends only to B
     |
     | close()
     v
 CLOSED
 ```
 
-Đây là sơ đồ trạng thái **logic**, không bảo đảm kernel đã làm sạch mọi packet cũ ở đúng thời điểm chuyển. Nếu giao thức của bạn không chấp nhận bất kỳ response của phiên cũ nào, **đừng chỉ dựa vào connect/disconnect**: thêm generation/version/session token có xác thực ở tầng ứng dụng hoặc tạo socket khác tùy yêu cầu.
+This is a **logical** state diagram; it does not guarantee the kernel cleared every stale packet at the exact moment of transition. If your protocol cannot tolerate any response from an old session, **do not rely solely on connect/disconnect**: add an authenticated generation/version/session token at the application layer or create another socket as needed.
 
-### 5.2. Nếu `disconnect()` thất bại
+### 5.2. If `disconnect()` Fails
 
-Ở JDK hiện đại, `DatagramSocket.disconnect()` có thể ném `UncheckedIOException` nếu không thể gỡ association và phục hồi trạng thái nhất quán. Javadoc khuyến nghị **đóng socket khi disconnect thất bại**, vì trạng thái kết nối sau lỗi có thể không xác định.
+In modern JDKs, `DatagramSocket.disconnect()` can throw `UncheckedIOException` if it cannot remove the association and restore a consistent state. The Javadoc recommends **closing the socket if disconnect fails**, because the connection state after an error may be indeterminate.
 
-Tương tự, nếu `connect` lại tới peer mới nhưng thao tác thất bại, Javadoc có thể coi trạng thái sau lỗi **không xác định**. Đừng mặc nhiên tiếp tục gửi như thể vẫn connected tới peer trước. Đóng và tạo socket mới là phương án khôi phục dễ suy luận hơn khi cần trạng thái chính xác.
+Similarly, if reconnecting to a new peer fails, the Javadoc may consider the post-error state **indeterminate**. Do not assume you can keep sending as if still connected to the previous peer. Closing and creating a new socket is easier to reason about when exact state is required.
 
-## 6. Lọc peer ảnh hưởng những datagram đang chờ thế nào?
+## 6. How Does Peer Filtering Affect Queued Datagrams?
 
-Javadoc của `DatagramSocket.connect(...)` và `DatagramChannel.connect(...)` nêu rằng **các datagram đã nằm trong socket receive buffer nhưng chưa được nhận trước khi gọi connect có thể bị bỏ**.
+The Javadoc for `DatagramSocket.connect(...)` and `DatagramChannel.connect(...)` states that **datagrams already in the socket receive buffer and not yet received before calling connect may be discarded**.
 
-Điều này kéo theo ba hệ quả quan trọng:
+This has three important consequences:
 
-1. **Không bảo đảm các datagram đã xếp hàng trước connect còn nguyên.** Nếu muốn chuyển từ unconnected sang connected khi đang tải nặng, ứng dụng phải chấp nhận khả năng mất packet/thiết kế retry nếu cần.
-2. **Không bảo đảm một packet từ peer khác gửi sát thời điểm connect sẽ được kiểm tra theo một “mốc thời gian ứng dụng” tùy ý.** Socket và kernel cùng có thể tham gia xử lý; không tự viết test đòi số packet bị drop chính xác trong một cuộc đua.
-3. **Không nhận lại được packet đã bị loại** chỉ bằng cách gọi `disconnect`. Nếu lúc connected socket đã bỏ một datagram từ peer B, sau disconnect bạn chỉ có thể nhận **datagram B gửi mới**, không “hồi sinh” packet cũ.
+1. **There is no guarantee datagrams queued before connect remain intact.** If transitioning from unconnected to connected under load, the application must tolerate packet loss and design retries if needed.
+2. **There is no guarantee a packet sent by another peer right around connect time will be checked against an arbitrary "application timestamp".** Both the socket and kernel may participate; do not write tests asserting an exact number of dropped packets in a race.
+3. **Discarded packets cannot be recovered** simply by calling `disconnect`. If the socket discarded a datagram from peer B while connected, after disconnect you can only receive **a newly sent datagram from B**—not "resurrect" the old packet.
 
-Trong ví dụ hoàn chỉnh, chương trình **connect trước khi gửi**, sau đó cho peer B gửi packet, peer A gửi packet, rồi receiver nhận. Kết quả nhận được packet của A; sau `disconnect`, B gửi **một packet mới** và receiver nhận nó. Cách làm này tránh dựa vào packet đã tồn tại trong queue trước connect.
+In the complete example, the program **connects before sending**, then has peer B send a packet, peer A send a packet, and the receiver receive. The result receives A's packet; after `disconnect`, B sends **a new packet** and the receiver gets it. This avoids relying on packets already sitting in the queue before connect.
 
-## 7. Ví dụ Java 15+ hoàn chỉnh: lọc peer A, loại peer B, rồi disconnect
+## 7. Complete Java 15+ Example: Filtering Peer A, Excluding Peer B, Then Disconnecting
 
-Tạo file **`UdpPeerFilterDemo.java`**:
+Create the file **`UdpPeerFilterDemo.java`**:
 
 ```java
 import java.net.DatagramPacket;
@@ -253,16 +253,16 @@ public class UdpPeerFilterDemo {
 }
 ```
 
-### 7.1. Biên dịch/chạy
+### 7.1. Compiling and Running
 
-Dùng JDK hiện đại có compiler hỗ trợ `--release 15` (ví dụ JDK 21 hoặc JDK 24). Tại thư mục chứa file:
+Use a modern JDK whose compiler supports `--release 15` (such as JDK 21 or JDK 24). From the directory containing the file:
 
 ```bash
 javac --release 15 -encoding UTF-8 UdpPeerFilterDemo.java
 java UdpPeerFilterDemo
 ```
 
-**Stdout mong đợi trong môi trường loopback UDP hoạt động bình thường:**
+**Expected stdout in a normal working UDP loopback environment:**
 
 ```text
 connected=true
@@ -275,37 +275,37 @@ localPortPreserved=true
 afterDisconnect=after-disconnect
 ```
 
-Ví dụ đã được biên dịch với `--release 15` và chạy thành công trên OpenJDK 24 tại môi trường thử nghiệm loopback. Việc dùng `new DatagramSocket(0, loopback)` để hệ điều hành cấp cổng tạm làm cho kết quả **không phụ thuộc cổng số cụ thể**. Giới hạn `setSoTimeout(2000)` tránh việc chờ vô hạn nếu hệ điều hành cấm loopback UDP hoặc môi trường thử nghiệm mất packet. Không coi local loopback là đảm bảo UDP giao packet 100% trên mọi môi trường: nếu có `SocketTimeoutException`, cần kiểm tra network policy và thứ tự gửi/nhận.
+This example was compiled with `--release 15` and run successfully on OpenJDK 24 in a loopback test environment. Using `new DatagramSocket(0, loopback)` to let the OS assign ephemeral ports ensures the output **does not depend on specific port numbers**. The `setSoTimeout(2000)` limit prevents hanging forever if the OS forbids UDP loopback or the test environment drops packets. Do not treat local loopback as a 100% UDP delivery guarantee across all environments: if a `SocketTimeoutException` occurs, check network policy and send/receive ordering.
 
-### 7.2. Diễn giải từng dòng
+### 7.2. Line-by-Line Explanation
 
-**`connected=true`:** `receiver.connect(new InetSocketAddress(...))` gắn socket nhận với endpoint của `allowedPeer`.
+**`connected=true`:** `receiver.connect(new InetSocketAddress(...))` associates the receiving socket with `allowedPeer`'s endpoint.
 
-**`peerPortMatches=true`:** `receiver.getPort()` là **remote peer port** và bằng cổng của `allowedPeer`. Nó **khác** `receiver.getLocalPort()` — cổng cục bộ.
+**`peerPortMatches=true`:** `receiver.getPort()` is the **remote peer port** and equals `allowedPeer`'s port. It **differs** from `receiver.getLocalPort()`—the local port.
 
-**`wrongDestinationRejected=true`:** `send(receiver, loopback, otherPeer.getLocalPort(), ...)` cố gửi từ socket đã connected tới peer **khác**. `DatagramSocket.send` từ chối vì packet destination không khớp peer.
+**`wrongDestinationRejected=true`:** `send(receiver, loopback, otherPeer.getLocalPort(), ...)` tries to send from a connected socket to a **different** peer. `DatagramSocket.send` rejects it because the packet destination does not match the peer.
 
-**`whileConnected=from-allowed`:** `otherPeer` gửi `"from-other"` trước, nhưng receiver chỉ chấp nhận packet đến từ `allowedPeer`. Sau đó `allowedPeer` gửi `"from-allowed"`, và `receive` trả payload ấy.
+**`whileConnected=from-allowed`:** `otherPeer` sends `"from-other"` first, but the receiver only accepts packets from `allowedPeer`. Then `allowedPeer` sends `"from-allowed"`, and `receive` returns that payload.
 
-**`disconnected=true`:** `disconnect` bỏ association của remote peer, chưa đóng socket.
+**`disconnected=true`:** `disconnect` removes the remote peer association without closing the socket.
 
-**`remoteCleared=true`:** `getRemoteSocketAddress() == null` sau khi disconnect thành công.
+**`remoteCleared=true`:** `getRemoteSocketAddress() == null` after a successful disconnect.
 
-**`localPortPreserved=true`:** socket vẫn bind tại cổng local ban đầu, không được tạo lại.
+**`localPortPreserved=true`:** The socket remains bound to its original local port; it was not recreated.
 
-**`afterDisconnect=after-disconnect`:** `otherPeer` gửi một packet **mới** sau disconnect; khi socket unconnected nó không còn bị loại chỉ vì source port khác A.
+**`afterDisconnect=after-disconnect`:** `otherPeer` sends a **new** packet after disconnect; once the socket is unconnected, it is no longer dropped just because its source port differs from A.
 
-**Vì sao không in cổng thật?** Giá trị cổng tạm thay đổi theo lần chạy. Những điều kiện boolean thể hiện đúng ý nghĩa cần học mà không khiến stdout phụ thuộc hệ điều hành.
+**Why not print the actual ports?** Ephemeral port values change across runs. The boolean checks convey the intended semantics without making stdout OS-dependent.
 
-### 7.3. Vì sao tạo `DatagramPacket` mới ở mỗi lần nhận?
+### 7.3. Why Create a New `DatagramPacket` on Each Receive?
 
-`receive(DatagramPacket)` ghi dữ liệu vào buffer mà caller cấp, kèm metadata địa chỉ/cổng sender và độ dài dữ liệu thực tế. Trong ví dụ, mỗi lần nhận tạo buffer 128 byte mới nên không có lỗi do tái sử dụng packet có `length` đã bị thay đổi.
+`receive(DatagramPacket)` writes data into the caller-supplied buffer along with sender address/port metadata and the actual data length. In the example, each receive allocates a fresh 128-byte buffer, avoiding bugs from reusing a packet whose `length` was modified.
 
-Nếu ứng dụng tái sử dụng một `DatagramPacket`, hãy kiểm tra ý nghĩa `getLength()` và gọi `setLength(capacity)` trước lượt nhận kế tiếp khi cần. Với message dài hơn buffer, phần vượt quá bị **cắt bỏ**, không tự xuất hiện trong một lần `receive` tiếp theo.
+If an application reuses a single `DatagramPacket`, check the semantics of `getLength()` and call `setLength(capacity)` before the next receive as needed. For messages longer than the buffer, the excess is **truncated** and does not appear in a subsequent `receive`.
 
-## 8. Lọc peer khi socket **không connect**: kiểm tra IP + port trong ứng dụng
+## 8. Peer Filtering When the Socket Is **Unconnected**: Checking IP + Port in the Application
 
-Với một server dùng chung socket cho nhiều client, thường không gọi `connect` mà nhận mọi datagram trên local port và **đọc sender từ metadata**:
+For a server sharing a single socket across many clients, you typically do not call `connect`; instead, you receive all datagrams on the local port and **read the sender from metadata**:
 
 ```java
 DatagramPacket packet = new DatagramPacket(new byte[2048], 2048);
@@ -316,13 +316,13 @@ int senderPort = packet.getPort();
 int length = packet.getLength();
 ```
 
-Đây là **đoạn minh họa**, cần có `socket` hợp lệ và import `java.net.*`. `getAddress()` và `getPort()` lấy endpoint **thực tế được packet report**; đừng lấy `packet.getData()` rồi đoán source từ một chuỗi text do client gửi.
+This is an **illustrative snippet** requiring a valid `socket` and `import java.net.*`. `getAddress()` and `getPort()` retrieve the endpoint **actually reported by the packet**; never read `packet.getData()` and guess the source from a text string sent by the client.
 
-Nếu ứng dụng chỉ muốn phục vụ một peer A nhưng cần socket unconnected vì lý do kiến trúc:
+If an application wants to serve only peer A while keeping an unconnected socket for architectural reasons:
 
 ```java
-InetAddress expectedIp = /* địa chỉ đã xác định từ cấu hình tin cậy */;
-int expectedPort = /* cổng đã xác định từ cấu hình tin cậy */;
+InetAddress expectedIp = /* address determined from trusted configuration */;
+int expectedPort = /* port determined from trusted configuration */;
 
 while (true) {
     byte[] buf = new byte[2048];
@@ -331,49 +331,49 @@ while (true) {
 
     if (!expectedIp.equals(packet.getAddress())
             || expectedPort != packet.getPort()) {
-        continue; // Bỏ packet từ endpoint khác.
+        continue; // Drop packet from other endpoint.
     }
 
-    // Chỉ lúc này parse/validate payload trong packet.getLength() byte.
+    // Only now parse/validate payload within packet.getLength() bytes.
 }
 ```
 
-Đây là **pseudocode minh họa**, không biên dịch độc lập vì hai biến `expectedIp`/`expectedPort` phải được điền và `socket` phải tồn tại. Đối với server nhiều peer, thay điều kiện cố định bằng bảng endpoint/client và **session/authorization** thích hợp.
+This is **illustrative pseudocode**, not standalone compilable code, because `expectedIp`/`expectedPort` must be filled in and `socket` must exist. For a multi-peer server, replace the fixed check with an endpoint/client table and appropriate **session/authorization**.
 
-**Tại sao phải có cả địa chỉ và cổng?** Vì nhiều client có thể chia sẻ IP public sau NAT; hai request từ cùng IP nhưng source port khác không phải cùng UDP endpoint. Cũng không thể giả định source port giữ nguyên vô thời hạn: NAT rebinding, thay mạng hoặc client restart có thể thay endpoint. Trong hệ thống có phiên xác thực, việc đổi endpoint cần một thủ tục **revalidation** rõ ràng, không chỉ tự coi mọi packet có cùng ID trong payload là người dùng cũ.
+**Why require both address and port?** Because multiple clients can share a public IP behind NAT; two requests from the same IP with different source ports are not the same UDP endpoint. Nor can you assume a source port stays constant indefinitely: NAT rebinding, network changes, or client restarts can change the endpoint. In authenticated-session systems, an endpoint change requires an explicit **revalidation** procedure rather than blindly treating any packet with the same payload ID as the old user.
 
-### 8.1. Lọc endpoint khác xác thực danh tính
+### 8.1. Endpoint Filtering Differs from Identity Authentication
 
-Một whitelist IP+port có giá trị **routing/filtering** và giảm nhiễu, nhưng **không thay thế authentication/authorization**. Tùy môi trường mạng, giả mạo source address có thể xảy ra; trên mạng nội bộ, attacker cũng có thể phát dữ liệu giả tới cổng lắng nghe nếu hệ thống không có lớp bảo vệ khác.
+An IP+port whitelist has **routing/filtering** value and reduces noise, but **does not replace authentication/authorization**. Depending on the network environment, source address spoofing can occur; on a local network, an attacker can also inject forged packets toward a listening port if the system lacks other protections.
 
-Nếu cần bảo vệ datagram khỏi giả mạo và sửa đổi:
+If datagrams must be protected against spoofing and tampering:
 
-- Dùng cơ chế **message authentication** ở tầng ứng dụng, hoặc giao thức UDP có xác thực/mã hóa được tiêu chuẩn hóa và triển khai đúng (ví dụ DTLS phù hợp trường hợp sử dụng).
-- Cân nhắc **replay protection**, nonce, request ID, sequence/generation và thời hạn token.
-- Chỉ parse những payload có giới hạn kích thước; validate định dạng, length, version, permission, session state.
-- Dùng rate limit, quotas, firewall/network policy và logging an toàn nếu public UDP endpoint lộ ra Internet.
-- Không “tin” một hostname do payload gửi lên; nếu cần DNS, resolve/cấu hình có kiểm soát, quan tâm địa chỉ IPv4/IPv6 và sự thay đổi IP theo thời gian.
+- Use **message authentication** at the application layer, or a standardized, properly implemented authenticated/encrypted UDP protocol (such as DTLS where appropriate).
+- Consider **replay protection**, nonces, request IDs, sequence/generation numbers, and token expiration.
+- Only parse size-bounded payloads; validate format, length, version, permissions, and session state.
+- Use rate limits, quotas, firewall/network policies, and safe logging if a public UDP endpoint is exposed to the Internet.
+- Do not "trust" a hostname supplied in a payload; if DNS is needed, resolve/configure it under control, accounting for IPv4/IPv6 addresses and IP changes over time.
 
-**UDP connect không có TLS handshake**, không tự trao đổi khóa và không nói gì về danh tính/độ tin cậy của peer; nó chỉ giới hạn endpoint của socket.
+**UDP connect has no TLS handshake**, performs no key exchange, and says nothing about peer identity or trustworthiness; it only restricts the socket's endpoint.
 
-## 9. `DatagramChannel.connect/disconnect` trong Java NIO
+## 9. `DatagramChannel.connect/disconnect` in Java NIO
 
-`java.nio.channels.DatagramChannel` là lựa chọn UDP theo Java NIO, phù hợp khi cần `ByteBuffer`, selector/non-blocking I/O hoặc tích hợp với pipeline NIO.
+`java.nio.channels.DatagramChannel` is the Java NIO option for UDP, suited when you need `ByteBuffer`, selector/non-blocking I/O, or integration with an NIO pipeline.
 
-### 9.1. Quy tắc chính
+### 9.1. Key Rules
 
-- `DatagramChannel.open()` trả về channel mở nhưng **chưa connected**.
-- `channel.bind(localAddress)` gắn cổng cục bộ (nếu chưa bind, connect/send có thể làm tự bind).
-- `channel.connect(remote)` gắn peer IP+port. Channel chỉ nhận/gửi datagram với peer ấy.
-- `channel.disconnect()` gỡ association; channel trở lại unconnected nếu chưa đóng.
-- `channel.isConnected()`, `channel.getRemoteAddress()` dùng quan sát trạng thái.
-- `channel.send(ByteBuffer, SocketAddress)` và `channel.receive(ByteBuffer)` có thể dùng khi **unconnected**.
-- `channel.read(ByteBuffer)` và `channel.write(ByteBuffer)` yêu cầu **connected channel**, vì hai method **không có tham số remote address**.
-- `channel.configureBlocking(false)` cho phép non-blocking; trong chế độ này `receive` có thể trả `null` nếu chưa có datagram ngay.
+- `DatagramChannel.open()` returns an open but **unconnected** channel.
+- `channel.bind(localAddress)` binds a local port (if unbound, connect/send may auto-bind).
+- `channel.connect(remote)` associates a peer IP+port. The channel only receives/sends datagrams with that peer.
+- `channel.disconnect()` removes the association; the channel returns to unconnected if still open.
+- `channel.isConnected()` and `channel.getRemoteAddress()` observe state.
+- `channel.send(ByteBuffer, SocketAddress)` and `channel.receive(ByteBuffer)` can be used when **unconnected**.
+- `channel.read(ByteBuffer)` and `channel.write(ByteBuffer)` require a **connected channel**, because neither method **takes a remote address parameter**.
+- `channel.configureBlocking(false)` enables non-blocking mode; in this mode `receive` can return `null` when no datagram is immediately available.
 
-**Đừng nhầm `DatagramSocket.connect` và `DatagramChannel.connect` về gọi lặp lại:** `DatagramChannel.connect` ném `AlreadyConnectedException` nếu channel đã connected. Muốn thay peer, gọi `disconnect()` trước khi `connect(newPeer)`. Với `DatagramSocket`, gọi `connect` lại sẽ thử thay remote peer.
+**Do not confuse `DatagramSocket.connect` and `DatagramChannel.connect` on repeated calls:** `DatagramChannel.connect` throws `AlreadyConnectedException` if the channel is already connected. To switch peers, call `disconnect()` before `connect(newPeer)`. With `DatagramSocket`, calling `connect` again attempts to switch the remote peer.
 
-### 9.2. Mẫu NIO ngắn
+### 9.2. Short NIO Pattern
 
 ```java
 try (DatagramChannel channel = DatagramChannel.open()) {
@@ -381,14 +381,14 @@ try (DatagramChannel channel = DatagramChannel.open()) {
     channel.connect(new InetSocketAddress("127.0.0.1", 9000));
 
     ByteBuffer payload = StandardCharsets.UTF_8.encode("hello");
-    channel.write(payload); // Đích đã gắn: 127.0.0.1:9000.
+    channel.write(payload); // Destination already associated: 127.0.0.1:9000.
 
     channel.disconnect();
-    // Giờ có thể channel.send(buffer, someOtherRemote) nếu cần.
+    // Now channel.send(buffer, someOtherRemote) can be used if needed.
 }
 ```
 
-Đây là **đoạn minh họa**, cần các import:
+This is an **illustrative snippet** requiring these imports:
 
 ```java
 import java.net.InetSocketAddress;
@@ -397,29 +397,29 @@ import java.nio.channels.DatagramChannel;
 import java.nio.charset.StandardCharsets;
 ```
 
-`9000` chỉ là **cổng giả định để minh họa**, đoạn code không tạo process nhận trên cổng đó; không có guarantee rằng payload được phía kia nhận. Đừng coi `channel.write` thành công là kết nối thành công hay phản hồi ứng dụng. `ByteBuffer` có `position`/`limit` nên trong code thực tế cần `flip`/`clear` hoặc tạo buffer mới đúng cách khi nhận/gửi nhiều datagram.
+`9000` is only a **hypothetical port for illustration**—the snippet does not create a receiving process on that port, and there is no guarantee the payload is received by the other side. Do not treat a successful `channel.write` as a successful connection or application response. `ByteBuffer` tracks `position`/`limit`, so real code must `flip`/`clear` or allocate new buffers properly across multiple datagrams.
 
-### 9.3. So sánh nhanh hai API
+### 9.3. Quick Comparison of the Two APIs
 
-| Tiêu chí | `DatagramSocket` | `DatagramChannel` |
+| Criterion | `DatagramSocket` | `DatagramChannel` |
 | --- | --- | --- |
-| Đối tượng payload | `DatagramPacket` + `byte[]` | `ByteBuffer` |
-| Chọn peer | `connect(InetAddress, int)` / `connect(SocketAddress)` | `connect(SocketAddress)` |
-| Gỡ peer | `disconnect()` | `disconnect()` |
-| Quan sát peer | `getInetAddress/getPort/getRemoteSocketAddress` | `getRemoteAddress` |
-| Gửi khi unconnected | `send(packet)` có destination | `send(buffer, target)` |
-| Nhận khi unconnected | `receive(packet)` trả địa chỉ/cổng trong packet | `receive(buffer)` trả `SocketAddress` |
-| API gửi/nhận không kèm address | Dùng `send/receive` với packet; connect ảnh hưởng kiểm tra endpoint | `read/write` **chỉ khi connected** |
-| Non-blocking và selector | Không phải giao diện NIO chính | Hỗ trợ `configureBlocking(false)`/`Selector` |
-| Gọi connect khi đã connected | Có thể thử chuyển remote peer | Ném `AlreadyConnectedException`; disconnect trước |
+| Payload object | `DatagramPacket` + `byte[]` | `ByteBuffer` |
+| Select peer | `connect(InetAddress, int)` / `connect(SocketAddress)` | `connect(SocketAddress)` |
+| Clear peer | `disconnect()` | `disconnect()` |
+| Observe peer | `getInetAddress/getPort/getRemoteSocketAddress` | `getRemoteAddress` |
+| Send when unconnected | `send(packet)` with destination | `send(buffer, target)` |
+| Receive when unconnected | `receive(packet)` returns address/port in packet | `receive(buffer)` returns `SocketAddress` |
+| Send/receive API without address | Uses `send/receive` with packet; connect affects endpoint checks | `read/write` **only when connected** |
+| Non-blocking and selector | Not the primary NIO interface | Supports `configureBlocking(false)`/`Selector` |
+| Calling connect when already connected | Can attempt to switch remote peer | Throws `AlreadyConnectedException`; disconnect first |
 
-Cả hai đều chạy trên **UDP**: không tạo bảo đảm delivery/order, không cung cấp bảo mật ứng dụng, không thay đổi giới hạn kích thước datagram.
+Both run over **UDP**: neither provides delivery/ordering guarantees, application security, or changes to datagram size limits.
 
-## 10. Các tình huống ứng dụng và quyết định thiết kế
+## 10. Application Scenarios and Design Decisions
 
-### 10.1. UDP client chỉ giao tiếp với một server cố định
+### 10.1. UDP Client Communicating with a Single Fixed Server
 
-Một client DNS-like hoặc telemetry gửi đến một endpoint cố định và chỉ muốn đọc trả lời từ endpoint đó có thể dùng connected UDP:
+A DNS-like or telemetry client sending to one fixed endpoint and wanting replies only from that endpoint can use connected UDP:
 
 ```text
 bind local ephemeral port
@@ -430,43 +430,43 @@ validate response version/requestId/authentication
 close or disconnect when necessary
 ```
 
-Lợi ích là **giảm xử lý địa chỉ đích lặp lại** và lọc những packet đến từ endpoint khác. Tuy nhiên:
+The benefits are **avoiding repeated destination handling** and filtering out packets from other endpoints. However:
 
-- Có thể vẫn nhận datagram **không thuộc request hiện tại** nhưng đến từ **đúng endpoint**.
-- Cần request ID/generation/nonce, payload validation, timeout, retries và xử lý trường hợp trễ/lặp.
-- Cổng/địa chỉ server có thể đổi do DNS, failover, NAT; phải quyết định rõ thời điểm reconnect.
-- Một response chưa được xác thực từ đúng IP+port chưa nhất thiết đáng tin.
+- You may still receive datagrams **not belonging to the current request** that come from the **same endpoint**.
+- Request ID/generation/nonce, payload validation, timeouts, retries, and handling of delayed/duplicate packets are still needed.
+- Server port/address may change due to DNS, failover, or NAT; decide clearly when to reconnect.
+- An unauthenticated response from the right IP+port is not automatically trustworthy.
 
-### 10.2. UDP server phục vụ nhiều client
+### 10.2. UDP Server Serving Multiple Clients
 
-Một server lắng nghe trên một local port và muốn xử lý đồng thời nhiều client thường dùng **unconnected `DatagramSocket` hoặc `DatagramChannel`**:
+A server listening on a local port and handling many concurrent clients typically uses an **unconnected `DatagramSocket` or `DatagramChannel`**:
 
-1. `bind` tới local port.
-2. `receive` datagram, lấy source IP+port.
-3. Kiểm tra giới hạn dữ liệu, định dạng, phiên, credentials và quyền.
-4. Xử lý message; nếu trả lời, gửi một `DatagramPacket` tới endpoint tương ứng.
-5. Quản lý cleanup/rate limit/idle timeout cho mỗi peer/session.
+1. `bind` to the local port.
+2. `receive` datagram and extract source IP+port.
+3. Validate size limits, format, session, credentials, and permissions.
+4. Process the message; if replying, send a `DatagramPacket` to the corresponding endpoint.
+5. Manage cleanup/rate limits/idle timeouts per peer/session.
 
-**Không `connect` chung socket server tới client A rồi mong vẫn nhận client B.** Việc đó khiến bộ lọc của socket chỉ cho A, trái với mục tiêu phục vụ nhiều endpoint.
+**Do not `connect` a shared server socket to client A and expect to still receive client B.** Doing so restricts the socket filter to A alone, defeating the goal of serving multiple endpoints.
 
-Có thể thiết kế một socket riêng mỗi peer trong một số kiến trúc, nhưng cần cân nhắc cổng, bộ nhớ, file descriptors và cách NAT/firewall xử lý. Đây là quyết định kiến trúc, không phải bắt buộc của UDP.
+Some architectures allocate a dedicated socket per peer, but that requires considering ports, memory, file descriptors, and how NAT/firewalls handle it. That is an architectural choice, not a requirement of UDP.
 
-### 10.3. Failover giữa A và B
+### 10.3. Failover Between A and B
 
-Nếu server A ngừng phản hồi, một client có thể `disconnect()` rồi `connect(B)`, nhưng:
+If server A stops responding, a client can `disconnect()` and `connect(B)`, but:
 
-- Packet từ A có thể đến trễ hoặc bị loại.
-- Packet response cũ của A đã nằm trong queue trước connect có thể bị bỏ.
-- B có thể dùng giao thức hoặc session state khác; `connect(B)` **không** tự tái xác thực hay đồng bộ trạng thái.
-- Nếu đổi peer làm thay đổi tính đúng đắn của session, phải tạo **session mới hoặc re-authentication**, và phân biệt request generations trong ứng dụng.
+- Packets from A may still arrive late or be discarded.
+- Stale response packets from A already in the queue before connect may be dropped.
+- B may have a different protocol or session state; `connect(B)` does **not** automatically re-authenticate or synchronize state.
+- If switching peers affects session correctness, create a **new session or re-authenticate**, and distinguish request generations in the application.
 
-Đừng tự gán “connect thành công” bằng “peer B sẵn sàng”. Với UDP, nên dùng **application-level health/ack** nếu cần bằng chứng peer nhận và xử lý request.
+Do not equate "connect succeeded" with "peer B is ready". With UDP, use **application-level health/ACK** if proof of peer receipt and processing is needed.
 
-## 11. Timeout, PortUnreachableException và trạng thái lỗi
+## 11. Timeouts, `PortUnreachableException`, and Error States
 
-### 11.1. Đặt timeout nhận
+### 11.1. Setting a Receive Timeout
 
-`DatagramSocket.receive(packet)` là thao tác **blocking** trong cấu hình thường. Dùng `setSoTimeout(milliseconds)` để không chờ vô hạn:
+`DatagramSocket.receive(packet)` is a **blocking** operation under standard configuration. Use `setSoTimeout(milliseconds)` so it does not wait indefinitely:
 
 ```java
 socket.setSoTimeout(1500);
@@ -474,84 +474,84 @@ socket.setSoTimeout(1500);
 try {
     DatagramPacket response = new DatagramPacket(new byte[4096], 4096);
     socket.receive(response);
-    // Kiểm tra sender, packet.getLength(), protocol message...
+    // Check sender, packet.getLength(), protocol message...
 } catch (SocketTimeoutException e) {
-    // Timeout: không đồng nghĩa server đã chết.
+    // Timeout: does not mean the server is dead.
 }
 ```
 
-Đây là đoạn minh họa, cần import `java.net.*` và biến `socket`. Sau timeout, socket vẫn hợp lệ để dùng nếu không có lỗi khác. UDP có thể mất packet trên đường truyền, response có thể đến trễ hoặc ứng dụng server chưa trả lời.
+This is an illustrative snippet requiring `import java.net.*` and a `socket` variable. After a timeout, the socket remains valid for further use if no other error occurred. UDP can lose packets in transit, responses can be delayed, or the server application may not have replied yet.
 
-**Không dùng timeout như một chỉ báo xác thực**. Packet có thể đến đúng IP+port nhưng giả mạo hoặc không thuộc request đang đợi.
+**Do not use timeouts as an authentication signal.** A packet may arrive from the right IP+port yet be forged or belong to a different pending request.
 
 ### 11.2. `PortUnreachableException`
 
-Với connected UDP, nếu hệ thống nhận được ICMP báo destination không tới/UDP port không mở, lời gọi `send` hoặc `receive` về sau **có thể** ném `PortUnreachableException`.
+With connected UDP, if the system receives an ICMP message reporting the destination is unreachable or the UDP port is closed, a subsequent `send` or `receive` call **may** throw `PortUnreachableException`.
 
-Javadoc nói rõ **không có bảo đảm** lỗi này sẽ được ném: ICMP có thể bị chặn, không được tạo hoặc không được báo cho Java. Vì vậy:
+The Javadoc clearly states **there is no guarantee** this exception will be thrown: ICMP may be blocked, never generated, or not delivered to Java. Therefore:
 
-- Không dùng việc thiếu exception để kết luận remote peer tồn tại.
-- Không coi exception là lỗi giao thức tuyệt đối; cần phân loại mạng/firewall/peer và thử lại có giới hạn nếu hợp đồng cho phép.
-- Không viết logic connectivity chỉ dựa trên `socket.isConnected()`: cờ này chỉ biểu thị **cấu hình local remote association**.
+- Do not use the absence of an exception to conclude a remote peer exists.
+- Do not treat the exception as an absolute protocol failure; classify network/firewall/peer causes and retry with bounds if the contract permits.
+- Do not build connectivity logic solely on `socket.isConnected()`: this flag only indicates **local remote-association configuration**.
 
-### 11.3. Các lỗi khác
+### 11.3. Other Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Handling |
 | --- | --- | --- |
-| `IllegalArgumentException` khi `send(packet)` trên connected socket | Packet nhắm IP hoặc port **khác** connected peer | Dùng đúng endpoint hoặc `disconnect` nếu thực sự muốn gửi nhiều peer |
-| `SocketTimeoutException` khi receive | Không có packet được phép nhận trong giới hạn thời gian | Kiểm tra send/peer/filter/network; dùng timeout và retry có chiến lược |
-| `PortUnreachableException` | Hệ thống báo peer/port có thể không tới | Không coi lỗi có hoặc không như tín hiệu tuyệt đối |
-| `SocketException` khi bind | Port đang dùng, quyền hệ điều hành hoặc cấu hình địa chỉ lỗi | Kiểm tra local bind, port, firewall/network policies |
-| `UncheckedIOException` khi connect/disconnect | Không cập nhật association thành công | Đóng socket nếu trạng thái không rõ, tạo socket mới khi cần |
-| `AlreadyConnectedException` với `DatagramChannel.connect` | Channel đã connected | `disconnect()` trước khi connect peer khác |
-| `NotYetConnectedException` với `DatagramChannel.read/write` | Channel chưa connected | Dùng `receive/send` hoặc gọi `connect` |
-| `ClosedChannelException` hoặc I/O trên socket đã close | Lifecycle đã kết thúc | Tạo socket/channel mới, không dùng lại closed object |
-| `receive` trả payload bị cắt | Buffer nhỏ hơn datagram | Đặt giới hạn payload hợp lý, kiểm tra protocol size, tăng buffer theo nhu cầu |
-| Packet từ B “mất” khi connected A | **Peer filtering là hoạt động đúng** | Nếu muốn nhiều peer, dùng unconnected socket |
-| Sau `disconnect` nhận response cũ | Không có application-level session/generation filter | Gắn message ID, xác thực và loại dữ liệu của phiên cũ |
-| Không kết nối thực sự dù `isConnected() == true` | UDP không có handshake xác nhận bên kia | Dùng application-level probe/response hợp lệ và timeout |
-| `receive` mã hóa text sai | Decode cả buffer hoặc charset không khớp | Dùng `getOffset/getLength` và encoding giao thức, không parse bytes chưa được nhận |
+| `IllegalArgumentException` on `send(packet)` with connected socket | Packet targets an IP or port **different** from the connected peer | Use the matching endpoint or `disconnect` if sending to multiple peers is genuinely intended |
+| `SocketTimeoutException` on receive | No permitted packet arrived within the time limit | Check send/peer/filter/network; use timeouts and a deliberate retry strategy |
+| `PortUnreachableException` | System reports peer/port may be unreachable | Do not treat presence or absence of the error as an absolute signal |
+| `SocketException` on bind | Port in use, OS permissions, or invalid address configuration | Check local bind, port, and firewall/network policies |
+| `UncheckedIOException` on connect/disconnect | Failed to update association cleanly | Close socket if state is unclear; create a new socket when needed |
+| `AlreadyConnectedException` with `DatagramChannel.connect` | Channel already connected | `disconnect()` before connecting to another peer |
+| `NotYetConnectedException` with `DatagramChannel.read/write` | Channel not yet connected | Use `receive/send` or call `connect` |
+| `ClosedChannelException` or I/O on closed socket | Lifecycle already ended | Create a new socket/channel; do not reuse closed objects |
+| `receive` returns truncated payload | Buffer smaller than datagram | Set sensible payload limits, check protocol size, increase buffer as needed |
+| Packets from B "disappear" while connected to A | **Peer filtering is working as designed** | To accept multiple peers, use an unconnected socket |
+| Stale response received after `disconnect` | No application-level session/generation filter | Attach message IDs, authenticate, and discard stale-session data |
+| Not truly connected despite `isConnected() == true` | UDP has no handshake verifying the other side | Use valid application-level probes/responses and timeouts |
+| `receive` decodes text incorrectly | Decoded entire buffer or mismatched charset | Use `getOffset/getLength` and the protocol's encoding; never parse unreceived bytes |
 
-## 12. Kiểm thử peer filter có thể tin cậy
+## 12. Reliable Testing of Peer Filtering
 
-Để kiểm thử đúng tác dụng của API, nên kiểm tra những invariant thay vì dự đoán mọi packet trên một mạng thật:
+To verify the API's actual effects, test invariants rather than trying to predict every packet on a real network:
 
-1. **Chưa connect:** `isConnected() == false` và `getRemoteSocketAddress() == null`.
-2. **Sau connect:** remote address/port trùng endpoint A, trạng thái true.
-3. **Gửi đúng đích:** packet tới A được chấp nhận để gửi (không đồng nghĩa A đã nhận).
-4. **Gửi sai đích:** `DatagramSocket.send` từ connected socket tới B bị từ chối bằng `IllegalArgumentException`.
-5. **Nhận khi connected:** packet từ B không được trả cho ứng dụng; packet từ A được nhận.
-6. **Sau disconnect:** remote address thành `null`, `isConnected() == false`, local port không đổi.
-7. **Nhận sau disconnect:** một datagram **mới** từ B có thể được nhận.
-8. **Thử packet ngay trước connect:** không khẳng định queue giữ nguyên; API cho phép bỏ packet đã đợi.
-9. **Kiểm tra sender IP và port:** nếu dùng unconnected socket, tuyệt đối không chỉ lọc theo một trong hai.
-10. **Timeout:** không để unit test treo vô hạn; packet loss có thể xảy ra ngay cả trên môi trường mạng giả lập.
-11. **Security:** một packet có đúng source endpoint vẫn cần kiểm tra message ID, nonce/session và authentication nếu nghiệp vụ yêu cầu.
-12. **Channel:** phân biệt `send/receive` với `read/write`, kiểm tra `AlreadyConnectedException` và nonblocking `receive==null` khi chưa có packet.
+1. **Before connect:** `isConnected() == false` and `getRemoteSocketAddress() == null`.
+2. **After connect:** remote address/port matches endpoint A, status is true.
+3. **Send to matching destination:** packet to A is accepted for sending (does not mean A received it).
+4. **Send to wrong destination:** `DatagramSocket.send` from a connected socket to B is rejected with `IllegalArgumentException`.
+5. **Receive while connected:** packet from B is not returned to the application; packet from A is received.
+6. **After disconnect:** remote address becomes `null`, `isConnected() == false`, local port is unchanged.
+7. **Receive after disconnect:** a **new** datagram from B can be received.
+8. **Packet right before connect:** do not assert the queue keeps it intact; the API permits dropping queued packets.
+9. **Check both sender IP and port:** on an unconnected socket, never filter by only one of the two.
+10. **Timeout:** never let unit tests hang indefinitely; packet loss can happen even on simulated networks.
+11. **Security:** a packet with the right source endpoint still needs message ID, nonce/session, and authentication checks if business logic requires them.
+12. **Channel:** distinguish `send/receive` from `read/write`, verify `AlreadyConnectedException`, and verify non-blocking `receive == null` when no packet is available.
 
-**Đừng xây test mặc định phụ thuộc Internet, DNS public, dịch vụ UDP ngoài hoặc một remote port cố định.** Loopback + ephemeral ports phù hợp hơn cho kiểm thử behavior của Java API. Với bài test lọc peer, sử dụng **hai socket nguồn với source port khác nhau**, như `UdpPeerFilterDemo`.
+**Do not build default tests that depend on the Internet, public DNS, external UDP services, or a hardcoded remote port.** Loopback + ephemeral ports are much better suited for testing Java API behavior. For peer-filtering tests, use **two source sockets with different source ports**, as in `UdpPeerFilterDemo`.
 
-## 13. Ghi nhớ nhanh
+## 13. Quick Takeaways
 
-- **`bind` chọn endpoint cục bộ.**
-- **`connect` chọn remote peer theo IP + port, lọc peer nhận và hạn chế đích gửi.**
-- **UDP connect không phải handshake, không ACK, không bảo đảm delivery/order và không xác thực peer.**
-- **`disconnect` bỏ remote association nhưng giữ socket/local binding; `close` mới kết thúc sử dụng object.**
-- **Packet đã nằm trong receive queue trước connect có thể bị bỏ; đừng dựa vào dữ liệu cũ sau khi thay association.**
-- **Connected DatagramChannel cho phép `read/write`; unconnected dùng `send/receive` có endpoint, và `connect` lần hai khi đã connected ném `AlreadyConnectedException`.**
-- **Server nhiều client nên dùng unconnected socket và tự chọn/kiểm tra endpoint theo yêu cầu.**
-- **Source IP+port là bộ lọc định tuyến, không phải danh tính được xác thực; protocol validation và bảo mật vẫn cần riêng.**
+- **`bind` selects the local endpoint.**
+- **`connect` selects the remote peer by IP + port, filters incoming peers, and restricts outgoing destinations.**
+- **UDP connect is not a handshake, not an ACK, provides no delivery/order guarantees, and does not authenticate the peer.**
+- **`disconnect` removes the remote association while preserving the socket and local binding; `close` ends object usage.**
+- **Packets already in the receive queue before connect may be discarded; do not rely on stale data after changing associations.**
+- **A connected `DatagramChannel` allows `read/write`; unconnected uses `send/receive` with an endpoint, and calling `connect` a second time while connected throws `AlreadyConnectedException`.**
+- **Multi-client servers should use an unconnected socket and select/validate endpoints per request.**
+- **Source IP+port is a routing filter, not an authenticated identity; protocol validation and security are still required separately.**
 
-## 14. Tài liệu chính thức còn áp dụng
+## 14. Official Documentation Still Applicable
 
-- **Java SE 15 — `DatagramSocket`**, `connect(InetAddress,int)`, `connect(SocketAddress)`, `disconnect`, `receive`, `send` và `setSoTimeout`: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramSocket.html
-- **Java SE 25 — `DatagramSocket`**, kiểm tra API hiện hành về peer association, queue, `UncheckedIOException` và `PortUnreachableException`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html
-- **Java SE 15 — `DatagramPacket`**, `getAddress`, `getPort`, `getOffset`, `getLength` và quy tắc buffer: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramPacket.html
-- **Java SE 15 — `DatagramChannel`**, connected mode, `read/write`, `send/receive`, `AlreadyConnectedException` và nonblocking: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/DatagramChannel.html
-- **Java SE hiện đại — `DatagramChannel`**, API đang được hỗ trợ: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html
-- **Java SE 15 — `SocketTimeoutException`**, timeout và xử lý I/O: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/SocketTimeoutException.html
-- **Java SE 15 — `PortUnreachableException`**, ICMP và giới hạn phát hiện peer: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/PortUnreachableException.html
-- **RFC 768 — User Datagram Protocol**, nền tảng IP/port/datagram: https://www.rfc-editor.org/rfc/rfc768
-- **RFC 8085 — UDP Usage Guidelines**, những cân nhắc liên quan reliability/congestion và sử dụng UDP trong ứng dụng: https://www.rfc-editor.org/rfc/rfc8085
+- **Java SE 15 — `DatagramSocket`**, `connect(InetAddress,int)`, `connect(SocketAddress)`, `disconnect`, `receive`, `send`, and `setSoTimeout`: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramSocket.html
+- **Java SE 25 — `DatagramSocket`**, check current API for peer association, queues, `UncheckedIOException`, and `PortUnreachableException`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html
+- **Java SE 15 — `DatagramPacket`**, `getAddress`, `getPort`, `getOffset`, `getLength`, and buffer rules: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramPacket.html
+- **Java SE 15 — `DatagramChannel`**, connected mode, `read/write`, `send/receive`, `AlreadyConnectedException`, and non-blocking mode: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/DatagramChannel.html
+- **Modern Java SE — `DatagramChannel`**, supported API: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html
+- **Java SE 15 — `SocketTimeoutException`**, timeouts and I/O handling: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/SocketTimeoutException.html
+- **Java SE 15 — `PortUnreachableException`**, ICMP and peer-detection limits: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/PortUnreachableException.html
+- **RFC 768 — User Datagram Protocol**, IP/port/datagram foundation: https://www.rfc-editor.org/rfc/rfc768
+- **RFC 8085 — UDP Usage Guidelines**, considerations on reliability, congestion, and using UDP in applications: https://www.rfc-editor.org/rfc/rfc8085
 
-**Kết luận:** `DatagramSocket.connect/disconnect` và `DatagramChannel.connect/disconnect` là công cụ **chọn, lọc hoặc bỏ lọc remote UDP peer** trên socket cục bộ. Chúng giúp làm rõ endpoint trao đổi nhưng không tạo kết nối đáng tin, không khởi tạo phiên bảo mật và không quản lý dữ liệu cũ của ứng dụng. Trong Java 15+ và JDK hiện đại, hãy dùng chúng theo đúng nhu cầu **một peer hay nhiều peer**, kiểm tra cả địa chỉ lẫn cổng, giới hạn receive timeout và bổ sung authentication/replay protection khi giao thức yêu cầu.
+**Conclusion:** `DatagramSocket.connect/disconnect` and `DatagramChannel.connect/disconnect` are tools to **select, filter, or unfilter a remote UDP peer** on a local socket. They clarify the communicating endpoint, but do not establish a reliable connection, initiate a secure session, or manage stale application data. In Java 15+ and modern JDKs, use them according to whether you need **one peer or multiple peers**, check both address and port, bound receive timeouts, and add authentication/replay protection when the protocol requires it.

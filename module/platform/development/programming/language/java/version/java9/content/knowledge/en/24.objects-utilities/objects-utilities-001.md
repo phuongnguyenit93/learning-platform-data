@@ -1,26 +1,26 @@
-# Giá trị thay thế không null bằng Objects.requireNonNullElse
+# Non-Null Fallback Values with Objects.requireNonNullElse
 
-## 1. Mục đích của requireNonNullElse
+## 1. Purpose of requireNonNullElse
 
-Java 9 bổ sung phương thức tĩnh tổng quát `Objects.requireNonNullElse(obj, defaultObj)` trong lớp `java.util.Objects`. Phương thức này chọn một giá trị thay thế khi giá trị đầu vào là `null`, đồng thời bảo đảm kết quả trả về không phải `null`.
+Java 9 adds the generic static method `Objects.requireNonNullElse(obj, defaultObj)` in the `java.util.Objects` class. This method selects a fallback value when the input value is `null`, while guaranteeing that the returned result is non-null.
 
-Quy tắc hoạt động:
+Behavior rules:
 
-- Nếu `obj` khác `null`, trả về chính `obj`.
-- Nếu `obj` là `null`, trả về `defaultObj` nếu giá trị thay thế khác `null`.
-- Nếu cả `obj` và `defaultObj` đều là `null`, ném `NullPointerException`.
+- If `obj` is non-null, returns `obj` itself.
+- If `obj` is `null`, returns `defaultObj` if the fallback value is non-null.
+- If both `obj` and `defaultObj` are `null`, throws `NullPointerException`.
 
-Phương thức có dạng:
+The method has the signature:
 
 ```java
 public static <T> T requireNonNullElse(T obj, T defaultObj)
 ```
 
-Hai tham số có cùng kiểu tổng quát `T`; kết quả có kiểu `T`. Phương thức phù hợp khi chương trình cần chọn giá trị dự phòng nhưng vẫn muốn bảo đảm kết quả cuối cùng không null.
+Both parameters share the same generic type `T`; the result has type `T`. This method is suitable when a program needs to choose a fallback value while still ensuring the final result is non-null.
 
-## 2. Ví dụ cơ bản
+## 2. Basic Example
 
-Giả sử ứng dụng nhận tên hiển thị từ cấu hình. Nếu cấu hình không cung cấp tên, ứng dụng dùng chuỗi mặc định:
+Suppose an application receives a display name from configuration. If the configuration does not provide a name, the application uses a default string:
 
 ```java
 import java.util.Objects;
@@ -41,81 +41,81 @@ public class RequireNonNullElseDemo {
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all RequireNonNullElseDemo.java
 java RequireNonNullElseDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Ada
 Guest
 ```
 
-Trong trường hợp đầu, phương thức trả về giá trị `"Ada"`. Trong trường hợp thứ hai, đầu vào là `null`, nên phương thức trả về `"Guest"`.
+In the first case, the method returns `"Ada"`. In the second case, the input is `null`, so the method returns `"Guest"`.
 
-## 3. Quy tắc null chính xác
+## 3. Exact Null Rules
 
-Điểm quan trọng là `defaultObj` chỉ bắt buộc khác null khi `obj` cũng null. Nếu `obj` đã có giá trị, phương thức trả về giá trị đó mà không cần dùng giá trị dự phòng.
+An important point is that `defaultObj` is only required to be non-null when `obj` is also null. If `obj` already has a value, the method returns that value without needing to use the fallback value.
 
 ```java
 String name = Objects.requireNonNullElse("Ada", null);
 System.out.println(name);
 ```
 
-Kết quả:
+Output:
 
 ```text
 Ada
 ```
 
-Ngược lại, nếu cả hai đối số là null, không có giá trị hợp lệ để trả về:
+Conversely, if both arguments are null, there is no valid value to return:
 
 ```java
 Objects.requireNonNullElse(null, null);
 ```
 
-Lời gọi này ném `NullPointerException`. Nếu cần kiểm tra hoặc báo lỗi khi dữ liệu bắt buộc bị thiếu, có thể dùng `Objects.requireNonNull(value)`; nếu cần một giá trị thay thế không null, dùng `requireNonNullElse`.
+This call throws `NullPointerException`. If you need to validate or report an error when required data is missing, you can use `Objects.requireNonNull(value)`; if you need a non-null fallback value, use `requireNonNullElse`.
 
-Không nên nhầm phương thức này với toán tử null-coalescing ở các ngôn ngữ khác. Java không có toán tử `??`; `requireNonNullElse` là một lời gọi phương thức có quy tắc kiểu và ngoại lệ rõ ràng.
+Do not confuse this method with the null-coalescing operator in other languages. Java does not have a `??` operator; `requireNonNullElse` is a method call with explicit type and exception rules.
 
-## 4. Đối số mặc định được đánh giá trước khi gọi phương thức
+## 4. The Default Argument Is Evaluated Before Calling the Method
 
-Java đánh giá các biểu thức đối số trước khi bắt đầu thực thi phương thức. Vì vậy, biểu thức truyền vào vị trí `defaultObj` luôn được đánh giá, kể cả khi `obj` khác null và giá trị dự phòng không được trả về.
+Java evaluates argument expressions before beginning method execution. Therefore, the expression passed in the `defaultObj` position is always evaluated, even when `obj` is non-null and the fallback value is not returned.
 
-Ví dụ:
+Example:
 
 ```java
 String result = Objects.requireNonNullElse(
         "ready", loadDefaultValue());
 ```
 
-`loadDefaultValue()` vẫn được gọi trước khi `requireNonNullElse` chạy. Điều này có thể gây công việc thừa nếu việc tạo giá trị dự phòng tốn thời gian, đọc dữ liệu hoặc có tác dụng phụ.
+`loadDefaultValue()` is still called before `requireNonNullElse` runs. This can cause unnecessary work if creating the fallback value is expensive, reads data, or has side effects.
 
-Nếu cần tạo giá trị dự phòng một cách trì hoãn, dùng `Objects.requireNonNullElseGet`:
+If you need to create the fallback value lazily, use `Objects.requireNonNullElseGet`:
 
 ```java
 String result = Objects.requireNonNullElseGet(
         "ready", () -> loadDefaultValue());
 ```
 
-Supplier chỉ được gọi khi giá trị đầu tiên là null. Khi giá trị đầu tiên đã có, phần thân lambda không chạy.
+The Supplier is only called when the first value is null. When the first value is already present, the lambda body does not run.
 
-## 5. So sánh requireNonNullElse và requireNonNullElseGet
+## 5. Comparing requireNonNullElse and requireNonNullElseGet
 
-Cả hai phương thức đều được bổ sung từ Java 9 và đều hướng đến kết quả không null:
+Both methods were added in Java 9 and both aim for a non-null result:
 
-| Tiêu chí | `requireNonNullElse` | `requireNonNullElseGet` |
+| Criterion | `requireNonNullElse` | `requireNonNullElseGet` |
 |---|---|---|
-| Đối số thay thế | Một giá trị `T` | Một `Supplier<? extends T>` |
-| Thời điểm tạo giá trị dự phòng | Biểu thức đối số được đánh giá trước lời gọi | Supplier chỉ được gọi khi đầu vào null |
-| Phù hợp khi | Giá trị dự phòng đơn giản, có sẵn | Giá trị dự phòng tốn công tạo hoặc có tác dụng phụ |
-| Nếu đầu vào null và giá trị dự phòng null | Ném `NullPointerException` | Ném `NullPointerException` nếu supplier null hoặc supplier trả null |
+| Fallback argument | A value `T` | A `Supplier<? extends T>` |
+| When fallback is created | Argument expression is evaluated before the call | Supplier is only called when the input is null |
+| Suitable when | Fallback value is simple and already available | Fallback value is expensive to create or has side effects |
+| If input is null and fallback is null | Throws `NullPointerException` | Throws `NullPointerException` if supplier is null or returns null |
 
-Ví dụ về supplier:
+Supplier example:
 
 ```java
 String displayName = Objects.requireNonNullElseGet(
@@ -123,13 +123,13 @@ String displayName = Objects.requireNonNullElseGet(
         () -> loadNameFromProfile());
 ```
 
-Nếu `configuredName` khác null, `loadNameFromProfile()` không được gọi. Nếu `configuredName` là null, supplier được gọi và kết quả của nó phải khác null.
+If `configuredName` is non-null, `loadNameFromProfile()` is not called. If `configuredName` is null, the supplier is called and its result must be non-null.
 
-Không cần dùng supplier nếu giá trị mặc định là hằng số hoặc đã được tính sẵn. Dùng `requireNonNullElse` trong trường hợp đó giúp mã ngắn và dễ đọc hơn.
+There is no need to use a supplier if the default value is a constant or is already computed. Using `requireNonNullElse` in that case keeps the code shorter and easier to read.
 
-## 6. Chương trình kiểm tra eager và lazy evaluation
+## 6. Program Testing Eager and Lazy Evaluation
 
-Chương trình dưới đây đếm số lần phương thức tạo giá trị dự phòng được gọi. Nó cho thấy `requireNonNullElse` đánh giá biểu thức mặc định ngay cả khi giá trị đầu vào có sẵn, còn `requireNonNullElseGet` chỉ gọi supplier khi cần.
+The program below counts how many times the fallback-creating method is called. It shows that `requireNonNullElse` evaluates the default expression even when the input value is present, whereas `requireNonNullElseGet` only calls the supplier when needed.
 
 ```java
 import java.util.Objects;
@@ -171,14 +171,14 @@ public class RequireNonNullElseDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -Xlint:all RequireNonNullElseDemo.java
 java RequireNonNullElseDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 configured = Ada
@@ -189,22 +189,22 @@ lazy fallback calls = 0
 null primary and fallback = NullPointerException
 ```
 
-Kết quả `eager fallback calls = 1` xuất hiện vì `fallback(calls)` là biểu thức đối số và được đánh giá trước khi phương thức được gọi. Với supplier, `get()` không được gọi khi giá trị chính đã khác null, nên bộ đếm vẫn bằng 0.
+The output `eager fallback calls = 1` occurs because `fallback(calls)` is an argument expression and is evaluated before the method is invoked. With the supplier, `get()` is not called when the primary value is already non-null, so the counter remains 0.
 
-## 7. So sánh với Optional và toán tử điều kiện
+## 7. Comparison with Optional and the Conditional Operator
 
-Có thể viết logic dự phòng bằng `Optional`:
+Fallback logic can be written using `Optional`:
 
 ```java
 String displayName = Optional.ofNullable(configuredName)
         .orElse("Guest");
 ```
 
-`Optional.orElse(defaultValue)` cũng đánh giá biểu thức mặc định trước khi lời gọi hoàn tất. Nếu cần trì hoãn, dùng `orElseGet(supplier)`.
+`Optional.orElse(defaultValue)` also evaluates the default expression before the call completes. If laziness is needed, use `orElseGet(supplier)`.
 
-Một khác biệt quan trọng là `Optional.orElse(null)` có thể trả về null khi Optional rỗng. `Objects.requireNonNullElse` bảo đảm kết quả khác null khi nó trả về bình thường; nếu giá trị chính null thì giá trị dự phòng cũng phải khác null.
+An important difference is that `Optional.orElse(null)` can return null when the Optional is empty. `Objects.requireNonNullElse` guarantees a non-null result when it returns normally; if the primary value is null, the fallback value must also be non-null.
 
-Với giá trị dự phòng đơn giản, toán tử điều kiện cũng là cách rõ ràng:
+For simple fallback values, the conditional operator is also a clear option:
 
 ```java
 String displayName = configuredName != null
@@ -212,24 +212,24 @@ String displayName = configuredName != null
         : "Guest";
 ```
 
-Toán tử điều kiện chỉ đánh giá nhánh được chọn, nên biểu thức mặc định trong nhánh sau chỉ chạy khi giá trị chính null. Chọn cách viết phù hợp với ý định: `requireNonNullElse` thể hiện rõ hợp đồng kết quả không null; toán tử điều kiện phù hợp khi cần logic chọn giá trị tùy chỉnh.
+The conditional operator only evaluates the selected branch, so the default expression in the second branch only runs when the primary value is null. Choose the style that matches your intent: `requireNonNullElse` clearly expresses a non-null result contract; the conditional operator is suitable when custom selection logic is needed.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-- Truyền `null` cho cả hai đối số và không xử lý `NullPointerException`.
-- Cho rằng biểu thức mặc định chỉ chạy khi đầu vào null; điều đó không đúng với `requireNonNullElse`.
-- Dùng `requireNonNullElse` khi giá trị dự phòng đắt để tạo hoặc có tác dụng phụ, dẫn đến công việc không cần thiết.
-- Dùng `requireNonNullElseGet` nhưng supplier trả về null khi giá trị chính null.
-- Dùng phương thức này như cách thay thế cho xác thực dữ liệu phức tạp; nó chỉ chọn một trong hai giá trị theo quy tắc null.
-- Nhầm lẫn với `Objects.requireNonNull`, vốn ném ngoại lệ ngay khi đối số được kiểm tra là null và không nhận giá trị dự phòng.
+- Passing `null` for both arguments without handling `NullPointerException`.
+- Assuming the default expression only runs when the input is null; that is not true for `requireNonNullElse`.
+- Using `requireNonNullElse` when the fallback value is expensive to create or has side effects, causing unnecessary work.
+- Using `requireNonNullElseGet` where the supplier returns null when the primary value is null.
+- Using this method as a substitute for complex data validation; it only selects one of two values according to null rules.
+- Confusing it with `Objects.requireNonNull`, which throws an exception immediately when the checked argument is null and does not accept a fallback value.
 
-## 9. Checklist khi sử dụng
+## 9. Usage Checklist
 
-1. Giá trị đầu vào có thể null không?
-2. Giá trị dự phòng có chắc chắn khác null khi đầu vào null không?
-3. Việc tính giá trị dự phòng có tốn công hoặc gây tác dụng phụ không?
-4. Nếu cần đánh giá trì hoãn, đã dùng `requireNonNullElseGet` với supplier phù hợp chưa?
-5. Có cần xử lý `NullPointerException` khi cả hai giá trị đều null không?
-6. Hợp đồng API có thực sự yêu cầu một kết quả không null hay chỉ muốn giữ null như một trạng thái hợp lệ?
+1. Can the input value be null?
+2. Is the fallback value guaranteed to be non-null when the input is null?
+3. Is computing the fallback value expensive or does it cause side effects?
+4. If lazy evaluation is needed, have you used `requireNonNullElseGet` with an appropriate supplier?
+5. Do you need to handle `NullPointerException` when both values are null?
+6. Does the API contract truly require a non-null result, or should null be preserved as a valid state?
 
-`Objects.requireNonNullElse` là tiện ích Java 9 để chọn giá trị thay thế và bảo đảm kết quả không null. Dùng nó khi giá trị mặc định đã có sẵn; nếu việc tạo mặc định cần trì hoãn, dùng `requireNonNullElseGet`.
+`Objects.requireNonNullElse` is a Java 9 utility for selecting a fallback value and ensuring a non-null result. Use it when the default value is already available; if creating the default needs to be deferred, use `requireNonNullElseGet`.

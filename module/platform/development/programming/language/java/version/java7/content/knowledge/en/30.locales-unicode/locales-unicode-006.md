@@ -1,21 +1,21 @@
-# Java 7 — Locale và Unicode: Chuỗi tên phù hợp người dùng bằng các phương thức getDisplay
+# Java 7 — Locale and Unicode: User-Friendly Name Strings with getDisplay Methods
 
-## 1. Bài toán: mã ổn định, nhãn dễ hiểu
+## 1. The Problem: Stable Codes, Understandable Labels
 
-Một ứng dụng đa ngôn ngữ thường phải hiển thị tên ngôn ngữ, quốc gia/vùng, hệ chữ viết hoặc biến thể cho người dùng. Ví dụ dữ liệu cấu hình lưu mã `de-DE`, nhưng giao diện có thể cần hiển thị **German (Germany)** cho người đọc tiếng Anh, hoặc một cách dịch tiếng Việt phù hợp khi người đọc chọn tiếng Việt.
+A multilingual application often needs to display the name of a language, country/region, script, or variant to users. For instance, configuration data stores the code `de-DE`, yet the UI may need to show **German (Germany)** to English readers, or an appropriate Vietnamese translation when the reader selects Vietnamese.
 
-Java có nhóm API `java.util.Locale.getDisplay*` giúp biến các **mã locale** thành **chuỗi có thể trình bày cho người dùng**, theo ngôn ngữ hiển thị được chọn. Chúng có từ các phiên bản Java trước đây và **vẫn được hỗ trợ trong Java 17+**. Với script và Unicode language tags, Java 7 bổ sung các thành phần quan trọng; những ví dụ trong bài sử dụng API Java 17+ hiện hành.
+Java provides the `java.util.Locale.getDisplay*` API family to turn **locale codes** into **user-presentable strings**, according to a chosen display language. These have existed since earlier Java versions and **remain supported in Java 17+**. For scripts and Unicode language tags, Java 7 added key components; the examples in this lesson use current Java 17+ APIs.
 
-Điểm cốt lõi:
+Core points:
 
-- **Locale đang được mô tả**: ví dụ `Locale.forLanguageTag("de-DE")`, nghĩa là tiếng Đức ở Đức.
-- **Locale của người xem giao diện**: ví dụ `Locale.ENGLISH` hoặc `Locale.forLanguageTag("vi-VN")`.
-- **Mã để lưu/trao đổi**: `toLanguageTag()`, hoặc các mã riêng `getLanguage()`, `getCountry()`, `getScript()`, `getVariant()`.
-- **Nhãn để hiển thị**: `getDisplayName(viewerLocale)`, `getDisplayLanguage(viewerLocale)`, `getDisplayCountry(viewerLocale)`, `getDisplayScript(viewerLocale)`, `getDisplayVariant(viewerLocale)`.
+- **Locale being described**: e.g. `Locale.forLanguageTag("de-DE")`, meaning German in Germany.
+- **Locale of the UI viewer**: e.g. `Locale.ENGLISH` or `Locale.forLanguageTag("vi-VN")`.
+- **Code for storage/exchange**: `toLanguageTag()`, or individual codes `getLanguage()`, `getCountry()`, `getScript()`, `getVariant()`.
+- **Label for display**: `getDisplayName(viewerLocale)`, `getDisplayLanguage(viewerLocale)`, `getDisplayCountry(viewerLocale)`, `getDisplayScript(viewerLocale)`, `getDisplayVariant(viewerLocale)`.
 
-**Không thay mã BCP 47 bằng chuỗi hiển thị khi lưu database, làm ID hoặc so sánh quyền truy cập.** Tên hiển thị có thể thay đổi theo ngôn ngữ người dùng, phiên bản JDK, CLDR hoặc provider; một tên có thể không đủ để phân biệt hai locale. Mã language tag là lựa chọn phù hợp hơn cho định danh/cấu hình.
+**Never replace BCP 47 codes with display strings when storing in a database, using as IDs, or checking access permissions.** Display names can change across user languages, JDK versions, CLDR updates, or providers; a single name may also fail to distinguish two locales. Language tag codes are the proper choice for identification and configuration.
 
-### 1.1. Hai Locale trong cùng một biểu thức
+### 1.1. Two Locales in One Expression
 
 ```java
 Locale subject = Locale.forLanguageTag("de-DE");
@@ -23,42 +23,42 @@ Locale viewer  = Locale.forLanguageTag("vi-VN");
 String label   = subject.getDisplayName(viewer);
 ```
 
-Đây là **snippet trong một method**, với `import java.util.Locale;`. Đọc theo thứ tự:
+This is a **snippet inside a method**, with `import java.util.Locale;`. Read it in order:
 
-1. `subject` là đối tượng được đặt tên.
-2. `viewer` chỉ **ngôn ngữ/cách hiển thị** mà ứng dụng muốn dùng.
-3. `label` là tên có thể hiển thị cho người dùng đang chọn tiếng Việt, **không phải** mã `de-DE`.
+1. `subject` is the object being named.
+2. `viewer` specifies **the language/presentation** the application wants to use.
+3. `label` is a displayable name for a user choosing Vietnamese, **not** the code `de-DE`.
 
-Kết quả cụ thể của `label` phụ thuộc dữ liệu địa phương hóa của runtime. Không hardcode một câu dịch tiếng Việt rồi coi đó là output bắt buộc của mọi JVM.
+The exact value of `label` depends on the runtime's localization data. Do not hardcode a Vietnamese translation string and treat it as required output on every JVM.
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt các phương thức lấy **mã** với các phương thức lấy **display name**.
-- Dùng đúng overload có tham số `Locale inLocale`, tránh phụ thuộc nhầm vào default locale toàn tiến trình.
-- Hiểu thành phần language, region, script, variant, Unicode extensions khi tạo tên.
-- Tạo giao diện chọn locale với khóa bền vững và nhãn địa phương hóa.
-- Hiểu `Locale.Category.DISPLAY` khác `Locale.Category.FORMAT`.
-- Phân loại trường hợp trống, thiếu bản dịch, fallback về tiếng Anh/mã ISO.
-- Tôn trọng Unicode, tên viết bằng hệ chữ RTL, sort theo `Collator` thay vì theo byte.
-- Mở rộng cách dùng sang `Currency.getDisplayName(Locale)` và `ZoneId.getDisplayName(TextStyle,Locale)`.
-- Viết test đúng: kiểm tra invariants ổn định thay vì cố định toàn bộ chuỗi dịch giữa nhiều bản JDK.
+- Distinguish methods returning **codes** from methods returning **display names**.
+- Use overloads taking `Locale inLocale` properly, avoiding accidental dependence on the process-wide default locale.
+- Understand how language, region, script, variant, and Unicode extensions contribute to display names.
+- Build a locale-selection UI with stable keys and localized labels.
+- Understand how `Locale.Category.DISPLAY` differs from `Locale.Category.FORMAT`.
+- Handle empty components, missing translations, and fallbacks to English/ISO codes.
+- Respect Unicode, RTL script names, and sorting with `Collator` rather than by byte order.
+- Extend usage to `Currency.getDisplayName(Locale)` and `ZoneId.getDisplayName(TextStyle,Locale)`.
+- Write proper tests: assert stable invariants instead of pinning entire translated strings across JDK versions.
 
-## 2. Locale là gì? Không nhầm ngôn ngữ với vùng
+## 2. What Is Locale? Do Not Confuse Language with Region
 
-`java.util.Locale` mô tả các lựa chọn liên quan ngôn ngữ/địa phương hóa. Các thành phần chính:
+`java.util.Locale` describes language/localization choices. Main components:
 
-| Thành phần | Ví dụ | Lấy mã | Ý nghĩa |
+| Component | Example | Code getter | Meaning |
 | --- | --- | --- | --- |
-| Language | `de`, `vi`, `zh` | `getLanguage()` | Mã ngôn ngữ, thường theo ISO 639 |
-| Script | `Latn`, `Hant`, `Cyrl` | `getScript()` | Hệ chữ, ISO 15924 |
-| Region | `DE`, `VN`, `TW` | `getCountry()` | Quốc gia/vùng theo mã region BCP 47 |
-| Variant | `POSIX` | `getVariant()` | Biến thể theo convention/tags |
-| Unicode extension | `u-nu-thai` | `getUnicodeLocaleType("nu")` | Một thuộc tính hành vi địa phương hóa |
-| Toàn bộ language tag | `zh-Hant-TW` | `toLanguageTag()` | Biểu diễn BCP 47 để trao đổi |
+| Language | `de`, `vi`, `zh` | `getLanguage()` | Language code, usually ISO 639 |
+| Script | `Latn`, `Hant`, `Cyrl` | `getScript()` | Writing system, ISO 15924 |
+| Region | `DE`, `VN`, `TW` | `getCountry()` | Country/region per BCP 47 region code |
+| Variant | `POSIX` | `getVariant()` | Variant per conventions/tags |
+| Unicode extension | `u-nu-thai` | `getUnicodeLocaleType("nu")` | A localization behavior attribute |
+| Full language tag | `zh-Hant-TW` | `toLanguageTag()` | BCP 47 representation for data exchange |
 
-**Lưu ý:** `getCountry()` trả region code, không phải tên quốc gia/vùng được dịch. Với locale `zh-Hant-TW`:
+**Note:** `getCountry()` returns a region code, not a translated country/region name. For locale `zh-Hant-TW`:
 
 ```java
 Locale locale = Locale.forLanguageTag("zh-Hant-TW");
@@ -68,11 +68,11 @@ String regionCode   = locale.getCountry();  // "TW"
 String tag          = locale.toLanguageTag();// "zh-Hant-TW"
 ```
 
-Các comment là mã có cấu trúc, ổn định về mặt ý nghĩa cho locale đã tạo. Nếu muốn **chuỗi trình bày** như tên của tiếng Trung, hệ chữ truyền thống hoặc vùng Đài Loan, gọi các phương thức `getDisplay*` với locale đích.
+The comments show structured codes that are semantically stable for the constructed locale. To get **presentable strings** such as the name of Chinese, Traditional script, or Taiwan region, call `getDisplay*` methods with the target viewer locale.
 
-### 2.1. BCP 47 và Locale.forLanguageTag
+### 2.1. BCP 47 and Locale.forLanguageTag
 
-Trong Java 17:
+In Java 17:
 
 ```java
 Locale vietnamese = Locale.forLanguageTag("vi-VN");
@@ -80,11 +80,11 @@ Locale englishUS  = Locale.forLanguageTag("en-US");
 Locale chineseTW  = Locale.forLanguageTag("zh-Hant-TW");
 ```
 
-Đây là snippet Java 17+, không cần thư viện ngoài. `Locale.forLanguageTag` là cách rõ ràng khi input là **BCP 47 language tag**; dùng dấu gạch ngang `-` giữa các subtags, không thay thế bằng dấu gạch dưới từ định dạng legacy `en_US`.
+This is a Java 17+ snippet needing no external libraries. `Locale.forLanguageTag` is clear when input is a **BCP 47 language tag**; use hyphens `-` between subtags rather than substituting underscores from the legacy `en_US` format.
 
-Đối với đầu vào không được kiểm soát, cần biết `forLanguageTag` có cơ chế xử lý các subtags không well-formed một cách tương đối dễ dãi: có thể bỏ subtag không hợp lệ và phần còn lại. Nếu ứng dụng bắt buộc input **đúng cú pháp**, dùng `new Locale.Builder().setLanguageTag(tag).build()` và xử lý `IllformedLocaleException` thay vì im lặng chấp nhận một tag bị cắt bớt.
+For untrusted input, note that `forLanguageTag` handles non-well-formed subtags leniently: it may discard an invalid subtag and everything following it. If the application requires **strictly valid syntax**, use `new Locale.Builder().setLanguageTag(tag).build()` and handle `IllformedLocaleException` instead of silently accepting a truncated tag.
 
-### 2.2. Locale.Builder hữu ích khi có script/variant/extension
+### 2.2. Locale.Builder Is Useful for Scripts, Variants, and Extensions
 
 ```java
 Locale locale = new Locale.Builder()
@@ -94,28 +94,28 @@ Locale locale = new Locale.Builder()
         .build();
 ```
 
-Đây là snippet trong method. Builder kiểm tra cấu trúc các thành phần theo yêu cầu cú pháp; nó **không xác nhận mọi subtag có tồn tại và được dịch trong CLDR/IANA**. Kết quả từ `toLanguageTag()` ở ví dụ là `en-US-POSIX`.
+This is a snippet inside a method. Builder validates component structure against syntax requirements; it **does not verify that every subtag exists and has translations in CLDR/IANA**. `toLanguageTag()` in this example yields `en-US-POSIX`.
 
-### 2.3. Locale không chứa bản dịch cho mọi ngôn ngữ trên thế giới
+### 2.3. Locale Does Not Contain Translations for Every Language in the World
 
-Một locale có thể biểu diễn tag hợp lệ, nhưng JDK hiện tại không nhất thiết có dữ liệu dịch tên tương ứng cho mọi ngôn ngữ/vùng/variant/script. Các phương thức getDisplay có **fallback**; không suy rằng bản dịch tiếng Việt luôn có đủ chỉ vì caller truyền `vi-VN`.
+A locale can represent a valid tag, yet the current JDK does not necessarily contain localized name data for every language/region/variant/script. The getDisplay methods apply **fallbacks**; do not assume complete Vietnamese translations always exist merely because the caller passed `vi-VN`.
 
-### 2.4. ROOT và "und"
+### 2.4. ROOT and "und"
 
-`Locale.ROOT` là locale không mang language/region/script/variant riêng. `Locale.ROOT.toLanguageTag()` trả `und` (*undetermined*). `Locale.ROOT.getDisplayName(Locale.ENGLISH)` trả chuỗi rỗng trong tình huống không có thành phần để trình bày. Khi xây dropdown, nên xử lý rõ trường hợp này thay vì vẽ một lựa chọn rỗng không thể nhấp.
+`Locale.ROOT` is the locale carrying no specific language/region/script/variant. `Locale.ROOT.toLanguageTag()` returns `und` (*undetermined*). `Locale.ROOT.getDisplayName(Locale.ENGLISH)` returns an empty string when there are no components to display. When building a dropdown, handle this case explicitly instead of rendering an empty unclickable option.
 
-## 3. Bảng các phương thức getDisplay của Locale
+## 3. Table of Locale's getDisplay Methods
 
-| API | Ý nghĩa của nhãn | Nếu thành phần không có |
+| API | Meaning of label | When component is absent |
 | --- | --- | --- |
-| `getDisplayLanguage(inLocale)` | Tên ngôn ngữ theo `inLocale` | Chuỗi rỗng nếu thiếu mã language |
-| `getDisplayCountry(inLocale)` | Tên vùng/quốc gia theo `inLocale` | Chuỗi rỗng nếu thiếu mã region |
-| `getDisplayScript(inLocale)` | Tên hệ chữ viết theo `inLocale` | Chuỗi rỗng nếu thiếu mã script |
-| `getDisplayVariant(inLocale)` | Tên biến thể theo `inLocale` | Chuỗi rỗng nếu thiếu mã variant |
-| `getDisplayName(inLocale)` | Tên tổng hợp cho locale, có thể gồm optional Unicode extensions | Chuỗi rỗng nếu không có thành phần cần biểu diễn |
-| `getDisplayLanguage()` và các overload không tham số | Theo locale mặc định của category `DISPLAY` | Phụ thuộc cấu hình của JVM |
+| `getDisplayLanguage(inLocale)` | Language name in `inLocale` | Empty string if language code is missing |
+| `getDisplayCountry(inLocale)` | Region/country name in `inLocale` | Empty string if region code is missing |
+| `getDisplayScript(inLocale)` | Script name in `inLocale` | Empty string if script code is missing |
+| `getDisplayVariant(inLocale)` | Variant name in `inLocale` | Empty string if variant code is missing |
+| `getDisplayName(inLocale)` | Composite locale name, potentially including optional Unicode extensions | Empty string if no displayable components exist |
+| `getDisplayLanguage()` and no-arg overloads | Uses the default locale of category `DISPLAY` | Depends on JVM configuration |
 
-**Tham số `inLocale` chỉ định ngôn ngữ của nhãn**, không biến đổi locale đang được đặt tên.
+**The `inLocale` parameter specifies the language of the label**; it does not alter the locale being named.
 
 ### 3.1. getDisplayLanguage(Locale)
 
@@ -124,7 +124,7 @@ Locale target = Locale.forLanguageTag("de-DE");
 String englishLanguage = target.getDisplayLanguage(Locale.ENGLISH);
 ```
 
-Trên môi trường kiểm thử Windows/JDK 24, `englishLanguage` là `"German"`. Tuy nhiên các nhãn có thể được cập nhật theo dữ liệu JDK/CLDR; đừng đưa chúng vào persistent keys.
+In the Windows/JDK 24 test environment, `englishLanguage` is `"German"`. However, labels can be updated across JDK/CLDR data releases; do not put them into persistent keys.
 
 ### 3.2. getDisplayCountry(Locale)
 
@@ -132,7 +132,7 @@ Trên môi trường kiểm thử Windows/JDK 24, `englishLanguage` là `"German
 String englishCountry = target.getDisplayCountry(Locale.ENGLISH);
 ```
 
-Với `de-DE`, kết quả trong môi trường kiểm thử là `"Germany"`. Tên quốc gia/vùng có thể thay đổi theo locale người xem, tiêu chuẩn chính tả và bản cập nhật dữ liệu ngôn ngữ.
+For `de-DE`, the test environment returns `"Germany"`. Country/region names can vary with the viewer locale, orthographic conventions, and language data updates.
 
 ### 3.3. getDisplayScript(Locale)
 
@@ -141,7 +141,7 @@ Locale chineseTraditional = Locale.forLanguageTag("zh-Hant-TW");
 String scriptLabel = chineseTraditional.getDisplayScript(Locale.ENGLISH);
 ```
 
-Cần truyền locale có **script subtag** (ở đây `Hant`) thì mới có display script có ý nghĩa. Nếu locale không khai báo script, API trả chuỗi rỗng; nó **không** tự suy ra script chắc chắn dựa trên language hoặc region.
+The locale must carry a **script subtag** (here `Hant`) for display script to be meaningful. If the locale declares no script, the API returns an empty string; it **does not** infer a default script from language or region.
 
 ### 3.4. getDisplayVariant(Locale)
 
@@ -152,7 +152,7 @@ Locale variant = new Locale.Builder()
 String variantLabel = variant.getDisplayVariant(Locale.ENGLISH);
 ```
 
-Đây là snippet trong method. Tên variant có thể là tên được dịch hoặc fallback về dạng mã/nhãn được JDK biết. Nếu locale không có variant, kết quả là rỗng.
+This is a snippet inside a method. The variant name may be a translated string or fall back to a JDK-known code/label. If the locale has no variant, the result is empty.
 
 ### 3.5. getDisplayName(Locale)
 
@@ -160,13 +160,13 @@ String variantLabel = variant.getDisplayVariant(Locale.ENGLISH);
 String full = target.getDisplayName(Locale.ENGLISH);
 ```
 
-Đây là cách lấy **tên đầy đủ** phục vụ hiển thị, kết hợp những thành phần như language, script, region, variant và **các Unicode extensions tùy chọn**. Cách đặt dấu ngoặc, dấu phẩy, cách dịch tên extension và thứ tự trình bày có quy tắc được Javadoc mô tả và có thể địa phương hóa.
+This retrieves the **full display name**, combining components such as language, script, region, variant, and **optional Unicode extensions**. Parentheses, commas, extension name translations, and ordering follow Javadoc-described rules and can be localized.
 
-Ví dụ kiểm thử `de-DE` trong Locale.ENGLISH trả `"German (Germany)"`. Không tự dựng `language + " (" + country + ")"` cho mọi ngôn ngữ, vì cấu trúc/tách từ/dấu câu có thể khác; hãy ưu tiên `getDisplayName(viewerLocale)`.
+In testing, `de-DE` in `Locale.ENGLISH` returns `"German (Germany)"`. Do not manually build `language + " (" + country + ")"` for all languages, as structure, spacing, and punctuation vary; prefer `getDisplayName(viewerLocale)`.
 
-## 4. Đặc điểm quan trọng: cùng một subject, nhiều tên hiển thị
+## 4. Key Property: One Subject, Multiple Display Names
 
-Giả sử subject là `Locale.forLanguageTag("de-DE")`. Người dùng chọn tiếng Anh và tiếng Việt:
+Suppose the subject is `Locale.forLanguageTag("de-DE")`. Users select English and Vietnamese:
 
 ```java
 Locale target = Locale.forLanguageTag("de-DE");
@@ -178,55 +178,55 @@ String vietnameseLabel = target.getDisplayName(vietnameseUI);
 String stableValue = target.toLanguageTag();
 ```
 
-Đây là snippet Java 17+. Hai labels có thể khác nhau, còn `stableValue` vẫn là `de-DE`. Một biểu mẫu chọn ngôn ngữ nên biểu diễn dữ liệu như:
+This is a Java 17+ snippet. The two labels can differ, while `stableValue` remains `de-DE`. A language-picker form should structure data as:
 
 ```text
 Option:
-  value = de-DE                    // máy đọc / API / database
-  label = getDisplayName(userUI)   // người đọc
+  value = de-DE                    // machine-readable / API / database
+  label = getDisplayName(userUI)   // human-readable
 
-Không được đảo vai:
-  value = tên được dịch
-  label = mã kỹ thuật làm tên chính cho mọi người dùng
+Never invert roles:
+  value = translated name
+  label = technical code as primary name for all users
 ```
 
-### 4.1. Locale UI là sở thích của người xem, không nhất thiết của server
+### 4.1. UI Locale Is the Viewer's Preference, Not Necessarily the Server's
 
-Nếu server có default locale tiếng Anh nhưng người dùng đăng nhập và chọn tiếng Việt, phải truyền `vi-VN` một cách **tường minh** cho label. Không trông cậy vào cấu hình của máy chủ:
+If the server's default locale is English while a logged-in user chooses Vietnamese, you must pass `vi-VN` **explicitly** for the label. Do not rely on server configuration:
 
 ```java
 String label = requestedLocale.getDisplayName(userUiLocale);
 ```
 
-Với ứng dụng nhiều tenants/users, đây là điểm rất quan trọng vì mỗi request có thể cần ngôn ngữ UI khác nhau.
+In multi-tenant/multi-user applications, this is crucial because each request may need a different UI language.
 
-### 4.2. Lấy mã ISO khác với tên hiển thị
+### 4.2. ISO Codes Differ from Display Names
 
-- `target.getLanguage()` trả `de` — thích hợp khi phải đọc mã.
-- `target.getCountry()` trả `DE` — mã vùng.
-- `target.toLanguageTag()` trả `de-DE` — mã locale hoàn chỉnh.
-- `target.getDisplayName(Locale.ENGLISH)` trả tên hiển thị theo tiếng Anh.
+- `target.getLanguage()` returns `de` — suited when reading a code.
+- `target.getCountry()` returns `DE` — region code.
+- `target.toLanguageTag()` returns `de-DE` — complete locale tag.
+- `target.getDisplayName(Locale.ENGLISH)` returns the English display name.
 
-Nếu trong UI bạn ghi `"de"` rồi cho rằng đó là “tên tiếng Đức”, người dùng không biết nó đại diện cho điều gì. Ngược lại, nếu bạn lấy chữ `"German"` rồi đưa vào API cần BCP 47 tag, đó cũng là lỗi.
+If your UI prints `"de"` thinking it is "the German name," users will not know what it stands for. Conversely, passing `"German"` into an API expecting a BCP 47 tag is also a bug.
 
-### 4.3. Tên ngôn ngữ nội sinh và tên đã dịch
+### 4.3. Endonyms and Translated Names
 
-Trong giao diện đa ngôn ngữ, đôi khi cần hiển thị hai nhãn:
+In multilingual UIs, displaying two labels is sometimes helpful:
 
-- **Endonym**: ngôn ngữ được gọi bằng chính ngôn ngữ đó, chẳng hạn gọi `target.getDisplayLanguage(target)`.
-- **Exonym/translated label**: ngôn ngữ được gọi bằng ngôn ngữ của người xem, chẳng hạn `target.getDisplayLanguage(uiLocale)`.
+- **Endonym**: the language named in itself, e.g., `target.getDisplayLanguage(target)`.
+- **Exonym/translated label**: the language named in the viewer's language, e.g., `target.getDisplayLanguage(uiLocale)`.
 
-Hai cách đều có thể hợp lý. Với dropdown chọn ngôn ngữ, có thể trình bày **hai nhãn** để người dùng tìm được ngôn ngữ ngay cả khi đang ở UI họ chưa hiểu. Nhưng không tự ghép strings thành khóa lưu trữ; phải giữ `toLanguageTag()`.
+Both approaches make sense. In a language-selection dropdown, showing **both labels** helps users find their language even when currently viewing an unfamiliar UI. Never concatenate strings into storage keys; keep `toLanguageTag()`.
 
-### 4.4. Không dùng getDisplayName để quyết định content locale
+### 4.4. Do Not Use getDisplayName to Choose Content Locale
 
-Nhãn là kết quả mô tả, không phải thuật toán negotiation. Dùng user preference, profile setting, `Accept-Language` negotiation hoặc supported locale allowlist để chọn locale nội dung, rồi dùng getDisplayName khi hiển thị. Không lấy chuỗi đã dịch rồi cố reverse-parse thành locale.
+Labels are descriptive output, not a negotiation algorithm. Use user preferences, profile settings, `Accept-Language` negotiation, or a supported locale allowlist to select content locale, then use `getDisplayName` for display. Never take a translated string and try to reverse-parse it into a locale.
 
-## 5. Chương trình chạy được 1: DisplayNameBasicsDemo
+## 5. Runnable Program 1: DisplayNameBasicsDemo
 
-**Tệp: `DisplayNameBasicsDemo.java`**
+**File: `DisplayNameBasicsDemo.java`**
 
-Chương trình phân biệt mã locale với tên tiếng Anh và tên tiếng Việt. Nó cố ý chỉ in **boolean** với tên tiếng Việt để phần expected output không phụ thuộc bản dịch cụ thể của CLDR.
+This program distinguishes locale codes from English and Vietnamese names. It intentionally prints only a **boolean** for the Vietnamese name so expected output does not depend on specific CLDR phrasing.
 
 ```java
 import java.util.Locale;
@@ -257,14 +257,14 @@ public class DisplayNameBasicsDemo {
 }
 ```
 
-Chạy với Java 17 trở lên:
+Run with Java 17 or later:
 
 ```bash
 javac --release 17 DisplayNameBasicsDemo.java
 java DisplayNameBasicsDemo
 ```
 
-**Stdout đã kiểm thử bằng Windows/JDK 24:**
+**Verified stdout on Windows/JDK 24:**
 
 ```text
 language tag = de-DE
@@ -278,29 +278,29 @@ language code unchanged = true
 UI locale used explicitly = true
 ```
 
-### 5.1. Vì sao code dùng `forLanguageTag`?
+### 5.1. Why Does the Code Use `forLanguageTag`?
 
-Vì bài đang làm việc với language tag BCP 47 có dấu gạch ngang. `Locale.forLanguageTag("de-DE")` biểu diễn đầy đủ cặp ngôn ngữ-vùng trong cú pháp chuẩn dùng với API/web.
+Because this lesson works with hyphenated BCP 47 language tags. `Locale.forLanguageTag("de-DE")` cleanly represents the language-region pair in the standard API/web syntax.
 
-### 5.2. Vì sao in tên tiếng Anh nhưng không in bản dịch tiếng Việt?
+### 5.2. Why Print the English Name but Not the Vietnamese Translation?
 
-Chuỗi tiếng Anh cho `de-DE` hiện là tên rất quen thuộc; demo xác nhận đúng trên JDK đang chạy. Tuy nhiên cả tên tiếng Anh và tiếng Việt đều là **dữ liệu địa phương hóa** và có thể đổi ở phiên bản/JDK provider khác. Tập tests mạnh hơn nên kiểm tra:
-- `getDisplayName(ui)` không rỗng cho một locale phổ biến.
-- Tag mã vẫn là `de-DE`.
-- Hai trường `getLanguage()`, `getCountry()` không biến đổi theo locale người xem.
-- UI truyền đúng `ui` thay vì lỡ dùng default.
+The English string for `de-DE` is well-established; the demo confirms it on the running JDK. Still, both English and Vietnamese names are **localized data** and can vary on other JDK versions/providers. Stronger test suites verify:
+- `getDisplayName(ui)` is non-blank for a common locale.
+- The tag code remains `de-DE`.
+- `getLanguage()` and `getCountry()` do not change with the viewer locale.
+- The UI passes `ui` explicitly instead of accidentally using the default.
 
-### 5.3. Vì sao tên có thể khác mà mã không khác?
+### 5.3. Why Can Names Differ While Codes Stay the Same?
 
-Vì dữ liệu locale mô tả **bản sắc của language tag**, còn tên hiển thị là **bản dịch của mô tả đó**. Một ứng dụng đa ngôn ngữ cần tách hai tầng này để không phát sinh key migrations chỉ do CLDR đổi cách viết.
+Because locale data describes the **identity of the language tag**, whereas the display name is a **translation of that description**. A multilingual app must separate these two layers so CLDR wording updates never trigger key migrations.
 
-### 5.4. Có thể dùng `Locale.GERMANY` không?
+### 5.4. Can `Locale.GERMANY` Be Used?
 
-`Locale.GERMANY` là một constant locale đại diện cho German ở Germany. Dùng constant nếu phù hợp. Nhưng khi input đến từ cấu hình/API dynamic, `Locale.forLanguageTag("de-DE")` thuận tiện và nhất quán hơn. Không cần tự tạo tên locale bằng string concatenation thủ công.
+`Locale.GERMANY` is a locale constant representing German in Germany. Use constants where suitable. When input comes from configuration or dynamic APIs, `Locale.forLanguageTag("de-DE")` is convenient and consistent. Do not manually construct locale names via string concatenation.
 
-## 6. Script, region, variant và optional Unicode extensions
+## 6. Script, Region, Variant, and Optional Unicode Extensions
 
-Một language tag có thể phức tạp hơn `language-region`. Ví dụ:
+A language tag can be richer than `language-region`. For example:
 
 ```text
 zh-Hant-TW
@@ -320,19 +320,19 @@ en-US-u-nu-thai
 └──────────── language = en
 ```
 
-Đây là sơ đồ, không phải file nguồn. Với `zh-Hant-TW`, hệ chữ `Hant` quan trọng vì cùng language code có thể có hai writing systems. Nếu UI chỉ hiển thị tên language mà bỏ script/region, người dùng có thể chọn nhầm.
+This is a diagram, not a source file. For `zh-Hant-TW`, the `Hant` script matters because the same language code can use two writing systems. If the UI shows only language name without script/region, users may pick the wrong option.
 
-### 6.1. getDisplayScript không suy script bị thiếu
+### 6.1. getDisplayScript Does Not Infer a Missing Script
 
-Nếu target là `en-US` và không khai báo script, `getDisplayScript(Locale.ENGLISH)` trả rỗng. Nó **không** tự trả “Latin” chỉ vì tiếng Anh thường dùng Latin script. Không ép UI phải hiển thị một script không có trong dữ liệu khi sử dụng API getDisplayScript.
+If target is `en-US` with no declared script, `getDisplayScript(Locale.ENGLISH)` returns empty. It **does not** automatically return "Latin" merely because English typically uses Latin script. Do not force the UI to display an absent script when using `getDisplayScript`.
 
-### 6.2. getDisplayVariant có thể fallback
+### 6.2. getDisplayVariant May Fall Back
 
-Variant là phần ít phổ biến; những mã tùy biến có thể không có translation. API trả tên phù hợp nếu có, fallback nếu không. Nếu subject không có variant, kết quả là rỗng — điều đó là đúng, không phải dấu hiệu lỗi hay bị thiếu dữ liệu một cách bất thường.
+Variants are less common; custom codes may lack translations. The API returns a localized name if available, falling back if not. If the subject has no variant, the result is empty—that is normal, not an error or missing data defect.
 
-### 6.3. Unicode locale extension ảnh hưởng định dạng, không biến tag thành nhãn
+### 6.3. Unicode Locale Extensions Affect Formatting, Not Tag-to-Label Conversion
 
-`en-US-u-nu-thai` chứa Unicode locale keyword `nu=thai`. Java có:
+`en-US-u-nu-thai` contains Unicode locale keyword `nu=thai`. In Java:
 
 ```java
 Locale locale = Locale.forLanguageTag("en-US-u-nu-thai");
@@ -340,17 +340,17 @@ String numbering = locale.getUnicodeLocaleType("nu"); // "thai"
 String tag = locale.toLanguageTag(); // "en-US-u-nu-thai"
 ```
 
-`getDisplayName(Locale)` theo Java SE 17 có thể kết hợp **optional Unicode extensions** khi tạo tên đầy đủ. Nhưng tên/sự hỗ trợ localization của các extensions phụ thuộc runtime data. Nếu cần **khôi phục chính xác extension**, dùng `getUnicodeLocaleType("nu")` hoặc `toLanguageTag()`, **không phân tích chuỗi getDisplayName**.
+Per Java SE 17, `getDisplayName(Locale)` can incorporate **optional Unicode extensions** when constructing the full name. However, extension naming and localization support depend on runtime data. If you need to **recover the extension accurately**, use `getUnicodeLocaleType("nu")` or `toLanguageTag()`, **never parse the `getDisplayName` string**.
 
-### 6.4. Đừng nhầm variant với Unicode extension
+### 6.4. Do Not Confuse Variants with Unicode Extensions
 
-BCP 47 có cú pháp riêng cho variants và extensions. Một lựa chọn hệ số viết, lịch hoặc collation có thể được biểu diễn qua Unicode locale extension, không nhất thiết qua variant. Không tự gắn suffix tùy ý rồi mong `Locale`, `NumberFormat` và CLDR hiểu cùng semantics.
+BCP 47 defines distinct syntax for variants and extensions. Preferences for numbering systems, calendars, or collation are represented via Unicode locale extensions rather than variants. Never attach arbitrary suffixes expecting `Locale`, `NumberFormat`, and CLDR to share the same semantics.
 
-## 7. Chương trình chạy được 2: DisplayComponentsDemo
+## 7. Runnable Program 2: DisplayComponentsDemo
 
-**Tệp: `DisplayComponentsDemo.java`**
+**File: `DisplayComponentsDemo.java`**
 
-Mục tiêu là dùng đủ các method: `getDisplayScript`, `getDisplayVariant`, `getDisplayName`; xem mã language/script/region, và đọc Unicode numbering extension bằng API chuyên dụng.
+The goal is to exercise `getDisplayScript`, `getDisplayVariant`, `getDisplayName`; inspect language/script/region codes; and read the Unicode numbering extension via the dedicated API.
 
 ```java
 import java.util.Locale;
@@ -389,14 +389,14 @@ public class DisplayComponentsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 DisplayComponentsDemo.java
 java DisplayComponentsDemo
 ```
 
-**Stdout đã kiểm thử trên Windows/JDK 24:**
+**Verified stdout on Windows/JDK 24:**
 
 ```text
 script tag = zh-Hant-TW
@@ -414,25 +414,25 @@ plain script display empty = true
 plain variant display empty = true
 ```
 
-### 7.1. Tại sao không assert đúng cách dịch tên của Hant?
+### 7.1. Why Not Assert Exact Wording for Hant?
 
-CLDR, JDK locale data và cách trình bày trong từng ngôn ngữ có thể thay đổi. Dù JDK thường có nhãn tiếng Anh cho Hant, một test tốt về **API behavior** nên kiểm tra thành phần có tồn tại và phương thức trả nhãn không rỗng, còn nội dung dịch cụ thể có thể được kiểm thử ở UI snapshot có versioned data được kiểm soát.
+CLDR, JDK locale data, and phrasing within any language can change. Even though JDKs typically have an English label for `Hant`, a solid **API behavior** test verifies the component exists and the method returns a non-blank label, while exact wording is checked in UI snapshots with pinned data versions.
 
-### 7.2. Vì sao `getDisplayScript` rỗng khi tag không có script?
+### 7.2. Why Is `getDisplayScript` Empty When a Tag Has No Script?
 
-Locale `en-US` chỉ khai báo language và region. Không có script field thì method trả rỗng theo contract. Nếu UI cần danh sách script trong một setting chuyên biệt, phải lấy script từ dữ liệu có thật; không suy ra ngầm rồi ghi thành thuộc tính của locale.
+Locale `en-US` declares only language and region. Without a script field, the method returns empty per contract. If the UI needs a script list in a specialized setting, obtain scripts from real data rather than implicitly inferring and attaching them to the locale.
 
-### 7.3. POSIX và BCP 47
+### 7.3. POSIX and BCP 47
 
-`Locale.Builder` kiểm tra cú pháp variant; `POSIX` được biểu diễn đúng trong `en-US-POSIX`. Điều đó không chứng minh mọi Java provider đều có một bản dịch user-friendly riêng cho variant. Đối với nhãn UI, có thể fallback về variant code khi không có tên được dịch.
+`Locale.Builder` checks variant syntax; `POSIX` is represented cleanly in `en-US-POSIX`. That does not guarantee every Java provider has a separate user-friendly translation for the variant. For UI labels, you can fall back to the variant code when no translated name exists.
 
-### 7.4. Optional extensions và tên đầy đủ
+### 7.4. Optional Extensions and Full Names
 
-Một tên từ `getDisplayName(ui)` có thể bao gồm một số extension labels nếu data hỗ trợ. Trong trường hợp backend cần identity chính xác, luôn giữ `toLanguageTag()`. Phần hiển thị không phải serialization format.
+A name from `getDisplayName(ui)` may include some extension labels if data supports it. Whenever the backend needs exact identity, always retain `toLanguageTag()`. Display output is not a serialization format.
 
-## 8. Hai category mặc định: DISPLAY và FORMAT
+## 8. Two Default Categories: DISPLAY and FORMAT
 
-`Locale.getDefault()` trả locale mặc định chung của JVM. Java cũng cung cấp:
+`Locale.getDefault()` returns the JVM's general default locale. Java also provides:
 
 ```java
 Locale defaultForLabels =
@@ -441,16 +441,16 @@ Locale defaultForFormatting =
         Locale.getDefault(Locale.Category.FORMAT);
 ```
 
-Đây là hai category **khác nhau**:
+These are two **different** categories:
 
-- **DISPLAY:** dành cho các tên hiển thị, nhãn ngôn ngữ, tên tiền tệ, các text mang tính UI.
-- **FORMAT:** dành cho định dạng số, ngày, tiền và các biểu diễn chịu quy tắc formatting.
+- **DISPLAY:** for display names, language labels, currency names, and UI-oriented text.
+- **FORMAT:** for formatting numbers, dates, currencies, and rule-governed value representations.
 
-Khi gọi `target.getDisplayName()` **không có tham số**, API dùng **locale mặc định thuộc category DISPLAY**. Khi gọi `target.getDisplayName(uiLocale)`, nó dùng **đúng tham số explicit**, không phụ thuộc default của server.
+When calling `target.getDisplayName()` **with no arguments**, the API uses the **default locale of category DISPLAY**. When calling `target.getDisplayName(uiLocale)`, it uses the **explicit parameter**, independent of the server's default.
 
-### 8.1. Tại sao không nên dựa vào default locale cho mọi request?
+### 8.1. Why Should You Not Rely on Default Locales for Every Request?
 
-Trong web service đa tenant, request A có thể cần tiếng Việt, request B cần tiếng Pháp. `Locale.setDefault(...)` thay đổi trạng thái **toàn JVM**, không phải thread-local riêng của request. Đổi default giữa chừng có thể khiến response khác bị hiển thị sai. Cách an toàn hơn:
+In a multi-tenant web service, request A may need Vietnamese while request B needs French. `Locale.setDefault(...)` mutates **JVM-wide** state, not a request-specific thread-local. Changing defaults mid-flight can cause another response to render in the wrong language. Safer approach:
 
 ```java
 Locale requested = Locale.forLanguageTag("fr-CA");
@@ -458,34 +458,34 @@ Locale userUi = Locale.forLanguageTag("vi-VN");
 String visibleLabel = requested.getDisplayName(userUi);
 ```
 
-**Không gọi `Locale.setDefault` trong request handler** để thay ngôn ngữ của từng người dùng.
+**Never call `Locale.setDefault` inside a request handler** to switch languages for individual users.
 
-### 8.2. Khi nào overload không tham số phù hợp?
+### 8.2. When Is the No-Arg Overload Appropriate?
 
-Ứng dụng desktop/CLI single-user với một default DISPLAY locale cố định có thể dùng `getDisplayName()` cho tiện. Nhưng vẫn nên ưu tiên overload explicit nếu code được dùng trong library, UI nhiều người dùng hoặc unit test cần deterministic behavior.
+Single-user desktop/CLI applications with a fixed default DISPLAY locale can use `getDisplayName()` for convenience. Still, prefer explicit overloads if code lives in a library, multi-user UI, or unit tests requiring deterministic behavior.
 
-### 8.3. Không đồng nhất DISPLAY với FORMAT
+### 8.3. Do Not Equate DISPLAY with FORMAT
 
-Nếu một người dùng chọn nhãn giao diện tiếng Việt nhưng muốn định dạng số kiểu en-US, ứng dụng có thể dùng hai locale khác nhau. Không được suy rằng `getDefault(Category.FORMAT)` luôn bằng `getDefault(Category.DISPLAY)`. Cần truyền đúng locale cho từng API.
+If a user wants Vietnamese UI labels alongside `en-US` number formatting, the application can use two distinct locales. Never assume `getDefault(Category.FORMAT)` always equals `getDefault(Category.DISPLAY)`. Pass the proper locale to each API.
 
-### 8.4. Có thể setCategory DISPLAY riêng không?
+### 8.4. Can Category DISPLAY Be Set Independently?
 
-Java có `Locale.setDefault(Locale.Category.DISPLAY, someLocale)`. Tuy nhiên đây là state global của JVM, không phù hợp làm giải pháp ngôn ngữ per-request. Trong test/unit code nếu buộc dùng, phải lưu và phục hồi default trong `finally`, tránh chạy song song những tests thay global state.
+Java provides `Locale.setDefault(Locale.Category.DISPLAY, someLocale)`. Still, this is global JVM state, unsuitable for per-request language switching. In tests/unit code, if you must use it, save and restore the default in `finally`, and avoid running tests that mutate global state in parallel.
 
-## 9. Trường hợp nhãn không được dịch và fallback
+## 9. Untranslated Labels and Fallbacks
 
-Các phương thức `getDisplayLanguage/Country/Script/Variant` ưu tiên dùng localized name phù hợp `inLocale`. Khi dữ liệu không có translation, tài liệu Java mô tả fallback, ví dụ về tên tiếng Anh, cuối cùng có thể là mã ISO/identifier. Nếu không có thành phần trong locale, API có thể trả **chuỗi rỗng**.
+`getDisplayLanguage/Country/Script/Variant` prioritize localized names matching `inLocale`. When data lacks a translation, Java documentation describes falling back—for example to English names and ultimately to ISO codes/identifiers. When a component is absent from the locale, the API returns an **empty string**.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Đừng hứa tất cả ngôn ngữ/vùng có translation đầy đủ.
-- Đừng coi kết quả bằng code là một exception; nhiều trường hợp đó là fallback hợp lệ.
-- Đừng tự cắt chuỗi trên ký tự `(` hoặc `,` để lấy language/region.
-- Đừng kiểm tra `getDisplayName().equals("German (Germany)")` trong regression test xuyên nhiều JDK versions rồi coi bất kỳ đổi tên nào là bug code.
-- Với UI, cân nhắc tên rõ ràng, mã BCP 47 ở secondary line và fallback thân thiện.
-- Mỗi lựa chọn chỉ có một **stable value**, nhưng label có thể dịch lại khi người dùng đổi ngôn ngữ UI.
+- Never promise 100% of languages/regions have full translations.
+- Do not treat a returned code as an exception; in many cases it is a valid fallback.
+- Do not manually split strings on `(` or `,` to extract language/region.
+- Do not assert `getDisplayName().equals("German (Germany)")` in regression tests across multiple JDK versions and treat any wording change as a code bug.
+- In UIs, consider clear labels, secondary BCP 47 codes, and friendly fallbacks.
+- Each option has one **stable value**, whereas the label can be re-translated whenever the user switches UI languages.
 
-### 9.1. Cách fallback đơn giản
+### 9.1. A Simple Fallback Pattern
 
 ```java
 static String safeLabel(Locale target, Locale userUi) {
@@ -494,19 +494,19 @@ static String safeLabel(Locale target, Locale userUi) {
 }
 ```
 
-Đây là method Java 17+ với import `java.util.Locale`. Với `Locale.ROOT`, `getDisplayName` rỗng nên fallback thành `und`. Nếu UI không nên có lựa chọn `und`, có thể chủ động loại nó khỏi danh sách supported locales thay vì cố dịch thành một language chưa biết.
+This is a Java 17+ method importing `java.util.Locale`. For `Locale.ROOT`, `getDisplayName` is empty, so it falls back to `und`. If `und` is not meaningful in your UI, actively exclude it from supported locales instead of trying to translate an unknown language.
 
-### 9.2. Không coi chuỗi rỗng là lỗi trong mọi trường hợp
+### 9.2. Do Not Treat Empty Strings as Errors in All Cases
 
-`getDisplayScript(Locale.ENGLISH)` trả rỗng cho `en-US` vì tag **không khai báo script**. Điều này khác với lỗi “JDK thiếu tài nguyên translation của Hant”. UI cần phân biệt “không có thành phần” và “có thành phần nhưng chỉ có fallback code”.
+`getDisplayScript(Locale.ENGLISH)` returns empty for `en-US` because the tag **declares no script**. That differs from "the JDK lacks translation resources for Hant." UIs must distinguish "absent component" from "present component with code fallback."
 
-### 9.3. Thông báo cho người dùng khi dữ liệu chưa đầy đủ
+### 9.3. Informing Users When Data Is Incomplete
 
-Với một picker chứa language tag hiếm, có thể hiển thị label từ runtime và một mã secondary như `"xx-YY"` để hỗ trợ nhận diện. Không invent một tên tiếng bản địa khi không có dữ liệu đáng tin; dùng authoritative locale data/translation resources được quản lý trong product nếu UX đòi hỏi cao hơn.
+In a picker containing a rare language tag, you can show the runtime label alongside a secondary code such as `"xx-YY"` to aid recognition. Do not invent native names without reliable data; use authoritative product-managed locale data/translation resources if UX demands higher polish.
 
-## 10. Thiết kế dropdown chọn ngôn ngữ/vùng đúng
+## 10. Designing a Language/Region Dropdown Properly
 
-Một option tốt cần hai trường riêng:
+A good option needs two distinct fields:
 
 ```text
 Option {
@@ -515,40 +515,40 @@ Option {
 }
 ```
 
-Khi người dùng chọn một option, backend lưu **tag**, không lưu **label**. Khi UI locale đổi, lấy lại nhãn với getDisplayName(newUiLocale), không migrate ID.
+When a user picks an option, the backend persists **tag**, not **label**. When the UI locale changes, re-compute labels with `getDisplayName(newUiLocale)` without migrating IDs.
 
-### 10.1. Tại sao không dùng label làm key?
+### 10.1. Why Not Use Labels as Keys?
 
-- Tên có thể dịch sang ngôn ngữ khác.
-- CLDR/JDK có thể cập nhật danh xưng.
-- Hai locales có thể có tên giống hoặc khó phân biệt nếu thiếu region/script.
-- Display name có dấu câu/case/Unicode khác theo provider.
-- UI labels không nhất thiết là một định dạng có thể parse lại thành language tag.
+- Names change across translations into different languages.
+- CLDR/JDK updates can revise names.
+- Two locales may share names or become ambiguous without region/script.
+- Display names vary in punctuation, casing, and Unicode across providers.
+- UI labels are not guaranteed to be parseable back into language tags.
 
-Khóa bền vững là một BCP 47 language tag được ứng dụng kiểm soát và canonicalize phù hợp.
+The durable key is an application-controlled, appropriately canonicalized BCP 47 language tag.
 
-### 10.2. Sort theo ngôn ngữ người dùng
+### 10.2. Sorting in the User's Language
 
-Một danh sách hiển thị tiếng Việt không nên mặc định dùng `String.compareTo` để sắp theo Unicode code units nếu mục tiêu là thứ tự đọc tự nhiên. Dùng:
+A list displayed in Vietnamese should not default to `String.compareTo` (UTF-16 code unit order) when natural alphabetical order is intended. Use:
 
 ```java
 Collator collator = Collator.getInstance(userUiLocale);
 options.sort(Comparator.comparing(Option::label, collator));
 ```
 
-Đây là snippet Java 17+; cần `java.text.Collator` và `java.util.Comparator`, với `Option.label()` là String. Không chia sẻ một `Collator` mutable giữa threads nếu không có thiết kế thread-safety phù hợp; mỗi request/function có thể tạo hoặc cung cấp bản riêng theo lifecycle.
+This is a Java 17+ snippet requiring `java.text.Collator` and `java.util.Comparator`, with `Option.label()` returning a `String`. Do not share a mutable `Collator` across threads without proper thread-safety design; create or provide an instance per request/function lifecycle.
 
-### 10.3. Tên script giúp phân biệt
+### 10.3. Script Names Help Disambiguate
 
-Nếu sản phẩm hỗ trợ `zh-Hans` và `zh-Hant` hoặc `sr-Cyrl` và `sr-Latn`, không chỉ dùng `getDisplayLanguage`; nên dùng `getDisplayName` hoặc thêm region/script label để user hiểu lựa chọn nào đang được chọn.
+If a product supports `zh-Hans` and `zh-Hant` or `sr-Cyrl` and `sr-Latn`, do not use `getDisplayLanguage` alone; use `getDisplayName` or include script/region labels so users understand which choice they are selecting.
 
-### 10.4. Không đưa mọi Locale JVM biết vào UI một cách tự động
+### 10.4. Do Not Put Every JVM-Known Locale into the UI Automatically
 
-`Locale.getAvailableLocales()` phản ánh các locales mà runtime hỗ trợ theo providers, không phải danh sách ngôn ngữ mà sản phẩm đã **dịch nội dung/kiểm thử đầy đủ**. Tạo allowlist các locale sản phẩm thật sự hỗ trợ, sau đó dùng getDisplayName để trình bày.
+`Locale.getAvailableLocales()` reflects locales supported by runtime providers, not the languages your product has **actually translated and thoroughly tested**. Maintain an allowlist of product-supported locales, then call `getDisplayName` to present them.
 
-### 10.5. Kết hợp endonym và translated label
+### 10.5. Combining Endonyms and Translated Labels
 
-Một tùy chọn:
+One option:
 
 ```java
 String translated = target.getDisplayName(userUi);
@@ -558,13 +558,13 @@ String label = translated.equals(nativeName)
         : translated + " — " + nativeName;
 ```
 
-Đây là snippet minh họa cho UI hai nhãn. Để code production, nên xử lý blank/fallback và cân nhắc duplicate, RTL, chiều dài. Không coi phép nối bằng dấu gạch là localization hoàn chỉnh cho mọi ngôn ngữ; tốt hơn dùng layout riêng cho primary/secondary labels.
+This is an illustrative snippet for a dual-label UI. Production code should handle blank/fallback cases, duplicates, RTL, and length. Do not assume dash concatenation is complete localization for every language; separate primary and secondary label layout slots are better.
 
-## 11. Chương trình chạy được 3: LocalePickerDemo
+## 11. Runnable Program 3: LocalePickerDemo
 
-**Tệp: `LocalePickerDemo.java`**
+**File: `LocalePickerDemo.java`**
 
-Chương trình tạo bốn options theo danh sách supported locales, lấy display name theo UI tiếng Việt, giữ stable BCP 47 tag, sort bằng `Collator` và xử lý ROOT fallback. Nó chỉ in các điều kiện ổn định, không in một bản dịch CLDR cụ thể.
+This program builds four options from a supported locale list, fetches display names in a Vietnamese UI, preserves stable BCP 47 tags, sorts via `Collator`, and handles ROOT fallback. It prints only stable conditions rather than a specific CLDR translation.
 
 ```java
 import java.text.Collator;
@@ -624,14 +624,14 @@ public class LocalePickerDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 LocalePickerDemo.java
 java LocalePickerDemo
 ```
 
-**Stdout đã kiểm thử bằng Windows/JDK 24:**
+**Verified stdout on Windows/JDK 24:**
 
 ```text
 options = 4
@@ -642,48 +642,48 @@ script tag retained = true
 missing label falls back to tag = true
 ```
 
-### 11.1. Vì sao Option là record?
+### 11.1. Why Is Option a Record?
 
-Java 17 hỗ trợ records và `record Option(String tag,String label)` giúp biểu diễn cặp stable ID/display label ngắn gọn, immutable theo các String fields. Không cần tạo một mutable bean chỉ cho hai values.
+Java 17 supports records, and `record Option(String tag,String label)` concisely represents an immutable stable-ID/display-label pair with `String` fields. There is no need for a mutable bean just for two values.
 
-### 11.2. Vì sao tạo ArrayList từ danh sách?
+### 11.2. Why Construct an ArrayList from the List?
 
-`List.of(...)` bất biến; kết quả từ `stream().toList()` cũng không thích hợp để sort in-place. Demo tạo `new ArrayList<>()` để có thể `options.sort(...)`. Nếu UI framework tự sort, không cần mutate list trong service.
+`List.of(...)` is unmodifiable; `stream().toList()` is also unsuitable for in-place sorting. The demo creates `new ArrayList<>()` so `options.sort(...)` works. If the UI framework sorts on its own, there is no need to mutate the list in the service.
 
-### 11.3. Vì sao Collator phụ thuộc viewer?
+### 11.3. Why Does Collator Depend on Viewer?
 
-Thứ tự theo ngôn ngữ người dùng có thể khác thứ tự code-point. `Collator.getInstance(viewer)` tạo collator cho locale UI, phù hợp ý định đọc hiểu. Khi dữ liệu có cùng collator sort key, có thể thêm tie-breaker ổn định theo tag để tránh thứ tự khác nhau giữa runs nếu thiết kế yêu cầu.
+User-language alphabetical order can differ from code-point order. `Collator.getInstance(viewer)` creates a collator for the UI locale, matching reading expectations. When two entries have equal collator sort keys, add a deterministic tie-breaker on `tag` if design requires repeatable ordering across runs.
 
-### 11.4. Vì sao giữ Set tag?
+### 11.4. Why Maintain a Set of Tags?
 
-`HashSet` dùng kiểm tra sự duy nhất của các tags; việc tags là machine-readable tránh phụ thuộc labels có thể trùng. Nếu hai khác nhau về tag nhưng label giống nhau, dropdown nên tăng thông tin phân biệt như region/script/tag.
+`HashSet` verifies uniqueness of tags; relying on machine-readable tags avoids collisions between potentially identical labels. If two distinct tags yield similar labels, the dropdown should display disambiguating region/script/tag info.
 
-### 11.5. Tại sao fallback về `und`?
+### 11.5. Why Fall Back to `und`?
 
-Với `Locale.ROOT`, không có language/region để hiển thị, nên `getDisplayName` rỗng. `toLanguageTag()` trả `und`, làm fallback có text. Trong production, nếu `und` không có ý nghĩa với người dùng, tốt hơn là loại khỏi supported options hoặc hiển thị một thông điệp dịch sẵn bởi `ResourceBundle` của sản phẩm.
+With `Locale.ROOT`, there is no language/region to display, so `getDisplayName` is empty. `toLanguageTag()` returns `und`, providing a non-empty text fallback. In production, if `und` has no meaning for users, exclude it from supported options or display a translated message from the product's `ResourceBundle`.
 
-## 12. Currency và java.time: các API tên hiển thị liên quan
+## 12. Currency and java.time: Related Display-Name APIs
 
-Chủ đề getDisplay không dừng ở `Locale`. Java có những API hiển thị tên cho loại dữ liệu khác, với tham số Locale của người xem.
+The getDisplay topic does not stop at `Locale`. Java has display-name APIs for other data types taking the viewer's `Locale`.
 
 ### 12.1. Currency.getDisplayName(Locale)
 
-`java.util.Currency` là đối tượng mô tả tiền tệ ISO 4217. Ví dụ:
+`java.util.Currency` models an ISO 4217 currency. Example:
 
 ```java
 Currency eur = Currency.getInstance("EUR");
 String code = eur.getCurrencyCode();         // "EUR"
-String name = eur.getDisplayName(userUi);    // Tên tiền tệ theo UI locale.
-String symbol = eur.getSymbol(userUi);       // Ký hiệu tiền tệ.
+String name = eur.getDisplayName(userUi);    // Currency name in UI locale.
+String symbol = eur.getSymbol(userUi);       // Currency symbol.
 ```
 
-Đây là snippet với imports `java.util.Currency` và biến `Locale userUi` đã được khai báo. **Tên**, **mã** và **ký hiệu** có vai trò khác nhau. Đừng lưu chuỗi display name để đại diện duy nhất một loại tiền tệ trong database.
+This snippet imports `java.util.Currency` and assumes `Locale userUi` is already declared. **Name**, **code**, and **symbol** serve different roles. Never store the display name as the unique database representation of a currency.
 
-Khi không có tên được dịch, `Currency.getDisplayName(userUi)` fallback về currency code. Đừng tự suy rằng tên luôn được dịch hoặc luôn chứa ký hiệu `€`.
+When no translated name exists, `Currency.getDisplayName(userUi)` falls back to the currency code. Do not assume the name is always translated or always contains the `€` symbol.
 
 ### 12.2. ZoneId.getDisplayName(TextStyle, Locale)
 
-Trong Java 17+, nên dùng API hiện hành `java.time.ZoneId` cho múi giờ:
+In Java 17+, use the modern `java.time.ZoneId` API for time zones:
 
 ```java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -691,30 +691,30 @@ String id = paris.getId(); // "Europe/Paris"
 String display = paris.getDisplayName(TextStyle.FULL, userUi);
 ```
 
-Đây là snippet với `import java.time.ZoneId;` và `import java.time.format.TextStyle;`. Nếu runtime không tìm thấy tên địa phương hóa, API trả full ID. **ID múi giờ** vẫn được dùng để lưu/trao đổi; tên hiển thị chỉ dùng cho UI.
+This snippet requires `import java.time.ZoneId;` and `import java.time.format.TextStyle;`. If the runtime finds no localized name, the API returns the full ID. **The time zone ID** is still used for storage/exchange; the display name is strictly for the UI.
 
-Không trộn **múi giờ** với **locale**: một locale vi-VN không có nghĩa múi giờ của người dùng phải là Asia/Ho_Chi_Minh, và ngược lại.
+Do not conflate **time zone** with **locale**: a `vi-VN` locale does not mean the user's time zone must be `Asia/Ho_Chi_Minh`, or vice versa.
 
-### 12.3. Month và DayOfWeek.getDisplayName
+### 12.3. Month and DayOfWeek.getDisplayName
 
-Các đối tượng `java.time.Month`, `DayOfWeek` cũng có `getDisplayName(TextStyle,Locale)`. Ví dụ:
+`java.time.Month` and `DayOfWeek` also offer `getDisplayName(TextStyle,Locale)`. Example:
 
 ```java
 String weekday = java.time.DayOfWeek.MONDAY
         .getDisplayName(TextStyle.FULL, userUi);
 ```
 
-Đây là snippet với TextStyle và userUi như trên. Cũng nên dùng tên hiển thị thay vì tự hardcode một mảng tiếng Anh rồi dịch thủ công cho mỗi ngôn ngữ.
+This snippet uses `TextStyle` and `userUi` as above. Prefer these display names instead of hardcoding an English array and translating manually for every language.
 
-### 12.4. getDisplayName không định dạng tiền/ngày
+### 12.4. getDisplayName Does Not Format Money or Dates
 
-Nếu cần **giá trị** tiền hoặc ngày trong một locale, dùng `NumberFormat`, `DateTimeFormatter`, v.v. Tên hiển thị của `Currency` hoặc `ZoneId` không thay thế quy tắc format đầy đủ. Chẳng hạn `Currency.getDisplayName` cho một tên, nhưng cách đặt biểu tượng tiền trước/sau số và phân tách thập phân do `NumberFormat` quyết định.
+To format monetary or date **values** in a locale, use `NumberFormat`, `DateTimeFormatter`, etc. The display name of `Currency` or `ZoneId` does not replace full formatting rules. For example, `Currency.getDisplayName` returns a name, while symbol placement before/after digits and decimal separators are handled by `NumberFormat`.
 
-## 13. Chương trình chạy được 4: DISPLAY vs FORMAT, Currency và ZoneId
+## 13. Runnable Program 4: DISPLAY vs FORMAT, Currency, and ZoneId
 
-**Tệp: `DisplayCategoryDemo.java`**
+**File: `DisplayCategoryDemo.java`**
 
-Demo này không thay đổi default locale JVM. Nó chỉ đọc `Locale.Category.DISPLAY/FORMAT` và chứng minh overload không tham số tương đương overload dùng DISPLAY default cho các tên trên `Locale`. Đồng thời nó minh họa `Currency.getDisplayName(Locale)` và `ZoneId.getDisplayName(TextStyle,Locale)`.
+This demo does not mutate the JVM default locale. It only reads `Locale.Category.DISPLAY/FORMAT` and proves that no-arg overloads match overloads passed the DISPLAY default for `Locale` names. It also demonstrates `Currency.getDisplayName(Locale)` and `ZoneId.getDisplayName(TextStyle,Locale)`.
 
 ```java
 import java.time.ZoneId;
@@ -753,14 +753,14 @@ public class DisplayCategoryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 DisplayCategoryDemo.java
 java DisplayCategoryDemo
 ```
 
-**Stdout đã kiểm thử bằng Windows/JDK 24:**
+**Verified stdout on Windows/JDK 24:**
 
 ```text
 target tag = fr-CA
@@ -774,35 +774,35 @@ zone ID = Europe/Paris
 zone display name present = true
 ```
 
-### 13.1. Vì sao output stable?
+### 13.1. Why Is the Output Stable?
 
-Demo không in trực tiếp tên vùng, tiền tệ hoặc múi giờ có thể đổi theo JDK provider; nó in mã và các bất biến được hợp đồng API hỗ trợ. Các tên dịch vẫn được gọi **thực sự** và được xác nhận không rỗng.
+The demo does not directly print region, currency, or time zone names that can vary across JDK providers; it prints codes and invariants backed by the API contract. Translated names are still **actually invoked** and verified to be non-blank.
 
-### 13.2. DISPLAY vs FORMAT không nhất thiết giống nhau
+### 13.2. DISPLAY vs FORMAT Need Not Match
 
-Hai categories là hai mặt khác nhau của i18n. Một setting có thể là display language `vi-VN`, formatting locale `en-US`. Trong ứng dụng web, truyền explicit locale là cách tránh race và bất ngờ khi default JVM không trùng user preference.
+The two categories cover different facets of i18n. A profile might have display language `vi-VN` and formatting locale `en-US`. In web applications, passing an explicit locale avoids races and surprises when the JVM default differs from user preferences.
 
-### 13.3. Một code EUR không phải một ký hiệu hiển thị cố định
+### 13.3. One Code EUR Does Not Imply One Fixed Display Symbol
 
-`Currency.getCurrencyCode()` trả `EUR`. `getSymbol(ui)` và `getDisplayName(ui)` phụ thuộc locale người xem, có thể khác nhau. Nếu user cần phân biệt nhiều currencies có ký hiệu giống nhau, code EUR là thành phần định danh đáng tin hơn trong database.
+`Currency.getCurrencyCode()` returns `EUR`. `getSymbol(ui)` and `getDisplayName(ui)` depend on the viewer locale and can vary. When users need to distinguish currencies with similar symbols, `EUR` is the reliable identifier in the database.
 
-### 13.4. ZoneId ID và localized zone name là hai dữ liệu khác
+### 13.4. ZoneId ID and Localized Zone Name Are Different Data
 
-`Europe/Paris` là timezone identifier. `getDisplayName(TextStyle.FULL,ui)` trả tên trình bày hoặc ID fallback. Một display name có thể mơ hồ hoặc thay đổi theo dữ liệu timezone; hệ thống lên lịch nên giữ ZoneId, không parse display string ngược thành ID.
+`Europe/Paris` is a time zone identifier. `getDisplayName(TextStyle.FULL,ui)` returns a presentable name or ID fallback. Display names can be ambiguous or change with time zone data updates; scheduling systems should persist `ZoneId`, never reverse-parse a display string into an ID.
 
-## 14. Locale.Category.DISPLAY mặc định và quản lý toàn JVM
+## 14. Default Locale.Category.DISPLAY and JVM-Wide Management
 
-Một ứng dụng dùng:
+An application calls:
 
 ```java
 Locale.getDefault(Locale.Category.DISPLAY)
 ```
 
-để biết display locale mặc định. Điều này hữu ích ở môi trường chỉ có một người dùng, nhưng trong hệ thống multi-tenant cần tách khỏi context từng request.
+to inspect the default display locale. This is useful in single-user environments, yet in multi-tenant systems it must be decoupled from per-request context.
 
-### 14.1. Tránh thay Locale.setDefault cho từng request
+### 14.1. Avoid Mutating Locale.setDefault per Request
 
-Sai về mô hình concurrency:
+Concurrency anti-pattern:
 
 ```java
 Locale.setDefault(Locale.Category.DISPLAY,
@@ -810,89 +810,89 @@ Locale.setDefault(Locale.Category.DISPLAY,
 String label = target.getDisplayName();
 ```
 
-Đây là snippet **anti-pattern trong web request**: default được thay toàn JVM, request khác có thể thay lại ngay sau đó. Không có bảo đảm mỗi thread nhìn được một default riêng theo user của nó.
+This snippet is an **anti-pattern in web requests**: the default changes JVM-wide, so another request can overwrite it immediately afterward. There is no guarantee each thread sees its own user's default.
 
-Đúng hơn:
+Better:
 
 ```java
 Locale uiLocale = Locale.forLanguageTag("vi-VN");
 String label = target.getDisplayName(uiLocale);
 ```
 
-Khi code chạy trong shared service, truyền explicit UI locale qua method parameters hoặc request context đã được thiết kế thread-safe.
+When code runs in a shared service, pass an explicit UI locale via method parameters or a thread-safe request context.
 
-### 14.2. Nếu test buộc phải thay default
+### 14.2. If a Test Must Mutate the Default
 
-Trong tests isolated:
+In isolated tests:
 
 ```java
 Locale old = Locale.getDefault(Locale.Category.DISPLAY);
 try {
     Locale.setDefault(Locale.Category.DISPLAY, Locale.FRENCH);
-    // Kiểm thử hành vi default DISPLAY trong môi trường riêng.
+    // Test default DISPLAY behavior in an isolated environment.
 } finally {
     Locale.setDefault(Locale.Category.DISPLAY, old);
 }
 ```
 
-Đây là **snippet**, nên tránh chạy song song với các tests/requests khác vì nó sửa global state. Có thể viết test tốt hơn bằng overload explicit và không cần thay default.
+In this **snippet**, avoid running in parallel with other tests or requests because it mutates global state. Prefer writing tests with explicit overloads that require no default mutation.
 
-### 14.3. Không dựa vào locale mặc định của container
+### 14.3. Do Not Rely on the Container's Default Locale
 
-Máy development có thể mặc định en-US, container staging mặc định en-GB, còn production vi-VN. Nếu gọi `getDisplayName()` trong service mà không chọn rõ locale, chuỗi hiển thị có thể khác giữa môi trường. Với public API trả labels, truyền userUiLocale rõ hoặc cung cấp một locale cố định phù hợp yêu cầu sản phẩm.
+A developer machine may default to `en-US`, staging to `en-GB`, and production to `vi-VN`. Calling `getDisplayName()` inside a service without explicitly passing a locale can produce different text across environments. For public APIs returning labels, pass `userUiLocale` explicitly or supply a fixed locale matching product requirements.
 
-## 15. Unicode: tên hiển thị không phải ASCII
+## 15. Unicode: Display Names Are Not ASCII
 
-Localized display names có thể chứa dấu tiếng Việt, chữ Hán, Cyrillic, Arabic, dấu phụ và các ký tự ngoài ASCII. Các lỗi cần tránh:
+Localized display names can contain Vietnamese diacritics, Han characters, Cyrillic, Arabic, combining marks, and non-ASCII characters. Mistakes to avoid:
 
-- Chuyển byte với charset mặc định mà không thống nhất UTF-8 trên API/file.
-- Cắt string theo byte length, làm hỏng chuỗi Unicode.
-- Đổi chữ hoa/thường bằng `toUpperCase()` không có locale nếu thao tác liên quan ngôn ngữ.
-- Dùng `String.compareTo()` để sắp text theo quy tắc chữ cái của người dùng.
-- Tìm regex bằng `[A-Za-z]` rồi coi đó là mọi chữ cái.
-- Thay Unicode combining marks mà không hiểu normalization.
-- Quên xử lý bidi/RTL khi hiển thị tên ngôn ngữ viết từ phải sang trái.
+- Converting bytes with the platform default charset instead of standardizing on UTF-8 across APIs/files.
+- Truncating strings by byte length, corrupting Unicode sequences.
+- Changing case via `toUpperCase()` without a locale when the operation is linguistic.
+- Using `String.compareTo()` to sort text by user alphabet rules.
+- Searching with `[A-Za-z]` assuming it covers all letters.
+- Modifying Unicode combining marks without understanding normalization.
+- Forgetting bidi/RTL handling when displaying right-to-left language names.
 
-### 15.1. String.length đo UTF-16 units, không đo số grapheme
+### 15.1. String.length Measures UTF-16 Units, Not Grapheme Count
 
-Trong Java, `String.length()` trả số **UTF-16 code units**. Một ký tự nhìn thấy trên màn hình có thể gồm nhiều code points, dấu phụ hoặc emoji sequence. Nếu UI cần truncate display label theo số ký tự nhìn thấy, không tùy tiện cắt `label.substring(0,10)` rồi suy rằng luôn giữ nguyên 10 ký tự người dùng đọc.
+In Java, `String.length()` returns **UTF-16 code units**. A visually perceived character on screen may consist of multiple code points, combining marks, or emoji sequences. If the UI needs to truncate a display label by visible character count, do not blindly call `label.substring(0,10)` assuming it keeps 10 user-perceived characters intact.
 
-Sử dụng khả năng typography/layout của UI framework, hoặc Unicode-aware segmentation theo yêu cầu sản phẩm. Đây là vấn đề **presentation**, không phải trách nhiệm của `Locale.getDisplayName`.
+Use the UI framework's typography/layout capabilities or Unicode-aware segmentation per product requirements. That is a **presentation** concern, not the responsibility of `Locale.getDisplayName`.
 
-### 15.2. Normalizer để xử lý user-authored text, không phá CLDR labels
+### 15.2. Use Normalizer for User-Authored Text, Do Not Corrupt CLDR Labels
 
-`java.text.Normalizer` có thể hỗ trợ NFC/NFD normalization trong những trường hợp cần so sánh hoặc lưu Unicode do người dùng nhập. Nhưng **không** normalize/casefold nhãn để biến nó thành ID. Locale identity nên dùng BCP 47 tag được chuẩn hóa phù hợp.
+`java.text.Normalizer` supports NFC/NFD normalization when comparing or storing user-entered Unicode strings. However, **do not** normalize/casefold a display label to turn it into an ID. Locale identity should use an appropriately normalized BCP 47 tag.
 
-### 15.3. Collator để sắp xếp
+### 15.3. Collator for Sorting
 
-`Collator.getInstance(userUiLocale)` giúp sort theo ngôn ngữ người đọc. Không dùng kết quả `Collator.compare(a,b)==0` làm khóa phân biệt duy nhất: Collator có thể xem một số khác biệt là không đáng kể theo strength/collation settings.
+`Collator.getInstance(userUiLocale)` sorts in the reader's language order. Do not use `Collator.compare(a,b)==0` as a unique distinction key: Collator may treat certain differences as insignificant depending on strength/collation settings.
 
-Nếu cần order ổn định và hoàn toàn quyết định, thêm tie-breaker theo `toLanguageTag()` sau so sánh display label.
+When deterministic, totally ordered output is required, add a tie-breaker on `toLanguageTag()` after comparing display labels.
 
-### 15.4. RTL và Unicode bidi
+### 15.4. RTL and Unicode BiDi
 
-Với các tên bản địa như tiếng Arabic hoặc Hebrew, UI có thể phải xử lý direction/bidi isolation ở cấp component. Không chèn thủ công các dấu bidi control bất thường vào mã lưu trữ để “sửa” hiển thị; hãy dùng UI component có hỗ trợ Unicode BiDi và giữ dữ liệu gốc sạch.
+For native names like Arabic or Hebrew, the UI may need direction/bidi isolation at the component level. Do not manually inject unusual bidi control characters into stored codes to "fix" display; use UI components supporting Unicode BiDi and keep underlying data clean.
 
-### 15.5. Security: nhãn dịch là dữ liệu, không là HTML
+### 15.5. Security: Translated Labels Are Data, Not HTML
 
-Nếu web UI render localized labels, hãy dùng text nodes/escaping đúng thay vì chèn vào HTML không được kiểm soát. Điều này đặc biệt quan trọng khi danh sách chứa tên tùy chỉnh từ người dùng hoặc remote sources, không chỉ labels từ JDK. `getDisplayName` không phải cơ chế HTML escaping.
+When a web UI renders localized labels, use proper text nodes or escaping rather than injecting raw strings into unescaped HTML. This is especially critical when lists include user-defined or remote names, not just JDK labels. `getDisplayName` is not an HTML escaping mechanism.
 
-## 16. Nhận language tag từ bên ngoài: validate và allowlist
+## 16. Accepting External Language Tags: Validate and Allowlist
 
-Một ứng dụng có thể nhận `"vi-VN"` từ profile, request parameter hoặc HTTP header. Thứ tự xử lý hợp lý:
+An application might receive `"vi-VN"` from a profile, request parameter, or HTTP header. A sensible processing pipeline:
 
-1. Đọc tag ở dạng string với giới hạn độ dài.
-2. Kiểm tra **syntax BCP 47** theo policy.
-3. Chuyển thành Locale.
-4. Kiểm tra locale có thuộc **supported locales** của sản phẩm không.
-5. Quyết định fallback content locale và UI locale nếu tag không hỗ trợ.
-6. Chỉ sau đó gọi `getDisplayName(userUiLocale)` để hiển thị.
+1. Read the tag as a string with a length bound.
+2. Check **BCP 47 syntax** per policy.
+3. Convert into a `Locale`.
+4. Check whether the locale belongs to the product's **supported locales**.
+5. Determine fallback content locale and UI locale if unsupported.
+6. Only then call `getDisplayName(userUiLocale)` for display.
 
-### 16.1. Locale.forLanguageTag và Locale.Builder có khác nhau
+### 16.1. Locale.forLanguageTag and Locale.Builder Differ
 
-`Locale.forLanguageTag(tag)` thuận tiện nhưng **lenient** với một số malformed input: có thể bỏ phần không hợp lệ. `new Locale.Builder().setLanguageTag(tag).build()` phát hiện trường hợp không well-formed bằng `IllformedLocaleException`.
+`Locale.forLanguageTag(tag)` is convenient yet **lenient** on some malformed inputs: it can discard invalid portions. `new Locale.Builder().setLanguageTag(tag).build()` catches non-well-formed inputs with `IllformedLocaleException`.
 
-Ví dụ helper validation:
+Validation helper example:
 
 ```java
 static Locale validatedLocale(String tag) {
@@ -907,66 +907,66 @@ static Locale validatedLocale(String tag) {
 }
 ```
 
-Đây là một method Java 17+ với `import java.util.Locale;`. Cú pháp hợp lệ **không có nghĩa sản phẩm có bản dịch**; vẫn cần allowlist.
+This is a Java 17+ method with `import java.util.Locale;`. Valid syntax **does not mean the product has translations**; an allowlist is still necessary.
 
-### 16.2. Không dùng getDisplayName để parse tag
+### 16.2. Do Not Use getDisplayName to Parse Tags
 
-Một tên được dịch không xác định duy nhất language tag. Đừng nhận `"German (Germany)"` rồi viết parser tách ngoặc để lấy `de-DE`. Tên có thể đổi ngôn ngữ, dấu câu và thứ tự; BCP 47 tag mới là dạng trao đổi chính xác.
+A translated name does not uniquely identify a language tag. Never accept `"German (Germany)"` and write a parser splitting on parentheses to recover `de-DE`. Names vary by language, punctuation, and ordering; BCP 47 tags are the accurate exchange form.
 
-### 16.3. Accept-Language là một danh sách ưu tiên
+### 16.3. Accept-Language Is a Priority List
 
-HTTP `Accept-Language` có thể chứa nhiều ranges với trọng số, chẳng hạn `vi-VN,vi;q=0.9,en;q=0.7`. Không chuyển nguyên header vào `Locale.forLanguageTag(...)` và kỳ vọng lấy đúng một Locale. Dùng parser/negotiation thích hợp, ví dụ `Locale.LanguageRange.parse` và `Locale.lookup` khi phù hợp, hoặc framework locale resolver đã được kiểm thử.
+HTTP `Accept-Language` can contain multiple weighted ranges, such as `vi-VN,vi;q=0.9,en;q=0.7`. Never pass the raw header to `Locale.forLanguageTag(...)` expecting a single Locale. Use a proper negotiation parser such as `Locale.LanguageRange.parse` and `Locale.lookup` where appropriate, or a tested framework locale resolver.
 
-Đừng để header từ client tự quyết định một locale mà product chưa dịch nội dung; phải giao với supported locales và có fallback rõ.
+Do not let a client header select a locale for which the product has no translated content; intersect with supported locales and define a clear fallback.
 
-### 16.4. Locale data có thể được cập nhật
+### 16.4. Locale Data Can Be Updated
 
-Bản thân format tag có chuẩn và API, nhưng tên quốc gia/ngôn ngữ có thể thay đổi theo CLDR, tiêu chuẩn địa lý/chính tả và JDK updates. Nếu một sản phẩm cần các nhãn đã được kiểm định/approve cố định vì thương hiệu hoặc pháp lý, quản lý chúng trong **translation resources được version hóa** thay vì giả định JDK API là copywriting chính thức không thay đổi.
+The tag format itself has standards and APIs, yet country/language names can change with CLDR, geopolitical/orthographic updates, and JDK releases. If a product requires legally or brand-approved fixed wording, manage those labels in **versioned translation resources** instead of assuming JDK APIs provide unchanging copywriting.
 
-## 17. Testing đúng cho getDisplay
+## 17. Proper Testing for getDisplay
 
-### 17.1. Những gì nên assert
+### 17.1. What to Assert
 
-- `toLanguageTag()` trả mã kỳ vọng khi tạo Locale hợp lệ.
-- `getLanguage/getCountry/getScript/getVariant` trả đúng các thành phần đã khai báo.
-- `getDisplayName(uiLocale)` không rỗng với một locale phổ biến.
-- Component không có trong Locale → phương thức getDisplay thành phần đó trả rỗng.
-- Null tham số inLocale → API ném NullPointerException theo Javadoc.
-- No-arg display method tương đương overload dùng `Locale.getDefault(Locale.Category.DISPLAY)` trong cùng trạng thái default.
-- Option value không đổi khi viewer locale đổi.
-- Dropdown không dùng label làm key.
-- Fallback cho ROOT/und rõ ràng.
-- Danh sách sắp theo `Collator` và tie-breaker nếu cần.
-- Language tag malformed/unsupported được xử lý theo policy.
+- `toLanguageTag()` returns the expected code when building a valid Locale.
+- `getLanguage/getCountry/getScript/getVariant` return the declared components.
+- `getDisplayName(uiLocale)` is non-blank for a common locale.
+- Component absent from Locale → corresponding `getDisplay*` method returns empty.
+- Null `inLocale` argument → API throws `NullPointerException` per Javadoc.
+- No-arg display method matches overload passed `Locale.getDefault(Locale.Category.DISPLAY)` in the same default state.
+- Option value stays constant when viewer locale changes.
+- Dropdown does not use label as key.
+- Fallback for ROOT/und is explicit.
+- List is sorted with `Collator` and tie-breaker if needed.
+- Malformed/unsupported language tags are handled per policy.
 
-### 17.2. Những gì không nên assert cứng nếu không khóa JDK data
+### 17.2. What Not to Hardcode Without Pinning JDK Data
 
-- Chuỗi dịch tiếng Việt/tiếng Pháp **phải** chính xác một cụm từ trên mọi JDK.
-- Dấu phẩy và dấu ngoặc của getDisplayName luôn ASCII.
-- Mọi locale đều có tên được dịch.
-- Hai nhãn khác nhau cho tất cả các locale khác nhau.
-- Tên vùng/quốc gia không bao giờ đổi trong tương lai.
-- Một local provider với Unicode extension luôn hiển thị full extension bằng cùng wording.
-- Mọi JVM có cùng danh sách supported locales.
+- That a Vietnamese/French translated string **must** match one exact phrase across all JDKs.
+- That commas and parentheses in `getDisplayName` are always ASCII.
+- That every locale has a translated name.
+- That two distinct locales always produce distinct labels.
+- That region/country names will never change in the future.
+- That a local provider with Unicode extensions always renders full extensions with identical wording.
+- That every JVM shares the exact same `getAvailableLocales` list.
 
-### 17.3. Snapshot/UI tests cần quản lý môi trường
+### 17.3. Snapshot/UI Tests Require Environment Control
 
-Nếu product cần test pixel/text snapshot chính xác, hãy cố định:
-- JDK version/vendor và locale providers.
-- CLDR/locale data version nếu môi trường cho phép.
-- Locale UI explicit.
-- Font và UI rendering environment nếu ảnh hưởng snapshot.
-- Test fixtures/translation resources do product quản lý.
+If a product requires exact pixel or text snapshot testing, pin:
+- JDK version/vendor and locale providers.
+- CLDR/locale data version if the environment permits.
+- Explicit UI locale.
+- Fonts and UI rendering environment if they affect snapshots.
+- Product-managed test fixtures and translation resources.
 
-Đây là cách kiểm soát regression UI, khác với unit tests kiểm tra **hợp đồng Java API**.
+This controls UI regression separately from unit tests verifying **Java API contracts**.
 
-### 17.4. Đừng test một default toàn JVM trong suite chạy song song
+### 17.4. Never Test a JVM-Wide Default in a Parallel Suite
 
-`Locale.setDefault` làm thay đổi global state và có thể tạo flaky tests giữa các threads. Ưu tiên overload explicit ở lớp service và tách tests default-category nếu thật sự cần.
+`Locale.setDefault` mutates global state and causes flaky cross-thread test failures. Prefer explicit overloads in the service layer and isolate default-category tests if truly needed.
 
-## 18. Hiệu năng, cache và vòng đời
+## 18. Performance, Caching, and Lifecycle
 
-Phần lớn giao diện gọi getDisplay cho vài options; hiệu năng hiếm khi là bottleneck. Nhưng trong API cần render nhiều locale labels qua nhiều requests, có thể cân nhắc cache:
+Most UIs call `getDisplay` for only a few options; performance is rarely a bottleneck. In an API rendering many locale labels across many requests, consider caching:
 
 ```text
 Cache key:
@@ -975,242 +975,242 @@ Cache value:
   displayLabel
 ```
 
-**Điểm quan trọng:** Cache key phải chứa **cả target và viewer locale**, không chỉ target. Nếu key chỉ là `de-DE` thì request tiếng Việt có thể nhận label tiếng Anh đã được cache ở request trước.
+**Crucial point:** Cache keys must include **both target and viewer locales**, not just target. If the key were only `de-DE`, a Vietnamese request could receive an English label cached by an earlier request.
 
-### 18.1. Có nên cache mã code thay vì Locale?
+### 18.1. Should You Cache Codes Instead of Locales?
 
-`Locale` là immutable/value-like theo ý nghĩa API, có thể chia sẻ; không cần parse lại tag liên tục nếu pipeline đã giữ đối tượng Locale. Nhưng cache labels vẫn phải xét khi thay language UI hoặc update JDK data.
+`Locale` is immutable and value-like in API semantics and can be shared; there is no need to re-parse tags repeatedly once the pipeline holds `Locale` objects. Still, label caches must account for UI language changes and JDK data updates.
 
-### 18.2. Đừng cache nhãn vĩnh viễn trong database
+### 18.2. Never Cache Labels Permanently in a Database
 
-Nếu nhãn do CLDR cung cấp, cache có TTL/version strategy, hoặc tạo lại khi hiển thị. Đừng materialize getDisplayName thành một field “localeName” rồi coi đó là dữ liệu chuẩn không bao giờ đổi.
+When labels come from CLDR, use a TTL/version cache strategy or generate them at render time. Do not materialize `getDisplayName` into a `"localeName"` column and treat it as immutable canonical data.
 
-### 18.3. Có cần benchmark?
+### 18.3. Do You Need Benchmarks?
 
-Nếu có danh sách vài chục locales, việc render UI/network thường chiếm phần lớn chi phí. Chỉ benchmark khi profiler cho thấy getDisplay/Collator thực sự nằm trên hot path. Benchmark phải kiểm soát JIT warmup, provider, cache hit ratio và số lượng labels.
+With a list of a few dozen locales, UI rendering or network latency typically dominates. Benchmark only when profiling shows `getDisplay`/`Collator` on a hot path. Benchmarks must control JIT warmup, providers, cache hit ratios, and label counts.
 
-### 18.4. ResourceBundle khi nào hữu ích?
+### 18.4. When Is ResourceBundle Useful?
 
-`ResourceBundle` hữu ích cho **bản dịch nội dung của chính sản phẩm**, nút bấm, help texts và thuật ngữ nghiệp vụ. Nó không thay thế getDisplay hoàn toàn; bạn có thể dùng:
-- `getDisplayName(uiLocale)` cho tên locale chung.
-- `ResourceBundle` cho tên/nhãn sản phẩm cần wording cố định.
-- Một mapping product-approved nếu tên ngôn ngữ cần điều chỉnh chính tả/branding.
+`ResourceBundle` is suited for **translations of your own product's content**, buttons, help text, and domain terminology. It does not replace `getDisplay` completely; you can combine:
+- `getDisplayName(uiLocale)` for general locale names.
+- `ResourceBundle` for product names/labels requiring fixed wording.
+- A product-approved mapping if language names require branding or spelling adjustments.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-**1. “getLanguage trả tên ngôn ngữ cho người dùng.”** Sai: trả mã.
+**1. "getLanguage returns a user-friendly language name."** Wrong: it returns a code.
 
-**2. “getCountry trả tên vùng/quốc gia theo tiếng Việt.”** Sai: trả mã vùng.
+**2. "getCountry returns the country/region name in Vietnamese."** Wrong: it returns the region code.
 
-**3. “Locale.toString là chuẩn lưu BCP 47 tag.”** Không nên: dùng `toLanguageTag()` khi cần BCP 47.
+**3. "Locale.toString is the standard way to store BCP 47 tags."** Do not: use `toLanguageTag()` for BCP 47.
 
-**4. “en_US là cách viết chuẩn của BCP 47.”** Sai: dùng `en-US`.
+**4. "en_US is standard BCP 47 notation."** Wrong: use `en-US`.
 
-**5. “Cứ gọi getDisplayName() là theo ngôn ngữ của user web.”** Sai: nó dùng JVM default DISPLAY, không nhất thiết là user locale.
+**5. "Calling getDisplayName() automatically uses the web user's language."** Wrong: it uses JVM default DISPLAY, not necessarily the user locale.
 
-**6. “getDisplayName(ui) biến target locale thành ui.”** Sai: nó chỉ dùng ui để **dịch tên target**.
+**6. "getDisplayName(ui) mutates target locale into ui."** Wrong: it only uses `ui` to **translate target's name**.
 
-**7. “Có thể lấy getDisplayName làm database primary key.”** Sai: nhãn dịch có thể đổi/trùng.
+**7. "getDisplayName can serve as a database primary key."** Wrong: translated labels can change and collide.
 
-**8. “Mọi locale có display name được dịch 100%.”** Sai: có fallback về tiếng Anh/code.
+**8. "Every locale has a 100% translated display name."** Wrong: fallbacks to English/codes occur.
 
-**9. “Tên dịch hiện tại sẽ không bao giờ đổi ở JDK mới.”** Sai: locale data updates có thể thay đổi.
+**9. "Current translated names will never change in future JDKs."** Wrong: locale data updates can revise them.
 
-**10. “getDisplayScript luôn suy ra hệ chữ từ language.”** Sai: component script không có → rỗng.
+**10. "getDisplayScript always infers the script from the language."** Wrong: absent script component → empty string.
 
-**11. “getDisplayVariant luôn trả tên của một variant, kể cả không có variant.”** Sai: rỗng khi thiếu.
+**11. "getDisplayVariant always returns a variant name, even without a variant."** Wrong: empty when absent.
 
-**12. “getDisplayName chỉ ghép language và country.”** Sai: có thể gồm script, variant và optional Unicode extensions.
+**12. "getDisplayName only combines language and country."** Wrong: it can include script, variant, and optional Unicode extensions.
 
-**13. “Có thể reverse parse getDisplayName thành language tag.”** Không an toàn: cách dịch và dấu câu biến đổi.
+**13. "You can reverse-parse getDisplayName back into a language tag."** Unsafe: translations and punctuation vary.
 
-**14. “Locale.forLanguageTag kiểm tra mọi tag được IANA/CLDR support.”** Sai: nó xử lý cú pháp/normalization, không xác nhận dịch đầy đủ.
+**14. "Locale.forLanguageTag verifies all tags against IANA/CLDR support."** Wrong: it parses syntax/normalization without verifying full translation support.
 
-**15. “Locale.Builder xác nhận subtag có đăng ký hợp pháp trên registry.”** Không: Builder chủ yếu kiểm tra well-formed syntax.
+**15. "Locale.Builder verifies subtags are legally registered in the registry."** No: Builder primarily checks well-formed syntax.
 
-**16. “Locale.ROOT.getDisplayName luôn tạo tên user-friendly.”** Không: khi không có thành phần, có thể trả rỗng.
+**16. "Locale.ROOT.getDisplayName always generates a user-friendly name."** No: with no components, it can return empty.
 
-**17. “Locale.ROOT.toLanguageTag là một chuỗi rỗng.”** Sai: trả `und`.
+**17. "Locale.ROOT.toLanguageTag is an empty string."** Wrong: it returns `und`.
 
-**18. “Cứ có mã Hant thì lúc nào cũng in đúng một chuỗi tiếng Việt.”** Sai: runtime data/provider quyết định localization cụ thể.
+**18. "Having code Hant always prints one fixed Vietnamese string."** Wrong: runtime data/providers decide the exact localization.
 
-**19. “Unicode extension có thể được đọc bằng cách tách getDisplayName.”** Sai: dùng `getUnicodeLocaleType` hoặc `toLanguageTag`.
+**19. "Unicode extensions can be read by splitting getDisplayName."** Wrong: use `getUnicodeLocaleType` or `toLanguageTag`.
 
-**20. “Một variant POSIX phải được dịch giống nhau trên mọi JDK.”** Không bảo đảm.
+**20. "A POSIX variant must translate identically across all JDKs."** Not guaranteed.
 
-**21. “Default DISPLAY và FORMAT luôn bằng nhau.”** Không có bảo đảm.
+**21. "Default DISPLAY and FORMAT are always equal."** Not guaranteed.
 
-**22. “Locale.setDefault là thay ngôn ngữ riêng cho request.”** Sai: global JVM state.
+**22. "Locale.setDefault changes language only for the current request."** Wrong: it is global JVM state.
 
-**23. “Collator.compare(a,b) không cần locale người xem.”** Có thể sort sai theo ngôn ngữ người dùng.
+**23. "Collator.compare(a,b) needs no viewer locale."** Sorting without it may violate the user's alphabet order.
 
-**24. “String.compareTo luôn đúng thứ tự chữ cái cho mọi tiếng.”** Sai: so code units, không phải collation locale.
+**24. "String.compareTo always matches alphabetical order in every language."** Wrong: it compares UTF-16 code units, not locale collation.
 
-**25. “Collator.compare==0 nghĩa hai language tags giống nhau.”** Sai: comparison của labels không định danh locale.
+**25. "Collator.compare==0 means two language tags are identical."** Wrong: label comparison does not define locale identity.
 
-**26. “Mọi JVM có cùng Locale.getAvailableLocales.”** Không nhất thiết: providers/versions khác.
+**26. "Every JVM has the exact same Locale.getAvailableLocales."** Not necessarily: providers and versions differ.
 
-**27. “getAvailableLocales là danh sách ngôn ngữ product đã dịch đủ.”** Sai: cần supported allowlist của product.
+**27. "getAvailableLocales is the list of fully translated product languages."** Wrong: maintain a product allowlist.
 
-**28. “Chọn language chỉ cần getDisplayLanguage, không cần script/region.”** Không luôn: có thể gây nhầm hai phương án.
+**28. "Choosing a language needs only getDisplayLanguage, never script/region."** Not always: omitting them can confuse two options.
 
-**29. “Dùng label làm cache key là đủ.”** Sai: labels có thể trùng và tùy viewer locale.
+**29. "Using label as a cache key is sufficient."** Wrong: labels can collide and depend on viewer locale.
 
-**30. “Cache theo target tag thôi là đủ cho labels đa ngôn ngữ.”** Sai: phải xét viewer locale.
+**30. "Caching by target tag alone is enough for multilingual labels."** Wrong: viewer locale must be part of the key.
 
-**31. “Mọi chuỗi hiển thị Unicode là ASCII 1 byte/ký tự.”** Sai: Unicode có nhiều scripts và code points.
+**31. "Every Unicode display string is 1 byte/char ASCII."** Wrong: Unicode includes many scripts and code points.
 
-**32. “String.length là số grapheme người dùng thấy.”** Sai: đo UTF-16 code units.
+**32. "String.length is the exact number of user-perceived graphemes."** Wrong: it counts UTF-16 code units.
 
-**33. “Có thể cắt Unicode bằng bytes mà không làm hỏng text.”** Sai: phải xử lý encoding/segmentation.
+**33. "You can slice Unicode strings by raw bytes without corrupting text."** Wrong: encoding/segmentation must be respected.
 
-**34. “Currency.getCurrencyCode giống Currency.getDisplayName.”** Sai: code vs tên hiển thị.
+**34. "Currency.getCurrencyCode equals Currency.getDisplayName."** Wrong: code vs. display name.
 
-**35. “ZoneId.getDisplayName là timezone ID chuẩn lưu trữ.”** Sai: `getId()` là identifier.
+**35. "ZoneId.getDisplayName is the canonical time zone ID for storage."** Wrong: `getId()` is the identifier.
 
-**36. “Locale vi-VN mặc định xác định múi giờ Asia/Ho_Chi_Minh.”** Sai: locale không định danh time zone.
+**36. "Locale vi-VN automatically implies time zone Asia/Ho_Chi_Minh."** Wrong: locale does not identify a time zone.
 
-**37. “Một tên vùng hiển thị có thể dùng để parse/resolve mọi quốc gia.”** Sai: localization có thể mơ hồ và thay đổi.
+**37. "A localized region display name can parse/resolve any country."** Wrong: localizations can be ambiguous and change.
 
-**38. “getDisplayName tự escape HTML.”** Không: render text an toàn do UI framework.
+**38. "getDisplayName automatically escapes HTML."** No: safe text rendering is the UI framework's job.
 
-**39. “Test chính xác một nhãn CLDR trên mọi JVM là unit test ổn định.”** Không: có thể flaky khi dữ liệu cập nhật.
+**39. "Asserting an exact CLDR label across all JVMs is a stable unit test."** No: it can flake when data updates.
 
-**40. “Muốn UI theo user locale thì dùng getDisplay*(userUiLocale).”** Đúng: tường minh và dễ kiểm soát.
+**40. "To build a UI in the user's locale, call getDisplay*(userUiLocale)."** Correct: explicit and controllable.
 
-## 20. Checklist áp dụng trong sản phẩm
+## 20. Product Application Checklist
 
-- [ ] Đã phân biệt locale **được đặt tên** với locale **của người xem**?
-- [ ] Có tạo Locale từ BCP 47 tag hợp lệ bằng `Locale.forLanguageTag` hoặc `Locale.Builder`?
-- [ ] Khi input không đáng tin, đã validate cú pháp và giới hạn độ dài?
-- [ ] Có supported locale allowlist, không lấy trực tiếp mọi locale của JVM làm UI options?
-- [ ] Stable option value lấy từ `toLanguageTag()`?
-- [ ] Không lưu `getDisplayName` như khóa định danh?
-- [ ] Có truyền explicit `userUiLocale` vào `getDisplayName(userUiLocale)`?
-- [ ] Không dùng no-arg getDisplayName trong môi trường multi-user mà không hiểu default?
-- [ ] Có hiểu default category DISPLAY khác FORMAT?
-- [ ] Không đổi `Locale.setDefault` theo từng request?
-- [ ] Có dùng `getDisplayLanguage` khi chỉ cần tên language?
-- [ ] Có dùng `getDisplayCountry` khi cần tên region?
-- [ ] Có dùng `getDisplayScript` khi locale khai báo script?
-- [ ] Có dùng `getDisplayVariant` khi locale có variant?
-- [ ] Có dùng `getDisplayName` khi cần tên tổng hợp?
-- [ ] Có phân biệt Unicode extensions với variant/script?
-- [ ] Nếu cần đọc extension, có dùng `getUnicodeLocaleType` hoặc tag?
-- [ ] Không đoán script khi Locale không có script field?
-- [ ] Đã xử lý kết quả rỗng cho thiếu thành phần/ROOT?
-- [ ] Đã có fallback khi JDK không có bản dịch?
-- [ ] Không phân tích dấu ngoặc/dấu phẩy của display name?
-- [ ] Đã kiểm thử UI theo ít nhất hai viewer locales?
-- [ ] Đã xét trường hợp labels trùng/khó phân biệt; có secondary code/script/region?
-- [ ] Có dùng `Collator` với locale người dùng khi sort labels?
-- [ ] Nếu cần sort ổn định, có tie-breaker theo tag?
-- [ ] Không dùng `String.compareTo` làm collation theo ngôn ngữ?
-- [ ] Đã hỗ trợ Unicode và UTF-8 trong API/file/text transport?
-- [ ] Đã cân nhắc RTL/bidi và UI typography?
-- [ ] Không dùng String.length như số grapheme chính xác?
-- [ ] Có HTML escape/render text an toàn nếu dùng web?
-- [ ] Nếu hiển thị currency, có dùng `Currency.getDisplayName(ui)`?
-- [ ] Nếu hiển thị timezone, có dùng `ZoneId.getDisplayName(TextStyle,ui)`?
-- [ ] Không nhầm tên hiển thị với currency code/timezone ID?
-- [ ] Nếu caching labels, key gồm target và viewer?
-- [ ] Có chính sách cập nhật cache khi JDK/CLDR thay đổi?
-- [ ] Unit tests kiểm tra hợp đồng API, tránh hardcode mọi localized text?
-- [ ] Có kiểm thử format/translation của product bằng resources nếu yêu cầu wording cố định?
-- [ ] Đã dùng API Java 17+ hiện hành, không dựa vào API lỗi thời?
+- [ ] Have you separated the **named** locale from the **viewer's** locale?
+- [ ] Are Locales created from valid BCP 47 tags via `Locale.forLanguageTag` or `Locale.Builder`?
+- [ ] For untrusted input, are syntax and length limits validated?
+- [ ] Do you enforce a supported locale allowlist instead of exposing every JVM locale as a UI option?
+- [ ] Are stable option values taken from `toLanguageTag()`?
+- [ ] Have you avoided storing `getDisplayName` as an identifier key?
+- [ ] Is an explicit `userUiLocale` passed to `getDisplayName(userUiLocale)`?
+- [ ] Have you avoided no-arg `getDisplayName` in multi-user environments unless defaults are understood?
+- [ ] Do you distinguish default category DISPLAY from FORMAT?
+- [ ] Do you avoid mutating `Locale.setDefault` per request?
+- [ ] Do you use `getDisplayLanguage` when only the language name is needed?
+- [ ] Do you use `getDisplayCountry` when the region name is needed?
+- [ ] Do you use `getDisplayScript` when a locale declares a script?
+- [ ] Do you use `getDisplayVariant` when a locale has a variant?
+- [ ] Do you use `getDisplayName` when a composite name is needed?
+- [ ] Do you distinguish Unicode extensions from variants/scripts?
+- [ ] When reading extensions, do you use `getUnicodeLocaleType` or the tag?
+- [ ] Do you avoid guessing a script when Locale has no script field?
+- [ ] Are empty results handled for missing components and ROOT?
+- [ ] Is there a fallback when the JDK lacks a translation?
+- [ ] Do you avoid parsing parentheses/commas out of display names?
+- [ ] Has the UI been tested across at least two viewer locales?
+- [ ] Have duplicate/ambiguous labels been addressed with secondary code/script/region info?
+- [ ] Is `Collator` with the user's locale used when sorting labels?
+- [ ] If deterministic order is required, is there a tag tie-breaker?
+- [ ] Have you avoided `String.compareTo` as linguistic collation?
+- [ ] Are Unicode and UTF-8 supported across APIs, files, and text transport?
+- [ ] Are RTL/bidi and UI typography considered?
+- [ ] Have you avoided using `String.length` as an exact grapheme count?
+- [ ] Is HTML escaping/safe text rendering applied on the web?
+- [ ] When displaying currencies, is `Currency.getDisplayName(ui)` used?
+- [ ] When displaying time zones, is `ZoneId.getDisplayName(TextStyle,ui)` used?
+- [ ] Do you avoid confusing display names with currency codes or time zone IDs?
+- [ ] When caching labels, do keys include both target and viewer?
+- [ ] Is there a cache refresh policy when JDK/CLDR updates?
+- [ ] Do unit tests verify API contracts without hardcoding arbitrary localized text?
+- [ ] Are product-specific wording translations tested via your own resources when fixed text is required?
+- [ ] Are current Java 17+ APIs used instead of outdated ones?
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**1.** `Locale.getLanguage()` trả gì? — Mã ngôn ngữ, ví dụ de.
+**1.** What does `Locale.getLanguage()` return? — A language code, e.g. `de`.
 
-**2.** `Locale.getDisplayLanguage(Locale.ENGLISH)` trả gì? — Tên language bằng tiếng Anh nếu dữ liệu có, ví dụ German.
+**2.** What does `Locale.getDisplayLanguage(Locale.ENGLISH)` return? — The language name in English if data is available, e.g. `German`.
 
-**3.** `getCountry()` khác `getDisplayCountry(ui)` thế nào? — Region code khác localized region name.
+**3.** How does `getCountry()` differ from `getDisplayCountry(ui)`? — Region code vs. localized region name.
 
-**4.** `toLanguageTag()` dùng để làm gì? — Biểu diễn Locale theo BCP 47 để lưu/trao đổi.
+**4.** What is `toLanguageTag()` used for? — Representing a Locale in BCP 47 format for storage/exchange.
 
-**5.** `getDisplayName(Locale)` dùng để làm gì? — Tạo tên locale phù hợp người dùng bằng locale hiển thị đã chọn.
+**5.** What is `getDisplayName(Locale)` used for? — Generating a user-friendly locale name in the selected display locale.
 
-**6.** Trong `target.getDisplayName(viewer)`, đâu là subject? — `target`.
+**6.** In `target.getDisplayName(viewer)`, which is the subject? — `target`.
 
-**7.** Trong cùng biểu thức, `viewer` có thay target locale không? — Không; nó chỉ chọn ngôn ngữ/cách dịch label.
+**7.** In that expression, does `viewer` modify the target locale? — No; it only chooses the language/style used to translate the label.
 
-**8.** Vì sao label không nên làm database key? — Có thể đổi theo viewer/JDK và trùng.
+**8.** Why shouldn't labels serve as database keys? — They can change by viewer/JDK and collide.
 
-**9.** `getDisplayScript` cần dữ liệu gì? — Script subtag, ví dụ Hant.
+**9.** What data does `getDisplayScript` need? — A script subtag, e.g. `Hant`.
 
-**10.** Locale không có script thì `getDisplayScript` ra sao? — Chuỗi rỗng.
+**10.** What does `getDisplayScript` return for a locale without a script? — Empty string.
 
-**11.** Locale không có variant thì `getDisplayVariant` ra sao? — Chuỗi rỗng.
+**11.** What does `getDisplayVariant` return for a locale without a variant? — Empty string.
 
-**12.** `getDisplayName` có thể gồm những phần nào? — Language, script, region, variant và optional Unicode extensions.
+**12.** Which components can `getDisplayName` include? — Language, script, region, variant, and optional Unicode extensions.
 
-**13.** Có thể parse getDisplayName ngược thành tag không? — Không an toàn.
+**13.** Can `getDisplayName` be safely reverse-parsed into a tag? — Not safely.
 
-**14.** `Locale.forLanguageTag("zh-Hant-TW")` có language gì? — zh.
+**14.** What is the language of `Locale.forLanguageTag("zh-Hant-TW")`? — `zh`.
 
-**15.** Script của tag trên? — Hant.
+**15.** What is the script of that tag? — `Hant`.
 
-**16.** Region của tag trên? — TW.
+**16.** What is the region of that tag? — `TW`.
 
-**17.** `getUnicodeLocaleType("nu")` của `en-US-u-nu-thai` là gì? — thai.
+**17.** What is `getUnicodeLocaleType("nu")` on `en-US-u-nu-thai`? — `thai`.
 
-**18.** BCP 47 ngăn subtags bằng dấu gì? — Dấu gạch ngang.
+**18.** Which character separates subtags in BCP 47? — Hyphen (`-`).
 
-**19.** `Locale.Builder` có vai trò gì? — Tạo Locale, kiểm tra syntax các thành phần.
+**19.** What is `Locale.Builder`'s role? — Building a Locale and validating component syntax.
 
-**20.** Builder có bảo đảm CLDR dịch đủ mọi subtag? — Không.
+**20.** Does Builder guarantee CLDR translates every subtag? — No.
 
-**21.** Default nào dùng cho `getDisplayName()` không tham số? — `Locale.Category.DISPLAY`.
+**21.** Which default does no-arg `getDisplayName()` use? — `Locale.Category.DISPLAY`.
 
-**22.** FORMAT locale khác DISPLAY thế nào? — Cho định dạng giá trị so với hiển thị tên.
+**22.** How does FORMAT locale differ from DISPLAY? — Value formatting vs. name display.
 
-**23.** Có nên gọi `Locale.setDefault` mỗi HTTP request không? — Không; ảnh hưởng toàn JVM.
+**23.** Should `Locale.setDefault` be called on every HTTP request? — No; it affects the entire JVM.
 
-**24.** Locale.ROOT có language tag gì? — und.
+**24.** What is `Locale.ROOT`'s language tag? — `und`.
 
-**25.** Locale.ROOT.getDisplayName có thể trả rỗng không? — Có khi không có thành phần hiển thị.
+**25.** Can `Locale.ROOT.getDisplayName` return empty? — Yes, when there are no components to display.
 
-**26.** Khi getDisplayName trả rỗng nên làm gì? — Dùng fallback theo product policy, ví dụ tag hoặc ẩn option.
+**26.** What should be done when `getDisplayName` returns empty? — Use a product-policy fallback, such as the tag or hiding the option.
 
-**27.** Một JDK có thể thiếu bản dịch cho một region không? — Có; API fallback.
+**27.** Can a JDK lack a translation for a region? — Yes; the API falls back.
 
-**28.** Bản dịch từ CLDR có thể đổi khi nâng JDK? — Có.
+**28.** Can CLDR translations change on a JDK upgrade? — Yes.
 
-**29.** Sort labels theo ngôn ngữ user dùng gì? — `Collator.getInstance(userUiLocale)`.
+**29.** What is used to sort labels in the user's language? — `Collator.getInstance(userUiLocale)`.
 
-**30.** `String.compareTo` có sắp đúng chữ Việt như Collator không? — Không bảo đảm.
+**30.** Does `String.compareTo` sort Vietnamese accurately like `Collator`? — Not guaranteed.
 
-**31.** `Currency.getDisplayName(ui)` khác `getCurrencyCode()` ra sao? — Tên hiển thị khác mã ISO.
+**31.** How does `Currency.getDisplayName(ui)` differ from `getCurrencyCode()`? — Display name vs. ISO code.
 
-**32.** `ZoneId.getDisplayName(TextStyle.FULL,ui)` trả gì? — Text hiển thị cho zone; không phải ID bảo đảm.
+**32.** What does `ZoneId.getDisplayName(TextStyle.FULL,ui)` return? — Display text for the zone; not a guaranteed storage ID.
 
-**33.** Khi lưu timezone dùng gì? — `ZoneId.getId()`.
+**33.** What should be used when storing a time zone? — `ZoneId.getId()`.
 
-**34.** Locale có tự xác định timezone không? — Không.
+**34.** Does Locale automatically determine time zone? — No.
 
-**35.** `String.length()` có đo số grapheme chính xác không? — Không; UTF-16 code units.
+**35.** Does `String.length()` accurately measure graphemes? — No; it measures UTF-16 code units.
 
-**36.** Có nên so tên hiển thị để phân biệt hai locales không? — Không; dùng tags.
+**36.** Should display names be compared to distinguish two locales? — No; compare tags.
 
-**37.** Cache key của display labels cần gì? — Cả target locale và viewer locale, thêm version/policy nếu cần.
+**37.** What does a display-label cache key require? — Both target locale and viewer locale, plus version/policy if needed.
 
-**38.** Nếu user gửi Accept-Language chứa danh sách ưu tiên, có chuyển nguyên chuỗi vào forLanguageTag được không? — Không; phải parse/negotiation.
+**38.** If a user sends `Accept-Language` with a priority list, can the raw string be passed directly to `forLanguageTag`? — No; parse/negotiate it instead.
 
-**39.** Vì sao không nên hardcode mọi display string trong cross-JDK unit test? — Locale data có thể đổi.
+**39.** Why shouldn't display strings be hardcoded in cross-JDK unit tests? — Locale data can change.
 
-**40.** Quy tắc nhớ lâu nhất? — **Lưu BCP 47 tag, hiển thị bằng getDisplay*(viewerLocale), không đảo vai hai lớp dữ liệu.**
+**40.** What is the single rule to remember longest? — **Store BCP 47 tags, display via `getDisplay*(viewerLocale)`, and never invert the two data layers.**
 
-## 22. Tài liệu chính thức Java SE 17
+## 22. Official Java SE 17 Documentation
 
-- [Locale — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): `getDisplayLanguage/Country/Script/Variant/Name`, `getLanguage/GetCountry/getScript/getVariant`, `forLanguageTag`, `toLanguageTag`, `Category.DISPLAY`, Unicode extensions.
-- [Locale.Builder — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): tạo locale và validate syntax BCP 47 components.
-- [Currency — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Currency.html): `getDisplayName(Locale)`, `getCurrencyCode()` và `getSymbol(Locale)`.
-- [ZoneId — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/ZoneId.html): `getDisplayName(TextStyle,Locale)` và `getId()`.
-- [Collator — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Collator.html): sắp xếp localized text.
-- [Locale.LanguageRange — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.LanguageRange.html): parser ngôn ngữ ưu tiên cho negotiation.
-- [Normalizer — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): Unicode normalization khi xử lý user-authored strings.
-- [DayOfWeek — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/DayOfWeek.html): `getDisplayName(TextStyle,Locale)` cho ngày trong tuần.
-- [JDK Locale Service Provider](https://docs.oracle.com/en/java/javase/17/intl/locale.html): kiến thức nền về locale data và provider.
+- [Locale — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): `getDisplayLanguage/Country/Script/Variant/Name`, `getLanguage/getCountry/getScript/getVariant`, `forLanguageTag`, `toLanguageTag`, `Category.DISPLAY`, Unicode extensions.
+- [Locale.Builder — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): creating locales and validating BCP 47 component syntax.
+- [Currency — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Currency.html): `getDisplayName(Locale)`, `getCurrencyCode()`, and `getSymbol(Locale)`.
+- [ZoneId — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/ZoneId.html): `getDisplayName(TextStyle,Locale)` and `getId()`.
+- [Collator — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Collator.html): sorting localized text.
+- [Locale.LanguageRange — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.LanguageRange.html): language priority list parser for negotiation.
+- [Normalizer — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): Unicode normalization when processing user-authored strings.
+- [DayOfWeek — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/DayOfWeek.html): `getDisplayName(TextStyle,Locale)` for days of the week.
+- [JDK Locale Service Provider](https://docs.oracle.com/en/java/javase/17/intl/locale.html): background on locale data and providers.
 
-**Ghi nhớ:** Hãy tách **mã locale** khỏi **tên hiển thị cho người dùng**. Lưu/trao đổi bằng `toLanguageTag()` và các mã thành phần, hiển thị bằng `getDisplayName(userUiLocale)` hoặc các phương thức `getDisplayLanguage/Country/Script/Variant(userUiLocale)`. Không dùng overload mặc định trong dịch vụ đa người dùng mà bỏ qua `Locale.Category.DISPLAY`. Nếu thiếu translation có thể fallback về tiếng Anh/mã; nếu không có thành phần có thể trả rỗng. Đối với dropdown, giữ stable tag value, label localized và sort bằng `Collator` theo UI locale. Tên được dịch không phải khóa cơ sở dữ liệu, không phải dữ liệu chuẩn để reverse parse, và có thể thay đổi theo bản JDK/CLDR.
+**Key takeaway:** Separate **locale codes** from **user display names**. Store/exchange via `toLanguageTag()` and component codes, and display via `getDisplayName(userUiLocale)` or `getDisplayLanguage/Country/Script/Variant(userUiLocale)`. Avoid no-arg overloads in multi-user services where `Locale.Category.DISPLAY` defaults would apply. Missing translations can fall back to English/codes; missing components return empty strings. For dropdowns, keep a stable tag value, localized label, and sort via `Collator` in the UI locale. Translated names are not database keys, cannot be reliably reverse-parsed, and may change across JDK/CLDR releases.

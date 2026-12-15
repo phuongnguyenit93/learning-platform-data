@@ -1,47 +1,47 @@
-# Bản sao qua copy() và giới hạn thay đổi qua minimalCompletionStage() trong Java
+# Copying via copy() and Limiting Mutation via minimalCompletionStage() in Java
 
-## Mục tiêu
+## Objectives
 
-Từ Java 9, **CompletableFuture** cung cấp hai phương thức hữu ích khi chia sẻ một tác vụ bất đồng bộ cho mã bên ngoài:
+Since Java 9, **CompletableFuture** provides two useful methods when sharing an asynchronous task with external code:
 
-- **copy()** tạo một CompletableFuture mới nhận kết quả hoặc lỗi hoàn tất từ future nguồn.
-- **minimalCompletionStage()** tạo một CompletionStage tối giản để bên nhận sử dụng các thao tác kết hợp mà không được trao trực tiếp các phương thức thay đổi trạng thái của CompletableFuture nguồn.
+- **copy()** creates a new CompletableFuture that receives the completion result or error from the source future.
+- **minimalCompletionStage()** creates a minimal CompletionStage so recipients can use composition operations without being directly handed the state-mutating methods of the source CompletableFuture.
 
-Hai phương thức đều giúp kiểm soát quyền sở hữu khi công bố kết quả bất đồng bộ, nhưng chúng có kiểu trả về và mức độ bảo vệ khác nhau. Bài này giải thích hành vi, cách chọn API và các giới hạn cần nhớ trong Java 17+.
+Both methods help control ownership when publishing asynchronous results, though they differ in return type and level of protection. This lesson explains their behavior, API selection, and limitations to keep in mind in Java 17+.
 
-## 1. Vấn đề khi trả trực tiếp CompletableFuture
+## 1. The Problem with Returning CompletableFuture Directly
 
-Một **CompletableFuture<T>** vừa đại diện cho kết quả sẽ có trong tương lai, vừa cho phép người gọi tác động đến trạng thái hoàn tất của nó.
+A **CompletableFuture<T>** both represents a result that will become available in the future and allows callers to affect its completion state.
 
-Bên nhận có thể gọi các phương thức như:
+Recipients can call methods such as:
 
-- **complete(value)** để tự hoàn tất future.
-- **completeExceptionally(error)** để tự hoàn tất bằng lỗi.
-- **cancel(mayInterruptIfRunning)** để hủy future.
-- **obtrudeValue(value)** hoặc **obtrudeException(error)** để ghi đè kết quả quan sát được.
-- **orTimeout(...)** và **completeOnTimeout(...)** để áp dụng chính sách timeout lên chính future đó.
+- **complete(value)** to complete the future themselves.
+- **completeExceptionally(error)** to complete it with an error.
+- **cancel(mayInterruptIfRunning)** to cancel the future.
+- **obtrudeValue(value)** or **obtrudeException(error)** to overwrite the observed result.
+- **orTimeout(...)** and **completeOnTimeout(...)** to apply a timeout policy to that future itself.
 
-Nếu một lớp trả trực tiếp future nội bộ của mình, bên gọi có thể hoàn tất hoặc hủy future trước khi công việc thật sự kết thúc. Điều này làm thay đổi đối tượng mà lớp sở hữu và có thể phá vỡ logic của những thành phần khác đang dùng cùng future.
+If a class returns its internal future directly, callers can complete or cancel the future before the real work finishes. That mutates the object owned by the class and can break the logic of other components using the same future.
 
-Ví dụ về rủi ro:
+Example of the risk:
 
 ```java
 CompletableFuture<String> internal = startRequest();
 
-// Không nên công bố trực tiếp nếu caller không được quyền
-// điều khiển trạng thái hoàn tất của internal.
+// Do not publish directly if the caller must not be allowed
+// to control the completion state of internal.
 return internal;
 ```
 
-Nếu caller gọi **complete("fake result")**, future nội bộ có thể bị hoàn tất bằng giá trị do caller chọn. Các callback gắn vào cùng future cũng quan sát kết quả đó.
+If the caller invokes **complete("fake result")**, the internal future can be completed with a value chosen by the caller. Callbacks attached to the same future will also observe that result.
 
-Java 9 bổ sung **copy()** và **minimalCompletionStage()** để tạo ranh giới giữa future mà lớp sở hữu và đối tượng được công bố cho bên nhận.
+Java 9 adds **copy()** and **minimalCompletionStage()** to establish a boundary between the future owned by a class and the object published to recipients.
 
 ## 2. CompletableFuture.copy()
 
-**copy()** trả về một **CompletableFuture<T>** mới. Future mới được hoàn tất với cùng kết quả hoặc lỗi khi future nguồn hoàn tất.
+**copy()** returns a new **CompletableFuture<T>**. The new future is completed with the same result or error when the source future completes.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<String> source = new CompletableFuture<>();
@@ -60,11 +60,11 @@ server result
 server result
 ```
 
-Hai future có trạng thái hoàn tất riêng. Khi nguồn hoàn tất trước, bản sao nhận kết quả tương ứng. Tuy nhiên, vì kiểu trả về vẫn là **CompletableFuture<T>**, bên nhận có thể hoàn tất bản sao bằng phương thức của CompletableFuture.
+The two futures have separate completion states. When the source completes first, the copy receives the corresponding result. However, because the return type is still **CompletableFuture<T>**, the recipient can complete the copy using CompletableFuture methods.
 
-### Hoàn tất bản sao không hoàn tất nguồn
+### Completing the copy does not complete the source
 
-Ví dụ sau chủ động hoàn tất bản sao trước khi nguồn có kết quả:
+The following example intentionally completes the copy before the source has a result:
 
 ```java
 CompletableFuture<String> source = new CompletableFuture<>();
@@ -84,30 +84,30 @@ server result
 local result
 ```
 
-Bản sao đã được hoàn tất bằng giá trị riêng nên lần hoàn tất sau đó từ nguồn không thay đổi kết quả của bản sao. Ngược lại, việc hoàn tất bản sao không làm thay đổi future nguồn.
+Because the copy was already completed with its own value, the later completion from the source does not change the copy's result. Conversely, completing the copy does not alter the source future.
 
-Điều này có nghĩa **copy() không phải một view bất biến**. Nó tạo một CompletableFuture độc lập mà bên nhận vẫn có thể điều khiển. Mục đích của nó là bảo vệ trạng thái của future nguồn khỏi thao tác trên bản sao.
+This means **copy() is not an immutable view**. It creates an independent CompletableFuture that the recipient can still control. Its purpose is to protect the source future's state from operations performed on the copy.
 
-### Khi nào dùng copy()?
+### When to use copy()?
 
-Dùng **copy()** khi bên nhận cần một đối tượng có kiểu CompletableFuture, chẳng hạn để tương thích với API hiện có hoặc khi caller cần một future mà họ có thể hoàn tất/hủy riêng.
+Use **copy()** when the recipient requires an object of type CompletableFuture, such as for compatibility with an existing API or when callers need a future they can complete or cancel independently.
 
-Các thao tác thay đổi trên bản sao không thay đổi trạng thái hoàn tất của nguồn. Tuy nhiên, cần nhớ rằng bản sao vẫn là một CompletableFuture có thể thay đổi.
+Mutating operations on the copy do not alter the source's completion state. Still, keep in mind that the copy itself remains a mutable CompletableFuture.
 
 ## 3. CompletableFuture.minimalCompletionStage()
 
-**minimalCompletionStage()** trả về **CompletionStage<T>**. Đây là giao diện nhỏ hơn CompletableFuture, tập trung vào việc kết hợp và quan sát kết quả bất đồng bộ.
+**minimalCompletionStage()** returns **CompletionStage<T>**. This is a smaller interface than CompletableFuture, focused on composing and observing asynchronous results.
 
-CompletionStage cung cấp các thao tác như:
+CompletionStage provides operations such as:
 
 - **thenApply()**, **thenAccept()**, **thenRun()**.
-- **thenCompose()** để nối một tác vụ bất đồng bộ khác.
-- **thenCombine()**, **thenAcceptBoth()** để kết hợp hai stage.
-- **exceptionally()**, **handle()**, **whenComplete()** để xử lý lỗi hoặc quan sát kết quả.
+- **thenCompose()** to chain another asynchronous task.
+- **thenCombine()**, **thenAcceptBoth()** to combine two stages.
+- **exceptionally()**, **handle()**, **whenComplete()** to handle errors or observe results.
 
-CompletionStage không công bố các phương thức thay đổi trạng thái đặc thù của CompletableFuture như **complete()**, **cancel()** hay **obtrudeValue()**.
+CompletionStage does not expose CompletableFuture-specific state-mutating methods such as **complete()**, **cancel()**, or **obtrudeValue()**.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<String> source =
@@ -127,21 +127,21 @@ Stdout:
 13
 ```
 
-Bên nhận có thể tiếp tục xây dựng pipeline bất đồng bộ nhưng không nhận trực tiếp kiểu CompletableFuture của nguồn.
+The recipient can continue building asynchronous pipelines without receiving the source's CompletableFuture type directly.
 
-### Không nên ép kiểu view về CompletableFuture
+### Do not cast the view to CompletableFuture
 
-Không viết logic dựa trên giả định rằng đối tượng trả về bởi **minimalCompletionStage()** có thể ép kiểu an toàn thành CompletableFuture. Hợp đồng API trả về CompletionStage và chỉ hứa các thao tác của abstraction đó.
+Do not write logic assuming the object returned by **minimalCompletionStage()** can be safely cast to CompletableFuture. The API contract returns CompletionStage and only promises the operations of that abstraction.
 
-Hãy giữ kiểu **CompletionStage<T>** trong chữ ký API nếu mục tiêu là công bố một stage để quan sát/kết hợp. Không dùng cast để tìm cách lấy lại quyền thay đổi trạng thái của future nguồn.
+Keep the **CompletionStage<T>** type in your API signature if the goal is to expose a stage for observation/composition. Do not use casts to try to regain permission to mutate the source future's state.
 
-## 4. toCompletableFuture() trên minimal stage
+## 4. toCompletableFuture() on a Minimal Stage
 
-CompletionStage có phương thức **toCompletableFuture()** để hỗ trợ tương tác với API yêu cầu CompletableFuture.
+CompletionStage has a **toCompletableFuture()** method to support interoperability with APIs requiring CompletableFuture.
 
-Khi gọi phương thức này trên minimal stage, bên nhận nhận được một CompletableFuture riêng có thể thao tác độc lập. Hoàn tất hoặc hủy future được chuyển đổi không làm thay đổi future nguồn.
+When calling this method on a minimal stage, the recipient receives a separate CompletableFuture that can be manipulated independently. Completing or cancelling the converted future does not alter the source future.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<String> source = new CompletableFuture<>();
@@ -165,38 +165,38 @@ server result
 local result
 ```
 
-Trong ví dụ:
+In this example:
 
-1. **source** là future do lớp sở hữu.
-2. **view** là CompletionStage tối giản được công bố.
-3. **detached** là CompletableFuture được tạo để tương thích với API cần kiểu đó.
-4. Caller hoàn tất **detached** bằng giá trị riêng.
-5. Future nguồn vẫn hoàn tất bằng kết quả thật; view tiếp tục phản ánh kết quả của nguồn.
+1. **source** is the future owned by the class.
+2. **view** is the published minimal CompletionStage.
+3. **detached** is the CompletableFuture created for compatibility with an API requiring that type.
+4. The caller completes **detached** with its own value.
+5. The source future still completes with the real result; the view continues reflecting the source's result.
 
-Mỗi lần gọi **toCompletableFuture()** trên minimal stage có thể tạo một future chuyển đổi riêng. Không nên dùng nó để lấy tham chiếu tới đối tượng nguồn hoặc giả định các lần gọi trả về cùng một object.
+Each call to **toCompletableFuture()** on a minimal stage may create a separate converted future. Do not use it to obtain a reference to the source object or assume repeated calls return the same object.
 
-## 5. So sánh copy() và minimalCompletionStage()
+## 5. Comparing copy() and minimalCompletionStage()
 
-| Tiêu chí | **copy()** | **minimalCompletionStage()** |
+| Criterion | **copy()** | **minimalCompletionStage()** |
 |---|---|---|
-| Có từ | Java 9 | Java 9 |
-| Kiểu trả về | **CompletableFuture<T>** | **CompletionStage<T>** |
-| Mục tiêu | Tạo future hoàn tất độc lập | Công bố stage với API tối giản |
-| Bên nhận gọi thenApply/thenCompose | Có | Có |
-| Bên nhận gọi complete/cancel trực tiếp trên giá trị trả về | Có | Không qua kiểu CompletionStage |
-| Bên nhận có thể lấy CompletableFuture riêng | Đã là CompletableFuture | Qua **toCompletableFuture()** |
-| Thay đổi bản trả về có làm hoàn tất nguồn không? | Không | Không; future chuyển đổi cũng độc lập |
+| Available since | Java 9 | Java 9 |
+| Return type | **CompletableFuture<T>** | **CompletionStage<T>** |
+| Purpose | Create an independently completable future | Expose a stage with a minimal API |
+| Recipient can call thenApply/thenCompose | Yes | Yes |
+| Recipient can call complete/cancel directly on return value | Yes | Not through the CompletionStage type |
+| Recipient can obtain a separate CompletableFuture | Already a CompletableFuture | Via **toCompletableFuture()** |
+| Does mutating the returned object complete the source? | No | No; the converted future is also independent |
 
-### Quy tắc lựa chọn
+### Selection rules
 
-- Chọn **copy()** khi hợp đồng API cần trả về CompletableFuture và caller được phép quản lý trạng thái của bản sao.
-- Chọn **minimalCompletionStage()** khi chỉ muốn công bố khả năng kết hợp/quan sát kết quả và muốn giới hạn bề mặt API mà caller nhìn thấy.
-- Giữ future nguồn ở bên trong lớp sở hữu khi caller không cần quyền hoàn tất hoặc hủy nó.
-- Nếu API cần trả CompletionStage, không cần chuyển sang CompletableFuture chỉ để dùng **thenApply()** hoặc **thenCompose()**, vì các thao tác đó đã có trên CompletionStage.
+- Choose **copy()** when the API contract must return CompletableFuture and callers are allowed to manage the copy's state.
+- Choose **minimalCompletionStage()** when you only want to expose result composition/observation capabilities and want to limit the API surface visible to callers.
+- Keep the source future inside the owning class when callers should not have permission to complete or cancel it.
+- If an API needs to return CompletionStage, there is no need to convert to CompletableFuture just to use **thenApply()** or **thenCompose()**, because those operations are already on CompletionStage.
 
-## 6. Ví dụ thiết kế API dịch vụ
+## 6. Service API Design Example
 
-Một dịch vụ có thể giữ CompletableFuture nội bộ và chỉ công bố CompletionStage:
+A service can hold an internal CompletableFuture and publish only a CompletionStage:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -212,16 +212,16 @@ public class UserService {
 }
 ```
 
-Caller sử dụng:
+Caller usage:
 
 ```java
 CompletionStage<Integer> nameLength =
         userService.findUser().thenApply(String::length);
 ```
 
-Caller có thể kết hợp stage vào pipeline của họ. Chữ ký API không trao trực tiếp các phương thức thay đổi trạng thái của CompletableFuture nội bộ.
+The caller can compose the stage into their pipeline. The API signature does not directly hand out the state-mutating methods of the internal CompletableFuture.
 
-Nếu caller thực sự cần CompletableFuture để tích hợp với thư viện khác, API có thể chủ động cung cấp bản sao:
+If the caller genuinely needs a CompletableFuture to integrate with another library, the API can deliberately provide a copy:
 
 ```java
 public CompletableFuture<String> findUserFuture() {
@@ -229,13 +229,13 @@ public CompletableFuture<String> findUserFuture() {
 }
 ```
 
-Cần lựa chọn một hợp đồng rõ ràng: CompletionStage cho API hướng tới composition; CompletableFuture bản sao cho API cần kiểu future cụ thể và cho phép caller thao tác độc lập trên bản đó.
+Choose a clear contract: CompletionStage for composition-oriented APIs; a copied CompletableFuture for APIs requiring a concrete future type and allowing callers to operate on that copy independently.
 
-## 7. Giới hạn quan trọng: đây không phải deep copy
+## 7. Important Limitation: This Is Not a Deep Copy
 
-**copy()** sao chép trạng thái hoàn tất của future, không sao chép sâu object được lưu trong kết quả.
+**copy()** copies the completion state of the future, not a deep copy of the object stored as the result.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<List<String>> source =
@@ -255,22 +255,22 @@ Stdout:
 [Ada, Grace]
 ```
 
-Cả hai future chứa cùng tham chiếu tới một List. Thay đổi List thông qua bản sao vẫn được nhìn thấy qua nguồn.
+Both futures hold the same reference to one List. Mutating the List through the copy is still visible through the source.
 
-**minimalCompletionStage()** cũng không tự sao chép object kết quả. Nó giới hạn cách thao tác trên stage, không biến object T thành immutable.
+**minimalCompletionStage()** does not automatically copy the result object either. It restricts operations on the stage; it does not make object T immutable.
 
-Nếu kết quả là object mutable và caller không được phép sửa dữ liệu dùng chung, cần áp dụng thêm biện pháp ở tầng dữ liệu:
+If the result is a mutable object and callers must not modify shared data, apply additional measures at the data layer:
 
-- Trả về object immutable.
-- Tạo defensive copy của kết quả trước khi công bố.
-- Dùng collection immutable hoặc bản sao collection phù hợp.
-- Thiết kế DTO chỉ chứa dữ liệu không cho caller thay đổi.
+- Return an immutable object.
+- Create a defensive copy of the result before publishing.
+- Use an immutable collection or an appropriate collection copy.
+- Design a DTO containing only data callers cannot mutate.
 
-Bảo vệ trạng thái hoàn tất của future và bảo vệ object kết quả là hai yêu cầu riêng.
+Protecting the future's completion state and protecting the result object are two separate requirements.
 
-## 8. Xử lý exception, cancellation và timeout
+## 8. Handling Exceptions, Cancellation, and Timeouts
 
-Kết quả lỗi của future nguồn cũng được truyền sang bản sao hoặc stage tối giản khi nguồn hoàn tất bằng exception. Caller nên dùng các thao tác CompletionStage để xử lý lỗi:
+An error result from the source future is also propagated to the copy or minimal stage when the source completes with an exception. Callers should use CompletionStage operations to handle errors:
 
 ```java
 CompletionStage<String> safeView = source.minimalCompletionStage();
@@ -280,19 +280,19 @@ CompletionStage<String> recovered = safeView.exceptionally(error -> {
 });
 ```
 
-**copy()** trả về CompletableFuture độc lập nên caller có thể hủy hoặc áp dụng timeout cho bản sao. Các thao tác đó tác động lên bản sao, không tự động hủy tác vụ nguồn.
+Because **copy()** returns an independent CompletableFuture, callers can cancel or apply a timeout to the copy. Those operations affect the copy and do not automatically cancel the source task.
 
-Tương tự, nếu caller gọi **toCompletableFuture().cancel(...)** trên một minimal stage, thao tác hủy áp dụng cho future chuyển đổi mà caller nhận được. Không được suy ra rằng tác vụ nguồn hoặc CompletableFuture nội bộ đã bị hủy.
+Similarly, if a caller invokes **toCompletableFuture().cancel(...)** on a minimal stage, the cancellation applies to the converted future the caller received. It must not be assumed that the source task or the internal CompletableFuture has been cancelled.
 
-Điều này đặc biệt quan trọng với các tác vụ I/O hoặc công việc nền: hủy một future đại diện không nhất thiết dừng công việc thực tế đang chạy. Muốn dừng tác vụ, ứng dụng cần có cơ chế hủy riêng phù hợp với nguồn công việc.
+This is especially important for I/O tasks or background work: cancelling a representative future does not necessarily stop the actual running work. To stop the task, the application needs a separate cancellation mechanism appropriate to the source of the work.
 
-Nếu timeout chỉ nên giới hạn thời gian chờ của một caller, áp dụng timeout trên bản sao hoặc future chuyển đổi. Nếu timeout là chính sách của tác vụ nguồn, lớp sở hữu phải áp dụng nó lên future nguồn theo hợp đồng của dịch vụ.
+If a timeout should only bound one caller's wait time, apply the timeout to the copy or converted future. If the timeout is the source task's own policy, the owning class must apply it to the source future according to the service contract.
 
-## 9. Ví dụ Java hoàn chỉnh
+## 9. Complete Java Example
 
-Ví dụ sau minh họa việc hoàn tất bản sao độc lập, chuyển minimal stage thành future riêng và trường hợp bản sao tự nhận kết quả từ nguồn.
+The following example illustrates completing a copy independently, converting a minimal stage into a separate future, and the case where a copy receives the result from the source.
 
-Tạo tệp **CopyAndMinimalStageDemo.java**:
+Create the file **CopyAndMinimalStageDemo.java**:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -336,14 +336,14 @@ public class CopyAndMinimalStageDemo {
 }
 ```
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ```bash
 javac --release 17 CopyAndMinimalStageDemo.java
 java CopyAndMinimalStageDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 source: source-result
@@ -354,21 +354,21 @@ copy follows source: propagated
 minimal view follows source: published
 ```
 
-Kết quả cho thấy bản sao và future chuyển đổi có thể được caller hoàn tất độc lập. Nếu caller không hoàn tất bản sao trước, bản sao nhận kết quả từ nguồn. Minimal stage vẫn phản ánh kết quả của nguồn và không công bố trực tiếp future nội bộ.
+The output shows that the copy and the converted future can be completed independently by the caller. If the caller does not complete the copy first, the copy receives the result from the source. The minimal stage still reflects the source's result and does not directly expose the internal future.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Cho rằng copy() là immutable**: copy trả CompletableFuture có thể được caller complete, cancel hoặc áp dụng timeout riêng.
-2. **Cho rằng hoàn tất copy sẽ hoàn tất nguồn**: hai đối tượng có trạng thái hoàn tất độc lập; hoàn tất bản sao không thay đổi nguồn.
-3. **Cho rằng minimalCompletionStage() trả CompletableFuture**: kiểu trả về là CompletionStage. Giữ đúng abstraction này và không ép kiểu.
-4. **Cho rằng toCompletableFuture() trả lại future nguồn**: với minimal stage, future chuyển đổi là một đối tượng riêng để tương thích API.
-5. **Cho rằng hai phương thức sao chép sâu kết quả**: object T có thể vẫn là cùng một tham chiếu mutable.
-6. **Cho rằng cancel bản sao sẽ dừng tác vụ nguồn**: cancellation của bản sao không tự động hủy công việc nền hoặc future nguồn.
-7. **Dùng CompletableFuture khi caller chỉ cần composition**: CompletionStage đã cung cấp thenApply, thenCompose, thenCombine và các thao tác xử lý lỗi.
-8. **Dùng minimalCompletionStage() nhưng sau đó ép kiểu để lấy quyền complete**: cách làm này đi ngược mục tiêu giới hạn bề mặt API và không được hợp đồng CompletionStage bảo đảm.
+1. **Assuming copy() is immutable**: copy returns a CompletableFuture that the caller can independently complete, cancel, or apply a timeout to.
+2. **Assuming completing the copy completes the source**: the two objects have independent completion states; completing the copy does not alter the source.
+3. **Assuming minimalCompletionStage() returns CompletableFuture**: the return type is CompletionStage. Respect this abstraction and do not cast.
+4. **Assuming toCompletableFuture() returns the source future**: for a minimal stage, the converted future is a separate object for API compatibility.
+5. **Assuming the two methods deep-copy the result**: object T may still be the same mutable reference.
+6. **Assuming cancelling the copy stops the source task**: cancelling the copy does not automatically cancel background work or the source future.
+7. **Using CompletableFuture when callers only need composition**: CompletionStage already provides thenApply, thenCompose, thenCombine, and error-handling operations.
+8. **Using minimalCompletionStage() and then casting to gain complete access**: doing so defeats the purpose of restricting the API surface and is not guaranteed by the CompletionStage contract.
 
-## Kết luận
+## Conclusion
 
-**copy()** tạo một CompletableFuture độc lập có thể nhận kết quả từ nguồn nhưng cũng có thể được caller hoàn tất riêng. **minimalCompletionStage()** công bố một CompletionStage tối giản, phù hợp khi caller chỉ cần kết hợp hoặc quan sát kết quả mà không cần trực tiếp điều khiển CompletableFuture nội bộ.
+**copy()** creates an independent CompletableFuture that can receive results from the source while also allowing callers to complete it separately. **minimalCompletionStage()** publishes a minimal CompletionStage, suitable when callers only need to compose or observe results without directly controlling the internal CompletableFuture.
 
-Hãy chọn theo hợp đồng API: dùng copy khi cần một CompletableFuture riêng; dùng minimalCompletionStage khi muốn công bố stage có bề mặt nhỏ hơn. Cả hai chỉ tách trạng thái hoàn tất, không deep-copy object kết quả và không tự dừng công việc nền khi bản sao bị hủy.
+Choose based on the API contract: use copy when a separate CompletableFuture is needed; use minimalCompletionStage when you want to expose a stage with a smaller surface area. Both only isolate completion state; neither deep-copies the result object nor automatically stops background work when the copy is cancelled.

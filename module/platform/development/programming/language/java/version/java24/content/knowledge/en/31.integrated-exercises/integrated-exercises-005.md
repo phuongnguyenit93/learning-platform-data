@@ -1,46 +1,46 @@
-# Thử nghiệm KDF, ML-KEM và ML-DSA bằng dữ liệu mẫu cùng phép kiểm tra kết quả
+# Testing KDF, ML-KEM, and ML-DSA with Sample Data and Result Verification
 
-> **Chương: Thực hành tổng hợp Java 24.** Bài lab kết hợp **HKDF (Key Derivation Function)**, **ML-KEM (Module-Lattice-Based Key-Encapsulation Mechanism)** và **ML-DSA (Module-Lattice-Based Digital Signature Algorithm)** trong một chương trình Java: tạo khóa, sinh và khôi phục shared secret, dẫn xuất khóa AES, ký/xác minh thông điệp, mã hóa AEAD, thử thay đổi dữ liệu và đối chiếu một **known-answer test vector chính thức của RFC 5869**. Mục tiêu là hiểu đúng **đầu vào/đầu ra, hành vi API, kết quả kiểm tra và giới hạn bảo mật**, không phải tự xây một giao thức truyền thông production từ vài lời gọi crypto.
+> **Chapter: Java 24 Integrated Practice.** This lab combines **HKDF (Key Derivation Function)**, **ML-KEM (Module-Lattice-Based Key-Encapsulation Mechanism)**, and **ML-DSA (Module-Lattice-Based Digital Signature Algorithm)** in one Java program: generating keys, encapsulating and decapsulating a shared secret, deriving an AES key, signing/verifying a message, encrypting with AEAD, tampering with data, and checking an official **RFC 5869 known-answer test vector**. The goal is to understand **inputs/outputs, API behavior, verification assertions, and security boundaries**—not to build a production communication protocol out of a few crypto calls.
 
-**Quan trọng về phiên bản:** trong **JDK 24 (03/2025)**, **JEP 478 — KDF API** là **preview** và phải bật `--enable-preview` ở **cả compiler và runtime**; **JEP 496 — ML-KEM** và **JEP 497 — ML-DSA** là **các triển khai chuẩn của JCA/JCE** cho FIPS 203/204, không phải preview. **JDK 25 (09/2025)** đã **final KDF API bằng JEP 510, không thay đổi API**, nên chương trình này cũng phù hợp cho JDK 25+ khi **biên dịch lại bằng release tương ứng mà không cần preview flag**. Tính đến **29/11/2026**, Java 24 là bản non-LTS đã qua vòng cập nhật thông thường; để triển khai lâu dài hãy chọn JDK/vendor còn nhận bản vá, ví dụ **JDK 25 LTS**. Điều kiện preview được nêu ở đây dành riêng cho **lab đúng Java 24**, không phải khuyến nghị giữ preview trong sản phẩm mới.
+**Important version note:** in **JDK 24 (03/2025)**, **JEP 478 — KDF API** is **preview** and requires `--enable-preview` at **both compile time and runtime**; **JEP 496 — ML-KEM** and **JEP 497 — ML-DSA** are **standard JCA/JCE implementations** of FIPS 203/204, not preview. **JDK 25 (09/2025)** **finalized the KDF API via JEP 510 with no API changes**, so this program also runs cleanly on JDK 25+ when **recompiled for the target release without preview flags**. As of **29/11/2026**, Java 24 is a non-LTS release past its regular update window; for long-term deployments choose a patched JDK/vendor release such as **JDK 25 LTS**. The preview instructions here apply specifically to **practicing Java 24**, not as a recommendation to keep preview flags in new production systems.
 
-## 1. Mục tiêu học tập và đầu ra kiểm chứng
+## 1. Learning Objectives and Verifiable Outcomes
 
-Sau bài thực hành, người đọc có thể:
+After this lab, you will be able to:
 
-1. Phân biệt **KEM**, **KDF** và **digital signature**: ba loại primitive có mục đích khác nhau.
-2. Biết cách gọi `KDF.getInstance("HKDF-SHA256")`, `HKDFParameterSpec`, `KEM.getInstance("ML-KEM")` và `Signature.getInstance("ML-DSA")`.
-3. Đối chiếu HKDF với một **bộ dữ liệu chính xác có expected output cố định**, thay vì chỉ in “không có exception”.
-4. Xác minh sender/receiver sinh ra **cùng secret** sau encapsulate/decapsulate bằng đúng cặp khóa.
-5. Kiểm tra **ciphertext encapsulation ML-KEM-768 dài 1.088 byte** và **shared secret 32 byte**; không nhầm ciphertext với secret.
-6. Ký một **transcript có đóng khung rõ ràng** bằng ML-DSA-65 và xác nhận chữ ký **hợp lệ trên nguyên bản, bị từ chối khi sửa một byte**.
-7. Dùng HKDF dẫn xuất key cho **AES-256-GCM**, mã hóa thông điệp mẫu và kiểm tra tag thất bại khi ciphertext bị sửa.
-8. Nêu được các phần bài tập **chưa cung cấp**: xác thực nguồn public key, replay protection, protocol negotiation, nonce policy toàn hệ thống, hybrid key exchange và chứng nhận compliance.
+1. Distinguish **KEM**, **KDF**, and **digital signatures**: three primitives with different purposes.
+2. Invoke `KDF.getInstance("HKDF-SHA256")`, `HKDFParameterSpec`, `KEM.getInstance("ML-KEM")`, and `Signature.getInstance("ML-DSA")`.
+3. Verify HKDF against an **exact known-answer dataset with fixed expected output**, rather than merely printing "no exception thrown."
+4. Verify that sender and receiver recover the **same secret** after encapsulation/decapsulation with a matching key pair.
+5. Verify the **ML-KEM-768 encapsulation ciphertext is 1,088 bytes** and the **shared secret is 32 bytes**; never confuse ciphertext with secret.
+6. Sign a **clearly framed transcript** with ML-DSA-65 and confirm the signature is **valid on the original and rejected when one byte changes**.
+7. Use HKDF to derive an **AES-256-GCM** key, encrypt a sample message, and confirm tag failure when ciphertext is modified.
+8. Identify what this exercise **does not provide**: public-key authentication, replay protection, protocol negotiation, system-wide nonce policies, hybrid key exchange, and compliance certification.
 
-### Yêu cầu hoàn thành
+### Completion Criteria
 
-| Bài kiểm tra | Giá trị được mong đợi | Không được làm |
+| Check | Expected value | Do not do |
 | --- | --- | --- |
-| **HKDF RFC 5869 / Test Case 1** | 42 byte trùng **OKM expected** | Chỉ in một chuỗi hex ngẫu nhiên rồi gọi là PASS |
-| **ML-KEM-768** | Encapsulation ciphertext **1.088 byte**; secret **32 byte**; hai bên khớp | Gửi `SecretKey.getEncoded()` qua mạng |
-| **ML-KEM invalid size** | `DecapsulateException` khi cắt ngắn ciphertext | Coi ciphertext đúng độ dài là đã xác thực |
-| **ML-DSA-65** | `verify(original, signature) == true` | So chữ ký của hai lần ký phải giống nhau |
-| **ML-DSA tamper** | `verify(modified, originalSignature) == false` | Chấp nhận thông điệp đã bị thay đổi |
-| **HKDF → AES-GCM** | Giải mã đúng plaintext, tag kiểm tra hợp lệ | Dùng cùng nonce với cùng key cho nhiều thông điệp |
-| **AES-GCM tamper** | `AEADBadTagException`, không trả plaintext | Bắt exception rồi tiếp tục dùng plaintext |
-| **Nhật ký** | Chỉ in status, kích thước, provider name | In private key, shared secret hoặc AES key |
+| **HKDF RFC 5869 / Test Case 1** | 42 bytes matching **expected OKM** | Print an arbitrary hex string and call it PASS |
+| **ML-KEM-768** | Encapsulation ciphertext **1,088 bytes**; secret **32 bytes**; both sides match | Send `SecretKey.getEncoded()` over the network |
+| **ML-KEM invalid size** | `DecapsulateException` on truncated ciphertext | Assume correct-length ciphertext is authenticated |
+| **ML-DSA-65** | `verify(original, signature) == true` | Expect two signatures to be byte-identical |
+| **ML-DSA tamper** | `verify(modified, originalSignature) == false` | Accept a modified message |
+| **HKDF → AES-GCM** | Decrypts exact plaintext, tag passes verification | Reuse the same nonce with the same key across messages |
+| **AES-GCM tamper** | `AEADBadTagException`, no plaintext returned | Catch the exception and keep using plaintext |
+| **Logging** | Print only statuses, sizes, and provider names | Log private keys, shared secrets, or AES keys |
 
-## 2. Sơ đồ kết hợp các primitive
+## 2. Primitive Composition Diagram
 
-Ba thuật toán nối với nhau theo luồng:
+The three algorithms connect in this flow:
 
 ```mermaid
 sequenceDiagram
     participant R as Receiver
     participant S as Sender
-    R->>R: Tạo ML-KEM-768 key pair (pkR, skR)
-    S->>S: Tạo ML-DSA-65 key pair (pkS, skS)
-    R-->>S: pkR qua kênh có xác thực
+    R->>R: Generate ML-KEM-768 key pair (pkR, skR)
+    S->>S: Generate ML-DSA-65 key pair (pkS, skS)
+    R-->>S: pkR over an authenticated channel
     S->>S: ML-KEM.encapsulate(pkR) -> ct, K
     S->>S: HKDF(K, salt, info) -> AES key
     S->>S: AES-GCM encrypt + AAD -> encryptedData
@@ -50,36 +50,36 @@ sequenceDiagram
     R->>R: ML-KEM.decapsulate(skR, ct) -> K'
     R->>R: HKDF(K', salt, info) -> AES key'
     R->>R: AES-GCM decrypt + verify tag
-    Note over S,R: pkS phải được receiver xác thực từ trước
+    Note over S,R: pkS must be authenticated by the receiver beforehand
 ```
 
-**Giải thích ranh giới tin cậy:**
+**Trust boundary explanation:**
 
-- **Public key ML-KEM** được sender sử dụng để tạo encapsulation. Sender phải **xác thực** public key đó; nếu dùng public key do attacker thay vào, một round-trip vẫn có thể thành công với **sai peer**.
-- **ML-KEM ciphertext `ct`** là dữ liệu công khai để truyền. **KEM shared secret `K`** được giữ bí mật; sender không gửi `K` và receiver không cần nhận `K`.
-- **HKDF** nhận `K`, `salt` và `info`, dẫn xuất một **khóa dùng cho mục đích xác định** (ở đây AES-256-GCM). HKDF **không thay thế password hashing** hoặc tạo entropy mới từ secret yếu.
-- **ML-DSA** chứng minh tính toàn vẹn và nguồn ký **chỉ khi** public key của người ký đã được gắn với danh tính đáng tin cậy. Bài lab giữ public key đó trong cùng process để minh họa, **không có PKI**.
-- **AES-GCM** vừa mã hóa vừa kiểm tra tính toàn vẹn của dữ liệu/AAD. Nó **không tự chứng minh danh tính sender** nếu khóa có thể do attacker thiết lập.
-- Trong hệ thống thực, nên dùng một protocol/cryptographic suite đã được tiêu chuẩn hóa và đánh giá an toàn, thay vì biến sơ đồ minh họa này thành wire format tự chế.
+- The **ML-KEM public key** is used by the sender to create the encapsulation. The sender must **authenticate** that public key; if an attacker substitutes their own public key, a round-trip can still succeed with the **wrong peer**.
+- **ML-KEM ciphertext `ct`** is public data meant for transmission. **KEM shared secret `K`** stays confidential; the sender never transmits `K` and the receiver never receives `K`.
+- **HKDF** takes `K`, `salt`, and `info` to derive a **purpose-bound key** (here for AES-256-GCM). HKDF **does not replace password hashing** or invent entropy from weak secrets.
+- **ML-DSA** proves integrity and signer origin **only if** the signer's public key is already bound to a trusted identity. The lab keeps that public key in the same process for illustration, **without a PKI**.
+- **AES-GCM** both encrypts and authenticates data/AAD. It **does not prove sender identity** if an attacker could establish the key.
+- In real systems, use a standardized, security-reviewed protocol/cryptographic suite rather than turning this educational flow into a custom wire format.
 
-## 3. Mốc hỗ trợ và cách chạy đúng JDK
+## 3. Support Matrix and Running on the Right JDK
 
-| Thành phần | Có trong JDK 24? | Trạng thái JDK 24 | Đến JDK 25/27 |
+| Component | In JDK 24? | JDK 24 status | By JDK 25/27 |
 | --- | --- | --- | --- |
-| `javax.crypto.KEM` engine | **Có từ JDK 21** | API chuẩn | Tiếp tục có |
-| `ML-KEM` qua `KeyPairGenerator`/`KEM` | **Có — JEP 496** | Provider SunJCE chuẩn | Tiếp tục có, kiểm tra vendor/patch |
-| `ML-DSA` qua `KeyPairGenerator`/`Signature` | **Có — JEP 497** | Provider SUN chuẩn | Tiếp tục có, kiểm tra vendor/patch |
-| `javax.crypto.KDF` / `HKDFParameterSpec` | **Có — JEP 478** | **Preview** | **Final từ JDK 25, JEP 510** |
-| `AES/GCM/NoPadding` | **Có từ trước** | JCE chuẩn | Tiếp tục có |
-| TLS 1.3 hybrid ML-KEM | JDK 24 **chưa có JEP 527** trong SunJSSE | Ngoài phạm vi demo | JEP 527 ở JDK 27 và có backport theo vendor/patch |
+| `javax.crypto.KEM` engine | **Since JDK 21** | Standard API | Still available |
+| `ML-KEM` via `KeyPairGenerator`/`KEM` | **Yes — JEP 496** | Standard SunJCE provider | Still available; check vendor/patches |
+| `ML-DSA` via `KeyPairGenerator`/`Signature` | **Yes — JEP 497** | Standard SUN provider | Still available; check vendor/patches |
+| `javax.crypto.KDF` / `HKDFParameterSpec` | **Yes — JEP 478** | **Preview** | **Final in JDK 25, JEP 510** |
+| `AES/GCM/NoPadding` | **Long-standing** | Standard JCE | Still available |
+| TLS 1.3 hybrid ML-KEM | **Not in JDK 24** SunJSSE | Out of demo scope | JEP 527 in JDK 27 and vendor-specific backports |
 
-### Công cụ cần có
+### Required Tools
 
-- **JDK 24 đầy đủ** (có `java`/`javac`); không chỉ một JRE hoặc image tối giản thiếu compiler.
-- Một terminal với quyền tạo và chạy file Java; không cần Maven/Gradle hay third-party crypto libraries cho ví dụ chính.
-- Nếu chạy JDK 25+, **đổi `--release` sang bản JDK đích và biên dịch lại**, không copy class file preview được tạo bởi JDK 24 sang JVM khác.
+- **Full JDK 24** (including `java`/`javac`); not a JRE or minimal image lacking a compiler.
+- A terminal with permissions to create and run Java files; no Maven/Gradle or third-party crypto libraries needed for the main example.
+- On JDK 25+, **update `--release` to the target JDK and recompile**, rather than copying JDK 24 preview class files to another JVM.
 
-Lệnh dự kiến cho **JDK 24**:
+Commands for **JDK 24**:
 
 ```sh
 java --version
@@ -88,52 +88,52 @@ javac --enable-preview --release 24 PqcIntegratedLab24.java
 java --enable-preview PqcIntegratedLab24
 ```
 
-Lệnh cho **JDK 25 LTS** (biên dịch lại cùng source):
+Commands for **JDK 25 LTS** (recompiling the same source):
 
 ```sh
 javac --release 25 PqcIntegratedLab24.java
 java PqcIntegratedLab24
 ```
 
-Đối với JDK mới hơn, thay `25` bằng release tương ứng theo `javac --help`. **Không** dùng `javac --enable-preview --release 24` khi compiler thực tế là 25/27; preview chỉ được bật cho release của **chính compiler**.
+For newer JDKs, substitute `25` with the corresponding release per `javac --help`. **Never** pass `javac --enable-preview --release 24` when the compiler is actually JDK 25/27; preview can only be enabled for the **compiler's own release**.
 
-### Vì sao không khuyên giữ Java 24 cho production?
+### Why Not Keep Java 24 for Production?
 
-Lợi ích của Java 24 là thấy rõ giai đoạn chuyển giao API và thử đúng JEP. Còn mục tiêu vận hành là có **runtime được cập nhật bảo mật, thư viện JCA được bảo trì và một giao thức có tiêu chuẩn**. **HKDF đã final trong JDK 25**, nên ưu tiên API ổn định cho code mới; ML-KEM/ML-DSA vẫn là các primitive riêng cần lựa chọn theo use case chứ không tự bảo đảm TLS hay certificate interop.
+Java 24 is useful for seeing the API transition firsthand and testing the exact JEPs. Production operations require a **security-patched runtime, maintained JCA providers, and a standardized protocol**. **HKDF finalized in JDK 25**, so prefer the stable API for new code; ML-KEM/ML-DSA remain individual primitives that must be selected for your use case and do not by themselves guarantee TLS or certificate interoperability.
 
-## 4. Dữ liệu mẫu, bộ tham số và cấu trúc kết quả
+## 4. Sample Data, Parameter Sets, and Result Structure
 
-Bài dùng hai loại dữ liệu để tránh lẫn **test vector xác định** với **mã hóa bất định**:
+This lab uses two kinds of inputs to avoid confusing **deterministic test vectors** with **randomized cryptography**:
 
-| Dữ liệu | Nguồn | Có kết quả byte-for-byte cố định? |
+| Data | Source | Fixed byte-for-byte output? |
 | --- | --- | --- |
-| **HKDF input vector** | **RFC 5869 Appendix A.1**: 22 byte `0b`, `salt` 13 byte từ `00` đến `0c`, `info` 10 byte từ `f0` đến `f9` | **Có**: OKM 42 byte |
-| **ML-KEM key pair** | `SecureRandom` của provider, ML-KEM-768 | **Không**: key khác giữa các lần chạy |
-| **ML-KEM encapsulation ciphertext** | `KEM.Encapsulator.encapsulate()` | Không cố định byte, nhưng **kích thước 1.088** |
-| **ML-KEM shared secret** | Receiver và sender lấy cùng K trong một phiên | Không cố định byte; **32 byte** |
-| **ML-DSA key pair / signature** | ML-DSA-65 và `Signature.sign()` | Không khẳng định chữ ký giống qua mọi lần ký |
-| **AES-GCM nonce và salt** | `SecureRandom` | Không cố định byte; test dựa trên tính chất |
-| **Plaintext** | Chuỗi UTF-8 mẫu | **Có**: receiver phải khôi phục chính xác |
-| **Ciphertext / tag** | AES-GCM với key, nonce và AAD của phiên | Không cố định byte |
+| **HKDF input vector** | **RFC 5869 Appendix A.1**: 22 bytes `0b`, 13-byte `salt` `00..0c`, 10-byte `info` `f0..f9` | **Yes**: 42-byte OKM |
+| **ML-KEM key pair** | Provider's `SecureRandom`, ML-KEM-768 | **No**: keys differ across runs |
+| **ML-KEM encapsulation ciphertext** | `KEM.Encapsulator.encapsulate()` | Not fixed bytes, **size 1,088** |
+| **ML-KEM shared secret** | Receiver and sender derive identical K per session | Not fixed bytes; **32 bytes** |
+| **ML-DSA key pair / signature** | ML-DSA-65 and `Signature.sign()` | Do not assume identical signature bytes across runs |
+| **AES-GCM nonce and salt** | `SecureRandom` | Not fixed bytes; tested by properties |
+| **Plaintext** | Sample UTF-8 string | **Yes**: receiver must recover exact bytes |
+| **Ciphertext / tag** | AES-GCM with session key, nonce, and AAD | Not fixed bytes |
 
-### Kích thước FIPS 203/204 để kiểm tra
+### FIPS 203/204 Sizes for Verification
 
-| Primitive / parameter set | Public key **thô** | Private/decapsulation key **thô** | Encapsulation ciphertext hoặc chữ ký |
+| Primitive / parameter set | **Raw** public key | **Raw** private/decapsulation key | Encapsulation ciphertext or signature |
 | --- | ---: | ---: | ---: |
-| ML-KEM-512 | 800 B | 1.632 B | Ciphertext **768 B** |
-| **ML-KEM-768** | **1.184 B** | **2.400 B** | Ciphertext **1.088 B** |
-| ML-KEM-1024 | 1.568 B | 3.168 B | Ciphertext **1.568 B** |
-| ML-DSA-44 | 1.312 B | 2.560 B | Signature **2.420 B** |
-| **ML-DSA-65** | **1.952 B** | **4.032 B** | Signature **3.309 B** |
-| ML-DSA-87 | 2.592 B | 4.896 B | Signature **4.627 B** |
+| ML-KEM-512 | 800 B | 1,632 B | Ciphertext **768 B** |
+| **ML-KEM-768** | **1,184 B** | **2,400 B** | Ciphertext **1,088 B** |
+| ML-KEM-1024 | 1,568 B | 3,168 B | Ciphertext **1,568 B** |
+| ML-DSA-44 | 1,312 B | 2,560 B | Signature **2,420 B** |
+| **ML-DSA-65** | **1,952 B** | **4,032 B** | Signature **3,309 B** |
+| ML-DSA-87 | 2,592 B | 4,896 B | Signature **4,627 B** |
 
-**Chú ý:** kích thước **raw** theo NIST **không phải** mặc định độ dài `getEncoded()` của Java. Public key Java có thể được đóng gói dưới **X.509 SubjectPublicKeyInfo DER**, private key dưới **PKCS#8 DER**, chứa thông tin thuật toán và encoding metadata. Không viết kiểm thử kiểu `keyPair.getPublic().getEncoded().length == 1184`.
+**Note:** NIST **raw** sizes are **not** the length of Java's `getEncoded()`. Java public keys are typically encoded as **X.509 SubjectPublicKeyInfo DER** and private keys as **PKCS#8 DER**, including algorithm OIDs and encoding metadata. Never write assertions like `keyPair.getPublic().getEncoded().length == 1184`.
 
-ML-KEM-768 có **shared secret 32 B**. Dữ liệu gửi trong envelope là **ciphertext 1.088 B**, không phải shared secret 32 B. ML-DSA-65 **ký dữ liệu**; không thể dùng ML-DSA để thay cho encapsulation hoặc HKDF. Trong lab, chọn các bộ tham số này rõ ràng để kết quả có thể kiểm tra, không gọi generator không tham số rồi đoán default.
+ML-KEM-768 produces a **32 B shared secret**. What is transmitted in the envelope is the **1,088 B ciphertext**, not the 32 B shared secret. ML-DSA-65 **signs data**; it cannot replace encapsulation or HKDF. In the lab, specify parameter sets explicitly so results are verifiable rather than calling parameterless generators and guessing defaults.
 
-## 5. Bài lab đầy đủ: một file Java, bốn nhóm test
+## 5. Complete Lab: One Java File, Four Test Groups
 
-Tạo file **`PqcIntegratedLab24.java`** trong thư mục làm việc. Toàn bộ chương trình chỉ phụ thuộc các package chuẩn của JDK; ngoại trừ việc **KDF API còn preview trên chính JDK 24**, không cần thư viện ngoài.
+Create **`PqcIntegratedLab24.java`** in your working directory. The entire program uses only standard JDK packages; aside from **KDF API being preview on JDK 24 itself**, no external libraries are needed.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -161,7 +161,7 @@ import javax.crypto.spec.HKDFParameterSpec;
 public final class PqcIntegratedLab24 {
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    // Định danh ngữ cảnh demo; KHÔNG tự biến thành protocol production.
+    // Demo context identifier; DO NOT turn directly into a production protocol.
     private static final byte[] CONTEXT = (
             "java24-pqc-lab/v1|ML-KEM-768|HKDF-SHA256|"
             + "AES-256-GCM|ML-DSA-65"
@@ -190,7 +190,7 @@ public final class PqcIntegratedLab24 {
     }
 
     private static void require(boolean condition, String message) {
-        // Java 'assert' mặc định bị tắt khi thiếu -ea: dùng check chủ động.
+        // Java 'assert' is disabled by default without -ea: use an explicit check.
         if (!condition) {
             throw new AssertionError(message);
         }
@@ -198,7 +198,7 @@ public final class PqcIntegratedLab24 {
 
     private static void checkRfc5869Vector()
             throws GeneralSecurityException {
-        // RFC 5869 Appendix A.1, test case 1: IKM 22 byte 0x0b.
+        // RFC 5869 Appendix A.1, test case 1: IKM is 22 bytes of 0x0b.
         byte[] ikm = new byte[22];
         Arrays.fill(ikm, (byte) 0x0b);
 
@@ -207,7 +207,7 @@ public final class PqcIntegratedLab24 {
         byte[] info =
                 HexFormat.of().parseHex("f0f1f2f3f4f5f6f7f8f9");
 
-        // OKM 42 byte chính thức; chỉ public vector này được in nếu muốn.
+        // Official 42-byte OKM; only this public vector may be printed if desired.
         byte[] expected = HexFormat.of().parseHex(
                 "3cb25f25faacd57a90434f64d0362f2a"
                 + "2d2d0a90cf1a5a4c5db02d56ecc4c5bf"
@@ -225,7 +225,7 @@ public final class PqcIntegratedLab24 {
 
         System.out.println("HKDF RFC5869-A.1: PASS (42 B)");
 
-        // Best-effort scrub bản sao của dữ liệu thử nghiệm.
+        // Best-effort scrub of this test output copy.
         Arrays.fill(actual, (byte) 0);
     }
 
@@ -271,8 +271,8 @@ public final class PqcIntegratedLab24 {
         require(decapsulator.secretSize() == 32,
                 "Decapsulator secretSize mismatch");
 
-        // Chỉ dùng getEncoded() cho lab với software provider.
-        // Non-extractable HSM keys có thể trả null.
+        // Use getEncoded() ONLY for lab verification with a software provider.
+        // Non-extractable HSM keys can return null.
         byte[] first = senderSecret.getEncoded();
         byte[] second = receiverSecret.getEncoded();
         require(first != null && second != null,
@@ -286,7 +286,7 @@ public final class PqcIntegratedLab24 {
         System.out.println("  encapsulation bytes=" + ciphertext.length);
         System.out.println("  secret bytes=" + encapsulator.secretSize());
 
-        // Sai độ dài: KEM API phải từ chối.
+        // Invalid length: the KEM API must reject it.
         byte[] truncated =
                 Arrays.copyOf(ciphertext, ciphertext.length - 1);
         boolean rejected = false;
@@ -371,10 +371,10 @@ public final class PqcIntegratedLab24 {
         cipher.init(Cipher.DECRYPT_MODE, key,
                 new GCMParameterSpec(128, nonce));
         cipher.updateAAD(CONTEXT);
-        return cipher.doFinal(ciphertext); // kiểm tra GCM tag
+        return cipher.doFinal(ciphertext); // verifies GCM tag
     }
 
-    // Đóng khung length-prefix để transcript không nhập nhằng ranh giới.
+    // Length-prefix framing so transcript field boundaries are unambiguous.
     private static byte[] transcript(byte[]... fields)
             throws java.io.IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -388,11 +388,11 @@ public final class PqcIntegratedLab24 {
     }
 
     private static void checkIntegratedEnvelope() throws Exception {
-        // Receiver giữ private key để decapsulate.
+        // Receiver holds private key for decapsulation.
         KeyPair receiverKem = generateKemReceiver();
 
-        // Sender giữ ML-DSA private key để ký transcript.
-        // Bên nhận PHẢI biết public key này qua kênh xác thực từ trước.
+        // Sender holds ML-DSA private key to sign the transcript.
+        // Receiver MUST know this public key via a pre-authenticated channel.
         KeyPair senderDsa = generateDsaSigner();
 
         KEM kem = KEM.getInstance("ML-KEM");
@@ -409,12 +409,12 @@ public final class PqcIntegratedLab24 {
         SecretKey senderAes = deriveAes256(packet.key(), salt);
         byte[] encrypted = encrypt(senderAes, nonce, SAMPLE);
 
-        // Phiên bản + suite ở CONTEXT được đưa vào transcript đã ký.
+        // Version + suite in CONTEXT are bound into the signed transcript.
         byte[] signedContent = transcript(
                 CONTEXT, encapsulation, salt, nonce, encrypted);
         byte[] signature = sign(senderDsa, signedContent);
 
-        // Receiver: kiểm tra chữ ký trước khi decapsulate/decrypt.
+        // Receiver: verify signature before decapsulating/decrypting.
         require(verify(senderDsa.getPublic(),
                         signedContent, signature),
                 "Chu ky envelope khong hop le");
@@ -431,7 +431,7 @@ public final class PqcIntegratedLab24 {
         System.out.println("  plaintext bytes=" + SAMPLE.length);
         System.out.println("  ciphertext+tag bytes=" + encrypted.length);
 
-        // Sửa encrypted payload: chữ ký gốc không còn hợp lệ.
+        // Modify encrypted payload: original signature is no longer valid.
         byte[] alteredCiphertext = encrypted.clone();
         alteredCiphertext[0] ^= 0x01;
         byte[] alteredContent = transcript(
@@ -441,7 +441,7 @@ public final class PqcIntegratedLab24 {
                 "Chu ky van hop le sau khi sua ciphertext");
         System.out.println("Envelope tampered signature: PASS (rejected)");
 
-        // Dù bỏ qua lớp chữ ký để test riêng, AES-GCM cũng từ chối.
+        // Even if signature check were bypassed to test AEAD alone, AES-GCM rejects it.
         boolean badTagDetected = false;
         try {
             decrypt(receiverAes, nonce, alteredCiphertext);
@@ -452,46 +452,46 @@ public final class PqcIntegratedLab24 {
                 "AES-GCM khong phat hien ciphertext bi sua");
         System.out.println("AES-GCM tampered tag: PASS (rejected)");
 
-        // Mẫu dữ liệu không nhạy cảm; không log các key.
+        // Sample plaintext is non-sensitive; never log keys.
         Arrays.fill(decoded, (byte) 0);
     }
 }
 ```
 
-**Lưu ý để code vừa học được vừa không gây hiểu nhầm:**
+**Notes so the code teaches clearly without misleading:**
 
-- Mỗi lần chạy tạo **key pairs, encapsulation, salt và nonce mới bằng randomness của provider/`SecureRandom`**. Vì thế không thể ghi cứng ciphertext, chữ ký hay AES key vào expected output.
-- Chỉ **RFC 5869 vector** là kết quả **đúng từng byte**. Nó được dùng để xác nhận API thực hiện đúng `HKDF-SHA256` trước khi kết hợp với KEM.
-- `require(...)` là kiểm tra luôn có hiệu lực, khác với từ khóa `assert` có thể bị tắt khi không có `-ea`.
-- `Signature.initVerify(...)` nhận **public key ML-DSA**: đó là khóa phải được xác thực khi qua mạng. Trong lab, nó được tạo và giữ trong cùng process nên chưa hề có kiểm tra danh tính ngoài đời.
-- `getEncoded()` của shared secret trong phần KEM dùng **duy nhất để kiểm thử trên provider phần mềm JDK**. Với HSM hoặc non-extractable key, `getEncoded()` có thể trả `null` và phải thiết kế test không yêu cầu xuất secret.
-- Mảng `Arrays.fill` chỉ được dùng để xóa **một số bản sao** đã có; không bảo đảm scrub mọi bí mật bên trong heap, JVM, GC hoặc provider.
-- Chương trình không dùng session replay policy, PKI, HSM, user identities, key rotation hoặc một protocol wire format chính thức; **chưa phải ứng dụng mật mã production**.
+- Every run generates fresh **key pairs, encapsulation, salt, and nonce via the provider/`SecureRandom`**. Thus you cannot hard-code ciphertext, signatures, or AES keys into expected outputs.
+- Only the **RFC 5869 vector** yields **byte-for-byte deterministic output**. It verifies `HKDF-SHA256` works properly before combining with KEM.
+- `require(...)` is always enforced, unlike Java's `assert` keyword which is disabled without `-ea`.
+- `Signature.initVerify(...)` takes the **ML-DSA public key**: this is the key that must be authenticated over a network. In the lab it is generated and kept in-process, so no real-world identity verification occurs.
+- `getEncoded()` on the KEM shared secret is used **solely for verification on JDK software providers**. With HSMs or non-extractable keys, `getEncoded()` may return `null`, requiring tests that do not export raw secrets.
+- `Arrays.fill` only clears **certain copies** we hold; it does not guarantee scrubbing all secret bytes inside the heap, JVM, GC, or provider.
+- The program lacks session replay policies, PKI, HSMs, user identities, key rotation, or a formal wire protocol; **it is not a production cryptographic application**.
 
-## 6. Cách biên dịch, chạy và đối chiếu kết quả
+## 6. Compiling, Running, and Verifying Output
 
-### 6.1. Chạy trên JDK 24
+### 6.1. Running on JDK 24
 
-Tại thư mục chứa `PqcIntegratedLab24.java`:
+In the directory containing `PqcIntegratedLab24.java`:
 
 ```sh
 java --version
 javac --version
 
-# KDF/HKDFParameterSpec là PREVIEW trong JDK 24.
+# KDF/HKDFParameterSpec are PREVIEW in JDK 24.
 javac --enable-preview --release 24 PqcIntegratedLab24.java
 
-# Cần preview flag ở runtime Java 24.
+# Preview flag required at Java 24 runtime.
 java --enable-preview PqcIntegratedLab24
 ```
 
-**Không cần** `--add-modules`, `--enable-native-access` hay `--add-opens` chỉ để chạy ML-KEM, ML-DSA và HKDF trong bài. Nếu một policy JCA/provider của tổ chức không cho thuật toán, phải kiểm tra security providers/policies thay vì cố mở module tùy tiện.
+**No** `--add-modules`, `--enable-native-access`, or `--add-opens` flags are needed just to run ML-KEM, ML-DSA, and HKDF here. If an organization's JCA/provider policy blocks an algorithm, inspect security providers/policies rather than opening modules arbitrarily.
 
-**Compiler dự kiến** có thể in ghi chú về preview APIs; thông báo này phù hợp với **JEP 478 của JDK 24**. Đừng tắt warning rồi nghĩ API đã final trong release 24.
+**The compiler** may emit a note about preview APIs; this aligns with **JEP 478 in JDK 24**. Do not suppress warnings and assume the API is already final in release 24.
 
-### 6.2. Output mẫu — kiểm tra bằng trạng thái, không kiểm tra bytes ngẫu nhiên
+### 6.2. Sample Output — Check Statuses, Not Random Bytes
 
-Một lần chạy thành công sẽ có các dòng nội dung tương tự:
+A successful run prints lines like:
 
 ```text
 JDK=24...
@@ -512,49 +512,49 @@ AES-GCM tampered tag: PASS (rejected)
 ALL TESTS PASS
 ```
 
-Chuỗi `SAMPLE` toàn ký tự ASCII nên dài **58 byte** ở UTF-8; output AES-GCM dài **74 byte** vì authentication tag là **128 bit (16 byte)** và `doFinal` nối tag vào ciphertext. Phần `JDK=24...` là minh họa vì số bản vá/build thay đổi. **Không viết expected hex cố định** cho key pair, encapsulation, signature, salt, nonce hay GCM ciphertext.
+The `SAMPLE` string is pure ASCII and thus **58 bytes** in UTF-8; AES-GCM output is **74 bytes** because the authentication tag is **128 bits (16 bytes)** and `doFinal` appends the tag to the ciphertext. `JDK=24...` is illustrative because patch/build numbers vary. **Never write fixed expected hex strings** for key pairs, encapsulations, signatures, salts, nonces, or GCM ciphertexts.
 
-Nếu một `require(...)` thất bại, chương trình **ném `AssertionError` và không in `ALL TESTS PASS`**. Nếu một thuật toán không có provider hoặc không chấp nhận key, chương trình báo Java security exception; đây là **bằng chứng môi trường chưa đạt điều kiện**, không phải lý do để tự động fallback sang thuật toán khác.
+If any `require(...)` fails, the program **throws `AssertionError` and does not print `ALL TESTS PASS`**. If an algorithm lacks a provider or rejects a key, the program throws a Java security exception; that signals an **unmet environment requirement**, never a reason to silently fall back to another algorithm.
 
-### 6.3. Biên dịch lại trên JDK 25 trở lên
+### 6.3. Recompiling on JDK 25 and Later
 
-Khi sử dụng **JDK 25**, KDF đã final theo JEP 510:
+On **JDK 25**, KDF is finalized via JEP 510:
 
 ```sh
 javac --release 25 PqcIntegratedLab24.java
 java PqcIntegratedLab24
 ```
 
-Không cần `--enable-preview` **chỉ vì KDF** trên JDK 25. Nếu build thực tế dùng JDK 27, biên dịch lại với `javac --release 27` rồi chạy Java 27. **Đừng mang nguyên class file preview Java 24 (major 68, minor 65535) sang JVM 25/27**: preview artifacts gắn với release chứa API preview. Sau khi biên dịch lại ở 25+, API KDF không còn preview.
+You do not need `--enable-preview` **solely for KDF** on JDK 25. If building on JDK 27, recompile with `javac --release 27` and run on Java 27. **Never carry Java 24 preview class files (major 68, minor 65535) onto JVM 25/27**: preview artifacts bind to the release containing the preview API. Once recompiled on 25+, the KDF API is no longer preview.
 
-Kiểm tra class-file metadata khi cần:
+Inspect class-file metadata if needed:
 
 ```sh
 javap -verbose PqcIntegratedLab24
 ```
 
-Xem `major version` và `minor version`. Trong Java 24, mã dùng preview API có thể tạo class file **68.65535**; bản biên dịch không preview ở Java 25 có class major **69** và minor **0**. Điều này phản ánh **compiler target**, không phải mức an toàn của thuật toán.
+Look at `major version` and `minor version`. In Java 24, code using a preview API produces **68.65535** class files; compiling without preview on Java 25 produces class major **69** and minor **0**. This reflects the **compiler target**, not algorithmic strength.
 
-## 7. Phân tích từng phép kiểm tra: điều gì đã được chứng minh?
+## 7. Analyzing Each Verification Check: What Was Proven?
 
-| Test đã chạy | Thực sự chứng minh | **Chưa** chứng minh |
+| Test run | Actually proves | Does **not** prove |
 | --- | --- | --- |
-| **RFC 5869 known-answer** | `HKDF-SHA256` tạo đúng OKM cho input vector công khai, cố định | HKDF biến password yếu thành secret mạnh; mọi provider đều được chứng nhận FIPS |
-| **KEM round-trip** | Hai lời gọi cùng cặp ML-KEM keys và ciphertext tái tạo cùng shared secret | Người nhận đã được xác thực hoặc có forward secrecy với static key |
-| **KEM truncated ciphertext** | API từ chối buffer sai kích thước | Ciphertext cùng chiều dài nhưng bị sửa luôn làm `decapsulate` ném lỗi |
-| **ML-DSA verify(true)** | Chữ ký khớp message và public key dùng để xác minh | Public key đó thực sự thuộc người ký được ứng dụng tin cậy |
-| **ML-DSA verify(false)** | Một thay đổi trên message làm original signature không còn xác minh được | Hệ thống có chống replay, thu hồi khóa và timestamp policy |
-| **AES-GCM round-trip** | Sender/receiver từ KEM + HKDF có AES keys tương thích, giải mã đúng | Giao thức network có authentication, session binding, nonce policy đầy đủ |
-| **AES-GCM bad tag** | Thay đổi ciphertext được phát hiện tại tầng AEAD | Tất cả đường xử lý lỗi đều chống side channel hoặc oracle |
-| **Program exit PASS** | Code paths của bài lab đạt các assertions | Java/JCA vendor đạt mọi chứng chỉ, compliance, security review |
+| **RFC 5869 known-answer** | `HKDF-SHA256` computes exact OKM for the fixed public vector | That HKDF turns weak passwords into strong secrets, or that every provider is FIPS-certified |
+| **KEM round-trip** | Two calls with matching ML-KEM keys and ciphertext reproduce the same shared secret | That the recipient was authenticated or that static keys give forward secrecy |
+| **KEM truncated ciphertext** | API rejects wrong-sized buffers | That modifying a same-length ciphertext will always throw from `decapsulate` |
+| **ML-DSA verify(true)** | Signature matches the message and verification public key | That the public key actually belongs to a trusted application identity |
+| **ML-DSA verify(false)** | Modifying the message invalidates the original signature | That the system has replay protection, key revocation, or timestamp policies |
+| **AES-GCM round-trip** | Sender/receiver derive matching AES keys via KEM + HKDF and decrypt correctly | That the network protocol handles authentication, session binding, and nonces properly |
+| **AES-GCM bad tag** | Ciphertext modification is caught at the AEAD layer | That all error paths resist side channels or padding/timing oracles |
+| **Program exit PASS** | Lab code paths satisfy the assertions | That the Java/JCA vendor passes compliance audits or full security reviews |
 
-### 7.1. Vì sao dùng RFC 5869 vector cho KDF?
+### 7.1. Why Use an RFC 5869 Vector for KDF?
 
-HKDF về bản chất là hàm **có tính xác định** khi biết input keying material, salt, info và output length. Trong RFC 5869 Appendix A.1:
+HKDF is **deterministic** given input keying material, salt, info, and output length. In RFC 5869 Appendix A.1:
 
 ```text
 Hash  = SHA-256
-IKM   = 0b (lặp 22 lần)
+IKM   = 0b (repeated 22 times)
 salt  = 000102030405060708090a0b0c
 info  = f0f1f2f3f4f5f6f7f8f9
 L     = 42 bytes
@@ -569,51 +569,51 @@ OKM (42 bytes):
 34007208d5b887185865
 ```
 
-Cả PRK và OKM ở đây là **dữ liệu công khai của tiêu chuẩn**, có thể in để debug vector test. Tuy nhiên, **không áp dụng hành vi in hex** cho derived keys hoặc KEM shared secrets được sinh ngẫu nhiên trong ứng dụng thật.
+Both PRK and OKM here are **public standard test data** and may be printed when debugging the test vector. However, **never apply hex-printing habits** to randomly generated derived keys or KEM shared secrets in real applications.
 
-Trong API:
+In the API:
 
-- `HKDFParameterSpec.ofExtract()` xây đặc tả bước **HKDF-Extract**.
-- `addIKM(...)` cung cấp **input keying material**.
-- `addSalt(...)` thêm salt. Salt **không phải** secret bắt buộc; nó có thể được truyền trong envelope nếu key schedule cho phép.
-- `thenExpand(info, L)` thực hiện bước **HKDF-Expand**, với **info** thể hiện ngữ cảnh/mục đích và output length.
-- `KDF.deriveData(...)` trả **raw bytes** để test với known-answer vector; `deriveKey("AES", ...)` trả `SecretKey` để dùng với JCE.
+- `HKDFParameterSpec.ofExtract()` builds the **HKDF-Extract** step specification.
+- `addIKM(...)` supplies **input keying material**.
+- `addSalt(...)` adds salt. Salt is **not** necessarily secret; it may be sent in an envelope if the key schedule permits.
+- `thenExpand(info, L)` performs **HKDF-Expand**, where **info** encodes context/purpose and desired byte length.
+- `KDF.deriveData(...)` returns **raw bytes** for verifying the known-answer vector; `deriveKey("AES", ...)` returns a `SecretKey` for JCE ciphers.
 
-**Không chọn cùng một `info` và cùng material cho các mục đích không tương thích.** Trong protocol thật, dùng **domain separation** và labels/directions được protocol quy định, không chỉ copy một chuỗi tùy ý từ demo.
+**Never reuse identical `info` and key material across incompatible purposes.** Real protocols require **domain separation** and spec-defined labels/directions rather than arbitrary demo strings.
 
-### 7.2. Vì sao test ML-KEM không dùng expected shared secret cố định?
+### 7.2. Why Doesn't the ML-KEM Test Expect a Fixed Shared Secret?
 
-`KEM.Encapsulator.encapsulate()` dùng entropy để tạo một encapsulation **mới**; shared secret cũng khác giữa các lần chạy. Do đó kiểm thử đúng là:
+`KEM.Encapsulator.encapsulate()` uses entropy to produce a **fresh** encapsulation; the shared secret also changes on every run. Valid checks therefore assert:
 
-1. **Số byte** của encapsulation và secret khớp FIPS 203.
-2. Decapsulate bằng **private key tương ứng** cho cùng 32 byte secret.
-3. Cắt ngắn encapsulation dẫn đến **`DecapsulateException`**.
-4. Khi thay đổi ciphertext **mà giữ nguyên chiều dài**, không suy không có exception tức dữ liệu hợp lệ: ML-KEM có **implicit rejection**; bên nhận có thể thu được **một secret khác** và lỗi chỉ lộ khi kiểm tra AEAD/handshake authentication.
+1. Encapsulation and secret **byte lengths** match FIPS 203.
+2. Decapsulating with the **matching private key** recovers the exact 32-byte secret.
+3. Truncating the encapsulation throws **`DecapsulateException`**.
+4. When modifying ciphertext **while keeping length unchanged**, do not conclude lack of an exception means valid data: ML-KEM uses **implicit rejection**; the receiver obtains a **different secret**, and tampering is only caught later by AEAD/handshake authentication.
 
-**Không lấy một số byte public-key DER làm chuẩn để so với raw FIPS 203**; `X509EncodedKeySpec` và `PKCS8EncodedKeySpec` có cấu trúc ASN.1 bao ngoài và các biến thể encoding. Kiểm thử interoperability phải theo **algorithm IDs/OIDs** của giao thức và provider.
+**Never compare DER public-key byte counts against raw FIPS 203 sizes**; `X509EncodedKeySpec` and `PKCS8EncodedKeySpec` add ASN.1 wrappers and encoding variations. Interoperability tests must check protocol **algorithm IDs/OIDs** and provider formats.
 
-### 7.3. Vì sao không so hai ML-DSA signatures bằng `Arrays.equals`?
+### 7.3. Why Not Compare Two ML-DSA Signatures with `Arrays.equals`?
 
-Có thể cùng thông điệp và private key nhưng nhiều phép ký vẫn khác nhau theo cách dùng randomness của implementation. **Kết luận bất biến cần kiểm tra là `Signature.verify(...)` đúng trên input nguyên bản** và sai nếu thông điệp bị thay đổi hoặc public key không tương ứng. **Không dùng chữ ký thứ hai để chứng minh chữ ký thứ nhất đúng bằng byte comparison.**
+Signing the same message with the same private key can still yield different bytes depending on implementation randomness. **The invariant to test is `Signature.verify(...)` returning true on the original input** and false when the message changes or the public key mismatches. **Never compare a second signature byte-for-byte to validate the first.**
 
-ML-DSA-65 tạo chữ ký FIPS 204 dạng raw **3.309 byte**. Đây **không phải** độ dài của public key X.509 hay private key PKCS#8. Chữ ký cần được gắn với một **định dạng message/transcript** và một **public key đáng tin cậy**; chỉ gọi `Signature.verify` thành công với khóa do attacker tự cung cấp **không mang ý nghĩa xác thực danh tính**.
+ML-DSA-65 generates a raw FIPS 204 signature of **3,309 bytes**. This is **not** the X.509 public key length or PKCS#8 private key length. A signature must bind to an explicit **message/transcript format** and a **trusted public key**; `Signature.verify` succeeding against an attacker-supplied key proves nothing about identity.
 
-### 7.4. Tại sao phải kiểm tra cả chữ ký và GCM tag?
+### 7.4. Why Verify Both Signature and GCM Tag?
 
-Ở bài lab:
+In this lab:
 
-- **ML-DSA signature** bảo vệ transcript gồm `CONTEXT`, ML-KEM ciphertext, salt, GCM nonce và encrypted payload. Vì vậy thay đổi một trường sẽ làm **signature verification không còn hợp lệ**.
-- **AES-GCM tag** bảo vệ encrypted payload theo derived AES key, nonce và AAD. Ngay cả khi người dùng cố bỏ qua kiểm tra ML-DSA, ciphertext bị sửa vẫn thất bại ở **GCM tag check**.
+- The **ML-DSA signature** protects the transcript containing `CONTEXT`, ML-KEM ciphertext, salt, GCM nonce, and encrypted payload. Altering any field invalidates **signature verification**.
+- The **AES-GCM tag** protects the encrypted payload under the derived AES key, nonce, and AAD. Even if someone skipped ML-DSA verification, modified ciphertext still fails the **GCM tag check**.
 
-Hai lớp có mục đích khác nhau. Khi triển khai giao thức thực, **trình tự kiểm tra, thông báo lỗi, quản lý khóa và danh tính** phải được đặc tả cẩn thận để tránh oracle/side channels và logic bỏ qua authentication.
+The two layers serve distinct roles. In real protocols, **verification order, error messages, key management, and identity binding** must be specified carefully to prevent side channels, oracles, and authentication bypasses.
 
-## 8. Bài tập mở rộng có expected result
+## 8. Extension Exercises with Expected Results
 
-### Bài A — Kiểm tra HKDF-Extract riêng theo RFC 5869
+### Exercise A — Verify HKDF-Extract Separately per RFC 5869
 
-**Yêu cầu:** ngoài kiểm tra OKM 42 byte, dùng `HKDFParameterSpec.ofExtract()...extractOnly()` để xác minh **PRK 32 byte** của Appendix A.1.
+**Requirement:** in addition to checking the 42-byte OKM, use `HKDFParameterSpec.ofExtract()...extractOnly()` to verify the **32-byte PRK** from Appendix A.1.
 
-Ví dụ code cho JDK 24 preview (đặt sau khi có `ikm` và `salt` của test ở mục 5):
+Code snippet for JDK 24 preview (placed after defining `ikm` and `salt` in Section 5):
 
 ```java
 byte[] prk = KDF.getInstance("HKDF-SHA256").deriveData(
@@ -630,61 +630,61 @@ require(MessageDigest.isEqual(expectedPrk, prk),
         "HKDF PRK mismatch");
 ```
 
-**Expected:** 32 byte PRK khớp; sau đó OKM 42 byte vẫn khớp. Dùng vector công khai từ RFC, không đưa production secrets vào assertions.
+**Expected:** the 32-byte PRK matches, and the 42-byte OKM still matches. Use public RFC vectors; never embed production secrets in assertions.
 
-### Bài B — Thử cả ba parameter sets ML-KEM
+### Exercise B — Test All Three ML-KEM Parameter Sets
 
 | Case | `NamedParameterSpec` | Encapsulation ciphertext | Shared secret |
 | --- | --- | ---: | ---: |
-| B1 | `ML_KEM_512` | **768 byte** | **32 byte** |
-| B2 | `ML_KEM_768` | **1.088 byte** | **32 byte** |
-| B3 | `ML_KEM_1024` | **1.568 byte** | **32 byte** |
+| B1 | `ML_KEM_512` | **768 bytes** | **32 bytes** |
+| B2 | `ML_KEM_768` | **1,088 bytes** | **32 bytes** |
+| B3 | `ML_KEM_1024` | **1,568 bytes** | **32 bytes** |
 
-**Yêu cầu:** chạy lại keygen/encapsulate/decapsulate theo từng bộ tham số, dùng `encapsulationSize()` và `secretSize()` thay vì hardcode một kích thước chung.
+**Requirement:** run keygen/encapsulate/decapsulate across all three parameter sets using `encapsulationSize()` and `secretSize()` instead of hard-coding a single size.
 
-**Expected:** ciphertext sizes khác nhau; secrets của cùng phiên khớp; **không** kỳ vọng ML-KEM-1024 có shared secret 128 byte. **Không đổi parameter set âm thầm giữa sender và receiver**.
+**Expected:** ciphertext sizes vary; secrets match per session; **do not** expect ML-KEM-1024 to have a 128-byte shared secret. **Never silently switch parameter sets between sender and receiver.**
 
-### Bài C — Thử ba parameter sets ML-DSA
+### Exercise C — Test All Three ML-DSA Parameter Sets
 
 | Case | `NamedParameterSpec` | Raw signature size |
 | --- | --- | ---: |
-| C1 | `ML_DSA_44` | **2.420 byte** |
-| C2 | `ML_DSA_65` | **3.309 byte** |
-| C3 | `ML_DSA_87` | **4.627 byte** |
+| C1 | `ML_DSA_44` | **2,420 bytes** |
+| C2 | `ML_DSA_65` | **3,309 bytes** |
+| C3 | `ML_DSA_87` | **4,627 bytes** |
 
-**Yêu cầu:** thay tham số trong `generateDsaSigner()` và xác nhận `verify(message, signature) == true`, `verify(modified, signature) == false`, sai public key phải bị từ chối.
+**Requirement:** parameterize `generateDsaSigner()` and verify `verify(message, signature) == true`, `verify(modified, signature) == false`, and rejection of the wrong public key.
 
-**Expected:** kích thước chữ ký theo FIPS 204, tính xác minh đúng. **Không** so chữ ký giữa hai lần ký để ép tính xác định.
+**Expected:** signature sizes match FIPS 204 and verification succeeds/fails appropriately. **Never** compare two signatures for byte equality to force determinism.
 
-### Bài D — Thay đổi HKDF salt hoặc info
+### Exercise D — Vary HKDF `salt` or `info`
 
-**Yêu cầu:** với một KEM shared secret giữ nguyên trong lab, dẫn xuất hai AES keys có **info khác nhau** (ví dụ `"pqc-lab/client"` và `"pqc-lab/server"`). Chứng minh derived outputs là khác nhau **khi có thể xuất key trong software provider**, hoặc kiểm tra rằng ciphertext mã hóa bằng một key không giải mã hợp lệ bằng key kia.
+**Requirement:** reusing one KEM shared secret in the lab, derive two AES keys with **different `info`** values (e.g., `"pqc-lab/client"` and `"pqc-lab/server"`). Verify the derived outputs differ **when exportable on a software provider**, or verify ciphertext encrypted under one key fails decryption under the other.
 
-**Expected:** các derived keys của hai mục đích không được sử dụng thay thế cho nhau. Với AES-GCM, key khác làm tag không xác minh được.
+**Expected:** derived keys for distinct purposes are not interchangeable. Under AES-GCM, the mismatched key causes tag verification failure.
 
-**Giới hạn:** HKDF là KDF, không tự định nghĩa ai là client/server, ai có quyền ký, hay thứ tự messages. Direction labels phải đến từ **protocol spec**.
+**Limitation:** HKDF is a KDF; it does not define who is client/server, who is authorized to sign, or message ordering. Direction labels must come from a **protocol spec**.
 
-### Bài E — Đổi một byte trong transcript
+### Exercise E — Flip One Byte in the Transcript
 
-**Yêu cầu:** sửa **một byte** của `salt`, `nonce`, `encapsulation`, `CONTEXT` hoặc `encrypted`, nhưng giữ nguyên chữ ký gốc.
+**Requirement:** flip **one byte** of `salt`, `nonce`, `encapsulation`, `CONTEXT`, or `encrypted`, keeping the original signature unchanged.
 
-**Expected:** `verify(...) == false`. Trong ứng dụng thật, **từ chối trước khi giải mã**, không cung cấp plaintext khi chữ ký không hợp lệ.
+**Expected:** `verify(...) == false`. In real applications, **reject before decrypting**, never exposing plaintext when signature verification fails.
 
-### Bài F — Kiểm tra exception do ciphertext sai độ dài
+### Exercise F — Test Invalid-Length Ciphertext Exception
 
-**Yêu cầu:** cắt một byte ở cuối `KEM.Encapsulated.encapsulation()` và truyền vào `decapsulate`.
+**Requirement:** truncate one trailing byte from `KEM.Encapsulated.encapsulation()` and pass it to `decapsulate`.
 
-**Expected:** `DecapsulateException`. Làm lại với ciphertext bị sửa nhưng **đúng kích thước** và quan sát rằng **không thể dựa vào việc có exception** để kết luận hợp lệ: phải xác minh AEAD/authentication ở cấp giao thức.
+**Expected:** `DecapsulateException`. Repeat with a corrupted ciphertext of **valid length** and observe that **absence of an exception does not imply validity**: protocol-level AEAD/authentication must catch it.
 
-### Bài G — Thử tampering ở AES-GCM
+### Exercise G — Test AES-GCM Tampering
 
-**Yêu cầu:** sửa một byte ở giữa ciphertext hoặc vùng cuối là GCM tag, giữ nguyên key/nonce/AAD.
+**Requirement:** flip one byte in the middle of the ciphertext or in the trailing GCM tag, keeping key/nonce/AAD unchanged.
 
-**Expected:** `AEADBadTagException`; **không** có plaintext hợp lệ nào được cung cấp. Không phục hồi dữ liệu đã sai tag bằng cách dùng unauthenticated decryption mode.
+**Expected:** `AEADBadTagException`; **no** valid plaintext is exposed. Never attempt to recover unauthenticated data using an unauthenticated decryption mode.
 
-### Bài H — Lưu output có cấu trúc, không lưu secrets
+### Exercise H — Record Structured Output Without Logging Secrets
 
-**Yêu cầu:** ghi nhận qua test report:
+**Requirement:** record in a test report:
 
 ```text
 jdk.version
@@ -701,196 +701,196 @@ aesgcm.roundtrip.pass
 aesgcm.tamper.pass
 ```
 
-**Expected:** các field thống nhất qua CI runs theo vendor/patch; không lưu private key, ML-KEM shared secret, derived AES key, random nonce *kèm key* hoặc nguyên dữ liệu thật vào log. Với các test vectors public, có thể lưu expected RFC bytes nhưng **phân biệt chúng với secrets của bài chạy thực**.
+**Expected:** fields remain consistent across CI runs per vendor/patch; never log private keys, ML-KEM shared secrets, derived AES keys, random nonces *paired with keys*, or raw production payloads. Public RFC test vectors may be logged, while **clearly separating them from runtime session secrets**.
 
-## 9. Ma trận kiểm thử tự động và cách đọc lỗi
+## 9. Automated Test Matrix and Interpreting Failures
 
-Để bài lab trở thành **gate kiểm thử**, nên tách “kết quả đúng” và “lỗi do môi trường” thay vì catch mọi exception rồi in `PASS`.
+To turn the lab into a **test gate**, separate "valid result" from "environment failure" rather than catching every exception and printing `PASS`.
 
-| Test ID | Thành phần | Thao tác | Expected |
+| Test ID | Component | Action | Expected |
 | --- | --- | --- | --- |
-| **KDF-01** | HKDF | RFC 5869 A.1 với 22 B `0b`, salt/info chuẩn | OKM **42 B** bằng vector |
-| **KDF-02** | HKDF | Tách Extract + Expand | PRK **32 B**, OKM **42 B** đúng |
-| **KDF-03** | HKDF | Đổi `info` hoặc `salt` | Derived output khác, không dùng lẫn mục đích |
-| **KDF-04** | HKDF | Derived key `AES`, output length 32 B | Encrypt/decrypt AES-GCM thành công |
-| **KEM-01** | ML-KEM-768 | Encapsulate → decapsulate với đúng key pair | Hai secrets khớp |
-| **KEM-02** | ML-KEM-768 | `encapsulationSize()` | **1.088 B** |
+| **KDF-01** | HKDF | RFC 5869 A.1 with 22 B `0b`, standard salt/info | 42 B OKM matches vector |
+| **KDF-02** | HKDF | Separate Extract + Expand | 32 B PRK, 42 B OKM match |
+| **KDF-03** | HKDF | Change `info` or `salt` | Derived outputs differ; non-interchangeable |
+| **KDF-04** | HKDF | Derive `AES` key, 32 B output length | AES-GCM encrypt/decrypt succeeds |
+| **KEM-01** | ML-KEM-768 | Encapsulate → decapsulate with matching key pair | Secrets match |
+| **KEM-02** | ML-KEM-768 | `encapsulationSize()` | **1,088 B** |
 | **KEM-03** | ML-KEM-768 | `secretSize()` | **32 B** |
-| **KEM-04** | ML-KEM | Cắt ngắn ciphertext | `DecapsulateException` |
-| **KEM-05** | ML-KEM | Ciphertext sửa cùng độ dài | **Không kết luận bằng exception**; reject qua authentication |
-| **KEM-06** | ML-KEM | Lặp với 512/768/1024 | Ciphertext **768/1.088/1.568 B** |
-| **DSA-01** | ML-DSA-65 | Ký và verify message gốc | `true` |
-| **DSA-02** | ML-DSA-65 | Sửa byte ở message | `false` |
-| **DSA-03** | ML-DSA-65 | Dùng public key người khác | `false` |
-| **DSA-04** | ML-DSA | Lặp 44/65/87 | Chữ ký **2.420/3.309/4.627 B** |
-| **AEAD-01** | AES-GCM | Encrypt → decrypt cùng key/nonce/AAD | Plaintext khớp |
-| **AEAD-02** | AES-GCM | Sửa ciphertext hoặc tag | `AEADBadTagException` |
-| **AEAD-03** | AES-GCM | Đổi AAD không đổi ciphertext | Tag fail |
-| **BIND-01** | ML-DSA | Thay metadata suite/context trong signed transcript | Signature fail |
-| **ENV-01** | Runtime | JDK 24 compile preview + run preview | Khởi động và tất cả PASS |
-| **ENV-02** | Runtime | Recompile bằng JDK 25 release 25 | Chạy không cần preview flag |
-| **ENV-03** | Provider | Đọc thuật toán/provider thực đang dùng | Phù hợp policy; không fallback âm thầm |
-| **SEC-01** | Logging | Rà stdout và tập tin log | Không chứa key material/secret |
-| **SEC-02** | Failure handling | Chạy negative tests | Program không đánh dấu “pass” cho dữ liệu sai |
+| **KEM-04** | ML-KEM | Truncate ciphertext | `DecapsulateException` |
+| **KEM-05** | ML-KEM | Same-length corrupted ciphertext | **Do not judge by exception**; rejected at authentication |
+| **KEM-06** | ML-KEM | Loop 512/768/1024 | Ciphertexts **768/1,088/1,568 B** |
+| **DSA-01** | ML-DSA-65 | Sign and verify original message | `true` |
+| **DSA-02** | ML-DSA-65 | Flip byte in message | `false` |
+| **DSA-03** | ML-DSA-65 | Verify with another party's public key | `false` |
+| **DSA-04** | ML-DSA | Loop 44/65/87 | Signatures **2,420/3,309/4,627 B** |
+| **AEAD-01** | AES-GCM | Encrypt → decrypt with same key/nonce/AAD | Plaintext matches |
+| **AEAD-02** | AES-GCM | Modify ciphertext or tag | `AEADBadTagException` |
+| **AEAD-03** | AES-GCM | Change AAD without changing ciphertext | Tag fails |
+| **BIND-01** | ML-DSA | Alter suite/context metadata in signed transcript | Signature fails |
+| **ENV-01** | Runtime | JDK 24 compile preview + run preview | Starts cleanly and all PASS |
+| **ENV-02** | Runtime | Recompile with JDK 25 release 25 | Runs without preview flag |
+| **ENV-03** | Provider | Inspect active algorithm/provider | Matches policy; no silent fallback |
+| **SEC-01** | Logging | Audit stdout and log files | Contains no key material/secrets |
+| **SEC-02** | Failure handling | Run negative tests | Program never marks invalid data as "pass" |
 
-**Nguyên tắc chống false positive:** nếu test đang kỳ vọng `DecapsulateException` hoặc `AEADBadTagException` mà không có exception, test phải **FAIL rõ ràng**, không chạy tiếp rồi in “PASS” trong `finally`. `require(...)` trong ví dụ đã thực hiện điều đó.
+**Anti-false-positive rule:** when a test expects `DecapsulateException` or `AEADBadTagException` and none is thrown, the test must **FAIL explicitly**, rather than continuing and printing "PASS" in `finally`. `require(...)` in the example enforces this.
 
-### Vì sao không dùng `System.out.println(Arrays.toString(secret))`?
+### Why Not Call `System.out.println(Arrays.toString(secret))`?
 
-Bởi có được hai shared secrets giống nhau chưa đủ để **được phép công khai chúng**. Trong test software provider có thể so bytes trực tiếp trong bộ nhớ nhưng không cần log. Khi dùng HSM, keys có thể **non-extractable**, nên thiết kế production nên dựa trên **khả năng dùng key để ký/mã hóa hoặc key confirmation**, không đòi xuất `SecretKey.getEncoded()`.
+Confirming two shared secrets match does not justify **printing them publicly**. Software-provider tests can compare bytes directly in memory without logging them. With HSMs, keys may be **non-extractable**, so production tests should verify **ability to sign/encrypt or perform key confirmation**, rather than demanding `SecretKey.getEncoded()`.
 
-## 10. Phân biệt lỗi API, lỗi mật mã và lỗi tích hợp giao thức
+## 10. Distinguishing API Errors, Crypto Errors, and Protocol Errors
 
-| Quan sát | Nhóm nguyên nhân | Cách xử lý phù hợp |
+| Observation | Root cause category | Appropriate handling |
 | --- | --- | --- |
-| `javac` báo preview API không được bật | **KDF JDK 24 preview** | Dùng `javac --enable-preview --release 24` hoặc chuyển JDK 25+ |
-| Runtime Java 24 từ chối preview class | Thiếu `--enable-preview` | Bật preview **cho JVM 24 khi chạy artifact 24**, không dùng với class preview ở JDK khác |
-| JVM 25/27 không chạy preview class Java 24 | Class file preview ràng buộc version | **Biên dịch lại** ở JDK mới theo final API |
-| `NoSuchAlgorithmException: ML-KEM` | Provider/JDK không cung cấp thuật toán | Xác nhận JDK 24+ và security providers/policy |
-| `NoSuchAlgorithmException: ML-DSA` | Provider không triển khai signature | Kiểm tra JDK và provider thực |
-| `NoSuchAlgorithmException: HKDF-SHA256` | KDF implementation không có/không được đăng ký | Xem JDK preview/final state và provider |
-| `InvalidAlgorithmParameterException` | KDF spec/length hoặc key parameter set không được hỗ trợ | Chọn đúng HKDF/ML-* spec, theo API contract |
-| `InvalidKeyException` khi tạo KEM encapsulator | Sai loại key, key provider không tương thích | Không dùng ML-DSA key làm ML-KEM public key |
-| `DecapsulateException` | KEM ciphertext sai kích thước hoặc lỗi decapsulation | Reject input và dừng handshake/protocol |
-| Decapsulate ciphertext **bị sửa đúng độ dài** vẫn trả secret | **Implicit rejection** của ML-KEM | Không coi đây là xác thực; AEAD/key confirmation phải từ chối |
-| `Signature.verify` trả `false` | Message/signature/key không khớp | Reject; kiểm tra key identity/transcript theo protocol |
-| `SignatureException` | Dữ liệu chữ ký malformed hoặc provider từ chối | Không chuyển thành “verify=true”; log an toàn, reject |
-| `AEADBadTagException` | Sai key/nonce/AAD hoặc ciphertext/tag bị sửa | Reject toàn bản tin, không cung cấp plaintext |
-| `getEncoded() == null` | Provider giữ key không cho export | Dùng crypto operation/key handle, không giả định mọi key exportable |
-| Output ký nhiều lần không giống nhau | Randomized/hedged signature mode, random key pairs | Kiểm tra bằng `verify`, **không** so raw signatures giữa các lần |
-| Sign/verify PASS nhưng peer giả mạo | Public key người ký chưa được xác thực | Bổ sung PKI/trust store/pinning và identity binding |
-| AES-GCM decrypt PASS nhưng protocol có replay | Thiếu session/replay policy | Dùng protocol chuẩn có key schedule, sequence numbers, freshness |
-| Java 24 có ML-KEM nhưng TLS không dùng PQ hybrid | KEM primitive **khác** TLS integration | Kiểm tra JSSE/JDK/vendor, named group và handshake |
+| `javac` reports preview API not enabled | **JDK 24 preview KDF** | Pass `javac --enable-preview --release 24` or move to JDK 25+ |
+| Java 24 runtime rejects preview class | Missing `--enable-preview` | Enable preview **on JVM 24 for 24 artifacts**, never across releases |
+| JVM 25/27 refuses Java 24 preview class | Preview class files bind to version | **Recompile** on newer JDK against final API |
+| `NoSuchAlgorithmException: ML-KEM` | Provider/JDK lacks algorithm | Verify JDK 24+ and security providers/policies |
+| `NoSuchAlgorithmException: ML-DSA` | Provider lacks signature algorithm | Check JDK and active provider |
+| `NoSuchAlgorithmException: HKDF-SHA256` | KDF implementation missing/unregistered | Check JDK preview/final state and providers |
+| `InvalidAlgorithmParameterException` | Unsupported KDF spec/length or parameter set | Supply valid HKDF/ML-* spec per API contract |
+| `InvalidKeyException` creating KEM encapsulator | Wrong key type or incompatible key provider | Never pass an ML-DSA key as an ML-KEM public key |
+| `DecapsulateException` | Wrong-length KEM ciphertext or decapsulation failure | Reject input and abort handshake/protocol |
+| Decapsulating **tampered same-length** ciphertext returns a secret | ML-KEM **implicit rejection** | Never treat as authenticated; AEAD/key confirmation must reject |
+| `Signature.verify` returns `false` | Message/signature/key mismatch | Reject; inspect key identity and transcript per protocol |
+| `SignatureException` | Malformed signature bytes or provider rejection | Never treat as "verify=true"; log safely and reject |
+| `AEADBadTagException` | Wrong key/nonce/AAD or tampered ciphertext/tag | Reject whole message; never expose plaintext |
+| `getEncoded() == null` | Provider keeps key non-extractable | Use crypto operations/key handles; never assume extractability |
+| Repeated signatures differ byte-for-byte | Randomized/hedged signing, fresh key pairs | Verify with `verify`; **never** byte-compare raw signatures |
+| Sign/verify PASS yet peer is spoofed | Signer public key unauthenticated | Add PKI/trust store/pinning and identity binding |
+| AES-GCM decrypt PASS yet protocol suffers replays | Missing session/replay policy | Use a standard protocol with key schedules, sequence numbers, freshness |
+| Java 24 has ML-KEM yet TLS skips PQ hybrid | KEM primitive **is not** TLS integration | Check JSSE/JDK/vendor, named groups, and real handshake |
 
-**Không che giấu khác biệt môi trường** bằng cách bắt `Exception` rồi tự chuyển về thuật toán cổ điển/ít an toàn hơn. Một yêu cầu về post-quantum security phải có **capability negotiation và downgrade policy được định nghĩa**; nếu peer không hỗ trợ, quyết định từ chối hay fallback phải do protocol/security policy quy định.
+**Never mask environment differences** by catching `Exception` and silently falling back to classical/weaker algorithms. Post-quantum security requirements demand **explicit capability negotiation and downgrade policies**; if a peer lacks support, failing vs. falling back is a protocol/security policy decision.
 
-## 11. Lưu ý bảo mật trước khi chuyển từ bài tập sang sản phẩm
+## 11. Security Considerations Before Moving from Lab to Production
 
-### 11.1. Ranh giới của KEM, KDF, chữ ký và AEAD
+### 11.1. Boundaries of KEM, KDF, Signatures, and AEAD
 
-- **ML-KEM** tạo *keying material*, **không phải** mã hóa file/message tùy ý. `encapsulation()` không chứa plaintext.
-- **HKDF** dẫn xuất key từ shared secret, không tự thêm entropy và **không phải** thuật toán password hashing cho mật khẩu người dùng. Với mật khẩu, phải dùng KDF được thiết kế riêng và chính sách bảo mật tương ứng (ví dụ Argon2id hoặc PBKDF2 trong phạm vi tiêu chuẩn được phép).
-- **ML-DSA** cung cấp chữ ký số, không trao đổi khóa hoặc mã hóa dữ liệu. `verify=true` có ý nghĩa nhận dạng **chỉ khi public key thuộc danh tính tin cậy**.
-- **AES-GCM** cung cấp confidentiality và integrity cho ciphertext khi quản lý key/nonce đúng, nhưng không xác nhận nguồn tạo KEM public key.
-- **Static ML-KEM recipient key** không tự cung cấp forward secrecy: nếu private key lâu dài bị lộ, các encapsulations trước đó được ghi lại có thể bị decapsulate. Phải xem xét **ephemeral/hybrid key exchange** và xóa/lifetime keys theo protocol.
+- **ML-KEM** establishes *keying material*, **not** arbitrary file/message encryption. `encapsulation()` does not hold plaintext.
+- **HKDF** derives keys from a shared secret; it adds no entropy and is **not** a password-hashing algorithm. User passwords require dedicated password KDFs and policies (such as Argon2id or PBKDF2 within approved standards).
+- **ML-DSA** provides digital signatures, not key exchange or encryption. `verify=true` authenticates identity **only when the public key is bound to a trusted identity**.
+- **AES-GCM** provides confidentiality and integrity for ciphertext given proper key/nonce management, yet cannot verify the origin of a KEM public key.
+- A **static ML-KEM recipient key** does not provide forward secrecy on its own: if the long-term private key is later compromised, previously recorded encapsulations can be decapsulated. Use **ephemeral/hybrid key exchange** and key lifecycles per protocol.
 
-### 11.2. Nonce và key schedule
+### 11.2. Nonces and Key Schedules
 
-Lab sinh **một AES-256 key và một nonce 12 byte cho đúng một thông điệp**; không lặp cùng nonce với cùng AES-GCM key. Khi hệ thống có nhiều phiên/thông điệp, hãy dùng **nonce construction, sequence numbers, key rotation và giới hạn message count** theo protocol được review. Không đơn giản tạo một random nonce mới vô hạn dưới cùng key rồi bỏ qua birthday-bound collision risk.
+The lab creates **one AES-256 key and one 12-byte nonce for a single message**; never reuse the same nonce with the same AES-GCM key. Multi-message/multi-session systems need **deterministic nonce constructions, sequence numbers, key rotation, and message-count limits** per a reviewed protocol. Never generate unbounded random nonces under one key while ignoring birthday-bound collision limits.
 
-**HKDF domain separation:** thay `CONTEXT` theo vai trò và ứng dụng, và bind phiên bản/suite/transcript theo đặc tả. Nếu cùng KEM secret được dùng để tạo nhiều key, phải có **labels và thông số theo từng mục đích**, tránh dùng lại `info` làm cùng AES key cho hai chiều.
+**HKDF domain separation:** tailor `CONTEXT` by role and application, binding protocol version, suite, and transcript per spec. If one KEM secret derives multiple keys, assign **distinct purpose labels**, avoiding reusing `info` to produce identical AES keys for both directions.
 
-### 11.3. Kích thước, serialization và provider
+### 11.3. Sizes, Serialization, and Providers
 
-- **FIPS raw key sizes khác DER key encodings**. Trong Java, `KeyFactory` có thể dùng `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` nếu provider hỗ trợ; **không cắt offset từ DER** bằng tay.
-- Nếu cần trao đổi public keys/certificates giữa các hệ, dùng **RFC 9935 (03/2026)** về ML-KEM trong certificates và các chuẩn liên quan cho ML-DSA; thử interop với đúng JDK/provider/PKI chain.
-- Test trong bài dùng **SunJCE/SUN software providers của JDK thông dụng**; khi dùng HSM/PKCS#11 hoặc provider tùy chỉnh, behavior/key export và hỗ trợ algorithm có thể khác.
-- **Có implementation FIPS 203/204 không tự đồng nghĩa provider đã được chứng nhận FIPS 140-3**. Compliance đòi module/provider, mode vận hành và giấy chứng nhận riêng.
-- Không đo thời gian benchmark từ một lần chạy học tập rồi khẳng định hiệu năng; key generation, signature, KEM, KDF và AEAD phải được đo độc lập cùng load test thực.
+- **FIPS raw key sizes differ from DER key encodings.** In Java, `KeyFactory` supports `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` when provided; **never slice fixed byte offsets out of DER** manually.
+- For interoperable public keys/certificates across systems, follow **RFC 9935 (03/2026)** for ML-KEM in certificates and related standards for ML-DSA; test interop with the exact JDK/provider/PKI chain.
+- Lab tests rely on **standard JDK SunJCE/SUN software providers**; HSM/PKCS#11 or custom providers can differ in behavior, key extractability, and algorithm support.
+- **Having FIPS 203/204 implementations does not mean the provider holds a FIPS 140-3 certificate.** Compliance requires certified modules/providers, approved modes, and formal validation.
+- Never extrapolate performance from a single educational run; benchmark keygen, signing, KEM, KDF, and AEAD independently under realistic load.
 
-### 11.4. Thiết kế giao thức không thể lấy nguyên từ mã minh họa
+### 11.4. Protocol Design Cannot Be Copied Directly from Demo Code
 
-Bài lab đóng khung transcript bằng **4 byte length prefix** cho từng trường. Đây chỉ là cách loại ambiguity **trong cùng một chương trình**, **không phải wire format đã chuẩn hóa** và không có parser chống DoS cho input mạng.
+The lab frames transcripts with a **4-byte length prefix** per field. That removes ambiguity **within one program**, **not as a standardized wire format** or a DoS-resistant network parser.
 
-Khi xây một hệ thống thật cần ít nhất:
+A real system needs at least:
 
-1. **Định nghĩa protocol suite/version**, tham số ML-KEM/ML-DSA, HKDF và AEAD.
-2. **Xác thực các public keys** trước khi tin cậy: certificate chain, trust store, pinning hoặc trust distribution đã review.
-3. **Giới hạn độ dài mọi frame/input trước khi cấp phát**, kiểm tra algorithm IDs và canonical encodings.
-4. **Bind transcript, danh tính, vai trò, suite và key IDs** vào authentication và key derivation.
-5. **Chống replay và downgrade**, xử lý lỗi đồng nhất, key rotation và revocation.
-6. **Giữ bí mật private/shared/derived keys** trong memory/HSM, không đưa vào log/metrics.
-7. Dùng **TLS 1.3 có hybrid KEM được hỗ trợ và đã thương lượng** hoặc một protocol chuẩn phù hợp, thay vì tự mang chữ ký + ciphertext trên mạng mà không review.
+1. **Defined protocol suite/version**, ML-KEM/ML-DSA parameter sets, HKDF, and AEAD.
+2. **Public key authentication** before trusting keys: certificate chains, trust stores, pinning, or reviewed trust distribution.
+3. **Frame/input length bounds before allocation**, validating algorithm IDs and canonical encodings.
+4. **Binding transcript, identities, roles, suite, and key IDs** into authentication and key derivation.
+5. **Replay and downgrade protection**, uniform error handling, key rotation, and revocation.
+6. **Protection of private/shared/derived keys** in memory/HSM, never logging/exporting them to metrics.
+7. **TLS 1.3 with supported and negotiated hybrid KEM** or another reviewed standard protocol, rather than shipping ad-hoc signature + ciphertext packets over the network.
 
-**Đối chiếu JDK hiện hành:** **JEP 527** tích hợp TLS 1.3 hybrid key exchange vào **SunJSSE JDK 27**, với các nhóm như `X25519MLKEM768` theo **RFC 10024 (08/2026)**; các bản cập nhật LTS có thể backport theo vendor. **JDK 24 có JCA primitive ML-KEM, không đồng nghĩa TLS 1.3 của nó tự đàm phán hybrid.** Khi yêu cầu “post-quantum TLS”, phải xem **named group của kết nối thật**, không chỉ kiểm tra `KEM.getInstance("ML-KEM")`.
+**Current JDK comparison:** **JEP 527** integrates TLS 1.3 hybrid key exchange into **SunJSSE in JDK 27**, including groups like `X25519MLKEM768` per **RFC 10024 (08/2026)**; LTS updates may backport support depending on vendor. **JDK 24 having the ML-KEM JCA primitive does not mean its TLS 1.3 automatically negotiates hybrids.** When "post-quantum TLS" is required, inspect the **actual negotiated named group**, not just `KEM.getInstance("ML-KEM")`.
 
-## 12. Checklist cho người học và người đánh giá bài tập
+## 12. Checklist for Learners and Reviewers
 
-- [ ] Kiểm tra đúng **JDK vendor/version/patch** đang chạy bằng `java --version`.
-- [ ] Khi dùng **JDK 24**, thêm `--enable-preview --release 24` ở `javac` và `--enable-preview` ở JVM vì KDF.
-- [ ] Với **JDK 25+**, biên dịch lại bằng release mới và chạy **không cần preview** chỉ cho KDF.
-- [ ] Có test **RFC 5869 Appendix A.1** so đúng 42 byte OKM.
-- [ ] Dữ liệu mẫu và test vector công khai được tách khỏi **keys/secrets ngẫu nhiên** của phiên thử nghiệm.
-- [ ] Dùng chính xác `NamedParameterSpec.ML_KEM_768` và `ML_DSA_65`, không dựa vào defaults.
-- [ ] Đã phân biệt **ML-KEM encapsulation ciphertext** với **shared secret**.
-- [ ] ML-KEM round-trip ra **32 byte secret** giống nhau; ciphertext **1.088 byte**.
-- [ ] ML-KEM ciphertext sai length bị từ chối; hiểu **implicit rejection** khi sai nội dung đúng length.
-- [ ] ML-DSA-65 tạo **3.309 byte signature**, `verify` đúng cho message gốc.
-- [ ] Sửa message hoặc dùng sai public key làm `Signature.verify` thất bại.
-- [ ] HKDF tạo AES key theo `salt`, `info` và **domain separation**.
-- [ ] AES-GCM dùng nonce **12 byte mới cho mỗi lần mã hóa với một key**, tag **128 bit** và AAD nhất quán.
-- [ ] Round-trip AES-GCM khôi phục đúng UTF-8 plaintext.
-- [ ] Sửa ciphertext hoặc tag khiến **`AEADBadTagException`**; không công bố plaintext khi tag sai.
-- [ ] Signed transcript bao gồm **suite/context, ML-KEM ciphertext, salt, nonce và encrypted payload**.
-- [ ] Không in key bytes/private keys/derived secrets hoặc signature secret material vào logs.
-- [ ] Chương trình có **fail-fast assertions** không phụ thuộc `-ea`, in `ALL TESTS PASS` chỉ khi mọi test đạt.
-- [ ] Đã lưu giới hạn của bài lab: thiếu PKI, replay policy, key rotation và protocol interoperability.
-- [ ] Nếu triển khai sản phẩm mới, ưu tiên **JDK còn được vá bảo mật và protocol được chuẩn hóa**, không giữ API preview của JDK 24.
-- [ ] Đối chiếu FIPS 203/204, RFC 5869, RFC 9935 và tài liệu JCA đúng phiên bản khi cần interop.
+- [ ] Check the active **JDK vendor/version/patch** via `java --version`.
+- [ ] On **JDK 24**, pass `--enable-preview --release 24` to `javac` and `--enable-preview` to the JVM for KDF.
+- [ ] On **JDK 25+**, recompile for the newer release and run **without preview** for KDF alone.
+- [ ] Include **RFC 5869 Appendix A.1** matching all 42 OKM bytes.
+- [ ] Keep sample data and public test vectors separate from **session-random keys/secrets**.
+- [ ] Explicitly specify `NamedParameterSpec.ML_KEM_768` and `ML_DSA_65`, never relying on defaults.
+- [ ] Distinguish **ML-KEM encapsulation ciphertext** from **shared secret**.
+- [ ] ML-KEM round-trip yields identical **32-byte secrets** and a **1,088-byte ciphertext**.
+- [ ] Truncated ML-KEM ciphertext is rejected; understand **implicit rejection** for modified same-length ciphertext.
+- [ ] ML-DSA-65 produces a **3,309-byte signature**, verifying true on the original message.
+- [ ] Tampered message or wrong public key causes `Signature.verify` to return false.
+- [ ] HKDF derives the AES key using `salt`, `info`, and **domain separation**.
+- [ ] AES-GCM uses a **fresh 12-byte nonce per encryption under a key**, **128-bit tag**, and consistent AAD.
+- [ ] AES-GCM round-trip recovers the exact UTF-8 plaintext.
+- [ ] Tampering with ciphertext or tag throws **`AEADBadTagException`**; never expose plaintext on bad tag.
+- [ ] Signed transcript covers **suite/context, ML-KEM ciphertext, salt, nonce, and encrypted payload**.
+- [ ] Never print key bytes, private keys, derived secrets, or signing secret material to logs.
+- [ ] Include **always-on fail-fast assertions** independent of `-ea`, printing `ALL TESTS PASS` only when every test passes.
+- [ ] Document lab limitations: no PKI, replay policy, key rotation, or protocol interoperability.
+- [ ] For new production deployments, prefer a **security-patched JDK and standardized protocols**, not JDK 24 preview APIs.
+- [ ] Cross-check FIPS 203/204, RFC 5869, RFC 9935, and version-matched JCA docs for interoperability.
 
-## 13. Tự kiểm tra: câu hỏi và đáp án ngắn
+## 13. Self-Check: Questions and Short Answers
 
-**1. Vì sao phải bật `--enable-preview` trên JDK 24 nhưng không phải trên JDK 25 cho bài này?**
+**1. Why is `--enable-preview` required on JDK 24 but not on JDK 25 for this lab?**
 
-Vì `javax.crypto.KDF` và `HKDFParameterSpec` được giới thiệu như **preview bởi JEP 478 (Java 24)**, sau đó **final bởi JEP 510 (Java 25)**. Các primitive ML-KEM/ML-DSA **đã được triển khai chính thức trong Java 24**, không phải nguyên nhân phải bật preview.
+Because `javax.crypto.KDF` and `HKDFParameterSpec` were introduced as **preview by JEP 478 (Java 24)** and **finalized by JEP 510 (Java 25)**. The ML-KEM/ML-DSA primitives are **standard implementations in Java 24**, not the reason preview is required.
 
-**2. `KEM.Encapsulated.key()` và `encapsulation()` khác nhau thế nào?**
+**2. How do `KEM.Encapsulated.key()` and `encapsulation()` differ?**
 
-`key()` là **shared secret** cần giữ kín và dùng với KDF; `encapsulation()` là **ciphertext KEM** phải đưa cho receiver để decapsulate. **Không gửi `key().getEncoded()` qua mạng**.
+`key()` is the **shared secret** kept confidential and fed to KDF; `encapsulation()` is the **KEM ciphertext** sent to the receiver for decapsulation. **Never transmit `key().getEncoded()` over the network.**
 
-**3. Vì sao test HKDF so bytes nhưng test ML-DSA phải gọi `verify`?**
+**3. Why does the HKDF test compare bytes while the ML-DSA test calls `verify`?**
 
-HKDF có **known-answer vector xác định** cho bộ input RFC 5869, nên so expected bytes. ML-DSA signatures/key pairs có thể dùng randomness; điều cần kiểm tra là **tính hợp lệ của chữ ký với message và public key**, không phải các lần ký có byte bằng nhau.
+HKDF has a **deterministic known-answer vector** for the RFC 5869 inputs, allowing byte comparison. ML-DSA signatures/key pairs may use randomness; what matters is **signature validity against the message and public key**, not byte equality across runs.
 
-**4. Ciphertext ML-KEM bị sửa nhưng `decapsulate` không ném lỗi: có an toàn không?**
+**4. If ML-KEM ciphertext is modified yet `decapsulate` throws no error, is it safe?**
 
-ML-KEM có **implicit rejection**. Không thể dùng “không exception” làm bằng chứng peer đã xác thực hoặc ciphertext đúng. Phải kiểm tra **AEAD tag, signature/handshake authentication và key confirmation** theo protocol.
+ML-KEM uses **implicit rejection**. Lack of an exception never proves peer authentication or valid ciphertext. Higher layers must verify **AEAD tags, signature/handshake authentication, and key confirmation** per protocol.
 
-**5. Chữ ký ML-DSA hợp lệ có chứng minh sender là người dùng được phép không?**
+**5. Does a valid ML-DSA signature prove the sender is an authorized user?**
 
-Chưa. Receiver cần **public key tin cậy đã được gắn với danh tính**. Nếu tự lấy public key từ dữ liệu attacker gửi, `verify=true` chỉ chứng minh signature khớp khóa ấy.
+No. The receiver needs a **trusted public key already bound to an identity**. If you blindly accept a public key attached by an attacker, `verify=true` only proves the signature matches that key.
 
-**6. KDF có thay cho thuật toán hash password không?**
+**6. Can KDF replace a password hashing algorithm?**
 
-Không. HKDF được thiết kế để dẫn xuất keys từ **input keying material có entropy phù hợp**. Passwords có entropy thấp cần password KDF/chính sách phù hợp, không lấy HKDF một lần làm chuẩn hash password.
+No. HKDF derives keys from **input keying material with sufficient entropy**. Low-entropy passwords require dedicated password KDFs and policies, never a single HKDF pass.
 
-**7. Một bài lab chứa KEM, KDF, ML-DSA và AES-GCM có thể đem thẳng lên Internet như một secure protocol không?**
+**7. Can a lab combining KEM, KDF, ML-DSA, and AES-GCM be deployed directly on the Internet as a secure protocol?**
 
-Không. Nó **chưa có** chuẩn wire format, peer authentication, replay protection, session state, key rotation, failure handling, audit và review giao thức.
+No. It lacks a standardized wire format, peer authentication, replay protection, session state, key rotation, uniform error handling, audits, and protocol review.
 
-**8. Có thể kết luận TLS của Java 24 đã sử dụng ML-KEM qua test này không?**
+**8. Does passing this test prove Java 24's TLS is already using ML-KEM?**
 
-Không. Bài thử **JCA/JCE primitives**; TLS hybrid cần **SunJSSE/provider implementation** hỗ trợ named groups và kiểm tra handshake trên kết nối thật.
+No. This tests **JCA/JCE primitives**; hybrid TLS requires **SunJSSE/provider support** for named groups and verification on a real TLS handshake.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Bài thực hành tạo ra **ba nhóm bằng chứng độc lập**: một **kết quả xác định** từ **HKDF RFC 5869**, các **bất biến và round-trip** của **ML-KEM**, cùng **chữ ký hợp lệ/không hợp lệ** của **ML-DSA**. Khi kết hợp chúng với **AES-GCM**, người học có thể kiểm tra việc giữ bí mật shared secret, dẫn xuất khóa theo ngữ cảnh, xác thực transcript và phát hiện ciphertext bị sửa **mà không cần in ra bất kỳ khóa bí mật nào**.
+This lab produces **three independent lines of evidence**: a **deterministic match** against **HKDF RFC 5869**, **invariants and round-trip matching** for **ML-KEM**, and **valid/invalid signature checks** for **ML-DSA**. Combined with **AES-GCM**, learners practice keeping shared secrets private, deriving context-bound keys, authenticating transcripts, and detecting tampered ciphertexts **without ever printing a secret key**.
 
-Kiến thức còn áp dụng hiện nay là **sử dụng JCA/JCE providers, tiêu chuẩn FIPS 203/204, HKDF theo RFC 5869, API KDF đã final ở JDK 25 và kiểm tra lỗi tại các lớp authentication phù hợp**. Không nên giữ dependency vào **preview KDF JDK 24** hay dùng code lab để tự thiết kế một giao thức production.
+The enduring skills are **using JCA/JCE providers, FIPS 203/204 standards, RFC 5869 HKDF, the finalized JDK 25 KDF API, and verifying failures at proper authentication layers**. Do not retain dependencies on **JDK 24 preview KDF** or turn lab code into a homegrown production protocol.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 478 — Key Derivation Function API (Preview)](https://openjdk.org/jeps/478) — KDF trong Java 24 là **preview**.
-- [JEP 510 — Key Derivation Function API](https://openjdk.org/jeps/510) — **final trong JDK 25**, giữ nguyên API từ preview JDK 24.
-- [JEP 496 — Quantum-Resistant Module-Lattice-Based Key-Encapsulation Mechanism](https://openjdk.org/jeps/496) — ML-KEM trong Java 24.
-- [JEP 497 — Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm](https://openjdk.org/jeps/497) — ML-DSA trong Java 24.
-- [Oracle JDK 24 — KDF](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KDF.html) — preview contract, `deriveData`, `deriveKey` và provider selection.
+- [JEP 478 — Key Derivation Function API (Preview)](https://openjdk.org/jeps/478) — KDF in Java 24 is **preview**.
+- [JEP 510 — Key Derivation Function API](https://openjdk.org/jeps/510) — **final in JDK 25**, keeping the JDK 24 preview API unchanged.
+- [JEP 496 — Quantum-Resistant Module-Lattice-Based Key-Encapsulation Mechanism](https://openjdk.org/jeps/496) — ML-KEM in Java 24.
+- [JEP 497 — Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm](https://openjdk.org/jeps/497) — ML-DSA in Java 24.
+- [Oracle JDK 24 — KDF](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KDF.html) — preview contract, `deriveData`, `deriveKey`, and provider selection.
 - [Oracle JDK 24 — HKDFParameterSpec](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.html) — `ofExtract()`, `addIKM()`, `addSalt()`, `thenExpand()`.
 - [Oracle JDK 24 — KEM](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.html) — encapsulator/decapsulator.
-- [Oracle JDK 24 — KEM.Encapsulator](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Encapsulator.html) — `encapsulationSize()`, `secretSize()` và `encapsulate()`.
-- [Oracle JDK 24 — KEM.Decapsulator](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Decapsulator.html) — `decapsulate()` và `DecapsulateException`.
-- [Oracle JDK 24 — NamedParameterSpec](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html) — các hằng ML-KEM và ML-DSA.
-- [Oracle JDK 24 — Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html) — algorithm names chuẩn cho KDF/KEM/Signature.
-- [Oracle JDK 24 — JDK Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html) — support ML-KEM, ML-DSA và HKDF providers.
-- [Oracle JDK 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — compile/run flags cho preview.
-- [Oracle JDK 25 — KDF](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html) — API đã **final**.
-- [Inside Java — JDK 24 Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/) — JEP 496/497 và cách dùng signatures.
-- [Inside Java — JDK 25 Security Enhancements](https://inside.java/2025/09/24/jdk25-security-enhancements/) — xác nhận KDF final ở JDK 25, không thay API.
-- [NIST FIPS 203 — ML-KEM](https://csrc.nist.gov/pubs/fips/203/final) — ba parameter sets và kích thước ciphertext.
-- [NIST FIPS 204 — ML-DSA](https://csrc.nist.gov/pubs/fips/204/final) — ba parameter sets và kích thước chữ ký.
-- [RFC 5869 — HKDF](https://www.rfc-editor.org/rfc/rfc5869.html) — **Appendix A.1** bộ dữ liệu IKM/salt/info, PRK và OKM được dùng trong lab.
-- [RFC 9935 — ML-KEM in Certificates](https://www.rfc-editor.org/rfc/rfc9935.html) — biểu diễn key theo PKIX và OIDs (xuất bản 2026).
-- [RFC 10024 — Post-Quantum Traditional Hybrid Key Agreement for TLS 1.3](https://www.rfc-editor.org/rfc/rfc10024.html) — các nhóm hybrid TLS 1.3 (2026).
-- [JEP 527 — Post-Quantum Hybrid Key Exchange for TLS 1.3](https://openjdk.org/jeps/527) — tích hợp TLS hybrid trong JDK 27.
-- [RFC 5116 — Authenticated Encryption with Associated Data](https://www.rfc-editor.org/rfc/rfc5116.html) — mô hình nonce/AAD/AEAD để giải thích các phép kiểm tra GCM.
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — chọn JDK được hỗ trợ và cập nhật bảo mật.
+- [Oracle JDK 24 — KEM.Encapsulator](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Encapsulator.html) — `encapsulationSize()`, `secretSize()`, and `encapsulate()`.
+- [Oracle JDK 24 — KEM.Decapsulator](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Decapsulator.html) — `decapsulate()` and `DecapsulateException`.
+- [Oracle JDK 24 — NamedParameterSpec](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html) — ML-KEM and ML-DSA constants.
+- [Oracle JDK 24 — Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html) — standard algorithm names for KDF/KEM/Signature.
+- [Oracle JDK 24 — JDK Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html) — ML-KEM, ML-DSA, and HKDF provider support.
+- [Oracle JDK 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — compile/run flags for preview.
+- [Oracle JDK 25 — KDF](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html) — **final** API.
+- [Inside Java — JDK 24 Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/) — JEP 496/497 and signature usage.
+- [Inside Java — JDK 25 Security Enhancements](https://inside.java/2025/09/24/jdk25-security-enhancements/) — confirms KDF finalized in JDK 25 without API changes.
+- [NIST FIPS 203 — ML-KEM](https://csrc.nist.gov/pubs/fips/203/final) — three parameter sets and ciphertext sizes.
+- [NIST FIPS 204 — ML-DSA](https://csrc.nist.gov/pubs/fips/204/final) — three parameter sets and signature sizes.
+- [RFC 5869 — HKDF](https://www.rfc-editor.org/rfc/rfc5869.html) — **Appendix A.1** IKM/salt/info, PRK, and OKM test vector used in the lab.
+- [RFC 9935 — ML-KEM in Certificates](https://www.rfc-editor.org/rfc/rfc9935.html) — PKIX key representation and OIDs (published 2026).
+- [RFC 10024 — Post-Quantum Traditional Hybrid Key Agreement for TLS 1.3](https://www.rfc-editor.org/rfc/rfc10024.html) — TLS 1.3 hybrid groups (2026).
+- [JEP 527 — Post-Quantum Hybrid Key Exchange for TLS 1.3](https://openjdk.org/jeps/527) — hybrid TLS integration in JDK 27.
+- [RFC 5116 — Authenticated Encryption with Associated Data](https://www.rfc-editor.org/rfc/rfc5116.html) — nonce/AAD/AEAD model explaining the GCM checks.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — selecting supported JDKs and security updates.

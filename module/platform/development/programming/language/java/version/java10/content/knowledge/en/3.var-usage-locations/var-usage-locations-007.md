@@ -1,22 +1,22 @@
-# Giới hạn của `var` trong tham số `catch` (Java 10 và JDK hiện đại)
+# Restrictions on `var` in `catch` Parameters (Java 10 and Modern JDKs)
 
-## 1. Quy tắc cần nhớ
+## 1. Rule to Remember
 
-**Không được khai báo tham số của `catch` bằng `var`.** Cú pháp `catch (var ex)` là lỗi biên dịch trong Java 10 và vẫn không hợp lệ trên các phiên bản Java hiện đại. Đây là một giới hạn của tính năng **local-variable type inference** (suy luận kiểu biến cục bộ) được giới thiệu trong Java 10.
+**You cannot declare a `catch` parameter using `var`.** The syntax `catch (var ex)` is a compile-time error in Java 10 and remains invalid in modern Java releases. This is a restriction of the **local-variable type inference** feature introduced in Java 10.
 
 ```java
-// KHÔNG HỢP LỆ — chỉ minh họa lỗi, đừng đặt trong chương trình thực thi.
+// INVALID — error illustration only, do not place in a runnable program.
 try {
     Integer.parseInt("abc");
-} catch (var ex) {                // Lỗi biên dịch: var không được dùng làm kiểu của catch.
+} catch (var ex) {                // Compile-time error: var cannot be used as the catch type.
     System.out.println(ex.getMessage());
 }
 ```
 
-Cần khai báo **kiểu ngoại lệ cụ thể** hoặc **nhiều kiểu ngoại lệ tường minh** bằng multi-catch:
+You must declare a **specific exception type** or **multiple explicit exception types** using multi-catch:
 
 ```java
-// HỢP LỆ — catch một kiểu ngoại lệ.
+// VALID — catching a single exception type.
 try {
     Integer.parseInt("abc");
 } catch (NumberFormatException ex) {
@@ -25,7 +25,7 @@ try {
 ```
 
 ```java
-// HỢP LỆ — multi-catch, khi try có thể ném cả hai kiểu ngoại lệ.
+// VALID — multi-catch, when the try block can throw both exception types.
 try {
     readNumber();
 } catch (java.io.IOException | NumberFormatException ex) {
@@ -33,61 +33,61 @@ try {
 }
 ```
 
-Trong ví dụ multi-catch vừa nêu, `readNumber()` là tên phương thức minh họa, có thể ném `IOException` hoặc `NumberFormatException`; đoạn này **không phải một chương trình độc lập**. Phần lab phía dưới cung cấp tệp đầy đủ có thể chạy.
+In the multi-catch example above, `readNumber()` is an illustrative method name that could throw `IOException` or `NumberFormatException`; this snippet is **not a standalone program**. The lab section below provides a complete runnable file.
 
-## 2. Vì sao `catch (var ex)` không hợp lệ?
+## 2. Why Is `catch (var ex)` Invalid?
 
-`var` cho phép compiler suy luận **kiểu tĩnh** từ biểu thức khởi tạo của biến cục bộ, chẳng hạn `var count = 5;` được suy luận là `int`. Nó không biến Java thành ngôn ngữ có kiểu động và không có nghĩa là “chấp nhận mọi kiểu”.
+`var` lets the compiler infer a **static type** from a local variable's initializer expression, such as `var count = 5;` being inferred as `int`. It does not turn Java into a dynamically typed language and does not mean "accept any type."
 
-Tham số của `catch` thuộc loại *exception parameter*, không phải khai báo biến cục bộ có initializer. Cú pháp ngôn ngữ yêu cầu:
+A `catch` parameter is an *exception parameter*, not a local variable declaration with an initializer. The language syntax requires:
 
 ```text
 catch (ExceptionType ex) { ... }
 catch (TypeA | TypeB ex) { ... }
 ```
 
-`ExceptionType`, `TypeA`, `TypeB` phải là kiểu lớp có thể bắt ngoại lệ (là `Throwable` hoặc lớp con). Compiler cần các kiểu tường minh đó để xác định ngoại lệ nào được bắt, kiểm tra ngoại lệ checked và phát hiện những nhánh `catch` không thể tới được. Không có một biểu thức khởi tạo tại vị trí tham số `catch` để `var` suy luận kiểu.
+`ExceptionType`, `TypeA`, and `TypeB` must be catchable class types (`Throwable` or a subclass). The compiler needs those explicit types to determine which exceptions are caught, check checked exceptions, and detect unreachable `catch` branches. There is no initializer expression at the `catch` parameter position for `var` to infer a type from.
 
-Theo Java Language Specification, `CatchFormalParameter` sử dụng `CatchType` là một kiểu lớp hoặc một union của nhiều kiểu lớp. `var` không thuộc cú pháp đó. Vì vậy, không tồn tại lựa chọn compiler nào để tự “đoán” kiểu trong `catch (var ex)` dựa trên các câu lệnh trong `try`.
+According to the Java Language Specification, `CatchFormalParameter` uses a `CatchType` which is either a single class type or a union of class types. `var` is not part of that grammar. Therefore, no compiler option exists to automatically "guess" the type in `catch (var ex)` from statements inside `try`.
 
-### Bảng phân biệt các vị trí
+### Table Distinguishing Positions
 
-| Vị trí | Ví dụ | Hợp lệ? | Giải thích |
+| Position | Example | Valid? | Explanation |
 | --- | --- | --- | --- |
-| Tham số `catch` | `catch (var ex)` | **Không** | `catch` bắt buộc khai báo kiểu ngoại lệ. |
-| Tham số `catch` một kiểu | `catch (IOException ex)` | **Có** | Kiểu ngoại lệ được khai báo tường minh. |
-| Tham số multi-catch | `catch (IOException \| NumberFormatException ex)` | **Có** | Khai báo một tập kiểu ngoại lệ hợp lệ, không phải suy luận `var`. |
-| Biến bên trong khối `catch` | `var message = ex.getMessage();` | **Có** | Đây là khai báo biến cục bộ **có initializer**; kiểu suy luận là `String`, dù giá trị thực có thể `null`. |
-| Biến tài nguyên trong `try-with-resources` | `try (var reader = new BufferedReader(...))` | **Có** | Đây là biến resource có initializer, được phép suy luận kiểu. |
-| Biến cục bộ trong `try` | `var number = Integer.parseInt("42");` | **Có** | Biểu thức khởi tạo xác định kiểu `int`. |
+| `catch` parameter | `catch (var ex)` | **No** | `catch` requires declaring exception type(s). |
+| Single-type `catch` parameter | `catch (IOException ex)` | **Yes** | Exception type is explicitly declared. |
+| Multi-catch parameter | `catch (IOException \| NumberFormatException ex)` | **Yes** | Declares a valid union of exception types, not `var` inference. |
+| Variable inside a `catch` block | `var message = ex.getMessage();` | **Yes** | This is a local variable declaration **with an initializer**; inferred type is `String`, even though the runtime value may be `null`. |
+| Resource variable in `try-with-resources` | `try (var reader = new BufferedReader(...))` | **Yes** | This is a resource variable with an initializer, where type inference is allowed. |
+| Local variable inside `try` | `var number = Integer.parseInt("42");` | **Yes** | The initializer determines type `int`. |
 
-Hai vị trí dễ nhầm nhất là **tham số `catch`** và **biến trong thân `catch`**:
+The two easiest positions to confuse are the **`catch` parameter** and a **variable inside the `catch` body**:
 
 ```java
 try {
     Integer.parseInt("not-a-number");
-} catch (NumberFormatException ex) {     // Phải viết kiểu cụ thể.
-    var errorType = ex.getClass().getSimpleName(); // Được phép: biến cục bộ.
+} catch (NumberFormatException ex) {     // Must write a specific type.
+    var errorType = ex.getClass().getSimpleName(); // Allowed: local variable.
     System.out.println(errorType);
 }
 ```
 
-Lệnh trên in `NumberFormatException`. Lưu ý rằng các đoạn ví dụ ngắn ở phần này mô tả mã **trong một phương thức**; chương trình hoàn chỉnh xuất hiện ở phần tiếp theo.
+The code above prints `NumberFormatException`. Note that the short snippets in this section illustrate code **inside a method**; the complete program appears in the next section.
 
-## 3. Lab chạy được: uni-catch, multi-catch và `var` đúng vị trí
+## 3. Runnable Lab: Single-Catch, Multi-Catch, and `var` in the Right Places
 
-### 3.1. Chuẩn bị
+### 3.1. Preparation
 
-Dùng JDK hiện đại còn được nhà cung cấp bảo trì (ví dụ một bản phân phối JDK 21 hoặc 25 LTS có cập nhật bảo mật). Mọi cú pháp chính trong lab đều phù hợp từ Java 10; không yêu cầu cài lại JDK 10 đã cũ. Kiểm tra môi trường:
+Use a modern, vendor-supported JDK (such as a JDK 21 or 25 LTS distribution with security updates). All key syntax in the lab has been compatible since Java 10; reinstalling an outdated JDK 10 is unnecessary. Check your environment:
 
 ```bash
 java -version
 javac -version
 ```
 
-Lưu mã dưới đây vào **`CatchVarLimits.java`**. Tên tệp phải khớp với tên `public class`.
+Save the code below to **`CatchVarLimits.java`**. The filename must match the `public class` name.
 
-### 3.2. Chương trình hoàn chỉnh
+### 3.2. Complete Program
 
 ```java
 public class CatchVarLimits {
@@ -109,13 +109,13 @@ public class CatchVarLimits {
     }
 
     private static void process(String input, boolean failRead) {
-        // var ở đây hợp lệ: reader là biến tài nguyên có initializer.
+        // var is valid here: reader is a resource variable with an initializer.
         try (var reader = new java.io.BufferedReader(newReader(input, failRead))) {
             var line = reader.readLine();
             var value = Integer.parseInt(line);
             System.out.println("OK: " + value);
         } catch (java.io.IOException | NumberFormatException ex) {
-            // var ở đây hợp lệ: kind là biến cục bộ trong thân catch.
+            // var is valid here: kind is a local variable inside the catch body.
             var kind = ex.getClass().getSimpleName();
             System.out.println("HANDLED: " + kind);
         }
@@ -126,7 +126,7 @@ public class CatchVarLimits {
             return new java.io.StringReader(input);
         }
 
-        // Chỉ để mô phỏng lỗi đọc dữ liệu, không cần tệp ngoài.
+        // Only to simulate a read error without requiring an external file.
         return new java.io.Reader() {
             @Override
             public int read(char[] buf, int off, int len) throws java.io.IOException {
@@ -141,14 +141,14 @@ public class CatchVarLimits {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac CatchVarLimits.java
 java CatchVarLimits
 ```
 
-### 3.3. Kết quả chuẩn (stdout)
+### 3.3. Standard Output (stdout)
 
 ```text
 SINGLE: NumberFormatException
@@ -157,31 +157,31 @@ HANDLED: NumberFormatException
 HANDLED: IOException
 ```
 
-**Giải thích từng lời gọi:**
+**Explanation of each call:**
 
-1. `demoSingle()`: `Integer.parseInt("unknown")` ném `NumberFormatException`, và `catch (NumberFormatException ex)` bắt đúng ngoại lệ. `var exceptionName` được chấp nhận vì có initializer trong **thân** `catch`.
-2. `process("42", false)`: `StringReader` đọc chuỗi `"42"`, parse thành công, in `OK: 42`. Không chạy nhánh `catch`.
-3. `process("abc", false)`: đọc được `"abc"` nhưng `Integer.parseInt` ném `NumberFormatException`, được multi-catch xử lý.
-4. `process("99", true)`: một `Reader` mô phỏng ném `IOException` khi đọc, nên multi-catch bắt ngoại lệ này và in `HANDLED: IOException`. Không phải phụ thuộc tệp có sẵn hoặc hệ điều hành.
+1. `demoSingle()`: `Integer.parseInt("unknown")` throws `NumberFormatException`, and `catch (NumberFormatException ex)` catches that exact exception. `var exceptionName` is accepted because it has an initializer inside the `catch` **body**.
+2. `process("42", false)`: `StringReader` reads `"42"`, parses successfully, and prints `OK: 42`. No `catch` branch runs.
+3. `process("abc", false)`: reads `"abc"`, then `Integer.parseInt` throws `NumberFormatException`, handled by the multi-catch.
+4. `process("99", true)`: a simulated `Reader` throws `IOException` on read, so the multi-catch catches it and prints `HANDLED: IOException`. No external file or OS-specific dependency is needed.
 
-Trong `try (var reader = ...)`, compiler suy luận `reader` là `BufferedReader` vì initializer trả về đối tượng `BufferedReader`. Trong `catch (IOException | NumberFormatException ex)`, compiler biết **hai kiểu ngoại lệ được bắt** nhờ khai báo union; đây không phải là suy luận kiểu `var`. Biến `kind` lại là biến cục bộ bình thường, được suy luận là `String`.
+In `try (var reader = ...)`, the compiler infers `reader` as `BufferedReader` because the initializer returns a `BufferedReader` object. In `catch (IOException | NumberFormatException ex)`, the compiler knows **both caught exception types** from the union declaration; this is not `var` type inference. Meanwhile, `kind` is a normal local variable inferred as `String`.
 
-## 4. Chọn cách khai báo `catch` phù hợp
+## 4. Choosing an Appropriate `catch` Declaration
 
-### 4.1. Catch theo kiểu cụ thể
+### 4.1. Catching a Specific Type
 
 ```java
 try {
     var number = Integer.parseInt("oops");
     System.out.println(number);
 } catch (NumberFormatException ex) {
-    System.out.println("Đầu vào không phải số nguyên hợp lệ");
+    System.out.println("Input is not a valid integer");
 }
 ```
 
-Đây là cách thường nên chọn khi biết rõ thao tác có thể lỗi thế nào. Nó giữ chính xác ngữ nghĩa xử lý và không che các lỗi không liên quan. Không cần ép kiểu `ex` khi đã khai báo rõ `NumberFormatException`.
+This is usually the preferred option when you know clearly how an operation can fail. It preserves exact handling semantics and avoids masking unrelated errors. No cast on `ex` is needed when `NumberFormatException` is explicitly declared.
 
-### 4.2. Multi-catch khi nhiều ngoại lệ có chung cách xử lý
+### 4.2. Multi-Catch When Multiple Exceptions Share Handling Logic
 
 ```java
 try {
@@ -191,24 +191,24 @@ try {
 }
 ```
 
-`runOperation()` và `logFailure(ex)` là **tên hàm minh họa**, chưa được khai báo trong đoạn trên; chỉ sử dụng cấu trúc này khi thao tác bên trong `try` có thể ném các kiểu checked exception tương ứng.
+`runOperation()` and `logFailure(ex)` are **illustrative method names**, not declared in the snippet above; only use this structure when operations inside `try` can throw the corresponding checked exception types.
 
-Multi-catch giúp tránh lặp lại phần xử lý khi những kiểu ngoại lệ **không có quan hệ kế thừa trực tiếp với nhau** cần được xử lý giống nhau. Trong lab, `IOException` và `NumberFormatException` là ví dụ hợp lệ. Tham số multi-catch có kiểu tĩnh là kiểu chung do Java xác định từ các nhánh union, vì vậy các phương thức dùng trực tiếp trên `ex` cần có trong kiểu chung. `getMessage()` và `getClass()` dùng được cho các ngoại lệ đó.
+Multi-catch avoids duplicating handling code when exception types with **no direct inheritance relationship between them** need identical handling. In the lab, `IOException` and `NumberFormatException` are a valid example. A multi-catch parameter has a static type equal to the common type determined by Java from the union alternatives, so methods called directly on `ex` must exist on that common type. `getMessage()` and `getClass()` are available for those exceptions.
 
-Một tham số multi-catch được coi như **`final`**: không thể gán lại `ex` trong thân `catch`. Đây là quy tắc của multi-catch, không liên quan đến `var`:
+A multi-catch parameter is treated as **`final`**: you cannot reassign `ex` inside the `catch` body. This is a multi-catch rule, unrelated to `var`:
 
 ```java
-// KHÔNG HỢP LỆ — đoạn dưới để minh họa lỗi gán lại biến multi-catch.
+// INVALID — snippet below illustrates the error of reassigning a multi-catch variable.
 try {
     operationThatMayThrow();
 } catch (java.io.IOException | NumberFormatException ex) {
-    ex = new java.io.IOException("replacement"); // Lỗi biên dịch: ex là final ngầm định.
+    ex = new java.io.IOException("replacement"); // Compile-time error: ex is implicitly final.
 }
 ```
 
-`operationThatMayThrow()` chỉ là placeholder của ví dụ lỗi, không phải phương thức độc lập. Với uni-catch thông thường, biến không tự động `final`, nhưng vẫn nên tránh thay tham chiếu ngoại lệ vì làm khó theo dõi nguyên nhân gốc.
+`operationThatMayThrow()` is only a placeholder for the error example, not a standalone method. With a normal single-catch, the variable is not automatically `final`, yet you should still avoid replacing the exception reference as it obscures the root cause.
 
-### 4.3. `catch (Exception ex)` hợp lệ nhưng cần thận trọng
+### 4.3. `catch (Exception ex)` Is Valid but Requires Caution
 
 ```java
 try {
@@ -218,26 +218,26 @@ try {
 }
 ```
 
-Hai hàm `runTask()` và `reportFailure(ex)` là minh họa. `Exception` là một kiểu tường minh hợp lệ, nhưng bắt quá rộng có thể gom nhiều lỗi vào cùng một cách xử lý không thích hợp. Trong mã ứng dụng, ưu tiên kiểu cụ thể hoặc multi-catch của những ngoại lệ thật sự có cùng chính sách xử lý; nếu bắt rộng ở biên tầng ứng dụng, phải có chiến lược log, chuyển đổi hoặc truyền lỗi phù hợp.
+`runTask()` and `reportFailure(ex)` are illustrative. `Exception` is a valid explicit type, yet catching too broadly can lump unrelated failures into an inappropriate handler. In application code, prefer specific types or a multi-catch of exceptions that genuinely share the same handling policy; if catching broadly at an application layer boundary, have a proper logging, translation, or propagation strategy.
 
-## 5. Những lỗi biên dịch hay gặp
+## 5. Common Compile-Time Errors
 
-| Mã | Vấn đề | Cách sửa |
+| Code | Problem | Fix |
 | --- | --- | --- |
-| `catch (var ex)` | `var` không được phép tại vị trí catch formal parameter. | `catch (NumberFormatException ex)` hoặc kiểu phù hợp. |
-| `catch (IOException \| Exception ex)` | `IOException` là lớp con của `Exception`, union chứa hai lựa chọn chồng lấn. | Chọn `Exception` một mình nếu thực sự cần bắt rộng, hoặc liệt kê hai loại không cùng nhánh kế thừa. |
-| `catch (IllegalArgumentException \| NumberFormatException ex)` | `NumberFormatException` kế thừa `IllegalArgumentException`, union không hợp lệ. | Chỉ dùng `IllegalArgumentException`, hoặc tách cách xử lý với thứ tự cụ thể trước. |
-| `catch (String ex)` | `String` không phải `Throwable` hay lớp con. | Chọn một kiểu ngoại lệ hợp lệ. |
-| `catch (Exception ex) ... catch (IOException ex)` | Nhánh `IOException` đứng sau `Exception` đã bắt được mọi `IOException`, nên không tới được. | Đặt nhánh cụ thể trước nhánh tổng quát. |
-| Gán lại `ex` trong multi-catch | Tham số multi-catch là `final` ngầm định. | Dùng biến khác khi cần dữ liệu mới; giữ `ex` cho thông tin lỗi. |
+| `catch (var ex)` | `var` is not permitted in the catch formal parameter position. | `catch (NumberFormatException ex)` or an appropriate type. |
+| `catch (IOException \| Exception ex)` | `IOException` is a subclass of `Exception`; the union contains overlapping alternatives. | Use `Exception` alone if you truly need broad catching, or list unrelated types. |
+| `catch (IllegalArgumentException \| NumberFormatException ex)` | `NumberFormatException` extends `IllegalArgumentException`; invalid union. | Catch only `IllegalArgumentException`, or separate handlers with the specific one first. |
+| `catch (String ex)` | `String` is not `Throwable` or a subclass. | Choose a valid exception type. |
+| `catch (Exception ex) ... catch (IOException ex)` | The `IOException` branch after `Exception` is unreachable because `Exception` already catches all `IOException`s. | Place specific branches before general ones. |
+| Reassigning `ex` in multi-catch | Multi-catch parameters are implicitly `final`. | Use another variable for new data; keep `ex` for error details. |
 
-**Phân biệt checked và unchecked:** `IOException` là checked exception; một nhánh `catch(IOException ex)` phải tương ứng với khả năng ném ngoại lệ checked từ `try` theo quy tắc biên dịch của Java. `NumberFormatException` là unchecked exception (kế thừa `RuntimeException`). Những quy tắc này giải thích vì sao việc khai báo kiểu ở `catch` mang ý nghĩa kiểm tra mã, không chỉ là chỗ đặt tên cho đối tượng ngoại lệ.
+**Distinguishing checked and unchecked:** `IOException` is a checked exception; a `catch (IOException ex)` branch must correspond to the possibility of throwing that checked exception from `try` under Java's compilation rules. `NumberFormatException` is an unchecked exception (extending `RuntimeException`). These rules explain why declaring types in `catch` serves compile-time checking, not merely naming the exception object.
 
-**Đừng nhầm với lambda:** Từ Java 11, `var` được phép trong tham số lambda ngầm định kiểu, ví dụ `(var x) -> x + 1` khi có target type. Quy định đó **không mở rộng** sang tham số `catch`. Trọng tâm Java 10 ở đây là giới hạn của local-variable type inference, vẫn còn hiệu lực trên JDK hiện đại.
+**Do not confuse with lambdas:** starting in Java 11, `var` is permitted in implicitly typed lambda parameters, such as `(var x) -> x + 1` when a target type exists. That rule **does not extend** to `catch` parameters. The Java 10 focus here is the restriction on local-variable type inference, which remains in force on modern JDKs.
 
-## 6. Bài tập tự luyện
+## 6. Practice Exercises
 
-**Bài 1 — sửa mã sai.** Cho đoạn:
+**Exercise 1 — Fix invalid code.** Given:
 
 ```java
 try {
@@ -247,38 +247,38 @@ try {
 }
 ```
 
-Sửa **chỉ phần khai báo tham số** để compile được; dự đoán output và giải thích vì sao `var` trong `catch` không được chấp nhận. Đáp án cho phần khai báo là `catch (NumberFormatException err)`; output là `Invalid number`.
+Fix **only the parameter declaration** so it compiles; predict the output and explain why `var` in `catch` is rejected. The answer for the declaration is `catch (NumberFormatException err)`; the output is `Invalid number`.
 
-**Bài 2 — giữ `var` đúng vị trí.** Viết lại phần thân `catch (NumberFormatException err)` để khai báo `var message = err.getMessage();` và in thông điệp lỗi. Xác nhận rằng compiler chấp nhận `var` vì có initializer và biến nằm **bên trong** khối `catch`.
+**Exercise 2 — Keep `var` in the right place.** Rewrite the body of `catch (NumberFormatException err)` to declare `var message = err.getMessage();` and print the error message. Verify that the compiler accepts `var` because it has an initializer and sits **inside** the `catch` block.
 
-**Bài 3 — multi-catch và kế thừa.** Xét hai khai báo sau:
+**Exercise 3 — Multi-catch and inheritance.** Consider these two declarations:
 
 ```java
 catch (java.io.IOException | NumberFormatException ex)
 catch (IllegalArgumentException | NumberFormatException ex)
 ```
 
-Chúng là **các dòng cú pháp rời, dùng để phân tích**, không phải chương trình độc lập. Hãy xác định cái nào hợp lệ và giải thích: dòng thứ nhất có hai kiểu khác nhánh; dòng thứ hai chứa `NumberFormatException` là lớp con của `IllegalArgumentException` nên không hợp lệ.
+These are **isolated syntax lines for analysis**, not standalone programs. Identify which is valid and explain: the first has two types on separate branches; the second includes `NumberFormatException`, a subclass of `IllegalArgumentException`, making it invalid.
 
-**Bài 4 — kiểm thử đủ nhánh.** Chạy lại `CatchVarLimits` rồi thay `process("abc", false)` thành `process("8", false)`. Dự đoán dòng thứ ba sẽ thành `OK: 8`. Giữ lời gọi `process("99", true)` để chứng minh nhánh `IOException` vẫn hoạt động.
+**Exercise 4 — Test all branches.** Re-run `CatchVarLimits` after replacing `process("abc", false)` with `process("8", false)`. Predict that the third line becomes `OK: 8`. Keep the `process("99", true)` call to confirm the `IOException` branch still executes.
 
-**Bài 5 — sửa lỗi sắp xếp handler.** Nếu xử lý riêng `NumberFormatException` và bắt `Exception` cho các lỗi khác, hãy đặt `catch (NumberFormatException ex)` **trước** `catch (Exception ex)`. Giải thích tại sao đảo ngược thứ tự lại làm nhánh cụ thể không thể tới được.
+**Exercise 5 — Fix handler ordering.** If handling `NumberFormatException` separately and catching `Exception` for other errors, place `catch (NumberFormatException ex)` **before** `catch (Exception ex)`. Explain why reversing the order makes the specific branch unreachable.
 
-### Tự đánh giá sau bài
+### Post-Lesson Self-Assessment
 
-- [ ] Giải thích được vì sao `var` không áp dụng cho tham số `catch` từ Java 10 đến JDK hiện đại.
-- [ ] Sửa được `catch (var ex)` thành `catch` khai báo kiểu tường minh phù hợp.
-- [ ] Sử dụng được `var` cho biến cục bộ trong `try`/`catch` và biến resource có initializer.
-- [ ] Phân biệt uni-catch với multi-catch; không ghép trong union hai kiểu có quan hệ cha–con.
-- [ ] Biết multi-catch có tham số `final` ngầm định và biết sắp thứ tự các nhánh `catch`.
-- [ ] Biên dịch/chạy lab, đối chiếu đúng bốn dòng output, hiểu nhánh checked/unchecked.
+- [ ] Can explain why `var` does not apply to `catch` parameters from Java 10 through modern JDKs.
+- [ ] Can replace `catch (var ex)` with a `catch` declaring an appropriate explicit type.
+- [ ] Can use `var` for local variables inside `try`/`catch` and resource variables with initializers.
+- [ ] Can distinguish single-catch from multi-catch and avoid combining types with a parent–child relationship in a union.
+- [ ] Know that multi-catch parameters are implicitly `final` and know how to order `catch` branches.
+- [ ] Compiled/ran the lab, matched all four output lines, and understood the checked/unchecked branches.
 
-## 7. Tóm tắt áp dụng trong code thực tế
+## 7. Summary for Applying in Real Code
 
-Khi review lỗi biên dịch liên quan `catch (var ex)`, hãy tìm loại ngoại lệ mà logic xử lý thực sự cần bắt, rồi khai báo kiểu đó trực tiếp ở tham số `catch`. Nếu nhiều loại ngoại lệ có chung cách xử lý, dùng multi-catch hợp lệ. Có thể tiếp tục dùng `var` trong thân `catch` cho các giá trị được tính từ `ex`, miễn mỗi biến có initializer rõ kiểu. Quy tắc này còn hữu ích trong JDK mới; không cần dùng Java 10 hết vòng đời để thử nghiệm.
+When reviewing compile-time errors involving `catch (var ex)`, identify the exception type that the handling logic actually needs to catch, and declare that type directly in the `catch` parameter. If multiple exception types share the same handling, use a valid multi-catch. You can continue using `var` inside the `catch` body for values computed from `ex`, as long as each variable has a clearly typed initializer. This rule remains applicable in modern JDKs; there is no need to use end-of-life Java 10 to test it.
 
-### Tài liệu chuẩn
+### Standard References
 
-- [OpenJDK JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): phạm vi `var` khi được giới thiệu trong Java 10; loại trừ tham số `catch`.
-- [Oracle – Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): mô tả suy luận kiểu biến cục bộ và các vị trí được phép.
-- [Java Language Specification, `14.20 – The try Statement](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.20): cú pháp `CatchFormalParameter` và `CatchType`, multi-catch, `final` ngầm định.
+- [OpenJDK JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): scope of `var` when introduced in Java 10; exclusion of `catch` parameters.
+- [Oracle – Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): describes local variable type inference and allowed locations.
+- [Java Language Specification, §14.20 – The try Statement](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.20): grammar of `CatchFormalParameter` and `CatchType`, multi-catch, and implicit `final`.

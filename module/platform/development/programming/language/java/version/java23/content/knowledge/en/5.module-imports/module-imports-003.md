@@ -1,47 +1,47 @@
-# Bài toán nhiều package được export từ cùng module
+# Handling Multiple Packages Exported from the Same Module
 
-> **Chương:** Import module — **JAVA_VERSION_JAVA23**. Bài học giải thích vì sao **một module có thể export nhiều package**, cách câu lệnh `import module M;` đưa các kiểu public từ nhiều package vào phạm vi tra cứu, và đặc biệt là bài toán **trùng tên kiểu ngay trong cùng một module**. Ta sẽ dùng ví dụ thực tế từ `java.base`, `java.desktop` và Java Platform Module System (JPMS), đồng thời phân biệt trạng thái **preview ở Java 23** với **API/cú pháp đã final từ Java 25**.
+> **Chapter:** Import module — **JAVA_VERSION_JAVA23**. This lesson explains why **a single module can export multiple packages**, how `import module M;` brings public types from multiple packages into lookup scope, and specifically the problem of **type-name collisions within the very same module**. We will use real examples from `java.base`, `java.desktop`, and the Java Platform Module System (JPMS), while distinguishing the **preview status in Java 23** from the **finalized API/syntax in Java 25+**.
 
-**Cập nhật tháng 11/2026:** Module Import Declarations lần đầu xuất hiện ở **JDK 23 (JEP 476, preview)**, được preview lần hai ở **JDK 24 (JEP 494)** và **trở thành tính năng ngôn ngữ chính thức trong JDK 25 (JEP 511)**; cú pháp tiếp tục được mô tả trong **Java Language Specification của JDK 27, `7.5.5**. Khi phát triển ứng dụng mới trên JDK 25–27, **không cần `--enable-preview`** cho `import module`. Nếu cần hỗ trợ chạy/biên dịch trên JDK 21/23/24 mà không dùng preview, hãy dùng **import từng kiểu hoặc từng package**, chứ không sao chép nguyên hướng dẫn preview cũ.
+**Updated November 2026:** Module Import Declarations first appeared in **JDK 23 (JEP 476, preview)**, had a second preview in **JDK 24 (JEP 494)**, and **became an official language feature in JDK 25 (JEP 511)**; the syntax continues to be specified in the **Java Language Specification for JDK 27, `7.5.5**. When developing new applications on JDK 25–27, **no `--enable-preview`** is needed for `import module`. If you must support compiling/running on JDK 21/23/24 without preview features, use **single-type or package imports** rather than copying old preview instructions verbatim.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **module**, **package** và **public top-level type**.
-2. Hiểu `exports p;`, `exports p to client;`, `opens p;` và `requires m;` giữ các vai trò khác nhau.
-3. Giải thích vì sao `import module java.base;` giúp dùng `List`, `Path`, `Function`, `Collectors`, `Duration` từ **nhiều package được export bởi cùng module**.
-4. Biết `import module` là một **import-on-demand tại compile time**, không phải lệnh load toàn bộ lớp vào bộ nhớ.
-5. Phân biệt `import module java.desktop;` với các import từng package kiểu `import java.awt.*;`.
-6. Phát hiện **hai public type cùng simple name từ hai package được export bởi chính một module**: `javax.swing.text.Element` và `javax.swing.text.html.parser.Element` thuộc `java.desktop`.
-7. Sửa lỗi **ambiguous reference** bằng `single-type-import` hoặc **tên fully qualified**.
-8. Phân biệt xung đột **nội bộ một module** với xung đột do **import nhiều module**, ví dụ `java.awt.List` và `java.util.List`.
-9. Giải thích **exports có điều kiện**, **module readability** và **requires transitive** giới hạn chính xác những kiểu được import.
-10. Biết `import module` **không thay thế `requires`** trong `module-info.java` của named module.
-11. Xác minh các module/exports qua `java --describe-module` và biên dịch ví dụ tích cực/tiêu cực trên JDK phù hợp.
-12. Nhận biết preview class file của JDK 23 không phải artifact tương thích chéo JDK lâu dài.
-13. Thiết kế mã có imports rõ ràng để tránh xung đột khi nâng JDK hoặc dependency.
-14. Đặt kiểm thử phù hợp cho named module, classpath application và custom runtime image.
+1. Distinguish **module**, **package**, and **public top-level type**.
+2. Understand the distinct roles of `exports p;`, `exports p to client;`, `opens p;`, and `requires m;`.
+3. Explain why `import module java.base;` allows using `List`, `Path`, `Function`, `Collectors`, and `Duration` from **multiple packages exported by the same module**.
+4. Know that `import module` is a **compile-time import-on-demand**, not a command that loads every class into memory.
+5. Distinguish `import module java.desktop;` from per-package imports like `import java.awt.*;`.
+6. Identify **two public types sharing the same simple name from two packages exported by the very same module**: `javax.swing.text.Element` and `javax.swing.text.html.parser.Element` in `java.desktop`.
+7. Fix **ambiguous reference** errors using `single-type-import` or **fully qualified names**.
+8. Distinguish **intra-module** collisions from collisions caused by **importing multiple modules**, such as `java.awt.List` and `java.util.List`.
+9. Explain how **qualified exports**, **module readability**, and **`requires transitive`** strictly bound which types are imported.
+10. Know that `import module` **does not replace `requires`** in a named module's `module-info.java`.
+11. Inspect modules/exports via `java --describe-module` and compile positive/negative examples on the appropriate JDK.
+12. Recognize that JDK 23 preview class files are not long-term cross-JDK compatible artifacts.
+13. Structure code with clear imports to avoid collisions across JDK or dependency upgrades.
+14. Write suitable tests for named modules, classpath applications, and custom runtime images.
 
-**Yêu cầu:** Biết Java imports, package và `javac` cơ bản; có **JDK 25+** để chạy các ví dụ **`import module` không preview**. Các đoạn `module-info.java` bổ sung dành cho bài tập JPMS. Không cần GUI, thư viện ngoài hay network service.
+**Prerequisites:** Familiarity with Java imports, packages, and basic `javac`; **JDK 25+** to run the **non-preview `import module`** examples. Additional `module-info.java` snippets are included for JPMS exercises. No GUI, external libraries, or network services are required.
 
-## 2. Vì sao một module thường export nhiều package?
+## 2. Why Does a Module Commonly Export Multiple Packages?
 
-Từ Java 9, JPMS cho phép một module **đóng gói nhiều package có trách nhiệm liên quan** thành một thành phần triển khai.
+Since Java 9, JPMS has allowed a module to **group multiple related packages** into a single deployable unit.
 
-Ví dụ, module `java.base` cung cấp nền tảng Java và export nhiều package:
+For example, the `java.base` module provides Java's foundation and exports numerous packages:
 
-| Package được `java.base` export | Ví dụ public top-level types | Chức năng |
+| Package Exported by `java.base` | Sample Public Top-Level Types | Purpose |
 |---|---|---|
 | `java.util` | `List`, `Map`, `TreeMap` | Collections |
 | `java.util.function` | `Function`, `Predicate` | Functional interfaces |
 | `java.util.stream` | `Stream`, `Collectors` | Stream processing |
-| `java.nio.file` | `Path`, `Files` | File paths và I/O |
-| `java.time` | `Duration`, `LocalDate` | Thời gian |
-| `java.math` | `BigDecimal`, `BigInteger` | Số học |
-| `java.net` | `URI`, `HttpURLConnection` | Mạng cơ bản |
+| `java.nio.file` | `Path`, `Files` | File paths and I/O |
+| `java.time` | `Duration`, `LocalDate` | Date and time |
+| `java.math` | `BigDecimal`, `BigInteger` | Arithmetic |
+| `java.net` | `URI`, `HttpURLConnection` | Basic networking |
 
-Các tên trên là **ví dụ**; `java.base` export nhiều package khác nữa. Không có nghĩa **mọi** package trong một module đều là API công khai: module có thể chứa package **không export**.
+These names are **examples**; `java.base` exports many more packages. Nor does it mean **every** package inside a module is public API: a module can contain **non-exported** packages.
 
 ~~~mermaid
 flowchart TD
@@ -55,7 +55,7 @@ flowchart TD
     D --> I["Stream / Collectors"]
     E --> J["Path"]
     F --> K["Duration"]
-    L["import module java.base;"] --> M["Tra cứu public top-level types<br/>từ các package được export"]
+    L["import module java.base;"] --> M["Look up public top-level types<br/>from exported packages"]
     M --> B
     M --> C
     M --> D
@@ -63,13 +63,13 @@ flowchart TD
     M --> F
 ~~~
 
-**Cốt lõi:** Một module **không phải** một package. Vì thế một dòng `import java.util.*;` **không** import `java.util.stream.Collectors` hay `java.util.function.Function`. Module import được thiết kế để xử lý chính bài toán nhiều package như vậy.
+**Core point:** A module **is not** a package. Consequently, a single `import java.util.*;` **does not** import `java.util.stream.Collectors` or `java.util.function.Function`. Module imports were designed specifically to address this multi-package case.
 
-## 3. Import từng type, từng package và cả module
+## 3. Single-Type, Per-Package, and Whole-Module Imports
 
-Ba cách được dùng để viết source Java:
+Three styles are used in Java source files:
 
-### 3.1. Single-type imports — rõ ràng nhất
+### 3.1. Single-Type Imports — Most Explicit
 
 ~~~java
 import java.util.List;
@@ -81,9 +81,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 ~~~
 
-Ưu điểm là reviewer thấy ngay các kiểu dùng. Nhược điểm là file dùng nhiều phần của cùng module cần nhiều dòng.
+The advantage is that reviewers immediately see which types are used. The drawback is that files using many parts of the same module accumulate many import lines.
 
-### 3.2. Type-import-on-demand — phạm vi một package
+### 3.2. Type-Import-On-Demand — Single-Package Scope
 
 ~~~java
 import java.util.*;
@@ -93,50 +93,50 @@ import java.nio.file.*;
 import java.time.*;
 ~~~
 
-Dấu `*` trong `import java.util.*;` **không bao gồm subpackage** `java.util.stream`; mỗi package cần import riêng. Dùng nhiều wildcard imports cũng có thể dẫn đến trùng simple name.
+The `*` in `import java.util.*;` **does not include subpackages** such as `java.util.stream`; each package must be imported separately. Using multiple wildcard imports can also introduce simple-name collisions.
 
-### 3.3. Single-module-import — phạm vi nhiều package export
+### 3.3. Single-Module-Import — Multiple Exported Packages Scope
 
 ~~~java
 import module java.base;
 ~~~
 
-Từ **JDK 25**, câu lệnh này là cú pháp **final**. Nó làm những public top-level types thuộc các package được `java.base` export trở thành ứng viên tra cứu tên **khi cần**, giúp code dùng `List`, `Function`, `Collectors`, `Path` và `Duration` không phải khai báo từng package.
+Starting in **JDK 25**, this statement is **final** syntax. It makes public top-level types from packages exported by `java.base` candidates for **on-demand** name lookup, allowing code using `List`, `Function`, `Collectors`, `Path`, and `Duration` to avoid declaring each package individually.
 
-| Cú pháp | Phạm vi | Điều không tự động làm |
+| Syntax | Scope | What It Does Not Do Automatically |
 |---|---|---|
-| `import java.util.List;` | Một type cụ thể | Không import mọi type trong `java.util` |
-| `import java.util.*;` | Các accessible types trong một package | Không lấy `java.util.stream.*` |
-| `import module java.base;` | Public top-level types từ các exported packages của module (và một số exports từ transitive readable modules) | **Không** mở package nội bộ, thêm static imports hay tạo dependency `requires` |
-| `import static java.lang.Math.max;` | Một static member | Không thay module import |
+| `import java.util.List;` | One specific type | Does not import every type in `java.util` |
+| `import java.util.*;` | Accessible types in one package | Does not include `java.util.stream.*` |
+| `import module java.base;` | Public top-level types from exported packages of the module (and certain exports from transitively readable modules) | **Does not** open internal packages, add static imports, or create a `requires` dependency |
+| `import static java.lang.Math.max;` | One static member | Does not replace module import |
 
-**Không có `import module java.base.*;`.** Cú pháp đúng chỉ là `import module <module-name>;`.
+**There is no `import module java.base.*;`.** The only valid syntax is `import module <module-name>;`.
 
-### 3.4. “Import-on-demand” không có nghĩa load eager
+### 3.4. "Import-On-Demand" Does Not Mean Eager Loading
 
-Câu lệnh import được compiler dùng để giải **simple name → canonical type name**. Nó không bắt JVM tạo instance `List`, khởi tạo tất cả classes trong module hay cấp phát bộ nhớ cho toàn bộ module lúc startup.
+An import declaration is used by the compiler to resolve **simple name → canonical type name**. It does not force the JVM to instantiate `List`, initialize every class in the module, or allocate memory for the entire module at startup.
 
-- Import **không** tạo phụ thuộc runtime mới chỉ vì file có dòng import.
-- Những class thực sự được tham chiếu và code sử dụng vẫn chịu quy tắc **module readability, package exports và runtime resolution**.
-- Nếu một type chưa bao giờ được tham chiếu, không có lý do coi nó được tải chỉ vì `import module`.
+- Importing **does not** create a new runtime dependency merely because the import line exists in the file.
+- Classes that are actually referenced and executed remain governed by **module readability, package exports, and runtime resolution**.
+- If a type is never referenced, there is no reason to think it is loaded simply because of `import module`.
 
-## 4. Lịch sử JDK 23 → 27: đừng dạy preview như API hiện hành
+## 4. JDK 23 → 27 History: Do Not Teach Preview as Current API
 
-| JDK | Trạng thái Module Import Declarations | Cách dùng đúng |
+| JDK | Status of Module Import Declarations | Proper Usage |
 |---|---|---|
-| **21–22** | Chưa có cú pháp `import module` | Dùng `import p.Type;` hoặc `import p.*;` |
-| **23** | **Preview lần đầu — JEP 476** | Chỉ thử với compiler/runtime **JDK 23** và `--enable-preview` |
-| **24** | **Second Preview — JEP 494** | Chỉ thử với compiler/runtime **JDK 24** và `--enable-preview` |
-| **25** | **Final — JEP 511** | `javac Example.java`, không cần preview |
-| **26–27** | Tính năng **chuẩn, còn được hỗ trợ** | Dùng như một Java language feature bình thường |
+| **21–22** | No `import module` syntax yet | Use `import p.Type;` or `import p.*;` |
+| **23** | **First Preview — JEP 476** | Test only with a **JDK 23** compiler/runtime and `--enable-preview` |
+| **24** | **Second Preview — JEP 494** | Test only with a **JDK 24** compiler/runtime and `--enable-preview` |
+| **25** | **Final — JEP 511** | `javac Example.java`, no preview flags needed |
+| **26–27** | **Standard, actively supported** feature | Use like any ordinary Java language feature |
 
-JDK 24 đã có một số cải tiến/điều chỉnh so với preview Java 23, trong đó có quy tắc import transitive dependencies và mức ưu tiên khi kết hợp module imports với các loại imports khác. **Không suy luận rằng mọi trường hợp biên của JEP 476 giống hoàn toàn JLS JDK 27.**
+JDK 24 introduced several refinements and adjustments over the Java 23 preview, including rules for importing transitive dependencies and precedence when combining module imports with other import forms. **Do not assume every edge case of JEP 476 matches JLS JDK 27 identically.**
 
-Ví dụ trong bài chủ yếu nhắm **JDK 25–27**, không tái tạo API preview lỗi thời. Các lệnh preview lịch sử chỉ được nêu để hiểu source Java 23 cũ và kế hoạch nâng cấp.
+Examples in this lesson target **JDK 25–27** and avoid recreating obsolete preview APIs. Historical preview commands are shown solely to understand older Java 23 source code and upgrade plans.
 
-## 5. Ví dụ 1: một import dùng nhiều package của java.base
+## 5. Example 1: One Import for Multiple Packages in `java.base`
 
-Tạo file **`MultiPackageBase.java`** trên JDK 25+:
+Create **`MultiPackageBase.java`** on JDK 25+:
 
 ~~~java
 import module java.base;
@@ -165,9 +165,9 @@ public class MultiPackageBase {
 }
 ~~~
 
-### Những kiểu đến từ đâu?
+### Where Do These Types Come From?
 
-| Simple name | Fully qualified type | Package |
+| Simple Name | Fully Qualified Type | Package |
 |---|---|---|
 | `List` | `java.util.List` | `java.util` |
 | `Map` | `java.util.Map` | `java.util` |
@@ -177,20 +177,20 @@ public class MultiPackageBase {
 | `Path` | `java.nio.file.Path` | `java.nio.file` |
 | `Duration` | `java.time.Duration` | `java.time` |
 
-Tất cả các package đó đều được **`java.base` export**.
+All of these packages are **exported by `java.base`**.
 
-### Biên dịch và chạy
+### Compiling and Running
 
 ~~~shell
 java --version
 javac --version
 
-# Trên JDK 25+:
+# On JDK 25+:
 javac --release 25 -encoding UTF-8 MultiPackageBase.java
 java MultiPackageBase
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 counts={a=1, m=1, p=1}
@@ -198,41 +198,41 @@ report=summary.txt
 ttl=PT5M
 ~~~
 
-`TreeMap` giữ các key theo thứ tự tự nhiên nên chuỗi `counts` xác định đối với dataset này. `report.getFileName()` tránh phụ thuộc separator `/` hoặc `\` giữa các hệ điều hành.
+`TreeMap` keeps keys in natural order, so the `counts` output is deterministic for this dataset. `report.getFileName()` avoids dependence on `/` vs `\` separators across operating systems.
 
-**Không cần `--enable-preview`.** Nếu compiler là JDK 25/26/27 có hỗ trợ release 25, `--release 25` hợp lệ. Nếu môi trường cần dùng cú pháp này nhưng target **Java 23 stable**, đó là yêu cầu mâu thuẫn: `import module` ở Java 23 vẫn là **preview**, không được đưa vào bộ source target 23 ổn định.
+**No `--enable-preview` is needed.** On a JDK 25/26/27 compiler that supports release 25, `--release 25` is valid. Asking to use this syntax while targeting **stable Java 23** is contradictory: `import module` in Java 23 was still in **preview**, so it cannot be used in a stable target-23 codebase.
 
-### Điều gì nếu chỉ dùng import java.util.*;?
+### What If You Only Used `import java.util.*;`?
 
 ~~~java
 import java.util.*;
 
-// Function, Collectors, Path, Duration không được đưa vào phạm vi
-// chỉ bằng import java.util.*;
+// Function, Collectors, Path, Duration are NOT brought into scope
+// by import java.util.*; alone.
 ~~~
 
-Với cùng chương trình, compiler sẽ không tìm thấy những simple names ngoài `java.util` nếu chưa có imports thích hợp. Đây là lý do module imports hữu ích khi module **export nhiều package liên quan**.
+With the same program, the compiler will fail to find simple names outside `java.util` unless appropriate imports are added. This shows why module imports are helpful when a module **exports multiple related packages**.
 
-## 6. Một module cũng có thể export hai type trùng tên
+## 6. One Module Can Also Export Two Types with the Same Name
 
-Bài toán chính không chỉ là tiết kiệm số dòng `import`. Khi module export nhiều package, **hai package khác nhau có thể chứa các public top-level types trùng simple name**.
+The key issue is not just saving `import` lines. When a module exports multiple packages, **two different packages can contain public top-level types sharing the same simple name**.
 
-Ví dụ trong cùng module **`java.desktop`**:
+For example, within the single module **`java.desktop`**:
 
-| Fully qualified name | Package | Loại |
+| Fully Qualified Name | Package | Kind |
 |---|---|---|
 | `javax.swing.text.Element` | `javax.swing.text` | `public interface` |
 | `javax.swing.text.html.parser.Element` | `javax.swing.text.html.parser` | `public class` |
 
-**Cả hai package đều được `java.desktop` export.** Vì vậy, chỉ một câu lệnh:
+**Both packages are exported by `java.desktop`.** Therefore, even a single statement:
 
 ~~~java
 import module java.desktop;
 ~~~
 
-cũng đủ đưa **hai ứng viên tên `Element`** vào phạm vi on-demand. Nếu source dùng tên đơn `Element` mà không có khai báo/import ưu tiên cao hơn, compiler không thể tự đoán kiểu nào được muốn dùng.
+brings **two `Element` candidates** into on-demand scope. If the source file refers to the simple name `Element` without a higher-precedence declaration or import, the compiler cannot guess which type was intended.
 
-Điều này được **Java Language Specification `7.5.5 (Example 7.5.5-3)** nêu rõ, không phải suy đoán từ cách IDE gợi ý imports.
+This is explicitly documented in **Java Language Specification `7.5.5 (Example 7.5.5-3)**, not inferred from IDE auto-import behavior.
 
 ~~~mermaid
 flowchart TD
@@ -240,21 +240,21 @@ flowchart TD
     M --> Q["exports javax.swing.text.html.parser"]
     P --> A["interface Element"]
     Q --> B["class Element"]
-    I["import module java.desktop;"] --> C["Tên đơn Element"]
+    I["import module java.desktop;"] --> C["Simple name Element"]
     A --> C
     B --> C
-    C --> E["Ambiguous reference nếu dùng Element<br/>mà không làm rõ"]
+    C --> E["Ambiguous reference if Element is used<br/>without disambiguation"]
 ~~~
 
-### Chỉ khi dùng tên mới phát sinh xung đột
+### Collisions Happen Only When the Name Is Used
 
-Chỉ viết `import module java.desktop;` **không tự động là lỗi**, vì cơ chế này import các kiểu **on demand**. Compiler báo ambiguous khi gặp một lần **tham chiếu tới simple name `Element`** mà không có quy tắc ưu tiên xác định một type duy nhất.
+Merely writing `import module java.desktop;` **is not automatically an error**, because this mechanism imports types **on demand**. The compiler reports ambiguity only when it encounters a **reference to the simple name `Element`** without a precedence rule selecting a single type.
 
-Đây là lý do không nên diễn giải “module có trùng tên ⇒ module không import được”. Module vẫn import được; chỉ những tên mơ hồ **được dùng** mới cần xử lý.
+Do not misread this as "modules with duplicate names cannot be imported". The module imports cleanly; only ambiguous names that are **actually referenced** need disambiguation.
 
-## 7. Ví dụ 2 (negative test): trùng Element từ cùng java.desktop
+## 7. Example 2 (Negative Test): `Element` Collision Within `java.desktop` Alone
 
-Tạo file **`ElementAmbiguous.java`**:
+Create **`ElementAmbiguous.java`**:
 
 ~~~java
 import module java.desktop;
@@ -267,13 +267,13 @@ public class ElementAmbiguous {
 }
 ~~~
 
-Biên dịch trên **JDK 25+**:
+Compile on **JDK 25+**:
 
 ~~~shell
 javac --release 25 ElementAmbiguous.java
 ~~~
 
-**Dự kiến:** compiler từ chối với lỗi dạng:
+**Expected:** the compiler rejects it with an error like:
 
 ~~~text
 error: reference to Element is ambiguous
@@ -281,41 +281,41 @@ error: reference to Element is ambiguous
   and class javax.swing.text.html.parser.Element match
 ~~~
 
-Đây là **minh họa nội dung thông báo**, không phải output đã chạy trong bài; đường dẫn, thứ tự và cách diễn đạt phụ thuộc phiên bản compiler.
+This is an **illustrative summary of the message**, not verbatim tool output captured during this lesson; exact paths, order, and wording depend on the compiler version.
 
-### Vì sao phép thử này quan trọng?
+### Why Does This Test Matter?
 
-1. Không có `import module java.base;` hay module import thứ hai.
-2. **Chỉ `java.desktop`** export hai package có một public type tên `Element`.
-3. Cả hai đều là ứng viên import-on-demand.
-4. Một method có tham số `Element` không có đủ thông tin để chọn giữa hai canonical types.
-5. Dù JVM runtime có đủ cả hai classes, **lỗi xảy ra ở compile time** khi giải tên.
+1. There is no `import module java.base;` or second module import.
+2. **`java.desktop` alone** exports two packages containing a public type named `Element`.
+3. Both are on-demand import candidates.
+4. A method taking parameter `Element` lacks enough context to pick between the two canonical types.
+5. Even though the JVM runtime contains both classes, **the error occurs at compile time** during name resolution.
 
-**Không dùng `--enable-preview` để “sửa” lỗi ambiguous** trên JDK 25+: tính năng đã final, lỗi đến từ **name resolution**, không phải thiếu feature gate.
+**Do not use `--enable-preview` to "fix" ambiguous errors** on JDK 25+: the feature is already final, and the error stems from **name resolution**, not a missing feature gate.
 
-## 8. Sửa xung đột bằng một single-type-import
+## 8. Fixing the Collision with a Single-Type Import
 
-Cách rõ ràng nhất khi phần lớn code dùng Swing text `Element` là khai báo import cụ thể:
+The clearest fix when most of the file uses Swing text `Element` is an explicit import:
 
 ~~~java
 import module java.desktop;
 import javax.swing.text.Element;
 ~~~
 
-Một **single-type-import** như `import javax.swing.text.Element;` có **mức ưu tiên cao hơn** module-import-on-demand đối với simple name `Element` trong cùng compilation unit. Khi đó:
+A **single-type import** such as `import javax.swing.text.Element;` takes **higher precedence** than module-import-on-demand for the simple name `Element` in the same compilation unit. As a result:
 
-- `Element` nghĩa là **`javax.swing.text.Element`**.
-- Nếu cũng cần parser element, viết **`javax.swing.text.html.parser.Element`** ở nơi dùng.
-- Không khai báo cả hai bằng **hai single-type imports cùng simple name**, vì điều đó gây lỗi trùng simple import.
+- `Element` means **`javax.swing.text.Element`**.
+- If the parser element is also needed, write **`javax.swing.text.html.parser.Element`** at the point of use.
+- Do not declare both via **two single-type imports with the same simple name**, as that triggers a duplicate single-type import error.
 
-### Ví dụ 3: chương trình hoàn chỉnh sử dụng nhiều package của một module
+### Example 3: Complete Program Using Multiple Packages from One Module
 
-Tạo file **`DesktopPackages.java`**:
+Create **`DesktopPackages.java`**:
 
 ~~~java
 import module java.desktop;
 
-// Chỉ rõ Element mặc định cho code của file này:
+// Specify the default Element for this file:
 import javax.swing.text.Element;
 
 public class DesktopPackages {
@@ -327,13 +327,13 @@ public class DesktopPackages {
         // java.awt.event.KeyEvent:
         int enterCode = KeyEvent.VK_ENTER;
 
-        // javax.swing.text.Element (single-type-import):
+        // javax.swing.text.Element (single-type import):
         Element textElement = null;
 
-        // Cũng trong java.desktop, nhưng package khác:
+        // Also in java.desktop, but a different package:
         javax.swing.text.html.parser.Element parserElement = null;
 
-        // Không mở cửa sổ GUI, có thể chạy headless.
+        // Opens no GUI window; can run headless.
         System.out.println("blue=" + color.getBlue());
         System.out.println("enter=" + enterCode);
         System.out.println("bothNull="
@@ -342,14 +342,14 @@ public class DesktopPackages {
 }
 ~~~
 
-Biên dịch/chạy trên **JDK 25+** có module `java.desktop`:
+Compile and run on **JDK 25+** with module `java.desktop`:
 
 ~~~shell
 javac --release 25 DesktopPackages.java
 java DesktopPackages
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~text
 blue=255
@@ -357,20 +357,20 @@ enter=10
 bothNull=true
 ~~~
 
-### Bốn package/type khác nhau trong một chương trình
+### Four Different Packages/Types in One Program
 
-| Lời gọi | Package | Đến từ |
+| Reference | Package | Origin |
 |---|---|---|
 | `Color.BLUE` | `java.awt` | `import module java.desktop` |
 | `KeyEvent.VK_ENTER` | `java.awt.event` | `import module java.desktop` |
-| `Element textElement` | `javax.swing.text` | `import javax.swing.text.Element` ưu tiên |
-| `javax.swing.text.html.parser.Element` | `javax.swing.text.html.parser` | Tên đầy đủ; không cần import |
+| `Element textElement` | `javax.swing.text` | `import javax.swing.text.Element` takes precedence |
+| `javax.swing.text.html.parser.Element` | `javax.swing.text.html.parser` | Fully qualified name; no import needed |
 
-Chương trình không tạo GUI, không kết nối mạng, không đọc dữ liệu ngoài và không cần JavaFX. **Nó minh họa đầy đủ bài toán nhiều exported packages từ cùng module**, bao gồm cách giải một tên trùng ngay trong module đó.
+The program opens no GUI, makes no network connections, reads no external data, and needs no JavaFX. **It fully illustrates importing multiple exported packages from the same module**, including resolving a name collision inside that very module.
 
-## 9. Ba chiến lược xử lý name collision
+## 9. Three Strategies for Resolving Name Collisions
 
-### 9.1. Single-type-import cụ thể — lựa chọn thường nên ưu tiên
+### 9.1. Specific Single-Type Import — Usually Preferred
 
 ~~~java
 import module java.desktop;
@@ -379,67 +379,67 @@ import javax.swing.text.Element;
 // Element → javax.swing.text.Element
 ~~~
 
-Đây là cách tốt nhất nếu file dùng **một kiểu Element chủ yếu**, vì rất rõ ý nghĩa.
+This is best when the file predominantly uses **one `Element` type**, as the intent is unmistakable.
 
-### 9.2. Dùng fully qualified name ở điểm cần thiết
+### 9.2. Fully Qualified Name at Use Sites
 
 ~~~java
 import module java.desktop;
 
-// Hai type đều hiện diện không gây lỗi khi viết tên đầy đủ:
+// Both types coexist without error when written in full:
 class ElementPair {
     javax.swing.text.Element text;
     javax.swing.text.html.parser.Element parser;
 }
 ~~~
 
-Ưu điểm: code thể hiện chính xác canonical type và không lệ thuộc vào luật ưu tiên imports. Nhược điểm: tên dài làm code nặng nếu dùng thường xuyên.
+Advantage: the code states the exact canonical type and does not rely on import precedence rules. Drawback: long names clutter the code if used frequently.
 
-### 9.3. Import on demand một package cụ thể để ưu tiên
+### 9.3. On-Demand Import of One Specific Package to Take Precedence
 
 ~~~java
 import module java.desktop;
 import javax.swing.text.*;
 
-// Theo JLS hiện hành, type-import-on-demand từ package cụ thể
-// có thể shadow ứng viên cùng tên do module-import-on-demand.
+// Under the current JLS, a type-import-on-demand for a specific package
+// shadows identically named candidates from a module-import-on-demand.
 class SelectedByPackage {
     Element textElement;
 }
 ~~~
 
-Cách này **có thể** giải ambiguous theo luật shadowing JLS JDK 25–27, nhưng với API lớn nó vẫn mở rộng phạm vi tên. **Ưu tiên explicit single-type-import** trong code production hoặc chỗ dễ trùng tên.
+This approach **can** resolve ambiguity under JDK 25–27 JLS shadowing rules, though for large APIs it still broadens the name scope. **Prefer explicit single-type imports** in production code or collision-prone places.
 
-### Không có alias import cho Java types
+### No Import Aliases for Java Types
 
-Java không hỗ trợ cú pháp như:
+Java does not support syntax such as:
 
 ~~~java
-// CÚ PHÁP KHÔNG HỢP LỆ TRONG JAVA:
+// INVALID SYNTAX IN JAVA:
 import javax.swing.text.Element as TextElement;
 ~~~
 
-Nếu cần hai types trùng tên trong cùng một file, chọn **một single import** và viết **fully qualified name** cho kiểu còn lại, hoặc viết FQN cho cả hai.
+If you need two colliding types in the same file, pick **one single-type import** and write the **fully qualified name** for the other, or use FQNs for both.
 
-## 10. Trùng tên giữa hai module là trường hợp khác
+## 10. Collisions Between Two Modules Are a Different Case
 
-Ngoài hai `Element` từ **một module**, còn có ví dụ kinh điển khi import **hai module**:
+Beyond two `Element` types from **one module**, there is the classic collision when importing **two modules**:
 
 ~~~java
 import module java.base;    // java.util.List
 import module java.desktop; // java.awt.List
 ~~~
 
-Hai canonical types có tên đơn giống nhau:
+Two canonical types share the same simple name:
 
-| Simple name | Fully qualified name | Module |
+| Simple Name | Fully Qualified Name | Module |
 |---|---|---|
 | `List` | `java.util.List` | `java.base` |
 | `List` | `java.awt.List` | `java.desktop` |
 
-### Ví dụ âm (không biên dịch)
+### Negative Example (Does Not Compile)
 
-Tệp **`TwoModulesAmbiguous.java`**:
+File **`TwoModulesAmbiguous.java`**:
 
 ~~~java
 import module java.base;
@@ -452,9 +452,9 @@ public class TwoModulesAmbiguous {
 }
 ~~~
 
-Từ `List` là ambiguous theo JLS `7.5.5`. Không thể sửa bằng cách **đổi thứ tự hai dòng `import module`**: import order không phải một cơ chế ưu tiên đáng tin cậy.
+`List` is ambiguous per JLS `7.5.5`. You cannot fix it by **swapping the order of the two `import module` lines**: import order is not a reliable precedence mechanism.
 
-### Sửa có chủ đích
+### Deliberate Fix
 
 ~~~java
 import module java.base;
@@ -472,36 +472,36 @@ public class TwoModulesResolved {
 }
 ~~~
 
-Đoạn trên là một Java source hoàn chỉnh khi lưu tên file **`TwoModulesResolved.java`**. Nó không tạo AWT widgets khi chạy; kiểu `java.awt.List` chỉ xuất hiện ở return type. Dùng `import java.util.List;` nhằm làm rõ kiểu generic `List<String>`, còn AWT `List` được viết fully qualified.
+The snippet above is a complete Java source file when saved as **`TwoModulesResolved.java`**. It instantiates no AWT widgets at runtime; `java.awt.List` appears only in the return type. `import java.util.List;` disambiguates the generic `List<String>`, while AWT `List` is fully qualified.
 
-**Tình huống trung tâm bài này vẫn là một module `java.desktop`**: không nhất thiết phải import hai modules mới gặp trùng simple name.
+**The central scenario of this lesson remains the single module `java.desktop`**: you do not need two modules to encounter simple-name collisions.
 
-## 11. Lưu ý xung đột còn xuất hiện khi nâng JDK
+## 11. Note: Collisions Can Also Surface When Upgrading the JDK
 
-Khi nâng JDK, một module có thể export thêm package hoặc thêm **public top-level type mới** vào package đã export. Vì `import module M;` cung cấp on-demand **nhiều kiểu hơn** so với một vài single imports cụ thể, source có thể **trở nên ambiguous** khi dùng một simple name từng có một nghĩa duy nhất.
+When upgrading the JDK, a module may export additional packages or add **new public top-level types** to an already exported package. Because `import module M;` imports **many more types** on demand than a handful of explicit single-type imports, source code can **become ambiguous** on a simple name that previously had only one meaning.
 
-Ví dụ trên các JDK hiện hành, khi import cả `java.base` và `java.desktop`, ngoài `List` còn có tên `Label`:
+For example, in current JDKs, when importing both `java.base` and `java.desktop`, besides `List` there is also `Label`:
 
-- `java.awt.Label` thuộc `java.desktop`.
-- `java.lang.classfile.Label` thuộc `java.base` (Class-File API đã final từ JDK 24).
+- `java.awt.Label` in `java.desktop`.
+- `java.lang.classfile.Label` in `java.base` (Class-File API finalized in JDK 24).
 
-Nếu code dùng `Label` mà không có single-type-import ưu tiên, compiler có thể báo ambiguous.
+If code uses `Label` without a higher-precedence single-type import, the compiler may report it as ambiguous.
 
-**Không coi JDK upgrade là nguyên nhân mọi lỗi imports.** Khi có lỗi, đọc **cả hai canonical types** do compiler liệt kê và kiểm API/module mới; không đổ lỗi vào thứ tự source files hoặc packaging khi vấn đề là name resolution.
+**Do not blame JDK upgrades for every import error.** When an error occurs, read **both canonical type names** listed by the compiler and inspect new APIs/modules; do not blame file ordering or packaging when the issue is name resolution.
 
-### Khuyến nghị style cho dự án lâu dài
+### Style Recommendations for Long-Lived Projects
 
-- Dùng `import module` khi code đọc/viết thử nghiệm hoặc một module có API thống nhất nhiều package, và imports dễ rà.
-- Với codebase lớn, ưu tiên **single-type-imports** cho những tên có thể trùng như `List`, `Date`, `Element`, `Label`.
-- Nếu type dùng hiếm, dùng **fully qualified name** ngay tại chỗ.
-- Không bật thêm `import module java.se;` rộng khắp chỉ để bỏ vài dòng import; phạm vi tên lớn có thể tạo nhiều xung đột hơn.
-- Khi nâng JDK, luôn **biên dịch lại source**; binary tương thích không đảm bảo source vẫn giải tên y hệt khi bộ API exports thay đổi.
+- Use `import module` for exploratory/learning code or cohesive single-module APIs where imports are easy to audit.
+- In large codebases, prefer **single-type imports** for collision-prone names like `List`, `Date`, `Element`, and `Label`.
+- If a type is used only rarely, write its **fully qualified name** inline.
+- Avoid scattering `import module java.se;` broadly just to save a few import lines; the huge scope creates more collisions.
+- When upgrading the JDK, always **recompile from source**; binary compatibility does not guarantee source name resolution stays identical when exported APIs expand.
 
-## 12. exports, opens và requires quyết định đúng tập kiểu được import
+## 12. `exports`, `opens`, and `requires` Determine the Exact Set of Imported Types
 
-`import module M;` không đồng nghĩa “mọi class trong module M đều dùng được”. Phạm vi import phụ thuộc **package exports**, khả năng **read** module và **accessibility** của từng type.
+`import module M;` does not mean "every class in module M is usable". What gets imported depends on **package exports**, module **readability**, and individual type **accessibility**.
 
-### Export công khai và export có điều kiện
+### Unqualified and Qualified Exports
 
 ~~~java
 module com.example.catalog {
@@ -510,12 +510,12 @@ module com.example.catalog {
 }
 ~~~
 
-- `api`: các public top-level types trong package được export công khai; consumer vẫn phải **đọc được** module.
-- `spi`: chỉ được export cho named module `com.example.partner`.
-- `com.example.catalog.internal`: nếu tồn tại nhưng không được export, các public class bên trong **không tự trở thành API public của module**.
-- Classpath application/unnamed module **không tự nhận** exports dành riêng cho `com.example.partner`.
+- `api`: public top-level types in the package are exported publicly; consumers must still **read** the module.
+- `spi`: exported exclusively to the named module `com.example.partner`.
+- `com.example.catalog.internal`: if it exists without an `exports` clause, public classes inside **do not become public module API**.
+- Classpath applications / the unnamed module **do not automatically receive** exports qualified specifically to `com.example.partner`.
 
-### opens không phải exports
+### `opens` Is Not `exports`
 
 ~~~java
 module com.example.catalog {
@@ -524,36 +524,36 @@ module com.example.catalog {
 }
 ~~~
 
-`opens` phục vụ **reflective access** theo quy tắc JPMS, không cho phép source tùy ý gọi types của package internal như thể module đã export nó.
+`opens` grants **reflective access** under JPMS rules; it does not let source code reference types in the internal package as if the module had exported it.
 
-### requires khác import module
+### `requires` Differs from `import module`
 
-| Cú pháp | Đặt ở đâu? | Tác dụng |
+| Syntax | Where Placed? | Effect |
 |---|---|---|
-| `requires com.example.catalog;` | `module-info.java` của consumer | Thiết lập **module readability** |
-| `requires transitive M;` | `module-info.java` | Truyền readability tới các module đọc consumer |
-| `exports p;` | `module-info.java` của library | Public API package |
-| `exports p to X;` | `module-info.java` | API chỉ cho named module X |
-| `opens p;` | `module-info.java` | Reflective access, không thay compile-time exports |
-| `import module M;` | Java source | **Import-on-demand names** từ accessible exported packages |
+| `requires com.example.catalog;` | Consumer's `module-info.java` | Establishes **module readability** |
+| `requires transitive M;` | `module-info.java` | Propagates readability to modules reading the consumer |
+| `exports p;` | Library's `module-info.java` | Public API package |
+| `exports p to X;` | `module-info.java` | API accessible only to named module X |
+| `opens p;` | `module-info.java` | Reflective access; does not replace compile-time exports |
+| `import module M;` | Java source | **Imports names on demand** from accessible exported packages |
 
-**Trong named module**, nếu module được nêu ở `import module M;` không readable thì compiler báo **compile-time error**. Không có cơ chế “thấy import thì tự thêm `requires`”. Đây là quy tắc rõ ràng trong JLS `7.5.5`.
+**In a named module**, if the module named in `import module M;` is not readable, the compiler reports a **compile-time error**. There is no mechanism that "sees the import and auto-adds `requires`". This is explicitly stated in JLS `7.5.5`.
 
-## 13. requires transitive: có thể import exports của module liên quan
+## 13. `requires transitive`: Importing Exports of Related Modules
 
-Tập kiểu do `import module M;` cung cấp còn bao gồm public top-level types từ exported packages của các module **được current module đọc do đọc M**, theo các quan hệ như `requires transitive`.
+The set of types supplied by `import module M;` also includes public top-level types from exported packages of modules **read by the current module by virtue of reading M**, via relations such as `requires transitive`.
 
-Ví dụ chính thức của Oracle:
+Oracle's official example:
 
 ~~~java
 import module java.sql;
 ~~~
 
-Nó không chỉ đưa public types từ `java.sql` mà còn có thể đưa types từ exported packages của các module đọc transitively, như **`java.logging`** và **`java.xml`**, theo descriptor hiện hành. **Đó là tên module**, không phải hai tên package.
+It brings in not only public types from `java.sql`, but also types from exported packages of transitively read modules such as **`java.logging`** and **`java.xml`** per the current descriptors. **Those are module names**, not two package names.
 
-### Mô hình từ Java Language Specification
+### Model from the Java Language Specification
 
-Các khai báo dưới đây là **pseudocode module descriptors**, không phải một tệp Java đầy đủ:
+The declarations below are **pseudocode module descriptors**, not a single compilable Java file:
 
 ~~~java
 // M0/module-info.java:
@@ -581,7 +581,7 @@ module M5 {
 }
 ~~~
 
-Với một source thuộc M0:
+For a source file inside M0:
 
 ~~~java
 package q;
@@ -590,28 +590,28 @@ class C {
 }
 ~~~
 
-Compiler đưa các public top-level types vào phạm vi on-demand theo bảng:
+The compiler puts public top-level types into on-demand scope according to this table:
 
-| Package | Có được module import vào M0? | Vì sao |
+| Package | Module-Imported into M0? | Why |
 |---|---|---|
-| `p1` | Có | M1 export công khai |
-| `p2` | Có | M1 export có điều kiện cho chính M0 |
-| `p3` | Không | Chỉ export tới M3 |
-| `p10` | Có | M1 `requires transitive M4`, M4 export p10 |
-| `p11` | Không | M1 chỉ `requires M5` không transitive |
+| `p1` | Yes | Publicly exported by M1 |
+| `p2` | Yes | Conditionally exported by M1 specifically to M0 |
+| `p3` | No | Exported only to M3 |
+| `p10` | Yes | M1 `requires transitive M4`, and M4 exports p10 |
+| `p11` | No | M1 only `requires M5` (non-transitive) |
 
-Sơ đồ là nội dung dựa theo **Example 7.5.5-1 JLS JDK 27**. Muốn compile thực tế cần tạo **đủ source/module descriptors/types** cho mỗi module và package.
+This diagram follows **Example 7.5.5-1 of JLS JDK 27**. To compile it for real, you must create **complete sources, module descriptors, and types** for each module and package.
 
-**Điểm cần nhớ:** `requires transitive` mở rộng **readability**, còn `import module` quyết định **những names nào được đưa vào phạm vi source**. Dù một module có thể đọc một dependency, chưa có nghĩa mọi source file của module đó tự import tất cả simple names từ dependency.
+**Key point:** `requires transitive` expands **readability**, while `import module` decides **which names enter source scope**. Even when a module can read a dependency, not every source file in that module automatically imports all simple names from the dependency.
 
-## 14. Bài lab tự tạo: hai package export Result trong cùng module
+## 14. Custom Lab: Two Packages Exporting `Result` in the Same Module
 
-Thay vì chỉ dựa vào `java.desktop`, ta tự tạo hai named modules:
+Instead of relying solely on `java.desktop`, let's build two named modules:
 
-1. `com.example.analytics` export packages `ingest` và `report`.
-2. `com.example.client` đọc module analytics và sử dụng **hai kiểu `Result` khác package**.
+1. `com.example.analytics` exports packages `ingest` and `report`.
+2. `com.example.client` reads the analytics module and uses **two `Result` types from different packages**.
 
-### Cây thư mục
+### Directory Tree
 
 ~~~text
 module-import-lab/
@@ -626,7 +626,7 @@ module-import-lab/
         └── com/example/client/Main.java
 ~~~
 
-### Module thư viện
+### Library Module
 
 File `src/com.example.analytics/module-info.java`:
 
@@ -655,16 +655,16 @@ public record Result(int total) {
 }
 ~~~
 
-Hai tên canonical **khác nhau**, do đó hoàn toàn hợp lệ:
+Their canonical names are **distinct**, so this is completely valid:
 
 ~~~text
 com.example.analytics.ingest.Result
 com.example.analytics.report.Result
 ~~~
 
-Không có quy tắc nào cấm **hai package khác nhau** trong cùng module có public top-level type cùng simple name `Result`.
+No rule forbids **two different packages** in the same module from each having a public top-level type with the simple name `Result`.
 
-### Module client
+### Client Module
 
 File `src/com.example.client/module-info.java`:
 
@@ -681,7 +681,7 @@ package com.example.client;
 
 import module com.example.analytics;
 
-// Chọn Result của package ingest làm simple name.
+// Pick Result from the ingest package for the simple name.
 import com.example.analytics.ingest.Result;
 
 public final class Main {
@@ -697,14 +697,14 @@ public final class Main {
 }
 ~~~
 
-- `requires com.example.analytics;` thiết lập **readability**.
-- `import module com.example.analytics;` đưa hai packages được export vào phạm vi import-on-demand.
-- `import com.example.analytics.ingest.Result;` chọn nghĩa cụ thể của simple name `Result`.
-- `com.example.analytics.report.Result` được viết đầy đủ ở nơi cần kiểu còn lại.
+- `requires com.example.analytics;` establishes **readability**.
+- `import module com.example.analytics;` brings both exported packages into import-on-demand scope.
+- `import com.example.analytics.ingest.Result;` specifies the meaning of simple name `Result`.
+- `com.example.analytics.report.Result` is written in full where the other type is needed.
 
-### Biên dịch và chạy bằng JDK 25+
+### Compiling and Running on JDK 25+
 
-Từ thư mục `module-import-lab/`, Bash/Linux/macOS:
+From `module-import-lab/`, Bash/Linux/macOS:
 
 ~~~bash
 javac --release 25 --module-source-path src \
@@ -715,66 +715,66 @@ java --module-path mods \
   --module com.example.client/com.example.client.Main
 ~~~
 
-PowerShell dùng một dòng cho mỗi lệnh:
+PowerShell using a single line per command:
 
 ~~~powershell
 javac --release 25 --module-source-path src -d mods -m com.example.analytics,com.example.client
 java --module-path mods --module com.example.client/com.example.client.Main
 ~~~
 
-Kết quả dự kiến:
+Expected result:
 
 ~~~text
 source=csv
 total=42
 ~~~
 
-Đây là cách chạy **exploded modules** từ thư mục output; bài không cần đóng JAR riêng. Có thể packaging thành modular JAR khi làm dự án thật, nhưng phải kiểm lại module path và dependencies trong artifact cuối.
+This runs **exploded modules** from the output directory; the lab does not require packaging separate JARs. You can package modular JARs in real projects, provided you re-verify the module path and dependencies in the final artifacts.
 
-### Negative test: xóa một dòng import
+### Negative Test: Deleting One Import Line
 
-Chỉ xóa dòng sau khỏi `Main.java`:
+Remove only the following line from `Main.java`:
 
 ~~~java
 import com.example.analytics.ingest.Result;
 ~~~
 
-Giữ `import module com.example.analytics;` và `requires com.example.analytics;`. Dự kiến compiler báo **`Result is ambiguous`**, vì hai packages được **cùng module** export đều có type tên `Result`. Thêm lại single-type import sẽ giải quyết.
+Keep `import module com.example.analytics;` and `requires com.example.analytics;`. Expect the compiler to report **`Result is ambiguous`**, because two packages exported by the **same module** both define a type named `Result`. Restoring the single-type import fixes it.
 
-**Không xóa `exports com.example.analytics.report;` chỉ để tránh lỗi cho consumer** nếu API đó đã được library công bố. Với một thư viện mới do bạn thiết kế, đặt tên rõ hơn (`IngestResult`, `ReportResult`) thường làm API dễ dùng hơn.
+**Do not delete `exports com.example.analytics.report;` just to spare consumers an error** if that API is already published by the library. For a brand-new library you are designing, choosing clearer names (`IngestResult`, `ReportResult`) usually makes the API easier to use.
 
-## 15. Classpath và named module khác nhau ở đâu?
+## 15. How Do Classpath and Named Modules Differ?
 
-| Tiêu chí | Classpath / unnamed module | Named JPMS module |
+| Criterion | Classpath / Unnamed Module | Named JPMS Module |
 |---|---|---|
-| Có `module-info.java` | Không | Có |
-| Khai báo `requires M;` | Không có cách viết trong source | Thường cần nếu M là dependency |
-| `import module java.base;` | Dùng được JDK 25+ | Dùng được JDK 25+ |
-| `import module java.desktop;` | Dùng khi module đã resolve/readable | Cần readable (thường qua `requires java.desktop;`) |
-| `exports p to X;` | Không tự nhận export dành cho X | Có thể truy cập nếu đúng named module X |
-| Chạy | `java -cp ... Main` | `java --module-path ... -m M/Main` |
+| Has `module-info.java` | No | Yes |
+| Declaring `requires M;` | No syntax in source | Usually needed if M is a dependency |
+| `import module java.base;` | Works on JDK 25+ | Works on JDK 25+ |
+| `import module java.desktop;` | Works when module is resolved/readable | Must be readable (typically via `requires java.desktop;`) |
+| `exports p to X;` | Does not receive exports restricted to X | Accessible if this is the named module X |
+| Running | `java -cp ... Main` | `java --module-path ... -m M/Main` |
 
-Trong JDK đầy đủ, các module chuẩn như `java.desktop` thường được resolve trong tập **default roots** của unnamed module; vì vậy `DesktopPackages.java` trên classpath có thể biên dịch mà không có module-info. Với module tùy biến nằm ngoài image, cần đặt đúng **module path** và khi cần `--add-modules`.
+In a full JDK, standard modules like `java.desktop` are normally resolved in the **default roots** of the unnamed module; therefore `DesktopPackages.java` on the classpath compiles without `module-info`. For custom modules outside the image, configure the **module path** and, when needed, `--add-modules`.
 
-### Trường hợp java.se
+### The `java.se` Case
 
 ~~~java
 import module java.se;
 ~~~
 
-Module `java.se` là aggregator: nó không export trực tiếp package, nhưng có các `requires transitive`. Trên JDK hiện hành, có thể dùng nó để import rất nhiều public types từ các Java SE modules.
+`java.se` is an aggregator module: it exports no packages directly, but declares `requires transitive` edges. On current JDKs, it can import a vast set of public types across Java SE modules.
 
-Tuy nhiên, Oracle lưu ý `java.se` **không phải default root module** của classpath application; ví dụ phải chủ động resolve qua `--add-modules java.se` khi thích hợp:
+However, Oracle notes that `java.se` **is not a default root module** of classpath applications; for example, you must explicitly resolve it via `--add-modules java.se` where appropriate:
 
 ~~~shell
 javac --add-modules java.se --release 25 Example.java
 ~~~
 
-`Example.java` là placeholder cho source thật. **Không lạm dụng `java.se`** chỉ để giảm imports: nó mở rộng tập simple names cần phân giải, có thể tạo nhiều collisions hơn. JDK 24 cũng có thay đổi về transitive dependence lên `java.base`, nên không áp suy luận của bản preview JDK 23 cho bản final.
+`Example.java` is a placeholder for real source. **Do not overuse `java.se`** just to cut down imports: it expands the set of simple names to resolve and increases collisions. JDK 24 also changed transitive dependence on `java.base`, so do not extrapolate JDK 23 preview behavior to the finalized release.
 
-## 16. Giới hạn: import module không phải static import, tải lớp hay module exports
+## 16. Limits: Module Import Is Not Static Import, Class Loading, or Module Exports
 
-### Không import static members
+### Does Not Import Static Members
 
 ~~~java
 import module java.base;
@@ -786,33 +786,33 @@ class MathExample {
 }
 ~~~
 
-Lệnh `import module java.base;` không giúp gọi thẳng `max(a,b)`. Nếu muốn bỏ tiền tố `Math.`, vẫn cần:
+`import module java.base;` does not let you call `max(a,b)` directly. To omit the `Math.` prefix, you still need:
 
 ~~~java
 import static java.lang.Math.max;
 ~~~
 
-### Không import riêng nested type như simple name
+### Does Not Separately Import Nested Types as Simple Names
 
-`Map.Entry` là **nested type**, không phải top-level type được import trực tiếp bởi module-import. Dùng:
+`Map.Entry` is a **nested type**, not a top-level type directly imported by a module import. Use:
 
 ~~~java
 Map.Entry<String, Integer> entry;
 ~~~
 
-hoặc import `java.util.Map.Entry` tường minh nếu muốn viết `Entry`.
+or explicitly import `java.util.Map.Entry` if you want to write `Entry`.
 
-### Không load mọi class cùng module lúc startup
+### Does Not Load Every Class in the Module at Startup
 
-`import module` chỉ tham gia **name resolution khi biên dịch**, không khiến JVM khởi tạo toàn bộ classes hay tạo tất cả objects trong các exported packages. Đừng gắn suy đoán hiệu năng/bộ nhớ lên số lượng imports.
+`import module` participates only in **compile-time name resolution**; it does not cause the JVM to initialize all classes or instantiate objects across exported packages. Do not attach performance or memory assumptions to import counts.
 
-### Không bảo đảm desktop GUI chạy được
+### Does Not Guarantee Desktop GUI Execution
 
-Tham chiếu `Color`, `KeyEvent` và `Element` trong `java.desktop` có thể compile trên server không GUI, nhưng việc tạo cửa sổ còn chịu **headless mode, display server và event dispatch thread**. Bài cố tình không mở GUI để tập trung vào module/package semantics.
+Referencing `Color`, `KeyEvent`, and `Element` in `java.desktop` compiles on a headless server without a GUI, but opening windows depends on **headless mode, a display server, and the event dispatch thread**. This lesson deliberately avoids opening a GUI to keep focus on module and package semantics.
 
-## 17. Kiểm tra module và public exports bằng công cụ JDK
+## 17. Inspecting Modules and Public Exports with JDK Tools
 
-Trên runtime đầy đủ:
+On a full runtime:
 
 ~~~shell
 java --version
@@ -824,38 +824,38 @@ java --describe-module java.desktop
 java --describe-module java.sql
 ~~~
 
-Tìm `exports javax.swing.text` và `exports javax.swing.text.html.parser` trong output của `java --describe-module java.desktop`; đây là hai packages tạo xung đột `Element`.
+Look for `exports javax.swing.text` and `exports javax.swing.text.html.parser` in the output of `java --describe-module java.desktop`; those are the two packages causing the `Element` collision.
 
-Khi kiểm tra custom module:
+When inspecting custom modules:
 
-- Tìm `requires` trong consumer's `module-info.java`.
-- Xác định module/library có export package của type muốn dùng hay không.
-- Kiểm tra JDK/runtime image có chứa module phụ thuộc không.
-- Đọc nguyên văn hai **canonical type names** trong thông báo ambiguity.
-- Không coi việc module tồn tại là đủ: vẫn cần **resolved, readable và exported** đúng cho consumer.
+- Check `requires` in the consumer's `module-info.java`.
+- Verify whether the module/library exports the package of the desired type.
+- Confirm the JDK/runtime image includes the dependent modules.
+- Read the exact two **canonical type names** in ambiguity diagnostics.
+- Do not assume a module's mere existence is enough: it must still be **resolved, readable, and exported** to the consumer.
 
-**Lưu ý:** `java --describe-module` hiển thị descriptor của module trong JDK/runtime. Nó không thay compiler xác nhận **qualified exports/readability** của riêng consumer.
+**Note:** `java --describe-module` shows a module's descriptor in the JDK/runtime. It does not replace the compiler in verifying **qualified exports and readability** for a specific consumer.
 
-## 18. Ma trận phiên bản và quy tắc preview
+## 18. Version Matrix and Preview Rules
 
-| Compiler/runtime | Khi dùng `import module` | Cách xử lý |
+| Compiler/Runtime | When Using `import module` | How to Handle |
 |---|---|---|
-| JDK 21/22 | Chưa có cú pháp | Dùng imports từng type/package |
-| JDK 23 | JEP 476 **preview** | Chỉ nghiên cứu trên JDK 23 với `--enable-preview` |
-| JDK 24 | JEP 494 **second preview** | Chỉ nghiên cứu trên JDK 24 với `--enable-preview` |
-| **JDK 25** | **Final JEP 511** | `javac --release 25`, không preview |
-| JDK 26/27 | Vẫn final | `javac --release 25`/`26`/`27` tùy compiler/runtime floor |
+| JDK 21/22 | Syntax does not exist | Use single-type or package imports |
+| JDK 23 | JEP 476 **preview** | Study only on JDK 23 with `--enable-preview` |
+| JDK 24 | JEP 494 **second preview** | Study only on JDK 24 with `--enable-preview` |
+| **JDK 25** | **Final JEP 511** | `javac --release 25`, no preview |
+| JDK 26/27 | Still final | `javac --release 25`/`26`/`27` per compiler/runtime floor |
 
-Các lệnh **chỉ để tham khảo lịch sử** trên chính JDK 23:
+Commands **strictly for historical reference** on actual JDK 23:
 
 ~~~shell
 javac --enable-preview --release 23 DesktopPackages.java
 java --enable-preview DesktopPackages
 ~~~
 
-Đây **không** là quy trình production được khuyến nghị hiện nay. Khi dùng `javac` JDK 25/27, không thể mở lại preview JDK 23 bằng `--enable-preview --release 23`; feature preview gắn với **compiler release tương ứng**. Artifacts sử dụng preview features có thể mang class-file **minor version 65535**, không được tự coi là tương thích chạy trên JVM của release khác.
+This is **not** a recommended production workflow today. When running JDK 25/27 `javac`, you cannot re-enable JDK 23 preview via `--enable-preview --release 23`; preview features are tied to the **matching compiler release**. Artifacts built with preview features carry class-file **minor version 65535** and cannot be assumed compatible with JVMs of other releases.
 
-### Fallback dùng được trên Java 23 không preview
+### Non-Preview Fallback Working on Java 23
 
 File `PortableDesktop.java`:
 
@@ -878,101 +878,101 @@ public class PortableDesktop {
 }
 ~~~
 
-Nguồn này dùng imports đã ổn định trước Java 23 và có thể biên dịch bằng `javac --release 23 PortableDesktop.java` trên một compiler còn hỗ trợ target đó. Nếu sản phẩm cần Java 21, các types được dùng ở đây cũng đã tồn tại, nhưng phải kiểm tra các dependencies và source level toàn dự án.
+This source uses imports that were already stable before Java 23 and compiles with `javac --release 23 PortableDesktop.java` on a compiler still supporting that target. If the product requires Java 21, the types used here already existed then too, though you must check all project dependencies and the overall source level.
 
-## 19. Migration từ imports thông thường sang module imports
+## 19. Migrating from Traditional Imports to Module Imports
 
-1. Xác định **minimum supported runtime**. Nếu còn phải hỗ trợ JDK 21/23/24 stable không preview, **đừng đổi source** sang cú pháp final JDK 25.
-2. Xem module descriptors/exports bằng `java --describe-module` hoặc docs của thư viện.
-3. Chọn file có nhiều imports từ **một module**; thay bằng `import module M;` nếu lợi ích rõ ràng.
-4. Compile với `--release 25` hoặc cao hơn theo runtime floor.
-5. Nếu có `Element`, `List`, `Label` hoặc tên dễ trùng, đặt **single-type-imports** tường minh.
-6. Nếu consumer là named module, kiểm tra `requires M;`; nếu library có qualified exports, xác nhận nó export cho đúng consumer.
-7. Chạy unit/integration tests, artifact smoke tests và kiểm custom runtime images có đủ modules.
-8. Khi nâng JDK/vendor/dependency, **biên dịch lại** để phát hiện type mới được export gây name collisions.
-9. Không giữ `--enable-preview` chỉ vì bài Java 23 lịch sử: từ JDK 25 feature đã final.
-10. Nếu việc thay import tạo quá nhiều mơ hồ, giữ **imports tường minh** là lựa chọn hợp lý về maintainability.
+1. Determine the **minimum supported runtime**. If you still support stable JDK 21/23/24 without preview, **do not switch source** to finalized JDK 25 syntax.
+2. Inspect module descriptors/exports using `java --describe-module` or library docs.
+3. Pick files with many imports from **a single module**; replace them with `import module M;` when the readability gain is clear.
+4. Compile with `--release 25` or higher per your runtime floor.
+5. When `Element`, `List`, `Label`, or other collision-prone names appear, add explicit **single-type imports**.
+6. If the consumer is a named module, check `requires M;`; if the library uses qualified exports, confirm it exports to that consumer.
+7. Run unit/integration tests, artifact smoke tests, and check custom runtime images for required modules.
+8. When upgrading the JDK, vendor, or dependencies, **recompile** to catch new exported types causing name collisions.
+9. Do not keep `--enable-preview` just because of historical Java 23 articles: from JDK 25 onward, the feature is final.
+10. If switching imports creates too much ambiguity, keeping **explicit imports** is the sensible choice for maintainability.
 
-| Tình huống | Chọn cách import |
+| Scenario | Import Choice |
 |---|---|
-| Demo nhỏ dùng nhiều phần của `java.base` | `import module java.base;` |
-| Code có nhiều kiểu `Element`/`List` | Single-type-import + FQN |
-| Library hỗ trợ JDK 21/23 stable | Imports cũ, không preview |
-| Named module thiếu dependency | Sửa `requires`, không đổi thứ tự imports |
-| Package nội bộ không export | Dùng public API đúng hợp đồng |
-| Chỉ có một vài types cần dùng | Single-type-import dễ review hơn |
-| Custom JDK image thiếu `java.desktop` | Sửa runtime packaging/module graph |
-| App có yêu cầu sandbox hoặc reflection | `import` không thay `opens`/security policy |
+| Small demo using many parts of `java.base` | `import module java.base;` |
+| Code using multiple `Element`/`List` types | Single-type import + FQN |
+| Library supporting stable JDK 21/23 | Traditional imports, no preview |
+| Named module missing dependency | Fix `requires`, not import order |
+| Non-exported internal package | Use a contract-compliant public API |
+| Only a couple of types needed | Single-type import is easier to review |
+| Custom JDK image missing `java.desktop` | Fix runtime packaging/module graph |
+| App with sandbox or reflection needs | `import` does not replace `opens`/security policy |
 
-## 20. Troubleshooting thường gặp
+## 20. Common Troubleshooting
 
-| Dấu hiệu | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Compiler JDK 21 không hiểu `import module` | Cú pháp chưa xuất hiện | Dùng imports thông thường hoặc nâng JDK |
-| JDK 23/24 báo preview disabled | Tính năng chỉ preview lúc đó | Chỉ bật preview khi nghiên cứu bằng đúng JDK |
-| `--enable-preview --release 23` lỗi trên JDK 27 | Preview chỉ thuộc compiler release hiện hành | Migrate code final và chọn target 25+ |
-| `reference to Element is ambiguous` với **một** `java.desktop` | Hai exported packages cùng có `Element` | Import type cụ thể hoặc FQN |
-| `reference to List is ambiguous` | `java.util.List` và `java.awt.List` | Single-type-import/FQN |
-| `reference to Label is ambiguous` | `java.lang.classfile.Label` và `java.awt.Label` | Single-type-import/FQN |
-| `module M not found` | Module không ở module path/image | Sửa resolution, dependency, runtime |
-| `module M is not read` | Consumer không đọc module | Sửa `requires`/module graph |
-| `package ... not visible` | Package không export cho consumer | Dùng public exported API/đổi thiết kế |
-| `opens p` mà compile vẫn lỗi | Reflection access khác compile access | Cần `exports` hoặc API phù hợp |
-| Không thấy static method `max` | Module import không import static methods | Gọi `Math.max` hoặc `import static` |
-| Không tìm thấy simple name `Entry` | Nested type không tự import độc lập | Dùng `Map.Entry`/single-type-import |
-| JVM chạy trên container không có desktop | Runtime image thiếu module hoặc GUI environment | Kiểm image, không nhầm compile với headless runtime |
-| Mã preview JDK 23 không chạy trên JVM JDK 25 | Preview binary phụ thuộc release | Biên dịch lại source final |
-| IDE compile nhưng CI fail | Compiler JDK/`--release` khác | Khóa toolchain và compile matrix |
-| Module import bỗng gây ambiguity sau nâng JDK | Có type mới trong exported packages | Dùng single-type-import/FQN, cập nhật tests |
+| JDK 21 compiler rejects `import module` | Syntax did not exist yet | Use traditional imports or upgrade JDK |
+| JDK 23/24 reports preview disabled | Feature was preview-only then | Enable preview only when testing on that exact JDK |
+| `--enable-preview --release 23` fails on JDK 27 | Preview belongs only to the current compiler release | Migrate to final syntax and target 25+ |
+| `reference to Element is ambiguous` with **only** `java.desktop` | Two exported packages both define `Element` | Import the specific type or use FQN |
+| `reference to List is ambiguous` | `java.util.List` and `java.awt.List` | Single-type import / FQN |
+| `reference to Label is ambiguous` | `java.lang.classfile.Label` and `java.awt.Label` | Single-type import / FQN |
+| `module M not found` | Module not on module path/image | Fix resolution, dependencies, runtime |
+| `module M is not read` | Consumer does not read the module | Fix `requires` / module graph |
+| `package ... not visible` | Package not exported to consumer | Use public exported API / adjust design |
+| `opens p` still fails compilation | Reflection access differs from compile access | Needs `exports` or an appropriate API |
+| Static method `max` not found | Module import does not import static methods | Call `Math.max` or add `import static` |
+| Simple name `Entry` not found | Nested type is not independently imported | Use `Map.Entry` or single-type import |
+| JVM crashes in container without desktop | Runtime image lacks module or GUI environment | Check image; do not confuse compile success with headless runtime |
+| JDK 23 preview binary fails on JDK 25 JVM | Preview binaries are tied to their release | Recompile finalized source |
+| Compiles in IDE, fails in CI | Compiler JDK/`--release` mismatch | Pin toolchain and compile matrix |
+| Module import suddenly turns ambiguous after JDK upgrade | New type added to exported packages | Use single-type import/FQN and update tests |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-1. Liệt kê năm packages `java.base` export và một public type từ mỗi package.
-2. Viết lại `MultiPackageBase.java` bằng explicit single-type-imports.
-3. Chỉ dùng `import java.util.*;` rồi giải thích vì sao `Collectors`/`Path` không có simple names.
-4. Giải thích vì sao `import module` là import-on-demand chứ không load toàn bộ classes.
-5. Compile `ElementAmbiguous.java` và chỉ ra **hai package trong cùng java.desktop**.
-6. Sửa `ElementAmbiguous` bằng một single-type-import.
-7. Viết source có cả `javax.swing.text.Element` và `javax.swing.text.html.parser.Element` bằng FQN.
-8. Compile `DesktopPackages.java` và đối chiếu `blue=255`, `enter=10`.
-9. Compile `TwoModulesAmbiguous.java`, phân biệt với bài toán chỉ một module.
-10. Thử `import javax.swing.text.*;` cùng `import module java.desktop;` trên JDK25+.
-11. Giải thích vì sao `import ... as ...` không phải Java syntax.
-12. Xây hai exported packages tự tạo cùng có `Result` theo lab mục 14.
-13. Xóa single-type-import của client và giải thích compiler báo ambiguous.
-14. Xóa `requires com.example.analytics;` và giải thích lỗi readability.
-15. Đổi một `exports` thành `exports ... to client;`, thử với consumer khác.
-16. Thay `exports` bằng `opens`, giải thích vì sao không còn quyền compile-time.
-17. Dựa vào M0/M1/M4/M5, giải thích vì sao `p10` có nhưng `p11` không.
-18. Dùng `java --describe-module java.desktop` tìm cả hai exported packages có Element.
-19. Với `import module java.base;`, vì sao `Math.max` được nhưng `max` không tự có?
-20. Với `Map.Entry`, khi nào phải dùng nested name hoặc explicit import?
-21. So `javac --release 23` và `--release 25` cho nguồn dùng module import trên JDK27.
-22. Phân biệt JEP 476/JEP 494/JEP 511, thời điểm feature final.
-23. Viết source dự phòng trên Java 23 stable bằng imports từng type.
-24. Đề xuất migration plan cho thư viện từ JDK 23 stable lên JDK 25 LTS.
-25. Viết CI positive/negative compile tests cho cả `Element` và `List`.
-26. Giải thích tại sao code `import module java.desktop;` không đảm bảo GUI chạy trong container headless.
-27. Thiết kế tên kiểu `IngestResult`/`ReportResult` để giảm collisions trong API tự tạo.
+1. List five packages exported by `java.base` and one public type from each.
+2. Rewrite `MultiPackageBase.java` using explicit single-type imports.
+3. Use only `import java.util.*;` and explain why `Collectors` and `Path` have no simple names.
+4. Explain why `import module` is import-on-demand rather than loading every class.
+5. Compile `ElementAmbiguous.java` and identify the **two packages inside `java.desktop`**.
+6. Fix `ElementAmbiguous` using a single-type import.
+7. Write source code using both `javax.swing.text.Element` and `javax.swing.text.html.parser.Element` via FQNs.
+8. Compile `DesktopPackages.java` and verify `blue=255`, `enter=10`.
+9. Compile `TwoModulesAmbiguous.java`, contrasting it with the single-module case.
+10. Test `import javax.swing.text.*;` alongside `import module java.desktop;` on JDK 25+.
+11. Explain why `import ... as ...` is not valid Java syntax.
+12. Build two custom exported packages both containing `Result` following Section 14's lab.
+13. Delete the client's single-type import and explain the compiler's ambiguity error.
+14. Delete `requires com.example.analytics;` and explain the readability error.
+15. Change one `exports` to `exports ... to client;`, and test with a different consumer.
+16. Replace `exports` with `opens`, and explain why compile-time access disappears.
+17. Using M0/M1/M4/M5, explain why `p10` is available while `p11` is not.
+18. Use `java --describe-module java.desktop` to locate both exported packages containing `Element`.
+19. With `import module java.base;`, why does `Math.max` work while bare `max` does not?
+20. For `Map.Entry`, when must you use the nested name or an explicit import?
+21. Compare `javac --release 23` and `--release 25` for module-import source on JDK 27.
+22. Distinguish JEP 476, JEP 494, and JEP 511, and identify when the feature became final.
+23. Write fallback source for stable Java 23 using single-type imports.
+24. Propose a migration plan for a library moving from stable JDK 23 to JDK 25 LTS.
+25. Write CI positive and negative compile tests for both `Element` and `List`.
+26. Explain why `import module java.desktop;` does not guarantee a GUI can run inside a headless container.
+27. Design type names `IngestResult`/`ReportResult` to minimize collisions in a custom API.
 
-**Tiêu chí hoàn thành:** Bạn dùng được **một `import module` để import public types từ nhiều exported packages**, giải thích được **hai `Element` cùng trong module `java.desktop`**, sửa ambiguity bằng single-type-import/FQN, phân biệt `exports`/`requires`/`opens` và thực hành module tự tạo có hai `Result` khác package. Các ví dụ production mục tiêu **JDK 25–27 final**, không dựa vào preview lỗi thời của JDK 23.
+**Completion criteria:** You can use **one `import module` to import public types from multiple exported packages**, explain the **two `Element` types inside module `java.desktop`**, resolve ambiguity with single-type imports or FQNs, distinguish `exports`/`requires`/`opens`, and complete a custom-module lab with two `Result` types in separate packages. Production examples target **finalized JDK 25–27**, avoiding obsolete JDK 23 previews.
 
-## 22. Tài liệu tham khảo chính thức và còn áp dụng
+## 22. Official and Currently Applicable References
 
-1. OpenJDK, [JEP 476: Module Import Declarations (Preview)](https://openjdk.org/jeps/476) — mốc JDK 23 preview lịch sử.
+1. OpenJDK, [JEP 476: Module Import Declarations (Preview)](https://openjdk.org/jeps/476) — historical JDK 23 preview milestone.
 2. OpenJDK, [JEP 494: Module Import Declarations (Second Preview)](https://openjdk.org/jeps/494) — JDK 24 second preview.
-3. OpenJDK, [JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — tính năng final từ JDK 25.
-4. Oracle, [Module Import Declarations — JDK 23](https://docs.oracle.com/en/java/javase/23/language/module-import-declarations.html) — trạng thái preview ban đầu.
-5. Oracle, [Module Import Declarations — JDK 24](https://docs.oracle.com/en/java/javase/24/language/module-import-declarations.html) — trạng thái second preview.
-6. Oracle, [Module Import Declarations — JDK 25](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html) — ví dụ Java base, desktop, java.se và cách sửa ambiguity.
-7. Oracle, [JLS JDK 27 `7.5.5 Single-Module-Import Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.5.5) — hợp đồng hiện hành về exported packages, readability, transitive imports và trùng Element.
+3. OpenJDK, [JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — finalized feature in JDK 25.
+4. Oracle, [Module Import Declarations — JDK 23](https://docs.oracle.com/en/java/javase/23/language/module-import-declarations.html) — initial preview status.
+5. Oracle, [Module Import Declarations — JDK 24](https://docs.oracle.com/en/java/javase/24/language/module-import-declarations.html) — second preview status.
+6. Oracle, [Module Import Declarations — JDK 25](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html) — Java base, desktop, `java.se` examples and ambiguity resolution.
+7. Oracle, [JLS JDK 27 `7.5.5 Single-Module-Import Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.5.5) — current contract for exported packages, readability, transitive imports, and `Element` collisions.
 8. Oracle, [`java.base` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/module-summary.html) — exported packages.
-9. Oracle, [`java.desktop` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/module-summary.html) — hai packages javax.swing.text.
+9. Oracle, [`java.desktop` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/module-summary.html) — the two `javax.swing.text` packages.
 10. Oracle, [javax.swing.text.Element — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/text/Element.html) — interface.
 11. Oracle, [javax.swing.text.html.parser.Element — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/text/html/parser/Element.html) — class.
 12. Oracle, [javac — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release`, `--module-source-path`.
 13. Oracle, [java — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — module path, `--module`, `--describe-module`.
-14. Oracle, [java.lang.module package — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/package-summary.html) — module resolution và readability.
-15. Oracle, [Java Language Changes by Release — JDK 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — xác nhận permanent từ Java 25.
+14. Oracle, [java.lang.module package — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/package-summary.html) — module resolution and readability.
+15. Oracle, [Java Language Changes by Release — JDK 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — confirms permanent status in Java 25.
 
-> **Ghi nhớ:** `import module java.base;` có thể đưa `List`, `Path`, `Function`, `Collectors` và `Duration` từ **nhiều packages của một module** vào phạm vi source. Nhưng `import module java.desktop;` đưa tới **hai public `Element` cùng simple name từ hai exported packages**; dùng `Element` đơn lẻ sẽ ambiguous. **Dùng single-type-import hoặc tên fully qualified**. `import module` không thay `requires` hay `exports`. Feature chỉ preview ở JDK 23/24 và **final từ JDK 25**, vẫn có trong JDK 27.
+> **Remember:** `import module java.base;` brings `List`, `Path`, `Function`, `Collectors`, and `Duration` from **multiple packages of one module** into source scope. Yet `import module java.desktop;` exposes **two public `Element` types with the same simple name from two exported packages**; using `Element` unqualified is ambiguous. **Use a single-type import or a fully qualified name.** `import module` does not replace `requires` or `exports`. The feature was preview-only in JDK 23/24 and **finalized in JDK 25**, remaining standard in JDK 27.

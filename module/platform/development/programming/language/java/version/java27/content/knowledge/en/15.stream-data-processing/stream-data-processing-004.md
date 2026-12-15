@@ -1,23 +1,23 @@
-# Reduce, collect và lựa chọn phép tổng hợp
+# Reduce, Collect, and Choosing Aggregation Operations
 
-Trong Java 27, **Stream API** cho phép xây dựng các pipeline xử lý dữ liệu theo hướng khai báo: lọc, biến đổi, nhóm và tổng hợp. Khi cần chuyển nhiều phần tử thành một kết quả, hai nhóm công cụ phổ biến là `reduce(...)` và `collect(...)`. Chúng đều là **terminal operations**, nhưng cách tích lũy và mục đích thiết kế khác nhau:
+In Java 27, the **Stream API** lets you build declarative data-processing pipelines: filtering, transforming, grouping, and aggregating. When reducing multiple elements into a single result, two common toolsets are `reduce(...)` and `collect(...)`. Both are **terminal operations**, but their accumulation mechanisms and design purposes differ:
 
-- **`reduce`** kết hợp các giá trị thành một kết quả bằng phép toán có tính kết hợp, ví dụ cộng tổng, nhân tích hoặc tính tổng `BigDecimal`.
-- **`collect`** dùng một bộ tích lũy có cấu trúc, thường là container có thể thay đổi trong quá trình xử lý, để tạo danh sách, tập hợp, map, bảng thống kê hay kết quả nhóm.
-- **Các terminal operation chuyên dụng** như `count()`, `sum()`, `min()`, `max()` và `average()` diễn đạt trực tiếp những phép tổng hợp phổ biến.
+- **`reduce`** combines values into a single result using an associative operation, such as summing, multiplying, or totaling `BigDecimal` amounts.
+- **`collect`** uses a structured accumulator—typically a mutable container during processing—to build lists, sets, maps, summary statistics, or grouped results.
+- **Specialized terminal operations** such as `count()`, `sum()`, `min()`, `max()`, and `average()` directly express common aggregations.
 
-Mục tiêu của bài là chọn được phép tổng hợp phù hợp với dữ liệu, xử lý đúng trường hợp stream rỗng, tránh lỗi với `parallelStream()`, và tận dụng các `Collector` có sẵn của Java 27 thay vì tự viết vòng lặp hoặc shared mutable state không cần thiết.
+The goal of this lesson is to select the right aggregation for the data, handle empty streams properly, avoid bugs with `parallelStream()`, and leverage Java 27's built-in `Collector`s instead of writing unnecessary loops or shared mutable state.
 
-## 1. Vị trí của reduce và collect trong một Stream pipeline
+## 1. Where reduce and collect Fit in a Stream Pipeline
 
-Một pipeline thường có ba phần:
+A pipeline typically has three parts:
 
 ```text
-Nguồn dữ liệu -> Intermediate operations -> Terminal operation
-  List/array       filter/map/sorted          reduce/collect/sum/count
+Data source -> Intermediate operations -> Terminal operation
+List/array       filter/map/sorted          reduce/collect/sum/count
 ```
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -32,32 +32,32 @@ int sum = prices.stream()
 System.out.println(sum); // 90
 ```
 
-`filter` tạo ra một bước trung gian có tính **lazy**; dữ liệu chỉ được xử lý khi `sum()` bắt đầu chạy. Sau một terminal operation, cùng một đối tượng `Stream` không được sử dụng lại để tính tiếp:
+`filter` creates a **lazy** intermediate step; data is only processed when `sum()` begins running. After a terminal operation, the same `Stream` object cannot be reused for further calculations:
 
 ```java
 var stream = prices.stream();
 
 long count = stream.count();
-// stream.reduce(0, Integer::sum); // Không được dùng lại stream đã tiêu thụ
+// stream.reduce(0, Integer::sum); // Cannot reuse a consumed stream
 
 int total = prices.stream().mapToInt(Integer::intValue).sum();
 ```
 
-Muốn tính nhiều kết quả riêng, hãy tạo stream mới từ nguồn dữ liệu (hoặc dùng `Collectors.teeing` khi hai phép tổng hợp có thể gộp trong một lần thu thập).
+To compute multiple separate results, create a new stream from the data source (or use `Collectors.teeing` when two aggregations can be combined in a single collection pass).
 
-## 2. reduce: gộp các phần tử thành một giá trị
+## 2. reduce: Combining Elements into a Single Value
 
-`Stream<T>` cung cấp ba overload chính của `reduce`:
+`Stream<T>` provides three primary `reduce` overloads:
 
-| Overload | Kết quả | Trường hợp phù hợp |
+| Overload | Result | When Suitable |
 |---|---|---|
-| `reduce(BinaryOperator<T>)` | `Optional<T>` | Không muốn tự chọn giá trị đồng nhất; cần xử lý stream rỗng |
-| `reduce(T identity, BinaryOperator<T>)` | `T` | Các phần tử và kết quả cùng kiểu, có identity hợp lệ |
-| `reduce(U identity, BiFunction<U,T,U>, BinaryOperator<U>)` | `U` | Tích lũy thành kiểu kết quả khác với kiểu phần tử |
+| `reduce(BinaryOperator<T>)` | `Optional<T>` | Do not want to pick an arbitrary identity; need to handle empty streams |
+| `reduce(T identity, BinaryOperator<T>)` | `T` | Elements and result share the same type, with a valid identity |
+| `reduce(U identity, BiFunction<U,T,U>, BinaryOperator<U>)` | `U` | Accumulating into a result type different from the element type |
 
-Trong hai biểu diễn rút gọn của bảng, Java cho phép wildcard như `? super T`; hãy xem Javadoc khi cần chữ ký generic đầy đủ.
+In the abbreviated signatures in the table, Java permits wildcards like `? super T`; consult the Javadoc when you need the full generic signatures.
 
-### 2.1. reduce có identity
+### 2.1. reduce with Identity
 
 ```java
 var numbers = List.of(2, 3, 5);
@@ -72,14 +72,14 @@ System.out.println(total);   // 10
 System.out.println(product); // 30
 ```
 
-`0` là identity cho phép cộng, còn `1` là identity cho phép nhân:
+`0` is the identity for addition, and `1` is the identity for multiplication:
 
 ```text
 0 + x == x
 1 * x == x
 ```
 
-Với stream rỗng, overload này trả về identity:
+On an empty stream, this overload returns the identity:
 
 ```java
 int total = java.util.stream.Stream.<Integer>empty()
@@ -88,9 +88,9 @@ int total = java.util.stream.Stream.<Integer>empty()
 System.out.println(total); // 0
 ```
 
-Không phải lúc nào một giá trị mặc định cũng có ý nghĩa nghiệp vụ. Ví dụ, dùng `0` làm “điểm cao nhất” có thể sai nếu dữ liệu cho phép điểm âm. Khi không có identity tự nhiên, hãy chọn overload trả về `Optional`.
+Not every default value is meaningful in business terms. For instance, using `0` as the "highest score" can be wrong if data allows negative scores. When there is no natural identity, choose the overload returning `Optional`.
 
-### 2.2. reduce không có identity: Optional
+### 2.2. reduce Without Identity: Optional
 
 ```java
 var scores = List.of(72, 95, 84);
@@ -98,11 +98,11 @@ var scores = List.of(72, 95, 84);
 var best = scores.stream().reduce(Integer::max);
 
 best.ifPresent(score ->
-    System.out.println("Điểm cao nhất: " + score)
+    System.out.println("Highest score: " + score)
 );
 ```
 
-Kết quả là `Optional<Integer>` vì stream có thể không chứa phần tử nào:
+The result is `Optional<Integer>` because the stream may contain no elements:
 
 ```java
 var none = java.util.stream.Stream.<Integer>empty()
@@ -111,9 +111,9 @@ var none = java.util.stream.Stream.<Integer>empty()
 System.out.println(none.isEmpty()); // true
 ```
 
-Nên xử lý rõ trường hợp rỗng bằng `orElse`, `orElseThrow`, `ifPresent` hoặc logic nghiệp vụ thích hợp; không gọi `get()` một cách vô điều kiện.
+Handle the empty case explicitly with `orElse`, `orElseThrow`, `ifPresent`, or appropriate business logic; do not call `get()` unconditionally.
 
-Đối với bài toán cực trị, `stream.max(comparator)` hoặc `stream.min(comparator)` thường thể hiện ý định tốt hơn `reduce` với `Math.max` tự viết:
+For extrema problems, `stream.max(comparator)` or `stream.min(comparator)` usually expresses intent better than a custom `reduce` with `Math.max`:
 
 ```java
 var longest = List.of("A", "Java", "Streams").stream()
@@ -122,9 +122,9 @@ var longest = List.of("A", "Java", "Streams").stream()
 System.out.println(longest.orElse("")); // Streams
 ```
 
-### 2.3. reduce ba tham số: kết quả khác kiểu nguồn
+### 2.3. Three-Argument reduce: Result Type Differs from Source Type
 
-Giả sử nguồn chứa `String` nhưng kết quả là tổng chiều dài kiểu `long`:
+Suppose the source holds `String` values, while the result is the total length as `long`:
 
 ```java
 var words = List.of("Java", "Stream", "API");
@@ -138,13 +138,13 @@ long totalLength = words.stream().reduce(
 System.out.println(totalLength); // 13
 ```
 
-Ba đối số lần lượt là:
+The three arguments are, in order:
 
-1. **Identity**: `0L`, giá trị bắt đầu và giá trị trung hòa khi ghép các kết quả từng phần.
-2. **Accumulator**: `(sum, word) -> sum + word.length()`, gộp một phần tử nguồn vào giá trị kết quả.
-3. **Combiner**: `Long::sum`, kết hợp hai kết quả trung gian, đặc biệt quan trọng khi xử lý parallel.
+1. **Identity**: `0L`, the initial value and neutral element when combining partial results.
+2. **Accumulator**: `(sum, word) -> sum + word.length()`, folds one source element into an accumulated result.
+3. **Combiner**: `Long::sum`, merges two partial results, especially critical in parallel execution.
 
-Với bài toán này, cách viết chuyên dụng thường rõ hơn và tránh boxing của `Long` trong reduce tổng quát:
+For this specific problem, the specialized form is usually clearer and avoids boxing `Long` in general-purpose `reduce`:
 
 ```java
 long totalLength = words.stream()
@@ -152,64 +152,64 @@ long totalLength = words.stream()
     .sum();
 ```
 
-Dùng overload ba tham số khi bạn cần cấu trúc gộp khác kiểu và không có terminal operation chuyên dụng dễ hiểu hơn.
+Use the three-argument overload when you need a cross-type reduction structure and no specialized terminal operation is clearer.
 
-## 3. Hợp đồng để reduce cho kết quả đúng
+## 3. Contract for reduce to Produce Correct Results
 
-Để việc gộp có thể được chia nhỏ rồi kết hợp lại, hàm tích lũy cần tuân thủ những quy tắc quan trọng.
+For reduction to be split into subproblems and recombined, the accumulation functions must obey key rules.
 
-### 3.1. Phép kết hợp phải có tính associative
+### 3.1. The Combining Operation Must Be Associative
 
-Với một toán tử `op`, tính kết hợp là:
+For an operator `op`, associativity means:
 
 ```text
 (a op b) op c == a op (b op c)
 ```
 
-Phép cộng số nguyên (nếu chỉ xét phép toán Java với cùng kiểu số) và phép nối chuỗi là các ví dụ có tính kết hợp. Phép trừ không có tính kết hợp:
+Integer addition (within Java's arithmetic model for the same numeric type) and string concatenation are associative examples. Subtraction is not associative:
 
 ```text
 (10 - 4) - 2 = 4
 10 - (4 - 2) = 8
 ```
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
-// Không phù hợp cho phép reduce song song:
-// Kết quả phụ thuộc vào cách nhóm các phần tử.
+// Unsuitable for parallel reduce:
+// Result depends on how elements are grouped.
 var result = List.of(10, 4, 2).parallelStream()
     .reduce(0, (a, b) -> a - b);
 ```
 
-Không dựa vào một kết quả quan sát được của ví dụ trên; các phép chia nhóm có thể khiến giá trị thay đổi. Nếu nghiệp vụ cần phép trừ theo đúng thứ tự, hãy biểu diễn nó bằng phép xử lý có thứ tự rõ ràng thay vì giả định `parallel reduce` sẽ đi theo một thứ tự cố định.
+Do not rely on an observed output of the snippet above; different grouping splits can change the value. If business logic requires sequential subtraction in exact order, express it via an explicitly ordered operation rather than assuming `parallel reduce` follows a fixed grouping.
 
-### 3.2. Identity phải thực sự trung hòa
+### 3.2. Identity Must Be Truly Neutral
 
-Với overload hai tham số, `identity` phải là giá trị trung hòa của accumulator:
+With the two-argument overload, `identity` must be a neutral value for the accumulator:
 
 ```java
 int correct = List.of(1, 2, 3).stream()
     .reduce(0, Integer::sum); // 6
 ```
 
-Nếu dùng `100` làm identity cho phép cộng, mỗi phân đoạn parallel có thể bắt đầu với giá trị `100`; điều đó không tương đương phép cộng bình thường. Một identity không đúng có thể cho ra kết quả phụ thuộc vào cách thực thi.
+If you use `100` as the identity for addition, each parallel segment may start with `100`, which is not equivalent to ordinary addition. An invalid identity can produce execution-dependent results.
 
-Ở overload ba tham số, combiner cũng phải associative và tương thích với accumulator. Cụ thể, kết hợp một giá trị đã tích lũy với phần kết quả bắt đầu từ identity phải cho cùng kết quả như tích lũy trực tiếp phần tử đó.
+In the three-argument overload, the combiner must also be associative and compatible with the accumulator. Specifically, combining an accumulated value with a partial result starting from the identity must produce the same result as accumulating that element directly.
 
-### 3.3. Hàm tích lũy phải stateless và non-interfering
+### 3.3. Accumulation Functions Must Be Stateless and Non-Interfering
 
-Không sửa nguồn stream hoặc thay đổi một biến bên ngoài được nhiều task cùng chia sẻ:
+Do not modify the stream source or mutate an external variable shared across multiple tasks:
 
 ```java
-// KHÔNG NÊN: shared mutable state dễ gây data race.
+// DO NOT: shared mutable state risks data races.
 int[] total = {0};
 
 List.of(1, 2, 3, 4).parallelStream()
     .forEach(n -> total[0] += n);
 ```
 
-Cách đúng là đưa phép gộp vào terminal operation:
+The right way is to keep aggregation in the terminal operation:
 
 ```java
 int total = List.of(1, 2, 3, 4).parallelStream()
@@ -217,11 +217,11 @@ int total = List.of(1, 2, 3, 4).parallelStream()
     .sum();
 ```
 
-Các lambda cung cấp cho `reduce` nên chỉ tính giá trị kết quả từ tham số, không thực hiện cập nhật trạng thái bên ngoài. Điều này giảm rủi ro khi chuyển giữa sequential và parallel.
+Lambdas passed to `reduce` should compute result values solely from their parameters without updating external state. This lowers risk when switching between sequential and parallel execution.
 
-### 3.4. Số thực và tính kết hợp
+### 3.4. Floating-Point Numbers and Associativity
 
-Cần phân biệt tính kết hợp toán học với phép cộng dấu phẩy động theo IEEE 754: do làm tròn, `double` có thể cho kết quả khác khi thay đổi thứ tự hoặc cách nhóm phép cộng.
+Distinguish mathematical associativity from IEEE 754 floating-point addition: due to rounding, `double` can yield different results when summation order or grouping changes.
 
 ```java
 var numbers = List.of(1e16, 1.0, -1e16);
@@ -231,11 +231,11 @@ double sum = numbers.stream()
     .sum();
 ```
 
-Kết quả có thể chịu ảnh hưởng của sai số và chiến lược cộng số dấu phẩy động; đừng dùng một tổng `double` để biểu diễn tiền tệ cần độ chính xác thập phân. Với số tiền, dùng `BigDecimal` và quy tắc scale/làm tròn của miền nghiệp vụ.
+Results can be affected by rounding error and floating-point summation strategies; do not use a `double` sum to represent currency requiring decimal precision. For monetary amounts, use `BigDecimal` and your domain's scale/rounding rules.
 
-## 4. collect: tích lũy vào cấu trúc kết quả
+## 4. collect: Accumulating into a Result Structure
 
-`collect` là thao tác *mutable reduction*: nó tích lũy các phần tử vào một **container** (ví dụ `ArrayList`, `HashMap`, `StringBuilder`) rồi trả về kết quả. Có hai cách gọi:
+`collect` is a *mutable reduction* operation: it accumulates elements into a **container** (such as `ArrayList`, `HashMap`, `StringBuilder`) and then returns the result. There are two forms:
 
 ```java
 <R> R collect(
@@ -247,9 +247,9 @@ Kết quả có thể chịu ảnh hưởng của sai số và chiến lược c
 <R, A> R collect(Collector<? super T, A, R> collector);
 ```
 
-Trong ví dụ chữ ký trên, `T` là kiểu phần tử của `Stream<T>`; đây là các chữ ký rút gọn để giải thích, không phải khai báo phương thức độc lập có thể dán vào class.
+In these signature examples, `T` is the element type of `Stream<T>`; these are abbreviated signatures for explanation, not standalone method declarations to paste into a class.
 
-### 4.1. collect ba tham số
+### 4.1. Three-Argument collect
 
 ```java
 import java.util.ArrayList;
@@ -265,27 +265,27 @@ List<String> names = List.of("Lan", "An", "Binh").stream()
 System.out.println(names); // [Lan, An, Binh]
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `supplier` tạo một container rỗng.
-- `accumulator` thêm từng phần tử vào container.
-- `combiner` nối nội dung từ hai container trung gian.
+- `supplier` creates an empty container.
+- `accumulator` adds each element into a container.
+- `combiner` merges contents from two intermediate containers.
 
-Khi chạy song song, Stream có thể tạo nhiều container riêng rồi ghép chúng lại. Vì vậy, `ArrayList` vẫn có thể được dùng làm container của phép `collect` parallel nếu các hàm tuân thủ hợp đồng; điều này **không** có nghĩa là có thể cập nhật một `ArrayList` toàn cục từ nhiều luồng mà không đồng bộ.
+When running in parallel, the Stream may create multiple isolated containers and combine them afterward. Therefore, `ArrayList` can still serve as the container in a parallel `collect` if the functions obey the contract; this does **not** mean a single global `ArrayList` can be updated concurrently by multiple threads without synchronization.
 
-Trong phần lớn ứng dụng, hãy ưu tiên collector định nghĩa sẵn:
+In most applications, prefer predefined collectors:
 
 ```java
 var names = List.of("Lan", "An", "Binh").stream()
     .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
 ```
 
-### 4.2. Vì sao không dùng reduce để tạo List?
+### 4.2. Why Not Use reduce to Build a List?
 
-Đây là ví dụ **sai hướng tiếp cận**, đặc biệt nguy hiểm khi dùng stream song song:
+Here is an example of the **wrong approach**, especially dangerous with parallel streams:
 
 ```java
-// Tránh: accumulator sửa trực tiếp identity/container của reduce.
+// Avoid: accumulator directly mutates reduce's identity/container.
 var wrong = java.util.stream.Stream.of("A", "B", "C").reduce(
     new ArrayList<String>(),
     (list, value) -> {
@@ -299,30 +299,30 @@ var wrong = java.util.stream.Stream.of("A", "B", "C").reduce(
 );
 ```
 
-Ở overload `reduce`, identity được dùng như giá trị đồng nhất cho mỗi phần tích lũy, không phải một container riêng do `supplier` tạo. Mutate `ArrayList` trong accumulator vi phạm các giả định về identity, associativity và tính stateless, khiến kết quả không được bảo đảm.
+In the `reduce` overload, the identity serves as the neutral value for each accumulation, not an independent container created by a `supplier`. Mutating `ArrayList` inside the accumulator violates identity, associativity, and statelessness assumptions, leaving results unguaranteed.
 
-Cách đúng:
+The right way:
 
 ```java
 var correct = java.util.stream.Stream.of("A", "B", "C")
     .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
 ```
 
-Quy tắc đơn giản: **tính ra một giá trị mới** thì cân nhắc `reduce`; **xây hoặc cập nhật cấu trúc kết quả** thì cân nhắc `collect`.
+Simple rule: **computing a new scalar/immutable value** suggests `reduce`; **building or updating a result structure** suggests `collect`.
 
-## 5. Lựa chọn List, Set và kết quả không thể sửa đổi
+## 5. Choosing List, Set, and Unmodifiable Results
 
-Các cách gom phần tử phổ biến trông giống nhau nhưng hợp đồng trả về khác nhau:
+Common ways to gather elements look similar but have different return contracts:
 
-| Cách viết | Kết quả | Tính sửa đổi và thứ tự |
+| Expression | Result | Mutability and Ordering |
 |---|---|---|
-| `stream.toList()` | `List<T>` | Unmodifiable, giữ encounter order nếu stream có order |
-| `stream.collect(Collectors.toList())` | `List<T>` | Không bảo đảm kiểu triển khai hay tính sửa đổi |
-| `stream.collect(Collectors.toUnmodifiableList())` | `List<T>` | Unmodifiable, từ chối phần tử `null` |
-| `stream.collect(Collectors.toCollection(ArrayList::new))` | `ArrayList<T>` | Có thể sửa, giữ thứ tự phần tử với nguồn có encounter order |
-| `stream.collect(Collectors.toSet())` | `Set<T>` | Không bảo đảm kiểu triển khai, thứ tự hay tính sửa đổi |
+| `stream.toList()` | `List<T>` | Unmodifiable; preserves encounter order if the stream is ordered |
+| `stream.collect(Collectors.toList())` | `List<T>` | No guarantee on implementation type or mutability |
+| `stream.collect(Collectors.toUnmodifiableList())` | `List<T>` | Unmodifiable; rejects `null` elements |
+| `stream.collect(Collectors.toCollection(ArrayList::new))` | `ArrayList<T>` | Mutable; preserves element order for ordered sources |
+| `stream.collect(Collectors.toSet())` | `Set<T>` | No guarantee on implementation type, order, or mutability |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.ArrayList;
@@ -338,17 +338,17 @@ var mutable = source.stream()
 
 System.out.println(ordered);       // [A, B, A]
 System.out.println(distinct.size()); // 2
-mutable.add("C");                  // Hợp lệ
+mutable.add("C");                  // Valid
 // ordered.add("C");               // UnsupportedOperationException
 ```
 
-Nếu nghiệp vụ cần danh sách không thể sửa đổi, `Stream.toList()` thường diễn đạt ý định rõ nhất. Nếu yêu cầu một implementation cụ thể hoặc khả năng cập nhật, chọn `toCollection` với supplier phù hợp.
+If business logic needs an unmodifiable list, `Stream.toList()` usually expresses intent most clearly. If a specific implementation or mutability is required, choose `toCollection` with the appropriate supplier.
 
-Không suy luận rằng `Collectors.toList()` luôn trả về `ArrayList` có thể sửa; Javadoc không cam kết như vậy. Khi dùng `Collectors.toSet()`, không giả định kết quả sẽ duyệt theo đúng thứ tự input.
+Do not infer that `Collectors.toList()` always returns a mutable `ArrayList`; the Javadoc makes no such promise. When using `Collectors.toSet()`, do not assume iteration matches input order.
 
-## 6. toMap: gom dữ liệu theo khóa và xử lý trùng khóa
+## 6. toMap: Collecting by Key and Handling Duplicate Keys
 
-`Collectors.toMap` thích hợp khi mỗi phần tử ánh xạ thành một cặp key–value:
+`Collectors.toMap` fits when each element maps to a key–value pair:
 
 ```java
 import java.util.List;
@@ -358,31 +358,31 @@ import java.util.stream.Collectors;
 record Product(String code, String name) {}
 
 var products = List.of(
-    new Product("P-1", "Bút"),
-    new Product("P-2", "Sổ")
+    new Product("P-1", "Pen"),
+    new Product("P-2", "Notebook")
 );
 
 Map<String, Product> byCode = products.stream()
     .collect(Collectors.toMap(Product::code, product -> product));
 
-System.out.println(byCode.get("P-1").name()); // Bút
+System.out.println(byCode.get("P-1").name()); // Pen
 ```
 
-### 6.1. Trùng khóa không được giải quyết tự động
+### 6.1. Duplicate Keys Are Not Resolved Automatically
 
-Overload hai tham số của `toMap(keyMapper, valueMapper)` ném `IllegalStateException` nếu hai phần tử sinh cùng một khóa theo quy tắc `equals` của khóa.
+The two-argument `toMap(keyMapper, valueMapper)` throws `IllegalStateException` if two elements produce the same key under the key's `equals` rule.
 
 ```java
 var names = List.of("an", "AN");
 
-// Cùng key sau khi lower-case, nên collector hai tham số thất bại.
+// Same key after lowercasing, so the two-argument collector fails.
 // names.stream().collect(Collectors.toMap(
 //     name -> name.toLowerCase(java.util.Locale.ROOT),
 //     name -> name
 // ));
 ```
 
-Khi trùng khóa là tình huống hợp lệ, cung cấp **merge function**:
+When duplicate keys are a valid scenario, supply a **merge function**:
 
 ```java
 Map<String, String> merged = names.stream().collect(
@@ -394,9 +394,9 @@ Map<String, String> merged = names.stream().collect(
 );
 ```
 
-Hàm `(first, second) -> first` giữ giá trị đầu tiên khi merge. Nếu cần kết quả không phụ thuộc thứ tự gộp, ưu tiên một phép merge có tính associative và không dựa vào “phần tử đến trước” trừ khi encounter order là một phần được bảo đảm của quy trình.
+`(first, second) -> first` retains the first value during merging. If you want merge results independent of combination order, prefer an associative merge operation that does not depend on "which element arrived first" unless encounter order is a guaranteed part of your pipeline.
 
-Dạng bốn tham số cung cấp `mapFactory`:
+The four-argument form provides a `mapFactory`:
 
 ```java
 var countsByName = List.of("B", "A", "B").stream()
@@ -410,13 +410,13 @@ var countsByName = List.of("B", "A", "B").stream()
 System.out.println(countsByName); // {A=1, B=2}
 ```
 
-Dùng `TreeMap::new` khi muốn thứ tự khóa theo so sánh tự nhiên; dùng `LinkedHashMap::new` khi muốn một map có encounter order phù hợp với nguồn và thao tác. `toMap` mặc định không cam kết loại `Map` được tạo, kể cả khi triển khai JDK thường dùng `HashMap`.
+Use `TreeMap::new` when you want keys ordered by natural comparison; use `LinkedHashMap::new` when you want a map reflecting the encounter order of the source and operations. Default `toMap` makes no guarantee on the `Map` implementation returned, even though JDK implementations typically use `HashMap`.
 
-Lưu ý, tránh thiết kế mapper tạo khóa hoặc giá trị `null` nếu collector tương ứng không hỗ trợ; hãy chuẩn hóa và kiểm tra dữ liệu đầu vào một cách rõ ràng.
+Note: avoid designing mappers that produce `null` keys or values if the corresponding collector does not support them; normalize and validate input data explicitly.
 
-## 7. groupingBy: nhóm rồi tổng hợp từng nhóm
+## 7. groupingBy: Grouping and Aggregating Per Group
 
-`groupingBy(classifier)` tạo một map từ khóa nhóm đến danh sách các phần tử:
+`groupingBy(classifier)` creates a map from grouping key to list of elements:
 
 ```java
 import java.util.List;
@@ -436,7 +436,7 @@ var byCategory = events.stream()
 System.out.println(byCategory.get("BOOK").size()); // 2
 ```
 
-Nhưng nếu chỉ muốn thống kê thay vì giữ mọi phần tử, hãy dùng **downstream collector**:
+However, if you only want statistics rather than retaining every element, use a **downstream collector**:
 
 ```java
 var countByCategory = events.stream().collect(
@@ -457,9 +457,9 @@ System.out.println(countByCategory.get("BOOK"));    // 2 (Long)
 System.out.println(quantityByCategory.get("BOOK")); // 3 (Integer)
 ```
 
-`groupingBy` với downstream giúp thực hiện nhiều kiểu tổng hợp mà không phải tạo `Map<K,List<V>>` trung gian rồi duyệt lần nữa.
+`groupingBy` with a downstream collector performs various aggregations without creating an intermediate `Map<K,List<V>>` and iterating again.
 
-### 7.1. Kết hợp mapping với groupingBy
+### 7.1. Combining mapping with groupingBy
 
 ```java
 var quantitiesAsStrings = events.stream().collect(
@@ -475,11 +475,11 @@ var quantitiesAsStrings = events.stream().collect(
 System.out.println(quantitiesAsStrings.get("BOOK")); // 2, 1
 ```
 
-`mapping` biến đổi phần tử chỉ **bên trong từng nhóm** trước khi downstream nhận dữ liệu. Nó tiện khi bạn muốn nhóm theo thuộc tính của phần tử ban đầu nhưng gom một thuộc tính khác.
+`mapping` transforms elements **inside each group** before passing data to the downstream collector. It is convenient when you want to group by one attribute of the original element while collecting another attribute.
 
-### 7.2. Tái sử dụng reduce làm downstream
+### 7.2. Reusing reduce as a Downstream Collector
 
-`Collectors.reducing` cho phép đặt một phép giảm giá trị trong `groupingBy`:
+`Collectors.reducing` lets you place a value reduction inside `groupingBy`:
 
 ```java
 import java.math.BigDecimal;
@@ -506,13 +506,13 @@ var amountByCategory = items.stream().collect(
 System.out.println(amountByCategory.get("BOOK")); // 20.00
 ```
 
-Overload `reducing(identity, mapper, op)` nhận phần tử `Item`, biến thành `BigDecimal`, rồi kết hợp bằng phép cộng. Đây là ví dụ quan trọng cho việc phối hợp giữa **reduction** và **collector**: `Collectors.reducing` được thiết kế đặc biệt hữu ích khi dùng downstream của `groupingBy` hoặc `partitioningBy`.
+The `reducing(identity, mapper, op)` overload receives an `Item`, converts it to `BigDecimal`, and combines via addition. This is an important example of combining **reduction** and **collectors**: `Collectors.reducing` was specifically designed to be useful as a downstream collector of `groupingBy` or `partitioningBy`.
 
-Một `groupingBy` mặc định không cam kết loại map, tính sửa đổi, an toàn đa luồng hoặc thứ tự duyệt khóa. Nếu muốn đầu ra có thứ tự khóa ổn định, dùng overload có `mapFactory` như `TreeMap::new`.
+Default `groupingBy` does not guarantee map type, mutability, thread safety, or key iteration order. If you want deterministic key order in the output, use the overload with a `mapFactory` such as `TreeMap::new`.
 
-## 8. partitioningBy, filtering và điểm khác biệt về nhóm rỗng
+## 8. partitioningBy, filtering, and Empty-Group Differences
 
-Nếu chỉ phân dữ liệu theo điều kiện đúng/sai, dùng `Collectors.partitioningBy`:
+When splitting data solely by a true/false condition, use `Collectors.partitioningBy`:
 
 ```java
 var numbers = List.of(1, 2, 3, 4, 5);
@@ -525,7 +525,7 @@ System.out.println(partitions.get(true));  // [2, 4]
 System.out.println(partitions.get(false)); // [1, 3, 5]
 ```
 
-Kết quả là `Map<Boolean,List<T>>`, có cả khóa `true` lẫn `false` kể cả khi một phía rỗng. Với downstream `counting()`, bạn có thể đếm số phần tử thỏa/không thỏa điều kiện:
+The result is `Map<Boolean,List<T>>`, containing both `true` and `false` keys even when one side is empty. With a `counting()` downstream, you can count matching and non-matching elements:
 
 ```java
 var counts = numbers.stream().collect(
@@ -534,7 +534,7 @@ var counts = numbers.stream().collect(
 // true -> 2L; false -> 3L
 ```
 
-### filter trước khi nhóm khác với filtering ở downstream
+### Filtering Before Grouping vs. Downstream filtering
 
 ```java
 record User(String team, boolean active) {}
@@ -555,29 +555,29 @@ var retainedGroups = users.stream()
     ));
 ```
 
-- `filteredFirst` **không có** khóa `backend`, vì phần tử nhóm này đã bị loại trước khi phân nhóm.
-- `retainedGroups` có khóa `backend` với giá trị `0L`, vì nhóm được xác định trước, sau đó mới lọc các phần tử đưa vào downstream.
+- `filteredFirst` **does not contain** the key `backend`, because elements of that group were removed before grouping.
+- `retainedGroups` contains the key `backend` with value `0L`, because groups are established first and then elements passed to the downstream collector are filtered.
 
-Chọn cách nào dựa trên câu hỏi nghiệp vụ: chỉ quan tâm nhóm có dữ liệu hợp lệ, hay cần báo cáo cả nhóm có giá trị thống kê bằng 0.
+Choose based on your business question: do you care only about groups with valid data, or do you need to report groups with a statistical count of 0 as well?
 
-## 9. Các phép tổng hợp chuyên dụng
+## 9. Specialized Aggregations
 
-Không phải phép tính nào cũng cần gọi `reduce` hoặc tự xây `Collector`. Những API có sẵn thường ngắn gọn, rõ ràng và có tối ưu dành cho mục đích riêng.
+Not every computation needs `reduce` or a custom `Collector`. Built-in APIs are typically shorter, clearer, and specifically optimized.
 
-| Mục tiêu | API thường phù hợp | Kiểu kết quả |
+| Goal | Usually Suitable API | Return Type |
 |---|---|---|
-| Đếm phần tử trong stream | `stream.count()` | `long` |
-| Tính tổng primitive int | `mapToInt(...).sum()` | `int` |
-| Tính tổng primitive long | `mapToLong(...).sum()` | `long` |
-| Tính tổng primitive double | `mapToDouble(...).sum()` | `double` |
-| Trung bình số primitive | `mapToInt(...).average()` | `OptionalDouble` |
-| Min/max phần tử | `stream.min/max(comparator)` | `Optional<T>` |
-| Thống kê tổng hợp int | `Collectors.summarizingInt(mapper)` | `IntSummaryStatistics` |
-| Thống kê tổng hợp long | `Collectors.summarizingLong(mapper)` | `LongSummaryStatistics` |
-| Ghép chuỗi | `Collectors.joining(delimiter)` | `String` |
-| Đếm bên trong mỗi nhóm | `groupingBy(..., counting())` | `Map<K,Long>` |
+| Count elements in a stream | `stream.count()` | `long` |
+| Sum primitive int | `mapToInt(...).sum()` | `int` |
+| Sum primitive long | `mapToLong(...).sum()` | `long` |
+| Sum primitive double | `mapToDouble(...).sum()` | `double` |
+| Average primitive numbers | `mapToInt(...).average()` | `OptionalDouble` |
+| Min/max element | `stream.min/max(comparator)` | `Optional<T>` |
+| Summary statistics for int | `Collectors.summarizingInt(mapper)` | `IntSummaryStatistics` |
+| Summary statistics for long | `Collectors.summarizingLong(mapper)` | `LongSummaryStatistics` |
+| Join strings | `Collectors.joining(delimiter)` | `String` |
+| Count within each group | `groupingBy(..., counting())` | `Map<K,Long>` |
 
-Ví dụ gom count, min, max, sum và average về một đối tượng:
+Example gathering count, min, max, sum, and average into a single object:
 
 ```java
 var statistics = List.of(5, 10, 15, 20).stream()
@@ -592,13 +592,13 @@ System.out.println(statistics.getMax());     // 20
 System.out.println(statistics.getAverage()); // 12.5
 ```
 
-Với stream rỗng, `average()` trên primitive stream trả `OptionalDouble.empty()`, còn `count()` trả 0. Các giá trị `min()`/`max()` không có phần tử trả Optional rỗng. Hãy chọn hành vi phù hợp với hợp đồng nghiệp vụ, đừng tự thay `Optional` rỗng bằng `0` khi `0` có ý nghĩa khác.
+On an empty stream, `average()` on a primitive stream returns `OptionalDouble.empty()`, while `count()` returns 0. `min()`/`max()` without elements return an empty Optional. Choose behavior matching your business contract—do not replace an empty `Optional` with `0` if `0` carries a different meaning.
 
-Chú ý tới overflow nếu cộng rất nhiều số nguyên: `IntStream.sum()` trả về `int`; nếu tổng có thể vượt giới hạn `int`, cân nhắc `mapToLong(...).sum()`, `Math.addExact`, hoặc `BigInteger` tùy yêu cầu. Với tiền tệ, `BigDecimal` thường phù hợp hơn `double` vì độ chính xác thập phân.
+Watch out for overflow when summing many integers: `IntStream.sum()` returns `int`; if the sum might exceed `int` bounds, consider `mapToLong(...).sum()`, `Math.addExact`, or `BigInteger` as required. For currency, `BigDecimal` is generally more appropriate than `double` due to decimal precision.
 
-## 10. teeing: tính hai kết quả trong một lần collect
+## 10. teeing: Computing Two Results in a Single collect
 
-`Collectors.teeing(downstream1, downstream2, merger)` kết hợp **hai collector** trên cùng luồng đầu vào, sau đó hợp nhất hai kết quả thành một kết quả cuối. API này đã ổn định từ Java 12 và còn được hỗ trợ trong Java 27.
+`Collectors.teeing(downstream1, downstream2, merger)` feeds **two collectors** over the same input stream and then merges the two results into a single final result. This API has been stable since Java 12 and remains supported in Java 27.
 
 ```java
 import java.math.BigDecimal;
@@ -629,13 +629,13 @@ System.out.println(summary.count()); // 2
 System.out.println(summary.total()); // 30.00
 ```
 
-Collector đầu đếm phần tử; collector thứ hai tính tổng tiền; hàm `PaymentSummary::new` kết hợp hai kết quả thành một record.
+The first collector counts elements; the second sums amounts; `PaymentSummary::new` combines both results into one record.
 
-`teeing` tiện khi chỉ cần **hai** kết quả thống kê trong một pipeline. Nó không tự biến các phép tích lũy thành thao tác miễn phí hay luôn nhanh hơn hai lần duyệt một collection nhỏ. Với báo cáo có nhiều chỉ tiêu, hãy cân nhắc `summarizingInt`, collector tổng hợp chuyên biệt hoặc một đối tượng accumulator được thiết kế đúng hợp đồng.
+`teeing` is convenient when you need **two** summary metrics in one pipeline. It does not magically make accumulations zero-cost or always faster than two passes over a small collection. For reports with many metrics, consider `summarizingInt`, specialized summary collectors, or an accumulator object designed for the contract.
 
-## 11. Ví dụ hoàn chỉnh: báo cáo doanh thu theo danh mục
+## 11. Complete Example: Revenue Report by Category
 
-Tạo file `SalesReductionDemo.java` và dùng JDK 27 để biên dịch. Chương trình này minh họa ba phép tổng hợp có ý nghĩa khác nhau: `reduce` tính tổng doanh thu, `groupingBy` kết hợp downstream `reducing` để tính doanh thu theo danh mục, và `teeing` để tạo bảng tóm tắt.
+Create `SalesReductionDemo.java` and compile with JDK 27. This program illustrates three distinct aggregations: `reduce` for total revenue, `groupingBy` with downstream `reducing` for revenue by category, and `teeing` to build an overview summary.
 
 ```java
 import java.math.BigDecimal;
@@ -654,7 +654,7 @@ public class SalesReductionDemo {
             Objects.requireNonNull(unitPrice, "unitPrice");
             if (orderId.isBlank() || category.isBlank()
                     || units <= 0 || unitPrice.signum() < 0) {
-                throw new IllegalArgumentException("Dữ liệu bán hàng không hợp lệ");
+                throw new IllegalArgumentException("Invalid sales data");
             }
         }
 
@@ -673,12 +673,12 @@ public class SalesReductionDemo {
             new Sale("O-104", "PEN", 2, new BigDecimal("1.50"))
         );
 
-        // (1) Reduce tạo ra một giá trị tổng.
+        // (1) Reduce produces a single total value.
         BigDecimal totalRevenue = sales.stream()
             .map(Sale::revenue)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // (2) GroupingBy và downstream reducing tạo tổng theo nhóm.
+        // (2) GroupingBy with downstream reducing produces totals per group.
         var revenueByCategory = sales.stream().collect(
             Collectors.groupingBy(
                 Sale::category,
@@ -691,7 +691,7 @@ public class SalesReductionDemo {
             )
         );
 
-        // (3) Mỗi nhóm cộng số lượng bằng summingLong.
+        // (3) Each group sums units using summingLong.
         var unitsByCategory = sales.stream().collect(
             Collectors.groupingBy(
                 Sale::category,
@@ -700,7 +700,7 @@ public class SalesReductionDemo {
             )
         );
 
-        // (4) Hai chỉ tiêu đầu ra trong một lần collect.
+        // (4) Two output metrics in a single collect pass.
         var overview = sales.stream().collect(
             Collectors.teeing(
                 Collectors.counting(),
@@ -713,48 +713,48 @@ public class SalesReductionDemo {
             )
         );
 
-        // (5) Ghép mã đơn hàng với thứ tự rõ ràng.
+        // (5) Join order IDs in an explicit order.
         String orderIds = sales.stream()
             .map(Sale::orderId)
             .distinct()
             .sorted()
             .collect(Collectors.joining(", "));
 
-        System.out.println("Tổng doanh thu: " + totalRevenue);
-        System.out.println("Doanh thu theo danh mục: " + revenueByCategory);
-        System.out.println("Số lượng theo danh mục: " + unitsByCategory);
-        System.out.println("Số dòng dữ liệu: " + overview.count());
-        System.out.println("Tổng trong overview: " + overview.totalRevenue());
-        System.out.println("Mã đơn: " + orderIds);
+        System.out.println("Total revenue: " + totalRevenue);
+        System.out.println("Revenue by category: " + revenueByCategory);
+        System.out.println("Units by category: " + unitsByCategory);
+        System.out.println("Record count: " + overview.count());
+        System.out.println("Total in overview: " + overview.totalRevenue());
+        System.out.println("Order IDs: " + orderIds);
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```shell
 javac SalesReductionDemo.java
 java SalesReductionDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
-Tổng doanh thu: 45.60
-Doanh thu theo danh mục: {BOOK=33.00, PEN=12.60}
-Số lượng theo danh mục: {BOOK=3, PEN=5}
-Số dòng dữ liệu: 4
-Tổng trong overview: 45.60
-Mã đơn: O-101, O-102, O-103, O-104
+Total revenue: 45.60
+Revenue by category: {BOOK=33.00, PEN=12.60}
+Units by category: {BOOK=3, PEN=5}
+Record count: 4
+Total in overview: 45.60
+Order IDs: O-101, O-102, O-103, O-104
 ```
 
-Ở ví dụ này, `TreeMap::new` cung cấp thứ tự khóa tự nhiên cho kết quả theo danh mục, nên dạng hiển thị map ổn định theo khóa. Trong một báo cáo thật, không nên dựa vào `Map.toString()` như định dạng trao đổi dữ liệu; hãy ánh xạ kết quả sang DTO/JSON hoặc định dạng xuất có hợp đồng rõ ràng.
+In this example, `TreeMap::new` provides natural key ordering for the category results, making map display deterministic by key. In real reporting, do not rely on `Map.toString()` as a data-exchange format; map results to DTO/JSON or an output format with an explicit contract.
 
-`BigDecimal` được dùng để tính doanh thu, còn `summingLong` chỉ tính số lượng nguyên. Với tiền tệ, ứng dụng vẫn cần chính sách đơn vị tiền, scale và làm tròn nhất quán với yêu cầu miền nghiệp vụ.
+`BigDecimal` is used to calculate revenue, while `summingLong` only sums integer unit counts. For currency, applications still need currency-unit, scale, and rounding policies consistent with domain requirements.
 
-## 12. Thu thập dữ liệu song song: khi nào phù hợp?
+## 12. Parallel Collection: When Is It Appropriate?
 
-Một phép `reduce` đúng hợp đồng với identity, accumulator và combiner có thể được thực thi song song. Tuy nhiên, **khả năng parallelizable không đồng nghĩa với việc nên dùng parallel stream cho mọi tập dữ liệu**.
+A contract-compliant `reduce` with proper identity, accumulator, and combiner can execute in parallel. However, **being parallelizable does not mean parallel streams should be used for every dataset**.
 
 ```java
 var numbers = java.util.stream.LongStream.rangeClosed(1, 1_000_000);
@@ -762,9 +762,9 @@ var numbers = java.util.stream.LongStream.rangeClosed(1, 1_000_000);
 long total = numbers.parallel().sum();
 ```
 
-Ở đây, `LongStream.sum()` là phép tổng hợp chuyên dụng. Khi dùng `collect`, thư viện có thể tạo nhiều container trung gian, tích lũy độc lập, rồi ghép kết quả. Một collector không thread-safe như `Collectors.toList()` vẫn có thể hoạt động đúng với parallel stream vì các container trung gian được quản lý theo hợp đồng Stream, không đồng nghĩa từng container được chia sẻ cho các task cùng cập nhật.
+Here, `LongStream.sum()` is a specialized aggregation. When using `collect`, the library may allocate multiple intermediate containers, accumulate independently, and merge results. A non-thread-safe collector like `Collectors.toList()` can still work properly with a parallel stream because intermediate containers are managed under the Stream contract—that does not mean individual containers are shared for concurrent updates across tasks.
 
-### groupingByConcurrent có thể giúp khi không cần thứ tự
+### groupingByConcurrent Can Help When Order Is Not Needed
 
 ```java
 var values = List.of("java", "kotlin", "java", "scala");
@@ -777,82 +777,82 @@ var counts = values.parallelStream().collect(
 );
 ```
 
-`groupingByConcurrent` cho phép một chiến lược gom nhóm concurrent và là collector không bảo đảm encounter order của các phần tử trong từng nhóm. Nó có thể hữu ích khi không cần thứ tự, dữ liệu lớn và chi phí gom nhóm đủ cao; đừng mặc định nó nhanh hơn `groupingBy` trong mọi tình huống.
+`groupingByConcurrent` enables a concurrent grouping strategy and is a collector that does not guarantee encounter order of elements within each group. It can be helpful when order is unnecessary, data is large, and grouping cost is sufficiently high; do not assume it is faster than `groupingBy` in all scenarios.
 
-Trước khi dùng parallel, hãy kiểm tra:
+Before using parallel execution, check:
 
-- Phép kết hợp phải associative và identity đúng.
-- Lambda phải stateless và non-interfering.
-- Không dùng shared `ArrayList`, `HashMap` hoặc bộ đếm mutable không đồng bộ làm side effect.
-- Có yêu cầu giữ encounter order không? `groupingByConcurrent` và collector có đặc tính `UNORDERED` có thể không phù hợp.
-- Nguồn dữ liệu và collector có phù hợp với chi phí chia task/ghép kết quả không?
-- Phép toán có cần độ chính xác floating point phụ thuộc thứ tự, hoặc có side effect hay I/O không?
+- The combining operation is associative and the identity is valid.
+- Lambdas are stateless and non-interfering.
+- No shared `ArrayList`, `HashMap`, or unsynchronized mutable counter is mutated as a side effect.
+- Is encounter order required? `groupingByConcurrent` and `UNORDERED` collectors may be unsuitable.
+- Are the data source and collector appropriate for task-splitting and merging overhead?
+- Does the calculation depend on order-sensitive floating-point precision, or involve side effects or I/O?
 
-Đối với workload nhỏ hoặc các thao tác chủ yếu chờ I/O, stream tuần tự thường đơn giản hơn. Chỉ tối ưu theo kết quả đo thực tế trong môi trường ứng dụng.
+For small workloads or mostly I/O-bound operations, sequential streams are usually simpler. Optimize based only on real measurements in your application environment.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Vấn đề | Cách xử lý |
+| Mistake | Problem | Fix |
 |---|---|---|
-| Dùng `reduce` để mutate một `ArrayList` identity | Vi phạm hợp đồng reduction, đặc biệt trong parallel | Dùng `collect(toCollection(...))` |
-| Chọn identity không trung hòa | Kết quả sai hoặc phụ thuộc cách chia nhóm | Kiểm tra identity của phép toán |
-| Dùng phép trừ trong parallel reduce | Không associative | Dùng quy trình có thứ tự hoặc đổi mô hình phép tính |
-| Dùng `double` cho tiền | Sai số dấu phẩy động | Dùng `BigDecimal` với chính sách làm tròn |
-| Dùng `toMap` khi key có thể trùng, không có merge | `IllegalStateException` | Cung cấp merge function hoặc dùng `groupingBy` |
-| Dùng `groupingBy` để lấy danh sách khi chỉ cần số đếm | Lưu container trung gian không cần thiết | Dùng downstream `counting()` |
-| Giả định `Collectors.toList()` luôn mutable | Không có bảo đảm API | Dùng `toCollection(ArrayList::new)` |
-| Tưởng `Stream.toList()` mutable | `UnsupportedOperationException` | Tạo collection sửa được khi cần |
-| Dùng `Collectors.toSet()` rồi dựa vào thứ tự phần tử | Set không có cam kết encounter order | Chọn `toCollection(LinkedHashSet::new)` nếu cần |
-| Dùng `forEach` để đếm cộng dồn trong biến chia sẻ | Data race và phụ thuộc thứ tự | Dùng `count`, `sum`, `reduce` hoặc `collect` |
-| Dùng một Stream cho nhiều terminal operations | Stream đã được tiêu thụ | Lấy stream mới từ nguồn |
-| Gộp theo thuộc tính có thể null mà không xác thực | Dễ gặp lỗi hoặc nhóm không đúng ý nghĩa | Chuẩn hóa và kiểm tra dữ liệu trước khi collect |
+| Using `reduce` to mutate an `ArrayList` identity | Violates reduction contract, especially in parallel | Use `collect(toCollection(...))` |
+| Choosing a non-neutral identity | Wrong result or dependent on grouping splits | Verify the identity of the operation |
+| Using subtraction in parallel reduce | Not associative | Use an ordered approach or change the computation model |
+| Using `double` for money | Floating-point precision errors | Use `BigDecimal` with rounding policies |
+| Using `toMap` when keys may duplicate without a merge function | `IllegalStateException` | Supply a merge function or use `groupingBy` |
+| Using `groupingBy` to collect lists when only counts are needed | Stores unnecessary intermediate containers | Use downstream `counting()` |
+| Assuming `Collectors.toList()` is always mutable | No API guarantee | Use `toCollection(ArrayList::new)` |
+| Thinking `Stream.toList()` is mutable | `UnsupportedOperationException` | Create a mutable collection when needed |
+| Using `Collectors.toSet()` and relying on element order | Set has no encounter-order guarantee | Choose `toCollection(LinkedHashSet::new)` if needed |
+| Using `forEach` to accumulate into a shared variable | Data race and order dependence | Use `count`, `sum`, `reduce`, or `collect` |
+| Reusing one Stream for multiple terminal operations | Stream is already consumed | Obtain a new stream from the source |
+| Grouping by a nullable attribute without validation | Risk of errors or meaningless groups | Normalize and validate data before collecting |
 
-Một vấn đề khác là **trùng nghĩa tính toán**: việc gọi `groupingBy` rồi mới `map`/reduce trên từng danh sách có thể thừa container và vòng duyệt so với `groupingBy(classifier, downstream)`. Hãy ưu tiên khai báo trực tiếp kết quả mong muốn.
+Another issue is **redundant computation**: calling `groupingBy` and then mapping/reducing each list separately can waste containers and traversal passes compared to `groupingBy(classifier, downstream)`. Prefer declaring the desired result directly.
 
-## 14. Checklist chọn phép tổng hợp
+## 14. Checklist for Choosing an Aggregation
 
-Khi đứng trước một yêu cầu xử lý dữ liệu, có thể ra quyết định theo các câu hỏi sau:
+When facing a data-processing requirement, decide using the following questions:
 
-1. **Chỉ cần một số đếm, tổng, min, max hoặc trung bình?** Ưu tiên terminal operation chuyên dụng; dùng primitive stream khi phù hợp.
-2. **Cần một giá trị duy nhất dựa trên phép kết hợp associative, có identity?** Dùng `reduce(identity, operator)`.
-3. **Cần một giá trị nhưng stream có thể rỗng và không có identity hợp lệ?** Dùng `reduce(operator)`, `min()` hoặc `max()` trả `Optional`.
-4. **Cần biến đổi kiểu phần tử thành kiểu kết quả khi gộp?** Cân nhắc `mapToInt/mapToLong + sum`, rồi mới `reduce` ba tham số khi thật sự cần.
-5. **Cần List, Set, Map hoặc mutable container?** Chọn `collect` và collector thích hợp.
-6. **Cần một giá trị cho mỗi nhóm?** Dùng `groupingBy(classifier, downstream)`, thay vì tự tạo map các danh sách trung gian.
-7. **Cần đúng hai nhóm true/false?** Dùng `partitioningBy`.
-8. **Cần hai kết quả khác nhau từ cùng nguồn?** Cân nhắc `teeing` nếu kết hợp được trong một lần collect.
-9. **Cần xử lý song song?** Kiểm tra associativity, statelessness, ordering, nguồn dữ liệu và đo hiệu năng.
-10. **Có ràng buộc thứ tự hoặc tính sửa đổi của kết quả?** Chọn collector/factory có hợp đồng đáp ứng yêu cầu, không dựa vào implementation ngầm định.
+1. **Need only a count, sum, min, max, or average?** Prefer a specialized terminal operation; use primitive streams when suitable.
+2. **Need a single value via an associative operation with an identity?** Use `reduce(identity, operator)`.
+3. **Need a single value, but the stream can be empty with no valid identity?** Use `reduce(operator)`, `min()`, or `max()` returning `Optional`.
+4. **Need to change element type into result type while aggregating?** Consider `mapToInt/mapToLong + sum`, and use three-argument `reduce` only when truly needed.
+5. **Need a List, Set, Map, or mutable container?** Choose `collect` and an appropriate collector.
+6. **Need one value per group?** Use `groupingBy(classifier, downstream)` instead of building an intermediate map of lists.
+7. **Need exactly two groups (true/false)?** Use `partitioningBy`.
+8. **Need two different results from the same source?** Consider `teeing` if they can be combined in a single collect pass.
+9. **Need parallel processing?** Check associativity, statelessness, ordering, data source, and benchmark performance.
+10. **Are there ordering or mutability constraints on the result?** Choose a collector/factory whose contract satisfies the requirement rather than relying on implicit implementation details.
 
-Điểm quan trọng nhất: **không chọn `reduce` hay `collect` chỉ vì cú pháp ngắn hơn**. Hãy chọn dựa trên **bản chất kết quả**, **hợp đồng toán học** và **trường hợp biên của dữ liệu**.
+Most importantly: **do not choose `reduce` or `collect` just because the syntax looks shorter**. Choose based on **the nature of the result**, **the mathematical contract**, and **data edge cases**.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Tổng số lượng
+### Exercise 1 — Total Quantity
 
-Cho danh sách `List<Integer>` chứa `[2, 5, 3, 4]`. Hãy tính tổng bằng `reduce`, sau đó viết lại bằng primitive stream. Giải thích cách nào dễ đọc hơn khi chỉ tính tổng số nguyên.
+Given a `List<Integer>` containing `[2, 5, 3, 4]`, compute the sum using `reduce`, then rewrite it using a primitive stream. Explain which approach is easier to read when only summing integers.
 
-### Bài 2 — Tìm giá trị lớn nhất
+### Exercise 2 — Finding the Maximum Value
 
-Cho một danh sách điểm số có thể rỗng, hãy tìm điểm lớn nhất bằng `reduce(BinaryOperator)` rồi trả về `Optional<Integer>`. Không dùng một số đặc biệt như `-1` để giả định điểm cao nhất của dữ liệu rỗng.
+Given a possibly empty list of scores, find the highest score using `reduce(BinaryOperator)` returning `Optional<Integer>`. Do not use a sentinel number like `-1` to assume the highest score of empty data.
 
-### Bài 3 — Đếm theo nhóm
+### Exercise 3 — Counting by Group
 
-Cho danh sách trạng thái `["NEW", "PAID", "NEW", "FAILED", "PAID", "NEW"]`, hãy sử dụng `groupingBy` và `counting` để tạo `Map<String,Long>`.
+Given a list of statuses `["NEW", "PAID", "NEW", "FAILED", "PAID", "NEW"]`, use `groupingBy` and `counting` to produce a `Map<String,Long>`.
 
-### Bài 4 — Ghép chuỗi
+### Exercise 4 — Joining Strings
 
-Cho danh sách mã `["B-02", "A-01", "C-03"]`, hãy tạo chuỗi `"A-01, B-02, C-03"` bằng `sorted()` và `Collectors.joining(", ")`. Vì sao dùng `reduce("", String::concat)` kém rõ ràng hơn trong yêu cầu này?
+Given a list of codes `["B-02", "A-01", "C-03"]`, produce `"A-01, B-02, C-03"` using `sorted()` and `Collectors.joining(", ")`. Why is `reduce("", String::concat)` less clear for this requirement?
 
-### Bài 5 — Trùng khóa
+### Exercise 5 — Duplicate Keys
 
-Cho `List<String>` có `["a", "A", "b"]`, xây map từ chuỗi dạng chữ hoa sang số lần xuất hiện bằng `toMap` với merge function và `TreeMap::new`. Dự đoán kết quả.
+Given `List<String>` containing `["a", "A", "b"]`, build a map from uppercase string to occurrence count using `toMap` with a merge function and `TreeMap::new`. Predict the output.
 
-### Bài 6 — Group có số đếm bằng 0
+### Exercise 6 — Group with Count 0
 
-Cho danh sách nhân sự theo nhóm, trong đó một nhóm có toàn nhân sự inactive. Hãy so sánh kết quả khi dùng `filter` trước `groupingBy` và `Collectors.filtering` ở downstream. Xác định cách tạo bảng báo cáo vẫn giữ nhóm có số lượng active bằng 0.
+Given a list of staff grouped by team where one team has only inactive staff, compare the results of `filter` before `groupingBy` versus downstream `Collectors.filtering`. Determine how to produce a report that still includes the team with an active count of 0.
 
-### Đáp án gợi ý
+### Suggested Solutions
 
 ```java
 import java.util.List;
@@ -867,7 +867,7 @@ int viaPrimitive = numbers.stream().mapToInt(Integer::intValue).sum();
 // viaReduce == viaPrimitive == 14
 
 var maximum = numbers.stream().reduce(Integer::max);
-// Optional<Integer> chứa 5
+// Optional<Integer> containing 5
 
 var states = List.of("NEW", "PAID", "NEW", "FAILED", "PAID", "NEW");
 var stateCounts = states.stream().collect(
@@ -876,7 +876,7 @@ var stateCounts = states.stream().collect(
         Collectors.counting()
     )
 );
-// NEW=3, PAID=2, FAILED=1 (thứ tự map không được bảo đảm)
+// NEW=3, PAID=2, FAILED=1 (map order not guaranteed)
 
 var ids = List.of("B-02", "A-01", "C-03");
 var joined = ids.stream().sorted().collect(Collectors.joining(", "));
@@ -894,23 +894,23 @@ var countsByUppercase = labels.stream().collect(
 // {A=2, B=1}
 ```
 
-**Gợi ý bài 6:** Đưa `Collectors.filtering(Employee::active, Collectors.counting())` vào downstream của `groupingBy(Employee::team, ...)` nếu muốn nhóm có toàn nhân sự inactive vẫn xuất hiện với giá trị 0.
+**Hint for Exercise 6:** Place `Collectors.filtering(Employee::active, Collectors.counting())` as the downstream collector of `groupingBy(Employee::team, ...)` if you want a team with all inactive employees to still appear with value 0.
 
-## 16. Tóm tắt
+## 16. Summary
 
-`reduce` và `collect` cùng tạo kết quả cuối của Stream nhưng có trách nhiệm khác nhau:
+`reduce` and `collect` both produce the final result of a Stream, yet carry distinct responsibilities:
 
-- `reduce` là lựa chọn tự nhiên cho phép gộp **giá trị** bằng toán tử associative với identity phù hợp.
-- `collect` thích hợp cho phép tích lũy **cấu trúc**, bao gồm collection, map, kết quả nhóm và các thống kê phức tạp.
-- `groupingBy(..., downstream)`, `partitioningBy`, `toMap`, `teeing` giúp mô hình hóa nhiều yêu cầu tổng hợp mà không phải dùng mutable state bên ngoài.
-- `sum`, `count`, `average`, `min`, `max` và primitive streams thường là công cụ rõ ràng nhất cho thống kê cơ bản.
-- Khi chạy song song, hợp đồng associativity, identity, non-interference và đặc tính thứ tự quyết định tính đúng đắn; đo hiệu năng thay vì tự giả định parallel luôn nhanh.
+- `reduce` is the natural choice for folding **values** with an associative operator and an appropriate identity.
+- `collect` fits **structural** accumulation, including collections, maps, grouped results, and complex statistics.
+- `groupingBy(..., downstream)`, `partitioningBy`, `toMap`, and `teeing` model many aggregation requirements without external mutable state.
+- `sum`, `count`, `average`, `min`, `max`, and primitive streams are often the clearest tools for basic statistics.
+- When running in parallel, associativity, identity, non-interference, and ordering characteristics govern correctness; measure performance rather than assuming parallel is always fast.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API — Stream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): các overload `reduce`, `collect`, `toList`, `count` và yêu cầu đối với stream pipeline.
+- [Java SE 27 API — Stream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): `reduce`, `collect`, `toList`, `count` overloads and stream pipeline requirements.
 - [Java SE 27 API — Collectors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collectors.html): `toMap`, `groupingBy`, `reducing`, `counting`, `teeing`, `mapping`, `filtering`, `partitioningBy`.
-- [Java SE 27 API — java.util.stream package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/package-summary.html): reduction, mutable reduction, associativity, parallel processing và non-interference.
-- [Java SE 27 API — Collector](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collector.html): đặc tính `CONCURRENT`, `UNORDERED`, `IDENTITY_FINISH` và hợp đồng tích lũy.
-- [Java SE 27 API — IntStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/IntStream.html): `sum`, `average`, `summaryStatistics` và primitive reduction.
-- [Java SE 27 API — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): cộng, nhân và biểu diễn số thập phân chính xác cho yêu cầu nghiệp vụ.
+- [Java SE 27 API — java.util.stream package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/package-summary.html): reduction, mutable reduction, associativity, parallel processing, and non-interference.
+- [Java SE 27 API — Collector](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collector.html): `CONCURRENT`, `UNORDERED`, `IDENTITY_FINISH` characteristics and accumulation contracts.
+- [Java SE 27 API — IntStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/IntStream.html): `sum`, `average`, `summaryStatistics`, and primitive reductions.
+- [Java SE 27 API — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): addition, multiplication, and exact decimal representation for business requirements.

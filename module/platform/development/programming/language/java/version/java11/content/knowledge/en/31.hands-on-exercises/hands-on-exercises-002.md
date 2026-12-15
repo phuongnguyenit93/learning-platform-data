@@ -1,45 +1,45 @@
-# Thực hành: Đọc và ghi cấu hình với Path.of, Files.readString, Files.writeString (Java 11+)
+# Hands-on: Reading and Writing Configuration with Path.of, Files.readString, and Files.writeString (Java 11+)
 
-Bài thực hành này sử dụng các API hiện vẫn có mặt trong Java hiện đại: `Path.of` để xác định vị trí tệp, `Files.readString` để đọc toàn bộ nội dung văn bản và `Files.writeString` để tạo/cập nhật nội dung. Ví dụ sử dụng Java 11 trở lên, mã hóa UTF-8, và định dạng `.properties` đơn giản. Các thao tác đọc/ghi tệp làm việc với chuỗi văn bản; định dạng, quy tắc kiểm tra và dữ liệu cấu hình được xử lý riêng.
+This hands-on exercise uses APIs that remain available in modern Java: `Path.of` to locate a file, `Files.readString` to read all text content, and `Files.writeString` to create or update content. The examples use Java 11 or later, UTF-8 encoding, and a simple `.properties` format. File read/write operations work with text strings; format parsing, validation rules, and configuration data are handled separately.
 
-## 1. Mục tiêu và trường hợp áp dụng
+## 1. Objectives and Use Cases
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo `Path` trỏ tới file cấu hình theo cách phù hợp với hệ điều hành.
-2. Tạo thư mục chứa file, đọc chuỗi UTF-8 và ghi lại chuỗi đó với chế độ mở tệp được chọn rõ ràng.
-3. Đọc giá trị từ `.properties`, kiểm tra cấu hình bắt buộc và cập nhật một thuộc tính.
-4. Phân biệt ghi đè, tạo mới, ghi nối; xử lý lỗi tệp, mã hóa, kích thước và nguy cơ ghi hỏng.
-5. Biết khi nào cần ghi an toàn bằng tệp tạm và thay thế tệp đích.
+1. Construct a `Path` pointing to a configuration file in an OS-independent way.
+2. Create the containing directory, read a UTF-8 string, and write it back with explicitly chosen file open options.
+3. Read values from `.properties`, validate required configuration keys, and update a property.
+4. Distinguish between overwriting, creating new files, and appending; handle file, encoding, size, and partial-write corruption risks.
+5. Know when to write safely via a temporary file and replace the target file.
 
-Cách này phù hợp với file cấu hình **văn bản, kích thước nhỏ hoặc vừa**, chẳng hạn cài đặt phát triển cục bộ hay thông số ứng dụng. `Files.readString` nạp toàn bộ file vào bộ nhớ; với dữ liệu lớn hoặc luồng liên tục, dùng `Files.newBufferedReader`/`Files.newBufferedWriter` và xử lý từng phần.
+This approach fits **small or medium-sized text** configuration files, such as local development settings or application parameters. `Files.readString` loads the entire file into memory; for large files or continuous streams, use `Files.newBufferedReader`/`Files.newBufferedWriter` and process incrementally.
 
-## 2. Ba API cốt lõi
+## 2. Three Core APIs
 
-### `Path.of(...)`: xác định file
+### `Path.of(...)`: locating the file
 
 ~~~java
 Path config = Path.of("config", "app.properties");
 Path absolute = config.toAbsolutePath().normalize();
 ~~~
 
-- `Path.of("config", "app.properties")` kết hợp các thành phần tên đường dẫn bằng quy tắc của hệ điều hành, nên không cần tự nối `/` hay `\`.
-- Đây là đường dẫn **tương đối**: chương trình tìm `config/app.properties` dưới thư mục làm việc hiện tại (`user.dir`). Chạy từ thư mục khác có thể dẫn đến file khác hoặc lỗi không tìm thấy.
-- `toAbsolutePath()` giúp nhìn rõ đường dẫn được dùng, còn `normalize()` rút gọn các phần `.` hoặc `..` theo cú pháp. Nó không tự bảo đảm rằng đường dẫn do người dùng cung cấp là an toàn trước traversal hoặc symbolic link.
-- `Path.of("app.properties").getParent()` có thể trả về `null`. Chỉ gọi `Files.createDirectories(parent)` khi `parent != null`.
+- `Path.of("config", "app.properties")` joins path components using the operating system's rules, so you do not need to manually concatenate `/` or `\`.
+- This is a **relative** path: the program looks for `config/app.properties` under the current working directory (`user.dir`). Running from a different directory can resolve to a different file or cause a not-found error.
+- `toAbsolutePath()` makes the resolved path explicit, while `normalize()` collapses `.` and `..` segments syntactically. It does not by itself guarantee that a user-supplied path is safe against path traversal or symbolic links.
+- `Path.of("app.properties").getParent()` can return `null`. Only call `Files.createDirectories(parent)` when `parent != null`.
 
-### `Files.readString(...)`: đọc toàn bộ tệp
+### `Files.readString(...)`: reading the entire file
 
 ~~~java
 String text = Files.readString(config, StandardCharsets.UTF_8);
 ~~~
 
-- Đọc toàn bộ dữ liệu từ `config` rồi giải mã thành `String` bằng UTF-8. Quá tải bộ nhớ là rủi ro nếu file quá lớn.
-- Overload `Files.readString(config)` cũng dùng UTF-8. Ghi rõ `StandardCharsets.UTF_8` trong ví dụ để làm rõ hợp đồng mã hóa với file.
-- Hàm giữ lại ký tự xuống dòng có sẵn trong file, không tự xóa khoảng trắng và không tự phân tích cú pháp cấu hình.
-- Có thể phát sinh `IOException`, như file không tồn tại, không đủ quyền hoặc nội dung byte không giải mã được bằng charset đã chọn.
+- Reads all bytes from `config` and decodes them into a `String` using UTF-8. Memory exhaustion is a risk if the file is too large.
+- The `Files.readString(config)` overload also uses UTF-8. Writing `StandardCharsets.UTF_8` explicitly in examples makes the encoding contract with the file clear.
+- The method preserves existing line-break characters in the file, does not strip whitespace, and does not parse configuration syntax.
+- It can throw `IOException`, such as when the file does not exist, permissions are insufficient, or the byte content cannot be decoded with the chosen charset.
 
-### `Files.writeString(...)`: tạo hoặc cập nhật tệp
+### `Files.writeString(...)`: creating or updating a file
 
 ~~~java
 Files.writeString(config, text, StandardCharsets.UTF_8,
@@ -48,17 +48,17 @@ Files.writeString(config, text, StandardCharsets.UTF_8,
         StandardOpenOption.WRITE);
 ~~~
 
-- Mã hóa `text` sang UTF-8 và ghi vào tệp đích. Không tự bổ sung ký tự xuống dòng; nội dung lưu đúng theo chuỗi đưa vào.
-- Các tùy chọn trên nghĩa là tạo file nếu chưa tồn tại, xóa nội dung cũ nếu file đã tồn tại và mở file để ghi.
-- Nếu không chỉ định bất kỳ `OpenOption` nào, hành vi mặc định cũng tương đương `CREATE`, `TRUNCATE_EXISTING`, `WRITE`.
-- `writeString` chỉ tạo file; nó **không tự tạo thư mục cha**. Gọi `Files.createDirectories` trước khi ghi nếu cần.
-- Lỗi có thể xuất hiện sau khi file đã bị cắt ngắn hoặc chỉ mới được ghi một phần. Với cấu hình quan trọng, xem kỹ phần ghi an toàn bên dưới.
+- Encodes `text` as UTF-8 and writes it to the target file. It does not append a newline automatically; the stored content matches the supplied string verbatim.
+- The options above mean: create the file if it does not exist, truncate old content if it already exists, and open the file for writing.
+- If no `OpenOption` is specified, the default behavior is also equivalent to `CREATE`, `TRUNCATE_EXISTING`, `WRITE`.
+- `writeString` only creates the file; it **does not automatically create parent directories**. Call `Files.createDirectories` before writing if needed.
+- An error may occur after the file has already been truncated or partially written. For critical configuration files, see the safe replacement section below.
 
-## 3. Ví dụ chạy được: ghi, đọc, kiểm tra và cập nhật `app.properties`
+## 3. Runnable Example: Writing, Reading, Validating, and Updating `app.properties`
 
-Chương trình sau chủ động tạo/ghi đè `demo-config/app.properties` mỗi lần chạy để kết quả thực hành có thể lặp lại. **Chỉ chạy với thư mục thực hành này; không trỏ chương trình mẫu vào cấu hình đang dùng trong môi trường thật.**
+The following program intentionally creates/overwrites `demo-config/app.properties` on each run so that exercise results are repeatable. **Only run this against this practice directory; never point the sample program at a configuration file used in a real environment.**
 
-Đặt file `ConfigFileDemo.java` với nội dung:
+Create `ConfigFileDemo.java` with the following content:
 
 ~~~java
 import java.io.IOException;
@@ -79,7 +79,7 @@ public final class ConfigFileDemo {
             Files.createDirectories(parent);
         }
 
-        // Bước 1: Tạo cấu hình mẫu dưới dạng chuỗi UTF-8.
+        // Step 1: Create sample configuration as a UTF-8 string.
         String initialText = "# Config demo UTF-8\n"
                 + "app.name=Demo Java 11\n"
                 + "server.port=8080\n"
@@ -90,10 +90,10 @@ public final class ConfigFileDemo {
                 StandardOpenOption.TRUNCATE_EXISTING,
                 StandardOpenOption.WRITE);
 
-        // Bước 2: Đọc lại toàn bộ nội dung.
+        // Step 2: Read the entire content back.
         String readText = Files.readString(configPath, StandardCharsets.UTF_8);
 
-        // Bước 3: Chuyển văn bản .properties thành các cặp khóa/giá trị.
+        // Step 3: Parse .properties text into key/value pairs.
         Properties properties = new Properties();
         try (StringReader reader = new StringReader(readText)) {
             properties.load(reader);
@@ -107,12 +107,12 @@ public final class ConfigFileDemo {
         System.out.println("server.port=" + port);
         System.out.println("feature.enabled=" + enabled);
 
-        // Bước 4: Cập nhật giá trị và chuyển Properties thành chuỗi.
+        // Step 4: Update a value and serialize Properties to a string.
         properties.setProperty("feature.enabled", "true");
         StringWriter writer = new StringWriter();
         properties.store(writer, "Updated by ConfigFileDemo");
 
-        // Bước 5: Ghi lại nội dung UTF-8.
+        // Step 5: Write the UTF-8 content back.
         Files.writeString(configPath, writer.toString(), StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE,
                 StandardOpenOption.TRUNCATE_EXISTING,
@@ -125,7 +125,7 @@ public final class ConfigFileDemo {
     private static String required(Properties properties, String key) {
         String value = properties.getProperty(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu hoặc rỗng: " + key);
+            throw new IllegalArgumentException("Missing or blank: " + key);
         }
         return value.trim();
     }
@@ -136,11 +136,11 @@ public final class ConfigFileDemo {
             port = Integer.parseInt(raw);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException(
-                    "server.port phải là số nguyên: " + raw, e);
+                    "server.port must be an integer: " + raw, e);
         }
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
-                    "server.port phải trong khoảng 1..65535");
+                    "server.port must be in range 1..65535");
         }
         return port;
     }
@@ -153,19 +153,19 @@ public final class ConfigFileDemo {
             return false;
         }
         throw new IllegalArgumentException(
-                "feature.enabled chỉ nhận true hoặc false");
+                "feature.enabled accepts only true or false");
     }
 }
 ~~~
 
-Biên dịch và chạy ở thư mục chứa `ConfigFileDemo.java`, sử dụng JDK 11 hoặc mới hơn:
+Compile and run in the directory containing `ConfigFileDemo.java`, using JDK 11 or later:
 
 ~~~bash
 javac --release 11 ConfigFileDemo.java
 java ConfigFileDemo
 ~~~
 
-**Kết quả stdout chính xác:**
+**Exact stdout output:**
 
 ~~~text
 app.name=Demo Java 11
@@ -174,24 +174,24 @@ feature.enabled=false
 written.feature.enabled=true
 ~~~
 
-Sau khi chạy, file `demo-config/app.properties` chứa các thuộc tính đã lưu, trong đó `feature.enabled=true`. `Properties.store(Writer, ...)` có thể thêm dòng chú thích/thời điểm ghi, đổi thứ tự khóa và cách escape; do đó không dự đoán nguyên văn toàn bộ file đầu ra hay dùng so sánh byte để kiểm tra ví dụ này. Việc dùng `StringReader`/`StringWriter` cho phép `Properties` xử lý văn bản Unicode đã đọc/ghi bằng UTF-8; nó khác với cách mã hóa áp dụng cho các overload nhận `InputStream`/`OutputStream`.
+After running, `demo-config/app.properties` contains the saved properties, with `feature.enabled=true`. `Properties.store(Writer, ...)` may add a comment/timestamp line, change key ordering, and alter escaping; therefore, do not predict the entire output file verbatim or use byte-level comparison to verify this example. Using `StringReader`/`StringWriter` allows `Properties` to handle Unicode text read/written in UTF-8; this differs from the encoding rules applied by the `InputStream`/`OutputStream` overloads.
 
-### Vì sao cần `Properties`?
+### Why Do We Need `Properties`?
 
-`Files.readString` chỉ trả về nội dung thô, không hiểu khóa `server.port` là gì. `Properties.load(Reader)` hiểu cú pháp file `.properties`: phân tách khóa và giá trị, comment, escape, ký tự nối dòng. `Properties.store(Writer, ...)` ghi lại cấu hình ở định dạng có thể đọc được bởi `load(Reader)`. Với JSON, YAML, TOML hoặc định dạng tùy chỉnh, hãy dùng parser/serializer phù hợp, **không** dùng `split("=")` để giả định mọi cấu hình có cú pháp giống nhau.
+`Files.readString` only returns raw text; it does not know what the `server.port` key means. `Properties.load(Reader)` understands `.properties` syntax: key-value separation, comments, escaping, and line continuations. `Properties.store(Writer, ...)` writes configuration back in a format readable by `load(Reader)`. For JSON, YAML, TOML, or custom formats, use an appropriate parser/serializer—**do not** use `split("=")` under the assumption that all configurations share the same syntax.
 
-Cần chọn cách cập nhật theo nhu cầu: nếu thứ tự, bình luận hoặc cách định dạng gốc do con người duy trì phải được giữ nguyên, `Properties.store` không đảm bảo bảo toàn những chi tiết đó; hãy sử dụng công cụ chỉnh sửa định dạng có khả năng giữ lại cấu trúc hoặc thiết kế thao tác ghi phù hợp.
+Choose the update approach according to your needs: if original ordering, comments, or human-maintained formatting must be preserved, `Properties.store` does not guarantee preserving those details; use a format-aware editing tool that preserves structure or design an appropriate write operation.
 
-## 4. Chọn chế độ ghi đúng mục đích
+## 4. Choosing the Right Write Mode
 
-| Nhu cầu | Ví dụ options | Ý nghĩa |
+| Requirement | Example options | Meaning |
 | --- | --- | --- |
-| Tạo mới hoặc thay thế toàn bộ file | `CREATE, TRUNCATE_EXISTING, WRITE` | Tạo nếu thiếu; file cũ bị ghi đè |
-| Chỉ tạo file mới | `CREATE_NEW, WRITE` | Báo lỗi nếu file đã tồn tại |
-| Chỉ ghi đè file đang có | `TRUNCATE_EXISTING, WRITE` | Không tạo file mới; yêu cầu file đã tồn tại |
-| Ghi nối | `CREATE, APPEND` | Thêm chuỗi vào cuối, tạo nếu thiếu |
+| Create new or replace entire file | `CREATE, TRUNCATE_EXISTING, WRITE` | Creates if missing; overwrites existing file |
+| Create new file only | `CREATE_NEW, WRITE` | Fails with an error if the file already exists |
+| Overwrite existing file only | `TRUNCATE_EXISTING, WRITE` | Does not create a new file; requires the file to exist |
+| Append | `CREATE, APPEND` | Appends string to the end, creates if missing |
 
-Ví dụ minh họa độc lập về cách ghi nối, **chỉ dùng khi định dạng file cho phép nối**:
+Standalone snippet illustrating appending, **use only when the file format allows appending**:
 
 ~~~java
 Files.writeString(Path.of("logs", "config-changes.txt"),
@@ -201,20 +201,20 @@ Files.writeString(Path.of("logs", "config-changes.txt"),
         StandardOpenOption.APPEND);
 ~~~
 
-Trước đoạn trên, phải tạo thư mục `logs` nếu chưa có. Với `.properties`, nối thêm một khóa trùng tên có thể gây nhầm lẫn và phụ thuộc quy tắc đọc; thao tác cập nhật thuộc tính nên đọc → phân tích → sửa dữ liệu → ghi lại theo chính sách đã chọn, không đơn giản append vào cuối.
+Before running the snippet above, the `logs` directory must be created if it does not already exist. For `.properties`, appending a duplicate key can cause confusion and depends on parsing rules; updating a property should read -> parse -> modify data -> write back according to the chosen policy, rather than simply appending to the end.
 
-**Chú ý:** `APPEND` và `TRUNCATE_EXISTING` không đi cùng nhau; lỗi thao tác ghi không được xem là thành công. Nếu file phải được tạo đúng một lần, dùng `CREATE_NEW` thay cho kiểm tra `Files.exists` rồi ghi, vì việc kiểm tra và tạo riêng có thể xảy ra race condition.
+**Note:** `APPEND` and `TRUNCATE_EXISTING` cannot be combined; a failed write operation must not be treated as a success. If a file must be created exactly once, use `CREATE_NEW` instead of checking `Files.exists` and then writing, because separate check-then-create steps can suffer from a race condition.
 
-## 5. Quy trình áp dụng cho file cấu hình thực tế
+## 5. Practical Workflow for Real Configuration Files
 
-1. **Xác định nguồn đường dẫn:** nhận từ tham số chương trình, biến môi trường hoặc một vị trí cấu hình đã quy định. Ví dụ: `Path.of("config", "app.properties")`. Đừng dựa vào thư mục làm việc ngầm nếu môi trường chạy có thể thay đổi.
-2. **Thống nhất charset:** UTF-8 là lựa chọn thông dụng cho file văn bản mới. Dùng cùng charset cho cả đọc và ghi; nếu file có mã hóa khác, cần biết rõ nó trước khi chuyển đổi.
-3. **Đọc và parse đúng định dạng:** `Files.readString` trả chuỗi; sau đó dùng `Properties.load(new StringReader(text))` với `.properties` hoặc parser tương ứng.
-4. **Kiểm tra dữ liệu trước khi sử dụng:** khóa bắt buộc, số nguyên và khoảng hợp lệ, boolean chính xác, giá trị được phép, đường dẫn tham chiếu và quy tắc nghiệp vụ.
-5. **Chỉ ghi khi thực sự cần:** xác định rõ đây là thao tác tạo mới, thay thế hay cập nhật. Tránh đưa mật khẩu/token vào log hoặc commit cấu hình nhạy cảm lên repository.
-6. **Nếu file quan trọng, ghi qua file tạm rồi thay thế:** tránh làm mất phiên bản cũ khi quá trình ghi bị dừng giữa chừng. Với nhiều tiến trình cùng sửa, cần thêm chiến lược đồng bộ/kiểm soát phiên bản.
+1. **Determine the path source:** accept it from program arguments, environment variables, or a defined configuration location. For example: `Path.of("config", "app.properties")`. Do not rely on an implicit working directory if the runtime environment can vary.
+2. **Standardize the charset:** UTF-8 is the standard choice for new text files. Use the same charset for both reading and writing; if a file uses another encoding, know it explicitly before converting.
+3. **Read and parse according to format:** `Files.readString` returns a string; then use `Properties.load(new StringReader(text))` for `.properties`, or the corresponding parser.
+4. **Validate data before use:** required keys, integer parsing and valid ranges, strict booleans, allowed values, referenced paths, and business rules.
+5. **Write only when truly necessary:** clearly decide whether the operation is creating a new file, replacing, or updating. Avoid logging passwords/tokens or committing sensitive configuration to a repository.
+6. **For critical files, write to a temporary file and then replace:** avoid losing the old version if writing is interrupted partway through. When multiple processes modify the file concurrently, add a synchronization or version-control strategy.
 
-Đoạn mã đọc file sẵn có mà không tự tạo file (một đoạn minh họa, đặt trong method có xử lý `IOException`):
+Snippet to read an existing file without creating it automatically (illustrative snippet placed inside a method that handles `IOException`):
 
 ~~~java
 Path configPath = Path.of("config", "app.properties");
@@ -224,11 +224,11 @@ settings.load(new StringReader(text));
 String portText = settings.getProperty("server.port");
 ~~~
 
-Đoạn này sẽ phát sinh lỗi đọc nếu file không tồn tại. Đó thường là hành vi tốt với cấu hình **bắt buộc**: ứng dụng báo rõ thiếu cấu hình thay vì âm thầm tạo file trống rồi chạy với dữ liệu không hợp lệ. Hãy xử lý lỗi và cung cấp thông báo có thể hành động được ở tầng khởi động ứng dụng.
+This snippet throws a read error if the file does not exist. That is usually desirable behavior for **required** configuration: the application clearly reports missing configuration instead of silently creating an empty file and running with invalid data. Handle the error and provide an actionable message at the application startup layer.
 
-## 6. Ghi thay thế an toàn hơn bằng file tạm
+## 6. Safer Replacement via a Temporary File
 
-Vì `TRUNCATE_EXISTING` cắt ngắn file cũ trước khi hoàn thành ghi, với file cấu hình quan trọng có thể dùng chu trình: tạo file tạm trong **cùng thư mục** → ghi xong file tạm → chuyển/đổi tên thành file đích. Ví dụ dưới đây là **một method hỗ trợ**, không phải chương trình độc lập:
+Because `TRUNCATE_EXISTING` truncates the old file before writing completes, for critical configuration files you can follow the cycle: create a temporary file in the **same directory** -> finish writing the temporary file -> move/rename it to the target file. The example below is a **helper method**, not a standalone program:
 
 ~~~java
 import java.io.IOException;
@@ -264,42 +264,42 @@ static void replaceConfig(Path destination, String content) throws IOException {
 }
 ~~~
 
-- `ATOMIC_MOVE` phụ thuộc file system và provider; nếu không được hỗ trợ, đoạn mã chuyển sang `REPLACE_EXISTING`, **không còn bảo đảm thay thế nguyên tử**. Cần thiết kế chính sách lỗi/backup phù hợp với mức độ quan trọng của cấu hình.
-- Nếu tiến trình khác cùng ghi, thao tác chuyển tệp không giải quyết được xung đột thay đổi; cần lock, version check hoặc một cơ chế điều phối. Nó cũng không tự đảm bảo mọi byte đã được đồng bộ xuống thiết bị lưu trữ khi mất điện.
-- Nếu tệp có quyền truy cập hoặc thuộc tính đặc biệt, việc tạo file tạm và thay thế có thể thay đổi các thuộc tính đó. Hãy kiểm tra yêu cầu quyền và cách triển khai trên hệ thống thật.
-- Đừng coi `normalize()` là cơ chế chống path traversal/symlink khi `destination` đến từ đầu vào không đáng tin; phải giới hạn vùng truy cập và kiểm tra thực thể đường dẫn theo chính sách an toàn.
+- `ATOMIC_MOVE` depends on the file system and provider; if unsupported, the snippet falls back to `REPLACE_EXISTING`, which **no longer guarantees atomic replacement**. Design an error/backup policy appropriate for how critical the configuration is.
+- If another process writes concurrently, moving the file does not resolve update conflicts; you need locking, version checks, or another coordination mechanism. Nor does it guarantee by itself that all bytes are flushed/synced to storage in the event of a power loss.
+- If the file has special permissions or attributes, creating a temporary file and replacing the target may alter those attributes. Check permission requirements and behavior on the actual target system.
+- Do not treat `normalize()` as protection against path traversal/symlinks when `destination` comes from untrusted input; restrict accessible directories and validate the resolved path entity according to security policy.
 
-## 7. Các lỗi dễ gặp và cách xử lý
+## 7. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `NoSuchFileException` khi đọc | Chưa có file; thư mục làm việc khác kỳ vọng | In đường dẫn tuyệt đối để chẩn đoán; cấp file cấu hình đúng vị trí |
-| `AccessDeniedException` hoặc `IOException` | Không đủ quyền, file/ổ đĩa gặp lỗi | Kiểm tra quyền và môi trường; báo lỗi cụ thể, không nuốt exception |
-| Không có thư mục khi ghi | `writeString` không tạo thư mục cha | `Files.createDirectories(parent)` sau khi kiểm tra `parent != null` |
-| Ký tự tiếng Việt lỗi, đọc thất bại | Charset file không khớp charset truyền vào | Thống nhất UTF-8 cho file mới, chuyển đổi dữ liệu cũ đúng cách |
-| File cũ biến mất sau lần chạy | `TRUNCATE_EXISTING` ghi đè nội dung | Chọn `CREATE_NEW` hoặc cơ chế backup/ghi qua file tạm |
-| Giá trị `port`/`enabled` sai nhưng chương trình vẫn chạy | Thiếu validation; dùng `Boolean.parseBoolean` một cách lỏng lẻo | Bắt buộc khóa, kiểm tra khoảng số và chuỗi `true/false` rõ ràng |
-| Comment/thứ tự của `.properties` thay đổi | `Properties.store` tuần tự hóa lại nội dung | Không dùng phương thức này nếu cần giữ nguyên biểu diễn gốc |
-| Đọc file cấu hình rất lớn tốn bộ nhớ | `readString` nạp cả file | Sử dụng API đọc theo luồng và xử lý tăng dần |
+| `NoSuchFileException` when reading | File missing; working directory differs from expectation | Print the absolute path to diagnose; place the config file in the right location |
+| `AccessDeniedException` or `IOException` | Insufficient permissions, file/disk error | Check permissions and environment; report a specific error, do not swallow exceptions |
+| Missing directory when writing | `writeString` does not create parent directories | Call `Files.createDirectories(parent)` after checking `parent != null` |
+| Garbled Vietnamese characters, read failure | File charset does not match passed charset | Standardize on UTF-8 for new files, convert legacy data properly |
+| Old file disappears after a run | `TRUNCATE_EXISTING` overwrote content | Use `CREATE_NEW` or a backup / temp-file replacement mechanism |
+| Invalid `port`/`enabled` values yet program still runs | Missing validation; loose `Boolean.parseBoolean` | Require keys, validate numeric ranges and explicit `true/false` strings |
+| Comments/key order in `.properties` changed | `Properties.store` re-serialized content | Do not use this method if original formatting must be preserved |
+| High memory usage reading very large config files | `readString` loads entire file | Use streaming read APIs and process incrementally |
 
-Đừng bắt `IOException` rồi trả về chuỗi rỗng một cách mặc định: hành vi này che giấu lỗi và dễ khiến cấu hình sai được xem như hợp lệ. Trả về giá trị mặc định chỉ khi đã định nghĩa rõ chính sách cho khóa hoặc file tùy chọn.
+Do not catch `IOException` and return an empty string by default: that hides errors and easily causes broken configuration to be treated as valid. Return default values only when an explicit policy exists for optional keys or optional files.
 
-## 8. Bài tập tự thực hành và cách kiểm chứng
+## 8. Self-Practice Exercises and Verification Criteria
 
-1. Chạy `ConfigFileDemo`, xác nhận bốn dòng stdout ở trên và mở `demo-config/app.properties` để xem giá trị cập nhật.
-2. Thay `server.port=8080` trong `initialText` thành `server.port=70000`. Chạy lại và kiểm tra chương trình từ chối giá trị ngoài khoảng hợp lệ.
-3. Thay `feature.enabled=false` thành `feature.enabled=maybe`. Chạy lại và kiểm tra việc kiểm tra boolean báo lỗi rõ ràng.
-4. Đổi `StandardOpenOption.TRUNCATE_EXISTING` trong bước tạo file mẫu thành `CREATE_NEW` (đồng thời không dùng `CREATE`). Chạy lần đầu khi file chưa tồn tại và chạy lần hai khi file đã tồn tại để hiểu `FileAlreadyExistsException`. Có thể xóa riêng thư mục thực hành giữa các lần thử.
-5. Tách phần đọc/parse/validation và phần ghi thành các method riêng, sau đó cho chương trình nhận đường dẫn cấu hình từ `args[0]`. Quy định trường hợp thiếu đối số và trường hợp không tìm được file.
-6. Thử dùng `replaceConfig` với một file mẫu riêng; đánh giá trường hợp file system không hỗ trợ atomic move và cách truyền lỗi về nơi gọi.
+1. Run `ConfigFileDemo`, verify the four stdout lines above, and open `demo-config/app.properties` to inspect the updated value.
+2. Change `server.port=8080` in `initialText` to `server.port=70000`. Re-run and verify the program rejects the out-of-range value.
+3. Change `feature.enabled=false` to `feature.enabled=maybe`. Re-run and verify boolean validation reports a clear error.
+4. Change `StandardOpenOption.TRUNCATE_EXISTING` in the sample creation step to `CREATE_NEW` (while removing `CREATE`). Run once when the file does not exist and a second time when it already exists to observe `FileAlreadyExistsException`. You can delete the practice directory between runs.
+5. Extract reading/parsing/validation and writing into separate methods, then let the program accept the config file path from `args[0]`. Define handling for missing arguments and missing files.
+6. Try using `replaceConfig` with a separate sample file; evaluate the case where the file system does not support atomic move and how errors are propagated to the caller.
 
-**Tiêu chí hoàn thành:** Bạn chỉ ra được đường dẫn thực tế, đọc/ghi đúng UTF-8, phân biệt thao tác ghi đè với tạo mới, không bỏ qua lỗi cấu hình, biết giới hạn của `Properties.store`, và giải thích được vì sao file cấu hình quan trọng nên được ghi qua tệp tạm trước khi thay thế.
+**Completion criteria:** You can identify the actual resolved path, read/write UTF-8 correctly, distinguish overwriting from creating new files, avoid ignoring configuration errors, recognize the limitations of `Properties.store`, and explain why critical configuration files should be written via a temporary file before replacement.
 
-## 9. Tài liệu API chính thức để tra cứu
+## 9. Official API References
 
-- [Path (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): `Path.of`, đường dẫn và `normalize`.
+- [Path (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): `Path.of`, paths, and `normalize`.
 - [Files (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `readString`, `writeString`, `createDirectories`, `createTempFile`, `move`.
-- [StandardOpenOption (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardOpenOption.html): ý nghĩa của `CREATE`, `CREATE_NEW`, `TRUNCATE_EXISTING`, `APPEND` và `WRITE`.
-- [Properties (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Properties.html): `load(Reader)`, `store(Writer, String)` và cú pháp `.properties`.
+- [StandardOpenOption (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardOpenOption.html): semantics of `CREATE`, `CREATE_NEW`, `TRUNCATE_EXISTING`, `APPEND`, and `WRITE`.
+- [Properties (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Properties.html): `load(Reader)`, `store(Writer, String)`, and `.properties` syntax.
 
-Các phương thức trọng tâm đã có từ Java 11 và vẫn hiện diện trong tài liệu Java SE 25; chương trình mẫu không yêu cầu cú pháp hoặc thư viện được bổ sung sau Java 11.
+The core methods have existed since Java 11 and remain present in the Java SE 25 documentation; the sample program does not require syntax or libraries added after Java 11.

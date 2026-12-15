@@ -1,12 +1,12 @@
-# Nhãn dấu hai chấm trong biểu thức switch (Java 14+)
+# Colon Labels in Switch Expressions (Java 14+)
 
-Trong Java hiện đại, `switch` có thể là **câu lệnh** (`switch statement`) hoặc **biểu thức** (`switch expression`). Một biểu thức `switch` tính toán và trả về **một giá trị** để gán cho biến, truyền làm đối số hoặc trả về từ phương thức. Ngoài cú pháp mũi tên `case ... ->`, biểu thức `switch` vẫn hỗ trợ **nhãn dấu hai chấm** (`case ...:`). Với dạng này, các câu lệnh chạy theo nhóm (`switch-labeled statement group`) và dùng **`yield`** để cung cấp giá trị kết quả.
+In modern Java, `switch` can be a **statement** (`switch statement`) or an **expression** (`switch expression`). A `switch` expression computes and returns **a value** to assign to a variable, pass as an argument, or return from a method. Beyond the arrow syntax `case ... ->`, `switch` expressions still support **colon labels** (`case ...:`). With this form, statements execute in groups (`switch-labeled statement group`) and use **`yield`** to supply the result value.
 
-Dạng nhãn hai chấm được chuẩn hóa cùng `switch expression` trong **Java 14** và vẫn hợp lệ trong các phiên bản Java mới. Tuy nhiên, nó có khả năng **fall-through** (chạy tiếp qua nhãn `case` kế tiếp), nên cần đọc luồng điều khiển cẩn thận. Khi các nhánh độc lập, dạng `->` thường dễ hiểu và ít rủi ro hơn.
+The colon form was standardized alongside `switch expression` in **Java 14** and remains valid in newer Java versions. However, it supports **fall-through** (execution continuing into the next `case` label), so control flow must be read carefully. When branches are independent, the `->` form is usually clearer and less error-prone.
 
-## 1. Cấu trúc của nhãn `case ...:` trong switch expression
+## 1. Structure of `case ...:` Labels in a Switch Expression
 
-Mẫu tổng quát:
+General pattern:
 
 ~~~java
 String result = switch (value) {
@@ -20,45 +20,45 @@ String result = switch (value) {
 };
 ~~~
 
-Đây là **một đoạn mã minh họa** trong ngữ cảnh đã có biến `int value`. Các thành phần quan trọng:
+This is an **illustrative code snippet** in a context that already has an `int value` variable. Key parts:
 
-- `switch (value)`: đánh giá biểu thức chọn nhánh (`selector`) một lần để tìm nhãn khớp.
-- `case 0:`, `case 1:`, `case 2:`, `default:`: nhãn bắt đầu bằng `case` hoặc `default` và kết thúc bằng dấu hai chấm `:`.
-- Các câu lệnh ở dưới nhãn: phần thân cần thực thi nếu đi vào nhóm đó.
-- `yield expression;`: tính `expression`, cung cấp giá trị cho **biểu thức `switch` bao quanh gần nhất** và kết thúc biểu thức `switch` đó.
-- Dấu `;` sau dấu `}`: kết thúc phép gán `String result = switch (...) {...};` theo cú pháp khai báo biến.
+- `switch (value)`: evaluates the branch selector expression (`selector`) once to find a matching label.
+- `case 0:`, `case 1:`, `case 2:`, `default:`: labels starting with `case` or `default` and ending with a colon `:`.
+- Statements under the label: the body to execute when entering that group.
+- `yield expression;`: evaluates `expression`, supplies the value to the **innermost enclosing `switch` expression**, and terminates that `switch` expression.
+- `;` after `}`: terminates the assignment `String result = switch (...) {...};` according to variable declaration syntax.
 
-Với `value = 0`, kết quả là `"ZERO"`; với `1` hoặc `2`, kết quả là `"SMALL"`; còn các số khác tạo `"OTHER"`. Hai nhãn `case 1:` và `case 2:` cùng dẫn tới một câu lệnh `yield`. Đây là cách **gom nhánh** bằng các nhãn đặt liên tiếp.
+With `value = 0`, the result is `"ZERO"`; with `1` or `2`, the result is `"SMALL"`; other numbers yield `"OTHER"`. Both `case 1:` and `case 2:` lead to the same `yield` statement. This is how branches are **grouped** by placing labels consecutively.
 
-Trong các switch block dùng nhãn hai chấm, bạn cũng có thể gom hằng số trên một nhãn: `case 1, 2:`. Hai cách `case 1: case 2:` và `case 1, 2:` cùng cho phép dùng chung phần thân, nhưng dạng liệt kê dấu phẩy thường thể hiện ý định gom nhánh rõ hơn.
+In switch blocks using colon labels, you can also group constants on a single label: `case 1, 2:`. Both `case 1: case 2:` and `case 1, 2:` share a single body, though the comma-separated form usually expresses the grouping intent more clearly.
 
-## 2. `yield` trả giá trị, còn dấu hai chấm quyết định cách chảy qua nhánh
+## 2. `yield` Returns a Value, While Colons Control Fall-Through
 
-Câu lệnh `yield` có cú pháp:
+The `yield` statement has the syntax:
 
 ~~~java
 yield expression;
 ~~~
 
-Đối với biểu thức `switch`, khi thực thi `yield expression;`, Java đánh giá `expression` rồi dùng kết quả làm giá trị của toàn bộ biểu thức `switch`. Không có bước chạy tiếp sang nhãn kế tiếp sau một `yield` được thực thi thành công.
+For a `switch` expression, when `yield expression;` executes, Java evaluates `expression` and uses the result as the value of the entire `switch` expression. Execution does not fall through to the next label after a `yield` completes successfully.
 
-**Phân biệt ba thao tác thường gặp:**
+**Distinguishing three common constructs:**
 
-| Cú pháp | Vai trò chính |
+| Syntax | Primary role |
 |---|---|
-| `yield x;` | Trả giá trị `x` từ **switch expression** rồi kết thúc switch expression. |
-| `break;` | Kết thúc **switch statement**. Không dùng `break;` để trả giá trị từ switch expression. |
-| `return x;` | Trả giá trị từ **phương thức** (hoặc lambda phù hợp). Không thay thế `yield` ở trong switch expression. |
+| `yield x;` | Returns value `x` from a **switch expression** and exits the switch expression. |
+| `break;` | Exits a **switch statement**. Do not use `break;` to return a value from a switch expression. |
+| `return x;` | Returns a value from a **method** (or enclosing lambda). Does not replace `yield` inside a switch expression. |
 
-Có thể dùng `throw` thay cho `yield` trên một nhánh bất thường: nhánh đó ném ngoại lệ, nên không có giá trị kết quả bình thường.
+You can use `throw` instead of `yield` on an exceptional branch: that branch throws an exception, so there is no normal result value.
 
-**Lưu ý:** `yield` không phải API hay phương thức thư viện; nó là một cấu trúc điều khiển của ngôn ngữ Java dành cho switch expression. Việc gọi `yield(10)` như thể nó là phương thức để xuất giá trị là sai cách hiểu.
+**Note:** `yield` is not an API or library method; it is a Java language control-flow construct for switch expressions. Calling `yield(10)` as if it were a method to output a value is a misunderstanding.
 
-## 3. Fall-through: điểm khác biệt cốt lõi của nhãn hai chấm
+## 3. Fall-Through: The Core Distinction of Colon Labels
 
-Với các nhãn `case ...:`, khi chương trình bắt đầu chạy ở một nhãn, nếu chưa gặp câu lệnh dừng/thoát phù hợp (như `yield` hoặc `throw`), luồng thực thi có thể **chạy tiếp qua nhãn khác** mà không kiểm tra điều kiện của nhãn tiếp theo lần nữa.
+With `case ...:` labels, once execution starts at a label, if it has not yet encountered an appropriate terminating/exit statement (such as `yield` or `throw`), control flow can **continue into the next label** without re-checking that next label's condition.
 
-Xét đoạn mã sau, đặt trong nơi có biến `int n`:
+Consider the following snippet, placed where `int n` is in scope:
 
 ~~~java
 String result = switch (n) {
@@ -71,11 +71,11 @@ String result = switch (n) {
 };
 ~~~
 
-- Nếu `n == 1`: in `Entered case 1`, sau đó **fall-through** vào đoạn mã dưới `case 2:` và `yield "SMALL"`. Kết quả của switch là `"SMALL"`.
-- Nếu `n == 2`: bắt đầu ngay tại `case 2:`, **không in** dòng `Entered case 1`, và kết quả là `"SMALL"`.
-- Nếu `n == 9`: vào `default:` và kết quả là `"OTHER"`.
+- If `n == 1`: prints `Entered case 1`, then **falls through** into the code under `case 2:` and executes `yield "SMALL"`. The switch result is `"SMALL"`.
+- If `n == 2`: starts directly at `case 2:`, **does not print** `Entered case 1`, and the result is `"SMALL"`.
+- If `n == 9`: enters `default:` and the result is `"OTHER"`.
 
-Ví dụ này cho thấy dấu hai chấm có thể dẫn tới hành vi khó nhìn ra nếu bạn quên luồng chạy tiếp. Nếu **không chủ đích** thực hiện thêm công việc riêng ở `case 1`, hãy gom nhánh đơn giản hơn:
+This example shows how colons can lead to hard-to-spot behavior if you forget fall-through. If you do **not intentionally** perform extra work specific to `case 1`, group the branches more simply:
 
 ~~~java
 String result = switch (n) {
@@ -86,15 +86,15 @@ String result = switch (n) {
 };
 ~~~
 
-Đây cũng là **đoạn mã minh họa**; cả hai ví dụ đều đặt trong một phương thức có biến `n`. Trường hợp cần xử lý hoàn toàn độc lập từng nhánh, cú pháp `->` thường là lựa chọn sáng sủa hơn.
+This is also an **illustrative code snippet**; both examples are placed inside a method with a variable `n`. When each branch should be completely independent, the `->` syntax is usually clearer.
 
-### Tại sao không thể quên `yield` ở cuối?
+### Why Can't `yield` Be Omitted at the End?
 
-Biểu thức `switch` phải cung cấp giá trị (hoặc kết thúc bất thường bằng ngoại lệ) cho mọi đường đi có thể thực thi. Fall-through **không tự tạo ra giá trị**. Nếu một đường đi tới cuối switch block mà không có `yield` hay `throw` phù hợp, trình biên dịch sẽ báo lỗi; không có giá trị mặc định tự sinh.
+A `switch` expression must supply a value (or complete abruptly with an exception) on every reachable execution path. Fall-through **does not generate a value by itself**. If a path reaches the end of the switch block without an appropriate `yield` or `throw`, the compiler reports an error; there is no auto-generated default value.
 
-## 4. Ví dụ Java 17+ đầy đủ, chạy được
+## 4. Complete, Runnable Java 17+ Example
 
-Tạo tệp đúng tên **`ColonSwitchDemo.java`**:
+Create a file named **`ColonSwitchDemo.java`**:
 
 ~~~java
 public class ColonSwitchDemo {
@@ -125,14 +125,14 @@ public class ColonSwitchDemo {
 }
 ~~~
 
-Mở terminal trong thư mục chứa tệp và chạy bằng JDK 17 hoặc mới hơn:
+Open a terminal in the folder containing the file and run with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 ColonSwitchDemo.java
 java ColonSwitchDemo
 ~~~
 
-**Standard output chính xác:**
+**Exact standard output:**
 
 ~~~text
 0 -> ZERO
@@ -141,23 +141,23 @@ java ColonSwitchDemo
 3 -> THREE
 ~~~
 
-Giải thích từng đường đi:
+Path-by-path explanation:
 
-1. `0` khớp `case 0:` và `yield "ZERO"`.
-2. `1` khớp `case 1:`; vì nhãn này không có câu lệnh, luồng chạy tiếp tới `case 2:` và `yield "SMALL"`.
-3. `2` khớp trực tiếp `case 2:`, cũng tạo `"SMALL"`.
-4. `3` khớp `case 3:`; khối `{ ... }` tạo biến cục bộ `label` rồi `yield label`.
-5. Giá trị khác `0` đến `3` đi vào `default:` và bị từ chối bằng `IllegalArgumentException`. Vòng lặp trong `main` không truyền các giá trị này nên chương trình in đúng bốn dòng như trên.
+1. `0` matches `case 0:` and executes `yield "ZERO"`.
+2. `1` matches `case 1:`; because this label has no statements, execution continues into `case 2:` and executes `yield "SMALL"`.
+3. `2` matches `case 2:` directly, also producing `"SMALL"`.
+4. `3` matches `case 3:`; the `{ ... }` block creates the local variable `label` and then executes `yield label`.
+5. Values outside `0` to `3` enter `default:` and are rejected with `IllegalArgumentException`. The loop in `main` does not pass such values, so the program prints the exact four lines above.
 
-`return switch (number) {...};` là một cách dùng tự nhiên: **phương thức** trả giá trị do **switch expression** tính được. Bên trong mỗi nhánh, `yield` trả về cho biểu thức `switch`; sau đó `return` bên ngoài mới trả từ phương thức.
+`return switch (number) {...};` is a natural pattern: the **method** returns the value computed by the **switch expression**. Inside each branch, `yield` returns to the `switch` expression; then the outer `return` returns from the method.
 
-Chạy `javac` sẽ tạo tệp `ColonSwitchDemo.class` trong thư mục hiện tại (mã trên không khai báo package). Chạy `java ColonSwitchDemo` dùng tên class, không thêm đuôi `.class`. Không cần cờ kích hoạt preview vì switch expression đã là tính năng chính thức từ Java 14.
+Running `javac` produces `ColonSwitchDemo.class` in the current directory (the code declares no package). Running `java ColonSwitchDemo` uses the class name without the `.class` extension. No preview flag is needed because switch expressions have been a standard feature since Java 14.
 
-## 5. So sánh dấu hai chấm và mũi tên trong switch expression
+## 5. Comparing Colon and Arrow Forms in Switch Expressions
 
-Hai biến thể sau cho **cùng kết quả** khi `n` là `int`:
+The following two variants produce **the same result** when `n` is an `int`:
 
-**Biến thể nhãn hai chấm:**
+**Colon-label variant:**
 
 ~~~java
 String category = switch (n) {
@@ -170,7 +170,7 @@ String category = switch (n) {
 };
 ~~~
 
-**Biến thể nhãn mũi tên:**
+**Arrow-label variant:**
 
 ~~~java
 String category = switch (n) {
@@ -180,15 +180,15 @@ String category = switch (n) {
 };
 ~~~
 
-| Khía cạnh | `case L:` | `case L ->` |
+| Aspect | `case L:` | `case L ->` |
 |---|---|---|
-| Tên cấu trúc | Nhóm câu lệnh có nhãn (`statement group`) | Quy tắc switch (`switch rule`) |
-| Fall-through | **Có thể xảy ra** nếu luồng chưa gặp `yield`/`throw` | **Không** chuyển luồng sang nhánh kế tiếp |
-| Cách trả giá trị | Dùng `yield expression;` | Có thể viết trực tiếp biểu thức sau `->`; nếu cần nhiều câu lệnh thì dùng khối và `yield` |
-| Gom nhiều nhãn | `case 1: case 2:` hoặc `case 1, 2:` | `case 1, 2 -> ...;` |
-| Trường hợp nên dùng | Đọc/duy trì chương trình có nhóm câu lệnh; xử lý luồng chảy qua nhãn có chủ đích | Các nhánh độc lập; thường dễ đọc và tránh fall-through ngoài ý muốn |
+| Construct name | Labeled statement group (`statement group`) | Switch rule (`switch rule`) |
+| Fall-through | **Can occur** if control has not hit `yield`/`throw` | **Never** transfers control to the next branch |
+| How values are returned | Uses `yield expression;` | Can write an expression directly after `->`; if multiple statements are needed, use a block and `yield` |
+| Grouping multiple labels | `case 1: case 2:` or `case 1, 2:` | `case 1, 2 -> ...;` |
+| When to use | Reading/maintaining code with statement groups; intentional fall-through across labels | Independent branches; usually easier to read and avoids accidental fall-through |
 
-Nếu nhánh dạng mũi tên cần nhiều câu lệnh, `yield` **vẫn hữu ích** nhưng ở bên trong khối:
+If an arrow branch needs multiple statements, `yield` is **still useful**, inside a block:
 
 ~~~java
 int length = switch (n) {
@@ -200,15 +200,15 @@ int length = switch (n) {
 };
 ~~~
 
-Không trộn `case L:` và `case L ->` trong **cùng một switch block**. Hãy chọn một kiểu nhãn nhất quán cho toàn bộ block.
+Do not mix `case L:` and `case L ->` inside **the same switch block**. Choose one label style consistently for the entire block.
 
-Dấu hai chấm không phải tính năng bị loại bỏ; khác biệt chủ yếu là **mô hình điều khiển**. Trong code mới không cần fall-through, hãy ưu tiên mũi tên vì nó nêu rõ ranh giới mỗi nhánh.
+The colon form is not a deprecated or removed feature; the primary difference is the **control-flow model**. In new code that does not require fall-through, prefer arrows because they make each branch boundary explicit.
 
-## 6. Điều kiện bắt buộc của một switch expression
+## 6. Mandatory Rules for a Switch Expression
 
-### 6.1. Phải xử lý đầy đủ các giá trị có thể gặp
+### 6.1. Must Cover All Possible Values
 
-Switch expression phải **exhaustive**: mọi giá trị hợp lệ của selector cần có nhánh áp dụng. Với `int` hoặc `String` trong những ví dụ thông thường, dùng `default` để bao phủ các giá trị chưa liệt kê.
+A switch expression must be **exhaustive**: every valid value of the selector must have an applicable branch. For `int` or `String` in typical examples, use `default` to cover unlisted values.
 
 ~~~java
 int points = switch (level) {
@@ -221,18 +221,18 @@ int points = switch (level) {
 };
 ~~~
 
-Đoạn trên giả định đã có `int level`. Nếu bỏ `default` khi chỉ xử lý `1` và `2`, switch expression không bao phủ hết giá trị kiểu `int` và không biên dịch.
+The snippet above assumes `int level` already exists. Omitting `default` while handling only `1` and `2` leaves the switch expression non-exhaustive over `int` and fails to compile.
 
-**Trường hợp `enum`:** Nếu đã liệt kê đủ **tất cả hằng số** của kiểu enum, trình biên dịch có thể xác định biểu thức exhaustive mà không cần `default`. Khi thêm hằng số enum mới, cần biên dịch lại và rà soát các nhánh sử dụng enum đó.
+**The `enum` case:** If **all constants** of the enum type are listed, the compiler determines the expression is exhaustive without `default`. When a new enum constant is added, recompile and review the branches handling that enum.
 
-### 6.2. Mỗi đường đi phải tạo kết quả hoặc ném ngoại lệ
+### 6.2. Every Path Must Produce a Result or Throw an Exception
 
-Trong nhóm nhãn hai chấm, mỗi đường đi tới cuối switch expression phải có `yield` hoặc kết thúc bất thường thích hợp, ví dụ `throw`; một nhánh cũng có thể đi qua nhãn kế tiếp để tới `yield` của nhóm sau. Không được để chương trình chảy tới hết block mà không có kết quả.
+In colon-labeled groups, every path reaching the end of the switch expression must have a `yield` or an appropriate abrupt completion such as `throw`; a branch may also fall through to the next label to reach the following group's `yield`. Execution must not flow off the end of the block without a result.
 
-Ví dụ sau **không hợp lệ** vì `default` có thể hoàn thành bình thường:
+The following example is **invalid** because `default` can complete normally:
 
 ~~~java
-// Mã cố ý sai, không biên dịch.
+// Intentionally invalid code; does not compile.
 int result = switch (n) {
     case 1:
         yield 10;
@@ -241,14 +241,14 @@ int result = switch (n) {
 };
 ~~~
 
-Cách sửa là thay dòng in cuối bằng `yield 0;` hoặc, nếu vẫn muốn in, thêm `yield 0;` sau dòng in.
+The fix is to replace the final print line with `yield 0;` or, if printing is still desired, add `yield 0;` after the print statement.
 
-### 6.3. Kiểu của giá trị phải phù hợp
+### 6.3. Result Value Types Must Be Compatible
 
-Giá trị từ `yield` cần tương thích với kiểu kết quả của switch expression và ngữ cảnh nơi sử dụng. Không thể gán switch expression vào `int` nếu một nhánh trả chuỗi không chuyển đổi được sang `int`:
+Values from `yield` must be compatible with the switch expression's result type and its usage context. You cannot assign a switch expression to an `int` if a branch yields a string that does not convert to `int`:
 
 ~~~java
-// Mã cố ý sai, không biên dịch.
+// Intentionally invalid code; does not compile.
 int result = switch (n) {
     case 1:
         yield 10;
@@ -257,17 +257,17 @@ int result = switch (n) {
 };
 ~~~
 
-Nếu mọi nhánh có cùng một loại giá trị được mong muốn, hãy giữ kiểu nhất quán để tránh lỗi và giảm sự mơ hồ.
+If all branches share one intended value type, keep types consistent to prevent errors and reduce ambiguity.
 
-### 6.4. `default` không tự xử lý `null`
+### 6.4. `default` Does Not Automatically Handle `null`
 
-Trong Java 14–17, selector là tham chiếu như `String` hoặc enum mà nhận `null` thông thường sẽ gây `NullPointerException`, kể cả khi switch có `default`. Khả năng viết `case null` được bổ sung với pattern matching for switch trong các phiên bản Java mới hơn (ổn định từ Java 21), nhưng **không phải cú pháp Java 14/17**. Nếu mã cần chạy từ Java 17, hãy kiểm tra `null` trước switch.
+In Java 14–17, a reference selector such as `String` or an enum receiving `null` normally throws `NullPointerException`, even when the switch has a `default`. Support for writing `case null` was added with pattern matching for switch in newer Java releases (standard since Java 21), which is **not Java 14/17 syntax**. If code must run on Java 17, check for `null` before the switch.
 
-Đây là khác biệt **về phiên bản cú pháp**, không làm mất hiệu lực của nhãn dấu hai chấm hay `yield`.
+This is a **syntax-version** difference and does not invalidate colon labels or `yield`.
 
-## 7. Phạm vi biến và nhóm lệnh sau nhãn hai chấm
+## 7. Variable Scope and Statement Groups After Colon Labels
 
-Các câu lệnh trong một switch block dạng `case ...:` có thể gặp nhau trong cùng phạm vi từ vựng. Vì thế, hai nhãn không tự tạo hai scope độc lập như các khối `{ ... }`. Nếu nhiều nhánh cần biến cục bộ trùng tên, hãy dùng khối riêng:
+Statements inside a `case ...:` switch block share the same lexical scope. Thus two labels do not automatically create separate scopes like `{ ... }` blocks. If multiple branches need local variables with the same name, use explicit blocks:
 
 ~~~java
 String detail = switch (mode) {
@@ -284,28 +284,28 @@ String detail = switch (mode) {
 };
 ~~~
 
-Đây là đoạn mã minh họa với `int mode`. Các cặp dấu `{ ... }` giới hạn phạm vi của biến `text` để không bị khai báo trùng trong switch block. Dù viết khối, bạn vẫn dùng `yield` để trả giá trị từ switch expression. Khối `{ ... }` **không tự sinh kết quả** như một biểu thức.
+This is an illustrative snippet with `int mode`. The `{ ... }` braces restrict the scope of `text` so it is not redeclared in the same switch block. Even with a block, you still use `yield` to return a value from the switch expression. A `{ ... }` block **does not automatically produce a value** like an expression.
 
-Khi có nhiều nhánh phức tạp, nên tách logic nghiệp vụ thành phương thức có tên rõ ràng rồi gọi chúng từ switch, thay vì đặt quá nhiều lệnh và biến dùng chung trong một nhóm nhãn.
+When there are many complex branches, extract business logic into clearly named methods and call them from the switch instead of putting too many statements and shared variables in one label group.
 
-## 8. Các lỗi thường gặp và cách khắc phục
+## 8. Common Mistakes and Fixes
 
-| Lỗi hoặc bẫy | Vì sao xảy ra | Cách xử lý |
+| Error or pitfall | Why it happens | How to fix |
 |---|---|---|
-| Dùng `break;` để trả giá trị từ switch expression | `break` không cung cấp giá trị cho switch expression | Dùng `yield value;` với nhãn hai chấm |
-| Quên `yield` ở một đường đi đến cuối block | Switch expression không thể hoàn thành bình thường mà thiếu giá trị | Thêm `yield` hoặc `throw` phù hợp; bảo đảm mọi đường đi được xử lý |
-| Dùng `case 1:` rồi viết lệnh nhưng không kết thúc trước `case 2:` | Có thể fall-through ngoài ý muốn | Gom các hằng số dùng chung bằng `case 1, 2:`, thêm `yield` đúng chỗ, hoặc chuyển sang `->` |
-| Viết `case 1 -> 10;` cùng với `case 2: yield 20;` | Không được trộn hai dạng nhãn trong một switch block | Chọn toàn bộ nhãn `:` hoặc toàn bộ nhãn `->` |
-| Thiếu `default` khi switch trên `int` chưa bao phủ hết giá trị | Switch expression phải exhaustive | Thêm `default` cho các giá trị còn lại |
-| Kết quả nhánh này là `String`, nhánh kia là `int` khi cần `int` | Không đáp ứng kiểu kết quả mong muốn | Đảm bảo mỗi giá trị `yield` tương thích với kiểu đích |
-| Khai báo hai biến cùng tên trong các nhánh chung scope | Các nhãn `case ...:` không tự tạo phạm vi riêng | Dùng khối `{ ... }` cho từng nhóm hoặc đặt tên riêng |
-| Hiểu `default` sẽ bắt cả `null` trên Java 17 | `default` không tự xử lý selector `null` | Kiểm tra `null` trước switch khi cần hỗ trợ Java 17 |
-| Dùng `yield` trong switch statement thông thường | `yield` áp dụng cho switch expression, không dùng để trả kết quả từ switch statement | Đổi sang switch expression hoặc dùng cấu trúc câu lệnh phù hợp |
+| Using `break;` to return a value from a switch expression | `break` does not supply a value to a switch expression | Use `yield value;` with colon labels |
+| Forgetting `yield` on a path reaching the end of the block | A switch expression cannot complete normally without a value | Add an appropriate `yield` or `throw`; ensure every path is handled |
+| Writing statements under `case 1:` without ending before `case 2:` | Can cause unintended fall-through | Group shared constants via `case 1, 2:`, add `yield` in the right place, or switch to `->` |
+| Writing `case 1 -> 10;` alongside `case 2: yield 20;` | Cannot mix both label forms in one switch block | Use all `:` labels or all `->` labels |
+| Missing `default` when switching on `int` without covering all values | Switch expression must be exhaustive | Add `default` for remaining values |
+| One branch yields `String`, another yields `int` when `int` is expected | Does not satisfy expected result type | Ensure every `yield` value is compatible with the target type |
+| Declaring two variables with the same name across branches in shared scope | `case ...:` labels do not create separate scopes automatically | Use `{ ... }` blocks per group or distinct variable names |
+| Assuming `default` catches `null` on Java 17 | `default` does not handle a `null` selector automatically | Check `null` before the switch when supporting Java 17 |
+| Using `yield` inside a regular switch statement | `yield` applies to switch expressions, not returning results from switch statements | Convert to a switch expression or use appropriate statement constructs |
 
-### Ví dụ sai riêng với `break`
+### Specific Invalid Example with `break`
 
 ~~~java
-// Mã cố ý sai, không biên dịch.
+// Intentionally invalid code; does not compile.
 int result = switch (n) {
     case 1:
         break;
@@ -314,23 +314,23 @@ int result = switch (n) {
 };
 ~~~
 
-Không có cú pháp `break 10;` để trả giá trị từ switch expression trong Java 14+; hãy dùng `yield 10;`. Với switch statement thông thường, `break;` vẫn là công cụ hợp lệ để kết thúc câu lệnh switch.
+There is no `break 10;` syntax to return a value from a switch expression in Java 14+; use `yield 10;`. In a regular switch statement, `break;` remains the valid tool to exit the switch statement.
 
-## 9. Khi nào nên dùng nhãn dấu hai chấm?
+## 9. When Should Colon Labels Be Used?
 
-Chọn nhãn `case L:` trong switch expression khi:
+Choose `case L:` labels in a switch expression when:
 
-- Cần hiểu hoặc duy trì mã đang dùng các **nhóm câu lệnh** với nhiều nhãn.
-- Muốn diễn tả rõ nhiều nhãn đi vào cùng một khối công việc và `yield`.
-- Cần kiểm soát fall-through **một cách có chủ đích**, sau khi đã xác minh mọi đường đi và ghi rõ ý định bằng cách tổ chức code dễ đọc.
+- Reading or maintaining code that uses **statement groups** with multiple labels.
+- Expressing clearly that multiple labels enter the same block of work and `yield`.
+- Intentionally controlling fall-through, after verifying every path and making the intent clear through readable code organization.
 
-Chọn `case L ->` cho các nhánh độc lập, nhất là khi mỗi nhánh trả về một giá trị đơn giản. Với các thao tác phức tạp, vẫn có thể dùng `-> { ... yield ...; }` để vừa giữ ranh giới nhánh rõ ràng vừa chứa nhiều câu lệnh.
+Choose `case L ->` for independent branches, especially when each branch returns a simple value. For complex operations, you can still use `-> { ... yield ...; }` to keep branch boundaries clear while containing multiple statements.
 
-Dù chọn cách nào, nên kiểm tra: **giá trị selector**, **nhãn được chọn**, **những câu lệnh thật sự chạy**, **vị trí kết thúc bằng `yield`/`throw`**, và **kiểu của kết quả**.
+Whichever style you choose, check: **the selector value**, **the selected label**, **the statements that actually execute**, **where execution ends with `yield`/`throw`**, and **the result type**.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Câu 1.** Với `n = 1`, đoạn mã sau cho kết quả gì?
+**Question 1.** With `n = 1`, what does the following snippet produce?
 
 ~~~java
 String label = switch (n) {
@@ -342,9 +342,9 @@ String label = switch (n) {
 };
 ~~~
 
-**Đáp án:** `"A"`. Nhãn `case 1:` không có lệnh nên đi tiếp tới câu lệnh `yield "A";` nằm dưới `case 2:`.
+**Answer:** `"A"`. The `case 1:` label has no statements, so execution falls through to `yield "A";` under `case 2:`.
 
-**Câu 2.** Đoạn mã này có cần `yield` không?
+**Question 2.** Does this snippet need `yield`?
 
 ~~~java
 String label = switch (n) {
@@ -353,20 +353,20 @@ String label = switch (n) {
 };
 ~~~
 
-**Đáp án:** Không. Quy tắc mũi tên có biểu thức ở phía phải dùng giá trị biểu thức đó trực tiếp. `yield` chỉ cần khi dùng nhóm lệnh có dấu hai chấm hoặc khối `-> { ... }` cần trả kết quả.
+**Answer:** No. An arrow rule with an expression on the right-hand side uses that expression's value directly. `yield` is only needed for colon-labeled statement groups or `-> { ... }` blocks that must return a result.
 
-**Câu 3.** Nếu `n = 1` trong ví dụ fall-through ở mục 3, có chạy câu lệnh in `Entered case 1` không?  
-**Đáp án:** Có. Mã bắt đầu ở `case 1:`, in một dòng, rồi chạy tiếp tới `yield "SMALL"` bên dưới `case 2:`.
+**Question 3.** If `n = 1` in the fall-through example in section 3, does the statement printing `Entered case 1` execute?  
+**Answer:** Yes. Execution starts at `case 1:`, prints one line, and then falls through to `yield "SMALL"` under `case 2:`.
 
-**Câu 4.** Có thể dùng `break;` thay `yield "A";` để kết thúc một switch expression trả về `String` không?  
-**Đáp án:** Không. `break;` không tạo giá trị cho switch expression. Dùng `yield "A";` hoặc cấu trúc nhánh mũi tên tương ứng.
+**Question 4.** Can `break;` replace `yield "A";` to end a switch expression returning `String`?  
+**Answer:** No. `break;` does not produce a value for a switch expression. Use `yield "A";` or the corresponding arrow-branch syntax.
 
-**Câu 5.** Trong ví dụ `ColonSwitchDemo.java`, vì sao `case 3` dùng được biến `label` mà không ảnh hưởng các nhánh khác?  
-**Đáp án:** Phần sau `case 3:` được bọc trong một khối `{ ... }` có scope riêng; biến cục bộ `label` chỉ tồn tại trong khối đó.
+**Question 5.** In `ColonSwitchDemo.java`, why can `case 3` use the variable `label` without affecting other branches?  
+**Answer:** The body after `case 3:` is wrapped in a `{ ... }` block with its own scope; the local variable `label` exists only inside that block.
 
-## Tham khảo
+## References
 
-- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): thiết kế và chuẩn hóa switch expression trong Java 14.
-- [Oracle Java Language Updates — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/26/language/switch-expressions-statements.html): mô tả cú pháp `case L:`, `yield`, fall-through, độ bao phủ và dạng mũi tên trong Java hiện đại.
+- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): design and standardization of switch expressions in Java 14.
+- [Oracle Java Language Updates — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/26/language/switch-expressions-statements.html): describes `case L:`, `yield`, fall-through, exhaustiveness, and arrow forms in modern Java.
 
-**Ghi nhớ:** Với nhãn dấu hai chấm, `case` chọn **vị trí bắt đầu thực thi**, còn `yield` quyết định **giá trị mà switch expression trả về**. Giữa hai điểm đó, luồng có thể chạy qua nhãn khác; hiểu được điều này là chìa khóa để viết và đọc switch expression chính xác.
+**Remember:** With colon labels, `case` picks **where execution starts**, while `yield` determines **the value the switch expression returns**. Between those two points, control can flow across another label; understanding this is the key to writing and reading switch expressions accurately.

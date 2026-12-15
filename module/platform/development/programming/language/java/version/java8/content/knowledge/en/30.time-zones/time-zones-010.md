@@ -1,79 +1,79 @@
-# Kiểm thử ranh giới chuyển giờ và thay đổi quy tắc múi giờ trong Java
+# Testing Transition Boundaries and Time-Zone Rule Changes in Java
 
-## 1. Mục tiêu bài học
+## 1. Learning objectives
 
-Một lỗi thời gian khó phát hiện thường không nằm ở câu lệnh cộng phút, mà ở giả định rằng **mỗi giờ địa phương chỉ xuất hiện đúng một lần** và **các quy tắc múi giờ sẽ mãi không đổi**. Ở một số múi giờ, đồng hồ chuyển tiến làm một khoảng giờ địa phương **không tồn tại** (*gap*); chuyển lùi làm một khoảng giờ địa phương **xảy ra hai lần** (*overlap*). Quy định về múi giờ và daylight saving time (DST) còn có thể được chính quyền thay đổi, sau đó được cập nhật trong cơ sở dữ liệu IANA TZDB và bản JDK mới.
+Subtle time bugs rarely hide in a statement that adds minutes; instead, they stem from assuming that **every local time occurs exactly once** and **time-zone rules never change**. In some time zones, clocks springing forward leave an interval of local time **non-existent** (*gap*); clocks falling back cause an interval of local time to **occur twice** (*overlap*). Regulations governing time zones and daylight saving time (DST) can also be changed by authorities, then updated in the IANA TZDB database and new JDK releases.
 
-Với Java hiện hành, ta có thể kiểm thử chính xác các tình huống này bằng `java.time`, đặc biệt là `ZoneId`, `ZoneRules`, `ZoneOffsetTransition`, `LocalDateTime`, `ZonedDateTime`, `Instant` và `Clock`.
+With modern Java, you can accurately test these scenarios using `java.time`, especially `ZoneId`, `ZoneRules`, `ZoneOffsetTransition`, `LocalDateTime`, `ZonedDateTime`, `Instant`, and `Clock`.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **instant trên timeline** với **ngày giờ địa phương** và **UTC offset**.
-- Xác định một giờ địa phương có **0, 1 hay 2 offset hợp lệ** bằng `ZoneRules.getValidOffsets`.
-- Xử lý giờ không tồn tại bằng chính sách **từ chối** hoặc **điều chỉnh** có chủ đích; kiểm tra hành vi mặc định của `LocalDateTime.atZone`.
-- Giải quyết giờ bị lặp bằng offset **earlier/later** hoặc yêu cầu người dùng chọn rõ ràng.
-- Viết test cho **trước, đúng tại, sau** instant chuyển đổi (kể cả sát ranh giới nanosecond).
-- So sánh cộng theo lịch `plusDays(1)` với cộng thời lượng `plusHours(24)` qua ngày đổi giờ.
-- Kiểm thử thay đổi quy tắc múi giờ bằng **ZoneRules mô phỏng**, độc lập phiên bản TZDB cài trên máy.
-- Kiểm thử code đọc thời gian hiện tại qua `Clock.fixed` thay vì `Thread.sleep` hoặc phụ thuộc hệ điều hành.
-- Thiết kế regression test và quy trình cập nhật TZDB/JDK mà không “đóng đinh” quy tắc tương lai đã có thể thay đổi.
+- Distinguish an **instant on the timeline** from **local date-time** and **UTC offset**.
+- Determine whether a local time has **0, 1, or 2 valid offsets** using `ZoneRules.getValidOffsets`.
+- Handle non-existent times with intentional **reject** or **adjust** policies; test the default behavior of `LocalDateTime.atZone`.
+- Resolve repeated times using **earlier/later** offsets or requiring explicit user selection.
+- Write tests for **before, right at, and after** transition instants (including down to nanosecond boundaries).
+- Compare calendar addition `plusDays(1)` with duration addition `plusHours(24)` across clock-change days.
+- Test time-zone rule changes using **synthetic ZoneRules**, independent of the machine's installed TZDB version.
+- Test code reading current time via `Clock.fixed` instead of `Thread.sleep` or OS dependence.
+- Design regression tests and TZDB/JDK update processes without "nailing down" future rules that remain subject to change.
 
-Các API chính được giới thiệu từ Java 8 và **vẫn còn được hỗ trợ**. Các chương trình độc lập trong bài dùng **Java 17+** (có `List.of` từ Java 9); chỉ dùng các ví dụ mà thời điểm và đầu ra có thể xác minh. Các tình huống lịch sử ở `Europe/Paris` năm 2024 và `Pacific/Apia` năm 2011 dùng để minh họa, **không phải** dự báo rằng chính sách tương lai của những vùng này sẽ luôn như vậy.
+The core APIs were introduced in Java 8 and **remain supported**. Standalone programs in this lesson use **Java 17+** (with `List.of` from Java 9); only examples with verifiable timestamps and outputs are used. Historical scenarios in `Europe/Paris` (2024) and `Pacific/Apia` (2011) serve as illustrations, **not** predictions that future policies of those regions will stay the same.
 
-## 2. Chỉ một instant, nhưng có thể hai cách đọc “giờ địa phương”
+## 2. One instant, yet potentially two readings of "local time"
 
-Một `Instant` xác định một điểm duy nhất trên timeline UTC. Khi đưa Instant vào `ZoneId`, Java áp dụng quy tắc của vùng tại instant đó để tính ngày, giờ và offset. Hướng **Instant → ZonedDateTime** không mơ hồ đối với một bộ quy tắc đã biết.
+An `Instant` pinpoints a unique spot on the UTC timeline. Passing an Instant into a `ZoneId` causes Java to apply the region's rules at that instant to compute date, time, and offset. The **Instant → ZonedDateTime** direction is unambiguous for a known rule set.
 
-Chiều ngược lại **LocalDateTime + ZoneId → Instant** có thể mơ hồ, bởi vì `LocalDateTime` không chứa offset:
+The reverse direction **LocalDateTime + ZoneId → Instant** can be ambiguous because `LocalDateTime` contains no offset:
 
-| Tình huống | Số offset hợp lệ | Ví dụ giờ địa phương | Nghĩa nghiệp vụ |
+| Situation | Valid offset count | Local time example | Business meaning |
 | --- | ---: | --- | --- |
-| **Normal** | 1 | Paris `2024-05-01T12:00` | Có đúng một cách quy về UTC |
-| **Gap** | 0 | Paris `2024-03-31T02:30` | Giờ này không tồn tại trong quy tắc vùng |
-| **Overlap** | 2 | Paris `2024-10-27T02:30` | Giờ này xảy ra hai lần, ở hai instant khác nhau |
+| **Normal** | 1 | Paris `2024-05-01T12:00` | Exactly one way to map to UTC |
+| **Gap** | 0 | Paris `2024-03-31T02:30` | This time does not exist under region rules |
+| **Overlap** | 2 | Paris `2024-10-27T02:30` | This time occurs twice, at two different instants |
 
-Tại Paris theo quy tắc áp dụng năm 2024:
+In Paris under rules effective in 2024:
 
 ```text
-Chuyển tiến — 31/03/2024:
+Spring forward — 2024-03-31:
 01:59:59.999...+01:00 → 03:00:00+02:00
-Không có 02:00 đến 02:59:59.999... theo giờ địa phương.
+No 02:00 through 02:59:59.999... exists in local time.
 
-Chuyển lùi — 27/10/2024:
+Fall back — 2024-10-27:
 02:59:59.999...+02:00 → 02:00:00+01:00
-Khoảng 02:00–02:59 xuất hiện lần thứ nhất (+02:00)
-và lần thứ hai (+01:00).
+The 02:00–02:59 range occurs first (+02:00)
+and a second time (+01:00).
 ```
 
-Điều này không có nghĩa thời gian UTC bị đứt hoặc chạy lùi. **Timeline của Instant vẫn liên tục**. Chính cách ánh xạ sang đồng hồ địa phương có bước nhảy hoặc phần bị lặp.
+This does not mean UTC time breaks or runs backward. **The Instant timeline stays continuous**. It is the mapping onto local clocks that skips or repeats.
 
-**Không nhầm `ZoneOffset.ofHours(1)` với `ZoneId.of("Europe/Paris")`.** Offset chỉ là một độ dịch cố định, còn region zone dùng tập quy tắc theo ngày. Nếu chỉ kiểm thử một offset cố định, bạn đã bỏ qua đúng vấn đề cần kiểm thử: thay đổi độ dịch theo thời gian.
+**Do not confuse `ZoneOffset.ofHours(1)` with `ZoneId.of("Europe/Paris")`.** An offset is merely a fixed shift, whereas a region zone uses time-dependent rules. If you only test a fixed offset, you skip the exact problem needing testing: offsets changing over time.
 
-## 3. Bộ API cần nắm
+## 3. APIs to master
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `ZoneId.of("Europe/Paris")` | Chọn múi giờ vùng, lấy quy tắc bằng `getRules()` |
-| `ZoneRules.getValidOffsets(LocalDateTime)` | Trả 0/1/2 offset hợp lệ cho một giờ địa phương |
-| `ZoneRules.getTransition(LocalDateTime)` | Trả chuyển đổi liên quan đến local time trong gap/overlap; ngoài trường hợp đó thường là `null` |
-| `ZoneRules.isValidOffset(LocalDateTime, ZoneOffset)` | Kiểm tra offset được chọn có thực sự hợp lệ |
-| `ZoneRules.nextTransition(Instant)` | Chuyển đổi kế tiếp **sau** instant được đưa vào |
-| `ZoneRules.previousTransition(Instant)` | Chuyển đổi gần nhất **trước** instant được đưa vào |
-| `ZoneOffsetTransition.isGap()/isOverlap()` | Phân loại kiểu chuyển đổi |
-| `ZoneOffsetTransition.getInstant()` | Instant UTC nơi chuyển đổi có hiệu lực |
-| `ZoneOffsetTransition.getOffsetBefore()/getOffsetAfter()` | Offset ở hai phía |
-| `ZoneOffsetTransition.getDuration()` | Thời lượng biến thiên theo đồng hồ địa phương (có thể dương/âm) |
-| `LocalDateTime.atZone(zone)` | Dựng `ZonedDateTime` với chính sách resolve mặc định |
-| `ZonedDateTime.ofStrict(local, offset, zone)` | **Kiểm tra chặt** local + offset theo quy tắc vùng, sai thì ném exception |
-| `ZonedDateTime.ofLocal(local, zone, preferredOffset)` | Giữ offset ưu tiên nếu hợp lệ; nếu không, áp dụng chính sách mặc định |
-| `withEarlierOffsetAtOverlap()/withLaterOffsetAtOverlap()` | Chọn lần xuất hiện thứ nhất/thứ hai của giờ bị lặp |
-| `Clock.fixed(instant, zone)` | Mô phỏng “bây giờ” tại một instant cụ thể, giúp unit test xác định |
+| `ZoneId.of("Europe/Paris")` | Pick a region time zone; retrieve rules with `getRules()` |
+| `ZoneRules.getValidOffsets(LocalDateTime)` | Return 0/1/2 valid offsets for a local time |
+| `ZoneRules.getTransition(LocalDateTime)` | Return transition involving local time in gap/overlap; outside those, usually `null` |
+| `ZoneRules.isValidOffset(LocalDateTime, ZoneOffset)` | Check whether a chosen offset is actually valid |
+| `ZoneRules.nextTransition(Instant)` | Next transition **after** the passed instant |
+| `ZoneRules.previousTransition(Instant)` | Most recent transition **before** the passed instant |
+| `ZoneOffsetTransition.isGap()/isOverlap()` | Classify transition type |
+| `ZoneOffsetTransition.getInstant()` | UTC instant where the transition takes effect |
+| `ZoneOffsetTransition.getOffsetBefore()/getOffsetAfter()` | Offsets on both sides |
+| `ZoneOffsetTransition.getDuration()` | Local-clock shift duration (can be positive/negative) |
+| `LocalDateTime.atZone(zone)` | Build `ZonedDateTime` with default resolution policy |
+| `ZonedDateTime.ofStrict(local, offset, zone)` | **Strictly check** local + offset against region rules; throws exception if invalid |
+| `ZonedDateTime.ofLocal(local, zone, preferredOffset)` | Keep preferred offset if valid; otherwise apply default policy |
+| `withEarlierOffsetAtOverlap()/withLaterOffsetAtOverlap()` | Choose first/second occurrence of a repeated time |
+| `Clock.fixed(instant, zone)` | Simulate "now" at a fixed instant, making unit tests deterministic |
 
-`ZoneRules.getOffset(LocalDateTime)` là phương thức tiện dụng nhưng **không phải bộ kiểm tra tính hợp lệ**. Trong gap hoặc overlap, nó trả một offset “phù hợp nhất” (thông thường offset trước chuyển đổi), không đủ để biết liệu thời điểm có tồn tại hoặc có mơ hồ hay không. Khi tính đúng đắn quan trọng, hãy dùng `getValidOffsets` và `getTransition`.
+`ZoneRules.getOffset(LocalDateTime)` is a convenience method, **not a validity checker**. In a gap or overlap, it returns a "best-fit" offset (typically the pre-transition offset), insufficient to tell whether the time exists or is ambiguous. When correctness matters, use `getValidOffsets` and `getTransition`.
 
-## 4. Viết bài kiểm tra đầu tiên: 0, 1 hoặc 2 offset
+## 4. Writing the first check: 0, 1, or 2 offsets
 
-Lưu thành `DstBoundaryClassificationDemo.java`:
+Save as `DstBoundaryClassificationDemo.java`:
 
 ```java
 import java.time.LocalDateTime;
@@ -106,14 +106,14 @@ public class DstBoundaryClassificationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac DstBoundaryClassificationDemo.java
 java DstBoundaryClassificationDemo
 ```
 
-Stdout theo dữ liệu lịch sử Paris áp dụng năm 2024:
+Stdout under 2024 Paris historical data:
 
 ```text
 beforeGap = 1 [+01:00]
@@ -124,24 +124,24 @@ inOverlap = 2 [+02:00, +01:00]
 afterOverlap = 1 [+01:00]
 ```
 
-Giải thích:
+Explanation:
 
-1. Trong mùa xuân, `02:30` **không tồn tại** ở Paris, vì vậy danh sách offset rỗng.
-2. Sau khi chuyển tiến, `03:00` đã mang offset `+02:00`.
-3. Trong mùa thu, `02:30` có **hai offset hợp lệ**. `+02:00` là lần xuất hiện trước khi chuyển lùi, `+01:00` là lần sau.
-4. Sau `03:00` ngày chuyển lùi, chỉ còn `+01:00`.
+1. In spring, `02:30` **does not exist** in Paris, so the offset list is empty.
+2. After springing forward, `03:00` already carries offset `+02:00`.
+3. In autumn, `02:30` has **two valid offsets**. `+02:00` is the occurrence before falling back, `+01:00` is the one after.
+4. After `03:00` on the fall-back day, only `+01:00` remains.
 
-**Bộ test tối thiểu** cho một transition không chỉ có “ngày trước/ngày sau”; cần kiểm tra điểm ngay trước, ngay sau, **nằm trong gap/overlap** và một ngày bình thường. Với vùng không đổi offset trong năm, các tình huống này có thể không tồn tại; đừng tự giả định mọi `ZoneId` đều có DST.
+**A minimal test suite** for a transition does not just test "day before/day after"; it must test right before, right after, **inside the gap/overlap**, and a normal day. For zones that do not switch offsets within a year, these situations may not arise; never assume every `ZoneId` observes DST.
 
-## 5. Gap: Java giải quyết giờ không tồn tại như thế nào?
+## 5. Gap: how does Java resolve non-existent times?
 
-Với `LocalDateTime.parse("2024-03-31T02:30")` và `Europe/Paris`, Java không thể xác định một instant dùng local time nguyên trạng, bởi vì giờ `02:30` không xảy ra trong vùng này.
+With `LocalDateTime.parse("2024-03-31T02:30")` and `Europe/Paris`, Java cannot pinpoint an instant keeping the local time verbatim, because `02:30` never happened in this zone.
 
-Hành vi mặc định của `local.atZone(zone)` là **đẩy local time tiến theo độ dài gap**. Ở ví dụ này, `02:30` trở thành `03:30+02:00`. Chính sách này tiện với một số tác vụ hiển thị, nhưng có thể **không** đúng nghiệp vụ: chẳng hạn lệnh chuyển khoản phải đúng giờ, lịch khám bệnh hoặc quy tắc cutoff giờ địa phương có thể cần **từ chối** input.
+The default behavior of `local.atZone(zone)` is to **push the local time forward by the gap duration**. In this example, `02:30` becomes `03:30+02:00`. This policy is handy for certain display tasks, yet may **not** match business requirements: e.g., an exact-time wire transfer, medical appointment, or local cutoff rule may need to **reject** the input.
 
-Muốn từ chối thay vì tự điều chỉnh, kiểm tra `getValidOffsets(local).isEmpty()` hoặc dùng `ZonedDateTime.ofStrict(...)` với offset do người dùng cung cấp.
+To reject instead of auto-adjusting, check `getValidOffsets(local).isEmpty()` or use `ZonedDateTime.ofStrict(...)` with a user-supplied offset.
 
-Lưu `DstGapPolicyDemo.java`:
+Save `DstGapPolicyDemo.java`:
 
 ```java
 import java.time.DateTimeException;
@@ -201,25 +201,25 @@ adjusted = 2024-03-31T03:30+02:00[Europe/Paris]
 strict rejected gap
 ```
 
-Chính sách lựa chọn:
+Policy choices:
 
-- **Reject:** đầu vào một giờ local không tồn tại phải bị từ chối và yêu cầu người dùng chọn thời gian hợp lệ.
-- **Shift forward:** nếu nghiệp vụ cho phép, tiến theo độ dài gap. Thể hiện chính sách này minh bạch, tránh “sửa giờ” âm thầm trong sổ sách nhạy cảm.
-- **Anchor to next valid instant:** có bài toán cần chạy ngay tại thời điểm chuyển tiếp thay vì cùng số phút sau gap; đây là **một chính sách khác** so với `atZone` và cần mã riêng dùng `ZoneOffsetTransition.getInstant()`.
-- **Use Instant:** nếu sự kiện đã được xác định bằng UTC timestamp, đừng convert qua LocalDateTime rồi tự giải ambiguity; `instant.atZone(zone)` không có vấn đề gap ở chiều hiển thị.
+- **Reject:** input of a non-existent local time must be rejected and the user asked to select a valid time.
+- **Shift forward:** if permitted by business rules, advance by the gap duration. Surface this policy transparently, avoiding silent "time edits" in sensitive ledgers.
+- **Anchor to next valid instant:** some problems require running right at the transition instant rather than preserving the minute offset after the gap; this is **a different policy** from `atZone` and needs dedicated code using `ZoneOffsetTransition.getInstant()`.
+- **Use Instant:** if the event is already anchored by a UTC timestamp, never round-trip through LocalDateTime and resolve ambiguity; `instant.atZone(zone)` has no gap problem in the display direction.
 
-**Không lấy `rules.getOffset(local)` rồi cho rằng local đã hợp lệ.** Trong gap, phương thức này có thể trả offset trước chuyển đổi, dù không có instant nào tương ứng với local time đó dưới quy tắc vùng.
+**Never call `rules.getOffset(local)` and assume `local` is valid.** In a gap, this method can return the pre-transition offset even though no instant corresponds to that local time under region rules.
 
-## 6. Overlap: giờ bị lặp phải có chính sách chọn lần nào
+## 6. Overlap: repeated times require a policy for which occurrence
 
-Trong overlap, `LocalDateTime.of(2024,10,27,2,30)` ở Paris có thể gắn:
+In an overlap, `LocalDateTime.of(2024,10,27,2,30)` in Paris can pair with:
 
-- `+02:00`: lần xảy ra sớm hơn trên timeline.
-- `+01:00`: lần xảy ra muộn hơn trên timeline, **cách lần đầu 60 phút thực**.
+- `+02:00`: the earlier occurrence on the timeline.
+- `+01:00`: the later occurrence on the timeline, **60 real minutes after the first**.
 
-`local.atZone(zone)` thường chọn offset sớm hơn (`+02:00` trong ví dụ). Bạn có thể chọn lại bằng `withEarlierOffsetAtOverlap()` hoặc `withLaterOffsetAtOverlap()`, hoặc dùng `ZonedDateTime.ofStrict(local, preferredOffset, zone)` để xác nhận chính offset mà người dùng đã chọn.
+`local.atZone(zone)` usually selects the earlier offset (`+02:00` in the example). You can switch via `withEarlierOffsetAtOverlap()` or `withLaterOffsetAtOverlap()`, or use `ZonedDateTime.ofStrict(local, preferredOffset, zone)` to verify the exact offset the user chose.
 
-Lưu `DstOverlapPolicyDemo.java`:
+Save `DstOverlapPolicyDemo.java`:
 
 ```java
 import java.time.Duration;
@@ -277,18 +277,18 @@ sameLocal = true
 strictLater = 2024-10-27T02:30+01:00[Europe/Paris]
 ```
 
-**Chính sách nghiệp vụ cần ghi rõ:** đặt lịch lúc `02:30` trong overlap là lần trước hay lần sau? Với giao dịch tài chính, lịch thực thi hoặc log sự kiện, nên lưu **`Instant` hoặc `OffsetDateTime` với offset đã chọn** để không phải đoán lại. Nếu người dùng không cung cấp offset và nghiệp vụ không có default hợp lệ, **yêu cầu lựa chọn** rõ ràng tốt hơn tự chọn im lặng.
+**Business policy must state clearly:** is booking `02:30` in an overlap the first or second pass? For financial transactions, execution schedules, or event logs, store **`Instant` or `OffsetDateTime` with the chosen offset** so you never have to guess again. If the user supplies no offset and business rules have no valid default, **requiring an explicit choice** is better than choosing silently.
 
-## 7. Ranh giới ở cấp instant: trước, đúng tại và sau chuyển đổi
+## 7. Boundaries at the instant level: before, right at, and after transition
 
-Khi viết test chính xác, thay vì dựa trên `LocalDateTime` mơ hồ, hãy chọn **instant UTC** nơi chuyển đổi bắt đầu có hiệu lực. Trong dữ liệu Paris 2024:
+When writing exact boundary tests, instead of relying on an ambiguous `LocalDateTime`, pick the **UTC instant** where the transition takes effect. In 2024 Paris data:
 
-- Bắt đầu chuyển tiến: `2024-03-31T01:00:00Z`.
-- Bắt đầu chuyển lùi: `2024-10-27T01:00:00Z`.
+- Spring forward starts: `2024-03-31T01:00:00Z`.
+- Fall back starts: `2024-10-27T01:00:00Z`.
 
-`ZoneRules.nextTransition(instant)` và `previousTransition(instant)` giúp tìm ra instant tương ứng cho dữ liệu vùng mà hệ thống thực dùng. Cẩn thận từ **“sau”** và **“trước”**: các method này không có nghĩa bao gồm chính instant truyền vào.
+`ZoneRules.nextTransition(instant)` and `previousTransition(instant)` find the corresponding instant for the zone data the system actually uses. Pay close attention to **"after"** and **"before"**: these methods do not treat the passed-in instant itself as included.
 
-Lưu `TransitionInstantDemo.java`:
+Save `TransitionInstantDemo.java`:
 
 ```java
 import java.time.Instant;
@@ -344,20 +344,20 @@ next = 2024-03-31T01:00:00Z
 previous = 2024-10-27T01:00:00Z
 ```
 
-**Tại ranh giới chuyển đổi,** chính instant transition đã thuộc offset **sau**. Các thời điểm trước transition dù chỉ 1 ns vẫn theo offset **trước**. Việc biểu diễn timestamp tại cấp nanosecond không chứng minh đồng hồ thực có độ phân giải 1 ns; ở đây tất cả instant được **dựng cố định** nên test phản ánh quy tắc của thư viện chính xác.
+**At the transition boundary,** the transition instant itself already belongs to the **after** offset. Any point before the transition—even by 1 ns—still uses the **before** offset. Expressing timestamps at nanosecond precision does not imply real system clocks have 1-ns resolution; here all instants are **constructed deterministically** so the test accurately reflects library rules.
 
-Một `ZoneId` cố định có thể không có lần chuyển đổi tiếp theo. `nextTransition`/`previousTransition` được phép trả `null` khi không tìm thấy, do đó trong code tổng quát không được gọi thẳng `getInstant()` nếu chưa xác nhận kết quả khác null.
+A fixed `ZoneId` may have no next transition. `nextTransition`/`previousTransition` may return `null` when none is found, so general code must never call `getInstant()` directly without confirming a non-null result.
 
-## 8. Cộng theo lịch khác cộng thời lượng khi có DST
+## 8. Calendar addition vs. duration addition under DST
 
-Một lỗi kinh điển là đồng nhất “một ngày lịch địa phương” với “đúng 24 giờ đã trôi qua”. Trong ngày chuyển tiến ở Paris 2024, khoảng từ **12:00 ngày 30/03** đến **12:00 ngày 31/03** chỉ là **23 giờ thực**; ngày chuyển lùi, khoảng cùng giờ qua một ngày có **25 giờ thực**.
+A classic mistake is equating "one local calendar day" with "exactly 24 elapsed hours." On the 2024 spring-forward day in Paris, the span from **12:00 on 2024-03-30** to **12:00 on 2024-03-31** is only **23 real hours**; on the fall-back day, the same clock-to-clock span across a day is **25 real hours**.
 
-- `zoned.plusDays(1)`: cộng **một ngày trên local timeline**, sau đó giải theo quy tắc vùng.
-- `zoned.plusHours(24)`: cộng **24 giờ thực trên instant timeline**, có thể cho local time khác giờ ban đầu.
-- `Duration.ofDays(1)` biểu thị thời lượng đúng 24 giờ, không phải mọi “ngày trên lịch”.
-- `Period.ofDays(1)` dùng đơn vị lịch, thích hợp với quy tắc cộng ngày theo lịch địa phương.
+- `zoned.plusDays(1)`: adds **one day on the local timeline**, then resolves under region rules.
+- `zoned.plusHours(24)`: adds **24 real hours on the instant timeline**, which can yield a different local clock time.
+- `Duration.ofDays(1)` represents a span of exactly 24 hours, not every "calendar day."
+- `Period.ofDays(1)` uses calendar units, suited for local calendar day addition rules.
 
-Lưu `DstArithmeticDemo.java`:
+Save `DstArithmeticDemo.java`:
 
 ```java
 import java.time.Duration;
@@ -410,27 +410,27 @@ autumn calendarHours = 25
 autumn elapsedHours = 24
 ```
 
-**Chọn theo nghiệp vụ:**
+**Choose by business requirement:**
 
-- Lịch giao hàng “mỗi ngày lúc 12:00 địa phương” → cộng ngày theo vùng hoặc dựng mỗi ngày từ `LocalDate` + `LocalTime` + `ZoneId`.
-- Timeout “sau đúng 24 giờ” → thời lượng `Duration.ofHours(24)` / `plusHours(24)`.
-- Báo cáo doanh thu “theo ngày địa phương” → xác định ranh giới ngày trong vùng; **không** mặc định mỗi ngày dài 86.400 giây.
+- Delivery schedule "every day at 12:00 local" → add days in the zone or build each day from `LocalDate` + `LocalTime` + `ZoneId`.
+- Timeout "after exactly 24 hours" → duration `Duration.ofHours(24)` / `plusHours(24)`.
+- Revenue report "by local day" → determine day boundaries in the region; **do not** assume every day is 86,400 seconds.
 
-Ngày có chuyển giờ không nhất thiết chỉ thay đổi ±1 giờ. Có nơi từng đổi offset 30 phút, nhiều giờ hoặc **bỏ cả một ngày lịch**; code không nên hardcode độ dài transition là 3.600 giây.
+Clock-change days do not have to shift by ±1 hour. Some places have shifted offsets by 30 minutes, multiple hours, or **skipped an entire calendar day**; code should never hardcode transition lengths to 3,600 seconds.
 
-## 9. Kiểm thử bằng `Clock.fixed` thay vì phụ thuộc giờ thật
+## 9. Testing with `Clock.fixed` instead of relying on real wall time
 
-Nếu service gọi `ZonedDateTime.now()` trực tiếp, test phụ thuộc thời gian chạy và default zone của máy. Thay bằng tiêm `Clock`:
+If a service calls `ZonedDateTime.now()` directly, tests depend on execution time and the machine's default zone. Inject `Clock` instead:
 
 ```java
 ZonedDateTime now = ZonedDateTime.now(clock);
 ```
 
-*Đây là snippet; `clock` phải được cung cấp từ bên ngoài và đã khai báo đúng kiểu.*
+*This is a snippet; `clock` must be supplied from outside and declared with the appropriate type.*
 
-Trong unit test, dùng `Clock.fixed(instant, zone)` để tạo các mốc ở hai phía chuyển đổi. Vì đầu vào là **Instant**, không có sự mơ hồ rằng máy đang ở “lần thứ nhất” hay “lần thứ hai” của một giờ lặp.
+In unit tests, use `Clock.fixed(instant, zone)` to construct moments on both sides of a transition. Because the input is an **Instant**, there is no ambiguity over whether the clock is in the "first" or "second" pass of a repeated hour.
 
-Lưu `FixedClockTransitionDemo.java`:
+Save `FixedClockTransitionDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -480,17 +480,17 @@ elapsedSeconds = 1
 clockHourJumped = 2
 ```
 
-Mặc dù đồng hồ địa phương nhảy từ giờ 1 sang giờ 3, **chỉ 1 giây thực** đã trôi qua. Thử nghiệm này ổn định, không cần `Thread.sleep`, và vẫn đúng dù máy đang chạy ở múi giờ khác Paris.
+Although local clocks jumped from hour 1 to hour 3, **only 1 real second** elapsed. This test is deterministic, needs no `Thread.sleep`, and passes even if the machine runs in a time zone other than Paris.
 
-**Ghi nhớ:** `Clock.fixed` giúp giả lập thời điểm, không tự tạo/sửa quy tắc vùng. Nếu JDK/TZDB thay đổi quy tắc của zone, kết quả từ `ZonedDateTime.now(fixedClock)` có thể khác đối với instant tương lai. Muốn test chính sách quy tắc thay đổi độc lập TZDB, xem `ZoneRules` mô phỏng ở mục 12.
+**Remember:** `Clock.fixed` mocks the current point in time, it does not create or alter region rules. If the JDK/TZDB alters a zone's rules, `ZonedDateTime.now(fixedClock)` results may change for future instants. To test rule-change policies independently of TZDB, see synthetic `ZoneRules` in Section 12.
 
-## 10. Chính sách strict vs default phải kiểm thử tách biệt
+## 10. Strict vs. default policies must be tested separately
 
-`LocalDateTime.atZone(zone)` giải quyết input *best-effort*: với gap, đẩy giờ lên; với overlap, thường chọn offset sớm hơn nếu không có offset trước đó để giữ. `ZonedDateTime.ofStrict(local, offset, zone)` **chỉ chấp nhận** local và offset hợp lệ theo rules, không tự chọn thay người dùng.
+`LocalDateTime.atZone(zone)` resolves input *best-effort*: on a gap, it pushes forward; on an overlap, it typically chooses the earlier offset if there is no prior offset to retain. `ZonedDateTime.ofStrict(local, offset, zone)` **only accepts** a valid local and offset under the rules, never auto-picking on behalf of the user.
 
-`ZonedDateTime.ofLocal(local, zone, preferredOffset)` có thể giữ offset ưu tiên nếu nó hợp lệ cho local; nếu không hợp lệ hoặc `null` thì áp dụng lựa chọn mặc định. Nó **không phải trình kiểm tra strict**.
+`ZonedDateTime.ofLocal(local, zone, preferredOffset)` retains the preferred offset if valid for `local`; if invalid or `null`, it applies the default selection. It is **not a strict validator**.
 
-Lưu `StrictResolutionDemo.java`:
+Save `StrictResolutionDemo.java`:
 
 ```java
 import java.time.DateTimeException;
@@ -542,19 +542,19 @@ strictLater = 2024-10-27T02:30+01:00[Europe/Paris]
 strictRejectedInvalidOffset
 ```
 
-Bài học: nếu người dùng gửi `2024-10-27T02:30` kèm offset `+03:00` nhưng vùng là Paris, **không** nên âm thầm chấp nhận một instant khác bằng fallback khi chính sách yêu cầu validation. Dùng `ofStrict` hoặc `isValidOffset` để báo lỗi chính xác.
+Lesson: if a user sends `2024-10-27T02:30` with offset `+03:00` yet the zone is Paris, do **not** silently accept another instant via fallback when policy requires validation. Use `ofStrict` or `isValidOffset` to report an exact error.
 
-### 10.1. Cẩn thận khi parse chuỗi chứa cả offset và zone
+### 10.1. Be careful when parsing strings containing both offset and zone
 
-Chuỗi ISO-8601 như `2024-10-27T02:30+01:00[Europe/Paris]` chứa **cả offset lẫn region zone**. `ZonedDateTime.parse` có thể dùng offset để xác định instant rồi suy ra local time hợp lệ của zone. Không mặc định mọi chuỗi chứa offset không phù hợp zone sẽ bị từ chối theo cách strict.
+An ISO-8601 string like `2024-10-27T02:30+01:00[Europe/Paris]` contains **both an offset and a region zone**. `ZonedDateTime.parse` can use the offset to determine the instant and then derive the zone's valid local time. Do not assume every string carrying a zone-mismatched offset will be strictly rejected.
 
-Nếu hợp đồng API yêu cầu “local + offset phải đúng với zone rules”, parse thành các thành phần cần thiết rồi kiểm tra bằng `ZonedDateTime.ofStrict` và chính sách validation rõ ràng. Đừng chỉ dựa vào việc `parse` không ném exception.
+If the API contract mandates "local + offset must match zone rules", parse into the needed components and check with `ZonedDateTime.ofStrict` and an explicit validation policy. Do not rely solely on whether `parse` throws an exception.
 
-## 11. Một chuyển đổi không nhất thiết dài đúng một giờ
+## 11. A transition does not have to be exactly one hour long
 
-Ví dụ lịch sử nổi bật: vùng `Pacific/Apia` đã bỏ qua ngày địa phương **30/12/2011** khi đổi offset. Tại giờ `2011-12-30T12:00`, không có offset hợp lệ, và chuyển đổi có độ dài **24 giờ**, không phải 1 giờ.
+Notable historical example: `Pacific/Apia` skipped the local date **2011-12-30** when changing its offset. At `2011-12-30T12:00`, there is no valid offset, and the transition spans **24 hours**, not 1 hour.
 
-Lưu `ApiaDateSkipDemo.java`:
+Save `ApiaDateSkipDemo.java`:
 
 ```java
 import java.time.LocalDateTime;
@@ -595,22 +595,22 @@ duration = PT24H
 resolved = 2011-12-31T12:00+14:00[Pacific/Apia]
 ```
 
-**Từ ví dụ này:** đừng cài cứng `local.plusHours(1)` để xử lý mọi gap. Muốn tuân theo chính sách “dịch đúng độ dài gap”, hãy lấy `ZoneOffsetTransition.getDuration()`. Muốn chạy tại **instant đầu tiên có hiệu lực sau chuyển tiếp**, dùng `getInstant()` và chuyển về zone; đó có thể là thời điểm khác với cách giữ nguyên phút của một input nằm giữa gap.
+**From this example:** never hardcode `local.plusHours(1)` to handle every gap. To follow the "shift by exact gap duration" policy, read `ZoneOffsetTransition.getDuration()`. To run at the **first valid instant after the transition**, use `getInstant()` and convert to the zone; that can be a different time from preserving the minute of an input inside the gap.
 
-Test hệ thống toàn cầu còn cần những ngày biến đổi **không ở 02:00**, thay đổi offset không tròn giờ và các vùng có lịch sử chính trị khác nhau. Đừng sao chép giả định “DST luôn vào 02:00 Chủ nhật” từ Paris sang một khu vực khác.
+Global system tests also need transitions that are **not at 02:00**, non-whole-hour offset changes, and regions with diverse political histories. Do not copy the assumption "DST is always Sunday at 02:00" from Paris to another region.
 
-## 12. Kiểm thử **thay đổi quy tắc** bằng ZoneRules mô phỏng
+## 12. Testing **rule changes** with synthetic ZoneRules
 
-Khi code thực tế phụ thuộc vào phiên bản IANA TZDB, cố đoán quy tắc trong tương lai là rủi ro: chính quyền có thể thay đổi giờ mùa hè, đổi offset chuẩn hoặc dừng DST. Regression test chỉ hardcode “ngày X của năm 2035 Paris chắc chắn nhảy giờ” có thể thất bại sau khi JDK cập nhật dữ liệu, **dù code ứng dụng vẫn đúng**.
+When production code depends on the IANA TZDB version, guessing future rules is risky: governments can shift DST, alter standard offsets, or abolish DST. A regression test that hardcodes "date X of 2035 Paris definitely jumps clocks" can fail after a JDK data update, **even though the application code is still right**.
 
-Để kiểm tra **logic xử lý thay đổi quy tắc** một cách ổn định, dùng `ZoneRules.of(...)` và `ZoneOffsetTransition.of(...)` để tạo hai bộ quy tắc mô phỏng:
+To test **rule-change handling logic** deterministically, use `ZoneRules.of(...)` and `ZoneOffsetTransition.of(...)` to construct two synthetic rule sets:
 
-- Phiên bản A: offset cố định `+01:00`.
-- Phiên bản B: tại một mốc mô phỏng trong năm 2030, chuyển từ `+01:00` sang `+02:00`, tạo gap 1 giờ.
+- Version A: fixed offset `+01:00`.
+- Version B: at a simulated point in 2030, transitions from `+01:00` to `+02:00`, creating a 1-hour gap.
 
-Ví dụ **không tuyên bố** vùng Paris hoặc bất cứ quốc gia nào thực sự sẽ đổi giờ theo quy tắc này vào năm 2030. Mục tiêu là kiểm thử cách ứng dụng phản ứng trước **hai bộ rule khác nhau**.
+The example **does not claim** Paris or any country will actually switch clocks under this rule in 2030. The goal is to test how the application reacts to **two different rule sets**.
 
-Lưu `SyntheticRuleChangeDemo.java`:
+Save `SyntheticRuleChangeDemo.java`:
 
 ```java
 import java.time.LocalDateTime;
@@ -667,29 +667,29 @@ syntheticBefore = +01:00
 syntheticAfter = +02:00
 ```
 
-Cùng một local timestamp, bộ quy tắc A có **1** offset hợp lệ, bộ B có **0**. Vì vậy việc kết quả đổi sau cập nhật luật **không nhất thiết là bug parser**. Điều đúng cần kiểm tra là code có định nghĩa cách xử lý **theo bộ rules đang được áp dụng**, có thông báo khi cuộc hẹn tương lai thay đổi instant và có cơ chế quyết định version/rule policy hay không.
+For the same local timestamp, rule set A has **1** valid offset while set B has **0**. Hence results changing after a law update is **not necessarily a parser bug**. What should be tested is whether code defines handling **according to the active ruleset**, notifies when future appointments change instants, and has a version/rule policy mechanism.
 
-`ZoneRules` chỉ là bộ quy tắc, **không phải `ZoneId` tự động đăng ký**. Đừng cài đặt thử thành “múi giờ thật của Paris” hoặc ép sử dụng `ZoneRulesProvider.registerProvider` trong ứng dụng chỉ để chạy unit test. Với test của một service nhận `ZoneId`, có thể tách lớp chuyển local → kết quả theo `ZoneRules` thành hàm thuần để bơm quy tắc mô phỏng, rồi dùng integration test riêng với `ZoneId` thực.
+`ZoneRules` is only a rule set, **not an automatically registered `ZoneId`**. Never install fake rules as "Paris's real timezone" or force `ZoneRulesProvider.registerProvider` inside an application just to run unit tests. For tests of a service taking `ZoneId`, extract the `local → result` conversion against `ZoneRules` into a pure function so synthetic rules can be passed in, then run separate integration tests with real `ZoneId`s.
 
-### 12.1. Vì sao test synthetic quan trọng?
+### 12.1. Why are synthetic tests important?
 
-Nó cho phép bắt các lỗi như:
+They catch bugs such as:
 
-- Code chỉ xét `validOffsets.get(0)` mà không kiểm tra list rỗng.
-- Code mặc định gap luôn một giờ.
-- Code lưu offset từ lần tính cũ rồi áp vào lịch tương lai sau khi rules đổi.
-- Code coi `LocalDateTime + ZoneId` luôn là một instant duy nhất.
-- Code không có lộ trình xử lý/thông báo khi lịch đã lưu thay đổi instant vì tzdb được nâng cấp.
+- Code accessing `validOffsets.get(0)` without checking for an empty list.
+- Code assuming gaps are always one hour.
+- Code storing an offset from an old calculation and applying it to future schedules after rules change.
+- Code treating `LocalDateTime + ZoneId` as always a unique instant.
+- Code lacking a workflow/notification path when stored schedules shift instants due to a tzdb upgrade.
 
-Đặc biệt, nếu lưu lịch tái diễn, nên lưu **local time + zone region + rule nghiệp vụ**, còn instant cụ thể có thể phải **tính lại cho ngày tương lai** khi tzdb thay đổi. Với lịch đã xác định là “đúng một instant trên timeline”, lưu Instant và xem offset chỉ là biểu diễn. Đó là hai chính sách khác nhau.
+Specifically, when storing recurring schedules, store **local time + region zone + business rule**, while concrete instants may have to be **recomputed for future dates** when tzdb changes. For schedules committed as "an exact instant on the timeline", store Instant and treat offset as merely presentation. Those are two distinct policies.
 
-## 13. TZDB/JDK cập nhật: kiểm thử dữ liệu thực và quy tắc tương lai
+## 13. TZDB/JDK updates: testing real data and future rules
 
-Dữ liệu múi giờ thường đến từ IANA TZDB thông qua provider của Java. Mỗi bản JDK có thể tích hợp một phiên bản TZDB khác nhau; các bản cập nhật Java có thể điều chỉnh lịch sử hoặc dự báo giờ tương lai khi thông tin mới xuất hiện.
+Time-zone data typically comes from IANA TZDB via Java's provider. Each JDK release can bundle a different TZDB version; Java updates may adjust history or future projections when new information emerges.
 
-`ZoneRulesProvider.getVersions(zoneId)` cho phép hỏi các phiên bản mà provider cung cấp cho một region zone. **Không mặc định provider phải giữ toàn bộ lịch sử các phiên bản**; nhiều hệ thống chỉ cung cấp phiên bản đang đóng gói. `ZoneRulesProvider.refresh()` là cơ chế dành cho provider có khả năng cập nhật động, nhưng **provider mặc định của JDK không hỗ trợ làm mới quy tắc động** theo Javadoc; không gọi `refresh()` và mong toàn bộ container/JVM thay rules mà không triển khai cơ chế riêng.
+`ZoneRulesProvider.getVersions(zoneId)` lets you query the versions a provider supplies for a region zone. **Do not assume a provider must keep the entire history of versions**; many systems only supply the currently packaged version. `ZoneRulesProvider.refresh()` is a mechanism for providers capable of dynamic updates, yet **the JDK's default provider does not support dynamic rule refreshing** per Javadoc; do not call `refresh()` expecting all containers/JVMs to swap rules without implementing a custom mechanism.
 
-Lưu `ZoneRulesProviderDemo.java`:
+Save `ZoneRulesProviderDemo.java`:
 
 ```java
 import java.time.ZoneId;
@@ -728,25 +728,25 @@ parisFixed = false
 utcFixed = true
 ```
 
-Chương trình cố tình **không** in chuỗi version cụ thể vì điều đó sẽ biến stdout thành phụ thuộc cấu hình JDK/tzdb. Trong CI/CD, nên ghi lại **runtime Java version, timezone rules provider và phiên bản TZDB khi có** làm metadata để điều tra khi một test theo quy tắc thực thay đổi.
+The program intentionally **does not** print a specific version string because doing so would make stdout depend on the JDK/tzdb configuration. In CI/CD, record **runtime Java version, timezone rules provider, and TZDB version when available** as metadata for investigating when a real-rule test changes.
 
-**Hai lớp test nên có:**
+**Two layers of tests to have:**
 
-1. **Unit test không phụ thuộc TZDB:** dùng quy tắc synthetic để kiểm tra nhánh normal/gap/overlap/đổi chính sách.
-2. **Integration/regression test với JDK triển khai:** chạy các vùng/lịch sử đại diện, kiểm tra quy tắc thực đang có và phát hiện thay đổi so với yêu cầu nghiệp vụ.
+1. **TZDB-independent unit tests:** use synthetic rules to test normal/gap/overlap/policy-change branches.
+2. **Integration/regression tests on the deployment JDK:** run representative regions/histories, verify active rules, and detect shifts against business requirements.
 
-Khi nâng JDK/tzdb, nếu test tương lai thay đổi, không sửa test một cách máy móc: xác nhận xem rule mới phản ánh thay đổi chính sách chính thức, sau đó quyết định điều chỉnh lịch/chấp nhận/tái thông báo. Nếu kết quả trước/sau không còn cùng instant, có thể phải **di chuyển lịch tương lai** hoặc **giữ thời điểm cũ** tùy contract.
+When upgrading JDK/tzdb, if a future test changes, do not mechanically rewrite the test: confirm whether the new rule reflects an official policy change, then decide to adjust/accept/re-notify schedules. If before/after results no longer share the same instant, you may need to **move future schedules** or **keep old points in time** per contract.
 
-## 14. Thiết kế hàm resolve local time có chính sách rõ ràng
+## 14. Designing a local-time resolver with an explicit policy
 
-Thay vì dùng `local.atZone(zone)` ở mọi nơi, có thể định nghĩa một resolver “không chấp nhận nhập mơ hồ”:
+Instead of calling `local.atZone(zone)` everywhere, define a resolver that "refuses ambiguous input":
 
-- Nếu có **0 offset**: từ chối gap.
-- Nếu có **1 offset**: tạo ZonedDateTime strict với offset duy nhất.
-- Nếu có **2 offset**: yêu cầu caller cung cấp offset mong muốn; nếu thiếu, từ chối để người dùng chọn. Offset chọn phải là một trong các giá trị hợp lệ.
-- Không tự lấy offset từ timezone mặc định của máy.
+- If **0 offsets**: reject gap.
+- If **1 offset**: construct strict `ZonedDateTime` with the single offset.
+- If **2 offsets**: require the caller to supply the desired offset; if missing, reject so the user can choose. The chosen offset must be one of the valid values.
+- Never pull an offset from the machine's default timezone.
 
-Lưu `StrictSchedulerResolverDemo.java`:
+Save `StrictSchedulerResolverDemo.java`:
 
 ```java
 import java.time.LocalDateTime;
@@ -817,38 +817,38 @@ overlap needs choice
 selected = 2024-10-27T02:30+01:00[Europe/Paris]
 ```
 
-Ở đây nếu caller cung cấp offset sai ngay cả cho giờ normal, `ZonedDateTime.ofStrict` vẫn từ chối. Chương trình tách rõ **validation** và **normalization**, tránh cho một lần chuyển đổi ngầm làm thay đổi giờ đăng ký mà người dùng không hay biết.
+Here, even for a normal time, if the caller supplies a wrong offset, `ZonedDateTime.ofStrict` still rejects it. The program cleanly separates **validation** and **normalization**, preventing an implicit conversion from altering a user's registered time without them knowing.
 
-Với bài toán khác như cron hoặc hệ thống có quy tắc “nếu giờ bị bỏ qua thì chạy tại mốc hợp lệ kế tiếp”, hãy viết chính sách riêng và test các trường hợp theo `ZoneRules`. Không có một câu trả lời đúng cho mọi nghiệp vụ.
+For other problems such as cron or systems with a rule "if a time is skipped, run at the next valid boundary", write a dedicated policy and test cases against `ZoneRules`. No single answer fits every domain.
 
-## 15. Test matrix nên bao phủ gì?
+## 15. What should the test matrix cover?
 
-Khi triển khai code liên quan múi giờ, test ít nhất những lớp tình huống sau (tùy phạm vi sản phẩm):
+When implementing timezone-related code, test at least these categories (depending on product scope):
 
-| Nhóm | Ví dụ cần xác minh | Assertion nên viết |
+| Category | Example to verify | Assertion to write |
 | --- | --- | --- |
-| Normal | Một ngày bình thường trong zone | Đúng một offset, convert local ↔ instant round-trip |
-| Trước gap | Ngay trước chuyển tiến | Dùng offset trước |
-| Trong gap | Local time không tồn tại | Offset list rỗng; resolver reject/shift đúng policy |
-| Ngay tại gap end | Instant transition | Dùng offset sau |
-| Trước overlap | Ngay trước chuyển lùi | Dùng offset trước |
-| Trong overlap | Giờ bị lặp | Hai offset; hai instants khác nhau |
-| Sau overlap | Sau giờ lặp | Chỉ một offset |
-| Chuyển đổi không ±1h | Apia bỏ 24h | Không hardcode 3600 giây |
-| Cộng 1 ngày | Ngày chuyển tiến/lùi | 23/25 giờ thực ở ví dụ Paris |
-| Cộng 24 giờ | Cùng start instant | Luôn đúng 24 giờ elapsed, local time có thể khác |
-| Giờ vùng cố định | `ZoneOffset.UTC` | Không có transition; không gọi method trên null |
-| Quy tắc bị sửa | Synthetic A/B | Cùng local có thể đổi từ normal thành gap |
-| Dữ liệu provider | JDK/TZDB nâng phiên bản | Nhận diện và đánh giá thay đổi có chủ đích |
-| Lịch qua nửa đêm | Offset chuyển trong đêm | Không mất ngày hay đổi instant do lỗi convert |
-| Giao dịch nhiều máy | Log và offset khác nhau | So theo Instant, không theo LocalDateTime hoặc string raw |
-| Test giờ hiện tại | `Clock.fixed` ở hai phía transition | Không dùng sleep hay dựa vào timezone host |
+| Normal | A normal day in the zone | Exactly one offset, local ↔ instant round-trip |
+| Before gap | Right before spring forward | Uses before-offset |
+| Inside gap | Non-existent local time | Empty offset list; resolver rejects/shifts per policy |
+| Right at gap end | Transition instant | Uses after-offset |
+| Before overlap | Right before fall back | Uses before-offset |
+| Inside overlap | Repeated time | Two offsets; two different instants |
+| After overlap | After repeated hour | Only one offset |
+| Non-±1h transition | Apia skipping 24h | Do not hardcode 3600 seconds |
+| Add 1 day | Spring/fall transition day | 23/25 real hours in Paris example |
+| Add 24 hours | Same start instant | Always 24 elapsed hours, local time may differ |
+| Fixed-offset zone | `ZoneOffset.UTC` | No transitions; do not call methods on null |
+| Modified rules | Synthetic A/B | Same local can turn from normal into gap |
+| Provider data | JDK/TZDB version upgrade | Detect and evaluate intentional changes |
+| Midnight crossings | Offset shifts overnight | No lost day or instant shift from conversion bug |
+| Multi-machine transactions | Logs and different offsets | Compare by Instant, not LocalDateTime or raw strings |
+| Current-time tests | `Clock.fixed` on both sides of transition | No sleep or host-timezone reliance |
 
-**Với mỗi transition:** xác minh cả **instant boundary** và **local-time ambiguity**. Nếu chỉ kiểm tra `atZone` của một instant, bạn bỏ qua việc local time có thể không có offset. Nếu chỉ kiểm tra một local time trong gap, bạn chưa biết chính xác ranh giới nào có hiệu lực.
+**For each transition:** verify both **instant boundaries** and **local-time ambiguity**. If you only test `atZone` on an instant, you miss that local time might lack an offset. If you only test a local time inside a gap, you have not verified which exact boundary takes effect.
 
-## 16. Round-trip và độ chính xác của dữ liệu đã lưu
+## 16. Round-trip and precision of stored data
 
-Để lưu một sự kiện đã xảy ra, dùng `Instant` hoặc một biểu diễn đủ ngày, giờ và offset như `OffsetDateTime`. Khi hiển thị lại theo region zone:
+To store a past event, use `Instant` or a representation carrying complete date, time, and offset such as `OffsetDateTime`. When displaying again in a region zone:
 
 ```java
 Instant stored = Instant.parse("2024-10-27T01:30:00Z");
@@ -856,60 +856,60 @@ ZonedDateTime displayed =
         stored.atZone(ZoneId.of("Europe/Paris"));
 ```
 
-*Đoạn này là snippet; các class `Instant`, `ZonedDateTime` và `ZoneId` cần được import. Kết quả hiển thị là `2024-10-27T02:30+01:00[Europe/Paris]`.*
+*This is a snippet; `Instant`, `ZonedDateTime`, and `ZoneId` must be imported. The displayed result is `2024-10-27T02:30+01:00[Europe/Paris]`.*
 
-**Mất thông tin cần tránh:**
+**Information loss to avoid:**
 
-- `ZonedDateTime.toLocalDateTime()` bỏ offset và vùng; trong overlap, **không thể biết lần nào** chỉ từ local time.
-- `ZonedDateTime.toOffsetDateTime()` còn giữ offset và đủ thông tin instant, nhưng **không giữ tên region zone**, nên không thể suy ra DST rule trong tương lai.
-- `Instant` giữ instant UTC, nhưng không giữ “người dùng đã chọn múi giờ nào” để dựng lại đúng ý định lịch tái diễn.
-- Chuỗi timestamp chuyển sang `epochMillis` có thể mất phần nanosecond; khi test ranh giới sát nanosecond cần kiểm tra precision của storage/serialization.
+- `ZonedDateTime.toLocalDateTime()` strips offset and zone; in an overlap, **you cannot tell which occurrence** from local time alone.
+- `ZonedDateTime.toOffsetDateTime()` keeps offset and full instant info, yet **drops the region zone name**, so future DST rules cannot be inferred.
+- `Instant` preserves the UTC instant, yet does not retain "which time zone the user picked" to reconstruct recurring schedule intent.
+- Converting timestamps to `epochMillis` can lose nanoseconds; when testing nanosecond boundaries, verify storage/serialization precision.
 
-Nếu lập lịch trong tương lai theo giờ địa phương, có thể cần lưu **LocalDateTime/LocalTime + ZoneId + chính sách gap/overlap + trạng thái offset đã chọn nếu cần**, không chỉ một Instant cố định. Nếu đây là event đã xảy ra, lưu Instant thường phù hợp hơn. Việc chọn schema phụ thuộc rõ ràng vào yêu cầu “giữ thời điểm” hay “giữ giờ địa phương khi luật đổi”.
+When scheduling into the future by local time, you may need to store **LocalDateTime/LocalTime + ZoneId + gap/overlap policy + chosen offset state if needed**, not solely a fixed Instant. If it is an event that already happened, storing Instant is usually better. Schema selection clearly depends on the requirement to "keep the point in time" vs. "keep local hour when laws change."
 
-### 16.1. Đừng suy luận từ tên vùng hoặc chuỗi đã format
+### 16.1. Do not infer from zone names or formatted strings
 
-Các chuỗi ISO có region `[Europe/Paris]` và offset là dữ liệu có ý nghĩa. Nhưng nếu parse một chuỗi chứa **offset không hợp lệ cho local time của zone**, Java có thể dùng offset để xác định instant rồi chuyển về local time khác theo rules, tùy API. Đối với dữ liệu cần validation nghiêm ngặt, **tách thông tin và kiểm tra strict**. Test nên bao gồm input offset sai, input thiếu offset, zone không tồn tại và ngày không hợp lệ.
+ISO strings with `[Europe/Paris]` region and offset carry meaningful data. Yet if parsing a string containing an **offset invalid for the zone's local time**, Java may use the offset to pinpoint an instant and convert to a different local time per rules, depending on the API. For data needing strict validation, **extract components and validate strictly**. Tests should cover wrong offsets, missing offsets, non-existent zones, and invalid dates.
 
-Đừng dựa vào thứ tự từ vựng của chuỗi local timestamp để so sánh event từ các múi giờ khác nhau; chuẩn hóa về `Instant` rồi so timeline.
+Do not rely on lexicographical order of local timestamp strings to compare events from different time zones; normalize to `Instant` and compare on the timeline.
 
-## 17. Lỗi thường gặp và cách tránh
+## 17. Common mistakes and how to avoid them
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Coi mọi local time là hợp lệ | Lịch trượt giờ trong gap | `getValidOffsets` và gap policy |
-| Coi mọi local time có đúng một instant | Lịch overlap chọn sai lần | Yêu cầu offset hoặc quy tắc earlier/later |
-| Dùng `getOffset(local)` làm validation | Trả offset “best” ngay cả trong gap | `getValidOffsets`/`getTransition` |
-| Dùng `local.atZone` dù cần strict | Tự dịch gap theo default | `ofStrict` và lỗi rõ ràng |
-| Coi `ofLocal` là strict | Offset sai bị fallback | `ofStrict` khi cần kiểm tra đầu vào |
-| Cộng đúng 24h để diễn tả 1 ngày lịch | Lệch giờ trong DST | Dùng `plusDays` hoặc lịch local |
-| Cộng `plusDays` khi thực sự cần 24h | Elapsed time 23/25h | Dùng `Duration`/`plusHours` |
-| Hardcode gap luôn 1 giờ | Sai ở thay đổi 30 phút/24 giờ | Đọc `ZoneOffsetTransition.getDuration` |
-| Kiểm thử DST bằng `Thread.sleep` | Flaky, phụ thuộc OS | `Clock.fixed`, instant cố định |
-| Chọn zone từ `ZoneId.systemDefault()` ẩn | Test khác máy cho kết quả khác | Tiêm `ZoneId`/`Clock` rõ ràng |
-| Hardcode DST tương lai thành chuẩn bất biến | Sai sau khi tzdb đổi | Synthetic unit test + integration test theo rule version |
-| Mong `ZoneRulesProvider.refresh()` cập nhật mặc định ngay | Provider mặc định không dynamic refresh | Nâng cấp JDK/tzdb theo quy trình triển khai |
-| Gắn offset cố định vào giờ họp vùng địa lý | Sai khi chính sách thay đổi | Lưu tên region zone và ngày cụ thể |
-| Chỉ lưu `LocalDateTime` của event trong overlap | Không biết sự kiện thứ nhất hay thứ hai | Lưu Instant hoặc offset kèm theo |
-| Coi `ZonedDateTime` là mutable | Có thể bỏ kết quả `plusDays` | Dùng object kết quả được trả về |
-| Bắt exception rồi âm thầm chọn một giờ khác | Thay đổi nghiệp vụ ngoài ý muốn | Công bố policy và test |
-| Dùng một bộ test cố định năm 2024 để “chứng minh luật 2035” | Suy luận vượt phạm vi | Phân biệt lịch sử đã biết và tương lai có thể đổi |
+| Assuming every local time is valid | Schedule slips in a gap | `getValidOffsets` and gap policy |
+| Assuming every local time has one instant | Overlap picks wrong pass | Require offset or earlier/later rule |
+| Using `getOffset(local)` as validation | Returns "best" offset even in gap | `getValidOffsets`/`getTransition` |
+| Using `local.atZone` when strictness is needed | Auto-shifts gap per default | `ofStrict` and clear error |
+| Treating `ofLocal` as strict | Invalid offset falls back | `ofStrict` when validating input |
+| Adding 24h to express 1 calendar day | Drifts across DST | Use `plusDays` or local calendar |
+| Adding `plusDays` when 24h is actually needed | Elapsed time is 23/25h | Use `Duration`/`plusHours` |
+| Hardcoding gap to 1 hour | Fails on 30-min/24-hour shifts | Read `ZoneOffsetTransition.getDuration` |
+| Testing DST with `Thread.sleep` | Flaky, OS-dependent | `Clock.fixed`, fixed instants |
+| Pulling zone implicitly from `ZoneId.systemDefault()` | Tests vary across machines | Inject `ZoneId`/`Clock` explicitly |
+| Hardcoding future DST as immutable standard | Fails after tzdb updates | Synthetic unit tests + rule-versioned integration tests |
+| Expecting `ZoneRulesProvider.refresh()` to update default immediately | Default provider has no dynamic refresh | Upgrade JDK/tzdb per rollout procedure |
+| Attaching fixed offset to regional meeting times | Breaks when policies change | Store region zone name and specific date |
+| Storing only `LocalDateTime` of overlap events | Cannot tell first from second event | Store Instant or accompanying offset |
+| Treating `ZonedDateTime` as mutable | May discard `plusDays` result | Use the returned object |
+| Catching exceptions and silently picking another time | Unintended business mutation | Publish policy and test |
+| Using a fixed 2024 test suite to "prove 2035 laws" | Over-extrapolating | Separate known history from changeable future |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-practice exercises
 
-**Bài 1 — Phân loại.** Giải thích vì sao `2024-03-31T02:30` tại `Europe/Paris` có 0 offset, còn `2024-10-27T02:30` có 2 offset. Liệt kê offset của trường hợp overlap và đổi cả hai sang UTC.
+**Exercise 1 — Classification.** Explain why `2024-03-31T02:30` in `Europe/Paris` has 0 offsets, whereas `2024-10-27T02:30` has 2 offsets. List the offsets of the overlap case and convert both to UTC.
 
-**Bài 2 — Ranh giới.** Viết test trước transition 1 ns, tại transition và sau 1 ns. Chứng minh instant vẫn tiến đều, nhưng local hour có thể nhảy.
+**Exercise 2 — Boundary.** Write a test 1 ns before the transition, at the transition, and 1 ns after. Prove that instant progresses smoothly while local hour can jump.
 
-**Bài 3 — Policy.** Nếu sản phẩm đặt lịch khám yêu cầu đúng giờ người dùng nhập, bạn sẽ chọn reject gap hay shift forward? Trường hợp overlap cần thêm thông tin gì để không đặt nhầm lịch?
+**Exercise 3 — Policy.** If a clinic booking product requires honoring the exact time entered by the user, would you choose reject gap or shift forward? In an overlap, what additional info is needed to avoid misbooking?
 
-**Bài 4 — Arithmetic.** Tại sao khoảng từ 12:00 ngày 30/03 đến 12:00 ngày 31/03/2024 ở Paris chỉ là 23 giờ thực? Khi nào nên dùng `plusDays(1)` thay vì `plusHours(24)`?
+**Exercise 4 — Arithmetic.** Why is the interval from 12:00 on March 30 to 12:00 on March 31, 2024 in Paris only 23 real hours? When should you use `plusDays(1)` instead of `plusHours(24)`?
 
-**Bài 5 — Thay đổi quy tắc.** Với synthetic version A (+01 cố định) và version B (+01 → +02), cùng local `2030-03-31T02:30` chuyển từ 1 valid offset thành 0. Thiết kế cách hiển thị thông báo cho người có lịch tương lai nếu backend vừa cập nhật bộ rules.
+**Exercise 5 — Rule change.** With synthetic version A (fixed +01) and version B (+01 → +02), the same local `2030-03-31T02:30` changes from 1 valid offset to 0. Design how to display a notification to users with future schedules if the backend just updated its rule set.
 
-### Lời giải thực hành
+### Practical solution
 
-Lưu `DstBoundaryPractice.java`:
+Save `DstBoundaryPractice.java`:
 
 ```java
 import java.time.LocalDateTime;
@@ -974,36 +974,36 @@ sameLocal = true
 sameInstant = false
 ```
 
-**Giải thích:** cùng local `02:30` trong overlap thuộc **hai** instants khác nhau; khi sản phẩm chỉ lưu local time mà không biết offset, thông tin để phân biệt hai lượt đã bị mất. Code kiểm thử cần xác nhận lựa chọn nghiệp vụ rõ ràng chứ không mặc định một offset.
+**Explanation:** the same local `02:30` in an overlap belongs to **two** different instants; when a product stores only local time without knowing the offset, the info distinguishing the two passes is lost. Test code must verify an explicit business choice rather than defaulting to one offset.
 
-## 19. Checklist trước khi merge/deploy
+## 19. Pre-merge/deploy checklist
 
-- Đã phân biệt input `Instant` với `LocalDateTime` và `ZoneId` chưa?
-- Dùng `getValidOffsets(local)` để xét trường hợp 0/1/2, không chỉ `getOffset(local)`?
-- Chính sách **gap** là reject, shift theo duration hay chuyển tới boundary kế tiếp? Đã viết test?
-- Chính sách **overlap** chọn lần đầu/lần sau/yêu cầu người dùng chọn? Đã lưu offset khi cần?
-- Có test ngay trước, đúng tại và sau instant chuyển đổi?
-- Có test ngày thường và zone không đổi offset?
-- Có test ví dụ chuyển đổi không dài 1 giờ, như bỏ ngày lịch?
-- Đã phân biệt cộng 1 ngày lịch với 24 giờ thực qua DST?
-- Code lấy “now” có tiêm `Clock` để test ổn định?
-- Có unit test bằng **ZoneRules mô phỏng** thay vì chỉ hardcode quy tắc tương lai từ TZDB?
-- Có integration test vùng thật và metadata phiên bản JDK/TZDB khi nâng cấp?
-- Có tránh giả định `ZoneRulesProvider.refresh()` tự cập nhật provider mặc định?
-- Có cơ chế nhận diện lịch tương lai bị thay đổi instant khi chính quyền đổi luật?
-- Có tránh làm mất offset/zone khi serialize timestamp, nhất là giờ trong overlap?
-- Có phân biệt “giữ nguyên instant” với “giữ nguyên local hour” trong yêu cầu nghiệp vụ?
-- Có giới hạn test vào đúng phương thức/các ô dữ liệu sở hữu, không tạo side effect ngoài test?
+- Distinguished `Instant` input from `LocalDateTime` and `ZoneId`?
+- Used `getValidOffsets(local)` to inspect 0/1/2 cases, not just `getOffset(local)`?
+- Is the **gap** policy reject, shift by duration, or jump to next boundary? Are tests written?
+- Is the **overlap** policy pick first/second/ask user to choose? Is offset stored when needed?
+- Are there tests right before, right at, and after the transition instant?
+- Are there tests for normal days and non-switching zones?
+- Are there tests for non-1-hour transitions, such as skipping a calendar day?
+- Distinguished adding 1 calendar day from 24 real hours across DST?
+- Does code reading "now" inject `Clock` for deterministic tests?
+- Are there unit tests using **synthetic ZoneRules** instead of only hardcoding future rules from TZDB?
+- Are there integration tests for real regions and JDK/TZDB version metadata on upgrades?
+- Avoided assuming `ZoneRulesProvider.refresh()` automatically updates the default provider?
+- Is there a mechanism to detect future schedules whose instants shift when governments change laws?
+- Avoided losing offset/zone when serializing timestamps, especially times inside overlaps?
+- Distinguished "preserve instant" from "preserve local hour" in business requirements?
+- Scoped tests to owned methods/data cells without creating side effects outside tests?
 
-## 20. Tham khảo Java API hiện hành
+## 20. Current Java API references
 
 - `ZonedDateTime`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html
 - `ZoneId`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html
-- `ZoneRules`, valid offsets và next/previous transition: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRules.html
+- `ZoneRules`, valid offsets and next/previous transition: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRules.html
 - `ZoneOffsetTransition`, gap/overlap, duration: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneOffsetTransition.html
-- `ZoneRulesProvider`, versions và dynamic refresh: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRulesProvider.html
+- `ZoneRulesProvider`, versions and dynamic refresh: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRulesProvider.html
 - `LocalDateTime`, atZone: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDateTime.html
 - `Instant`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html
 - `Clock`, fixed/offset: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html
 
-**Kết luận:** kiểm thử múi giờ không chỉ là kiểm tra phép cộng giờ. Với một local time, trước hết phải biết nó có **0, 1 hay 2 offset hợp lệ**; ở ranh giới chuyển giờ phải xác minh cả instant và local time, đồng thời tách **ngày lịch** khỏi **duration**. Vì quy tắc vùng có thể được cập nhật, hãy kiểm thử logic bằng synthetic rules và kiểm thử tích hợp bằng TZDB của môi trường triển khai; đừng coi quy tắc tương lai là bất biến.
+**Conclusion:** testing time zones is not merely testing hour addition. For a local time, first know whether it has **0, 1, or 2 valid offsets**; at transition boundaries verify both instant and local time, while separating **calendar days** from **duration**. Because region rules can update, test logic with synthetic rules and run integration tests against the deployment environment's TZDB; never treat future rules as immutable.

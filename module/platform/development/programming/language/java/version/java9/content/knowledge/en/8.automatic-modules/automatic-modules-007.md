@@ -1,38 +1,38 @@
-# Tránh phụ thuộc vào tên suy ra từ tên tệp JAR
+# Avoiding Dependency on Names Derived from JAR File Names
 
-Khi một JAR chưa có `module-info.class` được đặt trên module path, JPMS có thể coi nó là một automatic module. Nếu manifest không khai báo `Automatic-Module-Name`, JDK suy ra tên mô-đun từ tên tệp JAR. Tên này có thể thay đổi khi hệ thống build đổi tên artifact, thêm classifier hoặc điều chỉnh quy ước phát hành. Mọi named module đang khai báo `requires` theo tên cũ có thể không còn resolve được dependency.
+When a JAR without `module-info.class` is placed on the module path, JPMS can treat it as an automatic module. If the manifest does not declare `Automatic-Module-Name`, the JDK derives the module name from the JAR file name. This name can change when the build system renames the artifact, adds a classifier, or adjusts release conventions. Any named module declaring `requires` on the old name may no longer be able to resolve the dependency.
 
-Với thư viện chưa sẵn sàng có module descriptor tường minh, cách phù hợp là công bố tên ổn định bằng `Automatic-Module-Name`. Consumer khi đó phụ thuộc vào tên mô-đun đã được chọn làm hợp đồng, thay vì phụ thuộc vào cách artifact được đặt tên trong từng lần build.
+For libraries not yet ready for an explicit module descriptor, the right approach is to publish a stable name using `Automatic-Module-Name`. Consumers then depend on the module name chosen as a contract, rather than depending on how the artifact is named in each build.
 
-## 1. Tên mô-đun và tên tệp JAR là hai thứ khác nhau
+## 1. Module name and JAR file name are two different things
 
-Một thư viện có thể có nhiều danh tính:
+A library can have several identities:
 
-- **Tên tệp artifact:** ví dụ `codec-1.0.jar`, `codec-1.0-sources.jar` hoặc `codec-1.0-linux.jar`.
-- **Tọa độ artifact:** group, artifact và version do Maven/Gradle repository sử dụng.
-- **Tên package Java:** ví dụ `com.example.codec`.
-- **Tên mô-đun JPMS:** tên được dùng trong `requires`, ví dụ `com.example.codec`.
+- **Artifact file name:** for example `codec-1.0.jar`, `codec-1.0-sources.jar`, or `codec-1.0-linux.jar`.
+- **Artifact coordinates:** group, artifact, and version used by Maven/Gradle repositories.
+- **Java package name:** for example `com.example.codec`.
+- **JPMS module name:** the name used in `requires`, for example `com.example.codec`.
 
-Những tên này có liên quan về quy ước nhưng không tự động giống nhau. Package `com.example.codec` không buộc module name phải là `com.example.codec`; tọa độ Maven cũng không tự quyết định module name. Với automatic module, tên mặc định được suy ra từ tên JAR theo quy tắc của JDK.
+These names are related by convention but are not automatically identical. Package `com.example.codec` does not force the module name to be `com.example.codec`; Maven coordinates do not determine the module name either. For an automatic module, the default name is derived from the JAR name according to JDK rules.
 
-Ví dụ, một thư viện được phát hành dưới tên `codec-utils-1.0.jar` có thể được nhận diện là `codec.utils`. Nếu pipeline đổi artifact thành `codec-core-1.0.jar`, tên suy ra có thể trở thành `codec.core`, dù package và mã nguồn không đổi. Consumer khai báo `requires codec.utils` sẽ không tìm thấy mô-đun cũ khi chỉ có artifact mới.
+For example, a library published as `codec-utils-1.0.jar` may be recognized as `codec.utils`. If the pipeline changes the artifact to `codec-core-1.0.jar`, the derived name can become `codec.core`, even though packages and source code have not changed. Consumers declaring `requires codec.utils` will not find the old module when only the new artifact is present.
 
-## 2. Vì sao tên suy ra dễ gây lỗi tương thích?
+## 2. Why do derived names easily cause compatibility failures?
 
-Tên suy ra phụ thuộc vào quy ước đặt tên artifact, trong khi `requires` là một phần của module descriptor của consumer. Một số thay đổi đóng gói có thể làm đổi tên:
+A derived name depends on artifact naming conventions, whereas `requires` is part of the consumer's module descriptor. Several packaging changes can change the name:
 
-- Đổi artifactId hoặc tên file JAR.
-- Thêm hoặc bỏ classifier như `core`, `client`, `all` hoặc `platform`.
-- Đổi dấu gạch ngang, dấu gạch dưới hay dấu phân cách khác khiến tên sau chuẩn hóa khác đi.
-- Đổi quy ước phát hành hoặc cấu trúc tên trong pipeline.
+- Changing `artifactId` or the JAR file name.
+- Adding or removing classifiers such as `core`, `client`, `all`, or `platform`.
+- Changing hyphens, underscores, or other separators such that the normalized name differs.
+- Changing release conventions or naming patterns in the pipeline.
 
-JDK có thể tách phần version khỏi tên JAR và chuẩn hóa dấu phân cách thành dấu chấm. Vì vậy không nên tự đoán module name từ tên file; hãy xác nhận bằng `jar --describe-module`. Tên suy ra còn có thể không hợp lệ nếu một thành phần bắt đầu bằng chữ số hoặc không thỏa quy tắc định danh Java.
+The JDK may strip the version segment from the JAR name and normalize separators into dots. Therefore, do not guess the module name from the file name; verify it with `jar --describe-module`. A derived name can also be invalid if a component starts with a digit or fails Java identifier rules.
 
-Version được hiển thị sau dấu `@`, ví dụ `codec.utils@1.0 automatic`, là metadata version của mô-đun. Consumer vẫn viết `requires codec.utils;`; JPMS không dùng version trong `requires` như một bộ chọn phiên bản dependency. Đặt hai phiên bản của cùng một module name lên một module path không tạo ra cơ chế chọn phiên bản theo version.
+The version shown after `@`, for example `codec.utils@1.0 automatic`, is module version metadata. Consumers still write `requires codec.utils;`; JPMS does not use versions in `requires` as a dependency version selector. Placing two versions of the same module name on one module path does not create a version-selection mechanism.
 
-## 3. Công bố tên ổn định bằng `Automatic-Module-Name`
+## 3. Publishing a stable name with `Automatic-Module-Name`
 
-Đối với JAR chưa có `module-info.class`, hãy đặt thuộc tính `Automatic-Module-Name` trong main attributes của manifest:
+For a JAR without `module-info.class`, place the `Automatic-Module-Name` attribute in the main attributes of the manifest:
 
 **`MANIFEST.MF`**
 
@@ -42,9 +42,9 @@ Automatic-Module-Name: com.example.codec
 
 ```
 
-Chọn một tên hợp lệ, ổn định theo quy ước reverse-domain. Không đưa version, classifier hoặc phần mở rộng `.jar` vào tên. Tên này sẽ được các named module sử dụng trong `requires` và cần được giữ nhất quán giữa những lần phát hành tương thích.
+Choose a valid, stable name following reverse-domain conventions. Do not include a version, classifier, or `.jar` extension in the name. This name will be used by named modules in `requires` and must stay consistent across compatible releases.
 
-Khi JAR có thuộc tính này và chưa có module descriptor, JDK sử dụng giá trị manifest làm tên automatic module, kể cả khi tên file thay đổi. Phiên bản vẫn có thể được nhận diện riêng từ filename:
+When a JAR has this attribute and lacks a module descriptor, the JDK uses the manifest value as the automatic module name, even when the file name changes. The version can still be detected separately from the file name:
 
 ```text
 No module descriptor found. Derived automatic module.
@@ -54,11 +54,11 @@ requires java.base mandated
 contains com.example.codec
 ```
 
-`Automatic-Module-Name` chỉ ổn định danh tính mô-đun. JAR vẫn là automatic module: nó đọc các mô-đun khác và export các package của chính nó theo quy tắc automatic module. Thuộc tính này không tạo ra danh sách `requires`, `exports`, `opens`, `uses` hoặc `provides` tường minh.
+`Automatic-Module-Name` only stabilizes module identity. The JAR remains an automatic module: it reads other modules and exports its own packages per automatic module rules. This attribute does not produce an explicit list of `requires`, `exports`, `opens`, `uses`, or `provides`.
 
-## 4. Ví dụ kiểm chứng: đổi tên artifact nhưng giữ module name
+## 4. Verification example: renaming the artifact while preserving module name
 
-Ví dụ tạo một thư viện chưa có `module-info.java`, khai báo tên mô-đun trong manifest rồi sao chép JAR sang một tên artifact khác. Consumer biên dịch với artifact đầu tiên và chạy với artifact đã đổi tên.
+This example creates a library without `module-info.java`, declares the module name in the manifest, and copies the JAR to a different artifact name. The consumer compiles against the first artifact and runs against the renamed artifact.
 
 **`library-src/com/example/codec/Codec.java`**
 
@@ -72,14 +72,14 @@ public final class Codec {
 }
 ```
 
-Biên dịch thư viện:
+Compile the library:
 
 ```powershell
 New-Item -ItemType Directory -Force lib-classes, lib | Out-Null
 javac --release 17 -d lib-classes library-src/com/example/codec/Codec.java
 ```
 
-Đặt tên mô-đun trong manifest và tạo artifact:
+Set the module name in the manifest and create the artifacts:
 
 ```text
 Manifest-Version: 1.0
@@ -94,7 +94,7 @@ jar --describe-module --file lib/codec-1.0.jar
 jar --describe-module --file lib/codec-renamed-1.0.jar
 ```
 
-Cả hai artifact đều được nhận diện là `com.example.codec@1.0 automatic`, mặc dù tên tệp khác nhau.
+Both artifacts are recognized as `com.example.codec@1.0 automatic`, despite having different file names.
 
 **`consumer-src/com.example.consumer/module-info.java`**
 
@@ -118,7 +118,7 @@ public class Main {
 }
 ```
 
-Biên dịch consumer bằng JAR đầu tiên, sau đó chạy với JAR đã đổi tên:
+Compile the consumer with the first JAR, then run with the renamed JAR:
 
 ```powershell
 javac --release 17 --module-path lib/codec-1.0.jar --module-source-path consumer-src -d out -m com.example.consumer
@@ -131,11 +131,11 @@ STDOUT:
 encoded:hello
 ```
 
-Consumer chỉ phụ thuộc vào tên mô-đun `com.example.codec`. Nó không cần thay `requires` khi artifact được đổi tên từ `codec-1.0.jar` sang `codec-renamed-1.0.jar`.
+The consumer only depends on the module name `com.example.codec`. It does not need to change `requires` when the artifact is renamed from `codec-1.0.jar` to `codec-renamed-1.0.jar`.
 
-## 5. Đối chiếu với JAR không có tên ổn định
+## 5. Comparison with a JAR lacking a stable name
 
-Nếu bỏ thuộc tính `Automatic-Module-Name`, cùng thư viện có thể được nhận diện theo tên file:
+If the `Automatic-Module-Name` attribute is omitted, the same library may be recognized by file name:
 
 ```powershell
 jar --create --file lib/codec-utils-1.0.jar -C lib-classes .
@@ -144,15 +144,15 @@ jar --describe-module --file lib/codec-utils-1.0.jar
 jar --describe-module --file lib/codec-core-1.0.jar
 ```
 
-JDK sẽ suy ra hai tên khác nhau, tương ứng với `codec.utils@1.0 automatic` và `codec.core@1.0 automatic`. Nếu consumer khai báo `requires codec.utils` nhưng runtime chỉ cung cấp `codec-core-1.0.jar`, quá trình resolve thất bại với lỗi mô-đun `codec.utils` không được tìm thấy.
+The JDK will derive two different names, corresponding to `codec.utils@1.0 automatic` and `codec.core@1.0 automatic`. If the consumer declares `requires codec.utils` while runtime only provides `codec-core-1.0.jar`, resolution fails with an error saying module `codec.utils` was not found.
 
-Điều này cho thấy tên suy ra là kết quả của cách đóng gói. Một thay đổi tên file có thể làm thay đổi hợp đồng module mà không có thay đổi nào trong mã nguồn thư viện.
+This shows that a derived name is a byproduct of packaging. A file name change can alter the module contract without any change in library source code.
 
-## 6. Đưa thuộc tính vào quy trình build
+## 6. Integrating the attribute into the build process
 
-Không nên chỉ sửa manifest của một file JAR thủ công sau khi build, vì lần build kế tiếp có thể ghi đè thay đổi. Hãy đặt thuộc tính trong cấu hình đóng gói để mọi artifact phát hành đều nhận cùng tên.
+Do not merely edit a single JAR file's manifest manually after building, because the next build can overwrite the change. Configure the attribute in packaging settings so every released artifact receives the same name.
 
-Với Gradle Kotlin DSL trong `build.gradle.kts`:
+With Gradle Kotlin DSL in `build.gradle.kts`:
 
 ```kotlin
 tasks.jar {
@@ -162,7 +162,7 @@ tasks.jar {
 }
 ```
 
-Với Maven, cấu hình `maven-jar-plugin` để ghi thuộc tính vào manifest của JAR:
+With Maven, configure `maven-jar-plugin` to write the attribute into the JAR manifest:
 
 ```xml
 <plugin>
@@ -177,11 +177,11 @@ Với Maven, cấu hình `maven-jar-plugin` để ghi thuộc tính vào manifes
 </plugin>
 ```
 
-Trong pipeline phát hành, hãy kiểm tra artifact cuối cùng thay vì chỉ tin cấu hình build. Có thể dùng `jar --describe-module --file path/to/library.jar` để xác nhận tên mà JDK thực sự nhận diện.
+In the release pipeline, verify the final artifact instead of solely trusting build configuration. You can run `jar --describe-module --file path/to/library.jar` to confirm the name actually recognized by the JDK.
 
-## 7. Chuyển từ automatic module sang explicit module
+## 7. Transitioning from an automatic module to an explicit module
 
-`Automatic-Module-Name` là cầu nối hữu ích khi thư viện chưa có module descriptor. Khi thư viện sẵn sàng modular hóa, thêm `module-info.java` và giữ đúng tên đã công bố:
+`Automatic-Module-Name` is a useful bridge when a library lacks a module descriptor. When the library is ready to be modularized, add `module-info.java` and preserve the exact published name:
 
 ```java
 module com.example.codec {
@@ -189,30 +189,30 @@ module com.example.codec {
 }
 ```
 
-Khi JAR có `module-info.class`, tên trong descriptor xác định tên mô-đun; `Automatic-Module-Name` trong manifest không ghi đè descriptor. Vì vậy tên explicit mới phải khớp tên automatic đã dùng trước đó nếu muốn consumer giữ nguyên dòng `requires com.example.codec;`.
+When the JAR contains `module-info.class`, the name in the descriptor determines the module name; `Automatic-Module-Name` in the manifest does not override the descriptor. Therefore, the new explicit name must match the previously used automatic name if you want consumers to keep `requires com.example.codec;` unchanged.
 
-Việc chuyển sang explicit module cũng cần xem lại các package đang bị consumer sử dụng. Automatic module export tất cả package; explicit module chỉ cho truy cập qua những package được export. Hãy công bố API có chủ đích và kiểm thử consumer trước khi phát hành để tránh làm lộ hoặc vô tình đóng một package mà người dùng đang phụ thuộc.
+Moving to an explicit module also requires reviewing which packages consumers are using. Automatic modules export all packages; explicit modules only allow access through exported packages. Publish intentional APIs and test consumers before releasing to avoid exposing or accidentally closing a package that users depend on.
 
-## 8. Những lỗi thường gặp
+## 8. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `module not found` sau khi đổi tên JAR | Consumer yêu cầu tên suy ra cũ, trong khi JAR mới có tên mô-đun khác. | Thêm `Automatic-Module-Name` ổn định và phát hành lại; kiểm tra consumer trên module path. |
-| `Invalid module name` | Tên suy ra từ filename không tạo thành các thành phần định danh Java hợp lệ. | Đặt tên artifact phù hợp hoặc khai báo `Automatic-Module-Name` hợp lệ. |
-| Các artifact khác nhau có cùng module name | Quy tắc chuẩn hóa filename tạo tên trùng nhau. | Chọn module name duy nhất, rõ ràng và ổn định; kiểm tra toàn bộ module path. |
-| `Automatic-Module-Name` không có tác dụng | JAR thực tế có `module-info.class`, manifest không nằm trong artifact cuối hoặc consumer đang chạy trên classpath. | Kiểm tra manifest và descriptor của JAR bằng `jar --describe-module`; xác nhận JAR nằm trên module path. |
-| Chuyển sang explicit module làm consumer lỗi truy cập | Descriptor mới không export package mà consumer từng truy cập qua automatic module. | Xác định API công khai, export package cần thiết và kiểm thử tương thích. |
+| `module not found` after renaming JAR | Consumer requires the old derived name, while the new JAR has a different module name. | Add a stable `Automatic-Module-Name` and republish; test consumers on the module path. |
+| `Invalid module name` | Name derived from file name does not form valid Java identifier components. | Use an appropriate artifact name or declare a valid `Automatic-Module-Name`. |
+| Different artifacts share the same module name | File name normalization produces colliding names. | Choose a unique, clear, stable module name; check the entire module path. |
+| `Automatic-Module-Name` has no effect | JAR actually has `module-info.class`, manifest is not in the final artifact, or consumer is running on the classpath. | Inspect the JAR's manifest and descriptor with `jar --describe-module`; verify the JAR is on the module path. |
+| Switching to explicit module causes consumer access errors | New descriptor does not export a package the consumer previously accessed via the automatic module. | Define the public API, export needed packages, and test compatibility. |
 
-Không dùng tên package, Maven artifactId hoặc tên JAR làm module name theo giả định. Những giá trị này có thể tình cờ giống nhau trong một bản build nhưng không có bảo đảm chúng sẽ luôn giống nhau.
+Do not assume a package name, Maven `artifactId`, or JAR name equals the module name. Those values might happen to match in one build with no guarantee they will always match.
 
-## 9. Checklist trước khi phát hành
+## 9. Pre-release checklist
 
-1. Chọn module name ổn định, hợp lệ và không chứa version/classifier.
-2. Đặt `Automatic-Module-Name` trong main attributes của manifest nếu artifact chưa có `module-info.class`.
-3. Xác nhận mọi classifier hoặc artifact variant cần hỗ trợ đều dùng đúng module name dự kiến.
-4. Chạy `jar --describe-module` trên JAR đã đóng gói trong pipeline.
-5. Biên dịch và chạy một named consumer với `requires` theo module name đã công bố.
-6. Khi đổi tên artifact, kiểm thử consumer mà không sửa `requires`.
-7. Khi thêm explicit descriptor, giữ nguyên module name và kiểm tra lại các package được export.
+1. Choose a stable, valid module name containing no version/classifier.
+2. Put `Automatic-Module-Name` in the manifest's main attributes if the artifact lacks `module-info.class`.
+3. Verify every classifier or artifact variant to be supported uses the expected module name.
+4. Run `jar --describe-module` on the packaged JAR in the pipeline.
+5. Compile and run a named consumer with `requires` matching the published module name.
+6. When renaming the artifact, test the consumer without editing `requires`.
+7. When adding an explicit descriptor, keep the same module name and re-verify exported packages.
 
-Tránh phụ thuộc vào tên suy ra từ tên tệp JAR bằng cách công bố một module name ổn định. `Automatic-Module-Name` giữ cho hợp đồng `requires` độc lập với cách build đặt tên artifact; khi thư viện sẵn sàng, explicit module descriptor tiếp tục duy trì danh tính đó và xác định rõ ranh giới API.
+Avoid relying on names derived from JAR file names by publishing a stable module name. `Automatic-Module-Name` keeps the `requires` contract independent of how builds name artifacts; when the library is ready, an explicit module descriptor continues to preserve that identity and clearly defines API boundaries.

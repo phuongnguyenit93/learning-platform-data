@@ -1,33 +1,33 @@
-# Sao chép mảng ở constructor và accessor để bảo vệ dữ liệu
+# Copying Arrays in Constructors and Accessors to Protect Data
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá những cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này hướng dẫn bảo vệ component kiểu mảng ở cả đầu vào constructor và đầu ra accessor, để bên gọi không thể thay đổi dữ liệu nội bộ thông qua một tham chiếu mảng dùng chung.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still useful in modern Java, especially `record`. This lesson guides you through protecting array-typed components on both constructor input and accessor output so callers cannot mutate internal data via a shared array reference.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao component field `final` không làm cho mảng trở nên bất biến.
-- Sao chép mảng đầu vào trong compact constructor bằng `clone()` hoặc `Arrays.copyOf()`.
-- Override accessor để trả bản sao thay vì làm lộ mảng nội bộ.
-- Phân biệt shallow copy với deep copy đối với mảng object và mảng nhiều chiều.
-- Xác định chính sách null cho mảng và từng phần tử.
-- Hiểu cách mảng ảnh hưởng đến `equals()`, `hashCode()` và `toString()` do record sinh tự động.
-- Kiểm thử việc thay đổi mảng nguồn và mảng trả về không làm thay đổi trạng thái record.
+- Explain why a `final` component field does not make an array immutable.
+- Copy input arrays inside a compact constructor using `clone()` or `Arrays.copyOf()`.
+- Override accessors to return copies rather than exposing internal arrays.
+- Distinguish shallow copies from deep copies for object arrays and multidimensional arrays.
+- Define a null policy for arrays and individual elements.
+- Understand how arrays affect record-generated `equals()`, `hashCode()`, and `toString()`.
+- Test that modifying the source array or the returned array does not alter record state.
 
-## 1. Vì sao mảng trong record cần defensive copy?
+## 1. Why Do Arrays in Records Need Defensive Copies?
 
-Record phù hợp để mô hình hóa dữ liệu giá trị. Các component trong record header tạo ra component field `private final` và accessor tương ứng.
+Records are well suited to modeling value data. Components in the record header generate `private final` component fields and matching accessors.
 
-Ví dụ:
+Example:
 
 ```java
 public record BytePayload(byte[] bytes) {}
 ```
 
-Từ khóa `final` đảm bảo field `bytes` không thể được gán lại sang một mảng khác sau khi khởi tạo. Nhưng mảng là đối tượng mutable: từng phần tử của nó vẫn có thể được sửa.
+The `final` keyword guarantees that the `bytes` field cannot be reassigned to another array after initialization. However, arrays are mutable objects: each element can still be modified.
 
-Nếu constructor lưu trực tiếp tham chiếu do bên gọi truyền vào, hai bên cùng giữ một mảng:
+If the constructor stores the caller-supplied reference directly, both sides share the same array:
 
 ```java
 byte[] source = {10, 20, 30};
@@ -38,31 +38,31 @@ source[0] = 99;
 System.out.println(payload.bytes()[0]); // 99
 ```
 
-Record đã bị ảnh hưởng bởi thay đổi qua tham chiếu bên ngoài. Trạng thái được biểu diễn bởi record vì thế không còn là snapshot độc lập.
+The record has been affected by a change through an external reference. The state represented by the record is therefore no longer an independent snapshot.
 
-Ngay cả khi constructor đã sao chép mảng đầu vào, accessor mặc định vẫn trả về tham chiếu đến mảng nội bộ. Bên gọi có thể sửa dữ liệu qua accessor:
+Even if the constructor copies the input array, the default accessor still returns a reference to the internal array. Callers can modify data through the accessor:
 
 ```java
 byte[] source = {10, 20, 30};
 BytePayload payload = new BytePayload(source);
 
-// Giả sử constructor đã copy input,
-// nhưng accessor mặc định vẫn trả mảng nội bộ.
+// Even assuming the constructor copied the input,
+// the default accessor still returns the internal array.
 payload.bytes()[0] = 99;
 
-System.out.println(payload.bytes()[0]); // 99 nếu accessor không copy
+System.out.println(payload.bytes()[0]); // 99 if accessor does not copy
 ```
 
-Để bảo vệ component kiểu mảng, cần xem xét cả hai chiều:
+To protect array-typed components, address both directions:
 
-1. **Đầu vào:** sao chép mảng trước khi lưu vào component field.
-2. **Đầu ra:** override accessor để trả một bản sao mới.
+1. **Input:** copy the array before storing it in the component field.
+2. **Output:** override the accessor to return a fresh copy.
 
-## 2. Sao chép mảng đầu vào trong compact constructor
+## 2. Copying Input Arrays in a Compact Constructor
 
-Mảng có phương thức `clone()`. Gọi phương thức này tạo một mảng mới cùng kiểu và cùng độ dài, sao chép các phần tử sang mảng mới.
+Arrays have a `clone()` method. Calling it creates a new array of the same runtime type and length and copies the elements into the new array.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -75,16 +75,16 @@ public record BytePayload(byte[] bytes) {
 }
 ```
 
-Trong compact constructor:
+In the compact constructor:
 
-- `Objects.requireNonNull` xác định rõ mảng là bắt buộc.
-- `clone()` tạo một mảng mới.
-- Tham số ngầm `bytes` được gán lại bằng bản sao.
-- Khi thân constructor kết thúc bình thường, compiler gán tham số cuối cùng vào component field.
+- `Objects.requireNonNull` explicitly specifies that the array is required.
+- `clone()` creates a new array.
+- The implicit parameter `bytes` is reassigned with the copy.
+- When the constructor body completes normally, the compiler assigns the final parameter to the component field.
 
-Không viết `this.bytes = ...` trong compact constructor. Hãy gán lại tham số ngầm theo đúng cơ chế khởi tạo record.
+Do not write `this.bytes = ...` in a compact constructor. Reassign the implicit parameter according to record initialization rules.
 
-Sau khi tạo record, việc thay đổi mảng nguồn không ảnh hưởng đến mảng đã lưu:
+After creating the record, mutating the source array does not affect the stored array:
 
 ```java
 byte[] source = {1, 2, 3};
@@ -95,13 +95,13 @@ source[0] = 100;
 System.out.println(payload.bytes()[0]); // 1
 ```
 
-Mảng đầu vào và mảng được record lưu là hai đối tượng khác nhau.
+The input array and the array stored by the record are two distinct objects.
 
-## 3. Override accessor để không làm lộ mảng nội bộ
+## 3. Overriding the Accessor to Avoid Exposing the Internal Array
 
-Sao chép trong constructor mới chỉ bảo vệ chiều dữ liệu đi vào. Accessor mặc định vẫn trả về tham chiếu đến component field.
+Copying in the constructor only protects incoming data. The default accessor still returns a reference to the component field.
 
-Hãy override accessor và trả một bản sao:
+Override the accessor and return a copy:
 
 ```java
 import java.util.Objects;
@@ -119,7 +119,7 @@ public record BytePayload(byte[] bytes) {
 }
 ```
 
-Khi người gọi lấy dữ liệu:
+When the caller retrieves the data:
 
 ```java
 BytePayload payload = new BytePayload(new byte[] {1, 2, 3});
@@ -130,13 +130,13 @@ returned[0] = 99;
 System.out.println(payload.bytes()[0]); // 1
 ```
 
-Accessor tạo một mảng mới mỗi lần được gọi. Người gọi có thể sửa bản sao họ nhận được, nhưng không thể sửa mảng nội bộ của record qua tham chiếu đó.
+The accessor creates a new array on every call. Callers can mutate the copy they receive, but cannot mutate the record's internal array through that reference.
 
-Một defensive-copy accessor không nhất thiết phải trả cùng một object array ở các lần gọi khác nhau. Hợp đồng của accessor là trả dữ liệu có cùng nội dung, không phải duy trì identity của mảng.
+A defensive-copy accessor does not need to return the same array object on repeated calls. The accessor's contract is to return data with the same contents, not to preserve array identity.
 
-## 4. Ví dụ hoàn chỉnh: bảo vệ mảng byte
+## 4. Complete Example: Protecting a Byte Array
 
-`byte[]` thường được dùng để biểu diễn payload nhị phân, nội dung tệp hoặc dữ liệu đã mã hóa. Một record có thể bảo vệ mảng ở cả hai chiều như sau:
+`byte[]` is commonly used to represent binary payloads, file contents, or encrypted data. A record can protect the array in both directions as follows:
 
 ```java
 import java.util.Arrays;
@@ -168,7 +168,7 @@ public record BytePayload(byte[] bytes) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 byte[] input = {10, 20, 30};
@@ -181,13 +181,13 @@ System.out.println(payload.length());  // 3
 System.out.println(payload);           // BytePayload[bytes=[10, 20, 30]]
 ```
 
-Các phương thức `length()` và `byteAt()` cung cấp thao tác đọc mà không cần trả toàn bộ mảng nội bộ. Accessor `bytes()` vẫn tồn tại theo hợp đồng record, nhưng trả bản sao.
+Methods `length()` and `byteAt()` provide read operations without returning the entire internal array. The `bytes()` accessor still exists per the record contract, returning a copy.
 
-Nếu người gọi chỉ cần đọc một vài giá trị, các phương thức truy vấn như `length()` hoặc `byteAt()` có thể tránh cấp phát mảng mới. Nếu cần toàn bộ dữ liệu, accessor trả bản sao là ranh giới sở hữu rõ ràng.
+If callers only need to read a few values, query methods such as `length()` or `byteAt()` can avoid allocating a new array. When the full data is needed, an accessor returning a copy establishes a clear ownership boundary.
 
-## 5. Dùng Arrays.copyOf thay cho clone()
+## 5. Using `Arrays.copyOf` Instead of `clone()`
 
-`Arrays.copyOf()` cũng tạo một mảng mới và sao chép các phần tử. Với mảng primitive hoặc object array cùng kiểu, có thể dùng:
+`Arrays.copyOf()` also creates a new array and copies elements. For primitive arrays or object arrays of the same type, you can use:
 
 ```java
 import java.util.Arrays;
@@ -209,20 +209,20 @@ public record Scores(int[] values) {
 }
 ```
 
-Hai cách `clone()` và `Arrays.copyOf()` đều phù hợp cho defensive copy mảng một chiều:
+Both `clone()` and `Arrays.copyOf()` are suitable for defensive copies of one-dimensional arrays:
 
-| Cách | Đặc điểm |
+| Approach | Characteristics |
 | --- | --- |
-| `array.clone()` | Ngắn gọn, giữ kiểu mảng runtime, sao chép đủ độ dài hiện tại. |
-| `Arrays.copyOf(array, array.length)` | Nêu rõ độ dài mảng đích; thuận tiện khi muốn thay đổi độ dài trong một số tình huống. |
+| `array.clone()` | Concise, preserves runtime array type, copies full current length. |
+| `Arrays.copyOf(array, array.length)` | States destination length explicitly; convenient when resizing is desired in certain cases. |
 
-Khi chỉ cần bản sao cùng độ dài và cùng kiểu, `clone()` thường đơn giản hơn. `Arrays.copyOf()` hữu ích khi cần một độ dài đích cụ thể hoặc muốn thể hiện rõ thao tác sao chép trong API.
+When you just need a copy of the same length and type, `clone()` is usually simpler. `Arrays.copyOf()` is helpful when a specific target length is needed or when you want the copy operation explicit in the API.
 
-Cả hai đều là **shallow copy** đối với object array: chúng sao chép tham chiếu phần tử, không tự tạo bản sao cho từng object bên trong.
+Both are **shallow copies** for object arrays: they copy element references without cloning each object inside.
 
-## 6. Shallow copy và deep copy đối với object array
+## 6. Shallow Copy vs. Deep Copy for Object Arrays
 
-Xét mảng chứa đối tượng mutable:
+Consider an array holding mutable objects:
 
 ```java
 // File: TagBatch.java
@@ -255,9 +255,9 @@ public record TagBatch(MutableTag[] tags) {
 }
 ```
 
-Constructor và accessor đều clone mảng, nhưng các phần tử `MutableTag` vẫn là những tham chiếu cũ.
+Both constructor and accessor clone the array, yet the `MutableTag` elements remain the old references.
 
-Sử dụng:
+Usage:
 
 ```java
 MutableTag tag = new MutableTag("java");
@@ -268,9 +268,9 @@ tag.rename("changed");
 System.out.println(batch.tags()[0].name()); // changed
 ```
 
-Mảng bên ngoài đã được sao chép, nhưng đối tượng `MutableTag` vẫn dùng chung. Đây là shallow copy.
+The outer array was copied, but the `MutableTag` object is still shared. This is a shallow copy.
 
-Nếu phần tử mutable và cần được bảo vệ, phải tạo bản sao cho từng phần tử. Ví dụ:
+If elements are mutable and need protection, you must create a copy for each element. Example:
 
 ```java
 import java.util.Objects;
@@ -321,22 +321,22 @@ public record SafeTagBatch(MutableTag[] tags) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Constructor tạo mảng mới và tạo một `MutableTag` mới cho từng phần tử.
-- Accessor tiếp tục tạo mảng mới và sao chép từng phần tử.
-- Mảng nguồn và object nguồn không còn được chia sẻ với record.
-- Null array và null element bị từ chối theo hợp đồng đã chọn.
+- The constructor creates a new array and a new `MutableTag` for each element.
+- The accessor continues creating a new array and copying each element.
+- The source array and source objects are no longer shared with the record.
+- Null arrays and null elements are rejected per the chosen contract.
 
-Cách sao chép phải phù hợp với kiểu phần tử. Nếu một phần tử chứa collection, array hoặc object mutable khác, phương thức copy của phần tử cần xử lý các thành phần đó theo chính sách riêng.
+The copying approach must fit the element type. If an element holds collections, arrays, or other mutable objects, the element's copy logic must handle those components per its own policy.
 
-Không có một phép `clone()` chung nào tự động tạo deep copy đúng cho mọi object graph. Việc sao chép sâu cần hiểu cấu trúc, quan hệ chia sẻ, vòng tham chiếu và ý nghĩa nghiệp vụ của từng loại object.
+There is no single generic `clone()` that automatically produces a right deep copy for every object graph. Deep copying requires understanding the structure, sharing semantics, reference cycles, and business meaning of each object type.
 
-## 7. Mảng nhiều chiều cũng cần sao chép từng tầng
+## 7. Multidimensional Arrays Also Require Layer-by-Layer Copying
 
-Trong Java, mảng hai chiều như `int[][]` thực chất là mảng chứa các mảng khác. Gọi `clone()` trên mảng ngoài chỉ tạo một mảng ngoài mới; các mảng con vẫn được dùng chung.
+In Java, a two-dimensional array such as `int[][]` is actually an array of other arrays. Calling `clone()` on the outer array creates only a new outer array; the inner sub-arrays remain shared.
 
-Ví dụ:
+Example:
 
 ```java
 int[][] source = {
@@ -351,7 +351,7 @@ source[0][0] = 99;
 System.out.println(shallow[0][0]); // 99
 ```
 
-Nếu muốn bảo vệ dữ liệu, cần clone từng hàng trong constructor và accessor:
+To protect the data, clone each row in both the constructor and the accessor:
 
 ```java
 import java.util.Objects;
@@ -383,25 +383,25 @@ public record IntMatrix(int[][] values) {
 }
 ```
 
-Phương thức trên quy định mảng ngoài và mọi hàng đều phải khác null. Nếu nghiệp vụ cho phép hàng null, có thể giữ null có chủ đích:
+The method above mandates that both the outer array and every row are non-null. If the domain allows null rows, you can preserve null deliberately:
 
 ```java
 copy[i] = source[i] == null ? null : source[i].clone();
 ```
 
-Với mảng ba chiều hoặc cấu trúc lồng sâu hơn, tiếp tục sao chép từng tầng. Nếu phần tử cuối cùng là object mutable, cần thêm chính sách sao chép cho object đó.
+For three-dimensional arrays or deeper nesting, continue copying layer by layer. If the innermost elements are mutable objects, add a copy policy for those objects as well.
 
-## 8. Xác định rõ chính sách null
+## 8. Define a Clear Null Policy
 
-`clone()` không kiểm tra null. Nếu gọi `values.clone()` khi `values` là null, Java ném `NullPointerException`.
+`clone()` does not check for null. Calling `values.clone()` when `values` is null throws `NullPointerException`.
 
-Hãy chọn một hợp đồng rõ ràng:
+Choose a clear contract:
 
-- **Mảng bắt buộc:** dùng `Objects.requireNonNull(values, "values")` trước khi clone.
-- **Mảng được phép null:** giữ null trong component và xử lý nhất quán ở accessor cũng như các phương thức khác.
-- **Mảng không null nhưng phần tử có thể null:** clone mảng vẫn giữ các phần tử null; deep-copy helper cần quy định có chấp nhận chúng hay không.
+- **Required array:** use `Objects.requireNonNull(values, "values")` before cloning.
+- **Nullable array:** preserve null in the component and handle it consistently in the accessor and other methods.
+- **Non-null array with nullable elements:** cloning the array retains null elements; deep-copy helpers must specify whether they are accepted.
 
-Ví dụ mảng bắt buộc nhưng cho phép mảng rỗng:
+Example of a required array that permits an empty array:
 
 ```java
 import java.util.Objects;
@@ -419,13 +419,13 @@ public record Payload(byte[] data) {
 }
 ```
 
-Mảng rỗng `new byte[0]` là hợp lệ. Null bị từ chối. Đây là hai trạng thái khác nhau và không nên tự động đổi null thành mảng rỗng trừ khi hợp đồng dữ liệu quy định như vậy.
+An empty array `new byte[0]` is valid. Null is rejected. These are two different states and should not be silently converted from null to an empty array unless the data contract specifies doing so.
 
-## 9. Record có mảng: equals() và hashCode() không tự so sánh nội dung
+## 9. Records with Arrays: Default `equals()` and `hashCode()` Do Not Compare Contents
 
-Một chi tiết quan trọng: record sinh tự động `equals()` và `hashCode()` dựa trên các component. Với component kiểu mảng, các phương thức `equals()` và `hashCode()` của mảng kế thừa ngữ nghĩa identity từ `Object`; chúng không so sánh nội dung phần tử như `Arrays.equals()`.
+An important detail: records automatically generate `equals()` and `hashCode()` based on components. For array-typed components, an array's `equals()` and `hashCode()` methods inherit identity semantics from `Object`; they do not compare element contents like `Arrays.equals()`.
 
-Ví dụ:
+Example:
 
 ```java
 public record BytePayload(byte[] bytes) {
@@ -440,18 +440,18 @@ public record BytePayload(byte[] bytes) {
 }
 ```
 
-Hai record được tạo từ hai mảng có cùng nội dung vẫn có thể không bằng nhau:
+Two records created from two arrays with the same contents can still be unequal:
 
 ```java
 BytePayload a = new BytePayload(new byte[] {1, 2});
 BytePayload b = new BytePayload(new byte[] {1, 2});
 
-System.out.println(a.equals(b)); // false với equals mặc định của record
+System.out.println(a.equals(b)); // false with record's default equals
 ```
 
-Mỗi constructor clone thành một mảng khác nhau. Vì vậy, component field của hai record tham chiếu đến hai array object khác nhau.
+Each constructor clones into a different array. Thus, the component fields of the two records reference two distinct array objects.
 
-Nếu hợp đồng yêu cầu equality theo **nội dung mảng**, hãy override cả `equals()` và `hashCode()`:
+If the contract requires equality by **array contents**, override both `equals()` and `hashCode()`:
 
 ```java
 import java.util.Arrays;
@@ -482,19 +482,19 @@ public record BytePayload(byte[] bytes) {
 }
 ```
 
-`Arrays.equals(byte[], byte[])` so sánh từng byte; `Arrays.hashCode(byte[])` tính hash code dựa trên nội dung tương ứng. Hai record có mảng byte cùng nội dung sẽ có equality và hash code nhất quán.
+`Arrays.equals(byte[], byte[])` compares each byte; `Arrays.hashCode(byte[])` computes a hash code based on the corresponding contents. Two records with byte arrays of equal contents will have consistent equality and hash codes.
 
-Cú pháp pattern matching cho `instanceof` trong ví dụ trên là tính năng đã được hoàn thiện từ Java 16. Nó vẫn áp dụng trong các phiên bản Java hiện đại.
+The pattern matching for `instanceof` syntax in the example above was finalized in Java 16. It remains valid in modern Java versions.
 
-Với các loại mảng khác, chọn overload tương ứng của `Arrays.equals` và `Arrays.hashCode`. Với mảng object nhiều chiều hoặc mảng lồng nhau, có thể cần `Arrays.deepEquals` và `Arrays.deepHashCode`.
+For other array types, choose the corresponding overload of `Arrays.equals` and `Arrays.hashCode`. For multidimensional or nested object arrays, `Arrays.deepEquals` and `Arrays.deepHashCode` may be needed.
 
-Lưu ý: `Arrays.deepEquals` đệ quy qua các mảng lồng nhau, nhưng với phần tử không phải mảng, nó vẫn dựa vào `equals()` của chính phần tử đó. Nó không tự tạo deep copy và cũng không tự định nghĩa equality theo mọi thuộc tính của object mutable.
+Note: `Arrays.deepEquals` recurses through nested arrays, but for non-array elements it still relies on each element's own `equals()`. It does not create deep copies and does not automatically define equality across all properties of mutable objects.
 
-## 10. toString() mặc định của record không hiển thị nội dung mảng
+## 10. Default Record `toString()` Does Not Display Array Contents
 
-Record sinh tự động `toString()`, nhưng với component kiểu mảng, biểu diễn mặc định thường là chuỗi identity của mảng, chẳng hạn `[B@...` đối với `byte[]`.
+Records automatically generate `toString()`, yet for array-typed components the default representation is usually the array's identity string, such as `[B@...` for `byte[]`.
 
-Ví dụ:
+Example:
 
 ```java
 public record BytePayload(byte[] bytes) {
@@ -508,10 +508,10 @@ public record BytePayload(byte[] bytes) {
 BytePayload payload = new BytePayload(new byte[] {1, 2, 3});
 
 System.out.println(payload);
-// Có dạng BytePayload[bytes=[B@...]
+// Looks like BytePayload[bytes=[B@...]
 ```
 
-Nếu cần log nội dung, có thể override `toString()` bằng `Arrays.toString()` hoặc `Arrays.deepToString()` tùy cấu trúc mảng:
+If you need to log contents, override `toString()` using `Arrays.toString()` or `Arrays.deepToString()` depending on the array structure:
 
 ```java
 import java.util.Arrays;
@@ -534,11 +534,11 @@ public record BytePayload(byte[] bytes) {
 }
 ```
 
-Đây là lựa chọn về cách biểu diễn, độc lập với defensive copy. Cần cân nhắc không ghi log payload nhạy cảm hoặc dữ liệu lớn ngoài ý muốn.
+This is a representation choice independent of defensive copying. Be careful not to log sensitive payloads or large data unintentionally.
 
-## 11. Mảng có thể được truy vấn mà không cần trả bản sao
+## 11. Arrays Can Be Queried Without Returning a Copy
 
-Trả clone từ accessor bảo vệ trạng thái nội bộ nhưng tạo thêm cấp phát bộ nhớ. Nếu API thường chỉ cần một phần dữ liệu, có thể cung cấp phương thức đọc hẹp hơn:
+Returning a clone from an accessor protects internal state at the cost of extra memory allocation. If an API commonly needs only part of the data, you can offer narrower read methods:
 
 ```java
 public record IntSamples(int[] values) {
@@ -566,20 +566,20 @@ public record IntSamples(int[] values) {
 }
 ```
 
-Các phương thức `size()`, `get()` và `isEmpty()` đọc trực tiếp field nội bộ nhưng chỉ trả giá trị primitive. Bên gọi không nhận được tham chiếu đến mảng gốc.
+The `size()`, `get()`, and `isEmpty()` methods read the internal field directly while returning only primitive values. Callers do not receive a reference to the underlying array.
 
-Nếu cần truy cập toàn bộ dữ liệu thường xuyên, có thể cân nhắc một API truyền dữ liệu theo từng phần hoặc dùng kiểu collection/abstraction phù hợp. Đừng bỏ defensive copy chỉ vì lo ngại cấp phát; hãy đo hiệu năng trong ngữ cảnh thực tế trước khi thay đổi hợp đồng bảo vệ dữ liệu.
+If full data access is needed frequently, consider an API that streams elements piecemeal or uses an appropriate collection/abstraction. Do not drop defensive copying solely out of allocation worries; measure performance in a realistic context before changing the data-protection contract.
 
-## 12. Kiểm thử defensive copy ở constructor và accessor
+## 12. Testing Defensive Copies in Constructors and Accessors
 
-Một bộ test cần kiểm tra cả hai hướng aliasing:
+A test suite should check both directions of aliasing:
 
-1. Thay đổi mảng nguồn sau khi tạo record không làm thay đổi component.
-2. Thay đổi mảng trả về từ accessor không làm thay đổi component.
-3. Null bị xử lý đúng theo hợp đồng.
-4. Equality theo nội dung hoạt động nếu record đã override `equals()` và `hashCode()`.
+1. Modifying the source array after record creation does not alter the component.
+2. Modifying the array returned by the accessor does not alter the component.
+3. Null is handled according to the contract.
+4. Content-based equality works if the record overrides `equals()` and `hashCode()`.
 
-Ví dụ với JUnit Jupiter:
+JUnit Jupiter example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -629,37 +629,37 @@ class BytePayloadTest {
 }
 ```
 
-Test equality cuối chỉ đúng với phiên bản `BytePayload` đã override `equals()` và `hashCode()` ở mục 9. Nếu dùng record chỉ clone mảng mà giữ equality mặc định, hai đối tượng với hai array khác nhau sẽ không bằng nhau theo nội dung.
+The final equality test only passes for the `BytePayload` version that overrides `equals()` and `hashCode()` in Section 9. If you use a record that only clones the array and keeps default equality, two instances with distinct arrays will not compare equal by content.
 
-Với mảng object hoặc mảng nhiều chiều, cần thêm test thay đổi phần tử mutable và hàng con sau khi tạo record, cũng như thay đổi object nhận được qua accessor.
+For object arrays or multidimensional arrays, add tests mutating elements and sub-arrays after record creation, as well as mutating objects obtained via the accessor.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ khai báo component field `final` | Phần tử mảng vẫn có thể bị thay đổi. | Clone mảng trong constructor. |
-| Clone ở constructor nhưng dùng accessor mặc định | Bên gọi vẫn sửa được mảng nội bộ. | Override accessor và trả clone. |
-| Clone object array rồi nghĩ đã deep copy | Các object phần tử vẫn dùng chung tham chiếu. | Sao chép từng phần tử mutable. |
-| Clone mảng ngoài của `int[][]` | Các hàng bên trong vẫn dùng chung. | Clone từng hàng. |
-| Quên kiểm tra null trước `clone()` | Ném `NullPointerException` không có thông điệp rõ. | Dùng `Objects.requireNonNull`. |
-| Chỉ override accessor nhưng không copy input | Nguồn bên ngoài vẫn sửa được mảng đã lưu. | Copy cả đầu vào lẫn đầu ra. |
-| Nghĩ record tự so sánh nội dung array | `equals()` mặc định dùng equality identity của array. | Override bằng `Arrays.equals` và `Arrays.hashCode`. |
-| Nghĩ `toString()` mặc định in nội dung mảng | Thường chỉ hiện chuỗi identity như `[B@...`. | Dùng `Arrays.toString` hoặc `Arrays.deepToString`. |
-| Deep copy object graph bằng một helper chung tùy tiện | Có thể làm sai aliasing, vòng tham chiếu hoặc ngữ nghĩa object. | Xây dựng copy theo kiểu dữ liệu và hợp đồng cụ thể. |
-| Trả array nội bộ để tránh cấp phát | Làm lộ trạng thái mutable của record. | Cung cấp accessor clone hoặc phương thức truy vấn hẹp. |
+| Only declaring the component field `final` | Array elements can still be modified. | Clone the array in the constructor. |
+| Cloning in the constructor while keeping the default accessor | Callers can still mutate the internal array. | Override the accessor and return a clone. |
+| Cloning an object array and assuming it is a deep copy | Element objects still share references. | Copy each mutable element. |
+| Cloning only the outer array of `int[][]` | Inner rows remain shared. | Clone each row. |
+| Forgetting to check null before `clone()` | Throws `NullPointerException` without a clear message. | Use `Objects.requireNonNull`. |
+| Overriding only the accessor without copying input | External source can still mutate the stored array. | Copy both input and output. |
+| Thinking records compare array contents automatically | Default `equals()` uses array identity equality. | Override using `Arrays.equals` and `Arrays.hashCode`. |
+| Thinking default `toString()` prints array contents | Usually shows an identity string like `[B@...`. | Use `Arrays.toString` or `Arrays.deepToString`. |
+| Deep-copying an object graph with an arbitrary generic helper | Can break aliasing, cycles, or object semantics. | Build copies tailored to specific types and contracts. |
+| Returning the internal array to avoid allocations | Exposes the record's mutable state. | Provide a cloning accessor or narrow query methods. |
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-### Bài 1: Bảo vệ mảng byte
+### Exercise 1: Protect a byte array
 
-Viết record `FileDigest(byte[] bytes)` sao cho:
+Write a record `FileDigest(byte[] bytes)` such that:
 
-- Mảng không được null.
-- Constructor sao chép mảng đầu vào.
-- Accessor trả về bản sao.
-- Bên gọi thay đổi mảng nguồn hoặc mảng nhận được không làm thay đổi record.
+- The array cannot be null.
+- The constructor copies the input array.
+- The accessor returns a copy.
+- Callers mutating the source array or returned array cannot alter the record.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 import java.util.Objects;
@@ -676,17 +676,17 @@ public record FileDigest(byte[] bytes) {
 }
 ```
 
-### Bài 2: Phân biệt shallow copy
+### Exercise 2: Distinguish shallow copy
 
-Một record nhận `String[] names` và dùng `names.clone()` trong constructor. Cách này có bảo vệ được từng chuỗi không?
+A record accepts `String[] names` and calls `names.clone()` in its constructor. Does this protect each string?
 
-**Đáp án:** Có. `String` là kiểu bất biến, nên việc sao chép cấu trúc mảng là đủ để ngăn thay đổi phần tử qua alias của mảng nguồn. Nếu phần tử là object mutable, clone mảng chỉ sao chép tham chiếu và chưa đủ.
+**Answer:** Yes. `String` is immutable, so copying the array structure is sufficient to prevent element changes via aliases to the source array. If elements are mutable objects, cloning the array only copies references and is insufficient.
 
-### Bài 3: Sao chép mảng hai chiều
+### Exercise 3: Copy a two-dimensional array
 
-Viết helper sao chép `int[][]` để cả mảng ngoài và từng hàng đều độc lập.
+Write a helper to copy `int[][]` so both the outer array and each row are independent.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 private static int[][] deepCopy(int[][] source) {
@@ -702,26 +702,26 @@ private static int[][] deepCopy(int[][] source) {
 }
 ```
 
-### Bài 4: Equality theo nội dung
+### Exercise 4: Content-based equality
 
-Hai record `BytePayload` được tạo từ hai mảng byte khác nhau nhưng có cùng nội dung. Vì sao equality mặc định có thể trả false?
+Two `BytePayload` records are constructed from two different byte arrays with identical contents. Why might default equality return false?
 
-**Đáp án:** Mỗi constructor clone thành một array object riêng. Array dùng equality theo identity, vì vậy component array của hai record không bằng nhau theo `equals()` mặc định. Nếu cần value equality, override `equals()` với `Arrays.equals()` và `hashCode()` với `Arrays.hashCode()`.
+**Answer:** Each constructor clones into a separate array object. Arrays use identity-based equality, so the array components of the two records are not equal under default `equals()`. If value equality is required, override `equals()` with `Arrays.equals()` and `hashCode()` with `Arrays.hashCode()`.
 
-### Bài 5: Accessor có nên trả mảng nội bộ?
+### Exercise 5: Should an accessor return the internal array?
 
-Một API muốn tối ưu hiệu năng bằng cách trả trực tiếp array component. Hãy nêu rủi ro và một cách thiết kế thay thế.
+An API wants to optimize performance by returning the array component directly. State the risk and an alternative design.
 
-**Đáp án:** Người gọi có thể sửa mảng nội bộ và làm thay đổi trạng thái record. Hãy trả clone hoặc cung cấp các phương thức đọc hẹp như `size()`, `get(index)`, `byteAt(index)` để tránh lộ tham chiếu mutable.
+**Answer:** Callers can mutate the internal array and change the record's state. Return a clone or provide narrow read methods such as `size()`, `get(index)`, and `byteAt(index)` to avoid exposing a mutable reference.
 
-## Ghi nhớ
+## Key Takeaways
 
-Mảng là mutable dù component field của record là `final`. Hãy clone mảng đầu vào trong compact hoặc canonical constructor và override accessor để trả bản sao. `clone()` và `Arrays.copyOf()` chỉ sao chép cấu trúc; object array hoặc mảng nhiều chiều cần sao chép từng phần tử/tầng nếu dữ liệu bên trong mutable. Record có mảng cũng không tự so sánh nội dung bằng `equals()` và `hashCode()` mặc định; nếu cần value equality, hãy dùng các phương thức `Arrays` phù hợp. Kiểm thử cả thay đổi từ mảng nguồn lẫn mảng trả về để xác nhận record giữ được trạng thái độc lập.
+Arrays are mutable even though a record's component fields are `final`. Clone input arrays inside the compact or canonical constructor and override accessors to return copies. `clone()` and `Arrays.copyOf()` only copy structure; object arrays or multidimensional arrays require copying each element or layer if inner data is mutable. Records with arrays also do not compare contents via default `equals()` and `hashCode()`; if value equality is needed, use the appropriate `Arrays` methods. Test mutations on both the source array and the returned array to confirm the record maintains independent state.
 
-## Tài liệu tham khảo
+## References
 
 - [Java API — Object.clone](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#clone()).
 - [Java API — Arrays.copyOf](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html#copyOf(T%5B%5D,int)).
 - [Java API — Arrays.equals and Arrays.hashCode](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html).
 - [Java Language Specification — Java SE 26, `8.10` Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records (hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

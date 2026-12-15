@@ -1,89 +1,89 @@
-# CompletionStage từ WebSocket.Listener và thời điểm hoàn tất xử lý trong Java 11+
+# CompletionStage from WebSocket.Listener and Processing Completion Timing in Java 11+
 
-## 1. Vấn đề: callback đã trả về có nghĩa dữ liệu đã xử lý xong chưa?
+## 1. Problem: Does Returning from a Callback Mean Data Processing Is Done?
 
-Từ **Java 11**, `java.net.http.WebSocket` và `WebSocket.Listener` là HTTP Client/WebSocket API chuẩn của JDK. Khi nhận text, binary, ping hoặc pong, WebSocket gọi một phương thức trên listener, chẳng hạn:
+Since **Java 11**, `java.net.http.WebSocket` and `WebSocket.Listener` are the JDK's standard HTTP Client/WebSocket API. When receiving text, binary, ping, or pong, WebSocket invokes a method on the listener, such as:
 
 ```java
 CompletionStage<?> onText(
         WebSocket webSocket, CharSequence data, boolean last);
 ```
 
-Điểm dễ nhầm là phương thức trả về **hai thứ khác nhau ở hai thời điểm**:
+A common source of confusion is that the method signals **two different things at two different times**:
 
-1. **Phương thức `onText(...)` trả về Java call stack**: listener đã hoàn tất phần thực thi đồng bộ của *lần callback hiện tại*. Nó có thể vừa trả về một `CompletionStage` **chưa hoàn thành**.
-2. **`CompletionStage` được trả về hoàn thành**: đó là tín hiệu rằng listener đã nhận/xử lý đủ dữ liệu đầu vào của callback theo hợp đồng, và WebSocket **được phép thu hồi hoặc tái sử dụng** đối tượng dữ liệu đã truyền vào (`CharSequence` hoặc `ByteBuffer`). Không đọc/đụng vào đối tượng đó sau khi stage đã hoàn thành.
+1. **The `onText(...)` method returns on the Java call stack**: the listener has finished the synchronous portion of the *current callback invocation*. It may have just returned an **incomplete** `CompletionStage`.
+2. **The returned `CompletionStage` completes**: this signals that the listener has finished reading/processing the callback's input data per contract, and WebSocket **is allowed to reclaim or reuse** the passed data object (`CharSequence` or `ByteBuffer`). Do not read or touch that object after the stage completes.
 
-**Quan trọng nhất:** một `CompletionStage` còn pending **không tự khóa việc gọi listener tiếp theo**. API định nghĩa một cơ chế **`webSocket.request(n)` riêng** để điều khiển số lượng callback nhận vào. WebSocket có thể gọi callback mới sau khi **phương thức listener trước đã trả về**, ngay cả khi `CompletionStage` của callback trước **chưa hoàn thành**, miễn là demand cho phép. Đây là khác biệt giữa **kết thúc lời gọi callback**, **hoàn tất stage**, và **quyền nhận callback tiếp theo**.
+**Most importantly:** a still-pending `CompletionStage` **does not automatically block the next listener invocation**. The API defines a separate **`webSocket.request(n)`** mechanism to control how many receive callbacks may be delivered. WebSocket can invoke a new callback once the **previous listener method has returned**, even if the previous callback's `CompletionStage` is **not yet complete**, as long as demand permits. This is the distinction between **callback method return**, **stage completion**, and **permission for the next callback**.
 
-Quy tắc này vẫn áp dụng trên các JDK hiện đại. Không được viết code dựa vào giả định “chỉ cần return một future chưa complete là WebSocket sẽ đợi xử lý xong trước khi phát sự kiện mới”.
+This rule still applies on modern JDKs. Never write code assuming "merely returning an incomplete future makes WebSocket wait until processing finishes before delivering new events".
 
-## 2. Chữ ký các phương thức và ý nghĩa của stage
+## 2. Method Signatures and Stage Meanings
 
-| Phương thức của `WebSocket.Listener` | Kiểu trả về | Ý nghĩa |
+| `WebSocket.Listener` Method | Return Type | Meaning |
 | --- | --- | --- |
-| `onOpen(WebSocket)` | `void` | Kết nối đã mở; thường gọi `request(1)` để bắt đầu nhận. |
-| `onText(WebSocket, CharSequence, boolean)` | `CompletionStage<?>` | Khi stage hoàn thành, WebSocket có thể thu hồi `CharSequence` của lần callback đó. |
-| `onBinary(WebSocket, ByteBuffer, boolean)` | `CompletionStage<?>` | Khi stage hoàn thành, WebSocket có thể thu hồi `ByteBuffer` của lần callback đó. |
-| `onPing(WebSocket, ByteBuffer)` | `CompletionStage<?>` | Khi stage hoàn thành, WebSocket có thể thu hồi buffer ping; WebSocket mặc định tự xử lý pong đáp trả. |
-| `onPong(WebSocket, ByteBuffer)` | `CompletionStage<?>` | Khi stage hoàn thành, WebSocket có thể thu hồi buffer pong. |
-| `onClose(WebSocket, int, String)` | `CompletionStage<?>` | Stage điều khiển thời điểm **phía gửi (output)** có thể được đóng để đáp ứng Close; xem mục 7. |
-| `onError(WebSocket, Throwable)` | `void` | Thông báo lỗi kết thúc, **không** có stage trả về. |
+| `onOpen(WebSocket)` | `void` | Connection opened; typically calls `request(1)` to start receiving. |
+| `onText(WebSocket, CharSequence, boolean)` | `CompletionStage<?>` | When the stage completes, WebSocket may reclaim that callback's `CharSequence`. |
+| `onBinary(WebSocket, ByteBuffer, boolean)` | `CompletionStage<?>` | When the stage completes, WebSocket may reclaim that callback's `ByteBuffer`. |
+| `onPing(WebSocket, ByteBuffer)` | `CompletionStage<?>` | When the stage completes, WebSocket may reclaim the ping buffer; WebSocket sends pong automatically by default. |
+| `onPong(WebSocket, ByteBuffer)` | `CompletionStage<?>` | When the stage completes, WebSocket may reclaim the pong buffer. |
+| `onClose(WebSocket, int, String)` | `CompletionStage<?>` | Stage controls when the **output side** may close in response to Close; see Section 8. |
+| `onError(WebSocket, Throwable)` | `void` | Terminal error notification; returns **no** stage. |
 
-Các phương thức receive là `onText`, `onBinary`, `onPing`, `onPong`, `onClose`. `onOpen` và `onError` không thuộc nhóm receive callback chịu bộ đếm demand. Với một WebSocket, Java gọi listener theo thứ tự, không reentrant: lần gọi callback tiếp theo chỉ bắt đầu **sau khi phương thức callback trước trả về**. Nhưng đây **không phải** cam kết đợi stage trước hoàn thành.
+Receive methods are `onText`, `onBinary`, `onPing`, `onPong`, and `onClose`. `onOpen` and `onError` are outside the demand-counted receive callback group. For a single WebSocket, Java invokes listener callbacks sequentially and non-reentrantly: the next callback begins **only after the previous callback method returns**. However, this is **not** a promise to wait for the previous stage to complete.
 
-Mỗi `WebSocket` quản lý demand riêng và trạng thái đóng riêng. Nếu dùng chung một instance listener cho **nhiều WebSocket khác nhau**, callback từ các kết nối khác nhau **có thể xảy ra đồng thời**; code phải tách state theo kết nối hoặc đồng bộ phù hợp.
+Each `WebSocket` manages its own demand and close state. If one listener instance is shared across **multiple distinct WebSockets**, callbacks from different connections **may happen concurrently**; code must isolate state per connection or synchronize appropriately.
 
-## 3. Ba cơ chế cần phân biệt: callback return, stage completion và `request(n)`
+## 3. Three Mechanisms to Distinguish: Callback Return, Stage Completion, and `request(n)`
 
-### 3.1. Trả về từ callback
+### 3.1. Returning from the Callback
 
-`onText(...)` có thể chép dữ liệu vào state của ứng dụng, lên lịch xử lý bất đồng bộ rồi **trả về ngay**. Lúc này call stack đã kết thúc nhưng công việc xử lý dữ liệu trên executor có thể còn đang chạy.
+`onText(...)` can copy data into application state, schedule asynchronous work, and **return immediately**. At that moment the call stack unwinds while data processing may still be running on an executor.
 
-Nếu code không định lưu/đọc lại đối tượng `data` JDK cấp sau khi callback trả về, ví dụ đã copy thành `String` riêng, có thể trả stage đã hoàn tất hoặc `null`. Nếu xử lý dữ liệu dựa trực tiếp vào `data` sau khi callback trả về, phải bảo đảm stage chưa hoàn tất **cho đến khi việc truy cập dữ liệu JDK cấp thực sự xong**.
+If the code will not retain or re-read the JDK-provided `data` object after returning—for instance, it already copied it into its own `String`—it can return a completed stage or `null`. If processing continues directly against `data` after returning, you must keep the stage incomplete **until all accesses to the JDK-provided data are genuinely finished**.
 
-### 3.2. Stage được hoàn tất
+### 3.2. Completed Stage
 
-Với `onText`, `onBinary`, `onPing` và `onPong`:
+For `onText`, `onBinary`, `onPing`, and `onPong`:
 
-- Trả `null` được xử lý như trả **stage đã hoàn thành bình thường**: có thể thu hồi dữ liệu ngay.
-- Trả `CompletableFuture.completedFuture(null)` cũng báo dữ liệu callback có thể thu hồi ngay.
-- Trả một `CompletableFuture` chưa hoàn thành có thể giữ quyền sử dụng dữ liệu callback đến khi stage hoàn thành. Khi xử lý xong, gọi `complete(...)`; khi lỗi, gọi `completeExceptionally(error)` nếu thực sự muốn thông báo thất bại cho WebSocket.
-- Nếu listener ném exception, hoặc stage trả về hoàn thành exceptionally, WebSocket thông thường báo lỗi tới `onError`, trừ khi hợp đồng của phương thức có quy định khác. Do đó cần phân biệt lỗi xử lý ứng dụng với việc “chờ cho xong”.
+- Returning `null` is treated identically to returning a **normally completed stage**: data may be reclaimed immediately.
+- Returning `CompletableFuture.completedFuture(null)` likewise signals callback data may be reclaimed immediately.
+- Returning an incomplete `CompletableFuture` can retain permission to use the callback data until the stage completes. When finished, call `complete(...)`; on error, call `completeExceptionally(error)` if you genuinely intend to report failure to WebSocket.
+- If the listener throws an exception, or the returned stage completes exceptionally, WebSocket generally reports the failure to `onError` unless specified otherwise by the method contract. Thus, distinguish application handling errors from "waiting for completion".
 
-Không trả completed stage trong khi một tác vụ khác vẫn giữ và đọc `CharSequence`/`ByteBuffer` gốc. Ngược lại, nếu đã copy dữ liệu cần thiết thành một object thuộc sở hữu ứng dụng thì không nhất thiết giữ stage pending **chỉ để giữ buffer gốc**; có thể theo dõi tiến trình nghiệp vụ bằng future riêng.
+Never return a completed stage while another task still holds and reads the original `CharSequence`/`ByteBuffer`. Conversely, if you already copied the needed data into an application-owned object, you do not need to keep the stage pending **just to protect the original buffer**; you can track business progress with a separate future.
 
-### 3.3. `webSocket.request(n)` là điều khiển demand
+### 3.3. `webSocket.request(n)` Controls Demand
 
-`request(n)` tăng bộ đếm số **lần gọi receive callback** mà WebSocket được phép thực hiện, không phải số byte và cũng không nhất thiết là số thông điệp hoàn chỉnh. WebSocket trừ bộ đếm khi bắt đầu một receive callback. Nếu bộ đếm bằng 0, WebSocket không phát tiếp receive callback; `onError` có thể được gọi không phụ thuộc bộ đếm.
+`request(n)` increments the counter of **receive callback invocations** WebSocket is permitted to perform—not byte count and not necessarily complete messages. WebSocket decrements the counter when starting a receive callback. When the counter is 0, WebSocket delivers no further receive callbacks; `onError` may still be called regardless of the counter.
 
-**Ví dụ:**
+**Example:**
 
 ```text
-onOpen: request(1)           -> cho phép 1 receive callback
-onText(data, last=false)     -> tiêu thụ 1 lượt demand
-   gọi request(1)            -> cho phép 1 callback tiếp theo
-   return pendingStage       -> stage vẫn chưa xong
-onText(data, last=true)      -> có thể được gọi sau khi onText trước TRẢ VỀ
-                                dù pendingStage trước chưa complete
+onOpen: request(1)           -> permits 1 receive callback
+onText(data, last=false)     -> consumes 1 unit of demand
+   calls request(1)          -> permits 1 next callback
+   returns pendingStage      -> stage is still incomplete
+onText(data, last=true)      -> may be invoked after previous onText RETURNS
+                                even though previous pendingStage is incomplete
 ```
 
-`request(1)` không có nghĩa “nhận 1 message hoàn chỉnh”; một message text/binary có thể được chia thành nhiều lần `onText`/`onBinary` với tham số `last` đánh dấu fragment cuối. `request(0)` hoặc số âm không hợp lệ và ném `IllegalArgumentException`.
+`request(1)` does not mean "receive 1 complete message"; a text/binary message can be split across multiple `onText`/`onBinary` calls with `last` marking the final fragment. `request(0)` or negative values are invalid and throw `IllegalArgumentException`.
 
-**Không đồng nhất `CompletionStage` với bộ đếm demand.** Nếu muốn chủ động chỉ nhận thêm dữ liệu khi đã xử lý xong phần trước, ứng dụng có thể **trì hoãn gọi `request(1)` cho đến khi tác vụ hoàn thành**, thay vì nghĩ rằng future pending sẽ tự chặn callback mới. Cần tính cả callback đóng/ping và đặc tính ứng dụng để không vô tình dừng nhận vô hạn.
+**Do not equate `CompletionStage` with the demand counter.** If you explicitly want to receive more data only after finishing the previous chunk, **defer calling `request(1)` until the task completes**, rather than assuming a pending future automatically blocks new callbacks. Account for close/ping callbacks and application behavior so you do not inadvertently stall receiving forever.
 
-## 4. Ví dụ Java 11+ chạy được, không cần kết nối WebSocket thật
+## 4. Runnable Java 11+ Example Requiring No Real WebSocket Connection
 
-Ví dụ dưới đây mô phỏng một `WebSocket` để tập trung vào cách dùng **demand** và **`CompletionStage`**. Đây là **harness kiểm thử listener thuần Java**, không thực hiện handshake hoặc gửi packet qua mạng. `FakeSocket` minh họa phần bộ đếm demand và tự gọi callback sau khi phương thức trước đã trả về; nó **không đại diện đầy đủ** cho triển khai WebSocket của JDK.
+The example below simulates a `WebSocket` to focus on using **demand** and **`CompletionStage`**. This is a **pure-Java listener test harness**; it performs no handshake and sends no network packets. `FakeSocket` models the demand counter and invokes callbacks after the prior method returns; it **does not fully represent** the JDK's WebSocket implementation.
 
-Chương trình thử:
+The program tests:
 
-1. `onOpen` gọi `request(1)`.
-2. Một callback `onText` copy `CharSequence`, gọi `request(1)`, rồi trả future chưa hoàn thành.
-3. Vì demand mới đã có và `onText` trước đã **trả về**, harness gọi tiếp `onClose` dù future của text vẫn pending. Với WebSocket thật, đó cũng là một lịch gọi **được phép** theo hợp đồng; không có bảo đảm server sẽ luôn gửi Close đúng lúc này.
-4. Hoàn tất future text và future cleanup của Close, quan sát `isDone()` thay đổi.
+1. `onOpen` calls `request(1)`.
+2. An `onText` callback copies `CharSequence`, calls `request(1)`, and returns an incomplete future.
+3. Because new demand exists and the prior `onText` has **returned**, the harness next invokes `onClose` even though the text future is still pending. With a real WebSocket, that ordering is also **permitted** under the contract; there is no guarantee a server will always send Close at that exact moment.
+4. Completing the text future and Close cleanup future, observing `isDone()` change.
 
-Lưu vào tệp **`WebSocketStageDemo.java`**:
+Save to file **`WebSocketStageDemo.java`**:
 
 ```java
 import java.net.http.WebSocket;
@@ -135,15 +135,15 @@ public class WebSocketStageDemo {
         @Override
         public CompletionStage<?> onText(
                 WebSocket socket, CharSequence data, boolean last) {
-            savedText = data.toString(); // Copy khỏi CharSequence của JDK.
+            savedText = data.toString(); // Copy out of JDK's CharSequence.
             socket.request(1);
-            return processing;           // Chưa hoàn thành.
+            return processing;           // Incomplete.
         }
 
         @Override
         public CompletionStage<?> onClose(
                 WebSocket socket, int statusCode, String reason) {
-            return cleanup;              // Chưa hoàn thành.
+            return cleanup;              // Incomplete.
         }
     }
 
@@ -231,14 +231,14 @@ public class WebSocketStageDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17+**, mã cũng tương thích **Java 11**:
+Compile and run with **JDK 17+**; the code is also **Java 11** compatible:
 
 ```bash
 javac WebSocketStageDemo.java
 java WebSocketStageDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 demandAfterOpen=1
@@ -251,17 +251,17 @@ textStageDoneAfter=true
 closeStageDoneAfter=true
 ```
 
-**Cách đọc output:**
+**How to read the output:**
 
-- `demandAfterOpen=1`: onOpen cấp một lượt receive callback.
-- `deliverText` trừ một demand rồi `onText` lại gọi `request(1)`, nên `demandAfterText=1` mặc dù `textStageDone=false`.
-- `deliverClose` có thể được gọi khi future xử lý text còn pending; điều này minh họa hai cơ chế **demand** và **stage completion** độc lập.
-- `listener.processing.complete(null)` làm stage text hoàn thành. `listener.cleanup.complete(null)` làm stage Close hoàn thành. Với socket thật, stage Close là tín hiệu liên quan thời điểm đóng output; trong fake, nó chỉ là trạng thái future để quan sát.
-- Đây **không phải** bài test handshake, TLS, TCP, protocol hoặc tính năng automatic close của JDK; mục đích là kiểm tra logic callback/future không lệ thuộc mạng.
+- `demandAfterOpen=1`: `onOpen` granted one receive callback turn.
+- `deliverText` decremented one demand and `onText` called `request(1)`, so `demandAfterText=1` even though `textStageDone=false`.
+- `deliverClose` can be invoked while the text processing future is still pending; this illustrates that **demand** and **stage completion** are independent mechanisms.
+- `listener.processing.complete(null)` completes the text stage. `listener.cleanup.complete(null)` completes the Close stage. On a real socket, the Close stage signals when output may close; in the fake, it is just a future state to observe.
+- This is **not** a test of handshake, TLS, TCP, protocol, or the JDK's automatic close feature; its purpose is testing callback/future logic without network dependencies.
 
-## 5. Khi cần xử lý bất đồng bộ thật trong `onText`
+## 5. When Real Asynchronous Processing Is Needed in `onText`
 
-Một cách ứng dụng thường dùng là **copy dữ liệu** ngay khi callback nhận được, rồi đưa nghiệp vụ sang executor riêng:
+A common application pattern is to **copy data** right when the callback runs, then offload business logic to a dedicated executor:
 
 ```java
 @Override
@@ -276,11 +276,11 @@ public CompletionStage<?> onText(
 }
 ```
 
-Đây là **đoạn minh họa không độc lập**: `process(String)` là phương thức ứng dụng, `workerExecutor` là `Executor` do ứng dụng cấu hình. Mã trả về future hoàn thành sau khi `process` xong. Vì đã copy nội dung text trước khi return, tác vụ không cần đọc `CharSequence` ban đầu nữa.
+This is a **non-standalone illustrative snippet**: `process(String)` is an application method and `workerExecutor` is an application-configured `Executor`. The code returns a future completing after `process` finishes. Because text content was copied before returning, the task no longer needs to read the original `CharSequence`.
 
-Lưu ý then chốt: dù trả future từ `runAsync`, callback kế tiếp **vẫn có thể bắt đầu trước khi `process(copied)` hoàn thành** nếu đã gọi `request(1)` và callback trước đã trả về. Nếu các lần `process` cập nhật một state dùng chung, phải có cơ chế xử lý thứ tự hoặc đồng bộ.
+Key note: even though a future from `runAsync` is returned, the next callback **can still start before `process(copied)` completes** because `request(1)` was already called and the previous callback returned. If multiple `process` runs update shared state, add ordering or synchronization.
 
-Nếu **muốn chỉ yêu cầu callback tiếp theo sau khi processing xong**, có thể dời `request(1)` vào bước hoàn thành:
+If you **want to request the next callback only after processing completes**, move `request(1)` into the completion step:
 
 ```java
 @Override
@@ -294,20 +294,20 @@ public CompletionStage<?> onText(
                 if (error == null) {
                     socket.request(1);
                 }
-                // Nếu lỗi: stage exceptional để WebSocket báo onError.
+                // On error: stage is exceptional so WebSocket calls onError.
             });
 }
 ```
 
-Đoạn này không độc lập; khi ứng dụng có giao thức trao đổi liên tục, cần cân nhắc backlog, ping/pong, đóng kết nối và cách thoát khi lỗi. Nó tạo **backpressure chủ động bằng thời điểm gọi `request(1)`**, chứ không phải vì `CompletionStage` pending tự cấm callback mới. Nếu người dùng không gửi thêm demand, nhận dữ liệu/close callback có thể bị trì hoãn theo bộ đếm.
+This snippet is not standalone; in an application with continuous traffic, consider backlog, ping/pong, connection closure, and failure exit paths. It applies **proactive backpressure via when `request(1)` is called**, not because a pending `CompletionStage` intrinsically forbids new callbacks. If the caller never sends further demand, incoming data/close callbacks can be delayed according to the counter.
 
-Với quá trình nhận phân mảnh, có thể vẫn muốn gọi `request(1)` ngay để lấy đủ message trước khi xử lý cả message. Sau đó mới áp dụng backpressure ở ranh giới message tùy thiết kế.
+For fragmented receives, you may still want to call `request(1)` right away to fetch the entire message before processing it, and then apply backpressure at message boundaries per your design.
 
-## 6. Khi một message có nhiều fragment: `last`, giữ dữ liệu và stage
+## 6. When a Message Has Multiple Fragments: `last`, Data Retention, and Stage
 
-`onText(..., last=false)` thông báo mới nhận **một phần** message; `last=true` kết thúc message text hiện tại. Tương tự với `onBinary(..., last)`.
+`onText(..., last=false)` signals that only **part** of the message was received; `last=true` finishes the current text message. The same holds for `onBinary(..., last)`.
 
-Ví dụ **độc lập về logic nhưng cần đặt trong class listener có field**, có thể tích lũy text:
+**Logically self-contained example (must be placed in a listener class with fields)** accumulating text:
 
 ```java
 private final StringBuilder fragments = new StringBuilder();
@@ -315,31 +315,31 @@ private final StringBuilder fragments = new StringBuilder();
 @Override
 public CompletionStage<?> onText(
         WebSocket socket, CharSequence data, boolean last) {
-    fragments.append(data);  // Copy ký tự ngay trong callback.
+    fragments.append(data);  // Copy characters right inside callback.
     socket.request(1);
 
     if (!last) {
-        return null; // Không giữ tham chiếu đến data gốc.
+        return null; // No reference retained to original data.
     }
 
     String fullMessage = fragments.toString();
     fragments.setLength(0);
-    handleCompleteMessage(fullMessage); // Hàm ứng dụng.
-    return null; // Đã xử lý xong phần thuộc data gốc.
+    handleCompleteMessage(fullMessage); // Application method.
+    return null; // Done using original data portion.
 }
 ```
 
-`fragments.append(data)` sao chép ký tự vào builder thuộc sở hữu ứng dụng. Do đó trả `null` cho fragment đã copy là an toàn về **vòng đời của `data`**. Đoạn này xử lý whole message đồng bộ; nếu xử lý nặng, cân nhắc executor và chính sách backlog rõ ràng.
+`fragments.append(data)` copies characters into an application-owned builder. Thus, returning `null` for a copied fragment is safe with respect to **`data`'s lifetime**. This snippet processes the whole message synchronously; if processing is heavy, consider an executor and clear backlog policies.
 
-Đừng lưu `List<CharSequence>` gồm **tham chiếu trực tiếp** tới các đối tượng `data` của JDK, rồi trả `null` cho từng fragment: API cho phép WebSocket thu hồi dữ liệu ngay và nội dung lưu lại có thể không còn an toàn. Muốn giữ fragment lâu dài, tạo `String` mới bằng `data.toString()` hoặc copy vào builder; nếu thực sự giữ dữ liệu JDK cấp, các returned stage phải còn pending cho đến khi không còn truy cập chúng.
+Never store a `List<CharSequence>` holding **direct references** to JDK-provided `data` objects while returning `null` for each fragment: the API permits WebSocket to reclaim data immediately, so retained contents may no longer be safe. To keep fragments long-term, create new `String`s via `data.toString()` or copy into a builder; if you genuinely retain JDK-supplied data directly, the returned stages must remain pending until no further access occurs.
 
-**Không nhầm số callback với số message:** một text message có thể trải qua nhiều `onText`, và giữa các callback dữ liệu có thể có ping/pong. Dùng `last` để xác định ranh giới message, không giả định mọi `onText` đều là một message hoàn chỉnh.
+**Do not confuse callback count with message count:** a single text message may span multiple `onText` calls, with ping/pong possibly interleaved. Use `last` to identify message boundaries; never assume every `onText` is a complete message.
 
-## 7. `onBinary` và `ByteBuffer`: stage là tín hiệu về quyền sở hữu dữ liệu
+## 7. `onBinary` and `ByteBuffer`: Stage Signals Data Ownership
 
-Với binary/ping/pong, đối tượng được cấp là `ByteBuffer`. Vùng byte hợp lệ nằm từ `position()` tới `limit()`; không dùng `capacity()` làm số byte nhận thực tế.
+For binary/ping/pong, the delivered object is a `ByteBuffer`. Valid bytes span `position()` to `limit()`; do not use `capacity()` as the actual received byte count.
 
-Mẫu copy an toàn:
+Safe copy pattern:
 
 ```java
 @Override
@@ -350,28 +350,28 @@ public CompletionStage<?> onBinary(
     safeCopy.flip();
     socket.request(1);
     return CompletableFuture.runAsync(() -> {
-        consume(safeCopy); // Hàm ứng dụng: xử lý vùng remaining().
+        consume(safeCopy); // Application method: processes remaining() region.
     }, workerExecutor);
 }
 ```
 
-Đây là **đoạn minh họa** trong class có `workerExecutor` và phương thức `consume(ByteBuffer)`, không phải chương trình Java độc lập. `data.slice()` một mình **chia sẻ vùng nhớ** với `data` gốc; ở đây, thao tác `put(data.slice())` thực hiện sao chép byte sang một buffer mới độc lập. `flip()` chuẩn bị để đọc. Việc đưa copy sang executor giúp tránh giữ lâu buffer do WebSocket cấp; nhưng vì callback đã gọi `request(1)`, quá trình xử lý có thể chạy song song với callback tiếp theo.
+This is an **illustrative snippet** inside a class with `workerExecutor` and `consume(ByteBuffer)`, not a standalone Java program. `data.slice()` alone **shares backing memory** with the original `data`; here, `put(data.slice())` copies bytes into a new independent buffer. `flip()` prepares it for reading. Handing off the copy avoids holding onto WebSocket-provided buffers; however, because the callback already called `request(1)`, processing can run concurrently with the next callback.
 
-Nếu không copy và cần đọc chính buffer do JDK cấp trên một task khác, giữ stage **pending tới khi task không còn dùng buffer ấy**. Không đọc `data` sau khi stage completed. Khi dùng cả dữ liệu nhạy cảm hoặc buffer lớn, đặt giới hạn kích thước và tránh giữ tham chiếu không cần thiết.
+If you skip copying and need to read the JDK-supplied buffer on another task, keep the stage **pending until the task finishes using that buffer**. Never read `data` after the stage completes. When handling sensitive data or large buffers, enforce size limits and avoid retaining unnecessary references.
 
-## 8. `onClose` có stage nhưng ngữ nghĩa khác `onText`
+## 8. `onClose` Returns a Stage, Yet Its Semantics Differ from `onText`
 
-`onClose(WebSocket socket, int statusCode, String reason)` được gọi khi **đã nhận Close message** và phía input của WebSocket đã đóng; đây là **receive callback cuối cùng** từ WebSocket đó. Nếu phía output vẫn mở, stage mà `onClose` trả về báo khi **có thể đóng phía output để đáp lại Close**.
+`onClose(WebSocket socket, int statusCode, String reason)` is called when a **Close message has been received** and the WebSocket's input side is closed; it is the **final receive callback** from that WebSocket. If output is still open, the stage returned by `onClose` indicates when **output may be closed in reply to Close**.
 
-Chi tiết quan trọng:
+Key details:
 
-- Nếu `onClose` trả `null`, output có thể được đóng ngay theo hành vi mặc định.
-- Nếu trả stage chưa complete, WebSocket có thể chờ stage hoàn thành **trước khi đóng output để phản hồi Close**, trừ khi ứng dụng chủ động gọi `sendClose(...)` hoặc `abort()` trước.
-- Theo API, phía output sẽ được đóng sớm nhất giữa: stage hoàn thành, `sendClose(...)` được gọi, hoặc `abort()` được gọi.
-- Một stage của `onClose` **không bao giờ complete** có thể khiến quá trình đóng output đáp trả không diễn ra, nếu không có hành động đóng khác. Đừng trả future vĩnh viễn pending để “chặn đóng” mà không có chính sách timeout/cleanup.
-- Nếu ứng dụng phải ghi metadata, hoàn tất tác vụ cuối hoặc đóng tài nguyên trước khi đáp trả Close, nên trả stage gắn với **công việc hữu hạn**, có xử lý lỗi. Không đồng nhất stage này với future của `webSocket.sendClose(...)`: một cái là tín hiệu listener, một cái mô tả tác vụ gửi Close.
+- If `onClose` returns `null`, output can close immediately per default behavior.
+- If an incomplete stage is returned, WebSocket may wait for the stage to complete **before closing output to reciprocate Close**, unless the application explicitly calls `sendClose(...)` or `abort()` sooner.
+- Per the API, output closes at the earliest of: stage completion, `sendClose(...)` being called, or `abort()` being called.
+- An `onClose` stage that **never completes** can stall reciprocal output closure if no other close action occurs. Do not return an eternally pending future to "block closing" without a timeout/cleanup policy.
+- If the application must flush metadata, finish a final task, or release resources before reciprocating Close, return a stage tied to **bounded work** with error handling. Do not equate this stage with the future returned by `webSocket.sendClose(...)`: one is a listener signal, while the other tracks sending a Close frame.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Override
@@ -383,15 +383,15 @@ public CompletionStage<?> onClose(
 }
 ```
 
-Cần có `cleanupForClose` và `cleanupExecutor` trong class listener; đoạn code này không độc lập. Tránh để bước cleanup mắc vô hạn và chú ý xử lý exceptional completion theo hợp đồng `onError`. Nếu việc cleanup không cần giữ phía gửi mở, có thể hoàn thành ngay và quản lý cleanup theo cách khác, nhưng phải chắc chắn logic ứng dụng không phụ thuộc việc đóng kết nối.
+Requires `cleanupForClose` and `cleanupExecutor` in the listener class; this code is not standalone. Prevent cleanup from hanging infinitely and handle exceptional completion per the `onError` contract. If cleanup does not require keeping the output side open, you can complete immediately and manage cleanup separately, provided application logic does not depend on delaying connection closure.
 
-`onError(WebSocket, Throwable)` là `void`, không có stage. Theo hợp đồng, đây là lần gọi cuối của WebSocket tương ứng và input/output đã đóng. Không ném exception từ `onError`; hành vi nếu ném là không được xác định. Ghi nhận lỗi và dọn tài nguyên trên con đường an toàn riêng.
+`onError(WebSocket, Throwable)` returns `void`, with no stage. By contract, it is the final call for that WebSocket and both input and output are already closed. Never throw an exception from `onError`; behavior if thrown is undefined. Record errors and clean up resources on a separate safe path.
 
-## 9. Giữ thứ tự xử lý nghiệp vụ khi các stage chồng nhau
+## 9. Preserving Business Processing Order When Stages Overlap
 
-Java bảo đảm callback cho **cùng một WebSocket** được gọi tuần tự về mặt **bắt đầu/kết thúc thân hàm**. Nhưng nếu `onText` chỉ lên lịch tác vụ async rồi trả về, tác vụ của nhiều message khác nhau **có thể chạy song song hoặc hoàn tất không theo thứ tự**, tùy executor.
+Java guarantees callbacks for the **same WebSocket** are invoked sequentially with respect to **method entry/exit**. However, if `onText` merely schedules async tasks and returns, tasks for different messages **can run in parallel or finish out of order**, depending on the executor.
 
-Nếu cần xử lý message theo đúng thứ tự, có thể nối một chuỗi `CompletableFuture`:
+If messages must be processed strictly in order, chain a `CompletableFuture` sequence:
 
 ```java
 private CompletableFuture<Void> tail =
@@ -404,7 +404,7 @@ public CompletionStage<?> onText(
     socket.request(1);
 
     if (!last) {
-        return null; // Fragment đã copy, không còn dùng data gốc.
+        return null; // Fragment already copied; original data no longer used.
     }
 
     String message = fragments.toString();
@@ -415,77 +415,77 @@ public CompletionStage<?> onText(
 }
 ```
 
-Đây là **đoạn minh họa trong một class listener** có `StringBuilder fragments`, `Executor appExecutor` và `handleInOrder(String)` tự định nghĩa. Nhờ chuỗi `tail`, tác vụ xử lý message sau chỉ bắt đầu khi tác vụ trước hoàn thành bình thường. Nếu task trước thất bại, chuỗi có thể hoàn thành exceptionally và không chạy những task sau; cần một chính sách lỗi rõ ràng thay vì âm thầm bỏ message.
+This is an **illustrative snippet inside a listener class** with `StringBuilder fragments`, `Executor appExecutor`, and user-defined `handleInOrder(String)`. Thanks to the `tail` chain, each message's handler starts only after the previous one completes normally. If a prior task fails, the chain completes exceptionally and subsequent tasks do not run; define an explicit error policy instead of silently dropping messages.
 
-Tuy nhiên, **demand ở đây vẫn gọi ngay**, nên listener tiếp tục có thể nhận callback mới trước khi tác vụ business logic xong. Nếu không muốn tạo hàng đợi vô hạn, kết hợp giới hạn backlog/bộ đếm hoặc chỉ `request(1)` khi hệ thống thực sự có khả năng nhận tiếp. Thời điểm hoàn tất stage trả về **không thay** chính sách flow control.
+However, **demand here is still requested immediately**, so the listener can keep receiving new callbacks before business logic finishes. To prevent unbounded queues, combine with backlog caps/counters or call `request(1)` only when the system actually has capacity to accept more. Returned stage completion timing **does not replace** flow-control policies.
 
-Đặc biệt với nhiều WebSocket dùng chung listener, state `tail` và `fragments` phải được tách theo từng connection. Nếu không, dữ liệu của các kết nối có thể bị trộn hoặc tạo race condition.
+Especially when multiple WebSockets share a listener, `tail` and `fragments` state must be isolated per connection. Otherwise, data across connections will mix or race.
 
-## 10. Sự khác nhau giữa future gửi và stage nhận
+## 10. Differences Between Send Futures and Receive Stages
 
-WebSocket còn có các phương thức gửi:
+WebSocket also has send methods:
 
 ```java
 CompletableFuture<WebSocket> sent =
         socket.sendText("hello", true);
 ```
 
-Đây là **đoạn minh họa** với biến `socket` là WebSocket thật. Future của `sendText` hoàn thành khi thao tác **gửi** theo hợp đồng hoàn tất, không phải khi server đã **xử lý nghiệp vụ** hay khi listener của client đã nhận response.
+This is an **illustrative snippet** with a real `socket`. `sendText`'s future completes when the **send** operation finishes per contract, not when the server has **processed the business logic** or when the client listener receives a reply.
 
-So sánh:
+Comparison:
 
-| Future/stage | Tạo ra ở đâu? | Điều kiện hoàn tất chính |
+| Future / Stage | Where Is It Created? | Main Completion Condition |
 | --- | --- | --- |
-| `HttpClient.newWebSocketBuilder().buildAsync(uri, listener)` | Bắt đầu kết nối | Handshake/kết nối WebSocket được thiết lập hoặc lỗi |
-| `socket.sendText(data, last)` | Gửi message ra ngoài | Thao tác gửi do WebSocket thực hiện hoàn thành hoặc lỗi |
-| `listener.onText(...): CompletionStage<?>` | Callback nhận text | WebSocket có thể thu hồi dữ liệu đầu vào của lần callback |
-| `listener.onClose(...): CompletionStage<?>` | Callback nhận Close | WebSocket có thể đóng phía output để đáp ứng Close |
-| Future nghiệp vụ tự tạo | Ứng dụng xử lý dữ liệu | Do ứng dụng quyết định khi xử lý xong/thất bại |
+| `HttpClient.newWebSocketBuilder().buildAsync(uri, listener)` | Connection initiation | WebSocket handshake/connection established or failed |
+| `socket.sendText(data, last)` | Sending outbound message | Send operation performed by WebSocket succeeded or failed |
+| `listener.onText(...): CompletionStage<?>` | Text receive callback | WebSocket may reclaim that callback's input data |
+| `listener.onClose(...): CompletionStage<?>` | Close receive callback | WebSocket may close output side to reciprocate Close |
+| Application-created business Future | Application data processing | Decided by application when processing finishes/fails |
 
-Không dùng `sendText(...).join()` để suy luận rằng remote server đã commit dữ liệu. Nếu giao thức ứng dụng cần **acknowledgment**, phải định nghĩa message ACK riêng hoặc cơ chế xác nhận ở tầng nghiệp vụ.
+Do not use `sendText(...).join()` to infer that the remote server committed data. If the application protocol needs **acknowledgment**, define dedicated ACK messages or confirmation mechanisms at the business layer.
 
-## 11. Các lỗi phổ biến
+## 11. Common Mistakes
 
-| Hiểu lầm / sai sót | Hậu quả | Cách đúng |
+| Misconception / Mistake | Consequence | Correct Practice |
 | --- | --- | --- |
-| Nghĩ future pending từ `onText` luôn chặn callback tiếp theo | Callback có thể đến trước khi xử lý cũ xong nếu demand dương | Quản lý `request(n)` và backlog độc lập với stage |
-| Trả `null` nhưng worker async vẫn đọc `data`/`ByteBuffer` gốc | JDK có quyền thu hồi dữ liệu trước khi worker đọc | Copy dữ liệu hoặc chỉ complete stage sau khi dùng xong |
-| Gọi `request(1)` rồi nghĩ nhận một message đầy đủ | Một message có thể bị chia nhiều callback | Dùng `last` để lắp ráp text/binary fragments |
-| Bỏ quên `request(...)` trong listener tùy biến | Sau khi demand hết, không nhận thêm receive callbacks | Chủ động cấp demand theo khả năng xử lý |
-| Coi `request(1)` là yêu cầu một byte | Demand đếm **lượt callback**, không đếm byte | Tách số callback khỏi số byte |
-| Dùng `data.slice()` và nghĩ buffer độc lập | `slice()` chia sẻ vùng nhớ với buffer gốc | Copy byte vào buffer mới nếu cần giữ lâu |
-| Dùng chung `StringBuilder` cho nhiều WebSocket | Callback khác kết nối có thể chồng nhau | State riêng từng socket hoặc đồng bộ |
-| Đợi stage text hoàn tất để bảo đảm message nghiệp vụ đã xử lý theo thứ tự | Stage không tự serialize các tác vụ ứng dụng khác | Dùng queue/chain hoặc chỉ request tiếp sau khi xử lý |
-| Trả `onClose` stage không bao giờ hoàn tất | Output close đáp trả có thể bị treo | Hoàn tất cleanup hoặc đóng rõ bằng `sendClose`/`abort` |
-| Ném exception từ `onError` | Hành vi sau đó không xác định | Ghi lỗi, giải phóng tài nguyên, không throw |
-| Nghĩ `sendText` future nghĩa remote server đã xử lý message | Chỉ là hoàn tất thao tác gửi | Nếu cần ACK, thiết kế protocol ứng dụng |
+| Thinking a pending future from `onText` always blocks the next callback | Next callback can arrive before old work finishes if demand > 0 | Manage `request(n)` and backlog independently of stage |
+| Returning `null` while an async worker still reads raw `data`/`ByteBuffer` | JDK has permission to reclaim data before worker reads it | Copy data or complete stage only after finishing with it |
+| Calling `request(1)` and assuming one complete message arrives | One message may span multiple callbacks | Use `last` to assemble text/binary fragments |
+| Forgetting `request(...)` in a custom listener | Once demand runs out, no further receive callbacks arrive | Explicitly grant demand per processing capacity |
+| Treating `request(1)` as requesting one byte | Demand counts **callback invocations**, not bytes | Separate callback count from byte count |
+| Using `data.slice()` and thinking the buffer is independent | `slice()` shares memory with the original buffer | Copy bytes into a new buffer if keeping long-term |
+| Sharing one `StringBuilder` across multiple WebSockets | Callbacks from different connections can overlap | Per-socket state or synchronization |
+| Waiting for text stage completion to ensure business ordering | Stage does not automatically serialize arbitrary app tasks | Use a queue/chain or request next only after processing |
+| Returning a never-completing `onClose` stage | Reciprocal output closure can hang | Complete cleanup or close explicitly via `sendClose`/`abort` |
+| Throwing an exception from `onError` | Subsequent behavior is undefined | Record error, release resources, never throw |
+| Thinking `sendText` future means remote server processed message | Only client-side send completion | Design an application ACK protocol if needed |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1:** `onText(...)` trả một `CompletableFuture` chưa complete, nhưng đã gọi `webSocket.request(1)`. WebSocket có được gọi `onText` lần tiếp theo không?
+**Q1:** `onText(...)` returns an incomplete `CompletableFuture`, yet `webSocket.request(1)` was called. Can WebSocket invoke `onText` again?
 
-**Đáp án:** Có thể, **sau khi thân hàm `onText` trước đã trả về** và nếu còn demand. CompletionStage pending không tự chặn callback mới.
+**Answer:** Yes, **after the prior `onText` method body has returned** and if demand remains. A pending `CompletionStage` does not block new callbacks.
 
-**Câu 2:** Sự kiện nào cho phép JDK thu hồi `ByteBuffer` đã truyền vào `onBinary`?
+**Q2:** Which event permits the JDK to reclaim the `ByteBuffer` passed to `onBinary`?
 
-**Đáp án:** Stage trả về từ `onBinary` hoàn tất bình thường hoặc trường hợp listener trả `null` tương đương stage đã hoàn thành. Sau thời điểm đó không được truy cập buffer JDK cấp.
+**Answer:** Normal completion of the stage returned by `onBinary`, or the listener returning `null` (equivalent to a completed stage). Do not access the JDK-supplied buffer afterward.
 
-**Câu 3:** `request(1)` có nghĩa nhận một WebSocket message hoàn chỉnh không?
+**Q3:** Does `request(1)` mean receiving one complete WebSocket message?
 
-**Đáp án:** Không. Nó cấp quyền cho **một receive callback**. Text/binary có thể gồm nhiều fragments; dùng `last`.
+**Answer:** No. It grants permission for **one receive callback**. Text/binary can span multiple fragments; use `last`.
 
-**Câu 4:** Nếu đã copy text bằng `String copied = data.toString()`, có cần giữ stage pending chỉ để bảo vệ `data` gốc không?
+**Q4:** If text was already copied via `String copied = data.toString()`, do you need to keep the stage pending just to protect the original `data`?
 
-**Đáp án:** Không. Nếu ứng dụng không còn truy cập `data` gốc, có thể hoàn thành stage/return `null` ngay. Future nghiệp vụ có thể theo dõi riêng; nếu trả future nghiệp vụ, vẫn phải quản lý demand riêng.
+**Answer:** No. If the application no longer accesses the original `data`, you can complete the stage / return `null` immediately. Business futures can be tracked separately; even if you return a business future, you still must manage demand separately.
 
-**Câu 5:** `onClose` trả một future chưa hoàn thành để cleanup. WebSocket output chắc chắn đóng ngay không?
+**Q5:** `onClose` returns an incomplete future for cleanup. Is WebSocket output guaranteed to close immediately?
 
-**Đáp án:** Không. Nếu output chưa đóng, nó có thể đợi stage hoàn thành; `sendClose` hoặc `abort` có thể làm output đóng sớm hơn.
+**Answer:** No. If output is not yet closed, it can wait for the stage to complete; `sendClose` or `abort` can close output sooner.
 
-**Câu 6:** `onError` có được trả một `CompletionStage` không?
+**Q6:** Can `onError` return a `CompletionStage`?
 
-**Đáp án:** Không. `onError` có kiểu trả về `void` và là callback kết thúc lỗi.
+**Answer:** No. `onError` has return type `void` and is a terminal error callback.
 
-**Ghi nhớ:** Đối với `WebSocket.Listener` Java 11+, **callback return**, **`CompletionStage` completion** và **`request(n)` demand** là ba cơ chế khác nhau. Stage của `onText`/`onBinary`/`onPing`/`onPong` chủ yếu báo **thời điểm có thể thu hồi dữ liệu callback**; demand điều khiển **số callback có thể nhận**; stage của `onClose` điều khiển thời điểm **có thể đóng phía gửi**. Để xử lý bất đồng bộ đúng, copy dữ liệu khi cần, quản lý vòng đời buffer, flow control và thứ tự nghiệp vụ một cách tường minh.
+**Remember:** For Java 11+ `WebSocket.Listener`, **callback return**, **`CompletionStage` completion**, and **`request(n)` demand** are three distinct mechanisms. The stage from `onText`/`onBinary`/`onPing`/`onPong` primarily signals **when callback data may be reclaimed**; demand controls **how many callbacks may be received**; `onClose`'s stage controls when **the output side may close**. For correct async processing, copy data when needed, manage buffer lifetimes, flow control, and business ordering explicitly.
 
-**Tài liệu chính thức:** [Java SE 11 — WebSocket.Listener](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html); [Java SE 11 — WebSocket](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html); [Java SE 25 — WebSocket.Listener](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/WebSocket.Listener.html); [Java SE 11 — CompletionStage](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletionStage.html).
+**Official Documentation:** [Java SE 11 — WebSocket.Listener](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html); [Java SE 11 — WebSocket](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html); [Java SE 25 — WebSocket.Listener](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/WebSocket.Listener.html); [Java SE 11 — CompletionStage](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletionStage.html).

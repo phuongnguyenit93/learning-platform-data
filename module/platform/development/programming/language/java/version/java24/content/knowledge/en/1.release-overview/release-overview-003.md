@@ -1,122 +1,122 @@
-# Bản đồ 24 JEP của JDK 24 theo nhóm ngôn ngữ, thư viện và JVM
+# Map of JDK 24's 24 JEPs Across Language, Libraries, and JVM
 
-> **Chương:** Tổng quan Java 24  
-> **Phạm vi:** 24 JEP của bản phát hành JDK 24, đối chiếu trạng thái sử dụng đến **tháng 11/2026**.  
-> **Nguyên tắc:** Phân biệt tình trạng **khi phát hành JDK 24** với tình trạng **ở các JDK mới hơn** để không dùng lại hướng dẫn preview, incubator hay tùy chọn JVM đã thay đổi.
+> **Chapter:** Java 24 Overview  
+> **Scope:** The 24 JEPs of the JDK 24 release, cross-referenced with usage status as of **November 2026**.  
+> **Principle:** Distinguish the status **at JDK 24 release time** from the status **in newer JDKs** so you do not reuse outdated preview, incubator, or JVM-flag guidance.
 
-## 1. Vì sao cần bản đồ 24 JEP?
+## 1. Why Map All 24 JEPs?
 
-JDK 24 được phát hành ngày **18/03/2025** với **24 JDK Enhancement Proposals (JEP)**. Các JEP thuộc nhiều lớp khác nhau: cú pháp Java, API chuẩn, API đang thử nghiệm, quản lý bộ nhớ, khởi động JVM, mật mã và các thay đổi tương thích. Vì vậy, câu “JDK 24 có 24 tính năng mới” **không** có nghĩa mọi tính năng đều là API ổn định, đều cần bật bằng cờ dòng lệnh, hay đều đem lại tăng hiệu năng cho mọi ứng dụng.
+JDK 24 was released on **March 18, 2025** with **24 JDK Enhancement Proposals (JEPs)**. These JEPs span multiple layers: Java syntax, standard APIs, experimental APIs, memory management, JVM startup, cryptography, and compatibility changes. Consequently, saying "JDK 24 has 24 new features" does **not** mean every feature is a stable API, requires a command-line flag, or speeds up every application.
 
-Bản đồ này giúp trả lời bốn câu hỏi khi phát triển trên JDK mới:
+This map helps answer four questions when developing on a modern JDK:
 
-1. **Tính năng nằm ở đâu?** Thay đổi cú pháp, thư viện, JVM/GC, bảo mật hay công cụ?
-2. **Trạng thái ở JDK 24 là gì?** Đã đưa vào sử dụng chính thức, preview, incubator hay experimental?
-3. **Ở thời điểm hiện nay còn áp dụng thế nào?** Những preview của JDK 24 có thể đã trở thành API/ngôn ngữ chính thức trong JDK 25; một số khác vẫn đang thay đổi ở JDK 27.
-4. **Cần kiểm thử điều gì?** Tính tương thích, mã phụ thuộc phiên bản, hiệu năng thực đo, bảo mật, hoặc quy trình đóng gói và triển khai?
+1. **Where does the feature live?** Language syntax, library, JVM/GC, security, or tooling?
+2. **What was its status in JDK 24?** Final/standard, preview, incubator, or experimental?
+3. **How does it apply today?** Features that were preview in JDK 24 may have become final APIs/language features in JDK 25; others are still evolving in JDK 27.
+4. **What needs testing?** Compatibility, version-dependent code, measured performance, security, or packaging and deployment workflows?
 
-### 1.1. Phân bố theo lĩnh vực
+### 1.1. Distribution by Area
 
-| Lĩnh vực | Số JEP | Trọng tâm |
+| Area | JEP Count | Focus |
 |---|---:|---|
-| Ngôn ngữ Java | **4** | `instanceof`/`switch`, constructor, module import, chương trình nguồn đơn giản |
-| Thư viện và lập trình đồng thời | **5** | Class-File API, Stream Gatherers, Scoped Values, Vector API, Structured Concurrency |
-| Thư viện bảo mật và mật mã | **3** | KDF, ML-KEM, ML-DSA |
-| JVM, GC và hiệu năng | **6** | Shenandoah, object header, G1, AOT, ZGC, virtual threads |
-| Công cụ, tương thích và lộ trình loại bỏ | **6** | JNI, kiến trúc x86 32-bit, Security Manager, `jlink`, `Unsafe` |
-| **Tổng cộng** | **24** | |
+| Java language | **4** | `instanceof`/`switch`, constructors, module imports, simple source programs |
+| Libraries and concurrency | **5** | Class-File API, Stream Gatherers, Scoped Values, Vector API, Structured Concurrency |
+| Security and cryptography libraries | **3** | KDF, ML-KEM, ML-DSA |
+| JVM, GC, and performance | **6** | Shenandoah, object headers, G1, AOT, ZGC, virtual threads |
+| Tooling, compatibility, and removal roadmap | **6** | JNI, 32-bit x86 architecture, Security Manager, `jlink`, `Unsafe` |
+| **Total** | **24** | |
 
-### 1.2. Hiểu đúng nhãn trạng thái
+### 1.2. Understanding Status Labels Accurately
 
-| Nhãn tại JDK 24 | Số JEP | Ý nghĩa đối với lập trình viên |
+| Label in JDK 24 | JEP Count | Meaning for Developers |
 |---|---:|---|
-| **Preview** | **7** | Cần `--enable-preview` khi biên dịch/chạy mã dùng tính năng preview tương ứng; hình thức và API có thể đổi giữa các bản JDK. |
-| **Incubator** | **1** | API nằm trong module ươm tạo, thường phải khai báo `--add-modules`; không phải Java SE API đã chốt. |
-| **Experimental** | **2** | Cơ chế JVM/GC đang thực nghiệm, cần tùy chọn JVM và kiểm thử thực tế; **không đồng nghĩa** với Java language preview. |
-| **Các JEP còn lại** | **14** | Thay đổi đã được tích hợp vào JDK 24, gồm API chuẩn, tối ưu JVM, công cụ, cảnh báo và loại bỏ. Một số vẫn là cơ chế **tùy cấu hình** hoặc phụ thuộc bản phân phối JDK. |
+| **Preview** | **7** | Requires `--enable-preview` when compiling/running code using the preview feature; syntax and APIs may change across JDK releases. |
+| **Incubator** | **1** | API resides in an incubator module, usually requiring `--add-modules`; not a finalized Java SE API. |
+| **Experimental** | **2** | Experimental JVM/GC mechanism requiring JVM flags and real-world testing; **not equivalent** to a Java language preview. |
+| **Remaining JEPs** | **14** | Changes integrated into JDK 24, including standard APIs, JVM optimizations, tooling, warnings, and removals. Some remain **configuration-dependent** or distribution-dependent mechanisms. |
 
-Số lần preview trong tên JEP là **số vòng thử nghiệm của riêng tính năng đó**, không phải số phiên bản JDK cần đợi. Một JEP “chính thức” cũng không tự động bảo đảm tương thích với mọi thư viện, trình giám sát hay bản phân phối JDK.
+The iteration count in a JEP title indicates **the number of experimental rounds for that specific feature**, not how many JDK versions remain to wait. Even a "final" JEP does not automatically guarantee compatibility with every library, monitoring agent, or JDK distribution.
 
-## 2. Bản đồ đầy đủ 24 JEP
+## 2. Complete Map of the 24 JEPs
 
-Các bảng dưới đây mô tả **đúng trạng thái tại JDK 24**; cột “Ứng dụng thực tế” tập trung vào các quyết định còn hữu ích khi chọn JDK hiện nay.
+The tables below describe **the exact status in JDK 24**; the "Practical application and current notes" column focuses on decisions that remain relevant when selecting a JDK today.
 
-### 2.1. Nhóm ngôn ngữ Java — 4 JEP
+### 2.1. Java Language Group — 4 JEPs
 
-| JEP | Trạng thái ở JDK 24 | Thay đổi chính | Ứng dụng thực tế và lưu ý hiện nay |
+| JEP | Status in JDK 24 | Key Change | Practical Application and Current Notes |
 |---|---|---|---|
-| [488 — Primitive Types in Patterns, `instanceof`, and `switch`](https://openjdk.org/jeps/488) | **Second Preview** | Mở rộng pattern matching và `switch` cho kiểu nguyên thủy, cùng các quy tắc kiểm tra chuyển đổi an toàn. | Phù hợp khi cần xử lý dữ liệu số bằng pattern. **Đến JDK 27 vẫn là Fifth Preview** (JEP 532); giữ giới hạn trong mã thử nghiệm hoặc đánh giá tính tương thích theo bản JDK. |
-| [492 — Flexible Constructor Bodies](https://openjdk.org/jeps/492) | **Third Preview** | Cho phép một số câu lệnh xuất hiện trước lời gọi `super(...)`/`this(...)`, với ràng buộc về truy cập đối tượng đang khởi tạo. | Có ích khi kiểm tra dữ liệu hoặc thiết lập trường trước khi gọi constructor lớp cha. **Đã thành tính năng chuẩn trong JDK 25** (JEP 513). |
-| [494 — Module Import Declarations](https://openjdk.org/jeps/494) | **Second Preview** | Cho phép `import module ...` để nhập các package mà module xuất ra. | Giảm khai báo import cho ví dụ và mã dùng nhiều API của module; vẫn cần hiểu JPMS và xung đột tên. **Chuẩn từ JDK 25** (JEP 511). |
-| [495 — Simple Source Files and Instance Main Methods](https://openjdk.org/jeps/495) | **Fourth Preview** | Đơn giản hóa điểm vào chương trình và khai báo mã nguồn nhỏ để học/viết tiện ích. | **Chuẩn từ JDK 25**, với tên **Compact Source Files and Instance `main` Methods** (JEP 512). Cách dùng lớp `IO` đã được điều chỉnh trong JDK 25; không sao chép nguyên ví dụ `println(...)` của preview JDK 24 sang JDK mới khi chưa sửa. |
+| [488 — Primitive Types in Patterns, `instanceof`, and `switch`](https://openjdk.org/jeps/488) | **Second Preview** | Extends pattern matching and `switch` to primitive types, along with safe conversion-checking rules. | Useful when handling numeric data via patterns. **Remains Fifth Preview in JDK 27** (JEP 532); keep confined to experimental code or evaluate version compatibility explicitly. |
+| [492 — Flexible Constructor Bodies](https://openjdk.org/jeps/492) | **Third Preview** | Allows certain statements to appear before `super(...)`/`this(...)`, with constraints on accessing the object under construction. | Helpful for validating arguments or initializing fields before calling the superclass constructor. **Became a standard feature in JDK 25** (JEP 513). |
+| [494 — Module Import Declarations](https://openjdk.org/jeps/494) | **Second Preview** | Allows `import module ...` to import packages exported by a module. | Reduces import boilerplate in examples and code heavily using a module's APIs; still requires understanding JPMS and name conflicts. **Standard since JDK 25** (JEP 511). |
+| [495 — Simple Source Files and Instance Main Methods](https://openjdk.org/jeps/495) | **Fourth Preview** | Simplifies program entry points and small-source declarations for learning and utilities. | **Standard since JDK 25**, renamed **Compact Source Files and Instance `main` Methods** (JEP 512). Usage of the `IO` class changed in JDK 25; do not copy JDK 24 preview `println(...)` examples verbatim to newer JDKs without updating. |
 
-**Điểm cần nhớ:** Trong JDK 24, **cả 4 JEP ngôn ngữ đều là preview**; không có cú pháp ngôn ngữ mới nào trong nhóm này đã được chốt thành chuẩn tại chính JDK 24. Khi viết ứng dụng dài hạn, có thể dùng ba tính năng đã chuẩn hóa ở JDK 25+ mà không cần cờ preview, nhưng primitive patterns vẫn phải quản lý phụ thuộc phiên bản.
+**Key takeaway:** In JDK 24, **all 4 language JEPs were previews**; no new language syntax in this group was finalized in JDK 24 itself. For long-lived applications, the three features standardized in JDK 25+ can be used without preview flags, while primitive patterns still require version-dependency management.
 
-### 2.2. Nhóm thư viện và đồng thời — 5 JEP
+### 2.2. Libraries and Concurrency Group — 5 JEPs
 
-| JEP | Trạng thái ở JDK 24 | Thay đổi chính | Ứng dụng thực tế và lưu ý hiện nay |
+| JEP | Status in JDK 24 | Key Change | Practical Application and Current Notes |
 |---|---|---|---|
-| [484 — Class-File API](https://openjdk.org/jeps/484) | **Chuẩn** | API `java.lang.classfile` để đọc, tạo và biến đổi định dạng `.class`; theo kịp sự tiến hóa của Java class file. | Viết công cụ phân tích bytecode, instrumentation, build tools. Kiểm tra yêu cầu hỗ trợ phiên bản class file và chi phí chuyển từ ASM hoặc thư viện đang dùng. |
-| [485 — Stream Gatherers](https://openjdk.org/jeps/485) | **Chuẩn** | Bổ sung phép biến đổi trung gian tùy chỉnh qua `Stream.gather(...)` và `Gatherer`. | Gom cửa sổ dữ liệu, tích lũy theo tiền tố, biến đổi bất đồng bộ có giới hạn. Dùng ngay với JDK 24+; vẫn phải đánh giá bộ nhớ và thứ tự kết quả. |
-| [487 — Scoped Values](https://openjdk.org/jeps/487) | **Fourth Preview** | Truyền ngữ cảnh bất biến theo phạm vi thực thi, kể cả tới tác vụ con trong các mô hình được hỗ trợ. | Truyền trace ID, tenant/context tới lời gọi sâu mà không cần truyền tham số qua mọi tầng. **Đã chuẩn trong JDK 25** (JEP 506); ưu tiên API chuẩn khi ứng dụng chạy JDK 25+. |
-| [489 — Vector API](https://openjdk.org/jeps/489) | **Ninth Incubator** | API vector hóa phép tính trên CPU hỗ trợ SIMD, trong module `jdk.incubator.vector`. | Xử lý số học, tín hiệu, mảng lớn sau benchmark. **JDK 27 vẫn là Twelfth Incubator** (JEP 537): chưa nên coi là Java SE API ổn định. |
-| [499 — Structured Concurrency](https://openjdk.org/jeps/499) | **Fourth Preview** | Quản lý nhiều tác vụ liên quan như một phạm vi công việc, cải thiện chờ kết quả, lỗi và hủy. | Dịch vụ cần gọi nhiều nguồn đồng thời. **JDK 27 vẫn là Seventh Preview** (JEP 533); API đã thay đổi qua các vòng preview nên phải dùng đúng tài liệu phiên bản mục tiêu. |
+| [484 — Class-File API](https://openjdk.org/jeps/484) | **Final** | `java.lang.classfile` API to read, generate, and transform `.class` files, keeping pace with Java class-file evolution. | Building bytecode analysis tools, instrumentation, and build tools. Check class-file version support requirements and migration cost from ASM or existing libraries. |
+| [485 — Stream Gatherers](https://openjdk.org/jeps/485) | **Final** | Adds custom intermediate transformations via `Stream.gather(...)` and `Gatherer`. | Windowing elements, prefix accumulations, bounded concurrent mapping. Usable immediately on JDK 24+; still evaluate memory usage and ordering. |
+| [487 — Scoped Values](https://openjdk.org/jeps/487) | **Fourth Preview** | Shares immutable context within an execution scope, including child tasks in supported models. | Passing trace IDs and tenant/request context down deep call stacks without parameter threading. **Finalized in JDK 25** (JEP 506); prefer the standard API on JDK 25+. |
+| [489 — Vector API](https://openjdk.org/jeps/489) | **Ninth Incubator** | API for vectorizing computations on SIMD-capable CPUs, in module `jdk.incubator.vector`. | Numerical computing, signal processing, and large arrays after benchmarking. **Still Twelfth Incubator in JDK 27** (JEP 537): not yet a stable Java SE API. |
+| [499 — Structured Concurrency](https://openjdk.org/jeps/499) | **Fourth Preview** | Manages related concurrent subtasks as a single unit of work, improving result waiting, error handling, and cancellation. | Services calling multiple downstream sources concurrently. **Still Seventh Preview in JDK 27** (JEP 533); the API changed across preview rounds, so match documentation to the target version. |
 
-Trong nhóm này, **Class-File API** và **Stream Gatherers** là hai API có thể dùng chính thức ngay từ JDK 24. **Scoped Values** thích hợp cho ngữ cảnh theo lời gọi; nó không thay thế trực tiếp mọi trường hợp `ThreadLocal`, đặc biệt dữ liệu cần thay đổi. **Structured Concurrency** bổ sung cấu trúc quản lý tác vụ, còn **virtual threads** cung cấp cơ chế thực thi các tác vụ đó: chúng giải quyết hai vấn đề khác nhau.
+In this group, **Class-File API** and **Stream Gatherers** are the two APIs available as final directly in JDK 24. **Scoped Values** is suited for call-scoped context; it does not directly replace every `ThreadLocal` use case, especially mutable state. **Structured Concurrency** provides task-management structure, whereas **virtual threads** provide the execution mechanism for those tasks: they solve two different problems.
 
-### 2.3. Nhóm thư viện bảo mật và mật mã — 3 JEP
+### 2.3. Security and Cryptography Libraries Group — 3 JEPs
 
-| JEP | Trạng thái ở JDK 24 | Thay đổi chính | Ứng dụng thực tế và lưu ý hiện nay |
+| JEP | Status in JDK 24 | Key Change | Practical Application and Current Notes |
 |---|---|---|---|
-| [478 — Key Derivation Function API](https://openjdk.org/jeps/478) | **Preview** | API tiêu chuẩn hóa truy cập hàm dẫn xuất khóa (KDF), hỗ trợ các trường hợp như HKDF. | Dẫn xuất khóa cho giao thức ứng dụng. **Chuẩn từ JDK 25** (JEP 510); cần chọn đúng thông số thuật toán, nguồn entropy và giao thức, không dùng KDF như hàm băm mật khẩu theo thói quen. |
-| [496 — ML-KEM](https://openjdk.org/jeps/496) | **Chuẩn** | Bổ sung thuật toán **Module-Lattice-Based Key Encapsulation Mechanism**, theo NIST **FIPS 203**. | Hỗ trợ cơ chế đóng gói khóa hậu lượng tử trong hệ thống/giao thức được thiết kế tương thích. Không đồng nghĩa mọi kết nối TLS tự chuyển sang ML-KEM ở JDK 24. |
-| [497 — ML-DSA](https://openjdk.org/jeps/497) | **Chuẩn** | Bổ sung thuật toán **Module-Lattice-Based Digital Signature Algorithm**, theo NIST **FIPS 204**. | Chữ ký số hậu lượng tử cho trường hợp cần xác thực và tính toàn vẹn; đánh giá kích thước khóa/chữ ký, chuẩn tương tác và vòng đời chứng thư. |
+| [478 — Key Derivation Function API](https://openjdk.org/jeps/478) | **Preview** | Standardized API for accessing Key Derivation Functions (KDFs), supporting algorithms like HKDF. | Deriving keys for application protocols. **Standard since JDK 25** (JEP 510); choose proper algorithm parameters, entropy sources, and protocols—do not treat KDFs as drop-in password-hashing functions out of habit. |
+| [496 — ML-KEM](https://openjdk.org/jeps/496) | **Final** | Adds **Module-Lattice-Based Key Encapsulation Mechanism**, per NIST **FIPS 203**. | Supports post-quantum key encapsulation in compatible systems/protocols. Does not mean all TLS connections automatically switch to ML-KEM in JDK 24. |
+| [497 — ML-DSA](https://openjdk.org/jeps/497) | **Final** | Adds **Module-Lattice-Based Digital Signature Algorithm**, per NIST **FIPS 204**. | Post-quantum digital signatures where authenticity and integrity are required; evaluate key/signature sizes, interoperability standards, and certificate lifecycles. |
 
-**Không đánh đồng cơ chế mật mã với giao thức.** ML-KEM để thiết lập/chuyển giao bí mật, ML-DSA để ký/xác minh. Có thuật toán trong JDK là một điều kiện hỗ trợ; để có kết nối hay chứng thư hậu lượng tử trong sản phẩm còn cần giao thức, cấu hình phía đối tác, lựa chọn thuật toán, kiểm thử tương tác và lộ trình chuyển đổi. Ví dụ, hỗ trợ **trao đổi khóa lai hậu lượng tử cho TLS 1.3** được bổ sung ở JDK 27 (JEP 527), là thay đổi khác với JEP 496 của JDK 24.
+**Do not equate cryptographic primitives with protocols.** ML-KEM is for establishing/transporting shared secrets, while ML-DSA is for signing/verifying. Having algorithms in the JDK is a prerequisite; achieving post-quantum connections or certificates in production also requires protocol support, peer configuration, algorithm selection, interoperability testing, and a migration roadmap. For instance, **post-quantum hybrid key exchange for TLS 1.3** was added in JDK 27 (JEP 527), which is distinct from JDK 24's JEP 496.
 
-### 2.4. Nhóm JVM, GC và hiệu năng — 6 JEP
+### 2.4. JVM, GC, and Performance Group — 6 JEPs
 
-| JEP | Trạng thái ở JDK 24 | Thay đổi chính | Ứng dụng thực tế và lưu ý hiện nay |
+| JEP | Status in JDK 24 | Key Change | Practical Application and Current Notes |
 |---|---|---|---|
-| [404 — Generational Shenandoah](https://openjdk.org/jeps/404) | **Experimental** | Thử nghiệm phân thế hệ cho Shenandoah GC nhằm cải thiện thông lượng và sử dụng bộ nhớ trong tải phù hợp. | Chỉ dùng khi JDK/bản phân phối có Shenandoah, sau benchmark GC. **Trở thành chế độ sản phẩm từ JDK 25** (JEP 521); không mặc định rằng đó là GC được bật. |
-| [450 — Compact Object Headers](https://openjdk.org/jeps/450) | **Experimental** | Thu gọn phần header của đối tượng HotSpot 64-bit xuống 64 bit trong điều kiện hỗ trợ. | Có thể giảm heap cho ứng dụng nhiều đối tượng nhỏ. **Tính năng sản phẩm từ JDK 25** (JEP 519); **bật mặc định ở JDK 27** (JEP 534), nên kiểm tra thư viện/agent và số đo bộ nhớ khi nâng cấp. |
-| [475 — Late Barrier Expansion for G1](https://openjdk.org/jeps/475) | **Đã tích hợp** | Dời việc mở rộng các barrier của G1 sang giai đoạn muộn hơn trong pipeline C2 JIT. | Tối ưu nội bộ G1; không có API ứng dụng mới. Kiểm chứng bằng benchmark/JFR trong tải thật, không suy ra tốc độ tăng cố định. |
-| [483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483) | **Đã tích hợp, sử dụng qua cấu hình AOT** | Lưu trạng thái tải/liên kết class để tái dùng, giảm một phần công việc khởi động và warmup JVM. | Hữu ích với dịch vụ khởi động thường xuyên hoặc cold start. JDK 25 tiếp tục cải thiện thao tác tạo AOT cache (JEP 514), vì vậy dùng tài liệu dòng lệnh đúng phiên bản và đo cả thời gian tạo cache, độ tương thích khi triển khai. |
-| [490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) | **Đã tích hợp** | Loại bỏ chế độ ZGC không phân thế hệ, giữ chế độ generational ZGC. | Kiểm tra và bỏ cấu hình cũ không còn được hỗ trợ; benchmark pause time, throughput và heap sizing sau nâng cấp. |
-| [491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) | **Đã tích hợp** | Cho phép virtual thread đang chặn trong `synchronized` nhả carrier/platform thread trong các trường hợp được hỗ trợ. | Dịch vụ nhiều tác vụ I/O dùng virtual threads được mở rộng tốt hơn khi có `synchronized`. Không giải quyết tranh chấp khóa; native/foreign calls và các tình huống khác vẫn cần quan sát riêng. |
+| [404 — Generational Shenandoah](https://openjdk.org/jeps/404) | **Experimental** | Experimental generational mode for Shenandoah GC to improve throughput and memory usage on suitable workloads. | Only usable when the JDK/distribution includes Shenandoah, after GC benchmarking. **Became a product feature in JDK 25** (JEP 521); do not assume it is the enabled GC by default. |
+| [450 — Compact Object Headers](https://openjdk.org/jeps/450) | **Experimental** | Shrinks 64-bit HotSpot object headers to 64 bits under supported conditions. | Can reduce heap usage for applications with many small objects. **Product feature in JDK 25** (JEP 519); **enabled by default in JDK 27** (JEP 534), so test libraries/agents and memory metrics when upgrading. |
+| [475 — Late Barrier Expansion for G1](https://openjdk.org/jeps/475) | **Integrated** | Defers G1 barrier expansion to a later stage in the C2 JIT pipeline. | Internal G1 optimization; no new application API. Verify with benchmarks/JFR under real load rather than assuming a fixed speedup. |
+| [483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483) | **Integrated, enabled via AOT configuration** | Stores loaded/linked class state for reuse, reducing part of JVM startup and warmup work. | Useful for frequently restarted services or cold starts. JDK 25 further simplified AOT cache creation (JEP 514), so use version-matched CLI docs and measure both cache-creation time and deployment compatibility. |
+| [490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) | **Integrated** | Removes non-generational ZGC mode, retaining generational ZGC. | Audit and remove unsupported legacy flags; benchmark pause times, throughput, and heap sizing after upgrading. |
+| [491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) | **Integrated** | Allows virtual threads blocking inside `synchronized` to unmount from their carrier/platform thread in supported cases. | I/O-heavy services using virtual threads scale better when `synchronized` is present. Does not eliminate lock contention; native/foreign calls and other cases still warrant monitoring. |
 
-Nhóm JVM thường mang lại giá trị mà **không cần sửa mã ứng dụng**, nhưng hiệu quả phụ thuộc workload, cấu hình VM và JDK cụ thể. Với tối ưu heap hoặc AOT, kết luận chỉ nên dựa trên các lần đo có đối chứng; với GC, xem thêm độ trễ đuôi và thông lượng thay vì chỉ nhìn thời gian trung bình.
+JVM-layer improvements often bring value **without changing application code**, yet actual gains depend on workload, VM flags, and the specific JDK build. For heap or AOT optimizations, conclusions should rest solely on controlled measurements; for GC, examine tail latency and throughput rather than looking only at averages.
 
-### 2.5. Nhóm công cụ, tương thích và lộ trình loại bỏ — 6 JEP
+### 2.5. Tooling, Compatibility, and Removal Roadmap Group — 6 JEPs
 
-| JEP | Trạng thái ở JDK 24 | Thay đổi chính | Ứng dụng thực tế và lưu ý hiện nay |
+| JEP | Status in JDK 24 | Key Change | Practical Application and Current Notes |
 |---|---|---|---|
-| [472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472) | **Đã tích hợp, phát cảnh báo** | Cảnh báo việc dùng Java Native Interface; đồng bộ hóa hướng cảnh báo với Foreign Function & Memory API để chuẩn bị cơ chế kiểm soát native access. | Kiểm kê JNI/JNA, thư viện native và agent; chỉ bật quyền native cần thiết theo tài liệu JDK hiện dùng và kiểm tra cảnh báo trên CI. |
-| [479 — Remove the Windows 32-bit x86 Port](https://openjdk.org/jeps/479) | **Đã loại bỏ** | Loại bỏ cổng JDK Windows 32-bit x86. | Với hệ thống cũ, lập kế hoạch chuyển sang JVM/OS 64-bit được hỗ trợ; không thiết kế đường triển khai mới dựa vào cổng đã bỏ. |
-| [486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) | **Đã vô hiệu hóa vĩnh viễn** | Không còn cơ chế bật lại Java Security Manager như một giải pháp sandbox trong JDK 24. | Thay bằng kiểm soát cô lập từ hệ điều hành/container, phân quyền dịch vụ và kiểm tra input; loại bỏ phụ thuộc vào policy/Security Manager cũ. |
-| [493 — Linking Run-Time Images without JMODs](https://openjdk.org/jeps/493) | **Đã tích hợp, phụ thuộc cấu hình build JDK** | Cho phép `jlink` tạo runtime image từ JDK được xây dựng hỗ trợ liên kết không cần các file JMOD riêng. | Giảm kích thước bản phân phối JDK trong một số mô hình đóng gói. **Không phải mọi JDK 24 đều bật sẵn cơ chế này**; xác nhận khả năng của bản phân phối và quy trình build. |
-| [498 — Warn upon Use of Memory-Access Methods in `sun.misc.Unsafe`](https://openjdk.org/jeps/498) | **Đã tích hợp, phát cảnh báo** | Cảnh báo các phương thức truy cập bộ nhớ của `sun.misc.Unsafe` đang hướng tới loại bỏ. | Ưu tiên API được hỗ trợ như `VarHandle` hoặc Foreign Function & Memory API tùy tình huống; rà soát các thư viện/agent còn phụ thuộc `Unsafe`. |
-| [501 — Deprecate the 32-bit x86 Port for Removal](https://openjdk.org/jeps/501) | **Deprecated for removal** | Đánh dấu các cổng x86 32-bit còn lại chuẩn bị loại bỏ. | Đây là bước chuyển tiếp lịch sử: **JDK 25 đã loại bỏ cổng x86 32-bit còn lại** (JEP 503). Kiến trúc mới cần chọn nền tảng 64-bit hỗ trợ. |
+| [472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472) | **Integrated, emits warnings** | Warns on ungranted Java Native Interface usage, aligning warnings with the Foreign Function & Memory API in preparation for native-access restrictions. | Inventory JNI/JNA, native libraries, and agents; grant only required native access per current JDK docs and monitor warnings in CI. |
+| [479 — Remove the Windows 32-bit x86 Port](https://openjdk.org/jeps/479) | **Removed** | Removes the Windows 32-bit x86 JDK port. | For legacy systems, plan migration to a supported 64-bit JVM/OS; do not design new deployment paths around the removed port. |
+| [486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) | **Permanently disabled** | There is no longer a way to re-enable the Java Security Manager as a sandbox mechanism in JDK 24. | Replace with OS/container isolation, service-level authorization, and input validation; remove dependencies on legacy policies/Security Manager. |
+| [493 — Linking Run-Time Images without JMODs](https://openjdk.org/jeps/493) | **Integrated, depends on JDK build configuration** | Allows `jlink` to create runtime images from a JDK built to support linking without standalone JMOD files. | Reduces JDK distribution footprint in certain packaging models. **Not every JDK 24 build enables this by default**; verify distribution support and build workflows. |
+| [498 — Warn upon Use of Memory-Access Methods in `sun.misc.Unsafe`](https://openjdk.org/jeps/498) | **Integrated, emits warnings** | Warns on `sun.misc.Unsafe` memory-access methods targeted for removal. | Prefer supported APIs such as `VarHandle` or the Foreign Function & Memory API depending on the use case; audit dependencies/agents still relying on `Unsafe`. |
+| [501 — Deprecate the 32-bit x86 Port for Removal](https://openjdk.org/jeps/501) | **Deprecated for removal** | Marks the remaining 32-bit x86 ports for removal. | This was a historical transitional step: **JDK 25 removed the remaining 32-bit x86 ports** (JEP 503). New deployments must target supported 64-bit platforms. |
 
-Các JEP 472 và 498 chủ yếu giúp **phát hiện nợ kỹ thuật trước khi nâng cấp**. Những cảnh báo về JNI và `Unsafe` không có nghĩa mọi thư viện native bị cấm ngay từ JDK 24; cách bật quyền và chính sách hạn chế phải kiểm tra theo phiên bản hiện đang chạy. Hai JEP về x86 32-bit ghi lại lộ trình chuyển đổi; không nên xem cách chạy các cổng cũ là kiến thức triển khai còn hợp lệ.
+JEPs 472 and 498 primarily help **surface technical debt prior to upgrading**. Warnings about JNI and `Unsafe` do not mean every native library stopped working in JDK 24; permission flags and restriction policies must be checked against the runtime currently deployed. The two 32-bit x86 JEPs record a deprecation/removal path; running legacy ports should no longer be treated as valid deployment guidance.
 
-## 3. Tính năng nào nên học và dùng trước?
+## 3. Which Features Should You Learn and Adopt First?
 
-Có thể chia thành ba hướng lựa chọn theo tính ổn định và giá trị thực tế.
+Choices can be grouped into three tracks based on stability and practical payoff.
 
-| Mục tiêu | Ưu tiên | Vì sao | Kiểm tra trước khi triển khai |
+| Goal | Priority | Why | Checks Before Production Use |
 |---|---|---|---|
-| Xử lý dữ liệu trong Java Stream | **JEP 485 — Stream Gatherers** | API chuẩn từ JDK 24, giúp tạo các phép biến đổi trung gian có trạng thái. | Tính đúng của window, giới hạn bộ nhớ, thứ tự, hiệu quả so với pipeline hiện tại. |
-| Công cụ bytecode, agent, build | **JEP 484 — Class-File API** | API chuẩn, tránh tự viết parser cho định dạng `.class`. | Phiên bản class file, hiệu năng, kiểm thử công cụ biến đổi bytecode. |
-| Dịch vụ nhiều yêu cầu đồng thời | **JEP 491**, kết hợp virtual threads chuẩn từ JDK 21 | Giảm trường hợp carrier bị giữ khi blocking trong `synchronized`. | Throughput, lock contention, native libraries, thread dumps/JFR. |
-| Ngữ cảnh lời gọi bất biến | **Scoped Values**, ưu tiên **JDK 25+** | API đã chuẩn hóa, hữu ích cho trace ID và dữ liệu theo request. | Vòng đời context, không rò dữ liệu giữa request, cách truyền cho child tasks. |
-| Tăng tốc khởi động và giảm footprint | **JEP 483, 450** cùng cải tiến kế tiếp | AOT cache và compact headers có thể mang lại lợi ích trực tiếp theo workload. | Cold start, RSS/heap, số lượng đối tượng, độ tương thích agent, quy trình tạo cache. |
-| Mật mã hậu lượng tử | **JEP 496, 497**, và KDF chuẩn JDK 25+ | Có hỗ trợ thuật toán theo các chuẩn NIST hiện hành. | Giao thức thực dùng, provider, kích thước dữ liệu, chính sách bảo mật, tương tác hệ thống khác. |
-| Thử nghiệm API chưa chuẩn | **JEP 488, 489, 499** | Có giá trị nghiên cứu và benchmark, nhưng vẫn còn preview/incubator tại JDK 27. | Tính sẵn có theo JDK, thay đổi API, phương án thay thế ổn định. |
+| Data processing in Java Streams | **JEP 485 — Stream Gatherers** | Standard API since JDK 24 for creating stateful intermediate transformations. | Window correctness, memory bounds, ordering, efficiency vs. existing pipelines. |
+| Bytecode tools, agents, builds | **JEP 484 — Class-File API** | Standard API that avoids writing custom `.class` parsers. | Class-file versions, performance, testing bytecode transformation tools. |
+| High-concurrency services | **JEP 491**, paired with virtual threads (standard since JDK 21) | Reduces cases where carrier threads remain held while blocking in `synchronized`. | Throughput, lock contention, native libraries, thread dumps/JFR. |
+| Immutable call-scoped context | **Scoped Values**, prefer **JDK 25+** | Standardized API, useful for trace IDs and per-request data. | Context lifecycle, no cross-request leakage, propagation to child tasks. |
+| Faster startup and smaller footprint | **JEP 483, 450** and subsequent improvements | AOT cache and compact headers can bring direct workload-specific benefits. | Cold start, RSS/heap, object counts, agent compatibility, cache-creation workflow. |
+| Post-quantum cryptography | **JEP 496, 497**, and standard KDF in JDK 25+ | Provides algorithms aligned with current NIST standards. | Actual protocols used, providers, payload sizes, security policies, cross-system interoperability. |
+| Evaluating non-final APIs | **JEP 488, 489, 499** | Valuable for research and benchmarking, though still preview/incubator in JDK 27. | Availability by JDK, API changes, stable fallback options. |
 
-### 3.1. Ví dụ dùng ngay: gom các phần tử Stream thành lô
+### 3.1. Ready-to-Use Example: Batching Stream Elements
 
-Ví dụ sau chạy trên **JDK 24 trở lên**, không cần `--enable-preview` hoặc module incubator:
+The following example runs on **JDK 24 or later**, requiring neither `--enable-preview` nor incubator modules:
 
 ```java
 import java.util.List;
@@ -140,11 +140,11 @@ javac GatherExample.java
 java GatherExample
 ```
 
-`windowFixed(3)` phát lô cuối có thể **ít hơn 3 phần tử**. Nếu cần xử lý theo lô với side effect như ghi database, cần thiết kế retry, idempotency và ranh giới transaction riêng; `Gatherer` chỉ xử lý biến đổi luồng dữ liệu.
+`windowFixed(3)` may emit a final batch with **fewer than 3 elements**. If batch processing involves side effects such as database writes, you still must design retries, idempotency, and transaction boundaries separately; a `Gatherer` only transforms the data stream.
 
-### 3.2. Ví dụ dùng ngay: kiểm tra danh sách method trong class file
+### 3.2. Ready-to-Use Example: Inspecting Methods in a Class File
 
-Ví dụ dùng **Class-File API chuẩn** từ JDK 24 để đọc metadata, không phụ thuộc thư viện đọc bytecode ngoài:
+This example uses the **standard Class-File API** from JDK 24 to read metadata without external bytecode libraries:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -166,11 +166,11 @@ javac InspectClass.java
 java InspectClass GatherExample.class
 ```
 
-Trong công cụ thực tế, cần xử lý ngoại lệ file/class file sai định dạng và giới hạn dung lượng input. Khi biến đổi bytecode, phải kiểm thử lại verify/linking của JVM và các thuộc tính liên quan; đọc được `.class` không đồng nghĩa bản biến đổi sẽ hợp lệ.
+In real tools, handle file/malformed class-file exceptions and enforce input size limits. When transforming bytecode, re-test JVM verification/linking and related attributes; being able to parse a `.class` file does not guarantee that a transformed output is valid.
 
-### 3.3. Ví dụ dùng API hiện hành: Scoped Values trên JDK 25+
+### 3.3. Current-API Example: Scoped Values on JDK 25+
 
-Trong JDK 24, Scoped Values là preview; từ **JDK 25** API này đã chuẩn. Ví dụ dưới đây dùng dạng API chuẩn, **không dành cho việc sao chép ngược nguyên xi về JDK 24**:
+In JDK 24, Scoped Values was a preview feature; since **JDK 25**, this API is standard. The example below uses the final API form and is **not meant to be copied verbatim back to JDK 24**:
 
 ```java
 public class RequestContextExample {
@@ -186,85 +186,85 @@ public class RequestContextExample {
 }
 ```
 
-Giá trị được gắn **chỉ trong phạm vi gọi `run(...)`**. Không lưu thông tin có thể thay đổi của request vào biến static dùng chung; nếu muốn truyền ngữ cảnh qua các tác vụ song song, cần xác nhận quy tắc kế thừa context của API đang sử dụng.
+The bound value exists **only for the dynamic scope of `run(...)`**. Do not store mutable per-request data in shared static fields; if propagating context across parallel subtasks, verify the context-inheritance rules of the concurrency API you use.
 
-## 4. Thực hành với preview, incubator và tùy chọn JVM
+## 4. Working with Preview, Incubator, and JVM Options
 
-### 4.1. Lệnh preview phải khớp phiên bản
+### 4.1. Preview Commands Must Match the Version
 
-Nếu đang **thử nghiệm một tính năng preview của chính JDK 24**, hãy biên dịch/chạy trên JDK 24 và khai báo rõ preview:
+If you are **experimenting with a preview feature on JDK 24 itself**, compile and run on JDK 24 with preview explicitly enabled:
 
 ```bash
-# Ví dụ cho file sử dụng cú pháp preview trong JDK 24
+# Example for a file using preview syntax in JDK 24
 javac --enable-preview --release 24 PreviewExample.java
 java --enable-preview PreviewExample
 ```
 
-Ví dụ tên file là minh họa cho quy trình; không phải mã ví dụ ở phần 3 vốn dùng API chuẩn. **Không dùng file `.class` biên dịch với preview của JDK 24 như một artifact có thể chạy tùy ý trên JDK 25/26/27.** Bytecode dùng preview gắn với phiên bản class file tương ứng; cần biên dịch lại, kiểm thử lại và điều chỉnh cú pháp/API nếu lên JDK mới. Khi nâng lên JDK 25+ để dùng Flexible Constructor Bodies, Module Import Declarations hoặc Compact Source Files, có thể bỏ cờ preview **cho chính các tính năng đã thành chuẩn**.
+The filename illustrates the workflow, rather than the standard-API examples in section 3. **Do not treat `.class` files compiled with JDK 24 preview features as artifacts that run freely on JDK 25/26/27.** Preview bytecode is tied to its class-file version; you must recompile, re-test, and adjust syntax/APIs when moving to a newer JDK. When upgrading to JDK 25+ to use Flexible Constructor Bodies, Module Import Declarations, or Compact Source Files, you can drop the preview flag **for those finalized features**.
 
-### 4.2. Vector API dùng incubator module, không phải preview flag
+### 4.2. Vector API Uses an Incubator Module, Not the Preview Flag
 
-Với ví dụ **dùng Vector API trên JDK 24**, cần module `jdk.incubator.vector`:
+For an example **using the Vector API on JDK 24**, the `jdk.incubator.vector` module is required:
 
 ```bash
 javac --add-modules jdk.incubator.vector VectorExample.java
 java --add-modules jdk.incubator.vector VectorExample
 ```
 
-`--add-modules` cho module incubator giải quyết **khác** với `--enable-preview` của ngôn ngữ/API preview. Vì Vector API vẫn là incubator ở JDK 27, hãy cô lập mã dùng nó sau giao diện nội bộ, kiểm thử kết quả số học, và benchmark với nhiều CPU/kiến trúc trước khi chọn triển khai chính thức.
+`--add-modules` for an incubator module solves a **different** mechanism from `--enable-preview` for preview language/API features. Because the Vector API remains incubating in JDK 27, isolate code using it behind an internal interface, validate numerical results, and benchmark across CPUs/architectures before adopting it in production.
 
-### 4.3. Thử nghiệm JVM không tự động mang lại lợi ích
+### 4.3. JVM Experiments Do Not Automatically Yield Gains
 
-- Với **Generational Shenandoah** và **Compact Object Headers**, cách bật experimental trên JDK 24 khác cách cấu hình ở JDK 25+; tham chiếu đúng tài liệu `java`/GC cho **phiên bản và bản phân phối JDK đang chạy**. Compact Object Headers đã bật mặc định trong JDK 27 nên không nên lặp lại hướng dẫn bật experimental cũ.
-- Với **AOT Class Loading & Linking**, cache cần phản ánh tập class và đường chạy được dùng trong giai đoạn đào tạo. Lệch cấu hình JVM, class path/module path hoặc instrumentation giữa giai đoạn tạo và dùng cache có thể khiến cache không được dùng; JDK 25+ đã có cải tiến quy trình tạo cache.
-- Với **virtual threads**, cải thiện pinning ở JDK 24 không làm biến mất tranh chấp monitor; nếu nhiều công việc cùng giữ một khóa, chúng vẫn phải tuần tự hóa phần quan trọng. Kiểm tra JFR/thread dumps cùng tốc độ xử lý yêu cầu và mức sử dụng carrier threads.
+- For **Generational Shenandoah** and **Compact Object Headers**, experimental enabling flags in JDK 24 differ from configuration in JDK 25+; consult the `java`/GC documentation for **the exact JDK version and distribution running**. Compact Object Headers is already on by default in JDK 27, so old experimental-flag instructions should not be repeated.
+- For **AOT Class Loading & Linking**, the cache must reflect the class set and execution paths exercised during the training run. Mismatches in JVM flags, class path/module path, or instrumentation between training and production runs can prevent cache reuse; JDK 25+ also improved cache-creation workflows.
+- For **virtual threads**, JDK 24's pinning improvement does not eliminate monitor contention; if many tasks contend on the same lock, the critical section still serializes. Inspect JFR/thread dumps alongside request throughput and carrier-thread utilization.
 
-## 5. Đọc JDK 24 dưới góc nhìn JDK 27 (tháng 11/2026)
+## 5. Reading JDK 24 from a JDK 27 Perspective (November 2026)
 
-JDK 24 là một **mốc phát hành**, không phải trạng thái cuối cùng của mọi JEP. Để chỉ học những kiến thức còn áp dụng, nên phân loại sự tiến hóa thành các nhóm sau:
+JDK 24 was a **release milestone**, not the final state of every JEP. To focus on knowledge that remains applicable, classify how those features evolved:
 
-| Tính năng từng xuất hiện ở JDK 24 | Tình trạng đã được xác nhận ở JDK mới hơn | Quyết định hiện nay |
+| Feature Appearing in JDK 24 | Confirmed Status in Newer JDKs | Present-Day Decision |
 |---|---|---|
-| Flexible Constructor Bodies (492), Module Import Declarations (494), Simple Source Files (495) | **Chuẩn ở JDK 25**: JEP 513, 511, 512. Tính năng cuối được đổi tên thành **Compact Source Files and Instance `main` Methods**. | Ưu tiên cú pháp và tài liệu JDK 25+ khi viết mã mới; lưu ý thay đổi về `IO`. |
-| Scoped Values (487), Key Derivation Function API (478) | **API chuẩn ở JDK 25**: JEP 506, 510. | Dùng tài liệu API chuẩn JDK 25+ và kiểm thử phần tích hợp theo phiên bản mục tiêu. |
-| Compact Object Headers (450), Generational Shenandoah (404) | **Tính năng sản phẩm từ JDK 25** (JEP 519, 521); Compact Object Headers **mặc định ở JDK 27** (JEP 534). | Không dùng cờ experimental từ JDK 24 như cấu hình chung cho mọi phiên bản; so sánh hiệu năng và khả năng hỗ trợ của runtime. |
-| Primitive patterns (488) | **Fifth Preview ở JDK 27** (JEP 532). | Chưa coi là cú pháp ổn định của Java SE; giới hạn phụ thuộc phiên bản. |
-| Structured Concurrency (499) | **Seventh Preview ở JDK 27** (JEP 533). | Không dùng hướng dẫn API JDK 24 làm mẫu mặc định cho JDK 27. |
-| Vector API (489) | **Twelfth Incubator ở JDK 27** (JEP 537). | Tiếp tục coi là API đang ươm tạo và chuẩn bị phương án thay thế. |
-| AOT Class Loading & Linking (483) | Các cải tiến AOT tiếp theo từ **JDK 25** (JEP 514/515). | Tối ưu theo workflow AOT của bản JDK triển khai, đo cold start và warmup thực tế. |
-| Các cổng x86 32-bit (479, 501) | Cổng còn lại **bị loại bỏ ở JDK 25** (JEP 503). | Không dựa vào hướng dẫn cấu hình cổng x86 32-bit lịch sử. |
-| ML-KEM/ML-DSA (496/497) | Tiếp tục là nền tảng thuật toán hậu lượng tử; **JDK 27** bổ sung hỗ trợ **TLS 1.3 hybrid key exchange** (JEP 527). | Phân biệt API thuật toán với việc giao thức đang thương lượng cơ chế nào. |
+| Flexible Constructor Bodies (492), Module Import Declarations (494), Simple Source Files (495) | **Standard in JDK 25**: JEPs 513, 511, 512. The last was renamed **Compact Source Files and Instance `main` Methods**. | Prefer JDK 25+ syntax and documentation when writing new code; note `IO` changes. |
+| Scoped Values (487), Key Derivation Function API (478) | **Standard APIs in JDK 25**: JEPs 506, 510. | Use standard JDK 25+ API documentation and test integrations against the target version. |
+| Compact Object Headers (450), Generational Shenandoah (404) | **Product features since JDK 25** (JEPs 519, 521); Compact Object Headers **default in JDK 27** (JEP 534). | Do not apply JDK 24 experimental flags universally across versions; compare performance and runtime support. |
+| Primitive patterns (488) | **Fifth Preview in JDK 27** (JEP 532). | Do not treat as stable Java SE syntax yet; constrain version coupling. |
+| Structured Concurrency (499) | **Seventh Preview in JDK 27** (JEP 533). | Do not use JDK 24 API guides as the default template for JDK 27. |
+| Vector API (489) | **Twelfth Incubator in JDK 27** (JEP 537). | Continue treating it as an incubating API and keep a fallback plan ready. |
+| AOT Class Loading & Linking (483) | Subsequent AOT enhancements starting in **JDK 25** (JEPs 514/515). | Optimize using the deployed JDK's AOT workflow, measuring actual cold start and warmup. |
+| 32-bit x86 ports (479, 501) | Remaining ports **removed in JDK 25** (JEP 503). | Do not rely on historical 32-bit x86 configuration guides. |
+| ML-KEM/ML-DSA (496/497) | Remain foundational post-quantum algorithms; **JDK 27** added **TLS 1.3 hybrid key exchange** support (JEP 527). | Distinguish algorithm APIs from what the protocol actually negotiates. |
 
-### 5.1. Quy trình kiểm chứng khi nâng cấp ứng dụng
+### 5.1. Verification Checklist When Upgrading Applications
 
-1. **Chốt runtime mục tiêu**: xác nhận phiên bản Java, vendor, kiến trúc CPU/OS và yêu cầu hỗ trợ dài hạn. Không lấy mặc định rằng bản phát hành gần nhất phù hợp mọi chính sách vận hành.
-2. **Lập bảng phụ thuộc theo JEP**: đánh dấu API chuẩn, preview, incubator, tùy chọn HotSpot và các API nội bộ (`Unsafe`, JNI). Tìm trong mã nguồn, thư viện phụ thuộc và JVM startup flags.
-3. **Biên dịch và chạy kiểm thử trên JDK đích**: gồm unit, integration, serialization, bytecode instrumentation, native calls và các trường hợp khởi động/container thực tế. Với preview cần sửa mã và tái biên dịch cho đúng phiên bản.
-4. **Kiểm tra hiệu năng theo cùng workload**: so sánh p50/p95/p99 latency, CPU, RSS/heap, GC pause, throughput, thời gian khởi động và warmup. Giữ nguyên dữ liệu tải, cấu hình tài nguyên và điều kiện đo khi so sánh.
-5. **Kiểm tra tương thích và bảo mật**: quan sát cảnh báo JNI/`Unsafe`, xác nhận hỗ trợ provider và giao thức mã hóa, loại bỏ giả định về Security Manager và các cổng x86 32-bit đã bị loại bỏ.
-6. **Nâng cấp có thể quay lui**: ghi lại cấu hình JVM, đầu ra benchmark và bộ dữ liệu kiểm thử; kiểm tra tình trạng hỗ trợ của các thư viện/framework trước khi đưa vào môi trường sản xuất.
+1. **Lock the target runtime**: confirm Java version, vendor, CPU/OS architecture, and long-term support requirements. Do not assume the newest release suits every operational policy.
+2. **Inventory dependencies by JEP**: tag standard APIs, preview features, incubators, HotSpot flags, and internal APIs (`Unsafe`, JNI). Search source code, third-party dependencies, and JVM startup flags.
+3. **Compile and run tests on the target JDK**: cover unit, integration, serialization, bytecode instrumentation, native calls, and realistic startup/container cases. For previews, update code and recompile for the target version.
+4. **Benchmark under identical workloads**: compare p50/p95/p99 latency, CPU, RSS/heap, GC pauses, throughput, startup time, and warmup. Keep workload data, resource limits, and measurement conditions constant when comparing.
+5. **Verify compatibility and security**: monitor JNI/`Unsafe` warnings, confirm cryptographic providers and protocols, and eliminate assumptions about the Security Manager or removed 32-bit x86 ports.
+6. **Make upgrades reversible**: record JVM configurations, benchmark outputs, and test suites; check library/framework support status before promoting to production.
 
-### 5.2. Câu hỏi chọn giải pháp qua tình huống
+### 5.2. Scenario-Based Solution Decisions
 
-**Tình huống A — Xử lý một luồng sự kiện thành batch 500 phần tử:** Dùng `Gatherers.windowFixed(500)` là lựa chọn hợp lý khi dữ liệu đã ở dạng `Stream` và mỗi batch được xử lý tiếp. Nếu cần giữ trạng thái bền vững hoặc bảo đảm giao dịch khi lỗi, phải thiết kế ở tầng xử lý/queue/database; Gatherers không cung cấp transaction tự động.
+**Scenario A — Processing an event stream in batches of 500 elements:** Using `Gatherers.windowFixed(500)` is a sound choice when data is already a `Stream` and each batch is processed downstream. If you need durable state or transactional guarantees on failure, design those in the processing/queue/database layer; Gatherers do not provide automatic transactions.
 
-**Tình huống B — API gateway dùng virtual threads nhưng throughput thấp:** Trên JDK 24+ không nên mặc định quy kết mọi vấn đề cho pinning do `synchronized`. Cần đo khóa đang tranh chấp, thời gian chờ I/O, giới hạn connection pool và các native calls; JEP 491 xử lý một nguyên nhân cụ thể liên quan carrier threads.
+**Scenario B — A virtual-thread API gateway has low throughput:** On JDK 24+, do not automatically blame every issue on `synchronized` pinning. Measure contended locks, I/O wait times, connection-pool limits, and native calls; JEP 491 addresses one specific carrier-thread pinning cause.
 
-**Tình huống C — Dịch vụ microservice khởi động chậm:** Cân nhắc AOT cache theo JEP 483 và quy trình AOT cải tiến ở JDK mục tiêu, rồi so sánh cold start. Nếu ứng dụng chạy lâu và ít khởi động lại, lợi ích từ AOT có thể nhỏ hơn tối ưu steady-state throughput.
+**Scenario C — A microservice has slow startup:** Evaluate AOT caching per JEP 483 and the improved AOT workflow in your target JDK, then measure cold starts. If the service is long-lived and rarely restarted, AOT gains may matter less than steady-state throughput optimizations.
 
-**Tình huống D — Hệ thống cần chữ ký hậu lượng tử:** Xem ML-DSA (JEP 497) cùng định dạng chứng thư/chữ ký và khả năng tương tác giữa các bên; nếu mục tiêu là thiết lập khóa, đánh giá ML-KEM (JEP 496) và giao thức hỗ trợ, không thay chữ ký bằng KEM.
+**Scenario D — A system needs post-quantum signatures:** Look at ML-DSA (JEP 497) alongside certificate/signature formats and cross-party interoperability; if the goal is key establishment, evaluate ML-KEM (JEP 496) and supporting protocols—do not confuse signatures with KEMs.
 
-## 6. Kết luận thực hành
+## 6. Practical Conclusion
 
-JDK 24 đáng chú ý vì **đưa Stream Gatherers và Class-File API thành chuẩn**, **cải thiện virtual threads và các bộ thu gom rác**, **mở rộng cơ chế AOT**, và **đưa ML-KEM/ML-DSA vào các thư viện mật mã**. Các JEP khác cung cấp tín hiệu chuẩn bị cho Java về sau: cú pháp và API preview, cảnh báo JNI/`Unsafe`, thay đổi Security Manager và loại bỏ các nền tảng cũ.
+JDK 24 stands out for **standardizing Stream Gatherers and the Class-File API**, **improving virtual threads and garbage collectors**, **expanding AOT capabilities**, and **bringing ML-KEM/ML-DSA into the cryptographic libraries**. Other JEPs signaled future shifts in Java: preview syntax and APIs, JNI/`Unsafe` warnings, Security Manager changes, and platform removals.
 
-Khi chọn giải pháp hiện nay, hãy ưu tiên **trạng thái của tính năng trong JDK thực sự triển khai**: dùng API đã chuẩn hóa; quản lý preview/incubator theo version; thử nghiệm JVM dựa trên số đo; và tránh phụ thuộc vào tùy chọn, API hoặc cổng nền tảng đã bị loại bỏ. Bản đồ 24 JEP là công cụ định hướng nâng cấp, không phải danh sách cờ cần bật hết.
+When choosing a solution today, prioritize **the feature's status in the JDK you actually deploy**: use finalized APIs; manage preview/incubator features by version; evaluate JVM experiments through measurements; and avoid relying on removed options, APIs, or platform ports. This 24-JEP map is an upgrade navigation tool, not a checklist of flags to turn on all at once.
 
-## 7. Tài liệu tham khảo chính thức
+## 7. Official References
 
-Các nguồn dưới đây giúp xác minh cả **danh mục JDK 24** lẫn **trạng thái cập nhật**:
+The sources below verify both **the JDK 24 catalog** and **subsequent status updates**:
 
-1. [OpenJDK — JDK 24, danh mục 24 JEP và lịch phát hành](https://openjdk.org/projects/jdk/24/).
+1. [OpenJDK — JDK 24, 24-JEP list and release schedule](https://openjdk.org/projects/jdk/24/).
 2. [Oracle — Significant Changes in JDK 24 Release](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html).
 3. [Oracle — Significant Changes in JDK 25 Release](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html).
 4. [Oracle — Significant Changes in JDK 27 Release](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
@@ -273,4 +273,4 @@ Các nguồn dưới đây giúp xác minh cả **danh mục JDK 24** lẫn **tr
 7. [Java SE 24 API — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html).
 8. [Java SE 27 — `java` Command Reference](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-> **Mốc kiểm chứng nội dung:** 29/11/2026. Những thông tin “Preview”, “Incubator” và “Experimental” gắn với JDK 24 là trạng thái **lịch sử của bản phát hành**; các khuyến nghị triển khai hiện nay đã được đối chiếu với tài liệu JDK 25–27.
+> **Content verification date:** November 29, 2026. "Preview", "Incubator", and "Experimental" designations attached to JDK 24 reflect the **historical status of that release**; current deployment recommendations have been cross-checked against JDK 25–27 documentation.

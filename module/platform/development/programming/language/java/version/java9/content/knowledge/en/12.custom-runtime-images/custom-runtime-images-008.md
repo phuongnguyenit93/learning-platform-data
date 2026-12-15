@@ -1,38 +1,38 @@
-# Giữ tài nguyên và dữ liệu locale mà ứng dụng cần trong custom runtime
+# Retaining Required Application Resources and Locale Data in a Custom Runtime
 
-Khi đóng gói ứng dụng Java thành runtime riêng bằng jlink, mục tiêu không chỉ là giảm dung lượng JDK. Runtime phải giữ đủ module, resource và dữ liệu locale để các chức năng mà ứng dụng sử dụng tiếp tục hoạt động.
+When packaging a Java application into a custom runtime with `jlink`, the goal is not only to reduce JDK size. The runtime must retain enough modules, resources, and locale data so the features the application uses continue to function.
 
-Có hai nhóm dữ liệu cần phân biệt:
+Two groups of data must be distinguished:
 
-- **Resource của ứng dụng:** file cấu hình, ResourceBundle, template, schema, ảnh hoặc metadata được đóng gói trong module/JAR của ứng dụng.
-- **Locale data của JDK:** dữ liệu dùng bởi NumberFormat, DateFormat, Collator, Calendar và các API quốc tế hóa khác. Phần dữ liệu locale mở rộng được cung cấp bởi module jdk.localedata.
+- **Application resources:** configuration files, `ResourceBundle`s, templates, schemas, images, or metadata packaged inside the application's modules/JARs.
+- **JDK locale data:** data used by `NumberFormat`, `DateFormat`, `Collator`, `Calendar`, and other internationalization APIs. Extended locale data is provided by the `jdk.localedata` module.
 
-jlink liên kết các module được chỉ định cùng dependency của chúng. Resource nằm trong module được liên kết thường được giữ lại, trừ khi cấu hình plugin loại bỏ resource. Riêng locale data có thể được giới hạn bằng plugin --include-locales. Để dùng plugin này, phải đưa jdk.localedata vào tập module được liên kết bằng --add-modules.
+`jlink` links the specified modules along with their dependencies. Resources inside linked modules are normally retained unless a plugin configuration excludes resources. Locale data specifically can be restricted with the `--include-locales` plugin. To use this plugin, `jdk.localedata` must be included in the linked module set via `--add-modules`.
 
-## 1. Hiểu hai loại dữ liệu cần giữ
+## 1. Understanding the Two Types of Data to Retain
 
-| Loại dữ liệu | Ví dụ | Cách bảo đảm có trong runtime |
+| Data Type | Examples | How to Ensure Presence in Runtime |
 |---|---|---|
-| Resource ứng dụng | Messages_fr.properties, app.properties, template.html | Đóng gói resource vào module/JAR được link; tránh plugin loại bỏ file đó |
-| Locale data của JDK | Quy tắc định dạng số/ngày, collation và calendar theo locale | Link jdk.localedata và chọn locale bằng --include-locales |
-| Module chứa code sử dụng resource | com.example.localeapp | Thêm module ứng dụng vào --add-modules hoặc làm dependency của root module |
-| Service provider | Provider được khai báo qua uses/provides | Đưa provider cần thiết vào image; cân nhắc --bind-services |
+| Application resources | `Messages_fr.properties`, `app.properties`, `template.html` | Package resources into linked modules/JARs; avoid plugins excluding those files |
+| JDK locale data | Number/date formatting rules, collation, and locale calendars | Link `jdk.localedata` and select locales with `--include-locales` |
+| Module containing code using resources | `com.example.localeapp` | Add the application module to `--add-modules` or as a dependency of a root module |
+| Service providers | Providers declared via `uses`/`provides` | Include required providers in the image; consider `--bind-services` |
 
-Không nên coi --include-locales là tùy chọn để đóng gói file dịch của ứng dụng. Nó lọc locale data của JDK trong jdk.localedata. Các file Messages_fr.properties do ứng dụng sở hữu vẫn phải được build và đóng gói cùng module ứng dụng.
+Do not treat `--include-locales` as an option for packaging the application's own translation files. It filters JDK locale data in `jdk.localedata`. `Messages_fr.properties` files owned by the application must still be built and packaged alongside the application module.
 
-## 2. Resource của ứng dụng được giữ như thế nào?
+## 2. How Are Application Resources Retained?
 
-Resource không phải mã Java, nhưng có thể là thành phần bắt buộc để ứng dụng hoạt động. Ví dụ:
+Resources are not Java code, yet they may be essential for the application to work. For example:
 
-- ResourceBundle chứa nội dung giao diện theo ngôn ngữ.
-- File properties chứa cấu hình mặc định.
-- Template HTML hoặc email.
-- Schema XML/JSON và dữ liệu mapping.
-- File metadata hoặc service configuration.
+- `ResourceBundle`s containing localized UI text.
+- Properties files containing default configuration.
+- HTML or email templates.
+- XML/JSON schemas and mapping data.
+- Metadata or service configuration files.
 
-Nếu resource nằm trong module được jlink đưa vào image, resource đó được giữ lại theo mặc định. Tuy nhiên, javac chỉ biên dịch mã nguồn Java; nó không tự sao chép file properties, template hay ảnh từ thư mục nguồn sang thư mục output. Build process phải chép các file này vào đúng vị trí trong module output hoặc đóng gói chúng vào modular JAR.
+If a resource resides inside a module included in the image by `jlink`, that resource is retained by default. However, `javac` only compiles Java source code; it does not automatically copy properties files, templates, or images from the source directory to the output directory. The build process must copy these files into the corresponding location in the module output or package them into the modular JAR.
 
-Ví dụ module có cấu trúc:
+Example module structure:
 
 ~~~text
 src/
@@ -44,7 +44,7 @@ src/
         └── Messages_fr.properties
 ~~~
 
-Hai file properties là resource của package com.example.localeapp. Khi build module, cần giữ chúng trong cùng vị trí tương ứng của module output:
+The two properties files are resources of package `com.example.localeapp`. When building the module, keep them in the matching relative location in the module output:
 
 ~~~text
 mods/
@@ -56,11 +56,11 @@ mods/
         └── Messages_fr.properties
 ~~~
 
-Với Maven, Gradle hoặc công cụ build khác, hãy kiểm tra cấu hình resource source set và nội dung artifact sau khi build. Với ví dụ dùng javac trực tiếp, phải copy resource thủ công.
+With Maven, Gradle, or other build tools, check the resource source set configuration and artifact contents after building. In examples using `javac` directly, resources must be copied manually.
 
-### 2.1. ResourceBundle trong named module
+### 2.1. ResourceBundle in a Named Module
 
-ResourceBundle có thể tìm các file properties theo base name và locale. Ví dụ:
+`ResourceBundle` can look up properties files by base name and locale. For example:
 
 ~~~java
 ResourceBundle messages =
@@ -72,39 +72,39 @@ ResourceBundle messages =
 System.out.println(messages.getString("greeting"));
 ~~~
 
-Với Locale.FRANCE, quá trình tìm kiếm có thể sử dụng Messages_fr_FR.properties, sau đó Messages_fr.properties và bundle gốc Messages.properties theo quy tắc fallback của ResourceBundle.
+With `Locale.FRANCE`, the lookup may use `Messages_fr_FR.properties`, then `Messages_fr.properties`, and the root bundle `Messages.properties` according to `ResourceBundle` fallback rules.
 
-Nên đặt bundle trong module sở hữu nó và kiểm tra việc truy cập từ đúng module. Quy tắc đóng gói của named module vẫn áp dụng; nếu một module khác cần truy cập resource nằm trong package của module cung cấp, hãy thiết kế API/resource access và mức mở package phù hợp.
+Place bundles inside the module that owns them and test access from the proper module. Named module encapsulation rules still apply; if another module needs to access a resource residing inside a package of a providing module, design appropriate API/resource access and package opening levels.
 
-### 2.2. Không để plugin loại bỏ resource cần thiết
+### 2.2. Do Not Let Plugins Exclude Needed Resources
 
-jlink có plugin --exclude-resources để loại resource theo pattern. Ví dụ:
+`jlink` has the `--exclude-resources` plugin to exclude resources by pattern. For example:
 
 ~~~bash
 jlink --exclude-resources '**.jcov'
 ~~~
 
-Nếu dùng pattern quá rộng, file properties hoặc resource của ứng dụng có thể bị loại khỏi runtime. Trước khi bật plugin loại bỏ resource, hãy kiểm tra pattern với nội dung module thực tế và chạy thử các chức năng đọc resource.
+If an overly broad pattern is used, application properties files or resources can be stripped from the runtime. Before enabling a resource-excluding plugin, test the pattern against actual module contents and exercise resource-reading features.
 
-Các tùy chọn như --compress chỉ nén resource; --strip-debug loại thông tin debug. Chúng không thay thế việc xác định resource nào cần được giữ. Cần đặc biệt chú ý --exclude-resources vì tùy chọn này có thể làm mất dữ liệu ứng dụng.
+Options like `--compress` only compress resources; `--strip-debug` removes debug info. They do not replace identifying which resources need to be retained. Pay special attention to `--exclude-resources` because this option can drop application data.
 
-## 3. Locale data của JDK và module jdk.localedata
+## 3. JDK Locale Data and the `jdk.localedata` Module
 
-JDK có dữ liệu locale phục vụ API quốc tế hóa. Một phần dữ liệu nền tảng nằm trong các module cơ bản; dữ liệu locale mở rộng được cung cấp qua module jdk.localedata.
+The JDK includes locale data serving internationalization APIs. Part of the baseline data resides in core modules; extended locale data is provided via the `jdk.localedata` module.
 
-Ứng dụng có thể dùng các API như:
+Applications may use APIs such as:
 
-- NumberFormat để định dạng số và tiền tệ.
-- DateFormat hoặc DateTimeFormatter để trình bày ngày giờ.
-- Collator để so sánh và sắp xếp chuỗi theo quy tắc ngôn ngữ.
-- Calendar để xử lý lịch theo locale.
-- ResourceBundle để lấy nội dung dịch của ứng dụng; phần bundle này là resource ứng dụng, không phải locale data của JDK.
+- `NumberFormat` to format numbers and currencies.
+- `DateFormat` or `DateTimeFormatter` to display dates and times.
+- `Collator` to compare and sort strings according to language rules.
+- `Calendar` to handle locale-specific calendars.
+- `ResourceBundle` to retrieve application translations; these bundles are application resources, not JDK locale data.
 
-Nếu ứng dụng cần các locale mở rộng, hãy đưa jdk.localedata vào runtime. jlink có plugin --include-locales để giới hạn các locale cần giữ, thay vì đưa toàn bộ dữ liệu locale mở rộng vào image.
+If the application needs extended locales, include `jdk.localedata` in the runtime. `jlink` provides the `--include-locales` plugin to limit which locales are kept, rather than including all extended locale data in the image.
 
-### 3.1. Cú pháp --include-locales
+### 3.1. `--include-locales` Syntax
 
-Cú pháp:
+Syntax:
 
 ~~~bash
 jlink --module-path <module-path> \
@@ -113,7 +113,7 @@ jlink --module-path <module-path> \
       --output <runtime-image>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 jlink --module-path "$JAVA_HOME/jmods:mods" \
@@ -122,45 +122,45 @@ jlink --module-path "$JAVA_HOME/jmods:mods" \
       --output runtime
 ~~~
 
-Trong đó:
+Where:
 
-- --module-path chỉ định các module của JDK và module ứng dụng.
-- --add-modules xác định root module cần đưa vào image. jlink sẽ phân giải các dependency cần thiết.
-- jdk.localedata phải có mặt trong danh sách module được thêm để plugin lọc locale data hoạt động.
-- --include-locales nhận danh sách BCP 47 language tag, phân tách bằng dấu phẩy.
-- --output là thư mục runtime image được tạo.
+- `--module-path` specifies JDK modules and application modules.
+- `--add-modules` specifies root modules to include in the image. `jlink` resolves required dependencies.
+- `jdk.localedata` must be present in the added module list for the locale data filtering plugin to operate.
+- `--include-locales` takes a comma-separated list of BCP 47 language tags.
+- `--output` is the generated runtime image directory.
 
-Các tag được so khớp theo quy tắc locale matching của RFC 4647. Ví dụ có thể dùng en, ja hoặc mẫu *-IN tùy các locale ứng dụng cần hỗ trợ. Hãy chọn các tag phù hợp với yêu cầu sản phẩm và kiểm tra locale cụ thể trong runtime cuối cùng.
+Tags are matched according to RFC 4647 locale matching rules. For example, you can use `en`, `ja`, or patterns like `*-IN` depending on the locales the application must support. Choose tags suited to product requirements and test specific locales in the final runtime.
 
-**Nếu dùng --include-locales mà không thêm jdk.localedata, jlink sẽ báo lỗi.** Trên JDK 24, thông báo kiểm thử là:
+**If `--include-locales` is used without adding `jdk.localedata`, `jlink` reports an error.** On JDK 24, the observed message is:
 
 ~~~text
 Error: jdk.localedata module was not specified with --add-modules option
 ~~~
 
-Đây là lỗi cấu hình module root, không phải lỗi của ResourceBundle hay mã ứng dụng.
+This is a root module configuration error, not a bug in `ResourceBundle` or application code.
 
-### 3.2. Xem các plugin jlink trên JDK đang dùng
+### 3.2. Checking `jlink` Plugins on the Active JDK
 
-Danh sách plugin có thể thay đổi theo phiên bản JDK. Kiểm tra trực tiếp:
+The plugin list can change across JDK versions. Check directly:
 
 ~~~bash
 jlink --list-plugins
 ~~~
 
-Tìm --include-locales và các plugin liên quan đến resource. Cũng có thể xem cú pháp chung:
+Look for `--include-locales` and resource-related plugins. You can also view general syntax:
 
 ~~~bash
 jlink --help
 ~~~
 
-Không nên giả định một tùy chọn plugin có sẵn trên mọi bản JDK chỉ vì nó xuất hiện trong script của dự án khác. Build runtime phải được kiểm tra trên JDK dùng để tạo image.
+Do not assume a plugin option is available on every JDK just because it appears in another project's script. Runtime builds must be verified on the JDK used to generate the image.
 
-## 4. Ví dụ hoàn chỉnh: giữ resource bundle và locale Pháp
+## 4. Complete Example: Retaining a Resource Bundle and French Locale
 
-Ví dụ tạo một module ứng dụng có resource bundle tiếng Pháp. Custom runtime chỉ giữ locale en và fr, nhưng vẫn phải giữ file Messages_fr.properties của ứng dụng.
+This example creates an application module with a French resource bundle. The custom runtime keeps only `en` and `fr` locales, yet must still retain the application's `Messages_fr.properties` file.
 
-### 4.1. Cấu trúc nguồn
+### 4.1. Source Structure
 
 ~~~text
 project/
@@ -174,14 +174,14 @@ project/
 └── mods/
 ~~~
 
-File src/com.example.localeapp/module-info.java:
+File `src/com.example.localeapp/module-info.java`:
 
 ~~~java
 module com.example.localeapp {
 }
 ~~~
 
-File src/com.example.localeapp/com/example/localeapp/Main.java:
+File `src/com.example.localeapp/com/example/localeapp/Main.java`:
 
 ~~~java
 package com.example.localeapp;
@@ -213,37 +213,37 @@ public class Main {
 }
 ~~~
 
-File src/com.example.localeapp/com/example/localeapp/Messages.properties:
+File `src/com.example.localeapp/com/example/localeapp/Messages.properties`:
 
 ~~~properties
 greeting=Hello
 ~~~
 
-File src/com.example.localeapp/com/example/localeapp/Messages_fr.properties:
+File `src/com.example.localeapp/com/example/localeapp/Messages_fr.properties`:
 
 ~~~properties
 greeting=Bonjour
 ~~~
 
-ResourceBundle chọn bundle tiếng Pháp nếu resource tương ứng có mặt. NumberFormat dùng locale Pháp để định dạng số theo dữ liệu locale của JDK.
+`ResourceBundle` selects the French bundle if the corresponding resource is present. `NumberFormat` uses the French locale to format numbers using JDK locale data.
 
-### 4.2. Biên dịch module và copy resource
+### 4.2. Compiling the Module and Copying Resources
 
-Từ thư mục project, tạo module output:
+From the `project` directory, create the module output:
 
 ~~~bash
 mkdir -p mods
 javac -d mods --module-source-path src -m com.example.localeapp
 ~~~
 
-Copy các resource vào module output:
+Copy resources into the module output:
 
 ~~~bash
 cp src/com.example.localeapp/com/example/localeapp/Messages*.properties \
    mods/com.example.localeapp/com/example/localeapp/
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force mods | Out-Null
@@ -251,11 +251,11 @@ javac -d mods --module-source-path src -m com.example.localeapp
 Copy-Item -Path src/com.example.localeapp/com/example/localeapp/Messages*.properties -Destination mods/com.example.localeapp/com/example/localeapp/
 ~~~
 
-Sau bước này, kiểm tra hai file properties thực sự nằm trong thư mục module output. Nếu chúng không có trong module, jlink không thể tự tạo hoặc khôi phục nội dung dịch của ứng dụng.
+After this step, verify both properties files are actually inside the module output directory. If they are missing from the module, `jlink` cannot generate or recover the application's translated content.
 
-### 4.3. Tạo custom runtime
+### 4.3. Creating the Custom Runtime
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 jlink --module-path "$JAVA_HOME/jmods:mods" \
@@ -264,29 +264,29 @@ jlink --module-path "$JAVA_HOME/jmods:mods" \
       --output runtime
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.localeapp,jdk.localedata --include-locales=en,fr --output runtime
 ~~~
 
-Thư mục output runtime phải chưa tồn tại khi chạy jlink. Nếu thư mục runtime đã được tạo trước đó, hãy chọn một đường dẫn output mới hoặc xử lý thư mục cũ theo quy trình build của dự án.
+The `runtime` output directory must not already exist when running `jlink`. If `runtime` was created earlier, pick a fresh output path or handle the old directory according to the project's build workflow.
 
-### 4.4. Chạy bằng Java trong custom runtime
+### 4.4. Running with Java Inside the Custom Runtime
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 runtime/bin/java --module com.example.localeapp/com.example.localeapp.Main
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\runtime\bin\java.exe --module com.example.localeapp/com.example.localeapp.Main
 ~~~
 
-Kết quả stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 Bonjour
@@ -294,123 +294,123 @@ Bonjour
 fr_FR available: true
 ~~~
 
-Dòng đầu chứng minh resource bundle Messages_fr.properties của ứng dụng được giữ và nạp. Dòng thứ hai chứng minh locale data Pháp trong runtime hỗ trợ NumberFormat. Dòng thứ ba xác nhận Locale.FRANCE có trong danh sách locale của runtime đã tạo.
+The first line proves the application's `Messages_fr.properties` resource bundle was retained and loaded. The second line proves French locale data in the runtime supports `NumberFormat`. The third line confirms `Locale.FRANCE` is in the created runtime's locale list.
 
-Ký tự phân tách hàng nghìn trong output là narrow no-break space. Kết quả định dạng cụ thể có thể thay đổi theo phiên bản JDK và dữ liệu locale; hãy kiểm thử trên đúng JDK dùng để phát hành runtime.
+The thousands separator character in the output is a narrow no-break space. Exact formatting results can change across JDK versions and locale data; test on the exact JDK used to release the runtime.
 
-## 5. Kiểm tra module và resource sau khi link
+## 5. Inspecting Modules and Resources After Linking
 
-Sau khi tạo image, nên kiểm tra cả module và hành vi ứng dụng.
+After creating the image, inspect both modules and application behavior.
 
-### 5.1. Kiểm tra danh sách module
+### 5.1. Checking the Module List
 
-Chạy:
+Run:
 
 ~~~bash
 runtime/bin/java --list-modules
 ~~~
 
-Xác nhận có:
+Confirm the presence of:
 
 ~~~text
 com.example.localeapp
 jdk.localedata
 ~~~
 
-Phiên bản hiển thị sau ký hiệu @ phụ thuộc JDK được dùng để tạo runtime.
+The version displayed after the `@` symbol depends on the JDK used to build the runtime.
 
-Nếu jdk.localedata vắng mặt, hãy kiểm tra lại --add-modules. Nếu module ứng dụng vắng mặt, kiểm tra tên module và module path đầu vào của jlink.
+If `jdk.localedata` is missing, re-check `--add-modules`. If the application module is missing, check the module name and `jlink`'s input module path.
 
-### 5.2. Kiểm tra resource bundle
+### 5.2. Checking Resource Bundles
 
-Chạy ứng dụng và xác nhận chuỗi Bonjour được in ra. Nếu resource bị thiếu, ResourceBundle có thể ném MissingResourceException hoặc dùng bundle fallback không đúng ngôn ngữ mong muốn.
+Run the application and confirm the string `Bonjour` is printed. If the resource is missing, `ResourceBundle` may throw `MissingResourceException` or fall back to an unintended language bundle.
 
-Khi gặp lỗi, kiểm tra theo thứ tự:
+When troubleshooting, check in order:
 
-1. File Messages_fr.properties có trong source resource không?
-2. Build có copy file vào module output không?
-3. Module output/JAR có chứa file ở đúng package path không?
-4. Module sở hữu resource có được đưa vào jlink image không?
-5. Có plugin --exclude-resources nào loại file đó không?
-6. Base name và locale truyền vào ResourceBundle có đúng không?
+1. Is `Messages_fr.properties` in the source resources?
+2. Did the build copy the file into the module output?
+3. Does the module output/JAR contain the file at the exact package path?
+4. Was the module owning the resource included in the `jlink` image?
+5. Did any `--exclude-resources` plugin strip that file?
+6. Are the base name and locale passed to `ResourceBundle` correct?
 
-### 5.3. Kiểm tra locale data
+### 5.3. Checking Locale Data
 
-Không chỉ kiểm tra rằng jdk.localedata có trong image. Hãy gọi các API locale mà ứng dụng thực sự dùng, với các locale đại diện cho yêu cầu sản phẩm.
+Do not merely check that `jdk.localedata` is in the image. Invoke the locale APIs the application actually uses, with locales representative of product requirements.
 
-Ví dụ:
+Example:
 
 ~~~java
 NumberFormat number = NumberFormat.getNumberInstance(Locale.FRANCE);
 System.out.println(number.format(12345.67));
 ~~~
 
-Nếu ứng dụng cần ngày tháng, tiền tệ, collation hoặc calendar, hãy bổ sung kiểm thử cho các API đó. Một locale có trong Locale.getAvailableLocales() không tự chứng minh mọi chức năng nghiệp vụ đã được kiểm tra.
+If the application needs dates, currencies, collation, or calendars, add tests for those APIs. A locale appearing in `Locale.getAvailableLocales()` does not by itself prove all business functionality has been tested.
 
-## 6. Các tùy chọn jlink liên quan đến resource
+## 6. `jlink` Options Related to Resources
 
-| Tùy chọn | Tác dụng | Lưu ý |
+| Option | Effect | Notes |
 |---|---|---|
-| --add-modules | Chọn root module để link | Thêm module chứa code hoặc locale data mà ứng dụng cần |
-| --include-locales | Giới hạn locale data được giữ | Cần jdk.localedata trong --add-modules |
-| --exclude-resources | Loại resource theo pattern | Có thể làm mất properties, template hoặc metadata cần thiết |
-| --compress | Nén resource trong image | Nén không đồng nghĩa với loại bỏ resource |
-| --strip-debug | Loại thông tin debug | Không thay thế việc chọn module/resource |
-| --no-header-files | Không đưa header files vào image | Dùng khi runtime không cần native development headers |
-| --no-man-pages | Không đưa man pages vào image | Không ảnh hưởng resource bundle của ứng dụng |
-| --bind-services | Link provider module và dependency của service | Hữu ích khi ứng dụng cần provider được khai báo qua uses/provides |
+| `--add-modules` | Selects root modules to link | Adds modules containing code or locale data the application needs |
+| `--include-locales` | Limits retained locale data | Requires `jdk.localedata` in `--add-modules` |
+| `--exclude-resources` | Excludes resources by pattern | Can drop required properties, templates, or metadata |
+| `--compress` | Compresses resources in the image | Compression does not mean removing resources |
+| `--strip-debug` | Removes debug info | Does not replace selecting modules/resources |
+| `--no-header-files` | Excludes header files from the image | Use when runtime does not need native development headers |
+| `--no-man-pages` | Excludes man pages from the image | Does not affect application resource bundles |
+| `--bind-services` | Links service provider modules and dependencies | Useful when app needs providers declared via `uses`/`provides` |
 
-Không bật --exclude-resources theo pattern tổng quát nếu chưa kiểm tra. Ví dụ loại toàn bộ file properties có thể khiến ứng dụng mất cấu hình và bản dịch ngay cả khi jdk.localedata vẫn có đủ locale data.
+Do not enable `--exclude-resources` with broad patterns without testing. For example, excluding all properties files can strip application configuration and translations even when `jdk.localedata` still has full locale data.
 
-Nếu ứng dụng dùng ServiceLoader, hãy xác định provider nào cần có trong runtime. --bind-services có thể đưa các provider module phù hợp và dependency của chúng vào image khi phân giải service binding. Vẫn phải kiểm tra kết quả bằng ứng dụng thực tế.
+If the application uses `ServiceLoader`, determine which providers must exist in the runtime. `--bind-services` can bring matching provider modules and their dependencies into the image when resolving service bindings. Still test the outcome with the actual application.
 
-## 7. Phân biệt lỗi resource và lỗi locale data
+## 7. Distinguishing Resource Errors from Locale Data Errors
 
-| Triệu chứng | Nhóm nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Root Cause Group | Resolution |
 |---|---|---|
-| ResourceBundle ném MissingResourceException | Bundle không được copy, sai base name hoặc module chứa resource không có trong image | Kiểm tra resource path và artifact module |
-| Ứng dụng hiển thị nội dung mặc định thay vì bản dịch | Bundle theo locale không có hoặc fallback được kích hoạt | Kiểm tra Messages_fr.properties và locale truyền vào |
-| NumberFormat/DateFormat không cho kết quả mong đợi | Locale data cần thiết chưa được link hoặc locale chưa được include | Thêm jdk.localedata và --include-locales phù hợp |
-| jlink báo jdk.localedata module was not specified | Dùng --include-locales nhưng không thêm jdk.localedata vào --add-modules | Bổ sung jdk.localedata |
-| File properties có trong source nhưng mất trong image | Build không copy resource hoặc plugin exclude-resources loại file | Kiểm tra module output và plugin list |
-| Chạy bằng JDK đầy đủ được nhưng custom runtime lỗi | Image thiếu module/resource hoặc locale cần thiết | Kiểm tra module graph, resource và locale API trong image |
-| Một số locale chạy được, locale khác không | Danh sách locale include chưa bao phủ nhu cầu | Điều chỉnh BCP 47 tag và kiểm thử các locale bắt buộc |
+| `ResourceBundle` throws `MissingResourceException` | Bundle not copied, wrong base name, or module owning resource is absent from image | Check resource path and module artifact |
+| App displays default text instead of translation | Locale-specific bundle missing or fallback triggered | Check `Messages_fr.properties` and passed locale |
+| `NumberFormat`/`DateFormat` produces unexpected output | Needed locale data not linked or locale not included | Add `jdk.localedata` and suitable `--include-locales` |
+| `jlink` reports `jdk.localedata module was not specified` | Used `--include-locales` without adding `jdk.localedata` to `--add-modules` | Add `jdk.localedata` |
+| Properties file exists in source yet missing in image | Build did not copy resource or `exclude-resources` plugin dropped file | Check module output and plugin list |
+| Works on full JDK, fails on custom runtime | Image lacks required module/resource or locale | Inspect module graph, resources, and locale APIs in the image |
+| Some locales work, others do not | Included locale list does not cover requirements | Adjust BCP 47 tags and test mandatory locales |
 
-Lỗi resource bundle và lỗi locale data có thể xuất hiện cùng lúc nhưng cần được xử lý riêng. Thêm jdk.localedata không khôi phục file dịch của ứng dụng; copy file dịch cũng không bổ sung locale data cho NumberFormat hoặc DateFormat.
+Resource bundle errors and locale data errors can occur simultaneously yet must be handled separately. Adding `jdk.localedata` does not restore application translation files; copying translation files does not supply locale data for `NumberFormat` or `DateFormat`.
 
-## 8. Quy trình tạo runtime có đủ dữ liệu cần thiết
+## 8. Workflow for Building a Runtime with All Required Data
 
-1. Liệt kê module ứng dụng và dependency runtime.
-2. Liệt kê resource mà ứng dụng cần: properties, ResourceBundle, template, schema và file cấu hình.
-3. Xác nhận build copy resource vào đúng module/JAR.
-4. Xác định locale cần hỗ trợ từ yêu cầu sản phẩm, không chỉ từ locale mặc định của máy build.
-5. Thêm jdk.localedata nếu cần locale data mở rộng.
-6. Dùng --include-locales với BCP 47 tags phù hợp.
-7. Kiểm tra các plugin loại resource trước khi dùng chúng.
-8. Tạo image vào thư mục output mới.
-9. Kiểm tra java --list-modules và resource bundle trong runtime.
-10. Chạy kiểm thử định dạng số, ngày giờ, collation và nội dung dịch trên chính runtime image sẽ phát hành.
+1. List application modules and runtime dependencies.
+2. List resources the application needs: properties, `ResourceBundle`, templates, schemas, and config files.
+3. Verify the build copies resources into the proper module/JAR.
+4. Determine supported locales from product requirements, not just the build machine's default locale.
+5. Add `jdk.localedata` if extended locale data is needed.
+6. Use `--include-locales` with appropriate BCP 47 tags.
+7. Test resource-excluding plugins before using them.
+8. Create the image in a fresh output directory.
+9. Verify `java --list-modules` and resource bundles in the runtime.
+10. Run number, date/time, collation, and translation formatting tests on the exact runtime image to be released.
 
-Nếu ứng dụng thay đổi locale hoặc thêm resource mới trong tương lai, cần cập nhật cấu hình build/link và kiểm thử lại runtime. Custom runtime là artifact được tạo từ tập module và resource cụ thể; nó không tự cập nhật khi source hoặc resource thay đổi.
+If the application changes locales or adds new resources in the future, update the build/link configuration and re-test the runtime. A custom runtime is an artifact built from a specific set of modules and resources; it does not update itself when source or resources change.
 
-## 9. Checklist trước khi phát hành custom runtime
+## 9. Pre-Release Custom Runtime Checklist
 
-- [ ] Module ứng dụng và các dependency bắt buộc có trong image.
-- [ ] Module sở hữu từng resource cần thiết đã được link.
-- [ ] File properties, ResourceBundle và template đã được copy vào module output/JAR.
-- [ ] Không có --exclude-resources pattern loại nhầm resource.
-- [ ] jdk.localedata được thêm nếu cần dữ liệu locale mở rộng.
-- [ ] --include-locales chứa các locale mà ứng dụng phải hỗ trợ.
-- [ ] Các BCP 47 tags đã được kiểm thử trong runtime image.
-- [ ] ResourceBundle trả về bản dịch mong muốn.
-- [ ] NumberFormat, DateFormat, Collator hoặc Calendar được kiểm thử theo nghiệp vụ.
-- [ ] java --list-modules cho thấy các module cần thiết.
-- [ ] Ứng dụng chạy thành công bằng runtime image, không dựa vào JDK cài trên máy build.
+- [ ] Application modules and mandatory dependencies are present in the image.
+- [ ] Every module owning a required resource has been linked.
+- [ ] Properties files, `ResourceBundle`s, and templates were copied into the module output/JAR.
+- [ ] No `--exclude-resources` pattern accidentally removes needed resources.
+- [ ] `jdk.localedata` is added if extended locale data is needed.
+- [ ] `--include-locales` contains the locales the application must support.
+- [ ] BCP 47 tags have been tested inside the runtime image.
+- [ ] `ResourceBundle` returns expected translations.
+- [ ] `NumberFormat`, `DateFormat`, `Collator`, or `Calendar` are tested per business logic.
+- [ ] `java --list-modules` shows the required modules.
+- [ ] Application runs successfully using the runtime image without relying on a JDK installed on the build machine.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [Java SE 26 — jlink command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): tạo runtime image, root modules và các tùy chọn link.
-- [Java SE 26 API — ResourceBundle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): tra cứu bundle, locale và cơ chế fallback.
-- [Java SE 26 API — Locale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): locale identifiers và BCP 47 language tags.
-- [Java SE 26 API — NumberFormat](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): định dạng số theo locale.
-- [Java SE 26 — jdk.localedata module](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.localedata/module-summary.html): module cung cấp dữ liệu locale mở rộng.
+- [Java SE 26 — jlink command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): creating runtime images, root modules, and link options.
+- [Java SE 26 API — ResourceBundle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): bundle lookup, locales, and fallback mechanism.
+- [Java SE 26 API — Locale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): locale identifiers and BCP 47 language tags.
+- [Java SE 26 API — NumberFormat](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): locale-based number formatting.
+- [Java SE 26 — jdk.localedata module](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.localedata/module-summary.html): module providing extended locale data.

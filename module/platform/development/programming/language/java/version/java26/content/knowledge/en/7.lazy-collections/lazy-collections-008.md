@@ -1,20 +1,20 @@
-# Kiểm thử thứ tự truy cập, ngoại lệ và truy cập đồng thời
+# Testing access order, exceptions, and concurrent access
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Kiểm tra một phần tử của lazy list chỉ được tính khi index đó được truy cập.
-- Kiểm tra một giá trị của lazy map chỉ được tính khi key tương ứng được truy cập.
-- Phân biệt thứ tự gọi computing function với thứ tự duyệt của Map.
-- Kiểm thử hành vi khi computing function ném exception, trả về null hoặc gọi đệ quy.
-- Kiểm tra nhiều luồng truy cập cùng index/key và xác nhận một lần khởi tạo thành công.
-- Nhận biết các thao tác như `toString()`, `hashCode()`, `equals()`, `values()` và `entrySet()` có thể kích hoạt thêm phần tử.
-- Bật preview đúng cách và tránh đưa API chưa ổn định vào thư viện hoặc production nếu không chấp nhận rủi ro.
+- Verify that an element of a lazy list is computed only when that index is accessed.
+- Verify that a value of a lazy map is computed only when the corresponding key is accessed.
+- Distinguish the invocation order of the computing function from Map iteration order.
+- Test behavior when the computing function throws an exception, returns null, or recurses.
+- Test concurrent access from multiple threads on the same index/key and verify single successful initialization.
+- Recognize operations such as `toString()`, `hashCode()`, `equals()`, `values()`, and `entrySet()` that can trigger additional elements.
+- Enable preview properly and avoid shipping unstable APIs into libraries or production unless the risk is accepted.
 
-## 1. Phạm vi API cần kiểm thử
+## 1. Scope of APIs under test
 
-JDK 26 bổ sung hai factory method lazy cho Collections Framework:
+JDK 26 adds two lazy factory methods to the Collections Framework:
 
 ~~~java
 List.ofLazy(int size, IntFunction<? extends E> computingFunction)
@@ -25,19 +25,19 @@ Map.ofLazy(
 )
 ~~~
 
-Cả hai là **preview API** trong Java 26, thuộc `java.base`, không cần thêm module incubator. Chúng tạo collection không sửa đổi được:
+Both are **preview APIs** in Java 26, located in `java.base`, with no incubator module required. They create unmodifiable collections:
 
-- Lazy list có kích thước cố định. Mỗi index có một giá trị được tính riêng khi lần đầu truy cập index đó.
-- Lazy map nhận trước tập key. Mỗi value được tính riêng khi lần đầu truy cập key tương ứng.
-- Giá trị đã khởi tạo thành công được giữ lại; truy cập lại cùng index/key trả về giá trị đó.
-- Không cho phép phần tử hoặc value null. Nếu computing function trả null, thao tác truy cập ném `NullPointerException`.
-- Các phương thức thay đổi collection ném `UnsupportedOperationException`.
+- A lazy list has a fixed size. Each index has a value computed independently on first access to that index.
+- A lazy map receives a key set up front. Each value is computed independently on first access to the corresponding key.
+- Successfully initialized values are retained; re-accessing the same index/key returns that value.
+- Null elements or values are disallowed. If the computing function returns null, the access operation throws `NullPointerException`.
+- Collection-mutating methods throw `UnsupportedOperationException`.
 
-Đây là lazy theo từng phần tử hoặc từng key, không phải lazy cho toàn bộ collection. Tạo collection chưa làm mọi giá trị được tính. Kích thước list và tập key của map đã được xác định ngay lúc tạo.
+Laziness applies per element or per key, not to the whole collection at once. Creating the collection does not compute all values. List size and Map key set are fixed right at creation time.
 
-## 2. Kiểm thử thứ tự truy cập của List.ofLazy
+## 2. Testing access order of List.ofLazy
 
-Với list, `IntFunction` nhận index đang được truy cập. Có thể ghi nhận index trong một danh sách phụ để xác nhận thứ tự tính:
+For a list, `IntFunction` receives the index being accessed. You can record accessed indexes in a side list to verify computation order:
 
 ~~~java
 List<Integer> computedIndexes = new ArrayList<>();
@@ -57,27 +57,27 @@ assertEquals("value-3", values.get(3));
 assertEquals(List.of(3, 1), computedIndexes);
 ~~~
 
-Kết quả cho thấy:
+The output shows:
 
-1. Tạo list và gọi `size()` không tính phần tử.
-2. `get(3)` chỉ tính phần tử tại index 3.
-3. `get(1)` tính phần tử tại index 1.
-4. Gọi lại `get(3)` dùng kết quả đã lưu, không gọi function lần nữa.
+1. Creating the list and calling `size()` computes no elements.
+2. `get(3)` computes only the element at index 3.
+3. `get(1)` computes the element at index 1.
+4. Calling `get(3)` again uses the stored result without calling the function again.
 
-Mỗi index có vòng đời khởi tạo riêng. Việc index 3 đã được tính không làm index 0, 1, 2 hoặc 4 tự động được tính.
+Each index has an independent initialization lifecycle. Having computed index 3 does not automatically compute indexes 0, 1, 2, or 4.
 
-### Các trường hợp biên của index
+### Index boundary cases
 
-- Index hợp lệ nằm trong khoảng từ 0 đến `size() - 1`.
-- Index âm hoặc bằng/lớn hơn size làm `get(index)` ném `IndexOutOfBoundsException`.
-- Kích thước âm khi gọi `List.ofLazy` làm factory ném `IllegalArgumentException`.
-- List rỗng có size bằng 0 và không có index hợp lệ để truy cập.
+- Valid indexes lie between 0 and `size() - 1`.
+- A negative index or one greater than or equal to size causes `get(index)` to throw `IndexOutOfBoundsException`.
+- A negative size when calling `List.ofLazy` causes the factory to throw `IllegalArgumentException`.
+- An empty list has size 0 and no valid indexes to access.
 
-Không viết test dựa vào việc gọi index sai có làm computing function chạy hay không; index ngoài miền không đại diện cho một phần tử hợp lệ.
+Do not write tests asserting whether invalid indexes run the computing function; out-of-bounds indexes do not represent valid elements.
 
-## 3. Kiểm thử thứ tự truy cập của Map.ofLazy
+## 3. Testing access order of Map.ofLazy
 
-Lazy map nhận một `Set` các key đã biết trước. Function được gọi với key đang cần value:
+A lazy map receives a pre-defined `Set` of keys. The function is invoked with the key whose value is needed:
 
 ~~~java
 List<String> computedKeys = new ArrayList<>();
@@ -98,22 +98,22 @@ assertEquals("BETA", values.get("beta"));
 assertEquals(List.of("beta", "alpha"), computedKeys);
 ~~~
 
-Map chỉ tính value cho key được truy cập. Gọi lại `get("beta")` không gọi function lần nữa sau khi value của key đó đã khởi tạo thành công.
+The map computes values only for accessed keys. Calling `get("beta")` again does not re-invoke the function once that key's value has initialized successfully.
 
-Có thể kiểm tra key đã biết mà chưa đọc value:
+You can check a known key without reading its value:
 
 ~~~java
 assertTrue(values.containsKey("gamma"));
 assertFalse(computedKeys.contains("gamma"));
 ~~~
 
-Tập key được xác định khi tạo map; việc kiểm tra membership không đòi hỏi phải tạo value cho key. Nếu gọi `get()` với key không thuộc tập ban đầu, map không có mapping cho key đó và trả về `null`; computing function không được gọi để tự thêm key mới.
+The key set is fixed when the map is created; checking membership does not require creating a value for the key. Calling `get()` with a key absent from the initial set means the map has no mapping for it and returns `null`; the computing function is not called to dynamically add new keys.
 
-**Không kiểm tra thứ tự duyệt của Map bằng thứ tự Set đầu vào.** API của `Map.ofLazy` không cam kết encounter order của các mapping. Muốn kiểm tra thứ tự tính, gọi `get(key)` theo một chuỗi key xác định và ghi lại lời gọi function như ví dụ trên.
+**Do not test Map iteration order against the input Set order.** The `Map.ofLazy` API does not guarantee encounter order for mappings. To test computation order, call `get(key)` in a deterministic key sequence and record function invocations as shown above.
 
-## 4. Dùng counter để xác nhận mỗi phần tử chỉ tính một lần thành công
+## 4. Using counters to confirm each element computes successfully once
 
-Counter giúp phát hiện việc function bị gọi lại ngoài dự kiến:
+Counters help detect unexpected re-invocations of the function:
 
 ~~~java
 AtomicInteger[] calls = {
@@ -136,7 +136,7 @@ assertEquals(0, calls[1].get());
 assertEquals(1, calls[2].get());
 ~~~
 
-Với map, có thể dùng `ConcurrentHashMap` để lưu số lần gọi theo key:
+For maps, you can use `ConcurrentHashMap` to store per-key call counts:
 
 ~~~java
 ConcurrentHashMap<String, AtomicInteger> calls = new ConcurrentHashMap<>();
@@ -158,20 +158,20 @@ assertEquals(1, calls.get("A").get());
 assertEquals(1, calls.get("B").get());
 ~~~
 
-Trong các ví dụ này, counter chỉ ghi nhận function được gọi. Nó không phải một phần trạng thái của lazy collection. Khi test nhiều luồng, dùng counter thread-safe như `AtomicInteger` hoặc `ConcurrentHashMap`; `ArrayList` không thích hợp để nhiều supplier cùng ghi đồng thời vào một danh sách.
+In these examples, the counter only records function invocations. It is not part of the lazy collection's state. When testing multiple threads, use thread-safe counters like `AtomicInteger` or `ConcurrentHashMap`; `ArrayList` is unsuitable for multiple suppliers concurrently appending to one list.
 
-## 5. Kiểm thử khi computing function ném exception
+## 5. Testing when the computing function throws an exception
 
-Nếu function ném exception, exception được chuyển lại cho caller đang kích hoạt việc tính. Không có value nào được ghi nhận cho index/key đó. Một lần truy cập sau có thể chạy function lại.
+If the function throws an exception, the exception is propagated back to the caller triggering computation. No value is recorded for that index/key. A later access can run the function again.
 
-Ví dụ với list:
+List example:
 
 ~~~java
 AtomicInteger attempts = new AtomicInteger();
 
 List<String> values = List.ofLazy(1, index -> {
     if (attempts.incrementAndGet() == 1) {
-        throw new IllegalStateException("Nguồn dữ liệu tạm thời lỗi");
+        throw new IllegalStateException("Data source temporarily unavailable");
     }
     return "ready";
 });
@@ -183,18 +183,18 @@ assertEquals("ready", values.get(0));
 assertEquals(2, attempts.get());
 ~~~
 
-Lần đầu thất bại, nên index 0 chưa được khởi tạo. Lần thứ hai thử lại và thành công. Lần thứ ba lấy giá trị đã lưu.
+The first attempt fails, so index 0 is not initialized yet. The second attempt retries and succeeds. The third call retrieves the stored value.
 
-Điểm cần kiểm thử là **mỗi index/key được khởi tạo thành công tối đa một lần**. Không được hiểu thành function chỉ được gọi một lần trong mọi tình huống. Những lần thất bại có thể làm function chạy lại cho đến khi có một kết quả thành công.
+What must be tested is that **each index/key is initialized successfully at most once**. Do not misunderstand this as the function being called only once in all scenarios. Failed attempts can cause the function to run again until a successful result is produced.
 
-Với lazy map, semantics tương tự nhưng độc lập theo từng key:
+For a lazy map, semantics are identical but independent per key:
 
 ~~~java
 AtomicInteger attempts = new AtomicInteger();
 
 Map<String, String> values = Map.ofLazy(Set.of("config"), key -> {
     if (attempts.incrementAndGet() == 1) {
-        throw new IllegalStateException("Config chưa sẵn sàng");
+        throw new IllegalStateException("Config not ready");
     }
     return "loaded";
 });
@@ -204,11 +204,11 @@ assertEquals("loaded", values.get("config"));
 assertEquals(2, attempts.get());
 ~~~
 
-Không nên để function có side effect không thể lặp lại an toàn. Nếu lần đầu ghi dữ liệu nghiệp vụ rồi mới ném exception, lần truy cập sau có thể thực hiện side effect lần nữa. Hãy làm supplier idempotent, tách bước chuẩn bị khỏi bước commit hoặc có cơ chế chống thực hiện trùng.
+Do not put side effects in the function that cannot be safely repeated. If the first attempt writes business data and then throws an exception, a later access can execute that side effect again. Make suppliers idempotent, separate preparation from commit steps, or guard against duplicate execution.
 
-## 6. Kiểm thử trường hợp function trả null
+## 6. Testing when the function returns null
 
-Lazy list và lazy map không cho phép lưu null. Nếu function trả null, lần truy cập ném `NullPointerException` và giá trị không được ghi nhận. Lần sau có thể thử lại.
+Lazy list and lazy map do not allow storing null. If the function returns null, the access throws `NullPointerException` and no value is recorded. The next call can retry.
 
 ~~~java
 AtomicInteger attempts = new AtomicInteger();
@@ -225,7 +225,7 @@ assertEquals("available", values.get(0));
 assertEquals(2, attempts.get());
 ~~~
 
-Nếu nghiệp vụ cần phân biệt “đã tính và không có kết quả” với “chưa tính”, hãy dùng `Optional` làm kiểu phần tử:
+If business logic needs to distinguish "computed with no result" from "not yet computed", use `Optional` as the element type:
 
 ~~~java
 List<Optional<String>> values = List.ofLazy(
@@ -236,13 +236,13 @@ List<Optional<String>> values = List.ofLazy(
 );
 ~~~
 
-Ở đây collection không chứa null; `Optional.empty()` là một giá trị hợp lệ đã được khởi tạo.
+Here the collection contains no null; `Optional.empty()` is a valid initialized value.
 
-## 7. Kiểm thử truy cập đồng thời cùng index hoặc key
+## 7. Testing concurrent access on the same index or key
 
-Lazy collection bảo đảm function được gọi thành công tối đa một lần cho mỗi index/key, kể cả khi nhiều luồng cùng truy cập. Khi một phần tử đang được tính, các luồng cạnh tranh truy cập phần tử đó sẽ chờ cho đến khi việc tính hoàn tất hoặc kết thúc bất thường.
+Lazy collections guarantee the function is invoked successfully at most once per index/key, even under concurrent multi-threaded access. While an element is being computed, threads competing to access that element wait until computation completes or terminates abnormally.
 
-Ví dụ JUnit 5 kiểm tra hai luồng cùng lấy một index:
+JUnit 5 example testing two threads fetching the same index:
 
 ~~~java
 import java.util.List;
@@ -311,13 +311,13 @@ void sameListIndexIsSuccessfullyComputedOnlyOnce() throws Exception {
 }
 ~~~
 
-Hai task bắt đầu gần nhau và cùng gọi `get(0)`. Supplier được giữ lại bằng latch để tạo khoảng thời gian cạnh tranh. Sau khi cho supplier hoàn tất, cả hai future phải nhận cùng giá trị và counter bằng 1.
+Both tasks start close together and both call `get(0)`. The supplier is held with a latch to create a contention window. Once the supplier is released to finish, both futures must receive the same value and the counter must equal 1.
 
-Có thể viết test tương tự cho `Map.ofLazy`: dùng hai task cùng gọi `map.get("shared-key")`, một supplier có latch và counter; sau khi hoàn tất, cả hai phải nhận cùng value và function chỉ có một lần khởi tạo thành công.
+You can write an analogous test for `Map.ofLazy`: have two tasks both call `map.get("shared-key")`, with a latched supplier and a counter; once complete, both must receive the same value and the function must have only one successful initialization.
 
-### Kiểm thử nhiều index hoặc key khác nhau
+### Testing different indexes or keys
 
-Một điểm quan trọng khác là lazy collection tính riêng từng phần tử. Hai luồng truy cập hai index khác nhau không cần dùng chung một kết quả:
+Another important point is that lazy collections compute each element independently. Two threads accessing two different indexes do not share a single result:
 
 ~~~java
 AtomicInteger[] calls = {
@@ -331,17 +331,17 @@ List<String> values = List.ofLazy(2, index -> {
 });
 ~~~
 
-Chạy `values.get(0)` và `values.get(1)` trên hai luồng; sau khi cả hai hoàn tất, mỗi counter phải bằng 1. Không viết assertion rằng hai supplier bắt buộc chạy song song: API bảo đảm kết quả theo index/key, không hứa lịch thực thi hoặc tốc độ song song cụ thể.
+Run `values.get(0)` and `values.get(1)` on two threads; once both finish, each counter must equal 1. Do not write assertions requiring that two suppliers strictly execute in parallel: the API guarantees per-index/key results, not a specific execution schedule or parallel speedup.
 
-### Tránh test phụ thuộc thời gian hoặc trạng thái thread
+### Avoid timing- or thread-state-dependent tests
 
-Không dùng `Thread.sleep()` để suy luận rằng thread thứ hai chắc chắn đang bị block. Lịch chạy phụ thuộc scheduler và môi trường CI. Dùng `CountDownLatch`, `Future.get(timeout, unit)` và counter để tạo đồng bộ xác định. Timeout trong test chỉ là giới hạn để test không treo vô hạn; nó không phải timeout của API lazy collection.
+Do not use `Thread.sleep()` to infer that the second thread is definitely blocked. Scheduling depends on the OS scheduler and CI environment. Use `CountDownLatch`, `Future.get(timeout, unit)`, and counters for deterministic synchronization. The timeout in the test is solely a safeguard so the test does not hang indefinitely; it is not a timeout of the lazy collection API.
 
-## 8. Kiểm thử đệ quy cùng index hoặc key
+## 8. Testing recursion on the same index or key
 
-Nếu computing function gọi lại chính lazy collection để truy cập đúng index/key đang được tính, API ném `IllegalStateException`.
+If the computing function calls back into the same lazy collection to access the exact index/key currently being computed, the API throws `IllegalStateException`.
 
-Ví dụ với list:
+List example:
 
 ~~~java
 AtomicReference<List<String>> reference = new AtomicReference<>();
@@ -357,7 +357,7 @@ assertThrows(
 );
 ~~~
 
-Với map:
+Map example:
 
 ~~~java
 AtomicReference<Map<String, String>> reference = new AtomicReference<>();
@@ -373,38 +373,38 @@ assertThrows(
 );
 ~~~
 
-Đây là test hữu ích để phát hiện supplier tự phụ thuộc vào kết quả mà nó đang tạo. Nếu function truy cập một index/key khác, cần phân tích dependency graph riêng; tránh tạo chu trình gián tiếp giữa nhiều phần tử.
+This is a useful test to catch suppliers that depend on the very result they are producing. If the function accesses a different index/key, analyze the dependency graph separately; avoid creating indirect cycles across multiple elements.
 
-## 9. Các thao tác tưởng như chỉ quan sát cũng có thể khởi tạo phần tử
+## 9. Seemingly read-only operations can also initialize elements
 
-Không chỉ `get(index)` hoặc `get(key)` mới có thể kích hoạt tính toán. Một số thao tác duyệt hoặc biểu diễn collection cần đọc các giá trị bên trong.
+Not only `get(index)` or `get(key)` can trigger computation. Certain traversal or collection-representation operations need to read inner values.
 
-Với lazy list:
+For a lazy list:
 
-- `subList()` và `reversed()` tạo view vẫn giữ hành vi lazy.
-- `equals()`, `hashCode()` và `toString()` có thể kích hoạt một hoặc nhiều phần tử.
-- Duyệt iterator, stream hoặc chuyển sang array sẽ cần đọc các phần tử mà thao tác đó duyệt.
+- `subList()` and `reversed()` create views that preserve lazy behavior.
+- `equals()`, `hashCode()`, and `toString()` may trigger one or more elements.
+- Iterating via iterator, stream, or converting to an array needs to read the elements traversed by that operation.
 
-Với lazy map:
+For a lazy map:
 
-- `values()` và `entrySet()` là view có value lazy; đọc value của entry có thể kích hoạt function tương ứng.
-- `equals()`, `hashCode()` và `toString()` có thể kích hoạt một hoặc nhiều value.
-- Duyệt toàn bộ entries hoặc values có thể khiến nhiều key được khởi tạo.
+- `values()` and `entrySet()` are views with lazy values; reading an entry's value can trigger the corresponding function.
+- `equals()`, `hashCode()`, and `toString()` may trigger one or more values.
+- Iterating all entries or values can cause many keys to initialize.
 
-Ví dụ, đoạn log sau có thể làm nhiều phần tử được khởi tạo ngoài dự kiến:
+For example, the following log statements can initialize many elements unexpectedly:
 
 ~~~java
 logger.debug("Loaded items: {}", lazyItems);
 logger.debug("Configuration map: {}", lazyConfig);
 ~~~
 
-Nếu logger đánh giá đối số và gọi `toString()`, collection có thể tính nhiều phần tử. Trong code cần giữ lazy behavior, hãy log metadata như `size()` hoặc danh sách key thay vì stringify toàn bộ collection.
+If the logger evaluates arguments and invokes `toString()`, the collection may compute many elements. In code that needs to preserve lazy behavior, log metadata such as `size()` or the key list instead of stringifying the entire collection.
 
-Đừng viết test yêu cầu `toString()` phải khởi tạo đúng một phần tử hay theo một thứ tự cụ thể. Javadoc chỉ nói các Object methods có thể kích hoạt một hoặc nhiều phần tử; chi tiết số lượng và thứ tự không phải hợp đồng nên phụ thuộc.
+Do not write tests requiring `toString()` to initialize an exact single element or follow a specific order. The Javadoc states only that Object methods may trigger one or more elements; exact counts and order are not a contract to depend on.
 
-## 10. Kiểm tra giới hạn và tính không sửa đổi được
+## 10. Verifying boundaries and unmodifiability
 
-Lazy list và lazy map là collection không sửa đổi được. Các phép thay đổi như `add`, `set`, `remove`, `put` hoặc `clear` không được hỗ trợ và ném `UnsupportedOperationException`.
+Lazy list and lazy map are unmodifiable collections. Mutation operations such as `add`, `set`, `remove`, `put`, or `clear` are unsupported and throw `UnsupportedOperationException`.
 
 ~~~java
 List<String> list = List.ofLazy(2, i -> "v" + i);
@@ -417,72 +417,72 @@ assertThrows(UnsupportedOperationException.class, () -> list.set(0, "changed"));
 assertThrows(UnsupportedOperationException.class, () -> map.put("b", "new"));
 ~~~
 
-Collection không sửa đổi được không đồng nghĩa object được chứa bên trong là immutable sâu. Nếu function trả về một object mutable, caller vẫn có thể thay đổi trạng thái object đó. Hãy chọn giá trị bất biến hoặc quản lý quyền sửa đổi ở tầng ứng dụng.
+An unmodifiable collection does not imply objects stored inside are deeply immutable. If the function returns a mutable object, callers can still mutate that object's state. Choose immutable values or manage mutability at the application layer.
 
-Cả lazy list và lazy map đều không Serializable theo hợp đồng API JDK 26. Không dựa vào việc serialize để lưu trạng thái các phần tử đã khởi tạo.
+Neither lazy list nor lazy map is Serializable under the JDK 26 API contract. Do not rely on serialization to persist the state of already-initialized elements.
 
-## 11. Ma trận test cần có
+## 11. Essential test matrix
 
-| Nhóm kiểm thử | Lazy List | Lazy Map | Kỳ vọng |
+| Test group | Lazy List | Lazy Map | Expectation |
 |---|---|---|---|
-| Tạo collection | Tạo với size | Tạo với Set key | Chưa gọi computing function |
-| Truy cập lần đầu | `get(index)` | `get(key)` | Tính đúng một phần tử/key |
-| Truy cập lặp | Cùng index | Cùng key | Dùng lại kết quả |
-| Thứ tự truy cập | Ghi index | Ghi key | Khớp chuỗi gọi get trong test |
-| Truy cập phần khác | Index khác | Key khác | Tính độc lập |
-| Exception | Function ném lỗi | Function ném lỗi | Exception truyền tới caller; chưa ghi value |
-| Retry | Truy cập lại index lỗi | Truy cập lại key lỗi | Có thể tính lại và thành công |
-| Null | Function trả null | Function trả null | Ném NPE; không lưu null |
-| Đệ quy | Gọi lại cùng index | Gọi lại cùng key | Ném IllegalStateException |
-| Đồng thời | Nhiều thread cùng index | Nhiều thread cùng key | Một lần khởi tạo thành công; cùng kết quả |
-| Object methods | equals/hashCode/toString | equals/hashCode/toString | Có thể kích hoạt phần tử/value |
-| Mutator | add/set/remove | put/remove/clear | UnsupportedOperationException |
+| Collection creation | Create with size | Create with key Set | Computing function not yet called |
+| First access | `get(index)` | `get(key)` | Computes exact element/key |
+| Repeated access | Same index | Same key | Reuses result |
+| Access order | Record index | Record key | Matches `get` call sequence in test |
+| Accessing another slot | Different index | Different key | Computed independently |
+| Exception | Function throws error | Function throws error | Exception propagated to caller; no value recorded |
+| Retry | Re-access failed index | Re-access failed key | Can recompute and succeed |
+| Null | Function returns null | Function returns null | Throws NPE; null not stored |
+| Recursion | Re-calls same index | Re-calls same key | Throws IllegalStateException |
+| Concurrency | Multiple threads, same index | Multiple threads, same key | Single successful initialization; same result |
+| Object methods | equals/hashCode/toString | equals/hashCode/toString | May trigger elements/values |
+| Mutators | add/set/remove | put/remove/clear | UnsupportedOperationException |
 
-## 12. Chạy test với JDK 26 preview
+## 12. Running tests with JDK 26 preview
 
-`List.ofLazy` và `Map.ofLazy` là preview API trong JDK 26. Để biên dịch và chạy test, dùng đúng JDK 26 và bật preview cho cả compiler lẫn runtime.
+`List.ofLazy` and `Map.ofLazy` are preview APIs in JDK 26. To compile and run tests, use JDK 26 and enable preview for both compiler and runtime.
 
-Với mã nguồn Java độc lập:
+For standalone Java source code:
 
 ~~~bash
 javac --release 26 --enable-preview -d out LazyCollectionsExample.java
 java --enable-preview -cp out LazyCollectionsExample
 ~~~
 
-Với JUnit, cấu hình tương đương ở build tool:
+With JUnit, apply the equivalent build-tool configuration:
 
-- Compiler dùng release 26 và `--enable-preview`.
-- JVM chạy test cũng nhận `--enable-preview`.
-- Test runtime dùng đúng JDK 26.
-- Ghi lại vendor và build JDK khi chạy CI.
+- Compiler uses release 26 and `--enable-preview`.
+- Test-runner JVM also receives `--enable-preview`.
+- Test runtime uses JDK 26.
+- Record the JDK vendor and build in CI runs.
 
-Không chỉ bật preview lúc compile. Nếu runtime không bật preview, class có sử dụng preview API có thể không chạy được. Preview gắn với release cụ thể; không giả định class được biên dịch cho preview JDK 26 sẽ chạy trên một release khác.
+Do not enable preview only at compile time. If the runtime does not enable preview, classes using preview APIs may fail to run. Preview features are tied to a specific release; do not assume classes compiled for JDK 26 preview will run on another release.
 
-## 13. Đọc kết quả test và đưa ra quyết định
+## 13. Interpreting test results and making decisions
 
-Một test đúng nên kiểm tra hợp đồng API thay vì kiểm tra chi tiết implementation:
+A sound test should verify the API contract rather than implementation details:
 
-- Dùng counter để xác nhận số lần khởi tạo thành công cho từng index/key.
-- Dùng chuỗi truy cập rõ ràng để xác nhận thứ tự gọi function.
-- Dùng latch để tạo cạnh tranh giữa các luồng và future timeout để ngăn test treo.
-- Kiểm tra exception truyền đến caller và lần truy cập sau có thể thử lại.
-- Không khẳng định thứ tự duyệt của Map.
-- Không khẳng định số phần tử cụ thể được khởi tạo bởi `toString()`, `hashCode()` hoặc `equals()`.
-- Không dùng test timing để suy luận supplier chạy song song hay tuần tự.
+- Use counters to confirm the count of successful initializations per index/key.
+- Use explicit access sequences to confirm function invocation order.
+- Use latches to create thread contention and future timeouts to prevent test hangs.
+- Verify exceptions propagate to callers and subsequent accesses can retry.
+- Do not assert Map iteration order.
+- Do not assert the exact number of elements initialized by `toString()`, `hashCode()`, or `equals()`.
+- Do not use timing tests to infer whether suppliers run in parallel or sequentially.
 
-Nếu test cho thấy một phần tử bị tính lại sau khi đã thành công, hãy thu nhỏ test để kiểm tra liệu thực tế lần đầu có ném exception hoặc trả null hay không. Nếu nhiều luồng cùng truy cập, xác nhận chúng đang dùng cùng một lazy collection instance và cùng index/key.
+If a test shows an element recomputing after already succeeding, shrink the test to check whether the first run actually threw an exception or returned null. Under multi-threaded access, confirm all threads share the exact same lazy collection instance and the exact same index/key.
 
-## 14. Trạng thái và phạm vi sử dụng
+## 14. Status and scope of use
 
-`List.ofLazy` và `Map.ofLazy` là preview API của Java 26, không phải API Java SE ổn định. Có thể dùng chúng để thử nghiệm và đánh giá mô hình lazy per-element/per-key trên JDK 26. Trước khi sử dụng trong production hoặc public library, kiểm tra trạng thái API trên JDK đích và khả năng chấp nhận phụ thuộc preview của dự án.
+`List.ofLazy` and `Map.ofLazy` are Java 26 preview APIs, not stable Java SE APIs. You can use them to experiment with and evaluate the per-element/per-key lazy model on JDK 26. Before using them in production or public libraries, verify API status on the target JDK and the project's willingness to accept a preview dependency.
 
-Các nguyên tắc kiểm thử trong bài vẫn có giá trị cho bất kỳ abstraction memoization/lazy collection nào: tách trạng thái chưa tính, đang tính, đã thành công và thất bại; kiểm tra retry; kiểm tra cạnh tranh; không để các thao tác quan sát kích hoạt công việc tốn kém ngoài ý muốn.
+The testing principles in this lesson remain valuable for any memoization/lazy collection abstraction: separate uncomputed, computing, succeeded, and failed states; test retries; test contention; and prevent observation operations from accidentally triggering expensive work.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử lazy collection cần theo dõi từng index của list hoặc từng key của map. Tạo collection không gọi computing function; lần truy cập đầu khởi tạo giá trị tương ứng; truy cập lặp dùng lại kết quả thành công. Exception và null không ghi value nên lần sau có thể thử lại; nhiều luồng cùng index/key chỉ có một lần khởi tạo thành công và các luồng cạnh tranh chờ kết quả. Cần chú ý các view và Object methods có thể kích hoạt thêm giá trị, đồng thời không giả định thứ tự duyệt của Map. Trên JDK 26, cả `List.ofLazy` và `Map.ofLazy` đều là preview API, nên phải bật preview ở cả compile và runtime.
+Testing lazy collections requires tracking each list index or each map key individually. Creating the collection does not invoke the computing function; the first access initializes the corresponding value; repeated accesses reuse the successful result. Exceptions and nulls record no value so subsequent calls can retry; multiple threads accessing the same index/key perform at most one successful initialization while competing threads wait for the result. Watch out for views and Object methods that can trigger extra values, and never assume Map iteration order. On JDK 26, both `List.ofLazy` and `Map.ofLazy` are preview APIs, so preview must be enabled at both compile and run time.
 
-## Tài liệu tham khảo
+## References
 
 - [Java 26 API – List.ofLazy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html)
 - [Java 26 API – Map.ofLazy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html)

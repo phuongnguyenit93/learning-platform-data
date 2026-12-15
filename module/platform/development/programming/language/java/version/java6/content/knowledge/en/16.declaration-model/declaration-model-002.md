@@ -1,29 +1,29 @@
-# Element, TypeElement, ExecutableElement và VariableElement trong mô hình khai báo Java
+# Element, TypeElement, ExecutableElement, and VariableElement in the Java Declaration Model
 
-## 1. Mục tiêu: đọc khai báo Java ngay tại thời điểm biên dịch
+## 1. Goal: Reading Java Declarations at Compile Time
 
-Annotation processor và các công cụ phân tích Java thường cần tìm class, method, field hoặc parameter khi source **chưa được tạo thành bytecode**. Reflection (`java.lang.reflect`) hoạt động trên class đã nạp, nên không thay thế được mô hình khai báo của compiler.
+Annotation processors and Java analysis tools often need to inspect classes, methods, fields, or parameters before the source **has been compiled into bytecode**. Reflection (`java.lang.reflect`) operates on loaded classes and therefore cannot replace the compiler's declaration model.
 
-JDK cung cấp **Java Language Model API** trong module `java.compiler`, gồm:
-- `javax.lang.model.element`: mô tả **khai báo** trong source/classfile/module, ví dụ package, class, method, parameter, field, annotation, type parameter.
-- `javax.lang.model.type`: mô tả **kiểu dữ liệu** của những khai báo và lần sử dụng kiểu, ví dụ `int`, `String`, `List<String>`, array, type variable hoặc wildcard.
-- `javax.lang.model.util`: cung cấp `Elements`, `Types`, `ElementFilter` giúp tìm kiếm, so sánh và lọc các đối tượng model.
-- `javax.annotation.processing`: cung cấp `AbstractProcessor`, `RoundEnvironment`, `ProcessingEnvironment` để processor khám phá và xử lý model qua các round.
+The JDK provides the **Java Language Model API** in module `java.compiler`, consisting of:
+- `javax.lang.model.element`: describes **declarations** in source/classfile/module, such as packages, classes, methods, parameters, fields, annotations, and type parameters.
+- `javax.lang.model.type`: describes the **data types** of those declarations and type usages, such as `int`, `String`, `List<String>`, arrays, type variables, or wildcards.
+- `javax.lang.model.util`: provides `Elements`, `Types`, and `ElementFilter` to search, compare, and filter model objects.
+- `javax.annotation.processing`: provides `AbstractProcessor`, `RoundEnvironment`, and `ProcessingEnvironment` so processors can discover and handle the model across rounds.
 
-Bốn interface chính:
+Four primary interfaces:
 
-| Interface | Diễn giải | Ví dụ |
+| Interface | Description | Example |
 | --- | --- | --- |
-| `Element` | Interface gốc biểu diễn một **phần tử khai báo** | Một class, field, method, parameter, package. |
-| `TypeElement` | Khai báo kiểu class/interface/enum/annotation/record | `class Box<T>`, `interface Service`, `record Point`. |
-| `ExecutableElement` | Khai báo method/constructor hoặc executable declaration theo model | `get()`, `Box(T value)`. |
-| `VariableElement` | Khai báo field, parameter, enum constant hoặc loại biến phù hợp | `private T value`, parameter `U input`. |
+| `Element` | Root interface representing a **declared element** | A class, field, method, parameter, package. |
+| `TypeElement` | Type declaration of a class/interface/enum/annotation/record | `class Box<T>`, `interface Service`, `record Point`. |
+| `ExecutableElement` | Declaration of a method/constructor or modeled executable declaration | `get()`, `Box(T value)`. |
+| `VariableElement` | Declaration of a field, parameter, enum constant, or applicable variable kind | `private T value`, parameter `U input`. |
 
-Nhớ hai nguyên tắc: **Element mô tả nơi khai báo**, còn **TypeMirror mô tả kiểu**; và tất cả `TypeElement`/`ExecutableElement`/`VariableElement` đều là `Element` nhưng không phải mọi `Element` đều thuộc ba nhóm ấy.
+Remember two principles: **Element describes where something is declared**, whereas **TypeMirror describes the type**; and all `TypeElement`/`ExecutableElement`/`VariableElement` instances are `Element`s, though not every `Element` belongs to those three groups.
 
-## 2. Ví dụ ánh xạ source sang mô hình
+## 2. Example Mapping Source to the Model
 
-Xét source Java 17+:
+Consider Java 17+ source code:
 
 ```java
 package demo;
@@ -45,15 +45,15 @@ public class Box<T> {
 }
 ```
 
-Compiler biểu diễn:
-- `Box` là **`TypeElement`**, `getKind() == ElementKind.CLASS`.
-- `value` (field) là **`VariableElement`**, `getKind() == ElementKind.FIELD`.
-- `Box(T value)` là **`ExecutableElement`**, `getKind() == ElementKind.CONSTRUCTOR`.
-- `get` và `echo` là **`ExecutableElement`**, `getKind() == ElementKind.METHOD`.
-- `value` (constructor parameter) và `input` (method parameter) đều là **`VariableElement`**, `getKind() == ElementKind.PARAMETER`, tách biệt với field có cùng tên.
-- `T` và `U` **được khai báo bởi `TypeParameterElement`**; khi dùng làm type của field, parameter hoặc return, chúng được thể hiện dưới dạng `TypeMirror` thuộc type variable, **không phải `TypeElement`**.
+The compiler represents it as:
+- `Box` is a **`TypeElement`**, `getKind() == ElementKind.CLASS`.
+- `value` (field) is a **`VariableElement`**, `getKind() == ElementKind.FIELD`.
+- `Box(T value)` is an **`ExecutableElement`**, `getKind() == ElementKind.CONSTRUCTOR`.
+- `get` and `echo` are **`ExecutableElement`s**, `getKind() == ElementKind.METHOD`.
+- `value` (constructor parameter) and `input` (method parameter) are both **`VariableElement`s**, `getKind() == ElementKind.PARAMETER`, distinct from the field with the same name.
+- `T` and `U` are **declared by `TypeParameterElement`**; when used as the type of a field, parameter, or return type, they are represented as a `TypeMirror` of type variable kind, **not a `TypeElement`**.
 
-Sơ đồ rút gọn:
+Summary diagram:
 
 ```text
                         Element
@@ -67,32 +67,32 @@ Sơ đồ rút gọn:
           |
      getEnclosedElements()
           |
-    các khai báo trực tiếp
+    direct declarations
 
-Các Element khác: PackageElement, ModuleElement,
+Other Elements: PackageElement, ModuleElement,
 TypeParameterElement, RecordComponentElement ...
 ```
 
-**Bẫy thường gặp:** nếu processor lấy một `Element` từ `RoundEnvironment.getElementsAnnotatedWith(...)` rồi ép sang `TypeElement` mà không kiểm tra kind, nó sẽ lỗi khi annotation được đặt trên method hoặc field.
+**Common pitfall:** if a processor retrieves an `Element` from `RoundEnvironment.getElementsAnnotatedWith(...)` and casts it to `TypeElement` without checking its kind, it will fail when the annotation is placed on a method or field.
 
-## 3. Element: giao diện chung cho mọi khai báo
+## 3. Element: Common Interface for All Declarations
 
-`Element` cung cấp các thao tác nền tảng:
+`Element` provides foundational operations:
 
-| API | Kết quả và cách dùng |
+| API | Result and usage |
 | --- | --- |
-| `getKind()` | `ElementKind` phân loại khai báo. Nên kiểm tra trước khi cast. |
-| `getSimpleName()` | Tên đơn giản; không phải tên duy nhất trong toàn dự án. |
-| `getEnclosingElement()` | Phần tử chứa nó trực tiếp: parameter thuộc method; field thuộc class. |
-| `getEnclosedElements()` | Các khai báo được bao trong element, **không phải toàn bộ member kế thừa**. |
-| `getModifiers()` | Modifier như `PUBLIC`, `PRIVATE`, `STATIC`, `FINAL`… |
-| `getAnnotationMirrors()` | Những annotation mirror phù hợp với model. |
-| `asType()` | `TypeMirror` tương ứng, không phải `TypeElement`. |
-| `accept(visitor, data)` | Điều hướng qua `ElementVisitor`. |
+| `getKind()` | `ElementKind` classifying the declaration. Should be checked before casting. |
+| `getSimpleName()` | Simple name; not unique across the entire project. |
+| `getEnclosingElement()` | Directly enclosing element: a parameter belongs to a method; a field belongs to a class. |
+| `getEnclosedElements()` | Declarations enclosed within the element, **not all inherited members**. |
+| `getModifiers()` | Modifiers such as `PUBLIC`, `PRIVATE`, `STATIC`, `FINAL`... |
+| `getAnnotationMirrors()` | Annotation mirrors matching the model. |
+| `asType()` | Corresponding `TypeMirror`, not a `TypeElement`. |
+| `accept(visitor, data)` | Dispatches via `ElementVisitor`. |
 
-**`ElementKind`** là công cụ phân loại đáng tin:
+**`ElementKind`** is a reliable classification tool:
 
-| `ElementKind` | Loại model | Source điển hình |
+| `ElementKind` | Model interface | Typical source |
 | --- | --- | --- |
 | `CLASS` | `TypeElement` | `class Foo {}` |
 | `INTERFACE` | `TypeElement` | `interface Foo {}` |
@@ -104,17 +104,17 @@ TypeParameterElement, RecordComponentElement ...
 | `FIELD` | `VariableElement` | `private int count;` |
 | `PARAMETER` | `VariableElement` | `void run(int x)` |
 | `ENUM_CONSTANT` | `VariableElement` | `Mode.A` |
-| `TYPE_PARAMETER` | `TypeParameterElement` | `T` ở `class Box<T>` |
-| `RECORD_COMPONENT` | `RecordComponentElement` | `int x` ở record `Point` |
+| `TYPE_PARAMETER` | `TypeParameterElement` | `T` in `class Box<T>` |
+| `RECORD_COMPONENT` | `RecordComponentElement` | `int x` in record `Point` |
 | `PACKAGE` | `PackageElement` | `package demo;` |
 | `MODULE` | `ModuleElement` | `module app { ... }` |
 
-Đây là các kind phổ biến chứ không phải danh sách trọn vẹn. Mô hình hiện đại còn có các loại biến và initializer phù hợp từng ngữ cảnh. Đối với code tương thích Java 17+, đừng bỏ qua `RECORD` và `RECORD_COMPONENT`.
+These are common kinds, not an exhaustive list. The modern model also includes variable and initializer kinds depending on context. For Java 17+-compatible code, do not overlook `RECORD` and `RECORD_COMPONENT`.
 
-Một đoạn kiểm tra kiểu an toàn:
+A safe type-checking snippet:
 
 ```java
-Element element = /* được compiler/processor cung cấp */;
+Element element = /* provided by compiler/processor */;
 
 if (element instanceof TypeElement type) {
     System.out.println(type.getQualifiedName());
@@ -124,24 +124,24 @@ if (element instanceof TypeElement type) {
 }
 ```
 
-Đây là snippet trong phương thức có import `javax.lang.model.element.*`. Nếu dùng `instanceof TypeElement`, nó bao gồm class, interface, enum, record và annotation types, không chỉ `CLASS`.
+This is a snippet inside a method with `javax.lang.model.element.*` imported. Using `instanceof TypeElement` covers class, interface, enum, record, and annotation types, not just `CLASS`.
 
-## 4. TypeElement: class/interface/enum/record/annotation được khai báo
+## 4. TypeElement: Declared Class/Interface/Enum/Record/Annotation
 
-`TypeElement` kế thừa `Element`, dùng để quan sát một khai báo kiểu.
+`TypeElement` extends `Element` and is used to inspect a type declaration.
 
-Các phương thức quan trọng:
-- `getQualifiedName()`: tên đầy đủ của top-level/member type theo mô hình, ví dụ `demo.Box`; không giả định local/anonymous type có qualified name không rỗng.
-- `getSimpleName()`: tên ngắn như `Box`.
+Key methods:
+- `getQualifiedName()`: qualified name of a top-level/member type according to the model, e.g., `demo.Box`; do not assume local/anonymous types have a non-empty qualified name.
+- `getSimpleName()`: simple name such as `Box`.
 - `getNestingKind()`: `TOP_LEVEL`, `MEMBER`, `LOCAL`, `ANONYMOUS`.
-- `getTypeParameters()`: danh sách `TypeParameterElement` của kiểu generic, ví dụ `T` trong `Box<T>`.
-- `getSuperclass()`: `TypeMirror` của superclass trực tiếp khi có.
-- `getInterfaces()`: các `TypeMirror` của interface được khai báo trực tiếp.
-- `getEnclosedElements()`: field, constructor, method, nested class… khai báo trực tiếp.
-- `getRecordComponents()`: record components (`RecordComponentElement`), với kiểu record.
-- `getPermittedSubclasses()`: `TypeMirror` của các kiểu được phép trong sealed hierarchy, khi phù hợp.
+- `getTypeParameters()`: list of `TypeParameterElement` for generic types, e.g., `T` in `Box<T>`.
+- `getSuperclass()`: `TypeMirror` of the direct superclass when applicable.
+- `getInterfaces()`: `TypeMirror`s of directly declared interfaces.
+- `getEnclosedElements()`: directly declared fields, constructors, methods, nested classes...
+- `getRecordComponents()`: record components (`RecordComponentElement`), for record types.
+- `getPermittedSubclasses()`: `TypeMirror`s of permitted types in a sealed hierarchy, when applicable.
 
-Ví dụ:
+Example:
 
 ```java
 package demo;
@@ -153,11 +153,11 @@ final class Circle implements Shape {}
 final class Square implements Shape {}
 ```
 
-Cả ba kiểu là `TypeElement`; `Shape.getKind()` là `INTERFACE`, còn `Shape.getPermittedSubclasses()` cung cấp các thông tin kiểu tương ứng (dạng `TypeMirror`), **không phải `List<TypeElement>`** để cast trực tiếp.
+All three types are `TypeElement`s; `Shape.getKind()` is `INTERFACE`, and `Shape.getPermittedSubclasses()` provides the corresponding type information (as `TypeMirror`), **not a `List<TypeElement>`** to cast directly.
 
-### 4.1. Tên đơn giản, qualified name và binary name
+### 4.1. Simple Name, Qualified Name, and Binary Name
 
-Với khai báo nested type:
+Given a nested type declaration:
 
 ```java
 package demo;
@@ -167,33 +167,33 @@ public class Outer {
 }
 ```
 
-`Inner` là `TypeElement` có:
+`Inner` is a `TypeElement` with:
 - Simple name: `Inner`.
 - Qualified name: `demo.Outer.Inner`.
-- Binary name thường dùng cho bytecode/class loader: `demo.Outer$Inner`.
+- Binary name typically used by bytecode/class loaders: `demo.Outer$Inner`.
 
-Nếu cần binary name, sử dụng `Elements.getBinaryName(TypeElement)` thay vì tự sửa chuỗi qualified name. Điều này càng quan trọng với nested/local types hoặc khi sinh resource/class name.
+If you need the binary name, use `Elements.getBinaryName(TypeElement)` instead of manually modifying the qualified name string. This is especially important for nested/local types or when generating resource/class names.
 
-### 4.2. Member trực tiếp khác member kế thừa
+### 4.2. Direct Members vs. Inherited Members
 
-`getEnclosedElements()` chỉ phản ánh khai báo nằm trực tiếp bên trong type. Ví dụ class có `getName()` nhưng kế thừa `toString()` từ `Object`: không nên kỳ vọng `getEnclosedElements()` của class chứa khai báo `Object.toString()`. Nếu bài toán cần các member được kế thừa theo model, sử dụng `Elements.getAllMembers(type)`.
+`getEnclosedElements()` reflects only declarations nested directly inside the type. For example, a class has `getName()` but inherits `toString()` from `Object`: do not expect `getEnclosedElements()` of the class to include the `Object.toString()` declaration. If your problem requires inherited members according to the model, use `Elements.getAllMembers(type)`.
 
-## 5. ExecutableElement: chữ ký method và constructor
+## 5. ExecutableElement: Method and Constructor Signatures
 
-`ExecutableElement` biểu diễn khai báo method/constructor và các executable declarations khác mà language model hỗ trợ.
+`ExecutableElement` represents method/constructor declarations and other executable declarations supported by the language model.
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getParameters()` | `List<? extends VariableElement>` của tham số. |
-| `getReturnType()` | `TypeMirror` của kiểu trả về. |
-| `getThrownTypes()` | `TypeMirror` của các exception type trong `throws`. |
-| `getTypeParameters()` | Các `TypeParameterElement` của method/constructor generic. |
-| `isVarArgs()` | Có khai báo biến đối số (`...`) hay không. |
-| `getDefaultValue()` | `AnnotationValue` default của member annotation type nếu có. |
-| `getReceiverType()` | Receiver type trong các ngữ cảnh phù hợp. |
-| `asType()` | `TypeMirror` của executable, thường thuộc `ExecutableType`. |
+| `getParameters()` | `List<? extends VariableElement>` of parameters. |
+| `getReturnType()` | `TypeMirror` of the return type. |
+| `getThrownTypes()` | `TypeMirror`s of exception types in `throws`. |
+| `getTypeParameters()` | `TypeParameterElement`s of a generic method/constructor. |
+| `isVarArgs()` | Whether varargs (`...`) is declared. |
+| `getDefaultValue()` | Default `AnnotationValue` of an annotation type member, if any. |
+| `getReceiverType()` | Receiver type in applicable contexts. |
+| `asType()` | `TypeMirror` of the executable, usually an `ExecutableType`. |
 
-Ví dụ method generic:
+Generic method example:
 
 ```java
 public <N extends Number> int convert(N input)
@@ -202,9 +202,9 @@ public <N extends Number> int convert(N input)
 }
 ```
 
-Ở đây `convert` là `ExecutableElement`, `getReturnType()` biểu diễn primitive `int`, `getParameters()` chứa một `VariableElement input`, `getTypeParameters()` chứa một `TypeParameterElement N` và `getThrownTypes()` chứa kiểu `IllegalArgumentException`.
+Here `convert` is an `ExecutableElement`, `getReturnType()` represents the primitive `int`, `getParameters()` contains one `VariableElement` `input`, `getTypeParameters()` contains one `TypeParameterElement` `N`, and `getThrownTypes()` contains the `IllegalArgumentException` type.
 
-Constructor có kind `CONSTRUCTOR` dù cũng là `ExecutableElement`. Đừng suy luận loại chỉ bằng cách so sánh `getSimpleName()` với tên class; dùng `getKind()`. Với method annotation type:
+A constructor has kind `CONSTRUCTOR` even though it is also an `ExecutableElement`. Do not infer its kind merely by comparing `getSimpleName()` to the class name; use `getKind()`. For an annotation type method:
 
 ```java
 @interface Label {
@@ -212,26 +212,26 @@ Constructor có kind `CONSTRUCTOR` dù cũng là `ExecutableElement`. Đừng su
 }
 ```
 
-`value()` là method-like executable declaration, `getDefaultValue()` trả mô hình `AnnotationValue` cho `"ok"`. Nó không phải field có tên `value`.
+`value()` is a method-like executable declaration, and `getDefaultValue()` returns the `AnnotationValue` model for `"ok"`. It is not a field named `value`.
 
-**Giới hạn của model:** `ExecutableElement` mô tả signature, annotations và modifiers, **không phải AST của mọi câu lệnh bên trong method body**. Muốn phân tích statement/expression phải dùng parser/compiler tree API thích hợp.
+**Model limitation:** `ExecutableElement` describes the signature, annotations, and modifiers, **not the AST of every statement inside the method body**. Analyzing statements/expressions requires an appropriate parser/compiler tree API.
 
-## 6. VariableElement: field, parameter và enum constant
+## 6. VariableElement: Fields, Parameters, and Enum Constants
 
-Các kind phổ biến của `VariableElement`:
-- `FIELD`: field khai báo trong class/interface.
-- `PARAMETER`: parameter của method/constructor.
+Common kinds of `VariableElement`:
+- `FIELD`: field declared in a class/interface.
+- `PARAMETER`: method/constructor parameter.
 - `ENUM_CONSTANT`: enum constant.
-- `LOCAL_VARIABLE`, `EXCEPTION_PARAMETER`, `RESOURCE_VARIABLE` và các trường hợp khác có thể được language model biểu diễn trong ngữ cảnh tương ứng.
+- `LOCAL_VARIABLE`, `EXCEPTION_PARAMETER`, `RESOURCE_VARIABLE`, and other cases that may be represented by the language model in appropriate contexts.
 
-Thường dùng:
-- `getSimpleName()` để đọc tên khai báo.
-- `asType()` để đọc **`TypeMirror` của kiểu**.
-- `getModifiers()` để đọc thuộc tính visibility/final/static…
-- `getEnclosingElement()` để xác định class hay executable chứa biến.
-- `getConstantValue()` khi cần giá trị compile-time constant (nếu đủ điều kiện), nếu không trả `null`.
+Commonly used:
+- `getSimpleName()` to read the declaration name.
+- `asType()` to read the **`TypeMirror` of its type**.
+- `getModifiers()` to read visibility/final/static... attributes.
+- `getEnclosingElement()` to determine the class or executable containing the variable.
+- `getConstantValue()` when the compile-time constant value is needed (if eligible), otherwise returning `null`.
 
-Ví dụ:
+Example:
 
 ```java
 public class Config {
@@ -244,17 +244,17 @@ public class Config {
 }
 ```
 
-`MAX` là `VariableElement FIELD` có `getConstantValue()` trả `Integer` giá trị 12. Field `current` cũng là `FIELD` nhưng không phải compile-time constant nên `getConstantValue()` trả null, dù `final`. Tham số constructor `current` là một `VariableElement PARAMETER` **khác** field, dù tên giống nhau.
+`MAX` is a `VariableElement` `FIELD` whose `getConstantValue()` returns an `Integer` with value 12. The field `current` is also a `FIELD` but is not a compile-time constant, so `getConstantValue()` returns null even though it is `final`. The constructor parameter `current` is a **different** `VariableElement` `PARAMETER` from the field, despite having the same name.
 
-Không dùng `getConstantValue() == null` để kết luận một biến “chưa gán giá trị”: null ở đây phản ánh điều kiện *compile-time constant*, không phải phân tích definite assignment.
+Do not use `getConstantValue() == null` to conclude that a variable "has not been assigned a value": null here reflects the *compile-time constant* condition, not definite assignment analysis.
 
-### RecordComponentElement khác VariableElement
+### RecordComponentElement Differs from VariableElement
 
-`record Point(int x, int y) {}` là một `TypeElement` có kind `RECORD`. Hai thành phần `x`, `y` được mô hình hóa thành **`RecordComponentElement`** (lấy qua `TypeElement.getRecordComponents()`), không phải trực tiếp thành `VariableElement`. Compiler còn mô hình hóa field và accessor liên quan đến record, nhưng validator cho record component phải xử lý đúng loại khai báo riêng này.
+`record Point(int x, int y) {}` is a `TypeElement` of kind `RECORD`. The two components `x` and `y` are modeled as **`RecordComponentElement`** (obtained via `TypeElement.getRecordComponents()`), not directly as `VariableElement`. The compiler also models fields and accessors associated with the record, but a validator for record components must handle this distinct declaration kind properly.
 
-## 7. Ví dụ đầy đủ Java 17+: compiler và processor đọc model
+## 7. Complete Java 17+ Example: Compiler and Processor Reading the Model
 
-Chương trình sau không cần thư viện bên ngoài. Nó tạo source của `demo.Box<T>` trong bộ nhớ, yêu cầu `JavaCompiler` chạy một annotation processor và in tên/kind/type của các khai báo.
+The following program requires no external libraries. It creates the source for `demo.Box<T>` in memory, instructs `JavaCompiler` to run an annotation processor, and prints the name/kind/type of the declarations.
 
 ### 7.1. File ElementModelDemo.java
 
@@ -417,16 +417,16 @@ public final class ElementModelDemo {
 }
 ```
 
-### 7.2. Chạy và kết quả
+### 7.2. Run and Output
 
-Lưu `ElementModelDemo.java` bằng UTF-8, dùng JDK 17 trở lên:
+Save `ElementModelDemo.java` as UTF-8, using JDK 17 or later:
 
 ```bash
 javac ElementModelDemo.java
 java ElementModelDemo
 ```
 
-Stdout chính xác với javac dùng trong thử nghiệm:
+Exact stdout with the `javac` used in testing:
 
 ```text
 type=demo.Box kind=CLASS
@@ -439,20 +439,20 @@ success=true
 errors=0
 ```
 
-Diễn giải:
-1. `TypeElement.getQualifiedName()` cho `demo.Box` và kind `CLASS`.
-2. `TypeElement.getTypeParameters()` chứa khai báo `T`.
-3. Constructor và hai method được nhận diện bằng `ExecutableElement`; mỗi parameter qua `VariableElement.asType()`.
-4. Field `value` là `VariableElement` kiểu `T`.
-5. `echo` có type parameter riêng `U`, dùng cho return và parameter.
-6. `-proc:only` chạy annotation processor mà không tạo output class cho `demo.Box`. Code chủ động đăng ký processor bằng `setProcessors`, không phụ thuộc SPI tự động.
-7. Các dòng member được sắp xếp trước khi in. Đây là ví dụ output có kiểm soát; với compiler/model khác, chi tiết thành viên tổng hợp hoặc chuỗi `TypeMirror.toString()` có thể khác.
+Explanation:
+1. `TypeElement.getQualifiedName()` gives `demo.Box` and kind `CLASS`.
+2. `TypeElement.getTypeParameters()` contains the declaration `T`.
+3. The constructor and two methods are identified as `ExecutableElement`; each parameter via `VariableElement.asType()`.
+4. Field `value` is a `VariableElement` of type `T`.
+5. `echo` has its own type parameter `U`, used for the return and parameter types.
+6. `-proc:only` runs the annotation processor without generating class output for `demo.Box`. The code explicitly registers the processor with `setProcessors`, without relying on automatic SPI discovery.
+7. The member lines are sorted before printing. This is a controlled output example; with other compilers/models, details of synthesized members or `TypeMirror.toString()` strings may differ.
 
-Tùy biến để học sâu: thử thêm `private int count`, method `void reset()` hoặc một generic method có `throws`, sau đó quan sát sự thay đổi của `getEnclosedElements()` và `ExecutableElement.getThrownTypes()`.
+Variations for deeper study: try adding `private int count`, a method `void reset()`, or a generic method with `throws`, then observe how `getEnclosedElements()` and `ExecutableElement.getThrownTypes()` change.
 
-## 8. ElementFilter giúp xử lý field/method/constructor an toàn
+## 8. ElementFilter Helps Handle Fields/Methods/Constructors Safely
 
-Trong processor thực tế, `ElementFilter` tiện hơn việc lặp nhiều `if` và cast thủ công:
+In a real processor, `ElementFilter` is more convenient than repeating multiple `if` checks and manual casts:
 
 ```java
 void inspect(TypeElement type) {
@@ -474,11 +474,11 @@ void inspect(TypeElement type) {
 }
 ```
 
-Đây là **snippet trong class đã import `ElementFilter`, `TypeElement`, `VariableElement` và `ExecutableElement`**. Các method lọc trên chỉ phân loại *những elements đã cung cấp*, không tự lấy member inherited. Nếu bạn cần member kế thừa, gọi `Elements.getAllMembers(type)` trước rồi mới lọc.
+This is a **snippet inside a class that imports `ElementFilter`, `TypeElement`, `VariableElement`, and `ExecutableElement`**. These filter methods only classify *the provided elements*; they do not automatically pull in inherited members. If you need inherited members, call `Elements.getAllMembers(type)` first and then filter.
 
-## 9. Element và TypeMirror: đừng nhầm khai báo với kiểu sử dụng
+## 9. Element and TypeMirror: Do Not Confuse Declarations with Used Types
 
-Ví dụ class:
+Example class:
 
 ```java
 class Holder {
@@ -486,7 +486,7 @@ class Holder {
 }
 ```
 
-Field `items` là `VariableElement`; `items.asType()` trả `TypeMirror` biểu diễn `List<String>`. Từ đó, nếu kind là declared type:
+The field `items` is a `VariableElement`; `items.asType()` returns a `TypeMirror` representing `List<String>`. From there, if the kind is a declared type:
 
 ```java
 TypeMirror mirror = field.asType();
@@ -501,28 +501,28 @@ if (mirror.getKind() == TypeKind.DECLARED) {
 }
 ```
 
-Đây là snippet trong annotation processor với biến `field` phù hợp và import `TypeMirror`, `TypeKind`, `DeclaredType`, `Element`, `TypeElement`. Khi `field` có type `java.util.List<String>`, khai báo của `List` có tên `java.util.List`; các type arguments cần đọc từ `DeclaredType.getTypeArguments()`, không xuất hiện trong `TypeElement.getQualifiedName()`.
+This is a snippet inside an annotation processor with an appropriate `field` variable and imports `TypeMirror`, `TypeKind`, `DeclaredType`, `Element`, `TypeElement`. When `field` has type `java.util.List<String>`, the declaration of `List` has the name `java.util.List`; the type arguments must be read from `DeclaredType.getTypeArguments()` and do not appear in `TypeElement.getQualifiedName()`.
 
-Hai utility trung tâm:
-- `ProcessingEnvironment.getElementUtils()` trả `Elements`, có `getTypeElement(...)`, `getBinaryName(...)`, `getAllMembers(...)` và nhiều thao tác khác.
-- `ProcessingEnvironment.getTypeUtils()` trả `Types`, có `isSameType(...)`, `isAssignable(...)`, `isSubtype(...)`, `erasure(...)` và các phép toán kiểu khác.
+Two central utilities:
+- `ProcessingEnvironment.getElementUtils()` returns `Elements`, which provides `getTypeElement(...)`, `getBinaryName(...)`, `getAllMembers(...)`, and many other operations.
+- `ProcessingEnvironment.getTypeUtils()` returns `Types`, which provides `isSameType(...)`, `isAssignable(...)`, `isSubtype(...)`, `erasure(...)`, and other type operations.
 
-Không so sánh kiểu chủ yếu bằng chuỗi `mirror.toString()`; trong phân tích generic/subtype chính xác, hãy dùng API `Types`.
+Do not compare types primarily via `mirror.toString()`; for accurate generic/subtype analysis, use the `Types` API.
 
-## 10. Generic: TypeParameterElement khác TypeElement
+## 10. Generics: TypeParameterElement Differs from TypeElement
 
-Trong `class Box<T>`, `T` không đại diện cho một class khai báo độc lập như `Box`. Nó là **`TypeParameterElement`**. Khi `T` xuất hiện ở `private T value`, kiểu của field là `TypeVariable` (một `TypeMirror`).
+In `class Box<T>`, `T` does not represent an independent class declaration like `Box`. It is a **`TypeParameterElement`**. When `T` appears in `private T value`, the field's type is a `TypeVariable` (a `TypeMirror`).
 
-Trong `public <U> U echo(U input)`:
-- `ExecutableElement.getTypeParameters()` cho biết nơi khai báo type parameter `U`.
-- `ExecutableElement.getReturnType()` biểu diễn kiểu dùng `U` ở return.
-- `ExecutableElement.getParameters().get(0).asType()` biểu diễn kiểu dùng `U` ở parameter.
+In `public <U> U echo(U input)`:
+- `ExecutableElement.getTypeParameters()` tells where the type parameter `U` is declared.
+- `ExecutableElement.getReturnType()` represents the type usage of `U` in the return type.
+- `ExecutableElement.getParameters().get(0).asType()` represents the type usage of `U` in the parameter.
 
-Nếu viết rule kiểm tra generic method, cần phân biệt **nơi khai báo** và **các vị trí dùng** type parameter; việc đọc mỗi `getSimpleName()` hoặc `getReturnType().toString()` không đủ để kiểm tra ràng buộc generic sâu.
+When writing rules to check generic methods, distinguish **where the type parameter is declared** from **where it is used**; reading only `getSimpleName()` or `getReturnType().toString()` is insufficient for checking deep generic bounds.
 
-## 11. Annotation processing và RoundEnvironment
+## 11. Annotation Processing and RoundEnvironment
 
-Một annotation có thể gắn trên type, method, field hoặc parameter tùy `@Target`. Processor dùng `RoundEnvironment` để tìm:
+An annotation can be attached to a type, method, field, or parameter depending on `@Target`. A processor uses `RoundEnvironment` to locate them:
 
 ```java
 @Override
@@ -549,9 +549,9 @@ public boolean process(
 }
 ```
 
-Đây là snippet của processor có `@SupportedAnnotationTypes` đúng phạm vi. Không dùng reflection `Class.getAnnotation(...)` để tìm annotation trong source chưa biên dịch: compiler model hoạt động **trước runtime**.
+This is a processor snippet with a properly scoped `@SupportedAnnotationTypes`. Do not use reflection `Class.getAnnotation(...)` to find annotations in uncompiled source: the compiler model runs **before runtime**.
 
-Khi muốn báo lỗi gắn vào declaration, dùng:
+When reporting an error attached to a declaration, use:
 
 ```java
 processingEnv.getMessager().printMessage(
@@ -560,93 +560,93 @@ processingEnv.getMessager().printMessage(
         element);
 ```
 
-Snippet này cần biến `element` từ round hiện tại. `Element` chỉ cung cấp gợi ý vị trí; compiler/IDE có thể không xác định được tọa độ nguồn cụ thể với một element lấy từ compiled dependency.
+This snippet requires `element` from the current round. `Element` only provides a location hint; the compiler/IDE may not be able to pinpoint exact source coordinates for an element obtained from a compiled dependency.
 
-**Vòng đời:** annotation processor có thể chạy nhiều rounds khi sinh source mới bằng `Filer`. Không giữ `Element` hoặc `TypeMirror` qua compilation task khác hay cache tĩnh dài hạn; nếu cần lưu metadata, hãy sao chép tên/kind/signature có kiểm soát.
+**Lifecycle:** an annotation processor may run for multiple rounds when generating new sources via `Filer`. Do not retain `Element` or `TypeMirror` across different compilation tasks or in long-lived static caches; if you need to store metadata, copy names/kinds/signatures explicitly.
 
-## 12. Records và sealed types: hai lý do không bỏ qua model hiện đại
+## 12. Records and Sealed Types: Two Reasons Not to Skip the Modern Model
 
-**Records**: `record UserId(String value) {}` là `TypeElement` có kind `RECORD` và `getRecordComponents()`. Record component không phải `VariableElement`; để phân tích annotation trên component, dùng `RecordComponentElement` phù hợp.
+**Records**: `record UserId(String value) {}` is a `TypeElement` with kind `RECORD` and `getRecordComponents()`. A record component is not a `VariableElement`; to analyze annotations on components, use `RecordComponentElement` appropriately.
 
-**Sealed types**: `sealed interface Shape permits Circle, Square` vẫn là một `TypeElement` có kind `INTERFACE`. `getPermittedSubclasses()` trả các `TypeMirror` của kiểu được phép. Nếu viết processor phân tích hierarchy, không chỉ đọc `getInterfaces()` rồi cho rằng mọi subtype đều có thể tồn tại tùy ý.
+**Sealed types**: `sealed interface Shape permits Circle, Square` is still a `TypeElement` with kind `INTERFACE`. `getPermittedSubclasses()` returns `TypeMirror`s of permitted types. When writing a processor that analyzes hierarchies, do not read only `getInterfaces()` and assume any subtype can exist arbitrarily.
 
-**Nested classes**: `Outer.Inner` là `TypeElement` với `getNestingKind() == MEMBER`; không dùng chuỗi đơn giản `Inner` làm khóa duy nhất và không tự suy binary name từ qualified name.
+**Nested classes**: `Outer.Inner` is a `TypeElement` with `getNestingKind() == MEMBER`; do not use the simple string `Inner` as a unique key and do not infer the binary name manually from the qualified name.
 
-**Annotation types**: `@interface Config { int timeout() default 5; }` có kind `ANNOTATION_TYPE`; member `timeout()` thuộc executable element và `getDefaultValue()` có thể mang `AnnotationValue`.
+**Annotation types**: `@interface Config { int timeout() default 5; }` has kind `ANNOTATION_TYPE`; member `timeout()` is an executable element and `getDefaultValue()` can carry an `AnnotationValue`.
 
-**Enum**: hằng `Mode.FAST` là `VariableElement` loại `ENUM_CONSTANT`, không phải `FIELD` thông thường khi phân loại bằng `ElementKind`.
+**Enums**: constant `Mode.FAST` is a `VariableElement` of kind `ENUM_CONSTANT`, not an ordinary `FIELD` when classified by `ElementKind`.
 
-## 13. Phạm vi của model so với reflection và AST
+## 13. Scope of the Model Compared to Reflection and AST
 
-| Khía cạnh | Language Model API | Java reflection | AST/parser |
+| Aspect | Language Model API | Java reflection | AST/parser |
 | --- | --- | --- | --- |
-| Nguồn thông tin | Compiler model của source, generated source, dependency | Class/runtime metadata đã nạp | Cây cú pháp source |
-| Khai báo class/method/field | Có | Có | Có |
-| Source chưa compile thành class | Có | Không trực tiếp | Có |
-| Generic signature/annotation | Có | Có ở mức runtime metadata thích hợp | Có |
-| Nội dung statement/expression của method body | Không phải chức năng chung của `Element` | Không | Có, tùy parser/compiler tree API |
-| Phù hợp cho annotation processor | Rất phù hợp | Không thay thế | Chỉ khi cần phân tích chi tiết cú pháp |
+| Source of information | Compiler model of source, generated source, dependencies | Loaded runtime class/metadata | Source syntax tree |
+| Class/method/field declarations | Yes | Yes | Yes |
+| Source not yet compiled to class | Yes | Not directly | Yes |
+| Generic signatures/annotations | Yes | Yes, at applicable runtime metadata level | Yes |
+| Statements/expressions of method body | Not a general function of `Element` | No | Yes, depending on parser/compiler tree API |
+| Suitability for annotation processors | Very suitable | Not a replacement | Only when detailed syntax analysis is needed |
 
-Do đó, một processor kiểm tra signature của phương thức nên dùng `ExecutableElement`; một công cụ muốn phân tích từng lời gọi method trong body cần AST/tool phù hợp. Không dựng lại cú pháp bằng regex trên tên và modifiers của Element.
+Therefore, a processor checking a method's signature should use `ExecutableElement`; a tool wanting to analyze individual method calls inside the body needs an appropriate AST/tool. Do not reconstruct syntax using regex on an `Element`'s name and modifiers.
 
-## 14. Sai lầm điển hình
+## 14. Typical Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Cast mọi `Element` sang `TypeElement` | Element còn có method, field, parameter… | Dùng `getKind()` hoặc `instanceof`, `ElementFilter`. |
-| Cast `variable.asType()` sang `TypeElement` | `asType()` trả `TypeMirror` | Kiểm tra `TypeKind`, dùng `DeclaredType.asElement()` khi phù hợp. |
-| Nghĩ `getEnclosedElements()` gồm inherited members | Nó là các khai báo trực tiếp | `Elements.getAllMembers(type)` khi cần. |
-| Nhầm constructor với method | Cả hai là `ExecutableElement` | Phân biệt `ElementKind.CONSTRUCTOR`/`METHOD`. |
-| Nhầm type parameter với class | `T`/`U` là `TypeParameterElement` | Dùng đúng khai báo/`TypeVariable`. |
-| Quên record component | `RECORD_COMPONENT` không phải `FIELD` | Dùng `getRecordComponents()`. |
-| So sánh type bằng text | Không đủ cho generics/assignability | Dùng `Types.isSameType`/`isAssignable`. |
-| Dùng `getSimpleName()` làm khóa toàn cục | Nhiều kiểu cùng tên đơn giản | Dùng qualified/binary name phù hợp. |
-| Dùng reflection để đọc source chưa biên dịch | Runtime class chưa tồn tại | Dùng compiler model. |
-| Cache `Element` qua nhiều compilation | Object gắn với environment cũ | Lưu metadata tách biệt, không lưu object model. |
-| Processor bị gọi nhiều round và báo trùng | Không xét `round.processingOver()`/nguồn mới | Thiết kế xử lý và trạng thái theo round. |
-| Runtime thiếu compiler | `ToolProvider.getSystemJavaCompiler()` có thể null | Dùng JDK/runtime image có `jdk.compiler`. |
+| Casting every `Element` to `TypeElement` | Elements also include methods, fields, parameters... | Use `getKind()` or `instanceof`, `ElementFilter`. |
+| Casting `variable.asType()` to `TypeElement` | `asType()` returns a `TypeMirror` | Check `TypeKind`, use `DeclaredType.asElement()` when appropriate. |
+| Thinking `getEnclosedElements()` includes inherited members | It only returns direct declarations | `Elements.getAllMembers(type)` when needed. |
+| Confusing constructors with methods | Both are `ExecutableElement` | Distinguish `ElementKind.CONSTRUCTOR`/`METHOD`. |
+| Confusing type parameters with classes | `T`/`U` are `TypeParameterElement` | Use the proper declaration/`TypeVariable`. |
+| Forgetting record components | `RECORD_COMPONENT` is not `FIELD` | Use `getRecordComponents()`. |
+| Comparing types as text | Insufficient for generics/assignability | Use `Types.isSameType`/`isAssignable`. |
+| Using `getSimpleName()` as a global key | Many types share the same simple name | Use qualified/binary names appropriately. |
+| Using reflection to read uncompiled source | Runtime class does not exist yet | Use the compiler model. |
+| Caching `Element` across compilations | Objects are tied to the old environment | Store separate metadata, do not store model objects. |
+| Processor runs multiple rounds and reports duplicates | Not accounting for `round.processingOver()`/new sources | Design per-round handling and state. |
+| Runtime missing the compiler | `ToolProvider.getSystemJavaCompiler()` may be null | Use a JDK/runtime image containing `jdk.compiler`. |
 
-## 15. Kiểm tra kiến thức
+## 15. Knowledge Check
 
-**Câu 1.** Với `public class Foo { int x; void run(int n) {} }`, `Foo`, `x`, `run` và `n` thuộc interface nào?
+**Question 1.** In `public class Foo { int x; void run(int n) {} }`, which interfaces do `Foo`, `x`, `run`, and `n` belong to?
 
-**Đáp án:** `Foo` là `TypeElement`; `x` là `VariableElement FIELD`; `run` là `ExecutableElement METHOD`; `n` là `VariableElement PARAMETER`.
+**Answer:** `Foo` is a `TypeElement`; `x` is a `VariableElement` `FIELD`; `run` is an `ExecutableElement` `METHOD`; `n` is a `VariableElement` `PARAMETER`.
 
-**Câu 2.** `TypeElement.getTypeParameters()` và `TypeElement.getInterfaces()` có trả cùng loại đối tượng không?
+**Question 2.** Do `TypeElement.getTypeParameters()` and `TypeElement.getInterfaces()` return the same kind of object?
 
-**Đáp án:** Không. `getTypeParameters()` trả khai báo `TypeParameterElement`; `getInterfaces()` trả các `TypeMirror` của interface.
+**Answer:** No. `getTypeParameters()` returns `TypeParameterElement` declarations; `getInterfaces()` returns `TypeMirror`s of the interfaces.
 
-**Câu 3.** Với `record Point(int x, int y) {}`, `x` là `VariableElement FIELD` chứ?
+**Question 3.** In `record Point(int x, int y) {}`, is `x` a `VariableElement FIELD`?
 
-**Đáp án:** Thành phần record `x` được biểu diễn bằng `RecordComponentElement`. Có các field/accessor liên quan, nhưng không nên nhầm record component với field.
+**Answer:** Record component `x` is represented by `RecordComponentElement`. There are associated fields/accessors, but a record component should not be confused with a field.
 
-**Câu 4.** Để tìm method kế thừa của class, chỉ dùng `methodsIn(type.getEnclosedElements())` đủ không?
+**Question 4.** To find inherited methods of a class, is `methodsIn(type.getEnclosedElements())` alone enough?
 
-**Đáp án:** Không. Nó chỉ lọc khai báo trực tiếp. Khi cần member kể cả kế thừa, dùng `Elements.getAllMembers(type)` rồi lọc theo nhu cầu.
+**Answer:** No. It only filters direct declarations. When inherited members are also needed, use `Elements.getAllMembers(type)` and then filter as needed.
 
-**Câu 5.** Compiler cho field kiểu `List<String>`. Lấy tên `java.util.List` và generic argument bằng cách nào?
+**Question 5.** The compiler gives a field of type `List<String>`. How do you get the name `java.util.List` and the generic argument?
 
-**Đáp án:** Xem `field.asType()` dưới dạng `DeclaredType` nếu kind phù hợp; `declared.asElement()` cho declaration của `List`, còn `getTypeArguments()` cho `String`.
+**Answer:** Inspect `field.asType()` as a `DeclaredType` if its kind matches; `declared.asElement()` gives the `List` declaration, and `getTypeArguments()` gives `String`.
 
-**Câu 6.** Khi processor chỉ biết `Element`, cách nào xác định an toàn đó là method?
+**Question 6.** When a processor only knows an `Element`, how do you safely determine that it is a method?
 
-**Đáp án:** Kiểm tra `element.getKind() == ElementKind.METHOD` rồi cast sang `ExecutableElement`, hoặc dùng `ElementFilter.methodsIn(...)` với collection phù hợp.
+**Answer:** Check `element.getKind() == ElementKind.METHOD` before casting to `ExecutableElement`, or use `ElementFilter.methodsIn(...)` on an appropriate collection.
 
-## 16. Checklist và tài liệu chính thức
+## 16. Checklist and Official Documentation
 
-Checklist ngắn:
-- `Element` = khai báo; `TypeMirror` = kiểu.
+Short checklist:
+- `Element` = declaration; `TypeMirror` = type.
 - `TypeElement` = class/interface/enum/annotation/record.
-- `ExecutableElement` = method/constructor; parameter là `VariableElement`.
-- `VariableElement` = field/parameter/enum constant; không nhầm `RecordComponentElement`.
-- Kiểm tra `ElementKind` trước cast; dùng `ElementFilter` khi duyệt nhiều element.
-- `getEnclosedElements()` chỉ cho khai báo trực tiếp; `getAllMembers()` phù hợp với inherited members.
-- `getTypeParameters()` khác `getReturnType()`/`asType()`; generic declaration khác type usage.
-- Dùng `Elements`/`Types` thay vì dựa vào chuỗi tên/kiểu không đủ chính xác.
-- Tập trung model compile-time, không cố dùng reflection hoặc AST khi không cần.
-- Kiểm tra với JDK/toolchain thực của dự án; Java 17+ hỗ trợ model của records và sealed types.
+- `ExecutableElement` = method/constructor; parameters are `VariableElement`.
+- `VariableElement` = field/parameter/enum constant; do not confuse with `RecordComponentElement`.
+- Check `ElementKind` before casting; use `ElementFilter` when iterating over multiple elements.
+- `getEnclosedElements()` gives direct declarations only; `getAllMembers()` is appropriate for inherited members.
+- `getTypeParameters()` differs from `getReturnType()`/`asType()`; a generic declaration differs from a type usage.
+- Use `Elements`/`Types` instead of relying on imprecise name/type strings.
+- Focus on the compile-time model; do not try to use reflection or AST when unnecessary.
+- Verify against the project's actual JDK/toolchain; Java 17+ supports models for records and sealed types.
 
-Tài liệu chuẩn:
+Standard documentation:
 - [Java SE 17 — Element](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/lang/model/element/Element.html)
 - [Java SE 17 — ElementKind](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/lang/model/element/ElementKind.html)
 - [Java SE 17 — TypeElement](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/lang/model/element/TypeElement.html)

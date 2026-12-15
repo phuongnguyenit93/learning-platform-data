@@ -1,29 +1,29 @@
-# Luật đồng nhất và luật kết hợp khi xây dựng Collector tùy biến
+# Identity and associativity constraints when building a custom Collector
 
-Trong Java Stream, một **`Collector` tùy biến** mô tả cách gom các phần tử thành kết quả: tạo vùng chứa, thêm phần tử, hợp nhất các vùng chứa và chuyển sang kết quả cuối. Để cùng một collector cho **kết quả tương đương** khi Stream xử lý tuần tự hoặc chia thành nhiều phần để xử lý song song, các hàm đó phải tuân theo **luật đồng nhất (identity constraint)** và **luật kết hợp (associativity constraint)**.
+In Java Stream, a **custom `Collector`** describes how to gather elements into a result: creating a container, adding elements, merging containers, and transforming into the final result. For the same collector to yield **equivalent results** whether the Stream processes sequentially or splits into multiple parts in parallel, those functions must satisfy the **identity constraint** and the **associativity constraint**.
 
-Hai luật này là *hợp đồng về tính đúng đắn*, không chỉ là mẹo tối ưu hiệu năng. Một collector viết sai có thể tình cờ cho đáp án đúng khi duyệt tuần tự nhưng đếm thừa, bỏ mất dữ liệu hoặc trả kết quả phụ thuộc cách chia nhóm khi gọi `parallelStream()`.
+These two laws are a *correctness contract*, not merely performance optimization tips. A poorly written collector may happen to produce the right answer during sequential traversal yet overcount, drop data, or return partition-dependent results when `parallelStream()` is called.
 
-## 1. Collector hoạt động và được chia nhóm như thế nào?
+## 1. How does a Collector work and get partitioned?
 
-Một `Collector<T, A, R>` gồm ba kiểu:
+A `Collector<T, A, R>` consists of three types:
 
-- **`T`**: kiểu của mỗi phần tử từ Stream.
-- **`A`**: kiểu vùng chứa trung gian có thể thay đổi (mutable accumulation type).
-- **`R`**: kiểu kết quả cuối, có thể giống hoặc khác `A`.
+- **`T`**: the type of each element from the Stream.
+- **`A`**: the mutable accumulation container type (mutable accumulation type).
+- **`R`**: the final result type, which may be the same as or different from `A`.
 
-Bốn hàm chức năng chính:
+The four core functional components:
 
-| Thành phần | Kiểu khái niệm | Nhiệm vụ |
+| Component | Conceptual type | Responsibility |
 | --- | --- | --- |
-| `supplier` | `Supplier<A>` | Tạo **vùng chứa mới**, ở trạng thái rỗng về mặt logic. |
-| `accumulator` | `BiConsumer<A,T>` | Đưa một phần tử vào vùng chứa. |
-| `combiner` | `BinaryOperator<A>` | Ghép hai vùng chứa đã tích lũy, trả về vùng chứa chứa kết quả gộp. |
-| `finisher` | `Function<A,R>` | Hoàn thiện kết quả, chẳng hạn tạo đối tượng `Summary` bất biến từ vùng chứa trung gian. |
+| `supplier` | `Supplier<A>` | Creates a **new container**, logically in an empty state. |
+| `accumulator` | `BiConsumer<A,T>` | Inserts one element into a container. |
+| `combiner` | `BinaryOperator<A>` | Merges two accumulated containers and returns a container holding the merged result. |
+| `finisher` | `Function<A,R>` | Finalizes the result, such as constructing an immutable `Summary` object from the intermediate container. |
 
-Khi dùng `Collector.of(supplier, accumulator, combiner, finisher)`, ta cung cấp các hàm trên. Nếu `A` cũng là `R` và không cần finisher riêng, có overload `Collector.of(supplier, accumulator, combiner)`.
+When using `Collector.of(supplier, accumulator, combiner, finisher)`, you provide the functions above. If `A` is also `R` and no separate finisher is needed, there is the `Collector.of(supplier, accumulator, combiner)` overload.
 
-Mô phỏng một pipeline **tuần tự**:
+Simulating a **sequential** pipeline:
 
 ```text
 e = supplier()
@@ -33,7 +33,7 @@ accumulator(e, t3)
 result = finisher(e)
 ```
 
-Trong xử lý **song song**, thư viện có quyền phân hoạch dữ liệu:
+In **parallel** execution, the library is allowed to partition the data:
 
 ```text
 a = supplier()                  b = supplier()
@@ -45,53 +45,53 @@ accumulator(a, t3)             accumulator(b, t4)
                finisher(...)
 ```
 
-Số vùng chứa được tạo, cách phân hoạch và thứ tự kết hợp không phải điều ta nên hard-code. Chính vì vậy `supplier`, `accumulator`, `combiner` và `finisher` phải thống nhất về *ý nghĩa* của kết quả.
+The number of containers created, how data is partitioned, and the combination order are not things you should hard-code. That is why `supplier`, `accumulator`, `combiner`, and `finisher` must agree on the *meaning* of the result.
 
-## 2. Luật đồng nhất (identity constraint)
+## 2. The identity constraint
 
-### 2.1. Phát biểu đúng của luật
+### 2.1. Exact statement of the law
 
-Gọi `e = supplier.get()` là **một vùng chứa rỗng mới**. Gọi `a` là trạng thái đã tích lũy từ một nhóm phần tử bất kỳ. Hợp nhất `a` với `e` không được làm thay đổi kết quả quan sát được:
+Let `e = supplier.get()` be **a newly created empty container**. Let `a` be the state accumulated from any group of elements. Merging `a` with `e` must not alter the observable result:
 
 ```text
 combine(a, e) ≈ a
 ```
 
-Dấu `≈` có nghĩa là **tương đương về kết quả**, không bắt buộc là cùng một tham chiếu đối tượng. Một combiner có thể sửa trực tiếp `a` rồi trả lại nó, hoặc tạo một vùng chứa kết quả khác, miễn phép tổng hợp cuối tương đương.
+The `≈` symbol means **result equivalence**, not necessarily being the exact same object reference. A combiner may mutate `a` in place and return it, or create another result container, as long as the final aggregation is equivalent.
 
-Ví dụ collector đếm số dòng và cộng số lượng:
+Example of a collector counting lines and summing quantities:
 
 ```text
-a = {soDong=3, soLuong=9}
-e = {soDong=0, soLuong=0}
+a = {lines=3, quantity=9}
+e = {lines=0, quantity=0}
 
-combine(a, e) = {soDong=3, soLuong=9}
-combine(e, a) = {soDong=3, soLuong=9}
+combine(a, e) = {lines=3, quantity=9}
+combine(e, a) = {lines=3, quantity=9}
 ```
 
-Đặc tả của `Collector` nêu cụ thể yêu cầu kết hợp `a` với `supplier.get()` ở bên phải phải cho kết quả tương đương. Trong thiết kế phép cộng/ghép dữ liệu thông thường, cần giữ phần tử rỗng trung hòa ở **cả hai phía**, vì một vùng chứa rỗng cũng có thể là nhánh bên trái của phép kết hợp khi triển khai chia nhóm.
+The `Collector` specification specifically states that combining `a` with `supplier.get()` on the right must yield an equivalent result. In typical additive/merging data designs, keep the empty element neutral on **both sides**, since an empty container can also appear as the left branch of combination when an implementation splits groups.
 
-### 2.2. Vùng chứa rỗng không nhất thiết là số `0`
+### 2.2. An empty container is not necessarily the number `0`
 
-Phần tử trung hòa phụ thuộc vào loại phép tổng hợp:
+The neutral element depends on the aggregation operation:
 
-| Phép tổng hợp | Trạng thái từ `supplier` | Hợp nhất với trạng thái rỗng |
+| Aggregation | State from `supplier` | Merging with the empty state |
 | --- | --- | --- |
-| Tổng số lượng | `0` | `a + 0 = a` |
-| Đếm bản ghi | `0` | Không thêm số đếm. |
-| Tích số | `1` | `a × 1 = a` |
-| Ghép danh sách | Danh sách mới, rỗng | `a ++ [] = a` |
-| Gom vào `Map` | `Map` mới, rỗng | Không thêm hoặc sửa các ánh xạ hiện có. |
-| Tính trung bình | `{sum=0, count=0}` | Không thay đổi tổng và số phần tử; **không** khởi tạo “trung bình” bằng một số có nghĩa giả. |
+| Sum of quantities | `0` | `a + 0 = a` |
+| Record count | `0` | Adds no count. |
+| Product | `1` | `a × 1 = a` |
+| List concatenation | New, empty list | `a ++ [] = a` |
+| Collecting into a `Map` | New, empty `Map` | Does not add or modify existing mappings. |
+| Computing an average | `{sum=0, count=0}` | Leaves sum and count unchanged; do **not** initialize "average" to a fake meaningful number. |
 
-`supplier` phải tạo **một vùng chứa độc lập cho mỗi lần gọi**. Không dùng một `ArrayList` hoặc đối tượng accumulator tĩnh duy nhất rồi trả về từ mọi lời gọi `supplier`: hai nhánh song song có thể cùng sửa một đối tượng, làm sai tính cô lập.
+`supplier` must create **an independent container on each call**. Never keep a single static `ArrayList` or accumulator object and return it from every `supplier` call: two parallel branches could mutate the same object simultaneously, breaking isolation.
 
-### 2.3. Trường hợp vi phạm luật đồng nhất
+### 2.3. Case violating the identity constraint
 
-Giả sử một collector cộng giá trị tiền nhưng `supplier` lại cấp sẵn phí xử lý `100` cho **mỗi vùng chứa**:
+Suppose a collector sums monetary amounts, but `supplier` pre-populates a processing fee of `100` for **every container**:
 
 ```java
-// Minh họa sai trong ngữ cảnh có lớp Box và Purchase ở mục 5:
+// Illustrative mistake in the context of Box and Purchase in section 5:
 () -> {
     Box box = new Box();
     box.totalCents = 100;
@@ -99,91 +99,91 @@ Giả sử một collector cộng giá trị tiền nhưng `supplier` lại cấ
 }
 ```
 
-Khi phân thành ba nhóm, phí `100` bị cộng ba lần; trong tuần tự có thể chỉ cộng một lần. Ngay cả ghép với vùng chứa “rỗng” cũng thêm `100`, vi phạm `combine(a, supplier.get()) ≈ a`.
+When partitioned into three groups, the `100` fee gets added three times; sequentially it might be added only once. Even merging with an "empty" container adds `100`, violating `combine(a, supplier.get()) ≈ a`.
 
-Nếu nghiệp vụ yêu cầu cộng **một khoản phí cho toàn bộ kết quả**, hãy để vùng chứa khởi tạo bằng trạng thái trung hòa và cộng phí **một lần** ở bước `finisher` (hoặc xử lý sau `collect`). Không gắn chi phí phát sinh một lần vào supplier vốn được phép gọi nhiều lần.
+If the business domain requires adding **one fee to the overall result**, initialize the container in a neutral state and add the fee **once** in the `finisher` step (or apply it after `collect`). Never put a one-time charge inside a supplier that may be called multiple times.
 
-## 3. Luật kết hợp (associativity constraint)
+## 3. The associativity constraint
 
-### 3.1. Có thể đặt dấu ngoặc ở đâu cũng được
+### 3.1. Parentheses can be placed anywhere
 
-Với các trạng thái đã gom `a`, `b`, `c`, việc hợp nhất phải không làm thay đổi ý nghĩa khi thay cách chia nhóm:
+For accumulated states `a`, `b`, `c`, merging must not change the meaning when regrouping:
 
 ```text
 combine(combine(a, b), c) ≈ combine(a, combine(b, c))
 ```
 
-Ví dụ với phép cộng:
+Example with addition:
 
 ```text
 (2 + 3) + 4 = 2 + (3 + 4) = 9
 ```
 
-Nhờ tính kết hợp, Stream có thể gom dữ liệu từng phần rồi hợp nhất các kết quả mà không phụ thuộc cây kết hợp.
+Thanks to associativity, a Stream can accumulate data in parts and merge results independently of the merge tree shape.
 
-**Không nhầm tính kết hợp với tính giao hoán.** Phép nối danh sách hoặc chuỗi theo thứ tự có tính kết hợp: `(a ++ b) ++ c` bằng `a ++ (b ++ c)`, nhưng thông thường **không có tính giao hoán**: `a ++ b` khác `b ++ a`. Nếu kết quả phụ thuộc thứ tự phần tử, collector phải tôn trọng encounter order của Stream; không tự đánh dấu `UNORDERED`.
+**Do not confuse associativity with commutativity.** Ordered list or string concatenation is associative: `(a ++ b) ++ c` equals `a ++ (b ++ c)`, yet it is generally **not commutative**: `a ++ b` differs from `b ++ a`. If the result depends on element order, the collector must respect the Stream's encounter order; do not arbitrarily mark it `UNORDERED`.
 
-### 3.2. Accumulator và combiner còn phải tương thích
+### 3.2. Accumulator and combiner must also be compatible
 
-Chỉ viết một `combiner` có vẻ “kết hợp được” chưa đủ. Nó còn phải biểu diễn **cùng một phép tổng hợp** với `accumulator`.
+Writing a `combiner` that merely looks "associative" is not enough. It must also represent **the same aggregation** as `accumulator`.
 
-Giả sử hai phần tử nguồn là `t1` và `t2`. Hai cách sau phải cho **kết quả `R` tương đương**:
+Suppose two source elements are `t1` and `t2`. The following two ways must produce **equivalent `R` results**:
 
 ```java
-// Cách A: gom trực tiếp cả hai phần tử
+// Way A: accumulate both elements directly
 A a1 = supplier.get();
 accumulator.accept(a1, t1);
 accumulator.accept(a1, t2);
 R direct = finisher.apply(a1);
 
-// Cách B: gom mỗi phần tử vào một vùng chứa, rồi ghép
+// Way B: accumulate each element into its own container, then merge
 A a2 = supplier.get();
 accumulator.accept(a2, t1);
 A a3 = supplier.get();
 accumulator.accept(a3, t2);
 R split = finisher.apply(combiner.apply(a2, a3));
 
-// direct phải tương đương split
+// direct must be equivalent to split
 ```
 
-Đây là cách kiểm tra sát với đặc tả `Collector`: **chia phép tính** không được làm đổi đáp án. Nếu accumulator **cộng** số lượng còn combiner lại lấy `Math.max` của hai tổng tạm, một pipeline có một vùng chứa và một pipeline có nhiều vùng chứa sẽ cho kết quả khác.
+This is a test closely matching the `Collector` specification: **splitting the computation** must not alter the answer. If the accumulator **adds** quantities while the combiner takes `Math.max` of two partial sums, a pipeline with one container and a pipeline with multiple containers will produce different results.
 
-### 3.3. Các phép hợp lệ và những phép dễ sai
+### 3.3. Valid operations and error-prone ones
 
-| Bài toán | Phép gộp nên dùng | Lý do |
+| Problem | Recommended merge operation | Reason |
 | --- | --- | --- |
-| Đếm/tổng số nguyên trong miền dữ liệu hợp lệ | Cộng các tổng tạm | Có phần tử trung hòa `0`, kết hợp được. |
-| Tìm giá trị lớn nhất | Lấy `max` cùng trạng thái hỗ trợ trường hợp rỗng | Kết quả không phụ thuộc cách nhóm. |
-| Ghép danh sách theo encounter order | Ghép danh sách trái rồi phải | Có danh sách rỗng và tính kết hợp; thứ tự **cần** được bảo toàn. |
-| Tổng tiền thập phân | `BigDecimal.add` | Cộng chính xác theo giá trị thập phân; quy định scale nếu nghiệp vụ cần. |
-| Tính trung bình | Lưu **`sum` và `count`**, tính `sum/count` tại finisher | Trung bình của các trung bình không có trọng số thường sai. |
+| Integer count/sum within valid range | Add partial totals | Has neutral element `0`, associative. |
+| Finding maximum value | Take `max` with state tracking empty case | Result is independent of grouping. |
+| Concatenating lists in encounter order | Concatenate left list then right list | Has empty list identity and associativity; order **must** be preserved. |
+| Decimal currency total | `BigDecimal.add` | Exact decimal addition; specify scale if business rules require. |
+| Computing average | Store **`sum` and `count`**, compute `sum/count` in finisher | Unweighted average of averages is usually wrong. |
 
-**Không phù hợp**: dùng `(a, b) -> (a + b) / 2` để “gộp trung bình” của các phân đoạn có số phần tử khác nhau. Ví dụ nhóm A có `1` phần tử giá trị `10`, nhóm B có `3` phần tử giá trị `20`: trung bình cả tập là `(10+20+20+20)/4 = 17.5`, trong khi trung bình của `10` và `20` là `15`. Cách đúng giữ cả tổng và số lượng.
+**Unsuitable:** using `(a, b) -> (a + b) / 2` to "merge averages" of partitions with different element counts. For example, group A has `1` element with value `10`, group B has `3` elements with value `20`: the overall average is `(10+20+20+20)/4 = 17.5`, whereas the average of `10` and `20` is `15`. The right approach keeps both sum and count.
 
-**Cẩn trọng với số thực dấu phẩy động:** phép cộng `double`/`float` không kết hợp chính xác do làm tròn, nên kết quả tuần tự và song song có thể khác một ít. Nếu tổng hợp tiền tệ, dùng `BigDecimal` hoặc lượng đơn vị nhỏ nhất kiểu số nguyên có kiểm soát tràn; nếu tính thống kê dấu phẩy động, chọn sai số chấp nhận và thuật toán số phù hợp.
+**Caution with floating-point numbers:** `double`/`float` addition is not strictly associative due to rounding, so sequential and parallel results can differ slightly. When aggregating currency, use `BigDecimal` or integer smallest units with overflow checks; when computing floating-point statistics, choose an acceptable tolerance and an appropriate numerical algorithm.
 
-## 4. Kiểm tra sự tương đương của kết quả
+## 4. Verifying result equivalence
 
-`Collector` không yêu cầu `combiner` phải trả đúng đối tượng `a` hay `b` theo tham chiếu. Quan trọng là giá trị kết quả.
+`Collector` does not require `combiner` to return the exact same object `a` or `b` by reference. What matters is the resulting value.
 
-- Với collector **không có đặc tính `UNORDERED`**, đặc tả xét kết quả qua `finisher.apply(a1).equals(finisher.apply(a2))`. Nếu `R` là lớp tự tạo, hãy định nghĩa `equals` đúng theo dữ liệu cần so sánh.
-- Với collector được khai báo **`UNORDERED`**, sự tương đương có thể không đòi hỏi cùng thứ tự phần tử trong kết quả. Chỉ dùng thuộc tính này nếu thứ tự thực sự không mang ý nghĩa.
-- Nếu `finisher` tạo một đối tượng bất biến `R` khác `A`, đánh giá sự tương đương ở **`R`**, chứ không dựa vào `==` giữa hai vùng chứa `A`.
-- Kiểm tra collector trên stream rỗng, một phần tử, nhiều phần tử, cách phân hoạch khác nhau và cả tuần tự/song song. Việc một lần chạy song song trùng kết quả chỉ là bằng chứng kiểm thử, chưa chứng minh định luật với mọi đầu vào.
+- For a collector **without the `UNORDERED` characteristic**, the specification evaluates equivalence via `finisher.apply(a1).equals(finisher.apply(a2))`. If `R` is a custom class, define `equals` properly based on the data to compare.
+- For a collector declared **`UNORDERED`**, equivalence need not require the same element order in the result. Use this characteristic only if order truly carries no meaning.
+- If `finisher` creates an immutable object `R` distinct from `A`, evaluate equivalence on **`R`**, not using `==` between two `A` containers.
+- Test the collector on empty streams, single-element streams, multi-element streams, different partitionings, and both sequential and parallel runs. Matching results in a single parallel run is test evidence, not a mathematical proof for all inputs.
 
-## 5. Ví dụ Java hoàn chỉnh: Collector gom số dòng, số lượng và thành tiền
+## 5. Complete Java example: Collector aggregating lines, units, and total cents
 
-Bài toán: mỗi dòng mua hàng chứa mã hàng, số lượng và đơn giá (đơn vị **cent**). Ta cần trả về một `Summary` có:
+Problem: each purchase line contains a SKU, quantity, and unit price (in **cents**). We need to return a `Summary` containing:
 
-- `lines`: số dòng mua hàng;
-- `units`: tổng số đơn vị sản phẩm;
-- `totalCents`: tổng thành tiền của tất cả dòng.
+- `lines`: number of purchase lines;
+- `units`: total number of product units;
+- `totalCents`: total amount in cents across all lines.
 
-Thay vì ba lần duyệt dữ liệu, collector dùng một vùng chứa `Box` có thể thay đổi, sau đó tạo `Summary` bất biến. Phần này đồng thời kiểm tra hai luật bằng cách hợp nhất với vùng chứa rỗng và thay cách đặt ngoặc ba phân đoạn.
+Instead of traversing the data three times, the collector uses a mutable `Box` container and then produces an immutable `Summary`. This section also checks both laws by merging with an empty container and changing parenthesization across three segments.
 
-Toàn bộ mã sau sử dụng API tương thích **Java 8**, và chạy được trên JDK 17+.
+All the code below uses APIs compatible with **Java 8**, and runs on JDK 17+.
 
-Lưu tệp **CollectorLawsDemo.java**:
+Save as **CollectorLawsDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -271,10 +271,10 @@ public class CollectorLawsDemo {
 
     static Collector<Purchase, Box, Summary> collector() {
         return Collector.of(
-            Box::new,       // supplier: Box moi, 3 truong = 0
-            Box::accept,    // accumulator: them mot dong
-            Box::merge,     // combiner: cong hai Box
-            Box::finish     // finisher: tao Summary bat bien
+            Box::new,       // supplier: new Box, 3 fields = 0
+            Box::accept,    // accumulator: add one line
+            Box::merge,     // combiner: sum two Boxes
+            Box::finish     // finisher: build immutable Summary
         );
     }
 
@@ -303,7 +303,7 @@ public class CollectorLawsDemo {
 
         Summary original = accumulate(purchases).finish();
 
-        // e ben phai va ben trai deu trung hoa.
+        // Empty container e is neutral on both right and left.
         boolean rightIdentity = original.equals(
             accumulate(purchases).merge(new Box()).finish()
         );
@@ -315,7 +315,7 @@ public class CollectorLawsDemo {
         List<Purchase> p2 = purchases.subList(2, 4);
         List<Purchase> p3 = purchases.subList(4, 5);
 
-        // ((a + b) + c) so voi (a + (b + c)).
+        // ((a + b) + c) compared with (a + (b + c)).
         Summary leftGrouping = accumulate(p1)
             .merge(accumulate(p2))
             .merge(accumulate(p3))
@@ -341,14 +341,14 @@ public class CollectorLawsDemo {
 }
 ```
 
-Biên dịch và chạy ở thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 CollectorLawsDemo.java
 java CollectorLawsDemo
 ```
 
-Kết quả dự kiến (stdout):
+Expected output (stdout):
 
 ```text
 Tuan tu: Summary{lines=5, units=11, totalCents=15000}
@@ -361,21 +361,21 @@ Ket qua tuong duong: true
 IDENTITY_FINISH: false
 ```
 
-**Vì sao phép tổng hợp này đúng?**
+**Why is this aggregation correct?**
 
-1. Mỗi `Box::new` tạo ra bộ đếm mới với `lines=0`, `units=0`, `totalCents=0`. Đó là **trạng thái trung hòa**.
-2. `Box::accept` tăng bộ đếm dòng, cộng số lượng và cộng `quantity × unitPriceCents` của **chính dòng đó**; `Box::merge` cộng **cùng ba đại lượng**, không dùng quy tắc khác.
-3. Cộng các tổng tạm có tính kết hợp trong miền giá trị hợp lệ; `Math.addExact` và `Math.multiplyExact` báo lỗi nếu vượt phạm vi `long`, tránh tạo giá trị sai âm thầm.
-4. Đối tượng `Box` có thể thay đổi, nhưng mỗi lời gọi supplier tạo đối tượng riêng. Collector **không** có `CONCURRENT`; quá trình collect song song vẫn có thể an toàn nhờ các vùng chứa con được cô lập theo hợp đồng Stream.
-5. `Summary` là kết quả chỉ đọc về mặt trạng thái; `equals`/`hashCode` cho phép xác minh hai kết quả độc lập tương đương. Collector có **finisher chuyển kiểu** từ `Box` sang `Summary` nên không được đánh dấu `IDENTITY_FINISH`.
-6. Chương trình dùng bộ dữ liệu nhỏ để dễ kiểm tra: `2+3+1+4+1=11` đơn vị; tổng số cent là `2×1550 + 3×200 + 1×4900 + 4×1550 + 1×200 = 15000`.
+1. Each `Box::new` creates a fresh counter with `lines=0`, `units=0`, `totalCents=0`. That is the **neutral state**.
+2. `Box::accept` increments the line count, adds quantity, and adds `quantity × unitPriceCents` for **that line**; `Box::merge` adds **the exact same three quantities**, without using a different rule.
+3. Adding partial sums is associative within the valid value range; `Math.addExact` and `Math.multiplyExact` fail fast if exceeding the `long` range, preventing silent wrong totals.
+4. `Box` objects are mutable, yet each supplier invocation creates a separate object. The collector does **not** have `CONCURRENT`; parallel collection remains safe because sub-containers are isolated under the Stream contract.
+5. `Summary` is read-only with respect to state; `equals`/`hashCode` enable verifying equivalence of two independent results. The collector has a **type-converting finisher** from `Box` to `Summary`, so it must not be marked `IDENTITY_FINISH`.
+6. The program uses a small dataset for easy verification: `2+3+1+4+1=11` units; total cents is `2×1550 + 3×200 + 1×4900 + 4×1550 + 1×200 = 15000`.
 
-## 6. Chẩn đoán Collector sai: vì sao test tuần tự chưa đủ
+## 6. Diagnosing buggy Collectors: why sequential tests are not enough
 
-### Sai 1: supplier tạo sẵn dữ liệu tính phí
+### Bug 1: supplier pre-populates fee data
 
 ```java
-// Sai nếu "100 cent" chỉ được cộng một lần cho toàn bộ tập:
+// Wrong if "100 cents" should only be added once for the whole set:
 () -> {
     Box b = new Box();
     b.totalCents = 100;
@@ -383,12 +383,12 @@ IDENTITY_FINISH: false
 }
 ```
 
-Mỗi nhánh có thể được cấp một `Box` như vậy; `merge` sẽ cộng lại nhiều khoản `100`. Sửa bằng `supplier` trạng thái rỗng, rồi cộng phí một lần khi kết thúc nếu thật sự cần.
+Each branch may receive such a `Box`; `merge` will add multiple `100` charges together. Fix it by having `supplier` return an empty state, and adding the fee once at the end if truly required.
 
-### Sai 2: accumulator cộng, combiner bỏ bớt
+### Bug 2: accumulator adds, combiner drops a field
 
 ```java
-// Sai: accumulator cong units, nhung combiner khong cong units.
+// Wrong: accumulator sums units, but combiner forgets to sum units.
 (left, right) -> {
     left.lines += right.lines;
     left.totalCents += right.totalCents;
@@ -396,41 +396,41 @@ Mỗi nhánh có thể được cấp một `Box` như vậy; `merge` sẽ cộn
 }
 ```
 
-Với một `Box`, `units` được cộng đủ. Khi kết hợp nhiều `Box`, số đơn vị từ nhánh bên phải mất đi. Điều này phá vỡ yêu cầu **kết quả sau chia nhóm phải tương đương kết quả không chia nhóm**.
+With a single `Box`, `units` are summed properly. When merging multiple `Box` instances, the units from the right branch disappear. This breaks the requirement that **the result after partitioning and merging must match the unpartitioned result**.
 
-### Sai 3: lấy “trung bình của các trung bình”
+### Bug 3: taking the "average of averages"
 
 ```java
-// Sai khi hai nhom co so phan tu khac nhau:
+// Wrong when the two groups have different element counts:
 (leftAverage, rightAverage) -> (leftAverage + rightAverage) / 2.0
 ```
 
-Giải pháp là lưu `sum` và `count` trong trạng thái `A`, gộp hai cặp bằng **cộng sum và cộng count**, rồi tính trung bình tại finisher. Nếu không có phần tử, phải quyết định biểu diễn kết quả rỗng (ví dụ `OptionalDouble.empty()` hoặc một DTO có `count=0`) thay vì tùy tiện chia cho `0`.
+The solution is to store `sum` and `count` in state `A`, merge two pairs by **summing sum and summing count**, and compute the average in the finisher. When there are no elements, decide how to represent the empty result (e.g., `OptionalDouble.empty()` or a DTO with `count=0`) rather than dividing by `0`.
 
-### Sai 4: chia sẻ chung vùng chứa tích lũy
+### Bug 4: sharing the same accumulation container
 
 ```java
-// Sai: supplier trả về cùng một danh sách có thể thay đổi.
+// Wrong: supplier returns the exact same mutable list.
 List<String> shared = new ArrayList<>();
 Supplier<List<String>> supplier = () -> shared;
 ```
 
-Supplier cần trả một danh sách **mới** mỗi lần: `ArrayList::new`. Một collector không có `CONCURRENT` vẫn được dùng trên parallel stream vì thư viện quản lý các container riêng cho mỗi nhánh; nếu chính ta cho nhiều nhánh cùng dùng `shared` thì phá vỡ sự cô lập.
+The supplier must return a **new** list each time: `ArrayList::new`. A non-`CONCURRENT` collector works on a parallel stream because the library manages separate containers per branch; if you force multiple branches to share `shared`, you break that isolation.
 
-### Sai 5: phụ thuộc thứ tự gọi hoặc tác dụng phụ
+### Bug 5: relying on call order or side effects
 
-Không nên tăng biến đếm ngoài collector trong `accumulator`, sửa chính dữ liệu nguồn khi stream đang duyệt, hoặc trông đợi `combiner` luôn gọi một lần. Những hành vi này dễ khiến kết quả phụ thuộc triển khai/độ song song. Tránh side effect và giữ phép gộp có ngữ nghĩa xác định.
+Do not increment an external counter in `accumulator`, modify the source data while the stream is traversing it, or expect `combiner` to always be called once. Such behaviors easily make the result dependent on implementation or parallelism scheduling. Avoid side effects and keep merging semantics deterministic.
 
-## 7. Luật đồng nhất khác `IDENTITY_FINISH`
+## 7. The identity constraint vs `IDENTITY_FINISH`
 
-Tên gọi gần nhau nhưng **không cùng khái niệm**:
+Similar names, **not the same concept**:
 
-- **Identity constraint:** ghép kết quả tạm với vùng chứa rỗng phải cho kết quả tương đương. *Mọi collector hợp lệ đều phải thỏa luật này.*
-- **`Collector.Characteristics.IDENTITY_FINISH`:** finisher là hàm đồng nhất, kiểu `A` có thể được trả trực tiếp như `R`. Đây là **thông tin mô tả/đặc tính** để thư viện có thể bỏ qua bước finisher. Chỉ khai báo khi thật sự đúng.
-- **`Collector.Characteristics.UNORDERED`:** kết quả không cam kết thứ tự theo encounter order; không đánh dấu nếu kết quả yêu cầu thứ tự phần tử giống nguồn.
-- **`Collector.Characteristics.CONCURRENT`:** accumulator có thể được gọi đồng thời trên *cùng* một vùng chứa. Chỉ đánh dấu khi vùng chứa và phép cập nhật chịu được truy cập đồng thời theo hợp đồng.
+- **Identity constraint:** merging a partial result with an empty container must yield an equivalent result. *Every valid collector must satisfy this law.*
+- **`Collector.Characteristics.IDENTITY_FINISH`:** the finisher is the identity function, so type `A` can be returned directly as `R`. This is a **descriptive characteristic** allowing the library to skip the finisher step. Declare it only when genuinely true.
+- **`Collector.Characteristics.UNORDERED`:** the result does not promise encounter-order preservation; do not mark if the result requires source element order.
+- **`Collector.Characteristics.CONCURRENT`:** the accumulator may be called concurrently on *the same* container. Mark only when the container and update logic handle concurrent access per contract.
 
-Ví dụ collector danh sách có thể trả luôn `ArrayList`, không cần chuyển kiểu:
+Example of a list collector that can return `ArrayList` directly without type conversion:
 
 ```java
 Collector<String, ?, List<String>> listCollector = Collector.of(
@@ -441,33 +441,33 @@ Collector<String, ?, List<String>> listCollector = Collector.of(
         return left;
     }
 );
-// Dạng of(supplier, accumulator, combiner) có IDENTITY_FINISH.
+// The of(supplier, accumulator, combiner) form has IDENTITY_FINISH.
 ```
 
-Còn collector `Box -> Summary` ở mục 5 **không có** `IDENTITY_FINISH`, bởi `Box` và `Summary` là hai kiểu khác nhau và finisher có công việc thật.
+By contrast, the `Box -> Summary` collector in section 5 does **not** have `IDENTITY_FINISH`, because `Box` and `Summary` are two different types and the finisher performs real work.
 
-## 8. Liên hệ với `reduce` và một checklist kiểm thử
+## 8. Connection to `reduce` and a testing checklist
 
-Với `Stream.reduce(identity, accumulator)`, *identity* là một **giá trị trung hòa** cho phép gộp, ví dụ `0` với phép cộng. Với `Collector`, trạng thái trung hòa thường là **vùng chứa mới từ supplier**, và phải tính đến sự tương thích giữa accumulator và combiner. Không nên chuyển thuật toán dùng `Box` biến đổi tại chỗ sang `reduce` với một giá trị khởi tạo mutable chia sẻ; `collect` chính là API dành cho mutable reduction.
+With `Stream.reduce(identity, accumulator)`, *identity* is a **neutral value** for the combining operation, such as `0` for addition. With `Collector`, the neutral state is typically a **fresh container from supplier**, and compatibility between accumulator and combiner must be considered. Do not convert an in-place mutating `Box` algorithm to `reduce` with a shared mutable initial value; `collect` is specifically the API for mutable reduction.
 
-Khi tự thiết kế collector, hãy tự đối chiếu:
+When designing a collector yourself, check against these points:
 
-1. **Rỗng:** `supplier.get()` có tạo được trạng thái rỗng có ý nghĩa, mỗi lần là vùng chứa độc lập?
-2. **Đồng nhất:** `combine(a, empty)` có giữ nguyên kết quả cuối của `a`? Với phép tổng hợp này, `combine(empty,a)` cũng vậy?
-3. **Kết hợp:** `combine(combine(a,b),c)` có tương đương `combine(a,combine(b,c))` về `R`?
-4. **Tương thích:** gom `t1,t2` trong một vùng chứa có cùng kết quả với gom thành hai vùng rồi hợp nhất?
-5. **Finisher:** có tạo kết quả cuối đúng kiểu, xử lý trường hợp rỗng, và không bị gắn `IDENTITY_FINISH` sai?
-6. **Song song:** có tránh trạng thái chia sẻ, side effect, thứ tự thực thi ngẫu nhiên và khai báo `CONCURRENT` thiếu cơ sở?
-7. **Dữ liệu biên:** trường hợp tràn số, `null`, dữ liệu âm/không hợp lệ và sai số làm tròn có chính sách rõ ràng?
-8. **Kiểm thử:** đã thử tập rỗng, một phần tử, nhiều partition, tuần tự/song song, và so sánh **giá trị** thay vì tham chiếu?
+1. **Empty:** does `supplier.get()` create a meaningful empty state, returning an independent container each time?
+2. **Identity:** does `combine(a, empty)` preserve the final result of `a`? For this aggregation, does `combine(empty, a)` as well?
+3. **Associativity:** is `combine(combine(a, b), c)` equivalent to `combine(a, combine(b, c))` in `R`?
+4. **Compatibility:** does accumulating `t1, t2` into one container match accumulating into two containers and merging?
+5. **Finisher:** does it produce the final result of the right type, handle the empty case, and avoid a wrong `IDENTITY_FINISH` flag?
+6. **Parallelism:** does it avoid shared state, side effects, arbitrary execution-order dependencies, and unfounded `CONCURRENT` declarations?
+7. **Boundary data:** are overflow, `null`, negative/invalid inputs, and rounding error covered by clear policies?
+8. **Testing:** have you tested empty sets, single elements, multiple partitions, sequential/parallel runs, and compared **values** rather than references?
 
-Kiểm thử tự động cho vài cách chia nhóm là hữu ích nhưng không thay cho việc chứng minh bằng ý nghĩa của phép gộp. Với phép **cộng số đếm và tổng tiền kiểu số nguyên trong miền cho phép**, trạng thái `(lines, units, totalCents)` gộp theo từng trường là một mô hình dễ lập luận và kiểm chứng.
+Automated tests for a few partitionings are helpful, though they do not replace reasoning about the semantics of the merge operation. For **adding integer counts and cent totals within safe bounds**, a `(lines, units, totalCents)` state merged field by field is an easy model to reason about and verify.
 
-## 9. Tài liệu chính thức
+## 9. Official documentation
 
-Các quy tắc và API trong bài xuất hiện từ Java 8 và vẫn được duy trì trong Java hiện đại:
+The rules and APIs in this lesson were introduced in Java 8 and remain maintained in modern Java:
 
-- [`Collector<T,A,R>` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html): định nghĩa chính thức của identity constraint, associativity constraint, supplier/accumulator/combiner/finisher và characteristics.
+- [`Collector<T,A,R>` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html): formal definition of the identity constraint, associativity constraint, supplier/accumulator/combiner/finisher, and characteristics.
 - [`Collector.Characteristics` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.Characteristics.html): `CONCURRENT`, `UNORDERED`, `IDENTITY_FINISH`.
-- [`Stream.collect` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): yêu cầu với mutable reduction tuần tự và song song.
-- [`Collectors` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): những collector sẵn có nên ưu tiên dùng khi chúng đã thể hiện đủ yêu cầu.
+- [`Stream.collect` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): requirements for sequential and parallel mutable reduction.
+- [`Collectors` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): built-in collectors to prefer whenever they already express the requirement.

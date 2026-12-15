@@ -1,23 +1,23 @@
-# Javadoc, doc comment Markdown và kiểm tra tài liệu API
+# Javadoc, Markdown Doc Comments, and API Documentation Checking
 
-Trong Java 27, **tài liệu API là một phần của hợp đồng phần mềm**. Người sử dụng một thư viện cần biết phương thức nhận tham số gì, trả về gì, có chấp nhận **null** không, khi nào ném ngoại lệ, có thực hiện I/O hay không và liệu kết quả có thể được chia sẻ giữa các thread.
+In Java 27, **API documentation is part of the software contract**. Consumers of a library need to know what parameters a method accepts, what it returns, whether it accepts **null**, when it throws exceptions, whether it performs I/O, and whether results can be shared across threads.
 
-Công cụ **javadoc** có trong JDK tạo tài liệu HTML từ mã nguồn Java và các **documentation comments**. Java hiện hành hỗ trợ cả comment truyền thống dạng **/** ... */** và **Markdown documentation comments** bằng các dòng **///** liên tiếp (được giới thiệu trong JDK 23 và vẫn áp dụng trong JDK 27). Công cụ còn có **DocLint** để phát hiện nhiều lỗi về tag, tham chiếu, cấu trúc HTML và nội dung tài liệu bị thiếu.
+The **javadoc** tool included in the JDK generates HTML documentation from Java source code and **documentation comments**. Current Java supports both traditional **`/** ... */`** comments and **Markdown documentation comments** written with consecutive **`///`** lines (introduced in JDK 23 and still applicable in JDK 27). The tool also includes **DocLint** to catch many errors in tags, references, HTML structure, and missing documentation.
 
-Bài thuộc chương **Build và quản lý phụ thuộc** của học phần **Java 27 và các kiến thức liên quan**. Trọng tâm là xây dựng tài liệu API có thể **sinh được, kiểm tra được và phát hành cùng phiên bản thư viện**, chỉ sử dụng những khả năng còn áp dụng hiện nay.
+This lesson belongs to the **Builds and Dependency Management** chapter of the **Java 27 and Related Knowledge** course. It focuses on building API documentation that is **generable, checkable, and released alongside library versions**, using only capabilities applicable today.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Viết đúng cú pháp Javadoc truyền thống và Markdown **///**.
-2. Biết dùng mô tả, tag tham số, giá trị trả về, ngoại lệ và liên kết API.
-3. Hiểu cách **{@snippet}**, **{@inheritDoc}**, package/module docs hoạt động.
-4. Sinh tài liệu bằng javadoc CLI, Maven và Gradle.
-5. Bật DocLint và chính sách warning-as-error trong CI.
-6. Biết giới hạn của kiểm tra tự động: tài liệu build thành công chưa chắc đúng nghiệp vụ.
+1. Write valid traditional Javadoc and Markdown **`///`** syntax.
+2. Effectively use descriptions, parameter tags, return values, exceptions, and API links.
+3. Understand how **`{@snippet}`**, **`{@inheritDoc}`**, and package/module docs work.
+4. Generate documentation via javadoc CLI, Maven, and Gradle.
+5. Enable DocLint and warning-as-error policies in CI.
+6. Recognize the limits of automated checks: documentation building cleanly does not prove business correctness.
 
-## 1. Tại sao Javadoc thuộc quy trình build?
+## 1. Why Does Javadoc Belong in the Build Process?
 
-Mã Java có thể biên dịch đúng nhưng vẫn tạo một API khó dùng:
+Java code can compile cleanly yet expose an API that is hard to use:
 
 ~~~java
 public int retry(int attempts) {
@@ -25,18 +25,18 @@ public int retry(int attempts) {
 }
 ~~~
 
-Chữ ký trên chưa cho biết **attempts** là tổng số lần thử hay số lần thử lại, có chấp nhận số âm không, và return value biểu diễn điều gì.
+The signature above does not state whether **attempts** is total attempts or retry attempts, whether negative numbers are allowed, or what the return value represents.
 
-Tài liệu tốt mô tả **hành vi quan sát được**, thay vì chỉ lặp lại tên method:
+Good documentation describes **observable behavior** rather than simply repeating the method name:
 
 ~~~java
-/// Trả về số lần thử tối đa sau khi kiểm tra giới hạn.
+/// Returns the maximum retry limit after validating bounds.
 ///
-/// Giá trị 0 có nghĩa không thực hiện thử lại.
+/// A value of 0 means no retries are performed.
 ///
-/// @param attempts số lần thử lại được phép, từ 0 đến 10
-/// @return số lần thử lại được chấp nhận
-/// @throws IllegalArgumentException nếu attempts ngoài khoảng 0..10
+/// @param attempts permitted retry count, from 0 to 10
+/// @return accepted retry count
+/// @throws IllegalArgumentException if attempts is outside 0..10
 public static int retryLimit(int attempts) {
     if (attempts < 0 || attempts > 10) {
         throw new IllegalArgumentException("Invalid retry count");
@@ -45,67 +45,67 @@ public static int retryLimit(int attempts) {
 }
 ~~~
 
-Tài liệu trên làm rõ các điều kiện mà caller có thể dựa vào. Nếu triển khai thay đổi hợp đồng, **Javadoc phải được cập nhật cùng mã**.
+The documentation above clarifies the conditions callers can rely on. Whenever an implementation changes its contract, **Javadoc must be updated alongside the code**.
 
-Một pipeline phát hành nên kiểm tra:
+A release pipeline should verify:
 
-- Mã biên dịch với JDK/toolchain mục tiêu.
-- Tài liệu HTML được tạo thành công.
-- Các Javadoc tags và liên kết nội bộ hợp lệ.
-- Không có warning mới theo chính sách.
-- Ví dụ công khai khớp chữ ký API hiện tại.
-- Artifact tài liệu được gắn với đúng phiên bản thư viện.
+- Code compiles against the target JDK/toolchain.
+- HTML documentation generates cleanly.
+- Javadoc tags and internal links are valid.
+- No new warnings violate policy.
+- Public examples match current API signatures.
+- Documentation artifacts are tagged with the exact library version.
 
-Javadoc không thay thế unit test, nhưng là một **quality gate** hữu ích trong build.
+Javadoc does not replace unit tests, yet serves as a valuable **quality gate** in the build.
 
-## 2. Phân biệt comment thông thường và documentation comment
+## 2. Distinguishing Ordinary Comments from Documentation Comments
 
-Ba dạng comment có ý nghĩa khác nhau:
+Three comment forms have different meanings:
 
 ~~~java
-// Ghi chú cho người đọc mã; không phải Javadoc.
+// Note for code readers; not Javadoc.
 public void refresh() {}
 
-/* Block comment thông thường; cũng không phải Javadoc. */
+/* Regular block comment; also not Javadoc. */
 public void rebuild() {}
 
 /**
- * Documentation comment truyền thống.
+ * Traditional documentation comment.
  */
 public void validate() {}
 
-/// Documentation comment Markdown.
+/// Markdown documentation comment.
 public void publish() {}
 ~~~
 
-Documentation comment phải đặt **ngay trước phần khai báo**, trước annotation, modifier hoặc phần còn lại của khai báo.
+A documentation comment must be placed **immediately before the declaration**, ahead of annotations, modifiers, or the rest of the declaration.
 
 ~~~java
-/// Biểu diễn đối tượng dưới dạng chuỗi.
+/// Returns a string representation of the object.
 @Override
 public String toString() {
     return "Example";
 }
 ~~~
 
-Nếu một comment nằm sau khi khai báo đã bắt đầu, nó có thể bị bỏ qua. Nếu có nhiều documentation comments trước cùng một khai báo, công cụ dùng comment gần khai báo nhất theo quy tắc đặc tả, **không tự ghép các comment rời nhau**.
+If a comment appears after a declaration has started, it can be ignored. If multiple documentation comments precede the same declaration, the tool uses the one closest to the declaration per the specification; **it does not concatenate separate comments**.
 
-Trong cùng một source file có thể dùng cả dạng truyền thống lẫn Markdown, nhưng mỗi khai báo nên có **một comment rõ ràng**.
+A single source file may contain both traditional and Markdown styles, though each declaration should have **one clear comment**.
 
-## 3. Comment truyền thống /** ... */
+## 3. Traditional `/** ... */` Comments
 
-Dạng Javadoc lâu đời vẫn được hỗ trợ đầy đủ trong Java 27:
+The long-standing Javadoc format remains fully supported in Java 27:
 
 ~~~java
 /**
- * Chuẩn hóa tên người dùng.
+ * Normalizes a user name.
  *
- * <p>Loại bỏ khoảng trắng hai đầu bằng String.strip().
+ * <p>Strips leading and trailing whitespace using String.strip().
  *
- * @param name tên đầu vào, không được null
- * @return tên sau khi chuẩn hóa
- * @throws NullPointerException nếu name là null
- * @throws IllegalArgumentException nếu tên sau chuẩn hóa rỗng
+ * @param name input name, must not be null
+ * @return normalized name
+ * @throws NullPointerException if name is null
+ * @throws IllegalArgumentException if the normalized name is empty
  */
 public static String normalizeName(String name) {
     String result = java.util.Objects.requireNonNull(name).strip();
@@ -116,33 +116,33 @@ public static String normalizeName(String name) {
 }
 ~~~
 
-Các thành phần:
+Components:
 
-- Mô tả chính ở đầu comment.
-- Các đoạn giải thích bằng văn bản/HTML.
-- **@param** cho tham số.
-- **@return** cho giá trị trả về.
-- **@throws** cho điều kiện lỗi có ý nghĩa với caller.
+- Main description at the top of the comment.
+- Explanatory paragraphs using text/HTML.
+- **@param** for parameters.
+- **@return** for return values.
+- **@throws** for error conditions meaningful to callers.
 
-Trong traditional comment, HTML có thể được dùng cho paragraph, bảng và những thành phần cần thiết. Tuy nhiên, cú pháp HTML dài có thể làm code khó đọc, đặc biệt khi cần chèn đoạn mã nhiều dòng.
+In traditional comments, HTML can be used for paragraphs, tables, and other elements. However, verbose HTML syntax can reduce readability, especially when embedding multi-line code blocks.
 
-Một block comment **không thể chứa chuỗi kết thúc comment** ở phần nội dung mà không làm thay đổi cấu trúc comment. Dạng Markdown /// tránh giới hạn này và cho phép viết ví dụ trực tiếp hơn.
+A block comment **cannot contain the comment-closing sequence** inside its body without breaking the comment structure. The Markdown `///` form avoids this restriction and makes writing examples more direct.
 
-**Không cần chuyển đổi mọi comment cũ sang ///** nếu tài liệu truyền thống đã rõ ràng và hoạt động tốt.
+**There is no need to convert all legacy comments to `///`** if traditional documentation is already clear and working well.
 
-## 4. Markdown documentation comments bằng ///
+## 4. Markdown Documentation Comments with `///`
 
-Từ **JDK 23**, standard doclet hỗ trợ chuỗi dòng liên tiếp bắt đầu bằng ba dấu gạch chéo:
+Since **JDK 23**, the standard doclet supports consecutive lines starting with three forward slashes:
 
 ~~~java
-/// Chuẩn hóa tên người dùng.
+/// Normalizes a user name.
 ///
-/// Loại bỏ khoảng trắng hai đầu bằng [String#strip()].
+/// Strips leading and trailing whitespace using [String#strip()].
 ///
-/// @param name tên không được null
-/// @return tên đã chuẩn hóa
-/// @throws NullPointerException nếu name là null
-/// @throws IllegalArgumentException nếu kết quả rỗng
+/// @param name non-null name
+/// @return normalized name
+/// @throws NullPointerException if name is null
+/// @throws IllegalArgumentException if the result is empty
 public static String normalizeName(String name) {
     String result = java.util.Objects.requireNonNull(name).strip();
     if (result.isEmpty()) {
@@ -152,142 +152,142 @@ public static String normalizeName(String name) {
 }
 ~~~
 
-Dạng này là **Java documentation comment có nội dung Markdown**, không phải một file Markdown bên ngoài. Standard doclet xử lý các dòng ///, phần Markdown và các tag JavaDoc để sinh HTML.
+This form is a **Java documentation comment with Markdown content**, not an external Markdown file. The standard doclet processes `///` lines, Markdown content, and JavaDoc tags to generate HTML.
 
-### Dòng trống phải bắt đầu bằng ///
+### Blank Lines Must Start with `///`
 
-Đúng:
+Correct:
 
 ~~~java
-/// Câu tóm tắt.
+/// Summary sentence.
 ///
-/// Một đoạn giải thích thứ hai.
+/// A second explanatory paragraph.
 public void run() {}
 ~~~
 
-Sai nếu mong gộp thành một comment:
+Wrong if intended as one merged comment:
 
 ~~~java
-/// Đoạn thứ nhất bị tách rời.
+/// First paragraph gets detached.
 
-/// Chỉ đoạn thứ hai nằm trong comment gần khai báo nhất.
+/// Only the second paragraph belongs to the comment closest to the declaration.
 public void run() {}
 ~~~
 
-Dòng trống hoàn toàn không có **///** sẽ tách chuỗi documentation comments. Phần trước có thể trở thành **dangling doc comment** và không được gắn với khai báo.
+A completely blank line without **`///`** splits the documentation comments. The preceding part can become a **dangling doc comment** and is not attached to the declaration.
 
-**Quy tắc:** mọi dòng của một Markdown documentation comment, kể cả dòng trống để phân đoạn, đều có tiền tố **///**.
+**Rule:** every line of a Markdown documentation comment, including blank separator lines between paragraphs, has the **`///`** prefix.
 
-### Không dùng // khi muốn viết Javadoc
+### Do Not Use `//` When Writing Javadoc
 
-Một ghi chú dạng **//** vẫn là comment Java thông thường. Chỉ ba dấu gạch chéo được nhận dạng theo cú pháp Markdown documentation comment ở đây.
+A `//` comment remains an ordinary Java comment. Only three slashes are recognized as Markdown documentation comment syntax here.
 
-## 5. Những phần Markdown có thể dùng
+## 5. Which Markdown Features Can Be Used?
 
-Standard doclet của Java 27 hỗ trợ **CommonMark**, các mở rộng dành cho JavaDoc và **bảng pipe đơn giản theo GFM**.
+The Java 27 standard doclet supports **CommonMark**, JavaDoc-specific extensions, and **simple GFM pipe tables**.
 
-Ví dụ:
+Example:
 
 ~~~java
-/// Định dạng một chuỗi để hiển thị.
+/// Formats a string for display.
 ///
-/// **Quy tắc:**
+/// **Rules:**
 ///
-/// - Kết quả không bao giờ là `null`.
-/// - Loại bỏ khoảng trắng hai đầu.
-/// - Không thay đổi chữ hoa/chữ thường.
+/// - Result is never `null`.
+/// - Strips leading and trailing whitespace.
+/// - Preserves letter casing.
 ///
 /// | Input | Output |
 /// | --- | --- |
 /// | `" A "` | `"A"` |
 /// | `"B"` | `"B"` |
 ///
-/// @param value chuỗi không được null
-/// @return chuỗi đã chuẩn hóa
+/// @param value non-null string
+/// @return normalized string
 public static String format(String value) {
     return java.util.Objects.requireNonNull(value).strip();
 }
 ~~~
 
-Có thể dùng:
+You can use:
 
-- Các đoạn văn, chữ đậm, chữ nghiêng.
-- Danh sách có thứ tự hoặc không thứ tự.
-- Inline code và fenced code blocks.
-- Headings và liên kết.
-- Bảng pipe đơn giản.
+- Paragraphs, bold, and italics.
+- Ordered and unordered lists.
+- Inline code and fenced code blocks.
+- Headings and links.
+- Simple pipe tables.
 - JavaDoc inline/block tags.
 
-**Không mặc định mọi tính năng Markdown của một dịch vụ website đều xuất hiện y hệt trong Javadoc.** Hãy xem HTML cuối cùng, đặc biệt với bảng, đoạn mã và liên kết phức tạp.
+**Do not assume every Markdown feature from a web hosting service renders identically in Javadoc.** Inspect the generated HTML, especially for tables, code blocks, and complex links.
 
-## 6. Summary: câu đầu ngắn gọn, chính xác
+## 6. Summary: Concise and Accurate First Sentence
 
-Câu tóm tắt đầu được dùng trong danh sách class/method và nhiều vị trí điều hướng của tài liệu.
+The opening summary sentence appears in class/method listings and navigation views across the documentation.
 
-Ví dụ chưa tốt:
+Weak example:
 
 ~~~java
-/// Đây là method xử lý dữ liệu.
+/// This is a method that processes data.
 public String convert(String input) {
     return input;
 }
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~java
-/// Chuẩn hóa mã định danh thành chuỗi không chứa khoảng trắng đầu và cuối.
+/// Normalizes an identifier by removing leading and trailing whitespace.
 ///
-/// Không thay đổi chữ hoa/chữ thường của các ký tự còn lại.
+/// Preserves the letter casing of remaining characters.
 ///
-/// @param input mã đầu vào không được null
-/// @return mã định danh sau chuẩn hóa
+/// @param input non-null input identifier
+/// @return normalized identifier
 public String convert(String input) {
     return java.util.Objects.requireNonNull(input).strip();
 }
 ~~~
 
-Với comment Markdown, summary còn chịu ảnh hưởng bởi ranh giới block Markdown đầu tiên. Không đặt heading hoặc danh sách trước khi có mô tả ngắn nếu điều đó khiến summary khó hiểu.
+In Markdown comments, the summary is also affected by the boundary of the first Markdown block. Avoid putting headings or lists before a brief description if doing so makes the summary unclear.
 
-JavaDoc còn có inline tag **{@summary ...}**:
+JavaDoc also provides the **`{@summary ...}`** inline tag:
 
 ~~~java
-/// {@summary Tạo một cấu hình bất biến với các giá trị mặc định hợp lệ.}
+/// {@summary Creates an immutable configuration with valid default values.}
 ///
-/// Không mở kết nối mạng ở bước tạo.
+/// Does not open any network connections during creation.
 public Config createConfig() {
     return new Config();
 }
 ~~~
 
-Ví dụ giả định kiểu **Config** tồn tại. Tag summary chỉ tác động tới tài liệu, không thay đổi hành vi của method.
+This example assumes a **Config** type exists. The summary tag affects only documentation, not method behavior.
 
-## 7. Các block tag quan trọng
+## 7. Key Block Tags
 
-**Block tag** bắt đầu bằng ký hiệu **@** ở đầu một dòng nội dung comment, sau khi đã bỏ tiền tố comment/whitespace.
+A **block tag** begins with **`@`** at the start of a comment content line, after stripping comment prefixes and whitespace.
 
-| Tag | Mục đích |
+| Tag | Purpose |
 |---|---|
-| **@param name** | Mô tả tham số method, constructor hoặc record component |
-| **@param <T>** | Mô tả tham số kiểu generic |
-| **@return** | Mô tả giá trị trả về |
-| **@throws ExceptionType** | Giải thích điều kiện ném ngoại lệ |
-| **@exception ExceptionType** | Bí danh của @throws vẫn được hỗ trợ |
-| **@since** | Phiên bản API mà phần tử được giới thiệu |
-| **@see** | Liên kết tài liệu/phần tử liên quan |
-| **@deprecated** | Giải thích API đã deprecated và cách thay thế |
-| **@apiNote** | Lưu ý hướng đến người sử dụng API |
-| **@implSpec** | Đặc tả dành cho implementation |
-| **@implNote** | Ghi chú về cách triển khai |
+| **@param name** | Describes a method, constructor, or record component parameter |
+| **@param \<T\>** | Describes a generic type parameter |
+| **@return** | Describes the return value |
+| **@throws ExceptionType** | Explains conditions under which an exception is thrown |
+| **@exception ExceptionType** | Alias of `@throws`, still supported |
+| **@since** | API version in which the element was introduced |
+| **@see** | Links to related documentation or program elements |
+| **@deprecated** | Explains deprecated API and migration path |
+| **@apiNote** | Notes directed at API callers |
+| **@implSpec** | Specification requirements for implementations |
+| **@implNote** | Notes about the current implementation choices |
 
-Ví dụ:
+Example:
 
 ~~~java
-/// Tìm đơn hàng theo mã mà không thay đổi trạng thái.
+/// Looks up an order by ID without mutating state.
 ///
-/// @param id mã đơn hàng không được rỗng
-/// @return Optional chứa đơn hàng nếu có, ngược lại là Optional rỗng
-/// @throws IllegalArgumentException nếu id rỗng
+/// @param id non-blank order ID
+/// @return Optional containing the order if found, otherwise empty Optional
+/// @throws IllegalArgumentException if id is blank
 /// @since 2.0
 /// @see java.util.Optional
 public java.util.Optional<Order> findOrder(String id) {
@@ -295,83 +295,83 @@ public java.util.Optional<Order> findOrder(String id) {
 }
 ~~~
 
-Kiểu **Order** được giả định tồn tại; đoạn code minh họa cách mô tả API.
+The **Order** type is assumed to exist; the snippet illustrates API documentation.
 
-**Main description phải đi trước block tags.** Nội dung sau block tag thường được xem là phần của tag đó đến khi có tag tiếp theo hoặc hết comment, không tự quay lại thành phần mô tả chính.
+**The main description must precede block tags.** Content after a block tag is generally treated as part of that tag until the next tag or the end of the comment, rather than returning to the main description.
 
-## 8. Viết @param và @return có giá trị sử dụng
+## 8. Writing Useful `@param` and `@return` Tags
 
-Comment kiểu **@param count số lượng** thường quá ngắn nếu caller cần biết hợp đồng:
+Comments like **`@param count count`** are too terse when callers need to know the contract:
 
 ~~~java
-/// Thêm sản phẩm vào giỏ hàng.
+/// Adds a product to the shopping cart.
 ///
-/// Nếu sản phẩm đã có, số lượng mới được cộng vào số hiện tại.
+/// If the product is already present, the new quantity is added to the current count.
 ///
-/// @param product sản phẩm không được null
-/// @param count số đơn vị thêm, phải lớn hơn 0
-/// @throws NullPointerException nếu product là null
-/// @throws IllegalArgumentException nếu count không dương
+/// @param product non-null product
+/// @param count number of units to add, must be greater than 0
+/// @throws NullPointerException if product is null
+/// @throws IllegalArgumentException if count is not positive
 public void add(Product product, int count) {}
 ~~~
 
-Ví dụ giả định class **Product** và implementation đầy đủ đã tồn tại. Trong thực tế, tài liệu phải phản ánh đúng những kiểm tra được thực hiện.
+This example assumes a **Product** class and full implementation exist. In practice, documentation must accurately reflect the validations performed.
 
-Một @param **timeoutMillis** cần ghi rõ đơn vị là mili giây và ý nghĩa của số 0 hoặc số âm nếu được phép.
+A `@param` **`timeoutMillis`** should specify milliseconds as the unit and the meaning of 0 or negative numbers if permitted.
 
-**@return** nên mô tả:
+**`@return`** should describe:
 
-- Có thể trả **null** hay không.
-- Trả danh sách rỗng hay ném exception nếu không có dữ liệu.
-- Giá trị có được sắp xếp không.
-- Trả bản sao, view hay đối tượng dùng chung.
-- Giá trị còn hợp lệ trong bao lâu.
-- Kết quả có tính nguyên tử hay chỉ là ước lượng.
+- Whether **`null`** can be returned.
+- Whether an empty list is returned or an exception thrown when data is absent.
+- Whether values are sorted.
+- Whether a copy, view, or shared object is returned.
+- How long the value remains valid.
+- Whether the result is atomic or only an approximation.
 
-Ví dụ:
+Example:
 
 ~~~java
-/// Trả về một danh sách không cho phép chỉnh sửa qua API của nó.
+/// Returns a list that cannot be modified through its API.
 ///
-/// @return danh sách không null, có thể rỗng
+/// @return non-null list, may be empty
 public java.util.List<String> names() {
     return java.util.List.of("Lan", "Minh");
 }
 ~~~
 
-## 9. @throws mô tả điều kiện lỗi, không chỉ liệt kê tên
+## 9. `@throws` Describes Error Conditions, Not Just Class Names
 
-Một API tốt phải giúp caller biết **khi nào cần xử lý lỗi**:
+A good API helps callers know **when to handle errors**:
 
 ~~~java
-/// Chia hai số nguyên theo phép chia nguyên.
+/// Divides two integers using integer division.
 ///
-/// @param numerator số bị chia
-/// @param denominator số chia
-/// @return thương theo quy tắc chia nguyên Java
-/// @throws ArithmeticException nếu denominator bằng 0
+/// @param numerator dividend
+/// @param denominator divisor
+/// @return quotient following Java integer division rules
+/// @throws ArithmeticException if denominator is 0
 public static int divide(int numerator, int denominator) {
     return numerator / denominator;
 }
 ~~~
 
-Có thể tài liệu hóa cả checked và unchecked exception khi chúng là một phần hợp đồng cần biết.
+Both checked and unchecked exceptions can be documented when they are meaningful parts of the contract.
 
-Đừng liệt kê mọi lỗi JVM có thể ném trong mọi hoàn cảnh. Ưu tiên những ngoại lệ có ý nghĩa với caller và những giới hạn đặc thù của API.
+Do not list every JVM error throwable under arbitrary conditions. Prioritize exceptions meaningful to callers and constraints specific to the API.
 
-Khi implementation đổi từ trả giá trị fallback sang ném exception, comment **@throws** và **@return** phải thay đổi cùng method.
+When an implementation switches from returning a fallback value to throwing an exception, **`@throws`** and **`@return`** comments must change alongside the method.
 
-## 10. Generic API và record components
+## 10. Generic APIs and Record Components
 
-Đối với generic, dùng **@param <T>**:
+For generics, use **`@param <T>`**:
 
 ~~~java
-/// Trả về phần tử đầu nếu danh sách không rỗng.
+/// Returns the first element if the list is non-empty.
 ///
-/// @param <T> kiểu phần tử
-/// @param values danh sách không được null và không chứa null
-/// @return Optional chứa phần tử đầu hoặc Optional rỗng
-/// @throws NullPointerException nếu values là null
+/// @param <T> element type
+/// @param values non-null list containing no null elements
+/// @return Optional containing the first element or empty Optional
+/// @throws NullPointerException if values is null
 public static <T> java.util.Optional<T> first(
         java.util.List<T> values) {
 
@@ -383,115 +383,115 @@ public static <T> java.util.Optional<T> first(
 }
 ~~~
 
-Lời hứa “không chứa null” là **tiền điều kiện của caller** trong ví dụ; nếu phần tử đầu là null, **Optional.of(...)** sẽ ném NullPointerException. Đừng đưa tiền điều kiện mà implementation không tuân theo hay caller không thể biết.
+The "containing no null elements" promise is a **caller precondition** in the example; if the first element is null, **`Optional.of(...)`** will throw `NullPointerException`. Do not state preconditions the implementation fails to honor or callers cannot satisfy.
 
-Với record, **@param** mô tả các component:
+For records, **`@param`** documents the components:
 
 ~~~java
 import java.math.BigDecimal;
 
-/// Đại diện cho một khoản tiền.
+/// Represents a monetary amount.
 ///
-/// @param amount số tiền không được null
-/// @param currency mã đơn vị tiền tệ không được rỗng
+/// @param amount non-null monetary amount
+/// @param currency non-empty currency code
 public record Money(BigDecimal amount, String currency) {}
 ~~~
 
-**Documentation comment không tự thực thi các ràng buộc.** Nếu muốn record thực sự từ chối null hoặc currency rỗng, phải có validation trong constructor phù hợp.
+**Documentation comments do not enforce constraints at runtime.** If the record should actually reject null or empty currency, appropriate validation must be written in its constructor.
 
-## 11. Inline tags và liên kết đến API Java
+## 11. Inline Tags and Links to Java APIs
 
-**Inline tags** nằm trong phần mô tả:
+**Inline tags** appear inside descriptions:
 
-| Tag | Vai trò |
+| Tag | Role |
 |---|---|
-| **{@link ...}** | Tạo liên kết đến class, method, field hoặc phần tử Java |
-| **{@linkplain ...}** | Liên kết với nhãn văn bản thông thường |
-| **{@code ...}** | Hiển thị code literal |
-| **{@literal ...}** | Hiển thị nội dung literal |
-| **{@value ...}** | Hiển thị compile-time constant phù hợp |
-| **{@summary ...}** | Quy định summary rõ ràng |
-| **{@inheritDoc}** | Kế thừa tài liệu từ supertype theo quy tắc JavaDoc |
-| **{@snippet ...}** | Nhúng code sample theo cú pháp snippets |
+| **`{@link ...}`** | Creates a link to a class, method, field, or Java element |
+| **`{@linkplain ...}`** | Links with plain-text label formatting |
+| **`{@code ...}`** | Renders code literals |
+| **`{@literal ...}`** | Renders literal text |
+| **`{@value ...}`** | Displays an eligible compile-time constant |
+| **`{@summary ...}`** | Explicitly specifies the summary |
+| **`{@inheritDoc}`** | Inherits documentation from a supertype per JavaDoc rules |
+| **`{@snippet ...}`** | Embeds code samples using snippet syntax |
 
-Ví dụ truyền thống:
+Traditional example:
 
 ~~~java
 /**
- * Chuẩn hóa chuỗi bằng {@link String#strip()}.
+ * Normalizes a string using {@link String#strip()}.
  *
- * Trả về {@code ""} nếu input chỉ có khoảng trắng.
+ * Returns {@code ""} if input contains only whitespace.
  *
- * @param input chuỗi không được null
- * @return chuỗi đã chuẩn hóa
+ * @param input non-null string
+ * @return normalized string
  */
 public static String trimText(String input) {
     return input.strip();
 }
 ~~~
 
-Với Markdown, có thể dùng code span và liên kết dạng ngắn:
+With Markdown, use code spans and shorthand links:
 
 ~~~java
-/// Chuẩn hóa chuỗi bằng [String#strip()].
+/// Normalizes a string using [String#strip()].
 ///
-/// Trả về `""` nếu input chỉ có khoảng trắng.
+/// Returns `""` if input contains only whitespace.
 ///
-/// @param input chuỗi không được null
-/// @return chuỗi đã chuẩn hóa
+/// @param input non-null string
+/// @return normalized string
 public static String trimText(String input) {
     return input.strip();
 }
 ~~~
 
-Đừng dùng **{@value}** để mong Javadoc chạy một method và tính kết quả runtime. Tag này dành cho trường hợp hằng phù hợp được hỗ trợ.
+Do not use **`{@value}`** expecting Javadoc to invoke a method and compute a runtime value. This tag is for eligible constants only.
 
-## 12. Markdown reference links tới chương trình
+## 12. Markdown Reference Links to Program Elements
 
-Standard doclet JDK 27 hỗ trợ những liên kết Markdown tới phần tử Java, chẳng hạn:
+The JDK 27 standard doclet supports Markdown links to Java elements, such as:
 
 ~~~java
-/// Xem [String], [String#strip()] và [java.util.Optional].
+/// See [String], [String#strip()], and [java.util.Optional].
 ///
-/// Có thể sử dụng [java.base/] để tham chiếu module Java cơ bản.
+/// You can use [java.base/] to reference the base Java module.
 public void inspect() {}
 ~~~
 
-Các ví dụ thường gặp:
+Common examples:
 
-- **[String]** — type.
-- **[String#strip()]** — method.
-- **[String#CASE_INSENSITIVE_ORDER]** — field.
-- **[java.util]** — package.
-- **[java.base/]** — module.
+- **`[String]`** — type.
+- **`[String#strip()]`** — method.
+- **`[String#CASE_INSENSITIVE_ORDER]`** — field.
+- **`[java.util]`** — package.
+- **`[java.base/]`** — module.
 
-Dạng có nhãn rõ:
+Explicit label form:
 
 ~~~java
-/// Dùng [phương thức chuẩn hóa][String#strip()] cho chuỗi đầu vào.
+/// Use the [normalization method][String#strip()] on the input string.
 public void normalize() {}
 ~~~
 
-Nếu tên tham chiếu trông hợp lệ nhưng class/method không tồn tại, Javadoc có thể phát hiện lỗi **reference**. Hãy sửa link hoặc cấu hình dependency resolution thay vì bỏ hoàn toàn kiểm tra.
+If a reference name looks valid yet the class/method does not exist, Javadoc can report a **reference** error. Fix the link or configure dependency resolution instead of disabling checks altogether.
 
-### Link ngoài
+### External Links
 
 ~~~java
-/// Xem [JavaDoc Guide](https://docs.oracle.com/en/java/javase/27/javadoc/).
+/// See the [JavaDoc Guide](https://docs.oracle.com/en/java/javase/27/javadoc/).
 public void help() {}
 ~~~
 
-Liên kết bên ngoài cần được đánh giá theo phiên bản dependency và bảo trì định kỳ. **DocLint không phải công cụ kiểm tra mọi URL còn truy cập được qua HTTP**.
+External links should be reviewed against dependency versions and maintained periodically. **DocLint is not a tool that checks whether every HTTP URL remains reachable**.
 
-## 13. @since và version API
+## 13. `@since` and API Versions
 
-**@since** thông thường nói về **phiên bản của thư viện/API**, không tự động là **27** chỉ vì ứng dụng dùng Java 27.
+**`@since`** typically refers to the **library/API version**, not automatically **27** simply because the application uses Java 27.
 
 ~~~java
-/// Chuyển chuỗi thành dạng mã hóa URL.
+/// Converts a string to URL-encoded form.
 ///
-/// @param value chuỗi không được null
-/// @return chuỗi đã mã hóa
+/// @param value non-null string
+/// @return encoded string
 /// @since 1.4
 /// @see java.net.URLEncoder
 public String encode(String value) {
@@ -499,19 +499,19 @@ public String encode(String value) {
 }
 ~~~
 
-Nếu method được giới thiệu ở bản 1.4 của chính thư viện, tài liệu nên ghi 1.4 theo chính sách versioning. JDK 27 là môi trường thực thi, không phải thời điểm mọi API của bạn được thêm.
+If the method was introduced in version 1.4 of the library itself, documentation should say `1.4` per versioning policy. JDK 27 is the execution environment, not when every API of yours was added.
 
-Nếu người dùng vẫn sử dụng các phiên bản cũ của thư viện, cần giữ **API docs tương ứng phiên bản**, không chỉ một tài liệu “latest” luôn trỏ tới code mới.
+If users still use older versions of the library, maintain **versioned API docs**, rather than only a "latest" site pointing exclusively to new code.
 
-## 14. Deprecated API cần cả annotation và mô tả thay thế
+## 14. Deprecated APIs Need Both the Annotation and Replacement Guidance
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
- * Tạo báo cáo theo định dạng cũ.
+ * Generates a report in the legacy format.
  *
- * @deprecated Dùng {@link #render(String)} thay thế.
+ * @deprecated Use {@link #render(String)} instead.
  */
 @Deprecated(since = "2.0", forRemoval = false)
 public String createReport(String input) {
@@ -519,24 +519,24 @@ public String createReport(String input) {
 }
 ~~~
 
-Ví dụ giả định class có method **render(String)** phù hợp.
+The example assumes the class has a matching **`render(String)`** method.
 
-- **@Deprecated** là Java annotation để compiler và công cụ nhận diện.
-- **@deprecated** là JavaDoc block tag giải thích lý do và hướng chuyển đổi.
-- **forRemoval=true** báo chủ sở hữu dự định loại bỏ API, không có nghĩa API đã bị xóa.
+- **`@Deprecated`** is the Java annotation recognized by the compiler and tools.
+- **`@deprecated`** is the JavaDoc block tag explaining why and how to migrate.
+- **`forRemoval=true`** indicates the owner plans to remove the API, not that it is already gone.
 
-Dù API deprecated, tài liệu vẫn có giá trị cho người dùng đang chuyển đổi. Không xóa toàn bộ hướng dẫn của API cũ trước khi có cơ chế migration phù hợp.
+Even when an API is deprecated, its documentation still helps users migrating away from it. Do not delete all guidance for the old API before a migration path is in place.
 
-## 15. Kế thừa tài liệu bằng {@inheritDoc}
+## 15. Inheriting Documentation with `{@inheritDoc}`
 
-Một method overriding có thể sử dụng tài liệu từ interface hoặc superclass:
+An overriding method can reuse documentation from an interface or superclass:
 
 ~~~java
 interface Formatter {
-    /// Định dạng văn bản thành chuỗi hiển thị.
+    /// Formats text into a display string.
     ///
-    /// @param input chuỗi không được null
-    /// @return chuỗi hiển thị
+    /// @param input non-null string
+    /// @return display string
     String format(String input);
 }
 
@@ -549,115 +549,115 @@ final class UpperFormatter implements Formatter {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- **@Override** dành cho kiểm tra ghi đè của compiler.
-- **{@inheritDoc}** yêu cầu Javadoc dùng phần tài liệu kế thừa theo quy tắc tìm kiếm phù hợp.
-- Không lạm dụng inheritDoc khi implementation có điều kiện bổ sung quan trọng.
-- Với nhiều interface, cách chọn nguồn tài liệu theo một thứ tự xác định, không đơn giản lấy comment bất kỳ.
+- **`@Override`** lets the compiler verify overriding.
+- **`{@inheritDoc}`** instructs Javadoc to inherit documentation following the appropriate lookup order.
+- Do not overuse inheritDoc when an implementation adds important extra conditions.
+- With multiple interfaces, documentation source lookup follows a defined order rather than picking an arbitrary comment.
 
-Nếu một implementation có deadline, side effect hoặc chính sách thread riêng, hãy bổ sung thông tin đó vào tài liệu thay vì chỉ dùng inheritDoc.
+If an implementation has specific deadlines, side effects, or threading policies, add that information to the documentation rather than using inheritDoc alone.
 
-## 16. @apiNote, @implSpec và @implNote
+## 16. `@apiNote`, `@implSpec`, and `@implNote`
 
-Ba block tag giúp tách góc nhìn:
+Three block tags separate audience perspectives:
 
-| Tag | Người đọc chính | Ví dụ nội dung |
+| Tag | Primary Reader | Example Content |
 |---|---|---|
-| **@apiNote** | Người gọi API | Điều kiện dùng, lưu ý vận hành |
-| **@implSpec** | Người triển khai API | Yêu cầu implementation phải tuân thủ |
-| **@implNote** | Người bảo trì implementation | Ghi chú lựa chọn kỹ thuật hiện tại |
+| **@apiNote** | API caller | Usage advice, operational notes |
+| **@implSpec** | API implementer | Requirements implementations must satisfy |
+| **@implNote** | Implementation maintainer | Notes on current technical implementation choices |
 
-Ví dụ:
+Example:
 
 ~~~java
-/// Xử lý yêu cầu đầu vào theo hợp đồng của dịch vụ.
+/// Processes an input request per the service contract.
 ///
-/// @param request yêu cầu không được null
-/// @return kết quả hợp lệ
-/// @apiNote Có thể gọi phương thức này nhiều lần với cùng dữ liệu.
-/// @implSpec Implementation phải trả một kết quả không được null.
-/// @implNote Implementation mặc định có thể dùng bộ đệm trung gian.
+/// @param request non-null request
+/// @return valid result
+/// @apiNote This method may be called multiple times with identical data.
+/// @implSpec Implementations must return a non-null result.
+/// @implNote The default implementation may use an intermediate buffer.
 public Result process(Request request) {
     return new Result();
 }
 ~~~
 
-Đoạn mã giả định kiểu **Result** và **Request** tồn tại. Phần mô tả chỉ minh họa cách tổ chức tags.
+The snippet assumes **Result** and **Request** types exist. The descriptions only illustrate organizing tags.
 
-**Một yêu cầu bắt buộc cho mọi implementation không nên chỉ ghi trong @implNote.** Phân biệt hợp đồng với chi tiết triển khai.
+**A requirement mandatory for all implementations should not be written only inside `@implNote`.** Distinguish contract guarantees from implementation details.
 
-## 17. Code blocks trong Markdown documentation comment
+## 17. Code Blocks in Markdown Documentation Comments
 
-Fenced code block giúp ví dụ ngắn dễ đọc:
+Fenced code blocks keep short examples readable:
 
 ~~~java
-/// Tạo lời chào cho tên đã cung cấp.
+/// Builds a greeting for the given name.
 ///
-/// Ví dụ:
+/// Example:
 ///
 /// ~~~java
 /// String message = Greeter.greet("Lan");
 /// System.out.println(message);
 /// ~~~
 ///
-/// @param name tên không được null
-/// @return lời chào
+/// @param name non-null name
+/// @return greeting string
 public static String greet(String name) {
     return "Xin chào, " + name;
 }
 ~~~
 
-Standard doclet sẽ hiển thị code trong HTML. Tuy nhiên, **một fenced code block không được javadoc tự biên dịch hoặc chạy**.
+The standard doclet renders the code in HTML. However, **a fenced code block is not compiled or executed automatically by javadoc**.
 
-Nếu ví dụ trỏ tới method đã đổi tên, HTML vẫn có thể được tạo thành công. Với code sample quan trọng, nên có kiểm thử/biên dịch riêng trong dự án thực tế.
+If an example calls a renamed method, HTML can still be generated cleanly. For critical code samples, add separate compilation/testing in real projects.
 
-## 18. {@snippet} và ví dụ có cấu trúc
+## 18. `{@snippet}` and Structured Examples
 
-**{@snippet ...}** là inline tag được hỗ trợ trong Javadoc hiện hành để trình bày code sample.
+**`{@snippet ...}`** is an inline tag supported in current Javadoc to present code samples.
 
 ~~~java
-/// Trả về tên đã chuẩn hóa.
+/// Returns a normalized name.
 ///
 /// {@snippet :
 ///     String normalized = "  Lan  ".strip();
 ///     System.out.println(normalized);
 /// }
 ///
-/// @return chuỗi đã chuẩn hóa
+/// @return normalized string
 public String normalizedName() {
     return "Lan";
 }
 ~~~
 
-Snippet còn hỗ trợ các khả năng như lựa chọn vùng code và định dạng hiển thị theo cú pháp của standard doclet.
+Snippets also support features such as region selection and display formatting using standard doclet syntax.
 
-**Javadoc không tự chạy snippet như unit test**. Một snippet hiển thị đúng không chứng minh nó biên dịch, có output đã ghi hoặc còn hợp lệ sau khi refactor.
+**Javadoc does not execute snippets as unit tests**. A nicely rendered snippet does not prove it compiles, produces the printed output, or remains valid after refactoring.
 
-Khi tài liệu chứa snippet quan trọng:
+When documentation contains important snippets:
 
-1. Dùng API public thực sự tồn tại.
-2. Cập nhật cùng commit khi chữ ký thay đổi.
-3. Cân nhắc source/example có thể được compile/test.
-4. Không dùng token hoặc bí mật thật trong ví dụ.
-5. Xem kết quả HTML sau khi sinh.
+1. Use public APIs that actually exist.
+2. Update them in the same commit whenever signatures change.
+3. Consider backing sources/examples that can be compiled and tested.
+4. Never include real tokens or secrets in examples.
+5. Inspect the generated HTML output.
 
-## 19. External snippet và doc-files
+## 19. External Snippets and `doc-files`
 
-Với ví dụ dài, có thể tổ chức source dùng cho snippet ở file bên ngoài và tham chiếu bằng tag thích hợp:
+For longer examples, snippet sources can be kept in external files and referenced with the appropriate tag:
 
 ~~~java
-/// Cách dùng:
+/// Usage:
 ///
 /// {@snippet file="GreeterExamples.java" region="basic"}
 public final class Greeter {
-    // Triển khai API.
+    // API implementation.
 }
 ~~~
 
-Đây chỉ là cú pháp minh họa. Để hoạt động, source snippet phải tồn tại trong vị trí được javadoc hỗ trợ, region được đánh dấu theo cú pháp của snippet và đường dẫn nguồn được cấu hình phù hợp (ví dụ qua **--snippet-path** khi cần).
+This is illustrative syntax only. To work, the snippet source file must exist in a javadoc-supported location, the region must be delimited using snippet markup, and the source path must be configured appropriately (e.g., via **`--snippet-path`** when needed).
 
-Với tài liệu dài ở mức package, standard doclet còn xử lý những file **.md** hoặc **.html** đặt trong thư mục **doc-files** theo quy tắc tương ứng:
+For longer package-level guides, the standard doclet also processes **`.md`** or **`.html`** files placed inside **`doc-files`** directories per convention:
 
 ~~~text
 src/main/java/
@@ -669,47 +669,47 @@ src/main/java/
       format.html
 ~~~
 
-**Đây là cây thư mục minh họa**, không yêu cầu tạo thêm file trong nhiệm vụ viết bài Markdown này.
+**This is an illustrative directory tree**; there is no requirement to create extra files in this Markdown lesson task.
 
-## 20. Tài liệu package bằng package-info.java
+## 20. Package Documentation with `package-info.java`
 
-API không chỉ gồm từng method riêng lẻ. Người dùng cần hiểu mục đích chung của một package.
+An API is more than isolated methods. Users need to understand the overall purpose of a package.
 
-Ví dụ **src/main/java/com/example/api/package-info.java**:
+Example **src/main/java/com/example/api/package-info.java**:
 
 ~~~java
-/// Cung cấp các thao tác định dạng chuỗi.
+/// Provides string formatting operations.
 ///
-/// Package này chứa các phép xử lý không thực hiện I/O
-/// và không chia sẻ trạng thái có thể thay đổi.
+/// This package contains operations that perform no I/O
+/// and share no mutable state.
 ///
-/// ## Bắt đầu
+/// ## Getting Started
 ///
-/// Xem [com.example.api.Greeter] để tạo lời chào.
+/// See [com.example.api.Greeter] to construct greetings.
 ///
 /// @since 1.0
 package com.example.api;
 ~~~
 
-Một tài liệu package hữu ích nên nêu:
+Useful package documentation should cover:
 
-- Những bài toán package giải quyết.
-- Các class/interface public nên bắt đầu từ đâu.
-- Quy tắc chung về nullability và exception.
-- Quyền sở hữu tài nguyên nếu package chứa API I/O.
-- Những phụ thuộc hoặc yêu cầu cấu hình quan trọng.
+- Problems the package solves.
+- Entry-point public classes/interfaces to start from.
+- General conventions on nullability and exceptions.
+- Resource ownership if the package contains I/O APIs.
+- Key dependencies or configuration requirements.
 
-**package-info.java** là cách hiện hành để ghi package documentation. Một dự án cũ có thể có **package.html**, nhưng không cần tạo package.html mới cho một project hiện đại.
+**`package-info.java`** is the modern way to write package documentation. Legacy projects may have **`package.html`**, though new projects do not need to create `package.html`.
 
-## 21. Module docs và JPMS
+## 21. Module Docs and JPMS
 
-Nếu dự án dùng Java Platform Module System, **module-info.java** có thể mang documentation comment:
+If a project uses the Java Platform Module System, **`module-info.java`** can carry a documentation comment:
 
 ~~~java
-/// Cung cấp các API định dạng chuỗi cho ứng dụng Java.
+/// Provides string formatting APIs for Java applications.
 ///
-/// Chỉ các package được export mới thuộc phạm vi
-/// API module đã công khai.
+/// Only exported packages belong to the
+/// published module API.
 ///
 /// @since 1.0
 module com.example.library {
@@ -717,47 +717,47 @@ module com.example.library {
 }
 ~~~
 
-Khi tạo tài liệu:
+When generating documentation:
 
-- Mô tả ý nghĩa module và package công khai.
-- Cấu hình module path/source path đúng.
-- Không xuất nhầm package nội bộ chỉ để nó xuất hiện trong HTML.
-- Không nhầm tùy chọn hiển thị Javadoc với quyền truy cập thực tế trong JVM.
+- Describe the module's purpose and its public packages.
+- Configure module path/source path properly.
+- Do not accidentally export internal packages just so they appear in HTML.
+- Do not confuse Javadoc visibility options with actual JVM access control.
 
-**exports**, visibility của class và tùy chọn hiển thị tài liệu phục vụ những mục đích khác nhau. Việc ẩn một class khỏi tài liệu không tự biến class đó thành private.
+**`exports`**, class visibility, and documentation visibility options serve different purposes. Hiding a class from documentation does not make that class private.
 
-## 22. Sinh HTML bằng công cụ javadoc
+## 22. Generating HTML with the `javadoc` Tool
 
-Ví dụ source nằm dưới **src/main/java** và package chính là **com.example.api**:
+Suppose sources reside under **src/main/java** and the main package is **com.example.api**:
 
 ~~~text
 javadoc -d build/apidocs -encoding UTF-8 -sourcepath src/main/java -subpackages com.example.api
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| **-d** | Chọn thư mục output HTML |
-| **-encoding UTF-8** | Đọc mã nguồn chứa tiếng Việt theo UTF-8 |
-| **-sourcepath** | Thư mục gốc chứa source cho các package |
-| **-subpackages** | Xử lý package chỉ định và các subpackage |
-| **--release 27** | Chọn mức Java platform/source phù hợp khi dùng Javadoc JDK 27 |
-| **-public** | Chọn phạm vi chỉ public API |
-| **-protected** | Phạm vi public và protected, thường là mặc định |
-| **-package** | Bao gồm package-private |
-| **-private** | Bao gồm cả thành viên private |
-| **-link URL** | Kết nối tới tài liệu API bên ngoài |
+| **-d** | Selects the HTML output directory |
+| **-encoding UTF-8** | Reads source files containing Unicode/Vietnamese characters as UTF-8 |
+| **-sourcepath** | Root directory containing sources for packages |
+| **-subpackages** | Processes the named package and its subpackages |
+| **--release 27** | Selects the appropriate Java platform/source level when using JDK 27 Javadoc |
+| **-public** | Limits scope to public API only |
+| **-protected** | Public and protected scope, usually the default |
+| **-package** | Includes package-private members |
+| **-private** | Includes private members as well |
+| **-link URL** | Links to external API documentation |
 
-Có thể chỉ định source file trực tiếp:
+You can also pass source files directly:
 
 ~~~text
 javadoc -d build/apidocs -encoding UTF-8 src/main/java/com/example/api/Greeter.java
 ~~~
 
-Khi source có dependencies, cần cấu hình **classpath** hoặc **module path** phù hợp. Một lệnh dựa trên classpath đơn giản không thay thế cấu hình của project modular.
+When sources have dependencies, configure the appropriate **classpath** or **module path**. A simple classpath command does not replace a modular project's configuration.
 
-### Kiểm tra JDK/toolchain
+### Checking JDK/Toolchain
 
 ~~~text
 javadoc --version
@@ -765,110 +765,110 @@ javac --version
 java --version
 ~~~
 
-Nếu source dùng **///**, Javadoc chạy trong CI phải là JDK có hỗ trợ Markdown documentation comments. Không để local dùng JDK 27 nhưng máy build dùng JDK quá cũ.
+If sources use **`///`**, the Javadoc tool running on CI must be a JDK that supports Markdown documentation comments. Do not develop locally on JDK 27 while the build server runs an overly old JDK.
 
-## 23. DocLint kiểm tra những gì?
+## 23. What Does DocLint Check?
 
-**DocLint** là cơ chế phát hiện nhiều vấn đề cấu trúc và tham chiếu trong documentation comments.
+**DocLint** detects many structural and reference problems in documentation comments.
 
-| Nhóm | Ví dụ vấn đề |
+| Group | Example Issues |
 |---|---|
-| **missing** | Thiếu comment hoặc thiếu @param/@return cần thiết |
-| **reference** | @link/@see không tìm thấy phần tử, tên tag sai |
-| **syntax** | Cú pháp comment không hợp lệ |
-| **html** | Một số lỗi về cấu trúc HTML |
-| **accessibility** | Thiếu thông tin cần thiết cho khả năng truy cập, như alt text |
+| **missing** | Missing comments or missing required `@param`/`@return` tags |
+| **reference** | `@link`/`@see` target not found, invalid tag name |
+| **syntax** | Invalid comment syntax |
+| **html** | Certain HTML structural errors |
+| **accessibility** | Missing accessibility details, such as alt text |
 
-Bật mọi nhóm:
+Enable all groups:
 
 ~~~text
 javadoc -d build/apidocs -Xdoclint:all -sourcepath src/main/java -subpackages com.example.api
 ~~~
 
-Các kiểm tra DocLint thường được bật theo mặc định trong standard doclet, nhưng **-Xdoclint:all** hữu ích khi cần chính sách CI rõ ràng.
+DocLint checks are generally enabled by default in the standard doclet, though **`-Xdoclint:all`** is useful for an explicit CI policy.
 
-### DocLint không kiểm tra mọi thứ
+### DocLint Does Not Check Everything
 
-DocLint **không chứng minh**:
+DocLint **does not prove**:
 
-- Example code thực sự biên dịch hoặc chạy đúng.
-- Chú thích về thread safety khớp implementation.
-- Method luôn trả giá trị được tài liệu mô tả.
-- Mọi URL ngoài vẫn còn hoạt động.
-- Mọi HTML đều đạt đầy đủ chuẩn và an toàn.
-- Người đọc hiểu đúng hợp đồng API.
+- Example code actually compiles or runs properly.
+- Thread-safety notes match implementation.
+- Methods always return what documentation claims.
+- All external URLs are still reachable.
+- All HTML meets every standard and security check.
+- Readers properly understand the API contract.
 
-Dùng DocLint cùng **code review, kiểm thử và kiểm tra artifact HTML**.
+Pair DocLint with **code review, testing, and inspecting the HTML output artifact**.
 
-## 24. Dùng -Werror để chặn cảnh báo
+## 24. Using `-Werror` to Fail on Warnings
 
-Khi muốn coi warning Javadoc là lỗi build:
+To treat Javadoc warnings as build errors:
 
 ~~~text
 javadoc -d build/apidocs -encoding UTF-8 -Xdoclint:all -Werror -sourcepath src/main/java -subpackages com.example.api
 ~~~
 
-**-Werror** khiến công cụ báo lỗi nếu có warning. Điều này giúp CI không bỏ qua một warning mới về tag hoặc tài liệu public.
+**`-Werror`** causes the tool to error out if any warning is emitted. This ensures CI does not overlook new warnings about tags or public documentation.
 
-### Lộ trình cho dự án cũ
+### Roadmap for Legacy Projects
 
-Nếu mã nguồn hiện có quá nhiều comment thiếu, có thể cải tiến theo từng bước:
+If an existing codebase has too many missing comments, improve incrementally:
 
-1. Sửa lỗi tham chiếu và cú pháp nghiêm trọng.
-2. Bổ sung tài liệu cho API public quan trọng.
-3. Bổ sung @param, @return và @throws.
-4. Bật đầy đủ DocLint và warning-as-error.
-5. Giữ quality gate từ những lần thay đổi tiếp theo.
+1. Fix severe reference and syntax errors.
+2. Document key public APIs.
+3. Add `@param`, `@return`, and `@throws` tags.
+4. Enable full DocLint and warning-as-error.
+5. Enforce the quality gate on subsequent changes.
 
-Có thể tạm thời dùng:
+You can temporarily use:
 
 ~~~text
 javadoc -Xdoclint:all,-missing -d build/apidocs -sourcepath src/main/java -subpackages com.example.api
 ~~~
 
-Tùy chọn này giảm kiểm tra nhóm **missing** trong giai đoạn chuyển đổi, không phải thiết kế khuyến nghị lâu dài cho dự án mới.
+This option suppresses the **missing** group during transition; it is not a recommended long-term design for new projects.
 
-**Không dùng -Xdoclint:none như giải pháp mặc định** cho những lỗi do link sai hoặc thiếu hợp đồng. Hãy sửa nguyên nhân.
+**Do not use `-Xdoclint:none` as a default workaround** for broken links or missing contracts. Fix the root causes.
 
-## 25. Kiểm tra dangling documentation comments khi biên dịch
+## 25. Detecting Dangling Documentation Comments at Compile Time
 
-Nếu comment /// bị tách khỏi khai báo, phần mô tả có thể bị bỏ rơi.
+If a `///` comment is separated from a declaration, its description may be left orphaned.
 
 ~~~java
-/// Đoạn này không còn gắn liền với khai báo.
+/// This block is no longer attached to the declaration.
 
-/// Đoạn gần khai báo hơn.
+/// Block closer to the declaration.
 public void work() {}
 ~~~
 
-Trong JDK 27, có thể dùng cảnh báo **javac -Xlint:dangling-doc-comments**:
+In JDK 27, you can enable **`javac -Xlint:dangling-doc-comments`**:
 
 ~~~text
 javac -Xlint:dangling-doc-comments src/main/java/com/example/api/Greeter.java
 ~~~
 
-Kiểm tra này bổ sung cho Javadoc DocLint, giúp phát hiện những comment không được dùng như người viết mong đợi.
+This check complements Javadoc DocLint by catching comments that are not attached as the author intended.
 
-Không dùng **///** cho ghi chú nội bộ đơn giản trong thân method:
+Do not use **`///`** for ordinary internal notes inside method bodies:
 
 ~~~java
-// Giải thích một nhánh xử lý khó hiểu.
+// Explain a tricky branch.
 if (condition) {
     // ...
 }
 ~~~
 
-Chọn comment thông thường khi không muốn tạo API docs.
+Choose ordinary comments when you do not intend to produce API docs.
 
-## 26. Tích hợp Javadoc trong Maven
+## 26. Integrating Javadoc in Maven
 
-**Maven Javadoc Plugin** hỗ trợ sinh và đóng gói tài liệu. Một project có thể chạy:
+The **Maven Javadoc Plugin** generates and packages documentation. A project can run:
 
 ~~~text
 mvn javadoc:javadoc
 ~~~
 
-Ví dụ cấu hình trong **pom.xml**:
+Example configuration in **`pom.xml`**:
 
 ~~~xml
 <build>
@@ -897,40 +897,40 @@ Ví dụ cấu hình trong **pom.xml**:
 </build>
 ~~~
 
-**REPLACE_WITH_VERIFIED_PLUGIN_VERSION là placeholder bắt buộc thay bằng phiên bản plugin đã được chọn và kiểm chứng**, không phải giá trị có thể chạy nguyên xi. Nên quản lý phiên bản plugin tường minh (hoặc qua pluginManagement của parent POM) để build dễ tái lập.
+**`REPLACE_WITH_VERIFIED_PLUGIN_VERSION` is a mandatory placeholder to replace with a chosen, verified plugin version**, not a runnable literal value. Manage plugin versions explicitly (or via parent POM `pluginManagement`) so builds stay reproducible.
 
-Các tùy chọn quan trọng:
+Key options:
 
-- **doclint=all:** bật các nhóm kiểm tra.
-- **failOnError=true:** lỗi Javadoc làm build thất bại.
-- **failOnWarnings=true:** warning Javadoc làm build thất bại theo hỗ trợ của plugin.
-- **verify:** phase ví dụ chạy kiểm tra tài liệu trước khi phát hành.
+- **`doclint=all`:** enables all check categories.
+- **`failOnError=true`:** fails the build on Javadoc errors.
+- **`failOnWarnings=true`:** fails the build on Javadoc warnings as supported by the plugin.
+- **`verify`:** example phase to validate documentation before release.
 
-Với cấu hình lifecycle trên:
+With this lifecycle setup:
 
 ~~~text
 mvn verify
 ~~~
 
-Maven chạy goal đã cấu hình tại phase verify. Ngoài tài liệu HTML, goal thích hợp như **javadoc:jar** có thể tạo Javadoc artifact để phát hành cùng thư viện.
+Maven executes the configured goal during the `verify` phase. Beyond HTML files, goals like **`javadoc:jar`** can package a Javadoc artifact for release alongside the library.
 
-Khi phát hành source JAR và Javadoc JAR, nên gắn **cùng phiên bản** với binary artifact.
+When publishing source JARs and Javadoc JARs, attach the **same version** as the binary artifact.
 
-## 27. Tích hợp Javadoc trong Gradle
+## 27. Integrating Javadoc in Gradle
 
-Với Gradle Java plugin, có task **javadoc**:
+With the Gradle Java plugin, the **`javadoc`** task is available:
 
 ~~~text
 ./gradlew javadoc
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~text
 gradlew.bat javadoc
 ~~~
 
-Ví dụ **build.gradle** dùng Groovy DSL:
+Example **`build.gradle`** using Groovy DSL:
 
 ~~~groovy
 tasks.withType(Javadoc).configureEach {
@@ -941,7 +941,7 @@ tasks.withType(Javadoc).configureEach {
 }
 ~~~
 
-Ví dụ khai báo toolchain cho Java 27:
+Example declaring a Java 27 toolchain:
 
 ~~~groovy
 java {
@@ -951,82 +951,82 @@ java {
 }
 ~~~
 
-Điều kiện: **phiên bản Gradle thực tế phải hỗ trợ JDK/toolchain được cấu hình** và máy build phải có JDK phù hợp hoặc cơ chế provision toolchain đúng.
+Requirements: **the actual Gradle version must support the configured JDK/toolchain** and the build machine must have a compatible JDK or properly configured toolchain provisioning.
 
-Trong multi-project build, cần xác định module nào sinh Javadoc, những package nào được công khai, và task nào chạy trong CI. **Có task javadoc nhưng không chạy nó trước publish** thì chưa có quality gate thực sự.
+In multi-project builds, decide which modules generate Javadoc, which packages are public, and which tasks run on CI. **Having a `javadoc` task without running it before publishing** provides no real quality gate.
 
-## 28. Liên kết tới tài liệu dependency và JDK
+## 28. Linking to Dependency and JDK Documentation
 
-Khi API public dùng các kiểu của dependency ngoài, người đọc có lợi từ liên kết tới tài liệu đúng phiên bản.
+When public APIs expose types from external dependencies, readers benefit from links to version-matched documentation.
 
-Ví dụ:
+Example:
 
 ~~~text
 javadoc -d build/apidocs -link https://docs.oracle.com/en/java/javase/27/docs/api/ -sourcepath src/main/java -subpackages com.example.api
 ~~~
 
-**-link** yêu cầu công cụ liên kết tới tài liệu API bên ngoài phù hợp.
+**`-link`** instructs the tool to link to appropriate external API documentation.
 
-Lưu ý:
+Notes:
 
-- Link tới phiên bản thư viện **tương thích với artifact hiện tại**.
-- Cấu hình dependency classpath/module path để Javadoc phân giải được kiểu.
-- Nếu CI offline, cần chính sách dùng tài liệu/link được cache hoặc cấu hình offline phù hợp.
-- Có thể cần kiểm tra URL bên ngoài định kỳ vì DocLint không xác minh mọi đích HTTP.
+- Link to the library version **compatible with the current artifact**.
+- Configure the dependency classpath/module path so Javadoc can resolve types.
+- If CI is offline, establish a policy for cached documentation/links or appropriate offline configuration.
+- External URLs may still need periodic checks since DocLint does not verify all HTTP destinations.
 
-Không trỏ API của dependency phiên bản 1.x tới tài liệu bản 3.x nếu hợp đồng đã thay đổi.
+Do not point a 1.x dependency API to 3.x documentation if contracts have changed.
 
-## 29. Document những ràng buộc khó thấy: null, side effect và lifecycle
+## 29. Documenting Subtle Constraints: Nulls, Side Effects, and Lifecycles
 
-Một API có thể rất ngắn nhưng đòi hỏi nhiều thông tin về cách sử dụng đúng.
+An API can be very short yet demand clear details for proper usage.
 
-### API bất đồng bộ
+### Asynchronous APIs
 
 ~~~java
-/// Tải dữ liệu từ một dịch vụ ngoài.
+/// Fetches data from an external service.
 ///
-/// Future có thể hoàn tất ngoại lệ nếu gặp lỗi mạng.
-/// Hủy future trả về không nhất thiết dừng thao tác đang chạy.
+/// The returned future may complete exceptionally on network errors.
+/// Cancelling the returned future does not necessarily stop the running operation.
 ///
-/// @param id mã yêu cầu không được null
-/// @return future không null chứa dữ liệu khi thành công
+/// @param id non-null request ID
+/// @return non-null future holding the data on success
 public java.util.concurrent.CompletableFuture<Data> fetch(String id) {
     return java.util.concurrent.CompletableFuture.failedFuture(
             new UnsupportedOperationException("illustration"));
 }
 ~~~
 
-Ví dụ giả định kiểu **Data** tồn tại và body là stub, chỉ dùng để minh họa cách ghi ràng buộc. Không dùng stub như implementation thực tế.
+This example assumes a **Data** type exists and uses a stub body solely to illustrate documenting constraints. Never use stubs as real implementations.
 
-### API quản lý tài nguyên
+### Resource-Managing APIs
 
 ~~~java
-/// Mở reader mới cho một tệp.
+/// Opens a new reader for a file.
 ///
-/// Caller sở hữu reader và phải đóng sau khi sử dụng.
+/// The caller owns the reader and must close it after use.
 ///
-/// @param path đường dẫn không được null
-/// @return reader đã mở
-/// @throws java.io.IOException nếu không mở được tệp
+/// @param path non-null file path
+/// @return opened reader
+/// @throws java.io.IOException if the file cannot be opened
 public java.io.BufferedReader open(java.nio.file.Path path)
         throws java.io.IOException {
     return java.nio.file.Files.newBufferedReader(path);
 }
 ~~~
 
-Đối với API quản lý tài nguyên, nên nói rõ:
+For resource-managing APIs, state clearly:
 
-- Ai sở hữu và ai đóng.
-- Có dùng được từ nhiều thread hay không.
-- Timeout và cancellation hoạt động thế nào.
-- Trả một view hay bản sao.
-- Sau khi đóng, những đối tượng liên quan còn hợp lệ hay không.
+- Who owns and who closes the resource.
+- Whether it is safe to use across multiple threads.
+- How timeouts and cancellation behave.
+- Whether a view or a copy is returned.
+- Whether related objects remain valid after closing.
 
-Các thông tin đó thường có giá trị hơn mô tả cách triển khai nội bộ.
+Such information is far more valuable than describing internal implementation details.
 
-## 30. Ví dụ hoàn chỉnh: hai file nguồn Java 27
+## 30. Complete Example: Two Java 27 Source Files
 
-Cấu trúc dự án minh họa:
+Illustrative project layout:
 
 ~~~text
 sample/
@@ -1035,30 +1035,30 @@ sample/
     Greeter.java
 ~~~
 
-**Nội dung package-info.java:**
+**Contents of `package-info.java`:**
 
 ~~~java
-/// API tạo và kiểm tra lời chào.
+/// APIs for building and validating greetings.
 ///
-/// Package này cung cấp những thao tác thuần túy,
-/// không giữ trạng thái dùng chung có thể thay đổi.
+/// This package provides pure operations
+/// that maintain no shared mutable state.
 ///
 /// @since 1.0
 package com.example.greeting;
 ~~~
 
-**Nội dung Greeter.java:**
+**Contents of `Greeter.java`:**
 
 ~~~java
 package com.example.greeting;
 
 import java.util.Objects;
 
-/// Tạo lời chào tiếng Việt từ tên người dùng.
+/// Builds Vietnamese greetings from user names.
 ///
-/// Các method của lớp không giữ trạng thái dùng chung.
+/// Class methods retain no shared state.
 ///
-/// Ví dụ:
+/// Example:
 ///
 /// {@snippet :
 ///     String greeting = Greeter.greet("Lan");
@@ -1071,14 +1071,14 @@ public final class Greeter {
         // Utility class.
     }
 
-    /// Trả về lời chào cho một tên không rỗng.
+    /// Returns a greeting for a non-blank name.
     ///
-    /// Kết quả bắt đầu bằng `"Xin chào, "`.
+    /// The result starts with `"Xin chào, "`.
     ///
-    /// @param name tên không được null hoặc chỉ chứa khoảng trắng
-    /// @return lời chào không null
-    /// @throws NullPointerException nếu name là null
-    /// @throws IllegalArgumentException nếu tên sau chuẩn hóa rỗng
+    /// @param name non-null, non-whitespace-only name
+    /// @return non-null greeting
+    /// @throws NullPointerException if name is null
+    /// @throws IllegalArgumentException if the stripped name is empty
     /// @since 1.0
     public static String greet(String name) {
         String normalized = Objects.requireNonNull(name).strip();
@@ -1092,7 +1092,7 @@ public final class Greeter {
 }
 ~~~
 
-Khi dùng API:
+Using the API:
 
 ~~~java
 System.out.println(
@@ -1100,31 +1100,31 @@ System.out.println(
 // Xin chào, Lan
 ~~~
 
-Từ thư mục **sample**, lệnh sinh tài liệu:
+From the **`sample`** directory, documentation generation command:
 
 ~~~text
 javadoc -d build/apidocs -encoding UTF-8 -Xdoclint:all -Werror -sourcepath src/main/java -subpackages com.example.greeting
 ~~~
 
-Nếu hoàn tất thành công, có thể mở **build/apidocs/index.html** và điều hướng đến package và lớp Greeter.
+If completed cleanly, open **`build/apidocs/index.html`** and navigate to the package and `Greeter` class.
 
-**Các file trong phần ví dụ chỉ được mô tả bên trong bài Markdown; không cần tạo các file Java này trong nhiệm vụ worker.**
+**Files in this example section are described solely inside the Markdown lesson; there is no need to create these Java files in the worker task.**
 
-Giải thích:
+Explanation:
 
-1. package-info.java mô tả toàn package.
-2. Class Greeter có mô tả mục đích và snippet.
-3. greet() mô tả input, return và hai ngoại lệ.
-4. Implementation dùng **Objects.requireNonNull** và kiểm tra tên trống đúng hợp đồng.
-5. Tài liệu không gắn nghĩa mới cho một method chỉ vì nó có snippet.
-6. Lệnh Javadoc bật cả DocLint và warning-as-error.
+1. `package-info.java` documents the overall package.
+2. Class `Greeter` describes its purpose and includes a snippet.
+3. `greet()` documents input, return value, and both exceptions.
+4. Implementation uses **`Objects.requireNonNull`** and validates empty names in line with the contract.
+5. Documentation does not invent new semantics for a method merely because it has a snippet.
+6. The `javadoc` command enables both DocLint and warning-as-error.
 
-## 31. Đặt kiểm tra tài liệu vào CI
+## 31. Integrating Documentation Checks into CI
 
-Một pipeline tham khảo:
+A reference pipeline:
 
 ~~~text
-Thay đổi public API
+Public API changes
          |
          v
 Compile + unit tests
@@ -1136,104 +1136,104 @@ Dangling-comment check
 Javadoc + DocLint
          |
          v
-Chặn warnings theo quality gate
+Block warnings per quality gate
          |
          v
-Compile/test code samples quan trọng
+Compile/test critical code samples
          |
          v
-Review HTML và hợp đồng API
+Review HTML and API contracts
          |
          v
-Đóng gói và publish Javadoc cùng version
+Package and publish Javadoc with version
 ~~~
 
-Một số quy tắc nên có trong pull request:
+Rules worth enforcing in pull requests:
 
-1. Khi đổi chữ ký, cập nhật @param và link tương ứng.
-2. Khi thay lỗi/nullability, cập nhật @throws/@return.
-3. Khi một API deprecated, có đường chuyển đổi.
-4. Khi thay dependency version, kiểm tra liên kết ngoài.
-5. Khi có warning DocLint mới, giải thích hoặc sửa trước khi merge.
-6. Không chỉ lưu log build; cung cấp HTML artifact để người review có thể xem.
-7. Những snippet quan trọng nên được thử compile/test ở nơi có khả năng tự động hóa.
-8. Tài liệu HTML/JAR phải ghi nhận cùng version/release với code.
+1. When changing signatures, update `@param` and corresponding links.
+2. When changing errors/nullability, update `@throws`/`@return`.
+3. When deprecating an API, provide a migration path.
+4. When changing dependency versions, inspect external links.
+5. When new DocLint warnings appear, explain or fix them before merging.
+6. Do not save only build logs; publish the HTML artifact so reviewers can inspect it.
+7. Critical snippets should be compiled/tested wherever automation is feasible.
+8. HTML/JAR documentation must carry the exact same version/release as the code.
 
-Không cần viết Javadoc quá dài cho mọi private method nhỏ. Ưu tiên **hợp đồng public/protected** và những chỗ có điều kiện sử dụng khó nhìn thấy.
+Do not write overly verbose Javadoc for every tiny private method. Prioritize **public/protected contracts** and places with non-obvious usage constraints.
 
-## 32. Tài liệu HTML, security và artifact publication
+## 32. HTML Documentation, Security, and Artifact Publication
 
-Javadoc sinh HTML. Vì vậy ngoài việc tag đúng, cần có yêu cầu bảo mật và xuất bản:
+Javadoc emits HTML. Beyond valid tags, follow security and publication requirements:
 
-- Không chèn token, mật khẩu, private key hoặc dữ liệu khách hàng thật vào ví dụ.
-- Không đưa internal URL hay thông tin cấu hình nhạy cảm vào public API docs.
-- Không chèn HTML/JavaScript không tin cậy vào tài liệu.
-- Không mặc định DocLint là công cụ quét bảo mật HTML toàn diện.
-- Kiểm tra đường dẫn output và phạm vi package/module được công bố.
-- Quản lý version của Javadoc artifact để người dùng tra đúng API.
-- Tôn trọng bản quyền đoạn mã, hình ảnh và tài liệu tham khảo.
-- Có chính sách lưu phiên bản tài liệu cũ đang còn được sử dụng.
+- Never put tokens, passwords, private keys, or real customer data into examples.
+- Never include internal URLs or sensitive configuration details in public API docs.
+- Never embed untrusted HTML/JavaScript in documentation.
+- Do not assume DocLint is a comprehensive HTML security scanner.
+- Verify output paths and published package/module scopes.
+- Version Javadoc artifacts so consumers consult the right API docs.
+- Respect copyright/licensing for code snippets, images, and reference materials.
+- Maintain a retention policy for older documentation versions still in use.
 
-**@hidden** hoặc tùy chọn **-public** ảnh hưởng phạm vi tài liệu được sinh, **không biến một API public thành private hoặc thay đổi quyền truy cập trong JVM**.
+**`@hidden`** or **`-public`** affects the scope of generated documentation; **neither turns a public API into a private one nor alters JVM access permissions**.
 
-## 33. Bảng lỗi thường gặp
+## 33. Common Errors Table
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Comment không vào HTML | Dùng // thay /// hoặc đặt sai vị trí | Dùng đúng doc comment ngay trước khai báo |
-| Chỉ có đoạn cuối Markdown | Dòng trống không có /// chia tách comment | Đặt /// trên cả dòng trống |
-| @param sai tên | Signature đổi nhưng comment chưa đổi | Cập nhật cùng chữ ký |
-| Generic thiếu @param <T> | Quên type parameter | Bổ sung mô tả type parameter |
-| @return thiếu | Chưa mô tả contract trả về | Viết rõ giá trị, nullability, ownership |
-| @link không phân giải | Sai tên hoặc thiếu dependency | Sửa reference và path |
-| @since ghi JDK version | Nhầm với API version | Ghi version thư viện thực |
-| Snippet hiển thị nhưng sai code | Javadoc không tự chạy snippet | Compile/test ví dụ |
-| External snippet không tìm thấy | Sai đường dẫn/region | Kiểm tra snippet path và region |
-| CI báo nhiều warning cũ | Bật nhóm missing trên dự án thiếu docs | Có lộ trình bổ sung baseline |
-| Tắt -Xdoclint hoàn toàn | Che lỗi cấu trúc và link | Sửa lỗi gốc, giới hạn tạm thời nếu cần |
-| Maven/Gradle dùng JDK sai | Toolchain khác local | Cố định và kiểm tra phiên bản |
-| Class không xuất hiện | Nằm ngoài phạm vi package/module docs | Kiểm tra source path và access scope |
-| Docs nói thread-safe nhưng code không an toàn | Mâu thuẫn hợp đồng/implementation | Review, test và sửa |
-| Artifact sai version | Phát hành docs không cùng release | Gắn version rõ cho Javadoc JAR/website |
-| Dùng @hidden để “bảo mật” | Không thay access control | Thiết kế visibility/exports thật |
+| Comment missing from HTML | Used `//` instead of `///`, or misplaced | Place proper doc comment immediately before declaration |
+| Only the last Markdown paragraph appears | Blank line without `///` split the comment | Put `///` on blank separator lines too |
+| Wrong `@param` name | Signature changed without updating comment | Update alongside the signature |
+| Generic missing `@param <T>` | Forgot type parameter | Document type parameters |
+| Missing `@return` | Return contract undocumented | Clarify return value, nullability, ownership |
+| Unresolved `@link` | Wrong name or missing dependency | Fix reference and path |
+| `@since` shows JDK version | Confused with API version | Record the library's own version |
+| Snippet renders yet code is invalid | Javadoc does not execute snippets | Compile/test examples separately |
+| External snippet not found | Wrong path/region | Check snippet path and region markers |
+| CI reports many legacy warnings | Enabled `missing` on under-documented codebase | Adopt a phased baseline roadmap |
+| Disabled `-Xdoclint` completely | Hides broken structures and links | Fix root errors; restrict scope only temporarily if needed |
+| Maven/Gradle uses wrong JDK | Toolchain differs from local | Pin and verify versions |
+| Class missing from output | Outside documented package/module scope | Check source path and access scope |
+| Docs claim thread-safe yet code is unsafe | Contract/implementation mismatch | Review, test, and fix |
+| Wrong artifact version | Docs published out of sync with release | Attach explicit version to Javadoc JAR/site |
+| Using `@hidden` for "security" | Does not alter access control | Design proper visibility/exports |
 
-## 34. Checklist trước khi phát hành API docs
+## 34. Pre-Release API Docs Checklist
 
-- Tool **javadoc** đã dùng đúng JDK mục tiêu và hỗ trợ **///** chưa?
-- Mỗi public API mới đã có summary ngắn và đúng chưa?
-- Comment có nằm ngay trước khai báo và không bị tách bởi dòng trống thiếu /// không?
-- Có đủ **@param**, **@param <T>**, **@return**, **@throws** quan trọng chưa?
-- @return có nói rõ nullability, ordering, mutability và ownership không?
-- Nếu method deprecated, đã dùng @Deprecated và mô tả @deprecated chưa?
-- **@since** phản ánh version của API, không nhầm version JDK?
-- Các JavaDoc links trỏ đúng thành phần và đúng dependency version?
-- Mọi snippet quan trọng có source/kiểm thử phù hợp?
-- package-info.java và module-info.java có giải thích phạm vi API không?
-- Có mô tả thread safety, timeout, I/O, close, cancellation khi cần?
-- Đã bật DocLint và kiểm tra warning-as-error thích hợp?
-- Có kiểm tra dangling comments?
-- Đã mở HTML để kiểm tra khả năng điều hướng và hiển thị?
-- Có xác nhận không có thông tin nhạy cảm trong docs?
-- Javadoc artifact có cùng version với thư viện phát hành?
-- CI đã được cấu hình toolchain/plugin thống nhất và có thể tái lập?
+- Does the **`javadoc`** tool run on the target JDK and support **`///`**?
+- Does every new public API have a concise, accurate summary?
+- Are comments immediately before declarations without blank lines missing `///`?
+- Are required **`@param`**, **`@param <T>`**, **`@return`**, and **`@throws`** tags present?
+- Does `@return` clarify nullability, ordering, mutability, and ownership?
+- If deprecated, are both `@Deprecated` and `@deprecated` guidance included?
+- Does **`@since`** reflect API versions rather than JDK versions?
+- Do JavaDoc links resolve to the exact elements and dependency versions?
+- Do critical snippets have backing compilable/tested sources?
+- Do `package-info.java` and `module-info.java` explain API scope?
+- Are thread safety, timeouts, I/O, closing, and cancellation documented where relevant?
+- Are DocLint and appropriate warning-as-error checks enabled?
+- Are dangling comments checked?
+- Has the generated HTML been opened to check navigation and rendering?
+- Confirmed no sensitive info appears in docs?
+- Does the Javadoc artifact share the exact released library version?
+- Is CI configured with consistent, reproducible toolchains/plugins?
 
-## 35. Tài liệu tham khảo chính thức
+## 35. Official References
 
-Những nguồn hữu ích để đối chiếu cú pháp và công cụ trong Java 27:
+Useful sources to cross-check Java 27 syntax and tooling:
 
-- [JavaDoc Guide — Java SE 27](https://docs.oracle.com/en/java/javase/27/javadoc/): hướng dẫn tổng quan, Markdown comments và snippets.
-- [The javadoc Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): các tùy chọn command line, DocLint và cách sinh HTML.
-- [JavaDoc Documentation Comment Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): cấu trúc comment, tags, references và kế thừa tài liệu.
-- [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): chức năng /// được đưa vào từ JDK 23.
-- [Apache Maven Javadoc Plugin](https://maven.apache.org/plugins/maven-javadoc-plugin/): tích hợp Maven và kiểm tra warnings.
-- [Gradle Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): Javadoc task, cấu hình build và toolchain.
+- [JavaDoc Guide — Java SE 27](https://docs.oracle.com/en/java/javase/27/javadoc/): overview guide, Markdown comments, and snippets.
+- [The javadoc Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): command-line options, DocLint, and HTML generation.
+- [JavaDoc Documentation Comment Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): comment structure, tags, references, and documentation inheritance.
+- [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): the `///` feature introduced in JDK 23.
+- [Apache Maven Javadoc Plugin](https://maven.apache.org/plugins/maven-javadoc-plugin/): Maven integration and warning checks.
+- [Gradle Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): Javadoc task, build configuration, and toolchains.
 
-Khi nâng JDK hoặc build plugin, hãy kiểm tra tài liệu đúng phiên bản mà pipeline hiện dùng, không sao chép ngẫu nhiên một hướng dẫn cho Java rất cũ.
+When upgrading JDKs or build plugins, consult documentation for the exact versions your pipeline uses rather than copying outdated Java instructions arbitrarily.
 
-## Kết luận
+## Conclusion
 
-Trong Java 27, **Javadoc** giúp biến hợp đồng của public API thành tài liệu HTML có thể tìm kiếm, kiểm tra và phân phối. Cả **comment truyền thống /** ... */** và **Markdown comment ///** đều hợp lệ. Dạng Markdown làm việc viết danh sách, code sample, bảng và liên kết tới thành phần Java thuận tiện hơn.
+In Java 27, **Javadoc** turns public API contracts into searchable, verifiable, distributable HTML documentation. Both **traditional `/** ... */` comments** and **Markdown `///` comments** are valid. The Markdown form makes lists, code samples, tables, and links to Java elements cleaner to write.
 
-Những tag như **@param**, **@return**, **@throws**, **@since**, **{@link}**, **{@inheritDoc}** và **{@snippet}** làm rõ ràng các thông tin caller cần biết. **DocLint** phát hiện nhiều lỗi thiếu tài liệu, sai tag và tham chiếu; **-Werror** hoặc chính sách Maven/Gradle tương đương có thể chặn cảnh báo mới trước phát hành.
+Tags such as **`@param`**, **`@return`**, **`@throws`**, **`@since`**, **`{@link}`**, **`{@inheritDoc}`**, and **`{@snippet}`** clarify what callers need to know. **DocLint** catches missing docs, invalid tags, and broken references; **`-Werror`** or equivalent Maven/Gradle settings block new warnings before release.
 
-Nhưng việc tạo Javadoc thành công **không chứng minh tài liệu đúng ngữ nghĩa hay ví dụ thực sự chạy được**. Một quy trình build và quản lý phụ thuộc trưởng thành cần kết hợp **documentation comments, kiểm tra tự động, code review, tests và artifact có version**, để người sử dụng tin cậy vào hợp đồng API được phát hành.
+Yet generating Javadoc cleanly **does not prove semantic accuracy or that examples actually run**. A mature build and dependency management workflow pairs **documentation comments, automated checks, code reviews, tests, and versioned artifacts** so consumers can trust the published API contract.

@@ -1,95 +1,95 @@
-# Chẩn đoán null: giữ stack trace và nguyên nhân ngoại lệ khi ghi nhật ký trong Java
+# Null Diagnostics: Preserving Stack Traces and Exception Causes When Logging in Java
 
-## 1. Mục tiêu: log đủ thông tin để tìm được nơi phát sinh `NullPointerException`
+## 1. Objective: Logging Enough Information to Locate Where `NullPointerException` Occurred
 
-Khi một đối tượng hoặc một giá trị trung gian là `null`, Java có thể ném `NullPointerException` (NPE). Vấn đề khi điều tra không chỉ là biết **có NPE**, mà còn phải trả lời:
+When an object or intermediate value is `null`, Java can throw a `NullPointerException` (NPE). When investigating, the goal is not merely knowing **an NPE happened**, but also answering:
 
-- Thao tác nào đang thực hiện khi lỗi xảy ra: xử lý yêu cầu, tính phí, cập nhật đặt chỗ hay đọc dữ liệu?
-- Lỗi phát sinh từ **method và vị trí mã nguồn nào**?
-- Ngoại lệ đang thấy có phải lỗi gốc, hay chỉ là một **ngoại lệ mới được bọc lại** để bổ sung ngữ cảnh nghiệp vụ?
-- Nếu có nhiều lỗi liên quan (ví dụ lỗi xử lý chính và lỗi đóng tài nguyên), ta có còn nhìn được cả những lỗi **suppressed** không?
+- Which operation was running when the failure occurred: processing a request, calculating a fee, updating a booking, or reading data?
+- From **which method and source location** did the error originate?
+- Is the observed exception the root error, or a **new wrapper exception** created to add business context?
+- If multiple related errors occurred (such as a primary processing error and a resource-closing error), can we still see the **suppressed** errors?
 
-Vì vậy, trong quá trình ghi nhật ký (**logging**), cần giữ **đối tượng `Throwable`**, không chỉ giữ vài chữ trong thông báo. `Throwable` mang theo:
+Therefore, during **logging**, preserve **the `Throwable` object**, not just a few words from its message. `Throwable` carries:
 
-1. **`getMessage()`:** mô tả bằng văn bản; có thể là `null` và không bảo đảm đủ để chẩn đoán.
-2. **`getStackTrace()`:** những `StackTraceElement` mô tả ngăn xếp tại thời điểm ngoại lệ được tạo/ghi lại; thường chứa class, method và vị trí dòng khi có thông tin biên dịch.
-3. **`getCause()`:** tham chiếu đến ngoại lệ đã gây ra ngoại lệ hiện tại, tạo thành **chuỗi nguyên nhân** (*cause chain*).
-4. **`getSuppressed()`:** những ngoại lệ bổ sung bị nén lại, điển hình khi `try-with-resources` gặp lỗi đóng tài nguyên trong lúc xử lý ngoại lệ chính.
+1. **`getMessage()`:** textual description; may be `null` and is not guaranteed sufficient for diagnosis.
+2. **`getStackTrace()`:** `StackTraceElement` entries describing the call stack when the exception was created/captured; normally includes class, method, and line numbers when compiled with debug info.
+3. **`getCause()`:** reference to the underlying exception that caused the current one, forming a **cause chain**.
+4. **`getSuppressed()`:** additional suppressed exceptions, typically when `try-with-resources` hits a close failure while handling a primary exception.
 
-**Quy tắc cốt lõi:** Ghi **ngữ cảnh nghiệp vụ an toàn** cùng với **`Throwable` gốc hoặc ngoại lệ bọc có `cause` chính xác**; để logging framework/formatter xử lý stack trace. Đừng đổi ngoại lệ thành một `String` rồi nghĩ rằng thông tin chẩn đoán vẫn đầy đủ.
+**Core rule:** Log **safe business context** together with **the original `Throwable` or a wrapper exception carrying the exact `cause`**; let the logging framework/formatter handle stack traces. Do not convert an exception into a `String` and assume diagnostic details remain intact.
 
-**Phiên bản:** Tài liệu tập trung các API và cách xử lý **hiện còn dùng trong Java 17+**. Cơ chế NPE thông báo chi tiết được giới thiệu trong **Java 14 (JEP 358)**, mặc định bật từ Java 15 trên HotSpot/Oracle JDK tương ứng. Quy tắc ghi log và bảo toàn cause dưới đây **không phụ thuộc** phải biết trước chính xác nội dung thông báo NPE của JVM.
+**Version note:** This lesson focuses on APIs and practices **still applicable in Java 17+**. Detailed NPE messages were introduced in **Java 14 (JEP 358)** and enabled by default starting in Java 15 on corresponding HotSpot/Oracle JDKs. The logging and cause-preservation rules below **do not depend** on knowing the JVM's exact NPE message text in advance.
 
-## 2. Sai lầm phổ biến: chỉ ghi chuỗi thông báo
+## 2. Common Mistake: Logging Only the Message String
 
-Xét một đoạn xử lý (snippet nằm trong một phương thức có `logger` và `request`):
+Consider a handling snippet (a snippet inside a method with `logger` and `request`):
 
 ```java
 try {
     process(request);
 } catch (NullPointerException e) {
-    logger.severe("Lỗi: " + e.getMessage());
+    logger.severe("Error: " + e.getMessage());
 }
 ```
 
-Đoạn trên chỉ chuyển một phần thông tin thành **chuỗi ký tự**. Một handler/formatter nhận được thông điệp đó không tự có đối tượng ngoại lệ để hiển thị nơi lỗi xảy ra, cause và các lỗi suppressed. Nếu `getMessage()` trả `null`, log có thể chỉ ghi `Lỗi: null`.
+This snippet converts only partial information into a **character string**. A handler/formatter receiving that string does not automatically obtain the exception object to display where the error occurred, its cause, or suppressed errors. If `getMessage()` returns `null`, the log may simply record `Error: null`.
 
-Ngay cả:
+Even:
 
 ```java
-logger.severe("Lỗi: " + e);
+logger.severe("Error: " + e);
 ```
 
-cũng chưa tương đương với ghi `Throwable`. Nối chuỗi ở đây sẽ gọi `Throwable.toString()`, thường chỉ gồm **tên loại exception + message**, **không kèm toàn bộ stack trace**.
+is still not equivalent to logging the `Throwable`. String concatenation here calls `Throwable.toString()`, which typically includes only **exception class name + message**, **without the full stack trace**.
 
-Cách đúng với API chuẩn `java.util.logging` (JUL):
+The proper way with the standard `java.util.logging` (JUL) API:
 
 ```java
 logger.log(
         java.util.logging.Level.SEVERE,
-        "Không thể xử lý requestId=R-7",
+        "Unable to process requestId=R-7",
         e);
 ```
 
-Chữ ký phương thức là:
+The method signature is:
 
 ```java
 void Logger.log(Level level, String msg, Throwable thrown)
 ```
 
-Tham số thứ ba là **`Throwable`**, không phải một chuỗi đã được tạo bằng `e.getMessage()`. JUL đưa ngoại lệ này vào trường `thrown` của `LogRecord`; formatter/handler có thể hiển thị đầy đủ stack trace và chuỗi nguyên nhân theo cấu hình.
+The third parameter is **`Throwable`**, not a string built from `e.getMessage()`. JUL stores this exception in the `thrown` field of `LogRecord`; formatters/handlers can then render the full stack trace and cause chain per configuration.
 
-> **Phân biệt lưu giữ với hiển thị:** Đưa `e` vào tham số `Throwable` làm `LogRecord` lưu được tham chiếu ngoại lệ. Nhưng việc log cuối cùng có được xuất, giữ nguyên, gửi tới hệ thống tập trung hoặc hiển thị bao nhiêu dòng còn phụ thuộc **log level, filter, handler, formatter và cấu hình vận hành**. Không khẳng định mọi cấu hình logger đều tự in đầy đủ stack trace.
+> **Distinguishing storage from display:** Passing `e` to the `Throwable` parameter lets `LogRecord` retain the exception reference. Whether the final log is emitted, kept intact, shipped to a centralized system, or how many lines are displayed still depends on **log levels, filters, handlers, formatters, and operational configuration**. Do not assume every logger setup automatically prints full stack traces.
 
-### Bảng so sánh ngắn
+### Quick Comparison Table
 
-| Cách ghi | Thông tin gửi tới JUL | Kết luận |
+| Logging Call | Information Sent to JUL | Conclusion |
 | --- | --- | --- |
-| `logger.severe(e.getMessage())` | `String` message | Thiếu đối tượng Throwable/stack trace/cause |
-| `logger.severe(e.toString())` | `String` chứa tên lớp + message | Vẫn không gửi Throwable |
-| `logger.log(Level.SEVERE, "Lỗi", e)` | Message **và** `Throwable` | Đúng để formatter xử lý stack/cause |
-| `logger.log(Level.SEVERE, "Lỗi", e.getCause())` | Chỉ cause được chọn | Có thể làm mất **ngoại lệ bao ngoài** và ngữ cảnh tại tầng hiện tại |
-| `logger.log(Level.SEVERE, e, () -> "Lỗi")` | Throwable và lazy message | Dạng overload hiện hành khi cần dựng thông điệp lazily |
+| `logger.severe(e.getMessage())` | `String` message | Missing Throwable object / stack trace / cause |
+| `logger.severe(e.toString())` | `String` with class name + message | Still does not send the Throwable |
+| `logger.log(Level.SEVERE, "Error", e)` | Message **and** `Throwable` | Correct for formatters to render stack/cause |
+| `logger.log(Level.SEVERE, "Error", e.getCause())` | Only the selected cause | Can lose the **outer exception** and current-layer context |
+| `logger.log(Level.SEVERE, e, () -> "Error")` | Throwable and lazy message | Current overload when building the message lazily |
 
-Dòng cuối sử dụng overload có chữ ký `log(Level, Throwable, Supplier<String>)`; `Supplier` được gọi khi cần log theo mức log có hiệu lực. Với đoạn mã thông thường, `log(Level, String, Throwable)` đã rõ ràng và đủ dùng.
+The last row uses the overload with signature `log(Level, Throwable, Supplier<String>)`; the `Supplier` is invoked only if the log level is active. For typical code, `log(Level, String, Throwable)` is clear and sufficient.
 
-## 3. Giữ cause khi chuyển đổi ngoại lệ giữa các tầng
+## 3. Preserving the Cause When Translating Exceptions Across Layers
 
-Giả sử tầng xử lý ban đầu gặp `NullPointerException` nhưng tầng service muốn cung cấp ngữ cảnh nghiệp vụ bằng ngoại lệ `ProcessingException`.
+Suppose a lower processing layer hits `NullPointerException`, while the service layer wants to provide business context using `ProcessingException`.
 
-**Không nên tạo exception mới rồi bỏ mất lỗi gốc:**
+**Do not create a new exception and discard the original error:**
 
 ```java
 try {
     extractEmail(request);
 } catch (NullPointerException e) {
-    throw new ProcessingException("Không xử lý được request");
+    throw new ProcessingException("Unable to process request");
 }
 ```
 
-Nếu constructor của `ProcessingException` chỉ nhận `String` thì ngoại lệ được tạo có **stack trace ở nơi bọc lỗi**, nhưng **không có cause tham chiếu tới NPE ban đầu**. Log phía ngoài chỉ còn hình ảnh lỗi tại tầng service và khó lần ngược tới biểu thức gây null.
+If `ProcessingException`'s constructor only accepts `String`, the newly constructed exception has a **stack trace at the wrapping point**, yet **no cause referencing the original NPE**. Outer logs only see the failure at the service layer and struggle to trace back to the null-producing expression.
 
-**Đúng hơn: truyền cause vào constructor:**
+**Better: pass the cause into the constructor:**
 
 ```java
 static class ProcessingException extends RuntimeException {
@@ -98,41 +98,41 @@ static class ProcessingException extends RuntimeException {
     }
 }
 
-// Minh họa trong method xử lý:
+// Illustration inside a processing method:
 try {
     extractEmail(request);
 } catch (NullPointerException cause) {
     throw new ProcessingException(
-            "Không xử lý được request R-7", cause);
+            "Unable to process request R-7", cause);
 }
 ```
 
-Đây là **các đoạn minh họa**, không phải một tệp Java độc lập; xem chương trình đầy đủ ở phần sau. Constructor `super(message, cause)` bảo toàn **tham chiếu tới ngoại lệ gốc**, bao gồm stack trace mà nó mang theo. Ngoại lệ mới có stack trace riêng tại điểm bọc lỗi; `getCause()` giúp lần theo stack trace cũ.
+These are **illustrative snippets**, not a standalone Java file; see the complete program in the next section. Calling `super(message, cause)` preserves **the reference to the original exception**, including its stack trace. The new exception has its own stack trace at the wrapping point; `getCause()` lets you follow back to the original stack trace.
 
-Chuỗi chẩn đoán có dạng:
+The diagnostic chain has the shape:
 
 ```text
-ProcessingException: Không xử lý được request R-7
+ProcessingException: Unable to process request R-7
     at Service.process(...)
 Caused by: NullPointerException: ...
     at Service.extractEmail(...)
 ```
 
-Đây chỉ là **hình dung cấu trúc**, không phải output nguyên văn cố định của một JVM hay formatter cụ thể. Class, method, file, line number, thông báo NPE và cách in `Caused by` có thể thay đổi giữa môi trường.
+This is only a **structural illustration**, not fixed verbatim output of a specific JVM or formatter. Class names, methods, files, line numbers, NPE messages, and `Caused by` formatting can vary across environments.
 
-### Giữ cả hai cấp ngữ cảnh
+### Keeping Both Context Levels
 
-- **Ngoại lệ bao ngoài:** mô tả thao tác cấp nghiệp vụ bị thất bại và vị trí code nơi lỗi được chuyển đổi.
-- **Cause:** giữ lỗi kỹ thuật ban đầu, như NPE tại `extractEmail`, và ngăn xếp giúp tìm chỗ dereference `null`.
-- **Logger ở ranh giới xử lý:** ghi ngoại lệ bao ngoài **một lần**, trong đó cause vẫn còn nguyên; không cần ghi mỗi tầng thành một lỗi độc lập.
+- **Outer exception:** describes the failed business-level operation and the code location where the error was translated.
+- **Cause:** preserves the original technical error, such as the NPE in `extractEmail`, and the stack pointing to the `null` dereference.
+- **Logger at the handling boundary:** logs the outer exception **once**, with its cause intact; no need to log an independent error at every layer.
 
-Khi cần truyền thẳng cùng một ngoại lệ lên tầng gọi mà không bổ sung thông điệp hay chuyển loại, có thể **`throw e;`**. Trong Java, cách này ném lại **cùng một đối tượng ngoại lệ**, không tự tạo một đối tượng khác. Cần phân biệt với `throw new RuntimeException(...)`: ngoại lệ mới có stack của nơi được tạo và sẽ mất cause nếu không truyền `e`.
+When you need to propagate the exact same exception up to the caller without adding a message or changing type, you can **`throw e;`**. In Java, this rethrows **the same exception object**, without creating a new one. Distinguish this from `throw new RuntimeException(...)`: a new exception gets a stack trace at the creation site and loses the cause unless `e` is passed.
 
-**Không tự ý gọi `fillInStackTrace()` chỉ để log**, vì phương thức này có thể ghi đè thông tin ngăn xếp hiện tại trong ngoại lệ. Thao tác đúng thông thường là giữ `Throwable` và truyền cho logger.
+**Do not call `fillInStackTrace()` arbitrarily just to log**, because it can overwrite the current stack information in the exception. Normally, simply preserve the `Throwable` and pass it to the logger.
 
-## 4. Ví dụ hoàn chỉnh Java 17+: logger nhận Throwable, giữ NPE gốc và lỗi suppressed
+## 4. Complete Java 17+ Example: Logger Receives Throwable, Preserves Original NPE and Suppressed Errors
 
-Tạo tệp **`NullLoggingDemo.java`** sau. Ví dụ dùng **Java Util Logging** có sẵn trong JDK, không cần thư viện bên ngoài. Để kiểm thử chắc chắn mà không phụ thuộc timestamp hay định dạng console log, chương trình dùng một `Handler` nhỏ để giữ `LogRecord` trong bộ nhớ, rồi kiểm tra trường `thrown`.
+Create the following **`NullLoggingDemo.java`** file. The example uses **Java Util Logging** built into the JDK, requiring no external libraries. To test reliably without depending on timestamps or console log formatting, the program uses a small `Handler` to capture `LogRecord` objects in memory, then inspects the `thrown` field.
 
 ```java
 import java.util.ArrayList;
@@ -257,14 +257,14 @@ public class NullLoggingDemo {
 }
 ```
 
-**Biên dịch và chạy** bằng JDK 17+:
+**Compile and run** on JDK 17+:
 
 ```bash
 javac --release 17 -encoding UTF-8 NullLoggingDemo.java
 java NullLoggingDemo
 ```
 
-**Standard output đã kiểm thử:**
+**Verified standard output:**
 
 ```text
 level=SEVERE
@@ -278,105 +278,105 @@ suppressedCause=close-failed
 loggedSuppressed=true
 ```
 
-**Lưu ý về output:** Đây là các dòng `System.out.println` dùng để kiểm tra **đối tượng `LogRecord`**, **không phải mẫu định dạng console log**. Trong ví dụ, `setUseParentHandlers(false)` ngăn log chuyển lên parent handler, còn `CaptureHandler` không in ra màn hình. Do đó không có timestamp thay đổi hoặc hàng chục dòng stack trace làm đầu ra không cố định. Với handler/formatter thực tế, log ngoại lệ có thể xuất ra console, tệp hoặc hệ thống log theo cấu hình.
+**Note about output:** These `System.out.println` lines inspect the **`LogRecord` object**, **not a console log format template**. In the example, `setUseParentHandlers(false)` stops logs from propagating to parent handlers, and `CaptureHandler` does not print to the console. As a result, there are no varying timestamps or dozens of stack trace lines making output unstable. With real handlers/formatters, exception logs can be written to console, files, or logging systems per configuration.
 
-### 4.1. Đường đi của NPE và cause
+### 4.1. Path of the NPE and Cause
 
-Lệnh:
+The statement:
 
 ```java
 process(new Request("R-7", null));
 ```
 
-tạo `Request` có `customer` bằng `null`. Trong `extractEmail`, chương trình thực hiện:
+creates a `Request` whose `customer` is `null`. Inside `extractEmail`, the program executes:
 
 ```java
 return request.customer().email().strip();
 ```
 
-Sau khi `customer()` trả `null`, lời gọi `email()` trên `null` gây NPE. `process` bắt đúng NPE này và tạo `ProcessingException` với `cause` gốc.
+After `customer()` returns `null`, calling `email()` on `null` throws an NPE. `process` catches that exact NPE and constructs a `ProcessingException` with the original `cause`.
 
-Ở tầng ngoài, logger nhận **`exception` bao ngoài**:
+At the outer layer, the logger receives **the outer `exception`**:
 
 ```java
 logger.log(Level.SEVERE,
         "requestId=R-7 processing failed", exception);
 ```
 
-`LogRecord.getThrown()` trả lại **đúng tham chiếu đối tượng bao ngoài**, nên:
+`LogRecord.getThrown()` returns **the exact same outer object reference**, so:
 
-- `attachedThrowable=true`: bản ghi log thực sự có `Throwable`, không chỉ message.
-- `causeType=NullPointerException`: cause vẫn là NPE ban đầu.
-- `causeAt=extractEmail`: phần tử đầu tiên trong stack trace của cause chỉ tới phương thức làm phát sinh lỗi ở **môi trường JVM được kiểm thử**.
-- `chainPreserved=true`: `ProcessingException` trỏ tới cùng cause gốc.
-- `context=requestId=R-7 processing failed`: bản ghi còn chứa ngữ cảnh tác vụ, tách khỏi nội dung exception.
+- `attachedThrowable=true`: the log record actually carries a `Throwable`, not just a message.
+- `causeType=NullPointerException`: the cause remains the original NPE.
+- `causeAt=extractEmail`: the first stack trace element of the cause points to the method that threw the error in the **tested JVM environment**.
+- `chainPreserved=true`: `ProcessingException` points to the same original cause.
+- `context=requestId=R-7 processing failed`: the record also carries task context, separate from the exception text.
 
-**Không kiểm tra số dòng stack trace cố định** hoặc so sánh nguyên văn thông báo NPE theo từng phiên bản JVM. Trình biên dịch, chế độ tối ưu và cách formatter xử lý stack có thể khác nhau. Đối với ứng dụng thực tế, ưu tiên test **kiểu cause và sự tồn tại/chính xác của chuỗi cause**, rồi kiểm tra những frame quan trọng khi môi trường thử nghiệm bảo đảm có chúng.
+**Do not assert fixed stack trace line numbers** or compare JVM NPE messages verbatim across JVM versions. Compilers, optimization levels, and formatter stack rendering can differ. In real applications, prefer testing **cause type and presence/accuracy of the cause chain**, plus checking critical frames when the test environment guarantees them.
 
-### 4.2. Lỗi suppressed khi đóng tài nguyên
+### 4.2. Suppressed Errors When Closing Resources
 
-`resourceFailure()` cố ý ném `IllegalStateException("primary-failed")` trong thân `try-with-resources`. Khi thoát `try`, `FailClose.close()` cũng ném `IllegalStateException("close-failed")`.
+`resourceFailure()` intentionally throws `IllegalStateException("primary-failed")` in the body of `try-with-resources`. When exiting `try`, `FailClose.close()` also throws `IllegalStateException("close-failed")`.
 
-Trong Java, **lỗi chính** vẫn là `primary-failed`; lỗi xảy ra lúc đóng tài nguyên được **gắn thành suppressed exception** trong lỗi chính. Do vậy:
+In Java, **the primary error** remains `primary-failed`; the error during resource cleanup is **attached as a suppressed exception** on the primary error. Thus:
 
 ```java
 exception.getSuppressed().length == 1
 exception.getSuppressed()[0].getMessage().equals("close-failed")
 ```
 
-Đoạn này là **điều kiện minh họa** bên trong khối bắt lỗi. Khi ghi:
+This is an **illustrative condition** inside a catch block. When logging:
 
 ```java
 logger.log(Level.WARNING, "resource failure", exception);
 ```
 
-bản ghi giữ **đúng Throwable mang danh sách suppressed**. Formatter phù hợp có thể trình bày cả `Suppressed: ...` bên dưới stack trace. Nếu chỉ log `exception.getMessage()` thì thông tin về lỗi đóng tài nguyên sẽ mất khỏi dữ liệu log này.
+the record retains **the exact Throwable carrying the suppressed list**. An appropriate formatter can display `Suppressed: ...` beneath the stack trace. Logging only `exception.getMessage()` drops the resource-closing failure from this log data.
 
-### 4.3. Vì sao dùng `Handler` riêng trong demo?
+### 4.3. Why Use a Custom `Handler` in the Demo?
 
-`java.util.logging` cho phép nhiều `Handler` và `Formatter` với cấu hình khác nhau. Nếu dựa vào log thực sự in ra `System.err`, đầu ra sẽ chứa timestamp, class/method và dòng stack trace có thể đổi theo môi trường.
+`java.util.logging` allows various `Handler` and `Formatter` configurations. Relying on actual output printed to `System.err` would include timestamps, class/method names, and stack trace lines that vary by environment.
 
-Trong chương trình này, `CaptureHandler` chỉ thu `LogRecord`. Nó chứng minh hai thông tin quan trọng mà không phụ thuộc định dạng:
+In this program, `CaptureHandler` simply collects `LogRecord` entries. It proves two key properties without depending on text formatting:
 
-1. **JUL nhận đối tượng ngoại lệ nào** trong `getThrown()`.
-2. **Chuỗi nguyên nhân và suppressed** vẫn còn khi truy cập đối tượng đó.
+1. **Which exception object JUL received** in `getThrown()`.
+2. **That the cause chain and suppressed exceptions** remain intact when inspecting that object.
 
-Đây là một `Handler` đơn giản dành cho **test một luồng**. Trong production, handler phải tuân thủ yêu cầu đồng thời, vòng đời và bảo mật của hệ thống logging; không dùng nguyên xi `ArrayList` không đồng bộ này làm bộ thu log đa luồng.
+This is a simple `Handler` intended for **single-threaded tests**. In production, handlers must meet concurrency, lifecycle, and security requirements of the logging system; do not use this unsynchronized `ArrayList` verbatim as a multi-threaded log collector.
 
-## 5. Helpful NullPointerExceptions trong Java hiện hành
+## 5. Helpful NullPointerExceptions in Current Java
 
-Java 14 bổ sung *Helpful NullPointerExceptions* (JEP 358). Đối với những NPE do JVM phát hiện khi thực hiện bytecode truy cập trên `null`, JVM có thể tạo thông điệp chi tiết hơn, giúp thấy **biểu thức nào là `null`**.
+Java 14 added *Helpful NullPointerExceptions* (JEP 358). For NPEs detected by the JVM when executing bytecode operations on `null`, the JVM can produce a more detailed message showing **which expression was `null`**.
 
-Ví dụ:
+Example:
 
 ```java
-// Đặt trong phương thức có Object request hoặc record Request phù hợp.
+// Place inside a method with an appropriate Request object or record.
 String email = request.customer().email().strip();
 ```
 
-Nếu `request.customer()` trả `null`, một JVM hiện đại có hỗ trợ tính năng có thể sinh thông điệp về việc không thể gọi `email()` do kết quả của `customer()` là `null`. Nội dung chính xác phụ thuộc vào bytecode/JVM/cấu hình, nên **không hardcode nguyên văn message để làm điều kiện kiểm thử**.
+If `request.customer()` returns `null`, a modern supporting JVM can produce a message stating `email()` could not be called because the result of `customer()` is `null`. Exact text depends on bytecode/JVM/configuration, so **do not hardcode verbatim messages as test conditions**.
 
-**Hai giới hạn quan trọng:**
+**Two important limitations:**
 
-- Nếu chương trình **tự tạo và ném** một NPE, chẳng hạn `throw new NullPointerException("customer required")`, hoặc `Objects.requireNonNull(customer, "customer")`, message đến từ **code chủ động tạo ngoại lệ**, không phải cơ chế phân tích dereference của Helpful NPE.
-- Không phải mọi NPE đều có message chi tiết. Có thể do cấu hình runtime, môi trường, loại ngoại lệ hoặc thiếu thông tin thực thi cần thiết. **Ngay cả khi message giàu chi tiết, vẫn phải log Throwable** để giữ stack trace và cause.
+- If the program **explicitly constructs and throws** an NPE, such as `throw new NullPointerException("customer required")` or `Objects.requireNonNull(customer, "customer")`, the message comes from **the exception-creating code**, not Helpful NPE's dereference analysis.
+- Not every NPE has a detailed message. That can happen due to runtime configuration, environment, exception origin, or missing execution metadata. **Even when a message is richly detailed, you must still log the Throwable** to preserve the stack trace and cause.
 
-Helpful NPE mặc định được bật trong những bản JDK hiện đại theo thay đổi từ Java 15; nhưng đây là công cụ hỗ trợ điều tra, **không thay thế validation**, **không bảo đảm mọi NPE đều dễ giải thích**, và cũng không nên công khai thông báo kỹ thuật nguyên văn cho người dùng cuối.
+Helpful NPE is enabled by default in modern JDKs following the Java 15 change; however, it is an investigation aid—**it does not replace validation**, **does not guarantee every NPE is self-explanatory**, and raw technical messages should not be exposed to end users.
 
-### Đừng để thông điệp NPE làm lộ thông tin nhạy cảm
+### Do Not Let NPE Messages Leak Sensitive Information
 
-Thông báo Helpful NPE có thể chứa **tên trường hoặc đường truy cập dữ liệu của code**, đôi khi cung cấp manh mối về cấu trúc nội bộ. Vì vậy:
+Helpful NPE messages can contain **field names or code data-access paths**, sometimes giving clues about internal structure. Therefore:
 
-- Log kỹ thuật phải có phân quyền/retention phù hợp và tránh ghi password, token, thông tin cá nhân hoặc dữ liệu khách hàng không cần thiết.
-- Phản hồi HTTP/UI cho người dùng thường chỉ cần mã lỗi và thông điệp an toàn, còn chi tiết kỹ thuật được giữ ở hệ thống log kiểm soát truy cập.
-- Không mặc định công bố `e.getMessage()` của NPE ra API response.
-- Tránh nhồi toàn bộ object request hoặc dữ liệu thô vào log vì `toString()` của object có thể đưa thông tin nhạy cảm vào bản ghi.
+- Technical logs must have proper access controls/retention and avoid logging passwords, tokens, personal data, or unnecessary customer data.
+- HTTP/UI responses to users normally only need an error code and safe message, while technical details stay in access-controlled logging systems.
+- Do not expose `e.getMessage()` of an NPE in public API responses by default.
+- Avoid stuffing entire request objects or raw data into logs because an object's `toString()` can write sensitive data into log records.
 
-**Lưu ý:** Logging ngoại lệ đầy đủ có thể chứa message, tên class, method và stack frames; đó chính là lý do cần chính sách bảo mật log phù hợp, chứ không phải lý do để xóa sạch trace khi chẩn đoán.
+**Note:** Full exception logging can include messages, class names, method names, and stack frames; that is precisely why you need proper log security policies, not why you should strip traces needed for diagnosis.
 
-## 6. Đúng vị trí: ghi log một lần ở ranh giới xử lý
+## 6. The Right Place: Log Once at the Handling Boundary
 
-Một hệ thống có nhiều tầng, ví dụ `Controller → Service → Repository`. Nếu mỗi tầng đều:
+A multi-layered system, such as `Controller → Service → Repository`. If every layer does:
 
 ```java
 catch (RuntimeException e) {
@@ -385,76 +385,76 @@ catch (RuntimeException e) {
 }
 ```
 
-thì **cùng một lỗi có thể bị ghi nhiều lần**, khiến bảng theo dõi nhiễu, số lượng lỗi bị đếm sai và chi phí lưu trữ tăng. Đoạn này không sai về mặt lưu giữ trace, nhưng thường **không phải chiến lược log tốt** khi các tầng chỉ chuyển tiếp cùng một lỗi.
+then **the same error can be logged multiple times**, making monitoring dashboards noisy, skewing error counts, and increasing storage costs. This snippet is not wrong about keeping the trace, yet is usually **a poor logging strategy** when layers merely forward the same error.
 
-Quy ước thực tế:
+Practical convention:
 
-1. **Tầng thấp** phát hiện lỗi và có thể thêm ngữ cảnh qua exception chaining, nếu thật sự cần.
-2. **Tầng trung gian** chỉ bắt khi có thể khôi phục, chuyển đổi lỗi có chủ đích hoặc bổ sung thông tin; nếu không thì để lỗi lan truyền.
-3. **Tầng ranh giới** (worker consumer, scheduled job, request handler, message listener) ghi một lần với **`Throwable` đầy đủ** và mã ngữ cảnh an toàn như `requestId` hay `correlationId`.
-4. **Bộ xử lý phản hồi** trả thông báo an toàn cho client; không trả stack trace ra ngoài chỉ vì log đã có nó.
-5. **Cấu hình logging** quyết định level, log destination, retention và sampling nếu cần.
+1. **Lower layers** detect the error and may add context via exception chaining, if genuinely needed.
+2. **Intermediate layers** catch only when they can recover, intentionally translate the error, or enrich it; otherwise let the error propagate.
+3. **Boundary layers** (worker consumers, scheduled jobs, request handlers, message listeners) log once with **the full `Throwable`** and safe context identifiers like `requestId` or `correlationId`.
+4. **Response handlers** return a safe message to the client; never return stack traces externally just because the logs contain them.
+5. **Logging configuration** controls levels, destinations, retention, and sampling if needed.
 
-**Không bắt toàn bộ NPE một cách máy móc** chỉ để chuyển nó thành lỗi nghiệp vụ: NPE thường biểu thị lỗi lập trình hoặc vi phạm hợp đồng dữ liệu. Với dữ liệu đầu vào có thể thiếu, nên kiểm tra bằng `Objects.requireNonNull`, kiểm tra domain hoặc validation API ở ranh giới thích hợp. Ví dụ demo cố ý bắt NPE để minh họa **cách giữ cause**, không phải gợi ý rằng mọi service phải bắt `NullPointerException`.
+**Do not catch all NPEs mechanically** just to convert them into business errors: an NPE usually signals a programming bug or data contract violation. For inputs allowed to be absent, check with `Objects.requireNonNull`, domain checks, or validation APIs at the proper boundary. The demo intentionally catches NPE to illustrate **how to preserve the cause**, not to suggest every service should catch `NullPointerException`.
 
-### Phân biệt những tình huống nghiệp vụ
+### Distinguishing Business Scenarios
 
-| Tình huống | Hướng xử lý thường hợp lý |
+| Scenario | Usually Appropriate Handling |
 | --- | --- |
-| Đầu vào bắt buộc bị `null` | Validate ở ranh giới, trả lỗi input rõ ràng; log theo mức phù hợp |
-| NPE bất ngờ trong code | Giữ stack trace và cause, ghi log có ngữ cảnh; sửa nguyên nhân |
-| Ngoại lệ thấp tầng cần biểu diễn bằng lỗi domain | Tạo exception mới với `(message, cause)` |
-| Ngoại lệ có thể khôi phục ngay tại chỗ | Xử lý và log nếu cần, tránh báo `SEVERE` cho một tình huống bình thường |
-| Lỗi đi qua nhiều tầng mà không đổi ý nghĩa | Để lan truyền, hạn chế log trùng |
-| Lỗi xảy ra đồng thời trong thân `try` và khi đóng tài nguyên | Giữ cả lỗi chính và `getSuppressed()` |
-| Lỗi ghi nhận vào system log không xuất hiện | Kiểm tra logger/handler level, filter, formatter và cấu hình vận hành trước khi kết luận không có exception |
+| Required input is `null` | Validate at boundary, return clear input error; log at appropriate level |
+| Unexpected NPE in code | Preserve stack trace and cause, log with context; fix the root cause |
+| Low-level exception needs representation as a domain error | Construct a new exception with `(message, cause)` |
+| Exception recoverable on the spot | Handle and log if needed; avoid `SEVERE` for normal conditions |
+| Error propagates across layers without changing meaning | Let it propagate; avoid duplicate logging |
+| Errors occur simultaneously in `try` body and resource close | Preserve both primary error and `getSuppressed()` |
+| Error logged to system log does not appear | Check logger/handler levels, filters, formatters, and operational config before concluding no exception occurred |
 
-## 7. Kiểm tra ngoại lệ trong log thay vì chỉ kiểm tra chuỗi
+## 7. Testing Exceptions in Logs Instead of Only Checking Strings
 
-Nếu dùng JUL, đơn vị kiểm chứng thích hợp là `LogRecord`, đặc biệt:
+When using JUL, the right verification unit is `LogRecord`, specifically:
 
 ```java
-LogRecord record = ...; // Nhận từ Handler test.
+LogRecord record = ...; // Obtained from a test Handler.
 Throwable exception = record.getThrown();
 ```
 
-Đoạn này là **snippet**, không phải chương trình độc lập. Với handler thu log như ví dụ chính, có thể kiểm tra:
+This is a **snippet**, not a standalone program. With a capturing handler like in the main example, you can assert:
 
 ```java
-// Các biến record và expectedException phải được khai báo trong test.
+// Variables record and expectedException must be declared in the test.
 if (record.getThrown() != expectedException) {
-    throw new AssertionError("Không log đúng Throwable");
+    throw new AssertionError("Did not log the expected Throwable");
 }
 ```
 
-Kiểm tra danh tính `Throwable` thông qua `==` đặc biệt hữu ích trong test: nó xác nhận logging không chỉ dựng một chuỗi hoặc tạo một exception mới không liên quan.
+Checking `Throwable` identity via `==` is especially useful in tests: it confirms logging did not just format a string or instantiate an unrelated exception.
 
-### Các thuộc tính cần kiểm thử
+### Properties to Test
 
-| Thuộc tính | Test nên kiểm tra | Lý do |
+| Property | What Tests Should Check | Reason |
 | --- | --- | --- |
-| Mức log | `record.getLevel() == Level.SEVERE` hoặc mức mong muốn | Tầng giám sát phân loại được mức nghiêm trọng |
-| Thông điệp ngữ cảnh | `record.getMessage()` có mã request/job an toàn | Xác định hoạt động bị lỗi |
-| Throwable | `record.getThrown() == exception` | Ngăn việc mất object ngoại lệ |
-| Cause | `record.getThrown().getCause() == root` | Chứng minh nguyên nhân gốc không bị mất khi bọc |
-| Kiểu nguyên nhân | `root instanceof NullPointerException` | Phân biệt NPE với lỗi chuyển đổi ở tầng cao |
-| Stack trace | Có frame liên quan trong `root.getStackTrace()` (nếu môi trường bảo đảm) | Xác nhận đường đi về method phát sinh lỗi |
-| Suppressed | Kiểm tra `getSuppressed()` khi có `try-with-resources` | Không mất các lỗi phụ liên quan |
-| An toàn nội dung | Message không có mật khẩu/token/dữ liệu nhạy cảm | Phù hợp chính sách log |
+| Log level | `record.getLevel() == Level.SEVERE` or expected level | Monitoring layers classify severity accurately |
+| Context message | `record.getMessage()` contains safe request/job ID | Identifies the failing operation |
+| Throwable | `record.getThrown() == exception` | Prevents dropping the exception object |
+| Cause | `record.getThrown().getCause() == root` | Proves original cause is not lost when wrapping |
+| Cause type | `root instanceof NullPointerException` | Distinguishes NPE from higher-layer translation errors |
+| Stack trace | Contains relevant frame in `root.getStackTrace()` (if guaranteed by environment) | Confirms path back to the failing method |
+| Suppressed | Check `getSuppressed()` when using `try-with-resources` | Does not lose accompanying secondary errors |
+| Content safety | Message contains no passwords/tokens/sensitive data | Complies with logging policy |
 
-**Không nên** assert cả chuỗi stack trace giống hệt một bản snapshot theo mọi JDK: tên class, line number, đường dẫn, format và số frame có thể thay đổi. Các bài test ổn định hơn khi kiểm tra **tham chiếu throwable, kiểu cause và cấu trúc chuỗi nguyên nhân**, kết hợp kiểm tra frame trong môi trường biết chắc.
+**Do not** assert that an entire stack trace string matches a snapshot identically across all JDKs: class names, line numbers, paths, formatting, and frame counts can change. Tests are much more stable when checking **throwable identity, cause type, and cause chain structure**, combined with frame checks in controlled environments.
 
-### Kiểm tra formatter khi cần xuất log dạng text
+### Testing the Formatter When Text Log Output Is Required
 
-Với Java standard logging, `SimpleFormatter` hoặc formatter được cấu hình sẽ quyết định dạng văn bản. Nếu yêu cầu hệ thống là log phải chứa dòng `Caused by`/`Suppressed`, nên có **integration test** cho handler + formatter đã dùng thật, thay vì chỉ kiểm tra `getThrown()`.
+With standard Java logging, `SimpleFormatter` or a configured formatter determines the text format. If system requirements mandate `Caused by`/`Suppressed` lines in text logs, write an **integration test** for the actual handler + formatter in use, rather than checking `getThrown()` alone.
 
-`Throwable.printStackTrace(PrintWriter)` có thể tạo một bản text của stack trace khi thật sự cần xuất định dạng thủ công. Nhưng trong logging thông thường, không nên tự nối `printStackTrace` thành `String` rồi lại truyền vào logger: dễ phát sinh format trùng, lẫn byte/encoding, và khiến log không còn trường Throwable riêng để hệ thống giám sát trích xuất.
+`Throwable.printStackTrace(PrintWriter)` can render a textual stack trace when manual formatting is genuinely needed. However, in ordinary logging, avoid manually rendering `printStackTrace` into a `String` and passing it back to a logger: it risks duplicate formatting, byte/encoding mix-ups, and removes the structured Throwable field that monitoring systems extract.
 
-## 8. Đừng làm mất thông tin khi rethrow hoặc wrap
+## 8. Do Not Lose Information When Rethrowing or Wrapping
 
-Có bốn tình huống đáng phân biệt:
+Four cases worth distinguishing:
 
-### 8.1. Chỉ truyền lại
+### 8.1. Simply Rethrowing
 
 ```java
 catch (RuntimeException e) {
@@ -462,58 +462,58 @@ catch (RuntimeException e) {
 }
 ```
 
-Cùng một đối tượng ngoại lệ tiếp tục được ném. **Không có exception mới**. Nếu không cần xử lý, có thể bỏ cả khối catch để mã ngắn hơn.
+The exact same exception object continues to propagate. **No new exception is created**. If no handling is needed, you can remove the catch block altogether to keep code concise.
 
-### 8.2. Bọc ngoại lệ và giữ cause
+### 8.2. Wrapping and Preserving the Cause
 
 ```java
 catch (RuntimeException e) {
     throw new IllegalStateException(
-            "Không thể hoàn tất xử lý R-7", e);
+            "Cannot complete processing R-7", e);
 }
 ```
 
-Tạo ngoại lệ mới tại nơi bọc, nhưng `getCause()` giữ `e` và trace của nó. Đây là lựa chọn hợp lý khi tầng nghiệp vụ cần chuyển loại hoặc bổ sung ngữ cảnh.
+Creates a new exception at the wrapping point, while `getCause()` retains `e` and its trace. This is the right option when a business layer needs to change the exception type or add context.
 
-### 8.3. Bọc ngoại lệ nhưng làm mất cause
+### 8.3. Wrapping While Losing the Cause
 
 ```java
 catch (RuntimeException e) {
-    // Không nên nếu cần giữ nguyên nhân gốc:
+    // Avoid if you need to preserve the root cause:
     throw new IllegalStateException(
-            "Không thể hoàn tất xử lý R-7");
+            "Cannot complete processing R-7");
 }
 ```
 
-Bản mới không liên kết với `e`. Nếu sau đó chỉ log bản mới thì stack trace gốc ở vị trí phát sinh NPE khó truy ra từ log.
+The new exception has no link to `e`. If only the new exception is logged afterward, the original stack trace where the NPE occurred becomes hard to find in logs.
 
-### 8.4. Chỉ log message, rồi che lỗi
+### 8.4. Logging Only the Message and Hiding the Error
 
 ```java
 catch (NullPointerException e) {
-    logger.warning("Thiếu dữ liệu: " + e.getMessage());
+    logger.warning("Missing data: " + e.getMessage());
     return "";
 }
 ```
 
-Có thể làm mất stack trace, che lỗi lập trình và khiến hàm trả về chuỗi trống như một giá trị hợp lệ giả. Chỉ xử lý tiếp tục khi đó là **hợp đồng lỗi thực sự được thiết kế**, có chiến lược khôi phục/giá trị dự phòng rõ ràng và test đầy đủ.
+This can drop the stack trace, hide a programming bug, and make the function return an empty string as a fake valid result. Only continue processing when it is a **deliberately designed error contract**, with a clear recovery/fallback strategy and thorough tests.
 
-## 9. Giải thích sâu hơn về cause và suppressed
+## 9. Deeper Look at Cause and Suppressed
 
-**Cause** và **suppressed** không giống nhau:
+**Cause** and **suppressed** are not the same:
 
-- **Cause:** ngoại lệ nằm bên dưới để giải thích *vì sao* ngoại lệ hiện tại tồn tại. Chuỗi có thể nhiều tầng: `ProcessingException → DataAccessException → NullPointerException`.
-- **Suppressed:** một hoặc nhiều ngoại lệ khác được ghi nhận *đồng thời* với ngoại lệ chính, nhưng không thay thế ngoại lệ chính; thường do resource cleanup trong `try-with-resources`.
-- **Stack trace:** các frame liên quan tới bản thân **mỗi Throwable**, không phải một danh sách frame hợp nhất tự động.
+- **Cause:** an underlying exception explaining *why* the current exception exists. The chain can have multiple levels: `ProcessingException → DataAccessException → NullPointerException`.
+- **Suppressed:** one or more additional exceptions recorded *alongside* the primary exception without replacing it; commonly from resource cleanup in `try-with-resources`.
+- **Stack trace:** frames associated with **each individual Throwable**, not an automatically merged single frame list.
 
-Ví dụ sơ đồ:
+Diagram example:
 
 ```text
 ProcessingException
     stack trace: process(...), handler(...)
     cause  ──> NullPointerException
                    stack trace: extractEmail(...), process(...), ...
-    suppressed: (nếu bản thân ngoại lệ này có)
+    suppressed: (if this exception itself has any)
 
 IllegalStateException("primary-failed")
     stack trace: resourceFailure(...), ...
@@ -521,84 +521,84 @@ IllegalStateException("primary-failed")
                       stack trace: FailClose.close(...), ...
 ```
 
-Một logger nhận **đúng ngoại lệ gốc hoặc bao ngoài** có thể cung cấp dữ liệu để formatter thể hiện cả hai loại quan hệ. Nếu chỉ ghi message hoặc chỉ chọn phần tử đầu của `getStackTrace()`, phần còn lại bị mất.
+A logger receiving **the proper original or outer exception** can supply data so formatters render both relationships. Logging only the message or picking only the first element of `getStackTrace()` loses the rest.
 
-**Đừng tự viết đoạn code “lấy root cause cuối rồi chỉ log nó” làm mặc định.** Root cause hữu ích, nhưng **ngoại lệ bao ngoài** có thể giữ ngữ cảnh nghiệp vụ rất quan trọng. Hãy log ngoại lệ đầy đủ; công cụ phân tích có thể truy vết cause chain từ chính đối tượng đó.
+**Do not write "extract the deepest root cause and log only that" as a default.** The root cause is useful, yet **the outer exception** may hold crucial business context. Log the full exception; analysis tools can traverse the cause chain from that object.
 
-## 10. Lưu ý mức log, tính năng bật/tắt và dữ liệu vận hành
+## 10. Notes on Log Levels, Feature Toggles, and Operational Data
 
-- **`Level.SEVERE`** dành cho thất bại nghiêm trọng; không mặc định dùng cho mọi lỗi được dự đoán. Nếu không thể xử lý một request nhưng hệ thống vẫn chạy, lựa chọn level theo chính sách vận hành và mức quan trọng của sự kiện.
-- **`Level.WARNING`** có thể phù hợp với vấn đề đáng chú ý nhưng chưa làm ngừng hoạt động, ví dụ lỗi cleanup có thể khôi phục. Level cụ thể phụ thuộc chính sách hệ thống.
-- **Handler filter và level:** gọi `Logger.log(...)` không bảo đảm có dòng log được ghi ra tệp; handler có thể lọc.
-- **Đồng thời và async:** trong hệ thống đa luồng, logging có thể được đẩy sang queue/handler khác. Tránh sử dụng handler tự chế không thread-safe để kết luận cho production.
-- **Log context:** ưu tiên ID an toàn có thể đối chiếu (`requestId`, `traceId`, `jobId`), loại sự kiện và thao tác thất bại; không cần ghi toàn bộ request payload.
-- **PII và bí mật:** không log password, token, API key hay thông tin cá nhân nhạy cảm. Giới hạn quyền xem, retention và việc xuất log ra hệ thống bên thứ ba.
-- **Format có cấu trúc:** ứng dụng có thể dùng logger/framework khác hoặc JSON logs; nguyên tắc vẫn là **giữ exception/stack/cause dưới dạng dữ liệu được logger hỗ trợ**, thay vì biến mọi thứ thành một chuỗi `getMessage()`.
+- **`Level.SEVERE`** is for severe failures; do not use it by default for every anticipated error. If one request fails while the system continues running, pick the level according to operational policy and event impact.
+- **`Level.WARNING`** can fit notable issues that do not halt operations, such as recoverable cleanup errors. Exact levels depend on system policy.
+- **Handler filters and levels:** calling `Logger.log(...)` does not guarantee a line is written to disk; handlers may filter it out.
+- **Concurrency and async:** in multi-threaded systems, logging may be dispatched to queues/other handlers. Avoid relying on a homegrown non-thread-safe handler in production.
+- **Log context:** prefer safe correlatable IDs (`requestId`, `traceId`, `jobId`), event type, and failing operation; avoid logging full request payloads.
+- **PII and secrets:** do not log passwords, tokens, API keys, or sensitive personal information. Restrict read access, retention, and export to third-party systems.
+- **Structured formats:** applications may use other loggers/frameworks or JSON logs; the principle remains **preserving exception/stack/cause in logger-supported structured fields**, rather than flattening everything into a single `getMessage()` string.
 
-Nếu thư viện logging của dự án không phải JUL, hãy dùng **overload nhận exception/throwable đúng theo API của thư viện đó**. Đặc biệt chú ý sự khác nhau giữa tham số dùng để *format message* và tham số ngoại lệ dùng để *gắn stack trace*. Không giả định mọi overload có cùng thứ tự tham số.
+If your project uses a logging library other than JUL, use **the overload accepting an exception/throwable per that library's API**. Pay special attention to the difference between parameters used for *message formatting* and the exception parameter used to *attach the stack trace*. Do not assume every overload uses the same parameter order.
 
-## 11. Các lỗi phổ biến và cách sửa
+## 11. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Proper Fix |
 | --- | --- | --- |
-| Chỉ ghi `e.getMessage()` | Không đính kèm Throwable; mất stack/cause trong log record | `logger.log(Level.SEVERE, context, e)` |
-| Chỉ ghi `e.toString()` | Chỉ có tên exception + message, không có các frame | Truyền trực tiếp Throwable |
-| Bọc ngoại lệ mới nhưng bỏ `cause` | Mất đường dẫn đến nơi NPE ban đầu | `new DomainException(message, e)` |
-| Log từng tầng rồi ném lại cùng exception | Trùng log, nhiễu giám sát | Log ở ranh giới có trách nhiệm xử lý |
-| Ghi chỉ `e.getCause()` | Có thể mất stack và ngữ cảnh của wrapper | Log wrapper có đủ cause chain |
-| Cố định nguyên văn Helpful NPE message trong test | Test dễ vỡ giữa JDK/cấu hình | Test kiểu cause, điều kiện và frame quan trọng |
-| Coi `getMessage()` luôn khác `null` | Log có thể ghi `null` hoặc thông tin rất ít | Không dựa riêng vào message |
-| Bắt `NullPointerException` để trả giá trị mặc định dù lỗi bất ngờ | Che bug và làm state khó truy vết | Validate input, chỉ recover khi có hợp đồng |
-| Gọi `fillInStackTrace()` trước khi ghi log | Có thể làm thay đổi trace của ngoại lệ | Giữ Throwable gốc |
-| Chỉ nhìn `getCause()`, bỏ `getSuppressed()` | Có thể thiếu lỗi cleanup đi kèm | Ghi Throwable đầy đủ |
-| Dựa vào số dòng trace/timestamp để viết test | Test bị phụ thuộc môi trường | Kiểm tra `LogRecord.getThrown()` và chuỗi cause |
-| Log dữ liệu khách hàng hoặc secret cùng exception | Rò rỉ thông tin ở log | Chỉ log ID/ngữ cảnh an toàn, bảo vệ log |
+| Logging only `e.getMessage()` | Does not attach Throwable; loses stack/cause in log record | `logger.log(Level.SEVERE, context, e)` |
+| Logging only `e.toString()` | Only exception name + message, no stack frames | Pass the Throwable directly |
+| Wrapping in a new exception without `cause` | Loses path to original NPE site | `new DomainException(message, e)` |
+| Logging at every layer then rethrowing the same exception | Duplicate logs, noisy monitoring | Log at the boundary responsible for handling |
+| Logging only `e.getCause()` | Can lose wrapper's stack and context | Log the wrapper with full cause chain |
+| Hardcoding exact Helpful NPE message text in tests | Fragile tests across JDKs/configs | Test cause type, conditions, and key frames |
+| Assuming `getMessage()` is always non-`null` | Logs can print `null` or minimal info | Do not rely solely on message text |
+| Catching `NullPointerException` to return defaults on unexpected bugs | Hides bugs and makes state hard to trace | Validate input; recover only per contract |
+| Calling `fillInStackTrace()` before logging | Can alter the exception's trace | Preserve the original Throwable |
+| Checking only `getCause()`, ignoring `getSuppressed()` | Can miss accompanying cleanup errors | Log the full Throwable |
+| Writing tests tied to trace line numbers/timestamps | Environment-dependent tests | Assert `LogRecord.getThrown()` and cause chain |
+| Logging customer data or secrets with exceptions | Information leaks in logs | Log only safe IDs/context; protect logs |
 
-## 12. Checklist thực hành trước khi đưa vào hệ thống
+## 12. Practical Pre-Production Checklist
 
-1. **Xác định điểm lỗi:** có phải NPE bất ngờ hay dữ liệu đầu vào không hợp lệ cần validation?
-2. **Không đánh mất cause:** nếu bọc ngoại lệ, gọi constructor `(message, cause)`; nếu chỉ chuyển tiếp, ném lại cùng object hoặc không catch.
-3. **Ghi log ở ranh giới phù hợp**, tránh log lặp tại mọi tầng.
-4. **Dùng overload nhận `Throwable`**, ví dụ JUL `logger.log(Level.SEVERE, message, e)`.
-5. **Thêm ngữ cảnh tác vụ an toàn**: request/job/correlation ID không nhạy cảm và hành động đang làm.
-6. **Kiểm tra cấp log và handler**: logger bật chưa, level/filter cho phép chưa, formatter có hiển thị Throwable chưa?
-7. **Kiểm thử cause chain:** wrapper có đúng `getCause()` và cause còn stack frame ban đầu hay không.
-8. **Kiểm thử suppressed:** nếu dùng `try-with-resources`, xem những lỗi xảy ra lúc đóng tài nguyên có được giữ lại không.
-9. **Không hardcode thông báo Helpful NPE:** nội dung có thể đổi; test logic và đối tượng ngoại lệ thay vì string message chi tiết.
-10. **Giữ bí mật và kiểm soát quyền đọc log:** tránh dữ liệu cá nhân và thông tin nội bộ không cần thiết.
+1. **Identify the failure point:** is it an unexpected NPE or invalid input needing validation?
+2. **Never drop the cause:** when wrapping an exception, call the `(message, cause)` constructor; when forwarding, rethrow the same object or omit the catch.
+3. **Log at the right boundary**, avoiding duplicate logging across every layer.
+4. **Use the `Throwable` overload**, such as JUL `logger.log(Level.SEVERE, message, e)`.
+5. **Include safe operational context**: non-sensitive request/job/correlation ID and the action being performed.
+6. **Verify log levels and handlers**: is the logger enabled, do level/filters allow it, and does the formatter render Throwables?
+7. **Test the cause chain:** does the wrapper have the right `getCause()`, and does the cause still retain its original stack frames?
+8. **Test suppressed exceptions:** when using `try-with-resources`, verify cleanup failures are preserved.
+9. **Do not hardcode Helpful NPE messages:** wording can change; test logic and exception objects instead of detailed message strings.
+10. **Protect secrets and control log access:** avoid unnecessary personal data and internal info.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1.** Vì sao `logger.severe(e.getMessage())` không đủ để debug NPE?
+**1.** Why is `logger.severe(e.getMessage())` insufficient for debugging an NPE?
 
-Vì nó chỉ truyền **String message**; logger không có đối tượng `Throwable` để truy cập stack trace, cause hoặc suppressed.
+Because it only passes a **String message**; the logger has no `Throwable` object to access the stack trace, cause, or suppressed exceptions.
 
-**2.** Khi chuyển `NullPointerException` thành `ProcessingException`, nên viết gì?
+**2.** When converting a `NullPointerException` into a `ProcessingException`, what should you write?
 
-Dùng constructor nhận **`(message, cause)`**, chẳng hạn `new ProcessingException("Lỗi xử lý", npe)`, để ngoại lệ mới giữ tham chiếu đến NPE gốc.
+Use a constructor accepting **`(message, cause)`**, such as `new ProcessingException("Processing failed", npe)`, so the new exception keeps a reference to the original NPE.
 
-**3.** `throw e;` có tự tạo exception mới không?
+**3.** Does `throw e;` create a new exception?
 
-Không. Nó ném lại cùng đối tượng `e`. Nếu không cần xử lý ở tầng trung gian, có thể để ngoại lệ lan truyền trực tiếp.
+No. It rethrows the exact same object `e`. If no handling is needed in an intermediate layer, you can let the exception propagate directly.
 
-**4.** Tại sao không nên chỉ log `exception.getCause()`?
+**4.** Why should you avoid logging only `exception.getCause()`?
 
-Vì cause có thể thiếu ngữ cảnh bổ sung và stack trace của **wrapper**. Log exception bao ngoài với cause chain còn nguyên thường giàu thông tin hơn.
+Because the cause may lack the added business context and stack trace of the **wrapper**. Logging the outer exception with its cause chain intact is much more informative.
 
-**5.** Khi `try-with-resources` gặp lỗi chính và lỗi `close()`, lỗi `close()` ở đâu?
+**5.** When `try-with-resources` hits both a primary error and a `close()` error, where is the `close()` error?
 
-Thông thường nó được gắn vào **`getSuppressed()` của ngoại lệ chính**. Log đúng đối tượng Throwable giúp giữ thông tin đó.
+Normally it is attached to **`getSuppressed()` of the primary exception**. Logging the proper Throwable object preserves that information.
 
-**6.** Helpful NPE có thay thế stack trace không?
+**6.** Do Helpful NPEs replace stack traces?
 
-Không. Message chi tiết chỉ hỗ trợ giải thích biểu thức gây null; vẫn cần stack trace, cause và ngữ cảnh để điều tra.
+No. Detailed messages only help explain the null-producing expression; you still need stack traces, causes, and context to investigate.
 
-## 13. Nguồn chính thức còn áp dụng
+## 13. Applicable Official Sources
 
-- [Oracle Java 25 API — `java.util.logging.Logger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.logging/java/util/logging/Logger.html): overload `log(Level, String, Throwable)` và quá trình tạo `LogRecord`.
-- [Oracle Java 25 API — `java.util.logging.LogRecord`](https://docs.oracle.com/en/java/javase/25/docs/api/java.logging/java/util/logging/LogRecord.html): trường `getThrown()`, level và message.
+- [Oracle Java 25 API — `java.util.logging.Logger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.logging/java/util/logging/Logger.html): `log(Level, String, Throwable)` overload and `LogRecord` creation.
+- [Oracle Java 25 API — `java.util.logging.LogRecord`](https://docs.oracle.com/en/java/javase/25/docs/api/java.logging/java/util/logging/LogRecord.html): `getThrown()` field, level, and message.
 - [Oracle Java 25 API — `java.lang.Throwable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Throwable.html): `getCause()`, `getStackTrace()`, `getSuppressed()`, `printStackTrace()`.
-- [OpenJDK JEP 358 — Helpful NullPointerExceptions](https://openjdk.org/jeps/358): cơ chế thông báo NPE chi tiết từ Java 14.
-- [Oracle JDK 15 Release Notes](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): Helpful NPE mặc định bật trong JDK 15.
+- [OpenJDK JEP 358 — Helpful NullPointerExceptions](https://openjdk.org/jeps/358): detailed NPE message mechanism from Java 14.
+- [Oracle JDK 15 Release Notes](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): Helpful NPE enabled by default in JDK 15.
 
-**Ghi nhớ:** Để không đánh mất manh mối chẩn đoán null, hãy **giữ `Throwable` trong log**, **giữ cause khi bọc lỗi** và **không che stack trace bằng cách chỉ ghi message**. Thông điệp NPE có thể hữu ích, nhưng **stack trace + cause + ngữ cảnh nghiệp vụ an toàn** mới giúp tìm nguyên nhân và sửa lỗi có căn cứ.
+**Key takeaway:** To avoid losing null-diagnostic clues, **preserve `Throwable` in logs**, **preserve the cause when wrapping errors**, and **do not hide stack traces by logging only the message**. NPE messages can be helpful, yet **stack trace + cause + safe business context** are what let you find the root cause and fix the bug reliably.

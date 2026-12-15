@@ -1,61 +1,61 @@
-# Lane, kiểu phần tử, VectorSpecies và VectorShape
+# Lane, Element Type, VectorSpecies, and VectorShape
 
-Trong Vector API, một vector là một dãy có số lượng phần tử cố định. Mỗi phần tử nằm ở một vị trí gọi là *lane*. Tất cả lane trong cùng vector có cùng kiểu primitive. Số lane không được chọn độc lập: nó được quyết định bởi kiểu phần tử và kích thước vector.
+In the Vector API, a vector is a sequence with a fixed number of elements. Each element sits at a position called a *lane*. All lanes in the same vector have the same primitive type. The lane count is not chosen independently: it is determined by the element type and the vector size.
 
-Hai khái niệm mô tả định dạng vector là `VectorShape` và `VectorSpecies`:
+The two concepts describing vector format are `VectorShape` and `VectorSpecies`:
 
-- `VectorShape` mô tả kích thước tổng thể của vector theo bit, ví dụ 128 hoặc 256 bit.
-- `VectorSpecies<E>` kết hợp kiểu phần tử (`ETYPE`) với shape, từ đó xác định số lane và kiểu vector cụ thể.
+- `VectorShape` describes the overall size of the vector in bits, such as 128 or 256 bits.
+- `VectorSpecies<E>` combines the element type (`ETYPE`) with a shape, thereby determining the lane count and concrete vector type.
 
-Quan hệ cốt lõi:
+Core relationship:
 
 \[
 \text{lane count} = \frac{\text{vector bit size}}{\text{element bit size}}
 \]
 
-Vì vậy, một vector 128 bit có 4 lane `int` nhưng có 16 lane `byte`. Chọn đúng species là bước đầu để các phép toán vector có cùng hình dạng và chạy portable trên các nền tảng khác nhau.
+Thus, a 128-bit vector has 4 `int` lanes but 16 `byte` lanes. Choosing the right species is the first step so that vector operations share the same shape and run portably across different platforms.
 
-## Trạng thái Vector API hiện hành
+## Current Vector API status
 
-Vector API được phát triển dưới dạng incubator qua nhiều phiên bản:
+The Vector API has been developed as an incubator across multiple versions:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---|---|
-| Java 16 | JEP 338 | Incubator lần đầu |
-| Java 17 | JEP 414 | Incubator lần thứ hai |
-| Java 18 | JEP 417 | Incubator lần thứ ba |
-| Java 19 | JEP 426 | Incubator lần thứ tư |
-| Java 20 | JEP 438 | Incubator lần thứ năm |
-| Java 21 | JEP 448 | Incubator lần thứ sáu |
-| Java 22 | JEP 460 | Incubator lần thứ bảy |
-| Java 23 | JEP 469 | Incubator lần thứ tám |
-| Java 24 | JEP 489 | Incubator lần thứ chín |
-| Java 25 | JEP 508 | Incubator lần thứ mười |
-| Java 26 | JEP 529 | Incubator lần thứ mười một |
-| Java 27 | JEP 537 | Incubator lần thứ mười hai |
+| Java 16 | JEP 338 | First Incubator |
+| Java 17 | JEP 414 | Second Incubator |
+| Java 18 | JEP 417 | Third Incubator |
+| Java 19 | JEP 426 | Fourth Incubator |
+| Java 20 | JEP 438 | Fifth Incubator |
+| Java 21 | JEP 448 | Sixth Incubator |
+| Java 22 | JEP 460 | Seventh Incubator |
+| Java 23 | JEP 469 | Eighth Incubator |
+| Java 24 | JEP 489 | Ninth Incubator |
+| Java 25 | JEP 508 | Tenth Incubator |
+| Java 26 | JEP 529 | Eleventh Incubator |
+| Java 27 | JEP 537 | Twelfth Incubator |
 
-Tại ngày 29-11-2026, JDK 27 là bản GA mới nhất. Vector API vẫn là incubator module `jdk.incubator.vector`, chưa phải API Java SE ổn định. API có thể thay đổi hoặc bị loại bỏ trong các bản JDK tương lai. JEP 537 tiếp tục incubate API trong Java 27 mà không có thay đổi lớn so với vòng trước.
+As of November 29, 2026, JDK 27 is the latest GA release. The Vector API remains an incubator module `jdk.incubator.vector`, not yet a stable Java SE API. The API may change or be removed in future JDK releases. JEP 537 continues incubating the API in Java 27 without major changes compared to the previous round.
 
-Vector API là incubator API, không phải preview feature. Khi biên dịch và chạy cần thêm module `jdk.incubator.vector`; không cần `--enable-preview` chỉ vì dùng Vector API.
+The Vector API is an incubator API, not a preview feature. You must add the `jdk.incubator.vector` module when compiling and running; `--enable-preview` is not needed merely for using the Vector API.
 
-Trong JDK 27, các kiểu lane được hỗ trợ là `byte`, `short`, `int`, `long`, `float` và `double`. `boolean` và `char` không phải ETYPE của Vector API. JEP 548 đề xuất vòng incubator thứ mười ba cho JDK 28, trong đó có hướng bổ sung vector `Float16`; không xem kiểu này là khả năng của baseline JDK 27.
+In JDK 27, the supported lane types are `byte`, `short`, `int`, `long`, `float`, and `double`. `boolean` and `char` are not Vector API `ETYPE`s. JEP 548 proposes the thirteenth incubator round for JDK 28, which includes a direction to add `Float16` vectors; do not treat this type as a capability of the JDK 27 baseline.
 
-## Lane và kiểu phần tử (ETYPE)
+## Lane and element type (ETYPE)
 
-Một *lane* là một vị trí dữ liệu trong vector. Lane được đánh số từ `0` đến `length() - 1`. Mỗi lane chứa một giá trị primitive, không phải một object wrapper được boxing.
+A *lane* is a data slot in a vector. Lanes are numbered from `0` to `length() - 1`. Each lane holds a primitive value, not a boxed wrapper object.
 
-Vector API có sáu kiểu vector chuyên biệt tương ứng với sáu ETYPE:
+The Vector API has six specialized vector types corresponding to the six `ETYPE`s:
 
-| ETYPE | Lớp vector | Kích thước một lane |
+| ETYPE | Vector class | Size of one lane |
 |---|---|---:|
-| `byte` | `ByteVector` | 8 bit |
-| `short` | `ShortVector` | 16 bit |
-| `int` | `IntVector` | 32 bit |
-| `long` | `LongVector` | 64 bit |
-| `float` | `FloatVector` | 32 bit |
-| `double` | `DoubleVector` | 64 bit |
+| `byte` | `ByteVector` | 8 bits |
+| `short` | `ShortVector` | 16 bits |
+| `int` | `IntVector` | 32 bits |
+| `long` | `LongVector` | 64 bits |
+| `float` | `FloatVector` | 32 bits |
+| `double` | `DoubleVector` | 64 bits |
 
-Ví dụ, `Vector<Integer>` có ETYPE là `int`: tham số generic `Integer` là kiểu boxed dùng trong chữ ký Java, còn dữ liệu trong lane là giá trị primitive `int`. Tương tự, `Vector<Double>` chứa lane `double`.
+For example, `Vector<Integer>` has `ETYPE` `int`: the generic parameter `Integer` is the boxed type used in Java signatures, while the data in each lane is a primitive `int` value. Similarly, `Vector<Double>` holds `double` lanes.
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -67,37 +67,37 @@ System.out.println(species.elementType()); // int
 System.out.println(species.elementSize()); // 32
 ```
 
-`elementSize()` trả kích thước của một lane theo bit. Nó không phải kích thước toàn vector.
+`elementSize()` returns the size of a single lane in bits. It is not the size of the entire vector.
 
-## VectorShape: kích thước tổng thể của vector
+## VectorShape: overall vector size
 
-`VectorShape` là enum mô tả định dạng/kích thước vector theo bit. Trong JDK 27 có các shape:
+`VectorShape` is an enum describing vector format/size in bits. JDK 27 defines these shapes:
 
-| Shape | Kích thước |
+| Shape | Size |
 |---|---:|
-| `S_64_BIT` | 64 bit |
-| `S_128_BIT` | 128 bit |
-| `S_256_BIT` | 256 bit |
-| `S_512_BIT` | 512 bit |
-| `S_Max_BIT` | Shape lớn nhất được hỗ trợ trên nền tảng hiện tại |
+| `S_64_BIT` | 64 bits |
+| `S_128_BIT` | 128 bits |
+| `S_256_BIT` | 256 bits |
+| `S_512_BIT` | 512 bits |
+| `S_Max_BIT` | Largest shape supported on the current platform |
 
-`vectorBitSize()` trả số bit của shape. `S_Max_BIT` không đại diện cho một con số cố định trên mọi máy; kích thước thực tế phụ thuộc nền tảng đang chạy.
+`vectorBitSize()` returns the bit count of the shape. `S_Max_BIT` does not represent a fixed number across all machines; the actual size depends on the running platform.
 
-Không phải nền tảng nào cũng hỗ trợ mọi shape. Một máy có thể hỗ trợ 128 bit nhưng không hỗ trợ 512 bit; nền tảng khác có thể hỗ trợ nhiều shape hơn. Vì thế, mã chọn cứng `S_512_BIT` có thể không chạy được hoặc có hiệu năng kém trên một số hệ thống.
+Not every platform supports every shape. One machine may support 128 bits but not 512 bits; another platform may support more shapes. Therefore, code that hard-codes `S_512_BIT` may fail to run or perform poorly on some systems.
 
-Shape cũng không phải tên của một tập lệnh CPU. Ví dụ shape 256 bit không bảo đảm mọi phép toán đều được ánh xạ thành một instruction 256-bit duy nhất; JVM và runtime quyết định cách triển khai trên phần cứng có hỗ trợ.
+A shape is also not the name of a CPU instruction set. For example, a 256-bit shape does not guarantee every operation maps to a single 256-bit instruction; the JVM and runtime decide how to implement it on supported hardware.
 
-## Tính số lane từ element size và shape
+## Calculating lane count from element size and shape
 
-Số lane được xác định bằng cách chia tổng số bit của shape cho số bit của một phần tử:
+The lane count is determined by dividing the total shape bit count by the bit count of one element:
 
 \[
 VLENGTH = \frac{VSHAPE\_BITS}{ETYPE\_BITS}
 \]
 
-Ví dụ với shape 128 bit:
+Example with a 128-bit shape:
 
-| Kiểu phần tử | Bit mỗi lane | Số lane trong 128 bit |
+| Element type | Bits per lane | Lanes in 128 bits |
 |---|---:|---:|
 | `byte` | 8 | 16 |
 | `short` | 16 | 8 |
@@ -106,29 +106,29 @@ Ví dụ với shape 128 bit:
 | `float` | 32 | 4 |
 | `double` | 64 | 2 |
 
-Bảng dưới đây cho thấy số lane theo các shape có kích thước cố định. Đây là phép tính cho tổ hợp shape/ETYPE tương ứng; không có nghĩa mọi nền tảng đều hỗ trợ mọi tổ hợp.
+The table below shows lane counts across fixed-size shapes. This is the calculation for the corresponding shape/`ETYPE` combination; it does not mean every platform supports every combination.
 
 | Shape | `byte` | `short` | `int` | `long` | `float` | `double` |
 |---:|---:|---:|---:|---:|---:|---:|
-| 64 bit | 8 | 4 | 2 | 1 | 2 | 1 |
-| 128 bit | 16 | 8 | 4 | 2 | 4 | 2 |
-| 256 bit | 32 | 16 | 8 | 4 | 8 | 4 |
-| 512 bit | 64 | 32 | 16 | 8 | 16 | 8 |
+| 64-bit | 8 | 4 | 2 | 1 | 2 | 1 |
+| 128-bit | 16 | 8 | 4 | 2 | 4 | 2 |
+| 256-bit | 32 | 16 | 8 | 4 | 8 | 4 |
+| 512-bit | 64 | 32 | 16 | 8 | 16 | 8 |
 
-Khi shape giữ nguyên, lane type càng nhỏ thì vector chứa càng nhiều lane. Ví dụ, `ByteVector` 256 bit có 32 lane, trong khi `LongVector` 256 bit có 4 lane.
+When the shape stays fixed, the smaller the lane type, the more lanes the vector holds. For instance, a 256-bit `ByteVector` has 32 lanes, whereas a 256-bit `LongVector` has 4 lanes.
 
-## VectorSpecies: kết hợp ETYPE và shape
+## VectorSpecies: combining ETYPE and shape
 
-`VectorSpecies<E>` đại diện cho một tổ hợp duy nhất của kiểu phần tử và shape. Mọi vector có cùng ETYPE và shape đều thuộc cùng species. Species xác định:
+`VectorSpecies<E>` represents a unique combination of element type and shape. Every vector with the same `ETYPE` and shape belongs to the same species. A species defines:
 
 - Primitive element type (`elementType()`).
-- Kích thước mỗi lane (`elementSize()`).
+- Size of each lane (`elementSize()`).
 - Shape (`vectorShape()`).
-- Số lane (`length()`).
-- Tổng kích thước vector (`vectorBitSize()` và `vectorByteSize()`).
-- Lớp vector cụ thể (`vectorType()`) và kiểu mask tương ứng (`maskType()`).
+- Lane count (`length()`).
+- Total vector size (`vectorBitSize()` and `vectorByteSize()`).
+- Concrete vector class (`vectorType()`) and corresponding mask type (`maskType()`).
 
-Một cách nhớ:
+A helpful mental model:
 
 ```text
 ETYPE + VectorShape
@@ -144,9 +144,9 @@ ETYPE + VectorShape
        +-- vectorType()
 ```
 
-Ví dụ, `IntVector` với shape 128 bit và `FloatVector` với shape 128 bit có số lane bằng nhau (4), nhưng chúng là hai species khác nhau vì ETYPE khác nhau.
+For example, an `IntVector` with a 128-bit shape and a `FloatVector` with a 128-bit shape have the same lane count (4), yet they are two distinct species because their `ETYPE` differs.
 
-### Các API truy vấn species
+### Species query APIs
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -163,18 +163,18 @@ System.out.println("lanes        = " + ints.length());
 System.out.println("vector class = " + ints.vectorType().getSimpleName());
 ```
 
-`toString()` của species có dạng `Species[ETYPE, VLENGTH, SHAPE]`, hữu ích khi log để chẩn đoán:
+`toString()` on a species has the form `Species[ETYPE, VLENGTH, SHAPE]`, which is useful when logging for diagnostics:
 
 ```java
 System.out.println(ints);
-// Ví dụ minh họa: Species[int, 8, S_256_BIT]
+// Illustrative example: Species[int, 8, S_256_BIT]
 ```
 
-Giá trị cụ thể phụ thuộc nền tảng; không dựa vào ví dụ log để giả định máy khác có cùng số lane.
+Specific values depend on the platform; do not rely on a log example to assume another machine has the same lane count.
 
-### Tạo species theo kiểu phần tử và shape cụ thể
+### Creating a species for a specific element type and shape
 
-Khi thuật toán thật sự yêu cầu một shape cụ thể, có thể dùng `VectorSpecies.of()`:
+When an algorithm genuinely requires a specific shape, you can use `VectorSpecies.of()`:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -184,30 +184,30 @@ import jdk.incubator.vector.VectorSpecies;
 VectorSpecies<Integer> int128 =
         VectorSpecies.of(int.class, VectorShape.S_128_BIT);
 
-System.out.println(int128.length()); // 4 lane nếu species này được hỗ trợ
+System.out.println(int128.length()); // 4 lanes if this species is supported
 ```
 
-`int.class` là class token của ETYPE `int`. `VectorSpecies.of()` ném `IllegalArgumentException` nếu nền tảng không hỗ trợ tổ hợp element type và shape đó. Không nên dùng shape cố định nếu chương trình cần chạy trên nhiều CPU khác nhau mà không có kiểm tra hỗ trợ.
+`int.class` is the class token for `ETYPE` `int`. `VectorSpecies.of()` throws `IllegalArgumentException` if the platform does not support that element type and shape combination. Do not use a fixed shape if the program must run across diverse CPUs without checking support.
 
-## Chọn species portable: preferred và largest
+## Choosing a portable species: preferred and largest
 
-Vector API cung cấp hai cách chọn shape theo khả năng nền tảng:
+The Vector API offers two ways to choose a shape based on platform capabilities:
 
-| API | Ý nghĩa | Khi nên dùng |
+| API | Meaning | When to use |
 |---|---|---|
-| `VectorShape.preferredShape()` | Shape ưu tiên chung cho tất cả lane type | Khi cần một shape dùng nhất quán giữa các ETYPE |
-| `VectorSpecies.ofPreferred(etype)` | Species ưu tiên cho ETYPE, dùng preferred shape chung | Lựa chọn portable mặc định cho hầu hết thuật toán |
-| `VectorShape.largestShapeFor(etype)` | Shape lớn nhất nền tảng hỗ trợ cho ETYPE cụ thể | Khi tối ưu riêng một lane type và không cần đổi/reinterpret sang loại khác |
-| `VectorSpecies.ofLargestShape(etype)` | Species lớn nhất cho ETYPE cụ thể | Tương tự `largestShapeFor`, theo kiểu species |
-| `VectorSpecies.of(etype, shape)` | Species theo shape được chỉ định | Khi thuật toán có yêu cầu shape cụ thể và đã kiểm tra khả năng hỗ trợ |
+| `VectorShape.preferredShape()` | Common preferred shape across all lane types | When a consistent shape is needed across multiple `ETYPE`s |
+| `VectorSpecies.ofPreferred(etype)` | Preferred species for `ETYPE`, using the common preferred shape | Default portable choice for most algorithms |
+| `VectorShape.largestShapeFor(etype)` | Largest shape supported by the platform for a specific `ETYPE` | When optimizing a single lane type and not converting/reinterpreting to another type |
+| `VectorSpecies.ofLargestShape(etype)` | Largest species for a specific `ETYPE` | Similar to `largestShapeFor`, returned as a species |
+| `VectorSpecies.of(etype, shape)` | Species for a specified shape | When the algorithm requires a specific shape and support has been verified |
 
-`VectorSpecies.ofPreferred(int.class)` tương đương `VectorSpecies.of(int.class, VectorShape.preferredShape())`. Preferred shape được chọn với ràng buộc hỗ trợ tất cả lane size từ `byte` đến `double`; do đó preferred species của các kiểu phần tử khác nhau có chung vector bit size.
+`VectorSpecies.ofPreferred(int.class)` is equivalent to `VectorSpecies.of(int.class, VectorShape.preferredShape())`. The preferred shape is selected under the constraint of supporting all lane sizes from `byte` through `double`; thus, preferred species of different element types share the same vector bit size.
 
-Ngược lại, `ofLargestShape(int.class)` có thể chọn shape lớn hơn preferred shape chung nếu nền tảng hỗ trợ shape lớn đó cho `int`. Shape này có thể không hỗ trợ các lane type khác, nên các thuật toán cần reinterpretation giữa nhiều ETYPE sẽ portable hơn khi dùng preferred species.
+Conversely, `ofLargestShape(int.class)` may select a larger shape than the common preferred shape if the platform supports that large shape for `int`. That shape might not support other lane types, so algorithms that reinterpret across multiple `ETYPE`s are more portable when using preferred species.
 
-### Dùng các hằng số `SPECIES_PREFERRED`
+### Using `SPECIES_PREFERRED` constants
 
-Mỗi lớp vector chuyên biệt cung cấp hằng số species:
+Each specialized vector class provides species constants:
 
 ```java
 ByteVector.SPECIES_PREFERRED
@@ -218,13 +218,13 @@ FloatVector.SPECIES_PREFERRED
 DoubleVector.SPECIES_PREFERRED
 ```
 
-Đây thường là cách ngắn gọn nhất khi đã biết ETYPE. Các lớp vector cũng có `SPECIES_64`, `SPECIES_128`, `SPECIES_256`, `SPECIES_512` và `SPECIES_MAX` tương ứng; các species cố định chỉ nên dùng sau khi đã cân nhắc khả năng hỗ trợ của nền tảng.
+This is usually the most concise approach when the `ETYPE` is already known. The vector classes also define `SPECIES_64`, `SPECIES_128`, `SPECIES_256`, `SPECIES_512`, and `SPECIES_MAX` accordingly; fixed species should be used only after considering platform support.
 
-Javadoc khuyến nghị giữ species trong biến local, tham số hoặc trường `static final`. Lưu species trong các field thông thường khác hoặc trong array có thể gây chi phí hiệu năng.
+The Javadoc recommends keeping species in local variables, parameters, or `static final` fields. Storing species in other ordinary fields or in arrays may incur performance overhead.
 
-## Đổi ETYPE hoặc shape của species
+## Changing a species's ETYPE or shape
 
-Có thể tạo species khác từ một species hiện tại:
+You can derive another species from an existing species:
 
 ```java
 VectorSpecies<Integer> ints = IntVector.SPECIES_PREFERRED;
@@ -233,14 +233,14 @@ VectorSpecies<Float> floats = ints.withLanes(float.class);
 VectorSpecies<Integer> anotherShape = ints.withShape(VectorShape.S_128_BIT);
 ```
 
-- `withLanes(float.class)` giữ nguyên shape và đổi lane type sang `float`.
-- `withShape(S_128_BIT)` giữ nguyên lane type và đổi shape sang 128 bit.
+- `withLanes(float.class)` keeps the same shape and changes the lane type to `float`.
+- `withShape(S_128_BIT)` keeps the same lane type and changes the shape to 128 bits.
 
-Hai phương thức đều có thể ném `IllegalArgumentException` nếu tổ hợp mới không được hỗ trợ trên nền tảng. Việc tạo species mới không tự chuyển đổi một vector hiện có; để chuyển dữ liệu vector cần dùng các operation được thiết kế cho conversion hoặc reinterpretation.
+Both methods may throw `IllegalArgumentException` if the new combination is unsupported on the platform. Creating a new species does not automatically convert an existing vector; to transform vector data, use operations designed for conversion or reinterpretation.
 
-## Các phép toán vector cần cùng species
+## Vector operations require the same species
 
-Các phép toán lane-wise như `add()`, `mul()` hoặc `compare()` ghép các lane cùng vị trí. Theo mặc định, các vector đầu vào phải có cùng `VSHAPE` và `VLENGTH`, tức cùng species. Nếu shape hoặc lane count khác nhau, không thể mặc định thực hiện phép toán tương ứng từng lane.
+Lane-wise operations such as `add()`, `mul()`, or `compare()` pair lanes at the same position. By default, input vectors must have the same `VSHAPE` and `VLENGTH`—that is, the same species. If shapes or lane counts differ, corresponding lane-by-lane operations cannot be performed directly.
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -253,11 +253,11 @@ IntVector right = IntVector.broadcast(species, 20);
 IntVector sum = left.add(right);
 ```
 
-`left`, `right` và `sum` đều có cùng species. Mỗi lane của `sum` bằng `30`. Khi dùng nhiều vector làm input cho một phép toán, hãy tạo chúng từ cùng species hoặc kiểm tra bằng `check()` khi cần xác nhận rõ ràng.
+`left`, `right`, and `sum` all have the same species. Each lane of `sum` equals `30`. When using multiple vectors as inputs to an operation, create them from the same species or validate with `check()` when explicit verification is needed.
 
-Một số operation được tài liệu mô tả rõ là shape-changing, ví dụ conversion hoặc reinterpretation. Những operation này yêu cầu chọn species đích và có thể yêu cầu chọn phần dữ liệu (`part`) nếu số lane thay đổi. Không tự giả định mọi phép đổi kiểu đều giữ nguyên lane count.
+Some operations are explicitly documented as shape-changing, such as conversion or reinterpretation. Those operations require specifying a target species and may require selecting a data slice (`part`) if the lane count changes. Do not assume every type conversion preserves the lane count.
 
-## Ví dụ: quan sát species của các kiểu phần tử
+## Example: inspecting species across element types
 
 ```java
 import jdk.incubator.vector.ByteVector;
@@ -291,32 +291,32 @@ public class SpeciesOverview {
 }
 ```
 
-Trên cùng một nền tảng, sáu preferred species có cùng `vectorBitSize()` và `vectorShape()`, nhưng `length()` khác nhau theo `elementSize()`. Output cụ thể phụ thuộc JDK, CPU và runtime đang chạy.
+On the same platform, the six preferred species share the same `vectorBitSize()` and `vectorShape()`, while `length()` varies with `elementSize()`. Specific output depends on the running JDK, CPU, and runtime.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-| Nhầm lẫn | Thực tế | Cách ghi nhớ |
+| Misconception | Reality | How to remember |
 |---|---|---|
-| Lane là một thread hoặc CPU core | Lane là một vị trí dữ liệu trong vector | Một vector có nhiều lane, không đồng nghĩa tạo nhiều thread |
-| Shape quyết định kiểu dữ liệu | Shape chỉ mô tả kích thước tổng thể | Cần cả ETYPE và shape để xác định species |
-| Cùng shape nghĩa là cùng species | ETYPE cũng phải giống nhau | `IntVector` và `FloatVector` 128 bit là hai species khác nhau |
-| Vector 256 bit luôn chạy trên mọi CPU | Không phải platform nào cũng hỗ trợ mọi shape | Dùng preferred species để portable |
-| `SPECIES_MAX` luôn là lựa chọn tốt nhất | Shape lớn nhất theo ETYPE có thể không phù hợp conversion/reinterpretation sang lane type khác | Ưu tiên `SPECIES_PREFERRED` cho thuật toán đa kiểu |
-| Số lane cố định theo kiểu dữ liệu | Số lane còn phụ thuộc shape | Tính bằng `vectorBitSize() / elementSize()` |
-| `Vector<Integer>` chứa object Integer | Lane chứa primitive `int` | Generic E là boxed type, ETYPE mới là lane type |
-| Có thể cộng hai vector bất kỳ | Lane-wise operation thường yêu cầu cùng species | Dùng chung species cho các toán hạng |
-| Vector API là API Java SE ổn định | Trong JDK 27 vẫn là incubator | Theo dõi JEP và dùng module flag đúng |
+| A lane is a thread or CPU core | A lane is a data slot inside a vector | One vector has many lanes; it does not mean spawning multiple threads |
+| Shape determines the data type | Shape only describes the overall size | Both `ETYPE` and shape are needed to define a species |
+| Same shape means same species | `ETYPE` must also match | 128-bit `IntVector` and `FloatVector` are two distinct species |
+| 256-bit vectors always run on every CPU | Not every platform supports every shape | Use preferred species for portability |
+| `SPECIES_MAX` is always the best choice | The largest shape per `ETYPE` may not fit conversion/reinterpretation to other lane types | Prefer `SPECIES_PREFERRED` for multi-type algorithms |
+| Lane count is fixed by data type | Lane count also depends on shape | Computed as `vectorBitSize() / elementSize()` |
+| `Vector<Integer>` holds `Integer` objects | Lanes hold primitive `int` | Generic `E` is the boxed type; `ETYPE` is the lane type |
+| Any two vectors can be added | Lane-wise operations usually require the same species | Use a shared species for operands |
+| The Vector API is a stable Java SE API | In JDK 27 it is still an incubator | Follow JEPs and use the proper module flags |
 
-## Biên dịch và chạy trên JDK 27
+## Compiling and running on JDK 27
 
-Vector API nằm trong incubator module `jdk.incubator.vector`. Ví dụ trên có thể biên dịch và chạy bằng JDK 27 như sau:
+The Vector API resides in the incubator module `jdk.incubator.vector`. The example above can be compiled and run with JDK 27 as follows:
 
 ```bash
 javac --add-modules jdk.incubator.vector SpeciesOverview.java
 java --add-modules jdk.incubator.vector SpeciesOverview
 ```
 
-Nếu dùng `module-info.java`, khai báo module:
+If using `module-info.java`, declare the module:
 
 ```java
 module com.example.vectorapp {
@@ -324,13 +324,13 @@ module com.example.vectorapp {
 }
 ```
 
-Compiler/runtime có thể cảnh báo đang dùng incubator module; đây là trạng thái dự kiến. Không cần `--enable-preview` cho Vector API.
+The compiler/runtime may warn that an incubator module is in use; this is the expected status. `--enable-preview` is not required for the Vector API.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — trạng thái incubator của Vector API trong Java 27.
-- [Vector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) — định nghĩa lane, ETYPE, shape, species và các subtype vector.
-- [VectorSpecies — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) — `length()`, `elementSize()`, `vectorBitSize()`, `ofPreferred()`, `ofLargestShape()` và `withLanes()`.
-- [VectorShape — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShape.html) — các shape, `preferredShape()` và `largestShapeFor()`.
-- [IntVector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) — các species dành cho lane `int`.
-- [JEP 548: Vector API (Thirteenth Incubator)](https://openjdk.org/jeps/548) — đề xuất vòng incubator tiếp theo cho JDK 28, gồm hỗ trợ `Float16`.
+- [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — incubator status of the Vector API in Java 27.
+- [Vector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) — definitions of lane, `ETYPE`, shape, species, and vector subtypes.
+- [VectorSpecies — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) — `length()`, `elementSize()`, `vectorBitSize()`, `ofPreferred()`, `ofLargestShape()`, and `withLanes()`.
+- [VectorShape — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShape.html) — shapes, `preferredShape()`, and `largestShapeFor()`.
+- [IntVector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) — species for `int` lanes.
+- [JEP 548: Vector API (Thirteenth Incubator)](https://openjdk.org/jeps/548) — proposed next incubator round for JDK 28, including `Float16` support.

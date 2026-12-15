@@ -1,36 +1,36 @@
-# Chạy tệp nguồn gọn và phân biệt với cơ chế chạy chương trình nhiều tệp của JEP 458
+# Running Compact Source Files and Distinguishing Them from JEP 458 Multi-File Source Execution
 
-## 1. Phân biệt cú pháp nguồn và cách khởi chạy
+## 1. Distinguishing Source Syntax from Launch Mechanism
 
-Trong chương **Tệp nguồn gọn** của module `JAVA_VERSION_JAVA22`, mục tiêu là hiểu những thay đổi từ giai đoạn Java 22 vẫn hữu ích khi làm việc với Java hiện đại. Khi nhìn thấy lệnh `java App.java`, hãy đặt hai câu hỏi riêng:
+In the **Compact Source Files** chapter of module `JAVA_VERSION_JAVA22`, the goal is to understand changes from the Java 22 era that remain useful when working with modern Java. When you see the command `java App.java`, ask two separate questions:
 
-- **Tệp viết theo cú pháp nào?** Có khai báo lớp tường minh hay dùng tệp nguồn gọn với `main` nằm ngoài khai báo lớp?
-- **Chương trình được khởi chạy thế nào?** Launcher biên dịch nguồn để chạy ngay, hay nạp bytecode đã được biên dịch trước?
+- **Which syntax is the file written in?** Does it have an explicit class declaration, or does it use a compact source file with `main` outside a class declaration?
+- **How is the program launched?** Does the launcher compile the source to run immediately, or load previously compiled bytecode?
 
-Tệp nguồn gọn giảm phần khai báo khi viết chương trình nhỏ. Cơ chế chạy chương trình nhiều tệp của JEP 458 giúp launcher tìm và biên dịch thêm nguồn phụ thuộc. Hai khả năng có thể kết hợp trong cùng chương trình. [Oracle: tệp nguồn gọn](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html), [Dev.java: chạy chương trình từ mã nguồn](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/).
+Compact source files reduce boilerplate when writing small programs. JEP 458's multi-file source-code execution mechanism helps the launcher locate and compile dependent source files. Both capabilities can be combined in the same program. [Oracle: compact source files](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html), [Dev.java: running programs from source code](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/).
 
-## 2. Chọn đúng mốc phiên bản
+## 2. Choosing the Right Version Milestones
 
-| Khả năng | Trong Java 22 | Mốc dùng ổn định trong bài |
+| Capability | In Java 22 | Stable Baseline Used in This Lesson |
 | --- | --- | --- |
-| Chạy trực tiếp một tệp `.java` | Đã có từ trước Java 22 | Tiếp tục sử dụng |
-| Tự tìm và biên dịch nguồn phụ thuộc theo JEP 458 | Tính năng chính thức từ Java 22 | Java 22 trở lên |
-| Lớp được khai báo ngầm và instance `main` của JEP 463 | Preview lần hai | Dùng dạng chính thức của JEP 512 từ Java 25 |
+| Directly running a single `.java` file | Already existed before Java 22 | Continue using |
+| Automatically finding and compiling dependent sources under JEP 458 | Official feature since Java 22 | Java 22 and later |
+| Implicitly declared classes and instance `main` of JEP 463 | Second preview | Use the official form of JEP 512 from Java 25 |
 
-Tên **compact source files** là tên chính thức từ Java 25. Vì yêu cầu chỉ học kiến thức còn áp dụng, các ví dụ chính dùng Java 25 trở lên; tùy chọn preview của Java 22 chỉ xuất hiện để giải thích cách chạy đúng trên phiên bản đó. `public static void main(String[] args)` vẫn hợp lệ và hữu ích. [Oracle: tính năng ngôn ngữ theo phiên bản](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html).
+The name **compact source files** is the official name starting in Java 25. Because the requirement is to learn only knowledge that still applies, the main examples use Java 25 and later; Java 22 preview options appear only to explain how to run properly on that specific release. `public static void main(String[] args)` remains valid and useful. [Oracle: language features by release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html).
 
-Kiểm tra JDK mà terminal đang sử dụng:
+Check the JDK your terminal is using:
 
 ```powershell
 java --version
 javac --version
 ```
 
-Nếu IDE chạy được nhưng terminal báo lỗi, hãy so sánh JDK và mức ngôn ngữ của hai môi trường trước khi thay đổi mã.
+If an IDE runs the code but the terminal reports an error, compare the JDK and language level of both environments before changing the code.
 
-## 3. Chạy một tệp nguồn gọn
+## 3. Running a Compact Source File
 
-Tạo `Greeting.java`:
+Create `Greeting.java`:
 
 ```java
 void main(String[] args) {
@@ -39,54 +39,54 @@ void main(String[] args) {
 }
 ```
 
-Với JDK 25 trở lên, chạy trong thư mục chứa tệp:
+With JDK 25 or later, run in the directory containing the file:
 
 ```powershell
 java Greeting.java Lan
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Xin chao, Lan
 ```
 
-Đây là tệp nguồn gọn vì phương thức được viết ngoài khai báo lớp tường minh. Compiler vẫn tạo lớp ngầm chứa phương thức; chương trình vẫn chạy bằng JVM. Dùng `System.out.println` trong ví dụ giúp giữ cùng đoạn mã khi đối chiếu với Java 22. [Oracle: compact source files](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).
+This is a compact source file because the method is written outside an explicit class declaration. The compiler still creates an implicit class containing the method; the program still runs on the JVM. Using `System.out.println` in the example keeps the same code snippet when comparing against Java 22. [Oracle: compact source files](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).
 
-Trên **đúng JDK 22**, cần bật preview:
+On **JDK 22 specifically**, preview must be enabled:
 
 ```powershell
 java --enable-preview --source 22 Greeting.java Lan
 ```
 
-Không dùng lệnh này để yêu cầu JDK mới tái hiện preview cũ. Preview gắn với phiên bản JDK của nó; khi chuyển sang JDK hiện đại, hãy dùng dạng ngôn ngữ đã chính thức hóa. [Oracle: preview features của Java 22](https://docs.oracle.com/en/java/javase/22/language/preview-language-and-vm-features.html).
+Do not use this command to ask newer JDKs to reproduce old previews. A preview is tied to its JDK release; when moving to a modern JDK, use the finalized language form. [Oracle: Java 22 preview features](https://docs.oracle.com/en/java/javase/22/language/preview-language-and-vm-features.html).
 
-### Source-file mode vẫn có bước biên dịch
+### Source-File Mode Still Includes a Compilation Step
 
-Với `java Greeting.java`, launcher biên dịch nguồn trong bộ nhớ rồi thực thi. Bạn không cần chạy `javac` riêng và không nhận được bộ tệp `.class` lưu trên đĩa để phân phối. Dùng đường dẫn có khoảng trắng thì đặt đường dẫn trong dấu nháy:
+With `java Greeting.java`, the launcher compiles the source in memory and then executes it. You do not need to run `javac` separately, and you do not receive `.class` files saved to disk for distribution. When using a path with spaces, wrap the path in quotes:
 
 ```powershell
 java "H:\Java demos\Greeting.java" Lan
 ```
 
-Đường dẫn đến nguồn không tự đổi thư mục làm việc của chương trình. [Oracle: source-file mode](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs).
+The path to the source file does not automatically change the program's working directory. [Oracle: source-file mode](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs).
 
-### Có thể biên dịch tệp nguồn gọn trước
+### A Compact Source File Can Also Be Compiled Ahead of Time
 
-Trên JDK 25 trở lên, có thể chọn quy trình hai bước:
+On JDK 25 and later, you can choose the two-step workflow:
 
 ```powershell
 javac Greeting.java
 java Greeting Lan
 ```
 
-Trong cách này, `javac` tạo `Greeting.class`; lệnh sau nạp lớp đã biên dịch. Lệnh `java Greeting.java Lan` và `java Greeting Lan` biểu đạt hai cách khởi chạy khác nhau. [Oracle: chạy compact source files](https://docs.oracle.com/en/java/javase/26/language/compact-source-files-instance-main-methods.html).
+In this approach, `javac` creates `Greeting.class`; the second command loads the compiled class. The commands `java Greeting.java Lan` and `java Greeting Lan` represent two different launch mechanisms. [Oracle: running compact source files](https://docs.oracle.com/en/java/javase/26/language/compact-source-files-instance-main-methods.html).
 
-## 4. Launcher chọn `main` như thế nào?
+## 4. How Does the Launcher Select `main`?
 
-Ở dạng chính thức từ Java 25, phương thức `main` ứng viên trả về `void`, không có mức truy cập `private`, và nhận `String[]` hoặc không nhận tham số. Phương thức có thể là `static` hoặc instance. Nếu có cả hai dạng tham số hợp lệ, launcher ưu tiên dạng nhận `String[]`, kể cả khi không truyền đối số. [JLS 25, §12.1.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4).
+In its official form from Java 25, a candidate `main` method returns `void`, does not have `private` access, and takes either `String[]` or no parameters. The method may be `static` or an instance method. If both valid parameter forms exist, the launcher prioritizes the form accepting `String[]`, even when no arguments are passed. [JLS 25, §12.1.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4).
 
-Ví dụ độc lập `EntryChoice.java`:
+Standalone example `EntryChoice.java`:
 
 ```java
 void main() {
@@ -102,30 +102,30 @@ void main(String[] args) {
 java EntryChoice.java
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 So doi so: 0
 ```
 
-Nếu chọn instance `main`, launcher tạo đối tượng rồi gọi phương thức đó. Tệp nguồn gọn có constructor mặc định không tham số. Khi chỉ cần một điểm vào, nên khai báo một `main` để người đọc không phải phân tích quy tắc chọn phương thức. [Oracle: giao thức chạy tệp nguồn gọn](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html).
+If an instance `main` is selected, the launcher creates an object and then calls that method. A compact source file has a default no-argument constructor. When only one entry point is needed, declare a single `main` so readers do not have to analyze method selection rules. [Oracle: compact source file launch protocol](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html).
 
-## 5. JEP 458 mở rộng điều gì?
+## 5. What Does JEP 458 Extend?
 
-Từ Java 22, source launcher có thể tìm, biên dịch và nạp các tệp nguồn phụ thuộc theo cấu trúc package. Khả năng này cũng hoạt động với chương trình khai báo lớp và `public static void main(String[] args)` thông thường; không cần cú pháp nguồn gọn. [Dev.java: multi-file source-code programs](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/).
+Starting from Java 22, the source launcher can find, compile, and load dependent source files according to package structure. This capability also works with programs that declare ordinary classes and `public static void main(String[] args)`; compact source syntax is not required. [Dev.java: multi-file source-code programs](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/).
 
-| Câu hỏi | Tệp nguồn gọn và instance `main` | JEP 458 |
+| Question | Compact Source Files and Instance `main` | JEP 458 |
 | --- | --- | --- |
-| Tác động chính | Cách viết nguồn và khai báo điểm vào | Cách launcher tìm và chạy nguồn phụ thuộc |
-| Phải bỏ khai báo lớp? | Có thể bỏ khi dùng tệp nguồn gọn | Không |
-| Phải có nhiều tệp? | Không | Chỉ phát huy phần mở rộng khi cần thêm nguồn |
-| Có thể kết hợp? | Tệp gọn làm điểm vào | Launcher tìm các lớp phụ trợ được tham chiếu |
+| Primary impact | How source code is written and entry point is declared | How the launcher locates and runs dependent sources |
+| Must omit class declaration? | May omit when using a compact source file | No |
+| Must have multiple files? | No | Extension only comes into play when additional sources are needed |
+| Can they be combined? | Compact file serves as the entry point | Launcher finds referenced helper classes |
 
-Bảng trên là cách phân biệt để đọc ví dụ: **nguồn gọn** mô tả hình thức mã; **nhiều tệp** mô tả tổ chức chương trình mà launcher xử lý.
+The table above distinguishes the two concepts for reading examples: **compact source** describes the form of the code; **multi-file** describes the program organization handled by the launcher.
 
-## 6. Ví dụ kết hợp: tệp gọn gọi lớp trong package
+## 6. Combined Example: Compact File Calling a Class in a Package
 
-Giả sử có thư mục `demo` chứa hai tệp, chưa có bytecode biên dịch trước và không có khai báo module:
+Suppose there is a `demo` directory containing two files, with no precompiled bytecode and no module declaration:
 
 ```text
 demo/
@@ -135,7 +135,7 @@ demo/
         └── PriceCalculator.java
 ```
 
-Nội dung `App.java`:
+Contents of `App.java`:
 
 ```java
 import shop.pricing.PriceCalculator;
@@ -147,7 +147,7 @@ void main(String[] args) {
 }
 ```
 
-Nội dung `shop/pricing/PriceCalculator.java`:
+Contents of `shop/pricing/PriceCalculator.java`:
 
 ```java
 package shop.pricing;
@@ -162,31 +162,31 @@ public final class PriceCalculator {
 }
 ```
 
-Từ thư mục `demo`, trên JDK 25 trở lên:
+From the `demo` directory, on JDK 25 or later:
 
 ```powershell
 java App.java 3
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Tong tien: 360000 VND
 ```
 
-Ở đây, `App.java` thể hiện cú pháp nguồn gọn. Việc tìm `shop/pricing/PriceCalculator.java` theo tham chiếu `shop.pricing.PriceCalculator` thể hiện khả năng nhiều tệp của launcher. Cách ánh xạ package sang thư mục được mô tả trong [hướng dẫn launcher Java 22](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs).
+Here, `App.java` demonstrates compact source syntax. Locating `shop/pricing/PriceCalculator.java` from the reference to `shop.pricing.PriceCalculator` demonstrates the launcher's multi-file capability. How packages map to directories is described in the [Java 22 launcher guide](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs).
 
-Vẫn với hai tệp này, trên **JDK 22**:
+Still using these two files, on **JDK 22**:
 
 ```powershell
 java --enable-preview --source 22 App.java 3
 ```
 
-Cờ preview cần cho phần nguồn gọn của JEP 463. JEP 458 tự nó đã chính thức trong Java 22. Phạm vi preview của JEP 463 được nêu trong [hướng dẫn ngôn ngữ Java 22](https://docs.oracle.com/en/java/javase/22/language/implicitly-declared-classes-and-instance-main-methods.html).
+The preview flag is needed for the compact source part of JEP 463. JEP 458 itself is already official in Java 22. The preview scope of JEP 463 is stated in the [Java 22 language guide](https://docs.oracle.com/en/java/javase/22/language/implicitly-declared-classes-and-instance-main-methods.html).
 
-## 7. JEP 458 cũng chạy được điểm vào có lớp tường minh
+## 7. JEP 458 Also Runs Entry Points with Explicit Classes
 
-Giữ `PriceCalculator.java`, thêm `shop/cli/Main.java`:
+Keep `PriceCalculator.java` and add `shop/cli/Main.java`:
 
 ```text
 demo/
@@ -198,7 +198,7 @@ demo/
         └── PriceCalculator.java
 ```
 
-Nội dung tệp mới:
+Contents of the new file:
 
 ```java
 package shop.cli;
@@ -213,93 +213,93 @@ public class Main {
 }
 ```
 
-Từ `demo`, dùng JDK 22 trở lên:
+From `demo`, using JDK 22 or later:
 
 ```powershell
 java shop/cli/Main.java 3
 ```
 
-Kết quả vẫn là `Tong tien: 360000 VND`. Không cần bật preview: điểm vào này dùng cú pháp đã ổn định, còn launcher nhiều tệp có sẵn từ Java 22. Việc có `App.java` bên cạnh không biến nó thành điểm vào thứ hai của lần chạy này.
+The output is still `Tong tien: 360000 VND`. No preview flag is needed: this entry point uses already-stable syntax, and the multi-file launcher has been available since Java 22. Having `App.java` alongside it does not turn it into a second entry point for this run.
 
-### Thư mục gốc nguồn được suy ra thế nào?
+### How Is the Source Root Directory Deduced?
 
-Với đường dẫn `demo/shop/cli/Main.java` và khai báo `package shop.cli`, launcher suy ra gốc nguồn là `demo`. Từ đó, nó có thể tìm `shop.pricing.PriceCalculator` ở `demo/shop/pricing/PriceCalculator.java`. [Oracle: quy tắc source root](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs).
+With the path `demo/shop/cli/Main.java` and the declaration `package shop.cli`, the launcher deduces the source root as `demo`. From there, it can locate `shop.pricing.PriceCalculator` at `demo/shop/pricing/PriceCalculator.java`. [Oracle: source root rules](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs).
 
-Trong ví dụ tệp gọn, `App.java` không khai báo package, nên thư mục chứa nó là gốc nguồn cho cấu trúc đang minh họa. Vì vậy, hãy đặt các lớp phụ trợ theo đúng package bên dưới thư mục này.
+In the compact file example, `App.java` does not declare a package, so the directory containing it is the source root for the illustrated structure. Therefore, place helper classes under their matching package directories beneath this directory.
 
-Đừng hiểu launcher như công cụ quét và build mọi tệp trong repository. Với cây ví dụ trên, lệnh chỉ định một tệp khởi chạy, rồi các nguồn cần thiết được tìm từ quan hệ phụ thuộc và gốc nguồn. Đây là hệ quả của quy tắc tìm nguồn, không phải cấu hình một dự án Maven hay Gradle.
+Do not think of the launcher as a tool that scans and builds every file in a repository. With the directory tree above, the command specifies one launch file, and required sources are located via dependencies and the source root. This is a consequence of source-lookup rules, not configuring a Maven or Gradle project.
 
-## 8. Đối số sau tên tệp thuộc về chương trình
+## 8. Arguments After the File Name Belong to the Program
 
-Cấu trúc lệnh:
+Command structure:
 
 ```text
-java [tùy chọn launcher] <tệp nguồn khởi chạy> [đối số chương trình]
+java [launcher options] <launch source file> [program arguments]
 ```
 
-Trong `java App.java 3`, giá trị `3` là `args[0]`. Các tùy chọn như `--class-path` phải xuất hiện trước tệp khởi chạy. [Oracle: cú pháp lệnh java](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#synopsis).
+In `java App.java 3`, the value `3` is `args[0]`. Options such as `--class-path` must appear before the launch file. [Oracle: java command syntax](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#synopsis).
 
-Ví dụ dễ gây hiểu nhầm, dùng lại `Greeting.java`:
+An easily misunderstood example, reusing `Greeting.java`:
 
 ```powershell
 java Greeting.java Extra.java
 ```
 
-Kết quả dự kiến là `Xin chao, Extra.java`: chuỗi `Extra.java` được chương trình dùng làm tên người nhận. Lệnh này không yêu cầu launcher biên dịch hai tệp khởi chạy. Từ quy tắc đối số, cũng suy ra rằng:
+The expected output is `Xin chao, Extra.java`: the string `Extra.java` is used by the program as the recipient's name. This command does not tell the launcher to compile two launch files. From the argument rule, it also follows that:
 
 ```powershell
 java App.java shop/pricing/PriceCalculator.java
 ```
 
-sẽ khiến ví dụ tính tiền thử chuyển chuỗi đường dẫn thành số lượng và phát sinh `NumberFormatException`.
+will cause the pricing example to try parsing the path string as a quantity and throw a `NumberFormatException`.
 
-## 9. Nguồn phụ thuộc và thư viện đã biên dịch
+## 9. Dependent Sources and Precompiled Libraries
 
-Source launcher có thể dùng thư viện JAR được cung cấp qua classpath. Ví dụ giả định chương trình dùng API trong hai JAR đã có trên máy, chạy từ thư mục chứa `App.java` và `lib`:
+The source launcher can use JAR libraries supplied via the classpath. The example assumes the program uses APIs in two JARs already on disk, run from the directory containing `App.java` and `lib`:
 
 ```powershell
 java --class-path "lib/library-a.jar;lib/library-b.jar" App.java 3
 ```
 
-Windows dùng `;` ngăn cách phần tử classpath; Linux và macOS dùng `:`. Các JAR phải được chuẩn bị trước. Đặt JAR lên classpath giúp tìm bytecode, còn `import` chỉ phục vụ việc tham chiếu tên trong mã nguồn. [Oracle: tùy chọn classpath](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html#standard-options-for-java), [JLS 25, §7.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5).
+Windows uses `;` to separate classpath entries; Linux and macOS use `:`. The JARs must be prepared beforehand. Putting JARs on the classpath allows locating bytecode, whereas `import` only serves name referencing in source code. [Oracle: classpath option](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html#standard-options-for-java), [JLS 25, §7.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5).
 
-Nếu công cụ tính tiền cần thư viện đọc bảng tính, bước thêm `import` sẽ không tự tải thư viện ấy. Khi việc quản lý phiên bản và phụ thuộc trở thành một phần của bài toán, nên đưa dự án vào Maven hoặc Gradle.
+If the pricing tool needs a spreadsheet-reading library, adding an `import` will not automatically download that library. When managing versions and dependencies becomes part of the problem, move the project into Maven or Gradle.
 
-## 10. Giới hạn cần biết khi mở rộng chương trình
+## 10. Limitations to Know When Scaling a Program
 
-### Tệp gọn phù hợp làm điểm vào
+### Compact Files Are Suitable as Entry Points
 
-Lớp ngầm của tệp gọn nằm trong unnamed package, phải có `main` ứng viên và không được khai báo constructor trực tiếp. Các phương thức phụ trợ trong tệp vẫn là thành viên của lớp đó. Khi cần package cho điểm vào, hãy chuyển sang lớp tường minh như `shop.cli.Main`. [JLS 25, §8.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8).
+The implicit class of a compact file resides in the unnamed package, must have a candidate `main`, and cannot directly declare constructors. Helper methods in the file remain members of that class. When an entry point needs a package, switch to an explicit class like `shop.cli.Main`. [JLS 25, §8.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8).
 
-Vì thế, không nên tách `PriceCalculator.total` thành một tệp chỉ có phương thức ngoài lớp rồi mong dùng nó như thư viện. Hãy giữ lớp phụ trợ có tên rõ ràng và API phù hợp.
+Therefore, do not extract `PriceCalculator.total` into a file with only top-level methods outside a class and expect to use it like a library. Keep helper classes clearly named with appropriate APIs.
 
-### Chạy nguồn không cung cấp toàn bộ quy trình build
+### Source Execution Does Not Provide a Full Build Pipeline
 
-Source-file mode tắt annotation processing và không cung cấp cơ chế truyền mọi tùy chọn compiler như `-processor` hoặc `-Werror`. [Oracle: giới hạn source-file mode](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs).
+Source-file mode disables annotation processing and does not provide a mechanism to pass all compiler options such as `-processor` or `-Werror`. [Oracle: source-file mode limitations](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs).
 
-Với ứng dụng cần sinh mã bằng annotation processor, chạy test tự động, đóng gói JAR hoặc tạo bản build để triển khai, hãy thiết lập quy trình build tương ứng. Lệnh chạy nguồn thuận tiện cho việc học, thử API và công cụ nhỏ; artifact triển khai cần được tạo và kiểm tra riêng.
+For applications that need code generation via annotation processors, automated test runs, JAR packaging, or building deployment artifacts, set up a corresponding build pipeline. Source execution is convenient for learning, trying APIs, and small tools; deployment artifacts should be built and verified separately.
 
-## 11. Chẩn đoán theo triệu chứng
+## 11. Diagnosing by Symptom
 
-| Triệu chứng trong các ví dụ | Kiểm tra và xử lý |
+| Symptom in the Examples | Check and Resolution |
 | --- | --- |
-| JDK 22 từ chối `void main` ngoài lớp | Dùng đúng JDK 22 với cờ preview ở mục 3, hoặc chuyển ví dụ sang JDK 25 trở lên |
-| Không tìm thấy `shop.pricing.PriceCalculator` | Đối chiếu khai báo package, đường dẫn `shop/pricing/PriceCalculator.java` và gốc nguồn ở mục 7 |
-| Đã thêm tên tệp phụ vào lệnh nhưng vẫn lỗi | Xóa tên tệp đó khỏi phần đối số; để launcher tìm nguồn qua tham chiếu kiểu |
-| `java Greeting` không tìm thấy lớp | Biên dịch trước bằng `javac Greeting.java`, hoặc dùng `java Greeting.java` để chạy từ nguồn |
-| IDE chạy được nhưng terminal thất bại | So sánh JDK, classpath và thư mục làm việc |
-| Mã phụ thuộc vào lớp sinh tự động nhưng chạy nguồn thất bại | Dùng quy trình build có bước sinh mã cần thiết |
+| JDK 22 rejects `void main` outside a class | Use JDK 22 specifically with the preview flags in section 3, or move the example to JDK 25 or later |
+| Cannot find `shop.pricing.PriceCalculator` | Verify the package declaration, the `shop/pricing/PriceCalculator.java` path, and the source root in section 7 |
+| Added extra file names to the command and still get errors | Remove those file names from the arguments; let the launcher find sources via type references |
+| `java Greeting` cannot find the class | Compile beforehand with `javac Greeting.java`, or use `java Greeting.java` to run from source |
+| IDE runs it but terminal fails | Compare the JDK, classpath, and working directory |
+| Code depends on generated classes but source execution fails | Use a build pipeline that includes the required code-generation step |
 
-Các bước trên áp dụng trực tiếp cho ví dụ của bài; thông báo lỗi cụ thể có thể khác giữa các JDK.
+The steps above apply directly to the examples in this lesson; specific error messages may vary between JDKs.
 
-## 12. Chọn cách chạy theo nhu cầu
+## 12. Choosing How to Run Based on Your Needs
 
-| Nhu cầu | Cách chọn |
+| Need | Choice |
 | --- | --- |
-| Thử nhanh một thuật toán trong một tệp trên JDK 25 trở lên | Viết tệp nguồn gọn, chạy `java TenTep.java` |
-| Chia bài tập thành vài lớp có package | Dùng cấu trúc nguồn đúng package và launcher nhiều tệp của Java 22 trở lên |
-| Muốn điểm vào ngắn nhưng vẫn tách logic | Kết hợp tệp gọn với các lớp phụ trợ tường minh |
-| Cần kiểm tra đầu ra bytecode trước khi chạy | Dùng `javac`, sau đó chạy lớp đã biên dịch |
-| Cần quản lý phụ thuộc, test, sinh mã và đóng gói | Dùng quy trình build của dự án |
+| Quickly test an algorithm in a single file on JDK 25 or later | Write a compact source file, run `java FileName.java` |
+| Split an exercise into a few packaged classes | Use proper package source layout and Java 22+ multi-file launcher |
+| Want a short entry point while still separating logic | Combine a compact file with explicit helper classes |
+| Need to inspect bytecode output before running | Use `javac`, then run the compiled class |
+| Need dependency management, testing, code generation, and packaging | Use the project's build pipeline |
 
-Để tự xác nhận đã phân biệt được hai khả năng, hãy giải thích lệnh `java App.java 3` bằng ba ý: `App.java` dùng cú pháp gì, lớp phụ trợ được tìm ở đâu, và giá trị nào được truyền vào `main`. Trong ví dụ tính tiền, câu trả lời lần lượt là tệp nguồn gọn, đường dẫn theo package dưới gốc `demo`, và chuỗi `"3"`.
+To verify for yourself that you have distinguished the two capabilities, explain the command `java App.java 3` using three points: what syntax `App.java` uses, where the helper class is located, and what value is passed to `main`. In the pricing example, the answers are respectively: a compact source file, the package-matching path under root `demo`, and the string `"3"`.

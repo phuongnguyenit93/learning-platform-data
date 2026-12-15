@@ -1,35 +1,35 @@
-# Chuyển dữ liệu sang OutputStream bằng InputStream.transferTo
+# Transferring Data to an OutputStream with InputStream.transferTo
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Dùng \`InputStream.transferTo(OutputStream)\` để chuyển toàn bộ byte từ nguồn sang đích.
-- Hiểu thời điểm method kết thúc, giá trị \`long\` trả về và vị trí của stream nguồn sau khi chuyển thành công.
-- Quản lý vòng đời của input và output stream đúng cách.
-- Nhận biết tình huống có thể block hoặc không bao giờ đạt EOF.
-- Xử lý lỗi I/O và hiểu rằng đích có thể đã nhận một phần dữ liệu.
-- Phân biệt chuyển byte trực tiếp với đọc toàn bộ vào bộ nhớ hoặc xử lý văn bản theo encoding.
+- Use \`InputStream.transferTo(OutputStream)\` to transfer all bytes from a source to a destination.
+- Understand when the method finishes, the returned \`long\` value, and the position of the source stream after a successful transfer.
+- Properly manage the lifecycle of input and output streams.
+- Recognize situations that may block or never reach EOF.
+- Handle I/O errors and understand that the destination may have received partial data.
+- Distinguish direct byte transfer from reading everything into memory or processing text by encoding.
 
-## 1. transferTo là gì?
+## 1. What is transferTo?
 
-Java 9 bổ sung method \`transferTo(OutputStream out)\` vào \`java.io.InputStream\`. Method đọc byte từ input stream hiện tại và ghi chúng sang output stream được truyền vào, theo đúng thứ tự đọc:
+Java 9 added the method \`transferTo(OutputStream out)\` to \`java.io.InputStream\`. The method reads bytes from the current input stream and writes them to the passed-in output stream in the exact order read:
 
 ~~~java
 long transferred = input.transferTo(output);
 ~~~
 
-Hợp đồng chính:
+Core contract:
 
-- Chuyển dữ liệu cho đến khi input stream báo hết dữ liệu (EOF).
-- Trả về tổng số byte đã ghi sang output dưới kiểu \`long\`.
-- Khi method trả về bình thường, input stream đã ở cuối luồng.
-- Method không đóng input stream hoặc output stream.
-- Nếu có lỗi I/O, một phần dữ liệu có thể đã được đọc hoặc ghi trước khi exception xuất hiện.
+- Transfers data until the input stream signals end of data (EOF).
+- Returns the total number of bytes written to the output as a \`long\`.
+- When the method returns normally, the input stream is at the end of the stream.
+- The method does not close the input stream or the output stream.
+- If an I/O error occurs, part of the data may already have been read or written before the exception is thrown.
 
-\`transferTo\` là thao tác chuyển byte. Nó không giải mã ký tự, không đổi charset, không thêm newline và không diễn giải nội dung file. Điều này phù hợp với file nhị phân, ảnh, archive, dữ liệu nén hoặc payload cần giữ nguyên từng byte.
+\`transferTo\` is a byte-transfer operation. It does not decode characters, convert charsets, add newlines, or interpret file contents. This makes it suitable for binary files, images, archives, compressed data, or payloads that must preserve every byte verbatim.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~java
 try (InputStream in = Files.newInputStream(source);
@@ -40,47 +40,47 @@ try (InputStream in = Files.newInputStream(source);
 }
 ~~~
 
-Hai stream được mở bởi đoạn code trên và được đóng khi thoát khỏi khối \`try\`. Việc đóng là trách nhiệm của code sở hữu resource; \`transferTo\` không tự thực hiện điều đó.
+Both streams are opened by the code above and closed when exiting the \`try\` block. Closing is the responsibility of the code that owns the resources; \`transferTo\` does not perform it automatically.
 
-## 2. EOF quyết định thời điểm hoàn tất
+## 2. EOF Determines When Transfer Completes
 
-\`transferTo\` không nhận tham số giới hạn số byte. Method tiếp tục đọc và ghi cho đến khi \`read\` trên input stream trả về \`-1\`, biểu thị EOF.
+\`transferTo\` does not take a byte-limit parameter. The method keeps reading and writing until \`read\` on the input stream returns \`-1\`, indicating EOF.
 
-Điều này tạo ra một khác biệt quan trọng giữa nguồn hữu hạn và nguồn chưa kết thúc:
+This creates an important difference between finite sources and non-terminating sources:
 
-- Với file thông thường, EOF xuất hiện khi đọc hết file nên thao tác có thể hoàn tất.
-- Với \`ByteArrayInputStream\`, EOF xuất hiện khi đã đọc hết mảng byte.
-- Với socket hoặc pipe, EOF thường chỉ xuất hiện khi phía gửi đóng đầu ghi hoặc giao thức kết thúc luồng.
-- Với nguồn liên tục hoặc vô hạn, EOF có thể không bao giờ xuất hiện; \`transferTo\` có thể tiếp tục block hoặc chạy mãi.
+- For a regular file, EOF occurs once the entire file is read, so the operation can complete.
+- For a \`ByteArrayInputStream\`, EOF occurs once the byte array is exhausted.
+- For a socket or pipe, EOF usually occurs only when the sender closes its write side or the protocol ends the stream.
+- For continuous or infinite sources, EOF may never occur; \`transferTo\` may keep blocking or run forever.
 
-Nếu chỉ muốn chuyển một số byte nhất định, \`transferTo\` không phải API có giới hạn trực tiếp. Hãy dùng vòng lặp \`read\`/ \`write\` với bộ đếm hoặc một wrapper giới hạn số byte. Không gọi \`transferTo\` trên nguồn chưa có điều kiện kết thúc nếu ứng dụng đang chờ method trả về.
+If you only want to transfer a specific number of bytes, \`transferTo\` is not a direct bounded API. Use a \`read\`/\`write\` loop with a counter or a byte-limiting wrapper. Do not call \`transferTo\` on a source without an end condition if the application expects the method to return.
 
-## 3. Giá trị trả về là số byte kiểu long
+## 3. Return Value Is a Byte Count of Type long
 
-Chữ ký:
+Signature:
 
 ~~~java
 public long transferTo(OutputStream out) throws IOException
 ~~~
 
-Giá trị trả về là tổng số byte được ghi. Kiểu \`long\` cho phép đếm lượng dữ liệu lớn hơn giới hạn của \`int\`.
+The return value is the total number of bytes written. The \`long\` type allows counting data sizes larger than the limit of \`int\`.
 
-Không nhầm số byte với:
+Do not confuse the byte count with:
 
-- Số ký tự trong văn bản.
-- Số dòng.
-- Số lần gọi \`read\` hoặc \`write\`.
-- Kích thước buffer nội bộ của implementation.
+- The number of characters in text.
+- The number of lines.
+- The number of \`read\` or \`write\` calls.
+- The internal buffer size of the implementation.
 
-Nếu input stream kết thúc ngay từ đầu, method trả về \`0\`. Nếu nguồn có 1.024 byte và toàn bộ được ghi thành công, kết quả trả về là \`1024\`.
+If the input stream ends immediately at the start, the method returns \`0\`. If the source has 1,024 bytes and all are written successfully, the returned value is \`1024\`.
 
-Đối với dữ liệu văn bản UTF-8, số byte có thể khác số ký tự. Ví dụ, một ký tự Unicode có thể được mã hóa thành nhiều byte. \`transferTo\` chỉ đếm byte mà nó chuyển, không đếm ký tự sau giải mã.
+For UTF-8 text data, the byte count may differ from the character count. For example, a single Unicode character may be encoded as multiple bytes. \`transferTo\` only counts the bytes it transfers, not characters after decoding.
 
-## 4. Quản lý vòng đời của hai stream
+## 4. Managing the Lifecycle of Both Streams
 
-\`transferTo\` không đóng stream nào. Sau khi chuyển thành công, cả input và output vẫn thuộc quyền quản lý của code đã tạo hoặc nhận chúng.
+\`transferTo\` closes neither stream. After a successful transfer, both input and output remain under the management of the code that created or received them.
 
-Dùng try-with-resources khi method hiện tại sở hữu cả hai resource:
+Use try-with-resources when the current method owns both resources:
 
 ~~~java
 try (InputStream in = Files.newInputStream(source);
@@ -92,19 +92,19 @@ try (InputStream in = Files.newInputStream(source);
 }
 ~~~
 
-Một số lưu ý:
+A few notes:
 
-- \`flush()\` đẩy dữ liệu đang được buffer ở output stream xuống tầng bên dưới. Gọi rõ ràng nếu cần quan sát dữ liệu ở đích trước khi đóng stream.
-- Khi thoát khỏi try-with-resources, \`close()\` được gọi cho cả hai resource.
-- Nếu stream do caller truyền vào và caller vẫn cần dùng tiếp, không tự đóng nó chỉ vì đã gọi \`transferTo\`.
-- Không giả định method tự flush output. Hãy flush hoặc close theo yêu cầu của ứng dụng.
-- Nếu output là \`BufferedOutputStream\`, dữ liệu có thể còn trong buffer cho đến khi flush hoặc close.
+- \`flush()\` pushes buffered data in the output stream down to the underlying layer. Call it explicitly if you need to observe data at the destination before closing the stream.
+- When exiting try-with-resources, \`close()\` is called on both resources.
+- If a stream was passed in by the caller and the caller still needs to use it, do not close it just because \`transferTo\` was called.
+- Do not assume the method flushes the output automatically. Flush or close according to the application's requirements.
+- If the output is a \`BufferedOutputStream\`, data may remain in the buffer until flushed or closed.
 
-Không đóng stream quá sớm. Ví dụ, nếu output stream là socket hoặc response body, đóng nó có thể kết thúc kết nối hoặc response mà caller còn cần sử dụng.
+Do not close a stream too early. For example, if the output stream is a socket or a response body, closing it may terminate the connection or response that the caller still needs to use.
 
-## 5. Ví dụ hoàn chỉnh: chuyển byte và kiểm tra trạng thái
+## 5. Complete Example: Transferring Bytes and Checking State
 
-Tạo file **TransferToDemo.java**:
+Create the file **TransferToDemo.java**:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -185,14 +185,14 @@ public class TransferToDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out TransferToDemo.java
 java -cp out TransferToDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 transferred = 6
@@ -205,11 +205,11 @@ output flushed = false
 empty transferred = 0
 ~~~
 
-Ví dụ dùng byte có giá trị 0 và các giá trị lớn hơn 127 để xác nhận dữ liệu được giữ nguyên ở mức byte. Khi chuyển xong, input ở EOF nhưng cả hai stream vẫn chưa bị đóng. Với implementation mặc định được dùng trong ví dụ này, output cũng chưa được flush; code cần flush hoặc close khi muốn đẩy dữ liệu buffered xuống đích.
+The example uses byte values including 0 and values greater than 127 to verify that data is preserved at the byte level. Once the transfer finishes, input is at EOF, yet neither stream has been closed. With the default implementation used in this example, output has also not been flushed; code needs to flush or close when buffered data must be pushed to the destination.
 
-## 6. Sao chép file bằng transferTo
+## 6. Copying Files with transferTo
 
-Khi đã có hai stream, \`transferTo\` giúp nối luồng đọc và ghi mà không cần tự tạo vòng lặp buffer:
+When you already have both streams, \`transferTo\` connects reading and writing without requiring a manual buffer loop:
 
 ~~~java
 import java.io.InputStream;
@@ -234,13 +234,13 @@ public class FileTransfer {
 }
 ~~~
 
-Lệnh \`Files.newOutputStream(target)\` mặc định tạo file nếu chưa có và truncate file đích hiện có khi mở thành công. Vì vậy, hãy chắc chắn đường dẫn đích đúng và không trùng file nguồn. Nếu cần thay thế file an toàn hơn, có thể ghi ra file tạm rồi thực hiện move phù hợp sau khi chuyển thành công.
+\`Files.newOutputStream(target)\` by default creates the file if it does not exist and truncates an existing target file upon opening. Therefore, make sure the target path is correct and does not collide with the source file. If safer file replacement is needed, you can write to a temporary file and perform an appropriate move after the transfer succeeds.
 
-Ví dụ trên sở hữu cả hai stream nên đóng chúng bằng try-with-resources. Nếu chuyển thất bại giữa chừng, file đích có thể chứa một phần dữ liệu; ứng dụng cần quyết định có xóa file tạm hoặc xử lý lại hay không.
+The example above owns both streams, so it closes them with try-with-resources. If the transfer fails midway, the target file may contain partial data; the application must decide whether to delete the temporary file or retry.
 
-## 7. Xử lý lỗi I/O và dữ liệu được chuyển một phần
+## 7. Handling I/O Errors and Partially Transferred Data
 
-Method khai báo \`throws IOException\`. Lỗi có thể xảy ra khi đọc nguồn hoặc ghi đích:
+The method declares \`throws IOException\`. Errors can occur when reading the source or writing to the destination:
 
 ~~~java
 try (InputStream in = Files.newInputStream(source);
@@ -254,26 +254,26 @@ try (InputStream in = Files.newInputStream(source);
 }
 ~~~
 
-Không được giả định rằng exception đồng nghĩa với chưa có dữ liệu nào được ghi. Trước thời điểm lỗi:
+Never assume that an exception means no data was written. Before the error occurred:
 
-- Input stream có thể đã đọc qua một số byte.
-- Output stream có thể đã ghi một phần hoặc nhiều phần dữ liệu.
-- File đích hoặc kết nối đích có thể ở trạng thái chưa hoàn chỉnh.
-- Method không trả về số byte cuối cùng nếu bị thoát bằng exception.
+- The input stream may have already read past some bytes.
+- The output stream may have already written one or more chunks of data.
+- The target file or target connection may be in an incomplete state.
+- The method does not return the final byte count if it exits via an exception.
 
-Nếu cần khả năng retry đáng tin cậy, hãy thiết kế giao thức riêng: ghi vào file tạm, xác minh kích thước hoặc checksum, sau đó mới công bố file hoàn chỉnh. Với network stream, cần biết giao thức có hỗ trợ resume và cách xác định offset hay không.
+If reliable retry capability is needed, design an explicit protocol: write to a temporary file, verify size or checksum, and only then publish the complete file. For network streams, you need to know whether the protocol supports resume and how offsets are determined.
 
-Đóng resource trong \`finally\` hoặc try-with-resources để giải phóng file descriptor, socket và các tài nguyên liên quan sau cả thành công lẫn thất bại.
+Close resources in \`finally\` or try-with-resources to release file descriptors, sockets, and related resources on both success and failure.
 
-## 8. transferTo, readAllBytes và vòng lặp read/write
+## 8. transferTo, readAllBytes, and a read/write Loop
 
-| Cách làm | Phù hợp khi | Điểm cần chú ý |
+| Approach | Suitable when | Points to note |
 |---|---|---|
-| \`input.transferTo(output)\` | Muốn chuyển toàn bộ nguồn đến EOF | Không tự đóng stream; có thể block đến EOF |
-| \`input.readAllBytes()\` rồi \`output.write(...)\` | Dữ liệu nhỏ, cần toàn bộ byte trong bộ nhớ | Tốn bộ nhớ theo kích thước dữ liệu |
-| Vòng lặp \`read(buffer)\` / \`write(buffer)\` | Cần giới hạn byte, báo tiến độ, hủy hoặc xử lý từng chunk | Phải tự xử lý EOF, buffer và lỗi |
+| \`input.transferTo(output)\` | Want to transfer the entire source until EOF | Does not close streams; may block until EOF |
+| \`input.readAllBytes()\` then \`output.write(...)\` | Small data, need all bytes in memory | Consumes memory proportional to data size |
+| \`read(buffer)\` / \`write(buffer)\` loop | Need a byte limit, progress reporting, cancellation, or per-chunk processing | Must handle EOF, buffer, and errors manually |
 
-Ví dụ vòng lặp khi chỉ muốn chuyển tối đa một số byte:
+Example loop when you only want to transfer up to a certain number of bytes:
 
 ~~~java
 static long transferAtMost(
@@ -303,59 +303,58 @@ static long transferAtMost(
 }
 ~~~
 
-Đoạn code này dừng khi đạt giới hạn hoặc nguồn EOF. Nó không đóng hoặc flush stream; caller vẫn quản lý resource. Với stream tùy biến, cần tuân theo hợp đồng của \`read\` và xử lý các ngoại lệ I/O như bình thường.
+This code stops when it reaches the limit or the source hits EOF. It does not close or flush the streams; the caller still manages resources. For custom streams, adhere to the \`read\` contract and handle I/O exceptions as usual.
 
-## 9. Những giới hạn cần nhớ
+## 9. Limitations to Remember
 
-- \`transferTo\` đọc đến EOF, không nhận tham số số byte tối đa.
-- Nó có thể block nếu nguồn chờ dữ liệu hoặc không phát EOF.
-- Nó không phải API xử lý ký tự; không thực hiện charset conversion.
-- Nó không bảo đảm một chiến lược zero-copy hay một kích thước buffer cụ thể.
-- Nó không tự đóng input hoặc output stream.
-- Không giả định output đã được flush khi method trả về.
-- Nếu lỗi xảy ra, dữ liệu có thể đã được chuyển một phần.
-- Với nguồn rất lớn, nó tránh việc caller phải giữ toàn bộ dữ liệu trong một mảng bằng cách chuyển theo luồng; tuy nhiên implementation cụ thể vẫn có thể dùng buffer nội bộ.
+- \`transferTo\` reads until EOF and does not accept a maximum byte count parameter.
+- It can block if the source waits for data or does not emit EOF.
+- It is not a character-processing API; it performs no charset conversion.
+- It does not guarantee a zero-copy strategy or a specific buffer size.
+- It does not close the input or output stream automatically.
+- Do not assume the output has been flushed when the method returns.
+- If an error occurs, data may have been partially transferred.
+- For very large sources, it avoids requiring the caller to hold all data in a single array by transferring as a stream; however, a concrete implementation may still use an internal buffer.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-### Quên đóng stream
+### Forgetting to close streams
 
-\`transferTo\` không đóng resource. Dùng try-with-resources nếu method sở hữu stream.
+\`transferTo\` does not close resources. Use try-with-resources if the method owns the streams.
 
-### Nghĩ rằng method chỉ chuyển một buffer
+### Thinking the method transfers only one buffer
 
-Method tiếp tục cho đến EOF. Nếu muốn chuyển một phần, dùng vòng lặp có giới hạn hoặc wrapper phù hợp.
+The method continues until EOF. If you want a partial transfer, use a bounded loop or an appropriate wrapper.
 
-### Gọi trên nguồn không bao giờ kết thúc
+### Calling on a source that never ends
 
-Nếu nguồn không phát EOF, lời gọi có thể không trả về. Cần timeout, giao thức kết thúc hoặc giới hạn byte ở tầng ứng dụng.
+If the source never emits EOF, the call may never return. You need timeouts, a terminating protocol, or an application-level byte limit.
 
-### Cho rằng dữ liệu đích đã được flush
+### Assuming destination data has been flushed
 
-Method không nên được dùng thay cho \`flush()\`. Với output được buffer, hãy flush hoặc close theo thời điểm cần thiết.
+The method should not be used in place of \`flush()\`. For buffered output, flush or close at the appropriate time.
 
-### Dùng readAllBytes cho file lớn
+### Using readAllBytes for large files
 
-\`readAllBytes\` tạo một mảng chứa toàn bộ nội dung. Với dữ liệu lớn, chuyển trực tiếp qua stream thường phù hợp hơn.
+\`readAllBytes\` allocates an array holding the entire content. For large data, streaming transfer is usually more appropriate.
 
-### Coi transfer thất bại là đích vẫn nguyên vẹn
+### Treating a failed transfer as leaving the destination untouched
 
-Exception có thể xuất hiện sau khi một phần dữ liệu đã được ghi. Dùng file tạm hoặc cơ chế resume nếu cần tính toàn vẹn.
+An exception can occur after part of the data has been written. Use a temporary file or a resume mechanism if integrity is required.
 
-### Dùng API byte cho văn bản cần đổi encoding
+### Using a byte API for text that needs encoding conversion
 
-\`transferTo\` sao chép byte nguyên trạng. Nếu cần đọc ký tự, chuẩn hóa newline hoặc đổi charset, dùng Reader/Writer và chỉ định charset rõ ràng.
+\`transferTo\` copies bytes as-is. If you need to read characters, normalize newlines, or change charsets, use Reader/Writer and specify the charset explicitly.
 
 ## 11. Checklist
 
-- [ ] Đã xác định nguồn có EOF và thời điểm EOF xuất hiện.
-- [ ] Đã hiểu \`transferTo\` chuyển đến EOF và trả về số byte kiểu \`long\`.
-- [ ] Đã xác định code nào sở hữu input và output stream.
-- [ ] Đã đóng resource bằng try-with-resources khi phù hợp.
-- [ ] Đã flush output nếu cần đọc hoặc quan sát dữ liệu trước khi đóng.
-- [ ] Đã tính đến trường hợp nguồn block hoặc không kết thúc.
-- [ ] Đã tính đến dữ liệu đích có thể chỉ được ghi một phần khi có IOException.
-- [ ] Đã chọn \`transferTo\`, \`readAllBytes\` hoặc vòng lặp buffer theo yêu cầu.
-- [ ] Đã giữ nguyên byte khi xử lý dữ liệu nhị phân.
-- [ ] Đã dùng Reader/Writer nếu cần xử lý ký tự và encoding.
-
+- [ ] Identified whether the source has an EOF and when EOF occurs.
+- [ ] Understood that \`transferTo\` transfers until EOF and returns a \`long\` byte count.
+- [ ] Identified which code owns the input and output streams.
+- [ ] Closed resources with try-with-resources where appropriate.
+- [ ] Flushed output if data needs to be read or observed before closing.
+- [ ] Accounted for cases where the source blocks or does not terminate.
+- [ ] Accounted for the destination possibly having only partial data written on IOException.
+- [ ] Chose \`transferTo\`, \`readAllBytes\`, or a buffer loop based on requirements.
+- [ ] Preserved bytes verbatim when handling binary data.
+- [ ] Used Reader/Writer when character and encoding processing is needed.

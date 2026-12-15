@@ -1,27 +1,27 @@
-# Viết mẫu văn bản nhiều dòng có kiểm thử khoảng trắng trong Java
+# Writing Multi-Line Text Templates with Whitespace Tests in Java
 
-> **Chủ đề cha:** Java 14 → Thực hành tổng hợp. **Trọng tâm:** tự xây một mẫu văn bản nhiều dòng bằng **Java text blocks**, rồi viết kiểm thử chính xác cho **thụt lề đầu dòng, khoảng trắng cuối dòng, dòng trống, tab và ký tự xuống dòng cuối**. Text blocks được thử nghiệm trong giai đoạn Java 13/14 và **trở thành tính năng chính thức từ Java 15 (JEP 378)**; bài thực hành dùng **Java 17+** và cú pháp chuẩn hiện hành, không yêu cầu hay hướng dẫn dùng chế độ preview cũ.
+> **Parent topic:** Java 14 → Hands-On Practice. **Focus:** building a multi-line text template using **Java text blocks**, then writing exact tests for **leading indentation, trailing whitespace, blank lines, tabs, and final newline characters**. Text blocks were previewed during Java 13/14 and **became a standard feature in Java 15 (JEP 378)**; this exercise uses **Java 17+** and current standard syntax, without requiring or teaching legacy preview modes.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài này bạn sẽ:
+After this lesson, you will be able to:
 
-1. Viết một **template nhiều dòng thực tế** bằng `"""`, truyền tham số bằng `String.formatted(...)` và so sánh với một chuỗi kỳ vọng độc lập.
-2. Phân biệt **incidental indentation** của mã nguồn và **essential indentation** thuộc dữ liệu văn bản.
-3. Hiểu vì sao text block có thể **thêm LF cuối**, và cách bỏ LF cuối khi định dạng đầu ra đòi hỏi.
-4. Biết ký tự nào bị loại bỏ khỏi cuối dòng và cách giữ dấu cách bằng `\s`, `\040` hoặc phương pháp thay thế ký tự.
-5. Dùng `\` ngay trước line terminator để **nối dòng** thay vì tạo `\n`.
-6. Hiểu quy tắc chuẩn hóa **CR, CRLF thành LF** trong text blocks.
-7. Viết bộ kiểm thử tự chạy không cần thư viện ngoài, so sánh `String.equals` và có thông báo lỗi hiển thị khoảng trắng ẩn.
-8. Kiểm tra các edge cases: dòng rỗng, tab, dấu ngoặc kép, template formatting, `stripIndent`, `translateEscapes`, `indent`, `lines` và `split`.
-9. Chạy `javac --release 17 -Xlint:text-blocks` để phát hiện một số lỗi thụt lề không đồng nhất và khoảng trắng cuối dòng bị compiler loại bỏ.
-10. Nhận biết tình huống không nên dùng text block: một chuỗi một dòng đơn giản, SQL động không dùng prepared statements, JSON tạo bằng nối chuỗi không escape đúng.
+1. Write a **realistic multi-line template** using `"""`, pass arguments with `String.formatted(...)`, and compare against an independent expected string.
+2. Distinguish **incidental indentation** in source code from **essential indentation** belonging to the text data.
+3. Understand why a text block can **include a trailing LF**, and how to omit the trailing LF when output formatting requires it.
+4. Know which characters are stripped from line ends and how to preserve spaces using `\s`, `\040`, or character substitution.
+5. Use `\` immediately before a line terminator to **join lines** instead of emitting `\n`.
+6. Understand the rules normalizing **CR and CRLF to LF** in text blocks.
+7. Write a self-contained test suite without external libraries, comparing with `String.equals` and reporting failures with visible whitespace markers.
+8. Test edge cases: blank lines, tabs, quotation marks, template formatting, `stripIndent`, `translateEscapes`, `indent`, `lines`, and `split`.
+9. Run `javac --release 17 -Xlint:text-blocks` to catch inconsistent indentation and trailing whitespace stripped by the compiler.
+10. Recognize situations where text blocks should not be used: simple single-line strings, dynamic SQL without prepared statements, and JSON built via string concatenation without proper escaping.
 
-**Kết luận cốt lõi:** Text block trả về **`java.lang.String`**, nhưng những gì người đọc *nhìn thấy* trong source chưa chắc giống từng ký tự trong string runtime. Vì vậy bài này kiểm thử **nội dung chính xác** chứ không chỉ in ra terminal để nhìn bằng mắt.
+**Core conclusion:** A text block evaluates to **`java.lang.String`**, yet what a reader *sees* in source code does not necessarily match the runtime string character-for-character. Therefore, this lesson tests **exact content** rather than merely printing to a terminal for visual inspection.
 
-## 2. Bối cảnh: Text blocks là cách viết String nhiều dòng
+## 2. Context: Text Blocks Are a Way to Write Multi-Line Strings
 
-Nếu không dùng text block, một mẫu thông báo có thể được viết bằng nhiều literal và dấu cộng:
+Without text blocks, a notice template might be written using multiple string literals and `+`:
 
 ```java
 String notice = "THÔNG BÁO\n"
@@ -31,9 +31,9 @@ String notice = "THÔNG BÁO\n"
         + "Kết thúc.\n";
 ```
 
-Đoạn này **hợp lệ**, nhưng khi mẫu dài, các dấu `\n`, `+` và việc escape dấu ngoặc kép dễ che khuất cấu trúc văn bản.
+This snippet is **valid**, but as templates grow, `\n` escapes, `+` operators, and escaped quotes obscure the document's structure.
 
-Text block giúp viết gần với văn bản cần xuất:
+Text blocks let you write close to the desired output:
 
 ```java
 String notice = """
@@ -45,28 +45,28 @@ String notice = """
         """;
 ```
 
-Hai đoạn trên tạo **cùng một String** nếu indentation trong nguồn được giữ đúng như minh họa. Text block **không tạo một kiểu dữ liệu mới**, không tự lưu template vào file và không tự xử lý escaping cho HTML/SQL/JSON.
+Both snippets produce **the exact same `String`** if source indentation matches the illustration. A text block **does not create a new data type**, does not save templates to files, and does not perform HTML/SQL/JSON escaping.
 
-### 2.1. Cú pháp bắt buộc
+### 2.1. Mandatory syntax
 
-- Mở đầu bằng đúng ba dấu ngoặc kép `"""` và ngay sau đó là **line terminator** (có thể có các dấu cách trên dòng mở trước newline theo ngữ pháp).
-- Nội dung bắt đầu trên **dòng tiếp theo**, không được nằm ngay sau `"""` mở.
-- Kết thúc bằng ba dấu ngoặc kép `"""`.
-- Dấu ngoặc kép đơn lẻ `"` bên trong thường không cần escape; chỉ khi một chuỗi dấu ngoặc kép có thể tạo thành delimiter mới thì phải escape phù hợp.
-- Nội dung được compiler biến đổi trước khi trở thành `String`.
+- Opens with exactly three double quotes `"""` immediately followed by a **line terminator** (spaces may appear on the opening line before the newline according to the grammar).
+- Content begins on the **next line**, never immediately after the opening `"""`.
+- Closes with three double quotes `"""`.
+- Single `"` characters inside usually do not need escaping; only when a sequence of quotes could form a closing delimiter must it be escaped appropriately.
+- Content is transformed by the compiler before becoming a `String`.
 
-Ví dụ sai:
+Invalid examples:
 
 ```java
-// KHÔNG BIÊN DỊCH: nội dung nằm ngay sau opening delimiter.
+// DOES NOT COMPILE: content appears immediately after opening delimiter.
 String a = """hello""";
 
-// KHÔNG BIÊN DỊCH: opening delimiter không có line terminator.
+// DOES NOT COMPILE: opening delimiter has no line terminator.
 String b = """hello
         world""";
 ```
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 String a = """
@@ -74,26 +74,26 @@ String a = """
         """;
 ```
 
-`a` tương đương `"hello\n"`, không phải `"hello"`. Dấu xuống dòng cuối là một phần của dữ liệu.
+`a` equals `"hello\n"`, not `"hello"`. The trailing newline is part of the data.
 
-### 2.2. Bối cảnh phiên bản Java
+### 2.2. Java version context
 
-| Phiên bản | Trạng thái liên quan |
+| Version | Relevant status |
 | --- | --- |
-| Java 13/14 | Text blocks từng là tính năng **preview**. Đây chỉ là bối cảnh lịch sử của chủ đề Java 14. |
-| **Java 15** | Text blocks được **finalize** (JEP 378). |
-| **Java 17+** | Sử dụng text blocks chính thức; `javac --release 17` biên dịch được, **không cần preview flags**. |
-| Java SE 25 | Java Language Specification và Programmer's Guide vẫn mô tả đầy đủ hành vi này. |
+| Java 13/14 | Text blocks were a **preview** feature. This is only historical context for the Java 14 module. |
+| **Java 15** | Text blocks were **finalized** (JEP 378). |
+| **Java 17+** | Uses standard text blocks; `javac --release 17` compiles them with **no preview flags needed**. |
+| Java SE 25 | The Java Language Specification and Programmer's Guide continue to document this behavior completely. |
 
-Nhờ vậy bài không cần dạy lại cách bật preview cũ; hãy viết mã có thể dùng lâu dài trên bản Java ổn định.
+Consequently, this lesson does not teach legacy preview flags; write code suitable for long-term use on stable Java releases.
 
-## 3. Quy trình biến text block từ source thành String
+## 3. Compiler Pipeline from Source Text Block to `String`
 
-Java Language Specification mô tả ba bước theo đúng thứ tự:
+The Java Language Specification defines three steps in exact order:
 
-1. **Normalize line terminators:** Chuyển `CRLF` và `CR` trong nội dung thành `LF`, tức ký tự `\n` (`U+000A`).
-2. **Remove incidental white space:** Loại thụt lề chung không mang ý nghĩa nội dung, đồng thời loại khoảng trắng cuối dòng thuộc incidental whitespace.
-3. **Translate escape sequences:** Xử lý `\n`, `\t`, `\s`, `\\`, `\` nối dòng và các escape hợp lệ.
+1. **Normalize line terminators:** Convert `CRLF` and `CR` in content into `LF`, i.e., `\n` (`U+000A`).
+2. **Remove incidental white space:** Strip common leading indentation that is not part of the content, and remove trailing whitespace on lines as incidental whitespace.
+3. **Translate escape sequences:** Process `\n`, `\t`, `\s`, `\\`, `\` line continuations, and valid escapes.
 
 ```text
 Java source text block
@@ -105,17 +105,17 @@ Java source text block
 [2] Strip incidental indentation/trailing whitespace
         |
         v
-[3] Translate escapes (bao gồm \s, \t, \040, continuation)
+[3] Translate escapes (including \s, \t, \040, continuation)
         |
         v
-java.lang.String runtime
+Runtime java.lang.String
 ```
 
-**Thứ tự là yếu tố quan trọng.** Vì `\s` được dịch **sau** bước xóa khoảng trắng cuối dòng, nó cho phép giữ một dấu cách ở cuối dòng mà một ký tự space thật trong source có thể bị loại bỏ.
+**Order matters.** Because `\s` is translated **after** trailing whitespace removal, it preserves a trailing space at the end of a line where a literal space character in source would be stripped.
 
-### 3.1. Không phải toàn bộ dấu cách đầu dòng đều bị bỏ
+### 3.1. Not all leading spaces are removed
 
-Xét đoạn đặt trong một method:
+Consider this snippet inside a method:
 
 ```java
 String text = """
@@ -124,25 +124,25 @@ String text = """
         """;
 ```
 
-Ở đây ba dòng nội dung có mức thụt lề tương đối:
+Here the three lines have relative indentation:
 
-- `alpha`: 8 spaces trước chữ.
-- `beta`: 10 spaces trước chữ.
-- Dòng chứa closing delimiter: 8 spaces trước `"""`.
+- `alpha`: 8 leading spaces.
+- `beta`: 10 leading spaces.
+- Line containing the closing delimiter: 8 spaces before `"""`.
 
-Phần thụt lề **chung** là 8 spaces, bị xóa. Hai spaces thêm trước `beta` là essential indentation nên **được giữ lại**.
+The **common** indentation is 8 spaces, which is removed. The 2 extra spaces before `beta` are essential indentation and **are preserved**.
 
-Kết quả chính xác:
+Exact result:
 
 ```java
 "alpha\n  beta\n"
 ```
 
-Đây là một literal bình thường dùng để biểu diễn chuỗi kết quả, không phải một text block nữa. Nếu dùng `String.equals` so hai giá trị, kết quả là `true`.
+This is an ordinary string literal representing the resulting string, not a text block. Comparing both values with `String.equals` yields `true`.
 
-### 3.2. Vị trí closing delimiter có ý nghĩa
+### 3.2. Closing delimiter placement is significant
 
-Hai cách đặt `"""` tạo kết quả khác nhau:
+Two placements of `"""` yield different results:
 
 ```java
 String withFinalLf = """
@@ -155,14 +155,14 @@ String withoutFinalLf = """
           beta""";
 ```
 
-- `withFinalLf` bằng `"alpha\n  beta\n"` — có LF cuối.
-- `withoutFinalLf` bằng `"alpha\n  beta"` — không có LF cuối.
+- `withFinalLf` equals `"alpha\n  beta\n"` — has a trailing LF.
+- `withoutFinalLf` equals `"alpha\n  beta"` — has no trailing LF.
 
-Bản thứ hai đưa closing delimiter lên **ngay cuối dòng `beta`**, khiến nội dung không bao gồm ký tự LF sau `beta`. Nó không dùng `trim()` hay `stripTrailing()` nên không vô tình xóa những khoảng trắng có chủ đích khác.
+The second form moves the closing delimiter **directly to the end of the `beta` line**, excluding any LF after `beta`. It avoids calling `trim()` or `stripTrailing()`, which might accidentally remove intentional trailing spaces elsewhere.
 
-**Không suy ra text block luôn có LF cuối.** Kết quả phụ thuộc vị trí closing delimiter và escape continuation.
+**Do not assume a text block always ends with LF.** The result depends on closing delimiter placement and continuation escapes.
 
-### 3.3. Chọn mức thụt lề có chủ đích
+### 3.3. Choosing intentional indentation
 
 ```java
 String leading = """
@@ -171,32 +171,32 @@ String leading = """
         """;
 ```
 
-Dòng closing delimiter ở mức 8 spaces; dòng nội dung đầu ở mức 12 spaces. Bốn spaces thêm trước `first` sẽ được **giữ** trong String, sáu spaces trước `second` cũng giữ.
+The closing delimiter line sits at 8 spaces; the first content line sits at 12 spaces. Four extra spaces before `first` will be **preserved** in the `String`, and six spaces before `second` are likewise preserved.
 
-Kết quả:
+Result:
 
 ```java
 "    first\n      second\n"
 ```
 
-**Chú ý:** Trong một text block, dấu cách bạn thêm trước closing delimiter có thể đổi **lượng indentation bị xóa**. Không di chuyển closing delimiter chỉ để nhìn «đẹp» mà không chạy lại kiểm thử chuỗi chính xác.
+**Note:** Inside a text block, spaces added before the closing delimiter can change **how much indentation is stripped**. Never move the closing delimiter just to make source look "pretty" without re-running exact string tests.
 
-## 4. Thực hành chính: tạo mẫu thông báo nhiều dòng có khoảng trắng
+## 4. Main Practice: Creating a Multi-Line Notice Template with Controlled Whitespace
 
-**Yêu cầu đầu ra:**
+**Output requirements:**
 
-- Dòng thứ nhất: `THÔNG BÁO`.
-- Dòng thứ hai: `Mã: A-17`.
-- Dòng thứ ba: **rỗng**.
-- Dòng thứ tư: **hai dấu cách đầu dòng** rồi `Nội dung: Xong`.
-- Dòng thứ năm: `Kết thúc.`.
-- Sau dòng cuối: **một LF**.
-- Không có tabs hoặc spaces thừa ngoài những gì đã chỉ định.
-- Mã và nội dung được truyền vào template qua `.formatted(...)`.
+- Line 1: `THÔNG BÁO`.
+- Line 2: `Mã: A-17`.
+- Line 3: **empty**.
+- Line 4: **two leading spaces** followed by `Nội dung: Xong`.
+- Line 5: `Kết thúc.`.
+- After the final line: **one LF**.
+- No extra tabs or spaces beyond what is specified.
+- Code and content passed into the template via `.formatted(...)`.
 
-### 4.1. Chương trình Java chạy độc lập
+### 4.1. Standalone runnable Java program
 
-Lưu file **`NoticeTemplateDemo.java`**:
+Save file **`NoticeTemplateDemo.java`**:
 
 ```java
 public final class NoticeTemplateDemo {
@@ -229,14 +229,14 @@ public final class NoticeTemplateDemo {
 }
 ```
 
-Chạy với **JDK 17+** (UTF-8 source):
+Run with **JDK 17+** (UTF-8 source):
 
 ```bash
 javac --release 17 -encoding UTF-8 -Xlint:text-blocks NoticeTemplateDemo.java
 java NoticeTemplateDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 text-equal=true
@@ -245,43 +245,43 @@ has-blank-line=true
 line-count=5
 ```
 
-Ví dụ đã được biên dịch và chạy thử trên JDK hiện hành với `--release 17`.
+This example was compiled and run on a current JDK with `--release 17`.
 
-### 4.2. Vì sao đây là kiểm thử khoảng trắng thật?
+### 4.2. Why is this a genuine whitespace test?
 
-Đoạn `expected` được viết **độc lập với text block** bằng các literal `\n` và hai spaces rõ ràng. Nếu vô tình:
+`expected` is written **independently of the text block** using explicit `\n` literals and two explicit spaces. If someone accidentally:
 
-- Thêm một space trước `THÔNG BÁO`;
-- Mất một trong hai spaces trước `Nội dung`;
-- Bỏ dòng trống giữa `Mã` và `Nội dung`;
-- Chuyển closing delimiter khiến mất LF cuối;
+- Adds a space before `THÔNG BÁO`;
+- Drops one of the two spaces before `Nội dung`;
+- Removes the blank line between `Mã` and `Nội dung`;
+- Moves the closing delimiter and drops the final LF;
 
-thì `actual.equals(expected)` trở thành `false` và chương trình ném `AssertionError`. Đây là kiểm thử chặt chẽ hơn `System.out.println(actual)`, vì terminal rất dễ che dấu spaces/tab cuối dòng.
+then `actual.equals(expected)` becomes `false` and the program throws `AssertionError`. This is much stricter than `System.out.println(actual)`, because terminals easily hide trailing spaces and tabs.
 
-### 4.3. Vì sao `line-count=5` dù chuỗi kết thúc bằng LF?
+### 4.3. Why is `line-count=5` even though the string ends with LF?
 
-`String.lines()` tạo stream của những dòng nội dung, **không tạo một dòng rỗng bổ sung chỉ vì string kết thúc bằng một line terminator**. Trong mẫu này có năm dòng: hai dòng đầu, một dòng rỗng ở giữa, và hai dòng cuối.
+`String.lines()` returns a stream of content lines and **does not add an extra empty line merely because the string ends with a line terminator**. In this template there are five lines: the first two lines, one blank line in the middle, and the last two lines.
 
-Ví dụ:
+Example:
 
 ```java
-long lines = "A\nB\n".lines().count();      // 2
+long lines = "A\nB\n".lines().count();        // 2
 int parts = "A\nB\n".split("\n", -1).length; // 3
 ```
 
-`split` với limit `-1` giữ **phần rỗng ở cuối**, nên có ba phần tử. Đừng dùng `lines().count()` để suy ra chuỗi có/không có LF cuối; kiểm tra trực tiếp `endsWith("\n")`.
+`split` with limit `-1` preserves the **trailing empty element**, yielding three elements. Do not use `lines().count()` to infer whether a string has a final LF; check `endsWith("\n")` directly.
 
-### 4.4. Khi đổi dữ liệu trong `formatted`
+### 4.4. When passing dynamic values to `formatted`
 
-`String.formatted(Object...)` thay các placeholders `%s`, `%d`,... giống `String.format`. Bản thân nó không đổi thụt lề/line endings của template nếu giá trị chèn vào không chứa ký tự điều khiển.
+`String.formatted(Object...)` substitutes placeholders `%s`, `%d`, etc. like `String.format`. It does not alter template indentation or line endings unless the inserted values themselves contain control characters.
 
-Ví dụ chèn `"Xong\nMới"` vào `%s` sẽ tạo **thêm dòng** trong output. Nếu dữ liệu đầu vào có thể chứa newline, cần quyết định có cho phép nhiều dòng hay phải validate/escape trước khi format.
+For instance, inserting `"Xong\nMới"` for `%s` will introduce **an extra line** in the output. If input data can contain newlines, decide whether multiple lines are allowed or validate/escape before formatting.
 
-**Bảo mật và tính đúng:** `formatted` không tự escape SQL/HTML/JSON. Với SQL, dùng `PreparedStatement`; với JSON dùng serializer; với HTML dùng escaping phù hợp. Text block chỉ tạo String đẹp ở source, không thay các biện pháp an toàn theo ngữ cảnh.
+**Security and correctness:** `formatted` does not escape SQL, HTML, or JSON. For SQL, use `PreparedStatement`; for JSON, use a serializer; for HTML, use context-appropriate escaping. Text blocks only make Java source strings readable; they do not replace context-aware security measures.
 
-## 5. Cách kiểm tra từng ký tự khoảng trắng
+## 5. How to Inspect Every Whitespace Character
 
-So sánh `actual.equals(expected)` là điều kiện quyết định, nhưng khi fail, cần biết sai ở đâu. Một helper có thể biểu diễn dấu cách, tab, carriage return và line feed bằng ký hiệu nhìn thấy:
+Comparing `actual.equals(expected)` is the decisive check, but when a test fails, you need to see where it differs. A helper can render spaces, tabs, carriage returns, and line feeds using visible symbols:
 
 ```java
 static String visible(String text) {
@@ -292,20 +292,20 @@ static String visible(String text) {
 }
 ```
 
-Đây là **một method** để đặt trong class, không phải file hoàn chỉnh. Ký hiệu:
+This is **a single method** to place inside a class, not a complete file. Symbols:
 
-| Ký hiệu | Ý nghĩa trong output chẩn đoán |
+| Symbol | Meaning in diagnostic output |
 | --- | --- |
-| `·` | Một space thật (`U+0020`) |
-| `⇥` | Một tab (`U+0009`) |
-| `␍` | Một CR (`U+000D`) |
-| `␊` | Một LF (`U+000A`), helper chèn thêm xuống dòng chỉ để hiển thị |
+| `·` | One literal space (`U+0020`) |
+| `⇥` | One tab (`U+0009`) |
+| `␍` | One CR (`U+000D`) |
+| `␊` | One LF (`U+000A`); the helper appends a line break purely for display |
 
-Ví dụ chuỗi `"A  \n\tB\n"` khi hiển thị sẽ nhìn thấy hai dấu `··` trước LF, một tab trước chữ B và một LF ở cuối. Trong bài thực hành, helper chỉ dùng để **in thông báo lỗi**, không thay đổi String đem so sánh.
+For example, `"A  \n\tB\n"` displays two dots `··` before LF, a tab before `B`, and a final LF. In practice, use the helper only for **printing failure messages**, without modifying the strings being compared.
 
-### 5.1. `String.equals`, `length` và so từng vị trí
+### 5.1. `String.equals`, `length`, and index-by-index comparison
 
-Nếu muốn xác định vị trí lệch chính xác:
+To pinpoint the exact mismatch index:
 
 ```java
 static void assertExact(String label, String actual, String expected) {
@@ -324,15 +324,15 @@ static void assertExact(String label, String actual, String expected) {
 }
 ```
 
-Đây là snippet đặt trong class. `String.length()` và `charAt` đo theo **UTF-16 code units**; với ký tự nằm ngoài BMP như emoji, một code point có thể chiếm hai units. Với bài tập spaces/LF/tab thông thường, cách này vẫn hữu ích. Nếu muốn chẩn đoán ký tự Unicode nâng cao, dùng `codePoints()`.
+This snippet goes inside a class. `String.length()` and `charAt` measure in **UTF-16 code units**; for non-BMP characters such as emojis, one code point takes two units. For standard space/LF/tab exercises, this remains useful. For advanced Unicode character diagnostics, use `codePoints()`.
 
-**Không so String bằng `==`** để kiểm tra giá trị. `==` kiểm tra object identity; dù hai literals có thể được intern, điều đó không thay thế `equals` để so nội dung generated template.
+**Never compare Strings with `==`** to test value equality. `==` tests object identity; even though two literals may be interned, that is no substitute for `equals` when verifying generated template contents.
 
-## 6. Bộ kiểm thử tổng hợp 17 tình huống — không cần thư viện ngoài
+## 6. Comprehensive 17-Case Test Suite — Zero External Libraries
 
-Để kiểm tra độc lập mọi quy tắc, chúng ta dùng **một file Java đầy đủ**. Từng phép `check` so chính xác String; `count` kiểm tra hành vi các API đếm dòng. Khi bất kỳ case nào sai, chương trình ném `AssertionError` với biểu diễn khoảng trắng rõ ràng.
+To test every rule independently, we use **a single complete Java file**. Each `check` performs exact String equality; `count` verifies line-counting APIs. If any case fails, the program throws `AssertionError` displaying clear whitespace markers.
 
-Lưu file **`TextBlockWhitespaceLab.java`**:
+Save **`TextBlockWhitespaceLab.java`**:
 
 ```java
 public final class TextBlockWhitespaceLab {
@@ -446,14 +446,14 @@ public final class TextBlockWhitespaceLab {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 -Xlint:text-blocks TextBlockWhitespaceLab.java
 java TextBlockWhitespaceLab
 ```
 
-**Stdout chính xác khi mọi case đều PASS:**
+**Exact stdout when all cases PASS:**
 
 ```text
 PASS regular length=13
@@ -476,50 +476,50 @@ PASS split-preserve-trailing count=3
 ALL_PASS=17
 ```
 
-Bộ mã đã được biên dịch/chạy thử trên JDK hiện hành với `--release 17`. Toàn bộ **17 phép kiểm tra** đều PASS; lệnh biên dịch không cần một dependency ngoài JDK.
+The code was compiled and executed on a current JDK with `--release 17`. All **17 checks** passed; compilation requires no dependency outside the JDK.
 
-### 6.1. Điều gì xảy ra khi một phép kiểm tra thất bại?
+### 6.1. What happens when a check fails?
 
-Giả sử người học vô ý làm mất một space trong `"    first\n      second\n"` hoặc dịch chuyển closing delimiter. `check` gọi `equals` và ném `AssertionError`, trong đó helper `visible` chỉ ra số lượng spaces bằng dấu chấm giữa `·`.
+Suppose a learner accidentally drops one space in `"    first\n      second\n"` or shifts the closing delimiter. `check` calls `equals` and throws `AssertionError`, where the `visible` helper highlights the exact number of spaces using middle dots `·`.
 
-Đây là mục tiêu của bài: **thay một kiểm tra bằng mắt không đáng tin bằng kiểm tra byte/character-level**. Với dữ liệu có ký tự Unicode bổ sung, có thể mở rộng sang code points; với file đầu ra, kiểm tra actual bytes và encoding.
+This is the core goal of the exercise: **replacing unreliable visual checks with byte/character-level checks**. For inputs with supplementary Unicode characters, this can be extended to code points; for file outputs, inspect actual bytes and encoding.
 
-### 6.2. Vì sao assert `length` cũng đáng quan tâm?
+### 6.2. Why is asserting `length` also worthwhile?
 
-`length` giúp phát hiện khác biệt nhỏ ngay khi terminal hiển thị gần như giống nhau:
+`length` catches subtle discrepancies even when terminal output looks nearly identical:
 
-- `"alpha\n  beta\n"` có độ dài **13** UTF-16 units.
-- `"alpha\n  beta"` có độ dài **12**.
-- Hai space ở cuối dòng `key:` đều được tính trong `length=15` của `keepTrailing`.
-- `\t` là **một ký tự tab**, không phải 4 hoặc 8 dấu cách, nên length của `"A\tB\n"` là **4**.
+- `"alpha\n  beta\n"` has length **13** UTF-16 units.
+- `"alpha\n  beta"` has length **12**.
+- Both trailing spaces on the `key:` line are counted in `length=15` of `keepTrailing`.
+- `\t` is **one tab character**, not 4 or 8 spaces, so the length of `"A\tB\n"` is **4**.
 
-**Giới hạn:** Hai String khác nhau vẫn có thể cùng length; vì vậy `length` chỉ là diagnostic phụ. Kiểm thử chính vẫn là `equals`.
+**Limitation:** Two different Strings can still share the same length; therefore `length` is only a secondary diagnostic. The primary check remains `equals`.
 
-## 7. Khoảng trắng đầu dòng: incidental và essential
+## 7. Leading Whitespace: Incidental vs. Essential
 
-Về mặt compiler, `"""` không chỉ «copy nguyên xi» mọi dấu cách trong source. Nó xác định một **common indent** dựa trên các dòng có nội dung cùng dòng closing delimiter rồi loại phần incidental.
+At the compiler level, `"""` does not simply "copy verbatim" every space in source. It computes a **common indent** from content lines and the closing delimiter line, then strips incidental indentation.
 
-Ví dụ hình dung bằng dấu `·` thay cho space trong phần mô tả:
+Visualization using `·` for spaces in the illustration:
 
 ```text
-Source (dấu · chỉ để nhìn, không đặt vào code thật):
+Source (· is only for illustration, do not put into real code):
 ········alpha
 ··········beta
 ········"""
 
-Sau khi loại 8 spaces chung:
+After stripping 8 common spaces:
 alpha
 ··beta
 ```
 
-**Quy tắc thực hành:**
+**Practical rules:**
 
-1. Đặt closing delimiter ở cùng mức thụt lề với các content lines «ít thụt nhất» nếu muốn phần nội dung bắt đầu tại cột 0.
-2. Thụt **content lines vào sâu hơn closing delimiter** nếu muốn giữ khoảng trắng đầu dòng thực trong result.
-3. Giữ toàn bộ indent bằng spaces hoặc toàn bộ bằng tabs nhất quán; **không trộn** tùy tiện.
-4. Sau khi chỉnh code formatting, chạy test vì autoformatter có thể di chuyển delimiter hoặc nội dung.
+1. Place the closing delimiter at the same indentation as the "least indented" content lines if you want content to start at column 0.
+2. Indent **content lines deeper than the closing delimiter** if you want real leading spaces preserved in the result.
+3. Indent consistently with all spaces or all tabs; **never mix** arbitrarily.
+4. After running a code formatter, re-run tests because autoformatters can shift delimiters or content.
 
-### 7.1. Dòng trống và thụt lề
+### 7.1. Blank lines and indentation
 
 ```java
 String blank = """
@@ -529,15 +529,15 @@ String blank = """
         """;
 ```
 
-Kết quả là `"one\n\nthree\n"`. Dòng trống ở giữa **vẫn tồn tại**; nó đóng góp một LF. Nếu dòng trống trong source chỉ chứa vài dấu cách incidental, phần dấu cách ấy bị loại bỏ theo quy tắc text block.
+The result is `"one\n\nthree\n"`. The blank line in the middle **still exists**; it contributes one LF. If a blank line in source contains only incidental spaces, those spaces are removed according to text block rules.
 
-Một dòng blank có chứa non-whitespace marker, như `|`, lại là dòng có nội dung và có thể ảnh hưởng indent threshold. Đây là lý do mẹo **character fence** cần được kiểm tra thực tế thay vì suy đoán.
+A blank-looking line containing a non-whitespace marker, such as `|`, is treated as a content line and can affect the indent threshold. That is why the **character fence** trick should be tested directly rather than guessed.
 
-## 8. Khoảng trắng cuối dòng: vì sao không nên gõ space thật?
+## 8. Trailing Whitespace: Why You Should Not Type Literal Spaces
 
-Text blocks coi trailing whitespace trên mỗi line là incidental và compiler loại bỏ nó. Điều này giúp code không bị thay đổi ngầm khi IDE auto-trim spaces cuối dòng, nhưng gây khó chịu nếu giao thức cần giữ spaces.
+Text blocks treat trailing whitespace on each line as incidental, and the compiler strips it. This prevents IDE auto-trimming of trailing spaces from silently altering code, though it creates friction when protocols require trailing spaces.
 
-### 8.1. Giữ space bằng `\s` — cách nên ưu tiên khi cần rõ ý
+### 8.1. Preserving spaces with `\s` — preferred when clarity matters
 
 ```java
 String keep = """
@@ -546,24 +546,24 @@ String keep = """
         """;
 ```
 
-Kết quả là:
+Result:
 
 ```java
 "key:  \nvalue\t \n"
 ```
 
-Giải thích:
+Explanation:
 
-- `\s` tạo **một space** `U+0020` tại bước dịch escape.
-- `\s\s` tạo **hai spaces** ở cuối dòng `key:`.
-- `\t` tạo một tab, và `\s` theo sau tạo một space ở cuối dòng `value`.
-- Những escape này được xử lý **sau** incidental stripping nên các spaces được bảo toàn.
+- `\s` produces **one space** `U+0020` during escape translation.
+- `\s\s` produces **two spaces** at the end of the `key:` line.
+- `\t` produces one tab, and the following `\s` produces one space at the end of the `value` line.
+- These escapes are processed **after** incidental stripping, so the spaces are preserved.
 
-**Lưu ý:** Ký hiệu `\s` trong Java text block là một escape mang giá trị **space đơn**, khác `\\s` là hai ký tự `\` và `s` trong runtime (thường dùng khi biểu diễn regex whitespace token).
+**Note:** `\s` in a Java text block is an escape representing a **single space**, distinct from `\\s`, which yields the two runtime characters `\` and `s` (often used for regex whitespace tokens).
 
 ### 8.2. Octal space `\040`
 
-Java vẫn hỗ trợ octal escape `\040` biểu diễn space `U+0020`. Đây không phải cách bắt buộc; khi đọc template, `\s` thường dễ hiểu hơn.
+Java still supports octal escape `\040` representing space `U+0020`. This is not mandatory; when reading templates, `\s` is usually clearer.
 
 ```java
 String keep = """
@@ -571,11 +571,11 @@ String keep = """
         """;
 ```
 
-Giá trị bằng `"value  \n"`. Hai ký tự spaces được tạo ở bước dịch escapes, sau khi compiler đã quyết định loại trailing spaces thật.
+Value equals `"value  \n"`. Both space characters are created during escape translation, after the compiler strips literal trailing spaces.
 
-**Không dùng `\u0020` để thay cho `\s`.** Unicode escapes của Java được xử lý rất sớm trong quá trình đọc source, trước quá trình xác định text block/loại khoảng trắng incidental; kết quả có thể lại trở thành trailing space bị xóa.
+**Do not use `\u0020` as a substitute for `\s`.** Java Unicode escapes are processed very early while reading source, prior to text block parsing and incidental whitespace stripping; the resulting space may end up stripped as trailing whitespace.
 
-### 8.3. Thay thế ký tự có chủ đích
+### 8.3. Intentional character substitution
 
 ```java
 String keep = """
@@ -583,11 +583,11 @@ String keep = """
         """.replace('$', ' ');
 ```
 
-Kết quả `"x  \n"`. Cách này hữu ích khi một template dùng ký hiệu tạm để thể hiện vị trí dấu cách.
+Result is `"x  \n"`. This is useful when a template uses a temporary placeholder symbol to indicate space positions.
 
-**Rủi ro:** Nếu `$` còn có ý nghĩa thực trong dữ liệu, `replace('$',' ')` sẽ thay cả những ký tự không phải placeholders. Hãy chọn marker không xuất hiện trong nội dung thực, hoặc dùng cách thay thế có scope rõ.
+**Risk:** If `$` also occurs legitimately in data, `replace('$',' ')` replaces non-placeholder characters as well. Choose a marker guaranteed not to appear in real content, or scope the replacement tightly.
 
-### 8.4. «Character fence» ở cuối dòng
+### 8.4. "Character fence" at line ends
 
 ```java
 String keep = """
@@ -596,17 +596,17 @@ String keep = """
         """.replace("|\n", "\n").replace('·', ' ');
 ```
 
-Trong ví dụ, dấu `·` là **ký tự có thật trong source demo**, không phải spaces vô hình. Kết quả chính xác là `"left   \nright\n"`.
+In this example, `·` is a **real character in the demo source**, not invisible spaces. The exact result is `"left   \nright\n"`.
 
-- `|` giúp giữ marker ở cuối content line khi compiler xử lý trailing whitespace.
-- `replace("|\n","\n")` loại fence nằm ngay trước LF.
-- `replace('·',' ')` tạo ba spaces cuối dòng như kỳ vọng.
+- `|` keeps the marker inside the content line when the compiler processes trailing whitespace.
+- `replace("|\n","\n")` removes the fence immediately before LF.
+- `replace('·',' ')` creates the three expected trailing spaces.
 
-Cũng như mọi cách dùng marker thay thế, phải bảo đảm marker không nằm trong dữ liệu tự nhiên. Với trường hợp chỉ cần một vài spaces, `\s` dễ đọc hơn.
+As with any marker substitution, ensure the marker never appears in natural data. When only a few spaces are needed, `\s` is easier to read.
 
-## 9. Nối dòng bằng escape `\`
+## 9. Joining Lines with the `\` Escape
 
-Text block hỗ trợ một **backslash ngay trước line terminator** để bỏ newline tại vị trí ấy:
+Text blocks support a **backslash immediately before a line terminator** to suppress the newline at that position:
 
 ```java
 String joined = """
@@ -615,23 +615,23 @@ String joined = """
         """;
 ```
 
-Kết quả là `"leftright\n"` — **không** có dấu cách hoặc LF giữa `left` và `right`. Nếu muốn có một space giữa hai từ, cần chỉ định nó bằng một ký tự nội dung hợp lệ, ví dụ thêm `\s` trước chỗ nối dòng sau khi kiểm chứng kết quả.
+The result is `"leftright\n"` — **no** space or LF between `left` and `right`. If you want a space between the two words, specify it with a valid content character, e.g., adding `\s` before the continuation after verifying the result.
 
-### 9.1. Phân biệt `\n` và continuation
+### 9.1. Distinguishing `\n` from line continuation
 
-| Source | Ý nghĩa |
+| Source | Meaning |
 | --- | --- |
-| Gõ newline bình thường trong text block | Tạo một LF trong String, sau chuẩn hóa line terminator. |
-| `\n` | Escape Java tạo LF, dù xuất hiện trong cùng một dòng source. |
-| `\` ngay trước newline | **Xóa** line terminator đó, nối nội dung với dòng tiếp theo. |
-| `\s` | Tạo một space sau incidental whitespace removal. |
-| `\t` | Tạo một tab. |
+| Typing a normal newline inside a text block | Produces one LF in the String after line terminator normalization. |
+| `\n` | Java escape producing LF, even on a single source line. |
+| `\` immediately before newline | **Deletes** that line terminator, joining content with the next line. |
+| `\s` | Produces one space after incidental whitespace removal. |
+| `\t` | Produces one tab. |
 
-**Cẩn thận khi dùng continuation:** Không thêm space hoặc ký tự sau dấu backslash trước newline nếu muốn nó thật sự là escape nối dòng. Khi format/linter tự thay đổi dòng, hãy chạy lại test.
+**Be careful with continuations:** Never leave spaces or characters after the backslash before the newline if you intend a line continuation escape. Whenever a formatter or linter alters lines, re-run tests.
 
-### 9.2. Bỏ LF cuối bằng continuation
+### 9.2. Omitting the final LF via continuation
 
-Ngoài việc đặt closing delimiter trên cùng dòng cuối, có thể dùng:
+Besides placing the closing delimiter on the last content line, you can use:
 
 ```java
 String withoutFinal = """
@@ -641,13 +641,13 @@ String withoutFinal = """
         """;
 ```
 
-Kết quả là `"red\ngreen\nblue"`. Continuation giúp closing delimiter nằm trên dòng riêng nhưng không làm sinh LF cuối. Đây là cách rõ ràng khi template style yêu cầu giữ delimiter riêng mà wire format không cần newline sau nội dung.
+Result is `"red\ngreen\nblue"`. Continuation lets the closing delimiter sit on its own line without emitting a final LF. This is clean when template style requires keeping the delimiter separate while wire formats require no trailing newline.
 
-## 10. Line endings: CRLF, CR và LF
+## 10. Line Endings: CRLF, CR, and LF
 
-Một file `.java` trên Windows có thể dùng CRLF, trên Linux thường dùng LF. Java text blocks **chuẩn hóa** terminators trong nội dung thành **LF** `\n`, vì vậy text block giống nhau có thể tạo cùng String trên cả hai hệ điều hành.
+A `.java` file on Windows might use CRLF, while on Linux it typically uses LF. Java text blocks **normalize** line terminators inside content to **LF** `\n`, so identical text blocks produce identical Strings across both operating systems.
 
-Ví dụ:
+Example:
 
 ```java
 String text = """
@@ -656,25 +656,25 @@ String text = """
         """;
 ```
 
-Giá trị mong muốn là `"red\ngreen\n"` dù line endings của source file là CRLF hay LF.
+The expected value is `"red\ngreen\n"` regardless of whether the source file uses CRLF or LF.
 
-**Không nhầm** với việc ghi file: `Files.writeString(path, text)` ghi đúng các ký tự trong String (theo charset đã chọn), nó không tự đổi LF thành CRLF chỉ vì đang chạy trên Windows.
+**Do not confuse this** with writing files: `Files.writeString(path, text)` writes the exact characters in the String (in the chosen charset); it does not automatically convert LF to CRLF just because it runs on Windows.
 
-Khi một hệ thống bên ngoài thực sự yêu cầu CRLF, chuyển đổi **có chủ đích**:
+When an external system truly requires CRLF, convert **explicitly**:
 
 ```java
 String crlf = text.replace("\n", "\r\n");
 ```
 
-Đây là snippet trong method. Nó chỉ nên dùng khi giao thức quy định CRLF; không nên thay mọi LF thành `System.lineSeparator()` nếu dữ liệu cần format ổn định, ví dụ tests hoặc giao thức byte-level dùng LF.
+This is a snippet inside a method. Use it only when a protocol requires CRLF; do not replace every LF with `System.lineSeparator()` when data requires a stable format, such as tests or byte-level LF protocols.
 
-### 10.1. Dùng test để tránh lỗi qua nền tảng
+### 10.1. Using tests to prevent cross-platform bugs
 
-So sánh literal expected có `\n` sẽ đáng tin hơn phụ thuộc `System.lineSeparator()` khi đánh giá **giá trị của text block**. Nếu user-facing console hoặc OS-specific file cần separator khác, kiểm thử tầng xuất file riêng.
+Comparing expected literals with `\n` is more reliable than depending on `System.lineSeparator()` when verifying **text block values**. If a user-facing console or OS-specific file requires a different separator, test the file-output layer separately.
 
-### 10.2. Kiểm tra bytes khi bắt buộc chính xác
+### 10.2. Checking bytes when exactness is mandatory
 
-`String.equals` xác minh các ký tự Java. Nếu có yêu cầu file phải đúng bytes UTF-8, kiểm tra thêm:
+`String.equals` verifies Java characters. If a file must have exact UTF-8 bytes, check further:
 
 ```java
 byte[] actualBytes = actual.getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -685,15 +685,15 @@ if (!java.util.Arrays.equals(actualBytes, expectedBytes)) {
 }
 ```
 
-Đoạn này là snippet trong method có `String actual, expected`, không phải file tự chạy. Lưu ý Unicode có thể có các biểu diễn ký tự tổ hợp/normalization khác nhau; byte comparison chặt hơn mắt thường.
+This snippet goes inside a method with `String actual, expected`; it is not a standalone file. Note that Unicode can have distinct combining/normalization forms; byte comparison is stricter than visual inspection.
 
-## 11. Tabs và trộn indentation
+## 11. Tabs and Mixed Indentation
 
-Một ký tự tab là **một ký tự trong String**, không phải 2, 4 hoặc 8 spaces. Text block incidental-indent algorithm đếm mỗi whitespace character theo đơn vị ký tự, không đo độ rộng hiển thị trên editor.
+A tab character is **one character in a String**, not 2, 4, or 8 spaces. The text block incidental-indent algorithm counts each whitespace character individually, not by editor display width.
 
-Nếu source có một dòng bắt đầu bằng bốn spaces và dòng khác bắt đầu bằng một tab (hiển thị rộng bốn spaces), algorithm không nhất thiết coi chúng là cùng mức indent. Điều này gây ra String runtime lệch thụt lề dù nhìn trên IDE tưởng tương đương.
+If source has one line starting with four spaces and another starting with one tab (displayed four spaces wide), the algorithm does not treat them as equal indent depth. This causes runtime String indentation shifts even though the lines appear aligned in an IDE.
 
-Ví dụ dùng escape để có tab rõ ràng:
+Example using an escape for an explicit tab:
 
 ```java
 String tab = """
@@ -701,35 +701,35 @@ String tab = """
         """;
 ```
 
-Kết quả `"A\tB\n"`, `String.length()==4`. Test kiểm tra một tab thật thay vì số spaces hiển thị.
+Result `"A\tB\n"`, `String.length() == 4`. Tests verify an actual tab rather than visual space count.
 
-**Khuyến nghị:** Với source text blocks, dùng **một loại ký tự indent nhất quán** (thường là spaces) và cấu hình IDE/formatter thống nhất cho cả đội.
+**Recommendation:** For text block sources, use **one consistent indent character** (typically spaces) and align IDE/formatter settings across the team.
 
-## 12. Công cụ `javac -Xlint:text-blocks`
+## 12. The `javac -Xlint:text-blocks` Tool
 
-Java compiler có lint category dành cho text blocks:
+The Java compiler includes a lint category for text blocks:
 
 ```bash
 javac --release 17 -encoding UTF-8 -Xlint:text-blocks TextBlockWhitespaceLab.java
 ```
 
-Một số tình huống có thể bị cảnh báo:
+Situations that can trigger warnings:
 
-- **Trailing whitespace will be removed:** Dòng text block có spaces/tab cuối mà compiler sẽ loại bỏ.
-- **Inconsistent white space indentation:** Độ thụt lề trộn spaces/tabs tạo kết quả không nhất quán.
+- **Trailing whitespace will be removed:** A text block line contains trailing spaces/tabs that the compiler will strip.
+- **Inconsistent white space indentation:** Indentation mixes spaces/tabs producing inconsistent results.
 
-Bạn có thể dùng `-Werror` trong build khi muốn warnings làm build thất bại:
+You can pass `-Werror` in builds to fail compilation on warnings:
 
 ```bash
 javac --release 17 -encoding UTF-8 \
       -Xlint:text-blocks -Werror TextBlockWhitespaceLab.java
 ```
 
-**Phân biệt:** `-Xlint:text-blocks` hỗ trợ tìm một số lỗi. Nó **không chứng minh** template có đúng tất cả dấu cách, dòng rỗng và LF cuối. **Bộ test `equals` vẫn bắt buộc** đối với format có contract chặt.
+**Distinction:** `-Xlint:text-blocks` helps catch certain mistakes. It **does not prove** a template has the exact required spaces, blank lines, and final LF. **An `equals` test suite remains mandatory** for formats with strict contracts.
 
-### 12.1. Ví dụ cố ý sai (chỉ để hiểu warning)
+### 12.1. Intentionally flawed example (to understand warnings)
 
-Giả sử dòng `"hello"` có ba dấu cách **thật** sau chữ o trước line terminator:
+Suppose the `"hello"` line has three **literal** spaces after the `o` before the line terminator:
 
 ```text
 String example = """
@@ -737,60 +737,60 @@ String example = """
     """;
 ```
 
-Trong đoạn hiển thị này, `·` chỉ là ký hiệu minh họa để thấy ba spaces, **không phải source Java thật**. Nếu gõ ba spaces thật vào cuối dòng text block, compiler có thể xóa chúng và `-Xlint:text-blocks` có thể cảnh báo. Cách sửa là viết `hello\s\s\s` nếu cần giữ chúng, thay vì cấm IDE trim trailing spaces.
+In this display block, `·` is only an illustration symbol showing three spaces, **not real Java source**. If you type three real spaces at the end of a text block line, the compiler strips them and `-Xlint:text-blocks` may warn. The fix is to write `hello\s\s\s` if you need to keep them, rather than disabling IDE trailing-space trimming.
 
-### 12.2. Không dùng compiler warning làm phép đo output
+### 12.2. Do not use compiler warnings as an output correctness check
 
-Một chương trình có thể không có warning nào nhưng vẫn sai yêu cầu nghiệp vụ, ví dụ:
-- Thiếu dòng trống;
-- Thêm một space ở đầu `Mã:`;
-- Bỏ LF cuối;
-- Nối hai dòng nhầm bằng continuation;
-- Dùng %s sai vị trí;
-- Trộn String có CRLF bên ngoài với text block LF.
+A program can compile with zero warnings yet violate business requirements, for example:
+- Missing a blank line;
+- Adding a leading space before `Mã:`;
+- Dropping the final LF;
+- Accidentally joining two lines with a continuation;
+- Misplacing `%s`;
+- Mixing external CRLF Strings with text block LF Strings.
 
-Những sai sót này chỉ rõ khi bạn so actual/expected, nên cần cả static diagnostics và runtime assertions.
+These defects only surface when comparing actual against expected, so both static diagnostics and runtime assertions are needed.
 
-## 13. `stripIndent()`, `indent()`, `translateEscapes()`: dùng đúng semantics
+## 13. `stripIndent()`, `indent()`, `translateEscapes()`: Using Exact Semantics
 
-Text blocks đã được compiler xử lý indentation và escapes trong lúc biên dịch. Các String methods vẫn hữu ích khi xử lý **dữ liệu lấy từ bên ngoài**, nhưng đừng gọi một method nữa chỉ vì tưởng text block chưa được xử lý.
+Text blocks already have indentation and escapes processed by the compiler at compile time. These String methods remain useful for **externally sourced data**, but do not call them redundantly assuming a text block wasn't processed yet.
 
 ### 13.1. `String.stripIndent()`
 
-`stripIndent()` loại incidental indentation khỏi một String tại runtime, nhưng cần chú ý **trạng thái dòng cuối**.
+`stripIndent()` removes incidental indentation from a String at runtime, but pay attention to **the final line state**.
 
-Các tests đã chạy:
+Executed checks:
 
 ```java
 String noFinal = "    red\n      blue".stripIndent();
-boolean a = noFinal.equals("red\n  blue");     // true
+boolean a = noFinal.equals("red\n  blue");             // true
 
 String withFinal = "    red\n      blue\n".stripIndent();
 boolean b = withFinal.equals("    red\n      blue\n"); // true
 ```
 
-**Chi tiết quan trọng:** Khi String đầu vào **kết thúc bằng line terminator**, dòng rỗng cuối có thể đưa ngưỡng incidental indent về **0**. Trên JDK hiện hành, chuỗi `"    red\n      blue\n"` trong ví dụ không mất common indentation khi gọi `stripIndent()`. Khi **không** có LF cuối, common indent 4 được loại bỏ.
+**Important detail:** When the input String **ends with a line terminator**, the trailing empty line can drop the incidental indent threshold to **0**. On current JDKs, `"    red\n      blue\n"` in the example loses no common indentation when calling `stripIndent()`. When there is **no** trailing LF, the common indent of 4 is removed.
 
-Tại sao không mâu thuẫn với text block? Compiler xét **nội dung text block và vị trí closing delimiter** theo quy tắc ngôn ngữ trước khi tạo String. Không được suy luận «gọi `stripIndent()` trên mọi String đã có LF cuối sẽ cho đúng kết quả compiler tạo từ source text block có closing delimiter thụt lề».
+Why doesn't this contradict text blocks? The compiler evaluates **text block contents and closing delimiter position** per language rules before creating the String. Never conclude "calling `stripIndent()` on any String with a trailing LF will match what the compiler generates from a source text block with an indented closing delimiter".
 
-**Khuyến nghị:** Nếu data đã là text block literal, đừng thêm `stripIndent()` như một thao tác «mặc định». Nếu đọc từ file, hãy xác định và kiểm thử chính xác trường hợp có/không LF cuối.
+**Recommendation:** If data is already a text block literal, do not append `stripIndent()` "just in case". When reading from files, explicitly specify and test both presence and absence of a trailing LF.
 
 ### 13.2. `String.indent(int)`
 
-`indent(2)` thêm hai spaces vào đầu **mỗi dòng** của String. Nó có thể **thêm LF cuối** dù input không có final LF:
+`indent(2)` prepends two spaces to the start of **each line** of a String. It also **adds a trailing LF** even if the input had no final LF:
 
 ```java
 String added = "A\nB".indent(2);
 boolean ok = added.equals("  A\n  B\n"); // true
 ```
 
-Đây là lý do `indent` không tương đương với việc chỉ thêm spaces trước hai dòng nhìn thấy, nhất là với các giao thức yêu cầu không có newline cuối.
+That is why `indent` is not equivalent to merely adding spaces before the two visible lines, especially for protocols forbidding a trailing newline.
 
-`indent(-2)` có thể giảm tối đa hai indentation characters ở đầu mỗi dòng; không đảm bảo loại đúng một chuỗi prefix đặc biệt. Kiểm thử kết quả nếu có tabs.
+`indent(-2)` removes up to two indentation characters at the start of each line; it does not guarantee stripping a specific prefix string. Test the result when tabs are involved.
 
 ### 13.3. `String.translateEscapes()`
 
-Method này dịch các escape sequences trong **một String chứa backslashes thực**:
+This method translates escape sequences in **a String containing literal backslashes**:
 
 ```java
 String encoded = "a\\sb\\n";
@@ -799,13 +799,13 @@ String translated = encoded.translateEscapes();
 boolean ok = translated.equals("a b\n"); // true
 ```
 
-Ở `encoded`, `\\` biểu diễn backslash trong một Java string literal. Vì vậy runtime có các ký tự `a`, `\`, `s`, `b`, `\`, `n`. `translateEscapes()` chuyển `\s` thành space và `\n` thành LF.
+In `encoded`, `\\` represents a backslash inside a Java string literal. Hence at runtime it holds characters `a`, `\`, `s`, `b`, `\`, `n`. `translateEscapes()` turns `\s` into a space and `\n` into LF.
 
-**Không gọi `translateEscapes()` lần nữa lên text block đã có escapes được compiler dịch**, trừ khi dữ liệu chứa backslash sequences từ nguồn bên ngoài và đó thật sự là định dạng muốn chuyển. Gọi lại trên chuỗi JSON/regex/path có backslash cũng có thể làm hỏng nội dung nếu không đúng mục đích.
+**Do not call `translateEscapes()` again on a text block whose escapes were already translated by the compiler**, unless external data carries backslash sequences intentionally meant to be translated. Calling it on JSON/regex/path strings with backslashes can corrupt content if unintended.
 
 ### 13.4. `String.formatted(...)`
 
-`String.formatted(Object...)` trả String sau thay placeholders tương tự `String.format`. Nó đặc biệt tiện khi dùng text block:
+`String.formatted(Object...)` returns a String with placeholders substituted similarly to `String.format`. It is especially convenient with text blocks:
 
 ```java
 String result = """
@@ -814,55 +814,55 @@ String result = """
         """.formatted("Ada", 3);
 ```
 
-Kết quả là `"User: Ada\nScore: 3\n"` (độ dài 19), đã được kiểm tra trong bộ test.
+The result is `"User: Ada\nScore: 3\n"` (length 19), verified in the test suite.
 
-Nếu template cần **dấu phần trăm literal**, trong định dạng `String.format` dùng `%%`, ví dụ `"90%%"` để ra `"90%"`. Nếu source chứa `%s` nhưng dữ liệu thay vào không hợp lệ theo format, có thể ném exception định dạng; cần test những placeholder mà bạn thực sự dùng.
+If a template needs a **literal percent sign**, `String.format` syntax requires `%%`, e.g., `"90%%"` to produce `"90%"`. If source contains `%s` and provided arguments mismatch the format, a formatting exception can be thrown; test all placeholders you actually use.
 
-## 14. Thế nào là một bài test whitespace đáng tin?
+## 14. What Makes a Whitespace Test Reliable?
 
-Một bộ test có chất lượng nên kiểm các thuộc tính sau:
+A high-quality test suite checks the following properties:
 
-| Kiểu lỗi | Assertion phù hợp |
+| Error type | Appropriate assertion |
 | --- | --- |
-| Thừa/thiếu spaces đầu dòng | `assertExact(actual, expected)` hoặc `String.equals` |
-| Spaces cuối dòng bị mất | Expected chứa `"x  \n"`, test chính xác |
-| Nhầm tab với spaces | Expected chứa `\t` hoặc kiểm `charAt` |
-| Thiếu LF cuối | `actual.endsWith("\n")` + `equals` |
-| Dòng rỗng bị bỏ | `actual.contains("\n\n")` + `equals` |
-| Dùng CRLF ngoài ý muốn | So exact String hoặc kiểm `\r` |
-| Sai chuẩn hóa source line endings | Test dưới Linux/Windows hoặc fixture nguồn dùng CRLF |
-| Template chèn dữ liệu có newline | Test input chứa `\n`, áp validation/escaping theo hợp đồng |
-| Trim quá tay | Test chuỗi có spaces intentional, so với expected |
-| Số dòng khác dự kiến | `lines().count()`, nhưng kiểm final newline riêng |
-| Hidden Unicode mismatch | So code points hoặc UTF-8 bytes khi cần |
-| Source có mixed tabs/spaces | `-Xlint:text-blocks` và code review |
+| Extra/missing leading spaces | `assertExact(actual, expected)` or `String.equals` |
+| Lost trailing spaces | Expected includes `"x  \n"`, exact match test |
+| Confusing tabs with spaces | Expected includes `\t` or check `charAt` |
+| Missing final LF | `actual.endsWith("\n")` + `equals` |
+| Dropped blank line | `actual.contains("\n\n")` + `equals` |
+| Unintended CRLF | Exact String comparison or check `\r` |
+| Wrong source line ending normalization | Test on Linux/Windows or CRLF source fixtures |
+| Template substituting newline input | Test inputs containing `\n`, apply contract validation/escaping |
+| Over-aggressive trimming | Test strings with intentional spaces against expected |
+| Unexpected line count | `lines().count()`, checking final newline separately |
+| Hidden Unicode mismatch | Compare code points or UTF-8 bytes when needed |
+| Source with mixed tabs/spaces | `-Xlint:text-blocks` and code review |
 
-### 14.1. Golden sample và kiểm tra output file
+### 14.1. Golden samples and file output checks
 
-Nếu template dùng cho e-mail, báo cáo hoặc file, một cách test mạnh là **golden string/file** đã được xét duyệt. Tránh tạo expected bằng chính phép biến đổi của actual vì sẽ làm test mất tác dụng.
+If a template generates emails, reports, or files, a strong testing approach is a reviewed **golden string/file**. Avoid constructing `expected` by transforming `actual` itself, which renders the test useless.
 
-Ví dụ **kém**:
+**Poor** example:
 
 ```java
 String expected = actual.stripIndent();
 if (actual.stripIndent().equals(expected)) {
-    // Test này luôn đúng theo cách xây expected, không kiểm ý nghĩa.
+    // This test always passes by construction, checking nothing meaningful.
 }
 ```
 
-Ví dụ **đúng hơn**: Viết expected độc lập như `NoticeTemplateDemo`; kiểm cả nội dung, LF và spaces. Nếu cần verify file bytes, so UTF-8 bytes với fixture có line endings được kiểm soát.
+**Better** example: Write an independent `expected` as in `NoticeTemplateDemo`; verify content, LF, and spaces. If file bytes must be verified, compare UTF-8 bytes against a fixture with controlled line endings.
 
-### 14.2. Không dựa vào `println` để nhìn LF cuối
+### 14.2. Do not rely on `println` to inspect final LF
 
-`System.out.println(actual)` **tự thêm một line separator sau chuỗi**, nên dù `actual` không chứa final LF, console vẫn xuống dòng. Nếu `actual` có LF cuối, `println` còn có thể tạo một dòng trống phụ.
+`System.out.println(actual)` **appends a line separator after the string**, so even if `actual` lacks a final LF, the console moves to a new line. If `actual` already has a final LF, `println` can print an extra blank line.
 
-**Để kiểm tra chính xác** dùng `actual.endsWith("\n")`, `actual.length()` và `String.equals`; đừng chỉ quan sát terminal.
+**To verify accurately**, use `actual.endsWith("\n")`, `actual.length()`, and `String.equals`; never rely on terminal observation alone.
 
-## 15. Trường hợp thực tế và các lưu ý an toàn
+## 15. Practical Scenarios and Safety Notes
 
-### 15.1. JSON mẫu
+### 15.1. Sample JSON
 
-Text block phù hợp để viết JSON **tĩnh** trong unit tests:
+Text blocks are well suited for **static** JSON in unit tests:
 
 ```java
 String json = """
@@ -873,9 +873,9 @@ String json = """
         """;
 ```
 
-Dấu `"` trong JSON không cần escape như trong literal bình thường. Tuy vậy, text block **không validate JSON** và không tự escape các chuỗi dữ liệu runtime. Nếu tạo JSON từ input bên ngoài, dùng JSON serializer/library đúng tiêu chuẩn thay vì ghép trực tiếp với `.formatted`.
+`"` characters inside JSON need not be escaped as in ordinary literals. However, text blocks **do not validate JSON** and do not escape runtime data strings. When building JSON from external input, use a standard JSON serializer/library rather than interpolating directly with `.formatted`.
 
-### 15.2. SQL nhiều dòng
+### 15.2. Multi-line SQL
 
 ```java
 String sql = """
@@ -886,15 +886,15 @@ String sql = """
         """;
 ```
 
-Chuỗi này tiện đọc, nhưng vẫn cần `PreparedStatement` để bind values. **Không chèn dữ liệu người dùng trực tiếp bằng `formatted` vào SQL** vì text block không chống SQL injection.
+This string is easy to read, yet still requires `PreparedStatement` to bind values. **Never interpolate user input directly with `formatted` into SQL**, because text blocks provide zero protection against SQL injection.
 
-### 15.3. HTML/template email
+### 15.3. HTML/email templates
 
-Nội dung HTML nhiều dòng hoặc email template có thể cần **spaces cuối dòng, dòng trống và line endings** theo giao thức. Với HTML, cần escape dữ liệu đầu vào theo context; với giao thức yêu cầu CRLF, chuyển line endings có chủ đích khi xuất. Text block làm source dễ đọc nhưng không thay validator, sanitizer hoặc encoder.
+Multi-line HTML or email templates may require **trailing spaces, blank lines, and protocol-specific line endings**. For HTML, escape input data according to context; for protocols requiring CRLF, convert line endings explicitly on output. Text blocks improve source readability, not validation, sanitization, or encoding.
 
-### 15.4. Ví dụ Markdown
+### 15.4. Markdown example
 
-Markdown có quy tắc riêng đối với trailing spaces: hai spaces cuối một dòng đôi khi được dùng để tạo hard line break. Trong text block, hai spaces thật cuối dòng có thể bị compiler loại bỏ. Nếu bắt buộc giữ chúng, dùng `\s\s` và thêm assertion:
+Markdown has specific rules for trailing spaces: two trailing spaces on a line are sometimes used for a hard line break. In a text block, two literal trailing spaces can be stripped by the compiler. If keeping them is mandatory, use `\s\s` and add an assertion:
 
 ```java
 String markdown = """
@@ -905,39 +905,39 @@ String markdown = """
 boolean ok = markdown.equals("line one  \nline two\n");
 ```
 
-Đây là snippet trong method; kết quả `ok=true`. **Không** thay `\s\s` bằng việc gõ hai dấu space vô hình vào cuối dòng Java source.
+This is a snippet inside a method; `ok = true`. **Do not** replace `\s\s` by typing two invisible spaces at the end of a Java source line.
 
-### 15.5. Mẫu dùng backslashes
+### 15.5. Templates using backslashes
 
-Một số đoạn mã như đường dẫn Windows hoặc regex cần backslash thật. Text blocks vẫn áp dụng **Java escape sequences**, nên ví dụ regex chứa `\d` không được đặt nguyên như một Java escape không hợp lệ; dùng `\\d` để có dấu backslash trong runtime, hoặc thiết kế escaping đúng theo định dạng đích.
+Some text like Windows paths or regular expressions requires literal backslashes. Text blocks still apply **Java escape sequences**, so a regex containing `\d` cannot be placed as an invalid Java escape; use `\\d` to get a backslash at runtime, or design escaping appropriate for the target format.
 
-**Đừng nhầm text block với raw string literal.** Text block chỉ giảm một số escaping khi chứa nhiều dấu ngoặc kép/newlines, **không bỏ toàn bộ quy tắc escape Java**.
+**Do not confuse text blocks with raw string literals.** Text blocks reduce escaping for quotes and newlines, **without disabling Java escape rules**.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| Đặt nội dung ngay sau `"""` mở | Ngữ pháp yêu cầu line terminator sau opening delimiter | Đưa nội dung xuống dòng kế |
-| Cho rằng text block «copy nguyên mọi space» | Compiler loại incidental indentation/trailing spaces | Viết expected string độc lập, kiểm `equals` |
-| Đếm spaces trong editor thay vì runtime | Tabs có độ rộng hiển thị khác nhau | Dùng `visible()`, `charAt`, `-Xlint:text-blocks` |
-| Đổi vị trí closing delimiter mà không test | Có thể thay mức common indent hoặc final LF | Chạy lại whitespace tests |
-| Coi LF cuối là không đáng kể | Exact file/protocol có thể phân biệt | Test `endsWith("\n")` và expected string |
-| Gõ hai spaces thật ở cuối dòng | Compiler có thể loại bỏ | Dùng `\s\s` hoặc `\040\040` |
-| Dùng `\u0020` để giữ trailing spaces | Unicode escape xử lý trước stripping | Dùng `\s` |
-| Dùng `\` nối dòng rồi mong vẫn có LF | Continuation bỏ newline | Test exact expected |
-| Gọi `stripIndent` lên mọi String | Có thể thay dữ liệu có chủ đích, khác nhau theo final LF | Chỉ gọi khi hợp đồng yêu cầu |
-| Gọi `stripTrailing` để bỏ final LF | Có thể xóa thêm trailing spaces nội dung | Chọn closing delimiter/continuation phù hợp |
-| Dùng `String.lines().count()` để kiểm LF cuối | Không tạo dòng cuối rỗng từ terminal LF | Dùng `endsWith` |
-| So String bằng `==` | Kiểm identity, không kiểm content | Dùng `equals` |
-| Chỉ nhìn `println` để xác minh spaces | Terminal che spaces/tab; println thêm newline | Dùng assertions và visible diagnostic |
-| Dùng `String.formatted` cho input SQL trực tiếp | Không escape/bind dữ liệu | Dùng `PreparedStatement` |
-| Dùng text block cho JSON động không escape | Không tự serialize JSON | Dùng JSON library |
-| Quên kiểm source encoding | Dấu tiếng Việt có thể lỗi bytes khi compile/build | Dùng UTF-8 và `-encoding UTF-8` |
-| Tin `-Xlint:text-blocks` bắt mọi lỗi | Linter chỉ phát hiện một số vấn đề lexical | Bổ sung exact-match unit tests |
+| Putting content right after opening `"""` | Grammar requires a line terminator after the opening delimiter | Move content to the next line |
+| Assuming text blocks "copy every space verbatim" | Compiler strips incidental indentation/trailing spaces | Write an independent expected string and check `equals` |
+| Counting spaces in the editor instead of runtime | Tabs have variable display widths | Use `visible()`, `charAt`, `-Xlint:text-blocks` |
+| Moving the closing delimiter without testing | Can change common indent or final LF | Re-run whitespace tests |
+| Treating the final LF as insignificant | Exact files/protocols distinguish it | Test `endsWith("\n")` and expected string |
+| Typing two literal spaces at line end | Compiler may strip them | Use `\s\s` or `\040\040` |
+| Using `\u0020` to keep trailing spaces | Unicode escapes are processed before stripping | Use `\s` |
+| Using `\` continuation and expecting an LF | Continuation removes the newline | Test exact expected string |
+| Calling `stripIndent` on every String | Can alter intentional data, behaves differently on final LF | Call only when contract requires it |
+| Calling `stripTrailing` to drop final LF | Can also strip intentional trailing content spaces | Use closing delimiter placement or continuation |
+| Using `String.lines().count()` to check final LF | Does not emit an extra empty line from terminal LF | Use `endsWith` |
+| Comparing Strings with `==` | Checks identity, not content | Use `equals` |
+| Visually inspecting `println` for spaces | Terminal hides spaces/tabs; `println` adds newline | Use assertions and visible diagnostics |
+| Using `String.formatted` directly for SQL input | Does not escape or bind parameters | Use `PreparedStatement` |
+| Using text blocks for unescaped dynamic JSON | Does not serialize JSON safely | Use a JSON library |
+| Forgetting source encoding | Non-ASCII characters can corrupt during compile/build | Use UTF-8 and `-encoding UTF-8` |
+| Trusting `-Xlint:text-blocks` to catch every bug | Linter only catches certain lexical issues | Add exact-match unit tests |
 
-## 17. Bài tập có đáp án
+## 17. Exercises with Solutions
 
-### Bài 1 — LF cuối
+### Exercise 1 — Final LF
 
 ```java
 String a = """
@@ -950,11 +950,11 @@ String b = """
         two""";
 ```
 
-Hai String có bằng nhau không?
+Are the two Strings equal?
 
-**Đáp án:** Không. `a` bằng `"one\ntwo\n"`, `b` bằng `"one\ntwo"`. Chúng khác một LF cuối.
+**Answer:** No. `a` equals `"one\ntwo\n"`, `b` equals `"one\ntwo"`. They differ by one trailing LF.
 
-### Bài 2 — Common indent
+### Exercise 2 — Common indent
 
 ```java
 String s = """
@@ -963,15 +963,15 @@ String s = """
         """;
 ```
 
-String thực tế?
+What is the resulting String?
 
-**Đáp án:** `"A\n  B\n"`. Common indent của content và closing delimiter bị xóa; hai spaces thêm trước B được giữ.
+**Answer:** `"A\n  B\n"`. Common indent shared by content and closing delimiter is stripped; the two extra spaces before `B` are kept.
 
-### Bài 3 — Giữ ba spaces cuối dòng
+### Exercise 3 — Keeping three trailing spaces
 
-Bạn cần output `"X   \n"` nhưng editor luôn xóa trailing spaces. Viết text block thế nào?
+You need `"X   \n"` as output, but your editor strips trailing spaces. How do you write the text block?
 
-**Đáp án:**
+**Answer:**
 
 ```java
 String s = """
@@ -979,9 +979,9 @@ String s = """
         """;
 ```
 
-`\s` được dịch thành space sau khi stripping, nên đủ ba spaces.
+`\s` translates to a space after stripping, preserving all three spaces.
 
-### Bài 4 — Dòng rỗng
+### Exercise 4 — Blank lines
 
 ```java
 String s = """
@@ -991,11 +991,11 @@ String s = """
         """;
 ```
 
-Số LF trong kết quả?
+How many LFs are in the result?
 
-**Đáp án:** **Ba**: sau `one`, sau dòng trống và sau `two`. String là `"one\n\ntwo\n"`.
+**Answer:** **Three**: after `one`, after the blank line, and after `two`. The String is `"one\n\ntwo\n"`.
 
-### Bài 5 — Không muốn xuống dòng giữa hai từ
+### Exercise 5 — Avoiding a newline between two words
 
 ```java
 String s = """
@@ -1004,15 +1004,15 @@ String s = """
         """;
 ```
 
-**Đáp án:** `"leftright\n"`. Continuation bỏ LF giữa hai source lines.
+**Answer:** `"leftright\n"`. Continuation suppresses the LF between the two source lines.
 
-### Bài 6 — LF hay CRLF?
+### Exercise 6 — LF or CRLF?
 
-Source file là CRLF trên Windows. Kết quả text block sử dụng LF hay CRLF?
+A source file uses CRLF on Windows. Does the resulting text block use LF or CRLF?
 
-**Đáp án:** Compiler chuẩn hóa line terminators của text block thành **LF**, không tự giữ CRLF từ source. Nếu giao thức yêu cầu CRLF, chuyển đổi khi xuất file có chủ đích.
+**Answer:** The compiler normalizes text block line terminators to **LF**, rather than preserving CRLF from source. If a protocol requires CRLF, convert explicitly when writing output.
 
-### Bài 7 — Tab
+### Exercise 7 — Tabs
 
 ```java
 String s = """
@@ -1020,82 +1020,82 @@ String s = """
         """;
 ```
 
-`s.length()` bằng bao nhiêu?
+What is `s.length()`?
 
-**Đáp án:** **4**: `X`, tab, `Y`, LF. Tab là một ký tự chứ không phải nhiều spaces.
+**Answer:** **4**: `X`, tab, `Y`, LF. A tab is a single character, not multiple spaces.
 
-### Bài 8 — `stripIndent` với LF cuối
+### Exercise 8 — `stripIndent` with a final LF
 
-`"    red\n      blue".stripIndent()` và `"    red\n      blue\n".stripIndent()` có cùng output không?
+Do `"    red\n      blue".stripIndent()` and `"    red\n      blue\n".stripIndent()` produce the same output?
 
-**Đáp án:** Không. Trường hợp đầu thành `"red\n  blue"`, trường hợp hai trong ví dụ giữ `"    red\n      blue\n"` vì cuối chuỗi là LF và có một dòng cuối trống ảnh hưởng incidental indent. Đừng tự gọi `stripIndent` khi không biết input.
+**Answer:** No. The first becomes `"red\n  blue"`, while the second in this example retains `"    red\n      blue\n"` because the trailing LF leaves a final empty line affecting incidental indent. Never call `stripIndent` blindly without knowing the input.
 
-### Bài 9 — `String.lines()`
+### Exercise 9 — `String.lines()`
 
-`"A\nB\n".lines().count()` là 2 hay 3?
+Is `"A\nB\n".lines().count()` 2 or 3?
 
-**Đáp án:** **2**. Không có extra empty line chỉ vì terminal LF. `split("\n", -1)` lại giữ phần tử rỗng cuối và có ba phần tử.
+**Answer:** **2**. There is no extra empty line just for a terminal LF. `split("\n", -1)` does keep the trailing empty element and yields three elements.
 
-### Bài 10 — Thay dữ liệu vào template
+### Exercise 10 — Substituting values into a template
 
-Một `%s` nhận giá trị `"line 1\nline 2"`. Output vẫn giữ nguyên số dòng?
+A `%s` placeholder receives `"line 1\nline 2"`. Does the output keep the same line count?
 
-**Đáp án:** Không. Giá trị có LF có thể tạo thêm dòng; nếu format cần cố định, validate/escape input trước khi gọi `formatted`.
+**Answer:** No. A value containing LF adds lines; if line layout must remain fixed, validate or escape inputs before calling `formatted`.
 
-### Bài 11 — Testing
+### Exercise 11 — Testing
 
-Vì sao `actual.equals(actual.stripIndent())` không phải kiểm thử tốt về template kỳ vọng?
+Why is `actual.equals(actual.stripIndent())` a poor test of an expected template?
 
-**Đáp án:** Nó chỉ so một biến thể của chính actual với actual, không xác định nội dung phải đúng những dòng nào. Cần một `expected` độc lập hoặc fixture đã chuẩn hóa.
+**Answer:** It merely compares a variant of `actual` against `actual` itself, without verifying which exact lines should appear. Use an independent `expected` or normalized fixture.
 
-### Bài 12 — Trailing spaces và Markdown
+### Exercise 12 — Trailing spaces and Markdown
 
-Muốn một line Markdown kết thúc hai spaces để tạo hard break. Nếu viết hai spaces thật trước newline trong text block có chắc được giữ không?
+You want a Markdown line ending with two spaces for a hard break. If you type two literal spaces before the newline in a text block, are they guaranteed to be kept?
 
-**Đáp án:** Không. Dùng `\s\s` và assert `"line  \n"`.
+**Answer:** No. Use `\s\s` and assert `"line  \n"`.
 
-### Bài 13 — Dấu % literal
+### Exercise 13 — Literal `%` sign
 
-Text block đưa vào `formatted(...)` chứa `90%` thì cần thay đổi gì?
+If a text block passed to `formatted(...)` contains `90%`, what must change?
 
-**Đáp án:** Dùng `90%%` trong format string để xuất literal `90%`, vì `%` là ký tự điều khiển format. Với dữ liệu không cần placeholders, không bắt buộc gọi `formatted`.
+**Answer:** Use `90%%` in the format string to output literal `90%`, because `%` is a format specifier character. If no placeholders are needed, there is no need to call `formatted`.
 
-### Bài 14 — Output file bytes
+### Exercise 14 — Output file bytes
 
-Hai strings hiển thị giống nhau nhưng một chuỗi dùng CRLF, một dùng LF. `println` có giúp kiểm byte-level không?
+Two strings render identically, yet one uses CRLF and one uses LF. Does `println` help verify at the byte level?
 
-**Đáp án:** Không. Dùng `String.equals` để phân biệt chars và so `getBytes(StandardCharsets.UTF_8)` khi hợp đồng là byte-level; kiểm encoding và line endings.
+**Answer:** No. Use `String.equals` to distinguish characters and compare `getBytes(StandardCharsets.UTF_8)` when the contract is byte-level; verify encoding and line endings.
 
-### Bài 15 — Kiểm tra lỗi sau autoformat
+### Exercise 15 — Investigating failures after autoformatting
 
-Sau khi IDE tự định dạng closing delimiter, test `actual.equals(expected)` fail. Nên bỏ test vì chỉ là «formatting»?
+After the IDE autoformats the closing delimiter, `actual.equals(expected)` fails. Should you delete the test because it was "just formatting"?
 
-**Đáp án:** Không. Đối với text blocks, việc thay đổi delimiter indent/placement **có thể đổi String thật**. Hãy đọc visible diagnostic, xác định common indent và sửa source hoặc cập nhật expected **chỉ khi yêu cầu output đã thay đổi có chủ đích**.
+**Answer:** No. For text blocks, changing delimiter indentation or placement **can change the actual runtime String**. Read the visible diagnostic, determine the common indent, and fix the source—or update `expected` **only if the output requirement intentionally changed**.
 
-## 18. Quy trình hoàn thành bài thực hành
+## 18. Workflow for Completing the Exercise
 
-1. Chọn một mẫu văn bản có **contract rõ**: dòng nội dung, số spaces đầu/cuối, blank lines và final newline.
-2. Viết bản `expected` bằng literal `\n` và spaces rõ ràng hoặc fixture bytes độc lập.
-3. Viết text block, đặt closing delimiter theo kế hoạch incidental indent.
-4. Dùng `\s` nếu cần giữ spaces cuối dòng; dùng continuation nếu cần nối dòng.
-5. Chỉ dùng `formatted` cho chỗ chèn biến; quyết định rõ việc cho phép input chứa newline.
-6. Viết `actual.equals(expected)` và helper hiển thị spaces/tab/LF khi fail.
-7. Thử trường hợp có/không final LF, blank line và tabs; kiểm `String.length()` như diagnostic phụ.
-8. Biên dịch bằng `javac --release 17 -encoding UTF-8 -Xlint:text-blocks`.
-9. Chạy `NoticeTemplateDemo` và `TextBlockWhitespaceLab`; kiểm đúng stdout và exit status.
-10. Với file thực tế, kiểm UTF-8 bytes/CRLF nếu giao thức yêu cầu.
-11. Nếu dùng JSON/SQL/HTML, áp serializer/parameter binding/escaping của định dạng đó.
-12. Đưa các assertions vào CI để đổi source formatting không vô tình đổi output.
+1. Choose a text template with a **clear contract**: content lines, leading/trailing space counts, blank lines, and final newline.
+2. Write `expected` using explicit `\n` literals and spaces or an independent byte fixture.
+3. Write the text block, positioning the closing delimiter per the planned incidental indent.
+4. Use `\s` when trailing spaces must be kept; use line continuations when lines must be joined.
+5. Use `formatted` only for variable substitution; explicitly decide whether inputs may contain newlines.
+6. Write `actual.equals(expected)` and a helper rendering spaces/tabs/LF on failure.
+7. Test with and without final LF, blank lines, and tabs; check `String.length()` as a secondary diagnostic.
+8. Compile with `javac --release 17 -encoding UTF-8 -Xlint:text-blocks`.
+9. Run `NoticeTemplateDemo` and `TextBlockWhitespaceLab`; verify exact stdout and exit status.
+10. For real files, verify UTF-8 bytes/CRLF if required by protocol.
+11. For JSON/SQL/HTML, apply format-appropriate serializers, parameter binding, and escaping.
+12. Add assertions to CI so source formatting changes cannot silently alter output.
 
-## 19. Tài liệu chính thức vẫn áp dụng
+## 19. Current Official References
 
-1. [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks được finalize từ Java 15, quy trình xử lý whitespace/escape sequences và thiết kế ngôn ngữ.
-2. [Oracle Java SE 25 — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): cú pháp, delimiter, final LF, incidental/trailing whitespace, `\s`, line continuation, tabs, `-Xlint:text-blocks` và style guidance.
-3. [Java SE 25 — JLS `3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): quy trình chính thức **normalize line terminators → strip incidental whitespace → translate escapes**.
-4. [Java SE 25 — JLS `3.10.7 Escape Sequences](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.7): `\s`, `\t`, `\n`, octal escapes và continuation.
-5. [Java SE 25 — String API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `equals`, `formatted`, `stripIndent`, `translateEscapes`, `indent`, `lines` và `split`.
-6. [Java SE 25 — javac tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release 17`, `-encoding UTF-8`, `-Xlint:text-blocks` và `-Werror`.
-7. [Oracle Java SE 25 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html): xác nhận text blocks finalized Java 15, Java 14 ở trạng thái preview trong lịch sử.
-8. [Java SE 25 — StandardCharsets.UTF_8](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html#UTF_8): mã hóa String thành bytes khi golden file có byte-level contract.
+1. [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks finalized in Java 15, whitespace/escape sequence processing pipeline, and language design.
+2. [Oracle Java SE 25 — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): syntax, delimiters, final LF, incidental/trailing whitespace, `\s`, line continuation, tabs, `-Xlint:text-blocks`, and style guidance.
+3. [Java SE 25 — JLS §3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): formal pipeline **normalize line terminators → strip incidental whitespace → translate escapes**.
+4. [Java SE 25 — JLS §3.10.7 Escape Sequences](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.7): `\s`, `\t`, `\n`, octal escapes, and continuation.
+5. [Java SE 25 — String API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `equals`, `formatted`, `stripIndent`, `translateEscapes`, `indent`, `lines`, and `split`.
+6. [Java SE 25 — javac tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release 17`, `-encoding UTF-8`, `-Xlint:text-blocks`, and `-Werror`.
+7. [Oracle Java SE 25 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html): confirms text blocks finalized in Java 15 and previewed in Java 14 historically.
+8. [Java SE 25 — StandardCharsets.UTF_8](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html#UTF_8): encoding Strings to bytes when golden files have byte-level contracts.
 
-**Ghi nhớ cuối:** Text block là **String nhiều dòng có quy tắc whitespace rõ ràng**, không phải raw string vô điều kiện. Compiler có thể bỏ **common indent và trailing spaces**, giữ **essential indentation**, chuẩn hóa source CRLF thành LF và dịch `\s`/`\` ở bước cuối. Mỗi khi mẫu văn bản có yêu cầu khoảng trắng chính xác, hãy viết **expected string độc lập**, test **`equals`**, kiểm **LF cuối**, **dòng trống** và **spaces cuối dòng**, bật `-Xlint:text-blocks` và chạy kiểm thử trên Java 17+ trong CI.
+**Final takeaway:** A text block is a **multi-line String with well-defined whitespace rules**, not an unconditional raw string. The compiler can strip **common indent and trailing spaces**, preserve **essential indentation**, normalize source CRLF to LF, and translate `\s`/`\` at the final step. Whenever a text template has strict whitespace requirements, write an **independent expected string**, test **`equals`**, verify **final LF**, **blank lines**, and **trailing spaces**, enable `-Xlint:text-blocks`, and run tests on Java 17+ in CI.

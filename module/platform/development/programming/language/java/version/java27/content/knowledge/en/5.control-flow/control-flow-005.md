@@ -1,17 +1,17 @@
-# Yield, nhãn mũi tên và tính đầy đủ của switch
+# Yield, Arrow Labels, and Switch Exhaustiveness
 
-Trong Java, `switch` có thể điều khiển luồng thực thi hoặc tạo ra một giá trị để dùng trong biểu thức lớn hơn. Các nhãn mũi tên `->` giúp mỗi nhánh thực hiện độc lập, còn `yield` trả giá trị từ một nhánh có nhiều câu lệnh của `switch` expression. Tính đầy đủ (exhaustiveness) bảo đảm các giá trị mà chương trình có thể nhận được đều được xử lý theo thiết kế.
+In Java, `switch` can control execution flow or produce a value to be used in a larger expression. Arrow labels `->` make each branch execute independently, while `yield` returns a value from a multi-statement branch of a `switch` expression. Exhaustiveness ensures that the values a program can receive are handled by design.
 
-Bài viết trình bày cú pháp đã trở thành tính năng chính thức và áp dụng trong Java 27: switch expressions và arrow rules (Java 14), pattern matching for switch (Java 21), cùng `case null` và các quy tắc exhaustiveness hiện hành. Các ví dụ không dựa vào tính năng preview.
+This article covers syntax that has become a standard feature and applies in Java 27: switch expressions and arrow rules (Java 14), pattern matching for switch (Java 21), along with `case null` and current exhaustiveness rules. The examples do not rely on preview features.
 
-## 1. Phân biệt switch statement và switch expression
+## 1. Distinguishing switch statement and switch expression
 
-`switch` có hai cách sử dụng:
+`switch` has two ways to be used:
 
-- **Switch statement:** một câu lệnh điều khiển luồng. Nó chọn nhánh để thực thi, thường dùng khi cần gọi method, cập nhật trạng thái hoặc thực hiện một nhóm thao tác.
-- **Switch expression:** một biểu thức đánh giá thành một giá trị. Giá trị đó có thể được gán cho biến, trả về từ method hoặc truyền làm đối số cho một method khác.
+- **Switch statement:** a control-flow statement. It selects a branch to execute, typically used when calling methods, updating state, or performing a group of operations.
+- **Switch expression:** an expression that evaluates to a value. That value can be assigned to a variable, returned from a method, or passed as an argument to another method.
 
-Ví dụ dùng switch expression để ánh xạ enum thành điểm:
+Example using a switch expression to map an enum to a score:
 
 ```java
 enum Priority {
@@ -27,9 +27,9 @@ static int priorityScore(Priority priority) {
 }
 ```
 
-Biểu thức `switch` ở đây tạo ra một giá trị `int`. Mỗi nhánh phải cho ra giá trị tương thích với kiểu kết quả của biểu thức. Vì đã liệt kê tất cả hằng số của `Priority`, switch expression này là exhaustive và không cần `default`.
+The `switch` expression here produces an `int` value. Each branch must produce a value compatible with the expression's result type. Because all constants of `Priority` are listed, this switch expression is exhaustive and does not need `default`.
 
-Switch statement thường được dùng khi mục tiêu chính là tác động phụ:
+A switch statement is typically used when the primary goal is side effects:
 
 ```java
 enum OrderStatus {
@@ -45,31 +45,31 @@ static void process(OrderStatus status) {
 }
 ```
 
-Các method trong ví dụ được gọi để thực hiện công việc. Switch statement không tạo ra một giá trị kết quả để gán cho biến.
+The methods in the example are called to perform work. A switch statement does not produce a result value to assign to a variable.
 
-## 2. Nhãn mũi tên `->`
+## 2. Arrow labels `->`
 
-Một switch rule dùng nhãn `case` hoặc `default`, tiếp theo là mũi tên và phần xử lý:
+A switch rule uses a `case` or `default` label, followed by an arrow and its body:
 
 ```java
 case label1, label2 -> expression;
 case label3 -> {
-    // Một hoặc nhiều câu lệnh
+    // One or more statements
 }
 case label4 -> throw new IllegalArgumentException();
 ```
 
-Có thể gộp nhiều nhãn có cùng cách xử lý bằng dấu phẩy, ví dụ `case CREATED, PENDING -> ...`. Khi một nhãn mũi tên khớp, chỉ rule tương ứng được thực hiện; luồng không tự chạy tiếp sang rule kế tiếp. Vì vậy, arrow rule không cần `break` để ngăn fall-through.
+Multiple labels sharing the same handling can be grouped with commas, such as `case CREATED, PENDING -> ...`. When an arrow label matches, only the corresponding rule executes; control does not automatically continue into the next rule. Therefore, arrow rules do not require `break` to prevent fall-through.
 
-### 2.1. Dùng arrow rule trong switch statement
+### 2.1. Using arrow rules in a switch statement
 
-Phần sau `->` của switch statement có thể là:
+The part after `->` in a switch statement can be:
 
-- Một statement expression, ví dụ lời gọi method, phép gán, phép tăng/giảm hoặc biểu thức tạo object.
-- Một block `{ ... }` chứa nhiều câu lệnh.
-- Một câu lệnh `throw`.
+- A statement expression, such as a method call, an assignment, an increment/decrement, or an object creation expression.
+- A block `{ ... }` containing multiple statements.
+- A `throw` statement.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 switch (status) {
@@ -83,11 +83,11 @@ switch (status) {
 }
 ```
 
-Trong switch statement, phần bên phải mũi tên không thể là một biểu thức tùy ý chỉ tạo ra giá trị rồi bỏ đó. Ví dụ `case CREATED -> 10;` không hợp lệ vì `10` không phải statement expression. Nếu muốn tính ra một giá trị, hãy dùng switch expression; nếu muốn thực hiện phép tính và lưu kết quả, có thể viết phép gán như `case CREATED -> result = 10;`.
+In a switch statement, the right-hand side of the arrow cannot be an arbitrary expression that merely produces a value and discards it. For example, `case CREATED -> 10;` is invalid because `10` is not a statement expression. If you want to compute a value, use a switch expression; if you want to perform a calculation and store the result, you can write an assignment such as `case CREATED -> result = 10;`.
 
-### 2.2. Dùng arrow rule trong switch expression
+### 2.2. Using arrow rules in a switch expression
 
-Switch expression cho phép dùng một biểu thức bất kỳ ở bên phải mũi tên. Giá trị của biểu thức đó trở thành kết quả của nhánh:
+A switch expression allows any expression on the right-hand side of the arrow. The value of that expression becomes the branch's result:
 
 ```java
 static String monthLength(int month, int year) {
@@ -100,11 +100,11 @@ static String monthLength(int month, int year) {
 }
 ```
 
-Các nhánh có thể trả về biểu thức điều kiện, lời gọi method, phép toán hoặc một giá trị khác. Kiểu kết quả của switch expression được xác định từ các result expression và ngữ cảnh sử dụng.
+Branches can return conditional expressions, method calls, arithmetic operations, or other values. The result type of the switch expression is determined from its result expressions and usage context.
 
-### 2.3. Block trong arrow rule
+### 2.3. Blocks in arrow rules
 
-Khi một nhánh cần nhiều câu lệnh trước khi tạo kết quả, đặt chúng trong block. Với switch expression, block phải kết thúc bằng `yield` hoặc một cách hoàn tất đột ngột như `throw`; block không được kết thúc bình thường mà không cung cấp kết quả.
+When a branch needs multiple statements before producing a result, place them inside a block. In a switch expression, the block must end with `yield` or an abrupt completion such as `throw`; a block must not complete normally without supplying a result.
 
 ```java
 static String monthLengthWithLog(int month, int year) {
@@ -122,17 +122,17 @@ static String monthLengthWithLog(int month, int year) {
 }
 ```
 
-Trong thực tế, có thể dùng `java.time.Month` thay cho số tháng và tách phần tính số ngày thành method riêng. Mục đích ở đây là minh họa block có nhiều thao tác và dùng `yield` để trả kết quả.
+In practice, you can use `java.time.Month` instead of month numbers and extract the day calculation into a separate method. The purpose here is to illustrate a block with multiple operations using `yield` to return a result.
 
-## 3. Câu lệnh `yield`
+## 3. The `yield` statement
 
-`yield` chuyển quyền điều khiển tới switch expression bao quanh gần nhất và cung cấp giá trị cho biểu thức đó. Cú pháp là:
+`yield` transfers control to the innermost enclosing switch expression and supplies the value for that expression. The syntax is:
 
 ```java
 yield expression;
 ```
 
-Ví dụ:
+Example:
 
 ```java
 int score = switch (grade) {
@@ -148,28 +148,28 @@ int score = switch (grade) {
 };
 ```
 
-Nhánh `A` và `B` thực hiện thêm thao tác ghi log, sau đó `yield` trả `4` hoặc `3` làm giá trị của switch expression. Nhánh `default` dùng biểu thức `0` trực tiếp nên không cần `yield`.
+Branches `A` and `B` perform additional logging, then `yield` returns `4` or `3` as the value of the switch expression. The `default` branch uses the expression `0` directly and therefore does not need `yield`.
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-1. `yield` chỉ cung cấp giá trị cho một switch expression; switch statement không phải là đích của `yield`.
-2. Phải có một switch expression bao quanh để nhận giá trị. Dùng `yield` bên ngoài switch expression là lỗi biên dịch.
-3. Biểu thức sau `yield` phải tạo ra giá trị, không thể là lời gọi method trả về `void`.
-4. Đích của `yield` là switch expression gần nhất. Việc chuyển điều khiển không được vượt qua method, constructor, initializer hoặc lambda expression.
-5. Kiểu của giá trị được yield phải tương thích với kiểu kết quả mà switch expression yêu cầu.
+1. `yield` only supplies a value to a switch expression; a switch statement is not a valid target of `yield`.
+2. There must be an enclosing switch expression to receive the value. Using `yield` outside a switch expression is a compile-time error.
+3. The expression after `yield` must produce a value; it cannot be a `void`-returning method call.
+4. The target of `yield` is the nearest enclosing switch expression. Control transfer cannot cross a method, constructor, initializer, or lambda expression boundary.
+5. The type of the yielded value must be compatible with the result type required by the switch expression.
 
-`yield` khác `break` và `return`:
+`yield` differs from `break` and `return`:
 
-| Câu lệnh | Tác dụng |
+| Statement | Effect |
 | --- | --- |
-| `yield value;` | Kết thúc nhánh và cung cấp `value` cho switch expression bao quanh. |
-| `break;` | Thoát khỏi switch statement hoặc vòng lặp mà nó nhắm tới; không cung cấp giá trị cho switch expression. |
-| `return value;` | Trả kết quả từ method hoặc lambda phù hợp; không phải cách trả giá trị của một nhánh switch expression. |
-| `throw exception;` | Kết thúc luồng bằng cách ném exception; nhánh không cần tạo giá trị nếu nó luôn ném exception. |
+| `yield value;` | Ends the branch and supplies `value` to the enclosing switch expression. |
+| `break;` | Exits the targeted switch statement or loop; does not supply a value to a switch expression. |
+| `return value;` | Returns a result from the enclosing method or lambda; not how a switch expression branch returns its value. |
+| `throw exception;` | Ends the flow by throwing an exception; a branch does not need to produce a value if it always throws an exception. |
 
-### 3.1. `yield` với nhãn hai chấm
+### 3.1. `yield` with colon labels
 
-Switch expression vẫn cho phép nhóm nhãn theo cú pháp dấu hai chấm `case L:`. Mỗi nhánh cần yield giá trị hoặc kết thúc bằng `throw` hay một cách hoàn tất đột ngột hợp lệ:
+A switch expression still allows grouping labels with colon syntax `case L:`. Each branch must yield a value or end with `throw` or another valid abrupt completion:
 
 ```java
 int points = switch (grade) {
@@ -184,17 +184,17 @@ int points = switch (grade) {
 };
 ```
 
-Nhãn hai chấm giữ quy tắc fall-through của switch labeled statement groups. Có thể gom nhiều nhãn liên tiếp vào cùng một nhóm, nhưng nếu thiếu `yield`, luồng có thể chạy sang nhóm sau hoặc khiến switch expression không tạo được kết quả. Với code mới, arrow rule thường dễ đọc và ít có nguy cơ bỏ sót `yield` hơn.
+Colon labels preserve the fall-through rules of switch labeled statement groups. Multiple consecutive labels can be grouped together, but if `yield` is missing, control can fall into the next group or cause the switch expression to fail to produce a value. For new code, arrow rules are usually easier to read and carry less risk of omitting `yield`.
 
-## 4. Tính đầy đủ (exhaustiveness) của switch
+## 4. Exhaustiveness of switch
 
-Một switch block là exhaustive đối với selector expression khi các nhãn của nó bao phủ toàn bộ các trường hợp mà kiểu selector có thể nhận theo quy tắc của Java. Trình biên dịch kiểm tra tính đầy đủ ở thời điểm biên dịch.
+A switch block is exhaustive for its selector expression when its labels cover all cases that the selector type can take according to Java's rules. The compiler checks exhaustiveness at compile time.
 
-### 4.1. Switch expression luôn phải exhaustive
+### 4.1. Switch expressions must always be exhaustive
 
-Mọi switch expression đều phải exhaustive. Nếu có một giá trị hợp lệ của selector không khớp nhãn nào, chương trình bị lỗi biên dịch.
+Every switch expression must be exhaustive. If any valid value of the selector matches no label, the program fails to compile.
 
-Với kiểu `int`, tập các nhãn số hữu hạn không thể bao phủ mọi giá trị `int`; vì vậy thường cần `default`:
+For type `int`, a finite set of numeric labels cannot cover every `int` value, so `default` is typically required:
 
 ```java
 static String httpCategory(int statusCode) {
@@ -207,7 +207,7 @@ static String httpCategory(int statusCode) {
 }
 ```
 
-Với enum, nếu các nhánh liệt kê tất cả hằng số hiện có, switch expression không cần `default`:
+For an enum, if the branches list all existing constants, the switch expression does not need `default`:
 
 ```java
 enum PaymentStatus {
@@ -224,20 +224,20 @@ static String paymentMessage(PaymentStatus status) {
 }
 ```
 
-Việc liệt kê enum như vậy giúp compiler phát hiện khi source enum được cập nhật thêm hằng số mà switch expression chưa xử lý. Nếu code đã biên dịch được chạy cùng một phiên bản enum mới hơn có hằng số chưa được xử lý, switch có thể ném `MatchException` tại runtime.
+Listing enum constants this way lets the compiler detect when the enum source is updated with a new constant that the switch expression has not handled yet. If compiled code is run against a newer version of the enum containing an unhandled constant, the switch can throw `MatchException` at runtime.
 
-### 4.2. Khi nào switch statement phải exhaustive?
+### 4.2. When must a switch statement be exhaustive?
 
-Switch statement không phải lúc nào cũng bị yêu cầu exhaustive. Java phân biệt switch statement thông thường với *enhanced switch statement*:
+A switch statement is not always required to be exhaustive. Java distinguishes a plain switch statement from an *enhanced switch statement*:
 
-| Dạng switch statement | Yêu cầu exhaustive |
+| Switch statement form | Exhaustiveness requirement |
 | --- | --- |
-| Selector thuộc nhóm kiểu truyền thống `char`, `byte`, `short`, `int`, kiểu wrapper tương ứng, `String` hoặc enum; chỉ dùng case constants | Không bắt buộc vì lý do tương thích ngôn ngữ. Nên tự xử lý các trường hợp nghiệp vụ cần thiết. |
-| Có case pattern, ví dụ `case String text -> ...` | Bắt buộc. |
-| Có nhãn `case null` | Bắt buộc. |
-| Selector có kiểu tham chiếu khác `String` hoặc enum, ví dụ `Object`, `Number`, interface hoặc class thông thường | Bắt buộc. |
+| Selector is one of the traditional types `char`, `byte`, `short`, `int`, their wrapper types, `String`, or an enum; uses only case constants | Not required for language compatibility reasons. Handle necessary business cases explicitly. |
+| Contains a case pattern, e.g., `case String text -> ...` | Required. |
+| Contains a `case null` label | Required. |
+| Selector has a reference type other than `String` or an enum, e.g., `Object`, `Number`, an interface, or a regular class | Required. |
 
-Ví dụ switch statement với selector `Object` phải có nhánh bao phủ các kiểu còn lại:
+Example of a switch statement with an `Object` selector that must have a branch covering the remaining types:
 
 ```java
 static void printValue(Object value) {
@@ -249,13 +249,13 @@ static void printValue(Object value) {
 }
 ```
 
-Nếu bỏ `default`, switch statement này không exhaustive và không biên dịch. `Object` có thể chứa nhiều kiểu khác ngoài `String` và `Integer`.
+If `default` is omitted, this switch statement is not exhaustive and does not compile. `Object` can hold many types besides `String` and `Integer`.
 
-Với switch statement thông thường chỉ dùng case constants, nếu selector không khớp nhãn nào và không phải `null`, statement có thể hoàn tất bình thường mà không chạy nhánh nào. Switch expression và enhanced switch statement được yêu cầu exhaustive; nếu code đã biên dịch gặp một giá trị mới mà không nhãn nào xử lý được, runtime ném `MatchException`. Riêng selector `null` vẫn ném `NullPointerException` khi không có `case null`.
+For a plain switch statement using only case constants, if the selector matches no label and is not `null`, the statement can complete normally without running any branch. Switch expressions and enhanced switch statements are required to be exhaustive; if compiled code encounters a new value handled by no label, the runtime throws `MatchException`. A `null` selector still throws `NullPointerException` when there is no `case null`.
 
-### 4.3. Exhaustiveness với sealed hierarchy
+### 4.3. Exhaustiveness with sealed hierarchies
 
-Với một `abstract sealed class` hoặc `sealed interface`, compiler biết tập các kiểu con trực tiếp được phép khai báo qua `permits`. Nếu các nhánh pattern bao phủ hết những kiểu con có thể xuất hiện, switch expression có thể exhaustive mà không cần `default`.
+With an `abstract sealed class` or `sealed interface`, the compiler knows the set of direct subtypes permitted via `permits`. If pattern branches cover all permitted subtypes, the switch expression can be exhaustive without `default`.
 
 ```java
 sealed interface Payment permits CardPayment, BankTransfer {
@@ -276,11 +276,11 @@ static String paymentDescription(Payment payment) {
 }
 ```
 
-Hai pattern bao phủ toàn bộ kiểu con được phép của `Payment`; `case null` xử lý riêng giá trị null. Nếu sau này sealed hierarchy được thay đổi để cho phép một kiểu con mới, cần cập nhật các switch phụ thuộc vào tập kiểu đó. Code cũ gặp một subtype chưa có nhánh phù hợp có thể ném `MatchException` tại runtime.
+The two patterns cover all permitted subtypes of `Payment`; `case null` handles the null value separately. If the sealed hierarchy is later modified to permit a new subtype, switches depending on that set of types must be updated. Older compiled code encountering an unhandled subtype can throw `MatchException` at runtime.
 
-### 4.4. Guarded pattern và độ bao phủ
+### 4.4. Guarded patterns and coverage
 
-Pattern label có thể kèm điều kiện `when`. Điều kiện này chỉ cho nhánh khớp khi pattern khớp và guard trả về `true`:
+A pattern label can include a `when` condition. This condition allows the branch to match only when the pattern matches and the guard returns `true`:
 
 ```java
 static String describe(Object value) {
@@ -294,15 +294,15 @@ static String describe(Object value) {
 }
 ```
 
-Nhánh `case String text when text.isBlank()` chỉ bao phủ các chuỗi rỗng hoặc toàn khoảng trắng. Guard có thể trả `false`, vì vậy riêng pattern có guard không được coi là đã bao phủ toàn bộ kiểu `String`. Nhánh `case String text` không có guard phía sau xử lý những chuỗi còn lại.
+The `case String text when text.isBlank()` branch only covers empty or whitespace-only strings. Because a guard can return `false`, a guarded pattern alone is not considered to cover the entire `String` type. The unguarded `case String text` branch following it handles the remaining strings.
 
-Một pattern tổng quát có thể khiến các pattern cụ thể phía sau không bao giờ được xét. Ví dụ, `case CharSequence sequence` đặt trước `case String text` sẽ làm nhánh `String` bị dominated vì mọi `String` đều là `CharSequence`. Compiler báo lỗi cho nhãn bị dominated.
+A general pattern can prevent specific patterns behind it from ever being considered. For instance, placing `case CharSequence sequence` before `case String text` causes the `String` branch to be dominated because every `String` is a `CharSequence`. The compiler reports an error for dominated labels.
 
-## 5. Xử lý giá trị `null`
+## 5. Handling `null` values
 
-Với switch trên kiểu tham chiếu, `null` là trường hợp cần quyết định rõ. Nếu selector có giá trị null và không có nhãn `case null` áp dụng, Java ném `NullPointerException`. Nhãn `default` thông thường không bắt giá trị null.
+With a switch on a reference type, `null` is a case that must be decided explicitly. If the selector has the value null and no applicable `case null` label exists, Java throws `NullPointerException`. A regular `default` label does not catch null.
 
-Có thể xử lý null bằng nhãn riêng:
+Null can be handled with a dedicated label:
 
 ```java
 static String displayName(String name) {
@@ -314,7 +314,7 @@ static String displayName(String name) {
 }
 ```
 
-Hoặc gộp `null` và `default` nếu chúng dùng cùng cách xử lý:
+Or combine `null` and `default` if they share the same handling:
 
 ```java
 static String safeLabel(Object value) {
@@ -325,51 +325,51 @@ static String safeLabel(Object value) {
 }
 ```
 
-`case null, default` bao phủ cả null lẫn các giá trị không khớp những nhánh cụ thể trước đó. Nếu cần phân biệt null với kiểu khác, dùng hai nhánh riêng `case null -> ...` và `default -> ...`.
+`case null, default` covers both null and values that do not match the preceding specific branches. If you need to distinguish null from other types, use two separate branches: `case null -> ...` and `default -> ...`.
 
-Lưu ý: tính exhaustive ở thời điểm biên dịch và xử lý null là hai việc riêng. Một switch có `default` có thể đáp ứng kiểm tra exhaustive nhưng vẫn ném `NullPointerException` nếu selector là null và không có `case null`.
+Note: compile-time exhaustiveness and null handling are two separate checks. A switch with `default` can satisfy exhaustiveness checks and still throw `NullPointerException` if the selector is null and there is no `case null`.
 
-## 6. Chọn nhãn phù hợp và tránh lỗi thường gặp
+## 6. Choosing appropriate labels and avoiding common errors
 
-| Tình huống | Vì sao có vấn đề | Cách xử lý |
+| Situation | Why it is a problem | Fix |
 | --- | --- | --- |
-| Dùng `case A -> value;` trong switch statement | Switch statement chỉ cho phép statement expression sau mũi tên; biểu thức giá trị đơn thuần không phải statement expression | Dùng switch expression hoặc gán giá trị trong statement expression như `case A -> result = value;` |
-| Dùng block trong switch expression nhưng không có `yield` | Block có thể kết thúc bình thường mà không tạo giá trị | Thêm `yield value;` trên mọi đường đi bình thường hoặc ném exception |
-| Cho rằng `default` bắt được null | `default` không áp dụng cho null | Thêm `case null` hoặc `case null, default` |
-| Switch expression thiếu nhánh | Switch expression bắt buộc exhaustive | Bổ sung các enum constant, pattern còn thiếu hoặc `default` |
-| Enhanced switch statement thiếu `default`/pattern bao phủ | Pattern switch, switch có null hoặc selector kiểu tham chiếu mở phải exhaustive | Bổ sung pattern bao phủ hoặc `default` phù hợp |
-| Dùng guard cho mọi nhánh của một kiểu | Guard có thể trả `false`, do đó kiểu chưa được bao phủ hoàn toàn | Thêm pattern không guard hoặc `default` |
-| Đặt pattern tổng quát trước pattern cụ thể | Pattern cụ thể có thể bị dominated | Sắp xếp nhánh cụ thể trước nhánh tổng quát |
-| Trộn nhãn `:` và `->` trong cùng switch block | Một switch block chỉ dùng một trong hai dạng rule hoặc statement group | Chọn một kiểu nhãn nhất quán cho toàn switch block |
-| Dùng `break` để trả giá trị từ switch expression | `break` không cung cấp kết quả cho switch expression | Dùng `yield value;` trong block |
+| Using `case A -> value;` in a switch statement | A switch statement only allows a statement expression after the arrow; a plain value expression is not a statement expression | Use a switch expression or assign the value in a statement expression like `case A -> result = value;` |
+| Using a block in a switch expression without `yield` | The block can complete normally without producing a value | Add `yield value;` on every normal path or throw an exception |
+| Assuming `default` catches null | `default` does not apply to null | Add `case null` or `case null, default` |
+| Switch expression is missing branches | Switch expressions must be exhaustive | Add missing enum constants, patterns, or `default` |
+| Enhanced switch statement is missing `default`/covering patterns | Pattern switches, switches with null, or open reference-type selectors must be exhaustive | Add covering patterns or an appropriate `default` |
+| Using guards on every branch of a type | A guard can return `false`, so the type is not fully covered | Add an unguarded pattern or `default` |
+| Placing a general pattern before a specific pattern | The specific pattern can be dominated | Order specific branches before general branches |
+| Mixing `:` and `->` labels in the same switch block | A switch block can only use one style: either rules or statement groups | Choose one label style consistently across the entire switch block |
+| Using `break` to return a value from a switch expression | `break` does not supply a result to a switch expression | Use `yield value;` inside the block |
 
-Đối với code mới, arrow rule thường là lựa chọn rõ ràng vì không có fall-through ngầm. Chỉ dùng nhãn hai chấm khi cần nhóm statement theo đúng ngữ nghĩa fall-through và kiểm soát rõ điểm kết thúc từng nhóm.
+For new code, arrow rules are usually the clearest choice because there is no implicit fall-through. Only use colon labels when you need statement groups with fall-through semantics and clear control over where each group ends.
 
-## 7. Giới hạn tính năng trong Java 27
+## 7. Feature boundaries in Java 27
 
-Switch pattern matching và switch expressions là các tính năng chính thức. Theo cú pháp Java 27 đã chuẩn hóa, selector có thể là `char`, `byte`, `short`, `int` hoặc kiểu tham chiếu. Phần mở rộng cho phép dùng mọi primitive type trong pattern, `instanceof` và `switch` vẫn là preview thứ năm trong JDK 27 (JEP 532). Ngày 11-11-2026, Inside Java thông báo ngừng phát triển tính năng này và cho biết nó sẽ bị loại khỏi JDK 28. Vì vậy, không xem khả năng switch trực tiếp trên `long`, `float`, `double` hoặc `boolean` qua preview đó là cú pháp Java ổn định; các ví dụ trong bài chỉ dùng dạng switch đã được chuẩn hóa.
+Switch pattern matching and switch expressions are standard features. Under standardized Java 27 syntax, the selector can be `char`, `byte`, `short`, `int`, or a reference type. The extension allowing all primitive types in patterns, `instanceof`, and `switch` remains a fifth preview in JDK 27 (JEP 532). On 2026-11-11, Inside Java announced the withdrawal of further development on this feature and noted that it will be removed from JDK 28. Therefore, do not treat switching directly on `long`, `float`, `double`, or `boolean` via that preview as stable Java syntax; the examples in this article only use standardized switch forms.
 
-## 8. Checklist khi viết switch
+## 8. Checklist when writing switch
 
-- Chọn switch statement khi cần thực thi hành động; chọn switch expression khi cần tạo ra một giá trị.
-- Ưu tiên arrow rule để tránh fall-through ngoài ý muốn.
-- Dùng `yield` khi block của một nhánh switch expression cần thực hiện nhiều câu lệnh rồi trả kết quả.
-- Kiểm tra mọi switch expression có đầy đủ nhánh và mọi enhanced switch statement có đủ độ bao phủ.
-- Với enum, cân nhắc liệt kê tất cả hằng số để compiler giúp phát hiện thay đổi của enum.
-- Với sealed hierarchy, xử lý đủ các permitted subtype.
-- Dùng `when` cho điều kiện phụ, đồng thời bảo đảm các guard không để hở trường hợp cần xử lý.
-- Xử lý null tường minh khi selector có thể null; không dựa vào `default` để bắt null.
-- Đặt pattern cụ thể trước pattern tổng quát để tránh dominance error.
-- Không dựa vào tính năng preview đã bị rút hoặc chưa trở thành chuẩn trong mã production.
+- Choose a switch statement when executing actions; choose a switch expression when producing a value.
+- Prefer arrow rules to prevent unintended fall-through.
+- Use `yield` when a switch expression branch block needs to execute multiple statements and then return a result.
+- Verify that every switch expression has complete branches and every enhanced switch statement has sufficient coverage.
+- For enums, consider listing all constants so the compiler helps detect enum changes.
+- For sealed hierarchies, handle all permitted subtypes.
+- Use `when` for extra conditions while ensuring guards do not leave intended cases uncovered.
+- Handle null explicitly when the selector can be null; do not rely on `default` to catch null.
+- Place specific patterns before general patterns to avoid dominance errors.
+- Do not rely on withdrawn or unstandardized preview features in production code.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Java Language Specification, Java SE 27 — §14.11 Switch Statement](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.11) — switch blocks, arrow rules, enhanced switch statement và exhaustive switch blocks.
-- [Java Language Specification, Java SE 27 — §14.21 The `yield` Statement](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.21) — đích yield, chuyển điều khiển và giá trị kết quả.
-- [Java Language Specification, Java SE 27 — §15.28 Switch Expressions](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html#jls-15.28) — switch expression, result expressions, exhaustiveness và runtime evaluation.
-- [Switch Expressions and Statements (Java SE 27)](https://docs.oracle.com/en/java/javase/27/language/switch-expressions-statements.html) — ví dụ arrow cases, colon cases, yield và exhaustiveness.
-- [Pattern Matching with switch (Java SE 27)](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html) — type patterns, `when` guards, dominance và null labels.
-- [Java Language Changes by Release (Java SE 27)](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — trạng thái chính thức hoặc preview của các tính năng ngôn ngữ.
-- [JEP 361: Switch Expressions](https://openjdk.org/jeps/361) — switch expressions và arrow labels được chuẩn hóa trong Java 14.
-- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern matching for switch được chuẩn hóa trong Java 21.
-- [Withdrawing the Primitive Patterns Preview Feature (Inside Java, 11-11-2026)](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) — thông báo ngừng phát triển và loại bỏ preview primitive patterns khỏi JDK 28.
+- [Java Language Specification, Java SE 27 — §14.11 Switch Statement](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.11) — switch blocks, arrow rules, enhanced switch statements, and exhaustive switch blocks.
+- [Java Language Specification, Java SE 27 — §14.21 The `yield` Statement](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.21) — yield targets, control transfer, and result values.
+- [Java Language Specification, Java SE 27 — §15.28 Switch Expressions](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html#jls-15.28) — switch expressions, result expressions, exhaustiveness, and runtime evaluation.
+- [Switch Expressions and Statements (Java SE 27)](https://docs.oracle.com/en/java/javase/27/language/switch-expressions-statements.html) — examples of arrow cases, colon cases, yield, and exhaustiveness.
+- [Pattern Matching with switch (Java SE 27)](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html) — type patterns, `when` guards, dominance, and null labels.
+- [Java Language Changes by Release (Java SE 27)](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — standard or preview status of language features.
+- [JEP 361: Switch Expressions](https://openjdk.org/jeps/361) — switch expressions and arrow labels standardized in Java 14.
+- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern matching for switch standardized in Java 21.
+- [Withdrawing the Primitive Patterns Preview Feature (Inside Java, 11-11-2026)](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) — announcement of halting development and removing the primitive patterns preview from JDK 28.

@@ -1,205 +1,205 @@
-# Chuyển khỏi JDK 22 sang JDK được hỗ trợ, thay API preview bằng bản chính thức khi có
+# Migrating Off JDK 22 to a Supported JDK, Replacing Preview APIs with Finalized Versions Where Available
 
-## 1. Đích đến của một lần nâng cấp
+## 1. The Destination of an Upgrade
 
-Nâng cấp một ứng dụng đang dùng JDK 22 cần đồng thời giải quyết hai việc:
+Upgrading an application running on JDK 22 requires solving two things at once:
 
-- Đưa ứng dụng sang một bản phân phối JDK còn nhận cập nhật theo chính sách hỗ trợ đã chọn.
-- Chuyển những chỗ dùng tính năng/API preview sang hình thức chính thức nếu nền đích đã có.
+- Moving the application to a JDK distribution that still receives updates under the chosen support policy.
+- Replacing preview feature/API usages with finalized forms where the target baseline provides them.
 
-Việc đổi `JAVA_HOME` mới chỉ thay một thành phần của môi trường. Source, thư viện, compiler, JVM chạy test, runtime đóng gói và lệnh khởi động đều cần phù hợp với nhau.
+Changing `JAVA_HOME` alone updates only one piece of the environment. Source code, libraries, compiler, test JVM, packaged runtime, and launch commands must all align.
 
-Trong chương Vận dụng và nâng cấp của module Java 22, bài này chọn **JDK 25 làm nền đích minh họa**. Đây là nền đã có nhiều tính năng chính thức giúp tiếp tục sử dụng các kiến thức hữu ích từng được học ở Java 22. Các trạng thái API trong bài được đối chiếu theo **Java 25**, không được suy diễn thành trạng thái của mọi JDK về sau.
+In the Practice and Migration chapter of the Java 22 module, this lesson picks **JDK 25 as the illustrative target baseline**. It already contains many finalized APIs that let you retain useful ideas learned in Java 22. API statuses in this lesson are checked against **Java 25** and should not be extrapolated to every subsequent JDK.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định “JDK được hỗ trợ” theo nhà phân phối và kênh cập nhật.
-2. Lập danh sách tính năng preview, dependency và cấu hình cần xử lý.
-3. Phân biệt trường hợp đã chính thức, đã bị rút và chưa có bản chính thức trên nền đích.
-4. Chuyển mã sang API đích và biên dịch lại artifact.
-5. Kiểm chứng hành vi, triển khai có kiểm soát và chuẩn bị phương án khôi phục phù hợp.
+1. Identify a “supported JDK” by distributor and update channel.
+2. Inventory preview features, dependencies, and settings that need attention.
+3. Distinguish features that became permanent, were withdrawn, or remain unfinalized on the target baseline.
+4. Migrate source code to target APIs and recompile artifacts.
+5. Verify behavior, roll out safely, and prepare a compatible rollback plan.
 
-Bài chỉ trình bày mã triển khai dùng tính năng chính thức; tên API preview cũ được nhắc để nhận diện chỗ cần chuyển.
+This lesson presents implementation code using only permanent features; old preview API names appear solely to spot code needing migration.
 
-## 2. Chọn một JDK được hỗ trợ
+## 2. Selecting a Supported JDK
 
-### 2.1. Hỗ trợ gắn với bản phân phối và chính sách cập nhật
+### 2.1. Support Depends on Distribution and Update Policy
 
-Theo roadmap của Oracle, Java 22 thuộc nhóm non-LTS đã bị các feature release sau thay thế; Java 25 là một bản LTS. Các mốc hỗ trợ thương mại trong roadmap áp dụng cho Oracle JDK và đối tượng được mô tả tại đó. Không dùng chúng làm cam kết chung cho mọi bản phân phối OpenJDK. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html).
+Per Oracle's roadmap, Java 22 was a non-LTS release superseded by later feature releases; Java 25 is an LTS release. Commercial support dates in that roadmap apply to Oracle JDK and the audiences defined there. Do not treat them as blanket guarantees for every OpenJDK distribution. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html).
 
-Khi chọn JDK đích cho một dự án, cần ghi lại:
+When selecting a target JDK for a project, record:
 
-| Thông tin | Ví dụ quyết định cần có |
+| Detail | Example Decision Required |
 |---|---|
-| Nhà phân phối | Bản phân phối được tổ chức lựa chọn và duy trì |
-| Feature release | Java 25 trong kịch bản của bài |
-| Bản cập nhật | Build cập nhật cụ thể đã được kiểm chứng |
-| Nền tảng | Hệ điều hành, kiến trúc CPU và môi trường container |
-| Nguồn nhận cập nhật | Kho package, image hoặc kênh phát hành đã chọn |
-| Chính sách hỗ trợ | Lịch cập nhật và thời hạn phù hợp với vòng đời sản phẩm |
+| Distributor | Distribution selected and maintained by the organization |
+| Feature release | Java 25 in this lesson's scenario |
+| Update build | Specific verified patch/update build |
+| Platform | Operating system, CPU architecture, and container environment |
+| Update source | Package repository, base image, or release channel chosen |
+| Support policy | Update cadence and support window aligned with product lifecycle |
 
-Một file JDK vẫn tải được từ kho lưu trữ chưa chứng minh nó còn nhận các bản cập nhật cần thiết. Tương tự, nhãn “LTS” chưa thay thế việc xác nhận kênh cập nhật của bản phân phối.
+The fact that a JDK archive is still downloadable does not prove it still receives required updates. Similarly, an “LTS” label does not replace confirming the distribution's update channel.
 
-Bài dùng JDK 25 để minh họa lộ trình ổn định. Khi áp dụng về sau, đối chiếu lại roadmap của nhà phân phối tại thời điểm triển khai.
+This lesson uses JDK 25 to illustrate a stable migration path. When applying this later, re-check the distributor's roadmap at deployment time.
 
-### 2.2. Vì sao nền đích của ví dụ là Java 25?
+### 2.2. Why Is Java 25 the Illustrative Target Here?
 
-Java 25 chứa API Scoped Values chính thức, cùng Stream Gatherers và Class-File API đã chính thức từ Java 24. Các tính năng ngôn ngữ như flexible constructor bodies và compact source files cũng đã chính thức ở Java 25. Nhờ vậy, một nhóm có thể giữ nhiều ý tưởng hữu ích của Java 22 và loại bỏ phần phụ thuộc preview tương ứng.
+Java 25 includes the permanent Scoped Values API, alongside Stream Gatherers and the Class-File API finalized in Java 24. Language features such as flexible constructor bodies and compact source files are also permanent in Java 25. Consequently, a team can preserve many valuable Java 22 concepts while removing corresponding preview dependencies.
 
-Nếu tổ chức chọn một release khác còn được hỗ trợ, phải lập lại bảng đối chiếu theo release đó. Ví dụ, chọn Java 21 là một quyết định khác về nền tính năng: những tính năng chỉ chính thức từ Java 22 không tự trở thành tính năng chính thức Java 21.
+If your organization selects a different supported release, rebuild the comparison table for that release. For instance, choosing Java 21 entails a different feature baseline: features finalized in Java 22 do not become permanent in Java 21.
 
-## 3. Kiểm kê trước khi sửa mã
+## 3. Inventorying Before Changing Code
 
-### 3.1. Chụp lại cấu hình hiện tại
+### 3.1. Capturing Current Configuration
 
-Trước khi nâng cấp một ứng dụng thực tế, thu thập một bộ thông tin có thể tái tạo:
+Before upgrading a real application, collect a reproducible snapshot:
 
-| Nhóm | Cần biết |
+| Category | What You Need to Know |
 |---|---|
-| Source | Tính năng ngôn ngữ và API preview đang được sử dụng |
-| Build | JDK compiler, release đích, plugin và annotation processor |
-| Test | JVM thực sự chạy unit test, integration test và tác vụ tùy biến |
-| Dependency | Phiên bản được resolve, kể cả phụ thuộc bắc cầu |
-| Launch | Cờ JVM trong script, service, container và IDE |
-| Artifact | JAR phát hành, image, runtime image hoặc bộ cài |
-| Hành vi | Kết quả nghiệp vụ, độ trễ, bộ nhớ, thời gian khởi động và cảnh báo hiện có |
+| Source | Language features and preview APIs currently in use |
+| Build | Compiler JDK, target release, plugins, and annotation processors |
+| Tests | Actual JVMs running unit tests, integration tests, and custom tasks |
+| Dependencies | Resolved versions, including transitive dependencies |
+| Launch | JVM flags in scripts, services, containers, and IDEs |
+| Artifacts | Released JARs, images, runtime images, or installers |
+| Behavior | Business outputs, latency, memory, startup time, and existing warnings |
 
-Một manifest của kế hoạch nâng cấp có thể mô tả:
+An upgrade plan manifest might read:
 
-~~~text
-Hiện trạng
-  source có ScopedValue preview và Stream Gatherers preview
-  compiler/runtime phát hành: JDK 22
-  lệnh khởi động có --enable-preview
+```text
+Current state
+  source uses preview ScopedValue and preview Stream Gatherers
+  release compiler/runtime: JDK 22
+  launch command contains --enable-preview
 
-Đích
-  compiler/runtime phát hành: JDK 25 theo bản phân phối đã chọn
-  release sản phẩm: 25
-  dùng ScopedValue và Gatherers chính thức
-  không còn phụ thuộc preview trong sản phẩm của ví dụ
-~~~
+Target
+  release compiler/runtime: JDK 25 from chosen distribution
+  product release target: 25
+  uses permanent ScopedValue and Gatherers
+  no preview dependencies remain in this example's product
+```
 
-Không ghi “đã bỏ preview” chỉ vì không còn nhìn thấy cờ trong một file build. Cờ có thể được thêm từ profile, biến môi trường, cấu hình IDE hoặc một tác vụ chạy test riêng.
+Do not claim “preview removed” just because the flag no longer appears in one build file. Flags can still come from profiles, environment variables, IDE configs, or separate test tasks.
 
-### 3.2. Tìm cả tên cũ lẫn nơi quyết định JVM
+### 3.2. Searching Both Old Names and JVM Selection Points
 
-Các dấu vết đáng kiểm tra trong dự án gồm:
+Artifacts to search in the project include:
 
-- `--enable-preview` trong cấu hình compile, test và launch.
+- `--enable-preview` in compile, test, and launch configs.
 - `ScopedValue`, `Gatherer`, `Gatherers`, `java.lang.classfile`.
-- `StructuredTaskScope` và module `jdk.incubator.vector`.
-- String Templates cùng các lớp/processor từng phục vụ tính năng đó.
-- `JAVA_HOME`, toolchain, `maven.compiler.release` hoặc `options.release`.
-- `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `JDK_JAVAC_OPTIONS` và cấu hình JVM của công cụ build.
-- Agent, mocking, coverage, generated code và công cụ thao tác bytecode.
+- `StructuredTaskScope` and module `jdk.incubator.vector`.
+- String Templates and any classes/processors built for that feature.
+- `JAVA_HOME`, toolchains, `maven.compiler.release`, or `options.release`.
+- `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `JDK_JAVAC_OPTIONS`, and build tool JVM settings.
+- Agents, mocking libraries, coverage tools, generated code, and bytecode-manipulation tools.
 
-Kết quả kiểm kê nên gắn mỗi hạng mục với một người chịu trách nhiệm và một tiêu chí xác nhận. Ví dụ: “dependency coverage phải nhận diện được class file của Java 25” cụ thể hơn “cập nhật các thư viện”.
+Pair each inventory item with an owner and a verification criterion. For example, “coverage agent must recognize Java 25 class files” is more actionable than “update libraries”.
 
-## 4. Phân loại tính năng từng gặp trong Java 22
+## 4. Classifying Features Seen in Java 22
 
-Bảng sau đối chiếu **nền đích Java 25**. Các dòng chưa có bản chính thức giúp quyết định loại phụ thuộc; bài không hướng dẫn tiếp tục triển khai API thử nghiệm cũ.
+The table below targets **Java 25**. Rows without a permanent counterpart help decide how to remove dependencies; this lesson does not guide continued deployment of old experimental APIs.
 
-| Hạng mục ở Java 22 | Trạng thái trên nền Java 25 | Hướng chuyển |
+| Java 22 Item | Status on Java 25 Baseline | Migration Path |
 |---|---|---|
-| Scoped Values preview | Chính thức từ Java 25 | Chuyển sang chữ ký API chính thức và biên dịch lại |
-| Stream Gatherers preview | Chính thức từ Java 24 | Dùng API chính thức và kiểm tra hành vi pipeline |
-| Class-File API preview | Chính thức từ Java 24 | Đối chiếu API mới, kiểm tra parse/transform/generate bytecode |
-| Statements before `super(...)` preview | Flexible Constructor Bodies chính thức từ Java 25 | Dùng quy tắc constructor của bản chính thức |
-| Implicitly declared classes và instance main preview | Compact source files và instance main chính thức từ Java 25 | Rà lại hình thức source, main và API I/O |
-| String Templates preview | Đã bị rút; không có bản chính thức trong Java 25 | Chọn cách tạo chuỗi hoặc API chuyên biệt theo yêu cầu |
-| Structured Concurrency preview | Vẫn là preview trong Java 25 | Không coi đã ổn định chỉ vì ScopedValue đã chính thức |
-| Vector API incubator | Vẫn là incubator trong Java 25 | Đánh giá lại nhu cầu; không xem đây là API chuẩn ổn định |
-| Foreign Function & Memory API | Đã chính thức từ Java 22 | Giữ ý tưởng/API còn phù hợp, kiểm tra tích hợp native trên nền mới |
-| Unnamed variables và patterns | Đã chính thức từ Java 22 | Tiếp tục dùng mà không cần preview cho tính năng này |
+| Scoped Values preview | Permanent since Java 25 | Update to permanent API signatures and recompile |
+| Stream Gatherers preview | Permanent since Java 24 | Use permanent API and verify pipeline behavior |
+| Class-File API preview | Permanent since Java 24 | Align with new API; verify bytecode parse/transform/generate |
+| Statements before `super(...)` preview | Flexible Constructor Bodies permanent since Java 25 | Follow finalized constructor rules |
+| Implicitly declared classes & instance main preview | Compact source files & instance main permanent since Java 25 | Review source form, main signature, and I/O API |
+| String Templates preview | Withdrawn; no permanent version in Java 25 | Choose string formatting or domain-specific APIs per need |
+| Structured Concurrency preview | Still preview in Java 25 | Do not assume it stabilized alongside ScopedValue |
+| Vector API incubator | Still incubator in Java 25 | Re-evaluate need; do not treat as a stable standard API |
+| Foreign Function & Memory API | Permanent since Java 22 | Keep applicable patterns/APIs; verify native integration on new baseline |
+| Unnamed variables and patterns | Permanent since Java 22 | Continue using without preview for this feature |
 
-Nguồn đối chiếu: [ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html), [Gatherers](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherers.html), [ClassFile](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.html), [các thay đổi ngôn ngữ theo release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html), [StructuredTaskScope Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html), [Vector module Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.incubator.vector/module-summary.html), [Foreign Function & Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html).
+Verification sources: [ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html), [Gatherers](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherers.html), [ClassFile](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.html), [language changes by release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html), [Java 25 StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html), [Java 25 Vector module](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.incubator.vector/module-summary.html), [Foreign Function & Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html).
 
-Bảng này tạo ra ba quyết định khác nhau:
+This table leads to three distinct decisions:
 
-1. **Đã có bản chính thức:** chuyển mã và kiểm chứng theo API đích.
-2. **Đã bị rút:** thay thiết kế phù hợp với nhu cầu thực tế.
-3. **Chưa chính thức trên nền đích:** chọn API chính thức thay thế khi đáp ứng được yêu cầu, hoặc quản lý phần thử nghiệm như một ngoại lệ riêng.
+1. **Finalized version exists:** migrate code and verify against the target API.
+2. **Withdrawn:** redesign to fit the actual requirement.
+3. **Not yet permanent on target:** substitute a permanent API where sufficient, or isolate the experimental part as an explicit exception.
 
-Một sản phẩm đặt mục tiêu không dùng preview/incubator cần xử lý cả nhóm thứ ba. Chỉ đổi sang JDK 25 chưa hoàn tất mục tiêu đó.
+A product aiming to eliminate all preview/incubator usage must address the third category as well. Switching to JDK 25 alone does not finish that goal.
 
-## 5. Phân biệt chạy lại artifact và biên dịch lại source
+## 5. Distinguishing Re-Running Artifacts from Recompiling Source
 
-### 5.1. Artifact chính thức có thể được thử trên runtime mới
+### 5.1. Non-Preview Artifacts Can Be Trial-Run on the New Runtime
 
-Với artifact không phụ thuộc preview, thử chạy trên JDK đích là một bước hữu ích để phát hiện sớm lỗi dependency, tùy chọn JVM và thay đổi hành vi. Tài liệu migration của Oracle khuyến nghị kết hợp việc chạy thử, cập nhật thư viện, biên dịch và phân tích dependency. [Preparing for Migration](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html).
+For artifacts free of preview dependencies, trial-running on the target JDK helps surface dependency bugs, JVM option changes, and behavior shifts early. Oracle's migration guide recommends combining test runs, library updates, compilation, and dependency analysis. [Preparing for Migration](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html).
 
-Tuy nhiên, việc khởi động thành công chưa kiểm chứng các đường chạy nạp muộn, kết nối native, job nền hoặc tính năng chỉ được bật ở production.
+Still, starting up cleanly does not verify lazily loaded paths, native connections, background jobs, or production-only feature paths.
 
-### 5.2. Class file phụ thuộc preview cần xử lý khác
+### 5.2. Preview-Dependent Class Files Require Different Handling
 
-Class file được đánh dấu phụ thuộc preview gắn với đúng release tương ứng. Bật `--enable-preview` trên một runtime mới không cho phép nạp tùy ý class file preview của release cũ. [Ràng buộc preview trong JVM Specification](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-1.html#jvms-1.5.1).
+Class files marked preview-dependent are bound to their exact release. Enabling `--enable-preview` on a newer runtime does not allow loading preview class files from an earlier release. [Preview constraints in JVM Specification](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-1.html#jvms-1.5.1).
 
-Ví dụ, một class file mang dấu phụ thuộc preview Java 22 không thể được biến thành class file chính thức Java 25 chỉ bằng cách đổi lệnh launch. Cần có source hoặc phiên bản dependency phù hợp để build lại.
+For example, a class file carrying a Java 22 preview marker cannot be turned into a permanent Java 25 class file merely by editing launch flags. You need source code or an updated dependency release to rebuild.
 
-Điều này áp dụng cả với class nằm sâu trong JAR dependency. Một JAR có thể chứa nhiều class với các đặc điểm khác nhau; việc class chứa `main` không có vấn đề chưa đủ để kết luận cả artifact phù hợp.
+This applies equally to classes buried inside dependency JARs. One JAR can hold many classes with varied traits; the `main` class loading cleanly does not clear the whole artifact.
 
-Đối với mã do nhóm quản lý:
+For team-owned source:
 
-~~~text
-Source dùng preview Java 22
+```text
+Source using Java 22 preview
            |
-           | chuyển theo API/ngôn ngữ chính thức đích
+           | migrate to target permanent API/language
            v
-Source dành cho Java 25
+Source targeting Java 25
            |
-           | build lại cùng dependency phù hợp
+           | rebuild with compatible dependencies
            v
-Artifact đã kiểm chứng trên runtime Java 25
-~~~
+Artifact verified on Java 25 runtime
+```
 
-Đối với thư viện bên ngoài, tìm bản phát hành hỗ trợ nền đích hoặc thay dependency theo nhu cầu; không chỉnh byte đánh dấu phiên bản class file để né lỗi.
+For external libraries, obtain a release supporting the target baseline or replace the dependency; never patch class file version bytes to bypass checks.
 
-## 6. Chuyển Scoped Values và Stream Gatherers
+## 6. Migrating Scoped Values and Stream Gatherers
 
-### 6.1. ScopedValue: đối chiếu chữ ký API
+### 6.1. ScopedValue: Comparing API Signatures
 
-Khi mã preview cũ có những lời gọi sau, đối chiếu dạng đích:
+When old preview code contains calls on the left, migrate to the target form on the right:
 
-| Dấu vết cần chuyển | Dạng API chính thức |
+| Legacy Trace to Migrate | Finalized API Form |
 |---|---|
 | `ScopedValue.runWhere(key, value, task)` | `ScopedValue.where(key, value).run(task)` |
 | `ScopedValue.callWhere(key, value, () -> work())` | `ScopedValue.where(key, value).call(() -> work())` |
 | `ScopedValue.getWhere(key, value, supplier)` | `ScopedValue.where(key, value).call(supplier::get)` |
 | `carrier.get(supplier)` | `carrier.call(supplier::get)` |
-| `carrier.call(callable)` với biến kiểu `Callable` | `carrier.call(callable::call)` |
+| `carrier.call(callable)` with `Callable` variable | `carrier.call(callable::call)` |
 
-Các tên ở cột trái chỉ phục vụ nhận diện mã cần hiện đại hóa. Chữ ký đích được mô tả tại [Carrier Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
+Names in the left column serve purely to spot code needing modernization. Target signatures are specified in [Java 25 Carrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
 
-`call` hiện nhận `ScopedValue.CallableOp<T, X>`, cho phép mô tả cả kiểu kết quả và ngoại lệ. Với biến `Callable`, method reference thích nghi được lời gọi nhưng vẫn mang hợp đồng ngoại lệ của phương thức được tham chiếu. [CallableOp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html).
+`call` now accepts `ScopedValue.CallableOp<T, X>`, expressing both result and exception types. For a `Callable` variable, a method reference adapts the call while preserving the referenced method's exception contract. [CallableOp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html).
 
-Đừng thay mọi phương thức có tên `get`. `key.get()` đọc binding hiện hành; `carrier.get(key)` vẫn là API chính thức để đọc ánh xạ của carrier. Hai thao tác này khác với overload preview dùng để chạy supplier.
+Do not blindly replace every method named `get`. `key.get()` reads the active binding; `carrier.get(key)` remains a permanent API to inspect a carrier's mapping. Both differ from old preview overloads taking a supplier.
 
-Sau khi chuyển cú pháp, kiểm tra lại:
+After updating syntax, re-verify:
 
-- Binding bắt đầu ở đâu và có bao phần xử lý thực sự hay không.
-- Context có phù hợp để chia sẻ như dữ liệu bất biến hay không.
-- Scope lồng và trường hợp ném ngoại lệ có giữ đúng hợp đồng hay không.
-- Callback/executor có vượt khỏi phạm vi ban đầu hay không.
+- Where the binding begins and whether it covers the real work.
+- Whether the context is safe to share as immutable data.
+- Whether nested scopes and exception paths honor the contract.
+- Whether callbacks or executors escape the original scope.
 
-ScopedValue chính thức không làm các executor thông thường tự kế thừa binding của nơi gửi task. Nếu luồng xử lý đổi thread, cần thiết kế việc truyền dữ liệu/context phù hợp.
+Finalized `ScopedValue` does not cause ordinary executors to inherit the submitter's bindings automatically. When execution crosses threads via an executor, design explicit data/context handoff.
 
-### 6.2. Gatherers: giữ hợp đồng của pipeline
+### 6.2. Gatherers: Preserving the Pipeline Contract
 
-Với Gatherers, không dừng ở việc import được lớp và bỏ cờ preview. Cần đối chiếu kết quả trên dữ liệu biên và cách thực thi pipeline:
+With Gatherers, do not stop once imports compile and preview flags are gone. Verify edge-case outputs and pipeline execution modes:
 
-| Loại pipeline | Hành vi cần kiểm chứng |
+| Pipeline Type | Behavior to Verify |
 |---|---|
-| Gom thành các cửa sổ | Thứ tự, kích thước và cửa sổ cuối không đủ phần tử |
-| Pipeline có trạng thái | Mỗi lần thực thi có trạng thái đúng, không dùng nhầm trạng thái cũ |
-| Có short-circuit | Phần tử đầu vào được tiêu thụ đến đâu và tác dụng phụ nào đã xảy ra |
-| Chạy song song | Chỉ sử dụng khi gatherer và yêu cầu nghiệp vụ phù hợp |
-| Xử lý đồng thời | Giới hạn đồng thời, lỗi, gián đoạn và tài nguyên |
+| Windowing | Ordering, window size, and trailing partial windows |
+| Stateful pipelines | Fresh state per execution; no stale state reused |
+| Short-circuiting | How far input is consumed and which side effects ran |
+| Parallel execution | Use only when both gatherer and business logic allow it |
+| Concurrent processing | Concurrency bounds, errors, cancellation, and resources |
 
-Ví dụ bên dưới chọn `windowFixed`, một operation chính thức từ nền Java 24. API cho phép cửa sổ cuối có ít phần tử hơn kích thước yêu cầu. [Gatherers.windowFixed](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherers.html#windowFixed(int)).
+The example below uses `windowFixed`, finalized since Java 24. The API allows the final window to hold fewer elements than the requested size. [Gatherers.windowFixed](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherers.html#windowFixed(int)).
 
-### 6.3. Ví dụ hoàn chỉnh sau khi chuyển
+### 6.3. Complete Example After Migration
 
-Ví dụ `MigrationDemo.java` dùng đồng thời ScopedValue và Gatherers chính thức trên Java 25:
+`MigrationDemo.java` combines finalized `ScopedValue` and `Gatherers` on Java 25:
 
 ~~~java
 import java.util.List;
@@ -229,31 +229,31 @@ public class MigrationDemo {
 }
 ~~~
 
-Trong môi trường thực hành có JDK 25:
+In a practice environment with JDK 25:
 
 ~~~shell
 javac --release 25 -encoding UTF-8 -d out MigrationDemo.java
 java -cp out MigrationDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 [[req-101:book, req-101:pen], [req-101:bag]]
 request-bound-after=false
 ~~~
 
-Ví dụ không cần `--enable-preview`. Khóa context là private, dữ liệu được bind là `String` bất biến và phần xử lý pipeline chạy đồng bộ trong scope.
+The example needs no `--enable-preview`. The context key is private, the bound value is an immutable `String`, and pipeline execution runs synchronously inside the scope.
 
-Kết quả in ra thể hiện hai hợp đồng cần giữ khi chuyển: mọi phần tử có đúng request ID và binding không còn sau khi operation ngoài hoàn tất. Trong ứng dụng thật, bổ sung ca lỗi và scope lồng nếu những hành vi đó có trong luồng nghiệp vụ.
+The printed output confirms two contracts to preserve during migration: every element carries the right request ID, and the binding disappears after the outer operation completes. In production code, add tests for failure paths and nested scopes whenever those occur in business flows.
 
-## 7. Chuyển tính năng ngôn ngữ sang hình thức chính thức
+## 7. Migrating Language Features to Permanent Forms
 
-### 7.1. Flexible constructor bodies
+### 7.1. Flexible Constructor Bodies
 
-Với Java 25, constructor có thể thực hiện công việc phù hợp trước lời gọi constructor tường minh. Các giới hạn đối với đối tượng đang được xây dựng vẫn phải được tuân thủ. [Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html).
+In Java 25, constructors can perform allowed work before an explicit constructor invocation. Restrictions on accessing the object under construction still apply. [Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html).
 
-Ví dụ `Product.java` chỉ chuẩn hóa và kiểm tra tham số trước `super`:
+Example `Product.java` normalizes and validates arguments before `super`:
 
 ~~~java
 import java.util.Objects;
@@ -276,82 +276,82 @@ public class Product extends NamedItem {
                 Objects.requireNonNull(name, "name").strip();
 
         if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("Tên phải có nội dung");
+            throw new IllegalArgumentException("Name must not be blank");
         }
 
         super(normalized);
     }
 
     public static void main(String[] args) {
-        System.out.println(new Product("  Bút  ").name());
+        System.out.println(new Product("  Pen  ").name());
     }
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 25:
+Compile and run with JDK 25:
 
 ~~~shell
 javac --release 25 -encoding UTF-8 -d out Product.java
 java -cp out Product
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
-Bút
+Pen
 ~~~
 
-Khi chuyển constructor phức tạp, đọc quy tắc của bản chính thức và rà thứ tự khởi tạo, truy cập instance cùng ngoại lệ trước/sau lời gọi constructor. Không suy luận rằng “có thể đặt lệnh trước super” nghĩa là mọi lời gọi trên `this` đều hợp lệ tại đó.
+When migrating complex constructors, read the finalized rules and review initialization order, instance access, and exceptions before/after constructor invocations. Do not assume “statements before super are allowed” means every call on `this` is valid there.
 
-### 7.2. Compact source files và instance main
+### 7.2. Compact Source Files and Instance Main
 
-Nếu bài thực hành từng dùng dạng lớp khai báo ngầm của bản preview, đối chiếu lại với compact source files của Java 25. Một ví dụ chính thức `Hello.java` là:
+If an exercise previously used preview implicitly declared classes, compare against Java 25 compact source files. A permanent `Hello.java` example is:
 
 ~~~java
 void main() {
-    IO.println("Sẵn sàng trên Java 25");
+    IO.println("Ready on Java 25");
 }
 ~~~
 
-Chạy bằng JDK 25:
+Run with JDK 25:
 
 ~~~shell
 java Hello.java
 ~~~
 
-Ở nền này, `IO` thuộc `java.lang`; dùng `IO.println(...)` là dạng gọi rõ ràng. Không mang nguyên các giả định import/I/O của từng bản preview sang mã đích. [Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).
+On this baseline, `IO` belongs to `java.lang`; calling `IO.println(...)` is explicit and clear. Do not carry over implicit-import or I/O assumptions from earlier preview rounds into target code. [Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).
 
-Một ứng dụng đã có `public static void main(String[] args)` vẫn có thể giữ cấu trúc đó. Việc chuyển khỏi JDK 22 không bắt buộc viết lại mọi entry point thành compact source file.
+An application that already has `public static void main(String[] args)` can keep that structure. Migrating off JDK 22 does not require rewriting every entry point into a compact source file.
 
-## 8. Xử lý tính năng bị rút hoặc chưa có bản chính thức
+## 8. Handling Withdrawn or Still-Unfinalized Features
 
-### 8.1. String Templates: chuyển theo mục đích sử dụng
+### 8.1. String Templates: Migrate According to Purpose
 
-String Templates của Java 22 đã bị rút khỏi Java 23 và không có bản chính thức tương ứng trong Java 25. [Ghi chú trong Java Language Changes](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html).
+Java 22's String Templates was withdrawn in Java 23 and has no permanent counterpart in Java 25. [Notes in Java Language Changes](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html).
 
-Với thông báo văn bản đơn giản, có thể chọn API chuẩn còn phù hợp:
+For simple text messages, select an appropriate standard API:
 
 ~~~java
 String orderId = "ORD-101";
 long total = 250_000L;
 
-String message = "Đơn %s có tổng %d đồng"
+String message = "Order %s has total %d VND"
         .formatted(orderId, total);
 ~~~
 
-`String.formatted` là API tạo chuỗi được định dạng. Nó không mặc nhiên thay thế mọi ngữ nghĩa của một processor từng dùng trong mã preview. [String.formatted](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#formatted(java.lang.Object...)).
+`String.formatted` creates formatted strings. It does not automatically replicate the semantics of custom processors used in preview code. [String.formatted](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#formatted(java.lang.Object...)).
 
-Chọn cách chuyển theo loại dữ liệu:
+Choose the migration strategy by data domain:
 
-| Nhu cầu ban đầu | Hướng triển khai |
+| Original Need | Implementation Direction |
 |---|---|
-| Thông báo văn bản | Nối chuỗi, `formatted` hoặc builder phù hợp |
-| SQL với dữ liệu đầu vào | Giữ dữ liệu trong tham số của prepared statement |
-| JSON | Dùng serializer theo mô hình dữ liệu |
-| HTML | Dùng cơ chế template/encoding phù hợp ngữ cảnh |
-| Processor tùy biến có validation | Bảo toàn validation trong một API được thiết kế rõ ràng |
+| Text messages | String concatenation, `formatted`, or an appropriate builder |
+| SQL with user parameters | Keep parameters bound via prepared statements |
+| JSON | Use a model-driven serializer |
+| HTML | Use a context-aware template/encoding engine |
+| Custom validating processor | Preserve validation behind an explicit API |
 
-Ví dụ minh họa phần đặt tham số SQL, giả định có `Connection connection` hợp lệ và phương thức gọi quản lý `SQLException`:
+Example illustrating SQL parameterization, assuming a valid `Connection connection` and caller handling `SQLException`:
 
 ~~~java
 try (var statement = connection.prepareStatement(
@@ -366,153 +366,153 @@ try (var statement = connection.prepareStatement(
 }
 ~~~
 
-Điểm cần giữ là cấu trúc truy vấn cùng tham số dữ liệu, thay vì chỉ cố tái tạo cú pháp nội suy chuỗi. [PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html).
+What matters is keeping query structure separate from parameter values, rather than trying to imitate string interpolation syntax. [PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html).
 
-### 8.2. Structured Concurrency và Vector API
+### 8.2. Structured Concurrency and Vector API
 
-Trên Java 25, Structured Concurrency vẫn là preview và Vector API vẫn là incubator. Chúng không chuyển trạng thái theo ScopedValue.
+In Java 25, Structured Concurrency remains preview and the Vector API remains incubator. They did not change status alongside `ScopedValue`.
 
-Nếu sản phẩm của kế hoạch cần dùng hoàn toàn API chính thức:
+If your migration plan mandates permanent APIs only:
 
-- Với tác vụ đồng thời, xem xét `ExecutorService`, `Future` và virtual threads khi phù hợp; thiết kế rõ việc chờ, timeout, hủy và xử lý lỗi.
-- Với tính toán vector, đánh giá implementation Java thông thường hoặc thư viện được dự án chấp nhận, rồi đo lại hiệu năng và kết quả số học.
-- Tách những phần thử nghiệm khỏi đường phát hành yêu cầu ổn định nếu chưa có phương án thay đáp ứng hợp đồng.
+- For concurrent tasks, evaluate `ExecutorService`, `Future`, and virtual threads where appropriate; explicitly design waiting, timeouts, cancellation, and error handling.
+- For vector computations, evaluate standard Java implementations or project-approved libraries, then re-measure performance and numerical outputs.
+- Isolate experimental parts from release paths requiring stability if no replacement meets the contract yet.
 
-Không xem một nhóm lời gọi `submit/get` là bản thay thế tương đương mọi bảo đảm của structured concurrency. Tương tự, thay một phép tính vector bằng vòng lặp cần giữ đúng yêu cầu số học và hiệu năng của bài toán.
+Do not treat a group of `submit/get` calls as equivalent to all guarantees of structured concurrency. Similarly, replacing vector operations with scalar loops must preserve numerical and performance requirements.
 
-## 9. Các hạng mục không được giải quyết chỉ bằng bỏ preview
+## 9. Items Not Solved Simply by Removing Preview
 
-### 9.1. Class-File API và công cụ bytecode
+### 9.1. Class-File API and Bytecode Tooling
 
-Class-File API chính thức từ Java 24 cung cấp khả năng parse, transform và generate class file. [ClassFile Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.html).
+The Class-File API became permanent in Java 24 for parsing, transforming, and generating class files. [Java 25 ClassFile](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.html).
 
-Khi source cũ dùng API preview, đối chiếu chữ ký của từng operation. Với compiler plugin, agent, coverage hoặc mocking, còn cần kiểm tra phiên bản công cụ có xử lý đúng class file và tính năng ngôn ngữ đích hay không.
+Where legacy code used preview APIs, check each operation's signature. For compiler plugins, agents, coverage tools, or mocking frameworks, also verify that tool versions handle target class files and language features.
 
-Một ứng dụng không import `java.lang.classfile` vẫn có thể thất bại vì agent hoặc thư viện thao tác bytecode chưa phù hợp. Vì thế, kiểm kê cả thành phần được nạp bằng agent và plugin.
+An application that never imports `java.lang.classfile` can still fail if an agent or bytecode library is incompatible. Inventory components loaded via agents and plugins too.
 
-Không đổi thư viện bytecode đang hoạt động sang Class-File API chỉ để “dùng tính năng mới” nếu việc đó không thuộc nhu cầu nâng cấp.
+Do not rewrite a working bytecode library to the Class-File API solely “to use a new feature” unless that aligns with real upgrade goals.
 
-### 9.2. FFM, native access và vòng đời tài nguyên
+### 9.2. FFM, Native Access, and Resource Lifetimes
 
-FFM API đã chính thức từ Java 22. Khi nâng runtime, vẫn phải xác nhận thư viện native, ABI, nền tảng, quyền native access và vòng đời `Arena`/`MemorySegment` theo cách ứng dụng sử dụng.
+The FFM API has been permanent since Java 22. When upgrading runtimes, still verify native libraries, ABIs, platforms, native access permissions, and `Arena`/`MemorySegment` lifetimes per application usage.
 
-Arena kiểm soát vòng đời vùng nhớ mà nó cấp phát; việc API đã chính thức không loại bỏ trách nhiệm quản lý tài nguyên. [Foreign Function & Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html).
+An Arena governs the lifetime of memory it allocates; the API being permanent does not remove resource-management responsibilities. [Foreign Function & Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html).
 
-Các tùy chọn như `--enable-native-access` có mục đích riêng. Không xóa chúng chỉ vì đang loại `--enable-preview`. Tương tự, `--add-opens` có thể đang phục vụ một dependency; đánh giá lại nhu cầu sau khi cập nhật thư viện thay vì xóa hàng loạt. [Các tùy chọn java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
+Options like `--enable-native-access` serve dedicated purposes. Do not delete them simply because you are removing `--enable-preview`. Likewise, `--add-opens` may support a dependency; re-evaluate its necessity after updating libraries rather than removing flags wholesale. [java launcher options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
 
-### 9.3. Tùy chọn JVM và thay đổi hành vi
+### 9.3. JVM Options and Behavioral Changes
 
-Đọc thay đổi tích lũy của các release đi qua, trong ví dụ là Java 23, 24 và 25. Chú ý các API/thành phần đã bị loại bỏ, tùy chọn JVM, tích hợp bảo mật và dữ liệu locale. [Removed Tools and Components](https://docs.oracle.com/en/java/javase/25/migrate/removed-tools-and-components.html).
+Review cumulative release changes across intermediate versions—here Java 23, 24, and 25. Watch for removed APIs/components, JVM options, security defaults, and locale data updates. [Removed Tools and Components](https://docs.oracle.com/en/java/javase/25/migrate/removed-tools-and-components.html).
 
-Chỉ xử lý những mục ứng dụng thực sự dùng. Một danh sách toàn bộ thay đổi của JDK không thay thế được việc xác định ảnh hưởng đến đường chạy cụ thể.
+Address the items your application actually touches. A raw list of every JDK change does not replace checking impact on your specific execution paths.
 
-## 10. Quy trình chuyển đổi một dịch vụ
+## 10. Step-by-Step Service Migration Process
 
-### Bước 1: Cố định phạm vi và thu thập mốc so sánh
+### Step 1: Lock Scope and Capture Baseline Metrics
 
-Ghi lại artifact, dependency, cấu hình và hành vi của phiên bản hiện tại. Chọn những ca nghiệp vụ quan trọng cùng dữ liệu kiểm chứng có thể tái tạo.
+Record current artifacts, dependencies, configs, and behavior. Select key business scenarios with reproducible verification inputs.
 
-Mốc so sánh nên có các trường hợp lỗi, timeout, hủy và đóng tài nguyên nếu dịch vụ sử dụng chúng. Các lần đo hiệu năng cần cùng tải và điều kiện môi trường đủ tương đồng.
+Include failure cases, timeouts, cancellation, and resource cleanup in the baseline if the service relies on them. Performance comparisons should use matching load and environment conditions.
 
-### Bước 2: Chuẩn bị toolchain và dependency cho JDK đích
+### Step 2: Prepare Toolchain and Dependencies for Target JDK
 
-Chọn bản JDK 25 theo chính sách cập nhật của tổ chức. Xác nhận build tool, test engine, annotation processor, JDBC driver và các agent phù hợp nền đích.
+Select the JDK 25 build per organizational update policy. Confirm build tools, test engines, annotation processors, JDBC drivers, and agents support the target baseline.
 
-Cập nhật dependency theo tương thích đã xác nhận. Tách thay đổi chức năng không liên quan khỏi phạm vi nâng cấp để dễ giải thích nguyên nhân khi kết quả khác trước.
+Update dependencies based on verified compatibility. Keep unrelated feature work out of the upgrade scope so differences are easier to explain.
 
-### Bước 3: Chuyển từng nhóm preview
+### Step 3: Migrate Each Preview Group
 
-Đối với mỗi nhóm:
+For each group:
 
-1. Xác định hợp đồng đầu vào, đầu ra, lỗi và vòng đời.
-2. Sửa theo API/ngôn ngữ đích.
-3. Biên dịch và kiểm chứng hành vi tương ứng.
-4. Ghi nhận phần thử nghiệm đã được loại khỏi sản phẩm.
+1. Identify input, output, error, and lifecycle contracts.
+2. Update code to target APIs/syntax.
+3. Compile and verify corresponding behavior.
+4. Record which experimental features have been removed from the product.
 
-Các mục đã có bản chính thức nên dùng bản chính thức. Các mục bị rút hoặc chưa chính thức cần quyết định riêng như ở mục 8.
+Use permanent APIs where finalized counterparts exist. Handle withdrawn or unfinalized items deliberately as in Section 8.
 
-### Bước 4: Build lại bằng release phù hợp
+### Step 4: Rebuild with the Appropriate Release
 
-Với sản phẩm dùng ScopedValue chính thức trong bài, chọn nền Java 25 cho phần mã đó:
+For the product using permanent `ScopedValue` in this lesson, select Java 25 for that code:
 
 ~~~shell
 javac --release 25 -encoding UTF-8 -d out MigrationDemo.java
 ~~~
 
-`--release` ràng buộc cú pháp, API nền tảng và class file đầu ra của source đang biên dịch. Nó không tự chuyển đổi dependency đã có sẵn. [Tài liệu javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
+`--release` constrains syntax, platform APIs, and output class format for the source being compiled. It does not transform existing dependencies. [javac documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
 
-Trong build thực tế, đồng bộ các mức sau:
+In real builds, align these levels:
 
-| Thành phần | Đích của dịch vụ minh họa |
+| Component | Target for Illustrative Service |
 |---|---|
-| Compiler toolchain | JDK 25 theo bản phân phối đã chọn |
-| Release của source sản phẩm | `25` |
-| JVM chạy test | JDK 25 phù hợp bản phát hành |
-| JVM của integration test/job tùy biến | Được xác định rõ, tránh dùng ngầm JDK 22 |
-| Runtime image/container/bộ cài | Được xây lại cho nền đích |
+| Compiler toolchain | JDK 25 from selected distribution |
+| Product source release | `25` |
+| Test JVM | Matching JDK 25 release |
+| Integration test / custom job JVM | Explicitly defined; avoid implicitly falling back to JDK 22 |
+| Runtime image / container / installer | Rebuilt for the target baseline |
 
-Nếu thư viện dùng chung vẫn phải hỗ trợ runtime thấp hơn, tách hợp đồng của thư viện đó khỏi dịch vụ dùng API Java 25. Không đặt release thấp rồi gọi trực tiếp API chính thức chỉ có ở nền cao hơn.
+If a shared library must still support older runtimes, separate its contract from services using Java 25 APIs. Never set a low release and directly call permanent APIs introduced in newer releases.
 
-Build lại toàn bộ phần sản phẩm cần phát hành trong môi trường sạch. Không trộn class file còn lại của build preview trước đó vào artifact mới.
+Rebuild all releasable product artifacts in a clean environment. Do not mix leftover class files from prior preview builds into new artifacts.
 
-### Bước 5: Loại cờ preview sau khi đã loại phụ thuộc
+### Step 5: Remove Preview Flags After Removing Dependencies
 
-Rà lại cấu hình compiler, JVM chạy test, lệnh launch, IDE, CI, service và container. Khi không còn phụ thuộc preview trong phần sản phẩm, bỏ `--enable-preview` ở các vị trí liên quan và xác nhận build/chạy vẫn thành công.
+Audit compiler settings, test JVMs, launch commands, IDEs, CI, services, and containers. Once no preview dependencies remain in the product, remove `--enable-preview` across those locations and verify builds and runs still pass.
 
-Một dependency còn dùng preview có thể khiến sản phẩm chưa đạt điều kiện này. Cập nhật hoặc xử lý dependency trước khi đánh dấu hoàn tất.
+A dependency still relying on preview can block this step. Update or resolve that dependency before marking completion.
 
-### Bước 6: Kiểm chứng đúng artifact sẽ triển khai
+### Step 6: Verify the Exact Deployable Artifact
 
-Chạy bộ kiểm chứng trên JAR/image đã đóng gói, với runtime thực tế sẽ phát hành. Nếu dùng `jlink` hoặc `jpackage`, xây lại runtime image/bộ cài theo kế hoạch.
+Run verification suites against the packaged JAR/image on the actual runtime being shipped. If using `jlink` or `jpackage`, rebuild runtime images or installers per plan.
 
-Kiểm tra một điểm quan sát cho phiên bản runtime thực tế, chẳng hạn `java.version` và `java.home`. Điều này giúp phát hiện trường hợp terminal đã đổi JDK nhưng service vẫn chạy bằng runtime được đóng gói trước đó.
+Check an observable runtime signal such as `java.version` and `java.home`. This catches cases where a terminal switched JDKs while a service still runs under a previously bundled runtime.
 
-### Bước 7: Triển khai và kiểm tra phương án khôi phục
+### Step 7: Deploy and Verify the Rollback Plan
 
-Triển khai giới hạn trên một phần môi trường trước khi mở rộng, theo quy trình của sản phẩm. So sánh lỗi, độ trễ, bộ nhớ và kết quả nghiệp vụ với tiêu chí đã đặt.
+Roll out initially to a constrained subset of environments per product procedure. Compare errors, latency, memory, and business results against acceptance criteria.
 
-Kế hoạch khôi phục phải xác định **cặp artifact và runtime cùng cấu hình tương thích**. Không hạ riêng JVM xuống Java 22 rồi giữ artifact đã biên dịch cho Java 25.
+The rollback plan must specify a **compatible tuple of artifact, runtime, and configuration**. Never downgrade only the JVM to Java 22 while keeping artifacts compiled for Java 25.
 
-Giữ phương án khôi phục chỉ phục vụ quá trình triển khai đã định; mục tiêu vận hành sau chuyển đổi vẫn là nền JDK được lựa chọn và duy trì.
+Keep rollback strictly as a deployment safeguard; the operating goal after migration remains the selected, maintained JDK baseline.
 
-## 11. Công cụ phân tích hỗ trợ quyết định
+## 11. Analysis Tools to Support Decisions
 
-Với một JAR ứng dụng thông thường, có thể dùng các công cụ từ JDK đích:
+For an ordinary application JAR, run tools from the target JDK:
 
 ~~~shell
 jdeps --jdk-internals app.jar
 jdeprscan --release 25 --for-removal app.jar
 ~~~
 
-Đây là ví dụ tối thiểu; trong dự án có dependency, cấu hình classpath/module path đầy đủ theo yêu cầu công cụ.
+These are minimal examples; in projects with dependencies, supply complete classpath/module path flags as required by the tools.
 
-| Công cụ | Hỗ trợ việc gì | Giới hạn cần nhớ |
+| Tool | What It Helps With | Limits to Remember |
 |---|---|---|
-| `jdeps` | Xem dependency ở mức class/package, phát hiện dùng API nội bộ JDK | Không xác nhận mọi hành vi runtime hoặc mọi lời gọi reflection |
-| `jdeprscan` | Tìm việc sử dụng API Java SE bị deprecated, có thể lọc nhóm dự kiến loại bỏ | Không báo đầy đủ deprecation của thư viện bên ngoài |
-| Compiler JDK đích | Phát hiện lỗi source, chữ ký và API trong môi trường biên dịch đã chọn | Không kiểm chứng thay đổi nghiệp vụ hay toàn bộ JAR bắc cầu |
-| Test trên artifact phát hành | Quan sát các đường chạy thực tế được kiểm chứng | Độ tin cậy phụ thuộc phạm vi test và môi trường |
+| `jdeps` | Inspect class/package dependencies, flag internal JDK API usage | Does not verify all runtime behavior or reflective calls |
+| `jdeprscan` | Find deprecated Java SE APIs, optionally filtering for removal | Does not comprehensively report third-party deprecations |
+| Target JDK compiler | Catch source, signature, and API errors in chosen compile environment | Does not validate business logic changes or transitive JARs |
+| Tests on release artifact | Observe verified live execution paths | Confidence depends on test coverage and environment |
 
-Nguồn: [jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html), [jdeprscan](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeprscan.html).
+Sources: [jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html), [jdeprscan](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeprscan.html).
 
-Một cảnh báo giảm đi chưa chứng minh một yêu cầu nghiệp vụ được bảo toàn. Ngược lại, một lỗi nạp dependency có thể xảy ra trước khi tính năng mới của ứng dụng được thực thi. Ghi nhận cả class, module và nguyên nhân gốc khi chẩn đoán.
+Fewer compiler warnings do not prove business behavior stayed intact. Conversely, a dependency-loading failure can strike before new application code runs. Record class, module, and root cause when diagnosing.
 
-## 12. Tiêu chí nghiệm thu
+## 12. Acceptance Criteria
 
-Một lần chuyển từ JDK 22 sang nền đích của ví dụ cần có bằng chứng tương ứng:
+A migration from JDK 22 to the lesson's target baseline should provide matching evidence:
 
-| Tiêu chí | Bằng chứng nên có |
+| Criterion | Expected Evidence |
 |---|---|
-| Nền JDK có chính sách cập nhật phù hợp | Nhà phân phối, phiên bản và kênh cập nhật được ghi rõ |
-| Công cụ build phù hợp | Log cho thấy compiler/toolchain thực tế |
-| Source đã chuyển | Các điểm dùng preview có phương án và thay đổi cụ thể |
-| Không đánh đồng trạng thái tính năng | Bảng đối chiếu theo đúng nền đích |
-| Artifact không còn preview theo mục tiêu | Build và launch không cần cờ preview; dependency liên quan đã được kiểm tra |
-| Tính đúng đắn được giữ | Các kết quả nghiệp vụ và tình huống lỗi quan trọng đạt yêu cầu |
-| Context/tài nguyên được quản lý đúng | Scope, exception, timeout, hủy và close được kiểm chứng khi có sử dụng |
-| Dependency và agent phù hợp | Cả đóng gói lẫn các đường nạp muộn đã được xem xét |
-| Hiệu năng được đánh giá | Số đo và ngưỡng chấp nhận có điều kiện so sánh rõ ràng |
-| Runtime triển khai đúng | JAR/image thực tế chạy trên nền đã chọn |
-| Khôi phục có thể thực hiện | Artifact, runtime và cấu hình của phương án khôi phục tương thích |
+| Target JDK has suitable update policy | Distributor, version, and update channel documented |
+| Build tooling aligned | Logs show actual compiler/toolchain |
+| Source migrated | Preview usages have explicit plans and concrete edits |
+| Feature statuses not conflated | Comparison table verified against target baseline |
+| Artifact free of preview per goal | Builds and launches without preview flags; relevant dependencies checked |
+| Correctness preserved | Business outputs and critical failure scenarios pass |
+| Context/resources properly managed | Scopes, exceptions, timeouts, cancellation, and cleanup verified where used |
+| Dependencies and agents compatible | Both packaging and lazily loaded paths reviewed |
+| Performance evaluated | Metrics and acceptance thresholds have explicit comparison conditions |
+| Deployment runtime correct | Actual JAR/image runs on chosen baseline |
+| Rollback feasible | Artifact, runtime, and config in rollback bundle are compatible |
 
-Một ghi nhận hoàn tất nên mô tả cụ thể, chẳng hạn: “Dịch vụ được build và kiểm chứng trên JDK 25 của nhà phân phối đã chọn; ScopedValue và Gatherers dùng API chính thức; String Templates đã được thay theo từng mục đích; artifact phát hành không còn phụ thuộc preview”. Tránh chỉ ghi “đã nâng Java”, vì mô tả đó không cho biết những ràng buộc nào thực sự đã được xử lý.
+A completion note should be concrete, such as: “Service built and verified on JDK 25 from the chosen distribution; ScopedValue and Gatherers use permanent APIs; String Templates replaced per use case; release artifact has no remaining preview dependencies.” Avoid writing merely “upgraded Java”, which reveals nothing about which constraints were actually resolved.

@@ -1,14 +1,14 @@
-# I/O chặn và ảnh hưởng lên common pool trong Parallel Stream (Java 8+)
+# Blocking I/O and Its Impact on the Common Pool in Parallel Streams (Java 8+)
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and objectives
 
-**Parallel Stream** có thể chia dữ liệu thành nhiều phần để xử lý đồng thời. Khi các phần tử đòi hỏi nhiều tính toán CPU độc lập, điều này có thể đem lại lợi ích. Tuy nhiên, nếu mapper phải chờ **blocking I/O** như HTTP đồng bộ, truy vấn JDBC, đọc socket hoặc file chậm, thread chạy mapper bị giữ trong thời gian chờ. **parallel() không tự làm lời gọi I/O đồng bộ trở thành bất đồng bộ.**
+**Parallel Stream** can split data into multiple chunks for concurrent processing. When elements require substantial independent CPU computation, this can bring benefits. However, if the mapper must wait on **blocking I/O** such as synchronous HTTP, JDBC queries, slow socket or file reads, the thread running the mapper is held during the wait. **parallel() does not automatically turn synchronous I/O calls into asynchronous ones.**
 
-Trong cách thực thi phổ biến của JDK, Parallel Stream có thể dùng **ForkJoinPool.commonPool()**, pool chia sẻ giữa những thành phần trong JVM. Nếu nhiều worker bị giữ bởi I/O chặn, các tác vụ khác dùng chung pool có thể bị chậm, ngay cả khi chúng chỉ xử lý CPU.
+In common JDK implementations, Parallel Streams may use **ForkJoinPool.commonPool()**, a pool shared among components in the JVM. If many workers are held by blocking I/O, other tasks sharing the pool can slow down, even if they only do CPU processing.
 
-Sau bài này, bạn có thể giải thích cơ chế đó, xác định giới hạn của cơ chế bù worker, và chọn khi nào dùng stream tuần tự, executor riêng, API async hoặc virtual threads. Bài tập trung vào kiến thức hiện còn áp dụng trong Java hiện đại; tính năng chỉ có từ Java 21 được ghi rõ.
+After this lesson, you can explain that mechanism, identify the limits of worker compensation, and choose when to use sequential streams, dedicated executors, async APIs, or virtual threads. The lesson focuses on knowledge still applicable in modern Java; features available only from Java 21 are explicitly noted.
 
-## 2. Parallel Stream và common pool
+## 2. Parallel Streams and the common pool
 
 ~~~java
 int squares = java.util.stream.IntStream.rangeClosed(1, 4)
@@ -17,39 +17,39 @@ int squares = java.util.stream.IntStream.rangeClosed(1, 4)
         .sum(); // 30
 ~~~
 
-Ở ví dụ này, kết quả là **1 + 4 + 9 + 16 = 30**. Các phép bình phương độc lập và thuần CPU; phần mềm có thể chia việc rồi kết hợp kết quả.
+In this example, the result is **1 + 4 + 9 + 16 = 30**. The squaring operations are independent and pure CPU; the software can split work and combine results.
 
-**ForkJoinPool** là một ExecutorService tối ưu cho việc tách công việc thành các tác vụ nhỏ. Nó sử dụng **work stealing**: worker rảnh có thể lấy công việc từ worker khác. **ForkJoinPool.commonPool()** là pool dùng chung mà các thành phần trong cùng JVM có thể sử dụng.
+**ForkJoinPool** is an ExecutorService optimized for splitting work into small tasks. It uses **work stealing**: an idle worker can take work from another worker. **ForkJoinPool.commonPool()** is a shared pool that components within the same JVM can use.
 
 ~~~text
-                         Một JVM
-                            |
-       +--------------------+--------------------+
-       |                    |                    |
-  Parallel Stream     CompletableFuture      ForkJoinTask
-   thông thường        async mặc định       dùng pool chung
-       |                    |                    |
-       +--------------------+--------------------+
-                            |
-                   ForkJoinPool.commonPool()
-                            |
-                  Các worker được chia sẻ
+                         Single JVM
+                             |
+        +--------------------+--------------------+
+        |                    |                    |
+   Parallel Stream     CompletableFuture      ForkJoinTask
+    (typical)           default async       using common pool
+        |                    |                    |
+        +--------------------+--------------------+
+                             |
+                    ForkJoinPool.commonPool()
+                             |
+                       Shared workers
 ~~~
 
-Đây là **mô hình triển khai thường gặp**, không phải hợp đồng đảm bảo mọi parallel stream trong mọi ngữ cảnh sẽ chạy ở một pool cố định. **Stream.parallel() không nhận tham số Executor.** Không giả định tên worker, số lượng thread hoặc thứ tự chạy của lambda.
+This is a **common implementation model**, not a contract guaranteeing that every parallel stream in every context runs in a fixed pool. **Stream.parallel() does not take an Executor parameter.** Do not assume worker names, thread counts, or lambda execution order.
 
-**commonPool().getParallelism()** trả *target parallelism*, không phải số kết nối HTTP/JDBC hoặc mức request đồng thời an toàn. Giá trị này còn phụ thuộc tài nguyên CPU, cấu hình và môi trường JVM.
+**commonPool().getParallelism()** returns *target parallelism*, not HTTP/JDBC connection counts or safe concurrent request levels. This value also depends on CPU resources, configuration, and JVM environment.
 
-## 3. Phân biệt CPU-bound và I/O-bound
+## 3. Distinguishing CPU-bound vs. I/O-bound
 
-| Loại công việc | Thread làm gì? | Ví dụ | Cách tổ chức thường phù hợp |
+| Work type | What does the thread do? | Examples | Usually suitable organization |
 | --- | --- | --- | --- |
-| CPU-bound | Thực hiện phép tính | Tính toán độc lập, biến đổi dữ liệu thuần | Xem xét Parallel Stream sau benchmark |
-| Blocking I/O | Chờ nguồn ngoài hoàn tất | HTTP sync, JDBC, socket, file read chậm | Executor riêng hoặc virtual threads tùy ngữ cảnh |
-| I/O bất đồng bộ | API trả completion trong tương lai | HttpClient.sendAsync | Điều phối futures, timeout và mức đồng thời |
-| Workload hỗn hợp | Vừa chờ I/O vừa tính CPU | Tải dữ liệu rồi xử lý | Xác định giới hạn của từng pha |
+| CPU-bound | Performs computation | Independent math, pure data transformation | Consider Parallel Stream after benchmarking |
+| Blocking I/O | Waits for external source to complete | Sync HTTP, JDBC, sockets, slow file reads | Dedicated executor or virtual threads depending on context |
+| Asynchronous I/O | API returns future completion | HttpClient.sendAsync | Coordinate futures, timeouts, and concurrency level |
+| Mixed workload | Both waits on I/O and computes CPU | Load data then process | Define limits for each phase |
 
-Đoạn minh họa sau **không phải chương trình độc lập** vì repository và Item chỉ là ví dụ:
+The following illustrative snippet **is not a standalone program** because repository and Item are only examples:
 
 ~~~java
 List<Item> items = ids.parallelStream()
@@ -57,51 +57,51 @@ List<Item> items = ids.parallelStream()
         .collect(Collectors.toList());
 ~~~
 
-Nếu **findById** truy vấn DB đồng bộ, worker chạy mapper phải chờ. **Không được đồng nhất chạy song song với không chặn thread.**
+If **findById** runs a synchronous DB query, the worker executing the mapper must wait. **Do not equate running in parallel with non-blocking threads.**
 
-## 4. Điều gì xảy ra khi worker bị giữ bởi I/O?
+## 4. What happens when workers are held by I/O?
 
 ~~~text
-Worker A: [ HTTP call ] ...... chờ ....... [ tiếp tục ]
-Worker B: [ JDBC call ] ...... chờ ....... [ tiếp tục ]
-Worker C: [ socket ] ......... chờ ....... [ tiếp tục ]
+Worker A: [ HTTP call ] ...... waiting ...... [ resume ]
+Worker B: [ JDBC call ] ...... waiting ...... [ resume ]
+Worker C: [ socket ] ......... waiting ...... [ resume ]
                   |
-          Các tác vụ khác chờ worker
+          Other tasks wait for workers
 ~~~
 
-Khi nhiều worker bị giữ:
+When multiple workers are held:
 
-- **Thông lượng (throughput)** có thể giảm vì ít việc được hoàn thành mỗi giây.
-- **Độ trễ (latency)** tăng vì task khác có thể phải chờ.
-- **p95/p99** có thể xấu đi khi những lời gọi I/O chậm gây tắc nghẽn.
-- Những thành phần **không liên quan** dùng chung common pool có thể bị ảnh hưởng.
-- Nếu task đang chạy lại chờ một Future mà chính pool đó cần thực thi để hoàn tất, có nguy cơ thiếu tiến triển hoặc chờ kéo dài.
+- **Throughput** can drop because fewer tasks complete per second.
+- **Latency** increases because other tasks may have to wait.
+- **p95/p99** can degrade when slow I/O calls cause bottlenecks.
+- **Unrelated** components sharing the common pool can be affected.
+- If a running task waits on a Future that the same pool must execute to complete, there is a risk of lack of progress or prolonged waiting.
 
-Ví dụ hình dung: **12** công việc độc lập, mỗi việc giữ một worker **200 ms**, cùng lúc tối đa **4** việc. Nếu chia thành ba đợt hoàn hảo, bỏ qua overhead, tổng thời gian khoảng **3 × 200 ms = 600 ms**. Đây là **mô hình giả định**, không phải dự đoán số worker hoặc latency thực tế của ForkJoinPool.
+Visual example: **12** independent tasks, each holding a worker for **200 ms**, at most **4** concurrent. If split into three ideal waves, ignoring overhead, total time is about **3 × 200 ms = 600 ms**. This is a **hypothetical model**, not a prediction of real ForkJoinPool worker counts or latency.
 
-Blocking I/O trong Parallel Stream không đương nhiên gây deadlock hoặc luôn chậm hơn tuần tự. Vấn đề là mức sử dụng tài nguyên và khả năng cách ly khi tải tăng.
+Blocking I/O in a Parallel Stream does not automatically cause deadlock or always run slower than sequential. The issue is resource utilization and isolation under rising load.
 
-## 5. ForkJoinPool có tự động bù worker không?
+## 5. Does ForkJoinPool automatically compensate workers?
 
-ForkJoinPool có cơ chế hỗ trợ tiến triển của các tác vụ fork/join và API **ForkJoinPool.managedBlock(ManagedBlocker)**. Khi một lời gọi blocking được tích hợp đúng vào giao thức này, pool **có thể** bổ sung worker để duy trì mức song song trong giới hạn được phép.
+ForkJoinPool has mechanisms to support progress of fork/join tasks and the **ForkJoinPool.managedBlock(ManagedBlocker)** API. When a blocking call is properly integrated into this protocol, the pool **may** add spare workers to maintain parallelism within allowed limits.
 
-Nhưng tài liệu API nêu rõ: **không có bảo đảm bù worker khi gặp I/O hoặc đồng bộ không được quản lý**. Một lời gọi HTTP/JDBC đồng bộ hoặc **Thread.sleep** trong mapper không tự nhiên trở thành managed blocking.
+However, API documentation states clearly: **there is no guarantee of worker compensation for unmanaged I/O or synchronization**. A synchronous HTTP/JDBC call or **Thread.sleep** inside a mapper does not automatically become managed blocking.
 
 ~~~text
-Fork/join hoặc ManagedBlocker được phối hợp đúng
-    -> pool có thể bù worker
+Fork/join or properly coordinated ManagedBlocker
+    -> pool may compensate workers
 
-HTTP/JDBC/sleep chặn không được quản lý
-    -> không có bảo đảm tự bù đủ worker
+Unmanaged blocking HTTP/JDBC/sleep
+    -> no guarantee of compensating enough workers
 ~~~
 
-**ManagedBlocker** vẫn là API hiện hành. Nó có các phương thức **isReleasable()** và **block()** cần được triển khai đúng. Đây là công cụ chuyên sâu cho mã fork/join, không phải cách chữa mặc định cho mọi pipeline I/O. Với I/O của dịch vụ ngoài, việc chọn executor riêng hoặc API async thường minh bạch hơn.
+**ManagedBlocker** remains a current API. It has **isReleasable()** and **block()** methods that must be implemented properly. It is an advanced tool for fork/join code, not a default fix for all I/O pipelines. For external service I/O, choosing a dedicated executor or async API is usually clearer.
 
-## 6. Chương trình Java đầy đủ: mô phỏng I/O chặn
+## 6. Complete Java program: simulating blocking I/O
 
-Để chạy mà không phụ thuộc mạng hoặc DB, **Thread.sleep(40)** được dùng mô phỏng một thao tác phải chờ. Đây **không phải phép đo hiệu năng HTTP/JDBC**.
+To run without depending on network or DB, **Thread.sleep(40)** is used to simulate a waiting operation. This **is not an HTTP/JDBC performance measurement**.
 
-Tạo tệp **BlockingIoCommonPoolDemo.java**:
+Create file **BlockingIoCommonPoolDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -157,14 +157,14 @@ public class BlockingIoCommonPoolDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17+:
+Compile and run with Java 17+:
 
 ~~~bash
 javac BlockingIoCommonPoolDemo.java
 java BlockingIoCommonPoolDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 parallel stream: [item-1, item-2, item-3, item-4]
@@ -172,11 +172,11 @@ dedicated I/O: [item-1, item-2, item-3, item-4]
 CPU sum: 30
 ~~~
 
-Mẫu sử dụng API đã có từ Java 8; mã không dùng tính năng preview.
+The sample uses APIs available since Java 8; the code uses no preview features.
 
-## 7. Phân tích ví dụ: cùng kết quả, khác cách quản lý worker
+## 7. Analyzing the example: same result, different worker management
 
-### 7.1. Parallel Stream chứa thao tác chặn
+### 7.1. Parallel Stream containing a blocking operation
 
 ~~~java
 List<String> viaParallelStream = ids.parallelStream()
@@ -184,9 +184,9 @@ List<String> viaParallelStream = ids.parallelStream()
         .collect(Collectors.toList());
 ~~~
 
-Mỗi mapper đợi 40 ms. Trong cách thực thi dùng common pool, worker thực hiện mapper có thể bị giữ trong lúc chờ. Kết quả vẫn đúng: nguồn List có encounter order và **Collectors.toList()** giữ thứ tự phần tử. Nhưng **thứ tự hoàn tất của các mapper không nhất thiết bằng thứ tự input**.
+Each mapper waits 40 ms. In an implementation using the common pool, the worker executing the mapper can be held while waiting. The result is still right: the List source has an encounter order and **Collectors.toList()** preserves element order. However, **mapper completion order is not necessarily input order**.
 
-### 7.2. Tách tác vụ chờ sang ExecutorService riêng
+### 7.2. Separating waiting tasks onto a dedicated ExecutorService
 
 ~~~java
 ExecutorService ioExecutor = Executors.newFixedThreadPool(4);
@@ -197,7 +197,7 @@ List<CompletableFuture<String>> futures = ids.stream()
         .collect(Collectors.toList());
 ~~~
 
-**ids.stream()** chỉ gửi việc theo thứ tự, còn executor riêng quyết định việc nào chạy đồng thời. **Không cần parallelStream() để gửi task vào executor đã hỗ trợ concurrency.**
+**ids.stream()** simply submits work sequentially, while the dedicated executor decides what runs concurrently. **You do not need parallelStream() to submit tasks into an executor that already supports concurrency.**
 
 ~~~java
 List<String> results = futures.stream()
@@ -205,49 +205,49 @@ List<String> results = futures.stream()
         .collect(Collectors.toList());
 ~~~
 
-**join()** trong ví dụ gọi từ main thread; main chờ tương ứng từng future rồi lắp lại kết quả đúng thứ tự input. Các task hoàn thành theo thứ tự nào không ảnh hưởng List kết quả. **shutdown()** đóng quyền nhận tác vụ mới của executor sau khi các Future đã được join ở đường chạy thành công.
+**join()** in the example is called from the main thread; main waits for each future in turn and reassembles results in input order. Which order tasks complete in does not affect the resulting List. **shutdown()** closes the executor to new tasks after Futures have been joined on the success path.
 
-Điểm quan trọng là **kiểm soát được pool phục vụ I/O**, không phải chỉ thay đổi cú pháp Stream. Trong hệ thống thật cần timeout, cancellation, xử lý lỗi và vòng đời executor theo phạm vi ứng dụng.
+The key point is **controlling the pool serving I/O**, not just changing Stream syntax. In real systems you need timeouts, cancellation, error handling, and application-scoped executor lifecycles.
 
-**Giới hạn:** **Executors.newFixedThreadPool(4)** giới hạn số worker, nhưng mặc định hàng đợi có thể tăng rất lớn. Không nên submit hàng trăm nghìn I/O vào một executor rồi giữ toàn bộ futures không giới hạn. Áp dụng bounded queue, batching hoặc backpressure theo tài nguyên đích.
+**Limitation:** **Executors.newFixedThreadPool(4)** limits the worker count, yet by default its queue can grow very large. Do not submit hundreds of thousands of I/O tasks into an executor and hold all futures unboundedly. Apply bounded queues, batching, or backpressure matching the target resource.
 
-## 8. CompletableFuture mặc định có thể tiếp tục dùng common pool
+## 8. Default CompletableFuture may still use the common pool
 
 ~~~java
-// Dạng không chỉ định Executor:
+// Form without specifying Executor:
 CompletableFuture<String> first =
         CompletableFuture.supplyAsync(() -> simulatedIo(1));
 
-// Dạng chỉ định rõ Executor:
+// Form explicitly specifying Executor:
 CompletableFuture<String> second =
         CompletableFuture.supplyAsync(
                 () -> simulatedIo(1), ioExecutor);
 ~~~
 
-Đây là đoạn **minh họa**, đặt bên trong class có hàm simulatedIo và biến ioExecutor đang hoạt động.
+This is an **illustrative** snippet placed inside a class with an active simulatedIo method and ioExecutor variable.
 
-Các phương thức async của CompletableFuture không nhận Executor **thường chạy trên ForkJoinPool.commonPool()**; tài liệu API có ngoại lệ với một số cấu hình parallelism thấp. Vì vậy không coi đây là quy tắc tuyệt đối trong mọi môi trường. Nếu gọi **supplyAsync** để bọc I/O sync mà không truyền Executor, bạn có thể vẫn dùng tài nguyên chung với Parallel Stream.
+Async methods of CompletableFuture that do not accept an Executor **typically run on ForkJoinPool.commonPool()**; API documentation notes exceptions for certain low-parallelism configurations. Therefore, do not treat this as an absolute rule in every environment. If you call **supplyAsync** to wrap sync I/O without passing an Executor, you may still share resources with Parallel Streams.
 
-**Không tạo một pool mới cho mỗi phần tử hay mỗi HTTP request.** Pool riêng cần thuộc vòng đời một component, có giới hạn và đóng đúng thời điểm.
+**Do not create a new pool for every element or every HTTP request.** A dedicated pool should belong to a component's lifecycle, be bounded, and shut down at the proper time.
 
-## 9. Chọn công cụ theo loại công việc
+## 9. Choosing tools by work type
 
-| Nhu cầu | Gợi ý | Điều cần xác minh |
+| Need | Suggestion | What to verify |
 | --- | --- | --- |
-| Tính toán CPU độc lập, lượng việc đủ lớn | Parallel Stream | Tính kết hợp của reduction, benchmark |
-| Một số lời gọi I/O đơn giản, không cần đồng thời | Stream tuần tự hoặc vòng lặp | Tính dễ hiểu, timeout |
-| Nhiều I/O chặn, giới hạn platform threads | ExecutorService riêng + Future/CompletableFuture | Kích thước queue, lỗi, resource lifecycle |
-| HTTP client hỗ trợ non-blocking API | HttpClient.sendAsync | Giới hạn request và callback |
-| Nhiều tác vụ chờ I/O trên Java 21+ | Virtual threads | Khả năng mở rộng, connection limit, quota |
-| Fork/join có bước chặn chủ động quản lý | ManagedBlocker | Hợp đồng block/isReleasable |
+| Independent CPU computation, sufficiently large work | Parallel Stream | Associativity of reduction, benchmark |
+| A few simple I/O calls, no concurrency needed | Sequential Stream or loop | Readability, timeouts |
+| Lots of blocking I/O, bounded platform threads | Dedicated ExecutorService + Future/CompletableFuture | Queue size, errors, resource lifecycle |
+| HTTP client supporting non-blocking API | HttpClient.sendAsync | Request limits and callbacks |
+| Many I/O-waiting tasks on Java 21+ | Virtual threads | Scalability, connection limits, quotas |
+| Fork/join with actively managed blocking step | ManagedBlocker | block/isReleasable contract |
 
-Một Parallel Stream có I/O chặn không tự động sai; vấn đề chính là liệu nó dùng tài nguyên chung không kiểm soát và có đạt throughput/latency cần thiết dưới tải thực tế không.
+A Parallel Stream with blocking I/O is not automatically broken; the main issue is whether it uses shared resources uncontrollably and achieves required throughput/latency under real load.
 
-## 10. I/O bất đồng bộ: HttpClient.sendAsync từ Java 11
+## 10. Asynchronous I/O: HttpClient.sendAsync since Java 11
 
-**HttpClient.sendAsync(...)** trả **CompletableFuture<HttpResponse<T>>**, để thread gọi không phải đợi nguyên thời gian phản hồi.
+**HttpClient.sendAsync(...)** returns **CompletableFuture<HttpResponse<T>>**, so the calling thread does not have to block for the entire response time.
 
-Ví dụ minh họa (biến **uri** là một URI hợp lệ có sẵn, cần import **java.net.http**, **java.time.Duration**):
+Illustrative example (**uri** is an existing valid URI; requires importing **java.net.http** and **java.time.Duration**):
 
 ~~~java
 HttpClient client = HttpClient.newHttpClient();
@@ -262,28 +262,28 @@ CompletableFuture<String> body = client
         .thenApply(HttpResponse::body);
 ~~~
 
-Đây **không phải chương trình độc lập**. Trong ứng dụng thật phải kiểm tra endpoint, lỗi, timeout và giới hạn request. Không giả định **thenApply** luôn được chạy trên một thread riêng; executor/continuation phụ thuộc hợp đồng và cách gọi.
+This **is not a standalone program**. In real applications check endpoints, errors, timeouts, and request limits. Do not assume **thenApply** always runs on a separate thread; executor/continuation depends on contract and invocation.
 
-**CompletableFuture.allOf** có thể phối hợp nhiều future. Dùng **join/get** để đợi kết quả có thể vẫn chặn thread gọi. Không tạo phụ thuộc mà tất cả worker trên một pool đều đợi một task chưa được thực thi cũng bởi pool đó.
+**CompletableFuture.allOf** can coordinate multiple futures. Calling **join/get** to wait for results can still block the calling thread. Do not create dependencies where all workers in one pool wait on a task not yet executed by that very same pool.
 
-**orTimeout(...)** (Java 9+) có thể hoàn tất future bằng lỗi timeout; điều này **không mặc nhiên bảo đảm** lời gọi I/O nền đã được hủy. Timeout mạng và cancellation phải được cấu hình/kiểm tra ở API I/O thật.
+**orTimeout(...)** (Java 9+) can complete a future with a timeout error; this **does not automatically guarantee** the underlying I/O call has been cancelled. Network timeouts and cancellation must be configured/checked on the real I/O API.
 
-## 11. Virtual threads Java 21+: cách tổ chức I/O chặn hiện đại
+## 11. Java 21+ Virtual threads: modern way to organize blocking I/O
 
-**Virtual threads** là tính năng chính thức từ Java 21. Chúng là những thread nhẹ được JVM sắp lịch trên carrier threads (platform threads). Khi virtual thread thực hiện blocking operation được hỗ trợ, JVM thường có thể tạm dừng virtual thread và trả carrier cho công việc khác.
+**Virtual threads** are an official feature since Java 21. They are lightweight threads scheduled by the JVM onto carrier threads (platform threads). When a virtual thread executes a supported blocking operation, the JVM can typically park the virtual thread and return the carrier to other work.
 
-Virtual threads hữu ích với nhiều tác vụ **chủ yếu chờ I/O**. Chúng giúp tăng khả năng mở rộng/throughput mà không giữ một platform thread cho mỗi request đang đợi. **Chúng không làm một HTTP/SQL call đơn lẻ tự nhanh hơn.**
+Virtual threads are useful for many tasks that are **mostly waiting on I/O**. They help improve scalability/throughput without holding a platform thread for each waiting request. **They do not make a single HTTP/SQL call faster by itself.**
 
-Các nguyên tắc còn áp dụng:
+Principles that still apply:
 
-- Một virtual thread cho mỗi task, **không tạo fixed pool để tái sử dụng virtual threads** như platform threads.
-- Vẫn giới hạn kết nối DB, API quota, bộ nhớ, timeout và tác vụ in-flight.
-- Chúng không tự biến Parallel Stream thành một cơ chế I/O riêng.
-- Một số native/foreign blocking call có thể giữ carrier; quan sát theo JVM/thư viện được sử dụng.
+- One virtual thread per task; **do not create a fixed pool to reuse virtual threads** like platform threads.
+- Still bound DB connections, API quotas, memory, timeouts, and in-flight tasks.
+- They do not automatically turn Parallel Streams into a separate I/O mechanism.
+- Some native/foreign blocking calls may pin a carrier; observe according to the JVM/libraries used.
 
-### Mã Java 21+ chạy được
+### Runnable Java 21+ code
 
-Tạo tệp **VirtualIoDemo.java**:
+Create file **VirtualIoDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -320,7 +320,7 @@ public class VirtualIoDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 21 trở lên:
+Compile and run on JDK 21 or later:
 
 ~~~bash
 javac VirtualIoDemo.java
@@ -333,26 +333,26 @@ Stdout:
 virtual I/O: [item-1, item-2, item-3]
 ~~~
 
-Một virtual thread được tạo cho mỗi task. **Future.get()** ở main lấy kết quả theo thứ tự futures, dù thứ tự hoàn thành thực tế có thể khác. **try-with-resources** đóng executor theo hợp đồng hiện hành. Đây là mô phỏng wait bằng sleep, không chứng minh tốc độ mạng hay DB.
+One virtual thread is created per task. **Future.get()** in main retrieves results in futures order, even though actual completion order may differ. **try-with-resources** closes the executor under its current contract. This simulates waiting via sleep and does not prove network or DB speed.
 
-## 12. Concurrency, quota, queue và backpressure
+## 12. Concurrency, quotas, queues, and backpressure
 
-Giới hạn số worker **không đồng nghĩa** giới hạn số request an toàn. Một DB có thể chỉ cho phép một số kết nối, hoặc API có rate limit. Cần chú ý:
+Limiting worker count **does not mean** limiting requests to a safe level. A DB may allow only a certain number of connections, or an API may have rate limits. Pay attention to:
 
-1. Số connection của JDBC/HTTP client và thời gian chờ lấy connection.
-2. Quota/rate limit và số request đang bay (in-flight).
-3. Kích thước hàng đợi; pool platform threads cố định vẫn có thể xếp hàng quá nhiều việc.
-4. Timeout, retry/backoff, cancellation và chính sách khi phụ thuộc bị lỗi.
-5. Bộ nhớ cho request/response/future, khi một đợt lớn chưa hoàn tất.
-6. Vòng đời executor và cơ chế đóng ứng dụng.
+1. JDBC/HTTP client connection counts and connection wait times.
+2. Quotas/rate limits and in-flight request counts.
+3. Queue size; fixed platform thread pools can still queue too much work.
+4. Timeouts, retry/backoff, cancellation, and policies when dependencies fail.
+5. Memory for requests/responses/futures when a large batch is unfinished.
+6. Executor lifecycle and application shutdown mechanism.
 
-**ThreadPoolExecutor** có thể dùng hàng đợi hữu hạn và rejection policy theo nhu cầu. Với virtual threads, dùng giới hạn resource như connection pool hoặc **Semaphore** khi chưa có giới hạn tương ứng; nhớ release trong finally và xử lý interruption. Không cần cố giới hạn virtual threads theo kiểu fixed platform thread pool.
+**ThreadPoolExecutor** can use bounded queues and rejection policies as needed. With virtual threads, use resource limits such as connection pools or **Semaphore** when no corresponding limit exists; remember to release in finally and handle interruption. No need to try limiting virtual threads like a fixed platform thread pool.
 
-## 13. Timeout và xử lý lỗi khi đang chờ
+## 13. Timeouts and error handling while waiting
 
-Khi gọi I/O chặn cần quy định timeout ở tầng HTTP/DB/socket. **Future.join()** có thể ném **CompletionException** khi task lỗi; không giả định tất cả thành công. **Future.cancel()** hoặc timeout ở future không chắc hủy được mọi I/O nền.
+When making blocking I/O calls, specify timeouts at the HTTP/DB/socket layer. **Future.join()** can throw **CompletionException** when a task fails; do not assume all succeed. **Future.cancel()** or future timeouts are not guaranteed to cancel all underlying I/O.
 
-Đoạn trong chương trình chạy được xử lý interrupt như sau:
+The runnable program snippet handles interrupts as follows:
 
 ~~~java
 static String simulatedIo(int id) {
@@ -366,34 +366,34 @@ static String simulatedIo(int id) {
 }
 ~~~
 
-Khi bắt InterruptedException, phương thức khôi phục interrupted flag rồi chuyển lỗi. Đây là ví dụ về cách không nuốt interruption; chính sách lỗi của ứng dụng phải rõ ràng. Không dùng **Thread.sleep** trong production chỉ để mong điều tiết tốc độ: hãy thiết kế limiter/backpressure.
+When catching InterruptedException, the method restores the interrupted flag and then rethrows an error. This is an example of not swallowing interruption; the application's error policy must be explicit. Do not use **Thread.sleep** in production hoping to throttle speed: design proper limiters/backpressure.
 
-## 14. Sai lầm phổ biến
+## 14. Common mistakes
 
-- **Giả định parallel() mở một thread cho mỗi phần tử:** Stream chỉ chọn chế độ xử lý song song; số worker và lịch chạy không được hứa trước.
-- **Bọc I/O sync bằng supplyAsync mà không truyền Executor:** có thể vẫn tranh common pool.
-- **Chờ Future ngay trong các worker mà kết quả Future phụ thuộc cùng pool:** có thể làm tăng độ trễ hoặc thiếu tiến triển.
-- **Chỉnh java.util.concurrent.ForkJoinPool.common.parallelism như cách chữa chung:** thay đổi phạm vi JVM, ảnh hưởng các thành phần khác và không loại bỏ bản chất I/O chặn.
-- **Dựa vào việc chạy Parallel Stream trong một ForkJoinPool tùy chỉnh để coi đã chọn được pool theo hợp đồng:** Stream.parallel() không cung cấp Executor parameter; chọn API có overload Executor nếu cần kiểm soát rõ ràng.
-- **Gọi shutdown() hoặc shutdownNow() để tắt commonPool:** theo API, những lời gọi đó không làm common pool dừng; chỉ đóng executor do mình sở hữu.
-- **Ghi biến mutable dùng chung từ map/forEach:** nguy cơ race; lambda nên stateless và non-interfering.
-- **Tin thứ tự log của lambda là thứ tự dữ liệu:** execution order có thể khác encounter order; List kết quả từ ordered Stream với collector phù hợp vẫn có thể giữ thứ tự.
-- **Tin virtual threads xóa bỏ connection/rate limits:** không; chúng chủ yếu giảm chi phí chờ platform threads.
+- **Assuming parallel() opens one thread per element:** Stream only selects parallel mode; worker counts and scheduling are not promised in advance.
+- **Wrapping sync I/O with supplyAsync without passing an Executor:** may still contend for the common pool.
+- **Waiting on a Future inside workers whose Future depends on the same pool:** can raise latency or cause lack of progress.
+- **Tuning java.util.concurrent.ForkJoinPool.common.parallelism as a general fix:** changes JVM-wide scope, affects other components, and does not eliminate the blocking nature of I/O.
+- **Relying on running a Parallel Stream inside a custom ForkJoinPool as choosing the pool by contract:** Stream.parallel() provides no Executor parameter; pick APIs with Executor overloads when explicit control is needed.
+- **Calling shutdown() or shutdownNow() to stop commonPool:** per API, those calls do not stop the common pool; only shut down executors you own.
+- **Writing shared mutable variables from map/forEach:** race risk; lambdas should be stateless and non-interfering.
+- **Believing lambda log order is data order:** execution order may differ from encounter order; the resulting List from an ordered Stream with a proper collector can still preserve order.
+- **Believing virtual threads remove connection/rate limits:** no; they mainly reduce the cost of waiting on platform threads.
 
-## 15. Quan sát và kiểm chứng dưới tải thực
+## 15. Observing and verifying under real load
 
-CPU thấp không có nghĩa hệ thống không bị nghẽn I/O. Nên quan sát:
+Low CPU does not mean the system is not I/O-bottlenecked. Observe:
 
-| Tín hiệu | Cách sử dụng |
+| Signal | How to use |
 | --- | --- |
-| Latency p95/p99 | Kiểm tra độ trễ phần đuôi khi dependency chậm |
-| Throughput và queue depth | Xem công việc có bị dồn không |
-| HTTP/JDBC latency, connection saturation | Tìm điểm nghẽn dịch vụ ngoài |
-| Thread dump/stack trace | Xác định worker đang chặn tại API nào |
-| Active/queued commonPool estimates | Quan sát sức tải pool và hàng đợi |
-| Số future còn chờ, memory/GC | Phát hiện tạo quá nhiều công việc cùng lúc |
+| Latency p95/p99 | Inspect tail latency when dependencies slow down |
+| Throughput and queue depth | See if work is piling up |
+| HTTP/JDBC latency, connection saturation | Find external service bottlenecks |
+| Thread dumps/stack traces | Identify which API workers are blocking on |
+| Active/queued commonPool estimates | Observe pool load and queue status |
+| Pending future counts, memory/GC | Detect creating too many concurrent tasks |
 
-Có thể đọc số liệu tức thời qua API:
+Instantaneous metrics can be read via API:
 
 ~~~java
 ForkJoinPool pool = ForkJoinPool.commonPool();
@@ -403,47 +403,47 @@ int active = pool.getActiveThreadCount();
 int queued = pool.getQueuedSubmissionCount();
 ~~~
 
-Đây là **đoạn minh họa** cần import java.util.concurrent.ForkJoinPool, đặt trong method/class. Các con số mang tính tức thời/ước lượng, không có stdout cố định.
+This is an **illustrative snippet** requiring java.util.concurrent.ForkJoinPool, placed inside a method/class. Numbers are instantaneous/estimates and have no fixed stdout.
 
-Dùng Java Flight Recorder (JFR), thread dump, tracing, profiler và metric của client để tìm vị trí chờ. Hãy benchmark cùng dữ liệu, timeout và dịch vụ test với những phương án sequential, parallelStream, executor riêng, API async, virtual threads (nếu có JDK 21+). Đo error rate, throughput, p95/p99 và kiểm tra tính đúng. **Một lần chạy bốn phần tử không đủ để quyết định tối ưu production.**
+Use Java Flight Recorder (JFR), thread dumps, tracing, profilers, and client metrics to find where waiting occurs. Benchmark with the same data, timeouts, and test services across sequential, parallelStream, dedicated executors, async APIs, and virtual threads (if JDK 21+ is available). Measure error rate, throughput, p95/p99, and verify correctness. **A single four-element run is not enough to decide production optimizations.**
 
-## 16. Luyện tập và giải đáp
+## 16. Practice and answers
 
-**Câu 1.** Vì sao Parallel Stream đọc HTTP đồng bộ có thể làm tác vụ CPU khác chậm?
+**Question 1.** Why can a Parallel Stream performing synchronous HTTP reads slow down other CPU tasks?
 
-**Đáp án:** Một số worker có thể đợi HTTP. Nếu worker đó thuộc common pool, tác vụ khác dùng chung pool có thể phải chờ. ForkJoinPool không bảo đảm bù worker cho unmanaged blocking I/O.
+**Answer:** Some workers may wait on HTTP. If those workers belong to the common pool, other tasks sharing the pool may have to wait. ForkJoinPool does not guarantee worker compensation for unmanaged blocking I/O.
 
-**Câu 2.** Chỉ đổi sang CompletableFuture.supplyAsync mà không chỉ định Executor đã cách ly I/O chưa?
+**Question 2.** Does simply switching to CompletableFuture.supplyAsync without specifying an Executor isolate I/O?
 
-**Đáp án:** Chưa chắc; async mặc định thường dùng common pool. Nếu cần cách ly, chọn overload truyền executor riêng hoặc mô hình async/virtual threads phù hợp.
+**Answer:** Not necessarily; default async typically uses the common pool. If isolation is needed, choose the overload passing a dedicated executor or an appropriate async/virtual-thread model.
 
-**Câu 3.** Fixed thread pool có 4 worker đã giới hạn mọi công việc đang chờ về tối đa 4 chưa?
+**Question 3.** Does a fixed thread pool with 4 workers limit all pending work to at most 4?
 
-**Đáp án:** Chưa. Số worker đang chạy là bốn, nhưng hàng đợi có thể tăng lớn. Cần bounded queue, batching hoặc backpressure.
+**Answer:** No. Running workers are four, but the queue can grow large. Bounded queues, batching, or backpressure are needed.
 
-**Câu 4.** Có 12 việc chờ 200 ms, mỗi đợt tối đa 4 việc, trong mô hình lý tưởng mất bao lâu?
+**Question 4.** There are 12 tasks waiting 200 ms each, at most 4 per wave; in an ideal model, how long does it take?
 
-**Đáp án:** Ba đợt, **600 ms**, bỏ qua overhead. Đây không phải dự đoán runtime thực.
+**Answer:** Three waves, **600 ms**, ignoring overhead. This is not a real runtime prediction.
 
-**Câu 5.** Virtual threads có tăng tốc một lần truy vấn SQL không?
+**Question 5.** Do virtual threads speed up a single SQL query?
 
-**Đáp án:** Không tự động. Chúng cho phép phục vụ nhiều tác vụ chủ yếu chờ I/O mà không giữ một platform thread riêng cho mỗi task; SQL và DB connection vẫn có giới hạn.
+**Answer:** Not automatically. They allow serving many I/O-waiting tasks without holding a dedicated platform thread per task; SQL and DB connections still have limits.
 
-**Câu 6.** Timeout của CompletableFuture có chắc hủy socket operation không?
+**Question 6.** Is a CompletableFuture timeout guaranteed to cancel a socket operation?
 
-**Đáp án:** Không. Phải thiết kế timeout và cancellation theo hợp đồng HTTP/JDBC/socket thực tế.
+**Answer:** No. Timeouts and cancellation must be designed per real HTTP/JDBC/socket contracts.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-1. **Parallel Stream hợp với CPU-bound độc lập** khi có đủ việc và đã benchmark.
-2. **I/O chặn có thể giữ worker của common pool**, gây nhiễu tới công việc khác dùng chung tài nguyên.
-3. **ForkJoinPool không bảo đảm tự bù worker cho unmanaged blocking I/O**; ManagedBlocker là cơ chế chuyên sâu.
-4. **CompletableFuture async mặc định thường dùng common pool**; truyền executor nếu cần tách workload chờ.
-5. **HttpClient.sendAsync Java 11+** và **virtual threads Java 21+** là các cách tiếp cận hiện hành tùy nhu cầu.
-6. **Virtual threads giúp mở rộng workload chờ**, không thay thế connection limits, quota, timeout và backpressure.
-7. Đánh giá bằng tính đúng, throughput, latency p95/p99 và tài nguyên thực; không suy ra hiệu suất chỉ từ demo.
+1. **Parallel Streams suit independent CPU-bound work** when there is enough work and benchmarks confirm it.
+2. **Blocking I/O can hold common pool workers**, interfering with other work sharing the resource.
+3. **ForkJoinPool does not guarantee automatic worker compensation for unmanaged blocking I/O**; ManagedBlocker is a specialized mechanism.
+4. **Default async CompletableFuture typically uses the common pool**; pass an executor if waiting workloads need isolation.
+5. **HttpClient.sendAsync (Java 11+)** and **virtual threads (Java 21+)** are current approaches depending on needs.
+6. **Virtual threads help scale waiting workloads**, not replace connection limits, quotas, timeouts, and backpressure.
+7. Evaluate by correctness, throughput, p95/p99 latency, and real resources; do not infer performance solely from demos.
 
-### Tài liệu Java chính thức còn áp dụng
+### Still-applicable official Java documentation
 
 - ForkJoinPool: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
 - CompletableFuture: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html

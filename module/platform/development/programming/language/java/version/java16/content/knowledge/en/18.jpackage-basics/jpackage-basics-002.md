@@ -1,38 +1,38 @@
-# Phân biệt JAR, runtime image, application image và native installer
+# Distinguishing JAR, Runtime Image, Application Image, and Native Installer
 
-Khi phân phối một ứng dụng Java, bốn loại artifact thường được nhắc đến là **JAR**, **runtime image**, **application image** và **native installer**. Chúng liên quan với nhau nhưng giải quyết các nhu cầu khác nhau: JAR chứa ứng dụng, runtime image chứa môi trường chạy Java, application image kết hợp ứng dụng với runtime và launcher, còn native installer đóng gói application image theo cách cài đặt quen thuộc của hệ điều hành.
+When distributing a Java application, four types of artifacts are commonly mentioned: **JAR**, **runtime image**, **application image**, and **native installer**. They are related but solve different needs: a JAR contains the application, a runtime image contains the Java execution environment, an application image combines the application with a runtime and launcher, and a native installer packages the application image in a familiar installation format for the operating system.
 
-Hiểu rõ sự khác nhau giúp chọn đúng đầu ra cho từng tình huống. Nếu chỉ cần chia sẻ thư viện hoặc ứng dụng Java cho môi trường đã có Java, JAR thường là đủ. Nếu muốn người dùng chạy ứng dụng mà không cài Java riêng, cần runtime đi kèm. Nếu muốn có launcher riêng, application image phù hợp; nếu cần cài đặt, shortcut và gỡ cài đặt theo hệ điều hành, hãy tạo native installer bằng `jpackage`.
+Understanding the differences clearly helps you choose the right output for each scenario. If you only need to share a library or Java application for an environment that already has Java, a JAR is usually sufficient. If you want users to run the application without installing Java separately, a bundled runtime is required. If you want a dedicated launcher, an application image fits; if you need installation, shortcuts, and uninstallation integrated with the operating system, create a native installer with `jpackage`.
 
-Bài học thuộc chương **jpackage cơ bản** của module **JAVA_VERSION_JAVA16**. Các khái niệm dựa trên `jpackage` chính thức từ Java 16 và tài liệu đóng gói của JDK hiện đại. Trọng tâm là phân biệt artifact và cách chúng kết hợp, không dựa vào cấu trúc file nội bộ có thể thay đổi giữa các nền tảng.
+This lesson belongs to the **jpackage Basics** chapter of the **JAVA_VERSION_JAVA16** module. The concepts are based on the official `jpackage` tool from Java 16 and modern JDK packaging documentation. The focus is on distinguishing the artifacts and how they fit together, rather than relying on internal file structures that may vary across platforms.
 
-## 1. Bốn artifact giải quyết bốn nhu cầu
+## 1. Four Artifacts Solving Four Needs
 
-| Artifact | Chứa gì? | Có Java runtime đi kèm? | Mục đích chính |
+| Artifact | What Does It Contain? | Bundled Java Runtime? | Primary Purpose |
 | --- | --- | :---: | --- |
-| JAR | Bytecode, metadata, tài nguyên và có thể cả dependency | Không | Phân phối ứng dụng hoặc thư viện Java |
-| Runtime image | Java runtime và các module được chọn | Chính là runtime | Cung cấp môi trường chạy Java |
-| Application image | Launcher, payload ứng dụng và runtime image | Có, theo cấu hình đóng gói thông thường | Phân phối ứng dụng dạng thư mục tự chạy |
-| Native installer | Gói cài đặt chứa application image và metadata cài đặt | Thông thường có, thông qua application image | Cài đặt, tích hợp và gỡ cài đặt theo hệ điều hành |
+| JAR | Bytecode, metadata, resources, and possibly dependencies | No | Distributing a Java application or library |
+| Runtime image | Java runtime and selected modules | It is the runtime | Providing a Java execution environment |
+| Application image | Launcher, application payload, and runtime image | Yes, under typical packaging configuration | Distributing an application as a self-running directory |
+| Native installer | Installation package containing the application image and installer metadata | Usually yes, via the application image | Installing, integrating, and uninstalling per OS conventions |
 
-Có thể hình dung mối quan hệ như sau:
+You can visualize the relationships as follows:
 
 ```mermaid
 flowchart TD
-    A["JAR hoặc module ứng dụng"] --> C["jpackage"]
-    B["Runtime image từ jlink"] --> C
+    A["Application JAR or modules"] --> C["jpackage"]
+    B["Runtime image from jlink"] --> C
     C --> D["Application image"]
     D --> E["Native installer"]
-    F["jpackage tự gọi jlink nếu không truyền runtime image"] --> B
+    F["jpackage invokes jlink automatically if no runtime image is passed"] --> B
 ```
 
-Đây là luồng khái niệm. Khi gọi `jpackage` trực tiếp để tạo installer, công cụ có thể tạo runtime và application image trong cùng một lần chạy; bạn không bắt buộc phải tạo thủ công từng bước.
+This is a conceptual flow. When invoking `jpackage` directly to create an installer, the tool can create the runtime and application image in the same run; you are not required to create each step manually.
 
-## 2. JAR: artifact chứa ứng dụng Java
+## 2. JAR: The Artifact Containing the Java Application
 
-JAR (Java ARchive) là file archive dùng để đóng gói class, resource, metadata và đôi khi cả dependency của ứng dụng. Về bản chất, JAR không phải Java runtime và không tự cung cấp JVM để chạy bytecode.
+A JAR (Java ARchive) is an archive file used to package classes, resources, metadata, and sometimes application dependencies. By itself, a JAR is not a Java runtime and does not provide a JVM to execute bytecode.
 
-Một JAR ứng dụng đơn giản có thể có cấu trúc:
+A simple application JAR might have the structure:
 
 ```text
 hello-app.jar
@@ -45,284 +45,284 @@ hello-app.jar
     application.properties
 ```
 
-Nếu manifest khai báo `Main-Class`, có thể chạy JAR bằng:
+If the manifest declares `Main-Class`, the JAR can be run with:
 
 ```bash
 java -jar hello-app.jar
 ```
 
-Lệnh trên cần một Java runtime tương thích trên máy chạy. Nếu JAR không có `Main-Class`, hoặc ứng dụng cần dependency ngoài chưa được đưa vào classpath/module path, không thể mặc định chạy nó bằng `java -jar` đơn giản.
+That command requires a compatible Java runtime on the host machine. If the JAR does not have a `Main-Class`, or if the application needs external dependencies that have not been placed on the classpath/module path, it cannot be assumed to run simply with `java -jar`.
 
-JAR có thể là:
+A JAR can be:
 
-- **JAR thư viện:** cung cấp class và resource để ứng dụng khác sử dụng.
-- **Executable JAR:** có điểm vào ứng dụng, thường khai báo `Main-Class` trong manifest.
-- **Modular JAR:** có `module-info.class` và được sử dụng như một module trên module path.
-- **JAR gộp dependency:** đóng gói thêm thư viện cần thiết theo cách build của dự án.
+- **Library JAR:** provides classes and resources for another application to use.
+- **Executable JAR:** has an application entry point, typically declared via `Main-Class` in the manifest.
+- **Modular JAR:** includes `module-info.class` and is used as a module on the module path.
+- **Fat/shaded JAR (JAR with bundled dependencies):** packages additional required libraries depending on the project's build setup.
 
-Ưu điểm của JAR là gọn, dễ lưu trữ và có tính di động cao giữa các môi trường Java tương thích. Giới hạn là người nhận cần tự chuẩn bị runtime, dependency và cách khởi chạy phù hợp.
+The advantages of a JAR are compactness, easy storage, and high portability across compatible Java environments. Its limitation is that the recipient must prepare the runtime, dependencies, and appropriate launch command themselves.
 
-## 3. Runtime image: môi trường chạy Java được chọn module
+## 3. Runtime Image: A Java Execution Environment with Selected Modules
 
-Runtime image là một cây thư mục chứa Java runtime và các module cần thiết để chạy ứng dụng. Công cụ `jlink` tạo runtime image từ các module của JDK:
+A runtime image is a directory tree containing a Java runtime and the modules required to run an application. The `jlink` tool creates a runtime image from JDK modules:
 
 ```bash
 jlink --add-modules java.base,java.logging --output build/runtime
 ```
 
-Runtime image không chứa JAR ứng dụng. Nó chỉ cung cấp môi trường chạy; muốn chạy ứng dụng, vẫn phải đưa JAR hoặc module ứng dụng vào lệnh khởi chạy.
+A runtime image does not contain the application JAR. It only provides the execution environment; to run an application, you still must supply the application JAR or modules in the launch command.
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ```powershell
 build\runtime\bin\java.exe -jar hello-app.jar
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 build/runtime/bin/java -jar hello-app.jar
 ```
 
-Runtime image thường nhỏ hơn một JDK đầy đủ vì chỉ chứa các module đã chọn và thành phần runtime cần thiết. Runtime image được tạo bằng `jlink` không mặc nhiên có `javac`, `javadoc`, `jshell` hay toàn bộ công cụ phát triển. Không nên xem nó như một bản JDK thay thế cho môi trường build.
+A runtime image is usually smaller than a full JDK because it contains only the selected modules and required runtime components. A runtime image created by `jlink` does not by default include `javac`, `javadoc`, `jshell`, or the full suite of development tools. It should not be treated as a JDK replacement for a build environment.
 
-### Runtime image có phụ thuộc nền tảng không?
+### Is a Runtime Image Platform-Dependent?
 
-Có. Runtime image được tạo cho hệ điều hành và kiến trúc cụ thể. Runtime image tạo trên Windows x64 không phải runtime image có thể đem chạy nguyên trạng trên macOS ARM64.
+Yes. A runtime image is created for a specific operating system and architecture. A runtime image built on Windows x64 is not a runtime image you can take and run as-is on macOS ARM64.
 
-Runtime image có thể được tái sử dụng cho nhiều ứng dụng nếu các ứng dụng tương thích với cùng runtime và tập module. Đây là lựa chọn hữu ích khi đội phát triển muốn quản lý runtime riêng, kiểm soát module hoặc dùng một phiên bản Java cụ thể.
+A runtime image can be reused across multiple applications if those applications are compatible with the same runtime and set of modules. This is a useful choice when a development team wants to manage a shared runtime, control included modules, or standardize on a specific Java version.
 
-### `jpackage` tạo runtime như thế nào?
+### How Does `jpackage` Create a Runtime?
 
-Nếu không truyền `--runtime-image`, `jpackage` gọi `jlink` để tạo runtime cho ứng dụng. Với ứng dụng modular, runtime được tạo từ module chính và các dependency bắc cầu của nó. Với ứng dụng non-modular gồm JAR, `jpackage` sử dụng tập module JDK mặc định dành cho ứng dụng class path, có thể không nhỏ bằng runtime được tối ưu từ một đồ thị module tường minh.
+If `--runtime-image` is not passed, `jpackage` invokes `jlink` to create a runtime for the application. For modular applications, the runtime is built from the main module and its transitive dependencies. For non-modular applications consisting of JARs, `jpackage` uses the default set of JDK modules for classpath applications, which may not be as small as a runtime optimized from an explicit module graph.
 
-Có thể bổ sung module bằng `--add-modules`. Nếu đã tự tạo runtime bằng `jlink`, truyền nó cho `jpackage` qua `--runtime-image`.
+You can add modules using `--add-modules`. If you have already created a runtime yourself with `jlink`, pass it to `jpackage` via `--runtime-image`.
 
-## 4. Application image: ứng dụng cùng launcher và runtime
+## 4. Application Image: Application Together with Launcher and Runtime
 
-Application image là thư mục ứng dụng do `jpackage` tạo. Nó kết hợp:
+An application image is the application directory generated by `jpackage`. It combines:
 
-- Launcher để khởi động ứng dụng.
-- Payload ứng dụng, chẳng hạn JAR, module, cấu hình và resource.
-- Java runtime image.
-- Cấu hình launcher và metadata cần thiết.
+- A launcher to start the application.
+- The application payload, such as JARs, modules, configuration, and resources.
+- A Java runtime image.
+- Necessary launcher configuration and metadata.
 
-Ví dụ tạo application image từ executable JAR:
+Example creating an application image from an executable JAR:
 
 ```bash
 jpackage --type app-image --name Notes --input build/input --main-jar notes.jar --main-class com.example.Main --dest build/dist
 ```
 
-Thư mục `build/input` chứa `notes.jar` và các file ứng dụng cần đóng gói. Application image được tạo trong thư mục đích với tên ứng dụng.
+The `build/input` directory contains `notes.jar` and the application files to be packaged. The application image is created inside the destination directory under the application name.
 
-Sau khi tạo, chạy launcher do `jpackage` sinh ra. Đường dẫn launcher khác nhau theo nền tảng; ví dụ trên Windows thường có file `.exe`, trên Linux có launcher trong thư mục `bin`, còn macOS sử dụng application bundle `.app`.
+After creation, run the launcher generated by `jpackage`. The launcher path varies by platform; for example, on Windows there is typically an `.exe` file, on Linux there is a launcher inside the `bin` directory, and macOS uses a `.app` application bundle.
 
-Application image có thể được kiểm thử trước khi tạo installer. Bạn cũng có thể phân phối application image như một thư mục hoặc archive phù hợp với hệ điều hành đích. Người dùng chạy launcher từ image và không cần cài một Java runtime riêng.
+An application image can be tested before creating an installer. You can also distribute the application image as a directory or an archive appropriate for the target operating system. Users run the launcher from the image without needing to install a separate Java runtime.
 
-Tuy nhiên, application image không phải native installer:
+However, an application image is not a native installer:
 
-- Nó không tự thực hiện quy trình cài đặt của hệ điều hành.
-- Nó không mặc nhiên đăng ký shortcut, menu, file association hoặc quy trình gỡ cài đặt như một installer.
-- Nó vẫn gắn với nền tảng và kiến trúc đã đóng gói.
+- It does not perform an operating system installation process on its own.
+- It does not automatically register shortcuts, menus, file associations, or an uninstallation workflow like an installer does.
+- It remains tied to the platform and architecture it was packaged for.
 
-Không nên phụ thuộc vào tên hoặc vị trí mọi file nội bộ trong application image. Tài liệu JDK xem một số file trong cấu trúc image là chi tiết triển khai có thể thay đổi; hãy khởi chạy bằng launcher được tạo và dùng các tùy chọn công khai của `jpackage`.
+Do not rely on the names or locations of all internal files inside an application image. JDK documentation considers parts of the image layout to be implementation details subject to change; launch via the generated launcher and use the public options of `jpackage`.
 
-## 5. Native installer: bộ cài đặt theo hệ điều hành
+## 5. Native Installer: Operating System Installation Package
 
-Native installer là gói cài đặt có định dạng mà hệ điều hành hoặc hệ sinh thái package tương ứng nhận biết. `jpackage` có thể tạo installer từ ứng dụng và runtime, hoặc từ một application image đã có.
+A native installer is an installation package in a format recognized by the corresponding operating system or package ecosystem. `jpackage` can create an installer from an application and runtime, or from an existing application image.
 
-Các định dạng phổ biến:
+Common formats:
 
-| Nền tảng | Định dạng installer/package |
+| Platform | Installer/Package Format |
 | --- | --- |
 | Windows | `msi`, `exe` |
-| macOS | `pkg`, `dmg` (`dmg` có thể chứa application bundle `.app`) |
+| macOS | `pkg`, `dmg` (`dmg` can contain a `.app` application bundle) |
 | Linux | `deb`, `rpm` |
 
-Native installer thường cung cấp trải nghiệm cài đặt và gỡ cài đặt quen thuộc. Tùy nền tảng và tùy chọn đóng gói, có thể cấu hình thư mục cài đặt, shortcut, menu, file association, metadata nhà phát hành và ký gói.
+Native installers generally provide a familiar installation and uninstallation experience. Depending on the platform and packaging options, you can configure the installation directory, shortcuts, menus, file associations, publisher metadata, and package signing.
 
-Ví dụ tạo MSI từ application image trên Windows:
+Example creating an MSI from an application image on Windows:
 
 ```powershell
 jpackage --type msi --name Notes --app-image build\dist\Notes --dest build\installers --app-version 1.0.0
 ```
 
-Ở đây, `--app-image` chỉ định application image đã được tạo và kiểm thử. `jpackage` đóng gói image đó thành MSI.
+Here, `--app-image` specifies an application image that has already been built and tested. `jpackage` packages that image into an MSI.
 
-Native installer không đồng nghĩa với việc biên dịch mã Java thành mã máy riêng. Ứng dụng vẫn chạy trên Java runtime được đóng gói; installer chỉ cung cấp hình thức phân phối và cài đặt phù hợp với hệ điều hành.
+A native installer does not mean compiling Java code into native machine code. The application still runs on the bundled Java runtime; the installer simply provides a distribution and installation format suitable for the operating system.
 
-## 6. So sánh chi tiết theo vòng đời chạy ứng dụng
+## 6. Detailed Comparison Across the Application Lifecycle
 
-| Tiêu chí | JAR | Runtime image | Application image | Native installer |
+| Criterion | JAR | Runtime Image | Application Image | Native Installer |
 | --- | --- | --- | --- | --- |
-| Chứa bytecode ứng dụng | Có | Không | Có, trong payload | Có, thông qua application image |
-| Chứa Java runtime | Không | Có | Có theo cấu hình thông thường | Thông thường có thông qua application image |
-| Có launcher riêng | Không mặc định | Có lệnh `java` của runtime | Có launcher ứng dụng | Cài launcher từ application image |
-| Cần Java cài riêng trên máy người dùng | Có, nếu chỉ phân phối JAR | Không cần JDK riêng để chạy runtime image, nhưng vẫn cần ứng dụng | Không cần runtime riêng | Không cần runtime riêng nếu runtime được đóng gói |
-| Có quy trình cài/gỡ của OS | Không | Không | Không | Có, theo định dạng package |
-| Có tính di động giữa OS | Cao ở mức bytecode, nếu runtime tương thích | Không | Không | Không |
-| Dùng khi | Phát hành thư viện hoặc ứng dụng cho môi trường Java sẵn có | Tự quản lý runtime hoặc dùng chung runtime | Phát hành ứng dụng dạng thư mục tự chạy | Phân phối ứng dụng qua bộ cài đặt |
+| Contains application bytecode | Yes | No | Yes, in payload | Yes, via the application image |
+| Contains Java runtime | No | Yes | Yes under typical configuration | Usually yes via the application image |
+| Has dedicated launcher | Not by default | Has runtime's `java` command | Has application launcher | Installs launcher from the application image |
+| Requires separate Java installed on user's machine | Yes, if distributing only the JAR | No separate JDK needed to run the runtime image, but still needs the application | No separate runtime needed | No separate runtime needed if runtime is bundled |
+| Has OS install/uninstall workflow | No | No | No | Yes, per package format |
+| Portable across OSes | High at the bytecode level, if runtime is compatible | No | No | No |
+| Use when | Releasing a library or app for an existing Java environment | Managing a custom runtime or sharing a runtime | Releasing an app as a self-running directory | Distributing an app via an installer |
 
-Lưu ý: runtime image có thể chạy nhiều ứng dụng bằng cách truyền JAR/module tương ứng cho lệnh `java` bên trong image. Nó không tự chứa các ứng dụng đó.
+Note: a runtime image can run multiple applications by passing the corresponding JAR/module to the `java` command inside the image. It does not inherently contain those applications.
 
-## 7. Từ JAR đến application image
+## 7. From JAR to Application Image
 
-Với ứng dụng non-modular, có thể đóng gói JAR trực tiếp:
+For non-modular applications, you can package the JAR directly:
 
 ```bash
 jpackage --type app-image --name Notes --input build/input --main-jar notes.jar --main-class com.example.Main --dest build/dist
 ```
 
-Trong quy trình này:
+In this workflow:
 
-1. `notes.jar` là payload ứng dụng.
-2. `jpackage` đọc các file trong `--input`.
-3. Nếu không truyền `--runtime-image`, `jpackage` dùng `jlink` để tạo runtime.
-4. Công cụ tạo launcher và application image.
+1. `notes.jar` is the application payload.
+2. `jpackage` reads the files in `--input`.
+3. If `--runtime-image` is not passed, `jpackage` uses `jlink` to create the runtime.
+4. The tool generates the launcher and application image.
 
-Nếu JAR là modular, dùng `--module-path` và `--module` thay cho `--main-jar`:
+If the JAR is modular, use `--module-path` and `--module` instead of `--main-jar`:
 
 ```bash
 jpackage --type app-image --name Notes --module-path build/mods --module com.example.notes/com.example.Main --dest build/dist
 ```
 
-Không truyền đồng thời `--main-jar` và `--module`; hai tùy chọn này đại diện cho hai cách chỉ định điểm vào ứng dụng.
+Do not pass `--main-jar` and `--module` together; these two options represent two different ways of specifying the application entry point.
 
-## 8. Từ runtime image tùy chỉnh đến application image
+## 8. From Custom Runtime Image to Application Image
 
-Nếu muốn tự chọn module runtime, tạo runtime bằng `jlink` trước:
+If you want to select runtime modules yourself, create the runtime with `jlink` first:
 
 ```powershell
 jlink --module-path "$env:JAVA_HOME\jmods;build\mods" --add-modules com.example.notes --output build\runtime
 ```
 
-Sau đó truyền runtime vào `jpackage`:
+Then pass the runtime into `jpackage`:
 
 ```powershell
 jpackage --type app-image --name Notes --module-path build\mods --module com.example.notes/com.example.Main --runtime-image build\runtime --dest build\dist
 ```
 
-`--runtime-image` phải trỏ tới runtime image đã được tạo cho nền tảng đích. Khi đã truyền runtime riêng, `jpackage` dùng runtime đó thay vì tự gọi `jlink` để tạo một runtime mới.
+`--runtime-image` must point to a runtime image already built for the target platform. When a custom runtime is supplied, `jpackage` uses that runtime instead of calling `jlink` to create a new one.
 
-## 9. Tạo installer trực tiếp hay qua application image?
+## 9. Creating an Installer Directly vs. via an Application Image
 
-Có hai quy trình đều hợp lệ:
+Both workflows are valid:
 
-| Quy trình | Cách thực hiện | Khi phù hợp |
+| Workflow | How It Works | When Appropriate |
 | --- | --- | --- |
-| Tạo installer trực tiếp | Gọi `jpackage` với JAR/module và `--type msi`, `--type deb`, v.v. | Muốn đóng gói nhanh, không cần chỉnh sửa image trung gian |
-| Tạo image rồi tạo installer | Chạy `--type app-image`, kiểm thử hoặc chỉnh sửa image, sau đó chạy với `--app-image` | Muốn kiểm tra launcher/runtime hoặc bổ sung resource trước khi tạo installer |
+| Create installer directly | Invoke `jpackage` with JAR/modules and `--type msi`, `--type deb`, etc. | Want fast packaging without modifying an intermediate image |
+| Create image then create installer | Run `--type app-image`, test or customize the image, then run with `--app-image` | Want to verify launcher/runtime or add resources before building the installer |
 
-Ví dụ tạo installer trực tiếp từ JAR trên Windows:
+Example creating an installer directly from a JAR on Windows:
 
 ```powershell
 jpackage --type msi --name Notes --input build\input --main-jar notes.jar --main-class com.example.Main --dest build\installers
 ```
 
-Ví dụ tạo installer từ application image:
+Example creating an installer from an application image:
 
 ```powershell
 jpackage --type msi --name Notes --app-image build\dist\Notes --dest build\installers
 ```
 
-Trong cả hai trường hợp, đầu ra MSI là package để cài đặt. Khác biệt là ở quy trình thứ hai, bạn có thể kiểm thử application image trước và có cơ hội chỉnh sửa image theo nhu cầu được hỗ trợ.
+In both cases, the MSI output is an installable package. The difference is that in the second workflow, you can test the application image first and have the opportunity to adjust the image in supported ways.
 
-Khi dùng `--app-image`, không truyền lại `--input`, `--main-jar`, `--module` hoặc `--runtime-image` trong cùng lệnh tạo package. Các tùy chọn này thuộc quy trình tạo application image từ ứng dụng và runtime đầu vào.
+When using `--app-image`, do not pass `--input`, `--main-jar`, `--module`, or `--runtime-image` again in the same package creation command. Those options belong to the workflow for creating an application image from application and runtime inputs.
 
-## 10. Lưu ý về runtime image từ JDK 25 trở lên
+## 10. Notes on Runtime Images from JDK 25 Onward
 
-Runtime image do `jpackage` tạo không phải bản JDK đầy đủ. Tài liệu Oracle nêu runtime image này không chứa debug symbols, các lệnh phát triển JDK thông thường, man pages và `src.zip`.
+The runtime image generated by `jpackage` is not a full JDK. Oracle documentation notes that this runtime image does not contain debug symbols, typical JDK development commands, man pages, or `src.zip`.
 
-Một thay đổi quan trọng: từ JDK 25, runtime image do `jpackage` tạo không còn tự động bao gồm service bindings như các bản trước đó. Nếu ứng dụng phụ thuộc vào provider được tìm thấy qua `ServiceLoader` và cơ chế service binding, cần cân nhắc thêm `--bind-services` cho `jlink`.
+An important change: starting in JDK 25, runtime images created by `jpackage` no longer automatically include service bindings as in earlier releases. If an application relies on providers discovered via `ServiceLoader` and service binding, consider adding `--bind-services` for `jlink`.
 
-Ví dụ:
+Example:
 
 ```powershell
 jpackage --type app-image --name ServiceApp --input build\input --main-jar service-app.jar --main-class com.example.Main --jlink-options "--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services" --dest build\dist
 ```
 
-Khi tự đặt `--jlink-options`, cần liệt kê cả các tùy chọn mặc định muốn giữ cùng `--bind-services`. Chỉ bật service binding khi ứng dụng cần; sau đóng gói, hãy kiểm thử chức năng tải provider trên runtime thực tế.
+When setting `--jlink-options` yourself, you must list all default options you want to keep along with `--bind-services`. Only enable service binding when the application requires it; after packaging, test provider loading on the actual runtime.
 
-## 11. Build theo nền tảng đích
+## 11. Building on the Target Platform
 
-JAR bytecode có tính di động cao giữa các môi trường Java tương thích. Runtime image, application image và native installer lại gắn với hệ điều hành và kiến trúc đích.
+JAR bytecode is highly portable across compatible Java environments. Runtime images, application images, and native installers are tied to the target operating system and architecture.
 
-`jpackage` không hỗ trợ tạo native installer chéo nền tảng. Muốn phát hành cho nhiều hệ điều hành, chạy đóng gói trên từng nền tảng:
+`jpackage` does not support cross-platform creation of native installers. To release for multiple operating systems, run packaging on each platform:
 
-| Nền tảng phát hành | Nền tảng build package |
+| Target Release Platform | Package Build Platform |
 | --- | --- |
 | Windows | Windows |
 | macOS | macOS |
 | Linux | Linux |
 
-Ví dụ, không thể tạo MSI Windows bằng cách chạy `jpackage` trên Linux. Pipeline phát hành đa nền tảng nên có job build riêng cho Windows, macOS và Linux, sử dụng JDK và công cụ hệ thống tương ứng.
+For example, you cannot create a Windows MSI by running `jpackage` on Linux. A cross-platform release pipeline should have separate build jobs for Windows, macOS, and Linux, using the corresponding JDK and system tools.
 
-## 12. Chọn artifact theo nhu cầu
+## 12. Choosing an Artifact by Need
 
-| Nhu cầu | Artifact phù hợp | Lý do |
+| Need | Suitable Artifact | Reason |
 | --- | --- | --- |
-| Phát hành thư viện Java cho dự án khác | JAR | Dễ thêm vào dependency hoặc module path |
-| Gửi ứng dụng cho máy đã cài Java tương thích | Executable JAR | Người nhận có thể chạy bằng `java -jar` |
-| Cần runtime tùy chỉnh cho môi trường riêng | Runtime image | Chủ động chọn module và phiên bản runtime |
-| Phân phối ứng dụng thành thư mục tự chạy, không yêu cầu người dùng cài Java | Application image | Có launcher, ứng dụng và runtime |
-| Muốn cài đặt, shortcut, gỡ cài đặt theo hệ điều hành | Native installer | Tích hợp với cơ chế package của nền tảng |
-| Cần kiểm thử runtime/launcher trước khi đóng gói | Application image | Có thể chạy thử trước khi tạo installer |
+| Releasing a Java library for other projects | JAR | Easy to add to dependencies or module path |
+| Sending an application to machines with compatible Java installed | Executable JAR | Recipients can run it with `java -jar` |
+| Needing a custom runtime for a dedicated environment | Runtime image | Proactive control over modules and runtime version |
+| Distributing an app as a self-running directory without requiring users to install Java | Application image | Contains launcher, application, and runtime |
+| Wanting OS-integrated installation, shortcuts, and uninstallation | Native installer | Integrates with the platform's packaging mechanism |
+| Needing to test runtime/launcher before packaging | Application image | Can be run and tested before building the installer |
 
-Không phải ứng dụng nào cũng cần cả bốn artifact được phát hành riêng. Một ứng dụng desktop cho người dùng cuối thường chỉ cần native installer hoặc application image. Một thư viện Java thường chỉ cần JAR. Runtime image thường là thành phần trung gian hoặc artifact được quản lý riêng khi có yêu cầu vận hành cụ thể.
+Not every application needs all four artifacts released separately. An end-user desktop application typically only needs a native installer or an application image. A Java library usually only needs a JAR. A runtime image is typically an intermediate component or an artifact managed separately when specific operational requirements apply.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**Cho rằng JAR đã bao gồm Java runtime**
+**Assuming a JAR already includes a Java runtime**
 
-JAR chứa ứng dụng và tài nguyên. Máy chạy vẫn cần một Java runtime tương thích, trừ khi JAR được đặt trong một application image có runtime riêng.
+A JAR contains the application and resources. The host machine still needs a compatible Java runtime, unless the JAR is placed inside an application image with its own runtime.
 
-**Cho rằng runtime image đã chứa ứng dụng**
+**Assuming a runtime image already contains the application**
 
-Runtime image cung cấp môi trường chạy Java. Muốn chạy ứng dụng, cần truyền JAR hoặc module cho lệnh `java` bên trong runtime đó.
+A runtime image provides the Java execution environment. To run the application, you must pass the JAR or module to the `java` command inside that runtime.
 
-**Cho rằng application image là installer**
+**Assuming an application image is an installer**
 
-Application image là thư mục ứng dụng tự chạy. Native installer mới là gói cài đặt theo định dạng hệ điều hành.
+An application image is a self-running application directory. A native installer is the installation package in the operating system's format.
 
-**Cho rằng native installer biến Java thành chương trình native không cần JVM**
+**Assuming a native installer turns Java into a native program without a JVM**
 
-Installer đóng gói ứng dụng cùng runtime và tạo trải nghiệm cài đặt. Ứng dụng vẫn chạy trên Java runtime đi kèm.
+An installer packages the application together with a runtime and provides an installation experience. The application still runs on the bundled Java runtime.
 
-**Cho rằng mọi artifact đều dùng được trên mọi hệ điều hành**
+**Assuming every artifact works on every operating system**
 
-JAR có tính di động ở mức bytecode. Runtime image, application image và native installer cần được tạo cho nền tảng đích.
+JARs are portable at the bytecode level. Runtime images, application images, and native installers must be created for the target platform.
 
-**Cho rằng runtime image là JDK đầy đủ**
+**Assuming a runtime image is a full JDK**
 
-Runtime image được tạo để chạy ứng dụng, không phải môi trường phát triển. Các công cụ như `javac` và `javadoc` không có trong runtime image thông thường do `jpackage` tạo.
+A runtime image is created to run applications, not as a development environment. Tools like `javac` and `javadoc` are not present in a typical runtime image generated by `jpackage`.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Một nhóm phát triển có ứng dụng `inventory.jar`, muốn phân phối cho người dùng Windows không cài Java. Họ cũng muốn có MSI để cài đặt và gỡ cài đặt.
+A development team has an application `inventory.jar` and wants to distribute it to Windows users who do not have Java installed. They also want an MSI for installation and uninstallation.
 
-Hãy trả lời:
+Answer the following:
 
-1. `inventory.jar` đã chứa Java runtime chưa?
-2. Nếu chỉ có runtime image, có thể chạy ứng dụng mà không cung cấp JAR/module không?
-3. Artifact nào có launcher, payload ứng dụng và runtime?
-4. Artifact nào cung cấp quy trình cài đặt Windows?
-5. Có thể tạo MSI từ application image đã kiểm thử bằng tùy chọn nào?
-6. Nếu muốn phát hành cùng ứng dụng cho macOS, có thể dùng lại nguyên application image Windows không?
+1. Does `inventory.jar` already contain a Java runtime?
+2. If you only have a runtime image, can you run the application without providing the JAR/module?
+3. Which artifact contains the launcher, application payload, and runtime?
+4. Which artifact provides the Windows installation workflow?
+5. Which option lets you create an MSI from a tested application image?
+6. If they want to release the same application for macOS, can they reuse the Windows application image directly?
 
-**Đáp án:**
+**Answers:**
 
-1. Chưa. JAR chứa mã ứng dụng và tài nguyên, không chứa runtime.
-2. Không. Runtime image chỉ cung cấp môi trường chạy; cần có ứng dụng.
+1. No. A JAR contains application code and resources, not a runtime.
+2. No. A runtime image only provides the execution environment; the application is still required.
 3. Application image.
-4. Native installer, ví dụ MSI.
-5. Dùng `jpackage --type msi --app-image <application-image>`.
-6. Không. Cần tạo application image và package riêng trên macOS.
+4. Native installer, such as MSI.
+5. Use `jpackage --type msi --app-image <application-image>`.
+6. No. A separate application image and package must be built on macOS.
 
-## Ghi nhớ
+## Key Takeaways
 
-**JAR chứa ứng dụng; runtime image chứa môi trường Java; application image kết hợp ứng dụng, launcher và runtime; native installer đóng gói application image theo định dạng cài đặt của hệ điều hành.** `jpackage` có thể tạo application image hoặc installer trực tiếp, và dùng `jlink` để tạo runtime nếu bạn không cung cấp `--runtime-image`. Hãy chọn artifact theo cách người dùng sẽ chạy hoặc cài đặt ứng dụng, kiểm thử trên nền tảng đích và quản lý cập nhật runtime đi kèm.
+**A JAR contains the application; a runtime image contains the Java environment; an application image combines the application, launcher, and runtime; a native installer packages the application image in the operating system's installation format.** `jpackage` can create an application image or installer directly, and uses `jlink` to build a runtime if you do not supply `--runtime-image`. Choose the artifact based on how users will run or install the application, test on the target platform, and manage updates to the bundled runtime.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)
 - [Oracle Java SE 26 — The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)

@@ -1,54 +1,54 @@
-# `ClassTransform` và giữ lại phần tử không cần sửa
+# `ClassTransform` and Preserving Unmodified Elements
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `ClassTransform` xử lý các phần tử của một class file như thế nào.
-- Giữ nguyên phần tử không thuộc phạm vi biến đổi bằng `builder.with(element)`.
-- Nhận biết vì sao không thực hiện thao tác nào trong một transform đồng nghĩa với loại bỏ phần tử.
-- Chọn helper như `transformingMethods`, `transformingMethodBodies`, `dropping` và `andThen` để giảm mã lặp.
-- Viết một phép biến đổi chỉ tác động đến phương thức hoặc instruction được chọn.
-- Kiểm tra class file đầu ra và cân nhắc các attribute khi cấu trúc class thay đổi.
+- Explain how `ClassTransform` processes the elements of a class file.
+- Preserve elements outside the scope of transformation using `builder.with(element)`.
+- Recognize why taking no action in a transform is equivalent to dropping the element.
+- Choose helpers such as `transformingMethods`, `transformingMethodBodies`, `dropping`, and `andThen` to reduce boilerplate.
+- Write a transformation that affects only selected methods or instructions.
+- Verify the output class file and consider attributes when the class structure changes.
 
-## Trạng thái Class-File API trong Java hiện đại
+## Status of the Class-File API in Modern Java
 
-Class-File API nằm trong package `java.lang.classfile`, cung cấp API chuẩn để đọc, tạo và biến đổi file `.class`. API này được giới thiệu dưới dạng preview trong JDK 22 qua JEP 457, preview lần thứ hai trong JDK 23 qua JEP 466 và trở thành API ổn định trong JDK 24 qua JEP 484.
+The Class-File API resides in the `java.lang.classfile` package, providing a standard API to read, generate, and transform `.class` files. This API was introduced as a preview in JDK 22 via JEP 457, previewed a second time in JDK 23 via JEP 466, and became a stable API in JDK 24 via JEP 484.
 
-`ClassTransform`, `CodeTransform`, `MethodTransform`, `FieldTransform` và `ClassFile.transformClass(...)` đều thuộc API ổn định từ JDK 24. Trên JDK 24 trở lên, không cần `--enable-preview` hoặc `--add-exports` để sử dụng chúng. Các ví dụ trong bài dùng API Java SE 27 hiện hành.
+`ClassTransform`, `CodeTransform`, `MethodTransform`, `FieldTransform`, and `ClassFile.transformClass(...)` are all part of the stable API as of JDK 24. On JDK 24 and later, neither `--enable-preview` nor `--add-exports` is needed to use them. The examples in this lesson use the current Java SE 27 API.
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---|---|
-| JDK 22 | JEP 457 | Preview lần đầu. |
-| JDK 23 | JEP 466 | Preview lần thứ hai. |
-| JDK 24 trở đi | JEP 484 | API ổn định trong `java.base`. |
+| JDK 22 | JEP 457 | First preview. |
+| JDK 23 | JEP 466 | Second preview. |
+| JDK 24 onward | JEP 484 | Stable API in `java.base`. |
 
-Vì API đã thay đổi trong giai đoạn preview, không sao chép nguyên các ví dụ JDK 22 hoặc 23 mà chưa kiểm tra chữ ký hiện hành. Khi viết mã mới, dùng `java.lang.classfile` của JDK 24+.
+Because the API evolved during its preview period, do not copy JDK 22 or 23 examples verbatim without checking current signatures. When writing new code, use `java.lang.classfile` from JDK 24+.
 
-## `ClassTransform` làm việc với những phần tử nào?
+## What Elements Does `ClassTransform` Work With?
 
-Một class file gồm nhiều phần tử: access flags, superclass, interfaces, fields, methods và các attributes. Mỗi method lại chứa các phần tử như access flags, descriptor, attributes và `CodeAttribute`; bên trong code có instruction, label, exception handler và thông tin debug.
+A class file consists of many elements: access flags, superclass, interfaces, fields, methods, and attributes. Each method in turn contains elements such as access flags, a descriptor, attributes, and a `CodeAttribute`; inside the code are instructions, labels, exception handlers, and debug information.
 
-Class-File API biểu diễn các phần tử đó qua các model như `ClassModel`, `MethodModel` và `CodeModel`. `ClassTransform` nhận từng `ClassElement` cùng một `ClassBuilder`. Transform quyết định phần tử đó sẽ được đưa vào class file mới, thay bằng nội dung khác hay bị loại bỏ.
+The Class-File API represents these elements through models such as `ClassModel`, `MethodModel`, and `CodeModel`. `ClassTransform` receives each `ClassElement` along with a `ClassBuilder`. The transform decides whether that element will be emitted into the new class file, replaced with different content, or dropped.
 
 ```mermaid
 flowchart TD
-    A[ClassModel đầu vào] --> B[ClassTransform]
-    B --> C{Phần tử cần sửa?}
-    C -->|Không| D[builder.with element]
-    C -->|Có| E[Phát phần tử mới vào builder]
-    C -->|Cần loại bỏ| F[Không phát phần tử]
+    A[Input ClassModel] --> B[ClassTransform]
+    B --> C{Element needs modification?}
+    C -->|No| D[builder.with element]
+    C -->|Yes| E[Emit new element to builder]
+    C -->|Should be dropped| F[Emit no element]
     D --> G[ClassBuilder]
     E --> G
     F --> G
-    G --> H[Class file mới]
+    G --> H[New class file]
 ```
 
-Một điểm rất quan trọng của API là **transform tự viết không tự động giữ lại phần tử**. Với mỗi phần tử được chuyển đến `accept(builder, element)`, nếu không muốn thay đổi thì phải gọi `builder.with(element)`. Nếu không có thao tác nào với builder, phần tử đó bị loại khỏi kết quả.
+A crucial detail of the API is that **a custom transform does not automatically retain elements**. For each element passed to `accept(builder, element)`, if you do not want to modify it, you must call `builder.with(element)`. If no operation is performed on the builder, that element is omitted from the result.
 
-## Quy tắc quan trọng: không sửa thì phải `builder.with(element)`
+## The Key Rule: If Not Modifying, Call `builder.with(element)`
 
-`ClassTransform` là functional interface. Vì vậy, có thể viết bằng lambda:
+`ClassTransform` is a functional interface. Therefore, it can be written as a lambda:
 
 ```java
 ClassTransform keepAll = (builder, element) -> {
@@ -56,29 +56,29 @@ ClassTransform keepAll = (builder, element) -> {
 };
 ```
 
-Đây là một transform không làm thay đổi các phần tử. API cũng cung cấp sẵn `ClassTransform.ACCEPT_ALL` cho mục đích này:
+This is a transform that leaves elements unchanged. The API also provides `ClassTransform.ACCEPT_ALL` for this purpose:
 
 ```java
 ClassTransform keepAll = ClassTransform.ACCEPT_ALL;
 ```
 
-So sánh hai cách xử lý:
+Compare the two behaviors:
 
 ```java
-// Giữ nguyên phần tử trong class file mới.
+// Keep the element unchanged in the new class file.
 ClassTransform keep = (builder, element) -> builder.with(element);
 
-// Không phát phần tử vào builder: phần tử sẽ bị loại bỏ.
+// Do not emit the element to the builder: the element will be dropped.
 ClassTransform drop = (builder, element) -> {
-    // Không gọi builder.with(element) và không tạo phần tử thay thế.
+    // Do not call builder.with(element) and do not emit a replacement.
 };
 ```
 
-Đừng nhầm việc không ném exception với việc giữ nguyên dữ liệu. Trong một transform, chỉ các phần tử được gửi vào builder mới xuất hiện trong kết quả. Khi thay một phần tử, transform phải phát phần tử thay thế và chỉ phát một lần nếu muốn thay thế đúng một-một.
+Do not confuse not throwing an exception with preserving data. Inside a transform, only elements sent to the builder appear in the output. When replacing an element, the transform must emit the replacement element—and emit it only once if a strict one-to-one replacement is intended.
 
-## Ví dụ: chỉ loại bỏ một method và giữ nguyên phần còn lại
+## Example: Removing Only One Method While Keeping the Rest
 
-Giả sử cần loại bỏ method có tên `legacyEntry` khỏi một class. Tất cả fields, attributes, methods khác và các phần tử class còn lại phải được giữ nguyên:
+Suppose you need to remove the method named `legacyEntry` from a class. All fields, attributes, other methods, and remaining class elements must be preserved:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -89,10 +89,10 @@ import java.lang.classfile.MethodModel;
 ClassTransform removeLegacyEntry = (builder, element) -> {
     if (element instanceof MethodModel method
             && method.methodName().stringValue().equals("legacyEntry")) {
-        return; // Không gửi method này vào builder: loại bỏ nó.
+        return; // Do not pass this method to the builder: drop it.
     }
 
-    builder.with(element); // Giữ mọi phần tử khác.
+    builder.with(element); // Keep all other elements.
 };
 
 ClassFile classFile = ClassFile.of();
@@ -100,24 +100,24 @@ ClassModel model = classFile.parse(inputPath);
 byte[] output = classFile.transformClass(model, removeLegacyEntry);
 ```
 
-Đây là ví dụ minh họa phần lõi của transform; `inputPath` là `Path` trỏ đến file `.class` cần xử lý. Điều kiện kiểm tra method name chỉ là tiêu chí lựa chọn. Trước khi loại bỏ một method trong ứng dụng thật, cần xác nhận không còn code, reflection, framework hoặc thư viện nào phụ thuộc vào method đó. Nếu còn caller, class vẫn có thể được ghi ra nhưng ứng dụng có thể gặp `NoSuchMethodError` khi liên kết hoặc chạy.
+This example illustrates the core transform mechanism; `inputPath` is a `Path` pointing to the `.class` file to process. Checking the method name is merely the selection criterion. Before removing a method in a real application, confirm that no code, reflection, framework, or library still depends on it. If callers still exist, the class can still be written out, but the application may encounter `NoSuchMethodError` during linking or execution.
 
-Điều kiện `return` chỉ bỏ qua đúng phần tử `MethodModel` đang xét. Với mọi phần tử khác, `builder.with(element)` đưa chúng vào class file mới. Nếu bỏ dòng này, các fields, attributes và methods không khớp điều kiện cũng sẽ bị loại bỏ.
+The `return` statement skips only the `MethodModel` currently being inspected. For every other element, `builder.with(element)` places it into the new class file. If you omit that line, fields, attributes, and non-matching methods will also be dropped.
 
-## Biến đổi có chọn lọc bằng các helper có sẵn
+## Selective Transformation with Built-in Helpers
 
-Trong thực tế, thường chỉ cần thay đổi một phần nhỏ của class file. Các helper của `ClassTransform` đã tự chuyển tiếp phần không nằm trong phạm vi biến đổi đến builder.
+In practice, you often only need to change a small part of a class file. The helpers on `ClassTransform` already forward elements outside the transformation scope to the builder automatically.
 
-| Helper | Phạm vi tác động | Phần được tự động chuyển tiếp |
+| Helper | Scope of Effect | Automatically Forwarded |
 |---|---|---|
-| `transformingFields(FieldTransform)` | Các `FieldModel`. | Các phần tử class khác. |
-| `transformingMethods(MethodTransform)` | Các `MethodModel`. | Các phần tử class khác. |
-| `transformingMethods(filter, transform)` | Chỉ các method khớp predicate. | Method không khớp và các phần tử class khác. |
-| `transformingMethodBodies(CodeTransform)` | Code body của các method có code. | Phần tử class và method không thuộc code body. |
-| `transformingMethodBodies(filter, transform)` | Code body của các method khớp predicate. | Method không khớp và các phần tử class khác. |
-| `dropping(filter)` | Các phần tử khớp predicate bị loại. | Phần tử không khớp được giữ lại. |
+| `transformingFields(FieldTransform)` | `FieldModel` elements. | Other class elements. |
+| `transformingMethods(MethodTransform)` | `MethodModel` elements. | Other class elements. |
+| `transformingMethods(filter, transform)` | Only methods matching the predicate. | Non-matching methods and other class elements. |
+| `transformingMethodBodies(CodeTransform)` | Code bodies of methods that have code. | Class elements and method elements outside the code body. |
+| `transformingMethodBodies(filter, transform)` | Code bodies of methods matching the predicate. | Non-matching methods and other class elements. |
+| `dropping(filter)` | Elements matching the predicate are dropped. | Non-matching elements are kept. |
 
-Ví dụ dùng `dropping` để loại bỏ một method có tên `legacyEntry`:
+Example using `dropping` to remove a method named `legacyEntry`:
 
 ```java
 ClassTransform removeLegacyEntry = ClassTransform.dropping(
@@ -126,13 +126,13 @@ ClassTransform removeLegacyEntry = ClassTransform.dropping(
 );
 ```
 
-Helper này giữ các phần tử không khớp điều kiện. Khi viết lambda thủ công, phải tự gọi `builder.with(element)` cho nhánh cần giữ; khi dùng helper có sẵn, hành vi chuyển tiếp đã được thực hiện bởi helper.
+This helper keeps elements that do not match the condition. When writing a manual lambda, you must call `builder.with(element)` yourself for the branch to keep; when using a built-in helper, forwarding is already handled by the helper.
 
-## Ví dụ thực tế: thay lời gọi static trong một method
+## Practical Example: Redirecting a Static Call in a Method
 
-Giả sử class `Client` có method `callFoo()` gọi method static trong `com.example.Foo`. Cần chuyển lời gọi đó sang `com.example.Bar`, trong khi giữ nguyên tất cả instruction khác, các method khác và metadata của class.
+Suppose the class `Client` has a method `callFoo()` that invokes a static method in `com.example.Foo`. You need to redirect that call to `com.example.Bar`, while preserving all other instructions, other methods, and class metadata.
 
-Đầu tiên, viết một `CodeTransform` xử lý luồng `CodeElement`:
+First, write a `CodeTransform` that processes the stream of `CodeElement` items:
 
 ```java
 import java.lang.classfile.CodeTransform;
@@ -155,14 +155,14 @@ CodeTransform redirectFooCalls = (builder, element) -> {
             call.isInterface()
         );
     } else {
-        builder.with(element); // Giữ instruction hoặc code element khác.
+        builder.with(element); // Keep other instructions or code elements.
     }
 };
 ```
 
-Nhánh thay thế phát một lời gọi `invokestatic` mới với owner là `Bar`, giữ nguyên tên method, method descriptor và thông tin owner là interface hay class. Nhánh còn lại gọi `builder.with(element)`, nên các instruction không khớp, label, exception handler và code element khác tiếp tục được đưa vào code mới.
+The replacement branch emits a new `invokestatic` call whose owner is `Bar`, preserving the method name, method descriptor, and whether the owner is an interface or a class. The other branch calls `builder.with(element)`, so non-matching instructions, labels, exception handlers, and other code elements continue into the new code.
 
-Tiếp theo, nâng `CodeTransform` thành `ClassTransform` và chỉ áp dụng cho method tên `callFoo`:
+Next, lift the `CodeTransform` into a `ClassTransform` and apply it only to the method named `callFoo`:
 
 ```java
 import java.lang.classfile.ClassTransform;
@@ -175,9 +175,9 @@ ClassTransform transformClient =
     );
 ```
 
-Helper này chỉ mở rộng phép biến đổi xuống code body của method khớp điều kiện. Fields, attributes, method khác và các phần tử class còn lại được tự động chuyển tiếp. Trong chính `CodeTransform`, vẫn phải giữ từng code element không thay đổi bằng `builder.with(element)`.
+This helper expands the transformation only down into the code body of matching methods. Fields, attributes, other methods, and remaining class elements are forwarded automatically. Inside `CodeTransform` itself, you still must keep every unmodified code element via `builder.with(element)`.
 
-Để áp dụng lên class file:
+To apply it to a class file:
 
 ```java
 import java.io.IOException;
@@ -202,11 +202,11 @@ static void rewrite(Path input, Path output) throws IOException {
 }
 ```
 
-Trong ứng dụng hoàn chỉnh, đặt các đoạn khai báo import, field `BAR`, `redirectFooCalls` và `transformClient` trong cùng một class tiện ích. `Foo` và `Bar` phải có method static tương ứng với cùng tên và descriptor; nếu không, class có thể không liên kết hoặc chạy đúng dù quá trình biến đổi và ghi file thành công. Cũng cần bảo đảm kiểu owner mới phù hợp với `call.isInterface()`.
+In a complete application, place the import declarations, the `BAR` field, `redirectFooCalls`, and `transformClient` inside the same utility class. `Foo` and `Bar` must provide a corresponding static method with the same name and descriptor; otherwise, the class may fail to link or run properly even if transformation and file writing succeed. Also ensure that the new owner type matches `call.isInterface()`.
 
-## Ghép nhiều transform bằng `andThen`
+## Composing Multiple Transforms with `andThen`
 
-`andThen` cho phép nối các transform cùng cấp. Output của transform trước được đưa làm input cho transform sau, tránh phải tạo và parse lại một class model trung gian.
+`andThen` lets you chain transforms at the same level. The output of the preceding transform is fed as input to the next transform, avoiding the need to materialize and re-parse an intermediate class model.
 
 ```java
 ClassTransform transform = firstTransform
@@ -216,25 +216,25 @@ ClassTransform transform = firstTransform
 byte[] output = classFile.transformClass(model, transform);
 ```
 
-Thứ tự có ý nghĩa: `secondTransform` nhận các phần tử được phát ra từ `firstTransform`; `thirdTransform` nhận kết quả của transform thứ hai. Khi kết hợp nhiều bước, kiểm tra xem bước trước có vô tình loại bỏ phần tử mà bước sau cần xử lý hay không.
+Order matters: `secondTransform` receives the elements emitted by `firstTransform`; `thirdTransform` receives the output of the second transform. When combining multiple steps, check whether an earlier step accidentally drops an element that a later step needs to process.
 
-Nếu một transform cần lưu trạng thái trong lúc duyệt các phần tử, có thể dùng `ClassTransform.ofStateful(supplier)`. Supplier được gọi để tạo một transform mới cho mỗi lần biến đổi. Cách này tránh chia sẻ state mutable của một lượt duyệt sang lượt khác khi tái sử dụng transform.
+If a transform needs to maintain state while traversing elements, you can use `ClassTransform.ofStateful(supplier)`. The supplier is invoked to create a fresh transform instance for each transformation run. This prevents sharing mutable state from one traversal to another when reusing a transform.
 
-`ClassTransform.endHandler(finisher)` là helper chuyển tiếp các phần tử vào builder và gọi hàm cuối khi hoàn tất. Nó hữu ích khi cần bổ sung hoặc hoàn tất nội dung ở cuối lượt biến đổi mà không phải tự viết nhánh chuyển tiếp cho từng phần tử.
+`ClassTransform.endHandler(finisher)` is a helper that forwards elements to the builder and invokes a final callback upon completion. It is useful when you need to append or finalize content at the end of a transformation pass without writing the forwarding branch for every element yourself.
 
-## Giữ lại attributes và hiểu giới hạn của việc bảo toàn
+## Preserving Attributes and Understanding the Limits of Preservation
 
-`builder.with(element)` giữ phần tử được chuyển đến builder về mặt mô hình. Điều đó không có nghĩa byte output phải giống byte input. Class-File API có thể tạo lại constant pool, sắp xếp hoặc tái mã hóa cấu trúc và cập nhật các index cần thiết. Vì vậy, hãy so sánh cấu trúc và hành vi cần bảo toàn thay vì dựa vào so sánh byte-for-byte.
+`builder.with(element)` preserves the element passed to the builder at the model level. That does not mean the output bytes must be identical to the input bytes. The Class-File API may rebuild the constant pool, reorder or re-encode structures, and update required indices. Therefore, compare the preserved structure and behavior rather than relying on byte-for-byte comparison.
 
-Attributes cần được chú ý riêng. Một số attribute phụ thuộc vào constant pool hoặc label mà API có thể cập nhật. Một số attribute khác phụ thuộc vào thông tin mà API không theo dõi đầy đủ, ví dụ index đến interface trong class. `ClassFile.AttributesProcessingOption` điều khiển cách xử lý các attribute như vậy:
+Attributes require special attention. Some attributes depend on the constant pool or labels that the API can update. Other attributes depend on information that the API does not fully track, such as an index into the class's interfaces list. `ClassFile.AttributesProcessingOption` controls how such attributes are handled:
 
-| Tùy chọn | Hành vi |
+| Option | Behavior |
 |---|---|
-| `PASS_ALL_ATTRIBUTES` | Giữ tất cả attribute gốc nguyên trạng; đây là mặc định. |
-| `DROP_UNKNOWN_ATTRIBUTES` | Loại attribute có mức phụ thuộc dữ liệu `UNKNOWN`. |
-| `DROP_UNSTABLE_ATTRIBUTES` | Loại attribute có mức phụ thuộc `UNSTABLE` trở lên. |
+| `PASS_ALL_ATTRIBUTES` | Keeps all original attributes as-is; this is the default. |
+| `DROP_UNKNOWN_ATTRIBUTES` | Drops attributes with `UNKNOWN` data dependency stability. |
+| `DROP_UNSTABLE_ATTRIBUTES` | Drops attributes with `UNSTABLE` dependency stability or higher. |
 
-Ví dụ cấu hình tường minh để giữ attributes:
+Example explicitly configuring attribute retention:
 
 ```java
 ClassFile classFile = ClassFile.of(
@@ -242,48 +242,48 @@ ClassFile classFile = ClassFile.of(
 );
 ```
 
-`PASS_ALL_ATTRIBUTES` giúp bảo toàn attribute gốc nhưng không chứng minh rằng mọi attribute vẫn đúng về mặt ngữ nghĩa sau một phép biến đổi làm thay đổi dữ liệu mà attribute tham chiếu. Nếu thay đổi cấu trúc như method, interface, code offset hoặc annotation, hãy đánh giá các attribute phụ thuộc vào cấu trúc đó và chọn chính sách phù hợp. Khi cần loại attribute không thể đảm bảo tính đúng, cân nhắc `DROP_UNKNOWN_ATTRIBUTES` hoặc `DROP_UNSTABLE_ATTRIBUTES` và ghi rõ ảnh hưởng trong công cụ biến đổi.
+`PASS_ALL_ATTRIBUTES` preserves original attributes, but it does not prove that every attribute remains semantically valid after a transformation that alters the data referenced by that attribute. If you change structural elements such as methods, interfaces, code offsets, or annotations, evaluate attributes that depend on those structures and choose an appropriate policy. When you need to drop attributes whose correctness cannot be guaranteed, consider `DROP_UNKNOWN_ATTRIBUTES` or `DROP_UNSTABLE_ATTRIBUTES` and document the effect in your transformation tool.
 
-## Kiểm tra class file sau biến đổi
+## Verifying the Class File After Transformation
 
-Sau khi transform, nên kiểm tra ít nhất ba lớp vấn đề:
+After transforming, you should check at least three classes of issues:
 
-1. **Cấu trúc class file:** gọi `ClassFile.verify(byte[])` để nhận danh sách `VerifyError`; danh sách rỗng nghĩa là API không phát hiện lỗi xác minh trong phạm vi kiểm tra của nó.
-2. **Liên kết symbolic reference:** kiểm tra class, method, field và descriptor mới có tồn tại, đúng visibility và đúng loại invocation hay không.
-3. **Hành vi runtime:** chạy test hoặc tải class trong môi trường tương ứng để phát hiện lỗi linkage, access, bootstrap hoặc khác biệt hành vi nghiệp vụ.
+1. **Class file structure:** call `ClassFile.verify(byte[])` to obtain a list of `VerifyError` instances; an empty list means the API detected no verification errors within the scope of its checks.
+2. **Symbolic reference linking:** check whether new classes, methods, fields, and descriptors exist, have the right visibility, and use the right invocation kind.
+3. **Runtime behavior:** run tests or load the class in the target environment to catch linkage, access, bootstrap, or business-behavior discrepancies.
 
-`verify()` không thay thế kiểm thử runtime. Một method reference có thể đúng định dạng bytecode nhưng trỏ đến method không tồn tại trong class đích; lỗi đó có thể chỉ xuất hiện khi JVM resolve reference.
+`verify()` does not replace runtime testing. A method reference can be well-formed in bytecode yet point to a method that does not exist in the target class; that error may only surface when the JVM resolves the reference.
 
-Để quan sát bytecode trước và sau biến đổi, có thể dùng `javap` đi kèm JDK:
+To inspect bytecode before and after transformation, you can use `javap` bundled with the JDK:
 
 ```bash
 javap -c -v -p -classpath output com.example.Client
 ```
 
-`-c` hiển thị bytecode, `-v` hiển thị thông tin chi tiết như constant pool và attributes, còn `-p` hiển thị cả member không public. `javap` là công cụ kiểm tra; nó không thay thế `ClassTransform` khi cần tạo class file mới.
+`-c` displays bytecode, `-v` displays detailed information such as the constant pool and attributes, and `-p` shows non-public members as well. `javap` is an inspection tool; it does not replace `ClassTransform` when generating a new class file.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-- **Quên `builder.with(element)`:** phần tử không được phát ra sẽ bị loại bỏ. Luôn có nhánh giữ phần tử không cần sửa.
-- **Chỉ xử lý instruction mà quên code element khác:** code stream còn có label, exception handler và thông tin debug; giữ các element không khớp bằng `builder.with(element)`.
-- **Dùng helper rồi lại tự chuyển tiếp trùng lặp:** `transformingMethodBodies`, `transformingMethods` và `dropping` đã tự chuyển tiếp các phần tử ngoài phạm vi; đọc hợp đồng helper để tránh phát một phần tử hai lần.
-- **Thay invocation nhưng làm sai descriptor:** method đích phải tương thích về tên, kiểu tham số, kiểu trả về và loại invocation.
-- **Cho rằng transform thành công đồng nghĩa class chạy được:** vẫn cần verify, kiểm tra symbolic reference và test runtime.
-- **Mặc định mọi attribute đều an toàn:** `PASS_ALL_ATTRIBUTES` giữ attribute nguyên trạng nhưng không thể tự xác nhận mọi tham chiếu ngữ nghĩa sau khi cấu trúc thay đổi.
-- **Dùng API preview của JDK 22/23:** từ JDK 24, dùng API stable trong `java.lang.classfile` và không bật preview flag.
+- **Forgetting `builder.with(element)`:** any element not emitted will be dropped. Always include a branch that keeps unmodified elements.
+- **Handling only instructions and forgetting other code elements:** the code stream also contains labels, exception handlers, and debug information; retain non-matching elements with `builder.with(element)`.
+- **Using a helper and also forwarding redundantly:** `transformingMethodBodies`, `transformingMethods`, and `dropping` already forward out-of-scope elements automatically; read the helper's contract to avoid emitting an element twice.
+- **Replacing an invocation with the wrong descriptor:** the target method must be compatible in name, parameter types, return type, and invocation kind.
+- **Assuming a successful transform means the class will run:** you still need to verify, check symbolic references, and run runtime tests.
+- **Assuming every attribute is automatically safe:** `PASS_ALL_ATTRIBUTES` keeps attributes intact but cannot validate every semantic reference after structural changes.
+- **Using JDK 22/23 preview APIs:** from JDK 24 onward, use the stable API in `java.lang.classfile` without preview flags.
 
-## Kết luận
+## Conclusion
 
-`ClassTransform` biến đổi class file bằng cách xử lý từng `ClassElement` và phát kết quả vào `ClassBuilder`. Quy tắc cốt lõi là: nếu một phần tử không cần sửa, hãy gọi `builder.with(element)`; nếu không phát phần tử hoặc phần tử thay thế, nó sẽ bị loại khỏi kết quả. Các helper như `transformingMethodBodies`, `transformingMethods` và `dropping` tự chuyển tiếp phần tử nằm ngoài phạm vi. Class-File API đã ổn định từ JDK 24, vì vậy có thể dùng trực tiếp trong dự án hiện đại mà không bật preview. Sau biến đổi, hãy kiểm tra bytecode, attributes, liên kết và hành vi runtime để bảo đảm class file mới vẫn đáp ứng hợp đồng của ứng dụng.
+`ClassTransform` transforms a class file by processing each `ClassElement` and emitting results to a `ClassBuilder`. The core rule is: if an element does not need modification, call `builder.with(element)`; if neither the element nor a replacement is emitted, it will be removed from the output. Helpers such as `transformingMethodBodies`, `transformingMethods`, and `dropping` automatically forward elements outside their scope. The Class-File API has been stable since JDK 24, so it can be used directly in modern projects without enabling preview features. After transforming, verify the bytecode, attributes, linkage, and runtime behavior to ensure the new class file still satisfies the application's contract.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — lần preview đầu tiên trong JDK 22.
-- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — lần preview thứ hai trong JDK 23.
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — hoàn tất API trong JDK 24.
-- [Java SE 27 API — `ClassTransform`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassTransform.html) — helper, `ACCEPT_ALL`, `dropping`, `transformingMethodBodies`, `andThen` và `ofStateful`.
-- [Java SE 27 API — `ClassFileTransform`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFileTransform.html) — quy tắc `builder.with(element)` và việc không phát phần tử sẽ loại phần tử.
-- [Java SE 27 API — `ClassFile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — parse, transform, verify và các option của Class-File API.
-- [Java SE 27 API — `ClassFile.AttributesProcessingOption`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.AttributesProcessingOption.html) — chính sách giữ hoặc loại attributes sau biến đổi.
-- [Java SE 27 API — `CodeTransform`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeTransform.html) — biến đổi các `CodeElement` và áp dụng vào method body.
-- [Java SE 27 API — `CodeBuilder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html) — các phương thức phát instruction vào code builder.
+- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — first preview in JDK 22.
+- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — second preview in JDK 23.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — API finalization in JDK 24.
+- [Java SE 27 API — `ClassTransform`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassTransform.html) — helpers, `ACCEPT_ALL`, `dropping`, `transformingMethodBodies`, `andThen`, and `ofStateful`.
+- [Java SE 27 API — `ClassFileTransform`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFileTransform.html) — the `builder.with(element)` rule and how omitting emission drops elements.
+- [Java SE 27 API — `ClassFile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — parsing, transforming, verifying, and options of the Class-File API.
+- [Java SE 27 API — `ClassFile.AttributesProcessingOption`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.AttributesProcessingOption.html) — policies for retaining or dropping attributes after transformation.
+- [Java SE 27 API — `CodeTransform`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeTransform.html) — transforming `CodeElement` items and applying to method bodies.
+- [Java SE 27 API — `CodeBuilder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html) — methods for emitting instructions into a code builder.

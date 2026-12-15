@@ -1,107 +1,107 @@
-# Phân tích tính bao phủ, thứ tự nhánh và nhánh không thể tiếp cận
+# Analyzing Exhaustiveness, Branch Ordering, and Unreachable Branches
 
-## 1. Phạm vi và trạng thái của tính năng
+## 1. Feature Scope and Status
 
-**Primitive Types in Patterns, instanceof, and switch** mở rộng pattern matching để các kiểu nguyên thủy như byte, short, int, long, char, float, double và boolean có thể tham gia pattern. Nhờ đó, chương trình có thể kiểm tra giá trị, thử chuyển đổi an toàn và phân nhánh theo kiểu dữ liệu mà không phải viết chuỗi ép kiểu thủ công.
+**Primitive Types in Patterns, instanceof, and switch** extends pattern matching so primitive types such as byte, short, int, long, char, float, double, and boolean can participate in patterns. As a result, programs can test values, attempt safe conversions, and branch by data type without writing manual cast chains.
 
-Cần phân biệt trạng thái theo JDK:
+Distinguish status by JDK release:
 
-| Release | JEP | Trạng thái |
+| Release | JEP | Status |
 | --- | --- | --- |
-| Java 23 | JEP 455 | Preview lần đầu |
-| Java 24 | JEP 488 | Preview lần hai |
-| **Java 25** | **JEP 507** | **Preview lần ba** |
-| **Java 26** | **JEP 530** | **Preview lần bốn** |
+| Java 23 | JEP 455 | First preview |
+| Java 24 | JEP 488 | Second preview |
+| **Java 25** | **JEP 507** | **Third preview** |
+| **Java 26** | **JEP 530** | **Fourth preview** |
 
-Tại thời điểm biên soạn, tính năng vẫn là **preview** trong Java 26; chưa trở thành cú pháp Java ổn định. Java 25 có phiên bản preview thứ ba. Java 26 tiếp tục điều chỉnh quy tắc exact conversion và dominance, vì vậy code được chấp nhận ở Java 25 có thể bị từ chối khi biên dịch với preview Java 26. [JEP 507](https://openjdk.org/jeps/507) · [JEP 530](https://openjdk.org/jeps/530) · [Java Language Changes by Release](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html)
+At the time of writing, the feature remains **preview** in Java 26; it has not yet become permanent Java syntax. Java 25 has the third preview. Java 26 continues refining exact conversion and dominance rules, so code accepted in Java 25 may be rejected when compiled with the Java 26 preview. [JEP 507](https://openjdk.org/jeps/507) · [JEP 530](https://openjdk.org/jeps/530) · [Java Language Changes by Release](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html)
 
-Bài thuộc chương **Mẫu kiểu nguyên thủy** của module **JAVA_VERSION_JAVA25**, với đề bài trực tiếp **“Phân tích tính bao phủ, thứ tự nhánh và nhánh không thể tiếp cận”**. Mục tiêu là hiểu compiler xác định một switch có bao phủ đủ miền giá trị hay không, vì sao một nhánh bị nhánh trước chiếm hết, và cách sắp xếp pattern để mọi trường hợp cần xử lý đều có thể tới được.
+This lesson belongs to the **Primitive Type Patterns** chapter of the **JAVA_VERSION_JAVA25** module, with the direct title **"Analyzing Exhaustiveness, Branch Ordering, and Unreachable Branches"**. The goal is to understand how the compiler determines whether a switch covers the entire value domain, why a branch gets shadowed by an earlier branch, and how to order patterns so every case needing handling is reachable.
 
-### Sau bài này, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Giải thích pattern nguyên thủy và testing conversion.
-2. Phân biệt chuyển đổi chính xác với chuyển đổi làm mất thông tin.
-3. Xác định khi nào một switch expression hoặc enhanced switch statement là exhaustive.
-4. Sắp xếp pattern hẹp và rộng theo thứ tự hợp lệ.
-5. Nhận diện dominance và nhánh không thể tiếp cận ngay lúc biên dịch.
-6. Hiểu ảnh hưởng của when, default, null và record patterns.
-7. Phân biệt quy tắc preview Java 25 với thay đổi trong preview Java 26.
+1. Explain primitive patterns and testing conversions.
+2. Distinguish exact conversions from lossy conversions.
+3. Determine when a switch expression or enhanced switch statement is exhaustive.
+4. Order narrow and wide patterns in a valid sequence.
+5. Detect dominance and unreachable branches at compile time.
+6. Understand the impact of when, default, null, and record patterns.
+7. Distinguish Java 25 preview rules from changes in the Java 26 preview.
 
-## 2. Pattern nguyên thủy hoạt động như thế nào?
+## 2. How Do Primitive Patterns Work?
 
-Trong Java trước tính năng này, pattern type thường khai báo biến kiểu tham chiếu. Preview primitive patterns cho phép pattern khai báo biến kiểu nguyên thủy và cho phép instanceof/switch kiểm tra việc chuyển đổi giữa các kiểu nguyên thủy.
+In Java prior to this feature, type patterns declared variables of reference types. Preview primitive patterns allow patterns to declare primitive-typed variables and let instanceof/switch check conversions between primitive types.
 
-Ví dụ:
+Example:
 
 ~~~java
 int value = 42;
 
 if (value instanceof byte small) {
-    System.out.println("Giá trị nằm trong miền byte: " + small);
+    System.out.println("Value is within byte range: " + small);
 } else {
-    System.out.println("Không thể biểu diễn chính xác bằng byte");
+    System.out.println("Cannot be represented exactly as byte");
 }
 ~~~
 
-Với value bằng 42, phép chuyển đổi từ int sang byte chính xác nên pattern khớp. Nếu value bằng 1000, phép chuyển đổi làm mất thông tin nên pattern không khớp; Java không âm thầm cắt byte như một phép cast thông thường.
+With value equal to 42, the conversion from int to byte is exact, so the pattern matches. If value equals 1000, the conversion loses information, so the pattern does not match; Java does not silently truncate the byte like a regular cast.
 
-Điểm cốt lõi: pattern matching kiểm tra **có thể chuyển đổi chính xác hay không**, không đơn giản kiểm tra có tồn tại một phép cast cú pháp hay không.
+Key point: pattern matching checks **whether an exact conversion is possible**, not merely whether a syntactic cast exists.
 
-## 3. Testing conversion và exactness
+## 3. Testing Conversion and Exactness
 
-Một testing conversion là phép chuyển đổi được dùng khi so sánh giá trị với kiểu trong instanceof hoặc pattern switch. Phép chuyển đổi chỉ được xem là khớp khi kết quả không làm mất thông tin và không ném exception.
+A testing conversion is a conversion used when comparing a value against a type in instanceof or pattern switch. The conversion counts as a match only when the result loses no information and throws no exception.
 
-| Chuyển đổi | Ví dụ | Kết quả |
+| Conversion | Example | Result |
 | --- | --- | --- |
-| Widening chính xác | byte → int | Luôn chính xác |
-| Narrowing chính xác theo giá trị | int 42 → byte | Chính xác |
-| Narrowing mất miền giá trị | int 1000 → byte | Không chính xác |
-| Widening có thể mất precision | int lớn → float | Có thể không chính xác |
-| Unboxing từ Integer khác null | Integer → int | Có thể khớp |
-| Unboxing từ Integer null | Integer → int | Không khớp |
+| Exact widening | byte → int | Always exact |
+| Value-dependent exact narrowing | int 42 → byte | Exact |
+| Range-lossy narrowing | int 1000 → byte | Inexact |
+| Potentially precision-lossy widening | large int → float | May be inexact |
+| Unboxing from non-null Integer | Integer → int | Can match |
+| Unboxing from null Integer | Integer → int | Does not match |
 
-Ví dụ với hai giá trị:
+Example with two values:
 
 ~~~java
 static String byteCheck(int value) {
     if (value instanceof byte b) {
         return "byte: " + b;
     }
-    return "ngoài miền byte";
+    return "outside byte range";
 }
 ~~~
 
-- byteCheck(42) trả về byte: 42.
-- byteCheck(1000) trả về ngoài miền byte.
+- byteCheck(42) returns byte: 42.
+- byteCheck(1000) returns outside byte range.
 
-Không thay pattern bằng (byte) value nếu mục đích là kiểm tra miền. Cast có thể làm mất thông tin nhưng vẫn trả về một giá trị; pattern chỉ khớp khi chuyển đổi chính xác.
+Do not replace the pattern with (byte) value when the goal is range checking. A cast can lose information while still returning a value; a pattern matches only when the conversion is exact.
 
-### Các dạng mất thông tin
+### Forms of Information Loss
 
-Một phép chuyển đổi có thể không chính xác do:
+A conversion can be inexact due to:
 
-- Mất magnitude: giá trị sau chuyển đổi có độ lớn khác.
-- Mất precision: mất các bit có nghĩa.
-- Mất range: giá trị nằm ngoài miền biểu diễn của kiểu đích.
-- Mất sign: giá trị đổi dấu, ví dụ chuyển char lớn sang short.
+- Loss of magnitude: the converted value has a different magnitude.
+- Loss of precision: significant bits are rounded or discarded.
+- Loss of range: the value falls outside the target type's representation range.
+- Loss of sign: the value changes sign, such as converting a large char to short.
 
-Với floating-point, cần đặc biệt chú ý việc int sang float, long sang float hoặc double có thể làm tròn. Không kết luận rằng widening luôn đồng nghĩa với exact.
+For floating-point types, pay particular attention to the fact that int to float, long to float, or long to double can round. Do not conclude that widening always means exact.
 
-## 4. Switch exhaustive nghĩa là gì?
+## 4. What Does an Exhaustive Switch Mean?
 
-Một switch là **exhaustive** khi tập các nhãn case không có guard đã bao phủ toàn bộ miền giá trị có thể có của selector, hoặc switch có nhãn default thích hợp.
+A switch is **exhaustive** when the set of unguarded case labels covers the entire domain of possible selector values, or the switch has an appropriate default label.
 
-Tính exhaustive quan trọng vì:
+Exhaustiveness matters because:
 
-- switch expression phải có một kết quả cho mọi giá trị selector hợp lệ.
-- Enhanced switch statement cũng phải exhaustive.
-- Compiler có thể phát hiện thiếu nhánh ngay lúc biên dịch thay vì để chương trình bỏ qua trường hợp đó.
+- A switch expression must produce a result for every valid selector value.
+- An enhanced switch statement must also be exhaustive.
+- The compiler can catch missing branches at compile time rather than letting the program skip the case at runtime.
 
-Một switch statement truyền thống chỉ dùng hằng số trên các selector kiểu cơ bản như int có thể không phải enhanced switch và vẫn giữ quy tắc tương thích cũ không bắt buộc exhaustive. Khi dùng pattern hoặc selector nguyên thủy mới, hãy áp dụng quy tắc exhaustive của enhanced switch.
+A traditional switch statement using only constants on basic selector types such as int may not be an enhanced switch and retains legacy compatibility rules that do not mandate exhaustiveness. When using patterns or new primitive selectors, apply the exhaustiveness rules of enhanced switches.
 
-### Bao phủ bằng pattern không guard
+### Covering with Unguarded Patterns
 
-Với selector kiểu int, pattern int i bao phủ toàn bộ miền int. Pattern byte b chỉ bao phủ các giá trị int có thể chuyển chính xác sang byte.
+For an int selector, pattern int i covers the entire int domain. Pattern byte b covers only int values convertible exactly to byte.
 
 ~~~java
 static String classify(int value) {
@@ -113,25 +113,25 @@ static String classify(int value) {
 }
 ~~~
 
-Switch trên exhaustive vì nhánh cuối case int i nhận mọi giá trị int còn lại. Hai nhánh trước xử lý các miền nhỏ hơn.
+The switch above is exhaustive because the final branch case int i accepts all remaining int values. The earlier two branches handle smaller domains.
 
-Nếu bỏ case int i, switch không exhaustive: còn nhiều giá trị int không thể chuyển chính xác sang short.
+If case int i is omitted, the switch is non-exhaustive: many int values cannot convert exactly to short.
 
 ~~~java
 static String incomplete(int value) {
     return switch (value) {
         case byte b  -> "byte";
         case short s -> "short";
-        // Compile-time error: chưa bao phủ mọi giá trị int
+        // Compile-time error: does not cover all int values
     };
 }
 ~~~
 
-Có thể thêm default để bao phủ phần còn lại, nhưng khi selector là primitive và có pattern cùng kiểu rộng nhất, pattern đó thường diễn đạt ý định rõ hơn.
+You can add default to cover the remainder, but when the selector is primitive and a pattern has the widest matching type, that pattern often expresses intent more clearly.
 
-## 5. Bao phủ miền boolean
+## 5. Covering the boolean Domain
 
-Miền boolean chỉ có hai giá trị. Một switch trên selector boolean có thể được bao phủ bằng hai hằng số true và false:
+The boolean domain has only two values. A switch on a boolean selector can be covered with the two constants true and false:
 
 ~~~java
 static String describe(boolean enabled) {
@@ -142,79 +142,79 @@ static String describe(boolean enabled) {
 }
 ~~~
 
-Hai nhánh này đã bao phủ mọi giá trị boolean; không cần default.
+These two branches already cover every boolean value; default is unnecessary.
 
-Có thể dùng pattern nguyên thủy boolean b để nhận toàn bộ miền selector, nhưng khi cần phân biệt hai trạng thái thì hai hằng số thể hiện ý định rõ ràng hơn.
+You can use primitive pattern boolean b to match the entire selector domain, though when distinguishing two states, the two constants express intent more clearly.
 
-Không thêm default thừa sau khi đã có cả true và false; đặc tả xem đó là trường hợp dư thừa và có thể báo lỗi biên dịch.
+Do not add a redundant default after already having both true and false; the specification considers that redundant and may report a compile error.
 
-## 6. Bao phủ miền long, float và double
+## 6. Covering long, float, and double Domains
 
-Primitive patterns cho phép dùng các kiểu này làm selector và pattern trong preview.
+Primitive patterns allow using these types as selectors and patterns in the preview.
 
-Ví dụ với long:
+Example with long:
 
 ~~~java
 static String classifyLong(long value) {
     return switch (value) {
-        case int i  -> "biểu diễn chính xác bằng int";
-        case long l -> "cần giữ kiểu long";
+        case int i  -> "exactly representable as int";
+        case long l -> "must keep as long";
     };
 }
 ~~~
 
-Pattern int i chỉ khớp nếu giá trị long nằm trong miền int và chuyển đổi không mất thông tin. Pattern long l là pattern bao phủ phần còn lại, vì selector vốn đã có kiểu long.
+Pattern int i matches only if the long value lies within the int range and converts without loss. Pattern long l is the catch-all pattern for the remainder, since the selector already has type long.
 
-Ví dụ với double:
+Example with double:
 
 ~~~java
 static String classifyDouble(double value) {
     return switch (value) {
-        case float f  -> "biểu diễn chính xác bằng float";
-        case double d -> "cần giữ kiểu double";
+        case float f  -> "exactly representable as float";
+        case double d -> "must keep as double";
     };
 }
 ~~~
 
-double sang float có thể mất precision. Vì thế, case float f chỉ nhận các giá trị chuyển sang float chính xác. case double d bao phủ mọi giá trị double còn lại.
+double to float can lose precision. Therefore, case float f matches only values that convert to float exactly. case double d covers all remaining double values.
 
-Đừng sắp xếp case double d trước case float f: pattern double nhận mọi giá trị selector double, nên nhánh float phía sau không còn giá trị nào có thể tới.
+Do not order case double d before case float f: pattern double matches every value of a double selector, leaving no reachable values for the later float branch.
 
-## 7. Thứ tự nhánh: từ miền hẹp đến miền rộng
+## 7. Branch Ordering: From Narrow Range to Wide Range
 
-Với selector int, các pattern byte, short và int có miền khớp lồng nhau:
+For an int selector, the patterns byte, short, and int have nested matching domains:
 
-- Mọi giá trị byte đều chuyển chính xác sang short.
-- Mọi giá trị short đều chuyển chính xác sang int.
-- Chiều ngược lại không đúng với toàn bộ miền.
+- Every byte value converts exactly to short.
+- Every short value converts exactly to int.
+- The reverse does not hold for the entire domain.
 
-Do đó, thứ tự phù hợp là **byte → short → int**.
+Hence, the valid order is **byte → short → int**.
 
 ~~~java
 static String bucket(int value) {
     return switch (value) {
-        case byte b  -> "nhóm byte";
-        case short s -> "nhóm short";
-        case int i   -> "nhóm int";
+        case byte b  -> "byte group";
+        case short s -> "short group";
+        case int i   -> "int group";
     };
 }
 ~~~
 
-Kết quả:
+Output:
 
-| value | Nhánh được chọn | Lý do |
+| value | Selected branch | Reason |
 | ---: | --- | --- |
-| 12 | byte | Chuyển chính xác sang byte |
-| 500 | short | Không thuộc byte, nhưng thuộc short |
-| 100_000 | int | Không thể chuyển chính xác sang short |
+| 12 | byte | Converts exactly to byte |
+| 500 | short | Not in byte, yet fits in short |
+| 100_000 | int | Cannot convert exactly to short |
 
-Đây là cách đọc thứ tự nhánh theo miền giá trị, không chỉ theo tên kiểu. Nếu đổi thứ tự, một pattern rộng có thể chiếm toàn bộ giá trị mà pattern hẹp phía sau muốn nhận.
+This is how to read branch ordering by value domain rather than merely by type name. Reversing the order lets a wider pattern capture every value intended for a narrower pattern below it.
 
-## 8. Dominance: khi một nhánh chiếm hết nhánh phía sau
+## 8. Dominance: When One Branch Shadows Subsequent Branches
 
-Một switch label bị **dominated** khi mọi giá trị có thể khớp với nhãn đó đều đã khớp một nhãn không guard đứng trước. Đây là lỗi compile-time; compiler không chờ chạy chương trình mới phát hiện nhánh không thể tới.
+A switch label is **dominated** when every value that could match that label already matches an earlier unguarded label. This is a compile-time error; the compiler does not wait until runtime to catch an unreachable branch.
 
-Ví dụ với reference patterns:
+Example with reference patterns:
 
 ~~~java
 static String describe(Object value) {
@@ -225,9 +225,9 @@ static String describe(Object value) {
 }
 ~~~
 
-Mọi String không null cũng là Object, nên case Object o đứng trước đã nhận hết những giá trị mà case String s có thể nhận.
+Every non-null String is also an Object, so the preceding case Object o already matches every value that case String s could receive.
 
-Ví dụ với primitive patterns:
+Example with primitive patterns:
 
 ~~~java
 static String describe(int value) {
@@ -238,9 +238,9 @@ static String describe(int value) {
 }
 ~~~
 
-case int i khớp với mọi giá trị selector int, bao gồm toàn bộ các giá trị có thể chuyển chính xác sang byte.
+case int i matches every int selector value, including all values convertible exactly to byte.
 
-Một trường hợp khác:
+Another case:
 
 ~~~java
 static String describe(int value) {
@@ -252,45 +252,45 @@ static String describe(int value) {
 }
 ~~~
 
-Mọi giá trị byte đều chuyển chính xác sang short. Vì vậy, nhánh short đứng trước đã nhận hết miền mà nhánh byte phía sau có thể nhận.
+Every byte value converts exactly to short. Therefore, the preceding short branch already consumes the entire domain that the subsequent byte branch could match.
 
-### Quy tắc tự kiểm tra
+### Self-Check Rule
 
-Trước khi thêm một pattern, hãy hỏi:
+Before adding a pattern, ask:
 
-1. Mọi giá trị mà pattern mới có thể nhận có thuộc miền của một pattern trước đó không?
-2. Pattern trước có không guard không?
-3. Phép chuyển đổi từ kiểu selector/giá trị sang kiểu pattern có luôn chính xác cho toàn bộ miền của pattern mới không?
+1. Does every value the new pattern can accept belong to the domain of an earlier pattern?
+2. Is that earlier pattern unguarded?
+3. Is the conversion from the selector/value type to the earlier pattern type always exact across the entire domain of the new pattern?
 
-Nếu câu trả lời cho cả ba câu là có, nhánh mới bị dominated.
+If the answer to all three is yes, the new branch is dominated.
 
-## 9. Pattern primitive và hằng số case
+## 9. Primitive Patterns and Case Constants
 
-Hằng số và pattern có cách khớp khác nhau:
+Constants and patterns match differently:
 
-- case 42 so sánh với đúng giá trị hằng số.
-- case byte b thử chuyển giá trị selector sang byte; nó có thể khớp với nhiều giá trị khác nhau nếu chuyển đổi chính xác.
+- case 42 compares against the exact constant value.
+- case byte b attempts to convert the selector value to byte; it can match many different values if the conversion is exact.
 
-Khi cần xử lý một giá trị đặc biệt, đặt hằng số trước pattern rộng:
+When a special value needs custom handling, place the constant before wider patterns:
 
 ~~~java
 static String describe(int value) {
     return switch (value) {
-        case 42       -> "giá trị đặc biệt";
-        case byte b   -> "giá trị biểu diễn được bằng byte";
-        case short s  -> "giá trị biểu diễn được bằng short";
-        case int i    -> "giá trị int còn lại";
+        case 42       -> "special value";
+        case byte b   -> "value representable as byte";
+        case short s  -> "value representable as short";
+        case int i    -> "remaining int value";
     };
 }
 ~~~
 
-Với value bằng 42, nhánh hằng số được chọn trước. Với các giá trị byte khác, nhánh byte xử lý. Các nhánh tiếp theo xử lý miền còn lại.
+For value equal to 42, the constant branch is selected first. For other byte values, the byte branch handles them. Subsequent branches handle the remaining domains.
 
-### Thay đổi đáng chú ý trong Java 26
+### Notable Change in Java 26
 
-JEP 530 bổ sung khái niệm **value-based unconditionally exact conversion** cho kiểm tra dominance. Compiler có thể biết một hằng số cụ thể chuyển đổi chính xác sang kiểu của pattern trước đó, dù chuyển đổi đó không chính xác với mọi giá trị của kiểu nguồn.
+JEP 530 added the concept of **value-based unconditionally exact conversion** to dominance checking. The compiler can determine that a specific constant converts exactly to the type of an earlier pattern, even when that conversion is not exact for all values of the source type.
 
-Ví dụ:
+Example:
 
 ~~~java
 static String classify(int value) {
@@ -302,9 +302,9 @@ static String classify(int value) {
 }
 ~~~
 
-Với preview Java 26, case 42 bị xem là dominated: hằng số 42 chuyển chính xác sang byte, nên nó đã khớp nhánh case byte b đứng trước. Đây là ví dụ cho thấy một số switch từng được chấp nhận bởi quy tắc preview Java 25 có thể bị từ chối bởi quy tắc preview Java 26.
+In the Java 26 preview, case 42 is considered dominated: constant 42 converts exactly to byte, so it already matched the preceding case byte b branch. This illustrates how a switch accepted by Java 25 preview rules can be rejected by Java 26 preview rules.
 
-Khi muốn xử lý riêng 42, đặt hằng số trước pattern:
+When you want special handling for 42, place the constant before the pattern:
 
 ~~~java
 static String classify(int value) {
@@ -316,11 +316,11 @@ static String classify(int value) {
 }
 ~~~
 
-Không dựa vào việc compiler cũ chấp nhận một nhánh để cho rằng nhánh đó thực sự có thể chạy. Luôn biên dịch lại bằng đúng JDK preview mục tiêu.
+Do not rely on an older compiler accepting a branch to assume that branch can actually execute. Always recompile with the exact target preview JDK.
 
-## 10. Guard when và thứ tự của nhánh có điều kiện
+## 10. when Guards and Ordering of Conditional Branches
 
-Guard when bổ sung điều kiện sau khi pattern đã khớp. Guard giúp chia một miền kiểu thành các miền logic nhỏ hơn.
+A when guard adds a condition after the pattern matches. Guards split a type domain into smaller logical ranges.
 
 ~~~java
 static String classify(Integer value) {
@@ -333,15 +333,15 @@ static String classify(Integer value) {
 }
 ~~~
 
-Thứ tự này hợp lệ vì:
+This ordering is valid because:
 
-- null được xử lý tường minh.
-- Pattern có guard chỉ nhận các giá trị thỏa điều kiện.
-- Pattern Integer n không guard đứng sau xử lý phần còn lại.
+- null is handled explicitly.
+- Guarded patterns accept only values satisfying the condition.
+- The unguarded Integer n pattern afterward handles the remainder.
 
-Một pattern có guard không phải lúc nào cũng dominate pattern không guard cùng kiểu, vì guard có thể trả về false. Do đó, cách đặt nhánh có điều kiện trước nhánh tổng quát là hợp lệ.
+A guarded pattern does not necessarily dominate an unguarded pattern of the same type, because the guard can evaluate to false. Thus, placing conditional branches before a catch-all branch is valid.
 
-Ngược lại, nếu pattern không guard đứng trước, pattern có guard cùng kiểu ở sau sẽ bị dominated:
+Conversely, if an unguarded pattern comes first, a later guarded pattern of the same type is dominated:
 
 ~~~java
 switch (value) {
@@ -350,17 +350,17 @@ switch (value) {
 }
 ~~~
 
-Integer n đầu tiên đã nhận mọi giá trị Integer không null; nhánh kiểm tra số âm phía sau không còn cơ hội chạy.
+The first Integer n already captures every non-null Integer value; the negative-check branch below it has no chance to run.
 
-Một guard là constant expression true được xem như unguarded cho quy tắc này. Không dùng when true để né dominance.
+A guard that is the constant expression true is treated as unguarded for this rule. Do not use when true to bypass dominance.
 
-### Guard không thay thế nhánh bao phủ
+### Guards Do Not Replace Catch-All Coverage
 
-Các pattern có guard không hằng true không được dùng để chứng minh switch exhaustive. Guard có thể trả về false, nên phải có nhánh không guard hoặc default xử lý phần còn lại.
+Patterns with non-constant-true guards cannot be used to prove a switch is exhaustive. Because a guard can evaluate to false, an unguarded pattern or default must handle the remainder.
 
-## 11. Record patterns có component kiểu nguyên thủy
+## 11. Record Patterns with Primitive-Typed Components
 
-Primitive patterns cũng có thể xuất hiện bên trong record patterns. Đây là cách kiểm tra dữ liệu có cấu trúc và đồng thời kiểm tra miền giá trị của component.
+Primitive patterns can also appear inside record patterns. This lets you inspect structured data while simultaneously checking component value domains.
 
 ~~~java
 record Measurement(int code, long ticks) {}
@@ -376,21 +376,21 @@ static String describe(Measurement measurement) {
 }
 ~~~
 
-Ở nhánh đầu:
+In the first branch:
 
-- code phải chuyển chính xác từ int sang byte.
-- ticks phải chuyển chính xác từ long sang int.
-- Nếu một component không chuyển đổi chính xác, toàn bộ record pattern không khớp.
+- code must convert exactly from int to byte.
+- ticks must convert exactly from long to int.
+- If either component fails exact conversion, the entire record pattern fails to match.
 
-Nhánh sau dùng đúng kiểu component của record nên xử lý các trường hợp còn lại. case null cần thiết vì record pattern không khớp với null reference.
+The second branch uses the exact component types of the record, so it handles remaining cases. case null is needed because a record pattern does not match a null reference.
 
-Không đặt Measurement(int code, long ticks) trước pattern hẹp hơn; record pattern rộng đó sẽ nhận hết các record có thể khớp với nhánh compact.
+Do not place Measurement(int code, long ticks) before narrower patterns; that broad record pattern would match all records that could match the compact branch.
 
-## 12. null, wrapper types và unboxing
+## 12. null, Wrapper Types, and Unboxing
 
-Primitive selector không thể là null. Wrapper selector như Integer, Long, Boolean là reference type nên có thể chứa null.
+A primitive selector cannot be null. Wrapper selectors such as Integer, Long, and Boolean are reference types and can hold null.
 
-Primitive pattern trên wrapper có thể cần unboxing. Nếu giá trị là null, phép unboxing không thành công và pattern nguyên thủy không khớp. Nếu ứng dụng cần xử lý null, viết nhánh rõ ràng:
+A primitive pattern on a wrapper may require unboxing. If the value is null, unboxing fails and the primitive pattern does not match. If the application must handle null, write an explicit branch:
 
 ~~~java
 static String describe(Integer value) {
@@ -401,20 +401,20 @@ static String describe(Integer value) {
 }
 ~~~
 
-Không cho rằng case int n cũng nhận null chỉ vì selector có kiểu Integer. Pattern nguyên thủy không phải nhánh null.
+Do not assume case int n also accepts null simply because the selector type is Integer. A primitive pattern is not a null branch.
 
-Với wrapper type, cần kiểm tra miền bao phủ và null riêng. Một pattern bao phủ mọi giá trị không null chưa chắc đã bao phủ toàn bộ miền của reference selector.
+With wrapper types, check domain coverage and null separately. A pattern covering every non-null value does not necessarily cover the entire domain of a reference selector.
 
-## 13. default, case null và vị trí trong switch block
+## 13. default, case null, and Placement in a switch Block
 
-default là nhánh tổng quát, nhưng có quy tắc thứ tự khi kết hợp với pattern:
+default is the catch-all branch, but ordering rules apply when combined with patterns:
 
-- default không được đặt trước case có pattern.
-- default không được đặt trước case null.
-- case null, default nếu dùng phải là nhãn cuối cùng.
-- Với switch chỉ có các hằng số truyền thống, Java giữ một số cách viết default trước hằng số vì tương thích; đừng áp dụng ngoại lệ này cho pattern switch.
+- default cannot be placed before a pattern case.
+- default cannot be placed before case null.
+- case null, default if used must be the final label.
+- For traditional constant-only switches, Java retains certain legacy allowances for placing default before constants for compatibility; do not apply that exception to pattern switches.
 
-Cách viết dễ đọc:
+Readable style:
 
 ~~~java
 static String describe(Object value) {
@@ -427,17 +427,17 @@ static String describe(Object value) {
 }
 ~~~
 
-Nếu dùng case null, default, nhãn này phải ở cuối và không có nhãn nào phía sau.
+If using case null, default, this label must appear last with no labels following it.
 
-Đừng dùng default để che một pattern đã bị dominated. Compiler vẫn kiểm tra dominance; nhánh tổng quát không làm nhánh bị dominated trở nên hợp lệ.
+Do not use default to mask a dominated pattern. The compiler still checks dominance; a catch-all branch does not make a dominated branch valid.
 
-## 14. Arrow rules và fall-through trong switch dùng dấu hai chấm
+## 14. Arrow Rules and Fall-Through in Colon-Style Switches
 
-Các ví dụ mới nên ưu tiên switch rules dùng mũi tên. Mỗi rule thực hiện đúng nhánh đã chọn và không tự động fall-through sang nhánh kế tiếp.
+New examples should prefer arrow switch rules. Each rule executes only the selected branch and never automatically falls through to the next branch.
 
-Với dạng statement group dùng dấu hai chấm, luồng thực thi có thể đi tiếp sang nhóm kế tiếp nếu không có break, return hoặc cơ chế kết thúc khác. Khi một nhánh pattern khai báo biến, fall-through có thể khiến luồng đi tới statement mà biến pattern chưa được khởi tạo; compiler sẽ từ chối cấu trúc không an toàn.
+With colon-style statement groups, execution can fall through into the next group unless terminated by break, return, or another completion mechanism. When a pattern branch declares a variable, fall-through can allow execution to reach a statement where the pattern variable is uninitialized; the compiler rejects such unsafe constructs.
 
-Ví dụ nên dùng:
+Preferred style:
 
 ~~~java
 switch (value) {
@@ -447,138 +447,138 @@ switch (value) {
 }
 ~~~
 
-Khi đọc code cũ dạng case với dấu hai chấm, kiểm tra cả dominance lẫn luồng fall-through. Đây là hai loại lỗi khác nhau: dominance nói một nhãn không thể là nhãn đầu tiên khớp; fall-through nói luồng có thể đi vào statement mà pattern variable chưa được khởi tạo.
+When reading older colon-style case code, check both dominance and fall-through flow. These are two distinct errors: dominance means a label can never be the first label to match; fall-through means execution can enter a statement with an uninitialized pattern variable.
 
-## 15. Phân biệt lỗi dominance, lỗi exhaustiveness và lỗi tương thích
+## 15. Distinguishing Dominance, Exhaustiveness, and Compatibility Errors
 
-| Loại lỗi | Dấu hiệu | Cách sửa |
+| Error Type | Symptom | Fix |
 | --- | --- | --- |
-| Dominated label | Pattern/hằng số phía sau đã bị nhánh trước bao phủ | Đưa nhánh cụ thể lên trước hoặc bỏ nhánh dư |
-| Non-exhaustive switch | Còn giá trị selector chưa có nhánh xử lý | Thêm pattern bao phủ, default hoặc trường hợp còn thiếu |
-| Incompatible pattern | Không có testing conversion từ selector/component sang kiểu pattern | Chọn kiểu pattern tương thích |
-| Guarded coverage thiếu | Chỉ có pattern có guard có thể trả false | Thêm nhánh không guard cho phần còn lại |
-| Null chưa xử lý | Wrapper/reference selector có thể null | Thêm case null hoặc chính sách xử lý null rõ ràng |
-| Preview feature disabled | Compiler/runtime từ chối cú pháp preview | Bật preview với đúng JDK release |
+| Dominated label | Later pattern/constant is already covered by an earlier branch | Move specific branch earlier or remove redundant branch |
+| Non-exhaustive switch | Selector values remain with no matching branch | Add covering pattern, default, or missing cases |
+| Incompatible pattern | No testing conversion from selector/component to pattern type | Choose a compatible pattern type |
+| Insufficient guarded coverage | Only guarded patterns exist, which can return false | Add an unguarded branch for the remainder |
+| Unhandled null | Wrapper/reference selector can be null | Add case null or an explicit null-handling policy |
+| Preview feature disabled | Compiler/runtime rejects preview syntax | Enable preview with matching JDK release |
 
-Một switch có thể exhaustive nhưng vẫn có nhánh dominated. Ngược lại, một switch không có nhánh dominated vẫn có thể non-exhaustive. Hai kiểm tra này giải quyết hai câu hỏi khác nhau.
+A switch can be exhaustive yet still contain a dominated branch. Conversely, a switch with no dominated branch can still be non-exhaustive. These two checks answer two different questions.
 
-## 16. Biên dịch và chạy đúng preview release
+## 16. Compiling and Running the Matching Preview Release
 
-Tính năng primitive patterns chưa final trong Java 25 hoặc Java 26. Phải bật preview ở cả bước biên dịch và chạy.
+Primitive patterns are not final in Java 25 or Java 26. Preview must be enabled at both compile time and runtime.
 
-Với JDK 25, dùng đúng JDK 25:
+On JDK 25, use JDK 25 itself:
 
 ~~~bash
 javac --enable-preview --release 25 -Xlint:preview PrimitivePatternsDemo.java
 java --enable-preview PrimitivePatternsDemo
 ~~~
 
-Với JDK 26, dùng preview thứ tư của đúng JDK 26:
+On JDK 26, use JDK 26's fourth preview:
 
 ~~~bash
 javac --enable-preview --release 26 -Xlint:preview PrimitivePatternsDemo.java
 java --enable-preview PrimitivePatternsDemo
 ~~~
 
-Không lấy bytecode preview được tạo bởi một release rồi chạy bằng release khác. Preview features gắn với release cụ thể; khi nâng JDK, cần biên dịch và kiểm tra lại toàn bộ code dùng preview.
+Do not take preview bytecode produced by one release and run it on another release. Preview features are tied to specific releases; when upgrading the JDK, recompile and re-test all code using preview features.
 
-Nếu triển khai ứng dụng production, cân nhắc kỹ rủi ro phụ thuộc preview: cú pháp và quy tắc có thể thay đổi ở release tiếp theo. Không đưa preview feature vào public API hoặc thư viện dùng chung nếu chưa chấp nhận chi phí nâng cấp và biên dịch lại.
+If deploying production applications, carefully weigh the risk of preview dependencies: syntax and rules can change in the next release. Do not expose preview features in public APIs or shared libraries unless you accept the upgrade and recompilation costs.
 
-## 17. Thay đổi cần chú ý khi chuyển từ Java 25 sang Java 26
+## 17. Key Changes Moving from Java 25 to Java 26
 
-Java 25 sử dụng JEP 507 (third preview). Java 26 sử dụng JEP 530 (fourth preview), trong đó:
+Java 25 uses JEP 507 (third preview). Java 26 uses JEP 530 (fourth preview), in which:
 
-1. Định nghĩa unconditionally exact conversion được làm rõ thành type-based và value-based.
-2. Quy tắc dominance được mở rộng cho hằng số mà compiler chứng minh phép chuyển đổi sang kiểu của pattern là chính xác theo chính giá trị hằng số.
-3. Một số nhánh từng được chấp nhận bởi compiler preview cũ có thể trở thành compile-time error.
+1. Unconditionally exact conversion definitions are clarified into type-based and value-based categories.
+2. Dominance rules are extended to constants that the compiler proves convert exactly to a pattern's type based on the constant's specific value.
+3. Some branches accepted by the older preview compiler may become compile-time errors.
 
-Ví dụ case byte b đứng trước case 42 trong switch selector int:
+For example, case byte b before case 42 in a switch with an int selector:
 
-- Pattern byte không bao phủ mọi int.
-- Nhưng giá trị hằng 42 chuyển chính xác sang byte.
-- Java 26 có thể xác định case 42 đã được nhánh case byte b nhận; nhánh hằng số phía sau bị dominated.
-- Nếu cần xử lý 42 riêng, đặt case 42 trước pattern byte.
+- Pattern byte does not cover all ints.
+- Yet constant value 42 converts exactly to byte.
+- Java 26 can determine that case 42 is already captured by case byte b; the subsequent constant branch is dominated.
+- If 42 needs separate handling, place case 42 before the byte pattern.
 
-Khi nâng cấp, không chỉ kiểm tra chương trình có chạy được hay không. Hãy chạy compiler với preview đúng release để phát hiện nhánh mới bị coi là dominated hoặc thay đổi trong tính exhaustive.
+When upgrading, do not merely verify whether the program runs. Run the compiler with the exact release's preview enabled to catch newly dominated branches or changes in exhaustiveness.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Dùng cast để kiểm tra miền giá trị | Cast có thể làm mất thông tin nhưng vẫn trả kết quả | Dùng primitive pattern để kiểm tra exact conversion |
-| Đặt case int trước case byte | Pattern int nhận mọi giá trị selector int | Đặt pattern hẹp trước pattern rộng |
-| Đặt case short trước case byte | Mọi giá trị byte đều chuyển chính xác sang short | Đổi thành byte rồi short |
-| Bỏ nhánh bao phủ phần còn lại | Switch expression/enhanced switch không exhaustive | Thêm pattern bao phủ hoặc default |
-| Dùng guard để thay nhánh tổng quát | Guard có thể false, không bao phủ miền còn lại | Thêm pattern không guard |
-| Đặt pattern không guard trước pattern có guard cùng kiểu | Pattern đầu đã nhận toàn bộ miền của pattern sau | Đưa guarded pattern lên trước |
-| Quên xử lý null của wrapper | Primitive pattern không khớp null | Thêm case null |
-| Cho rằng JDK 25 và 26 có cùng dominance rules | JEP 530 siết chặt phân tích hằng số | Biên dịch lại bằng đúng release |
-| Bỏ --enable-preview | Tính năng chưa final | Bật preview khi compile và run |
-| Dùng preview bytecode khác release | Preview không portable giữa các JDK release | Biên dịch lại với JDK mục tiêu |
+| Using a cast to test value range | A cast can lose information yet still return a value | Use a primitive pattern to check exact conversion |
+| Placing case int before case byte | Pattern int matches every int selector value | Place narrower patterns before wider patterns |
+| Placing case short before case byte | Every byte value converts exactly to short | Reorder to byte then short |
+| Omitting a catch-all branch | Switch expression / enhanced switch is non-exhaustive | Add a covering pattern or default |
+| Using a guard instead of a catch-all branch | Guards can evaluate to false and do not cover the remainder | Add an unguarded pattern |
+| Placing an unguarded pattern before a guarded pattern of the same type | The first pattern already matches the entire domain of the second | Move the guarded pattern earlier |
+| Forgetting to handle null for wrappers | Primitive patterns do not match null | Add case null |
+| Assuming JDK 25 and 26 share identical dominance rules | JEP 530 tightens constant analysis | Recompile using the matching release |
+| Omitting --enable-preview | The feature is not final | Enable preview at compile and run time |
+| Running preview bytecode across releases | Previews are not portable across JDK releases | Recompile with the target JDK |
 
-## 19. Bài thực hành: phân tích switch có nhánh bị dominated
+## 19. Lab: Analyzing a Switch with Dominated Branches
 
-### Bối cảnh
+### Context
 
-Một bộ giải mã nhận mã số nguyên. Nhóm muốn phân loại mã thành ba miền: biểu diễn được bằng byte, biểu diễn được bằng short, và các giá trị int còn lại. Một số mã đặc biệt cần nhánh riêng.
+A decoder receives integer codes. The team wants to classify codes into three ranges: representable as byte, representable as short, and remaining int values. Certain special codes need dedicated branches.
 
-### Nhiệm vụ
+### Tasks
 
-1. Viết switch expression với các pattern byte, short, int.
-2. Kiểm tra switch có exhaustive không và giải thích vì sao.
-3. Thử đổi thứ tự short lên trước byte; giải thích compile-time error.
-4. Đưa case 42 lên trước case byte b và xác nhận nhánh đặc biệt được chọn.
-5. Thử đặt case 42 sau case byte b; so sánh kết quả compiler Java 25 preview với Java 26 preview.
-6. Thêm một guarded pattern when trước pattern không guard cùng kiểu.
-7. Đảo hai nhánh guarded/unguarded và quan sát dominance.
-8. Viết record pattern có component int được thử chuyển sang byte.
-9. Thêm case null cho selector wrapper và giải thích vì sao primitive pattern không nhận null.
-10. Biên dịch bằng JDK 25 và JDK 26 với preview flags tương ứng; lưu lại khác biệt diagnostics.
+1. Write a switch expression with byte, short, and int patterns.
+2. Check whether the switch is exhaustive and explain why.
+3. Try moving short before byte; explain the compile-time error.
+4. Place case 42 before case byte b and verify the special branch is chosen.
+5. Try placing case 42 after case byte b; compare the Java 25 preview compiler result with Java 26 preview.
+6. Add a when-guarded pattern before an unguarded pattern of the same type.
+7. Swap the guarded/unguarded branches and observe dominance.
+8. Write a record pattern with an int component tested for conversion to byte.
+9. Add case null for a wrapper selector and explain why primitive patterns do not match null.
+10. Compile with JDK 25 and JDK 26 using their respective preview flags; record diagnostic differences.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Primitive pattern khác cast thông thường ở điểm nào?
-2. Testing conversion chỉ khớp khi điều kiện nào được thỏa mãn?
-3. Vì sao case byte có thể khớp một phần giá trị của selector int?
-4. Pattern nào bao phủ toàn bộ miền selector int?
-5. Khi nào switch statement được xem là enhanced switch?
-6. Vì sao switch expression phải exhaustive?
-7. Dominance khác non-exhaustiveness như thế nào?
-8. Vì sao case int đứng trước case byte gây lỗi?
-9. Guard when ảnh hưởng thế nào đến exhaustiveness?
-10. Vì sao pattern không guard đứng trước guarded pattern cùng kiểu làm guarded pattern không thể tới?
-11. Primitive pattern trên Integer có nhận null không?
-12. JEP 530 thay đổi phân tích constant dominance ra sao?
-13. Vì sao phải biên dịch lại preview code khi chuyển từ JDK 25 sang JDK 26?
+1. How does a primitive pattern differ from a normal cast?
+2. Under what condition does a testing conversion match?
+3. Why can case byte match a subset of an int selector's values?
+4. Which pattern covers the entire int selector domain?
+5. When is a switch statement considered an enhanced switch?
+6. Why must a switch expression be exhaustive?
+7. How does dominance differ from non-exhaustiveness?
+8. Why does case int before case byte cause an error?
+9. How does a when guard affect exhaustiveness?
+10. Why does an unguarded pattern before a guarded pattern of the same type make the guarded pattern unreachable?
+11. Does a primitive pattern on Integer match null?
+12. How does JEP 530 change constant dominance analysis?
+13. Why must preview code be recompiled when moving from JDK 25 to JDK 26?
 
-## 20. Checklist review switch có primitive patterns
+## 20. Review Checklist for Switches with Primitive Patterns
 
-- [ ] Đã xác nhận đúng JDK release và preview version.
-- [ ] Compiler và runtime đều bật --enable-preview.
-- [ ] Đã xác định chính xác kiểu selector.
-- [ ] Mỗi pattern có testing conversion hợp lệ từ selector hoặc record component.
-- [ ] Đã kiểm tra exactness, đặc biệt với narrowing và floating-point conversion.
-- [ ] Pattern hẹp được đặt trước pattern rộng.
-- [ ] Không có unguarded pattern nào dominate pattern phía sau.
-- [ ] Hằng số đặc biệt được đặt trước pattern có thể nhận giá trị đó.
-- [ ] Guard không được dùng làm nhánh bao phủ duy nhất.
-- [ ] Switch expression và enhanced switch statement đã exhaustive.
-- [ ] Wrapper/reference selector có chính sách xử lý null.
-- [ ] default nằm sau pattern labels; case null, default ở cuối.
-- [ ] Switch dùng dấu hai chấm đã được kiểm tra fall-through và definite assignment.
-- [ ] Đã biên dịch lại với preview của release mục tiêu.
-- [ ] Đã review thay đổi dominance khi chuyển từ JEP 507 sang JEP 530.
+- [ ] Confirmed the exact JDK release and preview version.
+- [ ] Enabled --enable-preview at both compile time and runtime.
+- [ ] Identified the exact selector type.
+- [ ] Every pattern has a valid testing conversion from the selector or record component.
+- [ ] Checked exactness, especially for narrowing and floating-point conversions.
+- [ ] Narrower patterns are placed before wider patterns.
+- [ ] No unguarded pattern dominates a subsequent pattern.
+- [ ] Special constants are placed before patterns that could match their values.
+- [ ] Guards are not relied upon as the sole covering branch.
+- [ ] Switch expressions and enhanced switch statements are exhaustive.
+- [ ] Wrapper/reference selectors have an explicit null-handling policy.
+- [ ] default follows pattern labels; case null, default is last.
+- [ ] Colon-style switches have been checked for fall-through and definite assignment.
+- [ ] Recompiled with the target release's preview enabled.
+- [ ] Reviewed dominance changes when moving from JEP 507 to JEP 530.
 
-**Tiêu chí hoàn thành:** người học có thể chứng minh một switch có bao phủ toàn bộ miền selector, giải thích thứ tự pattern dựa trên testing conversion và phát hiện nhánh bị dominated. Người học cũng biết primitive patterns vẫn là preview trong Java 26, sử dụng đúng flags và kiểm tra lại các nhánh hằng số khi chuyển từ preview Java 25 sang Java 26.
+**Completion criteria:** learners can prove a switch covers the entire selector domain, explain pattern ordering based on testing conversions, and identify dominated branches. Learners also know that primitive patterns remain preview in Java 26, apply the proper flags, and re-verify constant branches when migrating from Java 25 preview to Java 26.
 
-## 21. Tài liệu chính thức
+## 21. Official Documentation
 
-- [JEP 507 — Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507): phạm vi preview trong Java 25.
-- [Java SE 25 — Primitive Types in Patterns, instanceof, and switch JLS](https://docs.oracle.com/en/java/javase/25/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): testing conversion, switch compatibility, dominance, exhaustiveness và pattern properties của preview thứ ba.
-- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): thay đổi exactness và dominance trong Java 26.
-- [Java SE 26 — Primitive Types in Patterns, instanceof, and switch JLS](https://docs.oracle.com/en/java/javase/26/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): quy tắc preview thứ tư và value-based unconditionally exact conversions.
-- [Java SE 26 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/26/language/safe-casting-instanceof-switch.html): giải thích safe casting và exactness.
-- [Java Language Changes by Release — Java SE 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html): xác nhận tính năng vẫn preview trong Java 26.
-- [Oracle — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/26/language/preview-language-and-vm-features.html): cách biên dịch và chạy preview features.
+- [JEP 507 — Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507): preview scope in Java 25.
+- [Java SE 25 — Primitive Types in Patterns, instanceof, and switch JLS](https://docs.oracle.com/en/java/javase/25/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): testing conversion, switch compatibility, dominance, exhaustiveness, and pattern properties in the third preview.
+- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): exactness and dominance changes in Java 26.
+- [Java SE 26 — Primitive Types in Patterns, instanceof, and switch JLS](https://docs.oracle.com/en/java/javase/26/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): fourth preview rules and value-based unconditionally exact conversions.
+- [Java SE 26 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/26/language/safe-casting-instanceof-switch.html): explanation of safe casting and exactness.
+- [Java Language Changes by Release — Java SE 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html): confirms the feature remains preview in Java 26.
+- [Oracle — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/26/language/preview-language-and-vm-features.html): how to compile and run preview features.
 
-Khi dùng tài liệu này cho code Java 25, áp dụng quy tắc JEP 507 và JLS preview thứ ba. Khi nâng lên Java 26, dùng JEP 530 và JLS preview thứ tư để xác minh lại dominance, exactness và exhaustiveness. Không coi preview là cú pháp ổn định trước khi một release chính thức đưa tính năng thành permanent.
+When applying this documentation to Java 25 code, follow JEP 507 and the third preview JLS. When upgrading to Java 26, use JEP 530 and the fourth preview JLS to re-verify dominance, exactness, and exhaustiveness. Do not treat a preview as stable syntax before an official release makes the feature permanent.

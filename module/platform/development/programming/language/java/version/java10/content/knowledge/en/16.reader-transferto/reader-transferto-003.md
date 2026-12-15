@@ -1,27 +1,27 @@
-# Vị trí đọc hiện tại và thời điểm kết thúc nguồn khi dùng `Reader.transferTo(Writer)` trong Java
+# Current Read Position and Source End Point When Using `Reader.transferTo(Writer)` in Java
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`java.io.Reader.transferTo(Writer)` được bổ sung từ **Java 10** và vẫn là API chuẩn trong Java hiện đại. Phương thức này chuyển tất cả **ký tự còn lại** từ một `Reader` sang một `Writer` theo đúng thứ tự được đọc. Điểm quan trọng nhất: `transferTo` **không tự quay về đầu nguồn**. Nó bắt đầu tại **vị trí đọc hiện tại** và, nếu hoàn tất bình thường, đưa Reader đến **cuối luồng (EOF — end of stream)**.
+`java.io.Reader.transferTo(Writer)` was added in **Java 10** and remains the standard API in modern Java. This method transfers all **remaining characters** from a `Reader` to a `Writer` in the exact order read. Most importantly: `transferTo` **does not rewind to the start of the source**. It starts at the **current read position** and, if it completes normally, leaves the Reader at **end of stream (EOF)**.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Xác định chính xác phần dữ liệu nào được chuyển khi trước đó đã gọi `read()`, `read(char[])`, `skip()` hoặc `BufferedReader.readLine()`.
-- Giải thích vì sao `transferTo` dừng ở **EOF**, không dừng ở xuống dòng, hết buffer hay khi `ready()` trả `false`.
-- Hiểu giá trị trả về `long` là **số ký tự Java đã chuyển**, không phải số byte, số dòng hoặc kích thước cuối cùng của Writer.
-- Dự đoán điều gì xảy ra khi gọi lần hai sau EOF, khi dùng `mark/reset`, và khi nguồn chưa phát tín hiệu kết thúc.
-- Xử lý đúng vòng đời Reader/Writer, trường hợp thao tác có thể block, nguồn vô hạn và lỗi I/O.
-- Chạy ví dụ Java 17+ có kết quả được xác minh.
+- Determine exactly what data is transferred when `read()`, `read(char[])`, `skip()`, or `BufferedReader.readLine()` was called beforehand.
+- Explain why `transferTo` stops at **EOF**, not at a newline, buffer boundary, or when `ready()` returns `false`.
+- Understand that the `long` return value is the **number of Java characters transferred**, not bytes, lines, or final Writer size.
+- Predict what happens on a second call after EOF, when using `mark/reset`, and when the source has not signaled completion.
+- Properly manage the Reader/Writer lifecycle, cases where the operation may block, unbounded sources, and I/O errors.
+- Run a Java 17+ example with verified output.
 
-## 1. Hợp đồng của `Reader.transferTo`
+## 1. Contract of `Reader.transferTo`
 
-Chữ ký API:
+API signature:
 
 ~~~java
 public long transferTo(Writer out) throws IOException
 ~~~
 
-`transferTo` là **instance method** của `Reader`; ví dụ:
+`transferTo` is an **instance method** on `Reader`; for example:
 
 ~~~java
 Reader input = new StringReader("abc");
@@ -30,34 +30,34 @@ Writer output = new StringWriter();
 long count = input.transferTo(output);
 ~~~
 
-Trong một lần gọi **thành công bình thường**:
+During a **normal successful** call:
 
-1. Reader đọc từ **vị trí hiện tại**, không nhất thiết từ đầu dữ liệu.
-2. Các ký tự được ghi vào `out` theo đúng thứ tự được đọc.
-3. Quá trình tiếp tục đến khi **không còn ký tự trong nguồn** (EOF).
-4. Reader nằm tại EOF khi phương thức trả về bình thường.
-5. Phương thức trả về một số `long` biểu thị lượng **ký tự được chuyển trong chính lời gọi này**.
-6. `transferTo` **không tự đóng** Reader hoặc Writer.
+1. The Reader reads from its **current position**, not necessarily from the start of data.
+2. Characters are written to `out` in the exact order they are read.
+3. The process continues until **no characters remain in the source** (EOF).
+4. The Reader is at EOF when the method returns normally.
+5. The method returns a `long` representing the amount of **characters transferred in this specific call**.
+6. `transferTo` **does not automatically close** either the Reader or the Writer.
 
-Nếu `out == null`, lời gọi ném `NullPointerException`. Nếu việc đọc hoặc ghi xảy ra lỗi I/O, phương thức ném `IOException`; tình trạng Reader/Writer sau lỗi không nhất thiết giống tình trạng sau khi hoàn tất thành công.
+If `out == null`, the call throws `NullPointerException`. If reading or writing encounters an I/O error, the method throws `IOException`; the state of the Reader/Writer after an error is not necessarily the same as after normal completion.
 
-**Không có tham số offset hay length** trong `Reader.transferTo(Writer)`. Muốn chuyển một đoạn theo giới hạn do ứng dụng tự đặt, bạn phải điều chỉnh vị trí/nguồn hoặc dùng một vòng lặp sao chép có giới hạn riêng.
+**There are no offset or length parameters** in `Reader.transferTo(Writer)`. To transfer a slice according to an application-defined limit, you must adjust the position/source or use a separate bounded copy loop.
 
-## 2. “Vị trí đọc hiện tại” được hiểu như thế nào?
+## 2. How Is the "Current Read Position" Understood?
 
-Hình dung Reader như con trỏ tiến dần qua một chuỗi ký tự. Mỗi lần đọc hoặc bỏ qua có thể làm vị trí logic tiến về phía trước:
+Picture the Reader as a cursor advancing through a sequence of characters. Each read or skip can advance the logical position forward:
 
 ~~~text
-Nguồn ban đầu:     H E A D | b o d y \n n e x t
-Vị trí ban đầu:    ^
-Sau skip(5):                 ^
-transferTo(...) đọc:          b o d y \n n e x t
-Sau thành công:                                 ^ EOF
+Initial source:      H E A D | b o d y \n n e x t
+Initial position:    ^
+After skip(5):                 ^
+transferTo(...) reads:         b o d y \n n e x t
+After success:                                   ^ EOF
 ~~~
 
-Dấu `|` trong minh họa là ký tự phân cách nội dung, còn `\n` tượng trưng cho một ký tự xuống dòng thực sự. Ký hiệu `^` chỉ **vị trí logic của ký tự tiếp theo sẽ được đọc**.
+The `|` in the diagram is a content separator character, and `\n` represents an actual newline character. The symbol `^` points to the **logical position of the next character to be read**.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (var reader = new StringReader("HEAD|body\nnext");
@@ -68,21 +68,21 @@ try (var reader = new StringReader("HEAD|body\nnext");
 
     System.out.println(skipped);      // 5
     System.out.println(transferred);  // 9
-    // Nội dung writer gồm "body", newline, "next".
+    // writer contents include "body", newline, "next".
 }
 ~~~
 
-Chuỗi đầu vào gồm `HEAD|` (5 ký tự) và `body\nnext` (9 ký tự). `skip(5)` loại 5 ký tự đầu **khỏi phần còn lại sẽ đọc**. Vì vậy `transferTo` chỉ chuyển 9 ký tự ở đuôi; không đọc lại `HEAD|`.
+The input string consists of `HEAD|` (5 characters) and `body\nnext` (9 characters). `skip(5)` excludes the first 5 characters **from what remains to be read**. Therefore `transferTo` transfers only the 9 trailing characters; it does not re-read `HEAD|`.
 
-`skip(n)` trả số ký tự **thực sự** bỏ qua, không nhất thiết đúng `n` nếu đã sát EOF. Đừng suy luận rằng `skip(1000)` luôn thành công trọn 1000 ký tự.
+`skip(n)` returns the number of characters **actually** skipped, not necessarily `n` if near EOF. Do not deduce that `skip(1000)` always skips a full 1000 characters.
 
-### 2.1. Nếu đã gọi `read()`
+### 2.1. If `read()` was called
 
 ~~~java
 try (var reader = new StringReader("ABCDE");
      var writer = new StringWriter()) {
 
-    int first = reader.read();         // Đã lấy 'A'
+    int first = reader.read();         // Consumed 'A'
     long count = reader.transferTo(writer);
 
     System.out.println((char) first); // A
@@ -91,9 +91,9 @@ try (var reader = new StringReader("ABCDE");
 }
 ~~~
 
-Ký tự `A` đã được tiêu thụ bởi `read()`; `transferTo` không tự bổ sung nó vào Writer.
+The character `A` was already consumed by `read()`; `transferTo` does not add it back into the Writer.
 
-### 2.2. Nếu đã đọc một mảng ký tự
+### 2.2. If a character array was read
 
 ~~~java
 try (var reader = new StringReader("abcdef");
@@ -109,11 +109,11 @@ try (var reader = new StringReader("abcdef");
 }
 ~~~
 
-Tương tự, `read(char[], off, len)` tiêu thụ số ký tự **thực tế được trả về**. Nếu một lệnh đọc đã tiến Reader, chỉ phần chưa đọc mới được chuyển.
+Similarly, `read(char[], off, len)` consumes the number of characters **actually returned**. If a read operation has advanced the Reader, only the unread portion is transferred.
 
-## 3. `BufferedReader.readLine()` ảnh hưởng tới phần còn lại
+## 3. How `BufferedReader.readLine()` Affects the Remainder
 
-Trường hợp dễ nhầm nhất là đọc một dòng trước, rồi dùng `transferTo` để chuyển phần còn lại.
+The most error-prone case is reading one line first, then using `transferTo` to transfer the rest.
 
 ~~~java
 try (var reader = new BufferedReader(
@@ -125,44 +125,44 @@ try (var reader = new BufferedReader(
 
     System.out.println(first);       // one
     System.out.println(copied);      // 9
-    // writer chứa "TWO", newline, "three".
+    // writer contains "TWO", newline, "three".
 }
 ~~~
 
-`readLine()` trả nội dung dòng **không kèm ký tự kết thúc dòng**; nó cũng đã tiêu thụ dấu kết thúc dòng tương ứng nếu có. Vì vậy Reader ở vị trí ngay trước `T` của dòng thứ hai. Phần còn lại `TWO\nthree` có (3 + 1 + 5 = 9) ký tự.
+`readLine()` returns the line content **without the line-ending characters**; it also consumes the corresponding line terminator if present. Thus the Reader sits right before the `T` of the second line. The remaining `TWO\nthree` has (3 + 1 + 5 = 9) characters.
 
-Với dòng kết thúc bằng `\r\n` (CRLF), `readLine()` cũng nhận diện và tiêu thụ dấu kết thúc dòng; `transferTo` bắt đầu từ **vị trí logic sau dòng đã đọc**, không in lại CRLF vừa được tiêu thụ.
+For lines ending in `\r\n` (CRLF), `readLine()` also recognizes and consumes the line terminator; `transferTo` starts from the **logical position after the line read**, without printing the already-consumed CRLF again.
 
-**Lưu ý về buffering:** `BufferedReader` có thể đọc trước một số ký tự vào bộ đệm nội bộ, nhưng vị trí logic mà API tiếp tục cung cấp vẫn là vị trí **sau dữ liệu đã tiêu thụ**. Không trộn việc đọc trực tiếp từ Reader nền với việc đọc qua `BufferedReader` bao ngoài, vì bộ đệm có thể đã đọc trước làm kết quả khó dự đoán. Hãy tiếp tục thao tác nhất quán trên cùng đối tượng `BufferedReader`.
+**Note on buffering:** `BufferedReader` may read ahead some characters into an internal buffer, yet the logical position that the API continues to expose is the position **after consumed data**. Do not mix reading directly from the underlying Reader with reading through the wrapping `BufferedReader`, because the buffer may have read ahead and made results unpredictable. Keep all operations consistent on the same `BufferedReader` object.
 
-## 4. `transferTo` thực sự dừng khi nào?
+## 4. When Does `transferTo` Actually Stop?
 
-**Điều kiện kết thúc bình thường là EOF**, tức bên đọc đã xác định không còn ký tự để cung cấp. Nó **không** dừng chỉ vì:
+**The normal termination condition is EOF**, meaning the read side has determined there are no more characters to provide. It **does not** stop merely because:
 
-- Gặp `\n` hoặc `\r\n`: xuống dòng vẫn là dữ liệu ký tự.
-- Gặp chuỗi rỗng hoặc dòng trống: nội dung dòng không phải dấu kết thúc toàn bộ nguồn.
-- Đọc hết một lần vào buffer: phương thức tiếp tục đọc các lần tiếp theo khi còn nguồn.
-- `ready()` trả `false`: điều này chỉ nói về khả năng đọc không bị block ngay, **không chứng minh EOF**.
-- Đã nhận được vài ký tự từ một kết nối: nguồn có thể còn ký tự sẽ đến sau.
+- Encountering `\n` or `\r\n`: line breaks are still character data.
+- Encountering an empty string or blank line: line content does not signal the end of the entire source.
+- Finishing one buffer read: the method keeps reading subsequent batches while source data remains.
+- `ready()` returning `false`: this only describes immediate non-blocking readability, **it does not prove EOF**.
+- Receiving a few characters from a connection: the source may still send more characters later.
 
-Với `StringReader` hay một tệp văn bản hữu hạn, EOF sẽ đến khi đọc hết nội dung. Với nguồn như pipe, socket hoặc đầu vào tương tác, `transferTo` có thể **tiếp tục chờ** dữ liệu cho đến khi phía cung cấp báo kết thúc luồng. Nếu phía cung cấp giữ luồng mở, lời gọi có thể không kết thúc.
+With `StringReader` or a finite text file, EOF arrives once all content is read. With sources like pipes, sockets, or interactive input, `transferTo` can **keep waiting** for data until the supplier signals end of stream. If the supplier keeps the stream open, the call may never finish.
 
-Theo hợp đồng `Reader.transferTo`, phương thức **có thể block vô hạn** trong lúc đọc nguồn hoặc ghi sang đích; ứng dụng cần tính tới vòng đời của cả producer và consumer. Không lấy “đã thấy một dòng được gửi” làm tín hiệu cho rằng `transferTo` phải dừng.
+Under the `Reader.transferTo` contract, the method **may block indefinitely** while reading from the source or writing to the destination; the application must account for both producer and consumer lifecycles. Do not treat "saw one line sent" as a signal that `transferTo` must stop.
 
-### `ready()` không phải phép thử EOF
+### `ready()` is not an EOF test
 
 ~~~java
-// Không nên dựa vào mẫu này để quyết định hết dữ liệu:
+// Do not rely on this pattern to decide data is exhausted:
 if (!reader.ready()) {
-    // Không thể kết luận reader đã tới EOF.
+    // Cannot conclude the reader has reached EOF.
 }
 ~~~
 
-`Reader.ready()` mô tả khả năng đọc ký tự tiếp theo mà không block (với những sắc thái riêng của implementation). Để nhận diện EOF khi **đọc thủ công**, kiểm tra `read(...)` trả `-1` với yêu cầu đọc độ dài dương; nếu dùng `transferTo`, bản thân phương thức đã đọc cho tới EOF khi trả về bình thường.
+`Reader.ready()` describes whether the next character can be read without blocking (with implementation-specific nuances). To detect EOF when **reading manually**, check for `read(...)` returning `-1` on a positive-length read request; when using `transferTo`, the method itself has already read to EOF when it returns normally.
 
-## 5. Khi đã tới EOF, Reader và Writer ra sao?
+## 5. Once EOF Is Reached, What State Are Reader and Writer In?
 
-### 5.1. Reader ở cuối nguồn, nhưng chưa đóng
+### 5.1. Reader is at the end of the source, yet still open
 
 ~~~java
 try (var reader = new StringReader("abc");
@@ -178,11 +178,11 @@ try (var reader = new StringReader("abc");
 }
 ~~~
 
-Đối với `StringReader`, lời gọi đầu tiên chuyển ba ký tự và đưa vị trí tới EOF. `read()` tiếp theo trả `-1`; `transferTo` tiếp theo không còn gì để chuyển và trả 0.
+For `StringReader`, the first call transfers three characters and moves the position to EOF. The next `read()` returns `-1`; the next `transferTo` has nothing left to transfer and returns 0.
 
-**EOF khác đóng luồng.** Sau `transferTo` thành công, Reader vẫn mở. Nếu Reader bị **đóng**, nhiều thao tác đọc tiếp sẽ ném `IOException` thay vì trả `-1`. Không coi `close()` là cách “đọc hết” tương đương với EOF.
+**EOF differs from closing the stream.** After a successful `transferTo`, the Reader remains open. If a Reader is **closed**, many subsequent read operations throw `IOException` instead of returning `-1`. Do not treat `close()` as a way of "reading to completion" equivalent to EOF.
 
-### 5.2. Writer không tự bị đóng, nội dung sẵn có được giữ
+### 5.2. Writer is not automatically closed; preexisting content is kept
 
 ~~~java
 try (var reader = new StringReader("abc");
@@ -197,13 +197,13 @@ try (var reader = new StringReader("abc");
 }
 ~~~
 
-`copied` bằng **3**, không phải độ dài `prefix:abc!`. Lời gọi chỉ đếm các ký tự nó chuyển từ Reader; nó không đếm ký tự đã có trong Writer hay ký tự được ghi **sau đó**.
+`copied` equals **3**, not the length of `prefix:abc!`. The call only counts characters it transferred from the Reader; it counts neither characters already in the Writer nor characters written **afterward**.
 
-`transferTo` không đóng Reader hay Writer, và **không thay thế bước flush cần thiết** của một Writer có bộ đệm. Nếu cần dữ liệu được đẩy ra đích tại một thời điểm xác định, gọi `flush()` theo hợp đồng Writer. Khi sử dụng try-with-resources, việc đóng tài nguyên diễn ra **khi rời khối**, chứ không phải do `transferTo` tự đóng.
+`transferTo` does not close the Reader or Writer, and **does not replace a required flush step** on a buffered Writer. If data must be pushed to the destination at a specific point, call `flush()` per the Writer's contract. When using `try-with-resources`, resource closing happens **upon exiting the block**, not because `transferTo` closed them automatically.
 
-## 6. `mark()` và `reset()`: có thể đọc lại trong trường hợp nào?
+## 6. `mark()` and `reset()`: Under What Circumstances Can You Re-read?
 
-`transferTo` **không tự rewind**. Nhưng một số Reader hỗ trợ đánh dấu và đặt lại vị trí; chẳng hạn `StringReader` có `markSupported() == true`.
+`transferTo` **does not auto-rewind**. However, some Readers support marking and resetting position; for instance, `StringReader` has `markSupported() == true`.
 
 ~~~java
 try (var reader = new StringReader("xyz");
@@ -213,32 +213,32 @@ try (var reader = new StringReader("xyz");
     reader.mark(10);
     System.out.println(reader.transferTo(first));  // 3
 
-    reader.reset(); // StringReader hỗ trợ quay lại vị trí đã mark.
+    reader.reset(); // StringReader supports returning to the marked position.
     System.out.println(reader.transferTo(second)); // 3
 
     System.out.println(first.toString().equals(second.toString())); // true
 }
 ~~~
 
-Ở đây lần thứ hai chỉ có dữ liệu để đọc vì **`reset()` đã thay đổi vị trí**. Không phải `transferTo` tự đọc lại nội dung.
+Here, the second call has data to read only because **`reset()` changed the position**. It is not that `transferTo` re-read the content on its own.
 
-Cần lưu ý:
+Keep in mind:
 
-- Không phải Reader nào cũng hỗ trợ `mark/reset`: kiểm tra `markSupported()` nếu API của bạn nhận Reader bất kỳ.
-- Với những Reader như `BufferedReader`, dấu `mark` có thể bị mất hiệu lực nếu đọc vượt giới hạn `readAheadLimit`. Sau một `transferTo` dài, không giả định `reset()` luôn thành công.
-- `reset()` thay đổi vị trí Reader, **không xóa nội dung đã ghi trong Writer**. Nếu dùng cùng một Writer và chuyển lại sau reset, phần dữ liệu có thể được ghi thêm lần nữa.
-- Nếu cần đọc lại toàn bộ tệp, cách dễ hiểu thường là mở **Reader mới**, không dựa vào mọi loại Reader có thể quay lại.
+- Not every Reader supports `mark/reset`: check `markSupported()` if your API accepts an arbitrary Reader.
+- For Readers like `BufferedReader`, the `mark` can become invalidated if reading exceeds `readAheadLimit`. After a long `transferTo`, do not assume `reset()` will always succeed.
+- `reset()` changes the Reader's position; it **does not erase content already written to the Writer**. If you reuse the same Writer and transfer again after resetting, that data will be written a second time.
+- If you need to re-read an entire file, the clear approach is usually to open a **new Reader**, rather than relying on every Reader type being able to rewind.
 
-## 7. Giá trị trả về `long`: số ký tự, không phải số byte
+## 7. `long` Return Value: Character Count, Not Byte Count
 
-`Reader` và `Writer` làm việc ở **mức ký tự**. Giá trị `long` của `transferTo` đo số đơn vị ký tự Java được chuyển. Nó **không** phải:
+`Reader` and `Writer` operate at the **character level**. The `long` value from `transferTo` measures the number of Java character units transferred. It is **not**:
 
-- Số byte mã hóa UTF-8/UTF-16 đã ghi xuống tệp.
-- Số dòng hoặc số ký tự trong toàn bộ nguồn từ đầu nếu đã tiêu thụ một phần.
-- Số ký tự đã tồn tại trong Writer trước khi chuyển.
-- Số **Unicode code point** nếu có ký tự ngoài BMP được biểu diễn bằng cặp surrogate UTF-16.
+- The number of UTF-8/UTF-16 encoded bytes written to a file.
+- The number of lines or total characters from the start of the source if partially consumed.
+- The number of characters already present in the Writer before the transfer.
+- The number of **Unicode code points** if there are non-BMP characters represented by UTF-16 surrogate pairs.
 
-Ví dụ ký tự U+1F642 được Java biểu diễn bằng **hai `char`**:
+For example, U+1F642 is represented in Java by **two `char`s**:
 
 ~~~java
 String text = "A" + new String(Character.toChars(0x1F642)) + "B";
@@ -246,28 +246,28 @@ String text = "A" + new String(Character.toChars(0x1F642)) + "B";
 try (var reader = new StringReader(text);
      var writer = new StringWriter()) {
 
-    reader.read(); // Tiêu thụ 'A'.
+    reader.read(); // Consume 'A'.
     long count = reader.transferTo(writer);
 
-    System.out.println(count); // 3: hai char của ký tự U+1F642 và 'B'
+    System.out.println(count); // 3: two chars of U+1F642 and 'B'
     System.out.println(writer.toString().codePointCount(
-            0, writer.toString().length())); // 2 code point
+            0, writer.toString().length())); // 2 code points
 }
 ~~~
 
-Vì vậy, trong chương trình cần phân biệt:
+Therefore, in a program you must distinguish:
 
-| Đại lượng | Ví dụ ở trên |
+| Quantity | Above example |
 | --- | --- |
-| Số `char` được `transferTo` chuyển | 3 |
-| Số Unicode code point trong phần chuyển | 2 |
-| Số byte nếu mã hóa phần chuyển sang UTF-8 | Phụ thuộc charset; không suy từ số `char` |
+| Number of `char`s transferred by `transferTo` | 3 |
+| Number of Unicode code points in transferred part | 2 |
+| Number of bytes if encoding transferred part to UTF-8 | Depends on charset; cannot be inferred from `char` count |
 
-Khi dùng `InputStream.transferTo(OutputStream)`, câu chuyện khác: `InputStream` xử lý **byte**, còn `Reader.transferTo(Writer)` xử lý **ký tự** sau bước giải mã từ byte nếu nguồn được tạo qua `InputStreamReader`. Đừng lẫn các giá trị đếm của hai API.
+With `InputStream.transferTo(OutputStream)`, the story is different: `InputStream` handles **bytes**, whereas `Reader.transferTo(Writer)` handles **characters** after decoding from bytes if the source was created via `InputStreamReader`. Do not mix up the counts of the two APIs.
 
-## 8. Chương trình Java 17+ hoàn chỉnh
+## 8. Complete Java 17+ Program
 
-Lưu đoạn mã sau thành tệp **ReaderTransferPositionDemo.java**:
+Save the following code as **ReaderTransferPositionDemo.java**:
 
 ~~~java
 import java.io.BufferedReader;
@@ -277,7 +277,7 @@ import java.io.StringWriter;
 
 public class ReaderTransferPositionDemo {
     public static void main(String[] args) throws IOException {
-        // (1) Vị trí sau skip(5), Writer có tiền tố.
+        // (1) Position after skip(5), Writer with prefix.
         try (var reader = new StringReader("HEAD|body\nnext");
              var writer = new StringWriter()) {
             long skipped = reader.skip(5);
@@ -301,7 +301,7 @@ public class ReaderTransferPositionDemo {
             );
         }
 
-        // (2) Đọc dòng đầu tiên, sau đó chuyển phần còn lại.
+        // (2) Read first line, then transfer the remainder.
         try (var reader = new BufferedReader(
                     new StringReader("one\nTWO\nthree"));
              var writer = new StringWriter()) {
@@ -313,7 +313,7 @@ public class ReaderTransferPositionDemo {
             );
         }
 
-        // (3) Đếm đơn vị char UTF-16, không phải Unicode code point.
+        // (3) Count UTF-16 char units, not Unicode code points.
         String unicode = "A" + new String(Character.toChars(0x1F642)) + "B";
         try (var reader = new StringReader(unicode);
              var writer = new StringWriter()) {
@@ -328,7 +328,7 @@ public class ReaderTransferPositionDemo {
             );
         }
 
-        // (4) Đọc lại chỉ vì Reader hỗ trợ mark/reset.
+        // (4) Re-read only because Reader supports mark/reset.
         try (var reader = new StringReader("xyz");
              var first = new StringWriter();
              var second = new StringWriter()) {
@@ -349,14 +349,14 @@ public class ReaderTransferPositionDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac ReaderTransferPositionDemo.java
 java ReaderTransferPositionDemo
 ~~~
 
-Kết quả chính xác (ký hiệu `\n` được in thành **hai ký tự** `\` và `n` nhờ `replace`):
+Exact output (the `\n` symbol is printed as **two characters** `\` and `n` via `replace`):
 
 ~~~text
 skipped: 5
@@ -377,21 +377,21 @@ after reset transfer: 3
 equal after reset: true
 ~~~
 
-**Đối chiếu kết quả:**
+**Result comparison:**
 
-1. `skip(5)` đưa Reader qua `HEAD|`; `transferTo` chuyển phần `body\nnext` gồm 9 `char`.
-2. Writer đã có `P:` (2 ký tự), nên độ dài cuối lời gọi bằng `2 + 9 = 11`, nhưng giá trị trả về vẫn là 9.
-3. Sau khi đã đọc tới EOF, `read()` trả `-1`, và lần `transferTo` tiếp theo chuyển 0 ký tự.
-4. Ghi thêm `!` vào Writer còn mở thành công; `transferTo` không đóng Writer.
-5. `readLine()` đã tiêu thụ `one` và dấu xuống dòng, nên phần còn lại `TWO\nthree` gồm 9 `char`.
-6. Ký tự ngoài BMP U+1F642 chiếm 2 đơn vị `char`, nên sau khi tiêu thụ `A`, phần còn lại có 3 `char` nhưng chỉ 2 code point.
-7. `mark/reset` cho phép `StringReader` quay lại vị trí đã đánh dấu; hai lần chuyển ra hai Writer riêng đều đọc `xyz`.
+1. `skip(5)` moves the Reader past `HEAD|`; `transferTo` transfers `body\nnext` consisting of 9 `char`s.
+2. The Writer already held `P:` (2 characters), so the final length after the call equals `2 + 9 = 11`, yet the return value remains 9.
+3. After reading to EOF, `read()` returns `-1`, and the subsequent `transferTo` transfers 0 characters.
+4. Appending `!` to the still-open Writer succeeds; `transferTo` does not close the Writer.
+5. `readLine()` consumed `one` and the line break, so the remaining `TWO\nthree` comprises 9 `char`s.
+6. The non-BMP character U+1F642 occupies 2 `char` units, so after consuming `A`, the remainder has 3 `char`s but only 2 code points.
+7. `mark/reset` allows `StringReader` to return to the marked position; two transfers to separate Writers both read `xyz`.
 
-Đây là chương trình có đầu ra xác định và không cần mạng, tệp hay thư viện bên ngoài.
+This program has deterministic output and requires no network, files, or external libraries.
 
-## 9. Khi nguồn là tệp: xác định charset và quản lý tài nguyên
+## 9. When the Source Is a File: Specify Charset and Manage Resources
 
-`Reader.transferTo` làm việc với ký tự, nên khi lấy nguồn từ tệp byte cần chọn charset đúng. Với Java 17+, có thể dùng `Files.newBufferedReader` và `Files.newBufferedWriter`:
+`Reader.transferTo` works with characters, so when sourcing from a byte file you must choose the right charset. With Java 17+, you can use `Files.newBufferedReader` and `Files.newBufferedWriter`:
 
 ~~~java
 import java.io.Reader;
@@ -400,8 +400,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// Đoạn mã minh họa trong phương thức throws IOException.
-// Hai đường dẫn phải khác nhau; không ghi đè chính tệp nguồn.
+// Illustrative snippet inside a method with throws IOException.
+// Both paths must be distinct; do not overwrite the source file itself.
 Path source = Path.of("input.txt");
 Path target = Path.of("copy.txt");
 
@@ -413,82 +413,82 @@ try (Reader in = Files.newBufferedReader(source, StandardCharsets.UTF_8);
 }
 ~~~
 
-Phần dữ liệu được chuyển vẫn bắt đầu từ **vị trí hiện tại** của `in`. Trong ví dụ trên, Reader mới được mở nên bắt đầu ở đầu tệp. Nếu đã đọc hoặc `skip` một số ký tự trước `transferTo`, chỉ phần còn lại được chuyển. `out` ghi các ký tự này theo charset đã chọn; số byte của tệp `copy.txt` **có thể khác** số ký tự `moved`.
+The transferred portion still starts from the **current position** of `in`. In the example above, the Reader is newly opened so it starts at the beginning of the file. If some characters were read or `skip`ped before `transferTo`, only the remainder is transferred. `out` writes these characters in the chosen charset; the byte count of `copy.txt` **may differ** from `moved`.
 
-`Files.newBufferedWriter(target, UTF_8)` theo cấu hình mặc định có thể tạo mới hoặc ghi đè nội dung cũ của tệp đích; hãy chọn đường dẫn và chế độ mở phù hợp. Không dùng chung đường dẫn nguồn và đích trong ví dụ copy, vì ghi đè có thể làm mất dữ liệu gốc.
+`Files.newBufferedWriter(target, UTF_8)` under default configuration can create or overwrite old contents of the destination file; choose appropriate paths and open options. Do not share the same path for source and destination in a copy example, because overwriting can destroy original data.
 
-**Try-with-resources** đóng hai đối tượng sau khi thoát khối (kể cả khi có lỗi). Đừng hiểu nhầm rằng việc đóng xảy ra do `transferTo`: chính cú pháp quản lý tài nguyên thực hiện bước đó.
+**Try-with-resources** closes both objects upon exiting the block (even on error). Do not misunderstand that closing happens because of `transferTo`: the resource-management syntax itself performs that step.
 
-## 10. EOF, thời gian chờ và nguồn chưa kết thúc
+## 10. EOF, Wait Time, and Non-Terminating Sources
 
-### 10.1. Tệp, chuỗi và kết nối có “cuối nguồn” khác nhau
+### 10.1. Files, strings, and connections have different "ends of source"
 
-| Nguồn | Thời điểm thường có EOF | Điều cần lưu ý |
+| Source | Typical time of EOF | Things to note |
 | --- | --- | --- |
-| `StringReader("abc")` | Sau khi đọc hết chuỗi | EOF xác định, dễ kiểm tra |
-| `BufferedReader` đọc một tệp hữu hạn | Sau khi đọc hết nội dung tệp qua Reader | Buffer rỗng một lần không phải điều kiện kết thúc độc lập |
-| `InputStreamReader` trên `System.in` | Khi đầu vào thực sự báo EOF | Nhấn Enter chỉ tạo xuống dòng, thường không làm `transferTo` kết thúc |
-| Reader trên pipe/socket | Khi phía cung cấp tín hiệu kết thúc theo giao thức/stream | Có thể block trong khi chờ dữ liệu hoặc EOF |
-| `Reader.nullReader()` (Java 11+) | Ngay khi đọc, nếu còn mở | `transferTo` trả 0 vì không có ký tự |
+| `StringReader("abc")` | After reading the entire string | Deterministic EOF, easy to test |
+| `BufferedReader` reading a finite file | After reading all file contents through the Reader | An empty single buffer is not an independent termination condition |
+| `InputStreamReader` on `System.in` | When input actually signals EOF | Pressing Enter only produces a newline, usually not ending `transferTo` |
+| Reader on pipe/socket | When the supplier signals end per protocol/stream | Can block while waiting for data or EOF |
+| `Reader.nullReader()` (Java 11+) | Immediately upon reading, if still open | `transferTo` returns 0 because there are no characters |
 
-Nếu nguồn có thể sống vô hạn, `transferTo` không có tham số “ngừng sau N ký tự” và không có điều kiện dừng theo newline. Khi cần giới hạn, timeout hoặc giao thức ngắt, thiết kế cơ chế đọc có ranh giới ở tầng ứng dụng.
+If a source may stay alive indefinitely, `transferTo` has no "stop after N characters" parameter and no newline stop condition. When limits, timeouts, or interruption protocols are needed, design a bounded reading mechanism at the application layer.
 
-### 10.2. Không tự đoán hiệu năng hoặc số lần đọc
+### 10.2. Do not guess performance or read counts
 
-Cú pháp `transferTo` giúp code rõ ràng và tránh tự viết vòng lặp đọc/ghi trong trường hợp cần chuyển **hết phần còn lại**. Tuy nhiên, hợp đồng API không hứa một kích thước buffer cố định, số lần gọi `read` hay `write`, hoặc thời gian hoàn thành trong mọi môi trường.
+The `transferTo` syntax makes code clear and avoids hand-writing a read/write loop when transferring **all remaining content**. However, the API contract does not promise a fixed buffer size, number of `read` or `write` calls, or completion time across all environments.
 
-Với `StringWriter`, toàn bộ dữ liệu được giữ trong bộ nhớ; nếu nguồn rất lớn, bộ nhớ cho đích có thể tăng theo nội dung. Dùng Writer tới tệp hoặc một đích tiêu thụ theo luồng khi không cần giữ tất cả vào một String, nhưng vẫn cần kiểm soát dung lượng và thời gian của đầu vào.
+With `StringWriter`, all data is retained in memory; if the source is very large, destination memory can grow with content. Use a Writer to a file or a streaming consumer when you do not need to keep everything in a String, while still controlling input size and duration.
 
-Nếu chỉ cần đọc **một đoạn** hoặc **một thông điệp** trong một kết nối dài, `transferTo` trực tiếp có thể không phù hợp: nó cố đọc đến EOF của Reader, không dừng ở ranh giới thông điệp tùy ý do ứng dụng định nghĩa.
+If you only need to read **one slice** or **one message** on a long-lived connection, direct `transferTo` may be unsuitable: it tries to read to the Reader's EOF, not stop at an arbitrary application-defined message boundary.
 
-## 11. Trường hợp lỗi đọc/ghi: không có tính nguyên tử
+## 11. Read/Write Error Cases: No Atomicity
 
-`Reader.transferTo` có thể ném `IOException` khi Reader đọc lỗi hoặc Writer ghi lỗi. Trước khi ngoại lệ xuất hiện, phương thức **có thể đã đọc một phần nguồn và ghi một phần đích**.
+`Reader.transferTo` may throw `IOException` when the Reader fails to read or the Writer fails to write. Before the exception arises, the method **may have already read part of the source and written part of the destination**.
 
-Điều quan trọng:
+Important points:
 
-- Không được giả định Reader chắc chắn đã tới EOF nếu `transferTo` ném lỗi.
-- Không được giả định Writer chưa nhận ký tự nào; đầu ra có thể bị ghi dở.
-- Không có hợp đồng **rollback** hoặc giao dịch nguyên tử cho Reader/Writer.
-- Sau lỗi I/O, trạng thái một hoặc cả hai luồng có thể không nhất quán; tài liệu API khuyến nghị đóng cả hai sớm.
-- Nếu cần tránh xuất hiện tệp đầu ra chưa hoàn chỉnh, hãy thiết kế ghi vào **tệp tạm**, đóng/xác minh thành công rồi công bố hoặc đổi tên theo quy trình an toàn của hệ thống tệp.
+- Do not assume the Reader has definitely reached EOF if `transferTo` throws an error.
+- Do not assume the Writer has received zero characters; output may be partially written.
+- There is no **rollback** contract or atomic transaction for Reader/Writer.
+- After an I/O error, the state of one or both streams may be inconsistent; the API documentation recommends closing both promptly.
+- If you need to avoid exposing an incomplete output file, design the flow to write to a **temporary file**, close/verify success, and then publish or rename according to safe filesystem practices.
 
-Ví dụ xử lý ở mức cấu trúc:
+Structural handling example:
 
 ~~~java
 try (Reader in = Files.newBufferedReader(source, StandardCharsets.UTF_8);
      Writer out = Files.newBufferedWriter(target, StandardCharsets.UTF_8)) {
     long count = in.transferTo(out);
-    // Chỉ ở nhánh thành công mới sử dụng count như số ký tự đã chuyển.
+    // Only on the success branch use count as the number of transferred characters.
 } catch (IOException ex) {
-    // Xử lý bản sao đầu ra có thể đang dở; log/báo lỗi theo ứng dụng.
+    // Handle output copy that may be incomplete; log/report error per application.
     throw ex;
 }
 ~~~
 
-Đoạn trên là **mảnh mã minh họa** bên trong một phương thức có `source`, `target` dạng `Path` và import tương ứng; không phải chương trình độc lập. Đừng tự động retry bằng cùng Reader sau một lỗi I/O nếu chưa xác định được vị trí đọc và trạng thái đích.
+The snippet above is an **illustrative code fragment** inside a method with `Path` variables `source`, `target` and corresponding imports; it is not a standalone program. Do not automatically retry using the same Reader after an I/O error without knowing the read position and destination state.
 
-## 12. Các lỗi tư duy thường gặp
+## 12. Common Mental Errors
 
-| Hiểu nhầm | Thực tế | Cách sửa |
+| Misconception | Reality | How to fix |
 | --- | --- | --- |
-| “`transferTo` luôn copy từ đầu.” | Bắt đầu ở **vị trí đọc hiện tại**. | Mở Reader mới hoặc `reset` hợp lệ nếu muốn đọc lại. |
-| “Đã `readLine()` rồi `transferTo` sẽ chuyển cả dòng đầu.” | Dòng đã đọc và delimiter của nó đã bị tiêu thụ. | Ghi dòng đầu riêng nếu muốn lưu cả nó; chú ý không tự khôi phục đúng delimiter nếu đã mất thông tin. |
-| “Đến newline là xong.” | Phương thức tiếp tục tới **EOF**. | Nếu chỉ xử lý một dòng, dùng `readLine` hoặc logic giới hạn riêng. |
-| “`ready()==false` nghĩa là EOF.” | `ready` nói về khả năng đọc không block, không chứng minh hết nguồn. | Dựa vào `read` trả `-1` khi đọc thủ công. |
-| “`transferTo` chuyển đúng số byte `long` trả về.” | Trả số đơn vị ký tự Java. | Phân biệt char, code point và byte theo charset. |
-| “Chuyển xong tức Reader/Writer đã đóng.” | `transferTo` không đóng hai luồng. | Dùng try-with-resources và `flush` khi cần. |
-| “Tại EOF, gọi lại sẽ đọc lại từ đầu.” | Không tự rewind; với `StringReader` lần sau trả 0. | Tạo Reader mới hoặc `reset` khi hợp lệ. |
-| “Một lỗi I/O nghĩa là chưa ghi gì.” | Có thể chuyển dở một phần. | Xử lý partial output và đóng tài nguyên. |
-| “Dòng trống, hết buffer hoặc không có dữ liệu tức thời nghĩa là EOF.” | Nguồn có thể còn dữ liệu và `transferTo` có thể block. | Tách ranh giới thông điệp khỏi EOF, đặt chính sách chờ/hạn mức. |
-| “Reader nào cũng hỗ trợ `mark/reset`.” | Khả năng phụ thuộc implementation và giới hạn read-ahead. | Kiểm tra `markSupported`, hoặc tạo Reader mới. |
-| “Sau khi `BufferedReader` đọc, có thể tiếp tục đọc Reader nền tùy ý.” | Buffer có thể đã đọc trước, dễ làm sai vị trí logic. | Duy trì thao tác trên cùng wrapper Reader. |
+| "`transferTo` always copies from the beginning." | Starts at the **current read position**. | Open a new Reader or valid `reset` if you want to re-read. |
+| "Called `readLine()`, then `transferTo` will transfer the first line too." | The read line and its delimiter have already been consumed. | Write the first line separately if you want to keep it; note you cannot automatically restore the exact delimiter if lost. |
+| "Stops at a newline." | The method continues until **EOF**. | If processing a single line, use `readLine` or custom bounding logic. |
+| "`ready()==false` means EOF." | `ready` describes non-blocking readability, not source exhaustion. | Rely on `read` returning `-1` when reading manually. |
+| "`transferTo` transfers exact bytes matching the returned `long`." | Returns the count of Java character units. | Distinguish chars, code points, and bytes by charset. |
+| "Transfer finished means Reader/Writer are closed." | `transferTo` closes neither stream. | Use try-with-resources and `flush` when needed. |
+| "At EOF, calling again re-reads from the start." | Does not auto-rewind; with `StringReader` subsequent calls return 0. | Create a new Reader or `reset` when valid. |
+| "An I/O error means nothing was written." | Partial transfer may have occurred. | Handle partial output and close resources. |
+| "A blank line, empty buffer, or lack of immediate data means EOF." | The source may still have data and `transferTo` can block. | Separate message boundaries from EOF; set wait/quota policies. |
+| "Every Reader supports `mark/reset`." | Capability depends on implementation and read-ahead limit. | Check `markSupported`, or create a new Reader. |
+| "After `BufferedReader` reads, you can freely continue reading the underlying Reader." | Buffer may have read ahead, easily corrupting logical position. | Keep operations on the same wrapper Reader. |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1 — đọc trước và EOF
+### Exercise 1 — pre-reading and EOF
 
-Dự đoán kết quả:
+Predict the results:
 
 ~~~java
 try (var r = new StringReader("0123456789");
@@ -504,14 +504,14 @@ try (var r = new StringReader("0123456789");
 }
 ~~~
 
-**Đáp án:**
+**Answers:**
 
-- A = `3`: bỏ qua `'1'`, `'2'`, `'3'`.
-- B = `6`: còn `"456789"`.
-- C = `"456789"`, vì phần đã đọc/bỏ qua không được chuyển.
-- D = `-1`, vì `transferTo` đã đưa `StringReader` đến EOF.
+- A = `3`: skips `'1'`, `'2'`, `'3'`.
+- B = `6`: `"456789"` remains.
+- C = `"456789"`, because the read/skipped part is not transferred.
+- D = `-1`, because `transferTo` brought `StringReader` to EOF.
 
-### Bài 2 — `readLine` và dòng trống
+### Exercise 2 — `readLine` and blank lines
 
 ~~~java
 try (var r = new BufferedReader(
@@ -522,13 +522,13 @@ try (var r = new BufferedReader(
 
     // first = ?
     // transferred = ?
-    // w chứa gì?
+    // what does w contain?
 }
 ~~~
 
-**Đáp án:** `first` là `"A"`; `readLine()` đã tiêu thụ `A\n`; phần còn lại là `\nBC` gồm **3 ký tự**, nên `transferred == 3`. Dòng trống **không** kết thúc toàn bộ nguồn.
+**Answer:** `first` is `"A"`; `readLine()` consumed `A\n`; the remainder is `\nBC` comprising **3 characters**, so `transferred == 3`. A blank line **does not** terminate the whole source.
 
-### Bài 3 — số ký tự khác độ dài Writer
+### Exercise 3 — character count vs. Writer length
 
 ~~~java
 try (var r = new StringReader("XY");
@@ -541,25 +541,25 @@ try (var r = new StringReader("XY");
 }
 ~~~
 
-**Đáp án:** `transferred == 2`; `w.toString().length() == 9` vì `"prefix-"` dài 7 ký tự, cộng thêm 2 ký tự đã chuyển. Kết quả `long` không đếm dữ liệu có trước trong Writer.
+**Answer:** `transferred == 2`; `w.toString().length() == 9` because `"prefix-"` is 7 characters long, plus 2 transferred characters. The `long` result does not count data previously in the Writer.
 
-## 14. Ghi nhớ và tài liệu chuẩn
+## 14. Takeaways and Standard Documentation
 
-- **`Reader.transferTo(Writer)` từ Java 10** chuyển các ký tự **còn lại từ vị trí đọc hiện tại tới EOF**.
-- **`read` và `skip` tiêu thụ đầu vào trước đó**; `BufferedReader.readLine` tiêu thụ cả dấu kết thúc dòng.
-- Trên đường thành công, Reader tới EOF; với `StringReader` đã ở EOF, lần `transferTo` kế tiếp trả `0`.
-- Kết quả `long` là số **ký tự Java được chuyển**, không phải bytes, số dòng hay toàn bộ Writer.
-- `transferTo` **không đóng Reader hay Writer**; try-with-resources quản lý tài nguyên, và Writer cần được flush khi hợp đồng đích yêu cầu.
-- Phương thức có thể **block** đến khi nguồn phát EOF; không dừng ở newline, hết buffer hay `ready()==false`.
-- Nếu xảy ra `IOException`, nội dung đầu ra có thể dở dang; không giả định đã hoàn thành hoặc chưa ghi gì.
-- `mark/reset` chỉ cho phép đọc lại nếu Reader cụ thể hỗ trợ và mark còn hiệu lực.
+- **`Reader.transferTo(Writer)` since Java 10** transfers the **remaining characters from the current read position to EOF**.
+- **`read` and `skip` consume prior input**; `BufferedReader.readLine` consumes line terminators as well.
+- On the success path, the Reader reaches EOF; for a `StringReader` already at EOF, the next `transferTo` returns `0`.
+- The `long` result is the number of **Java characters transferred**, not bytes, lines, or the entire Writer.
+- `transferTo` **does not close Reader or Writer**; try-with-resources manages resources, and the Writer needs flushing when the destination contract requires it.
+- The method can **block** until the source signals EOF; it does not stop at a newline, empty buffer, or `ready()==false`.
+- If `IOException` occurs, output content may be incomplete; do not assume completion or that nothing was written.
+- `mark/reset` enables re-reading only if the specific Reader supports it and the mark remains valid.
 
-Tài liệu chính thức áp dụng cho Java hiện đại:
+Official documentation applicable to modern Java:
 
 - [Java SE 17 — `Reader.transferTo(Writer)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer))
 - [Java SE 17 — `Reader.read`, `skip`, `ready`, `mark/reset`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Reader.html)
 - [Java SE 17 — `BufferedReader.readLine()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/BufferedReader.html#readLine())
 - [Java SE 17 — `StringReader`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/StringReader.html)
-- [Java SE 17 — `Files.newBufferedReader` và `newBufferedWriter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html)
+- [Java SE 17 — `Files.newBufferedReader` and `newBufferedWriter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html)
 
-**Kết luận:** Khi gọi `transferTo`, hãy hỏi hai câu: **“Reader đang ở vị trí nào?”** và **“Khi nào nguồn thực sự báo EOF?”**. Hai câu trả lời này quyết định phần ký tự được chuyển, số lượng trả về và việc lời gọi có kết thúc hay còn phải chờ.
+**Conclusion:** When calling `transferTo`, ask two questions: **"Where is the Reader currently positioned?"** and **"When does the source actually signal EOF?"**. Those two answers determine which characters get transferred, the returned count, and whether the call finishes or continues waiting.

@@ -1,28 +1,28 @@
-# Compact source files và instance main methods cho chương trình nhỏ
+# Compact Source Files and Instance Main Methods for Small Programs
 
-Trong Java, một chương trình nhỏ thường chỉ cần vài biến, một số phương thức và một điểm bắt đầu để chạy. Trước Java 25, ngay cả ví dụ chỉ in một dòng chữ cũng thường phải khai báo một lớp, viết **public static void main(String[] args)** và dùng **System.out.println**. Những khai báo đó có ích khi tổ chức phần mềm lớn, nhưng có thể khiến người mới học phải tiếp cận nhiều khái niệm cùng lúc.
+In Java, a small program often only needs a few variables, some methods, and a starting point to run. Before Java 25, even an example that just printed a single line of text typically had to declare a class, write **public static void main(String[] args)**, and use **System.out.println**. Those declarations are useful when organizing large software, but they can force beginners to confront many concepts at once.
 
-Java 25 chuẩn hóa **Compact Source Files và Instance Main Methods** qua JEP 512. Java 27 tiếp tục hỗ trợ tính năng này như một phần chính thức của ngôn ngữ. Nhờ đó, chương trình một tệp có thể tập trung vào logic cần học; khi chương trình lớn dần, ta vẫn có thể chuyển sang lớp, package và module thông thường.
+Java 25 standardized **Compact Source Files and Instance Main Methods** via JEP 512. Java 27 continues to support this feature as an official part of the language. As a result, a single-file program can focus on the logic being learned; as the program grows, you can still transition to standard classes, packages, and modules.
 
-Bài viết sử dụng cú pháp Java 27 hiện hành. Các ví dụ không yêu cầu bật preview feature.
+This article uses current Java 27 syntax. The examples do not require enabling preview features.
 
-## 1. Mục tiêu và phạm vi sử dụng
+## 1. Objectives and Scope of Use
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích compact source file và lớp được khai báo ngầm.
-- Viết chương trình Java nhỏ mà không cần khai báo lớp tường minh.
-- Sử dụng instance **main** không có **static**, không bắt buộc **public** và có thể không nhận **String[]**.
-- Hiểu cách Java Launcher tìm và gọi phương thức **main**.
-- Dùng các kiểu trong module **java.base** và lớp **java.lang.IO** trong compact source file.
-- Chạy trực tiếp tệp **.java**, hoặc biên dịch rồi chạy chương trình.
-- Nhận biết khi nào nên chuyển sang lớp và cấu trúc package thông thường.
+- Explain compact source files and implicitly declared classes.
+- Write small Java programs without an explicit class declaration.
+- Use an instance **main** without **static**, without requiring **public**, and optionally without taking **String[]**.
+- Understand how the Java Launcher finds and invokes the **main** method.
+- Use types in the **java.base** module and the **java.lang.IO** class in compact source files.
+- Run a **.java** file directly, or compile and then run the program.
+- Recognize when to transition to standard classes and package structure.
 
-Tính năng này phù hợp với bài tập, ví dụ giảng dạy, chương trình thử nghiệm và tiện ích một tệp. Nó không loại bỏ mô hình lớp của Java, cũng không thay thế cách tổ chức ứng dụng nhiều lớp, nhiều package hoặc nhiều module.
+This feature is suited for exercises, instructional examples, experimental programs, and single-file utilities. It does not eliminate Java's class model, nor does it replace organizing multi-class, multi-package, or multi-module applications.
 
-## 2. Từ chương trình truyền thống đến compact source file
+## 2. From Traditional Programs to Compact Source Files
 
-Một chương trình Hello World theo cách viết quen thuộc:
+A Hello World program written in the familiar style:
 
 ~~~java
 public class HelloWorld {
@@ -32,18 +32,18 @@ public class HelloWorld {
 }
 ~~~
 
-Để hiểu ví dụ này, người mới học phải làm quen ngay với nhiều thành phần:
+To understand this example, a beginner immediately has to become familiar with many components:
 
-- **class HelloWorld**: khai báo một lớp.
-- **public**: chỉ định mức truy cập.
-- **static**: phương thức thuộc về lớp, không cần tạo đối tượng để gọi.
-- **void**: phương thức không trả về giá trị.
-- **String[] args**: mảng chứa đối số dòng lệnh.
-- **System.out.println(...)**: gọi phương thức in ra đầu ra chuẩn.
+- **class HelloWorld**: declares a class.
+- **public**: specifies the access level.
+- **static**: the method belongs to the class, requiring no object instantiation to call.
+- **void**: the method returns no value.
+- **String[] args**: an array containing command-line arguments.
+- **System.out.println(...)**: calls the method to print to standard output.
 
-Các thành phần trên vẫn cần thiết trong nhiều chương trình thực tế. Tuy nhiên, một bài tập đầu tiên chỉ cần in thông báo không nhất thiết phải giới thiệu tất cả chúng cùng lúc.
+The components above remain necessary in many real-world programs. However, a first exercise that merely prints a message does not have to introduce all of them at once.
 
-Với compact source file, có thể viết:
+With a compact source file, you can write:
 
 ~~~java
 void main() {
@@ -51,28 +51,28 @@ void main() {
 }
 ~~~
 
-Lưu đoạn mã vào tệp **HelloWorld.java**, sau đó chạy:
+Save the code to a file named **HelloWorld.java**, then run:
 
 ~~~bash
 java HelloWorld.java
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello, World!
 ~~~
 
-Đoạn mã vẫn là Java thông thường: được kiểm tra cú pháp, kiểm tra kiểu và thực thi trên JVM. Điểm khác biệt nằm ở cách khai báo chương trình. Trình biên dịch hiểu các thành viên được khai báo bên ngoài một lớp tường minh là thành viên của một lớp được khai báo ngầm.
+The code is still regular Java: it is syntax-checked, type-checked, and executed on the JVM. The difference lies in how the program is declared. The compiler treats members declared outside an explicit class as members of an implicitly declared class.
 
-## 3. Compact source file và lớp được khai báo ngầm
+## 3. Compact Source Files and Implicitly Declared Classes
 
-**Compact source file** là tệp nguồn Java khai báo thành viên lớp trực tiếp, không đặt chúng bên trong một khai báo lớp tường minh ở cấp cao nhất.
+A **compact source file** is a Java source file that declares class members directly, without placing them inside an explicit top-level class declaration.
 
-Ví dụ:
+Example:
 
 ~~~java
-String applicationName = "Theo dõi chi tiêu";
+String applicationName = "Expense Tracker";
 
 int total(int... amounts) {
     int sum = 0;
@@ -86,42 +86,42 @@ int total(int... amounts) {
 
 void main() {
     IO.println(applicationName);
-    IO.println("Tổng chi: " + total(120_000, 80_000, 150_000));
+    IO.println("Total expense: " + total(120_000, 80_000, 150_000));
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **applicationName** là một field.
-- **total(...)** là một method.
-- **main()** là method khởi chạy chương trình.
+- **applicationName** is a field.
+- **total(...)** is a method.
+- **main()** is the method that launches the program.
 
-Cả ba đều được hiểu là thành viên của cùng một lớp được khai báo ngầm. Vì vậy, **main()** có thể đọc field **applicationName** và gọi method **total(...)** như các thành viên instance thông thường.
+All three are treated as members of the same implicitly declared class. Therefore, **main()** can read the **applicationName** field and call the **total(...)** method just like ordinary instance members.
 
-### 3.1. Đặc điểm của lớp được khai báo ngầm
+### 3.1. Characteristics of an Implicitly Declared Class
 
-Theo Java Language Specification, lớp được khai báo ngầm trong compact source file có các đặc điểm chính:
+According to the Java Language Specification, an implicitly declared class in a compact source file has the following key characteristics:
 
-| Đặc điểm | Ý nghĩa |
+| Characteristic | Meaning |
 |---|---|
-| Lớp cấp cao nhất **final** | Không thể được kế thừa. |
-| Thuộc unnamed package | Tệp không tạo một kiểu có tên trong package do người viết khai báo. |
-| Kế thừa **Object** | Không khai báo lớp cha trực tiếp khác. |
-| Không triển khai interface | Không có danh sách interface được khai báo cho lớp ngầm. |
-| Có constructor mặc định không tham số | Trình biên dịch cung cấp constructor này. |
-| Chứa các thành viên trong tệp | Field, method và các kiểu thành viên được khai báo trực tiếp trở thành thành viên của lớp ngầm. |
-| Phải có launchable **main** | Nếu không có phương thức **main** hợp lệ để khởi chạy, compact source file không hợp lệ. |
+| Top-level **final** class | Cannot be subclassed. |
+| Belongs to the unnamed package | The file does not create a named type in a user-declared package. |
+| Extends **Object** | Declares no other direct superclass. |
+| Implements no interfaces | No interface list is declared for the implicit class. |
+| Has a default no-argument constructor | The compiler provides this constructor. |
+| Contains the members in the file | Directly declared fields, methods, and member types become members of the implicit class. |
+| Must have a launchable **main** | Without a valid **main** method to launch, the compact source file is invalid. |
 
-Lớp ngầm không thể được tham chiếu bằng tên trong mã nguồn. Tên lớp mà trình biên dịch dùng để tạo class file là chi tiết triển khai; không nên dựa vào tên đó để thiết kế API hoặc để lớp khác tham chiếu.
+An implicit class cannot be referenced by name in source code. The class name that the compiler uses to generate the class file is an implementation detail; you should not rely on that name for API design or for other classes to reference.
 
-Bạn vẫn có thể dùng từ khóa **this** bên trong một instance method vì method đó thuộc về một đối tượng. Tuy nhiên, bạn không thể tự viết **new** để tạo đối tượng từ lớp ngầm, vì không có tên lớp hợp lệ để tham chiếu.
+You can still use the **this** keyword inside an instance method because that method belongs to an object. However, you cannot write **new** yourself to instantiate the implicit class, because there is no valid class name to reference.
 
-### 3.2. Các thành viên có hành vi như thành viên của lớp thông thường
+### 3.2. Members Behave Like Regular Class Members
 
-Field và method trong compact source file tuân theo quy tắc thành viên lớp Java:
+Fields and methods in a compact source file follow Java class member rules:
 
 ~~~java
-private final String greeting = "Xin chào";
+private final String greeting = "Hello";
 
 private String createMessage(String name) {
     return greeting + ", " + name + "!";
@@ -132,74 +132,74 @@ void main() {
 }
 ~~~
 
-Field và method mặc định có phạm vi truy cập package và là thành viên instance nếu không có modifier **static**. Bạn vẫn có thể dùng các modifier hợp lệ như **private**, **protected**, **public**, **static** hoặc **final** tùy loại thành viên và mục đích.
+Fields and methods have package access by default and are instance members unless marked with the **static** modifier. You can still use valid modifiers such as **private**, **protected**, **public**, **static**, or **final** depending on the member kind and intent.
 
-Compact source file không phải nơi để khai báo constructor cho lớp ngầm. Lớp này đã có constructor mặc định không tham số do trình biên dịch cung cấp; cấu trúc của nó được thiết kế để làm điểm vào cho một chương trình độc lập.
+A compact source file is not the place to declare constructors for the implicit class. This class already has a compiler-provided default no-argument constructor; its structure is designed to serve as an entry point for a standalone program.
 
-### 3.3. Package và khả năng tái sử dụng
+### 3.3. Packages and Reusability
 
-Lớp ngầm thuộc unnamed package và unnamed module. Điều này phù hợp với ví dụ độc lập, nhưng không phù hợp khi một kiểu cần được các package có tên tham chiếu như một API thông thường.
+The implicit class belongs to the unnamed package and unnamed module. This suits standalone examples, but does not fit when a type needs to be referenced by named packages as a regular API.
 
-Vì vậy, compact source file không có khai báo **package** để đưa lớp ngầm vào một package có tên. Khi chương trình cần package, module, kiểu công khai hoặc nhiều lớp có thể tham chiếu lẫn nhau, hãy chuyển sang khai báo lớp tường minh.
+Therefore, a compact source file does not have a **package** declaration to place the implicit class into a named package. When a program needs packages, modules, public types, or multiple classes that reference one another, move to explicit class declarations.
 
-## 4. Instance main methods
+## 4. Instance Main Methods
 
-Trong cách khởi chạy Java truyền thống, điểm vào thường được viết như sau:
+In traditional Java launching, the entry point is usually written as follows:
 
 ~~~java
 public static void main(String[] args)
 ~~~
 
-Từ Java 25, launch protocol cho phép thêm các dạng **main** hợp lệ. Một phương thức **main** có thể là instance method, có thể không nhận tham số và không bắt buộc phải khai báo **public**.
+Since Java 25, the launch protocol allows additional valid forms of **main**. A **main** method can be an instance method, can take no parameters, and does not have to be declared **public**.
 
-Các dạng chính được chấp nhận:
+The main accepted forms:
 
 ~~~java
 void main() {
-    IO.println("Chương trình đã bắt đầu.");
+    IO.println("Program started.");
 }
 ~~~
 
 ~~~java
 void main(String[] args) {
-    IO.println("Số đối số: " + args.length);
+    IO.println("Number of arguments: " + args.length);
 }
 ~~~
 
 ~~~java
 static void main() {
-    IO.println("Đây là static main không tham số.");
+    IO.println("This is a parameterless static main.");
 }
 ~~~
 
 ~~~java
 public static void main(String[] args) {
-    IO.println("Dạng main truyền thống vẫn hợp lệ.");
+    IO.println("The traditional main form is still valid.");
 }
 ~~~
 
-Một candidate **main** phải có tên **main**, kiểu trả về **void** và một trong hai dạng tham số:
+A candidate **main** must be named **main**, have return type **void**, and have one of two parameter forms:
 
-- Không có tham số.
-- Một tham số kiểu **String[]**; dạng varargs **String...** cũng biểu diễn cùng kiểu mảng.
+- No parameters.
+- A single parameter of type **String[]**; the varargs form **String...** represents the same array type.
 
-Phương thức phải có thể truy cập được: **public**, **protected** hoặc package-private đều được. Phương thức **private** không phải candidate để launcher gọi.
+The method must be accessible: **public**, **protected**, or package-private are all allowed. A **private** method is not a candidate for the launcher to call.
 
-### 4.1. Instance main hoạt động như thế nào?
+### 4.1. How Does an Instance Main Work?
 
-Với một **static main**, launcher gọi phương thức trực tiếp trên lớp.
+With a **static main**, the launcher invokes the method directly on the class.
 
-Với một instance **main**, launcher phải tạo một đối tượng của lớp trước, sau đó gọi phương thức trên đối tượng đó. Đối tượng được tạo bằng constructor không tham số có thể truy cập và không phải **private**.
+With an instance **main**, the launcher must first instantiate an object of the class, and then invoke the method on that object. The object is created using an accessible, non-**private** no-argument constructor.
 
-Trong compact source file, lớp được khai báo ngầm đã có constructor mặc định không tham số, nên instance **main** có thể chạy mà người viết không cần khai báo constructor.
+In a compact source file, the implicitly declared class already has a default no-argument constructor, so an instance **main** can run without the author declaring a constructor.
 
-Instance main cũng có thể truy cập field và gọi method instance mà không cần tạo một đối tượng khác:
+An instance main can also access fields and call instance methods without needing to create another object:
 
 ~~~java
 private final String studentName = "Minh";
 
 private String greeting() {
-    return "Chào " + studentName;
+    return "Hello " + studentName;
 }
 
 void main() {
@@ -207,63 +207,63 @@ void main() {
 }
 ~~~
 
-### 4.2. Java chọn phương thức main nào?
+### 4.2. Which Main Method Does Java Select?
 
-Khi có nhiều phương thức **main**, launcher áp dụng thứ tự sau:
+When multiple **main** methods exist, the launcher applies the following order:
 
-1. Tìm candidate **main** có một tham số **String[]** và kiểu trả về **void**.
-2. Nếu không có candidate dạng trên, tìm candidate **main()** không tham số và kiểu trả về **void**.
-3. Nếu không có candidate phù hợp, launcher báo lỗi và dừng.
+1. Search for a candidate **main** with one **String[]** parameter and return type **void**.
+2. If no such candidate exists, search for a candidate **main()** with no parameters and return type **void**.
+3. If no suitable candidate exists, the launcher reports an error and terminates.
 
-Ở mỗi bước, phương thức được chọn có thể là **static** hoặc instance. Nếu là instance method, launcher cần tạo đối tượng bằng constructor không tham số có thể truy cập và không phải **private**.
+At each step, the selected method can be either **static** or an instance method. If it is an instance method, the launcher must create an object using an accessible, non-**private** no-argument constructor.
 
-Ví dụ, nếu một lớp có cả hai phương thức dưới đây, launcher chọn phương thức nhận **String[]**:
+For example, if a class has both methods below, the launcher selects the one taking **String[]**:
 
 ~~~java
 void main() {
-    IO.println("Không có đối số.");
+    IO.println("No arguments.");
 }
 
 void main(String[] args) {
-    IO.println("Có " + args.length + " đối số.");
+    IO.println("There are " + args.length + " arguments.");
 }
 ~~~
 
-Sơ đồ lựa chọn:
+Selection flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Java Launcher bắt đầu"] --> B{"Có candidate main(String[]) trả về void?"}
-    B -- "Có" --> C{"Phương thức static?"}
-    B -- "Không" --> D{"Có candidate main() trả về void?"}
-    D -- "Không" --> E["Báo lỗi khởi chạy"]
-    D -- "Có" --> F{"Phương thức static?"}
-    C -- "Có" --> G["Gọi trực tiếp phương thức"]
-    C -- "Không" --> H["Tạo đối tượng bằng constructor 0 tham số không private"]
-    F -- "Có" --> G
-    F -- "Không" --> H
-    H --> I["Gọi main trên đối tượng"]
+    A["Java Launcher starts"] --> B{"Candidate main(String[]) returning void exists?"}
+    B -- "Yes" --> C{"Static method?"}
+    B -- "No" --> D{"Candidate main() returning void exists?"}
+    D -- "No" --> E["Report launch error"]
+    D -- "Yes" --> F{"Static method?"}
+    C -- "Yes" --> G["Invoke method directly"]
+    C -- "No" --> H["Create object via non-private 0-arg constructor"]
+    F -- "Yes" --> G
+    F -- "No" --> H
+    H --> I["Invoke main on object"]
 ~~~
 
-Lưu ý: **String[]** được ưu tiên trước **main()** không tham số. Thứ tự này không có nghĩa là **static** luôn được ưu tiên hơn instance.
+Note: **String[]** takes priority over parameterless **main()**. This order does not mean **static** is always preferred over instance.
 
-### 4.3. Constructor ảnh hưởng đến instance main
+### 4.3. How Constructors Affect Instance Main
 
-Đối với lớp tường minh, instance **main** chỉ chạy được nếu launcher có thể tạo đối tượng bằng constructor không tham số có thể truy cập.
+For an explicit class, an instance **main** can only run if the launcher can instantiate an object using an accessible no-argument constructor.
 
-Ví dụ sau có constructor mặc định do trình biên dịch cung cấp nên có thể khởi chạy bằng instance **main**:
+The following example has a compiler-provided default constructor, so it can be launched with an instance **main**:
 
 ~~~java
 class Greeter {
     private final String name = "Lan";
 
     void main() {
-        IO.println("Xin chào, " + name + "!");
+        IO.println("Hello, " + name + "!");
     }
 }
 ~~~
 
-Nếu lớp tự khai báo constructor có tham số, trình biên dịch không còn tự cung cấp constructor mặc định. Khi đó, hãy khai báo thêm constructor không tham số phù hợp nếu muốn dùng instance **main**:
+If the class explicitly declares a parameterized constructor, the compiler no longer provides a default constructor automatically. In that case, explicitly add an appropriate no-argument constructor if you want to use an instance **main**:
 
 ~~~java
 class Greeter {
@@ -278,18 +278,18 @@ class Greeter {
     }
 
     void main() {
-        IO.println("Xin chào, " + name + "!");
+        IO.println("Hello, " + name + "!");
     }
 }
 ~~~
 
-Constructor **private** không đáp ứng yêu cầu khởi tạo đối tượng của launch protocol. Với compact source file, bạn không tự khai báo constructor cho lớp ngầm; constructor mặc định không tham số đã được cung cấp.
+A **private** constructor does not satisfy the object instantiation requirement of the launch protocol. With a compact source file, you do not declare constructors for the implicit class yourself; a default no-argument constructor is already provided.
 
-## 5. Tự động import các kiểu thuộc module java.base
+## 5. Automatic Import of Types in the java.base Module
 
-Compact source file tự động import theo yêu cầu tất cả kiểu lớp và interface cấp cao nhất có thể truy cập trong các package được export bởi module **java.base**. Có thể hiểu quy tắc này tương tự như việc compact source file có thêm khai báo module import cho **java.base**.
+A compact source file automatically imports on demand all accessible top-level classes and interfaces in packages exported by the **java.base** module. You can think of this rule as equivalent to the compact source file having an added module import declaration for **java.base**.
 
-Do đó, bạn có thể dùng nhiều kiểu Java cơ bản mà không cần viết import riêng:
+Consequently, you can use many foundational Java types without writing individual imports:
 
 ~~~java
 void main() {
@@ -308,105 +308,105 @@ void main() {
 }
 ~~~
 
-Các kiểu như **List**, **Set**, **Map**, **TreeSet**, **Stream**, **Collectors** và **Function** thuộc những package được export bởi **java.base**, nên ví dụ trên không cần khai báo import.
+Types such as **List**, **Set**, **Map**, **TreeSet**, **Stream**, **Collectors**, and **Function** belong to packages exported by **java.base**, so the example above requires no import declarations.
 
-Quy tắc này có phạm vi giới hạn:
+This rule has a limited scope:
 
-- Chỉ áp dụng cho compact source file.
-- Chỉ áp dụng cho các kiểu lớp và interface công khai được export bởi **java.base**.
-- Không tự import mọi module của JDK.
-- Không tự import các kiểu do ứng dụng hoặc thư viện bên ngoài cung cấp.
-- Không tự import các static method.
+- Applies only to compact source files.
+- Applies only to public classes and interfaces exported by **java.base**.
+- Does not automatically import every JDK module.
+- Does not automatically import types provided by your application or external libraries.
+- Does not automatically import static methods.
 
-Nếu cần kiểu thuộc module khác, chẳng hạn API JDBC trong **java.sql**, bạn vẫn cần khai báo import thích hợp và bảo đảm module cần thiết có mặt trong cấu hình chạy.
+If you need types belonging to another module, such as the JDBC API in **java.sql**, you still need to declare the appropriate import and ensure the required module is present in the runtime configuration.
 
-## 6. Console I/O với java.lang.IO
+## 6. Console I/O with java.lang.IO
 
-Java 25 bổ sung lớp **java.lang.IO** để đơn giản hóa thao tác nhập và xuất văn bản theo từng dòng. Lớp này tiếp tục có trong Java 27.
+Java 25 added the **java.lang.IO** class to simplify line-based text input and output. This class continues to be available in Java 27.
 
-Các method thường dùng:
+Commonly used methods:
 
-| Method | Công dụng |
+| Method | Purpose |
 |---|---|
-| **IO.print(value)** | In giá trị ra đầu ra chuẩn, không tự xuống dòng. |
-| **IO.println(value)** | In giá trị và kết thúc bằng ký tự xuống dòng. |
-| **IO.println()** | Chỉ in ký tự xuống dòng. |
-| **IO.readln()** | Đọc một dòng từ đầu vào chuẩn. |
-| **IO.readln(prompt)** | In lời nhắc, sau đó đọc một dòng. |
+| **IO.print(value)** | Prints a value to standard output without automatically adding a newline. |
+| **IO.println(value)** | Prints a value followed by a newline character. |
+| **IO.println()** | Prints only a newline character. |
+| **IO.readln()** | Reads a line from standard input. |
+| **IO.readln(prompt)** | Prints a prompt, then reads a line. |
 
-Vì **IO** thuộc package **java.lang**, bạn có thể dùng tên lớp **IO** mà không cần import. Tuy nhiên, các method của lớp này là static method và không được tự động static import. Hãy gọi **IO.println(...)**, **IO.print(...)** hoặc **IO.readln(...)**.
+Because **IO** belongs to the **java.lang** package, you can use the **IO** class name without an import. However, its methods are static methods and are not automatically static-imported. Call **IO.println(...)**, **IO.print(...)**, or **IO.readln(...)**.
 
-### 6.1. Nhập và xuất một dòng
+### 6.1. Reading and Printing a Line
 
 ~~~java
 void main() {
-    String name = IO.readln("Tên của bạn: ");
+    String name = IO.readln("Your name: ");
 
     if (name == null) {
-        IO.println("Luồng nhập đã kết thúc.");
+        IO.println("Input stream ended.");
         return;
     }
 
-    IO.println("Xin chào, " + name + "!");
+    IO.println("Hello, " + name + "!");
 }
 ~~~
 
-Ví dụ khi chạy:
+Example run:
 
 ~~~text
-Tên của bạn: An
-Xin chào, An!
+Your name: An
+Hello, An!
 ~~~
 
-**IO.readln(prompt)** in lời nhắc mà không tự xuống dòng, sau đó đọc một dòng từ đầu vào chuẩn. **IO.readln()** đọc một dòng mà không in lời nhắc.
+**IO.readln(prompt)** prints the prompt without automatically adding a newline, then reads a line from standard input. **IO.readln()** reads a line without printing a prompt.
 
-Hai method **readln** trả về **null** nếu luồng đầu vào đã kết thúc trước khi đọc được ký tự nào. Vì vậy, chương trình có thể kiểm tra **null** trước khi xử lý chuỗi.
+Both **readln** methods return **null** if the input stream has ended before any characters were read. Therefore, the program can check for **null** before processing the string.
 
-### 6.2. Đọc đối số dòng lệnh
+### 6.2. Reading Command-Line Arguments
 
-Nếu chương trình cần nhận dữ liệu từ lệnh chạy, hãy dùng **main(String[] args)**:
+If the program needs to receive data from the launch command, use **main(String[] args)**:
 
 ~~~java
 void main(String[] args) {
-    String name = args.length > 0 ? args[0] : "bạn";
-    IO.println("Xin chào, " + name + "!");
+    String name = args.length > 0 ? args[0] : "friend";
+    IO.println("Hello, " + name + "!");
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java Greeting.java Phuong
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Xin chào, Phuong!
+Hello, Phuong!
 ~~~
 
-Các giá trị xuất hiện sau tên tệp nguồn được launcher truyền vào mảng **args**. Nếu không cần đối số dòng lệnh, có thể dùng **void main()**.
+Values appearing after the source file name are passed by the launcher into the **args** array. If command-line arguments are not needed, you can use **void main()**.
 
-### 6.3. Lưu ý khi dùng IO.readln
+### 6.3. Notes When Using IO.readln
 
-**IO.readln** đọc dữ liệu từ **System.in** và có thể đệm trước một phần dữ liệu đầu vào. Sau lần gọi đầu tiên đến **IO.readln**, việc tiếp tục đọc trực tiếp từ **System.in** bằng một kỹ thuật khác có hành vi không được đặc tả.
+**IO.readln** reads data from **System.in** and may buffer part of the input ahead. After the first call to **IO.readln**, continuing to read directly from **System.in** using another technique has unspecified behavior.
 
-Vì vậy, trong cùng một chương trình, hãy chọn một cách đọc đầu vào và sử dụng nhất quán. Với bài tập nhập liệu theo dòng, **IO.readln** thường đủ đơn giản. Với ứng dụng cần xử lý luồng phức tạp, hãy chọn API I/O phù hợp và kiểm soát việc đọc dữ liệu một cách rõ ràng.
+Therefore, within the same program, choose one input-reading approach and use it consistently. For line-based input exercises, **IO.readln** is usually simple enough. For applications needing complex stream processing, choose the appropriate I/O API and manage data reading explicitly.
 
-## 7. Chạy compact source file trên Java 27
+## 7. Running Compact Source Files on Java 27
 
-Để sử dụng cú pháp compact source file, hãy dùng JDK 25 trở lên. Các ví dụ trong bài hướng tới JDK 27.
+To use compact source file syntax, use JDK 25 or later. The examples in this article target JDK 27.
 
-Kiểm tra phiên bản công cụ:
+Check tool versions:
 
 ~~~bash
 java --version
 javac --version
 ~~~
 
-### 7.1. Chạy trực tiếp tệp nguồn
+### 7.1. Running a Source File Directly
 
-Với tệp **HelloWorld.java**:
+With the file **HelloWorld.java**:
 
 ~~~java
 void main() {
@@ -414,51 +414,51 @@ void main() {
 }
 ~~~
 
-Chạy bằng source-file mode:
+Run using source-file mode:
 
 ~~~bash
 java HelloWorld.java
 ~~~
 
-Launcher biên dịch tệp nguồn và chạy chương trình trong một bước. Bạn không cần gọi **javac** trước.
+The launcher compiles the source file and runs the program in a single step. You do not need to invoke **javac** first.
 
-### 7.2. Biên dịch rồi chạy
+### 7.2. Compiling and Then Running
 
-Bạn cũng có thể biên dịch tường minh:
+You can also compile explicitly:
 
 ~~~bash
 javac HelloWorld.java
 java HelloWorld
 ~~~
 
-Cách này hữu ích khi muốn tách bước biên dịch và thực thi, hoặc khi cần kiểm tra lỗi biên dịch trước khi chạy.
+This approach is useful when you want to separate compilation and execution steps, or when you need to check compilation errors before running.
 
-### 7.3. Phân biệt compact source file và source-file mode
+### 7.3. Distinguishing Compact Source Files and Source-File Mode
 
-Hai khái niệm này liên quan nhưng không đồng nghĩa:
+These two concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Compact source file | Cách viết mã nguồn không khai báo lớp tường minh; trình biên dịch tạo một lớp được khai báo ngầm. |
-| Source-file mode | Chế độ của lệnh **java** cho phép chạy trực tiếp một tệp **.java**, chẳng hạn **java HelloWorld.java**. |
+| Compact source file | A way of writing source code without an explicit class declaration; the compiler generates an implicitly declared class. |
+| Source-file mode | A mode of the **java** command allowing direct execution of a **.java** file, such as **java HelloWorld.java**. |
 
-Source-file mode cũng có thể chạy tệp **.java** chứa lớp được khai báo tường minh. Ngược lại, một compact source file vẫn có thể được biên dịch bằng **javac** rồi chạy bằng tên lớp do trình biên dịch tạo ra theo quy tắc của launcher.
+Source-file mode can also run a **.java** file containing an explicitly declared class. Conversely, a compact source file can still be compiled with **javac** and then run using the class name generated by the compiler according to the launcher's rules.
 
-Đừng nhầm việc chạy trực tiếp tệp **.java** với việc bỏ qua biên dịch: mã nguồn vẫn được biên dịch trước khi thực thi.
+Do not confuse directly running a **.java** file with skipping compilation: the source code is still compiled before execution.
 
-### 7.4. Không cần bật preview feature
+### 7.4. No Need to Enable Preview Features
 
-Compact source files và instance **main** methods đã là tính năng chính thức từ Java 25. Khi dùng JDK 25 hoặc JDK 27, bạn không cần bật **--enable-preview** để dùng các ví dụ trong bài.
+Compact source files and instance **main** methods have been official features since Java 25. When using JDK 25 or JDK 27, you do not need to enable **--enable-preview** to use the examples in this article.
 
-Các tên gọi và hành vi xuất hiện trong những bản preview trước Java 25 có thể khác bản chính thức. Đặc biệt, trong cú pháp hiện hành, hãy gọi **IO.println(...)** thay vì viết trần **println(...)**. Lớp **IO** hiện thuộc **java.lang**, và các static method của nó không được tự động import.
+Names and behaviors that appeared in preview releases prior to Java 25 may differ from the official release. In particular, in current syntax, call **IO.println(...)** instead of writing bare **println(...)**. The **IO** class is now in **java.lang**, and its static methods are not automatically imported.
 
-## 8. Instance main trong lớp tường minh
+## 8. Instance Main in an Explicit Class
 
-Instance **main** không chỉ dành cho compact source file. Bạn cũng có thể khai báo nó trong một lớp Java thông thường:
+Instance **main** is not limited to compact source files. You can also declare it in a regular Java class:
 
 ~~~java
 class Welcome {
-    private final String message = "Chào mừng đến với Java 27";
+    private final String message = "Welcome to Java 27";
 
     void main() {
         IO.println(message);
@@ -466,41 +466,41 @@ class Welcome {
 }
 ~~~
 
-Lưu đoạn mã vào **Welcome.java** và chạy:
+Save the code to **Welcome.java** and run:
 
 ~~~bash
 java Welcome.java
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **Welcome** là lớp được khai báo tường minh.
-- **message** là field instance.
-- **main()** là instance method, không có **static**.
-- Launcher tạo đối tượng **Welcome** bằng constructor không tham số mặc định, sau đó gọi **main()** trên đối tượng đó.
+- **Welcome** is an explicitly declared class.
+- **message** is an instance field.
+- **main()** is an instance method, without **static**.
+- The launcher creates a **Welcome** object using the default no-argument constructor, then calls **main()** on that object.
 
-Instance main hữu ích khi điểm khởi chạy cần làm việc với trạng thái instance đã được khởi tạo. Tuy vậy, hãy cân nhắc yêu cầu tương thích của framework, công cụ đóng gói và môi trường triển khai trước khi dùng nó làm entry point của ứng dụng lớn.
+Instance main is useful when the entry point needs to work with initialized instance state. Nevertheless, consider compatibility requirements of frameworks, packaging tools, and deployment environments before using it as the entry point of a large application.
 
-## 9. Khi nào nên dùng compact source file?
+## 9. When Should You Use a Compact Source File?
 
-| Tình huống | Cách phù hợp |
+| Situation | Appropriate Approach |
 |---|---|
-| Bài tập đầu tiên về biến, điều kiện, vòng lặp và method | Compact source file giúp tập trung vào logic đang học. |
-| Ví dụ ngắn trong tài liệu hoặc buổi trình diễn | Có thể bỏ phần khai báo lớp chưa cần thiết. |
-| Thử nghiệm một ý tưởng bằng một tệp | Có thể chạy trực tiếp bằng **java File.java**. |
-| Chương trình cần nhiều lớp có tên và được tham chiếu qua lại | Dùng lớp tường minh và package có tên. |
-| Thư viện cung cấp API cho module hoặc ứng dụng khác | Dùng kiểu có tên, package và module rõ ràng. |
-| Ứng dụng dựa vào framework hoặc công cụ yêu cầu entry point theo quy ước riêng | Kiểm tra khả năng hỗ trợ của framework; thường nên dùng entry point tường minh theo yêu cầu của công cụ. |
+| Initial exercises on variables, conditionals, loops, and methods | Compact source files help focus on the logic being learned. |
+| Short examples in documentation or demonstrations | Unnecessary class declarations can be omitted. |
+| Testing an idea in a single file | Can be run directly with **java File.java**. |
+| Programs needing multiple named classes referencing each other | Use explicit classes and named packages. |
+| Libraries providing APIs for other modules or applications | Use named types, packages, and clear modules. |
+| Applications relying on frameworks or tools requiring specific entry point conventions | Check framework support; usually an explicit entry point matching tool requirements is preferable. |
 
-Compact source file vẫn có các giới hạn cấu trúc: lớp ngầm thuộc unnamed package, không thể được tham chiếu bằng tên từ mã nguồn và không đại diện cho một API công khai có thể tái sử dụng. Công cụ **javadoc** cũng không thể tạo tài liệu API cho chính lớp được khai báo ngầm như đối với một lớp có tên thông thường.
+Compact source files still have structural limitations: the implicit class belongs to the unnamed package, cannot be referenced by name from source code, and does not represent a reusable public API. The **javadoc** tool also cannot generate API documentation for the implicitly declared class itself the way it does for a standard named class.
 
-Một chương trình bắt đầu bằng compact source file vẫn có thể phát triển thành chương trình có cấu trúc. Khi cần lớp có tên, hãy chuyển các field và method vào phần thân của một lớp tường minh, đồng thời đặt các import ở đầu tệp:
+A program started as a compact source file can still evolve into a structured program. When you need a named class, move the fields and methods into the body of an explicit class and place imports at the top of the file:
 
 ~~~java
 import java.util.List;
 
 public class GreetingApp {
-    private final String greeting = "Xin chào";
+    private final String greeting = "Hello";
     private final List<String> supportedLanguages = List.of("Java", "Kotlin");
 
     public static void main(String[] args) {
@@ -509,43 +509,43 @@ public class GreetingApp {
     }
 
     private void run(String[] args) {
-        String name = args.length > 0 ? args[0] : "bạn";
+        String name = args.length > 0 ? args[0] : "friend";
         System.out.println(greeting + ", " + name + "!");
-        System.out.println("Ngôn ngữ hỗ trợ: " + supportedLanguages);
+        System.out.println("Supported languages: " + supportedLanguages);
     }
 }
 ~~~
 
-Đây là cấu trúc phù hợp hơn khi chương trình cần một kiểu có tên, được tạo đối tượng từ nơi khác hoặc được tích hợp vào một ứng dụng nhiều thành phần. Dạng **public static void main(String[] args)** vẫn hoàn toàn hợp lệ và là lựa chọn quen thuộc cho nhiều ứng dụng.
+This structure is more suitable when the program needs a named type, needs to be instantiated from elsewhere, or needs to be integrated into a multi-component application. The **public static void main(String[] args)** form remains completely valid and is a familiar choice for many applications.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi hoặc hiểu nhầm | Cách xử lý |
+| Mistake or Misconception | How to Handle |
 |---|---|
-| Nghĩ rằng mọi chương trình Java bắt buộc phải có **public static void main(String[] args)** | Dạng truyền thống vẫn hợp lệ; Java 25+ còn chấp nhận các candidate **main** khác theo launch protocol. |
-| Khai báo **private void main()** rồi mong launcher gọi được | Dùng **public**, **protected** hoặc package-private. |
-| Khai báo **int main()** hoặc **String main()** | Candidate **main** phải trả về **void**. |
-| Dùng instance **main** trong lớp có constructor chỉ nhận tham số | Bổ sung constructor không tham số có thể truy cập, hoặc dùng static main. |
-| Khai báo constructor **private** cho lớp có instance main | Launcher không thể tạo đối tượng bằng constructor đó; cần constructor không tham số không private. |
-| Viết **println("Hello")** trong compact source file | Dùng **IO.println("Hello")**, hoặc khai báo static import rõ ràng. |
-| Nghĩ rằng compact source file tự import mọi thư viện trong JDK | Chỉ các kiểu công khai được export bởi **java.base** được tự động import. |
-| Nghĩ rằng instance main chỉ hoạt động khi không có khai báo lớp | Instance main cũng hoạt động trong lớp tường minh. |
-| Cố tham chiếu lớp ngầm bằng tên tệp hoặc thêm nó vào package có tên | Lớp ngầm thuộc unnamed package và không thể được tham chiếu bằng tên trong mã nguồn. |
-| Dùng **--enable-preview** theo hướng dẫn cũ | Với JDK 25 trở lên, JEP 512 đã là tính năng chính thức, không cần bật preview. |
+| Thinking every Java program must have **public static void main(String[] args)** | The traditional form remains valid; Java 25+ also accepts other candidate **main** forms under the launch protocol. |
+| Declaring **private void main()** and expecting the launcher to invoke it | Use **public**, **protected**, or package-private. |
+| Declaring **int main()** or **String main()** | A candidate **main** must return **void**. |
+| Using instance **main** in a class that only has parameterized constructors | Add an accessible no-argument constructor, or use a static main. |
+| Declaring a **private** constructor for a class with an instance main | The launcher cannot instantiate the object using that constructor; a non-private no-argument constructor is required. |
+| Writing **println("Hello")** in a compact source file | Use **IO.println("Hello")**, or declare an explicit static import. |
+| Thinking compact source files auto-import all JDK libraries | Only public types exported by **java.base** are automatically imported. |
+| Thinking instance main only works without a class declaration | Instance main also works in explicit classes. |
+| Trying to reference the implicit class by file name or add it to a named package | The implicit class belongs to the unnamed package and cannot be referenced by name in source code. |
+| Using **--enable-preview** from older guides | With JDK 25 or later, JEP 512 is an official feature and does not need preview enabled. |
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **Compact source file** cho phép khai báo field và method trực tiếp mà không cần viết lớp tường minh.
-- Trình biên dịch tạo một lớp cấp cao nhất được khai báo ngầm; lớp này **final**, thuộc unnamed package và có constructor mặc định không tham số.
-- **Instance main** là phương thức khởi chạy không cần **static**; nó có thể không nhận tham số và không bắt buộc **public**.
-- Candidate **main** phải trả về **void**, có quyền truy cập **public**, **protected** hoặc package-private, và nhận **String[]** hoặc không nhận tham số.
-- Launcher ưu tiên **main(String[])** trước **main()**. Với instance main, launcher cần tạo được đối tượng bằng constructor không tham số không private.
-- Compact source file tự động import các kiểu công khai được export bởi **java.base**; static method không được tự động import.
-- Dùng **IO.print**, **IO.println** và **IO.readln** cho thao tác console theo dòng đơn giản.
-- JEP 512 là tính năng chính thức từ Java 25 và được hỗ trợ trong Java 27; không cần preview flag.
-- Khi cần package, API tái sử dụng hoặc cấu trúc ứng dụng nhiều thành phần, hãy dùng lớp tường minh.
+- **Compact source files** allow declaring fields and methods directly without writing an explicit class.
+- The compiler generates an implicitly declared top-level class; this class is **final**, belongs to the unnamed package, and has a default no-argument constructor.
+- An **instance main** is a launch method without **static**; it may take no parameters and does not have to be **public**.
+- A candidate **main** must return **void**, have **public**, **protected**, or package-private access, and take either **String[]** or no parameters.
+- The launcher prefers **main(String[])** over **main()**. For an instance main, the launcher must be able to instantiate the object via a non-private no-argument constructor.
+- Compact source files automatically import public types exported by **java.base**; static methods are not automatically imported.
+- Use **IO.print**, **IO.println**, and **IO.readln** for simple line-based console operations.
+- JEP 512 is an official feature since Java 25 and is supported in Java 27; no preview flag is required.
+- When you need packages, reusable APIs, or multi-component application structure, use explicit classes.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 27 — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html)
 - [Oracle Java SE 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html)

@@ -1,39 +1,39 @@
-# Tính tương thích của đường dẫn lớp và tệp ứng dụng khi vận hành AppCDS
+# Classpath and Application File Compatibility When Operating AppCDS
 
-## 1. Vì sao archive tồn tại mà ứng dụng không dùng được?
+## 1. Why Does an Archive Exist Yet the Application Cannot Use It?
 
-**AppCDS (Application Class-Data Sharing)**, được giới thiệu trong **Java 10 qua JEP 310**, cho phép HotSpot lưu dữ liệu đã xử lý của những lớp ứng dụng vào CDS archive để tái sử dụng ở các lần chạy sau. Một tình huống dễ gây nhầm lẫn:
+**AppCDS (Application Class-Data Sharing)**, introduced in **Java 10 via JEP 310**, allows HotSpot to store processed data for application classes in a CDS archive for reuse in later runs. One easily confusing scenario:
 
 ```text
-Lúc tạo archive:
+At archive creation:
     java ... -cp app.jar:lib/a.jar ...
 
-Lúc chạy:
+At runtime:
     java ... -cp lib/a.jar:app.jar ...
 ```
 
-Cùng hai JAR, cùng tên lớp, cùng dòng lệnh ứng dụng, nhưng **thứ tự classpath đã khác**. JVM có thể bỏ qua archive, và ứng dụng vẫn chạy nếu `-Xshare:auto` cho phép fallback. Một tình huống khác: classpath không đổi nhưng `app.jar` đã bị build lại; file `.jsa` cũ không còn phù hợp với bytecode ứng dụng hiện tại.
+The same two JARs, the same class names, the same application command line—yet the **classpath order changed**. The JVM may ignore the archive, and the application still runs if `-Xshare:auto` permits fallback. Another case: the classpath is unchanged, yet `app.jar` was rebuilt; the old `.jsa` file no longer matches the current application bytecode.
 
-Đây không phải lỗi cú pháp Java: đó là **cơ chế bảo vệ tính nhất quán của archived classes**. JVM không được lấy metadata lớp từ một JAR cũ rồi áp lên lớp mang cùng tên nhưng được chọn theo classpath/JAR mới.
+This is not a Java syntax error: it is a **consistency protection mechanism for archived classes**. The JVM must not take class metadata from an old JAR and apply it to a class of the same name resolved from a new classpath/JAR.
 
-Bài này giải thích đầy đủ:
+This lesson thoroughly explains:
 
-- **Quy tắc classpath tại dump và runtime**: giống nhau hoặc có quan hệ *prefix*.
-- **JAR identity/integrity**: sửa, đóng gói lại, thay dependency hay thay file nhưng giữ tên vẫn có thể làm archive vô hiệu.
-- **Thư mục không rỗng và modular JARs**: giới hạn khi tạo/lưu lớp.
-- **Module path**: không có cùng prefix rule, nhưng có các ràng buộc khác.
-- **JDK build, working directory, container image, launcher flags**: vì sao cùng câu lệnh viết trên giấy chưa chứng minh tương thích.
-- **Kiểm thử chạy được**: tạo archive, thêm JAR ở cuối, đổi thứ tự JAR, cập nhật ứng dụng và đọc log nạp lớp.
-- **Vận hành hiện đại**: static AppCDS còn hiệu lực trong JDK hiện hành; dynamic CDS/AOT là lựa chọn khác, không nên nhầm quy tắc của từng cơ chế.
+- **Dump-time and runtime classpath rules**: identical or a *prefix* relationship.
+- **JAR identity/integrity**: editing, repackaging, swapping dependencies, or replacing files while keeping the filename can still invalidate the archive.
+- **Non-empty directories and modular JARs**: restrictions when creating/storing classes.
+- **Module path**: does not share the same prefix rule, yet carries other constraints.
+- **JDK build, working directory, container image, launcher flags**: why identical-looking written commands do not guarantee compatibility.
+- **Runnable verification**: creating an archive, appending a JAR at the end, reordering JARs, updating the app, and reading class-loading logs.
+- **Modern operations**: static AppCDS remains valid in current JDKs; dynamic CDS/AOT are distinct options whose rules should not be conflated.
 
-**Phạm vi:** tập trung vào tính tương thích của **static CDS archive** được tạo bằng `-Xshare:dump`. Nội dung thực hành dùng **JDK 17+** và đã thử với **OpenJDK 24.0.2**; không khuyên triển khai JDK 10 đã cũ làm production chỉ để học AppCDS.
+**Scope:** focuses on compatibility of **static CDS archives** built with `-Xshare:dump`. Hands-on examples use **JDK 17+** and were tested with **OpenJDK 24.0.2**; deploying legacy JDK 10 in production solely to learn AppCDS is not recommended.
 
-## 2. Các thành phần thực sự tham gia
+## 2. Components Actually Involved
 
-Một quy trình AppCDS tĩnh tối thiểu gồm:
+A minimal static AppCDS workflow comprises:
 
 ```text
-app.jar chứa demo.Hello
+app.jar containing demo.Hello
       |
       | java -Xshare:off
       | -XX:DumpLoadedClassList=app.classlist
@@ -50,208 +50,208 @@ app.jsa (static archive)
       | java -XX:SharedArchiveFile=app.jsa
       | -cp app.jar demo.Hello
       v
-JVM tìm class, xác minh phù hợp rồi mới dùng archived metadata
+JVM locates classes, verifies match, then uses archived metadata
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `app.jar` | File ứng dụng chứa bytecode, manifest và có thể có resources |
-| `lib/a.jar` | Dependency trên classpath, cũng có thể chứa lớp archived |
-| `app.classlist` | Danh sách lớp nạp trong lần chạy profile, dùng làm đầu vào của dump |
-| `app.jsa` | Archive chứa dữ liệu lớp được chuẩn bị sẵn |
-| `-cp` / `-classpath` | Danh sách vị trí JVM tìm lớp theo thứ tự |
-| `--module-path` | Danh sách nguồn module theo Java Platform Module System |
-| `-XX:SharedArchiveFile` | Đường dẫn archive được tạo hoặc sử dụng |
-| `-Xlog:class+load=info` | Log nguồn lớp, giúp xác nhận lớp mục tiêu có dùng archive |
-| `-Xlog:cds=info` | Log hoạt động/chẩn đoán CDS |
+| `app.jar` | Application file containing bytecode, manifest, and possibly resources |
+| `lib/a.jar` | Dependency on classpath, may also contain archived classes |
+| `app.classlist` | List of classes loaded in the profiling run, used as input to dump |
+| `app.jsa` | Archive containing pre-prepared class data |
+| `-cp` / `-classpath` | Ordered list of locations where the JVM searches for classes |
+| `--module-path` | List of module sources per the Java Platform Module System |
+| `-XX:SharedArchiveFile` | Path to the archive being created or used |
+| `-Xlog:class+load=info` | Class source log, confirming target classes use the archive |
+| `-Xlog:cds=info` | CDS activity/diagnostic log |
 
-**File `.jsa` không phải file JAR thay thế.** Ứng dụng vẫn cần các JAR thực tế và classpath đúng. Một archive có thể chứa nhiều metadata đã chuẩn bị nhưng không thể thay cho toàn bộ nguồn bytecode và resources khi application cần.
+**A `.jsa` file is not a replacement JAR.** The application still needs real JARs and a valid classpath. An archive holds pre-prepared metadata, not all bytecode and resources needed by the application.
 
-### 2.1. CDS không đơn thuần là cache theo tên class
+### 2.1. CDS Is Not Simply a Cache Keyed by Class Name
 
-Tên `demo.Hello` có thể xuất hiện trong nhiều JAR. Nếu đổi thứ tự classpath, classloader có thể chọn một `demo.Hello` khác. Ngay cả khi hiện tại chỉ một JAR chứa lớp, JVM vẫn cần kiểm tra tính nhất quán với cấu hình lúc dump.
+The name `demo.Hello` might exist in multiple JARs. If classpath order changes, the classloader might pick a different `demo.Hello`. Even when only one JAR currently holds the class, the JVM still checks consistency with dump-time configuration.
 
-Vì thế, “class name bằng nhau” **không đủ**; source JAR, vị trí, thứ tự, classloader, JVM build và một số launcher options đều có thể ảnh hưởng khả năng tận dụng archive.
+Thus "identical class name" is **not enough**; source JAR, location, ordering, classloader, JVM build, and launcher options can all affect archive usability.
 
-### 2.2. Vai trò của `-Xshare:dump`
+### 2.2. Role of `-Xshare:dump`
 
-`-Xshare:dump` là chế độ **tạo archive**, không chạy `main(String[] args)`. Lệnh:
+`-Xshare:dump` is an **archive creation mode**, not running `main(String[] args)`. The command:
 
 ```bash
 java -Xshare:dump -XX:SharedClassListFile=app.classlist \
      -XX:SharedArchiveFile=app.jsa -cp app.jar
 ```
 
-ghi `app.jsa` theo những lớp/classpath phù hợp. Sau đó dùng archive ở một lệnh **khác**:
+writes `app.jsa` for eligible classes/classpath. The archive is then used in a **separate** command:
 
 ```bash
 java -XX:SharedArchiveFile=app.jsa -cp app.jar demo.Hello
 ```
 
-Không vì thấy một file `app.jsa` tồn tại mà kết luận JVM đã dùng nó trong lần chạy sau. Phải kiểm tra nguồn lớp ở log.
+Do not assume the JVM used `app.jsa` in a later run simply because the file exists. Verify class sources in logs.
 
-## 3. Quy tắc quan trọng nhất: classpath tạo archive phải là tiền tố của classpath chạy
+## 3. Most Important Rule: Creation Classpath Must Be a Prefix of Runtime Classpath
 
-Tài liệu `java` của JDK hiện hành nêu:
+Current JDK `java` documentation states:
 
-> Class path khi tạo archive phải giống hoặc là một prefix của class path khi chạy.
+> The class path at archive creation time must be the same as, or a prefix of, the class path at runtime.
 
-**Prefix** ở đây là quan hệ giữa hai **danh sách có thứ tự**, không phải quan hệ giữa hai tập hợp JAR bất kỳ.
+Here **prefix** is a relation between two **ordered lists**, not between two arbitrary sets of JARs.
 
-### 3.1. Giữ nguyên thứ tự: phù hợp
+### 3.1. Same Order: Compatible
 
 ```text
 DUMP: app.jar:lib/a.jar
 RUN : app.jar:lib/a.jar
 ```
 
-Đây là trường hợp cơ bản. Nếu JAR không đổi và các điều kiện khác phù hợp, lớp đã archived có thể được dùng.
+This is the standard case. If JARs are unchanged and other conditions match, archived classes can be used.
 
-### 3.2. Nối thêm JAR ở cuối: có thể phù hợp
+### 3.2. Appending a JAR at the End: Can Be Compatible
 
 ```text
 DUMP: app.jar:lib/a.jar
 RUN : app.jar:lib/a.jar:lib/b.jar
 ```
 
-Hai phần tử đầu của runtime classpath vẫn đúng prefix của lúc dump. AppCDS có thể tiếp tục dùng archived classes thuộc các JAR đã có trong prefix. **JAR `b.jar` mới nối thêm không tự được đưa vào archive cũ.**
+The first two entries of the runtime classpath still match the dump-time prefix. AppCDS can continue using archived classes belonging to JARs in that prefix. **The newly appended `b.jar` is not automatically added to the old archive.**
 
-Điều kiện prefix **cần thiết nhưng chưa đủ**: JDK build, nội dung JAR, module options và classloader vẫn phải tương thích.
+The prefix condition is **necessary but not sufficient**: JDK build, JAR contents, module options, and classloaders must still remain compatible.
 
-### 3.3. Thêm JAR vào đầu hoặc đảo thứ tự: không còn prefix
+### 3.3. Prepending a JAR or Reordering: No Longer a Prefix
 
 ```text
 DUMP: app.jar:lib/a.jar
 RUN : lib/b.jar:app.jar:lib/a.jar
 ```
 
-`app.jar` không còn nằm ở đầu danh sách. Tương tự:
+`app.jar` is no longer at the head of the list. Similarly:
 
 ```text
 DUMP: app.jar:lib/a.jar
 RUN : lib/a.jar:app.jar
 ```
 
-Hai danh sách chứa cùng hai JAR nhưng **khác thứ tự**. Không xem một phép so sánh “các tên JAR sau khi sort giống nhau” là phép xác minh tương thích AppCDS.
+Both lists contain the same two JARs in **different order**. Do not treat "sorted JAR names match" as an AppCDS compatibility check.
 
-Trong thử nghiệm ở phần 9, chỉ thêm `extra.jar` vào **đầu** classpath khiến lớp `demo.Hello` không còn được nạp từ archive. Dùng `-Xshare:on` trong phép thử đó làm JVM thoát lỗi với dấu hiệu `shared class paths mismatch`.
+In the experiment in section 9, simply prepending `extra.jar` to the **front** of the classpath prevented `demo.Hello` from loading from the archive. Adding `-Xshare:on` in that test caused the JVM to exit with `shared class paths mismatch`.
 
-### 3.4. Separator khác nhau theo hệ điều hành
+### 3.4. Separators Differ by Operating System
 
 ```text
 POSIX (Linux/macOS):  app.jar:lib/a.jar:lib/b.jar
 Windows:              app.jar;lib\a.jar;lib\b.jar
 ```
 
-Dấu `:` và `;` là separator classpath tương ứng. **Không copy nguyên classpath POSIX sang Windows** rồi kỳ vọng JVM hiểu giống nhau.
+`:` and `;` are the respective classpath separators. **Do not copy a POSIX classpath verbatim to Windows** expecting the JVM to parse it identically.
 
-Ngoài separator, file paths, encoding của script, volume mounts và ký tự đặc biệt trong tên thư mục cũng ảnh hưởng launcher. Trong pipeline đa nền tảng, dựng classpath theo OS mục tiêu và kiểm tra command được JVM nhận.
+Beyond separators, file paths, script encoding, volume mounts, and special characters in folder names affect the launcher. In cross-platform pipelines, construct the classpath for the target OS and verify the exact command received by the JVM.
 
-### 3.5. Wildcard classpath cần thận trọng
+### 3.5. Be Careful with Classpath Wildcards
 
-Classpath như `lib/*` rất tiện, nhưng thứ tự JAR được mở rộng từ wildcard có thể không phải thứ tự cố định mà ứng dụng cho rằng sẽ xuất hiện ở mọi lần chạy.
+A classpath like `lib/*` is convenient, yet the order in which the launcher expands wildcards may not stay fixed across runs.
 
-Khi muốn tạo archive tái lập được:
+When building reproducible archives:
 
-- chốt dependency versions;
-- tạo **danh sách JAR cụ thể theo thứ tự ổn định**;
-- dùng cùng danh sách ở bước thu classlist, dump và run;
-- nếu thay đổi tập JAR hoặc thứ tự, kiểm thử lại và thường nên dump lại;
-- khi điều tra lỗi, bật log `-Xlog:class+path=info` hoặc `-Xlog:cds=info`.
+- lock dependency versions;
+- generate an **explicit ordered list of JARs**;
+- use that same list across classlist collection, dump, and runtime;
+- if the JAR set or order changes, retest and usually re-dump;
+- when troubleshooting errors, enable `-Xlog:class+path=info` or `-Xlog:cds=info`.
 
-Đừng dựa vào `lib/*` khi cần chứng minh chính xác thứ tự nguồn lớp mà archive đã gắn với, trừ khi launcher/build tool đã bảo đảm và bạn đã xác minh hành vi trên runtime thực tế.
+Do not rely on `lib/*` when proving exact class source ordering tied to an archive, unless your launcher/build tool guarantees deterministic ordering and you verified it on the real runtime.
 
-## 4. JAR bị sửa sau khi dump: không thể coi archive vẫn còn hợp lệ
+## 4. JAR Modified After Dump: The Archive Cannot Be Assumed Valid
 
-Một nguyên tắc độc lập với thứ tự classpath:
+A rule independent of classpath ordering:
 
-**Tài liệu JDK nêu archive không thể được nạp nếu JAR trong classpath hoặc module path bị sửa sau khi archive được tạo.**
+**JDK documentation states an archive cannot be loaded if a JAR on the classpath or module path was modified after the archive was created.**
 
-Ví dụ:
+Example:
 
 ```text
-Lúc dump:
-  app.jar -> demo.Hello in "app=V1"
+At dump:
+  app.jar -> demo.Hello prints "app=V1"
 
-Sau khi build lại:
-  app.jar -> demo.Hello in "app=V2"
+After rebuild:
+  app.jar -> demo.Hello prints "app=V2"
 
-Lúc chạy:
-  vẫn -cp app.jar, vẫn dùng app.jsa cũ
+At runtime:
+  still -cp app.jar, still using old app.jsa
 ```
 
-Classpath string không đổi, nhưng nội dung được chương trình mong đợi đã đổi. JVM không được lấy archived metadata V1 thay cho code V2.
+The classpath string stayed identical, yet the expected program contents changed. The JVM must not apply V1 archived metadata to V2 code.
 
-### 4.1. Những thay đổi có thể làm archive không phù hợp
+### 4.1. Changes That Can Invalidate an Archive
 
-- Biên dịch lại class trong `app.jar`.
-- Cập nhật một thư viện `lib/a.jar` lên version mới.
-- Đóng gói lại JAR nhưng giữ nguyên tên tệp.
-- Thêm/bỏ resource, thay manifest hoặc metadata của JAR đã tham gia dump.
-- Thay đường dẫn symlink tới một release JAR khác.
-- Thay binary bằng bản có cùng version label nhưng build khác.
-- Copy/repack trong CI làm timestamp hoặc file identity khác điều kiện JVM đã ghi nhận.
+- Recompiling classes in `app.jar`.
+- Updating a dependency `lib/a.jar` to a new version.
+- Repackaging a JAR while keeping the same filename.
+- Adding/removing resources or modifying the manifest/metadata of a JAR used during dump.
+- Pointing a symlink to a different release JAR.
+- Swapping a binary with the same version label from a different build.
+- Copying/repacking in CI in a way that alters timestamps or file identity recorded by the JVM.
 
-HotSpot có thể phát hiện mismatch qua thông tin JAR như timestamp và size. **Không cố chỉnh lại timestamp để né kiểm tra**, bởi tính đúng đắn của bytecode và class nguồn quan trọng hơn việc ép archive được chấp nhận.
+HotSpot can detect mismatches via JAR attributes like timestamp and size. **Do not tamper with timestamps to bypass checks**, because bytecode and class source correctness matters far more than forcing archive acceptance.
 
-### 4.2. Timestamp không phải chính sách xác minh toàn vẹn duy nhất
+### 4.2. Timestamps Are Not the Only Integrity Check
 
-Trong phép thử đã thực hiện, sau khi tạo `app.jsa`, sửa `Hello.java` thành V2 và cập nhật JAR khiến log báo:
+In our test, after creating `app.jsa`, editing `Hello.java` to V2 and updating the JAR produced logs stating:
 
 ```text
 hello.jar timestamp has changed.
 Unable to use shared archive.
 ```
 
-Đó là **một thông báo của JDK thử nghiệm**, không phải lời hứa mọi lỗi file đều có cùng chuỗi chữ đó. Có runtime kiểm tra thêm các đặc điểm khác và thay đổi cơ chế nội bộ theo phiên bản.
+That is **an observed message on the tested JDK**, not a promise every file error prints identical wording. Runtimes may inspect additional properties and evolve internal checks across versions.
 
-Để bảo vệ artifact ở góc độ CI, có thể lưu SHA-256, SBOM và provenance của JAR; tuy nhiên **checksum do pipeline quản lý không thay thế kiểm tra archive thực tế của JVM**.
+For CI artifact protection, store SHA-256, SBOMs, and JAR provenance; however, **pipeline-managed checksums do not replace the JVM's actual archive validation**.
 
-### 4.3. JAR resources vẫn cần thiết
+### 4.3. JAR Resources Are Still Required
 
-Static CDS archive chủ yếu lưu dữ liệu lớp đã chuẩn bị. Nó **không phải nơi lưu thay thế mọi tài nguyên ứng dụng** như:
+A static CDS archive primarily stores prepared class data. It is **not a replacement store for all application resources** such as:
 
 - `META-INF/services`;
-- file properties, YAML/JSON trong JAR;
-- assets giao diện;
-- templates hoặc resource bundles;
-- cấu hình runtime ngoài JAR.
+- properties, YAML, and JSON files inside JARs;
+- UI assets;
+- templates or resource bundles;
+- external runtime configuration.
 
-Dù lớp đã được archived, ứng dụng vẫn có thể cần truy cập JAR/resource thực tế. Không xóa `app.jar` hoặc toàn bộ `lib/` sau bước dump.
+Even when classes are archived, the application may still need to access actual JARs/resources. Do not delete `app.jar` or `lib/` after the dump step.
 
-## 5. Đường dẫn tương đối, working directory và việc di chuyển artifact
+## 5. Relative Paths, Working Directory, and Moving Artifacts
 
-Ví dụ:
+Example:
 
 ```bash
 java -cp hello.jar demo.Hello
 ```
 
-`hello.jar` là đường dẫn tương đối với **thư mục làm việc của tiến trình**. Nếu tạo archive tại `/opt/app` nhưng chạy ở `/tmp`, chuỗi `hello.jar` có thể trỏ tới tệp khác hoặc không trỏ tới đâu.
+`hello.jar` is a relative path against the **process working directory**. If the archive was created in `/opt/app` but run in `/tmp`, `hello.jar` may point to a different file or nowhere.
 
-Những thay đổi thường xuất hiện khi deploy:
+Common deployment shifts:
 
-- Docker `WORKDIR` thay đổi.
-- systemd service dùng `WorkingDirectory` khác.
-- Kubernetes mount một volume vào vị trí mới.
-- Release directory dùng symlink tới phiên bản mới.
-- Gradle/Maven hoặc launcher script dựng classpath với đường dẫn khác.
-- Một phần dependencies được copy sang thư mục mới, dù file name vẫn giống.
+- Docker `WORKDIR` changes.
+- A systemd service uses a different `WorkingDirectory`.
+- Kubernetes mounts a volume at a new path.
+- Release directories swap a symlink to a new version.
+- Gradle/Maven or a launcher script constructs the classpath with different paths.
+- Dependencies are copied to a new folder even though filenames stay identical.
 
-**Giải pháp:** ghi nhận đường dẫn classpath đã được giải quyết thực tế, giữ cấu trúc triển khai nhất quán, và xác minh archive trong **runtime image cuối cùng**.
+**Solution:** record resolved classpath paths, keep deployment layout consistent, and verify the archive in the **final runtime image**.
 
-Đường dẫn tuyệt đối có thể giảm nhập nhằng nhưng **không** chứng minh JAR chưa thay đổi. Đường dẫn tương đối không tự sai nếu working directory được kiểm soát và JVM chấp nhận các điều kiện archive. Đừng viết quy tắc tuyệt đối kiểu “mọi classpath phải là absolute path”; quy tắc thật cần kiểm tra là **nguồn lớp và quan hệ classpath hợp lệ theo JDK đang chạy**.
+Absolute paths reduce ambiguity yet **do not** prove a JAR is unchanged. Relative paths are not inherently wrong if working directories are controlled and the JVM accepts archive conditions. Avoid an absolute rule like "every classpath must use absolute paths"; the real rule to check is **class sources and valid classpath relationships for the running JDK**.
 
-## 6. Giới hạn non-empty directories và cách đóng gói ứng dụng
+## 6. Non-Empty Directory Restrictions and Application Packaging
 
-Tài liệu launcher hiện hành liệt kê các restrictions:
+Current launcher docs list these restrictions:
 
-- Classpath liên quan CDS không thể chứa **non-empty directories** trong những trường hợp bị hạn chế.
-- Với workflow static AppCDS thu classlist để archiving các lớp ứng dụng, hướng dẫn nêu classpath **chỉ chứa JAR files**.
-- `-Xbootclasspath/a` cũng chịu các giới hạn liên quan tới thư mục không rỗng.
-- Module path dùng cho archive hỗ trợ **modular JAR files**, không hỗ trợ **exploded modules**.
+- CDS-involved classpaths cannot contain **non-empty directories** in restricted workflows.
+- For the static AppCDS classlist workflow archiving application classes, guides specify the classpath **contains only JAR files**.
+- `-Xbootclasspath/a` also carries restrictions on non-empty directories.
+- Module paths for archives support **modular JAR files**, not **exploded modules**.
 
-Ví dụ nên làm:
+Recommended pattern:
 
 ```bash
 javac --release 17 -d classes src/demo/Hello.java
@@ -260,15 +260,15 @@ java -Xshare:off -XX:DumpLoadedClassList=hello.classlist \
      -cp hello.jar demo.Hello
 ```
 
-**Đừng mặc nhiên thay `-cp hello.jar` bằng `-cp classes/`** rồi mong lớp trong thư mục build được static archived như lớp trong JAR. Quy tắc chi tiết của non-empty directories có thể thay đổi theo JDK/cấu hình, nhưng mô hình **JAR ổn định** là lựa chọn an toàn cho bài thực hành.
+**Do not blindly swap `-cp hello.jar` for `-cp classes/`** expecting classes in a build folder to be static-archived like JAR classes. Exact non-empty directory rules can vary by JDK/config, so a **stable JAR** model is the safest choice for practice.
 
-Một thư mục trống không nhất thiết dẫn tới cùng lỗi như thư mục có class files; tránh phát biểu “mọi directory trong mọi tình huống đều làm HotSpot crash”. Với nhu cầu thực tế, xem Javadoc/JDK launcher và kiểm chứng archive bằng log.
+An empty directory does not necessarily trigger the same error as a directory with class files; avoid claiming "every directory always crashes HotSpot." For real deployments, check Javadoc/launcher docs and verify archives via logs.
 
-### 6.1. Tại sao build tool gây rủi ro?
+### 6.1. Why Do Build Tools Introduce Risk?
 
-Trong IDE, thư mục `build/classes` hoặc `target/classes` liên tục thay đổi khi developer biên dịch. Static archive phù hợp hơn với **artifact đóng gói cuối cùng**, sau khi danh sách dependencies đã chốt.
+In IDEs, `build/classes` or `target/classes` changes constantly as developers compile. Static archives fit **final packaged artifacts** once dependencies are frozen.
 
-Một pipeline đáng tin nên đi theo thứ tự:
+A reliable pipeline follows:
 
 ```text
 compile -> package JARs -> freeze artifacts
@@ -276,25 +276,25 @@ compile -> package JARs -> freeze artifacts
         -> smoke test -> publish artifact bundle
 ```
 
-Không đóng gói lại JAR **sau** khi tạo archive trừ khi bạn cũng tạo lại archive tương ứng.
+Do not repackage JARs **after** creating the archive unless you also regenerate the corresponding archive.
 
-## 7. Classpath khác với module path
+## 7. Classpath Differs from Module Path
 
-JDK hỗ trợ Java Platform Module System từ Java 9. Khi ứng dụng dùng `--module-path` và `--module`, cần phân biệt:
+The JDK has supported the Java Platform Module System since Java 9. When applications use `--module-path` and `--module`, distinguish:
 
-| Điều kiện | Classpath | Module path |
+| Condition | Classpath | Module Path |
 | --- | --- | --- |
-| Quy tắc prefix khi dump/run | **Có**: giống hoặc là prefix | **Không áp dụng cùng prefix requirement** |
-| JAR bị sửa sau dump | Có thể làm archive không hợp lệ | Cũng có thể làm archive không hợp lệ |
-| Nguồn dạng thư mục không rỗng/exploded | Có restriction theo CDS workflow | **Exploded modules không được archived** |
-| Thay đổi nguồn lớp/module | Có thể làm lớp được nạp từ nơi khác | Có thể làm archived class không còn được dùng |
-| Cần xem launcher options | Có | Có, đặc biệt các module-related options |
+| Dump/run prefix rule | **Yes**: identical or prefix | **Does not apply the same prefix requirement** |
+| JAR modified after dump | Can invalidate archive | Can also invalidate archive |
+| Non-empty directory/exploded source | Restricted per CDS workflow | **Exploded modules are not archived** |
+| Class/module source changes | May load class from elsewhere | May prevent archived class from being used |
+| Check launcher options | Yes | Yes, especially module-related options |
 
-**Không nói** rằng vì module path không có prefix rule thì tùy ý đổi mọi module JAR sau dump. Một JAR đã bị sửa vẫn là vấn đề. Nếu một module JAR bị loại hoặc class cùng tên được resolve từ nguồn khác, những archived classes tương ứng có thể không được dùng.
+**Do not say** that because module path lacks the prefix rule you can arbitrarily swap any module JAR after dump. Modified JARs remain invalid. If a module JAR is removed or a same-named class resolves elsewhere, archived classes may go unused.
 
-### 7.1. Một số module-related options
+### 7.1. Module-Related Options
 
-Tài liệu JDK hiện hành liệt kê những options có thể làm việc với CDS như:
+Current JDK docs list options compatible with CDS such as:
 
 ```text
 --module-path
@@ -303,38 +303,38 @@ Tài liệu JDK hiện hành liệt kê những options có thể làm việc v�
 --enable-native-access
 ```
 
-Khi có sử dụng, **giữ các giá trị tương ứng nhất quán giữa tạo và chạy archive** theo yêu cầu JVM; mismatch có thể làm mất một phần hoặc toàn bộ lợi ích CDS.
+When used, **keep corresponding values consistent between archive creation and runtime** per JVM rules; mismatches can disable part or all CDS optimizations.
 
-Những options như `--patch-module`, `--upgrade-module-path` và `--limit-modules` có thể vô hiệu hóa CDS hoặc khiến dump thất bại theo phiên bản/cấu hình. Không sử dụng chúng như “cách chữa” một classpath mismatch mà không hiểu tác động.
+Options like `--patch-module`, `--upgrade-module-path`, and `--limit-modules` can disable CDS or cause dump failures depending on version/config. Never use them as a "workaround" for a classpath mismatch without understanding the impact.
 
-### 7.2. Class loaders của framework
+### 7.2. Framework Class Loaders
 
-Các framework có thể tạo custom classloader, nested JAR layout hoặc cơ chế khởi chạy không giống `java -cp app.jar Main`. Một classpath prefix hợp lệ **không bảo đảm mọi class đều được archived**.
+Frameworks may use custom classloaders, nested JAR layouts, or launch mechanisms unlike `java -cp app.jar Main`. A valid classpath prefix **does not guarantee all classes are archived**.
 
-Khi dùng Spring hoặc framework tương tự, nên xem hướng dẫn CDS/AOT chính thức của framework và kiểm tra **những class mục tiêu** bằng log. Đừng áp dụng máy móc ví dụ JAR đơn giản cho một application launcher khác mà không thử nghiệm.
+When using Spring or similar frameworks, consult that framework's official CDS/AOT guide and inspect **target classes** in logs. Do not apply a simple JAR example blindly to another application launcher without testing.
 
-## 8. `-jar`, classpath và biến môi trường
+## 8. `-jar`, Classpath, and Environment Variables
 
-Hai cách chạy:
+Two launch forms:
 
 ```bash
 java -cp app.jar com.example.Main
 java -jar app.jar
 ```
 
-có thể chạy cùng một ứng dụng khi manifest cho phép, nhưng cách chọn main class và classpath không hoàn toàn giống nhau. Với `-jar`, manifest `Main-Class` và có thể `Class-Path` ảnh hưởng đường nạp lớp; classpath khai báo bằng `-cp` không được dùng theo cách thông thường.
+can launch the same app when the manifest permits, yet main class and classpath selection behave differently. With `-jar`, manifest `Main-Class` and possibly `Class-Path` affect class loading; `-cp` is not used the usual way.
 
-**Không đổi chế độ launcher sau khi tạo archive** rồi mặc định vẫn tương thích. Nếu production chạy `java -jar app.jar`, hãy thiết kế quy trình tạo/dùng archive theo startup command thực tế và kiểm chứng bằng log.
+**Do not switch launcher mode after creating an archive** assuming compatibility persists. If production runs `java -jar app.jar`, build and verify the archive using that exact startup command and confirm via logs.
 
-Ngoài ra, `CLASSPATH`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, plugin agent và script khởi động có thể thêm/sửa options mà developer không thấy trên command mẫu. Hãy ghi nhận cấu hình thật ở hai giai đoạn, nhưng **không log secrets** hoặc toàn bộ environment public.
+Additionally, `CLASSPATH`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, agent plugins, and wrapper scripts may inject options invisible in sample commands. Record actual configuration across both stages, while **avoiding logging secrets** or full public environments.
 
-## 9. Bài thực hành Java 17+ đã kiểm thử
+## 9. Tested Java 17+ Hands-On Lab
 
-Bài thực hành dùng hai JAR để làm rõ **giữ nguyên – nối ở cuối – nối ở đầu – sửa JAR**. Chạy trên **Windows PowerShell** hoặc POSIX shell bằng các biến thể classpath được hướng dẫn. Lệnh tạo archive và mã Java đã được thử với JDK 24.0.2.
+This lab uses two JARs to demonstrate **unchanged – append at end – prepend at front – modify JAR**. Run on **Windows PowerShell** or a POSIX shell using the indicated classpath syntax. Archive commands and Java code were tested with JDK 24.0.2.
 
-### 9.1. Tạo class của ứng dụng và class phụ
+### 9.1. Create Application Class and Auxiliary Class
 
-Tạo cấu trúc:
+Create layout:
 
 ```text
 src/
@@ -342,7 +342,7 @@ src/
   extra/Extra.java
 ```
 
-Nội dung file **`src/demo/Hello.java`**:
+Contents of **`src/demo/Hello.java`**:
 
 ```java
 package demo;
@@ -354,7 +354,7 @@ public final class Hello {
 }
 ```
 
-Nội dung file **`src/extra/Extra.java`**:
+Contents of **`src/extra/Extra.java`**:
 
 ```java
 package extra;
@@ -366,11 +366,11 @@ public final class Extra {
 }
 ```
 
-`Extra` không được `Hello` gọi; nó chỉ dùng để đóng một JAR phụ nhằm thử thứ tự classpath.
+`Extra` is never called by `Hello`; it exists solely to package a second JAR for testing classpath ordering.
 
-### 9.2. Biên dịch và tạo hai JAR
+### 9.2. Compile and Build Both JARs
 
-Từ thư mục chứa `src`:
+From the directory containing `src`:
 
 ```bash
 mkdir -p classes extraClasses
@@ -380,22 +380,22 @@ jar --create --file hello.jar -C classes .
 jar --create --file extra.jar -C extraClasses .
 ```
 
-Trên PowerShell, thay `mkdir -p` bằng:
+In PowerShell, replace `mkdir -p` with:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path classes,extraClasses
 ```
 
-Bốn lệnh `javac`/`jar` giữ nguyên. Kiểm tra JAR bằng:
+The four `javac`/`jar` commands remain identical. Inspect the JARs with:
 
 ```bash
 jar --list --file hello.jar
 jar --list --file extra.jar
 ```
 
-`hello.jar` chứa `demo/Hello.class`; `extra.jar` chứa `extra/Extra.class`.
+`hello.jar` contains `demo/Hello.class`; `extra.jar` contains `extra/Extra.class`.
 
-### 9.3. Thu classlist bằng JAR đúng nguồn
+### 9.3. Collect Classlist from the Correct Source JAR
 
 ```bash
 java -Xshare:off -XX:DumpLoadedClassList=hello.classlist \
@@ -408,9 +408,9 @@ Stdout:
 app=V1
 ```
 
-`hello.classlist` được tạo và chứa tên `demo/Hello`. Tùy chọn `-Xshare:off` giúp thu danh sách lớp của workload không tận dụng CDS archive đã có.
+`hello.classlist` is created and includes `demo/Hello`. `-Xshare:off` collects the workload's class list without using any existing CDS archive.
 
-### 9.4. Tạo static archive
+### 9.4. Create Static Archive
 
 ```bash
 java -Xshare:dump \
@@ -419,9 +419,9 @@ java -Xshare:dump \
      -cp hello.jar
 ```
 
-Lệnh này tạo `hello.jsa`, **không chạy `main()`**, nên không có stdout `app=V1` từ ứng dụng. Kiểm tra exit code bằng 0 và file `hello.jsa` tồn tại, có kích thước lớn hơn 0.
+This creates `hello.jsa` and **does not invoke `main()`**, so there is no `app=V1` application stdout. Verify exit code 0 and that `hello.jsa` exists with size > 0.
 
-### 9.5. Trường hợp A: classpath giữ nguyên
+### 9.5. Case A: Unchanged Classpath
 
 ```bash
 java -XX:SharedArchiveFile=hello.jsa \
@@ -429,74 +429,74 @@ java -XX:SharedArchiveFile=hello.jsa \
      -cp hello.jar demo.Hello
 ```
 
-Trong rất nhiều dòng log, tìm:
+Among the many log lines, find:
 
 ```text
 demo.Hello source: shared objects file
 app=V1
 ```
 
-Đây là **trích đoạn hai dòng có ý nghĩa**, không phải toàn bộ stdout: log thật có timestamp và thêm nhiều lớp hệ thống. Trên JDK thử nghiệm, lớp `demo.Hello` thật sự được nạp từ archive.
+This is a **two-line meaningful excerpt**, not full stdout: real logs have timestamps and many system classes. On the tested JDK, `demo.Hello` loaded from the archive.
 
-### 9.6. Trường hợp B: thêm JAR cuối classpath
+### 9.6. Case B: Append JAR to the End of Classpath
 
-Trên Windows PowerShell/CMD:
+In Windows PowerShell/CMD:
 
 ```powershell
 java -XX:SharedArchiveFile=hello.jsa '-Xlog:class+load=info' -cp 'hello.jar;extra.jar' demo.Hello
 ```
 
-Trên Linux/macOS (POSIX shell):
+On Linux/macOS (POSIX shell):
 
 ```bash
 java -XX:SharedArchiveFile=hello.jsa -Xlog:class+load=info \
      -cp 'hello.jar:extra.jar' demo.Hello
 ```
 
-JDK thử nghiệm vẫn ghi:
+The tested JDK still prints:
 
 ```text
 demo.Hello source: shared objects file
 app=V1
 ```
 
-Vì classpath lúc dump `hello.jar` vẫn là **prefix** của classpath runtime.
+Because dump classpath `hello.jar` remains a **prefix** of the runtime classpath.
 
-### 9.7. Trường hợp C: đảo thứ tự, đưa JAR mới lên đầu
+### 9.7. Case C: Reorder by Prepending New JAR
 
-Trên Windows:
+On Windows:
 
 ```powershell
 java -XX:SharedArchiveFile=hello.jsa '-Xlog:class+load=info' -cp 'extra.jar;hello.jar' demo.Hello
 ```
 
-Trên POSIX:
+On POSIX:
 
 ```bash
 java -XX:SharedArchiveFile=hello.jsa -Xlog:class+load=info \
      -cp 'extra.jar:hello.jar' demo.Hello
 ```
 
-Trong phép thử, ứng dụng vẫn in `app=V1` nhưng **không có** dấu hiệu `demo.Hello source: shared objects file`. Nó đã chạy theo cách thông thường thay vì dùng archived class của `Hello`.
+In the test, the app still prints `app=V1` but **lacks** `demo.Hello source: shared objects file`. It ran via normal loading instead of using `Hello`'s archived class.
 
-Để chứng minh mismatch bằng chế độ **chẩn đoán**, chạy trên Windows:
+To prove the mismatch using **diagnostic** mode on Windows:
 
 ```powershell
 java -Xshare:on -XX:SharedArchiveFile=hello.jsa '-Xlog:cds=info' -cp 'extra.jar;hello.jar' demo.Hello
 ```
 
-JDK được thử nghiệm thoát với exit code khác 0 và chứa các dòng:
+The tested JDK exited non-zero and printed:
 
 ```text
 shared class paths mismatch
 Unable to use shared archive.
 ```
 
-**Không đưa `-Xshare:on` vào production chỉ để bắt buộc tối ưu**: điều này có thể khiến service không khởi động khi archive không phù hợp.
+**Do not put `-Xshare:on` in production just to enforce optimization**: it can prevent the service from starting when an archive mismatches.
 
-### 9.8. Trường hợp D: sửa chính JAR sau khi tạo archive
+### 9.8. Case D: Modify the JAR After Creating the Archive
 
-Thay nội dung file **`src/demo/Hello.java`** bằng:
+Replace **`src/demo/Hello.java`** with:
 
 ```java
 package demo;
@@ -508,7 +508,7 @@ public final class Hello {
 }
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 javac --release 17 -encoding UTF-8 -d classes src/demo/Hello.java
@@ -516,210 +516,210 @@ jar --update --file hello.jar -C classes .
 java -XX:SharedArchiveFile=hello.jsa -cp hello.jar demo.Hello
 ```
 
-Ở chế độ mặc định trên JDK thử nghiệm, chương trình in:
+In default mode on the tested JDK, the program prints:
 
 ```text
 app=V2
 ```
 
-JVM không dùng archived metadata của file V1 cho một JAR đã thay đổi. Nếu thêm `-Xshare:on`, JVM báo lỗi và thoát; log của lần thử có câu `hello.jar timestamp has changed`.
+The JVM does not apply V1 archived metadata to a modified JAR. Adding `-Xshare:on` causes the JVM to error and exit; logs from that test contained `hello.jar timestamp has changed`.
 
-**Sau khi sửa JAR, hãy tạo lại classlist và `hello.jsa`**, rồi xác minh log lớp lần nữa. Đừng sửa timestamp để cố dùng lại archive.
+**After editing a JAR, regenerate the classlist and `hello.jsa`**, then re-verify class logs. Do not alter timestamps to reuse old archives.
 
-### 9.9. Kết luận của bài thực hành
+### 9.9. Lab Conclusions
 
-| Thay đổi sau dump | App có thể chạy bình thường? | Archived `demo.Hello` trong phép thử |
+| Change After Dump | App Runs Normally? | Archived `demo.Hello` in Test |
 | --- | --- | --- |
-| Giữ nguyên `hello.jar` | Có | Có |
-| Nối `extra.jar` ở cuối | Có | Có |
-| Thêm `extra.jar` ở đầu | Có với `-Xshare:auto` | Không |
-| Sửa `hello.jar` thành V2 | Có với `-Xshare:auto` | Archive cũ không còn phù hợp |
-| Dùng `-Xshare:on` khi archive mismatch | Không | JVM thoát lỗi |
+| Keep `hello.jar` unchanged | Yes | Yes |
+| Append `extra.jar` at end | Yes | Yes |
+| Prepend `extra.jar` at front | Yes with `-Xshare:auto` | No |
+| Modify `hello.jar` to V2 | Yes with `-Xshare:auto` | Old archive no longer valid |
+| Use `-Xshare:on` on mismatch | No | JVM exits with error |
 
-**Đây là kết quả quan sát trên JDK 24.0.2**, không phải lời hứa mọi JDK sẽ in đúng từng thông điệp hoặc runtime log timestamp. Quy tắc tương thích mang tính tổng quát được nêu trong tài liệu Java launcher hiện hành.
+**These are observations on JDK 24.0.2**, not a promise every JDK prints identical messages or runtime log timestamps. General compatibility rules are specified in current Java launcher documentation.
 
-## 10. Chẩn đoán AppCDS không hoạt động
+## 10. Diagnosing Why AppCDS Is Not Working
 
-### 10.1. Kiểm tra JVM
+### 10.1. Check the JVM
 
 ```bash
 java --version
 javac -version
 ```
 
-Kiểm tra JDK thực tế trong container, không chỉ bản JDK trên máy host. CDS archive có thể gắn với **JDK build cụ thể**: nâng JDK patch release hoặc đổi runtime image có thể khiến archive không phù hợp.
+Check the actual JDK inside the container, not just the host machine's JDK. CDS archives can bind to a **specific JDK build**: upgrading a JDK patch release or changing runtime images can invalidate an archive.
 
-### 10.2. Kiểm tra classpath và JAR
+### 10.2. Check Classpath and JARs
 
-- Danh sách có theo đúng thứ tự không?
-- Có phần tử mới được **chèn vào giữa hoặc đầu** không?
-- JAR đã bị sửa/copy/repack sau dump không?
-- Relative paths có được giải quyết từ cùng working directory không?
-- Có wildcard, symlink, `-jar` hoặc manifest `Class-Path` đổi cách tìm lớp không?
-- Có custom classloader khiến lớp được load từ nguồn khác không?
-- Có module-related options khác so với lúc dump không?
+- Is the list in the exact right order?
+- Was a new entry **inserted in the middle or at the front**?
+- Was a JAR modified/copied/repacked after dump?
+- Are relative paths resolved from the same working directory?
+- Did wildcards, symlinks, `-jar`, or manifest `Class-Path` alter class lookup?
+- Did a custom classloader load the class from a different source?
+- Do module-related options differ from dump time?
 
-### 10.3. Kiểm tra nguồn lớp
+### 10.3. Check Class Source
 
 ```bash
 java -XX:SharedArchiveFile=hello.jsa \
      -Xlog:class+load=info -cp hello.jar demo.Hello
 ```
 
-Tìm đúng `demo.Hello` và nguồn `shared objects file`. Nếu chỉ thấy `file:/.../hello.jar` thì lớp đó đang được lấy từ JAR, không phải shared archive.
+Look for `demo.Hello` and `shared objects file`. If you only see `file:/.../hello.jar`, the class loaded from the JAR rather than the shared archive.
 
-### 10.4. Bật log CDS và classpath
+### 10.4. Enable CDS and Classpath Logs
 
 ```bash
 java -XX:SharedArchiveFile=hello.jsa -Xlog:cds=info \
      -cp hello.jar demo.Hello
 ```
 
-Khi JVM gợi ý, có thể dùng `-Xlog:class+path=info`. Tránh so toàn bộ log từng ký tự; chỉ trích xuất các sự kiện quan trọng như `shared class paths mismatch`, `timestamp has changed`, không thể map archive hoặc class chưa đủ điều kiện share.
+When suggested by the JVM, `-Xlog:class+path=info` can also help. Avoid matching the entire log byte-for-byte; extract key events like `shared class paths mismatch`, `timestamp has changed`, failure to map archive, or ineligible classes.
 
-### 10.5. Phân biệt fallback với lỗi vận hành
+### 10.5. Distinguish Fallback from Operational Errors
 
-| Chế độ | Archive hợp lệ | Archive không tương thích | Khuyến nghị |
+| Mode | Valid Archive | Incompatible Archive | Recommendation |
 | --- | --- | --- | --- |
-| `-Xshare:auto` | Dùng CDS khi có thể | Có thể fallback | Phù hợp với production cần khả năng khởi động |
-| `-Xshare:on` | Bắt buộc CDS | Thường JVM thoát lỗi | Chỉ dùng để test/diagnostics |
-| `-Xshare:off` | Không dùng CDS | Không áp dụng | Dùng làm baseline khi so hiệu năng/training |
+| `-Xshare:auto` | Uses CDS when possible | Can fall back | Suitable for production needing startup resilience |
+| `-Xshare:on` | Requires CDS | Usually exits JVM with error | Testing/diagnostics only |
+| `-Xshare:off` | Disables CDS | N/A | Baseline for benchmarks/training |
 
-Một application in stdout đúng **không chứng minh** archive đã dùng. Ngược lại, một JVM thoát vì `-Xshare:on` không tự chứng minh code ứng dụng sai; có thể chỉ archive không phù hợp.
+An application printing correct stdout **does not prove** the archive was used. Conversely, a JVM exiting under `-Xshare:on` does not prove application code is buggy; the archive alone may be mismatched.
 
-## 11. Vận hành nhất quán trong CI/CD
+## 11. Operating Consistently in CI/CD
 
-Hãy coi những thành phần sau là một **artifact bundle**:
+Treat the following items as a single **artifact bundle**:
 
 ```text
-runtime/JDK build hoặc container digest
+runtime/JDK build or container digest
 app.jar
-lib/*.jar (theo thứ tự đã chốt)
+lib/*.jar (in fixed order)
 app.jsa
-script/startup arguments
+startup script/arguments
 build metadata
 ```
 
-Một quy trình nên có:
+A solid pipeline should:
 
-1. Build ứng dụng và khóa dependency versions.
-2. Ghi rõ vendor/JDK build, OS/CPU và cấu hình JVM.
-3. Đóng gói JAR **trước khi** thu classlist.
-4. Chạy workload đại diện tạo classlist.
-5. Tạo static archive trên môi trường tương thích với runtime cuối.
-6. Chạy smoke test **trên image thật**, xác nhận lớp quan trọng lấy từ `shared objects file`.
-7. Lưu checksum/provenance của JAR cùng archive.
-8. Rebuild và kiểm thử archive sau khi nâng JDK, base image, classpath, launcher hoặc dependency JAR.
-9. Đo startup/footprint theo workload để biết tối ưu có đáng chi phí build/lưu archive không.
+1. Build the app and lock dependency versions.
+2. Record vendor/JDK build, OS/CPU, and JVM configuration.
+3. Package JARs **before** collecting the classlist.
+4. Run a representative workload to produce the classlist.
+5. Create the static archive in an environment compatible with the final runtime.
+6. Run smoke tests **on the real image**, confirming key classes load from `shared objects file`.
+7. Store checksums/provenance for JARs alongside the archive.
+8. Rebuild and test the archive whenever updating JDK, base image, classpath, launcher, or dependency JARs.
+9. Measure startup/footprint on the workload to confirm gains justify build/storage cost.
 
-### 11.1. Không biến archive thành rủi ro availability
+### 11.1. Do Not Turn Archives into an Availability Risk
 
-Nếu AppCDS là tối ưu tùy chọn, production nên có chính sách fallback phù hợp thay vì luôn bật `-Xshare:on`. Có thể dùng `on` trong pipeline **kiểm thử bắt buộc archive** rồi chạy production ở `auto`.
+If AppCDS is an optional optimization, production should use a suitable fallback policy instead of always enabling `-Xshare:on`. Use `on` in pipelines that **strictly validate the archive**, then run production in `auto`.
 
-### 11.2. Bảo vệ file archive và source JAR
+### 11.2. Protect Archive Files and Source JARs
 
-Đặt archive/JAR trong vùng có quyền phù hợp, chỉ deploy từ nguồn đã kiểm chứng, không cho bên không tin cậy tự chỉnh tệp. Một file `.jsa` đã bị can thiệp có thể gây lỗi nạp lớp; bảo vệ nó như một artifact trong chuỗi cung ứng phần mềm. Tùy chọn kiểm tra CRC32 không thay thế chữ ký mật mã/SBOM/provenance.
+Store archives/JARs with proper permissions, deploy only from verified sources, and prevent untrusted parties from modifying files. A tampered `.jsa` file can cause class loading failures; protect it like any software supply-chain artifact. CRC32 checks do not replace cryptographic signatures/SBOM/provenance.
 
-### 11.3. Kiểm thử hiệu năng đúng cách
+### 11.3. Benchmark Performance Properly
 
-Archive hợp lệ không có nghĩa startup tự động nhanh hơn một tỷ lệ cố định. Kết quả phụ thuộc:
+A valid archive does not automatically yield a fixed startup percentage improvement. Results depend on:
 
-- số lớp được share;
-- startup workload và class loading profile;
+- count of shared classes;
+- startup workload and class loading profile;
 - disk I/O, page cache, container memory;
 - framework initialization, DB/network connections, JIT;
-- độ phủ classlist và việc JVM thật sự dùng archive.
+- classlist coverage and whether the JVM actually used the archive.
 
-So nhiều lần đo ở cấu hình tương đương, phân biệt cold/warm startup. Đừng chỉ đo một lượt rồi kết luận AppCDS là nguyên nhân duy nhất.
+Compare multiple runs under identical configs, separating cold and warm startup. Never measure once and attribute everything to AppCDS.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-**1. “Classpath chứa cùng các JAR là đủ.”**  
-Sai. Với static archive, **thứ tự** có ý nghĩa và dump classpath phải giống/prefix của runtime classpath.
+**1. "Having the same JARs on the classpath is enough."**  
+False. For static archives, **order** matters and dump classpath must match or be a prefix of runtime classpath.
 
-**2. “Thêm JAR ở cuối và ở đầu là tương đương.”**  
-Sai. Nối cuối có thể giữ prefix; nối đầu phá prefix.
+**2. "Adding a JAR at the end or at the front is equivalent."**  
+False. Appending preserves the prefix; prepending breaks the prefix.
 
-**3. “JAR vẫn cùng tên nên archive không thể bị invalidated.”**  
-Sai. File có thể đã bị build lại, cập nhật manifest/resources hoặc thay metadata.
+**3. "The JAR kept the same filename, so the archive can't be invalidated."**  
+False. The file could be rebuilt, have updated manifest/resources, or changed metadata.
 
-**4. “Archive tồn tại thì app đang dùng archive.”**  
-Sai. Phải xác minh class load log cho class ứng dụng, không chỉ check file size.
+**4. "The archive exists, so the app is using it."**  
+False. Verify class load logs for application classes rather than checking file size alone.
 
-**5. “Archive thay thế được JAR.”**  
-Sai. JAR và các resources/dependencies vẫn cần thiết.
+**5. "The archive can replace the JAR."**  
+False. JARs, resources, and dependencies remain required.
 
-**6. “`-Xshare:on` làm AppCDS an toàn hơn trên production.”**  
-Sai. Khi mismatch, JVM có thể không khởi động. `on` dùng cho test.
+**6. "`-Xshare:on` makes AppCDS safer in production."**  
+False. On mismatch, the JVM may fail to start. `on` is for testing.
 
-**7. “Mọi thư mục classpath đều được archived như JAR.”**  
-Sai với static workflow đang hướng dẫn. Nonempty directories có restrictions; ưu tiên đóng JAR.
+**7. "Every classpath directory is archived just like a JAR."**  
+False in the standard static workflow taught here. Non-empty directories have restrictions; prefer JAR packaging.
 
-**8. “Module path cũng phải prefix giống classpath.”**  
-Sai. Hai cấu hình có quy tắc khác, nhưng module JAR vẫn phải tương thích.
+**8. "Module path must also obey the exact same prefix rule as classpath."**  
+False. Both configurations have different rules, though module JARs must still remain compatible.
 
-**9. “`-jar` và `-cp` không làm khác môi trường class loading.”**  
-Sai. Manifest/launcher có thể thay đổi nguồn lớp.
+**9. "`-jar` and `-cp` don't change the class loading environment."**  
+False. Manifest/launcher differences can alter class sources.
 
-**10. “Archive do JDK 17 tạo dùng cho JDK 27 nếu JAR không đổi.”**  
-Không được bảo đảm. Archive phụ thuộc JDK build và cơ chế CDS của runtime.
+**10. "An archive made by JDK 17 works on JDK 27 if JARs don't change."**  
+Not guaranteed. Archives bind to the JDK build and runtime CDS format.
 
-**11. “Hash JAR giống là đủ, không cần chạy thử archive.”**  
-Sai. JDK options, đường dẫn và environment cũng ảnh hưởng.
+**11. "Matching JAR hashes alone suffices; no need to test the archive."**  
+False. JDK options, paths, and environment also matter.
 
-**12. “Một lớp không được share chứng tỏ CDS hoàn toàn tắt.”**  
-Không nhất thiết. CDS có thể load một số lớp từ archive và lớp khác từ JAR; cần xem log theo class và tình trạng archive.
+**12. "One unshared class means CDS is completely off."**  
+Not necessarily. CDS may load some classes from the archive and others from JARs; check per-class logs and archive status.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Dump với `-cp a.jar:b.jar`, chạy với `-cp a.jar:b.jar:c.jar` trên Linux có giữ prefix không?  
-**Đáp án:** Có, nếu hai phần tử đầu không đổi và các điều kiện khác tương thích.
+**Question 1.** Dumping with `-cp a.jar:b.jar` and running with `-cp a.jar:b.jar:c.jar` on Linux—does it preserve the prefix?  
+**Answer:** Yes, if the first two entries are unchanged and other conditions match.
 
-**Câu 2.** Dump với `-cp a.jar:b.jar`, chạy với `-cp b.jar:a.jar` có hợp lệ theo prefix rule không?  
-**Đáp án:** Không; cùng tập JAR không đồng nghĩa cùng danh sách có thứ tự.
+**Question 2.** Dumping with `-cp a.jar:b.jar` and running with `-cp b.jar:a.jar`—is it valid under the prefix rule?  
+**Answer:** No; the same set of JARs does not mean the same ordered list.
 
-**Câu 3.** Vì sao sửa `a.jar` nhưng giữ nguyên đường dẫn cũng làm archive không dùng được?  
-**Đáp án:** Dữ liệu lớp được archive theo artifact trước đó; JDK phải từ chối mismatch thay vì nạp metadata cũ cho class mới.
+**Question 3.** Why does modifying `a.jar` while keeping the exact same path still render the archive unusable?  
+**Answer:** Class data was archived from the prior artifact; the JDK must reject mismatches instead of applying stale metadata to new classes.
 
-**Câu 4.** Nếu một ứng dụng vẫn in `app=V1`, đã đủ chứng minh `demo.Hello` nằm trong shared archive chưa?  
-**Đáp án:** Chưa; chương trình có thể chạy bằng class loader bình thường. Kiểm tra `-Xlog:class+load=info`.
+**Question 4.** If an app still prints `app=V1`, is that enough to prove `demo.Hello` loaded from the shared archive?  
+**Answer:** No; the program can run via normal class loading. Check `-Xlog:class+load=info`.
 
-**Câu 5.** Trong module path, có áp dụng prefix rule của classpath không?  
-**Đáp án:** Không. Module path không có cùng prefix requirement, nhưng JAR/source/options vẫn phải tương thích.
+**Question 5.** Does the classpath prefix rule apply to the module path?  
+**Answer:** No. The module path does not share the same prefix requirement, though JARs/sources/options must still be compatible.
 
-**Câu 6.** Tại sao cần cẩn trọng với `lib/*`?  
-**Đáp án:** Thứ tự JAR thực tế có thể khác và phá tính tương thích của archive.
+**Question 6.** Why be cautious with `lib/*`?  
+**Answer:** Actual expanded JAR order may vary and break archive compatibility.
 
-**Câu 7.** `-Xshare:on` khác `-Xshare:auto` khi archive không hợp lệ thế nào?  
-**Đáp án:** `auto` thường fallback; `on` yêu cầu CDS và có thể làm JVM thoát.
+**Question 7.** How does `-Xshare:on` differ from `-Xshare:auto` when an archive is invalid?  
+**Answer:** `auto` typically falls back; `on` requires CDS and can terminate the JVM.
 
-**Câu 8.** Có thể tạo archive với `-cp classes/` và mặc định mọi class trong thư mục nonempty được archive không?  
-**Đáp án:** Không. Static AppCDS có những giới hạn classpath; nên đóng gói JAR đúng quy trình.
+**Question 8.** Can you build an archive with `-cp classes/` expecting all classes in a non-empty directory to be archived?  
+**Answer:** No. Static AppCDS carries classpath restrictions; package into JARs properly.
 
-**Câu 9.** Khi thay Docker base image cập nhật JDK, cần làm gì với `app.jsa`?  
-**Đáp án:** Tái tạo và kiểm thử trên đúng JDK/runtime image mới; không mặc định archive cũ dùng được.
+**Question 9.** When changing a Docker base image to update the JDK, what should happen to `app.jsa`?  
+**Answer:** Rebuild and retest on the new JDK/runtime image; never assume the old archive works.
 
-**Câu 10.** Trong phép thử, vì sao thêm `extra.jar` ở cuối không làm mất sharing của `demo.Hello`?  
-**Đáp án:** Dump classpath `hello.jar` vẫn là prefix của runtime classpath `hello.jar;extra.jar`.
+**Question 10.** In the lab, why did appending `extra.jar` at the end preserve sharing for `demo.Hello`?  
+**Answer:** The dump classpath `hello.jar` remained a prefix of runtime classpath `hello.jar;extra.jar`.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-1. **Tính tương thích classpath là ràng buộc của static AppCDS**, không đơn giản là tên lớp giống nhau.
-2. **Dump classpath phải giống hoặc là prefix của runtime classpath**. Nối cuối có thể hợp lệ; thêm đầu/đảo thứ tự có thể làm archive không dùng được.
-3. **JAR trong classpath/module path bị sửa sau dump làm archive không còn phù hợp.**
-4. **Không dùng nonempty class directories** như nguồn static archived classes thay cho JAR trong workflow tiêu chuẩn; module path có restrictions riêng cho modular JAR.
-5. **Module path không có cùng prefix requirement**; tuy nhiên launcher/module options và JAR vẫn phải nhất quán.
-6. **`-Xshare:auto` có thể fallback, `-Xshare:on` chỉ dành cho test**. Không đánh đổi availability chỉ vì tối ưu khởi động.
-7. **Log `demo.Hello source: shared objects file`** mới là bằng chứng trực tiếp lớp cụ thể được nạp từ archive.
-8. **Rebuild archive khi đổi JDK build, JAR, classpath hoặc môi trường triển khai**, rồi smoke test bằng application thật.
-9. Static AppCDS có từ **Java 10/JEP 310** và còn áp dụng hiện nay; với JDK mới có thể đánh giá dynamic CDS/AOT cache như các lựa chọn bổ sung.
+1. **Classpath compatibility is a constraint of static AppCDS**, not merely matching class names.
+2. **Dump classpath must match or be a prefix of runtime classpath**. Appending at the end can work; prepending/reordering breaks archive usage.
+3. **Modifying a JAR on the classpath/module path after dumping invalidates the archive.**
+4. **Do not use non-empty class directories** as static archive sources instead of JARs in the standard workflow; module path has separate restrictions for modular JARs.
+5. **Module path does not share the same prefix requirement**; however, launcher/module options and JARs must still stay consistent.
+6. **`-Xshare:auto` can fall back, while `-Xshare:on` is for testing**. Do not trade availability for startup optimization.
+7. **A log line like `demo.Hello source: shared objects file`** is direct proof a specific class loaded from the archive.
+8. **Rebuild the archive whenever changing JDK build, JARs, classpath, or deployment environment**, then smoke test with the real application.
+9. Static AppCDS originated in **Java 10/JEP 310** and remains applicable today; on newer JDKs, evaluate dynamic CDS/AOT cache as complementary options.
 
-## Tài liệu tham khảo chính thức còn áp dụng
+## Official Applicable References
 
 - OpenJDK **JEP 310 — Application Class-Data Sharing** (Java 10): https://openjdk.org/jeps/310
-- Oracle **Java SE 27 — The java Command**, các phần *Using CDS Archives*, *Creating a Static CDS Archive File*, *Restrictions on Class Path and Module Path*: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
-- Oracle **Java SE 25 — Class Data Sharing** (cảnh báo `-Xshare:on` chỉ dành cho kiểm thử): https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html
+- Oracle **Java SE 27 — The java Command**, sections *Using CDS Archives*, *Creating a Static CDS Archive File*, *Restrictions on Class Path and Module Path*: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
+- Oracle **Java SE 25 — Class Data Sharing** (`-Xshare:on` testing-only warning): https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html
 - Dev.java — **CDS and AppCDS in HotSpot**: https://dev.java/learn/jvm/cps-appcds/
 - Dev.java — **Java Application Launcher** (module-path restrictions): https://dev.java/learn/jvm/tools/core/java/
-- Spring Framework — **Class Data Sharing (CDS)** (tương thích classpath/JAR timestamp, diagnostics): https://docs.spring.io/spring-framework/reference/integration/cds.html
-- OpenJDK **JEP 483 — Ahead-of-Time Class Loading & Linking** (bối cảnh AOT hiện đại): https://openjdk.org/jeps/483
+- Spring Framework — **Class Data Sharing (CDS)** (classpath/JAR timestamp compatibility, diagnostics): https://docs.spring.io/spring-framework/reference/integration/cds.html
+- OpenJDK **JEP 483 — Ahead-of-Time Class Loading & Linking** (modern AOT context): https://openjdk.org/jeps/483

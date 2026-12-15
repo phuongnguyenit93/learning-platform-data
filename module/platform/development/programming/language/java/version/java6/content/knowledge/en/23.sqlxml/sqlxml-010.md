@@ -1,55 +1,55 @@
-# Kiểm thử XML không hợp lệ, null và dữ liệu chưa ghi hoàn tất với JDBC SQLXML
+# Testing Invalid XML, Nulls, and Incomplete Writes with JDBC SQLXML
 
-`java.sql.SQLXML` đại diện cho một giá trị SQL kiểu XML thông qua JDBC. Ứng dụng có thể tạo object bằng `Connection.createSQLXML()`, ghi nội dung qua `setString()`, `setCharacterStream()`, `setBinaryStream()` hoặc `setResult()`, gán vào `PreparedStatement.setSQLXML()`, rồi lấy lại qua `ResultSet.getSQLXML()`. API này có từ JDBC 4.0/Java 6 và **vẫn áp dụng trong Java 17+ lẫn JDK hiện hành**.
+`java.sql.SQLXML` represents an SQL XML-typed value via JDBC. An application can create an object with `Connection.createSQLXML()`, write content through `setString()`, `setCharacterStream()`, `setBinaryStream()`, or `setResult()`, bind it via `PreparedStatement.setSQLXML()`, and retrieve it via `ResultSet.getSQLXML()`. This API dates back to JDBC 4.0/Java 6 and **still applies in Java 17+ and current JDKs**.
 
-Nhưng một object `SQLXML` vừa được tạo **không đồng nghĩa đã chứa một XML document hoàn chỉnh**. Ba tình huống dễ gây lỗi cần được kiểm thử riêng:
+However, a newly created `SQLXML` object **does not mean it already holds a complete XML document**. Three error-prone scenarios require dedicated testing:
 
-1. **XML không hợp lệ:** ví dụ `<root><item></root>`, nhiều phần tử gốc, chuỗi rỗng, ký tự không hợp lệ theo XML hoặc XML chứa cấu trúc không được phép. Lỗi có thể xuất hiện lúc `setString()`/`setResult()`, lúc `PreparedStatement.setSQLXML()`, hoặc khi `execute()`/`executeUpdate()` giao giá trị cho DBMS.
-2. **SQL NULL:** biểu thị **không có giá trị XML** ở cột, **khác** chuỗi XML rỗng `""`, object `SQLXML` chưa khởi tạo và chuỗi ký tự Java `"null"`. Thường bind bằng `setNull(index, Types.SQLXML)`; đọc lại bằng `getSQLXML(...) == null` và `ResultSet.wasNull()` ngay sau getter.
-3. **Dữ liệu chưa ghi hoàn tất:** một `SQLXML` vừa được `createSQLXML()` nhưng chưa được gán XML, một `Writer`/`OutputStream` mở qua `setCharacterStream()`/`setBinaryStream()` chưa đóng, hoặc `Result` chưa hoàn tất. Theo hợp đồng JDBC, **phải hoàn tất và đóng các stream ghi trước khi truyền giá trị để thực thi SQL**. Không cố gán/chạy INSERT khi tài liệu đang viết dở.
+1. **Invalid XML:** e.g., `<root><item></root>`, multiple root elements, empty string, illegal XML characters, or XML containing disallowed structures. Errors may surface during `setString()`/`setResult()`, during `PreparedStatement.setSQLXML()`, or when `execute()`/`executeUpdate()` hands the value to the DBMS.
+2. **SQL NULL:** represents **no XML value** in the column—**different** from an empty XML string `""`, an uninitialized `SQLXML` object, and the Java string `"null"`. Typically bound via `setNull(index, Types.SQLXML)`; read back via `getSQLXML(...) == null` and `ResultSet.wasNull()` immediately after the getter.
+3. **Incomplete writes:** an `SQLXML` just created via `createSQLXML()` without XML assigned yet, an unclosed `Writer`/`OutputStream` opened via `setCharacterStream()`/`setBinaryStream()`, or an unfinished `Result`. Per the JDBC contract, **write streams must be completed and closed before passing the value for SQL execution**. Never attempt to bind/run INSERT while a document is half-written.
 
-**Tính đúng đắn không phụ thuộc vào một exception message cố định:** SQLXML có thể được hỗ trợ khác nhau giữa DBMS/driver. Một driver có thể kiểm tra cú pháp ngay, driver khác trì hoãn tới khi execute hoặc database validate. Vì vậy, thử nghiệm phải quan sát **giai đoạn lỗi, SQLState, vendor error code, dữ liệu cuối cùng**, và **rollback** để không lưu tài liệu lỗi.
+**Correctness does not depend on a fixed exception message:** SQLXML support can vary across DBMSs/drivers. One driver may check syntax immediately, while another defers until execute or database validation. Therefore tests must observe **error stage, SQLState, vendor error code, final stored data**, and **roll back** so erroneous documents are never persisted.
 
-Bài này tập trung đúng chủ đề **SQLXML**, gồm trạng thái object, lỗi XML, SQL NULL, stream chưa đóng, security/XXE, cách kiểm thử độc lập bằng Java 17+ và phép thử tích hợp với DBMS thật. Chỉ dùng kiến thức JDBC/JAXP còn được hỗ trợ hiện nay, tránh các giả định lỗi thời.
+This lesson stays focused on **SQLXML**, covering object states, XML errors, SQL NULL, unclosed streams, security/XXE, standalone Java 17+ tests, and integration tests against a real DBMS. Only currently supported JDBC/JAXP knowledge is used, avoiding outdated assumptions.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Kết thúc bài, bạn sẽ:
+By the end of this lesson, you will:
 
-- Phân biệt `SQLXML` **chưa khởi tạo**, **đã được ghi**, **đang viết qua stream**, **đọc được** và **đã giải phóng**.
-- Nhận biết XML *not well-formed* (không đúng cú pháp) khác XML *well-formed but invalid against an XSD/DTD* (không đúng một schema cụ thể).
-- Kiểm tra các nhóm input: XML hợp lệ, thẻ thiếu/không khớp, nhiều root, chuỗi rỗng, ký tự không hợp lệ, DOCTYPE, Java null và SQL NULL.
-- Viết test để phát hiện rủi ro **chưa đóng `Writer`/`OutputStream`** trước `setSQLXML` hoặc `executeUpdate`.
-- Bind/read SQL NULL đúng bằng `Types.SQLXML`, `ResultSet.getSQLXML` và `wasNull`.
-- Hiểu ngoại lệ `SQLException` có thể phát sinh **nhiều thời điểm**, không chỉ khi gọi `execute()`.
-- Quản lý `SQLXML.free()` đúng trong mã Java 17+, và biết thay đổi API mới từ **Java 26**.
-- Cấu hình JAXP parser chống XXE/DOCTYPE khi xử lý XML từ nguồn không tin cậy.
-- Xây test tích hợp theo **DBMS/driver/schema cụ thể**, không coi test JDK-only như bằng chứng DBMS PASS.
-- Giảm resource leaks bằng `try-with-resources` cho `Connection`, `Statement`, `ResultSet` và stream; gọi `free()` cho `SQLXML` khi xong.
+- Distinguish `SQLXML` that is **uninitialized**, **written**, **actively streaming**, **readable**, and **freed**.
+- Recognize *not well-formed* XML (syntactically invalid) versus *well-formed but invalid against an XSD/DTD* (non-compliant with a specific schema).
+- Test input categories: valid XML, missing/mismatched tags, multiple roots, empty string, illegal characters, DOCTYPE, Java null, and SQL NULL.
+- Write tests to catch the risk of **leaving `Writer`/`OutputStream` unclosed** before `setSQLXML` or `executeUpdate`.
+- Bind/read SQL NULL properly via `Types.SQLXML`, `ResultSet.getSQLXML`, and `wasNull`.
+- Understand that `SQLException` may arise at **multiple moments**, not only when calling `execute()`.
+- Manage `SQLXML.free()` properly in Java 17+ code, and recognize the new API change from **Java 26**.
+- Configure JAXP parsers against XXE/DOCTYPE when handling XML from untrusted sources.
+- Build integration tests targeting a **specific DBMS/driver/schema**, without treating JDK-only tests as DBMS PASS evidence.
+- Reduce resource leaks via `try-with-resources` for `Connection`, `Statement`, `ResultSet`, and streams; call `free()` on `SQLXML` when done.
 
-## 2. Đối tượng SQLXML và cách ghi/đọc
+## 2. The SQLXML Object and Write/Read Methods
 
-| API | Vai trò | Điều cần kiểm tra |
+| API | Role | What to verify |
 | --- | --- | --- |
-| `Connection.createSQLXML()` | Tạo object để **ghi** một XML value. | Object ban đầu rỗng/chưa được khởi tạo; chưa phải SQL NULL. |
-| `SQLXML.setString(String)` | Ghi một XML representation từ String. | Dữ liệu cần là XML hợp lệ; không mặc nhiên dùng null để bind SQL NULL. |
-| `SQLXML.setCharacterStream()` | Nhận `Writer` cho nội dung XML dạng ký tự. | Đóng Writer **trước** khi bind/execute; Reader/Writer khác nhau. |
-| `SQLXML.setBinaryStream()` | Nhận `OutputStream` cho dữ liệu XML theo XML encoding rules. | Byte encoding, BOM/declaration và đóng stream trước execute. |
-| `SQLXML.setResult(Class)` | Nhận `Result` để ghi qua DOM, SAX, StAX hoặc Stream. | Hoàn tất parser/result; đóng stream/writer nếu applicable. |
-| `PreparedStatement.setSQLXML(int, SQLXML)` | Bind một SQLXML object vào parameter. | Driver có thể phát hiện state chưa hoàn tất ngay tại bind. |
-| `PreparedStatement.setNull(int, Types.SQLXML)` | Bind **SQL NULL** với type XML. | Cột phải nullable; driver có thể không hỗ trợ SQLXML. |
-| `ResultSet.getSQLXML(int/String)` | Lấy XML value từ row. | Với SQL NULL thường trả `null`, kiểm tra `wasNull`. |
-| `SQLXML.getString()` / `getCharacterStream()` | Đọc một XML value. | Readable state/lifetime, chỉ chọn **một cách đọc** cho object. |
-| `SQLXML.getSource(Class)` | Đọc dưới dạng `Source` (DOM/SAX/StAX/Stream). | Parse/XSLT security, driver support, resource scope. |
-| `SQLXML.free()` | Giải phóng tài nguyên của SQLXML. | Object không được dùng tiếp sau free. |
+| `Connection.createSQLXML()` | Creates an object to **write** an XML value. | Initially empty/uninitialized; not yet SQL NULL. |
+| `SQLXML.setString(String)` | Writes an XML representation from a String. | Data must be valid XML; do not pass null hoping to bind SQL NULL. |
+| `SQLXML.setCharacterStream()` | Obtains a `Writer` for character-based XML content. | Close Writer **before** bind/execute; Reader/Writer differ from bytes. |
+| `SQLXML.setBinaryStream()` | Obtains an `OutputStream` for XML data per XML encoding rules. | Byte encoding, BOM/declaration, and closing stream before execute. |
+| `SQLXML.setResult(Class)` | Obtains a `Result` to write via DOM, SAX, StAX, or Stream. | Complete parser/result; close stream/writer if applicable. |
+| `PreparedStatement.setSQLXML(int, SQLXML)` | Binds an SQLXML object to a parameter. | Driver may detect incomplete state right at bind. |
+| `PreparedStatement.setNull(int, Types.SQLXML)` | Binds **SQL NULL** with XML type. | Column must be nullable; driver may not support SQLXML. |
+| `ResultSet.getSQLXML(int/String)` | Retrieves XML value from a row. | Returns `null` for SQL NULL; check `wasNull`. |
+| `SQLXML.getString()` / `getCharacterStream()` | Reads an XML value. | Readable state/lifetime; pick only **one read path** per object. |
+| `SQLXML.getSource(Class)` | Reads as a `Source` (DOM/SAX/StAX/Stream). | Parse/XSLT security, driver support, resource scope. |
+| `SQLXML.free()` | Releases SQLXML resources. | Object must not be used further after free. |
 
-SQLXML có thể là **logical pointer** tới dữ liệu DB, không nhất thiết có toàn bộ văn bản XML trong bộ nhớ Java ngay khi gọi `getSQLXML`. Tài liệu Java nêu object hợp lệ trong phạm vi transaction mà nó được tạo, cho tới khi được giải phóng; driver có thể áp thêm giới hạn phù hợp. Đừng giữ reference `SQLXML` qua commit, close connection hoặc giữa các request mà không có hợp đồng của driver.
+SQLXML can be a **logical pointer** to DB data, not necessarily holding the entire XML text in Java memory when `getSQLXML` is called. Java docs state the object is valid within the transaction in which it was created until freed; drivers may impose additional appropriate constraints. Never retain an `SQLXML` reference across commits, connection closes, or requests without a driver contract.
 
-### 2.1. Luồng INSERT đúng cơ bản
+### 2.1. Basic proper INSERT flow
 
 ```java
-// Mảnh code tích hợp; connection là một JDBC Connection thật.
-// Trong Java 17+, SQLXML chưa phải AutoCloseable; dùng free().
+// Integration snippet; connection is a real JDBC Connection.
+// In Java 17+, SQLXML is not AutoCloseable yet; use free().
 SQLXML xml = connection.createSQLXML();
 try {
     xml.setString("<root><name>Hà Nội</name></root>");
@@ -64,39 +64,39 @@ try {
 }
 ```
 
-Đây **không phải chương trình độc lập**: cần bảng `xml_values` với cột XML được DBMS/driver hỗ trợ. Chuỗi ở ví dụ là một XML document hợp lệ; object được giữ sống tới sau `executeUpdate()` rồi mới giải phóng.
+This is **not a standalone program**: it requires table `xml_values` with an XML column supported by the DBMS/driver. The example string is a valid XML document; the object is kept alive until after `executeUpdate()` before being freed.
 
-### 2.2. Luồng đọc cơ bản
+### 2.2. Basic read flow
 
 ```java
-// Mảnh code trong ResultSet đang mở và đứng tại một row hợp lệ.
+// Snippet inside an open ResultSet positioned on a valid row.
 SQLXML value = rs.getSQLXML("payload");
 if (value == null) {
-    boolean isNull = rs.wasNull(); // Gọi ngay sau getter.
-    // Giá trị SQL NULL; không gọi value.getString().
+    boolean isNull = rs.wasNull(); // Call immediately after getter.
+    // SQL NULL value; do not call value.getString().
 } else {
     try {
-        String xmlText = value.getString(); // Chọn một lần đọc.
-        // Dùng parser bảo mật nếu cần kiểm tra/cấu trúc hóa XML.
+        String xmlText = value.getString(); // Pick one read pass.
+        // Use a secure parser if inspecting/structuring XML is needed.
     } finally {
         value.free();
     }
 }
 ```
 
-Nếu XML content lớn, `getString()` materialize thành String, có thể tốn bộ nhớ. `getCharacterStream()`/`getSource()` có thể phù hợp hơn, nhưng **không tự bảo đảm driver stream không buffer toàn bộ**. Đọc trong scope mà ResultSet/Connection/transaction còn hợp lệ.
+For large XML content, `getString()` materializes a String and can consume substantial memory. `getCharacterStream()`/`getSource()` may fit better, yet **do not guarantee the driver stream won't buffer the whole payload**. Read within the scope where ResultSet/Connection/transaction remain valid.
 
-## 3. Trạng thái SQLXML: writable và readable không phải mãi mãi
+## 3. SQLXML States: Writable and Readable Are Not Forever
 
-Java SE mô tả hai trạng thái khái niệm: **writable/not writable** và **readable/not readable**.
+Java SE describes two conceptual state pairs: **writable/not writable** and **readable/not readable**.
 
-- Một SQLXML tạo qua `Connection.createSQLXML()` có thể ghi giá trị XML bằng **một trong các phương thức ghi**.
-- Sau lần gọi `setString()`, `setCharacterStream()`, `setBinaryStream()` hoặc `setResult()`, object trở thành **not writable**. Không gọi thêm phương thức ghi trên cùng instance.
-- Sau khi gọi `getString()`, `getCharacterStream()`, `getBinaryStream()` hoặc `getSource()`, object trở thành **not readable**. Một implementation có thể còn cấm chiều ghi.
-- Khi `free()`/`close()` được gọi, object không còn readable/writable. Gọi các method khác tiếp sẽ dẫn tới `SQLException` theo contract.
-- Đừng dùng “đọc một lần rồi đọc lại” như test khẳng định phải thành công; **hợp đồng chỉ cho phép một lần đọc**. Nếu cần dùng dữ liệu ở nhiều nơi, đọc vào một representation do ứng dụng quản lý với giới hạn bộ nhớ thích hợp.
+- An SQLXML created via `Connection.createSQLXML()` can have an XML value written by **one of the write methods**.
+- After calling `setString()`, `setCharacterStream()`, `setBinaryStream()`, or `setResult()`, the object becomes **not writable**. Never call another write method on the same instance.
+- After calling `getString()`, `getCharacterStream()`, `getBinaryStream()`, or `getSource()`, the object becomes **not readable**. An implementation may also forbid the write direction.
+- Once `free()`/`close()` is called, the object is neither readable nor writable. Further calls to other methods result in `SQLException` per contract.
+- Never write "read once then read again" as a test expected to pass; **the contract permits only one read**. If data is needed in multiple places, read into an application-managed representation with proper memory bounds.
 
-### 3.1. Sơ đồ state đơn giản
+### 3.1. Simple state diagram
 
 ```text
 connection.createSQLXML()
@@ -131,76 +131,76 @@ connection.createSQLXML()
 ResultSet.getSQLXML() -> readable SQLXML -> one getter -> SQLXML.free()
 ```
 
-Đây là **hình tư duy**. State transitions chính xác và thời điểm validation còn do driver quyết định trong giới hạn hợp đồng API. Đặc biệt, một SQLXML **đã đóng Writer** vẫn có thể chứa XML *không well-formed*; đóng stream chỉ hoàn tất thao tác ghi, **không tạo thêm các thẻ XML thiếu**.
+This is a **mental model**. Exact state transitions and validation timing are determined by the driver within the API contract. In particular, an SQLXML with a **closed Writer** may still contain *non-well-formed* XML; closing the stream only completes the write operation, **it does not supply missing XML tags**.
 
-### 3.2. Thay đổi API cần biết: Java 26
+### 3.2. API change to know: Java 26
 
-**Java 26 bổ sung `SQLXML extends AutoCloseable` và `SQLXML.close()`**, trong đó default `close()` gọi `free()`. Đây là API hiện hành, **không phải API có sẵn ở Java 17**. Vì bài có mã chạy với `javac --release 17`, mọi ví dụ runnable đều **gọi `free()` trong `finally`**, tránh viết `try (SQLXML xml = ...)` (cách này không biên dịch với `--release 17`).
+**Java 26 added `SQLXML extends AutoCloseable` and `SQLXML.close()`**, whose default `close()` calls `free()`. This is a current API, **not available in Java 17**. Because this lesson's runnable code uses `javac --release 17`, all runnable examples **call `free()` in `finally`** and avoid `try (SQLXML xml = ...)` (which fails to compile under `--release 17`).
 
-Nếu codebase của bạn **chỉ target Java 26+**, có thể sử dụng try-with-resources với `SQLXML` theo API mới. Dù vậy vẫn phải hoàn tất/đóng **Writer/OutputStream** trước khi bind/execute và không dùng object sau khi đóng.
+If your codebase **targets Java 26+ exclusively**, try-with-resources with `SQLXML` can be used under the new API. Even then, **Writer/OutputStream** must still be completed/closed before bind/execute and the object must not be used after closing.
 
-## 4. Phân biệt năm trường hợp dễ nhầm
+## 4. Distinguishing Five Easily Confused Cases
 
-| Đầu vào/trạng thái | Ý nghĩa | Kết quả hợp lý trong phép thử |
+| Input / state | Meaning | Reasonable test expectation |
 | --- | --- | --- |
-| `"<root/>"` | XML document **well-formed**, không có nội dung bên trong. | Hợp lệ ở mức cú pháp; DBMS/schema vẫn có thể từ chối theo ràng buộc riêng. |
-| `""` (empty string) | Không có phần tử gốc; **không phải XML document well-formed**. | Parse lỗi; không dùng thay SQL NULL. |
-| `null` trong Java | Không có Java object/String. | Không đồng nhất SQL NULL nếu không bind đúng API. |
-| `PreparedStatement.setNull(2, Types.SQLXML)` | Parameter có giá trị **SQL NULL**. | Thành công nếu column nullable/driver hỗ trợ, readback qua `getSQLXML()==null` và `wasNull()==true`. |
-| `connection.createSQLXML()` rồi bind ngay | Object `SQLXML` chưa được ghi/khởi tạo. | Không coi là SQL NULL; cần test driver xử lý invalid/incomplete. |
-| `setCharacterStream()` trả Writer chưa đóng | Một phép ghi **chưa hoàn tất** dù content trông có vẻ XML đúng. | Không bind/execute ở trạng thái này; JDBC yêu cầu close stream trước khi execute. |
-| Writer đã đóng nhưng chỉ ghi `"<root><x>"` | Stream hoàn tất nhưng document **không well-formed**. | Có thể lỗi ở setter/bind/execute; DB XML column phải được kiểm thử riêng. |
+| `"<root/>"` | **Well-formed** XML document with no inner content. | Syntactically valid; DBMS/schema may still reject per specific constraints. |
+| `""` (empty string) | No root element; **not a well-formed XML document**. | Parse error; never use in place of SQL NULL. |
+| `null` in Java | No Java object/String. | Does not equate to SQL NULL unless bound with the right API. |
+| `PreparedStatement.setNull(2, Types.SQLXML)` | Parameter has **SQL NULL** value. | Succeeds if column is nullable and driver supports it; read back via `getSQLXML()==null` and `wasNull()==true`. |
+| `connection.createSQLXML()` then bind immediately | `SQLXML` object not yet written/initialized. | Not treated as SQL NULL; test how driver handles invalid/incomplete state. |
+| `setCharacterStream()` Writer left unclosed | An **incomplete** write even if content looks like valid XML. | Never bind/execute in this state; JDBC requires closing streams before execute. |
+| Writer closed but wrote only `"<root><x>"` | Stream completed yet document is **not well-formed**. | May fail at setter/bind/execute; DB XML column must be tested separately. |
 
-**Đừng dùng `xml.setString(null)` để gán SQL NULL.** Một số driver từ chối, một số có behavior riêng. Đặt null ở **PreparedStatement parameter**, ví dụ `setNull(2, Types.SQLXML)`, rồi kiểm chứng với cột cho phép NULL. `ps.setSQLXML(2, null)` có thể được một số drivers hỗ trợ nhưng cách explicit `setNull` rõ hơn khi xây test portability.
+**Do not use `xml.setString(null)` to assign SQL NULL.** Some drivers reject it; others exhibit proprietary behavior. Set null on the **PreparedStatement parameter**, e.g., `setNull(2, Types.SQLXML)`, and test against a nullable column. `ps.setSQLXML(2, null)` may be supported by some drivers, yet explicit `setNull` is clearer when writing portability tests.
 
-Một cột SQL XML có ràng buộc `NOT NULL` sẽ từ chối `setNull` khi execute. Đó là lỗi schema constraint, **không phải chứng minh `SQLXML` không hỗ trợ SQL NULL**.
+An SQL XML column with a `NOT NULL` constraint will reject `setNull` at execute. That is a schema constraint error, **not proof that `SQLXML` lacks SQL NULL support**.
 
-## 5. Tình huống XML không hợp lệ cần test
+## 5. Invalid XML Scenarios to Test
 
-**Well-formedness** của XML nghĩa là cấu trúc tài liệu XML đúng cú pháp: root duy nhất, cặp thẻ khớp, ký tự escape hợp lệ, attribute quoting đúng và những ký tự XML được phép. **Schema validity** nghĩa là document phải khớp một XSD/DTD được xác định; một XML well-formed có thể không hợp lệ theo schema.
+XML **well-formedness** means the document structure obeys XML syntax: single root, matching tag pairs, valid escaping, proper attribute quoting, and allowed XML characters. **Schema validity** means the document matches a defined XSD/DTD; well-formed XML can still be schema-invalid.
 
-| Fixture | Loại | Ý nghĩa |
+| Fixture | Kind | Meaning |
 | --- | --- | --- |
-| `<root><name>Hà Nội 😀</name></root>` | XML well-formed. | Baseline Unicode và cấu trúc. |
-| `<root><x></root>` | Thẻ đóng sai. | Parser hoặc DB nên phát hiện lỗi cú pháp. |
-| `<root><x>` | Thiếu phần kết. | Dữ liệu bị cắt giữa chừng, stream đã/ chưa đóng. |
-| `<one/><two/>` | Hai root elements. | Không phải một XML document well-formed. |
-| `""` | Chuỗi rỗng. | Không có root; không phải SQL NULL. |
-| `"   "` | Chỉ whitespace. | Không có root. |
-| `<root>a & b</root>` | Dấu `&` chưa escape. | Cần `&amp;` cho nội dung văn bản XML. |
-| `<root>\u0000</root>` | NUL/U+0000. | Không phải ký tự hợp lệ trong XML 1.0. |
-| `<root><x attr=no/></root>` | Attribute chưa quoted. | Cú pháp XML không hợp lệ. |
-| `<!DOCTYPE root ...>` | Có DOCTYPE. | Có thể hợp lệ về XML nhưng **bị chặn theo security policy**. |
-| `<root/>` | Root rỗng. | XML document hợp lệ, khác chuỗi rỗng. |
-| `<root><x>ok</x></root>` | Document hoàn chỉnh. | Test viết đủ nội dung rồi đóng stream. |
+| `<root><name>Hà Nội 😀</name></root>` | Well-formed XML. | Unicode and structural baseline. |
+| `<root><x></root>` | Mismatched closing tag. | Parser or DB should detect syntax error. |
+| `<root><x>` | Missing closing parts. | Truncated data, stream closed or unclosed. |
+| `<one/><two/>` | Two root elements. | Not a well-formed XML document. |
+| `""` | Empty string. | No root; not SQL NULL. |
+| `"   "` | Whitespace only. | No root. |
+| `<root>a & b</root>` | Unescaped `&`. | Needs `&amp;` in XML text content. |
+| `<root>\u0000</root>` | NUL/U+0000. | Not a legal character in XML 1.0. |
+| `<root><x attr=no/></root>` | Unquoted attribute. | Invalid XML syntax. |
+| `<!DOCTYPE root ...>` | Contains DOCTYPE. | May be syntactically valid XML yet **blocked by security policy**. |
+| `<root/>` | Empty root. | Valid XML document, distinct from empty string. |
+| `<root><x>ok</x></root>` | Complete document. | Tests writing full content and closing stream. |
 
-**Không quy mọi “DOCTYPE bị chặn” thành lỗi XML well-formedness.** Một document có DOCTYPE có thể well-formed, nhưng ứng dụng chủ động **từ chối** nó để ngăn external entity resolution/XXE. Bài test nên tách *syntax validation* khỏi *security policy rejection*.
+**Do not classify every "blocked DOCTYPE" as an XML well-formedness error.** A document with DOCTYPE may be well-formed, yet the application proactively **rejects** it to prevent external entity resolution/XXE. Tests should separate *syntax validation* from *security policy rejection*.
 
-### 5.1. Đường đi lỗi: setter hay execute?
+### 5.1. Failure path: setter or execute?
 
-Tài liệu `SQLXML` của Oracle ghi **XML không hợp lệ/chưa hoàn chỉnh có thể gây `SQLException` khi set**, hoặc **lỗi chỉ phát sinh khi execute**. Một số driver parse XML thành cấu trúc nội bộ trước khi gửi; số khác chuyển dữ liệu tới server và dựa vào XML type/constraint của DBMS.
+Oracle's `SQLXML` documentation notes **invalid/incomplete XML may cause `SQLException` at set**, or **the error may arise only at execute**. Some drivers parse XML into an internal structure before sending; others forward data to the server and rely on the DBMS's XML type/constraints.
 
-Vì thế test không nên viết:
+Therefore tests must not write:
 
 ```java
-// Cách kiểm thử quá cứng và không portable:
+// Overly rigid and non-portable assertion:
 assertThrows(SQLException.class, () -> xml.setString("<root>"));
 ```
 
-Đây là pseudocode test framework, **không phải đoạn Java độc lập**. Không được mặc định lỗi luôn xuất hiện tại `setString`. Thiết kế test cần bao trùm `setString`, `setSQLXML` và `executeUpdate`, đồng thời rollback nếu có nguy cơ dữ liệu đã được ghi.
+This is test-framework pseudocode, **not a standalone Java snippet**. Never assume errors always occur at `setString`. Test design must cover `setString`, `setSQLXML`, and `executeUpdate`, while rolling back if there is any chance data got written.
 
-Không coi một `SQLException` bất kỳ là “XML validation PASS”; lỗi có thể do thiếu bảng, quyền, network, driver feature unsupported, cột sai type hoặc bảng `NOT NULL`. Dùng positive control trên cùng DB/driver/schema trước khi phân loại lỗi của negative test.
+Do not treat any random `SQLException` as "XML validation PASS"; the error could be a missing table, permissions, network, unsupported driver feature, wrong column type, or `NOT NULL` table constraint. Run a positive control on the same DB/driver/schema before classifying negative-test errors.
 
-## 6. Dữ liệu chưa ghi hoàn tất: test Writer/OutputStream/Result
+## 6. Incomplete Writes: Testing Writer/OutputStream/Result
 
-Đối với `SQLXML` được tạo mới, ta có thể lấy Writer:
+For a newly created `SQLXML`, we can obtain a Writer:
 
 ```java
-// Mảnh code được đặt trong method có Connection/PreparedStatement hợp lệ:
+// Snippet placed inside a method with valid Connection/PreparedStatement:
 SQLXML value = connection.createSQLXML();
 try {
     try (Writer writer = value.setCharacterStream()) {
-        writer.write("<root><item>đã xong</item></root>");
+        writer.write("<root><item>done</item></root>");
     }
     preparedStatement.setSQLXML(1, value);
     preparedStatement.executeUpdate();
@@ -209,19 +209,19 @@ try {
 }
 ```
 
-**Thứ tự quan trọng:** hoàn tất `write()` → **`writer.close()`** → `setSQLXML()` → `executeUpdate()` → `value.free()`. `Writer.close()` không thay `SQLXML.free()`: method đầu hoàn tất đầu ra ký tự; method sau giải phóng SQLXML resource.
+**Order matters:** finish `write()` → **`writer.close()`** → `setSQLXML()` → `executeUpdate()` → `value.free()`. `Writer.close()` does not replace `SQLXML.free()`: the former finalizes character output; the latter frees the SQLXML resource.
 
-### 6.1. Negative test: Writer đang mở
+### 6.1. Negative test: Writer still open
 
 ```java
-// Mảnh code cố ý sai, chỉ chạy trong test cô lập có rollback.
+// Intentionally buggy snippet; run only in an isolated test with rollback.
 SQLXML value = connection.createSQLXML();
 Writer writer = value.setCharacterStream();
-writer.write("<root/>"); // Well-formed TEXT, nhưng Writer chưa close.
+writer.write("<root/>"); // Well-formed TEXT, yet Writer is unclosed.
 try {
     preparedStatement.setSQLXML(1, value);
     preparedStatement.executeUpdate();
-    // Nếu không có lỗi, ghi lại là ACCEPTED_REVIEW; không khẳng định PASS.
+    // If no error occurs, record as ACCEPTED_REVIEW; do not mark PASS.
 } finally {
     try {
         writer.close();
@@ -231,11 +231,11 @@ try {
 }
 ```
 
-Dù XML string `"<root/>"` là well-formed, **Writer còn mở** khi bind/execute. Theo Java SE, các streams **phải được đóng trước execute**, nếu không một `SQLException` sẽ phát sinh. `PreparedStatement.setSQLXML` cũng có thể ném lỗi **ngay tại bind** nếu Writer/OutputStream/Result chưa hoàn tất.
+Even though the XML string `"<root/>"` is well-formed, **Writer is still open** at bind/execute. Per Java SE, streams **must be closed before execute**, otherwise `SQLException` will occur. `PreparedStatement.setSQLXML` may also throw **right at bind** if Writer/OutputStream/Result is unfinished.
 
-**Lưu ý kỹ thuật:** nên bắt SQLException của **cả giai đoạn bind và execute** rồi ghi SQLState/vendor code. Không bắt `IOException` từ `writer.close()` rồi xóa mất lỗi SQL chính. Phần chương trình tích hợp ở dưới có try/finally để giải phóng và rollback sau test âm tính.
+**Technical note:** catch SQLException across **both bind and execute stages** and record SQLState/vendor code. Do not let catching `IOException` from `writer.close()` erase the primary SQL error. The integration program below uses try/finally to free and roll back after negative tests.
 
-### 6.2. Negative test khác: Writer đã đóng nhưng thẻ XML thiếu
+### 6.2. Another negative test: Writer closed but XML tag missing
 
 ```java
 SQLXML value = connection.createSQLXML();
@@ -243,7 +243,7 @@ try {
     try (Writer writer = value.setCharacterStream()) {
         writer.write("<root><item>");
     }
-    // Writer ĐÃ đóng, nhưng nội dung XML vẫn KHÔNG hợp lệ.
+    // Writer IS closed, yet XML content remains INVALID.
     preparedStatement.setSQLXML(1, value);
     preparedStatement.executeUpdate();
 } finally {
@@ -251,44 +251,44 @@ try {
 }
 ```
 
-Hai trường hợp khác nhau:
+Two distinct cases:
 
-- **Chưa đóng Writer:** vi phạm lifecycle của SQLXML output.
-- **Đã đóng Writer nhưng XML chưa có thẻ kết:** vi phạm cú pháp XML.
+- **Unclosed Writer:** violates SQLXML output lifecycle.
+- **Closed Writer with missing closing XML tags:** violates XML syntax.
 
-Cần test **từng nguyên nhân** để biết driver có báo lỗi đúng nơi không; đừng gộp thành một kết luận “stream hỏng”.
+Test **each cause separately** to see whether the driver reports errors at the right place; do not lump them into a single "broken stream" conclusion.
 
-### 6.3. `setBinaryStream()` và encoding
+### 6.3. `setBinaryStream()` and encoding
 
-`setBinaryStream()` nhận `OutputStream`, ghi XML bằng bytes. Nội dung XML sẽ được diễn giải theo các quy tắc encoding của XML 1.0; phải xem **BOM**, XML declaration và byte encoding thực tế. Không mặc định ghi UTF-8 bytes cùng declaration `encoding="UTF-16"` mà vẫn đúng.
+`setBinaryStream()` returns an `OutputStream` to write XML as bytes. XML content is interpreted per XML 1.0 encoding rules; check **BOM**, XML declaration, and actual byte encoding. Do not blindly write UTF-8 bytes with an `encoding="UTF-16"` declaration expecting it to work.
 
-`setCharacterStream()` nhận **Unicode characters** từ Java Writer; XML declaration encoding trong chuỗi không làm Java String tự đổi thành byte encoding tương ứng. Khi test encoding, ghi rõ API nào được dùng.
+`setCharacterStream()` accepts **Unicode characters** from a Java Writer; an XML declaration encoding inside the string does not automatically convert the Java String into matching byte encoding. When testing encodings, record which API is used.
 
-### 6.4. `setResult()` có thể chưa hoàn thành
+### 6.4. `setResult()` can be incomplete
 
-`setResult(DOMResult.class)`, `setResult(SAXResult.class)`, `setResult(StAXResult.class)` hoặc `setResult(StreamResult.class)` dùng các mô hình viết XML khác nhau.
+`setResult(DOMResult.class)`, `setResult(SAXResult.class)`, `setResult(StAXResult.class)`, or `setResult(StreamResult.class)` use different XML writing models.
 
-- `DOMResult`: phải cung cấp Node/document hoàn chỉnh trước khi bind.
-- `SAXResult`: phải phát các sự kiện hợp lệ với `startDocument`/`endDocument` và stack tags tương ứng.
-- `StAXResult`: writer phải tạo complete document và hoàn tất flush/close theo contract.
-- `StreamResult`: nếu có `Writer`/`OutputStream` do driver cấp, phải hoàn tất và đóng theo yêu cầu.
-- Không tự gọi thêm `setString` sau khi đã `setResult` trên cùng `SQLXML`.
+- `DOMResult`: must supply a complete Node/document before binding.
+- `SAXResult`: must emit valid events with `startDocument`/`endDocument` and matching tag stack.
+- `StAXResult`: the writer must complete the document and finish flush/close per contract.
+- `StreamResult`: if holding a driver-supplied `Writer`/`OutputStream`, it must complete and close as required.
+- Never call `setString` additionally after calling `setResult` on the same `SQLXML`.
 
-Đừng đoán rằng gọi `setResult` xong là nội dung tự động hoàn chỉnh; nó chỉ **chọn cách ghi**. Để kiểm thử, tạo một document có root đúng và một biến thể cố ý thiếu events/closing; quan sát đúng giai đoạn lỗi.
+Do not assume calling `setResult` makes content complete automatically; it merely **selects the write channel**. To test, construct one valid-root document and one variant intentionally missing events/closing; observe the exact failure stage.
 
-## 7. Kiểm tra XML độc lập với DBMS bằng JAXP
+## 7. DBMS-Independent XML Checks Using JAXP
 
-Trước khi dùng JDBC, có thể tạo bộ fixtures Java 17+ để kiểm chứng *XML syntax* và *security policy*. Đây là **test JDK-only**: nó không giả lập `SQLXML` của driver và **không kết luận database đã xử lý đúng dữ liệu**.
+Before involving JDBC, you can build a Java 17+ fixture suite to verify *XML syntax* and *security policy*. These are **JDK-only tests**: they do not simulate driver `SQLXML` and **do not conclude the database handled data properly**.
 
-Một parser tiếp nhận XML không tin cậy cần chống **XXE (XML External Entity)**, external DTD/schema fetching và entity expansion bombs. Tài liệu JAXP Security Guide của Oracle khuyên **bật `FEATURE_SECURE_PROCESSING` rõ ràng** và khóa các *external access properties*.
+A parser accepting untrusted XML must defend against **XXE (XML External Entity)**, external DTD/schema fetching, and entity expansion bombs. Oracle's JAXP Security Guide advises **explicitly enabling `FEATURE_SECURE_PROCESSING`** and locking down *external access properties*.
 
-Trong ví dụ bên dưới:
+In the example below:
 
 - `DocumentBuilderFactory.setNamespaceAware(true)`.
 - `FEATURE_SECURE_PROCESSING = true`.
-- `"http://apache.org/xml/features/disallow-doctype-decl" = true` để **chặn hẳn DOCTYPE**. Đây là feature của parser provider đang dùng trong JDK, **không portable với mọi JAXP implementation**; nếu không hỗ trợ, factory ném exception và chương trình **fail closed**, không tắt bảo vệ để test pass.
-- `XMLConstants.ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_SCHEMA` đặt chuỗi rỗng, chặn external protocols.
-- `DefaultHandler` tùy biến để không in các thông báo lỗi cú pháp dựa trên stdout/stderr không ổn định giữa parser implementations.
+- `"http://apache.org/xml/features/disallow-doctype-decl" = true` to **block DOCTYPE outright**. This is a feature of the parser provider bundled in the JDK and is **not portable across all JAXP implementations**; if unsupported, the factory throws an exception and the program **fails closed** rather than disabling protection to pass tests.
+- `XMLConstants.ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_SCHEMA` set to empty strings, blocking external protocols.
+- Custom `DefaultHandler` to avoid printing syntax error messages to stdout/stderr inconsistently across parser implementations.
 
 ### 7.1. File `XmlBoundaryChecks.java`
 
@@ -365,14 +365,14 @@ public final class XmlBoundaryChecks {
 }
 ```
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compiling and Running
 
 ```bash
 javac --release 17 -encoding UTF-8 XmlBoundaryChecks.java
 java XmlBoundaryChecks
 ```
 
-**Stdout đã kiểm chứng với JDK 24:**
+**Stdout verified on JDK 24:**
 
 ```text
 validUnicodeXml=PASS
@@ -387,55 +387,55 @@ completedDocument=PASS
 checks=9
 ```
 
-Có **9 assertions PASS và 10 dòng stdout** (dòng cuối là tổng). Ví dụ đã được biên dịch với `javac --release 17` và chạy thành công trên OpenJDK 24.
+There are **9 PASS assertions and 10 stdout lines** (last line is the count). The example was compiled with `javac --release 17` and ran successfully on OpenJDK 24.
 
-### 7.3. Kết quả này chứng minh điều gì?
+### 7.3. What does this result prove?
 
-- `validUnicodeXml`: một document có tiếng Việt và emoji là XML well-formed.
-- `missingClosingTag`: parser từ chối thẻ đóng không khớp.
-- `emptyStringNotXml`: `""` không phải XML document hoàn chỉnh.
-- `multipleRoots`: không có đúng một root.
-- `illegalXmlCharacter`: U+0000 không hợp lệ trong XML 1.0.
-- `doctypeBlocked`: parser chặn DOCTYPE **theo chính sách an ninh**, không kết luận mọi DOCTYPE trên thế giới đều sai cú pháp.
-- `javaNullNotXml`: Java null bị loại khỏi parser; SQL NULL phải được kiểm tra riêng ở tầng JDBC.
-- `unfinishedDocument`: một `StringWriter` đang chứa văn bản thiếu thẻ kết chưa là document hợp lệ.
-- `completedDocument`: sau khi bổ sung thẻ, nội dung trở thành well-formed.
+- `validUnicodeXml`: a document with Vietnamese and emoji is well-formed XML.
+- `missingClosingTag`: parser rejects mismatched closing tags.
+- `emptyStringNotXml`: `""` is not a complete XML document.
+- `multipleRoots`: lacks a single root.
+- `illegalXmlCharacter`: U+0000 is invalid in XML 1.0.
+- `doctypeBlocked`: parser blocks DOCTYPE **per security policy**, not claiming every DOCTYPE worldwide is syntactically invalid.
+- `javaNullNotXml`: Java null is rejected before the parser; SQL NULL must be tested separately at the JDBC layer.
+- `unfinishedDocument`: a `StringWriter` holding text missing closing tags is not yet a valid document.
+- `completedDocument`: after appending closing tags, the content becomes well-formed.
 
-**Điều chưa chứng minh:** Object `StringWriter` của JDK **không phải** `Writer` do `SQLXML.setCharacterStream()` cấp; `StringWriter.close()` không phản ánh contract JDBC. Chỉ integration test trên DBMS/driver mới chứng minh lúc nào `setSQLXML/execute` phát hiện writer chưa đóng. Cũng chưa có DBMS nào được đánh giá PASS bởi chương trình JDK-only này.
+**What is NOT proven:** JDK's `StringWriter` **is not** the `Writer` returned by `SQLXML.setCharacterStream()`; `StringWriter.close()` does not reflect the JDBC contract. Only an integration test against a DBMS/driver proves when `setSQLXML/execute` catches an unclosed writer. Nor has any DBMS been marked PASS by this JDK-only program.
 
-## 8. Tích hợp JDBC thật: kiểm thử bốn nhánh riêng
+## 8. Real JDBC Integration: Testing Four Distinct Branches
 
-Chương trình tiếp theo dùng một DBMS/driver thật và bảng test XML đã chuẩn bị trước:
+The next program uses a real DBMS/driver and a pre-created XML test table:
 
-1. **Positive control:** ghi một XML hợp lệ rồi SELECT lại thành `SQLXML`.
-2. **SQL NULL:** bind `setNull(Types.SQLXML)`, đọc lại `getSQLXML()==null` và `wasNull()==true`.
-3. **Malformed XML:** gọi `setString("<root><item></root>")` rồi bind/execute, ghi nhận giai đoạn bị `SQLException`. Nếu hệ chấp nhận, đánh dấu **ACCEPTED_REVIEW** chứ không gán PASS.
-4. **Writer chưa đóng:** ghi `"<root/>"` (cú pháp hợp lệ) vào `SQLXML.setCharacterStream()` nhưng cố tình **không đóng Writer** trước bind/execute, quan sát `SQLException` hoặc trường hợp phải điều tra.
+1. **Positive control:** write valid XML and SELECT it back as `SQLXML`.
+2. **SQL NULL:** bind `setNull(Types.SQLXML)`, read back `getSQLXML()==null` and `wasNull()==true`.
+3. **Malformed XML:** call `setString("<root><item></root>")` then bind/execute, recording which stage throws `SQLException`. If the system accepts it, mark **ACCEPTED_REVIEW** rather than PASS.
+4. **Unclosed Writer:** write `"<root/>"` (syntactically valid) into `SQLXML.setCharacterStream()` while deliberately **leaving Writer unclosed** before bind/execute; observe `SQLException` or cases needing investigation.
 
-Chúng ta **không tự tạo/drop bảng** trong chương trình vì DDL có thể auto-commit trên một số DBMS. Mỗi case kết thúc bằng `rollback()` riêng, tránh case lỗi khiến transaction bị abort rồi ảnh hưởng các case sau.
+We **do not create/drop tables** in the program because DDL may auto-commit on some DBMSs. Each case finishes with its own `rollback()`, preventing an errored case from leaving an aborted transaction that breaks subsequent cases.
 
-### 8.1. Chuẩn bị database cô lập
+### 8.1. Preparing an isolated database
 
-Schema **khái niệm** của bảng test:
+**Conceptual** schema for the test table:
 
 ```sql
--- ĐÂY LÀ DDL minh họa, không bảo đảm mọi DBMS dùng cú pháp y hệt.
+-- ILLUSTRATIVE DDL ONLY; does not guarantee identical syntax across all DBMSs.
 CREATE TABLE jdbc_sqlxml_probe (
     id BIGINT PRIMARY KEY,
     payload XML NULL
 );
 ```
 
-DBMS phải hỗ trợ **SQL XML type** cùng JDBC `SQLXML`; tên SQL type, nullability, constraints và implementation khác nhau giữa vendors. Nếu DB không có native XML type hoặc JDBC driver không hỗ trợ `createSQLXML`/`setSQLXML`, ghi kết quả **UNSUPPORTED**, không chuyển bài test sang cột TEXT rồi tuyên bố XML type PASS.
+The DBMS must support the **SQL XML type** along with JDBC `SQLXML`; SQL type names, nullability, constraints, and implementations differ across vendors. If the DB lacks a native XML type or the JDBC driver lacks `createSQLXML`/`setSQLXML`, record **UNSUPPORTED**—do not switch the test to a TEXT column and declare XML type PASS.
 
-Điều kiện trước khi chạy:
+Prerequisites before running:
 
-- JDBC driver JAR đúng version ở runtime classpath/module path, tự đăng ký service đúng.
-- Database test riêng, quyền INSERT/SELECT, bảng `jdbc_sqlxml_probe` đã tồn tại và cho phép SQL NULL.
-- Bảng/engine hỗ trợ transactions và rollback cho dữ liệu INSERT.
-- `JDBC_URL` do bạn cung cấp, `JDBC_USER`/`JDBC_PASSWORD` nếu DB yêu cầu, `JDBC_TEST_TABLE` tùy chọn.
-- Không dùng tài khoản production hoặc dữ liệu khách hàng thực trong test.
-- Kết quả SQLState/error codes sẽ khác DBMS và không có stdout “chuẩn” cố định.
+- Correct version of JDBC driver JAR on the runtime classpath/module path, properly service-registered.
+- Dedicated test database, INSERT/SELECT privileges, table `jdbc_sqlxml_probe` already created allowing SQL NULL.
+- Table/engine supporting transactions and rollback for INSERTs.
+- `JDBC_URL` provided by you, `JDBC_USER`/`JDBC_PASSWORD` if DB requires them, optional `JDBC_TEST_TABLE`.
+- Never use production accounts or real customer data in tests.
+- SQLState/error codes will vary across DBMSs and there is no fixed "standard" stdout.
 
 ### 8.2. File `JdbcSqlXmlProbe.java`
 
@@ -612,85 +612,85 @@ public final class JdbcSqlXmlProbe {
 }
 ```
 
-### 8.3. Giải thích cách chạy và diễn giải
+### 8.3. How to Run and Interpret
 
-`JdbcSqlXmlProbe` **không phải chương trình có thể chạy thành công nếu chưa chuẩn bị DBMS/driver/schema**. Nó chủ ý không nhúng credentials, connection URL hoặc tên driver vendor giả định. `insert` dùng `PreparedStatement` cho dữ liệu và kiểm tra update count.
+`JdbcSqlXmlProbe` **cannot succeed without preparing the DBMS/driver/schema first**. It intentionally embeds no credentials, connection URLs, or hypothetical vendor driver names. `insert` uses `PreparedStatement` for data and checks the update count.
 
-- `testValid` tạo XML, `setString`, bind/execute rồi `getSQLXML`; chỉ đọc `getString` **một lần**, kiểm tra text cơ bản và `free`. XML DBMS có thể reserialize whitespace/attribute order, vì vậy đoạn này không bắt buộc byte-for-byte equality của XML serialization. Nếu nghiệp vụ cần bảo đảm cấu trúc, bổ sung secure DOM/XPath assertions.
-- `testSqlNull` tạo row với `setNull(Types.SQLXML)`, dùng `getSQLXML` + `wasNull` ngay sau getter. Nếu DBMS không cho nullable hoặc driver không hỗ trợ type, đây là **unsupported/schema mismatch**, không phải lỗi “XML không hợp lệ”.
-- `testMalformed` bắt các SQLException từ `setString` **hoặc** `setSQLXML`/**executeUpdate`. Nếu driver không hỗ trợ method, báo UNSUPPORTED. Nếu chấp nhận, báo `ACCEPTED_REVIEW_DB_XML_TYPE` để điều tra cột DB thực sự có type XML hay text, chứ không gọi PASS.
-- `testWriterStillOpen` cố tình ghi nội dung `"<root/>"` đúng cú pháp nhưng **không đóng Writer trước bind/execute**. Nếu bị từ chối, ghi SQLState; nếu driver nhận, báo `ACCEPTED_REVIEW_DRIVER` để đánh giá việc tuân thủ JDBC.
-- Mỗi case có `connection.rollback()` riêng trong `finally`. Nếu một lần execute làm transaction bị abort (ví dụ PostgreSQL), việc rollback trước case tiếp theo là quan trọng.
-- `SQLXML.free()` được gọi sau các JDBC operations liên quan, vì object có thể cần sống tới execute.
-- Code không giả định ngôn ngữ lỗi của driver; `SQLState` có thể là `null` và vendor code cần bổ sung vào báo cáo QA thực tế.
+- `testValid` creates XML, calls `setString`, binds/executes, then calls `getSQLXML`; reads `getString` **once**, checks basic text, and calls `free`. XML DBMSs may re-serialize whitespace/attribute order, so this does not require byte-for-byte XML serialization equality. If business logic needs structural guarantees, add secure DOM/XPath assertions.
+- `testSqlNull` creates a row with `setNull(Types.SQLXML)` and calls `getSQLXML` + `wasNull` immediately after the getter. If the DBMS disallows nullables or the driver lacks the type, that is **unsupported/schema mismatch**, not an "invalid XML" bug.
+- `testMalformed` catches SQLExceptions from `setString` **or** `setSQLXML`/**executeUpdate**. If the driver lacks the method, it reports UNSUPPORTED. If accepted, it prints `ACCEPTED_REVIEW_DB_XML_TYPE` to investigate whether the DB column truly has an XML type or text, rather than printing PASS.
+- `testWriterStillOpen` deliberately writes syntactically valid `"<root/>"` while **not closing the Writer before bind/execute**. If rejected, it prints the SQLState; if accepted by the driver, it prints `ACCEPTED_REVIEW_DRIVER` to evaluate JDBC compliance.
+- Each case has its own `connection.rollback()` in `finally`. If an execution aborts the transaction (e.g., PostgreSQL), rolling back before the next case is essential.
+- `SQLXML.free()` is called after the associated JDBC operations, because the object may need to stay alive until execute.
+- The code makes no assumptions about driver error languages; `SQLState` may be `null`, and vendor codes should be added to real QA reports.
 
-**Không hiểu nhầm:** một `SQLException` từ `testMalformed` không chứng minh chắc chắn **chính cú pháp XML** đã bị từ chối. Positive control phải chạy thành công; kiểm tra mã lỗi, server logs, column metadata và validation policy. Trong một số drivers, `createSQLXML` hoặc `setCharacterStream` có thể ném `SQLFeatureNotSupportedException` ngay trước nhánh `catch` cụ thể; đây là tín hiệu feature **UNSUPPORTED**, không phải bằng chứng một XML test đã PASS.
+**Do not misunderstand:** an `SQLException` from `testMalformed` does not prove for certain **the XML syntax itself** was rejected. The positive control must succeed; inspect error codes, server logs, column metadata, and validation policies. In some drivers, `createSQLXML` or `setCharacterStream` may throw `SQLFeatureNotSupportedException` right before the specific `catch` branch; that signals **UNSUPPORTED**, not evidence that an XML test PASSED.
 
-### 8.4. Biên dịch
+### 8.4. Compilation
 
 ```bash
 javac --release 17 -encoding UTF-8 JdbcSqlXmlProbe.java
 ```
 
-Đã kiểm chứng biên dịch thành công với **JDK 24, `--release 17`**, không cần JDBC driver cho bước compile vì API `java.sql` nằm trong JDK.
+Verified to compile successfully on **JDK 24, `--release 17`**, needing no JDBC driver at compile time because the `java.sql` API is in the JDK.
 
-### 8.5. Chạy với DBMS của bạn
+### 8.5. Running Against Your DBMS
 
-Trên Linux/macOS, chỉ sau khi cấu hình biến môi trường thật cho **database sandbox**:
+On Linux/macOS, only after configuring real environment variables for a **sandbox database**:
 
 ```bash
-# Các biến JDBC_URL/JDBC_USER/JDBC_PASSWORD được cung cấp
-# bởi environment hoặc secret manager, không hardcode trong README.
+# JDBC_URL/JDBC_USER/JDBC_PASSWORD are supplied by the
+# environment or secret manager, never hardcoded in READMEs.
 export JDBC_URL
 export JDBC_USER
 export JDBC_PASSWORD
 export JDBC_TEST_TABLE=jdbc_sqlxml_probe
 
-# driver.jar là JDBC driver thực đã được cài đúng.
+# driver.jar is the properly installed real JDBC driver.
 java -cp "driver.jar:." JdbcSqlXmlProbe
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
-# JDBC_URL, JDBC_USER, JDBC_PASSWORD được cấu hình trước.
+# JDBC_URL, JDBC_USER, JDBC_PASSWORD configured beforehand.
 $env:JDBC_TEST_TABLE = "jdbc_sqlxml_probe"
 java -cp 'driver.jar;.' JdbcSqlXmlProbe
 ```
 
-Hai lệnh `export JDBC_URL` ở Bash không tự đặt URL; nếu biến chưa được cung cấp, chương trình báo thiếu biến để bạn không vô tình kết nối tới một địa chỉ giả. Windows classpath phân tách bằng `;`, Linux/macOS bằng `:`.
+The two `export JDBC_URL` commands in Bash do not set a URL by themselves; if the variable is missing, the program reports the missing variable so you do not accidentally connect to a fake address. Windows classpath uses `;`, Linux/macOS uses `:`.
 
-**Không có stdout DBMS được “xác nhận” trong bài này.** Phần test XML độc lập ở mục 7 đã **chạy PASS**, còn chương trình `JdbcSqlXmlProbe` **mới được biên dịch** do không có DBMS/schema/driver và credentials trong phạm vi này. Kết quả `db=...`, `driver=...`, `valid=READABLE`, `sqlNull=PASS`, `malformed=...`, `writerOpen=...` chỉ có giá trị sau khi chạy thật, phải ghi lại DBMS/driver versions.
+**No DBMS stdout is claimed "verified" in this lesson.** The standalone XML test in section 7 **ran and PASSED**, whereas `JdbcSqlXmlProbe` was **only compiled** because no DBMS/schema/driver or credentials exist in this scope. Output such as `db=...`, `driver=...`, `valid=READABLE`, `sqlNull=PASS`, `malformed=...`, `writerOpen=...` is meaningful only after an actual run, alongside recorded DBMS/driver versions.
 
-## 9. Ma trận kiểm thử cần ghi cho một DBMS thật
+## 9. Test Matrix to Record for a Real DBMS
 
-| Case | API khởi tạo/bind | Đầu vào | Mong đợi / Phân loại |
+| Case | Init/bind API | Input | Expected / Classification |
 | --- | --- | --- | --- |
-| XML hợp lệ | `createSQLXML → setString → setSQLXML` | `<root/>` | Có thể INSERT/SELECT thành công nếu DB hỗ trợ XML. |
-| XML Unicode | `setString`, `getString`/`getSource` | Tiếng Việt, emoji, `&amp;` | Giữ cấu trúc/ký tự; XML serialization có thể thay đổi. |
-| SQL NULL | `setNull(index, Types.SQLXML)` | NULL | Trả SQL NULL nếu cột nullable; `getSQLXML()==null` và `wasNull`. |
-| Java `null` truyền cho `setString` | `SQLXML.setString(null)` | null | Không dùng thay SQL NULL; ghi vendor behavior nếu khảo sát. |
-| Empty XML text | `setString("")` | Rỗng | Không phải document hợp lệ; không nhầm NULL. |
-| Missing end tag | `setString` | `<root><x>` | Error tại setter/bind/execute hoặc thành công bất thường cần review. |
-| Mismatched tags | `setString` | `<root><x></root>` | Error ở giai đoạn driver/DB validate. |
-| Multiple roots | `setString` | `<a/><b/>` | Phát hiện document không well-formed. |
-| Illegal U+0000 | `setString` | XML chứa NUL | Reject XML 1.0 illegal character. |
-| Writer chưa đóng | `setCharacterStream` → `setSQLXML` | `<root/>`, Writer OPEN | Phải đóng Writer trước execute; theo dõi SQLException. |
-| Writer đã đóng nhưng thiếu tag | `setCharacterStream` → close → bind | `<root><x>` | Lỗi cú pháp, không phải lỗi Writer lifecycle. |
-| SQLXML chưa được set | `createSQLXML` → bind ngay | Chưa có document | Không nhầm với SQL NULL; cần kiểm tra driver từ chối. |
-| Double write | `setString` hai lần | Hai XML strings | SQLXML không còn writable sau lần ghi đầu. |
-| Double read | `getString` rồi `getSource` | Readable SQLXML | Không portable; contract chỉ một lần đọc. |
-| Read after free | `free` → `getString` | Object freed | SQLException cho use-after-free. |
-| Driver không hỗ trợ SQLXML | `createSQLXML`/`setSQLXML` | Bất kỳ | Ghi **UNSUPPORTED**, không gán FAIL về XML data. |
+| Valid XML | `createSQLXML → setString → setSQLXML` | `<root/>` | May INSERT/SELECT successfully if DB supports XML. |
+| Unicode XML | `setString`, `getString`/`getSource` | Vietnamese, emoji, `&amp;` | Preserves structure/characters; XML serialization may vary. |
+| SQL NULL | `setNull(index, Types.SQLXML)` | NULL | Returns SQL NULL if column nullable; `getSQLXML()==null` and `wasNull`. |
+| Java `null` passed to `setString` | `SQLXML.setString(null)` | null | Do not use instead of SQL NULL; note vendor behavior if probed. |
+| Empty XML text | `setString("")` | Empty | Not a valid document; do not confuse with NULL. |
+| Missing end tag | `setString` | `<root><x>` | Error at setter/bind/execute, or unusual success requiring review. |
+| Mismatched tags | `setString` | `<root><x></root>` | Error at driver/DB validation stage. |
+| Multiple roots | `setString` | `<a/><b/>` | Detects non-well-formed document. |
+| Illegal U+0000 | `setString` | XML containing NUL | Rejects XML 1.0 illegal character. |
+| Unclosed Writer | `setCharacterStream` → `setSQLXML` | `<root/>`, Writer OPEN | Must close Writer before execute; observe SQLException. |
+| Closed Writer with missing tag | `setCharacterStream` → close → bind | `<root><x>` | Syntax error, not Writer lifecycle error. |
+| Unset SQLXML | `createSQLXML` → bind immediately | No document yet | Do not confuse with SQL NULL; test driver rejection. |
+| Double write | `setString` twice | Two XML strings | SQLXML is no longer writable after first write. |
+| Double read | `getString` then `getSource` | Readable SQLXML | Not portable; contract allows one read only. |
+| Read after free | `free` → `getString` | Freed object | SQLException for use-after-free. |
+| Driver lacks SQLXML | `createSQLXML`/`setSQLXML` | Any | Record **UNSUPPORTED**; do not mark FAIL on XML data. |
 
-Đối với các case có thể thành công bất thường, test phải ghi **ACCEPTED_REVIEW** và giữ toàn bộ SQLState/vendor details, kiểm tra SQL column có native XML type hay đang lưu plain TEXT. Không giả định mọi DBMS đều có XML data type đúng như SQL standard.
+For cases that unexpectedly succeed, the test must record **ACCEPTED_REVIEW**, preserve full SQLState/vendor details, and check whether the SQL column has a native XML type or is storing plain TEXT. Do not assume every DBMS implements the XML data type per SQL standard.
 
-### 9.1. Metadata và driver capabilities
+### 9.1. Metadata and driver capabilities
 
-`DatabaseMetaData.getTypeInfo()` có thể liệt kê type codes, nhưng **không phải bảo đảm mọi SQLXML API được driver triển khai đầy đủ**. Có thể thăm dò:
+`DatabaseMetaData.getTypeInfo()` can list type codes, yet **is not a guarantee every SQLXML API is fully implemented by the driver**. You can inspect:
 
 ```java
-// Mảnh code, connection là một Connection thật:
+// Snippet; connection is a real Connection:
 DatabaseMetaData meta = connection.getMetaData();
 System.out.println(meta.getDatabaseProductName());
 System.out.println(meta.getDatabaseProductVersion());
@@ -698,107 +698,107 @@ System.out.println(meta.getDriverName());
 System.out.println(meta.getDriverVersion());
 ```
 
-Kiểm tra `Types.SQLXML`/`getTypeInfo`, `ResultSetMetaData.getColumnType`, `SQLFeatureNotSupportedException` cùng thực tế bind/read. Khi báo lỗi, ghi **method, giai đoạn, SQLState, vendor code, DBMS/driver version và schema**; tránh chỉ sao chép English message.
+Inspect `Types.SQLXML`/`getTypeInfo`, `ResultSetMetaData.getColumnType`, `SQLFeatureNotSupportedException`, and actual bind/read behavior. When reporting errors, record **method, stage, SQLState, vendor code, DBMS/driver version, and schema**; avoid merely copying English messages.
 
-## 10. SQL NULL, XML rỗng và XML element rỗng
+## 10. SQL NULL, Empty XML, and Empty XML Elements
 
-| Biểu diễn | Có giá trị SQL? | Có XML document well-formed? |
+| Representation | Has SQL value? | Well-formed XML document? |
 | --- | --- | --- |
-| SQL `NULL` | Không | Không áp dụng; không phải một XML document. |
-| Java String `null` | Không có String | Không tự động trở thành SQL NULL. |
-| `SQLXML` vừa `createSQLXML` | Chưa khởi tạo content | Không coi nó là SQL NULL. |
-| `""` | Có String dài 0 | Không, vì thiếu root element. |
-| `"<root/>"` | Có XML value | Có, root rỗng là hợp lệ. |
-| `"<root></root>"` | Có XML value | Có, tương đương về structure với self-closing root. |
-| `"<root> </root>"` | Có XML value | Có, chứa whitespace text. |
+| SQL `NULL` | No | Not applicable; not an XML document. |
+| Java String `null` | No String | Does not automatically become SQL NULL. |
+| Fresh `SQLXML` from `createSQLXML` | Content uninitialized | Do not treat as SQL NULL. |
+| `""` | Length-0 String | No, missing root element. |
+| `"<root/>"` | Has XML value | Yes, an empty root is valid. |
+| `"<root></root>"` | Has XML value | Yes, structurally equivalent to self-closing root. |
+| `"<root> </root>"` | Has XML value | Yes, contains whitespace text. |
 
-`ResultSet.wasNull()` phản ánh getter **ngay trước đó**, vì vậy phải gọi ngay sau `getSQLXML` thay vì sau một getter khác. Trước khi đọc `getString()`, kiểm tra SQLXML có phải null không. Gọi `xml.getString()` trên Java null sẽ ném `NullPointerException` phía Java, không phải `SQLException` từ driver.
+`ResultSet.wasNull()` reflects the **immediately preceding** getter, so it must be called right after `getSQLXML` rather than after another getter. Before calling `getString()`, check if SQLXML is null. Calling `xml.getString()` on Java null throws a Java `NullPointerException`, not a driver `SQLException`.
 
-Một số DBMS có hành vi SQL empty string khác nhau với text columns; **không sao chép những khác biệt đó thành quy tắc chung cho XML**. Dùng cột XML thực và test.
+Some DBMSs treat SQL empty strings differently on text columns; **do not generalize those differences into rules for XML**. Use a real XML column and test.
 
-## 11. XML parser security: XXE, DOCTYPE và entity bombs
+## 11. XML Parser Security: XXE, DOCTYPE, and Entity Bombs
 
-XML đầu vào từ người dùng, từ database hoặc từ hệ thống tích hợp vẫn có thể chứa **external entity declarations**, DTD, schema location, entity expansions hoặc payload lớn. SQLXML API **không tự hứa mọi `Source`/`Result` đều áp dụng security policy của ứng dụng**.
+XML input from users, databases, or integrated systems can still contain **external entity declarations**, DTDs, schema locations, entity expansions, or huge payloads. The SQLXML API **does not guarantee any `Source`/`Result` enforces the application's security policy**.
 
-Khi ứng dụng chủ động parse XML:
+When the application parses XML itself:
 
-1. Bật `XMLConstants.FEATURE_SECURE_PROCESSING` rõ ràng.
-2. Cấu hình `XMLConstants.ACCESS_EXTERNAL_DTD = ""` và `ACCESS_EXTERNAL_SCHEMA = ""` cho factory hỗ trợ.
-3. Với tài liệu không cần DTD, **chặn DOCTYPE** bằng feature phù hợp với parser đã kiểm chứng.
-4. Kiểm soát entity expansion/DOM nesting/input size/depth và tài nguyên CPU/RAM.
-5. Không tự ý mở network/file paths trong entity resolver; không dùng permissive external protocol access để “chữa lỗi XML”.
-6. Nếu transform XML bằng XSLT, cấu hình riêng `TransformerFactory`, external stylesheet access, secure processing và extension functions.
-7. Nếu dùng SAX/StAX/XMLInputFactory, kiểm tra security properties **của factory đó**, không giả định thiết lập của DOM tự lan sang StAX.
-8. Không dùng `getSource(DOMSource.class)` của driver rồi tự tin rằng parser nội bộ luôn có cùng security settings; driver implementation khác nhau.
-9. Khi lưu XML chưa tin cậy, có policy content validation trước DB nếu yêu cầu sản phẩm, không dựa chỉ vào DB XML type.
-10. Nếu bạn không cần entity expansion, chặn DTD giúp đơn giản hóa threat model.
+1. Explicitly enable `XMLConstants.FEATURE_SECURE_PROCESSING`.
+2. Configure `XMLConstants.ACCESS_EXTERNAL_DTD = ""` and `ACCESS_EXTERNAL_SCHEMA = ""` on supporting factories.
+3. For documents not needing DTDs, **block DOCTYPE** using a feature verified for your parser.
+4. Control entity expansion/DOM nesting/input size/depth and CPU/RAM resources.
+5. Never arbitrarily open network/file paths in entity resolvers; do not enable permissive external protocol access to "fix XML errors".
+6. If transforming XML via XSLT, separately configure `TransformerFactory`, external stylesheet access, secure processing, and extension functions.
+7. If using SAX/StAX/XMLInputFactory, check security properties **of that specific factory**; do not assume DOM settings carry over to StAX.
+8. Do not call the driver's `getSource(DOMSource.class)` assuming its internal parser shares your security settings; driver implementations vary.
+9. When storing untrusted XML, apply content validation policies before the DB if required by the product rather than relying solely on the DB XML type.
+10. If you do not need entity expansion, blocking DTDs simplifies your threat model.
 
-Đừng đánh đồng **XSD validation** với **XML well-formedness**. `DocumentBuilder` mặc định có thể parse một document well-formed không tuân theo domain schema. Nếu nghiệp vụ yêu cầu `<invoice>` với các element bắt buộc, cần validate XSD (hoặc business schema) theo policy, và bảo vệ external schema access như trên.
+Do not equate **XSD validation** with **XML well-formedness**. A default `DocumentBuilder` can parse a well-formed document that violates the domain schema. If business logic requires `<invoice>` with mandatory elements, validate XSD (or business schema) per policy and protect external schema access as above.
 
-## 12. Quản lý resource và thời điểm free()
+## 12. Resource Management and When to Call free()
 
-`SQLXML` có thể giữ tài nguyên DB/driver, buffer hoặc locator. `free()` nên được gọi khi không còn cần XML object; sau đó object không còn usable.
+`SQLXML` may hold DB/driver resources, buffers, or locators. `free()` should be called when the XML object is no longer needed; afterward the object is unusable.
 
-### 12.1. Thứ tự tài nguyên đúng
+### 12.1. Proper resource order
 
 ```text
-Connection mở
-  PreparedStatement tạo
+Connection open
+  PreparedStatement created
     SQLXML = connection.createSQLXML()
-      Writer/OutputStream mở (nếu cần)
-      write(...) hoàn tất
-      Writer/OutputStream đóng
+      Writer/OutputStream opened (if needed)
+      write(...) completed
+      Writer/OutputStream closed
     PreparedStatement.setSQLXML(...)
     PreparedStatement.executeUpdate(...)
     SQLXML.free()
-  PreparedStatement đóng
-Connection commit/rollback theo transaction
-Connection đóng
+  PreparedStatement closed
+Connection commit/rollback per transaction
+Connection closed
 ```
 
-Đây là thứ tự nguyên tắc. Trong code thực, dùng `try/finally` để free XML và `try-with-resources` cho JDBC statements/streams. Nếu `free()` ném SQLException trong lúc cleanup sau một lỗi chính, không được âm thầm nuốt nguyên nhân quan trọng; Java suppressed exceptions hoặc logging framework giúp lưu cả hai.
+This is the principled order. In real code, use `try/finally` to free XML and `try-with-resources` for JDBC statements/streams. If `free()` throws SQLException during cleanup after a primary error, never silently swallow the important root cause; Java suppressed exceptions or a logging framework help preserve both.
 
-### 12.2. Một số anti-pattern
+### 12.2. Some anti-patterns
 
-**Dùng SQLXML sau khi free:**
+**Using SQLXML after free:**
 
 ```java
 SQLXML value = connection.createSQLXML();
 value.setString("<root/>");
 value.free();
-preparedStatement.setSQLXML(1, value); // Không hợp lệ: đã free.
+preparedStatement.setSQLXML(1, value); // Invalid: already freed.
 ```
 
-**Ghi hai lần vào một SQLXML:**
+**Writing twice to one SQLXML:**
 
 ```java
 SQLXML value = connection.createSQLXML();
 value.setString("<root/>");
-value.setString("<again/>"); // Không còn writable; SQLException theo contract.
+value.setString("<again/>"); // No longer writable; SQLException per contract.
 ```
 
-**Đọc nhiều lần:**
+**Reading multiple times:**
 
 ```java
 SQLXML value = resultSet.getSQLXML(1);
 String first = value.getString();
-String second = value.getString(); // Không portable: object đã not readable.
+String second = value.getString(); // Not portable: object is already not readable.
 ```
 
-Các đoạn này **minh họa hành vi sai**, không chạy trong ứng dụng thật và cần cleanup tài nguyên nếu dùng khi test. Mọi phép test kiểu “expect SQLException” phải thực thi với driver xác định, không giả định exception message.
+These snippets **illustrate wrong behavior**; do not run them in real apps and remember resource cleanup if used in tests. Any "expect SQLException" test must be run against a specific driver rather than assuming exception messages.
 
 ### 12.3. Java 17 versus Java 26 AutoCloseable
 
-`SQLXML.free()` **có từ Java 6 và còn dùng được trên Java 17+**. Từ **Java 26**, `SQLXML` còn extends `AutoCloseable` và bổ sung default `close()` gọi `free()`. Vì thế:
+`SQLXML.free()` **has existed since Java 6 and still works on Java 17+**. Starting in **Java 26**, `SQLXML` also extends `AutoCloseable` and adds a default `close()` calling `free()`. Therefore:
 
-- Source target `--release 17`: dùng `try/finally { xml.free(); }`.
-- Source target Java 26+ mới: có thể `try (SQLXML xml = connection.createSQLXML())`.
-- Không đưa API `SQLXML.close()` mới vào code biên dịch `--release 17`.
-- Bất kể version, stream ghi vào XML phải được close **trước execute**; SQLXML.close/free không tự hoàn tất XML đang viết dở.
+- Source target `--release 17`: use `try/finally { xml.free(); }`.
+- Newer Java 26+ source target: can use `try (SQLXML xml = connection.createSQLXML())`.
+- Do not introduce the new `SQLXML.close()` API into code compiled with `--release 17`.
+- Regardless of version, XML write streams must still be closed **before execute**; SQLXML.close/free does not complete half-written XML.
 
-## 13. Khi nào XML hợp lệ về cú pháp nhưng vẫn thất bại?
+## 13. When Is XML Syntactically Valid Yet Still Fails?
 
-Một XML document như:
+An XML document like:
 
 ```xml
 <invoice currency="USD">
@@ -806,182 +806,182 @@ Một XML document như:
 </invoice>
 ```
 
-là well-formed, nhưng có thể sai nghiệp vụ nếu `amount` phải không âm hoặc một schema yêu cầu thêm `customerId`. Kết quả sẽ khác tùy DBMS có XML Schema Collection/constraint không.
+is well-formed, yet can violate business rules if `amount` must be non-negative or a schema requires `customerId`. Outcomes differ depending on whether the DBMS has an XML Schema Collection/constraint.
 
-Những nguyên nhân độc lập cần ghi rõ:
+Independent causes to record clearly:
 
-- **SQLXML API feature unsupported:** `createSQLXML/setSQLXML/getSQLXML` không được driver triển khai.
-- **XML syntax invalid:** root/tag/escape/Unicode rules sai.
-- **Schema or domain invalid:** well-formed nhưng thiếu elements/attributes hoặc sai type theo XSD.
-- **SQL NULL constraint:** column `NOT NULL` từ chối NULL.
-- **SQL column type mismatch:** truyền XML object vào TEXT/JSON/binary column sai mapping.
-- **Driver conversion error:** encoding/representation không được hỗ trợ.
-- **Resource lifecycle error:** Writer chưa đóng, SQLXML đã free, object bị đọc/ghi nhiều lần.
-- **Transaction error:** transaction aborted do exception trước, nếu chưa rollback.
-- **Server limits:** max document size, XML depth, entity/DTD restrictions hoặc query timeout.
-- **Security policy:** từ chối DOCTYPE, external entities dù XML well-formed.
+- **SQLXML API feature unsupported:** `createSQLXML/setSQLXML/getSQLXML` not implemented by the driver.
+- **XML syntax invalid:** root/tag/escape/Unicode rules broken.
+- **Schema or domain invalid:** well-formed yet missing elements/attributes or wrong types per XSD.
+- **SQL NULL constraint:** `NOT NULL` column rejects NULL.
+- **SQL column type mismatch:** passing an XML object to a TEXT/JSON/binary column with wrong mapping.
+- **Driver conversion error:** unsupported encoding/representation.
+- **Resource lifecycle error:** unclosed Writer, already-freed SQLXML, repeated read/write on object.
+- **Transaction error:** transaction aborted by a prior exception if not rolled back yet.
+- **Server limits:** max document size, XML depth, entity/DTD restrictions, or query timeout.
+- **Security policy:** rejecting DOCTYPE/external entities even if XML is well-formed.
 
-Một bảng test tốt có **positive control** cùng schema/driver; nếu positive case cũng thất bại, không thể diễn giải các negative cases là “validation thành công”.
+A good test suite includes a **positive control** on the same schema/driver; if the positive case also fails, negative cases cannot be interpreted as "validation succeeded".
 
-## 14. Quy trình kiểm thử theo DBMS/driver thực tế
+## 14. Testing Procedure on a Real DBMS/Driver
 
-### 14.1. Trước khi chạy
+### 14.1. Before running
 
-- Xác định DBMS + version, JDBC driver + version, Java runtime + version.
-- Xác nhận DBMS hỗ trợ **native XML type** và driver mapping `Types.SQLXML`; nếu không, ghi UNSUPPORTED.
-- Tạo bảng test XML **trong sandbox**; không dùng bảng production hoặc lưu PII.
-- Dùng quyền tối thiểu, có quota storage/resource và rollback.
-- Xác nhận `setNull(Types.SQLXML)` phù hợp với cột nullable.
-- Kiểm tra một XML hợp lệ được ghi và đọc lại; chỉ sau đó chạy invalid tests.
-- Bảo đảm test không lưu XML xấu khi có driver nhận bất thường, bằng transaction rollback.
-- Nếu driver báo transaction abort, rollback giữa các cases.
+- Identify DBMS + version, JDBC driver + version, Java runtime + version.
+- Confirm the DBMS supports a **native XML type** and the driver maps `Types.SQLXML`; if not, record UNSUPPORTED.
+- Create the XML test table **in a sandbox**; never use production tables or store PII.
+- Use least-privilege permissions, storage/resource quotas, and rollbacks.
+- Confirm `setNull(Types.SQLXML)` fits the nullable column.
+- Verify one valid XML can be written and read back; only then run invalid tests.
+- Ensure tests never persist bad XML when a driver unexpectedly accepts it, using transaction rollbacks.
+- If the driver reports an aborted transaction, roll back between cases.
 
-### 14.2. Khi chạy
+### 14.2. During execution
 
-- Quan sát lỗi tại `createSQLXML()`, `setString()`, `setCharacterStream()`, `setSQLXML()`, `executeUpdate()` hay `getSQLXML()`.
-- Với XML không hợp lệ, đừng chỉ check “đã ném SQLException”; ghi **operation** và **SQLState/vendor code** để xem đúng bản chất lỗi.
-- Với SQL NULL, check `getSQLXML()==null` + `wasNull()==true` ngay sau getter.
-- Với Writer mở, test bằng **XML text well-formed** để tách lifecycle error khỏi syntax error.
-- Với Writer đã đóng nhưng tài liệu thiếu tag, test riêng để xác nhận lỗi cú pháp.
-- Với `setResult(StreamResult.class)` và `StAXResult`, test complete/incomplete writes theo khả năng của driver.
-- Với XML lớn, đo memory và stream/serialization behavior, không mặc định XML document sẽ được giữ theo dạng text.
-- Khi xảy ra lỗi, rollback và xác minh bảng test không còn row đã chèn.
+- Observe whether errors occur at `createSQLXML()`, `setString()`, `setCharacterStream()`, `setSQLXML()`, `executeUpdate()`, or `getSQLXML()`.
+- For invalid XML, do not just check "threw SQLException"; log the **operation** and **SQLState/vendor code** to see the exact nature of the error.
+- For SQL NULL, check `getSQLXML()==null` + `wasNull()==true` right after the getter.
+- For an open Writer, test with **well-formed XML text** to isolate lifecycle errors from syntax errors.
+- For a closed Writer with missing tags, test separately to confirm syntax errors.
+- For `setResult(StreamResult.class)` and `StAXResult`, test complete/incomplete writes as supported by the driver.
+- For large XML, measure memory and stream/serialization behavior; never assume the XML document is stored as text.
+- When an error occurs, roll back and verify the test table retains no inserted rows.
 
-### 14.3. Báo cáo kết quả
+### 14.3. Reporting results
 
-| Trạng thái | Khi nào dùng |
+| Status | When to use |
 | --- | --- |
-| **PASS** | Điều kiện kiểm thử cụ thể được xác minh bằng dữ liệu và assertion. |
-| **REJECTED_AT_SET** | Invalid XML bị SQLException tại `setString`/`setResult`. |
-| **REJECTED_AT_BIND** | Driver từ chối tại `setSQLXML` vì state/content lỗi. |
-| **REJECTED_AT_EXECUTE** | Server/driver từ chối khi thực thi SQL. |
-| **UNSUPPORTED** | Driver/DBMS không triển khai SQLXML method/type cho bài test. |
-| **ACCEPTED_REVIEW** | Input sai hoặc stream mở mà driver chấp nhận; phải điều tra, không gọi PASS. |
-| **BLOCKED_BY_ENVIRONMENT** | Không có DBMS/schema/driver/credentials; không có kết luận integration. |
-| **FAIL** | Hợp đồng sản phẩm bị vi phạm (ví dụ NULL readback không đúng hoặc dữ liệu lỗi được lưu ngoài mong đợi). |
+| **PASS** | Specific test condition verified by data and assertions. |
+| **REJECTED_AT_SET** | Invalid XML threw SQLException at `setString`/`setResult`. |
+| **REJECTED_AT_BIND** | Driver rejected at `setSQLXML` due to state/content error. |
+| **REJECTED_AT_EXECUTE** | Server/driver rejected during SQL execution. |
+| **UNSUPPORTED** | Driver/DBMS does not implement SQLXML method/type for the test. |
+| **ACCEPTED_REVIEW** | Bad input or open stream was accepted by the driver; must investigate, never mark PASS. |
+| **BLOCKED_BY_ENVIRONMENT** | Missing DBMS/schema/driver/credentials; no integration conclusion. |
+| **FAIL** | Product contract violated (e.g., wrong NULL readback or bad data unexpectedly persisted). |
 
-Nếu driver phát sinh một `SQLException` khác về network/authorization/schema, nó không đồng nghĩa `REJECTED_AT_SET` do invalid XML. **Phân loại dựa vào cause, stage và positive controls**.
+If the driver raises an unrelated `SQLException` for network/authorization/schema, it does not mean `REJECTED_AT_SET` due to invalid XML. **Classify based on cause, stage, and positive controls**.
 
-## 15. Lỗi thường gặp và cách sửa
+## 15. Common Errors and Fixes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Fix |
 | --- | --- | --- |
-| `createSQLXML()` thành công nhưng bind ngay lỗi | Chưa gán XML content. | Khởi tạo bằng **một** setter hợp lệ trước bind. |
-| `setCharacterStream` trả Writer, `execute` lỗi | Writer chưa đóng. | Hoàn tất write, đóng Writer rồi bind/execute. |
-| Writer đã đóng mà DB vẫn báo malformed | Nội dung thiếu tag hoặc ký tự XML sai. | Validate syntax độc lập trước JDBC. |
-| `setString("<root>")` không lỗi nhưng execute lỗi | Driver trì hoãn validation. | Bắt SQLException xuyên setter/bind/execute, rollback. |
-| `setString("")` được coi là NULL | Empty String không có root, khác SQL NULL. | Dùng `setNull(index, Types.SQLXML)`. |
-| `setString(null)` để lưu SQL NULL | Nhầm Java null với SQL NULL parameter. | Bind SQL NULL ở PreparedStatement. |
-| `rs.getSQLXML(...).getString()` ném NPE | Cột SQL NULL làm getter trả Java null. | Kiểm tra SQLXML object và `rs.wasNull` trước. |
-| `getString` lần thứ hai lỗi | SQLXML đã not readable sau getter đầu. | Đọc đúng một lần hoặc lưu bản sao ở app với giới hạn. |
-| `setString` lần thứ hai lỗi | SQLXML đã not writable. | Tạo SQLXML mới cho lần ghi mới. |
-| `getString` sau `free` lỗi | Object đã giải phóng. | Không dùng lại sau free; quản lý scope. |
-| `try (SQLXML xml = ...)` không biên dịch Java 17 | `SQLXML.close()/AutoCloseable` chỉ mới có từ Java 26. | Trên Java 17 dùng `free()` trong finally. |
-| XML có DOCTYPE được parser mở file/network | Chưa khóa JAXP external access. | Explicit secure processing, chặn DOCTYPE/DTD/XXE. |
-| XML well-formed nhưng business validation fail | XSD/domain rules khác well-formedness. | Validate schema riêng có security policy. |
-| `setResult(StAXResult.class)` lỗi khi bind | StAX writer chưa hoàn tất document. | End/flush/close theo contract trước bind. |
-| XML output byte khác dù cấu trúc giống | DB nội bộ reserialize XML. | So DOM/semantic equivalence khi phù hợp. |
-| DB không có SQL XML native type | Feature unsupported hoặc column mapping sai. | Ghi UNSUPPORTED, không gọi PASS trên TEXT. |
-| SQL NULL bị DB từ chối | Cột NOT NULL hoặc type mapping khác. | Kiểm tra DDL và parameter `Types.SQLXML`. |
-| SQLException bị nuốt khiến row test tồn tại | Thiếu rollback/finally. | Test trong transaction sandbox và rollback mỗi case. |
-| XML quá lớn gây heap pressure | `getString`/DOM materialize toàn document. | Dùng stream/streaming parser và resource limits. |
-| Test sai vì stdout DBMS khác | Error text/SQLState/vendor khác nhau. | Ghi diagnostics, không hardcode English exception message. |
+| `createSQLXML()` succeeds yet immediate bind fails | No XML content assigned yet. | Initialize with **one** valid setter before binding. |
+| `setCharacterStream` gives Writer, `execute` fails | Writer unclosed. | Finish writing, close Writer, then bind/execute. |
+| Writer closed yet DB still reports malformed | Content missing tags or invalid XML characters. | Validate syntax independently before JDBC. |
+| `setString("<root>")` succeeds yet execute fails | Driver defers validation. | Catch SQLException across setter/bind/execute and roll back. |
+| `setString("")` treated as NULL | Empty String lacks a root, differs from SQL NULL. | Use `setNull(index, Types.SQLXML)`. |
+| `setString(null)` used to store SQL NULL | Confusing Java null with SQL NULL parameter. | Bind SQL NULL on PreparedStatement. |
+| `rs.getSQLXML(...).getString()` throws NPE | SQL NULL column makes getter return Java null. | Check SQLXML object and `rs.wasNull` first. |
+| Second `getString` fails | SQLXML became not readable after first getter. | Read exactly once or keep an app copy within bounds. |
+| Second `setString` fails | SQLXML became not writable. | Create a fresh SQLXML for a new write. |
+| `getString` after `free` fails | Object already freed. | Never reuse after free; manage scopes. |
+| `try (SQLXML xml = ...)` fails to compile on Java 17 | `SQLXML.close()/AutoCloseable` appeared in Java 26. | On Java 17 use `free()` in finally. |
+| XML with DOCTYPE causes parser to open files/network | JAXP external access unlocked. | Explicit secure processing; block DOCTYPE/DTD/XXE. |
+| Well-formed XML fails business validation | XSD/domain rules differ from well-formedness. | Validate schema separately with security policy. |
+| `setResult(StAXResult.class)` fails at bind | StAX writer hasn't finished document. | End/flush/close per contract before binding. |
+| XML output bytes differ despite same structure | DB internally re-serializes XML. | Compare DOM/semantic equivalence where appropriate. |
+| DB lacks native SQL XML type | Unsupported feature or wrong column mapping. | Record UNSUPPORTED; do not claim PASS on TEXT. |
+| SQL NULL rejected by DB | `NOT NULL` column or different type mapping. | Check DDL and `Types.SQLXML` parameter. |
+| Swallowed SQLException leaves test row behind | Missing rollback/finally. | Test in a transactional sandbox and roll back each case. |
+| Huge XML causes heap pressure | `getString`/DOM materializes full document. | Use streams/streaming parsers and resource limits. |
+| Test fails due to differing DBMS stdout | Error text/SQLState/vendor details differ. | Log diagnostics; do not hardcode English exception messages. |
 
-## 16. Checklist triển khai và kiểm thử
+## 16. Implementation and Testing Checklist
 
-- [ ] Đã xác định DBMS/driver/JDK versions và XML column type thực tế?
-- [ ] Đã xác nhận driver hỗ trợ `createSQLXML`, `setSQLXML` và `getSQLXML`?
-- [ ] Positive control XML well-formed có thể INSERT/SELECT trong môi trường thử?
-- [ ] Có fixture thẻ thiếu, thẻ đóng sai, nhiều root, empty string, ký tự XML illegal?
-- [ ] Có phân biệt **XML syntax invalid** với **schema invalid** và **DOCTYPE blocked**?
-- [ ] Java null/SQL NULL/empty XML text/SQLXML chưa initialized được test riêng?
-- [ ] SQL NULL bind qua `setNull(..., Types.SQLXML)` và readback qua `wasNull`?
-- [ ] Writer/OutputStream/Result đều hoàn tất và đóng **trước execute**?
-- [ ] Đã test Writer **chưa đóng nhưng content well-formed** để cô lập lifecycle error?
-- [ ] Đã test Writer đóng rồi nhưng XML text còn thiếu closing tags?
-- [ ] Đã test read/write một lần và free/use-after-free theo driver?
-- [ ] Với Java 17 target, dùng `free()` thay vì `SQLXML.close()` của Java 26?
-- [ ] JAXP parser được cấu hình secure processing, external access blocked và DOCTYPE policy?
-- [ ] Không parse XML untrusted bằng parser mặc định chưa kiểm chứng security settings?
-- [ ] SQLException được ghi theo **stage**, SQLState và vendor code, không chỉ message?
-- [ ] Mỗi negative test rollback và không lưu dữ liệu xấu?
-- [ ] DB XML serialization có thể thay đổi, assertions so cấu trúc thay vì byte text khi cần?
-- [ ] LOB/large XML có được đọc theo stream và giới hạn memory/size?
-- [ ] Không coi JDK-only tests là kết quả của DBMS integration tests?
-- [ ] Không ghi credentials hoặc thông tin DB nhạy cảm vào README/log/test artifacts?
+- [ ] Identified actual DBMS/driver/JDK versions and XML column type?
+- [ ] Confirmed driver supports `createSQLXML`, `setSQLXML`, and `getSQLXML`?
+- [ ] Well-formed XML positive control can INSERT/SELECT in test environment?
+- [ ] Fixtures exist for missing tags, mismatched tags, multiple roots, empty string, and illegal XML characters?
+- [ ] Distinguished **XML syntax invalid** from **schema invalid** and **DOCTYPE blocked**?
+- [ ] Java null / SQL NULL / empty XML text / uninitialized SQLXML tested separately?
+- [ ] SQL NULL bound via `setNull(..., Types.SQLXML)` and read back via `wasNull`?
+- [ ] Writer/OutputStream/Result all completed and closed **before execute**?
+- [ ] Tested **unclosed Writer with well-formed content** to isolate lifecycle errors?
+- [ ] Tested closed Writer with XML text still missing closing tags?
+- [ ] Tested read-once/write-once and free/use-after-free per driver?
+- [ ] On Java 17 targets, using `free()` instead of Java 26's `SQLXML.close()`?
+- [ ] JAXP parsers configured with secure processing, external access blocked, and DOCTYPE policy?
+- [ ] Never parsing untrusted XML with default parsers lacking verified security settings?
+- [ ] SQLExceptions recorded by **stage**, SQLState, and vendor code, not just message?
+- [ ] Every negative test rolls back and leaves no bad data persisted?
+- [ ] Since DB XML serialization may change, assertions compare structure instead of raw byte text when needed?
+- [ ] LOB/large XML read via streams with memory/size bounds?
+- [ ] Not treating JDK-only tests as DBMS integration test results?
+- [ ] No credentials or sensitive DB details written into READMEs/logs/test artifacts?
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài A — Syntax:** mở `XmlBoundaryChecks.java`, bổ sung fixture sai escape `<root>A & B</root>` và attribute thiếu dấu ngoặc kép; kiểm tra parser trả false. Phân biệt lỗi này với policy chặn DOCTYPE.
+**Exercise A — Syntax:** open `XmlBoundaryChecks.java`, add an unescaped fixture `<root>A & B</root>` and an unquoted attribute; verify the parser returns false. Distinguish this error from the DOCTYPE-blocking policy.
 
-**Bài B — NULL:** trong sandbox có cột SQL XML nullable, so sánh `setNull(index, Types.SQLXML)`, `setSQLXML(index,null)` và `setString("")` nếu driver cho phép; ghi rõ mỗi nhánh và đừng mặc định chúng giống nhau.
+**Exercise B — NULL:** in a sandbox with a nullable SQL XML column, compare `setNull(index, Types.SQLXML)`, `setSQLXML(index,null)`, and `setString("")` if permitted by the driver; document each branch and never assume they are identical.
 
-**Bài C — Unclosed Writer:** thử `setCharacterStream`, ghi `"<root/>"` nhưng không close trước `setSQLXML`; ghi giai đoạn từ chối. Đóng Writer trong finally rồi free SQLXML; không chạy trên database production.
+**Exercise C — Unclosed Writer:** try `setCharacterStream`, write `"<root/>"`, and omit closing before `setSQLXML`; record the rejection stage. Close Writer in finally and free SQLXML; never run against a production database.
 
-**Bài D — Closed but malformed:** dùng Writer viết `"<root><a>"` rồi close; khác nhánh “Writer còn mở” như thế nào, có SQLException ở setter/bind/execute?
+**Exercise D — Closed but malformed:** use Writer to write `"<root><a>"` then close; how does this differ from the "Writer still open" branch, and does SQLException happen at setter/bind/execute?
 
-**Bài E — Double use:** với driver thật, gọi `setString` hai lần trên một `SQLXML` để quan sát not writable; gọi `getString` hai lần trên readable SQLXML để quan sát not readable. Luôn free và rollback.
+**Exercise E — Double use:** with a real driver, call `setString` twice on one `SQLXML` to observe not writable; call `getString` twice on a readable SQLXML to observe not readable. Always free and roll back.
 
-**Bài F — Secure parsing:** dùng một XML có DOCTYPE tham chiếu `file:` hoặc `http:` trong sandbox; xác nhận parser **từ chối trước khi truy cập external resource**, không thực hiện network/file requests.
+**Exercise F — Secure parsing:** test an XML containing a DOCTYPE referencing `file:` or `http:` in a sandbox; confirm the parser **rejects before accessing external resources**, making no network/file requests.
 
-**Bài G — DB schema constraints:** tạo một well-formed XML không thỏa XSD/domain constraint của ứng dụng. Phân biệt lỗi schema với XML malformed và null constraint.
+**Exercise G — DB schema constraints:** construct a well-formed XML violating an application XSD/domain constraint. Distinguish schema errors from malformed XML and null constraints.
 
-**Bài H — XML lớn:** thử một XML document lớn có tiếng Việt/emoji trên DB test; so sánh đọc bằng `getString` và `getCharacterStream` về heap/throughput. Nhớ rằng driver có thể buffer.
+**Exercise H — Large XML:** test a large XML document with Vietnamese/emoji on a test DB; compare reading via `getString` and `getCharacterStream` for heap/throughput. Remember the driver may buffer.
 
-**Bài I — Version compatibility:** biên dịch code dùng `SQLXML.free()` với `--release 17`. Nếu môi trường có JDK 26+, thử API `SQLXML.close()` mới trong một target riêng và quan sát compile failure khi dùng `--release 17`.
+**Exercise I — Version compatibility:** compile code using `SQLXML.free()` with `--release 17`. If JDK 26+ is available, try the new `SQLXML.close()` API in a separate target and observe the compile error under `--release 17`.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** `SQLXML` vừa `createSQLXML` có phải SQL NULL?
+**Question 1.** Is an `SQLXML` just returned by `createSQLXML` equal to SQL NULL?
 
-**Đáp án:** Không. Đây là một object để ghi XML chưa được khởi tạo nội dung. SQL NULL phải bind bằng API parameter thích hợp.
+**Answer:** No. It is an object for writing XML whose content has not been initialized yet. SQL NULL must be bound using the appropriate parameter API.
 
-**Câu 2.** `setString("<root>")` có bắt buộc ném SQLException ngay không?
+**Question 2.** Must `setString("<root>")` throw SQLException immediately?
 
-**Đáp án:** Không. JDBC cho phép kiểm tra XML sai/incomplete ở giai đoạn set hoặc khi execute. Test phải xem cả pipeline.
+**Answer:** No. JDBC allows checking invalid/incomplete XML at set time or at execute time. Tests must watch the entire pipeline.
 
-**Câu 3.** Vì sao XML `"<root/>"` có thể gây lỗi khi bind dù bản thân well-formed?
+**Question 3.** Why can `"<root/>"` fail at bind even though it is well-formed itself?
 
-**Đáp án:** Nếu nó được ghi bằng `SQLXML.setCharacterStream()` nhưng Writer còn mở, **lifecycle output chưa hoàn tất**.
+**Answer:** If it was written using `SQLXML.setCharacterStream()` while the Writer is still open, **the output lifecycle is incomplete**.
 
-**Câu 4.** `""`, `"<root/>"` và SQL NULL có giống nhau không?
+**Question 4.** Are `""`, `"<root/>"`, and SQL NULL the same?
 
-**Đáp án:** Không. Chuỗi rỗng thiếu root XML; root rỗng là XML well-formed; SQL NULL là không có giá trị.
+**Answer:** No. An empty string lacks an XML root; an empty root is well-formed XML; SQL NULL means no value.
 
-**Câu 5.** Tại sao đọc SQL NULL cần kiểm tra `rs.wasNull()` ngay sau `getSQLXML`?
+**Question 5.** Why should reading SQL NULL check `rs.wasNull()` right after `getSQLXML`?
 
-**Đáp án:** `wasNull` mô tả kết quả getter gần nhất; getter SQLXML của cột NULL có thể trả Java null nên không thể gọi `getString` trực tiếp.
+**Answer:** `wasNull` describes the most recent getter's result; an SQLXML getter on a NULL column may return Java null so `getString` cannot be called directly.
 
-**Câu 6.** Đã đóng Writer thì chắc chắn XML hợp lệ?
+**Question 6.** Once Writer is closed, is the XML guaranteed valid?
 
-**Đáp án:** Không. Writer có thể ghi thiếu thẻ hoặc có ký tự bất hợp lệ; đóng Writer chỉ hoàn tất tài nguyên ghi.
+**Answer:** No. Writer may have written missing tags or illegal characters; closing Writer only completes the write resource.
 
-**Câu 7.** Dùng `SQLXML.close()` trong code `--release 17` có hợp lệ?
+**Question 7.** Is using `SQLXML.close()` valid in `--release 17` code?
 
-**Đáp án:** Không. Java 26 mới bổ sung AutoCloseable/close trên SQLXML. Với Java 17 dùng `SQLXML.free()` trong finally.
+**Answer:** No. Java 26 newly added AutoCloseable/close to SQLXML. On Java 17, use `SQLXML.free()` in finally.
 
-**Câu 8.** `SQLXML.getString()` có phải được gọi bao nhiêu lần cũng được?
+**Question 8.** Can `SQLXML.getString()` be called as many times as desired?
 
-**Đáp án:** Không. Hợp đồng chỉ cho phép một lần đọc SQLXML object; getter làm nó chuyển sang not readable.
+**Answer:** No. The contract allows only a single read on an SQLXML object; the getter transitions it to not readable.
 
-**Câu 9.** Có thể coi XML chứa DOCTYPE là “không well-formed” không?
+**Question 9.** Can XML containing DOCTYPE be classified as "not well-formed"?
 
-**Đáp án:** Không nhất thiết. DOCTYPE có thể hợp lệ về cú pháp, nhưng được parser **chủ động chặn theo security policy** để giảm rủi ro XXE.
+**Answer:** Not necessarily. DOCTYPE may be syntactically valid, yet **proactively blocked by the parser under security policy** to mitigate XXE risks.
 
-**Câu 10.** Vì sao test JDK-only 9 PASS không chứng minh DBMS hỗ trợ SQLXML?
+**Question 10.** Why doesn't 9 PASS in the JDK-only test prove the DBMS supports SQLXML?
 
-**Đáp án:** Vì test độc lập chỉ dùng JAXP, không gọi JDBC driver/DBMS. Muốn kết luận về SQLXML và SQL NULL phải chạy integration tests trên một DBMS/driver/schema cụ thể.
+**Answer:** Because the standalone test uses only JAXP without calling any JDBC driver/DBMS. Conclusions about SQLXML and SQL NULL require integration tests against a specific DBMS/driver/schema.
 
-## 19. Nguồn API và hướng dẫn chính thức hiện hành
+## 19. Current Official APIs and Guides
 
-- [SQLXML — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLXML.html): states, set/get methods, incomplete/invalid XML, streams và `free()/close()` (Java 26+).
-- [SQLXML — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLXML.html): phiên bản phù hợp `--release 17`, `free()`.
-- [Connection — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createSQLXML()` và transaction lifecycle.
-- [PreparedStatement — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setSQLXML` và `setNull`.
-- [ResultSet — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getSQLXML` và `wasNull`.
-- [Types — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): constant `Types.SQLXML`.
-- [SQLException — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code và exception chaining.
+- [SQLXML — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLXML.html): states, set/get methods, incomplete/invalid XML, streams, and `free()/close()` (Java 26+).
+- [SQLXML — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLXML.html): version suited for `--release 17`, `free()`.
+- [Connection — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createSQLXML()` and transaction lifecycle.
+- [PreparedStatement — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setSQLXML` and `setNull`.
+- [ResultSet — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getSQLXML` and `wasNull`.
+- [Types — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): `Types.SQLXML` constant.
+- [SQLException — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code, and exception chaining.
 - [JAXP Security Guide — Java SE 25](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): secure processing, external access restrictions, XML parser security.
-- [Microsoft JDBC Driver: Programming with SQLXML](https://learn.microsoft.com/en-us/sql/connect/jdbc/programming-with-sqlxml): một ví dụ cụ thể về SQLXML support/NULL/lifecycle của **vendor**, không phải contract chung cho mọi driver.
+- [Microsoft JDBC Driver: Programming with SQLXML](https://learn.microsoft.com/en-us/sql/connect/jdbc/programming-with-sqlxml): one specific **vendor** example of SQLXML support/NULL/lifecycle, not a universal contract across all drivers.
 
-**Ghi nhớ:** SQLXML không tự trở thành XML hợp lệ chỉ vì gọi `createSQLXML`. **XML sai** có thể lỗi tại set/bind/execute; **SQL NULL** phải bind bằng parameter null chứ không dùng chuỗi rỗng; **Writer/OutputStream/Result ghi XML phải được hoàn tất/đóng trước execute**. Với Java 17+ tương thích, quản lý tài nguyên bằng `SQLXML.free()`; riêng Java 26 bổ sung `AutoCloseable/close()`. Luôn tách kiểm thử JAXP độc lập khỏi kiểm thử driver/DBMS thực tế, và bảo vệ parser trước XXE.
+**Takeaway:** SQLXML does not automatically become valid XML merely by calling `createSQLXML`. **Invalid XML** may fail at set/bind/execute; **SQL NULL** must be bound via a null parameter rather than an empty string; **XML write Writer/OutputStream/Result must be completed/closed before execute**. For Java 17+ compatibility, manage resources via `SQLXML.free()`; Java 26 separately adds `AutoCloseable/close()`. Always separate standalone JAXP tests from real driver/DBMS tests, and protect parsers against XXE.

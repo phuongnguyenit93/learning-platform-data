@@ -1,38 +1,38 @@
-# Xử lý phần đuôi bằng mặt nạ hoặc vòng lặp vô hướng
+# Handling Tail Elements with a Mask or Scalar Loop
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao vòng lặp Vector API thường còn một phần tử ở cuối chưa đủ một vector.
-- Dùng `VectorSpecies.loopBound()` để xử lý phần vector đầy đủ và tiếp tục bằng scalar loop.
-- Dùng `VectorSpecies.indexInRange()` cùng masked load/store để xử lý cả phần đuôi bằng mask.
-- Chọn cách xử lý tail phù hợp với thuật toán, khả năng đọc hiểu và kết quả benchmark.
-- Kiểm tra các kích thước mảng nằm trước, đúng và sau bội số lane để phát hiện lỗi biên.
-- Phân biệt Vector API incubator với preview feature khi biên dịch và chạy trên JDK 26.
+- Explain why Vector API loops often leave trailing elements at the end that do not fill a full vector.
+- Use `VectorSpecies.loopBound()` to process full vectors and continue with a scalar loop.
+- Use `VectorSpecies.indexInRange()` together with masked load/store to handle the tail with a mask.
+- Choose a tail-handling approach suited to the algorithm, readability, and benchmark results.
+- Test array sizes right before, at, and right after lane multiples to catch boundary bugs.
+- Distinguish the incubating Vector API from preview features when compiling and running on JDK 26.
 
-## 1. Vì sao cần xử lý phần đuôi?
+## 1. Why is tail handling needed?
 
-Một vector có số lane cố định. Số lane phụ thuộc vào kiểu phần tử và `VectorSpecies` được chọn. Trong khi đó, độ dài mảng đầu vào có thể là bất kỳ số nguyên không âm nào.
+A vector has a fixed number of lanes. The lane count depends on the element type and the chosen `VectorSpecies`. Meanwhile, the input array length can be any non-negative integer.
 
-Ví dụ, một `FloatVector` có 8 lane xử lý mỗi lần 8 phần tử `float`. Nếu mảng có 19 phần tử, ta có:
+For example, an 8-lane `FloatVector` processes 8 `float` elements at a time. If an array has 19 elements, we have:
 
-- Vòng vector thứ nhất xử lý index 0 đến 7.
-- Vòng vector thứ hai xử lý index 8 đến 15.
-- Còn 3 phần tử ở index 16 đến 18.
+- First vector iteration processes indices 0 to 7.
+- Second vector iteration processes indices 8 to 15.
+- 3 elements remain at indices 16 to 18.
 
-Ba phần tử cuối này được gọi là *tail* hoặc phần đuôi. Nếu tiếp tục nạp một vector đầy đủ từ index 16, thao tác load sẽ vượt quá giới hạn mảng. Cần có chiến lược xử lý phần đuôi an toàn.
+These last three elements are called the *tail*. If you continue loading a full vector starting at index 16, the load operation will exceed array bounds. A safe strategy for handling the tail is required.
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-1. **Vector loop + scalar tail:** dùng vector cho vùng dữ liệu đầy đủ, sau đó xử lý từng phần tử còn lại bằng vòng lặp Java thông thường.
-2. **Masked vector loop:** dùng mask để chỉ bật các lane có index hợp lệ; masked load/store xử lý được cả vector đầy đủ lẫn phần đuôi.
+1. **Vector loop + scalar tail:** use vectors for the full-block region, then process remaining elements individually with a standard Java loop.
+2. **Masked vector loop:** use a mask to enable only lanes with valid indices; masked load/store handles both full vectors and the tail.
 
-Cả hai đều là cách hợp lệ. Không có cách nào luôn nhanh hơn trên mọi CPU và mọi kích thước dữ liệu.
+Both are valid approaches. Neither is universally faster across all CPUs and data sizes.
 
-## 2. Xác định số lane và giới hạn vector đầy đủ
+## 2. Determining the lane count and full-vector bound
 
-Dùng `VectorSpecies` để biết số lane của vector được runtime chọn:
+Use `VectorSpecies` to obtain the lane count of the runtime-selected vector:
 
 ~~~java
 private static final VectorSpecies<Float> SPECIES =
@@ -41,26 +41,26 @@ private static final VectorSpecies<Float> SPECIES =
 int lanes = SPECIES.length();
 ~~~
 
-`SPECIES_PREFERRED` chọn shape ưu tiên cho nền tảng hiện tại. Không nên giả định số lane luôn bằng 4, 8 hoặc 16 vì nó phụ thuộc kiến trúc CPU, kiểu phần tử và implementation Vector API.
+`SPECIES_PREFERRED` selects the preferred shape for the current platform. Do not assume the lane count is always 4, 8, or 16 because it depends on CPU architecture, element type, and the Vector API implementation.
 
-`loopBound(length)` trả về giới hạn lớn nhất không vượt quá `length` mà vẫn là bội số của số lane. Nếu `length = 19` và species có 8 lane, `loopBound(19)` trả về 16.
+`loopBound(length)` returns the largest bound not exceeding `length` that is still a multiple of the lane count. If `length = 19` and the species has 8 lanes, `loopBound(19)` returns 16.
 
 ~~~java
 int upperBound = SPECIES.loopBound(length);
 ~~~
 
-Như vậy:
+Thus:
 
-- Các offset nhỏ hơn `upperBound` có thể nạp đủ một vector.
-- Phần từ `upperBound` đến `length - 1` là tail.
-- Nếu `length` chia hết cho số lane, `upperBound == length` và không có tail.
-- Nếu `length` nhỏ hơn một vector, `upperBound == 0`; vòng vector được bỏ qua.
+- Offsets less than `upperBound` can load a full vector.
+- Indices from `upperBound` to `length - 1` form the tail.
+- If `length` is divisible by the lane count, `upperBound == length` and there is no tail.
+- If `length` is smaller than one vector, `upperBound == 0`; the vector loop is skipped.
 
-Không tự tính `upperBound` bằng phép mask bit như `length & ~(lanes - 1)`. Cách đó dựa vào giả định số lane là lũy thừa của 2. Dùng `loopBound()` để thuật toán không phụ thuộc giả định đó.
+Do not compute `upperBound` via bit masking like `length & ~(lanes - 1)`. That relies on assuming the lane count is a power of 2. Use `loopBound()` so the algorithm does not depend on that assumption.
 
-## 3. Cách 1: xử lý phần đuôi bằng scalar loop
+## 3. Approach 1: handling the tail with a scalar loop
 
-Đây là cách đơn giản, dễ đọc và thường là điểm bắt đầu tốt:
+This approach is simple, readable, and usually a good starting point:
 
 ~~~java
 import jdk.incubator.vector.FloatVector;
@@ -78,7 +78,7 @@ public final class MultiplyWithScalarTail {
         int upperBound = SPECIES.loopBound(a.length);
         int i = 0;
 
-        // Xử lý vùng có thể nạp đủ một vector.
+        // Process the region where full vectors can be loaded.
         for (; i < upperBound; i += SPECIES.length()) {
             FloatVector va = FloatVector.fromArray(SPECIES, a, i);
             FloatVector vb = FloatVector.fromArray(SPECIES, b, i);
@@ -86,7 +86,7 @@ public final class MultiplyWithScalarTail {
             vr.intoArray(result, i);
         }
 
-        // Xử lý phần đuôi còn lại bằng scalar.
+        // Process the remaining tail using scalar code.
         for (; i < a.length; i++) {
             result[i] = a[i] * b[i];
         }
@@ -94,34 +94,34 @@ public final class MultiplyWithScalarTail {
 }
 ~~~
 
-Vòng vector chỉ chạy khi còn đủ `SPECIES.length()` phần tử. Vì `upperBound` đã được làm tròn xuống theo bội số lane, các lệnh `fromArray` và `intoArray` không truy cập ngoài mảng.
+The vector loop runs only while at least `SPECIES.length()` elements remain. Because `upperBound` is rounded down to a multiple of the lane count, `fromArray` and `intoArray` never access outside the array.
 
-Khi vòng vector kết thúc, biến `i` bằng `upperBound`. Vòng scalar tiếp tục từ đúng index này đến hết mảng. Không có phần tử nào bị bỏ qua hoặc xử lý hai lần.
+When the vector loop finishes, `i` equals `upperBound`. The scalar loop continues from that exact index to the end of the array. No element is skipped or processed twice.
 
-Ví dụ với 19 phần tử và 8 lane:
+Example with 19 elements and 8 lanes:
 
-| Giai đoạn | Index được xử lý | Cách xử lý |
+| Stage | Indices processed | Processing method |
 |---|---|---|
-| Vòng vector 1 | 0–7 | 8 lane |
-| Vòng vector 2 | 8–15 | 8 lane |
-| Tail | 16–18 | Scalar từng phần tử |
+| Vector iteration 1 | 0–7 | 8 lanes |
+| Vector iteration 2 | 8–15 | 8 lanes |
+| Tail | 16–18 | Scalar element by element |
 
-Với mảng rỗng hoặc ngắn hơn một vector, `upperBound` bằng 0 và chỉ vòng scalar được thực hiện. Đây là hành vi đúng, không phải trường hợp lỗi.
+For empty arrays or arrays shorter than one vector, `upperBound` is 0 and only the scalar loop executes. This is expected behavior, not an error case.
 
-## 4. Cách 2: xử lý tail bằng mask
+## 4. Approach 2: handling the tail with a mask
 
-Mask biểu diễn lane nào được phép tham gia thao tác. Với `VectorSpecies`, phương thức `indexInRange(offset, limit)` tạo mask bật những lane có chỉ số nằm trong miền từ offset đến limit.
+A mask indicates which lanes are permitted to participate in an operation. On `VectorSpecies`, `indexInRange(offset, limit)` creates a mask enabling lanes whose indices fall within the range from `offset` to `limit`.
 
-Ví dụ, species có 8 lane và offset là 16, limit là 19:
+For example, with an 8-lane species, offset 16, and limit 19:
 
 ~~~text
-Index toàn cục:  16  17  18  19  20  21  22  23
+Global index:    16  17  18  19  20  21  22  23
 Mask:             1   1   1   0   0   0   0   0
                   |   |   |
-                  +---+---+-- 3 lane hợp lệ
+                  +---+---+-- 3 valid lanes
 ~~~
 
-Có thể dùng mask trong cả vòng lặp:
+The mask can be used throughout the entire loop:
 
 ~~~java
 import jdk.incubator.vector.FloatVector;
@@ -152,50 +152,50 @@ public final class MultiplyWithMaskTail {
 }
 ~~~
 
-Ở vòng cuối, mask chỉ bật các lane có index nhỏ hơn độ dài mảng. Các lane không hợp lệ không được đọc từ mảng và cũng không được ghi vào mảng kết quả. Nhờ vậy, không cần vòng scalar riêng.
+On the final iteration, the mask enables only lanes whose indices are less than the array length. Invalid lanes are neither read from input arrays nor written to the result array. Consequently, no separate scalar loop is required.
 
-### Ý nghĩa của masked load và masked store
+### Meaning of masked load and masked store
 
-- `FloatVector.fromArray(SPECIES, a, i, mask)` nạp các phần tử tương ứng với lane được bật trong mask.
-- `va.mul(vb)` thực hiện phép nhân lane-wise.
-- `vr.intoArray(result, i, mask)` chỉ ghi các lane được bật.
+- `FloatVector.fromArray(SPECIES, a, i, mask)` loads elements corresponding to lanes set in the mask.
+- `va.mul(vb)` performs lane-wise multiplication.
+- `vr.intoArray(result, i, mask)` stores only lanes set in the mask.
 
-Mask phải thuộc đúng species đang dùng. Không dùng mask của một shape hoặc kiểu phần tử khác để thao tác với vector hiện tại.
+The mask must belong to the exact species in use. Do not pass a mask from another shape or element type to operations on the current vector.
 
-Khi mask tắt một lane, giá trị lane đó không phải dữ liệu đầu vào hợp lệ để ứng dụng dựa vào. Nếu sau đó thực hiện phép toán trên toàn vector, hãy bảo đảm các lane không hoạt động không ảnh hưởng đến kết quả được quan sát. Với ví dụ này, masked store chỉ ghi các lane hợp lệ nên kết quả ngoài miền không được sử dụng.
+When a mask disables a lane, that lane's value is not valid input data for the application to rely upon. If subsequent operations run across the whole vector, ensure inactive lanes do not affect observable outputs. In this example, the masked store writes only valid lanes, so out-of-range results are never used.
 
-## 5. So sánh hai cách
+## 5. Comparing the two approaches
 
-| Tiêu chí | Scalar tail | Mask tail |
+| Criterion | Scalar tail | Mask tail |
 |---|---|---|
-| Cấu trúc | Vòng vector và vòng scalar riêng | Một vòng vector có mask |
-| Đọc hiểu | Rõ ràng, dễ theo dõi | Cần hiểu mask và masked operations |
-| Vùng vector đầy đủ | Load/store không mask | Có mask cho cả vòng cuối và các vòng trước |
-| Phần đuôi | Xử lý từng phần tử | Xử lý bằng lane hợp lệ |
-| Kiểm soát biên | Dựa vào `loopBound()` | Dựa vào `indexInRange()` |
-| Hiệu năng | Có thể tốt vì vòng chính không phải áp dụng mask | Có thể tiện cho kernel có miền dữ liệu phức tạp |
-| Trường hợp phù hợp | Kernel đơn giản, tail ngắn | Nhiều miền hợp lệ, cần biểu diễn điều kiện theo lane |
+| Structure | Vector loop and separate scalar loop | Single masked vector loop |
+| Readability | Clear, easy to follow | Requires understanding masks and masked operations |
+| Full-vector region | Unmasked load/store | Masked across both final and earlier iterations |
+| Trailing part | Element-by-element processing | Processed via valid lanes |
+| Bounds control | Based on `loopBound()` | Based on `indexInRange()` |
+| Performance | Often good because the main loop avoids applying masks | Convenient for kernels with complex data domains |
+| Best fit | Simple kernels, short tails | Multiple valid regions, needing per-lane conditions |
 
-Không nên kết luận masked loop luôn nhanh hơn vì nó tránh vòng scalar. Mask có thể làm phát sinh chi phí tạo mask hoặc hạ lệnh phụ thuộc CPU. Ngược lại, scalar tail thường rất ngắn nên chi phí của nó không đáng kể so với phần vector chính.
+Do not conclude a masked loop is always faster merely because it avoids a scalar loop. Masks can incur mask-creation cost or CPU-dependent instruction lowering overhead. Conversely, a scalar tail is typically very short, making its cost negligible relative to the main vector body.
 
-Hãy benchmark hai phiên bản trên workload thực tế. Với phần lớn kernel đơn giản, scalar tail là lựa chọn dễ bảo trì; masked loop đáng cân nhắc khi mask đã cần cho logic thuật toán hoặc giúp xử lý biên rõ ràng hơn.
+Benchmark both versions on realistic workloads. For most simple kernels, a scalar tail is easier to maintain; a masked loop is worth considering when masks are already required by algorithm logic or clarify boundary handling.
 
-## 6. Kiểm thử các kích thước sát ranh giới vector
+## 6. Testing sizes near vector boundaries
 
-Lỗi tail thường xuất hiện ở những độ dài gần bội số lane. Không chỉ kiểm tra một mảng lớn chia hết cho lane. Hãy thử:
+Tail bugs typically appear at lengths close to multiples of the lane count. Do not test only a single large array divisible by the lane count. Test:
 
-| Kích thước | Mục đích |
+| Size | Purpose |
 |---:|---|
-| 0 | Không có phần tử |
-| 1 | Nhỏ hơn một vector |
-| lanes - 1 | Thiếu một lane |
-| lanes | Vừa đúng một vector |
-| lanes + 1 | Một vector và một phần tử tail |
-| 2 × lanes - 1 | Thiếu một lane ở vector thứ hai |
-| 2 × lanes | Vừa đúng hai vector |
-| 2 × lanes + 1 | Hai vector và một phần tử tail |
+| 0 | No elements |
+| 1 | Smaller than one vector |
+| lanes - 1 | One lane short |
+| lanes | Exactly one vector |
+| lanes + 1 | One vector plus one tail element |
+| 2 × lanes - 1 | One lane short of two vectors |
+| 2 × lanes | Exactly two vectors |
+| 2 × lanes + 1 | Two vectors plus one tail element |
 
-Có thể tạo kiểm thử so sánh hai chiến lược với scalar reference:
+You can write a verification test comparing both strategies against a scalar reference:
 
 ~~~java
 static void verifyTailStrategies() {
@@ -239,22 +239,22 @@ static void verifyTailStrategies() {
 }
 ~~~
 
-Đoạn kiểm thử dùng các phép nhân `float` đơn giản và so sánh cùng kết quả. Khi kernel có reduction hoặc thay đổi thứ tự phép toán dấu phẩy động, cần chọn tolerance phù hợp thay vì luôn yêu cầu so sánh bit-for-bit.
+This test uses simple `float` multiplications and checks for identical results. When a kernel performs reductions or changes floating-point operation order, choose an appropriate tolerance rather than always demanding bit-for-bit equality.
 
-Trong test thực tế, import thêm `java.util.Arrays`. Có thể chuyển các assertion sang JUnit để CI báo rõ trường hợp thất bại. Quan trọng là kiểm tra cả kết quả và việc không truy cập ngoài biên; một test chỉ chạy với độ dài chia hết cho lane không kiểm tra được tail.
+In real tests, import `java.util.Arrays`. You can convert assertions to JUnit so CI reports failures clearly. Crucially, verify both correctness and absence of out-of-bounds access; a test that only runs with lengths divisible by the lane count fails to test the tail.
 
-## 7. Lỗi thường gặp khi xử lý phần đuôi
+## 7. Common mistakes when handling the tail
 
-### Nạp vector đầy đủ ở offset cuối
+### Loading a full vector at the trailing offset
 
 ~~~java
-// Sai nếu a.length - i nhỏ hơn SPECIES.length()
+// Wrong if a.length - i is less than SPECIES.length()
 FloatVector v = FloatVector.fromArray(SPECIES, a, i);
 ~~~
 
-Lệnh trên yêu cầu đủ lane từ offset. Nếu phần còn lại ngắn hơn vector, thao tác có thể ném `IndexOutOfBoundsException`. Dùng masked load hoặc chỉ gọi load không mask khi offset còn đủ số lane.
+This call requires a full vector of lanes starting at `offset`. If the remaining elements are shorter than a vector, the operation may throw `IndexOutOfBoundsException`. Use a masked load or call unmasked load only when enough lanes remain.
 
-### Bỏ quên phần scalar tail
+### Forgetting the scalar tail
 
 ~~~java
 int upperBound = SPECIES.loopBound(a.length);
@@ -262,74 +262,74 @@ int upperBound = SPECIES.loopBound(a.length);
 for (int i = 0; i < upperBound; i += SPECIES.length()) {
     // Vector operation
 }
-// Sai nếu dừng ở đây: các phần tử từ upperBound đến cuối chưa được xử lý.
+// Wrong if stopping here: elements from upperBound to the end are unprocessed.
 ~~~
 
-Vòng vector không tự xử lý phần còn lại. Phải có scalar tail hoặc một vòng masked tail.
+The vector loop does not automatically handle the remainder. You must follow it with a scalar tail or a masked tail loop.
 
-### Dùng sai mask
+### Using the wrong mask
 
-Mask được tạo cho species cụ thể. Nếu vector là `FloatVector`, dùng `VectorMask<Float>` có cùng species. Không tái sử dụng mask từ vector có kiểu hoặc shape khác.
+Masks are created for a specific species. If the vector is a `FloatVector`, use a `VectorMask<Float>` with the same species. Never reuse a mask from a vector with a different type or shape.
 
-### Dùng giới hạn hard-code
+### Hard-coding bounds
 
-Không cố định số lane theo CPU của máy phát triển. Dùng `SPECIES_PREFERRED` và `SPECIES.length()` để code thích ứng với nền tảng. Nếu chọn một species cố định cho mục tiêu chuyên biệt, vẫn phải xử lý đúng tail và đo trên CPU triển khai.
+Do not fix the lane count to match the development machine's CPU. Use `SPECIES_PREFERRED` and `SPECIES.length()` so code adapts to the platform. Even if selecting a fixed species for a specialized target, you must still handle the tail properly and benchmark on deployment CPUs.
 
-### Giả định mask bảo đảm tốc độ cao hơn
+### Assuming masks guarantee higher speed
 
-Mask là công cụ biểu đạt lane hợp lệ và điều kiện. Nó không phải lời hứa rằng CPU thực hiện masked operation với cùng chi phí như một vector đầy đủ. Đo hiệu năng trước khi chọn.
+A mask is a mechanism for expressing valid lanes and conditions. It is not a promise that the CPU executes masked operations at the same cost as a full vector. Measure performance before choosing.
 
-## 8. Cách chọn chiến lược theo workload
+## 8. Choosing a strategy by workload
 
-Ưu tiên scalar tail khi:
+Prefer a scalar tail when:
 
-- Kernel có một vùng vector liên tục và phần đuôi ngắn.
-- Phần xử lý tail là phép toán scalar đơn giản.
-- Muốn giữ vòng chính gọn và dễ kiểm tra.
-- Không cần mask cho logic khác.
+- The kernel has one contiguous vector region and a short remainder.
+- Tail handling consists of simple scalar operations.
+- You want to keep the main loop clean and easy to inspect.
+- No mask is needed for other logic.
 
-Cân nhắc mask tail khi:
+Consider a mask tail when:
 
-- Kernel đã sử dụng mask cho điều kiện dữ liệu.
-- Có nhiều vùng dữ liệu hợp lệ/không hợp lệ.
-- Muốn dùng cùng một cấu trúc vòng lặp cho cả phần đầy đủ và phần cuối.
-- Mask giúp giảm độ phức tạp của code và vẫn có hiệu năng tốt trên CPU mục tiêu.
+- The kernel already uses masks for data conditions.
+- There are multiple valid/invalid data regions.
+- You want to use a single loop structure for both full blocks and the tail.
+- Masks reduce code complexity while maintaining good performance on the target CPU.
 
-Trong cả hai trường hợp, cần bảo đảm:
+In either case, ensure:
 
-1. Không load hoặc store ngoài giới hạn.
-2. Mọi phần tử đầu ra hợp lệ được tính đúng một lần.
-3. Không dùng dữ liệu của lane mask-off để tạo kết quả có thể quan sát.
-4. Xử lý mảng rỗng, mảng nhỏ hơn vector và độ dài chia hết cho lane.
-5. Kết quả tương đương với scalar reference theo tiêu chí chính xác của thuật toán.
+1. No out-of-bounds loads or stores occur.
+2. Every valid output element is computed exactly once.
+3. Data from masked-off lanes is never used to produce observable results.
+4. Empty arrays, arrays shorter than a vector, and lane-divisible lengths are handled.
+5. Results match the scalar reference within the algorithm's precision criteria.
 
-## 9. Benchmark hai chiến lược
+## 9. Benchmarking both strategies
 
-Dùng JMH để so sánh scalar tail và mask tail. Benchmark cần:
+Use JMH to compare scalar tail and mask tail. Benchmarks should:
 
-- Có cùng dữ liệu đầu vào, cùng phép toán và cùng kết quả đầu ra.
-- Thử độ dài nhỏ, quanh ranh giới lane và mảng lớn.
-- Có warmup và nhiều fork để JIT đạt trạng thái ổn định.
-- Tránh tạo mảng mới trong vùng đo nếu mục tiêu là đo riêng kernel.
-- Đưa kết quả vào Blackhole hoặc kiểm tra checksum để tránh dead-code elimination.
-- Chạy trên CPU và JDK sẽ được triển khai thực tế.
+- Use identical inputs, identical operations, and identical outputs.
+- Test small sizes, lengths around lane boundaries, and large arrays.
+- Include warmup and multiple forks so the JIT reaches steady state.
+- Avoid allocating new arrays inside the measured region if the goal is to measure the kernel alone.
+- Feed results to a `Blackhole` or verify a checksum to prevent dead-code elimination.
+- Run on the actual CPU and JDK planned for production deployment.
 
-Nên có ít nhất ba baseline: scalar thuần, Vector API với scalar tail và Vector API với mask tail. Scalar thuần rất quan trọng vì HotSpot có thể tự vector hóa một số vòng lặp đơn giản. Vector API không mặc định nhanh hơn auto-vectorization của JIT.
+Include at least three baselines: plain scalar, Vector API with scalar tail, and Vector API with mask tail. Plain scalar is essential because HotSpot can auto-vectorize simple loops. The Vector API is not guaranteed by default to beat JIT auto-vectorization.
 
-Đo cả kích thước nhỏ và lớn. Với mảng nhỏ hơn một vector, mask loop vẫn tạo một vector operation nhưng có thể không có lợi so với scalar. Với mảng rất lớn, hiệu năng có thể bị giới hạn bởi băng thông bộ nhớ, khi đó hai chiến lược tail có thể gần như không khác nhau vì phần tail chỉ chiếm tỷ lệ nhỏ.
+Measure both small and large sizes. For arrays smaller than a vector, a masked loop still executes a vector operation that may offer no advantage over scalar. For very large arrays, performance can become memory-bandwidth bound, in which case the two tail strategies may perform nearly identically because the tail represents a tiny fraction of total work.
 
-Không dùng kết quả từ một CPU để khẳng định hiệu năng trên mọi kiến trúc. Ghi lại JDK build, CPU, số lane của species, kích thước dữ liệu, số lần lặp và cấu hình benchmark.
+Do not use results from one CPU to claim performance across all architectures. Record JDK build, CPU, species lane count, data sizes, iteration counts, and benchmark configuration.
 
-## 10. Biên dịch và chạy trên JDK 26
+## 10. Compiling and running on JDK 26
 
-Vector API trong JDK 26 là incubator lần thứ 11 theo JEP 529, nằm trong module `jdk.incubator.vector`. Để dùng các ví dụ, cần thêm module ở cả compiler và runtime:
+The Vector API in JDK 26 is the 11th incubator round under JEP 529, located in the `jdk.incubator.vector` module. To run the examples, add the module at both compile time and runtime:
 
 ~~~bash
 javac --add-modules jdk.incubator.vector -d out VectorTailExample.java
 java --add-modules jdk.incubator.vector -cp out VectorTailExample
 ~~~
 
-Nếu dự án dùng module system, khai báo:
+If the project uses the module system, declare:
 
 ~~~java
 module com.example.vector {
@@ -337,13 +337,13 @@ module com.example.vector {
 }
 ~~~
 
-Chỉ dùng Vector API không yêu cầu `--enable-preview`; cờ cần thiết ở đây là `--add-modules jdk.incubator.vector` hoặc khai báo `requires`. Đây là incubator module, chưa phải API Java SE ổn định. Khi nâng cấp JDK, biên dịch lại, kiểm tra cảnh báo incubator và chạy lại bộ test tail trên JDK đích.
+Using only the Vector API does not require `--enable-preview`; the required flag here is `--add-modules jdk.incubator.vector` or a `requires` declaration. This is an incubator module, not yet a stable Java SE API. When upgrading the JDK, recompile, check incubator warnings, and re-run the tail test suite on the target JDK.
 
-## Kết luận
+## Conclusion
 
-Phần đuôi xuất hiện khi độ dài dữ liệu không chia hết cho số lane của vector. Dùng `VectorSpecies.loopBound()` để xử lý vùng đầy đủ bằng vector rồi tiếp tục bằng scalar loop; hoặc dùng `indexInRange()` cùng masked load/store để chỉ xử lý các lane hợp lệ. Scalar tail thường đơn giản cho kernel thông thường, còn mask hữu ích khi thuật toán đã có điều kiện theo lane hoặc nhiều vùng hợp lệ. Kiểm thử các kích thước sát bội số lane, so sánh với scalar reference và benchmark trên CPU mục tiêu trước khi quyết định. Trên JDK 26, Vector API vẫn là incubator module và cần `--add-modules jdk.incubator.vector`.
+A tail arises when the data length is not divisible by the vector's lane count. Use `VectorSpecies.loopBound()` to process full-width regions with vectors and continue with a scalar loop; or use `indexInRange()` with masked loads/stores to process only valid lanes. A scalar tail is usually simpler for ordinary kernels, whereas masks are helpful when an algorithm already has per-lane conditions or multiple valid regions. Test sizes adjacent to lane multiples, verify against a scalar reference, and benchmark on the target CPU before deciding. On JDK 26, the Vector API remains an incubator module requiring `--add-modules jdk.incubator.vector`.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 529: Vector API (Eleventh Incubator), JDK 26](https://openjdk.org/jeps/529)
 - [Java 26 API – VectorSpecies.loopBound](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html)

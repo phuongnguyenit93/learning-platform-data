@@ -1,34 +1,34 @@
-# Điều kiện xử lý song song và tính đúng đắn của combiner
+# Parallel Processing Conditions and Combiner Correctness
 
-> **Module:** `JAVA_VERSION_JAVA24` · **Chương:** Stream Gatherers.
+> **Module:** `JAVA_VERSION_JAVA24` · **Chapter:** Stream Gatherers.
 >
-> **Mục tiêu:** nhận biết khi nào một `Gatherer` có thể đánh giá trên các phân vùng song song; thiết kế `combiner` bảo toàn kết quả của phép biến đổi; kiểm tra tính kết hợp, phần tử trung hòa, thứ tự, tính độc lập của trạng thái và tình huống short-circuit.
+> **Objective:** recognize when a `Gatherer` can be evaluated across parallel partitions; design a `combiner` that preserves transformation outcomes; verify associativity, identity elements, ordering, state isolation, and short-circuit scenarios.
 
-**Trạng thái hiện hành:** **Stream Gatherers (JEP 485) là API chuẩn từ JDK 24**, thuộc `java.util.stream`, tiếp tục sử dụng được trên những JDK mới hơn. Không cần `--enable-preview` khi biên dịch hay chạy mã chỉ dùng `Stream.gather`, `Gatherer`, `Gatherers` trên JDK 24+. Java 22 và 23 từng cung cấp Gatherers dạng preview; tài liệu hoặc ví dụ yêu cầu bật preview cho Gatherers tại JDK 24 là thông tin không còn phù hợp.
+**Current status:** **Stream Gatherers (JEP 485) are a standard API since JDK 24**, in `java.util.stream`, and remain usable on newer JDKs. `--enable-preview` is not needed when compiling or running code that only uses `Stream.gather`, `Gatherer`, and `Gatherers` on JDK 24+. Java 22 and 23 previously shipped Gatherers in preview; docs or examples requiring preview flags for Gatherers on JDK 24 are outdated.
 
-`Gatherer` là điểm mở rộng cho **thao tác trung gian** của Stream; ví dụ nhóm theo cửa sổ, xử lý có trạng thái, phát sinh nhiều đầu ra hoặc phát sinh đầu ra khi hoàn tất stream. Bài học này tập trung vào một ràng buộc quan trọng của `Gatherer`: **không phải cứ gọi `.parallel()` hoặc tự viết một combiner là có thể song song hóa đúng**.
+`Gatherer` is an extension point for Stream **intermediate operations** such as windowing, stateful processing, multi-element emission, or end-of-stream emission. This lesson focuses on a critical constraint of `Gatherer`: **simply calling `.parallel()` or writing any combiner does not guarantee valid parallelization**.
 
-## 1. Nhận diện vai trò của bốn hàm
+## 1. Recognizing the Roles of the Four Functions
 
-Một gatherer có kiểu `Gatherer<T, A, R>`, với:
+A gatherer has type `Gatherer<T, A, R>`, where:
 
-- `T`: kiểu phần tử đầu vào.
-- `A`: kiểu trạng thái trung gian, có thể mutable.
-- `R`: kiểu phần tử đầu ra sau biến đổi.
+- `T`: input element type.
+- `A`: intermediate state type, which may be mutable.
+- `R`: transformed output element type.
 
-Bốn chức năng cấu thành một gatherer:
+Four functions make up a gatherer:
 
-| Thành phần | Kiểu giao diện điển hình | Trách nhiệm |
+| Component | Typical Interface Type | Responsibility |
 | --- | --- | --- |
-| **Initializer** | `Supplier<A>` | Tạo trạng thái **riêng** cho mỗi phân vùng hoặc lượt đánh giá |
-| **Integrator** | `Gatherer.Integrator<A,T,R>` | Nhận từng phần tử, cập nhật trạng thái và có thể `downstream.push(...)` |
-| **Combiner** | `BinaryOperator<A>` | Gộp hai trạng thái đã được tính **độc lập** thành một trạng thái tương đương |
-| **Finisher** | `BiConsumer<A,Downstream<? super R>>` | Tạo đầu ra cuối từ trạng thái đã gộp, nếu cần |
+| **Initializer** | `Supplier<A>` | Creates a **private** state per partition or evaluation |
+| **Integrator** | `Gatherer.Integrator<A,T,R>` | Receives each element, updates state, and may call `downstream.push(...)` |
+| **Combiner** | `BinaryOperator<A>` | Merges two **independently** computed states into an equivalent state |
+| **Finisher** | `BiConsumer<A,Downstream<? super R>>` | Produces final output from merged state, if needed |
 
-Một luồng xử lý có thể hình dung:
+A processing flow can be visualized as:
 
 ```text
-                              nguồn dữ liệu có thứ tự
+                               ordered data source
                                         │
                   ┌─────────────────────┼────────────────────┐
                   │                     │                    │
@@ -42,55 +42,55 @@ Một luồng xử lý có thể hình dung:
                   │                     │                    │
                   └────────── combiner ──┴──── combiner ──────┘
                                         │
-                                  state đã gộp
+                                  merged state
                                         │
                                      finisher
                                         │
-                                  downstream
+                                   downstream
 ```
 
-Sơ đồ minh họa trường hợp triển khai **thực sự chia công việc thành các phân vùng**. Số lượng phân vùng, chiến lược kết hợp và việc có song song thật hay không phụ thuộc thư viện stream, nguồn dữ liệu, kích thước workload và môi trường chạy; không được xem sơ đồ là lịch thực thi bắt buộc.
+The diagram illustrates a case where an implementation **actually splits work into partitions**. Partition count, combining strategy, and whether execution truly runs in parallel depend on the stream library, data source, workload size, and runtime environment; do not treat the diagram as a mandatory execution schedule.
 
-### 1.1. Khác biệt giữa “được phép song song” và “được chạy song song”
+### 1.1. Difference Between “Parallel-Capable” and “Executed in Parallel”
 
-Theo hợp đồng API của JDK 24:
+Under the JDK 24 API contract:
 
-- `Gatherer.defaultCombiner()` xác định gatherer **chỉ được đánh giá tuần tự**.
-- `Gatherer.ofSequential(...)` tạo gatherer tuần tự; nó sử dụng combiner mặc định.
-- `Gatherer.of(initializer, integrator, combiner, finisher)` cung cấp combiner cụ thể, vì thế gatherer **có thể** được phân vùng và hợp nhất.
-- `Gatherer.of(integrator)` tạo gatherer **stateless và cho phép song song**, phù hợp với biến đổi độc lập của từng phần tử.
-- `parallelStream()` hoặc `.parallel()` yêu cầu chế độ xử lý song song cho stream; chúng **không bảo đảm** mọi gatherer được chia thành nhiều task, cũng không đảm bảo tốc độ tăng.
+- `Gatherer.defaultCombiner()` marks a gatherer as **sequential-only**.
+- `Gatherer.ofSequential(...)` creates a sequential gatherer using the default combiner.
+- `Gatherer.of(initializer, integrator, combiner, finisher)` supplies an explicit combiner, so the gatherer **can** be partitioned and merged.
+- `Gatherer.of(integrator)` creates a **stateless, parallel-capable** gatherer suitable for independent per-element transformations.
+- `parallelStream()` or `.parallel()` requests parallel stream mode; they **do not guarantee** every gatherer splits into multiple tasks or executes faster.
 
-Một gatherer tuần tự có thể trở thành nút thắt của pipeline; điều này **không có nghĩa toàn bộ các bước khác của pipeline chắc chắn không thể chạy song song**. Đánh giá thực tế phải dựa trên benchmark và chẩn đoán, không suy ra từ một lời gọi `.parallel()`.
+A sequential gatherer can become a pipeline bottleneck; however, this **does not mean all other pipeline stages cannot run in parallel**. Real assessment requires benchmarks and profiling, not guesswork from a `.parallel()` call.
 
-## 2. Điều kiện để combiner đúng về ngữ nghĩa
+## 2. Conditions for a Semantically Correct Combiner
 
-**Hợp đồng quan trọng nhất:** xử lý toàn bộ input tuần tự và xử lý từng phần rồi gộp trạng thái phải cho **kết quả quan sát được tương đương** theo ngữ nghĩa gatherer.
+**Most important contract:** processing the entire input sequentially and processing chunks separately then merging states must yield **observationally equivalent results** under the gatherer's semantics.
 
-Giả sử `S(X)` là trạng thái sau khi một phân vùng chứa chuỗi phần tử `X` được xử lý từ trạng thái khởi tạo. Ký hiệu `merge` là combiner, `++` là nối hai phân vùng theo encounter order. Điều kiện mong muốn:
+Let `S(X)` be the state after a partition containing element sequence `X` is processed from initial state. Denote the combiner by `merge`, and encounter-order concatenation of two partitions by `++`. The desired conditions are:
 
 ```text
-merge(S(X), S(Y))  tương đương  S(X ++ Y)
+merge(S(X), S(Y))  equivalent to  S(X ++ Y)
 
 merge(merge(S(X), S(Y)), S(Z))
-    tương đương
+    equivalent to
 merge(S(X), merge(S(Y), S(Z)))
 ```
 
-Từ đó suy ra các thuộc tính cần xét:
+This yields the properties to verify:
 
-1. **Kết hợp (associativity):** thay cách đặt ngoặc khi gộp ba phân vùng không làm thay đổi kết quả được định nghĩa.
-2. **Trung hòa (identity):** trạng thái của phân vùng rỗng không làm sai trạng thái phân vùng khác. Nó thường được tạo bởi `initializer`.
-3. **Đúng thứ tự nếu thuật toán có thứ tự:** `merge(left, right)` phải coi `left` tương ứng với phần input đứng trước `right`; **không đòi combiner giao hoán**. Nối chuỗi có tính kết hợp nhưng không giao hoán.
-4. **Trạng thái không bị chia sẻ hoặc rò rỉ:** mỗi initializer tạo trạng thái độc lập. Combiner có thể sửa một trạng thái đầu vào rồi trả về nó nếu ngữ nghĩa đúng, nhưng không được dựa vào việc những trạng thái đó cùng tồn tại ngoài vòng đời callback.
-5. **Dữ liệu đầu ra hợp lệ:** nếu integrator đã `push` đầu ra dựa vào trạng thái cục bộ, một combiner chỉ nhận trạng thái **không thể tự sửa những đầu ra sai đã phát đi trước đó**.
-6. **Không dựa vào lịch thực thi:** mã không giả định số lượng thread, số phân vùng, số lần combiner được gọi, thứ tự các lần callback hay một cách chia input cố định.
+1. **Associativity:** changing parenthesization when merging three partitions must not change the defined result.
+2. **Identity:** an empty partition's state must not distort another partition's state. It is usually created by `initializer`.
+3. **Order preservation when order-sensitive:** `merge(left, right)` must treat `left` as preceding `right`; **commutativity is not required**. List concatenation is associative but not commutative.
+4. **No shared or leaked state:** each initializer creates independent state. A combiner may mutate one input state and return it if semantically valid, but must not rely on those states outliving the callback.
+5. **Valid emitted outputs:** if the integrator already called `push` based on local state, a combiner receiving only states **cannot retroactively fix invalid outputs already pushed earlier**.
+6. **No scheduling assumptions:** code must not assume thread counts, partition counts, combiner call counts, callback ordering, or a fixed input split.
 
-**Lưu ý về toán học:** tính kết hợp là thuộc tính của **phép gộp trạng thái và hiệu quả quan sát được**, không chỉ là việc cú pháp combiner có phép `+`. Trong hệ thống số dấu phẩy động, cộng `double` không luôn kết hợp chính xác do sai số làm tròn; cách gộp khác nhau có thể tạo ra kết quả gần đúng nhưng khác vài bit.
+**Mathematical note:** associativity applies to **state merging and observable effects**, not merely whether the combiner syntax uses `+`. In floating-point arithmetic, `double` addition is not strictly associative due to rounding; different merge trees can yield close approximations differing by a few bits.
 
-## 3. Ví dụ đúng: Gatherer cộng tổng từ trạng thái độc lập
+## 3. Valid Example: Summing Gatherer from Independent State
 
-Ví dụ này tích lũy `long sum` trong mỗi phân vùng; combiner cộng hai subtotal và finisher phát **một** tổng cuối. Để tập trung vào tính song song, dữ liệu ví dụ đủ nhỏ nên không tràn `long`.
+This example accumulates `long sum` per partition; the combiner adds two subtotals and the finisher emits **one** final total. To focus on parallelism, sample values are small enough not to overflow `long`.
 
 ```java
 import java.util.List;
@@ -107,12 +107,12 @@ public class ParallelSumGatherer {
 
             Gatherer.Integrator.ofGreedy((state, value, downstream) -> {
                 state.total += value;
-                return true; // không tự short-circuit
+                return true; // do not self short-circuit
             }),
 
             (left, right) -> {
                 left.total += right.total;
-                return left; // trạng thái đã gộp, không cần dùng right nữa
+                return left; // merged state; right is no longer needed
             },
 
             (state, downstream) -> {
@@ -135,37 +135,37 @@ public class ParallelSumGatherer {
 }
 ```
 
-**Giải thích các điều kiện:**
+**Explaining the conditions:**
 
-- `SumState::new` sinh ra **đối tượng mới** mỗi khi initializer được sử dụng. Hai phân vùng không dùng chung `SumState`.
-- Integrator chỉ sửa `state.total`, **không phát đầu ra từng phần**. Nó đánh dấu `ofGreedy` vì không chủ động dừng input sớm.
-- Combiner `left.total += right.total` có tính kết hợp với các giá trị minh họa: `(1 + 2) + (3 + 4 + 5)` và `1 + (2 + 3) + (4 + 5)` đều cho tổng 15.
-- Trạng thái rỗng có `total = 0`, là phần tử trung hòa của phép cộng.
-- Finisher chỉ phát kết quả từ **trạng thái sau tích lũy và kết hợp**. Vì thế số lượng phân vùng không làm tăng số đầu ra.
-- Hai lời gọi `summing()` tạo gatherer cho hai lượt đánh giá độc lập. Dùng lại cùng một gatherer stateless về cấu hình cũng được nếu các callback và closure của nó tuân thủ hợp đồng; không nên giữ state mutable toàn cục trong đối tượng gatherer.
+- `SumState::new` produces a **fresh object** whenever the initializer is invoked. Two partitions never share a `SumState`.
+- Integrator mutates only `state.total` and **emits no partial outputs**. It is marked `ofGreedy` because it never initiates early input termination.
+- Combiner `left.total += right.total` is associative on the sample values: `(1 + 2) + (3 + 4 + 5)` and `1 + (2 + 3) + (4 + 5)` both sum to 15.
+- Empty state has `total = 0`, the additive identity.
+- Finisher emits only from the **post-accumulation, post-merge state**. Thus partition count does not multiply output count.
+- Both `summing()` calls create gatherers for two independent evaluations. Reusing one configuration-stateless gatherer is also fine if its callbacks and closures obey the contract; never hold global mutable state inside a gatherer instance.
 
-### 3.1. Vấn đề tràn số không biến mất nhờ combiner
+### 3.1. Overflow Issues Do Not Disappear with a Combiner
 
-Với `long`, phép cộng Java có thể tràn miền mà không ném lỗi, nên **tổng toán học** có thể không còn đúng nếu dữ liệu lớn. Các phép cộng `long` có hành vi modulo và do đó vẫn có tính kết hợp theo bit, nhưng đây có thể **không phải yêu cầu nghiệp vụ**.
+With `long`, Java addition can wrap silently without throwing, so the **mathematical sum** can become wrong on large inputs. `long` addition follows modular arithmetic and remains bitwise associative, yet that may **violate business requirements**.
 
-Nếu cần tổng số nguyên không giới hạn, dùng `BigInteger` cho trạng thái, gộp bằng `BigInteger.add`. Nếu muốn lỗi khi tràn, dùng `Math.addExact` nhưng phải xác định hợp đồng khi gặp ngoại lệ, vì những cách phân nhóm khác nhau có thể gặp hoặc không gặp tràn ở trạng thái trung gian. Với số thực, cân nhắc độ chính xác yêu cầu, loại dữ liệu thích hợp, test sai số cho phép hoặc cấu trúc tích lũy có kiểm soát.
+If unbounded integer sums are required, store `BigInteger` in state and merge via `BigInteger.add`. If overflow must throw, use `Math.addExact` while defining the exception contract carefully, since different partition groupings may or may not overflow at intermediate states. For floating-point numbers, consider required precision, suitable types, error tolerances, or controlled accumulation structures.
 
-## 4. Ví dụ sai: combiner lấy trung bình của hai trung bình
+## 4. Broken Example: Combiner Taking the Average of Two Averages
 
-Giả sử các phân vùng có độ dài khác nhau:
+Suppose partitions have unequal lengths:
 
 ```text
-Dữ liệu:        [10, 20, 30, 40]
-Phân vùng trái: [10]          => avg = 10,  count = 1
-Phân vùng phải: [20, 30, 40] => avg = 30,  count = 3
+Data:            [10, 20, 30, 40]
+Left partition:  [10]          => avg = 10,  count = 1
+Right partition: [20, 30, 40]  => avg = 30,  count = 3
 
-SAI:   (10 + 30) / 2 = 20
-ĐÚNG:  (10 + 20 + 30 + 40) / 4 = 25
+WRONG:   (10 + 30) / 2 = 20
+RIGHT:   (10 + 20 + 30 + 40) / 4 = 25
 ```
 
-Combiner `(left.average + right.average) / 2` đánh đồng **hai nhóm** với **hai phần tử**. Nó không bảo toàn thông tin về số lượng phần tử, nên kết quả phụ thuộc cách JVM chia stream.
+Combiner `(left.average + right.average) / 2` treats **two groups** as **two elements**. It discards element count information, making the result depend on how the JVM splits the stream.
 
-Thiết kế đúng phải giữ **tổng và số lượng**:
+A valid design retains **sum and count**:
 
 ```text
 state A: { sum = 10, count = 1 }
@@ -175,7 +175,7 @@ combine(A, B) -> { sum = 100, count = 4 }
 finisher      -> 100 / 4.0 = 25.0
 ```
 
-Ví dụ gatherer hoàn chỉnh:
+Complete gatherer example:
 
 ```java
 import java.util.List;
@@ -216,55 +216,55 @@ public class AverageGatherer {
 }
 ```
 
-Trong ví dụ này, stream rỗng tạo **danh sách đầu ra rỗng** vì finisher không phát phần tử khi `count == 0`; đây là chính sách được khai báo rõ, thay vì tự ý trả về 0 hoặc `NaN`.
+In this example, an empty stream produces an **empty output list** because the finisher emits nothing when `count == 0`; that is an explicit policy rather than arbitrarily returning 0 or `NaN`.
 
-Tương tự, muốn tính phương sai, không nên lấy trung bình đơn giản của phương sai từng phần. Cần trạng thái mang đủ thông tin (chẳng hạn `count`, `mean`, `M2` với công thức gộp phù hợp) và kiểm tra tính ổn định số. **Thiết kế combiner quyết định tính đúng đắn hơn là số dòng code.**
+Similarly, to compute variance, do not simply average partial variances. State must carry sufficient information (such as `count`, `mean`, and `M2` with the proper merge formula) and be checked for numerical stability. **Combiner design determines correctness far more than line count.**
 
-## 5. Kết hợp không đồng nghĩa giao hoán: bảo toàn encounter order
+## 5. Associativity Does Not Imply Commutativity: Preserving Encounter Order
 
-Với nguồn có thứ tự, hai phân vùng `A = [a, b]`, `B = [c, d]` phải cho kết quả theo thứ tự `[a, b, c, d]`. Combiner được phép kết hợp theo các cấu trúc cây khác nhau, nhưng không được **đảo `left` và `right`** nếu tính toán phụ thuộc thứ tự.
+For ordered sources, two partitions `A = [a, b]` and `B = [c, d]` must yield `[a, b, c, d]` in order. Combiners may combine along various tree shapes, but must never **swap `left` and `right`** when computation depends on order.
 
-Ví dụ, phép nối danh sách theo thứ tự:
+For example, ordered list concatenation:
 
 ```java
-// Ví dụ logic combiner trên state kiểu List<String>.
+// Example combiner logic on List<String> state.
 (left, right) -> {
     left.addAll(right);
     return left;
 }
 ```
 
-Có tính kết hợp: `(A ++ B) ++ C == A ++ (B ++ C)` theo chuỗi phần tử. Nhưng `A ++ B` **khác** `B ++ A`; phép gộp không giao hoán. Nó chỉ đúng khi `left` và `right` tương ứng với hai phần liên tiếp theo đúng thứ tự.
+This is associative: `(A ++ B) ++ C == A ++ (B ++ C)` as element sequences. However, `A ++ B` **differs from** `B ++ A`; merging is non-commutative. It is valid only because `left` and `right` correspond to consecutive chunks in exact order.
 
-Khi nguồn hoặc pipeline đã `unordered()`, ứng dụng **không được trông chờ** thứ tự xuất hiện cố định. Hãy quyết định rõ đầu ra có yêu cầu thứ tự không, rồi kiểm tra thuật toán và test tương ứng. Nếu chỉ cần tổng/số lượng/đếm theo khóa thì phép gộp giao hoán thường đơn giản hơn, nhưng không phải mọi gatherer cần điều đó.
+When the source or pipeline is `unordered()`, applications **must not expect** a fixed output order. Decide explicitly whether output requires ordering, then design the algorithm and tests accordingly. When only per-key sums/counts/tallies are needed, commutative merges are often simpler, though not every gatherer fits that mold.
 
-### 5.1. Phân rã theo vị trí khác với phân rã theo khóa
+### 5.1. Positional Decomposition vs. Key-Based Decomposition
 
-- **Theo vị trí:** các phép như rolling window, prefix scan, tính độ dài đoạn liên tiếp thường phải biết ngữ cảnh ở biên phân vùng.
-- **Theo khóa:** các phép như tổng tiền theo customer có thể gộp state theo từng khóa nếu state giữ đúng bản đồ key → tổng, và combiner gộp các khóa không mất dữ liệu.
+- **Positional:** operations like rolling windows, prefix scans, and consecutive run lengths typically need boundary context across partitions.
+- **Key-based:** operations like total spend per customer can merge per-key states if state holds a key → sum map and the combiner sums matching keys without losing data.
 
-Nếu thiết kế xử lý theo vị trí mà state chỉ lưu tổng hoặc phần tử cuối, thông tin có thể không đủ để xử lý **ranh giới giữa các phân vùng**. Tính kết hợp của combiner phải được chứng minh trên toàn bộ state dùng bởi thuật toán, không chỉ một phần.
+If a positional algorithm stores only a sum or last element in state, information may be insufficient to handle **partition boundaries**. Combiner associativity must be proved over the entire state used by the algorithm, not just part of it.
 
-## 6. Khi combiner không cứu được đầu ra đã phát: prefix scan
+## 6. When a Combiner Cannot Rescue Already-Emitted Output: Prefix Scan
 
-Xét bài toán tổng lũy tiến:
+Consider the running sum problem:
 
 ```text
-Input:         [1, 2, 3, 4]
-Output đúng:   [1, 3, 6, 10]
+Input:          [1, 2, 3, 4]
+Right output:   [1, 3, 6, 10]
 ```
 
-Nếu chia input thành `[1,2]` và `[3,4]` rồi mỗi phân vùng chạy một integrator với `sum=0`, các phần tử nó phát có thể trở thành:
+If input is split into `[1,2]` and `[3,4]` and each partition runs an integrator starting from `sum=0`, the elements emitted could become:
 
 ```text
 Partition A: [1, 3]
 Partition B: [3, 7]
-Ghép ngây thơ: [1, 3, 3, 7]  // SAI
+Naive merge: [1, 3, 3, 7]  // WRONG
 ```
 
-Ngay cả combiner cộng subtotal của hai phân vùng ra 10, những giá trị `3` và `7` đã phát từ phân vùng B **không tự chuyển thành** `6` và `10`. Combiner của Gatherer nhận **hai state**, không nhận `Downstream` để sửa những phần tử đã push.
+Even if the combiner adds the two partition subtotals to 10, the values `3` and `7` already emitted from partition B **do not magically become** `6` and `10`. A Gatherer's combiner receives **two states**, not a `Downstream` to revise previously pushed elements.
 
-**Giải pháp hiện hành:** dùng `Gatherers.scan` đã có trong API chuẩn từ JDK 24:
+**Current solution:** use `Gatherers.scan` already in the standard API since JDK 24:
 
 ```java
 import java.util.List;
@@ -281,62 +281,62 @@ public class PrefixScanExample {
 }
 ```
 
-`Gatherers.scan` là ví dụ **phụ thuộc encounter order** và dùng cơ chế tuần tự của gatherer. Việc gọi `.parallel()` trước hoặc sau `gather` không khiến phần toán học vốn cần prefix toàn cục tự nhiên phân rã được theo cùng giao diện phát đầu ra từng phần.
+`Gatherers.scan` is an example that **depends on encounter order** and uses the gatherer's sequential execution model. Calling `.parallel()` before or after `gather` does not make a globally prefix-dependent math problem naturally decompose under the same per-element emission interface.
 
-Có những thuật toán *parallel prefix scan* thực sự, nhưng chúng đòi hỏi cách tính và điều chỉnh prefix giữa các phân vùng qua nhiều pha, không đơn giản là thay `defaultCombiner()` bằng phép cộng rồi giữ nguyên integrator phát từng subtotal.
+True *parallel prefix scan* algorithms exist, but they require multi-phase computation and prefix adjustment across partitions, not merely replacing `defaultCombiner()` with addition while letting the integrator emit raw subtotals.
 
-**Tình huống tương tự:** sliding window, khử trùng lặp liên tiếp và phát hiện thay đổi trạng thái ở biên phân vùng đều cần xử lý ngữ cảnh; đừng tạo combiner chỉ để đạt điều kiện cú pháp “parallelizable”.
+**Similar cases:** sliding windows, adjacent deduplication, and detecting state transitions across partition boundaries all require boundary context; never add a combiner just to satisfy the “parallelizable” signature.
 
-## 7. Thời điểm finisher và nguyên tắc không để state thoát ra ngoài
+## 7. Finisher Timing and Never Letting State Escape
 
-Trong cách đánh giá được phép song song, API yêu cầu:
+In parallel-capable evaluation, the API guarantees:
 
-- Mỗi phân vùng có trạng thái riêng, được integrator xử lý độc lập trước khi combiner gộp.
-- Sau khi một state đã được đưa vào combiner hoặc finisher, implementation không đưa chính state đó trở lại integrator.
-- Finisher xử lý **trạng thái cuối** sau quá trình kết hợp để phát thêm đầu ra, nếu có.
-- Trạng thái và đối tượng `Gatherer.Downstream` không được **lưu lại, giữ qua callback hoặc chia sẻ sang thread khác** sau thời gian callback sở hữu chúng.
+- Each partition gets its own state, processed independently by the integrator before being merged by the combiner.
+- Once a state has been passed to the combiner or finisher, the implementation never passes that same state back to the integrator.
+- The finisher processes the **final state** after combining to emit final outputs, if any.
+- States and `Gatherer.Downstream` objects must never be **stored, retained past callbacks, or shared across threads** after callback ownership ends.
 
-Do vậy, ví dụ đúng là:
+Accordingly, a valid pattern is:
 
 ```java
-// Integrator: sửa state riêng, không phát giá trị tổng sớm.
+// Integrator: updates private state, does not emit premature totals.
 (state, x, downstream) -> {
     state.total += x;
     return true;
 }
 
-// Finisher: phát đầu ra cuối sau khi gatherer đã hoàn tất tích lũy.
+// Finisher: emits final output once the gatherer finishes accumulating.
 (state, downstream) -> {
     downstream.push(state.total);
 }
 ```
 
-Ví dụ sai về thiết kế:
+A broken design pattern:
 
 ```java
-// Không làm như sau:
+// Do NOT do this:
 static final SumState GLOBAL_STATE = new SumState();
 
 // initializer: () -> GLOBAL_STATE
-// Các phân vùng sẽ có thể dùng chung một object mutable.
+// Partitions may share a single mutable object.
 ```
 
-Ngay cả khi một số lượt chạy dường như đúng, đối tượng chia sẻ khiến pipeline phụ thuộc thứ tự thread, race condition và những kết quả ngẫu nhiên. **Không cần dùng `synchronized` hay `AtomicLong` quanh một state riêng đúng cách**, vì implementation chịu trách nhiệm cô lập state từng phân vùng và chỉ kết hợp sau khi tích lũy xong.
+Even if some runs appear to succeed, a shared object introduces thread-order dependence, race conditions, and nondeterministic failures. **You do not need `synchronized` or `AtomicLong` around a properly isolated per-partition state**, as the implementation isolates partition states and combines them only after accumulation completes.
 
-Tuy nhiên, nếu lambda gọi dịch vụ bên ngoài, sửa collection toàn cục, ghi log có thứ tự bắt buộc, hoặc chia sẻ một đối tượng không thread-safe được capture từ bên ngoài, cơ chế cô lập state **không bảo vệ các side effect đó**.
+However, if lambdas call external services, mutate global collections, write ordered logs, or share an externally captured non-thread-safe object, state isolation **does not protect those side effects**.
 
-## 8. Short-circuit, downstream rejection và giả định sai khi chạy song song
+## 8. Short-Circuiting, Downstream Rejection, and False Parallel Assumptions
 
-Integrator có thể yêu cầu dừng bằng cách trả `false`, hoặc nhận biết downstream không muốn nhận thêm kết quả qua `downstream.push(...)` trả `false` hoặc `downstream.isRejecting()`.
+An integrator can request stopping by returning `false`, or observe that downstream wants no more results via `downstream.push(...)` returning `false` or `downstream.isRejecting()`.
 
-Hai kiểu integrator:
+Two integrator kinds:
 
-| Kiểu | Ý nghĩa | Phù hợp |
+| Kind | Meaning | Fits |
 | --- | --- | --- |
-| `Gatherer.Integrator.of(...)` | Có thể chủ động short-circuit | Thu thập đến điều kiện đầu tiên, giới hạn input |
-| `Gatherer.Integrator.ofGreedy(...)` | Không tự khởi xướng short-circuit; chỉ phản hồi khi downstream ngừng nhận | Quét toàn bộ input để tạo tổng, số lượng, thống kê cuối |
+| `Gatherer.Integrator.of(...)` | May actively short-circuit | Collecting up to a first condition, capping input |
+| `Gatherer.Integrator.ofGreedy(...)` | Never initiates short-circuiting; only reacts when downstream stops accepting | Scanning full input for sums, counts, final stats |
 
-Ví dụ `Gatherer.Integrator.ofGreedy` với biến đổi stateless:
+Example of `Gatherer.Integrator.ofGreedy` with a stateless transform:
 
 ```java
 Gatherer<Integer, ?, Integer> doubled = Gatherer.of(
@@ -346,29 +346,29 @@ Gatherer<Integer, ?, Integer> doubled = Gatherer.of(
 );
 ```
 
-Ở đây `downstream.push` trả `false` khi downstream không muốn nhận thêm phần tử; `ofGreedy` vẫn phù hợp vì integrator **không tự dừng sớm vì điều kiện nghiệp vụ**.
+Here `downstream.push` returns `false` when downstream wants no more elements; `ofGreedy` remains appropriate because the integrator **never stops early on a business condition**.
 
-Với **parallel gatherer**, runtime có thể bắt đầu xử lý nhiều phân vùng; khi phân vùng trước short-circuit thì output/state ở các phân vùng sau có thể bị loại bỏ. Vì vậy không được suy luận:
+With **parallel gatherers**, the runtime may start processing multiple partitions; when an earlier partition short-circuits, outputs/states from later partitions may be discarded. Consequently, never assume:
 
-- `integrator` chắc chắn được gọi đúng N lần khi terminal như `findFirst`, `limit` hoặc `anyMatch` dừng sớm.
-- Những side effect trong các phân vùng sau sẽ luôn quan sát được hoặc luôn không xảy ra.
-- Trạng thái toàn cục được tăng đúng một lần cho mọi input dù downstream đã từ chối.
+- `integrator` is called exactly N times when a terminal operation like `findFirst`, `limit`, or `anyMatch` stops early.
+- Side effects in later partitions will always be observed or never happen.
+- A global counter increments once per input even when downstream rejects.
 
-**Thiết kế đúng:** kết quả phải phụ thuộc dữ liệu được xác định bởi ngữ nghĩa stream và kết quả của gatherer, không phụ thuộc vào việc thao tác phụ trong từng phân vùng có chạy hay không. Không dùng short-circuiting gatherer để điều phối tác vụ quan trọng cần thực hiện **chính xác một lần** bên ngoài stream.
+**Proper design:** outputs must depend on data as defined by stream semantics and gatherer results, never on whether side effects inside partitions happened to execute. Never use a short-circuiting gatherer to coordinate critical **exactly-once** external side effects.
 
-## 9. Các gatherer dựng sẵn và điều kiện áp dụng
+## 9. Built-in Gatherers and Applicability Conditions
 
-Trước khi tự xây combiner, ưu tiên các thao tác chuẩn có ngữ nghĩa rõ ràng:
+Before building a custom combiner, prefer standard operations with clear semantics:
 
-| API chuẩn từ JDK 24 | Tác dụng | Điều cần lưu ý khi xét song song |
+| Standard API (JDK 24+) | Purpose | Parallelism Considerations |
 | --- | --- | --- |
-| `Gatherers.fold(initial, folder)` | Tích lũy thành đầu ra cuối, kể cả phép gộp phụ thuộc thứ tự | Có thể cần xử lý tuần tự nếu không có combiner đúng |
-| `Gatherers.scan(initial, scanner)` | Phát mỗi giá trị tích lũy dần theo encounter order | Prefix scan cần ngữ cảnh đã xử lý trước đó |
-| `Gatherers.windowFixed(size)` | Chia các phần tử thành nhóm có kích thước cố định | Ranh giới nhóm cần đúng theo thứ tự, nhất là giữa phân vùng |
-| `Gatherers.windowSliding(size)` | Tạo cửa sổ trượt | Nhóm cần các phần tử ở cả hai phía ranh giới |
-| `Gatherers.mapConcurrent(maxConcurrency, mapper)` | Chạy mapper có giới hạn concurrency bằng virtual threads; giữ encounter order | Đây là concurrency của mapper, khác cơ chế chia stream bằng `parallel()` |
+| `Gatherers.fold(initial, folder)` | Accumulates into a final output, even for order-dependent merges | May require sequential execution without a valid combiner |
+| `Gatherers.scan(initial, scanner)` | Emits each cumulative value in encounter order | Prefix scan depends on previously processed context |
+| `Gatherers.windowFixed(size)` | Splits elements into fixed-size groups | Group boundaries depend on order, especially across partitions |
+| `Gatherers.windowSliding(size)` | Creates sliding windows | Groups require elements across partition boundaries |
+| `Gatherers.mapConcurrent(maxConcurrency, mapper)` | Runs mappers with bounded concurrency using virtual threads; preserves encounter order | This is mapper concurrency, distinct from stream splitting via `parallel()` |
 
-Ví dụ với `mapConcurrent`:
+Example with `mapConcurrent`:
 
 ```java
 import java.util.List;
@@ -376,7 +376,7 @@ import java.util.stream.Gatherers;
 
 public class ConcurrentFetchExample {
     static String fetch(String id) {
-        // Ví dụ minh họa: tại đây có thể gọi I/O blocking có kiểm soát.
+        // Illustrative example: controlled blocking I/O can happen here.
         return "result-" + id;
     }
 
@@ -390,17 +390,17 @@ public class ConcurrentFetchExample {
 }
 ```
 
-`mapConcurrent` phù hợp khi mapper có nhiều thời gian chờ I/O; nó không tự làm công việc CPU-bound nhanh hơn. Cần giới hạn kết nối, timeout, hủy tác vụ và xử lý lỗi theo hệ thống thật. Chọn gatherer dựng sẵn giúp tránh nhiều lỗi gộp trạng thái, nhưng vẫn phải đọc hợp đồng order, memory và cancellation của phương thức dùng.
+`mapConcurrent` suits mappers with significant I/O wait time; it does not automatically speed up CPU-bound work. Enforce connection limits, timeouts, cancellation, and error handling appropriate for real systems. Choosing built-in gatherers avoids many state-merging bugs, though you still must check ordering, memory, and cancellation contracts for the method used.
 
-**Không nên phỏng đoán** cách triển khai bên trong của các gatherer dựng sẵn sẽ luôn chia bao nhiêu partition hoặc dùng bao nhiêu carrier thread: API chủ yếu bảo đảm kết quả/ngữ nghĩa, không hứa lịch thực thi cố định.
+**Do not guess** how many partitions or carrier threads built-in gatherers will internally use: the API guarantees result semantics, not a fixed execution schedule.
 
-## 10. Kiểm thử tính đúng đắn độc lập với số phân vùng
+## 10. Testing Correctness Independently of Partition Count
 
-Một bài test chỉ chạy `.parallel()` một lần có thể **không bắt được** lỗi combiner: nguồn quá nhỏ khiến runtime không chia nhiều phân vùng hoặc chia theo cách may mắn.
+A test that only calls `.parallel()` once may **miss** combiner bugs: small sources can prevent the runtime from splitting into multiple partitions or happen to split favorably.
 
-### 10.1. Kiểm tra luật kết hợp ở mức state
+### 10.1. Testing Associativity at the State Level
 
-Giả sử trạng thái `SumState` có subtotal `a`, `b`, `c`. Hãy kiểm tra trực tiếp:
+Suppose `SumState` holds subtotals `a`, `b`, and `c`. Test directly:
 
 ```text
 combine(combine(a,b),c) == combine(a,combine(b,c))
@@ -409,29 +409,29 @@ combine(empty,a) == a
 combine(a,empty) == a
 ```
 
-Với state mutable, các nhánh kiểm tra phải **tạo state mới** cho từng lần gộp; không dùng lại một object đã bị combiner sửa rồi đem so sánh.
+For mutable state, each test branch must **construct fresh states** before merging; never reuse an object already mutated by the combiner and compare against it.
 
-Ngoài tính kết hợp, kiểm tra quy luật “tích lũy nối tiếp tương đương gộp kết quả từng phần”:
+Beyond associativity, verify the law “sequential accumulation equals merging partial results”:
 
 ```text
 stateOf(X ++ Y) == combine(stateOf(X), stateOf(Y))
 ```
 
-Bảo đảm cùng chính sách đầu ra của finisher và thứ tự đối với nguồn ordered.
+Ensure consistent finisher output policies and ordering for ordered sources.
 
-### 10.2. Ma trận dữ liệu đề xuất
+### 10.2. Recommended Test Data Matrix
 
-| Nhóm kiểm thử | Dữ liệu cần có | Lỗi dễ phát hiện |
+| Test Category | Data to Include | Bugs Likely Caught |
 | --- | --- | --- |
-| Rỗng và một phần tử | `[]`, `[5]` | Không có identity đúng, finisher sai |
-| Hai/ba phân vùng giả lập | `[1]` + `[2,3]` + `[4,5]` | Combiner phụ thuộc cách nhóm |
-| Phân vùng lệch kích thước | `[10]` + `[20,30,40]` | Trung bình của trung bình |
-| Thứ tự | `[A,B]` + `[C,D]` | Đảo left/right, cộng dồn sai thứ tự |
-| Số biên | số âm, 0, `Long.MAX_VALUE`, số thực rất lớn/nhỏ | Tràn và sai số số học |
-| Nhiều lần chạy | tuần tự và parallel với 10, 100, 10.000 phần tử | Dùng state toàn cục, chia partition khác nhau |
-| Terminal ngắn mạch | `limit`, `findFirst` | Side effect hoặc assumption số lần callback |
+| Empty and single element | `[]`, `[5]` | Missing proper identity, buggy finisher |
+| Two/three simulated partitions | `[1]` + `[2,3]` + `[4,5]` | Combiner depends on grouping |
+| Skewed partition sizes | `[10]` + `[20,30,40]` | Average-of-averages bug |
+| Ordering | `[A,B]` + `[C,D]` | Swapped left/right, wrong concatenation order |
+| Boundary numbers | negatives, 0, `Long.MAX_VALUE`, huge/tiny floats | Overflow and arithmetic precision bugs |
+| Multiple runs | sequential and parallel with 10, 100, 10,000 elements | Global state usage, varying partition splits |
+| Short-circuit terminals | `limit`, `findFirst` | Side effects or callback-count assumptions |
 
-### 10.3. So sánh tuần tự và song song bằng dữ liệu quan sát được
+### 10.3. Comparing Sequential vs. Parallel via Observable Results
 
 ```java
 import java.util.List;
@@ -458,61 +458,61 @@ public class CompareEvaluation {
 }
 ```
 
-Ví dụ này giả định class `ParallelSumGatherer` ở mục 3 được biên dịch cùng dự án. **Mục tiêu là so sánh kết quả**, không chứng minh runtime chắc chắn đã gọi combiner. Để tăng độ tin cậy, tự kiểm tra combiner bằng state và nhiều phép chia giả lập, cùng với kiểm thử dữ liệu ngẫu nhiên/điểm biên. Chỉ thử hiệu năng sau khi xác minh kết quả đúng.
+This example assumes `ParallelSumGatherer` from Section 3 is compiled in the same project. **The goal is comparing outputs**, not proving the runtime definitely invoked the combiner. For higher confidence, unit-test the combiner directly on states with various manual splits alongside randomized/edge-case datasets. Benchmark performance only after verifying correctness.
 
-## 11. Hiệu năng: song song hợp lệ vẫn có thể chậm hơn
+## 11. Performance: Valid Parallelism Can Still Be Slower
 
-Ngay cả combiner đúng về đại số vẫn có thể có performance kém:
+Even an algebraically valid combiner can perform poorly:
 
-- **Dữ liệu ít / thao tác nhẹ:** chi phí chia phân vùng và kết hợp có thể lớn hơn phần tính toán.
-- **State lớn:** copy hoặc gộp các cấu trúc dữ liệu phức tạp tốn CPU và heap.
-- **Combiner đắt:** merge theo kiểu nối mảng nhiều lần hoặc copy cả collection ở mỗi tầng gây tốn kém.
-- **Nguồn khó chia:** một số source/spliterator không tách phân vùng hiệu quả, nên không có lợi ích song song.
-- **Trật tự bắt buộc:** các phép biến đổi cần encounter order hoặc phụ thuộc biên làm giảm cơ hội tối ưu.
-- **Tác vụ I/O:** blocking I/O không tự nhiên được tăng tốc tối ưu chỉ vì `parallelStream`; cân nhắc `mapConcurrent` với số concurrency được kiểm soát.
-- **Giới hạn hệ thống:** CPU, GC, pool kết nối, tài nguyên downstream hoặc cạnh tranh với workload khác giới hạn lợi ích.
+- **Small data / cheap operations:** splitting and merging overhead can exceed computation cost.
+- **Large state:** copying or merging complex data structures consumes CPU and heap.
+- **Expensive combiner:** repeated array concatenation or full collection copying at every tree level is costly.
+- **Hard-to-split sources:** some sources/spliterators split poorly, yielding little parallelism.
+- **Mandatory ordering:** encounter-order requirements or boundary dependencies limit optimization.
+- **I/O tasks:** blocking I/O does not scale well merely via `parallelStream`; consider `mapConcurrent` with controlled concurrency.
+- **System limits:** CPU, GC, connection pools, downstream resources, or noisy-neighbor workloads cap gains.
 
-Khi benchmarking, so sánh **cùng JDK, cùng workload, cùng giới hạn tài nguyên**; xem throughput, p95/p99 latency, CPU, allocation, GC và số lượng task hữu ích. Dùng JMH cho microbenchmark có kiểm soát; dùng benchmark tích hợp cho tương tác I/O/GC. Tránh `System.nanoTime()` trong một vòng đơn giản để kết luận “parallel luôn nhanh hơn”.
+When benchmarking, compare the **same JDK, same workload, and same resource limits**; inspect throughput, p95/p99 latency, CPU, allocation, GC, and useful work completed. Use JMH for controlled microbenchmarks; use integration benchmarks for I/O/GC interactions. Never use `System.nanoTime()` in a naive loop to declare “parallel is always faster”.
 
-## 12. Checklist thiết kế combiner trước khi đưa vào production
+## 12. Combiner Design Checklist Before Production
 
-1. Có thật sự cần biến đổi tùy chỉnh? Có thể dùng `map`, `filter`, `reduce`, `collect` hay `Gatherers.*` đã chuẩn hóa không?
-2. Mọi phân vùng có thể bắt đầu từ state độc lập do initializer tạo ra hay không?
-3. State có đủ thông tin để tính kết quả chính xác **bất kể phân chia input** hay không?
-4. Combiner có bảo toàn ngữ nghĩa khi đổi cách đặt ngoặc? State rỗng có là phần tử trung hòa?
-5. Với ordered stream, việc kết hợp có giữ quan hệ thứ tự và xử lý đúng ranh giới không?
-6. Integrator có phát đầu ra trước khi gộp không? Những đầu ra đó có cần điều chỉnh theo prefix của phân vùng trước hay không?
-7. Có shared mutable state, side effect, giữ `Downstream` hoặc reference tới state sau callback không?
-8. Có dùng `ofGreedy` đúng hợp đồng, xử lý `push=false`/short-circuit phù hợp, và không dựa vào số lần callback?
-9. Kết quả được kiểm chứng với phân vùng rỗng, ngắn, lệch kích thước, ba nhánh, dữ liệu biên và cả sequential/parallel chưa?
-10. Số đo trên workload thật có chứng minh lợi ích so với chi phí partition và combine không?
+1. Is a custom transformation truly needed? Can standard `map`, `filter`, `reduce`, `collect`, or `Gatherers.*` solve it?
+2. Can every partition start from an independent state created by the initializer?
+3. Does state hold enough information to compute the exact result **regardless of how input is split**?
+4. Does the combiner preserve semantics under re-parenthesization? Is an empty state an identity element?
+5. For ordered streams, does combining preserve order and handle boundaries properly?
+6. Does the integrator emit outputs before combining? Would those outputs need adjustment by a preceding partition's prefix?
+7. Is there any shared mutable state, side effect, or retained reference to `Downstream` or state past callbacks?
+8. Is `ofGreedy` used in line with its contract, are `push=false`/short-circuits handled properly, and are callback counts never assumed?
+9. Have results been verified across empty, short, skewed, three-way splits, boundary values, and both sequential and parallel modes?
+10. Do measurements on real workloads prove a net win over partitioning and combining overhead?
 
-**Khi không chứng minh được tính đúng đắn dưới phép phân vùng và kết hợp, hãy dùng `Gatherer.ofSequential(...)` hoặc gatherer dựng sẵn phù hợp.** Lợi ích hiệu năng không thể bù cho kết quả sai hoặc không ổn định.
+**Whenever correctness under partitioning and combining cannot be proved, use `Gatherer.ofSequential(...)` or an appropriate built-in gatherer.** Performance gains can never justify wrong or flaky results.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-**Bài 1 — nhận diện lỗi combiner.** Một gatherer giữ `long count`; combiner trả `left` mà không cộng `right.count`. Hãy chỉ ra dataset ngắn nhất khiến kết quả parallel có thể sai, và sửa lambda đúng.
+**Exercise 1 — Spotting a combiner bug.** A gatherer tracks `long count`; its combiner returns `left` without adding `right.count`. Identify the smallest dataset where parallel execution can fail, and fix the lambda.
 
-**Bài 2 — phân nhóm theo khóa.** Với `record Order(String customerId, long cents) {}`, thiết kế state `Map<String, Long>` mới cho mỗi partition; combiner phải cộng các giá trị theo key, không được ghi đè subtotal của cùng key. Giải thích khi nào cần dùng `Math.addExact` hoặc `BigInteger`.
+**Exercise 2 — Grouping by key.** Given `record Order(String customerId, long cents) {}`, design a fresh `Map<String, Long>` state per partition; the combiner must sum values for matching keys rather than overwriting subtotals. Explain when `Math.addExact` or `BigInteger` is needed.
 
-**Bài 3 — order và associativity.** So sánh phép gộp `List<String>` theo thứ tự và phép gộp tập hợp `Set<String>`. Giải thích vì sao tính kết hợp không suy ra tính giao hoán.
+**Exercise 3 — Order and associativity.** Compare ordered `List<String>` concatenation with `Set<String>` union. Explain why associativity does not imply commutativity.
 
-**Bài 4 — kiểm tra prefix.** Tìm đầu ra sai khi một gatherer tự viết để tích lũy prefix trên các phân vùng `[1,2]` và `[3,4]`. Giải thích vì sao chỉ cộng state bằng combiner chưa sửa được đầu ra đã push.
+**Exercise 4 — Checking prefixes.** Find the incorrect output when a custom gatherer accumulates prefixes on partitions `[1,2]` and `[3,4]`. Explain why summing states in the combiner cannot fix already-pushed outputs.
 
-**Bài 5 — kiểm tra kết quả không phụ thuộc chia phân vùng.** Viết test sinh nhiều danh sách số nguyên, chia thành 1/2/3 phần bằng các vị trí khác nhau, tính state riêng cho mỗi phần, gộp theo nhiều cây. So sánh với phép xử lý tuần tự toàn danh sách.
+**Exercise 5 — Split-independent result testing.** Write a test generating several integer lists, splitting each into 1/2/3 parts at varying indices, computing per-part state, and merging via different trees. Compare with sequential processing over the full list.
 
-**Bài 6 — quyết định chiến lược.** Một pipeline gọi API mạng với 300 phần tử và thời gian chờ nhiều hơn CPU. Đánh giá dùng `parallelStream()` hay `Gatherers.mapConcurrent(maxConcurrency, mapper)`, nêu thêm yêu cầu timeout, rate limit và test chất lượng kết quả.
+**Exercise 6 — Choosing a strategy.** A pipeline calls a network API for 300 items where wait time dominates CPU. Evaluate `parallelStream()` vs. `Gatherers.mapConcurrent(maxConcurrency, mapper)`, noting timeout, rate-limit, and result-quality testing needs.
 
-## 14. Nguồn chính thức và tính tương thích phiên bản
+## 14. Official Sources and Version Compatibility
 
-- [OpenJDK JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): API được chuẩn hóa tại JDK 24.
-- [Oracle JDK 24 API — `Gatherer<T,A,R>`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.html): hợp đồng initializer, integrator, combiner, finisher; quy tắc partition/isolation, short-circuit.
-- [Oracle JDK 24 API — `Gatherer.Integrator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Integrator.html) và [`Greedy`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Integrator.Greedy.html): quy tắc trả boolean và không chủ động short-circuit.
-- [Oracle JDK 24 API — `Gatherer.Downstream`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Downstream.html): `push`, `isRejecting` và tín hiệu downstream dừng nhận.
+- [OpenJDK JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): API standardized in JDK 24.
+- [Oracle JDK 24 API — `Gatherer<T,A,R>`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.html): contracts for initializer, integrator, combiner, finisher; partition/isolation and short-circuit rules.
+- [Oracle JDK 24 API — `Gatherer.Integrator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Integrator.html) and [`Greedy`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Integrator.Greedy.html): boolean return rules and no active short-circuiting.
+- [Oracle JDK 24 API — `Gatherer.Downstream`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Downstream.html): `push`, `isRejecting`, and downstream stop signals.
 - [Oracle JDK 24 API — `Gatherers`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html): `fold`, `scan`, `windowFixed`, `windowSliding`, `mapConcurrent`.
-- [Oracle JDK 24 API — `Stream.gather`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)): khả năng parallel hóa state trung gian.
-- [Oracle JDK 26 API — `Gatherer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html): đối chiếu hợp đồng ở JDK mới hơn.
+- [Oracle JDK 24 API — `Stream.gather`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)): parallelizability of intermediate state.
+- [Oracle JDK 26 API — `Gatherer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html): verifying contract on newer JDKs.
 
-> **Lưu ý khi tra cứu:** một số trang hướng dẫn theo chủ đề của Oracle JDK 24 vẫn hiển thị câu giới thiệu “preview feature” từ giai đoạn trước khi chuẩn hóa. Để xác định trạng thái tại JDK 24, ưu tiên **JEP 485** cùng tài liệu **Java SE 24 API** có `Since: 24`, không sao chép lời khuyên bật preview của JDK 22/23.
+> **Reference note:** some Oracle JDK 24 topic guides still show a “preview feature” introduction from prior to standardization. To verify JDK 24 status, prioritize **JEP 485** and **Java SE 24 API** docs marked `Since: 24`, rather than copying JDK 22/23 preview flag advice.
 
-**Ghi nhớ:** `combiner` đúng nghĩa là một phép gộp **trạng thái trung gian** bảo toàn toàn bộ ngữ nghĩa của stream khi chia nhiều phân vùng và gộp theo nhiều cây. **Có combiner** mới tạo điều kiện cho gatherer được song song hóa; **combiner đúng** mới bảo vệ tính chính xác; **benchmark thực tế** mới chứng minh được lợi ích hiệu năng.
+**Takeaway:** A proper `combiner` merges **intermediate state** while preserving full stream semantics across arbitrary partition splits and merge trees. **Having a combiner** enables parallelization; **a valid combiner** protects correctness; **realistic benchmarks** prove performance gains.

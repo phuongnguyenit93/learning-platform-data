@@ -1,31 +1,31 @@
-# Kiểm thử metadata tham số trên artifact thực tế trong Java
+# Testing Parameter Metadata on Actual Built Artifacts in Java
 
-**Metadata tham số** (*parameter metadata*) là thông tin về tham số phương thức/constructor được lưu trong bytecode hoặc có thể truy vấn qua reflection. Một đoạn Java viết đúng tên tham số trong source **chưa bảo đảm** sau khi build, đóng gói, tối ưu hóa hoặc publish, người dùng thực sự có thể lấy được tên đó từ file `.class` hoặc `.jar`.
+**Parameter metadata** is information about method/constructor parameters stored in bytecode or queried via reflection. Writing proper parameter names in Java source **does not guarantee** that after building, packaging, optimizing, or publishing, consumers can actually retrieve those names from `.class` or `.jar` files.
 
-Vì vậy, cách kiểm thử đáng tin không dừng ở việc nhìn vào code nguồn hoặc chạy một ví dụ trong IDE. Hãy **biên dịch thành artifact**, dùng đúng compiler flags, **đọc class file**, **chạy reflection trên chính artifact được phân phối**, rồi xác nhận các hợp đồng mà framework/thư viện thực sự cần.
+Therefore, reliable testing cannot stop at inspecting source code or running an example in an IDE. You must **compile into an artifact**, apply the right compiler flags, **inspect the class file**, **run reflection against the exact distributed artifact**, and verify the contracts that frameworks or libraries actually require.
 
-Ba lớp thông tin cần phân biệt:
+Three layers of information to distinguish:
 
-1. **Tên tham số**: `account`, `limit`, ... được lưu nhờ compiler option như `javac -parameters`, rồi được phản ánh qua `Parameter.getName()` và `isNamePresent()`.
-2. **Kiểu, số lượng và chữ ký tham số**: `String`, `int`, generic parameter types, varargs... được xác định theo method signature/descriptor và những class-file attributes liên quan. **Không cần `-parameters` để `getParameterTypes()` có kiểu cơ bản.**
-3. **Annotations trên parameter declaration hay type use**: ví dụ `@ParamTag` trên tham số và `@TypeUseTag` trên kiểu `String`. Việc reflection có đọc được hay không phụ thuộc **vị trí, retention và class-file metadata**; không đồng nhất với tính khả dụng của tên tham số.
+1. **Parameter names**: `account`, `limit`, ... saved by compiler options such as `javac -parameters`, and exposed via `Parameter.getName()` and `isNamePresent()`.
+2. **Parameter types, count, and signatures**: `String`, `int`, generic parameter types, varargs, etc., determined by method signatures/descriptors and related class-file attributes. **`-parameters` is not required for `getParameterTypes()` to report basic types.**
+3. **Annotations on parameter declarations vs. type uses**: for example, `@ParamTag` on a parameter and `@TypeUseTag` on the `String` type. Whether reflection can read them depends on **placement, retention, and class-file metadata**; this is independent of parameter name availability.
 
-Bài thuộc phần **Metadata tham số** trong Java 8. `-parameters`, `java.lang.reflect.Parameter`, `MethodParameters` và type-use annotations đã có từ Java 8 và vẫn áp dụng trong Java hiện đại. Ví dụ độc lập dùng **JDK 17+**, chạy với **hai JAR riêng biệt** để kiểm thử cả đường đúng và đường thiếu cấu hình.
+This lesson belongs to **Parameter Metadata** in Java 8. `-parameters`, `java.lang.reflect.Parameter`, `MethodParameters`, and type-use annotations have existed since Java 8 and still apply in modern Java. The standalone example uses **JDK 17+**, running with **two separate JARs** to test both the properly configured path and the misconfigured path.
 
-## 1. Định nghĩa “artifact thực tế” và mục tiêu kiểm thử
+## 1. Defining "Actual Artifact" and Testing Objectives
 
-Trong một dự án Java, “artifact” có thể là:
+In a Java project, an "artifact" may be:
 
-- Các file `.class` sau khi biên dịch.
-- JAR do Maven/Gradle hoặc lệnh `jar` tạo.
-- JAR/WAR đã được xử lý bằng shading, relocation, bytecode weaving, instrumentation, obfuscation hoặc công cụ đóng gói khác.
-- Output của module/library được phát hành lên repository, được một ứng dụng khác load bằng class loader.
+- Compiled `.class` files.
+- JARs produced by Maven, Gradle, or the `jar` tool.
+- JAR/WAR archives processed by shading, relocation, bytecode weaving, instrumentation, obfuscation, or other packaging tools.
+- Module/library outputs published to a repository and loaded by another application via a class loader.
 
-**Điểm kiểm tra đúng nhất là output được ứng dụng tiêu thụ hoặc sẽ được phát hành**, không chỉ output ở bước compile đầu tiên. Nếu pipeline có bước biến đổi bytecode, hãy kiểm lại sau bước biến đổi đó.
+**The right place to test is the output consumed by the application or ready for release**, not just the output of an initial compile step. If your pipeline transforms bytecode, re-verify after that transformation step.
 
-### Hợp đồng kiểm thử ví dụ
+### Example Test Contract
 
-Ta có method:
+Consider the method:
 
 ~~~java
 public static String normalize(
@@ -36,29 +36,29 @@ public static String normalize(
 }
 ~~~
 
-Test cần xác minh:
+Tests must verify:
 
-- Có **đúng 2 tham số**, theo thứ tự `String` rồi `int`.
-- Khi build với `-parameters`, `isNamePresent() == true` và tên lần lượt là `account`, `limit`.
-- Khi build không có `-parameters`, với fixture này `isNamePresent() == false`; `getName()` trả tên tổng hợp `arg0`, `arg1`.
-- `@ParamTag` có `RUNTIME` retention phải đọc được trên parameter tương ứng trong **cả hai build**.
-- `@ClassOnly` có `CLASS` retention không xuất hiện qua Java reflection thông thường, dù attribute được lưu trong class file.
-- `@TypeUseTag` trên kiểu `String` phải đọc qua **`getAnnotatedParameterTypes()`**, không nhầm với annotation trên declaration.
-- Method chạy đúng hành vi, và những assertion bị sai phải khiến tiến trình thất bại.
+- **Exactly 2 parameters**, in the order `String` then `int`.
+- When built with `-parameters`, `isNamePresent() == true` and the names are `account` and `limit`.
+- When built without `-parameters`, for this fixture `isNamePresent() == false`; `getName()` returns synthesized names `arg0`, `arg1`.
+- `@ParamTag` with `RUNTIME` retention must be readable on each corresponding parameter in **both builds**.
+- `@ClassOnly` with `CLASS` retention must not appear via standard Java reflection, even though its attribute is stored in the class file.
+- `@TypeUseTag` on the `String` type must be read via **`getAnnotatedParameterTypes()`**, not confused with a declaration annotation.
+- The method executes with correct behavior, and failing assertions must fail the run.
 
-Chính sách test phải cho phép phát hiện **mất metadata** dù hành vi nghiệp vụ của `normalize` vẫn đúng. Một chương trình cho kết quả nghiệp vụ đúng không tự chứng minh reflection metadata còn nguyên.
+The testing policy must catch **lost metadata** even when the business behavior of `normalize` stays correct. A program returning correct business output does not prove reflection metadata survived.
 
-## 2. Tên tham số nằm ở đâu?
+## 2. Where Are Parameter Names Stored?
 
-Từ Java 8, `javac -parameters` yêu cầu compiler tạo metadata tên tham số cho reflection:
+Since Java 8, `javac -parameters` instructs the compiler to emit parameter name metadata for reflection:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -parameters ArtifactParameterDemo.java
 ~~~
 
-Flag này làm tên tham số formal của methods/constructors được ghi vào **`MethodParameters` attribute** trong class file theo định dạng JVM.
+This flag writes formal parameter names of methods and constructors into the **`MethodParameters` attribute** in the class file per the JVM specification.
 
-Đối tượng Java reflection tương ứng:
+Corresponding Java reflection calls:
 
 ~~~java
 Method method = ArtifactParameterDemo.class
@@ -69,38 +69,38 @@ System.out.println(params[0].getName());
 System.out.println(params[0].isNamePresent());
 ~~~
 
-Đây là đoạn minh họa trong một method có xử lý `NoSuchMethodException`, với `import java.lang.reflect.*;` và class tương ứng có sẵn. `getDeclaredMethod` phải chọn **chính xác method và danh sách kiểu tham số**, chứ không chọn theo tên parameter.
+This is an illustrative snippet inside a method handling `NoSuchMethodException`, with `import java.lang.reflect.*;` and the corresponding class available. `getDeclaredMethod` must select **the exact method and parameter type list**, rather than selecting by parameter names.
 
-### `getName()` khác `isNamePresent()` như thế nào?
+### How Does `getName()` Differ from `isNamePresent()`?
 
-| Tình trạng class file | `isNamePresent()` | `getName()` |
+| Class-File State | `isNamePresent()` | `getName()` |
 | --- | --- | --- |
-| Có tên tham số phù hợp trong `MethodParameters` | `true` | Tên từ class file, ví dụ `account` |
-| Không có tên trong class file (fixture thường biên dịch không `-parameters`) | `false` | Tên tổng hợp dạng `argN`, ví dụ `arg0` |
+| Appropriate parameter names present in `MethodParameters` | `true` | Name from the class file, e.g., `account` |
+| Names absent from class file (regular fixture compiled without `-parameters`) | `false` | Synthesized name like `argN`, e.g., `arg0` |
 
-**Luôn kiểm tra `isNamePresent()` nếu hợp đồng thật sự cần tên gốc.** Chỉ xem `getName()` không đủ: chuỗi `arg0` trông giống tên, nhưng ở case này là fallback, không phải tên source do bạn thiết kế.
+**Always check `isNamePresent()` if your contract genuinely requires original names.** Checking `getName()` alone is insufficient: `arg0` looks like a name, yet here it is a fallback rather than your authored source name.
 
-Tên `arg0`, `arg1` thường gặp khi build không bật `-parameters`, nhưng đừng kết luận mọi compiler-generated parameter trong mọi loại constructor luôn tuân theo đúng trường hợp đơn giản ấy. `Parameter` còn có `isImplicit()`, `isSynthetic()`, `getModifiers()`, `isVarArgs()`; một số construct do compiler tạo có quy tắc đặc biệt.
+`arg0`, `arg1` commonly appear when building without `-parameters`, but do not assume every compiler-generated parameter in every constructor follows that simple pattern. `Parameter` also exposes `isImplicit()`, `isSynthetic()`, `getModifiers()`, and `isVarArgs()`; some compiler-generated constructs follow special rules.
 
-### `MethodParameters` khác `LocalVariableTable`
+### `MethodParameters` vs. `LocalVariableTable`
 
-Hai class-file attributes phục vụ mục đích khác nhau:
+Two class-file attributes serve different purposes:
 
-| Attribute | Khi nào thường xuất hiện? | Mục tiêu |
+| Attribute | When It Usually Appears | Purpose |
 | --- | --- | --- |
-| `MethodParameters` | `javac -parameters` cho source phù hợp | Tên và cờ của formal parameters để reflection `Parameter` dùng |
-| `LocalVariableTable` | Thông tin debug, ví dụ `-g`/`-g:vars` | Biến local, slot index và phạm vi bytecode phục vụ debug/tools |
-| `RuntimeVisibleParameterAnnotations` | Annotation khai báo trên tham số với retention `RUNTIME` | Reflection runtime thấy parameter declaration annotations |
-| `RuntimeInvisibleParameterAnnotations` | Annotation tham số với retention `CLASS` | Metadata trong class file, không hiện qua runtime reflection API thường dùng |
-| `RuntimeVisibleTypeAnnotations` | Type-use annotation với retention `RUNTIME` | Runtime metadata trên cách dùng kiểu, gồm parameter type tương ứng |
+| `MethodParameters` | `javac -parameters` for eligible source | Formal parameter names and flags for `Parameter` reflection |
+| `LocalVariableTable` | Debug info, e.g., `-g`/`-g:vars` | Local variables, slot indices, and bytecode ranges for debuggers/tools |
+| `RuntimeVisibleParameterAnnotations` | Parameter declaration annotations with `RUNTIME` retention | Exposes parameter declaration annotations to runtime reflection |
+| `RuntimeInvisibleParameterAnnotations` | Parameter annotations with `CLASS` retention | Metadata in the class file, hidden from standard runtime reflection APIs |
+| `RuntimeVisibleTypeAnnotations` | Type-use annotations with `RUNTIME` retention | Runtime metadata on type uses, including applicable parameter types |
 
-**Bật `-g` không tự thay thế `-parameters`.** Trong thí nghiệm ở phần 10, cả hai JAR đều được biên dịch có `-g`, nên đều có `LocalVariableTable`; nhưng chỉ JAR biên dịch với `-parameters` có `MethodParameters` cho method được kiểm thử, và chỉ JAR đó cho `isNamePresent() == true`.
+**Enabling `-g` does not replace `-parameters`.** In the Section 10 experiment, both JARs are compiled with `-g`, so both contain `LocalVariableTable`; however, only the JAR compiled with `-parameters` contains `MethodParameters` for the tested method, and only that JAR yields `isNamePresent() == true`.
 
-Một số framework có cơ chế fallback dựa trên bytecode debug trong những phiên bản/hệ sinh thái nhất định, nhưng đó là **hành vi công cụ cụ thể**, không phải bảo đảm từ `java.lang.reflect.Parameter`. Đối với API reflection chuẩn, hãy dựa trên `MethodParameters`/`isNamePresent()` và kiểm tra artifact.
+Some frameworks have fallback mechanisms based on debug bytecode in specific versions/ecosystems, but that is **tool-specific behavior**, not a guarantee of `java.lang.reflect.Parameter`. For standard reflection APIs, rely on `MethodParameters`/`isNamePresent()` and test the artifact.
 
-## 3. Annotation trên tham số không đồng nhất với tên tham số
+## 3. Parameter Annotations Are Independent of Parameter Names
 
-Xét hai annotation declaration:
+Consider two declaration annotations:
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -116,21 +116,21 @@ Xét hai annotation declaration:
 }
 ~~~
 
-`ParamTag` và `ClassOnly` cùng áp dụng cho parameter declaration. Nhưng:
+Both `ParamTag` and `ClassOnly` apply to parameter declarations. However:
 
-- `RUNTIME`: có thể truy vấn qua reflection trên `Parameter`/`Executable`.
-- `CLASS`: compiler lưu metadata trong class file, nhưng Java runtime reflection thông thường không trả annotation đó.
-- `SOURCE`: chỉ phục vụ quá trình xử lý source, không được giữ trong class file theo cách của `CLASS`/`RUNTIME`.
+- `RUNTIME`: queryable via reflection on `Parameter`/`Executable`.
+- `CLASS`: stored by the compiler in the class file, yet omitted from standard Java runtime reflection.
+- `SOURCE`: used only during source processing, not retained in the class file like `CLASS`/`RUNTIME`.
 
-Các annotation này **không bắt buộc** compiler lưu tên tham số `account`. Vì vậy:
-- JAR **có annotation RUNTIME nhưng không có `-parameters`** vẫn đọc được `@ParamTag("account")` qua reflection, nhưng `getName()` trả `arg0`.
-- JAR **có `-parameters` nhưng annotation chỉ `CLASS`** vẫn giữ tên `account`, nhưng `getAnnotation(ClassOnly.class)` trả `null`.
+These annotations **do not force** the compiler to store the parameter name `account`. Therefore:
+- A JAR **with `RUNTIME` annotations and without `-parameters`** still exposes `@ParamTag("account")` via reflection, while `getName()` returns `arg0`.
+- A JAR **with `-parameters` and a `CLASS`-only annotation** retains the name `account`, while `getAnnotation(ClassOnly.class)` returns `null`.
 
-Đừng kết luận metadata **toàn bộ bị mất** chỉ vì một trong hai phép kiểm tra không đạt. Cần nhìn đúng attribute tương ứng.
+Do not conclude that **all** metadata was lost just because one check fails. Inspect the corresponding attribute.
 
-### `Parameter.getAnnotation` và `Executable.getParameterAnnotations`
+### `Parameter.getAnnotation` and `Executable.getParameterAnnotations`
 
-Hai lối lấy metadata tham số tương ứng:
+Two ways to read parameter metadata:
 
 ~~~java
 Parameter[] p = method.getParameters();
@@ -140,15 +140,15 @@ Annotation[][] perParameter = method.getParameterAnnotations();
 Annotation[] forFirstParameter = perParameter[0];
 ~~~
 
-Đoạn minh họa giả định `method` đã được lấy đúng bằng reflection. `getParameterAnnotations()` cho mảng ngoài theo **thứ tự tham số**, mảng trong chứa các annotation runtime-visible liên quan từng tham số. Nếu chỉ cần một annotation type, `Parameter.getAnnotation(...)` thường rõ hơn.
+This illustrative snippet assumes `method` was already retrieved via reflection. `getParameterAnnotations()` has an outer array in **parameter order**, with inner arrays containing runtime-visible annotations for each parameter. If you need only a single annotation type, `Parameter.getAnnotation(...)` is usually clearer.
 
-Một method không có parameter thì `getParameters().length == 0`. Đừng truy cập `[0]` mà không xác nhận số lượng hoặc chọn đúng method overload.
+A zero-parameter method has `getParameters().length == 0`. Do not access `[0]` without confirming parameter count or selecting the right overload.
 
-## 4. Type-use annotation ở parameter type: đường đọc khác
+## 4. Type-Use Annotations on Parameter Types: A Different Retrieval Path
 
-Java 8 bổ sung type annotations. Annotation có `@Target(ElementType.TYPE_USE)` có thể gắn vào **kiểu của tham số**, không nhất thiết là annotation của **parameter declaration**.
+Java 8 introduced type annotations. Annotations with `@Target(ElementType.TYPE_USE)` can attach to the **type of a parameter**, rather than only to the **parameter declaration**.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -156,37 +156,37 @@ Ví dụ:
 @interface TypeUseTag {}
 ~~~
 
-Dùng:
+Usage:
 
 ~~~java
 public static void print(@TypeUseTag String text) { }
 ~~~
 
-Đây là các khai báo minh họa trong ngữ cảnh class phù hợp. Để đọc metadata trên type use:
+These are illustrative declarations inside a suitable class context. To read metadata on the type use:
 
 ~~~java
 AnnotatedType[] types = method.getAnnotatedParameterTypes();
 boolean tagged = types[0].isAnnotationPresent(TypeUseTag.class);
 ~~~
 
-Không nên thay bằng:
+Do not replace this with:
 
 ~~~java
 boolean tagged = method.getParameters()[0]
         .isAnnotationPresent(TypeUseTag.class);
 ~~~
 
-rồi mặc định phải trả `true`. Với annotation **chỉ target TYPE_USE**, vị trí metadata nằm trên type-use; một truy vấn parameter declaration annotation không phải API phù hợp.
+and expect it to return `true`. For annotations **targeting only `TYPE_USE`**, the metadata sits on the type use; querying parameter declaration annotations is the wrong API.
 
-Đọc đúng bằng `AnnotatedType` còn quan trọng hơn với generic:
+Reading via `AnnotatedType` matters even more with generics:
 
 ~~~java
 void accept(List<@TypeUseTag String> values) { }
 ~~~
 
-Nếu reflection cần annotation trên **type argument `String`**, phải truy vấn cấu trúc `AnnotatedParameterizedType`, không chỉ hỏi `getAnnotatedParameterTypes()[0].getAnnotations()` về annotation của chính outer list type.
+If reflection needs the annotation on the **type argument `String`**, query the `AnnotatedParameterizedType` structure rather than asking `getAnnotatedParameterTypes()[0].getAnnotations()` only for annotations on the outer list type itself.
 
-Ví dụ mô hình:
+Model example:
 
 ~~~java
 AnnotatedParameterizedType listType =
@@ -196,11 +196,11 @@ AnnotatedType elementType =
 boolean elementMarked = elementType.isAnnotationPresent(TypeUseTag.class);
 ~~~
 
-Đây là đoạn minh họa phụ thuộc việc `method` thực sự nhận `List<@TypeUseTag String>`, có retention `RUNTIME` và được build/đọc đúng. Đừng cast một `AnnotatedType` bất kỳ thành `AnnotatedParameterizedType` khi signature không phù hợp.
+This illustrative snippet depends on `method` actually accepting `List<@TypeUseTag String>`, having `RUNTIME` retention, and being built and read properly. Do not cast an arbitrary `AnnotatedType` to `AnnotatedParameterizedType` unless the signature matches.
 
-## 5. Kiểm thử artifact, không chỉ source hoặc output IDE
+## 5. Testing Artifacts, Not Just Source or IDE Output
 
-Một quy trình tối thiểu có thể tái lập:
+A minimal reproducible workflow:
 
 ~~~text
 ArtifactParameterDemo.java
@@ -222,44 +222,44 @@ ArtifactParameterDemo.java
                             javap -v + java -cp jar
 ~~~
 
-Hai nhánh lấy **cùng một source**, khác nhau ở một compiler option. Tạo hai JAR riêng để tránh class output cũ hoặc classpath IDE gây sai lệch kết quả.
+Both branches start from **the exact same source**, differing by one compiler option. Building two separate JARs prevents stale class output or IDE classpaths from skewing results.
 
-Mục tiêu của negative-control build **không có `-parameters`** không phải để khuyến nghị phát hành artifact thiếu metadata. Nó giúp chứng minh **bộ test thật sự phát hiện** khác biệt mà bài muốn kiểm tra. Nếu cả hai nhánh đều trả `isNamePresent() == true` do bạn vô tình test file khác, đó là dấu hiệu classpath/cache/build chưa được kiểm soát.
+The purpose of the negative-control build **without `-parameters`** is not to recommend shipping artifacts without metadata. It proves **your test suite actually detects** the difference being verified. If both branches return `isNamePresent() == true` because you accidentally tested another file, your classpath, cache, or build is uncontrolled.
 
-### Đường kiểm tra 1: reflection
+### Verification Path 1: Reflection
 
-Dùng `java -cp with-parameters.jar ArtifactParameterDemo true` để load class từ JAR được thử. Chương trình tự kiểm tra `isNamePresent`, tên, kiểu, annotation và behavior. Chạy lại JAR không `-parameters` với `false` để xác nhận fallback.
+Run `java -cp with-parameters.jar ArtifactParameterDemo true` to load the class from the target JAR. The program self-verifies `isNamePresent`, names, types, annotations, and behavior. Run the JAR without `-parameters` passing `false` to verify the fallback.
 
-### Đường kiểm tra 2: class-file inspection
+### Verification Path 2: Class-File Inspection
 
-Dùng:
+Run:
 
 ~~~bash
 javap -v -classpath with-parameters.jar ArtifactParameterDemo
 javap -v -classpath without-parameters.jar ArtifactParameterDemo
 ~~~
 
-Tìm các attribute:
+Look for these attributes:
 
-- `MethodParameters` trong method signature thuộc class có `-parameters`.
-- `RuntimeVisibleParameterAnnotations` cho `@ParamTag`.
-- `RuntimeInvisibleParameterAnnotations` cho `@ClassOnly`.
-- `RuntimeVisibleTypeAnnotations` cho `@TypeUseTag`.
-- `LocalVariableTable` do `-g` trong cả hai nhánh của ví dụ.
+- `MethodParameters` on the method signature in the class compiled with `-parameters`.
+- `RuntimeVisibleParameterAnnotations` for `@ParamTag`.
+- `RuntimeInvisibleParameterAnnotations` for `@ClassOnly`.
+- `RuntimeVisibleTypeAnnotations` for `@TypeUseTag`.
+- `LocalVariableTable` from `-g` in both branches of the example.
 
-`javap -v` hiển thị **class file** được load từ classpath chỉ định, không đòi IDE. Khi có nhiều module/JAR chứa cùng FQCN, hãy chắc chắn đường dẫn trỏ đúng artifact.
+`javap -v` displays the **class file** loaded from the specified classpath, without requiring an IDE. When multiple modules or JARs contain the same FQCN, ensure the path points to the right artifact.
 
-**Đừng phụ thuộc vào số constant-pool entry, bytecode offset hoặc thứ tự các phần không liên quan** vì chúng có thể thay đổi theo compiler/toolchain. Test hợp đồng metadata ở cấp reflection hoặc classfile attribute phù hợp, không snapshot toàn bộ output `javap` theo từng dòng.
+**Do not depend on constant-pool entry numbers, bytecode offsets, or unrelated section ordering**, as those can vary across compilers and toolchains. Test the metadata contract at the reflection or class-file attribute level, rather than snapshotting the full `javap` output line by line.
 
-## 6. Thiết kế assertions để phát hiện mất tên trong artifact
+## 6. Designing Assertions to Catch Missing Names in Artifacts
 
-Không nên chỉ viết:
+Do not stop at writing:
 
 ~~~java
 System.out.println(method.getParameters()[0].getName());
 ~~~
 
-Dòng trên chỉ cung cấp quan sát; nếu metadata sai thì build vẫn có thể thành công. Nên dùng điều kiện thất bại rõ ràng:
+That line only prints an observation; if metadata is wrong, the build can still succeed. Use explicit failure conditions:
 
 ~~~java
 static void check(boolean condition, String message) {
@@ -267,7 +267,7 @@ static void check(boolean condition, String message) {
 }
 ~~~
 
-Và trong test:
+And in the test:
 
 ~~~java
 Parameter[] params = method.getParameters();
@@ -282,24 +282,24 @@ check(label != null && "account".equals(label.value()),
       "missing runtime annotation");
 ~~~
 
-Các đoạn này là **mã minh họa**, không tự chạy riêng; chương trình đầy đủ có hàm `check` và đúng method `normalize`.
+These snippets are **illustrative code** and do not run standalone; the full program includes `check` and the `normalize` method.
 
-Không dùng `assert condition;` như cơ chế duy nhất nếu không kiểm soát JVM option `-ea`: Java assertions có thể bị tắt mặc định. `throw new AssertionError(...)` chạy độc lập với cờ đó; framework JUnit thì dùng các assertion methods của test engine.
+Do not rely solely on `assert condition;` unless you control the `-ea` JVM option: Java assertions are disabled by default. `throw new AssertionError(...)` runs regardless of that flag; in JUnit, use the test engine's assertion methods.
 
-### Khi kiểm thử tên tham số “không có”
+### When Testing "Missing" Parameter Names
 
-Case không `-parameters` nên xác nhận **`!isNamePresent()`**, không chỉ xác nhận `getName().equals("arg0")`, vì mục tiêu là test flag thực sự mô tả classfile:
+The without-`-parameters` case should verify **`!isNamePresent()`**, not merely `getName().equals("arg0")`, because the goal is testing whether the flag actually altered the class file:
 
 ~~~java
 check(!params[0].isNamePresent(), "should not have real name");
 check("arg0".equals(params[0].getName()), "unexpected fallback");
 ~~~
 
-Đây là kỳ vọng **của fixture đơn giản này** với `javac`, không phải kết luận mọi class sinh ra bởi mọi compiler đều thiếu tên nếu không có đúng flag.
+This is the expected outcome **for this simple fixture** with `javac`, not a claim that every class emitted by every compiler lacks names without that exact flag.
 
-## 7. Trường hợp constructor, synthetic và implicit parameters
+## 7. Constructors, Synthetic, and Implicit Parameters
 
-`Method` và `Constructor` đều kế thừa `java.lang.reflect.Executable`; các API `getParameters()`, `getParameterTypes()` và `getAnnotatedParameterTypes()` áp dụng cho cả hai.
+`Method` and `Constructor` both extend `java.lang.reflect.Executable`; `getParameters()`, `getParameterTypes()`, and `getAnnotatedParameterTypes()` apply to both.
 
 ~~~java
 Constructor<Order> ctor =
@@ -307,22 +307,22 @@ Constructor<Order> ctor =
 Parameter[] ctorParams = ctor.getParameters();
 ~~~
 
-Đây là snippet minh họa khi `Order(String,int)` có thật và đã import reflection. Một bộ test metadata đầy đủ cho framework khởi tạo object phải đọc **constructor được dùng thật**, không chỉ method business.
+This is an illustrative snippet assuming `Order(String,int)` exists and reflection classes are imported. A thorough metadata test suite for an object-instantiating framework must inspect **the actual constructors used**, not just business methods.
 
-Một số loại class có tham số compiler thêm vào:
-- Non-static inner class có thể chứa tham chiếu đến enclosing instance.
-- Enum constructors có tham số do compiler/JVM quy định.
-- Một số constructs/desugaring sinh tham số mà source không viết trực tiếp.
+Some class kinds carry compiler-added parameters:
+- Non-static inner classes may include a reference to the enclosing instance.
+- Enum constructors have compiler/JVM-mandated parameters.
+- Certain constructs/desugaring emit parameters not written directly in source.
 
-`Parameter.isImplicit()` và `isSynthetic()` giúp nhận diện các trường hợp nhất định; `isVarArgs()` cho biết parameter là biến-đối-số. **Không tự giả định số tham số reflection đúng bằng số tên xuất hiện trong source** đối với các constructs này.
+`Parameter.isImplicit()` and `isSynthetic()` help identify specific cases; `isVarArgs()` indicates a variable-argument parameter. **Do not automatically assume the reflected parameter count matches the number of names written in source** for these constructs.
 
-Đối với **record canonical constructor** (records được giới thiệu ở Java 16), tên component và constructor có những quy tắc classfile/compiler riêng. Đừng đem kết quả một constructor record để chứng minh rằng mọi ordinary method đều giữ tên tham số mà không cần `-parameters`; hãy kiểm thử đúng loại artifact và JDK target.
+For a **record canonical constructor** (records were introduced in Java 16), component names and constructors follow their own class-file/compiler rules. Do not use a record constructor's results to prove that ordinary methods retain parameter names without `-parameters`; test the exact artifact kind and JDK target.
 
-Nếu framework tìm tham số theo tên, hãy thiết kế test cho chính kind của method/constructor mà framework sử dụng: public constructor, declared constructor, generated proxy method, overloaded method hoặc method được transform sau build.
+If a framework matches parameters by name, write tests for the exact kinds of methods/constructors it uses: public constructors, declared constructors, generated proxy methods, overloaded methods, or post-build transformed methods.
 
-## 8. Metadata tồn tại không có nghĩa giá trị runtime hợp lệ
+## 8. Metadata Existing Does Not Mean Runtime Values Are Valid
 
-Annotation `@ParamTag("account")` chỉ nói metadata có nhãn `account`. Nó không chứng minh tham số String **không null** hoặc **đã qua validation**.
+The annotation `@ParamTag("account")` only states that metadata carries the label `"account"`. It does not prove the `String` parameter is **non-null** or **validated**.
 
 ~~~java
 public static String normalize(String account, int limit) {
@@ -331,17 +331,17 @@ public static String normalize(String account, int limit) {
 }
 ~~~
 
-Đây là logic minh họa: nếu `account == null` hoặc `limit < 0`, chương trình có thể gặp exception; metadata tồn tại không tự sửa được hành vi. Trong ứng dụng thực, nên kiểm tra yêu cầu đầu vào, đặc biệt ở trust boundary.
+This is illustrative logic: if `account == null` or `limit < 0`, the program can throw an exception; existing metadata cannot fix behavior on its own. In real applications, validate input requirements, especially at trust boundaries.
 
-Tương tự, `@Retention(RUNTIME)` giúp reflection thấy annotation; không có nghĩa annotation tự động thực thi authorization, serialization policy, validation hoặc dependency injection. Framework muốn dựa vào metadata thì phải **đọc, diễn giải, và xử lý theo hợp đồng riêng**.
+Likewise, `@Retention(RUNTIME)` makes an annotation visible to reflection; it does not automatically enforce authorization, serialization policies, validation, or dependency injection. A framework using metadata must **read, interpret, and enforce it under an explicit contract**.
 
-### Rủi ro thông tin nhạy cảm trong tên tham số
+### Risks of Sensitive Information in Parameter Names
 
-Nếu tên parameter chứa ngữ nghĩa nhạy cảm, `-parameters` làm chúng có thể truy vấn từ artifact. Điều này không trực tiếp tiết lộ giá trị bí mật của runtime, nhưng tên tham số là **thông tin cấu trúc API** có thể bị người khác xem. Cân nhắc chính sách phân phối code và tên method/parameter; đừng để giá trị bí mật trong source, annotation values hoặc artifact.
+If parameter names carry sensitive semantics, `-parameters` exposes them for querying from the artifact. While this does not directly leak runtime secret values, parameter names are **API structural information** anyone can inspect. Review code-distribution policies for method and parameter names; never put secrets in source code, annotation values, or artifacts.
 
-## 9. Cách chạy hai artifact mà không dùng dependency bên ngoài
+## 9. Running Both Artifacts Without External Dependencies
 
-Bộ kiểm thử tối thiểu ở mục 10 gồm một tệp `ArtifactParameterDemo.java`. Ta biên dịch hai lần ra **hai thư mục khác nhau**, sau đó tạo hai JAR. Phần dưới là lệnh cho shell POSIX (Linux/macOS, hoặc Git Bash):
+The minimal test suite in Section 10 consists of a single file `ArtifactParameterDemo.java`. We compile it twice into **two separate directories**, then build two JARs. Below are commands for a POSIX shell (Linux/macOS, or Git Bash):
 
 ~~~bash
 mkdir -p out/with out/without
@@ -361,21 +361,21 @@ javap -v -classpath with-parameters.jar ArtifactParameterDemo
 javap -v -classpath without-parameters.jar ArtifactParameterDemo
 ~~~
 
-Từng `javac` nên trả exit code 0, lệnh `jar` tạo output dự kiến, hai lệnh `java` phải in **`checks=PASS`**. Các lệnh giả định máy có **JDK 17+**, đã đặt đúng `PATH`, đang đứng tại thư mục có file source, thư mục out/with và out/without chưa chứa class file cũ gây nhiễu. Trong CI nên xóa output directory trước mỗi build.
+Each `javac` invocation should return exit code 0, `jar` should produce the expected archives, and both `java` invocations must print **`checks=PASS`**. These commands assume **JDK 17+**, `PATH` configured, running from the directory containing the source file, and clean `out/with` and `out/without` directories free of stale class files. In CI, wipe output directories before each build.
 
-**Không dùng chung thư mục output cho hai build** rồi kiểm tra theo classpath mơ hồ. Nếu class cũ còn tồn tại, test có thể “đạt” dù không kiểm tra artifact vừa tạo.
+**Never share one output directory between two builds** and test with an ambiguous classpath. If stale classes linger, tests can "pass" without actually checking the newly built artifact.
 
-### Cấu hình Java 8 thuần có thể thực hiện không?
+### Can This Be Done in Pure Java 8?
 
-Có. `-parameters`, `Parameter` reflection, `TYPE_USE`, `RUNTIME` và `CLASS` retention đều có từ Java 8. **Ví dụ runnable cụ thể** dùng `String.strip()` (Java 11+) và `jar --create` cú pháp hiện đại, nên hướng dẫn ở đây chọn JDK 17. Nếu dự án cố định Java 8, đổi logic `strip()` thành API phù hợp target và sử dụng cú pháp `jar` mà toolchain Java 8 hỗ trợ; giữ nguyên nguyên tắc metadata/reflect.
+Yes. `-parameters`, `Parameter` reflection, `TYPE_USE`, `RUNTIME`, and `CLASS` retention all exist since Java 8. Because the **concrete runnable example** uses `String.strip()` (Java 11+) and modern `jar --create` syntax, this guide targets JDK 17. If your project targets Java 8, replace `strip()` with a Java 8-compatible API and use the `jar` flags supported by your Java 8 toolchain; the metadata and reflection principles remain unchanged.
 
-Đừng dùng `--release 17` với JDK 8: `--release` được giới thiệu sau Java 8. Để kiểm chứng đúng API target, build bằng JDK phù hợp hoặc dùng `--release <target>` được JDK hiện tại hỗ trợ.
+Do not pass `--release 17` to JDK 8: `--release` was introduced after Java 8. To verify the right target APIs, build with the appropriate JDK or pass a `--release <target>` supported by your current JDK.
 
-## 10. Chương trình Java 17 độc lập, kiểm tra từ JAR
+## 10. Standalone Java 17 Program Tested from a JAR
 
-Đoạn dưới là **một tệp đầy đủ**: có method, annotation declarations, annotation trên parameter và type use, reflection, assertions và kết quả. Chạy đúng hai JAR sẽ kiểm tra trực tiếp metadata được phân phối thay vì suy luận từ source.
+Below is **one complete file** containing the method, annotation declarations, parameter and type-use annotations, reflection checks, assertions, and output. Running both JARs tests the distributed metadata directly instead of guessing from source.
 
-Lưu thành **ArtifactParameterDemo.java**:
+Save as **`ArtifactParameterDemo.java`**:
 
 ~~~java
 import java.lang.annotation.*;
@@ -449,7 +449,7 @@ public class ArtifactParameterDemo {
 }
 ~~~
 
-Với JAR **có `-parameters`**, stdout đã được kiểm thử thực tế:
+With the JAR **compiled with `-parameters`**, verified stdout:
 
 ~~~text
 namesPresent=true
@@ -462,7 +462,7 @@ behavior=JAVA
 checks=PASS
 ~~~
 
-Với JAR **không có `-parameters` nhưng vẫn có `-g`**, stdout đã được kiểm thử thực tế:
+With the JAR **compiled without `-parameters`, still with `-g`**, verified stdout:
 
 ~~~text
 namesPresent=false
@@ -475,58 +475,58 @@ behavior=JAVA
 checks=PASS
 ~~~
 
-Các dòng này là kết quả của **hai lần compile riêng, tạo hai JAR riêng và chạy `java -cp` trực tiếp trên mỗi JAR**. `checks=PASS` được in sau khi toàn bộ điều kiện assertion thành công. Nếu thiếu annotation, sai tên, sai số lượng/kiểu hoặc sai hành vi, chương trình ném `AssertionError` và không đến dòng cuối.
+These lines are the result of **two separate compilations, packaging two separate JARs, and running `java -cp` directly on each JAR**. `checks=PASS` is printed only after every assertion succeeds. If an annotation is missing, a name is wrong, counts/types mismatch, or behavior fails, the program throws `AssertionError` and never reaches the last line.
 
-### Đọc kết quả và xác định đúng gốc lỗi
+### Reading Results and Pinpointing the Root Cause
 
-- `namesPresent=true` và `names=account,limit`: artifact với `-parameters` có metadata tên cần cho reflection.
-- `namesPresent=false` và `names=arg0,arg1`: build thiếu `-parameters` tạo fallback synthetic names của API reflection cho fixture.
-- `types=String,int` ở **cả hai**: generic/static type information cơ bản của method không phụ thuộc vào việc lưu tên formal parameter.
-- `annotations=account,limit` ở **cả hai**: runtime-visible annotations vẫn được đọc dù không có tên gốc.
-- `classOnlyVisible=false` ở **cả hai**: `@ClassOnly` có retention `CLASS`, không phản chiếu runtime, nhưng có thể kiểm tra trong class file.
-- `typeUseVisible=true` ở **cả hai**: `@TypeUseTag` được lưu trên parameter **type use**, đọc bằng `AnnotatedType`.
-- `behavior=JAVA`: method vẫn hoạt động độc lập với sự hiện diện của metadata tên.
-- `checks=PASS` xác nhận toàn bộ hợp đồng đã được kiểm tra, không phải chỉ in output quan sát.
+- `namesPresent=true` and `names=account,limit`: the `-parameters` artifact contains the name metadata needed by reflection.
+- `namesPresent=false` and `names=arg0,arg1`: the build without `-parameters` produces the reflection API's synthesized fallback names for this fixture.
+- `types=String,int` in **both**: basic static/generic type information of the method does not depend on storing formal parameter names.
+- `annotations=account,limit` in **both**: runtime-visible annotations remain readable even without original names.
+- `classOnlyVisible=false` in **both**: `@ClassOnly` has `CLASS` retention, invisible to runtime reflection, yet inspectable in the class file.
+- `typeUseVisible=true` in **both**: `@TypeUseTag` is stored on the parameter **type use** and read via `AnnotatedType`.
+- `behavior=JAVA`: the method operates identically regardless of name metadata presence.
+- `checks=PASS` confirms the entire contract was verified, not merely printed for visual inspection.
 
-## 11. Kết quả `javap -v` đối chiếu hai JAR
+## 11. `javap -v` Comparison Between Both JARs
 
-Cùng hai JAR ấy, `javap -v` cho những nhận định đã xác minh sau:
+On those same two JARs, `javap -v` yields the following verified observations:
 
-| Quan sát trên `ArtifactParameterDemo` | Với `-g -parameters` | Với `-g`, không `-parameters` |
+| Observation on `ArtifactParameterDemo` | With `-g -parameters` | With `-g`, without `-parameters` |
 | --- | --- | --- |
-| `MethodParameters` attribute cho method `normalize` | Có | Không |
-| `LocalVariableTable` (debug local variables) | Có | Có |
-| `RuntimeVisibleParameterAnnotations` | Có | Có |
-| `RuntimeInvisibleParameterAnnotations` | Có | Có |
-| `RuntimeVisibleTypeAnnotations` | Có | Có |
-| `Parameter.isNamePresent` trên `normalize` | `true` | `false` |
+| `MethodParameters` attribute on method `normalize` | Present | Absent |
+| `LocalVariableTable` (debug local variables) | Present | Present |
+| `RuntimeVisibleParameterAnnotations` | Present | Present |
+| `RuntimeInvisibleParameterAnnotations` | Present | Present |
+| `RuntimeVisibleTypeAnnotations` | Present | Present |
+| `Parameter.isNamePresent` on `normalize` | `true` | `false` |
 | `Parameter.getName` | `account, limit` | `arg0, arg1` |
 
-**Chú ý:** một classfile có thể có nhiều methods và attributes; khi kiểm tra `javap` trên class lớn, cần xác nhận attribute thuộc **đúng method được test**, không chỉ thấy chuỗi `MethodParameters` xuất hiện đâu đó trong constant pool. Với fixture này, kiểm tra source, method reflection và classfile cho kết quả thống nhất.
+**Note:** a class file can contain many methods and attributes; when checking `javap` on large classes, verify the attribute belongs to **the exact method under test**, rather than merely seeing the string `MethodParameters` somewhere in the constant pool. In this fixture, source, method reflection, and class-file checks agree.
 
-Với JAR được đóng gói thông thường bằng `jar --create`, các `.class` được lưu vào JAR và metadata vẫn như đã biên dịch. Nếu đi qua **obfuscator, bytecode transformer, instrumentation agent hoặc bước repackaging** có sửa classfile, hãy làm lại cả hai loại kiểm tra trên **artifact cuối cùng**. Không mặc định tất cả công cụ đều bảo toàn `MethodParameters` hoặc annotation attributes.
+When a JAR is packaged normally with `jar --create`, `.class` files are stored as compiled and metadata stays intact. If the artifact passes through an **obfuscator, bytecode transformer, instrumentation agent, or repackaging step** that modifies class files, rerun both checks on the **final artifact**. Never assume every tool preserves `MethodParameters` or annotation attributes.
 
-### Kiểm tra thành phần JAR
+### Inspecting JAR Contents
 
 ~~~bash
 jar tf with-parameters.jar
 ~~~
 
-Fixture có các entries:
+The fixture contains these entries:
 - `ArtifactParameterDemo.class`.
 - `ArtifactParameterDemo$ParamTag.class`.
 - `ArtifactParameterDemo$ClassOnly.class`.
 - `ArtifactParameterDemo$TypeUseTag.class`.
 
-Đây là những lớp/annotation nested do compiler tạo. Nếu thiếu một annotation type nhưng classfile còn tham chiếu đến annotation đó, việc phản chiếu và framework có thể gặp vấn đề do classpath thiếu dependency. Vì vậy **kiểm tra JAR entries và chạy từ đúng artifact** đều quan trọng.
+These are nested classes and annotations generated by the compiler. If an annotation type is missing while the class file still references it, reflection and frameworks can fail due to missing classpath dependencies. Thus, **checking JAR entries and running from the exact artifact** both matter.
 
-## 12. Kiểm thử artifact trong Maven/Gradle/CI
+## 12. Testing Artifacts in Maven, Gradle, and CI
 
-Khi build dùng Maven hoặc Gradle, compiler flags phải được cấu hình ở **đúng module/source set**, nhất là module chứa các API mà framework phản chiếu.
+When building with Maven or Gradle, compiler flags must be configured on the **right module and source set**, especially modules declaring APIs reflected by frameworks.
 
 ### Maven Compiler Plugin
 
-Ví dụ cấu hình theo cách hiện hành:
+Modern configuration example:
 
 ~~~xml
 <plugin>
@@ -539,11 +539,11 @@ Ví dụ cấu hình theo cách hiện hành:
 </plugin>
 ~~~
 
-Đoạn này là **fragment trong `pom.xml`**, không phải POM độc lập; plugin version nên được quản lý/pin theo chính sách dự án. `<parameters>true</parameters>` yêu cầu plugin truyền `-parameters` cho compiler phù hợp.
+This is a **fragment inside `pom.xml`**, not a standalone POM; the plugin version should be managed/pinned per project policy. `<parameters>true</parameters>` instructs the plugin to pass `-parameters` to the compiler.
 
-### Gradle Java plugin
+### Gradle Java Plugin
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -551,135 +551,135 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Đây là **fragment Gradle build script**; cần `JavaCompile` thuộc Java plugin, toolchain phù hợp và version Gradle đang dùng. Để tương thích với cấu hình dự án phức tạp, đảm bảo flag áp dụng cho **mọi task compile cần thiết**, không chỉ compile ở module test.
+This is a **Gradle build script fragment**; it requires `JavaCompile` from the Java plugin, an appropriate toolchain, and a compatible Gradle version. For complex multi-project builds, ensure the flag applies to **all necessary compile tasks**, not just test compilation.
 
-### Pipeline CI nên kiểm tra gì?
+### What Should the CI Pipeline Verify?
 
-1. Build sạch từ commit/phiên bản nguồn tương ứng.
-2. Khóa JDK/toolchain, dependency versions và cấu hình `-parameters`.
-3. Chạy unit tests trên class được biên dịch.
-4. Package artifact bằng công cụ phát hành thật.
-5. **Chạy artifact metadata verification** trên JAR/WAR/output sau packaging.
-6. Kiểm tra classpath không có bản cũ của cùng class.
-7. Nếu có shading/obfuscation, thực hiện kiểm tra **sau** bước đó.
-8. Fail pipeline khi `isNamePresent()`/tên/annotations/parameter count sai.
-9. Lưu version/checksum artifact dùng trong test để truy vết.
-10. Không rút gọn bài test thành “code compile thành công” vì compiler có thể bỏ metadata dù logic hợp lệ.
+1. Clean build from the corresponding commit/source version.
+2. Pin JDK/toolchain, dependency versions, and `-parameters` configuration.
+3. Run unit tests on compiled classes.
+4. Package the artifact using the real release tool.
+5. **Run artifact metadata verification** on the packaged JAR/WAR/output.
+6. Verify the classpath has no stale copies of the same class.
+7. If shading or obfuscation runs, execute verification **after** that step.
+8. Fail the pipeline if `isNamePresent()`, names, annotations, or parameter counts mismatch.
+9. Record the tested artifact version/checksum for traceability.
+10. Never reduce tests to "the code compiles", as the compiler can omit metadata while logic remains valid.
 
-Một **negative control** với build không `-parameters` có ích trong bài thực hành, nhưng CI sản phẩm không nhất thiết phải build hai bản mỗi lần nếu pipeline đã chứng minh được bộ test nhạy với việc mất metadata. Vẫn nên có test artifact cuối khẳng định hợp đồng “tên thật phải hiện diện”.
+A **negative control** built without `-parameters` is valuable in practice exercises, whereas production CI does not necessarily need to build twice every run once the test suite is proven sensitive to lost metadata. Still, keep a final-artifact test asserting the contract that "real names must be present".
 
-## 13. Những trường hợp dễ kiểm sai ngoài thực tế
+## 13. Real-World Testing Pitfalls That Mislead
 
-| Sai lầm | Vì sao test có thể đánh lừa | Cách phòng tránh |
+| Mistake | Why the Test Can Mislead You | How to Avoid It |
 | --- | --- | --- |
-| Chỉ nhìn chữ ký trong source | Source có tên nhưng classfile có thể không lưu tên | Test `Parameter.isNamePresent` trên artifact |
-| Chỉ test classes trong IDE | IDE classpath có thể dùng output khác publish | Chạy `java -cp final.jar` |
-| Tưởng `-g` tương đương `-parameters` | `LocalVariableTable` không phải `MethodParameters` | Kiểm tra đúng classfile attribute |
-| Tưởng `getName()` luôn là tên source | Có fallback `arg0`, `arg1` | Kiểm tra `isNamePresent()` và tên kỳ vọng |
-| Test tên tham số mà không test annotation | Hai nguồn metadata độc lập | Assert cả name và retention-visible annotation |
-| Thấy `@ClassOnly` trong source rồi dùng reflection đòi thấy | `CLASS` retention không hiện qua runtime reflection | Dùng `javap -v` hoặc classfile tooling |
-| Đọc `@TypeUseTag` bằng `Parameter.getAnnotation` | Annotation nằm ở type use | Dùng `getAnnotatedParameterTypes()` |
-| Chọn nhầm method overload | Truy vấn method theo sai parameter types | Dùng `getDeclaredMethod(name, types...)` |
-| Khẳng định classfile attribute chỉ bằng grep constant pool | Có thể trùng chuỗi ở vùng không liên quan | Đọc block `javap` của method cụ thể |
-| Package JAR rồi chỉ test class directory | Không xác minh artifact thực tế | Load class trực tiếp từ JAR |
-| Có hai version cùng FQCN trên classpath | Class loader chọn bản không mong muốn | Classpath tường minh, kiểm tra code source nếu cần |
-| Bị obfuscation đổi tên/drop attributes | Reflection contract bị phá | Giữ metadata cần thiết bằng tool-specific rules và test sau transform |
-| Dùng sample record constructor để chứng minh ordinary methods | Một số compiler rules đặc biệt | Test chính method/constructor framework cần |
-| Chỉ assert `params.length == 2` | Tên/annotation có thể mất mà length vẫn đúng | Assert đa chiều metadata |
-| Dùng `assert` không bật `-ea` | Assertion có thể không chạy | Dùng `AssertionError` tường minh/JUnit |
-| Chỉ test runtime return value | Business behavior vẫn đúng dù metadata mất | Tách metadata contract test |
-| Cho rằng `@Retention(RUNTIME)` thực thi validation | Chỉ giữ metadata, không tự kiểm tra dữ liệu | Framework/guard phải thực thi policy |
-| Dùng `-parameters` nhưng artifact của module khác thiếu | Compiler config không phủ hết modules | Cấu hình mọi task/module cần phản chiếu |
-| Lưu metadata mà không kiểm tra publish pipeline | Artifact cuối khác artifact được test | Test output ngay trước khi phát hành |
-| So sánh toàn bộ `javap -v` text giữa JDKs | Output phụ thuộc toolchain và constant pool | Assert các thuộc tính cần thiết, không snapshot toàn bộ |
+| Reading only the source signature | Source shows names, yet class file may drop them | Test `Parameter.isNamePresent` on the artifact |
+| Testing only IDE-compiled classes | IDE classpath may use different output from published artifact | Run `java -cp final.jar` |
+| Thinking `-g` equals `-parameters` | `LocalVariableTable` is not `MethodParameters` | Verify the exact class-file attribute |
+| Thinking `getName()` is always the source name | Falls back to `arg0`, `arg1` | Assert both `isNamePresent()` and expected name |
+| Testing parameter names without annotations | Two independent metadata sources | Assert both names and retention-visible annotations |
+| Seeing `@ClassOnly` in source and expecting reflection to read it | `CLASS` retention is hidden from runtime reflection | Use `javap -v` or class-file tooling |
+| Reading `@TypeUseTag` via `Parameter.getAnnotation` | Annotation sits on the type use | Use `getAnnotatedParameterTypes()` |
+| Picking the wrong method overload | Querying method with wrong parameter types | Use `getDeclaredMethod(name, types...)` |
+| Confirming attributes only by grepping the constant pool | Strings may match in unrelated regions | Read the specific method's `javap` block |
+| Packaging a JAR then testing only the classes directory | Does not verify the real artifact | Load classes directly from the JAR |
+| Two versions of the same FQCN on classpath | Class loader picks an unintended version | Use explicit classpaths and check code source if needed |
+| Obfuscation renames or drops attributes | Reflection contract is broken | Retain needed metadata via tool-specific rules and test post-transform |
+| Using a record constructor sample to prove ordinary methods | Compiler rules differ for special constructs | Test the exact methods/constructors the framework uses |
+| Asserting only `params.length == 2` | Names/annotations can be lost while length stays valid | Assert multiple metadata dimensions |
+| Using `assert` without `-ea` | Assertions may never run | Use explicit `AssertionError` or JUnit |
+| Testing only runtime return values | Business behavior passes even when metadata is lost | Write dedicated metadata contract tests |
+| Assuming `@Retention(RUNTIME)` enforces validation | Only retains metadata; does not validate data | Framework or guards must enforce policies |
+| Enabling `-parameters` while another module's artifact lacks it | Compiler config does not cover all modules | Configure every task/module needing reflection |
+| Storing metadata without checking the publish pipeline | Final artifact differs from tested artifact | Test the output immediately before release |
+| Comparing full `javap -v` text across JDKs | Output varies with toolchain and constant pool | Assert required attributes, do not snapshot entire output |
 
-## 14. Phân tích tình huống “reflection không thấy parameter name”
+## 14. Diagnosing "Reflection Cannot See Parameter Names"
 
-Nếu đang debug một ứng dụng framework:
+When debugging a framework application:
 
-**Bước 1 — xác định object thực sự được reflection:** class và method/constructor signature cụ thể. Với proxy/framework, method object có thể thuộc class sinh ra chứ không phải source class mà bạn nghĩ.
+**Step 1 — identify the exact object being reflected:** the concrete class and method/constructor signature. With proxies or frameworks, the method object may belong to a generated subclass rather than the source class you expect.
 
-**Bước 2 — xác minh class source:** có đúng hai method overload, hay generated bridge method/copy method? `getDeclaredMethods()` có thể chứa method do compiler sinh; khi cần tìm method nghiệp vụ, kiểm tra `Method.isBridge()`/`isSynthetic()` cho đúng trường hợp.
+**Step 2 — verify the source class:** are there two overloaded methods, or a generated bridge/copy method? `getDeclaredMethods()` can include compiler-generated methods; when locating business methods, check `Method.isBridge()`/`isSynthetic()` as appropriate.
 
-**Bước 3 — xác minh artifact:** dùng `Class.getProtectionDomain().getCodeSource()` khi thích hợp để xác định code source; chú ý không phải class loader/JPMS context nào cũng cung cấp URI đọc được theo cùng cách. Nếu không thể xác minh trong runtime, dùng manifest, dependency tree, package hash và classpath logs.
+**Step 3 — verify the artifact:** use `Class.getProtectionDomain().getCodeSource()` when available to locate the code source; note that not every class loader or JPMS context provides a readable URI the same way. If unavailable at runtime, inspect manifests, dependency trees, package hashes, and classpath logs.
 
-**Bước 4 — kiểm `MethodParameters`:** `javap -v` trên JAR nghi vấn, xác nhận có tên hợp lệ cho method đó.
+**Step 4 — inspect `MethodParameters`:** run `javap -v` on the suspect JAR and verify valid names exist for that method.
 
-**Bước 5 — kiểm `Parameter.isNamePresent()`:** tránh dùng tên `argN` như thể tên được viết trong source.
+**Step 5 — check `Parameter.isNamePresent()`:** avoid treating `argN` names as if they were written in source.
 
-**Bước 6 — kiểm annotation riêng:** thông tin `PARAMETER` với `RUNTIME` có thể tồn tại ngay cả khi tên mất. Nếu annotation không có, kiểm `@Retention`/`@Target`, dependency và bytecode transformation.
+**Step 6 — check annotations separately:** `PARAMETER` metadata with `RUNTIME` retention can still exist even when names are lost. If annotations are also absent, check `@Retention`/`@Target`, dependencies, and bytecode transformations.
 
-**Bước 7 — kiểm build configuration:** compiler task của source module, có phải incremental build cũ, có shading/minification nào loại attribute không.
+**Step 7 — check build configuration:** the compiler task of the source module, stale incremental builds, and any shading/minification stripping attributes.
 
-**Bước 8 — thêm test vào CI:** fail ngay nếu artifact tương lai vi phạm hợp đồng.
+**Step 8 — add a CI test:** fail immediately if future artifacts violate the contract.
 
-Không nên sửa bằng cách đoán parameter name trong business code, ví dụ tự suy ra `arg0` nghĩa là `account` cho mọi method. Cách ấy dễ sai khi đổi thứ tự tham số hoặc thêm overload.
+Never "fix" this by guessing parameter names in business code—such as assuming `arg0` always means `account` for every method. That breaks easily when parameters are reordered or overloaded.
 
-## 15. Kiểm thử typed và generic parameter metadata
+## 15. Testing Typed and Generic Parameter Metadata
 
-Tên tham số không phải metadata duy nhất. Một method có thể nhận `List<String>`:
+Parameter names are not the only metadata. A method may take `List<String>`:
 
 ~~~java
 public static void process(List<@TypeUseTag String> recipients) { }
 ~~~
 
-Đây là snippet minh họa trong class có `TypeUseTag` đúng target và retention. Các API liên quan:
+This is an illustrative snippet in a class where `TypeUseTag` has the right target and retention. Relevant APIs:
 
-- `Parameter.getType()` trả `Class<?>` cho erased type, ở đây thường là `List.class`.
-- `Parameter.getParameterizedType()` trả `Type` có thể là `ParameterizedType` chứa type argument `String`.
-- `Parameter.getAnnotatedType()` hoặc `Executable.getAnnotatedParameterTypes()` cung cấp `AnnotatedType` để truy vấn type-use annotation lồng ở generic element.
-- `Method.getGenericParameterTypes()` cung cấp generic type signature metadata theo API reflection.
+- `Parameter.getType()` returns `Class<?>` for the erased type, here typically `List.class`.
+- `Parameter.getParameterizedType()` returns a `Type`, which can be a `ParameterizedType` containing the `String` type argument.
+- `Parameter.getAnnotatedType()` or `Executable.getAnnotatedParameterTypes()` provides `AnnotatedType` to query nested type-use annotations on generic elements.
+- `Method.getGenericParameterTypes()` provides generic type signature metadata per the reflection API.
 
-Với method có **type variables** (`<T> void accept(List<T>)`), generic type được diễn giải theo khai báo và classfile generic signature. Đừng dùng `getType()` rồi khẳng định có thể đọc được `T` hoặc `@TypeUseTag` chi tiết: chúng cần API khác.
+For methods with **type variables** (`<T> void accept(List<T>)`), generic types are resolved against declarations and class-file generic signatures. Do not rely on `getType()` and expect to read `T` or detailed `@TypeUseTag` annotations: those require other APIs.
 
-Đối với package/build transform có ý định tối ưu hóa classfile, thông tin generic signature và type-use annotations có thể bị ảnh hưởng độc lập với `MethodParameters`. Kiểm thử **đúng metadata mà framework sử dụng**, không chỉ một flag duy nhất.
+When packaging or build transforms optimize class files, generic signatures and type-use annotations can be affected independently of `MethodParameters`. Test **the exact metadata your framework consumes**, not just a single flag.
 
-## 16. Checklist QA trước khi phát hành
+## 16. Pre-Release QA Checklist
 
-- [ ] Xác nhận compiler/JDK target của module thật.
-- [ ] Xác nhận method/constructor signature thật trong artifact.
-- [ ] Build sạch ra thư mục output riêng.
-- [ ] Tên tham số cần phản chiếu đã được biên dịch với `-parameters`.
-- [ ] `Parameter.isNamePresent()` đúng cho từng tham số cần thiết.
-- [ ] `Parameter.getName()` khớp các tên kỳ vọng.
-- [ ] `getParameterTypes()` hoặc `Parameter.getType()` khớp thứ tự/loại tham số.
-- [ ] Runtime parameter annotations được đọc đúng `@Target(PARAMETER)`/`@Retention(RUNTIME)`.
-- [ ] CLASS-only annotations không bị nhầm là reflection-visible.
-- [ ] Type-use annotations được truy vấn qua `AnnotatedType`.
-- [ ] `javap -v` cho thấy các attributes cần thiết trên method đúng.
-- [ ] Chạy test bằng `java -cp` trỏ trực tiếp đến JAR cuối.
-- [ ] Nếu có transform/obfuscation, đã chạy lại test sau transform.
-- [ ] Assertions thực sự làm build fail khi có sai lệch.
-- [ ] Classpath/module path không vô tình load output khác.
-- [ ] CI ghi nhận artifact/version được kiểm thử và chặn release nếu sai.
+- [ ] Confirm the actual module's compiler and JDK target.
+- [ ] Confirm the real method/constructor signature inside the artifact.
+- [ ] Perform a clean build into separate output directories.
+- [ ] Verify methods/constructors needing reflected parameter names were compiled with `-parameters`.
+- [ ] Verify `Parameter.isNamePresent()` is true for every required parameter.
+- [ ] Verify `Parameter.getName()` matches expected names.
+- [ ] Verify `getParameterTypes()` or `Parameter.getType()` matches expected parameter order and types.
+- [ ] Verify runtime parameter annotations are read properly with `@Target(PARAMETER)`/`@Retention(RUNTIME)`.
+- [ ] Verify `CLASS`-only annotations are not mistakenly expected to be reflection-visible.
+- [ ] Verify type-use annotations are queried through `AnnotatedType`.
+- [ ] Verify `javap -v` shows the required attributes on the exact method.
+- [ ] Run tests with `java -cp` pointing directly to the final JAR.
+- [ ] If transformations or obfuscation apply, re-run tests after transformation.
+- [ ] Verify assertions genuinely fail the build when mismatches occur.
+- [ ] Verify the classpath/module path does not accidentally load a different build output.
+- [ ] Ensure CI logs the tested artifact/version and blocks release on failure.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. Biên dịch `ArtifactParameterDemo` hai lần với và không `-parameters`, dùng hai thư mục output riêng. Giải thích vì sao `getName()` khác mà `getType()` không khác.
-2. Bật `-g` cho cả hai build rồi dùng `javap -v`. Vì sao `LocalVariableTable` không thay thế `MethodParameters`?
-3. Chuyển `@ParamTag` từ retention `RUNTIME` sang `CLASS`, build lại và quan sát test reflection thất bại. Attribute nào còn nhìn được trong classfile?
-4. Chuyển `@TypeUseTag` từ `TYPE_USE` sang `PARAMETER`, rồi sửa đúng API reflection được dùng. Vì sao không thể chỉ thay tên annotation mà giữ nguyên tất cả phép đọc?
-5. Thêm một method overload `normalize(String)` và dùng `getDeclaredMethod(...)` để chọn đúng chữ ký 2 tham số. Điều gì xảy ra khi truyền sai parameter types?
-6. Tạo constructor nhận `String id`, `int size`, rồi kiểm thử metadata bằng `Constructor.getParameters()`.
-7. Thêm một phương thức nhận `List<@TypeUseTag String>` và dùng `AnnotatedParameterizedType` đọc annotation của type argument.
-8. Xóa một attribute không thuộc hợp đồng trong quá trình bytecode transformation, kiểm tra có ảnh hưởng metadata test không; so sánh với tình huống bỏ `MethodParameters`.
-9. Viết JUnit test trên JAR đã package thay vì class output IDE. Làm sao đảm bảo class loader không chọn bản class khác trên classpath?
-10. Tạo một negative control cố ý thiếu `-parameters` và xác minh test có thể fail nếu vẫn kỳ vọng tên thật; sau đó dùng test hai nhánh để phân biệt đúng các trạng thái.
-11. Nếu thư viện chỉ cần annotation `@ParamTag` mà không dùng tên tham số, có nên bắt tất cả module bật `-parameters` không? Phân tích hợp đồng thực tế và chi phí metadata.
-12. Đề xuất bước CI kiểm tra artifact sau shading/minification; vì sao test trước bước đó không đủ?
-13. Giải thích vì sao `Parameter.isNamePresent() == true` không chứng minh `@ParamTag` runtime-visible tồn tại, và chiều ngược lại cũng không đúng.
-14. Nếu thấy tên `arg0`, cần kiểm tra flag/method/classpath nào trước khi đổ lỗi cho reflection?
+1. Compile `ArtifactParameterDemo` twice, with and without `-parameters`, into two separate output directories. Explain why `getName()` differs while `getType()` does not.
+2. Enable `-g` on both builds and run `javap -v`. Why does `LocalVariableTable` not substitute for `MethodParameters`?
+3. Change `@ParamTag` retention from `RUNTIME` to `CLASS`, rebuild, and observe the reflection test fail. Which attribute remains visible in the class file?
+4. Change `@TypeUseTag` from `TYPE_USE` to `PARAMETER`, then update the reflection API used. Why can you not just change the annotation name while keeping all the same read calls?
+5. Add an overload `normalize(String)` and use `getDeclaredMethod(...)` to select the 2-parameter signature. What happens if wrong parameter types are passed?
+6. Create a constructor taking `String id`, `int size`, and test its metadata with `Constructor.getParameters()`.
+7. Add a method taking `List<@TypeUseTag String>` and use `AnnotatedParameterizedType` to read the annotation on the type argument.
+8. Strip an unrelated attribute during a bytecode transformation and check whether metadata tests are affected; compare with stripping `MethodParameters`.
+9. Write a JUnit test running against the packaged JAR rather than IDE class output. How do you ensure the class loader does not pick another class copy on the classpath?
+10. Build a negative control deliberately omitting `-parameters` and verify the test fails when real names are expected; then use the two-branch test to distinguish each state accurately.
+11. If a library needs only `@ParamTag` annotations without parameter names, should every module be forced to enable `-parameters`? Analyze the actual contract and metadata cost.
+12. Propose a CI step verifying the artifact after shading/minification; why is testing before that step insufficient?
+13. Explain why `Parameter.isNamePresent() == true` does not prove a runtime-visible `@ParamTag` exists, and why the reverse is also false.
+14. If you observe the name `arg0`, which flags, methods, and classpaths should you inspect before blaming reflection?
 
-## 18. Tài liệu chuẩn còn áp dụng
+## 18. Authoritative Current References
 
-- [Oracle JDK 17 javac — `-parameters` và `-g`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html)
+- [Oracle JDK 17 javac — `-parameters` and `-g`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html)
 - [Oracle Java SE 17 — `java.lang.reflect.Parameter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Parameter.html)
 - [Oracle Java SE 17 — `java.lang.reflect.Executable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Executable.html)
 - [Oracle Java SE 17 — `java.lang.reflect.AnnotatedType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedType.html)
-- [Java Virtual Machine Specification — `4.7.24 The MethodParameters Attribute](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html#jvms-4.7.24)
-- [Java Virtual Machine Specification — `4.7 Class File Attributes](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html#jvms-4.7)
+- [Java Virtual Machine Specification — `4.7.24 The MethodParameters Attribute`](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html#jvms-4.7.24)
+- [Java Virtual Machine Specification — `4.7 Class File Attributes`](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html#jvms-4.7)
 - [Oracle JDK 17 javap tool](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html)
 - [Maven Compiler Plugin — parameters](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html)
 - [Gradle JavaCompile — compiler options](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.JavaCompile.html)
 
-**Kết luận:** **Kiểm thử metadata tham số trên artifact thực tế** nghĩa là biên dịch bằng đúng flags, đóng gói, dùng `javap -v` kiểm tra attributes và chạy reflection/assertions trên **chính file được phân phối**. Hãy kiểm tra **tên tham số**, **kiểu/chữ ký**, **annotation retention** và **type use** như những hợp đồng riêng. `-parameters` quyết định việc có tên formal parameter cho reflection thông thường; `-g` không thay thế được. Một JAR chạy đúng chức năng nhưng mất `MethodParameters` vẫn có thể làm framework đọc parameter name thất bại, nên artifact-level tests cần là một phần của build/CI hiện đại.
+**Conclusion:** **Testing parameter metadata on actual built artifacts** means compiling with the right flags, packaging, inspecting attributes with `javap -v`, and running reflection and assertions against **the exact distributed file**. Treat **parameter names**, **types/signatures**, **annotation retention**, and **type uses** as separate contracts. `-parameters` determines whether formal parameter names are available to standard reflection; `-g` is no substitute. A JAR that behaves correctly at runtime yet lacks `MethodParameters` can still break frameworks reading parameter names, so artifact-level tests belong in every modern build and CI pipeline.

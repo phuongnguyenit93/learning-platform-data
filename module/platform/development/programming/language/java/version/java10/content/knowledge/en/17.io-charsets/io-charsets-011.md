@@ -1,43 +1,43 @@
-# Phân biệt mã hóa ký tự và quy tắc `Locale` khi đọc, định dạng số (Java 10+)
+# Distinguishing Character Encoding from `Locale` Rules When Reading and Formatting Numbers (Java 10+)
 
-## 1. Hai tầng xử lý phải tách riêng
+## 1. Two Processing Layers That Must Stay Separate
 
-Khi hệ thống Java đọc một con số từ file, HTTP request hoặc nguồn nhập liệu khác, thường tồn tại **hai bài toán độc lập**:
+When a Java system reads a number from a file, HTTP request, or other input source, there are typically **two independent problems**:
 
-1. **`Charset` — mã hóa/giải mã ký tự:** chuyển giữa các **byte** bên ngoài chương trình và chuỗi ký tự Java (`String`/`char`).
-2. **`Locale` — quy ước văn hóa khi phân tích/định dạng số:** quyết định các ký hiệu như dấu thập phân, dấu phân nhóm nghìn và một số dạng hiển thị số trong **chuỗi ký tự**.
+1. **`Charset` — character encoding/decoding:** converting between external **bytes** and Java character strings (`String`/`char`).
+2. **`Locale` — cultural conventions when parsing/formatting numbers:** determining symbols such as the decimal separator, thousands grouping separator, and certain numeric display forms inside **character strings**.
 
-Đường đi đúng khi đọc:
+Right path when reading:
 
 ```text
-Bytes của tệp / mạng
+File / network bytes
        |
-       | Giải mã bằng Charset, ví dụ UTF-8
+       | Decode using Charset, e.g., UTF-8
        v
 String "1.234,56"
        |
-       | Phân tích bằng Locale.GERMANY
+       | Parse using Locale.GERMANY
        v
 BigDecimal 1234.56
 ```
 
-Đường đi đúng khi ghi:
+Right path when writing:
 
 ```text
 BigDecimal 1234.56
        |
-       | Định dạng theo Locale.US
+       | Format according to Locale.US
        v
 String "1,234.56"
        |
-       | Mã hóa bằng Charset UTF-8
+       | Encode using Charset UTF-8
        v
-Bytes của tệp / mạng
+File / network bytes
 ```
 
-**Quy tắc cốt lõi:** Charset không tự biến dấu phẩy thành dấu chấm thập phân. Locale không tự biến byte UTF-8 thành ký tự Unicode. Một file UTF-8 có thể chứa số theo quy ước Đức, Mỹ hoặc một định dạng máy–máy hoàn toàn độc lập Locale.
+**Core rule:** Charset does not turn a comma into a decimal point. Locale does not turn UTF-8 bytes into Unicode characters. A UTF-8 file can hold numbers formatted for German, US, or a completely Locale-independent machine-to-machine format.
 
-Ví dụ cùng một số:
+Example with the same number:
 
 ```java
 var amount = new java.math.BigDecimal("1234.56");
@@ -51,39 +51,39 @@ System.out.println(
 // 1.234,56
 ```
 
-Hai chuỗi khác nhau về **quy tắc hiển thị**, còn giá trị `BigDecimal` ở giữa không đổi.
+The two strings differ in **display conventions**, while the underlying `BigDecimal` value stays unchanged.
 
-Bài thuộc nhóm kiến thức **Charset trong I/O** của Java 10 và chỉ sử dụng các khái niệm, API vẫn được áp dụng trong Java hiện đại. Ví dụ chạy độc lập dùng JDK 17 trở lên.
+This lesson belongs to Java 10's **Charsets in I/O** topic and only uses concepts and APIs still applied in modern Java. The standalone example uses JDK 17 or later.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Charset và Locale mà không nhầm chức năng.
-- Đọc văn bản UTF-8 từ byte hoặc file rồi parse số theo đúng Locale.
-- Hiển thị cùng một số ở định dạng Mỹ và Đức.
-- Sử dụng `NumberFormat`, `DecimalFormat`, `DecimalFormatSymbols` và `Scanner.useLocale`.
-- Biết vì sao `Double.parseDouble` và `BigDecimal(String)` không tự chấp nhận cú pháp số theo Locale.
-- Dùng `BigDecimal` cho số thập phân cần độ chính xác.
-- Xác minh một chuỗi số được parse hết, không bỏ qua suffix trái phép.
-- Phân biệt cú pháp số dùng cho giao diện người dùng và giao thức máy–máy.
-- Phòng tránh lỗi charset, default locale, CSV dấu phẩy, parser lenient và formatter mutable trong môi trường đa luồng.
-- Viết test với charset, locale tường minh để kết quả không thay đổi theo máy chạy.
+- Distinguish Charset and Locale without confusing their roles.
+- Read UTF-8 text from bytes or files and then parse numbers using the right Locale.
+- Display the same number in US and German formats.
+- Use `NumberFormat`, `DecimalFormat`, `DecimalFormatSymbols`, and `Scanner.useLocale`.
+- Understand why `Double.parseDouble` and `BigDecimal(String)` do not accept Locale-specific number syntax.
+- Use `BigDecimal` for decimal numbers requiring exactness.
+- Verify an entire numeric string was parsed without ignoring trailing invalid suffixes.
+- Distinguish number syntax for user interfaces from machine-to-machine protocols.
+- Prevent charset bugs, default-locale reliance, CSV comma conflicts, lenient parsers, and mutable formatters in multi-threaded environments.
+- Write tests with explicit charset and locale so results do not vary across host machines.
 
-## 3. `Charset` là gì?
+## 3. What Is `Charset`?
 
-`java.nio.charset.Charset` mô tả mối quan hệ giữa chuỗi các byte và các đơn vị ký tự Java. Khi `InputStreamReader` đọc một stream byte, nó sử dụng charset để **giải mã** thành ký tự; khi `OutputStreamWriter` ghi ký tự vào stream byte, nó **mã hóa** theo charset.
+`java.nio.charset.Charset` describes the relationship between byte sequences and Java character units. When `InputStreamReader` reads a byte stream, it uses a charset to **decode** into characters; when `OutputStreamWriter` writes characters to a byte stream, it **encodes** according to a charset.
 
-Các charset thường gặp:
+Common charsets:
 
-| Charset | Mục đích |
+| Charset | Purpose |
 | --- | --- |
-| `StandardCharsets.UTF_8` | Biểu diễn Unicode dạng UTF-8, rất phổ biến cho file và giao thức hiện đại |
-| `StandardCharsets.UTF_16` | Biểu diễn Unicode bằng cách mã hóa UTF-16 |
-| `StandardCharsets.ISO_8859_1` | Charset một byte, không biểu diễn được mọi ký tự Unicode |
-| `StandardCharsets.US_ASCII` | Chỉ bao phủ nhóm ký tự ASCII |
+| `StandardCharsets.UTF_8` | UTF-8 Unicode representation, widely used for modern files and protocols |
+| `StandardCharsets.UTF_16` | Unicode representation using UTF-16 encoding |
+| `StandardCharsets.ISO_8859_1` | Single-byte charset, unable to represent all Unicode characters |
+| `StandardCharsets.US_ASCII` | Covers only the ASCII character subset |
 
-Ví dụ:
+Example:
 
 ```java
 String text = "Số tiền: 1.234,56 €";
@@ -97,7 +97,7 @@ String restored = new String(
 System.out.println(restored.equals(text)); // true
 ```
 
-Nếu giải mã **cùng byte UTF-8** bằng charset không khớp:
+If **the same UTF-8 bytes** are decoded with a mismatched charset:
 
 ```java
 String wrong = new String(
@@ -106,88 +106,88 @@ String wrong = new String(
 System.out.println(wrong.equals(text)); // false
 ```
 
-Chữ có dấu hoặc ký hiệu `€` có thể bị biến thành chuỗi ký tự sai (*mojibake*). Đổi sang `Locale.GERMANY` hoặc `Locale.US` sau đó **không phục hồi văn bản**, vì lỗi đã xảy ra ở tầng giải mã byte.
+Accented letters or the `€` symbol can turn into garbled characters (*mojibake*). Switching to `Locale.GERMANY` or `Locale.US` afterwards **does not repair the text**, because the corruption occurred at the byte-decoding layer.
 
-### Tại sao ví dụ toàn số ASCII dễ gây hiểu nhầm?
+### Why Can ASCII-Only Number Examples Mislead?
 
-Các ký tự `0–9`, `,` và `.` đều thuộc ASCII, nên chuỗi `"1.234,56"` có thể trông nguyên vẹn cả khi sử dụng một số charset khác nhau. Điều này **không chứng minh hai charset tương đương**. Hãy test với chữ có dấu, emoji hoặc ký hiệu tiền tệ để phát hiện charset không phù hợp.
+Characters `0–9`, `,`, and `.` are all ASCII, so `"1.234,56"` can look intact even under different charsets. That **does not prove two charsets are equivalent**. Test with accented letters, emojis, or currency symbols to catch wrong charsets.
 
-### `char` khác byte
+### `char` Differs from Byte
 
-Một ký tự Java `char` là một đơn vị UTF-16, không đồng nghĩa một byte UTF-8. Ví dụ emoji `🙂` dùng hai đơn vị UTF-16 nhưng bốn byte UTF-8. Charset xử lý biểu diễn byte, không định nghĩa dấu thập phân hoặc dấu phân cách số.
+A Java `char` is a UTF-16 code unit, not synonymous with one UTF-8 byte. For example, emoji `🙂` takes two UTF-16 units yet four UTF-8 bytes. Charset handles byte representation, not decimal marks or numeric grouping separators.
 
-## 4. `Locale` là gì trong bài toán số?
+## 4. What Is `Locale` in Number Handling?
 
-`java.util.Locale` thể hiện các đặc điểm ngôn ngữ/vùng và được các API *locale-sensitive* sử dụng. Với số, các quy tắc thường liên quan:
+`java.util.Locale` represents linguistic/regional characteristics used by *locale-sensitive* APIs. For numbers, rules typically involve:
 
-- **Dấu thập phân:** Mỹ thường dùng `.`, Đức thường dùng `,`.
-- **Dấu nhóm nghìn:** Mỹ thường dùng `,`, Đức thường dùng `.`.
-- **Biểu diễn tiền tệ, phần trăm**, dấu âm hoặc các chữ số theo hệ chữ số của locale.
-- Cách parser nhận diện chuỗi số đã được người dùng nhập.
+- **Decimal separator:** US typically uses `.`, Germany typically uses `,`.
+- **Thousands grouping separator:** US typically uses `,`, Germany typically uses `.`.
+- **Currency and percentage presentation**, negative signs, or locale-specific numeral systems.
+- How parsers recognize user-entered numeric strings.
 
-Bảng ví dụ:
+Example table:
 
-| Giá trị toán học | `Locale.US` | `Locale.GERMANY` |
+| Mathematical Value | `Locale.US` | `Locale.GERMANY` |
 | --- | --- | --- |
-| Một nghìn hai trăm ba mươi tư phẩy năm sáu | `1,234.56` | `1.234,56` |
-| Dấu thập phân | Dấu chấm `.` | Dấu phẩy `,` |
-| Dấu nhóm nghìn | Dấu phẩy `,` | Dấu chấm `.` |
+| One thousand two hundred thirty-four point five six | `1,234.56` | `1.234,56` |
+| Decimal separator | Dot `.` | Comma `,` |
+| Thousands grouping separator | Comma `,` | Dot `.` |
 
-Đây là **quy tắc trình bày/phân tích** chứ không phải định dạng byte. Cả hai chuỗi đều có thể lưu trong file UTF-8.
+These are **presentation/parsing rules**, not byte formats. Both strings can be stored inside a UTF-8 file.
 
-**Không tự suy luận charset từ tên quốc gia.** Một hệ thống tại Đức hoàn toàn có thể dùng UTF-8; một hệ thống tại Mỹ cũng dùng UTF-8, nhưng vẫn khác nhau về quy ước hiển thị số.
+**Never infer charset from country name.** A system in Germany can perfectly well use UTF-8; a system in the US also uses UTF-8, while still differing in number display conventions.
 
-## 5. So sánh trực tiếp Charset và Locale
+## 5. Direct Comparison: Charset vs. Locale
 
-| Câu hỏi | Charset | Locale |
+| Question | Charset | Locale |
 | --- | --- | --- |
-| Giải quyết việc gì? | Byte ↔ ký tự | Số ↔ chuỗi số có quy ước vùng |
-| Đối tượng chính | `Charset`, `StandardCharsets` | `Locale`, `NumberFormat`, `DecimalFormat` |
-| Có quyết định `1.234,56` mang nghĩa gì không? | **Không** | **Có**, theo quy tắc số |
-| Có quyết định cách đọc byte UTF-8 không? | **Có** | **Không** |
-| Thường cấu hình ở đâu? | `InputStreamReader`, `OutputStreamWriter`, `Files.newBufferedReader` | `NumberFormat`, `DecimalFormat`, `Scanner.useLocale` |
-| Khi nào dùng? | Đọc/ghi file, mạng, luồng byte | Nhập số từ người dùng và hiển thị theo vùng |
-| Có làm đổi giá trị số đã lưu không? | Không trực tiếp, nhưng decode sai làm text sai | Chỉ cách parse/format; phải chọn đúng để tránh hiểu sai dữ liệu |
-| Nên khai báo tường minh? | Có, ở ranh giới byte/văn bản | Có, ở ranh giới dữ liệu số có quy tắc vùng |
+| What does it solve? | Bytes ↔ characters | Numbers ↔ regionally formatted numeric strings |
+| Main types | `Charset`, `StandardCharsets` | `Locale`, `NumberFormat`, `DecimalFormat` |
+| Decides what `1.234,56` means numerically? | **No** | **Yes**, per numeric rules |
+| Decides how to read UTF-8 bytes? | **Yes** | **No** |
+| Where is it typically configured? | `InputStreamReader`, `OutputStreamWriter`, `Files.newBufferedReader` | `NumberFormat`, `DecimalFormat`, `Scanner.useLocale` |
+| When is it used? | Reading/writing files, networks, byte streams | Accepting user-entered numbers and displaying regionally |
+| Alters stored numeric values? | Not directly, though mis-decoding corrupts text | Only how numbers parse/format; must choose right to avoid misreading |
+| Should it be declared explicitly? | Yes, at byte/text boundaries | Yes, at regionally formatted numeric boundaries |
 
-Không có “Charset cho dấu phẩy kiểu Đức” hay “Locale cho giải mã UTF-8”. Từng kiểu cấu hình trả lời một câu hỏi riêng.
+There is no "Charset for German commas" or "Locale for decoding UTF-8". Each configuration answers its own question.
 
-## 6. Quy trình đọc số: từ byte tới `BigDecimal`
+## 6. Number-Reading Flow: From Bytes to `BigDecimal`
 
-Giả sử nguồn cho biết:
+Suppose the source specifies:
 
-- Byte được mã hóa UTF-8.
-- Trường số theo quy ước Đức.
-- Dữ liệu là `1.234,56`, tức giá trị thập phân `1234.56`.
+- Bytes are encoded in UTF-8.
+- Numeric fields follow German conventions.
+- Data is `1.234,56`, meaning decimal value `1234.56`.
 
-Bước 1: decode:
+Step 1: decode:
 
 ```java
 byte[] bytes = "1.234,56".getBytes(StandardCharsets.UTF_8);
 String text = new String(bytes, StandardCharsets.UTF_8);
 ```
 
-Bước 2: parse:
+Step 2: parse:
 
 ```java
 NumberFormat parser = NumberFormat.getNumberInstance(Locale.GERMANY);
 Number number = parser.parse(text);
 ```
 
-Hai đoạn là **mã minh họa** trong phương thức đã import `StandardCharsets`, `Locale`, `NumberFormat` và xử lý `ParseException`.
+Both snippets are **illustrative code** inside a method importing `StandardCharsets`, `Locale`, `NumberFormat`, and handling `ParseException`.
 
-Điều có thể sai:
+What can go wrong:
 
-- Chọn charset sai → text sai từ trước.
-- Chọn Locale sai → giá trị số có thể bị hiểu sai, không parse được hoặc parse được **một phần**.
-- Parse xong nhưng dùng `double` cho dữ liệu cần decimal chính xác → xuất hiện rủi ro sai số nhị phân.
-- Chỉ kiểm xem `parse(...)` trả một `Number` mà không kiểm phần dư → có thể nhận dữ liệu không hợp lệ.
+- Wrong Charset → text is already corrupted upfront.
+- Wrong Locale → the numeric value can be misinterpreted, fail to parse, or **partially** parse.
+- Parsing succeeds yet `double` is used for exact decimal data → introduces binary rounding error risk.
+- Checking only that `parse(...)` returned a `Number` without verifying remaining input → can accept invalid trailing data.
 
-Đối với số thập phân cần chính xác, tiếp tục sử dụng `DecimalFormat` với `setParseBigDecimal(true)` và validation.
+For decimal numbers needing exactness, use `DecimalFormat` with `setParseBigDecimal(true)` and full-string validation.
 
-## 7. Định dạng số bằng `NumberFormat`
+## 7. Formatting Numbers with `NumberFormat`
 
-`NumberFormat` cung cấp factory theo Locale:
+`NumberFormat` provides Locale-based factories:
 
 ```java
 var amount = new java.math.BigDecimal("1234.56");
@@ -206,9 +206,9 @@ System.out.println(us.format(amount)); // 1,234.56
 System.out.println(de.format(amount)); // 1.234,56
 ```
 
-Cùng `BigDecimal` nhưng có cách hiển thị khác nhau.
+Same `BigDecimal`, different display strings.
 
-### Những factory khác
+### Other Factories
 
 ```java
 NumberFormat currency =
@@ -217,13 +217,13 @@ NumberFormat percent =
         NumberFormat.getPercentInstance(Locale.US);
 ```
 
-Đoạn này minh họa trong môi trường đã import `NumberFormat`/`Locale`. Các formatter tiền tệ và phần trăm có quy tắc riêng; **không** nên tạo định dạng tiền tệ chỉ bằng cách nối ký hiệu vào một chuỗi số nếu ứng dụng cần quốc tế hóa đúng.
+This snippet assumes imports for `NumberFormat`/`Locale`. Currency and percentage formatters have their own rules; **never** build currency formats merely by concatenating a symbol onto a numeric string when proper internationalization is needed.
 
-Lưu ý ký hiệu tiền tệ, dấu cách đặc biệt và các mẫu locale có thể tùy thuộc dữ liệu locale/provider được JDK cung cấp. Khi test, chỉ cố định chuỗi output literal nếu đã xác định rõ môi trường và các yếu tố ảnh hưởng.
+Note that currency symbols, special spaces, and locale patterns can depend on locale data/providers shipped with the JDK. In tests, hardcode literal output strings only when the environment and influencing factors are fully controlled.
 
-## 8. `DecimalFormat` + `DecimalFormatSymbols` để kiểm soát mẫu số
+## 8. `DecimalFormat` + `DecimalFormatSymbols` to Control Number Patterns
 
-Khi cần hai chữ số thập phân và phân nhóm nghìn:
+When two fractional digits and thousands grouping are needed:
 
 ```java
 static DecimalFormat decimalFormat(Locale locale) {
@@ -234,14 +234,14 @@ static DecimalFormat decimalFormat(Locale locale) {
 }
 ```
 
-Đây là **phương thức minh họa** trong một class có import `DecimalFormat`, `DecimalFormatSymbols` và `Locale`; phiên bản hoàn chỉnh nằm ở mục 16.
+This is an **illustrative method** inside a class importing `DecimalFormat`, `DecimalFormatSymbols`, and `Locale`; the complete version is in Section 16.
 
-Giải thích:
+Explanation:
 
-- `#,##0.00` là **pattern kỹ thuật**, với ký tự cú pháp phân nhóm/thập phân được `DecimalFormat` hiểu theo quy tắc pattern chuẩn.
-- `DecimalFormatSymbols.getInstance(locale)` cung cấp ký hiệu hiển thị của locale cụ thể.
-- `format.setParseBigDecimal(true)` cho phép parse thành `BigDecimal`, phù hợp dữ liệu decimal chính xác.
-- Một `DecimalFormat` là object **mutable**, không mặc nhiên an toàn nếu nhiều thread cùng truy cập.
+- `#,##0.00` is a **technical pattern**, whose grouping/decimal syntax characters are interpreted by `DecimalFormat` per standard pattern rules.
+- `DecimalFormatSymbols.getInstance(locale)` supplies display symbols for the specific locale.
+- `format.setParseBigDecimal(true)` allows parsing directly into `BigDecimal`, fitting exact decimal data.
+- A `DecimalFormat` is a **mutable** object and is not inherently safe if accessed concurrently by multiple threads.
 
 ```java
 var amount = new BigDecimal("1234.56");
@@ -253,13 +253,13 @@ System.out.println(decimalFormat(Locale.GERMANY).format(amount));
 // 1.234,56
 ```
 
-### Định dạng không phải biến đổi giá trị gốc
+### Formatting Does Not Mutate the Original Value
 
-Mẫu `#,##0.00` có thể làm tròn **chuỗi đầu ra** về hai chữ số thập phân. Không được coi việc format là sửa chính `BigDecimal` đầu vào. Khi nghiệp vụ quy định số chữ số tiền tệ, nên xác định quy tắc scale và rounding riêng.
+The `#,##0.00` pattern may round **the output string** to two decimal places. Do not treat formatting as modifying the input `BigDecimal` itself. When business rules specify currency scale and rounding, define scale and rounding policies separately.
 
-## 9. Parse chuỗi số theo Locale
+## 9. Parsing Numeric Strings by Locale
 
-Với văn bản Đức:
+For German text:
 
 ```java
 var parser = decimalFormat(Locale.GERMANY);
@@ -268,17 +268,17 @@ var value = (BigDecimal) parser.parse("1.234,56");
 System.out.println(value.toPlainString()); // 1234.56
 ```
 
-Đoạn trên cần `throws ParseException` hoặc khối catch phù hợp. Vì `decimalFormat` gọi `setParseBigDecimal(true)`, giá trị parse có kiểu `BigDecimal`.
+This snippet requires `throws ParseException` or an appropriate catch block. Because `decimalFormat` called `setParseBigDecimal(true)`, the parsed value has type `BigDecimal`.
 
-### Không thử Locale ngẫu nhiên đến khi parser báo thành công
+### Do Not Try Random Locales Until Parsing Succeeds
 
-Một parser số có thể mặc định chấp nhận input **lenient** và tiêu thụ **chỉ phần đầu**. Ví dụ, nếu dùng quy tắc Mỹ để parse `"1.234,56"`, không được mặc định rằng chắc chắn có lỗi thay vì một giá trị sai hoặc parse dở. Chọn Locale theo **hợp đồng của dữ liệu** — metadata của nhà cung cấp, vùng nhập liệu, cấu hình export hoặc ngôn ngữ của trường nhập.
+A number parser can default to **lenient** input handling and consume **only a prefix**. For example, if US rules are used to parse `"1.234,56"`, do not assume an error is guaranteed rather than getting a wrong value or partial parse. Choose the Locale from **the data contract**—vendor metadata, input region, export configuration, or input field's language.
 
-Với dữ liệu tài chính, giá trị sai còn nguy hiểm hơn một exception rõ ràng.
+For financial data, a silently wrong value is even more dangerous than a clear exception.
 
-## 10. Parse hết chuỗi: `ParsePosition` và validation
+## 10. Parsing the Entire String: `ParsePosition` and Validation
 
-`NumberFormat.parse(String)` có thể parse phần đầu hợp lệ mà **không kiểm tra toàn bộ hậu tố**. Để từ chối field có chữ thừa, dùng `ParsePosition`.
+`NumberFormat.parse(String)` can parse a valid prefix **without checking trailing characters**. To reject fields with extra text, use `ParsePosition`.
 
 ```java
 static BigDecimal parseFully(String text, Locale locale) {
@@ -293,9 +293,9 @@ static BigDecimal parseFully(String text, Locale locale) {
 }
 ```
 
-Đây là phương thức minh họa có import `BigDecimal`, `Locale` và `ParsePosition`, được đặt trong chương trình độc lập ở mục 16.
+This is an illustrative method importing `BigDecimal`, `Locale`, and `ParsePosition`, included in the standalone program in Section 16.
 
-Ví dụ:
+Example:
 
 ```java
 var format = NumberFormat.getNumberInstance(Locale.US);
@@ -308,13 +308,13 @@ System.out.println(position.getIndex()
         == "1,234.56 extra".length()); // false
 ```
 
-Parser lấy số từ phần đầu và dừng trước `" extra"`. Nếu đây là một trường API chỉ được chứa số, cần từ chối hậu tố.
+The parser reads the number from the front and stops before `" extra"`. If this is an API field allowed to contain only a number, the trailing suffix must be rejected.
 
-**Giới hạn:** tiêu thụ hết chuỗi **chưa chắc đủ** cho validation cú pháp chặt. `DecimalFormat` có thể chấp nhận một số kiểu nhóm chữ số không canonical theo chế độ lenient; nếu nghiệp vụ yêu cầu chính xác từng dấu nhóm, số thập phân, dấu âm, khoảng trắng, ký hiệu tiền tệ và giới hạn giá trị, phải thêm bước kiểm tra. API `NumberFormat` trên các bản Java mới có khả năng cấu hình strict parsing ở một số trường hợp, nhưng code ví dụ Java 17+ dùng `ParsePosition` để giữ tương thích và không nhầm kiểm tra “đã parse hết” với “đúng mọi tiêu chí nghiệp vụ”.
+**Limitation:** consuming the entire string **is not necessarily enough** for strict syntax validation. `DecimalFormat` can accept some non-canonical digit groupings in lenient mode; if business rules strictly constrain grouping marks, fractional digits, negative signs, spaces, currency symbols, and value ranges, add explicit validation checks. `NumberFormat` on newer Java releases offers strict parsing in certain cases, yet the Java 17+ example uses `ParsePosition` for portability and without confusing "parsed to end" with "satisfies all business syntax rules".
 
-## 11. `Scanner.useLocale`: đọc token số và giải mã ký tự tách riêng
+## 11. `Scanner.useLocale`: Parsing Numeric Tokens Separately from Character Decoding
 
-`Scanner` cho phép cấu hình Locale của việc parse số:
+`Scanner` lets you configure the Locale for parsing numbers:
 
 ```java
 try (var scanner = new Scanner(
@@ -327,9 +327,9 @@ try (var scanner = new Scanner(
 }
 ```
 
-Đây là đoạn minh họa có import `Scanner`, `StringReader`, `Locale`, `BigDecimal`.
+This illustrative snippet imports `Scanner`, `StringReader`, `Locale`, and `BigDecimal`.
 
-Nếu nguồn của Scanner đến từ **byte**, cần decode đúng **trước khi** đưa cho parser số:
+If Scanner's source comes from **bytes**, decode properly **before** handing characters to the number parser:
 
 ```java
 byte[] encoded = "1.234,56".getBytes(StandardCharsets.UTF_8);
@@ -344,22 +344,22 @@ try (var reader = new InputStreamReader(
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có `throws IOException` vì đóng `InputStreamReader` trong `try-with-resources` có thể ném ngoại lệ. Các import tương ứng gồm `InputStreamReader`, `ByteArrayInputStream`, `StandardCharsets`, `Scanner` và `Locale`.
+This snippet sits inside a method declaring `throws IOException` because closing `InputStreamReader` in `try-with-resources` can throw an exception. Relevant imports are `InputStreamReader`, `ByteArrayInputStream`, `StandardCharsets`, `Scanner`, and `Locale`.
 
-**Hai dòng quan trọng:**
+**Two key lines:**
 
-- `new InputStreamReader(..., UTF_8)`: byte → ký tự.
-- `scanner.useLocale(Locale.GERMANY)`: ký tự số → giá trị.
+- `new InputStreamReader(..., UTF_8)`: bytes → characters.
+- `scanner.useLocale(Locale.GERMANY)`: numeric characters → value.
 
-Chỉ dùng `Scanner.useLocale` mà quên charset **không** giải quyết lỗi decode; chỉ dùng charset mà quên Locale **không** giải quyết lỗi dấu thập phân.
+Using `Scanner.useLocale` while forgetting charset **does not** fix byte decoding; using charset while forgetting Locale **does not** fix decimal separators.
 
-### Vòng đời resource
+### Resource Lifecycle
 
-Khi Scanner được đóng, nó có thể đóng Reader bên dưới. Cần thống nhất ai sở hữu input; nếu input là `System.in` hoặc Reader do framework cấp, không tự ý đóng nếu hợp đồng không cho phép. Ví dụ độc lập dùng `ByteArrayInputStream` nội bộ, do đó chủ động đóng tài nguyên là phù hợp.
+When Scanner closes, it may close the underlying Reader. Agree on who owns the input; if input is `System.in` or a framework-provided Reader, do not close it if the contract forbids it. The standalone example uses an internal `ByteArrayInputStream`, so closing resources there is appropriate.
 
-## 12. `Double.parseDouble` và `BigDecimal(String)` không áp dụng Locale
+## 12. `Double.parseDouble` and `BigDecimal(String)` Do Not Apply Locale
 
-Một số API parse số có cú pháp **độc lập Locale**:
+Certain number-parsing APIs use **Locale-independent** syntax:
 
 ```java
 System.out.println(Double.parseDouble("1234.56")); // 1234.56
@@ -369,25 +369,25 @@ System.out.println(new BigDecimal("1234.56"));      // 1234.56
 // new BigDecimal("1.234,56");      // NumberFormatException
 ```
 
-Đoạn minh họa cần import `BigDecimal`. Không có chuyện `Locale.setDefault(Locale.GERMANY)` làm constructor `BigDecimal(String)` tự động hiểu dấu phẩy thập phân.
+This snippet imports `BigDecimal`. Calling `Locale.setDefault(Locale.GERMANY)` will never make the `BigDecimal(String)` constructor understand decimal commas.
 
-Bảng lựa chọn:
+Selection table:
 
-| Mục tiêu | API nên dùng |
+| Goal | API to Use |
 | --- | --- |
-| Dữ liệu máy–máy ở cú pháp thập phân cố định như `1234.56` | `BigDecimal(String)` hoặc `Double.parseDouble` khi phù hợp |
-| Dữ liệu số nhập theo quy tắc vùng | `NumberFormat`, `DecimalFormat`, `Scanner.useLocale` |
-| Chuỗi số hiển thị theo vùng | `NumberFormat.format` hoặc `String.format(Locale, ...)` |
-| Byte từ file cần chuyển thành ký tự | `InputStreamReader(..., Charset)`, `Files.newBufferedReader` |
-| Ký tự cần mã hóa sang file | `OutputStreamWriter(..., Charset)`, `Files.newBufferedWriter` |
+| Machine-to-machine data in fixed decimal syntax like `1234.56` | `BigDecimal(String)` or `Double.parseDouble` when appropriate |
+| Numeric input following regional rules | `NumberFormat`, `DecimalFormat`, `Scanner.useLocale` |
+| Numeric strings formatted for regional display | `NumberFormat.format` or `String.format(Locale, ...)` |
+| File bytes needing conversion to characters | `InputStreamReader(..., Charset)`, `Files.newBufferedReader` |
+| Characters needing encoding to a file | `OutputStreamWriter(..., Charset)`, `Files.newBufferedWriter` |
 
-### Với JSON và giao thức
+### Regarding JSON and Protocols
 
-Các giao thức như JSON có **ngữ pháp số riêng**, không tự động dùng dấu phân cách theo Locale giao diện. Ví dụ giá trị số JSON thường có dạng `1234.56`, không phải một số `1.234,56` không có dấu nháy. Chọn parser và serializer theo đặc tả giao thức, không thay bằng formatter giao diện người dùng.
+Protocols such as JSON have **their own number grammar**, never automatically adopting UI Locale separators. For instance, JSON numbers take forms like `1234.56`, never an unquoted `1.234,56`. Pick parsers and serializers matching the protocol specification rather than UI formatters.
 
-## 13. Vì sao nên dùng `BigDecimal` khi cần chính xác thập phân?
+## 13. Why Use `BigDecimal` When Decimal Exactness Is Needed?
 
-`double` biểu diễn số dấu phẩy động nhị phân, không biểu diễn chính xác mọi giá trị thập phân như `0.1`. Nếu nghiệp vụ cần cộng tiền hoặc tính toán decimal chính xác theo chính sách xác định, `BigDecimal` phù hợp hơn:
+`double` represents binary floating-point numbers and cannot accurately represent every decimal fraction such as `0.1`. When business logic adds money or needs exact decimal arithmetic under deterministic policies, `BigDecimal` fits better:
 
 ```java
 BigDecimal first = new BigDecimal("0.10");
@@ -396,43 +396,43 @@ BigDecimal second = new BigDecimal("0.20");
 System.out.println(first.add(second).toPlainString()); // 0.30
 ```
 
-**Lưu ý:** `new BigDecimal(0.1)` có thể tạo giá trị phản ánh chi tiết biểu diễn nhị phân của `double`. Nếu muốn giá trị decimal do người dùng nhập, hãy parse từ **văn bản** với Locale đúng, hoặc dùng chuỗi canonical khi giao thức đã chuẩn hóa.
+**Note:** `new BigDecimal(0.1)` can capture the binary representation imprecision of `double`. If you want an exact user-entered decimal value, parse from **text** with the right Locale, or construct from canonical strings when the protocol is standardized.
 
-Quy trình bền vững:
+Robust pipeline:
 
-- **Đầu vào:** decode đúng charset → parse thành `BigDecimal`.
-- **Trong hệ thống:** lưu/tính với số, không giữ dấu phân nhóm nghìn như một phần của giá trị.
-- **Đầu ra:** format theo Locale người nhận → encode theo charset của đích.
+- **Input:** decode with right charset → parse into `BigDecimal`.
+- **Inside the system:** store/calculate with numbers, without keeping thousands separators as part of the value.
+- **Output:** format per recipient Locale → encode per target charset.
 
-Không dùng chuỗi `"1.234,56"` để so sánh lớn nhỏ theo thứ tự từ vựng hoặc cộng bằng phép nối chuỗi.
+Never compare `"1.234,56"` strings lexicographically for magnitude or add via string concatenation.
 
-## 14. Mặc định của môi trường không phải hợp đồng dữ liệu
+## 14. Environment Defaults Are Not a Data Contract
 
-Một số API có overload không truyền `Charset` hoặc `Locale`:
+Some APIs have overloads that omit `Charset` or `Locale`:
 
 ```java
 NumberFormat implicit = NumberFormat.getNumberInstance();
 NumberFormat explicit = NumberFormat.getNumberInstance(Locale.GERMANY);
 ```
 
-`implicit` dựa trên Locale mặc định thích hợp, có thể khác giữa máy nhà phát triển, CI và server; `explicit` rõ ràng hơn về quy tắc số.
+`implicit` depends on the applicable default Locale, which can differ across developer machines, CI, and servers; `explicit` states the numeric convention clearly.
 
-Về charset: Java hiện đại (JDK 18+ theo JEP 400) sử dụng UTF-8 làm default charset của nhiều API, nhưng các luồng standard I/O có thể có cấu hình encoding riêng. Dù vậy, khi xử lý file/protocol cụ thể, **truyền `StandardCharsets.UTF_8` theo hợp đồng** giúp mã rõ ràng và không phụ thuộc môi trường.
+Regarding charset: modern Java (JDK 18+ under JEP 400) uses UTF-8 as the default charset for many APIs, though standard I/O streams can have separate encoding settings. Even so, when handling specific files/protocols, **passing `StandardCharsets.UTF_8` per contract** keeps code explicit and environment-independent.
 
-**Không dùng global mutable defaults để xử lý từng request:**
+**Do not mutate global defaults to handle individual requests:**
 
 ```java
-// Tránh trong ứng dụng server đa luồng chỉ để parse một request:
+// Avoid in multi-threaded server apps just to parse one request:
 // Locale.setDefault(Locale.GERMANY);
 ```
 
-Việc thay đổi default Locale ảnh hưởng nhiều chỗ khác trong ứng dụng. Thay vào đó truyền `Locale.GERMANY` cho parser/formatter ở request đó.
+Mutating the default Locale affects many other places in the application. Instead, pass `Locale.GERMANY` to the parser/formatter for that request.
 
-Tương tự, đừng đổi hệ thống mặc định encoding chỉ để “sửa” một file có charset đã được chỉ định. Sửa tại **điểm decode/encode** của file.
+Likewise, never alter system default encoding just to "fix" a file with a specified charset. Fix it at the file's **decode/encode boundary**.
 
-## 15. Ghi file, CSV và dữ liệu có quy ước thập phân
+## 15. Writing Files, CSV, and Decimal-Convention Data
 
-### Ghi văn bản UTF-8 có số hiển thị theo Đức
+### Writing UTF-8 Text with German-Formatted Numbers
 
 ```java
 BigDecimal amount = new BigDecimal("1234.56");
@@ -447,29 +447,29 @@ try (Writer writer = Files.newBufferedWriter(
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có import và xử lý `IOException`. Chuỗi đọc lại đúng UTF-8 có dạng `Betrag: 1.234,56`. File Writer mã hóa văn bản **đã định dạng**; không tự thay dấu thập phân.
+This illustrates code inside a method with imports and `IOException` handling. Reading back as UTF-8 yields `Betrag: 1.234,56`. The file Writer encodes **already formatted** text; it does not alter decimal marks itself.
 
-### Tách CSV phải tuân theo quy tắc quote
+### Splitting CSV Must Follow Quoting Rules
 
-Nếu CSV dùng dấu phẩy làm delimiter trong khi field số theo Locale Đức cũng chứa dấu phẩy:
+If CSV uses commas as delimiters while German-Locale numeric fields also contain commas:
 
 ```text
 id,amount
 A,"1.234,56"
 ```
 
-Thì `String.split(",")` không đủ để phân tích CSV có quote và escape. Dùng CSV parser hiểu cấu trúc file, lấy đúng field `amount` rồi parse field theo Locale được giao thức quy định. **Charset không giải quyết xung đột dấu delimiter với dấu thập phân**.
+Then `String.split(",")` is insufficient to parse CSV with quotes and escapes. Use a CSV parser that understands the file structure, extract the `amount` field cleanly, and then parse that field using the protocol-specified Locale. **Charset does not resolve conflicts between field delimiters and decimal commas.**
 
-### Khác biệt khi báo cáo qua file và hiển thị trên UI
+### Differences Between Machine-Consumed File Reports and UI Display
 
-- File trao đổi với máy khác nên có **schema** và quy ước số cố định.
-- Báo cáo dành cho người dùng có thể cần locale-sensitive formatting.
-- Cả hai có thể dùng UTF-8.
-- Đừng tạo field số của JSON bằng `NumberFormat(Locale.GERMANY)` nếu schema yêu cầu số JSON theo cú pháp cố định.
+- Files exchanged with other systems should have a **schema** and fixed number conventions.
+- Reports meant for human readers may need locale-sensitive formatting.
+- Both can use UTF-8.
+- Never generate JSON numeric fields with `NumberFormat(Locale.GERMANY)` when the schema mandates standard JSON number syntax.
 
-## 16. Chương trình Java 17+ biên dịch và chạy độc lập
+## 16. Standalone Java 17+ Program Ready to Compile and Run
 
-Tạo tệp **`CharsetLocaleNumberDemo.java`**:
+Create **`CharsetLocaleNumberDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -603,14 +603,14 @@ public class CharsetLocaleNumberDemo {
 }
 ```
 
-Biên dịch bằng JDK 17 trở lên:
+Compile with JDK 17 or later:
 
 ```bash
 javac --release 17 -encoding UTF-8 CharsetLocaleNumberDemo.java
 java CharsetLocaleNumberDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 usText=1,234.56
@@ -635,165 +635,165 @@ decimalSum=0.30
 writerRoundTrip=true
 ```
 
-### Phân tích kết quả
+### Result Analysis
 
-1. `usText` và `deText` có cùng giá trị `1234.56` nhưng khác dấu thập phân và dấu nhóm nghìn.
-2. `parseFully` dùng Locale tương ứng để đưa hai chuỗi về `BigDecimal` giống nhau.
-3. `utf8RoundTrip=true` xác nhận đúng cặp mã hóa/giải mã; `wrongCharsetChanged=true` mô tả tác động của charset sai.
-4. `scannerGermany` và `scannerUS` đều parse đúng số sau khi dùng Reader UTF-8 và Locale phù hợp.
-5. `Double.parseDouble` chỉ chấp nhận cú pháp dạng canonical đã được API quy định, không tự nhận dấu phẩy thập phân Đức.
-6. Parser `NumberFormat` có thể tiêu thụ `8` ký tự của `"1,234.56 extra"`, để lại hậu tố. `parseFully` từ chối hậu tố.
-7. `String.format` cho chuỗi số theo locale, còn `BigDecimal` làm phép cộng `0.10 + 0.20 = 0.30` đúng độ chính xác decimal.
-8. `writerRoundTrip=true` chứng minh có thể format số theo Đức rồi mã hóa văn bản sang UTF-8 và đọc lại đúng.
+1. `usText` and `deText` share the value `1234.56` yet differ in decimal and grouping separators.
+2. `parseFully` uses the respective Locale to turn both strings into equal `BigDecimal` values.
+3. `utf8RoundTrip=true` verifies matching encode/decode; `wrongCharsetChanged=true` shows the impact of a wrong charset.
+4. `scannerGermany` and `scannerUS` both parse numbers accurately after using a UTF-8 Reader and matching Locale.
+5. `Double.parseDouble` only accepts the API-specified canonical syntax, not German decimal commas.
+6. The `NumberFormat` parser consumes `8` characters of `"1,234.56 extra"`, leaving the suffix. `parseFully` rejects the suffix.
+7. `String.format` produces locale-formatted numeric strings, while `BigDecimal` computes `0.10 + 0.20 = 0.30` with exact decimal precision.
+8. `writerRoundTrip=true` confirms you can format a number in German style, encode the text to UTF-8, and read it back intact.
 
-Ví dụ không dùng charset mặc định, không thay đổi Locale toàn cục, không in kết quả tiền tệ phụ thuộc CLDR/provider, và không cần đọc/ghi file ngoài.
+The example avoids the default charset, never mutates global Locale, does not print currency output dependent on CLDR/providers, and requires no external files.
 
-## 17. Những lỗi thường gặp và cách sửa
+## 17. Common Mistakes and Fixes
 
-### Lỗi A: “Đổi sang UTF-8 sẽ khiến `1,234.56` thành `1.234,56`”
+### Mistake A: "Switching to UTF-8 will turn `1,234.56` into `1.234,56`"
 
-Không. UTF-8 là cách mã hóa ký tự, không phải formatter số.
+No. UTF-8 is a character encoding, not a number formatter.
 
-**Sửa:** dùng `NumberFormat`/`DecimalFormat` theo Locale mong muốn, rồi mới encode bằng UTF-8.
+**Fix:** use `NumberFormat`/`DecimalFormat` with the desired Locale, and then encode with UTF-8.
 
-### Lỗi B: “Locale sẽ sửa được chuỗi đã decode sai charset”
+### Mistake B: "Locale will fix a string decoded with the wrong charset"
 
-Nếu bytes UTF-8 bị giải mã sai, chữ tiếng Việt có thể hỏng. Locale không tái giải mã byte.
+If UTF-8 bytes were mis-decoded, Vietnamese letters are already corrupted. Locale does not re-decode bytes.
 
-**Sửa:** dùng đúng Charset ngay khi tạo Reader/đọc bytes.
+**Fix:** use the exact Charset when creating the Reader or decoding bytes.
 
-### Lỗi C: Dùng `Double.parseDouble("1.234,56")`
+### Mistake C: Calling `Double.parseDouble("1.234,56")`
 
-API này không chấp nhận cú pháp dấu phẩy thập phân địa phương.
+This API does not accept localized decimal comma syntax.
 
-**Sửa:** dùng parser locale-aware cho input địa phương, hoặc dùng chuỗi số máy–máy có dấu `.` chuẩn.
+**Fix:** use a locale-aware parser for localized input, or use standardized machine-to-machine `.` numbers.
 
-### Lỗi D: Chọn sai Locale mà parser vẫn trả Number
+### Mistake D: Choosing the wrong Locale while the parser still returns a Number
 
-Một parser lenient có thể parse phần đầu và bỏ phần còn lại hoặc diễn giải sai dấu phân nhóm.
+A lenient parser can parse a leading prefix and discard the rest, or misread grouping separators.
 
-**Sửa:** xác định Locale nguồn, dùng `ParsePosition` kiểm tra tiêu thụ hết và áp dụng validation nghiệp vụ cần thiết.
+**Fix:** confirm the source Locale, check full consumption with `ParsePosition`, and apply domain validation.
 
-### Lỗi E: Gộp giá trị số với chuỗi hiển thị
+### Mistake E: Mixing numeric values with display strings
 
-Không dùng `"1.234,56"` như đối tượng tính toán. **Sửa:** parse vào `BigDecimal`, lưu số, format ra chuỗi khi hiển thị.
+Never use `"1.234,56"` as a calculation object. **Fix:** parse into `BigDecimal`, store numbers, format to strings at display time.
 
-### Lỗi F: Dùng `new BigDecimal(0.1)` cho giá tiền
+### Mistake F: Using `new BigDecimal(0.1)` for monetary prices
 
-`double` có thể chứa sai số biểu diễn nhị phân. **Sửa:** dùng `new BigDecimal("0.1")` hoặc parse BigDecimal từ text.
+`double` can hold binary representation inaccuracies. **Fix:** use `new BigDecimal("0.1")` or parse `BigDecimal` from text.
 
-### Lỗi G: Dùng `Locale.getDefault()` trong API có input quốc tế
+### Mistake G: Using `Locale.getDefault()` in APIs with international input
 
-Server/CI/máy cá nhân có thể có locale khác; request từ các quốc gia cũng khác.
+Servers, CI, and developer machines can have differing locales; requests from different countries differ too.
 
-**Sửa:** truyền Locale từ hợp đồng request hoặc dùng định dạng protocol cố định độc lập locale.
+**Fix:** pass Locale from the request contract or use a fixed locale-independent protocol format.
 
-### Lỗi H: Chia CSV bằng dấu phẩy thủ công
+### Mistake H: Splitting CSV manually on commas
 
-Dấu phẩy có thể nằm trong field được quote, kể cả số Đức. **Sửa:** dùng CSV parser và sau đó parse từng trường theo quy ước số.
+Commas can appear inside quoted fields, including German numbers. **Fix:** use a CSV parser and then parse each field according to numeric conventions.
 
-### Lỗi I: Dùng chung `DecimalFormat` mutable giữa thread
+### Mistake I: Sharing a mutable `DecimalFormat` across threads
 
-`NumberFormat` và `DecimalFormat` thường không synchronized. **Sửa:** mỗi tác vụ dùng formatter riêng hoặc đồng bộ truy cập nếu thật sự cần chia sẻ.
+`NumberFormat` and `DecimalFormat` are generally not synchronized. **Fix:** give each task its own formatter instance or synchronize access if sharing is truly needed.
 
-### Lỗi J: Cho rằng formatter hai chữ số làm tròn cả `BigDecimal` gốc
+### Mistake J: Thinking a two-decimal formatter rounds the original `BigDecimal`
 
-Mẫu định dạng có thể làm tròn **chuỗi kết quả**, không biến đổi object nguồn. **Sửa:** tách rõ policy tính toán và policy trình bày.
+A format pattern can round **the output string**, without mutating the source object. **Fix:** separate calculation policy from presentation policy.
 
-### Lỗi K: Test currency symbol/spacing không tính khác biệt dữ liệu locale
+### Mistake K: Testing currency symbols/spacing without accounting for locale data differences
 
-Các locale provider và bản JDK có thể thay đổi chi tiết spacing/ký hiệu. **Sửa:** kiểm kết quả theo hợp đồng đã chọn, không giả định mọi JDK sẽ sinh đúng cùng ký hiệu.
+Locale providers and JDK versions can vary spacing/symbol details. **Fix:** assert according to the chosen contract without assuming every JDK emits identical symbols.
 
-### Lỗi L: Tự đổi `Locale.setDefault(...)` khi xử lý nhiều request
+### Mistake L: Calling `Locale.setDefault(...)` when handling concurrent requests
 
-Đây là trạng thái mặc định ảnh hưởng phạm vi ứng dụng, có thể gây hành vi khó dự đoán trong hệ thống đa luồng.
+That is application-wide mutable state, causing unpredictable behavior in multi-threaded systems.
 
-**Sửa:** đặt Locale riêng cho parser/formatter tại request.
+**Fix:** pass the per-request Locale directly to parsers/formatters.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-Trước khi đọc hoặc ghi số theo địa phương:
+Before reading or writing localized numbers:
 
-1. **Nguồn byte là gì?** File, mạng, console hay một String đã được decode?
-2. **Charset được khai báo ở đâu?** UTF-8 hay encoding do đối tác cung cấp?
-3. **Text đã đúng chưa?** Kiểm ký tự có dấu/ngoài ASCII để phát hiện mojibake.
-4. **Quy tắc số là gì?** Mỹ, Đức, hay cú pháp số cố định của giao thức?
-5. **Có ký hiệu tiền tệ, phần trăm, đơn vị hoặc grouping không?**
-6. **Có cần số thập phân chính xác không?** Nếu có, ưu tiên `BigDecimal`.
-7. **Có kiểm parse hết toàn bộ string không?** `ParsePosition` giúp phát hiện suffix.
-8. **Đã kiểm thêm cú pháp strict/domain chưa?** Khoảng trắng, số âm, grouping, scale, giới hạn giá trị.
-9. **Có tách định dạng UI khỏi dữ liệu lưu trữ/API không?**
-10. **Có cấu hình Charset và Locale tường minh không?** Tránh phụ thuộc default.
-11. **Nếu dùng Scanner byte stream, Reader đã decode đúng chưa?**
-12. **Parser/formatter có bị nhiều thread dùng chung không?**
-13. **Nếu xuất CSV, quoted fields có được parse đúng không?**
-14. **Nếu chạy CI trên locale khác, test có còn đúng không?**
-15. **Nếu format số rồi ghi file, charset ở Writer có khớp hợp đồng file không?**
+1. **What is the byte source?** File, network, console, or an already decoded String?
+2. **Where is Charset declared?** UTF-8 or a partner-provided encoding?
+3. **Is the text already accurate?** Check accented/non-ASCII characters to catch mojibake.
+4. **What are the numeric rules?** US, German, or fixed protocol number syntax?
+5. **Are there currency symbols, percentages, units, or grouping marks?**
+6. **Is exact decimal precision required?** If so, prefer `BigDecimal`.
+7. **Is the whole string checked during parsing?** `ParsePosition` catches trailing suffixes.
+8. **Are strict/domain syntax checks in place?** Whitespace, negative signs, grouping, scale, value bounds.
+9. **Is UI formatting separated from storage/API data?**
+10. **Are both Charset and Locale configured explicitly?** Avoid relying on defaults.
+11. **If using Scanner over a byte stream, did the Reader decode properly?**
+12. **Are parsers/formatters ever shared across threads?**
+13. **If exporting CSV, are quoted fields parsed properly?**
+14. **If CI runs under a different locale, do tests still pass?**
+15. **When formatting numbers and writing to a file, does Writer's charset match the file contract?**
 
-## 19. Bài tập và đáp án
+## 19. Exercises and Answers
 
-**Câu 1.** UTF-8 quyết định dấu thập phân của chuỗi số không?
+**Question 1.** Does UTF-8 decide the decimal separator of a numeric string?
 
-**Câu 2.** `Locale.GERMANY` có tự đọc đúng byte UTF-8 từ file không?
+**Question 2.** Does `Locale.GERMANY` automatically read UTF-8 bytes from a file properly?
 
-**Câu 3.** Giá trị `1234.56` thường định dạng khác nhau thế nào ở Mỹ và Đức?
+**Question 3.** How is `1234.56` typically formatted differently in the US vs. Germany?
 
-**Câu 4.** Nếu file UTF-8 được đọc bằng charset sai, đổi Locale có phục hồi chữ có dấu không?
+**Question 4.** If a UTF-8 file was read with the wrong charset, will changing Locale restore accented characters?
 
-**Câu 5.** `Double.parseDouble("1.234,56")` có chấp nhận cú pháp Đức không?
+**Question 5.** Does `Double.parseDouble("1.234,56")` accept German syntax?
 
-**Câu 6.** Khi nào `Scanner.useLocale(Locale.GERMANY)` cần kết hợp `InputStreamReader(..., UTF_8)`?
+**Question 6.** When should `Scanner.useLocale(Locale.GERMANY)` be paired with `InputStreamReader(..., UTF_8)`?
 
-**Câu 7.** Vì sao `NumberFormat.parse(...)` trả về Number chưa đủ để xác nhận toàn bộ input hợp lệ?
+**Question 7.** Why is `NumberFormat.parse(...)` returning a Number not enough to prove the entire input is valid?
 
-**Câu 8.** `ParsePosition` tiêu thụ hết chuỗi có bảo đảm grouping/scale đúng mọi quy tắc nghiệp vụ không?
+**Question 8.** Does `ParsePosition` reaching the end of the string guarantee grouping/scale satisfy every business rule?
 
-**Câu 9.** Nên lưu `"1.234,56"` hay `BigDecimal("1234.56")` để tính toán?
+**Question 9.** Should you store `"1.234,56"` or `BigDecimal("1234.56")` for calculations?
 
-**Câu 10.** Dùng `new BigDecimal(0.1)` có thể mang rủi ro gì?
+**Question 10.** What risk can `new BigDecimal(0.1)` introduce?
 
-**Câu 11.** Vì sao file CSV có `"1.234,56"` không nên được tách bằng `String.split(",")`?
+**Question 11.** Why shouldn't a CSV file containing `"1.234,56"` be split with `String.split(",")`?
 
-**Câu 12.** Có thể ghi file UTF-8 nhưng định dạng số theo cả Mỹ lẫn Đức được không?
+**Question 12.** Can you write a UTF-8 file containing numbers formatted for both US and Germany?
 
-**Câu 13.** Vì sao nên truyền Locale explicit cho `NumberFormat` trên server đa ngôn ngữ?
+**Question 13.** Why pass Locale explicitly to `NumberFormat` on a multi-language server?
 
-**Câu 14.** Có nên tái sử dụng một `DecimalFormat` mutable trên nhiều thread không?
+**Question 14.** Should a mutable `DecimalFormat` be reused across multiple threads?
 
-**Đáp án:**
+**Answers:**
 
-1. Không; charset chỉ quy định cách biểu diễn byte/ký tự.
-2. Không; phải chọn Charset đúng khi giải mã.
-3. Mỹ: `1,234.56`; Đức: `1.234,56`.
-4. Không; phải decode lại đúng từ byte gốc.
-5. Không; `Double.parseDouble` không tự dùng quy tắc dấu phẩy theo Locale.
-6. Khi dữ liệu nguồn là byte UTF-8 nhưng cú pháp số theo Đức; hai cấu hình có nhiệm vụ khác nhau.
-7. Vì parser có thể chỉ lấy tiền tố hợp lệ và bỏ suffix.
-8. Chưa; cần thêm validation nghiêm ngặt nếu domain yêu cầu.
-9. Lưu số `BigDecimal`; format chuỗi tại ranh giới hiển thị.
-10. Có thể nhận sai số nhị phân từ `double`.
-11. Vì dấu phẩy có thể nằm trong quoted field của CSV.
-12. Có; Charset và Locale là hai tầng độc lập.
-13. Tránh phụ thuộc locale của máy chủ hoặc thay đổi global default.
-14. Không nếu không đồng bộ; ưu tiên instance riêng hoặc thiết kế concurrency phù hợp.
+1. No; charset only governs byte/character representation.
+2. No; the matching Charset must be chosen when decoding.
+3. US: `1,234.56`; Germany: `1.234,56`.
+4. No; bytes must be decoded again properly from the original bytes.
+5. No; `Double.parseDouble` does not use Locale comma rules.
+6. When the source data is UTF-8 bytes while numeric syntax is German; the two settings have separate jobs.
+7. Because the parser may consume only a valid prefix and stop before a suffix.
+8. Not yet; add strict validation if the domain requires it.
+9. Store `BigDecimal`; format strings at display boundaries.
+10. It can inherit binary floating-point inaccuracy from `double`.
+11. Because commas can sit inside CSV quoted fields.
+12. Yes; Charset and Locale are two independent layers.
+13. Avoids depending on server locale or mutating global defaults.
+14. Not without synchronization; prefer per-call instances or appropriate concurrency design.
 
-## 20. Tóm tắt và nguồn còn áp dụng
+## 20. Summary and Still-Applicable Sources
 
-- **Charset:** byte ↔ ký tự. **Locale:** quy ước vùng cho số ↔ chuỗi.
-- Đọc đúng: **decode bằng charset tường minh → parse theo Locale phù hợp**.
-- Ghi đúng: **format theo Locale → encode bằng charset của đích**.
-- `NumberFormat`/`DecimalFormat`/`Scanner.useLocale` hỗ trợ chuỗi số địa phương.
-- `Double.parseDouble` và `BigDecimal(String)` không tự áp dụng dấu thập phân địa phương.
-- Cần `BigDecimal` cho độ chính xác thập phân và validation để tránh parse dở.
-- Không phụ thuộc default locale/charset, không chia sẻ formatter mutable giữa các thread và không dùng CSV split thủ công khi có quote.
-- Các kỹ thuật này đều còn phù hợp trong Java hiện đại; dùng Java 17+ cho chương trình mẫu.
+- **Charset:** bytes ↔ characters. **Locale:** regional rules for numbers ↔ strings.
+- Correct reading: **decode with explicit charset → parse with matching Locale**.
+- Correct writing: **format with Locale → encode with destination charset**.
+- `NumberFormat`/`DecimalFormat`/`Scanner.useLocale` handle localized numeric strings.
+- `Double.parseDouble` and `BigDecimal(String)` do not apply regional decimal marks.
+- Use `BigDecimal` for decimal precision and validation to avoid partial parses.
+- Never rely on default locale/charset, never share mutable formatters across threads, and never manually split CSV containing quotes.
+- All these techniques remain applicable in modern Java; use Java 17+ for the sample programs.
 
-Tài liệu tham khảo chính thức:
+Official documentation:
 
-1. [Java SE 27 — Charset](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): quan hệ giữa byte và ký tự Java.
-2. [Java SE 27 — Locale](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html): các API locale-sensitive, bao gồm biểu diễn số.
-3. [Java SE 26 — NumberFormat](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): định dạng/parse số theo Locale, ParsePosition và đồng bộ hóa.
-4. [Java SE 26 — DecimalFormat](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormat.html): pattern số, DecimalFormatSymbols và parse BigDecimal.
-5. [Java SE 26 — Scanner.useLocale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Scanner.html#useLocale(java.util.Locale)): locale khi parse số với Scanner.
-6. [Java SE 27 — StandardCharsets](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8 và các charset chuẩn.
-7. [OpenJDK — JEP 400](https://openjdk.org/jeps/400): UTF-8 mặc định trong Java hiện đại và ý nghĩa của việc chỉ định Charset.
+1. [Java SE 27 — Charset](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): relationship between bytes and Java characters.
+2. [Java SE 27 — Locale](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html): locale-sensitive APIs, including number representation.
+3. [Java SE 26 — NumberFormat](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): Locale-based number formatting/parsing, ParsePosition, and synchronization.
+4. [Java SE 26 — DecimalFormat](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormat.html): number patterns, DecimalFormatSymbols, and BigDecimal parsing.
+5. [Java SE 26 — Scanner.useLocale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Scanner.html#useLocale(java.util.Locale)): locale when parsing numbers with Scanner.
+6. [Java SE 27 — StandardCharsets](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8 and standard charsets.
+7. [OpenJDK — JEP 400](https://openjdk.org/jeps/400): default UTF-8 in modern Java and why Charset should still be specified explicitly.

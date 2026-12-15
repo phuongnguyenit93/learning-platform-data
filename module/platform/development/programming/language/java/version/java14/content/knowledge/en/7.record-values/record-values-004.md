@@ -1,18 +1,18 @@
-# Thành phần mảng và giới hạn so sánh nội dung mặc định trong Java record
+# Array Components and Default Content-Comparison Limits in Java Records
 
-## 1. Vấn đề cốt lõi: record mang giá trị nhưng mảng vẫn là đối tượng tham chiếu
+## 1. Core Issue: Records Carry Values, Yet Arrays Remain Reference Objects
 
-`record` là một cách khai báo kiểu mang dữ liệu với các thành phần (components) được mô tả trong header. Java tự sinh constructor chính tắc, các accessor và ba phương thức `equals`, `hashCode`, `toString` khi bạn không khai báo tường minh. Record là tính năng chính thức từ **Java 16** và hoạt động bình thường trên **Java 17+**, không cần preview.
+A `record` is a way to declare a data-carrying type whose components are described in its header. Java automatically generates a canonical constructor, accessors, and the three methods `equals`, `hashCode`, and `toString` when you do not declare them explicitly. Records have been a standard feature since **Java 16** and work normally on **Java 17+** without preview flags.
 
-Xét:
+Consider:
 
 ~~~java
 record Packet(byte[] data) {}
 ~~~
 
-Java tự tạo trường thành phần `private final byte[] data`, accessor `data()` và các phương thức so sánh/in mô tả. Nhưng `final` chỉ ngăn **gán lại tham chiếu** trong record; nó không ngăn sửa các phần tử của mảng. Mặc định, accessor trả **chính tham chiếu tới mảng đang lưu**, không tự sao chép.
+Java generates a `private final byte[] data` component field, a `data()` accessor, and comparison/string-representation methods. However, `final` only prevents **reassigning the reference** inside the record; it does not prevent mutating the array's elements. By default, the accessor returns **the exact reference to the stored array**, without cloning it automatically.
 
-Một khác biệt quan trọng khác: hai mảng có cùng phần tử **không nhất thiết được xem là bằng nhau** khi dùng `Object.equals`. Mảng Java không ghi đè `Object.equals` để so sánh từng phần tử. Khi một component record là mảng, `equals` được sinh của record so sánh component tham chiếu theo ngữ nghĩa `Objects.equals`, vì vậy với mảng thì về cơ bản là **cùng đối tượng mảng hay không**.
+Another critical distinction: two arrays with the same elements are **not necessarily considered equal** under `Object.equals`. Java arrays do not override `Object.equals` to compare element by element. When a record component is an array, the record's generated `equals` compares the reference component with `Objects.equals` semantics, which for arrays essentially checks **whether they are the exact same array object**.
 
 ~~~java
 record Packet(byte[] data) {}
@@ -25,46 +25,46 @@ System.out.println(java.util.Arrays.equals(
         first.data(), second.data()));                     // true
 ~~~
 
-Đây là đoạn minh họa cần đặt trong class hoặc phương thức thích hợp. Hai lần `new byte[]` tạo hai mảng khác nhau dù nội dung giống hệt. `first.equals(second)` là `false`; `Arrays.equals` trên hai mảng byte trả `true`.
+This is an illustrative snippet meant to be placed in an appropriate class or method. The two `new byte[]` expressions allocate two distinct arrays despite having identical contents. `first.equals(second)` is `false`; `Arrays.equals` on the two byte arrays returns `true`.
 
-**Hệ quả học tập:** đừng suy từ tên “record” rằng Java tự so sánh sâu tất cả dữ liệu bên trong nó. Record có ngữ nghĩa giá trị dựa trên **ngữ nghĩa so sánh của từng component**; nếu component là mảng, phép so sánh mặc định của mảng là theo tham chiếu.
+**Learning takeaway:** do not infer from the word "record" that Java automatically deep-compares all data inside it. A record has value semantics built on the **comparison semantics of each component**; if a component is an array, the array's default comparison is by reference.
 
-## 2. Ba phương thức được sinh có ý nghĩa gì với array component?
+## 2. What Do the Three Generated Methods Mean for an Array Component?
 
-Giả sử:
+Suppose:
 
 ~~~java
 record FileChunk(int part, byte[] bytes) {}
 ~~~
 
-| Thành phần | Hành vi mặc định | Điều cần lưu ý |
+| Member | Default behavior | Important caveat |
 | --- | --- | --- |
-| `equals(Object)` | So sánh từng component; `part` theo giá trị số, `bytes` theo `Objects.equals` | Hai mảng byte nội dung giống nhau nhưng là hai mảng khác nhau khiến hai record **không bằng nhau** |
-| `hashCode()` | Kết hợp mã băm từ các component theo hợp đồng record | Hash của component mảng tuân theo `hashCode` của chính đối tượng mảng, **không phải** `Arrays.hashCode(bytes)` |
-| `toString()` | Mô tả tên record, tên và giá trị các component | Mảng thường hiện dạng đại diện tham chiếu như `[B@...`, **không** liệt kê `[1, 2, 3]` |
-| Accessor `bytes()` | Trả tham chiếu component đã lưu | Người gọi có thể sửa `record.bytes()[0]`, khiến dữ liệu bên trong record thay đổi |
+| `equals(Object)` | Compares each component; `part` numerically, `bytes` via `Objects.equals` | Two byte arrays with identical contents but distinct instances make two records **unequal** |
+| `hashCode()` | Combines component hashes per the record contract | The array component's hash follows the array object's own `hashCode`, **not** `Arrays.hashCode(bytes)` |
+| `toString()` | Describes record name, component names, and values | Arrays typically render as reference representations like `[B@...`, **not** `[1, 2, 3]` |
+| Accessor `bytes()` | Returns the stored component reference | Callers can mutate `record.bytes()[0]`, changing data inside the record |
 
-Vì thuật toán chi tiết tạo hash code và chuỗi của record không được chuẩn hóa thành một định dạng cố định, **không** viết kiểm thử dựa trên số hash cụ thể, hậu tố `[B@...` cụ thể hoặc toàn bộ format `toString()`. Điều cần kiểm tra là **ý nghĩa**, không phải định dạng không được bảo đảm.
+Because the exact algorithms used to generate a record's hash code and string representation are not standardized into a fixed format, **do not** write tests relying on specific numeric hashes, specific `[B@...` suffixes, or the exact full `toString()` format. Test the **semantics**, not unspecified formatting details.
 
-Hai record cùng giữ **chính một tham chiếu mảng** có thể được xem là bằng nhau, dù bất kỳ ai đang giữ tham chiếu đó đều có thể sửa nội dung mảng:
+Two records holding the **exact same array reference** are considered equal, even though anyone holding that reference can mutate the array contents:
 
 ~~~java
 byte[] shared = {10, 20};
 var x = new FileChunk(1, shared);
 var y = new FileChunk(1, shared);
 
-System.out.println(x.equals(y));  // true: cùng part, cùng mảng
+System.out.println(x.equals(y));  // true: same part, same array
 shared[0] = 99;
 System.out.println(x.bytes()[0]); // 99
 ~~~
 
-Việc đổi phần tử **không biến** `x` và `y` thành hai đối tượng khác nhau. Nhưng điều đó cũng có nghĩa `record` mặc định **không đảm bảo** dữ liệu ảnh chụp (snapshot) được cố định từ lúc khởi tạo.
+Mutating an element **does not turn** `x` and `y` into unequal objects here. Still, it shows that a default `record` **does not guarantee** an immutable snapshot fixed at construction time.
 
-## 3. Tại sao bất biến nông gây lỗi thực tế?
+## 3. Why Shallow Immutability Causes Real Bugs
 
-Record không có setter được tạo tự động, nhưng mảng component vẫn có hai đường thay đổi:
+Records have no generated setters, yet an array component still has two mutation paths:
 
-**Đường 1 — Sửa mảng đầu vào sau khi tạo record.**
+**Path 1 — Mutating the input array after constructing the record.**
 
 ~~~java
 byte[] input = {1, 2};
@@ -74,7 +74,7 @@ input[0] = 9;
 System.out.println(packet.data()[0]); // 9
 ~~~
 
-**Đường 2 — Sửa mảng được trả từ accessor.**
+**Path 2 — Mutating the array returned by the accessor.**
 
 ~~~java
 var packet = new Packet(new byte[] {1, 2});
@@ -83,36 +83,36 @@ packet.data()[1] = 7;
 System.out.println(packet.data()[1]); // 7
 ~~~
 
-Điều này có thể gây:
+This can cause:
 
-- Dữ liệu đi qua một API “trông như immutable” nhưng thực tế bị sửa bởi nơi khác.
-- Một phép tính đọc record ở thời điểm khác cho kết quả khác; các phần tử mảng không được bảo vệ bởi `final`.
-- Một bản ghi dùng làm key của cấu trúc dữ liệu băm bị sai ngữ nghĩa nếu bạn tự tạo `hashCode` phụ thuộc **nội dung có thể thay đổi** của mảng.
-- Snapshot/caching hoặc kiểm thử so sánh dữ liệu có hành vi khó hiểu.
-- Nội dung nhạy cảm từ mảng bị công bố qua accessor hoặc logging không kiểm soát.
+- Data passing through an API that "looks immutable" while actually being mutated elsewhere.
+- A computation reading the record at different times yielding different results; array elements are not protected by `final`.
+- A record used as a key in a hash-based data structure breaking semantics if you define a custom `hashCode` based on the **mutable contents** of the array.
+- Confusing behavior in snapshots, caching, or data-comparison tests.
+- Sensitive array contents leaking through unguarded accessors or uncontrolled logging.
 
-Lưu ý về key: với record mặc định, array component thường đóng góp **identity hash**, nên việc sửa một phần tử mảng không nhất thiết làm hash mặc định của record thay đổi. Rủi ro “hashCode đổi sau khi insert vào `HashSet`/`HashMap`” đặc biệt xảy ra nếu bạn **đã ghi đè hashCode để băm nội dung** nhưng vẫn để mảng bị sửa. Không được nhầm hai vấn đề này.
+Note on keys: with a default record, an array component typically contributes its **identity hash**, so mutating an array element does not necessarily change the record's default hash. The hazard of "`hashCode` changing after insertion into `HashSet`/`HashMap`" specifically arises when you **override `hashCode` to hash the contents** while leaving the array mutable. Do not conflate these two issues.
 
-Khi record được dùng để biểu diễn **giá trị nhị phân, tọa độ, danh sách điểm số, ảnh thu nhỏ, khóa dữ liệu hoặc trạng thái tính toán**, cần quyết định rõ: component có so sánh theo nội dung không, và dữ liệu có phải bất biến từ sau construction không?
+Whenever a record represents **binary values, coordinates, score lists, thumbnails, data keys, or computation state**, decide explicitly: should the component compare by content, and must the data be immutable after construction?
 
-## 4. So sánh theo nội dung bằng `java.util.Arrays`
+## 4. Content-Based Comparison with `java.util.Arrays`
 
-API `Arrays` cung cấp các phép toán theo nội dung cho nhiều kiểu mảng:
+The `Arrays` API provides content-based operations for many array types:
 
-| Mục đích | Mảng một chiều | Mảng lồng nhau |
+| Purpose | One-dimensional array | Nested array |
 | --- | --- | --- |
-| So sánh nội dung | `Arrays.equals(a, b)` | `Arrays.deepEquals(a, b)` đối với mảng tham chiếu chứa mảng con |
-| Tạo hash theo nội dung | `Arrays.hashCode(a)` | `Arrays.deepHashCode(a)` |
-| In các phần tử | `Arrays.toString(a)` | `Arrays.deepToString(a)` |
+| Compare contents | `Arrays.equals(a, b)` | `Arrays.deepEquals(a, b)` for reference arrays containing nested arrays |
+| Compute content hash | `Arrays.hashCode(a)` | `Arrays.deepHashCode(a)` |
+| Print elements | `Arrays.toString(a)` | `Arrays.deepToString(a)` |
 
-**Chọn đúng overload:**
+**Choosing the right overload:**
 
-- `int[]`, `byte[]`, `long[]`, `char[]` và các mảng primitive một chiều: dùng overload tương ứng của `Arrays.equals`, `hashCode`, `toString`.
-- `String[]`: `Arrays.equals(Object[], Object[])` so sánh các phần tử bằng `Objects.equals`; với `String`, phép so sánh theo nội dung chuỗi.
-- `int[][]` hoặc `String[][]`: mảng ngoài thực chất chứa các **mảng con**; dùng `deepEquals/deepHashCode/deepToString` nếu muốn so sánh sâu theo phần tử.
-- `List<int[]>`: tự động so sánh `List.equals` **không** làm các mảng trong list được so sánh sâu. Cần thiết kế representation hoặc comparator chuyên biệt.
+- `int[]`, `byte[]`, `long[]`, `char[]`, and other 1D primitive arrays: use the corresponding overload of `Arrays.equals`, `hashCode`, and `toString`.
+- `String[]`: `Arrays.equals(Object[], Object[])` compares elements with `Objects.equals`; for `String`, comparison is by string contents.
+- `int[][]` or `String[][]`: the outer array actually holds **inner sub-arrays**; use `deepEquals`/`deepHashCode`/`deepToString` to compare elements deeply.
+- `List<int[]>`: `List.equals` does **not** automatically deep-compare arrays inside the list. Design a specialized representation or comparator.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Arrays;
@@ -133,15 +133,15 @@ System.out.println(Arrays.equals(left, right));      // false
 System.out.println(Arrays.deepEquals(left, right));  // true
 ~~~
 
-Đây là đoạn minh họa trong thân phương thức. `Arrays.equals(left, right)` nhận overload cho `Object[]` vì `int[][]` là mảng của `int[]`; nó so sánh từng mảng con bằng `equals` mặc định theo tham chiếu, nên kết quả `false`.
+This snippet belongs inside a method body. `Arrays.equals(left, right)` resolves to the `Object[]` overload because `int[][]` is an array of `int[]`; it compares each inner array using default reference `equals`, resulting in `false`.
 
-**Quy tắc đi đôi:** nếu dùng `Arrays.equals` để ghi đè `equals` của record, phải dùng `Arrays.hashCode` tương thích; nếu dùng `deepEquals` cho mảng nhiều chiều, dùng `deepHashCode` tương ứng. Nếu chỉ ghi đè một phương thức, đối tượng có thể vi phạm hợp đồng `equals/hashCode` và hoạt động sai trong các tập/map băm.
+**Pairing rule:** if you use `Arrays.equals` to override a record's `equals`, you must use the matching `Arrays.hashCode`; if you use `deepEquals` for multidimensional arrays, use the matching `deepHashCode`. Overriding only one method can violate the `equals/hashCode` contract and cause bugs in hash-based sets and maps.
 
-## 5. Ví dụ chương trình Java 17+ chạy độc lập
+## 5. Standalone Runnable Java 17+ Program Example
 
-Ví dụ dưới đây so sánh record mặc định với record được thiết kế có **snapshot an toàn và equality theo nội dung**, rồi dùng record chứa immutable list làm phương án thay thế khi dữ liệu phù hợp.
+The example below compares a default record with a record designed for **safe snapshots and content-based equality**, and then shows a record holding an immutable list as an alternative where suitable.
 
-Lưu chính xác thành **`RecordArrayDemo.java`** (UTF-8):
+Save as **`RecordArrayDemo.java`** (UTF-8):
 
 ~~~java
 import java.util.Arrays;
@@ -155,18 +155,18 @@ public class RecordArrayDemo {
     record RawPacket(byte[] payload) {}
 
     record SafePacket(byte[] payload) {
-        // Bảo vệ khỏi sửa mảng đầu vào sau khi khởi tạo.
+        // Protect against mutating the input array after construction.
         SafePacket {
             payload = Objects.requireNonNull(payload, "payload").clone();
         }
 
-        // Bảo vệ khỏi sửa mảng bên trong qua accessor.
+        // Protect against mutating the internal array via the accessor.
         @Override
         public byte[] payload() {
             return payload.clone();
         }
 
-        // So sánh nội dung, không so sánh identity của mảng.
+        // Compare contents rather than array identity.
         @Override
         public boolean equals(Object obj) {
             return obj instanceof SafePacket other
@@ -237,14 +237,14 @@ public class RecordArrayDemo {
 }
 ~~~
 
-Chạy trên JDK 17 trở lên:
+Run on JDK 17 or newer:
 
 ~~~bash
 javac -encoding UTF-8 RecordArrayDemo.java
 java RecordArrayDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 raw equals: false
@@ -259,19 +259,19 @@ safe set size: 1
 list record equals: true
 ~~~
 
-**Giải thích theo từng phần:**
+**Line-by-line explanation:**
 
-1. `r1` và `r2` có hai mảng khác nhau, nên `RawPacket.equals` mặc định trả `false`; `Arrays.equals` so sánh từng byte, nên trả `true`.
-2. Hai `RawPacket` cùng giữ `shared` thì bằng nhau theo mặc định, cho dù chúng là hai đối tượng record khác nhau.
-3. `RawPacket` không clone khi nhận mảng hoặc khi trả mảng; cả sửa từ biến gốc và sửa qua accessor đều đổi dữ liệu bên trong.
-4. Compact canonical constructor của `SafePacket` clone mảng lúc tạo. Accessor `payload()` clone trước khi trả. Vì vậy hai đường sửa từ ngoài không làm đổi nội dung bên trong.
-5. `SafePacket.equals/hashCode` được cài đặt thống nhất dựa trên nội dung; hai record có byte giống nhau được xem là bằng nhau, nên `HashSet` chỉ giữ một phần tử.
-6. `SafePacket.toString()` chủ động dùng `Arrays.toString`, giúp người đọc thấy phần tử. Với dữ liệu bí mật, **không** in payload như ví dụ; cần redaction hoặc thông tin mô tả an toàn.
-7. `Labels` dùng `List.copyOf` để lưu một danh sách không thể sửa qua API của nó. Vì `List.equals/hashCode` dùng ngữ nghĩa nội dung phần tử và `String` là immutable, record với list này có thể giữ `equals/hashCode` mặc định mà vẫn phù hợp với so sánh theo giá trị.
+1. `r1` and `r2` hold two distinct arrays, so default `RawPacket.equals` returns `false`; `Arrays.equals` compares byte by byte, returning `true`.
+2. Two `RawPacket` instances holding `shared` are equal by default, even though they are two separate record objects.
+3. `RawPacket` does not clone on input or output; mutating via the original variable and via the accessor both alter the internal data.
+4. `SafePacket`'s compact canonical constructor clones the array on creation. The `payload()` accessor clones before returning. Thus, neither external mutation path affects the internal contents.
+5. `SafePacket.equals/hashCode` are implemented consistently from contents; two records with identical bytes are considered equal, so `HashSet` stores only one element.
+6. `SafePacket.toString()` explicitly uses `Arrays.toString` so readers can inspect elements. For secret data, **do not** print the payload like this; apply redaction or safe descriptive metadata instead.
+7. `Labels` uses `List.copyOf` to store a list unmodifiable through its API. Because `List.equals/hashCode` use element-content semantics and `String` is immutable, a record with this list can keep default `equals/hashCode` and still support value-based comparison.
 
-## 6. Vì sao cần cả clone đầu vào lẫn clone ở accessor?
+## 6. Why Must You Clone Both on Input and in the Accessor?
 
-Chỉ clone trong constructor:
+Cloning only in the constructor:
 
 ~~~java
 record InputOnly(byte[] bytes) {
@@ -281,14 +281,14 @@ record InputOnly(byte[] bytes) {
 }
 ~~~
 
-sẽ ngăn người gọi sửa `byte[]` đã truyền vào, **nhưng accessor mặc định `bytes()` vẫn trả mảng nội bộ**. Người gọi có thể làm:
+stops the caller from mutating the `byte[]` passed in, **but the default `bytes()` accessor still returns the internal array**. A caller can write:
 
 ~~~java
 InputOnly packet = new InputOnly(new byte[] {1, 2});
-packet.bytes()[0] = 9; // Vẫn sửa được mảng bên trong.
+packet.bytes()[0] = 9; // Still mutates the internal array.
 ~~~
 
-Chỉ clone trong accessor:
+Cloning only in the accessor:
 
 ~~~java
 record OutputOnly(byte[] bytes) {
@@ -299,24 +299,24 @@ record OutputOnly(byte[] bytes) {
 }
 ~~~
 
-sẽ bảo vệ một đường đọc, nhưng caller vẫn có thể giữ và sửa mảng `bytes` đã đưa vào constructor. Nếu mục tiêu là snapshot an toàn, cần bảo vệ **cả hai chiều**.
+protects the read path, but the caller can still keep and mutate the `bytes` array passed into the constructor. If the goal is a safe snapshot, protect **both sides**.
 
-Cũng phải quyết định chính sách đối với `null`. Ví dụ `SafePacket` ở mục 5 dùng `Objects.requireNonNull` để từ chối `null`. Nếu muốn cho phép `null`, constructor và accessor phải xử lý `null` tường minh; cả `Arrays.equals`, `Arrays.hashCode` đều có overload chấp nhận mảng `null`, nhưng lệnh `clone()` sẽ ném `NullPointerException` nếu mảng là `null`.
+You must also define a `null` policy. `SafePacket` in Section 5 uses `Objects.requireNonNull` to reject `null`. If you want to allow `null`, both constructor and accessor must handle `null` explicitly; `Arrays.equals` and `Arrays.hashCode` have overloads that accept `null` arrays, whereas calling `clone()` will throw `NullPointerException` if the array is `null`.
 
-Sao chép không phải “đóng băng” bản thân Java array: mỗi bản sao vẫn là mảng mutable. Thiết kế chỉ đảm bảo người ngoài không lấy được **tham chiếu tới mảng bên trong** qua những API được cung cấp, với giả định code của record không cố ý rò rỉ tham chiếu từ đường khác.
+Cloning does not "freeze" a Java array itself: each copy remains a mutable array. The design simply ensures outsiders cannot obtain a **reference to the internal array** through the exposed APIs, assuming no other record code leaks the reference elsewhere.
 
-## 7. Lưu ý đặc biệt: bất biến sao chép của record (copy invariant)
+## 7. Special Note: The Record Copy Invariant
 
-Javadoc của `java.lang.Record` mô tả kỳ vọng: nếu một record `r` được dựng lại bằng cách gọi canonical constructor với kết quả từ các accessor của chính nó, bản sao phải bằng `r`:
+The `java.lang.Record` Javadoc states the expectation: if a record `r` is reconstructed by invoking its canonical constructor with the results of its own accessors, the copy should equal `r`:
 
 ~~~java
 R copy = new R(r.c1(), r.c2(), /* ... */ r.cn());
-// Kỳ vọng hợp đồng record: r.equals(copy) == true
+// Expected record contract: r.equals(copy) == true
 ~~~
 
-Đây là **cú pháp minh họa khái niệm**, không phải Java chạy độc lập; `R` và `c1`, `c2` chỉ đại diện cho record và components bất kỳ.
+This is **conceptual pseudocode**, not standalone runnable Java; `R` and `c1`, `c2` stand for an arbitrary record and its components.
 
-Với một record chứa mảng, nếu **chỉ** clone đầu vào và clone accessor nhưng **giữ nguyên equals mặc định**, kỳ vọng này bị phá vỡ:
+For an array-backed record, if you **only** clone on input and clone in the accessor while **keeping the default `equals`**, this expectation breaks:
 
 ~~~java
 record CopiedButIdentity(byte[] bytes) {
@@ -335,28 +335,28 @@ var reconstructed = new CopiedButIdentity(first.bytes());
 System.out.println(first.equals(reconstructed)); // false
 ~~~
 
-Mỗi lần copy tạo **tham chiếu mảng mới**, trong khi generated `equals` so sánh identity của mảng. Cả hai có dữ liệu giống nhau nhưng không được xem là bằng nhau; record trên gây bất ngờ về ngữ nghĩa giá trị và không giữ được copy invariant.
+Every copy allocates a **new array reference**, while generated `equals` compares array identity. Both hold the same data yet are treated as unequal; this record violates intuition about value semantics and breaks the copy invariant.
 
-Vì vậy, khi quyết định dùng mảng như **giá trị** của record, cần thiết kế đồng bộ:
+Therefore, when choosing to use an array as a record **value**, design all parts together:
 
-1. Clone mảng ở constructor (snapshot đầu vào).
-2. Clone mảng ở accessor (không rò rỉ tham chiếu nội bộ).
-3. Ghi đè `equals` bằng `Arrays.equals` hoặc `Arrays.deepEquals` theo cấu trúc.
-4. Ghi đè `hashCode` bằng hàm băm nội dung tương ứng.
-5. Cân nhắc `toString` rõ ràng nếu cần mô tả phần tử; xử lý dữ liệu nhạy cảm.
-6. Kiểm tra copy invariant và tính ổn định sau khi caller sửa các mảng từng nhận/trả.
+1. Clone the array in the constructor (input snapshot).
+2. Clone the array in the accessor (do not leak the internal reference).
+3. Override `equals` using `Arrays.equals` or `Arrays.deepEquals` matching the structure.
+4. Override `hashCode` using the corresponding content-based hash function.
+5. Consider a clear `toString` if elements should be shown; handle sensitive data appropriately.
+6. Test the copy invariant and stability after callers mutate arrays passed in or returned.
 
-Nếu các bước này quá phức tạp so với yêu cầu, cân nhắc thay mảng bằng một representation có ngữ nghĩa giá trị phù hợp hoặc dùng class có quyền kiểm soát đóng gói rõ ràng hơn. Không phải hệ thống nào cũng cần so sánh binary payload theo nội dung; hợp đồng sử dụng thực tế quyết định.
+If these steps feel overly complex for your requirements, consider replacing the array with a representation that has appropriate value semantics or using an ordinary class with explicit encapsulation controls. Not every system needs content-based binary payload comparison; your actual usage contract decides.
 
-## 8. Nhiều component: không được quên trường còn lại
+## 8. Multiple Components: Do Not Forget the Remaining Fields
 
-Record thực tế có thể có ID, loại dữ liệu và một mảng:
+Real-world records often have an ID, a data kind, and an array:
 
 ~~~java
 record Segment(long id, String type, byte[] data) {}
 ~~~
 
-Nếu cần equality theo cả ba component, một override đúng phải xét **mọi trường thuộc identity/value contract**:
+If equality must cover all three components, a proper override must include **every field belonging to the identity/value contract**:
 
 ~~~java
 @Override
@@ -376,15 +376,15 @@ public int hashCode() {
 }
 ~~~
 
-Mã trên là **mảnh phương thức để đặt vào thân record `Segment`**; nếu dùng để thay thế trong ứng dụng bất biến, cũng cần constructor/accessor copy mảng như mục 5. Công thức kết hợp hash chỉ là cách cài đặt nhất quán, **không phải** thuật toán hash bắt buộc của record. Không nên so sánh giá trị hash số giữa các phiên bản JDK.
+This snippet consists of **method fragments to place inside `Segment`'s body**; to make the record immutable, you also need constructor and accessor array copying as in Section 5. The hash-combining formula is merely one consistent implementation, **not** a mandatory record hash algorithm. Do not compare raw numeric hash values across JDK versions.
 
-Nếu chỉ ghi đè `equals` theo nội dung mảng nhưng quên `id` hoặc `type`, có thể vô tình xem hai segment khác nhau là một. Ngược lại, nếu `equals` xét mọi trường mà `hashCode` chỉ xét một phần, nó vẫn có thể đúng về mặt bắt buộc “bằng nhau thì hash bằng nhau”, nhưng tăng collision không cần thiết; thiết kế rõ các thành phần liên quan để tránh nhầm lẫn.
+If you override `equals` by array contents while forgetting `id` or `type`, two distinct segments may accidentally compare equal. Conversely, if `equals` inspects every field while `hashCode` inspects only a subset, it may still satisfy the bare requirement "equal implies equal hash," yet increase unnecessary collisions; clearly align the participating fields to avoid confusion.
 
-**Phân biệt identity của domain và content equality của record.** Nếu hai bản ghi có ID giống nhau nhưng nội dung khác nhau vẫn được coi là cùng một thực thể theo nghiệp vụ, đó là lựa chọn thiết kế domain riêng; record mặc định thường mang **tất cả** components vào equality. Đừng tự bỏ trường khỏi `equals` mà không xác định trước hợp đồng.
+**Distinguish domain identity from record content equality.** If two records with the same ID but different payloads are still considered the same business entity, that is a domain-specific design choice; default records include **all** components in equality. Do not drop fields from `equals` without defining that contract up front.
 
-## 9. Mảng nhiều chiều cần deep equality **và deep copy**
+## 9. Multidimensional Arrays Need Deep Equality **and Deep Copy**
 
-Với `int[][]`, chỉ gọi `clone()` trên mảng ngoài tạo ra một mảng ngoài mới nhưng **các mảng hàng bên trong vẫn được chia sẻ**:
+For `int[][]`, calling `clone()` on the outer array creates a new outer array, but **the inner row arrays are still shared**:
 
 ~~~java
 int[][] original = {{1, 2}, {3, 4}};
@@ -394,7 +394,7 @@ original[0][0] = 9;
 System.out.println(outerCopy[0][0]); // 9
 ~~~
 
-Nếu yêu cầu dữ liệu không bị sửa từ ngoài, hãy sao chép **từng hàng**. Ví dụ sau là **mảnh mã class đầy đủ về mặt nội bộ**, có thể đặt trong một class và gọi từ `main`:
+If external mutations must be prevented, copy **each row**. The following example is an **internally complete class snippet** that can be placed in a file and invoked from `main`:
 
 ~~~java
 import java.util.Arrays;
@@ -442,16 +442,16 @@ final class MatrixExample {
 }
 ~~~
 
-`int[][]` cũng là một `Object[]` của các mảng `int[]`, nên `Arrays.deepEquals` và `deepHashCode` xử lý được cấu trúc này. Hai bước độc lập:
+`int[][]` is also an `Object[]` of `int[]` arrays, so `Arrays.deepEquals` and `deepHashCode` handle this structure. Two independent concerns are involved:
 
-- **Deep comparison** quyết định khi nào các giá trị được coi là bằng nhau.
-- **Deep copy** quyết định dữ liệu bên trong có được bảo vệ khỏi thay đổi từ bên ngoài không.
+- **Deep comparison** determines when two values are considered equal.
+- **Deep copy** determines whether internal data is shielded from external mutation.
 
-Chỉ làm một trong hai chưa đảm bảo **cả tính bất biến mong muốn lẫn value equality**. Với mảng nhiều cấp chứa object mutable, sao chép các tầng mảng vẫn không sao chép sâu các object phần tử; cần thiết kế copy theo loại dữ liệu thực. Mảng có cấu trúc vòng tham chiếu cũng không thích hợp để mặc định dùng các hàm deep của `Arrays`, vì API có giới hạn khi các mảng chứa lẫn nhau theo chu kỳ.
+Doing only one of the two does not guarantee **both the desired immutability and value equality**. For nested arrays containing mutable objects, copying array levels still does not deep-copy the element objects; design copying according to the actual data types. Cyclic array references are also unsuitable for `Arrays`'s deep methods by default, since those APIs have limitations when arrays reference each other cyclically.
 
-## 10. Cách thay thế array component bằng immutable list
+## 10. Replacing an Array Component with an Immutable List
 
-Nếu dữ liệu là tập phần tử có thứ tự thông thường, dùng `List` với bản sao không thể sửa thường đơn giản hơn:
+If the data is an ordinary ordered sequence of elements, using a `List` with an unmodifiable copy is often simpler:
 
 ~~~java
 import java.util.List;
@@ -466,84 +466,84 @@ record Tags(List<String> values) {
 }
 ~~~
 
-Lợi ích:
+Benefits:
 
-- `List.equals` so sánh số lượng, thứ tự và sự bằng nhau của **từng phần tử**; hai list độc lập nhưng cùng các `String` tương ứng sẽ bằng nhau.
-- `List.hashCode` nhất quán với `List.equals`. Generated `equals/hashCode` của `Tags` sẽ hoạt động hợp lý cho danh sách chuỗi.
-- `List.copyOf` tạo hoặc tái sử dụng một danh sách **không thể chỉnh sửa** qua API `List`, không chia sẻ một `ArrayList` mutable với caller.
-- `String` immutable, nên không cần clone từng phần tử trong ví dụ này.
+- `List.equals` compares size, order, and equality of **each element**; two distinct lists with the same `String` elements in order are equal.
+- `List.hashCode` is consistent with `List.equals`. Generated `equals/hashCode` on `Tags` works cleanly for a list of strings.
+- `List.copyOf` creates or reuses a list that is **unmodifiable** through the `List` API, without sharing a mutable `ArrayList` with callers.
+- `String` is immutable, so individual elements do not need cloning here.
 
-Tuy vậy, `List.copyOf` chỉ đảm bảo danh sách không sửa được qua API, **không deep copy đối tượng phần tử**. Nếu dùng `List<byte[]>`, mỗi `byte[]` vẫn mutable và so sánh theo tham chiếu; cần cách biểu diễn khác hoặc copy từng mảng kèm cơ chế equality theo nội dung.
+However, `List.copyOf` only guarantees the list cannot be modified via its API; **it does not deep-copy element objects**. If you use `List<byte[]>`, each `byte[]` remains mutable and compared by reference; choose a different representation or copy each array alongside content-based equality.
 
-Không chuyển mọi `byte[]` sang `List<Byte>` theo thói quen. `List<Byte>` đòi hỏi boxing từng byte và có chi phí bộ nhớ/hiệu năng; dữ liệu nhị phân lớn có thể phù hợp với mảng được quản lý an toàn hơn. Chọn thiết kế dựa trên kích thước dữ liệu, tần suất copy, yêu cầu equality và mức độ bảo vệ.
+Do not reflexively replace every `byte[]` with `List<Byte>`. `List<Byte>` boxes every byte and carries memory/performance overhead; large binary payloads are often better served by carefully managed arrays. Choose your design based on data size, copy frequency, equality needs, and protection requirements.
 
-## 11. Tình huống sử dụng trong ứng dụng
+## 11. Real-World Application Scenarios
 
-### 11.1. DTO chứa hash/digest
+### 11.1. DTOs Holding a Hash or Digest
 
-Ví dụ:
+Example:
 
 ~~~java
 record DigestResult(String algorithm, byte[] digest) {}
 ~~~
 
-Nếu hai digest bằng nhau khi **thuật toán và bytes** bằng nhau, generated `equals` không đủ. Một response DTO có thể được so sánh trong test, lưu vào cache hoặc truyền qua lớp service. Với dữ liệu mang ý nghĩa giá trị, nên có defensive copy và content-based equality hoặc đổi thành một kiểu bất biến chuyên dụng.
+If two digests are equal when **algorithm and bytes** match, generated `equals` is insufficient. A response DTO may be compared in tests, stored in a cache, or passed across service layers. For value-meaning data, use defensive copies and content-based equality or switch to a dedicated immutable value type.
 
-Lưu ý: so sánh mã băm mật mã có thể yêu cầu **so sánh constant-time** trong ngữ cảnh nhạy cảm với timing; `Arrays.equals` là API equality thông thường và không nên mặc nhiên coi nó đáp ứng yêu cầu bảo mật đó. Quy tắc an toàn thuộc về bài toán bảo mật, nằm ngoài mục đích so sánh giá trị thông thường của record.
+Note: comparing cryptographic digests may require **constant-time comparison** in timing-sensitive contexts; `Arrays.equals` is a general equality API and must not be assumed to meet that security requirement. Security guarantees belong to cryptography/security engineering, outside ordinary record value comparison.
 
-### 11.2. Record làm key của `HashMap` hoặc phần tử `HashSet`
+### 11.2. Records as `HashMap` Keys or `HashSet` Elements
 
-Nếu đưa `record Key(byte[] bytes) {}` vào `HashMap` rồi truy xuất bằng một `Key` mới bọc một mảng khác có cùng bytes, `Map.get` sẽ **không tìm được** theo ngữ nghĩa mặc định vì key không bằng nhau. Nếu muốn tra cứu theo bytes, dùng kiểu key có `Arrays.equals/hashCode` nhất quán và bảo vệ khỏi mutation.
+If you put `record Key(byte[] bytes) {}` into a `HashMap` and later look it up with a new `Key` wrapping a different array with identical bytes, `Map.get` will **fail to find it** under default semantics because the keys are unequal. To look up by byte contents, use a key type with consistent `Arrays.equals/hashCode` and mutation protection.
 
-Nếu tự tạo content-based hash nhưng để bytes mutable, việc sửa mảng sau khi thêm key có thể làm hash thay đổi, khiến ngay cả `containsKey` cho chính đối tượng đó không hoạt động như kỳ vọng. Vì vậy copy dữ liệu tại biên là một phần quan trọng trong thiết kế key giá trị.
+If you implement content-based hashing while leaving the bytes mutable, mutating the array after inserting the key can change its hash, causing even `containsKey` on that same object to behave unexpectedly. Copying data at the boundary is therefore essential when designing value keys.
 
-### 11.3. Kết quả truy vấn chứa mảng
+### 11.3. Query Results Containing Arrays
 
-Một projection query trả `byte[] fileBytes` hoặc `int[] scores` có thể là một snapshot của dữ liệu khi đọc. Nhưng nếu record để lộ mảng, code caller có thể vô tình đổi snapshot. Khi cần chuyển record qua nhiều tầng, cân nhắc clone lúc tạo/đọc và content equality theo yêu cầu; hoặc giữ mảng trong một lớp đóng gói có API đọc chuyên biệt.
+A projection query returning `byte[] fileBytes` or `int[] scores` may represent a snapshot at read time. Yet if the record exposes the raw array, caller code can accidentally mutate the snapshot. When passing such records across layers, consider cloning on construction/read and content equality as needed, or wrap the array in an encapsulating class with dedicated read APIs.
 
-### 11.4. Không cần nội dung equality
+### 11.4. When Content Equality Is Not Needed
 
-Có những mô hình **chủ động** xem array identity là quan trọng, chẳng hạn handle dùng chung đến một bộ đệm mutable. Khi đó, hành vi `equals` mặc định có thể phù hợp với mục đích rất cụ thể. Tuy nhiên, kiểu dữ liệu đó mang tính **handle/reference**, không hẳn là value record theo trực giác. Viết rõ hợp đồng và cân nhắc class thường nếu cần vòng đời, đồng bộ, quản lý tài nguyên hoặc phương thức thao tác.
+Some models **intentionally** treat array identity as significant, such as a shared handle to a mutable buffer. In that case, default `equals` behavior may match a very specific goal. However, such a type is a **handle/reference**, not an intuitive value record. Document the contract explicitly and consider a regular class if lifecycle, synchronization, resource management, or mutating methods are needed.
 
-## 12. Lỗi phổ biến và cách khắc phục
+## 12. Common Mistakes and Fixes
 
-| Lỗi/hiểu nhầm | Vấn đề | Cách làm đúng |
+| Mistake / misconception | Problem | Correct approach |
 | --- | --- | --- |
-| “Record có `equals` nên so sánh mảng theo nội dung.” | `Object.equals` của array theo tham chiếu | Ghi đè `equals` bằng `Arrays.equals` hoặc dùng kiểu component có value equality |
-| “`final byte[]` là mảng bất biến.” | `final` khóa tham chiếu, không khóa phần tử | Defensive copy hoặc đổi representation |
-| “Chỉ clone trong constructor là đủ.” | Accessor mặc định vẫn làm lộ mảng | Clone ở **cả constructor và accessor** |
-| “Chỉ clone trong accessor là đủ.” | Caller vẫn giữ mảng đầu vào | Clone cả đầu vào |
-| “Clone hai chiều rồi để mặc định `equals`.” | Hai bản sao với mảng khác tham chiếu không bằng nhau; phá copy invariant | Cài content-based `equals/hashCode` nhất quán |
-| “Ghi đè `equals` nhưng không ghi đè `hashCode`.” | Vi phạm hợp đồng equals/hashCode | Thiết kế hai phương thức cùng tiêu chí |
-| “`Arrays.equals` đủ cho `int[][]`.” | So sánh các mảng con theo identity | Dùng `Arrays.deepEquals` / `deepHashCode` |
-| “`int[][].clone()` sao chép sâu.” | Mảng con vẫn chia sẻ | Clone từng hàng nếu cần snapshot |
-| “`List.copyOf` copy sâu mọi phần tử.” | Object/array phần tử vẫn được chia sẻ | Chỉ dùng với phần tử immutable hoặc tự snapshot chúng |
-| “Hash code giống nhau nghĩa là hai records bằng nhau.” | Collision vẫn có thể xảy ra | Kiểm tra `equals`, không suy diễn từ hash |
-| “`toString` mặc định in rõ phần tử mảng.” | Array thường hiện dạng tham chiếu; format record không cố định | Dùng `Arrays.toString/deepToString` cho hiển thị có chủ đích |
-| “In toàn bộ mảng luôn tốt.” | Có thể lộ byte bí mật hoặc log quá lớn | Chỉ in metadata/độ dài hoặc redaction theo hợp đồng |
+| "Records have `equals`, so arrays compare by content." | Array `Object.equals` compares references | Override `equals` with `Arrays.equals` or use a component type with value equality |
+| "`final byte[]` is an immutable array." | `final` locks the reference, not the elements | Defensive copy or change representation |
+| "Cloning only in the constructor is enough." | Default accessor still exposes the array | Clone in **both constructor and accessor** |
+| "Cloning only in the accessor is enough." | Caller still holds the input array | Clone the input too |
+| "Two-way cloning while keeping default `equals`." | Copies with distinct array references are unequal; breaks copy invariant | Implement consistent content-based `equals/hashCode` |
+| "Overriding `equals` without overriding `hashCode`." | Violates the `equals/hashCode` contract | Design both methods with matching criteria |
+| "`Arrays.equals` is enough for `int[][]`." | Compares inner arrays by identity | Use `Arrays.deepEquals` / `deepHashCode` |
+| "`int[][].clone()` performs a deep copy." | Inner arrays remain shared | Clone each row if a snapshot is needed |
+| "`List.copyOf` deep-copies every element." | Element objects/arrays remain shared | Use only with immutable elements or snapshot them yourself |
+| "Equal hash codes mean two records are equal." | Hash collisions can happen | Check `equals`, never infer equality from hash codes |
+| "Default `toString` clearly prints array elements." | Arrays usually show reference strings; record format is unspecified | Use `Arrays.toString/deepToString` for intentional display |
+| "Printing the whole array is always fine." | Can leak secrets or flood logs | Log metadata/length or redact per policy |
 
-## 13. Checklist thiết kế record có array component
+## 13. Design Checklist for Records with Array Components
 
-Trước khi công bố hoặc sử dụng record chứa mảng, kiểm tra:
+Before publishing or using a record containing an array, check:
 
-1. **Nghĩa của dữ liệu**: cần so sánh theo *nội dung*, hay thật sự là một *tham chiếu* tới buffer có thể thay đổi?
-2. **Bất biến bên ngoài**: caller có thể sửa array gốc hoặc array trả về từ accessor không? Có cần snapshot lúc construction và copy lúc đọc?
-3. **Quy tắc equals/hashCode**: đã dùng cùng tập components và `Arrays.equals/hashCode` hoặc `deepEquals/deepHashCode` tương ứng chưa?
-4. **Record copy invariant**: nếu dựng record mới từ accessor của record cũ, kết quả có bằng nhau không?
-5. **Mảng nhiều chiều**: đã clone đúng tất cả cấp mutable cần bảo vệ chưa?
-6. **Null và dữ liệu lỗi**: constructor có từ chối mảng `null` hoặc mô tả cách xử lý tường minh chưa?
-7. **Dữ liệu nhạy cảm**: accessor và `toString` có thể lộ gì? Có rủi ro khi log hoặc serialization?
-8. **Collection keys**: record có dùng làm key của map hoặc phần tử set không? Hash có giữ ổn định sau khi thêm đối tượng vào tập?
-9. **Kích thước dữ liệu**: copy có tốn bộ nhớ/CPU đáng kể không? Có cần API chuyên dụng hoặc kiểu bất biến khác?
-10. **Kiểm thử**: thử hai mảng bằng nội dung nhưng khác tham chiếu, cùng tham chiếu, mutation cả hai chiều, `HashSet` và copy invariant.
+1. **Data semantics**: should comparison be by *content*, or is it truly a *reference* to a mutable buffer?
+2. **External immutability**: can callers mutate the original array or the array returned by the accessor? Are snapshots at construction and copies on read required?
+3. **`equals/hashCode` rules**: do both use the exact same component set and matching `Arrays.equals/hashCode` or `deepEquals/deepHashCode`?
+4. **Record copy invariant**: if you build a new record from the old record's accessors, do they compare equal?
+5. **Multidimensional arrays**: have you cloned every mutable nesting level that needs protection?
+6. **Nulls and invalid data**: does the constructor reject `null` arrays or explicitly document `null` handling?
+7. **Sensitive data**: what can accessors and `toString` expose? Are there logging or serialization risks?
+8. **Collection keys**: will the record be used as a map key or set element? Does the hash stay stable after insertion?
+9. **Data size**: does copying incur significant memory/CPU cost? Do you need a specialized API or another immutable type?
+10. **Testing**: test two content-equal arrays with distinct references, shared references, two-way mutation, `HashSet`, and the copy invariant.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài 1 — Dự đoán kết quả.** Với `record R(int[] values) {}`, dự đoán `new R(new int[]{1,2}).equals(new R(new int[]{1,2}))`; sau đó dùng `Arrays.equals` để kiểm chứng. Giải thích vì sao kết quả khác nhau.
+**Exercise 1 — Predict the outcome.** Given `record R(int[] values) {}`, predict `new R(new int[]{1,2}).equals(new R(new int[]{1,2}))`; then verify with `Arrays.equals`. Explain why the results differ.
 
-**Bài 2 — Phát hiện lỗ hổng snapshot.** Cài `record Image(int[] pixels)` chỉ clone mảng trong compact constructor; gọi `pixels()[0] = 99`. Thêm accessor defensive copy và xác định vì sao vẫn phải cân nhắc ghi đè equals/hashCode.
+**Exercise 2 — Spot the snapshot hole.** Implement `record Image(int[] pixels)` cloning only in the compact constructor; call `pixels()[0] = 99`. Add a defensive-copy accessor and explain why overriding `equals/hashCode` must still be considered.
 
-**Bài 3 — Thử copy invariant.** Tạo `SafePacket` như mục 5, rồi:
+**Exercise 3 — Test the copy invariant.** Using `SafePacket` from Section 5, run:
 
 ~~~java
 SafePacket original = new SafePacket(new byte[] {5, 6});
@@ -551,16 +551,16 @@ SafePacket copy = new SafePacket(original.payload());
 System.out.println(original.equals(copy)); // true
 ~~~
 
-Dùng mô hình `CopiedButIdentity` ở mục 7 để so sánh và giải thích sự khác biệt.
+Compare with `CopiedButIdentity` in Section 7 and explain the difference.
 
-**Bài 4 — Mảng 2 chiều.** Với `int[][]`, cho hai ma trận cùng giá trị nhưng có các hàng là mảng mới. Kiểm tra `Arrays.equals`, `Arrays.deepEquals` và sửa một ô của dữ liệu gốc sau khi tạo record. Viết constructor/accessor copy từng hàng và cặp equals/hashCode theo nội dung sâu.
+**Exercise 4 — 2D arrays.** With `int[][]`, create two equal-valued matrices whose rows are distinct arrays. Test `Arrays.equals`, `Arrays.deepEquals`, and mutate one cell in the original data after constructing the record. Write a constructor/accessor that clones each row and a deep content-based `equals/hashCode` pair.
 
-**Bài 5 — Thiết kế API.** Một API trả `record SearchResult(String id, byte[] preview)`. Hãy chọn giữa: (a) dùng `byte[]` với defensive copy và custom equality, (b) một immutable value type phù hợp, (c) thay bằng URL/ID tham chiếu tới file. Giải thích dựa trên kích thước preview, nhu cầu so sánh và quyền truy cập.
+**Exercise 5 — API design.** An API returns `record SearchResult(String id, byte[] preview)`. Choose between: (a) `byte[]` with defensive copies and custom equality, (b) an appropriate immutable value type, or (c) replacing it with a URL/ID referencing the file. Justify your choice based on preview size, comparison needs, and access control.
 
-## Tài liệu chính thức
+## Official References
 
-- [Oracle — Record (Java SE 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html): hợp đồng equality của component, cách tạo copy từ accessor và giới hạn thuật toán `hashCode/toString`.
-- [Oracle — Record Classes (Java SE 21)](https://docs.oracle.com/en/java/javase/21/language/records.html): cách khai báo record, compact constructor, accessor tường minh, semantics của thành phần mutable.
-- [Oracle — Arrays (Java SE 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html): `equals/hashCode/toString`, `deepEquals/deepHashCode/deepToString` và các overload.
-- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): thiết kế record đã được chuẩn hóa từ Java 16 và ngữ nghĩa data carrier.
-- [Java Language Specification §8.10 — Record Classes (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10): quy định chính thức về các thành phần, constructor và phương thức sinh của record.
+- [Oracle — Record (Java SE 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html): component equality contract, reconstructing copies from accessors, and `hashCode/toString` algorithm caveats.
+- [Oracle — Record Classes (Java SE 21)](https://docs.oracle.com/en/java/javase/21/language/records.html): record declarations, compact constructors, explicit accessors, and mutable component semantics.
+- [Oracle — Arrays (Java SE 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html): `equals/hashCode/toString`, `deepEquals/deepHashCode/deepToString`, and overloads.
+- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): record design standardized in Java 16 and data-carrier semantics.
+- [Java Language Specification §8.10 — Record Classes (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10): formal rules for record components, constructors, and generated methods.

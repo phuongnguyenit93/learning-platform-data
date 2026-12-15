@@ -1,83 +1,83 @@
-# Cơ chế quay về ISO-8859-1 và lựa chọn bảng mã tường minh trong ResourceBundle (Java 9+)
+# ISO-8859-1 Fallback Mechanism and Explicit Charset Selection in ResourceBundle (Java 9+)
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Khi ứng dụng Java lưu chuỗi đa ngôn ngữ trong các tệp `.properties`, dữ liệu trên đĩa là **byte**, còn chương trình cần **chuỗi Unicode**. Bảng mã (charset) quyết định cách biến byte thành ký tự. Chọn sai bảng mã có thể khiến `Xin chào` thành văn bản lỗi như `Xin chÃ o`.
+When a Java application stores multilingual strings in `.properties` files, the data on disk consists of **bytes**, whereas the program needs **Unicode strings**. A charset determines how bytes are converted into characters. Choosing the wrong charset can turn `Xin chào` into garbled text such as `Xin chÃ o`.
 
-Từ **Java 9**, theo JEP 226, `PropertyResourceBundle` đọc tệp properties từ `InputStream` theo hướng **ưu tiên UTF-8**, đồng thời duy trì một cơ chế tương thích: nếu byte không giải mã hợp lệ bằng UTF-8 thì tự **đọc lại dưới dạng ISO-8859-1**. Cơ chế này vẫn được mô tả trong tài liệu Java SE hiện hành.
+Starting in **Java 9**, under JEP 226, `PropertyResourceBundle` reads properties files from an `InputStream` by **preferring UTF-8**, while maintaining a compatibility mechanism: if the bytes do not decode validly as UTF-8, it automatically **re-reads them as ISO-8859-1**. This mechanism is still described in current Java SE documentation.
 
-Bài này tập trung vào ba câu hỏi thực tế:
+This article focuses on three practical questions:
 
-1. Khi nào Java thực sự quay về ISO-8859-1?
-2. Khi nào phải khóa bảng mã rõ ràng để tránh lỗi âm thầm?
-3. Vì sao `ResourceBundle` và `Properties.load(InputStream)` có quy tắc khác nhau?
+1. When does Java actually fall back to ISO-8859-1?
+2. When must the charset be locked explicitly to avoid silent bugs?
+3. Why do `ResourceBundle` and `Properties.load(InputStream)` have different rules?
 
-**Phạm vi:** việc giải mã byte của tài nguyên `.properties` dùng cho bản dịch và những API đọc properties liên quan. Đây là một vấn đề khác với cách Java tìm locale thích hợp, và cũng khác với bảng mã của tệp mã nguồn Java.
+**Scope:** decoding the bytes of `.properties` resources used for translations and related properties-reading APIs. This is a separate concern from how Java selects an appropriate locale, and also separate from the charset of Java source files.
 
-## 2. Các khái niệm phải phân biệt
+## 2. Concepts to Distinguish
 
-- **UTF-8:** mã hóa Unicode có độ dài biến đổi; hỗ trợ tiếng Việt, tiếng Nhật, emoji và các ngôn ngữ khác. Đây là lựa chọn mặc định nên dùng cho tệp bản dịch mới.
-- **ISO-8859-1 (Latin-1):** bảng mã một byte cho mỗi ký tự trong tập Latin-1. Nó không biểu diễn trực tiếp đầy đủ tiếng Việt. Trong tệp properties đọc theo Latin-1, ký tự ngoài bảng mã có thể được thể hiện qua escape `\uXXXX`.
-- **`Locale`:** chỉ định ngôn ngữ/vùng, ví dụ `Locale.forLanguageTag("vi-VN")`. Locale giúp chọn `Messages_vi.properties`, **không quyết định bảng mã** của tệp.
-- **`ResourceBundle`:** API tra cứu chuỗi theo khóa và locale. Khi tải tài nguyên dạng `.properties`, triển khai chuẩn dùng `PropertyResourceBundle`.
-- **`PropertyResourceBundle`:** bộ đọc/giữ các cặp khóa-giá trị cho bản dịch; có constructor nhận `InputStream` và constructor nhận `Reader`.
-- **`Properties`:** lớp cấu hình khóa-giá trị thông thường. Phương thức `load(InputStream)` có quy tắc mã hóa riêng, không mặc nhiên hưởng quy tắc UTF-8 của `PropertyResourceBundle`.
+- **UTF-8:** variable-length Unicode encoding; supports Vietnamese, Japanese, emoji, and other languages. This is the default choice to use for new translation files.
+- **ISO-8859-1 (Latin-1):** a single-byte charset for characters in the Latin-1 set. It cannot directly represent all of Vietnamese. In a properties file read as Latin-1, characters outside the charset can be represented via `\uXXXX` escapes.
+- **`Locale`:** specifies language/region, e.g., `Locale.forLanguageTag("vi-VN")`. Locale helps select `Messages_vi.properties`; it **does not determine the charset** of the file.
+- **`ResourceBundle`:** API for looking up strings by key and locale. When loading `.properties` resources, the standard implementation uses `PropertyResourceBundle`.
+- **`PropertyResourceBundle`:** reader/holder of key-value pairs for translations; provides constructors accepting an `InputStream` or a `Reader`.
+- **`Properties`:** general-purpose key-value configuration class. Its `load(InputStream)` method has its own encoding rule and does not automatically inherit `PropertyResourceBundle`'s UTF-8 behavior.
 
-Ví dụ với ký tự `é`:
+Example with the character `é`:
 
-| Nội dung | Byte hex | Kết quả khi giải mã |
+| Content | Hex bytes | Decoded result |
 | --- | --- | --- |
-| `é` mã hóa UTF-8 | `C3 A9` | UTF-8 → `é` |
-| Chính hai byte `C3 A9` nhưng đọc bằng ISO-8859-1 | `C3 A9` | ISO-8859-1 → `Ã©` |
-| `é` mã hóa ISO-8859-1 | `E9` | UTF-8 → byte không hợp lệ; ISO-8859-1 → `é` |
+| `é` encoded as UTF-8 | `C3 A9` | UTF-8 → `é` |
+| Same two bytes `C3 A9` read as ISO-8859-1 | `C3 A9` | ISO-8859-1 → `Ã©` |
+| `é` encoded as ISO-8859-1 | `E9` | UTF-8 → invalid byte; ISO-8859-1 → `é` |
 
-Vì thế, **giải mã thành công không đồng nghĩa bảng mã được đoán đúng**. Đây là lý do để lựa chọn UTF-8 một cách tường minh khi cần kiểm soát chất lượng bản dịch.
+Therefore, **successful decoding does not mean the charset was guessed right**. This is why you should select UTF-8 explicitly when translation quality control is needed.
 
-## 3. Cơ chế UTF-8 → ISO-8859-1 từ Java 9
+## 3. The UTF-8 → ISO-8859-1 Mechanism Since Java 9
 
-Khi nạp một tệp `.properties` thông qua `PropertyResourceBundle(InputStream)` và **không cấu hình bảng mã bắt buộc**, quy trình có thể hiểu như sau:
+When loading a `.properties` file through `PropertyResourceBundle(InputStream)` **without a forced charset configured**, the process can be understood as follows:
 
 ```text
-Byte của tệp .properties
+Bytes of .properties file
     |
     v
-Thử giải mã bằng UTF-8
+Try decoding as UTF-8
     |
-    +-- Hợp lệ --------------------> Phân tích các cặp key=value
+    +-- Valid ---------------------> Parse key=value pairs
     |
     +-- MalformedInputException
-        hoặc UnmappableCharacterException
+        or UnmappableCharacterException
                 |
                 v
-        Đọc lại bằng ISO-8859-1
+        Re-read as ISO-8859-1
                 |
                 v
-        Phân tích các cặp key=value
+        Parse key=value pairs
 ```
 
-Các điểm cần nắm:
+Key points to understand:
 
-1. **UTF-8 được thử trước.** Tệp UTF-8 hợp lệ được đọc trực tiếp; không cần chuyển chữ có dấu sang `\uXXXX`.
-2. **Chỉ lỗi giải mã byte tương ứng** mới khiến bộ đọc quay về ISO-8859-1. Ví dụ, byte `E9` đứng riêng không phải một chuỗi UTF-8 hợp lệ.
-3. **Toàn bộ tệp được đọc lại** bằng ISO-8859-1 khi nhánh tương thích được kích hoạt; đây không phải cách Java tự đổi bảng mã cho từng chữ.
-4. Nếu byte Latin-1 tình cờ tạo thành một chuỗi UTF-8 hợp lệ, Java sẽ chấp nhận UTF-8 và **không** quay về Latin-1, dù nội dung đọc ra không đúng ý tác giả.
-5. Nếu gặp lỗi khác như escape Unicode sai cú pháp `\u12G4`, hệ thống có thể báo lỗi phân tích properties; không được coi mọi lỗi đọc file là tín hiệu để đổi bảng mã.
-6. Quy tắc này áp dụng cho **`PropertyResourceBundle` đọc byte**. Việc chuyển locale khi không tìm thấy `Messages_vi_VN.properties` là một cơ chế fallback **khác hoàn toàn**.
+1. **UTF-8 is tried first.** Valid UTF-8 files are read directly; there is no need to convert accented letters to `\uXXXX`.
+2. **Only corresponding byte-decoding errors** cause the reader to fall back to ISO-8859-1. For example, a standalone byte `E9` is not a valid UTF-8 sequence.
+3. **The entire file is re-read** as ISO-8859-1 when the compatibility branch is triggered; this is not Java switching charsets word by word.
+4. If Latin-1 bytes happen to form a valid UTF-8 sequence, Java accepts UTF-8 and does **not** fall back to Latin-1, even though the resulting text is not what the author intended.
+5. If another error occurs, such as a malformed Unicode escape `\u12G4`, the system may throw a properties parsing error; do not treat every file-reading error as a signal to switch charsets.
+6. This rule applies to **`PropertyResourceBundle` reading bytes**. Falling back across locales when `Messages_vi_VN.properties` is missing is a **completely different** fallback mechanism.
 
-Cơ chế tương thích hữu ích khi một ứng dụng cần đọc các bản dịch vốn được lưu bằng Latin-1. Với tài nguyên đang được duy trì, nên chuẩn hóa tất cả tệp sang UTF-8 để loại bỏ sự mơ hồ.
+The compatibility mechanism is useful when an application needs to read legacy translations saved in Latin-1. For actively maintained resources, standardize all files on UTF-8 to eliminate ambiguity.
 
-## 4. Ví dụ hoàn chỉnh: bản dịch UTF-8 với ResourceBundle
+## 4. Complete Example: UTF-8 Translations with ResourceBundle
 
-Đặt ba tệp sau **cùng thư mục** và lưu hai tệp `.properties` bằng **UTF-8**.
+Place the following three files in the **same directory** and save both `.properties` files as **UTF-8**.
 
-**`Messages.properties`** – tài nguyên mặc định:
+**`Messages.properties`** – default resource:
 
 ```properties
 greeting=Hello
 farewell=Goodbye
 ```
 
-**`Messages_vi.properties`** – bản dịch tiếng Việt:
+**`Messages_vi.properties`** – Vietnamese translation:
 
 ```properties
 greeting=Xin chào
@@ -102,79 +102,79 @@ public class BundleDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa ba tệp bằng JDK 17+:
+Compile and run in the directory containing the three files using JDK 17+:
 
 ```bash
 javac -encoding UTF-8 BundleDemo.java
 java -cp . BundleDemo
 ```
 
-Kết quả chuẩn (thiết bị đầu cuối cần hiển thị Unicode chính xác):
+Expected output (the terminal needs to display Unicode properly):
 
 ```text
 Xin chào
 Tạm biệt
 ```
 
-Giải thích:
+Explanation:
 
-- Base name `Messages` tương ứng các tệp `Messages*.properties` trên classpath; **không** ghi phần mở rộng trong lời gọi `getBundle`.
-- Locale `vi-VN` khiến bộ tìm kiếm xét tài nguyên tiếng Việt phù hợp. Trong ví dụ có `Messages_vi.properties`, nên hai khóa được đọc từ tệp này.
-- Bảng mã UTF-8 được `PropertyResourceBundle` giải mã hợp lệ, vì vậy không xảy ra nhánh ISO-8859-1.
-- Tham số `javac -encoding UTF-8` chỉ quy định **bảng mã tệp `BundleDemo.java`** khi biên dịch; nó không thiết lập bảng mã của `Messages_vi.properties` khi chương trình chạy.
+- Base name `Messages` maps to `Messages*.properties` files on the classpath; **do not** include the file extension in the `getBundle` call.
+- Locale `vi-VN` causes the lookup to consider matching Vietnamese resources. In this example `Messages_vi.properties` exists, so both keys are read from this file.
+- UTF-8 is validly decoded by `PropertyResourceBundle`, so the ISO-8859-1 branch is not triggered.
+- The `javac -encoding UTF-8` option only governs **the encoding of `BundleDemo.java`** at compile time; it does not set the encoding of `Messages_vi.properties` at runtime.
 
-Nếu mục đích là phát hiện ngay khi có tệp bản dịch không phải UTF-8, chạy cùng chương trình trong một JVM mới với thiết lập nghiêm ngặt:
+If the goal is to immediately detect any translation file that is not valid UTF-8, run the same program in a fresh JVM with the strict setting:
 
 ```bash
 java -Djava.util.PropertyResourceBundle.encoding=UTF-8 -cp . BundleDemo
 ```
 
-Tài nguyên UTF-8 chuẩn vẫn in hai dòng như trên. Tệp có byte không hợp lệ theo UTF-8 sẽ làm quá trình nạp báo lỗi thay vì âm thầm đọc lại bằng ISO-8859-1.
+Valid UTF-8 resources still print the two lines above. A file containing bytes invalid under UTF-8 will cause loading to fail with an error rather than silently re-reading as ISO-8859-1.
 
-## 5. Chọn bảng mã tường minh: hai cấp độ
+## 5. Choosing an Explicit Charset: Two Levels
 
-### 5.1. Cấp JVM: thuộc tính của PropertyResourceBundle
+### 5.1. JVM level: PropertyResourceBundle system property
 
-Tên hệ thống chính xác là:
+The exact system property name is:
 
 ```text
 java.util.PropertyResourceBundle.encoding
 ```
 
-Các giá trị được công nhận:
+Recognized values:
 
-| Thiết lập khi khởi động JVM | Hành vi đọc từ `InputStream` |
+| Setting at JVM startup | Behavior when reading from `InputStream` |
 | --- | --- |
-| Không đặt | Thử UTF-8; nếu lỗi giải mã phù hợp thì đọc lại bằng ISO-8859-1 |
-| `-Djava.util.PropertyResourceBundle.encoding=UTF-8` | Chỉ giải mã UTF-8; byte UTF-8 sai gây lỗi, không fallback |
-| `-Djava.util.PropertyResourceBundle.encoding=ISO-8859-1` | Chỉ giải mã ISO-8859-1; UTF-8 nhiều byte có thể trở thành ký tự sai |
-| Giá trị không được hỗ trợ | Không có hiệu lực khóa bảng mã; không dùng để cấu hình tùy ý |
+| Unset | Try UTF-8; on matching decoding error, re-read as ISO-8859-1 |
+| `-Djava.util.PropertyResourceBundle.encoding=UTF-8` | Decode strictly as UTF-8; invalid UTF-8 bytes fail with no fallback |
+| `-Djava.util.PropertyResourceBundle.encoding=ISO-8859-1` | Decode strictly as ISO-8859-1; multi-byte UTF-8 may turn into wrong characters |
+| Unsupported value | Has no charset-locking effect; do not use for arbitrary configuration |
 
-Ví dụ thực hành:
+Practical examples:
 
 ```bash
-# Khuyến nghị khi toàn bộ resource bundle đã chuẩn UTF-8
+# Recommended when all resource bundles are standardized on UTF-8
 java -Djava.util.PropertyResourceBundle.encoding=UTF-8 -cp . BundleDemo
 
-# Chỉ dành cho nguồn dữ liệu thực sự được quản lý dưới ISO-8859-1
+# Only for data sources genuinely managed in ISO-8859-1
 java -Djava.util.PropertyResourceBundle.encoding=ISO-8859-1 -cp . BundleDemo
 ```
 
-**Lưu ý về phạm vi:** đây là thuộc tính hệ thống của JVM cho cách `PropertyResourceBundle` đọc `InputStream`; không phải tham số per-file, cũng không phải tùy chọn trực tiếp của `Locale`. Thuộc tính được đọc khi lớp `PropertyResourceBundle` khởi tạo lần đầu. Đổi bằng `System.setProperty(...)` sau khi lớp đã khởi tạo **không cập nhật hành vi**; nên chỉ định `-D` ngay lúc chạy ứng dụng. Khi kiểm thử hai cấu hình, chạy **hai tiến trình JVM khác nhau**.
+**Note on scope:** this is a JVM-wide system property for how `PropertyResourceBundle` reads an `InputStream`; it is not a per-file parameter, nor is it a direct `Locale` option. The property is read when the `PropertyResourceBundle` class is first initialized. Changing it via `System.setProperty(...)` after the class has initialized **does not update the behavior**; pass `-D` when launching the application. When testing two configurations, run **two separate JVM processes**.
 
-Việc khóa `UTF-8` giúp lỗi byte lộ rõ sớm trong CI và môi trường triển khai. Khóa `ISO-8859-1` chỉ hợp lý khi đầu vào được định nghĩa rõ là Latin-1; một tệp UTF-8 tiếng Việt không thể được giải mã đúng theo lựa chọn này.
+Locking `UTF-8` exposes byte errors early in CI and deployment environments. Locking `ISO-8859-1` only makes sense when inputs are strictly defined as Latin-1; a UTF-8 Vietnamese file cannot be decoded properly under that option.
 
-### 5.2. Cấp từng nguồn: truyền Reader mang charset rõ ràng
+### 5.2. Per-source level: passing a Reader with an explicit charset
 
-Khi tự mở file, dùng `Reader` giải mã bởi `StandardCharsets.UTF_8`. Cách này tường minh ngay tại chỗ đọc và không phụ thuộc vào thuộc tính JVM của constructor nhận `InputStream`.
+When opening files yourself, use a `Reader` decoding with `StandardCharsets.UTF_8`. This is explicit at the call site and does not depend on the JVM property used by the `InputStream` constructor.
 
-Vẫn dùng tệp `Messages_vi.properties` ở mục 4; bổ sung tệp **`settings.properties`** lưu bằng UTF-8:
+Keep `Messages_vi.properties` from section 4; add **`settings.properties`** saved as UTF-8:
 
 ```properties
 title=Cấu hình tiếng Việt
 ```
 
-**`ExplicitEncodingDemo.java`** (chương trình độc lập chạy được):
+**`ExplicitEncodingDemo.java`** (standalone runnable program):
 
 ```java
 import java.io.Reader;
@@ -205,27 +205,27 @@ public class ExplicitEncodingDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ExplicitEncodingDemo.java
 java -cp . ExplicitEncodingDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào
 Cấu hình tiếng Việt
 ```
 
-Ở đây `Files.newBufferedReader(..., StandardCharsets.UTF_8)` tạo nguồn ký tự UTF-8 rõ ràng; `PropertyResourceBundle(Reader)` và `Properties.load(Reader)` đọc **ký tự đã được giải mã**. Nếu byte tệp không hợp lệ theo charset chỉ định, thao tác đọc Reader sẽ báo lỗi, không kích hoạt cơ chế quay về ISO-8859-1 của `PropertyResourceBundle(InputStream)`.
+Here, `Files.newBufferedReader(..., StandardCharsets.UTF_8)` creates an explicit UTF-8 character source; `PropertyResourceBundle(Reader)` and `Properties.load(Reader)` read **already-decoded characters**. If the file bytes are invalid under the specified charset, the `Reader` read operation throws an error without triggering `PropertyResourceBundle(InputStream)`'s ISO-8859-1 fallback.
 
-**Khi nào chọn cách nào?** Với ứng dụng chỉ cần `ResourceBundle.getBundle` để tra cứu bản dịch theo locale, đặt tài nguyên UTF-8 và (nếu muốn kiểm tra chặt) khóa UTF-8 ở JVM. Với các tệp cụ thể bạn tự mở, `Reader` có charset tường minh là cách rõ ràng, dễ kiểm tra và tái sử dụng.
+**When to choose which?** For applications that simply call `ResourceBundle.getBundle` to look up translations by locale, store resources as UTF-8 and (if strict checking is desired) lock UTF-8 at the JVM level. For specific files you open directly, a `Reader` with an explicit charset is clear, easy to test, and reusable.
 
-## 6. Ví dụ kiểm chứng nhánh quay về ISO-8859-1
+## 6. Example Verifying the ISO-8859-1 Fallback Branch
 
-Không cần trình soạn thảo hỗ trợ Latin-1 để thử nghiệm: chương trình sau chủ động **tạo một tệp Latin-1 thật** bằng `StandardCharsets.ISO_8859_1` rồi nạp bằng `ResourceBundle`. Đặt `FallbackDemo.java` trong thư mục làm việc có quyền ghi; chạy JVM **không có** thuộc tính khóa encoding.
+You do not need a Latin-1-capable editor to test this: the following program intentionally **creates a real Latin-1 file** using `StandardCharsets.ISO_8859_1` and loads it via `ResourceBundle`. Place `FallbackDemo.java` in a writable working directory; run the JVM **without** the encoding-locking property.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -252,85 +252,85 @@ javac -encoding UTF-8 FallbackDemo.java
 java -cp . FallbackDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Café
 ```
 
-Lý do: ký tự `é` trong tệp được tạo ra là byte `E9`. Đây không phải byte độc lập hợp lệ trong UTF-8, nên nhánh tương thích chuyển sang ISO-8859-1 để đọc và khôi phục đúng `é`. Nếu chạy một tiến trình mới với `-Djava.util.PropertyResourceBundle.encoding=UTF-8`, tệp Latin-1 này **không được đọc lại** bằng Latin-1, và thao tác nạp bundle sẽ thất bại do đầu vào UTF-8 không hợp lệ. Không nên ràng buộc bài kiểm thử vào tên lớp ngoại lệ ở tầng `ResourceBundle.getBundle`, vì API tra cứu bundle có thể bọc nguyên nhân trong ngoại lệ tìm tài nguyên.
+Reason: the `é` character in the generated file is the byte `E9`. This is not a valid standalone byte in UTF-8, so the compatibility branch switches to ISO-8859-1 to read and properly recover `é`. If you run a new process with `-Djava.util.PropertyResourceBundle.encoding=UTF-8`, this Latin-1 file is **not re-read** as Latin-1, and bundle loading fails due to invalid UTF-8 input. Do not tie tests to a specific exception class name at the `ResourceBundle.getBundle` layer, as the bundle lookup API may wrap the underlying cause inside a resource-lookup exception.
 
-**Điểm giới hạn đáng nhớ:** thử nghiệm `E9` cho thấy khi nào fallback xảy ra, không chứng minh Java có thể đoán bảng mã Latin-1 nói chung. Ví dụ hai byte `C3 A9` cũng hợp lệ theo UTF-8 nên sẽ không kích hoạt fallback, dù người tạo tệp thật sự định dùng hai ký tự Latin-1 `Ã©`.
+**Important limitation to remember:** the `E9` experiment demonstrates when fallback occurs; it does not prove Java can guess Latin-1 encoding in general. For example, the two bytes `C3 A9` are also valid UTF-8 and thus will not trigger fallback, even if the file author actually intended the two Latin-1 characters `Ã©`.
 
-## 7. Phân biệt các API đọc `.properties` còn được sử dụng hiện nay
+## 7. Distinguishing `.properties`-Reading APIs Still Used Today
 
-| API / cách gọi | Cách hiểu byte hoặc ký tự | Có tự thử UTF-8 rồi Latin-1? |
+| API / call pattern | How bytes or characters are interpreted | Automatically tries UTF-8 then Latin-1? |
 | --- | --- | --- |
-| `ResourceBundle.getBundle(...)` với bundle `.properties` chuẩn | Thường tạo `PropertyResourceBundle` từ tài nguyên theo locale | **Có**, khi không khóa encoding và đường nạp dùng `InputStream` |
-| `new PropertyResourceBundle(InputStream)` | UTF-8 trước, ISO-8859-1 khi gặp lỗi giải mã; chịu ảnh hưởng system property | **Có**, theo điều kiện |
-| `new PropertyResourceBundle(Reader)` | Dùng ký tự do `Reader` cung cấp | **Không**, charset do người tạo Reader quyết định |
-| `Properties.load(InputStream)` | **ISO-8859-1** theo hợp đồng API, kể cả trên JDK mới | **Không** |
-| `Properties.load(Reader)` | Dùng ký tự do `Reader` cung cấp | **Không** |
-| `Files.newBufferedReader(path, UTF_8)` | Giải mã UTF-8 một cách tường minh | **Không** |
+| `ResourceBundle.getBundle(...)` with standard `.properties` bundles | Typically creates a `PropertyResourceBundle` from locale resources | **Yes**, when encoding is not locked and loading uses `InputStream` |
+| `new PropertyResourceBundle(InputStream)` | UTF-8 first, ISO-8859-1 on decoding error; affected by system property | **Yes**, conditionally |
+| `new PropertyResourceBundle(Reader)` | Uses characters provided by the `Reader` | **No**, charset is decided by the `Reader` creator |
+| `Properties.load(InputStream)` | **ISO-8859-1** per API contract, even on newer JDKs | **No** |
+| `Properties.load(Reader)` | Uses characters provided by the `Reader` | **No** |
+| `Files.newBufferedReader(path, UTF_8)` | Explicitly decodes UTF-8 | **No** |
 
-Hãy đặc biệt lưu ý đoạn sau:
+Pay special attention to the following snippet:
 
 ```java
 Properties p = new Properties();
 try (var in = Files.newInputStream(Path.of("settings.properties"))) {
-    p.load(in); // API này vẫn hiểu byte theo ISO-8859-1.
+    p.load(in); // This API still interprets bytes as ISO-8859-1.
 }
 ```
 
-Đoạn minh họa trên dùng `Properties.load(InputStream)`, **không phải** cách nạp `PropertyResourceBundle`. Nếu `settings.properties` chứa tiếng Việt mã hóa UTF-8, dữ liệu có thể bị lỗi chữ dù chương trình dùng Java 9, 17, 21 hoặc mới hơn. Để đọc UTF-8 đúng, dùng `Properties.load(Reader)` như chương trình hoàn chỉnh ở mục 5.2.
+The snippet above uses `Properties.load(InputStream)`, **not** `PropertyResourceBundle` loading. If `settings.properties` contains UTF-8-encoded Vietnamese text, data will be corrupted even when running on Java 9, 17, 21, or newer. To read UTF-8 properly, use `Properties.load(Reader)` as shown in the complete program in section 5.2.
 
-Tương tự, `Properties.store(OutputStream, ...)` vẫn ghi theo biểu diễn ISO-8859-1/Unicode escape của API. Khi cần trao đổi tệp UTF-8 mà vẫn dùng `Properties`, sử dụng cặp `store(Writer, ...)` và `load(Reader)` với charset được chỉ định rõ.
+Similarly, `Properties.store(OutputStream, ...)` still writes using the API's ISO-8859-1/Unicode-escape representation. When exchanging UTF-8 files while still using `Properties`, pair `store(Writer, ...)` and `load(Reader)` with an explicitly specified charset.
 
-**JDK 18+ dùng UTF-8 làm default charset theo JEP 400** không làm thay đổi hợp đồng nói trên của `Properties.load(InputStream)`, và không biến `java.util.PropertyResourceBundle.encoding` thành alias cho `file.encoding`. Vì vậy, đừng dựa vào default charset của hệ điều hành hoặc cờ biên dịch mã nguồn để sửa lỗi đọc tệp bản dịch.
+**JDK 18+ using UTF-8 as the default charset per JEP 400** does not change the contract above for `Properties.load(InputStream)`, nor does it make `java.util.PropertyResourceBundle.encoding` an alias for `file.encoding`. Therefore, do not rely on the OS default charset or source compilation flags to fix reading translation files.
 
-## 8. Chẩn đoán khi bản dịch hiển thị sai
+## 8. Diagnosing Garbled Translations
 
-Thực hiện theo thứ tự sau để tránh sửa nhầm nguyên nhân:
+Follow this order to avoid fixing the wrong root cause:
 
-1. **Xác định API thật sự đọc tệp:** `ResourceBundle/PropertyResourceBundle` hay `Properties.load(InputStream)`? Hai đường có quy tắc khác nhau.
-2. **Xác định mã hóa byte của file trên đĩa:** lưu tệp bản dịch dưới UTF-8 một cách nhất quán trong editor, công cụ build và pipeline xuất bản. Không chỉ dựa vào phần mở rộng `.properties`.
-3. **Kiểm tra đường tìm tài nguyên:** base name, tên `Messages_vi.properties`, classpath và locale. Không tìm thấy bundle/khóa là vấn đề tra cứu, không phải chứng cứ lỗi charset.
-4. **Phân loại triệu chứng:** ngoại lệ dữ liệu UTF-8 không hợp lệ (có thể có fallback) khác với chuỗi đọc thành công nhưng sai nghĩa hoặc ký tự (mojibake, không có fallback).
-5. **Khóa UTF-8 ở một JVM sạch** để thử tệp bundle do `ResourceBundle` nạp: `-Djava.util.PropertyResourceBundle.encoding=UTF-8`. Nếu lỗi giải mã hiện rõ, sửa hoặc chuyển mã tệp ở nguồn.
-6. **Kiểm tra phần hiển thị:** terminal hoặc lớp giao diện có thể dùng cấu hình font/encoding riêng. Nếu nội dung Java String đúng mà in ra sai, lỗi có thể nằm ở đầu ra; đừng chuyển mã lại toàn bộ tài nguyên.
-7. **Nhớ cache của ResourceBundle:** `getBundle` có thể tái sử dụng bản đã nạp. Khi muốn thử tệp vừa chỉnh, chạy JVM mới (hoặc quản lý cache phù hợp); việc `ResourceBundle.clearCache()` không thay đổi thuộc tính encoding đã được lớp `PropertyResourceBundle` ghi nhận khi khởi tạo.
+1. **Identify which API actually reads the file:** `ResourceBundle`/`PropertyResourceBundle` or `Properties.load(InputStream)`? The two paths have different rules.
+2. **Determine the byte encoding of the file on disk:** save translation files consistently in UTF-8 across editors, build tools, and publishing pipelines. Do not judge solely by the `.properties` extension.
+3. **Check resource resolution paths:** base name, `Messages_vi.properties` filename, classpath, and locale. A missing bundle or key is a lookup problem, not evidence of a charset bug.
+4. **Classify the symptom:** an invalid UTF-8 exception (which may trigger fallback) differs from a string read successfully with wrong meaning or characters (mojibake, with no fallback).
+5. **Lock UTF-8 in a clean JVM** to test bundles loaded by `ResourceBundle`: `-Djava.util.PropertyResourceBundle.encoding=UTF-8`. If decoding errors surface, fix or re-encode the source file.
+6. **Check the display layer:** the terminal or UI layer may use its own font/encoding settings. If the Java `String` content is correct in memory while output is garbled, the bug may lie at the output layer; do not re-encode all resources.
+7. **Remember `ResourceBundle` caching:** `getBundle` may reuse already-loaded instances. To test an edited file, launch a new JVM (or manage the cache appropriately); calling `ResourceBundle.clearCache()` does not change the encoding property recorded by the `PropertyResourceBundle` class upon initialization.
 
-Các lỗi phổ biến cần tránh:
+Common mistakes to avoid:
 
-- Nghĩ rằng **mọi** tệp `.properties` đều mặc định UTF-8 từ Java 9.
-- Nhầm **fallback của bảng mã** với **fallback locale**.
-- Coi chữ không đúng nội dung sau giải mã thành công là ngoại lệ có thể khiến hệ thống thử bảng mã khác.
-- Dùng `-Dfile.encoding=UTF-8`, `javac -encoding UTF-8` hoặc thay `Locale` rồi kỳ vọng chúng sửa mọi cách nạp properties.
-- Thiết lập `System.setProperty("java.util.PropertyResourceBundle.encoding", "UTF-8")` sau khi đã dùng `PropertyResourceBundle` và cho rằng lần nạp kế tiếp sẽ đổi quy tắc.
-- Dùng cờ khóa ISO-8859-1 cho tệp dịch UTF-8 có dấu; ký tự nhiều byte sẽ bị đọc sai.
-- Dùng `Reader` không chỉ rõ charset khi cần đầu ra nhất quán giữa môi trường.
-- Đưa ký tự Unicode ngoài Latin-1 vào luồng được quy định ISO-8859-1 mà không dùng escape hợp lệ.
+- Thinking that **all** `.properties` files default to UTF-8 since Java 9.
+- Confusing **charset fallback** with **locale fallback**.
+- Treating wrong-looking text after a successful decode as an exception that would make the system try another charset.
+- Using `-Dfile.encoding=UTF-8`, `javac -encoding UTF-8`, or changing `Locale` expecting them to fix all properties loading.
+- Calling `System.setProperty("java.util.PropertyResourceBundle.encoding", "UTF-8")` after `PropertyResourceBundle` has already been used and assuming the next load will change behavior.
+- Locking `ISO-8859-1` for accented UTF-8 translation files; multi-byte characters will be misread.
+- Using a `Reader` without specifying a charset when consistent output across environments is needed.
+- Putting Unicode characters outside Latin-1 into a stream specified as ISO-8859-1 without valid escapes.
 
-## 9. Cách làm phù hợp cho dự án đang được duy trì
+## 9. Best Practices for Actively Maintained Projects
 
-**Với tài nguyên dịch mới:** đặt mọi `Messages*.properties` ở UTF-8; giữ nguyên chữ có dấu để người dịch dễ đọc, dùng `ResourceBundle.getBundle` để chọn locale và cân nhắc khóa `java.util.PropertyResourceBundle.encoding=UTF-8` ngay khi khởi động nhằm phát hiện file sai mã hóa. Với tệp dịch được cung cấp bởi công cụ bên ngoài, kiểm tra encoding trong CI thay vì trông đợi fallback tự khắc phục.
+**For new translation resources:** keep all `Messages*.properties` files in UTF-8; leave accented characters unescaped so translators can read them easily, use `ResourceBundle.getBundle` for locale selection, and consider locking `java.util.PropertyResourceBundle.encoding=UTF-8` at startup to catch misencoded files. For translation files produced by external tools, validate encoding in CI rather than expecting fallback to repair them.
 
-**Với tệp Latin-1 đã tồn tại và vẫn phải sử dụng:** xác nhận encoding thực tế trước, chuyển mã có kiểm tra nếu có thể; trong thời gian dữ liệu còn Latin-1, cơ chế fallback mặc định có thể giữ tương thích. Nếu có hợp đồng đầu vào Latin-1 bắt buộc, khóa chính xác `ISO-8859-1` cho đường `PropertyResourceBundle(InputStream)` hoặc dùng `Reader` với `StandardCharsets.ISO_8859_1` khi tự quản lý nguồn. Không trộn các định dạng trong cùng một bộ bản dịch.
+**For existing Latin-1 files still in use:** verify the actual encoding first and convert them with checks if possible; while data remains in Latin-1, the default fallback mechanism can preserve compatibility. If a strict Latin-1 input contract exists, lock `ISO-8859-1` explicitly for the `PropertyResourceBundle(InputStream)` path or use a `Reader` with `StandardCharsets.ISO_8859_1` when managing sources directly. Do not mix formats within the same translation set.
 
-**Với cấu hình qua `Properties`:** nếu cần Unicode/UTF-8, luôn ghép `load(Reader)` và `store(Writer, ...)` với `StandardCharsets.UTF_8`. Xem các overload nhận `InputStream`/`OutputStream` là giao diện có hợp đồng Latin-1 riêng.
+**For configuration via `Properties`:** if Unicode/UTF-8 is needed, always pair `load(Reader)` and `store(Writer, ...)` with `StandardCharsets.UTF_8`. Treat the `InputStream`/`OutputStream` overloads as interfaces with their own Latin-1 contract.
 
-### Tự kiểm tra kiến thức
+### Self-Check Questions
 
-1. File `Messages_vi.properties` có byte UTF-8 hợp lệ cho `á`. Có quay về ISO-8859-1 không? **Không**, vì UTF-8 được giải mã thành công.
-2. File chứa byte `E9` độc lập, đọc bằng `PropertyResourceBundle(InputStream)` mặc định. Có thể xảy ra gì? **UTF-8 không hợp lệ, nên thử lại ISO-8859-1**.
-3. Cùng file ở câu 2 nhưng chạy `-Djava.util.PropertyResourceBundle.encoding=UTF-8`? **Báo lỗi đọc UTF-8**, không có nhánh Latin-1.
-4. Dùng `Properties.load(Files.newInputStream(path))` với file UTF-8 tiếng Việt, JDK hiện đại có tự thử UTF-8 không? **Không**; API này hiểu `InputStream` theo ISO-8859-1.
-5. Muốn một file riêng được đọc bắt buộc bằng UTF-8 mà không cấu hình toàn JVM? **Tạo Reader với `StandardCharsets.UTF_8`**, rồi truyền vào `PropertyResourceBundle(Reader)` hoặc `Properties.load(Reader)`.
+1. A `Messages_vi.properties` file contains valid UTF-8 bytes for `á`. Will it fall back to ISO-8859-1? **No**, because UTF-8 decodes successfully.
+2. A file contains a standalone byte `E9`, read with the default `PropertyResourceBundle(InputStream)`. What can happen? **UTF-8 is invalid, so it retries with ISO-8859-1**.
+3. The same file from question 2, but run with `-Djava.util.PropertyResourceBundle.encoding=UTF-8`? **Throws a UTF-8 reading error**, with no Latin-1 branch.
+4. Using `Properties.load(Files.newInputStream(path))` on a UTF-8 Vietnamese file, will a modern JDK automatically try UTF-8? **No**; this API interprets `InputStream` as ISO-8859-1.
+5. Want a specific file read strictly as UTF-8 without configuring the entire JVM? **Create a `Reader` with `StandardCharsets.UTF_8`**, then pass it to `PropertyResourceBundle(Reader)` or `Properties.load(Reader)`.
 
-## Tài liệu chính thức để đối chiếu
+## Official References
 
 - OpenJDK JEP 226 – UTF-8 Property Files: https://openjdk.org/jeps/226
 - Oracle Java SE 26 – `PropertyResourceBundle`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html
 - Oracle Java SE 26 – `ResourceBundle`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html
 - Oracle Java SE 26 – `Properties`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Properties.html
-- OpenJDK JEP 400 – UTF-8 by Default (để phân biệt default charset của JDK): https://openjdk.org/jeps/400
+- OpenJDK JEP 400 – UTF-8 by Default (to distinguish JDK's default charset): https://openjdk.org/jeps/400

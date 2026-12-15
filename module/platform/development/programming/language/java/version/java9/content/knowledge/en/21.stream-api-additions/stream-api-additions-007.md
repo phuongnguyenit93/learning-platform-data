@@ -1,71 +1,71 @@
-# Tạo luồng có thể rỗng bằng Stream.ofNullable
+# Creating Potentially Empty Streams with Stream.ofNullable
 
-`Stream.ofNullable(value)` là phương thức được bổ sung trong Java 9 để chuyển một giá trị có thể là `null` thành một Stream an toàn: nếu giá trị khác null, kết quả là luồng tuần tự chứa đúng một phần tử; nếu giá trị là null, kết quả là luồng rỗng. Nhờ đó, mã có thể đưa một giá trị tùy chọn vào pipeline Stream mà không cần tự viết nhánh `if (value == null)`.
+`Stream.ofNullable(value)` is a method added in Java 9 to turn a possibly `null` value into a safe Stream: if the value is non-null, the result is a sequential stream containing that single element; if the value is null, the result is an empty stream. This allows code to feed an optional value into a Stream pipeline without manually writing an `if (value == null)` branch.
 
-Phương thức này đặc biệt hữu ích khi dữ liệu đầu vào có thể thiếu, khi cần nối một giá trị đơn với pipeline đang có, hoặc khi cần biến một container có thể null thành luồng các phần tử. Cần phân biệt rõ trường hợp container null với trường hợp container có chứa phần tử null.
+This method is especially useful when input data may be missing, when concatenating a single value onto an existing pipeline, or when turning a nullable container into a stream of elements. Be sure to distinguish clearly between a null container and a container that holds null elements.
 
-## 1. Cú pháp và hợp đồng của ofNullable
+## 1. Syntax and Contract of ofNullable
 
-Chữ ký API:
+API signature:
 
 ~~~java
 static <T> Stream<T> ofNullable(T t)
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~java
 Stream<String> present = Stream.ofNullable("Java");
 Stream<String> absent = Stream.ofNullable((String) null);
 ~~~
 
-Kết quả:
+Result:
 
-- `present` chứa một phần tử là chuỗi `"Java"`.
-- `absent` là một Stream rỗng, không chứa phần tử nào.
-- Cả hai đều là Stream tuần tự và có thể tiếp tục kết hợp với các thao tác như `map`, `filter`, `flatMap` hoặc `forEach`.
+- `present` contains one element, the string `"Java"`.
+- `absent` is an empty Stream containing no elements.
+- Both are sequential Streams and can continue to be combined with operations such as `map`, `filter`, `flatMap`, or `forEach`.
 
-Có thể hiểu tương đương với logic:
+This can be understood as equivalent to the logic:
 
 ~~~java
 value == null ? Stream.empty() : Stream.of(value)
 ~~~
 
-Đây chỉ là cách diễn giải hành vi. Khi viết mã, dùng trực tiếp `Stream.ofNullable(value)` giúp thể hiện ý định rõ ràng hơn.
+That is only a behavioral explanation. When writing code, using `Stream.ofNullable(value)` directly expresses intent more clearly.
 
-Nếu truyền trực tiếp literal null, nên cung cấp kiểu đích hoặc ép kiểu để mã dễ đọc và tránh vấn đề suy luận kiểu trong các biểu thức phức tạp:
+If passing a null literal directly, provide a target type or cast so the code stays readable and avoids type-inference issues in complex expressions:
 
 ~~~java
 Stream<String> empty = Stream.ofNullable(null);
 Stream<String> alsoEmpty = Stream.ofNullable((String) null);
 ~~~
 
-## 2. Phân biệt ofNullable, of và empty
+## 2. Distinguishing ofNullable, of, and empty
 
-Ba cách tạo Stream này có hành vi khác nhau khi đầu vào là null:
+These three ways of creating a Stream behave differently when the input is null:
 
-| Cách tạo | Đầu vào | Kết quả |
+| Creation method | Input | Result |
 |---|---|---|
-| `Stream.ofNullable(value)` | Khác null | Stream có đúng một phần tử |
-| `Stream.ofNullable(value)` | null | Stream rỗng |
-| `Stream.of(value)` | Khác null | Stream có đúng một phần tử |
-| `Stream.of((String) null)` | null được ép kiểu rõ ràng | Stream có một phần tử null |
-| `Stream.empty()` | Không cần đầu vào | Stream rỗng |
+| `Stream.ofNullable(value)` | Non-null | Stream with exactly one element |
+| `Stream.ofNullable(value)` | null | Empty stream |
+| `Stream.of(value)` | Non-null | Stream with exactly one element |
+| `Stream.of((String) null)` | Explicitly cast null | Stream with one null element |
+| `Stream.empty()` | No input needed | Empty stream |
 
-Điểm quan trọng là `Stream.ofNullable(null)` biểu diễn “không có phần tử”, còn `Stream.of((String) null)` biểu diễn “có một phần tử mà giá trị của nó là null”.
+The key distinction is that `Stream.ofNullable(null)` represents "no element", whereas `Stream.of((String) null)` represents "one element whose value is null".
 
-Hai trạng thái này không giống nhau. Trong nhiều pipeline, phần tử null có thể gây lỗi ở thao tác phía sau. Ví dụ, `findFirst()` ném `NullPointerException` nếu phần tử được chọn là null, vì kết quả của nó được biểu diễn bằng Optional và Optional không chứa null.
+These two states are not identical. In many pipelines, a null element can cause failures in downstream operations. For example, `findFirst()` throws `NullPointerException` if the selected element is null, because its result is represented by Optional and Optional cannot hold null.
 
 ~~~java
 long emptyCount = Stream.ofNullable((String) null).count(); // 0
 long nullCount = Stream.of((String) null).count();          // 1
 ~~~
 
-Nếu ý nghĩa nghiệp vụ của null là “không có dữ liệu”, hãy dùng `ofNullable`. Nếu null là một giá trị cần được bảo toàn và xử lý riêng, hãy dùng một mô hình dữ liệu biểu diễn rõ trạng thái đó thay vì vô tình chuyển null thành luồng rỗng.
+If the business meaning of null is "no data", use `ofNullable`. If null is a value that must be preserved and handled explicitly, use a data model that represents that state clearly instead of accidentally turning null into an empty stream.
 
-## 3. Đưa một giá trị nullable vào pipeline
+## 3. Feeding a Nullable Value into a Pipeline
 
-Giả sử một phương thức trả về tên người dùng có thể null. Có thể chuyển kết quả thành Stream rồi xử lý bằng cùng một pipeline:
+Suppose a method returns a username that may be null. You can turn the result into a Stream and process it with the same pipeline:
 
 ~~~java
 String findDisplayName() {
@@ -79,13 +79,13 @@ Stream.ofNullable(findDisplayName())
     .forEach(System.out::println);
 ~~~
 
-Nếu phương thức trả về null, Stream rỗng được tạo ra. Các thao tác trung gian không nhận phần tử nào và thao tác kết thúc không được gọi cho phần tử đó.
+If the method returns null, an empty Stream is created. Intermediate operations receive no elements and the terminal action is not invoked for that element.
 
-Cách viết này phù hợp khi phần xử lý tiếp theo vốn đã được tổ chức thành pipeline. Nếu chỉ cần một nhánh điều kiện đơn giản hoặc cần trả về một giá trị mặc định, một câu lệnh điều kiện hoặc `Optional` có thể dễ đọc hơn. Không cần ép mọi xử lý null thành Stream.
+This style fits well when downstream processing is already structured as a pipeline. If you only need a simple conditional branch or a default value, a conditional statement or `Optional` may be easier to read. There is no need to force every null check into a Stream.
 
-### Kết hợp nhiều nguồn nullable
+### Combining Multiple Nullable Sources
 
-Có thể nối nhiều giá trị tùy chọn thành một luồng:
+Multiple optional values can be joined into a single stream:
 
 ~~~java
 Stream<String> names = Stream.concat(
@@ -94,13 +94,13 @@ Stream<String> names = Stream.concat(
 );
 ~~~
 
-Nếu một trong hai giá trị null, nguồn tương ứng đóng góp zero phần tử. Nếu cả hai khác null, kết quả có hai phần tử theo thứ tự primary rồi backup.
+If either value is null, its corresponding source contributes zero elements. If both are non-null, the result has two elements in order: primary followed by backup.
 
-Có thể dùng `Stream.ofNullable` nhiều lần trong `Stream.concat`, hoặc dùng `Stream.ofNullable` kết hợp với `flatMap` khi nguồn dữ liệu đã là một Stream.
+`Stream.ofNullable` can be used multiple times in `Stream.concat`, or combined with `flatMap` when the data source is already a Stream.
 
-## 4. Xử lý container có thể null
+## 4. Handling Nullable Containers
 
-Một collection có thể null khác với một collection không null nhưng chứa phần tử null. Để chuyển collection nullable thành luồng các phần tử:
+A nullable collection differs from a non-null collection that contains null elements. To convert a nullable collection into a stream of elements:
 
 ~~~java
 Collection<String> maybeNames = loadNames();
@@ -109,9 +109,9 @@ Stream<String> names = Stream.ofNullable(maybeNames)
     .flatMap(Collection::stream);
 ~~~
 
-Nếu `maybeNames` là null, `Stream.ofNullable` tạo luồng rỗng; `Collection::stream` không được gọi. Nếu collection tồn tại, các phần tử của nó được đưa vào pipeline.
+If `maybeNames` is null, `Stream.ofNullable` creates an empty stream; `Collection::stream` is not called. If the collection exists, its elements enter the pipeline.
 
-Tương tự với mảng:
+Similarly for arrays:
 
 ~~~java
 String[] maybeTags = loadTags();
@@ -120,15 +120,15 @@ Stream<String> tags = Stream.ofNullable(maybeTags)
     .flatMap(Arrays::stream);
 ~~~
 
-Cần chú ý: `Stream.ofNullable(maybeTags)` tự nó tạo một Stream có một phần tử là cả mảng khi mảng khác null. Nó không tự tách mảng thành từng phần tử. `flatMap(Arrays::stream)` mới chuyển các phần tử trong mảng thành phần tử của luồng kết quả.
+Note carefully: `Stream.ofNullable(maybeTags)` on its own creates a Stream with one element—the entire array—when the array is non-null. It does not automatically split the array into individual elements. `flatMap(Arrays::stream)` is what turns the array's elements into elements of the resulting stream.
 
-Nếu cần phân biệt rõ một container không tồn tại với container rỗng, hãy xử lý trạng thái đó ở tầng nghiệp vụ. Khi chuyển cả hai sang Stream, cả hai đều có thể dẫn tới luồng rỗng và thông tin về nguyên nhân không còn được giữ trong kết quả.
+If you need to distinguish a non-existent container from an empty container, handle that state at the business-logic layer. Once both are converted to a Stream, both can produce an empty stream and information about the cause is no longer preserved in the result.
 
-## 5. Loại bỏ phần tử null bên trong một luồng
+## 5. Removing Null Elements Inside a Stream
 
-`Stream.ofNullable(collection)` chỉ xử lý trường hợp chính collection là null. Nó không tự loại bỏ những phần tử null nằm bên trong collection.
+`Stream.ofNullable(collection)` only handles the case where the collection itself is null. It does not automatically remove null elements inside the collection.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> names = Arrays.asList("An", null, "Binh");
@@ -136,23 +136,23 @@ List<String> names = Arrays.asList("An", null, "Binh");
 Stream<String> allElements = names.stream();
 ~~~
 
-Luồng trên vẫn có phần tử null ở giữa. Nếu muốn bỏ qua các phần tử null, có thể dùng một trong hai cách:
+The stream above still has a null element in the middle. To skip null elements, you can use either approach:
 
 ~~~java
 Stream<String> withoutNulls = names.stream()
     .filter(Objects::nonNull);
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 Stream<String> withoutNulls = names.stream()
     .flatMap(Stream::ofNullable);
 ~~~
 
-Hai cách trên đều giữ lại các phần tử khác null theo thứ tự encounter order. Cách dùng `flatMap(Stream::ofNullable)` thể hiện trực tiếp việc biến mỗi giá trị nullable thành zero hoặc một phần tử trong luồng đầu ra.
+Both approaches keep non-null elements in encounter order. Using `flatMap(Stream::ofNullable)` directly expresses converting each nullable value into zero or one element in the output stream.
 
-Không nên nhầm thao tác này với việc xử lý một collection nullable. Nếu collection cũng có thể null và các phần tử bên trong cũng có thể null, có thể kết hợp hai bước:
+Do not confuse this operation with handling a nullable collection. If both the collection and its elements may be null, you can combine both steps:
 
 ~~~java
 Stream<String> safeNames = Stream.ofNullable(maybeNames)
@@ -160,12 +160,12 @@ Stream<String> safeNames = Stream.ofNullable(maybeNames)
     .flatMap(Stream::ofNullable);
 ~~~
 
-## 6. Kết hợp với Optional.stream()
+## 6. Combining with Optional.stream()
 
-Java 9 cũng bổ sung `Optional.stream()`. Phương thức này chuyển Optional thành Stream:
+Java 9 also added `Optional.stream()`. This method converts an Optional into a Stream:
 
-- Optional có giá trị: Stream chứa một phần tử.
-- Optional rỗng: Stream rỗng.
+- Present Optional: Stream containing one element.
+- Empty Optional: empty Stream.
 
 ~~~java
 Optional<String> selectedName = findName();
@@ -173,9 +173,9 @@ Optional<String> selectedName = findName();
 Stream<String> nameStream = selectedName.stream();
 ~~~
 
-Với một giá trị nullable trực tiếp, `Stream.ofNullable(value)` thường ngắn gọn hơn. Với dữ liệu đã được mô hình hóa bằng Optional, dùng `optional.stream()` thể hiện đúng kiểu dữ liệu hiện có.
+For a direct nullable value, `Stream.ofNullable(value)` is usually more concise. For data already modeled as an Optional, using `optional.stream()` matches the existing data type.
 
-Một trường hợp hữu ích là làm phẳng danh sách Optional:
+A useful case is flattening a list of Optionals:
 
 ~~~java
 List<Optional<String>> results = List.of(
@@ -189,18 +189,18 @@ List<String> values = results.stream()
     .toList();
 ~~~
 
-Kết quả là danh sách `[Java, Stream]`. Optional rỗng đóng góp zero phần tử.
+The result is the list `[Java, Stream]`. Empty Optionals contribute zero elements.
 
-Phân biệt `map` và `flatMap`:
+Distinguish `map` and `flatMap`:
 
-- `map(Optional::stream)` tạo ra Stream chứa các Stream, tức cấu trúc lồng nhau.
-- `flatMap(Optional::stream)` nối nội dung các Stream con thành một luồng duy nhất.
+- `map(Optional::stream)` produces a Stream of Streams, i.e. a nested structure.
+- `flatMap(Optional::stream)` flattens the contents of the inner Streams into a single stream.
 
-## 7. Tính lazy và vòng đời Stream
+## 7. Laziness and Stream Lifecycle
 
-`Stream.ofNullable(value)` tạo đối tượng Stream ngay khi lời gọi phương thức được thực hiện. Các thao tác trung gian như `map`, `filter` và `flatMap` được thực thi lazy; chúng chỉ xử lý phần tử khi có thao tác kết thúc như `count`, `collect`, `toList` hoặc `forEach`.
+`Stream.ofNullable(value)` creates the Stream object immediately when the method is called. Intermediate operations like `map`, `filter`, and `flatMap` execute lazily; they only process elements when a terminal operation like `count`, `collect`, `toList`, or `forEach` runs.
 
-Ví dụ:
+Example:
 
 ~~~java
 Stream.ofNullable("Java")
@@ -212,21 +212,21 @@ Stream.ofNullable("Java")
 System.out.println("pipeline created");
 ~~~
 
-Đoạn mã trên chỉ in `pipeline created`. Không có dòng `map: Java` vì chưa có thao tác kết thúc để tiêu thụ Stream.
+The snippet above only prints `pipeline created`. There is no `map: Java` line because no terminal operation has consumed the Stream.
 
-Khi thêm `forEach(System.out::println)`, pipeline mới được thực thi. Mỗi Stream chỉ nên được tiêu thụ một lần; sau thao tác kết thúc, không sử dụng lại Stream đó cho một pipeline khác.
+When `forEach(System.out::println)` is added, the pipeline executes. Each Stream should only be consumed once; after a terminal operation, do not reuse that Stream in another pipeline.
 
-Ngoài ra, biểu thức truyền vào `ofNullable` vẫn được đánh giá trước khi phương thức được gọi. Nếu lời gọi tạo giá trị ném ngoại lệ, `ofNullable` không bắt hoặc chuyển ngoại lệ đó thành Stream rỗng:
+In addition, the expression passed to `ofNullable` is still evaluated before the method is invoked. If computing that value throws an exception, `ofNullable` does not catch or convert that exception into an empty Stream:
 
 ~~~java
-Stream.ofNullable(loadValue()); // loadValue() vẫn có thể ném ngoại lệ
+Stream.ofNullable(loadValue()); // loadValue() can still throw an exception
 ~~~
 
-`ofNullable` chỉ xử lý giá trị null mà nó nhận được, không xử lý ngoại lệ từ quá trình tạo giá trị hay từ các thao tác phía sau.
+`ofNullable` only handles a null value it receives; it does not handle exceptions from producing the argument or from downstream operations.
 
-## 8. Ví dụ Java chạy được
+## 8. Runnable Java Example
 
-Ví dụ sau minh họa giá trị nullable, sự khác nhau giữa Stream rỗng và phần tử null, container nullable, phần tử null trong collection và Optional.stream().
+The following example demonstrates nullable values, the difference between an empty Stream and a null element, nullable containers, null elements inside a collection, and Optional.stream().
 
 ~~~java
 import java.util.Arrays;
@@ -286,14 +286,14 @@ public class StreamOfNullableExamples {
 }
 ~~~
 
-Lưu trong tệp `StreamOfNullableExamples.java`, sau đó biên dịch và chạy bằng Java 17 trở lên:
+Save in `StreamOfNullableExamples.java`, then compile and run with Java 17 or later:
 
 ~~~shell
 javac --release 17 -Xlint:all StreamOfNullableExamples.java
 java StreamOfNullableExamples
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 -- nullable value --
@@ -311,34 +311,34 @@ B
 Java
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `Stream.ofNullable("Java")` tạo luồng một phần tử nên in ra Java.
-2. `Stream.ofNullable((String) null)` tạo luồng rỗng, vì vậy count bằng 0.
-3. `Stream.of((String) null)` tạo luồng có một phần tử null, vì vậy count bằng 1. Không nên gọi `findFirst()` trên luồng này nếu không muốn nhận NullPointerException.
-4. Mảng `words` khác null được tách thành hai phần tử bằng `flatMap(Arrays::stream)`. Mảng `missing` null đóng góp zero phần tử.
-5. `flatMap(Stream::ofNullable)` loại bỏ phần tử null ở giữa collection và giữ lại A, B.
-6. Optional có giá trị tạo một phần tử; Optional rỗng tạo luồng rỗng.
+1. `Stream.ofNullable("Java")` creates a one-element stream, so Java is printed.
+2. `Stream.ofNullable((String) null)` creates an empty stream, so count is 0.
+3. `Stream.of((String) null)` creates a stream with one null element, so count is 1. Do not call `findFirst()` on this stream if you want to avoid NullPointerException.
+4. The non-null `words` array is split into two elements via `flatMap(Arrays::stream)`. The null `missing` array contributes zero elements.
+5. `flatMap(Stream::ofNullable)` removes the null element in the middle of the collection and retains A, B.
+6. A present Optional yields one element; an empty Optional yields an empty stream.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-- **Dùng `Stream.of(value)` cho một giá trị có thể null:** có thể tạo luồng chứa null. Dùng `Stream.ofNullable(value)` khi null có nghĩa là không có phần tử.
-- **Nghĩ rằng `ofNullable(array)` tự tách mảng:** sai. Nó tạo luồng một phần tử là chính mảng; dùng `flatMap(Arrays::stream)` để lấy các phần tử bên trong.
-- **Nghĩ rằng collection nullable đã được xử lý thì các phần tử null cũng biến mất:** sai. Cần lọc hoặc `flatMap(Stream::ofNullable)` thêm một bước.
-- **Dùng `map` khi muốn nối nội dung các Stream con:** sẽ tạo cấu trúc Stream lồng nhau. Dùng `flatMap` để làm phẳng.
-- **Cho rằng ofNullable bắt mọi NullPointerException:** sai. Nó chỉ xử lý đối số null; ngoại lệ từ biểu thức tạo đối số hoặc pipeline vẫn được truyền ra.
-- **Dùng lại Stream sau terminal operation:** Stream đã được tiêu thụ; hãy tạo một Stream mới từ nguồn nếu cần xử lý lần nữa.
-- **Coi luồng rỗng và luồng có một phần tử null là như nhau:** sai. Số phần tử, hành vi terminal operation và ý nghĩa dữ liệu khác nhau.
+- **Using `Stream.of(value)` for a potentially null value:** can produce a stream containing null. Use `Stream.ofNullable(value)` when null means no element.
+- **Thinking `ofNullable(array)` splits the array automatically:** false. It creates a one-element stream containing the array itself; use `flatMap(Arrays::stream)` to obtain the elements inside.
+- **Thinking handling a nullable collection also removes null elements inside it:** false. You must filter or add another `flatMap(Stream::ofNullable)` step.
+- **Using `map` when intending to concatenate inner Streams:** creates a nested Stream structure. Use `flatMap` to flatten.
+- **Assuming ofNullable catches any NullPointerException:** false. It only handles a null argument; exceptions from argument evaluation or the pipeline still propagate.
+- **Reusing a Stream after a terminal operation:** the Stream has already been consumed; create a new Stream from the source if you need to process it again.
+- **Treating an empty stream and a stream with one null element as identical:** false. Element count, terminal operation behavior, and data semantics differ.
 
-## 10. Khi nào nên dùng Stream.ofNullable?
+## 10. When Should You Use Stream.ofNullable?
 
-Dùng `Stream.ofNullable` khi một giá trị đơn có thể null và bước xử lý tiếp theo đã phù hợp với Stream pipeline. Dùng `Stream.ofNullable(container).flatMap(...)` khi chính collection hoặc mảng có thể null. Dùng `flatMap(Stream::ofNullable)` khi muốn loại bỏ các phần tử null trong một luồng hiện có.
+Use `Stream.ofNullable` when a single value may be null and the next processing step naturally fits a Stream pipeline. Use `Stream.ofNullable(container).flatMap(...)` when the collection or array itself may be null. Use `flatMap(Stream::ofNullable)` when you want to remove null elements from an existing stream.
 
-Nếu cần biểu diễn sự hiện diện hoặc vắng mặt của một giá trị trong API, `Optional<T>` có thể mô tả ý nghĩa đó rõ hơn. Nếu cần trả về nhiều phần tử, một collection hoặc Stream phù hợp hơn. Hãy chọn kiểu dữ liệu theo ý nghĩa nghiệp vụ, rồi dùng `ofNullable` tại ranh giới nơi một giá trị nullable cần tham gia pipeline.
+If you need to represent the presence or absence of a value in an API, `Optional<T>` may describe that intent better. If you need to return multiple elements, a collection or Stream is more suitable. Choose data types according to business semantics, then use `ofNullable` at the boundary where a nullable value needs to enter a pipeline.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [Stream — Java SE 25 API, ofNullable(T)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#ofNullable(T)): hợp đồng và hành vi của phương thức `Stream.ofNullable`.
-- [Optional — Java SE 25 API, stream()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html#stream()): chuyển Optional thành Stream rỗng hoặc một phần tử.
-- [Stream — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): các thao tác trung gian, thao tác kết thúc, đặc tính lazy và vòng đời Stream.
-- [Dev.java — Stream API](https://dev.java/learn/api/streams/): hướng dẫn hiện hành về pipeline, intermediate operations và terminal operations.
+- [Stream — Java SE 25 API, ofNullable(T)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#ofNullable(T)): contract and behavior of `Stream.ofNullable`.
+- [Optional — Java SE 25 API, stream()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html#stream()): converting an Optional into an empty or single-element Stream.
+- [Stream — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): intermediate operations, terminal operations, laziness, and Stream lifecycle.
+- [Dev.java — Stream API](https://dev.java/learn/api/streams/): current guide on pipelines, intermediate operations, and terminal operations.

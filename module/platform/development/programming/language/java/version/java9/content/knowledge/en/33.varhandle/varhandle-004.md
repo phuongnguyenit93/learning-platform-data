@@ -1,25 +1,25 @@
-# Kiểm tra quyền khi tạo handle bằng VarHandle
+# Access Checking When Creating a VarHandle
 
-`VarHandle` là một tham chiếu có kiểu đến một biến hoặc một vị trí phần tử, cho phép đọc, ghi và thực hiện các thao tác nguyên tử với nhiều mức thứ tự bộ nhớ. Khi tạo handle cho field của một class, Java phải xác định code đang yêu cầu có quyền truy cập field đó hay không. Quyền này được kiểm tra dựa trên `MethodHandles.Lookup` được dùng để tìm field.
+`VarHandle` is a typed reference to a variable or an element location, enabling reads, writes, and atomic operations with multiple memory ordering levels. When creating a handle for a field of a class, Java must determine whether the requesting code has permission to access that field. This permission is checked based on the `MethodHandles.Lookup` used to find the field.
 
-Điểm quan trọng là **quyền truy cập thành viên được kiểm tra khi tạo VarHandle**. Sau khi một handle đã được tạo thành công, code giữ handle có thể gọi các access mode mà handle hỗ trợ mà không phải thực hiện lại kiểm tra visibility của field ở mỗi lần gọi. Vì vậy, một VarHandle trỏ đến field private là một capability: chỉ truyền handle đó cho code đáng tin cậy.
+The key point is that **member access permissions are checked when creating the VarHandle**. Once a handle has been created successfully, code holding the handle can invoke the access modes supported by the handle without re-checking field visibility on every call. Therefore, a VarHandle pointing to a private field is a capability: only pass that handle to trusted code.
 
-## 1. Lookup là nguồn quyền truy cập
+## 1. Lookup is the source of access permissions
 
-Các factory method tìm field nằm trên `MethodHandles.Lookup`:
+The factory methods for finding fields reside on `MethodHandles.Lookup`:
 
-- `MethodHandles.lookup()` tạo Lookup mang quyền của class nơi lời gọi được thực hiện. Đây là lựa chọn thông thường khi class muốn tạo handle cho các thành viên của chính nó.
-- `MethodHandles.publicLookup()` chỉ có quyền public, dùng cho public class và public member trong package được module export phù hợp.
-- `MethodHandles.privateLookupIn(targetClass, callerLookup)` tạo một Lookup có private access đối với target class nếu caller đáp ứng các điều kiện truy cập của Java Platform Module System.
-- `lookup.in(targetClass)` chuyển ngữ cảnh lookup sang class khác nhưng không tự nâng quyền. Một Lookup không thể dùng `in` để tự cấp private access mà nó vốn không có.
+- `MethodHandles.lookup()` creates a Lookup carrying the privileges of the class where the call is made. This is the usual choice when a class wants to create handles for its own members.
+- `MethodHandles.publicLookup()` has only public access privileges, used for public classes and public members in appropriately exported module packages.
+- `MethodHandles.privateLookupIn(targetClass, callerLookup)` creates a Lookup with private access to `targetClass` if the caller satisfies the access conditions of the Java Platform Module System.
+- `lookup.in(targetClass)` switches the lookup context to another class without automatically elevating privileges. A Lookup cannot use `in` to grant itself private access that it does not already possess.
 
-Lookup gắn với một lookup class và một tập lookup mode. Nó không phải đối tượng đại diện cho quyền truy cập toàn JVM. Quyền mà nó có được xác định tại nơi Lookup được tạo và có thể bị thu hẹp khi chuyển đổi.
+A Lookup is bound to a lookup class and a set of lookup modes. It is not an object representing JVM-wide permissions. The permissions it holds are determined where the Lookup is created and can be narrowed when transitioning.
 
-Ví dụ, nếu `Main` gọi `MethodHandles.lookup()` thì lookup class là `Main`. Việc `Main` nằm cùng package với `Account` có thể cho phép truy cập package-private, nhưng không tự động cấp quyền truy cập field private của một top-level class khác.
+For example, if `Main` calls `MethodHandles.lookup()`, the lookup class is `Main`. Having `Main` in the same package as `Account` can allow package-private access, but does not automatically grant access to private fields of another top-level class.
 
-## 2. findVarHandle và findStaticVarHandle
+## 2. findVarHandle and findStaticVarHandle
 
-Dùng đúng factory theo loại field:
+Use the right factory according to the field kind:
 
 ```java
 VarHandle instanceHandle = lookup.findVarHandle(
@@ -35,37 +35,37 @@ VarHandle staticHandle = lookup.findStaticVarHandle(
 );
 ```
 
-`findVarHandle` tìm field instance. Khi gọi access mode, phải truyền receiver trước:
+`findVarHandle` looks up an instance field. When calling an access mode, the receiver must be passed first:
 
 ```java
 int value = (int) instanceHandle.get(account);
 instanceHandle.set(account, 125);
 ```
 
-`findStaticVarHandle` tìm field static. Không cần truyền receiver:
+`findStaticVarHandle` looks up a static field. No receiver needs to be passed:
 
 ```java
 int next = (int) staticHandle.get();
 staticHandle.set(2);
 ```
 
-Tên field và kiểu field phải khớp chính xác. `int.class` không tương đương `Integer.class`, và một kiểu số khác như `long.class` cũng không được tự chuyển đổi. Nếu không tìm thấy field phù hợp với tên và kiểu đã khai báo, factory method có thể ném `NoSuchFieldException`.
+The field name and field type must match exactly. `int.class` is not equivalent to `Integer.class`, nor is another numeric type such as `long.class` automatically converted. If no field matching the declared name and type is found, the factory method can throw `NoSuchFieldException`.
 
-Cũng phải dùng đúng loại field. `findVarHandle` dành cho instance field; `findStaticVarHandle` dành cho static field. Yêu cầu sai loại sẽ không tạo được handle và có thể dẫn đến `IllegalAccessException`.
+You must also use the correct field kind. `findVarHandle` is for instance fields; `findStaticVarHandle` is for static fields. Requesting the wrong kind will fail to create a handle and may result in `IllegalAccessException`.
 
-## 3. Quyền được kiểm tra tại thời điểm tạo handle
+## 3. Permissions are checked at handle creation time
 
-Khi gọi `findVarHandle` hoặc `findStaticVarHandle`, Lookup kiểm tra class, package, member visibility và các quy tắc truy cập module có liên quan. Nếu caller không có quyền, method ném `IllegalAccessException`.
+When calling `findVarHandle` or `findStaticVarHandle`, the Lookup checks class, package, member visibility, and relevant module access rules. If the caller lacks permission, the method throws `IllegalAccessException`.
 
-Ví dụ, `publicLookup()` có thể tạo handle cho field public của một class public nằm trong package được export. Cùng Lookup đó không thể tạo handle cho field private.
+For example, `publicLookup()` can create a handle for a public field of a public class in an exported package. That same Lookup cannot create a handle for a private field.
 
-Nếu một handle private đã được tạo thành công bằng Lookup có đủ quyền, code nhận handle có thể dùng các access mode được hỗ trợ. Nó không cần tự có quyền private đối với class chứa field. Đây là lý do handle nên được xem như một capability và không nên chia sẻ tùy tiện.
+If a private handle has been created successfully using a Lookup with sufficient privileges, code receiving the handle can invoke its supported access modes. It does not need its own private access to the class containing the field. This is why a handle should be treated as a capability and not shared indiscriminately.
 
-Điều này không có nghĩa mọi lời gọi access mode đều chắc chắn thành công. Khi sử dụng handle, JVM vẫn kiểm tra các điều kiện vận hành như receiver có đúng kiểu, coordinate có hợp lệ, kiểu giá trị có khớp và access mode có được hỗ trợ hay không. Kiểm tra visibility của field và kiểm tra tính hợp lệ của từng lần truy cập là hai việc khác nhau.
+This does not mean every access mode call is guaranteed to succeed. When using the handle, the JVM still verifies runtime conditions such as whether the receiver has the right type, coordinates are valid, value types match, and the access mode is supported. Checking field visibility and checking the validity of each individual access are two distinct steps.
 
-## 4. Truy cập private field bằng privateLookupIn
+## 4. Accessing private fields with privateLookupIn
 
-Nếu một class khác cần truy cập private field, `privateLookupIn` là API phù hợp khi quyền module cho phép:
+If another class needs to access a private field, `privateLookupIn` is the appropriate API when module permissions allow:
 
 ```java
 MethodHandles.Lookup privateLookup =
@@ -81,40 +81,40 @@ VarHandle balanceHandle = privateLookup.findVarHandle(
 );
 ```
 
-Caller Lookup phải có các lookup mode cần thiết, bao gồm private và module access. Khi target class nằm trong module khác, module của caller phải đọc được module đích và package chứa target class phải được mở cho module caller.
+The caller Lookup must hold the necessary lookup modes, including private and module access. When the target class resides in another module, the caller's module must read the target module and the package containing the target class must be open to the caller module.
 
-Trong một ứng dụng không dùng named module (unnamed module), việc kiểm tra module thường đơn giản hơn. Khi triển khai với named module, cần khai báo rõ quan hệ module.
+In an application not using named modules (unnamed module), module checks are generally simpler. When deploying with named modules, module relationships must be explicitly declared.
 
-Ví dụ cấu trúc module:
+Example module structure:
 
 ```java
-// module-info.java của module app
+// module-info.java of module app
 module app {
     requires model;
 }
 ```
 
 ```java
-// module-info.java của module model
+// module-info.java of module model
 module model {
     exports com.example.model to app;
     opens com.example.model to app;
 }
 ```
 
-Ở đây:
+Here:
 
-- `requires model` tạo quan hệ readability để module `app` đọc module `model`.
-- `exports com.example.model to app` cho phép code trong `app` truy cập các kiểu và thành viên public được export trong package.
-- `opens com.example.model to app` cho phép các API truy cập sâu như `privateLookupIn` thực hiện truy cập private trong package đó, nếu các điều kiện Lookup còn lại được đáp ứng.
+- `requires model` creates a readability relationship so module `app` reads module `model`.
+- `exports com.example.model to app` allows code in `app` to access exported public types and members in the package.
+- `opens com.example.model to app` allows deep-access APIs such as `privateLookupIn` to perform private access within that package, provided the remaining Lookup conditions are satisfied.
 
-`exports` và `opens` không thay thế cho nhau. Export package cho phép truy cập public theo quy tắc module; open package cho phép truy cập sâu hơn. Không nên mở toàn bộ module hoặc package rộng hơn nhu cầu thực tế.
+`exports` and `opens` do not substitute for one another. Exporting a package permits public access under module rules; opening a package permits deeper access. Do not open an entire module or package more broadly than actually needed.
 
-Nếu package không được mở cho caller module, `privateLookupIn` qua ranh giới module sẽ thất bại với `IllegalAccessException`. Có thể giải quyết bằng cách điều chỉnh module descriptor của module sở hữu class, nếu thiết kế và quyền triển khai cho phép; không nên tìm cách lách quy tắc module.
+If the package is not open to the caller module, `privateLookupIn` across module boundaries fails with `IllegalAccessException`. This can be resolved by adjusting the module descriptor of the module owning the class, if the design and deployment permissions allow; do not attempt to circumvent module rules.
 
-## 5. Ví dụ đầy đủ: public lookup, private lookup và static field
+## 5. Complete example: public lookup, private lookup, and static field
 
-Ví dụ dùng hai file để bảo đảm `Main` và `Account` là hai top-level class riêng biệt. Điều này giúp minh họa rõ việc lookup của `Main` không tự có private access đến field của `Account`.
+This example uses two files to ensure `Main` and `Account` are two separate top-level classes. This clearly illustrates that `Main`'s lookup does not inherently have private access to `Account`'s fields.
 
 **Account.java**
 
@@ -188,14 +188,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all Account.java Main.java
 java Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Ordinary lookup denied: IllegalAccessException
@@ -210,31 +210,31 @@ Final field read: 9
 Final field SET supported: false
 ```
 
-Ví dụ thể hiện các trường hợp:
+The example demonstrates these cases:
 
-1. Lookup thông thường của `Main` không truy cập được field private `balance` của top-level class `Account`.
-2. Public lookup tạo được handle cho field public `id`.
-3. `privateLookupIn` tạo Lookup có private access đến `Account`; handle đọc và ghi được `balance`.
-4. Field static `nextId` được tìm bằng `findStaticVarHandle` và được truy cập mà không cần receiver.
-5. Kiểu field sai không được tự ép kiểu; tên và kiểu phải khớp.
-6. Field final vẫn có thể được đọc, nhưng access mode `SET` không được hỗ trợ.
+1. `Main`'s ordinary Lookup cannot access the private `balance` field of the top-level class `Account`.
+2. Public lookup can create a handle for the public `id` field.
+3. `privateLookupIn` creates a Lookup with private access to `Account`; the handle can read and write `balance`.
+4. The static field `nextId` is looked up with `findStaticVarHandle` and accessed without a receiver.
+5. An incorrect field type is not automatically cast; name and type must match.
+6. A `final` field can still be read, but the `SET` access mode is not supported.
 
-## 6. Kiểm tra access mode sau khi có handle
+## 6. Checking access modes after obtaining a handle
 
-Quyền truy cập field không đồng nghĩa mọi thao tác đều được phép. Mỗi VarHandle hỗ trợ một tập access mode tùy loại biến và đặc tính của biến đó.
+Having permission to access a field does not mean every operation is permitted. Each VarHandle supports a set of access modes depending on the variable type and characteristics.
 
-Các mode thường gặp:
+Common modes:
 
-| Access mode | Ý nghĩa |
+| Access mode | Meaning |
 |---|---|
-| `GET` / `SET` | Đọc hoặc ghi theo plain memory semantics |
-| `GET_VOLATILE` / `SET_VOLATILE` | Đọc hoặc ghi với volatile memory semantics |
-| `GET_ACQUIRE` / `SET_RELEASE` | Đọc acquire hoặc ghi release |
-| `COMPARE_AND_SET` | So sánh và cập nhật nguyên tử nếu giá trị hiện tại khớp |
-| `COMPARE_AND_EXCHANGE` | Trả giá trị quan sát được và thử cập nhật nguyên tử |
-| `GET_AND_SET` / `GET_AND_ADD` | Cập nhật nguyên tử và trả giá trị trước đó |
+| `GET` / `SET` | Read or write with plain memory semantics |
+| `GET_VOLATILE` / `SET_VOLATILE` | Read or write with volatile memory semantics |
+| `GET_ACQUIRE` / `SET_RELEASE` | Acquire read or release write |
+| `COMPARE_AND_SET` | Atomically compare and update if the current value matches |
+| `COMPARE_AND_EXCHANGE` | Return the observed value and attempt an atomic update |
+| `GET_AND_SET` / `GET_AND_ADD` | Atomically update and return the previous value |
 
-Dùng `isAccessModeSupported(mode)` để kiểm tra mode trước khi chọn thao tác động. Ví dụ:
+Use `isAccessModeSupported(mode)` to check a mode before selecting a dynamic operation. Example:
 
 ```java
 if (handle.isAccessModeSupported(VarHandle.AccessMode.COMPARE_AND_SET)) {
@@ -242,34 +242,34 @@ if (handle.isAccessModeSupported(VarHandle.AccessMode.COMPARE_AND_SET)) {
 }
 ```
 
-Một field final chỉ hỗ trợ các thao tác đọc; các mode ghi và cập nhật không được hỗ trợ. Các kiểu biến khác nhau cũng có thể không hỗ trợ mọi mode, ví dụ phép cộng nguyên tử chỉ phù hợp với kiểu số được API hỗ trợ.
+A `final` field only supports read operations; write and update modes are not supported. Different variable types may also not support all modes; for instance, atomic addition is only valid for numeric types supported by the API.
 
-Memory ordering và quyền truy cập là hai trục độc lập. `GET_VOLATILE` không cấp thêm quyền private; nó chỉ chọn semantics bộ nhớ cho lần đọc trên một handle đã được tạo hợp lệ.
+Memory ordering and access permissions are two independent axes. `GET_VOLATILE` does not grant extra private access; it merely selects the memory semantics for a read on an already validly created handle.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common errors and how to handle them
 
-| Tình huống | Kết quả hoặc nguyên nhân | Cách xử lý |
+| Situation | Result or cause | How to handle |
 |---|---|---|
-| Dùng public lookup cho private field | `IllegalAccessException` | Dùng Lookup có quyền phù hợp hoặc thiết kế API public thay thế |
-| Dùng `lookup.in` để mong có private access | Lookup không được nâng quyền | Dùng `privateLookupIn` nếu điều kiện truy cập cho phép |
-| Module đích không mở package | `privateLookupIn` bị từ chối | Kiểm tra readability và khai báo `opens` có phạm vi hẹp |
-| Dùng findVarHandle với tên hoặc kiểu sai | `NoSuchFieldException` | Kiểm tra chính xác tên field và kiểu khai báo |
-| Dùng findVarHandle cho static field | Sai loại factory | Dùng `findStaticVarHandle` |
-| Dùng findStaticVarHandle cho instance field | Sai loại factory | Dùng `findVarHandle` |
-| Gọi access mode không được hỗ trợ | `UnsupportedOperationException` | Kiểm tra `isAccessModeSupported` |
-| Truyền receiver hoặc giá trị sai kiểu | Kiểm tra kiểu tại lần truy cập thất bại | Dùng đúng receiver và kiểu coordinate/value |
+| Using public lookup for a private field | `IllegalAccessException` | Use a Lookup with appropriate privileges or design a public API instead |
+| Using `lookup.in` expecting private access | Lookup privileges are not elevated | Use `privateLookupIn` if access conditions allow |
+| Target module does not open the package | `privateLookupIn` is denied | Verify readability and declare a narrowly scoped `opens` |
+| Using `findVarHandle` with wrong name or type | `NoSuchFieldException` | Check exact field name and declared type |
+| Using `findVarHandle` for a static field | Wrong factory type | Use `findStaticVarHandle` |
+| Using `findStaticVarHandle` for an instance field | Wrong factory type | Use `findVarHandle` |
+| Calling an unsupported access mode | `UnsupportedOperationException` | Check `isAccessModeSupported` |
+| Passing wrong receiver or value type | Type check fails at access time | Use the right receiver and coordinate/value types |
 
-Không nên dùng một Lookup có quyền cao hơn phạm vi cần thiết chỉ để tránh thiết kế API. Nếu nhiều thành phần cần thay đổi balance, cân nhắc cung cấp phương thức nghiệp vụ như `deposit` hoặc `withdraw` thay vì chia sẻ handle private trực tiếp.
+Do not use a Lookup with broader privileges than necessary just to avoid API design. If multiple components need to modify `balance`, consider providing domain methods such as `deposit` or `withdraw` instead of sharing a private handle directly.
 
-## 8. Quy tắc thiết kế an toàn
+## 8. Safe design rules
 
-- Tạo Lookup ở class có trách nhiệm sở hữu thao tác truy cập.
-- Chỉ dùng `privateLookupIn` khi có nhu cầu rõ ràng và module đích cho phép.
-- Không chia sẻ VarHandle private cho code không đáng tin cậy; người nhận handle có thể sử dụng các access mode mà handle hỗ trợ.
-- Không nhầm việc tạo được handle với việc mọi access mode đều được hỗ trợ.
-- Kiểm tra chính xác tên, kiểu và static/instance của field.
-- Dùng `isAccessModeSupported` khi access mode phụ thuộc runtime.
-- Giữ package trong module ở trạng thái đóng mặc định; chỉ mở package cụ thể cho module cần quyền sâu.
-- Nếu không cần thao tác ở mức field, ưu tiên API nghiệp vụ công khai để giữ invariant và quyền sở hữu dữ liệu.
+- Create the Lookup in the class responsible for owning the access operation.
+- Only use `privateLookupIn` when there is a clear need and the target module allows it.
+- Do not share private VarHandles with untrusted code; any recipient of the handle can invoke the access modes it supports.
+- Do not confuse successfully creating a handle with all access modes being supported.
+- Verify the exact field name, type, and static/instance kind.
+- Use `isAccessModeSupported` when access modes are determined at runtime.
+- Keep packages in modules closed by default; open a specific package only to modules that require deep access.
+- When field-level manipulation is not needed, prefer a public domain API to preserve invariants and data ownership.
 
-VarHandle cho phép thao tác trực tiếp trên biến với semantics bộ nhớ rõ ràng, nhưng quyền truy cập phải được cấp có chủ đích. `MethodHandles.Lookup` quyết định code có thể tạo handle cho field nào; `privateLookupIn` chỉ cấp private access khi quy tắc module cho phép; còn access mode quyết định loại thao tác mà handle hỗ trợ. Nắm rõ ba lớp này giúp tránh `IllegalAccessException`, cấu hình module sai và vô tình phát tán capability truy cập private.
+VarHandle enables direct operations on variables with explicit memory semantics, but access permissions must be granted intentionally. `MethodHandles.Lookup` determines which fields code can create handles for; `privateLookupIn` grants private access only when module rules allow; and access modes determine what kinds of operations a handle supports. Understanding these three layers prevents `IllegalAccessException`, module misconfigurations, and inadvertent leaks of private access capabilities.

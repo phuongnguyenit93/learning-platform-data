@@ -1,23 +1,23 @@
-# Giá trị bất biến và khả năng dùng giữa nhiều luồng trong mô hình ngày giờ Java
+# Immutability and Multi-Threaded Sharing in the Java Date-Time Model
 
-`java.time` là mô hình ngày giờ chuẩn được giới thiệu từ **Java 8**. Một nguyên tắc cốt lõi của các lớp ngày giờ chính như `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `OffsetDateTime` và `ZonedDateTime` là **bất biến (*immutable*)**: sau khi tạo, trạng thái của một đối tượng không bị thay đổi qua các phương thức tính toán. Thay vì sửa đối tượng gốc, các thao tác như `plusDays`, `minusHours`, `withYear` hay `withZoneSameInstant` trả về kết quả biểu diễn giá trị mới.
+`java.time` is the standard date and time model introduced in **Java 8**. A core principle of primary date-time classes such as `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `OffsetDateTime`, and `ZonedDateTime` is **immutability**: once created, an object's state cannot be modified through calculation methods. Instead of mutating the original object, operations such as `plusDays`, `minusHours`, `withYear`, or `withZoneSameInstant` return a result representing the new value.
 
-Nhờ đặc tính đó, các đối tượng ngày giờ chuẩn có thể được **nhiều luồng đọc và sử dụng chung** mà không cần khóa chỉ để bảo vệ trạng thái nội tại của chúng. Đây là sự khác biệt quan trọng giữa việc **dùng một giá trị ngày giờ** và việc **cập nhật một biến hoặc bộ sưu tập đang chứa giá trị ngày giờ**: giá trị bất biến không loại bỏ race condition ở tầng cấu trúc dữ liệu bao quanh.
+Because of that property, standard date-time objects can be **safely read and shared across multiple threads** without needing locks merely to protect their internal state. This is a crucial distinction between **using a date-time value** and **updating a variable or collection that holds a date-time value**: immutable values do not eliminate race conditions at the surrounding data-structure layer.
 
-Bài học tập trung vào ý nghĩa bất biến, ranh giới an toàn luồng, cách dùng `DateTimeFormatter` và `Clock`, xử lý múi giờ, kiểm thử đa luồng và lỗi thiết kế thực tế. Tất cả API chính được trình bày vẫn **phù hợp với Java hiện đại**; ví dụ hoàn chỉnh chỉ dùng API có từ Java 8 và có thể biên dịch/chạy với **JDK 17+**.
+This lesson focuses on the meaning of immutability, thread-safety boundaries, using `DateTimeFormatter` and `Clock`, time zone handling, multi-threaded testing, and real-world design mistakes. All primary APIs covered remain **relevant in modern Java**; complete examples use only Java 8 APIs and can compile and run on **JDK 17+**.
 
-## 1. Bất biến là gì và vì sao nó giúp đồng thời?
+## 1. What Is Immutability and Why Does It Help Concurrency?
 
-Một đối tượng **mutable** có trạng thái có thể thay đổi sau khi tạo. Nếu hai luồng đọc/ghi trạng thái đó không đúng cơ chế đồng bộ, kết quả có thể không nhất quán, mất cập nhật hoặc có race condition.
+A **mutable** object has state that can change after creation. If two threads read and write that state without proper synchronization, the result can be inconsistency, lost updates, or race conditions.
 
-Một đối tượng **immutable** thì khác:
+An **immutable** object is different:
 
-1. Nó được tạo với một giá trị xác định.
-2. Các phương thức công khai không đổi trạng thái nội tại của đối tượng đã tạo.
-3. Khi cần giá trị khác, ta nhận **một giá trị kết quả** qua lời gọi mới.
-4. Hai luồng cùng dùng một reference đến đối tượng ấy không tranh chấp việc sửa **chính đối tượng ngày giờ**.
+1. It is created with a fixed value.
+2. Public methods do not alter the internal state of an already-created object.
+3. When a different value is needed, you receive **a result value** from a new call.
+4. Two threads sharing a reference to that object do not contend over modifying **the date-time object itself**.
 
-Ví dụ với ngày tháng:
+Example with dates:
 
 ~~~java
 LocalDate original = LocalDate.of(2024, 2, 28);
@@ -27,33 +27,33 @@ System.out.println(original); // 2024-02-28
 System.out.println(tomorrow); // 2024-02-29
 ~~~
 
-Đây là đoạn minh họa, cần `import java.time.LocalDate;` khi đưa vào lớp Java. `2024` là năm nhuận; lời gọi `plusDays(1)` tạo kết quả `2024-02-29` mà **không sửa** `original`.
+This is an illustrative snippet, requiring `import java.time.LocalDate;` when placed in a Java class. `2024` is a leap year; calling `plusDays(1)` produces the result `2024-02-29` **without modifying** `original`.
 
-**Lưu ý chính xác:** lời gọi được mô tả là “trả một giá trị bất biến” chứ không phải cam kết JVM luôn cấp phát một instance khác. Khi phép tính không thay đổi giá trị, implementation có thể trả chính đối tượng hiện tại. Không dựa vào `==` để phân biệt “đã sửa” hay “chưa sửa”; dùng `equals` để so sánh giá trị.
+**Precision note:** the call is described as "returning an immutable value" rather than promising the JVM always allocates a distinct instance. When an operation does not change the value, the implementation may return the current object itself. Do not rely on `==` to tell "modified" from "unmodified"; use `equals` for value comparison.
 
-## 2. Những lớp ngày giờ thường dùng và hợp đồng của chúng
+## 2. Common Date-Time Classes and Their Contracts
 
-| Lớp/API | Giá trị biểu diễn | Bất biến và an toàn luồng? | Khi nên dùng |
+| Class/API | Value represented | Immutable and thread-safe? | When to use |
 | --- | --- | --- | --- |
-| `LocalDate` | Ngày không có giờ/múi giờ | Có | Ngày sinh, ngày đến hạn theo lịch |
-| `LocalTime` | Giờ trong một ngày, không có ngày/múi giờ | Có | Giờ mở cửa cố định theo lịch địa phương |
-| `LocalDateTime` | Ngày + giờ, **không có offset/múi giờ** | Có | Lịch hẹn theo thời gian địa phương khi zone được lưu/biết riêng |
-| `Instant` | Một thời điểm trên dòng thời gian | Có | Timestamp sự kiện, thời điểm tạo bản ghi |
-| `OffsetDateTime` | Ngày giờ với offset cố định so với UTC | Có | Timestamp có offset gắn kèm |
-| `ZonedDateTime` | Ngày giờ gắn với `ZoneId` và quy tắc múi giờ | Có | Lịch họp, múi giờ vùng, DST |
-| `ZoneId` / `ZoneOffset` | Định danh vùng / độ lệch UTC | Có trong API chuẩn | Xác định cách diễn giải thời gian địa phương |
-| `Duration` | Khoảng thời gian theo giây/nano | Có | Timeout, thời lượng đo trên time-line |
-| `Period` | Khoảng thời gian theo năm/tháng/ngày | Có | Cộng kỳ hạn lịch, ngày-tháng-năm |
-| `YearMonth` / `MonthDay` | Năm-tháng / tháng-ngày | Có | Kỳ báo cáo, ngày kỷ niệm |
-| `DateTimeFormatter` | Quy tắc parse/format ngày giờ | Có | Một formatter được dùng lại ở nhiều luồng |
+| `LocalDate` | Date without time or time zone | Yes | Birth dates, calendar due dates |
+| `LocalTime` | Time within a day, without date or time zone | Yes | Fixed opening hours on a local schedule |
+| `LocalDateTime` | Date + time, **without offset/time zone** | Yes | Local-time appointments when the zone is stored/known separately |
+| `Instant` | A point in time on the timeline | Yes | Event timestamps, record creation times |
+| `OffsetDateTime` | Date-time with a fixed offset from UTC | Yes | Timestamps with an attached offset |
+| `ZonedDateTime` | Date-time attached to a `ZoneId` and time zone rules | Yes | Meetings, regional time zones, DST |
+| `ZoneId` / `ZoneOffset` | Region identifier / UTC offset | Yes in the standard API | Defining how local time is interpreted |
+| `Duration` | Amount of time in seconds/nanos | Yes | Timeouts, durations measured on the timeline |
+| `Period` | Amount of time in years/months/days | Yes | Adding calendar terms, year-month-day spans |
+| `YearMonth` / `MonthDay` | Year-month / month-day | Yes | Reporting periods, anniversaries |
+| `DateTimeFormatter` | Date-time parsing/formatting rules | Yes | A single formatter reused across multiple threads |
 
-Các lớp ngày giờ chính của `java.time` được thiết kế immutable và thread-safe. Nhưng **không được suy rộng** đặc tính đó cho **mọi implementation do người dùng tự viết** của các interface mở rộng như `Temporal`, `TemporalAdjuster`, `TemporalQuery`, cho mọi `Clock` tự triển khai sai hợp đồng, hoặc cho mọi cấu trúc dữ liệu tùy biến chứa chúng.
+The core classes of `java.time` are designed to be immutable and thread-safe. However, **do not generalize** that guarantee to **every user-defined implementation** of extension interfaces such as `Temporal`, `TemporalAdjuster`, and `TemporalQuery`, to a custom `Clock` that violates its contract, or to arbitrary custom data structures containing them.
 
-Đặc biệt, `LocalDateTime` **không chứa múi giờ**. Việc nó immutable không làm biến mất câu hỏi “09:00 là 09:00 ở đâu?”. Khi cần một thời điểm tuyệt đối, dùng `Instant` hoặc kết hợp local date-time với `ZoneId`/`ZoneOffset` theo nghiệp vụ.
+In particular, `LocalDateTime` **contains no time zone**. Its immutability does not eliminate the question "09:00 where?". When an absolute point in time is needed, use `Instant` or combine the local date-time with an appropriate `ZoneId`/`ZoneOffset` per business rules.
 
-## 3. Các phương thức `plus`, `minus`, `with` không sửa đối tượng cũ
+## 3. `plus`, `minus`, and `with` Do Not Mutate the Old Object
 
-### 3.1. `plus` và `minus`
+### 3.1. `plus` and `minus`
 
 ~~~java
 LocalDate start = LocalDate.of(2024, 2, 28);
@@ -66,9 +66,9 @@ LocalDate previousMonth = start.minusMonths(1);
 // previousMonth = 2024-01-28
 ~~~
 
-`start` vẫn giữ nguyên. Các phương thức có tên `plus...` hoặc `minus...` trả một giá trị tương ứng mới (về ngữ nghĩa), không thao tác “cộng trực tiếp” lên object gốc.
+`start` remains unchanged. Methods named `plus...` or `minus...` return a corresponding new value (semantically), rather than performing an "in-place addition" on the original object.
 
-Với `LocalDateTime`:
+With `LocalDateTime`:
 
 ~~~java
 LocalDateTime atNight =
@@ -80,9 +80,9 @@ LocalDateTime afterTwoHours = atNight.plusHours(2);
 // afterTwoHours = 2024-02-29T01:30
 ~~~
 
-Phép này trên `LocalDateTime` chỉ làm toán **theo ngày-giờ địa phương**, chưa xét quy tắc chuyển giờ mùa hè vì đối tượng không có zone.
+This operation on `LocalDateTime` performs arithmetic strictly **by local date-time**, without considering daylight saving rules because the object has no zone.
 
-### 3.2. `with` thay một trường trong giá trị trả về
+### 3.2. `with` Replaces a Field in the Returned Value
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 28);
@@ -92,33 +92,33 @@ LocalDate firstOfMonth = date.withDayOfMonth(1);
 // firstOfMonth = 2024-02-01
 ~~~
 
-Các thao tác `withYear`, `withMonth`, `withDayOfMonth` và `with(TemporalAdjuster)` tạo ngày-giờ được điều chỉnh **mà không đổi instance gốc**.
+Operations `withYear`, `withMonth`, `withDayOfMonth`, and `with(TemporalAdjuster)` produce an adjusted date-time **without modifying the original instance**.
 
-### 3.3. Sai lầm thường gặp: quên gán kết quả
+### 3.3. Common Mistake: Forgetting to Assign the Result
 
 ~~~java
 LocalDate dueDate = LocalDate.of(2024, 2, 28);
 
-dueDate.plusDays(7); // Kết quả không được sử dụng.
+dueDate.plusDays(7); // Result is discarded.
 
-// dueDate VẪN là 2024-02-28.
+// dueDate is STILL 2024-02-28.
 ~~~
 
-Cần gán lại biến:
+You must reassign the variable:
 
 ~~~java
 dueDate = dueDate.plusDays(7);
-// dueDate là 2024-03-06.
+// dueDate is 2024-03-06.
 ~~~
 
-Lúc này **biến tham chiếu** `dueDate` thay đổi để trỏ đến giá trị mới; đối tượng `LocalDate` ban đầu **không bị sửa**. Đây là ví dụ rõ nhất để phân biệt **đối tượng immutable** với **biến có thể gán lại**.
+Here the **reference variable** `dueDate` changes to point to the new value; the original `LocalDate` object **is not modified**. This is the clearest example distinguishing an **immutable object** from a **reassignable variable**.
 
-## 4. Bất biến không đồng nghĩa mọi thứ bao quanh đều thread-safe
+## 4. Immutability Does Not Mean Everything Around It Is Thread-Safe
 
-### 4.1. Biến tham chiếu vẫn có thể bị thay từ nhiều luồng
+### 4.1. A Reference Variable Can Still Be Mutated From Multiple Threads
 
 ~~~java
-// Phản ví dụ — không dùng làm bộ đếm ngày chung.
+// Anti-example — do not use as a shared day counter.
 private LocalDate current = LocalDate.of(2024, 1, 1);
 
 void advanceOneDay() {
@@ -126,11 +126,11 @@ void advanceOneDay() {
 }
 ~~~
 
-Đoạn này chỉ minh họa một phần lớp. Mặc dù `LocalDate` immutable, chuỗi **đọc `current` → tính ngày mới → gán `current`** không phải thao tác nguyên tử trên biến chia sẻ. Hai thread có thể cùng đọc một ngày cũ, cùng tạo ngày tiếp theo rồi ghi đè lẫn nhau; một lần tăng bị mất.
+This snippet illustrates only part of a class. Even though `LocalDate` is immutable, the sequence **read `current` → compute next day → assign `current`** is not an atomic operation on the shared variable. Two threads can read the same old date, both compute the next day, and overwrite each other; one increment is lost.
 
-Ngay cả thêm `volatile` cho biến chỉ giúp các thao tác đọc/ghi reference có quy tắc hiển thị thích hợp, **không làm phép đọc–tính–ghi trở thành nguyên tử**.
+Even adding `volatile` to the variable only gives reads/writes of the reference proper visibility rules; it **does not make read-compute-write atomic**.
 
-Khi thực sự cần cập nhật đồng thời một giá trị ngày giờ đơn lẻ, cân nhắc `AtomicReference<LocalDate>`:
+When you genuinely need concurrent updates to a single date-time value, consider `AtomicReference<LocalDate>`:
 
 ~~~java
 AtomicReference<LocalDate> current =
@@ -139,20 +139,20 @@ AtomicReference<LocalDate> current =
 current.updateAndGet(day -> day.plusDays(1));
 ~~~
 
-Đây là đoạn minh họa cần `import java.util.concurrent.atomic.AtomicReference;`. `updateAndGet` thực hiện vòng lặp cập nhật nguyên tử theo hợp đồng, có thể gọi function **nhiều lần khi tranh chấp**; function phải **không có side effect**. `day -> day.plusDays(1)` là phép biến đổi thuần trên giá trị immutable nên phù hợp.
+This snippet requires `import java.util.concurrent.atomic.AtomicReference;`. `updateAndGet` performs an atomic update loop by contract and may invoke the function **multiple times under contention**; the function must have **no side effects**. `day -> day.plusDays(1)` is a pure transformation on an immutable value and is therefore appropriate.
 
-### 4.2. Một `ArrayList` chứa `LocalDate` vẫn là mutable
+### 4.2. An `ArrayList` Containing `LocalDate` Is Still Mutable
 
 ~~~java
 List<LocalDate> dates = new ArrayList<>();
 
-// Phản ví dụ: nhiều thread gọi add cùng lúc:
+// Anti-example: multiple threads calling add concurrently:
 dates.add(LocalDate.of(2024, 1, 1));
 ~~~
 
-Các phần tử `LocalDate` an toàn khi được chia sẻ, nhưng `ArrayList.add` trên **cùng danh sách** không tự trở nên thread-safe. Nếu cần thu thập dữ liệu đồng thời, hãy dùng collector/queue hoặc đồng bộ phù hợp thay vì suy luận từ kiểu của phần tử.
+The `LocalDate` elements are safe to share, yet `ArrayList.add` on **the same list** does not magically become thread-safe. If you need concurrent collection, use an appropriate collector/queue or synchronization rather than inferring safety from the element type.
 
-Trong Parallel Stream, cách diễn đạt rõ ràng hơn là:
+In a Parallel Stream, a clearer expression is:
 
 ~~~java
 List<LocalDate> dates = IntStream.range(0, 100)
@@ -161,9 +161,9 @@ List<LocalDate> dates = IntStream.range(0, 100)
     .collect(Collectors.toList());
 ~~~
 
-Đây là ví dụ minh họa; cần imports `List`, `LocalDate`, `IntStream`, `Collectors`. `collect` được framework thực thi theo hợp đồng reducer; **không phải** do một `ArrayList` chia sẻ tùy tiện có thể chịu nhiều `add` đồng thời. Với nguồn `IntStream.range` ordered, kết quả `Collectors.toList` giữ encounter order, nhưng loại/mutability cụ thể của List trả về không được API hứa.
+This is an illustrative snippet; it requires imports for `List`, `LocalDate`, `IntStream`, and `Collectors`. `collect` is executed by the framework under the reducer contract; it is **not** because an arbitrary shared `ArrayList` can tolerate concurrent `add` calls. With an ordered `IntStream.range` source, `Collectors.toList` preserves encounter order, though the exact runtime type or mutability of the returned `List` is not guaranteed by the API.
 
-### 4.3. Trạng thái mutable nằm bên trong object nghiệp vụ
+### 4.3. Mutable State Inside a Business Object
 
 ~~~java
 final class Schedule {
@@ -177,20 +177,20 @@ final class Schedule {
 }
 ~~~
 
-Đoạn trên chưa tạo một `Schedule` immutable vì `attendees` có thể bị chỉnh sửa từ bên ngoài hay qua reference giữ trong object, dù `eventDay` là immutable. Muốn một giá trị Schedule thực sự ít rủi ro hơn, phải thực hiện defensive copy/không công bố tham chiếu mutable, hoặc sử dụng một lớp collection bất biến phù hợp và có hợp đồng sở hữu rõ ràng.
+The snippet above does not create an immutable `Schedule` because `attendees` can be modified externally or via the reference held inside the object, even though `eventDay` is immutable. To make a `Schedule` value genuinely lower-risk, you must perform defensive copying / avoid exposing mutable references, or use an appropriate immutable collection class with a clear ownership contract.
 
-Trong Java 8 có thể dùng `Collections.unmodifiableList(new ArrayList<>(attendees))` để ngăn sửa qua view công bố và tách khỏi list nguồn, nhưng vẫn lưu ý nếu **chính phần tử trong list mutable** thì chỉ sao chép list là *shallow copy*. Tính immutable của `java.time` chỉ giải quyết phần dữ liệu ngày giờ.
+In Java 8 you can use `Collections.unmodifiableList(new ArrayList<>(attendees))` to prevent modification through the exposed view and detach from the source list, while noting that if **elements inside the list are mutable**, copying only the list is a *shallow copy*. The immutability of `java.time` solves only the date-time data portion.
 
-## 5. `DateTimeFormatter`: formatter dùng chung giữa nhiều luồng
+## 5. `DateTimeFormatter`: A Formatter Shared Across Multiple Threads
 
-`DateTimeFormatter` trong `java.time.format` **immutable và thread-safe**. Có thể tạo một formatter một lần rồi dùng cho nhiều request/worker, kể cả khi nhiều luồng cùng parse/format:
+`DateTimeFormatter` in `java.time.format` is **immutable and thread-safe**. You can create a formatter once and reuse it across many requests/workers, even when multiple threads parse/format concurrently:
 
 ~~~java
 private static final DateTimeFormatter FORMATTER =
     DateTimeFormatter.ofPattern("uuuu-MM-dd");
 ~~~
 
-Đây là thành phần của một lớp Java; cần import `java.time.format.DateTimeFormatter`. Với chuỗi năm-tháng-ngày, dùng ký hiệu `uuuu` (proleptic year) thường thuận tiện hơn `yyyy` khi chọn parsing STRICT; `yyyy` là year-of-era và có thể gây bất ngờ nếu không kèm era hoặc quy tắc resolver phù hợp.
+This is a member of a Java class; it requires importing `java.time.format.DateTimeFormatter`. For year-month-day strings, using `uuuu` (proleptic year) is generally more convenient than `yyyy` when choosing `STRICT` parsing; `yyyy` is year-of-era and can cause surprises if not paired with an era or appropriate resolver rules.
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 29);
@@ -199,12 +199,12 @@ String text = FORMATTER.format(date);
 // "2024-02-29"
 
 LocalDate parsed = LocalDate.parse(text, FORMATTER);
-// LocalDate có cùng giá trị 2024-02-29
+// LocalDate with the same value 2024-02-29
 ~~~
 
-Formatter chỉ đọc cấu hình immutable của nó và ngày cần format/parse, không lưu một bộ đếm/trạng thái parse mutable dùng chung giữa các lời gọi.
+The formatter only reads its immutable configuration and the date to format/parse; it does not keep any shared mutable counter or parse state across calls.
 
-### 5.1. Các phương thức `with...` cũng trả formatter mới
+### 5.1. `with...` Methods Also Return a New Formatter
 
 ~~~java
 DateTimeFormatter base =
@@ -214,13 +214,13 @@ DateTimeFormatter strict =
     base.withResolverStyle(ResolverStyle.STRICT);
 ~~~
 
-`base` không bị thay đổi. `strict` biểu diễn formatter khác về quy tắc parse, nên nếu muốn dùng cấu hình mới phải **giữ giá trị trả về**.
+`base` is unchanged. `strict` represents a formatter with different parsing rules, so if you want to use the new configuration you must **capture the returned value**.
 
-Tương tự, `withLocale`, `withZone`, `withChronology` và `withDecimalStyle` không chỉnh sửa formatter ban đầu. Điều này giúp ứng dụng dùng một cấu hình gốc và tạo các biến thể cần thiết mà không làm thay đổi kết quả format của các luồng khác đang giữ reference cũ.
+Similarly, `withLocale`, `withZone`, `withChronology`, and `withDecimalStyle` do not mutate the original formatter. This lets an application define a base configuration and derive needed variants without altering formatting results for other threads holding the old reference.
 
-### 5.2. `DateTimeFormatterBuilder` không có cùng hợp đồng
+### 5.2. `DateTimeFormatterBuilder` Does Not Share the Same Contract
 
-**`DateTimeFormatterBuilder` là mutable builder**, được thiết kế để cấu hình trên một luồng trước khi sinh ra formatter:
+**`DateTimeFormatterBuilder` is a mutable builder**, designed to be configured on a single thread before producing a formatter:
 
 ~~~java
 DateTimeFormatter formatter =
@@ -229,29 +229,29 @@ DateTimeFormatter formatter =
         .toFormatter();
 ~~~
 
-Đây là đoạn minh họa; cần import `DateTimeFormatterBuilder` và `DateTimeFormatter`. Sau khi `toFormatter()` trả `DateTimeFormatter` immutable, có thể chia sẻ formatter đó. Không chia sẻ **cùng builder đang bị chỉnh sửa đồng thời** rồi suy rằng “thuộc package java.time nên mọi object đều immutable”.
+This is an illustrative snippet; it requires importing `DateTimeFormatterBuilder` and `DateTimeFormatter`. Once `toFormatter()` returns an immutable `DateTimeFormatter`, that formatter can be shared. Do not share **the same builder while it is being mutated concurrently** and assume "because it is in `java.time`, every object is immutable."
 
-**Phân biệt rõ:**
+**Clear distinction:**
 
-| Đối tượng | Dùng chung đồng thời để parse/format? | Lưu ý |
+| Object | Share concurrently for parsing/formatting? | Notes |
 | --- | --- | --- |
-| `DateTimeFormatter` | Có | Immutable/thread-safe, có thể `static final` |
-| `DateTimeFormatterBuilder` | Không nên dùng chung khi đang cấu hình | Mutable builder dùng trên một luồng |
-| `LocalDate`, `Instant`, `ZonedDateTime` | Có | Immutable, kết quả phép tính trả giá trị mới |
-| `List<LocalDate>` mutable | Không tự an toàn cho cập nhật đồng thời | Cần collector/collection đồng bộ thích hợp |
-| `AtomicReference<LocalDate>` | Có bảo đảm cập nhật reference | Update function có thể retry, nên thuần |
+| `DateTimeFormatter` | Yes | Immutable/thread-safe, can be `static final` |
+| `DateTimeFormatterBuilder` | Should not be shared while configuring | Mutable builder used on one thread |
+| `LocalDate`, `Instant`, `ZonedDateTime` | Yes | Immutable, operations return new values |
+| Mutable `List<LocalDate>` | Not automatically safe for concurrent updates | Needs an appropriate collector/synchronized container |
+| `AtomicReference<LocalDate>` | Guarantees safe reference updates | Update function may retry, so keep it pure |
 
-### 5.3. Không dạy lại formatter mutable cũ như chiến lược mặc định
+### 5.3. Do Not Teach Legacy Mutable Formatters as the Default Strategy
 
-Các lớp định dạng ngày giờ mutable từ API cũ không có hợp đồng chia sẻ đồng thời như `DateTimeFormatter`. Với mã mới, nên dùng `DateTimeFormatter` của `java.time` và giữ nó để tái sử dụng; không phải tạo một formatter mới cho từng lời gọi, cũng không cần bọc mọi lời gọi `format` bằng một global lock chỉ để bảo vệ formatter immutable.
+Mutable date-time formatting classes from the legacy API do not have the same concurrent sharing contract as `DateTimeFormatter`. For new code, use `DateTimeFormatter` from `java.time` and keep it for reuse; there is no need to allocate a new formatter per call, nor to wrap every `format` call in a global lock just to protect an immutable formatter.
 
-Khi làm việc với hệ thống đã có API cũ, chuyển đổi ở **ranh giới tích hợp**, không đưa kiểu mutable vào sâu trong phần mô hình ngày giờ nếu có lựa chọn hiện đại phù hợp.
+When working with systems that have legacy APIs, convert at the **integration boundary**, rather than letting mutable types leak deep into the date-time domain model when a modern alternative fits.
 
-## 6. Dùng `Clock` để tách thời điểm hiện tại khỏi hệ thống
+## 6. Using `Clock` to Decouple the Current Instant from the System
 
-Giá trị bất biến là một chuyện; **giá trị được lấy từ “bây giờ”** là chuyện khác. `LocalDate.now()` hay `Instant.now()` hỏi đồng hồ tại thời điểm gọi, nên hai luồng gọi ở các thời điểm khác nhau không nhất thiết nhận cùng kết quả. Điều đó **không phải race condition do đối tượng ngày giờ**, mà là vì nguồn thời gian thực đang tiến.
+Immutable values are one thing; **values obtained from "now"** are another. `LocalDate.now()` or `Instant.now()` queries the clock at invocation time, so two threads calling at different moments will not necessarily receive the same result. That is **not a race condition caused by the date-time object**, but rather real time advancing.
 
-`Clock` (Java 8+) là abstraction để cung cấp nguồn thời gian và múi giờ. Thay vì rải `now()` không tham số khắp logic nghiệp vụ, có thể tiêm `Clock`:
+`Clock` (Java 8+) is an abstraction providing a time source and time zone. Instead of scattering zero-argument `now()` calls throughout business logic, you can inject `Clock`:
 
 ~~~java
 Clock clock = Clock.systemUTC();
@@ -259,9 +259,9 @@ Clock clock = Clock.systemUTC();
 Instant recordedAt = Instant.now(clock);
 ~~~
 
-Đây là đoạn minh họa; cần import `Clock` và `Instant`. `Clock.systemUTC()` tạo clock chuẩn thread-safe, nhưng `Instant.now(clock)` trả **thời gian thực thay đổi**, không phải giá trị bất biến duy nhất cho cả vòng đời ứng dụng.
+This is an illustrative snippet; it requires importing `Clock` and `Instant`. `Clock.systemUTC()` creates a standard thread-safe clock, though `Instant.now(clock)` returns **changing real time**, not a single constant value for the entire application lifecycle.
 
-### 6.1. `Clock.fixed` để có kiểm thử lặp lại được
+### 6.1. `Clock.fixed` for Reproducible Testing
 
 ~~~java
 Clock fixed = Clock.fixed(
@@ -276,24 +276,24 @@ ZonedDateTime nowInZone = ZonedDateTime.now(fixed);
 // 2024-02-28T23:30+07:00[Asia/Ho_Chi_Minh]
 ~~~
 
-`Clock.fixed` trả clock chuẩn immutable, thread-safe và luôn cung cấp cùng một `Instant`. Hữu ích cho unit test qua biên năm, biên ngày, hạn thanh toán, tính tuổi hoặc các quy tắc cut-off. Đồng hồ fix không phải đồng hồ thực tế — không dùng nó làm timestamp production trừ khi đó chính là hành vi được yêu cầu.
+`Clock.fixed` returns a standard immutable, thread-safe clock that always supplies the same `Instant`. Useful for unit tests across year boundaries, day boundaries, payment deadlines, age calculation, or cut-off rules. A fixed clock is not a real-time clock—do not use it for production timestamps unless that exact behavior is required.
 
-### 6.2. Custom `Clock` phải tuân thủ hợp đồng thread-safe
+### 6.2. A Custom `Clock` Must Uphold the Thread-Safe Contract
 
-`Clock` là abstract class, không phải mọi object do lập trình viên tự tạo đều tự trở nên an toàn. API yêu cầu các implementation phải thread-safe; nếu tự viết Clock dựa trên một bộ đếm mutable hay nguồn bên ngoài, người viết phải tự đảm bảo đồng bộ, hiển thị dữ liệu và chính sách lỗi phù hợp.
+`Clock` is an abstract class; not every developer-created subclass is automatically safe. The API requires implementations to be thread-safe; if you write a custom `Clock` backed by a mutable counter or external source, you must ensure proper synchronization, data visibility, and error policies.
 
-Một `Clock` thread-safe cũng không bảo đảm **hai lời gọi now liên tiếp cho cùng kết quả**; muốn một thời điểm nhất quán xuyên suốt một nghiệp vụ, **chụp một giá trị `Instant` duy nhất** ở đầu tác vụ rồi truyền cho các hàm cần dùng:
+A thread-safe `Clock` also does not guarantee that **two consecutive `now` calls return the same result**; when you want a consistent timestamp throughout a business operation, **capture a single `Instant`** at the start of the task and pass it to the functions that need it:
 
 ~~~java
 Instant requestTime = clock.instant();
-// Truyền requestTime vào các bước thay vì gọi clock.instant() rải rác.
+// Pass requestTime to subsequent steps instead of calling clock.instant() repeatedly.
 ~~~
 
-Đoạn này giả sử biến `clock` đã được cung cấp. Mỗi `Instant` là immutable và có thể chia sẻ đọc an toàn giữa các bước xử lý.
+This snippet assumes a `clock` variable is already provided. Each `Instant` is immutable and can be safely shared for reading across processing steps.
 
-## 7. Múi giờ không làm mất tính bất biến, nhưng cần đúng ngữ nghĩa
+## 7. Time Zones Do Not Break Immutability, but Require Correct Semantics
 
-### 7.1. `LocalDateTime` không phải thời điểm tuyệt đối
+### 7.1. `LocalDateTime` Is Not an Absolute Point in Time
 
 ~~~java
 LocalDateTime meeting =
@@ -306,11 +306,11 @@ Instant instant = zoned.toInstant();
 // instant = 2024-02-28T16:30:00Z
 ~~~
 
-Cùng một `LocalDateTime` nếu gắn với **zone khác** có thể biểu diễn **Instant khác**. Tính immutable ngăn object bị thay trong lúc đọc, chứ **không tự xác định zone còn thiếu**. Với dữ liệu trao đổi giữa dịch vụ, thường cần lưu `Instant` hoặc một dạng có đủ offset/zone theo hợp đồng.
+The same `LocalDateTime` paired with a **different zone** can represent a **different Instant**. Immutability prevents the object from being mutated while read, rather than **supplying a missing zone automatically**. For data exchanged between services, you generally need to store `Instant` or a representation carrying sufficient offset/zone per contract.
 
-### 7.2. Thay zone giữ nguyên instant hay giữ local time?
+### 7.2. Changing Zones: Preserve the Instant or Preserve Local Time?
 
-Hai phương thức của `ZonedDateTime` có ý nghĩa khác nhau:
+Two methods on `ZonedDateTime` have distinct meanings:
 
 ~~~java
 ZonedDateTime hcm =
@@ -326,15 +326,15 @@ ZonedDateTime utcSameLocal =
     hcm.withZoneSameLocal(ZoneOffset.UTC);
 ~~~
 
-- `withZoneSameInstant`: giữ đúng **thời điểm tuyệt đối**, thay cách hiển thị local date-time.
-- `withZoneSameLocal`: cố giữ **giờ-địa-phương**, dẫn tới `Instant` khác nếu zone/offset đổi.
-- Cả hai trả về giá trị bất biến mới (về ngữ nghĩa); `hcm` không bị sửa.
+- `withZoneSameInstant`: keeps the exact **absolute instant**, changing the local date-time representation.
+- `withZoneSameLocal`: attempts to keep **local wall-clock time**, resulting in a different `Instant` if the zone/offset changes.
+- Both return a new immutable value (semantically); `hcm` is not modified.
 
-Với sự kiện thời gian thực, chuyển múi giờ hiển thị thường cần **same instant**, không phải same local. Khi tạo cuộc hẹn tại một giờ địa phương cố định, ngữ nghĩa có thể khác; phải xác định kiểu biểu diễn theo nghiệp vụ.
+For real-time events, converting the display time zone usually requires **same instant**, not same local. When creating an appointment at a fixed local time, semantics may differ; choose the representation according to the domain.
 
-### 7.3. Daylight saving time (DST) và quy tắc vùng
+### 7.3. Daylight Saving Time (DST) and Region Rules
 
-`ZoneId` như `Europe/Paris` gắn với quy tắc DST; khi chuyển giờ có thể có **gap** (giờ địa phương không tồn tại) hoặc **overlap** (một giờ xảy ra hai lần). `ZonedDateTime` là immutable, nhưng phép `plusDays(1)` theo lịch địa phương và `plusHours(24)` theo dòng thời gian có thể **không cùng kết quả** qua DST.
+A `ZoneId` such as `Europe/Paris` carries DST rules; during clock shifts there can be a **gap** (nonexistent local time) or an **overlap** (a time occurring twice). `ZonedDateTime` is immutable, yet `plusDays(1)` on the local calendar and `plusHours(24)` on the timeline may **yield different results** across DST.
 
 ~~~java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -345,13 +345,13 @@ ZonedDateTime nextCalendarDay = start.plusDays(1);
 ZonedDateTime after24Hours = start.plusHours(24);
 ~~~
 
-Đây là mã minh họa; không nên suy rằng “một ngày lịch” luôn bằng “24 giờ thực” ở mọi vùng. Khi có yêu cầu lịch hẹn theo địa phương, dùng toán ngày tháng; khi có yêu cầu elapsed time chính xác, dùng `Instant` và `Duration`/đơn vị thời gian phù hợp.
+This is illustrative code; do not assume "one calendar day" always equals "24 actual hours" in every region. When scheduling by local calendar, use date arithmetic; when measuring exact elapsed time, use `Instant` and `Duration`/appropriate time units.
 
-**Lưu ý cập nhật dữ liệu múi giờ:** đối tượng `ZoneId` bất biến không có nghĩa các quy tắc múi giờ của mọi quốc gia sẽ vĩnh viễn không thay đổi. Cơ sở dữ liệu zone rules/tzdb của JDK có thể được cập nhật giữa các phiên bản hoặc lần triển khai. Không lưu cứng offset `+01:00` thay cho một vùng như `Europe/Paris` nếu nghiệp vụ phụ thuộc quy tắc vùng trong tương lai.
+**Note on time zone data updates:** an immutable `ZoneId` object does not mean every country's time zone rules are frozen forever. The JDK's zone rules / tzdb database can be updated between releases or deployments. Do not hardcode an offset `+01:00` in place of a region like `Europe/Paris` if business logic depends on future regional rules.
 
-## 8. `Duration` và `Period` cũng là các giá trị bất biến
+## 8. `Duration` and `Period` Are Also Immutable Values
 
-`Duration` biểu diễn thời lượng theo giây/nanosecond, thường hữu ích cho thời gian trôi qua, timeout và time-line arithmetic:
+`Duration` represents an amount of time in seconds/nanoseconds, generally useful for elapsed time, timeouts, and timeline arithmetic:
 
 ~~~java
 Duration timeout = Duration.ofMinutes(30);
@@ -361,7 +361,7 @@ Duration longer = timeout.plusMinutes(15);
 // longer = PT45M
 ~~~
 
-`Period` biểu diễn lượng theo **năm, tháng, ngày**, phù hợp với ngày lịch:
+`Period` represents an amount in **years, months, days**, suitable for calendar dates:
 
 ~~~java
 Period term = Period.ofMonths(1);
@@ -371,13 +371,13 @@ Period nextTerm = term.plusDays(5);
 // nextTerm = P1M5D
 ~~~
 
-Cả hai immutable; các lời gọi thay đổi **giá trị trả về** chứ không mutate instance. Đừng coi `Period.ofMonths(1)` luôn tương đương một số giây cố định, bởi độ dài tháng phụ thuộc lịch; tương tự, một ngày lịch trong `ZonedDateTime` có thể không bằng 24 giờ thực qua DST.
+Both are immutable; method calls alter the **returned value** rather than mutating the instance. Do not assume `Period.ofMonths(1)` always corresponds to a fixed number of seconds, since month lengths depend on the calendar; likewise, one calendar day in `ZonedDateTime` may not equal 24 actual hours across DST.
 
-Trong hệ thống đa luồng, có thể dùng một hằng `static final Duration TIMEOUT = Duration.ofSeconds(30);` mà không cần khóa để bảo vệ chính `Duration`. Nhưng một biến `remainingTime` được nhiều luồng thay tham chiếu phải được đồng bộ nếu chương trình phụ thuộc trạng thái nhất quán.
+In multi-threaded systems, you can use a constant `static final Duration TIMEOUT = Duration.ofSeconds(30);` without locking to protect `Duration` itself. However, a `remainingTime` variable whose reference is updated by multiple threads must be synchronized if the program depends on consistent state.
 
-## 9. Ví dụ Java hoàn chỉnh: bất biến, formatter chung, Clock cố định và đa luồng
+## 9. Complete Java Example: Immutability, Shared Formatter, Fixed Clock, and Multi-Threading
 
-Lưu toàn bộ mã sau thành **`ImmutableDateTimeThreadsDemo.java`**. Mã chỉ dùng API có từ Java 8, có thể biên dịch và chạy với JDK 17+ mà không cần thư viện ngoài.
+Save all of the following code as **`ImmutableDateTimeThreadsDemo.java`**. The code uses only Java 8 APIs and can compile and run on JDK 17+ with no external libraries.
 
 ~~~java
 import java.time.Clock;
@@ -498,14 +498,14 @@ public class ImmutableDateTimeThreadsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ImmutableDateTimeThreadsDemo.java
 java ImmutableDateTimeThreadsDemo
 ~~~
 
-**Đầu ra kỳ vọng (ổn định, không dựa vào thứ tự chạy worker):**
+**Expected output (stable, independent of worker execution order):**
 
 ~~~text
 original=2024-02-28
@@ -526,24 +526,24 @@ parallelRoundTrips=2000
 sharedBaseAfter=2024-02-28
 ~~~
 
-### Vì sao ví dụ này đúng về đồng thời?
+### Why Is This Example Concurrent-Safe?
 
-1. `BASE` là một `LocalDate` immutable. Các worker cùng đọc `BASE` và gọi `plusDays` để tạo ngày cần xử lý; không thread nào sửa BASE.
-2. `SHARED_FORMATTER` là `DateTimeFormatter` immutable và được cấu hình một lần. Các worker cùng gọi `format` và `parse` trên formatter đó mà không cần `synchronized`.
-3. Mỗi worker có biến cục bộ `d`, `text`, `parsed` và `verified` của riêng mình. Không có `ArrayList` kết quả chung bị nhiều worker `add` trực tiếp.
-4. `Future.get()` chỉ được gọi sau khi các task đã hoàn tất hoặc chờ tới khi hoàn tất; mọi lỗi trong task được chuyển về caller thay vì bị bỏ qua.
-5. `WORKERS=4`, `PER_WORKER=500` nên có **2.000 lượt kiểm tra**. Thứ tự worker hoàn thành không ảnh hưởng tổng.
-6. `AtomicReference<LocalDate>` thể hiện cách cập nhật **reference** an toàn. Hàm `d -> d.plusDays(1)` không có side effect nên phù hợp dù callback có thể bị thử lại khi tranh chấp. Hai lần tăng từ `2024-02-28` đưa kết quả tới `2024-03-01` (2024 có ngày 29/2), trong khi BASE không đổi.
-7. `Clock.fixed` loại bỏ phụ thuộc thời gian thực, nên việc thử tính zone và hiển thị thời gian không bị ảnh hưởng bởi giờ máy chạy.
-8. Mã chỉ in kết quả khi dữ liệu cần thiết đã sẵn sàng; không in log lẫn lộn từ nhiều worker nên stdout tái lập được.
+1. `BASE` is an immutable `LocalDate`. Workers concurrently read `BASE` and call `plusDays` to create the dates to process; no thread modifies `BASE`.
+2. `SHARED_FORMATTER` is an immutable `DateTimeFormatter` configured once. Workers concurrently call `format` and `parse` on that formatter without `synchronized`.
+3. Each worker has its own local variables `d`, `text`, `parsed`, and `verified`. There is no shared result `ArrayList` with multiple workers calling `add` directly.
+4. `Future.get()` is called after tasks finish or blocks until completion; any task failure is propagated to the caller rather than ignored.
+5. `WORKERS=4`, `PER_WORKER=500`, resulting in **2,000 checks**. Worker completion order does not affect the sum.
+6. `AtomicReference<LocalDate>` demonstrates safely updating a **reference**. The function `d -> d.plusDays(1)` has no side effects, so it remains safe even if the callback is retried under contention. Two increments from `2024-02-28` advance the result to `2024-03-01` (2024 has Feb 29), while `BASE` stays unchanged.
+7. `Clock.fixed` removes dependency on real time, so zone calculations and time display are unaffected by the host machine's clock.
+8. The code prints results only once required data is ready; there is no interleaved logging from multiple workers, keeping stdout reproducible.
 
-### Ví dụ không chứng minh điều gì?
+### What Does the Example Not Prove?
 
-Chương trình chứng minh một trường hợp sử dụng API đúng hợp đồng và cho kết quả dễ kiểm tra. Nó **không** tự là benchmark `DateTimeFormatter` so với formatter khác; không kết luận parallel nhanh hơn chỉ từ việc chạy nhiều worker; không chứng minh phần còn lại của một ứng dụng sẽ thread-safe nếu bao quanh giá trị ngày giờ có đối tượng mutable.
+The program demonstrates one valid use of the API according to contract with easily verifiable output. It is **not** a benchmark of `DateTimeFormatter` against other formatters; it does not conclude that parallel execution is faster just from running multiple workers; nor does it prove the rest of an application is thread-safe if mutable objects surround the date-time values.
 
-## 10. Cách chia sẻ giá trị giữa các luồng đúng hơn
+## 10. Better Ways to Share Values Between Threads
 
-### 10.1. Hằng giá trị không đổi ở cấp lớp
+### 10.1. Immutable Constants at Class Level
 
 ~~~java
 private static final ZoneId BUSINESS_ZONE =
@@ -553,11 +553,11 @@ private static final DateTimeFormatter DATE_FORMAT =
     DateTimeFormatter.ofPattern("uuuu-MM-dd");
 ~~~
 
-Đây là đoạn minh họa, cần imports `ZoneId` và `DateTimeFormatter`. Với API chuẩn, hai object immutable nên có thể tái sử dụng ở nhiều worker và không cần tạo bản sao cho mỗi request.
+This is an illustrative snippet, requiring imports `ZoneId` and `DateTimeFormatter`. With the standard API, both objects are immutable and can be reused across workers without allocating copies per request.
 
-Dùng `static final` giúp **reference không bị gán lại**, nhưng bản thân từ khóa `final` **không làm một đối tượng mutable bất kỳ trở nên thread-safe**. Tính an toàn trong ví dụ đến từ **hợp đồng của lớp** cộng với cách publish field phù hợp, không phải chỉ từ từ khóa.
+Using `static final` keeps **the reference from being reassigned**, though the `final` keyword itself **does not make an arbitrary mutable object thread-safe**. The safety in this example comes from the **class's contract** combined with proper field publication, not from the keyword alone.
 
-### 10.2. Truyền giá trị thay vì truyền “trạng thái hiện tại” mutable
+### 10.2. Passing Values Instead of Passing Mutable "Current State"
 
 ~~~java
 LocalDate calculateDueDate(
@@ -568,11 +568,11 @@ LocalDate calculateDueDate(
 }
 ~~~
 
-Đây là một phương thức minh họa trong lớp Java. Với `createdOn` và `paymentTerm` đều immutable, hàm dễ kiểm thử: cùng input → cùng output, trừ khi có điều kiện lỗi ngoài hợp đồng. Không có trạng thái ngày giờ shared mutable cần cập nhật trong phương thức.
+This is an illustrative method inside a Java class. With both `createdOn` and `paymentTerm` immutable, the method is easy to test: same inputs → same output, barring exceptional out-of-contract errors. No shared mutable date-time state needs updating inside the method.
 
-Nếu một workflow cần một thời điểm tham chiếu chung, lấy `Instant snapshot = clock.instant()` ở đầu workflow rồi truyền `snapshot` cho các bước thay vì gọi `now()` lặp nhiều lần.
+If a workflow needs a common reference timestamp, capture `Instant snapshot = clock.instant()` at the start of the workflow and pass `snapshot` to each step instead of calling `now()` repeatedly.
 
-### 10.3. Bản đồ/cache/schedule state vẫn cần thiết kế concurrency
+### 10.3. Maps, Caches, and Schedule State Still Need Concurrency Design
 
 ~~~java
 ConcurrentMap<String, LocalDate> deadlines =
@@ -586,13 +586,13 @@ deadlines.compute(
 );
 ~~~
 
-Đây là đoạn minh họa, cần imports `ConcurrentMap` và `ConcurrentHashMap`. `LocalDate` bảo đảm rằng một value đã published không bị sửa từ bên trong; `ConcurrentHashMap.compute` cung cấp thao tác update theo khóa với bảo đảm đồng thời của implementation. Không dùng hai lệnh `get` rồi `put` để cập nhật một deadline chung mà giả định không có lost update.
+This is an illustrative snippet, requiring imports `ConcurrentMap` and `ConcurrentHashMap`. `LocalDate` guarantees a published value cannot be mutated internally; `ConcurrentHashMap.compute` provides per-key updates with the implementation's concurrency guarantees. Do not use a `get` followed by a `put` to update a shared deadline and assume no updates can be lost.
 
-Một phép cập nhật nhiều key **không** trở thành transaction chỉ vì mỗi value là immutable hoặc vì map là concurrent. Những invariant liên khóa vẫn cần cách tổ chức riêng.
+A multi-key update **does not** become transactional merely because each value is immutable or the map is concurrent. Cross-key invariants still require separate coordination.
 
-## 11. Những giới hạn cần hiểu để không lạm dụng bất biến
+## 11. Limitations to Understand So Immutability Is Not Misapplied
 
-### 11.1. Immutable không có nghĩa cùng reference
+### 11.1. Immutable Does Not Mean Same Reference
 
 ~~~java
 LocalDate a = LocalDate.of(2024, 2, 28);
@@ -601,72 +601,72 @@ LocalDate b = LocalDate.parse("2024-02-28");
 boolean sameValue = a.equals(b);  // true
 ~~~
 
-Không kiểm tra `a == b` để khẳng định “hai ngày giống nhau”. Nhiều kiểu thuộc `java.time` là **value-based classes**: ứng dụng nên đối xử với các instance có giá trị bằng nhau như có thể thay thế về mặt ngữ nghĩa; không dùng reference identity hoặc `synchronized(dateTimeObject)` làm khóa đồng bộ.
+Do not check `a == b` to assert "two dates are equal". Many `java.time` types are **value-based classes**: applications should treat equal-valued instances as semantically interchangeable; do not use reference identity or `synchronized(dateTimeObject)` as a synchronization lock.
 
-### 11.2. Immutable không có nghĩa input luôn hợp lệ
+### 11.2. Immutable Does Not Mean Inputs Are Always Valid
 
 ~~~java
 // LocalDate.of(2023, 2, 29); // DateTimeException
 ~~~
 
-Khi tạo giá trị ngày giờ sai lịch, Java có thể ném `DateTimeException`. Khi parse văn bản không đúng format hoặc resolver rules, `DateTimeParseException` có thể xuất hiện. Tính immutable không thay thế việc validate input, lựa chọn timezone hoặc kiểm tra dữ liệu nguồn.
+When creating an invalid calendar date-time, Java may throw `DateTimeException`. When parsing text that fails format or resolver rules, `DateTimeParseException` may occur. Immutability does not replace input validation, time zone selection, or source data verification.
 
-### 11.3. Immutable không có nghĩa kết quả không phụ thuộc môi trường
+### 11.3. Immutable Does Not Mean Results Are Environment-Independent
 
-`LocalDate.now()` phụ thuộc đồng hồ và zone mặc định; `ZonedDateTime.of(...)` có thể phụ thuộc dữ liệu vùng, nhất là vùng có DST. Một đối tượng đã tạo vẫn immutable, nhưng hai lần **tạo giá trị mới** trong hai môi trường/tzdb khác nhau có thể không ra cùng instant nếu quy tắc nguồn khác. Hãy cố định `Clock`, `ZoneId` và các điều kiện đầu vào khi cần test tái lập.
+`LocalDate.now()` depends on the clock and default zone; `ZonedDateTime.of(...)` can depend on region data, especially in DST zones. An already-created object remains immutable, yet two **new value creations** in different environments or tzdb versions may not produce the same instant if underlying rules differ. Fix `Clock`, `ZoneId`, and input conditions when reproducible tests are needed.
 
-### 11.4. Immutable không giải quyết toàn bộ quy trình nghiệp vụ
+### 11.4. Immutability Does Not Solve the Entire Business Workflow
 
-Nếu một đơn đặt hàng có deadline `LocalDate` bất biến nhưng nhiều thread cùng thay một trường `Order.deadline`, vẫn có race condition ở **reference của trường**. Nếu một list chứa hàng triệu đối tượng ngày giờ bị nhiều thread chèn/xóa không đồng bộ, list vẫn không an toàn. Nếu một tác vụ vừa ghi database vừa cập nhật cache, không có phép màu atomicity chỉ từ `Instant`.
+If an order has an immutable `LocalDate` deadline while multiple threads simultaneously update an `Order.deadline` field, a race condition still exists on the **field reference**. If a list holding millions of date-time objects is inserted into or removed from concurrently without synchronization, the list remains unsafe. If a task both writes to a database and updates a cache, `Instant` offers no magical atomicity.
 
-Phải phân biệt cấp độ: **giá trị** immutable → **reference/collection** được cập nhật nguyên tử khi cần → **workflow liên dịch vụ** có transaction/idempotency theo hợp đồng riêng.
+Distinguish the layers: immutable **values** → atomically updated **references/collections** where needed → cross-service **workflows** with their own transactions and idempotency contracts.
 
-### 11.5. Không áp đặt kết luận cho các class tự triển khai
+### 11.5. Do Not Assume the Same Guarantee for Custom Implementations
 
-Những interface như `TemporalAccessor`, `TemporalAdjuster` và `TemporalQuery` cho phép extension tùy chỉnh. Một lambda hoặc class tùy chỉnh chứa state mutable có thể không an toàn dù được truyền vào một API `java.time`. Khi dùng callback/adjuster tự viết, áp dụng nguyên tắc stateless hoặc đồng bộ phù hợp; không suy “có từ khóa Temporal” thì mọi logic đều thread-safe.
+Interfaces such as `TemporalAccessor`, `TemporalAdjuster`, and `TemporalQuery` allow custom extensions. A custom lambda or class holding mutable state may be unsafe even when passed to a `java.time` API. When writing custom callbacks/adjusters, apply statelessness or appropriate synchronization; do not infer that "having the word Temporal" makes all logic thread-safe.
 
-## 12. Các lỗi phổ biến và cách tránh
+## 12. Common Pitfalls and How to Avoid Them
 
-1. **Gọi `date.plusDays(1)` nhưng không dùng kết quả.** Đối tượng không tự thay đổi; phải lưu giá trị mới.
-2. **Dùng `==` để so sánh ngày giờ.** Dùng `equals` cho so sánh giá trị, hoặc `isBefore`/`isAfter` cho quan hệ thời gian phù hợp.
-3. **Cho rằng `final LocalDate` là mutable không được thay vì “final”.** Trên thực tế `LocalDate` tự immutable; `final` chỉ giới hạn việc gán lại biến, không giải thích toàn bộ tính thread-safe.
-4. **Cập nhật `sharedDate = sharedDate.plusDays(1)` từ nhiều thread.** Có thể mất cập nhật; dùng `AtomicReference.updateAndGet`, lock hoặc thiết kế tránh shared mutable reference.
-5. **Để nhiều thread thêm vào cùng một `ArrayList<LocalDate>`.** Các element immutable không bảo vệ list; dùng collector hoặc container phù hợp.
-6. **Dùng chung `DateTimeFormatterBuilder` mutable như formatter.** Builder được dùng để cấu hình trên một luồng; chia sẻ `DateTimeFormatter` đã tạo mới đúng.
-7. **Tạo formatter mỗi lần chỉ vì sợ concurrency.** `DateTimeFormatter` immutable/thread-safe; có thể dùng một instance chung khi cấu hình không đổi.
-8. **Giả định `LocalDateTime` chứa múi giờ.** Nó không có zone; phải xác định `ZoneId` hoặc dùng `Instant`/`OffsetDateTime`/`ZonedDateTime` phù hợp.
-9. **Đồng nhất một ngày với 24 giờ thực ở mọi nơi.** DST có thể khiến toán theo lịch và toán theo elapsed time khác nhau.
-10. **Giả định hai lần gọi `now()` phải giống nhau.** Thời gian thực tiến lên; dùng một `Instant` snapshot hoặc `Clock.fixed` khi cần.
-11. **Dùng callback có side effect trong `AtomicReference.updateAndGet`.** Callback có thể bị gọi lại khi tranh chấp; chỉ nên chứa phép biến đổi thuần.
-12. **Tin rằng mọi object trong package hoặc interface Temporal đều immutable.** Phân biệt lớp chuẩn, builder mutable và extension do ứng dụng tự triển khai.
-13. **Dùng `synchronized(date)` như một lock theo identity.** Tránh khóa trên value-based object; dùng một lock riêng nếu nghiệp vụ cần khóa.
-14. **Nhầm `Clock.fixed` với clock sản xuất đang chạy.** Đây là công cụ tạo thời gian cố định có chủ đích, thường phục vụ test.
-15. **Bỏ qua cập nhật dữ liệu timezone.** Ngày giờ vùng phải xử lý theo quy tắc vùng hiện hành; không hardcode một offset cho mọi thời điểm tương lai.
+1. **Calling `date.plusDays(1)` without using the result.** The object does not mutate itself; store the new value.
+2. **Using `==` to compare date-times.** Use `equals` for value equality, or `isBefore`/`isAfter` for appropriate temporal ordering.
+3. **Thinking `final LocalDate` is mutable unless marked `final`.** In reality `LocalDate` itself is immutable; `final` only restricts reassigning the variable, not the entire thread-safety story.
+4. **Updating `sharedDate = sharedDate.plusDays(1)` from multiple threads.** Updates can be lost; use `AtomicReference.updateAndGet`, locking, or a design that avoids shared mutable references.
+5. **Letting multiple threads add to the same `ArrayList<LocalDate>`.** Immutable elements do not protect the list; use an appropriate collector or container.
+6. **Sharing a mutable `DateTimeFormatterBuilder` as a formatter.** The builder is for single-threaded configuration; share the resulting `DateTimeFormatter` instead.
+7. **Creating a new formatter on every call out of concurrency fear.** `DateTimeFormatter` is immutable/thread-safe; a single shared instance can be reused when configuration does not change.
+8. **Assuming `LocalDateTime` contains a time zone.** It has no zone; specify a `ZoneId` or use `Instant`/`OffsetDateTime`/`ZonedDateTime` appropriately.
+9. **Equating one day with 24 actual hours everywhere.** DST can cause calendar arithmetic and elapsed-time arithmetic to diverge.
+10. **Assuming two calls to `now()` must return the same value.** Real time advances; use a single `Instant` snapshot or `Clock.fixed` when needed.
+11. **Using a callback with side effects inside `AtomicReference.updateAndGet`.** The callback may be retried under contention; keep it a pure transformation.
+12. **Believing every object in the package or `Temporal` interface is immutable.** Distinguish standard classes, mutable builders, and application-defined extensions.
+13. **Using `synchronized(date)` as an identity lock.** Avoid locking on value-based objects; use a dedicated lock if business logic requires locking.
+14. **Mistaking `Clock.fixed` for a running production clock.** It is intentionally a fixed-time tool, normally used for testing.
+15. **Ignoring time zone data updates.** Regional date-times must follow current region rules; do not hardcode an offset for all future times.
 
-## 13. Checklist kiểm tra trước khi chia sẻ ngày giờ giữa nhiều luồng
+## 13. Checklist Before Sharing Date-Times Across Threads
 
-- Giá trị là một lớp chuẩn immutable của `java.time` hay một object tùy chỉnh có state mutable?
-- Phương thức `plus/with/minus` đã được **gán kết quả** đúng nơi chưa?
-- Có cần bảo vệ **trường reference, Map hay List** chứa những giá trị đó khi nhiều thread cập nhật không?
-- Một hàm update có side effect ngoài ứng dụng không? Nếu có thể retry, side effect có an toàn/idempotent không?
-- Formatter dùng chung là `DateTimeFormatter` hay builder mutable chưa hoàn tất cấu hình?
-- Có phân biệt **LocalDateTime không zone** với `Instant` là thời điểm tuyệt đối không?
-- Khi chuyển múi giờ, nghiệp vụ yêu cầu giữ **same instant** hay **same local time**?
-- Với `ZonedDateTime`, có xem xét DST gap/overlap và tzdb khi tính lịch tương lai không?
-- Có cần một thời điểm tham chiếu nhất quán qua cả yêu cầu? Nếu có, lấy một `Instant` từ `Clock` rồi truyền đi.
-- Unit test có dùng `Clock.fixed`, zone cố định và dữ liệu chuẩn để tái lập được không?
-- Có tránh `==`, `synchronized(value-based-date)` và giả định về identity/caching không?
-- Có test nhiều luồng trên state bao quanh (map/list/reference), chứ không chỉ test các value immutable không?
+- Is the value a standard immutable `java.time` class or a custom object with mutable state?
+- Has the result of `plus/with/minus` been **assigned** in the right place?
+- Do **reference fields, Maps, or Lists** holding those values need protection under concurrent updates?
+- Does an update function have external side effects? If retried, are those side effects safe/idempotent?
+- Is the shared formatter a `DateTimeFormatter` or an unfinished mutable builder?
+- Have you distinguished **zoneless `LocalDateTime`** from an absolute **`Instant`**?
+- When converting time zones, does the domain require keeping **same instant** or **same local time**?
+- For `ZonedDateTime`, have DST gaps/overlaps and tzdb been considered when computing future schedules?
+- Do you need a consistent reference timestamp across a request? If so, obtain one `Instant` from `Clock` and pass it along.
+- Do unit tests use `Clock.fixed`, fixed zones, and controlled inputs for reproducibility?
+- Have you avoided `==`, `synchronized(value-based-date)`, and assumptions about identity/caching?
+- Have you tested concurrency on the surrounding state (map/list/reference), not merely the immutable values themselves?
 
-**Tóm tắt:** Giá trị ngày giờ chuẩn của `java.time` và `DateTimeFormatter` là **immutable, thread-safe**, vì chúng không phải là các bộ chứa trạng thái được chỉnh sửa tại chỗ. Có thể chia sẻ chúng giữa nhiều thread để đọc, tính toán và định dạng. Nhưng tính an toàn của **reference được gán lại, collection mutable, callback, clock tự triển khai và workflow** vẫn phải được thiết kế riêng. Chọn đúng kiểu biểu diễn (`Instant` so với `LocalDateTime`), xử lý timezone/DST, và dùng `Clock` để kiểm thử ổn định là những thói quen vẫn có giá trị trong Java hiện đại.
+**Summary:** Standard `java.time` date-time values and `DateTimeFormatter` are **immutable and thread-safe** because they are not mutable state containers modified in place. You can share them across threads for reading, computation, and formatting. However, the safety of **reassigned references, mutable collections, callbacks, custom clocks, and workflows** must still be designed explicitly. Choosing the right representation (`Instant` vs `LocalDateTime`), handling time zones/DST, and using `Clock` for stable tests remain valuable habits in modern Java.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE 25 — java.time package: các lớp ngày giờ cốt lõi immutable, thread-safe](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/package-summary.html)
-- [Oracle Java SE 25 — LocalDate: bất biến, plus/with và value semantics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html)
-- [Oracle Java SE 25 — LocalDateTime: không chứa timezone](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDateTime.html)
-- [Oracle Java SE 25 — ZonedDateTime: zone/DST, same instant và local time](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html)
-- [Oracle Java SE 25 — DateTimeFormatter: immutable và thread-safe](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html)
-- [Oracle Java SE 25 — DateTimeFormatterBuilder: mutable builder cho một luồng](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html)
-- [Oracle Java SE 25 — Clock: injection, fixed clock, hợp đồng thread-safe](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html)
-- [Oracle Java SE 25 — ZoneRules và DST gap/overlap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html)
+- [Oracle Java SE 25 — java.time package: core immutable, thread-safe date-time classes](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/package-summary.html)
+- [Oracle Java SE 25 — LocalDate: immutability, plus/with, and value semantics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html)
+- [Oracle Java SE 25 — LocalDateTime: contains no time zone](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDateTime.html)
+- [Oracle Java SE 25 — ZonedDateTime: zone/DST, same instant and local time](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html)
+- [Oracle Java SE 25 — DateTimeFormatter: immutable and thread-safe](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html)
+- [Oracle Java SE 25 — DateTimeFormatterBuilder: mutable builder for a single thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html)
+- [Oracle Java SE 25 — Clock: injection, fixed clock, thread-safe contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html)
+- [Oracle Java SE 25 — ZoneRules and DST gap/overlap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html)

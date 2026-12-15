@@ -1,85 +1,85 @@
-# Phân biệt `javadoc` kiểm tra cú pháp snippet với việc biên dịch hoặc chạy mã minh họa
+# Distinguishing `javadoc` Snippet Syntax Checking from Compiling or Running Example Code
 
-## 1. Ba câu hỏi khác nhau khi kiểm chứng tài liệu API
+## 1. Three Different Questions When Verifying API Documentation
 
-Một trang tài liệu API có thể hiển thị một ví dụ trông hợp lý, nhưng ví dụ đó vẫn có thể không biên dịch được hoặc cho kết quả sai khi chạy. Ngược lại, một lớp Java hoạt động hoàn toàn đúng có thể không được đưa vào tài liệu vì tham chiếu `region` của Javadoc bị sai.
+An API documentation page may display an example that looks plausible, yet that example could still fail to compile or produce wrong results when executed. Conversely, a Java class that works completely properly might fail to appear in documentation because Javadoc's `region` reference is wrong.
 
-Từ **Java 18**, JEP 413 bổ sung thẻ **`{@snippet}`** để trình bày ví dụ mã trong tài liệu API. Cơ chế này vẫn được hỗ trợ trên JDK hiện đại. Với phần **Kiểm chứng tài liệu** trong mô-đun **JAVA_VERSION_JAVA18**, cần tách rõ ba mục tiêu:
+Starting in **Java 18**, JEP 413 added the **`{@snippet}`** tag for presenting code examples in API documentation. This mechanism remains supported on modern JDKs. In the **Documentation Verification** section of the **JAVA_VERSION_JAVA18** module, three goals must be clearly separated:
 
-| Công cụ / bước | Câu hỏi được trả lời | Không tự bảo đảm |
+| Tool / Step | Question answered | Not automatically guaranteed |
 | --- | --- | --- |
-| **`javadoc`** (Standard Doclet) | Thẻ `{@snippet}` có được phân giải, file và region có tìm thấy, markup có hợp lệ, HTML có thể tạo ra không? | Đoạn mã minh họa có đúng kiểu, đúng cú pháp Java hoặc chạy đúng không. |
-| **`javac`** | Những **file `.java` đã đưa vào lệnh biên dịch** có đúng cú pháp, kiểu, tên và chữ ký API không? | Kết quả lúc chạy có đúng; Javadoc có trích đúng region không. |
-| **`java`**, bài test hoặc assertion | Khi thực thi, mã có trả kết quả, phát sinh ngoại lệ và thực hiện tác dụng phụ như mong đợi không? | Tài liệu HTML đã hiển thị đúng đoạn mã hoặc đúng cách định dạng chưa. |
+| **`javadoc`** (Standard Doclet) | Does the `{@snippet}` tag resolve, are the file and region found, is the markup valid, and can HTML be generated? | Whether the sample code is type-safe, syntactically valid Java, or runs correctly. |
+| **`javac`** | Do the **`.java` files passed to the compile command** have valid Java syntax, types, names, and API signatures? | Whether runtime results are right; whether Javadoc extracts the right region. |
+| **`java`**, tests, or assertions | When executed, does the code return expected results, throw expected exceptions, and perform expected side effects? | Whether the HTML documentation displays the right excerpt or formatting. |
 
-**Nguyên tắc:** Javadoc hợp lệ, mã biên dịch thành công và hành vi chạy đúng là **ba điều kiện cần kiểm tra riêng**. Không được suy từ một điều kiện sang hai điều kiện còn lại.
+**Principle:** Valid Javadoc, successful compilation, and correct runtime behavior are **three conditions that must be verified separately**. You cannot infer the other two from any single one.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu đúng phạm vi Javadoc thực sự kiểm tra đối với inline và external snippet.
-2. Tạo một API và một lớp ví dụ Java có thể biên dịch, chạy và được trích vùng mã vào Javadoc.
-3. Tự gây ba loại lỗi khác nhau để quan sát công cụ nào phát hiện chúng.
-4. Thiết lập bước kiểm chứng tài liệu và mã minh họa bằng các lệnh hiện còn áp dụng trên JDK hiện đại.
+1. State accurately what Javadoc checks for inline and external snippets.
+2. Create an API and a Java example class that can be compiled, run, and extracted by region into Javadoc.
+3. Intentionally introduce three different kinds of errors to observe which tool catches each one.
+4. Set up documentation and sample-code verification steps using commands that remain applicable on modern JDKs.
 
-## 2. `javadoc` kiểm tra điều gì trong một snippet?
+## 2. What Does `javadoc` Check in a Snippet?
 
-### 2.1. Trách nhiệm của Standard Doclet
+### 2.1. Responsibilities of the Standard Doclet
 
-Ví dụ một thẻ tham chiếu tới external snippet:
+Consider a tag referencing an external snippet:
 
 ```java
 /**
- * Ví dụ:
+ * Example:
  *
  * {@snippet class=TwiceExample region=usage}
  */
 ```
 
-Khi tạo tài liệu bằng Standard Doclet, Javadoc xử lý:
+When generating documentation with the Standard Doclet, Javadoc handles:
 
-- Cú pháp của thẻ `{@snippet}` và các thuộc tính như `class`, `file`, `region`.
-- Khả năng tìm thấy file bên ngoài, thường ở thư mục `snippet-files` của package chứa API, hoặc trong đường dẫn khai báo qua `--snippet-path`.
-- Việc nhận diện vùng tên `usage` thông qua các comment markup, ví dụ `// @start region=usage` và `// @end region=usage`.
-- Các chỉ thị trình bày được nhận diện, như `@highlight` và `@replace`, cùng các lỗi markup có thể phát hiện.
-- Sự tương ứng của nội dung inline và external **nếu sử dụng hybrid snippet** (thẻ chứa cả hai dạng).
-- Kết quả nội dung snippet trong tài liệu HTML được sinh ra.
+- The syntax of the `{@snippet}` tag and attributes such as `class`, `file`, and `region`.
+- Locating the external file, typically in the `snippet-files` directory of the package containing the API, or in a path specified via `--snippet-path`.
+- Recognizing the region named `usage` via markup comments such as `// @start region=usage` and `// @end region=usage`.
+- Recognized presentation directives such as `@highlight` and `@replace`, along with detectable markup errors.
+- Consistency between inline and external content **if using a hybrid snippet** (a tag containing both forms).
+- The resulting snippet content in the generated HTML documentation.
 
-Đây là **kiểm tra cấu trúc và cách trình bày snippet**. Standard Doclet **không biên dịch và không chạy mã trong snippet**. Dù nội dung được khai báo là `lang=java`, đó vẫn không phải cam kết rằng nội dung là chương trình Java hợp lệ. `lang` hỗ trợ nhận dạng ngôn ngữ để hiển thị hoặc xử lý bởi công cụ khác.
+This is **structural and presentation checking for snippets**. The Standard Doclet **does not compile and does not run code inside snippets**. Even when content is declared with `lang=java`, that is still no guarantee that the content is a valid Java program. `lang` helps identify the language for display or processing by other tools.
 
-Ví dụ inline snippet sau có cấu trúc thẻ hợp lệ nhưng câu lệnh bên trong sai kiểu Java:
+The following inline snippet has valid tag structure, yet the statement inside has a Java type error:
 
 ```java
 /**
  * {@snippet :
- *     int number = "khong-phai-so";
+ *     int number = "not-a-number";
  * }
  */
 ```
 
-Javadoc có thể hiển thị câu lệnh này như nội dung tài liệu. Nó **không tự chạy `javac` trên câu lệnh đó**. Với inline snippet, một đoạn ngắn thậm chí còn thiếu ngữ cảnh như `package`, `import`, lớp hoặc phương thức bao quanh, nên không thể giả định nó là đơn vị biên dịch độc lập.
+Javadoc can display this statement as documentation content. It **does not automatically run `javac` on that statement**. For inline snippets, a short excerpt may even lack surrounding context such as `package`, `import`, class, or method declarations, so it cannot be assumed to be a standalone compilation unit.
 
-### 2.2. Phân biệt nguồn API đang được Javadoc xử lý với mã snippet bên ngoài
+### 2.2. Distinguishing API Sources Processed by Javadoc from External Snippet Code
 
-Javadoc đọc và phân tích các **nguồn API** để dựng mô hình tài liệu. Nếu chính file API có lỗi Java nghiêm trọng, lệnh `javadoc` vẫn có thể thất bại. Tuy nhiên, việc Javadoc phân tích file API **không biến các dòng mã trong external snippet thành đối tượng biên dịch và kiểm thử**.
+Javadoc reads and parses the **API sources** to build the documentation model. If the API file itself contains a severe Java error, the `javadoc` command may still fail. However, Javadoc parsing the API file **does not turn lines of code inside external snippets into compiled and tested targets**.
 
-Hai tình huống cần phân biệt:
+Two situations must be distinguished:
 
-- **File API sai cú pháp Java:** Javadoc có thể thất bại khi phân tích nguồn API, dù thẻ snippet vẫn đúng.
-- **File external snippet sai cú pháp hoặc sai kiểu Java:** Javadoc có thể vẫn trích và hiển thị văn bản của snippet, còn `javac` sẽ phát hiện lỗi **nếu file ví dụ được đưa vào danh sách biên dịch**.
+- **API file has invalid Java syntax:** Javadoc may fail while parsing the API source, even if the snippet tag itself is valid.
+- **External snippet file has invalid Java syntax or type errors:** Javadoc may still extract and display the snippet text, whereas `javac` will catch the error **if the example file is included in the compilation list**.
 
-Các tùy chọn `-Xdoclint:all` và `-Werror` tăng độ nghiêm ngặt khi sinh Javadoc: kiểm tra tài liệu và biến cảnh báo thành lỗi. Chúng **không bổ sung bước chạy mã minh họa**, cũng không biến external snippet thành chương trình được biên dịch.
+Options `-Xdoclint:all` and `-Werror` increase strictness when generating Javadoc: they check documentation issues and turn warnings into errors. They **do not add an example-execution step**, nor do they turn external snippets into compiled programs.
 
-### 2.3. Tại sao phải quan tâm tới region?
+### 2.3. Why Care About Regions?
 
-Giả sử phần khai báo Javadoc yêu cầu:
+Suppose the Javadoc comment requests:
 
 ```java
 {@snippet class=TwiceExample region=usage}
 ```
 
-Trong khi file ví dụ chỉ có:
+While the example file only contains:
 
 ```java
 // @start region=sample
@@ -87,13 +87,13 @@ int result = Twice.twice(21);
 // @end region=sample
 ```
 
-Tên `usage` và `sample` khác nhau. Đây là lỗi **tham chiếu vùng**, Javadoc phải phát hiện khi xử lý snippet. Nhưng trình biên dịch Java coi các comment marker là comment thông thường, nên có thể biên dịch lớp ví dụ thành công. Lỗi về region **không phải lỗi kiểu Java**.
+The names `usage` and `sample` differ. This is a **region reference error**, which Javadoc must detect when processing the snippet. But the Java compiler treats marker comments as ordinary comments, so it can compile the example class cleanly. A region mismatch **is not a Java type error**.
 
-## 3. Dựng ví dụ có thể kiểm tra cả ba bước
+## 3. Building an Example to Test All Three Steps
 
-Phần này dùng một API rất nhỏ, chỉ sử dụng cú pháp Java ổn định, để minh họa tính năng Javadoc được giới thiệu ở Java 18. Các lệnh phía dưới phù hợp với JDK **18 trở lên**.
+This section uses a tiny API with only stable Java syntax to demonstrate the Javadoc feature introduced in Java 18. The commands below are suitable for JDK **18 and later**.
 
-### 3.1. Cây thư mục
+### 3.1. Directory Tree
 
 ```text
 demo/
@@ -104,9 +104,9 @@ demo/
             └── TwiceExample.java
 ```
 
-`src/demo/Twice.java` là API cần tạo tài liệu. `src/demo/snippet-files/TwiceExample.java` là lớp Java đầy đủ dùng để minh họa.
+`src/demo/Twice.java` is the API to document. `src/demo/snippet-files/TwiceExample.java` is the full Java class used for demonstration.
 
-Tên **`snippet-files`** có ý nghĩa đặc biệt đối với Standard Doclet. Nó nằm trong thư mục package của API, nhưng không phải thành phần của tên Java package. Cả hai file Java bên dưới vẫn khai báo `package demo;`.
+The name **`snippet-files`** has special meaning to the Standard Doclet. It resides inside the API's package directory, yet is not part of the Java package name. Both Java files below still declare `package demo;`.
 
 ### 3.2. API: `src/demo/Twice.java`
 
@@ -114,20 +114,20 @@ Tên **`snippet-files`** có ý nghĩa đặc biệt đối với Standard Docle
 package demo;
 
 /**
- * Tập hợp các phép tính đơn giản.
+ * Collection of simple arithmetic operations.
  */
 public final class Twice {
     private Twice() {
     }
 
     /**
-     * Nhân một số nguyên với hai.
+     * Multiplies an integer by two.
      *
-     * <p>Ví dụ sử dụng:</p>
+     * <p>Usage example:</p>
      * {@snippet class=TwiceExample region=usage}
      *
-     * @param value số nguyên cần nhân đôi
-     * @return kết quả bằng hai lần {@code value}
+     * @param value the integer to double
+     * @return result equal to two times {@code value}
      */
     public static int twice(int value) {
         return value * 2;
@@ -135,15 +135,15 @@ public final class Twice {
 }
 ```
 
-Javadoc của phương thức chỉ có một nhiệm vụ liên quan đến ví dụ: tìm `TwiceExample.java` rồi trích đúng vùng `usage` vào phần mô tả của `Twice.twice`.
+The method's Javadoc has one example-related job: locate `TwiceExample.java` and extract the `usage` region into the description of `Twice.twice`.
 
-### 3.3. Ví dụ: `src/demo/snippet-files/TwiceExample.java`
+### 3.3. Example: `src/demo/snippet-files/TwiceExample.java`
 
 ```java
 package demo;
 
 /**
- * Ví dụ thực thi và kiểm tra hành vi của Twice.
+ * Executable example and behavior check for Twice.
  */
 public final class TwiceExample {
     private TwiceExample() {
@@ -161,15 +161,15 @@ public final class TwiceExample {
 }
 ```
 
-Vùng `usage` bao gồm ba phần: gọi API, kiểm tra giá trị và in kết quả. Nhờ `AssertionError`, một kết quả sai làm chương trình thất bại và trả trạng thái lỗi; không phải dựa vào việc người xem tự đọc dòng output. Không dùng từ khóa `assert` của Java ở đây vì các assertion viết bằng từ khóa đó mặc định **không được bật** nếu chạy `java` mà thiếu `-ea`.
+The `usage` region includes three parts: calling the API, verifying the value, and printing the result. Thanks to `AssertionError`, a wrong result causes the program to fail and exit with an error status rather than relying on a human reading the printed output. The Java `assert` keyword is not used here because assertions written with `assert` are **disabled by default** when running `java` without `-ea`.
 
-Các comment `// @start ...` và `// @end ...` không ảnh hưởng tới việc biên dịch hoặc chạy lớp Java. Chúng chỉ phục vụ Javadoc. Khi phần Javadoc được sinh ra, nội dung hiển thị sẽ là các câu lệnh nằm **giữa** hai marker, không bao gồm marker.
+The `// @start ...` and `// @end ...` comments do not affect compiling or running the Java class. They serve only Javadoc. When Javadoc is generated, the displayed content consists of the statements **between** the two markers, excluding the markers themselves.
 
-## 4. Chạy ba phép kiểm tra độc lập
+## 4. Running Three Independent Checks
 
-Tại thư mục `demo/`, dùng JDK 18 trở lên và chạy các lệnh sau. Ví dụ viết theo cú pháp shell POSIX; với PowerShell, hãy đổi cú pháp tạo thư mục và nối dòng cho phù hợp.
+From the `demo/` directory, use JDK 18 or later and run the following commands. Examples are written in POSIX shell syntax; on PowerShell, adjust directory creation and line-continuation syntax accordingly.
 
-### Bước A — Biên dịch **cả API lẫn file ví dụ**
+### Step A — Compile **Both the API and the Example File**
 
 ```bash
 mkdir -p build/classes
@@ -179,25 +179,25 @@ javac --release 18 -encoding UTF-8 -d build/classes \
   src/demo/snippet-files/TwiceExample.java
 ```
 
-Nếu thành công, hai file được biên dịch ra `build/classes/demo/Twice.class` và `build/classes/demo/TwiceExample.class`.
+If successful, the two files are compiled into `build/classes/demo/Twice.class` and `build/classes/demo/TwiceExample.class`.
 
-**Điểm dễ bỏ sót:** hệ thống build hoặc lệnh `javac` có thể **không tự thu thập** các file nằm trong `snippet-files`. Nếu chỉ biên dịch `Twice.java`, kết quả thành công chưa nói gì về khả năng biên dịch của `TwiceExample.java`. Khi dùng Gradle/Maven hoặc CI, cần bảo đảm lớp ví dụ thực sự nằm trong tập nguồn hoặc bước biên dịch riêng dành cho ví dụ.
+**Easy to miss:** a build system or `javac` command might **not automatically collect** files inside `snippet-files`. Compiling only `Twice.java` tells you nothing about whether `TwiceExample.java` compiles. When using Gradle/Maven or CI, make sure example classes are actually included in a source set or dedicated compilation step for examples.
 
-### Bước B — Chạy ví dụ và kiểm chứng kết quả
+### Step B — Run the Example and Verify the Result
 
 ```bash
 java -cp build/classes demo.TwiceExample
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 42
 ```
 
-Nếu kết quả khác 42, chương trình ném `AssertionError`; mã thoát của tiến trình là khác 0. Việc kiểm tra này chứng minh hành vi **đối với đầu vào 21**, không chứng minh rằng mọi đầu vào đều đúng. Một API quan trọng cần thêm test cho giá trị biên, ngoại lệ, trường hợp đặc biệt và những hành vi được hợp đồng API yêu cầu.
+If the result differs from 42, the program throws `AssertionError`; the process exit code is non-zero. This check proves behavior **for input 21**, not that every input is right. A significant API needs additional tests for boundary values, exceptions, edge cases, and behaviors specified by the API contract.
 
-### Bước C — Tạo Javadoc và kiểm tra snippet
+### Step C — Generate Javadoc and Check the Snippet
 
 ```bash
 javadoc -d build/api \
@@ -206,102 +206,102 @@ javadoc -d build/api \
   src/demo/Twice.java
 ```
 
-Lệnh này tạo tài liệu cho **file API** `Twice.java`, đồng thời tìm external snippet ở `src/demo/snippet-files/TwiceExample.java` và vùng `usage`. Khi lỗi thẻ, file hoặc region được báo, phải sửa chính cấu trúc tài liệu.
+This command generates documentation for the **API file** `Twice.java`, while resolving the external snippet at `src/demo/snippet-files/TwiceExample.java` and the `usage` region. If a tag, file, or region error is reported, the documentation structure itself must be fixed.
 
-Sau khi tạo tài liệu, mở **`build/api/demo/Twice.html`**, tìm mô tả của `twice(int)` và kiểm tra:
+After generating the documentation, open **`build/api/demo/Twice.html`**, locate the description of `twice(int)`, and verify:
 
-- Có đoạn bắt đầu bằng `int result = Twice.twice(21);`.
-- Các dòng `@start` và `@end` không xuất hiện như mã cần sao chép.
-- Không hiển thị cả `package demo`, khai báo lớp hay phần `main` nằm ngoài region.
-- Đoạn trích phản ánh đúng ví dụ mới nhất đã được biên dịch và chạy.
+- There is an excerpt starting with `int result = Twice.twice(21);`.
+- The `@start` and `@end` lines do not appear as code to copy.
+- `package demo`, the class declaration, and the `main` wrapper outside the region are not displayed.
+- The excerpt reflects the latest example that was compiled and run.
 
-Kiểm tra HTML bằng mắt hoặc kiểm thử HTML có mục đích là một bước kiểm tra **nội dung xuất bản**. Nó không thay thế được `javac` hoặc `java`.
+Visual HTML inspection or targeted HTML tests check **published content**. They do not replace `javac` or `java`.
 
-## 5. Ba thí nghiệm làm lộ rõ ranh giới kiểm chứng
+## 5. Three Experiments Exposing Verification Boundaries
 
-Bắt đầu từ ví dụ ở phần 3–4 đã hoạt động đúng. **Mỗi thí nghiệm chỉ thay đổi một điểm, kiểm tra và khôi phục lại trạng thái gốc trước thí nghiệm tiếp theo**.
+Start from the working example in Sections 3–4. **For each experiment, change only one point, verify, and restore the original state before moving to the next experiment**.
 
-### Thí nghiệm 1 — Javadoc phát hiện lỗi region, Java vẫn chạy
+### Experiment 1 — Javadoc Catches a Region Error, Java Still Runs
 
-Trong `Twice.java`, đổi:
+In `Twice.java`, change:
 
 ```java
 {@snippet class=TwiceExample region=usage}
 ```
 
-thành:
+to:
 
 ```java
 {@snippet class=TwiceExample region=missing}
 ```
 
-Trong file ví dụ vẫn chỉ có region `usage`.
+The example file still only has region `usage`.
 
-- **`javadoc`:** báo lỗi không tìm được vùng `missing` được yêu cầu.
-- **`javac`:** vẫn biên dịch hai file Java vì thẻ nằm trong comment Javadoc của API.
-- **`java`:** vẫn chạy được lớp ví dụ, in `42`.
+- **`javadoc`:** reports an error that the requested `missing` region was not found.
+- **`javac`:** still compiles both Java files because the tag sits inside the API's Javadoc comment.
+- **`java`:** still runs the example class, printing `42`.
 
-Kết luận rút ra từ thí nghiệm: **biên dịch và chạy thành công không xác nhận rằng Javadoc đã trích đúng vùng mã**.
+Takeaway from this experiment: **compiling and running cleanly does not confirm that Javadoc extracted the right code region**.
 
-### Thí nghiệm 2 — Javadoc có thể tạo tài liệu cho ví dụ không biên dịch được
+### Experiment 2 — Javadoc Can Generate Docs for an Uncompilable Example
 
-Khôi phục thẻ trong `Twice.java` thành `region=usage`. Trong `TwiceExample.java`, sửa **chỉ** dòng gọi API:
+Restore the tag in `Twice.java` to `region=usage`. In `TwiceExample.java`, edit **only** the API call line:
 
 ```java
 int result = Twice.twice("21");
 ```
 
-`Twice.twice` nhận tham số `int`, còn `"21"` có kiểu `String`.
+`Twice.twice` takes an `int` parameter, while `"21"` has type `String`.
 
-- **`javadoc`:** có thể vẫn tìm file, tìm đúng `usage` và hiển thị lệnh gọi sai kiểu; Standard Doclet không tự biên dịch external snippet.
-- **`javac`:** thất bại vì tham số `String` không phù hợp với chữ ký `twice(int)`.
-- **`java`:** không được xem là phép kiểm tra hợp lệ ở trạng thái này vì chưa có bản biên dịch mới thành công. Nếu chạy lại class cũ trong `build/classes`, bạn có thể vô tình thấy `42` và hiểu sai.
+- **`javadoc`:** may still find the file, find `usage`, and display the ill-typed call; the Standard Doclet does not compile external snippets itself.
+- **`javac`:** fails because a `String` argument does not match the `twice(int)` signature.
+- **`java`:** must not be treated as a valid check in this state because no new compilation succeeded. If you re-run the stale class in `build/classes`, you might accidentally see `42` and be misled.
 
-Để tránh kết quả **class cũ** che khuất lỗi, quy trình tự động nên dừng khi biên dịch thất bại, đồng thời chỉ chạy từ output của bản build hiện tại.
+To avoid **stale classes** masking errors, automated workflows should stop when compilation fails and only run from outputs of the current build.
 
-### Thí nghiệm 3 — Javadoc và `javac` đều thành công nhưng chương trình sai
+### Experiment 3 — Both Javadoc and `javac` Succeed, Yet the Program Is Wrong
 
-Khôi phục lời gọi `Twice.twice(21)`. Trong **`Twice.java`**, thay phần thân phương thức:
+Restore the call `Twice.twice(21)`. In **`Twice.java`**, change the method body:
 
 ```java
 return value * 3;
 ```
 
-Chữ ký API và vùng snippet không đổi. File ví dụ vẫn mong đợi 42 nhưng khi chạy nhận 63.
+The API signature and snippet region remain unchanged. The example file still expects 42, yet receives 63 at runtime.
 
-- **`javadoc`:** vẫn tạo tài liệu và trích vùng `usage` vì thẻ, file và region hợp lệ.
-- **`javac`:** vẫn biên dịch được vì mọi biểu thức đều đúng kiểu.
-- **`java`:** thất bại với `AssertionError` vì `result` là `63`, không phải `42`.
+- **`javadoc`:** still generates documentation and extracts the `usage` region because the tag, file, and region are valid.
+- **`javac`:** still compiles because all expressions are well-typed.
+- **`java`:** fails with `AssertionError` because `result` is `63`, not `42`.
 
-Trường hợp này đặc biệt quan trọng khi bảo trì thư viện: **mã đã biên dịch và tài liệu đã tạo thành công vẫn có thể không giữ đúng hợp đồng hành vi**.
+This case is especially important when maintaining a library: **code that compiles and documentation that builds cleanly can still violate the behavioral contract**.
 
-### Bảng tổng hợp kết quả dự kiến
+### Summary Table of Expected Results
 
-| Trạng thái ví dụ | `javadoc` | `javac` (có file ví dụ) | `java` chạy bản build mới |
+| Example state | `javadoc` | `javac` (with example file) | `java` running fresh build |
 | --- | --- | --- | --- |
-| Mã và region ban đầu đều đúng | Thành công | Thành công | Thành công, in `42` |
-| Javadoc tham chiếu `region=missing` | Lỗi region | Thành công | Thành công, in `42` |
-| File ví dụ gọi `twice("21")` | Có thể thành công | Lỗi kiểu dữ liệu | Không chạy vì biên dịch thất bại |
-| API trả `value * 3` | Thành công | Thành công | Thất bại vì assertion |
+| Original code and region both correct | Succeeds | Succeeds | Succeeds, prints `42` |
+| Javadoc references `region=missing` | Region error | Succeeds | Succeeds, prints `42` |
+| Example file calls `twice("21")` | May succeed | Type error | Does not run because compilation failed |
+| API returns `value * 3` | Succeeds | Succeeds | Fails due to assertion |
 
-*Các kết quả trên là hành vi dự kiến của ví dụ khi chạy đúng các lệnh đã nêu; đây là thí nghiệm để tự thực hiện, không phải biên bản đã chạy trong bài học.*
+*The results above represent expected behavior of the example when running the stated commands; these are experiments for you to perform, not transcripts already run in this lesson.*
 
-## 6. Cần kiểm tra thêm gì để tin cậy vào tài liệu?
+## 6. What Else Needs Checking to Trust the Documentation?
 
-### 6.1. Nhận biết các giới hạn của từng phép kiểm tra
+### 6.1. Recognizing the Limits of Each Check
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Claim | True or False? | Explanation |
 | --- | --- | --- |
-| “`javadoc` chạy thành công tức là đoạn Java trong snippet hợp lệ.” | **Sai** | Standard Doclet không biên dịch đoạn mã snippet. |
-| “Biên dịch file API thành công tức là file trong `snippet-files` cũng biên dịch.” | **Sai** | Phải thực sự đưa file ví dụ vào `javac` hoặc cấu hình source set tương ứng. |
-| “`javac` thành công tức là kết quả `twice(21)` là 42.” | **Sai** | Đúng kiểu không đồng nghĩa đúng hành vi; cần chạy và kiểm tra. |
-| “`java` in 42 tức là HTML đã hiển thị đúng region.” | **Sai** | Chương trình Java không đọc tham chiếu region trong Javadoc. |
-| “`-Xdoclint:all -Werror` giúp bắt lỗi tài liệu.” | **Đúng**, trong phạm vi hỗ trợ | Cấu hình này tăng kiểm tra Javadoc và biến cảnh báo thành lỗi; không thay thế biên dịch/test ví dụ. |
-| “Có thể dùng external snippet để dễ biên dịch và test.” | **Đúng** | File Java ngoài Javadoc có thể được biên dịch như mã nguồn bình thường. |
+| "`javadoc` succeeded, so the Java code in the snippet is valid." | **False** | The Standard Doclet does not compile snippet code. |
+| "Compiling the API file succeeded, so files in `snippet-files` also compile." | **False** | You must actually pass example files to `javac` or configure the corresponding source set. |
+| "`javac` succeeded, so `twice(21)` returns 42." | **False** | Valid types do not imply right behavior; you must run and verify. |
+| "`java` printed 42, so the HTML displays the right region." | **False** | Java programs do not read region references in Javadoc. |
+| "`-Xdoclint:all -Werror` helps catch documentation errors." | **True**, within its supported scope | This configuration increases Javadoc checks and turns warnings into errors; it does not replace compiling/testing examples. |
+| "External snippets can be used to ease compiling and testing." | **True** | Java files outside Javadoc can be compiled like regular source code. |
 
-### 6.2. Inline, external và hybrid snippet có mức xác minh khác nhau
+### 6.2. Inline, External, and Hybrid Snippets Offer Different Verification Levels
 
-**Inline snippet** đặt nội dung ngay trong comment:
+An **inline snippet** places content directly inside the comment:
 
 ```java
 /**
@@ -311,35 +311,35 @@ Trường hợp này đặc biệt quan trọng khi bảo trì thư viện: **m�
  */
 ```
 
-Ưu điểm là ngắn, dễ nhìn cùng API. Hạn chế là đoạn mã không tự được biên dịch; muốn kiểm thử phải có công cụ hoặc quy trình lấy đoạn mã ra, bọc nó vào ngữ cảnh Java phù hợp và kiểm tra.
+The advantage is brevity and visibility alongside the API. The limitation is that the code is not compiled automatically; to test it, you need tooling or a process to extract the code, wrap it in valid Java context, and verify it.
 
-**External snippet** đặt nội dung trong file riêng rồi tham chiếu qua `class` hoặc `file`. Đây là lựa chọn phù hợp khi muốn biên dịch và thực thi ví dụ. Nhưng **phải chủ động đưa file ví dụ vào quá trình kiểm chứng**; cách lưu trữ này không tự kích hoạt kiểm thử.
+An **external snippet** places content in a separate file and references it via `class` or `file`. This is the appropriate choice when you want to compile and execute examples. However, **you must actively include the example file in the verification process**; storing it externally does not automatically trigger testing.
 
-**Hybrid snippet** vừa chứa nội dung inline vừa chỉ tới một file/region bên ngoài. Javadoc có thể so sánh phần hiển thị của hai dạng và báo lỗi nếu không khớp. Việc hai phần **khớp văn bản** vẫn không cho biết đoạn Java có biên dịch hoặc chạy đúng hay không.
+A **hybrid snippet** contains inline content while also pointing to an external file/region. Javadoc can compare the rendered text of both forms and report an error if they do not match. Still, two texts **matching string-for-string** does not indicate whether the Java code compiles or runs properly.
 
-Một trường hợp khác cần chú ý là `@replace`: Javadoc có thể hiển thị chuỗi khác với mã nguồn thực tế để tăng tính dễ đọc. Kết quả compile/test khi đó chỉ xác nhận **mã nguồn được chạy**, chưa mặc nhiên xác nhận rằng **văn bản sau biến đổi** có thể sao chép và biên dịch. Với ví dụ dự định cho người học copy/paste, nên hạn chế thay thế ký tự làm thay đổi ngữ nghĩa.
+Another case requiring attention is `@replace`: Javadoc can display text that differs from the actual source code to improve readability. Compile/test results then verify only the **source code that ran**, not necessarily that the **transformed text** can be copied and compiled. For examples meant for learners to copy and paste, avoid character replacements that alter semantics.
 
-### 6.3. Luồng kiểm chứng phù hợp CI
+### 6.3. CI-Friendly Verification Flow
 
 ```mermaid
 flowchart TD
-    A["Sửa API, ví dụ hoặc tài liệu"] --> B["javac: biên dịch API + external snippet"]
-    B --> C{"Biên dịch đạt?"}
-    C -- "Không" --> D["Sửa cú pháp, kiểu, tham chiếu API"]
-    C -- "Có" --> E["java / unit test: chạy ví dụ"]
-    E --> F{"Kết quả đúng?"}
-    F -- "Không" --> G["Sửa hành vi hoặc kỳ vọng"]
-    F -- "Có" --> H["javadoc: phân giải tag, file, region"]
-    H --> I{"Sinh tài liệu đạt?"}
-    I -- "Không" --> J["Sửa thẻ, đường dẫn hoặc marker"]
-    I -- "Có" --> K["Rà soát HTML: đúng vùng, đúng nội dung"]
-    K --> L["Chấp nhận thay đổi"]
+    A["Edit API, example, or documentation"] --> B["javac: compile API + external snippets"]
+    B --> C{"Compilation passed?"}
+    C -- "No" --> D["Fix syntax, types, API references"]
+    C -- "Yes" --> E["java / unit tests: run examples"]
+    E --> F{"Results right?"}
+    F -- "No" --> G["Fix behavior or expectations"]
+    F -- "Yes" --> H["javadoc: resolve tags, files, regions"]
+    H --> I{"Docs generation passed?"}
+    I -- "No" --> J["Fix tags, paths, or markers"]
+    I -- "Yes" --> K["Review HTML: right region, right content"]
+    K --> L["Accept change"]
     D --> B
     G --> E
     J --> H
 ```
 
-Mẫu lệnh có thể đưa vào bước CI chạy trong thư mục `demo/`, nếu dự án sử dụng shell POSIX:
+Sample command sequence suitable for a CI step running in `demo/`, if the project uses a POSIX shell:
 
 ```bash
 set -eu
@@ -356,29 +356,29 @@ javadoc -d build/api -encoding UTF-8 -docencoding UTF-8 \
   src/demo/Twice.java
 ```
 
-`set -e` dừng chuỗi khi lệnh trả mã lỗi khác 0, vì vậy một lỗi biên dịch hoặc assertion sẽ ngăn các bước sau được xem là đạt. Với hệ thống build lớn, có thể tổ chức thành các tác vụ tương đương và lưu log riêng cho ba lớp kiểm tra.
+`set -e` stops the chain when a command returns a non-zero exit code, preventing a compilation or assertion failure from allowing later steps to pass. In larger build systems, these can be structured as equivalent tasks with separate logs retained for the three verification layers.
 
-**Phạm vi của kết quả CI:** chuỗi này kiểm tra lớp ví dụ đang được biên dịch, đầu vào chạy hiện có và tính hợp lệ của tài liệu. Nó không chứng minh mọi đường đi trong API; muốn mở rộng độ tin cậy cần thêm unit test và bộ dữ liệu phủ các hành vi đã công bố.
+**Scope of CI results:** this pipeline verifies the compiled example class, the current runtime input, and documentation validity. It does not prove every path through the API; to broaden confidence, add unit tests and datasets covering published behaviors.
 
-## 7. Tình huống bảo trì thường gặp
+## 7. Common Maintenance Scenarios
 
-Giả sử thư viện thay đổi chữ ký `twice(int)` thành một hàm nhận `long` và trả `long`. Người phát triển chỉ sửa API mà không sửa ví dụ, khiến một số biểu thức không còn hợp lệ kiểu. **`javac` với file snippet** sẽ phát hiện sai khác chữ ký. Nếu người phát triển đổi luôn code ví dụ nhưng quên đổi region trong Javadoc, **`javadoc`** sẽ báo lỗi hoặc tài liệu sẽ thiếu phần trích tương ứng. Nếu cả hai đều khớp cú pháp nhưng API không trả giá trị như mô tả, **kiểm thử chạy** mới phát hiện.
+Suppose the library changes the signature of `twice(int)` to a function taking `long` and returning `long`. A developer updates only the API without updating the example, making some expressions ill-typed. **`javac` run with the snippet file** will detect the signature mismatch. If the developer updates the example code as well but forgets to update the region in Javadoc, **`javadoc`** will report an error or the docs will miss the corresponding excerpt. If both are syntactically consistent yet the API fails to return the documented value, **runtime tests** catch it.
 
-Việc dùng ba phép kiểm tra còn giúp chẩn đoán nhanh: không nên mất thời gian tìm lỗi `@start` khi `javac` đang báo sai kiểu, cũng không nên sửa logic chương trình khi Javadoc đang báo thiếu `region`.
+Using all three checks also speeds up diagnosis: do not waste time hunting for `@start` errors when `javac` reports a type mismatch, and do not modify program logic when Javadoc reports a missing `region`.
 
-### Câu hỏi tự luyện
+### Practice Questions
 
-1. Viết một inline snippet chứa lời gọi phương thức không tồn tại. Tạo Javadoc, sau đó giải thích vì sao kết quả không chứng minh lời gọi đó hợp lệ.
-2. Thử bỏ `TwiceExample.java` khỏi lệnh `javac`. Kết quả biên dịch của riêng `Twice.java` cho biết điều gì, và không cho biết điều gì?
-3. Đổi tên `region=usage` ở một phía duy nhất. Nêu chính xác công cụ nào cần báo lỗi.
-4. Đổi `Twice.twice(21)` sang kết quả sai nhưng vẫn đúng kiểu. Làm thế nào để CI thất bại trước khi xuất bản tài liệu?
-5. Giải thích vì sao khi dùng `@replace`, việc biên dịch file gốc có thể chưa đủ để bảo đảm đoạn hiển thị có thể sao chép và chạy.
+1. Write an inline snippet calling a non-existent method. Generate Javadoc, then explain why the result does not prove the call is valid.
+2. Try removing `TwiceExample.java` from the `javac` command. What does compiling `Twice.java` alone tell you, and what does it fail to tell you?
+3. Rename `region=usage` on only one side. Name the exact tool that should report an error.
+4. Change `Twice.twice(21)` to return a wrong value that still has the right type. How do you ensure CI fails before publishing documentation?
+5. Explain why when using `@replace`, compiling the original file may not be enough to guarantee the displayed text can be copied and run.
 
-## 8. Tài liệu tham khảo chính thức
+## 8. Official References
 
-- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): nguồn gốc tính năng snippet từ Java 18.
-- [Oracle Javadoc Guide — Snippets (JDK 26)](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): cách viết inline, external, hybrid snippet, region và phần **Testing Snippets**; khẳng định Standard Doclet không biên dịch hay kiểm thử snippet.
-- [JavaDoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): đặc tả thẻ snippet, markup và vùng mã.
-- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): cách dùng `--snippet-path`, `-Xdoclint`, `-Werror` và các tùy chọn tạo tài liệu.
+- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): origin of the snippet feature in Java 18.
+- [Oracle Javadoc Guide — Snippets (JDK 26)](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): writing inline, external, and hybrid snippets, regions, and the **Testing Snippets** section; confirms the Standard Doclet does not compile or test snippets.
+- [JavaDoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): specification for snippet tags, markup, and code regions.
+- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): using `--snippet-path`, `-Xdoclint`, `-Werror`, and documentation generation options.
 
-**Điều cần ghi nhớ:** `javadoc` xác minh cách **đưa ví dụ vào tài liệu**; `javac` xác minh tính hợp lệ của **mã được chọn để biên dịch**; `java` và bài test xác minh **hành vi thực thi**. Cả ba vẫn có vai trò riêng trên JDK hiện đại.
+**Key Takeaway:** `javadoc` verifies how **examples are included in documentation**; `javac` verifies the validity of **the code selected for compilation**; `java` and tests verify **runtime behavior**. All three retain distinct roles on modern JDKs.

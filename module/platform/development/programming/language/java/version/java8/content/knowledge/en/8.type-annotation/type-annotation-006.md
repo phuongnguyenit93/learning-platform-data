@@ -1,25 +1,25 @@
-# Type annotation: Retention và phạm vi nhìn thấy lúc biên dịch, runtime trong Java
+# Type Annotations: Retention and Compile-Time vs. Runtime Visibility in Java
 
-**Type annotation** cho phép gắn annotation vào **vị trí sử dụng một kiểu** (*type use*), không chỉ trên khai báo class, field hay method. Ví dụ, annotation có thể nằm ở đối số kiểu generic trong `List<@Checked String>`, ở kiểu trả về của method, trên phần tử hoặc chiều của mảng, hay tại khai báo type parameter. Cơ chế này được chuẩn hóa từ Java 8, vẫn dùng trong Java hiện đại, và đặc biệt có giá trị cho những công cụ phân tích tĩnh hoặc những thư viện cần lưu siêu dữ liệu của kiểu.
+**Type annotations** allow attaching annotations to **where a type is used** (*type use*), not just on class, field, or method declarations. For example, an annotation can appear on a generic type argument in `List<@Checked String>`, on a method return type, on an array element or dimension, or on a type parameter declaration. This mechanism was standardized in Java 8, remains in use in modern Java, and is especially valuable for static analysis tools or libraries that need to store type metadata.
 
-Một annotation xuất hiện trong mã nguồn **không tự động có thể đọc được ở runtime**. Điều đó phụ thuộc trước hết vào **retention policy** được khai báo bằng `@Retention`, sau đó phụ thuộc **vị trí đặt annotation** (target) và khả năng của API dùng để đọc nó.
+An annotation appearing in source code is **not automatically readable at runtime**. That depends first on the **retention policy** declared with `@Retention`, then on **where the annotation is placed** (target), and on the capabilities of the API used to read it.
 
-Ba retention policy trong `java.lang.annotation.RetentionPolicy`:
+Three retention policies in `java.lang.annotation.RetentionPolicy`:
 
-1. **`SOURCE`**: có trong source; không được giữ lại ở tệp `.class`.
-2. **`CLASS`**: được lưu vào `.class` nhưng không được cung cấp cho **Java core reflection** tại runtime. Đây là retention mặc định nếu không khai báo `@Retention`.
-3. **`RUNTIME`**: được lưu vào `.class` và có thể truy xuất qua **các reflection API thích hợp**, nếu loại vị trí được annotation đó hỗ trợ phản chiếu.
+1. **`SOURCE`**: present in source; not retained in the `.class` file.
+2. **`CLASS`**: stored in `.class`, but not provided to **Java core reflection** at runtime. This is the default retention if `@Retention` is omitted.
+3. **`RUNTIME`**: stored in `.class` and retrievable via **appropriate reflection APIs**, if the annotated position kind supports reflection.
 
-Điểm quan trọng: “retained at runtime” **không có nghĩa JVM tự thực thi quy tắc nghiệp vụ** hoặc mọi annotation ở mọi vị trí đều có một phương thức reflection để đọc. Bài này giải thích rõ từng ranh giới theo Java 17+ và các JDK hiện đại.
+Key point: "retained at runtime" **does not mean the JVM automatically enforces business rules** or that every annotation in every position has a reflection method to read it. This lesson clarifies each boundary for Java 17+ and modern JDKs.
 
-## 1. Phân biệt retention và target: hai câu hỏi độc lập
+## 1. Distinguishing Retention and Target: Two Independent Questions
 
-Java cung cấp hai meta-annotation quan trọng:
+Java provides two important meta-annotations:
 
-- `@Target`: annotation **được phép đặt ở đâu**.
-- `@Retention`: annotation **được giữ đến giai đoạn nào**.
+- `@Target`: **where** the annotation is allowed to be placed.
+- `@Retention`: **until which stage** the annotation is kept.
 
-Ví dụ một type-use annotation có thể đọc qua reflection:
+Example of a type-use annotation readable via reflection:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -34,9 +34,9 @@ import java.lang.annotation.Target;
 }
 ```
 
-Đây là **định nghĩa minh họa**, không có phương thức `main`. `ElementType.TYPE_USE` cho phép annotation xuất hiện ở vị trí sử dụng kiểu, còn `RetentionPolicy.RUNTIME` quy định độ tồn tại của siêu dữ liệu.
+This is an **illustrative definition** without a `main` method. `ElementType.TYPE_USE` allows the annotation to appear in type-use positions, while `RetentionPolicy.RUNTIME` specifies metadata longevity.
 
-Ví dụ một annotation chỉ dùng cho quá trình biên dịch:
+Example of an annotation used only during compilation:
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -45,24 +45,24 @@ Ví dụ một annotation chỉ dùng cho quá trình biên dịch:
 }
 ```
 
-Đây là minh họa dùng các import ở trên. Nó cũng có thể được viết trên type use, nhưng Java compiler **không lưu** chính annotation đó vào class file sau khi biên dịch.
+This is an illustration using the imports above. It can also be written on a type use, yet the Java compiler **does not store** that annotation in the class file after compilation.
 
-**Bảng tư duy:**
+**Mental table:**
 
-| Câu hỏi | Cơ chế quyết định | Ví dụ |
+| Question | Determining mechanism | Example |
 | --- | --- | --- |
-| Có được đặt trên đối số kiểu `List<...>` không? | `@Target(TYPE_USE)` | `List<@RuntimeTypeNote("element") String>` |
-| Có được đặt trên khai báo method không? | `@Target(METHOD)` | `@Deprecated` trên khai báo method |
-| Có được đặt trên khai báo type parameter không? | `@Target(TYPE_PARAMETER)` hoặc phạm vi `TYPE_USE` theo luật áp dụng | `class Box<@Mark T>` |
-| Có còn trong bytecode không? | `@Retention` | `CLASS` và `RUNTIME` được giữ trong `.class` |
-| Core reflection có thấy được không? | `@Retention(RUNTIME)` **và API thích hợp** | `Field.getAnnotatedType()` |
-| Annotation có tự kiểm tra null không? | **Không phải do retention** | Cần checker, framework hoặc code kiểm tra |
+| Can it be placed on type argument `List<...>`? | `@Target(TYPE_USE)` | `List<@RuntimeTypeNote("element") String>` |
+| Can it be placed on a method declaration? | `@Target(METHOD)` | `@Deprecated` on a method declaration |
+| Can it be placed on a type parameter declaration? | `@Target(TYPE_PARAMETER)` or `TYPE_USE` scope per rules | `class Box<@Mark T>` |
+| Does it remain in bytecode? | `@Retention` | `CLASS` and `RUNTIME` are kept in `.class` |
+| Can core reflection see it? | `@Retention(RUNTIME)` **and appropriate API** | `Field.getAnnotatedType()` |
+| Does the annotation check null on its own? | **Not determined by retention** | Needs a checker, framework, or checking code |
 
-Một số annotation áp dụng cho cả declaration lẫn type use; các vị trí có cú pháp trông gần giống nhau nhưng ý nghĩa siêu dữ liệu khác nhau. Đừng suy luận retention từ vị trí đặt annotation.
+Some annotations apply to both declarations and type uses; the positions can look syntactically similar while their metadata meanings differ. Do not infer retention from where an annotation is placed.
 
-## 2. RetentionPolicy.SOURCE: chỉ tồn tại ở giai đoạn nguồn
+## 2. RetentionPolicy.SOURCE: Exists Only at the Source Stage
 
-`SOURCE` phù hợp với thông tin phục vụ compiler, annotation processor hoặc công cụ kiểm tra mã nguồn, khi không muốn lưu thông tin đó vào binary artifact.
+`SOURCE` suits information meant for the compiler, annotation processors, or source-checking tools when you do not want that information stored in the binary artifact.
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -76,29 +76,29 @@ class Sample {
 }
 ```
 
-Đây là các **định nghĩa minh họa**, cần những import annotation ở mục trước. Trong source có `@SourceOnly` trên đối số kiểu `String`. Annotation processor hoặc công cụ phân tích nguồn có thể đọc thông tin này **trong quá trình biên dịch** qua model API thích hợp; khi compiler tạo `.class`, annotation `SOURCE` đó không được emit.
+These are **illustrative definitions** requiring the annotation imports from the previous section. In source, `@SourceOnly` sits on the `String` type argument. An annotation processor or source analysis tool can read this information **during compilation** via the appropriate model API; when the compiler produces `.class`, that `SOURCE` annotation is not emitted.
 
-### Compiler có thể thấy SOURCE, nhưng không có nghĩa mọi công cụ tự xử lý nó
+### The compiler can see SOURCE, but that does not mean every tool handles it automatically
 
-Một annotation processor chạy trong quá trình biên dịch có quyền tiếp cận model của source theo JSR 269, nhưng **việc annotation được nhìn thấy** không đồng nghĩa Java compiler có một luật mặc định tự kiểm tra `reason` hay từ chối code.
+An annotation processor running during compilation has access to the source model per JSR 269, yet **being visible** does not mean the Java compiler has a default rule checking `reason` or rejecting code.
 
-Muốn có tác dụng cụ thể, cần:
+For concrete effect, you need:
 
-1. Một annotation processor hoặc static analyzer được cấu hình để đọc annotation;
-2. Logic xác thực đủ các vị trí cần kiểm tra;
-3. Quy tắc chẩn đoán lỗi/cảnh báo được công cụ thực hiện.
+1. An annotation processor or static analyzer configured to read the annotation;
+2. Validation logic covering all positions to check;
+3. Diagnostic error/warning rules implemented by the tool.
 
-Annotation thuần túy chỉ là **metadata**. `@Retention(SOURCE)` không phải “bật chế độ static type checking” cho bất kỳ annotation tùy biến nào.
+A plain annotation is only **metadata**. `@Retention(SOURCE)` does not mean "enable static type checking" for an arbitrary custom annotation.
 
-### SOURCE có thể dùng cho type-use annotation không?
+### Can SOURCE be used for type-use annotations?
 
-**Có.** `@Target(TYPE_USE)` và `@Retention(SOURCE)` không mâu thuẫn. Một checker chuyên dụng có thể quan sát các vị trí sử dụng kiểu trong nguồn và báo vấn đề trước khi chạy chương trình.
+**Yes.** `@Target(TYPE_USE)` and `@Retention(SOURCE)` do not conflict. A specialized checker can observe type-use positions in source and report issues before running the program.
 
-Hạn chế: công cụ chỉ có thể phân tích thông tin mà compiler/model/source reader thực sự cung cấp. Không phải mọi vị trí type use đều xuất hiện như **một Element được đánh dấu annotation ở cấp khai báo**; đôi khi cần duyệt **TypeMirror** và các đối số kiểu/bounds của nó.
+Limitation: the tool can only analyze information that the compiler/model/source reader actually exposes. Not every type-use position appears as **an `Element` annotated at declaration level**; sometimes you must traverse **`TypeMirror`** and its type arguments/bounds.
 
-## 3. RetentionPolicy.CLASS: còn trong .class, không có trong core reflection
+## 3. RetentionPolicy.CLASS: Present in .class, Absent from Core Reflection
 
-`CLASS` phù hợp với metadata cần được giữ trong bytecode để những công cụ phân tích binary, compiler đọc thư viện phụ thuộc, trình biến đổi bytecode hoặc các công cụ xây dựng có thể xem xét.
+`CLASS` suits metadata that must be kept in bytecode for binary analysis tools, compilers reading dependent libraries, bytecode transformers, or build tools to inspect.
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -111,11 +111,11 @@ class BinarySample {
 }
 ```
 
-Đây là định nghĩa minh họa. Annotation `@BinaryNote` có thể được ghi vào `.class` dưới dạng **type annotation attribute** không hiển thị qua core reflection. `getAnnotatedType()` vẫn có thể mô tả cấu trúc `List<String>`, nhưng **không trả `BinaryNote`** ở type argument.
+This is an illustrative definition. The `@BinaryNote` annotation can be written into `.class` as a **type annotation attribute** not exposed via core reflection. `getAnnotatedType()` can still describe the `List<String>` structure, but it **will not return `BinaryNote`** on the type argument.
 
-### CLASS là retention mặc định
+### CLASS is the default retention
 
-Nếu không viết `@Retention` cho một annotation type, Java sử dụng **`RetentionPolicy.CLASS`** theo quy định của JLS và `Retention` API. Ví dụ:
+If `@Retention` is omitted on an annotation type, Java uses **`RetentionPolicy.CLASS`** as specified by the JLS and `Retention` API. Example:
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -123,29 +123,29 @@ Nếu không viết `@Retention` cho một annotation type, Java sử dụng **`
 }
 ```
 
-Trong đoạn minh họa này, `DefaultRetentionTag` có retention `CLASS`, không phải `RUNTIME`. Một lỗi phổ biến là định nghĩa annotation tùy biến chỉ với `@Target(TYPE_USE)` rồi mong `field.getAnnotatedType().getAnnotation(...)` trả về nó. Nếu cần phản chiếu ở runtime, hãy khai báo `@Retention(RUNTIME)` rõ ràng.
+In this snippet, `DefaultRetentionTag` has `CLASS` retention, not `RUNTIME`. A common mistake is defining a custom annotation with only `@Target(TYPE_USE)` and expecting `field.getAnnotatedType().getAnnotation(...)` to return it. If runtime reflection is required, declare `@Retention(RUNTIME)` explicitly.
 
-### “Không thấy trong reflection” không đồng nghĩa annotation không có trong .class
+### "Not visible in reflection" does not mean absent from .class
 
-Java class file dùng các thuộc tính mô tả type annotations, chẳng hạn:
+Java class files use attributes describing type annotations, such as:
 
-- `RuntimeVisibleTypeAnnotations`: phục vụ các type annotations lưu với `RUNTIME`.
-- `RuntimeInvisibleTypeAnnotations`: có thể chứa type annotations được lưu với `CLASS`.
+- `RuntimeVisibleTypeAnnotations`: for type annotations stored with `RUNTIME`.
+- `RuntimeInvisibleTypeAnnotations`: can hold type annotations stored with `CLASS`.
 
-Tên *RuntimeInvisible* có nghĩa là **không được truy xuất bằng Java core reflection**, không có nghĩa các byte trong class file không tồn tại. Công cụ đọc class file vẫn có thể truy vấn thuộc tính phù hợp.
+The name *RuntimeInvisible* means **not retrievable via Java core reflection**, not that bytes are absent from the class file. A class-file reading tool can still query the appropriate attribute.
 
-Để kiểm tra file sau khi compile, có thể dùng:
+To inspect a file after compilation, you can run:
 
 ```bash
 javac -g Example.java
 javap -v -p Example
 ```
 
-Đây là **lệnh minh họa**, chỉ dùng khi có file `Example.java` tương ứng; tên file trong ví dụ độc lập cuối bài sẽ khác. `javap -v` cho phép xem metadata class file, nhưng index, constant pool và vị trí attribute thay đổi theo compiler và code, nên không nên ghi nhớ những số thứ tự cụ thể.
+This is an **illustrative command**, usable only when a corresponding `Example.java` file exists; the filename in the standalone example at the end of the lesson is different. `javap -v` lets you view class-file metadata, though indices, constant pool entries, and attribute positions vary by compiler and code, so do not memorize specific slot numbers.
 
-## 4. RetentionPolicy.RUNTIME: metadata có thể truy xuất qua reflection
+## 4. RetentionPolicy.RUNTIME: Metadata Retrievable via Reflection
 
-Với `RUNTIME`, annotation được giữ trong class file và Java reflection có thể lấy ra **trên những phần tử/vị trí nó hỗ trợ**. Đối với type annotations, thường phải truy cập **`AnnotatedType`**, không chỉ những hàm phản chiếu declaration truyền thống.
+With `RUNTIME`, annotations are stored in the class file and Java reflection can retrieve them **on supported elements/positions**. For type annotations, you usually must access **`AnnotatedType`**, not only traditional declaration-reflection methods.
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -159,7 +159,7 @@ class Registry {
 }
 ```
 
-Các định nghĩa minh họa này cần import `java.lang.annotation.*;`. Cách đọc annotation trên **đối số kiểu generic**:
+These illustrative definitions require `import java.lang.annotation.*;`. How to read the annotation on the **generic type argument**:
 
 ```java
 java.lang.reflect.Field field =
@@ -176,24 +176,24 @@ RuntimeTag annotation = elementType.getAnnotation(RuntimeTag.class);
 System.out.println(annotation.value()); // element
 ```
 
-Đây là **đoạn minh họa nằm trong ngữ cảnh có thể ném `NoSuchFieldException`**. `Field.getAnnotatedType()` mô tả **kiểu của field**, `AnnotatedParameterizedType` cho phép truy cập các type arguments, và `getAnnotation` trên argument type mới truy vấn đúng `@RuntimeTag("element")`.
+This is an **illustrative snippet in a context that can throw `NoSuchFieldException`**. `Field.getAnnotatedType()` describes the **field's type**, `AnnotatedParameterizedType` grants access to the type arguments, and `getAnnotation` on the argument type queries `@RuntimeTag("element")` properly.
 
-### Vì sao Field.getAnnotation có thể không thấy?
+### Why might Field.getAnnotation miss it?
 
 ```java
 Field field = Registry.class.getDeclaredField("items");
 
-// Annotation gắn vào type argument String, không gắn vào field declaration.
+// Annotation attaches to type argument String, not the field declaration.
 System.out.println(field.getAnnotation(RuntimeTag.class)); // null
 ```
 
-Đây là đoạn minh họa cần `java.lang.reflect.Field` và class `Registry` ở trên. `Field.getAnnotation` hỏi “khai báo field này có annotation đó không?”. Nhưng metadata nằm trên **String ở bên trong List**; hai vị trí khác nhau.
+This illustrative snippet needs `java.lang.reflect.Field` and class `Registry` above. `Field.getAnnotation` asks "does this field declaration have that annotation?". Yet the metadata sits on **`String` inside `List`**; those are two different positions.
 
-Đối với annotation chỉ có `@Target(TYPE_USE)`, phương thức truy cập annotation trên **type** thường nằm ở `getAnnotatedType()`/các subclass của `AnnotatedType`. Nếu muốn annotation trên bản thân khai báo field, đó là ngữ cảnh **`FIELD`**, không phải tùy tiện dùng API của declaration để đọc type-use annotation.
+For annotations with only `@Target(TYPE_USE)`, methods accessing annotations on the **type** usually live on `getAnnotatedType()`/`AnnotatedType` subclasses. If you want an annotation on the field declaration itself, that is the **`FIELD`** context; do not arbitrarily use declaration APIs to read type-use annotations.
 
-## 5. Ba retention policy trên cùng kiểu sử dụng: so sánh trực tiếp
+## 5. Three Retention Policies on the Same Type Use: Direct Comparison
 
-Giả sử có ba annotation types cùng chỉ cho phép `TYPE_USE`:
+Suppose three annotation types all allow only `TYPE_USE`:
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -209,30 +209,30 @@ Giả sử có ba annotation types cùng chỉ cho phép `TYPE_USE`:
 @interface RuntimeTag {}
 ```
 
-Đây là **minh họa độc lập về khai báo**, không dùng đồng thời trong file ví dụ hoàn chỉnh nếu đã có tên `RuntimeTag` khác. Khi được đặt vào một type argument, mức độ lưu giữ khác nhau:
+This is an **independent illustration of declarations**, not to be used simultaneously in the complete example file if another `RuntimeTag` name exists. When placed on a type argument, their retention levels differ:
 
-| Đặc điểm | `SOURCE` | `CLASS` | `RUNTIME` |
+| Characteristic | `SOURCE` | `CLASS` | `RUNTIME` |
 | --- | --- | --- | --- |
-| Có mặt trong mã nguồn | Có | Có | Có |
-| Compiler/source tooling có thể phân tích khi biên dịch | Có | Có | Có |
-| Lưu vào class file | Không | Có | Có |
-| Java core reflection có thể đọc từ vị trí type use được hỗ trợ | Không | Không | Có |
-| Bytecode reader xem được annotation sau compile | Không | Có | Có |
-| JVM tự enforce luật @NonNull/@Readonly do người dùng đặt | Không | Không | Không |
+| Present in source code | Yes | Yes | Yes |
+| Compiler/source tooling can analyze during compilation | Yes | Yes | Yes |
+| Stored in class file | No | Yes | Yes |
+| Core reflection can read from supported type-use positions | No | No | Yes |
+| Bytecode reader can inspect annotation after compile | No | Yes | Yes |
+| JVM auto-enforces user-defined `@NonNull`/`@Readonly` rules | No | No | No |
 
-Bảng mô tả **retention**, không phải bảo đảm mọi annotation processor đều tự quét mọi type use. Cũng không phải mọi vị trí type use có một đối tượng Reflection API tương đương; xem phần giới hạn bên dưới.
+The table describes **retention**, not a guarantee that every annotation processor automatically scans every type use. Nor does every type-use position have a corresponding Reflection API object; see the limits section below.
 
-### Khi nào nên chọn policy nào?
+### When should you choose each policy?
 
-- **`SOURCE`:** chú thích chỉ dành cho kiểm tra tại thời điểm build hoặc phân tích nguồn, không cần binary metadata.
-- **`CLASS`:** công cụ phân tích/biến đổi class file cần thông tin, nhưng ứng dụng không cần Java core reflection lấy annotation.
-- **`RUNTIME`:** thư viện hoặc công cụ runtime cần truy vấn một vị trí được reflection hỗ trợ, ví dụ type argument của một field hay kiểu trả về của method.
+- **`SOURCE`:** annotations intended solely for build-time checks or source analysis, without needing binary metadata.
+- **`CLASS`:** class-file analysis/transformation tools need the information, while the application does not need Java core reflection to fetch the annotation.
+- **`RUNTIME`:** a runtime library or tool needs to query a position supported by reflection, such as a field's type argument or a method's return type.
 
-Không nên chọn `RUNTIME` “cho chắc” nếu không có consumer cần metadata lúc chạy. Nó ảnh hưởng kích thước metadata và tạo ra một contract giữ annotation trong artifact; còn `SOURCE` khiến thông tin không tồn tại ở class file, nên hoàn toàn không dùng được để phân tích dependency **chỉ có compiled binary**.
+Do not pick `RUNTIME` "just to be safe" if no consumer needs metadata at runtime. It affects metadata size and creates a contract retaining annotations in artifacts; meanwhile `SOURCE` leaves no trace in class files, making it completely unusable for analyzing dependencies where **only compiled binaries exist**.
 
-## 6. Declaration annotation và type-use annotation: hai nơi lưu khác nhau
+## 6. Declaration Annotations and Type-Use Annotations: Two Different Storage Locations
 
-Xét khai báo field:
+Consider a field declaration:
 
 ```java
 @Target(ElementType.FIELD)
@@ -253,9 +253,9 @@ class Customer {
 }
 ```
 
-Đây là **minh họa**, cần import annotation. `@FieldDescription` gắn vào **declaration** của field `names`; `@QualifiedType` gắn vào **type argument** `String`.
+This is an **illustration** requiring annotation imports. `@FieldDescription` attaches to the **declaration** of field `names`; `@QualifiedType` attaches to the **type argument** `String`.
 
-Hai đường truy vấn khác nhau:
+Two different query paths:
 
 ```java
 Field field = Customer.class.getDeclaredField("names");
@@ -271,11 +271,11 @@ QualifiedType argument =
                 .getAnnotation(QualifiedType.class);
 ```
 
-Đoạn minh họa cần import `java.lang.reflect.*;`, chứa trong ngữ cảnh xử lý `NoSuchFieldException`. **Không thể** chỉ dùng `getAnnotations()` trên `Field` rồi kết luận “các type annotations của field không tồn tại”; thực chất bạn có thể đang hỏi **sai vị trí**.
+This illustrative snippet needs `import java.lang.reflect.*;` in a context handling `NoSuchFieldException`. You **cannot** just call `getAnnotations()` on `Field` and conclude "the field's type annotations do not exist"; in reality you may be querying the **wrong location**.
 
-### TYPE_USE không chỉ là “annotation của field”
+### TYPE_USE is not just "field annotations"
 
-Các vị trí sử dụng kiểu có thể gồm:
+Type-use positions can include:
 
 ```java
 List<@QualifiedType("argument") String> values;
@@ -287,28 +287,28 @@ List<@QualifiedType("argument") String> values;
 String @QualifiedType("array-dimension") [] names;
 ```
 
-Đây là các **đoạn minh họa**, cần đặt trong class và import `List`; `QualifiedType` như đã định nghĩa. Với `String @QualifiedType("array-dimension") []`, annotation nằm trên **mảng/chiều mảng**, không nhất thiết nằm trên component type `String`. Java phân biệt các level của một array type; hãy đọc cấu trúc `AnnotatedArrayType` tương ứng thay vì đoán vị trí.
+These are **illustrative snippets** to place inside a class with `List` imported and `QualifiedType` defined as above. With `String @QualifiedType("array-dimension") []`, the annotation sits on the **array/array dimension**, not necessarily on the `String` component type. Java distinguishes the levels of an array type; read the corresponding `AnnotatedArrayType` structure instead of guessing the position.
 
-## 7. Những reflection API quan trọng dành cho type annotations
+## 7. Key Reflection APIs for Type Annotations
 
-Java cung cấp các interface trong `java.lang.reflect` để phản chiếu cấu trúc annotated type:
+Java provides interfaces in `java.lang.reflect` to reflect annotated type structures:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `Field.getAnnotatedType()` | Kiểu được khai báo của field, kèm những type annotations runtime có thể truy xuất |
-| `Method.getAnnotatedReturnType()` | Kiểu trả về của method |
-| `Executable.getAnnotatedParameterTypes()` | Kiểu của các tham số method/constructor |
-| `Executable.getAnnotatedExceptionTypes()` | Các kiểu ngoại lệ trong `throws` |
-| `Executable.getAnnotatedReceiverType()` | Receiver type được khai báo khi có |
-| `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()` | Type arguments, ví dụ `String` trong `List<@Tag String>` |
-| `AnnotatedArrayType.getAnnotatedGenericComponentType()` | Component type của array; dùng khi annotation ở phần tử hoặc chiều khác |
-| `AnnotatedWildcardType.getAnnotatedUpperBounds()` / `getAnnotatedLowerBounds()` | Các bounds có annotation của wildcard |
-| `AnnotatedTypeVariable.getAnnotatedBounds()` | Các bounds của type variable |
-| `TypeVariable.getAnnotatedBounds()` | Annotated bounds trong khai báo type parameter |
+| `Field.getAnnotatedType()` | Declared type of the field, with retrievable runtime type annotations |
+| `Method.getAnnotatedReturnType()` | Return type of the method |
+| `Executable.getAnnotatedParameterTypes()` | Types of method/constructor parameters |
+| `Executable.getAnnotatedExceptionTypes()` | Exception types in `throws` |
+| `Executable.getAnnotatedReceiverType()` | Declared receiver type when present |
+| `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()` | Type arguments, e.g., `String` in `List<@Tag String>` |
+| `AnnotatedArrayType.getAnnotatedGenericComponentType()` | Array component type; used when annotations are on elements or other dimensions |
+| `AnnotatedWildcardType.getAnnotatedUpperBounds()` / `getAnnotatedLowerBounds()` | Annotated bounds of a wildcard |
+| `AnnotatedTypeVariable.getAnnotatedBounds()` | Bounds of a type variable |
+| `TypeVariable.getAnnotatedBounds()` | Annotated bounds in a type parameter declaration |
 
-Không nhầm những phương thức trên với `getGenericType()` hoặc `getGenericReturnType()`: các phương thức generic phản ánh **cấu trúc type**, trong khi `getAnnotatedType()` và các API tương ứng cho phép truy vấn **runtime type-use annotations**.
+Do not confuse these methods with `getGenericType()` or `getGenericReturnType()`: generic methods reflect **type structure**, whereas `getAnnotatedType()` and related APIs allow querying **runtime type-use annotations**.
 
-### Ví dụ type argument lồng nhau
+### Nested type argument example
 
 ```java
 class Container {
@@ -317,7 +317,7 @@ class Container {
 }
 ```
 
-Đây là minh họa và giả định `RuntimeTag` có `@Target(TYPE_USE)`/`@Retention(RUNTIME)`. Để lấy annotation `inner`, cần duyệt từ kiểu field `Map<..., ...>` đến type argument thứ hai là `List<...>`, rồi tới type argument `Integer`:
+This is an illustration assuming `RuntimeTag` has `@Target(TYPE_USE)`/`@Retention(RUNTIME)`. To read the `inner` annotation, traverse from field type `Map<..., ...>` to the second type argument `List<...>`, then to type argument `Integer`:
 
 ```java
 AnnotatedParameterizedType mapType =
@@ -333,16 +333,16 @@ RuntimeTag tag = listType.getAnnotatedActualTypeArguments()[0]
         .getAnnotation(RuntimeTag.class);
 ```
 
-Đây là minh họa cần `java.lang.reflect.AnnotatedParameterizedType`, xử lý `NoSuchFieldException` và khai báo `RuntimeTag`. Việc cần đi qua **hai cấp generic** minh họa tại sao reflection chỉ nhìn field declaration không đủ.
+This illustration needs `java.lang.reflect.AnnotatedParameterizedType`, handling for `NoSuchFieldException`, and the `RuntimeTag` declaration. Needing to walk through **two generic levels** illustrates why reflection inspecting only the field declaration is insufficient.
 
-## 8. Type parameter declaration và annotated bounds
+## 8. Type Parameter Declarations and Annotated Bounds
 
-Có hai kiểu vị trí dễ bị nhầm:
+There are two kinds of positions easily confused:
 
-1. **Khai báo type parameter** như `class Box<@Mark T>`.
-2. **Kiểu trong bound của type parameter** như `class Box<T extends @Mark Number>`.
+1. **Type parameter declaration** such as `class Box<@Mark T>`.
+2. **Type in a type parameter bound** such as `class Box<T extends @Mark Number>`.
 
-Để chỉ định annotation rõ cho vị trí thứ nhất, dùng `ElementType.TYPE_PARAMETER`; với kiểu trong bound, dùng `ElementType.TYPE_USE`.
+To specify an annotation strictly for the first position, use `ElementType.TYPE_PARAMETER`; for the type in the bound, use `ElementType.TYPE_USE`.
 
 ```java
 @Target(ElementType.TYPE_PARAMETER)
@@ -360,7 +360,7 @@ class NumberBox<@ParameterMark T extends @BoundMark("positive-range") Number> {
 }
 ```
 
-Đây là **định nghĩa minh họa**, cần import `java.lang.annotation.*;`. Java core reflection có các đường đọc phù hợp:
+These are **illustrative definitions** needing `import java.lang.annotation.*;`. Java core reflection provides matching read paths:
 
 ```java
 java.lang.reflect.TypeVariable<?> typeVar =
@@ -372,15 +372,15 @@ BoundMark bound = typeVar.getAnnotatedBounds()[0]
         .getAnnotation(BoundMark.class);
 ```
 
-Đoạn minh họa dùng class/annotation ở trên. `marked` là `true`, `bound.value()` là `"positive-range"`. Dù cả hai đều được chú thích bằng ký pháp `@...` trong source, chúng nằm trên **hai loại vị trí khác nhau**.
+This illustrative snippet uses the class/annotations above. `marked` is `true`, and `bound.value()` is `"positive-range"`. Even though both are annotated with `@...` syntax in source, they sit on **two different kinds of positions**.
 
-**Lưu ý về ngữ nghĩa:** `@BoundMark("positive-range")` ở đây chỉ là metadata. JVM không tự kiểm tra rằng mọi `Number` có giá trị dương. Muốn có constraint thực thi, phải sử dụng checker/framework tương ứng hoặc code validation rõ ràng.
+**Note on semantics:** `@BoundMark("positive-range")` here is only metadata. The JVM does not automatically verify that every `Number` is positive. To enforce constraints, you must use an appropriate checker/framework or explicit validation code.
 
-## 9. Giới hạn runtime reflection: không phải mọi TYPE_USE đều được phản chiếu
+## 9. Limits of Runtime Reflection: Not Every TYPE_USE Is Reflected
 
-Đây là một trong những điểm dễ hiểu sai nhất của retention.
+This is one of the most misunderstood points about retention.
 
-Ví dụ có thể đặt annotation ở type use của biến cục bộ, cast hoặc biểu thức tạo object (khi hợp lệ về cú pháp):
+For example, you can place annotations on the type use of a local variable, a cast, or an object creation expression (when syntactically valid):
 
 ```java
 void work() {
@@ -390,19 +390,19 @@ void work() {
 }
 ```
 
-Đây là **phương thức minh họa**, giả định `RuntimeTag` có `TYPE_USE` và `RUNTIME`.
+This is an **illustrative method**, assuming `RuntimeTag` has `TYPE_USE` and `RUNTIME`.
 
-Ngay cả khi compiler lưu runtime type annotation ở một số vị trí trong **Code attribute** của class file, **Java core reflection không cung cấp API tổng quát để hỏi type-use annotation của mọi local variable, cast hoặc biểu thức** trong body method. Không thể gọi `Method.getAnnotatedLocalVariableTypes()` vì **không có** API như vậy.
+Even when the compiler stores runtime type annotations at some positions in the **`Code` attribute** of the class file, **Java core reflection provides no general API to query type-use annotations on every local variable, cast, or expression** inside a method body. You cannot call `Method.getAnnotatedLocalVariableTypes()` because **no such API exists**.
 
-Muốn phân tích các vị trí này, thường cần:
+To analyze these positions, you generally need:
 
-- Công cụ nguồn/AST trong giai đoạn compile;
-- Model và plugin/compiler API phù hợp;
-- Công cụ đọc bytecode và `RuntimeVisibleTypeAnnotations`/`RuntimeInvisibleTypeAnnotations` ở những vị trí thực sự được lưu.
+- Source/AST tooling during compilation;
+- Appropriate compiler model and plugin/compiler APIs;
+- Bytecode readers inspecting `RuntimeVisibleTypeAnnotations`/`RuntimeInvisibleTypeAnnotations` at positions where they are actually stored.
 
-Do đó, câu “RUNTIME thì reflection thấy **mọi nơi**” là **sai**. Đúng hơn là “RUNTIME đủ điều kiện để những reflection API **được hỗ trợ** lấy annotation từ metadata runtime”.
+Therefore, saying "with `RUNTIME`, reflection sees **everywhere**" is **false**. More accurately: "`RUNTIME` makes annotations eligible for **supported** reflection APIs to retrieve from runtime metadata."
 
-### Reflection không thực thi quy tắc validation
+### Reflection does not enforce validation rules
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -414,22 +414,22 @@ class Example {
 }
 ```
 
-Đây là minh họa; compiler không tự bảo đảm `name` khác `null` chỉ vì annotation mang tên `NonNullByConvention`. Không có cơ chế mặc định trong Java SE yêu cầu JVM từ chối `null` dựa trên một annotation tùy biến như vậy. Các công cụ phân tích nullness và framework có ngữ nghĩa riêng, phụ thuộc cấu hình và quy tắc của chúng.
+This is illustrative; the compiler does not automatically ensure `name` is non-null simply because the annotation is named `NonNullByConvention`. There is no default mechanism in Java SE requiring the JVM to reject `null` based on such a custom annotation. Nullness analysis tools and frameworks have their own semantics, depending on their configuration and rules.
 
-## 10. Visibility ở thời điểm biên dịch: Annotation Processing API
+## 10. Compile-Time Visibility: Annotation Processing API
 
-**JSR 269** cung cấp API annotation processing hiện còn được dùng trong JDK hiện đại: `javax.annotation.processing`, `javax.lang.model.element`, `javax.lang.model.type`, `javax.lang.model.util`. Prefix `javax` ở đây là tên package chuẩn của Java SE, **không phải dấu hiệu API lỗi thời**.
+**JSR 269** provides the annotation processing API still used in modern JDKs: `javax.annotation.processing`, `javax.lang.model.element`, `javax.lang.model.type`, and `javax.lang.model.util`. The `javax` prefix here is a standard Java SE package name, **not a sign of a deprecated API**.
 
-Trong giai đoạn compile, annotation processor có thể duyệt:
+During compilation, an annotation processor can traverse:
 
-- **Element**: khai báo class, method, field, type parameter...
-- **TypeMirror**: biểu diễn kiểu và vị trí type annotations.
-- **AnnotationMirror**: siêu dữ liệu của annotation được biểu diễn trong compiler model.
+- **Element**: declarations of classes, methods, fields, type parameters, etc.
+- **TypeMirror**: representations of types and type annotation positions.
+- **AnnotationMirror**: annotation metadata represented in the compiler model.
 
-Ví dụ ý tưởng khi duyệt một field có kiểu `List<@SourceTag String>`:
+Conceptual example traversing a field typed `List<@SourceTag String>`:
 
 ```java
-// ĐOẠN MINH HỌA nằm trong AnnotationProcessor / nơi có VariableElement field.
+// ILLUSTRATIVE SNIPPET inside an AnnotationProcessor / where VariableElement field exists.
 TypeMirror fieldType = field.asType();
 
 if (fieldType instanceof DeclaredType declared) {
@@ -442,29 +442,29 @@ if (fieldType instanceof DeclaredType declared) {
 }
 ```
 
-Đây **không phải một chương trình độc lập**, cần imports từ `javax.lang.model.*`, và biến `field` là `VariableElement` do processor nhận được. Nếu source khai báo type-use annotation và compiler model cung cấp vị trí đó, đây là hướng tiếp cận để đọc annotation **trên type argument**, kể cả khi policy là `SOURCE`.
+This is **not a standalone program**; it requires imports from `javax.lang.model.*`, and variable `field` is a `VariableElement` received by the processor. When source declares a type-use annotation and the compiler model provides that position, this is the approach to read annotations **on type arguments**, even when the policy is `SOURCE`.
 
-**Cảnh báo quan trọng:** `RoundEnvironment.getElementsAnnotatedWith(...)` tìm các **elements được annotation theo model**, không phải một API bảo đảm trả mọi **type-use annotation lồng bên trong generic type argument**. Với `List<@Tag String>`, cần biết cách đi sâu vào `TypeMirror`; chỉ quét elements có annotation ở cấp khai báo có thể bỏ sót vị trí TYPE_USE.
+**Important warning:** `RoundEnvironment.getElementsAnnotatedWith(...)` finds **elements annotated per the model**, not an API guaranteed to return every **type-use annotation nested inside a generic type argument**. With `List<@Tag String>`, you must know how to descend into `TypeMirror`; scanning only declaration-level annotated elements can miss `TYPE_USE` positions.
 
-### Compiler đọc binary dependency thì sao?
+### What about when the compiler reads a binary dependency?
 
-Khi build mã phụ thuộc một thư viện đã được compile:
+When building code that depends on an already-compiled library:
 
-- Annotation `SOURCE` của thư viện đó đã **không còn** trong `.class`, nên công cụ chỉ đọc binary không lấy lại được metadata source-only ban đầu.
-- Annotation `CLASS` và `RUNTIME` có thể hiện diện trong class file, theo cấu trúc attribute tương ứng.
-- Công cụ nào đọc được và áp dụng như thế nào phụ thuộc API, compiler, cách build và ngữ nghĩa riêng của công cụ.
+- `SOURCE` annotations of that library are **no longer present** in `.class`, so binary-only tools cannot recover original source-only metadata.
+- `CLASS` and `RUNTIME` annotations can be present in class files, in their corresponding attribute structures.
+- Which tool can read them and how they are applied depends on the tool's API, compiler, build setup, and specific semantics.
 
-Do đó, khi thiết kế một annotation dùng qua ranh giới **module/library binary**, phải cân nhắc liệu consumer có source hay chỉ có `.class`, và thực sự cần runtime reflection hay chỉ cần compile-time binary inspection.
+Therefore, when designing an annotation used across a **binary module/library** boundary, consider whether consumers have source or only `.class`, and whether runtime reflection is truly needed or compile-time binary inspection suffices.
 
-## 11. Type annotation trên mảng: vị trí quan trọng ngang retention
+## 11. Type Annotations on Arrays: Placement Matters as Much as Retention
 
-Trong Java, ký hiệu `[]` biểu thị một cấp array type và có thể xuất hiện annotation trên từng cấp.
+In Java, `[]` denotes an array type level, and annotations can appear on each level.
 
 ```java
 String @RuntimeTag("array") [] names;
 ```
 
-Đây là field minh họa; annotation trên phần **array level** được biểu diễn qua `AnnotatedArrayType`. Trong ví dụ:
+This is an illustrative field; the annotation on the **array level** is represented via `AnnotatedArrayType`. In code:
 
 ```java
 java.lang.reflect.AnnotatedArrayType type =
@@ -475,46 +475,46 @@ java.lang.reflect.AnnotatedArrayType type =
 RuntimeTag arrayAnnotation = type.getAnnotation(RuntimeTag.class);
 ```
 
-Đây là minh họa cần `SomeClass` thực sự khai báo field `names`, xử lý `NoSuchFieldException` và `RuntimeTag`. Trường hợp annotation nằm trên component type sẽ yêu cầu truy cập `type.getAnnotatedGenericComponentType()` thay vì `type.getAnnotation(...)`.
+This is an illustration requiring `SomeClass` to actually declare field `names`, handling `NoSuchFieldException`, and declaring `RuntimeTag`. When an annotation sits on the component type, accessing `type.getAnnotatedGenericComponentType()` is required instead of `type.getAnnotation(...)`.
 
-Với mảng nhiều chiều, việc đặt annotation ở `String @A [] @B []` phân biệt các **array levels**. Đừng gom tất cả annotations của mảng vào một danh sách rồi không còn biết mỗi annotation gắn vào cấp nào.
+For multidimensional arrays, placing annotations in `String @A [] @B []` distinguishes the **array levels**. Do not lump all annotations of an array into one flat list and lose track of which level each annotation attaches to.
 
-### Primitive types vẫn có thể được chú thích
+### Primitive types can still be annotated
 
 ```java
 @RuntimeTag("numeric") int score;
 ```
 
-Đây là field minh họa trong class phù hợp, với `RuntimeTag` target `TYPE_USE`. Annotation mang metadata trên `int` khi nó được sử dụng làm kiểu. Tuy nhiên, runtime vẫn xem `score` là `int` theo JVM type system; annotation không tự biến nó thành một kiểu primitive mới.
+This is an illustrative field in a suitable class, with `RuntimeTag` targeting `TYPE_USE`. The annotation carries metadata on `int` where it is used as a type. However, runtime still treats `score` as `int` per the JVM type system; the annotation does not turn it into a new primitive type.
 
-## 12. Bytecode và retention: cách kiểm tra bằng javap
+## 12. Bytecode and Retention: Inspecting with javap
 
-Khi có một lớp được compile, `javap -v` có thể giúp phân biệt metadata lưu trong class file với dữ liệu Java reflection cung cấp.
+Once a class is compiled, `javap -v` can help distinguish metadata stored in the class file from data exposed by Java reflection.
 
-Ví dụ kiểm tra file ví dụ đầy đủ ở cuối bài:
+Example checking the complete example file at the end of the lesson:
 
 ```bash
 javac TypeAnnotationVisibilityDemo.java
 javap -v -p 'TypeAnnotationVisibilityDemo$Sample'
 ```
 
-Cú pháp lệnh thứ hai ở trên viết cho **shell hỗ trợ single quotes** (ví dụ Bash); trong Windows PowerShell cũng có thể truyền tên lớp lồng bằng single quotes. Nếu dùng công cụ/shell khác, cần quote dấu `$` theo quy tắc của shell để không bị khai triển biến.
+The second command above is written for **shells supporting single quotes** (such as Bash); in Windows PowerShell you can also pass the nested class name in single quotes. If using another tool/shell, quote `$` according to that shell's rules to avoid variable expansion.
 
-Khi xem output, tìm các vùng liên quan đến annotation ở generic type arguments:
+When reading output, look for sections related to annotations on generic type arguments:
 
-- `RuntimeVisibleTypeAnnotations`: các type annotations có retention `RUNTIME`.
-- `RuntimeInvisibleTypeAnnotations`: các type annotations có retention `CLASS`.
-- `SOURCE`: không có metadata annotation đó trong class file.
+- `RuntimeVisibleTypeAnnotations`: type annotations with `RUNTIME` retention.
+- `RuntimeInvisibleTypeAnnotations`: type annotations with `CLASS` retention.
+- `SOURCE`: no such annotation metadata present in the class file.
 
-**Không đồng nhất `RuntimeInvisibleAnnotations` với `RuntimeInvisibleTypeAnnotations`.** Loại đầu mô tả một số annotation trên declaration; loại thứ hai mô tả type-use metadata và vị trí type target. Tùy chỗ đặt annotation và target, class file có thể chứa những loại attributes khác nhau.
+**Do not equate `RuntimeInvisibleAnnotations` with `RuntimeInvisibleTypeAnnotations`.** The former describes certain declaration annotations; the latter describes type-use metadata and type target positions. Depending on annotation placement and target, a class file may contain different attribute types.
 
-`javap -v` phục vụ quan sát cấu trúc bytecode; số thứ tự constant pool và cách biểu diễn target ở output phụ thuộc phiên bản compiler nên không cần đưa thành expected output cố định trong kiểm thử.
+`javap -v` is for inspecting bytecode structure; constant pool indices and target representations in output depend on compiler version and should not be hardcoded as fixed expected test output.
 
-## 13. Chương trình Java 17+ hoàn chỉnh: SOURCE, CLASS và RUNTIME
+## 13. Complete Java 17+ Program: SOURCE, CLASS, and RUNTIME
 
-Chương trình dưới đây tạo ba type-use annotation có các retention khác nhau, đặt chúng lên **generic type arguments**, kiểm tra Java reflection, rồi đọc thêm annotation trên **return type**, **parameter type**, **array level**, **type parameter declaration** và **type bound**.
+The program below defines three type-use annotations with different retentions, places them on **generic type arguments**, checks Java reflection, and also reads annotations on **return type**, **parameter type**, **array level**, **type parameter declaration**, and **type bound**.
 
-Lưu toàn bộ thành **TypeAnnotationVisibilityDemo.java**:
+Save the entire file as **TypeAnnotationVisibilityDemo.java**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -625,14 +625,14 @@ public class TypeAnnotationVisibilityDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac TypeAnnotationVisibilityDemo.java
 java TypeAnnotationVisibilityDemo
 ```
 
-**Stdout dự kiến, theo đúng thứ tự in của chương trình:**
+**Expected stdout, in the exact print order of the program:**
 
 ```text
 SOURCE via reflection: false
@@ -646,136 +646,136 @@ type parameter: true
 type bound: bound
 ```
 
-**Giải thích kết quả:**
+**Result explanation:**
 
-1. `SOURCE via reflection: false` — annotation chỉ ở nguồn và không được lưu vào class file.
-2. `CLASS via reflection: false` — metadata nằm trong `.class` nhưng Java core reflection không cung cấp annotation đó.
-3. `RUNTIME type argument: element` — `@RuntimeType("element")` nằm trên `String` của `List<String>` và được đọc qua `AnnotatedParameterizedType`.
-4. `field declaration tag: false` — annotation gắn trên generic type argument, không gắn lên declaration của field; `Field.getAnnotation(...)` hỏi sai vị trí.
-5. `return type: return` và `parameter type: parameter` — reflection có API riêng cho các **annotated types** của method return và parameters.
-6. `array level: array` — annotation gắn trên array level; đường phản chiếu là `AnnotatedArrayType`.
-7. `type parameter: true` — annotation có `@Target(TYPE_PARAMETER)` được đọc qua `TypeVariable`.
-8. `type bound: bound` — annotation target `TYPE_USE` gắn trên `Number` trong phần `extends`, được truy vấn qua `getAnnotatedBounds()`.
+1. `SOURCE via reflection: false` — the annotation exists only in source and is not stored in the class file.
+2. `CLASS via reflection: false` — metadata resides in `.class`, yet Java core reflection does not expose that annotation.
+3. `RUNTIME type argument: element` — `@RuntimeType("element")` sits on `String` in `List<String>` and is read via `AnnotatedParameterizedType`.
+4. `field declaration tag: false` — the annotation attaches to the generic type argument, not the field declaration; `Field.getAnnotation(...)` queries the wrong position.
+5. `return type: return` and `parameter type: parameter` — reflection provides separate APIs for the **annotated types** of method return and parameters.
+6. `array level: array` — the annotation sits on the array level; the reflection path is `AnnotatedArrayType`.
+7. `type parameter: true` — the annotation with `@Target(TYPE_PARAMETER)` is read via `TypeVariable`.
+8. `type bound: bound` — the annotation targeting `TYPE_USE` sits on `Number` in the `extends` clause, queried via `getAnnotatedBounds()`.
 
-**Đánh giá đúng phạm vi:** Chương trình chứng minh các vị trí **Java core reflection có API tương ứng**; nó không cố phản chiếu annotation ở local variable/cast, nơi core reflection không cung cấp API tổng quát. Bài không dựa vào các tính năng cũ đã bị loại bỏ, và không cần thư viện ngoài.
+**Accurate scope assessment:** The program demonstrates positions where **Java core reflection has corresponding APIs**; it does not attempt to reflect annotations on local variables/casts, where core reflection offers no general API. The lesson does not rely on removed legacy features and requires no external libraries.
 
-## 14. Các lỗi thường gặp và cách phòng tránh
+## 14. Common Mistakes and How to Avoid Them
 
-### Lỗi 1: Không khai báo @Retention nhưng nghĩ annotation có ở runtime
+### Mistake 1: Not declaring @Retention while thinking the annotation exists at runtime
 
 ```java
 @Target(ElementType.TYPE_USE)
 @interface Tag {}
 ```
 
-Đây là định nghĩa minh họa. Retention mặc định là `CLASS`, nên `getAnnotation(Tag.class)` tại runtime sẽ không trả annotation đặt trên type use. Nếu reflection cần đọc nó, thêm `@Retention(RetentionPolicy.RUNTIME)`.
+This is an illustrative definition. Default retention is `CLASS`, so `getAnnotation(Tag.class)` at runtime will not return annotations placed on type uses. If reflection needs to read it, add `@Retention(RetentionPolicy.RUNTIME)`.
 
-### Lỗi 2: Chỉ có @Retention(RUNTIME), không đặt target đúng
+### Mistake 2: Having @Retention(RUNTIME) without setting the right target
 
 ```java
 @Target(ElementType.FIELD)
 @Retention(RetentionPolicy.RUNTIME)
 @interface FieldOnly {}
 
-// SAI: FIELD không cho phép vị trí generic type argument.
+// WRONG: FIELD does not allow generic type argument positions.
 // List<@FieldOnly String> values;
 ```
 
-Đây là ví dụ sai đã comment, cần import `java.lang.annotation.*;`. **Retention không mở rộng những vị trí được phép sử dụng annotation.** Muốn gắn vào `String` trong `List<String>`, target phải cho phép `TYPE_USE`.
+This is a commented-out invalid example requiring `import java.lang.annotation.*;`. **Retention does not expand the positions where an annotation is allowed to appear.** To attach to `String` in `List<String>`, the target must allow `TYPE_USE`.
 
-### Lỗi 3: Hỏi Field.getAnnotations thay vì AnnotatedType
+### Mistake 3: Querying Field.getAnnotations instead of AnnotatedType
 
 ```java
-// Annotation nằm ở: List<@RuntimeType("element") String>
-// Đọc sai chỗ: field.getAnnotation(RuntimeType.class)
-// Đọc đúng chỗ: ((AnnotatedParameterizedType) field.getAnnotatedType())
+// Annotation sits at: List<@RuntimeType("element") String>
+// Wrong location read: field.getAnnotation(RuntimeType.class)
+// Right location read: ((AnnotatedParameterizedType) field.getAnnotatedType())
 //                 .getAnnotatedActualTypeArguments()[0]
 //                 .getAnnotation(RuntimeType.class)
 ```
 
-Đây là **minh họa logic truy vấn**, cần khai báo `field` và annotation trước khi dùng. Java không tự làm phẳng tất cả type-use annotations vào danh sách annotations của field declaration.
+This is an **illustration of query logic** requiring `field` and the annotation to be declared before use. Java does not flatten all type-use annotations into the field declaration's annotation list.
 
-### Lỗi 4: Nghĩ retention RUNTIME đồng nghĩa mọi local variable có thể reflect
+### Mistake 4: Thinking RUNTIME retention means every local variable can be reflected
 
-Java có thể lưu type annotations vào metadata của method body, nhưng core reflection không có phương thức liệt kê mọi annotation ở cast hoặc local variable. Nếu công cụ cần những vị trí này, hãy dùng compiler API/AST hoặc bytecode scanner, không dựa vào `Field`/`Method.getAnnotations()`.
+Java can store type annotations in method-body metadata, yet core reflection has no method listing every annotation on casts or local variables. If tooling needs those positions, use compiler/AST APIs or a bytecode scanner rather than relying on `Field`/`Method.getAnnotations()`.
 
-### Lỗi 5: Nhầm CLASS với annotation không được lưu
+### Mistake 5: Confusing CLASS with an unstored annotation
 
-`CLASS` có nghĩa annotation **được giữ** trong file binary nhưng **không có trong core reflection**. Khi không thấy annotation qua reflection, đừng lập tức kết luận compiler đã xóa nó; đọc `.class` với công cụ phù hợp.
+`CLASS` means the annotation **is retained** in the binary file, though **absent from core reflection**. When an annotation does not show up via reflection, do not immediately conclude the compiler deleted it; inspect `.class` with an appropriate tool.
 
-### Lỗi 6: Nghĩ tên annotation tự định nghĩa semantics
+### Mistake 6: Thinking an annotation name defines its semantics
 
-`@NonNull`, `@Readonly` hoặc `@ThreadSafe` trong một thư viện có ý nghĩa theo **quy tắc của thư viện và công cụ tương ứng**. Java SE không tự biến mọi annotation trùng tên thành ràng buộc runtime hoặc hệ thống non-null types. Với dữ liệu quan trọng, validation và test vẫn cần explicit hoặc framework đã được cấu hình.
+`@NonNull`, `@Readonly`, or `@ThreadSafe` in a library derive meaning from the **rules of that library and its tooling**. Java SE does not automatically turn every similarly named annotation into a runtime constraint or a non-null type system. For critical data, validation and tests must still be explicit or handled by a configured framework.
 
-### Lỗi 7: Annotation SOURCE không thể đọc trong lúc compile
+### Mistake 7: Thinking SOURCE annotations cannot be read during compilation
 
-Sai. Source retention **không được ghi vào class file**, nhưng trong compilation đang xét, công cụ nguồn/processor có thể đọc metadata của source với model API thích hợp. Sự biến mất diễn ra khi cần tái sử dụng dữ liệu **chỉ từ binary artifact**, không phải ngay khi parser đọc source.
+False. Source retention **is not written to the class file**, yet during the active compilation, source tools/processors can read source metadata using the appropriate model API. Disappearance occurs when reusing data **from binary artifacts alone**, not when the parser reads source.
 
-### Lỗi 8: Không hiểu vị trí trong generic, array và type parameter
+### Mistake 8: Misunderstanding positions in generics, arrays, and type parameters
 
-`List<@Tag String>`, `String @Tag []`, `class Box<@Tag T>` và `class Box<T extends @Tag Number>` là các vị trí khác nhau. Chọn `TYPE_USE`, `TYPE_PARAMETER` và API reflection tương ứng dựa trên thứ bạn thực sự muốn mô tả, không chỉ dựa trên việc annotation nằm “gần tên kiểu”.
+`List<@Tag String>`, `String @Tag []`, `class Box<@Tag T>`, and `class Box<T extends @Tag Number>` are distinct positions. Pick `TYPE_USE`, `TYPE_PARAMETER`, and the corresponding reflection API based on what you actually want to describe, not merely because the annotation appears "near a type name".
 
-### Lỗi 9: Đổi retention của thư viện tùy tiện
+### Mistake 9: Changing a library's retention arbitrarily
 
-Khi annotation đã là một phần contract của library, chuyển từ `RUNTIME` xuống `CLASS` hoặc `SOURCE` có thể làm framework dựa trên reflection mất metadata. Chuyển từ `SOURCE` lên `RUNTIME` có thể thay đổi nội dung binary và kỳ vọng của consumer. Đánh giá tương thích qua build/test và các tool downstream trước khi thay đổi retention.
+Once an annotation is part of a library contract, changing from `RUNTIME` down to `CLASS` or `SOURCE` can break reflection-based frameworks by removing metadata. Changing from `SOURCE` up to `RUNTIME` can alter binary contents and consumer expectations. Evaluate compatibility through builds/tests and downstream tools before changing retention.
 
-## 15. Quy trình thực tế để chọn retention đúng
+## 15. Practical Process to Choose the Right Retention
 
-Khi định nghĩa một type annotation cho project hoặc thư viện, có thể trả lời tuần tự:
+When defining a type annotation for a project or library, answer in sequence:
 
-1. **Consumer là ai?** Compiler plugin, static analyzer, annotation processor, bytecode tool hay framework runtime?
-2. **Consumer chạy khi nào?** Trên source đang biên dịch, class files của dependencies, lúc tải class hay runtime?
-3. **Annotation gắn ở đâu?** Declaration (FIELD/METHOD/TYPE), type use (TYPE_USE), type parameter declaration (TYPE_PARAMETER) hay nhiều vị trí?
-4. **Metadata có cần vượt ranh giới source → class file không?** Không → có thể dùng `SOURCE`. Có → cần `CLASS` hoặc `RUNTIME`.
-5. **Có cần Java reflection thật không?** Có → `RUNTIME` và kiểm tra API tương ứng **có đọc được vị trí đó** không.
-6. **Nếu chỉ đọc binary không dùng core reflection?** `CLASS` có thể đủ, và thường tránh giữ metadata cho mục tiêu reflection không cần thiết.
-7. **Nếu annotation diễn đạt một quy tắc?** Công cụ nào enforce quy tắc, cấu hình ra sao và báo lỗi/cảnh báo ở giai đoạn nào?
-8. **Test ở hai phía:** một bài test/processor compile-time khi cần; một bài reflection test trên compiled class khi cần runtime; nếu dùng CLASS, thêm bytecode inspection.
+1. **Who is the consumer?** Compiler plugin, static analyzer, annotation processor, bytecode tool, or runtime framework?
+2. **When does the consumer run?** On source being compiled, dependency class files, class loading, or runtime?
+3. **Where does the annotation attach?** Declaration (`FIELD`/`METHOD`/`TYPE`), type use (`TYPE_USE`), type parameter declaration (`TYPE_PARAMETER`), or multiple positions?
+4. **Does metadata need to cross the source → class file boundary?** No → `SOURCE` may work. Yes → `CLASS` or `RUNTIME` is required.
+5. **Is real Java reflection needed?** Yes → `RUNTIME` and verify that the corresponding API **can read that position**.
+6. **If only reading binaries without core reflection?** `CLASS` may suffice, often avoiding keeping metadata for unnecessary reflection targets.
+7. **If the annotation expresses a rule?** Which tool enforces it, how is it configured, and at what stage are errors/warnings reported?
+8. **Test on both sides:** a compile-time test/processor when needed; a reflection test on compiled classes when needed at runtime; if using `CLASS`, add bytecode inspection.
 
-### Ví dụ lựa chọn theo tình huống
+### Situation-based selection examples
 
-| Nhu cầu | Retention thường phù hợp | Lý do |
+| Need | Typically suitable retention | Reason |
 | --- | --- | --- |
-| Annotation hỗ trợ phân tích source trong một lần build | `SOURCE` | Không cần lưu vào artifact |
-| Công cụ phân tích class files của thư viện phụ thuộc | `CLASS` | Metadata tồn tại trong binary |
-| Framework runtime đọc generic type argument trên field | `RUNTIME` | Dùng `AnnotatedParameterizedType` |
-| Công cụ runtime đọc method return type | `RUNTIME` | Dùng `Method.getAnnotatedReturnType()` |
-| Gắn annotation vào local variable rồi muốn dùng reflection để đọc nó | **Không chỉ giải quyết bằng retention** | Core reflection không có API tương ứng |
-| Chỉ muốn kiểm tra non-null tĩnh | Tùy static checker | Chọn policy theo compiler/checker và cách dùng library |
-| Muốn validate input runtime | Retention không đủ | Cần logic validation/framework runtime có đọc được metadata |
+| Annotation assisting source analysis within one build | `SOURCE` | Does not need to be stored in artifacts |
+| Tool analyzing class files of dependent libraries | `CLASS` | Metadata exists in binaries |
+| Runtime framework reading generic type arguments on fields | `RUNTIME` | Uses `AnnotatedParameterizedType` |
+| Runtime tool reading method return types | `RUNTIME` | Uses `Method.getAnnotatedReturnType()` |
+| Placing an annotation on a local variable and wanting reflection to read it | **Not solved by retention alone** | Core reflection has no matching API |
+| Wanting only static non-null checking | Depends on static checker | Choose policy per compiler/checker and library usage |
+| Wanting runtime input validation | Retention is not enough | Requires runtime validation logic/framework that can read metadata |
 
-Không nên chọn policy chỉ vì annotation tên là `Check`, `Valid` hay `Nonnull`. Tên không xác định thời điểm tồn tại hay hành vi enforcement.
+Do not choose a policy simply because the annotation is named `Check`, `Valid`, or `Nonnull`. The name determines neither lifetime nor enforcement behavior.
 
-## 16. Bài tập thực hành có đáp án định hướng
+## 16. Practice Exercises with Guided Answers
 
-**Bài 1 — so sánh ba policy.** Định nghĩa ba annotation target `TYPE_USE` với `SOURCE`, `CLASS`, `RUNTIME`, lần lượt đặt trên ba đối số kiểu `String` của `List<String>`. Hỏi policy nào có thể xuất hiện qua core reflection? **Đáp án:** chỉ `RUNTIME`, khi truy vấn đúng vị trí qua `AnnotatedParameterizedType`.
+**Exercise 1 — Comparing three policies.** Define three annotations targeting `TYPE_USE` with `SOURCE`, `CLASS`, and `RUNTIME`, placed respectively on the three `String` type arguments of `List<String>`. Which policy can appear via core reflection? **Answer:** only `RUNTIME`, when queried at the right position via `AnnotatedParameterizedType`.
 
-**Bài 2 — retention mặc định.** Nếu định nghĩa `@interface SourceMark {}` mà không có `@Retention` thì policy mặc định là gì? **Đáp án:** `CLASS`, không phải `SOURCE` hay `RUNTIME`.
+**Exercise 2 — Default retention.** If `@interface SourceMark {}` is defined without `@Retention`, what is the default policy? **Answer:** `CLASS`, not `SOURCE` or `RUNTIME`.
 
-**Bài 3 — declaration và type use.** Có field `List<@Tag String> values` với `Tag` target `TYPE_USE`, retention `RUNTIME`. Vì sao `Field.getAnnotation(Tag.class)` không tìm thấy annotation trên type argument? **Đáp án:** field declaration khác vị trí type argument; dùng `field.getAnnotatedType()` rồi đi tới `getAnnotatedActualTypeArguments()[0]`.
+**Exercise 3 — Declaration vs. type use.** Given field `List<@Tag String> values` with `Tag` targeting `TYPE_USE` and `RUNTIME` retention, why does `Field.getAnnotation(Tag.class)` fail to find the annotation on the type argument? **Answer:** the field declaration differs from the type argument position; use `field.getAnnotatedType()` and navigate to `getAnnotatedActualTypeArguments()[0]`.
 
-**Bài 4 — generic lồng nhau.** Cho `Map<String,List<@Tag Integer>>`. Dùng các `AnnotatedParameterizedType` theo thứ tự nào để đọc `Tag`? **Đáp án:** kiểu field Map → type argument thứ hai List → type argument đầu tiên Integer.
+**Exercise 4 — Nested generics.** Given `Map<String,List<@Tag Integer>>`, in what order do you use `AnnotatedParameterizedType` to read `Tag`? **Answer:** `Map` field type → second type argument `List` → first type argument `Integer`.
 
-**Bài 5 — annotated bounds.** `class Box<@ParamNote T extends @BoundNote Number>`. Để đọc `ParamNote` dùng API nào? Để đọc `BoundNote` dùng API nào? **Đáp án:** `TypeVariable.getAnnotation(ParamNote.class)` và `TypeVariable.getAnnotatedBounds()[0].getAnnotation(BoundNote.class)`.
+**Exercise 5 — Annotated bounds.** `class Box<@ParamNote T extends @BoundNote Number>`. Which API reads `ParamNote`? Which API reads `BoundNote`? **Answer:** `TypeVariable.getAnnotation(ParamNote.class)` and `TypeVariable.getAnnotatedBounds()[0].getAnnotation(BoundNote.class)`.
 
-**Bài 6 — local variable.** Một local type use có retention `RUNTIME` nhưng `Method.getAnnotations()` không thấy nó. Có mâu thuẫn không? **Đáp án:** không; method declaration khác local variable type use, và core reflection không có API liệt kê mọi type use trong body.
+**Exercise 6 — Local variable.** A local type use has `RUNTIME` retention, yet `Method.getAnnotations()` does not see it. Is there a contradiction? **Answer:** no; a method declaration differs from a local variable type use, and core reflection has no API listing every type use in a body.
 
-**Bài 7 — annotation processor.** Một công cụ chỉ gọi `getElementsAnnotatedWith(TypeTag.class)` rồi báo không có vị trí `List<@TypeTag String>`. Điều gì cần kiểm tra? **Đáp án:** processor có thể đang bỏ qua những type uses bên trong `TypeMirror`; cần duyệt model của kiểu/đối số kiểu với `getAnnotationMirrors()` phù hợp.
+**Exercise 7 — Annotation processor.** A tool only calls `getElementsAnnotatedWith(TypeTag.class)` and reports no `List<@TypeTag String>` sites. What should be checked? **Answer:** the processor may be skipping type uses inside `TypeMirror`; you must traverse the type/type-argument model with `getAnnotationMirrors()` as appropriate.
 
-**Bài 8 — binary dependency.** Thư viện chỉ phát hành JAR đã compile. Một consumer cần phân tích type-use annotation từ class file nhưng không cần runtime reflection. Nên cân nhắc retention nào? **Đáp án:** ít nhất phải giữ lại binary metadata; `CLASS` thường phù hợp, tùy công cụ. `SOURCE` sẽ không còn annotation trong JAR.
+**Exercise 8 — Binary dependency.** A library ships only a compiled JAR. A consumer needs to analyze type-use annotations from class files without needing runtime reflection. Which retention should be considered? **Answer:** binary metadata must at least be kept; `CLASS` is typically suitable depending on tooling. `SOURCE` will leave no annotation in the JAR.
 
-## 17. Tóm tắt kiến thức cần nhớ
+## 17. Key Takeaways to Remember
 
-- `@Target` quyết định **nơi được đặt annotation**; `@Retention` quyết định **giai đoạn metadata còn tồn tại**. Hai đặc tính độc lập.
-- `SOURCE`: chỉ ở source, đọc được trong compiler/source tooling thích hợp, **không** được lưu vào `.class`.
-- `CLASS`: được lưu vào `.class`, **không** hiển thị qua Java core reflection; **mặc định** nếu không có `@Retention`.
-- `RUNTIME`: được lưu vào `.class` và có thể đọc qua reflection **tại những vị trí có API hỗ trợ**.
-- Với type-use annotation, dùng các loại `AnnotatedType` và các phương thức như `Field.getAnnotatedType()`, `Method.getAnnotatedReturnType()`, `getAnnotatedActualTypeArguments()` và `TypeVariable.getAnnotatedBounds()`.
-- Declaration annotation và type-use annotation không phải cùng một nơi lưu metadata.
-- `@Retention(RUNTIME)` không tự tạo semantic như non-null, không cho phép reflection nhìn mọi local variable hoặc cast, và không tự chạy validation.
-- Khi thiết kế annotation cho một library, xác định rõ **consumer, thời điểm sử dụng, vị trí metadata, ranh giới source/binary và cách kiểm thử**.
+- `@Target` determines **where an annotation may be placed**; `@Retention` determines **until which stage metadata persists**. Two independent properties.
+- `SOURCE`: only in source, readable by suitable compiler/source tooling, **not** saved into `.class`.
+- `CLASS`: saved into `.class`, **not** visible via Java core reflection; **default** if `@Retention` is absent.
+- `RUNTIME`: saved into `.class` and readable via reflection **at positions with supporting APIs**.
+- For type-use annotations, use `AnnotatedType` kinds and methods such as `Field.getAnnotatedType()`, `Method.getAnnotatedReturnType()`, `getAnnotatedActualTypeArguments()`, and `TypeVariable.getAnnotatedBounds()`.
+- Declaration annotations and type-use annotations do not share the same metadata storage location.
+- `@Retention(RUNTIME)` does not automatically create semantics like non-null, does not let reflection inspect every local variable or cast, and does not run validation automatically.
+- When designing an annotation for a library, clearly determine the **consumer, usage timing, metadata location, source/binary boundary, and testing strategy**.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Java SE 25 — RetentionPolicy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/RetentionPolicy.html)
 - [Java SE 25 — Retention](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Retention.html)

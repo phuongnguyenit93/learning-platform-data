@@ -1,54 +1,54 @@
-# Arrays.parallelPrefix và phép tích lũy kết hợp trong Java
+# Arrays.parallelPrefix and Associative Accumulation in Java
 
-`java.util.Arrays.parallelPrefix(...)` là API có từ **Java 8 và vẫn còn áp dụng trong Java hiện hành**. Nó biến một mảng thành dãy **kết quả tích lũy theo tiền tố** (*inclusive prefix scan*) bằng một phép toán hai ngôi, có thể dùng xử lý song song khi phù hợp. Những phần tử của mảng **được thay đổi ngay tại chỗ**, thay vì trả một mảng mới.
+`java.util.Arrays.parallelPrefix(...)` is an API introduced in **Java 8 and still applicable in current Java**. It transforms an array into a sequence of **cumulative prefix results** (*inclusive prefix scan*) using a binary operation, utilizing parallel processing when appropriate. The elements of the array **are mutated in place**, rather than returning a new array.
 
-Ví dụ với mảng ban đầu:
+For example, with the initial array:
 
 ~~~text
 [2, 1, 0, 3]
 ~~~
 
-và phép cộng, kết quả là:
+and addition, the result is:
 
 ~~~text
 [2, 3, 3, 6]
 ~~~
 
-Vì phần tử thứ `i` của kết quả đại diện cho phép cộng những phần tử **từ đầu mảng đến chính `i`**. Để thao tác tích lũy được chia và gộp trên nhiều thread mà vẫn có ý nghĩa xác định, phép toán cần **có tính kết hợp (associative) và không có side effect**. Điều đó **không đồng nghĩa** với tính giao hoán, không làm phép tính tràn số nguyên trở nên an toàn, và cũng không khắc phục sai số của `double`.
+Because the `i`-th element of the result represents adding elements **from the start of the array up to `i` itself**. For the accumulation to be split and combined across multiple threads while retaining a deterministic meaning, the operation must **be associative and side-effect-free**. That **does not mean** commutativity, does not make integer overflow safe, and does not eliminate `double` rounding error.
 
-Bài học giải thích cơ chế, toàn mảng so với một khoảng, các toán tử phù hợp, việc phân nhóm tính toán khi song song, dữ liệu số và object, giới hạn API, kiểm thử và thiết kế hiệu năng.
+This lesson explains the mechanism, whole-array vs. range variants, suitable operators, parallel grouping of computations, numeric and object data, API limits, testing, and performance design.
 
-## 1. Prefix scan là gì?
+## 1. What Is a Prefix Scan?
 
-Cho mảng ban đầu gồm `a[0], a[1], ..., a[n-1]`, với phép toán hai ngôi `op(left, right)` có tính kết hợp.
+Given an initial array `a[0], a[1], ..., a[n-1]` and an associative binary operation `op(left, right)`.
 
-Sau khi gọi:
+After calling:
 
 ~~~java
 Arrays.parallelPrefix(a, op);
 ~~~
 
-kết quả ở mỗi vị trí mang ý nghĩa **inclusive prefix**:
+the result at each position has the **inclusive prefix** meaning:
 
 ~~~text
-a[0]  = phần tử gốc thứ 0
-a[1]  = op(gốc[0], gốc[1])
-a[2]  = op(op(gốc[0], gốc[1]), gốc[2])
+a[0]  = original[0]
+a[1]  = op(original[0], original[1])
+a[2]  = op(op(original[0], original[1]), original[2])
 ...
-a[i]  = tích lũy các phần tử gốc từ 0 đến i
+a[i]  = accumulation of original elements from 0 to i
 ~~~
 
-Đây là **mô tả ý nghĩa toán học**, không mô tả thứ tự thực tế các lời gọi `op` trong thuật toán song song. Nếu phép toán kết hợp, các cách đặt ngoặc khác nhau trên cùng thứ tự phần tử cho cùng kết quả theo phép toán đó.
+This is a **mathematical specification of meaning**, not a description of the actual call order of `op` in the parallel algorithm. When the operation is associative, different parenthesizations over the same element order yield the same result under that operation.
 
-### 1.1. Ví dụ cộng dồn từng bước
+### 1.1. Step-by-Step Accumulation Example
 
 ~~~text
-Mảng gốc:      [2, 1, 0, 3]
-Tiền tố 0:      2              = 2
-Tiền tố 1:      2 + 1          = 3
-Tiền tố 2:      2 + 1 + 0      = 3
-Tiền tố 3:      2 + 1 + 0 + 3  = 6
-Mảng kết quả:  [2, 3, 3, 6]
+Original array:  [2, 1, 0, 3]
+Prefix 0:         2              = 2
+Prefix 1:         2 + 1          = 3
+Prefix 2:         2 + 1 + 0      = 3
+Prefix 3:         2 + 1 + 0 + 3  = 6
+Result array:    [2, 3, 3, 6]
 ~~~
 
 Java:
@@ -60,38 +60,38 @@ System.out.println(Arrays.toString(amounts));
 // [2, 3, 3, 6]
 ~~~
 
-Đây là **mảnh code chạy trong một phương thức** với `import java.util.Arrays;`. `Integer::sum` có chữ ký phù hợp với `IntBinaryOperator`. `parallelPrefix` trả `void` và sửa chính mảng `amounts`.
+This is a **code snippet running inside a method** with `import java.util.Arrays;`. `Integer::sum` matches `IntBinaryOperator`. `parallelPrefix` returns `void` and mutates `amounts` directly.
 
-### 1.2. Inclusive khác exclusive scan
+### 1.2. Inclusive vs. Exclusive Scan
 
-`Arrays.parallelPrefix` tạo **inclusive scan**: phần tử đầu của kết quả là **phần tử đầu của nguồn**, không tự chèn giá trị khởi tạo.
+`Arrays.parallelPrefix` produces an **inclusive scan**: the first result element is **the first source element**, without inserting an initial identity value.
 
-Ví dụ phép cộng:
+Addition example:
 
 ~~~text
-Dữ liệu gốc:       [2, 1, 0, 3]
+Original data:     [2, 1, 0, 3]
 Inclusive prefix:  [2, 3, 3, 6]
-Exclusive prefix:  [0, 2, 3, 3]  (nếu chọn identity = 0)
+Exclusive prefix:  [0, 2, 3, 3]  (if identity = 0 is chosen)
 ~~~
 
-**Exclusive prefix** ở ví dụ này là tổng các phần tử **đứng trước** vị trí hiện tại. `Arrays.parallelPrefix` **không có tham số identity** và **không tự tạo exclusive result**. Nếu ứng dụng cần exclusive prefix, phải xây dựng kết quả theo quy tắc riêng, ví dụ điền phần tử đầu bằng identity và chuyển các prefix inclusive về sau; không thể tự coi kết quả API là exclusive.
+An **exclusive prefix** in this example is the sum of elements **preceding** the current position. `Arrays.parallelPrefix` **has no identity parameter** and **does not automatically produce an exclusive result**. If an application needs an exclusive prefix, you must construct it with your own rule, such as filling index 0 with the identity and shifting the inclusive prefixes; you cannot treat the API output directly as exclusive.
 
-Một phép toán như `Math.max` thường không có một giá trị identity hiển nhiên phù hợp mọi miền dữ liệu; inclusive scan tiện ở chỗ bắt đầu trực tiếp từ phần tử đầu.
+An operation like `Math.max` often has no single obvious identity fitting all data domains; an inclusive scan is convenient because it starts directly from the first element.
 
-## 2. Các overload còn được hỗ trợ
+## 2. Supported Overloads
 
-`Arrays.parallelPrefix` có các dạng chính:
+`Arrays.parallelPrefix` has the following main forms:
 
-| Loại mảng | Toàn mảng | Chỉ một khoảng |
+| Array type | Whole array | Range only |
 |---|---|---|
-| `int[]` | `parallelPrefix(int[], IntBinaryOperator)` | Thêm `fromIndex, toIndex` trước operator |
-| `long[]` | `parallelPrefix(long[], LongBinaryOperator)` | Thêm `fromIndex, toIndex` trước operator |
-| `double[]` | `parallelPrefix(double[], DoubleBinaryOperator)` | Thêm `fromIndex, toIndex` trước operator |
-| `T[]` (mảng object) | `parallelPrefix(T[], BinaryOperator<T>)` | Thêm `fromIndex, toIndex` trước operator |
+| `int[]` | `parallelPrefix(int[], IntBinaryOperator)` | Add `fromIndex, toIndex` before operator |
+| `long[]` | `parallelPrefix(long[], LongBinaryOperator)` | Add `fromIndex, toIndex` before operator |
+| `double[]` | `parallelPrefix(double[], DoubleBinaryOperator)` | Add `fromIndex, toIndex` before operator |
+| `T[]` (object array) | `parallelPrefix(T[], BinaryOperator<T>)` | Add `fromIndex, toIndex` before operator |
 
-Những overload này có từ Java 8. Java hiện hành vẫn dùng chúng trực tiếp.
+These overloads have existed since Java 8. Current Java still uses them directly.
 
-Cú pháp sử dụng:
+Usage syntax:
 
 ~~~java
 Arrays.parallelPrefix(ints, Integer::sum);
@@ -107,30 +107,30 @@ Arrays.parallelPrefix(objects, binaryOperator);
 Arrays.parallelPrefix(objects, fromIndex, toIndex, binaryOperator);
 ~~~
 
-Đây là **mẫu cú pháp**, giả sử mảng và các biến đã khai báo đúng kiểu. Những functional interface tương ứng nằm trong `java.util.function`: `IntBinaryOperator`, `LongBinaryOperator`, `DoubleBinaryOperator`, `BinaryOperator<T>`.
+These are **syntax templates**, assuming arrays and variables are declared with valid types. The corresponding functional interfaces live in `java.util.function`: `IntBinaryOperator`, `LongBinaryOperator`, `DoubleBinaryOperator`, and `BinaryOperator<T>`.
 
-**Không có overload trực tiếp cho `byte[]`, `short[]`, `char[]`, `float[]` hoặc `boolean[]`.** Nếu nguồn thuộc các kiểu ấy, lựa chọn phù hợp là chuyển dữ liệu sang mảng loại được hỗ trợ khi quy tắc nghiệp vụ cho phép, hoặc tự xây một thuật toán tính prefix trên kiểu dữ liệu gốc. Không cast `float[]` thành `double[]`: đó là hai loại mảng không tương thích.
+**There are no direct overloads for `byte[]`, `short[]`, `char[]`, `float[]`, or `boolean[]`.** If the source has one of those types, the right option is converting the data to a supported array type when business rules allow, or writing your own prefix algorithm on the original type. Do not cast `float[]` to `double[]`: those are incompatible array types.
 
-Các phép biến đổi không được API cho phép vẫn là lỗi kiểu khi biên dịch; `parallelPrefix` không tự động boxing mọi mảng nguyên thủy thành `T[]`.
+Conversions not permitted by the API remain compile-time type errors; `parallelPrefix` does not automatically box primitive arrays into `T[]`.
 
-## 3. Sắp tích lũy trong một khoảng [fromIndex, toIndex)
+## 3. Computing Prefix Within a Range [fromIndex, toIndex)
 
-Overload có cận chỉ xử lý một đoạn **nửa mở**:
+The bounded overload processes only a **half-open** segment:
 
 ~~~java
 Arrays.parallelPrefix(array, fromIndex, toIndex, op);
 ~~~
 
-Quy tắc:
+Rules:
 
-- `fromIndex` **bao gồm**.
-- `toIndex` **loại trừ**.
-- Phần tử đầu của **đoạn** trở thành điểm bắt đầu tích lũy: `array[fromIndex]`.
-- Kết quả tại `fromIndex + 1` được tính từ hai phần tử gốc tại `fromIndex` và `fromIndex + 1`.
-- Các vị trí **nằm ngoài đoạn** giữ nguyên.
-- **Không cộng thêm giá trị ở vị trí `fromIndex - 1`** vào đoạn mới. Đó sẽ là một quy tắc tích lũy khác, không phải hợp đồng của overload này.
+- `fromIndex` is **inclusive**.
+- `toIndex` is **exclusive**.
+- The first element of **the segment** becomes the accumulation starting point: `array[fromIndex]`.
+- The result at `fromIndex + 1` is computed from the original elements at `fromIndex` and `fromIndex + 1`.
+- Positions **outside the segment** remain unchanged.
+- **Do not add the value at `fromIndex - 1`** into the new segment. That would be a different accumulation rule, not the contract of this overload.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] values = {100, 2, 1, 3, 200};
@@ -140,88 +140,88 @@ System.out.println(Arrays.toString(values));
 // [100, 2, 3, 6, 200]
 ~~~
 
-Phân tích chỉ số:
+Index breakdown:
 
 ~~~text
 Index:    0     1  2  3    4
 Before: 100  |  2  1  3 | 200
               +----------------+
-              Phạm vi [1,4)
+               Range [1,4)
 Prefix:       [2, 3, 6]
 After:  100  |  2  3  6 | 200
 ~~~
 
-Mảng ở index 0 và 4 không đổi. `100` **không tham gia tính tổng** của đoạn `[1,4)`. Ngay cả khi mảng ban đầu đã chứa prefix của một đoạn trước đó, lời gọi mới không tự nối hai đoạn vào chung một prefix toàn mảng.
+Indices 0 and 4 are unchanged. `100` **does not participate in summing** segment `[1,4)`. Even if the initial array already held prefixes from an earlier segment, a new call does not automatically join two segments into one whole-array prefix.
 
-### 3.1. Những biên hợp lệ và không hợp lệ
+### 3.1. Valid and Invalid Bounds
 
-Cho `int[] a` có độ dài `n`:
+Given `int[] a` of length `n`:
 
-| Cận | Nghĩa | Tác dụng |
+| Bounds | Meaning | Effect |
 |---|---|---|
-| `[0, n)` | Toàn mảng | Tích lũy toàn bộ |
-| `[2, 5)` khi `n >= 5` | Vị trí 2, 3, 4 | Chỉ đổi đoạn này |
-| `[k, k)` khi `0 <= k <= n` | Đoạn rỗng | Không đổi mảng |
-| `[k, k+1)` khi cận hợp lệ | Một phần tử | Phần tử đó giữ nguyên |
-| `[n, n)` | Đoạn rỗng ở cuối | Hợp lệ, không đổi |
-| `fromIndex > toIndex` | Cận đảo chiều | `IllegalArgumentException` |
-| `fromIndex < 0` | Chỉ số âm | `ArrayIndexOutOfBoundsException` |
-| `toIndex > n` | Cận cuối vượt mảng | `ArrayIndexOutOfBoundsException` |
+| `[0, n)` | Whole array | Accumulates entire array |
+| `[2, 5)` when `n >= 5` | Positions 2, 3, 4 | Modifies only this segment |
+| `[k, k)` when `0 <= k <= n` | Empty segment | Array unchanged |
+| `[k, k+1)` when bounds valid | Single element | That element stays unchanged |
+| `[n, n)` | Empty segment at end | Valid, unchanged |
+| `fromIndex > toIndex` | Reversed bounds | `IllegalArgumentException` |
+| `fromIndex < 0` | Negative index | `ArrayIndexOutOfBoundsException` |
+| `toIndex > n` | End bound past array | `ArrayIndexOutOfBoundsException` |
 
-Nếu muốn xử lý **toàn bộ** mảng có độ dài `n`, cận phải là `[0,n)` chứ không phải `[0,n-1)`. Trong dữ liệu lập trình, n là một chiều dài, còn n-1 mới là index của phần tử cuối.
+If you want to process the **entire** array of length `n`, the bounds must be `[0,n)`, not `[0,n-1)`. In programming terms, `n` is the length, whereas `n-1` is the index of the last element.
 
-Với đầu vào cận đến từ người dùng, kiểm tra `0 <= from <= to <= array.length` **trước** khi gọi. Nếu tính cận cuối bằng `from + count`, tránh tràn kiểu `int`: có thể xác minh `from >= 0`, `count >= 0` và `count <= array.length - from` (sau khi kiểm `from <= array.length`) rồi mới cộng.
+When bounds come from users, check `0 <= from <= to <= array.length` **before** calling. If computing the end bound via `from + count`, avoid `int` overflow: verify `from >= 0`, `count >= 0`, and `count <= array.length - from` (after checking `from <= array.length`) before adding.
 
-### 3.2. Hai lần gọi trên hai đoạn không tự tương đương toàn mảng
+### 3.2. Two Range Calls Do Not Automatically Equal Whole-Array Prefix
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] separate = {1, 2, 3, 4};
 Arrays.parallelPrefix(separate, 0, 2, Integer::sum);
 Arrays.parallelPrefix(separate, 2, 4, Integer::sum);
-// [1, 3, 3, 7], không phải [1, 3, 6, 10]
+// [1, 3, 3, 7], not [1, 3, 6, 10]
 ~~~
 
-Đoạn này chạy trong một phương thức. Mỗi lần gọi bắt đầu prefix từ đầu đoạn của **chính lần gọi đó**; phép tính thứ hai không dùng tổng của đoạn thứ nhất.
+This snippet runs inside a method. Each call starts its prefix from the beginning of **that call's segment**; the second calculation does not use the sum from the first segment.
 
-Nếu cần prefix toàn mảng, chỉ gọi overload toàn mảng một lần hoặc thiết kế thuật toán ghép prefix các đoạn đúng về mặt toán học. Không chỉ chia mảng và cho rằng việc gọi độc lập nhiều lần sẽ tự mang trạng thái qua biên.
+If a whole-array prefix is needed, invoke the whole-array overload once or design a mathematically valid segment-prefix merge algorithm. Do not simply split the array and assume independent calls will carry state across boundaries.
 
-## 4. “Phép tích lũy kết hợp” là gì?
+## 4. What Is an "Associative Accumulation"?
 
-Hai cách đặt ngoặc đối với một phép toán `op` được gọi là tương đương nếu:
+Two parenthesizations of an operation `op` are considered equivalent if:
 
 ~~~text
 op(op(a, b), c) = op(a, op(b, c))
 ~~~
 
-với mọi phần tử hợp lệ của miền đang xử lý. Đây là **tính kết hợp** (*associativity*).
+for all valid elements in the handled domain. This is **associativity**.
 
-Tính kết hợp cho phép thuật toán song song **chia mảng thành các nhóm**, tính kết quả tạm và ghép nhóm theo cách khác nhau mà vẫn giữ được cùng ý nghĩa của các tiền tố.
+Associativity allows a parallel algorithm to **partition the array into groups**, compute partial results, and combine groups differently while preserving the exact meaning of every prefix.
 
-Ví dụ phép cộng số học:
+Arithmetic addition example:
 
 ~~~text
 (2 + 1) + 3 = 2 + (1 + 3) = 6
 ~~~
 
-Ví dụ `max`:
+`max` example:
 
 ~~~text
 max(max(3, 1), 4) = max(3, max(1, 4)) = 4
 ~~~
 
-`Arrays.parallelPrefix` không hứa gọi operator theo cùng thứ tự thời gian và cùng cách đặt ngoặc như một vòng lặp. Do đó, **bạn không thể suy luận số lần/đúng thứ tự callback** chỉ từ vị trí của mỗi phần tử đầu ra.
+`Arrays.parallelPrefix` does not promise to invoke the operator in the same temporal order or parenthesization as a loop. Therefore, **you cannot infer the call count or exact callback order** simply from output positions.
 
-### 4.1. Kết hợp KHÔNG đồng nghĩa giao hoán
+### 4.1. Associative Does NOT Mean Commutative
 
-**Giao hoán** có nghĩa đổi vị trí hai toán hạng mà kết quả không đổi: `op(a,b) == op(b,a)`.
+**Commutative** means swapping two operands leaves the result unchanged: `op(a,b) == op(b,a)`.
 
-`String::concat` là ví dụ **kết hợp nhưng không giao hoán**:
+`String::concat` is an example that is **associative but not commutative**:
 
 ~~~text
 ("A" + "B") + "C" = "A" + ("B" + "C") = "ABC"
-"A" + "B" = "AB" nhưng "B" + "A" = "BA"
+"A" + "B" = "AB" but "B" + "A" = "BA"
 ~~~
 
 Java:
@@ -233,27 +233,27 @@ Arrays.parallelPrefix(steps, String::concat);
 // [A, AB, ABC]
 ~~~
 
-Mảnh code trên giả định import `java.util.Arrays`. Prefix luôn mang thứ tự phần tử của nguồn: `"A"`, sau đó `"AB"`, rồi `"ABC"`. API **không yêu cầu toán tử giao hoán**, và không có quyền tự đổi thứ tự phần tử thành `"BA"` khi ghép prefix. Điều cần có là tính kết hợp và không side effect.
+The snippet assumes `import java.util.Arrays`. Prefixes always preserve the source's element order: `"A"`, then `"AB"`, then `"ABC"`. The API **does not require a commutative operator**, and it is never permitted to swap element order into `"BA"` while combining prefixes. What is required is associativity and no side effects.
 
-### 4.2. Những phép toán phù hợp và không phù hợp
+### 4.2. Suitable and Unsuitable Operations
 
-| Toán tử | Có tính kết hợp? | Lưu ý |
+| Operator | Associative? | Notes |
 |---|---|---|
-| Cộng `int`/`long` theo quy tắc overflow của Java | Có theo phép cộng modulo kiểu nguyên | Vẫn có thể tràn, sai tổng toán học ngoài miền |
-| Nhân `int`/`long` theo quy tắc overflow | Có theo modulo kiểu nguyên | Dễ tràn, không dùng nếu cần kết quả nguyên chính xác |
-| `Math.max` / `Math.min` trên `int`/`long` | Có | Tính min/max chạy dọc theo prefix |
-| Bitwise OR/AND/XOR trên số nguyên | Có | Theo dõi cờ, hợp nhất mask tiền tố |
-| Nối chuỗi bất biến `String::concat` | Có | Giữ thứ tự nhưng có thể tạo nhiều chuỗi trung gian |
-| `BigInteger::add` | Có | Tổng nguyên tùy ý chính xác; dùng mảng object |
-| Trừ hoặc chia | Không | Kết quả phụ thuộc cách nhóm |
-| Phép cộng `double` | **Không kết hợp chặt chẽ** do làm tròn | Kết quả parallel có thể lệch với tuần tự |
-| Toán tử thay đổi shared state khi tính | Không đáp ứng yêu cầu không side effect | Có thể race và cho kết quả khó kiểm soát |
+| `int`/`long` addition under Java overflow rules | Yes modulo integer width | Can still overflow, producing wrong mathematical sums out of range |
+| `int`/`long` multiplication under overflow rules | Yes modulo integer width | Overflows easily, do not use if exact integer products are needed |
+| `Math.max` / `Math.min` on `int`/`long` | Yes | Computes running min/max along prefixes |
+| Bitwise OR/AND/XOR on integers | Yes | Tracks flags, merges prefix bitmasks |
+| Immutable string concatenation `String::concat` | Yes | Preserves order, though can allocate many intermediate strings |
+| `BigInteger::add` | Yes | Arbitrary-precision exact integer sum; uses object array |
+| Subtraction or division | No | Result depends on grouping |
+| `double` addition | **Not strictly associative** due to rounding | Parallel result may diverge from sequential |
+| Operator mutating shared state | Violates side-effect-free requirement | Can race and yield unpredictable results |
 
-Phân biệt **tính kết hợp của toán tử dưới quy tắc kiểu Java** với **giá trị đúng về mặt nghiệp vụ**. Dù cộng nguyên với overflow vẫn kết hợp theo modulo, kết quả có thể là số âm không hợp lý đối với số lượng hàng hóa. Một thuật toán chạy nhất quán không có nghĩa nó là đúng trong miền dữ liệu thực tế.
+Distinguish **operator associativity under Java type rules** from **business-domain correctness**. Although integer addition with overflow remains associative modulo word size, the result may be a negative number that makes no sense for inventory counts. A consistently running algorithm does not mean it is valid in the real data domain.
 
-### 4.3. Tại sao phép trừ không dùng làm prefix song song?
+### 4.3. Why Cannot Subtraction Be Used for Parallel Prefix?
 
-Giả sử:
+Suppose:
 
 ~~~text
 a = 10, b = 3, c = 2
@@ -262,13 +262,13 @@ a = 10, b = 3, c = 2
 10 - (3 - 2) = 9
 ~~~
 
-Hai kết quả khác nhau. Nếu cung cấp `(a,b) -> a-b` cho `parallelPrefix`, kết quả **không có hợp đồng tương đương một vòng lặp tích lũy tuần tự** vì operator không kết hợp. Không nên thử vài mảng nhỏ thấy “đúng” rồi suy ra code an toàn khi dữ liệu lớn và thư viện dùng nhiều nhóm song song.
+The two results differ. If you pass `(a,b) -> a-b` to `parallelPrefix`, the result **has no contract equivalence to a sequential accumulation loop** because the operator is non-associative. Do not test a few small arrays, see it "look right", and conclude the code is safe when data scales up and the library uses parallel groups.
 
-**Phép toán chỉ “trông có vẻ kết hợp” trên dữ liệu nhỏ không đủ.** Phải chứng minh nó kết hợp trên toàn miền đầu vào và điều kiện số học thực tế, hoặc chọn chiến lược tuần tự có thứ tự xác định nếu bài toán thực sự cần phép tính không kết hợp.
+**An operation merely "seeming associative" on small inputs is not enough.** You must prove associativity across the entire input domain and real arithmetic conditions, or pick a sequential strategy with deterministic ordering if the problem genuinely requires a non-associative calculation.
 
-## 5. Các phép tích lũy điển hình
+## 5. Typical Accumulation Patterns
 
-### 5.1. Running sum
+### 5.1. Running Sum
 
 ~~~java
 int[] sales = {2, 1, 0, 3};
@@ -276,11 +276,11 @@ Arrays.parallelPrefix(sales, Integer::sum);
 // [2, 3, 3, 6]
 ~~~
 
-Ý nghĩa: mỗi vị trí là **tổng tất cả số lượng từ đầu mảng tới vị trí đó**. Hữu ích trong báo cáo tổng lũy kế, biến đổi từ dữ liệu gia tăng thành dữ liệu tích lũy hoặc chuẩn bị truy vấn tổng khoảng.
+Meaning: each position is the **sum of all amounts from the start of the array up to that position**. Useful in cumulative total reports, converting incremental data into cumulative series, or preparing range-sum queries.
 
-Nếu số lượng có thể vượt `Integer.MAX_VALUE`, **không dùng `int[]` chỉ vì phần tử riêng lẻ là int**: chuyển sang `long[]` *trước khi tích lũy*, và nếu tổng có thể vượt long, cân nhắc `BigInteger[]`.
+If totals can exceed `Integer.MAX_VALUE`, **do not stick with `int[]` just because individual elements are `int`**: convert to `long[]` *before accumulating*, and if totals can exceed `long`, consider `BigInteger[]`.
 
-### 5.2. Running max/min
+### 5.2. Running Max/Min
 
 ~~~java
 int[] peaks = {3, 1, 4, 2};
@@ -288,9 +288,9 @@ Arrays.parallelPrefix(peaks, Math::max);
 // [3, 3, 4, 4]
 ~~~
 
-Mỗi vị trí là giá trị lớn nhất đã quan sát được tính từ đầu đoạn. `Math::min` tương tự cho giá trị nhỏ nhất tích lũy. Cả min và max trên số nguyên có tính kết hợp và không đòi hỏi sắp mảng trước.
+Each position is the maximum value observed from the start of the segment. `Math::min` works similarly for cumulative minimums. Both min and max on integers are associative and do not require sorting the array beforehand.
 
-### 5.3. Bitmask tích lũy
+### 5.3. Cumulative Bitmask
 
 ~~~java
 int[] flags = {1, 2, 4, 8};
@@ -298,11 +298,11 @@ Arrays.parallelPrefix(flags, (left, right) -> left | right);
 // [1, 3, 7, 15]
 ~~~
 
-Mỗi prefix là tập hợp các bit đã bật từ đầu nguồn đến vị trí đó. Bitwise OR kết hợp và giao hoán, rất phù hợp khi cần tổng hợp cờ trạng thái. Nếu nghiệp vụ cần giao/đồng thuận bit, bitwise AND cũng kết hợp; XOR dùng được cho trạng thái parity.
+Each prefix is the set of bits enabled from the start of the source up to that position. Bitwise OR is associative and commutative, fitting well when aggregating status flags. If business logic needs intersection/consensus of bits, bitwise AND is also associative; XOR works for parity states.
 
-Những phép trên hoạt động ở mức bit của `int`; với trường hợp cần logic true/false trên mảng `boolean[]`, `parallelPrefix` không có overload primitive boolean, có thể dùng biểu diễn khác nếu thật sự cần.
+These operate at the bit level of `int`; when true/false logic on `boolean[]` is needed, `parallelPrefix` has no primitive boolean overload, so another representation can be used if genuinely needed.
 
-### 5.4. Running product
+### 5.4. Running Product
 
 ~~~java
 long[] factors = {2L, 3L, 4L};
@@ -310,9 +310,9 @@ Arrays.parallelPrefix(factors, (left, right) -> left * right);
 // [2, 6, 24]
 ~~~
 
-Phép nhân kiểu nguyên có tính kết hợp theo số học nguyên của Java, nhưng tràn `long` có thể làm kết quả sai miền thực. Không dùng phép nhân các hệ số lớn khi không có chính sách tràn thích hợp.
+Integer multiplication is associative under Java integer arithmetic, yet `long` overflow can invalidate real-domain results. Do not multiply large factors without an overflow policy.
 
-### 5.5. Prefix nối thông tin theo thứ tự
+### 5.5. Ordered Information Concatenation Prefix
 
 ~~~java
 String[] segments = {"A", "B", "C"};
@@ -320,11 +320,11 @@ Arrays.parallelPrefix(segments, String::concat);
 // [A, AB, ABC]
 ~~~
 
-Hữu ích để minh họa toán tử **kết hợp nhưng không giao hoán**. Trong thực tế, lưu mọi tiền tố của một chuỗi dài có thể tốn nhiều bộ nhớ và thời gian tạo chuỗi; đừng dùng nó cho khối lượng lớn nếu bài toán chỉ muốn chuỗi hoàn chỉnh cuối cùng. Có thể thiết kế dạng cấu trúc dữ liệu khác phù hợp.
+Useful for demonstrating an **associative yet non-commutative** operator. In practice, storing every prefix of a long string sequence can consume significant memory and string-creation time; do not use it at high volume if the problem only needs the single final string. Other suitable data structures can be designed.
 
-## 6. In-place: mảng đầu vào chính là kết quả
+## 6. In-Place: The Input Array Is the Result
 
-Hợp đồng `Arrays.parallelPrefix` là cập nhật ngay trên mảng nhận vào. Nó **không trả mảng mới**:
+The contract of `Arrays.parallelPrefix` updates the passed-in array directly. It **does not return a new array**:
 
 ~~~java
 int[] input = {2, 1, 3};
@@ -333,9 +333,9 @@ System.out.println(Arrays.toString(input));
 // [2, 3, 6]
 ~~~
 
-Vì vậy đừng viết `int[] result = Arrays.parallelPrefix(...);`: phương thức trả `void` nên không thể gán như vậy.
+Therefore, do not write `int[] result = Arrays.parallelPrefix(...);`: the method returns `void` and cannot be assigned like that.
 
-Nếu cần giữ dữ liệu nguyên thủy để tính nhiều truy vấn hoặc so sánh, sao chép **trước khi** tích lũy:
+If you need to keep raw data for multiple queries or comparisons, copy **before** accumulating:
 
 ~~~java
 int[] source = {2, 1, 3};
@@ -346,15 +346,15 @@ Arrays.parallelPrefix(prefix, Integer::sum);
 // prefix = [2, 3, 6]
 ~~~
 
-`Arrays.copyOf` hoặc `clone()` tạo bản sao mảng mới. Với `T[]`, đây chỉ là **shallow copy**: các object phần tử vẫn được chia sẻ. Nếu operator cũng mutate chính object mà hai mảng cùng trỏ tới, bạn không còn giữ được dữ liệu nguồn độc lập. **Operator nên không có side effect và phù hợp với immutability/ownership**.
+`Arrays.copyOf` or `clone()` creates a new array copy. With `T[]`, this is only a **shallow copy**: element objects are still shared. If the operator also mutates an object referenced by both arrays, you no longer preserve independent source data. **Operators should be side-effect-free and respect immutability/ownership**.
 
-Sau một lần gọi, mảng hiện chứa **prefix**, không phải các phần tử gốc. Gọi `parallelPrefix` lần thứ hai trên cùng mảng không phải phép tính idempotent thông thường; nó tích lũy **một lần nữa trên chính dãy prefix đã sinh ra**. Ví dụ tổng prefix từ `[2,3,6]` cho ra `[2,5,11]`, không phải vẫn `[2,3,6]`.
+After one call, the array now holds **prefixes**, not the original elements. Calling `parallelPrefix` a second time on the same array is generally not idempotent; it accumulates **again over the already-generated prefix sequence**. For instance, a sum prefix of `[2,3,6]` produces `[2,5,11]`, not `[2,3,6]`.
 
-## 7. Lưu ý đặc biệt về số học: tràn và double
+## 7. Special Arithmetic Notes: Overflow and double
 
-### 7.1. Cộng int/long có tính kết hợp nhưng vẫn tràn
+### 7.1. int/long Addition Is Associative Yet Still Overflows
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] numbers = {Integer.MAX_VALUE, 1};
@@ -363,9 +363,9 @@ Arrays.parallelPrefix(numbers, Integer::sum);
 // [2147483647, -2147483648]
 ~~~
 
-Kết quả thứ hai **không phải tổng toán học chính xác**; đây là overflow của `int`. Java không tự ném exception cho cộng `int` thông thường, và `parallelPrefix` cũng không biến phép cộng ấy thành big integer.
+The second result **is not the exact mathematical sum**; it is `int` overflow. Java does not throw an exception on ordinary `int` addition, and `parallelPrefix` does not turn that addition into big-integer math.
 
-Nếu số hạng ban đầu là int nhưng tổng có thể lớn hơn int, nên tạo `long[]` trước:
+If initial terms are `int` yet sums can exceed `int`, create a `long[]` first:
 
 ~~~java
 int[] input = {Integer.MAX_VALUE, 1};
@@ -377,9 +377,9 @@ Arrays.parallelPrefix(widened, Long::sum);
 // [2147483647, 2147483648]
 ~~~
 
-Đây là đoạn đặt trong một phương thức có import Arrays. **Cần chuyển kiểu trước khi tích lũy**: nếu đã tràn ở bước xử lý int, cast kết quả sang long sau đó không thể phục hồi số đúng.
+This snippet sits inside a method with `Arrays` imported. **Widen types before accumulating**: once overflow happens during `int` processing, casting the result to `long` afterward cannot recover the true value.
 
-Nếu tổng vượt cả `long`, dùng kiểu số lớn:
+If sums exceed even `long`, use arbitrary-precision numbers:
 
 ~~~java
 java.math.BigInteger[] exact = {
@@ -394,27 +394,27 @@ Arrays.parallelPrefix(exact, java.math.BigInteger::add);
 //  9223372036854775818]
 ~~~
 
-`BigInteger::add` là phép toán kết hợp trên số nguyên tùy ý và trả object mới. Đó là ví dụ phù hợp khi ứng dụng cần **tổng nguyên chính xác**, đổi lại có chi phí tạo object/bộ nhớ.
+`BigInteger::add` is an associative operation over arbitrary-size integers and returns a new object. It fits when the application requires **exact integer sums**, in exchange for object allocation and memory overhead.
 
-### 7.2. Đừng dùng Math.addExact rồi mặc định an toàn cho scan song song
+### 7.2. Do Not Use Math.addExact Assuming Parallel Scan Safety
 
-`Math.addExact` ném `ArithmeticException` khi **một phép cộng trung gian** tràn. Nó giúp phát hiện lỗi trong một số thuật toán, nhưng khi ghép prefix song song, các phép tính có thể được nhóm theo cách khác vòng lặp trái sang phải.
+`Math.addExact` throws `ArithmeticException` when **an intermediate addition** overflows. It catches errors in some algorithms, yet during parallel prefix merging, operations can be grouped differently from a left-to-right loop.
 
-Chẳng hạn một nhóm tạm có thể tràn int dù tổng toán học cuối sau khi cộng các giá trị trái dấu vẫn nằm trong miền int. Vì thế `Math::addExact` không phải giải pháp tổng quát để biến `parallelPrefix` thành thuật toán tính “mọi tổng prefix chính xác” trên mọi input. Khi cần kết quả nguyên **chính xác và độc lập cách nhóm**, sử dụng miền số đủ lớn, ví dụ `BigInteger[]`.
+For example, a temporary group might overflow `int` even though the final mathematical sum after adding opposite-sign values remains within `int` range. Thus `Math::addExact` is not a general solution for turning `parallelPrefix` into an "all exact prefix sums" algorithm on every input. When exact integer results independent of grouping are needed, use a wide enough numeric domain such as `BigInteger[]`.
 
-Nếu ứng dụng chủ đích phát hiện overflow theo **một trình tự cộng cố định**, hãy dùng thuật toán tuần tự với `Math.addExact` và tài liệu hóa trình tự; đừng phụ thuộc vào thứ tự nội bộ không được cam kết của parallel prefix.
+If the application intentionally detects overflow in **a fixed addition sequence**, use a sequential algorithm with `Math.addExact` and document the sequence; do not rely on the unspecified internal ordering of parallel prefix.
 
-### 7.3. Double không kết hợp nghiêm ngặt
+### 7.3. Double Is Not Strictly Associative
 
-Phép cộng `double` là số học dấu phẩy động với làm tròn hữu hạn. Nói chung:
+`double` addition is finite-precision floating-point arithmetic with rounding. In general:
 
 ~~~text
-(a + b) + c có thể khác a + (b + c)
+(a + b) + c can differ from a + (b + c)
 ~~~
 
-Do đó, tài liệu của `Arrays.parallelPrefix(double[], op)` ghi rõ rằng kết quả **có thể không giống kết quả cộng tuần tự** khi toán tử dấu phẩy động không kết hợp nghiêm ngặt. Không gán lời hứa sai rằng mọi giá trị tiền tố sẽ có cùng bit kết quả trên mọi số lượng thread, mọi kích thước và mọi version JDK.
+Accordingly, the documentation for `Arrays.parallelPrefix(double[], op)` explicitly notes that results **may differ from sequential addition** when floating-point operators are not strictly associative. Do not make false promises that every prefix value will have identical result bits across all thread counts, sizes, and JDK versions.
 
-Ví dụ với dữ liệu **có thể biểu diễn chính xác trong nhị phân**:
+Example with data **exactly representable in binary**:
 
 ~~~java
 double[] sample = {1.5, 2.0, 3.5};
@@ -422,24 +422,24 @@ Arrays.parallelPrefix(sample, Double::sum);
 // [1.5, 3.5, 7.0]
 ~~~
 
-Đây là một ví dụ đầu ra ổn định, không chứng minh rằng mọi phép cộng `double` đều kết hợp. Với dữ liệu như `0.1`, `0.2`, số rất lớn xen số rất nhỏ, giá trị trung gian có thể lệch do làm tròn. `NaN`, `Infinity` và zero có dấu cũng phải có chính sách đầu vào riêng.
+This is a stable-output example, not proof that all `double` additions are associative. With inputs like `0.1`, `0.2`, or very large numbers mixed with very small ones, intermediate values can drift due to rounding. `NaN`, `Infinity`, and signed zero also require explicit input policies.
 
-Nếu số tiền cần đúng đến đơn vị thập phân, chọn biểu diễn phù hợp như số nguyên đơn vị nhỏ nhất trong miền đủ rộng hoặc `BigDecimal[]` với chính sách làm tròn được kiểm soát, thay vì tin rằng parallelPrefix khắc phục được sai số `double`.
+If monetary amounts must be exact to decimal places, choose an appropriate representation such as integer smallest units in a sufficiently wide range or `BigDecimal[]` with a controlled rounding policy, rather than trusting `parallelPrefix` to fix `double` rounding errors.
 
-## 8. Side-effect-free: yêu cầu quan trọng ngang tính kết hợp
+## 8. Side-Effect-Free: As Critical as Associativity
 
-Tài liệu `Arrays.parallelPrefix` nêu operator phải **không có side effect** và có tính kết hợp (trường hợp `double` có cảnh báo riêng về giới hạn floating point).
+The `Arrays.parallelPrefix` documentation states the operator must be **side-effect-free** and associative (with `double` carrying a specific note about floating-point limitations).
 
-Điều này có nghĩa **không nên** cho callback:
+This means callbacks **should not**:
 
-- Thêm dữ liệu vào một `ArrayList` dùng chung.
-- Tăng bộ đếm làm logic nghiệp vụ.
-- Ghi log rồi kỳ vọng một dòng cho mỗi phần tử hoặc đúng thứ tự.
-- Sửa chính mảng đang được parallelPrefix xử lý.
-- Gọi dịch vụ bên ngoài có side effect, ghi database hoặc gửi message.
-- Đọc trạng thái mutable đang bị thread khác thay đổi khiến phép toán không còn nhất quán.
+- Append data to a shared `ArrayList`.
+- Increment a counter as business logic.
+- Write logs expecting one line per element or strict ordering.
+- Mutate the array currently being processed by `parallelPrefix`.
+- Call external side-effecting services, write to databases, or send messages.
+- Read mutable state modified by another thread, making the operation inconsistent.
 
-Phản ví dụ:
+Counter-example:
 
 ~~~java
 int[] values = {1, 2, 3, 4};
@@ -447,34 +447,34 @@ java.util.concurrent.atomic.AtomicInteger calls =
         new java.util.concurrent.atomic.AtomicInteger();
 
 Arrays.parallelPrefix(values, (a, b) -> {
-    calls.incrementAndGet(); // Không dùng để suy ra số prefix.
+    calls.incrementAndGet(); // Do not use to infer prefix count.
     return a + b;
 });
 ~~~
 
-Đoạn code có thể chạy nhưng là **cách sử dụng không nên áp dụng**. Dù `AtomicInteger` tránh data race cho bộ đếm, nó vẫn là side effect; cách chia nhóm và số lần gọi operator không được dùng làm hợp đồng đếm số phần tử. **Thread-safe side effect không tự biến toán tử thành side-effect-free**.
+This code can run, yet it is **an anti-pattern**. Even though `AtomicInteger` avoids data races on the counter, it is still a side effect; grouping strategy and operator call counts must not be treated as a contract for counting elements. **Thread-safe side effects do not make an operator side-effect-free**.
 
-### 8.1. Có cần operator giao hoán không?
+### 8.1. Must the Operator Be Commutative?
 
-Không. Sắp xếp thứ tự phần tử là một phần ý nghĩa prefix. `String::concat` không giao hoán nhưng cho dãy `[A, AB, ABC]` đúng khi các chuỗi đầu vào là `[A,B,C]`. Chỉ cần toán tử **có tính kết hợp theo thứ tự đó** và không tạo side effect.
+No. Element ordering is part of prefix semantics. `String::concat` is non-commutative yet produces `[A, AB, ABC]` properly when input strings are `[A,B,C]`. The operator only needs to be **associative in that order** and produce no side effects.
 
-Nếu một toán tử cần thông tin index, timestamp, trạng thái ngoài hoặc điều kiện không cố định, hãy cân nhắc tiền xử lý dữ liệu thành giá trị độc lập trước khi chạy prefix. Toán tử chỉ nên ghép hai đại diện kết quả theo quy tắc rõ ràng.
+If an operator needs index information, timestamps, external state, or non-fixed conditions, consider preprocessing the data into independent values before running the prefix. The operator should simply combine two result representations according to a clear rule.
 
-### 8.2. Object mutable và alias
+### 8.2. Mutable Objects and Aliasing
 
-Với `T[]`, operator có thể nhận object cũng được tham chiếu ở nơi khác. Nếu nó mutate `left` rồi trả `left`, các phần tử khác có thể đang giữ cùng tham chiếu hoặc được một nhánh tính khác truy cập, gây sai nghĩa và race.
+With `T[]`, the operator may receive objects also referenced elsewhere. If it mutates `left` and returns `left`, other elements might hold the same reference or another computation branch might access it, causing semantic errors and races.
 
-Ưu tiên các loại immutable như `String`, `BigInteger`, record/value object không thay đổi (record là API Java hiện hành) hoặc một kiểu kết quả mới được tạo từ hai đối số mà không sửa chúng. Tránh trả một object mutable được chia sẻ giữa mọi vị trí trong mảng.
+Prefer immutable types like `String`, `BigInteger`, immutable records/value objects (records are current Java APIs), or a new result instance constructed from the two operands without mutating them. Avoid returning a single mutable object shared across every array slot.
 
-### 8.3. Lỗi ở giữa quá trình tính
+### 8.3. Errors Mid-Computation
 
-Nếu operator ném exception khi một nhánh đã tính xong, **đừng giả định mảng được rollback toàn bộ** về trạng thái trước lời gọi. Đây là thao tác **in-place**, không phải transaction. Tùy lúc xảy ra exception, một phần mảng có thể đã bị cập nhật.
+If the operator throws an exception after one branch finishes, **do not assume the array is fully rolled back** to its pre-call state. This is an **in-place** operation, not a transaction. Depending on when the exception occurs, part of the array may already be updated.
 
-Với dữ liệu quan trọng, validate trước, dùng copy để thực hiện tính toán rồi chỉ công bố kết quả sau khi thành công. Cần tách bạch việc bảo vệ bản gốc bằng copy với các vấn đề concurrency khác.
+For critical data, validate beforehand, compute on a copy, and publish the result only after success. Keep protecting the original via copying distinct from other concurrency concerns.
 
-## 9. Ví dụ Java độc lập: nhiều kiểu phép tích lũy
+## 9. Standalone Java Example: Multiple Accumulation Styles
 
-Tạo file **`ParallelPrefixDemo.java`**. Chương trình chạy trên **JDK 17+** và chỉ sử dụng API Java còn được hỗ trợ, không cần thư viện bên ngoài. Từng ví dụ kiểm tra một hợp đồng rõ ràng: inclusive scan, khoảng nửa mở, running max, bitwise OR, long product, double trên dữ liệu biểu diễn chính xác, nối chuỗi, overflow, BigInteger, mảng rỗng, mảng một phần tử và lỗi chỉ số.
+Create the file **`ParallelPrefixDemo.java`**. The program runs on **JDK 17+** and uses only still-supported Java APIs with no external libraries. Each example checks a clear contract: inclusive scan, half-open range, running max, bitwise OR, `long` product, `double` on exact-binary values, string concatenation, overflow, `BigInteger`, empty array, singleton array, and index errors.
 
 ~~~java
 import java.math.BigInteger;
@@ -562,14 +562,14 @@ public class ParallelPrefixDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ParallelPrefixDemo.java
 java ParallelPrefixDemo
 ~~~
 
-Stdout đã được xác minh:
+Verified stdout:
 
 ~~~text
 Sums: [2, 3, 3, 6]
@@ -590,26 +590,26 @@ Null operator rejected
 Prefix verified: true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `Sums: [2, 3, 3, 6]`: mọi vị trí là tổng **bao gồm chính phần tử ấy**.
-2. `Range [1,4): [100, 2, 3, 6, 200]`: index 0 và 4 không đổi; đoạn tích lũy bắt đầu tại giá trị 2, không cộng 100.
-3. `Running max` và `Flags OR` lần lượt dùng hai phép kết hợp đúng nghĩa để theo dõi cực đại và hợp nhất các bit đã quan sát.
-4. `Long products: [2, 6, 24]`: phép nhân tích lũy, không phải `sum`.
-5. `Double sums: [1.5, 3.5, 7.0]` dùng giá trị nhỏ có thể biểu diễn chính xác, không phủ nhận cảnh báo sai số đối với dữ liệu khác.
-6. `Concat: [A, AB, ABC]` cho thấy operator có thể **kết hợp nhưng không giao hoán**; `Text range` nhấn mạnh điểm bắt đầu mới của đoạn.
-7. `Int overflow` quay vòng thành `Integer.MIN_VALUE`, còn `Exact big sum` giữ số nguyên chính xác lớn hơn long.
-8. `Empty` và `Single` giữ nguyên dữ liệu do không có đủ hai phần tử để kết hợp; operator vẫn phải khác null.
-9. Các lời gọi cận sai lần lượt bị từ chối bằng `IllegalArgumentException` và `ArrayIndexOutOfBoundsException`. Operator null bị từ chối bằng `NullPointerException`.
-10. Dòng `Prefix verified: true` chỉ kiểm thử một kết quả cụ thể bằng `Arrays.equals`, không giả định hay kiểm đếm số lần operator được framework gọi.
+1. `Sums: [2, 3, 3, 6]`: every position is the sum **including that element itself**.
+2. `Range [1,4): [100, 2, 3, 6, 200]`: indices 0 and 4 are unchanged; the accumulation starts at value 2 without adding 100.
+3. `Running max` and `Flags OR` respectively use two genuinely associative operations to track running maximums and merge observed bits.
+4. `Long products: [2, 6, 24]`: cumulative multiplication, not `sum`.
+5. `Double sums: [1.5, 3.5, 7.0]` uses small exactly representable values, without negating rounding warnings for other data.
+6. `Concat: [A, AB, ABC]` shows an operator can be **associative yet non-commutative**; `Text range` highlights the segment's fresh starting point.
+7. `Int overflow` wraps around to `Integer.MIN_VALUE`, whereas `Exact big sum` keeps exact integers larger than `long`.
+8. `Empty` and `Single` keep their data unchanged because there are fewer than two elements to combine; the operator must still be non-null.
+9. Invalid bound calls are rejected with `IllegalArgumentException` and `ArrayIndexOutOfBoundsException`, respectively. A null operator is rejected with `NullPointerException`.
+10. The `Prefix verified: true` line checks only one concrete result via `Arrays.equals`, without assuming or counting how many times the framework invoked the operator.
 
-Lệnh chạy chương trình trên sử dụng mảng được in bằng `Arrays.toString`. Không in trực tiếp một mảng rồi kỳ vọng Java tự định dạng danh sách các phần tử.
+The program prints arrays using `Arrays.toString`. Do not print an array directly expecting Java to format the element list automatically.
 
-## 10. So sánh với for, Stream.reduce và parallelSetAll
+## 10. Comparison with `for`, `Stream.reduce`, and `parallelSetAll`
 
-### 10.1. Một vòng lặp tuần tự cũng có thể tính prefix
+### 10.1. A Sequential Loop Can Also Compute Prefixes
 
-Ví dụ phép cộng khi không có yêu cầu xử lý song song:
+Addition example when parallel processing is not needed:
 
 ~~~java
 int[] input = {2, 1, 0, 3};
@@ -623,29 +623,29 @@ for (int i = 0; i < input.length; i++) {
 // output = [2, 3, 3, 6]
 ~~~
 
-Đây là mảnh code chạy trong phương thức. Nó **tính tuần tự theo thứ tự xác định** và giữ mảng đầu vào nguyên vẹn vì ghi ra mảng riêng. Với phép cộng, identity 0 là phù hợp. Với phép toán tổng quát, muốn tính inclusive mà không có identity thì phải khởi tạo từ phần tử đầu của mảng khi mảng không rỗng.
+This snippet runs inside a method. It **computes sequentially in deterministic order** and keeps the input array intact by writing to a separate array. For addition, identity 0 works. For a general operation, computing an inclusive prefix without an identity requires initializing from the first element when the array is non-empty.
 
-`Arrays.parallelPrefix` có thể thuận tiện và tận dụng tính song song ở mảng lớn, nhưng không mặc nhiên nhanh hơn vòng lặp nhỏ. Cần đo benchmark theo dữ liệu và môi trường thật.
+`Arrays.parallelPrefix` can be convenient and leverage parallelism on large arrays, yet is not automatically faster than a small loop. Benchmark with real data and environments.
 
-### 10.2. Reduce trả kết quả cuối, prefix tạo mọi kết quả trung gian
+### 10.2. Reduce Returns One Final Result, Prefix Produces All Intermediate Results
 
 ~~~java
 int[] values = {2, 1, 0, 3};
 int total = Arrays.stream(values).sum(); // 6
 ~~~
 
-`sum()`/`reduce()` của Stream thường dùng để tạo **một kết quả tổng hợp**. Ngược lại, `parallelPrefix` giữ **một kết quả cho mỗi vị trí**:
+Stream's `sum()`/`reduce()` typically produces **a single aggregate result**. Conversely, `parallelPrefix` keeps **one result per position**:
 
 ~~~text
 reduce/sum:           6
 parallelPrefix:       [2, 3, 3, 6]
 ~~~
 
-Nếu chỉ cần tổng cuối, không cần biến toàn mảng thành prefix; cân nhắc Stream sum hoặc một vòng lặp với kiểu số phù hợp. Nếu cần tất cả tổng lũy kế, prefix mới là cấu trúc dữ liệu trực tiếp.
+If you only need the final total, there is no need to turn the whole array into prefixes; consider Stream `sum` or a loop with a suitable numeric type. When all cumulative totals are required, prefix is the direct data structure.
 
-`Stream` không cung cấp một lời gọi `scan(...)` tương đương `Arrays.parallelPrefix` trong bộ API Stream chuẩn đang được dùng phổ biến; các thư viện khác hoặc các cách xây pipeline riêng có thể hỗ trợ, nhưng không nên thay lời gọi Arrays chuẩn bằng API chưa có trong JDK mục tiêu.
+`Stream` does not provide a `scan(...)` call equivalent to `Arrays.parallelPrefix` in the commonly used standard Stream API; other libraries or custom pipeline designs may offer it, yet do not replace standard `Arrays` calls with an API unavailable in the target JDK.
 
-### 10.3. ParallelSetAll khác parallelPrefix
+### 10.3. ParallelSetAll Differs from parallelPrefix
 
 ~~~java
 int[] numbers = new int[4];
@@ -653,53 +653,53 @@ Arrays.parallelSetAll(numbers, i -> i * 2);
 // [0, 2, 4, 6]
 ~~~
 
-`parallelSetAll` tính **giá trị từng phần tử theo chỉ số** độc lập với các phần tử trước, còn `parallelPrefix` kết hợp **giá trị của các tiền tố**. Hai phương thức không thể thay thế nhau chỉ vì đều có tiền tố tên “parallel”.
+`parallelSetAll` computes **each element's value from its index** independently of preceding elements, whereas `parallelPrefix` combines **the values of prefixes**. The two methods are not interchangeable merely because both share the "parallel" prefix in their names.
 
-`Arrays.parallelSort` lại thực hiện **sắp thứ tự**, không cộng dồn. Nếu bạn muốn danh sách tăng dần giá trị, dùng sort; nếu muốn running total, dùng prefix.
+`Arrays.parallelSort`, meanwhile, performs **ordering**, not accumulation. If you want an ascending list of values, use sort; if you want a running total, use prefix.
 
-## 11. Hiệu năng: khi nào nên dùng parallelPrefix?
+## 11. Performance: When Should You Use parallelPrefix?
 
-Trong thuật toán song song, dữ liệu có thể được chia thành nhóm, tính tích lũy từng nhóm và kết hợp thông tin prefix của những nhóm trước. Cách tổ chức này giúp nhiều phép toán được thực hiện song song về mặt cấu trúc khi toán tử kết hợp.
+In parallel algorithms, data can be split into chunks, accumulated per chunk, and combined with prefix information from earlier chunks. This structure allows many operations to execute in parallel when the operator is associative.
 
-Nhưng điều đó **không bảo đảm nhanh hơn vòng lặp tuần tự**:
+Yet that **does not guarantee it is faster than a sequential loop**:
 
-- **Mảng nhỏ**: chi phí phân chia task và phối hợp có thể lớn hơn lợi ích song song.
-- **Operator rẻ**: ví dụ cộng `int` trên mảng ngắn, tốc độ đọc/ghi bộ nhớ có thể chi phối; cần benchmark trước khi chọn.
-- **Operator tốn chi phí**: khả năng có lợi từ nhiều lõi cao hơn, nhưng operator phải thread-safe và không side effect.
-- **Mảng object**: phép tính có thể cấp phát object trung gian, làm tăng GC/áp lực bộ nhớ; đặc biệt prefix tạo nhiều chuỗi dài.
-- **Hệ thống đang chạy nhiều tác vụ**: tài nguyên CPU và cấu hình parallelism ảnh hưởng throughput, không thể suy ra tốc độ chỉ từ tên API.
-- **Truy cập bộ nhớ**: nhiều công việc prefix thường cần đọc/ghi từng phần tử và phối hợp các chunk; băng thông bộ nhớ có thể là nút thắt.
+- **Small arrays**: task-splitting and coordination overhead can exceed parallel benefits.
+- **Cheap operators**: e.g., adding `int` on a short array, memory read/write speed may dominate; benchmark before choosing.
+- **Expensive operators**: greater potential benefit from multiple cores, provided the operator is thread-safe and side-effect-free.
+- **Object arrays**: computation may allocate intermediate objects, raising GC/memory pressure; especially prefixes building many long strings.
+- **Busy systems**: CPU resources and parallelism settings affect throughput; speed cannot be inferred from the API name alone.
+- **Memory access**: many prefix workloads read/write every element and coordinate chunks; memory bandwidth can be the bottleneck.
 
-JDK có thể sử dụng các tác vụ ForkJoin và cơ chế thực thi song song, nhưng **không có cam kết** rằng một lời gọi trên mảng nhỏ sẽ chạy trên nhiều thread cụ thể, cũng không có bảo đảm operator được gọi đúng một lần cho mỗi vị trí.
+The JDK may use ForkJoin tasks and parallel execution mechanisms, yet **there is no guarantee** that a call on a small array will run on a specific number of threads, nor that the operator is invoked exactly once per position.
 
-Để benchmark, dùng công cụ đo thực nghiệm như JMH, warm-up và input phù hợp; luôn tạo **bản sao dữ liệu đầu vào** cho mỗi lần chạy vì `parallelPrefix` làm thay đổi mảng ngay tại chỗ. Nếu benchmark lặp trên cùng mảng đã tính prefix, dữ liệu vòng sau khác vòng trước và phép so sánh có thể vô nghĩa.
+To benchmark, use an empirical measurement tool like JMH with proper warm-up and inputs; always create **a copy of the input data** for each run because `parallelPrefix` mutates the array in place. If a benchmark loops over the same array already turned into prefixes, later iterations process different data and the comparison becomes meaningless.
 
-## 12. Kiểm thử đúng hợp đồng, không theo scheduler
+## 12. Testing Against the Contract, Not the Scheduler
 
-### 12.1. Bảng ca kiểm thử
+### 12.1. Test Case Table
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Mảng rỗng | Không đổi, không có prefix |
-| Một phần tử | Phần tử đó giữ nguyên |
-| Toàn mảng, phép cộng | Kết quả thứ i là tổng gốc từ 0 đến i |
-| Khoảng `[from,to)` | Bên ngoài đoạn không đổi, bên trong tính từ `from` |
-| Khoảng rỗng `[k,k)` | Mảng không đổi |
-| `from > to` | Ném `IllegalArgumentException` |
-| `from < 0` hoặc `to > length` | Ném `ArrayIndexOutOfBoundsException` |
-| Toán tử null | Ném `NullPointerException` |
-| Running max | Mỗi prefix là max đã gặp |
-| Nối chuỗi | Giữ thứ tự các phần tử, dù phép toán không giao hoán |
-| Cộng int chạm biên | Xác nhận overflow modulo hoặc chọn kiểu lớn hơn |
-| Tổng nguyên lớn hơn long | `BigInteger[]` giữ kết quả chính xác |
-| Double có giá trị gây làm tròn | Dùng chính sách sai số/tolerance, không đòi bit y hệt tuần tự |
-| Operator có state hoặc side effect | Thiết kế lại operator, không test một thứ tự callback cố định |
-| Cùng mảng bị thread ngoài sửa | Không có giả định an toàn; dùng ownership/snapshot |
-| Operator ném exception | Không giả định mảng tự được rollback |
+| Empty array | Unchanged, no prefixes |
+| Single element | That element remains unchanged |
+| Whole array, addition | Result at `i` is original sum from 0 to `i` |
+| Range `[from,to)` | Outside segment unchanged, inside computed from `from` |
+| Empty range `[k,k)` | Array unchanged |
+| `from > to` | Throws `IllegalArgumentException` |
+| `from < 0` or `to > length` | Throws `ArrayIndexOutOfBoundsException` |
+| Null operator | Throws `NullPointerException` |
+| Running max | Each prefix is max seen so far |
+| String concatenation | Preserves element order, even though operator is non-commutative |
+| `int` addition near bounds | Verify modulo overflow or choose a wider type |
+| Integer sum beyond `long` | `BigInteger[]` preserves exact results |
+| `double` values causing rounding | Use error tolerance policy, do not demand exact bitwise equality with sequential |
+| Stateful or side-effecting operator | Redesign operator, do not test a fixed callback order |
+| Same array mutated by external thread | No safety assumptions; use ownership/snapshots |
+| Operator throws exception | Do not assume array rolls back automatically |
 
-### 12.2. Oracle tuần tự để đối chiếu
+### 12.2. Sequential Oracle for Comparison
 
-Với operator **kết hợp và không side effect**, có thể tính kết quả tham chiếu từ một bản gốc **không bị sửa**:
+For an **associative and side-effect-free** operator, compute a reference result from an **unmodified** original:
 
 ~~~java
 int[] original = {4, 1, 3, 2};
@@ -717,25 +717,25 @@ if (!Arrays.equals(expected, actual)) {
 }
 ~~~
 
-Đoạn code này có thể chạy trong phương thức có import Arrays. Vòng lặp tham chiếu sử dụng phần tử **gốc** ở `original[i]`, không đọc nhầm phần tử có thể đã bị biến đổi ngoài ý muốn. Kỳ vọng với dữ liệu trên là `[4,5,8,10]`.
+This code can run inside a method with `Arrays` imported. The reference loop uses the **original** element at `original[i]`, avoiding accidentally reading an already-modified element. Expected output here is `[4,5,8,10]`.
 
-Với một toán tử tổng quát khác, oracle phải tuân theo cùng **thứ tự phần tử** và hợp đồng kết hợp. Đối với `double`, so sánh tolerance và xử lý `NaN`/`Infinity` theo quy tắc bài toán; không luôn dùng `Arrays.equals` để bắt buộc exact bitwise giữa parallel và left fold nếu phép tính có sai số làm tròn.
+For another general operator, the oracle must follow the same **element order** and associativity contract. For `double`, compare with a tolerance and handle `NaN`/`Infinity` per problem rules; do not always use `Arrays.equals` to enforce exact bitwise equality between parallel and left fold if rounding occurs.
 
-### 12.3. Kiểm thử khoảng
+### 12.3. Range Testing
 
-Cho `[from,to)`:
+For `[from,to)`:
 
-1. Chụp bản sao dữ liệu trước khi gọi.
-2. So sánh vị trí `i < from` và `i >= to` sau lời gọi: chúng phải giữ nguyên.
-3. Với đoạn không rỗng, vị trí `from` giữ giá trị phần tử gốc.
-4. Với các vị trí sau đó trong đoạn, so sánh với oracle chỉ cộng từ **from** đến **i**.
-5. Kiểm cả trường hợp `from == to`, `to == array.length` và các biên không hợp lệ.
+1. Take a copy of the data before calling.
+2. Check positions `i < from` and `i >= to` after the call: they must remain unchanged.
+3. For a non-empty segment, position `from` keeps its original element value.
+4. For subsequent positions in the segment, compare against an oracle accumulating only from **from** to **i**.
+5. Test `from == to`, `to == array.length`, and invalid bounds.
 
-Đặc biệt, **không yêu cầu prefix đoạn thứ hai chứa tổng đoạn thứ nhất** trừ khi ứng dụng đã tự thiết kế cách nối các tổng đoạn bằng một bước riêng.
+In particular, **do not require the second segment's prefix to include the first segment's sum** unless the application explicitly connects segment totals in a separate step.
 
-### 12.4. Kiểm tính kết hợp của operator
+### 12.4. Testing Operator Associativity
 
-Với toán tử tự xây trên kiểu miền, tạo test đại diện:
+For a custom operator on a domain type, write representative tests:
 
 ~~~java
 int left = Math.max(Math.max(3, 1), 4);
@@ -746,82 +746,82 @@ if (left != right) {
 }
 ~~~
 
-Đây là mảnh code đơn giản. Một test với vài mẫu **không chứng minh tính kết hợp cho mọi input**; phải dựa vào đặc tính toán học/hợp đồng của kiểu và operator. Với operator có trạng thái hoặc giới hạn overflow khác nhau theo cách nhóm, cần phân tích kỹ hơn.
+This is a simple snippet. Testing a few samples **does not prove associativity for all inputs**; rely on mathematical properties and the contract of the type and operator. For operators with state or overflow boundaries that vary by grouping, analyze more carefully.
 
-Đừng dùng phép thử chỉ so total cuối rồi kết luận mọi prefix đều đúng: một toán tử sai có thể cho total cuối trông hợp lý nhưng nhiều tiền tố sai. Test cần kiểm **tất cả vị trí**, kể cả khoảng.
+Do not write tests that check only the final total and conclude all prefixes are right: a buggy operator can yield a plausible final total while corrupting intermediate prefixes. Tests must verify **every position**, including ranges.
 
-## 13. Các lỗi phổ biến và cách tránh
+## 13. Common Mistakes and How to Avoid Them
 
-**Lỗi 1 — Tưởng parallelPrefix là parallelSort.** Prefix tích lũy các phần tử, không sắp xếp chúng. Running max cũng không đồng nghĩa với sort: `[3,3,4,4]` là một dãy prefix max, không phải bản sắp của `[3,1,4,2]`.
+**Mistake 1 — Confusing `parallelPrefix` with `parallelSort`.** Prefix accumulates elements; it does not sort them. Running max is not sorting either: `[3,3,4,4]` is a prefix-max sequence, not a sorted version of `[3,1,4,2]`.
 
-**Lỗi 2 — Dùng phép trừ hoặc chia và kỳ vọng giống vòng lặp.** Chúng không kết hợp; parallel có thể nhóm khác thứ tự dấu ngoặc. Chọn thuật toán tuần tự hoặc thiết kế biểu diễn toán tử khác có tính kết hợp.
+**Mistake 2 — Using subtraction or division and expecting loop equivalence.** They are non-associative; parallel execution may parenthesize differently. Choose a sequential algorithm or design an associative operator representation.
 
-**Lỗi 3 — Yêu cầu toán tử giao hoán.** API chỉ cần kết hợp và không side effect. `String::concat` hợp lệ cho các chuỗi khác null và vẫn giữ thứ tự prefix.
+**Mistake 3 — Requiring the operator to be commutative.** The API only requires associativity and no side effects. `String::concat` is valid for non-null strings and preserves prefix order.
 
-**Lỗi 4 — Viết operator có side effect.** Callback có thể được gọi từ nhiều thread và theo chiến lược không cố định. Không ghi DB, mutate Map/ArrayList dùng chung hoặc đếm số callback làm business logic.
+**Mistake 4 — Writing an operator with side effects.** Callbacks may be invoked from multiple threads under arbitrary strategies. Do not write to a DB, mutate shared `Map`/`ArrayList`, or count callbacks as business logic.
 
-**Lỗi 5 — Quên phương thức sửa mảng tại chỗ.** Không có mảng mới được trả về. Clone/copy trước nếu cần giữ dữ liệu gốc hoặc tránh các caller khác nhìn thấy trạng thái bị đổi.
+**Mistake 5 — Forgetting the method mutates the array in place.** No new array is returned. Clone/copy beforehand if you need to keep original data or prevent callers from seeing mutated state.
 
-**Lỗi 6 — Tưởng prefix là exclusive.** Phần tử đầu là `a[0]`, không phải zero; không có tham số identity trong overload hiện hành.
+**Mistake 6 — Thinking prefixes are exclusive.** The first element is `a[0]`, not zero; there is no identity parameter in current overloads.
 
-**Lỗi 7 — Dùng cận cuối inclusive.** `parallelPrefix(a, 1, 4, op)` chỉ xử lý chỉ số 1,2,3. Không kéo index 4 vào prefix.
+**Mistake 7 — Treating the end bound as inclusive.** `parallelPrefix(a, 1, 4, op)` processes only indices 1, 2, 3. Do not include index 4 in the prefix.
 
-**Lỗi 8 — Ghép prefix hai đoạn mà không mang trạng thái.** Hai lần gọi range độc lập không tạo prefix trên toàn mảng; cần bước gộp riêng nếu muốn tổng lũy kế xuyên đoạn.
+**Mistake 8 — Joining two segment prefixes without carrying state.** Two independent range calls do not create a whole-array prefix; a separate merge step is needed for cumulative totals across segments.
 
-**Lỗi 9 — Dùng int/long cho tổng vượt miền.** Cộng primitive vẫn có thể overflow và wrap. Chuyển sang long trước khi tích lũy nếu đủ miền; dùng BigInteger nếu cần số nguyên chính xác lớn hơn.
+**Mistake 9 — Using `int`/`long` for sums that exceed their range.** Primitive addition can still overflow and wrap. Convert to `long` before accumulating if its range suffices; use `BigInteger` if larger exact integers are needed.
 
-**Lỗi 10 — Tin double cộng song song luôn bitwise giống cộng tuần tự.** Số thực không kết hợp chặt chẽ vì làm tròn; thiết kế dung sai hoặc thuật toán/kiểu số chuyên biệt.
+**Mistake 10 — Assuming parallel `double` addition is always bitwise identical to sequential addition.** Floating-point math is not strictly associative due to rounding; design tolerances or specialized algorithms/numeric types.
 
-**Lỗi 11 — Benchmark nhiều lượt trên cùng mảng.** Sau lượt đầu, dữ liệu đầu vào đã là prefix. Phải reset/copy nguồn trước mỗi lần đo.
+**Mistake 11 — Benchmarking multiple iterations on the same array.** After the first iteration, the input data has already become prefixes. Reset/copy the source before each measurement.
 
-**Lỗi 12 — Dùng parallelPrefix trên object mutable có alias và operator mutate operand.** Làm phá vỡ điều kiện không side effect và có thể tạo race. Ưu tiên giá trị bất biến hoặc tạo kết quả mới mà không sửa đầu vào.
+**Mistake 12 — Using `parallelPrefix` on aliased mutable objects with an operand-mutating operator.** This breaks side-effect-free requirements and can cause races. Prefer immutable values or construct new result objects without modifying inputs.
 
-**Lỗi 13 — Coi “parallel” là chắc chắn nhanh và nhiều thread.** Hiệu năng phụ thuộc kích thước dữ liệu, operator, máy, contention và overhead; không có bảo đảm mọi lần đều chạy song song trên nhiều thread.
+**Mistake 13 — Treating "parallel" as guaranteed fast and multi-threaded.** Performance depends on data size, operator, machine, contention, and overhead; there is no guarantee every call runs across multiple threads.
 
-**Lỗi 14 — Nếu operator lỗi, giả định mảng trở về trạng thái cũ.** Không có rollback transaction trong hợp đồng; phải dùng bản sao khi tính toàn vẹn dữ liệu quan trọng.
+**Mistake 14 — Assuming the array reverts to its old state if the operator throws.** There is no transactional rollback in the contract; use a copy when data integrity is critical.
 
-## 14. Bài tập tự luyện
+## 14. Self-Practice Exercises
 
-1. Cho `int[] a = {3, 2, 4, 1}`. Hãy dự đoán kết quả `Arrays.parallelPrefix(a, Integer::sum)`.
-2. Cho `int[] a = {50, 2, 3, 4, 60}`. Với `Arrays.parallelPrefix(a, 1, 4, Integer::sum)`, các vị trí ngoài đoạn có thay đổi không? Kết quả trong đoạn là gì?
-3. Tại sao `(x,y) -> x-y` không được dùng như một operator prefix song song đúng nghĩa?
-4. `String::concat` có cần giao hoán không? Nó có tính kết hợp không đối với chuỗi khác null?
-5. Phân biệt kết quả của `Arrays.parallelPrefix`, `Arrays.parallelSort` và `Arrays.parallelSetAll`.
-6. Nếu `int[]` gồm hai giá trị `Integer.MAX_VALUE` và `1`, kết quả prefix thứ hai là gì? Làm thế nào để giữ tổng toán học chính xác?
-7. Vì sao `Double::sum` có thể cho kết quả không giống vòng lặp khi dữ liệu lớn và có độ lớn chênh lệch nhiều?
-8. Chương trình cần giữ mảng gốc cho một phần khác sử dụng. Nên làm gì trước khi parallelPrefix?
-9. Nếu đoạn `[4,4)` trên một mảng dài 6 được đưa vào, điều gì xảy ra? Còn `[5,4)`?
-10. Nêu một bộ test kiểm tra đúng **mọi** prefix với operator `Math::max`, không chỉ kết quả cuối.
-11. Vì sao operator có `AtomicInteger.incrementAndGet()` vẫn không nên dùng để đếm “số thao tác nghiệp vụ”?
-12. Khi cần tổng nguyên chính xác vượt giới hạn long, dùng mảng object và operator nào?
+1. Given `int[] a = {3, 2, 4, 1}`, predict the result of `Arrays.parallelPrefix(a, Integer::sum)`.
+2. Given `int[] a = {50, 2, 3, 4, 60}`, with `Arrays.parallelPrefix(a, 1, 4, Integer::sum)`, do positions outside the segment change? What is the result inside the segment?
+3. Why must `(x,y) -> x-y` not be used as a proper parallel prefix operator?
+4. Does `String::concat` need to be commutative? Is it associative for non-null strings?
+5. Distinguish the outputs of `Arrays.parallelPrefix`, `Arrays.parallelSort`, and `Arrays.parallelSetAll`.
+6. If `int[]` contains `Integer.MAX_VALUE` and `1`, what is the second prefix element? How do you preserve the exact mathematical sum?
+7. Why can `Double::sum` produce results differing from a loop when datasets are large and vary widely in magnitude?
+8. A program needs to keep the original array for another component. What should it do before calling `parallelPrefix`?
+9. If range `[4,4)` on a length-6 array is passed, what happens? What about `[5,4)`?
+10. Describe a test suite checking **every** prefix for the `Math::max` operator, not just the final value.
+11. Why should an operator containing `AtomicInteger.incrementAndGet()` still not be used to count "business operations"?
+12. When exact integer sums exceeding `long` limits are needed, which object array and operator should be used?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
 1. `[3, 5, 9, 10]`.
-2. Index 0 và 4 giữ nguyên; kết quả `[50, 2, 5, 9, 60]`.
-3. Vì phép trừ không kết hợp; thay đổi cách nhóm có thể thay kết quả.
-4. Không cần giao hoán; nối chuỗi khác null kết hợp, giữ thứ tự phần tử.
-5. Prefix tính dãy tích lũy; sort sắp thứ tự; setAll tính từng phần tử theo index độc lập.
-6. Tràn thành `Integer.MIN_VALUE`; chuyển sang long trước hoặc dùng BigInteger.
-7. Vì phép cộng double có sai số làm tròn nên không kết hợp nghiêm ngặt.
-8. Sao chép mảng trước, rồi chạy parallelPrefix trên bản sao.
-9. `[4,4)` rỗng và hợp lệ; `[5,4)` có from lớn hơn to, ném `IllegalArgumentException`.
-10. Duyệt từng vị trí trên bản gốc để tính running max, rồi so sánh từng phần tử.
-11. AtomicInteger chỉ giúp đếm an toàn hơn về data race nhưng side effect vẫn không thuộc hợp đồng operator; số lần gọi/timing không được hứa.
-12. `BigInteger[]` và `BigInteger::add`.
+2. Indices 0 and 4 stay unchanged; result `[50, 2, 5, 9, 60]`.
+3. Because subtraction is non-associative; changing grouping can change the result.
+4. It does not need to be commutative; concatenation of non-null strings is associative and preserves element order.
+5. Prefix computes cumulative sequence; sort orders elements; setAll computes each element independently by index.
+6. Overflows to `Integer.MIN_VALUE`; widen to `long` beforehand or use `BigInteger`.
+7. Because `double` addition has rounding error and is therefore not strictly associative.
+8. Copy the array beforehand, then run `parallelPrefix` on the copy.
+9. `[4,4)` is empty and valid; `[5,4)` has `from` greater than `to`, throwing `IllegalArgumentException`.
+10. Loop over each position of the original copy to compute the running max, then compare every element.
+11. `AtomicInteger` only protects the count from data races, yet side effects still violate the operator contract; invocation count and timing are not guaranteed.
+12. `BigInteger[]` and `BigInteger::add`.
 
-## Ghi nhớ
+## Takeaways
 
-- `Arrays.parallelPrefix` **tính tiền tố tích lũy inclusive** và **sửa mảng tại chỗ**.
-- Có overload cho `int[]`, `long[]`, `double[]` và `T[]`; cả toàn mảng lẫn đoạn `[fromIndex, toIndex)`.
-- Đoạn bắt đầu prefix **tại fromIndex**, không nối trạng thái từ phần tử trước đoạn; vị trí ngoài đoạn được bảo toàn.
-- Operator phải **kết hợp và không side effect**. Nó **không bắt buộc giao hoán**; thứ tự phần tử vẫn được giữ trong nghĩa prefix.
-- Số nguyên có thể tràn; `double` không kết hợp nghiêm ngặt do làm tròn; chọn kiểu dữ liệu và chính sách sai số theo nhu cầu nghiệp vụ.
-- Không mặc định chạy nhanh hơn for tuần tự, không dựa vào số thread/callback, không mutate cùng mảng từ nơi khác khi đang tính.
+- `Arrays.parallelPrefix` **computes an inclusive cumulative prefix** and **mutates the array in place**.
+- Overloads exist for `int[]`, `long[]`, `double[]`, and `T[]`; both whole-array and `[fromIndex, toIndex)` range variants.
+- A range starts its prefix **at `fromIndex`**, without carrying state from preceding elements; outside positions are preserved.
+- The operator must be **associative and side-effect-free**. It **does not need to be commutative**; element order is preserved in prefix semantics.
+- Integers can overflow; `double` is not strictly associative due to rounding; choose data types and error policies according to business needs.
+- Do not assume it is faster than a sequential `for` loop, do not rely on thread/callback counts, and do not mutate the same array elsewhere during computation.
 
-### Tài liệu chính thức, API vẫn hiện hành
+### Official Documentation, Current APIs
 
-- [Oracle Java SE 26 — Arrays.parallelPrefix và các overload](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html)
+- [Oracle Java SE 26 — Arrays.parallelPrefix and overloads](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html)
 - [Oracle Java SE 26 — IntBinaryOperator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/IntBinaryOperator.html)
 - [Oracle Java SE 26 — LongBinaryOperator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/LongBinaryOperator.html)
 - [Oracle Java SE 26 — DoubleBinaryOperator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/DoubleBinaryOperator.html)

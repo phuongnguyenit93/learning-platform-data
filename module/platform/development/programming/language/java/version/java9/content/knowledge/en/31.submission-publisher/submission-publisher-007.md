@@ -1,20 +1,20 @@
-# Xử lý ngoại lệ do Subscriber
+# Handling Exceptions Thrown by Subscribers
 
-Trong Flow, Subscriber nhận dữ liệu qua các callback như onSubscribe, onNext, onError và onComplete. Các callback này là điểm giao tiếp giữa Publisher và code xử lý của ứng dụng. Nếu một callback tự ném exception, Publisher không thể xem đó là một tín hiệu lỗi bình thường để tiếp tục luồng.
+In Flow, Subscribers receive data through callbacks such as onSubscribe, onNext, onError, and onComplete. These callbacks are the boundary between the Publisher and application processing code. If a callback throws an exception, the Publisher cannot treat it as a normal error signal and continue the stream.
 
-Hợp đồng Reactive Streams yêu cầu các callback của Subscriber phải trả về bình thường. Khi Subscriber không thể xử lý một phần tử, cách báo hiệu hợp lệ là hủy Subscription bằng cancel và chuyển lỗi sang cơ chế xử lý của ứng dụng. Với SubmissionPublisher của Java 9, một exception thoát khỏi bất kỳ callback Subscriber nào làm hủy subscription tương ứng. Constructor của SubmissionPublisher còn cho phép đăng ký handler riêng cho exception phát sinh trong onNext.
+The Reactive Streams contract requires Subscriber callbacks to return normally. When a Subscriber cannot process an item, the valid way to signal this is to cancel the Subscription with cancel and route the error to the application's error-handling mechanism. With Java 9's SubmissionPublisher, an exception escaping any Subscriber callback cancels the corresponding subscription. SubmissionPublisher's constructor also lets you register a dedicated handler for exceptions thrown in onNext.
 
-## 1. Phân biệt lỗi của Publisher và lỗi trong Subscriber
+## 1. Distinguishing Publisher Errors from Subscriber Errors
 
-Hai tình huống có ý nghĩa khác nhau:
+The two situations have different meanings:
 
-| Tình huống | Ý nghĩa | Cách xử lý |
+| Situation | Meaning | How to Handle |
 |---|---|---|
-| Publisher không thể tiếp tục phát dữ liệu | Lỗi thuộc nguồn phát hoặc pipeline phía Publisher | Publisher gửi onError |
-| Subscriber ném exception trong callback | Consumer vi phạm hợp đồng callback | Subscription của Subscriber bị hủy; runtime hoặc Publisher implementation ghi nhận lỗi |
-| Subscriber chủ động không muốn nhận thêm | Không phải lỗi | Subscriber gọi Subscription.cancel() |
+| Publisher cannot continue emitting data | Error belongs to the emission source or Publisher-side pipeline | Publisher sends onError |
+| Subscriber throws an exception in a callback | Consumer violated the callback contract | Subscriber's subscription is cancelled; runtime or Publisher implementation records the error |
+| Subscriber proactively wants no more items | Not an error | Subscriber calls Subscription.cancel() |
 
-Ví dụ Publisher kết thúc bất thường:
+Example of a Publisher terminating abnormally:
 
 ~~~java
 publisher.closeExceptionally(
@@ -22,33 +22,33 @@ publisher.closeExceptionally(
 );
 ~~~
 
-Subscriber nhận onError vì Publisher thông báo nguồn phát thất bại.
+Subscribers receive onError because the Publisher signals that the emission source failed.
 
-Ngược lại, nếu onNext của Subscriber ném IllegalStateException, đó là lỗi trong code tiêu thụ dữ liệu. Không nên xem việc ném exception như cách yêu cầu Publisher phát onError cho chính Subscriber đó. Subscriber cần tự xử lý lỗi và hủy subscription khi không thể tiếp tục.
+Conversely, if a Subscriber's onNext throws IllegalStateException, that is an error in the data-consumption code. Do not view throwing an exception as a way to ask the Publisher to emit onError back to that same Subscriber. The Subscriber must handle errors itself and cancel the subscription when it cannot continue.
 
-## 2. Quy tắc callback phải trả về bình thường
+## 2. The Rule That Callbacks Must Return Normally
 
-Reactive Streams Specification, quy tắc Subscriber 2.13, yêu cầu onSubscribe, onNext, onError và onComplete phải trả về bình thường. Ngoại lệ duy nhất là tham số null có thể dẫn đến NullPointerException theo hợp đồng. Cách hợp lệ để Subscriber báo rằng nó không thể tiếp tục là hủy Subscription.
+The Reactive Streams Specification, Subscriber rule 2.13, requires onSubscribe, onNext, onError, and onComplete to return normally. The sole exception is that a null argument may result in a NullPointerException per the contract. The valid way for a Subscriber to signal that it cannot continue is to cancel the Subscription.
 
-Nếu callback ném exception:
+If a callback throws an exception:
 
-- Subscription liên quan phải được xem như đã bị hủy.
-- Bên gọi callback phải báo cáo tình trạng lỗi theo cách phù hợp với runtime.
-- Subscriber không được giả định Publisher sẽ tiếp tục gửi dữ liệu.
-- Subscriber không được dùng exception thoát khỏi callback như một cơ chế retry hoặc recovery.
+- The associated Subscription must be considered cancelled.
+- The caller invoking the callback must report the failure in a manner appropriate to the runtime.
+- The Subscriber must not assume the Publisher will continue sending items.
+- The Subscriber must not use exceptions escaping a callback as a retry or recovery mechanism.
 
-Quy tắc này giúp Publisher không phải đoán cách xử lý một Subscriber đã rơi khỏi callback giữa chừng. Subscriber nên giữ lỗi trong phạm vi callback, quyết định có thể phục hồi hay không, rồi kết thúc hoặc tiếp tục theo hợp đồng.
+This rule keeps the Publisher from having to guess how to handle a Subscriber that bailed out mid-callback. The Subscriber should keep errors contained within the callback, decide whether recovery is possible, and then terminate or proceed according to the contract.
 
-## 3. SubmissionPublisher xử lý exception như thế nào?
+## 3. How Does SubmissionPublisher Handle Exceptions?
 
-SubmissionPublisher là implementation Flow.Publisher có sẵn từ Java 9. Theo API documentation:
+SubmissionPublisher is the Flow.Publisher implementation available since Java 9. According to the API documentation:
 
-- Nếu bất kỳ phương thức Subscriber nào ném exception, subscription của Subscriber đó bị hủy.
-- Nếu constructor nhận một handler, handler được gọi trước khi hủy khi exception phát sinh trong onNext.
-- Handler này không được dùng để xử lý exception trong onSubscribe, onError hoặc onComplete. Các exception ở những callback đó không được ghi nhận hoặc xử lý bởi handler này trước khi hủy.
-- Handler không làm cho Subscriber tự động đăng ký lại hoặc tiếp tục nhận dữ liệu.
+- If any Subscriber method throws an exception, that Subscriber's subscription is cancelled.
+- If the constructor received a handler, the handler is invoked before cancellation when an exception arises in onNext.
+- This handler is not used to handle exceptions in onSubscribe, onError, or onComplete. Exceptions in those callbacks are not recorded or handled by this handler prior to cancellation.
+- The handler does not cause the Subscriber to automatically resubscribe or continue receiving items.
 
-Constructor có handler:
+Constructor with handler:
 
 ~~~java
 SubmissionPublisher(
@@ -59,13 +59,13 @@ SubmissionPublisher(
 )
 ~~~
 
-Handler nhận hai tham số: Subscriber gây ra exception và Throwable đã được ném. Đây là nơi phù hợp để ghi log, tăng metric, gắn mã subscriber hoặc gửi cảnh báo. Nên giữ handler ngắn, không thực hiện công việc chặn lâu và tránh để handler tự ném exception.
+The handler receives two arguments: the Subscriber that caused the exception and the Throwable that was thrown. This is the right place to log, increment metrics, tag subscriber IDs, or send alerts. Keep the handler short, avoid long blocking work, and avoid letting the handler throw exceptions itself.
 
-Nếu không cần handler riêng, có thể dùng constructor không có handler. Khi đó SubmissionPublisher vẫn hủy subscription bị lỗi, nhưng ứng dụng không có callback riêng để ghi nhận exception trong onNext.
+If no dedicated handler is needed, you can use the constructor without a handler. In that case SubmissionPublisher still cancels the failing subscription, but the application has no separate callback to record exceptions in onNext.
 
-## 4. Handler chỉ dành cho onNext
+## 4. The Handler Applies Only to onNext
 
-Ví dụ đăng ký handler:
+Example registering a handler:
 
 ~~~java
 SubmissionPublisher<Integer> publisher =
@@ -82,20 +82,20 @@ SubmissionPublisher<Integer> publisher =
         );
 ~~~
 
-Khi onNext ném exception, handler được gọi trước khi subscription bị hủy. Handler có thể ghi nhận:
+When onNext throws an exception, the handler is invoked before the subscription is cancelled. The handler can record:
 
-- Loại exception và stack trace.
-- Subscriber gây ra lỗi.
-- Mã correlation hoặc thông tin nghiệp vụ liên quan.
-- Số lần callback lỗi để theo dõi chất lượng consumer.
+- Exception type and stack trace.
+- The Subscriber that failed.
+- Correlation IDs or related business context.
+- Callback failure counts to track consumer health.
 
-Handler không phải nơi sửa dữ liệu rồi phát lại cho Subscriber. Sau lỗi, subscription đó đã đi vào quá trình hủy. Nếu muốn thử lại dữ liệu, cần thiết kế retry ở tầng nghiệp vụ hoặc tạo một subscription/pipeline mới có chính sách rõ ràng.
+The handler is not a place to repair data and re-emit it to the Subscriber. After the failure, that subscription is already entering cancellation. If you want to retry data, design retries at the business layer or create a new subscription/pipeline with an explicit policy.
 
-Handler không áp dụng cho exception trong onSubscribe, onError hoặc onComplete. Đừng dựa vào constructor handler như một bộ bắt lỗi tổng quát cho mọi callback.
+The handler does not apply to exceptions in onSubscribe, onError, or onComplete. Do not rely on the constructor handler as a catch-all error handler for every callback.
 
-## 5. Xử lý lỗi ngay trong Subscriber
+## 5. Handling Errors Directly Inside the Subscriber
 
-Nếu lỗi có thể được xử lý tại chỗ, hãy bắt nó trong callback. Khi xử lý không thể tiếp tục, hủy subscription và chuyển lỗi sang cơ chế của ứng dụng:
+If an error can be handled locally, catch it inside the callback. When processing cannot continue, cancel the subscription and hand the error off to the application's mechanism:
 
 ~~~java
 final class ProcessingSubscriber implements Flow.Subscriber<Event> {
@@ -130,52 +130,52 @@ final class ProcessingSubscriber implements Flow.Subscriber<Event> {
 }
 ~~~
 
-Trong ví dụ, Subscriber chỉ request thêm một phần tử sau khi xử lý thành công phần tử hiện tại. Nếu xử lý thất bại, nó cancel và báo lỗi ra ngoài. Cách này giữ lỗi trong phạm vi ứng dụng và tránh để exception thoát khỏi callback.
+In this example, the Subscriber requests one more item only after successfully processing the current item. If processing fails, it cancels and reports the error outward. This keeps the error within application scope and prevents exceptions from escaping the callback.
 
-Nếu lỗi là lỗi có thể phục hồi, hãy định nghĩa chính sách cụ thể: bỏ qua item, đưa item vào dead-letter queue, retry có giới hạn hoặc dừng subscription. Không tự động request thêm khi trạng thái xử lý trước đó chưa rõ ràng.
+If the error is recoverable, define an explicit policy: skip the item, send the item to a dead-letter queue, perform bounded retries, or stop the subscription. Do not automatically request more items while the previous item's processing state is unclear.
 
-## 6. Xử lý từng callback đúng cách
+## 6. Handling Each Callback Properly
 
 **onSubscribe**
 
-Lưu Subscription và thiết lập demand. Nếu khởi tạo tài nguyên hoặc cấu hình consumer có thể lỗi, hãy bắt exception, cancel subscription và báo lỗi ra tầng ứng dụng. Không để exception khởi tạo thoát khỏi onSubscribe.
+Store the Subscription and establish demand. If resource initialization or consumer setup can fail, catch the exception, cancel the subscription, and report the error to the application layer. Do not let initialization exceptions escape onSubscribe.
 
 **onNext**
 
-Đây là callback xử lý từng item và là nơi SubmissionPublisher có thể gọi handler đã đăng ký. Bắt các exception dự kiến quanh phần xử lý nghiệp vụ. Nếu không thể tiếp tục, cancel subscription; không tiếp tục request như thể item đã được xử lý thành công.
+This callback processes each item and is where SubmissionPublisher can invoke the registered handler. Catch expected exceptions around business processing. If unable to continue, cancel the subscription; do not keep requesting as though the item succeeded.
 
 **onError**
 
-Đây là tín hiệu terminal do Publisher gửi. Ghi nhận lỗi, hoàn tất cleanup và thông báo tầng gọi. Exception ném ra từ onError không được handler onNext của SubmissionPublisher xử lý. Không dùng onError để request thêm dữ liệu hoặc tiếp tục subscription đã kết thúc.
+This is a terminal signal sent by the Publisher. Record the error, finish cleanup, and notify the calling layer. Exceptions thrown from onError are not handled by SubmissionPublisher's onNext handler. Do not use onError to request more data or continue an already terminated subscription.
 
 **onComplete**
 
-Đây là tín hiệu kết thúc bình thường. Hoàn tất tài nguyên và trạng thái nghiệp vụ. Exception ném ra từ onComplete cũng không được handler onNext xử lý. Vì đây là callback terminal, hãy bắt lỗi cleanup bên trong callback nếu cần báo cáo mà không để exception thoát ra.
+This is the normal completion signal. Finalize resources and business state. Exceptions thrown from onComplete are also not handled by the onNext handler. Because this is a terminal callback, catch cleanup errors inside the callback if reporting is needed without letting exceptions escape.
 
-## 7. Một Subscriber lỗi không nhất thiết làm hỏng các Subscriber khác
+## 7. One Failing Subscriber Does Not Necessarily Break Other Subscribers
 
-SubmissionPublisher quản lý subscription riêng cho từng Subscriber. Nếu một Subscriber ném exception trong callback, subscription của Subscriber đó bị hủy. Các Subscriber khác vẫn có thể tiếp tục nhận item nếu Publisher và executor còn hoạt động bình thường.
+SubmissionPublisher manages a separate subscription for each Subscriber. If one Subscriber throws an exception in a callback, that Subscriber's subscription is cancelled. Other Subscribers can continue receiving items if the Publisher and executor remain healthy.
 
-Điều này hữu ích khi cùng một Publisher phục vụ nhiều consumer độc lập. Một consumer lỗi không nên khiến toàn bộ hệ thống dừng theo mặc định. Tuy nhiên, lỗi ở executor, drop handler hoặc chính Publisher có thể ảnh hưởng việc phát dữ liệu; cần phân biệt chúng với lỗi callback của một Subscriber.
+This is useful when one Publisher serves multiple independent consumers. One failing consumer should not bring down the entire system by default. However, failures in the executor, drop handler, or the Publisher itself can affect emission; distinguish those from a single Subscriber's callback failure.
 
-Không nên dùng một Subscriber instance để đăng ký nhiều lần nhằm thay thế subscription đã hủy. Tạo instance mới và xác định rõ điểm tiếp tục dữ liệu nếu nghiệp vụ cần khôi phục.
+Do not reuse the same Subscriber instance to subscribe multiple times to replace a cancelled subscription. Create a new instance and clearly define the resumption point if business logic requires recovery.
 
-## 8. Kiểm thử exception của Subscriber
+## 8. Testing Subscriber Exceptions
 
-Một bài kiểm thử tốt nên xác nhận các điều kiện:
+A good test should verify these conditions:
 
-- Handler được gọi khi onNext ném exception.
-- Subscription của Subscriber lỗi bị hủy.
-- Handler không được gọi cho exception trong onComplete, onError hoặc onSubscribe.
-- Subscriber khỏe khác vẫn nhận được các item tiếp theo.
-- Exception và Subscriber được handler nhận diện đúng.
-- Test chờ callback bằng CountDownLatch hoặc Future, không dùng Thread.sleep để đoán thời điểm.
+- The handler is invoked when onNext throws an exception.
+- The failing Subscriber's subscription is cancelled.
+- The handler is not invoked for exceptions in onComplete, onError, or onSubscribe.
+- Another healthy Subscriber still receives subsequent items.
+- The exception and Subscriber are accurately identified by the handler.
+- The test awaits callbacks using CountDownLatch or Future rather than Thread.sleep to guess timing.
 
-Khi kiểm thử bất đồng bộ, nên dùng executor riêng và latch để đồng bộ. Tránh dựa vào việc callback chạy ngay trên thread gọi submit; SubmissionPublisher được thiết kế để phân phối bất đồng bộ.
+In asynchronous tests, use a dedicated executor and latches for synchronization. Avoid relying on callbacks running synchronously on the thread calling submit; SubmissionPublisher is designed for asynchronous delivery.
 
-## 9. Ví dụ chạy được với Java 17+
+## 9. Runnable Example with Java 17+
 
-Tạo file **SubscriberExceptionDemo.java**:
+Create file **SubscriberExceptionDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -323,14 +323,14 @@ public class SubscriberExceptionDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac SubscriberExceptionDemo.java
 java SubscriberExceptionDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 onNext handler: IllegalStateException
@@ -340,50 +340,50 @@ onNext handler calls: 1
 onComplete handler calls: 0
 ~~~
 
-Giải thích:
+Explanation:
 
-- BrokenSubscriber ném IllegalStateException trong onNext.
-- Handler của SubmissionPublisher nhận exception trước khi subscription bị hủy.
-- isSubscribed trả về false cho Subscriber lỗi.
-- HealthySubscriber vẫn nhận cả hai item và hoàn tất bình thường.
-- Subscriber ném exception trong onComplete, nhưng handler dành cho onNext không được gọi.
+- BrokenSubscriber throws IllegalStateException in onNext.
+- SubmissionPublisher's handler receives the exception before the subscription is cancelled.
+- isSubscribed returns false for the failing Subscriber.
+- HealthySubscriber still receives both items and completes normally.
+- The Subscriber throws an exception in onComplete, but the handler intended for onNext is not invoked.
 
-Ví dụ dùng CountDownLatch để đợi callback bất đồng bộ và dùng executor riêng theo đúng mô hình SubmissionPublisher. Nó không dựa vào Thread.sleep hoặc thứ tự thực thi ngẫu nhiên.
+The example uses CountDownLatch to wait for asynchronous callbacks and a dedicated executor in line with SubmissionPublisher's model. It does not rely on Thread.sleep or accidental execution order.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-**Ném exception ra khỏi onNext để yêu cầu onError:** đây là vi phạm hợp đồng callback. Hãy bắt lỗi, cancel và báo lỗi qua cơ chế ứng dụng.
+**Throwing exceptions out of onNext to request onError:** this violates the callback contract. Catch the error, cancel, and report via an application mechanism.
 
-**Cho rằng handler xử lý mọi callback:** handler constructor của SubmissionPublisher chỉ áp dụng cho exception trong onNext.
+**Assuming the handler covers all callbacks:** SubmissionPublisher's constructor handler applies only to exceptions in onNext.
 
-**Cho rằng handler có thể phục hồi subscription:** handler được gọi trước khi hủy; nó không làm subscription hoạt động trở lại.
+**Assuming the handler can revive the subscription:** the handler is invoked prior to cancellation; it does not make the subscription active again.
 
-**Không cancel khi Subscriber không thể tiếp tục:** nếu không còn xử lý dữ liệu, phải hủy subscription thay vì bỏ qua hoặc tiếp tục request.
+**Failing to cancel when the Subscriber cannot continue:** if it can no longer process data, it must cancel the subscription rather than ignoring items or continuing to request.
 
-**Để exception cleanup thoát khỏi onComplete/onError:** các callback terminal cũng phải trả về bình thường; bắt và báo cáo lỗi cleanup bên trong.
+**Letting cleanup exceptions escape onComplete/onError:** terminal callbacks must also return normally; catch and report cleanup failures internally.
 
-**Nhầm lỗi Publisher với lỗi Subscriber:** closeExceptionally báo lỗi nguồn phát; exception trong callback là lỗi consumer.
+**Confusing Publisher errors with Subscriber errors:** closeExceptionally reports an emission-source error; callback exceptions are consumer errors.
 
-**Dùng một Subscriber đã lỗi để subscribe lại:** tạo Subscriber mới và xác định rõ chính sách tiếp tục dữ liệu.
+**Resubscribing with a failed Subscriber instance:** create a new Subscriber and clearly define the data-resumption policy.
 
-**Bỏ qua log/metric của callback exception:** nếu không ghi nhận, lỗi consumer có thể âm thầm làm mất một subscription.
+**Omitting logs/metrics for callback exceptions:** without recording them, consumer errors can silently drop a subscription.
 
 ## 11. Checklist
 
-- Giữ onSubscribe, onNext, onError và onComplete không ném exception ra ngoài.
-- Bắt lỗi xử lý dự kiến ngay trong callback.
-- Khi không thể tiếp tục, gọi Subscription.cancel().
-- Dùng handler constructor của SubmissionPublisher để quan sát exception trong onNext.
-- Không trông đợi handler xử lý onSubscribe, onError hoặc onComplete.
-- Không xem handler là cơ chế retry hoặc phục hồi subscription.
-- Phân biệt lỗi Publisher với lỗi Subscriber.
-- Kiểm tra subscription lỗi đã bị hủy và Subscriber khác vẫn hoạt động.
-- Dùng latch hoặc future để đồng bộ bài kiểm thử bất đồng bộ.
-- Ghi log và metric đủ để truy vết Subscriber gây lỗi.
+- Keep onSubscribe, onNext, onError, and onComplete from throwing exceptions outward.
+- Catch expected processing errors directly inside callbacks.
+- When unable to continue, call Subscription.cancel().
+- Use SubmissionPublisher's constructor handler to observe exceptions in onNext.
+- Do not expect the handler to handle onSubscribe, onError, or onComplete.
+- Do not treat the handler as a retry or subscription-recovery mechanism.
+- Distinguish Publisher errors from Subscriber errors.
+- Verify that a failing subscription is cancelled and other Subscribers remain active.
+- Use latches or futures to synchronize asynchronous tests.
+- Log and record sufficient metrics to trace failing Subscribers.
 
-Hợp đồng Flow yêu cầu callback của Subscriber trả về bình thường. Với SubmissionPublisher, exception trong callback làm hủy subscription tương ứng; handler tùy chọn chỉ cung cấp điểm quan sát exception trong onNext. Thiết kế Subscriber tự bắt lỗi, cancel khi cần và báo cáo qua tầng ứng dụng giúp pipeline giữ đúng giao thức và cô lập consumer lỗi.
+The Flow contract requires Subscriber callbacks to return normally. With SubmissionPublisher, an exception in a callback cancels the corresponding subscription; the optional handler only provides an observation point for exceptions in onNext. Designing Subscribers to catch errors themselves, cancel when necessary, and report through the application layer keeps pipelines protocol-compliant and isolates failing consumers.
 
-## Tài liệu tham khảo
+## References
 
 - Java SE API: SubmissionPublisher — https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/SubmissionPublisher.html
 - Reactive Streams Specification — https://github.com/reactive-streams/reactive-streams-jvm

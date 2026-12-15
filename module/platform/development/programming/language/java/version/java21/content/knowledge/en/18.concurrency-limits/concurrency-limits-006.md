@@ -1,46 +1,46 @@
-# Giới hạn hàng đợi, bộ nhớ và số request đang chờ
+# Limiting Queues, Memory, and Pending Requests
 
-Một ứng dụng Java có thể tạo rất nhiều thread hoặc virtual thread, nhưng điều đó không làm cho CPU, heap, connection pool, dịch vụ từ xa hay băng thông có khả năng xử lý vô hạn. Khi tốc độ request đến cao hơn tốc độ xử lý, công việc tích tụ trong hàng đợi, giữ lại request body và các object liên quan, làm tăng độ trễ và cuối cùng có thể gây cạn bộ nhớ.
+A Java application can create very many threads or virtual threads, but that does not give the CPU, heap, connection pools, remote services, or network bandwidth infinite capacity. When request arrival rate exceeds processing rate, work accumulates in queues, retaining request bodies and associated objects, driving up latency, and eventually risking memory exhaustion.
 
-Giới hạn đồng thời cần được thiết kế ở nhiều lớp: số request được chấp nhận, số tác vụ đang chạy, kích thước hàng đợi, dung lượng dữ liệu mỗi request và số lần gọi tới tài nguyên hữu hạn. Bài này trình bày cách đặt các giới hạn đó trong ứng dụng Java 21, gồm cả ứng dụng dùng platform thread và virtual thread.
+Concurrency limits must be designed across multiple layers: accepted requests, running tasks, queue sizes, per-request data volume, and concurrent calls to finite resources. This article presents how to apply those limits in Java 21 applications, covering both platform-thread and virtual-thread applications.
 
-## 1. Vì sao cần giới hạn concurrency?
+## 1. Why are concurrency limits necessary?
 
-Giả sử một dịch vụ nhận 500 request mỗi giây nhưng chỉ xử lý hoàn tất được 300 request mỗi giây trong thời gian tải cao. Nếu vẫn nhận tất cả request mà không giới hạn, số request đang chờ sẽ tăng theo thời gian. Mỗi request có thể giữ lại:
+Suppose a service receives 500 requests per second but only completes 300 requests per second under peak load. If it keeps accepting all requests without limits, pending requests grow over time. Each request can retain:
 
-- Request object, header, context xác thực và thông tin tracing.
-- Body đã đọc vào heap hoặc buffer trực tiếp.
-- Task, lambda, `Future` và dữ liệu được capture trong closure.
-- Bộ nhớ tạm, response buffer và tài nguyên đã cấp phát trước khi xử lý.
-- Một slot trong connection pool hoặc một thread đang chờ tài nguyên khác.
+- The request object, headers, authentication context, and tracing metadata.
+- Bodies already read into the heap or direct buffers.
+- Tasks, lambdas, `Future` instances, and data captured in closures.
+- Scratch memory, response buffers, and resources allocated before execution.
+- A slot in a connection pool or a thread waiting on another resource.
 
-Hàng đợi không giới hạn có thể biến một đợt tăng tải tạm thời thành tình trạng quá tải kéo dài. Khi heap tăng, garbage collection chạy thường xuyên hơn; latency tăng khiến request tồn tại lâu hơn; request mới lại tiếp tục được nhận. Đây là vòng lặp làm hệ thống suy giảm nhanh.
+An unbounded queue can turn a brief traffic spike into prolonged overload. As heap usage grows, garbage collection runs more frequently; rising latency keeps requests alive longer; meanwhile new requests keep arriving. This feedback loop degrades the system rapidly.
 
-Mục tiêu của giới hạn concurrency là giữ lượng công việc đang tồn tại trong một phạm vi mà hệ thống có thể xử lý, đồng thời phản hồi sớm khi không còn khả năng nhận thêm việc.
+The goal of concurrency limits is to keep in-flight and pending work within a range the system can handle, while responding early when no more capacity remains.
 
-## 2. Phân biệt các loại giới hạn
+## 2. Distinguishing types of limits
 
-Không nên dùng một con số duy nhất để đại diện cho mọi giới hạn. Mỗi giới hạn bảo vệ một loại tài nguyên khác nhau:
+Do not use a single number to represent every limit. Each limit protects a different kind of resource:
 
-| Giới hạn | Đang giới hạn điều gì? | Cơ chế thường dùng |
+| Limit | What is being bounded? | Common mechanism |
 |---|---|---|
-| Số request đang được chấp nhận (in-flight) | Tổng request đã nhận nhưng chưa hoàn tất | Semaphore, admission control tại ingress/server |
-| Số task đang chạy | Số worker xử lý cùng lúc | `ThreadPoolExecutor` với core/max pool size |
-| Số task đang chờ | Công việc đã nhận nhưng chưa có worker xử lý | Bounded `BlockingQueue` |
-| Số thao tác tới dependency | Tải đồng thời lên database, API hoặc dịch vụ khác | Semaphore, connection pool có giới hạn |
-| Tốc độ request | Số request trong một đơn vị thời gian | Rate limiter hoặc quota |
-| Kích thước dữ liệu | Bộ nhớ tối đa cho body, file, message hoặc response | Giới hạn payload, streaming, bounded buffer |
-| Thời gian chờ | Thời gian request được phép nằm trong queue hoặc chờ dependency | Deadline, timeout và cancellation |
+| Accepted (in-flight) requests | Total accepted requests not yet completed | Semaphore, admission control at ingress/server |
+| Running tasks | Workers executing simultaneously | `ThreadPoolExecutor` with core/max pool size |
+| Queued tasks | Accepted work not yet picked up by a worker | Bounded `BlockingQueue` |
+| Dependency operations | Concurrent load on databases, APIs, or other services | Semaphore, bounded connection pool |
+| Request rate | Requests per unit of time | Rate limiter or quota |
+| Data size | Maximum memory for bodies, files, messages, or responses | Payload caps, streaming, bounded buffers |
+| Wait time | Time a request may stay in a queue or wait on a dependency | Deadlines, timeouts, and cancellation |
 
-Giới hạn số request đồng thời khác giới hạn tốc độ request. Rate limit có thể cho phép 100 request mỗi giây nhưng không ngăn 100 request đó cùng lúc bị treo trong một dịch vụ chậm. Ngược lại, semaphore giới hạn 20 request đang xử lý nhưng có thể vẫn cho phép tổng cộng hàng nghìn request đến trong một phút nếu mỗi request hoàn tất nhanh.
+Limiting concurrent requests differs from limiting request rate. A rate limit might permit 100 requests per second yet fail to prevent all 100 from piling up inside a slow service simultaneously. Conversely, a semaphore capping active requests at 20 can still allow thousands of requests per minute if each finishes quickly.
 
-Một hệ thống thường cần kết hợp cả hai: rate limit để kiểm soát lưu lượng đến và concurrency limit để bảo vệ tài nguyên đang được sử dụng.
+A system typically needs both: a rate limit to control incoming traffic and a concurrency limit to protect resources in active use.
 
-## 3. Dùng bounded queue thay cho hàng đợi không giới hạn
+## 3. Using bounded queues instead of unbounded queues
 
-`ThreadPoolExecutor` cho phép cấu hình số worker và một `BlockingQueue` chứa task đang chờ. Khi dùng queue có giới hạn, hệ thống có một điểm rõ ràng để từ chối công việc mới khi đã đạt dung lượng.
+`ThreadPoolExecutor` lets you configure worker counts and a `BlockingQueue` holding waiting tasks. Using a bounded queue gives the system a clear point to reject new work once capacity is reached.
 
-Ví dụ tạo pool có tối đa 8 worker và hàng đợi tối đa 200 task:
+Example creating a pool with up to 8 workers and a queue of at most 200 tasks:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -57,68 +57,68 @@ ThreadPoolExecutor executor = new ThreadPoolExecutor(
 );
 ```
 
-Các tham số chính:
+Key parameters:
 
-- `corePoolSize = 4`: số worker cốt lõi.
-- `maximumPoolSize = 8`: số worker tối đa khi queue đầy và cần mở rộng pool.
-- `keepAliveTime = 30 seconds`: thời gian worker vượt mức core có thể chờ task mới trước khi được thu hồi.
-- `ArrayBlockingQueue<>(200)`: tối đa 200 task chờ.
-- `AbortPolicy`: từ chối task mới bằng `RejectedExecutionException` khi executor không thể nhận thêm.
+- `corePoolSize = 4`: core worker count.
+- `maximumPoolSize = 8`: maximum workers when the queue is full and the pool needs to expand.
+- `keepAliveTime = 30 seconds`: how long excess workers above core wait for new tasks before being reclaimed.
+- `ArrayBlockingQueue<>(200)`: at most 200 waiting tasks.
+- `AbortPolicy`: rejects new tasks with `RejectedExecutionException` when the executor cannot accept more.
 
-Với `ThreadPoolExecutor`, khi task được submit, executor thường tạo worker đến mức core trước. Sau đó, nó ưu tiên đưa task vào queue. Chỉ khi queue đầy mới tạo thêm worker cho tới `maximumPoolSize`. Nếu cả queue và pool đều đạt giới hạn, rejection policy được áp dụng.
+With `ThreadPoolExecutor`, as tasks are submitted, the executor normally creates workers up to core size first. After that, it prefers placing tasks into the queue. Only when the queue is full does it create extra workers up to `maximumPoolSize`. If both queue and pool reach their limits, the rejection policy takes effect.
 
-Một số queue thường dùng:
+Common queue choices:
 
-- `ArrayBlockingQueue<>(capacity)`: queue bounded với dung lượng cố định; phù hợp khi muốn capacity rõ ràng.
-- `LinkedBlockingQueue<>(capacity)`: queue linked có giới hạn nếu truyền capacity; constructor không truyền capacity dùng giới hạn rất lớn (`Integer.MAX_VALUE`) và thực tế thường được xem là unbounded.
-- `SynchronousQueue`: không lưu phần tử; mỗi lần handoff cần có consumer nhận trực tiếp. Nó phù hợp với một số mô hình direct handoff, nhưng không tạo hàng đợi chờ.
+- `ArrayBlockingQueue<>(capacity)`: bounded array-backed queue with fixed capacity; suitable when you want an explicit bound.
+- `LinkedBlockingQueue<>(capacity)`: linked queue bounded when capacity is passed; the no-arg constructor uses a very large bound (`Integer.MAX_VALUE`) and is effectively treated as unbounded in practice.
+- `SynchronousQueue`: stores no elements; each handoff requires a consumer ready to receive directly. It fits certain direct-handoff models, but provides no waiting queue.
 
-Ở tầng `BlockingQueue`, `offer()` trả `false` nếu không thể thêm ngay, `put()` chờ cho đến khi có chỗ và `add()` ném exception nếu không thêm được. Chọn thao tác chờ chỉ khi producer được giới hạn và có timeout/cancellation; nếu nhiều request thread cùng `put()` vô thời hạn, hàng đợi đã bị chuyển thành một tập thread đang chờ và vẫn giữ bộ nhớ.
+At the `BlockingQueue` level, `offer()` returns `false` if unable to insert immediately, `put()` waits until space opens, and `add()` throws an exception if insertion fails. Choose blocking insertion only when producers are bounded and timeouts/cancellation exist; if many request threads call `put()` indefinitely, the queue has simply moved into a set of blocked threads still holding memory.
 
-### Xử lý khi queue đầy
+### Handling a full queue
 
-Với `AbortPolicy`, caller có thể chuyển việc từ chối thành phản hồi quá tải ở tầng HTTP hoặc messaging:
+With `AbortPolicy`, callers can translate rejections into overload responses at the HTTP or messaging layer:
 
 ```java
 try {
     executor.execute(() -> processRequest(request));
 } catch (java.util.concurrent.RejectedExecutionException e) {
-    // Ví dụ ở tầng HTTP: trả 503 Service Unavailable.
+    // Example at HTTP layer: return 503 Service Unavailable.
     rejectAsOverloaded(request);
 }
 ```
 
-Không bắt `RejectedExecutionException` rồi âm thầm bỏ qua. Caller cần biết task chưa được nhận để phản hồi, ghi nhận hoặc thử lại theo chính sách có giới hạn.
+Do not catch `RejectedExecutionException` and silently ignore it. The caller needs to know the task was not accepted so it can respond, record metrics, or retry under a bounded policy.
 
-### Các rejection policy thường gặp
+### Common rejection policies
 
-| Policy | Hành vi | Khi nào cân nhắc |
+| Policy | Behavior | When to consider |
 |---|---|---|
-| `AbortPolicy` | Ném `RejectedExecutionException` | Muốn caller chủ động từ chối hoặc xử lý quá tải |
-| `CallerRunsPolicy` | Chạy task trên thread gọi `execute`, nếu executor chưa shutdown | Tạo backpressure cho producer đơn giản; cần bảo đảm thread gọi có thể thực thi task |
-| `DiscardPolicy` | Bỏ task mới mà không báo lỗi | Chỉ phù hợp khi bỏ task là hành vi được nghiệp vụ cho phép và có cơ chế quan sát riêng |
-| `DiscardOldestPolicy` | Bỏ task đầu queue rồi thử submit task mới | Rất thận trọng; có thể loại bỏ công việc cũ đang chờ và gây mất thứ tự/nghiệp vụ |
+| `AbortPolicy` | Throws `RejectedExecutionException` | When callers should actively reject or handle overload |
+| `CallerRunsPolicy` | Runs the task on the thread calling `execute`, if the executor is not shut down | Provides simple producer backpressure; ensure the calling thread can safely run the task |
+| `DiscardPolicy` | Drops the new task without reporting an error | Only suitable when dropping tasks is acceptable to business logic and separately observed |
+| `DiscardOldestPolicy` | Drops the head of the queue and retries submitting the new task | Use cautiously; can discard older waiting work and disrupt ordering/business rules |
 
-`CallerRunsPolicy` có thể làm chậm producer vì chính thread submit phải thực hiện task. Đây là một dạng backpressure, nhưng không phù hợp nếu thread gọi là event loop, request dispatcher hoặc thread cần phản hồi nhanh. Với hệ thống HTTP, thường dễ kiểm soát hơn khi dùng `AbortPolicy` rồi trả mã quá tải rõ ràng.
+`CallerRunsPolicy` can slow down producers because the submitting thread itself executes the task. That is a form of backpressure, but unsuitable if the calling thread is an event loop, request dispatcher, or thread needing fast response. For HTTP systems, `AbortPolicy` followed by explicit overload status codes is usually easier to control.
 
-## 4. Cẩn thận với các factory executor có queue không giới hạn
+## 4. Watch out for executor factories with unbounded queues
 
-Một số factory tiện lợi của `Executors` có hành vi cần được hiểu trước khi dùng dưới tải không kiểm soát:
+Several convenient `Executors` factories have behaviors that must be understood before using under uncontrolled load:
 
-| Factory | Đặc điểm | Rủi ro khi tải tăng |
+| Factory | Characteristics | Risk as load grows |
 |---|---|---|
-| `newFixedThreadPool(n)` | Số worker cố định, dùng shared unbounded queue | Task chờ có thể tích tụ và giữ bộ nhớ không giới hạn |
-| `newSingleThreadExecutor()` | Một worker tuần tự, queue không giới hạn | Một task chậm làm toàn bộ task sau tích tụ |
-| `newCachedThreadPool()` | Có thể tạo thêm platform thread khi không có worker rảnh, dùng direct handoff | Có thể tăng số platform thread rất lớn khi tải tăng |
-| `newVirtualThreadPerTaskExecutor()` | Tạo một virtual thread cho mỗi task | Chi phí thread thấp hơn nhưng số task và dữ liệu đang giữ vẫn có thể tăng không giới hạn |
+| `newFixedThreadPool(n)` | Fixed worker count, uses a shared unbounded queue | Waiting tasks can accumulate and retain unbounded memory |
+| `newSingleThreadExecutor()` | Single sequential worker, unbounded queue | One slow task backs up all subsequent tasks |
+| `newCachedThreadPool()` | Can create new platform threads when no worker is idle, direct handoff | Platform thread count can grow very large under load |
+| `newVirtualThreadPerTaskExecutor()` | Creates one virtual thread per task | Lower thread cost, but held tasks and retained data can still grow unboundedly |
 
-`newFixedThreadPool` không tự tạo backpressure chỉ vì số worker đã cố định; queue mặc định của nó không giới hạn dung lượng. Nếu cần giới hạn queue, hãy cấu hình `ThreadPoolExecutor` trực tiếp hoặc dùng một cơ chế admission control tương đương.
+`newFixedThreadPool` does not automatically create backpressure just because worker count is fixed; its default queue has unbounded capacity. If you need a bounded queue, configure `ThreadPoolExecutor` directly or apply an equivalent admission control mechanism.
 
-`newVirtualThreadPerTaskExecutor()` cũng không phải bộ giới hạn request. Virtual thread giúp giảm chi phí chờ, nhưng mỗi task vẫn giữ request, context, buffer và có thể giữ tài nguyên bên ngoài. Giới hạn số request được nhận và số thao tác tới dependency vẫn cần thiết.
+`newVirtualThreadPerTaskExecutor()` is not a request limiter either. Virtual threads reduce the cost of waiting, yet each task still holds its request, context, buffers, and possibly external resources. Limits on accepted requests and dependency calls remain necessary.
 
-## 5. Giới hạn số request đang xử lý bằng Semaphore
+## 5. Limiting active requests with Semaphore
 
-`Semaphore` có thể giới hạn số tác vụ cùng lúc đi vào một đoạn xử lý. Ví dụ, chỉ cho phép tối đa 40 request cùng thực hiện một công việc tốn nhiều tài nguyên:
+`Semaphore` can cap the number of tasks concurrently entering a processing section. For instance, allowing at most 40 requests to execute a resource-intensive job simultaneously:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -128,7 +128,7 @@ final class RequestAdmission {
 
     boolean tryProcess(Request request) {
         if (!permits.tryAcquire()) {
-            return false; // Không còn slot, caller có thể trả 503.
+            return false; // No slots left; caller can return 503.
         }
 
         try {
@@ -140,18 +140,18 @@ final class RequestAdmission {
     }
 
     private void process(Request request) {
-        // Xử lý request.
+        // Process request.
     }
 }
 ```
 
-`tryAcquire()` không chờ permit. Khi không còn slot, caller có thể từ chối ngay thay vì tạo thêm một hàng đợi thread đang chờ semaphore. `release()` phải nằm trong `finally` để không làm mất permit nếu xử lý ném exception.
+`tryAcquire()` does not wait for a permit. When slots are full, callers can reject immediately instead of building another queue of threads waiting on the semaphore. `release()` must sit in `finally` so permits are not lost if processing throws an exception.
 
-Nếu muốn chờ một khoảng thời gian ngắn, có thể dùng `tryAcquire(timeout, unit)`. Tuy nhiên, các caller đang chờ permit cũng tiêu tốn thread, request context và bộ nhớ. Chỉ dùng kiểu chờ này khi tầng trước đã có giới hạn số caller và timeout nằm trong deadline tổng của request.
+If a short wait is desired, `tryAcquire(timeout, unit)` can be used. However, callers waiting on a permit still consume threads, request contexts, and memory. Use bounded waiting only when upstream layers already cap caller counts and the timeout fits within the overall request deadline.
 
-### Giới hạn riêng cho từng dependency
+### Separate limits per dependency
 
-Một request có thể gọi nhiều dịch vụ. Không nên dùng chung một semaphore cho tất cả nếu mỗi dependency có dung lượng khác nhau:
+One request may call multiple services. Do not share one semaphore across all of them if each dependency has different capacity:
 
 ```java
 private final Semaphore databaseSlots = new Semaphore(30);
@@ -159,17 +159,17 @@ private final Semaphore paymentApiSlots = new Semaphore(10);
 private final Semaphore searchApiSlots = new Semaphore(50);
 ```
 
-Mỗi semaphore bảo vệ một tài nguyên riêng. Khi gọi dependency, lấy permit trước khi bắt đầu thao tác và nhả permit trong `finally` sau khi thao tác kết thúc. Nếu permit không có sẵn, từ chối, trì hoãn có giới hạn hoặc dùng fallback theo hợp đồng nghiệp vụ.
+Each semaphore protects a distinct resource. When calling a dependency, acquire a permit before starting the operation and release it in `finally` afterward. If no permit is available, reject, defer with a bound, or fall back per business rules.
 
-Không giữ permit lâu hơn thời gian thực sự sử dụng tài nguyên. Ví dụ, nếu semaphore chỉ nhằm giới hạn database query, hãy nhả permit ngay sau khi query và đọc dữ liệu xong; không giữ nó trong lúc thực hiện xử lý CPU không liên quan.
+Do not hold a permit longer than the resource is actually in use. For example, if a semaphore only guards database queries, release it right after querying and reading results; do not hold it during unrelated CPU processing.
 
-Semaphore trong ví dụ là giới hạn bên trong một JVM. Nếu dịch vụ chạy trên 5 instance và mỗi instance có 30 permit, tổng số thao tác có thể đồng thời lên tới 150. Nếu dependency cần một giới hạn toàn cụm, phải phối hợp ở tầng dùng chung như gateway, distributed limiter hoặc chính connection pool/dịch vụ đích; không cộng nhầm giới hạn local thành giới hạn toàn hệ thống.
+Semaphores in these examples are limits within a single JVM. If the service runs across 5 instances and each has 30 permits, total concurrent operations can reach 150. If a dependency requires a cluster-wide limit, coordinate at a shared layer such as a gateway, distributed limiter, or the connection pool/target service itself; never mistake local limits for system-wide limits.
 
-## 6. Kết hợp virtual thread với giới hạn tài nguyên
+## 6. Combining virtual threads with resource limits
 
-Virtual thread phù hợp với nhiều tác vụ blocking vì có thể tạo số lượng lớn với chi phí thấp hơn platform thread. Tuy nhiên, không nên dùng số lượng virtual thread làm giới hạn tải. Hãy giới hạn request tại ingress và giới hạn từng tài nguyên bên trong tác vụ.
+Virtual threads suit many blocking tasks because large numbers can be created at lower cost than platform threads. However, do not use virtual thread count as a load limit. Limit requests at ingress and limit each resource inside tasks.
 
-Ví dụ, executor tạo virtual thread theo từng task, nhưng chỉ cho phép tối đa 30 thao tác database chạy cùng lúc:
+For example, an executor creates a virtual thread per task, while allowing at most 30 database operations to run concurrently:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -201,132 +201,132 @@ final class OrderService {
     }
 
     private void saveOrder(Order order) {
-        // Ghi dữ liệu vào database.
+        // Persist data to the database.
     }
 
     private void rejectDatabaseOverload(Order order) {
-        // Chuyển sang phản hồi/fallback phù hợp.
+        // Route to appropriate overload response or fallback.
     }
 }
 ```
 
-Ví dụ trên minh họa giới hạn database, nhưng bản thân `submit()` vẫn có thể tạo rất nhiều virtual thread nếu `submit` được gọi không giới hạn. Trong ứng dụng HTTP, cần một giới hạn admission khác ở tầng nhận request hoặc một queue có giới hạn trước khi submit. Nếu cần từ chối trước khi tạo task, lấy permit admission ở caller, rồi chuyển quyền sở hữu permit cho task và bảo đảm nhả permit nếu submit thất bại.
+The example above illustrates a database limit, but `submit()` itself can still spawn very many virtual threads if called unboundedly. In HTTP applications, add a separate admission limit at the request-receiving layer or a bounded queue before submission. If you must reject before creating a task, acquire the admission permit on the caller, transfer ownership of the permit to the task, and ensure the permit is released if submission fails.
 
-Không tạo pool để tái sử dụng virtual thread; mô hình hiện hành là tạo virtual thread cho từng task. Hãy giới hạn những thứ task sử dụng, chẳng hạn database connection, API quota, số request in-flight và bộ nhớ body.
+Do not create pools to reuse virtual threads; the standard model is creating a virtual thread per task. Limit what tasks consume—such as database connections, API quotas, in-flight requests, and body memory.
 
-## 7. Hàng đợi cũng là một ngân sách bộ nhớ
+## 7. Queues are also a memory budget
 
-Giới hạn số task chưa đủ nếu mỗi task giữ một payload rất lớn. Hãy ước lượng bộ nhớ mà queue có thể giữ:
+Limiting task count alone is insufficient if each task holds a very large payload. Estimate the memory a queue can retain:
 
 \[
 M_{queue} \approx Q \times B_{avg}
 \]
 
-Trong đó:
+Where:
 
-- `Q` là số task tối đa trong queue.
-- `B_avg` là lượng bộ nhớ trung bình được giữ lại bởi mỗi task đang chờ, gồm request body, object, closure và context liên quan.
+- `Q` is the maximum number of tasks in the queue.
+- `B_avg` is the average memory retained per queued task, including request body, objects, closures, and related context.
 
-Ví dụ, nếu mỗi request giữ trung bình 256 KiB dữ liệu và queue chứa 1.000 request, riêng payload có thể giữ khoảng 250 MiB, chưa tính object overhead, buffer, task đang chạy, response và các dữ liệu khác.
+For instance, if each request retains an average of 256 KiB of data and the queue holds 1,000 requests, payloads alone can retain around 250 MiB, before counting object overhead, buffers, running tasks, responses, and other data.
 
-Do đó, hãy đặt giới hạn đồng thời cùng với:
+Therefore, pair concurrency limits with:
 
-- Kích thước request body tối đa.
-- Kích thước file upload và số upload đồng thời.
-- Giới hạn message/batch size khi xử lý queue.
-- Số response buffer và dữ liệu đã giải nén được giữ trong heap.
-- Số connection đang mở và số connection chờ trong pool.
-- Thời gian tối đa request được phép nằm trong queue.
+- Maximum request body sizes.
+- File upload size limits and concurrent upload caps.
+- Message/batch size caps when processing queues.
+- Bounds on response buffers and decompressed data kept on the heap.
+- Open connection limits and waiting connection counts in pools.
+- Maximum duration a request is allowed to sit in a queue.
 
-Nếu có thể, dùng streaming để xử lý dữ liệu theo từng phần thay vì đọc toàn bộ body vào bộ nhớ. Streaming cũng cần giới hạn số stream đang hoạt động và buffer mỗi stream; nó không làm bộ nhớ trở thành miễn phí.
+When possible, use streaming to process data incrementally instead of buffering entire bodies in memory. Streaming also requires limits on active streams and per-stream buffers; it does not make memory free.
 
-## 8. Dùng Little's Law để ước lượng mức đồng thời
+## 8. Using Little's Law to estimate concurrency
 
-Trong một hệ thống ổn định với các giá trị trung bình hữu hạn, Little's Law mô tả mối quan hệ giữa số công việc trung bình trong hệ thống, throughput và thời gian một công việc ở trong hệ thống:
+In a stable system with finite averages, Little's Law describes the relationship between average items in the system, throughput, and the average time an item spends in the system:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số request trung bình đang ở trong hệ thống.
-- `λ`: throughput trung bình, tính bằng request mỗi giây.
-- `W`: thời gian trung bình một request ở trong hệ thống, tính bằng giây.
+- `L`: average number of requests in the system.
+- `λ`: average throughput, in requests per second.
+- `W`: average time a request spends in the system, in seconds.
 
-Ví dụ, dịch vụ hoàn tất trung bình 120 request/giây và thời gian một request ở trong hệ thống trung bình là 0,25 giây:
+For example, a service completes an average of 120 requests/second and each request spends an average of 0.25 seconds in the system:
 
 \[
 L = 120 \times 0.25 = 30
 \]
 
-Như vậy, trung bình có khoảng 30 request đang ở trong hệ thống. Nếu chỉ xét thời gian chờ queue, dùng dạng tương ứng:
+Thus, there are roughly 30 requests in the system on average. When examining queue wait time alone, use the corresponding form:
 
 \[
 L_q = \lambda \times W_q
 \]
 
-Với throughput 120 request/giây và thời gian chờ queue trung bình 0,1 giây, queue trung bình có khoảng 12 request.
+With a throughput of 120 requests/second and an average queue wait time of 0.1 seconds, the queue holds about 12 requests on average.
 
-Little's Law giúp ước lượng mức đồng thời từ số liệu thực tế, nhưng không tự cho biết queue capacity tối ưu hay mức tải tối đa an toàn. Cần đo latency ở percentile cao, thời gian xử lý, burst traffic, mức sử dụng bộ nhớ và giới hạn dependency để chọn ngưỡng. Không lấy throughput trung bình làm lý do đặt queue cực lớn.
+Little's Law helps estimate concurrency from observed numbers, but does not by itself specify optimal queue capacity or safe maximum load. Measure high-percentile latency, processing times, burst traffic, memory consumption, and dependency limits to pick thresholds. Never use average throughput as an excuse to configure huge queues.
 
-## 9. Deadline, timeout và request đã hết hạn
+## 9. Deadlines, timeouts, and expired requests
 
-Một request có thể chờ trong queue lâu đến mức khi worker bắt đầu xử lý, kết quả không còn hữu ích. Ví dụ, người dùng đã đóng kết nối hoặc deadline của request đã hết.
+A request can sit in a queue so long that by the time a worker starts processing it, the result is no longer useful. For example, the client may have closed the connection or the request deadline may have expired.
 
-Nên dùng một deadline tổng cho request và phân bổ ngân sách thời gian cho từng giai đoạn:
+Use an overall request deadline and allocate time budgets across stages:
 
 ```text
-Tổng deadline của request
-  ├── Thời gian chờ admission/queue
-  ├── Thời gian xử lý nội bộ
-  ├── Thời gian chờ database
-  └── Thời gian gọi dịch vụ từ xa
+Overall request deadline
+  ├── Admission/queue wait time
+  ├── Internal processing time
+  ├── Database wait time
+  └── Remote service call time
 ```
 
-Không đặt timeout độc lập quá dài cho từng dependency khiến tổng thời gian vượt deadline của request. Truyền thời gian còn lại xuống các tầng dưới; nếu request đã hết hạn, bỏ hoặc hủy công việc theo cách an toàn.
+Do not set overly long independent timeouts per dependency such that total time exceeds the request deadline. Propagate remaining time down to lower layers; if a request has already expired, drop or cancel the work safely.
 
-Với `Future`, có thể dùng `get(timeout, unit)` để giới hạn thời gian chờ kết quả và `cancel(true)` để gửi yêu cầu hủy task. Tuy nhiên, hủy vẫn mang tính hợp tác: task và API I/O phải phản hồi interruption hoặc có cơ chế đóng tài nguyên riêng.
+With `Future`, you can use `get(timeout, unit)` to limit how long to wait for a result and `cancel(true)` to request task cancellation. However, cancellation remains cooperative: tasks and I/O APIs must respond to interruption or provide separate resource-closing mechanisms.
 
-Không dùng timeout như một cách thay thế cho giới hạn concurrency. Timeout giới hạn thời gian giữ công việc; semaphore và bounded queue giới hạn số công việc được nhận hoặc chạy cùng lúc. Hệ thống ổn định thường cần cả hai.
+Do not use timeouts as a substitute for concurrency limits. Timeouts limit how long work is held; semaphores and bounded queues limit how much work is accepted or executed concurrently. Stable systems normally need both.
 
-## 10. Backpressure và lựa chọn cách phản hồi quá tải
+## 10. Backpressure and choosing overload responses
 
-Backpressure là cách làm chậm hoặc từ chối producer khi consumer không thể xử lý thêm công việc. Khi queue đầy hoặc hết permit, có một số chính sách phổ biến:
+Backpressure slows down or rejects producers when consumers cannot process additional work. When queues are full or permits run out, common policies include:
 
-| Chính sách | Hành vi | Phù hợp khi |
+| Policy | Behavior | When appropriate |
 |---|---|---|
-| Reject fast | Từ chối ngay, ví dụ HTTP 503 hoặc 429 theo ngữ nghĩa API | Caller có thể thử lại sau hoặc hiển thị lỗi |
-| Wait briefly | Chờ một khoảng nhỏ để có slot | Có giới hạn caller và deadline còn đủ |
-| Caller-runs | Producer tự thực thi task | Producer là worker có thể chịu tải và việc chạy task không chặn event loop |
-| Load shedding | Bỏ tác vụ không thiết yếu hoặc dữ liệu đã lỗi thời | Có thể xác định rõ mức ưu tiên và hậu quả nghiệp vụ |
-| Queue bền vững | Ghi message vào broker để xử lý sau | Cần chịu được process restart và chấp nhận độ trễ lớn hơn |
+| Reject fast | Reject immediately, e.g., HTTP 503 or 429 per API semantics | Callers can retry later or surface an error |
+| Wait briefly | Wait a short duration for a slot | Caller count is bounded and sufficient deadline remains |
+| Caller-runs | Producer executes the task itself | Producer is a worker able to absorb load and running the task won't stall an event loop |
+| Load shedding | Drop non-essential tasks or stale data | Priorities and business consequences are clearly defined |
+| Durable queuing | Write messages to a broker for later processing | Must survive process restarts and higher latency is acceptable |
 
-Nếu trả 429 khi client vượt quota/rate limit hoặc 503 khi dịch vụ tạm thời không đủ capacity, có thể cung cấp `Retry-After` khi phù hợp. Client cần retry với exponential backoff và jitter; retry ngay lập tức từ mọi client có thể tạo thành một đợt tải mới đúng lúc hệ thống đang quá tải.
+When returning 429 for client quota/rate-limit breaches or 503 for temporary capacity shortages, provide `Retry-After` when appropriate. Clients should retry with exponential backoff and jitter; immediate retries from all clients can create a new surge right when the system is overloaded.
 
-Không tự động retry mọi request bị từ chối. Cần xác định thao tác có idempotent không, có idempotency key không và deadline của client còn hiệu lực không.
+Do not automatically retry every rejected request. Verify whether the operation is idempotent, whether an idempotency key is present, and whether the client's deadline is still valid.
 
-## 11. Theo dõi các giới hạn trong production
+## 11. Monitoring limits in production
 
-Để biết giới hạn có phù hợp, cần quan sát cả lượng công việc, thời gian chờ và kết quả từ chối. Các metric hữu ích gồm:
+To verify limits are appropriate, observe work counts, wait times, and rejection outcomes. Useful metrics include:
 
-| Metric | Dấu hiệu cần quan sát |
+| Metric | Signals to watch |
 |---|---|
-| Active worker / active request | Số lượng đang sử dụng và tỷ lệ so với giới hạn |
-| Queue depth | Queue tăng liên tục hoặc thường xuyên chạm capacity |
-| Queue wait time | Thời gian task nằm chờ trước khi bắt đầu |
-| Task/service duration | Dependency chậm làm worker hoặc permit bị giữ lâu |
-| Rejected task/request | Số lần bị từ chối và tỷ lệ trên tổng request |
-| Semaphore permits available | Tài nguyên nào thường xuyên hết slot |
-| Heap usage và allocation rate | Queue hoặc payload đang giữ quá nhiều bộ nhớ |
-| Timeout/cancellation | Request hết deadline hoặc task bị hủy |
-| Connection pool pending/acquired | Áp lực lên database hoặc dịch vụ ngoài |
+| Active workers / active requests | Current usage and ratio against the limit |
+| Queue depth | Queue growing steadily or frequently hitting capacity |
+| Queue wait time | Time tasks spend waiting before starting |
+| Task/service duration | Slow dependencies holding workers or permits for long periods |
+| Rejected tasks/requests | Rejection count and ratio against total requests |
+| Semaphore permits available | Which resource frequently runs out of slots |
+| Heap usage and allocation rate | Queues or payloads retaining excessive memory |
+| Timeouts/cancellations | Requests hitting deadlines or tasks canceled |
+| Connection pool pending/acquired | Pressure on databases or external services |
 
-Đặc biệt, hãy phân biệt queue depth cao do burst ngắn với queue tăng liên tục. Queue thường xuyên chạm giới hạn cho thấy consumer không theo kịp producer hoặc giới hạn đang đặt chưa phù hợp; tăng capacity chỉ trì hoãn thời điểm quá tải và có thể làm latency tệ hơn.
+In particular, distinguish brief high queue depth from bursts versus continuously rising queues. A queue repeatedly hitting its limit indicates consumers cannot keep up with producers or limits are misconfigured; raising capacity merely delays overload and can worsen latency.
 
-## 12. Ví dụ kết hợp bounded queue và xử lý rejection
+## 12. Example combining bounded queue and rejection handling
 
-Đây là mẫu platform-thread executor với queue có giới hạn. Executor được đóng khi thành phần sở hữu kết thúc vòng đời:
+Here is a platform-thread executor pattern with a bounded queue. The executor is closed when the owning component ends its lifecycle:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -354,7 +354,7 @@ final class ImageProcessor implements AutoCloseable {
     }
 
     private void process(ImageJob job) {
-        // Xử lý ảnh; cần giới hạn kích thước ảnh và buffer riêng.
+        // Process image; cap image size and buffers separately.
     }
 
     @Override
@@ -364,28 +364,28 @@ final class ImageProcessor implements AutoCloseable {
 }
 ```
 
-Caller nhận `false` khi executor từ chối task và có thể trả phản hồi quá tải. Trong ứng dụng thực tế, cần ghi metric rejection và xác định phản hồi phù hợp cho từng loại job. `close()` chờ các task đã nhận hoàn tất; thành phần sở hữu cần gọi nó ở thời điểm shutdown thích hợp, không gọi sau mỗi request.
+The caller receives `false` when the executor rejects a task and can return an overload response. In real applications, record rejection metrics and define the right response per job type. `close()` waits for accepted tasks to finish; the owning component should invoke it during proper shutdown, not after every request.
 
-## 13. Checklist thiết kế concurrency limit
+## 13. Concurrency limit design checklist
 
-- [ ] Có giới hạn số request in-flight tại tầng nhận request.
-- [ ] Có giới hạn số worker hoặc số task đang chạy phù hợp với workload.
-- [ ] Queue có capacity hữu hạn và rejection policy rõ ràng.
-- [ ] Đã hiểu queue mặc định của executor factory đang sử dụng.
-- [ ] Có semaphore hoặc giới hạn riêng cho database, API ngoài và tài nguyên hữu hạn.
-- [ ] Đã đặt giới hạn payload, file upload, batch size và buffer.
-- [ ] Đã ước lượng bộ nhớ mà queue và request đang hoạt động có thể giữ.
-- [ ] Có deadline/timeout cho thời gian chờ queue và dependency.
-- [ ] Không giả định virtual thread tự giới hạn số request hoặc tài nguyên.
-- [ ] Có backpressure/rejection và chính sách retry an toàn.
-- [ ] Theo dõi queue depth, queue wait, active count, rejection, memory và timeout.
-- [ ] Đã kiểm thử tải bình thường, burst và quá tải kéo dài để xác nhận giới hạn.
+- [ ] Limit in-flight requests at the request-receiving layer.
+- [ ] Limit active workers or running tasks appropriately for the workload.
+- [ ] Queues have finite capacity and an explicit rejection policy.
+- [ ] Understand the default queue used by any executor factory in use.
+- [ ] Use semaphores or separate limits for databases, external APIs, and finite resources.
+- [ ] Cap payload sizes, file uploads, batch sizes, and buffers.
+- [ ] Estimate the memory that queues and active requests can retain.
+- [ ] Enforce deadlines/timeouts for queue wait times and dependency calls.
+- [ ] Do not assume virtual threads automatically bound requests or resources.
+- [ ] Have backpressure/rejection and a safe retry policy.
+- [ ] Monitor queue depth, queue wait, active count, rejections, memory, and timeouts.
+- [ ] Test normal load, bursts, and sustained overload to verify limits.
 
-## Tài liệu tham khảo
+## References
 
-- [ThreadPoolExecutor — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): pool sizing, work queue, rejection handler và các chính sách từ chối task.
-- [BlockingQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html): queue bounded/unbounded và các phương thức insert, wait, reject.
-- [Executors — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): factory executor, fixed/cached pool và virtual-thread-per-task executor.
-- [Semaphore — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): giới hạn số permit và điều phối truy cập tài nguyên.
-- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): vòng đời executor, submit task và quản lý shutdown.
-- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444): mô hình virtual thread và lưu ý về việc giới hạn tài nguyên thay vì pool virtual thread.
+- [ThreadPoolExecutor — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): pool sizing, work queues, rejection handlers, and task rejection policies.
+- [BlockingQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html): bounded/unbounded queues and insert, wait, and reject methods.
+- [Executors — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): executor factories, fixed/cached pools, and virtual-thread-per-task executors.
+- [Semaphore — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): permit limits and resource access coordination.
+- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): executor lifecycle, task submission, and shutdown management.
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444): the virtual threads model and guidance on limiting resources rather than pooling virtual threads.

@@ -1,71 +1,71 @@
-# JSR 199 và nhu cầu biên dịch Java từ chương trình
+# JSR 199 and the Need to Compile Java Programmatically
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **JSR 199 (Java Compiler API)** giải quyết nhu cầu gì và vì sao vẫn được sử dụng trong Java hiện đại.
-- Phân biệt **biên dịch** mã nguồn thành `.class` với **nạp và chạy** mã đã biên dịch; hiểu những việc Java Compiler API làm và không làm.
-- Gọi `ToolProvider.getSystemJavaCompiler()`, dùng `JavaCompiler.getTask(...)`, `JavaFileObject`, `StandardJavaFileManager` và `DiagnosticCollector` để biên dịch Java ngay trong ứng dụng.
-- Viết và chạy chương trình Java 17+ biên dịch nguồn lưu trong chuỗi, thu thập lỗi có cấu trúc, thiết lập `--release` và thư mục đầu ra.
-- Biết khi nào cần API thay vì gọi công cụ dòng lệnh, đồng thời xử lý classpath, module, annotation processing, vòng đời tài nguyên và mã nguồn không đáng tin cậy.
+- Explain what problem **JSR 199 (Java Compiler API)** solves and why it is still used in modern Java.
+- Distinguish between **compiling** source code into `.class` files and **loading and running** compiled code; understand what the Java Compiler API does and does not do.
+- Call `ToolProvider.getSystemJavaCompiler()`, and use `JavaCompiler.getTask(...)`, `JavaFileObject`, `StandardJavaFileManager`, and `DiagnosticCollector` to compile Java directly inside an application.
+- Write and run a Java 17+ program that compiles source stored in a string, collects structured errors, and configures `--release` and an output directory.
+- Know when you need the API instead of invoking a command-line tool, as well as how to handle the classpath, modules, annotation processing, resource lifecycle, and untrusted source code.
 
-**Phạm vi:** JSR 199 xuất hiện từ Java 6, nhưng `javax.tools` và `JavaCompiler` **vẫn là API chuẩn đang dùng**. Các ví dụ sử dụng Java 17+ và cách đóng gói hiện hành; không dựa vào các cơ chế công cụ Java đã lỗi thời.
+**Scope:** JSR 199 was introduced in Java 6, yet `javax.tools` and `JavaCompiler` **remain the standard API in active use**. The examples use Java 17+ and current packaging practices; they do not rely on obsolete Java tool mechanisms.
 
-## 1. Vì sao một chương trình lại cần biên dịch Java?
+## 1. Why Would a Program Need to Compile Java?
 
-Thông thường, lập trình viên gõ:
+Normally, a developer types:
 
 ```bash
 javac -d out src/example/Hello.java
 java -cp out example.Hello
 ```
 
-`javac` biến mã nguồn `.java` thành bytecode `.class`; lệnh `java` sau đó mới nạp lớp và chạy chương trình. Nhưng có nhiều ứng dụng **phải khởi động hoặc kiểm soát chính bước biên dịch**:
+`javac` turns `.java` source code into `.class` bytecode; the `java` command then loads the class and runs the program. However, many applications **must initiate or control the compilation step itself**:
 
-| Bài toán thực tế | Vì sao cần biên dịch ngay trong chương trình? |
+| Real-world use case | Why compile directly inside the program? |
 | --- | --- |
-| IDE, trình soạn thảo và công cụ giáo dục | Kiểm tra mã, hiển thị lỗi kèm dòng/cột và cung cấp phản hồi khi người dùng chỉnh sửa. |
-| Nền tảng chấm bài hoặc bài tập Java | Nhận mã nguồn, biên dịch tự động, phân biệt lỗi cú pháp/kiểu với lỗi lúc chạy. |
-| Hệ thống sinh mã nguồn từ schema hoặc template | Sinh các lớp Java rồi kiểm chứng/chuyển chúng thành `.class` trong một quy trình được điều phối bằng Java. |
-| Công cụ build, kiểm thử hoặc kiểm tra tương thích | Chủ động chọn bộ file, classpath, phiên bản Java và xử lý kết quả thành dữ liệu có cấu trúc. |
-| Một số hệ thống extension nội bộ | Biên dịch mã do hệ thống tạo ra, sau đó **ở bước riêng** kiểm tra, đóng gói hoặc nạp artifact nếu được phép. |
+| IDEs, editors, and educational tools | Check code, display errors with line/column numbers, and provide feedback as the user edits. |
+| Online judges or Java exercise platforms | Accept source code, compile automatically, and distinguish syntax/type errors from runtime errors. |
+| Source code generation systems from schemas or templates | Generate Java classes, then validate/transform them into `.class` files within a Java-orchestrated pipeline. |
+| Build, testing, or compatibility-checking tools | Proactively select the file set, classpath, and Java version, and process results as structured data. |
+| Certain internal extension systems | Compile system-generated code, then **in a separate step** inspect, package, or load the artifact if permitted. |
 
-Bản chất chung: **mã nguồn hoặc tham số biên dịch chỉ có khi ứng dụng đang chạy**, hoặc ứng dụng cần nhận lỗi thành dữ liệu để xử lý tiếp.
+The common essence: **the source code or compilation arguments are only available while the application is running**, or the application needs to receive errors as data for further processing.
 
-Không phải lúc nào biên dịch động cũng cần thiết. Với ứng dụng thông thường có mã nguồn cố định, hãy để Maven/Gradle hoặc công cụ build biên dịch **trước khi deploy**. Nếu chỉ cần gọi mã đã có trong dependency, không cần tạo compiler task.
+Dynamic compilation is not always necessary. For a typical application with fixed source code, let Maven/Gradle or your build tool compile **before deployment**. If you only need to call code already present in a dependency, there is no need to create a compiler task.
 
-Một ví dụ so sánh:
+A comparative example:
 
 ```text
-Thông thường:
-.java --(javac tại build time)--> .class/JAR --(java)--> chạy
+Typical flow:
+.java --(javac at build time)--> .class/JAR --(java)--> run
 
 JSR 199:
 Java application --(JavaCompiler API)--> compiler task
-                  --(JavaFileObject)--> mã nguồn
-                  <--(Diagnostic)----- lỗi/cảnh báo có cấu trúc
-                  <--(output)--------- .class (hoặc đích do file manager quy định)
+                  --(JavaFileObject)--> source code
+                  <--(Diagnostic)----- structured errors/warnings
+                  <--(output)--------- .class (or target defined by the file manager)
                                             |
                                             v
-                                bước nạp/chạy riêng, nếu có
+                                separate load/run step, if any
 ```
 
-**Biên dịch không có nghĩa là thực thi chương trình vừa được biên dịch.** Chỉ nhận về `.class` không tự gọi `main()`, không tự tạo class loader và không tự chạy mã của lớp kết quả. Riêng **annotation processor hoặc compiler plugin**, nếu được kích hoạt, có thể thực thi mã ngay trong giai đoạn biên dịch; vì vậy phải quản lý riêng (xem mục an toàn).
+**Compiling does not mean executing the newly compiled program.** Simply obtaining `.class` files does not automatically invoke `main()`, create a class loader, or execute the resulting class's code. Specifically, **annotation processors or compiler plugins**, if enabled, can execute code during the compilation phase itself; therefore, they must be managed separately (see the safety section).
 
-## 2. JSR 199 là gì và còn áp dụng đến hiện nay như thế nào?
+## 2. What Is JSR 199 and How Does It Apply Today?
 
-**JSR 199** là đặc tả chuẩn hóa giao diện để chương trình Java tìm và gọi công cụ biên dịch Java, cung cấp nguồn đầu vào, nhận diagnostics và tùy biến cách compiler đọc/ghi file. API cốt lõi nằm trong package **`javax.tools`**.
+**JSR 199** is the specification that standardizes the interface for a Java program to locate and invoke the Java compiler tool, supply input sources, receive diagnostics, and customize how the compiler reads/writes files. The core API resides in the **`javax.tools`** package.
 
-Trong kiến trúc module Java hiện nay:
+In the modern Java module architecture:
 
-- **`java.compiler`**: module chuẩn định nghĩa API và các giao diện như `JavaCompiler`, `JavaFileManager`, `JavaFileObject`, `Diagnostic`, `ToolProvider`.
-- **`jdk.compiler`**: module JDK cung cấp triển khai compiler hệ thống (tương ứng với `javac`). Có thể vắng mặt trong runtime image tùy cách đóng gói.
-- Một ứng dụng **named module** trực tiếp dùng API cần khai báo `requires java.compiler;` trong `module-info.java`. Ứng dụng chạy trên classpath thông thường không cần tự tạo file `module-info.java`.
+- **`java.compiler`**: the standard module defining the API and interfaces such as `JavaCompiler`, `JavaFileManager`, `JavaFileObject`, `Diagnostic`, and `ToolProvider`.
+- **`jdk.compiler`**: the JDK module providing the system compiler implementation (corresponding to `javac`). It may be absent in a runtime image depending on how it is packaged.
+- A **named module** application that uses the API directly must declare `requires java.compiler;` in `module-info.java`. Applications running on the traditional classpath do not need to create a `module-info.java` file.
 
-Điểm dễ nhầm: tên package vẫn là **`javax.tools`**, không phải một API Jakarta. API này không bị thay thế chỉ vì ứng dụng hiện đại dùng module Java 9+.
+Common point of confusion: the package name is still **`javax.tools`**, not a Jakarta API. This API was not replaced simply because modern applications use Java 9+ modules.
 
-Lấy compiler hệ thống:
+Obtaining the system compiler:
 
 ```java
 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
@@ -75,41 +75,41 @@ if (compiler == null) {
 }
 ```
 
-`getSystemJavaCompiler()` **có thể trả `null`** khi runtime không cung cấp compiler. Việc một hệ thống chạy được bytecode Java không có nghĩa runtime của hệ thống đó chứa module `jdk.compiler`. Với container hoặc `jlink` runtime image rút gọn, hãy chủ động kiểm tra compiler có sẵn trước khi bật chức năng biên dịch.
+`getSystemJavaCompiler()` **can return `null`** when the runtime does not provide a compiler. Just because a system can run Java bytecode does not mean its runtime includes the `jdk.compiler` module. For containers or stripped-down `jlink` runtime images, proactively check whether the compiler is available before enabling compilation features.
 
-**JSR 199 so với JSR 269:** JSR 199 gọi và điều phối compiler. JSR 269 mô tả **annotation processing**; nếu compiler task bật processor thì processor có thể chạy trong quá trình biên dịch. Hai khả năng liên quan nhau nhưng phục vụ mục đích khác nhau.
+**JSR 199 vs. JSR 269:** JSR 199 invokes and orchestrates the compiler. JSR 269 describes **annotation processing**; if a compiler task enables processors, those processors can run during compilation. The two capabilities are related but serve different purposes.
 
-## 3. Các thành phần cốt lõi của Compiler API
+## 3. Core Components of the Compiler API
 
-| Thành phần | Vai trò chính |
+| Component | Primary role |
 | --- | --- |
-| `ToolProvider` | Tra cứu compiler hệ thống bằng `getSystemJavaCompiler()`. |
-| `JavaCompiler` | Giao diện compiler; tạo `StandardJavaFileManager` và `CompilationTask`. |
-| `JavaCompiler.CompilationTask` | Đại diện cho **một lần biên dịch**; gọi `call()` để thực hiện và lấy kết quả thành công/thất bại. |
-| `JavaFileObject` | Trừu tượng nguồn `.java` hoặc tệp liên quan đến biên dịch, không bắt buộc phải là file nằm trên đĩa. |
-| `SimpleJavaFileObject` | Lớp nền thuận tiện khi tự xây `JavaFileObject`, ví dụ nguồn Java lưu trong `String`. |
-| `StandardJavaFileManager` | File manager mặc định của compiler; xử lý file nguồn, dependency, output theo các vị trí chuẩn. |
-| `DiagnosticCollector<JavaFileObject>` | Thu thập lỗi, cảnh báo và thông tin compiler dưới dạng `Diagnostic`. |
-| `Diagnostic` | Cung cấp loại thông báo (`ERROR`, `WARNING`, ...), vị trí dòng/cột, mã chẩn đoán và nội dung thông báo. |
-| `JavaFileManager` / `ForwardingJavaFileManager` | Mở rộng hoặc ủy quyền cơ chế đọc/ghi, hữu ích khi cần bộ nhớ, virtual filesystem hoặc output đặc biệt. |
+| `ToolProvider` | Looks up the system compiler via `getSystemJavaCompiler()`. |
+| `JavaCompiler` | The compiler interface; creates `StandardJavaFileManager` and `CompilationTask`. |
+| `JavaCompiler.CompilationTask` | Represents **a single compilation run**; call `call()` to execute it and obtain a success/failure result. |
+| `JavaFileObject` | Abstracts a `.java` source or compilation-related file; does not have to be a file on disk. |
+| `SimpleJavaFileObject` | Convenient base class when building a custom `JavaFileObject`, such as Java source stored in a `String`. |
+| `StandardJavaFileManager` | The compiler's default file manager; handles source files, dependencies, and outputs at standard locations. |
+| `DiagnosticCollector<JavaFileObject>` | Collects compiler errors, warnings, and notes as `Diagnostic` objects. |
+| `Diagnostic` | Provides message kind (`ERROR`, `WARNING`, ...), line/column position, diagnostic code, and message text. |
+| `JavaFileManager` / `ForwardingJavaFileManager` | Extends or delegates read/write mechanisms, useful when in-memory storage, virtual filesystems, or special outputs are needed. |
 
-Đường đi thường dùng:
+Typical workflow:
 
-1. Xác nhận compiler hiện diện.
-2. Chuẩn bị một hoặc nhiều `JavaFileObject` đại diện cho mã nguồn.
-3. Tạo `DiagnosticCollector` nếu cần lưu kết quả báo lỗi.
-4. Tạo `StandardJavaFileManager` trong khối `try-with-resources`.
-5. Gọi `compiler.getTask(...)` với nguồn, lựa chọn compiler và nơi ghi kết quả.
-6. Gọi `task.call()`; nếu trả `true` thì lần biên dịch đã thành công theo compiler.
-7. Đọc diagnostics và xử lý sản phẩm đầu ra. Đóng file manager sau khi không còn dùng.
+1. Verify that the compiler is present.
+2. Prepare one or more `JavaFileObject` instances representing the source code.
+3. Create a `DiagnosticCollector` if you need to store error-reporting results.
+4. Create a `StandardJavaFileManager` inside a `try-with-resources` block.
+5. Call `compiler.getTask(...)` with the sources, compiler options, and output destination.
+6. Call `task.call()`; if it returns `true`, the compilation succeeded according to the compiler.
+7. Read the diagnostics and process the output artifacts. Close the file manager when it is no longer needed.
 
-**`getTask(...)` tạo nhiệm vụ; `call()` mới thực hiện biên dịch.** `CompilationTask` không phải lệnh tự chạy ngầm, không được xem như một job đã khởi động trong background.
+**`getTask(...)` creates the task; `call()` is what executes the compilation.** `CompilationTask` is not a command that runs automatically in the background, and should not be treated as an already-started background job.
 
-## 4. Ví dụ đầy đủ Java 17+: biên dịch một chuỗi Java và thu thập lỗi
+## 4. Complete Java 17+ Example: Compiling a Java String and Collecting Errors
 
-Ví dụ sau **không cần Maven/Gradle hay thư viện ngoài JDK**. Chương trình nhận compiler hiện hành, đóng gói mã nguồn trong `StringSource`, biên dịch một lớp hợp lệ và một lớp sai cú pháp rồi cho biết thành công/thất bại. Nó không chạy bytecode vừa tạo, để giữ phạm vi tập trung vào Compiler API.
+The following example **requires no Maven/Gradle or libraries outside the JDK**. The program obtains the current compiler, wraps source code in `StringSource`, compiles a valid class and a syntactically invalid class, and then reports success/failure. It does not execute the generated bytecode in order to keep the scope focused on the Compiler API.
 
-Tạo tệp **`CompilerApiDemo.java`**:
+Create the file **`CompilerApiDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -199,16 +199,16 @@ public class CompilerApiDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and Run
 
-Từ thư mục chứa `CompilerApiDemo.java`, với **JDK 17+ có compiler**:
+From the directory containing `CompilerApiDemo.java`, with **JDK 17+ including the compiler**:
 
 ```bash
 javac CompilerApiDemo.java
 java CompilerApiDemo
 ```
 
-**Đầu ra chuẩn** (đã kiểm tra với JDK 21):
+**Expected output** (verified with JDK 21):
 
 ```text
 Good source compiles: true
@@ -217,31 +217,31 @@ Bad source compiles: false
 Error diagnostic received: true
 ```
 
-Chương trình dọn thư mục đầu ra tạm sau khi hoàn tất. Output là `.class` của `demo.Greeter`, nằm tạm ở `<temp>/demo/Greeter.class` trong thời gian kiểm tra; `demo.Broken` không biên dịch thành công.
+The program cleans up the temporary output directory after finishing. The output is the `.class` file for `demo.Greeter`, placed temporarily at `<temp>/demo/Greeter.class` during verification; `demo.Broken` fails to compile.
 
-Không in nguyên văn thông báo lỗi của compiler trong `stdout` vì nội dung chẩn đoán chi tiết và ngôn ngữ có thể phụ thuộc compiler/JDK/locale. Điều kiểm chứng ổn định ở đây là mã không hợp lệ tạo ra ít nhất một `Diagnostic.Kind.ERROR`.
+The verbatim compiler error message is not printed to `stdout` because detailed diagnostic wording and language can depend on the compiler/JDK/locale. What is reliably verified here is that invalid code produces at least one `Diagnostic.Kind.ERROR`.
 
-### Giải thích từng thành phần quan trọng
+### Explaining Each Key Component
 
-**Nguồn Java từ `String`:** `StringSource` kế thừa `SimpleJavaFileObject`. URI `string:///demo/Greeter.java` và `Kind.SOURCE` cho compiler biết đây là đơn vị biên dịch có tên tương ứng với class `demo.Greeter`. `getCharContent(...)` trả về nội dung nguồn; do đó không cần tạo `demo/Greeter.java` trên filesystem.
+**Java source from a `String`:** `StringSource` extends `SimpleJavaFileObject`. The URI `string:///demo/Greeter.java` and `Kind.SOURCE` tell the compiler that this is a compilation unit whose name corresponds to the class `demo.Greeter`. `getCharContent(...)` returns the source content; therefore, there is no need to create `demo/Greeter.java` on the filesystem.
 
-**File manager:** `getStandardFileManager(...)` trả một file manager hỗ trợ các đường dẫn và output thông thường. Ở đây dùng `try-with-resources` để đóng tài nguyên khi xong. Có thể tái sử dụng file manager trong **nhiều lượt biên dịch tuần tự** nếu cần giảm chi phí chuẩn bị.
+**File manager:** `getStandardFileManager(...)` returns a file manager that supports standard paths and outputs. Here, `try-with-resources` is used to close resources when finished. A file manager can be reused across **multiple sequential compilation runs** if you need to reduce setup overhead.
 
-**Tùy chọn biên dịch:** `--release 17` yêu cầu ngôn ngữ, API nền và target phù hợp Java 17; `-d <path>` chọn thư mục để ghi `.class`; `-proc:none` chủ động tắt annotation processing trong ví dụ. Các lựa chọn được truyền qua danh sách `List<String>`, không ghép thành một chuỗi dòng lệnh duy nhất.
+**Compiler options:** `--release 17` requests language features, platform APIs, and bytecode target matching Java 17; `-d <path>` sets the directory where `.class` files are written; `-proc:none` explicitly disables annotation processing in the example. Options are passed as a `List<String>`, not concatenated into a single command-line string.
 
-**Diagnostic:** mỗi lượt biên dịch dùng một `DiagnosticCollector` riêng. `getTask(...)` nhận collector rồi `call()` thực thi task; sau đó đọc `getDiagnostics()`. Dùng collector mới tránh trộn lỗi của nhiều lượt và cho phép ứng dụng gắn lỗi đúng với tài liệu đang chỉnh sửa.
+**Diagnostics:** each compilation run uses its own `DiagnosticCollector`. `getTask(...)` receives the collector, then `call()` executes the task; afterward, you read `getDiagnostics()`. Using a fresh collector avoids mixing errors across runs and allows the application to associate errors accurately with the document being edited.
 
-**Kết quả:** `call()` trả kiểu `Boolean`; ví dụ dùng `Boolean.TRUE.equals(result)`. Khi mã sai cú pháp, phương thức trả `false` và thông báo lỗi được thu thập, thay vì yêu cầu ứng dụng tự phân tích text in trên console.
+**Result:** `call()` returns a `Boolean`; the example uses `Boolean.TRUE.equals(result)`. When the code has a syntax error, the method returns `false` and error messages are collected, rather than requiring the application to parse text printed to the console.
 
-**Nạp lớp và chạy:** ví dụ chỉ xác nhận sự tồn tại của file `.class`. Nếu sau này cần nạp lớp, đó là bước riêng với `ClassLoader` và giới hạn an toàn phù hợp; **JSR 199 không tự thực thi phương thức `message()`**.
+**Class loading and execution:** the example only verifies the existence of the `.class` file. If you later need to load the class, that is a separate step with a `ClassLoader` and appropriate security boundaries; **JSR 199 does not automatically execute the `message()` method**.
 
-## 5. Nếu mã nguồn có sẵn trên đĩa thì sao?
+## 5. What If the Source Code Already Exists on Disk?
 
-Không phải lúc nào cũng cần `SimpleJavaFileObject`. Với file `src/example/Hello.java` đã tồn tại, `StandardJavaFileManager` có thể chuyển đường dẫn thành danh sách compilation unit:
+`SimpleJavaFileObject` is not always needed. With an existing `src/example/Hello.java` file, `StandardJavaFileManager` can convert paths into a list of compilation units:
 
 ```java
-// Đoạn tích hợp vào chương trình đã có compiler và fileManager,
-// không phải một chương trình main độc lập.
+// Snippet for integration into a program that already has compiler and fileManager,
+// not a standalone main program.
 Iterable<? extends JavaFileObject> files =
         fileManager.getJavaFileObjectsFromPaths(
                 List.of(Path.of("src/example/Hello.java")));
@@ -258,28 +258,28 @@ boolean ok = Boolean.TRUE.equals(
         .call());
 ```
 
-Ở đây, `out` phải là đường dẫn đầu ra phù hợp với môi trường (tạo thư mục trước khi biên dịch nếu cần). Đoạn trên minh họa một phương án dùng source file thực, không lặp lại nội dung của chương trình hoàn chỉnh.
+Here, `out` must be an output path suitable for the environment (create the directory before compiling if needed). The snippet above illustrates an approach using a real source file without repeating the entire complete program.
 
-Khi dự án có dependency:
+When a project has dependencies:
 
-- Cấu hình `--class-path` / `-classpath` cho các dependency classpath cần thiết; không suy đoán compiler sẽ tự hiểu mọi dependency của ứng dụng gọi nó.
-- Với named modules, dùng `--module-path`, `--module-source-path` và các lựa chọn module thích hợp theo cấu trúc build thực tế.
-- Với mã cần chạy ở Java 17, ưu tiên `--release 17` hơn việc chỉ đặt bytecode target; `--release` còn kiểm tra API nền tương ứng.
-- Những đường dẫn source/output/dependency phải được kiểm soát; không lấy trực tiếp nội dung không đáng tin để nối vào lệnh shell.
+- Configure `--class-path` / `-classpath` for the required classpath dependencies; do not assume the compiler will automatically know every dependency of the calling application.
+- For named modules, use `--module-path`, `--module-source-path`, and appropriate module options matching the actual build layout.
+- For code targeting Java 17, prefer `--release 17` over setting only the bytecode target; `--release` also checks the corresponding platform APIs.
+- Source/output/dependency paths must be controlled; do not take untrusted input directly and concatenate it into a shell command.
 
-Nếu compiler xử lý nhiều source file phụ thuộc nhau, truyền đủ compilation unit hoặc source path được cấu hình phù hợp. Đừng gọi biên dịch riêng từng file một cách tùy tiện rồi mặc định compiler tìm thấy mọi type khác.
+If the compiler processes multiple interdependent source files, pass all necessary compilation units or configure the source path appropriately. Do not arbitrarily compile one file at a time and assume the compiler will find all other types.
 
-## 6. Chẩn đoán lỗi có cấu trúc thay vì đọc stderr
+## 6. Structured Diagnostics Instead of Reading `stderr`
 
-Trong IDE hoặc hệ thống đánh giá mã, một chuỗi thông báo kiểu “compilation failed” thường chưa đủ. `Diagnostic` có thể cho bạn:
+In an IDE or code evaluation system, a generic message like "compilation failed" is usually not enough. A `Diagnostic` can give you:
 
 - `getKind()`: `ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE`...;
-- `getSource()`: đơn vị nguồn tương ứng (có thể `null` với một số thông báo toàn cục);
-- `getLineNumber()` / `getColumnNumber()`: vị trí lỗi theo compiler; nếu không khả dụng thường là `Diagnostic.NOPOS`;
-- `getCode()`: mã chẩn đoán phụ thuộc compiler, hữu ích trong một số hệ thống;
-- `getMessage(Locale)`: thông báo dễ đọc theo locale khi được hỗ trợ.
+- `getSource()`: the corresponding source unit (may be `null` for some global messages);
+- `getLineNumber()` / `getColumnNumber()`: error position according to the compiler; if unavailable, usually `Diagnostic.NOPOS`;
+- `getCode()`: a compiler-dependent diagnostic code, useful in some systems;
+- `getMessage(Locale)`: a human-readable message localized to the given locale when supported.
 
-Đoạn xử lý bổ sung, giả sử đã có `DiagnosticCollector<JavaFileObject> diagnostics`:
+Additional processing snippet, assuming `DiagnosticCollector<JavaFileObject> diagnostics` already exists:
 
 ```java
 for (Diagnostic<? extends JavaFileObject> d
@@ -300,20 +300,20 @@ for (Diagnostic<? extends JavaFileObject> d
 }
 ```
 
-Đây là **đoạn minh họa nằm trong phương thức**, sử dụng import `javax.tools.Diagnostic` và `java.util.Locale`. Thông báo và vị trí chính xác phụ thuộc source/compiler; không hard-code dựa trên một chuỗi lỗi cụ thể. Với nhiều lượt biên dịch, phân nhóm collector theo lượt hoặc document để giao diện hiển thị lỗi đúng file.
+This is an **illustrative snippet inside a method**, using imports `javax.tools.Diagnostic` and `java.util.Locale`. Exact messages and positions depend on the source/compiler; do not hard-code logic against a specific error string. Across multiple compilation runs, group collectors by run or document so the UI displays errors on the right file.
 
-**Chú ý:** `DiagnosticCollector` thu được các thông báo được phát qua listener; tài liệu API cho phép compiler ghi một số chẩn đoán không thể biểu diễn thành `Diagnostic` ra luồng output riêng. Một hệ thống nghiêm túc nên quản lý cả đầu ra văn bản khi cần, không mặc định collector nắm mọi thông báo.
+**Note:** `DiagnosticCollector` captures messages emitted through the listener; the API documentation permits the compiler to write certain diagnostics that cannot be represented as a `Diagnostic` to a separate output stream. A serious system should also manage text output when needed rather than assuming the collector captures every single message.
 
-## 7. `getTask(...)` và `run(...)` khác nhau khi nào?
+## 7. When Do `getTask(...)` and `run(...)` Differ?
 
-`JavaCompiler` có hai cách sử dụng thường gặp:
+`JavaCompiler` has two common usage patterns:
 
-| Cách gọi | Phù hợp khi | Kết quả và giới hạn |
+| Invocation style | Best suited when | Result and limitations |
 | --- | --- | --- |
-| `compiler.getTask(writer, manager, diagnostics, options, classes, units).call()` | Muốn giao diện có cấu trúc, `JavaFileObject` từ file/chuỗi, chẩn đoán và file manager tùy biến. | `call()` trả `Boolean`; phần lớn ứng dụng tích hợp compiler sẽ chọn cách này. |
-| `compiler.run(in, out, err, args...)` | Muốn gọi compiler kiểu công cụ dòng lệnh qua API và xử lý các luồng vào/ra. | Trả **mã trạng thái `int`**, không trả `DiagnosticCollector` theo cấu trúc của `getTask`; gần với cách truyền tham số công cụ. |
+| `compiler.getTask(writer, manager, diagnostics, options, classes, units).call()` | You want a structured interface, `JavaFileObject` from files/strings, structured diagnostics, and a custom file manager. | `call()` returns `Boolean`; most applications integrating the compiler choose this approach. |
+| `compiler.run(in, out, err, args...)` | You want to invoke the compiler like a command-line tool via the API and handle I/O streams. | Returns an **`int` status code**, does not provide a `DiagnosticCollector` with the structure of `getTask`; closer to passing CLI tool arguments. |
 
-Một ví dụ gọi kiểu công cụ, **chỉ minh họa khi file và thư mục đã tồn tại**:
+A tool-style invocation example, **illustrative only when the files and directories already exist**:
 
 ```java
 int status = compiler.run(
@@ -330,138 +330,138 @@ if (status != 0) {
 }
 ```
 
-Không nhầm `run(...)` này với lệnh `java` để thực thi chương trình đã biên dịch. `JavaCompiler.run(...)` vẫn là **biên dịch**.
+Do not confuse this `run(...)` with the `java` command for executing a compiled program. `JavaCompiler.run(...)` is still **compilation**.
 
-Chọn `getTask(...)` khi hệ thống cần kiểm soát source object, file manager, diagnostics, locale và kết quả theo từng lần biên dịch.
+Choose `getTask(...)` when the system needs per-run control over source objects, file managers, diagnostics, locale, and results.
 
-## 8. Biên dịch hoàn toàn trong bộ nhớ: cần hiểu đúng phạm vi
+## 8. Fully In-Memory Compilation: Understanding the Scope
 
-Có hai lớp yêu cầu khác nhau:
+There are two distinct levels of requirement:
 
-1. **Nguồn Java ở bộ nhớ:** như `StringSource` trong ví dụ; không cần tệp `.java` thực. Đây là tính năng phổ biến và đủ cho nhiều trình kiểm tra mã.
-2. **Đầu ra `.class` cũng ở bộ nhớ:** không tự có chỉ nhờ dùng `StringSource`. Cần xây `JavaFileManager`/`JavaFileObject` phù hợp để đón các byte của class, thường bằng cách bọc `StandardJavaFileManager` với `ForwardingJavaFileManager` và override nơi compiler tạo output.
+1. **Java source in memory:** such as `StringSource` in the example; no physical `.java` file is needed. This is a common capability and sufficient for many code checkers.
+2. **`.class` output also in memory:** this does not happen automatically just from using `StringSource`. You must build an appropriate `JavaFileManager`/`JavaFileObject` to capture the class bytes, typically by wrapping `StandardJavaFileManager` with `ForwardingJavaFileManager` and overriding where the compiler creates outputs.
 
-Nếu định nạp bytecode ở bộ nhớ, lớp phụ trách `ClassLoader` phải nhận và định nghĩa class theo cách quản lý vòng đời rõ ràng. Compiler API chỉ chịu trách nhiệm biến source thành artifact; phần nạp/thực thi là một vấn đề độc lập.
+If you plan to load bytecode in memory, the responsible `ClassLoader` must receive and define the classes with clear lifecycle management. The Compiler API is only responsible for turning source into artifacts; loading/execution is an independent concern.
 
-Một bài toán dùng class từ nhiều lượt biên dịch có thể bị lỗi vì:
+A task using classes across multiple compilation runs can fail because:
 
-- phiên bản lớp đã nạp trong class loader cũ khác với bytecode mới;
-- classpath không chứa dependency hoặc không khớp binary name;
-- output của lượt trước còn tồn tại và gây nhầm lẫn;
-- module/class loader không nhìn thấy đúng API/runtime dependency.
+- the class version already loaded in an old class loader differs from the new bytecode;
+- the classpath lacks a dependency or does not match the binary name;
+- output from a previous run still exists and causes confusion;
+- the module/class loader cannot see the proper API/runtime dependencies.
 
-Tùy yêu cầu, ghi `.class` ra thư mục tạm cô lập rồi xử lý artifact bằng một tiến trình khác thường dễ kiểm soát hơn việc đưa toàn bộ loader và bytecode vào bộ nhớ ứng dụng.
+Depending on requirements, writing `.class` files to an isolated temporary directory and processing the artifacts in a separate process is often easier to control than putting all loaders and bytecode into the application's memory.
 
-## 9. Phiên bản Java, annotation processing và an toàn
+## 9. Java Versions, Annotation Processing, and Safety
 
-### 9.1. Chọn phiên bản và classpath
+### 9.1. Choosing Version and Classpath
 
-- **Runtime cần compiler:** đảm bảo có module `jdk.compiler`. Trong môi trường JDK đầy đủ, `ToolProvider.getSystemJavaCompiler()` thường trả compiler hệ thống; trong một số runtime image rút gọn nó trả `null`.
-- **`--release`:** cố định phiên bản Java mục tiêu cùng API nền tương ứng. Ví dụ chạy compiler từ JDK 21/24/26 nhưng biên dịch cho Java 17 thì dùng `--release 17`; compiler phải hỗ trợ phiên bản target đã chọn.
-- **Classpath/module path:** chỉ định rõ những dependency mà source được phép dùng. Classpath của compiler không tự động tương đương classpath chạy ứng dụng trong mọi môi trường.
-- **Character encoding:** nếu file nguồn nằm trên đĩa, chỉ định charset rõ ràng (ví dụ UTF-8 qua `getStandardFileManager(..., StandardCharsets.UTF_8)`) khi thích hợp; URI và nội dung `StringSource` đã là chuỗi ký tự trong JVM.
+- **Runtime needs the compiler:** ensure the `jdk.compiler` module is present. In a full JDK environment, `ToolProvider.getSystemJavaCompiler()` usually returns the system compiler; in some stripped-down runtime images it returns `null`.
+- **`--release`:** locks the target Java version along with its corresponding platform APIs. For example, when running the compiler from JDK 21/24/26 while compiling for Java 17, use `--release 17`; the compiler must support the chosen target version.
+- **Classpath/module path:** explicitly specify the dependencies the source is allowed to use. The compiler's classpath does not automatically equal the calling application's runtime classpath in every environment.
+- **Character encoding:** if source files reside on disk, specify the charset explicitly (for instance UTF-8 via `getStandardFileManager(..., StandardCharsets.UTF_8)`) when appropriate; the URI and content of `StringSource` are already character strings inside the JVM.
 
-### 9.2. Annotation processing có thể chạy mã trong lúc biên dịch
+### 9.2. Annotation Processing Can Execute Code During Compilation
 
-`javax.annotation.processing` là khả năng hiện hành và hữu ích cho nhiều công cụ sinh mã. Tuy nhiên, compiler task có thể **chạy processor** nếu được bật/cấu hình. Vì vậy:
+`javax.annotation.processing` is a current, useful capability for many code generation tools. However, a compiler task can **run processors** if enabled/configured. Therefore:
 
-- Ví dụ tự biên dịch nguồn ở trên chọn **`-proc:none`** để tắt annotation processing một cách rõ ràng.
-- Nếu ứng dụng thực sự cần processor, hãy chủ động cấu hình processor/path đáng tin, kiểm soát phiên bản, lỗi, quyền truy cập và lifecycle của chúng.
-- **Từ JDK 23**, `javac` yêu cầu cấu hình rõ để kích hoạt annotation processing thay vì tự động tìm processor chỉ dựa vào classpath như một số JDK cũ. Đừng viết logic phụ thuộc default không ổn định giữa các bản JDK; luôn đặt lựa chọn chủ động (`-proc:none` khi không cần; cấu hình xử lý phù hợp khi cần).
+- The self-compiling source example above chooses **`-proc:none`** to explicitly disable annotation processing.
+- If your application genuinely needs processors, proactively configure trusted processors/paths and control their versions, errors, permissions, and lifecycle.
+- **Starting in JDK 23**, `javac` requires explicit configuration to enable annotation processing rather than automatically discovering processors solely from the classpath as some older JDKs did. Do not write logic that depends on defaults that vary across JDK releases; always set an explicit option (`-proc:none` when not needed; appropriate processing configuration when needed).
 
-Đây là khác biệt vận hành đang có tác dụng trong Java hiện đại, không phải lời khuyên dùng lại behavior lịch sử.
+This is an operational difference active in modern Java, not advice to rely on historical behavior.
 
-### 9.3. Biên dịch mã không đáng tin cậy không phải sandbox
+### 9.3. Compiling Untrusted Code Is Not a Sandbox
 
-Một hệ thống chấm bài hoặc nhận code của bên thứ ba phải phân tách hai rủi ro:
+An online judge or system accepting third-party code must separate two risks:
 
-- **Compiler task:** có thể tiêu tốn CPU/bộ nhớ/đĩa; annotation processors, plugins hoặc thành phần được cấu hình có thể chạy mã trong quá trình compile. Tắt processing không có nghĩa bản thân compiler trở thành sandbox.
-- **Chạy artifact:** mã `.class` vừa tạo là mã tùy ý; **không nạp và chạy trực tiếp trong JVM dịch vụ** chỉ vì compile thành công.
+- **The compiler task:** can consume CPU/memory/disk; annotation processors, plugins, or configured components can execute code during compilation. Disabling processing does not turn the compiler itself into a sandbox.
+- **Running the artifact:** the generated `.class` code is arbitrary code; **do not load and run it directly inside the service JVM** simply because compilation succeeded.
 
-Với input không đáng tin cậy, nên dùng tiến trình/container cách ly phù hợp, giới hạn thời gian, CPU, bộ nhớ, I/O, quyền filesystem/network, số file và kích thước đầu vào; không biến compiler trong web server thành cơ chế thực thi tự do. Kiểm soát các tùy chọn compiler và đường dẫn, tránh để người dùng tùy ý thêm processor/plugin vào execution environment.
+For untrusted input, use an appropriately isolated process/container with limits on time, CPU, memory, I/O, filesystem/network permissions, file count, and input size; do not turn the compiler inside a web server into an unrestricted execution mechanism. Control compiler options and paths, and avoid letting users arbitrarily add processors/plugins to the execution environment.
 
-**Không đồng nhất `-proc:none` với một biện pháp an toàn tuyệt đối**: nó chỉ xử lý phạm vi annotation processing.
+**Do not equate `-proc:none` with an absolute security measure**: it only addresses the scope of annotation processing.
 
-## 10. Thiết kế API tích hợp compiler trong sản phẩm
+## 10. Designing a Production Compiler Integration API
 
-Một dịch vụ biên dịch gọn, dễ kiểm thử thường nhận:
+A clean, testable compilation service typically accepts:
 
 ```text
 CompileRequest {
-  sourceName     // ví dụ: demo.Greeter
-  sourceText     // Java source hoặc danh sách source
-  targetRelease  // ví dụ: 17, kiểm tra với JDK compiler hiện hành
-  dependencies   // classpath/module path được cho phép
+  sourceName     // e.g., demo.Greeter
+  sourceText     // Java source or list of sources
+  targetRelease  // e.g., 17, checked against the current JDK compiler
+  dependencies   // allowed classpath/module path
 }
 
 CompileResult {
-  success        // kết quả compiler
+  success        // compiler result
   diagnostics    // kind, source, line, column, message
-  artifacts      // đường dẫn/bytecode do file manager sinh ra
+  artifacts      // paths/bytecode produced by the file manager
 }
 ```
 
-Các tên ở trên chỉ biểu diễn một **hợp đồng dữ liệu minh họa**, không phải class hay phương thức chuẩn của JSR 199.
+The names above only represent an **illustrative data contract**, not standard classes or methods of JSR 199.
 
-Một vòng xử lý hợp lý:
+A sensible processing pipeline:
 
-1. **Validate request:** giới hạn size, tên lớp/tệp, encoding, phiên bản release, đường dẫn và dependencies.
-2. **Resolve compiler:** kiểm tra compiler khả dụng, khả năng hỗ trợ target.
-3. **Prepare units and file manager:** tạo `JavaFileObject`, chọn output cô lập và resources sẽ được đóng.
-4. **Invoke task:** truyền options chính xác, tắt processor nếu không cần, gọi `getTask(...).call()`.
-5. **Normalize diagnostics:** chuyển `Diagnostic` thành thông tin đủ dùng cho UI, tránh phụ thuộc nguyên văn text riêng từng JDK.
-6. **Publish result:** chỉ công bố artifacts của lượt thành công; quản lý output tạm và không để file cũ gây sai kết luận.
-7. **Separate execution:** nếu cần thử chạy mã đã biên dịch, làm việc đó ở bước riêng với chính sách cách ly.
+1. **Validate request:** enforce limits on size, class/file names, encoding, release version, paths, and dependencies.
+2. **Resolve compiler:** verify that the compiler is available and supports the target.
+3. **Prepare units and file manager:** create `JavaFileObject` instances, choose an isolated output, and ensure resources will be closed.
+4. **Invoke task:** pass exact options, disable processors if unneeded, and call `getTask(...).call()`.
+5. **Normalize diagnostics:** convert `Diagnostic` objects into information sufficient for the UI, avoiding dependence on exact JDK-specific text.
+6. **Publish result:** only publish artifacts from successful runs; manage temporary outputs and prevent stale files from causing false conclusions.
+7. **Separate execution:** if you need to run the compiled code, do so in a separate step with an isolation policy.
 
-Nếu có nhiều compilation task, không dùng chung một file manager đóng rồi hoặc một output directory cho các request đồng thời mà không phối hợp. Tài liệu `JavaCompiler` cho phép tái sử dụng standard file manager để giảm chi phí trên **các lần biên dịch tuần tự**; điều đó không phải bằng chứng mọi triển khai/file manager an toàn khi dùng chung đồng thời.
+If there are multiple compilation tasks, do not share a closed file manager or a single output directory across concurrent requests without coordination. The `JavaCompiler` documentation permits reusing a standard file manager to reduce overhead across **sequential compilations**; that is not proof that every implementation/file manager is safe for concurrent sharing.
 
-## 11. Lỗi phổ biến và cách khắc phục
+## 11. Common Pitfalls and How to Fix Them
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `getSystemJavaCompiler() == null` | Runtime không có triển khai compiler hệ thống. | Dùng JDK/runtime image có `jdk.compiler` hoặc cấu hình compiler provider phù hợp. |
-| Task `call()` trả `false` | Lỗi biên dịch; diagnostics có thể chứa chi tiết. | Hiển thị `Diagnostic.Kind.ERROR`, dòng/cột, source cho người dùng. |
-| Mã nguồn chuỗi bị báo sai tên lớp | URI, package và public class name không tương ứng. | Đặt URI `string:///demo/Greeter.java` cho `package demo; public class Greeter`. |
-| Compile không tìm được symbol của dependency | Thiếu classpath/module path hoặc source cần thiết. | Kiểm tra `--class-path`, `--module-path`, units và target release. |
-| Compile thành công nhưng không thấy `.class` nơi dự kiến | Output do file manager/options quyết định. | Xác nhận `-d` và đường dẫn thực; kiểm tra diagnostics và artifact. |
-| Chương trình cần Java 17 nhưng dùng API mới hơn | Chỉ chọn bytecode target chưa đủ cho API nền. | Dùng `--release 17` và kiểm tra compiler hỗ trợ release. |
-| Annotation processor chạy ngoài ý muốn | Cấu hình compiler/path cho phép processing. | Chủ động `-proc:none` nếu không cần; nếu cần thì chỉ chọn processor đáng tin. |
-| Diagnostic messages thay đổi giữa máy | Locale hoặc compiler/JDK khác. | Xử lý bằng `kind`, `source`, `line`, `column`; không parse message như giao thức ổn định. |
-| Biên dịch nguồn thành công nhưng ứng dụng không chạy | Compile và run là hai giai đoạn khác nhau. | Kiểm tra class loader, phụ thuộc runtime, cách chạy và output riêng. |
+| `getSystemJavaCompiler() == null` | Runtime lacks a system compiler implementation. | Use a JDK/runtime image with `jdk.compiler` or configure an appropriate compiler provider. |
+| Task `call()` returns `false` | Compilation error; diagnostics may contain details. | Display `Diagnostic.Kind.ERROR`, line/column, and source to the user. |
+| String source reports class name mismatch | URI, package, and public class name do not match. | Set URI `string:///demo/Greeter.java` for `package demo; public class Greeter`. |
+| Compile cannot find dependency symbol | Missing classpath/module path or required sources. | Check `--class-path`, `--module-path`, units, and target release. |
+| Compile succeeds but `.class` is not in expected place | Output is determined by the file manager/options. | Verify `-d` and the actual path; check diagnostics and artifacts. |
+| Program targets Java 17 but uses newer APIs | Setting only bytecode target is not enough for platform APIs. | Use `--release 17` and check that the compiler supports that release. |
+| Annotation processor runs unexpectedly | Compiler/path configuration enables processing. | Explicitly set `-proc:none` if unneeded; if needed, select only trusted processors. |
+| Diagnostic messages vary across machines | Different locale or compiler/JDK. | Handle via `kind`, `source`, `line`, `column`; do not parse messages as a stable protocol. |
+| Source compiles successfully but application does not run | Compile and run are two separate stages. | Check the class loader, runtime dependencies, execution command, and separate output. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Vì sao ứng dụng IDE dùng `JavaCompiler.getTask(...)` thay vì chỉ gọi một câu lệnh shell?**
+**1. Why does an IDE application use `JavaCompiler.getTask(...)` instead of just running a shell command?**
 
-Vì API cho phép truyền nguồn qua `JavaFileObject`, lấy diagnostics có cấu trúc và kiểm soát file manager/lựa chọn compiler ngay trong Java. Một tiến trình `javac` bên ngoài vẫn có chỗ dùng, đặc biệt khi cần cách ly, nhưng việc đọc log không cung cấp cùng mô hình đối tượng như `DiagnosticCollector`.
+Because the API allows passing sources via `JavaFileObject`, retrieving structured diagnostics, and controlling the file manager/compiler options directly in Java. An external `javac` process still has its place, especially when isolation is required, but reading logs does not provide the same object model as `DiagnosticCollector`.
 
-**2. `JavaCompiler.getTask(...)` đã biên dịch mã ngay chưa?**
+**2. Does `JavaCompiler.getTask(...)` compile the code immediately?**
 
-Chưa. Đây là bước tạo `CompilationTask`. Lời gọi `call()` thực hiện task.
+No. That step creates the `CompilationTask`. Calling `call()` executes the task.
 
-**3. Có thể dùng nguồn là chuỗi mà không tạo tệp `.java` trên đĩa không?**
+**3. Can you use a string as source without creating a `.java` file on disk?**
 
-Có. Tạo `JavaFileObject` phù hợp, thường bằng `SimpleJavaFileObject` và override `getCharContent(...)`. Muốn `.class` cũng ở bộ nhớ cần bổ sung file manager output tùy biến.
+Yes. Create an appropriate `JavaFileObject`, typically using `SimpleJavaFileObject` and overriding `getCharContent(...)`. To keep `.class` output in memory as well, you must add a custom output file manager.
 
-**4. `call()` trả `true` có đồng nghĩa ứng dụng chứa `main` mới sẽ tự chạy không?**
+**4. Does `call()` returning `true` mean an application with a new `main` method will run automatically?**
 
-Không. Thành công chỉ cho biết compiler task biên dịch thành công; nạp/chạy bytecode là công việc độc lập.
+No. Success only indicates that the compiler task compiled successfully; loading/running the bytecode is an independent job.
 
-**5. Vì sao ví dụ dùng `-proc:none`?**
+**5. Why does the example use `-proc:none`?**
 
-Để nêu rõ bài đang kiểm tra biên dịch mã nguồn, không cần chạy annotation processors. Đây là cấu hình đúng mục đích và nhất quán giữa nhiều JDK; nó không thay thế các biện pháp cách ly đối với input không đáng tin cậy.
+To make clear that the lesson is testing source compilation without needing to run annotation processors. This is an intentional configuration consistent across JDKs; it does not replace isolation measures for untrusted input.
 
-**6. Cần mang `javax.tools` sang tên package khác khi chuyển sang JDK hiện đại không?**
+**6. Do you need to migrate `javax.tools` to a different package name when moving to modern JDKs?**
 
-Không. `javax.tools` vẫn là package chuẩn của module `java.compiler`; `jdk.compiler` cung cấp triển khai compiler hệ thống trên JDK tương ứng.
+No. `javax.tools` remains the standard package of the `java.compiler` module; `jdk.compiler` provides the system compiler implementation on the corresponding JDK.
 
-## Tài liệu chính thức và đang được duy trì
+## Official and Actively Maintained References
 
-- [JCP — JSR 199 Java Compiler API](https://jcp.org/aboutJava/communityprocess/final/jsr199/index.html): đặc tả gốc về gọi compiler từ chương trình.
-- [Java SE 26 — `javax.tools.JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, diagnostics, standard file manager và khả năng mở rộng.
-- [Java SE 26 — `javax.tools.ToolProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ToolProvider.html): lấy compiler hệ thống và trường hợp không khả dụng.
-- [Java SE 26 — module `java.compiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/module-summary.html): API chuẩn ở Java module system.
-- [Java SE 26 — module `jdk.compiler`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/module-summary.html): triển khai javac và compiler hệ thống.
-- [JDK 23 Release Notes — thay đổi mặc định annotation processing](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): lý do cần cấu hình processor một cách tường minh.
+- [JCP — JSR 199 Java Compiler API](https://jcp.org/aboutJava/communityprocess/final/jsr199/index.html): original specification for invoking the compiler programmatically.
+- [Java SE 26 — `javax.tools.JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, diagnostics, standard file manager, and extensibility.
+- [Java SE 26 — `javax.tools.ToolProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ToolProvider.html): obtaining the system compiler and unavailability cases.
+- [Java SE 26 — `java.compiler` module](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/module-summary.html): standard API in the Java module system.
+- [Java SE 26 — `jdk.compiler` module](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/module-summary.html): `javac` and system compiler implementation.
+- [JDK 23 Release Notes — annotation processing default change](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): why processors must be configured explicitly.
 
-**Ghi nhớ:** JSR 199 cho phép chương trình Java điều phối trình biên dịch bằng **API chuẩn**: cung cấp source, thiết lập options, thực hiện task, thu diagnostics và lấy output. Chỉ áp dụng biên dịch động khi có nhu cầu thực; quản lý compiler/runtime, dependencies và bảo mật riêng. Biên dịch thành công **không tự nạp hoặc chạy** class vừa tạo.
+**Key takeaway:** JSR 199 allows a Java program to orchestrate the compiler through a **standard API**: supply sources, set options, execute tasks, collect diagnostics, and retrieve outputs. Apply dynamic compilation only when genuinely needed; manage compiler/runtime, dependencies, and security separately. Successful compilation **does not automatically load or run** the generated class.

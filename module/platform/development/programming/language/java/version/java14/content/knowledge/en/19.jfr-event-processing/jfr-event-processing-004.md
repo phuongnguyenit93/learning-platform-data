@@ -1,38 +1,38 @@
-# Thứ tự sự kiện JFR và tùy chọn `setOrdered` trong `RecordingStream`
+# JFR Event Ordering and the `setOrdered` Option in `RecordingStream`
 
-## 1. Mục tiêu và kết luận cốt lõi
+## 1. Objectives and Core Conclusions
 
-**Java Flight Recorder (JFR)** ghi nhận các sự kiện liên quan JVM và ứng dụng. Với **`jdk.jfr.consumer.RecordingStream`**, chương trình Java có thể đăng ký callback `onEvent(...)` và nhận dữ liệu sự kiện liên tục từ **JVM hiện tại**, thay vì chỉ đọc một file recording sau khi kết thúc.
+**Java Flight Recorder (JFR)** records events related to the JVM and the application. With **`jdk.jfr.consumer.RecordingStream`**, a Java program can register an `onEvent(...)` callback and receive event data continuously from the **current JVM**, instead of only reading a recording file after completion.
 
-Từ **Java 14**, JEP 349 đưa tính năng **JFR Event Streaming** vào Java. Trong API này, người học thường cần biết: *thứ tự callback có phản ánh đúng thứ tự thời gian của mọi sự kiện hay không?* Và khi nào nên gọi:
+Since **Java 14**, JEP 349 introduced **JFR Event Streaming** into Java. In this API, learners commonly need to know: *does callback order reflect the exact chronological order of all events?* And when should you call:
 
 ```java
-stream.setOrdered(true);  // Sắp xếp theo thời gian trong từng batch.
-stream.setOrdered(false); // Tắt việc sắp xếp do stream thực hiện.
+stream.setOrdered(true);  // Sort chronologically within each batch.
+stream.setOrdered(false); // Disable sorting performed by the stream.
 ```
 
-Đây là **hai cấu hình lựa chọn**, không phải yêu cầu gọi liên tiếp trên cùng stream: trong thực tế hãy **chọn một** tùy mục đích xử lý.
+These are **two mutually exclusive configuration choices**, not commands to call sequentially on the same stream: in practice, **pick one** depending on your processing needs.
 
-Theo Javadoc chính thức Java 17 và Java 25:
+According to the official Java 17 and Java 25 Javadocs:
 
-- Sự kiện đến theo **các batch** (*lô sự kiện*). Với **`setOrdered(true)`**, các sự kiện **trong cùng một batch** được sắp theo thứ tự thời gian dựa trên **thời điểm kết thúc sự kiện** (`RecordedEvent.getEndTime()`).
-- **Không có cam kết thứ tự thời gian toàn cục giữa các batch**: một sự kiện của batch sau vẫn có thể mang thời điểm kết thúc **sớm hơn** một sự kiện đã được callback trong batch trước.
-- **`setOrdered(false)`** bỏ thao tác sắp xếp để tránh chi phí sorting không cần thiết khi ứng dụng không quan tâm thứ tự; điều đó **không bắt buộc** các sự kiện phải xuất hiện lộn xộn. Chúng vẫn *có thể tình cờ* đến theo thời gian.
-- Hai giá trị chỉ ảnh hưởng **thứ tự phân phối event tới callback**, **không** thay đổi thời điểm sự kiện thật xảy ra, timestamp được ghi, loại event đã enable, tốc độ tạo event, vòng đời stream hoặc giới hạn giữ dữ liệu.
+- Events arrive in **batches**. With **`setOrdered(true)`**, events **within the same batch** are sorted chronologically based on the **event end time** (`RecordedEvent.getEndTime()`).
+- **There is no guarantee of global chronological ordering across batches**: an event in a later batch may still have an end time **earlier** than an event already delivered to the callback in a previous batch.
+- **`setOrdered(false)`** skips sorting to avoid unnecessary sorting overhead when the application does not care about order; this **does not force** events to arrive out of order. They may still *incidentally* arrive in chronological order.
+- Both values only affect **event delivery order to callbacks**; they do **not** alter when events actually occurred, recorded timestamps, enabled event types, event generation rate, stream lifecycle, or data retention limits.
 
-**Điểm cần phân biệt:** câu mô tả phương thức `setOrdered` trong Javadoc nói đến *chronological order / time committed to stream*, trong khi phần tổng quan `EventStream` giải thích rõ **sắp theo end time trong mỗi batch** và chỉ có bảo đảm trong phạm vi batch. Khi cần kiểm chứng, dùng **`RecordedEvent.getEndTime()`** và đối chiếu theo **batch**, không tự suy ra mọi callback của cả ứng dụng sẽ có timestamp tăng mãi mãi.
+**Distinction to keep in mind:** the `setOrdered` method description in the Javadoc mentions *chronological order / time committed to stream*, while the `EventStream` overview clearly explains **sorting by end time within each batch** and guarantees ordering only within a batch. When verifying, use **`RecordedEvent.getEndTime()`** and compare **per batch**, rather than assuming every callback across the entire application will have monotonically increasing timestamps forever.
 
-Bài sử dụng API **ổn định Java 17+** có mặt trong JDK hiện đại, không cần `--enable-preview` hay workaround từ phiên bản cũ. Mọi mã chạy độc lập trong bài đã được kiểm tra bằng `javac --release 17`.
+This lesson uses **stable Java 17+** APIs present in modern JDKs, without `--enable-preview` or workarounds from older versions. All standalone code in this lesson has been verified with `javac --release 17`.
 
-Sau khi học, bạn sẽ biết tạo stream, chọn `true`/`false` phù hợp, hiểu `onFlush`, kiểm chứng thứ tự bằng dữ liệu thay vì giả định, tránh nhầm timestamp/sequence và xử lý trường hợp cần thứ tự toàn cục.
+After studying this, you will know how to create a stream, choose `true`/`false` appropriately, understand `onFlush`, verify order with data rather than assumptions, avoid confusing timestamps with sequence numbers, and handle cases requiring global order.
 
-## 2. Các khái niệm cần hiểu trước
+## 2. Prerequisite Concepts
 
-### 2.1. `Event`, `RecordedEvent` và callback
+### 2.1. `Event`, `RecordedEvent`, and callbacks
 
-Một event JFR là thông tin về một hoạt động. Ứng dụng có thể tự định nghĩa một class mở rộng `jdk.jfr.Event` hoặc sử dụng những loại event có sẵn như `jdk.CPULoad` và `jdk.GarbageCollection`.
+A JFR event represents information about an activity. Applications can define a custom class extending `jdk.jfr.Event` or use built-in event types such as `jdk.CPULoad` and `jdk.GarbageCollection`.
 
-Khi stream xử lý dữ liệu recording, callback nhận **`jdk.jfr.consumer.RecordedEvent`**:
+When the stream processes recording data, the callback receives **`jdk.jfr.consumer.RecordedEvent`**:
 
 ```java
 stream.onEvent("jdk.CPULoad", event -> {
@@ -40,18 +40,18 @@ stream.onEvent("jdk.CPULoad", event -> {
 });
 ```
 
-Đây là **snippet** cần đặt trong phạm vi có `RecordingStream stream` và bật event cần thiết. `getEndTime()` trả thời điểm kết thúc event dưới dạng `Instant`. Nếu event có thời lượng, `getStartTime()` và `getEndTime()` có thể khác nhau.
+This is a **snippet** to place in a scope that has a `RecordingStream stream` and enables the required event. `getEndTime()` returns the event end time as an `Instant`. If an event has a duration, `getStartTime()` and `getEndTime()` may differ.
 
-Không nhầm:
+Do not confuse:
 
-- **Thời điểm bắt đầu:** `event.getStartTime()` — thời điểm bắt đầu hoạt động được ghi.
-- **Thời điểm kết thúc:** `event.getEndTime()` — thời điểm kết thúc, làm mốc sắp xếp trong batch theo tài liệu `EventStream`.
-- **Thời điểm callback chạy:** khi consumer thực sự xử lý event; có thể muộn hơn do buffer, chunk/flush, scheduling, tải và hoạt động stream.
-- **Trường sequence nghiệp vụ:** một `long sequence` bạn tự lưu trong event; **không tự thay thế timestamp** và không tự chứng minh mọi nguồn đã được xếp theo quan hệ nhân quả.
+- **Start time:** `event.getStartTime()` — when the recorded activity began.
+- **End time:** `event.getEndTime()` — when it ended, used as the sort key within a batch per the `EventStream` documentation.
+- **Callback execution time:** when the consumer actually processes the event; it can be later due to buffering, chunk/flush, scheduling, load, and stream activity.
+- **Business sequence field:** a `long sequence` you store in an event yourself; it **does not replace timestamps** and does not by itself prove all sources are causally ordered.
 
-### 2.2. Batch và `onFlush(Runnable)`
+### 2.2. Batches and `onFlush(Runnable)`
 
-`EventStream` giao dữ liệu theo từng **batch**. Khi một batch kết thúc, stream có thể gọi hành động đã đăng ký:
+`EventStream` delivers data in **batches**. When a batch finishes, the stream can invoke a registered action:
 
 ```java
 stream.onFlush(() -> {
@@ -59,42 +59,42 @@ stream.onFlush(() -> {
 });
 ```
 
-Callback `onFlush` là nơi phù hợp để tổng hợp hoặc đẩy dữ liệu đã xử lý của batch ra nơi khác, khi JVM chuẩn bị batch kế tiếp.
+The `onFlush` callback is a suitable place to aggregate or push a batch's processed data onward as the JVM prepares the next batch.
 
-Hình dung:
+Visualization:
 
 ```text
-Sự kiện được ghi ở JVM
+Events recorded in the JVM
        |
        v
-JFR repository / dữ liệu có sẵn tại một lần flush
+JFR repository / data available at a flush
        |
        v
-Batch A: [event A1, A2, A3] -- sắp xếp nếu ordered=true
+Batch A: [event A1, A2, A3] -- sorted if ordered=true
        |
        v
 onEvent(A1), onEvent(A2), onEvent(A3), onFlush()
        |
        v
-Batch B: [event B1, B2] -- sắp xếp độc lập
+Batch B: [event B1, B2] -- sorted independently
        |
        v
 onEvent(B1), onEvent(B2), onFlush()
 ```
 
-**Quan trọng:** thứ tự theo end time chỉ có bảo đảm **trong tập sự kiện sẵn có ở cùng batch**. Một event đến từ thread khác hoặc chỉ vừa được công bố ở batch tiếp theo có thể có end time **nhỏ hơn** event của batch trước.
+**Important:** ordering by end time is guaranteed only **within the set of events available in the same batch**. An event coming from another thread or just published in the next batch can have an end time **smaller** than an event from the previous batch.
 
-### 2.3. Thứ tự callback không phải bằng chứng quan hệ nhân quả
+### 2.3. Callback order is not proof of causality
 
-Giả sử event X bắt đầu trước event Y nhưng hoàn thành sau Y. Nếu sắp theo **end time**, Y có thể được callback trước X — **đúng** với quy tắc JFR, không phải lỗi. Một timestamp bằng nhau cũng không tự xác định một tie-breaker nghiệp vụ ổn định.
+Suppose event X starts before event Y but completes after Y. When sorted by **end time**, Y may be delivered to the callback before X — **consistent** with JFR rules, not a bug. Equal timestamps also do not automatically establish a stable business tie-breaker.
 
-Với xử lý nghiệp vụ cần “bước 1 phải đến trước bước 2”, hãy ghi thêm **request/trace ID** hoặc **sequence** đáng tin cậy và thiết kế chính sách đồng bộ/ghép sự kiện riêng. `setOrdered(true)` không thiết lập *happens-before* giữa hai thread, không xây dựng total order cho toàn hệ thống và không cung cấp bảo đảm exactly-once.
+For business processing requiring "step 1 must come before step 2," record a reliable **request/trace ID** or **sequence** and design separate synchronization/correlation logic. `setOrdered(true)` does not establish *happens-before* across two threads, does not build a system-wide total order, and does not provide an exactly-once guarantee.
 
-## 3. Cú pháp, nơi khai báo và phạm vi tác dụng
+## 3. Syntax, Placement, and Scope of Effect
 
-Lớp `RecordingStream` implement interface `EventStream`. `setOrdered(boolean)` được định nghĩa trong `jdk.jfr.consumer.EventStream` và được `RecordingStream` triển khai.
+The `RecordingStream` class implements the `EventStream` interface. `setOrdered(boolean)` is defined in `jdk.jfr.consumer.EventStream` and implemented by `RecordingStream`.
 
-**Bật sắp xếp khi cần thời gian tương đối trong batch:**
+**Enabling sorting when relative time within a batch matters:**
 
 ```java
 try (var stream = new jdk.jfr.consumer.RecordingStream()) {
@@ -102,13 +102,13 @@ try (var stream = new jdk.jfr.consumer.RecordingStream()) {
     stream.enable("jdk.CPULoad");
     stream.onEvent("jdk.CPULoad",
                    event -> System.out.println(event.getEndTime()));
-    stream.start(); // Chặn luồng hiện tại tới khi stream đóng.
+    stream.start(); // Blocks the current thread until the stream closes.
 }
 ```
 
-Đây là **snippet minh họa cách cấu hình và lifecycle**. Trong service dài hạn phải có một luồng khác/điều kiện để gọi `close()` hoặc dùng `startAsync()`. Ví dụ không phải chương trình có stdout cố định.
+This is a **snippet illustrating configuration and lifecycle**. In a long-running service, another thread or condition must call `close()`, or `startAsync()` must be used. The example is not a program with fixed stdout.
 
-**Tắt sorting nếu chỉ tính tổng hợp không phụ thuộc thứ tự:**
+**Disabling sorting when only order-independent aggregation is needed:**
 
 ```java
 try (var stream = new jdk.jfr.consumer.RecordingStream()) {
@@ -120,30 +120,30 @@ try (var stream = new jdk.jfr.consumer.RecordingStream()) {
 }
 ```
 
-Đoạn thứ hai giả định tồn tại phương thức `updateMetrics(RecordedEvent)` trong ứng dụng; nó là **snippet minh họa**, chưa phải chương trình chạy độc lập. Ứng dụng chỉ đếm, cộng tổng hoặc gom histogram không cần sorting có thể chọn `false`.
+The second snippet assumes an application-defined `updateMetrics(RecordedEvent)` method exists; it is an **illustrative snippet**, not a standalone runnable program. Applications that merely count, sum, or build histograms without needing sorting can choose `false`.
 
-**Thông lệ tốt:** chọn và đặt `setOrdered(...)` **trước khi `start()`/`startAsync()`** cùng với `enable` và callbacks, giúp policy rõ ràng từ batch đầu tiên. Đừng khẳng định gọi setter sau khi bắt đầu *luôn* là lỗi: Javadoc `setOrdered` không mô tả cùng hạn chế “must be set before starting” như một số setter thời điểm bắt đầu/kết thúc.
+**Best practice:** choose and set `setOrdered(...)` **before `start()`/`startAsync()`** alongside `enable` and callbacks so the policy is clear from the first batch. Do not claim calling the setter after starting *always* fails: the `setOrdered` Javadoc does not state the same "must be set before starting" restriction as some start/end time setters.
 
-### 3.1. Có bắt buộc gọi setter không?
+### 3.1. Is calling the setter mandatory?
 
-Không. Javadoc `EventStream` mô tả việc sắp xếp event trong batch như hành vi thông thường; bạn có thể gọi `setOrdered(true)` tường minh để thể hiện ý định phụ thuộc thứ tự. Nếu không quan tâm, dùng `setOrdered(false)` để tránh công việc sắp xếp. Khi đo hiệu năng, ghi rõ JVM/JDK và cấu hình thay vì ngầm coi “bỏ sorting chắc chắn nhanh hơn X%”.
+No. The `EventStream` Javadoc describes within-batch sorting as normal behavior; you can call `setOrdered(true)` explicitly to express intent to depend on order. If order does not matter, use `setOrdered(false)` to avoid sorting work. When measuring performance, document the JVM/JDK and settings rather than implicitly assuming "skipping sorting is definitely X% faster."
 
-### 3.2. Không nhầm `RecordingStream` với `EventStream.openFile`
+### 3.2. Do not confuse `RecordingStream` with `EventStream.openFile`
 
-| Kiểu stream | Mục đích | Có `setOrdered`? |
+| Stream type | Purpose | Has `setOrdered`? |
 | --- | --- | --- |
-| `RecordingStream` | Vừa thu thập vừa tiêu thụ JFR của JVM hiện tại | Có |
-| `EventStream.openFile(Path)` | Đọc các sự kiện từ file `.jfr` đã có | Có |
-| `EventStream.openRepository()` | Đọc sự kiện từ repository theo API | Có |
-| `jdk.jfr.Recording` | Điều khiển một recording và dump dữ liệu | Không có `setOrdered` của stream consumer |
+| `RecordingStream` | Both collects and consumes JFR for the current JVM | Yes |
+| `EventStream.openFile(Path)` | Reads events from an existing `.jfr` file | Yes |
+| `EventStream.openRepository()` | Reads events from a repository via API | Yes |
+| `jdk.jfr.Recording` | Controls a recording and dumps data | Does not have consumer stream `setOrdered` |
 
-Tài liệu Java 17/25 vẫn công bố `setOrdered` trong `EventStream` và `RecordingStream`. Dù `EventStream.openFile` hữu ích để kiểm thử trên dữ liệu cố định, **câu hỏi bài học là `RecordingStream`**, và cùng một quy tắc ordering áp dụng cho interface mà nó triển khai.
+Java 17/25 documentation continues to publish `setOrdered` on `EventStream` and `RecordingStream`. Although `EventStream.openFile` is useful for testing on fixed data, **the focus of this lesson is `RecordingStream`**, and the same ordering rule applies to the interface it implements.
 
-## 4. Chương trình Java 17+: xử lý stream trong JVM hiện tại
+## 4. Java 17+ Program: Processing a Stream in the Current JVM
 
-Để không phụ thuộc vào GC/CPU events vốn thay đổi theo máy, chương trình tạo một event tùy chỉnh tên `demo.OrderingPulse`. Nó chạy stream ở cả hai chế độ, đợi nhận **ít nhất một** event trong tối đa 10 giây, và kiểm tra non-decreasing end time **trong các batch đã quan sát** khi `ordered=true`.
+To avoid relying on GC/CPU events that vary across machines, the program defines a custom event named `demo.OrderingPulse`. It runs the stream in both modes, waits to receive **at least one** event within at most 10 seconds, and checks non-decreasing end times **within observed batches** when `ordered=true`.
 
-**Tệp `RecordingStreamOrderingDemo.java`:**
+**File `RecordingStreamOrderingDemo.java`:**
 
 ```java
 import java.time.Duration;
@@ -209,14 +209,14 @@ public class RecordingStreamOrderingDemo {
 }
 ```
 
-**Biên dịch và chạy Java 17+:**
+**Compile and run on Java 17+:**
 
 ```bash
 javac --release 17 -encoding UTF-8 RecordingStreamOrderingDemo.java
 java RecordingStreamOrderingDemo
 ```
 
-**Kết quả quan sát được trên HotSpot JDK 24:**
+**Output observed on HotSpot JDK 24:**
 
 ```text
 orderedFlag=true
@@ -226,34 +226,34 @@ orderedFlag=false
 observedAnEvent=true
 ```
 
-Các dòng `observedAnEvent` phụ thuộc khả năng JFR hoạt động, tiến độ flush và tốc độ môi trường: nếu không nhận được event trước deadline, có thể là `false`. Ví dụ có chủ ý **không in số sự kiện cố định** hoặc thứ tự các `sequence`; việc callback được gọi bất đồng bộ không cho phép giả định nhận đủ 100 event trong 10 giây. Trong môi trường JFR không khả dụng hoặc repository không truy cập được, khởi tạo `RecordingStream` có thể lỗi.
+The `observedAnEvent` lines depend on JFR availability, flush progress, and environment speed: if no event arrives before the deadline, it could be `false`. The example deliberately **does not print a fixed event count** or `sequence` order; asynchronous callback invocation does not allow assuming all 100 events are received within 10 seconds. In environments where JFR is unavailable or the repository cannot be accessed, instantiating `RecordingStream` may fail.
 
-### 4.1. Phân tích từng cấu trúc
+### 4.1. Structure-by-structure analysis
 
-1. `@Name("demo.OrderingPulse")` đặt tên loại event tự định nghĩa. `Pulse extends Event` có một component dữ liệu `sequence`, được cập nhật và `commit()` trong vòng lặp.
-2. `setOrdered(ordered)` đặt chế độ cho stream. Cùng class được chạy với hai giá trị khác nhau, dễ so sánh không cần hai lớp riêng.
-3. `setMaxAge` và `setMaxSize` giới hạn lịch sử lưu trên JFR disk repository; chúng **khác** chuyện sắp xếp callback. Đây là cấu hình vận hành bổ trợ, không phải điều kiện bắt buộc của `setOrdered`.
-4. `stream.enable(Pulse.class).withoutThreshold()` cho phép thu thập event tùy chỉnh với threshold phù hợp cho demo.
-5. `stream.onEvent("demo.OrderingPulse",...)` nhận `RecordedEvent`; `getEndTime()` được so với giá trị trước đó qua `AtomicReference`. Nếu nhỏ hơn, chương trình đánh dấu thứ tự giảm.
-6. `onFlush(() -> previous.set(null))` **đặt lại mốc ở cuối batch**, để không nhầm một event của batch sau có end time nhỏ hơn batch trước là vi phạm quy tắc ordering.
-7. `startAsync()` chuyển xử lý callbacks sang luồng riêng. `CountDownLatch` đợi nhận ít nhất một event; chương trình không dùng `Thread.sleep(...)` như bằng chứng đã có flush.
-8. `try-with-resources` bảo đảm `close()`, tránh để luồng JFR chạy vô thời hạn. Ở nhánh `ordered=false`, không kiểm tra/tuyên bố gì về thứ tự; mặc dù events *có thể* đến theo thời gian, không có bảo đảm cần dựa vào.
+1. `@Name("demo.OrderingPulse")` names the custom event type. `Pulse extends Event` has one data component `sequence`, updated and committed via `commit()` in a loop.
+2. `setOrdered(ordered)` sets the stream mode. The same class runs with two different values, making comparison easy without two separate classes.
+3. `setMaxAge` and `setMaxSize` limit history stored in the JFR disk repository; they are **separate** from callback sorting. These are auxiliary operational settings, not prerequisites for `setOrdered`.
+4. `stream.enable(Pulse.class).withoutThreshold()` enables collection of the custom event with an appropriate threshold for the demo.
+5. `stream.onEvent("demo.OrderingPulse", ...)` receives `RecordedEvent`; `getEndTime()` is compared with the previous value via `AtomicReference`. If earlier, the program marks ordering as violated.
+6. `onFlush(() -> previous.set(null))` **resets the marker at the end of each batch**, so an event in a later batch with an earlier end time than the previous batch is not mistaken for an ordering rule violation.
+7. `startAsync()` moves callback processing to a separate thread. `CountDownLatch` waits for at least one event; the program does not use `Thread.sleep(...)` as proof that a flush occurred.
+8. `try-with-resources` guarantees `close()`, preventing the JFR thread from running indefinitely. In the `ordered=false` branch, no ordering assertion or claim is made; even though events *may* arrive chronologically, there is no guarantee to rely on.
 
-**Hạn chế kiểm thử:** `orderedWithinObservedBatches=true` chỉ phản ánh dữ liệu **đã callback** trong lần chạy đó, không chứng minh toàn bộ stream đã nhận đủ event hoặc mọi batch có kích thước lớn. `setOrdered(true)` có ngữ nghĩa từ Javadoc; chương trình là minh họa để thấy cách kiểm tra, không phải bằng chứng thay thế đặc tả.
+**Testing limitation:** `orderedWithinObservedBatches=true` reflects only data **delivered to callbacks** in that run; it does not prove the stream received all events or that every batch was large. `setOrdered(true)` gets its semantics from the Javadoc; the program demonstrates how to verify, not a proof replacing the specification.
 
-### 4.2. Vì sao không in và so sánh `sequence` để kiểm tra sắp xếp thời gian?
+### 4.2. Why not print and compare `sequence` to check chronological sorting?
 
-`sequence` trong `Pulse` là thứ tự vòng lặp tạo sự kiện. Nó không phải một clock chuẩn, cũng không luôn khớp với `getEndTime()` khi event có thời lượng hoặc được tạo từ nhiều thread. Vì vậy, dù `setOrdered(true)` hoạt động đúng theo **end time trong batch**, `sequence` không được dùng làm tiêu chuẩn duy nhất để nhận định sort đúng/sai.
+`sequence` in `Pulse` is the event-creation loop index. It is not a standard clock, nor does it always align with `getEndTime()` when events have durations or are created from multiple threads. Therefore, even though `setOrdered(true)` works properly by **end time within a batch**, `sequence` should not be used as the sole criterion for whether sorting succeeded or failed.
 
-Nếu mục tiêu nghiệp vụ đòi hỏi một **thứ tự logic** (ví dụ các bước transaction), hãy đưa sequence/correlation ID vào event và dùng cơ chế ứng dụng để xác nhận chuỗi sự kiện, thay vì suy ra thứ tự logic chỉ từ timestamp JFR.
+If business goals require a **logical order** (such as transaction steps), include a sequence/correlation ID in the event and use application-level mechanisms to validate the sequence, rather than inferring logical order solely from JFR timestamps.
 
-## 5. Ví dụ có kết quả ổn định: kiểm tra cùng file JFR với `true` và `false`
+## 5. Deterministic Example: Testing the Same JFR File with `true` and `false`
 
-Live streaming có timing bất đồng bộ. Để kiểm tra hành vi `setOrdered` mà không phụ thuộc tốc độ nhận realtime, có thể tự tạo một file JFR chứa **10 custom events**, đọc file đó qua `EventStream.openFile(...)` hai lần, rồi so sánh số event và thuộc tính thứ tự theo batch.
+Live streaming has asynchronous timing. To test `setOrdered` behavior without depending on real-time delivery speed, you can create a JFR file containing **10 custom events**, read that file via `EventStream.openFile(...)` twice, and compare event counts and within-batch ordering properties.
 
-Ví dụ này vẫn sử dụng **cùng `EventStream.setOrdered` mà `RecordingStream` triển khai**. Nó không nhằm chứng minh rằng `false` nhất thiết làm events đảo lộn; nó kiểm tra hai chế độ tiêu thụ dữ liệu cố định.
+This example still exercises the **same `EventStream.setOrdered` implemented by `RecordingStream`**. It is not meant to prove that `false` inevitably scrambles events; it compares the two modes on fixed data.
 
-**Tệp `OrderedFileEventsDemo.java` — Java 17+:**
+**File `OrderedFileEventsDemo.java` — Java 17+:**
 
 ```java
 import java.nio.file.Files;
@@ -339,14 +339,14 @@ public class OrderedFileEventsDemo {
 }
 ```
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ```bash
 javac --release 17 -encoding UTF-8 OrderedFileEventsDemo.java
 java OrderedFileEventsDemo
 ```
 
-**Kết quả đã kiểm chứng trên HotSpot JDK 24:**
+**Verified output on HotSpot JDK 24:**
 
 ```text
 orderedCount=10
@@ -357,51 +357,51 @@ orderedFlushCallbacks=1
 unorderedFlushCallbacks=1
 ```
 
-Số `FlushCallbacks` phản ánh cách JFR chia file trong **lần chạy cụ thể**, có thể khác trên một JVM/điều kiện ghi dữ liệu khác. Khi file đọc được chứa đúng 10 custom events, số đếm cho mỗi cách đọc sẽ là 10. Kết quả `sameCount=true` chứng minh việc bật/tắt sorting không có ý nghĩa lọc bớt sự kiện. Trên môi trường khác, thời điểm flush/đóng chunk có thể khác; **không dùng số batch cố định làm điều kiện đúng/sai cho API**.
+The `FlushCallbacks` count reflects how JFR segmented the file in **that specific run**, which may differ on another JVM or under different recording conditions. When the readable file contains exactly 10 custom events, the count for each mode will be 10. `sameCount=true` shows that toggling sorting does not act as an event filter. In another environment, flush timing/chunk boundaries may differ; **do not use a fixed batch count as a pass/fail condition for the API**.
 
-### 5.1. Tại sao so sánh theo `getEndTime()` và reset theo `onFlush`?
+### 5.1. Why compare by `getEndTime()` and reset on `onFlush`?
 
-- Bản ghi JFR có thể chứa event có thời lượng, nên `getStartTime()` và `getEndTime()` khác nhau; đặc tả ordering ở phần tổng quan `EventStream` nói tới end time.
-- `last` là mốc trong **batch hiện tại**. Sau `onFlush`, mốc đặt lại `null` để không so một batch mới với batch trước.
-- `ordered.monotonicWithinBatches()` phản ánh điều kiện “timestamp không giảm trong các event đã nhận **của cùng batch**”, không đánh giá global order.
-- Hàm `consume(file, false)` vẫn có tính toán `monotonic` phục vụ kiểm chứng nhưng chương trình không gán ý nghĩa bảo đảm cho kết quả đó. `setOrdered(false)` **bỏ cam kết sorting**, không có nghĩa mọi batch chắc chắn chứa inversion.
-- `Files.deleteIfExists(file)` dọn file tạm khi xong, tránh giữ recording chứa thông tin nội bộ không cần thiết.
+- A JFR recording can contain events with durations, so `getStartTime()` and `getEndTime()` differ; the ordering specification in the `EventStream` overview refers to end time.
+- `last` is the marker within the **current batch**. After `onFlush`, it is reset to `null` so a new batch is not compared against the previous batch.
+- `ordered.monotonicWithinBatches()` reflects the condition "timestamps are non-decreasing among events received **in the same batch**," not evaluating global order.
+- `consume(file, false)` still computes `monotonic` for observation, but the program assigns no guarantee meaning to that result. `setOrdered(false)` **drops the sorting guarantee**; it does not mean every batch is guaranteed to contain an inversion.
+- `Files.deleteIfExists(file)` cleans up the temporary file when done, avoiding keeping recordings with unnecessary internal data.
 
-### 5.2. Có bảo đảm `getEndTime()` tăng *nghiêm ngặt* không?
+### 5.2. Is `getEndTime()` guaranteed to be *strictly* increasing?
 
-**Không.** Các sự kiện có thể có timestamp bằng nhau do độ phân giải thời gian hoặc cách ghi. Quy tắc phù hợp khi kiểm tra ordered batch là **không giảm** (`!current.isBefore(previous)`), không phải **tăng nghiêm ngặt** (`current.isAfter(previous)`). Khi timestamp bằng nhau, đừng giả định thư tự cố định theo tên event, thread ID hay `sequence`, trừ khi contract ứng dụng của bạn chủ động định nghĩa tie-breaker.
+**No.** Events can have equal timestamps due to clock resolution or how they are recorded. The right rule when checking an ordered batch is **non-decreasing** (`!current.isBefore(previous)`), not **strictly increasing** (`current.isAfter(previous)`). When timestamps are equal, do not assume a fixed order by event name, thread ID, or `sequence`, unless your application contract explicitly defines a tie-breaker.
 
-## 6. `setOrdered(true)`: khi nào có giá trị?
+## 6. `setOrdered(true)`: When Is It Valuable?
 
-Cân nhắc `true` nếu consumer cần xem các sự kiện trong từng batch **theo diễn tiến thời gian**:
+Consider `true` when the consumer needs to inspect events within each batch **in chronological progression**:
 
-- **Timeline phân tích performance:** in lần lượt event GC, I/O, lock hoặc CPU theo end time để dễ theo dõi.
-- **Phân tích khoảng cách thời gian:** tính chênh lệch các event trong batch, không cần tự sort lại từng batch.
-- **Hiển thị dashboard/chẩn đoán:** thứ tự trong từng lô giúp kết quả hiển thị dễ đọc hơn.
-- **Xử lý chuỗi sự kiện cục bộ:** một đoạn xử lý có thể dựa vào order trong batch, nhưng vẫn cần xử lý tình huống batch mới mang timestamp cũ.
-- **Offline stream:** đọc file JFR và muốn thứ tự trong mỗi batch khi xuất dữ liệu.
+- **Performance analysis timeline:** print GC, I/O, lock, or CPU events sequentially by end time for easier reading.
+- **Time-gap analysis:** compute intervals between events in a batch without re-sorting each batch yourself.
+- **Dashboard/diagnostic display:** ordering within each batch makes displayed results easier to read.
+- **Local event sequence processing:** a processing step can rely on within-batch order, while still handling the case where a new batch brings an older timestamp.
+- **Offline streams:** reading a JFR file and wanting within-batch ordering when exporting data.
 
-Đặt `true` không thể giải quyết mọi nhu cầu phân phối:
+Setting `true` cannot solve every delivery requirement:
 
-1. Nó **không tạo ra** một lịch sử toàn cục đã sắp xếp vĩnh viễn qua nhiều batch.
-2. Nó **không đảm bảo** delivery tức thời hoặc đủ mọi event khi JFR bị quá tải, event bị disable/sampling, retention loại dữ liệu hoặc consumer không theo kịp.
-3. Nó **không thay đổi** event start/end timestamps.
-4. Nó **không tạo** quan hệ nhân quả giữa các hoạt động đa thread.
-5. Nó **không định nghĩa** thứ tự ổn định cho các event có end time bằng nhau.
+1. It **does not create** a permanently sorted global history across multiple batches.
+2. It **does not guarantee** immediate or complete delivery of all events when JFR is overloaded, events are disabled/sampled, retention drops data, or the consumer falls behind.
+3. It **does not alter** event start/end timestamps.
+4. It **does not establish** causal relationships across multithreaded operations.
+5. It **does not define** a stable order for events with equal end times.
 
-**Ví dụ trong thực tế:** nếu hệ thống observability của bạn vẽ timeline theo batch rồi ghép tất cả batch đơn giản bằng append, biểu đồ có thể chứa vài điểm end time giảm ở ranh giới giữa batch. Đây là hệ quả JFR đã mô tả trong Javadoc, không phải chắc chắn bug của `setOrdered(true)`.
+**Real-world example:** if your observability system draws a per-batch timeline and simply appends all batches together, the chart may contain a few backward steps in end time at batch boundaries. This is a documented JFR behavior in the Javadoc, not necessarily a bug in `setOrdered(true)`.
 
-## 7. `setOrdered(false)`: khi nào nên tắt sorting?
+## 7. `setOrdered(false)`: When Should Sorting Be Disabled?
 
-Cân nhắc `false` khi **kết quả tính toán không phụ thuộc vào thứ tự callback**:
+Consider `false` when **computation results do not depend on callback order**:
 
-- Đếm số lần xuất hiện của một loại event.
-- Cộng tổng thời lượng hoặc số byte được ghi.
-- Tính histogram độ trễ, phân phối thời lượng, min/max/average có xử lý thread-safe phù hợp.
-- Gom metrics theo loại event, service hoặc interval sau khi đã đọc timestamp.
-- Đẩy sự kiện sang hệ thống downstream có pipeline sắp xếp/ghép dữ liệu của riêng nó.
+- Counting occurrences of an event type.
+- Summing durations or recorded bytes.
+- Computing latency histograms, duration distributions, or min/max/average with proper thread-safe handling.
+- Aggregating metrics by event type, service, or interval after reading the timestamp.
+- Forwarding events to a downstream system that has its own sorting/correlation pipeline.
 
-Ví dụ:
+Example:
 
 ```java
 java.util.concurrent.atomic.LongAdder total =
@@ -411,23 +411,23 @@ stream.setOrdered(false);
 stream.onEvent("jdk.GarbageCollection", event -> total.increment());
 ```
 
-Đây là **snippet** trong một phương thức có `RecordingStream stream` và đã enable loại event phù hợp. Giá trị của tổng số event đã xử lý **không bị ảnh hưởng** bởi thứ tự callback.
+This is a **snippet** inside a method with a `RecordingStream stream` and the appropriate event enabled. The total count of processed events **is unaffected** by callback order.
 
-Tắt sorting có thể giảm công việc CPU/bộ nhớ cần thiết cho bước sắp xếp, nhưng **không cam kết mức cải thiện hiệu năng cụ thể**. Với workload nhỏ, sự khác biệt có thể không đo được; với hệ thống khác, cost còn phụ thuộc số event, batch size, callback work và phần ghi JFR. Hãy benchmark trên cùng event settings, JDK và tải thực tế.
+Disabling sorting may reduce the CPU/memory work required for the sorting step, though **no specific performance speedup is guaranteed**. For small workloads, the difference may be unmeasurable; on other systems, cost depends on event count, batch size, callback work, and JFR recording overhead. Benchmark with the same event settings, JDK, and realistic load.
 
-### 7.1. `false` có đồng nghĩa sắp xếp ngược không?
+### 7.1. Does `false` mean reverse sorting?
 
-Không. `setOrdered(false)` có nghĩa stream **không cần sắp xếp các event trước khi gửi tới callback**. Khi đọc một file vốn đã có event gần theo thời gian, ngay cả chế độ `false` vẫn có thể trông hoàn toàn tăng dần. **Không viết unit test mong chắc chắn có đảo thứ tự** chỉ để chứng minh đã tắt sorting.
+No. `setOrdered(false)` means the stream **does not need to sort events before delivering them to callbacks**. When reading a file whose events are already nearly chronological, even `false` mode may look completely ascending. **Do not write a unit test expecting to observe an inversion** just to prove sorting is off.
 
-### 7.2. Có làm thay đổi số lượng event không?
+### 7.2. Does it change the event count?
 
-Tham số `ordered` chỉ kiểm soát ordering. Nó **không phải bộ lọc** và không phải setting chọn event. Nếu một phép đọc file giống nhau được thực thi đầy đủ ở hai chế độ, số event phù hợp được đọc không nên thay đổi *chỉ vì* `setOrdered`. Tuy nhiên, trong **live stream** không nên so số callback của hai lần chạy riêng biệt một cách máy móc: dữ liệu runtime và thời điểm đóng stream khác nhau.
+The `ordered` parameter only controls ordering. It is **not a filter** and not an event-selection setting. If the same file read executes completely in both modes, the number of matching events read should not change *solely because* of `setOrdered`. However, in a **live stream**, do not mechanically compare callback counts across two separate runs: runtime data and stream closing times differ.
 
-## 8. Khi nào cần thứ tự toàn cục?
+## 8. When Is Global Ordering Needed?
 
-Javadoc nói rõ stream không hứa hẹn chronological order **giữa các batch**. Một số ứng dụng cần thứ tự rộng hơn, ví dụ ghép timeline nhiều nguồn, phân tích chuỗi trace hoặc xây lại một sự cố sau khi dữ liệu đến muộn.
+The Javadoc clearly states that streams do not promise chronological order **across batches**. Some applications require broader ordering, such as merging timelines from multiple sources, analyzing trace chains, or reconstructing an incident when data arrives late.
 
-**Với file hữu hạn hoặc tập dữ liệu đã thu thập đầy đủ**, có thể lưu snapshot bất biến của những trường cần thiết rồi sort sau khi đọc xong:
+**For a finite file or a completely collected dataset**, you can store immutable snapshots of the needed fields and sort after reading finishes:
 
 ```java
 record Point(java.time.Instant endedAt,
@@ -443,161 +443,161 @@ stream.onEvent("demo.OrderingPulse", event -> {
         event.getLong("sequence")));
 });
 
-// Sau khi stream hoàn tất và không còn callback ghi vào points:
+// After the stream completes and no callback writes to points anymore:
 points.sort(java.util.Comparator
     .comparing(Point::endedAt)
     .thenComparingLong(Point::sequence));
 ```
 
-Đây là **snippet minh họa**, cần đặt `Point` và biến `stream` đúng phạm vi; không phải chương trình độc lập. `sequence` trong ví dụ giả định event source thật sự có field ấy. Với tập dữ liệu lớn, cần giới hạn số phần tử và tránh giữ toàn bộ event trong heap.
+This is an **illustrative snippet**; `Point` and `stream` must be placed in proper scope, and it is not a standalone program. `sequence` in the example assumes the actual event source has that field. For large datasets, bound the number of elements and avoid keeping all events in the heap.
 
-**Chú ý:** việc sort theo `endedAt` và `sequence` chỉ định một **thứ tự kết quả trong danh sách**. Nó **không chứng minh** mối quan hệ causal giữa các event, không khôi phục dữ liệu chưa bao giờ được ghi và không đảm bảo rằng timestamp từ mọi hệ thống có cùng chất lượng đồng hồ.
+**Note:** sorting by `endedAt` and `sequence` only defines an **output order in the list**. It **does not prove** causal relationships between events, recover data that was never recorded, or guarantee that timestamps across systems share the same clock quality.
 
-### 8.1. Streaming vô hạn cần cửa sổ và chính sách đến muộn
+### 8.1. Unbounded streaming requires windows and a late-arrival policy
 
-Với luồng thời gian thực kéo dài vô hạn, bạn không thể bảo đảm rằng **không bao giờ** có event cũ đến trong tương lai nếu không có giả định về độ trễ tối đa. Một cách tiếp cận thực tế:
+For an infinitely running real-time stream, you cannot guarantee that **no** older event will ever arrive in the future without assuming a maximum delay. A practical approach:
 
-1. Xác định mức độ trễ tối đa chấp nhận được dựa trên nguồn dữ liệu và yêu cầu nghiệp vụ.
-2. Đưa events vào **buffer có giới hạn** theo thời điểm kết thúc và khóa correlation thích hợp.
-3. Phát kết quả sau một **watermark/cửa sổ chờ** đã chọn; chấp nhận chính sách xử lý event đến muộn.
-4. Nếu một event đến sau cửa sổ, quyết định bỏ qua, cập nhật lại số liệu hoặc ghi correction.
-5. Theo dõi độ trễ, bộ nhớ buffer, sự kiện đến muộn và dữ liệu bị loại do retention.
+1. Determine an acceptable maximum lateness based on data sources and business requirements.
+2. Buffer events in a **bounded buffer** keyed by end time and appropriate correlation key.
+3. Emit results after a chosen **watermark/wait window**; adopt a policy for handling late events.
+4. If an event arrives after the window closes, decide whether to drop it, update metrics, or emit a correction.
+5. Monitor latency, buffer memory, late events, and data dropped due to retention.
 
-Đây là **thiết kế pipeline của ứng dụng**, không phải chức năng tự động của `RecordingStream.setOrdered(true)`. Lưu ý tính bất định do đồng hồ giữa các hệ thống, event có duration và các nguồn khác nhau.
+This is **application pipeline design**, not an automatic feature of `RecordingStream.setOrdered(true)`. Be aware of uncertainty from cross-system clocks, events with durations, and differing sources.
 
-### 8.2. Đảm bảo thứ tự logic nhờ sequence/correlation
+### 8.2. Ensuring logical order via sequence/correlation
 
-Khi cần dựng thứ tự **bước xử lý trong một request**, hãy ghi `requestId` và sequence do ứng dụng quản lý. Không lấy mỗi end time làm thứ tự logic giữa các threads. Nếu một request gồm nhiều event được tạo ở các thời điểm khác nhau, application sequence giúp diễn giải các bước; nhưng phải đảm bảo cách cấp sequence là thread-safe và có ý nghĩa trong domain.
+When reconstructing the order of **processing steps within a request**, record `requestId` and an application-managed sequence. Do not treat end time alone as logical order across threads. If a request consists of multiple events created at different times, an application sequence helps interpret the steps; however, ensure sequence assignment is thread-safe and meaningful in your domain.
 
-## 9. Phân biệt `setOrdered` với các cấu hình JFR khác
+## 9. Distinguishing `setOrdered` from Other JFR Settings
 
-| Nhóm | API | Tác dụng |
+| Category | API | Effect |
 | --- | --- | --- |
-| Thứ tự callback | `setOrdered(boolean)` | Bật/tắt sorting theo end time **trong từng batch** |
-| Giữ dữ liệu theo tuổi | `RecordingStream.setMaxAge(Duration)` | Retention của dữ liệu recording trong repository |
-| Giữ dữ liệu theo byte | `RecordingStream.setMaxSize(long)` | Retention dung lượng, loại chunk cũ |
-| Chọn event | `enable(Class/String)`, `disable(...)` | Event type nào được ghi |
-| Điều kiện ghi event | `EventSettings.withThreshold`, `withPeriod` | Ngưỡng/chu kỳ tùy loại event |
-| Nhận callback | `onEvent(...)` | Xử lý event đã được stream tiêu thụ |
-| Batch boundary | `onFlush(Runnable)` | Báo batch đã flush xong, phù hợp tổng hợp |
-| Đối tượng callback được tái sử dụng | `setReuse(boolean)` | Có thể tái sử dụng instance `RecordedEvent` |
-| Bắt đầu xử lý | `start()`, `startAsync()` | Cách thực thi callback: chặn hoặc bất đồng bộ |
-| Đóng stream | `close()` | Dừng/giải phóng tài nguyên |
-| Mốc thời gian tiêu thụ | `setStartTime(Instant)`, `setEndTime(Instant)` | Chọn phần thời gian để đọc/đóng |
-| Tạo file recording | `Recording.dump(Path)` hoặc API export phù hợp | Lưu JFR ra file, không phải sorting |
+| Callback ordering | `setOrdered(boolean)` | Enable/disable sorting by end time **within each batch** |
+| Age-based data retention | `RecordingStream.setMaxAge(Duration)` | Retention of recording data in the repository |
+| Byte-based data retention | `RecordingStream.setMaxSize(long)` | Size retention, evicting old chunks |
+| Event selection | `enable(Class/String)`, `disable(...)` | Which event types are recorded |
+| Event recording conditions | `EventSettings.withThreshold`, `withPeriod` | Per-event-type threshold/period |
+| Receiving callbacks | `onEvent(...)` | Handle events consumed by the stream |
+| Batch boundary | `onFlush(Runnable)` | Signals a batch flush completed; suited for aggregation |
+| Reusing callback objects | `setReuse(boolean)` | Whether `RecordedEvent` instances may be reused |
+| Starting processing | `start()`, `startAsync()` | How callbacks execute: blocking or asynchronous |
+| Closing stream | `close()` | Stop/release resources |
+| Consumption time bounds | `setStartTime(Instant)`, `setEndTime(Instant)` | Select time window to read/stop |
+| Creating a recording file | `Recording.dump(Path)` or appropriate export API | Save JFR to file, not sorting |
 
-**Quan trọng về `setReuse`:** theo Javadoc `EventStream`, cùng một đối tượng `RecordedEvent` có thể được tái sử dụng để biểu diễn nhiều event. Nếu muốn **giữ nguyên đối tượng event sau khi callback kết thúc**, cần xem `setReuse(false)`. Trong nhiều trường hợp tốt hơn là **trích các trường cần thiết thành bản sao bất biến** (ví dụ record `Point` ở mục trước) thay vì cất trực tiếp reference `RecordedEvent` vào một `List` không giới hạn.
+**Important note about `setReuse`:** per the `EventStream` Javadoc, the same `RecordedEvent` object may be reused to represent multiple events. If you want to **retain event objects after the callback finishes**, consider `setReuse(false)`. In many cases it is better to **extract needed fields into an immutable copy** (like the `Point` record in the previous section) rather than storing `RecordedEvent` references directly in an unbounded `List`.
 
-Không nhầm `setReuse(false)` với `setOrdered(false)`: một cái điều khiển **object reuse**, cái còn lại điều khiển **sorting**. Mặc định object reuse có thể ảnh hưởng cách bạn lưu, ghép và kiểm tra timestamp về sau; vì vậy đây là chú ý quan trọng khi xây pipeline cần sorting toàn cục.
+Do not confuse `setReuse(false)` with `setOrdered(false)`: one controls **object reuse**, while the other controls **sorting**. Default object reuse can affect how you store, correlate, and inspect timestamps later, making this an important consideration when building pipelines that require global sorting.
 
-## 10. Các lỗi phổ biến và cách tránh
+## 10. Common Mistakes and How to Avoid Them
 
-### Lỗi 1 — Cho rằng `setOrdered(true)` sắp xếp toàn bộ lịch sử vĩnh viễn
+### Mistake 1 — Assuming `setOrdered(true)` sorts the entire history permanently
 
-Không đúng. Đúng là sắp xếp **theo batch** cho những event mà JVM có tại lần flush. Batch sau có thể mang timestamp cũ hơn batch trước. **Sửa:** nếu cần global order, xử lý thêm ở downstream hoặc sort file sau khi thu thập đầy đủ.
+Incorrect. It sorts **per batch** for events the JVM has at that flush. A later batch can carry timestamps older than an earlier batch. **Fix:** if global order is needed, process further downstream or sort the file after full collection.
 
-### Lỗi 2 — Cho rằng `setOrdered(false)` cố tình đảo ngược thứ tự
+### Mistake 2 — Assuming `setOrdered(false)` intentionally reverses order
 
-Không đúng. Nó chỉ **tắt sorting**, không shuffle hay reverse. **Sửa:** đừng viết test yêu cầu phải nhìn thấy inversion; hãy kiểm tra kết quả nghiệp vụ không phụ thuộc callback order.
+Incorrect. It only **disables sorting**, not shuffling or reversing. **Fix:** do not write tests expecting inversions; assert that business outputs do not depend on callback order.
 
-### Lỗi 3 — Dùng `getStartTime()` để khẳng định `setOrdered` bị lỗi
+### Mistake 3 — Using `getStartTime()` to claim `setOrdered` is broken
 
-Event có thể kéo dài: event A bắt đầu trước B nhưng kết thúc sau B. JFR sắp theo **end time trong batch**. **Sửa:** dùng `getEndTime()` cho phép kiểm chứng phù hợp, và cân nhắc duration khi phân tích timeline.
+Events can have durations: event A starts before B yet finishes after B. JFR sorts by **end time within a batch**. **Fix:** use `getEndTime()` for the appropriate check, and consider duration when analyzing timelines.
 
-### Lỗi 4 — Kiểm tra global monotonic mà không reset mốc ở `onFlush`
+### Mistake 4 — Checking global monotonicity without resetting at `onFlush`
 
-Nếu một event trong batch sau cũ hơn batch trước, global check có thể báo lỗi sai về API. **Sửa:** reset mốc tại batch boundary hoặc dùng kiểm thử cố ý đánh giá global lateness khác với hợp đồng của `setOrdered`.
+If an event in a later batch is older than one in the previous batch, a global check may falsely report an API error. **Fix:** reset your marker at batch boundaries or keep tests measuring global lateness separate from `setOrdered`'s contract.
 
-### Lỗi 5 — Giả định mọi event sẽ được callback
+### Mistake 5 — Assuming every event will trigger a callback
 
-Filtering, threshold, sampling, flush, retention và thời gian đóng stream đều có thể ảnh hưởng số event quan sát được. **Sửa:** đo callback thực, dùng đồng bộ hữu hạn, và không bắt buộc đủ N callback chỉ vì đã gọi N lần `commit()` trong demo live.
+Filtering, thresholds, sampling, flushing, retention, and stream closing time can all affect observed event counts. **Fix:** measure actual callbacks, use bounded synchronization, and do not require all N callbacks just because `commit()` was called N times in a live demo.
 
-### Lỗi 6 — Nhầm thứ tự logic với chronological order
+### Mistake 6 — Confusing logical order with chronological order
 
-Thread scheduling và async work có thể khiến thứ tự kết thúc khác thứ tự yêu cầu được gửi. **Sửa:** ghi sequence/correlation ID nếu cần biểu diễn thứ tự nghiệp vụ và bảo đảm cách cấp ID phù hợp.
+Thread scheduling and async work can make completion order differ from request submission order. **Fix:** record sequence/correlation IDs when business order needs to be represented and ensure proper ID generation.
 
-### Lỗi 7 — Quên dùng `onFlush` khi phân tích batch
+### Mistake 7 — Forgetting to use `onFlush` when analyzing batches
 
-Nếu cần theo dõi thứ tự trong batch, thiếu boundary dễ tạo kết luận sai giữa hai batch. **Sửa:** đăng ký `onFlush` và xác định rõ dữ liệu đã xử lý của batch nào.
+If tracking order within a batch, missing the boundary easily causes false conclusions across two batches. **Fix:** register `onFlush` and clearly demarcate which batch's data was processed.
 
-### Lỗi 8 — Đưa xử lý nặng trực tiếp vào callback
+### Mistake 8 — Putting heavy work directly inside callbacks
 
-CPU/I/O nặng trong `onEvent` có thể làm stream bị trễ, tăng tài nguyên và giảm khả năng xử lý. **Sửa:** callback ngắn, pipeline/queue có giới hạn nếu cần tách xử lý, đo độ trễ và hiệu năng.
+Heavy CPU/I/O inside `onEvent` can delay the stream, increase resource usage, and degrade throughput. **Fix:** keep callbacks short, offload to a bounded queue/pipeline if needed, and measure latency and throughput.
 
-### Lỗi 9 — Lưu `RecordedEvent` lâu dài mà không xét `setReuse`
+### Mistake 9 — Keeping `RecordedEvent` long-term without considering `setReuse`
 
-Object event có thể được tái sử dụng theo Javadoc. **Sửa:** dùng `setReuse(false)` khi cần giữ reference, hoặc snapshot fields thành object riêng; quản lý bộ nhớ rõ ràng.
+Event objects may be reused per the Javadoc. **Fix:** use `setReuse(false)` when retaining references, or snapshot fields into separate objects; manage memory explicitly.
 
-### Lỗi 10 — Bật `setOrdered(false)` rồi tin rằng không còn sự kiện nào đến theo thời gian
+### Mistake 10 — Setting `setOrdered(false)` and believing no events can arrive in chronological order
 
-Không có sorting guarantee không có nghĩa thứ tự bắt buộc sai. **Sửa:** đừng suy từ một lần chạy may mắn rằng `false` vẫn được JVM đảm bảo chronologically ordered.
+Having no sorting guarantee does not mean order is required to be scrambled. **Fix:** do not infer from one lucky run that `false` is still guaranteed by the JVM to be chronologically ordered.
 
-### Lỗi 11 — Dùng `setMaxAge` thay `setOrdered`
+### Mistake 11 — Using `setMaxAge` instead of `setOrdered`
 
-`maxAge` giới hạn tuổi dữ liệu ghi lưu trên disk repository, không quyết định thứ tự callback. **Sửa:** chọn API đúng trách nhiệm.
+`maxAge` limits the age of recorded data retained in the disk repository; it does not determine callback ordering. **Fix:** choose the API with the right responsibility.
 
-### Lỗi 12 — Nghĩ sorting không có chi phí hoặc luôn nhanh/chậm như nhau
+### Mistake 12 — Thinking sorting is free or always equally fast/slow
 
-Sorting có thêm xử lý; bỏ sorting có thể hữu ích cho throughput, nhưng hiệu quả phụ thuộc batch size/JDK/CPU/tải. **Sửa:** benchmark với dữ liệu thực, không công bố tốc độ cải thiện cố định nếu không đo.
+Sorting adds processing; skipping sorting can help throughput, but the effect depends on batch size, JDK, CPU, and load. **Fix:** benchmark on realistic data; do not claim fixed speedup percentages without measuring.
 
-### Lỗi 13 — Quên đóng stream
+### Mistake 13 — Forgetting to close the stream
 
-`start()` có thể chặn luồng gọi, `startAsync()` tiếp tục xử lý riêng. Stream không được đóng có thể giữ tài nguyên ngoài ý muốn. **Sửa:** `try-with-resources` và policy đóng phù hợp.
+`start()` can block the calling thread, and `startAsync()` continues processing separately. An unclosed stream can hold resources unintentionally. **Fix:** use `try-with-resources` and an explicit closing policy.
 
-### Lỗi 14 — Phụ thuộc thứ tự khi cùng timestamp
+### Mistake 14 — Depending on order among events with identical timestamps
 
-Hai event có `getEndTime()` bằng nhau không có tie-breaker nghiệp vụ do `setOrdered` bảo đảm. **Sửa:** nếu cần kết quả ổn định, sort thêm bằng một khóa có nghĩa do bạn quản lý (ví dụ sequence trong cùng request).
+Two events with equal `getEndTime()` have no business tie-breaker guaranteed by `setOrdered`. **Fix:** if deterministic output is required, sort additionally by a meaningful key you manage (such as a per-request sequence).
 
-### Lỗi 15 — So sánh hai lần live recording khác nhau như một benchmark tuyệt đối
+### Mistake 15 — Comparing two separate live recording runs as an absolute benchmark
 
-Đếm/thứ tự callback có thể khác vì tải JVM, thời điểm flush và dữ liệu không đồng nhất. **Sửa:** với kiểm thử thuật toán sorting, dùng file JFR cố định; với benchmark live, cố định tải, settings và theo dõi độ trễ/cpu qua nhiều lần chạy.
+Callback counts and ordering can vary due to JVM load, flush timing, and non-identical data. **Fix:** for testing sorting logic, use a fixed JFR file; for live benchmarks, stabilize load and settings and track latency/CPU across multiple runs.
 
-## 11. Kiểm thử và vận hành có trách nhiệm
+## 11. Responsible Testing and Operations
 
-Khi xây dịch vụ nhận JFR liên tục, cần kiểm tra các mục sau:
+When building a service that consumes JFR continuously, check the following items:
 
-- [ ] Chọn rõ `setOrdered(true)` nếu thứ tự trong batch quan trọng, `false` nếu chỉ tính toán độc lập thứ tự.
-- [ ] Tài liệu của consumer nói rõ **không cam kết chronological order toàn cục**.
-- [ ] Dùng `RecordedEvent.getEndTime()` để xác minh ordering phù hợp Javadoc.
-- [ ] Theo dõi batch boundary bằng `onFlush` nếu có logic phụ thuộc từng batch.
-- [ ] Không coi `false` là chế độ đảo event và không viết test phụ thuộc có inversion.
-- [ ] Giữ event callback ngắn, không chặn bằng I/O dài hoặc tính toán quá nặng.
-- [ ] Nếu cache dữ liệu, dùng buffer bounded và hiểu `setReuse`.
-- [ ] Phân biệt retention ở `setMaxAge`/`setMaxSize` với ordering.
-- [ ] Kiểm thử trong JDK và môi trường có JFR đang hoạt động.
-- [ ] Với live stream, dùng timeout và chấp nhận timing không tất định.
-- [ ] Với file JFR, có test cố định cùng dữ liệu cho cả hai chế độ.
-- [ ] Nếu cần global ordering, có chính sách late events, window/watermark hoặc offline sort.
-- [ ] Nếu dữ liệu chứa thread names, stack traces hoặc thông tin ứng dụng nhạy cảm, kiểm soát quyền đọc/export/retention.
-- [ ] Có cleanup `close()` và monitor latency/batch size/flush rate.
-- [ ] Không suy ra quan hệ nhân quả từ mỗi timestamp hoặc thứ tự gọi callback.
+- [ ] Explicitly choose `setOrdered(true)` if within-batch order matters, or `false` if computations are order-independent.
+- [ ] Document clearly in the consumer that **global chronological order is not guaranteed**.
+- [ ] Use `RecordedEvent.getEndTime()` to verify ordering per the Javadoc.
+- [ ] Track batch boundaries with `onFlush` if logic depends on each batch.
+- [ ] Do not treat `false` as an event-scrambling mode and do not write tests depending on inversions.
+- [ ] Keep event callbacks short; do not block with long I/O or heavy computation.
+- [ ] If caching data, use bounded buffers and understand `setReuse`.
+- [ ] Distinguish retention via `setMaxAge`/`setMaxSize` from ordering.
+- [ ] Test in JDKs and environments where JFR is active.
+- [ ] With live streams, use timeouts and accept non-deterministic timing.
+- [ ] With JFR files, maintain deterministic tests on the same data for both modes.
+- [ ] If global ordering is required, implement a late-event policy, window/watermark, or offline sort.
+- [ ] If data contains thread names, stack traces, or sensitive application details, restrict read/export/retention permissions.
+- [ ] Ensure `close()` cleanup and monitor latency, batch size, and flush rate.
+- [ ] Do not infer causality solely from timestamps or callback invocation order.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. **Phân biệt khái niệm:** nêu hai lý do mà `setOrdered(true)` không bảo đảm thứ tự tuyệt đối giữa mọi callback của một stream dài hạn.
-2. **Cú pháp:** tạo `RecordingStream`, bật `jdk.CPULoad` và chọn `setOrdered(false)` vì chỉ muốn đếm số sự kiện.
-3. **Kiểm chứng trong batch:** dùng `onFlush` để reset `Instant last`, trong `onEvent` so sánh `getEndTime()` của event mới với event trước.
-4. **Start vs end:** tạo hai sự kiện duration khác nhau sao cho event bắt đầu trước lại kết thúc sau. Dự đoán quy tắc ordering nếu cùng batch.
-5. **Unordered:** chạy cùng file JFR với `true` và `false`. Vì sao `false` vẫn có thể hiện ra theo thời gian?
-6. **Offline:** sửa `OrderedFileEventsDemo` để tạo 30 `Pulse`; kiểm tra count và non-decreasing end time trong mỗi batch.
-7. **Callback reuse:** thử lưu trực tiếp `RecordedEvent` vào danh sách rồi đọc lại sau callback; tìm trong Javadoc vì sao cần `setReuse(false)` hoặc snapshot fields.
-8. **Giữ lịch sử:** giải thích vì sao `setMaxAge(Duration.ofMinutes(5))` không đồng nghĩa `setOrdered(true)`.
-9. **Throughput:** đề xuất benchmark đo cost sorting với cùng một file có nhiều events, chạy nhiều lần và so sánh hợp lý.
-10. **Global order:** với các event đến muộn qua hai batch, đề xuất buffer/cửa sổ/watermark hoặc offline sort.
-11. **Sequence:** thêm `requestId` và `sequence` vào custom event; phân biệt thứ tự logic theo sequence với thứ tự kết thúc theo end time.
-12. **Production:** đề xuất một dashboard có chỉ số event rate, callback lag, số batch, số event không kịp xử lý, disk pressure và độ dài queue.
-13. **Điều kiện race:** nếu nhiều thread cùng tạo events, tại sao không dùng thứ tự vòng lặp của một thread làm bằng chứng thứ tự toàn cục?
-14. **Bảo mật:** khi dump `.jfr` để kiểm tra ordering, cần những giới hạn quyền truy cập và retention gì?
+1. **Conceptual distinction:** state two reasons why `setOrdered(true)` does not guarantee absolute chronological order across all callbacks of a long-running stream.
+2. **Syntax:** create a `RecordingStream`, enable `jdk.CPULoad`, and choose `setOrdered(false)` because you only want to count events.
+3. **Within-batch verification:** use `onFlush` to reset `Instant last`, and inside `onEvent` compare the new event's `getEndTime()` with the previous event.
+4. **Start vs. end:** create two events with different durations such that the event starting earlier finishes later. Predict the ordering rule if they are in the same batch.
+5. **Unordered:** run the same JFR file with `true` and `false`. Why might `false` still appear chronologically ordered?
+6. **Offline:** modify `OrderedFileEventsDemo` to produce 30 `Pulse` events; verify the count and non-decreasing end time within each batch.
+7. **Callback reuse:** try storing `RecordedEvent` directly in a list and reading it after the callback; look up in the Javadoc why `setReuse(false)` or snapshotting fields is needed.
+8. **History retention:** explain why `setMaxAge(Duration.ofMinutes(5))` does not mean `setOrdered(true)`.
+9. **Throughput:** propose a benchmark measuring sorting cost using the same file with many events, run multiple times and compared properly.
+10. **Global order:** for late events arriving across two batches, propose a buffer/window/watermark or offline sort.
+11. **Sequence:** add `requestId` and `sequence` to a custom event; distinguish logical order by sequence from completion order by end time.
+12. **Production:** propose a dashboard showing event rate, callback lag, batch count, dropped/unprocessed events, disk pressure, and queue length.
+13. **Race conditions:** if multiple threads emit events concurrently, why cannot one thread's loop order serve as proof of global order?
+14. **Security:** when dumping `.jfr` files to test ordering, what access permissions and retention limits are needed?
 
-**Gợi ý đáp án:** (1) sorting chỉ trong batch; batch sau có thể chứa timestamp cũ; (2) dùng `setOrdered(false)` cho phép đếm độc lập order; (3) so theo `getEndTime()` trong batch, reset ở `onFlush`; (4) sắp theo kết thúc, không phải bắt đầu; (5) tắt sorting không đảo events; (6) file cố định giúp test ít biến động; (7) reuse có thể làm reference cũ phản ánh event khác; (8) retention khác ordering; (9) benchmark có kiểm soát, tránh suy từ một lần; (10) cần chính sách late events riêng; (11) logical sequence khác clock; (12–14) monitor, quyền và lifecycle được quản lý riêng.
+**Answer hints:** (1) sorting is within a batch only; a later batch may contain older timestamps; (2) `setOrdered(false)` suits order-independent counting; (3) compare `getEndTime()` within batch, reset on `onFlush`; (4) sorts by end time, not start time; (5) disabling sorting does not scramble events; (6) fixed files reduce test variability; (7) reuse can make an old reference reflect a different event; (8) retention differs from ordering; (9) controlled benchmarks, avoid inferring from one run; (10) dedicated late-event policy needed; (11) logical sequence differs from wall clock; (12–14) monitoring, permissions, and lifecycle are managed separately.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-- **Oracle Java SE 17 Javadoc — `jdk.jfr.consumer.EventStream`:** thứ tự **trong batch theo end time**, giới hạn giữa batches, `setOrdered(boolean)`, `onFlush`, `setReuse`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html
-- **Oracle Java SE 17 Javadoc — `jdk.jfr.consumer.RecordingStream`:** `RecordingStream` implement `EventStream` và expose `setOrdered`, `startAsync`, `onEvent`, `setMaxAge`/`setMaxSize`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html
-- **Oracle Java SE 25 Javadoc — `EventStream`:** xác nhận API và semantics ordering/batch vẫn còn áp dụng trong JDK hiện đại: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html
-- **OpenJDK JEP 349 — JFR Event Streaming:** API event stream được đưa vào Java 14: https://openjdk.org/jeps/349
-- **Oracle Java SE 17 Javadoc — `RecordedEvent`:** `getStartTime()`, `getEndTime()`, truy cập fields: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html
-- **Oracle Java SE 17 Javadoc — `Recording`:** tạo, bắt đầu, dừng và dump recording `.jfr` làm fixture kiểm thử: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html
+- **Oracle Java SE 17 Javadoc — `jdk.jfr.consumer.EventStream`:** ordering **within a batch by end time**, cross-batch limits, `setOrdered(boolean)`, `onFlush`, `setReuse`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html
+- **Oracle Java SE 17 Javadoc — `jdk.jfr.consumer.RecordingStream`:** `RecordingStream` implements `EventStream` and exposes `setOrdered`, `startAsync`, `onEvent`, `setMaxAge`/`setMaxSize`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html
+- **Oracle Java SE 25 Javadoc — `EventStream`:** confirms APIs and ordering/batch semantics remain applicable in modern JDKs: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html
+- **OpenJDK JEP 349 — JFR Event Streaming:** event stream API introduced in Java 14: https://openjdk.org/jeps/349
+- **Oracle Java SE 17 Javadoc — `RecordedEvent`:** `getStartTime()`, `getEndTime()`, accessing fields: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html
+- **Oracle Java SE 17 Javadoc — `Recording`:** creating, starting, stopping, and dumping `.jfr` recordings as test fixtures: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html
 
-**Ghi nhớ:** `setOrdered(true)` chỉ bảo đảm sorting **theo end time trong từng batch**; `setOrdered(false)` bỏ công việc sorting khi thứ tự không quan trọng. **Không coi bất kỳ chế độ nào là bảo đảm thứ tự toàn cục, thứ tự causal hay độ đầy đủ của mọi event.** Hãy dùng `onFlush` để phân biệt batch, chọn cơ chế downstream riêng nếu cần global timeline, và đo thực tế trước khi tối ưu hiệu năng.
+**Remember:** `setOrdered(true)` guarantees sorting **by end time only within each batch**; `setOrdered(false)` skips sorting work when order does not matter. **Do not treat either mode as guaranteeing global order, causal order, or completeness of all events.** Use `onFlush` to distinguish batches, choose separate downstream mechanisms when a global timeline is needed, and measure before optimizing performance.

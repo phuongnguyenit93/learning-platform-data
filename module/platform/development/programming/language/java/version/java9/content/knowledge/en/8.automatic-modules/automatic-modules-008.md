@@ -1,32 +1,32 @@
-# Chuyển dần một thư viện sang descriptor tường minh trong JPMS
+# Gradually Migrating a Library to an Explicit Descriptor in JPMS
 
-## Mục tiêu
+## Objective
 
-Một thư viện Java có thể được dùng trong hệ thống modular trước khi chính thư viện có tệp module descriptor. Khi JAR chưa có module-info.class nhưng được đặt trên module path, Java có thể xem nó là **automatic module**. Cách này hỗ trợ quá trình chuyển đổi từng bước.
+A Java library can be used in a modular system before the library itself has a module descriptor file. When a JAR lacks `module-info.class` yet is placed on the module path, Java can treat it as an **automatic module**. This supports an incremental migration process.
 
-Đích đến của bài là chuyển thư viện từ automatic module sang **explicit module** có module-info.java, đồng thời giữ ổn định tên mô-đun mà các ứng dụng đang dùng.
+The goal of this article is to migrate a library from an automatic module to an **explicit module** with `module-info.java`, while preserving the stability of the module name applications are already using.
 
-Sau bài này, bạn có thể:
+After this article, you will be able to:
 
-- Nhận diện tên mô-đun của một JAR hiện tại.
-- Giữ tên mô-đun ổn định bằng Automatic-Module-Name.
-- Phân tích dependency và tạo bản nháp module descriptor.
-- Thiết kế requires, exports, requires transitive, requires static, uses, provides và opens.
-- Chuyển từ automatic module sang explicit module mà consumer không phải đổi tên dependency.
-- Kiểm tra modular JAR và các ứng dụng phụ thuộc trước khi phát hành.
+- Identify the module name of an existing JAR.
+- Keep the module name stable using Automatic-Module-Name.
+- Analyze dependencies and generate a draft module descriptor.
+- Design requires, exports, requires transitive, requires static, uses, provides, and opens.
+- Migrate from an automatic module to an explicit module without consumers having to change their dependency name.
+- Verify the modular JAR and dependent applications before releasing.
 
-## 1. Automatic module là bước chuyển tiếp
+## 1. Automatic modules as a transitional step
 
-JPMS được đưa vào Java 9. Một thư viện có thể chưa có module-info.java nhưng vẫn được dùng từ ứng dụng modular nếu JAR được đặt trên module path. Trong trường hợp đó, module finder có thể xem JAR là automatic module.
+JPMS was introduced in Java 9. A library might not yet have `module-info.java` and still be usable by modular applications if the JAR is placed on the module path. In that case, the module finder can treat the JAR as an automatic module.
 
-Automatic module có một số hành vi rộng để hỗ trợ chuyển đổi:
+Automatic modules have several broad behaviors to support migration:
 
-- Có tên mô-đun để consumer khai báo requires.
-- Xuất tất cả package của JAR cho các mô-đun đọc nó.
-- Có khả năng đọc các mô-đun khác theo quy tắc của automatic module.
-- Chưa thể hiện một hợp đồng API được giới hạn rõ ràng bằng module descriptor.
+- Have a module name for consumers to declare `requires`.
+- Export all packages of the JAR to modules that read it.
+- Can read other modules according to automatic module rules.
+- Do not yet express an API contract clearly bounded by a module descriptor.
 
-Ví dụ, JAR của thư viện được phát hành mà không có module-info.class. Ứng dụng modular vẫn có thể khai báo:
+For example, a library JAR is published without `module-info.class`. A modular application can still declare:
 
 ~~~java
 module com.acme.app {
@@ -34,33 +34,33 @@ module com.acme.app {
 }
 ~~~
 
-Nếu JAR được nhận diện là mô-đun com.acme.math, ứng dụng có thể import các kiểu public trong package của thư viện.
+If the JAR is recognized as module `com.acme.math`, the application can import public types in the library's packages.
 
-Đây là cơ chế tương thích hữu ích khi thư viện và các ứng dụng tiêu thụ chưa thể chuyển đổi cùng lúc. Tuy nhiên, một automatic module không thể hiện rõ package nào là API được hỗ trợ và package nào chỉ là implementation nội bộ. Bước chuyển sang explicit module giúp thư viện xác định hợp đồng đó.
+This is a useful compatibility mechanism when a library and consuming applications cannot migrate simultaneously. However, an automatic module does not make clear which packages are supported APIs and which are purely internal implementation. Moving to an explicit module lets the library define that contract.
 
-## 2. Ổn định tên mô-đun trước khi phát hành descriptor
+## 2. Stabilizing the module name before releasing a descriptor
 
-Tên mô-đun cần ổn định qua các phiên bản thư viện. Nếu JAR chưa có module descriptor và cũng không có tên tự khai báo, Java suy ra tên automatic module từ tên file JAR. Tên suy ra có thể thay đổi khi tên artifact hoặc phiên bản thay đổi.
+The module name must remain stable across library releases. If a JAR has neither a module descriptor nor a self-declared name, Java derives the automatic module name from the JAR file name. Derived names can change when artifact names or versions change.
 
-Ví dụ, các tên file:
+For example, the file names:
 
 ~~~text
 acme-math-1.2.0.jar
 acme-math-1.3.0.jar
 ~~~
 
-có thể tạo ra tên automatic module khác nhau nếu tên mô-đun chỉ được suy ra từ tên file.
+could produce different automatic module names if the module name is derived solely from the file name.
 
-Để giữ tên cố định, thêm thuộc tính Automatic-Module-Name vào manifest:
+To keep the name fixed, add the Automatic-Module-Name attribute to the manifest:
 
 ~~~text
 Manifest-Version: 1.0
 Automatic-Module-Name: com.acme.math
 ~~~
 
-Khi JAR được đặt trên module path, tên automatic module là com.acme.math. Các ứng dụng có thể khai báo requires com.acme.math mà không phụ thuộc vào tên file JAR.
+When the JAR is placed on the module path, the automatic module name is `com.acme.math`. Applications can declare `requires com.acme.math` without depending on the JAR file name.
 
-Khi thư viện sau này có module-info.java, hãy giữ nguyên tên:
+When the library later gains `module-info.java`, keep the same name:
 
 ~~~java
 module com.acme.math {
@@ -68,59 +68,59 @@ module com.acme.math {
 }
 ~~~
 
-Tên trong descriptor tường minh phải giữ đúng định danh đã được công bố cho consumer. Không đổi tên mô-đun chỉ vì thư viện đã chuyển từ automatic sang explicit module.
+The name in the explicit descriptor must keep the exact identifier published to consumers. Do not rename the module just because the library has moved from an automatic to an explicit module.
 
-## 3. Kiểm kê thư viện trước khi thêm module-info.java
+## 3. Inventorying the library before adding module-info.java
 
-Trước khi viết descriptor, cần xác định thư viện thực sự chứa những gì và đang phụ thuộc vào những mô-đun nào.
+Before writing the descriptor, determine what the library actually contains and which modules it depends on.
 
-### Kiểm tra JAR hiện tại
+### Inspecting the existing JAR
 
-Dùng:
+Use:
 
 ~~~bash
 jar --describe-module --file libs/acme-math.jar
 ~~~
 
-Với JAR chưa có descriptor nhưng có Automatic-Module-Name, kết quả sẽ cho biết nó là automatic module và hiển thị tên được nhận diện.
+For a JAR without a descriptor but with Automatic-Module-Name, the output indicates it is an automatic module and shows the recognized name.
 
-Nếu không có Automatic-Module-Name, hãy xác định tên automatic module được suy ra từ tên JAR. Nên công bố một tên ổn định trước khi các consumer phụ thuộc lâu dài vào tên suy ra.
+If there is no Automatic-Module-Name, determine the automatic module name derived from the JAR name. Publish a stable name before consumers depend long-term on a derived name.
 
-### Phân tích dependency
+### Analyzing dependencies
 
-Dùng jdeps để phân tích các lớp và dependency:
+Use `jdeps` to analyze classes and dependencies:
 
 ~~~bash
 jdeps --multi-release 17 --recursive --summary libs/acme-math.jar
 ~~~
 
-Có thể yêu cầu jdeps tạo bản nháp module-info.java:
+You can ask `jdeps` to generate a draft module-info.java:
 
 ~~~bash
 jdeps --generate-module-info build/generated-module-info libs/acme-math.jar
 ~~~
 
-Công cụ có thể đề xuất package exports và các requires dựa trên dependency mà nó phát hiện. Bản sinh ra chỉ là điểm khởi đầu: nó không biết đầy đủ ý định thiết kế API, package nào cần được giữ nội bộ, dependency nào là một phần của hợp đồng public, hay package nào chỉ được framework truy cập bằng reflection.
+The tool can suggest package exports and `requires` based on the dependencies it detects. The generated output is only a starting point: it does not fully know API design intent, which packages should stay internal, which dependencies belong to the public contract, or which packages are only accessed by frameworks via reflection.
 
-Vì vậy, hãy đọc và chỉnh sửa descriptor được đề xuất. Không đưa nguyên trạng mọi package được công cụ tìm thấy vào exports.
+Therefore, read and edit the suggested descriptor. Do not blindly place every package found by the tool into exports.
 
-### Lập danh sách package và dependency
+### Listing packages and dependencies
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 |---|---|
-| Package API | Consumer có được phép import và sử dụng lâu dài không? |
-| Package implementation | Có thể giữ nội bộ trong mô-đun không? |
-| Dependency trực tiếp | Mã của thư viện có dùng kiểu từ dependency không? |
-| Dependency trong chữ ký public | Consumer có cần đọc dependency để dùng API không? |
-| Service provider | Thư viện có đăng ký implementation cho service không? |
-| Reflection | Framework có cần truy cập sâu vào package hoặc thành viên không? |
-| Split package | Package có bị chia giữa JAR hoặc mô-đun khác không? |
+| API packages | Are consumers permitted to import and use them long-term? |
+| Implementation packages | Can they be kept internal to the module? |
+| Direct dependencies | Does library code use types from the dependency? |
+| Dependencies in public signatures | Do consumers need to read the dependency to use the API? |
+| Service providers | Does the library register implementations for a service? |
+| Reflection | Do frameworks need deep access to packages or members? |
+| Split packages | Is a package split across another JAR or module? |
 
-Kiểm tra dependency ở cả compile-time và runtime. Một thư viện có thể gọi trực tiếp dependency trong implementation mà không cần biến dependency đó thành một phần của API public.
+Inspect dependencies at both compile time and runtime. A library may call a dependency directly in its implementation without needing to make that dependency part of its public API.
 
-## 4. Thiết kế module descriptor tường minh
+## 4. Designing an explicit module descriptor
 
-Module descriptor là tệp module-info.java ở gốc source của mô-đun. Ví dụ tối thiểu:
+The module descriptor is the `module-info.java` file at the root of the module's source. Minimal example:
 
 ~~~java
 module com.acme.math {
@@ -128,16 +128,16 @@ module com.acme.math {
 }
 ~~~
 
-Descriptor này nói rằng:
+This descriptor states that:
 
-- Mô-đun có tên com.acme.math.
-- Package com.acme.math.api là API được xuất.
-- Những package khác không được xuất nếu không có chỉ thị tương ứng.
-- java.base được yêu cầu ngầm định.
+- The module is named `com.acme.math`.
+- Package `com.acme.math.api` is the exported API.
+- Other packages are not exported unless a corresponding directive is present.
+- `java.base` is implicitly required.
 
-### requires: khai báo dependency
+### requires: declaring dependencies
 
-Nếu implementation của thư viện dùng một mô-đun khác, khai báo requires:
+If the library's implementation uses another module, declare `requires`:
 
 ~~~java
 module com.acme.math {
@@ -146,11 +146,11 @@ module com.acme.math {
 }
 ~~~
 
-Tên trong requires là tên mô-đun, không phải tên JAR hoặc tên package. Dependency phải có mặt trên module path khi biên dịch và khi chạy theo đúng phạm vi sử dụng.
+The name in `requires` is a module name, not a JAR name or package name. The dependency must be present on the module path at compile time and runtime according to its usage scope.
 
-### requires transitive: dependency thuộc hợp đồng API
+### requires transitive: dependencies part of the API contract
 
-Dùng requires transitive khi kiểu từ dependency xuất hiện trong chữ ký API public và consumer cần đọc dependency đó để sử dụng API.
+Use `requires transitive` when types from a dependency appear in public API signatures and consumers need to read that dependency to use the API.
 
 ~~~java
 module com.acme.math {
@@ -159,11 +159,11 @@ module com.acme.math {
 }
 ~~~
 
-Consumer chỉ cần requires com.acme.math nhưng cũng đọc được com.acme.units nhờ quan hệ transitive.
+Consumers only need `requires com.acme.math` yet can also read `com.acme.units` through the transitive relationship.
 
-Không dùng transitive chỉ vì thư viện có dependency. Nếu dependency chỉ được gọi bên trong implementation và không xuất hiện trong hợp đồng API, requires thông thường phù hợp hơn.
+Do not use `transitive` merely because the library has a dependency. If a dependency is only called inside the implementation and does not appear in the API contract, a regular `requires` is more appropriate.
 
-### requires static: dependency chỉ cần ở compile-time
+### requires static: dependencies needed only at compile time
 
 ~~~java
 module com.acme.math {
@@ -172,11 +172,11 @@ module com.acme.math {
 }
 ~~~
 
-requires static dành cho dependency cần khi biên dịch nhưng có thể tùy chọn lúc chạy, ví dụ annotation chỉ được xử lý trong quá trình build. Nếu logic runtime thật sự cần dependency, dependency vẫn phải có mặt khi chạy.
+`requires static` is for dependencies needed at compile time that may be optional at runtime, such as annotations processed only during the build. If runtime logic genuinely needs the dependency, the dependency must still be present at runtime.
 
-### exports: chỉ công khai package API
+### exports: exposing only API packages
 
-Automatic module xuất tất cả package. Khi chuyển sang explicit module, hãy chủ động chọn package cần công khai:
+An automatic module exports all packages. When migrating to an explicit module, intentionally select which packages to expose:
 
 ~~~java
 module com.acme.math {
@@ -184,9 +184,9 @@ module com.acme.math {
 }
 ~~~
 
-Package com.acme.math.internal không được xuất trong ví dụ này. Mô-đun khác đọc com.acme.math vẫn không thể dùng package nội bộ qua API modular thông thường.
+Package `com.acme.math.internal` is not exported in this example. Another module reading `com.acme.math` still cannot use the internal package via standard modular APIs.
 
-Có thể dùng qualified exports khi package chỉ dành cho một số mô-đun cụ thể:
+You can use qualified exports when a package is intended only for specific modules:
 
 ~~~java
 module com.acme.math {
@@ -194,11 +194,11 @@ module com.acme.math {
 }
 ~~~
 
-Đây là cách công khai một SPI cho mô-đun đích đã chỉ định. Hãy dùng khi có ranh giới consumer rõ ràng.
+This exposes an SPI to the specified target module. Use it when there is a clear consumer boundary.
 
-### uses và provides: tích hợp ServiceLoader
+### uses and provides: ServiceLoader integration
 
-Nếu thư viện sử dụng service, khai báo service contract:
+If the library consumes a service, declare the service contract:
 
 ~~~java
 module com.acme.math {
@@ -207,7 +207,7 @@ module com.acme.math {
 }
 ~~~
 
-Nếu một mô-đun khác cung cấp implementation:
+If another module provides an implementation:
 
 ~~~java
 module com.acme.math.fast {
@@ -217,11 +217,11 @@ module com.acme.math.fast {
 }
 ~~~
 
-uses khai báo mô-đun tiêu thụ service; provides ... with ... khai báo implementation được cung cấp. Nếu consumer cần tự triển khai service, package chứa service interface phải được xuất. Khi chuyển sang explicit module, cần kiểm tra service provider metadata và module descriptor để service discovery tiếp tục hoạt động.
+`uses` declares the module consumes the service; `provides ... with ...` declares the provided implementation. If consumers need to implement the service themselves, the package containing the service interface must be exported. When migrating to an explicit module, verify service provider metadata and module descriptors so service discovery continues to work.
 
-### opens: chỉ mở package cần reflection sâu
+### opens: opening only packages needing deep reflection
 
-Automatic module cho phép truy cập rộng hơn. Explicit module mặc định đóng gói mạnh hơn. Nếu framework cần deep reflection vào package model, hãy mở đúng package cho mô-đun framework:
+Automatic modules permit broader access. Explicit modules encapsulate more strictly by default. If a framework needs deep reflection into a model package, open that specific package to the framework module:
 
 ~~~java
 module com.acme.math {
@@ -230,59 +230,59 @@ module com.acme.math {
 }
 ~~~
 
-opens không thay thế exports. exports dành cho API truy cập thông thường; opens dành cho reflection sâu ở runtime. Chỉ mở package và mô-đun thực sự cần thiết, không mở toàn bộ mô-đun theo thói quen.
+`opens` does not replace `exports`. `exports` is for normal API access; `opens` is for runtime deep reflection. Open only the packages and modules genuinely required, rather than opening the entire module out of habit.
 
-## 5. Vì sao chuyển sang explicit module có thể làm consumer lỗi?
+## 5. Why migrating to an explicit module can break consumers
 
-Automatic module xuất mọi package. Khi chuyển sang explicit module, chỉ các package có exports mới được công khai.
+An automatic module exports every package. When migrating to an explicit module, only packages with `exports` are exposed.
 
-Giả sử một consumer trước đây import:
+Suppose a consumer previously imported:
 
 ~~~java
 import com.acme.math.internal.FastCalculator;
 ~~~
 
-Nếu package com.acme.math.internal không được xuất trong descriptor mới, consumer sẽ không còn truy cập được package đó qua JPMS, dù lớp FastCalculator vẫn là public.
+If package `com.acme.math.internal` is not exported in the new descriptor, the consumer will no longer be able to access that package via JPMS, even though class `FastCalculator` remains public.
 
-Đây thường là dấu hiệu consumer đang phụ thuộc vào implementation detail. Trước khi phát hành descriptor:
+This is usually a sign the consumer was relying on implementation details. Before releasing the descriptor:
 
-1. Tìm các package mà consumer thực tế import.
-2. Phân loại package thành API được hỗ trợ và implementation nội bộ.
-3. Nếu consumer cần chức năng đó lâu dài, thiết kế API public ổn định thay vì xuất toàn bộ nội bộ.
-4. Nếu một package cần được công khai cho một plugin cụ thể, cân nhắc qualified exports.
-5. Kiểm thử các consumer đại diện trên module path với descriptor mới.
+1. Find the packages consumers actually import.
+2. Classify packages into supported API and internal implementation.
+3. If consumers need that functionality long-term, design a stable public API instead of exporting all internals.
+4. If a package must be exposed to a specific plugin, consider qualified exports.
+5. Test representative consumers on the module path with the new descriptor.
 
-Một thay đổi descriptor có thể làm lộ dependency ẩn mà trước đây automatic module cho phép. Hãy xử lý như một thay đổi hợp đồng API và kiểm thử trước khi phát hành.
+A descriptor change can expose hidden dependencies that the automatic module previously allowed. Treat it as an API contract change and test before releasing.
 
-## 6. Quy trình chuyển đổi từng giai đoạn
+## 6. Phased migration process
 
-### Giai đoạn 1: Công bố tên automatic module ổn định
+### Phase 1: Publish a stable automatic module name
 
-Nếu thư viện chưa có tên mô-đun ổn định, thêm Automatic-Module-Name vào manifest. Phát hành một phiên bản trung gian để consumer có thể chuyển sang requires theo tên ổn định.
+If the library does not yet have a stable module name, add `Automatic-Module-Name` to the manifest. Release an intermediate version so consumers can switch to `requires` with the stable name.
 
-Ví dụ:
+Example:
 
 ~~~text
 Automatic-Module-Name: com.acme.math
 ~~~
 
-Ở giai đoạn này, thư viện vẫn có thể chưa chứa module-info.class. Consumer modular dùng tên com.acme.math như một automatic module.
+At this stage, the library still need not contain `module-info.class`. Modular consumers use the name `com.acme.math` as an automatic module.
 
-### Giai đoạn 2: Kiểm kê dependency và package
+### Phase 2: Inventory dependencies and packages
 
-- Dùng jar --describe-module để xác nhận tên mô-đun.
-- Dùng jdeps để phân tích dependency.
-- Xác định package API, package nội bộ, service và yêu cầu reflection.
-- Kiểm tra split package và dependency trùng tên mô-đun trên module path.
-- Ghi nhận các consumer đang sử dụng package nội bộ.
+- Use `jar --describe-module` to confirm the module name.
+- Use `jdeps` to analyze dependencies.
+- Identify API packages, internal packages, services, and reflection needs.
+- Check for split packages and duplicate module names among dependencies on the module path.
+- Note any consumers using internal packages.
 
-Có thể dùng jdeps --generate-module-info để tạo bản nháp, nhưng cần review thủ công.
+You can use `jdeps --generate-module-info` to create a draft, but manual review is required.
 
-### Giai đoạn 3: Viết module-info.java
+### Phase 3: Write module-info.java
 
-Giữ nguyên tên com.acme.math. Thêm các requires cần thiết, exports package API, uses/provides cho service và opens có phạm vi hẹp cho framework.
+Keep the name `com.acme.math`. Add the necessary `requires`, `exports` for API packages, `uses`/`provides` for services, and narrowly scoped `opens` for frameworks.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.acme.math {
@@ -293,33 +293,33 @@ module com.acme.math {
 }
 ~~~
 
-Descriptor trên là minh họa. Chỉ giữ các chỉ thị thực sự phù hợp với dependency và hợp đồng của thư viện.
+The descriptor above is illustrative. Keep only directives that truly match the library's dependencies and contract.
 
-### Giai đoạn 4: Biên dịch và đóng gói explicit module
+### Phase 4: Compile and package the explicit module
 
-Biên dịch thư viện với JDK mục tiêu:
+Compile the library with the target JDK:
 
 ~~~bash
 javac --release 17 -d out src/module-info.java src/com/acme/math/api/Calculator.java
 ~~~
 
-Với dự án nhiều package hoặc nhiều source file, cấu hình source path/module source path hoặc dùng build tool để biên dịch đầy đủ. Đóng gói:
+For projects with multiple packages or many source files, configure source path/module source path or use a build tool to compile everything. Package:
 
 ~~~bash
 jar --create --file build/libs/com.acme.math.jar -C out .
 ~~~
 
-Kiểm tra descriptor đã đóng gói:
+Inspect the packaged descriptor:
 
 ~~~bash
 jar --describe-module --file build/libs/com.acme.math.jar
 ~~~
 
-Kết quả cần cho thấy tên com.acme.math và các package exports dự kiến. Nếu kết quả vẫn nhận diện JAR là automatic module, hãy kiểm tra module-info.class có nằm ở gốc JAR hay không.
+The output should show the name `com.acme.math` and the expected exported packages. If the output still identifies the JAR as an automatic module, check whether `module-info.class` is at the root of the JAR.
 
-### Giai đoạn 5: Kiểm thử consumer không đổi tên dependency
+### Phase 5: Test consumers without changing the dependency name
 
-Một consumer modular đã khai báo:
+A modular consumer already declared:
 
 ~~~java
 module com.acme.app {
@@ -327,34 +327,34 @@ module com.acme.app {
 }
 ~~~
 
-Giữ nguyên module descriptor của consumer, thay JAR automatic bằng JAR explicit và chạy lại:
+Keep the consumer's module descriptor unchanged, swap the automatic JAR for the explicit JAR, and re-run:
 
 ~~~bash
 javac --release 17 --module-path libs -d app-out --module-source-path app-src -m com.acme.app
 java --module-path "libs;app-out" -m com.acme.app/com.acme.app.Main
 ~~~
 
-Consumer vẫn yêu cầu com.acme.math. Nếu package API và dependency contract được giữ đúng, mã nguồn consumer có thể tiếp tục biên dịch và chạy.
+The consumer still requires `com.acme.math`. If API packages and the dependency contract are preserved properly, the consumer source code can continue compiling and running.
 
-### Giai đoạn 6: Kiểm tra dependency và hành vi thực tế
+### Phase 6: Verify dependencies and real behavior
 
-- Chạy jdeps --check trên mô-đun đã đóng gói.
-- Kiểm tra module path triển khai bằng java --validate-modules.
-- Chạy test của thư viện và consumer.
-- Kiểm thử ServiceLoader nếu có uses/provides.
-- Kiểm thử framework dùng reflection nếu có opens.
-- Kiểm tra ứng dụng khi chạy bằng module path thực tế.
-- Kiểm tra dependency tree của build để tránh kéo nhiều phiên bản hoặc tên mô-đun trùng nhau.
+- Run `jdeps --check` on the packaged module.
+- Check the deployment module path with `java --validate-modules`.
+- Run library and consumer tests.
+- Test `ServiceLoader` if `uses`/`provides` are present.
+- Test reflection-using frameworks if `opens` is present.
+- Test the application running with an actual module path.
+- Check the build's dependency tree to avoid pulling in multiple versions or colliding module names.
 
-Chỉ phát hành khi descriptor, artifact và consumer tests nhất quán.
+Only release when the descriptor, artifact, and consumer tests are consistent.
 
-## 7. Ví dụ chạy được: automatic module sang explicit module
+## 7. Runnable example: automatic module to explicit module
 
-Ví dụ sau mô phỏng hai phiên bản của cùng một thư viện. Ứng dụng consumer giữ nguyên module descriptor và mã nguồn; chỉ thay artifact của thư viện.
+The following example simulates two versions of the same library. The consumer application keeps its module descriptor and source code unchanged; only the library artifact is replaced.
 
-### Mã nguồn thư viện
+### Library source
 
-Tệp com/acme/math/api/Calculator.java:
+File `com/acme/math/api/Calculator.java`:
 
 ~~~java
 package com.acme.math.api;
@@ -366,28 +366,28 @@ public final class Calculator {
 }
 ~~~
 
-Ở phiên bản đầu, thư viện chưa có module-info.java. Manifest của JAR chứa:
+In the initial version, the library has no `module-info.java`. The JAR manifest contains:
 
 ~~~text
 Manifest-Version: 1.0
 Automatic-Module-Name: com.acme.math
 ~~~
 
-Biên dịch lớp thư viện:
+Compile the library class:
 
 ~~~bash
 javac --release 17 -d auto-classes src/com/acme/math/api/Calculator.java
 ~~~
 
-Đóng gói JAR automatic bằng manifest có thuộc tính Automatic-Module-Name:
+Package the automatic JAR using the manifest containing the `Automatic-Module-Name` attribute:
 
 ~~~bash
 jar --create --file com.acme.math-auto.jar --manifest MANIFEST.MF -C auto-classes .
 ~~~
 
-### Mã nguồn consumer
+### Consumer source
 
-Tệp app-src/com.acme.app/module-info.java:
+File `app-src/com.acme.app/module-info.java`:
 
 ~~~java
 module com.acme.app {
@@ -395,7 +395,7 @@ module com.acme.app {
 }
 ~~~
 
-Tệp app-src/com.acme.app/com/acme/app/Main.java:
+File `app-src/com.acme.app/com/acme/app/Main.java`:
 
 ~~~java
 package com.acme.app;
@@ -409,7 +409,7 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy consumer với automatic module:
+Compile and run the consumer with the automatic module:
 
 ~~~bash
 javac --release 17 --module-path com.acme.math-auto.jar -d app-out --module-source-path app-src -m com.acme.app
@@ -422,9 +422,9 @@ Stdout:
 42
 ~~~
 
-### Thêm descriptor tường minh cho cùng thư viện
+### Adding an explicit descriptor to the same library
 
-Tệp module-info.java mới:
+New `module-info.java` file:
 
 ~~~java
 module com.acme.math {
@@ -432,25 +432,25 @@ module com.acme.math {
 }
 ~~~
 
-Biên dịch thư viện:
+Compile the library:
 
 ~~~bash
 javac --release 17 -d explicit-classes src/module-info.java src/com/acme/math/api/Calculator.java
 ~~~
 
-Đóng gói:
+Package:
 
 ~~~bash
 jar --create --file com.acme.math-explicit.jar -C explicit-classes .
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 jar --describe-module --file com.acme.math-explicit.jar
 ~~~
 
-Kết quả quan trọng:
+Key output:
 
 ~~~text
 com.acme.math
@@ -458,24 +458,24 @@ exports com.acme.math.api
 requires java.base mandated
 ~~~
 
-Dùng JAR explicit thay cho JAR automatic, giữ nguyên mã nguồn consumer:
+Use the explicit JAR instead of the automatic JAR, keeping consumer source unchanged:
 
 ~~~bash
 javac --release 17 --module-path com.acme.math-explicit.jar -d app-out --module-source-path app-src -m com.acme.app
 java --module-path "com.acme.math-explicit.jar;app-out" -m com.acme.app/com.acme.app.Main
 ~~~
 
-Stdout vẫn là:
+Stdout is still:
 
 ~~~text
 42
 ~~~
 
-Ví dụ đã được biên dịch bằng javac --release 17 và chạy trên JDK 24. Cả hai giai đoạn đều in 42. Tên mô-đun com.acme.math và mã nguồn consumer không thay đổi; khác biệt là JAR thứ hai chứa module descriptor tường minh.
+The example was compiled with `javac --release 17` and run on JDK 24. Both stages print `42`. The module name `com.acme.math` and consumer source code did not change; the difference is that the second JAR contains an explicit module descriptor.
 
-## 8. Kiểm tra descriptor sau khi chuyển đổi
+## 8. Verifying the descriptor after migration
 
-Các lệnh sau hữu ích trong pipeline:
+The following commands are useful in a pipeline:
 
 ~~~bash
 jar --describe-module --file build/libs/com.acme.math.jar
@@ -483,39 +483,39 @@ jdeps --module-path build/libs --check com.acme.math
 java --validate-modules --module-path build/mods
 ~~~
 
-- jar --describe-module xác nhận tên, exports, requires, uses/provides và main class metadata nếu có.
-- jdeps --check kiểm tra tính nhất quán dependency của descriptor và đưa ra đồ thị dependency.
-- java --validate-modules kiểm tra các mô-đun được tìm thấy trên module path, bao gồm các vấn đề như split package.
+- `jar --describe-module` confirms name, exports, requires, uses/provides, and main class metadata if present.
+- `jdeps --check` verifies descriptor dependency consistency and outputs the dependency graph.
+- `java --validate-modules` checks modules found on the module path, including issues such as split packages.
 
-Ngoài các lệnh này, hãy biên dịch và chạy ít nhất một consumer thật. Descriptor có thể hợp lệ về mặt cú pháp nhưng vẫn thiếu exports, requires hoặc opens mà hệ sinh thái consumer đang cần.
+Beyond these commands, compile and run at least one real consumer. A descriptor may be syntactically valid yet still lack exports, requires, or opens that the consumer ecosystem needs.
 
-## 9. Các lỗi thường gặp khi chuyển đổi
+## 9. Common errors during migration
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Consumer báo không tìm thấy mô-đun | Tên trong requires khác tên JAR/module descriptor hoặc module path thiếu artifact | Dùng jar --describe-module và kiểm tra module path |
-| Consumer không truy cập được package trước đây dùng được | Explicit module chưa exports package đó | Xác định package là API hay implementation; chỉ xuất API được hỗ trợ |
-| Consumer không đọc được kiểu trong chữ ký public | Thiếu requires transitive ở mô-đun cung cấp API | Chỉ thêm transitive khi dependency thực sự thuộc hợp đồng API |
-| Framework không truy cập được field private | Thiếu opens cho package cần reflection | Mở đúng package cho đúng mô-đun framework |
-| ServiceLoader không tìm thấy implementation | Thiếu uses/provides hoặc provider metadata không khớp | Kiểm tra service contract và khai báo service |
-| Module resolver báo split package | Package bị chia giữa nhiều named module | Gom package về một mô-đun hoặc thiết kế lại namespace |
-| Tên mô-đun thay đổi theo tên JAR | Trước đó tên automatic module được suy ra từ tên file | Công bố Automatic-Module-Name ổn định và giữ tên đó trong descriptor |
-| jdeps đề xuất descriptor quá rộng | Công cụ chỉ suy luận từ dependency, không biết hợp đồng API | Review exports/requires thủ công |
+| Consumer reports module not found | Name in `requires` differs from JAR/module descriptor name, or module path is missing the artifact | Use `jar --describe-module` and check the module path |
+| Consumer cannot access a package that previously worked | Explicit module does not yet `exports` that package | Determine whether the package is API or implementation; export only supported API |
+| Consumer cannot read a type in a public signature | Missing `requires transitive` on the API-providing module | Add `transitive` only when the dependency truly belongs to the API contract |
+| Framework cannot access private fields | Missing `opens` for the package needing reflection | Open the right package to the right framework module |
+| ServiceLoader does not find implementation | Missing `uses`/`provides` or mismatched provider metadata | Check the service contract and service declarations |
+| Module resolver reports split package | Package is split across multiple named modules | Consolidate the package into one module or redesign the namespace |
+| Module name changes with JAR name | Previously the automatic module name was derived from the file name | Publish a stable `Automatic-Module-Name` and preserve that name in the descriptor |
+| `jdeps` suggests an overly broad descriptor | The tool infers only from dependencies and does not know the API contract | Manually review `exports`/`requires` |
 
-## 10. Nguyên tắc phát hành thư viện modular
+## 10. Principles for releasing modular libraries
 
-- Giữ nguyên module name đã công bố cho consumer khi chuyển từ automatic sang explicit module.
-- Chỉ xuất package thuộc API được hỗ trợ.
-- Khai báo dependency đúng với vai trò của nó: requires, requires transitive hoặc requires static.
-- Khai báo uses/provides cho service nếu thư viện sử dụng cơ chế service.
-- Mở reflection bằng opens có phạm vi hẹp khi framework thực sự cần.
-- Không để package bị chia giữa các named module trong cùng module layer.
-- Kiểm tra JAR sau đóng gói, không chỉ kiểm tra source descriptor.
-- Biên dịch và chạy consumer đại diện với JAR explicit mới.
-- Kiểm tra runtime dependency graph và module path giống môi trường triển khai.
+- Preserve the module name already published to consumers when migrating from an automatic to an explicit module.
+- Export only packages belonging to the supported API.
+- Declare dependencies according to their role: `requires`, `requires transitive`, or `requires static`.
+- Declare `uses`/`provides` for services if the library uses the service mechanism.
+- Open reflection with narrowly scoped `opens` when frameworks genuinely need it.
+- Do not let packages be split across named modules in the same module layer.
+- Inspect the packaged JAR, not just the source descriptor.
+- Compile and run a representative consumer with the new explicit JAR.
+- Verify the runtime dependency graph and module path matching the deployment environment.
 
-## Kết luận
+## Conclusion
 
-Chuyển một thư viện sang explicit module nên là một thay đổi có kiểm soát về hợp đồng mô-đun. Hãy ổn định tên bằng Automatic-Module-Name, kiểm kê dependency và package, thiết kế module-info.java với exports/requires phù hợp, rồi kiểm thử consumer trước và sau khi thay artifact.
+Migrating a library to an explicit module should be a controlled change to the module contract. Stabilize the name with `Automatic-Module-Name`, inventory dependencies and packages, design `module-info.java` with appropriate `exports`/`requires`, and test consumers before and after swapping the artifact.
 
-Điểm xác nhận quan trọng là tên mô-đun không đổi và consumer vẫn biên dịch, chạy được với descriptor mới. Khi đó thư viện đã chuyển từ automatic module sang explicit module, có API được công khai rõ ràng và ranh giới implementation được kiểm soát tốt hơn trong Java hiện đại.
+The key verification point is that the module name remains unchanged and consumers still compile and run with the new descriptor. At that point, the library has transitioned from an automatic module to an explicit module, with clearly exposed APIs and better-controlled implementation boundaries in modern Java.

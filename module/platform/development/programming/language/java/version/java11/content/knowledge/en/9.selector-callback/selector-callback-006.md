@@ -1,78 +1,78 @@
-# SelectionKey.interestOpsOr(int): bật interest atomically trong Selector callback (Java 11)
+# `SelectionKey.interestOpsOr(int)`: enabling interest atomically inside Selector callbacks (Java 11)
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong Java NIO, ứng dụng thường có **một luồng chạy sự kiện của `Selector`** và các luồng khác tạo công việc gửi dữ liệu. Khi cần theo dõi thêm một loại sự kiện trên một kênh đã đăng ký, chúng ta phải **bật bit interest mới mà không vô tình xóa các bit đang theo dõi**. Java 11 bổ sung `SelectionKey.interestOpsOr(int)` để xử lý đúng trường hợp đó.
+In Java NIO, applications often have **one thread running the `Selector` event loop** while other threads produce outbound data. When we need to start monitoring an additional event type on an already registered channel, we must **enable the new interest bit without accidentally erasing bits already being monitored**. Java 11 adds `SelectionKey.interestOpsOr(int)` to handle this exact scenario.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quan hệ **`SelectableChannel` → `Selector` → `SelectionKey`**, phân biệt `interestOps` với `readyOps`.
-2. Đọc đúng hợp đồng `interestOpsOr(int)`: phép OR bit, tính nguyên tử, giá trị trả về, giới hạn các bit hợp lệ và ngoại lệ.
-3. Bật một hoặc nhiều operation bits từ callback hoặc từ luồng khác; hiểu khi nào thay đổi được bộ chọn quan sát.
-4. Kết hợp `interestOpsOr` với `interestOpsAnd` để bật/tắt `OP_READ`, `OP_WRITE` theo trạng thái I/O.
-5. Dùng `Selector.select(Consumer<SelectionKey>)` của Java 11, xử lý callback an toàn và biết trường hợp phải gọi `Selector.wakeup()`.
-6. Kiểm thử hành vi bằng chương trình Java độc lập với `Pipe`, bao gồm phép OR, AND, callback, bit không hỗ trợ và key bị hủy.
+1. Explain the **`SelectableChannel` → `Selector` → `SelectionKey`** relationship and distinguish `interestOps` from `readyOps`.
+2. Read the exact contract of `interestOpsOr(int)`: bitwise OR, atomicity, return value, valid bit restrictions, and exceptions.
+3. Enable one or more operation bits from a callback or from another thread; understand when the selector observes the change.
+4. Combine `interestOpsOr` with `interestOpsAnd` to toggle `OP_READ` and `OP_WRITE` based on I/O state.
+5. Use Java 11's `Selector.select(Consumer<SelectionKey>)`, handle callbacks safely, and know when `Selector.wakeup()` must be called.
+6. Test behavior with a standalone Java program using `Pipe`, covering OR, AND, callbacks, unsupported bits, and cancelled keys.
 
-`interestOpsOr` có **Since: 11** trong Javadoc; API này vẫn xuất hiện trong đặc tả Java hiện đại và không phải một cơ chế đã bị loại bỏ.
+`interestOpsOr` is marked **Since: 11** in Javadoc; this API still exists in modern Java specifications and is not a deprecated mechanism.
 
-## 1. Ngữ cảnh: một SelectionKey chứa những bit nào?
+## 1. Context: which bits does a SelectionKey hold?
 
-### 1.1. Đăng ký một kênh với selector
+### 1.1. Registering a channel with a selector
 
-Khi đăng ký một `SelectableChannel` đã cấu hình non-blocking với `Selector`, Java trả về một `SelectionKey`. Key đại diện cho **mối quan hệ đăng ký giữa kênh và selector**; kênh có thể đăng ký với các selector khác nhau và mỗi đăng ký có key tương ứng.
+When registering a `SelectableChannel` configured as non-blocking with a `Selector`, Java returns a `SelectionKey`. The key represents **the registration relationship between a channel and a selector**; a channel can be registered with different selectors, and each registration has its own key.
 
 ~~~java
-// Đoạn minh họa: selector và channel phải được tạo, đóng và xử lý IOException.
+// Illustrative snippet: selector and channel must be created, closed, and handle IOException.
 channel.configureBlocking(false);
 SelectionKey key = channel.register(selector, SelectionKey.OP_READ);
 ~~~
 
-Một key có hai tập bit cần phân biệt:
+A key has two bit sets to distinguish:
 
-- **Interest set (`key.interestOps()`):** những loại readiness mà ứng dụng muốn selector theo dõi ở lần chọn tiếp theo.
-- **Ready set (`key.readyOps()`):** những loại readiness đã được selector phát hiện trong một lần chọn. Đây là dấu hiệu để thử I/O, **không phải bảo đảm** thao tác I/O chắc chắn không block trong mọi hoàn cảnh.
+- **Interest set (`key.interestOps()`):** the readiness categories the application wants the selector to monitor on the next selection pass.
+- **Ready set (`key.readyOps()`):** the readiness categories the selector detected during a selection pass. This is a hint to attempt I/O, **not a guarantee** that an I/O call will definitely not block in every situation.
 
-Javadoc định nghĩa các bit phổ biến:
+Javadoc defines the standard bits:
 
-| Bit | Ý nghĩa | Ví dụ kênh |
+| Bit | Meaning | Channel examples |
 | --- | --- | --- |
-| `SelectionKey.OP_ACCEPT` | Có kết nối cần được accept. | `ServerSocketChannel` |
-| `SelectionKey.OP_CONNECT` | Kết nối bất đồng bộ đã sẵn sàng để hoàn tất hoặc gặp lỗi. | `SocketChannel` |
-| `SelectionKey.OP_READ` | Có thể thử đọc, có EOF/đóng phía đọc hoặc lỗi cần xử lý. | `SocketChannel`, `Pipe.SourceChannel` |
-| `SelectionKey.OP_WRITE` | Có thể thử ghi hoặc có tình trạng đóng/lỗi cần xử lý. | `SocketChannel`, `Pipe.SinkChannel` |
+| `SelectionKey.OP_ACCEPT` | A connection is ready to be accepted. | `ServerSocketChannel` |
+| `SelectionKey.OP_CONNECT` | Asynchronous connection is ready to finish or has errored. | `SocketChannel` |
+| `SelectionKey.OP_READ` | Ready to attempt reading, read-side EOF/close, or error to handle. | `SocketChannel`, `Pipe.SourceChannel` |
+| `SelectionKey.OP_WRITE` | Ready to attempt writing, or close/error condition to handle. | `SocketChannel`, `Pipe.SinkChannel` |
 
-Không phải mọi kênh đều hỗ trợ mọi bit. Dùng `channel.validOps()` để lấy mask hợp lệ của **chính kênh đó**. Ví dụ `Pipe.SourceChannel` chỉ hỗ trợ `OP_READ`: đăng ký hoặc bật `OP_WRITE` trên source channel là sai.
+Not every channel supports every bit. Use `channel.validOps()` to obtain the valid bit mask for **that specific channel**. For example, `Pipe.SourceChannel` only supports `OP_READ`: registering or enabling `OP_WRITE` on a source channel is invalid.
 
-Một đoạn mã có thể **quan tâm đến đọc** mà **chưa có dữ liệu để đọc**. Khi đó `key.interestOps()` chứa `OP_READ` nhưng `key.readyOps()` không nhất thiết chứa bit này. Chỉ sau một operation `select...` mới nên xem `key.isReadable()`/`readyOps()` như thông tin readiness của lần chọn.
+Code may **be interested in reading** while **no data is yet available to read**. In that state, `key.interestOps()` contains `OP_READ` while `key.readyOps()` does not necessarily contain that bit. Only after a `select...` operation should `key.isReadable()`/`readyOps()` be treated as readiness info for that selection.
 
-### 1.2. Vì sao phải thay đổi interest trong quá trình chạy?
+### 1.2. Why change interest during execution?
 
-Giả sử một `SocketChannel` ban đầu cần đọc request từ client:
+Suppose a `SocketChannel` initially needs to read a request from a client:
 
 ~~~java
 key.interestOps(SelectionKey.OP_READ);
 ~~~
 
-Sau đó bộ xử lý đã có dữ liệu gửi đi và muốn **bật thêm `OP_WRITE` nhưng vẫn giữ `OP_READ`**. Khi kết thúc gửi, cần **tắt riêng `OP_WRITE`**, không làm mất `OP_READ`.
+Later the handler has outbound data and wants to **also enable `OP_WRITE` while keeping `OP_READ`**. Once sending finishes, it needs to **turn off only `OP_WRITE`** without losing `OP_READ`.
 
-Cách bật một bit bằng read-modify-write thủ công:
+Enabling a bit via manual read-modify-write:
 
 ~~~java
-// Có thể bị lost update nếu nhiều luồng cùng thay đổi interest set.
+// Prone to lost updates if multiple threads modify the interest set concurrently.
 key.interestOps(key.interestOps() | SelectionKey.OP_WRITE);
 ~~~
 
-Câu lệnh này gồm bước đọc, tính OR và ghi set mới. Nếu một luồng khác thay đổi interest set giữa bước đọc và bước ghi, kết quả cuối có thể ghi đè thay đổi đó. **`interestOpsOr` giải quyết trực tiếp thao tác OR của interest set**.
+This statement reads, computes OR, and writes the new set. If another thread modifies the interest set between the read and write steps, the final result can overwrite that change. **`interestOpsOr` directly solves the OR update on the interest set**.
 
-## 2. Hợp đồng chính xác của `SelectionKey.interestOpsOr(int)`
+## 2. Exact contract of `SelectionKey.interestOpsOr(int)`
 
-Chữ ký API:
+API signature:
 
 ~~~java
 public int interestOpsOr(int ops)
 ~~~
 
-**Since: 11.** Ý nghĩa toán học tại một thời điểm cập nhật nguyên tử:
+**Since: 11.** Mathematical meaning at the atomic update point:
 
 ~~~text
 previous = interestSetBeforeUpdate
@@ -80,48 +80,48 @@ interestSetAfterUpdate = previous | ops
 return previous
 ~~~
 
-Trong Java, dấu `|` là **bitwise OR**. Một bit bật ở bất kỳ toán hạng nào sẽ bật trong kết quả; những bit đang bật của interest set được giữ nguyên.
+In Java, `|` is **bitwise OR**. Any bit set in either operand is set in the result; existing enabled bits in the interest set are preserved.
 
-Ví dụ logic:
+Logical example:
 
 ~~~text
-Trước: OP_READ
-Đưa vào: OP_WRITE
-Sau:   OP_READ | OP_WRITE
-Giá trị trả về: OP_READ
+Before: OP_READ
+Input:  OP_WRITE
+After:  OP_READ | OP_WRITE
+Return value: OP_READ
 ~~~
 
-Ba điểm phải nhớ:
+Three points to remember:
 
-- `interestOpsOr` **trả về `int` là interest set cũ**, **không** trả về mask mới, boolean, hay chính `SelectionKey`. Muốn xem giá trị mới, gọi `key.interestOps()` sau khi cập nhật.
-- Gọi lại với bit đã bật là thao tác **idempotent theo trạng thái mask**: `OP_READ | OP_READ = OP_READ`. Giá trị trả về vẫn là mask trước từng lần gọi.
-- Tính nguyên tử được bảo đảm đối với **các lời gọi `interestOpsOr` hoặc `interestOpsAnd` đồng thời trên cùng key**. Điều đó không biến mọi chuỗi thao tác gồm `interestOps()`, `interestOps(int)` hay các bước cập nhật trạng thái ứng dụng thành một giao dịch nguyên tử.
+- `interestOpsOr` **returns an `int` equal to the previous interest set**, **not** the new mask, a boolean, or the `SelectionKey` itself. To inspect the new value, call `key.interestOps()` after updating.
+- Calling it again with an already enabled bit is **idempotent on the mask state**: `OP_READ | OP_READ = OP_READ`. The return value is still the mask prior to each call.
+- Atomicity is guaranteed with respect to **concurrent `interestOpsOr` or `interestOpsAnd` calls on the same key**. That does not turn arbitrary sequences involving `interestOps()`, `interestOps(int)`, or application state updates into an atomic transaction.
 
-### 2.1. So sánh các API thay đổi interest
+### 2.1. Comparing interest-modifying APIs
 
-| Phương thức | Thao tác | Giá trị trả về | Tình huống |
+| Method | Operation | Return value | Use case |
 | --- | --- | --- | --- |
-| `key.interestOps()` | Đọc mask interest hiện tại. | `int` mask hiện tại. | Quan sát/tracing. |
-| `key.interestOps(mask)` | **Thay thế toàn bộ** interest set bằng `mask`. | `SelectionKey` hiện tại. | Cấu hình trạng thái mới khi đã kiểm soát quyền cập nhật. |
-| `key.interestOpsOr(bits)` | **Bật thêm** bit: `old | bits`. | `int` mask **cũ**. | Thêm `OP_WRITE` khi có dữ liệu mới để gửi. |
-| `key.interestOpsAnd(mask)` | **Giữ các bit giao nhau**: `old & mask`. | `int` mask **cũ**. | Tắt `OP_WRITE` bằng `~OP_WRITE` sau khi ghi hết dữ liệu. |
+| `key.interestOps()` | Reads current interest mask. | Current `int` mask. | Inspection / tracing. |
+| `key.interestOps(mask)` | **Replaces the entire** interest set with `mask`. | Current `SelectionKey`. | Setting a known complete state when update ownership is controlled. |
+| `key.interestOpsOr(bits)` | **Enables additional** bits: `old | bits`. | **Previous** `int` mask. | Adding `OP_WRITE` when new outbound data arrives. |
+| `key.interestOpsAnd(mask)` | **Keeps intersecting bits**: `old & mask`. | **Previous** `int` mask. | Disabling `OP_WRITE` with `~OP_WRITE` after flushing data. |
 
-Ví dụ luân chuyển mask trong một kết nối socket có cả `OP_READ` và `OP_WRITE` hợp lệ:
+Example cycling masks on a socket connection where both `OP_READ` and `OP_WRITE` are valid:
 
 ~~~java
 int previous = key.interestOpsOr(SelectionKey.OP_WRITE);
 int now = key.interestOps();
 
-key.interestOpsAnd(~SelectionKey.OP_WRITE); // tắt riêng OP_WRITE
+key.interestOpsAnd(~SelectionKey.OP_WRITE); // disable only OP_WRITE
 ~~~
 
-Đây là **đoạn phương thức minh họa**, giả định `key` là key hợp lệ của `SocketChannel`. Phép `~` là bitwise NOT; `~OP_WRITE` có nhiều bit bằng 1, nhưng dùng với `interestOpsAnd` được phép để **xóa một bit** mà không thêm các bit khác.
+This is an **illustrative method snippet**, assuming `key` is a valid key for a `SocketChannel`. `~` is bitwise NOT; `~OP_WRITE` has many bits set to 1, yet passing it to `interestOpsAnd` is permitted to **clear a single bit** without adding other bits.
 
-**Không** thay dòng xóa bit bằng `key.interestOpsOr(~OP_WRITE)`: phép OR với mask đảo có thể chứa các bit không được kênh hỗ trợ và gây `IllegalArgumentException`, đồng thời không thể dùng OR để tắt bit.
+**Do not** replace the bit-clearing line with `key.interestOpsOr(~OP_WRITE)`: ORing with an inverted mask may contain bits unsupported by the channel and throw `IllegalArgumentException`, and OR cannot turn bits off anyway.
 
-### 2.2. Kiểm tra bit được phép bật
+### 2.2. Checking which bits may be enabled
 
-Trước khi bật bit mới, phải biết kênh hỗ trợ gì:
+Before enabling a new bit, know what the channel supports:
 
 ~~~java
 int valid = key.channel().validOps();
@@ -129,35 +129,35 @@ int toEnable = SelectionKey.OP_WRITE;
 boolean supported = (toEnable & ~valid) == 0;
 ~~~
 
-Đoạn trên chỉ là **kiểm tra mask**, không chứng minh channel đang mở hoặc key còn hợp lệ tại thời điểm cập nhật. `interestOpsOr(int)` tự áp dụng kiểm tra bắt buộc; nếu `ops` có bất kỳ bit nào ngoài `channel().validOps()`, nó ném `IllegalArgumentException`. Nếu key đã bị hủy, nó có thể ném `CancelledKeyException`.
+This snippet is only a **mask check** and does not prove the channel is open or the key is still valid at update time. `interestOpsOr(int)` enforces validation itself; if `ops` contains any bit outside `channel().validOps()`, it throws `IllegalArgumentException`. If the key was cancelled, it can throw `CancelledKeyException`.
 
-Ví dụ: `Pipe.SourceChannel` hỗ trợ `OP_READ`, không hỗ trợ `OP_WRITE`. Bởi vậy `sourceKey.interestOpsOr(OP_WRITE)` là một case lỗi có thể test mà không cần kết nối mạng.
+For example: `Pipe.SourceChannel` supports `OP_READ`, not `OP_WRITE`. Hence `sourceKey.interestOpsOr(OP_WRITE)` is an error case you can test without needing a network connection.
 
-### 2.3. `interestOpsOr(0)` và kiểm tra mask hiện tại
+### 2.3. `interestOpsOr(0)` and checking the current mask
 
-OR với số 0 không bật bit mới:
+ORing with 0 enables no new bits:
 
 ~~~java
 int previous = key.interestOpsOr(0);
 int current = key.interestOps();
 ~~~
 
-Nếu không có luồng khác sửa key giữa hai lệnh, `previous == current`. Trong môi trường đồng thời, **không** biến so sánh hai phép gọi riêng lẻ thành giả định nhất quán tuyệt đối: một luồng khác có thể đã cập nhật mask trước lệnh đọc `interestOps()`.
+If no other thread modifies the key between the two calls, `previous == current`. In concurrent environments, **do not** treat comparing two separate calls as an absolute consistency guarantee: another thread could update the mask before `interestOps()` reads it.
 
-## 3. Quan hệ với Selector callback của Java 11
+## 3. Relationship with Java 11 Selector callbacks
 
-### 3.1. Cách nhận sự kiện bằng Consumer
+### 3.1. Receiving events via Consumer
 
-Java 11 có phương thức:
+Java 11 provides the method:
 
 ~~~java
 public int select(Consumer<SelectionKey> action, long timeout)
         throws IOException
 ~~~
 
-Nó chờ kênh sẵn sàng hoặc đến thời hạn rồi gọi callback nhận `SelectionKey` của từng kênh được phát hiện. `timeout` dương là số mili giây tối đa theo hợp đồng (không bảo đảm thời gian thực cứng); `timeout == 0` nghĩa là có thể chờ vô hạn. Giá trị trả về là **số key duy nhất được xử lý**, có thể là 0.
+It waits for channels to become ready or until the timeout expires, then invokes the callback for each detected channel's `SelectionKey`. Positive `timeout` is the approximate maximum wait in milliseconds per contract (no hard real-time guarantee); `timeout == 0` means wait indefinitely. The return value is **the number of distinct keys handled**, which may be 0.
 
-Ví dụ callback kiểm tra `readyOps` rồi điều chỉnh `interestOps`:
+Example callback checking `readyOps` and adjusting `interestOps`:
 
 ~~~java
 selector.select(key -> {
@@ -165,79 +165,79 @@ selector.select(key -> {
         return;
     }
     if (key.isReadable()) {
-        // Đọc từ channel của key; xử lý IOException tại đây.
-        // Khi chủ động ngừng theo dõi đọc:
+        // Read from key's channel; handle IOException here.
+        // When intentionally pausing read monitoring:
         key.interestOpsAnd(~SelectionKey.OP_READ);
     }
 }, 1_000);
 ~~~
 
-Đây là **đoạn minh họa callback**, không phải chương trình độc lập; mã I/O thực phải xử lý kênh, buffer, EOF và ngoại lệ theo giao thức.
+This is an **illustrative callback snippet**, not a standalone program; real I/O code must handle channels, buffers, EOF, and exceptions per protocol.
 
-Callback **có thể được gọi nhiều lần với cùng một key trong một lần selection**, mỗi lần với tập ready operations khác nhau nếu kênh sẵn sàng nhiều loại thao tác. Kiểm tra `key.isReadable()`, `key.isWritable()`... trước khi xử lý từng loại. `isReadable()` đọc **ready set**, không phải chỉ đơn thuần kiểm tra bạn đã bật `OP_READ` trong interest set.
+The callback **may be invoked multiple times with the same key during one selection**, each time with a different ready-operations subset if the channel is ready for multiple operation categories. Check `key.isReadable()`, `key.isWritable()`, etc. before handling each category. `isReadable()` reads the **ready set**, rather than merely checking whether you enabled `OP_READ` in the interest set.
 
-Tài liệu `Selector.select(Consumer, long)` còn nêu:
+The `Selector.select(Consumer, long)` documentation also states:
 
-- Callback được gọi trong khi đồng bộ hóa trên selector và selected-key set. **Không gọi lồng `select` trên cùng selector trong callback**; hành vi reentrant không được đặc tả và có nguy cơ deadlock.
-- Callback được phép hủy key, đóng channel hoặc thay đổi interest set. Tuy vậy nếu một key bị hủy hay đổi interest trước khi action chạy, implementation có thể vẫn gọi action với key không hợp lệ; nên kiểm tra `key.isValid()` khi thích hợp.
-- Không giữ callback quá lâu hoặc thực hiện tác vụ blocking không kiểm soát, vì nó làm chậm xử lý các kênh khác. Với network I/O, channel cần được cấu hình **non-blocking**.
-- API callback xử lý key theo hành động truyền vào. Không nên dựa vào giả định tùy tiện rằng `selectedKeys()` chắc chắn rỗng sau mọi cách triển khai: Javadoc về default implementation cho phép trạng thái selected-key set tùy implementation.
+- The callback is invoked while synchronized on the selector and selected-key set. **Do not make nested `select` calls on the same selector inside the callback**; reentrant behavior is unspecified and risks deadlock.
+- The callback is allowed to cancel keys, close channels, or modify the interest set. However, if a key is cancelled or has its interest modified before the action runs, the implementation may still invoke the action with an invalid key; check `key.isValid()` appropriately.
+- Do not stall inside the callback or perform uncontrolled blocking tasks, as this delays handling other channels. For network I/O, channels must be configured as **non-blocking**.
+- The callback API handles keys via the supplied action. Do not arbitrarily assume `selectedKeys()` is always empty across all implementations: the Javadoc for the default implementation allows selected-key set state to vary by implementation.
 
-### 3.2. Thay interest trong callback có hiệu lực lúc nào?
+### 3.2. When do interest changes inside a callback take effect?
 
-Javadoc `SelectionKey.interestOpsOr` và `Selector` nêu rõ: nếu cập nhật interest khi một **selection operation đang diễn ra**, cập nhật **không ảnh hưởng đến operation đó**. Giá trị interest mới sẽ được quan sát ở **selection operation tiếp theo**.
+The Javadoc for `SelectionKey.interestOpsOr` and `Selector` specifies: if interest is updated while a **selection operation is in progress**, the update **does not affect that operation**. The new interest value will be observed on **the next selection operation**.
 
-Do đó:
+Therefore:
 
 ~~~java
 selector.select(key -> {
     if (key.isReadable()) {
-        // Xử lý một lần sẵn sàng đọc.
+        // Handle one read-ready event.
         key.interestOpsAnd(~SelectionKey.OP_READ);
-        // Không giả định readyOps() lập tức trở thành 0.
+        // Do not assume readyOps() immediately becomes 0.
     }
 }, 1_000);
 ~~~
 
-Tắt `OP_READ` ở đây là thay **interest set tương lai**, không phải xóa lịch sử ready event đã khiến callback được gọi. Thay đổi `interestOps` cũng **không** phải lệnh trực tiếp «thực hiện read/write», «gửi dữ liệu» hay «hủy key». Kênh vẫn được đăng ký cho đến khi hủy key hoặc đóng tài nguyên liên quan.
+Disabling `OP_READ` here changes **the future interest set**, rather than erasing the ready event history that triggered this callback. Modifying `interestOps` is also **not** a direct command to "perform read/write", "send data", or "cancel the key". The channel stays registered until the key is cancelled or the underlying resource is closed.
 
-## 4. Luồng khác bật interest: cần xét `wakeup()`
+## 4. Another thread enabling interest: considering `wakeup()`
 
-Trong server bất đồng bộ, một luồng producer có thể đưa dữ liệu mới vào hàng chờ trong khi luồng event loop đang chặn tại `selector.select()`. Với một `SocketChannel` hợp lệ hỗ trợ `OP_WRITE`, producer có thể **bật theo dõi ghi**:
+In an asynchronous server, a producer thread may enqueue new outbound data while the event-loop thread is blocked in `selector.select()`. For a valid `SocketChannel` supporting `OP_WRITE`, the producer can **enable write monitoring**:
 
 ~~~java
-// Đoạn minh họa trong producer: key là registration của SocketChannel.
-pendingOutboundQueue.add(buffer); // Queue phải có cơ chế đồng bộ phù hợp.
+// Illustrative snippet in producer: key is a SocketChannel registration.
+pendingOutboundQueue.add(buffer); // Queue must have proper synchronization.
 try {
     key.interestOpsOr(SelectionKey.OP_WRITE);
     key.selector().wakeup();
 } catch (CancelledKeyException ignored) {
-    // Kết nối đã đóng: xử lý/hủy dữ liệu chờ theo chính sách ứng dụng.
+    // Connection closed: handle/discard pending data per application policy.
 }
 ~~~
 
-Tại sao gọi `wakeup()`? Bật bit interest không có nghĩa một selection đang block sẽ tự được đánh thức ngay để xét bit mới. `Selector.wakeup()` khiến một lượt selection đang chờ (hoặc lượt chờ kế tiếp trong một số trường hợp) trả về sớm để event loop tiến hành kiểm tra lại. **`wakeup()` không tự gọi callback và không bảo đảm có một event ghi mới**; luồng event loop vẫn phải thực hiện các lượt `select` tiếp theo.
+Why call `wakeup()`? Enabling an interest bit does not mean a blocked selection will automatically wake up right away to examine the new bit. `Selector.wakeup()` causes a waiting selection operation (or the next waiting one in certain cases) to return early so the event loop can re-evaluate. **`wakeup()` does not itself invoke callbacks and does not guarantee a new write event**; the event-loop thread must still run subsequent `select` passes.
 
-Đoạn minh họa chỉ nêu thao tác **bật interest + đánh thức selector**. Hàng đợi gửi phải có thiết kế đồng bộ, thứ tự ghi và quản lý connection state đúng cách. Tính nguyên tử của `interestOpsOr` **không thay thế** bảo đảm của hàng đợi, không xử lý thay race giữa việc thêm/đọc hết buffer và không tự quyết định ai sở hữu channel. Trong thực tế nên quy định nhất quán event loop hay luồng producer được phép sửa mask và trạng thái output.
+This snippet only illustrates **enabling interest + waking the selector**. The outbound queue must have proper synchronization, write ordering, and connection state management. Atomicity of `interestOpsOr` **does not replace** queue guarantees, does not solve races between adding and draining buffers, and does not decide channel ownership. In practice, standardize consistently whether the event loop or producer threads mutate the mask and output state.
 
-### 4.1. Vì sao không bật `OP_WRITE` thường trực?
+### 4.1. Why not leave `OP_WRITE` enabled permanently?
 
-Với socket đang kết nối, khả năng ghi thường xuyên ở trạng thái ready. Nếu để `OP_WRITE` bật cả khi **không có dữ liệu gửi**, event loop có thể liên tục nhận sự kiện writable và sử dụng CPU vô ích.
+For a connected socket, writability is frequently ready. If `OP_WRITE` stays enabled even when **there is no data to send**, the event loop can continuously receive writable events and burn CPU uselessly.
 
-Mô hình phổ biến:
+Common pattern:
 
-1. Khi producer thêm dữ liệu cần gửi, **bật `OP_WRITE`** bằng `interestOpsOr(OP_WRITE)` và `wakeup()` nếu cập nhật từ luồng khác.
-2. Khi key writable, event loop cố gắng ghi từ queue bằng `SocketChannel.write(ByteBuffer)` theo cơ chế non-blocking; một lần ghi có thể ghi **ít hơn** số byte đang chờ.
-3. Nếu buffer còn bytes, **giữ `OP_WRITE`** và thử ghi tiếp ở event tiếp theo.
-4. Khi không còn dữ liệu chờ **và đã xử lý đồng bộ với producer**, **tắt riêng `OP_WRITE`** bằng `interestOpsAnd(~OP_WRITE)` để tránh busy loop.
+1. When a producer adds outbound data, **enable `OP_WRITE`** via `interestOpsOr(OP_WRITE)` and `wakeup()` if updated from another thread.
+2. When the key is writable, the event loop tries writing from the queue with non-blocking `SocketChannel.write(ByteBuffer)`; a single write may write **fewer** bytes than pending.
+3. If bytes remain in the buffer, **keep `OP_WRITE`** and try writing again on the next event.
+4. When no pending data remains **and synchronization with the producer is handled**, **clear only `OP_WRITE`** via `interestOpsAnd(~OP_WRITE)` to avoid a busy loop.
 
-Không đóng channel hoặc hủy key chỉ vì một lần `write` trả về 0: đối với non-blocking channel, ghi chưa tiến triển có thể là trạng thái bình thường. Phân biệt kết nối đóng/hỏng theo API và giao thức.
+Do not close a channel or cancel a key merely because one `write` returns 0: on non-blocking channels, making zero write progress can be normal. Distinguish closed or broken connections according to the API and protocol.
 
-### 4.2. Ví dụ code minh họa trong handler
+### 4.2. Illustrative handler code example
 
 ~~~java
-// Đặt trong một class quản lý một SocketChannel hợp lệ.
-// pending là ByteBuffer đã nạp dữ liệu để gửi, ở chế độ đọc.
+// Placed inside a class managing a valid SocketChannel.
+// pending is a ByteBuffer loaded with outbound data, in read mode.
 void onWritable(SelectionKey key, ByteBuffer pending) throws IOException {
     SocketChannel channel = (SocketChannel) key.channel();
     channel.write(pending);
@@ -247,13 +247,13 @@ void onWritable(SelectionKey key, ByteBuffer pending) throws IOException {
 }
 ~~~
 
-Đây là **phương thức minh họa**, chưa có đầy đủ queue, đồng bộ, vòng đời channel hay logic EOF. Dùng chỉ khi đã có cơ chế bảo đảm mọi buffer chờ được gửi hết, và tránh race khi luồng khác vừa thêm dữ liệu. Trong một event loop do một luồng sở hữu, có thể gom việc thêm/xóa interest cùng xử lý queue vào luồng đó để kiểm soát thứ tự.
+This is an **illustrative method**, lacking full queue handling, synchronization, channel lifecycle, or EOF logic. Use it only when mechanisms ensure all pending buffers are drained and races with another thread adding data are avoided. In an event loop owned by one thread, adding/removing interest and queue management can be consolidated onto that thread to control ordering.
 
-## 5. Ví dụ runnable: Pipe + SelectionKey + callback
+## 5. Runnable example: Pipe + SelectionKey + callback
 
-Chương trình sau **không cần mạng**, dùng `Pipe.SourceChannel` (chỉ hỗ trợ `OP_READ`) làm kênh đăng ký và `Pipe.SinkChannel` để gửi hai byte. Nhờ đó ta kiểm thử được cả phép OR, phép AND, callback thật, lỗi bit không hỗ trợ và key bị hủy.
+The following program **needs no network**, using `Pipe.SourceChannel` (which supports only `OP_READ`) as the registered channel and `Pipe.SinkChannel` to send two bytes. This lets us test OR, AND, real callbacks, unsupported-bit errors, and cancelled keys.
 
-Tạo file **InterestOpsOrDemo.java**:
+Create file **InterestOpsOrDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -338,14 +338,14 @@ public class InterestOpsOrDemo {
 }
 ~~~
 
-Chạy trên **JDK 11 hoặc JDK mới hỗ trợ target 11**:
+Run on **JDK 11 or a newer JDK supporting target 11**:
 
 ~~~bash
 javac --release 11 -encoding UTF-8 InterestOpsOrDemo.java
 java InterestOpsOrDemo
 ~~~
 
-Đầu ra chính xác khi thành công:
+Exact output on success:
 
 ~~~text
 PASS OR returns previous set
@@ -356,96 +356,96 @@ PASS cancelled key rejected
 ALL INTEREST OPS TESTS PASSED
 ~~~
 
-Phân tích trình tự:
+Step-by-step analysis:
 
-1. Source channel ở chế độ non-blocking đăng ký với interest set `0`. `interestOpsOr(OP_READ)` trả `0` và bật `OP_READ`.
-2. Gọi OR `OP_READ` lần nữa không thay mask, và trả về mask cũ `OP_READ`.
-3. Cố bật `OP_WRITE` trên `Pipe.SourceChannel` gây `IllegalArgumentException` vì `validOps()` không chứa bit đó.
-4. `interestOpsAnd(~OP_READ)` trả mask cũ `OP_READ`, rồi đưa interest set về `0`.
-5. Bật lại `OP_READ`; sink ghi hai byte ASCII `A`, `B` vào pipe. `Selector.select(action, 1000)` quan sát readiness và chạy callback. Callback đọc hai byte, tắt `OP_READ` cho lần chọn sau.
-6. `key.cancel()` khiến key không còn hợp lệ. Lời gọi `interestOpsOr(OP_READ)` tiếp theo phải ném `CancelledKeyException`.
+1. Non-blocking source channel registers with interest set `0`. `interestOpsOr(OP_READ)` returns `0` and enables `OP_READ`.
+2. Calling OR with `OP_READ` again leaves the mask unchanged and returns the previous mask `OP_READ`.
+3. Attempting to enable `OP_WRITE` on `Pipe.SourceChannel` throws `IllegalArgumentException` because `validOps()` does not contain that bit.
+4. `interestOpsAnd(~OP_READ)` returns the previous mask `OP_READ`, then sets the interest set to `0`.
+5. `OP_READ` is re-enabled; the sink writes two ASCII bytes `A`, `B` into the pipe. `Selector.select(action, 1000)` observes readiness and invokes the callback. The callback reads both bytes and disables `OP_READ` for subsequent selections.
+6. `key.cancel()` invalidates the key. The subsequent `interestOpsOr(OP_READ)` call must throw `CancelledKeyException`.
 
-Trong ví dụ này chỉ một source channel đăng ký `OP_READ`, và bytes được ghi trước khi gọi `select`, nên callback được mong đợi chạy một lần. Điều đó **không** là khẳng định tất cả `select(Consumer)` trên mọi tập kênh đều chỉ gọi callback một lần cho mỗi key. Chương trình dùng `check` ném `AssertionError`, nên các phép thử không bị tắt khi thiếu cờ `-ea`.
+In this example, only one source channel is registered for `OP_READ` and bytes are written before calling `select`, so the callback is expected to run once. That is **not** a claim that `select(Consumer)` across all channel sets invokes the callback only once per key. The program uses `check` throwing `AssertionError`, so assertions are not disabled when `-ea` is omitted.
 
-`AtomicInteger` ở đây giúp ghi nhận kết quả từ lambda bằng đối tượng thay đổi được; chương trình chạy callback trên luồng gọi `select`. Điều đó **không** minh họa việc callback tự động chạy trên một luồng mới: `Selector.select(Consumer)` là phép gọi đồng bộ của luồng đang thực hiện selection.
+`AtomicInteger` here captures results from the lambda in a mutable holder; the program executes the callback on the thread calling `select`. It does **not** imply callbacks run automatically on a new thread: `Selector.select(Consumer)` is a synchronous call on the selecting thread.
 
-## 6. Lỗi phổ biến và cách khắc phục
+## 6. Common mistakes and fixes
 
-| Lỗi | Biểu hiện | Cách xử lý |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Tưởng giá trị trả về của `interestOpsOr` là mask mới. | Logic kiểm tra sai giá trị sau khi bật bit. | Nhớ **return = previous interest set**; dùng `key.interestOps()` để xem mask hiện tại. |
-| Dùng `interestOps(int)` để bật thêm một bit nhưng chỉ truyền `OP_WRITE`. | Vô tình xóa `OP_READ` đã bật. | Dùng `interestOpsOr(OP_WRITE)` khi muốn thêm bit. |
-| Dùng `interestOps(key.interestOps() | bit)` giữa nhiều luồng. | Có thể ghi đè bản cập nhật khác. | Dùng `interestOpsOr`/`interestOpsAnd` cho thao tác bit tương ứng; tổ chức ownership rõ ràng. |
-| Dùng `interestOpsOr(~OP_WRITE)` để «tắt» bit ghi. | Có thể ném `IllegalArgumentException` và không đúng phép toán. | Dùng `interestOpsAnd(~OP_WRITE)`. |
-| Bật `OP_WRITE` trên `Pipe.SourceChannel`. | `IllegalArgumentException`. | Đối chiếu `channel.validOps()`; `SourceChannel` chỉ hỗ trợ đọc. |
-| Nhầm `interestOps()` với `readyOps()`. | Xử lý I/O khi chưa có readiness tương ứng hoặc hiểu sai callback. | Dùng interest để đăng ký nhu cầu; trong callback kiểm `isReadable/isWritable` rồi thực hiện I/O. |
-| Giả định cập nhật interest tác động ngay lượt `select` đang chạy. | Sự kiện mới không xuất hiện trong cùng callback/lượt chọn. | Giá trị mới được xem xét ở **selection operation tiếp theo**. |
-| Từ producer bật interest nhưng không đánh thức selector đang block. | Event loop có thể tiếp tục chờ theo interest cũ. | Khi phù hợp, gọi `selector.wakeup()` sau cập nhật và để event loop tiếp tục chọn. |
-| Để `OP_WRITE` bật khi queue gửi rỗng. | Có thể nhận writable readiness liên tục, tiêu tốn CPU. | Chỉ bật khi có dữ liệu cần gửi; tắt sau khi đã gửi hết và đồng bộ với producer. |
-| Coi phép OR nguyên tử là toàn bộ giao thức thread-safe. | Race với queue, callback hoặc hủy key. | Phân định luồng sở hữu trạng thái, đồng bộ queue và xử lý `CancelledKeyException`. |
-| Gọi lồng `select` từ callback cùng selector. | Hành vi không được đặc tả, có thể deadlock. | Xử lý callback ngắn và để vòng event loop gọi `select` tiếp. |
-| Không xử lý key bị hủy/đóng kênh. | `CancelledKeyException` hoặc lỗi I/O. | Quản lý lifecycle; kiểm `isValid` khi cần và xử lý ngoại lệ/race. |
+| Assuming `interestOpsOr` returns the new mask. | Logic checks the wrong value after enabling a bit. | Remember **return = previous interest set**; call `key.interestOps()` to inspect the current mask. |
+| Using `interestOps(int)` to add a bit by passing only `OP_WRITE`. | Accidentally clears already-enabled `OP_READ`. | Use `interestOpsOr(OP_WRITE)` when adding a bit. |
+| Using `interestOps(key.interestOps() | bit)` across threads. | Can overwrite another thread's update. | Use `interestOpsOr`/`interestOpsAnd` for bit operations; define clear ownership. |
+| Using `interestOpsOr(~OP_WRITE)` to "clear" the write bit. | May throw `IllegalArgumentException` and is the wrong operation. | Use `interestOpsAnd(~OP_WRITE)`. |
+| Enabling `OP_WRITE` on `Pipe.SourceChannel`. | `IllegalArgumentException`. | Check `channel.validOps()`; `SourceChannel` only supports reading. |
+| Confusing `interestOps()` with `readyOps()`. | Performing I/O without matching readiness or misreading callbacks. | Use interest to register demand; inside callbacks check `isReadable/isWritable` before I/O. |
+| Assuming interest updates immediately affect the running `select`. | New event does not appear in the same callback/selection pass. | New value takes effect on **the next selection operation**. |
+| Enabling interest from a producer without waking a blocked selector. | Event loop keeps waiting under old interest. | When needed, call `selector.wakeup()` after updating and let the event loop select again. |
+| Leaving `OP_WRITE` enabled when outbound queue is empty. | Repeated writable readiness events burning CPU. | Enable only when data awaits sending; disable after draining and synchronizing with producer. |
+| Treating atomic OR as a full thread-safe protocol. | Races with queue, callback, or key cancellation. | Define state-owning thread, synchronize queue, and handle `CancelledKeyException`. |
+| Calling nested `select` from callback on same selector. | Unspecified behavior, possible deadlock. | Keep callback short and let the event loop run the next `select`. |
+| Not handling cancelled keys / closed channels. | `CancelledKeyException` or I/O errors. | Manage lifecycle; check `isValid` when needed and handle exceptions/races. |
 
-## 7. Cách kiểm thử trong dự án thật
+## 7. How to test in real projects
 
-Ví dụ ở trên xác nhận **hợp đồng API** bằng một kênh duy nhất. Đối với hệ thống dùng `SocketChannel` và luồng producer, nên bổ sung:
+The example above verifies **the API contract** with a single channel. For systems using `SocketChannel` and producer threads, add tests for:
 
-- **Mask không bị mất:** sau khi bật `OP_WRITE`, những bit interest có trước vẫn còn; sau `interestOpsAnd(~OP_WRITE)`, các bit khác không bị xóa.
-- **Đúng kênh/bit:** thử một bit có trong `validOps` và một bit nằm ngoài `validOps`.
-- **Luồng producer + event loop:** producer đưa buffer vào queue, bật `OP_WRITE`, gọi `wakeup`; event loop chuyển dữ liệu và tắt `OP_WRITE` khi queue thật sự rỗng. Chạy lặp nhiều lần để tìm race, không dùng một lần thành công làm chứng minh mọi lịch trình đồng thời đều đúng.
-- **Ghi một phần:** với `SocketChannel` non-blocking, kiểm cả trường hợp `write(ByteBuffer)` ghi ít bytes hoặc trả 0; không làm mất vị trí buffer và không tắt `OP_WRITE` sớm.
-- **Đóng kết nối đồng thời:** producer có thể đang bật interest khi event loop hủy key; xử lý `CancelledKeyException` và giải phóng buffer theo quy tắc ứng dụng.
-- **Độ tải của event loop:** nếu không có output chờ, `OP_WRITE` không nên tạo vòng lặp CPU bận; đo số callback/selection trong test hoặc metrics thực tế.
+- **No lost mask bits:** after enabling `OP_WRITE`, previously enabled bits remain; after `interestOpsAnd(~OP_WRITE)`, other bits are not cleared.
+- **Channel/bit validity:** test one bit included in `validOps` and one bit outside `validOps`.
+- **Producer + event-loop threads:** producer enqueues buffers, enables `OP_WRITE`, calls `wakeup`; event loop drains data and disables `OP_WRITE` only when queue is truly empty. Run repeatedly to expose races rather than treating a single pass as proof for all thread schedules.
+- **Partial writes:** on non-blocking `SocketChannel`, test cases where `write(ByteBuffer)` writes fewer bytes or returns 0; do not lose buffer position or disable `OP_WRITE` prematurely.
+- **Concurrent connection close:** a producer may enable interest right as the event loop cancels the key; handle `CancelledKeyException` and release buffers per app rules.
+- **Event loop load:** when no output is pending, `OP_WRITE` must not cause a CPU busy loop; measure callback/selection counts in tests or live metrics.
 
-Không nên viết một bài test «chứng minh tuyệt đối tính nguyên tử» chỉ bằng một lượt chạy hai thread: **bảo đảm nguyên tử là hợp đồng Javadoc**; test đa luồng giúp phát hiện lỗi tích hợp giữa queue, wakeup và lifecycle, nhưng không thể mô phỏng hết lịch trình thread.
+Do not write a test claiming to "absolutely prove atomicity" with a single two-thread run: **atomicity is guaranteed by the Javadoc contract**; multi-threaded tests uncover integration bugs across queues, wakeup, and lifecycles, but cannot exhaustively simulate all thread schedules.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**1.** Interest set hiện tại là `OP_READ`. Gọi `key.interestOpsOr(OP_WRITE)` trả gì, mask mới là gì?
+**1.** Current interest set is `OP_READ`. What does `key.interestOpsOr(OP_WRITE)` return, and what is the new mask?
 
-**Đáp án:** Trả về **`OP_READ`**, còn mask mới là **`OP_READ | OP_WRITE`**, giả định channel hỗ trợ cả hai bit và key hợp lệ.
+**Answer:** Returns **`OP_READ`**, and the new mask is **`OP_READ | OP_WRITE`**, assuming the channel supports both bits and the key is valid.
 
-**2.** Khi buffer outbound đã gửi hết, tại sao phải dùng `interestOpsAnd(~OP_WRITE)`?
+**2.** Once outbound buffers are flushed, why use `interestOpsAnd(~OP_WRITE)`?
 
-**Đáp án:** Để bỏ riêng interest ghi, tránh xử lý writable event liên tục trong khi vẫn giữ các interest khác như `OP_READ`.
+**Answer:** To clear only write interest, avoiding continuous writable events while preserving other interests such as `OP_READ`.
 
-**3.** Có thể tin rằng `interestOpsOr(OP_WRITE)` từ một luồng khác sẽ lập tức đánh thức `Selector.select()` không?
+**3.** Can you rely on `interestOpsOr(OP_WRITE)` from another thread immediately waking `Selector.select()`?
 
-**Đáp án:** Không. Thay interest không tự cam kết đánh thức một selection đang chặn; khi cần prompt event loop, dùng `selector.wakeup()` và thiết kế vòng lặp xem xét interest mới.
+**Answer:** No. Changing interest does not promise to wake a blocked selection; to prompt the event loop, call `selector.wakeup()` and let the loop inspect the updated interest.
 
-**4.** Nếu callback gọi `key.interestOpsAnd(~OP_READ)`, `key.isReadable()` của callback đang chạy có lập tức thành `false` không?
+**4.** If a callback calls `key.interestOpsAnd(~OP_READ)`, does `key.isReadable()` inside the currently running callback immediately become `false`?
 
-**Đáp án:** Không được suy luận như vậy. `isReadable()` dựa trên **ready set của selection**, còn `interestOpsAnd` sửa **interest set dành cho các lượt chọn sau**.
+**Answer:** Do not infer that. `isReadable()` reads **the selection's ready set**, while `interestOpsAnd` updates **the interest set for future selection passes**.
 
-**5.** `Pipe.SourceChannel` có thể `interestOpsOr(OP_WRITE)` không?
+**5.** Can `Pipe.SourceChannel` call `interestOpsOr(OP_WRITE)`?
 
-**Đáp án:** Không; bit không hợp lệ với source channel và phương thức ném `IllegalArgumentException`.
+**Answer:** No; that bit is invalid for a source channel and the method throws `IllegalArgumentException`.
 
-**6.** `interestOpsOr` được bảo đảm nguyên tử với những lời gọi nào?
+**6.** Which calls is `interestOpsOr` guaranteed to be atomic with respect to?
 
-**Đáp án:** Các lời gọi `interestOpsOr` hoặc `interestOpsAnd` đồng thời trên **cùng key**. Không nên suy rộng bảo đảm sang mọi đoạn code read-modify-write hay trạng thái queue bên ngoài.
+**Answer:** Concurrent `interestOpsOr` or `interestOpsAnd` calls on **the same key**. Do not extrapolate this guarantee to arbitrary read-modify-write code or external queue state.
 
-**7.** Nếu key bị hủy giữa lúc producer kiểm `isValid()` và gọi `interestOpsOr(...)` thì sao?
+**7.** What happens if a key is cancelled between the producer checking `isValid()` and calling `interestOpsOr(...)`?
 
-**Đáp án:** Đây là race bình thường cần tính đến. Dù đã kiểm `isValid()` trước, lời gọi cập nhật vẫn có thể ném `CancelledKeyException`; ứng dụng phải xử lý theo lifecycle của connection.
+**Answer:** This is a normal race to account for. Even after checking `isValid()`, the update call can still throw `CancelledKeyException`; the application must handle it per connection lifecycle.
 
-## 8. Checklist hoàn thành
+## 8. Completion checklist
 
-- [ ] Giải thích được ý nghĩa **interest set**, **ready set** và `validOps()`.
-- [ ] Dùng `interestOpsOr(bits)` để **bật thêm** bit và nhớ **giá trị trả về là mask cũ**.
-- [ ] Dùng `interestOpsAnd(~bits)` để **tắt** bit mà giữ các bit khác.
-- [ ] Biết khi nào sử dụng `selector.wakeup()` sau cập nhật từ luồng khác.
-- [ ] Biết cập nhật interest trong callback **chỉ tác động đến selection operation sau**.
-- [ ] Không gọi reentrant selection trên cùng selector trong callback.
-- [ ] Tạo key hợp lệ bằng `configureBlocking(false)` và `register` trước khi sửa interest.
-- [ ] Chạy được `InterestOpsOrDemo.java` với `javac --release 11`, PASS tất cả các case OR/AND/callback/invalid/cancelled.
-- [ ] Xác định chiến lược đồng bộ queue và xử lý partial write khi dùng `OP_WRITE` trong sản phẩm.
+- [ ] Can explain **interest set**, **ready set**, and `validOps()`.
+- [ ] Uses `interestOpsOr(bits)` to **enable** bits and remembers **the return value is the previous mask**.
+- [ ] Uses `interestOpsAnd(~bits)` to **disable** bits while preserving others.
+- [ ] Knows when to call `selector.wakeup()` after updates from another thread.
+- [ ] Knows interest updates inside callbacks **only affect subsequent selection operations**.
+- [ ] Never calls reentrant selection on the same selector inside a callback.
+- [ ] Creates valid keys using `configureBlocking(false)` and `register` before modifying interest.
+- [ ] Successfully runs `InterestOpsOrDemo.java` with `javac --release 11`, passing all OR/AND/callback/invalid/cancelled cases.
+- [ ] Defines queue synchronization and partial-write handling strategies when using `OP_WRITE` in production.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 11 — SelectionKey: interestOpsOr, interestOpsAnd, interestOps và readyOps](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/SelectionKey.html)
-- [Java SE 11 — Selector: select(Consumer), callback, đồng thời và wakeup](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Selector.html)
-- [Java SE 11 — SelectableChannel: register và validOps](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/SelectableChannel.html)
-- [Java SE 11 — Pipe: SourceChannel và SinkChannel](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Pipe.html)
+- [Java SE 11 — SelectionKey: interestOpsOr, interestOpsAnd, interestOps, and readyOps](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/SelectionKey.html)
+- [Java SE 11 — Selector: select(Consumer), callbacks, concurrency, and wakeup](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Selector.html)
+- [Java SE 11 — SelectableChannel: register and validOps](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/SelectableChannel.html)
+- [Java SE 11 — Pipe: SourceChannel and SinkChannel](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Pipe.html)
 - [Java SE 11 — SocketChannel: non-blocking read/write](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/SocketChannel.html)
-- [Java SE 26 — SelectionKey (đối chiếu API tiếp tục được hỗ trợ ở JDK mới)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SelectionKey.html)
+- [Java SE 26 — SelectionKey (reference for API remaining supported in newer JDKs)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SelectionKey.html)

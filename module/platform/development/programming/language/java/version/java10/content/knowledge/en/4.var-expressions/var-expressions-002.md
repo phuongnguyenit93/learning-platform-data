@@ -1,10 +1,10 @@
-# Ảnh hưởng của hậu tố L, F, D và phép ép kiểu khi dùng `var` (Java 10+)
+# Impact of L, F, D Suffixes and Casts When Using `var` (Java 10+)
 
-## 1. Vì sao hậu tố literal và ép kiểu lại quan trọng với `var`?
+## 1. Why Do Literal Suffixes and Casts Matter with `var`?
 
-Từ Java 10, `var` cho phép **suy luận kiểu biến cục bộ** từ **kiểu tĩnh của biểu thức khởi tạo**. Trình biên dịch xác định kiểu **ngay lúc biên dịch**; nó không suy luận lại dựa trên lệnh gán tiếp theo và không khiến Java trở thành ngôn ngữ kiểu động.
+Since Java 10, `var` enables **local-variable type inference** from the **static type of the initializer expression**. The compiler determines the type **at compile time**; it does not re-infer based on subsequent assignments and does not turn Java into a dynamically typed language.
 
-Ví dụ:
+For example:
 
 ```java
 var a = 10;      // int
@@ -13,9 +13,9 @@ var c = 10F;     // float
 var d = 10D;     // double
 ```
 
-Cả bốn biến đều khởi tạo bằng số có cùng giá trị toán học là 10, nhưng **kiểu tĩnh khác nhau**. Hậu tố viết ngay sau literal tham gia xác định kiểu của **chính literal**, và `var` nhận kiểu của biểu thức khởi tạo đó.
+All four variables are initialized with a number having the same mathematical value 10, yet their **static types differ**. A suffix placed directly after a literal participates in determining the type of **the literal itself**, and `var` receives the type of that initializer expression.
 
-Cũng tương tự, **phép ép kiểu tường minh (*cast*)** có thể thay đổi kiểu của biểu thức trước khi `var` suy luận:
+Similarly, an **explicit *cast*** can change the expression's type before `var` performs inference:
 
 ```java
 var x = 10;          // int
@@ -23,236 +23,236 @@ var y = (long) 10;   // long
 var z = (byte) 10;   // byte
 ```
 
-Mục tiêu của bài là phân biệt chính xác **kiểu literal**, **kiểu của biểu thức sau phép toán/ép kiểu**, **kiểu biến do `var` suy luận**, và **giá trị kết quả**. Bốn khái niệm này liên quan nhưng không phải lúc nào cũng giống nhau.
+The goal of this lesson is to accurately distinguish **literal type**, **expression type after operations/casts**, **variable type inferred by `var`**, and **resulting value**. These four concepts are related, though not always identical.
 
-## 2. Quy tắc của hậu tố `L`, `F`, `D`
+## 2. Rules for `L`, `F`, and `D` Suffixes
 
-### 2.1. `L` hoặc `l`: literal số nguyên kiểu `long`
+### 2.1. `L` or `l`: `long` Integer Literal
 
 ```java
 var count = 100;       // int
 var largeCount = 100L; // long
-var alsoLong = 100l;   // long, nhưng không nên viết l thường
+var alsoLong = 100l;   // long, but lowercase l is discouraged
 ```
 
-- Literal số nguyên thập phân **không có hậu tố** thông thường mang kiểu `int`; nếu giá trị nằm ngoài phạm vi `int` thì thường phải dùng `L` để tạo literal kiểu `long`.
-- Hậu tố `L` cũng áp dụng cho literal số nguyên ở hệ 16 (`0xFFL`), hệ 2 (`0b1010L`) hoặc hệ 8 (`077L`).
-- **Nên dùng chữ `L` viết hoa** vì chữ `l` thường dễ nhầm với chữ số `1`.
-- `L` biểu diễn kiểu `long`, **không có nghĩa** phép toán sau đó tự tránh tràn số. `long` cũng có giới hạn giá trị.
+- Decimal integer literals **without a suffix** normally have type `int`; if the value is outside the `int` range, `L` is typically required to create a `long` literal.
+- The `L` suffix also applies to integer literals in hexadecimal (`0xFFL`), binary (`0b1010L`), or octal (`077L`).
+- **Use uppercase `L`** because lowercase `l` is easily confused with the digit `1`.
+- `L` denotes type `long`; it **does not mean** subsequent operations automatically avoid overflow. `long` also has value limits.
 
-Ví dụ số nguyên lớn:
+Large integer example:
 
 ```java
-// var big = 3_000_000_000; // Sai: literal thập phân không hậu tố vượt phạm vi int
-var big = 3_000_000_000L;   // long, hợp lệ
+// var big = 3_000_000_000; // Error: unsuffixed decimal literal exceeds int range
+var big = 3_000_000_000L;   // long, valid
 ```
 
-Dấu gạch dưới trong literal chỉ giúp dễ đọc; nó không tự làm literal trở thành `long`.
+Underscores in a literal only aid readability; they do not automatically make a literal `long`.
 
-### 2.2. `F` hoặc `f`: literal dấu phẩy động kiểu `float`
+### 2.2. `F` or `f`: `float` Floating-Point Literal
 
 ```java
-var rate = 1.5;    // double, vì không có F
+var rate = 1.5;    // double, since there is no F
 var rateF = 1.5F;  // float
 var ratef = 1.5f;  // float
-var scientific = 1e3F; // float, giá trị 1000.0
+var scientific = 1e3F; // float, value 1000.0
 ```
 
-- Literal dấu phẩy động không có hậu tố có kiểu **`double`** (ví dụ `0.5`, `1.5`, `1e3`).
-- Thêm `F` hoặc `f` biến nó thành literal **`float`**; `var` theo đó suy ra `float` nếu biểu thức chỉ gồm literal đó.
-- `float` dùng độ chính xác thấp hơn `double`, nên không phải mọi số thập phân đều có biểu diễn nhị phân chính xác. **Không coi hậu tố `F` là phép làm tròn theo số chữ số thập phân**; nó chọn định dạng số dấu phẩy động.
-- Nếu một phép toán cần độ chính xác của `double`, hãy chọn `double`; `F` chỉ hợp lý khi muốn `float` một cách có chủ đích (ví dụ API dùng `float` hoặc yêu cầu bộ nhớ/định dạng dữ liệu cụ thể).
+- Floating-point literals without a suffix have type **`double`** (e.g., `0.5`, `1.5`, `1e3`).
+- Adding `F` or `f` makes it a **`float`** literal; `var` accordingly infers `float` if the expression consists solely of that literal.
+- `float` uses lower precision than `double`, so not every decimal number has an exact binary representation. **Do not treat the `F` suffix as rounding to a number of decimal places**; it selects a floating-point format.
+- If a computation requires `double` precision, choose `double`; `F` only makes sense when `float` is intentionally desired (for instance, an API using `float` or specific memory/data format requirements).
 
-### 2.3. `D` hoặc `d`: literal dấu phẩy động kiểu `double`
+### 2.3. `D` or `d`: `double` Floating-Point Literal
 
 ```java
 var a = 2.5;     // double
 var b = 2.5D;    // double
 var c = 2.5d;    // double
-var d = 2D;      // double; không bắt buộc có dấu chấm
+var d = 2D;      // double; decimal point is not required
 ```
 
-`D` không bắt buộc khi literal dấu phẩy động đã có kiểu mặc định `double`, nhưng có thể hữu ích để **nhấn mạnh chủ ý** hoặc phân biệt với literal nguyên `2`. `2D` là `double`, còn `2L` là `long` và `2` là `int`.
+`D` is optional when a floating-point literal already defaults to `double`, but it can help **emphasize intent** or distinguish from the integer literal `2`. `2D` is `double`, whereas `2L` is `long` and `2` is `int`.
 
-**Không thể gắn `L` vào một literal có phần thập phân**: `1.5L` không hợp lệ. Hãy dùng `1.5F` hoặc `1.5D` tùy kiểu dấu phẩy động cần dùng.
+**You cannot attach `L` to a literal with a fractional part**: `1.5L` is invalid. Use `1.5F` or `1.5D` depending on the floating-point type needed.
 
-### 2.4. Bảng tổng hợp
+### 2.4. Summary Table
 
-| Khởi tạo | Kiểu `var` suy ra | Lý do |
+| Initialization | Type inferred by `var` | Reason |
 | --- | --- | --- |
-| `var x = 42;` | `int` | Literal nguyên mặc định |
-| `var x = 42L;` | `long` | Hậu tố `L` |
-| `var x = 42F;` | `float` | Hậu tố `F` |
-| `var x = 42D;` | `double` | Hậu tố `D` |
-| `var x = 0.25;` | `double` | Literal dấu phẩy động mặc định |
-| `var x = 0.25F;` | `float` | Literal dấu phẩy động có `F` |
-| `var x = 1e2;` | `double` | Dạng lũy thừa không hậu tố |
-| `var x = 0b1010L;` | `long` | Literal nhị phân có `L` |
+| `var x = 42;` | `int` | Default integer literal |
+| `var x = 42L;` | `long` | `L` suffix |
+| `var x = 42F;` | `float` | `F` suffix |
+| `var x = 42D;` | `double` | `D` suffix |
+| `var x = 0.25;` | `double` | Default floating-point literal |
+| `var x = 0.25F;` | `float` | Floating-point literal with `F` |
+| `var x = 1e2;` | `double` | Exponent form without suffix |
+| `var x = 0b1010L;` | `long` | Binary literal with `L` |
 
-Các dòng trong bảng là **khai báo độc lập** để giải thích kiểu; không đặt nhiều biến cùng tên `x` vào một khối mã duy nhất.
+Each row in the table is an **independent declaration** to illustrate types; do not place multiple variables named `x` in the same code block.
 
-## 3. Phép ép kiểu thay đổi kiểu mà `var` nhìn thấy
+## 3. Casts Change the Type That `var` Sees
 
-Cú pháp ép kiểu tường minh là `(TenKieu) bieuThuc`. Trong khai báo `var`, trình biên dịch xem **kiểu của toàn biểu thức sau phép ép**, không chỉ kiểu của literal ban đầu.
+Explicit cast syntax is `(TypeName) expression`. In a `var` declaration, the compiler inspects **the type of the entire expression after the cast**, not just the type of the original literal.
 
 ```java
 var a = (long) 7;       // long
 var b = (float) 7;      // float
 var c = (double) 7;     // double
-var d = (int) 7.9;      // int, giá trị 7
+var d = (int) 7.9;      // int, value 7
 var e = (short) 100;    // short
 var f = (byte) 100;     // byte
 ```
 
-Đối với biến `d`, phép chuyển từ `double` sang `int` là **narrowing primitive conversion**: với giá trị hữu hạn, trong phạm vi bình thường như `7.9`, phần lẻ bị bỏ **về phía 0**. Vì vậy `(int) 7.9` cho `7` và `(int) (-7.9)` cho `-7`, không phải làm tròn tới số nguyên gần nhất.
+For variable `d`, converting `double` to `int` is a **narrowing primitive conversion**: for finite values within normal range such as `7.9`, the fractional part is truncated **toward zero**. Thus `(int) 7.9` gives `7` and `(int) (-7.9)` gives `-7`, rather than rounding to the nearest integer.
 
-Ép kiểu thu hẹp còn có thể **mất dữ liệu hoặc đổi giá trị**:
-
-```java
-var small = (byte) 130; // byte, giá trị -126
-```
-
-Vì `byte` có miền giá trị từ `-128` đến `127`, chuyển `130` từ `int` sang `byte` chỉ giữ 8 bit thấp nên kết quả là `-126`. `var` chỉ suy ra kiểu `byte`, **không ngăn mất dữ liệu do ép kiểu**. Với dữ liệu đầu vào không được kiểm soát, cần kiểm tra phạm vi trước khi ép.
-
-Nếu cần chuyển đổi nguyên chính xác và phải phát hiện tràn khi thu hẹp từ `long` sang `int`, có thể dùng API hiện hành `Math.toIntExact(long)`; phương thức này ném `ArithmeticException` khi giá trị vượt phạm vi `int`. Đây là lựa chọn an toàn hơn việc ép kiểu âm thầm cắt bớt bit trong những trường hợp đòi hỏi bảo toàn giá trị.
-
-### Suy luận từ `(float)` khác với hậu tố `F` thế nào?
+Narrowing casts can also **lose data or change the value**:
 
 ```java
-var f1 = 2.5F;        // float: literal được khai báo trực tiếp là float
-var f2 = (float) 2.5; // float: literal là double, rồi ép thành float
+var small = (byte) 130; // byte, value -126
 ```
 
-Cả hai biến đều có kiểu `float`. Tuy nhiên, với giá trị khó biểu diễn chính xác, hai cách có thể liên quan đến việc chuyển đổi/làm tròn số. Khi viết hằng số `float` thông thường, `2.5F` rõ ràng và ngắn hơn; khi chuyển giá trị đang có kiểu `double` sang `float`, dùng phép ép kiểu và hiểu rủi ro mất độ chính xác.
+Since `byte` has a range from `-128` to `127`, converting `130` from `int` to `byte` keeps only the low 8 bits, resulting in `-126`. `var` only infers type `byte`; it **does not prevent data loss from casting**. For untrusted input data, check the range before casting.
 
-## 4. `var` suy ra kiểu của **toàn biểu thức**, không phải literal đầu tiên
+If you need an exact integer conversion and must detect overflow when narrowing from `long` to `int`, you can use the standard API `Math.toIntExact(long)`, which throws `ArithmeticException` when the value exceeds the `int` range. This is a safer option than silently truncating bits via casting when preserving the value is required.
 
-Nếu vế phải chứa phép toán, thứ quyết định kiểu của `var` là **kiểu kết quả của biểu thức** sau các quy tắc *numeric promotion* (nâng kiểu số), không chỉ hậu tố của một toán hạng.
+### How Does Inference from `(float)` Differ from the `F` Suffix?
 
-### 4.1. Nâng kiểu số trong phép toán nhị phân
+```java
+var f1 = 2.5F;        // float: literal declared directly as float
+var f2 = (float) 2.5; // float: literal is double, then cast to float
+```
 
-Với những phép toán số học nhị phân thông dụng như `+`, `-`, `*`, `/`, Java thực hiện nâng kiểu số theo thứ tự ưu tiên về cơ bản:
+Both variables have type `float`. However, for values that are difficult to represent accurately, the two forms can involve different conversion/rounding steps. When writing ordinary `float` constants, `2.5F` is clearer and shorter; when converting a value that already has type `double` to `float`, use a cast and be aware of precision-loss risks.
 
-1. Có toán hạng `double` → kết quả là `double`.
-2. Nếu không có `double` nhưng có `float` → kết quả là `float`.
-3. Nếu không có hai kiểu trên nhưng có `long` → kết quả là `long`.
-4. Nếu không, các toán hạng nguyên nhỏ như `byte`, `short`, `char` được nâng lên `int` → kết quả là `int`.
+## 4. `var` Infers the Type of the **Entire Expression**, Not the First Literal
 
-Ví dụ:
+If the right-hand side contains an operation, what determines the type of `var` is **the result type of the expression** after *numeric promotion* rules, not merely one operand's suffix.
 
-| Biểu thức khởi tạo | Kiểu được suy ra | Điểm cần chú ý |
+### 4.1. Numeric Promotion in Binary Operations
+
+For common binary arithmetic operators such as `+`, `-`, `*`, and `/`, Java performs numeric promotion essentially in this order of precedence:
+
+1. If an operand is `double` → the result is `double`.
+2. Else if an operand is `float` → the result is `float`.
+3. Else if an operand is `long` → the result is `long`.
+4. Otherwise, small integer operands such as `byte`, `short`, and `char` are promoted to `int` → the result is `int`.
+
+Examples:
+
+| Initializer expression | Inferred type | Key point to note |
 | --- | --- | --- |
-| `var sum = 1 + 2L;` | `long` | `int + long` cho `long` |
-| `var sum = 1L + 2F;` | `float` | Có `float` nên `long` được chuyển khi tính; có thể mất độ chính xác |
-| `var sum = 1F + 2D;` | `double` | Có `double` |
-| `var sum = (byte) 1 + (byte) 2;` | `int` | Hai `byte` đều được nâng lên `int` trước phép `+` |
-| `var sum = 2L + 3;` | `long` | Toán hạng `int` được chuyển thành `long` |
+| `var sum = 1 + 2L;` | `long` | `int + long` yields `long` |
+| `var sum = 1L + 2F;` | `float` | `float` is present so `long` is converted during evaluation; precision loss may occur |
+| `var sum = 1F + 2D;` | `double` | `double` is present |
+| `var sum = (byte) 1 + (byte) 2;` | `int` | Both `byte` operands are promoted to `int` before `+` |
+| `var sum = 2L + 3;` | `long` | `int` operand is converted to `long` |
 
-Đây là lý do **`var sum = (byte) 1 + (byte) 2` không tạo biến `byte`**, mặc dù cả hai toán hạng đều đã được ép thành `byte`. Nếu cần biến `byte`, phải ép **toàn bộ kết quả**:
-
-```java
-var result = (byte) ((byte) 1 + (byte) 2); // byte, giá trị 3
-```
-
-Chỉ dùng phép ép như vậy khi đã chắc chắn kết quả nằm trong miền của kiểu đích hoặc chấp nhận hành vi thu hẹp.
-
-### 4.2. Hậu tố và phép chia nguyên: hai tình huống khác nhau
+This is why **`var sum = (byte) 1 + (byte) 2` does not create a `byte` variable**, even though both operands were cast to `byte`. If you need a `byte` variable, you must cast **the entire result**:
 
 ```java
-var a = 7 / 2;          // int, giá trị 3
-var b = 7F / 2;         // float, giá trị 3.5
-var c = 7D / 2;         // double, giá trị 3.5
-var d = (double) 7 / 2; // double, giá trị 3.5
-var e = (double) (7 / 2); // double, giá trị 3.0
+var result = (byte) ((byte) 1 + (byte) 2); // byte, value 3
 ```
 
-Giải thích:
+Only use such a cast when you are certain the result fits within the target type's range or when narrowing behavior is acceptable.
 
-- `7 / 2` chia hai số nguyên, nên dùng **chia số nguyên**, loại phần dư và cho `int 3`.
-- `7F / 2`: có toán hạng `float`, nên phép chia dấu phẩy động cho `float 3.5`.
-- `7D / 2`: có toán hạng `double`, nên cho `double 3.5`.
-- `(double) 7 / 2`: ép toán hạng trái trước khi chia, nên nhận `double 3.5`.
-- `(double) (7 / 2)`: **chia số nguyên xong** mới ép `int 3` thành `double 3.0`. Phép ép không thể khôi phục phần lẻ đã mất.
+### 4.2. Suffixes and Integer Division: Two Distinct Cases
 
-Vì vậy, nếu cần kết quả chia thập phân, phải đảm bảo **ít nhất một toán hạng là `float` hoặc `double` trước khi phép chia diễn ra**.
+```java
+var a = 7 / 2;          // int, value 3
+var b = 7F / 2;         // float, value 3.5
+var c = 7D / 2;         // double, value 3.5
+var d = (double) 7 / 2; // double, value 3.5
+var e = (double) (7 / 2); // double, value 3.0
+```
 
-### 4.3. Kiểu `var` cố định sau khi suy luận
+Explanation:
+
+- `7 / 2` divides two integers, so it uses **integer division**, discarding the remainder and giving `int 3`.
+- `7F / 2`: has a `float` operand, so floating-point division yields `float 3.5`.
+- `7D / 2`: has a `double` operand, yielding `double 3.5`.
+- `(double) 7 / 2`: casts the left operand before dividing, yielding `double 3.5`.
+- `(double) (7 / 2)`: **performs integer division first**, then casts `int 3` to `double 3.0`. Casting cannot recover the lost fractional part.
+
+Therefore, if you need a decimal division result, ensure **at least one operand is `float` or `double` before division occurs**.
+
+### 4.3. The Type of `var` Is Fixed Once Inferred
 
 ```java
 var size = 1;    // int
-// size = 2L;    // Lỗi biên dịch: long không gán ngầm vào int
+// size = 2L;    // Compile error: long cannot be implicitly assigned to int
 
 var total = 1L;  // long
-total = 2;       // Hợp lệ: chuyển int -> long
+total = 2;       // Valid: int -> long conversion
 
 var ratio = 1F;  // float
-// ratio = 2D;   // Lỗi: double không gán ngầm vào float
+// ratio = 2D;   // Error: double cannot be implicitly assigned to float
 
 var precise = 1D; // double
-precise = 2F;     // Hợp lệ: chuyển float -> double
+precise = 2F;     // Valid: float -> double conversion
 ```
 
-Chú ý: Java có một số quy tắc riêng cho **hằng số nguyên tại thời gian biên dịch** khi gán vào `byte`/`short`/`char` nếu giá trị nằm trong phạm vi. Điều đó **không thay đổi kiểu `var` đã suy ra**. Ví dụ `var b = (byte) 10;` vẫn là `byte` kể cả khi `b = 11;` hợp lệ vì `11` là hằng số `int` vừa phạm vi.
+Note: Java has special rules for **compile-time integer constants** when assigning to `byte`/`short`/`char` if the value is within range. That **does not change the already-inferred type of `var`**. For example, `var b = (byte) 10;` remains `byte` even though `b = 11;` is valid because `11` is an `int` constant within range.
 
-## 5. Quy tắc đặt hậu tố và những lỗi thường gặp
+## 5. Suffix Rules and Common Mistakes
 
-### 5.1. Nhầm kiểu `int` với `long`
+### 5.1. Confusing `int` with `long`
 
 ```java
-// var millis = 3_000_000_000; // Không hợp lệ như literal int thập phân
+// var millis = 3_000_000_000; // Invalid as a decimal int literal
 var millis = 3_000_000_000L;   // long
 ```
 
-Ngay cả khi số còn trong phạm vi `int`, bạn vẫn cần `L` nếu kiểu **mong muốn** là `long`:
+Even when the number fits within `int` range, you still need `L` if the **intended** type is `long`:
 
 ```java
 var attempts = 3;   // int
 var capacity = 3L;  // long
 ```
 
-### 5.2. Nhầm mặc định `double` với `float`
+### 5.2. Confusing Default `double` with `float`
 
 ```java
 var speed = 1.25;     // double
 var speedF = 1.25F;   // float
 ```
 
-Không có cơ chế nào để `var speed = 1.25;` tự hiểu rằng bạn muốn `float` theo tên biến hoặc các nơi sử dụng sau đó.
+There is no mechanism for `var speed = 1.25;` to deduce that you want `float` from the variable name or later usages.
 
-### 5.3. Dùng `L` cho số thập phân hoặc thiếu hậu tố khi phải có `float`
+### 5.3. Using `L` on Decimals or Omitting Suffixes When `float` Is Required
 
 ```java
-// var wrong = 1.5L;        // Sai: hậu tố L không dùng cho literal có dấu chấm
+// var wrong = 1.5L;        // Error: L suffix cannot be used on a literal with a decimal point
 var goodFloat = 1.5F;       // float
 var goodDouble = 1.5D;     // double
 ```
 
-Nếu cần biểu diễn số nguyên lớn, dùng literal nguyên có `L`, ví dụ `1_500_000_000L`.
+If you need to represent a large integer, use an integer literal with `L`, such as `1_500_000_000L`.
 
-### 5.4. Tưởng ép kiểu ở cuối sẽ sửa được phép tính ở trước
+### 5.4. Assuming Casting at the End Fixes Earlier Arithmetic
 
 ```java
 var wrongAverage = (double) (5 / 2); // 2.0
 var correctAverage = (double) 5 / 2; // 2.5
 ```
 
-Thứ tự thực hiện của các phép toán là yếu tố quan trọng. Phép ép kiểu sau phép chia nguyên chỉ thay đổi **kiểu biểu diễn của kết quả đã bị cắt phần lẻ**.
+Order of operations matters. Casting after integer division only changes **the representation type of the already-truncated result**.
 
-### 5.5. Nhầm phép ép kiểu với tính an toàn của dữ liệu
+### 5.5. Confusing Casting with Data Safety
 
 ```java
 var value = (byte) 130; // byte, -126
 ```
 
-Chương trình biên dịch được nhưng giá trị đã đổi. Không nên ép kiểu chỉ để khiến phép gán biên dịch, đặc biệt với giá trị nhận từ người dùng, dữ liệu ngoài hệ thống hoặc phép tính có thể vượt phạm vi kiểu đích.
+The program compiles, yet the value has changed. Do not cast merely to make an assignment compile, especially with user input, external system data, or calculations that might exceed the target type's range.
 
-### 5.6. Dùng `F` khi không cần độ chính xác `float`
+### 5.6. Using `F` When `float` Precision Is Unsuitable
 
-`float` có độ chính xác hữu hạn thấp hơn `double`; nhiều giá trị như `0.1F` không biểu diễn chính xác dưới dạng nhị phân. Với tính toán tiền tệ cần chính xác theo thập phân, **không nên mặc định dùng `float` hoặc `double`**; thường cần `BigDecimal` với quy tắc làm tròn được xác định rõ. Đối với literal thập phân truyền vào `BigDecimal`, ưu tiên **chuỗi** như `new BigDecimal("0.10")` thay vì dựng từ `double` nếu muốn giữ chính xác giá trị thập phân. Đây là lưu ý khi chọn kiểu số cho bài toán; không phải một quy tắc riêng của `var`.
+`float` has lower finite precision than `double`; many values like `0.1F` are not represented exactly in binary. For monetary calculations requiring decimal exactness, **do not default to `float` or `double`**; `BigDecimal` with explicitly defined rounding rules is typically needed. For decimal literals passed to `BigDecimal`, prefer **strings** such as `new BigDecimal("0.10")` over constructing from `double` if you want to preserve the exact decimal value. This is a consideration for choosing numeric types in a problem, not a rule specific to `var`.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh và kết quả chính xác
+## 6. Complete Java 17+ Example and Exact Output
 
-Lưu mã dưới đây vào file **`VarNumberDemo.java`**:
+Save the code below in a file named **`VarNumberDemo.java`**:
 
 ```java
 public class VarNumberDemo {
@@ -286,14 +286,14 @@ public class VarNumberDemo {
 }
 ```
 
-Chạy trên JDK 17 trở lên:
+Run on JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 VarNumberDemo.java
 java VarNumberDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 amount=10
@@ -309,29 +309,29 @@ intPromoted=120
 mixed=5
 ```
 
-Đọc từng nhóm kết quả:
+Reading each group of results:
 
-1. `amount` được suy ra `long` nhờ `L`; `factor` là `float` nhờ `F`; `precise` và `implicitDouble` đều là `double`.
-2. `noSuffix` là phép chia nguyên: `7 / 2` cho `3`. Các biến `floatResult` và `castBefore` chia kiểu dấu phẩy động nên cho `3.5`, còn `castAfter` ép sau phép chia nên cho `3.0`.
-3. `narrowed` có kiểu `byte` với giá trị `-126` vì thu hẹp `130`; `intPromoted` có kiểu `int` do quy tắc nâng kiểu số học với `byte + byte`.
-4. `mixed` là `long` vì `int + long` cho `long`.
+1. `amount` is inferred as `long` thanks to `L`; `factor` is `float` thanks to `F`; `precise` and `implicitDouble` are both `double`.
+2. `noSuffix` is integer division: `7 / 2` gives `3`. `floatResult` and `castBefore` perform floating-point division and give `3.5`, while `castAfter` casts after division and gives `3.0`.
+3. `narrowed` has type `byte` with value `-126` due to narrowing `130`; `intPromoted` has type `int` due to numeric promotion rules for `byte + byte`.
+4. `mixed` is `long` because `int + long` yields `long`.
 
-Đoạn này dùng cú pháp Java ổn định từ Java 10 trở đi và API chuẩn, không cần tính năng preview.
+This snippet uses stable Java syntax from Java 10 onward and standard APIs, requiring no preview features.
 
-## 7. Hướng dẫn chọn cách viết dễ hiểu
+## 7. Guidelines for Writing Clear Code
 
-- **Muốn `int`:** dùng literal nguyên bình thường như `var count = 0;`.
-- **Muốn `long`:** dùng hậu tố rõ ràng `L`, ví dụ `var timeoutMillis = 5_000L;`; tránh `l` thường.
-- **Muốn `float`:** dùng `F` khi API/bài toán thật sự cần `float`, ví dụ `var gain = 0.5F;`.
-- **Muốn `double`:** literal thập phân không hậu tố đã cho `double`; `D` giúp nhấn mạnh, ví dụ `var ratio = 0.5D;`.
-- **Muốn ép sang kiểu khác:** đặt phép ép đúng chỗ trong biểu thức, chẳng hạn `var average = (double) total / count;`, đồng thời kiểm tra rủi ro mất giá trị.
-- **Khi kiểu và ý định dễ bị hiểu nhầm:** có thể dùng khai báo tường minh `long timeout = 5_000;` hoặc `double ratio = 0.5;`. `var` là lựa chọn về cách diễn đạt, không phải bắt buộc.
+- **Want `int`:** use a normal integer literal such as `var count = 0;`.
+- **Want `long`:** use an explicit `L` suffix, e.g., `var timeoutMillis = 5_000L;`; avoid lowercase `l`.
+- **Want `float`:** use `F` when the API/problem genuinely requires `float`, e.g., `var gain = 0.5F;`.
+- **Want `double`:** an unsuffixed decimal literal already yields `double`; `D` helps emphasize intent, e.g., `var ratio = 0.5D;`.
+- **Want to cast to another type:** place the cast in the right spot in the expression, such as `var average = (double) total / count;`, while checking for value-loss risks.
+- **When type and intent could be misunderstood:** you can use an explicit declaration like `long timeout = 5_000;` or `double ratio = 0.5;`. `var` is a stylistic choice, not mandatory.
 
-Cần nhớ rằng **hậu tố chọn kiểu literal**, **toán tử có thể nâng kiểu biểu thức**, **cast đổi kiểu của biểu thức tại vị trí đặt cast**, còn **`var` lấy kiểu cuối cùng của biểu thức khởi tạo**. Hiểu đúng trình tự đó giúp tránh lỗi kiểu dữ liệu và sai lệch giá trị.
+Remember that **suffixes select the literal type**, **operators can promote the expression type**, **casts change the expression type at the cast site**, and **`var` takes the final type of the initializer expression**. Understanding this exact sequence helps prevent data-type bugs and value discrepancies.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercises
 
-**Câu 1.** Kiểu của các biến sau là gì?
+**Question 1.** What are the types of the following variables?
 
 ```java
 var a = 5;
@@ -340,37 +340,37 @@ var c = 5F;
 var d = 5D;
 ```
 
-**Đáp án:** Lần lượt `int`, `long`, `float` và `double`.
+**Answer:** `int`, `long`, `float`, and `double`, respectively.
 
-**Câu 2.** `var a = 9 / 4;` khác `var b = 9D / 4;` ở điểm nào?
+**Question 2.** How does `var a = 9 / 4;` differ from `var b = 9D / 4;`?
 
-**Đáp án:** `a` có kiểu `int` và giá trị `2` do chia nguyên; `b` có kiểu `double` và giá trị `2.25` vì có toán hạng `double`.
+**Answer:** `a` has type `int` and value `2` due to integer division; `b` has type `double` and value `2.25` because it has a `double` operand.
 
-**Câu 3.** `var value = (short) 20 + 1;` suy ra `short` hay `int`?
+**Question 3.** Does `var value = (short) 20 + 1;` infer `short` or `int`?
 
-**Đáp án:** `int`. Toán hạng `short` được nâng lên `int` khi thực hiện phép `+`. Nếu muốn kiểu `short` sau phép cộng, phải ép toàn bộ kết quả và cân nhắc mất dữ liệu.
+**Answer:** `int`. The `short` operand is promoted to `int` when performing `+`. If a `short` type is desired after addition, the entire result must be cast, considering potential data loss.
 
-**Câu 4.** Có thể sửa lỗi chia nguyên bằng cách viết `var average = (double) (9 / 4);` không?
+**Question 4.** Can an integer division bug be fixed by writing `var average = (double) (9 / 4);`?
 
-**Đáp án:** Không. `9 / 4` đã cho `int 2`, sau đó cast thành `double 2.0`. Viết `(double) 9 / 4` hoặc `9D / 4` để được `2.25`.
+**Answer:** No. `9 / 4` already produces `int 2`, which is then cast to `double 2.0`. Write `(double) 9 / 4` or `9D / 4` to get `2.25`.
 
-**Câu 5.** Vì sao `var result = (byte) 130;` có thể biên dịch nhưng không có giá trị `130`?
+**Question 5.** Why does `var result = (byte) 130;` compile yet not hold the value `130`?
 
-**Đáp án:** Cast sang `byte` là thu hẹp kiểu, chỉ giữ các bit thấp nên `130` thành `-126`. `var` suy ra đúng kiểu `byte` của kết quả đã ép, không tự kiểm tra giá trị có bị thay đổi không.
+**Answer:** Casting to `byte` is a narrowing conversion that keeps only the low bits, turning `130` into `-126`. `var` correctly infers type `byte` from the cast result and does not check whether the value changed.
 
-## 9. Tóm tắt kiến thức cần nhớ
+## 9. Key Takeaways
 
-1. `var` suy ra **kiểu tĩnh của toàn biểu thức khởi tạo** ở thời điểm biên dịch; kiểu đó cố định.
-2. `L` → literal số nguyên `long`; `F` → literal dấu phẩy động `float`; `D` → literal `double`. Literal số nguyên thông thường là `int` và literal dấu phẩy động mặc định là `double`.
-3. Phép ép `(type) expression` có thể đổi kiểu mà `var` suy ra và có thể gây mất dữ liệu.
-4. Phép toán số học áp dụng quy tắc nâng kiểu; `byte + byte` tạo `int`, `int + long` tạo `long`, `float + double` tạo `double`.
-5. **Ép kiểu trước hay sau phép chia** quyết định có bị mất phần thập phân do chia nguyên hay không.
-6. Ưu tiên biểu thức rõ kiểu, đặt hậu tố/cast có chủ đích và kiểm tra phạm vi dữ liệu trước khi thu hẹp.
+1. `var` infers the **static type of the entire initializer expression** at compile time; that type is fixed.
+2. `L` → `long` integer literal; `F` → `float` floating-point literal; `D` → `double` literal. Plain integer literals are `int` and floating-point literals default to `double`.
+3. A cast `(type) expression` can change the type inferred by `var` and can cause data loss.
+4. Arithmetic operations apply numeric promotion rules; `byte + byte` yields `int`, `int + long` yields `long`, and `float + double` yields `double`.
+5. **Casting before vs. after division** determines whether the fractional part is lost due to integer division.
+6. Prefer expressions with clear types, use suffixes/casts intentionally, and validate data ranges before narrowing.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - OpenJDK JEP 286 — Local-Variable Type Inference (Java 10): https://openjdk.org/jeps/286
-- Java Language Specification — Integer Literals (`3.10.1): https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.1
-- Java Language Specification — Floating-Point Literals (`3.10.2): https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.2
-- Java Language Specification — Numeric Promotions (`5.6), Casting Contexts (`5.5): https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html
+- Java Language Specification — Integer Literals (§3.10.1): https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.1
+- Java Language Specification — Floating-Point Literals (§3.10.2): https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.2
+- Java Language Specification — Numeric Promotions (§5.6), Casting Contexts (§5.5): https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html
 - Dev.java — Using the Var Type Identifier: https://dev.java/learn/language-basics/using-var/

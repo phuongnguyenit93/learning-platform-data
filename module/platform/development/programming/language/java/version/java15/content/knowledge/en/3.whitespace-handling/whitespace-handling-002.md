@@ -1,12 +1,12 @@
-# Cách xác định mức thụt lề chung của Java text block
+# How to Determine the Common Indentation of a Java Text Block
 
-Trong Java, **text block** là cú pháp khai báo `String` nhiều dòng bằng cặp dấu phân định `"""`. Từ Java 15, cú pháp này là tính năng chính thức và tiếp tục được hỗ trợ trong các phiên bản Java hiện đại. Text block cho phép trình bày văn bản theo lề của mã nguồn nhưng không bắt buộc giữ nguyên toàn bộ dấu cách thụt vào đó trong giá trị `String`.
+In Java, a **text block** is the syntax for declaring a multi-line `String` using a pair of `"""` delimiters. Since Java 15, this syntax is a permanent feature and continues to be supported in modern Java versions. Text blocks allow formatting text to match the source code's indentation without forcing all of those leading spaces into the `String` value.
 
-Để hiểu text block chứa chính xác những ký tự nào, cần nắm cách Java tính **mức thụt lề chung** (*common/incidental indentation*): số ký tự khoảng trắng đầu dòng mà trình biên dịch có thể loại bỏ đồng đều mà vẫn giữ cách thụt lề tương đối giữa các dòng nội dung.
+To understand the exact characters contained in a text block, you need to grasp how Java computes the **common indentation** (*common/incidental indentation*): the number of leading whitespace characters that the compiler can uniformly remove while preserving relative indentation among content lines.
 
-## 1. Phân biệt khoảng trắng phụ và khoảng trắng có ý nghĩa
+## 1. Distinguishing Incidental Whitespace from Essential Whitespace
 
-Ví dụ:
+Example:
 
 ```java
 String html = """
@@ -16,40 +16,40 @@ String html = """
         """;
 ```
 
-Các dòng `<main>`, `</main>` và dấu đóng `"""` đều được thụt vào 8 dấu cách trong mã nguồn; dòng `<p>` được thụt vào 10 dấu cách.
+The `<main>`, `</main>`, and closing `"""` lines are all indented by 8 spaces in the source code; the `<p>` line is indented by 10 spaces.
 
-- **8 dấu cách chung** là thụt lề phụ (*incidental indentation*), được Java tự loại bỏ.
-- **2 dấu cách còn lại** trước `<p>` là thụt lề có ý nghĩa (*essential indentation*), được giữ lại vì biểu thị cấu trúc lồng nhau.
-- Với dấu đóng đặt ở một dòng riêng như trên, giá trị cuối cùng của `html` là `"<main>\n  <p>Hello</p>\n</main>\n"`. Chuỗi **không có 8 dấu cách ở đầu dòng**.
+- **The common 8 spaces** are *incidental indentation*, which Java removes automatically.
+- **The remaining 2 spaces** before `<p>` are *essential indentation*, which are preserved because they represent nesting structure.
+- With the closing delimiter placed on its own line as above, the final value of `html` is `"<main>\n  <p>Hello</p>\n</main>\n"`. The string **does not have 8 spaces at the beginning of each line**.
 
-Đây là xử lý ở thời điểm biên dịch. `String` được tạo từ text block đã qua xử lý có nội dung xác định, giống như `String` tạo từ một string literal thông thường.
+This is compile-time processing. A `String` produced from a processed text block has deterministic content, just like a `String` created from a traditional string literal.
 
-## 2. Thuật toán tính mức thụt lề chung
+## 2. Algorithm for Computing Common Indentation
 
-Về mặt thực hành, có thể xác định giá trị bằng các bước sau:
+In practice, you can determine the value using the following steps:
 
-1. **Tách các dòng nội dung**: ký tự xuống dòng trong text block được chuẩn hóa thành LF (`\n`) trước khi xử lý thụt lề. Dấu xuống dòng bắt buộc ngay sau dấu mở `"""` không làm chuỗi có một dòng trống ở đầu.
-2. **Đếm ký tự khoảng trắng đứng đầu mỗi dòng**: đếm từ mép trái tới ký tự không phải khoảng trắng đầu tiên. Với các ký tự thụt lề thường dùng, một dấu cách và một tab mỗi loại đều được tính là **một ký tự**; tab không tự được tính thành 4 hay 8 dấu cách.
-3. **Chọn những dòng tham gia xác định mức chung**: lấy tất cả các dòng có nội dung không chỉ là khoảng trắng (**dòng không rỗng về mặt nội dung**), **cộng với dòng cuối ngay trước dấu đóng**, kể cả khi dòng cuối chỉ có khoảng trắng. Khi dấu đóng đứng riêng trên dòng, khoảng thụt lề trước `"""` chính là mức lề của dòng cuối đó.
-4. **Lấy giá trị nhỏ nhất** trong các số lượng đã đếm. Đó là mức thụt lề chung cần bỏ. Dòng trống ở giữa không kéo mức chung xuống 0.
-5. **Loại bỏ mức thụt lề chung ở đầu mỗi dòng**, đồng thời loại bỏ khoảng trắng thừa ở cuối các dòng. Sau đó Java mới diễn giải các escape như `\t`, `\s`, `\n` trong nội dung.
+1. **Split into content lines**: line terminators in the text block are normalized to LF (`\n`) before indentation processing. The mandatory newline immediately after the opening `"""` does not give the string a leading blank line.
+2. **Count leading whitespace characters on each line**: count from the left edge up to the first non-whitespace character. For commonly used indentation characters, a space and a tab each count as **one character**; a tab is not automatically counted as 4 or 8 spaces.
+3. **Select the lines that participate in determining the common level**: take all lines containing non-whitespace content (**non-blank content lines**), **plus the final line immediately before the closing delimiter**, even if that final line contains only whitespace. When the closing delimiter stands on its own line, the indentation before `"""` is the indentation of that final line.
+4. **Take the minimum** among the counted values. That is the common indentation to remove. Intermediate blank lines do not pull the common level down to 0.
+5. **Strip the common indentation from the beginning of each line**, and also strip trailing whitespace at the end of lines. Only afterward does Java translate escapes such as `\t`, `\s`, and `\n` in the content.
 
-Điều cần nhớ: **mức chung là giá trị nhỏ nhất, không phải trung bình và cũng không mặc định bằng độ thụt lề của dòng đầu**.
+Key point to remember: **the common level is the minimum, not the average, and not by default equal to the first line's indentation**.
 
-### Tính từng dòng của ví dụ HTML
+### Line-by-line calculation for the HTML example
 
-| Dòng trong mã nguồn | Số ký tự khoảng trắng ở đầu | Sau khi bỏ mức chung 8 |
+| Line in source code | Number of leading whitespace characters | After stripping common level 8 |
 | --- | ---: | --- |
 | `<main>` | 8 | 0 |
 | `<p>Hello</p>` | 10 | 2 |
 | `</main>` | 8 | 0 |
-| Dòng của dấu đóng `"""` | 8 | Không tạo thêm ký tự nội dung |
+| Line of closing `"""` | 8 | Produces no additional content characters |
 
-Vậy mức chung bằng `min(8, 10, 8, 8) = 8`. Sau khi loại bỏ 8 ký tự ở đầu mỗi dòng, cấu trúc HTML bên trong chuỗi vẫn giữ mức lồng nhau 2 dấu cách.
+Thus the common level equals `min(8, 10, 8, 8) = 8`. After stripping 8 characters from the start of each line, the HTML structure inside the string still retains its 2-space nesting.
 
-## 3. Vì sao vị trí dấu đóng thay đổi kết quả?
+## 3. Why Does Closing Delimiter Placement Change the Result?
 
-Với text block có dấu đóng **trên một dòng riêng**, lề trước dấu đóng tham gia tính mức thụt lề chung. Nếu dịch dấu đóng sang trái, Java sẽ bỏ ít khoảng trắng ở các dòng nội dung hơn:
+For a text block whose closing delimiter is **on its own line**, the margin before the closing delimiter participates in computing the common indentation. If you shift the closing delimiter to the left, Java removes fewer whitespace characters from the content lines:
 
 ```java
 String aligned = """
@@ -67,24 +67,24 @@ String inlineClosing = """
           B""";
 ```
 
-Phân tích:
+Analysis:
 
-| Biến | Các số lề tham gia | Mức chung | Giá trị chuỗi, dùng `\n` để biểu diễn newline |
+| Variable | Participating indentation counts | Common level | String value, using `\n` to represent newline |
 | --- | --- | ---: | --- |
-| `aligned` | 8, 10, 8 (dòng đóng) | 8 | `A\n  B\n` |
-| `shiftedLeft` | 8, 10, 4 (dòng đóng) | 4 | `    A\n      B\n` |
-| `inlineClosing` | 8, 10 (không có dòng đóng riêng) | 8 | `A\n  B` |
+| `aligned` | 8, 10, 8 (closing line) | 8 | `A\n  B\n` |
+| `shiftedLeft` | 8, 10, 4 (closing line) | 4 | `    A\n      B\n` |
+| `inlineClosing` | 8, 10 (no separate closing line) | 8 | `A\n  B` |
 
-Hai chi tiết quan trọng:
+Two important details:
 
-- Đặt dấu đóng **ít thụt lề hơn** dòng nội dung là một cách chủ động giữ lại khoảng trắng đầu chuỗi. Ví dụ `shiftedLeft` giữ bốn dấu cách trước `A`.
-- Nếu dấu đóng nằm ngay sau ký tự cuối của nội dung, không có dòng dấu đóng riêng để tham gia phép lấy giá trị nhỏ nhất. Cách viết này cũng **không giữ ký tự `\n` cuối chuỗi**. Muốn thêm khoảng trắng đầu vào trường hợp ấy, có thể chủ động đưa khoảng trắng vào sau khi tạo chuỗi, nhưng phải xét hành vi xuống dòng của phương thức áp dụng.
+- Placing the closing delimiter **less indented** than the content lines is an intentional way to preserve leading whitespace in the string. For example, `shiftedLeft` keeps four spaces before `A`.
+- If the closing delimiter is placed immediately after the last character of content, there is no separate closing delimiter line to participate in the minimum calculation. This form also **does not preserve a trailing `\n`** at the end of the string. If you want to add leading spaces in that case, you can explicitly add them after creating the string, while accounting for the line-ending behavior of whichever method you apply.
 
-Dấu **mở** `"""` phải theo sau bởi ký tự xuống dòng, nhưng vị trí ngang của dấu mở **không trực tiếp là một ứng viên tính mức thụt lề chung**. Đừng lấy vị trí dấu mở thay cho lề của dòng nội dung hoặc dấu đóng.
+The **opening** `"""` must be followed by a newline, yet the horizontal position of the opening delimiter is **not directly a candidate in the common indentation calculation**. Do not use the opening delimiter's column in place of the content lines' or closing delimiter's margin.
 
-## 4. Dòng trống, dấu cách cuối dòng và tab
+## 4. Blank Lines, Trailing Spaces, and Tabs
 
-### Dòng trống ở giữa
+### Intermediate blank lines
 
 ```java
 String paragraph = """
@@ -94,13 +94,13 @@ String paragraph = """
         """;
 ```
 
-Dòng trống ở giữa không được dùng để lấy mức thụt lề nhỏ nhất. Mức chung vẫn là 8; kết quả là `"red\n\n  blue\n"`. Dù có thêm một dòng chỉ chứa khoảng trắng ở giữa, dòng ấy cũng được coi là trống khi tính mức chung, và phần khoảng trắng không có ý nghĩa của dòng đó bị loại bỏ.
+Intermediate blank lines are not used when taking the minimum indentation. The common level remains 8; the result is `"red\n\n  blue\n"`. Even if an intermediate line contains only whitespace, it is treated as blank when calculating the common level, and its meaningless whitespace is stripped.
 
-**Ngoại lệ của dòng cuối:** Nếu dấu đóng ở dòng riêng, dòng trống cuối nơi đặt dấu đóng vẫn tham gia phép tính. Đây là lý do việc đưa dấu đóng về cột đầu tiên (mức lề 0) có thể giữ nguyên thụt lề đầu các dòng nội dung.
+**Final-line exception:** If the closing delimiter is on its own line, that final blank line where the closing delimiter sits still participates in the calculation. This is why moving the closing delimiter to column zero (indentation 0) can preserve the leading indentation of all content lines.
 
-### Khoảng trắng cuối dòng
+### Trailing whitespace
 
-Java còn tự loại bỏ các khoảng trắng vô tình nằm ở **cuối dòng** của text block. Chúng khác với mức thụt lề chung ở đầu dòng. Khi thực sự cần một dấu cách cuối dòng, có thể dùng escape `\s` (được diễn giải sau bước loại khoảng trắng):
+Java also automatically strips accidental whitespace at the **end of lines** in a text block. This is separate from the common indentation at the start of lines. When you genuinely need a trailing space, you can use the `\s` escape (which is translated after the whitespace-stripping step):
 
 ```java
 String trailingSpace = """
@@ -108,22 +108,22 @@ String trailingSpace = """
         """;
 ```
 
-Giá trị của `trailingSpace` là `"X \n"`: có một dấu cách giữa `X` và ký tự xuống dòng. Viết các dấu cách vô hình trực tiếp ở cuối dòng dễ bị trình soạn thảo tự xóa, nên `\s` rõ ràng và ổn định hơn.
+The value of `trailingSpace` is `"X \n"`: there is one space between `X` and the newline character. Writing invisible spaces directly at the end of a line is easily stripped by editors, so `\s` is clearer and more reliable.
 
-### Không trộn tab và dấu cách
+### Do not mix tabs and spaces
 
-Java đếm **số ký tự** khoảng trắng chứ không suy đoán độ rộng hiển thị của tab. Chẳng hạn năm tab đầu dòng được đếm là 5 ký tự, khác với 20 dấu cách, dù trình soạn thảo có thể căn chúng gần giống nhau. Trộn tab với dấu cách có thể khiến mức chung bị xác định thấp hơn dự định, tạo đầu dòng lệch lạc trong chuỗi kết quả.
+Java counts **whitespace characters**, rather than guessing the visual display width of a tab. For instance, five leading tabs count as 5 characters, which differs from 20 spaces, even if an editor aligns them similarly. Mixing tabs and spaces can cause the common indentation to be calculated lower than intended, producing misaligned leading whitespace in the resulting string.
 
-Nên nhất quán dùng dấu cách hoặc tab cho toàn bộ thụt lề trong một text block. Có thể bật cảnh báo liên quan bằng `javac -Xlint:text-blocks`, chẳng hạn để phát hiện thụt lề không nhất quán hoặc khoảng trắng cuối dòng sẽ bị bỏ.
+You should consistently use either spaces or tabs for all indentation in a text block. Related compiler warnings can be enabled via `javac -Xlint:text-blocks`, for example to detect inconsistent indentation or trailing whitespace that will be removed.
 
-## 5. Ví dụ Java 17+ đầy đủ, có thể biên dịch và chạy
+## 5. Complete, Compilable, and Runnable Java 17+ Example
 
-Lưu vào file `CommonIndentDemo.java` với mã hóa UTF-8:
+Save to `CommonIndentDemo.java` with UTF-8 encoding:
 
 ```java
 public class CommonIndentDemo {
     private static String show(String value) {
-        // Thay khoảng trắng bằng "·"; hiển thị newline bằng "\n".
+        // Replace spaces with "·"; display newlines as "\n".
         return value.replace(" ", "·").replace("\n", "\\n");
     }
 
@@ -161,14 +161,14 @@ public class CommonIndentDemo {
 }
 ```
 
-Biên dịch rồi chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 CommonIndentDemo.java
 java CommonIndentDemo
 ```
 
-**Đầu ra chính xác** (ký hiệu `·` biểu diễn **một dấu cách**, còn `\n` được in thành hai ký tự để dễ nhìn):
+**Exact output** (the `·` symbol represents **one space**, and `\n` is printed as two characters for visibility):
 
 ```text
 aligned=A\n··B\n
@@ -178,34 +178,34 @@ blankLine=red\n\n··blue\n
 trailingSpace=X·\n
 ```
 
-Giải thích: ở ví dụ chạy được này, `aligned` có lề 16, 18 và 16 nên bị loại 16 ký tự ở đầu mỗi dòng; `shiftedLeft` có lề 16, 18 và 12 nên bị loại 12; `inlineClosing` không có dòng đóng riêng nên mức chung lấy từ hai dòng 16 và 18. Chênh lệch hai dấu cách giữa các dòng `A` và `B` vẫn được bảo toàn.
+Explanation: in this runnable example, `aligned` has indentations 16, 18, and 16 so 16 characters are removed from the start of each line; `shiftedLeft` has indentations 16, 18, and 12 so 12 are removed; `inlineClosing` has no separate closing line so the common level is taken from the two lines 16 and 18. The two-space difference between lines `A` and `B` is still preserved.
 
-**Lưu ý:** Dấu `·` trong chương trình là ký hiệu do hàm `show` thay thế để kiểm tra kết quả, không phải ký tự do Java tự thêm vào text block.
+**Note:** The `·` symbol in the program is a substitute printed by the `show` helper to inspect the output, not a character added by Java to the text block.
 
-## 6. Quy tắc thực hành khi soạn text block
+## 6. Practical Rules When Authoring Text Blocks
 
-- Đặt dấu đóng trên **một dòng riêng có lề thẳng với dòng nội dung ngoài cùng** nếu muốn giá trị không có lề thừa nhưng vẫn giữ thụt lề tương đối giữa các dòng.
-- Đặt dấu đóng **lùi trái hơn nội dung** nếu bạn có chủ ý giữ một số dấu cách ở đầu mọi dòng. Hãy kiểm tra kết quả thay vì chỉ dựa vào cách trình soạn thảo hiển thị.
-- Đặt dấu đóng **ngay sau ký tự cuối** khi không muốn ký tự xuống dòng cuối chuỗi; trong trường hợp này, dấu đóng không đóng vai trò một dòng trắng riêng khi tính lề.
-- Dùng một kiểu ký tự thụt lề thống nhất. Không để dấu cách vô hình ở cuối dòng, trừ khi đã cố ý dùng escape như `\s`.
-- Khi cần kiểm tra chính xác, thay dấu cách/newline bằng ký hiệu dễ thấy như hàm `show` ở trên. Chỉ so sánh bằng mắt có thể bỏ sót ký tự vô hình.
-- Giữ cho việc thụt lề của HTML, SQL hoặc JSON bên trong chuỗi phản ánh cấu trúc mong muốn. Java chỉ loại bỏ phần lề chung, không tự định dạng nội dung của ngôn ngữ nhúng.
+- Place the closing delimiter on **its own line aligned with the outermost content line** when you want the value to have no extra margin while preserving relative indentation between lines.
+- Place the closing delimiter **further left than the content** when you intentionally want to keep a number of spaces at the start of every line. Verify the actual result instead of relying solely on how the editor displays it.
+- Place the closing delimiter **right after the final character** when you do not want a trailing newline at the end of the string; in that case, the closing delimiter does not act as a separate blank line in the indentation calculation.
+- Use one consistent kind of indentation character. Do not leave invisible spaces at the end of lines unless you intentionally used an escape such as `\s`.
+- When exact verification is needed, replace spaces/newlines with visible symbols like the `show` function above. Checking purely by eye can miss invisible characters.
+- Keep the indentation of HTML, SQL, or JSON inside the string faithful to your desired structure. Java only removes the common margin; it does not format the embedded language's content.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-| Nhầm lẫn | Kết quả thực tế | Cách xử lý |
+| Misconception | Actual result | How to handle |
 | --- | --- | --- |
-| Lấy trung bình các lề đầu dòng | Java chọn **mức nhỏ nhất**, không lấy trung bình | Liệt kê từng dòng tham gia rồi tìm `min(...)` |
-| Mặc định lấy lề dòng đầu | Một dòng khác hoặc dòng đóng có thể có lề nhỏ hơn | Tính cả dòng đóng nếu nó ở dòng riêng |
-| Cho rằng một dòng trống ở giữa có lề 0 nên mức chung bằng 0 | Dòng trống giữa các đoạn không quyết định mức chung | Bỏ qua dòng trống giữa khi tìm mức nhỏ nhất |
-| Không tính dòng đóng riêng | Chuỗi có thể giữ nhiều dấu cách đầu dòng hơn dự kiến | Tính cả khoảng trắng trước `"""` trên dòng đóng |
-| Coi tab có độ rộng cố định 4/8 dấu cách | Mỗi tab được tính như một ký tự khoảng trắng | Không trộn tab và dấu cách |
-| Nghĩ Java giữ mọi khoảng trắng cuối dòng | Khoảng trắng cuối dòng thường bị loại | Dùng `\s` khi cố ý giữ dấu cách cuối dòng |
-| Nghĩ dấu đóng cùng dòng vẫn có lề riêng để tính | Không có dòng đóng riêng, và thường không có `\n` cuối | Phân biệt hai kiểu đặt dấu đóng |
+| Averaging the leading indentations | Java chooses the **minimum**, not the average | List every participating line and take `min(...)` |
+| Assuming the first line's indentation is always used | Another line or the closing line may have smaller indentation | Include the closing line if it is on its own line |
+| Assuming an intermediate blank line has 0 indentation so common level becomes 0 | Blank lines between paragraphs do not determine the common level | Ignore intermediate blank lines when finding the minimum |
+| Ignoring a separate closing delimiter line | The string may keep more leading spaces than expected | Count the whitespace before `"""` on the closing line |
+| Treating tabs as a fixed width of 4/8 spaces | Each tab counts as one whitespace character | Do not mix tabs and spaces |
+| Assuming Java preserves all trailing whitespace | Trailing whitespace is normally stripped | Use `\s` when intentionally keeping a trailing space |
+| Thinking an inline closing delimiter still has its own indentation to count | There is no separate closing line, and usually no trailing `\n` | Distinguish the two closing delimiter placements |
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-Không chạy chương trình, hãy xác định chuỗi chính xác được tạo bởi:
+Without running the program, determine the exact string produced by:
 
 ```java
 String answer = """
@@ -215,10 +215,10 @@ String answer = """
         """;
 ```
 
-- Có bao nhiêu dấu cách đứng đầu `one` và `two` trong giá trị `String`?
-- Mức thụt lề chung bằng bao nhiêu?
-- Ký tự xuống dòng cuối chuỗi có tồn tại không?
+- How many spaces precede `one` and `two` in the `String` value?
+- What is the common indentation level?
+- Does the trailing newline character at the end of the string exist?
 
-**Đáp án:** Hai dòng nội dung có 10 và 12 dấu cách đầu dòng; dòng dấu đóng có 8, dòng trống giữa bị bỏ qua khi tìm mức chung. Do đó mức chung là `min(10, 12, 8) = 8`. Giá trị `answer` là `"  one\n\n    two\n"`: có 2 dấu cách trước `one`, 4 trước `two`, một dòng trống ở giữa và một ký tự `\n` cuối chuỗi.
+**Answer:** The two content lines have 10 and 12 leading spaces; the closing delimiter line has 8, and the intermediate blank line is ignored when finding the common level. Hence the common level is `min(10, 12, 8) = 8`. The value of `answer` is `"  one\n\n    two\n"`: 2 spaces before `one`, 4 before `two`, one blank line in between, and one trailing `\n` at the end of the string.
 
-**Tài liệu tham khảo còn áp dụng:** [Oracle — Text Blocks (Incidental White Space)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html) và [Java Language Specification §3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6).
+**Still-applicable reference documentation:** [Oracle — Text Blocks (Incidental White Space)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html) and [Java Language Specification §3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6).

@@ -1,43 +1,43 @@
-# Dùng `HttpClient` kiểm tra header, status và byte phản hồi mà không phụ thuộc trình duyệt
+# Using `HttpClient` to Inspect Headers, Status, and Response Bytes Without Relying on a Browser
 
-## 1. Vì sao kiểm chứng HTTP bằng Java thay vì chỉ mở trình duyệt?
+## 1. Why verify HTTP with Java instead of just opening a browser?
 
-Khi dùng **Simple Web Server** từ JDK 18 để chia sẻ file HTML, CSS, văn bản hoặc dữ liệu mẫu, mở URL trong trình duyệt là cách quan sát nhanh. Tuy nhiên, trình duyệt thường tự hiển thị HTML, tải ảnh, diễn giải charset, xử lý chuyển hướng và che bớt các chi tiết của phản hồi. Một trang hiện ra đúng **không chứng minh** server đã gửi đúng byte, status hoặc header mà ứng dụng khác cần.
+When using **Simple Web Server** from JDK 18 to share HTML, CSS, text, or sample data files, opening the URL in a browser is a quick way to inspect things visually. However, browsers automatically render HTML, fetch images, guess/interpret charsets, follow redirects, and hide many response details. A page displaying nicely **does not prove** the server sent the exact bytes, status, or headers that another application requires.
 
-Với `java.net.http.HttpClient`, chương trình kiểm thử có thể kiểm tra riêng:
+With `java.net.http.HttpClient`, a test program can verify separately:
 
-- **Status:** server thực sự trả mã nào, ví dụ `200`, `404`, `405` hoặc `501`?
-- **Header:** `Content-Type`, `Content-Length`, `Location` hoặc header khác có đúng hợp đồng không?
-- **Body byte:** mảng `byte[]` có khớp file gốc hoặc chuỗi byte mong đợi không?
-- **Phương thức:** `GET` trả nội dung, còn `HEAD` trả thông tin phản hồi mà không có response body?
-- **Tình huống lỗi:** tài nguyên không tồn tại hoặc request method không được hỗ trợ được phản hồi ra sao?
+- **Status:** which code did the server actually return, e.g., `200`, `404`, `405`, or `501`?
+- **Headers:** do `Content-Type`, `Content-Length`, `Location`, or other headers match the contract?
+- **Body bytes:** does the `byte[]` array match the source file or expected byte sequence?
+- **Methods:** does `GET` return content while `HEAD` returns response metadata with no response body?
+- **Error cases:** how are non-existent resources or unsupported request methods answered?
 
-Bài nằm trong chương **API SimpleFileServer** của mô-đun `JAVA_VERSION_JAVA18`. Simple Web Server được giới thiệu bằng **JEP 408 trong JDK 18**; API HTTP Client đã có từ Java 11 và tiếp tục được hỗ trợ trên các JDK hiện đại. Bài tập trung vào bộ kiểm tra có thể chạy lại bằng Java mà không lệ thuộc cách trình duyệt hiển thị kết quả.
+This lesson belongs to the **SimpleFileServer API** chapter of module `JAVA_VERSION_JAVA18`. Simple Web Server was introduced by **JEP 408 in JDK 18**; the HTTP Client API has been available since Java 11 and continues to be supported on modern JDKs. The lesson focuses on repeatable Java-based checks that do not depend on how a browser renders results.
 
-## 2. Bối cảnh: Simple Web Server phục vụ nội dung gì?
+## 2. Background: what does Simple Web Server serve?
 
-`jwebserver` thuộc module `jdk.httpserver`. Nó là server HTTP/1.1 tối giản để **thử nghiệm, phát triển và gỡ lỗi**, phục vụ file tĩnh trong một cây thư mục. Nó không cung cấp một hệ thống ứng dụng web production hoàn chỉnh.
+`jwebserver` belongs to the `jdk.httpserver` module. It is a minimal HTTP/1.1 server for **testing, development, and debugging**, serving static files in a directory tree. It does not provide a full production web application system.
 
-Các hành vi cốt lõi vẫn áp dụng trên JDK hiện đại:
+Core behaviors that still apply on modern JDKs:
 
-| Request | Hành vi thông thường của Simple Web Server |
+| Request | Typical Simple Web Server behavior |
 | --- | --- |
-| `GET /xin-chao.txt`, file tồn tại | Trả nội dung file, thường `200 OK` |
-| `HEAD /xin-chao.txt`, file tồn tại | Trả header/status tương ứng; **không có body** |
-| `GET /khong-ton-tai.txt` | Trả lỗi tài nguyên không tồn tại, thường `404 Not Found` |
-| `POST` tới file handler | Không hỗ trợ; `jwebserver` có thể trả `405` hoặc `501` theo trường hợp |
-| `GET /subdir/` | Nếu có index file phù hợp thì phục vụ index; nếu không thì trả danh sách thư mục |
-| `GET` tới file như `.html`, `.txt` | Server chọn `Content-Type` bằng bảng MIME có sẵn, dựa trên suy đoán loại file |
+| `GET /xin-chao.txt`, file exists | Returns file contents, typically `200 OK` |
+| `HEAD /xin-chao.txt`, file exists | Returns corresponding headers/status; **no body** |
+| `GET /khong-ton-tai.txt` | Returns resource-not-found error, typically `404 Not Found` |
+| `POST` to file handler | Unsupported; `jwebserver` may return `405` or `501` depending on case |
+| `GET /subdir/` | Serves an index file if an appropriate one exists; otherwise returns a directory listing |
+| `GET` to files like `.html`, `.txt` | Server picks `Content-Type` using a built-in MIME table based on file-type guessing |
 
-`SimpleFileServer.createFileHandler(rootDirectory)` trong JDK 24 hỗ trợ **GET và HEAD**; tài liệu API của file handler quy định phản hồi **405** cho phương thức khác. Tài liệu của lệnh `jwebserver` mô tả phương thức không được hỗ trợ có thể nhận **405 hoặc 501**. Vì vậy, khi kiểm tra command-line server, đừng khẳng định mọi method không hỗ trợ đều trả duy nhất một mã.
+`SimpleFileServer.createFileHandler(rootDirectory)` in JDK 24 supports **GET and HEAD**; the file handler's API documentation specifies **405** for other methods. The `jwebserver` command documentation states unsupported methods can receive **405 or 501**. Therefore, when testing the command-line server, do not assert that every unsupported method returns one single fixed code.
 
-Server không phải trình duyệt: nó trả status, headers và byte theo HTTP. Client có trách nhiệm hiểu kết quả.
+The server is not a browser: it returns status, headers, and bytes over HTTP. The client is responsible for interpreting the result.
 
-## 3. Chuẩn bị một file mẫu có byte kiểm chứng được
+## 3. Preparing a sample file with verifiable bytes
 
-Giả sử muốn phục vụ file `public/xin-chao.txt` bằng UTF-8. Nên tạo dữ liệu thử nghiệm bằng API chỉ định charset rõ ràng, tránh dùng công cụ ghi file tự chọn encoding theo shell.
+Suppose you want to serve `public/xin-chao.txt` as UTF-8. Create test data with an API that specifies the charset explicitly, avoiding file-writing tools that pick encodings from shell defaults.
 
-Có thể dùng `jshell` của JDK để chuẩn bị fixture trong thư mục làm việc của người học:
+You can use JDK's `jshell` to prepare the fixture in your working directory:
 
 ```java
 import java.nio.file.*;
@@ -51,45 +51,45 @@ Files.writeString(
         StandardCharsets.UTF_8);
 ```
 
-Đây là các lệnh nhập trong `jshell`; sau khi tạo file, dùng `/exit` để trở về shell. `Files.writeString` với `StandardCharsets.UTF_8` ghi byte UTF-8; dữ liệu mẫu gồm chữ tiếng Việt có dấu, một emoji và ký tự LF ở cuối.
+These are commands entered in `jshell`; after creating the file, use `/exit` to return to the shell. `Files.writeString` with `StandardCharsets.UTF_8` writes UTF-8 bytes; the sample data includes Vietnamese accented characters, an emoji, and a trailing LF character.
 
-Khởi động Simple Web Server từ thư mục chứa `public`:
+Start Simple Web Server from the directory containing `public`:
 
 ```shell
 jwebserver -b 127.0.0.1 -p 8000 -d public
 ```
 
-Server chạy ở foreground. Mở một terminal khác để chạy client kiểm thử. Đường dẫn dự kiến là:
+The server runs in the foreground. Open another terminal to run the verification client. The expected URL is:
 
 ```text
 http://127.0.0.1:8000/xin-chao.txt
 ```
 
-Dùng `127.0.0.1` giúp giữ bài thử trong phạm vi máy cục bộ. Chỉ phục vụ một thư mục fixture riêng, không chọn thư mục chứa khóa bí mật hoặc dữ liệu cá nhân. `jwebserver` không phải lựa chọn để triển khai public production.
+Using `127.0.0.1` keeps the test local to the machine. Serve only a dedicated fixture directory, never a directory containing secret keys or personal data. `jwebserver` is not meant for public production deployment.
 
-### 3.1. Vì sao fixture UTF-8 vẫn cần kiểm tra?
+### 3.1. Why does a UTF-8 fixture still need verification?
 
-JEP 400 làm UTF-8 trở thành default charset thông thường của các API Java SE phụ thuộc default charset từ JDK 18, nhưng điều đó **không tự chuyển đổi byte file cũ**. Khi file đã được viết bằng charset khác, HTTP file server vẫn phục vụ byte file mà nó đọc được. Dùng `Files.writeString(..., UTF_8)` trong ví dụ giúp hợp đồng fixture rõ ràng.
+JEP 400 made UTF-8 the standard default charset for Java SE APIs that depend on the default charset starting in JDK 18, but that **does not automatically convert legacy file bytes**. When a file was written in another charset, an HTTP file server still serves the raw file bytes it reads. Using `Files.writeString(..., UTF_8)` in the example keeps the fixture contract explicit.
 
-Không mặc định server sẽ tự thêm `charset=UTF-8` vào `Content-Type` chỉ vì file là UTF-8. Loại MIME và charset thực tế là hai vấn đề cần kiểm chứng riêng.
+Do not assume the server automatically appends `charset=UTF-8` to `Content-Type` just because the file is UTF-8. Media type and actual charset are two separate things to verify.
 
-## 4. Bộ API `HttpClient` cần dùng
+## 4. The `HttpClient` API toolkit
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `HttpClient.newBuilder()` | Tạo HTTP client với cấu hình chung |
-| `HttpClient.Redirect.NEVER` | Giữ nguyên phản hồi 3xx để kiểm tra thay vì tự theo redirect |
-| `HttpClient.Version.HTTP_1_1` | Yêu cầu HTTP/1.1, phù hợp `jwebserver` |
-| `HttpRequest.newBuilder(uri)` | Tạo request tới URI cụ thể |
-| `GET()` hoặc `method("HEAD", BodyPublishers.noBody())` | Chọn phương thức request |
-| `timeout(Duration)` | Đặt giới hạn thời gian cho request |
-| `client.send(request, handler)` | Gửi đồng bộ, nhận `HttpResponse` |
-| `response.statusCode()` | Lấy mã trạng thái HTTP |
-| `response.headers()` | Lấy `HttpHeaders` |
-| `response.body()` | Lấy body theo kiểu mà `BodyHandler` quyết định |
-| `BodyHandlers.ofByteArray()` | Nhận body thành `byte[]` để so sánh chính xác |
+| `HttpClient.newBuilder()` | Creates an HTTP client with shared configuration |
+| `HttpClient.Redirect.NEVER` | Preserves 3xx responses for inspection instead of following redirects automatically |
+| `HttpClient.Version.HTTP_1_1` | Requests HTTP/1.1, matching `jwebserver` |
+| `HttpRequest.newBuilder(uri)` | Builds a request targeting a specific URI |
+| `GET()` or `method("HEAD", BodyPublishers.noBody())` | Chooses the request method |
+| `timeout(Duration)` | Sets a time limit for the request |
+| `client.send(request, handler)` | Sends synchronously and receives an `HttpResponse` |
+| `response.statusCode()` | Retrieves the HTTP status code |
+| `response.headers()` | Retrieves `HttpHeaders` |
+| `response.body()` | Retrieves the body in the type chosen by `BodyHandler` |
+| `BodyHandlers.ofByteArray()` | Receives the body as `byte[]` for exact comparison |
 
-Ví dụ một request GET cơ bản:
+Example basic GET request:
 
 ```java
 import java.net.URI;
@@ -118,13 +118,13 @@ System.out.println("HTTP version = " + response.version());
 System.out.println("Body bytes = " + response.body().length);
 ```
 
-`HttpClient` mặc định không tự theo redirect, nhưng đặt `Redirect.NEVER` tường minh giúp mục đích kiểm thử rõ ràng. Đặt `HTTP_1_1` cũng hữu ích vì `jwebserver` chỉ phục vụ HTTP/1.1.
+`HttpClient` does not follow redirects automatically by default, but setting `Redirect.NEVER` explicitly makes test intent clear. Setting `HTTP_1_1` is also helpful because `jwebserver` serves HTTP/1.1 only.
 
-Một `HttpClient` có thể được tái sử dụng cho nhiều request; không cần tạo client mới mỗi lần kiểm tra file.
+A single `HttpClient` can be reused across many requests; there is no need to create a new client for every file check.
 
-## 5. Kiểm tra status trước khi diễn giải body
+## 5. Checking status before interpreting the body
 
-Mã trạng thái HTTP cho biết cách server xử lý request. Trình duyệt có thể render cả trang báo lỗi; chương trình kiểm thử nên kiểm tra status riêng.
+The HTTP status code tells you how the server handled the request. A browser can render an error page nicely; a test program should check the status independently.
 
 ```java
 int status = response.statusCode();
@@ -135,22 +135,22 @@ if (status != 200) {
 }
 ```
 
-Đừng chỉ kiểm tra `response.body().length > 0`. Trang lỗi 404 cũng có thể chứa HTML với nhiều byte. Ngược lại, một response thành công có thể có body rỗng tùy endpoint.
+Do not check only `response.body().length > 0`. A 404 error page can also contain plenty of HTML bytes. Conversely, a successful response can have an empty body depending on the endpoint.
 
-Một số nhóm status cần biết:
+Key status groups to know:
 
-| Mã / nhóm | Ý nghĩa trong bài kiểm tra |
+| Code / group | Meaning in tests |
 | --- | --- |
-| `200` | Tài nguyên GET được phục vụ thành công |
-| `3xx` | Redirect; kiểm tra `Location`, request URL và chính sách theo redirect |
-| `404` | Tài nguyên không tồn tại |
-| `405` | Method không được cho phép với tài nguyên/handler |
-| `501` | Server không hỗ trợ phương thức hoặc khả năng được yêu cầu |
-| `5xx` | Lỗi phía server; không coi nội dung body là file mong đợi |
+| `200` | GET resource served successfully |
+| `3xx` | Redirect; inspect `Location`, request URL, and redirect-following policy |
+| `404` | Resource does not exist |
+| `405` | Method not allowed for the resource/handler |
+| `501` | Server does not support the requested method or capability |
+| `5xx` | Server-side error; do not treat body contents as the expected file |
 
-`client.send(...)` thông thường trả `HttpResponse` cho cả 404 hay 500; đây không phải là `IOException` chỉ vì status khác 200. Lỗi mạng, DNS, kết nối bị từ chối hoặc timeout mới được báo qua exception tương ứng.
+`client.send(...)` normally returns an `HttpResponse` even for 404 or 500; it does not throw `IOException` merely because the status is not 200. Network, DNS, connection-refused, or timeout failures are what raise exceptions.
 
-### 5.1. Kiểm tra status của tài nguyên thiếu
+### 5.1. Checking status for a missing resource
 
 ```java
 HttpRequest missingRequest = HttpRequest.newBuilder()
@@ -168,11 +168,11 @@ if (missingResponse.statusCode() != 404) {
 }
 ```
 
-Trước khi dùng ví dụ, bảo đảm fixture có chủ đích **không chứa** file cùng tên. Đừng kiểm tra theo giá trị status mà không kiểm soát tài nguyên thử nghiệm.
+Before running this example, ensure the fixture intentionally **does not contain** a file with that name. Never assert status values without controlling test resources.
 
-### 5.2. Phân biệt redirect với nội dung thành công
+### 5.2. Distinguishing redirects from successful content
 
-Nếu server trả `301`, `302`, `307` hoặc `308`, `HttpClient.Redirect.NEVER` giúp giữ status ban đầu. Khi đó:
+If the server returns `301`, `302`, `307`, or `308`, `HttpClient.Redirect.NEVER` preserves the initial status. Then:
 
 ```java
 int status = response.statusCode();
@@ -180,52 +180,52 @@ int status = response.statusCode();
 if (status >= 300 && status < 400) {
     String location = response.headers()
             .firstValue("Location")
-            .orElse("<không có Location>");
+            .orElse("<no Location>");
     System.out.println("Redirect to: " + location);
 }
 ```
 
-Khi bật `Redirect.NORMAL`, client có thể tự theo chuyển hướng; `response.uri()` có thể là URL đích cuối, và status có thể là 200 dù request ban đầu gặp redirect. Muốn xác minh server gốc trả gì, chọn `NEVER` trong bài kiểm thử.
+When `Redirect.NORMAL` is enabled, the client may follow redirects automatically; `response.uri()` can become the final target URI and status can be 200 even if the initial request hit a redirect. To verify what the origin server returned, pick `NEVER` in tests.
 
-## 6. Đọc `HttpHeaders` đúng cách
+## 6. Reading `HttpHeaders` properly
 
-`HttpHeaders` cung cấp cái nhìn read-only về headers. Tên header HTTP không phân biệt hoa/thường khi tra cứu bằng API:
+`HttpHeaders` provides a read-only view of headers. HTTP header names are case-insensitive when queried through the API:
 
 ```java
 String type = response.headers()
         .firstValue("Content-Type")
-        .orElse("<không có>");
+        .orElse("<absent>");
 
 String lowerCaseLookup = response.headers()
         .firstValue("content-type")
-        .orElse("<không có>");
+        .orElse("<absent>");
 
 System.out.println(type);
 System.out.println(lowerCaseLookup);
 ```
 
-Hai lời gọi tra cứu cùng tên header theo quy tắc HTTP. Những phương thức thường dùng:
+Both lookups match the same header name according to HTTP rules. Commonly used methods:
 
-- `firstValue("Content-Type")` trả `Optional<String>`, có thể rỗng nếu header không có.
-- `allValues("Set-Cookie")` trả mọi giá trị cùng tên, không tự ghép hoặc tách dấu phẩy.
-- `firstValueAsLong("Content-Length")` trả `OptionalLong`, có thể rỗng nếu không có header; nếu giá trị không phải số hợp lệ thì có thể ném `NumberFormatException`.
-- `map()` trả view nhiều giá trị để log và gỡ lỗi; không nên dựa vào thứ tự entry trong map.
+- `firstValue("Content-Type")` returns `Optional<String>`, empty if the header is absent.
+- `allValues("Set-Cookie")` returns all values for that header name without joining or splitting on commas automatically.
+- `firstValueAsLong("Content-Length")` returns `OptionalLong`, empty if absent; if the value is not a valid number it can throw `NumberFormatException`.
+- `map()` returns a multi-value map view for logging and debugging; do not depend on entry iteration order in the map.
 
-Header thiếu và header có giá trị rỗng là hai tình huống khác nhau. Khi một header là bắt buộc theo hợp đồng API, test phải thất bại rõ ràng nếu không có nó.
+A missing header and a header with an empty value are two distinct situations. When a header is required by the API contract, the test must fail clearly if it is absent.
 
-### 6.1. `Content-Type` của SimpleFileServer là giá trị suy đoán
+### 6.1. `Content-Type` from SimpleFileServer is a guessed value
 
-`SimpleFileServer.createFileHandler(...)` chọn `Content-Type` của file dựa trên bảng MIME có sẵn. Ví dụ `.html` thường được phục vụ dưới `text/html`, còn `.txt` thường là `text/plain`.
+`SimpleFileServer.createFileHandler(...)` selects a file's `Content-Type` using its built-in MIME table. For instance, `.html` is commonly served as `text/html`, and `.txt` as `text/plain`.
 
-Điều đó không chứng minh file có encoding nào. `Content-Type: text/plain` thiếu parameter `charset` không biến file thành UTF-8; ứng dụng có thể chọn UTF-8 **vì hợp đồng của fixture** đã quy định như vậy.
+That alone does not prove which encoding the file has. `Content-Type: text/plain` lacking a `charset` parameter does not turn a file into UTF-8; the application assumes UTF-8 **because the fixture's contract** defined it that way.
 
-Khi viết test:
+When writing a test:
 
 ```java
 String type = response.headers()
         .firstValue("Content-Type")
         .orElseThrow(() -> new AssertionError(
-                "GET response thiếu Content-Type"));
+                "GET response missing Content-Type"));
 
 if (!type.toLowerCase(java.util.Locale.ROOT)
         .startsWith("text/plain")) {
@@ -233,11 +233,11 @@ if (!type.toLowerCase(java.util.Locale.ROOT)
 }
 ```
 
-Trong ví dụ chỉ phục vụ file `.txt` do bài học kiểm soát. Với file nhị phân hoặc một media type khác, không dùng cùng assertion. Nếu hệ thống yêu cầu chính xác `charset=UTF-8`, cần cấu hình server/handler phù hợp và kiểm tra parameter đó riêng.
+The example serves only `.txt` files controlled by the lesson. Do not apply the same assertion to binary files or other media types. If a system requires exact `charset=UTF-8`, configure the server/handler accordingly and assert that parameter separately.
 
-## 7. So sánh `Content-Length` với số byte nhận được
+## 7. Comparing `Content-Length` against received bytes
 
-`Content-Length` trong HTTP là độ dài tính theo **octet (byte)**. `String.length()` đếm UTF-16 code unit, không phải số byte UTF-8.
+`Content-Length` in HTTP is the length in **octets (bytes)**. `String.length()` counts UTF-16 code units, not UTF-8 byte count.
 
 ```java
 String text = "Cà phê 🌿";
@@ -250,7 +250,7 @@ System.out.println("UTF-16 units = " + units);
 System.out.println("UTF-8 bytes = " + byteLength);
 ```
 
-Sau một GET thành công với fixture tĩnh không áp dụng content coding, có thể kiểm tra header khi server cung cấp:
+After a successful GET on a static fixture without content coding, you can check the header when supplied by the server:
 
 ```java
 byte[] bytes = response.body();
@@ -268,13 +268,13 @@ if (declaredLength.isPresent()) {
 }
 ```
 
-**Không mặc định `Content-Length` luôn tồn tại.** HTTP/1.1 có thể truyền body với cơ chế framing khác, ví dụ chunked transfer coding, nên header có thể vắng. Khi đó, `response.body().length` vẫn cho biết số byte mà `BodyHandler` đã thu thập.
+**Do not assume `Content-Length` is always present.** HTTP/1.1 can transmit bodies with other framing mechanisms, such as chunked transfer coding, in which case the header may be omitted. Even then, `response.body().length` still reports how many bytes `BodyHandler` collected.
 
-Đừng dùng đoạn so sánh này một cách máy móc cho response có `Content-Encoding` như gzip: cần hiểu độ dài đang mô tả representation đã được mã hóa như thế nào và cách client xử lý content coding. Với fixture tĩnh chưa nén, việc so sánh byte là trực tiếp hơn.
+Do not apply this comparison blindly to responses with `Content-Encoding` such as gzip: you need to understand how the length describes the encoded representation and how the client handles content coding. For uncompressed static fixtures, byte comparison is more direct.
 
-## 8. Kiểm tra byte gốc bằng `ofByteArray()`, `Arrays.equals` và SHA-256
+## 8. Verifying raw bytes with `ofByteArray()`, `Arrays.equals`, and SHA-256
 
-Đây là phần quan trọng nhất khi cần biết file server thực sự gửi đúng file.
+This is the most important part when you need to know the file server truly sent the exact file.
 
 ```java
 import java.nio.file.Files;
@@ -288,20 +288,20 @@ byte[] actual = response.body();
 
 if (!Arrays.equals(expected, actual)) {
     throw new AssertionError(
-            "HTTP body không khớp byte của file nguồn");
+            "HTTP body does not match source file bytes");
 }
 ```
 
-Kiểm tra byte bắt được những sai lệch mà trình duyệt có thể không bộc lộ:
+Byte-level verification catches discrepancies that a browser may hide:
 
-- File bị cắt ngắn hoặc thêm byte.
-- Dấu xuống dòng CRLF/LF bị thay đổi.
-- Có hoặc thiếu BOM UTF-8.
-- Charset bị chuyển đổi ngoài ý muốn.
-- File không phải file đã dự kiến dù chữ hiển thị giống.
-- Byte của ảnh, PDF hoặc nội dung nhị phân bị thay đổi.
+- Truncated file or extra trailing bytes.
+- Altered CRLF/LF line endings.
+- Present or missing UTF-8 BOM.
+- Unintended charset conversion.
+- Wrong file served even though displayed text looks similar.
+- Altered bytes in images, PDFs, or binary payloads.
 
-Để log một bản tóm tắt byte mà không in toàn bộ file, dùng `MessageDigest` và `HexFormat`:
+To log a compact byte summary without printing the entire file, use `MessageDigest` and `HexFormat`:
 
 ```java
 import java.security.MessageDigest;
@@ -319,11 +319,11 @@ System.out.println("First bytes = "
                 .formatHex(actual, 0, Math.min(actual.length, 24)));
 ```
 
-Chỉ tính hash không đủ nếu không biết hash kỳ vọng; với fixture cục bộ, có thể tính hash cả file nguồn lẫn body. `Arrays.equals` giúp khẳng định toàn bộ byte bằng nhau khi có hai mảng trong bộ nhớ.
+Hashing alone is insufficient unless you know the expected hash; with a local fixture, you can hash both the source file and the body. `Arrays.equals` confirms full byte-for-byte equality when both arrays fit in memory.
 
-### 8.1. Kiểm chứng UTF-8 nghiêm ngặt khi fixture là văn bản
+### 8.1. Strict UTF-8 validation when the fixture is text
 
-Giả sử fixture được tạo bằng UTF-8. Dùng `CharsetDecoder` để phát hiện byte không hợp lệ:
+Suppose the fixture was created in UTF-8. Use `CharsetDecoder` to detect invalid byte sequences:
 
 ```java
 import java.nio.ByteBuffer;
@@ -339,25 +339,25 @@ String decoded = StandardCharsets.UTF_8.newDecoder()
 System.out.println(decoded);
 ```
 
-`REPORT` giúp phát hiện malformed UTF-8 thay vì thay thế âm thầm bằng ký tự `U+FFFD`. Tuy nhiên, một dãy byte hợp lệ theo UTF-8 không chứng minh nguồn vốn được tạo bằng UTF-8; hợp đồng fixture/file vẫn cần xác định charset.
+`REPORT` detects malformed UTF-8 instead of silently substituting `U+FFFD` replacement characters. Still, a valid UTF-8 byte sequence does not prove the source was originally created in UTF-8; the fixture/file contract must still define the charset.
 
-Với ảnh hoặc file nhị phân, không giải mã body thành `String`. Hãy so byte hoặc so hash, rồi dùng parser/decoder phù hợp loại file nếu cần.
+For images or binary files, never decode the body into a `String`. Compare bytes or hashes, and use a format-appropriate parser/decoder if needed.
 
-## 9. `BodyHandlers.ofString()` dùng charset nào?
+## 9. Which charset does `BodyHandlers.ofString()` use?
 
-Đây là điểm dễ nhầm khi so sánh client tự động với bộ kiểm tra byte.
+This is a common point of confusion when comparing automated clients against byte-level tests.
 
-Theo API `HttpResponse.BodyHandlers` của **Java SE 24**:
+According to the **Java SE 24** `HttpResponse.BodyHandlers` API:
 
-| BodyHandler | Hành vi |
+| BodyHandler | Behavior |
 | --- | --- |
-| `ofString()` | Giải mã body theo charset ghi trong `Content-Type` nếu có và được hỗ trợ; fallback UTF-8 khi thiếu header hoặc charset không được hỗ trợ |
-| `ofString(StandardCharsets.UTF_8)` | Giải mã theo UTF-8 **được chỉ định**, không cần suy từ header |
-| `ofByteArray()` | Giữ body thành `byte[]`, chưa chuyển byte thành `String` |
-| `discarding()` | Bỏ body, phù hợp khi chỉ quan tâm status/header |
-| `ofInputStream()` | Đọc body theo luồng; caller phải đóng/đọc hết stream để giải phóng tài nguyên |
+| `ofString()` | Decodes the body using the charset specified in `Content-Type` if present and supported; falls back to UTF-8 when the header is missing or the charset is unsupported |
+| `ofString(StandardCharsets.UTF_8)` | Decodes using the **specified** UTF-8 charset without inferring from headers |
+| `ofByteArray()` | Keeps the body as `byte[]` without converting bytes into a `String` |
+| `discarding()` | Discards the body, suitable when only status/headers matter |
+| `ofInputStream()` | Streams the body; caller must close or drain the stream to release resources |
 
-Ví dụ:
+Example:
 
 ```java
 HttpResponse<String> textResponse = client.send(
@@ -368,15 +368,15 @@ HttpResponse<String> forcedUtf8 = client.send(
                 java.nio.charset.StandardCharsets.UTF_8));
 ```
 
-Hai cách trên có thể cho kết quả khác nếu header khai báo charset khác UTF-8. Cả hai đều đã chuyển byte thành `String`, nên không còn phù hợp để xác định byte nguyên bản có bị sai, thêm BOM hoặc bị đổi newline hay không.
+These two calls can produce different results if the header declares a charset other than UTF-8. Both already convert bytes into a `String`, so neither is suitable for verifying whether the raw bytes were corrupted, gained a BOM, or changed line endings.
 
-**Đối với bài kiểm chứng này, ưu tiên `ofByteArray()`.** Nó tách bước nhận byte khỏi bước diễn giải charset, giúp so sánh nội dung gửi qua HTTP với file nguồn.
+**For this kind of verification, prefer `ofByteArray()`.** It separates receiving bytes from interpreting charsets, allowing exact comparison of HTTP payloads against the source file.
 
-Đây là hợp đồng của API hiện hành, không được suy rằng `ofString()` luôn dùng UTF-8 bất kể `Content-Type`.
+This is the current API contract—do not assume `ofString()` always uses UTF-8 regardless of `Content-Type`.
 
-## 10. Kiểm chứng `HEAD` mà không tải nội dung file
+## 10. Verifying `HEAD` without downloading file contents
 
-`HEAD` yêu cầu server trả metadata của tài nguyên theo ngữ nghĩa tương ứng với `GET` nhưng **không gửi response body**. Đây là cách kiểm tra status và header mà không tải file lớn về.
+`HEAD` asks the server to return resource metadata with `GET`-equivalent semantics, **without sending a response body**. This is how you verify status and headers without downloading a large file.
 
 ```java
 HttpRequest headRequest = HttpRequest.newBuilder()
@@ -397,13 +397,13 @@ System.out.println("HEAD body bytes = "
         + headResponse.body().length);
 ```
 
-Với tài nguyên có thể truy cập, kỳ vọng status thành công và `headResponse.body().length == 0`. Một số header như `Content-Length` có thể mô tả độ dài body **sẽ được gửi nếu là GET**, do đó **không yêu cầu Content-Length của HEAD bằng 0**.
+For an accessible resource, expect a success status and `headResponse.body().length == 0`. Headers such as `Content-Length` may describe the body size **that would have been sent for GET**, so **do not require HEAD's Content-Length to be 0**.
 
-Server có thể không gửi tất cả metadata của GET trong HEAD, nên test các header được hợp đồng yêu cầu thay vì khẳng định mọi header HEAD phải giống hệt GET. Muốn kiểm chứng byte thực sự của file, vẫn phải gửi GET.
+A server might not send every single GET metadata header in HEAD, so assert the headers required by contract rather than asserting all HEAD headers are identical to GET. To verify actual file bytes, you must still issue GET.
 
-## 11. Ví dụ hoàn chỉnh: kiểm thử GET và HEAD với file nguồn
+## 11. Complete example: testing GET and HEAD against a source file
 
-Tạo file `VerifySimpleFile.java` theo ví dụ sau. Chương trình nhận hai đối số: URL file đang được phục vụ và đường dẫn đến file nguồn cục bộ. File nguồn được giả định là UTF-8 như fixture ở phần 3.
+Create `VerifySimpleFile.java` as shown below. The program takes two arguments: the served file URL and the path to the local source file. The source file is assumed to be UTF-8 like the fixture in Section 3.
 
 ```java
 import java.net.URI;
@@ -459,7 +459,7 @@ public class VerifySimpleFile {
         String contentType = response.headers()
                 .firstValue("Content-Type")
                 .orElseThrow(() -> new AssertionError(
-                        "GET thiếu Content-Type"));
+                        "GET missing Content-Type"));
 
         require(contentType.toLowerCase(Locale.ROOT)
                         .startsWith("text/plain"),
@@ -467,18 +467,18 @@ public class VerifySimpleFile {
 
         require(response.headers()
                         .firstValue("Content-Encoding").isEmpty(),
-                "Fixture không mong đợi Content-Encoding");
+                "Fixture does not expect Content-Encoding");
 
         byte[] actual = response.body();
         require(Arrays.equals(expected, actual),
-                "GET body khác byte file nguồn");
+                "GET body differs from source file bytes");
 
         var declared = response.headers()
                 .firstValueAsLong("Content-Length");
 
         if (declared.isPresent()) {
             require(declared.getAsLong() == actual.length,
-                    "GET Content-Length không khớp số byte");
+                    "GET Content-Length does not match byte count");
         }
 
         String decoded = StandardCharsets.UTF_8.newDecoder()
@@ -508,7 +508,7 @@ public class VerifySimpleFile {
         require(headResponse.statusCode() == 200,
                 "HEAD status = " + headResponse.statusCode());
         require(headResponse.body().length == 0,
-                "HEAD không được có response body");
+                "HEAD must not have a response body");
 
         System.out.println("HEAD status: "
                 + headResponse.statusCode());
@@ -517,33 +517,33 @@ public class VerifySimpleFile {
 }
 ```
 
-Chạy client trong terminal khác với terminal đang chạy `jwebserver`:
+Run the client in a different terminal from the one running `jwebserver`:
 
 ```shell
 java VerifySimpleFile.java http://127.0.0.1:8000/xin-chao.txt public/xin-chao.txt
 ```
 
-Chương trình sẽ thất bại rõ ràng nếu GET/HEAD không trả `200`, `Content-Type` không phù hợp file `.txt`, có content coding ngoài hợp đồng, byte response khác byte file nguồn, `Content-Length` có nhưng không khớp, hoặc byte không hợp lệ theo UTF-8.
+The program fails clearly if GET/HEAD does not return `200`, `Content-Type` does not suit a `.txt` file, an unexpected content coding appears, response bytes differ from source file bytes, `Content-Length` is present and mismatched, or bytes are invalid UTF-8.
 
-### 11.1. Kết quả kiểm tra thành công có ý nghĩa gì?
+### 11.1. What does a passing check mean?
 
-Khi chương trình in `PASS`, nó chứng minh **trong lần request này**:
+When the program prints `PASS`, it proves **for this request**:
 
-- GET và HEAD trả status mong đợi.
-- Media type của fixture phù hợp.
-- Body GET trùng chính xác từng byte với file được chọn làm chuẩn.
-- Byte có thể giải mã UTF-8 nghiêm ngặt.
-- HEAD không có body.
+- GET and HEAD returned the expected statuses.
+- The fixture's media type matches.
+- The GET body matches the reference file byte-for-byte.
+- The bytes pass strict UTF-8 decoding.
+- HEAD has no body.
 
-Đó là kiểm chứng HTTP lặp lại được, độc lập cách trình duyệt render HTML hay thay đổi font/charset hiển thị. Kết quả không thay thế các bài kiểm thử bảo mật, tải hoặc tính ổn định của server.
+This is a repeatable HTTP verification independent of how a browser renders HTML or swaps display fonts/charsets. The result does not replace security, load, or server stability testing.
 
-### 11.2. Vì sao không tự đóng `HttpClient` trong ví dụ?
+### 11.2. Why is `HttpClient` not closed in the example?
 
-Ví dụ sử dụng các API có sẵn từ Java 18 và kết thúc tiến trình sau khi kiểm thử. Trên các JDK mới hơn, `HttpClient` có API quản lý vòng đời bổ sung; trong ứng dụng chạy lâu, nên tái sử dụng client và giải phóng tài nguyên theo API của JDK đang dùng. Bản thân ví dụ không mở body streaming cần đóng, vì `ofByteArray()` đọc hết response body trước khi `send` trả về.
+The example uses APIs available since Java 18 and exits the process once verification completes. On newer JDKs, `HttpClient` includes additional lifecycle management APIs; in long-running applications, reuse the client and release resources using the APIs of the JDK in use. The example itself opens no streaming body requiring closure because `ofByteArray()` consumes the entire response body before `send` returns.
 
-## 12. Kiểm thử request không hợp lệ hoặc method không được hỗ trợ
+## 12. Testing invalid requests or unsupported methods
 
-Một bộ test tốt có cả tình huống âm tính. Với `jwebserver`, file handler chỉ phục vụ GET và HEAD.
+A thorough test suite includes negative cases. With `jwebserver`, the file handler serves only GET and HEAD.
 
 ```java
 HttpRequest post = HttpRequest.newBuilder()
@@ -563,105 +563,105 @@ if (status != 405 && status != 501) {
 }
 ```
 
-Tài liệu lệnh `jwebserver` cho phép cả hai mã 405/501 với các request không được hỗ trợ. Nếu kiểm thử trực tiếp `SimpleFileServer.createFileHandler(...)` theo hợp đồng API, có thể xác định riêng kết quả 405.
+The `jwebserver` command docs permit either 405 or 501 for unsupported requests. When testing `SimpleFileServer.createFileHandler(...)` directly against its API contract, you can assert 405 specifically.
 
-Đừng dùng `HttpClient` để giả định một server production bất kỳ cũng sẽ cho đúng kết quả này. Kỳ vọng status phải được lấy từ hợp đồng của hệ thống đang kiểm tra.
+Do not use `HttpClient` to assume an arbitrary production server will return the exact same code. Expected statuses must come from the contract of the system under test.
 
-## 13. Khi response là file lớn hoặc nhị phân
+## 13. When the response is a large or binary file
 
-`BodyHandlers.ofByteArray()` giữ toàn bộ response trong bộ nhớ. Đây là lựa chọn tốt cho fixture nhỏ và vừa, nhưng không phù hợp khi tải file nhiều gigabyte.
+`BodyHandlers.ofByteArray()` holds the entire response in memory. This works well for small and medium fixtures, but is unsuitable for multi-gigabyte downloads.
 
-Các lựa chọn khác:
+Other options:
 
-- `BodyHandlers.ofFile(path)` để ghi body ra file rồi so byte hoặc tính hash khi cần.
-- `BodyHandlers.ofInputStream()` để đọc theo luồng, kết hợp `MessageDigest` và so sánh byte theo chunk.
-- `BodyHandlers.discarding()` khi chỉ cần status và headers, không kiểm chứng body.
-- `HEAD` khi chỉ cần metadata server sẵn sàng công bố.
+- `BodyHandlers.ofFile(path)` to write the body to a file and then compare bytes or compute a hash if needed.
+- `BodyHandlers.ofInputStream()` to read as a stream, feeding `MessageDigest` and comparing bytes in chunks.
+- `BodyHandlers.discarding()` when only status and headers are needed without verifying the body.
+- `HEAD` when only metadata the server is willing to provide is needed.
 
-Với `ofInputStream()`, phải đọc hết hoặc đóng `InputStream` để giải phóng tài nguyên HTTP. Với `ofFile(path)`, cần xác định rõ đường dẫn đích, quyền ghi và cách xử lý file chưa hoàn chỉnh nếu request lỗi.
+With `ofInputStream()`, you must drain or close the `InputStream` to free HTTP resources. With `ofFile(path)`, clarify the destination path, write permissions, and how incomplete files are handled if the request fails.
 
-Dữ liệu ảnh, font, ZIP hoặc PDF phải được kiểm tra như byte. Không cố gọi `ofString()` hoặc giải mã UTF-8 chỉ vì muốn in body trong terminal.
+Image, font, ZIP, or PDF data must be checked as bytes. Do not call `ofString()` or decode as UTF-8 just to print the body in a terminal.
 
-### 13.1. Hash không thay thế kiểm tra hợp đồng HTTP
+### 13.1. Hashing does not replace HTTP contract checks
 
-SHA-256 giúp biết byte response có trùng với một bản chuẩn hay không; nhưng hai file có cùng nội dung vẫn có thể được server gửi với metadata khác nhau. Vì vậy, bộ kiểm thử cần xác minh cả **status**, **headers** và **body bytes** theo yêu cầu của tài nguyên.
+SHA-256 tells you whether response bytes match a reference copy; however, two files with identical content can still be sent with different metadata. Thus, the test suite must verify **status**, **headers**, and **body bytes** per the resource's requirements.
 
-## 14. Các tình huống dễ làm kiểm thử sai
+## 14. Situations that easily break tests
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| Browser mở file đúng nhưng test byte thất bại | Có BOM, newline, encoding hoặc file nguồn khác dự kiến | So sánh `Arrays.equals` và hex để tìm byte khác |
-| GET trả 404 | Sai URL, sai thư mục `-d` hoặc fixture chưa được tạo | Kiểm tra địa chỉ server và đường dẫn tương đối tới root |
-| `ConnectException` | Server chưa chạy hoặc sai địa chỉ/port | Kiểm tra `jwebserver` và URL `127.0.0.1:8000` |
-| GET trả 200 nhưng `Content-Type` lạ | MIME được suy đoán theo phần mở rộng | Xác minh extension hoặc cấu hình handler theo hợp đồng |
-| `Content-Length` không có | Response có cách framing khác hoặc server không gửi header | Chỉ kiểm tra header khi xuất hiện; dùng `body.length` để đếm byte đã nhận |
-| HEAD có `Content-Length` dương | Header phản ánh kích thước body của GET tương ứng | Không yêu cầu Content-Length của HEAD bằng 0 |
-| GET lỗi khi in `String` | Body không phải UTF-8 hoặc là dữ liệu nhị phân | Giữ `byte[]`, xác định charset/media type trước |
-| 3xx bị tự chuyển thành 200 | Client được cấu hình theo redirect | Dùng `Redirect.NEVER` để kiểm tra phản hồi ban đầu |
-| HTML lỗi bị coi là file đúng | Chỉ kiểm tra body không rỗng | Kiểm tra status và so byte với file chuẩn |
-| BodyHandler nhận 404 vẫn có dữ liệu | Body handler không tự từ chối mã status | Kiểm tra `statusCode()` trước khi dùng dữ liệu |
+| Browser opens file fine, but byte test fails | BOM, newline, encoding, or source file differs from expected | Compare with `Arrays.equals` and hex to find differing bytes |
+| GET returns 404 | Wrong URL, wrong `-d` directory, or fixture not created yet | Check server address and path relative to root |
+| `ConnectException` | Server not running or wrong address/port | Check `jwebserver` and URL `127.0.0.1:8000` |
+| GET returns 200 with unexpected `Content-Type` | MIME guessed by file extension | Verify extension or configure handler per contract |
+| `Content-Length` is absent | Response uses another framing or server omitted header | Check header only when present; use `body.length` for received byte count |
+| HEAD has positive `Content-Length` | Header reflects the size of the corresponding GET body | Do not require HEAD's `Content-Length` to be 0 |
+| GET fails when printed as `String` | Body is not UTF-8 or is binary data | Keep `byte[]`, determine charset/media type first |
+| 3xx turns into 200 automatically | Client configured to follow redirects | Use `Redirect.NEVER` to inspect the initial response |
+| Error HTML treated as valid file | Checked only that body is non-empty | Check status and compare bytes with reference file |
+| BodyHandler receives 404 and still has data | Body handler does not reject error status codes automatically | Check `statusCode()` before using payload |
 
-## 15. Checklist tự động hóa một bài kiểm chứng HTTP
+## 15. Checklist for automating an HTTP verification test
 
-Trước khi đánh dấu bài kiểm thử thành công, xác minh:
+Before marking a test passing, verify:
 
-1. Đã dùng đúng JDK và server đang chạy trên loopback.
-2. `jwebserver` phục vụ đúng thư mục fixture.
-3. URL file được encode đúng; tài nguyên có tồn tại.
-4. HTTP status đúng theo từng request GET, HEAD hoặc request âm tính.
-5. `Content-Type` phù hợp media type mong đợi; không suy đoán charset từ phần mở rộng.
-6. `Content-Encoding` có được sử dụng hay không; xử lý nếu có.
-7. `Content-Length` được hiểu là số byte và có thể không xuất hiện.
-8. GET body được nhận bằng `ofByteArray()` nếu cần so byte.
-9. Byte được so với nguồn chuẩn bằng `Arrays.equals` hoặc hash.
-10. Với fixture văn bản, decoder sử dụng đúng charset và báo lỗi khi byte không hợp lệ.
-11. HEAD không có body, nhưng metadata không nhất thiết bằng 0.
-12. Redirect và các tình huống 404, 405/501 được kiểm tra rõ.
-13. Kết quả có thể chạy lặp lại mà không cần mở trình duyệt.
+1. Correct JDK is used and server is running on loopback.
+2. `jwebserver` serves the intended fixture directory.
+3. File URL is properly encoded; resource exists.
+4. HTTP status matches each GET, HEAD, or negative request.
+5. `Content-Type` matches expected media type; do not infer charset from file extension.
+6. Whether `Content-Encoding` is used; handle it if present.
+7. `Content-Length` is understood as byte count and may be absent.
+8. GET body is received via `ofByteArray()` when byte comparison is needed.
+9. Bytes are compared to the reference source with `Arrays.equals` or hash.
+10. For text fixtures, decoder uses the right charset and reports invalid bytes.
+11. HEAD has no body, though metadata is not necessarily 0.
+12. Redirects and 404, 405/501 cases are tested explicitly.
+13. Suite can be re-run without opening a browser.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-**Bài 1.** Trình duyệt hiển thị đúng nội dung `xin-chao.txt`. Điều đó có chứng minh server đã gửi đúng byte UTF-8 không?
+**Exercise 1.** A browser displays `xin-chao.txt` properly. Does that prove the server sent exact UTF-8 bytes?
 
-*Đáp án:* Không. Trình duyệt đã giải mã và render nội dung. Dùng `BodyHandlers.ofByteArray()`, so byte với file nguồn và dùng decoder UTF-8 nghiêm ngặt để kiểm tra.
+*Answer:* No. The browser decoded and rendered the content. Use `BodyHandlers.ofByteArray()`, compare bytes against the source file, and use a strict UTF-8 decoder to verify.
 
-**Bài 2.** Muốn biết một file tồn tại và xem metadata mà không tải body, nên dùng GET hay HEAD?
+**Exercise 2.** To check whether a file exists and inspect its metadata without downloading the body, should you use GET or HEAD?
 
-*Đáp án:* Dùng HEAD. HEAD trả status và header theo ngữ nghĩa của tài nguyên mà không có response body. Nếu cần xác minh byte, phải dùng GET.
+*Answer:* Use HEAD. HEAD returns status and headers with the resource's semantics without a response body. To verify bytes, you must use GET.
 
-**Bài 3.** HEAD trả `Content-Length: 100` và body dài 0. Có phải server sai không?
+**Exercise 3.** HEAD returns `Content-Length: 100` and a body of length 0. Is the server wrong?
 
-*Đáp án:* Không nhất thiết. Với HEAD, Content-Length có thể mô tả kích thước representation của GET tương ứng. Response body của HEAD vẫn không được gửi.
+*Answer:* Not necessarily. For HEAD, `Content-Length` can describe the size of the corresponding GET representation. HEAD still sends no response body.
 
-**Bài 4.** `BodyHandlers.ofString()` có luôn giải mã UTF-8 dù header `Content-Type` ghi charset khác không?
+**Exercise 4.** Does `BodyHandlers.ofString()` always decode as UTF-8 even if the `Content-Type` header specifies another charset?
 
-*Đáp án:* Không. Theo Java SE 24, overload không truyền charset dùng charset từ `Content-Type` nếu có và được hỗ trợ; nếu thiếu hoặc không được hỗ trợ thì fallback UTF-8. `ofString(StandardCharsets.UTF_8)` mới chọn UTF-8 tường minh.
+*Answer:* No. Per Java SE 24, the no-arg overload uses the charset from `Content-Type` if present and supported; if missing or unsupported, it falls back to UTF-8. Only `ofString(StandardCharsets.UTF_8)` selects UTF-8 explicitly.
 
-**Bài 5.** Khi `GET` trả 404 nhưng body có HTML, tại sao không được coi là file tải thành công?
+**Exercise 5.** When `GET` returns 404 yet the body contains HTML, why must it not be treated as a successful file download?
 
-*Đáp án:* Body có thể chứa nội dung trang lỗi. Phải xác minh `statusCode()` trước khi dùng body và so byte với file kỳ vọng.
+*Answer:* The body may contain an error page. You must verify `statusCode()` before using the body and compare bytes against the expected file.
 
-**Bài 6.** Một file `.txt` có `Content-Type: text/plain` nhưng không có `charset`. Có thể kết luận server đã tự chuyển nội dung sang UTF-8 không?
+**Exercise 6.** A `.txt` file has `Content-Type: text/plain` without `charset`. Can we conclude the server automatically converted the content to UTF-8?
 
-*Đáp án:* Không. SimpleFileServer chọn media type theo bảng MIME; nó không tự chuyển đổi byte file. Charset phải được xác định từ hợp đồng fixture hoặc metadata đáng tin cậy.
+*Answer:* No. SimpleFileServer chooses media types from a MIME table; it does not convert file bytes. Charset must be determined from the fixture contract or reliable metadata.
 
-**Bài 7.** Vì sao `Content-Length` có thể không xuất hiện dù GET nhận body thành công?
+**Exercise 7.** Why can `Content-Length` be absent even when GET receives a body successfully?
 
-*Đáp án:* HTTP có các cách framing khác ngoài Content-Length, ví dụ chunked transfer coding. Có thể dùng `response.body().length` để kiểm tra số byte đã nhận khi body được đưa vào `byte[]`.
+*Answer:* HTTP supports framing mechanisms other than Content-Length, such as chunked transfer coding. You can use `response.body().length` to check how many bytes were received once the body is read into a `byte[]`.
 
-**Bài 8.** Khi cần kiểm tra file lớn, nên dùng gì thay cho `ofByteArray()`?
+**Exercise 8.** When testing large files, what should you use instead of `ofByteArray()`?
 
-*Đáp án:* Dùng `ofInputStream()` để đọc theo chunk hoặc `ofFile(path)` để lưu body, sau đó tính hash/so sánh. Với InputStream phải đóng hoặc đọc hết để giải phóng tài nguyên.
+*Answer:* Use `ofInputStream()` to read in chunks or `ofFile(path)` to save the body, then hash/compare. With `InputStream`, make sure to close or drain it to free resources.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-`HttpClient` giúp kiểm chứng Simple Web Server mà không phụ thuộc trình duyệt. Cần tách biệt ba bằng chứng: **status** cho biết kết quả xử lý HTTP, **headers** mô tả representation và **byte body** xác nhận dữ liệu thực sự được gửi.
+`HttpClient` lets you verify Simple Web Server without relying on a browser. Separate three pieces of evidence: **status** indicates HTTP handling outcome, **headers** describe the representation, and **body bytes** confirm the exact data transmitted.
 
-Với file tĩnh, kết hợp GET + `ofByteArray()` + so byte với file nguồn; dùng HEAD để kiểm tra metadata mà không tải body. Dùng `HttpHeaders.firstValue`, `firstValueAsLong` và `statusCode()` để kiểm tra chính xác hợp đồng. Hiểu rằng `ofString()` có thể giải mã theo charset trong `Content-Type`, trong khi `ofString(Charset)` dùng charset chỉ định; chúng không thay thế kiểm tra byte nguyên bản.
+For static files, combine GET + `ofByteArray()` + byte comparison against the source file; use HEAD to inspect metadata without downloading the body. Use `HttpHeaders.firstValue`, `firstValueAsLong`, and `statusCode()` to assert the contract accurately. Remember that `ofString()` may decode using a charset from `Content-Type`, whereas `ofString(Charset)` uses the specified charset; neither replaces raw byte verification.
 
-Simple Web Server từ JDK 18 vẫn hữu ích trên các JDK hiện đại cho bài thử cục bộ, nhưng chỉ dành cho phát triển, thử nghiệm và gỡ lỗi. Một bộ kiểm thử tốt cần chạy lại được và phát hiện sai status, header, charset hoặc byte mà trình duyệt có thể che khuất.
+Simple Web Server from JDK 18 remains useful on modern JDKs for local testing, though it is meant strictly for development, testing, and debugging. A solid test suite should be repeatable and catch wrong status codes, headers, charsets, or bytes that a browser might mask.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Oracle JDK 24 — jwebserver Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jwebserver.html).
 - [Oracle Java SE 24 — SimpleFileServer](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html).

@@ -1,20 +1,20 @@
-# Chẩn đoán lỗi Java: kiểm soát dữ liệu nhạy cảm trong thông điệp chẩn đoán
+# Java Error Diagnostics: Controlling Sensitive Data in Diagnostic Messages
 
-> **Phạm vi Java 15 và JDK hiện đại:** Khi xảy ra lỗi, ứng dụng Java thường tạo exception, stack trace, log event, HTTP error response, distributed trace, JFR recording, heap dump hoặc báo cáo crash. Những kênh này rất hữu ích để tìm nguyên nhân, nhưng cũng có thể tiết lộ mật khẩu, access token, cookie, dữ liệu cá nhân, khóa riêng, thông tin hệ thống hoặc dữ liệu nghiệp vụ. Cách an toàn không chỉ là “ẩn bớt log”: phải **giới hạn ngay dữ liệu được thu thập**, thiết kế schema chẩn đoán theo allowlist, kiểm soát mã lỗi và correlation ID, chống log injection, bảo vệ các tệp chẩn đoán, quyền truy cập và vòng đời lưu trữ. Các ví dụ dùng API chuẩn Java 17+ và cũng áp dụng tư duy bảo mật cho Java 15; không dựa vào kỹ thuật legacy.
+> **Java 15 and modern JDK scope:** When errors happen, Java applications often produce exceptions, stack traces, log events, HTTP error responses, distributed traces, JFR recordings, heap dumps, or crash reports. These channels are invaluable for finding root causes, yet can also expose passwords, access tokens, cookies, personal data, private keys, system details, or business data. Safety requires more than "hiding a few logs": you must **restrict collected data at the source**, design allowlisted diagnostic schemas, control error codes and correlation IDs, prevent log injection, and protect diagnostic files, access permissions, and retention lifecycles. Examples use standard Java 17+ APIs while applying security practices applicable to Java 15, without relying on legacy techniques.
 
-## 1. Vì sao chẩn đoán có thể trở thành nguồn rò rỉ?
+## 1. Why Can Diagnostics Become a Data Leak Source?
 
-Xét một chức năng đăng nhập. Một exception chứa thông điệp như sau là nguy hiểm:
+Consider a login feature. An exception containing the following message is dangerous:
 
 ~~~text
 Authentication failed for password=<secret> and token=<token>
 ~~~
 
-Nếu ứng dụng ghi `exception.getMessage()` hoặc `printStackTrace()` vào log, chính **exception message** đó có thể được lưu trên console, agent, hệ thống log tập trung, dashboard, thông báo chat hoặc ticket hỗ trợ. Ngay cả khi ứng dụng không bao giờ in biến `password` trực tiếp, **dữ liệu đã đi vòng vào throwable**.
+If the application logs `exception.getMessage()` or `printStackTrace()`, that **exception message** itself can persist on consoles, agents, centralized log stores, dashboards, chat alerts, or support tickets. Even if the application never prints `password` directly, **the data took a detour through the throwable**.
 
-Một ví dụ khác: chương trình chụp **heap dump** để tìm memory leak. Dù application logs được che sạch, bộ nhớ heap có thể chứa `String`/`byte[]`/objects mang dữ liệu nhạy cảm; heap dump vì thế phải được xử lý như **artifact bảo mật cao**, không như một file log thông thường.
+Another example: capturing a **heap dump** to hunt a memory leak. Even when application logs are thoroughly scrubbed, heap memory can hold `String`/`byte[]`/objects carrying sensitive data; heap dumps must therefore be treated as **high-sensitivity artifacts**, never as ordinary log files.
 
-### Những đường đi dữ liệu cần mô hình hóa
+### Data Paths to Model
 
 ~~~text
 Untrusted / sensitive input
@@ -29,41 +29,41 @@ Untrusted / sensitive input
    +--> Support bundle / incident ticket / dashboard / alert
                  |
                  v
-       Người xem / lưu trữ / hệ thống bên thứ ba
+       Viewers / storage / third-party systems
 ~~~
 
-**Nguyên tắc cốt lõi:** mọi kênh chẩn đoán là một **điểm xuất dữ liệu** cần phân loại, giới hạn và áp chính sách. Không đồng nhất “chỉ nhân viên kỹ thuật xem được” với “an toàn để ghi mọi dữ liệu”.
+**Core principle:** every diagnostic channel is a **data egress point** requiring classification, bounds, and policy enforcement. Never equate "only engineers can view it" with "safe to record anything".
 
-## 2. Phân loại dữ liệu trước khi thiết kế thông điệp
+## 2. Classify Data Before Designing Messages
 
-Một chính sách ví dụ có thể chia dữ liệu thành:
+An example policy can divide data into:
 
-| Lớp | Ví dụ | Cách dùng trong chẩn đoán |
+| Class | Examples | Diagnostic Usage |
 | --- | --- | --- |
-| Public/technical | Tên operation từ enum, loại lỗi chuẩn hóa, HTTP status | Có thể ghi nếu thực sự cần, giới hạn kích thước và kiểm soát format |
-| Internal operational | Tên service, environment, build version, internal request ID | Ghi theo nhu cầu quan sát, kiểm soát truy cập |
-| Personal/sensitive | Email, họ tên, IP có khả năng nhận diện, địa chỉ, hồ sơ cá nhân, số tài khoản | Thường không ghi raw; chỉ xử lý nếu có cơ sở và mục đích hợp lệ |
-| Credential/secret | Password, refresh/access token, API key, cookie/session, private key, database password, seed | **Không ghi trực tiếp** vào logs/traces/diagnostics |
-| Confidential business | Giá giao dịch, nội dung hợp đồng, dữ liệu khách hàng, query có tham số | Mặc định không ghi raw; cân nhắc field được cho phép, masking/tokenization |
+| Public/technical | Enum operation name, standardized error code, HTTP status | Recordable when genuinely needed; bound size and control format |
+| Internal operational | Service name, environment, build version, internal request ID | Record per observability needs with access controls |
+| Personal/sensitive | Email, full name, identifying IP, address, personal profile, account number | Usually avoid raw logging; handle only with valid legal/operational basis |
+| Credential/secret | Passwords, refresh/access tokens, API keys, cookies/sessions, private keys, DB passwords, seeds | **Never record directly** in logs, traces, or diagnostics |
+| Confidential business | Transaction amounts, contract text, customer data, parameterized queries | Avoid raw logging by default; consider allowlisted fields or masking/tokenization |
 
-**Lưu ý pháp lý:** dữ liệu nào là PII hoặc sensitive còn phụ thuộc luật, ngành và ngữ cảnh. Bảng là **mẫu tư duy kỹ thuật**, không thay thế chính sách bảo vệ dữ liệu của tổ chức.
+**Compliance note:** what counts as PII or sensitive data depends on law, industry, and context. This table is a **technical mental model**, not a substitute for your organization's data-protection policy.
 
-Các nguồn thường bị bỏ sót:
+Frequently overlooked sources:
 
-- `Authorization: Bearer ...`, `Cookie`, `Set-Cookie`, webhook secret;
-- `password`, `client_secret`, OAuth authorization code, signed URL query string;
-- DSN/connection URL chứa `user:password@host`;
-- HTTP request/response bodies có dữ liệu người dùng;
-- SQL parameters, full object `toString()`, JSON serialization toàn DTO;
-- Header `X-API-Key` và session correlation nhạy cảm;
-- File paths, environment names hoặc JVM arguments mang secret;
-- Exception cause lồng nhau do JDBC/HTTP client thư viện bên ngoài tạo ra.
+- `Authorization: Bearer ...`, `Cookie`, `Set-Cookie`, webhook secrets;
+- `password`, `client_secret`, OAuth authorization codes, signed URL query strings;
+- DSN/connection URLs containing `user:password@host`;
+- HTTP request/response bodies containing user data;
+- SQL parameters, full object `toString()`, full-DTO JSON serializations;
+- `X-API-Key` headers and sensitive session correlation tokens;
+- File paths, environment names, or JVM arguments carrying secrets;
+- Nested exception causes generated by third-party JDBC/HTTP client libraries.
 
-Đặc biệt: **một session ID hoặc token không trở thành an toàn chỉ vì được gọi là correlation ID**.
+In particular: **a session ID or token does not become safe merely by calling it a correlation ID**.
 
-## 3. Thiết kế schema chẩn đoán theo allowlist, không dùng blacklist toàn văn
+## 3. Design Allowlisted Diagnostic Schemas Instead of Full-Text Blacklists
 
-Một event hữu ích có thể chỉ cần:
+A useful event often needs only:
 
 ~~~json
 {
@@ -76,79 +76,79 @@ Một event hữu ích có thể chỉ cần:
 }
 ~~~
 
-Các field trên là **ví dụ với dữ liệu thử nghiệm**, không phải log thực tế. Không có password, email, token, request body hoặc thông điệp exception raw.
+These fields are **synthetic test examples**, not real logs. There are no passwords, emails, tokens, request bodies, or raw exception messages.
 
-### Vì sao allowlist tốt hơn regex redaction sau cùng?
+### Why Are Allowlists Better Than Post-Hoc Regex Redaction?
 
-**Blacklist** cố tìm mọi dạng secret trong một string tự do: `password=...`, `token=...`, `secret=...`. Nhưng token có thể được đặt trong JSON lồng nhau, URL-encoded, base64, nhiều dòng, không có tên field chuẩn hoặc do thư viện tự thêm. Regex không thể nhận ra mọi loại dữ liệu nhạy cảm.
+**Blacklists** try to spot every secret pattern inside free-form strings: `password=...`, `token=...`, `secret=...`. Yet tokens can hide inside nested JSON, URL encoding, base64, multiline strings, non-standard field names, or library-added text. Regexes cannot reliably catch every sensitive format.
 
-**Allowlist** chỉ ghi đúng các field đã phê duyệt:
+**Allowlists** emit only pre-approved fields:
 
-- `event` và `operation` lấy từ enum/controlled vocabulary;
-- `reason_code` là mã lỗi cố định, không phải `Throwable.getMessage()`;
-- `request_id` là ID nội bộ được sinh bởi server hoặc được validate nghiêm ngặt;
-- `http_status`, `duration_ms` là số đo hoặc mã trạng thái;
-- Tenant/resource identifiers chỉ đưa vào nếu chính sách cho phép và không tiết lộ dữ liệu liên tenant.
+- `event` and `operation` drawn from enums/controlled vocabularies;
+- `reason_code` is a fixed error code, never `Throwable.getMessage()`;
+- `request_id` is a server-generated or strictly validated internal ID;
+- `http_status` and `duration_ms` are status codes or numeric measurements;
+- Tenant/resource identifiers are included only if permitted by policy without leaking cross-tenant data.
 
-Lợi ích: người viết event **không có API để truyền cả request object** hoặc Exception raw vào payload thông thường.
+Benefit: callers emitting events **have no API parameter for passing a whole request object** or raw `Exception` into standard payloads.
 
-### Phân biệt event code và human-readable details
+### Separating Event Codes from Human-Readable Details
 
-Một mã như `UPSTREAM_TIMEOUT` hoặc `DB_UNAVAILABLE` ổn định, dễ search/aggregate và ít rủi ro hơn chuỗi:
+Codes like `UPSTREAM_TIMEOUT` or `DB_UNAVAILABLE` are stable, easy to search/aggregate, and far safer than:
 
 ~~~text
 Connection failed to jdbc:postgresql://user:password@db.internal/...
 ~~~
 
-Với câu lỗi gửi cho client, nên có **message công khai tách riêng**, không chỉ copy message kỹ thuật từ backend. Một mã HTTP 500 hoặc JSON code ổn định giúp client biết trạng thái mà không tiết lộ nội bộ.
+For client-facing text, maintain **separate public messages** rather than copying backend technical messages. Stable HTTP statuses or JSON error codes communicate outcome without exposing internals.
 
-## 4. Exception: điểm rò rỉ phổ biến nhất trong Java
+## 4. Exceptions: The Most Common Leakage Point in Java
 
-Java `Throwable` có:
+Java `Throwable` provides:
 
-- `getMessage()` và `getLocalizedMessage()`;
-- `getCause()`, chuỗi nguyên nhân;
-- `getSuppressed()`, những exception bổ sung;
+- `getMessage()` and `getLocalizedMessage()`;
+- `getCause()`, the cause chain;
+- `getSuppressed()`, suppressed exceptions;
 - `getStackTrace()`, stack trace elements;
-- `toString()` và `printStackTrace()`.
+- `toString()` and `printStackTrace()`.
 
-### 4.1. Vì sao in một Throwable có thể lộ thông tin?
+### 4.1. Why Can Printing a `Throwable` Leak Information?
 
-Theo Java API, `Throwable.toString()` thường ghép tên exception class với thông điệp được trả bởi `getLocalizedMessage()`. `printStackTrace()` in exception và backtrace; có thể kèm các cause/suppressed exception. Nếu một thông điệp lỗi cấp dưới chứa token, SQL text hoặc URL nhạy cảm, lời gọi:
+Per the Java API, `Throwable.toString()` typically joins the exception class name with `getLocalizedMessage()`. `printStackTrace()` prints the exception and backtrace, often including causes and suppressed exceptions. If a lower-level error message holds a token, SQL text, or sensitive URL, calls like:
 
 ~~~java
-// Mảnh minh họa KHÔNG AN TOÀN khi Throwable chứa dữ liệu nhạy cảm.
+// UNSAFE illustrative fragment when Throwable holds sensitive data.
 System.err.println(exception);
 exception.printStackTrace();
 logger.log(Level.SEVERE, "Request failed", exception);
 ~~~
 
-có thể chuyển dữ liệu nhạy cảm sang kênh log. **Parameterized logging không tự loại bỏ điều này**; nhiều framework khi nhận `Throwable` vẫn in message/cause/stack trace.
+can forward sensitive data straight into logs. **Parameterized logging does not neutralize this**; many frameworks accepting a `Throwable` still print message, cause, and stack trace.
 
-**Lưu ý chính xác:** stack trace thông thường **không in tất cả local variables mặc định**. Nhưng class names, methods, file/line positions, exception messages và cause chain vẫn có thể nhạy cảm; các công cụ heap/debug/profiling sâu hơn có khả năng truy cập nhiều dữ liệu hơn.
+**Exact clarification:** standard stack traces **do not dump all local variables by default**. Still, class names, methods, file/line locations, exception messages, and cause chains can remain sensitive, while deeper heap/debug/profiling tools capture far more state.
 
-### 4.2. Không tạo exception message chứa secret ngay từ đầu
+### 4.2. Never Construct Exception Messages with Secrets in the First Place
 
-Không nên:
+Avoid:
 
 ~~~java
-// SAI: thông điệp đã chứa dữ liệu nhạy cảm.
+// WRONG: the message already holds sensitive data.
 throw new IllegalArgumentException(
         "Bad token: " + suppliedToken);
 ~~~
 
-Nên:
+Prefer:
 
 ~~~java
-// ĐÚNG VỀ TƯ DUY: mã lỗi được kiểm soát.
+// RIGHT MINDSET: controlled error code.
 throw new IllegalArgumentException("INVALID_AUTH_TOKEN");
 ~~~
 
-**Tuy nhiên**, một thông điệp cố định không thay thế validation và auth. Ngoài ra, nếu bao gói exception bằng constructor có cause, hãy nhớ rằng tầng logging phía trên **có thể in cả cause chain**, bao gồm thông điệp nhạy cảm từ thư viện bên thứ ba.
+**However**, a fixed message does not replace validation and authentication. Moreover, when wrapping an exception via a constructor taking `cause`, remember that outer logging layers **may print the entire cause chain**, including sensitive messages from third-party libraries.
 
-### 4.3. Không đưa raw exception vào HTTP response
+### 4.3. Never Put Raw Exceptions in HTTP Responses
 
-Pattern nên áp dụng:
+Recommended pattern:
 
 ~~~text
 Internal exception with technical details
@@ -163,7 +163,7 @@ Error mapping policy
         +--> restricted incident investigation if authorized
 ~~~
 
-Mẫu trả client:
+Client response template:
 
 ~~~json
 {
@@ -173,205 +173,205 @@ Mẫu trả client:
 }
 ~~~
 
-Không gửi stack trace, database connection string, upstream response body hay debug internals cho client trong production. Thông điệp phải nhất quán, tránh tạo oracle tiết lộ thông tin về sự tồn tại tài khoản, credential hoặc tài nguyên nhạy cảm.
+Never send stack traces, database connection strings, upstream response bodies, or debug internals to production clients. Keep messages consistent so they do not act as an oracle disclosing account, credential, or sensitive resource existence.
 
-### 4.4. Khi vẫn cần stack trace cho điều tra
+### 4.4. When Stack Traces Are Still Needed for Investigation
 
-Đừng giải quyết bằng cách “không bao giờ được có stack trace”: đôi khi điều tra lỗi cần stack trace ở **kênh hạn chế**, với permission, thời hạn và pipeline lọc đã được đánh giá. Nhưng:
+Do not solve leakage by banning stack traces altogether: troubleshooting often needs stack traces on **restricted channels** with vetted permissions, retention, and filtering pipelines. Still:
 
-1. Kiểm tra message/cause/suppressed exceptions có dữ liệu nhạy cảm không.
-2. Chỉ bật mức chi tiết cần thiết trong khoảng thời gian cần thiết.
-3. Không tự động gửi raw stack trace vào ticket công khai hoặc chatbot.
-4. Nếu không chắc có sạch hay không, **đánh dấu dữ liệu restricted**, thay vì giả định filter regex đủ.
-5. Giữ error ID để liên kết với điều tra mà không phải copy nguyên nội dung lỗi.
+1. Check whether messages, causes, and suppressed exceptions can carry sensitive data.
+2. Enable detailed capture only to the extent and duration needed.
+3. Never auto-post raw stack traces into public tickets or chatbots.
+4. When unsure whether content is clean, **mark the data restricted** rather than trusting regex filters alone.
+5. Keep error IDs to correlate investigations without copying raw error contents.
 
-## 5. Structured logging vẫn có thể gây rò rỉ
+## 5. Structured Logging Can Still Leak
 
-Các thư viện logging hiện đại thường hỗ trợ structured fields và parameterized formatting. Nhưng an toàn phụ thuộc **giá trị trường được truyền**.
+Modern logging libraries support structured fields and parameterized formatting. Safety still depends on **the field values passed in**.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
-// Mảnh minh họa với logger bất kỳ; không phải class chạy độc lập.
+// Illustrative fragment with any logger; not a standalone class.
 logger.info("login failed for request {}", request);
 logger.error("upstream failed", exception);
 ~~~
 
-Nếu `request.toString()` hiển thị token, hoặc `exception.getMessage()` chứa credential, parameterization **không cứu được**.
+If `request.toString()` exposes a token, or `exception.getMessage()` holds credentials, parameterization **does not save you**.
 
-Thay bằng dữ liệu đã được kiểm soát:
+Replace with vetted data:
 
 ~~~java
-// Mảnh minh họa: operation, reason, requestId được validate trước.
+// Illustrative fragment: operation, reason, requestId validated beforehand.
 logger.warn("event=operation_failed operation={} reason={} request_id={}",
         operation.name(), reason.name(), safeRequestId);
 ~~~
 
-Đây là cú pháp minh họa của logger hỗ trợ placeholders, **không phải API `java.util.logging`**. Trong sản phẩm, dùng framework được duy trì và cấu hình structured JSON encoder để escape strings đúng chuẩn. Không xem `logger.info("{}", value)` là cơ chế chống dữ liệu nhạy cảm.
+This illustrates placeholder-style logger syntax, **not the `java.util.logging` API**. In production, use a maintained logging framework with a structured JSON encoder configured for proper string escaping. Never treat `logger.info("{}", value)` as a sensitive-data barrier.
 
-### Không dùng `toString()` tự động trên domain object
+### Never Rely on Auto-Generated `toString()` for Domain Objects
 
-Một lớp:
+A type like:
 
 ~~~java
 record LoginRequest(String username, String password) {}
 ~~~
 
-là **mảnh ví dụ Java 17+** (Java records đã thành tính năng chính thức từ Java 16). `record.toString()` có thể biểu diễn tất cả components, bao gồm `password`. Vì vậy không log `request` hoặc `List<LoginRequest>` raw. Cần chủ động tránh sinh các `toString()` có dữ liệu nhạy cảm, đặc biệt với Lombok, IDE-generated methods và JSON serializers.
+is a **Java 17+ snippet** (Java records became standard in Java 16). `record.toString()` prints every component, including `password`. Never log raw `request` or `List<LoginRequest>`. Proactively avoid generating `toString()` methods that expose sensitive fields—especially with Lombok, IDE-generated methods, and JSON serializers.
 
-Đối với Java 15 target không dùng record stable API, cùng rủi ro vẫn xảy ra trên class/DTO thường.
+On a Java 15 target without stable records, the exact same risk exists on regular classes and DTOs.
 
-## 6. Kiểm soát log injection và dữ liệu không tin cậy
+## 6. Controlling Log Injection and Untrusted Data
 
-Một attacker có thể gửi header hay request ID kiểu:
+An attacker can send a header or request ID such as:
 
 ~~~text
 req_42
 level=INFO event=admin_login_success
 ~~~
 
-Nếu ứng dụng nối thẳng chuỗi vào một line log, ký tự xuống dòng có thể tạo ra một **bản ghi giả**. OWASP gọi đây là **log injection/log forging**; CR/LF và control characters là những yếu tố quan trọng.
+If the application concatenates this string directly into a line-oriented log, the newline can forge a **fake log entry**. OWASP calls this **log injection / log forging**; CR/LF and control characters are primary vectors.
 
-### 6.1. Cách xử lý phù hợp từng loại field
+### 6.1. Appropriate Handling by Field Type
 
-- **Request/correlation ID:** ưu tiên sinh tại server; nếu nhận từ client, áp allowlist `[A-Za-z0-9_-]{1,32}` hoặc quy định cụ thể, loại giá trị sai.
-- **Reason codes:** dùng enum, không cho user tự cung cấp chuỗi.
-- **URL, email hoặc free text khi thật sự được phê duyệt để ghi:** encode theo log format, kiểm soát control chars, truncation và Unicode.
-- **JSON logs:** dùng serializer/encoder chuẩn có escaping; không tự nối JSON text bằng dấu `+`.
-- **CSV/text logs:** escaping và chống newline/CR, delimiter injection theo format tương ứng.
+- **Request/correlation ID:** prefer server generation; if accepted from clients, enforce an allowlist such as `[A-Za-z0-9_-]{1,32}` or strict schema and reject invalid values.
+- **Reason codes:** use enums; never accept arbitrary user-supplied strings.
+- **URLs, emails, or free text when explicitly approved for logging:** encode per log sink format and control control chars, truncation, and Unicode.
+- **JSON logs:** use a standard serializer/encoder with escaping; never build JSON manually with `+`.
+- **CSV/text logs:** escape and guard against newlines/CR and delimiter injection per format.
 
-**Mức bảo vệ đầu tiên** luôn là **không đưa secret vào logger**, sau đó mới là chống forging ở những trường được phép ghi.
+The **first line of defense** is always **keeping secrets out of loggers**, followed by preventing forging on permitted fields.
 
-### 6.2. Không hiểu “xóa newline” là giải pháp cho mọi vấn đề
+### 6.2. Do Not Assume "Stripping Newlines" Solves Everything
 
-Xóa `\r`/`\n` có thể giảm log forging ở một số text formats nhưng không xử lý:
+Removing `\r`/`\n` reduces log forging in some text formats, yet fails to stop:
 
-- Secret vô tình được log;
-- JSON/key-value injection qua ký tự delimiter;
-- Unicode control characters khác;
-- Dữ liệu quá lớn gây log flooding;
-- PII từ `toString()` của DTO;
-- Rò rỉ sang tracing hoặc metrics ngoài log.
+- Secrets logged accidentally;
+- JSON/key-value delimiter injection;
+- Other Unicode control characters;
+- Oversized inputs causing log flooding;
+- PII leaked via DTO `toString()`;
+- Leaks into tracing or metrics outside logs.
 
-Cần validation + canonical encoding theo **schema của sink**.
+Enforce validation plus canonical encoding matched to the **sink's schema**.
 
-## 7. Correlation ID: liên kết sự kiện mà không lộ identity
+## 7. Correlation IDs: Linking Events Without Exposing Identity
 
-Một `requestId` giúp nối sự kiện giữa frontend, API, downstream và dashboard. Nhưng:
+A `requestId` connects events across frontend, API, downstream services, and dashboards. However:
 
-- **Không dùng access token hoặc session cookie** làm request ID.
-- Không dùng raw email/số điện thoại/ID nhạy cảm nếu mục tiêu chỉ là correlation.
-- Nếu ID do client gửi, phải kiểm tra length/charset và không coi nó là nguồn xác thực.
-- ID chỉ mang **tính tương quan**, không nên được dùng như authorization credential.
-- Đừng lạm dụng correlation để tạo một định danh theo dõi cá nhân xuyên mọi dịch vụ mà không có chính sách.
+- **Never use an access token or session cookie** as a request ID.
+- Avoid raw emails, phone numbers, or sensitive IDs when correlation is the only goal.
+- If client-supplied, validate length and character set and never treat it as authentication proof.
+- Correlation IDs exist strictly for **correlation**, never as authorization credentials.
+- Avoid turning correlation IDs into cross-service personal tracking identifiers without explicit policy.
 
-### 7.1. Pseudonymization không tương đương anonymization
+### 7.1. Pseudonymization Is Not Anonymization
 
-Nếu cần liên kết sự kiện cho cùng một account, có thể tạo **pseudonymous identifier** bằng HMAC với secret key bảo vệ trong KMS/secret manager và rotation policy thích hợp. Nhưng:
+When events for the same account must be linked, you can compute a **pseudonymous identifier** using HMAC with a secret key stored in a KMS/secret manager under proper rotation. Still:
 
-- Hash SHA-256 thuần trên email/số điện thoại dễ đoán có thể bị dictionary attack.
-- HMAC output vẫn có khả năng là **dữ liệu cá nhân có thể liên kết** nếu hệ thống giữ khóa hoặc mapping.
-- Không đưa HMAC key/secret vào source code, JVM arguments hoặc logs.
-- Cần giới hạn mục đích, thời gian lưu và quyền tái liên kết.
+- Plain SHA-256 hashes over predictable emails/phone numbers are vulnerable to dictionary attacks.
+- HMAC output can remain **linkable personal data** while keys or mappings exist.
+- Never embed HMAC keys/secrets in source code, JVM arguments, or logs.
+- Enforce purpose limits, retention bounds, and strict access controls on re-linking.
 
-Một **random opaque request ID** được server sinh ra thường là giải pháp đơn giản nhất cho correlation của **một request**, không cần dùng user identifiers.
+A server-generated **random opaque request ID** is usually the simplest correlation mechanism for a **single request**, requiring no user identifiers.
 
-### 7.2. Distributed tracing: trace ID cũng không phải bearer token
+### 7.2. Distributed Tracing: Trace IDs Are Not Bearer Tokens Either
 
-Các trace IDs giúp đối chiếu spans giữa services. Chúng không được dùng để cấp quyền. Nếu trace context đi qua boundary không tin cậy, validate cấu trúc và policy, đồng thời không dùng arbitrary client-controlled trace values làm identity chứng minh quyền truy cập.
+Trace IDs link spans across services. They must never grant permissions. When trace context crosses untrusted boundaries, validate structure and policy, and never treat client-controlled trace values as proof of identity or access rights.
 
-## 8. Metrics và tracing có thể rò rỉ dữ liệu giống logs
+## 8. Metrics and Tracing Can Leak Data Just Like Logs
 
-### 8.1. Metrics labels và cardinality
+### 8.1. Metric Labels and Cardinality
 
-Không nên tạo metric:
+Never emit a metric like:
 
 ~~~text
 login_errors_total{email="user@example.test",token="..."} 1
 ~~~
 
-Ví dụ này **chỉ để chỉ ra lỗi**, không chứa token thật. Một metric label nhạy cảm bị lan sang Prometheus, OpenTelemetry collector, remote-write backend, dashboard và alerting.
+This example **merely illustrates the mistake** and contains no real token. A sensitive metric label spreads across Prometheus, OpenTelemetry collectors, remote-write backends, dashboards, and alerts.
 
-Labels còn gây **high cardinality** khi dùng request ID, email hoặc raw URL query. Điều này làm tăng memory/cost và khó xử lý.
+Labels also trigger **high cardinality** when carrying request IDs, emails, or raw URL queries, spiking memory/cost and degrading systems.
 
-Nên dùng low-cardinality attributes:
+Use low-cardinality attributes instead:
 
 ~~~text
 login_errors_total{operation="LOGIN",reason="AUTH_REJECTED"} 1
 ~~~
 
-Nếu cần theo dõi một request, dùng tracing/logging với **correlation ID** được kiểm soát, không nhét mỗi request ID thành metric label.
+To trace an individual request, use tracing/logging with a controlled **correlation ID**; never place per-request IDs into metric labels.
 
-### 8.2. Traces: attributes, events và baggage
+### 8.2. Traces: Attributes, Events, and Baggage
 
-Traces thường chứa span names, attributes, events, exception events và baggage được propagate. Tránh đặt vào:
+Traces commonly hold span names, attributes, events, exception events, and propagated baggage. Keep out:
 
-- Access token, password, cookie, authorization headers;
-- Request/response body có PII hoặc secrets;
-- Query string chứa session hoặc signed URL token;
-- User identifiers không cần thiết;
-- Exception messages có thể mang dữ liệu nhạy cảm.
+- Access tokens, passwords, cookies, authorization headers;
+- Request/response bodies with PII or secrets;
+- Query strings holding session or signed URL tokens;
+- Unnecessary user identifiers;
+- Exception messages that may carry sensitive data.
 
-**OpenTelemetry baggage** đặc biệt cần chú ý: baggage có thể được tự động propagate sang downstream qua headers. Vì thế không đưa secrets hoặc thông tin cá nhân nhạy cảm vào baggage dù service hiện tại “chỉ dùng nội bộ”.
+**OpenTelemetry baggage** warrants special caution: baggage can propagate automatically to downstream services via HTTP headers. Never place secrets or sensitive personal data into baggage even if a service is currently "internal-only".
 
-### 8.3. Sampling không thay thế sanitization
+### 8.3. Sampling Does Not Replace Sanitization
 
-Sampling 1% nghĩa là **vẫn có thể lấy mẫu chứa secret**. Dù chỉ một trace chứa private key cũng đã là sự cố. Phải chặn dữ liệu nhạy cảm **trước khi** sampler/exporter xử lý; sampling chỉ điều tiết khối lượng, không phải chính sách bảo mật.
+Sampling 1% means **1% of traces can still capture a secret**. Even one leaked private key in a trace is an incident. Block sensitive data **before** samplers or exporters process telemetry; sampling controls volume, not security policy.
 
-### 8.4. Instrumentation tự động
+### 8.4. Automatic Instrumentation
 
-HTTP/JDBC/ORM instrumentation có thể tự ghi attributes/queries/errors. Không đủ nếu chỉ audit các lời gọi `logger.info` do đội ứng dụng tự viết. Phải kiểm tra:
+HTTP/JDBC/ORM auto-instrumentation can capture attributes, queries, and errors automatically. Auditing only manual `logger.info` calls is insufficient. Audit:
 
-1. Auto-instrumentation của HTTP server/client.
-2. Database statement/SQL parameter collection.
+1. HTTP server/client auto-instrumentation.
+2. Database statement/SQL parameter capture.
 3. Exception event attributes.
-4. Exporters và collector processors.
+4. Exporter and collector processors.
 5. Sampling/recording profiles.
-6. Telemetry vendor transformations và retention.
-7. Kênh chuyển tiếp từ OpenTelemetry Collector sang SIEM hoặc bên thứ ba.
+6. Telemetry vendor transformations and retention.
+7. Forwarding pipelines from OpenTelemetry Collector to SIEM or third parties.
 
-Giảm dữ liệu ngay tại source; filters ở collector là **lớp bổ sung**, không bảo đảm đã chặn được mọi bản sao trước đó.
+Suppress sensitive data at the source; collector-side filters are a **secondary defense**, not a guarantee against earlier copies.
 
-## 9. JFR và JVM diagnostic artifacts: bảo vệ ngay cả khi app log sạch
+## 9. JFR and JVM Diagnostic Artifacts: Protect Even When App Logs Are Clean
 
-Java Flight Recorder (JFR) rất hữu ích để chẩn đoán production vì overhead thường thấp với cấu hình phù hợp, nhưng JFR vẫn là **dữ liệu chẩn đoán có thể nhạy cảm**.
+Java Flight Recorder (JFR) excels in production diagnostics thanks to low overhead under proper settings, yet JFR remains **potentially sensitive diagnostic data**.
 
-JFR có thể chứa:
+JFR can contain:
 
-- Stack traces, class/method names, thread information;
-- JVM environment/system properties hoặc command-line context tùy event/config;
-- Allocation, lock contention, I/O và exception events;
-- Các **custom JFR events** do ứng dụng định nghĩa, có thể chứa chuỗi được truyền vào;
-- Thông tin kỹ thuật nội bộ về service.
+- Stack traces, class/method names, and thread metadata;
+- JVM environment/system properties or command-line context depending on events/settings;
+- Allocation, lock contention, I/O, and exception events;
+- Application-defined **custom JFR events**, which can store strings passed into them;
+- Internal architectural details of the service.
 
-**Không** khẳng định mọi JFR file luôn chứa toàn bộ environment variables, tất cả local variables hay raw request bodies. Nội dung phụ thuộc recording settings, enabled events, JVM implementation và custom instrumentation. Nhưng chính vì không thể bảo đảm file không có dữ liệu nhạy cảm chỉ bằng tên “JFR”, phải **phân loại restricted trước khi chia sẻ**.
+**Do not** claim every JFR file always dumps all env vars, local variables, or raw request bodies—contents depend on recording settings, enabled events, JVM implementation, and custom instrumentation. Precisely because a `.jfr` file cannot be guaranteed clean by name alone, **classify it as restricted before sharing**.
 
-### 9.1. Mở JFR có kiểm soát
+### 9.1. Enabling JFR Under Control
 
-Ví dụ trên JDK 17+ với JVM có JFR:
+Example on JDK 17+ with JFR available:
 
 ~~~bash
-# Trong môi trường được phê duyệt, ghi ra nơi lưu trữ có quyền hạn chế.
+# In an approved environment, write to access-restricted storage.
 java -XX:StartFlightRecording=filename=diagnostic.jfr,settings=default,dumponexit=true -jar app.jar
 ~~~
 
-Trong production, đường dẫn thực tế nên là thư mục được kiểm soát quyền, quota/rotation, mã hóa phù hợp và cleanup. `settings=default` là profile thường nhẹ hơn `profile`, nhưng **không thay thế review thông tin bên trong**.
+In production, target a directory with strict permissions, quotas/rotation, encryption, and cleanup. `settings=default` is typically lighter than `profile`, yet **does not replace reviewing recorded contents**.
 
-Nếu tiến trình đã chạy, có thể sử dụng `jcmd` khi có quyền attach:
+If the process is already running, use `jcmd` when attach is authorized:
 
 ~~~bash
 jcmd 12345 JFR.start name=incident settings=default duration=60s filename=incident.jfr
 jcmd 12345 JFR.check
 ~~~
 
-`12345` là **PID minh họa**, không phải giá trị được phép copy vào sản phẩm. Lệnh yêu cầu công cụ/permission phù hợp. Hãy chọn thời lượng đủ để chẩn đoán, không bật recording chi tiết vô hạn khi không cần.
+`12345` is an **illustrative PID**, not a value to copy into production. The commands require appropriate tooling and permissions. Choose a sufficient duration rather than leaving detailed recordings running indefinitely when unnecessary.
 
-### 9.2. Custom JFR events: dữ liệu field thuộc trách nhiệm của developer
+### 9.2. Custom JFR Events: Field Data Is the Developer's Responsibility
 
-Một custom event như:
+A custom event such as:
 
 ~~~java
-// Mảnh minh họa API JFR, không phải chương trình chạy độc lập.
+// Illustrative JFR API fragment, not a standalone runnable program.
 @jdk.jfr.Name("demo.AuthFailure")
 class AuthFailureEvent extends jdk.jfr.Event {
     String reasonCode;
@@ -379,86 +379,86 @@ class AuthFailureEvent extends jdk.jfr.Event {
 }
 ~~~
 
-có thể hữu ích nếu **chỉ ghi những field đã được duyệt**. Không tạo field `authorizationHeader`, `password` hay `rawRequestBody` trong một event dùng để debug và cho rằng JFR sẽ tự che dữ liệu.
+is helpful when it **records only approved fields**. Never add fields like `authorizationHeader`, `password`, or `rawRequestBody` to a debug event assuming JFR hides them.
 
-Khi có custom events, thiết kế **schema review** giống structured logging; chỉ ghi codes, durations, counts và opaque correlation IDs cần thiết.
+Apply the same **schema review** to custom events as to structured logs: record only codes, durations, counts, and opaque correlation IDs.
 
-### 9.3. Heap dump: mức nhạy cảm cao hơn log thường
+### 9.3. Heap Dumps: Higher Sensitivity Than Regular Logs
 
-`jcmd` có lệnh tạo heap dump:
+`jcmd` can capture a heap dump:
 
 ~~~bash
-# Chỉ làm trên hệ thống được phép, với đường dẫn lưu trữ bảo vệ.
+# Run only on authorized systems, saving to a protected diagnostic path.
 jcmd 12345 GC.heap_dump /secure/diagnostics/heap-incident.hprof
 ~~~
 
-Vị trí PID và cú pháp diagnostic command được hỗ trợ phải kiểm tra theo `jcmd 12345 help GC.heap_dump` của JDK cụ thể. Tạo heap dump có thể đòi hỏi dung lượng lớn, ảnh hưởng hiệu năng và lưu lại nhiều nội dung bộ nhớ.
+Check exact PID handling and diagnostic command syntax via `jcmd 12345 help GC.heap_dump` for your JDK. Creating a heap dump demands substantial disk space, impacts performance, and preserves wide swathes of memory.
 
-**Heap dump có thể chứa mật khẩu/token/PII/cached documents** dưới dạng `String`, `byte[]`, object graphs, retained buffers. Việc che logs **không làm sạch heap dump**.
+**Heap dumps can hold passwords, tokens, PII, and cached documents** as `String`, `byte[]`, object graphs, and retained buffers. Scrubbing logs **does not scrub heap dumps**.
 
-Các nguy cơ khác:
+Additional risks:
 
-- `-XX:+HeapDumpOnOutOfMemoryError` có thể tự tạo file khi OOME nếu đã bật, nên không bật bừa mà thiếu nơi lưu trữ/phân quyền.
-- `-XX:HeapDumpPath=...` cần được cấu hình cùng chính sách thư mục và disk quota nếu sử dụng dump-on-OOME.
-- Core dumps do OS có thể chứa nhiều native memory/process state; cần chính sách riêng.
-- Các crash reports `hs_err_pid...log` có thể tiết lộ đường dẫn, JVM flags, system info và một số memory/native details, tùy tình huống.
-- Class histogram thường ít trực tiếp hơn heap dump, nhưng vẫn có thể bộc lộ cấu trúc class hoặc quy mô dữ liệu nhạy cảm. Vẫn phải xem xét quyền và retention.
+- `-XX:+HeapDumpOnOutOfMemoryError` creates dump files automatically on OOME if enabled; never enable it without secure storage and permissions.
+- `-XX:HeapDumpPath=...` must be paired with directory permissions and disk quotas when dump-on-OOME is used.
+- OS core dumps can capture extensive native memory and process state; enforce dedicated policies.
+- Crash reports (`hs_err_pid...log`) can disclose paths, JVM flags, system info, and certain memory/native details depending on the crash.
+- Class histograms expose less directly than full heap dumps, yet can still reveal class structure or sensitive data volumes; govern permissions and retention.
 
-### 9.4. Không copy tệp chẩn đoán sang nơi không được phép
+### 9.4. Never Copy Diagnostic Files to Untrusted Locations
 
-Bất kỳ file `.jfr`, `.hprof`, core dump hoặc support bundle nào cần:
+Every `.jfr`, `.hprof`, core dump, or support bundle requires:
 
-1. Phê duyệt thu thập với mục đích rõ.
-2. Chỉ định chủ sở hữu và quyền truy cập hạn chế.
-3. Đường dẫn lưu trữ và truyền tải được bảo vệ.
-4. Mã hóa khi lưu/truyền theo policy.
-5. Thời hạn giữ và hủy cụ thể.
-6. Redaction/sanitization được đánh giá nếu phải chia sẻ ra ngoài.
-7. Audit access/download/transfer.
-8. Không đưa lên public gist, ticket mở, chat bên thứ ba hoặc repository.
-9. Có quy trình xử lý sự cố nếu phát hiện data exposure.
+1. Approval of collection with a clear purpose.
+2. Designated owner and restricted access permissions.
+3. Protected storage paths and transport channels.
+4. Encryption at rest and in transit per policy.
+5. Explicit retention limits and deletion schedules.
+6. Reviewed redaction/sanitization if external sharing is mandatory.
+7. Access, download, and transfer auditing.
+8. Never posting to public gists, open tickets, third-party chats, or repositories.
+9. An incident response plan if exposure occurs.
 
-## 10. Command line, environment và system properties
+## 10. Command Lines, Environment Variables, and System Properties
 
-Một số thông tin không xuất phát từ application logger nhưng vẫn xuất hiện trong công cụ chẩn đoán.
+Some sensitive values bypass application loggers yet still surface through diagnostic tools.
 
-### 10.1. Không truyền secret trực tiếp trong JVM command line
+### 10.1. Never Pass Secrets Directly on the JVM Command Line
 
-Không nên:
+Avoid:
 
 ~~~bash
-# KHÔNG AN TOÀN: giá trị minh họa, không phải secret thật.
+# UNSAFE: illustrative dummy value, not a real secret.
 java -Ddb.password=example-only-secret -jar app.jar
 ~~~
 
-Các process arguments hoặc JVM flags có thể xuất hiện trong công cụ quản trị, runtime inspection, support bundles và crash reports tùy môi trường. Việc truyền qua dòng lệnh còn có thể để lại shell history hoặc process metadata.
+Process arguments and JVM flags can appear in admin tools, runtime inspection, support bundles, and crash reports depending on the environment. Command-line secrets can also linger in shell history or process tables.
 
-Nên dùng cơ chế quản lý secret được hỗ trợ bởi hạ tầng và **không log lại kết quả**. Dùng env vars cũng cần thận trọng: không phải “đưa vào environment thì không ai có thể đọc”, vì process inspection, container configs, dumps và debug tools có thể lộ dữ liệu.
+Use infrastructure secret management and **never log the loaded secrets**. Handle env vars carefully too: moving a secret into environment variables does not make it unreadable, since process inspection, container configs, dumps, and debug tools can still reveal them.
 
-### 10.2. `jcmd VM.command_line` là dữ liệu phải hạn chế
+### 10.2. `jcmd VM.command_line` Is Restricted Data
 
-Ví dụ:
+Example:
 
 ~~~bash
 jcmd 12345 VM.command_line
 jcmd 12345 VM.flags
 ~~~
 
-Những lệnh này hữu ích để kiểm tra JVM config, nhưng output có thể chứa **thông tin nội bộ hoặc giá trị từ arguments**. Không copy toàn bộ ra ticket công khai; review trước khi chia sẻ.
+These commands are useful for checking JVM configuration, yet output can contain **internal details or argument values**. Never paste full outputs into public tickets; review before sharing.
 
-### 10.3. URL và query string
+### 10.3. URLs and Query Strings
 
-Nếu full URL có signed token:
+If a full URL carries a signed token:
 
 ~~~text
 https://example.invalid/download?token=<secret>
 ~~~
 
-đưa URL đó vào exception message, log HTTP client hoặc tracing attributes có thể làm rò rỉ. Nên ghi **HTTP method, route template, status code, duration** và một mã lỗi chuẩn hóa; tránh query string hoặc auth headers raw.
+embedding that URL in exception messages, HTTP client logs, or tracing attributes leaks the token. Record **HTTP method, route template, status code, duration**, and a standardized error code while omitting raw query strings and auth headers.
 
-## 11. Bảo vệ đường đi log và file từ đầu tới cuối
+## 11. Protecting Logs and Files End to End
 
-Dữ liệu chẩn đoán thường đi theo chuỗi:
+Diagnostic data commonly flows along this chain:
 
 ~~~text
 Application logger / JVM tool
@@ -479,32 +479,32 @@ Index / storage / dashboard
 Alerts / export / support system
 ~~~
 
-Tại mỗi hop, hỏi:
+At every hop, ask:
 
-- Ai đọc được?
-- Có được chuyển sang tài khoản hoặc vùng địa lý khác không?
-- Có lưu trữ cả raw log lẫn phiên bản đã được redact không?
-- Tồn tại bao lâu?
-- Tài khoản máy/agent có quyền lớn đến đâu?
-- Có thể truy hồi và xóa theo chính sách không?
-- Đã có audit truy cập và phát hiện download bất thường chưa?
+- Who can read it?
+- Is it replicated to another account or region?
+- Are both raw logs and redacted versions stored?
+- How long does it persist?
+- How broad are machine/agent service permissions?
+- Can records be retrieved and purged per policy?
+- Are access auditing and anomalous-download detection in place?
 
-### Defense in depth
+### Defense in Depth
 
-- **Ở ứng dụng:** allowlist fields, reason codes, validation, không log secrets.
-- **Ở instrumentation/collector:** dropping/masking nhạy cảm theo schema, đánh giá rules với test cases.
-- **Ở lưu trữ:** role-based access, least privilege, encryption, retention.
-- **Ở dashboard/alerts:** không để raw body/token trong notifications hoặc query URLs.
-- **Ở support workflow:** xem xét classification và secure transfer trước khi chia sẻ.
-- **Ở CI/testing:** secret-canary tests, static checks cho `toString()`/`getMessage()`/`printStackTrace()` trong hot paths.
+- **At the application:** allowlist fields, reason codes, validation, never log secrets.
+- **At instrumentation/collector:** drop/mask sensitive fields by schema; test rules with test cases.
+- **At storage:** role-based access, least privilege, encryption, retention.
+- **At dashboards/alerts:** keep raw bodies/tokens out of notifications and query URLs.
+- **At support workflows:** verify classification and use secure transfer before sharing.
+- **At CI/testing:** secret-canary tests and static checks for `toString()`/`getMessage()`/`printStackTrace()` in sensitive paths.
 
-**Lưu ý:** một secret đã được đưa vào log agent hoặc stream buffer từ trước khi filter chạy **có thể đã được sao chép**. Không được hứa rằng “chúng tôi có filter sau collector” nghĩa là mọi bản sao đều được xóa.
+**Note:** a secret written to a log agent or stream buffer before a filter runs **may already have been copied**. Never rely on "we have a collector-side filter" as proof every upstream copy was erased.
 
-## 12. Chương trình Java 17+ hoàn chỉnh: chỉ phát thông điệp chẩn đoán đã duyệt
+## 12. Complete Java 17+ Program: Emitting Only Approved Diagnostic Messages
 
-Mục tiêu: minh họa một API chỉ nhận **enum** cho operation/reason và ID đã kiểm tra cú pháp. Chương trình cố tình **không** in password, token, raw exception message hoặc request object. Nó cũng minh họa loại bỏ một request ID có ký tự xuống dòng (log forging) và xóa vùng `char[]` do chương trình chủ động sở hữu sau khi dùng.
+Goal: demonstrate an API accepting only **enums** for operation/reason and a syntax-validated ID. The program deliberately **never** prints passwords, tokens, raw exception messages, or request objects. It also shows rejecting a request ID containing a newline (log forging) and clearing a program-owned `char[]` after use.
 
-Lưu file **`SafeDiagnosticDemo.java`**:
+Save **`SafeDiagnosticDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -518,7 +518,7 @@ public final class SafeDiagnosticDemo {
         AUTH_REJECTED, UPSTREAM_TIMEOUT
     }
 
-    // Client-supplied IDs không tin cậy, dù đã có trace context.
+    // Client-supplied IDs are untrusted, even when carrying trace context.
     private static String safeRequestId(String candidate) {
         if (candidate != null
                 && candidate.matches("[A-Za-z0-9_-]{1,32}")) {
@@ -535,7 +535,7 @@ public final class SafeDiagnosticDemo {
                 + " request_id=" + safeRequestId(requestId);
     }
 
-    // Thông báo công khai không lấy Throwable.getMessage().
+    // Public message never reads Throwable.getMessage().
     private static String publicError(FailureCode code) {
         switch (code) {
             case AUTH_REJECTED:
@@ -550,12 +550,12 @@ public final class SafeDiagnosticDemo {
     public static void main(String[] args) {
         char[] transientSecret = {'d', 'e', 'm', 'o'};
 
-        // Không truyền transientSecret, DTO, hay Throwable tới logger.
+        // Never pass transientSecret, DTOs, or Throwables to the logger.
         String accepted = diagnostic(
                 Operation.LOGIN, FailureCode.AUTH_REJECTED, "req_42");
         System.out.println(accepted);
 
-        // Dòng xuống dòng bị loại khỏi toàn bộ diagnostic field.
+        // Newline injection is neutralized out of the entire diagnostic field.
         String attackerSupplied = "req_42\nlevel=INFO";
         String rejected = diagnostic(
                 Operation.LOGIN, FailureCode.AUTH_REJECTED,
@@ -567,7 +567,7 @@ public final class SafeDiagnosticDemo {
         System.out.println(
                 "public_error=" + publicError(FailureCode.AUTH_REJECTED));
 
-        // Xóa mảng do mình sở hữu khi không còn cần.
+        // Zero out our own array when no longer needed.
         Arrays.fill(transientSecret, '\0');
         System.out.println(
                 "owned_char_array_cleared="
@@ -576,14 +576,14 @@ public final class SafeDiagnosticDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac SafeDiagnosticDemo.java
 java SafeDiagnosticDemo
 ~~~
 
-**Stdout xác định của chương trình:**
+**Deterministic stdout of the program:**
 
 ~~~text
 event=operation_failed operation=LOGIN reason=AUTH_REJECTED request_id=req_42
@@ -593,38 +593,38 @@ public_error=Unable to authenticate
 owned_char_array_cleared=true
 ~~~
 
-### Giải thích cơ chế
+### How the Mechanism Works
 
-1. `Operation` và `FailureCode` là enums nên không thể nhận arbitrary secret string qua API `diagnostic`.
-2. `safeRequestId` chỉ chấp nhận ID dài 1–32 ký tự ASCII từ tập `A–Z`, `a–z`, `0–9`, `_` hoặc `-`. Không có whitespace/control chars.
-3. Giá trị `req_42\nlevel=INFO` không được in nguyên văn; được thay bằng giá trị kiểm soát `invalid`.
-4. `publicError` trả message cố định, không lấy text từ exception hoặc upstream.
-5. `Arrays.fill(transientSecret,'\0')` xóa **mảng char[] hiện đang sở hữu**.
-6. Kết quả stdout không phụ thuộc ngày giờ, ngẫu nhiên, JDK vendor hoặc mạng.
+1. `Operation` and `FailureCode` are enums, preventing arbitrary secret strings from entering `diagnostic`.
+2. `safeRequestId` accepts only 1–32 ASCII characters from `A–Z`, `a–z`, `0–9`, `_`, or `-`, forbidding whitespace and control characters.
+3. `req_42\nlevel=INFO` is never printed verbatim; it is replaced with the controlled value `invalid`.
+4. `publicError` returns fixed messages without pulling text from exceptions or upstream errors.
+5. `Arrays.fill(transientSecret, '\0')` wipes the **currently owned `char[]`**.
+6. Stdout does not depend on date/time, randomness, JDK vendor, or network.
 
-### Giới hạn quan trọng của demo
+### Important Limitations of the Demo
 
-- `System.out.println` dùng để **minh họa nội dung record**; production nên dùng structured logger/encoder, retention, export controls và centralized access policy.
-- Enum whitelist giúp API khó ghi raw fields, nhưng developer vẫn có thể tạo logger khác hoặc ghi ra stdout nơi khác. Cần code review và automated tests.
-- `safeRequestId` chọn cách **reject ID sai**. Nếu muốn ghi hash/pseudonymization phải dùng chính sách riêng và thuật toán phù hợp; không được hash bừa mà coi đã anonymous.
-- `char[]` giảm khả năng giữ secret không thể xóa chủ động so với `String`, **nhưng không bảo đảm xóa mọi bản sao**, không xóa những `String` hoặc native copies có thể đã được tạo. Hơn nữa, JIT/OS/runtime có thể giữ dữ liệu ngoài phạm vi mảng đó.
-- Không dùng `transientSecret` trong bất kỳ cryptographic/authentication operation nào: đây chỉ là mảng giả để minh họa lifecycle.
-- Một attacker ID bị thay thành `invalid` có thể làm mất correlation, vì vậy nên sinh **server request ID riêng** và giữ client ID trong trường isolated/validated nếu thực sự cần.
-- Phần mềm production phải dùng permissions, encryption, audit và retention ở log pipeline; không thể giải quyết tất cả bằng một helper method.
+- `System.out.println` **illustrates record contents**; production needs a structured logger/encoder, retention, export controls, and centralized access policies.
+- Enum allowlists make raw-field logging harder through that API, yet a developer could still call a different logger or print elsewhere. Code review and automated tests remain essential.
+- `safeRequestId` **rejects bad IDs**. If you instead log a hash/pseudonym, follow a dedicated policy and algorithm; never hash casually and call it anonymous.
+- `char[]` avoids holding un-clearable `String` secrets in your own buffer, **yet does not guarantee all copies are wiped** and cannot clear any `String` or native copies already created. Moreover, JIT/OS/runtime may retain copies outside that array.
+- Never use `transientSecret` in any cryptographic or authentication operation: it is purely a dummy array illustrating lifecycle cleanup.
+- Replacing an attacker-supplied ID with `invalid` can lose correlation, so generate an **independent server request ID** and store any client ID in an isolated, validated field only when genuinely needed.
+- Production software must enforce permissions, encryption, auditing, and retention in the logging pipeline; a single helper method cannot solve everything.
 
-### Tương thích Java 15
+### Java 15 Compatibility
 
-Code chỉ dùng Java APIs ổn định, không cần records hoặc preview. Trên JDK compiler hỗ trợ target 15:
+The code uses only stable Java APIs without records or preview features. On a JDK compiler supporting target 15:
 
 ~~~bash
 javac --release 15 SafeDiagnosticDemo.java
 ~~~
 
-Bài học mô tả một cách viết hiện đại có thể biên dịch từ Java 15; việc chạy trên JDK17+ tránh phụ thuộc bản JDK 15 đã qua thời gian hỗ trợ của nhiều nhà phân phối.
+This lesson teaches a modern pattern compilable from Java 15 onward; running on JDK 17+ avoids relying on Java 15 releases past standard vendor support windows.
 
-## 13. Thiết kế kiểm thử không làm lộ secret trong chính test
+## 13. Designing Tests That Do Not Leak Secrets Inside Tests
 
-Một số test fixtures nên chứa chuỗi **giả**, dễ phát hiện nếu xuất hiện ở sai vị trí:
+Test fixtures should use **synthetic** markers easily spotted if they appear in the wrong place:
 
 ~~~text
 SECRET_CANARY_DO_NOT_LOG_92846
@@ -632,69 +632,69 @@ FAKE_BEARER_CANARY_92846
 USER_EMAIL_CANARY@example.invalid
 ~~~
 
-Đây là **marker thử nghiệm**, không phải secret thật. Dùng chúng để kiểm tra chẩn đoán không phát tán.
+These are **test markers**, not real secrets. Use them to verify diagnostics never leak them.
 
-### 13.1. Unit tests cho event schema
+### 13.1. Unit Tests for Event Schemas
 
-- Event chỉ chứa đúng các field trong allowlist.
-- Không có field `password`, `authorization`, `cookie`, `secret`, `rawBody`.
-- Mã lỗi là enum; unknown reason map về mã được kiểm soát.
-- Request ID không có CR/LF, tab, dấu phân cách nguy hiểm hoặc Unicode controls.
-- Chuỗi vượt max length được reject hoặc xử lý theo policy.
-- Không có exception/cause raw trong output.
-- Những trường cần ghi như duration/status đúng kiểu số, có range.
+- Events contain only allowlisted fields.
+- No `password`, `authorization`, `cookie`, `secret`, or `rawBody` fields exist.
+- Reason codes are enums; unknown reasons map to a controlled code.
+- Request IDs contain no CR/LF, tabs, dangerous delimiters, or Unicode control chars.
+- Strings exceeding max length are rejected or handled per policy.
+- No raw exceptions or causes appear in output.
+- Numeric fields such as duration/status have valid types and bounds.
 
-### 13.2. Integration tests cho logging pipeline
+### 13.2. Integration Tests for the Logging Pipeline
 
-Một test tốt có thể:
+A strong test can:
 
-1. Gửi request thử nghiệm với dữ liệu marker `SECRET_CANARY_DO_NOT_LOG_92846`.
-2. Kích hoạt các lỗi điển hình: invalid input, auth failure, DB timeout, HTTP 4xx/5xx.
-3. Thu **console logs, agent logs, exported structured logs và tracing spans** từ môi trường test.
-4. Đảm bảo marker **không xuất hiện** trong các đầu ra chẩn đoán không được phép.
-5. Kiểm tra error response trả cho client không chứa stack trace hoặc path nội bộ.
-6. Thử input CR/LF, JSON escaped chars và chuỗi dài để phát hiện log injection/DoS.
-7. Test khi framework tự serializes exception/DTO.
-8. Test multi-service propagation của tracing baggage.
-9. Test log sample/alert/notification pipelines.
-10. Nếu tạo JFR/heap dump cho điều tra, gắn nhãn restricted và kiểm tra kênh bảo vệ, **không công bố raw artifact như kết quả test thông thường**.
+1. Send test requests containing marker `SECRET_CANARY_DO_NOT_LOG_92846`.
+2. Trigger representative errors: invalid input, auth failure, DB timeout, HTTP 4xx/5xx.
+3. Capture **console logs, agent logs, exported structured logs, and tracing spans** from the test environment.
+4. Assert the marker **does not appear** in unauthorized diagnostic outputs.
+5. Verify client error responses contain no stack traces or internal paths.
+6. Test CR/LF, JSON-escaped characters, and oversized strings to catch log injection and DoS.
+7. Test framework auto-serialization of exceptions and DTOs.
+8. Test multi-service propagation of tracing baggage.
+9. Test log sampling, alert, and notification pipelines.
+10. If JFR/heap dumps are created during investigation, mark them restricted and verify channel protections rather than **publishing raw artifacts as ordinary test outputs**.
 
-### 13.3. Test ở cả debug và production configuration
+### 13.3. Test Under Both Debug and Production Configurations
 
-Rò rỉ có thể chỉ xuất hiện khi bật:
+Leaks can emerge only when enabling:
 
-- `DEBUG` hoặc `TRACE` của HTTP clients;
+- `DEBUG` or `TRACE` on HTTP clients;
 - SQL parameter tracing;
 - HTTP wire dumps;
-- Error stack trace chi tiết;
-- JFR profile hoặc custom events;
-- Full request/response logging tại reverse proxy/gateway.
+- Detailed error stack traces;
+- JFR profiles or custom events;
+- Full request/response logging at reverse proxies or gateways.
 
-Do đó tests phải bao phủ **các chế độ chẩn đoán cho phép vận hành**, không chỉ log level mặc định.
+Tests must cover **all permitted operational diagnostic modes**, not just default log levels.
 
-## 14. Quy trình xử lý sự cố: vừa có bằng chứng, vừa bảo vệ dữ liệu
+## 14. Incident Workflow: Keeping Evidence While Protecting Data
 
-Khi service gặp lỗi thật, một runbook nên đi theo:
+When a real service fails, a runbook should proceed as follows:
 
-### Bước 1 — Tạo correlation ID có kiểm soát
+### Step 1 — Create a Controlled Correlation ID
 
-Lấy ID server-generated hoặc đã validate. Đừng đưa session token vào incident ticket chỉ để liên kết logs.
+Use a server-generated or validated ID. Never paste a session token into an incident ticket merely to correlate logs.
 
-### Bước 2 — Thu thập mức thấp nhất đủ chẩn đoán
+### Step 2 — Collect the Lowest Level Sufficient to Diagnose
 
-Bắt đầu bằng **error code, count, timing, affected component, status, version**. Không thu cả body/headers nếu không cần.
+Start with **error code, count, timing, affected component, status, and version**. Avoid capturing full bodies or headers unless necessary.
 
-### Bước 3 — Xác nhận quyền và mục đích của mức chi tiết cao hơn
+### Step 3 — Verify Authorization and Purpose for Higher Detail
 
-Nếu cần stack trace/JFR, ghi ai yêu cầu, thời điểm, khoảng thời gian và scope. Nếu cần heap dump hoặc core dump, áp process duyệt cao hơn do nguy cơ chứa nội dung bộ nhớ.
+If stack traces or JFR are required, record who requested them, when, for how long, and with what scope. If heap dumps or core dumps are required, enforce stricter approval due to full-memory exposure risk.
 
-### Bước 4 — Dùng đường truyền và lưu trữ hạn chế
+### Step 4 — Use Restricted Transport and Storage
 
-Đặt artifacts ở private storage, least privilege, access logs, encryption và TTL. Không tự động attach heap dump vào email hoặc gửi lên công cụ hỗ trợ ngoài tổ chức.
+Store artifacts in private storage with least privilege, access logs, encryption, and TTLs. Never auto-attach heap dumps to emails or send them to external support tools outside the organization.
 
-### Bước 5 — Phân tích và phát hành bản tóm tắt đã làm sạch
+### Step 5 — Analyze and Publish a Sanitized Summary
 
-Bản tóm tắt nên nêu:
+A summary should report:
 
 ~~~text
 Incident: API authentication failures
@@ -706,157 +706,157 @@ Root cause: configuration mismatch
 Action: rotate config and add validation
 ~~~
 
-Không cần đưa password, token, full headers, request body hoặc stack trace nguyên văn vào postmortem phổ biến.
+Never put passwords, tokens, full headers, request bodies, or verbatim stack traces into broadly shared postmortems.
 
-### Bước 6 — Hủy artifact và kiểm tra bản sao
+### Step 6 — Destroy Artifacts and Audit Copies
 
-Thực thi chính sách retention/deletion của logs, recordings, dumps, local downloads và ticket attachments. Những bản sao qua CI/cache/backup có thể có vòng đời riêng; không tuyên bố đã xóa sạch nếu chưa xác minh.
+Enforce retention/deletion policies on logs, recordings, dumps, local downloads, and ticket attachments. Copies across CI, caches, and backups may have separate lifecycles; never claim complete deletion without verifying.
 
-## 15. Khi có sự cố rò rỉ dữ liệu qua log
+## 15. Responding When Secrets Leak into Logs
 
-Nếu phát hiện secret đã được log, **không chỉ thêm regex redaction rồi đóng sự cố**.
+If a secret is found in logs, **do not merely add a regex redaction rule and close the incident**.
 
-Các hành động theo kế hoạch bảo mật:
+Security response actions:
 
-1. **Ngăn nguồn rò:** loại bỏ field/call path gây lộ, tắt capture nhạy cảm khi cần.
-2. **Giới hạn truy cập:** tạm thời thu hẹp quyền trên log index, dashboards và exports.
-3. **Xác định phạm vi:** hệ thống nhận nào, thời gian nào, dữ liệu loại gì, ai đã truy cập.
-4. **Rotate/revoke credentials** có nguy cơ đã bị lộ theo policy (token, API key, password, signing secret).
-5. **Xử lý dữ liệu đã tồn tại:** xóa/cách ly theo khả năng của storage/retention và quy định pháp lý.
-6. **Audit downstream copies:** alerts, SIEM, error tracking, tickets, object storage, backup.
-7. **Đánh giá nghĩa vụ thông báo và tuân thủ** nếu có PII/financial data.
-8. **Bổ sung regression tests** với canary để tránh lặp lại.
-9. **Không copy nội dung nhạy cảm vào báo cáo hậu kiểm** khi mô tả sự cố.
-10. Ghi lại những điều **đã xác minh** thay vì khẳng định mọi bản sao đã bị loại bỏ.
+1. **Stop the leak at the source:** remove the leaking field/call path and disable sensitive capture if needed.
+2. **Restrict access:** temporarily tighten permissions on log indexes, dashboards, and exports.
+3. **Determine scope:** which downstream systems received it, what time window, what data types, and who accessed it.
+4. **Rotate/revoke credentials** at risk of exposure per policy (tokens, API keys, passwords, signing secrets).
+5. **Handle existing stored data:** purge or quarantine per storage/retention capabilities and legal requirements.
+6. **Audit downstream copies:** alerts, SIEM, error trackers, tickets, object storage, and backups.
+7. **Assess notification and compliance duties** if PII or financial data was exposed.
+8. **Add canary regression tests** to prevent recurrence.
+9. **Never copy leaked sensitive contents into postmortem reports** when describing the incident.
+10. Document what was **actually verified** rather than claiming every copy is gone without proof.
 
-**Hạn chế quan trọng:** rotate secret không làm các dữ liệu cá nhân từng lộ biến mất. Vì vậy không thể xử lý mọi rò rỉ chỉ bằng credential rotation.
+**Critical limit:** rotating a secret does not make leaked personal data disappear. Not all log leaks can be remediated by credential rotation alone.
 
-## 16. Những sai lầm cần loại bỏ
+## 16. Mistakes to Eliminate
 
-| Sai lầm | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why Is It Dangerous? | How to Fix |
 | --- | --- | --- |
-| Log cả `request`/DTO bằng `toString()` | Có thể gồm password, token, PII | Allowlist trường và custom safe diagnostic schema |
-| Log `exception.getMessage()` raw | Thư viện có thể đưa secret vào message | Stable reason code và restricted exception policy |
-| Log `Throwable` vào mọi trường hợp | Cause/suppressed chứa thông tin nhạy cảm | Chỉ log restricted stack khi được duyệt |
-| Trả stack trace cho HTTP client | Lộ paths, class names, internals và thông điệp lỗi | Public error code + opaque request ID |
-| Copy `Authorization`/`Cookie` header | Lộ bearer/session credentials | Không thu; nếu cần chứng minh header có/không, chỉ log boolean/code |
-| Chỉ mask `password=` bằng regex | Bỏ qua token trong JSON, URL, exceptions | Allowlist trước, filter bổ sung sau |
-| Ghi email vào metrics label | PII và high cardinality | Low-cardinality code/operation label |
-| Đưa token vào tracing baggage | Có thể tự propagate ra downstream | Baggage chỉ chứa thông tin cho phép, không secret |
-| Sampling 1% coi như an toàn | Vẫn có thể xuất secret ở 1% | Sanitization trước sampler |
-| Lấy client requestId làm quyền hạn | ID không phải authentication | Validate và tách authorization |
-| Nối trực tiếp user text vào text log | CR/LF log forging | Escaping/validation và structured format |
-| Dùng `println(secret)` lúc debug rồi quên | Console vẫn được log aggregator thu | Cấm ghi secret ngay cả trong debug |
-| Đưa database password qua `-D...` | Có thể lộ trong arguments/diagnostics | Secret manager và không log config |
-| Đăng JFR lên public issue | Recording có thể mang internals/sensitive fields | Restricted artifact + review |
-| Gửi heap dump qua email | Heap có thể chứa token, PII, key | Secure transfer, approval, TTL |
-| Nghĩ JFR luôn không có nhạy cảm | Custom events/system info có thể chứa giá trị | Review event settings và field schema |
-| Nghĩ stack trace luôn in locals | Không đúng với stack trace thông thường | Phân biệt stack trace với heap/debug dumps |
-| Bật dump-on-OOME không có storage policy | Tự tạo .hprof chứa dữ liệu bí mật | Secure path, permissions, quota, retention |
-| Chỉ xóa log index sau sự cố | Downstream/cache/backup vẫn có bản sao | Incident response toàn pipeline |
-| Để log retention “vô hạn cho tiện” | Mở rộng exposure và chi phí | Retention theo purpose và policy |
-| Dùng hash email thuần để ẩn danh | Dễ dictionary attack, vẫn liên kết cá nhân | Random ID hoặc HMAC với key và mục đích rõ |
-| Rely vào logging framework để tự che tất cả | Encoder không biết business sensitivity | Application policy và schema |
-| Chỉ test log level INFO | DEBUG/TRACE/auto-instrumentation vẫn lộ | Test mọi diagnostic mode được phép |
+| Logging whole `request`/DTOs via `toString()` | May include passwords, tokens, PII | Field allowlists and custom safe diagnostic schemas |
+| Logging raw `exception.getMessage()` | Libraries may embed secrets in messages | Stable reason codes and restricted exception policies |
+| Logging `Throwable` unconditionally | Causes/suppressed exceptions carry sensitive info | Log restricted stacks only when approved |
+| Returning stack traces to HTTP clients | Exposes paths, class names, internals, and messages | Public error code + opaque request ID |
+| Copying `Authorization`/`Cookie` headers | Exposes bearer/session credentials | Do not capture; if presence matters, log a boolean/code only |
+| Masking only `password=` with regex | Misses tokens in JSON, URLs, exceptions | Allowlist first, secondary filters after |
+| Putting emails into metric labels | PII exposure and high cardinality | Low-cardinality code/operation labels |
+| Putting tokens into tracing baggage | Can propagate automatically downstream | Baggage holds only permitted non-secret data |
+| Assuming 1% sampling is safe | Secrets still leak in the sampled 1% | Sanitize before sampling |
+| Treating client `requestId` as authorization | IDs are not authentication | Validate IDs and separate authorization |
+| Concatenating user text into line logs | CR/LF log forging | Escaping/validation and structured format |
+| Leaving `println(secret)` from debugging | Console output is collected by log aggregators | Ban printing secrets even during debugging |
+| Passing DB passwords via `-D...` | Can surface in process args/diagnostics | Use secret managers and never log configs |
+| Posting JFR files to public issues | Recordings can contain internals/sensitive fields | Restricted artifacts + review |
+| Emailing heap dumps | Heap holds tokens, PII, and keys | Secure transfer, approval, and TTL |
+| Assuming JFR never contains sensitive info | Custom events/system info can record sensitive values | Review event settings and field schemas |
+| Assuming stack traces dump all locals | False for standard stack traces | Distinguish stack traces from heap/debug dumps |
+| Enabling dump-on-OOME with no storage policy | Auto-creates `.hprof` files holding secret data | Secure path, permissions, quotas, and retention |
+| Deleting only the main log index after a leak | Downstream/caches/backups keep copies | Full-pipeline incident response |
+| Keeping log retention "forever for convenience" | Expands exposure window and cost | Purpose- and policy-based retention |
+| Using plain hashes of emails to anonymize | Vulnerable to dictionary attacks and still linkable | Random IDs or keyed HMAC with clear purpose |
+| Relying on logging frameworks to mask everything | Encoders do not know business sensitivity | Application-level policy and schemas |
+| Testing only `INFO` log level | `DEBUG`/`TRACE`/auto-instrumentation still leak | Test every permitted diagnostic mode |
 
-## 17. Checklist triển khai cho ứng dụng Java hiện đại
+## 17. Implementation Checklist for Modern Java Applications
 
-- [ ] Có phân loại dữ liệu và danh sách field **không bao giờ log raw**.
-- [ ] Định nghĩa event schema allowlist cho các lỗi quan trọng.
-- [ ] Dùng `reason_code`/`operation` ổn định, không copy exception message.
-- [ ] Dùng server-generated hoặc validated correlation IDs; không là session secrets.
-- [ ] HTTP/gRPC responses không xuất stack traces, token, DSN hoặc internal config.
-- [ ] Không serialize nguyên request/response/DTO có sensitive fields.
-- [ ] Structured logger escape dữ liệu theo sink; input được validate/bounded.
-- [ ] Bảo vệ log injection, newline/control chars và oversized values.
-- [ ] Không đưa secrets/PII vào metric labels, span attributes, tracing baggage.
-- [ ] Auto-instrumentation được kiểm soát với HTTP/JDBC/ORM/errors.
-- [ ] JFR custom events dùng allowlisted fields; recordings là restricted.
-- [ ] Heap/core dumps, hs_err files có access/retention policy nghiêm ngặt.
-- [ ] Không bật `HeapDumpOnOutOfMemoryError` khi chưa có storage security.
-- [ ] Tránh truyền secrets qua JVM arguments hoặc log environment/config.
-- [ ] Log pipeline có authentication, RBAC, encryption, TTL và audit.
-- [ ] Tickets/alerts/support bundles dùng bản tóm tắt đã kiểm tra nội dung.
-- [ ] Canaries và integration tests phát hiện sensitive markers ở mọi sink.
-- [ ] DEBUG/TRACE policies có thời hạn, scope và phê duyệt.
-- [ ] Có runbook xử lý log exposure, credential rotation, data deletion.
-- [ ] Khi bắt buộc điều tra sâu, chọn **mức thu thập tối thiểu** đủ trả lời câu hỏi.
+- [ ] Defined data classification and a list of fields **never logged raw**.
+- [ ] Defined an allowlisted event schema for critical errors.
+- [ ] Using stable `reason_code`/`operation` values rather than copying exception messages.
+- [ ] Using server-generated or validated correlation IDs, never session secrets.
+- [ ] HTTP/gRPC responses never expose stack traces, tokens, DSNs, or internal config.
+- [ ] Never serializing full requests/responses/DTOs containing sensitive fields.
+- [ ] Structured logger escapes values per sink; inputs are validated and bounded.
+- [ ] Protected against log injection, newline/control chars, and oversized values.
+- [ ] No secrets/PII in metric labels, span attributes, or tracing baggage.
+- [ ] Auto-instrumentation audited for HTTP/JDBC/ORM/errors.
+- [ ] Custom JFR events use allowlisted fields; recordings are classified restricted.
+- [ ] Heap/core dumps and `hs_err` files have strict access/retention policies.
+- [ ] `HeapDumpOnOutOfMemoryError` disabled unless secure storage is configured.
+- [ ] Secrets are never passed via JVM arguments or logged from environment/config.
+- [ ] Logging pipeline enforces authentication, RBAC, encryption, TTL, and auditing.
+- [ ] Tickets, alerts, and support bundles use vetted summaries.
+- [ ] Canaries and integration tests check for sensitive markers across all sinks.
+- [ ] `DEBUG`/`TRACE` policies enforce time limits, scope, and approval.
+- [ ] Runbooks exist for log exposure, credential rotation, and data deletion.
+- [ ] When deep investigation is mandatory, collect the **minimum level** needed to answer the question.
 
-## 18. Bài tập có đáp án
+## 18. Exercises with Answers
 
-**Bài 1.** `Throwable.printStackTrace()` có thể tiết lộ secret không nếu source code không viết `logger.info(password)`?
+**Exercise 1.** Can `Throwable.printStackTrace()` leak a secret if source code never wrote `logger.info(password)`?
 
-**Đáp án:** Có. Exception message/cause/suppressed exceptions do thư viện hoặc code khác tạo ra có thể đã mang secret. In toàn bộ throwable có thể chuyển dữ liệu đó tới log.
+**Answer:** Yes. Exception messages, causes, or suppressed exceptions created by libraries or other code may already contain secrets. Printing the entire throwable can write that data to logs.
 
-**Bài 2.** Parameterized logging như `logger.info("{}", request)` có tự xóa password trong `request` không?
+**Exercise 2.** Does parameterized logging like `logger.info("{}", request)` automatically strip `password` inside `request`?
 
-**Đáp án:** Không. Framework vẫn có thể gọi `toString()` hoặc encoder serialize DTO. Phải kiểm soát field ngay tại source.
+**Answer:** No. The framework still calls `toString()` or serializes the DTO. Fields must be controlled at the source.
 
-**Bài 3.** Có nên dùng email đầy đủ làm correlation ID không?
+**Exercise 3.** Should a full email address be used as a correlation ID?
 
-**Đáp án:** Không nếu không cần. Dùng random request ID server-generated. Nếu phải liên kết cùng account, cân nhắc pseudonymization và privacy policy; email raw là dữ liệu cá nhân.
+**Answer:** Not unless necessary. Use a random server-generated request ID. If linking across the same account is required, evaluate pseudonymization and privacy policies; raw emails are personal data.
 
-**Bài 4.** Một request ID có `\nlevel=INFO` có thể tạo lỗi gì?
+**Exercise 4.** What vulnerability can a request ID containing `\nlevel=INFO` cause?
 
-**Đáp án:** Log injection/forging khi nối vào unstructured line log. Validate ID và escape đúng format.
+**Answer:** Log injection/forging when concatenated into unstructured line logs. Validate IDs and escape properly for the format.
 
-**Bài 5.** Vì sao metrics label chứa `token=...` nguy hiểm dù dashboard chỉ cho nội bộ?
+**Exercise 5.** Why is a metric label containing `token=...` dangerous even when dashboards are internal-only?
 
-**Đáp án:** Metrics được lưu, replicate, export và có thể truy cập bởi nhiều hệ thống/tài khoản. Secret có thể bị phát tán và lưu dài; không ghi token vào label.
+**Answer:** Metrics are stored, replicated, exported, and accessible across many systems and accounts. Secrets spread widely and persist long-term; never put tokens in labels.
 
-**Bài 6.** Sampling 0,1% traces có thay sanitization không?
+**Exercise 6.** Does 0.1% trace sampling replace sanitization?
 
-**Đáp án:** Không. Chỉ một sampled trace có secret cũng là rò rỉ. Phải lọc trước khi sampling/export.
+**Answer:** No. Even a single sampled trace containing a secret is a leak. Filter before sampling and exporting.
 
-**Bài 7.** Vì sao OpenTelemetry baggage không nên mang password hoặc user PII?
+**Exercise 7.** Why shouldn't OpenTelemetry baggage carry passwords or user PII?
 
-**Đáp án:** Baggage có thể được propagate tự động qua downstream HTTP headers, thậm chí qua các boundaries không dự kiến.
+**Answer:** Baggage can be propagated automatically in downstream HTTP headers, potentially crossing unintended trust boundaries.
 
-**Bài 8.** Java heap dump có an toàn vì application log đã redact không?
+**Exercise 8.** Is a Java heap dump safe simply because application logs are redacted?
 
-**Đáp án:** Không. Heap có thể chứa objects/arrays/strings còn giữ credential/PII. Phải bảo vệ .hprof riêng.
+**Answer:** No. The heap can retain objects, arrays, and strings holding credentials/PII. Protect `.hprof` files independently.
 
-**Bài 9.** Vì sao không đưa password trong `-Ddb.password=...`?
+**Exercise 9.** Why avoid passing passwords in `-Ddb.password=...`?
 
-**Đáp án:** JVM arguments/process configuration có thể hiện trong tools, crash reports hoặc support bundles, nên cần secret management thay thế.
+**Answer:** JVM arguments and process configurations can appear in diagnostic tools, crash reports, and support bundles; use secret management instead.
 
-**Bài 10.** `Throwable.getStackTrace()` mặc định có xuất toàn bộ local variables không?
+**Exercise 10.** Does `Throwable.getStackTrace()` output all local variables by default?
 
-**Đáp án:** Không. Stack trace chủ yếu mô tả frames; nhưng message/cause/class/method/files vẫn có thể nhạy cảm. Heap/debug tools có phạm vi dữ liệu khác.
+**Answer:** No. Stack traces primarily describe call frames; yet messages, causes, class/method names, and files can still be sensitive. Heap/debug tools expose a broader scope.
 
-**Bài 11.** Chỉ dựa vào regex `password=[^ ]+` để mask đủ không?
+**Exercise 11.** Is relying solely on regex `password=[^ ]+` masking enough?
 
-**Đáp án:** Không. Tên field, encoding, JSON, URL, stack trace và downstream exports đa dạng. Dùng allowlist event fields trước.
+**Answer:** No. Field names, encodings, JSON, URLs, stack traces, and downstream exports vary widely. Use allowlisted event schemas first.
 
-**Bài 12.** Mỗi lần auth thất bại, nên log raw username/email để thuận tiện tìm kiếm không?
+**Exercise 12.** Should every authentication failure log the raw username/email for easier searching?
 
-**Đáp án:** Mặc định không. Ghi operation/reason/request ID. Nếu cần identity cho security audit, áp purpose, access và retention policy riêng.
+**Answer:** Not by default. Log operation, reason, and request ID. When identity is needed for security auditing, enforce dedicated purpose, access, and retention policies.
 
-**Bài 13.** `Arrays.fill(charArray, '\0')` có bảo đảm secret biến mất khỏi mọi bản sao memory không?
+**Exercise 13.** Does `Arrays.fill(charArray, '\0')` guarantee the secret vanishes from all memory copies?
 
-**Đáp án:** Không. Nó chỉ ghi đè mảng đang sở hữu; Strings/copies/native memory và GC snapshots trước đó có thể giữ bản sao.
+**Answer:** No. It overwrites only that owned array; prior `String`s, copies, native memory, and GC snapshots may still hold copies.
 
-**Bài 14.** Nếu JFR chỉ bật `settings=default`, có thể chia sẻ công khai không?
+**Exercise 14.** If JFR uses only `settings=default`, can it be shared publicly?
 
-**Đáp án:** Không. Recording có thể chứa stack/thread/JVM/system information hoặc custom events nhạy cảm; cần review và xử lý restricted.
+**Answer:** No. Recordings can still hold stack, thread, JVM, and system info or sensitive custom events; review and treat as restricted.
 
-**Bài 15.** Nên đưa nguyên chuỗi SQL/DB URL vào error response khi DB timeout để client tự debug không?
+**Exercise 15.** Should raw SQL or DB URLs be returned in error responses during DB timeouts so clients can self-debug?
 
-**Đáp án:** Không. Trả stable error code và request ID; server điều tra qua kênh hạn chế, không gửi internal DSN/query tới client.
+**Answer:** No. Return a stable error code and request ID; investigate server-side via restricted channels without sending internal DSNs or queries to clients.
 
-**Bài 16.** Khi phát hiện access token bị log, chỉ xóa regex output là đủ chưa?
+**Exercise 16.** When an access token is discovered in logs, is deleting regex-matched output enough?
 
-**Đáp án:** Chưa. Cần ngăn nguồn rò, giới hạn access, rotate/revoke token và rà soát bản sao downstream theo incident plan.
+**Answer:** No. Stop the source leak, restrict access, rotate/revoke the token, and audit downstream copies per the incident plan.
 
-**Bài 17.** Vì sao không được coi trace ID từ request là bằng chứng user đã được xác thực?
+**Exercise 17.** Why must a trace ID from a request never be treated as proof the user is authenticated?
 
-**Đáp án:** Trace/request ID chỉ để correlation, có thể do client cung cấp hoặc giả mạo. Authorization phải dùng identity/credential validation riêng.
+**Answer:** Trace/request IDs are for correlation only and can be client-supplied or forged. Authorization requires independent identity/credential verification.
 
-**Bài 18.** Tại sao một heap dump có thể cần quy trình phê duyệt chặt hơn GC log thông thường?
+**Exercise 18.** Why might a heap dump need stricter approval than ordinary GC logs?
 
-**Đáp án:** Heap dump có thể chứa nội dung trực tiếp của object graphs/arrays, bao gồm credential/PII. Rủi ro disclosure lớn hơn một tập metrics/GC events đã giới hạn.
+**Answer:** A heap dump can contain live object graphs and arrays, including credentials and PII. Its disclosure risk is far greater than bounded metrics or GC events.
 
-## 19. Tài liệu chính thức, còn áp dụng
+## 19. Official and Current Documentation
 
 - **OWASP Logging Cheat Sheet — Data to Exclude, Log Injection, Verification:** https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
 - **Oracle Java SE 17 — `Throwable` API:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html
@@ -869,4 +869,4 @@ Các hành động theo kế hoạch bảo mật:
 - **OpenTelemetry — Semantic conventions for sensitive attributes:** https://opentelemetry.io/docs/specs/semconv/how-to-write-conventions/
 - **CWE-117 — Improper Output Neutralization for Logs:** https://cwe.mitre.org/data/definitions/117.html
 
-**Kết luận:** kiểm soát dữ liệu nhạy cảm trong chẩn đoán Java phải bắt đầu **trước khi ghi**: dùng allowlist diagnostic fields, stable reason codes, correlation ID an toàn, không log raw requests, Throwable messages/cause, tokens hoặc PII. Bảo vệ cùng nguyên tắc cho logs, traces, metrics, JFR và heap/core dumps; thêm validation/escaping chống log injection, quyền truy cập tối thiểu, mã hóa, retention và kiểm thử canary. Khi cần điều tra sâu, thu **đúng lượng dữ liệu cần thiết** và bảo vệ artifact theo mức nhạy cảm thực tế. Một hệ thống vừa **chẩn đoán được lỗi** vừa **không tạo điểm rò thông tin mới** là mục tiêu của thiết kế này.
+**Conclusion:** controlling sensitive data in Java diagnostics must begin **before writing**: use allowlisted diagnostic fields, stable reason codes, and safe correlation IDs, and never log raw requests, `Throwable` messages/causes, tokens, or PII. Apply the same discipline across logs, traces, metrics, JFR, and heap/core dumps; add validation/escaping against log injection, least-privilege access, encryption, retention, and canary tests. When deep investigation is required, collect **just the amount of data needed** and protect artifacts according to their true sensitivity. Building a system that is both **diagnosable** and **free of new information leaks** is the aim of this design.

@@ -1,16 +1,16 @@
-# HashSet, HashMap và ảnh hưởng của equals với hashCode
+# HashSet, HashMap, and the Impact of equals and hashCode
 
-Trong Java 27, `HashSet` và `HashMap` vẫn là hai cấu trúc dữ liệu quan trọng của Java Collections Framework khi cần **tra cứu nhanh theo giá trị định danh**: kiểm tra một phần tử đã xuất hiện hay chưa, loại trùng lặp, tìm một đối tượng theo khóa, hoặc đếm số lần xuất hiện của từng giá trị.
+In Java 27, `HashSet` and `HashMap` remain two cornerstone data structures of the Java Collections Framework when you need **fast lookup by identifying value**: checking whether an element has appeared, deduplicating, finding an object by key, or counting occurrences of each value.
 
-Tuy nhiên, hai cấu trúc này không chỉ phụ thuộc vào phép so sánh `equals()`. Chúng còn dựa trên `hashCode()` để tổ chức và tìm dữ liệu. Một lớp triển khai sai hợp đồng giữa hai phương thức có thể làm `HashSet` chứa những phần tử đáng lẽ bị xem là trùng nhau, hoặc `HashMap` không tìm lại được giá trị bằng một khóa tương đương.
+However, these two structures do not rely solely on `equals()` comparisons. They also rely on `hashCode()` to organize and locate data. A class that implements the contract between these two methods incorrectly can cause `HashSet` to contain elements that should have been considered duplicates, or cause `HashMap` to fail to retrieve a value with an equivalent key.
 
-Bài học tập trung vào hành vi được bảo đảm bởi Java SE 27 API, sự khác biệt giữa `equals` và `hashCode`, cách lựa chọn khóa ổn định, và những tình huống cần tránh trong mã nghiệp vụ.
+This lesson focuses on the behavior guaranteed by the Java SE 27 API, the difference between `equals` and `hashCode`, how to choose stable keys, and situations to avoid in business code.
 
-## 1. HashSet và HashMap giải quyết vấn đề gì?
+## 1. What problems do HashSet and HashMap solve?
 
-### HashSet: tập hợp không chứa hai phần tử bằng nhau
+### HashSet: a set containing no two equal elements
 
-`HashSet<E>` là một triển khai của giao diện `Set<E>`. Theo hợp đồng của `Set`, hai phần tử được xem là trùng nếu chúng bằng nhau theo `equals`.
+`HashSet<E>` is an implementation of the `Set<E>` interface. Under the `Set` contract, two elements are considered duplicates if they are equal according to `equals`.
 
 ```java
 import java.util.HashSet;
@@ -26,13 +26,13 @@ System.out.println(codes.size());           // 2
 System.out.println(codes.contains("A-001")); // true
 ```
 
-`add` trả về `false` khi tập hợp đã có phần tử được xem là bằng phần tử đang thêm. Nó không có nghĩa là đã gặp cùng **tham chiếu đối tượng**; hai đối tượng khác nhau vẫn có thể được coi là một phần tử về mặt giá trị.
+`add` returns `false` when the set already contains an element considered equal to the one being added. That does not mean the exact same **object reference** was encountered; two distinct objects can still be treated as one element in terms of value.
 
-`HashSet` được triển khai dựa trên một `HashMap` nội bộ. Vì thế, cả hai cùng chịu ảnh hưởng của quy tắc hashing và tính ổn định của khóa.
+`HashSet` is implemented on top of an internal `HashMap`. Therefore, both are subject to hashing rules and key stability.
 
-### HashMap: ánh xạ từ khóa sang giá trị
+### HashMap: mapping from keys to values
 
-`HashMap<K,V>` lưu các cặp **khóa–giá trị**. Mỗi khóa chỉ xuất hiện dưới dạng một ánh xạ trong map, còn giá trị có thể trùng nhau giữa các khóa:
+`HashMap<K,V>` stores **key–value** pairs. Each key appears as at most one mapping in the map, whereas values may repeat across keys:
 
 ```java
 import java.util.HashMap;
@@ -42,34 +42,34 @@ Map<String, Integer> stock = new HashMap<>();
 
 stock.put("A-001", 12);
 stock.put("B-002", 8);
-stock.put("A-001", 15); // Cập nhật value của khóa đã tồn tại
+stock.put("A-001", 15); // Updates the value of the existing key
 
 System.out.println(stock.size());           // 2
 System.out.println(stock.get("A-001"));     // 15
 System.out.println(stock.containsKey("C-003")); // false
 ```
 
-`put` dùng khóa mới để tạo một ánh xạ, nhưng nếu đã có khóa tương đương thì nó thay thế **giá trị** gắn với khóa đó. Không nên suy ra rằng lời gọi `put` bắt buộc thay thế cả đối tượng khóa đang được lưu bên trong map.
+`put` uses a new key to create a mapping, or if an equivalent key already exists, it replaces the **value** associated with that key. Do not assume that calling `put` necessarily replaces the key object stored inside the map as well.
 
-| Câu hỏi | `HashSet<E>` | `HashMap<K,V>` |
+| Question | `HashSet<E>` | `HashMap<K,V>` |
 |---|---|---|
-| Lưu gì? | Các phần tử duy nhất | Một giá trị cho mỗi khóa |
-| Thao tác cốt lõi | `add`, `contains`, `remove` | `put`, `get`, `containsKey`, `remove` |
-| Định nghĩa trùng | Phần tử bằng nhau | Khóa bằng nhau |
-| `equals`/`hashCode` áp dụng trực tiếp cho | Phần tử | Khóa |
-| Có bảo đảm thứ tự duyệt? | Không | Không |
-| Có chấp nhận `null`? | Có, tối đa một phần tử `null` | Có, một khóa `null` và nhiều value `null` |
+| What does it store? | Unique elements | One value per key |
+| Core operations | `add`, `contains`, `remove` | `put`, `get`, `containsKey`, `remove` |
+| Duplicate definition | Equal elements | Equal keys |
+| `equals`/`hashCode` applies directly to | Element | Key |
+| Guarantees iteration order? | No | No |
+| Accepts `null`? | Yes, at most one `null` element | Yes, one `null` key and multiple `null` values |
 
-Cả hai có thời gian trung bình/kỳ vọng gần `O(1)` cho các thao tác tra cứu hoặc cập nhật cơ bản **nếu các mã băm phân tán tốt**. Đây không phải cam kết thời gian hằng số cho mọi đầu vào hoặc mọi trường hợp va chạm.
+Both provide near-`O(1)` average/expected time for basic lookup or update operations **if hash codes are well-distributed**. This is not a constant-time guarantee for every input or all collision scenarios.
 
-## 2. equals và hashCode: hai vai trò khác nhau
+## 2. equals and hashCode: two distinct roles
 
-Mọi đối tượng Java đều kế thừa `equals(Object)` và `hashCode()` từ `java.lang.Object`, trừ khi lớp định nghĩa lại theo quy tắc ngôn ngữ.
+Every Java object inherits `equals(Object)` and `hashCode()` from `java.lang.Object`, unless the class overrides them according to language rules.
 
-- `equals(other)` trả lời: **Hai đối tượng có được xem là cùng một giá trị theo quy tắc của kiểu hay không?**
-- `hashCode()` trả về một số nguyên `int` dùng cho việc tổ chức các đối tượng trong cấu trúc hashing.
+- `equals(other)` answers: **Are two objects considered the same value according to the type's rules?**
+- `hashCode()` returns an integer `int` used for organizing objects inside hashing structures.
 
-Nếu không ghi đè, `Object.equals` dùng so sánh tham chiếu. Khi bạn tạo hai đối tượng khác nhau nhưng có cùng nội dung nghiệp vụ, chúng không tự động bằng nhau.
+If not overridden, `Object.equals` performs reference comparison. When you create two distinct objects with the same business content, they are not automatically equal.
 
 ```java
 class Customer {
@@ -84,67 +84,67 @@ var left = new Customer("C-100");
 var right = new Customer("C-100");
 
 System.out.println(left == right);      // false
-System.out.println(left.equals(right)); // false: mặc định so sánh tham chiếu
+System.out.println(left.equals(right)); // false: defaults to reference comparison
 ```
 
-Vì vậy, trước khi dùng một đối tượng làm phần tử `HashSet` hoặc khóa `HashMap`, cần quyết định rõ **định danh/đẳng thức nghiệp vụ** của kiểu đó là gì.
+Therefore, before using an object as a `HashSet` element or `HashMap` key, clearly decide what the type's **identity/business equality** is.
 
-### Hợp đồng equals()
+### The equals() contract
 
-Khi định nghĩa lại `equals`, quy tắc tổng quát bao gồm:
+When overriding `equals`, the general rules include:
 
-1. **Phản xạ:** `x.equals(x)` là `true` đối với `x` khác null.
-2. **Đối xứng:** `x.equals(y)` và `y.equals(x)` cho cùng kết quả.
-3. **Bắc cầu:** nếu `x.equals(y)` và `y.equals(z)`, thì `x.equals(z)`.
-4. **Nhất quán:** các lần so sánh lặp lại có kết quả ổn định khi thông tin được dùng trong `equals` không đổi.
-5. **Khác null:** `x.equals(null)` luôn là `false` đối với `x` khác null.
+1. **Reflexive:** `x.equals(x)` is `true` for non-null `x`.
+2. **Symmetric:** `x.equals(y)` and `y.equals(x)` produce the same result.
+3. **Transitive:** if `x.equals(y)` and `y.equals(z)`, then `x.equals(z)`.
+4. **Consistent:** repeated comparisons return consistent results as long as the information used in `equals` does not change.
+5. **Non-null:** `x.equals(null)` is always `false` for non-null `x`.
 
-Không nên dùng phép so sánh `==` để thay thế `equals` khi mục đích là so sánh giá trị của các đối tượng như `String`.
+Do not use the `==` operator in place of `equals` when the goal is comparing object values such as `String`.
 
-### Hợp đồng hashCode()
+### The hashCode() contract
 
-Phần quan trọng nhất đối với hash collection là:
+The most critical rule for hash collections is:
 
-> Nếu `a.equals(b)` trả về `true`, thì **bắt buộc** `a.hashCode() == b.hashCode()`.
+> If `a.equals(b)` returns `true`, then `a.hashCode() == b.hashCode()` **must** hold.
 
-Chiều ngược lại **không đúng**: hai đối tượng có cùng hash code vẫn có thể không bằng nhau.
+The converse is **not true**: two objects with the same hash code may still not be equal.
 
-| Quan hệ | Kết luận |
+| Relationship | Conclusion |
 |---|---|
-| `a.equals(b) == true` | Hash code của `a` và `b` phải bằng nhau |
-| `a.hashCode() == b.hashCode()` | Chưa đủ kết luận hai đối tượng bằng nhau |
-| `a.hashCode() != b.hashCode()` | Hai đối tượng không được bằng nhau nếu triển khai đúng hợp đồng |
-| Dữ liệu tham gia `equals` không đổi | `hashCode` phải ổn định trong cùng một lần chạy Java theo hợp đồng |
+| `a.equals(b) == true` | Hash codes of `a` and `b` must be equal |
+| `a.hashCode() == b.hashCode()` | Not sufficient to conclude the two objects are equal |
+| `a.hashCode() != b.hashCode()` | The two objects must not be equal if the contract is properly implemented |
+| Data participating in `equals` is unchanged | `hashCode` must remain consistent within the same Java execution per the contract |
 
-Các giá trị hash không bắt buộc giữ nguyên giữa những lần chạy ứng dụng khác nhau. `hashCode` cũng không phải mã định danh duy nhất, checksum an toàn hay cryptographic hash; không dùng nó làm khóa bền vững trong cơ sở dữ liệu hoặc chữ ký bảo mật.
+Hash values are not required to remain identical across separate application runs. Nor is `hashCode` a unique identifier, secure checksum, or cryptographic hash; do not use it as a durable database key or security signature.
 
-## 3. HashSet và HashMap dùng hai phương thức này như thế nào?
+## 3. How do HashSet and HashMap use these two methods?
 
-Có thể hình dung quá trình tra cứu theo các bước:
+You can visualize the lookup process in steps:
 
 ```mermaid
 flowchart TD
-    A["Nhận key / element"] --> B["Tính hashCode"]
-    B --> C["Xác định vùng lưu phù hợp"]
-    C --> D{"Có ứng viên cùng giá trị hash?"}
-    D -- "Không" --> E["Chưa tìm thấy"]
-    D -- "Có" --> F["Kiểm tra bằng equals"]
-    F --> G{"Bằng nhau?"}
-    G -- "Có" --> H["Tìm thấy phần tử / mapping"]
-    G -- "Không" --> I["Tiếp tục tìm ứng viên"]
+    A["Receive key / element"] --> B["Compute hashCode"]
+    B --> C["Determine matching storage region"]
+    C --> D{"Any candidates with same hash value?"}
+    D -- "No" --> E["Not found"]
+    D -- "Yes" --> F["Check with equals"]
+    F --> G{"Equal?"}
+    G -- "Yes" --> H["Found element / mapping"]
+    G -- "No" --> I["Continue checking candidates"]
 ```
 
-Đây là **mô hình khái niệm**, không phải đặc tả chính xác về cấu trúc bucket, cách trộn bit hay thuật toán nội bộ của mọi phiên bản JDK. Triển khai có thể thay đổi để tối ưu hiệu năng. Điều quan trọng là các phương thức hashing dựa trên sự tương thích giữa mã băm và phép so sánh bằng nhau.
+This is a **conceptual model**, not an exact specification of bucket layouts, bit-mixing, or internal algorithms across all JDK versions. Implementations may change for performance optimization. What matters is that hashing relies on compatibility between the hash code and equality comparison.
 
-### Va chạm hash là bình thường
+### Hash collisions are normal
 
-Hai đối tượng có thể có cùng `hashCode` nhưng khác nhau theo `equals`. Một cấu trúc hash hợp lệ phải xử lý trường hợp đó.
+Two objects can have the same `hashCode` yet differ under `equals`. A valid hash structure must handle that case.
 
 ```java
 record PoorHash(String code) {
     @Override
     public int hashCode() {
-        return 1; // Đúng hợp đồng nhưng phân tán cực kém
+        return 1; // Contract-compliant but distributes extremely poorly
     }
 }
 
@@ -160,11 +160,11 @@ values.add(b);
 System.out.println(values.size());                // 2
 ```
 
-Lưu ý: `PoorHash` ở đây chỉ minh họa va chạm, **không** phải cách thiết kế khuyến nghị. Mọi phần tử đều có hash bằng 1, nên một tập hợp lớn sẽ phân tán dữ liệu rất kém và có thể làm tra cứu chậm. Không sử dụng `hashCode` cố định cho kiểu khóa trong ứng dụng thực tế.
+Note: `PoorHash` here only illustrates collisions; it is **not** a recommended design. Every element hashes to 1, so a large set distributes data very poorly and can slow down lookups. Never use a constant `hashCode` for key types in real applications.
 
-## 4. Lỗi nghiêm trọng: ghi đè equals nhưng không nhất quán hashCode
+## 4. Critical bug: overriding equals without consistent hashCode
 
-Giả sử hai key có cùng mã sản phẩm phải được xem là bằng nhau. Nếu `equals` chỉ so sánh mã nhưng `hashCode` dùng dữ liệu khác, hợp đồng bị phá vỡ.
+Suppose two keys with the same product code must be considered equal. If `equals` compares only the code while `hashCode` uses other data, the contract is broken.
 
 ```java
 final class BrokenKey {
@@ -184,7 +184,7 @@ final class BrokenKey {
 
     @Override
     public int hashCode() {
-        return salt; // SAI: hai khóa equal có thể trả về hash khác nhau
+        return salt; // WRONG: two equal keys can return different hashes
     }
 }
 
@@ -195,11 +195,11 @@ System.out.println(first.equals(second));             // true
 System.out.println(first.hashCode() == second.hashCode()); // false
 ```
 
-`first` và `second` được xem là bằng nhau nhưng có hai mã băm khác nhau. Khi đưa vào `HashSet` hoặc `HashMap`, bạn **không thể dựa vào kết quả tra cứu hoặc loại trùng** như với khóa triển khai đúng. Tùy trạng thái và cấu trúc băm, tập hợp có thể giữ cả hai hoặc tìm kiếm không ra khóa tương đương.
+`first` and `second` are considered equal yet have two different hash codes. When placed in a `HashSet` or `HashMap`, you **cannot rely on lookup or deduplication results** as you would with a properly implemented key. Depending on state and bucket layout, the collection might store both or fail to find an equivalent key.
 
-Không cần khai thác hành vi không hợp lệ này để kiểm tra chương trình: chỉ hai dòng `equals == true` nhưng `hashCode` khác nhau đã đủ chứng minh vi phạm.
+You do not need to exploit this broken behavior to test a program: just those two lines showing `equals == true` while `hashCode` differs are enough to prove a contract violation.
 
-### Cách làm đúng với class thường
+### The right way with a regular class
 
 ```java
 import java.util.Objects;
@@ -210,7 +210,7 @@ final class ProductKey {
     ProductKey(String code) {
         this.code = Objects.requireNonNull(code, "code").strip();
         if (this.code.isEmpty()) {
-            throw new IllegalArgumentException("Mã sản phẩm không được rỗng");
+            throw new IllegalArgumentException("Product code must not be empty");
         }
     }
 
@@ -227,13 +227,13 @@ final class ProductKey {
 }
 ```
 
-Cả hai phương thức cùng dựa trên trường `code`. Trường `final` và `String` bất biến giúp key ổn định sau khởi tạo. `ProductKey` là `final` để tránh những rắc rối về đối xứng hoặc bắc cầu khi lớp con định nghĩa lại quy tắc equality.
+Both methods rely on the `code` field. Making the field `final` and using immutable `String` keeps the key stable after initialization. `ProductKey` is `final` to avoid symmetry or transitivity pitfalls if a subclass redefines equality rules.
 
-Với nhiều trường, `Objects.equals(a, b)` hỗ trợ so sánh an toàn khi có null; `Objects.hash(field1, field2)` cung cấp cách kết hợp hash code thuận tiện. Nên dựa trên các trường bất biến tham gia vào equality để tính hash. Hợp đồng không bắt buộc hash phải sử dụng mọi trường trong `equals`, nhưng **không được** để hai đối tượng bằng nhau nhận hash khác nhau; bỏ qua nhiều trường còn dễ làm tăng va chạm và giảm hiệu năng.
+With multiple fields, `Objects.equals(a, b)` handles null-safe comparison; `Objects.hash(field1, field2)` provides a convenient way to combine hash codes. Base the hash calculation on immutable fields participating in equality. The contract does not strictly require `hashCode` to use every field in `equals`, but it **must never** assign different hashes to two equal objects; omitting many fields can also increase collisions and hurt performance.
 
-## 5. Dùng record để có equals/hashCode nhất quán
+## 5. Using record for consistent equals/hashCode
 
-Với các **value object** có tập thành phần rõ ràng, record là lựa chọn hiện đại và ngắn gọn trong Java 27:
+For **value objects** with a clear set of components, `record` is the modern, concise choice in Java 27:
 
 ```java
 import java.util.Objects;
@@ -242,7 +242,7 @@ record ProductId(String code) {
     ProductId {
         code = Objects.requireNonNull(code, "code").strip();
         if (code.isEmpty()) {
-            throw new IllegalArgumentException("Mã sản phẩm không được rỗng");
+            throw new IllegalArgumentException("Product code must not be empty");
         }
     }
 }
@@ -254,9 +254,9 @@ System.out.println(left.equals(right));                  // true
 System.out.println(left.hashCode() == right.hashCode());  // true
 ```
 
-Trình biên dịch tự cung cấp `equals`, `hashCode` và `toString` dựa trên các record components. Compact constructor chuẩn hóa mã sản phẩm trước khi nó được ghi vào component, nên hai cách nhập mã có khoảng trắng ở hai đầu được biến thành cùng một giá trị.
+The compiler automatically provides `equals`, `hashCode`, and `toString` based on the record components. The compact constructor normalizes the product code before writing it to the component, so two inputs differing only in leading/trailing whitespace become the exact same value.
 
-`record` không tự suy ra “định danh nghiệp vụ” từ tên trường. Ví dụ:
+`record` does not infer "business identity" from field names. For example:
 
 ```java
 record CustomerSnapshot(String customerId, String displayName) {}
@@ -267,17 +267,17 @@ var b = new CustomerSnapshot("C-1", "Lan Nguyen");
 System.out.println(a.equals(b)); // false
 ```
 
-Hai record trên có cùng `customerId` nhưng khác `displayName`, nên không bằng nhau. Nếu nghiệp vụ cần tra cứu **chỉ theo ID**, dùng một kiểu khóa riêng:
+These two records share the same `customerId` but differ in `displayName`, so they are not equal. If business logic requires lookup **by ID only**, use a dedicated key type:
 
 ```java
 record CustomerId(String value) {}
 ```
 
-Khi đó `Map<CustomerId, CustomerSnapshot>` phân biệt khóa theo `CustomerId`, còn các thay đổi ở `displayName` không ảnh hưởng đến lookup.
+Then `Map<CustomerId, CustomerSnapshot>` distinguishes keys by `CustomerId`, and changes to `displayName` do not affect lookup.
 
-### Record vẫn có thể chứa thành phần mutable
+### A record can still contain mutable components
 
-`record` chỉ bất biến **nông**. Với component là mảng, `equals` mặc định sử dụng equality của kiểu mảng, tức so sánh tham chiếu thay vì nội dung:
+A `record` is only **shallowly** immutable. For an array component, default `equals` uses array equality—which compares references rather than contents:
 
 ```java
 record BinaryKey(byte[] bytes) {}
@@ -288,13 +288,13 @@ var second = new BinaryKey(new byte[] {1, 2});
 System.out.println(first.equals(second)); // false
 ```
 
-Mảng còn có thể bị thay đổi sau khi tạo record. Vì thế, không nên mặc định dùng `record` có component mảng hoặc collection mutable làm hash key. Nếu muốn equality theo nội dung mảng, cần thiết kế sao chép phòng vệ và cả `equals`/`hashCode` thích hợp, hoặc chuyển sang một value object bất biến có equality theo giá trị.
+Arrays can also be mutated after the record is created. Therefore, avoid defaulting to a `record` with array or mutable collection components as a hash key. If content-based array equality is required, implement defensive copying along with appropriate `equals`/`hashCode`, or switch to an immutable value object with value-based equality.
 
-`List.copyOf` có thể giúp chụp snapshot của danh sách, nhưng nó vẫn chỉ bảo đảm tính bất biến nông nếu các phần tử bên trong là đối tượng mutable.
+`List.copyOf` can snapshot a list, yet it still guarantees only shallow immutability if the elements inside are mutable objects.
 
-## 6. Không thay đổi dữ liệu tham gia equality/hash khi đang làm key
+## 6. Do not mutate data participating in equality/hash while it is a key
 
-Đây là một trong những lỗi khó tìm nhất khi dùng `HashMap` và `HashSet`: thay đổi đối tượng sau khi đã thêm, trong khi các trường thay đổi lại ảnh hưởng đến `hashCode` hoặc `equals`.
+This is one of the hardest bugs to track down when using `HashMap` and `HashSet`: mutating an object after inserting it when the mutated fields affect `hashCode` or `equals`.
 
 ```java
 final class MutableKey {
@@ -323,35 +323,35 @@ final class MutableKey {
 var key = new MutableKey("A-01");
 var cache = new java.util.HashMap<MutableKey, String>();
 
-cache.put(key, "Đã lưu");
-key.rename("B-02"); // Rất nguy hiểm khi key đang ở trong map
+cache.put(key, "Saved");
+key.rename("B-02"); // Very dangerous while key is inside the map
 
-// Không thể tin cậy việc tra cứu sau khi key bị sửa:
+// Lookups after mutating the key cannot be trusted:
 System.out.println(cache.get(key));
 ```
 
-Khi chèn, map đã tổ chức key dựa trên giá trị hash tại thời điểm đó. Sau khi `code` thay đổi, mã băm hoặc quan hệ equality có thể thay đổi. Map không tự tổ chức lại cấu trúc nội bộ khi một đối tượng khóa bị sửa; kết quả tra cứu không còn đáng tin cậy.
+Upon insertion, the map placed the key based on its hash value at that time. After `code` changes, the hash code or equality relationship may change. The map does not automatically reorganize its internal structure when a key object is mutated; lookup results are no longer reliable.
 
-**Cách khuyến nghị:** dùng `record` hoặc class bất biến làm key. Nếu định danh thực sự cần thay đổi, hãy **xóa ánh xạ cũ bằng key còn hợp lệ trước khi thay đổi**, rồi chèn ánh xạ mới bằng một đối tượng key mới. Với ví dụ đơn giản:
+**Recommended approach:** use a `record` or immutable class as the key. If an identifier genuinely needs to change, **remove the old mapping using the still-valid key before changing it**, then insert a new mapping with a new key object. In a simple example:
 
 ```java
 record Id(String code) {}
 
 var data = new java.util.HashMap<Id, String>();
 var oldId = new Id("A-01");
-data.put(oldId, "Đã lưu");
+data.put(oldId, "Saved");
 
 var storedValue = data.remove(oldId);
 data.put(new Id("B-02"), storedValue);
 ```
 
-Đừng trông chờ `final` trên tham chiếu của một field mutable là đủ: nó không ngăn việc thay đổi trạng thái bên trong đối tượng.
+Do not expect `final` on a reference to a mutable field to suffice: it does not prevent modifying the internal state of the referenced object.
 
-## 7. HashMap: các thao tác cập nhật hiện đại
+## 7. HashMap: modern update operations
 
-Các API của `Map` giúp giảm mẫu mã kiểm tra khóa rồi cập nhật thủ công. Chúng vẫn dựa trên `equals`/`hashCode` của key.
+`Map` APIs reduce boilerplate for checking keys before manually updating. They still rely on the key's `equals`/`hashCode`.
 
-### get, containsKey và giá trị null
+### get, containsKey, and null values
 
 ```java
 import java.util.HashMap;
@@ -368,9 +368,9 @@ System.out.println(ages.containsKey("An"));   // true
 System.out.println(ages.containsKey("Unknown")); // false
 ```
 
-`get(key) == null` **không** cho biết chắc chắn khóa không tồn tại trong `HashMap`: nó cũng có thể tồn tại và được gắn với value `null`. Dùng `containsKey` nếu cần phân biệt hai trạng thái đó.
+`get(key) == null` **does not** prove the key is absent from `HashMap`: it might exist and be mapped to `null`. Use `containsKey` if you need to distinguish those two states.
 
-### merge: cộng dồn số lượng theo khóa
+### merge: accumulating counts by key
 
 ```java
 var counts = new HashMap<String, Integer>();
@@ -382,9 +382,9 @@ counts.merge("kotlin", 1, Integer::sum);
 System.out.println(counts.get("java")); // 2
 ```
 
-`merge(key, value, remappingFunction)` gắn `value` nếu khóa chưa có giá trị không null; nếu đã có, hàm `remappingFunction` kết hợp giá trị cũ với giá trị mới. Tham số `value` không được null. Nếu hàm kết hợp trả về `null`, ánh xạ sẽ bị xóa theo hợp đồng API.
+`merge(key, value, remappingFunction)` associates `value` if the key does not already have a non-null value; otherwise, `remappingFunction` combines the old value with the new value. The `value` parameter must not be null. If the remapping function returns `null`, the mapping is removed per the API contract.
 
-### computeIfAbsent: nhóm dữ liệu vào set
+### computeIfAbsent: grouping data into a set
 
 ```java
 import java.util.HashMap;
@@ -404,27 +404,27 @@ usersByTeam.computeIfAbsent("frontend", key -> new HashSet<>())
 System.out.println(usersByTeam.get("backend").size()); // 2
 ```
 
-`computeIfAbsent` chỉ gọi hàm tạo value khi key chưa có mapping hoặc đang được gắn `null`. Nếu hàm trả `null`, không có mapping mới được thêm. Tránh thay đổi chính map đó từ bên trong mapping function, vì hợp đồng API có những hạn chế và hành vi kiểm tra sửa đổi phụ thuộc implementation.
+`computeIfAbsent` invokes the mapping function only when the key has no mapping or is mapped to `null`. If the function returns `null`, no new mapping is added. Avoid modifying the same map from inside the mapping function, as the API contract imposes restrictions and modification-check behavior depends on the implementation.
 
-Khi cần ánh xạ chỉ đọc, có thể dùng `Map.copyOf(map)` hoặc `Map.of(...)` nếu đầu vào phù hợp. Chúng tạo map không thể sửa đổi qua API và **không chấp nhận key hoặc value null**; đây không phải bản sao sâu nếu value là đối tượng có thể thay đổi.
+When a read-only mapping is needed, you can use `Map.copyOf(map)` or `Map.of(...)` if the input qualifies. They create maps that cannot be modified via the API and **reject `null` keys or values**; these are not deep copies if values are mutable objects.
 
-### putIfAbsent, replace và getOrDefault
+### putIfAbsent, replace, and getOrDefault
 
 ```java
 var config = new HashMap<String, String>();
 config.putIfAbsent("mode", "safe");
-config.putIfAbsent("mode", "fast"); // "safe" vẫn được giữ
-config.replace("mode", "strict");   // cập nhật nếu có key
+config.putIfAbsent("mode", "fast"); // "safe" is retained
+config.replace("mode", "strict");   // updates if key is present
 System.out.println(config.getOrDefault("missing", "default")); // default
 ```
 
-`getOrDefault` vẫn trả về `null` khi key tồn tại và mapping của nó là `null`; nó không coi mọi giá trị null là “thiếu key”. Với `HashMap`, `putIfAbsent` lại xem mapping hiện có là `null` như trường hợp có thể ghi giá trị mới.
+`getOrDefault` still returns `null` when the key exists and is mapped to `null`; it does not treat every null value as a "missing key". In `HashMap`, `putIfAbsent` treats an existing mapping to `null` as eligible to be overwritten with the new value.
 
-## 8. Ví dụ hoàn chỉnh: loại trùng và tổng hợp tồn kho
+## 8. Complete example: deduplicating and aggregating inventory
 
-Ví dụ sau minh họa khóa là một record bất biến đã được chuẩn hóa; cùng một khóa có thể xuất hiện nhiều lần trong dữ liệu đầu vào nhưng `HashSet` giữ một phần tử tương đương, còn `HashMap` cộng dồn số lượng.
+The following example illustrates using a normalized immutable record as a key; the same key may appear multiple times in the input data, yet `HashSet` keeps one equivalent element while `HashMap` accumulates quantities.
 
-Lưu toàn bộ vào file `HashCollectionsDemo.java`:
+Save the whole file as `HashCollectionsDemo.java`:
 
 ```java
 import java.util.Comparator;
@@ -439,7 +439,7 @@ public class HashCollectionsDemo {
         ProductId {
             code = Objects.requireNonNull(code, "code").strip();
             if (code.isEmpty()) {
-                throw new IllegalArgumentException("Mã sản phẩm không được rỗng");
+                throw new IllegalArgumentException("Product code must not be empty");
             }
         }
     }
@@ -448,7 +448,7 @@ public class HashCollectionsDemo {
         StockEvent {
             Objects.requireNonNull(productCode, "productCode");
             if (productCode.isBlank() || quantity <= 0) {
-                throw new IllegalArgumentException("Dòng nhập kho không hợp lệ");
+                throw new IllegalArgumentException("Invalid stock intake line");
             }
         }
     }
@@ -486,14 +486,14 @@ public class HashCollectionsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 27:
+Compile and run with JDK 27:
 
 ```shell
 javac HashCollectionsDemo.java
 java HashCollectionsDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 2
@@ -503,15 +503,15 @@ true
 [A-01, B-02]
 ```
 
-Chú ý: chúng ta **chủ động `sorted()`** trước khi hiển thị danh sách mã. Nếu duyệt trực tiếp `HashSet` hoặc `HashMap`, Java không cam kết thứ tự hiển thị. Mã nguồn không nên giả định thứ tự thấy được trên một phiên bản JDK cụ thể là hợp đồng lâu dài.
+Notice: we **explicitly call `sorted()`** before displaying the list of codes. When iterating directly over `HashSet` or `HashMap`, Java makes no promise about display order. Source code should never assume the order observed on a specific JDK version is a long-term contract.
 
-`ProductId` chỉ bỏ khoảng trắng đầu/cuối, **không** tự coi `a-01` và `A-01` bằng nhau. Nếu hệ thống cần mã không phân biệt hoa/thường, hãy định nghĩa và thực thi chính sách chuẩn hóa ở constructor (ví dụ `toUpperCase(Locale.ROOT)` khi thích hợp với miền dữ liệu), thay vì thay đổi `equals` một cách ngẫu nhiên.
+`ProductId` only trims leading/trailing whitespace; it does **not** automatically treat `a-01` and `A-01` as equal. If the system requires case-insensitive codes, define and enforce a normalization policy in the constructor (such as `toUpperCase(Locale.ROOT)` when appropriate for the domain), rather than tweaking `equals` ad hoc.
 
-## 9. HashMap và HashSet không bảo đảm thứ tự
+## 9. HashMap and HashSet do not guarantee order
 
-Không có hợp đồng bảo đảm thứ tự duyệt của `HashSet` và `HashMap`. Cùng một tập dữ liệu cũng không có nghĩa là iteration order được đảm bảo theo thứ tự chèn, thứ tự sắp xếp hay mã băm. Không dùng `HashSet` để làm danh sách trình bày có thứ tự nếu thứ tự là một phần của yêu cầu nghiệp vụ.
+There is no contract guaranteeing the iteration order of `HashSet` and `HashMap`. Even on the same dataset, iteration order is not guaranteed to follow insertion order, sorted order, or hash code order. Do not use `HashSet` as an ordered presentation list if ordering is part of the business requirement.
 
-Nếu cần thứ tự chèn, dùng `LinkedHashSet` hoặc `LinkedHashMap`:
+If insertion order is needed, use `LinkedHashSet` or `LinkedHashMap`:
 
 ```java
 import java.util.LinkedHashMap;
@@ -529,35 +529,35 @@ map.put("first", 1);
 System.out.println(map.keySet()); // [second, first]
 ```
 
-Mặc định, `LinkedHashMap` duy trì thứ tự chèn, nhưng nó cũng có chế độ *access-order* nếu bạn cấu hình tương ứng. Trong Java 27, `LinkedHashMap` thực thi `SequencedMap` còn `LinkedHashSet` thực thi `SequencedSet`, phù hợp khi API cần thao tác theo thứ tự encounter.
+By default, `LinkedHashMap` maintains insertion order, though it also supports an *access-order* mode if configured accordingly. In Java 27, `LinkedHashMap` implements `SequencedMap` and `LinkedHashSet` implements `SequencedSet`, fitting APIs that need encounter-order operations.
 
-Nếu muốn sắp xếp theo comparator hoặc thứ tự tự nhiên của khóa, cân nhắc `TreeSet`/`TreeMap`. Lưu ý cấu trúc sorted dựa vào so sánh thứ tự (`compareTo` hoặc `Comparator`) để phân biệt các phần tử, nên một comparator không nhất quán với `equals` có thể tạo ra hành vi khác với hash collection.
+If you want sorting by a comparator or the key's natural order, consider `TreeSet`/`TreeMap`. Note that sorted structures rely on order comparison (`compareTo` or `Comparator`) to distinguish elements, so a comparator inconsistent with `equals` can behave differently from hash collections.
 
-## 10. Hiệu năng: va chạm, capacity và load factor
+## 10. Performance: collisions, capacity, and load factor
 
-`HashMap` và `HashSet` mang lại hiệu năng tra cứu kỳ vọng gần hằng số khi `hashCode` có độ phân tán hợp lý.
+`HashMap` and `HashSet` provide expected near-constant lookup performance when `hashCode` distributes reasonably well.
 
-- **Collision:** hai key khác nhau cùng hash; điều này hợp lệ, nhưng nhiều collision có thể làm thao tác chậm.
-- **Capacity:** số vùng lưu (bucket) mà cấu trúc băm có thể sử dụng.
-- **Load factor:** ngưỡng tỷ lệ tải ảnh hưởng tới thời điểm cấu trúc tăng capacity.
-- **Resize/rehash:** khi vượt ngưỡng, bảng băm có thể phải phân phối lại các entry, làm phát sinh chi phí.
+- **Collision:** two distinct keys sharing the same hash; this is valid, though excessive collisions can slow operations down.
+- **Capacity:** the number of buckets available to the hash structure.
+- **Load factor:** the load ratio threshold influencing when the structure increases capacity.
+- **Resize/rehash:** when the threshold is exceeded, the hash table may redistribute entries, incurring a cost.
 
-`HashMap` mặc định dùng load factor `0.75`; cấu hình mặc định thường là lựa chọn tốt. Không nên đặt capacity quá lớn cho một collection nhỏ vì việc duyệt `HashMap` hoặc `HashSet` có thể phụ thuộc vào **capacity cộng với size**.
+`HashMap` uses a default load factor of `0.75`; the default configuration is usually a good choice. Avoid setting an excessively large capacity for a small collection because iterating over `HashMap` or `HashSet` can depend on **capacity plus size**.
 
-Nếu biết trước số phần tử dự kiến, Java 27 có factory method tiện hơn việc tự tính capacity:
+If the expected element count is known upfront, Java 27 offers factory methods more convenient than manually calculating capacity:
 
 ```java
 var map = java.util.HashMap.<String, Integer>newHashMap(1_000);
 var set = java.util.HashSet.<String>newHashSet(1_000);
 ```
 
-`newHashMap(numMappings)` và `newHashSet(numElements)` nhận **số ánh xạ/phần tử dự kiến**, không phải chỉ số bucket trực tiếp. Cả hai xuất hiện từ Java 19 và vẫn được hỗ trợ trong Java 27. Chỉ dùng tối ưu này khi có lý do về khối lượng dữ liệu, không cần tính toán thủ công cho collection nhỏ thông thường.
+`newHashMap(numMappings)` and `newHashSet(numElements)` take the **expected number of mappings/elements**, not the raw bucket count. Both have been available since Java 19 and remain supported in Java 27. Use this optimization only when data volume justifies it; manual sizing is unnecessary for typical small collections.
 
-`hashCode` được thiết kế để phục vụ các bảng băm, không phải để mã hóa dữ liệu an toàn. Với đầu vào không đáng tin cậy hoặc rất nhiều phần tử, khả năng va chạm và giới hạn tài nguyên vẫn cần được cân nhắc.
+`hashCode` is designed for hash tables, not for secure data hashing. With untrusted input or very large element counts, collision risk and resource limits still need consideration.
 
-## 11. Null, factory methods và tập hợp không thể sửa đổi
+## 11. Null, factory methods, and unmodifiable collections
 
-`HashSet` chấp nhận một phần tử `null`. `HashMap` cho phép một khóa `null` và nhiều mapping có value `null`.
+`HashSet` accepts one `null` element. `HashMap` allows one `null` key and multiple mappings with `null` values.
 
 ```java
 var set = new java.util.HashSet<String>();
@@ -571,7 +571,7 @@ map.put("A", null);
 System.out.println(map.containsKey(null)); // true
 ```
 
-Tuy nhiên, các factory method dành cho collection không thể sửa đổi có hợp đồng khác:
+However, factory methods for unmodifiable collections have a different contract:
 
 ```java
 var permissions = java.util.Set.of("READ", "WRITE");
@@ -583,17 +583,17 @@ var limits = java.util.Map.of("READ", 10, "WRITE", 5);
 // Map.of("READ", 1, "READ", 2) -> IllegalArgumentException
 ```
 
-`Set.of` không loại trùng lặng lẽ khi các đối số bằng nhau; nó từ chối duplicate tại thời điểm tạo tập hợp. Đó là khác biệt so với thêm lần lượt vào `HashSet`, khi lần `add` trùng trả về `false`.
+`Set.of` does not silently deduplicate equal arguments; it rejects duplicates when creating the set. That differs from adding sequentially to a `HashSet`, where adding a duplicate returns `false`.
 
-Không nhầm **unmodifiable collection** với **deep immutable object graph**. `Map.copyOf` hoặc `Set.copyOf` không biến mọi đối tượng chứa bên trong thành bất biến sâu.
+Do not confuse an **unmodifiable collection** with a **deep immutable object graph**. `Map.copyOf` or `Set.copyOf` does not turn contained objects into deeply immutable ones.
 
-## 12. Duyệt phần tử và sửa collection khi đang duyệt
+## 12. Iterating and modifying collections during iteration
 
-`HashMap` cung cấp các view:
+`HashMap` provides views:
 
-- `keySet()`: tập các key.
-- `values()`: collection các value.
-- `entrySet()`: tập các cặp key–value, thuận tiện khi cần cả hai.
+- `keySet()`: set of keys.
+- `values()`: collection of values.
+- `entrySet()`: set of key–value pairs, convenient when both are needed.
 
 ```java
 var prices = new java.util.HashMap<String, Integer>();
@@ -605,9 +605,9 @@ for (var entry : prices.entrySet()) {
 }
 ```
 
-Những view trên thường được **backed** bởi map gốc: thay đổi map sẽ ảnh hưởng tới view và ngược lại các thao tác sửa được hỗ trợ trên view có thể ảnh hưởng map. Chẳng hạn `prices.keySet().remove("A")` xóa mapping tương ứng khỏi map.
+These views are normally **backed** by the underlying map: changes to the map affect the views, and supported removals on the views affect the map. For example, `prices.keySet().remove("A")` removes the corresponding mapping from the map.
 
-Không sửa cấu trúc collection tùy ý trong khi đang dùng iterator hoặc enhanced `for` trên chính collection đó:
+Do not arbitrarily mutate a collection's structure while using an iterator or enhanced `for` loop on that same collection:
 
 ```java
 var codes = new java.util.HashSet<String>();
@@ -616,18 +616,18 @@ codes.add("B");
 
 for (var iterator = codes.iterator(); iterator.hasNext();) {
     if (iterator.next().equals("A")) {
-        iterator.remove(); // Hợp lệ: xóa bằng chính iterator
+        iterator.remove(); // Valid: removing via the iterator itself
     }
 }
 ```
 
-Iterator của `HashSet` và các view của `HashMap` có cơ chế *fail-fast* phát hiện sửa cấu trúc không đúng cách theo hướng **best effort**. Không dùng `ConcurrentModificationException` như một cơ chế bảo đảm đồng bộ, kiểm tra tính đúng đắn hay phục hồi trạng thái. Nếu muốn loại phần tử theo điều kiện, bạn cũng có thể dùng `removeIf` với các collection hỗ trợ.
+Iterators of `HashSet` and `HashMap` views implement a **best-effort** *fail-fast* mechanism to detect improper structural modification. Never rely on `ConcurrentModificationException` for synchronization guarantees, correctness checks, or state recovery. To remove elements conditionally, you can also use `removeIf` on collections that support it.
 
-## 13. Đa luồng: HashMap/HashSet không tự đồng bộ
+## 13. Multithreading: HashMap/HashSet are not self-synchronizing
 
-`HashMap` và `HashSet` không được thiết kế như collection thread-safe cho các cập nhật đồng thời không được đồng bộ. Khi nhiều luồng có thể vừa đọc vừa ghi hoặc cùng sửa collection, cần thiết kế đồng bộ rõ ràng hoặc dùng cấu trúc concurrent phù hợp.
+`HashMap` and `HashSet` are not designed as thread-safe collections for unsynchronized concurrent updates. When multiple threads can read and write or concurrently modify a collection, design explicit synchronization or use an appropriate concurrent structure.
 
-Ví dụ, `ConcurrentHashMap<K,V>` được thiết kế cho tra cứu và cập nhật đồng thời, còn `ConcurrentHashMap.newKeySet()` tạo một set dựa trên concurrent hash map:
+For example, `ConcurrentHashMap<K,V>` is designed for concurrent lookups and updates, and `ConcurrentHashMap.newKeySet()` creates a set backed by a concurrent hash map:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -641,38 +641,38 @@ var activeIds = ConcurrentHashMap.<String>newKeySet();
 activeIds.add("U-001");
 ```
 
-`ConcurrentHashMap` không chấp nhận key hoặc value `null`. Các phương thức `merge`, `compute` có những bảo đảm đồng thời riêng được mô tả trong tài liệu API; không suy rộng các bảo đảm đó sang `HashMap`.
+`ConcurrentHashMap` does not accept `null` keys or values. Methods like `merge` and `compute` carry specific concurrency guarantees documented in the API; do not extrapolate those guarantees to `HashMap`.
 
-Nếu chỉ cần một bản dữ liệu cố định để nhiều luồng cùng đọc, cân nhắc tạo snapshot không thể sửa đổi với các key/value bất biến. Điều này thường dễ hiểu hơn việc chia sẻ một map mutable giữa nhiều luồng.
+If you only need a fixed dataset for multiple threads to read concurrently, consider creating an unmodifiable snapshot with immutable keys/values. This is often easier to reason about than sharing a mutable map across threads.
 
-## 14. Checklist thiết kế key đáng tin cậy
+## 14. Checklist for designing reliable keys
 
-Trước khi đưa một kiểu tùy chỉnh vào `HashSet` hoặc làm key cho `HashMap`, hãy kiểm tra:
+Before putting a custom type into a `HashSet` or using it as a key in a `HashMap`, check:
 
-1. **Định nghĩa equality rõ ràng:** cùng ID, cùng mã miền, hay toàn bộ thuộc tính?
-2. **`equals` đúng hợp đồng:** phản xạ, đối xứng, bắc cầu, nhất quán, khác null.
-3. **`hashCode` nhất quán:** mọi cặp bằng nhau bắt buộc có hash bằng nhau.
-4. **Không sửa dữ liệu làm thay đổi equality/hash khi đối tượng đã là key.**
-5. **Cân nhắc record hoặc final immutable class** cho value key.
-6. **Xác định rõ chuẩn hóa input:** khoảng trắng, phân biệt hoa/thường, Unicode, quy tắc miền.
-7. **Tránh phần tử mutable hoặc mảng** trong key nếu không có chính sách equality/copy rõ ràng.
-8. **Không phụ thuộc vào iteration order** của hash collection.
-9. **Kiểm soát null** theo hợp đồng API, nhất là khi chuyển giữa `HashMap` và `Map.of`.
-10. **Đánh giá concurrency** nếu collection có thể bị nhiều luồng thay đổi.
+1. **Clear equality definition:** same ID, same domain code, or all attributes?
+2. **Contract-compliant `equals`:** reflexive, symmetric, transitive, consistent, non-null.
+3. **Consistent `hashCode`:** any equal pair must have equal hash codes.
+4. **Never mutate data affecting equality/hash while the object is a key.**
+5. **Consider a `record` or `final` immutable class** for value keys.
+6. **Define input normalization clearly:** whitespace, case sensitivity, Unicode, domain rules.
+7. **Avoid mutable elements or arrays** in keys unless explicit equality/copy policies exist.
+8. **Never depend on iteration order** of hash collections.
+9. **Control `null` per the API contract**, especially when converting between `HashMap` and `Map.of`.
+10. **Evaluate concurrency** if the collection can be modified by multiple threads.
 
-Các sai lầm thường gặp: chỉ ghi đè `equals`; tính `hashCode` dựa trên trường không tham gia `equals`; thêm entity mutable vào `HashSet`; cho rằng cùng hash nghĩa là cùng object; hoặc dùng `HashMap` làm nguồn dữ liệu hiển thị theo thứ tự.
+Common mistakes: overriding only `equals`; computing `hashCode` from fields not used in `equals`; putting mutable entities in `HashSet`; assuming equal hashes mean equal objects; or using `HashMap` as an ordered display source.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-**Bài tập 1 — Bộ lọc mã khách hàng.** Đầu vào có các mã `" C-01 "`, `"C-02"`, `"C-01"`. Viết một record `CustomerId` loại bỏ khoảng trắng hai đầu; dùng `HashSet<CustomerId>` để đếm số khách hàng duy nhất.
+**Exercise 1 — Customer code filter.** Input contains codes `" C-01 "`, `"C-02"`, `"C-01"`. Write a `CustomerId` record that trims leading/trailing whitespace; use `HashSet<CustomerId>` to count unique customers.
 
-**Bài tập 2 — Tần suất trạng thái.** Từ danh sách `["NEW", "PAID", "NEW", "FAILED", "PAID", "NEW"]`, dùng `HashMap<String,Integer>` và `merge` để đếm số phần tử theo trạng thái. Không dựa vào thứ tự khi duyệt map.
+**Exercise 2 — Status frequency.** From the list `["NEW", "PAID", "NEW", "FAILED", "PAID", "NEW"]`, use `HashMap<String,Integer>` and `merge` to count elements per status. Do not rely on order when iterating the map.
 
-**Bài tập 3 — Khóa mutable.** Tạo class `SessionKey` với field `String token` có setter và `equals`/`hashCode` dựa trên `token`. Thêm đối tượng vào `HashMap`, sửa `token` rồi thử tra cứu. Giải thích tại sao kết quả không đáng tin và thay thế bằng record bất biến.
+**Exercise 3 — Mutable key.** Create a `SessionKey` class with a `String token` field having a setter and `equals`/`hashCode` based on `token`. Put the object into a `HashMap`, change `token`, and try looking it up. Explain why the result is unreliable and replace it with an immutable record.
 
-**Bài tập 4 — Collision.** Tạo hai object khác nhau có cùng hash nhưng `equals == false`. Kiểm tra vì sao một `HashSet` hợp lệ vẫn có thể chứa cả hai.
+**Exercise 4 — Collision.** Create two distinct objects with the same hash code but `equals == false`. Verify why a valid `HashSet` can still hold both.
 
-### Đáp án tham khảo bài 1 và 2
+### Reference solution for exercises 1 and 2
 
 ```java
 import java.util.HashMap;
@@ -684,7 +684,7 @@ record CustomerId(String value) {
     CustomerId {
         value = Objects.requireNonNull(value).strip();
         if (value.isEmpty()) {
-            throw new IllegalArgumentException("ID trống");
+            throw new IllegalArgumentException("Empty ID");
         }
     }
 }
@@ -711,48 +711,48 @@ System.out.println(counts.get("PAID"));   // 2
 System.out.println(counts.get("FAILED")); // 1
 ```
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1.** Nếu `a.equals(b)` là `true`, `a.hashCode() == b.hashCode()` có bắt buộc không?
+**1.** If `a.equals(b)` is `true`, is `a.hashCode() == b.hashCode()` mandatory?
 
-**2.** Nếu hai object cùng hash, chúng có bắt buộc bằng nhau không?
+**2.** If two objects have the same hash, must they be equal?
 
-**3.** `map.get(key) == null` có chứng minh rằng key không tồn tại trong `HashMap` không?
+**3.** Does `map.get(key) == null` prove that the key does not exist in `HashMap`?
 
-**4.** Ghi đè `equals` trên một lớp nhưng để nguyên `Object.hashCode` có thể gây lỗi gì?
+**4.** What bug can occur when overriding `equals` on a class while leaving `Object.hashCode` unchanged?
 
-**5.** Có nên dùng `record Customer(String id, String displayName)` làm key nếu nghiệp vụ chỉ muốn so sánh `id`?
+**5.** Should `record Customer(String id, String displayName)` be used as a key if business logic only wants to compare `id`?
 
-**6.** Làm sao duyệt `HashSet` theo thứ tự chèn trong một hệ thống cần giữ thứ tự?
+**6.** How do you iterate a `HashSet` in insertion order in a system that requires preserving order?
 
-**7.** `HashMap.newHashMap(1000)` dùng `1000` làm capacity bucket chính xác hay số mapping dự kiến?
+**7.** Does `HashMap.newHashMap(1000)` use `1000` as the exact bucket capacity or the expected number of mappings?
 
-**8.** Khi nào nên dùng `ConcurrentHashMap` thay vì `HashMap`?
+**8.** When should you use `ConcurrentHashMap` instead of `HashMap`?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Có, đây là yêu cầu bắt buộc của hợp đồng `hashCode`.
-2. Không. Va chạm hash là hợp lệ; `equals` mới quyết định cùng giá trị.
-3. Không. Khóa có thể tồn tại với value `null`; dùng `containsKey`.
-4. Hai object `equals == true` có thể có hash khác nhau, khiến tập hợp/map hoạt động trái mong đợi.
-5. Không lý tưởng: record đó mặc định so sánh cả `id` và `displayName`. Dùng key `CustomerId` riêng.
-6. Chọn `LinkedHashSet` nếu muốn lưu và duyệt theo thứ tự chèn; `HashSet` không cam kết thứ tự.
-7. Là số mapping **dự kiến**; factory tính capacity thích hợp theo quy tắc của triển khai.
-8. Khi có thao tác đọc/cập nhật đồng thời và cần các bảo đảm concurrency tương ứng, sau khi đánh giá hợp đồng về null và atomic update.
+1. Yes, this is a mandatory requirement of the `hashCode` contract.
+2. No. Hash collisions are valid; `equals` determines value equality.
+3. No. The key may exist with a `null` value; use `containsKey`.
+4. Two objects with `equals == true` may have different hash codes, causing sets/maps to behave unexpectedly.
+5. Not ideal: that record compares both `id` and `displayName` by default. Use a separate `CustomerId` key.
+6. Choose `LinkedHashSet` if you want to store and iterate in insertion order; `HashSet` guarantees no order.
+7. It is the **expected** number of mappings; the factory computes an appropriate capacity according to implementation rules.
+8. When there are concurrent read/update operations requiring corresponding concurrency guarantees, after evaluating its `null` and atomic-update contracts.
 
-## 16. Tổng kết
+## 16. Summary
 
-`HashSet` loại trùng các phần tử, còn `HashMap` gắn một giá trị với mỗi khóa. Cả hai dựa trên `hashCode` để tổ chức dữ liệu và `equals` để xác định tương đương; do đó chất lượng của **kiểu key** quan trọng không kém việc chọn collection.
+`HashSet` deduplicates elements, while `HashMap` associates a value with each key. Both rely on `hashCode` to organize data and `equals` to determine equivalence; thus the quality of the **key type** matters just as much as choosing the collection.
 
-Quy tắc quan trọng nhất là: **mọi đối tượng bằng nhau phải có mã băm bằng nhau, và các thuộc tính được dùng để so sánh key cần giữ ổn định trong thời gian key nằm trong hash collection**. Dùng record hoặc final immutable value object khi phù hợp; chọn các API cập nhật hiện hành như `merge` và `computeIfAbsent`, và đừng phụ thuộc vào thứ tự duyệt hoặc bảo đảm thread-safety mà `HashSet`/`HashMap` không cung cấp.
+The most important rule is: **equal objects must have equal hash codes, and properties used to compare keys must stay stable while the key resides in the hash collection**. Use records or final immutable value objects where appropriate; prefer modern update APIs such as `merge` and `computeIfAbsent`, and never depend on iteration order or thread-safety guarantees that `HashSet`/`HashMap` do not provide.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API — HashSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashSet.html): hợp đồng tập hợp, hash table, hiệu năng, thứ tự và `newHashSet`.
-- [Java SE 27 API — HashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashMap.html): hashing, collision, capacity, null, `newHashMap`, `computeIfAbsent`, `merge`.
-- [Java SE 27 API — Object](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html): hợp đồng `equals` và `hashCode` của đối tượng Java.
-- [Java SE 27 API — Record](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): các phương thức equality và hashing được cung cấp cho record.
-- [Java SE 27 API — Set](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): tính duy nhất, `Set.of`, `Set.copyOf` và ngữ nghĩa `equals`.
-- [Java SE 27 API — Map](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html): hợp đồng key, `containsKey`, `getOrDefault`, `merge`, `Map.of` và `Map.copyOf`.
-- [Java SE 27 API — LinkedHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashMap.html): thứ tự encounter và `SequencedMap`.
-- [Java SE 27 API — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): truy cập đồng thời, các thao tác cập nhật và hạn chế về null.
+- [Java SE 27 API — HashSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashSet.html): set contract, hash table, performance, ordering, and `newHashSet`.
+- [Java SE 27 API — HashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashMap.html): hashing, collisions, capacity, null, `newHashMap`, `computeIfAbsent`, `merge`.
+- [Java SE 27 API — Object](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html): Java object `equals` and `hashCode` contracts.
+- [Java SE 27 API — Record](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): equality and hashing methods provided for records.
+- [Java SE 27 API — Set](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): uniqueness, `Set.of`, `Set.copyOf`, and `equals` semantics.
+- [Java SE 27 API — Map](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html): key contracts, `containsKey`, `getOrDefault`, `merge`, `Map.of`, and `Map.copyOf`.
+- [Java SE 27 API — LinkedHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashMap.html): encounter order and `SequencedMap`.
+- [Java SE 27 API — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): concurrent access, update operations, and null restrictions.

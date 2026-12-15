@@ -1,29 +1,29 @@
-# Kiểm thử biên số nguyên, số thực, NaN và vô cực
+# Testing integer boundaries, floating-point values, NaN, and infinity
 
-Khi kiểm tra mã xử lý số, các ca thông thường như `10`, `20` hay `3.5` chưa đủ để phát hiện lỗi. Lỗi thường xuất hiện ở ngay ranh giới kiểu dữ liệu, khi phép tính tràn hoặc hụt miền biểu diễn, khi số thực có giá trị đặc biệt, hoặc khi một phép ép kiểu âm thầm làm mất thông tin.
+When testing numeric processing code, ordinary cases such as `10`, `20`, or `3.5` are not enough to uncover bugs. Bugs typically appear right at data type boundaries, when arithmetic overflows or underflows the representable range, when floating-point numbers hold special values, or when a cast silently loses information.
 
-Primitive Patterns từng được preview từ Java 23 đến Java 27 để kiểm tra phép chuyển đổi số có bảo toàn thông tin hay không. Ngày 09/11/2026, nhóm phụ trách đặc tả Java thông báo dừng phát triển, rút JEP dự thảo cho preview lần thứ sáu và loại bỏ tính năng khỏi JDK 28, kể cả khi bật `--enable-preview`. Vì vậy, bài thực hành này tập trung vào các quy tắc số học Java và cách kiểm thử các hàm chuyển đổi bằng API ổn định. Các quy tắc về biên số nguyên, IEEE 754, `NaN` và vô cực vẫn áp dụng độc lập với Primitive Patterns. <https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html>
+Primitive Patterns was previewed from Java 23 to Java 27 to check whether a numeric conversion preserves information. On 09/11/2026, the Java specification team announced stopping development, withdrawing the draft JEP for a sixth preview, and removing the feature from JDK 28, even with `--enable-preview`. Therefore, this lab focuses on Java numeric rules and testing conversion functions with stable APIs. The rules on integer boundaries, IEEE 754, `NaN`, and infinity apply independently of Primitive Patterns. <https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html>
 
-## 1. Lập danh sách giá trị biên
+## 1. Listing boundary values
 
-Một bộ kiểm thử tốt nên bao gồm giá trị ngay tại biên, giá trị gần nhất nằm bên trong và giá trị gần nhất nằm bên ngoài. Với số nguyên, ta có thể biểu diễn chính xác các giá trị kề biên bằng phép cộng/trừ 1. Với số thực, nên dùng `Math.nextUp` và `Math.nextDown` để lấy số biểu diễn kế tiếp thay vì tự chọn một epsilon tùy ý.
+A good test suite should include values right on the boundary, the closest value inside, and the closest value outside. For integers, adjacent boundary values can be expressed exactly by adding/subtracting 1. For floating-point numbers, use `Math.nextUp` and `Math.nextDown` to get the next representable value rather than picking an arbitrary epsilon.
 
-| Nhóm | Giá trị cần kiểm thử | Điều cần xác nhận |
+| Category | Values to test | What to verify |
 | --- | --- | --- |
-| `byte` | `Byte.MIN_VALUE`, `Byte.MAX_VALUE`, `MIN_VALUE - 1`, `MAX_VALUE + 1` | Hai đầu biên hợp lệ; hai giá trị ngoài biên bị từ chối trước khi ép kiểu |
-| `int` | `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, số ngay dưới/trên hai biên | Chuyển `long` sang `int` không âm thầm tràn |
-| `float` | `Float.MIN_VALUE`, `Float.MIN_NORMAL`, `Float.MAX_VALUE` | Phân biệt subnormal, normal và giá trị hữu hạn lớn nhất |
-| `double` sang `float` | Giá trị biểu diễn chính xác, giá trị cần làm tròn, giá trị hụt/tràn miền | Kiểm tra cả độ chính xác lẫn miền biểu diễn |
-| Số đặc biệt | `NaN`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY` | Không coi các giá trị này là số hữu hạn hoặc giá trị nguyên hợp lệ |
-| Số 0 | `+0.0`, `-0.0` | Phân biệt bằng bit khi nghiệp vụ cần giữ dấu của số 0 |
+| `byte` | `Byte.MIN_VALUE`, `Byte.MAX_VALUE`, `MIN_VALUE - 1`, `MAX_VALUE + 1` | Both endpoints valid; both out-of-bounds values rejected before casting |
+| `int` | `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, numbers immediately below/above bounds | Converting `long` to `int` does not silently overflow |
+| `float` | `Float.MIN_VALUE`, `Float.MIN_NORMAL`, `Float.MAX_VALUE` | Distinguish subnormal, normal, and largest finite value |
+| `double` to `float` | Exactly representable values, values requiring rounding, underflow/overflow values | Check both precision and representable range |
+| Special values | `NaN`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY` | Do not treat these values as finite numbers or valid integers |
+| Zero values | `+0.0`, `-0.0` | Distinguish by bits when business rules require preserving the sign of zero |
 
-## 2. Hiểu hành vi của phép ép kiểu trước khi viết test
+## 2. Understanding cast behavior before writing tests
 
-Phép ép kiểu thu hẹp giữa các kiểu nguyên thủy trong Java không tự ném ngoại lệ khi mất dữ liệu. Vì vậy, nếu nghiệp vụ yêu cầu giá trị phải nằm trong miền đích, hãy kiểm tra trước khi ép kiểu.
+Narrowing casts between primitive types in Java do not automatically throw exceptions when data is lost. Therefore, if business rules require values to fit within the target range, check before casting.
 
-### Số nguyên sang số nguyên nhỏ hơn
+### Integer to smaller integer
 
-Phép ép `int` sang `byte` loại bỏ các bit cao, không kiểm tra miền:
+Casting `int` to `byte` discards high bits without checking range:
 
 ```java
 System.out.println((byte) 127);  // 127
@@ -31,7 +31,7 @@ System.out.println((byte) 128);  // -128
 System.out.println((byte) 255);  // -1
 ```
 
-`128` và `255` không nằm trong miền `byte`, nhưng phép ép kiểu vẫn trả về kết quả. Một hàm chuyển đổi có kiểm tra có thể trả về `Optional` để thể hiện trường hợp không hợp lệ:
+`128` and `255` are outside the `byte` range, yet the cast still returns a result. A checked conversion function can return an `Optional` to express invalid cases:
 
 ```java
 import java.util.Optional;
@@ -44,70 +44,70 @@ static Optional<Byte> toByteExact(int value) {
 }
 ```
 
-Với `long` sang `int`, dùng `Math.toIntExact` nếu muốn nhận `ArithmeticException` khi giá trị vượt miền `int`:
+For `long` to `int`, use `Math.toIntExact` if you want an `ArithmeticException` when the value exceeds the `int` range:
 
 ```java
 int id = Math.toIntExact(longId);
 ```
 
-API này kiểm tra tràn miền. Nó không thay thế các kiểm tra nghiệp vụ khác như ID phải dương hay phải tồn tại.
+This API checks range overflow. It does not replace other business validations such as ensuring an ID is positive or exists.
 
-Phép cộng, trừ, nhân và đổi dấu trên `int`/`long` cũng có thể tràn mà không tự ném ngoại lệ. Khi kết quả phải nằm trong miền kiểu, dùng các phương thức kiểm tra như `Math.addExact`, `Math.subtractExact`, `Math.multiplyExact` và `Math.negateExact`:
+Addition, subtraction, multiplication, and negation on `int`/`long` can also overflow without automatically throwing an exception. When the result must remain within the type's range, use checked methods such as `Math.addExact`, `Math.subtractExact`, `Math.multiplyExact`, and `Math.negateExact`:
 
 ```java
 int next = Math.addExact(current, 1);
 long total = Math.multiplyExact(unitPrice, quantity);
 ```
 
-Các phương thức này ném `ArithmeticException` khi kết quả không biểu diễn được. Kiểm thử cả `MAX_VALUE + 1` và `MIN_VALUE - 1`; chỉ thử tràn theo một chiều sẽ bỏ sót lỗi ở chiều còn lại.
+These methods throw `ArithmeticException` when the result cannot be represented. Test both `MAX_VALUE + 1` and `MIN_VALUE - 1`; testing overflow in only one direction will miss bugs in the other direction.
 
-### Số thực sang số nguyên
+### Floating-point to integer
 
-Phép ép `double` hoặc `float` sang kiểu nguyên làm tròn về 0, tức bỏ phần thập phân. Các giá trị đặc biệt được chuyển như sau:
+Casting `double` or `float` to an integral type rounds toward 0, discarding the fractional part. Special values convert as follows:
 
-| Giá trị nguồn | Ép sang `int` |
+| Source value | Cast to `int` |
 | --- | ---: |
 | `12.9d` | `12` |
 | `-12.9d` | `-12` |
 | `Double.NaN` | `0` |
 | `Double.POSITIVE_INFINITY` | `Integer.MAX_VALUE` |
 | `Double.NEGATIVE_INFINITY` | `Integer.MIN_VALUE` |
-| Số hữu hạn lớn hơn `Integer.MAX_VALUE` | `Integer.MAX_VALUE` |
-| Số hữu hạn nhỏ hơn `Integer.MIN_VALUE` | `Integer.MIN_VALUE` |
+| Finite value greater than `Integer.MAX_VALUE` | `Integer.MAX_VALUE` |
+| Finite value less than `Integer.MIN_VALUE` | `Integer.MIN_VALUE` |
 
-Hành vi này được quy định trong JLS về narrowing primitive conversion. Do đó, không dùng `(int) value` để xác nhận rằng một giá trị là số nguyên hợp lệ; hãy kiểm tra hữu hạn, miền giá trị và phần thập phân trước.
+This behavior is specified by the JLS for narrowing primitive conversions. Therefore, do not use `(int) value` to validate that a value is a valid integer; check finiteness, value range, and fractional part beforehand.
 
-### `double` sang `float`
+### `double` to `float`
 
-Phép ép từ `double` sang `float` làm tròn theo quy tắc IEEE 754. Kết quả có thể mất độ chính xác, thành vô cực nếu tràn miền, hoặc thành số 0 nếu hụt miền. `NaN` vẫn thành `NaN`, còn vô cực giữ nguyên dấu.
+Casting from `double` to `float` rounds according to IEEE 754 rules. The result can lose precision, become infinity on range overflow, or become 0 on underflow. `NaN` remains `NaN`, and infinities preserve their sign.
 
 ```java
 float rounded = (float) 0.1d;
 float overflow = (float) (Double.MAX_VALUE);
 float underflow = (float) (Double.MIN_VALUE);
 
-System.out.println(rounded);  // Giá trị float gần nhất với 0.1d
+System.out.println(rounded);  // Nearest float value to 0.1d
 System.out.println(overflow); // Infinity
 System.out.println(underflow); // 0.0
 ```
 
-Nếu cần kiểm tra giá trị có thể biểu diễn chính xác bằng `float`, phải chuyển ngược về `double` và so sánh biểu diễn, thay vì chỉ so sánh gần đúng.
+If you need to check whether a value is exactly representable as `float`, convert back to `double` and compare representations rather than merely checking approximate closeness.
 
-## 3. Nhận biết `NaN`, vô cực, subnormal và signed zero
+## 3. Recognizing `NaN`, infinity, subnormal, and signed zero
 
-Các API `Float` và `Double` cung cấp những phương thức kiểm tra đã ổn định:
+The `Float` and `Double` APIs provide stable checking methods:
 
 ```java
-Double.isFinite(value);    // false với NaN và ±Infinity
-Double.isNaN(value);       // chỉ true với NaN
-Double.isInfinite(value);  // true với +Infinity hoặc -Infinity
+Double.isFinite(value);    // false for NaN and ±Infinity
+Double.isNaN(value);       // true only for NaN
+Double.isInfinite(value);  // true for +Infinity or -Infinity
 
 Float.isFinite(value);
 Float.isNaN(value);
 Float.isInfinite(value);
 ```
 
-`NaN` có một số tính chất dễ làm điều kiện kiểm tra sai:
+`NaN` has properties that easily break conditional checks:
 
 ```java
 double value = Double.NaN;
@@ -118,13 +118,13 @@ System.out.println(value > 0.0d);   // false
 System.out.println(value != value); // true
 ```
 
-Không phát hiện `NaN` bằng cách so sánh với chính nó trong mã nghiệp vụ; dùng `Double.isNaN` hoặc `Float.isNaN`. Các phép so sánh `<`, `>`, `<=`, `>=` với `NaN` đều không cho kết quả `true`, vì vậy một chuỗi `if` kiểm tra khoảng có thể vô tình rơi xuống nhánh cuối mà không phân biệt `NaN`.
+Do not detect `NaN` by comparing a value to itself in business code; use `Double.isNaN` or `Float.isNaN`. Comparisons `<`, `>`, `<=`, `>=` with `NaN` all evaluate to `false`, so an `if` chain checking ranges can accidentally fall through to the final branch without distinguishing `NaN`.
 
-Vô cực có thể xuất hiện khi phép tính dấu phẩy động tràn miền hoặc chia một số hữu hạn khác 0 cho số 0. Hãy kiểm tra `isFinite` nếu đầu vào nghiệp vụ chỉ chấp nhận giá trị hữu hạn. Nếu cần phân biệt dấu, dùng `isInfinite` và so sánh với `Double.POSITIVE_INFINITY` hoặc `Double.NEGATIVE_INFINITY`.
+Infinity can appear when floating-point arithmetic overflows the range or divides a non-zero finite number by zero. Check `isFinite` if business input only accepts finite values. If sign distinction is needed, use `isInfinite` and compare with `Double.POSITIVE_INFINITY` or `Double.NEGATIVE_INFINITY`.
 
-`Float.MIN_VALUE` và `Double.MIN_VALUE` là số dương subnormal nhỏ nhất khác 0, không phải số normal nhỏ nhất. Các giá trị normal nhỏ nhất là `Float.MIN_NORMAL` và `Double.MIN_NORMAL`. Test nên bao gồm cả hai vùng vì độ chính xác tương đối và khoảng cách giữa các số biểu diễn thay đổi đáng kể gần 0.
+`Float.MIN_VALUE` and `Double.MIN_VALUE` are the smallest positive non-zero subnormal numbers, not the smallest normal numbers. The smallest normal values are `Float.MIN_NORMAL` and `Double.MIN_NORMAL`. Tests should cover both regions because relative precision and spacing between representable numbers change significantly near 0.
 
-Java cũng có hai giá trị zero dấu dương và âm. Chúng so sánh bằng nhau bằng `==`, nhưng có bit dấu khác nhau:
+Java also has two signed zero values, positive and negative. They compare equal with `==`, yet have different sign bits:
 
 ```java
 double positiveZero = +0.0d;
@@ -137,15 +137,15 @@ System.out.println(1.0d / positiveZero); // Infinity
 System.out.println(1.0d / negativeZero); // -Infinity
 ```
 
-Nếu hệ thống cần bảo toàn dấu zero, hãy kiểm tra bit bằng `doubleToRawLongBits` hoặc `floatToRawIntBits`. Nếu nghiệp vụ coi hai giá trị zero là tương đương, hãy ghi rõ chính sách đó trong hàm chuyển đổi và test.
+If the system needs to preserve the sign of zero, inspect bits with `doubleToRawLongBits` or `floatToRawIntBits`. If business rules treat both zero values as equivalent, document that policy explicitly in the conversion function and tests.
 
-## 4. Viết các hàm chuyển đổi có hợp đồng rõ ràng
+## 4. Writing conversion functions with explicit contracts
 
-Các hàm dưới đây dùng API Java ổn định, không cần bật preview. Hợp đồng được chọn như sau:
+The functions below use stable Java APIs and require no preview flags. The chosen contracts are as follows:
 
-- Chuyển `int` sang `byte`: chỉ nhận giá trị nằm trong miền `byte`.
-- Chuyển `double` sang `int`: chỉ nhận số hữu hạn, nguyên, nằm trong miền `int`; từ chối `NaN`, vô cực, phần thập phân và `-0.0` vì kiểu `int` không thể giữ dấu âm của zero.
-- Chuyển `double` sang `float`: chấp nhận `NaN` và vô cực nếu kết quả vẫn thuộc cùng loại giá trị; với giá trị khác, yêu cầu chuyển ngược về `double` phải khôi phục đúng bit ban đầu. NaN payload không được bảo toàn bởi hàm ví dụ này.
+- Converting `int` to `byte`: accept only values within the `byte` range.
+- Converting `double` to `int`: accept only finite whole numbers within the `int` range; reject `NaN`, infinities, fractional parts, and `-0.0` because `int` cannot preserve the negative sign of zero.
+- Converting `double` to `float`: accept `NaN` and infinities if the result stays the same kind of special value; for other values, require converting back to `double` to recover the exact original bits. NaN payloads are not preserved by this example function.
 
 ```java
 import java.util.Optional;
@@ -190,11 +190,11 @@ static Optional<Float> toFloatExact(double value) {
 }
 ```
 
-`Math.rint` trả về số nguyên gần nhất dưới dạng `double`, với trường hợp hòa thì chọn số chẵn. So sánh `value != Math.rint(value)` giúp phát hiện phần thập phân mà không tự đặt epsilon. Kiểm tra `Double.isFinite` trước khi ép kiểu để không nhận nhầm `NaN` hoặc vô cực thành giá trị nguyên biên. Việc từ chối `-0.0` là chính sách nghiêm ngặt để không làm mất bit dấu; nếu nghiệp vụ coi `-0.0` và `+0.0` như nhau, có thể bỏ điều kiện `negativeZero` và bổ sung test phản ánh chính sách đó.
+`Math.rint` returns the nearest integer as a `double`, picking the even number in ties. Comparing `value != Math.rint(value)` detects fractional parts without inventing an epsilon. Check `Double.isFinite` before casting so `NaN` or infinities are not mistakenly accepted as boundary integers. Rejecting `-0.0` is a strict policy to avoid losing the sign bit; if business logic treats `-0.0` and `+0.0` alike, you can remove the `negativeZero` check and add tests reflecting that policy.
 
-## 5. Bộ kiểm thử biên tự chạy không cần thư viện ngoài
+## 5. Self-running boundary test suite without external libraries
 
-Tạo file `NumericBoundaryTest.java`. Dùng Java `assert` để kiểm tra các trường hợp biên; lệnh chạy phải có `-ea` để bật assertions.
+Create a file named `NumericBoundaryTest.java`. Use Java `assert` to check boundary cases; the run command must include `-ea` to enable assertions.
 
 ```java
 import java.util.Optional;
@@ -249,23 +249,23 @@ public class NumericBoundaryTest {
             throw new IllegalStateException("Run with -ea to enable assertions");
         }
 
-        // int -> byte: hai đầu biên hợp lệ, ngoài biên bị từ chối.
+        // int -> byte: both bounds valid, out of bounds rejected.
         assert toByteExact(Byte.MIN_VALUE).orElseThrow() == Byte.MIN_VALUE;
         assert toByteExact(Byte.MAX_VALUE).orElseThrow() == Byte.MAX_VALUE;
         assert toByteExact(Byte.MIN_VALUE - 1).isEmpty();
         assert toByteExact(Byte.MAX_VALUE + 1).isEmpty();
 
-        // long -> int: Math.toIntExact giữ biên và ném lỗi ngoài biên.
+        // long -> int: Math.toIntExact preserves bounds and throws out of bounds.
         assert Math.toIntExact((long) Integer.MIN_VALUE) == Integer.MIN_VALUE;
         assert Math.toIntExact((long) Integer.MAX_VALUE) == Integer.MAX_VALUE;
         expectArithmeticException(() -> Math.toIntExact((long) Integer.MIN_VALUE - 1));
         expectArithmeticException(() -> Math.toIntExact((long) Integer.MAX_VALUE + 1));
-        assert Integer.MAX_VALUE + 1 == Integer.MIN_VALUE; // phép cộng thường bị wrap-around
+        assert Integer.MAX_VALUE + 1 == Integer.MIN_VALUE; // regular addition wraps around
         expectArithmeticException(() -> Math.addExact(Integer.MAX_VALUE, 1));
         expectArithmeticException(() -> Math.addExact(Integer.MIN_VALUE, -1));
         expectArithmeticException(() -> Math.multiplyExact(Integer.MAX_VALUE, 2));
 
-        // double -> int: biên, giá trị kề biên, phần lẻ và số đặc biệt.
+        // double -> int: bounds, adjacent values, fractions, and special numbers.
         assert toIntExact((double) Integer.MIN_VALUE).orElseThrow() == Integer.MIN_VALUE;
         assert toIntExact((double) Integer.MAX_VALUE).orElseThrow() == Integer.MAX_VALUE;
         assert toIntExact(Math.nextDown((double) Integer.MIN_VALUE)).isEmpty();
@@ -280,7 +280,7 @@ public class NumericBoundaryTest {
         assert toIntExact(+0.0d).orElseThrow() == 0;
         assert toIntExact(-0.0d).isEmpty();
 
-        // double -> float: exact round-trip, rounding, underflow và overflow.
+        // double -> float: exact round-trip, rounding, underflow, and overflow.
         assert toFloatExact((double) Float.MAX_VALUE).orElseThrow() == Float.MAX_VALUE;
         assert toFloatExact(Math.nextUp((double) Float.MAX_VALUE)).isEmpty();
         assert toFloatExact((double) Float.MIN_VALUE).orElseThrow() == Float.MIN_VALUE;
@@ -298,7 +298,7 @@ public class NumericBoundaryTest {
         assert toFloatExact((double) Float.MAX_VALUE * 2.0d).isEmpty();
         assert toFloatExact((double) Float.MIN_VALUE / 2.0d).isEmpty();
 
-        // IEEE 754: NaN, vô cực, subnormal và signed zero.
+        // IEEE 754: NaN, infinity, subnormal, and signed zero.
         double nan = Double.NaN;
         assert Double.isNaN(nan);
         assert !Double.isFinite(nan);
@@ -323,7 +323,7 @@ public class NumericBoundaryTest {
         assert Double.doubleToRawLongBits(+0.0d)
                 != Double.doubleToRawLongBits(-0.0d);
 
-        // Ép kiểu thông thường không phải phép xác thực dữ liệu.
+        // Regular casting is not data validation.
         assert (int) Double.NaN == 0;
         assert (int) Double.POSITIVE_INFINITY == Integer.MAX_VALUE;
         assert (int) Double.NEGATIVE_INFINITY == Integer.MIN_VALUE;
@@ -336,44 +336,44 @@ public class NumericBoundaryTest {
 }
 ```
 
-Biên dịch và chạy bằng JDK hiện hành, không cần cờ preview:
+Compile and run with a current JDK without preview flags:
 
 ```bash
 javac -d out NumericBoundaryTest.java
 java -ea -cp out NumericBoundaryTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 All numeric boundary checks passed.
 ```
 
-Nếu một điều kiện không đúng, chương trình dừng tại assertion tương ứng và chỉ ra dòng kiểm tra thất bại. Có thể chuyển các điều kiện này thành `assertEquals`, `assertTrue`, `assertFalse` và `assertThrows` trong JUnit nếu dự án đã dùng JUnit; giữ nguyên các ca biên và chính sách chuyển đổi.
+If a condition is false, the program stops at the corresponding assertion and points out the failing check line. You can translate these assertions into `assertEquals`, `assertTrue`, `assertFalse`, and `assertThrows` in JUnit if your project already uses JUnit; keep the boundary cases and conversion policies intact.
 
-## 6. Những lỗi thường gặp khi kiểm thử số thực
+## 6. Common mistakes when testing floating-point numbers
 
-- **Dùng `==` để phát hiện NaN:** luôn dùng `Float.isNaN` hoặc `Double.isNaN`.
-- **Cho rằng vô cực là giá trị hữu hạn lớn nhất:** `Float.MAX_VALUE` và `Double.MAX_VALUE` là hữu hạn; `POSITIVE_INFINITY` lớn hơn chúng và `isFinite` trả về `false`.
-- **Chỉ kiểm thử giá trị lớn nhất:** thêm giá trị ngay trước/sau biên bằng `Math.nextDown` và `Math.nextUp`.
-- **Dùng epsilon cố định cho mọi phép so sánh:** độ lớn của một ULP thay đổi theo độ lớn của số. Dùng `Math.ulp` hoặc `nextUp`/`nextDown` khi mục tiêu là kiểm thử lân cận biểu diễn; chỉ dùng tolerance khi hợp đồng nghiệp vụ cho phép sai số.
-- **Bỏ qua subnormal:** `MIN_VALUE` là subnormal nhỏ nhất, trong khi `MIN_NORMAL` là normal nhỏ nhất. Hai nhóm có hành vi độ chính xác khác nhau gần 0.
-- **Giả định ép kiểu sẽ báo lỗi:** narrowing conversion thường trả về một giá trị đã bị làm tròn, bão hòa hoặc cắt bit. Phải kiểm tra trước nếu cần từ chối dữ liệu.
-- **Không xác định chính sách cho `-0.0`:** so sánh số học coi `-0.0` và `+0.0` bằng nhau, nhưng một số phép toán và biểu diễn bit phân biệt chúng.
-- **Kiểm thử chỉ bằng ví dụ happy path:** luôn có test hợp lệ, ngoài miền, đúng biên, ngay ngoài biên và giá trị đặc biệt.
+- **Using `==` to detect NaN:** always use `Float.isNaN` or `Double.isNaN`.
+- **Assuming infinity is the largest finite value:** `Float.MAX_VALUE` and `Double.MAX_VALUE` are finite; `POSITIVE_INFINITY` is larger than them and `isFinite` returns `false`.
+- **Testing only the maximum value:** add values immediately below/above the boundary using `Math.nextDown` and `Math.nextUp`.
+- **Using a fixed epsilon for all comparisons:** the size of one ULP scales with the magnitude of the number. Use `Math.ulp` or `nextUp`/`nextDown` when the goal is testing adjacent representations; use a tolerance only when the business contract allows error margins.
+- **Ignoring subnormals:** `MIN_VALUE` is the smallest subnormal, whereas `MIN_NORMAL` is the smallest normal. Both groups have different precision behavior near 0.
+- **Assuming casts will report errors:** narrowing conversions typically return a rounded, saturated, or bit-truncated value. Check beforehand if invalid data must be rejected.
+- **Leaving policy for `-0.0` undefined:** numeric comparisons treat `-0.0` and `+0.0` as equal, yet some operations and bit representations distinguish them.
+- **Testing only with happy-path examples:** always include valid, out-of-range, exact-boundary, just-outside-boundary, and special-value tests.
 
-## 7. Liên hệ với Primitive Patterns và trạng thái hiện tại
+## 7. Relation to Primitive Patterns and current status
 
-Primitive Patterns ở JDK 27 từng cho phép viết phép kiểm tra exact conversion ngay trong pattern, gồm trường hợp chuyển từ số thực sang số nguyên và xử lý `NaN`, vô cực, signed zero. JEP 532 là preview lần thứ năm. Sau thông báo rút tính năng ngày 09/11/2026, không viết test mới phụ thuộc vào cú pháp đó cho sản phẩm cần nâng cấp lên JDK 28. Nếu cần duy trì một nhánh thử nghiệm chỉ chạy JDK 27, hãy cô lập mã preview, cố định toolchain và runtime ở JDK 27, đồng thời đánh dấu rõ đây là kiểm thử tương thích lịch sử.
+Primitive Patterns in JDK 27 once allowed writing exact conversion checks directly inside patterns, including converting from floating-point to integer and handling `NaN`, infinities, and signed zero. JEP 532 was the fifth preview. Following the 09/11/2026 withdrawal announcement, do not write new tests depending on that syntax for products that need to upgrade to JDK 28. If you need to maintain a JDK 27-only experimental branch, isolate preview code, pin the toolchain and runtime to JDK 27, and clearly mark them as historical compatibility tests.
 
-Đối với mã hiện hành, hãy kiểm thử các hàm chuyển đổi ổn định như ví dụ trên. Kiểm thử không chỉ xác nhận kết quả thành công; nó còn phải xác nhận dữ liệu không hợp lệ bị từ chối theo đúng hợp đồng. Khi thay đổi chính sách về signed zero, NaN payload hoặc làm tròn, cập nhật cả hàm và các ca kiểm thử tương ứng.
+For current code, test stable conversion functions such as the examples above. Tests must not only verify successful results; they must also verify that invalid data is rejected according to the contract. Whenever changing policies on signed zero, NaN payloads, or rounding, update both the functions and their corresponding test cases.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 26 — Chapter 5: Conversions and Contexts](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html): narrowing primitive conversions, hành vi ép kiểu số nguyên và số thực.
-- [Java Language Specification, Java SE 26 — Chapter 4: Types, Values, and Variables](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html): kiểu dấu phẩy động, IEEE 754, NaN, vô cực và subnormal.
-- [Float — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Float.html): `isFinite`, `isNaN`, `isInfinite`, `MIN_VALUE`, `MIN_NORMAL` và chuyển đổi bit.
-- [Double — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Double.html): các phép kiểm tra giá trị đặc biệt, `MIN_VALUE`, `MIN_NORMAL` và raw bit representation.
-- [Math — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html): `toIntExact`, `rint`, `nextUp`, `nextDown` và `ulp`.
-- [JEP 532: Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): tài liệu lịch sử về primitive patterns trong Java 27.
-- [Withdrawing the Primitive Patterns preview feature — Amber spec-experts, 09/11/2026](https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html): thông báo dừng phát triển và loại bỏ tính năng khỏi JDK 28.
+- [Java Language Specification, Java SE 26 — Chapter 5: Conversions and Contexts](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html): narrowing primitive conversions, integer and floating-point casting behavior.
+- [Java Language Specification, Java SE 26 — Chapter 4: Types, Values, and Variables](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html): floating-point types, IEEE 754, NaN, infinities, and subnormals.
+- [Float — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Float.html): `isFinite`, `isNaN`, `isInfinite`, `MIN_VALUE`, `MIN_NORMAL`, and bit conversions.
+- [Double — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Double.html): special-value checks, `MIN_VALUE`, `MIN_NORMAL`, and raw bit representation.
+- [Math — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html): `toIntExact`, `rint`, `nextUp`, `nextDown`, and `ulp`.
+- [JEP 532: Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): historical documentation on primitive patterns in Java 27.
+- [Withdrawing the Primitive Patterns preview feature — Amber spec-experts, 09/11/2026](https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html): announcement halting development and removing the feature from JDK 28.

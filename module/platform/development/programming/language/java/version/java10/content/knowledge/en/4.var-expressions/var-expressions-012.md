@@ -1,213 +1,213 @@
-# Ảnh hưởng của thay đổi biểu thức khởi tạo đến kiểu biến (`var` – Java 10+)
+# Impact of Changing an Initializer Expression on Variable Type (`var` – Java 10+)
 
-## 1. Mục tiêu và nguyên tắc quan trọng nhất
+## 1. Objectives and Most Important Principle
 
-Với khai báo biến cục bộ `var name = expression;`, trình biên dịch Java xác định **kiểu tĩnh** của `name` từ **kiểu của biểu thức khởi tạo** `expression` ngay tại lần biên dịch đó. Vì vậy, nếu lập trình viên **sửa biểu thức khởi tạo trong mã nguồn** rồi biên dịch lại, kiểu được suy luận cho `name` có thể thay đổi, dù tên biến và từ `var` vẫn giữ nguyên.
-
-```java
-// Phiên bản A:
-var amount = 100;  // amount có kiểu int
-
-// Phiên bản B: thay dòng khai báo ở trên, không đặt cả hai cùng một khối
-var amount = 100L; // amount có kiểu long
-```
-
-Đây là sự **thay đổi kiểu giữa hai phiên bản mã nguồn**. Nó **khác** với việc gán lại giá trị khi chương trình chạy:
+With a local variable declaration `var name = expression;`, the Java compiler determines the **static type** of `name` from the **type of the initializer expression** `expression` at that compilation. Consequently, if a developer **edits the initializer expression in source code** and recompiles, the type inferred for `name` can change even though the variable name and the `var` keyword stay unchanged.
 
 ```java
-var amount = 100; // int đã được xác định
-amount = 200;     // amount vẫn là int
-// amount = 200L; // Lỗi: không được tự gán long vào int
+// Version A:
+var amount = 100;  // amount has type int
+
+// Version B: replaces the declaration above; do not place both in the same block
+var amount = 100L; // amount has type long
 ```
 
-Java tiếp tục kiểm tra kiểu tại thời điểm biên dịch; `var` **không** phải kiểu động và không “học” kiểu mới từ các phép gán về sau. Quy tắc được đưa vào Java 10 và còn áp dụng trong Java hiện đại.
+This is a **type change between two versions of source code**. It is **different** from reassigning a value while the program runs:
 
-Sau bài này, bạn sẽ biết dự đoán thay đổi kiểu khi chỉnh literal, toán tử, lời gọi phương thức, constructor, biểu thức điều kiện và generic; phân tích tác động tới phép gán, API, overload và khả năng đọc mã; kiểm tra an toàn khi refactor.
+```java
+var amount = 100; // int is already fixed
+amount = 200;     // amount is still int
+// amount = 200L; // Error: cannot implicitly assign long to int
+```
 
-## 2. Cơ chế: vì sao chỉ thay vế phải có thể đổi kiểu vế trái?
+Java continues checking types at compile time; `var` is **not** a dynamic type and does not "learn" a new type from later assignments. This rule was introduced in Java 10 and still applies in modern Java.
 
-Giả sử có một dòng:
+After this lesson, you will know how to predict type changes when editing literals, operators, method calls, constructors, conditional expressions, and generics; analyze impacts on assignments, APIs, overloads, and code readability; and verify safety when refactoring.
+
+## 2. Mechanism: Why Changing Only the Right-Hand Side Can Change the Left-Hand Type
+
+Suppose a line reads:
 
 ```java
 var result = calculate();
 ```
 
-Trình biên dịch thực hiện các bước về mặt kiểu:
+The compiler performs these typing steps:
 
-1. Xác định kiểu của **biểu thức khởi tạo** `calculate()`, bao gồm việc chọn overload, suy luận generic và các quy tắc của chính biểu thức.
-2. Với `var`, xem biểu thức khởi tạo theo ngữ cảnh **standalone** (không có kiểu đích tường minh từ vế trái) và xác định kiểu khai báo của biến, theo các quy tắc trong Java Language Specification `14.4.
-3. Kiểm tra những phép gán, phép toán, truy cập thành viên và lời gọi phương thức về sau dựa trên **kiểu tĩnh đã suy luận**.
+1. Determine the type of the **initializer expression** `calculate()`, including overload selection, generic inference, and the rules of that expression itself.
+2. For `var`, evaluate the initializer expression in a **standalone** context (without an explicit target type from the left-hand side) and establish the variable's declared type per the rules in Java Language Specification §14.4.
+3. Check subsequent assignments, operations, member accesses, and method calls against the **inferred static type**.
 
-Nếu sửa `calculate()` thành một biểu thức khác, bước 1 có thể có kết quả khác; bước 2 suy luận kiểu mới; bước 3 vì vậy có thể **biên dịch được, lỗi biên dịch hoặc chọn phương thức khác**.
+If `calculate()` is edited into another expression, step 1 may yield a different result; step 2 infers a new type; step 3 may therefore **compile cleanly, fail to compile, or select a different method**.
 
-**Cần phân biệt ba thứ:**
+**Three things to distinguish:**
 
-- **Biểu thức khởi tạo:** đoạn mã bên phải dấu `=` lúc khai báo, ví dụ `5 / 2`.
-- **Kiểu tĩnh của biến:** kiểu mà trình biên dịch ấn định cho tên biến, ví dụ `int`.
-- **Giá trị lúc chạy / lớp runtime:** kết quả thực thi và (đối với tham chiếu) lớp thực tế của đối tượng. Giá trị hoặc đối tượng có thể đổi mà kiểu tĩnh vẫn giữ nguyên.
+- **Initializer expression:** the code to the right of `=` at declaration, e.g., `5 / 2`.
+- **Variable's static type:** the type the compiler binds to the variable name, e.g., `int`.
+- **Runtime value / runtime class:** the execution result and (for references) the actual object class. Values or objects can change while the static type stays fixed.
 
-Điểm thường bị bỏ qua: `var` có thể khiến một thay đổi nhỏ ở **vế phải** lan tác động sang nhiều dòng ở phía dưới.
+An often-overlooked point: `var` can let a small edit on the **right-hand side** ripple across many lines below.
 
-## 3. Thay literal: `int`, `long`, `double`, `float`, `String`
+## 3. Changing Literals: `int`, `long`, `double`, `float`, `String`
 
-Literal là nguồn dễ thấy nhất của kiểu suy luận.
+Literals are the most obvious source of inferred types.
 
-| Phiên bản trước | Kiểu trước | Phiên bản sau | Kiểu sau | Hệ quả |
+| Before | Type before | After | Type after | Consequence |
 | --- | --- | --- | --- | --- |
-| `var n = 1;` | `int` | `var n = 1L;` | `long` | Phạm vi số rộng hơn; overload được chọn có thể đổi. |
-| `var x = 1.0;` | `double` | `var x = 1.0f;` | `float` | Độ chính xác và kiểu tham số phương thức có thể khác. |
-| `var code = 65;` | `int` | `var code = 'A';` | `char` | Cùng có giá trị số liên quan nhưng kiểu tĩnh khác. |
-| `var value = 42;` | `int` | `var value = "42";` | `String` | Phép cộng/so sánh và API dùng được thay đổi. |
-| `var flag = true;` | `boolean` | `var flag = "true";` | `String` | Không thể dùng chuỗi thay điều kiện `if`. |
-| `var data = 3;` | `int` | `var data = 3.0;` | `double` | Phép toán và kết quả chuyển đổi có thể khác. |
+| `var n = 1;` | `int` | `var n = 1L;` | `long` | Wider numeric range; selected overloads may change. |
+| `var x = 1.0;` | `double` | `var x = 1.0f;` | `float` | Precision and matching method parameter types may differ. |
+| `var code = 65;` | `int` | `var code = 'A';` | `char` | Related numeric value yet different static type. |
+| `var value = 42;` | `int` | `var value = "42";` | `String` | Operators/comparisons and available APIs change. |
+| `var flag = true;` | `boolean` | `var flag = "true";` | `String` | A string cannot replace a boolean in an `if` condition. |
+| `var data = 3;` | `int` | `var data = 3.0;` | `double` | Operations and conversion results may differ. |
 
-Những dòng trong bảng là **các phiên bản thay thế nhau**, không phải khai báo trùng tên trong một khối.
+Rows in the table are **alternative versions**, not duplicate declarations in the same block.
 
-Ví dụ tác động ngay tới đoạn mã phía sau:
+Example of immediate impact on downstream code:
 
 ```java
-// Phiên bản A:
+// Version A:
 var price = 100;          // int
 int discounted = price - 10;
 
-// Phiên bản B: thay khai báo, các dòng dùng price cần xem xét lại
+// Version B: after changing the declaration, lines using price must be reviewed
 var price = 100.0;        // double
-// int discounted = price - 10; // Lỗi: kết quả double không gán ngầm cho int
+// int discounted = price - 10; // Error: double result cannot be implicitly assigned to int
 double discounted = price - 10;
 ```
 
-Lỗi ở phiên bản B là hệ quả của **kiểu biểu thức khởi tạo mới**. Cách sửa phụ thuộc nghiệp vụ: dùng `double`, giữ `int`, hoặc chọn cách biểu diễn số tiền phù hợp. Không tự ép kiểu thu hẹp chỉ để xóa lỗi biên dịch nếu có nguy cơ mất dữ liệu.
+The error in Version B is a consequence of the **new initializer expression's type**. The fix depends on business logic: use `double`, keep `int`, or pick an appropriate monetary representation. Do not add a narrowing cast just to silence a compile error if data loss is possible.
 
-### Literal nguyên thủy và kiểu bao (wrapper)
+### Primitive Literals vs. Wrapper Types
 
 ```java
 var count = 1;                 // int
 var boxedCount = Integer.valueOf(1); // Integer
 ```
 
-Thay literal bằng phương thức trả `Integer` khiến biến từ **kiểu nguyên thủy** chuyển sang **kiểu tham chiếu**. Từ đó, ví dụ `boxedCount = null;` là phép gán hợp lệ, còn `count = null;` không hợp lệ. Trường hợp unboxing một `Integer` đang bằng `null` có thể gây `NullPointerException`.
+Replacing a literal with a method returning `Integer` changes the variable from a **primitive type** to a **reference type**. From then on, `boxedCount = null;` is a valid assignment, whereas `count = null;` is invalid. Unboxing an `Integer` that holds `null` can cause `NullPointerException`.
 
-## 4. Thay biểu thức tính toán: không chỉ đổi kiểu mà có thể đổi kết quả
+## 4. Changing Arithmetic Expressions: Not Only Type Changes, Results Can Change Too
 
-Kiểu của một biểu thức tính toán được xác định từ quy tắc Java cho toán tử và các toán hạng.
+The type of an arithmetic expression is determined by Java's rules for the operator and its operands.
 
 ```java
-var averageA = 5 / 2;   // int, kết quả 2
-var averageB = 5.0 / 2; // double, kết quả 2.5
+var averageA = 5 / 2;   // int, result 2
+var averageB = 5.0 / 2; // double, result 2.5
 ```
 
-Chỉ cần thêm `.0` ở một toán hạng là **phép chia nguyên** thành **phép chia số thực**, đồng thời kiểu biến đổi từ `int` thành `double`. Điều này ảnh hưởng cả kết quả và lời gọi phương thức về sau.
+Simply adding `.0` to one operand turns **integer division** into **floating-point division**, while changing the variable's type from `int` to `double`. This affects both the computed value and subsequent method calls.
 
 ```java
 var totalA = 1 + 2;     // int
 var totalB = 1 + 2L;    // long: numeric promotion
-var text = "1" + 2;     // String, giá trị "12"
+var text = "1" + 2;     // String, value "12"
 ```
 
-Ở phép cộng chuỗi, dấu `+` thực hiện nối chuỗi; việc thay một toán hạng số thành chuỗi sẽ thay **ý nghĩa** của biểu thức, không đơn thuần thay kiểu.
+In string addition, `+` performs string concatenation; replacing a numeric operand with a string changes the **meaning** of the expression, not merely its type.
 
-**Lưu ý khi dùng ép kiểu:** 
+**Note on using casts:**
 
 ```java
 var a = (long) 5;  // long
 var b = (int) 5L;  // int
 ```
 
-Phép ép kiểu **nằm trong initializer** là một phần quyết định kiểu suy luận. Nếu ép kiểu thu hẹp, cần xem xét giới hạn giá trị và khả năng mất dữ liệu. Để thể hiện rõ kiểu đích quan trọng, khai báo kiểu tường minh cũng là lựa chọn tốt.
+A cast **inside the initializer** directly participates in determining the inferred type. For narrowing casts, check value bounds and potential data loss. To highlight an important target type, an explicit type declaration is also a solid choice.
 
-## 5. Thay initializer có thể đổi overload được gọi
+## 5. Changing the Initializer Can Change Which Overload Is Called
 
-Java chọn overload dựa trên **kiểu tĩnh của các đối số** tại thời điểm biên dịch.
+Java chooses overloads based on the **static types of arguments** at compile time.
 
-Giả sử có hai phương thức:
+Suppose there are two methods:
 
 ```java
 static String display(int x)  { return "int:" + x; }
 static String display(long x) { return "long:" + x; }
 ```
 
-Khi khai báo:
+When declaring:
 
 ```java
 var number = 7;   // int
-display(number);  // Chọn display(int)
+display(number);  // Selects display(int)
 ```
 
-Nếu **thay dòng khai báo** thành `var number = 7L;`, phép gọi `display(number)` có thể chọn `display(long)`.
+If you **change the declaration** to `var number = 7L;`, the call `display(number)` can select `display(long)` instead.
 
-Đó là một thay đổi hành vi có thể xảy ra **dù dòng gọi phương thức giữ nguyên**. Vì vậy khi thay initializer của `var`, cần kiểm tra những phương thức bị overload, biểu thức số và generic API sử dụng biến.
+That is a behavioral change that can occur **even though the method call line itself stayed untouched**. Therefore, when modifying a `var` initializer, check overloaded methods, numeric expressions, and generic APIs using the variable.
 
-## 6. Thay constructor: kiểu cụ thể và khả năng gán lại thay đổi
+## 6. Changing Constructors: Concrete Types and Reassignability Change
 
-Xem hai lựa chọn khởi tạo danh sách:
+Consider two ways to initialize a list:
 
 ```java
-// Phương án A:
+// Option A:
 var items = new java.util.ArrayList<String>(); // ArrayList<String>
 
-// Phương án B: thay initializer A bằng biểu thức này
+// Option B: replaces initializer A with this expression
 var items = java.util.List.<String>of();       // List<String>
 ```
 
-Ở phương án A, kiểu tĩnh của `items` là **`ArrayList<String>`**. Ở phương án B, kiểu tĩnh là **`List<String>`**. Hai kiểu có thể cùng dùng được các phương thức trong interface `List`, nhưng không hoàn toàn tương đương.
+In Option A, `items` has static type **`ArrayList<String>`**. In Option B, its static type is **`List<String>`**. Both share the methods of the `List` interface, yet are not completely equivalent.
 
-**Ảnh hưởng 1 – khả năng đổi implementation:**
+**Impact 1 – ability to swap implementations:**
 
 ```java
-// Phương án A, nếu items có kiểu ArrayList<String>:
-// items = new java.util.LinkedList<String>(); // Lỗi: LinkedList không là ArrayList
+// Option A, if items has type ArrayList<String>:
+// items = new java.util.LinkedList<String>(); // Error: LinkedList is not an ArrayList
 
-// Phương án B, nếu items có kiểu List<String>:
-items = new java.util.LinkedList<String>();    // Hợp lệ
+// Option B, if items has type List<String>:
+items = new java.util.LinkedList<String>();    // Valid
 ```
 
-**Ảnh hưởng 2 – API hiện ra qua kiểu tĩnh:** Nếu biến có kiểu interface `List<String>`, mã chỉ có thể gọi trực tiếp các thành viên được khai báo trên `List` (và các supertype của nó). Một phương thức riêng của `ArrayList` không còn sẵn trên biến đó chỉ vì runtime có thể chứa một `ArrayList`.
+**Impact 2 – API exposed through the static type:** If a variable has interface type `List<String>`, code can directly call only members declared on `List` (and its supertypes). An `ArrayList`-specific method is no longer available on that variable just because runtime might hold an `ArrayList`.
 
-**Ảnh hưởng 3 – tính mutable:** `List.of(...)` trả về danh sách không cho phép chỉnh sửa bằng `add`/`remove`. `ArrayList` là cấu trúc dữ liệu cho phép chỉnh sửa. Cần xét **tính chất runtime của đối tượng** riêng với kiểu tĩnh. Việc cả hai biểu thức có thể tạo ra cùng kiểu interface **không bảo đảm** khả năng sửa nội dung giống nhau.
+**Impact 3 – mutability:** `List.of(...)` returns a list that disallows modification via `add`/`remove`. `ArrayList` is a mutable data structure. You must consider an **object's runtime properties** separately from its static type. Two expressions yielding the same interface type **do not guarantee** identical mutability.
 
-### Khi muốn khai báo ranh giới kiểu rõ ràng
+### When You Want to Declare a Clear Type Boundary
 
 ```java
 java.util.List<String> items = new java.util.ArrayList<>();
 ```
 
-Kiểu khai báo vẫn là `List<String>` ngay cả khi sau này đổi initializer thành `new LinkedList<>()`. Đây là một lợi ích quan trọng của **kiểu tường minh** khi bạn muốn cam kết code chỉ phụ thuộc vào interface.
+The declared type stays `List<String>` even if you later change the initializer to `new LinkedList<>()`. This is a major benefit of **explicit types** when you want to commit code to depend only on an interface.
 
-## 7. Thay constructor generic: diamond `<>` và mất target type
+## 7. Changing Generic Constructors: Diamond `<>` and Losing Target Type
 
-Một thay đổi initializer nhỏ có thể khiến kiểu generic rộng hơn ý định.
+A small initializer edit can widen a generic type beyond what was intended.
 
 ```java
 var names = new java.util.ArrayList<String>(); // ArrayList<String>
 ```
 
-Nếu đổi thành:
+If changed to:
 
 ```java
 var names = new java.util.ArrayList<>(); // ArrayList<Object>
 ```
 
-Kiểu phần tử chuyển từ `String` sang `Object`. Vì vế trái chỉ có `var`, biểu thức `new ArrayList<>()` không nhận được target type `ArrayList<String>` hoặc `List<String>` từ khai báo. Với constructor rỗng này, trình biên dịch không có dữ kiện đủ để chọn `String`, nên suy luận `Object`.
+The element type shifts from `String` to `Object`. Because the left-hand side only has `var`, `new ArrayList<>()` receives no `ArrayList<String>` or `List<String>` target type from the declaration. With this empty constructor, the compiler lacks enough evidence to choose `String`, so it infers `Object`.
 
-Hậu quả:
+Consequence:
 
 ```java
 var values = new java.util.ArrayList<>();
 values.add("An");
-values.add(10); // Biên dịch được: values có kiểu ArrayList<Object>
+values.add(10); // Compiles: values has type ArrayList<Object>
 ```
 
-Nếu muốn danh sách chuỗi:
+If a list of strings is desired:
 
 ```java
 var names = new java.util.ArrayList<String>(); 
-// Hoặc:
+// Or:
 java.util.List<String> otherNames = new java.util.ArrayList<>();
 ```
 
-Trường hợp khai báo kiểu tường minh `List<String> otherNames` cung cấp target type để diamond suy luận `String`.
+The explicit declaration `List<String> otherNames` supplies a target type so the diamond infers `String`.
 
-### Factory method không có đối số cũng dễ suy luận quá rộng
+### Zero-Argument Factory Methods Also Easily Over-Widen
 
 ```java
 var empty = java.util.List.of();            // List<Object>
@@ -215,18 +215,18 @@ var strings = java.util.List.<String>of();  // List<String>
 java.util.List<String> more = java.util.List.of();
 ```
 
-Các ví dụ này biên dịch, nhưng khác kiểu phần tử. Đừng chờ đến khi gọi `add` hay sử dụng collection ở phía dưới rồi mới nghĩ kiểu generic có thể tự đổi theo dữ liệu thêm vào.
+These examples compile, yet have different element types. Do not wait until calling `add` or using the collection below assuming the generic type will adapt to added data.
 
-### Đừng kết luận rằng mọi biểu thức có diamond đều suy luận `Object`
+### Do Not Assume Every Diamond Expression Infers `Object`
 
 ```java
 var names = new java.util.ArrayList<>(java.util.List.of("An"));
-// ArrayList<String>: constructor nhận Collection<String>, cung cấp dữ kiện để suy luận
+// ArrayList<String>: constructor receives Collection<String>, providing info to infer
 ```
 
-Suy luận generic phụ thuộc vào **toàn bộ biểu thức và ràng buộc kiểu**, bao gồm đối số constructor, chứ không phụ thuộc riêng vào việc có dấu `<>`.
+Generic inference depends on **the entire expression and type constraints**, including constructor arguments, rather than solely on the presence of `<>`.
 
-## 8. Thay lời gọi phương thức: kiểu trả về được khai báo quyết định kiểu `var`
+## 8. Changing Method Calls: Declared Return Type Governs `var`'s Type
 
 ```java
 static java.util.List<String> loadNames() {
@@ -234,35 +234,35 @@ static java.util.List<String> loadNames() {
 }
 ```
 
-Khi gọi:
+When called:
 
 ```java
-var names = loadNames(); // Kiểu tĩnh: List<String>
+var names = loadNames(); // Static type: List<String>
 ```
 
-Mặc dù implementation của `loadNames()` hiện trả về đối tượng `ArrayList<String>`, kiểu của biểu thức gọi phương thức là **`List<String>`** theo khai báo của phương thức. Nếu nội bộ `loadNames()` đổi sang trả `LinkedList` nhưng **chữ ký vẫn là `List<String>`**, kiểu suy luận của `names` không đổi.
+Although `loadNames()`'s implementation currently returns an `ArrayList<String>` object, the type of the method call expression is **`List<String>`** per the method declaration. If `loadNames()` internally switches to returning a `LinkedList` while **keeping its signature `List<String>`**, the inferred type of `names` does not change.
 
-Trái lại, nếu **sửa initializer** thành `new ArrayList<String>()`, biến sẽ có kiểu `ArrayList<String>`; các phép gán và thành viên sử dụng phía sau có thể thay đổi.
+Conversely, **changing the initializer** to `new ArrayList<String>()` gives the variable type `ArrayList<String>`; downstream assignments and accessible members may change.
 
-Khi refactor:
+When refactoring:
 
-- Đọc **kiểu trả về khai báo** của phương thức được gọi, kể cả phương thức generic.
-- Xem initializer có đang gọi một **overload khác** sau khi đổi tham số hay không.
-- Đừng suy luận kiểu biến từ **lớp runtime** của đối tượng được trả về.
-- Nếu kiểu trả về là một generic/wildcard phức tạp, chọn kiểu tường minh để thể hiện hợp đồng khi có ích cho người đọc.
+- Check the **declared return type** of the invoked method, including generic methods.
+- Check whether the initializer now invokes a **different overload** after changing arguments.
+- Do not deduce a variable's type from the **runtime class** of the returned object.
+- If the return type is a complex generic/wildcard, prefer an explicit type to clarify the contract when helpful to readers.
 
-Ví dụ lời gọi static factory:
+Static factory call example:
 
 ```java
 var fixed = java.util.List.of("An", "Binh"); // List<String>
 var mutable = new java.util.ArrayList<String>(fixed); // ArrayList<String>
 ```
 
-Hai initializer có cùng dữ liệu ban đầu nhưng khác kiểu tĩnh và khả năng thay đổi nội dung của đối tượng.
+Both initializers start with the same data yet differ in static type and object mutability.
 
-## 9. Biểu thức điều kiện và `null`: kiểu đến từ toàn biểu thức
+## 9. Conditional Expressions and `null`: Type Comes from the Whole Expression
 
-Với toán tử ba ngôi `condition ? whenTrue : whenFalse`, trình biên dịch xác định kiểu của **biểu thức điều kiện theo quy tắc của Java**. `var` suy luận từ kiểu kết quả đó.
+For the ternary operator `condition ? whenTrue : whenFalse`, the compiler determines the type of **the conditional expression according to Java's rules**. `var` infers from that resulting type.
 
 ```java
 boolean enabled = true;
@@ -271,105 +271,105 @@ var state = enabled ? "ON" : "OFF"; // String
 var optional = enabled ? "ON" : null; // String
 ```
 
-Một thay đổi ở một nhánh có thể làm kiểu suy luận đổi theo:
+Changing one branch can alter the inferred type:
 
 ```java
 var count = enabled ? 1 : 2;      // int
 var countLong = enabled ? 1 : 2L; // long
 ```
 
-**`var value = null;` không hợp lệ** vì literal `null` trực tiếp không có kiểu để suy luận, nhưng `var value = (String) null;` có kiểu `String`. Tương tự, biểu thức điều kiện `enabled ? "ON" : null` có kiểu `String`, nên hợp lệ với `var`.
+**`var value = null;` is invalid** because a bare `null` literal has no type to infer, whereas `var value = (String) null;` has type `String`. Similarly, the conditional expression `enabled ? "ON" : null` has type `String` and is therefore valid with `var`.
 
-Cần tránh kết luận kiểu của mọi biểu thức điều kiện chỉ bằng cách nhìn một nhánh. Với tham chiếu và generic phức tạp, Java có những quy tắc kết hợp kiểu (bao gồm kiểu chung tối thiểu thích hợp). Nếu kiểu chung không hiển nhiên hoặc quan trọng với API, hãy kiểm tra bằng trình biên dịch và cân nhắc kiểu khai báo tường minh.
+Avoid guessing the type of any conditional expression by looking at just one branch. For complex reference types and generics, Java applies type-combination rules (including least upper bound). If the common type is not obvious or matters to the API, verify with the compiler and consider an explicit type declaration.
 
-## 10. Thay initializer đôi khi khiến `var` không còn hợp lệ
+## 10. Changing the Initializer Can Sometimes Make `var` Invalid
 
-Không phải biểu thức nào cũng có kiểu thích hợp trong ngữ cảnh `var`.
+Not every expression has a valid type in a `var` context.
 
-### 10.1. Literal `null`
+### 10.1. `null` Literal
 
 ```java
-var text = "Hello"; // Hợp lệ, String
-// var text = null;  // Lỗi: không thể suy luận kiểu từ null
-String text = null; // Hợp lệ với kiểu tường minh
+var text = "Hello"; // Valid, String
+// var text = null;  // Error: cannot infer type from null
+String text = null; // Valid with an explicit type
 ```
 
-Đây là ba **phương án thay thế nhau**, không đặt các khai báo trùng tên trong cùng khối.
+These are three **alternative options**; do not place declarations with the same name in the same block.
 
-### 10.2. Lambda hoặc method reference không có target type
+### 10.2. Lambda or Method Reference Without a Target Type
 
 ```java
-// var parser = Integer::parseInt; // Lỗi: method reference cần target type
-// var parser = s -> Integer.parseInt(s); // Lỗi: lambda cần target type
+// var parser = Integer::parseInt; // Error: method reference requires target type
+// var parser = s -> Integer.parseInt(s); // Error: lambda requires target type
 
 java.util.function.ToIntFunction<String> parser = Integer::parseInt;
-// parser.applyAsInt("42") trả về int 42
+// parser.applyAsInt("42") returns int 42
 ```
 
-`var` không cung cấp kiểu functional interface cho lambda hoặc method reference độc lập. Đổi từ lời gọi một factory có kiểu rõ sang lambda/method reference trần có thể biến mã hợp lệ thành mã lỗi biên dịch.
+`var` does not supply a functional interface type to a standalone lambda or method reference. Switching from a well-typed factory call to a bare lambda/method reference can turn valid code into a compile error.
 
-### 10.3. Phương thức trả về `void`
+### 10.3. Methods Returning `void`
 
 ```java
-// var value = System.out.println("Hello"); // Lỗi: không có giá trị trả về
+// var value = System.out.println("Hello"); // Error: no return value
 ```
 
-`println(...)` hợp lệ như một statement nhưng không tạo ra giá trị có kiểu dùng làm initializer cho biến. Dùng một lời gọi trả về giá trị, hoặc tách thao tác in ra thành câu lệnh riêng.
+`println(...)` is valid as a statement, yet produces no typed value to initialize a variable. Use a value-returning call, or keep printing as a separate statement.
 
-### 10.4. Array initializer trần
+### 10.4. Bare Array Initializer
 
 ```java
-var numbers = new int[] {1, 2, 3}; // Hợp lệ, int[]
-// var numbers = {1, 2, 3};         // Lỗi: cần ngữ cảnh kiểu mảng
+var numbers = new int[] {1, 2, 3}; // Valid, int[]
+// var numbers = {1, 2, 3};         // Error: requires array type context
 ```
 
-Dùng `new int[] {...}` nếu muốn `var` suy luận kiểu mảng.
+Use `new int[] {...}` if you want `var` to infer an array type.
 
-### 10.5. Tự tham chiếu hoặc bỏ initializer
+### 10.5. Self-Reference or Omitting the Initializer
 
 ```java
-// var next = next + 1; // Lỗi: không tự tham chiếu trong initializer
-// var next;            // Lỗi: var đòi hỏi initializer
+// var next = next + 1; // Error: cannot self-reference inside initializer
+// var next;            // Error: var requires an initializer
 ```
 
-Việc cố sửa initializer thành một biểu thức lệ thuộc chính biến chưa khai báo không giải quyết được vấn đề; cần một giá trị nguồn đã xác định kiểu.
+Attempting to edit an initializer into an expression referencing the not-yet-declared variable does not solve the issue; a source value with an established type is required.
 
-## 11. Kiểu mới ảnh hưởng đến những thao tác phía sau ra sao?
+## 11. How Does the New Type Affect Downstream Operations?
 
-Sau khi sửa initializer, cần xem lại **toàn bộ phạm vi của biến**. Những thay đổi thực tế có thể gồm:
+After editing an initializer, review **the variable's entire scope**. Practical impacts can include:
 
-| Nơi sử dụng biến | Trước khi sửa initializer | Sau khi sửa initializer | Cần kiểm tra |
+| Where variable is used | Before initializer edit | After initializer edit | What to check |
 | --- | --- | --- | --- |
-| Phép gán lại | `int n` nhận `int` | `long n` có thể nhận `int` và `long` | Khả năng gán và chuyển đổi ngầm. |
-| Toán tử | `int` chia nguyên | `double` chia thực | Giá trị tính toán và làm tròn. |
-| Overload | `f(int)` được chọn | `f(long)` có thể được chọn | Hành vi phương thức. |
-| Collection | `ArrayList<String>` | `ArrayList<Object>` | Độ an toàn generic và API của phần tử. |
-| Kiểu interface | `ArrayList<String>` | `List<String>` | Thành viên truy cập được, đổi implementation. |
-| Tham chiếu nullable | `int` | `Integer` | Có thể gán `null`, rủi ro unboxing. |
-| Null initializer | Biểu thức có kiểu | Literal `null` | Mã có còn biên dịch không? |
-| Factory method | API khai báo trả `List<String>` | Constructor trả `ArrayList<String>` | Kiểu tĩnh và tính mutable. |
+| Reassignment | `int n` accepts `int` | `long n` accepts `int` and `long` | Assignability and implicit conversions. |
+| Operators | `int` integer division | `double` floating-point division | Computed values and rounding. |
+| Overloads | `f(int)` selected | `f(long)` may be selected | Method behavior. |
+| Collections | `ArrayList<String>` | `ArrayList<Object>` | Generic type safety and element APIs. |
+| Interface type | `ArrayList<String>` | `List<String>` | Accessible members, implementation swapping. |
+| Nullable reference | `int` | `Integer` | `null` assignability, unboxing risk. |
+| Null initializer | Typed expression | `null` literal | Does the code still compile? |
+| Factory method | API returns `List<String>` | Constructor returns `ArrayList<String>` | Static type and mutability. |
 
-**Không phải lúc nào đổi initializer cũng đổi kiểu.** Chẳng hạn:
+**Changing the initializer does not always change the type.** For example:
 
 ```java
 var name = "An";      // String
-// Thay initializer thành:
-var name = "Binh";    // vẫn String
+// Change initializer to:
+var name = "Binh";    // still String
 ```
 
-Hoặc:
+Or:
 
 ```java
 var names = java.util.List.of("An");          // List<String>
-// Đổi initializer:
-var names = java.util.List.copyOf(java.util.List.of("Binh")); // vẫn List<String>
+// Change initializer:
+var names = java.util.List.copyOf(java.util.List.of("Binh")); // still List<String>
 ```
 
-Hai điều kiện quan trọng để đánh giá tác động là **kiểu tĩnh của biểu thức mới** và **những nơi sử dụng biến**; dữ liệu hay hình thức biểu thức thay đổi không tự động đồng nghĩa kiểu phải thay đổi.
+The two key criteria for assessing impact are **the static type of the new expression** and **where the variable is used**; changing data or expression form does not automatically mean the type changes.
 
-## 12. Ví dụ Java 17+ chạy độc lập
+## 12. Standalone Runnable Java 17+ Example
 
-Tạo tệp **`InitializerTypeImpactDemo.java`**:
+Create a file **`InitializerTypeImpactDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -426,14 +426,14 @@ public class InitializerTypeImpactDemo {
 }
 ```
 
-Lệnh trong thư mục chứa tệp (JDK 17+):
+Commands in the directory containing the file (JDK 17+):
 
 ```bash
 javac -encoding UTF-8 InitializerTypeImpactDemo.java
 java InitializerTypeImpactDemo
 ```
 
-**stdout chính xác:**
+**Exact stdout:**
 
 ```text
 whole=2
@@ -449,101 +449,101 @@ choice=1
 viewLength=3
 ```
 
-### Đọc kết quả theo sự thay đổi biểu thức
+### Reading Results by Expression Changes
 
-- `whole` và `decimal` chỉ khác một literal `5`/`5.0` nhưng có kiểu và giá trị phép chia khác nhau.
-- `small`/`large` là `int`/`long` nên gọi overload `display` khác nhau.
-- `fixed` được khai báo dựa trên biểu thức factory `List.of`; `mutable` dựa trên constructor `new ArrayList<String>`; kiểu tĩnh và khả năng sửa đối tượng khác nhau.
-- `unknownType` nhận cả `String` và `Integer` vì constructor diamond rỗng tạo `ArrayList<Object>`.
-- `fromMethod` có kiểu `List<String>` vì đó là kiểu trả về khai báo của `loadNames()`, dù phương thức tạo `ArrayList` bên trong. Vì thế biến có thể nhận `LinkedList<String>` mới.
-- `state` là `String` vì kiểu toàn bộ biểu thức điều kiện là `String`; `choice` là `long` vì biểu thức số phối hợp `int` và `long`.
-- `view` có kiểu tĩnh `CharSequence` do cast ở initializer; các phương thức sử dụng được được kiểm tra trên `CharSequence`.
+- `whole` and `decimal` differ by just one literal `5`/`5.0`, yet have different division types and values.
+- `small`/`large` are `int`/`long`, calling different `display` overloads.
+- `fixed` is declared via factory expression `List.of`; `mutable` via constructor `new ArrayList<String>`; static types and object mutability differ.
+- `unknownType` accepts both `String` and `Integer` because the empty diamond constructor creates `ArrayList<Object>`.
+- `fromMethod` has type `List<String>` because that is `loadNames()`'s declared return type, even though the method instantiates `ArrayList` internally. Thus the variable can accept a new `LinkedList<String>`.
+- `state` is `String` because the whole conditional expression has type `String`; `choice` is `long` because the numeric expression combines `int` and `long`.
+- `view` has static type `CharSequence` from the cast in the initializer; callable methods are checked against `CharSequence`.
 
-## 13. Chiến lược refactor an toàn
+## 13. Safe Refactoring Strategy
 
-Trước khi đổi initializer của một khai báo `var`:
+Before changing the initializer of a `var` declaration:
 
-1. **Ghi nhận kiểu cũ.** Dùng thông tin kiểu của IDE hoặc đọc kiểu của toàn bộ biểu thức theo JLS; với generic, xem đủ tham số kiểu.
-2. **Xác định kiểu mới trước khi sửa các dòng khác.** Kiểm tra literal, phép toán, constructor, tham số generic, factory hoặc chữ ký phương thức.
-3. **Xem mọi nơi biến được sử dụng.** Đặc biệt là phép gán lại, lời gọi overload, thao tác chỉ có ở lớp con, phép toán số, phương thức generic và truy cập member.
-4. **Chạy biên dịch và test có ý nghĩa.** Một số thay đổi gây lỗi biên dịch; một số vẫn biên dịch nhưng đổi hành vi, như chia nguyên sang chia thực hoặc phương thức overload khác.
-5. **Đảm bảo ý định kiểu rõ ràng khi review.** Nếu refactor thường xuyên đổi implementation hoặc kiểu là hợp đồng quan trọng, cân nhắc viết kiểu tường minh.
-6. **Chỉ thêm ép kiểu khi có lý do nghiệp vụ.** Ép kiểu để “giữ nguyên kiểu cũ” có thể che mất chuyển đổi dữ liệu hoặc làm mất độ chính xác.
+1. **Note the old type.** Use the IDE's type info or determine the whole expression's type per the JLS; for generics, verify all type arguments.
+2. **Determine the new type before editing other lines.** Inspect literals, operators, constructors, generic arguments, factories, or method signatures.
+3. **Review every usage of the variable.** Especially reassignments, overloaded calls, subclass-only operations, numeric arithmetic, generic methods, and member accesses.
+4. **Compile and run meaningful tests.** Some changes cause compile errors; others still compile while silently altering behavior, such as integer vs. floating-point division or different overloaded methods.
+5. **Keep type intent clear during code review.** If refactoring frequently swaps implementations or the type is an important contract, consider writing explicit types.
+6. **Add casts only for valid business reasons.** Casting merely to "preserve the old type" can hide data conversions or lose precision.
 
-### Minh họa trước–sau: giữ hợp đồng interface
+### Before–After Illustration: Preserving an Interface Contract
 
-Trước:
+Before:
 
 ```java
 var data = new java.util.ArrayList<String>(); // ArrayList<String>
-// data = new java.util.LinkedList<String>();  // lỗi biên dịch
+// data = new java.util.LinkedList<String>();  // compile error
 ```
 
-Sau, nếu chủ đích là thay được implementation:
+After, if the intent is to allow swapping implementations:
 
 ```java
 java.util.List<String> data = new java.util.ArrayList<>();
-data = new java.util.LinkedList<>(); // hợp lệ
+data = new java.util.LinkedList<>(); // valid
 ```
 
-Khi đổi `ArrayList` sang `LinkedList`, khai báo tường minh `List<String>` giúp hợp đồng kiểu vẫn ổn định. Không cần cố viết `var data = (List<String>) new ArrayList<String>();` nếu kiểu tường minh diễn đạt ý định rõ hơn.
+When switching from `ArrayList` to `LinkedList`, explicitly declaring `List<String>` keeps the type contract stable. Avoid forcing `var data = (List<String>) new ArrayList<String>();` when an explicit type states the intent more clearly.
 
-### Minh họa trước–sau: giữ tính toán số nguyên
+### Before–After Illustration: Preserving Integer Arithmetic
 
-Nếu phép chia nguyên là chủ đích:
+If integer division is intentional:
 
 ```java
-var pageCount = 5 / 2; // int, giá trị 2
+var pageCount = 5 / 2; // int, value 2
 ```
 
-Nếu muốn kết quả thập phân:
+If a decimal result is desired:
 
 ```java
-var average = 5.0 / 2; // double, giá trị 2.5
+var average = 5.0 / 2; // double, value 2.5
 ```
 
-Hãy thay mã theo yêu cầu nghiệp vụ cụ thể, vì lựa chọn kiểu trực tiếp tác động giá trị tính toán.
+Update code according to concrete business requirements, because type choice directly affects computed values.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-Mỗi đoạn là một phương án **độc lập**, không chạy đồng thời các khai báo trùng tên.
+Each snippet is an **independent** scenario; do not run duplicate variable declarations together.
 
-**Câu 1.** `var x = 1;` chuyển thành `var x = 1L;` thì kiểu thay đổi thế nào? `x = 2;` còn hợp lệ không?
+**Question 1.** When `var x = 1;` is changed to `var x = 1L;`, how does the type change? Is `x = 2;` still valid?
 
-**Câu 2.** `var p = 4 / 2;` chuyển thành `var p = 4.0 / 2;` thì kiểu và giá trị `p` thay đổi thế nào?
+**Question 2.** When `var p = 4 / 2;` is changed to `var p = 4.0 / 2;`, how do the type and value of `p` change?
 
-**Câu 3.** Kiểu `items` của `var items = new ArrayList<>();` là gì (giả sử đã import `ArrayList`)? Nếu thay bằng `new ArrayList<String>()`, điều gì thay đổi?
+**Question 3.** What is the type of `items` in `var items = new ArrayList<>();` (assuming `ArrayList` is imported)? If changed to `new ArrayList<String>()`, what changes?
 
-**Câu 4.** Với phương thức `List<String> loadNames()`, `var names = loadNames();` có kiểu gì? Nếu bên trong phương thức đổi `new ArrayList<>()` thành `new LinkedList<>()` mà chữ ký giữ nguyên, kiểu `names` có đổi không?
+**Question 4.** Given `List<String> loadNames()`, what is the type of `var names = loadNames();`? If the method body changes `new ArrayList<>()` to `new LinkedList<>()` while keeping the signature intact, does `names`'s type change?
 
-**Câu 5.** Tại sao `var value = "42";` và `var value = 42;` không dùng được thay thế tùy ý ở các phép toán?
+**Question 5.** Why cannot `var value = "42";` and `var value = 42;` be swapped arbitrarily in arithmetic operations?
 
-**Câu 6.** `var action = () -> System.out.println("Hi");` có hợp lệ không? Cách sửa?
+**Question 6.** Is `var action = () -> System.out.println("Hi");` valid? How to fix it?
 
-**Câu 7.** Khi sửa `var something = List.of("A");` thành `var something = new ArrayList<String>(List.of("A"));`, bạn cần xem lại những gì ngoài tên kiểu?
+**Question 7.** When changing `var something = List.of("A");` to `var something = new ArrayList<String>(List.of("A"));`, what should you review besides the type name?
 
-**Đáp án:**
+**Answers:**
 
-1. Từ `int` sang `long`. `x = 2;` vẫn hợp lệ vì `int` chuyển sang `long` khi gán.
-2. Từ `int` với giá trị `2` sang `double` với giá trị `2.0`; kiểu thay đổi dù giá trị biểu diễn có thể cùng ý nghĩa số học trong ví dụ này.
-3. `new ArrayList<>()` trong ngữ cảnh `var` và không có đối số được suy luận là `ArrayList<Object>`; `new ArrayList<String>()` cho `ArrayList<String>`, tăng kiểm tra kiểu phần tử.
-4. `List<String>`. Không đổi khi chỉ thay implementation trong thân phương thức mà chữ ký trả về vẫn là `List<String>`.
-5. `"42"` là `String`, `42` là `int`; toán tử và phương thức áp dụng khác nhau, có thể khác kết quả hoặc lỗi biên dịch.
-6. Không hợp lệ vì lambda thiếu target type. Ví dụ `Runnable action = () -> System.out.println("Hi");`.
-7. Kiểu tĩnh từ `List<String>` thành `ArrayList<String>`; đối tượng từ danh sách không sửa được thành danh sách cho sửa được; kiểm tra API, phép gán, logic phụ thuộc tính mutable và test.
+1. From `int` to `long`. `x = 2;` remains valid because `int` widens to `long` on assignment.
+2. From `int` with value `2` to `double` with value `2.0`; the type changes even though the represented value carries the same mathematical meaning in this example.
+3. `new ArrayList<>()` in a `var` context with no arguments is inferred as `ArrayList<Object>`; `new ArrayList<String>()` gives `ArrayList<String>`, strengthening element type checking.
+4. `List<String>`. It does not change when only the implementation inside the method body changes while the return signature stays `List<String>`.
+5. `"42"` is `String` while `42` is `int`; applicable operators and methods differ, potentially changing results or causing compile errors.
+6. Invalid because the lambda lacks a target type. Example fix: `Runnable action = () -> System.out.println("Hi");`.
+7. Static type changing from `List<String>` to `ArrayList<String>`; object changing from an unmodifiable list to a mutable list; review APIs, assignments, logic relying on mutability, and tests.
 
-## 15. Tóm tắt và nguồn tham khảo đang còn hiệu lực
+## 15. Summary and Currently Valid References
 
-- Khi dùng `var`, **kiểu biến phụ thuộc vào toàn bộ kiểu của initializer** ở lần biên dịch hiện tại.
-- **Sửa initializer trong mã nguồn** có thể đổi kiểu sau khi biên dịch lại; **gán lại giá trị lúc chạy** không khiến biến đổi kiểu.
-- Literal, phép toán, cast, lời gọi phương thức, constructor, generic, diamond `<>` và biểu thức điều kiện đều có thể ảnh hưởng kiểu suy luận.
-- Đổi initializer có thể tác động đến **overload, kiểm tra gán, độ chính xác số, API khả dụng, generic type và hành vi runtime**.
-- `var` không có target type tường minh ở vế trái; để giữ hợp đồng kiểu khi thay implementation, đôi khi dùng kiểu tường minh là lựa chọn dễ bảo trì hơn.
+- When using `var`, **the variable's type depends on the full type of the initializer** at the current compilation.
+- **Editing the initializer in source code** can change the type upon recompilation; **reassigning values at runtime** does not change a variable's type.
+- Literals, operators, casts, method calls, constructors, generics, diamond `<>`, and conditional expressions can all affect the inferred type.
+- Changing an initializer can impact **overload resolution, assignment checks, numeric precision, available APIs, generic types, and runtime behavior**.
+- `var` has no explicit target type on the left-hand side; to preserve a type contract across implementation changes, explicit types are often more maintainable.
 
-Tài liệu chính thức:
+Official documentation:
 
-- [Java Language Specification SE 26 – `14.4 Local Variable Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.4): suy luận kiểu `var` từ initializer theo standalone expression.
-- [Java Language Specification SE 26 – `15.2 Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.2): biểu thức và ngữ cảnh kiểu.
-- [Java Language Specification SE 26 – `15.25 Conditional Operator](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.25): kiểu của biểu thức điều kiện.
-- [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): thiết kế `var` từ Java 10.
-- [OpenJDK Project Amber – Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): cân bằng giữa suy luận kiểu và khả năng đọc mã.
+- [Java Language Specification SE 26 – §14.4 Local Variable Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.4): `var` type inference from an initializer as a standalone expression.
+- [Java Language Specification SE 26 – §15.2 Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.2): expressions and type contexts.
+- [Java Language Specification SE 26 – §15.25 Conditional Operator](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.25): typing of conditional expressions.
+- [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): design of `var` since Java 10.
+- [OpenJDK Project Amber – Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): balancing type inference and code readability.

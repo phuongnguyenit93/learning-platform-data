@@ -1,89 +1,89 @@
-# putFirst, putLast và chờ khi hàng đợi đầy
+# putFirst, putLast, and Waiting When the Queue Is Full
 
-## 1. Thêm vào đầu nào và xử lý đầy ra sao là hai quyết định
+## 1. Which end to add to and how to handle fullness are two decisions
 
-Giả sử bộ đệm công việc có sức chứa hai phần tử và hiện giữ `[A,B]`, với đầu trước ở bên trái.
+Suppose a work buffer has a capacity of two elements and currently holds `[A,B]`, with the front end on the left.
 
-Một công việc mới X có thể cần:
+A new job `X` may need to be:
 
-- Đứng trước các công việc hiện có: dùng `putFirst(X)`.
-- Đứng sau các công việc hiện có: dùng `putLast(X)`.
+- Placed ahead of existing jobs: use `putFirst(X)`.
+- Placed behind existing jobs: use `putLast(X)`.
 
-Nhưng cả hai đầu đều chia sẻ **cùng sức chứa của deque**. Khi đã đủ hai phần tử, thêm vào đầu trước không được quyền vượt giới hạn chỉ vì công việc mới có ưu tiên cao hơn.
+However, both ends share **the same deque capacity**. Once two elements are present, inserting at the front does not grant permission to exceed the limit just because the new job has higher priority.
 
-`BlockingDeque<E>` kết hợp khả năng thao tác hai đầu với các phương thức có thể chờ. `putFirst` và `putLast` chờ đến khi có chỗ rồi mới thêm phần tử, hoặc bị ngắt trong quá trình chờ. Xem [BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
+`BlockingDeque<E>` combines double-ended operations with methods that can wait. `putFirst` and `putLast` wait until space becomes available before adding the element, or until interrupted while waiting. See [BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
 
-Bài dùng các API hiện còn áp dụng trong Java hiện đại; ví dụ chạy với Java 17 trở lên. Mô hình cần theo là **sức chứa → đầu chèn → điều kiện có chỗ → hành động giải phóng chỗ → hoàn tất hoặc ngắt**.
+This article uses APIs still applicable in modern Java; examples run on Java 17 or later. The model to follow is **capacity → insertion end → space-available condition → action that frees space → completion or interruption**.
 
-## 2. Tạo deque có giới hạn rõ ràng
+## 2. Creating a clearly bounded deque
 
-Ví dụ minh họa trong phương thức:
+Illustrative snippet inside a method:
 
 ```java
 BlockingDeque<String> jobs = new LinkedBlockingDeque<>(2);
 ```
 
-Cần import hai kiểu từ `java.util.concurrent`. Tham số 2 là sức chứa tối đa cố định của cấu trúc này.
+You need to import both types from `java.util.concurrent`. The argument `2` is the fixed maximum capacity of this structure.
 
-Nếu không truyền sức chứa, `LinkedBlockingDeque` dùng giới hạn `Integer.MAX_VALUE`. Giới hạn rất lớn đó không phải cơ chế điều tiết thích hợp cho mọi ứng dụng và không có nghĩa bộ nhớ thực tế vô hạn. Constructor sức chứa phải nhận số dương. Xem [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
+If no capacity is passed, `LinkedBlockingDeque` uses a limit of `Integer.MAX_VALUE`. That very large limit is not an appropriate throttling mechanism for every application and does not mean physical memory is infinite. The capacity constructor must receive a positive number. See [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
 
-Không nhầm với một cấu trúc mảng tự mở rộng có tham số “sức chứa ban đầu”. Trong `LinkedBlockingDeque<>(2)`, phần tử thứ ba thực sự phải chờ hoặc bị từ chối theo phương thức được chọn.
+Do not confuse this with a self-expanding array structure whose parameter is an "initial capacity." In `LinkedBlockingDeque<>(2)`, the third element actually has to wait or get rejected depending on the chosen method.
 
-## 3. Hợp đồng của putFirst và putLast
+## 3. Contract of putFirst and putLast
 
-| Phương thức | Khi có chỗ | Khi đầy | Khi hoàn tất bình thường |
+| Method | When space is available | When full | Upon normal completion |
 | --- | --- | --- | --- |
-| `putFirst(e)` | Thêm ở đầu trước | Chờ có chỗ | Phần tử đã được thêm |
-| `putLast(e)` | Thêm ở đầu sau | Chờ có chỗ | Phần tử đã được thêm |
+| `putFirst(e)` | Inserts at front | Waits for space | Element has been added |
+| `putLast(e)` | Inserts at back | Waits for space | Element has been added |
 
-Cả hai trả `void` và có thể ném `InterruptedException`. Không có giá trị `false` để báo đầy và không có tham số timeout trên chính phương thức put.
+Both return `void` and can throw `InterruptedException`. There is no `false` return value to report fullness and no timeout parameter on `put` itself.
 
-`put(e)`, kế thừa theo cách dùng hàng đợi thông thường, tương đương `putLast(e)`. Đây là quan hệ được quy định trong [BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
+`put(e)`, inherited from standard queue usage, is equivalent to `putLast(e)`. This relationship is specified in [BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
 
-Với dữ liệu đang là `[A,B]`:
+With current contents `[A,B]`:
 
 ```text
-putFirst(X) đang chờ:
-[A, B] -- takeLast() lấy B --> [A] -- chèn X --> [X, A]
+putFirst(X) waiting:
+[A, B] -- takeLast() removes B --> [A] -- inserts X --> [X, A]
 
-putLast(X) đang chờ:
-[A, B] -- takeFirst() lấy A --> [B] -- chèn X --> [B, X]
+putLast(X) waiting:
+[A, B] -- takeFirst() removes A --> [B] -- inserts X --> [B, X]
 ```
 
-Không bắt buộc phải lấy ở cùng đầu với nơi producer muốn chèn. Lấy khỏi bất kỳ đầu nào đều có thể giải phóng một chỗ trong sức chứa chung.
+Removal does not have to happen at the same end where the producer wants to insert. Taking from either end frees one slot in the shared capacity.
 
-Nếu có nhiều producer tranh chấp, chỗ vừa được giải phóng không phải lời hứa rằng một producer cụ thể sẽ được chạy trước. Không suy luận thứ tự phục vụ các luồng chỉ từ tên `putFirst/putLast`; tên đó quy định vị trí phần tử được chèn khi thao tác thành công.
+If multiple producers are contending, a newly freed slot is not a guarantee that a particular producer will run first. Do not infer thread service order solely from the names `putFirst`/`putLast`; those names specify where the element is placed when the operation succeeds.
 
-## 4. Chờ không tạo ra thêm năng lực xử lý
+## 4. Waiting does not create extra processing capacity
 
-Khi deque đầy, producer gọi put sẽ chậm lại theo khả năng giải phóng chỗ của consumer. Đây là một cách tạo áp lực ngược (`backpressure`) giữa bên tạo và bên xử lý công việc.
+When the deque is full, a producer calling `put` slows down to match the consumer's ability to free space. This is one way to create `backpressure` between work creation and work processing.
 
-Cơ chế này giúp giới hạn số phần tử đang xếp hàng, nhưng không tự:
+This mechanism helps bound the number of queued elements, but it does not by itself:
 
-- Làm consumer xử lý nhanh hơn.
-- Giới hạn số byte của từng công việc.
-- Giới hạn toàn bộ số công việc đang được xử lý bên ngoài hàng đợi.
-- Hoàn tất thao tác nếu không còn luồng nào có thể tạo chỗ trống.
+- Make the consumer process faster.
+- Limit the byte size of each job.
+- Limit the total number of jobs currently being processed outside the queue.
+- Complete the operation if no thread remains that can create free space.
 
-Nếu không có consumer và không có ai xóa phần tử, một put có thể chờ vô thời hạn. Thời gian chờ là một phần quan trọng của độ trễ, dù thao tác nối nút ở hai đầu có chi phí nhỏ khi đã có chỗ.
+If there is no consumer and no one removes elements, a `put` can wait indefinitely. Waiting time is a major part of latency, even though linking a node at either end has small cost once space is available.
 
-Không đặt put vào chính luồng duy nhất sẽ chạy câu lệnh lấy phần tử sau đó:
+Do not place `put` on the only thread that will execute the subsequent removal statement:
 
 ```java
-// Minh họa sai nếu jobs đã đầy và không có consumer khác:
+// Incorrect example if jobs is full and there is no other consumer:
 jobs.putLast("X");
-jobs.takeFirst(); // Không thể tới đây để tự giải phóng chỗ.
+jobs.takeFirst(); // Cannot reach here to free space for itself.
 ```
 
-Đây là đoạn minh họa lỗi thiết kế, không phải chương trình độc lập.
+This illustrates a design error, not a standalone program.
 
-## 5. Chương trình Java: giải phóng chỗ và ngắt producer
+## 5. Java program: freeing space and interrupting a producer
 
-Ví dụ có hai trường hợp giải phóng chỗ và một trường hợp ngắt. Tín hiệu `aboutToPut` cho biết producer đã tới ngay trước lời gọi put; nó không khẳng định JVM đã đưa luồng vào trạng thái chờ vật lý nào.
+The example includes two space-freeing cases and one interruption case. The `aboutToPut` signal indicates the producer has arrived right before the `put` call; it does not assert that the JVM has placed the thread into any specific physical wait state.
 
-Trong hai trường hợp đầu, trước khi consumer lấy phần tử, deque vẫn đầy và không có đường nào khác giải phóng chỗ. Do đó lời gọi put chưa thể hoàn tất bình thường.
+In the first two cases, before the consumer removes an element, the deque remains full and there is no other path to free space. Therefore, the `put` call cannot complete normally yet.
 
-Lưu tệp `BlockingPutDemo.java`:
+Save file `BlockingPutDemo.java`:
 
 ```java
 import java.util.concurrent.BlockingDeque;
@@ -177,14 +177,14 @@ public class BlockingPutDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 BlockingPutDemo.java
 java BlockingPutDemo
 ```
 
-Stdout khi các luồng hoàn thành theo phối hợp trong ví dụ:
+Stdout when threads complete under the example's coordination:
 
 ```text
 putFirst.full=[A, B]
@@ -199,89 +199,89 @@ interrupt.result=interrupted
 interrupt.after=[A]
 ```
 
-Đọc kết quả:
+Reading the output:
 
-1. Hai deque ban đầu đều đầy; X chưa thể được chèn trước khi có phần tử bị lấy ra.
-2. Trường hợp đầu lấy B ở đuôi để tạo chỗ cho X ở đầu.
-3. Trường hợp sau lấy A ở đầu để tạo chỗ cho X ở đuôi.
-4. Trong trường hợp ngắt, không consumer nào tạo chỗ; X không được chèn và A vẫn còn.
-5. `FutureTask.get` đưa lỗi từ công việc producer về luồng chính; timeout trong bài thử giúp phát hiện công việc không hoàn tất, không đặt timeout cho chính put. Xem [FutureTask](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/FutureTask.html).
+1. Both initial deques are full; `X` cannot be inserted before an element is removed.
+2. The first case removes `B` from the tail to make space for `X` at the head.
+3. The second case removes `A` from the head to make space for `X` at the tail.
+4. In the interruption case, no consumer creates space; `X` is not inserted and `A` remains.
+5. `FutureTask.get` delivers any error from the producer task back to the main thread; the timeout in the test detects a task that fails to finish rather than placing a timeout on `put` itself. See [FutureTask](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/FutureTask.html).
 
-Chương trình không dùng sleep để suy đoán thứ tự. Dòng `unfinished.before.take` xác nhận công việc chưa hoàn thành tại thời điểm kiểm tra; nó không được dùng để tuyên bố producer nhất định đã bị hệ điều hành đưa vào trạng thái chờ cụ thể.
+The program does not use `sleep` to guess ordering. The `unfinished.before.take` line confirms the task has not completed at the moment of inspection; it is not used to claim the OS placed the producer into a specific wait state.
 
-## 6. InterruptedException là một phần của hợp đồng chờ
+## 6. InterruptedException is part of the waiting contract
 
-Nếu luồng bị ngắt trong khi đang chờ để chèn, lời gọi có thể kết thúc bằng `InterruptedException`. Ứng dụng phải quyết định dừng công việc, truyền lỗi lên nơi gọi hoặc xử lý hủy phù hợp.
+If a thread is interrupted while waiting to insert, the call can terminate with `InterruptedException`. The application must decide whether to stop the work, propagate the error to the caller, or handle cancellation appropriately.
 
-Hai cách tổ chức thường gặp:
+Two common ways to structure this:
 
-- Phương thức của bạn có thể truyền `InterruptedException`: khai báo và để nơi điều phối xử lý.
-- Đang ở ranh giới tác vụ cần kết thúc: bắt lỗi, khôi phục cờ ngắt bằng `Thread.currentThread().interrupt()` rồi rời tác vụ.
+- Your method can declare `throws InterruptedException`: declare it and let the coordinator handle it.
+- You are at a task boundary that needs to exit: catch the error, restore the interrupt flag via `Thread.currentThread().interrupt()`, and leave the task.
 
-Ví dụ dùng cách thứ hai trong `interruptionCase`: producer trả trạng thái “interrupted” và không thử chèn lại.
+The example uses the second approach in `interruptionCase`: the producer returns `"interrupted"` and does not retry insertion.
 
-Không bắt lỗi rồi tiếp tục lặp put vô hạn mà bỏ qua yêu cầu ngắt. Cũng không khôi phục cờ rồi lập tức thử lại mãi mà không có chính sách, vì lời gọi chờ kế tiếp có thể lại nhận tín hiệu ngắt.
+Do not catch the exception and keep looping `put` indefinitely while ignoring the interrupt request. Likewise, do not restore the flag and immediately retry forever without a policy, because the next waiting call may immediately encounter the interrupt signal again.
 
-Nếu ngắt chạy đua với việc chỗ trống vừa xuất hiện, không viết nghiệp vụ dựa trên giả định ngắt luôn thắng. Ví dụ cố ý giữ deque đầy đến cuối nên không có cuộc đua giải phóng chỗ đó.
+If an interruption races with space just becoming available, do not write business logic assuming interruption always wins. The example intentionally keeps the deque full until the end so that race does not occur.
 
-## 7. Khi không muốn chờ vô hạn
+## 7. When you do not want to wait indefinitely
 
-Đối chiếu các lựa chọn khi chèn:
+Comparison of insertion options:
 
-| Mục tiêu khi đầy | Đầu trước | Đầu sau |
+| Goal when full | Front end | Back end |
 | --- | --- | --- |
-| Ném lỗi ngay khi không chèn được do sức chứa | `addFirst(e)` | `addLast(e)` |
-| Trả false nếu hiện không chèn được | `offerFirst(e)` | `offerLast(e)` |
-| Chờ có chỗ, không đặt thời hạn | `putFirst(e)` | `putLast(e)` |
-| Chờ tối đa một thời hạn | `offerFirst(e,t,unit)` | `offerLast(e,t,unit)` |
+| Throw immediately when insertion fails due to capacity | `addFirst(e)` | `addLast(e)` |
+| Return `false` if insertion cannot proceed right now | `offerFirst(e)` | `offerLast(e)` |
+| Wait for space, with no time limit | `putFirst(e)` | `putLast(e)` |
+| Wait up to a time limit | `offerFirst(e,t,unit)` | `offerLast(e,t,unit)` |
 
-Với offer có thời hạn, cần đọc kết quả boolean: false nghĩa là phần tử chưa được chèn do không có chỗ trong thời hạn. Việc bắt `InterruptedException` vẫn cần thiết đối với biến thể chờ có thời hạn.
+With timed `offer`, check the boolean result: `false` means the element was not inserted because space did not become available within the timeout. Catching `InterruptedException` is still necessary for the timed waiting variant.
 
-Không viết kiểu “nếu remainingCapacity lớn hơn 0 thì chèn chắc chắn không chờ”. Giữa kiểm tra và lời gọi chèn, producer khác có thể lấy mất chỗ. Dùng chính thao tác put/offer phù hợp để diễn đạt điều kiện cần có.
+Do not write "if `remainingCapacity` is greater than 0 then inserting is guaranteed not to wait." Between the check and the insert call, another producer can take the space. Use the appropriate `put`/`offer` operation itself to express the desired condition.
 
-Không tự xây một vòng lặp kiểm tra đầy liên tục khi API chờ đã đáp ứng yêu cầu. Vòng lặp đó dễ tiêu tốn CPU và làm chính sách hủy khó kiểm soát hơn.
+Do not build your own loop continuously checking fullness when the waiting API already satisfies the requirement. Such a loop wastes CPU and makes cancellation policies harder to control.
 
-## 8. Thứ tự xử lý phải theo cả đầu chèn và đầu lấy
+## 8. Processing order depends on both insertion and removal ends
 
-`putLast` kết hợp `takeFirst` tạo mô hình hàng đợi FIFO theo cách sử dụng thông thường: phần tử vào trước được lấy trước.
+`putLast` combined with `takeFirst` creates a standard FIFO queue model: elements inserted earlier are taken earlier.
 
-`putFirst` kết hợp lấy ở đầu trước có thể đưa công việc mới lên trước công việc đang chờ. Điều đó hữu ích khi nghiệp vụ cho phép ưu tiên, nhưng không còn giữ cùng thứ tự FIFO cho toàn bộ công việc.
+`putFirst` combined with taking from the front can move new work ahead of waiting work. That is useful when business logic allows prioritization, but it no longer preserves the same FIFO order across all work.
 
-Nếu liên tục đưa công việc mới vào đầu, công việc cũ có thể bị trì hoãn. Thứ tự chờ của các producer và thứ tự phần tử trong deque cũng là hai khái niệm khác nhau.
+If new work is continuously pushed to the front, older work can be delayed. The wait order among producers and the element order inside the deque are also two different concepts.
 
-Trước khi chọn phương thức, phát biểu đủ:
+Before choosing methods, state all four answers clearly:
 
 ```text
-Producer thêm ở đầu nào?
-Consumer lấy ở đầu nào?
-Khi đầy thì chờ, từ chối hay chờ có thời hạn?
-Khi muốn dừng thì ai ngắt producer hoặc kết thúc consumer?
+Which end does the producer add to?
+Which end does the consumer take from?
+When full, should it wait, reject, or wait with a timeout?
+When stopping, who interrupts the producer or terminates the consumer?
 ```
 
-## 9. Tránh làm mất khả năng giải phóng chỗ
+## 9. Avoid removing the ability to free space
 
-Một số thiết kế khiến put không thể tiến triển dù cấu trúc hoạt động đúng:
+Certain designs prevent `put` from making progress even when the structure behaves correctly:
 
-- Giữ một khóa của ứng dụng trong lúc put, trong khi consumer cần chính khóa ấy trước khi lấy phần tử.
-- Dùng một nhóm luồng cố định mà mọi luồng đều đang làm producer chờ trên deque đầy, còn tác vụ consumer vẫn xếp hàng chưa được chạy.
-- Dừng hết consumer trước nhưng vẫn để producer chèn không có thời hạn.
-- Dùng cùng luồng cho put trên deque đầy và thao tác lấy chỉ xuất hiện ở câu lệnh sau.
+- Holding an application lock during `put`, while the consumer needs that very lock before taking an element.
+- Using a fixed thread pool where every thread is acting as a producer waiting on a full deque, while consumer tasks are still queued waiting to run.
+- Stopping all consumers first while leaving producers inserting indefinitely.
+- Using the same thread for `put` on a full deque when the removal operation only appears on a later statement.
 
-Cần tổ chức tài nguyên và thứ tự dừng để vẫn có người giải phóng chỗ, hoặc có đường hủy/thời hạn phù hợp.
+You must organize resources and shutdown order so someone can still free space, or provide an appropriate cancellation/timeout path.
 
-Theo [BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html), giao diện không tự cung cấp thao tác close/shutdown để báo không còn công việc. Nếu thiết kế dùng dấu kết thúc, phải giữ đúng thứ tự và số consumer; nếu dùng ngắt, phải để các tác vụ tôn trọng tín hiệu đó.
+According to [BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html), the interface does not provide a built-in close/shutdown operation to signal that no more work remains. If your design uses a termination marker, you must maintain proper ordering and consumer counts; if it uses interruption, tasks must respect that signal.
 
-Deque cũng không nhận null. Không dùng null làm phần tử đánh dấu kết thúc; hãy chọn đối tượng biểu diễn rõ ràng hoặc một cơ chế điều phối riêng.
+The deque also rejects `null`. Do not use `null` as a termination marker; choose an explicit representative object or a separate coordination mechanism.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-1. Deque sức chứa 2 có `[A,B]`; `putFirst(X)` có được vượt sức chứa vì X được đưa lên đầu không?
-2. Consumer lấy ở đuôi có tạo chỗ cho producer đang muốn putFirst không?
-3. Muốn chờ tối đa 200 ms ở đầu sau thì dùng putLast hay phương thức nào?
-4. Vì sao kiểm tra remainingCapacity rồi put không phải một thao tác nguyên tử?
-5. Nếu chỉ có một luồng và deque đầy, vì sao “put rồi take” có thể không tới được take?
-6. Sau khi bắt InterruptedException để hủy tác vụ, vì sao không nên im lặng chèn lại vô hạn?
+1. A deque of capacity 2 holds `[A,B]`; can `putFirst(X)` exceed capacity because `X` is placed at the front?
+2. Does a consumer taking from the tail free space for a producer trying to call `putFirst`?
+3. To wait at most 200 ms at the back end, should you use `putLast` or which method?
+4. Why is checking `remainingCapacity` and then calling `put` not an atomic operation?
+5. If there is only one thread and the deque is full, why can "put then take" fail to reach `take`?
+6. After catching `InterruptedException` to cancel a task, why should you not silently retry inserting forever?
 
-Định hướng: (1) không; (2) có, sức chứa là chung; (3) `offerLast(e,200,TimeUnit.MILLISECONDS)` và kiểm tra kết quả; (4) có thể bị luồng khác chen vào; (5) put đang chờ chính chỗ mà take chưa thể giải phóng; (6) làm mất chính sách hủy của nơi điều phối.
+Guidance: (1) no; (2) yes, capacity is shared; (3) `offerLast(e,200,TimeUnit.MILLISECONDS)` and check the result; (4) another thread can interleave; (5) `put` waits for the very space that `take` has not yet been able to free; (6) it defeats the coordinator's cancellation policy.
 
-Hiểu putFirst/putLast là hiểu cả vị trí phần tử và điều kiện tiến triển của luồng chèn. Chọn đúng sức chứa, đầu thao tác và cách hủy giúp hàng đợi tạo áp lực ngược theo đúng thiết kế.
+Understanding `putFirst`/`putLast` means understanding both element placement and the progress conditions of the inserting thread. Choosing the right capacity, operation ends, and cancellation path lets the queue apply backpressure as designed.

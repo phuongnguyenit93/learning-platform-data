@@ -1,8 +1,8 @@
-# Phạm vi biến mẫu phụ thuộc kết quả của điều kiện (`instanceof` pattern matching)
+# Pattern Variable Scope Depends on the Result of the Condition (`instanceof` Pattern Matching)
 
-## 1. Khái niệm: biến mẫu chỉ tồn tại ở luồng đã khớp
+## 1. Concept: A Pattern Variable Only Exists on the Matched Path
 
-Trong Java hiện đại, `instanceof` có thể đồng thời **kiểm tra kiểu** và **khai báo một biến mẫu** (*pattern variable*), tránh viết ép kiểu lặp lại:
+In modern Java, `instanceof` can simultaneously **check a type** and **declare a pattern variable**, avoiding repetitive casts:
 
 ```java
 Object value = "Java";
@@ -11,48 +11,48 @@ if (value instanceof String text) {
 }
 ```
 
-Đây là đoạn đặt trong một phương thức, không phải chương trình độc lập. Biểu thức `value instanceof String text` có hai vai trò:
+This snippet is placed inside a method, not a standalone program. The expression `value instanceof String text` has two roles:
 
-1. Xác định `value` có tương thích với mẫu `String` hay không.
-2. Khi khớp, liên kết giá trị với biến `text` có kiểu tĩnh `String`.
+1. Determine whether `value` is compatible with the `String` pattern.
+2. When matched, bind the value to the variable `text` with static type `String`.
 
-Điểm quan trọng nhất: **biến `text` không có phạm vi đơn giản là “từ vị trí khai báo đến hết khối”**. Phạm vi của nó được Java xác định bằng **flow scoping**: tại điểm sử dụng, trình biên dịch phải biết rằng mẫu đã khớp trên mọi đường thực thi dẫn tới điểm đó. Tính khả dụng của biến vì vậy **phụ thuộc vào kết quả đúng/sai của điều kiện và đường đi của chương trình**.
+The most important point: **the variable `text` does not simply have a scope "from its declaration to the end of the block"**. Its scope is determined by Java using **flow scoping**: at the point of use, the compiler must know that the pattern has matched on every execution path leading to that point. Variable availability therefore **depends on the true/false outcome of the condition and the program's control flow**.
 
-Trong chương trình có `if`, `&&`, `||`, `!`, nhánh `else` hoặc `return` sớm, khác biệt này đặc biệt quan trọng.
+In programs with `if`, `&&`, `||`, `!`, `else` branches, or early `return`, this distinction is especially important.
 
-**Phiên bản:** Pattern matching cho `instanceof` được giới thiệu thử nghiệm ở Java 14 và chính thức từ **Java 16** (JEP 394). Bài này dùng cú pháp chuẩn tương thích JDK **17+**, không dùng preview/legacy. Không nhầm phạm vi của pattern `instanceof` với cú pháp pattern trong `switch` ở các phiên bản mới hơn; trọng tâm ở đây là **kết quả điều kiện**.
+**Version:** Pattern matching for `instanceof` was introduced as a preview in Java 14 and finalized in **Java 16** (JEP 394). This lesson uses standard syntax compatible with JDK **17+**, without preview or legacy features. Do not confuse the scope of `instanceof` patterns with pattern syntax in `switch` in newer versions; the focus here is **condition outcomes**.
 
-## 2. Quy tắc cốt lõi: “definitely matched”
+## 2. Core Rule: "Definitely Matched"
 
-Java phân tích xem biến mẫu có được xác định chắc chắn là đã khớp (*definitely matched*) khi một biểu thức Boolean có kết quả **`true`** hoặc **`false`**. Nếu đang ở đường chạy mà một mẫu chưa chắc khớp, mã không được tham chiếu tới biến mẫu đó.
+Java analyzes whether a pattern variable is guaranteed to have matched (*definitely matched*) when a Boolean expression evaluates to **`true`** or **`false`**. If an execution path has not definitely matched a pattern, code cannot reference that pattern variable.
 
-Xét điều kiện cơ bản:
+Consider a basic condition:
 
 ```java
 Object obj = "hello";
 
 if (obj instanceof String s) {
-    System.out.println(s.toUpperCase()); // Hợp lệ
+    System.out.println(s.toUpperCase()); // Valid
 } else {
-    // Không được dùng s ở đây.
+    // Cannot use s here.
 }
 
-// Không được mặc định dùng s ở đây.
+// Cannot assume s is usable here.
 ```
 
-Đây là đoạn minh họa đặt trong phương thức. Nếu điều kiện **đúng**, `obj` là `String` nên `s` tồn tại trong nhánh `then`. Nếu điều kiện **sai**, Java không có bằng chứng để xem `s` là một `String` đã khớp. Sau toàn bộ `if`, cả đường đúng lẫn đường sai có thể đến đó, nên `s` không mặc nhiên khả dụng.
+This is an illustrative snippet placed inside a method. If the condition is **true**, `obj` is a `String`, so `s` exists in the `then` branch. If the condition is **false**, Java has no proof to treat `s` as a matched `String`. After the entire `if`, both the true path and the false path can reach that point, so `s` is not implicitly available.
 
-Có thể hiểu khái quát:
+In general terms:
 
-- `obj instanceof String s` **đúng** ⇒ `s` đã khớp và dùng được tại những vị trí thuộc luồng đó.
-- `obj instanceof String s` **sai** ⇒ `s` chưa được liên kết với một giá trị khớp.
-- Một điểm nối nhiều đường chạy chỉ dùng được `s` khi **mọi đường có thể tới đó** đều bảo đảm mẫu đã khớp.
+- `obj instanceof String s` is **true** ⇒ `s` is matched and usable at locations along that flow.
+- `obj instanceof String s` is **false** ⇒ `s` is not bound to a matched value.
+- A point where multiple paths join can only use `s` if **every path that can reach it** guarantees the pattern has matched.
 
-**Phạm vi không phải là kiểm tra ở runtime rồi “hy vọng biến tồn tại”.** Đây là quy tắc kiểm tra tại **thời điểm biên dịch**. Mã vi phạm sẽ không biên dịch, kể cả khi lập trình viên biết dữ liệu thử nghiệm luôn là chuỗi.
+**Scope is not a runtime check where you "hope the variable exists."** It is a rule checked at **compile time**. Violating code will not compile, even if the developer knows test data is always a string.
 
-## 3. Toán tử `&&`: vế phải chỉ chạy khi vế trái đúng
+## 3. The `&&` Operator: The Right-Hand Side Runs Only When the Left-Hand Side Is True
 
-`&&` đánh giá ngắn mạch (*short-circuit*): vế phải chỉ được đánh giá nếu vế trái trả `true`. Vì vậy, sau khi `instanceof` khớp ở vế trái, biến mẫu có thể được dùng ở vế phải:
+`&&` uses *short-circuit* evaluation: the right-hand side is evaluated only if the left-hand side returns `true`. Therefore, after `instanceof` matches on the left-hand side, the pattern variable can be used on the right-hand side:
 
 ```java
 Object input = "Java";
@@ -62,62 +62,62 @@ if (input instanceof String s && s.length() >= 4) {
 }
 ```
 
-Giải thích theo luồng:
+Flow explanation:
 
-1. `input instanceof String s` trả `true` ⇒ Java biết `s` là `String` và có thể đánh giá `s.length()`.
-2. Nếu điều kiện trái trả `false`, toàn bộ `&&` trả `false`, **không đánh giá vế phải**. Do đó không hề gọi phương thức trên một `s` chưa khớp.
-3. Nếu toàn bộ điều kiện `&&` là `true`, `s` có thể được dùng trong nhánh `then`.
+1. `input instanceof String s` returns `true` ⇒ Java knows `s` is a `String` and can evaluate `s.length()`.
+2. If the left condition returns `false`, the entire `&&` returns `false`, **without evaluating the right-hand side**. Thus no method is ever called on an unmatched `s`.
+3. If the entire `&&` condition is `true`, `s` can be used inside the `then` branch.
 
-Có thể nối thêm nhiều điều kiện, miễn các điều kiện sau chỉ được kiểm tra khi mẫu đã khớp:
+Multiple conditions can be chained, as long as subsequent conditions are evaluated only when the pattern has matched:
 
 ```java
 if (input instanceof String s
         && !s.isBlank()
         && s.startsWith("J")) {
-    System.out.println(s); // Chỉ vào đây khi tất cả điều kiện đúng.
+    System.out.println(s); // Only enters here when all conditions are true.
 }
 ```
 
-**Không nhầm:** `s` không được tự động đưa vào scope của nhánh `else` của điều kiện `&&` trên. Toàn biểu thức có thể sai vì `input` không phải `String`, hoặc vì chuỗi không đạt điều kiện phụ. Trong hai đường chạy này, chỉ một đường có `s` đã khớp, nên ở nhánh `else` không thể khẳng định điều đó.
+**Do not confuse:** `s` is not automatically brought into scope in the `else` branch of the `&&` condition above. The whole expression can be false because `input` is not a `String`, or because the string fails a secondary condition. Between these two paths, only one has `s` matched, so in the `else` branch that cannot be guaranteed.
 
-## 4. Toán tử `||`: vì sao dùng trực tiếp biến mẫu thường sai?
+## 4. The `||` Operator: Why Using a Pattern Variable Directly Is Usually Wrong
 
-`||` cũng ngắn mạch, nhưng vế phải chỉ chạy khi vế trái **sai**. Nếu vế trái là `obj instanceof String s`, khi vế phải được đánh giá thì `s` **chưa** khớp. Vì vậy mã sau **cố ý sai**:
+`||` also short-circuits, but its right-hand side runs only when the left-hand side is **false**. If the left-hand side is `obj instanceof String s`, when the right-hand side is evaluated, `s` has **not** matched yet. Therefore, the following code is **intentionally invalid**:
 
 ```java
 Object value = "Java";
 boolean fallback = false;
 
-// Sai: khi phải tính vế sau ||, mẫu String chưa khớp.
+// Invalid: when evaluating the RHS of ||, the String pattern has not matched.
 if (value instanceof String s || s.isEmpty()) {
     System.out.println("OK");
 }
 ```
 
-Lỗi nằm ở `s.isEmpty()`: vế phải của `||` không có bảo đảm `s` tồn tại.
+The error is at `s.isEmpty()`: the right-hand side of `||` has no guarantee that `s` exists.
 
-Ngay cả khi không dùng `s` trong vế phải, nhánh `then` của một biểu thức `||` cũng **không bảo đảm mẫu đã khớp**:
+Even if `s` is not used on the right-hand side, the `then` branch of an `||` expression still **does not guarantee the pattern matched**:
 
 ```java
 Object value = 123;
 boolean fallback = true;
 
-// Câu if sau tự nó hợp lệ.
+// The if statement itself is valid.
 if (value instanceof String s || fallback) {
-    // System.out.println(s.length()); // Sai: s không chắc đã khớp.
-    System.out.println("Điều kiện chung đúng");
+    // System.out.println(s.length()); // Invalid: s is not guaranteed to be matched.
+    System.out.println("Overall condition is true");
 }
 ```
 
-Ở đây `value` không phải `String`, nhưng `fallback` là `true`, nên khối `if` vẫn chạy. Do đó không thể sử dụng `s` trong khối ấy.
+Here `value` is not a `String`, but `fallback` is `true`, so the `if` block still runs. Therefore, `s` cannot be used inside that block.
 
-**Quy tắc thực hành:** nếu cần dùng biến mẫu để lọc thêm điều kiện, phần lớn trường hợp dùng `instanceof ... && predicate` thay vì `instanceof ... || predicate`. Với `||`, hãy xem kỹ điều kiện phủ định ở mục tiếp theo.
+**Practical rule:** if you need to use the pattern variable to check additional conditions, in most cases use `instanceof ... && predicate` instead of `instanceof ... || predicate`. For `||`, examine negated conditions carefully in the next section.
 
-## 5. Phủ định `!` đảo đường đúng/sai mà biến được bảo đảm
+## 5. Negation `!` Reverses the True/False Path Where the Variable Is Guaranteed
 
-Toán tử `!` đổi kết quả Boolean. Nếu `obj instanceof String s` khớp khi **đúng**, thì `!(obj instanceof String s)` là **sai** chính khi `s` đã khớp.
+The `!` operator flips a Boolean result. If `obj instanceof String s` matches when **true**, then `!(obj instanceof String s)` is **false** precisely when `s` has matched.
 
-Xét một guard clause:
+Consider a guard clause:
 
 ```java
 static String upperIfString(Object obj) {
@@ -128,38 +128,38 @@ static String upperIfString(Object obj) {
 }
 ```
 
-Đây là **phương thức đầy đủ**, có thể đặt trong lớp Java. Nếu điều kiện phủ định **đúng**, phương thức kết thúc ngay với `return`. Vì thế mọi đường chạy còn có thể đến dòng `return s.toUpperCase();` đều đã đi qua trường hợp `obj instanceof String s` khớp. Trình biên dịch cho phép sử dụng `s` **sau `if`**.
+This is a **complete method** that can be placed inside a Java class. If the negated condition is **true**, the method terminates immediately with `return`. Thus every execution path that can still reach `return s.toUpperCase();` has passed the case where `obj instanceof String s` matched. The compiler allows using `s` **after `if`**.
 
-Nhưng điều này **không** có nghĩa mọi trường hợp `if (!(obj instanceof String s))` đều tạo scope sau `if`. Ví dụ, nếu nhánh `then` có thể tiếp tục bình thường thay vì `return`/`throw`, sau `if` vẫn có đường chạy không khớp mẫu và `s` không chắc khả dụng.
+However, this does **not** mean every `if (!(obj instanceof String s))` creates scope after the `if`. For example, if the `then` branch can continue normally instead of `return`/`throw`, there is still an unmatched path after the `if` and `s` is not guaranteed to be available.
 
-Ví dụ nhánh sai dừng bằng ngoại lệ:
+Example where the false-match branch stops with an exception:
 
 ```java
 static int lengthRequired(Object value) {
     if (!(value instanceof String s)) {
         throw new IllegalArgumentException("Expected a String");
     }
-    return s.length(); // Hợp lệ.
+    return s.length(); // Valid.
 }
 ```
 
-`return` hoặc `throw` là hai ví dụ của **abrupt completion**: đường không khớp không đi tiếp tới điểm sử dụng biến.
+`return` or `throw` are two examples of **abrupt completion**: the unmatched path does not continue to the point where the variable is used.
 
-### Khi nhánh `else` là đường đã khớp
+### When the `else` branch is the matched path
 
 ```java
 if (!(obj instanceof String s)) {
-    System.out.println("Không phải String");
+    System.out.println("Not a String");
 } else {
-    System.out.println(s.length()); // Hợp lệ.
+    System.out.println(s.length()); // Valid.
 }
 ```
 
-Ở nhánh `else`, điều kiện `!(obj instanceof String s)` đã là `false`; tương đương `obj instanceof String s` là `true`. Phạm vi của `s` gắn với **đường kết quả sai của biểu thức phủ định**, chứ không gắn cứng với vị trí của chữ `if`.
+In the `else` branch, the condition `!(obj instanceof String s)` is `false`; equivalently, `obj instanceof String s` is `true`. The scope of `s` is tied to the **false-result path of the negated expression**, not rigidly tied to the position of the `if` keyword.
 
-## 6. Kết hợp `!` và `||`: guard có nhiều điều kiện
+## 6. Combining `!` and `||`: Multi-Condition Guards
 
-Một mẫu thường gặp là kiểm tra "không phải chuỗi, **hoặc** chuỗi chỉ có khoảng trắng" rồi trả về sớm:
+A common pattern is checking "not a string, **or** the string contains only whitespace" and returning early:
 
 ```java
 static int nonBlankLength(Object input) {
@@ -170,45 +170,45 @@ static int nonBlankLength(Object input) {
 }
 ```
 
-Phương thức Java này **hợp lệ trên JDK 17+**. Diễn giải:
+This Java method is **valid on JDK 17+**. Explanation:
 
-- Nếu `input` **không** phải `String`: `!(input instanceof String text)` là `true`; `||` dừng sớm, không gọi `text.isBlank()`. Nhánh `if` trả `0`.
-- Nếu `input` là `String`: biểu thức phủ định là `false`; lúc này biến `text` chắc chắn đã khớp nên **vế phải của `||` được phép gọi `text.isBlank()`**.
-- Nếu chuỗi blank: điều kiện `||` là `true`, trả `0`.
-- Nếu chuỗi không blank: toàn bộ `||` là `false`, nghĩa là đối tượng đã khớp `String` và không blank. Sau nhánh `if` kết thúc bằng `return`, `text` vẫn khả dụng để lấy `length()`.
+- If `input` is **not** a `String`: `!(input instanceof String text)` is `true`; `||` stops early without calling `text.isBlank()`. The `if` branch returns `0`.
+- If `input` is a `String`: the negated expression is `false`; at this point `text` is definitely matched, so **the right-hand side of `||` is allowed to call `text.isBlank()`**.
+- If the string is blank: the `||` condition is `true`, returning `0`.
+- If the string is non-blank: the entire `||` is `false`, meaning the object matched `String` and is not blank. Since the `if` branch ends with `return`, `text` remains available afterward to get `length()`.
 
-Bảng diễn biến:
+Execution trace table:
 
-| `input` | `!(input instanceof String text)` | Vế phải `text.isBlank()` có chạy? | Trả về |
+| `input` | `!(input instanceof String text)` | Does RHS `text.isBlank()` run? | Return |
 | --- | --- | --- | --- |
-| `123` | `true` | Không | `0` |
-| `"   "` | `false` | Có, trả `true` | `0` |
-| `"Java"` | `false` | Có, trả `false` | `4` |
-| `null` | `true` | Không | `0` |
+| `123` | `true` | No | `0` |
+| `"   "` | `false` | Yes, returns `true` | `0` |
+| `"Java"` | `false` | Yes, returns `false` | `4` |
+| `null` | `true` | No | `0` |
 
-Với `null`, phép `instanceof String text` trả `false`; `instanceof` ở đây không tự ném `NullPointerException`. Tuy nhiên, khi đã có một biến `text` hợp lệ, phương thức như `isBlank()` chỉ được gọi trong luồng bảo đảm khớp.
+With `null`, `instanceof String text` returns `false`; `instanceof` here does not throw `NullPointerException`. However, once a valid `text` variable exists, a method such as `isBlank()` is only called on a flow guaranteed to match.
 
-Đối chiếu hai dạng:
+Comparing the two forms:
 
 ```java
-// Hợp lệ: RHS của || chỉ chạy khi !(...) là false => mẫu khớp.
+// Valid: RHS of || only runs when !(...) is false => pattern matched.
 if (!(input instanceof String s) || s.isBlank()) {
     return;
 }
 
-// Sai: RHS của || chỉ chạy khi instanceof là false => không có s.
+// Invalid: RHS of || only runs when instanceof is false => no s.
 if (input instanceof String s || s.isBlank()) {
     return;
 }
 ```
 
-Đây là các đoạn để đối chiếu **trong một phương thức `void`** và không nên đặt hai dòng khai báo `s` vào cùng một scope như chương trình thực tế; dòng thứ hai được nêu rõ **cố ý sai** để chỉ ra lỗi biên dịch.
+These are snippets for comparison **inside a `void` method** and should not have two declarations of `s` placed in the same scope as a real program; the second one is explicitly marked **intentionally invalid** to show a compile error.
 
-## 7. `if`/`else` và các điểm nối luồng
+## 7. `if`/`else` and Flow Join Points
 
-Cùng một `instanceof` có thể khiến biến mẫu khả dụng ở những nơi khác nhau tùy hình dạng câu lệnh:
+The same `instanceof` can make a pattern variable available in different places depending on statement structure:
 
-**Dạng A — dùng trong nhánh đúng:**
+**Form A — used in the true branch:**
 
 ```java
 static String describeA(Object value) {
@@ -219,9 +219,9 @@ static String describeA(Object value) {
 }
 ```
 
-`s` chỉ được dùng ở nhánh đã khớp. Sau `if`, ta không cần biến đó.
+`s` is only used in the matched branch. After `if`, that variable is not needed.
 
-**Dạng B — bảo vệ nhánh sai rồi tiếp tục:**
+**Form B — guard the unmatched branch and continue:**
 
 ```java
 static String describeB(Object value) {
@@ -232,14 +232,14 @@ static String describeB(Object value) {
 }
 ```
 
-Ở đây `s` dùng được ở phần sau do đường không khớp đã `return`.
+Here `s` is usable afterward because the unmatched path already executed `return`.
 
-**Dạng C — nếu không khớp, nhánh `else` kết thúc:**
+**Form C — if not matched, the `else` branch terminates:**
 
 ```java
 static String describeC(Object value) {
     if (value instanceof String s) {
-        // Không cần làm gì; mẫu đã khớp.
+        // Nothing to do; pattern matched.
     } else {
         return "Other";
     }
@@ -247,25 +247,25 @@ static String describeC(Object value) {
 }
 ```
 
-Dạng C cũng **hợp lệ** vì từ điểm nối sau `if` chỉ còn đường điều kiện đúng đi tiếp. Sự khác nhau nằm ở **khả năng hoàn tất bình thường** của các nhánh, không phải chỉ ở việc có hay không có chữ `else`.
+Form C is also **valid** because from the join point after `if`, only the true-condition path continues. The difference lies in the **ability of branches to complete normally**, not merely whether the `else` keyword is present.
 
-**Dạng sai — nhánh không khớp vẫn đi tiếp:**
+**Invalid form — the unmatched branch continues:**
 
 ```java
 static String invalid(Object value) {
     if (value instanceof String s) {
         System.out.println(s);
     }
-    // return s; // Sai: có đường đi không khớp vẫn tới đây.
+    // return s; // Invalid: an unmatched path still reaches here.
     return "done";
 }
 ```
 
-Ở đoạn này, phương thức minh họa **biên dịch được vì dòng sai đã được comment**. Nếu bỏ comment ở `return s;`, Java sẽ báo lỗi phạm vi biến mẫu.
+In this snippet, the illustrative method **compiles because the invalid line is commented out**. If you uncomment `return s;`, Java reports a pattern variable scope error.
 
-## 8. Biểu thức ba ngôi cũng phụ thuộc kết quả Boolean
+## 8. Ternary Expressions Also Depend on Boolean Outcomes
 
-Biến mẫu có thể được sử dụng ở nhánh tương ứng của toán tử điều kiện `?:`:
+A pattern variable can be used in the corresponding branch of the conditional operator `?:`:
 
 ```java
 static int safeLength(Object value) {
@@ -273,18 +273,18 @@ static int safeLength(Object value) {
 }
 ```
 
-Đây là phương thức hợp lệ: vế sau dấu `?` chỉ chạy khi `instanceof` **đúng**, nên có thể gọi `s.length()`. Vế sau `:` chạy khi mẫu **không khớp**, do đó không thể dùng `s` ở đó.
+This is a valid method: the branch after `?` runs only when `instanceof` is **true**, so `s.length()` can be called. The branch after `:` runs when the pattern **does not match**, so `s` cannot be used there.
 
 ```java
-// Cố ý sai: nhánh sau : không bảo đảm String đã khớp.
+// Intentionally invalid: the branch after : does not guarantee String matched.
 // return value instanceof String s ? 0 : s.length();
 ```
 
-Không nên áp dụng quy tắc "cứ ở sau ký tự `instanceof` trong cùng dòng thì dùng được" — vị trí chính xác là **nhánh của biểu thức mà đường đi đã chứng minh mẫu khớp**.
+Do not apply a rule like "anything after the `instanceof` token on the same line can use it" — the exact location is **the branch of the expression where control flow has proven the pattern matched**.
 
-## 9. Chương trình Java 17+ hoàn chỉnh và kết quả thực thi
+## 9. Complete Java 17+ Program and Execution Output
 
-Lưu đoạn sau vào **`Main.java`**. Chương trình chứa cả kiểm tra nhiều điều kiện với `&&`, guard phủ định, `||` với điều kiện phủ định, toán tử `?:` và hai nhánh `if/else`.
+Save the following code to **`Main.java`**. The program includes multi-condition checks with `&&`, negated guards, `||` with a negated condition, the `?:` operator, and two `if/else` branches.
 
 ```java
 import java.util.Locale;
@@ -345,14 +345,14 @@ public class Main {
 }
 ```
 
-Biên dịch bằng cú pháp Java 17, không cần bật preview:
+Compile using Java 17 syntax, without enabling preview:
 
 ```bash
 javac --release 17 -encoding UTF-8 Main.java
 java Main
 ```
 
-**Stdout thực tế đã được kiểm tra:**
+**Verified actual stdout:**
 
 ```text
 string(4):Java
@@ -371,64 +371,64 @@ text:A
 not-text
 ```
 
-Giải thích các nhóm kết quả:
+Explanation of result groups:
 
-- `classify("Java")`: khớp `String`, `!text.isBlank()` đúng, trả `string(4):Java`.
-- `classify("")`: khớp mẫu, nhưng điều kiện phụ với `&&` sai, kết quả `other`. Biến mẫu vẫn hợp lệ khi đánh giá `isBlank()`, nhưng nhánh nhận kết quả đúng không được chạy.
-- `classify(5)`: không khớp `String`, sau đó khớp `Integer`, nên `positive int:5`.
-- `classify(-1)` và `classify(null)`: không thỏa những điều kiện ghép, đều cho `other`. Với `null`, không có mẫu `String` hay `Integer` nào khớp.
-- `afterGuard("java")`: biểu thức phủ định sai nên `text` khả dụng sau guard và được in hoa thành `JAVA`; `afterGuard(20)` trả `not text` sớm.
-- `nonBlankLength("  ok  ")`: trả `6`, vì phương thức lấy độ dài của **chuỗi gốc**, không tự gọi `strip()`. Chuỗi một khoảng trắng và số nguyên đều trả `0`.
-- `ternaryLength("hi")` là `2`; `ternaryLength(10)` là `-1`.
-- `branch("A")` thuộc nhánh đã khớp, trả `text:A`; `branch(3)` thuộc `else`, trả `not-text`.
+- `classify("Java")`: matches `String`, `!text.isBlank()` is true, returns `string(4):Java`.
+- `classify("")`: matches the pattern, but the secondary condition with `&&` is false, resulting in `other`. The pattern variable is still valid when evaluating `isBlank()`, though the matched body does not run.
+- `classify(5)`: fails `String`, then matches `Integer`, producing `positive int:5`.
+- `classify(-1)` and `classify(null)`: do not satisfy the compound conditions, both yielding `other`. With `null`, neither `String` nor `Integer` matches.
+- `afterGuard("java")`: the negated expression is false so `text` is available after the guard and uppercased to `JAVA`; `afterGuard(20)` returns `not text` early.
+- `nonBlankLength("  ok  ")`: returns `6`, because the method takes the length of the **original string**, without calling `strip()`. The single-space string and integer both return `0`.
+- `ternaryLength("hi")` is `2`; `ternaryLength(10)` is `-1`.
+- `branch("A")` enters the matched branch, returning `text:A`; `branch(3)` enters `else`, returning `not-text`.
 
-Các ví dụ trên không dùng ép kiểu `(String) input` vì pattern variable đã cung cấp tham chiếu có kiểu phù hợp **trong đường chạy được chứng minh là đã khớp**.
+The examples above do not use a `(String) input` cast because the pattern variable provides a properly typed reference **along the path proven to have matched**.
 
-## 10. Các lỗi biên dịch thường gặp
+## 10. Common Compile Errors
 
-| Tình huống | Trạng thái | Nguyên nhân |
+| Case | Status | Reason |
 | --- | --- | --- |
-| `if (o instanceof String s) { s.length(); }` | Hợp lệ | Nhánh điều kiện đúng bảo đảm `s` khớp |
-| `if (o instanceof String s && s.length() > 3)` | Hợp lệ | Vế phải `&&` chỉ chạy khi mẫu khớp |
-| `if (o instanceof String s || s.isEmpty())` | Sai | Vế phải `||` chỉ chạy khi mẫu không khớp |
-| `if (o instanceof String s || fallback) { dùng s; }` | Sai khi dùng `s` | Điều kiện chung đúng có thể do `fallback` |
-| `if (!(o instanceof String s)) return; dùng s;` | Hợp lệ trong ngữ cảnh thích hợp | Đường không khớp đã kết thúc |
-| `if (!(o instanceof String s) || s.isBlank()) return; dùng s;` | Hợp lệ trong ngữ cảnh thích hợp | Khi tới phần sau, mẫu đã khớp và không blank |
-| `if (o instanceof String s) {...} else { dùng s; }` | Sai khi dùng `s` trong `else` | Nhánh sai không bảo đảm khớp |
-| `o instanceof String s ? s.length() : 0` | Hợp lệ | Nhánh `?` chạy khi khớp |
-| `o instanceof String s ? 0 : s.length()` | Sai | Nhánh `:` chạy khi không khớp |
+| `if (o instanceof String s) { s.length(); }` | Valid | The true branch guarantees `s` matched |
+| `if (o instanceof String s && s.length() > 3)` | Valid | The RHS of `&&` runs only when the pattern matches |
+| `if (o instanceof String s || s.isEmpty())` | Invalid | The RHS of `||` runs only when the pattern does not match |
+| `if (o instanceof String s || fallback) { use s; }` | Invalid when using `s` | The overall condition may be true because of `fallback` |
+| `if (!(o instanceof String s)) return; use s;` | Valid in appropriate context | The unmatched path has terminated |
+| `if (!(o instanceof String s) || s.isBlank()) return; use s;` | Valid in appropriate context | Reaching what follows means the pattern matched and is not blank |
+| `if (o instanceof String s) {...} else { use s; }` | Invalid when using `s` in `else` | The false branch does not guarantee a match |
+| `o instanceof String s ? s.length() : 0` | Valid | The `?` branch runs when matched |
+| `o instanceof String s ? 0 : s.length()` | Invalid | The `:` branch runs when unmatched |
 
-Các dòng trích dẫn trong bảng là **mẫu cú pháp rút gọn**, không phải những chương trình độc lập; các ký hiệu `o`, `fallback` và `dùng s` chỉ diễn đạt ngữ cảnh.
+The snippets quoted in the table are **abbreviated syntax patterns**, not standalone programs; symbols like `o`, `fallback`, and `use s` only express context.
 
-### Tên biến bị trùng trong vùng scope
+### Duplicate Variable Names in Scope
 
-Vì biến mẫu là biến cục bộ có quy tắc phạm vi, cũng phải tránh khai báo một biến khác cùng tên trong phạm vi chồng lấn:
+Because a pattern variable is a local variable with scoping rules, you must also avoid declaring another variable with the same name in an overlapping scope:
 
 ```java
 Object value = "Java";
 if (value instanceof String s) {
-    // String s = "Khác"; // Sai: cùng tên biến trong phạm vi đã có s.
+    // String s = "Other"; // Invalid: same variable name in scope where s already exists.
     System.out.println(s);
 }
 ```
 
-Tên `s` có thể được dùng lại ở những vùng không chồng lấn nếu quy tắc đặt tên Java cho phép, nhưng tránh lạm dụng vì làm code khó đọc.
+The name `s` can be reused in non-overlapping regions if Java naming rules permit, though overusing it hurts readability.
 
-### Kiểu kiểm tra và phạm vi là hai việc khác nhau
+### Type Checking and Scope Are Two Different Things
 
-Điều kiện `o instanceof String s` không chỉ kiểm tra cú pháp: mã sau `&&` dùng API của `String`, còn mã sau nhánh không khớp không có biến ấy. Đó là lý do pattern matching giúp loại bỏ ép kiểu lặp lại **mà vẫn giữ an toàn kiểu tĩnh**, thay vì biến `s` thành kiểu động.
+The condition `o instanceof String s` is not merely a syntax check: code after `&&` uses `String` APIs, while code after an unmatched branch does not have that variable. That is why pattern matching eliminates repetitive casts **while preserving static type safety**, instead of turning `s` into a dynamic type.
 
-## 11. Cách viết dễ đọc, hạn chế lỗi scope
+## 11. Writing Readable Code and Avoiding Scope Errors
 
-**Ưu tiên điều kiện dương với `&&`** khi cần xác minh kiểu rồi kiểm tra thêm đặc điểm của dữ liệu:
+**Prefer positive conditions with `&&`** when you need to verify a type and then check further properties of the data:
 
 ```java
 if (value instanceof String s && s.length() >= 3) {
-    System.out.println("Độ dài: " + s.length());
+    System.out.println("Length: " + s.length());
 }
 ```
 
-**Ưu tiên guard phủ định + `return`/`throw`** nếu phần còn lại của phương thức chỉ có ý nghĩa với kiểu đó:
+**Prefer negated guards + `return`/`throw`** if the rest of the method only makes sense for that type:
 
 ```java
 static String requiredString(Object value) {
@@ -439,7 +439,7 @@ static String requiredString(Object value) {
 }
 ```
 
-**Đặt điều kiện phủ định bên trái `||`** nếu muốn kết thúc sớm khi kiểu sai hoặc dữ liệu không hợp lệ:
+**Place the negated condition on the left of `||`** if you want to exit early when the type is wrong or data is invalid:
 
 ```java
 static boolean validNonBlankText(Object value) {
@@ -450,7 +450,7 @@ static boolean validNonBlankText(Object value) {
 }
 ```
 
-Có thể viết ngắn hơn trong những trường hợp đơn giản:
+This can be written more concisely in simple cases:
 
 ```java
 static boolean validNonBlankText(Object value) {
@@ -458,34 +458,34 @@ static boolean validNonBlankText(Object value) {
 }
 ```
 
-Đây là hai phương án **thay thế nhau** cho cùng chữ ký phương thức, không đặt chung trong một lớp. Cả hai đều trả đúng khi giá trị là `String` không blank và đúng quy tắc ngắn mạch.
+These are two **alternative approaches** for the same method signature, not to be placed together in one class. Both return true when the value is a non-blank `String` and obey short-circuit rules.
 
-Khi điều kiện quá dài hoặc có nhiều đường rẽ, ưu tiên **tách phương thức nhỏ, dùng guard clause rõ ràng**. Đừng cố biến mọi điều kiện thành một biểu thức Boolean rối chỉ để giữ biến mẫu trong scope.
+When conditions become too long or have many branches, prefer **extracting small methods and using clear guard clauses**. Do not try to cram every check into a tangled Boolean expression just to keep a pattern variable in scope.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Self-Check Questions
 
-Xét bốn câu hỏi dưới đây, với `obj` là `Object` và `s` là biến mẫu:
+Consider the four questions below, where `obj` is an `Object` and `s` is a pattern variable:
 
-**Câu 1.** `if (obj instanceof String s && s.isEmpty()) { ... }` có hợp lệ không?
+**Question 1.** Is `if (obj instanceof String s && s.isEmpty()) { ... }` valid?
 
-Có. Vế phải `&&` chỉ chạy khi mẫu khớp, nên có thể gọi `s.isEmpty()`.
+Yes. The RHS of `&&` runs only when the pattern matches, so `s.isEmpty()` can be called.
 
-**Câu 2.** `if (obj instanceof String s || isEnabled) { System.out.println(s); }` có dùng được `s` trong nhánh đúng không?
+**Question 2.** Can `if (obj instanceof String s || isEnabled) { System.out.println(s); }` use `s` in the true branch?
 
-Không. `isEnabled` có thể làm toàn bộ biểu thức đúng ngay cả khi `obj` không phải `String`.
+No. `isEnabled` can make the entire expression true even when `obj` is not a `String`.
 
-**Câu 3.** Vì sao `if (!(obj instanceof String s)) throw ...; System.out.println(s);` có thể hợp lệ?
+**Question 3.** Why can `if (!(obj instanceof String s)) throw ...; System.out.println(s);` be valid?
 
-Vì đường không khớp mẫu đã kết thúc bằng `throw`; tại dòng tiếp theo, mọi đường chạy còn lại đều bảo đảm mẫu `String` đã khớp.
+Because the unmatched path terminated with `throw`; at the next statement, all remaining execution paths guarantee the `String` pattern matched.
 
-**Câu 4.** `if (!(obj instanceof String s) || s.isBlank()) return;` có thể dùng `s` ở phần tiếp theo không?
+**Question 4.** Can `if (!(obj instanceof String s) || s.isBlank()) return;` allow using `s` afterward?
 
-Có, trong một phương thức mà nhánh `return` kết thúc luồng đó. Nếu tới phần tiếp theo, điều kiện ghép là `false`, nghĩa là `obj` đã khớp `String` và không blank.
+Yes, inside a method where the `return` branch terminates that flow. If execution reaches what follows, the compound condition was `false`, meaning `obj` matched `String` and is not blank.
 
-**Ghi nhớ:** Phạm vi của biến mẫu phụ thuộc vào **kết quả điều kiện và những đường chạy còn đi tiếp**. `&&` cho phép dùng biến ở vế sau khi `instanceof` đúng; `||` trực tiếp không bảo đảm biến khớp; `!` đảo điều kiện và hỗ trợ guard sớm. Trình biên dịch kiểm tra việc biến **đã chắc chắn được liên kết với giá trị đúng kiểu** tại mỗi điểm sử dụng.
+**Remember:** The scope of a pattern variable depends on **condition outcomes and the execution paths that continue**. `&&` allows using the variable on the RHS when `instanceof` is true; direct `||` does not guarantee a match; `!` flips the condition and supports early guards. The compiler checks that the variable is **definitely bound to a value of the right type** at every point of use.
 
-### Tham khảo chính thức
+### Official References
 
-- [JEP 394 — Pattern Matching for instanceof (chuẩn từ Java 16)](https://openjdk.org/jeps/394).
+- [JEP 394 — Pattern Matching for instanceof (standard since Java 16)](https://openjdk.org/jeps/394).
 - [Java Language Specification — Scope of Pattern Variables (`6.3)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3).
 - [Java Language Specification — instanceof (`15.20.2)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.20.2).

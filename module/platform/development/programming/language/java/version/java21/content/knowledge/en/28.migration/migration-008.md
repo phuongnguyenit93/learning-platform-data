@@ -1,33 +1,33 @@
-# Đánh giá xung đột source khi lớp riêng bổ sung các phương thức trùng API collection mới
+# Assessing Source Conflicts When Custom Classes Collide with New Collection APIs
 
-Java 21 tích hợp các interface Sequenced Collections vào hệ thống Collections Framework qua JEP 431. Thay đổi này bổ sung các phương thức như `getFirst()`, `getLast()`, `addFirst()`, `addLast()`, `removeFirst()`, `removeLast()` và `reversed()` vào các kiểu collection có encounter order. `SequencedMap` cũng bổ sung API thao tác ở hai đầu và view theo thứ tự đảo ngược.
+Java 21 integrates the Sequenced Collections interfaces into the Collections Framework via JEP 431. This change adds methods such as `getFirst()`, `getLast()`, `addFirst()`, `addLast()`, `removeFirst()`, `removeLast()`, and `reversed()` to collection types with a defined encounter order. `SequencedMap` also adds APIs to operate at both ends and obtain a reverse-ordered view.
 
-Phần lớn mã chỉ sử dụng `ArrayList`, `LinkedList`, `LinkedHashSet` hoặc `LinkedHashMap` không cần thay đổi. Rủi ro tập trung ở mã tự triển khai collection, lớp kế thừa collection có sẵn, interface riêng kết hợp nhiều nhánh collection và mã dựa vào kiểu được suy luận bằng `var`.
+Most code that merely uses `ArrayList`, `LinkedList`, `LinkedHashSet`, or `LinkedHashMap` needs no changes. Risk concentrates in custom collection implementations, subclasses of existing collections, custom interfaces combining multiple collection branches, and code relying on types inferred via `var`.
 
-Khi nâng cấp từ JDK 20 lên JDK 21, cần kiểm tra ba nhóm xung đột: phương thức riêng trùng tên nhưng khác chữ ký tương thích, default method `reversed()` có kiểu trả về không thể hợp nhất, và thay đổi kiểu suy luận do hệ thống interface mới tạo ra least upper bound (LUB) khác trước.
+When upgrading from JDK 20 to JDK 21, inspect three conflict categories: custom methods sharing names with incompatible signatures, conflicting `reversed()` default methods whose return types cannot be unified, and altered type inference where the new interface hierarchy produces a different least upper bound (LUB).
 
-## 1. Những thay đổi API có thể ảnh hưởng đến mã hiện có
+## 1. API Changes That Can Affect Existing Code
 
-JEP 431 thêm ba interface:
+JEP 431 introduces three interfaces:
 
-- `SequencedCollection<E>`: collection có encounter order rõ ràng, hỗ trợ thao tác ở đầu và cuối, đồng thời có view đảo thứ tự.
-- `SequencedSet<E>`: kết hợp đặc tính set với encounter order.
-- `SequencedMap<K,V>`: map có encounter order và thao tác trên entry đầu/cuối.
+- `SequencedCollection<E>`: a collection with a well-defined encounter order, supporting operations at both ends and a reverse-ordered view.
+- `SequencedSet<E>`: combines set semantics with encounter order.
+- `SequencedMap<K,V>`: a map with encounter order and operations on the first/last entries.
 
-Một số interface và lớp hiện có được đưa vào hệ thống mới:
+Several existing interfaces and classes are integrated into the new hierarchy:
 
-| Kiểu hiện có | Thay đổi trong Java 21 |
+| Existing Type | Change in Java 21 |
 |---|---|
-| `List<E>` | Mở rộng `SequencedCollection<E>` |
-| `Deque<E>` | Mở rộng `SequencedCollection<E>` |
-| `SortedSet<E>` | Mở rộng `SequencedSet<E>` |
-| `NavigableSet<E>` | Nằm trong nhánh `SequencedSet` qua `SortedSet` |
-| `LinkedHashSet<E>` | Triển khai `SequencedSet<E>` |
-| `SortedMap<K,V>` | Mở rộng `SequencedMap<K,V>` |
-| `NavigableMap<K,V>` | Nằm trong nhánh `SequencedMap` qua `SortedMap` |
-| `LinkedHashMap<K,V>` | Triển khai `SequencedMap<K,V>` |
+| `List<E>` | Extends `SequencedCollection<E>` |
+| `Deque<E>` | Extends `SequencedCollection<E>` |
+| `SortedSet<E>` | Extends `SequencedSet<E>` |
+| `NavigableSet<E>` | Sits under `SequencedSet` via `SortedSet` |
+| `LinkedHashSet<E>` | Implements `SequencedSet<E>` |
+| `SortedMap<K,V>` | Extends `SequencedMap<K,V>` |
+| `NavigableMap<K,V>` | Sits under `SequencedMap` via `SortedMap` |
+| `LinkedHashMap<K,V>` | Implements `SequencedMap<K,V>` |
 
-Các API mới quan trọng của `SequencedCollection`:
+Key new APIs on `SequencedCollection`:
 
 ```java
 void addFirst(E element);
@@ -39,71 +39,71 @@ E removeLast();
 SequencedCollection<E> reversed();
 ```
 
-Trong API thật, sáu phương thức thao tác ở hai đầu là default method; `reversed()` được khai báo ở `SequencedCollection` và được các interface con override với kiểu trả về covariant.
+In the actual API, the six end-access methods are default methods; `reversed()` is declared on `SequencedCollection` and overridden by subinterfaces with covariant return types.
 
-Các interface con có thể cung cấp kiểu trả về covariant. Ví dụ `List.reversed()` trả `List<E>`, còn `Deque.reversed()` trả `Deque<E>`.
+Subinterfaces can provide covariant return types. For example, `List.reversed()` returns `List<E>`, while `Deque.reversed()` returns `Deque<E>`.
 
-`SequencedMap` bổ sung các phương thức như `reversed()`, `sequencedKeySet()`, `sequencedValues()`, `sequencedEntrySet()`, `putFirst()`, `putLast()`, `firstEntry()`, `lastEntry()`, `pollFirstEntry()` và `pollLastEntry()`.
+`SequencedMap` adds methods such as `reversed()`, `sequencedKeySet()`, `sequencedValues()`, `sequencedEntrySet()`, `putFirst()`, `putLast()`, `firstEntry()`, `lastEntry()`, `pollFirstEntry()`, and `pollLastEntry()`.
 
-Các phương thức mới được đưa vào bằng default method ở những interface cần duy trì khả năng tương thích với các implementation hiện có. Tuy vậy, việc thêm default method và thay đổi quan hệ kế thừa vẫn có thể tạo xung đột với mã nguồn đã tồn tại.
+New methods are introduced as default methods on interfaces where compatibility with existing implementations must be maintained. Even so, adding default methods and changing inheritance relationships can still create conflicts with existing source code.
 
-## 2. Nhóm 1: tên phương thức riêng trùng với API mới
+## 2. Category 1: Custom Method Names Colliding with New APIs
 
-Một lớp trước đây có thể khai báo phương thức riêng mang tên giống phương thức mới của interface collection. Trước Java 21, phương thức đó không xung đột vì interface mà lớp triển khai chưa khai báo phương thức cùng chữ ký. Sau khi nâng cấp, lớp có thể không còn biên dịch được.
+Previously, a class could declare its own method with the same name as a newly added collection interface method. Before Java 21, that method did not conflict because the implemented interface did not declare a method with that signature. After upgrading, the class may no longer compile.
 
-### Ví dụ: getFirst() trả Optional
+### Example: getFirst() Returning Optional
 
-Giả sử trước Java 21 có một custom list:
+Suppose prior to Java 21 a custom list existed:
 
 ```java
 import java.util.List;
 import java.util.Optional;
 
 class MyList<E> implements List<E> {
-    // Các phương thức List khác được triển khai ở đây.
+    // Other List methods implemented here.
 
-    /** Trả Optional.empty() nếu danh sách rỗng. */
+    /** Returns Optional.empty() if the list is empty. */
     public Optional<E> getFirst() {
-        // Logic riêng của thư viện.
+        // Custom library logic.
         return Optional.empty();
     }
 }
 ```
 
-Trước Java 21, `List` chưa có `getFirst()`, nên phương thức trên là API riêng hợp lệ. Trong Java 21, `List` kế thừa `getFirst()` từ `SequencedCollection`, với kiểu trả về `E`.
+Before Java 21, `List` had no `getFirst()`, so the method above was a valid custom API. In Java 21, `List` inherits `getFirst()` from `SequencedCollection`, with return type `E`.
 
-Hai phương thức có cùng tên và danh sách tham số nhưng kiểu trả về không tương thích:
+The two methods share the same name and parameter list but have incompatible return types:
 
 ```java
 Optional<E> getFirst()
 E getFirst()
 ```
 
-Java không cho overload phương thức chỉ bằng kiểu trả về. `Optional<E>` cũng không phải kiểu con của `E`, nên phương thức cũ không thể override phương thức mới. Khi biên dịch lại với JDK 21, lớp gặp source incompatibility.
+Java does not allow overloading methods solely by return type. `Optional<E>` is also not a subtype of `E`, so the old method cannot override the new method. Recompiling on JDK 21 triggers a source incompatibility error.
 
-### Cách xử lý khi cần giữ semantics cũ
+### How to Handle When Old Semantics Must Be Preserved
 
-Nếu phương thức cũ biểu diễn kết quả có thể không tồn tại, hãy đổi tên để giữ rõ ý nghĩa:
+If the existing method represents a potentially absent result, rename it to preserve clarity:
 
 ```java
 class MyList<E> implements List<E> {
     public Optional<E> firstOptional() {
-        // Trả Optional.empty() nếu danh sách rỗng.
+        // Return Optional.empty() if the list is empty.
         return Optional.empty();
     }
 
     @Override
     public E getFirst() {
-        // Tuân theo hợp đồng SequencedCollection:
-        // ném NoSuchElementException nếu danh sách rỗng.
+        // Follow the SequencedCollection contract:
+        // throw NoSuchElementException if the list is empty.
         throw new java.util.NoSuchElementException();
     }
 }
 ```
 
-Trong implementation thật, `getFirst()` cần trả phần tử đầu nếu có. Phương thức `firstOptional()` giữ hợp đồng cũ và không còn trùng API mới.
+In a real implementation, `getFirst()` should return the first element if present. `firstOptional()` preserves the old contract without colliding with the new API.
 
-Nếu phương thức cũ đã có đúng semantics của API mới, hãy sửa kiểu trả về và visibility để nó trở thành override hợp lệ:
+If the old method already shares the semantics of the new API, adjust its return type and visibility so it becomes a valid override:
 
 ```java
 @Override
@@ -115,59 +115,59 @@ public E getFirst() {
 }
 ```
 
-Phương án này chỉ phù hợp khi semantics thực sự tương đương. Không đổi `Optional<E>` thành `E` một cách máy móc nếu điều đó làm thay đổi hợp đồng công khai của thư viện.
+This option applies only when semantics truly match. Do not mechanically change `Optional<E>` to `E` if doing so breaks the library's public contract.
 
-### Xung đột về access modifier
+### Access Modifier Conflicts
 
-Phương thức interface là `public`. Một phương thức cũ có cùng chữ ký nhưng package-private hoặc `protected` không thể override phương thức interface:
+Interface methods are `public`. An existing method with the same signature that is package-private or `protected` cannot override an interface method:
 
 ```java
 class MyList<E> implements List<E> {
-    // Không hợp lệ khi getLast() mới được kế thừa từ List.
+    // Invalid once the new getLast() is inherited from List.
     E getLast() {
         return null;
     }
 }
 ```
 
-Nếu phương thức đó được thiết kế để triển khai API mới, cần tăng visibility lên `public` và bảo đảm đúng semantics. Nếu nó là chi tiết nội bộ với semantics khác, hãy đổi tên hoặc chuyển nó sang helper riêng.
+If that method was intended to implement the new API, raise its visibility to `public` and ensure matching semantics. If it is an internal detail with different semantics, rename it or move it to a separate helper.
 
-Một phương thức `static` cùng chữ ký cũng không thể dùng để triển khai instance method của interface. Khi rà soát, cần kiểm tra cả return type, visibility, static/instance và generic signature, không chỉ tìm tên phương thức.
+A `static` method with the same signature also cannot implement an instance method of an interface. When auditing, check return type, visibility, static/instance status, and generic signature—not only the method name.
 
-### Phạm vi các tên cần rà soát
+### Method Names to Audit
 
-Với lớp triển khai `List`, `Deque`, `SequencedSet`, `SortedSet`, `SequencedMap` hoặc `SortedMap`, hãy tìm các tên API mới tương ứng:
+For classes implementing `List`, `Deque`, `SequencedSet`, `SortedSet`, `SequencedMap`, or `SortedMap`, search for the corresponding new API names:
 
-| Nhóm | Tên phương thức cần kiểm tra |
+| Group | Method Names to Inspect |
 |---|---|
 | `SequencedCollection` | `addFirst`, `addLast`, `getFirst`, `getLast`, `removeFirst`, `removeLast`, `reversed` |
 | `SequencedMap` | `reversed`, `sequencedKeySet`, `sequencedValues`, `sequencedEntrySet`, `putFirst`, `putLast`, `firstEntry`, `lastEntry`, `pollFirstEntry`, `pollLastEntry` |
 
-Không phải mọi `Map` hoặc `Set` đều kế thừa các API sequenced. Ví dụ, một lớp chỉ triển khai `HashMap`-style `Map` không tự động trở thành `SequencedMap`. Chỉ rà các interface và lớp nằm trong nhánh API thực sự được mở rộng.
+Not every `Map` or `Set` inherits sequenced APIs. For example, a class implementing only a `HashMap`-style `Map` does not automatically become a `SequencedMap`. Audit only interfaces and classes residing in the API branches that were actually extended.
 
-## 3. Nhóm 2: xung đột default method do covariant return type
+## 3. Category 2: Default Method Conflicts from Covariant Return Types
 
-Java 21 bổ sung default method `reversed()` cho cả `List` và `Deque`, nhưng mỗi interface khai báo kiểu trả về riêng: `List<E> List.reversed()` và `Deque<E> Deque.reversed()`.
+Java 21 adds default `reversed()` methods to both `List` and `Deque`, but each interface declares its own return type: `List<E> List.reversed()` and `Deque<E> Deque.reversed()`.
 
-Hai kiểu trả về `List<E>` và `Deque<E>` không phải subtype của nhau. Một lớp triển khai cả hai interface sẽ kế thừa hai default method có cùng tên, cùng tham số nhưng kiểu trả về không thể chọn một cách tự động.
+Neither `List<E>` nor `Deque<E>` is a subtype of the other. A class implementing both interfaces inherits two default methods with the same name and parameters but return types that cannot be selected automatically.
 
-### Ví dụ: collection vừa là List vừa là Deque
+### Example: Collection That Is Both a List and a Deque
 
 ```java
 class MyDoubleEndedList<E> implements List<E>, Deque<E> {
-    // Triển khai các phương thức List và Deque.
+    // Implement List and Deque methods.
 }
 ```
 
-Kiểu khai báo này có thể biên dịch trên JDK 20, nhưng khi biên dịch với JDK 21, compiler không thể chọn default `reversed()` nào để kế thừa. Đây là default-method conflict.
+This declaration compiled on JDK 20, but when compiled on JDK 21, the compiler cannot pick which default `reversed()` to inherit. This is a default-method conflict.
 
-### Cách xử lý: override bằng kiểu trả về chung
+### How to Resolve: Override with a Common Return Type
 
-Lớp cần tự khai báo một `reversed()` có kiểu trả về là subtype của cả `List<E>` và `Deque<E>`. Bản thân `MyDoubleEndedList<E>` đáp ứng điều kiện đó:
+The class must declare its own `reversed()` whose return type is a subtype of both `List<E>` and `Deque<E>`. `MyDoubleEndedList<E>` itself satisfies that requirement:
 
 ```java
 class MyDoubleEndedList<E> implements List<E>, Deque<E> {
-    // Các phương thức List và Deque được triển khai ở đây.
+    // List and Deque methods implemented here.
 
     @Override
     public MyDoubleEndedList<E> reversed() {
@@ -175,17 +175,17 @@ class MyDoubleEndedList<E> implements List<E>, Deque<E> {
     }
 
     private MyDoubleEndedList<E> createReverseView() {
-        // Trả view đảo thứ tự, ghi thay đổi về collection gốc
-        // theo semantics mà implementation công bố.
-        // Phần triển khai view được lược bỏ trong ví dụ.
+        // Return a reverse-ordered view that writes changes back
+        // to the original collection per the published semantics.
+        // View implementation omitted for brevity.
         return new ReverseView<>(this);
     }
 }
 ```
 
-Ví dụ trên minh họa cách giải quyết kiểu trả về; `ReverseView` là implementation riêng có kiểu con của `MyDoubleEndedList` và cần được triển khai thực tế. View phải giữ đúng semantics của collection, gồm encounter order và hành vi sửa đổi theo hợp đồng của implementation.
+The example illustrates how to resolve the return type; `ReverseView` is a custom implementation subtype of `MyDoubleEndedList` that must be implemented in practice. The view must preserve collection semantics, including encounter order and mutation behavior per the implementation's contract.
 
-Nếu có nhiều lớp cùng kết hợp `List` và `Deque`, có thể định nghĩa interface trung gian:
+If multiple classes combine `List` and `Deque`, you can define an intermediate interface:
 
 ```java
 interface DoubleEndedList<E> extends List<E>, Deque<E> {
@@ -194,27 +194,27 @@ interface DoubleEndedList<E> extends List<E>, Deque<E> {
 }
 ```
 
-Interface trung gian khai báo một kiểu trả về covariant chung. Lớp cụ thể triển khai interface này và cung cấp reverse view tương ứng.
+The intermediate interface declares a common covariant return type. Concrete classes implement this interface and provide the corresponding reverse view.
 
-### Tham khảo cách JDK xử lý
+### How the JDK Handles This
 
-`LinkedList<E>` của JDK triển khai cả `List<E>` và `Deque<E>`. JDK 21 bổ sung implementation `LinkedList.reversed()` trả về một reverse-ordered view có kiểu `LinkedList<E>`, là subtype của cả hai interface. Đây là ví dụ trực tiếp về cách giải quyết xung đột covariant override.
+The JDK's `LinkedList<E>` implements both `List<E>` and `Deque<E>`. JDK 21 adds a `LinkedList.reversed()` implementation returning a reverse-ordered view of type `LinkedList<E>`, which is a subtype of both interfaces. This is a direct example of resolving a covariant override conflict.
 
-Không nên giải quyết bằng cách ép kiểu hoặc trả một `List<E>` thông thường nếu object đó không đồng thời thỏa hợp đồng `Deque<E>`. Kiểu trả về phải đúng với tất cả interface mà phương thức override.
+Do not work around this by casting or returning a plain `List<E>` if the object does not also satisfy the `Deque<E>` contract. The return type must conform to every interface whose method is overridden.
 
-### Lưu ý binary compatibility
+### Binary Compatibility Note
 
-Default method conflict có thể ảnh hưởng đến cả mã nguồn và binary cũ. Một class file được biên dịch trước Java 21 có thể chưa khai báo override `reversed()`. Khi chạy với interface mới, nếu JVM phải chọn giữa các default method không liên quan có cùng signature, lời gọi có thể thất bại với `IncompatibleClassChangeError`.
+Default-method conflicts can affect both source code and precompiled binaries. A class file compiled before Java 21 may not declare a `reversed()` override. When running against the new interfaces, if the JVM must choose between unrelated default methods with the same signature, invocations can fail with `IncompatibleClassChangeError`.
 
-Vì vậy, với thư viện có custom collection được phát hành dưới dạng binary, cần kiểm tra cả hai việc: biên dịch lại source với JDK 21 và chạy các binary đã build trước đó trên JDK 21. Recompile thành công ở một module không chứng minh mọi consumer binary đều an toàn.
+Therefore, for libraries shipping custom collections as binaries, test both: recompiling sources on JDK 21 and running previously built binaries on JDK 21. Successful recompilation in one module does not prove every binary consumer is safe.
 
-## 4. Nhóm 3: thay đổi LUB làm `var` suy luận kiểu khác
+## 4. Category 3: LUB Changes Causing `var` to Infer a Different Type
 
-JEP 431 thay đổi quan hệ kế thừa của collection interface. Vì vậy, kiểu chung gần nhất (least upper bound - LUB) của một số biểu thức có thể khác so với JDK 20.
+JEP 431 changes the inheritance hierarchy of collection interfaces. Consequently, the least upper bound (LUB) of some expressions can differ from JDK 20.
 
-Điều này ảnh hưởng đến mã dùng `var`, bởi compiler suy luận kiểu từ biểu thức khởi tạo. Nếu phần còn lại của chương trình kỳ vọng kiểu cũ, mã có thể không biên dịch sau khi nâng cấp.
+This affects code using `var`, because the compiler infers the variable type from the initializer expression. If the rest of the method expects the old type, the code may fail to compile after upgrading.
 
-### Ví dụ với ArrayDeque và List
+### Example with ArrayDeque and List
 
 ```java
 List<Collection<String>> createCollections() {
@@ -226,15 +226,15 @@ List<Collection<String>> createCollections() {
 }
 ```
 
-Trước Java 21, common supertype được suy luận cho hai phần tử là `Collection<String>`, nên biểu thức có kiểu `List<Collection<String>>` và phù hợp với kiểu trả về.
+Before Java 21, the common supertype inferred for the two elements was `Collection<String>`, giving the expression type `List<Collection<String>>`, which matched the return type.
 
-Trong Java 21, `ArrayDeque<String>` thuộc nhánh `Deque`, còn `List<String>` thuộc nhánh `List`. Cả hai cùng có superinterface mới là `SequencedCollection<String>`. Vì thế LUB được suy luận có thể trở thành `SequencedCollection<String>`, làm biến `list` có kiểu `List<SequencedCollection<String>>`.
+In Java 21, `ArrayDeque<String>` belongs to the `Deque` branch and `List<String>` belongs to the `List` branch. Both now share a new superinterface, `SequencedCollection<String>`. Consequently, the inferred LUB can become `SequencedCollection<String>`, typing `list` as `List<SequencedCollection<String>>`.
 
-Generic type trong Java là invariant. `List<SequencedCollection<String>>` không phải subtype của `List<Collection<String>>`, dù `SequencedCollection<String>` là subtype của `Collection<String>`. Vì vậy, câu lệnh `return list` không còn hợp lệ.
+Generic types in Java are invariant. `List<SequencedCollection<String>>` is not a subtype of `List<Collection<String>>`, even though `SequencedCollection<String>` is a subtype of `Collection<String>`. Thus, `return list` is no longer valid.
 
-### Cách xử lý: khai báo kiểu đích rõ ràng
+### How to Resolve: Specify the Target Type Explicitly
 
-Nếu hợp đồng của phương thức vẫn cần `List<Collection<String>>`, hãy khai báo kiểu biến rõ ràng:
+If the method contract still requires `List<Collection<String>>`, declare the variable type explicitly:
 
 ```java
 List<Collection<String>> createCollections() {
@@ -246,7 +246,7 @@ List<Collection<String>> createCollections() {
 }
 ```
 
-Hoặc chỉ định type argument cho `List.of`:
+Or supply a type witness to `List.of`:
 
 ```java
 List<Collection<String>> createCollections() {
@@ -258,46 +258,46 @@ List<Collection<String>> createCollections() {
 }
 ```
 
-Cả hai cách đều thể hiện rõ kiểu mong muốn tại điểm tạo collection và không phụ thuộc vào LUB mới được suy luận từ hệ thống interface.
+Both approaches explicitly state the desired type at the collection creation site without relying on the new LUB inferred from the interface hierarchy.
 
-Nếu API thực sự muốn trả một list các sequenced collection, có thể thay đổi kiểu trả về thành `List<SequencedCollection<String>>`. Chỉ chọn cách này khi đó là thay đổi hợp đồng có chủ đích; không đổi kiểu public API chỉ để làm compiler hết báo lỗi.
+If the API genuinely intends to return a list of sequenced collections, you can update the return type to `List<SequencedCollection<String>>`. Choose this only when it is an intentional contract change; do not change public API types merely to silence the compiler.
 
-## 5. Phân biệt source incompatibility và binary incompatibility
+## 5. Distinguishing Source Incompatibility and Binary Incompatibility
 
-Không phải mọi xung đột đều có cùng tác động:
+Not all conflicts have the same impact:
 
-| Loại xung đột | Khi biên dịch lại source | Với binary đã biên dịch trước Java 21 |
+| Conflict Type | When Recompiling Source | With Pre-Java 21 Compiled Binaries |
 |---|---|---|
-| Phương thức cũ trùng tên nhưng return type không tương thích | Có thể lỗi biên dịch | Thường vẫn gọi được phương thức cũ vì descriptor JVM chứa return type; lời gọi API mới có thể đi đến default method |
-| Visibility cũ không đủ `public` | Lỗi biên dịch | Cần kiểm tra cách binary cũ và lời gọi mới liên kết; không xem việc compile source là bằng chứng duy nhất |
-| Hai default `reversed()` không tương thích | Lỗi biên dịch khi lớp kế thừa cả hai | Có thể gặp `IncompatibleClassChangeError` khi lời gọi cần chọn giữa các default method không liên quan |
-| LUB thay đổi do interface hierarchy | Lỗi biên dịch ở biểu thức có kiểu kỳ vọng không còn phù hợp | Binary đã compile vẫn giữ kiểu và descriptor cũ; cần kiểm tra behavior khi chạy với runtime mới |
+| Existing method shares name with incompatible return type | May fail to compile | Often still invokes the old method because JVM descriptors include return types; new API calls may dispatch to default methods |
+| Insufficient `public` visibility | Compilation error | Verify how legacy binaries and new call sites link; do not treat source compilation as the only evidence |
+| Two incompatible `reversed()` defaults | Compilation error when a class inherits both | Can throw `IncompatibleClassChangeError` when a call resolves between unrelated default methods |
+| Changed LUB due to interface hierarchy | Compilation error where expected type no longer matches | Already-compiled binaries retain old types and descriptors; check runtime behavior on the new JVM |
 
-Ở JVM, method descriptor bao gồm cả kiểu trả về. Vì vậy, một method cũ như `getFirst()Ljava/util/Optional;` khác descriptor với API mới sau erasure như `getFirst()Ljava/lang/Object;`. Điều này giải thích vì sao một số binary cũ vẫn gọi được method cũ dù source không thể biên dịch lại.
+In the JVM, a method descriptor includes its return type. Thus, an old method such as `getFirst()Ljava/util/Optional;` has a different descriptor from the new erased API `getFirst()Ljava/lang/Object;`. This explains why some legacy binaries can still invoke the old method even though the source will not recompile.
 
-Tuy nhiên, binary compatibility không đồng nghĩa source compatibility hoặc behavioral compatibility. Sau khi nâng cấp, code consumer biên dịch với JDK 21 có thể gọi API mới qua interface reference và nhận semantics của API mới. Cần kiểm tra cả hợp đồng public và cách consumer sử dụng class.
+However, binary compatibility does not imply source compatibility or behavioral compatibility. After upgrading, consumer code compiled with JDK 21 may call the new API through an interface reference and receive the new API's semantics. Check both public contracts and how consumers interact with the class.
 
-## 6. Phạm vi mã cần kiểm tra khi nâng cấp
+## 6. Code Scope to Audit During Upgrade
 
-Ưu tiên rà soát các thành phần sau:
+Prioritize auditing these components:
 
-1. **Custom collection implementation:** lớp `implements List`, `Deque`, `SortedSet`, `NavigableSet`, `SequencedSet`, `SortedMap`, `NavigableMap` hoặc `SequencedMap`.
-2. **Collection subclass:** lớp kế thừa `AbstractList`, `AbstractSequentialList`, `LinkedList`, `LinkedHashSet`, `LinkedHashMap` hoặc implementation collection khác rồi thêm method riêng.
-3. **Interface kết hợp:** interface riêng kế thừa nhiều nhánh collection, đặc biệt kết hợp `List` và `Deque`.
-4. **Utility API:** helper trả collection, method overload hoặc API public có dùng `var` và dựa vào kiểu suy luận.
-5. **Binary dependencies:** thư viện nội bộ hoặc bên thứ ba cung cấp custom collection đã build với JDK cũ.
+1. **Custom collection implementations:** classes implementing `List`, `Deque`, `SortedSet`, `NavigableSet`, `SequencedSet`, `SortedMap`, `NavigableMap`, or `SequencedMap`.
+2. **Collection subclasses:** classes extending `AbstractList`, `AbstractSequentialList`, `LinkedList`, `LinkedHashSet`, `LinkedHashMap`, or other collection implementations and adding custom methods.
+3. **Combined interfaces:** custom interfaces extending multiple collection branches, especially combining `List` and `Deque`.
+4. **Utility APIs:** helpers returning collections, overloaded methods, or public APIs using `var` and depending on inferred types.
+5. **Binary dependencies:** internal or third-party libraries providing custom collections built with an older JDK.
 
-Mã chỉ gọi `list.add(...)`, `map.get(...)` hoặc dùng implementation chuẩn thường ít bị ảnh hưởng. Không cần sửa hàng loạt mọi nơi sử dụng collection; hãy tập trung vào lớp định nghĩa hoặc kế thừa API bị thay đổi và các biểu thức có kiểu suy luận liên quan.
+Code that merely calls `list.add(...)`, `map.get(...)`, or uses standard implementations is rarely affected. Do not modify every collection usage site indiscriminately; focus on classes defining or extending modified APIs and expressions relying on inferred types.
 
-## 7. Quy trình migration thực tế
+## 7. Practical Migration Process
 
-### Bước 1: xác định baseline
+### Step 1: Establish a baseline
 
-Ghi lại JDK đang dùng để build và test trước nâng cấp. Nếu còn giữ môi trường JDK 20, chạy build/test hiện tại để có baseline. Sau đó chạy lại bằng JDK 21 với đúng dependency và cấu hình build.
+Record the JDK used for building and testing before upgrading. If a JDK 20 environment is still available, run the current build/tests for a baseline. Then rerun on JDK 21 with the exact dependencies and build configuration.
 
-### Bước 2: tìm các method name có nguy cơ trùng
+### Step 2: Search for potentially colliding method names
 
-Tìm trong source custom collection các method:
+Search custom collection sources for these methods:
 
 ```text
 addFirst
@@ -318,73 +318,73 @@ sequencedValues
 sequencedEntrySet
 ```
 
-Sau khi tìm thấy, kiểm tra class/interface đó thực sự implements hoặc extends nhánh collection nào. So sánh tên, tham số, return type, generic type, visibility và static/instance.
+When matches are found, inspect which collection branch the class or interface actually implements or extends. Compare names, parameters, return types, generic types, visibility, and static/instance modifiers.
 
-### Bước 3: sửa method naming conflict
+### Step 3: Resolve method naming conflicts
 
-- Nếu method cũ có semantics khác, đổi tên để giữ API cũ rõ ràng.
-- Nếu method cũ thực sự có semantics của API mới, sửa return type/visibility và đánh dấu `@Override`.
-- Nếu không thể đổi public API ngay, cân nhắc major version hoặc adapter riêng; không thể overload chỉ bằng return type.
+- If the old method has different semantics, rename it to keep the legacy API clear.
+- If the old method genuinely matches the new API's semantics, update its return type/visibility and annotate with `@Override`.
+- If the public API cannot be changed immediately, consider a major version or a separate adapter; overloading solely by return type is not possible.
 
-### Bước 4: xử lý default method conflict
+### Step 4: Resolve default-method conflicts
 
-- Xác định các interface cùng khai báo default method có cùng signature nhưng kiểu trả về covariant không tương thích.
-- Override trong class bằng kiểu trả về là subtype của tất cả interface liên quan.
-- Nếu nhiều class có cùng cấu trúc, tạo interface trung gian với covariant override chung.
-- Bảo đảm reverse view giữ đúng encounter order và mutation semantics.
+- Identify interfaces declaring default methods with identical signatures but incompatible covariant return types.
+- Override in the implementing class with a return type that is a subtype of all involved interfaces.
+- If multiple classes share the same structure, create an intermediate interface with a shared covariant override.
+- Ensure reverse views preserve encounter order and mutation semantics.
 
-### Bước 5: ổn định type inference
+### Step 5: Stabilize type inference
 
-- Tìm `var` khởi tạo bằng `List.of`, `Set.of`, `Map.of` hoặc biểu thức kết hợp nhiều implementation collection khác nhau.
-- Kiểm tra lỗi ở generic assignment, return type và overload resolution.
-- Dùng explicit local type hoặc explicit type witness khi hợp đồng cần kiểu cụ thể.
-- Chỉ đổi public API sang `SequencedCollection` hoặc `SequencedSet` nếu semantics của API thực sự muốn yêu cầu encounter order.
+- Locate `var` variables initialized with `List.of`, `Set.of`, `Map.of`, or expressions mixing different collection implementations.
+- Check for errors in generic assignments, return types, and overload resolution.
+- Use explicit local types or explicit type witnesses when the contract requires a specific type.
+- Change public APIs to `SequencedCollection` or `SequencedSet` only if the API semantics intentionally require encounter order.
 
-### Bước 6: kiểm thử source và binary
+### Step 6: Test both source and binary compatibility
 
-- Biên dịch toàn bộ module phụ thuộc bằng JDK 21, không chỉ module ứng dụng chính.
-- Chạy unit test và integration test cho custom collection.
-- Nếu phát hành thư viện, kiểm thử consumer compile với API mới.
-- Chạy binary đã build trước đó trên JDK 21, nhất là class triển khai nhiều collection interface.
-- Kiểm tra method `reversed()` có trả đúng view và các thao tác trên view có tuân theo hợp đồng không.
+- Recompile all dependent modules on JDK 21, not just the main application module.
+- Run unit and integration tests for custom collections.
+- If shipping a library, test consumers compiling against the new APIs.
+- Run previously built binaries on JDK 21, especially classes implementing multiple collection interfaces.
+- Verify `reversed()` returns a proper view and operations on the view obey the contract.
 
-### Bước 7: kiểm tra cấu hình release
+### Step 7: Verify release configuration
 
-Nếu dự án cần phát hành artifact cho Java 21, dùng cấu hình compile tương ứng như `--release 21` hoặc cấu hình build tool tương đương. Nếu vẫn hỗ trợ nhiều release, cần compile/test theo từng release được công bố; không chỉ đổi JDK cài trên máy developer.
+If the project releases artifacts for Java 21, use the appropriate compile configuration such as `--release 21` or the build tool's equivalent. If still supporting multiple releases, compile and test against each published release; do not merely swap the JDK installed on a developer machine.
 
-## 8. Checklist review cho pull request migration
+## 8. Migration Pull Request Review Checklist
 
-- [ ] Đã xác định tất cả custom class triển khai hoặc kế thừa collection interface bị thay đổi.
-- [ ] Đã rà soát method name mới và kiểm tra return type, visibility, static/instance.
-- [ ] Các method cũ có semantics khác đã được đổi tên hoặc chuyển sang API riêng.
-- [ ] Các lớp kết hợp `List` và `Deque` có override `reversed()` với kiểu trả về chung.
-- [ ] Reverse view được kiểm thử về encounter order và hành vi sửa đổi.
-- [ ] Các biểu thức `var` có LUB thay đổi đã được khai báo kiểu rõ ràng hoặc điều chỉnh hợp đồng có chủ đích.
-- [ ] Toàn bộ source và dependency nội bộ biên dịch với JDK 21.
-- [ ] Binary cũ và consumer mới đã được kiểm tra nếu thư viện cần binary compatibility.
-- [ ] Test chạy trên runtime Java 21 mục tiêu.
-- [ ] Tài liệu public API đã cập nhật nếu semantics hoặc method name thay đổi.
+- [ ] Identified all custom classes implementing or extending modified collection interfaces.
+- [ ] Audited new method names and checked return types, visibility, and static/instance status.
+- [ ] Old methods with differing semantics have been renamed or moved to separate APIs.
+- [ ] Classes combining `List` and `Deque` override `reversed()` with a common return type.
+- [ ] Reverse views are tested for encounter order and mutation behavior.
+- [ ] `var` expressions affected by LUB changes have explicit types or intentional contract updates.
+- [ ] All sources and internal dependencies compile with JDK 21.
+- [ ] Legacy binaries and new consumers have been tested if binary compatibility is required.
+- [ ] Tests pass on the target Java 21 runtime.
+- [ ] Public API documentation is updated if semantics or method names changed.
 
-## 9. Những cách sửa nên tránh
+## 9. Fixes to Avoid
 
-- **Chỉ đổi return type để compiler im lặng:** có thể phá semantics và source compatibility của consumer.
-- **Ép kiểu `reversed()` sang `List` hoặc `Deque`:** không giải quyết hợp đồng nếu object không thực sự implement cả hai interface.
-- **Trả một bản copy thay cho reverse view mà không công bố:** có thể làm sai kỳ vọng về write-through và quan hệ với collection gốc.
-- **Dùng raw type hoặc cast unchecked để né LUB:** che cảnh báo kiểu và tạo rủi ro lỗi runtime.
-- **Chỉ build module chính:** xung đột có thể nằm trong thư viện collection nội bộ hoặc plugin được compile riêng.
-- **Chỉ chạy source mới:** binary cũ có thể gặp vấn đề khi JVM phải phân giải các default method xung đột.
+- **Changing return types solely to silence the compiler:** can break consumer semantics and source compatibility.
+- **Casting `reversed()` to `List` or `Deque`:** does not satisfy the contract if the object does not actually implement both interfaces.
+- **Returning a copy instead of a reverse view without documenting it:** violates expectations regarding write-through updates and linkage with the original collection.
+- **Using raw types or unchecked casts to bypass LUB:** hides type warnings and creates runtime risk.
+- **Building only the main module:** conflicts may reside in internal collection libraries or separately compiled plugins.
+- **Testing only newly compiled sources:** legacy binaries may fail when the JVM resolves conflicting default methods.
 
-## 10. Tổng kết
+## 10. Summary
 
-JDK 21 đưa `SequencedCollection`, `SequencedSet` và `SequencedMap` vào hệ thống Collections Framework. Thay đổi này tạo API thống nhất cho encounter order nhưng có thể làm source cũ không còn biên dịch được ở các lớp tự triển khai hoặc kết hợp nhiều interface collection.
+JDK 21 introduces `SequencedCollection`, `SequencedSet`, and `SequencedMap` into the Collections Framework. This change establishes a unified API for encounter order, but can cause older source code to stop compiling in classes that implement or combine multiple collection interfaces.
 
-Ba nhóm cần kiểm tra là method riêng trùng tên với API mới nhưng khác return type/visibility, default `reversed()` xung đột giữa `List` và `Deque`, và LUB thay đổi khiến `var` suy luận kiểu khác. Hãy sửa theo đúng semantics: đổi tên method riêng khi cần, override bằng kiểu trả về chung khi có nhiều default method, và khai báo kiểu generic rõ ràng khi hợp đồng yêu cầu. Cuối cùng, kiểm thử cả source và binary trên JDK 21 để xác nhận migration hoàn chỉnh.
+The three areas to inspect are custom methods colliding with new API names with incompatible return types/visibility, conflicting `reversed()` defaults between `List` and `Deque`, and LUB changes causing `var` to infer different types. Fix according to actual semantics: rename custom methods when needed, override with a common return type when multiple defaults conflict, and declare generic types explicitly when contracts require them. Finally, test both sources and binaries on JDK 21 to confirm the migration is complete.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 431: Sequenced Collections](https://openjdk.org/jeps/431) — thiết kế các interface sequenced và thay đổi trong Collections Framework.
-- [Inside Java: Quality Outreach Heads-up — JDK 21 Sequenced Collections Incompatibilities](https://inside.java/2023/05/12/quality-heads-up/) — ba nhóm xung đột source/binary: method naming, covariant default methods và type inference.
-- [Java SE 21 API — SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html) — các default method và hợp đồng encounter order.
-- [Java SE 21 API — List](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) — `List.reversed()` và các phương thức đầu/cuối.
-- [Java SE 21 API — Deque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Deque.html) — `Deque.reversed()` và kiểu trả về covariant.
-- [Java SE 21 API — LinkedList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedList.html) — implementation `reversed()` giải quyết việc `LinkedList` đồng thời là `List` và `Deque`.
+- [JEP 431: Sequenced Collections](https://openjdk.org/jeps/431) — design of sequenced interfaces and changes in the Collections Framework.
+- [Inside Java: Quality Outreach Heads-up — JDK 21 Sequenced Collections Incompatibilities](https://inside.java/2023/05/12/quality-heads-up/) — three source/binary conflict categories: method naming, covariant default methods, and type inference.
+- [Java SE 21 API — SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html) — default methods and encounter order contracts.
+- [Java SE 21 API — List](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) — `List.reversed()` and first/last methods.
+- [Java SE 21 API — Deque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Deque.html) — `Deque.reversed()` and covariant return types.
+- [Java SE 21 API — LinkedList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedList.html) — `reversed()` implementation resolving `LinkedList` being both a `List` and a `Deque`.

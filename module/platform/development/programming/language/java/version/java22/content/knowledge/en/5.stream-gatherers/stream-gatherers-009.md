@@ -1,14 +1,14 @@
-# Thứ tự kết quả, ngoại lệ và chi phí khi ánh xạ đồng thời
+# Result Ordering, Exceptions, and Overhead in Concurrent Mapping
 
-Khi một pipeline Stream cần gọi nhiều dịch vụ, truy vấn cơ sở dữ liệu hoặc thực hiện các thao tác I/O độc lập, xử lý tuần tự có thể làm chương trình phải chờ từng tác vụ hoàn tất. `Gatherers.mapConcurrent(...)` cho phép thực thi mapper đồng thời với giới hạn số tác vụ đang chạy, đồng thời vẫn giữ thứ tự kết quả theo thứ tự gặp của stream.
+When a Stream pipeline needs to call multiple services, query databases, or perform independent I/O operations, sequential processing can force the program to wait for each task to complete one by one. `Gatherers.mapConcurrent(...)` enables executing a mapper concurrently with a cap on the number of active tasks, while still preserving result ordering according to the stream's encounter order.
 
-Đây là một gatherer có sẵn trong Stream Gatherers API. Tính năng được preview lần đầu ở JDK 22 qua JEP 461, preview lần hai ở JDK 23 qua JEP 473 và trở thành API chính thức trong JDK 24 qua JEP 485. Khi dùng trong Java hiện đại, hãy sử dụng API final từ JDK 24 trở lên, không cần bật preview.
+This is a built-in gatherer in the Stream Gatherers API. The feature was first previewed in JDK 22 via JEP 461, previewed a second time in JDK 23 via JEP 473, and became an official API in JDK 24 via JEP 485. When working in modern Java, use the final API from JDK 24 onward without enabling preview features.
 
-## 1. `mapConcurrent(...)` giải quyết vấn đề gì?
+## 1. What Problem Does `mapConcurrent(...)` Solve?
 
-`Stream.map(...)` gọi mapper theo cách tuần tự trong một pipeline tuần tự. Nếu mapper phải chờ mạng hoặc đĩa, thời gian chờ của từng phần tử cộng dồn. Ví dụ, tải thông tin cho 20 tài khoản, mỗi lần gọi dịch vụ mất 200 ms, có thể mất khoảng 4 giây nếu tất cả lần gọi diễn ra tuần tự.
+`Stream.map(...)` invokes the mapper sequentially in a sequential pipeline. If the mapper must wait on network or disk, the wait time of each element adds up. For example, loading details for 20 accounts where each service call takes 200 ms can take around 4 seconds if all calls occur sequentially.
 
-`Gatherers.mapConcurrent(...)` cho phép nhiều lời gọi mapper diễn ra cùng lúc. Ta chỉ định số tác vụ tối đa có thể chạy đồng thời bằng `maxConcurrency`:
+`Gatherers.mapConcurrent(...)` allows multiple mapper calls to happen at the same time. You specify the maximum number of tasks allowed to run concurrently via `maxConcurrency`:
 
 ```java
 Stream<T> input = ...;
@@ -18,7 +18,7 @@ Stream<R> output = input.gather(
 );
 ```
 
-API có chữ ký:
+The API signature is:
 
 ```java
 static <T, R> Gatherer<T, ?, R> mapConcurrent(
@@ -27,22 +27,22 @@ static <T, R> Gatherer<T, ?, R> mapConcurrent(
 )
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- Mỗi phần tử đầu vào được đưa qua mapper để tạo một phần tử đầu ra tương ứng.
-- Các lần gọi mapper có thể chạy đồng thời, sử dụng virtual thread.
-- `maxConcurrency` giới hạn số lần gọi mapper đang được thực hiện đồng thời.
-- Gatherer bảo toàn thứ tự encounter order của stream.
-- `maxConcurrency` phải lớn hơn hoặc bằng 1; nếu nhỏ hơn 1, API ném `IllegalArgumentException`.
-- Nếu mapper là `null`, API ném `NullPointerException`.
+- Each input element is passed through the mapper to produce a corresponding output element.
+- Mapper invocations can run concurrently using virtual threads.
+- `maxConcurrency` limits the number of concurrently executing mapper invocations.
+- The gatherer preserves the stream's encounter order.
+- `maxConcurrency` must be greater than or equal to 1; if less than 1, the API throws `IllegalArgumentException`.
+- If `mapper` is `null`, the API throws `NullPointerException`.
 
-`mapConcurrent` là intermediate operation được áp dụng bằng `Stream.gather(...)`. Nó không tự biến toàn bộ stream thành parallel stream và không yêu cầu gọi `.parallel()` để có concurrency.
+`mapConcurrent` is an intermediate operation applied via `Stream.gather(...)`. It does not turn the entire stream into a parallel stream and does not require calling `.parallel()` to achieve concurrency.
 
-## 2. Thứ tự hoàn thành và thứ tự kết quả
+## 2. Completion Order vs. Result Order
 
-Khi các tác vụ chạy đồng thời, thời gian hoàn thành có thể khác thứ tự đầu vào. Một tác vụ được gửi sau có thể hoàn thành trước tác vụ gửi trước. Tuy nhiên, `Gatherers.mapConcurrent(...)` giữ thứ tự đầu ra theo encounter order của stream.
+When tasks run concurrently, completion times may differ from input order. A task submitted later can finish before an earlier task. However, `Gatherers.mapConcurrent(...)` keeps the output ordered according to the stream's encounter order.
 
-Ví dụ sau mô phỏng ba yêu cầu có thời gian chờ khác nhau:
+The following example simulates three requests with different wait durations:
 
 ```java
 import java.util.List;
@@ -78,33 +78,33 @@ public class OrderedConcurrentMapping {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [result-A, result-B, result-C]
 ```
 
-Trong ví dụ, `B` và `C` có thể hoàn thành trước `A`, nhưng danh sách kết quả vẫn giữ thứ tự `A`, `B`, `C`. Thời gian chờ chỉ nhằm minh họa sự khác nhau giữa thứ tự hoàn thành và thứ tự đầu ra; trong ứng dụng thật, mapper thường gọi HTTP client, truy vấn database hoặc một thao tác I/O có thời gian chờ.
+In this example, `B` and `C` may finish before `A`, yet the result list still preserves the order `A`, `B`, `C`. The sleep delays only illustrate the difference between completion order and output order; in real applications, the mapper typically calls an HTTP client, queries a database, or performs an I/O operation with latency.
 
-### Encounter order là gì?
+### What Is Encounter Order?
 
-Encounter order là thứ tự mà stream quy định các phần tử được gặp. Với `List.stream()` hoặc `Stream.of(...)`, thứ tự thường được xác định theo thứ tự phần tử ban đầu. `mapConcurrent` giữ thứ tự đó khi phát kết quả.
+Encounter order is the order in which a stream specifies elements are encountered. For `List.stream()` or `Stream.of(...)`, this order is usually determined by the initial element order. `mapConcurrent` preserves that order when emitting results.
 
-Nếu nguồn stream không có encounter order hoặc pipeline đã loại bỏ ràng buộc thứ tự bằng `unordered()`, không nên kỳ vọng có một thứ tự nghiệp vụ cố định để bảo toàn.
+If the stream source has no encounter order or the pipeline drops ordering constraints via `unordered()`, do not expect a fixed business order to be preserved.
 
-Thứ tự được bảo toàn ở đầu ra của gatherer. Nếu sau đó chuyển pipeline sang parallel mode và dùng terminal operation `forEach`, chính `forEach` vẫn không cam kết thứ tự gọi action. Khi cần quan sát thứ tự trong terminal operation của parallel stream, dùng `forEachOrdered` hoặc thu kết quả bằng một collector/list có thứ tự.
+Order is preserved at the output of the gatherer. If the pipeline is subsequently switched to parallel mode and uses the `forEach` terminal operation, `forEach` itself does not guarantee action invocation order. When order must be observed in a parallel stream terminal operation, use `forEachOrdered` or collect results with an ordered collector/list.
 
-### Thứ tự kết quả không đồng nghĩa thứ tự side effect
+### Result Order Does Not Imply Side-Effect Order
 
-Mapper chạy đồng thời, nên các thao tác phụ bên trong mapper như ghi log, cập nhật hệ thống ngoài hoặc ghi vào database có thể xảy ra theo thứ tự khác với đầu vào. Chỉ thứ tự phần tử được phát xuống downstream mới được gatherer bảo toàn.
+Because the mapper runs concurrently, side effects inside the mapper—such as logging, updating external systems, or writing to a database—can occur in a different order than the input. Only the order of elements emitted downstream is preserved by the gatherer.
 
-Ví dụ, log `finished B` có thể xuất hiện trước `finished A`, dù danh sách kết quả cuối cùng vẫn đặt kết quả A trước B. Nếu nghiệp vụ yêu cầu các side effect phải tuần tự, hãy thực hiện chúng ở bước downstream tuần tự hoặc thiết kế cơ chế đồng bộ riêng.
+For example, a log line `finished B` may appear before `finished A`, even though the final result list still places result A before B. If business logic requires side effects to be sequential, perform them in a sequential downstream step or design explicit synchronization.
 
-## 3. Giới hạn số tác vụ đồng thời
+## 3. Limiting Concurrent Tasks
 
-Tham số `maxConcurrency` là giới hạn số mapper invocation đang chạy cùng lúc. Nó hữu ích khi muốn khai thác I/O đồng thời mà vẫn kiểm soát áp lực lên dịch vụ bên ngoài.
+The `maxConcurrency` parameter caps the number of mapper invocations running simultaneously. It is useful when exploiting concurrent I/O while controlling pressure on external services.
 
-Ví dụ, hệ thống có thể chỉ cho phép tối đa 10 yêu cầu cùng lúc tới một dịch vụ:
+For example, a system might allow at most 10 concurrent requests to a service:
 
 ```java
 List<CustomerProfile> profiles = customerIds.stream()
@@ -112,23 +112,23 @@ List<CustomerProfile> profiles = customerIds.stream()
         .toList();
 ```
 
-Nếu có 1.000 customer ID, gatherer không khởi chạy 1.000 mapper invocation đồng thời. Số lời gọi đang thực hiện được giới hạn ở mức 10; khi một tác vụ hoàn tất, một phần tử tiếp theo có thể được xử lý.
+If there are 1,000 customer IDs, the gatherer does not launch 1,000 concurrent mapper invocations. Active calls are capped at 10; as one task finishes, the next element can be processed.
 
-Không nên chọn `maxConcurrency` tùy tiện. Giá trị phù hợp phụ thuộc vào:
+Do not pick `maxConcurrency` arbitrarily. An appropriate value depends on:
 
-- Giới hạn kết nối của HTTP client hoặc connection pool.
-- Khả năng chịu tải và quota của dịch vụ đích.
-- Số truy vấn đồng thời mà database cho phép.
-- Dung lượng bộ nhớ và kích thước dữ liệu mỗi kết quả.
-- Độ trễ trung bình và độ biến động của thao tác I/O.
+- Connection limits of the HTTP client or connection pool.
+- Throughput capacity and quota of the target service.
+- Number of concurrent queries allowed by the database.
+- Memory capacity and payload size per result.
+- Average latency and variance of the I/O operation.
 
-Giới hạn concurrency không đồng nghĩa với giới hạn số yêu cầu mỗi giây. Ví dụ, 10 yêu cầu đồng thời có thể tạo ra hàng trăm yêu cầu mỗi giây nếu mỗi yêu cầu hoàn tất rất nhanh. Nếu dịch vụ quy định quota theo thời gian, cần kết hợp thêm rate limiter hoặc cơ chế điều tiết tốc độ phù hợp.
+Limiting concurrency does not equal limiting requests per second. For example, 10 concurrent requests can generate hundreds of requests per second if each request finishes very quickly. If a service enforces a time-based quota, combine this with a rate limiter or appropriate throttling mechanism.
 
-## 4. Xử lý ngoại lệ từ mapper
+## 4. Handling Exceptions from the Mapper
 
-Mapper của `mapConcurrent` có kiểu `Function`, vì vậy không thể khai báo ném checked exception trực tiếp. Nếu thao tác bên trong có thể ném checked exception, cần xử lý nó trong mapper, thường bằng cách chuyển thành unchecked exception.
+The mapper of `mapConcurrent` has type `Function`, so it cannot declare checked exceptions directly. If the inner operation can throw a checked exception, handle it inside the mapper, typically by wrapping it in an unchecked exception.
 
-Ví dụ, HTTP client có thể ném `IOException`:
+For example, an HTTP client may throw `IOException`:
 
 ```java
 import java.io.IOException;
@@ -162,27 +162,27 @@ public class ConcurrentFetch {
 }
 ```
 
-`Gatherers.mapConcurrent(...)` có quy tắc riêng khi mapper hoàn tất bất thường: nếu kết quả của mapper cần được phát xuống downstream nhưng mapper đó đã hoàn tất với exception, gatherer ném exception tương ứng dưới dạng một `RuntimeException`; sau đó các tác vụ còn lại bị hủy.
+`Gatherers.mapConcurrent(...)` has a specific rule when a mapper completes abnormally: if a mapper's result needs to be emitted downstream but that mapper completed with an exception, the gatherer throws the corresponding exception as a `RuntimeException`; afterward, the remaining tasks are canceled.
 
-Vì vậy:
+Therefore:
 
-- Không giả định rằng lỗi sẽ được xử lý giống hệt một lời gọi `map(...)` tuần tự.
-- Không dựa vào thứ tự chính xác mà nhiều mapper lỗi sẽ được quan sát; mapper chạy đồng thời và kết quả được phát theo encounter order.
-- Đặt ranh giới xử lý lỗi ở nơi phù hợp, thường quanh thao tác terminal như `toList()`.
-- Nếu cần giữ nguyên ngữ cảnh của lỗi, hãy gắn thông tin đầu vào vào exception khi chuyển checked exception thành unchecked exception.
-- Không nuốt lỗi trong mapper bằng cách trả về `null` hoặc giá trị mặc định nếu nghiệp vụ cần phân biệt thất bại với kết quả hợp lệ.
+- Do not assume errors will be handled identically to a sequential `map(...)` call.
+- Do not rely on the exact order in which multiple failing mappers will be observed; mappers run concurrently and results are emitted in encounter order.
+- Place error-handling boundaries appropriately, typically around terminal operations like `toList()`.
+- If error context must be preserved, attach input details to the exception when converting a checked exception into an unchecked one.
+- Do not swallow errors inside the mapper by returning `null` or a default value if business logic must distinguish failures from valid results.
 
-### Có thể dừng các tác vụ còn lại không?
+### Can Remaining Tasks Be Stopped?
 
-Khi một mapper hoàn tất exceptionally và lỗi cần được phát downstream, gatherer hủy các tác vụ còn lại. Khi downstream không còn muốn nhận thêm phần tử, các tác vụ đang chạy cũng được cố gắng hủy theo cơ chế best effort.
+When a mapper completes exceptionally and the error must be emitted downstream, the gatherer cancels the remaining tasks. When downstream no longer wants additional elements, running tasks are also attempted to be canceled on a best-effort basis.
 
-Best effort có nghĩa là yêu cầu hủy không bảo đảm mọi thao tác dừng ngay lập tức. Mapper nên tôn trọng interrupt khi phù hợp và dùng client có cơ chế timeout/cancellation. Một yêu cầu HTTP đã gửi tới server hoặc một side effect đã hoàn tất không tự động được rollback chỉ vì tác vụ Java bị hủy.
+Best effort means a cancellation request does not guarantee every operation stops immediately. Mappers should respect interruption when appropriate and use clients with timeout/cancellation support. An HTTP request already sent to a server or a side effect already completed is not automatically rolled back simply because the Java task was canceled.
 
-## 5. Xử lý `InterruptedException` đúng cách
+## 5. Handling `InterruptedException` Properly
 
-Virtual thread có thể bị interrupt trong quá trình hủy tác vụ. Nếu mapper gọi API blocking như `Thread.sleep`, hoặc một API ném `InterruptedException`, không nên bỏ qua tín hiệu này.
+Virtual threads may be interrupted during task cancellation. If the mapper calls a blocking API such as `Thread.sleep`, or an API throwing `InterruptedException`, do not ignore this signal.
 
-Một cách xử lý thường dùng là khôi phục trạng thái interrupt rồi chuyển lỗi thành unchecked exception:
+A common approach is to restore the interrupt status and convert the error into an unchecked exception:
 
 ```java
 static Result load(Request request) {
@@ -196,70 +196,70 @@ static Result load(Request request) {
 }
 ```
 
-Trong ứng dụng thực tế, hãy ưu tiên API client hỗ trợ timeout và cancellation. Việc chỉ khôi phục interrupt nhưng tiếp tục thực hiện các thao tác blocking khác có thể làm chậm quá trình dừng tác vụ.
+In real applications, prefer client APIs that support timeouts and cancellation. Merely restoring the interrupt flag while continuing to perform other blocking operations can delay task termination.
 
-## 6. Chi phí và giới hạn hiệu năng
+## 6. Overhead and Performance Limits
 
-`mapConcurrent` dùng virtual thread để chạy mapper đồng thời. Virtual thread có chi phí thấp hơn nhiều so với việc tạo một platform thread cho mỗi tác vụ blocking, nhưng concurrency vẫn có chi phí và giới hạn.
+`mapConcurrent` uses virtual threads to run mappers concurrently. Virtual threads have much lower overhead than creating a platform thread per blocking task, yet concurrency still carries costs and limits.
 
-### Chi phí điều phối và lưu kết quả
+### Coordination and Result-Buffering Overhead
 
-Mỗi mapper invocation cần được lập lịch, theo dõi trạng thái và chuyển kết quả về pipeline. Khi tác vụ hoàn thành không đúng thứ tự đầu vào, kết quả hoàn tất sớm có thể phải chờ tác vụ trước nó để giữ encounter order. Điều này tạo ra hiện tượng *head-of-line blocking*:
+Each mapper invocation must be scheduled, tracked for status, and have its result returned to the pipeline. When tasks finish out of input order, earlier-finishing results may have to wait for preceding tasks to preserve encounter order. This creates *head-of-line blocking*:
 
 ```text
-Thứ tự đầu vào:       A -------- B ---- C ---
-Thời điểm hoàn thành:             B     C        A
-Thứ tự phát kết quả:  A -------- B     C
+Input order:          A -------- B ---- C ---
+Completion time:                 B     C        A
+Emission order:       A -------- B     C
 ```
 
-Nếu A rất chậm, B và C dù đã hoàn tất vẫn chưa thể được phát ra trước A. Các kết quả chờ có thể chiếm bộ nhớ, đặc biệt khi mỗi kết quả lớn hoặc `maxConcurrency` cao.
+If A is very slow, B and C—even though already finished—cannot be emitted before A. Waiting results can consume memory, especially when each result is large or `maxConcurrency` is high.
 
-### Mapper I/O-bound và CPU-bound
+### I/O-Bound vs. CPU-Bound Mappers
 
-`mapConcurrent` thường phù hợp khi mapper dành nhiều thời gian chờ I/O:
+`mapConcurrent` typically fits when the mapper spends most of its time waiting on I/O:
 
-- Gọi REST API hoặc RPC.
-- Đọc dữ liệu từ dịch vụ từ xa.
-- Truy vấn database độc lập.
-- Gọi thư viện blocking có thể hoạt động an toàn trên virtual thread.
+- Calling REST APIs or RPCs.
+- Reading data from remote services.
+- Running independent database queries.
+- Calling blocking libraries that operate safely on virtual threads.
 
-Với mapper chủ yếu thực hiện tính toán CPU, virtual thread không tạo thêm năng lực xử lý CPU. Số lõi xử lý vẫn giới hạn throughput; việc tăng `maxConcurrency` quá cao có thể làm tăng chi phí lập lịch, cạnh tranh CPU và bộ nhớ mà không tăng tốc đáng kể. Khi cần xử lý CPU song song, hãy cân nhắc parallel stream hoặc executor có số worker phù hợp với tài nguyên máy.
+For mappers performing mostly CPU computation, virtual threads do not add CPU processing capacity. Core count still bounds throughput; setting `maxConcurrency` too high can increase scheduling overhead, CPU contention, and memory usage without meaningful speedup. When parallel CPU work is needed, consider a parallel stream or an executor with worker count matched to machine resources.
 
-### Không phải lúc nào cũng nhanh hơn `map(...)`
+### Not Always Faster Than `map(...)`
 
-Nếu mapper chỉ đổi kiểu, chuẩn hóa chuỗi hoặc thực hiện một phép tính rất nhỏ, overhead tạo và điều phối tác vụ đồng thời có thể lớn hơn thời gian xử lý. Trong trường hợp đó, `map(...)` tuần tự thường đơn giản và hiệu quả hơn.
+If a mapper only converts types, normalizes strings, or performs a tiny calculation, the overhead of creating and coordinating concurrent tasks can exceed the processing time. In that case, sequential `map(...)` is usually simpler and more efficient.
 
-Nên đo thời gian thực tế, mức sử dụng bộ nhớ, số yêu cầu đồng thời và độ trễ p95/p99 trước khi chọn `maxConcurrency` cho production.
+Measure actual elapsed time, memory usage, concurrent request counts, and p95/p99 latency before choosing `maxConcurrency` for production.
 
-## 7. Chọn `maxConcurrency` theo giới hạn hệ thống
+## 7. Choosing `maxConcurrency` Based on System Limits
 
-Một cách bắt đầu thực tế:
+A practical starting guide:
 
-| Loại mapper | Cách chọn ban đầu |
+| Mapper Type | Initial Choice |
 | --- | --- |
-| Gọi API có quota nhỏ | Bắt đầu thấp, không vượt quota đồng thời của dịch vụ. |
-| Truy vấn database qua connection pool | Không vượt số connection có thể dành cho tác vụ này. |
-| I/O blocking có độ trễ cao | Thử tăng dần và theo dõi throughput, timeout, lỗi và bộ nhớ. |
-| Tính toán CPU nặng | Thường không phù hợp; cân nhắc parallel stream hoặc executor giới hạn worker. |
-| Mapper rất nhẹ | Dùng `map(...)` nếu không có lý do cần concurrency. |
+| Calling an API with a small quota | Start low, without exceeding the service's concurrency quota. |
+| Querying a database via a connection pool | Do not exceed the number of connections allocatable to this task. |
+| High-latency blocking I/O | Gradually increase while monitoring throughput, timeouts, errors, and memory. |
+| Heavy CPU computation | Usually unsuitable; consider a parallel stream or worker-bounded executor. |
+| Very lightweight mapper | Use `map(...)` unless concurrency is specifically needed. |
 
-Không có một con số tối ưu cho mọi ứng dụng. Nếu dịch vụ đích chỉ cho phép 5 request đồng thời, đặt `maxConcurrency` là 100 không làm hệ thống nhanh hơn một cách hữu ích; nó có thể chỉ tạo thêm tranh chấp connection, timeout hoặc lỗi throttling.
+There is no single optimal number for every application. If the target service allows only 5 concurrent requests, setting `maxConcurrency` to 100 will not usefully speed up the system; it may only cause connection contention, timeouts, or throttling errors.
 
-## 8. So sánh `map`, `parallel()` và `mapConcurrent`
+## 8. Comparing `map`, `parallel()`, and `mapConcurrent`
 
-| Cách tiếp cận | Cách thực thi | Phù hợp với |
+| Approach | Execution Model | Best Suited For |
 | --- | --- | --- |
-| `stream.map(mapper)` | Gọi mapper theo pipeline tuần tự. | Phép biến đổi nhẹ hoặc cần tuần tự hóa. |
-| `stream.parallel().map(mapper)` | Chia việc xử lý stream theo cơ chế parallel stream, thường dùng ForkJoinPool chung. | Tính toán CPU độc lập có thể chia nhỏ. |
-| `stream.gather(Gatherers.mapConcurrent(n, mapper))` | Chạy mapper trên virtual thread, giới hạn tối đa `n` lời gọi đồng thời và giữ encounter order. | Blocking I/O hoặc thao tác độc lập cần giới hạn concurrency. |
+| `stream.map(mapper)` | Calls mapper in a sequential pipeline. | Lightweight transformations or when sequential execution is needed. |
+| `stream.parallel().map(mapper)` | Splits stream work via the parallel stream mechanism, usually using the common ForkJoinPool. | Independent CPU calculations that can be partitioned. |
+| `stream.gather(Gatherers.mapConcurrent(n, mapper))` | Runs mapper on virtual threads, capped at `n` concurrent calls, preserving encounter order. | Blocking I/O or independent operations needing bounded concurrency. |
 
-`mapConcurrent` hữu ích khi muốn tăng số thao tác I/O đang chờ mà không biến toàn bộ pipeline thành parallel stream. Ngược lại, parallel stream phù hợp hơn với phép tính CPU có thể chia nhỏ và kết hợp kết quả.
+`mapConcurrent` is useful when you want to increase the number of in-flight I/O operations without turning the entire pipeline into a parallel stream. Conversely, parallel streams fit CPU calculations that can be split and combined.
 
-Không nên dùng hai cơ chế đồng thời chỉ vì muốn “nhiều thread hơn”. Kết hợp `.parallel()` với `mapConcurrent(...)` có thể làm cách thực thi khó dự đoán hơn và không tự động cải thiện throughput. Hãy chọn một mô hình concurrency phù hợp với loại công việc và đo kiểm trong môi trường gần production.
+Do not combine both concurrency mechanisms just to get "more threads." Mixing `.parallel()` with `mapConcurrent(...)` can make execution less predictable and does not automatically improve throughput. Choose one concurrency model matching the workload and benchmark in a production-like environment.
 
-## 9. Ví dụ thực tế: tải nhiều hồ sơ khách hàng
+## 9. Practical Example: Loading Multiple Customer Profiles
 
-Giả sử hệ thống có một danh sách customer ID và cần gọi dịch vụ hồ sơ cho từng ID. Dịch vụ cho phép tối đa 12 yêu cầu đang xử lý cùng lúc.
+Suppose a system has a list of customer IDs and needs to call a profile service for each ID. The service permits at most 12 concurrent requests.
 
 ```java
 import java.util.List;
@@ -282,67 +282,67 @@ public class CustomerProfileService {
 }
 ```
 
-Với pipeline này:
+With this pipeline:
 
-- Bộ lọc chạy trước gatherer để loại ID không hợp lệ.
-- `mapConcurrent` gọi `loadProfile` đồng thời, tối đa 12 lần.
-- Danh sách kết quả vẫn theo thứ tự customer ID sau bộ lọc.
-- Nếu một mapper thất bại theo cách cần phát exception, pipeline báo lỗi và các tác vụ còn lại bị hủy theo hợp đồng của gatherer.
-- `CustomerClient` phải hỗ trợ việc được gọi đồng thời; nếu client không thread-safe, cần cấu hình hoặc bảo vệ phù hợp.
+- The filter runs before the gatherer to remove invalid IDs.
+- `mapConcurrent` invokes `loadProfile` concurrently, up to 12 times at once.
+- The resulting list preserves the order of filtered customer IDs.
+- If a mapper fails in a way that requires propagating an exception, the pipeline reports the error and remaining tasks are canceled per the gatherer contract.
+- `CustomerClient` must support concurrent invocations; if the client is not thread-safe, configure or protect it appropriately.
 
-Nếu API cần trả về kết quả thành công và lỗi riêng cho từng ID thay vì dừng toàn bộ pipeline, mapper có thể chuyển exception thành một kiểu kết quả nghiệp vụ như `LoadResult`. Cách đó phải phân biệt rõ trạng thái thành công, lỗi tạm thời và lỗi không thể phục hồi; không nên biến mọi exception thành một giá trị rỗng chung chung.
+If the API needs to return individual success and failure outcomes per ID instead of aborting the whole pipeline, the mapper can translate exceptions into a domain result type such as `LoadResult`. That approach must clearly distinguish success, transient failure, and unrecoverable failure; do not turn every exception into a generic empty value.
 
-## 10. Những trường hợp cần cân nhắc trước khi dùng
+## 10. Situations Requiring Caution Before Use
 
-Không nên dùng `mapConcurrent` nếu:
+Do not use `mapConcurrent` if:
 
-- Mapper phụ thuộc vào kết quả của phần tử trước đó.
-- Thứ tự side effect bắt buộc phải đúng theo thứ tự đầu vào.
-- Mapper dùng một tài nguyên không an toàn khi truy cập đồng thời.
-- Dịch vụ đích không cho phép nhiều yêu cầu song song.
-- Công việc quá nhẹ khiến chi phí điều phối lớn hơn lợi ích.
-- Mapper CPU-bound và đã có chiến lược song song CPU phù hợp.
+- The mapper depends on the result of the previous element.
+- Side-effect order must strictly follow input order.
+- The mapper uses a resource that is unsafe for concurrent access.
+- The target service does not allow multiple parallel requests.
+- The work is so trivial that coordination overhead outweighs the benefit.
+- The mapper is CPU-bound and already has an appropriate CPU parallelism strategy.
 
-Nếu mapper có side effect, hãy kiểm tra xem các thao tác có thể chạy đồng thời và có thể bị hủy giữa chừng hay không. Nếu cần đảm bảo giao dịch hoặc thứ tự ghi, hãy đặt phần ghi ở bước tuần tự sau khi đã thu thập kết quả hoặc dùng cơ chế giao dịch thích hợp.
+If the mapper has side effects, check whether operations can run concurrently and be canceled mid-flight. If transactions or write ordering must be guaranteed, place the write logic in a sequential step after collecting results or use an appropriate transactional mechanism.
 
-## 11. Phiên bản Java và cách sử dụng hiện nay
+## 11. Java Versions and Current Usage
 
-Stream Gatherers trải qua ba mốc:
+Stream Gatherers went through three milestones:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
-| JDK 22 | [JEP 461](https://openjdk.org/jeps/461) | Preview lần đầu. |
-| JDK 23 | [JEP 473](https://openjdk.org/jeps/473) | Preview lần thứ hai. |
-| JDK 24 | [JEP 485](https://openjdk.org/jeps/485) | API chính thức. |
+| JDK 22 | [JEP 461](https://openjdk.org/jeps/461) | First preview. |
+| JDK 23 | [JEP 473](https://openjdk.org/jeps/473) | Second preview. |
+| JDK 24 | [JEP 485](https://openjdk.org/jeps/485) | Official API. |
 
-Trong dự án hiện đại, dùng `java.util.stream.Gatherers` và `Stream.gather(...)` từ JDK 24 trở lên. Không cần `--enable-preview` khi biên dịch hoặc chạy bằng API final.
+In modern projects, use `java.util.stream.Gatherers` and `Stream.gather(...)` on JDK 24 or later. `--enable-preview` is not needed when compiling or running with the final API.
 
-Ví dụ biên dịch:
+Compilation example:
 
 ```bash
 javac --release 24 -d out src/OrderedConcurrentMapping.java
 java -cp out OrderedConcurrentMapping
 ```
 
-Nếu dự án phải chạy trên JDK 22 hoặc 23, API Gatherers ở các phiên bản đó còn là preview và chữ ký có thể thay đổi giữa các preview. Hãy chọn một baseline Java đã hỗ trợ API final khi phát triển tính năng mới; không trộn mã preview cũ với mã final.
+If a project must run on JDK 22 or 23, the Gatherers API in those releases was still in preview and signatures could change between previews. Choose a Java baseline that already supports the final API when developing new features; do not mix old preview code with final code.
 
-## 12. Kiến thức cần nhớ
+## 12. Key Takeaways
 
-- `Gatherers.mapConcurrent(maxConcurrency, mapper)` thực hiện ánh xạ đồng thời bằng virtual thread.
-- `maxConcurrency` giới hạn số mapper invocation đang chạy cùng lúc; nó không phải quota số request mỗi giây.
-- Gatherer bảo toàn encounter order của stream dù các mapper có thể hoàn thành theo thứ tự khác nhau.
-- Side effect bên trong mapper vẫn xảy ra đồng thời và có thể không theo thứ tự đầu vào.
-- Khi mapper hoàn tất exceptionally, exception tương ứng được ném lại dưới dạng `RuntimeException` và các tác vụ còn lại bị hủy.
-- Khi downstream không cần thêm phần tử, việc hủy tác vụ đang chạy chỉ được thực hiện theo best effort.
-- Virtual thread phù hợp với I/O blocking; chúng không làm phép tính CPU tự nhiên chạy nhanh hơn số lõi máy.
-- Kết quả hoàn thành sớm có thể phải chờ phần tử trước đó để giữ thứ tự, gây head-of-line blocking và tiêu tốn bộ nhớ.
-- Dùng API final từ JDK 24 qua JEP 485, không dùng preview JDK 22/23 trong mã mới.
+- `Gatherers.mapConcurrent(maxConcurrency, mapper)` performs concurrent mapping using virtual threads.
+- `maxConcurrency` limits the number of concurrently running mapper invocations; it is not a requests-per-second quota.
+- The gatherer preserves the stream's encounter order even when mappers finish in a different order.
+- Side effects inside mappers still happen concurrently and may occur out of input order.
+- When a mapper completes exceptionally, the corresponding exception is rethrown as a `RuntimeException` and remaining tasks are canceled.
+- When downstream needs no more elements, canceling running tasks is performed on a best-effort basis.
+- Virtual threads fit blocking I/O; they do not make CPU calculations run faster than the machine's core count.
+- Earlier-finishing results may have to wait for preceding elements to preserve order, causing head-of-line blocking and memory consumption.
+- Use the final API from JDK 24 via JEP 485 rather than JDK 22/23 previews in new code.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — chuẩn hóa Stream Gatherers trong JDK 24.
-- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — mốc preview đầu tiên trong JDK 22.
-- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — mốc preview thứ hai trong JDK 23.
-- [Class `Gatherers` — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) — chữ ký, thứ tự kết quả, virtual threads, xử lý ngoại lệ và hủy tác vụ của `mapConcurrent`.
-- [Stream Gatherers — Java SE 24 Developer Guide](https://docs.oracle.com/en/java/javase/24/core/stream-gatherers.html) — cách dùng Gatherers, concurrency limit và ví dụ.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — standardizing Stream Gatherers in JDK 24.
+- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — first preview milestone in JDK 22.
+- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — second preview milestone in JDK 23.
+- [Class `Gatherers` — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) — signature, result ordering, virtual threads, exception handling, and task cancellation for `mapConcurrent`.
+- [Stream Gatherers — Java SE 24 Developer Guide](https://docs.oracle.com/en/java/javase/24/core/stream-gatherers.html) — how to use Gatherers, concurrency limits, and examples.
 - [Class `Stream` — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Stream.html) — intermediate operation `gather(...)`.

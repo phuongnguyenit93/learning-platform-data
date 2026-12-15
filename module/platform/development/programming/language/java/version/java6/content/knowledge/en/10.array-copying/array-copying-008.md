@@ -1,56 +1,56 @@
-# So sánh mục đích với System.arraycopy
+# Comparing Purpose Against System.arraycopy
 
-## 1. Cùng sao chép phần tử, nhưng giải quyết nhu cầu khác nhau
+## 1. Both Copy Elements, but Solve Different Needs
 
-Khi làm việc với mảng, ta thường gặp hai nhu cầu:
+When working with arrays, we commonly encounter two needs:
 
-- Tạo một mảng mới chứa toàn bộ hoặc một đoạn dữ liệu nguồn.
-- Ghi một đoạn dữ liệu vào một mảng đích đã tồn tại, tại một vị trí cụ thể.
+- Creating a new array containing all or a slice of the source data.
+- Writing a slice of data into an already existing target array at a specific position.
 
-`Arrays.copyOf` và `Arrays.copyOfRange` thuận tiện cho nhu cầu thứ nhất. `System.arraycopy` trực tiếp diễn tả nhu cầu thứ hai.
+`Arrays.copyOf` and `Arrays.copyOfRange` are convenient for the first need. `System.arraycopy` directly expresses the second need.
 
-Đừng chọn chỉ vì tên phương thức có chữ “copy”. Trước hết hãy xác định **ai tạo vùng chứa đích, dữ liệu bắt đầu ở đâu trong đích và ứng dụng muốn giữ lại những phần nào của đích**.
+Do not choose just because a method name includes "copy". First identify **who creates the target container, where the data starts in the target, and which parts of the target the application wants to preserve**.
 
-Ví dụ:
+Example:
 
 ```text
-tạo mảng mới:
-nguồn [A B C D] → kết quả mới [B C]
+creating a new array:
+source [A B C D] → new result [B C]
 
-ghi vào đích đã có:
-nguồn [A B C D]
+writing into an existing target:
+source [A B C D]
           └─┘
-đích trước [x x x x x x]
-đích sau   [x x B C x x]
+target before [x x x x x x]
+target after  [x x B C x x]
 ```
 
-Hai trường hợp đều chuyển các phần tử B và C, nhưng trường hợp thứ hai phải giữ những ô `x` nằm ngoài vùng ghi. Đó là lý do tham số vị trí đích của `System.arraycopy` có ý nghĩa riêng.
+Both cases transfer elements B and C, but the second case must keep the `x` slots outside the written region. That is why the target-position parameter of `System.arraycopy` has its own purpose.
 
-Các API này vẫn được sử dụng trong Java hiện nay. Bài dùng ví dụ chạy với Java 17 trở lên, không dựa vào hành vi lỗi thời.
+These APIs are still used in modern Java. This lesson uses examples running on Java 17 and later, without relying on obsolete behavior.
 
-## 2. Bảng chọn theo mục đích
+## 2. Selection Table by Purpose
 
-| Đặc điểm | Arrays.copyOf | Arrays.copyOfRange | System.arraycopy |
+| Characteristic | Arrays.copyOf | Arrays.copyOfRange | System.arraycopy |
 | --- | --- | --- | --- |
-| Tạo mảng kết quả mới | Có | Có | Không, bên gọi cung cấp đích |
-| Kết quả trả về | Mảng mới | Mảng mới | `void` |
-| Điểm bắt đầu ở nguồn | 0 | `from` | `srcPos` |
-| Điểm bắt đầu ở đích | 0 | 0 | `destPos` |
-| Cách mô tả kích thước | `newLength`: độ dài kết quả | `to - from`: độ dài kết quả | `length`: số phần tử cần chuyển |
-| Dùng khi cần giữ phần còn lại của đích có sẵn | Không phải vai trò trực tiếp | Không phải vai trò trực tiếp | Phù hợp |
-| Dịch phần tử trong cùng một mảng | Không trực tiếp | Không trực tiếp | Có, kể cả vùng chồng lấp |
+| Creates a new resulting array | Yes | Yes | No, caller supplies target |
+| Return value | New array | New array | `void` |
+| Starting point in source | 0 | `from` | `srcPos` |
+| Starting point in target | 0 | 0 | `destPos` |
+| How size is specified | `newLength`: result length | `to - from`: result length | `length`: number of elements to transfer |
+| Use when preserving the rest of an existing target | Not its direct role | Not its direct role | Appropriate |
+| Shifting elements within the same array | Not directly | Not directly | Yes, including overlapping regions |
 
-Ví dụ chọn nhanh:
+Quick selection examples:
 
-- Muốn bản sao độc lập về vùng chứa: `Arrays.copyOf(source, source.length)`.
-- Muốn lấy đoạn từ chỉ số 2 đến trước chỉ số 5: `Arrays.copyOfRange(source, 2, 5)`.
-- Muốn đặt ba phần tử đó vào đích bắt đầu tại chỉ số 4: `System.arraycopy(source, 2, target, 4, 3)`.
+- Want an independent copy of the container: `Arrays.copyOf(source, source.length)`.
+- Want a slice from index 2 up to before index 5: `Arrays.copyOfRange(source, 2, 5)`.
+- Want to place those three elements into a target starting at index 4: `System.arraycopy(source, 2, target, 4, 3)`.
 
-Hợp đồng chi tiết: [Arrays.copyOf và copyOfRange](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html), [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)).
+Detailed contracts: [Arrays.copyOf and copyOfRange](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html), [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)).
 
-## 3. Đọc đúng năm tham số của System.arraycopy
+## 3. Reading the Five Parameters of System.arraycopy Correctly
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 public static void arraycopy(
@@ -59,36 +59,36 @@ public static void arraycopy(
         int length)
 ```
 
-Đây là chữ ký API, không phải phần khai báo cần chép vào chương trình.
+This is the API signature, not a declaration to copy into your program.
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `src` | Đối tượng mảng nguồn |
-| `srcPos` | Chỉ số bắt đầu lấy trong nguồn |
-| `dest` | Đối tượng mảng đích đã có |
-| `destPos` | Chỉ số bắt đầu ghi trong đích |
-| `length` | Số phần tử cần sao chép |
+| `src` | Source array object |
+| `srcPos` | Starting index to read from in the source |
+| `dest` | Existing target array object |
+| `destPos` | Starting index to write to in the target |
+| `length` | Number of elements to copy |
 
-Với mỗi `i` từ 0 đến `length - 1`, vị trí tương ứng là:
+For each `i` from 0 to `length - 1`, the corresponding positions are:
 
 ```text
 src[srcPos + i] → dest[destPos + i]
 ```
 
-Ví dụ:
+Example:
 
 ```java
-// Đoạn minh họa; hai mảng đã được khởi tạo.
+// Illustrative snippet; both arrays have been initialized.
 System.arraycopy(source, 1, target, 2, 2);
 ```
 
-Lệnh này lấy hai phần tử tại chỉ số nguồn 1 và 2, rồi ghi vào chỉ số đích 2 và 3. Số 2 cuối cùng là **số lượng**, không phải mốc kết thúc của đoạn nguồn hoặc đoạn đích.
+This call takes two elements at source indices 1 and 2, and writes them into target indices 2 and 3. The final `2` is the **count**, not the ending bound of the source or target range.
 
-Hai tham số mảng có kiểu khai báo `Object` để một chữ ký có thể nhận nhiều loại mảng. Điều đó không có nghĩa mọi đối tượng `Object` đều là đối số hợp lệ: chúng vẫn phải là mảng có kiểu tương thích khi chạy.
+Both array parameters have the declared type `Object` so that one signature can accept many kinds of arrays. That does not mean any `Object` is a valid argument: they must still be arrays of compatible types at runtime.
 
-## 4. Chương trình đầy đủ: mảng mới và mảng đích có sẵn
+## 4. Complete Program: New Array and Existing Target Array
 
-Lưu tệp **ArrayCopyPurposeDemo.java**:
+Save the file **ArrayCopyPurposeDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -127,7 +127,7 @@ public class ArrayCopyPurposeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac ArrayCopyPurposeDemo.java
@@ -148,76 +148,76 @@ shift right: [1, 1, 2, 3, 4]
 shift left: [2, 3, 4, 5, 5]
 ```
 
-### Những khác biệt quan sát được
+### Observed Differences
 
-`expanded` và `slice` là hai mảng mới. `expanded` dài hơn nguồn nên có hai số 0 ở cuối. `slice` bắt đầu lại từ chỉ số 0 trong kết quả.
+`expanded` and `slice` are two new arrays. `expanded` is longer than the source, so it has two trailing zeros. `slice` starts again from index 0 in the result.
 
-`System.arraycopy` không thay tham chiếu `target` sang mảng khác. Nó ghi vào chính mảng mà `targetAlias` cũng đang trỏ tới, nên tham chiếu khác này nhìn thấy dữ liệu được ghi.
+`System.arraycopy` does not reassign the `target` reference to a different array. It writes into the very array that `targetAlias` also points to, so that other reference sees the written data.
 
-Các ô đích ngoài vùng chỉ số 2 và 3 vẫn mang giá trị -1. Không có quy tắc “xóa phần còn lại” sau thao tác sao chép.
+Target slots outside indices 2 and 3 still hold -1. There is no "clear the remaining slots" rule after the copy operation.
 
-Khi nguồn và đích là hai mảng nguyên thủy khác nhau, việc ghi đích không sửa nguồn. Trong hai ví dụ dịch phần tử, nguồn và đích cố ý là cùng một mảng nên chính mảng đó thay đổi.
+When the source and target are two different primitive arrays, writing to the target does not modify the source. In the two element-shifting examples, the source and target are intentionally the same array, so that array itself changes.
 
-## 5. Vùng chồng lấp: không cần tự chọn chiều lặp
+## 5. Overlapping Regions: No Need to Choose Loop Direction Manually
 
-Với thao tác dịch phải:
+For the right-shift operation:
 
 ```text
-trước: [1 2 3 4 5]
-lấy:    └─────┘       nguồn chỉ số 0..3
-ghi:      └─────┘     đích chỉ số 1..4
-sau:   [1 1 2 3 4]
+before: [1 2 3 4 5]
+read:    └─────┘       source indices 0..3
+write:     └─────┘     target indices 1..4
+after:  [1 1 2 3 4]
 ```
 
-Nếu tự viết vòng lặp từ trái sang phải và ghi đè ngay trong cùng mảng, giá trị vừa ghi có thể trở thành nguồn cho lần lặp sau, làm sai dữ liệu.
+If you manually write a loop from left to right and overwrite directly in the same array, a newly written value can become the source for a later iteration, corrupting the data.
 
-`System.arraycopy` hỗ trợ vùng chồng lấp trên cùng mảng. Có thể suy luận như thể đoạn nguồn được giữ riêng trước khi ghi đích. Đây là quy tắc về kết quả, không phải cam kết rằng mỗi lần gọi đều cấp phát một mảng tạm thực tế.
+`System.arraycopy` supports overlapping regions within the same array. You can reason about it as if the source range were set aside before writing to the target. This is a rule about the outcome, not a guarantee that every call allocates an actual temporary array.
 
-Khi dịch trái, ô cuối cùng vẫn giữ giá trị cũ vì nó nằm ngoài vùng ghi. Ứng dụng quản lý một bộ đệm còn phải cập nhật số phần tử đang dùng. Với mảng tham chiếu, sau khi xóa một phần tử bằng dịch trái, thường còn cần gán `null` vào ô dư để tránh giữ tham chiếu không còn cần thiết.
+When shifting left, the last slot still retains its old value because it lies outside the written region. An application managing a buffer must also update the count of used elements. With reference arrays, after removing an element by shifting left, you often also need to assign `null` to the leftover slot to avoid retaining an unneeded reference.
 
-Không dùng `Arrays.copyOfRange` để mong dịch tại chỗ: nó trả về một mảng mới. Nếu muốn dùng kết quả mới, bên gọi phải lưu hoặc trả kết quả đó.
+Do not use `Arrays.copyOfRange` expecting an in-place shift: it returns a new array. If you want to use the new result, the caller must store or return that result.
 
-## 6. Khác biệt về giới hạn: arraycopy không bù dữ liệu
+## 6. Bounds Difference: arraycopy Does Not Pad Data
 
-Với `System.arraycopy`, đoạn nguồn cần có đủ dữ liệu và đoạn đích cần đủ chỗ. Ta phải bảo đảm các vị trí không âm, `length >= 0`, và cả hai đoạn đều nằm trong mảng tương ứng.
+With `System.arraycopy`, the source range must have enough data and the target range must have enough space. You must ensure positions are non-negative, `length >= 0`, and both ranges fit within their respective arrays.
 
-Để kiểm tra mà tránh cộng tràn số, có thể diễn đạt sau khi xác nhận vị trí hợp lệ:
+To check without integer-overflow addition, you can express it after validating positions as:
 
 ```text
 length <= source.length - srcPos
 length <= target.length - destPos
 ```
 
-Nếu thiếu dữ liệu nguồn hoặc thiếu chỗ đích, phương thức báo lỗi giới hạn. Nó không tự:
+If source data is insufficient or target space is insufficient, the method reports a bounds error. It does not automatically:
 
-- Kéo dài mảng đích.
-- Chuyển ít phần tử hơn theo dung lượng còn lại.
-- Bù 0 hoặc null cho phần nguồn không có.
-- Bỏ qua phần nằm ngoài giới hạn.
+- Extend the target array.
+- Transfer fewer elements according to remaining capacity.
+- Pad with 0 or `null` for missing source elements.
+- Ignore the out-of-bounds portion.
 
-Trong khi đó:
+Meanwhile:
 
-- `Arrays.copyOf(source, newLength)` tạo kết quả theo độ dài yêu cầu; nếu dài hơn nguồn thì có phần bù mặc định.
-- `Arrays.copyOfRange(source, from, to)` cũng có thể bù khi `to` vượt cuối nguồn và `from` vẫn hợp lệ.
-- Các phần bù là 0 theo kiểu số, `false` với boolean, ký tự mã 0 với char hoặc `null` với tham chiếu.
+- `Arrays.copyOf(source, newLength)` creates a result of the requested length; if longer than the source, it has default padding.
+- `Arrays.copyOfRange(source, from, to)` can also pad when `to` exceeds the end of the source and `from` is still valid.
+- Padding values are numeric 0 by type, `false` for boolean, code-0 char for `char`, or `null` for references.
 
-Chọn tạo mảng mới để mở rộng khác với mong đợi mảng cũ tự thay đổi kích thước. Mảng Java có độ dài cố định; gán kết quả `copyOf` cho một biến chỉ làm biến đó trỏ tới mảng khác. Những tham chiếu còn giữ mảng cũ vẫn thấy độ dài cũ.
+Choosing to create a new array to grow is different from expecting the old array to resize itself. Java arrays have fixed length; assigning the result of `copyOf` to a variable only makes that variable point to a different array. References still holding the old array continue to see the old length.
 
-## 7. Kiểu phần tử và khả năng ghi đích một phần
+## 7. Element Types and Partial Target Writes
 
-`System.arraycopy` không phải công cụ chuyển đổi mọi kiểu phần tử:
+`System.arraycopy` is not a tool for converting every element type:
 
-- Không tự chuyển `int[]` thành `long[]`, dù phép gán một giá trị `int` riêng lẻ sang `long` là hợp lệ.
-- Không tự đóng gói `int[]` thành `Integer[]`.
-- Với mảng tham chiếu, từng phần tử được chuyển phải chứa được trong kiểu thực tế của mảng đích.
+- It does not automatically convert `int[]` to `long[]`, even though assigning a single `int` value to `long` is valid.
+- It does not automatically box `int[]` to `Integer[]`.
+- For reference arrays, each transferred element must be storable in the target array's actual runtime type.
 
-Một điểm quan trọng khi đích đã có dữ liệu: nếu một phần tử tham chiếu không tương thích, các phần tử đứng trước nó trong đoạn yêu cầu có thể đã được ghi. Do đó không được coi mọi lỗi sao chép đều để đích nguyên vẹn.
+An important point when the target already contains data: if a reference element is incompatible, the elements preceding it in the requested range may already have been written. Therefore, do not assume every copy failure leaves the target untouched.
 
-Ngược lại, lỗi giới hạn hoặc kiểu mảng nguyên thủy không tương thích được phát hiện theo hợp đồng trước khi sửa đích. Không gộp hai tình huống này thành một kết luận chung “có lỗi thì không đổi gì”.
+Conversely, bounds errors or incompatible primitive array types are caught per contract before modifying the target. Do not merge these two situations into a single blanket conclusion "if there's an error, nothing changes."
 
-## 8. Chương trình đầy đủ: giới hạn, kiểu và phần đã ghi
+## 8. Complete Program: Bounds, Types, and Partial Writes
 
-Lưu tệp **ArrayCopyFailureDemo.java**:
+Save the file **ArrayCopyFailureDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -257,7 +257,7 @@ public class ArrayCopyFailureDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```shell
 javac ArrayCopyFailureDemo.java
@@ -275,20 +275,20 @@ reference element mismatch
 after reference mismatch: [ok, old1, old2]
 ```
 
-Trong trường hợp cuối, `"ok"` được ghi vào ô 0 thành công. Phần tử số 42 không thể được gán vào `String[]`, nên thao tác dừng tại đó và ô 1, ô 2 vẫn giữ dữ liệu cũ.
+In the final case, `"ok"` was successfully written to slot 0. The element `42` could not be assigned into `String[]`, so the operation stopped there and slots 1 and 2 retained their old data.
 
-Khi tính toàn vẹn của đích quan trọng, có thể kiểm tra tính tương thích hoặc chuẩn bị đầy đủ kết quả trong một vùng chứa riêng trước khi công bố kết quả. Chỉ “bắt ngoại lệ rồi tiếp tục dùng đích như bản cũ” có thể làm ứng dụng sử dụng dữ liệu pha trộn.
+When target integrity matters, you can check compatibility or prepare the full result in a separate container before publishing it. Simply "catching the exception and continuing to use the target as the old data" can cause the application to use mixed data.
 
-Vùng chứa riêng cũng không tự tạo một giao dịch giữa nhiều luồng. Nếu có chia sẻ dữ liệu đồng thời, việc công bố kết quả và quyền sửa còn cần cơ chế phối hợp phù hợp.
+A separate container does not by itself create a transaction across multiple threads either. If there is concurrent data sharing, publishing the result and mutation rights still require proper coordination mechanisms.
 
-## 9. Dùng hai nhóm API cùng nhau khi ghép mảng
+## 9. Using Both API Groups Together When Concatenating Arrays
 
-Không nhất thiết phải chọn một API duy nhất cho cả thuật toán. Ví dụ ghép hai mảng có thể dùng `copyOf` để tạo vùng chứa kết quả, rồi `arraycopy` để ghi đoạn thứ hai:
+You do not have to pick a single API for an entire algorithm. For example, concatenating two arrays can use `copyOf` to create the resulting container, and then `arraycopy` to write the second segment:
 
 ```java
 import java.util.Arrays;
 
-// Phương thức thành viên, không phải chương trình độc lập.
+// Member method, not a standalone program.
 static int[] concatenate(int[] first, int[] second) {
     int totalLength = Math.addExact(first.length, second.length);
     int[] result = Arrays.copyOf(first, totalLength);
@@ -297,65 +297,65 @@ static int[] concatenate(int[] first, int[] second) {
 }
 ```
 
-Với `first = [3, 5]` và `second = [7, 9, 11]`, kết quả là `[3, 5, 7, 9, 11]`.
+With `first = [3, 5]` and `second = [7, 9, 11]`, the result is `[3, 5, 7, 9, 11]`.
 
-Từng API có vai trò rõ ràng:
+Each API has a clear role:
 
-1. `Math.addExact` kiểm tra phép cộng độ dài không tràn `int`.
-2. `copyOf` cấp phát kết quả và đưa mảng thứ nhất vào đầu.
-3. `arraycopy` đặt mảng thứ hai tại đúng vị trí sau mảng thứ nhất.
+1. `Math.addExact` checks that adding the lengths does not overflow `int`.
+2. `copyOf` allocates the result and places the first array at the beginning.
+3. `arraycopy` places the second array at the exact position after the first array.
 
-Phương thức giả định hai mảng nguồn khác `null`. Dù phép cộng không tràn, việc cấp phát vẫn có thể thất bại nếu kích thước vượt giới hạn bộ nhớ của môi trường.
+The method assumes both source arrays are non-`null`. Even if the addition does not overflow, allocation can still fail if the size exceeds the environment's memory limit.
 
-Một lựa chọn tương đương là tự `new int[totalLength]` rồi gọi `arraycopy` hai lần. Lựa chọn nào rõ hơn phụ thuộc thuật toán; không nên biến khác biệt biểu đạt thành khẳng định tốc độ khi chưa đo.
+An equivalent alternative is doing `new int[totalLength]` yourself and calling `arraycopy` twice. Which option is clearer depends on the algorithm; do not turn an expressive difference into a speed claim without measuring.
 
-## 10. Độ sâu bản sao và hiệu năng là hai câu hỏi riêng
+## 10. Copy Depth and Performance Are Two Separate Questions
 
-Cả hai nhóm API đều sao chép **giá trị phần tử**. Với mảng đối tượng, giá trị phần tử là tham chiếu, nên chúng không tự tạo bản sao của từng đối tượng.
+Both API groups copy **element values**. For object arrays, element values are references, so they do not automatically create copies of individual objects.
 
-Tạo mảng đích mới giúp tách các ô của vùng chứa. Nó chưa bảo đảm hai bên độc lập khi sửa trạng thái của đối tượng phần tử đang dùng chung.
+Creating a new target array isolates the container's slots. It does not guarantee both sides are independent when mutating the state of shared element objects.
 
-Về hiệu năng, cân nhắc công việc thực tế:
+Regarding performance, consider the actual work:
 
-- Nếu luôn cần mảng kết quả mới, việc `new` đích trước `arraycopy` vẫn có chi phí cấp phát.
-- Nếu đã có bộ đệm phù hợp, `arraycopy` cho phép ghi trực tiếp vào đó.
-- Tái sử dụng đích có thể giảm cấp phát nhưng cần quản lý phần dữ liệu cũ, quyền sở hữu và việc có luồng khác đang dùng đích hay không.
-- Không gọi `arraycopy` là “luôn nhanh hơn” chỉ vì đây là phương thức của lớp `System`; cần đo với JDK, kích thước dữ liệu và cách dùng tương ứng.
+- If a new resulting array is always needed, using `new` for the target before `arraycopy` still has allocation cost.
+- If an appropriate buffer already exists, `arraycopy` lets you write directly into it.
+- Reusing a target can reduce allocation, but requires managing old data, ownership, and whether other threads are using the target.
+- Do not call `arraycopy` "always faster" just because it is a method on the `System` class; measure with your JDK, data sizes, and usage pattern.
 
-Ưu tiên diễn tả đúng ý định và đúng hợp đồng trước. Việc tối ưu không nên thay đổi cách xử lý lỗi hoặc vô tình làm lộ vùng chứa dùng chung.
+Prioritize expressing the right intent and contract first. Optimization should not alter error handling or accidentally expose a shared container.
 
-## 11. Các lỗi thường gặp khi đổi API
+## 11. Common Mistakes When Switching APIs
 
-| Lỗi | Hệ quả |
+| Mistake | Consequence |
 | --- | --- |
-| Dùng `to` của `copyOfRange` làm `length` của `arraycopy` | Sao chép sai số lượng; đúng số lượng là `to - from` |
-| Quên cấp phát đích | Đích có thể là null và gây `NullPointerException` |
-| Mong arraycopy tự mở rộng đích | Lỗi giới hạn |
-| Ghi vào đích đang được nơi khác sử dụng | Nơi đó nhìn thấy dữ liệu bị ghi đè |
-| Bỏ qua lỗi không tương thích phần tử tham chiếu | Đích có thể đã đổi một phần |
-| Dùng tạo mảng mới để thay cho dịch tại chỗ nhưng bỏ kết quả | Mảng đang dùng không thay đổi |
-| Cho rằng đổi API tạo sao chép sâu | Các đối tượng phần tử vẫn được chia sẻ |
+| Using `to` from `copyOfRange` as `length` for `arraycopy` | Copies the wrong number of elements; the right count is `to - from` |
+| Forgetting to allocate the target | Target may be `null` and cause `NullPointerException` |
+| Expecting `arraycopy` to expand the target automatically | Bounds error |
+| Writing into a target currently used elsewhere | That code sees overwritten data |
+| Ignoring reference-element incompatibility errors | Target may already be partially modified |
+| Using new-array creation instead of in-place shift but discarding the result | The active array does not change |
+| Assuming switching APIs creates a deep copy | Element objects remain shared |
 
-Ví dụ đổi đúng một đoạn hoàn toàn nằm trong nguồn:
+Example of correctly switching a range that lies entirely within the source:
 
 ```java
 import java.util.Arrays;
 
-// Đoạn minh họa; 0 <= from <= to <= source.length.
+// Illustrative snippet; 0 <= from <= to <= source.length.
 int[] slice1 = Arrays.copyOfRange(source, from, to);
 
 int[] slice2 = new int[to - from];
 System.arraycopy(source, from, slice2, 0, to - from);
 ```
 
-Điều kiện `to <= source.length` ở đây rất quan trọng. Nếu bản ban đầu chủ ý cho phép `copyOfRange` bù phần vượt nguồn, thay bằng một lời gọi `arraycopy` có cùng số lượng sẽ không còn hành vi tương đương.
+The condition `to <= source.length` here is critical. If the original version intentionally allowed `copyOfRange` to pad past the source, replacing it with an `arraycopy` call of the same count will no longer have equivalent behavior.
 
-## 12. Thực hành chọn API
+## 12. Practice Choosing the API
 
-1. Bạn cần trả về mảng gồm bốn phần tử đầu của nguồn. Chọn API diễn tả trực tiếp nhu cầu và nêu điều gì xảy ra nếu nguồn ngắn hơn bốn.
-2. Bạn có bộ đệm dài 20, cần ghi ba phần tử vào vị trí 10 và giữ nguyên mọi ô khác. Xác định năm tham số của `arraycopy`.
-3. Bạn cần chèn một phần tử vào vị trí giữa của vùng dữ liệu đang dùng trong mảng còn chỗ trống. Vẽ đoạn cần dịch phải, rồi xác định vị trí ghi phần tử mới.
-4. Với nguồn `Object[]` chứa chuỗi rồi số nguyên, dự đoán mảng `String[]` đích sau khi sao chép thất bại.
-5. Viết lại hàm ghép mảng bằng một lần cấp phát và hai lần `arraycopy`; kiểm tra trường hợp một hoặc cả hai nguồn rỗng.
+1. You need to return an array of the first four elements of the source. Choose the API that directly expresses the requirement and state what happens if the source has fewer than four elements.
+2. You have a buffer of length 20, need to write three elements at position 10, and preserve all other slots. Identify the five parameters of `arraycopy`.
+3. You need to insert an element into the middle of the active data region in an array with spare room. Sketch the region to shift right, then determine where to write the new element.
+4. Given an `Object[]` source containing a string then an integer, predict the target `String[]` array after the copy fails.
+5. Rewrite the array concatenation method using one allocation and two `arraycopy` calls; test the cases where one or both sources are empty.
 
-Câu hỏi quyết định khi chọn API là: cần **mảng kết quả mới**, **đoạn con mới**, hay **ghi vào một vùng cụ thể của mảng hiện có**? Sau đó mới xét giới hạn, kiểu phần tử, quyền sở hữu và đường xử lý lỗi.
+The deciding question when choosing an API is: do you need a **new resulting array**, a **new sub-range**, or to **write into a specific region of an existing array**? Only after that do you examine bounds, element types, ownership, and error-handling paths.

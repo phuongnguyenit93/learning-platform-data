@@ -1,30 +1,30 @@
-# Chia sẻ StackWalker giữa các luồng
+# Sharing StackWalker Across Threads
 
-## Mục tiêu
+## Objectives
 
-`StackWalker` được giới thiệu trong Java 9 để duyệt call stack của thread hiện tại một cách có kiểm soát. API này hỗ trợ lọc frame, giới hạn số frame cần đọc và truy cập trực tiếp `Class<?>` khi bật tùy chọn phù hợp.
+`StackWalker` was introduced in Java 9 to traverse the call stack of the current thread in a controlled manner. The API supports filtering frames, limiting the number of frames read, and accessing `Class<?>` directly when the appropriate option is enabled.
 
-Một `StackWalker` có thể được chia sẻ và sử dụng đồng thời từ nhiều thread vì các instance của lớp này là thread-safe. Tuy nhiên, mỗi lần gọi `walk(...)` chỉ quan sát stack của **thread đang thực hiện lời gọi đó**. Chia sẻ đối tượng walker không biến nó thành công cụ đọc stack của mọi thread từ một thread trung tâm.
+A single `StackWalker` can be shared and used concurrently from multiple threads because instances of this class are thread-safe. However, each call to `walk(...)` only inspects the stack of the **thread executing that call**. Sharing a walker object does not turn it into a tool for reading the stacks of all threads from a central thread.
 
-Điểm cần ghi nhớ:
+Points to remember:
 
-- Có thể tạo một instance dùng chung, thường là `static final`.
-- Mỗi thread gọi `walk` sẽ duyệt stack của chính thread đó.
-- Không cần `synchronized` chỉ để bảo vệ việc gọi chung StackWalker.
-- Stream frame phải được tiêu thụ trong callback truyền cho `walk`; không lưu stream để dùng sau.
-- Nếu cần kiểm tra stack của một worker, hãy chạy thao tác thu thập stack ngay bên trong worker đó.
+- You can create a shared instance, typically `static final`.
+- Each thread calling `walk` traverses its own stack.
+- No `synchronized` block is needed merely to guard shared calls to StackWalker.
+- The frame stream must be consumed inside the callback passed to `walk`; do not store the stream for later use.
+- If you need to inspect a worker's stack, run the stack-collection operation inside that worker itself.
 
-## 1. StackWalker là gì?
+## 1. What Is StackWalker?
 
-`StackWalker` thuộc gói `java.lang` và có từ Java 9. Nó cung cấp cách duyệt các stack frame của thread đang gọi API mà không cần tạo toàn bộ `Throwable` chỉ để lấy stack trace.
+`StackWalker` belongs to the `java.lang` package and has been available since Java 9. It provides a way to walk the stack frames of the thread invoking the API without creating an entire `Throwable` just to obtain a stack trace.
 
-Tạo walker mặc định:
+Create a default walker:
 
 ~~~java
 StackWalker walker = StackWalker.getInstance();
 ~~~
 
-Duyệt các frame:
+Traverse frames:
 
 ~~~java
 walker.forEach(frame ->
@@ -33,7 +33,7 @@ walker.forEach(frame ->
 );
 ~~~
 
-Hoặc dùng `walk(Function)` để lọc và biến đổi stack thành kết quả:
+Or use `walk(Function)` to filter and transform the stack into a result:
 
 ~~~java
 List<String> frames = walker.walk(stream ->
@@ -44,58 +44,58 @@ List<String> frames = walker.walk(stream ->
 );
 ~~~
 
-`walk` phù hợp khi cần xử lý một phần stack, trả về danh sách thông tin hoặc tìm frame thỏa điều kiện. Stream được quản lý trong phạm vi lời gọi walk; callback cần thực hiện thao tác terminal trước khi trả về.
+`walk` is appropriate when you need to process part of the stack, return a list of details, or locate a frame matching a condition. The stream is scoped to the walk invocation; the callback must perform a terminal operation before returning.
 
-## 2. Vì sao có thể chia sẻ một StackWalker?
+## 2. Why Can a StackWalker Be Shared?
 
-API quy định các instance `StackWalker` là thread-safe. Cấu hình của walker được thiết lập khi tạo instance và không thay đổi trong quá trình sử dụng. Vì vậy, nhiều thread có thể đồng thời gọi `walk`, `forEach` hoặc các thao tác đọc caller trên cùng một instance.
+The API specifies that `StackWalker` instances are thread-safe. A walker's configuration is established at creation time and does not change during use. Therefore, multiple threads can concurrently call `walk`, `forEach`, or caller-lookup operations on the same instance.
 
-Một cách khai báo thường dùng:
+A common declaration:
 
 ~~~java
 private static final StackWalker WALKER =
         StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 ~~~
 
-Mỗi lần gọi walker sẽ thực hiện một lần duyệt stack theo ngữ cảnh thread hiện tại. Không có một bộ đếm position hoặc iterator dùng chung khiến các thread làm lệch kết quả của nhau.
+Each invocation of the walker performs a stack traversal in the context of the current thread. There is no shared position counter or shared iterator that could cause threads to corrupt each other's results.
 
-Không cần tạo một walker mới cho mỗi task chỉ vì task chạy trên thread khác. Tạo riêng instance chỉ hợp lý khi cần cấu hình option khác nhau hoặc muốn quản lý một cấu hình riêng cho từng thành phần.
+There is no need to create a new walker for every task simply because tasks run on different threads. Creating separate instances only makes sense when different option configurations are needed or when managing distinct configurations per component.
 
-## 3. Stack được đọc là stack của thread gọi walk
+## 3. The Stack Read Is the Stack of the Thread Calling walk
 
-Đây là điểm dễ hiểu nhầm nhất khi dùng StackWalker trong chương trình đa luồng.
+This is the most easily misunderstood point when using StackWalker in multithreaded programs.
 
-Giả sử thread main gửi một task cho ExecutorService:
+Suppose the main thread submits a task to an ExecutorService:
 
 ~~~java
 executor.submit(() -> inspectCurrentStack());
 ~~~
 
-Nếu `inspectCurrentStack()` gọi `WALKER.walk(...)`, các frame nhận được thuộc về thread pool đang thực thi task. Chúng không phải stack của thread main đã submit task.
+If `inspectCurrentStack()` calls `WALKER.walk(...)`, the frames received belong to the pool thread executing the task. They are not the stack of the main thread that submitted the task.
 
-Ngược lại, nếu main gọi `WALKER.walk(...)` sau khi submit, walker chỉ nhìn thấy stack của main tại thời điểm đó. Nó không tự chuyển sang thread worker.
+Conversely, if main calls `WALKER.walk(...)` after submitting, the walker only sees main's stack at that moment. It does not automatically switch to the worker thread.
 
-Do đó:
+Therefore:
 
-- Muốn ghi nhận stack của task: gọi StackWalker bên trong task.
-- Muốn ghi nhận stack của callback: gọi StackWalker bên trong callback.
-- Muốn ghi nhận stack của request đang được xử lý: gọi trong thread xử lý request tại thời điểm cần quan sát.
-- Không dùng StackWalker như API để truyền một thread ID rồi đọc stack của thread khác.
+- To record a task's stack: call StackWalker inside the task.
+- To record a callback's stack: call StackWalker inside the callback.
+- To record the stack of a request being processed: call on the thread handling the request at the point of observation.
+- Do not treat StackWalker as an API where you pass a thread ID to read another thread's stack.
 
-Nếu cần chẩn đoán thread khác từ một thread quản trị, hãy xem các API quản lý thread như `ThreadMXBean` trong `java.lang.management`. Đó là mục đích khác với việc chia sẻ StackWalker.
+If you need to diagnose other threads from a management thread, look at thread management APIs such as `ThreadMXBean` in `java.lang.management`. That serves a different purpose from sharing a StackWalker.
 
-## 4. Cấu hình StackWalker bằng Option
+## 4. Configuring StackWalker with Options
 
-`StackWalker.getInstance(...)` cho phép chọn những loại frame và thông tin được giữ lại.
+`StackWalker.getInstance(...)` lets you choose which types of frames and information are retained.
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| Mặc định, không bật option | Bỏ qua reflection frame và hidden frame trong kết quả thông thường |
-| `SHOW_REFLECT_FRAMES` | Bao gồm frame do reflection tạo ra |
-| `SHOW_HIDDEN_FRAMES` | Bao gồm hidden frame như một số frame do runtime hoặc lambda implementation tạo ra |
-| `RETAIN_CLASS_REFERENCE` | Cho phép lấy đối tượng `Class<?>` từ StackFrame và dùng `getCallerClass()` |
+| Default, no options enabled | Omits reflection frames and hidden frames from normal results |
+| `SHOW_REFLECT_FRAMES` | Includes frames generated by reflection |
+| `SHOW_HIDDEN_FRAMES` | Includes hidden frames such as certain frames generated by the runtime or lambda implementation |
+| `RETAIN_CLASS_REFERENCE` | Allows retrieving the `Class<?>` object from StackFrame and using `getCallerClass()` |
 
-Ví dụ bật class reference:
+Example enabling class references:
 
 ~~~java
 StackWalker walker = StackWalker.getInstance(
@@ -103,7 +103,7 @@ StackWalker walker = StackWalker.getInstance(
 );
 ~~~
 
-Khi bật option này, có thể gọi:
+When this option is enabled, you can call:
 
 ~~~java
 Class<?> declaringClass = walker.walk(stream ->
@@ -113,9 +113,9 @@ Class<?> declaringClass = walker.walk(stream ->
 );
 ~~~
 
-Nếu không bật `RETAIN_CLASS_REFERENCE`, gọi `StackFrame.getDeclaringClass()` sẽ ném `UnsupportedOperationException`. Nếu chỉ cần tên lớp, có thể dùng `getClassName()` mà không cần giữ Class reference.
+If `RETAIN_CLASS_REFERENCE` is not enabled, calling `StackFrame.getDeclaringClass()` throws `UnsupportedOperationException`. If you only need the class name, you can use `getClassName()` without retaining class references.
 
-Có thể kết hợp nhiều option bằng một Set:
+Multiple options can be combined using a Set:
 
 ~~~java
 Set<StackWalker.Option> options = EnumSet.of(
@@ -126,19 +126,19 @@ Set<StackWalker.Option> options = EnumSet.of(
 StackWalker walker = StackWalker.getInstance(options);
 ~~~
 
-Chỉ bật những option thực sự cần thiết. Hiển thị thêm hidden hoặc reflection frame có thể làm stack dài và khó đọc hơn.
+Enable only the options actually needed. Showing additional hidden or reflection frames can make the stack longer and harder to read.
 
-## 5. Dùng walk đúng phạm vi và thời gian sống của Stream
+## 5. Using walk Within the Proper Scope and Stream Lifetime
 
-`walk(Function)` cung cấp một Stream các StackFrame để callback xử lý. Stream này được đóng khi callback kết thúc. Vì vậy, không trả stream ra ngoài hoặc lưu nó vào field để dùng ở thread khác.
+`walk(Function)` supplies a Stream of StackFrames for the callback to process. This stream is closed when the callback finishes. Therefore, do not return the stream outside or save it into a field for use on another thread.
 
-Không nên viết:
+Do not write:
 
 ~~~java
 Stream<StackWalker.StackFrame> saved = walker.walk(stream -> stream);
 ~~~
 
-Stream đã hết thời gian sử dụng sau khi callback trả về. Thay vào đó, hãy chuyển frame thành dữ liệu cần giữ ngay trong callback:
+The stream has expired once the callback returns. Instead, convert frames into the data to keep inside the callback:
 
 ~~~java
 List<String> snapshot = walker.walk(stream ->
@@ -149,17 +149,17 @@ List<String> snapshot = walker.walk(stream ->
 );
 ~~~
 
-Danh sách String có thể được trả về, ghi log hoặc gửi sang thread khác. Cách này giữ lại thông tin cần thiết mà không giữ stream sống ngắn hoặc phụ thuộc vào lần duyệt stack đã kết thúc.
+The List of Strings can be returned, logged, or passed to another thread. This retains the needed information without keeping a short-lived stream or depending on an already-finished stack walk.
 
-Nếu cần giữ class reference, có thể chuyển frame thành `Class<?>` trong callback khi walker được tạo với `RETAIN_CLASS_REFERENCE`. Chỉ giữ dữ liệu thực sự cần cho chẩn đoán để tránh giữ tham chiếu không cần thiết.
+If class references must be kept, you can map frames to `Class<?>` inside the callback when the walker is created with `RETAIN_CLASS_REFERENCE`. Retain only the data actually needed for diagnostics to avoid holding unnecessary references.
 
-## 6. Chia sẻ StackWalker và dữ liệu ứng dụng là hai vấn đề khác nhau
+## 6. Sharing StackWalker vs. Sharing Application Data Are Two Separate Concerns
 
-Thread-safe của StackWalker chỉ đảm bảo việc sử dụng chính instance walker có thể diễn ra đồng thời. Nó không tự bảo vệ dữ liệu do ứng dụng ghi nhận trong callback.
+StackWalker's thread safety only guarantees that using the walker instance itself can happen concurrently. It does not automatically protect application data recorded inside the callback.
 
-Ví dụ, nếu nhiều thread cùng ghi kết quả vào một `ArrayList` dùng chung, vẫn cần đồng bộ hoặc dùng collection phù hợp với concurrency. Tương tự, logger, cache hoặc bộ đếm tùy chỉnh cần tuân theo quy tắc thread-safety riêng.
+For example, if multiple threads write results into a shared `ArrayList`, synchronization or a concurrency-safe collection is still required. Similarly, custom loggers, caches, or counters must follow their own thread-safety rules.
 
-Mẫu tốt là để mỗi task tạo kết quả cục bộ rồi trả về:
+A good pattern is for each task to produce a local result and return it:
 
 ~~~java
 Future<List<String>> result = executor.submit(
@@ -167,15 +167,15 @@ Future<List<String>> result = executor.submit(
 );
 ~~~
 
-Sau đó thread điều phối lấy kết quả bằng Future. Nếu cần gom kết quả từ nhiều task, dùng collection thread-safe hoặc tổng hợp sau khi các Future hoàn tất.
+The coordinating thread then retrieves results via the Future. If results from multiple tasks must be aggregated, use a thread-safe collection or combine them after the Futures complete.
 
-Không thêm `synchronized` quanh toàn bộ `WALKER.walk(...)` nếu không có trạng thái dùng chung khác cần bảo vệ. Khóa như vậy chỉ làm các lần đọc stack phải xếp hàng và giảm khả năng chạy song song.
+Do not wrap `WALKER.walk(...)` in `synchronized` if there is no other shared state to protect. Such locking merely forces stack walks to queue up and reduces parallelism.
 
-## 7. Giới hạn số frame và chi phí thu thập
+## 7. Limiting Frame Count and Collection Cost
 
-Duyệt stack có chi phí. Nếu chỉ cần vị trí gọi gần nhất, không cần thu thập toàn bộ stack.
+Walking the stack has overhead. If only the nearest call site is needed, there is no need to collect the entire stack.
 
-Dùng `limit(n)` để dừng sớm:
+Use `limit(n)` to stop early:
 
 ~~~java
 List<String> topFrames = WALKER.walk(stream ->
@@ -186,19 +186,19 @@ List<String> topFrames = WALKER.walk(stream ->
 );
 ~~~
 
-Một số thực hành hữu ích:
+Helpful practices:
 
-- Chỉ lấy số frame đủ cho mục đích log hoặc tracing.
-- Lọc các frame thuộc package nội bộ nếu cần hiển thị stack gọn.
-- Tránh gọi stack walking trong vòng lặp nóng nếu không cần.
-- Không chuyển mọi frame thành StackTraceElement hoặc String nếu chỉ cần tên method đầu tiên.
-- Chọn option tối thiểu để giảm lượng frame cần xử lý.
+- Collect only as many frames as needed for logging or tracing.
+- Filter out internal package frames when a compact stack display is desired.
+- Avoid invoking stack walking inside hot loops unless necessary.
+- Do not convert every frame into a StackTraceElement or String if only the first method name is needed.
+- Select minimal options to reduce the number of frames processed.
 
-Overload `getInstance(options, estimatedDepth)` cho phép cung cấp độ sâu dự kiến như một gợi ý tối ưu bộ nhớ. Đây là ước lượng, không phải giới hạn số frame; muốn giới hạn kết quả vẫn phải dùng `limit(n)`.
+The `getInstance(options, estimatedDepth)` overload lets you provide an expected depth as a memory-allocation hint. This is an estimate, not a frame limit; to cap results you still must use `limit(n)`.
 
-## 8. Ví dụ hoàn chỉnh: một StackWalker dùng chung trong ExecutorService
+## 8. Complete Example: One Shared StackWalker in an ExecutorService
 
-Tệp `StackWalkerSharingDemo.java`:
+File `StackWalkerSharingDemo.java`:
 
 ~~~java
 import java.util.Arrays;
@@ -246,14 +246,14 @@ public class StackWalkerSharingDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all StackWalkerSharingDemo.java
 java StackWalkerSharingDemo
 ~~~
 
-Một lần chạy mẫu:
+A sample run:
 
 ~~~text
 task-A on pool-1-thread-1 top=StackWalkerSharingDemo.inspect
@@ -262,35 +262,35 @@ task-C on pool-1-thread-2 top=StackWalkerSharingDemo.inspect
 task-D on pool-1-thread-1 top=StackWalkerSharingDemo.inspect
 ~~~
 
-Tên thread được ExecutorService phân công có thể thay đổi giữa các lần chạy. Điều cần quan sát là cả bốn task dùng cùng một instance `WALKER`, nhưng mỗi kết quả ghi nhận thread đang thực thi task và frame đầu tiên là `StackWalkerSharingDemo.inspect`.
+The thread names assigned by ExecutorService can vary across runs. What to observe is that all four tasks use the same `WALKER` instance, yet each result records the thread executing that task and the top frame as `StackWalkerSharingDemo.inspect`.
 
-Task C và D có thể chạy trên cùng thread đã chạy task A hoặc B vì thread pool tái sử dụng worker. StackWalker vẫn đọc stack hiện tại tại từng lần gọi, không giữ stack của task trước.
+Tasks C and D may run on the same thread that previously ran task A or B because the thread pool reuses workers. StackWalker still reads the current stack on each call without retaining the previous task's stack.
 
-## 9. Lỗi thường gặp
+## 9. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Solution |
 |---|---|---|
-| Tạo một StackWalker mới cho mỗi task mà không có lý do | Hiểu nhầm instance không thread-safe | Chia sẻ một instance đã cấu hình nếu các task cần cùng option |
-| Nghĩ walker dùng chung đọc được stack của mọi thread | Nhầm thread-safety với khả năng inspect thread khác | Gọi walk bên trong thread cần thu thập stack |
-| Lưu Stream<StackFrame> để xử lý sau | Stream bị đóng khi callback walk kết thúc | Chuyển frame thành String hoặc dữ liệu cần thiết ngay trong callback |
-| Gọi getDeclaringClass() khi chưa bật option | Class reference không được giữ theo cấu hình mặc định | Tạo walker với RETAIN_CLASS_REFERENCE |
-| Bật mọi option mặc định | Stack có thể chứa nhiều frame nội bộ khó đọc | Chỉ bật SHOW_REFLECT_FRAMES/SHOW_HIDDEN_FRAMES khi cần |
-| Đồng bộ mọi lần gọi walk | Tạo tranh chấp không cần thiết | Chỉ đồng bộ dữ liệu ứng dụng thực sự dùng chung |
-| Giữ toàn bộ stack cho một log ngắn | Tốn chi phí và làm log nhiễu | Dùng limit và filter |
-| Cho rằng tên thread trong pool gắn cố định với một task | Executor tái sử dụng worker | Ghi task ID cùng thread name khi cần đối chiếu |
+| Creating a new StackWalker for every task without reason | Mistakenly assuming instances are not thread-safe | Share one configured instance if tasks need the same options |
+| Thinking a shared walker can read any thread's stack | Confusing thread-safety with cross-thread inspection | Call walk inside the thread whose stack needs to be collected |
+| Saving Stream<StackFrame> for later processing | The stream is closed when the walk callback ends | Convert frames to Strings or required data inside the callback |
+| Calling getDeclaringClass() without enabling the option | Class references are not retained in the default configuration | Create the walker with RETAIN_CLASS_REFERENCE |
+| Enabling all options by default | The stack may contain many hard-to-read internal frames | Enable SHOW_REFLECT_FRAMES/SHOW_HIDDEN_FRAMES only when needed |
+| Synchronizing every call to walk | Creates unnecessary contention | Synchronize only application data that is genuinely shared |
+| Capturing the entire stack for a brief log | Adds overhead and clutters logs | Use limit and filter |
+| Assuming a pool thread name is permanently tied to one task | Executors reuse worker threads | Log a task ID alongside the thread name when correlation is needed |
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-- Tạo một StackWalker dùng chung nếu nhiều thread cần cùng cấu hình.
-- Có thể khai báo instance là `static final`.
-- Nhớ rằng StackWalker thread-safe; không khóa chỉ để bảo vệ instance.
-- Gọi `walk` bên trong thread mà stack cần được quan sát.
-- Không nhầm việc chia sẻ walker với việc đọc stack của thread khác.
-- Tiêu thụ Stream trong callback `walk` và chỉ trả dữ liệu đã chuyển đổi.
-- Bật `RETAIN_CLASS_REFERENCE` khi cần `getDeclaringClass()` hoặc `getCallerClass()`.
-- Chỉ bật hidden/reflection frame khi chẩn đoán yêu cầu.
-- Giới hạn số frame và tránh stack walking quá thường xuyên.
-- Tự bảo vệ collection hoặc trạng thái dùng chung do callback cập nhật.
-- Nếu cần inspect thread khác từ bên ngoài, dùng công cụ quản lý thread phù hợp.
+- Create a shared StackWalker if multiple threads need the same configuration.
+- You can declare the instance as `static final`.
+- Remember that StackWalker is thread-safe; do not lock merely to protect the instance.
+- Call `walk` inside the thread whose stack must be observed.
+- Do not confuse sharing a walker with reading another thread's stack.
+- Consume the Stream inside the `walk` callback and return only converted data.
+- Enable `RETAIN_CLASS_REFERENCE` when `getDeclaringClass()` or `getCallerClass()` is needed.
+- Enable hidden/reflection frames only when diagnostics require them.
+- Limit frame counts and avoid overly frequent stack walking.
+- Protect any shared collections or state updated by callbacks yourself.
+- If external inspection of another thread is required, use an appropriate thread management tool.
 
-`StackWalker` có thể được chia sẻ an toàn giữa nhiều thread, nhưng mỗi lần duyệt luôn gắn với thread gọi nó. Dùng một instance cấu hình ổn định, gọi `walk` ngay trong task cần quan sát và chuyển frame thành dữ liệu ngay trong callback là cách đơn giản để tận dụng API này trong ứng dụng đa luồng.
+`StackWalker` can be safely shared across multiple threads, yet each traversal is always bound to the thread invoking it. Using a single stably configured instance, calling `walk` directly inside the task to inspect, and converting frames into data inside the callback is the straightforward way to leverage this API in multithreaded applications.

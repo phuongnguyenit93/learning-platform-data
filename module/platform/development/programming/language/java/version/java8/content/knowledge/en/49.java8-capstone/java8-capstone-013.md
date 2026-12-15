@@ -1,89 +1,89 @@
-# Bài tổng hợp trên JDK hiện hành với các kỹ thuật Java 8 còn áp dụng
+# Capstone Project on a Modern JDK Using Still-Applicable Java 8 Techniques
 
-**Chủ đề:** Java 8 → Thực hành → Bài tổng hợp trên JDK hiện hành với các kỹ thuật Java 8 còn áp dụng.
+**Topic:** Java 8 → Practice → Capstone project on a modern JDK using still-applicable Java 8 techniques.
 
-Bài này xây dựng một ứng dụng quản lý công việc nhỏ (Task Board) để ghép các kỹ thuật Java 8 thành một chương trình có cấu trúc rõ ràng: mô hình dữ liệu bất biến, kiểm tra đầu vào, repository tra cứu, xử lý ngày tháng, lọc và tổng hợp dữ liệu, sắp xếp theo nhiều tiêu chí, tìm kiếm có thể vắng mặt và chạy các báo cáo độc lập bất đồng bộ.
+This lesson builds a small task management application (Task Board) combining Java 8 techniques into a well-structured program: an immutable data model, input validation, lookup repository, date handling, filtering and aggregation, multi-criteria sorting, possibly-absent searches, and running independent reports asynchronously.
 
-Mục tiêu là dùng những API Java 8 vẫn có giá trị trong ứng dụng hiện đại, sau đó biên dịch bằng một JDK mới với mức API Java 8. Cách làm này hữu ích khi một hệ thống cần chạy trên nhiều runtime hoặc đang nâng cấp JDK nhưng chưa muốn nâng baseline ngôn ngữ/API của ứng dụng.
+The goal is to use Java 8 APIs that remain valuable in modern applications, then compile with a modern JDK targeting the Java 8 API level. This approach is useful when a system must run across multiple runtimes or is upgrading its JDK without yet raising the application's language/API baseline.
 
-## 1. Chọn đúng JDK và mức tương thích
+## 1. Choosing the Right JDK and Compatibility Level
 
-Tại ngày **06/11/2026**, trang tải JDK của Oracle liệt kê:
+As of **2026-11-06**, Oracle's JDK download page lists:
 
-- **JDK 27** là bản feature release mới nhất.
-- **JDK 25** là bản Long-Term Support (LTS) mới nhất.
+- **JDK 27** as the latest feature release.
+- **JDK 25** as the latest Long-Term Support (LTS) release.
 
-JDK feature release nhận các cải tiến mới theo chu kỳ phát hành; bản LTS phù hợp hơn khi tổ chức cần một mốc hỗ trợ dài hạn. Lựa chọn runtime production còn phụ thuộc chính sách hỗ trợ của vendor, hệ điều hành, thư viện và tổ chức.
+Feature releases receive new improvements on a regular release cadence; LTS releases fit organizations needing a long-term support baseline. Production runtime selection also depends on vendor support policies, operating systems, libraries, and organizational standards.
 
-Ứng dụng trong bài chỉ dùng API có từ Java 8, vì vậy có thể:
+The application in this lesson uses only APIs available since Java 8, so it can:
 
-- Biên dịch trực tiếp bằng JDK 8.
-- Hoặc dùng JDK mới và `javac --release 8` để kiểm tra source, bytecode và API surface tương thích Java 8.
+- Compile directly with JDK 8.
+- Or use a newer JDK with `javac --release 8` to verify Java 8 source, bytecode, and API surface compatibility.
 
-**Môi trường kiểm thử thực tế của bài:** Azul OpenJDK 24.0.2. Chương trình đã biên dịch thành công với `javac --release 8`, chạy trên JDK 24.0.2 và `javap` xác nhận bytecode `major version: 52` (Java 8). Bài không tuyên bố đã chạy chương trình trên JDK 27 hoặc JDK 8 runtime.
+**Actual test environment used for this lesson:** Azul OpenJDK 24.0.2. The program compiled cleanly with `javac --release 8`, ran on JDK 24.0.2, and `javap` confirmed bytecode `major version: 52` (Java 8). This lesson does not claim to have run the program on JDK 27 or a JDK 8 runtime.
 
-Điểm phân biệt:
+Key distinctions:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| JDK dùng để biên dịch | Bộ compiler và công cụ đang chạy, ví dụ JDK 24 hoặc 27 |
-| `--release 8` | Giới hạn ngôn ngữ/bytecode/API theo Java 8 |
-| Bytecode major version 52 | Class file target Java 8 |
-| Runtime chạy chương trình | JVM thực tế nạp class file; trong lần kiểm thử này là JDK 24.0.2 |
-| JDK hiện hành | Phiên bản mới nhất tại thời điểm tra cứu; không đồng nghĩa với JDK đang cài trên máy |
+| JDK used to compile | The compiler and toolchain running, e.g., JDK 24 or 27 |
+| `--release 8` | Constrains language, bytecode, and APIs to Java 8 |
+| Bytecode major version 52 | Class file targeting Java 8 |
+| Runtime running the program | Actual JVM loading class files; in this test run, JDK 24.0.2 |
+| Current JDK | Latest version at lookup time; not synonymous with the JDK installed locally |
 
-**Không dùng `-source 8 -target 8` một mình để thay cho `--release 8` khi biên dịch bằng JDK mới.** Hai tùy chọn source/target không tự giới hạn các API mà compiler nhìn thấy; có thể vô tình gọi method chỉ tồn tại từ Java 9 trở lên rồi tạo class file Java 8 nhưng không chạy được trên Java 8. `--release` giải quyết cả giới hạn API.
+**Never use `-source 8 -target 8` alone instead of `--release 8` when compiling on a newer JDK.** Those two flags do not restrict the platform APIs visible to the compiler; you can accidentally call a method introduced in Java 9+ and produce a Java 8 class file that fails on Java 8. `--release` enforces API bounds as well.
 
-Trên JDK 8, compiler chưa có tùy chọn `--release`; dùng compiler JDK 8 trực tiếp để bảo đảm API baseline.
+On JDK 8, the compiler does not have `--release`; invoke the JDK 8 compiler directly to preserve the API baseline.
 
-## 2. Bài toán thực hành
+## 2. Practice Problem
 
-Task Board quản lý các công việc kỹ thuật. Mỗi công việc có:
+Task Board manages engineering tasks. Each task has:
 
-- Mã công việc.
-- Tiêu đề.
-- Nhóm phụ trách: `PLATFORM`, `WEB`, `QA`.
-- Trạng thái: `TODO`, `IN_PROGRESS`, `DONE`.
-- Mức ưu tiên: `HIGH`, `MEDIUM`, `LOW`.
-- Ngày đến hạn.
-- Thời lượng ước tính, tính bằng phút.
+- Task ID.
+- Title.
+- Owning team: `PLATFORM`, `WEB`, `QA`.
+- Status: `TODO`, `IN_PROGRESS`, `DONE`.
+- Priority: `HIGH`, `MEDIUM`, `LOW`.
+- Due date.
+- Estimated duration in minutes.
 
-Ứng dụng cần thực hiện:
+The application must:
 
-1. Kiểm tra dữ liệu bắt buộc và thời lượng không âm.
-2. Từ chối mã công việc trùng nhau.
-3. Tra cứu một công việc bằng ID và biểu diễn trường hợp không tìm thấy.
-4. Xác định công việc còn hoạt động, quá hạn và sắp đến hạn.
-5. Đếm số công việc theo trạng thái.
-6. Tổng hợp phút ước tính còn lại theo nhóm.
-7. Lọc công việc ưu tiên cao nhưng chưa hoàn thành.
-8. Sắp xếp công việc quá hạn theo ưu tiên, ngày đến hạn và ID.
-9. Chạy hai báo cáo độc lập bằng `CompletableFuture`.
-10. Đóng executor đúng vòng đời và kiểm tra kết quả bằng assertion.
+1. Validate required fields and non-negative estimates.
+2. Reject duplicate task IDs.
+3. Look up a task by ID and represent the not-found case.
+4. Identify active, overdue, and upcoming tasks.
+5. Count tasks by status.
+6. Sum remaining estimated minutes by team.
+7. Filter high-priority tasks that are not yet done.
+8. Sort overdue tasks by priority, due date, and ID.
+9. Run two independent reports with `CompletableFuture`.
+10. Shut down the executor cleanly and verify results with assertions.
 
-Dữ liệu demo được cố định ở ngày **2025-03-10** để stdout luôn lặp lại được. Trong ứng dụng thực, ngày hiện tại sẽ đến từ `Clock.systemDefaultZone()` hoặc một Clock được cấu hình theo múi giờ nghiệp vụ.
+Demo data is pinned to **2025-03-10** so stdout is always reproducible. In a real application, today's date comes from `Clock.systemDefaultZone()` or a `Clock` configured to the business time zone.
 
-## 3. Các kỹ thuật Java 8 được kết hợp
+## 3. Java 8 Techniques Combined
 
-| Kỹ thuật | Nơi sử dụng | Giá trị trong ứng dụng |
+| Technique | Where Used | Value in Application |
 |---|---|---|
-| Lambda và method reference | Predicate, Stream, Comparator | Mô tả quy tắc lọc/chuyển đổi ngắn gọn |
-| Functional interfaces | `Predicate<Task>` | Ghép điều kiện bằng `and` |
-| Default method trong interface | `TaskView.isActive()` | Chia sẻ hành vi mặc định |
-| Static method trong interface | `TaskView.hasText()` | Đặt helper liên quan trực tiếp đến abstraction |
-| Immutable class | `Task` | Dữ liệu an toàn khi nhiều báo cáo cùng đọc |
-| `Map.putIfAbsent` | Repository | Phát hiện ID trùng |
-| `Optional` | `findById`, kết quả tìm công việc | Biểu diễn rõ trường hợp không có dữ liệu |
-| `java.time` | `LocalDate`, `Clock` | Xử lý ngày hạn và kiểm thử thời gian xác định |
-| Stream API | Lọc, nhóm, sắp xếp | Tạo báo cáo từ cùng một nguồn |
-| Collectors | `groupingBy`, `counting`, `summingInt` | Tích lũy số liệu theo nhóm |
-| Comparator | Xếp thứ tự nhiều tiêu chí | Tạo kết quả có tie-breaker rõ ràng |
-| CompletableFuture | Chạy báo cáo độc lập | Kết hợp các kết quả bất đồng bộ |
-| ExecutorService | Quản lý worker threads | Kiểm soát executor và đóng tài nguyên |
+| Lambdas and method references | `Predicate`, `Stream`, `Comparator` | Express filtering/transformation rules concisely |
+| Functional interfaces | `Predicate<Task>` | Compose conditions with `and` |
+| Interface default methods | `TaskView.isActive()` | Share default behavior |
+| Interface static methods | `TaskView.hasText()` | Place helpers directly on the abstraction |
+| Immutable class | `Task` | Safe to read concurrently across reports |
+| `Map.putIfAbsent` | Repository | Detect duplicate IDs |
+| `Optional` | `findById`, search outcomes | Represent absence explicitly |
+| `java.time` | `LocalDate`, `Clock` | Handle due dates and deterministic time tests |
+| Stream API | Filter, group, sort | Derive multiple reports from one source |
+| Collectors | `groupingBy`, `counting`, `summingInt` | Aggregate metrics by group |
+| `Comparator` | Multi-criteria ordering | Deterministic sorting with tie-breakers |
+| `CompletableFuture` | Running independent reports | Combine asynchronous results |
+| `ExecutorService` | Managing worker threads | Control executor lifecycle and resource cleanup |
 
-Tất cả API dùng trong chương trình chính đều thuộc Java 8. Không dùng `record`, `var`, `List.of`, `Stream.toList`, `Optional.stream`, switch expression hoặc `ExecutorService.close()`.
+All APIs used in the main program belong to Java 8. It avoids `record`, `var`, `List.of`, `Stream.toList`, `Optional.stream`, switch expressions, and `ExecutorService.close()`.
 
-## 4. Luồng xử lý tổng thể
+## 4. Overall Processing Flow
 
 ~~~text
 Input tasks
@@ -121,13 +121,13 @@ Other synchronous views:
   - urgent active count
 ~~~
 
-Các báo cáo chỉ đọc cùng một danh sách task bất biến. Không có thread nào sửa collection trong lúc Stream đang duyệt, do đó không cần đồng bộ hóa dữ liệu báo cáo.
+Reports only read the same immutable task list. No thread mutates the collection while a Stream traverses it, so no synchronization is needed for report data.
 
-## 5. Mô hình dữ liệu và interface Java 8
+## 5. Data Model and Java 8 Interfaces
 
-### 5.1. Default method và static method
+### 5.1. Default methods and static methods
 
-Java 8 cho phép interface có `default` method và `static` method.
+Java 8 lets interfaces define `default` methods and `static` methods.
 
 ~~~java
 interface TaskView {
@@ -144,38 +144,38 @@ interface TaskView {
 }
 ~~~
 
-- `isActive()` là hành vi mặc định. Class implement interface có thể dùng trực tiếp hoặc override khi có quy tắc riêng.
-- `hasText()` là static method của interface, gọi bằng `TaskView.hasText(...)`; static method không được kế thừa như default method.
-- Interface vẫn khai báo các method trừu tượng mà implementation phải cung cấp.
+- `isActive()` is default behavior. Implementing classes can use it directly or override it for custom rules.
+- `hasText()` is a static method on the interface, invoked as `TaskView.hasText(...)`; static methods are not inherited like default methods.
+- The interface still declares abstract methods that implementations must provide.
 
-Dùng default method khi một hành vi có ý nghĩa chung cho các implementation. Không biến interface thành một nơi chứa mọi helper không liên quan đến abstraction.
+Use default methods when behavior applies generally across implementations. Never turn an interface into a dumping ground for helpers unrelated to the abstraction.
 
-### 5.2. Vì sao Task là immutable?
+### 5.2. Why is `Task` immutable?
 
-`Task` có các thuộc tính `private final`, constructor kiểm tra đầu vào và không có setter. Các kiểu field được chọn đều bất biến hoặc enum: `String`, `LocalDate`, enum và `int`.
+`Task` has `private final` fields, a validating constructor, and no setters. Every field type is immutable or an enum: `String`, `LocalDate`, enums, and `int`.
 
-Một task sau khi tạo không thay đổi trạng thái. Nếu cần chuyển trạng thái, ứng dụng tạo một Task mới với dữ liệu mới. Cách này giúp:
+Once created, a `Task` never changes state. To change status, the application constructs a new `Task` with the updated data. This helps:
 
-- Dễ đọc và kiểm thử.
-- Giảm lỗi khi nhiều báo cáo cùng đọc.
-- Tránh thay đổi object giữa lúc Stream đang chạy.
-- Dễ chia sẻ dữ liệu qua executor.
+- Make code easier to read and test.
+- Reduce bugs when multiple reports read concurrently.
+- Prevent mutating objects mid-Stream traversal.
+- Share data safely across an executor.
 
-Immutable object không tự làm cho toàn bộ chương trình thread-safe; collection và các tài nguyên khác vẫn cần có vòng đời/ownership rõ ràng.
+Immutable objects alone do not make an entire program thread-safe; collections and other resources still need clear ownership and lifecycles.
 
-### 5.3. Validation ở constructor
+### 5.3. Constructor validation
 
-Ví dụ kiểm tra:
+Validation checks:
 
-- ID và title không được null/rỗng/toàn khoảng trắng.
-- `team`, `status`, `priority`, `dueDate` không được null.
-- `estimateMinutes` không được âm.
+- `id` and `title` must not be `null`, empty, or blank.
+- `team`, `status`, `priority`, and `dueDate` must not be `null`.
+- `estimateMinutes` must not be negative.
 
-Đây là validation bất biến của domain model. Quy tắc phụ thuộc nghiệp vụ như “không được hoàn thành task sau ngày release” nên đặt ở service/domain policy phù hợp, không nhồi tất cả vào constructor.
+This enforces intrinsic invariants of the domain model. Cross-entity or policy rules like "cannot complete a task after release date" belong in an appropriate service/domain policy rather than crammed into the constructor.
 
-## 6. Repository và Optional
+## 6. Repository and `Optional`
 
-Repository lập chỉ mục task bằng ID:
+The repository indexes tasks by ID:
 
 ~~~java
 Map<String, Task> index = new LinkedHashMap<String, Task>();
@@ -188,9 +188,9 @@ for (Task task : tasks) {
 }
 ~~~
 
-`putIfAbsent` là method của `Map` có từ Java 8. Nó chỉ thêm mapping khi key chưa có giá trị. Với repository này, ID trùng là lỗi dữ liệu nên chương trình từ chối ngay khi tạo repository.
+`putIfAbsent` has been on `Map` since Java 8. It inserts the mapping only if the key has no existing value. For this repository, duplicate IDs are a data error, so construction fails immediately.
 
-Tra cứu trả về:
+Lookup returns:
 
 ~~~java
 Optional<Task> findById(String id) {
@@ -198,7 +198,7 @@ Optional<Task> findById(String id) {
 }
 ~~~
 
-`Optional<Task>` thể hiện rõ rằng kết quả có thể không tồn tại. Caller xử lý bằng `map`, `orElse`, `orElseGet`, `ifPresent` hoặc `orElseThrow`.
+`Optional<Task>` signals explicitly that the result may be absent. Callers handle it with `map`, `orElse`, `orElseGet`, `ifPresent`, or `orElseThrow`.
 
 ~~~java
 String title = repository.findById("T-999")
@@ -206,17 +206,17 @@ String title = repository.findById("T-999")
         .orElse("not found");
 ~~~
 
-Không trả `null` từ một method được thiết kế để trả `Optional`. Không dùng `Optional` làm field bắt buộc trong mọi entity; nó thường phù hợp nhất ở return type của API tra cứu.
+Never return `null` from a method designed to return `Optional`. Never use `Optional` for every field in an entity; it fits best as the return type of lookup APIs.
 
-## 7. Ngày đến hạn và Clock
+## 7. Due Dates and `Clock`
 
-Dùng `LocalDate` cho ngày đến hạn vì nghiệp vụ chỉ quan tâm ngày lịch, không phải một thời điểm tuyệt đối có offset.
+Use `LocalDate` for due dates because the domain cares only about calendar dates, not an absolute instant with an offset.
 
 ~~~java
 LocalDate dueDate = LocalDate.of(2025, 3, 10);
 ~~~
 
-Không lấy ngày trực tiếp bằng `LocalDate.now()` ở nhiều nơi trong business logic. Inject `Clock`:
+Do not scatter `LocalDate.now()` calls throughout business logic. Inject `Clock`:
 
 ~~~java
 final class TaskReports {
@@ -232,13 +232,13 @@ final class TaskReports {
 }
 ~~~
 
-Production có thể truyền:
+Production can pass:
 
 ~~~java
 Clock.systemDefaultZone()
 ~~~
 
-Test có thể truyền:
+Tests can pass:
 
 ~~~java
 Clock.fixed(
@@ -247,13 +247,13 @@ Clock.fixed(
         ZoneOffset.UTC)
 ~~~
 
-Clock cố định làm cho các điều kiện “quá hạn”, “đến hạn hôm nay” và “sắp đến hạn” xác định. Test không còn phụ thuộc ngày máy chạy.
+A fixed clock makes "overdue", "due today", and "upcoming" conditions deterministic. Tests no longer depend on the machine's system date.
 
-**Lưu ý timezone:** `LocalDate` không chứa timezone. Khi nghiệp vụ xác định ngày theo một vùng như `Asia/Ho_Chi_Minh`, hãy chọn zone rõ ràng ở nơi chuyển từ `Instant` sang `LocalDate`. Đừng để timezone mặc định của máy chủ quyết định ngày nghiệp vụ một cách vô tình.
+**Timezone note:** `LocalDate` has no time zone. When business logic defines "today" in a specific region like `Asia/Ho_Chi_Minh`, pick the zone explicitly where `Instant` converts to `LocalDate`. Never let the server's default time zone choose the business date accidentally.
 
-## 8. Lambda, Predicate và method reference
+## 8. Lambdas, `Predicate`, and Method References
 
-Điều kiện task còn hoạt động được biểu diễn bằng `Predicate<Task>`:
+The active-urgent condition is expressed with `Predicate<Task>`:
 
 ~~~java
 Predicate<Task> urgentActive = Task::isActive;
@@ -265,27 +265,27 @@ long urgentCount = tasks.stream()
         .count();
 ~~~
 
-- `Task::isActive` là method reference.
-- Lambda tiếp theo kiểm tra priority.
-- `Predicate.and` kết hợp hai điều kiện theo logic AND.
-- `filter` chỉ giữ task thỏa cả hai điều kiện.
+- `Task::isActive` is a method reference.
+- The lambda checks priority.
+- `Predicate.and` combines both conditions with logical AND.
+- `filter` keeps only tasks matching both conditions.
 
-Các functional interface phổ biến khác:
+Other common functional interfaces:
 
-| Interface | Input | Output | Trường hợp dùng |
+| Interface | Input | Output | Use Case |
 |---|---|---|---|
-| `Predicate<T>` | T | boolean | Điều kiện lọc |
-| `Function<T,R>` | T | R | Chuyển đổi |
-| `Consumer<T>` | T | void | Thực hiện hành động |
-| `Supplier<T>` | Không | T | Cung cấp giá trị |
-| `UnaryOperator<T>` | T | T | Biến đổi cùng kiểu |
-| `BiFunction<T,U,R>` | T, U | R | Kết hợp hai giá trị |
+| `Predicate<T>` | `T` | `boolean` | Filter condition |
+| `Function<T,R>` | `T` | `R` | Transformation |
+| `Consumer<T>` | `T` | `void` | Side-effecting action |
+| `Supplier<T>` | None | `T` | Value provider |
+| `UnaryOperator<T>` | `T` | `T` | Same-type transformation |
+| `BiFunction<T,U,R>` | `T`, `U` | `R` | Combine two inputs |
 
-Ưu tiên method reference khi nó làm rõ ý định; dùng lambda khi cần biểu đạt logic nhiều bước hoặc nhiều tham số.
+Prefer method references when they clarify intent; use lambdas when multi-step logic or multiple parameters are needed.
 
-## 9. Stream và Collector trong báo cáo
+## 9. Streams and Collectors in Reports
 
-### 9.1. Đếm task theo trạng thái
+### 9.1. Counting tasks by status
 
 ~~~java
 Map<Status, Long> countByStatus =
@@ -295,11 +295,11 @@ Map<Status, Long> countByStatus =
                 Collectors.counting()));
 ~~~
 
-- `groupingBy` tạo nhóm theo trạng thái.
-- `EnumMap` phù hợp với enum key và có thứ tự theo khai báo enum.
-- `counting` trả về `Long`.
+- `groupingBy` groups by status.
+- `EnumMap` fits enum keys and preserves enum declaration order.
+- `counting` returns `Long`.
 
-### 9.2. Tổng phút ước tính theo nhóm
+### 9.2. Total estimated minutes by team
 
 ~~~java
 Map<Team, Integer> activeMinutesByTeam =
@@ -312,9 +312,9 @@ Map<Team, Integer> activeMinutesByTeam =
                                 Task::getEstimateMinutes)));
 ~~~
 
-Báo cáo chỉ tính task chưa DONE. Nếu tổng phút có thể vượt giới hạn `int`, dùng `summingLong` và kiểu `Long`.
+The report includes only tasks not yet `DONE`. If total minutes could exceed `int`, use `summingLong` and type `Long`.
 
-### 9.3. Lọc công việc quá hạn
+### 9.3. Filtering overdue tasks
 
 ~~~java
 LocalDate asOf = today();
@@ -325,15 +325,15 @@ List<Task> overdue = tasks.stream()
         .collect(Collectors.toList());
 ~~~
 
-Chụp `asOf` một lần trước pipeline để toàn bộ báo cáo dùng cùng một ngày. Nếu gọi clock trong từng phần tử, một pipeline chạy qua thời điểm nửa đêm có thể áp dụng hai ngày khác nhau.
+Capture `asOf` once before the pipeline so the entire report uses the same date. Querying the clock per element could apply two different dates if a pipeline runs across midnight.
 
-### 9.4. Comparator nhiều tiêu chí
+### 9.4. Multi-criteria `Comparator`
 
-Quy tắc xếp công việc quá hạn:
+Sorting rules for overdue tasks:
 
-1. Priority HIGH trước MEDIUM, MEDIUM trước LOW.
-2. Cùng priority thì ngày đến hạn sớm hơn trước.
-3. Cùng ngày thì ID tăng dần.
+1. Priority `HIGH` before `MEDIUM`, `MEDIUM` before `LOW`.
+2. Equal priority: earlier due date first.
+3. Equal due date: ascending ID.
 
 ~~~java
 Comparator<Task> order = Comparator
@@ -342,11 +342,11 @@ Comparator<Task> order = Comparator
         .thenComparing(Task::getId);
 ~~~
 
-Priority dùng rank tường minh thay vì `ordinal()`. Thứ tự enum có thể bị thay đổi khi sửa source; một rank nghiệp vụ tường minh làm ý định rõ hơn.
+`Priority` uses an explicit `rank` instead of `ordinal()`. Enum declaration order can change during edits; an explicit business rank makes intent clear.
 
-Thêm tie-breaker giúp thứ tự báo cáo ổn định. Nếu chỉ so priority và ngày, các task cùng hai giá trị đó có thể giữ thứ tự encounter của nguồn.
+Adding a tie-breaker stabilizes report ordering. Without it, tasks tied on priority and date would fall back to source encounter order.
 
-### 9.5. Task sắp đến hạn tiếp theo
+### 9.5. Next upcoming task
 
 ~~~java
 Optional<Task> nextUpcoming = tasks.stream()
@@ -358,13 +358,13 @@ Optional<Task> nextUpcoming = tasks.stream()
                 .thenComparing(Task::getId));
 ~~~
 
-Báo cáo loại task đã quá hạn, sau đó tìm ngày đến hạn gần nhất trong các task còn hoạt động. Nếu hai task cùng ngày, priority cao hơn đứng trước.
+The report excludes overdue tasks, then picks the earliest due date among active tasks. On equal dates, higher priority ranks first.
 
-`min` trả `Optional<Task>` vì có thể không còn task nào phù hợp.
+`min` returns `Optional<Task>` because no matching task may remain.
 
-## 10. CompletableFuture và ExecutorService
+## 10. `CompletableFuture` and `ExecutorService`
 
-Hai báo cáo độc lập — đếm theo trạng thái và lấy danh sách quá hạn — có thể chạy song song.
+Two independent reports—status counts and overdue tasks—can run concurrently.
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -391,46 +391,46 @@ try {
 }
 ~~~
 
-### 10.1. Vì sao truyền Executor tường minh?
+### 10.1. Why pass an `Executor` explicitly?
 
-Overload `supplyAsync(supplier)` không có executor sử dụng default asynchronous execution facility, thường là `ForkJoinPool.commonPool()`.
+The `supplyAsync(supplier)` overload without an executor uses the default asynchronous execution facility, usually `ForkJoinPool.commonPool()`.
 
-Dùng `supplyAsync(supplier, executor)` giúp ứng dụng:
+Using `supplyAsync(supplier, executor)` lets the application:
 
-- Kiểm soát số thread.
-- Phân tách workload báo cáo khỏi common pool.
-- Quản lý lifecycle executor.
-- Cấu hình riêng cho tác vụ I/O hoặc CPU khi ứng dụng mở rộng.
+- Control thread counts.
+- Isolate reporting workloads from the common pool.
+- Manage executor lifecycle.
+- Tune separate pools for I/O vs. CPU tasks as the application scales.
 
-Ví dụ này dùng hai thread vì có hai báo cáo độc lập. Kích thước pool thực tế phải dựa vào workload, độ chờ I/O, CPU và giới hạn tài nguyên.
+This example uses two threads for two independent reports. Production pool sizing must reflect actual workload, I/O wait, CPU, and resource limits.
 
-### 10.2. allOf và join
+### 10.2. `allOf` and `join`
 
-`CompletableFuture.allOf(...)` tạo một future hoàn thành khi tất cả future đầu vào hoàn thành. Nó không tự trả về danh sách kết quả có kiểu; sau khi `allOf` hoàn thành, đọc từng future bằng `join()`.
+`CompletableFuture.allOf(...)` creates a future that completes once all input futures complete. It does not return a typed list of results itself; after `allOf` finishes, read each future via `join()`.
 
-`join()` không khai báo checked exception; nếu stage thất bại, nó ném `CompletionException`. Nếu cần xử lý `InterruptedException`, `ExecutionException` hoặc timeout bằng checked exception, dùng `get()` hoặc `get(timeout, unit)` phù hợp.
+`join()` declares no checked exceptions; if a stage fails, it throws `CompletionException`. If handling `InterruptedException`, `ExecutionException`, or timeouts via checked exceptions is required, use `get()` or `get(timeout, unit)`.
 
-### 10.3. Non-async và async continuation
+### 10.3. Non-async and async continuations
 
-- `thenApply(...)` có thể chạy trên thread hoàn thành stage trước đó hoặc thread gọi thao tác completion.
-- `thenApplyAsync(...)` dùng asynchronous execution facility mặc định.
-- `thenApplyAsync(..., executor)` dùng executor được truyền.
+- `thenApply(...)` may run on the thread that completed the previous stage or the thread invoking composition.
+- `thenApplyAsync(...)` uses the default asynchronous execution facility.
+- `thenApplyAsync(..., executor)` runs on the supplied executor.
 
-Không giả định mọi callback đều chạy trên một thread riêng. Chọn async hay non-async theo công việc và latency, không theo tên method.
+Never assume every callback runs on a separate thread. Choose async vs. non-async based on work cost and latency, not method name.
 
-### 10.4. Đóng executor
+### 10.4. Shutting down the executor
 
-`shutdown()` ngừng nhận task mới nhưng cho task đã submit chạy xong. `awaitTermination` chờ executor kết thúc. Nếu quá thời hạn, `shutdownNow()` yêu cầu dừng các task đang chạy và trả lại task đang chờ; đây là nỗ lực best-effort, không bảo đảm mọi tác vụ lập tức dừng.
+`shutdown()` stops accepting new tasks while letting submitted tasks finish. `awaitTermination` waits for completion. If it times out, `shutdownNow()` requests cancellation of running tasks and returns queued ones; this is best effort and does not guarantee instant termination.
 
-Khi bị interrupt, gọi `shutdownNow()` và khôi phục interrupt status bằng `Thread.currentThread().interrupt()`.
+On interruption, call `shutdownNow()` and restore the interrupt flag via `Thread.currentThread().interrupt()`.
 
-Trong code Java 8, không dùng `try (ExecutorService executor = ...)`: `ExecutorService` chỉ trở thành `AutoCloseable` từ Java 19. Dùng `shutdown`/`awaitTermination` tường minh để giữ tương thích Java 8.
+In Java 8 code, do not write `try (ExecutorService executor = ...)`: `ExecutorService` became `AutoCloseable` only in Java 19. Use explicit `shutdown`/`awaitTermination` to preserve Java 8 compatibility.
 
-## 11. Chương trình hoàn chỉnh: TaskBoardDemo.java
+## 11. Complete Program: `TaskBoardDemo.java`
 
-Chương trình sau là một file độc lập, dùng các API Java 8 và có thể biên dịch bằng JDK mới với `--release 8`.
+The program below is self-contained, uses Java 8 APIs, and compiles on modern JDKs with `--release 8`.
 
-Lưu thành **`TaskBoardDemo.java`**:
+Save as **`TaskBoardDemo.java`**:
 
 ~~~java
 import java.time.Clock;
@@ -810,43 +810,43 @@ public class TaskBoardDemo {
 }
 ~~~
 
-## 12. Biên dịch và chạy
+## 12. Compile and Run
 
-### 12.1. Trên JDK 8
+### 12.1. On JDK 8
 
-Đặt file trong thư mục làm việc rồi chạy:
+Place the file in your working directory and run:
 
 ~~~bash
 javac -encoding UTF-8 TaskBoardDemo.java
 java TaskBoardDemo
 ~~~
 
-### 12.2. Trên JDK mới nhưng giữ Java 8 API
+### 12.2. On a newer JDK while preserving Java 8 APIs
 
 ~~~bash
 javac --release 8 -Xlint:all,-options -encoding UTF-8 TaskBoardDemo.java
 java TaskBoardDemo
 ~~~
 
-`--release 8` được dùng với JDK 9 trở lên. Nếu dùng JDK 8, bỏ `--release` và `-Xlint:all,-options`.
+`--release 8` is used on JDK 9 and later. On JDK 8, omit `--release` and `-Xlint:all,-options`.
 
-Kiểm tra class file:
+Inspect the class file:
 
 ~~~bash
 javap -verbose TaskBoardDemo
 ~~~
 
-Tìm dòng:
+Look for the line:
 
 ~~~text
 major version: 52
 ~~~
 
-Major version 52 xác nhận bytecode target Java 8. Khi chạy trên JDK mới hơn, JVM mới vẫn hỗ trợ class file cũ theo nguyên tắc tương thích ngược.
+Major version 52 confirms class files targeting Java 8. When running on a newer JDK, the newer JVM supports older class files under backward compatibility.
 
-## 13. Kết quả chạy đã xác minh
+## 13. Verified Execution Output
 
-Stdout từ JDK 24.0.2 sau khi biên dịch bằng `--release 8`:
+Stdout from JDK 24.0.2 after compiling with `--release 8`:
 
 ~~~text
 asOf=2025-03-10
@@ -860,71 +860,71 @@ findMissing=not found
 checks=PASS
 ~~~
 
-Giải thích:
+Explanation:
 
-- Có 7 task trong repository.
-- Trạng thái: 4 TODO, 2 IN_PROGRESS, 1 DONE.
-- Thời lượng của task đang hoạt động: PLATFORM 130 phút, WEB 150 phút, QA 110 phút.
-- T-101 và T-103 đã quá hạn, đều có priority HIGH; T-101 có due date sớm hơn nên đứng trước.
-- Task sắp đến hạn gần nhất là T-107; hai task đến hạn hôm nay được so priority trước, vì vậy HIGH đứng trước LOW.
-- Có 3 task vừa active vừa HIGH.
-- Tra cứu T-999 trả kết quả vắng mặt và được biểu diễn thành `"not found"`.
-- Repository từ chối ID trùng; tất cả assertion đều PASS.
+- There are 7 tasks in the repository.
+- Statuses: 4 `TODO`, 2 `IN_PROGRESS`, 1 `DONE`.
+- Active task estimates: `PLATFORM` 130 minutes, `WEB` 150 minutes, `QA` 110 minutes.
+- `T-101` and `T-103` are overdue, both `HIGH` priority; `T-101` has an earlier due date so it comes first.
+- The next upcoming task is `T-107`; among two tasks due today, priority compares first, so `HIGH` precedes `LOW`.
+- There are 3 tasks that are both active and `HIGH`.
+- Looking up `T-999` returns absent and renders as `"not found"`.
+- The repository rejects duplicate IDs; all assertions pass.
 
-## 14. Vì sao thiết kế này phù hợp với ứng dụng thực tế?
+## 14. Why Does This Design Suit Real-World Applications?
 
-### 14.1. Tách domain, repository và report
+### 14.1. Separating domain, repository, and reports
 
-- `Task` giữ dữ liệu và invariant.
-- `TaskRepository` chịu trách nhiệm tra cứu và uniqueness của ID.
-- `TaskReports` chịu trách nhiệm các phép đọc/tổng hợp.
-- `main` chỉ lắp ghép dependency và trình bày kết quả.
+- `Task` holds data and invariants.
+- `TaskRepository` owns lookups and ID uniqueness.
+- `TaskReports` owns read queries and aggregations.
+- `main` only wires dependencies and renders output.
 
-Cách tách này giúp thay nguồn dữ liệu mà không phải viết lại logic báo cáo. Ví dụ repository sau này có thể đọc từ database, còn `TaskReports` vẫn nhận `List<Task>` hoặc một abstraction tương đương.
+This separation lets you swap the data source without rewriting report logic. For example, the repository can later read from a database while `TaskReports` continues taking `List<Task>` or an equivalent abstraction.
 
-### 14.2. Không dùng mutable shared state trong pipeline
+### 14.2. Avoiding mutable shared state in pipelines
 
-Báo cáo không sửa `tasks`, `Task` bất biến và các collector tạo container kết quả riêng. Khi chạy hai báo cáo bằng executor, chúng không cùng ghi vào một `HashMap` hoặc `ArrayList`.
+Reports do not modify `tasks`, `Task` is immutable, and collectors allocate their own output containers. When running two reports on an executor, they never concurrently write into a shared `HashMap` or `ArrayList`.
 
-Nếu sau này thêm cache dùng chung, cần xác định ownership, concurrency policy và cách invalidation riêng.
+If a shared cache is added later, define explicit ownership, concurrency policy, and invalidation rules.
 
-### 14.3. Dùng Clock để test nghiệp vụ ngày tháng
+### 14.3. Using `Clock` to test date logic
 
-Thay vì mock static `LocalDate.now()`, inject `Clock`. Đây là cách test tự nhiên của `java.time` và cho phép chạy cùng một test ở nhiều ngày khác nhau.
+Instead of static-mocking `LocalDate.now()`, inject `Clock`. That is the idiomatic `java.time` way to test and lets the same test suite run across multiple dates.
 
-### 14.4. Dùng Comparator với tie-breaker
+### 14.4. Using `Comparator` with tie-breakers
 
-Thứ tự sắp xếp là một phần của contract báo cáo. Nếu chỉ sort theo priority mà không có tie-breaker, hai task có cùng priority có thể giữ thứ tự theo nguồn. Với API trả top-N hoặc báo cáo có snapshot, nên xác định đầy đủ thứ tự.
+Sort order is part of a report's contract. Sorting solely by priority without a tie-breaker leaves tied tasks in source order. For top-N APIs or snapshot reports, define a complete ordering.
 
-### 14.5. Dùng CompletableFuture đúng phạm vi
+### 14.5. Scoping `CompletableFuture` properly
 
-Hai báo cáo là hai phép đọc độc lập, phù hợp để chạy song song. Nếu tác vụ phụ thuộc kết quả trước, dùng `thenCompose` hoặc `thenApply` phù hợp. Không tạo thread pool mới cho từng task hoặc từng request mà không có kế hoạch quản lý.
+The two reports are independent read operations suited to parallel execution. When a task depends on an earlier result, use `thenCompose` or `thenApply`. Never spawn a new thread pool per task or per request without lifecycle management.
 
-Nếu ứng dụng chỉ có một vài phép tính rất nhỏ, chạy tuần tự có thể đơn giản và nhanh hơn do không có overhead scheduling.
+If an application performs only a few tiny calculations, sequential execution can be simpler and faster due to zero scheduling overhead.
 
-## 15. Phân biệt API Java 8 với các API bổ sung về sau
+## 15. Distinguishing Java 8 APIs from Later Additions
 
-Các tính năng hiện đại sau vẫn hữu ích trên JDK mới nhưng **không nằm trong baseline Java 8**:
+The modern features below are useful on newer JDKs yet **not part of the Java 8 baseline**:
 
-| API/tính năng | Có từ | Thay thế/ý nghĩa |
+| API / Feature | Since | Alternative / Meaning |
 |---|---:|---|
-| `var` cho local variables | Java 10 | Local variable type inference |
-| `List.of`, `Map.of`, `Set.of` | Java 9 | Factory tạo collection không sửa đổi |
-| `Optional.stream()` | Java 9 | Chuyển Optional thành Stream 0/1 phần tử |
-| `Stream.takeWhile/dropWhile` | Java 9 | Cắt/bỏ prefix theo Predicate |
-| `Collectors.filtering/flatMapping` | Java 9 | Downstream collectors |
-| `Collectors.toUnmodifiableList` | Java 10 | Collector tạo List không sửa đổi |
-| `record` | Java 16 | Data carrier class ngắn gọn |
-| `Stream.toList()` | Java 16 | Kết quả List không sửa đổi |
-| `mapMulti` | Java 16 | Một cách flatten dữ liệu trong Stream |
-| `ExecutorService` implements `AutoCloseable` | Java 19 | Có thể dùng try-with-resources |
-| Pattern matching for `instanceof` | Java 16 | Rút gọn kiểm tra/cast |
-| Switch expressions | Java 14 | Switch trả về giá trị |
-| Text blocks | Java 15 | Chuỗi nhiều dòng |
+| `var` for local variables | Java 10 | Local variable type inference |
+| `List.of`, `Map.of`, `Set.of` | Java 9 | Unmodifiable collection factories |
+| `Optional.stream()` | Java 9 | Convert `Optional` to a 0/1-element Stream |
+| `Stream.takeWhile`/`dropWhile` | Java 9 | Slice/drop prefix by `Predicate` |
+| `Collectors.filtering`/`flatMapping` | Java 9 | Downstream collectors |
+| `Collectors.toUnmodifiableList` | Java 10 | Collector producing an unmodifiable `List` |
+| `record` | Java 16 | Concise data carrier classes |
+| `Stream.toList()` | Java 16 | Unmodifiable `List` result |
+| `mapMulti` | Java 16 | Alternative way to flatten elements in a Stream |
+| `ExecutorService` implements `AutoCloseable` | Java 19 | Enables `try-with-resources` |
+| Pattern matching for `instanceof` | Java 16 | Simplifies type checks and casts |
+| Switch expressions | Java 14 | Switch returning a value |
+| Text blocks | Java 15 | Multi-line string literals |
 
-Không cần tránh các API mới khi dự án đã nâng baseline. Chỉ cần **không gọi API mới hơn baseline** nếu chương trình phải chạy trên Java 8. Khi nâng runtime, nên nâng từng nhóm API có lợi ích rõ ràng và kiểm tra dependency/test tương ứng.
+There is no reason to avoid newer APIs once a project raises its baseline. Simply **avoid calling APIs newer than the baseline** while the program must run on Java 8. When upgrading runtimes, adopt batches of beneficial APIs deliberately and verify dependencies and tests.
 
-Ví dụ, trên Java 16+ có thể dùng:
+For example, on Java 16+ you can write:
 
 ~~~java
 List<String> ids = tasks.stream()
@@ -932,7 +932,7 @@ List<String> ids = tasks.stream()
         .toList();
 ~~~
 
-Nhưng trên Java 8 phải dùng:
+Whereas on Java 8 you must write:
 
 ~~~java
 List<String> ids = tasks.stream()
@@ -940,212 +940,212 @@ List<String> ids = tasks.stream()
         .collect(Collectors.toList());
 ~~~
 
-`Stream.toList()` và `Collectors.toList()` không có cùng guarantee về khả năng sửa đổi. Đừng chỉ thay tên method mà bỏ qua contract collection trả về.
+`Stream.toList()` and `Collectors.toList()` do not provide identical mutability guarantees. Never change method names blindly while ignoring the returned collection's contract.
 
-## 16. Các lỗi thường gặp khi kết hợp kỹ thuật Java 8
+## 16. Common Mistakes When Combining Java 8 Techniques
 
-1. **Gọi `LocalDate.now()` rải rác trong logic.** Khó kiểm thử và có thể đổi ngày giữa pipeline; inject Clock và chụp một ngày cho mỗi báo cáo.
-2. **Dùng `Date`/`Calendar` cho logic ngày mới.** Ưu tiên `java.time`; chỉ chuyển đổi với API cũ ở boundary cần interop.
-3. **Trả null từ repository.** Dùng `Optional` nếu “không tìm thấy” là một kết quả hợp lệ.
-4. **Gọi `Optional.get()` không kiểm tra.** Dùng `orElse`, `orElseGet`, `orElseThrow`, `ifPresent` hoặc `map`.
-5. **Dùng Optional làm field cho mọi thuộc tính.** Thường chỉ cần Optional ở return type khi giá trị có thể vắng mặt.
-6. **Dùng `ordinal()` làm mã nghiệp vụ của enum.** Thứ tự khai báo enum có thể thay đổi; dùng code/rank tường minh.
-7. **Comparator thiếu tie-breaker.** Kết quả top-N có thể khó tái lập.
-8. **Comparator dùng phép trừ để so sánh số.** Có thể overflow; dùng `comparingInt`, `comparingLong` hoặc `comparing`.
-9. **Dùng Stream như Collection.** Stream là pipeline single-use; terminal operation tiêu thụ stream.
-10. **Tái sử dụng cùng một Stream.** Tạo stream mới từ nguồn cho mỗi báo cáo.
-11. **Sửa collection nguồn trong `filter` hoặc `map`.** Tránh structural modification khi pipeline đang duyệt.
-12. **Dùng side effect trong `forEach` để tích lũy Map/List.** Ưu tiên collector.
-13. **Giả định `groupingBy` trả Map có thứ tự cụ thể.** Dùng map factory khi thứ tự là contract.
-14. **Dùng `toMap` mà không xử lý key trùng.** Chọn merge function hoặc từ chối dữ liệu trùng theo nghiệp vụ.
-15. **Chạy parallel mặc định vì nghĩ luôn nhanh hơn.** Đo workload; chi phí chia/gộp có thể cao hơn lợi ích.
-16. **Chia sẻ mutable list/map cho nhiều CompletableFuture.** Dùng input bất biến hoặc cấu trúc concurrent đúng mục đích.
-17. **Gọi `supplyAsync` mà không nghĩ về executor.** Overload mặc định dùng common pool; tác vụ blocking có thể ảnh hưởng workload khác.
-18. **Quên đóng ExecutorService.** Dùng `shutdown`, `awaitTermination` và `shutdownNow` theo policy.
-19. **Nhầm `shutdownNow()` là bảo đảm dừng ngay.** Nó chỉ cố gắng interrupt; task cần hợp tác với interruption.
-20. **Dùng `join()` rồi giả định không thể thất bại.** `join` ném `CompletionException` khi stage hoàn tất exceptional.
-21. **Gọi `get()`/`join()` quá sớm.** Có thể vô hiệu hóa lợi ích bất đồng bộ; kết hợp stage rồi chờ ở boundary.
-22. **Dùng `CompletableFuture` cho mọi phép tính nhỏ.** Chỉ thêm async khi có concurrency hoặc I/O độc lập cần thiết.
-23. **Dùng `-source 8 -target 8` mà không giới hạn API.** Ưu tiên `--release 8` khi compiler JDK 9+.
-24. **Dùng API Java 9+ trong code Java 8 vì compiler mới vẫn biên dịch.** Kiểm tra bằng `--release 8`.
-25. **Nhầm bytecode version với runtime đã được kiểm thử.** Major version 52 xác nhận class file target 8, không chứng minh đã chạy trên mọi JDK vendor/runtime.
+1. **Scattering `LocalDate.now()` in business logic.** Hard to test and can shift dates mid-pipeline; inject `Clock` and capture one date per report.
+2. **Using `Date`/`Calendar` for new date logic.** Prefer `java.time`; convert with legacy APIs only at interop boundaries.
+3. **Returning `null` from repositories.** Use `Optional` when "not found" is a valid outcome.
+4. **Calling `Optional.get()` unchecked.** Use `orElse`, `orElseGet`, `orElseThrow`, `ifPresent`, or `map`.
+5. **Using `Optional` as a field for every property.** Usually keep `Optional` on lookup return types where absence is possible.
+6. **Using `ordinal()` as a business priority code.** Enum order can change during edits; explicit ranks express policy clearly.
+7. **`Comparator` missing a tie-breaker.** Top-N results can become irreproducible.
+8. **`Comparator` subtracting numbers.** Can overflow; use `comparingInt`, `comparingLong`, or `comparing`.
+9. **Treating `Stream` like a `Collection`.** Streams are single-use pipelines consumed by terminal operations.
+10. **Reusing the same `Stream`.** Create a fresh stream from the source for each report.
+11. **Mutating the source collection inside `filter` or `map`.** Avoid structural modification while a pipeline traverses it.
+12. **Using side effects in `forEach` to populate a `Map`/`List`.** Prefer collectors.
+13. **Assuming `groupingBy` returns a specific ordered `Map`.** Supply a map factory when order is part of the contract.
+14. **Using `toMap` without handling duplicate keys.** Choose a merge function or reject duplicates per business rules.
+15. **Running parallel by default assuming it is always faster.** Measure workloads; split/combine cost can outweigh gains.
+16. **Sharing mutable lists/maps across `CompletableFuture`s.** Use immutable inputs or appropriate concurrent structures.
+17. **Calling `supplyAsync` without considering the executor.** The default overload uses the common pool; blocking work can starve other tasks.
+18. **Forgetting to shut down `ExecutorService`.** Use `shutdown`, `awaitTermination`, and `shutdownNow` per policy.
+19. **Mistaking `shutdownNow()` for an instant stop guarantee.** It only attempts interruption; tasks must cooperate with interruption.
+20. **Using `Stream.toList()` in a Java 8 baseline.** Added in Java 16.
+21. **Using `record` in Java 8.** `record` was finalized in Java 16.
+22. **Using `var` in Java 8 source.** Local variable type inference arrived in Java 10.
+23. **Using `try-with-resources` on `ExecutorService` in Java 8.** It implemented `AutoCloseable` starting in Java 19.
+24. **Running parallel streams by default.** Measure workloads and evaluate split/combine costs first.
+25. **Using `ordinal()` as business priority rank.** Enum declaration order can shift; explicit rank expresses policy clearly.
 
-## 17. Ma trận kiểm thử nên có
+## 17. Recommended Test Matrix
 
-| Case | Dữ liệu | Kết quả mong đợi |
+| Case | Data | Expected Outcome |
 |---|---|---|
-| ID hợp lệ | `"T-200"` | Task được tạo |
-| ID null/rỗng | `null`, `""`, `"   "` | Constructor từ chối |
-| Title rỗng | `" "` | Constructor từ chối |
-| Estimate âm | `-1` | Constructor từ chối |
-| Ngày đến hạn hôm nay | dueDate = today | Không phải overdue |
-| Ngày trước hôm nay | dueDate < today, task active | Overdue |
-| Task DONE quá hạn | status DONE | Không được tính overdue |
-| Task ID không có | `T-999` | Optional empty |
-| Task ID có | `T-101` | Optional present |
-| ID trùng | Hai task cùng ID | Repository từ chối |
-| Không có task | Danh sách rỗng | Count 0, Optional empty |
-| Không có task active | Tất cả DONE | Tổng phút active bằng 0 |
-| Hai task cùng priority | Khác dueDate | Ngày sớm hơn đứng trước |
-| Hai task cùng dueDate | Khác priority | Priority rank thấp hơn đứng trước |
-| Hai task cùng ngày/priority | Khác ID | ID tăng dần đứng trước |
-| CompletableFuture lỗi | Supplier ném exception | allOf/join hoàn tất exceptional |
-| Executor shutdown | Không còn task chờ | Executor kết thúc |
-| Interrupted shutdown | Thread chờ bị interrupt | Shutdown được yêu cầu và interrupt status được giữ |
+| Valid ID | `"T-200"` | `Task` created |
+| Null/blank ID | `null`, `""`, `"   "` | Constructor rejects |
+| Blank title | `" "` | Constructor rejects |
+| Negative estimate | `-1` | Constructor rejects |
+| Due today | `dueDate = today` | Not overdue |
+| Due before today | `dueDate < today`, active task | Overdue |
+| `DONE` task past due date | `status DONE` | Not counted as overdue |
+| Missing task ID | `T-999` | `Optional` empty |
+| Present task ID | `T-101` | `Optional` present |
+| Duplicate ID | Two tasks with same ID | Repository rejects |
+| No tasks | Empty list | Count 0, `Optional` empty |
+| No active tasks | All `DONE` | Active minutes sum to 0 |
+| Two tasks with same priority | Different `dueDate` | Earlier date comes first |
+| Two tasks with same `dueDate` | Different priority | Lower priority rank comes first |
+| Two tasks with same date/priority | Different ID | Ascending ID comes first |
+| `CompletableFuture` failure | Supplier throws exception | `allOf`/`join` completes exceptionally |
+| Executor shutdown | No queued tasks | Executor terminates |
+| Interrupted shutdown | Waiting thread interrupted | Shutdown requested and interrupt flag preserved |
 
-Trong ứng dụng thực tế, nên tách unit tests cho `Task`, repository và `TaskReports`; kiểm tra `CompletableFuture` riêng bằng executor nhỏ và thời hạn rõ ràng. Không dùng `Thread.sleep` để đồng bộ test khi có thể dùng latch/future.
+In real applications, split unit tests across `Task`, repository, and `TaskReports`; test `CompletableFuture` separately with a small executor and bounded timeouts. Never use `Thread.sleep` to synchronize tests when latches or futures work.
 
-## 18. Hướng mở rộng từ bài thực hành
+## 18. Ways to Extend the Lab
 
-Sau khi chạy được bản cơ bản, có thể mở rộng theo từng bước:
+Once the baseline runs cleanly, you can extend it incrementally:
 
-1. Thêm `TaskService` để gom các use case tạo, đổi trạng thái và tra cứu.
-2. Thêm `TaskRepository` interface và implementation lưu file/database.
-3. Thêm bộ lọc theo team, status, priority và khoảng ngày.
-4. Thêm thống kê phần trăm hoàn thành bằng `LongSummaryStatistics` hoặc phép tính phù hợp.
-5. Thêm lịch sử trạng thái với `Instant` để ghi nhận thời điểm tuyệt đối.
-6. Thêm timezone người dùng riêng khi hiển thị deadline.
-7. Thêm export CSV bằng `Files.newBufferedWriter` và xử lý encoding/escaping đúng chuẩn CSV.
-8. Thêm phân trang nếu dữ liệu lớn thay vì collect toàn bộ kết quả vào memory.
-9. Thêm executor riêng cho I/O và CPU nếu có nhiều workload khác nhau.
-10. Thêm timeout, retry và error recovery ở các boundary gọi service bên ngoài; không retry mọi lỗi một cách mù quáng.
-11. Thêm logging/metrics ở service boundary, tránh log toàn bộ payload nhạy cảm.
-12. Nâng baseline lên Java 25 LTS khi dependency và deployment đã sẵn sàng; cân nhắc feature release mới hơn khi tổ chức có quy trình nâng cấp định kỳ.
+1. Add a `TaskService` grouping create, status transition, and lookup use cases.
+2. Extract a `TaskRepository` interface with file- or database-backed implementations.
+3. Add filters by team, status, priority, and date range.
+4. Add completion-percentage metrics using `LongSummaryStatistics` or appropriate calculations.
+5. Add status history with `Instant` to record absolute timestamps.
+6. Add per-user time zones when displaying deadlines.
+7. Add CSV export using `Files.newBufferedWriter` with proper CSV encoding and escaping.
+8. Add pagination for large datasets rather than collecting everything into memory.
+9. Add separate executors for I/O and CPU if distinct workloads arise.
+10. Add timeouts, retries, and error recovery at external service boundaries; never retry all errors blindly.
+11. Add logging/metrics at service boundaries without logging sensitive payloads.
+12. Raise the baseline to Java 25 LTS when dependencies and deployment are ready; consider newer feature releases if the organization maintains a regular upgrade cadence.
 
-Không nên thêm database, HTTP client, framework hoặc message broker vào bài cơ bản chỉ để tăng số API. Hãy giữ mỗi phần mở rộng có một yêu cầu nghiệp vụ cụ thể và một cách kiểm thử.
+Do not bolt a database, HTTP client, framework, or message broker onto the basic lab just to increase API count. Keep every extension tied to a concrete business requirement and a way to test it.
 
-## 19. Checklist hoàn thành
+## 19. Completion Checklist
 
-- [ ] Đã chọn rõ JDK runtime mục tiêu và Java API baseline.
-- [ ] Đã dùng `--release 8` khi compiler là JDK 9+.
-- [ ] Đã kiểm tra bytecode major version 52.
-- [ ] Model có invariant và field bất biến.
-- [ ] Repository phát hiện duplicate key.
-- [ ] Tra cứu vắng mặt dùng Optional.
-- [ ] Ngày tháng dùng `java.time`.
-- [ ] Clock được inject để test thời gian xác định.
-- [ ] Lambda/Predicate mô tả điều kiện nghiệp vụ.
-- [ ] Stream không sửa collection nguồn.
-- [ ] Collector phù hợp với kiểu kết quả.
-- [ ] Comparator có tie-breaker.
-- [ ] CompletableFuture có executor phù hợp.
-- [ ] Có xử lý exceptional completion ở boundary.
-- [ ] Executor được shutdown và chờ kết thúc.
-- [ ] Có test empty input, duplicate ID và ngày biên.
-- [ ] Không dùng API sau Java 8 trong phần code baseline.
-- [ ] Đã ghi rõ JDK thực sự dùng để biên dịch và chạy.
+- [ ] Target JDK runtime and Java API baseline chosen explicitly.
+- [ ] `--release 8` used when compiling with JDK 9+.
+- [ ] Bytecode major version 52 verified.
+- [ ] Domain model enforces invariants with immutable fields.
+- [ ] Repository rejects duplicate keys.
+- [ ] Absent lookups return `Optional`.
+- [ ] Dates use `java.time`.
+- [ ] `Clock` injected for deterministic date tests.
+- [ ] Lambdas/`Predicate`s express business rules.
+- [ ] Streams never modify the source collection.
+- [ ] Collectors match result types.
+- [ ] `Comparator`s include tie-breakers.
+- [ ] `CompletableFuture` uses an appropriate executor.
+- [ ] Exceptional completions handled at boundaries.
+- [ ] Executor shut down and awaited cleanly.
+- [ ] Empty inputs, duplicate IDs, and boundary dates tested.
+- [ ] No post-Java 8 APIs in baseline code.
+- [ ] Actual JDK used to compile and run is documented.
 
-## 20. Bài tập tự thực hành
+## 20. Self-Practice Exercises
 
-### Bài 1 — Thêm bộ lọc theo team
+### Exercise 1 — Add a team filter
 
-Viết method nhận `Team` và trả về task active thuộc team đó. Dùng `filter` và method reference/lambda.
+Write a method accepting a `Team` and returning active tasks for that team. Use `filter` and method references/lambdas.
 
-### Bài 2 — Tạo báo cáo priority
+### Exercise 2 — Priority breakdown report
 
-Dùng `groupingBy(Task::getPriority, counting())`. Chọn `EnumMap` để thứ tự theo enum.
+Use `groupingBy(Task::getPriority, counting())`. Choose `EnumMap` for enum ordering.
 
-### Bài 3 — Top 3 task sắp đến hạn
+### Exercise 3 — Top 3 upcoming tasks
 
-Lọc task active và chưa quá hạn, sort theo dueDate tăng dần, priority rank tăng dần, ID tăng dần rồi `limit(3)`.
+Filter active non-overdue tasks, sort by ascending `dueDate`, ascending priority rank, ascending ID, then `limit(3)`.
 
-### Bài 4 — Tìm task theo ID
+### Exercise 4 — Find task by ID
 
-Trả `Optional<Task>`. Thử cả ID có và không có, không trả null.
+Return `Optional<Task>`. Test both present and missing IDs without returning `null`.
 
-### Bài 5 — Clock test
+### Exercise 5 — `Clock` test
 
-Chạy cùng một danh sách với hai `Clock.fixed` khác nhau. Quan sát task chuyển từ upcoming sang overdue mà không thay đổi dữ liệu task.
+Run the same task list against two different `Clock.fixed` instances. Observe a task move from upcoming to overdue without modifying the task data.
 
-### Bài 6 — Duplicate IDs
+### Exercise 6 — Duplicate IDs
 
-Thử tạo repository từ hai task cùng ID. Xác nhận constructor ném `IllegalArgumentException`.
+Try building a repository from two tasks with the same ID. Verify the constructor throws `IllegalArgumentException`.
 
-### Bài 7 — CompletableFuture compose
+### Exercise 7 — `CompletableFuture` compose
 
-Viết method tìm task rồi gọi một async service lấy chi tiết task. Dùng `thenCompose` để tránh `CompletableFuture<CompletableFuture<T>>`.
+Write a method that looks up a task and then calls an async service for task details. Use `thenCompose` to avoid `CompletableFuture<CompletableFuture<T>>`.
 
-### Bài 8 — Error recovery
+### Exercise 8 — Error recovery
 
-Thêm một báo cáo có thể thất bại. Thử `exceptionally` để cung cấp fallback có ý nghĩa, đồng thời ghi nhận lỗi; không dùng fallback để che lỗi dữ liệu nghiêm trọng.
+Add a report that can fail. Try `exceptionally` to supply a meaningful fallback while recording the failure; never use fallbacks to hide critical data corruption.
 
-### Bài 9 — Executor policy
+### Exercise 9 — Executor policy
 
-Thử pool 1 thread và pool 2 threads. Đo thời gian và xác nhận kết quả không đổi. Không kết luận pool lớn luôn nhanh hơn từ dataset nhỏ.
+Test a 1-thread pool and a 2-thread pool. Measure duration and confirm results remain identical. Never conclude a larger pool is always faster from a tiny dataset.
 
-### Bài 10 — Nâng cấp runtime
+### Exercise 10 — Runtime upgrade
 
-Biên dịch chương trình bằng JDK mới với `--release 8`, sau đó bỏ `--release` và nâng API baseline có chủ đích. Ghi rõ API nào được thêm và runtime tối thiểu thay đổi ra sao.
+Compile the program on a modern JDK with `--release 8`, then remove `--release` and deliberately raise the API baseline. Document which APIs were added and how the minimum runtime changed.
 
-## 21. Câu hỏi ôn tập và đáp án
+## 21. Review Questions and Answers
 
-**1. Vì sao bài dùng Java 8 API trên JDK mới?** — Để tận dụng compiler/runtime mới nhưng giữ khả năng tương thích với baseline API Java 8.
+**1. Why use Java 8 APIs on a modern JDK?** — To leverage modern compilers/runtimes while keeping compatibility with a Java 8 API baseline.
 
-**2. JDK 27 và JDK 25 có vai trò gì tại thời điểm bài được biên soạn?** — JDK 27 là feature release mới nhất; JDK 25 là LTS mới nhất theo trang tải JDK Oracle ngày 06/11/2026.
+**2. What roles do JDK 27 and JDK 25 have at the time of writing?** — JDK 27 is the latest feature release; JDK 25 is the latest LTS per Oracle's JDK downloads page on 2026-11-06.
 
-**3. `--release 8` khác `-source 8 -target 8` ở đâu?** — Nó còn giới hạn API platform mà compiler cho phép dùng.
+**3. How does `--release 8` differ from `-source 8 -target 8`?** — It also restricts the platform APIs the compiler allows.
 
-**4. Class file major version 52 tương ứng Java nào?** — Java 8.
+**4. Which Java version corresponds to class file major version 52?** — Java 8.
 
-**5. Vì sao Task bất biến?** — Giúp chia sẻ an toàn giữa các báo cáo và tránh trạng thái thay đổi giữa lúc xử lý.
+**5. Why is `Task` immutable?** — Makes sharing across reports safe and prevents mid-processing state mutation.
 
-**6. Default method trong interface dùng để làm gì?** — Cung cấp implementation mặc định cho method instance.
+**6. What are interface default methods for?** — Providing default implementations for instance methods.
 
-**7. Static method của interface được gọi thế nào?** — Gọi bằng tên interface, ví dụ `TaskView.hasText`.
+**7. How are interface static methods called?** — Using the interface name, e.g. `TaskView.hasText`.
 
-**8. `Predicate.and` làm gì?** — Kết hợp hai điều kiện; cả hai phải true.
+**8. What does `Predicate.and` do?** — Combines two conditions; both must be `true`.
 
-**9. `Optional` phù hợp ở đâu?** — Return type của thao tác có thể không tìm thấy giá trị.
+**9. Where does `Optional` fit best?** — Return types of operations that may find no value.
 
-**10. Vì sao dùng `Clock`?** — Cho phép inject thời gian và test ngày/giờ xác định.
+**10. Why use `Clock`?** — Allows injecting time and testing dates/times deterministically.
 
-**11. `LocalDate` có timezone không?** — Không; nó chỉ biểu diễn ngày lịch.
+**11. Does `LocalDate` carry a time zone?** — No; it represents only a calendar date.
 
-**12. `groupingBy` làm gì?** — Nhóm phần tử theo classifier.
+**12. What does `groupingBy` do?** — Groups elements by a classifier.
 
-**13. Vì sao dùng EnumMap?** — Key là enum, có cấu trúc phù hợp và thứ tự theo enum declaration.
+**13. Why use `EnumMap`?** — For enum keys, giving an efficient structure ordered by enum declaration.
 
-**14. Comparator có tie-breaker để làm gì?** — Tạo thứ tự đầy đủ và kết quả ổn định hơn.
+**14. Why give a `Comparator` a tie-breaker?** — Produces a total order and stable results.
 
-**15. `CompletableFuture.allOf` trả về kết quả các future không?** — Không; nó tạo một future hoàn tất khi tất cả future đầu vào hoàn tất.
+**15. Does `CompletableFuture.allOf` return the futures' results?** — No; it returns a future that completes when all input futures complete.
 
-**16. Vì sao truyền executor vào `supplyAsync`?** — Kiểm soát thread pool và tách workload khỏi executor mặc định.
+**16. Why pass an executor to `supplyAsync`?** — Controls the thread pool and isolates workloads from the default executor.
 
-**17. `join()` báo lỗi bất đồng bộ thế nào?** — Ném CompletionException nếu stage hoàn tất exceptional.
+**17. How does `join()` report asynchronous failures?** — Throws `CompletionException` if the stage completed exceptionally.
 
-**18. `shutdown()` có chờ task xong không?** — Không; cần `awaitTermination` nếu muốn chờ.
+**18. Does `shutdown()` wait for tasks to finish?** — No; call `awaitTermination` when waiting is needed.
 
-**19. `shutdownNow()` có bảo đảm dừng ngay task đang chạy không?** — Không; đây là nỗ lực best-effort, task cần hợp tác với interruption.
+**19. Does `shutdownNow()` guarantee running tasks stop immediately?** — No; it is best effort, and tasks must cooperate with interruption.
 
-**20. Có nên dùng `Stream.toList()` trong Java 8 baseline không?** — Không; method này có từ Java 16.
+**20. Should `Stream.toList()` be used in a Java 8 baseline?** — No; that method was added in Java 16.
 
-**21. `record` có trong Java 8 không?** — Không; record được hoàn thiện trong Java 16.
+**21. Did `record` exist in Java 8?** — No; `record` was finalized in Java 16.
 
-**22. Có thể dùng `var` trong source Java 8 không?** — Không; local variable type inference có từ Java 10.
+**22. Can `var` be used in Java 8 source?** — No; local variable type inference arrived in Java 10.
 
-**23. `ExecutorService` có thể dùng try-with-resources trong Java 8 không?** — Không; interface chỉ trở thành AutoCloseable từ Java 19.
+**23. Can `ExecutorService` use `try-with-resources` in Java 8?** — No; the interface became `AutoCloseable` in Java 19.
 
-**24. Có nên chạy parallel stream mặc định không?** — Không; phải đo workload và đánh giá chi phí chia/gộp.
+**24. Should parallel streams be enabled by default?** — No; measure workloads and evaluate split/combine costs.
 
-**25. Vì sao không nên dùng `ordinal()` làm priority rank nghiệp vụ?** — Thứ tự enum có thể thay đổi khi sửa source; rank tường minh biểu đạt policy rõ hơn.
+**25. Why avoid `ordinal()` as a business priority rank?** — Enum declaration order can shift during edits; explicit rank expresses policy clearly.
 
-## 22. Tổng kết
+## 22. Summary
 
-Bài tổng hợp cho thấy các kỹ thuật Java 8 vẫn đủ mạnh để xây dựng một ứng dụng nhỏ có cấu trúc tốt trên JDK hiện đại:
+This capstone shows that Java 8 techniques remain capable of building a well-structured small application on a modern JDK:
 
-- Interface default/static methods dùng để chia sẻ hành vi đúng phạm vi.
-- Lambda và functional interfaces mô tả rule lọc.
-- Object bất biến và repository giúp kiểm soát dữ liệu.
-- `Optional` làm rõ trường hợp không có kết quả.
-- `java.time` cùng `Clock` xử lý deadline và giúp test xác định.
-- Stream, Collector và Comparator tạo báo cáo có thể đọc và kiểm tra.
-- CompletableFuture kết hợp các tác vụ độc lập; ExecutorService quản lý thread lifecycle.
+- Interface default/static methods share behavior within a clean scope.
+- Lambdas and functional interfaces express filtering rules.
+- Immutable objects and repositories keep data controlled.
+- `Optional` clarifies absent-result lookups.
+- `java.time` with `Clock` handles deadlines and enables deterministic tests.
+- Streams, Collectors, and Comparators produce readable, verifiable reports.
+- `CompletableFuture` coordinates independent tasks; `ExecutorService` manages thread lifecycles.
 
-JDK mới cung cấp nhiều cú pháp và API tiện hơn, nhưng một ứng dụng không cần chạy theo mọi tính năng mới. Hãy chọn baseline phù hợp, dùng `--release` để kiểm soát API, nâng cấp có chủ đích và xác minh trên runtime thật của môi trường triển khai.
+Newer JDKs add convenient syntax and APIs, yet an application need not chase every new feature immediately. Choose an appropriate baseline, use `--release` to enforce API boundaries, upgrade deliberately, and verify on your real deployment runtime.
 
-### Tài liệu chính thức hiện hành
+### Maintained Official Documentation
 
-- [Oracle Java Downloads — JDK 27 latest feature release và JDK 25 latest LTS](https://www.oracle.com/java/technologies/downloads/)
+- [Oracle Java Downloads — JDK 27 latest feature release and JDK 25 latest LTS](https://www.oracle.com/java/technologies/downloads/)
 - [Oracle Java SE 27 — API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/)
 - [Oracle Java SE 27 — Stream API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html)
 - [Oracle Java SE 27 — Collectors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collectors.html)

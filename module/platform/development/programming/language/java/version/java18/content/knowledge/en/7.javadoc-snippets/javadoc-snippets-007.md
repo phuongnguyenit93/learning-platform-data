@@ -1,32 +1,32 @@
-# Thuộc tính lang: nhận diện Java, properties và giới hạn hỗ trợ markup theo ngôn ngữ
+# The lang Attribute: Identifying Java, Properties, and Language-Specific Markup Support Limits
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-JEP 413 đưa thẻ `{@snippet ...}` vào Javadoc từ **JDK 18** và tính năng này vẫn được hỗ trợ trên các JDK hiện đại. Snippet không chỉ chứa mã Java. Tài liệu API cũng có thể trình bày tệp cấu hình `.properties`, JSON, XML, HTML hoặc văn bản có cấu trúc khác.
+JEP 413 added the `{@snippet ...}` tag to Javadoc starting in **JDK 18**, and this feature continues to be supported on modern JDKs. Snippets are not limited to Java code. API documentation can also present `.properties` configuration files, JSON, XML, HTML, or other structured text.
 
-Thuộc tính `lang` giúp Standard Doclet nhận biết loại nội dung snippet. Thông tin này có hai vai trò cần phân biệt:
+The `lang` attribute helps the Standard Doclet identify the type of snippet content. This information has two roles that must be distinguished:
 
-1. Giúp Javadoc xác định kiểu comment có thể chứa **markup comment** như `@highlight`, `@link`, `@replace` và chỉ thị vùng.
-2. Được chuyển tiếp vào HTML sinh ra để các công cụ khác có thể sử dụng; khi bật tô màu cú pháp, giá trị này còn giúp chọn bộ tô màu phù hợp.
+1. Helps Javadoc determine the comment syntax capable of holding **markup comments** such as `@highlight`, `@link`, `@replace`, and region directives.
+2. Is passed through to the generated HTML so other tools can consume it; when syntax highlighting is enabled, this value also helps pick the right highlighter.
 
-Hai vai trò trên không đồng nghĩa. Một ngôn ngữ có thể được tô màu cú pháp nhưng không có cú pháp markup comment được Standard Doclet nhận diện.
+These two roles are not equivalent. A language may receive syntax highlighting without having a markup comment syntax recognized by the Standard Doclet.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn `lang="java"` cho mã Java và `lang="properties"` cho cấu hình Java Properties.
-- Hiểu giá trị mặc định của `lang` trong inline, external và hybrid snippet.
-- Viết markup comment đúng cú pháp `//` của Java và `#` của Properties.
-- Biết vì sao markup comment gắn cuối dòng không hoạt động trong tệp Properties.
-- Phân biệt nhận diện markup comment với tính năng syntax highlighting cho JSON, HTML và XML.
-- Chọn cách dùng region hoặc snippet không markup khi ngôn ngữ không hỗ trợ kiểu comment phù hợp.
+- Choose `lang="java"` for Java code and `lang="properties"` for Java Properties configurations.
+- Understand default `lang` values in inline, external, and hybrid snippets.
+- Write markup comments properly using Java's `//` and Properties' `#` syntax.
+- Understand why end-of-line markup comments do not work in Properties files.
+- Distinguish markup comment recognition from syntax highlighting for JSON, HTML, and XML.
+- Know when to use regions or markup-free snippets when a language lacks a suitable comment style.
 
-## 2. Thuộc tính lang có ý nghĩa gì?
+## 2. What Does the lang Attribute Mean?
 
-`lang` là một thuộc tính của thẻ snippet, được viết theo dạng `name=value`:
+`lang` is an attribute of the snippet tag written in `name=value` form:
 
 ~~~java
 /**
- * Ví dụ Java:
+ * Java example:
  *
  * {@snippet lang="java" :
  * String greeting = "Hello";
@@ -35,14 +35,14 @@ Sau bài học, bạn có thể:
  */
 ~~~
 
-Giá trị của `lang` nhận diện loại nội dung. Với Standard Doclet:
+The value of `lang` identifies the kind of content. For the Standard Doclet:
 
-- `java` là giá trị mặc định của **inline snippet**.
-- Với **external snippet** hoặc **hybrid snippet**, giá trị mặc định được suy ra từ phần mở rộng của tệp chứa nội dung, chẳng hạn `.java` hoặc `.properties`.
-- `lang` có thể được khai báo tường minh để người đọc và công cụ xử lý hiểu chính xác loại nội dung.
-- Giá trị thuộc tính cũng được chuyển qua HTML sinh ra; công cụ khác có thể đọc nó để phân tích hoặc trình bày snippet.
+- `java` is the default value for **inline snippets**.
+- For **external snippets** or **hybrid snippets**, the default value is inferred from the file extension of the source file, such as `.java` or `.properties`.
+- `lang` can be declared explicitly so both human readers and processing tools know the exact content type.
+- The attribute value is also forwarded into the generated HTML; external tools can inspect it to analyze or format the snippet.
 
-Ví dụ inline snippet Java không ghi `lang` vẫn được hiểu là Java:
+An inline Java snippet omitting `lang` is still understood as Java:
 
 ~~~java
 /**
@@ -53,11 +53,11 @@ Ví dụ inline snippet Java không ghi `lang` vẫn được hiểu là Java:
  */
 ~~~
 
-Tuy nhiên, khi tài liệu có nhiều loại snippet, nên khai báo `lang` rõ ràng. Điều đó giúp người đọc nhận biết ngay một khối là mã Java hay cấu hình Properties.
+However, when documentation includes multiple kinds of snippets, declaring `lang` explicitly is good practice. It lets readers immediately recognize whether a block is Java code or Properties configuration.
 
-### Cú pháp giá trị thuộc tính
+### Attribute Value Syntax
 
-Giá trị có thể đặt trong dấu nháy đơn hoặc nháy kép; giá trị đơn giản có thể không cần dấu nháy:
+Values can be enclosed in single or double quotes; simple identifier values do not require quotes:
 
 ~~~java
 {@snippet lang="java" :
@@ -73,13 +73,13 @@ Giá trị có thể đặt trong dấu nháy đơn hoặc nháy kép; giá tr�
 }
 ~~~
 
-Thuộc tính snippet **không hỗ trợ escape sequence bên trong giá trị**. Vì vậy, hãy dùng giá trị ngắn, rõ nghĩa như `java`, `properties` hoặc `json`; tránh cố gắng nhúng dấu nháy bằng cách escape.
+Snippet attributes **do not support escape sequences inside values**. Therefore, use short, clear values like `java`, `properties`, or `json`; avoid trying to embed quotes via escaping.
 
-## 3. Java: markup comment dùng dấu //
+## 3. Java: Markup Comments Use //
 
-Với `lang="java"`, Standard Doclet nhận diện comment một dòng của Java là nơi đặt markup comment. Các chỉ thị này bắt đầu bằng `@`, ví dụ `@highlight`, `@link`, `@replace`, `@start` và `@end`.
+With `lang="java"`, the Standard Doclet recognizes Java single-line comments as the place for markup comments. These directives start with `@`, such as `@highlight`, `@link`, `@replace`, `@start`, and `@end`.
 
-Markup comment có thể đặt cuối dòng mã để áp dụng cho chính dòng đó:
+A markup comment can sit at the end of a code line to apply to that line:
 
 ~~~java
 /**
@@ -90,9 +90,9 @@ Markup comment có thể đặt cuối dòng mã để áp dụng cho chính dò
  */
 ~~~
 
-Comment `// @highlight` không xuất hiện trong khối mã được sinh ra. Javadoc giữ lại câu lệnh và áp dụng hiệu ứng đánh dấu vào phần văn bản được chọn.
+The `// @highlight` comment does not appear in the generated code block. Javadoc keeps the statement and applies the highlighting effect to the selected text.
 
-Nếu markup comment kết thúc bằng dấu hai chấm, nó áp dụng cho **dòng kế tiếp**:
+If a markup comment ends with a colon, it applies to the **next line**:
 
 ~~~java
 /**
@@ -104,9 +104,9 @@ Nếu markup comment kết thúc bằng dấu hai chấm, nó áp dụng cho **d
  */
 ~~~
 
-Cách viết này hữu ích khi dòng mã không tiện đặt comment cuối dòng hoặc khi markup có nhiều tham số. Có thể đặt nhiều markup tag trong cùng một comment nếu cần.
+This style is useful when a code line is inconvenient for trailing comments or when a markup directive has many parameters. Multiple markup tags can be placed in the same comment if needed.
 
-### Ví dụ dùng region trong Java
+### Example Using a Region in Java
 
 ~~~java
 /**
@@ -120,15 +120,15 @@ Cách viết này hữu ích khi dòng mã không tiện đặt comment cuối d
  */
 ~~~
 
-`@start region=validation` và `@end region=validation` xác định vùng mã. Markup comment bị loại khỏi nội dung hiển thị; các câu lệnh bên trong vùng vẫn được giữ nguyên.
+`@start region=validation` and `@end region=validation` define a code region. Markup comments are stripped from the displayed content; statements inside the region are preserved.
 
-Có thể dùng `region` để giới hạn phạm vi của một chỉ thị, ví dụ chỉ đánh dấu một từ trong nhiều dòng thay vì thêm comment vào từng dòng.
+Regions can be used to scope a directive, such as highlighting a word across multiple lines instead of repeating comments on every line.
 
-### Giới hạn với Java text block
+### Limitation with Java Text Blocks
 
-Comment `//` không thể đặt bên trong nội dung của text block để làm markup comment. Trong text block, các ký tự `//` là dữ liệu văn bản, không phải comment Java.
+`//` comments cannot be placed inside the body of a text block as markup comments. Inside a text block, `//` characters are literal text data, not Java comments.
 
-Nếu cần đánh dấu toàn bộ một text block, đặt chỉ thị vùng bên ngoài nó:
+If you need to mark an entire text block, place region directives outside it:
 
 ~~~java
 /**
@@ -144,13 +144,13 @@ Nếu cần đánh dấu toàn bộ một text block, đặt chỉ thị vùng b
  */
 ~~~
 
-Dùng region giúp tránh chèn comment vào giữa dữ liệu text block. Khi cần đánh dấu một phần cụ thể bên trong text block, hãy cân nhắc chia ví dụ thành phần nhỏ hơn hoặc chọn cách trình bày khác phù hợp; không thêm `// @highlight` vào chuỗi JSON rồi mong Javadoc xem đó là comment.
+Using regions avoids injecting comments into text block data. When you need to highlight a specific part inside a text block, consider splitting the example into smaller pieces or choosing another suitable presentation; do not put `// @highlight` inside a JSON string expecting Javadoc to treat it as a comment.
 
-## 4. Properties: markup comment phải đứng ở đầu dòng
+## 4. Properties: Markup Comments Must Start at the Beginning of a Line
 
-Tệp Java Properties có cú pháp comment khác Java. Các dòng comment bắt đầu bằng ký tự `#` hoặc `!` ở vị trí đầu dòng sau khoảng trắng. Không có comment cuối dòng theo kiểu `key=value # comment`.
+Java Properties files have a different comment syntax from Java. Comment lines begin with `#` or `!` as the first non-whitespace character on the line. There is no end-of-line comment syntax like `key=value # comment`.
 
-Standard Doclet nhận diện `properties` để hiểu markup comment theo kiểu comment dòng của định dạng này. Cách viết được tài liệu Javadoc minh họa là dùng dấu `#`:
+The Standard Doclet recognizes `properties` to interpret markup comments using that format's line comment syntax. The convention shown in Javadoc documentation is `#`:
 
 ~~~text
 {@snippet lang="properties" :
@@ -160,28 +160,28 @@ server.host=localhost
 }
 ~~~
 
-Comment markup nằm trên một dòng riêng và bắt đầu bằng `#`. Dấu hai chấm cuối comment khiến chỉ thị áp dụng cho dòng ngay sau nó. Khi tạo HTML, dòng comment không xuất hiện trong snippet.
+The markup comment sits on its own line starting with `#`. The trailing colon makes the directive apply to the line immediately following it. When generating HTML, the comment line is omitted from the snippet.
 
-### Vì sao không đặt markup ở cuối dòng cấu hình?
+### Why Not Place Markup at the End of a Configuration Line?
 
-Cách sau **không phải** cú pháp markup comment hợp lệ của Properties:
+The following is **not** valid Properties markup comment syntax:
 
 ~~~properties
 server.port=8080 # @highlight substring="8080"
 ~~~
 
-Trong định dạng Properties, dấu `#` chỉ mở comment khi nó là ký tự đầu tiên không phải khoảng trắng trên dòng. Ở cuối dòng `server.port=8080 # ...`, dấu `#` thuộc phần giá trị của thuộc tính, không mở comment. Vì vậy, Javadoc không coi đoạn đó là markup comment; nó có thể xuất hiện nguyên văn trong nội dung hoặc làm sai giá trị cấu hình.
+In the Properties format, `#` starts a comment only when it is the first non-whitespace character on the line. At the end of `server.port=8080 # ...`, `#` is part of the property value, not a comment opener. Consequently, Javadoc does not treat that text as a markup comment; it may appear verbatim in the output or corrupt the configuration value.
 
-Hãy viết thành hai dòng:
+Write it on two lines instead:
 
 ~~~properties
 # @highlight substring="8080" :
 server.port=8080
 ~~~
 
-Cũng cần lưu ý rằng `!` là ký hiệu comment hợp lệ trong một tệp Properties, nhưng ví dụ markup nên dùng dạng `# @...` được tài liệu Standard Doclet minh họa rõ ràng. Đừng giả định mọi ký hiệu comment của một định dạng đều được mọi công cụ markup xử lý giống nhau.
+Also note that `!` is a valid comment marker in a Properties file, but markup examples should use `# @...` as clearly illustrated in Standard Doclet documentation. Do not assume every comment marker in a format is handled identically by all markup tools.
 
-### Ví dụ region cho một nhóm cấu hình
+### Region Example for a Group of Properties
 
 ~~~properties
 {@snippet lang="properties" :
@@ -193,13 +193,13 @@ server.timeout=5000
 }
 ~~~
 
-Ở đây `@start` và `@end` cũng nằm trong comment Properties. Chúng phải đứng ở đầu dòng sau khoảng trắng, giống các markup comment khác.
+Here `@start` and `@end` are also inside Properties comments. They must appear at the start of the line after optional whitespace, just like other markup comments.
 
-## 5. External snippet cho tệp .properties
+## 5. External Snippets for .properties Files
 
-Với tệp cấu hình thật, nên đặt snippet ở tệp ngoài để có thể tái sử dụng và giữ cấu trúc gần với tệp cấu hình trong dự án.
+For real configuration files, store snippets in external files so they can be reused and kept close to the project's actual configuration structure.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 src/main/java/
@@ -209,7 +209,7 @@ src/main/java/
         └── application.properties
 ~~~
 
-Tệp `src/main/java/example/snippet-files/application.properties`:
+File `src/main/java/example/snippet-files/application.properties`:
 
 ~~~properties
 # @start region=server
@@ -219,11 +219,11 @@ server.timeout=5000
 # @end region=server
 ~~~
 
-Trong Javadoc của lớp `ServerConfig`:
+In the Javadoc of class `ServerConfig`:
 
 ~~~java
 /**
- * Cấu hình máy chủ mẫu:
+ * Sample server configuration:
  *
  * {@snippet file="application.properties" lang="properties" region=server}
  */
@@ -231,9 +231,9 @@ public class ServerConfig {
 }
 ~~~
 
-Vì phần mở rộng là `.properties`, Standard Doclet có thể suy ra ngôn ngữ cho external snippet. Khai báo thêm `lang="properties"` làm ý định rõ ràng và bảo đảm markup comment được diễn giải theo cú pháp Properties.
+Because the file extension is `.properties`, the Standard Doclet can infer the language for the external snippet. Adding `lang="properties"` explicitly clarifies intent and ensures markup comments are interpreted under Properties syntax.
 
-Có thể bỏ `lang` trong ví dụ trên nếu muốn dùng cơ chế suy ra từ phần mở rộng:
+You may omit `lang` in the example above if you want to rely on extension inference:
 
 ~~~java
 /**
@@ -241,13 +241,13 @@ Có thể bỏ `lang` trong ví dụ trên nếu muốn dùng cơ chế suy ra t
  */
 ~~~
 
-Tuy vậy, nếu tệp có phần mở rộng tùy chỉnh hoặc nội dung không thể hiện rõ định dạng, hãy khai báo `lang` tường minh.
+However, if the file has a custom extension or its format is not obvious from the filename, declare `lang` explicitly.
 
-Các tệp external snippet có thể đặt trong thư mục `snippet-files` cùng package hoặc trong đường dẫn bổ sung được truyền qua tùy chọn `--snippet-path`. Đường dẫn của thuộc tính `file` được giải quyết tương đối theo một trong các vị trí đó.
+External snippet files can live in the package's `snippet-files` directory or in additional paths passed via `--snippet-path`. The `file` path is resolved relative to one of those locations.
 
-## 6. Ngôn ngữ khác: syntax highlighting không đồng nghĩa markup comment
+## 6. Other Languages: Syntax Highlighting Does Not Imply Markup Comments
 
-Snippet có thể chứa nội dung ngoài Java và Properties. Thuộc tính `lang` còn có thể được chuyển qua HTML để công cụ khác xử lý. Trên JDK 27, tùy chọn `--syntax-highlight` hỗ trợ tô màu cú pháp cho các định dạng:
+Snippets can contain content other than Java and Properties. The `lang` attribute can also be passed through to HTML for other tools to handle. In JDK 27, the `--syntax-highlight` option supports syntax highlighting for these formats:
 
 - Java
 - Properties
@@ -255,11 +255,11 @@ Snippet có thể chứa nội dung ngoài Java và Properties. Thuộc tính `l
 - HTML
 - XML
 
-Ví dụ khai báo snippet JSON:
+Example declaring a JSON snippet:
 
 ~~~java
 /**
- * Phản hồi mẫu:
+ * Sample response:
  *
  * {@snippet lang="json" :
  * {
@@ -270,84 +270,84 @@ Ví dụ khai báo snippet JSON:
  */
 ~~~
 
-Với `lang="json"`, Javadoc có thể gắn thông tin ngôn ngữ cho khối mã để tính năng syntax highlighting xử lý khi được bật. Tuy nhiên, JSON chuẩn không có cú pháp comment; không thể đặt `// @highlight` hoặc `# @highlight` vào JSON mà vẫn giữ nội dung JSON hợp lệ.
+With `lang="json"`, Javadoc can attach the language identifier to the code block so syntax highlighting handles it when enabled. However, standard JSON has no comment syntax; you cannot put `// @highlight` or `# @highlight` into JSON while keeping the JSON valid.
 
-Tương tự:
+Similarly:
 
-| Giá trị lang | Vai trò có thể có | Lưu ý về markup comment |
+| lang Value | Possible Role | Notes on Markup Comments |
 | --- | --- | --- |
-| `java` | Nhận diện Java và cú pháp comment `//`. | Có thể dùng markup comment cuối dòng hoặc trên dòng riêng. |
-| `properties` | Nhận diện cấu hình Properties và comment dòng `#`. | Comment phải bắt đầu ở ký tự đầu tiên không phải khoảng trắng; không có comment cuối dòng. |
-| `json` | Nhận diện ngôn ngữ cho công cụ tô màu cú pháp. | JSON không có comment; không chèn markup comment vào dữ liệu. |
-| `html` | Nhận diện định dạng HTML cho tô màu cú pháp. | Comment HTML `<!-- ... -->` không phải kiểu end-of-line comment Java/Properties mà Standard Doclet dùng để nhận diện markup. |
-| `xml` | Nhận diện định dạng XML cho tô màu cú pháp. | Không giả định comment XML sẽ được diễn giải như markup comment của snippet. |
-| `text` | Hiển thị văn bản thuần; có thể dùng để tắt syntax highlighting. | Không có cú pháp markup comment được nhận diện sẵn. |
+| `java` | Identifies Java and `//` comment syntax. | Supports end-of-line or standalone-line markup comments. |
+| `properties` | Identifies Properties configuration and `#` line comments. | Comments must begin at the first non-whitespace character; no end-of-line comments. |
+| `json` | Identifies the language for syntax highlighters. | JSON has no comments; do not inject markup comments into the data. |
+| `html` | Identifies HTML format for syntax highlighting. | HTML comments `<!-- ... -->` are not the Java/Properties end-of-line comments recognized by Standard Doclet for markup. |
+| `xml` | Identifies XML format for syntax highlighting. | Do not assume XML comments will be parsed as snippet markup comments. |
+| `text` | Displays plain text; can be used to disable syntax highlighting. | No built-in markup comment syntax recognized. |
 
-**Điểm phân biệt quan trọng:** Standard Doclet ghi nhận `java` và `properties` là các giá trị được hỗ trợ để suy ra kiểu comment dòng cho markup. `--syntax-highlight` hỗ trợ thêm JSON, HTML và XML cho việc tô màu. Điều này không có nghĩa markup comment `@highlight` hoạt động trong mọi ngôn ngữ được tô màu.
+**Key distinction:** the Standard Doclet documents `java` and `properties` as the supported values for inferring line-comment markup syntax. `--syntax-highlight` additionally supports JSON, HTML, and XML for coloring. This does not mean `@highlight` markup comments work in every highlighted language.
 
-Nếu nội dung thuộc ngôn ngữ không có kiểu comment dòng được Standard Doclet nhận diện, hãy trình bày snippet mà không chèn các comment giả. Nếu cần lựa chọn vùng hoặc đánh dấu nội dung, hãy cân nhắc tách dữ liệu, chuẩn bị một tệp ví dụ phù hợp hơn hoặc kiểm tra với công cụ/doclet khác có hỗ trợ cú pháp đó.
+When content is in a language without a Standard Doclet–recognized line-comment syntax, display the snippet without inserting fake comments. If you need region selection or content emphasis, consider splitting the data, preparing a better-suited example file, or checking support in external doclets/tools.
 
-### Bật syntax highlighting
+### Enabling Syntax Highlighting
 
-Trên JDK 27, có thể yêu cầu Javadoc bật tô màu cú pháp bằng tùy chọn:
+On JDK 27, you can enable syntax highlighting in Javadoc with:
 
 ~~~sh
 javadoc --syntax-highlight -d build/docs src/main/java/example/ServerConfig.java
 ~~~
 
-`lang` được dùng để xác định ngôn ngữ cho snippet; với external snippet, phần mở rộng tệp có thể cung cấp giá trị mặc định. Nếu muốn tắt tô màu cho một khối văn bản, tài liệu lệnh Javadoc cho phép dùng ngôn ngữ `text`.
+`lang` specifies the snippet's language; for external snippets, the file extension can supply a default value. If you want to disable highlighting for a text block, Javadoc command documentation allows using language `text`.
 
-Tùy chọn này chỉ ảnh hưởng cách hiển thị mã. Nó không xác thực cú pháp JSON, XML, Properties, không chạy ví dụ và không tự bổ sung khả năng phân tích markup comment cho các ngôn ngữ khác.
+This option only affects visual rendering. It does not validate JSON, XML, or Properties syntax, execute examples, or add markup comment parsing for other languages.
 
-## 7. Cách chọn lang và markup trong thực tế
+## 7. Choosing lang and Markup in Practice
 
-Hãy quyết định theo nội dung thực sự cần trình bày:
+Decide based on the actual content you need to present:
 
-1. **Đoạn mã Java:** dùng `lang="java"`. Đặt `@highlight`, `@link` hoặc `@replace` trong comment `//`.
-2. **Tệp cấu hình Java Properties:** dùng `lang="properties"`. Đặt markup trong comment `#` ở đầu dòng; dùng dấu hai chấm để áp dụng cho dòng tiếp theo.
-3. **JSON, XML, HTML:** khai báo đúng ngôn ngữ để hỗ trợ syntax highlighting, nhưng không thêm comment Java hoặc Properties vào nội dung.
-4. **Văn bản không có ngôn ngữ cụ thể:** dùng `lang="text"` nếu muốn hiển thị nguyên văn và không cần tô màu.
-5. **Tệp ngoài có phần mở rộng không rõ ràng:** đặt `lang` tường minh thay vì phụ thuộc vào việc suy ra từ tên tệp.
+1. **Java code:** use `lang="java"`. Place `@highlight`, `@link`, or `@replace` in `//` comments.
+2. **Java Properties files:** use `lang="properties"`. Place markup in `#` comments at the start of a line; use a colon to apply to the next line.
+3. **JSON, XML, HTML:** declare the right language to support syntax highlighting, without adding Java or Properties comments into the content.
+4. **Plain text with no specific language:** use `lang="text"` if you want verbatim display without highlighting.
+5. **External files with unclear extensions:** specify `lang` explicitly instead of relying on filename inference.
 
-Một ví dụ có thể được trình bày trong tài liệu mà không phải là tệp chạy được. Nếu snippet được dùng để minh họa hợp đồng API hoặc cấu hình triển khai, hãy kiểm tra nó bằng công cụ phù hợp: biên dịch/chạy mã Java, nạp Properties bằng API tương ứng hoặc xác thực JSON/XML bằng parser. Javadoc chỉ trình bày snippet, không thực hiện các bước kiểm tra đó.
+An example can be displayed in documentation without being an executable file. If a snippet illustrates an API contract or deployment configuration, verify it with the right tool: compile/run Java code, load Properties via the corresponding API, or validate JSON/XML with a parser. Javadoc only renders snippets; it does not perform those validations.
 
-### Các lỗi thường gặp
+### Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Markup comment xuất hiện nguyên văn trong snippet Java. | Viết sai cú pháp `//` hoặc tên markup tag không hợp lệ. | Kiểm tra comment và tên tag như `@highlight`, `@link`. |
-| `@highlight` không được áp dụng trong Properties. | Đặt comment ở cuối dòng `key=value`. | Đưa `# @highlight ... :` lên một dòng riêng trước dòng cần đánh dấu. |
-| Markup comment làm hỏng JSON. | Thêm comment `//` vào nội dung JSON. | Giữ JSON hợp lệ và không chèn markup comment. |
-| HTML/XML comment không được xử lý như markup mong muốn. | Nhầm syntax highlighting với nhận diện comment markup. | Dùng snippet không markup hoặc kiểm tra hỗ trợ của doclet/công cụ riêng. |
-| Tệp external hiển thị như Java dù là Properties. | Phần mở rộng không phản ánh đúng nội dung hoặc khai báo `lang` sai. | Đặt `lang="properties"` tường minh. |
-| Mã được tô màu nhưng ví dụ không đúng. | Syntax highlighting chỉ trình bày, không xác thực hoặc thực thi. | Dùng parser, compiler hoặc test tương ứng. |
+| Markup comment appears literally in a Java snippet. | Wrong `//` comment syntax or invalid markup tag name. | Check comment syntax and tag names like `@highlight`, `@link`. |
+| `@highlight` is not applied in Properties. | Comment placed at the end of a `key=value` line. | Move `# @highlight ... :` onto its own line before the target line. |
+| Markup comment breaks JSON. | Inserted a `//` comment into JSON content. | Keep JSON valid and do not embed markup comments. |
+| HTML/XML comments are not processed as markup. | Confused syntax highlighting with markup comment recognition. | Use markup-free snippets or check dedicated doclet/tool support. |
+| External file displays as Java despite being Properties. | Extension does not reflect content or `lang` was declared wrong. | Set `lang="properties"` explicitly. |
+| Code is syntax-highlighted, yet the example is wrong. | Syntax highlighting only formats display; it does not validate or run code. | Use the appropriate parser, compiler, or tests. |
 
-## 8. Bài tập thực hành
+## 8. Hands-On Practice
 
-### Bài tập 1: Chọn lang
+### Exercise 1: Choose lang
 
-Chọn giá trị `lang` phù hợp cho từng nội dung:
+Pick the appropriate `lang` value for each item:
 
-1. Một phương thức Java gọi `Files.readString(path)`.
-2. Tệp cấu hình có các dòng `server.port=8080` và `server.host=localhost`.
-3. Phản hồi API dạng JSON có `status` và `count`.
-4. Một đoạn văn bản thuần cần hiển thị nguyên văn.
+1. A Java method calling `Files.readString(path)`.
+2. A configuration file containing `server.port=8080` and `server.host=localhost`.
+3. A JSON API response with `status` and `count`.
+4. A plain text block to be shown verbatim.
 
-**Đáp án:** (1) `java`; (2) `properties`; (3) `json`; (4) `text`. Lựa chọn này xác định cách nhận diện hoặc trình bày ngôn ngữ; nó không tự kiểm tra nội dung.
+**Answers:** (1) `java`; (2) `properties`; (3) `json`; (4) `text`. This choice determines how the language is identified or rendered; it does not validate the content itself.
 
-### Bài tập 2: Sửa markup trong Properties
+### Exercise 2: Fix Properties Markup
 
-Đoạn sau không đánh dấu được dòng cấu hình theo cách mong muốn:
+The following fails to highlight the configuration line as desired:
 
 ~~~properties
 server.port=8080 # @highlight substring="8080"
 ~~~
 
-Hãy chuyển markup comment lên dòng riêng, đặt dấu `#` ở đầu dòng và thêm dấu hai chấm để áp dụng cho dòng kế tiếp. Sau đó sinh Javadoc và xác nhận comment không xuất hiện trong khối mã.
+Move the markup comment onto its own line, place `#` at the start of the line, and add a colon to apply to the next line. Then generate Javadoc and confirm the comment does not appear in the code block.
 
-### Bài tập 3: Tạo snippet cấu hình external
+### Exercise 3: Create an External Configuration Snippet
 
-Tạo tệp `application.properties` có một vùng `region=database` chứa các thuộc tính `database.url`, `database.username` và `database.pool-size`. Thêm một markup comment `# @highlight ... :` để đánh dấu dòng URL. Tham chiếu vùng bằng:
+Create `application.properties` with `region=database` containing `database.url`, `database.username`, and `database.pool-size`. Add a `# @highlight ... :` markup comment to highlight the URL line. Reference the region via:
 
 ~~~java
 /**
@@ -355,26 +355,25 @@ Tạo tệp `application.properties` có một vùng `region=database` chứa c�
  */
 ~~~
 
-Kiểm tra rằng vùng hiển thị đúng, markup comment được ẩn và các giá trị cấu hình không bị thay đổi.
+Verify that the region renders properly, the markup comment is hidden, and configuration values remain unaltered.
 
-### Bài tập 4: Phân biệt markup với syntax highlighting
+### Exercise 4: Distinguish Markup from Syntax Highlighting
 
-Tạo snippet JSON có `lang="json"` và bật `--syntax-highlight`. Thử thêm comment `// @highlight` vào nội dung. Giải thích vì sao đây không phải JSON hợp lệ và tại sao việc tô màu cú pháp không làm comment trở thành markup comment.
+Create a JSON snippet with `lang="json"` and enable `--syntax-highlight`. Try adding a `// @highlight` comment to the body. Explain why this is not valid JSON and why syntax highlighting does not turn that comment into a markup comment.
 
-**Tự kiểm:** khai báo đúng lang; Java dùng `//`; Properties dùng `#` ở đầu dòng; JSON không chứa comment; phân biệt khả năng tô màu với khả năng phân tích markup; kiểm tra HTML sinh ra.
+**Self-check:** declare `lang` properly; Java uses `//`; Properties uses `#` at line start; JSON contains no comments; distinguish highlighting capability from markup parsing capability; inspect generated HTML.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **`lang` nhận diện loại nội dung snippet.** Inline snippet mặc định là `java`; external/hybrid snippet mặc định suy ra từ phần mở rộng của tệp.
-- **Standard Doclet nhận diện `java` và `properties` cho markup comment.** Java dùng `//`; Properties dùng comment dòng `#` ở đầu dòng.
-- **Properties không hỗ trợ comment cuối dòng.** Markup phải đứng riêng và có thể dùng dấu hai chấm để áp dụng cho dòng tiếp theo.
-- **Syntax highlighting và markup comment là hai chức năng khác nhau.** JDK 27 hỗ trợ tô màu Java, Properties, JSON, HTML và XML; điều đó không có nghĩa tất cả định dạng đều có cú pháp markup comment được nhận diện.
-- **Javadoc chỉ trình bày snippet.** Dùng compiler, parser hoặc test phù hợp để kiểm chứng nội dung khi nó có ý nghĩa đối với API hoặc cấu hình thực tế.
+- **`lang` identifies the snippet content type.** Inline snippets default to `java`; external/hybrid snippets default to inference from file extensions.
+- **Standard Doclet recognizes `java` and `properties` for markup comments.** Java uses `//`; Properties uses `#` line comments at the beginning of a line.
+- **Properties does not support end-of-line comments.** Markup must stand on its own line and can use a colon to apply to the following line.
+- **Syntax highlighting and markup comments are separate features.** JDK 27 supports highlighting Java, Properties, JSON, HTML, and XML; that does not mean all formats have recognized markup comment syntax.
+- **Javadoc only displays snippets.** Use the appropriate compiler, parser, or tests to verify content when it matters to real APIs or configurations.
 
-## Tài liệu chính thống
+## Official References
 
-- [Oracle – JDK 26 Javadoc Snippets Guide, mục Attributes, Markup Comments và Limitations of End-of-Line Comments](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
+- [Oracle – JDK 26 Javadoc Snippets Guide, Attributes, Markup Comments, and Limitations of End-of-Line Comments](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
 - [Oracle – JDK 26 Documentation Comment Specification for the Standard Doclet](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
-- [Oracle – JDK 27 The javadoc Command, tùy chọn --syntax-highlight](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html).
+- [Oracle – JDK 27 The javadoc Command, --syntax-highlight option](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html).
 - [OpenJDK – JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413).
-

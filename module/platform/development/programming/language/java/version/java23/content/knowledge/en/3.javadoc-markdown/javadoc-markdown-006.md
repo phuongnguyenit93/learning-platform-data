@@ -1,130 +1,130 @@
-# Code span, fenced code block và nội dung chứa comment Java trong Javadoc Markdown
+# Code Spans, Fenced Code Blocks, and Content Containing Java Comments in Javadoc Markdown
 
-> **Chương:** Javadoc Markdown  
-> **Module:** `JAVA_VERSION_JAVA23` — khảo sát các hướng cải tiến được giới thiệu quanh Java 23 còn hữu ích cho Java hiện đại, đặc biệt **Markdown Javadoc, công cụ và thư viện**, đồng thời phân biệt tính năng chuẩn với preview/incubator để dùng cơ chế phù hợp JDK hiện hành.  
-> **Tính cập nhật:** Đối chiếu ngày **29/11/2026** với tài liệu **Oracle JDK 27** và [JEP 467](https://openjdk.org/jeps/467). **Markdown Documentation Comments là tính năng chính thức từ JDK 23, vẫn dùng được trên JDK 24–27**; không cần `--enable-preview`, không phụ thuộc incubator. Bài chỉ sử dụng những cơ chế còn áp dụng. Hướng `/** ... */` truyền thống được so sánh để hiểu lexical pitfalls, **không** khuyên dùng workaround lỗi thời.
+> **Chapter:** Javadoc Markdown  
+> **Module:** `JAVA_VERSION_JAVA23` — examines improvements introduced around Java 23 that remain useful for modern Java, especially **Markdown Javadoc, tooling, and libraries**, while distinguishing standard features from preview/incubator ones to use mechanisms suitable for current JDKs.  
+> **Currency:** Cross-checked on **29/11/2026** against **Oracle JDK 27** documentation and [JEP 467](https://openjdk.org/jeps/467). **Markdown Documentation Comments is an official feature since JDK 23, still usable on JDK 24–27**; requires no `--enable-preview` and depends on no incubator module. This lesson uses only mechanisms that still apply. Traditional `/** ... */` is compared to understand lexical pitfalls, **not** to recommend outdated workarounds.
 
-## 1. Vấn đề: tài liệu API phải hiển thị code đúng như người viết
+## 1. Problem: API Docs Must Display Code Exactly as Written
 
-Khi viết Javadoc cho thư viện Java, có ít nhất ba kiểu nội dung dễ bị hiểu nhầm:
+When writing Javadoc for Java libraries, at least three kinds of content are easily misunderstood:
 
-- **Một biểu thức ngắn trong câu:** `List.of("a", "b")`, `@Override`, `{@link String}` hoặc pattern `.*/`. Chúng cần hiển thị **nguyên văn, trên cùng dòng** — đó là công dụng của **code span**.
-- **Một đoạn chương trình nhiều dòng:** có indentation, chú thích `//`, `/* ... */`, Java annotations, braces, dấu so sánh `<` và `>`. Chúng cần hiển thị dưới dạng **code block**; fenced code block của Markdown là lựa chọn dễ đọc.
-- **Nội dung có chính dấu kết thúc block comment `*/`**: một regular expression, glob, text nói về Java comments hoặc code sample chứa `/** ... */`. Nếu nhét `*/` vào **Javadoc truyền thống `/** ... */`**, lexer Java có thể đóng comment quá sớm. Cú pháp **`///` Markdown documentation comments** tránh hạn chế đó vì mỗi dòng là một end-of-line comment.
+- **A short expression inside a sentence:** `List.of("a", "b")`, `@Override`, `{@link String}`, or pattern `.*/`. These must appear **verbatim, inline**—that is the job of a **code span**.
+- **A multi-line program excerpt:** with indentation, `//`, `/* ... */` comments, Java annotations, braces, and `<` and `>` comparison operators. These must render as a **code block**; a Markdown fenced code block is a readable choice.
+- **Content containing the block comment terminator `*/` itself:** a regular expression, glob, prose discussing Java comments, or a code sample containing `/** ... */`. Putting `*/` inside **traditional Javadoc `/** ... */`** causes the Java lexer to close the comment prematurely. **`///` Markdown documentation comments** avoid that limitation because each line is an end-of-line comment.
 
-Mục tiêu bài học là **phân biệt ba lớp xử lý** để tránh sửa sai bằng một cách escape không cần thiết:
+The lesson goal is to **distinguish the three processing layers** so you avoid fixing problems with unnecessary escaping hacks:
 
-1. **Java lexer:** nhận diện `///` là một loại comment trên một dòng và gắn chuỗi các dòng liền nhau thành documentation comment.
-2. **Markdown/CommonMark parser:** biến backtick code span, fenced/indented code block, links, headings thành nội dung hiển thị.
-3. **Javadoc tag processor và Standard Doclet:** diễn giải `@param`, `@return`, `{@link ...}` **ở nơi được phép**, rồi tạo HTML. **Tags bên trong code span/code block không được diễn giải** thành Javadoc tags.
+1. **Java lexer:** recognizes `///` as a single-line comment form and groups consecutive lines into a documentation comment.
+2. **Markdown/CommonMark parser:** turns backtick code spans, fenced/indented code blocks, links, and headings into display content.
+3. **Javadoc tag processor and Standard Doclet:** interprets `@param`, `@return`, `{@link ...}` **where permitted**, then produces HTML. **Tags inside code spans/code blocks are not interpreted** as Javadoc tags.
 
-Hãy nhớ: **tên file Java hay trình soạn thảo đang dùng không quyết định code có bị hiểu là tag hay không**. Chính việc nội dung ở **bên trong hay bên ngoài vùng code literal** quyết định điều đó.
+Remember: **neither the Java file name nor the editor decides whether code is treated as a tag**. Whether content sits **inside or outside a literal code region** decides that.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Viết documentation comment bằng các dòng `///` **liền nhau**, kể cả dòng trống nội bộ.
-2. Dùng **single-backtick** và **double-backtick** delimiters cho code spans khi nội dung có backtick.
-3. Đặt Java snippets vào **fenced code block** với info string `java`, bảo toàn indentation và dấu ngoặc.
-4. Hiển thị chính xác `//`, `/* ... */`, `*/`, `///`, regex/glob và Javadoc tags dưới dạng **literal code**.
-5. Phân biệt **Markdown code block** và **`{@snippet}`** khi cần highlighting/links/testability.
-6. Dùng `javadoc`, DocLint và kiểm tra HTML để chứng minh kết quả đúng trên JDK 23+.
+1. Write documentation comments using **contiguous** `///` lines, including internal blank lines.
+2. Use **single-backtick** and **double-backtick** delimiters for code spans when content contains backticks.
+3. Place Java snippets inside **fenced code blocks** with the `java` info string, preserving indentation and braces.
+4. Accurately display `//`, `/* ... */`, `*/`, `///`, regex/glob patterns, and Javadoc tags as **literal code**.
+5. Distinguish **Markdown code blocks** from **`{@snippet}`** when highlighting/links/testability are needed.
+6. Use `javadoc`, DocLint, and HTML inspection to verify accurate results on JDK 23+.
 
-## 2. Java 23 đã chuẩn hóa Markdown Javadoc như thế nào?
+## 2. How Did Java 23 Standardize Markdown Javadoc?
 
-Trước Java 23, tài liệu API chủ yếu viết bằng **traditional documentation comment** `/** ... */` kết hợp HTML/Javadoc tags. **JEP 467** bổ sung **Markdown documentation comments** bằng chuỗi các dòng `///` đặt trước khai báo.
+Before Java 23, API documentation was mainly written using **traditional documentation comments** `/** ... */` combining HTML and Javadoc tags. **JEP 467** adds **Markdown documentation comments** via sequences of `///` lines placed before declarations.
 
-| Đặc điểm | Markdown documentation comment `///` | Traditional documentation comment `/** ... */` |
+| Characteristic | Markdown Documentation Comment `///` | Traditional Documentation Comment `/** ... */` |
 |---|---|---|
-| Trạng thái | **Standard** từ JDK 23, JDK 27 tiếp tục hỗ trợ. | Vẫn được hỗ trợ; không legacy hoặc bị xóa. |
-| Nội dung chính | CommonMark + Javadoc tags/extended links. | HTML + Javadoc tags, escape sequences phù hợp. |
-| Code ngắn | Backtick **code span**. | `{@code ...}` hoặc HTML. |
-| Code nhiều dòng | Fenced code block (backticks hoặc tildes), indented block, hoặc `{@snippet}`. | `{@snippet}`; hoặc cách cũ `<pre>{@code ...}</pre>`. |
-| Chuỗi `*/` trong nội dung | **Cho phép**, vì không đóng comment theo kiểu block. | **Không thể ghi trực tiếp** trong comment: sẽ kết thúc block comment. |
-| Lệnh khởi động riêng | **Không có** preview/ incubator flags cho JEP 467. | Không có. |
+| Status | **Standard** from JDK 23; JDK 27 continues support. | Still supported; not legacy or removed. |
+| Primary content | CommonMark + Javadoc tags/extended links. | HTML + Javadoc tags, appropriate escape sequences. |
+| Short code | Backtick **code span**. | `{@code ...}` or HTML. |
+| Multi-line code | Fenced code block (backticks or tildes), indented block, or `{@snippet}`. | `{@snippet}`; or older `<pre>{@code ...}</pre>`. |
+| `*/` sequence in content | **Allowed**, because it does not close a block comment. | **Cannot be written directly** in comment: closes the block comment. |
+| Special startup flags | **No** preview/incubator flags for JEP 467. | None. |
 
-Hai loại comment **có thể cùng xuất hiện trong một tệp Java**. Không bắt buộc chuyển đổi toàn bộ tài liệu cũ, nhưng khi viết ví dụ có `*/` hoặc nhiều Markdown thì `///` giúp giảm rủi ro lexical error.
+Both comment forms **can appear in the same Java file**. Migrating all old docs is not mandatory, yet when writing examples with `*/` or heavy Markdown, `///` reduces lexical error risk.
 
-### 2.1. Ví dụ tối giản, đúng cú pháp hiện hành
+### 2.1. Minimal, Current-Syntax Example
 
 ~~~~java
-/// Tiện ích **chuẩn hóa** văn bản.
+/// Text **normalization** utility.
 ///
-/// Trả về đầu vào dưới dạng chuỗi; tên phương thức là `echo(String)`.
+/// Returns the input as a string; method name is `echo(String)`.
 public final class Echo {
     private Echo() {}
 
-    /// Trả lại chuỗi không null.
+    /// Returns a non-null string.
     ///
-    /// @param text nội dung cần kiểm tra
-    /// @return cùng chuỗi đã truyền vào
+    /// @param text content to validate
+    /// @return the same string passed in
     public static String echo(String text) {
         return java.util.Objects.requireNonNull(text);
     }
 }
 ~~~~
 
-Trong ví dụ, chuỗi `///` ngay trước class tạo Javadoc cho **class**; chuỗi `///` ngay trước method tạo Javadoc cho **method**. `@param` và `@return` là **Javadoc block tags thực**, không phải những từ hiển thị như code literal vì chúng nằm ngoài code span/code block.
+In the example, the `///` sequence right before the class creates Javadoc for the **class**; the `///` sequence right before the method creates Javadoc for the **method**. `@param` and `@return` are **real Javadoc block tags**, not literal code words, because they sit outside code spans/blocks.
 
-Biên dịch và tạo tài liệu với JDK **23 hoặc mới hơn**:
+Compile and generate docs with JDK **23 or newer**:
 
 ```bash
 javac Echo.java
 javadoc -d docs Echo.java
 ```
 
-**Không** thêm `--enable-preview` cho Javadoc Markdown. Nếu build hệ thống đang dùng toolchain JDK cũ, hãy nâng **Javadoc toolchain** lên JDK 23+ thay vì cố bật một flag preview không tồn tại.
+**Do not** pass `--enable-preview` for Javadoc Markdown. If a build system uses an older JDK toolchain, upgrade the **Javadoc toolchain** to JDK 23+ instead of trying to enable a nonexistent preview flag.
 
-## 3. Cách các dòng `///` được gom thành một documentation comment
+## 3. How `///` Lines Are Grouped into One Documentation Comment
 
-Oracle mô tả thuật toán xử lý từ JDK 23 tới JDK 27:
+Oracle describes the processing algorithm from JDK 23 through JDK 27:
 
-1. Mỗi dòng bắt đầu bằng **whitespace tùy chọn + ba dấu slash** `///`.
-2. Doclet bỏ phần whitespace đầu dòng và ba dấu slash đó.
-3. Sau đó loại phần **thụt đầu dòng chung nhỏ nhất** của các dòng **không trống** (tương tự `stripIndent`).
-4. Giữ **độ thụt tương đối** còn lại và **trailing spaces**, vì Markdown dùng chúng để biểu thị code và hard line breaks.
-5. Các dòng `///` phải **liền nhau**; muốn có một dòng trống ở trong mô tả, vẫn phải ghi **`///`** trên dòng đó.
+1. Each line starts with **optional whitespace + three slashes** `///`.
+2. The doclet strips the leading whitespace and those three slashes.
+3. Then it strips the **minimum common leading indentation** across **non-empty** lines (similar to `stripIndent`).
+4. It preserves remaining **relative indentation** and **trailing spaces**, because Markdown uses them for code and hard line breaks.
+5. `///` lines must be **contiguous**; to include a blank line inside the description, you must still write **`///`** on that line.
 
-### 3.1. Đúng: dòng trống thuộc cùng comment
+### 3.1. Correct: Blank Line Belongs to the Same Comment
 
 ~~~~java
-/// Đoạn thứ nhất.
+/// First paragraph.
 ///
-/// Đoạn thứ hai, có `Map<String, Integer>`.
+/// Second paragraph, containing `Map<String, Integer>`.
 ///
-/// - Một mục.
-/// - Một mục khác.
+/// - One item.
+/// - Another item.
 public final class TwoParagraphs {
     private TwoParagraphs() {}
 }
 ~~~~
 
-Giữa hai đoạn, **dòng chỉ gồm `///`** là một dòng trống **bên trong Markdown comment**, vì toàn bộ chuỗi comment vẫn liền nhau.
+Between the two paragraphs, **the line containing only `///`** is a blank line **inside the Markdown comment**, because the entire comment sequence remains contiguous.
 
-### 3.2. Sai: chèn một dòng trống thật giữa hai nhóm `///`
+### 3.2. Wrong: Inserting a True Blank Line Between Two `///` Groups
 
-Ví dụ bên dưới **biên dịch Java** nhưng **không tạo một Javadoc gồm hai đoạn như mong muốn**:
+The example below **compiles in Java** yet **does not generate one Javadoc comment with two paragraphs as intended**:
 
 ~~~~java
-/// Đoạn đầu mà người viết tưởng là cùng một comment.
+/// First paragraph that the author thinks is part of the same comment.
 
-/// Chỉ nhóm gần khai báo nhất mới là documentation comment.
+/// Only the group closest to the declaration is the documentation comment.
 public final class BrokenContinuity {
     private BrokenContinuity() {}
 }
 ~~~~
 
-Dòng trống **không có `///`** đã cắt chuỗi documentation comments; comment đầu trở thành một **dangling documentation comment**, và chỉ nhóm ngay trước khai báo được dùng. Với JDK mới, có thể dùng `javac -Xlint:dangling-doc-comments` để điều tra.
+The blank line **without `///`** broke the documentation comment chain; the first comment became a **dangling documentation comment**, and only the group immediately before the declaration is used. On newer JDKs, `javac -Xlint:dangling-doc-comments` can help investigate.
 
-**Tương tự:** chen một dòng `// comment thường` hoặc `/* block comment */` giữa hai nhóm `///` cũng làm mất tính liền nhau. Cách sửa là đưa nội dung muốn hiển thị vào chính `///` hoặc bố trí lại comment trước khai báo.
+**Similarly:** inserting a `// ordinary comment` or `/* block comment */` line between two `///` groups also breaks continuity. The fix is to bring wanted display content into `///` itself or rearrange comments before the declaration.
 
-### 3.3. Khoảng trắng và indentation của fenced code
+### 3.3. Whitespace and Indentation of Fenced Code
 
-Ví dụ:
+Example:
 
 ~~~~java
-    /// Ví dụ dùng khoảng trắng trong code block.
+    /// Example using whitespace in a code block.
     ///
     /// ```java
     /// if (ready) {
@@ -134,247 +134,247 @@ Ví dụ:
     public void run() {}
 ~~~~
 
-Trong đoạn trên, ba dấu backticks **nằm trong nội dung** của `///`, không phải dấu bắt đầu hoặc kết thúc Java block comment. Các dòng có thêm bốn dấu cách bên trong code vẫn giữ indentation tương đối sau bước loại common indent. Kết quả HTML phải thể hiện code với dòng `System.out.println` thụt sâu hơn `if`.
+Above, the triple backticks sit **inside the content** of `///`, not acting as Java block comment delimiters. Lines with four extra spaces inside the code preserve relative indentation after stripping common indent. HTML output must show `System.out.println` indented deeper than `if`.
 
-**Chú ý cách trình bày giáo trình:** lớp Markdown ngoài cùng có thể dùng bốn dấu tilde để hiển thị **literal source chứa ba backticks**; trong tệp `.java` thực do người học tạo, chỉ chép các dòng `/// ...`, **không chép dấu fence bao quanh của bài học**.
+**Note on lesson formatting:** the outer Markdown layer may use four tildes to display **literal source containing triple backticks**; in the actual `.java` file you create, copy only the `/// ...` lines, **not the surrounding lesson fence**.
 
-## 4. Code span: code ngắn ngay trong một câu
+## 4. Code Span: Short Code Inline Within a Sentence
 
-Trong CommonMark, **code span** được mở/đóng bằng cùng một chuỗi **backtick**. Nội dung nằm trong span được hiển thị theo kiểu code (thường monospace) và **không xử lý các inline Javadoc tags như mã lệnh Javadoc**.
+In CommonMark, a **code span** is opened and closed with the same sequence of **backticks**. Content inside the span renders in code style (typically monospace) and **does not process inline Javadoc tags as Javadoc commands**.
 
-| Source Markdown bên trong `///` | Nội dung có ý nghĩa | Không nên làm |
+| Markdown Source Inside `///` | Meaningful Content | What Not to Do |
 |---|---|---|
-| ``String.isBlank()`` | Tên method như code literal. | Cho nó là API link tự sinh: đây **không phải link**. |
-| ``@Override`` | Java annotation hiển thị nguyên văn. | Đặt đầu dòng ngoài code để nó có thể bị hiểu như tag `@...`. |
-| ``{@link String}`` | Toàn bộ ký tự curly braces là literal. | Mong Javadoc tạo liên kết tới `String`. |
-| ``Map<String, Integer>`` | Giữ nguyên generic angle brackets; hiển thị như code. | Ghi trực tiếp `<String>` vào HTML text không được escape. |
-| ``/* comment */`` | Hiển thị marker comment theo đúng literal. | Lo sợ `*/` đóng **`///`**: điều đó không xảy ra. |
-| ``.*/`` | Hiển thị đoạn regex/glob có chuỗi `*/`. | Bỏ slash hoặc thay semantics của ví dụ. |
+| ``String.isBlank()`` | Method name as literal code. | Treat it as an auto-generated API link: this is **not a link**. |
+| ``@Override`` | Java annotation displayed verbatim. | Place at line start outside code where it could be parsed as an `@...` tag. |
+| ``{@link String}`` | Entire curly-brace expression is literal. | Expect Javadoc to link to `String`. |
+| ``Map<String, Integer>`` | Keeps generic angle brackets; renders as code. | Write `<String>` raw in HTML prose without escaping. |
+| ``/* comment */`` | Displays comment markers verbatim. | Worry `*/` closes **`///`**: that does not happen. |
+| ``.*/`` | Displays regex/glob snippet containing `*/`. | Drop the slash or change the example's semantics. |
 
-### 4.1. Code span và cú pháp Javadoc tag hoàn toàn khác nhau
+### 4.1. Code Spans and Javadoc Tag Syntax Are Completely Different
 
 ~~~~java
-/// Dùng `String.isBlank()` để kiểm tra chuỗi.
+/// Use `String.isBlank()` to check strings.
 ///
-/// Viết `{@link String}` khi muốn **in nguyên cú pháp tag**
-/// chứ **không** tạo hyperlink.
+/// Write `{@link String}` when wanting to **print the tag syntax**
+/// rather than **creating a hyperlink**.
 ///
-/// Dùng {@link String} khi muốn Javadoc **tạo liên kết tới API**.
+/// Use {@link String} when wanting Javadoc to **link to the API**.
 ///
-/// Trong source Java, `@Override` là annotation, không phải
-/// một Javadoc block tag mô tả tham số.
+/// In Java source, `@Override` is an annotation, not
+/// a Javadoc block tag describing a parameter.
 public final class CodeSpans {
     private CodeSpans() {}
 }
 ~~~~
 
-**Kết quả mong đợi:** ba inline spans render thành code, còn đoạn **`{@link String}` nằm ngoài backticks** trở thành một **Javadoc API link**. Đây là quy tắc đã được nêu trong JavaDoc documentation-comment specification, không phải heuristic của trình tô màu code.
+**Expected output:** three inline spans render as code, while **`{@link String}` outside backticks** becomes a **Javadoc API link**. This is a rule stated in the JavaDoc documentation-comment specification, not a syntax-highlighter heuristic.
 
-### 4.2. Khi nội dung đã có dấu backtick?
+### 4.2. What If Content Already Contains a Backtick?
 
-CommonMark cho phép **code span delimiter gồm từ hai backticks trở lên**. Nếu nội dung cần hiển thị một backtick, dùng **hai backticks** bao quanh; với một chuỗi có hai backticks liên tiếp, dùng ba backticks, v.v.
+CommonMark allows **code span delimiters of two or more backticks**. If content needs to display one backtick, wrap it with **two backticks**; for content containing two consecutive backticks, use three backticks, and so on.
 
 ~~~~java
-/// Biểu diễn dấu backtick đơn: `` `name` ``.
+/// Displaying a single backtick: `` `name` ``.
 ///
-/// Biểu diễn cả cú pháp fence: `` ```java ``.
+/// Displaying fence syntax too: `` ```java ``.
 ///
-/// Vẫn có thể viết text kiểu `Map<String, Integer>` thông thường.
+/// Normal text like `Map<String, Integer>` still works as usual.
 public final class BacktickSpans {
     private BacktickSpans() {}
 }
 ~~~~
 
-**Giải thích:** ở ví dụ đầu, **hai backticks** tạo delimiter và phần có **một backtick** nằm giữa được render như literal. Nếu cả hai đầu nội dung có một dấu cách, CommonMark thường loại **một** dấu cách biên; việc này giúp phân biệt delimiter và dấu backtick literal bên trong.
+**Explanation:** in the first example, **two backticks** form the delimiter and the portion with **one backtick** inside renders literally. When both ends of the content have a space, CommonMark typically strips **one** boundary space, which separates the delimiter from inner literal backticks.
 
-**Không** dùng backslash để cố escape một dấu backtick nằm **bên trong code span**, vì CommonMark code span giữ phần nội dung như literal: hãy chọn **delimiter dài hơn** thay vì thay đổi chuỗi dữ liệu.
+**Do not** use a backslash to try escaping a backtick **inside a code span**, because CommonMark code spans keep content literal: pick a **longer delimiter** instead of altering the string data.
 
-### 4.3. Code span với chữ `@param` và `{@code ...}`
+### 4.3. Code Spans with `@param` and `{@code ...}`
 
-Với source:
+Given source:
 
 ~~~~java
-/// Trong thư viện này, `@param` là ví dụ về block tag,
-/// còn `{@code x < y}` là ví dụ về inline tag.
+/// In this library, `@param` is an example block tag,
+/// while `{@code x < y}` is an example inline tag.
 ///
-/// @param value giá trị không null
-/// @return chính giá trị đó
+/// @param value non-null value
+/// @return that exact value
 public static String identity(String value) {
     return java.util.Objects.requireNonNull(value);
 }
 ~~~~
 
-**Hai vùng đầu là literal**, còn `@param value` / `@return` ở cuối **là tags thật**. Đoạn code chỉ trích phần **method declaration** của một class đang có; nó chưa phải một compilation unit độc lập. Phần 9 có source đầy đủ.
+**The first two regions are literal**, while `@param value` / `@return` at the end **are real tags**. This snippet extracts only a **method declaration** from an existing class; it is not a standalone compilation unit. Section 9 provides complete source.
 
-## 5. Fenced code block: Java nhiều dòng, giữ chú thích và indentation
+## 5. Fenced Code Block: Multi-Line Java, Preserving Comments and Indentation
 
-CommonMark cho phép tạo code block bằng **ít nhất ba backticks** hoặc **ít nhất ba dấu tilde**. Mở/đóng bằng **cùng loại ký tự**; fence đóng có độ dài **bằng hoặc dài hơn** fence mở.
+CommonMark lets you create code blocks with **at least three backticks** or **at least three tildes**. Open and close with the **same character type**; the closing fence must be **at least as long as** the opening fence.
 
-Cú pháp trong `///`:
+Syntax inside `///`:
 
 ~~~~java
-/// Ví dụ về một đoạn Java.
+/// Example of a Java snippet.
 ///
 /// ```java
 /// int sum = 0;
 /// for (int n : List.of(1, 2, 3)) {
-///     sum += n; // Chú thích Java trong code block
+///     sum += n; // Java comment inside code block
 /// }
 /// System.out.println(sum);
 /// ```
 ~~~~
 
-Sau khi Javadoc bỏ ba slash đầu dòng, Markdown thấy:
+After Javadoc strips the leading three slashes, Markdown sees:
 
 ```java
 int sum = 0;
 for (int n : List.of(1, 2, 3)) {
-    sum += n; // Chú thích Java trong code block
+    sum += n; // Java comment inside code block
 }
 System.out.println(sum);
 ```
 
-**Không có chuyện dấu `//` ở cuối dòng `sum += n` trở thành documentation comment mới**: Java lexer đã coi toàn bộ dòng `/// ...` là comment; các ký tự `//` **sau prefix** chỉ là nội dung. Cũng như vậy, dấu `<`, `>`, `&`, `@` và `{@...}` bên trong fenced block được render như code literal, không bị diễn giải thành HTML tags hoặc Javadoc tags.
+**There is no chance `//` at the end of `sum += n` becomes a new documentation comment**: the Java lexer already treated the entire `/// ...` line as a comment; `//` **after the prefix** is just content. Likewise, `<`, `>`, `&`, `@`, and `{@...}` inside a fenced block render as literal code, never interpreted as HTML tags or Javadoc tags.
 
-### 5.1. Có tác dụng gì khi ghi `java` sau fence?
+### 5.1. What Effect Does Writing `java` After the Fence Have?
 
-| Source | Ý nghĩa | Kết luận |
+| Source | Meaning | Conclusion |
 |---|---|---|
-| ```java` (3 backticks + `java`) | Mở fenced block với **info string**. | Standard Doclet dùng từ đầu tiên để tạo CSS class cho code HTML; có thể được syntax highlighter dùng. |
-| ```` (3 backticks, không info) | Fenced block thường. | Vẫn hiển thị nguyên text nhưng không có language hint. |
-| `~~~java` | Cũng là code fence hợp lệ. | Hữu ích khi nội dung cần chứa nhiều backticks. |
-| ````java` (4 backticks + `java`) | Mở fence dài bốn. | Cho phép hiển thị một dòng chỉ có ba backticks **bên trong** mà không đóng sớm. |
+| ```java` (3 backticks + `java`) | Opens fenced block with an **info string**. | Standard Doclet uses the first word to create a CSS class on the HTML code block; usable by a syntax highlighter. |
+| ```` (3 backticks, no info) | Plain fenced block. | Still displays verbatim text without a language hint. |
+| `~~~java` | Also a valid code fence. | Useful when content contains many backticks. |
+| ````java` (4 backticks + `java`) | Opens a length-four fence. | Allows displaying a line containing three backticks **inside** without closing early. |
 
-**Quan trọng:** Ghi `java` sau opening fence **không có nghĩa Javadoc mặc định biên dịch, kiểm thử hay tô màu Java**. JDK 27 doc-comment specification nói info string đóng góp CSS class; **thư viện tô màu JavaScript/CSS có thể được bổ sung** qua `--add-script`/`--add-stylesheet` nếu dự án chủ động quản lý chúng. **Không tải script không tin cậy** vào tài liệu API chỉ để thêm màu.
+**Important:** writing `java` after the opening fence **does not mean Javadoc compiles, tests, or syntax-colors Java by default**. The JDK 27 doc-comment specification states the info string contributes a CSS class; **JavaScript/CSS highlighting libraries can be added** via `--add-script`/`--add-stylesheet` if the project actively manages them. **Do not load untrusted scripts** into API docs just for colorization.
 
-### 5.2. Ví dụ JavaDoc tags bên trong fence là văn bản
+### 5.2. Example: JavaDoc Tags Inside a Fence Are Plain Text
 
 ~~~~java
-/// Các dòng sau dùng `@Override` và `{@link String}` như **text**.
+/// The lines below use `@Override` and `{@link String}` as **text**.
 ///
 /// ```java
 /// @Override
 /// public String toString() {
-///     // {@link String} vẫn chỉ là comment Java của đoạn minh họa
+///     // {@link String} is still only a Java comment in the illustration
 ///     return "hello";
 /// }
 /// ```
 ///
-/// @return chuỗi khi chạy phương thức thực
+/// @return string produced when running the real method
 public String toString() {
     return "real implementation";
 }
 ~~~~
 
-Trong trường hợp này, **không có Javadoc link** được tạo từ `{@link String}` trong block và `@Override` ở đầu block **không gây lỗi unknown tag**. Tag `@return` sau khi đóng fence là tag thực của method. Để mã Java chạy được, declaration trên phải được đặt bên trong class, và method có thể cần annotation `@Override` **ngoài documentation comment** tùy mục đích.
+In this case, **no Javadoc link** is generated from `{@link String}` inside the block, and `@Override` at the top of the block **does not cause an unknown-tag error**. `@return` after closing the fence is a real method tag. For runnable Java code, this declaration must sit inside a class, and the method may need an `@Override` annotation **outside the documentation comment** depending on intent.
 
-### 5.3. Một dấu fence không đóng có thể nuốt phần tag phía dưới
+### 5.3. An Unclosed Fence Can Swallow Tags Below
 
-Đây là lỗi review quan trọng:
+This is a critical review bug:
 
 ~~~~java
-/// Ví dụ **sai**: quên fence đóng.
+/// **Wrong** example: forgot closing fence.
 ///
 /// ```java
 /// System.out.println("hello");
 ///
-/// @param input mô tả tham số
-/// @return kết quả
+/// @param input parameter description
+/// @return result
 public static String broken(String input) {
     return input;
 }
 ~~~~
 
-Markdown parser có thể coi `@param` và `@return` là **code literal** đến hết documentation comment, chứ không xử lý như tags thật. **Không phải mọi cấu trúc Markdown sai ý tác giả đều tạo Javadoc error**; một unclosed fence có thể render nội dung bất ngờ nhưng quy tắc CommonMark vẫn coi đó là một code block hợp lệ. Cách sửa là thêm **fence đóng trước Javadoc block tags**, rồi xem lại HTML.
+The Markdown parser can treat `@param` and `@return` as **literal code** until the end of the documentation comment, rather than processing them as real tags. **Not every Markdown construct violating the author's intent produces a Javadoc error**; an unclosed fence may render unexpected content while CommonMark still treats it as a valid code block. The fix is adding the **closing fence before Javadoc block tags**, then re-checking HTML.
 
-## 6. Nút thắt lớn nhất: `*/` nằm trong Java documentation
+## 6. The Biggest Bottleneck: `*/` Inside Java Documentation
 
-### 6.1. Vì sao traditional block comment không chứa được `*/`?
+### 6.1. Why Cannot Traditional Block Comments Contain `*/`?
 
-Java lexer nhận diện `/*` mở block comment và **gặp cặp ký tự `*/` là kết thúc**. Điều này xảy ra **trước** khi JavaDoc/HTML/Markdown parser có cơ hội xử lý nội dung bên trong.
+The Java lexer recognizes `/*` to open a block comment and **terminates on encountering `*/`**. This occurs **before** the JavaDoc/HTML/Markdown parser gets a chance to process inner content.
 
-**Phản ví dụ có chủ đích (KHÔNG phải Java source hợp lệ):**
+**Intentional counter-example (NOT valid Java source):**
 
 ```text
 /**
- * Ví dụ pattern: ".*/"
- * Một dòng khác sau pattern.
+ * Pattern example: ".*/"
+ * Another line after pattern.
  */
 public void sample() {}
 ```
 
-Ngay khi lexer nhìn thấy **hai ký tự `*/` bên trong chuỗi `".*/"`**, block comment phía trên bị đóng. Phần dấu ngoặc kép `"` và các ký tự phía sau bị phân tích như Java code ngoài comment, dẫn tới lỗi syntax hoặc hành vi khác với dự định.
+As soon as the lexer sees **the two characters `*/` inside `".*/"`**, the block comment above closes. The closing quote `"` and following characters are parsed as Java code outside the comment, causing syntax errors or unintended behavior.
 
-**Không sửa bằng cách đặt `*/` trong một string literal bên trong `/** ... */`**: đó vẫn là các ký tự của **block comment** ở tầng Java lexer. Cũng không thể giả định `{@code ".*/"}` tự bảo vệ dấu `*/` vì Java lexer xử lý dấu đóng comment **trước Javadoc inline tag**.
+**Do not fix by placing `*/` inside a string literal inside `/** ... */`**: those are still characters of the **block comment** at the Java lexer layer. Nor can you assume `{@code ".*/"}` protects `*/`, because the Java lexer processes the comment terminator **before Javadoc inline tags**.
 
-Trong traditional comments có escape sequences `@/` hoặc cách tổ chức `{@snippet}`/external files cho trường hợp đặc biệt, nhưng khi viết tài liệu Markdown mới trên JDK 23+ thì dùng **`///`** giúp mô tả các ký tự này **tự nhiên, rõ ràng** mà không cần mẹo escape.
+Traditional comments have escape sequences like `@/` or `{@snippet}`/external files for special cases, yet when writing new Markdown docs on JDK 23+, using **`///`** lets you write these characters **naturally and clearly** without escape tricks.
 
-### 6.2. Đúng: đặt mẫu có `*/` sau prefix `///`
+### 6.2. Correct: Place Samples Containing `*/` After the `///` Prefix
 
 ~~~~java
-/// Phân tích một chuỗi có dấu gạch chéo cuối.
+/// Checks a string for a trailing slash.
 ///
-/// Pattern `.*/` khớp một chuỗi kết thúc bằng dấu `/`.
+/// Pattern `.*/` matches a string ending with `/`.
 ///
 /// ```java
-/// // Một chú thích trên một dòng.
-/// /* Một block comment trong ví dụ */
+/// // A single-line comment.
+/// /* A block comment inside the example */
 /// String pattern = ".*/";
 /// boolean matched = "/tmp/".matches(pattern);
 /// ```
 ///
-/// @param input chuỗi cần kiểm tra
-/// @return `true` nếu chuỗi kết thúc bằng dấu slash
+/// @param input string to check
+/// @return `true` if the string ends with a slash
 public static boolean endsWithSlash(String input) {
     return input.matches(".*/");
 }
 ~~~~
 
-**Giải thích theo thứ tự xử lý:** Java lexer chỉ thấy các dòng end-of-line comment bắt đầu `///`. Từng `*/` xuất hiện sau prefix **không phải token đóng comment đang mở**. Sau đó Standard Doclet nhận Markdown, tạo **code span** cho pattern và **fenced block** cho ví dụ Java, rồi xử lý `@param`/`@return` ở **ngoài** block.
+**Explanation in processing order:** the Java lexer sees only end-of-line comments starting with `///`. Any `*/` appearing after the prefix **is not a token closing an open comment**. Afterward, the Standard Doclet receives Markdown, creates a **code span** for the pattern and a **fenced block** for the Java example, and processes `@param`/`@return` **outside** the block.
 
-Ví dụ là một **method member snippet**, chưa phải file Java độc lập; phần 9 sẽ có chương trình hoàn chỉnh. Ở code thật nên kiểm tra `input != null` theo contract của API và minh họa exception nếu cần.
+This example is a **method member snippet**, not a standalone Java file; Section 9 has a complete program. Real code should validate `input != null` per API contract and document exceptions if needed.
 
-### 6.3. Ba dạng Java comments có thể xuất hiện trong ví dụ
+### 6.3. Three Forms of Java Comments That Can Appear in Examples
 
-| Muốn hiển thị | Dòng documentation comment | Kết quả trong rendered code |
+| Want to Display | Documentation Comment Line | Result in Rendered Code |
 |---|---|---|
-| Comment một dòng `//` | `/// // ghi chú` | `// ghi chú` |
-| Block comment `/* ... */` | `/// /* giải thích */` | `/* giải thích */` |
+| Single-line comment `//` | `/// // note` | `// note` |
+| Block comment `/* ... */` | `/// /* explanation */` | `/* explanation */` |
 | Javadoc comment `/** ... */` | `/// /** API docs */` | `/** API docs */` |
-| Chuỗi `*/` trong regex | `/// String regex = ".*/";` | `String regex = ".*/";` |
-| Chú thích Markdown mới `///` | `/// /// hướng dẫn API` | `/// hướng dẫn API` |
+| `*/` sequence in regex | `/// String regex = ".*/";` | `String regex = ".*/";` |
+| New Markdown comment `///` | `/// /// API guide` | `/// API guide` |
 
-**Lưu ý:** cột thứ hai thể hiện **một dòng Java source documentation**; nếu người học muốn nó thành code block nhiều dòng, phải đặt **giữa hai fence** hoặc dùng indented code block. Không nên để các dòng `/// // ...` rải trong một đoạn Markdown rồi mong chúng tự gộp thành một block.
+**Note:** the second column shows **one Java source documentation line**; if you want it to form a multi-line code block, place it **between two fences** or use an indented code block. Do not scatter `/// // ...` lines in Markdown prose expecting them to merge into a block automatically.
 
-### 6.4. Glob/path có dấu `*/`
+### 6.4. Globs/Paths Containing `*/`
 
-Thư viện filesystem, log analyzers hoặc pattern parsers thường cần mô tả glob chứa cả dấu sao và slash:
+Filesystem libraries, log analyzers, or pattern parsers often need to describe globs containing both an asterisk and a slash:
 
 ~~~~java
-/// Mẫu glob minh họa được hiển thị nguyên văn:
+/// Illustrative glob pattern displayed verbatim:
 ///
 /// ```text
 /// /home/*/*.txt
-/// // Dòng giải thích: dấu sao được đặt trước dấu slash.
+/// // Explanation line: asterisk sits before slash.
 /// ```
 ///
-/// Pattern này chỉ là văn bản minh họa; không được tự động
-/// coi là đường dẫn có quyền truy cập hợp lệ trên máy đang chạy.
+/// This pattern is illustrative text only; it must not be
+/// assumed to represent a valid accessible path on the running host.
 public final class GlobDocumentation {
     private GlobDocumentation() {}
 }
 ~~~~
 
-**Vì sao `text` ở fence?** Nội dung ở đây giải thích một pattern, **không phải toàn bộ Java source**. Dùng info string phản ánh đúng ngôn ngữ minh họa để CSS/syntax highlighter tùy chọn không làm người đọc tưởng đó là một đoạn Java hoàn chỉnh.
+**Why `text` on the fence?** The content here explains a pattern, **not complete Java source**. Use an info string reflecting the illustrated language so optional CSS/syntax highlighters do not mislead readers into thinking it is a full Java snippet.
 
-## 7. Code fences lồng dấu backtick: tránh đóng khối quá sớm
+## 7. Code Fences Nesting Backticks: Avoiding Premature Block Closure
 
-Một tài liệu hướng dẫn Markdown thường cần **hiển thị chính ba backticks** như nội dung. Nếu mở khối bằng **ba backticks** và bên trong có một dòng cũng gồm ba backticks, parser có thể hiểu dòng đó là **fence đóng**.
+A Markdown tutorial often needs to **display triple backticks themselves** as content. If opening a block with **three backticks** and a line inside also has three backticks, the parser may interpret that line as the **closing fence**.
 
-### 7.1. Dùng bốn backticks để chứa ba backticks
+### 7.1. Use Four Backticks to Enclose Three Backticks
 
 ~~~~java
-/// Giới thiệu cú pháp Markdown fenced code.
+/// Introduces Markdown fenced code syntax.
 ///
 /// ````text
 /// ```java
@@ -386,12 +386,12 @@ public final class FenceTeaching {
 }
 ~~~~
 
-Sau khi tách prefix, Javadoc thấy **fence mở dài bốn**, hai dòng chứa **fence dài ba** chỉ là dữ liệu, và **fence dài bốn** cuối cùng mới đóng khối.
+After stripping prefixes, Javadoc sees a **length-four opening fence**, two lines containing **length-three fences** purely as data, and the final **length-four fence** closing the block.
 
-### 7.2. Dùng dấu tilde thay vì backticks
+### 7.2. Use Tildes Instead of Backticks
 
 ~~~~java
-/// Ví dụ ghi những dấu backticks nguyên vẹn.
+/// Example printing backticks verbatim.
 ///
 /// ~~~text
 /// ```java
@@ -403,22 +403,22 @@ public final class TildeTeaching {
 }
 ~~~~
 
-Ở đây **`~~~text`** mở fenced code block theo CommonMark, nên các dòng ba backticks trở thành nội dung. **Loại ký tự để đóng fence phải trùng loại đã mở**: không thể mở bằng ba dấu tilde rồi đóng bằng backticks.
+Here **`~~~text`** opens a fenced code block per CommonMark, so lines with triple backticks become content. **The closing fence character type must match the opening character type**: you cannot open with three tildes and close with backticks.
 
-### 7.3. Đừng nhầm fence của bài Markdown với fence trong file Java
+### 7.3. Do Not Confuse the Lesson Markdown's Fence with Fences in Java Files
 
-Vì bài học này cũng được lưu dưới dạng **Markdown**, ví dụ source `///` có thể được bao bởi **bốn dấu tilde** ở lớp ngoài để tránh mâu thuẫn với **ba backticks bên trong source**. Khi chép source vào `.java`, người học chỉ chép phần bên trong block của bài, không chép bộ fence của tài liệu giáo trình.
+Because this lesson itself is saved as **Markdown**, `///` source examples may be wrapped by **four tildes** on the outer layer to avoid conflicting with **triple backticks inside the source**. When copying source into `.java`, copy only what is inside the lesson's block, not the tutorial document's fence.
 
-**Quy tắc tổng quát:** nếu nội dung có N backticks liên tiếp trên một dòng, chọn fence mở/đóng **dài hơn N** hoặc dùng **fence tilde**, và kiểm tra HTML render chứ không chỉ nhìn raw text.
+**General rule:** if content contains N consecutive backticks on one line, pick an opening/closing fence **longer than N** or use a **tilde fence**, and inspect rendered HTML rather than just looking at raw text.
 
-## 8. Những lớp ký tự đặc biệt thường xuất hiện cùng code
+## 8. Special Character Classes Commonly Appearing with Code
 
-### 8.1. Dấu `<`, `>`, `&` trong Java generics và biểu thức
+### 8.1. `<`, `>`, `&` in Java Generics and Expressions
 
-Trong prose HTML/Javadoc, các ký tự có thể được hiểu như markup; trong **Markdown code spans và code blocks**, chúng là **text literal** và được escape phù hợp khi tạo HTML.
+In HTML/Javadoc prose, these characters can be treated as markup; inside **Markdown code spans and code blocks**, they are **literal text** and are escaped properly when generating HTML.
 
 ~~~~java
-/// Danh sách có kiểu `List<Map<String, Integer>>`.
+/// List has type `List<Map<String, Integer>>`.
 ///
 /// ```java
 /// Map<String, Integer> counts = Map.of("ok", 2, "fail", 1);
@@ -429,54 +429,54 @@ public final class GenericExamples {
 }
 ~~~~
 
-Với **code literal**, không cần biến các dấu `<` thành `&lt;` ở source. Nếu muốn chèn HTML thật **bên ngoài** code span/block, phải tuân thủ HTML escaping, accessibility và các kiểm tra DocLint. Đừng trộn HTML `<code>`/`<pre>` thủ công với Markdown code fences khi không có nhu cầu cụ thể.
+For **literal code**, there is no need to turn `<` into `&lt;` in source. If inserting real HTML **outside** code spans/blocks, you must obey HTML escaping, accessibility, and DocLint checks. Do not manually mix HTML `<code>`/`<pre>` with Markdown code fences when there is no specific need.
 
-### 8.2. Javadoc inline tag, block tag và annotation trong code
+### 8.2. Javadoc Inline Tags, Block Tags, and Annotations in Code
 
-| Nơi đặt | Ví dụ | Doclet xử lý ra sao |
+| Where Placed | Example | How Doclet Handles It |
 |---|---|---|
-| Trong câu bình thường | `{@link String}` | Được xử lý như **Javadoc link** tới class. |
-| Bên trong code span | ``{@link String}`` | **Giữ literal**, không tạo link. |
-| Trong fenced code | Dòng `/// {@link String}` giữa fences | **Giữ literal**, không tạo link. |
-| Sau mô tả, ngoài fenced block | Dòng `/// @param name ...` | Được xử lý như **block tag**. |
-| Trong fenced code | Dòng `/// @Override` | Là text Java annotation, không phải Javadoc tag. |
-| Trong code span | ``@param`` | Là text “@param”, không mở phần mô tả tham số. |
+| In normal prose | `{@link String}` | Processed as a **Javadoc link** to the class. |
+| Inside code span | ``{@link String}`` | **Kept literal**, no link created. |
+| Inside fenced code | Line `/// {@link String}` between fences | **Kept literal**, no link created. |
+| After description, outside fenced block | Line `/// @param name ...` | Processed as a **block tag**. |
+| Inside fenced code | Line `/// @Override` | Java annotation text, not a Javadoc tag. |
+| Inside code span | ``@param`` | Literal text “@param”, does not open parameter section. |
 
-Chọn loại văn bản theo **mục tiêu**:
+Pick the text form by **goal**:
 
-- Để **nhắc tên API** nhưng không cần liên kết: code span `List.of()`.
-- Để **liên kết API có thật**: `{@link java.util.List}` hoặc extended Markdown API link `[java.util.List]` ở ngoài code literal.
-- Để **hiển thị code nhiều dòng**: fenced block.
-- Để **thuyết minh tham số/ngoại lệ** của method: block tags `@param`, `@return`, `@throws` **sau main description**, không đặt trong fence.
+- To **mention an API name** without linking: code span `List.of()`.
+- To create a **real API link**: `{@link java.util.List}` or extended Markdown API link `[java.util.List]` outside literal code.
+- To **display multi-line code**: fenced block.
+- To **document parameters/exceptions** of a method: block tags `@param`, `@return`, `@throws` **after main description**, never inside a fence.
 
-### 8.3. Dòng `@param` bắt đầu quá sớm
+### 8.3. Starting `@param` Too Early
 
-Quy tắc của Javadoc: **main description** kết thúc khi gặp **block tag đầu tiên**. Vì thế nên đặt prose, ví dụ và code fences **trước** `@param`, `@return`, `@throws`.
+Javadoc rule: the **main description** ends upon hitting the **first block tag**. Hence put prose, examples, and code fences **before** `@param`, `@return`, `@throws`.
 
-**Khuyến nghị bố cục:**
+**Recommended layout:**
 
 ~~~~java
-/// Tóm tắt ngắn về phương thức ngay trong câu đầu.
+/// Short summary of the method in the first sentence.
 ///
-/// Mô tả thêm và code span `value > 0`.
+/// Additional details and code span `value > 0`.
 ///
 /// ```java
 /// int value = 10;
 /// System.out.println(value > 0);
 /// ```
 ///
-/// @param value giá trị đầu vào
-/// @return `true` khi giá trị dương
+/// @param value input value
+/// @return `true` when positive
 public static boolean positive(int value) {
     return value > 0;
 }
 ~~~~
 
-**Sai lầm:** chuyển code block sang **sau** `@return` mà không chủ động thiết kế nó là **phần nội dung của block tag**. Làm vậy có thể khiến tài liệu xuất hiện trong mục “Returns” thay vì main description, gây khó đọc.
+**Mistake:** moving a code block **after** `@return` without intentionally designing it as **content of that block tag**. Doing so can place the example under “Returns” instead of the main description, making it hard to read.
 
-## 9. Chương trình thực hành hoàn chỉnh: Javadoc chứa comment Java thật
+## 9. Complete Lab Program: Javadoc Containing Real Java Comments
 
-Thí nghiệm này kết hợp **code spans, fenced Java code block và nội dung có `*/`**. Các file bên dưới là **source mẫu để người học tự tạo**, không phải file mới mà worker sinh ra trong module.
+This lab combines **code spans, fenced Java code blocks, and content containing `*/`**. The files below are **sample source for learners to create themselves**, not new files generated by a worker in the module.
 
 ### 9.1. File `src/demo/DocumentedRegex.java`
 
@@ -485,50 +485,50 @@ package demo;
 
 import java.util.Objects;
 
-/// Tiện ích kiểm tra **dấu slash cuối chuỗi**.
+/// Utility checking for a **trailing slash on a string**.
 ///
-/// API sử dụng regex `.*/`. Ký tự `*/` ở đây **không**
-/// đóng documentation comment vì comment bắt đầu với `///`.
+/// The API uses regex `.*/`. The `*/` sequence here **does not**
+/// close the documentation comment because the comment begins with `///`.
 ///
-/// Danh sách ví dụ về các loại comment có thể ghi trong code:
+/// Examples of comment styles that can be written inside code:
 ///
 /// ```java
-/// // Ví dụ line comment.
-/// /* Ví dụ block comment */
+/// // Line comment example.
+/// /* Block comment example */
 /// String regex = ".*/";
 /// boolean ok = "/tmp/".matches(regex);
 /// ```
 ///
-/// Nếu cần hiển thị tag `{@link String}` như **ký tự**,
-/// dùng code span; để tạo link thật, dùng [String#matches(String)].
+/// If needing to display tag `{@link String}` **literally**,
+/// use a code span; to create a real link, use [String#matches(String)].
 public final class DocumentedRegex {
 
     private DocumentedRegex() {
-        // Không khởi tạo utility class.
+        // Do not instantiate utility class.
     }
 
-    /// Kiểm tra chuỗi có kết thúc bằng ký tự slash không.
+    /// Checks whether a string ends with a slash character.
     ///
-    /// Các mẫu `/tmp/` và `/home/user/` trả về `true`,
-    /// còn `/tmp` trả về `false`.
+    /// Samples `/tmp/` and `/home/user/` return `true`,
+    /// whereas `/tmp` returns `false`.
     ///
     /// ```java
-    /// // Comment trong code block không phải Javadoc tag.
-    /// /* Đây là block comment Java hợp lệ trong đoạn minh họa. */
-    /// String closingMarker = "*/"; // "*/" ở đây nằm trong string
+    /// // Comments inside a code block are not Javadoc tags.
+    /// /* This is a valid Java block comment in the illustration. */
+    /// String closingMarker = "*/"; // "*/" here is inside a string
     /// boolean valid = DocumentedRegex.endsWithSlash("/tmp/");
     /// ```
     ///
-    /// @param path đường dẫn chuỗi, không được `null`
-    /// @return `true` nếu chuỗi kết thúc bằng `/`
-    /// @throws NullPointerException khi `path` là `null`
+    /// @param path string path, must not be `null`
+    /// @return `true` if the string ends with `/`
+    /// @throws NullPointerException when `path` is `null`
     public static boolean endsWithSlash(String path) {
         return Objects.requireNonNull(path).matches(".*/");
     }
 
-    /// Chạy **smoke test** cho ví dụ được mô tả trong Javadoc.
+    /// Runs a **smoke test** for the example described in Javadoc.
     ///
-    /// @param args đối số dòng lệnh, không sử dụng
+    /// @param args command-line arguments, unused
     public static void main(String[] args) {
         System.out.println(endsWithSlash("/tmp/"));
         System.out.println(endsWithSlash("/tmp"));
@@ -536,24 +536,24 @@ public final class DocumentedRegex {
 }
 ~~~~
 
-**Đoạn đặc biệt cần hiểu:** cả các dòng `/// /* ... */` và `/// String closingMarker = "*/";` đều nằm **sau prefix `///`**, nên không đóng documentation comment Java. Phần mã minh họa là **các statements/phần của method**, không phải một compilation unit đầy đủ; Javadoc chỉ render code block, **không tự biên dịch nó**. Nếu code sample là thuật toán production cần được kiểm thử tự động, xem phần 11 về `{@snippet}` và test ví dụ.
+**Special point to understand:** both `/// /* ... */` and `/// String closingMarker = "*/";` sit **after the `///` prefix**, so they never close the Java documentation comment. The illustrative code consists of **method statements/fragments**, not a full compilation unit; Javadoc only renders the code block and **does not compile it**. If a code sample is production logic needing automated testing, see Section 11 on `{@snippet}` and testing examples.
 
 ### 9.2. File `src/demo/package-info.java`
 
 ~~~~java
-/// Các ví dụ **Markdown Javadoc** dùng Java 23 trở lên.
+/// **Markdown Javadoc** examples using Java 23 or newer.
 ///
-/// Gói này minh họa code span, fenced code block và comment `*/`.
+/// This package demonstrates code spans, fenced code blocks, and `*/` comments.
 package demo;
 ~~~~
 
-Sử dụng `package-info.java` là cách hiện hành để cung cấp mô tả package. Trong project thật có thể đặt Markdown pages dưới `doc-files`; không cần dùng `package.html` khi bắt đầu tài liệu mới.
+Using `package-info.java` is the current way to provide package descriptions. In real projects, Markdown pages can live under `doc-files`; do not use `package.html` when starting new docs.
 
-### 9.3. Compile, chạy và tạo HTML docs
+### 9.3. Compile, Run, and Generate HTML Docs
 
 ```bash
-# Chạy tại thư mục project mẫu có cấu trúc src/demo/...
-# JDK23+; không có --enable-preview và không dùng incubator.
+# Run from the sample project directory with structure src/demo/...
+# JDK23+; no --enable-preview and no incubator modules.
 java -version
 javac -encoding UTF-8 -d out \
   src/demo/package-info.java src/demo/DocumentedRegex.java
@@ -564,25 +564,25 @@ javadoc -encoding UTF-8 -docencoding UTF-8 -charset UTF-8 \
   -d docs -sourcepath src -subpackages demo
 ```
 
-Đầu ra chương trình khi chạy:
+Program output when run:
 
 ```text
 true
 false
 ```
 
-Kỳ vọng tài liệu sinh ở `docs/demo/DocumentedRegex.html` và `docs/demo/package-summary.html`. Mở HTML trong browser của máy thực hành rồi kiểm tra:
+Expect documentation generated at `docs/demo/DocumentedRegex.html` and `docs/demo/package-summary.html`. Open HTML in your practice machine's browser and check:
 
-1. Tên package/class/method hiển thị đúng, không mất docs do comment không liền nhau.
-2. Code span của regex `.*/` và của `{@link String}` được render **nguyên văn**.
-3. Extended Markdown link `[String#matches(String)]` **thực sự dẫn tới API method**.
-4. Fenced block giữ **Java `//`, `/* ... */`, `"*/"`**, generic text và khoảng trắng.
-5. `@param path`, `@return` và `@throws` nằm trong các phần **Parameters/Returns/Throws**, không phải được in thô trong code block.
-6. **Không cần** `--enable-preview` trên compiler, java runtime hoặc javadoc.
+1. Package/class/method names display properly, with no lost docs due to non-contiguous comments.
+2. Code spans for regex `.*/` and `{@link String}` render **verbatim**.
+3. Extended Markdown link `[String#matches(String)]` **actually navigates to the API method**.
+4. Fenced block preserves **Java `//`, `/* ... */`, `"*/"`**, generic text, and whitespace.
+5. `@param path`, `@return`, and `@throws` sit inside **Parameters/Returns/Throws** sections rather than being printed raw inside the code block.
+6. **No `--enable-preview`** needed on compiler, Java runtime, or javadoc.
 
-**Không kết luận tài liệu đúng chỉ vì `javac` thành công.** Compiler sẽ bỏ qua comments ở góc độ chương trình, trong khi **javadoc** và browser mới cho thấy phần nội dung tác giả định render.
+**Do not conclude documentation is right just because `javac` succeeds.** The compiler ignores comments from a program standpoint, whereas **`javadoc` and a browser** reveal what actually gets rendered.
 
-### 9.4. Kiểm tra DocLint có thể tự động hóa
+### 9.4. Automatable DocLint Checks
 
 ```bash
 # Strict documentation pass (JDK23+ Standard Doclet).
@@ -590,142 +590,142 @@ javadoc -encoding UTF-8 -docencoding UTF-8 -charset UTF-8 \
   -Xdoclint:all -Werror \
   -d docs-strict -sourcepath src -subpackages demo
 
-# Kiểm tra dangling /// comments ở nguồn khi công cụ hỗ trợ.
+# Check dangling /// comments in source where supported by the tool.
 javac -Xlint:dangling-doc-comments \
   -d out \
   src/demo/package-info.java src/demo/DocumentedRegex.java
 ```
 
-DocLint kiểm tra các nhóm **html, syntax, reference, accessibility, missing** và `-Werror` biến warnings thành lỗi build. Khi project có thư viện hoặc API ngoài ví dụ chưa được document, `missing` có thể chỉ ra nhiều mục cần bổ sung; **không tắt toàn bộ DocLint để che lỗi**. Có thể áp dụng chính sách doclint theo nhóm/giới hạn package có chủ đích.
+DocLint inspects **html, syntax, reference, accessibility, missing** groups, and `-Werror` turns warnings into build errors. When a project has libraries or APIs beyond the demo lacking docs, `missing` may flag many items to fill in; **do not disable all of DocLint to hide errors**. Apply doclint policies per group/package deliberately.
 
-**Giới hạn DocLint:** Markdown **sai ý tác giả** nhưng vẫn là CommonMark hợp lệ (ví dụ quên fence đóng, code block hiện dưới mục Returns, hoặc một dòng `///` bị tách) có thể không báo error. Luôn **proofread HTML output** bằng mắt và kiểm tra các điểm chốt trong tài liệu.
+**DocLint limitation:** Markdown that is **wrong relative to author intent** yet still valid CommonMark (e.g., missing closing fence, code block appearing under Returns, or a split `///` line) may report no errors. Always **proofread HTML output** visually and check key points in the documentation.
 
-## 10. Indented code block: lựa chọn không cần fence
+## 10. Indented Code Block: Option Without Fences
 
-CommonMark còn có **indented code block**: văn bản được thụt ít nhất bốn dấu cách **sau khi loại incidental indentation** và có ranh giới block phù hợp. Nội dung được hiển thị **literal**, vì vậy Javadoc tags bên trong không được diễn giải.
+CommonMark also has **indented code blocks**: text indented at least four spaces **after stripping incidental indentation** with an appropriate block boundary. Content is displayed **literally**, so Javadoc tags inside are not interpreted.
 
-Ví dụ:
+Example:
 
 ~~~~java
-/// Ví dụ không dùng fenced code block:
+/// Example without a fenced code block:
 ///
-///     // Đây là code literal.
-///     /* Chú thích Java có dấu */ 
+///     // This is literal code.
+///     /* Java comment containing */ 
 ///     String regex = ".*/";
 ///
-/// @return tên ví dụ
+/// @return example name
 public String exampleName() {
     return "indented";
 }
 ~~~~
 
-**Ưu điểm:** không cần xử lý backticks/fence đóng. **Nhược điểm:** dễ sai khi có nhiều cấp indentation trong Java source, nested lists hoặc blockquote; không gắn language hint `java` tiện như fenced block.
+**Pros:** no need to deal with backticks/closing fences. **Cons:** easy to get wrong with multiple indentation levels in Java source, nested lists, or blockquotes; lacks the convenient `java` language hint of fenced blocks.
 
-Với Java code từ hai dòng trở lên, **fenced code block thường dễ review hơn**. Indented code block vẫn là **CommonMark chuẩn**, không phải cơ chế cũ bị loại bỏ.
+For Java code of two or more lines, **fenced code blocks are usually easier to review**. Indented code blocks remain **standard CommonMark**, not a deprecated mechanism.
 
-### 10.1. Giữ dòng trống giữa code và prose
+### 10.1. Keep Blank Lines Between Code and Prose
 
 ~~~~java
-/// Đây là đoạn mô tả.
+/// This is a description paragraph.
 ///
-///     String a = "ok"; // code do thụt bốn spaces
+///     String a = "ok"; // code via four-space indent
 ///
-/// Đây lại là đoạn mô tả thông thường.
+/// This is ordinary prose again.
 public final class IndentedCode {
     private IndentedCode() {}
 }
 ~~~~
 
-Nếu bỏ dòng `///` trống hoặc căn lề không đủ, code có thể không được parse như mong muốn. Tab/space có thể trông giống nhau trong IDE nhưng kết quả Markdown khác; cần xem **HTML render**.
+Dropping the empty `///` line or having insufficient indentation can prevent code from parsing as expected. Tabs/spaces may look alike in an IDE yet yield different Markdown output; check **HTML rendering**.
 
-## 11. Khi nào dùng Markdown fence, khi nào dùng `{@snippet}`?
+## 11. When to Use a Markdown Fence vs. `{@snippet}`?
 
-**JEP 413** đưa tag **`{@snippet}`** vào Javadoc từ JDK 18; cơ chế này **vẫn được hỗ trợ** ở JDK 27. **JEP 467** bổ sung code spans và code blocks qua Markdown từ JDK 23. Chúng **bổ trợ nhau**.
+**JEP 413** introduced the **`{@snippet}`** tag to Javadoc in JDK 18; it **remains supported** in JDK 27. **JEP 467** adds Markdown code spans and code blocks from JDK 23. They **complement each other**.
 
-| Tình huống | Code span | Fenced code block | `{@snippet}` |
+| Situation | Code Span | Fenced Code Block | `{@snippet}` |
 |---|---|---|---|
-| Tên API, pattern, annotation ngay trong câu | **Phù hợp** | Dài dòng | Không cần |
-| Mã Java nhiều dòng để minh họa | Không | **Phù hợp** | Phù hợp nếu cần tính năng bổ sung |
-| Có `*/`, `//`, `/* ... */`, regex/glob | Cho text ngắn | **Rất phù hợp** với `///` | Cần xem quy tắc nhúng; external snippet là lựa chọn |
-| Ngôn ngữ `java` để hỗ trợ CSS/JS | Không | Info string | Thuộc tính `lang="java"` |
-| Highlight substring, link element, hide/replace region | Không | Không có snippet markup | **Có** snippet markup |
-| Mã ví dụ lấy từ file test thật | Không | Thường copy thủ công | **External/hybrid snippet** |
-| Tự chứng minh code compile/run | Không | **Không** | **Standard Doclet cũng không tự compile**; external snippet thuận tiện cho test riêng |
+| API name, pattern, annotation inline in prose | **Suitable** | Too verbose | Unnecessary |
+| Multi-line Java code for illustration | No | **Suitable** | Suitable if extra features needed |
+| Contains `*/`, `//`, `/* ... */`, regex/glob | For short text | **Very suitable** with `///` | Check embedding rules; external snippet is an option |
+| `java` language hint for CSS/JS | No | Info string | `lang="java"` attribute |
+| Highlight substrings, link elements, hide/replace regions | No | No snippet markup | **Has** snippet markup |
+| Sample code pulled from real test file | No | Often copied manually | **External/hybrid snippet** |
+| Automatically proves code compiles/runs | No | **No** | **Standard Doclet does not auto-compile either**; external snippet eases separate testing |
 
-### 11.1. Ví dụ Javadoc inline snippet
+### 11.1. Javadoc Inline Snippet Example
 
 ~~~~java
-/// Một ví dụ dùng **snippet tag**, khác Markdown fence:
+/// An example using the **snippet tag**, distinct from a Markdown fence:
 ///
 /// {@snippet lang="java" :
 /// String text = "hello";
 /// System.out.println(text.toUpperCase());
 /// }
 ///
-/// @return mô tả ví dụ
+/// @return example description
 public String upperExample() {
     return "HELLO";
 }
 ~~~~
 
-`{@snippet ...}` ở đây nằm **ngoài code span/fence**, nên Javadoc xử lý như inline tag. Nếu đặt tag nguyên vẹn **bên trong fenced block**, nó chỉ là **literal text**, không kích hoạt snippet.
+`{@snippet ...}` here sits **outside any code span/fence**, so Javadoc processes it as an inline tag. If placed verbatim **inside a fenced block**, it is just **literal text**, without activating snippet features.
 
-### 11.2. External snippet dễ gắn với kiểm thử thực
+### 11.2. External Snippets Are Easy to Tie to Real Tests
 
-Đối với code dài, đặt ví dụ vào **file Java thật** dưới thư mục `snippet-files` hoặc đường dẫn `--snippet-path` theo tài liệu Oracle; đánh dấu region bằng snippet markup, và tham chiếu từ Javadoc.
+For long code, place examples in **real Java files** under `snippet-files` or a `--snippet-path` directory per Oracle docs; mark regions using snippet markup, and reference them from Javadoc.
 
-**Ví dụ mang tính khái niệm, chỉ hoạt động khi có file/region phù hợp:**
+**Conceptual example, working only when the matching file/region exists:**
 
 ~~~~java
-/// Một ví dụ có thể quản lý độc lập ở tệp nguồn ngoài:
+/// An example managed independently in an external source file:
 ///
 /// {@snippet class="ExternalExamples" region="lastSlash"}
 ///
-/// @return kết quả của API thực
+/// @return result of the real API
 public boolean supported() {
     return true;
 }
 ~~~~
 
-Để tag trên hoạt động, dự án **phải có** tệp snippet tương ứng và region `lastSlash`; đoạn này **chưa phải compilation unit độc lập**. Nó chỉ giúp phân biệt cú pháp external snippet với CommonMark fence.
+For this tag to work, the project **must have** the corresponding snippet file and `lastSlash` region; this excerpt is **not a standalone compilation unit**. It only illustrates external snippet syntax vs. CommonMark fences.
 
-**Oracle xác nhận Standard Doclet không tự compile/test snippets.** External snippets dễ test hơn vì nằm trong những tệp mà toolchain Java có thể biên dịch và thực thi. Nếu ví dụ mô tả logic bảo mật, đồng thời hoặc định dạng dữ liệu quan trọng, cần có **automated tests** riêng.
+**Oracle confirms the Standard Doclet does not compile/test snippets automatically.** External snippets are easier to test because they live in files that the Java toolchain can compile and execute. If an example illustrates security, concurrency, or critical data-formatting logic, maintain separate **automated tests**.
 
-### 11.3. Chọn theo mục đích, không vì “mới hơn”
+### 11.3. Choose by Purpose, Not “Newer”
 
-Inline snippet có quy tắc riêng về braces, markup comments và giới hạn khi nhúng vào documentation comment. Với ví dụ chứa nhiều ký tự comment Java/regex, **Markdown `///` + fenced code block** là cách rõ ràng để giữ literal. Nếu cần highlight, linked expressions, regions hoặc đồng bộ ví dụ với code test, **external/hybrid snippet** hữu ích hơn.
+Inline snippets have specific rules around braces, markup comments, and embedding inside doc comments. For examples containing lots of Java comment/regex characters, **Markdown `///` + fenced code block** is a clean way to stay literal. When needing highlights, linked expressions, regions, or syncing examples with test code, **external/hybrid snippets** are more useful.
 
-**Không khẳng định `{@snippet}` đã lỗi thời** hoặc rằng một fenced block tự cung cấp snippet features. Cả hai cơ chế tiếp tục được hỗ trợ trên JDK hiện hành.
+**Do not claim `{@snippet}` is obsolete** or that a fenced block inherently provides snippet features. Both mechanisms continue to be supported on current JDKs.
 
-## 12. Quy tắc style guide cho thư viện lớn
+## 12. Style Guide Rules for Large Libraries
 
-1. Mở đầu bằng **câu tóm tắt hoàn chỉnh**; Standard Doclet dùng phần mô tả đầu để làm summary.
-2. Dùng **code span** cho identifier/method/path/pattern ngắn; dùng **API link** riêng khi cần điều hướng.
-3. Dùng **fenced block có language hint** cho code nhiều dòng; nhưng không giả định được syntax highlight tự động.
-4. **Không đưa secrets, internal endpoints hoặc customer identifiers** vào tài liệu có thể publish công khai.
-5. Các dòng `///` phải **liền nhau**; dùng `///` trên dòng trống; đặt `@param`/`@return`/`@throws` ở cuối.
-6. **Không tự chèn `<pre>` HTML** khi Markdown fence đã đủ; HTML chỉ khi có nhu cầu đặc thù.
-7. Fences phải **đóng**, nếu có triple backticks literal hãy dùng four-backticks hoặc tildes.
-8. Với `*/`, dùng Markdown `///` hoặc external snippet thay vì biến đổi chuỗi làm sai ví dụ.
-9. Syntax highlighting là **tùy chọn có review bảo mật**, không phải một cam kết mặc định khi ghi `java` sau opening fence.
-10. Chạy **DocLint và xem HTML** là một phần review khi sửa API docs.
+1. Open with a **complete summary sentence**; the Standard Doclet uses the initial description as the summary.
+2. Use **code spans** for short identifiers/methods/paths/patterns; use separate **API links** when navigation is needed.
+3. Use **fenced blocks with language hints** for multi-line code; do not assume automatic syntax highlighting.
+4. **Never put secrets, internal endpoints, or customer identifiers** into documentation that could be published publicly.
+5. Keep `///` lines **contiguous**; use `///` on blank lines; place `@param`/`@return`/`@throws` at the end.
+6. **Do not manually insert HTML `<pre>`** when a Markdown fence suffices; use HTML only for specific needs.
+7. Fences must be **closed**; if literal triple backticks appear, use four backticks or tildes.
+8. For `*/`, use Markdown `///` or external snippets instead of mutating strings and falsifying examples.
+9. Syntax highlighting is an **opt-in requiring security review**, not a guaranteed default from writing `java` after an opening fence.
+10. Running **DocLint and inspecting HTML** is part of reviewing API doc changes.
 
-### 12.1. Template comment cho public method
+### 12.1. Comment Template for a Public Method
 
 ~~~~java
-/// [Mô tả ngắn gọn mục đích phương thức].
+/// [Concise description of the method's purpose].
 ///
-/// Giải thích trạng thái và semantics đặc biệt.
-/// `List<String>` là code span, còn [String] là API link.
+/// Explain state and special semantics.
+/// `List<String>` is a code span, while [String] is an API link.
 ///
 /// ```java
-/// // Một ví dụ Java có comment:
+/// // A Java example with a comment:
 /// String regex = ".*/";
 /// ```
 ///
-/// @param input ý nghĩa tham số, nullability và range
-/// @return ý nghĩa của kết quả
-/// @throws IllegalArgumentException khi đầu vào không hợp lệ
+/// @param input parameter meaning, nullability, and range
+/// @return meaning of the result
+/// @throws IllegalArgumentException when input is invalid
 public static String sample(String input) {
     if (input == null || input.isBlank()) {
         throw new IllegalArgumentException("input is blank");
@@ -734,288 +734,288 @@ public static String sample(String input) {
 }
 ~~~~
 
-Đây là **template member**, chưa phải class độc lập. Với public API thật, **code mẫu, nullability, `@throws` và implementation phải khớp nhau**. Không viết documentation ví dụ code đẹp mà logic sai hoặc dùng API đã bị loại bỏ.
+This is a **member template**, not a standalone class. For real public APIs, **sample code, nullability, `@throws`, and implementation must agree**. Never write polished example code in documentation whose logic is wrong or uses removed APIs.
 
-### 12.2. Link đến API khác code span
+### 12.2. API Links Differ from Code Spans
 
-Trong `///` Markdown, extended links có thể trỏ tới Java elements:
+In `///` Markdown, extended links can point to Java elements:
 
 ~~~~java
-/// Dùng [List] cho tập hợp có thứ tự, [String#isBlank()]
-/// để kiểm tra chuỗi và `List.of(...)` cho code literal.
+/// Use [List] for ordered collections, [String#isBlank()]
+/// to check strings, and `List.of(...)` for literal code.
 ///
-/// Không đặt [String#isBlank()] **vào trong code span**
-/// nếu muốn liên kết được tạo.
+/// Do not place [String#isBlank()] **inside a code span**
+/// if you want a link generated.
 public final class ApiLinks {
     private ApiLinks() {}
 }
 ~~~~
 
-| Cách viết | Kết quả |
+| How Written | Result |
 |---|---|
-| `[String#isBlank()]` ngoài code literal | Javadoc cố resolve thành **reference link**. |
-| `String#isBlank()` trong code span | Chỉ là **literal**, không có hyperlink. |
-| `{@link String#isBlank()}` ngoài code literal | **Inline Javadoc link tag**. |
-| ``{@link String#isBlank()}`` bên trong code span | Chỉ là cú pháp tag được in ra. |
+| `[String#isBlank()]` outside code literal | Javadoc tries to resolve as a **reference link**. |
+| `String#isBlank()` inside code span | **Literal** only, no hyperlink. |
+| `{@link String#isBlank()}` outside code literal | **Inline Javadoc link tag**. |
+| ``{@link String#isBlank()}`` inside code span | Only prints the tag syntax. |
 
-DocLint có thể phát hiện reference link không resolve, nhưng một **code span không cần tên symbol tồn tại**, vì chỉ là text.
+DocLint can catch unresolved reference links, whereas a **code span does not require an existing symbol name**, as it is just text.
 
-## 13. Sơ đồ chẩn đoán theo đúng lớp lỗi
+## 13. Diagnostic Flowchart by Exact Error Layer
 
 ```mermaid
 flowchart TD
-  A["Source Java có /// Javadoc Markdown"] --> B{"javac biên dịch được?"}
-  B -->|"Không"| C["Kiểm Java lexer, quotes, */ trong traditional block comment"]
-  B -->|"Có"| D{"javadoc/DocLint báo lỗi?"}
-  D -->|"Có"| E["Kiểm tags @param/@return, HTML syntax, API references"]
-  D -->|"Không"| F{"HTML render đúng?"}
-  F -->|"Không"| G["Kiểm /// continuity, code span, fence đóng, indentation"]
-  F -->|"Có"| H{"Code ví dụ đã được test?"}
-  H -->|"Chưa hoặc lỗi"| I["Tạo external snippet / test Java source riêng"]
-  H -->|"Có"| J["Review hoàn tất"]
+  A["Java source with /// Javadoc Markdown"] --> B{"Does javac compile?"}
+  B -->|"No"| C["Check Java lexer, quotes, */ in traditional block comments"]
+  B -->|"Yes"| D{"Does javadoc/DocLint report errors?"}
+  D -->|"Yes"| E["Check @param/@return tags, HTML syntax, API references"]
+  D -->|"No"| F{"Does HTML render properly?"}
+  F -->|"No"| G["Check /// continuity, code spans, closing fences, indentation"]
+  F -->|"Yes"| H{"Are code examples tested?"}
+  H -->|"Not yet or failing"| I["Create external snippet / separate Java test source"]
+  H -->|"Yes"| J["Review complete"]
 ```
 
-**Thứ tự xử lý:** nếu `javac` báo syntax error sau đoạn `/** ... */` chứa `*/`, không bắt đầu bằng sửa CSS của Javadoc. Nếu HTML thiếu phần docs ở đầu, kiểm tra continuity `///`. Nếu `@param` xuất hiện như code, kiểm fence. Nếu code render chính xác nhưng sample không chạy được, cần **test code**, không có Javadoc flag nào tự biến ví dụ thành một unit test.
+**Order of troubleshooting:** if `javac` reports a syntax error after a `/** ... */` block containing `*/`, do not start by tweaking Javadoc CSS. If HTML is missing the opening docs, check `///` continuity. If `@param` renders as code, check fences. If code renders accurately yet the sample fails to run, **test the code**—no Javadoc flag automatically turns an example into a unit test.
 
-## 14. Bảng lỗi thường gặp
+## 14. Common Errors Table
 
-| Triệu chứng | Nguyên nhân | Cách sửa đúng |
+| Symptom | Cause | Correct Fix |
 |---|---|---|
-| Compiler báo lỗi string/syntax sau traditional comment | `*/` trong `/** ... */` đóng comment quá sớm. | Chuyển ví dụ sang `///` Markdown hoặc external snippet. |
-| Phần mô tả đầu bị mất | Một dòng trống thật tách hai nhóm `///`. | Dùng một dòng `///` trống bên trong comment. |
-| `@param`/`@return` xuất hiện trong code block | Fence không đóng hoặc tags nằm bên trong block. | Đóng fence trước block tags. |
-| `{@link String}` không tạo link | Đặt bên trong code span/fence. | Đưa Javadoc link ra ngoài literal code. |
-| `{@link String}` bị xử lý, dù chỉ định in cú pháp | Đặt ngoài code literal. | Bao bằng backticks/fence. |
-| `@Override` bị coi là tag không nhận diện | Đặt annotation text ở đầu dòng documentation, không trong code literal. | Đưa vào code span hoặc fenced code block. |
-| Mã Java bị mất thụt lề | Sai độ lệch tương đối khi strip incidental indentation. | Dùng spaces nhất quán, xem rendered HTML. |
-| Fence đóng quá sớm | Triple-backticks literal trùng fence mở dài ba. | Dùng 4+ backticks hoặc tildes. |
-| Code fence không có màu Java | `java` info string chỉ tạo CSS class/hint. | Dùng highlighter được review riêng nếu cần, không giả định mặc định. |
-| `List<String>` hiển thị sai | Dùng angle brackets ngoài code literal/HTML mà không escape. | Code span/fence, hoặc HTML escape trong prose. |
-| Java compile thành công nhưng HTML docs sai | Compiler không kiểm ý đồ Markdown. | Javadoc + visual review + DocLint. |
-| Docs build thành công nhưng ví dụ không chạy | Doclet không tự compile/test fenced code hay snippets. | External/hybrid snippet hoặc test fixture riêng. |
-| Javadoc tool không nhận diện `///` | Đang dùng toolchain trước JDK 23/custom doclet không tương thích. | Nâng Standard Doclet JDK 23+ và test toolchain. |
-| Table/heading ở doc-files bị render khác GitHub | Standard Doclet dùng CommonMark + tập extensions cụ thể. | Đối chiếu Oracle docs, không giả định hỗ trợ mọi GFM feature. |
-| HTML trang docs chứa nội dung không an toàn | Raw HTML/JS hoặc CSS từ nguồn chưa được kiểm tra. | Có review security, không đưa dữ liệu không tin cậy vào docs. |
+| Compiler reports string/syntax error after traditional comment | `*/` inside `/** ... */` closed comment early. | Switch example to `///` Markdown or external snippet. |
+| Opening description vanished | A true blank line split two `///` groups. | Use an empty `///` line inside the comment. |
+| `@param`/`@return` appear inside code block | Unclosed fence or tags placed inside block. | Close fence before block tags. |
+| `{@link String}` does not create a link | Placed inside a code span/fence. | Move Javadoc link outside literal code. |
+| `{@link String}` is resolved even though meant to print syntax | Placed outside literal code. | Wrap in backticks/fence. |
+| `@Override` flagged as unknown tag | Annotation text placed at start of doc line, outside code literal. | Put into code span or fenced code block. |
+| Java code loses indentation | Wrong relative offset when stripping incidental indentation. | Use spaces consistently, inspect rendered HTML. |
+| Fence closes too early | Literal triple backticks match length-3 opening fence. | Use 4+ backticks or tildes. |
+| Code fence has no Java color | `java` info string only creates CSS class/hint. | Use a separately reviewed highlighter if needed; do not assume default. |
+| `List<String>` renders wrong | Angle brackets used outside code literal/HTML without escaping. | Code span/fence, or HTML escape in prose. |
+| Java compiles cleanly yet HTML docs are wrong | Compiler does not check Markdown intent. | Javadoc + visual review + DocLint. |
+| Docs build succeeds yet examples do not run | Doclet does not auto-compile/test fenced code or snippets. | External/hybrid snippet or separate test fixture. |
+| Javadoc tool ignores `///` | Using pre-JDK 23 toolchain / incompatible custom doclet. | Upgrade to JDK 23+ Standard Doclet and test toolchain. |
+| Tables/headings in doc-files render differently from GitHub | Standard Doclet uses CommonMark + specific extensions. | Check Oracle docs; do not assume all GFM features are supported. |
+| Docs HTML contains unsafe content | Raw HTML/JS or CSS from unvetted sources. | Perform security review; never put untrusted data into docs. |
 
-### 14.1. Negative fixtures giúp kiểm chứng quy tắc
+### 14.1. Negative Fixtures Help Verify Rules
 
-Trong một project **thử nghiệm độc lập**, có thể cố tình tạo những trường hợp dự kiến fail hoặc render khác:
+In an **independent experimental** project, you can intentionally craft cases expected to fail or render differently:
 
-1. Một traditional comment có chuỗi `"*/"` nằm bên trong, rồi kiểm compiler báo lỗi.
-2. Hai nhóm `///` ngăn bằng dòng trống không prefix, xác minh nhóm đầu không gắn vào khai báo.
-3. Một fenced code block thiếu dấu đóng, xác minh `@return` phía sau hiện như **literal**.
-4. Cùng `{@link String}` đặt **trong** và **ngoài** code span, so HTML có link.
-5. Một reference `{@link MissingType}` ngoài literal code, xác minh DocLint báo lỗi reference.
+1. A traditional comment containing `"*/"`, verifying the compiler reports an error.
+2. Two `///` groups separated by an unprefixed blank line, verifying the first group does not attach to the declaration.
+3. A fenced code block missing its closing marker, verifying a trailing `@return` appears as **literal** text.
+4. The same `{@link String}` placed **inside** and **outside** a code span, comparing HTML links.
+5. A reference `{@link MissingType}` outside literal code, verifying DocLint reports a reference error.
 
-**Không ship intentionally broken source** trong app production. Hãy để negative fixtures ở job riêng có kỳ vọng exit code/output rõ ràng. Các fixtures này nhằm kiểm **cơ chế Javadoc**, không nhằm dạy cách tắt DocLint.
+**Do not ship intentionally broken source** in production apps. Keep negative fixtures in a dedicated job with explicit expected exit codes/outputs. These fixtures test **Javadoc mechanics**, not how to disable DocLint.
 
-## 15. Tích hợp vào build và review workflow
+## 15. Integration into Build and Review Workflows
 
-### 15.1. Quy trình áp dụng khi thêm Markdown Javadoc
+### 15.1. Adoption Process When Adding Markdown Javadoc
 
-| Bước | Hành động | Tiêu chí PASS |
+| Step | Action | PASS Criteria |
 |---|---|---|
-| **1. Toolchain** | Chọn `javadoc` từ JDK 23+ vẫn được vendor bảo trì, kiểm đúng version trong CI. | Không dùng Javadoc trước JEP 467. |
-| **2. Source quality** | Ghi `///` liền nhau trước declaration, đủ summary/tags, không có broken comments. | `javac` compile, `-Xlint:dangling-doc-comments` không báo lỗi mới ngoài expectation. |
-| **3. Literal code** | Dùng code spans/fences đúng, thể hiện `*/`, `@Override`, `{@link ...}` theo ý định. | Không nuốt tag hoặc đóng fence ngoài ý muốn. |
-| **4. DocLint** | `javadoc -Xdoclint:all -Werror`, ngoại lệ có review. | Không có lỗi reference/syntax/html/accessibility/missing quan trọng. |
-| **5. HTML** | Mở trang HTML và so các block hiển thị. | Đúng thứ tự heading, code indentation, links và tags. |
-| **6. Example tests** | Compile/run source examples thật hoặc external snippets khi phù hợp. | Code cho kết quả đúng với mô tả. |
-| **7. Publish** | Quét nội dung nhạy cảm, version links, metadata, lưu tài liệu build artifact. | Không lộ secrets; generated docs gắn với release code. |
+| **1. Toolchain** | Select `javadoc` from a vendor-maintained JDK 23+, verify exact version in CI. | Do not use Javadoc before JEP 467. |
+| **2. Source quality** | Write contiguous `///` before declarations, full summary/tags, no broken comments. | `javac` compiles, `-Xlint:dangling-doc-comments` reports no unexpected errors. |
+| **3. Literal code** | Use proper code spans/fences displaying `*/`, `@Override`, `{@link ...}` as intended. | Does not swallow tags or close fences unexpectedly. |
+| **4. DocLint** | `javadoc -Xdoclint:all -Werror`, reviewed exceptions only. | No critical reference/syntax/html/accessibility/missing errors. |
+| **5. HTML** | Open HTML pages and inspect rendered blocks. | Proper heading order, code indentation, links, and tags. |
+| **6. Example tests** | Compile/run real source examples or external snippets when suitable. | Code produces output matching descriptions. |
+| **7. Publish** | Scan for sensitive content, version links, metadata; archive docs build artifact. | No leaked secrets; generated docs tied to release code. |
 
-### 15.2. Không đánh giá Markdown bằng chỉ một công cụ
+### 15.2. Do Not Evaluate Markdown with Only One Tool
 
-`javac` chỉ bảo đảm tính hợp lệ của **Java source**; comment sai ý đồ Markdown vẫn có thể compile. `javadoc` chuyển source thành tài liệu, và **Markdown CommonMark thường không báo lỗi** với những cấu trúc mà tác giả nghĩ là malformed. `DocLint` giúp tìm lỗi HTML/tags/reference nhưng **không bảo đảm render đúng tất cả yêu cầu thẩm mỹ**. Browser/manual review hoặc snapshot assertions với những docs quan trọng là lớp bổ sung hợp lý.
+`javac` only guarantees **Java source** validity; comments with flawed Markdown intent still compile. `javadoc` turns source into documentation, and **CommonMark Markdown rarely errors** on constructs an author thinks are malformed. `DocLint` helps catch HTML/tag/reference mistakes yet **does not guarantee all aesthetic rendering requirements**. Browser/manual review or snapshot assertions for critical docs form a sensible extra layer.
 
-Với production library:
+For production libraries:
 
-- Có thể bật `-Werror` để ngăn warnings mới.
-- Không nên bật `-Xdoclint:none` toàn bộ chỉ vì một cú pháp fence sai.
-- Dùng **Standard Doclet** để có hành vi được Oracle document; custom doclets **có thể khác**.
-- Khi chuyển JDK 23 → 25/27, **tạo lại docs và review** vì HTML generator/CSS có thể cải tiến, nhưng **không có preview flag nào cần mở**.
-- Giữ version documentation cùng artifact/library để links được resolve đúng.
+- Enabling `-Werror` helps prevent new warnings.
+- Avoid setting `-Xdoclint:none` globally just because of one bad fence.
+- Use the **Standard Doclet** for Oracle-documented behavior; custom doclets **may differ**.
+- When moving JDK 23 → 25/27, **regenerate docs and review** because the HTML generator/CSS can improve, though **no preview flag needs enabling**.
+- Version documentation alongside the artifact/library so links resolve properly.
 
-### 15.3. Chiến lược snapshot/assertion có thể dùng trong CI
+### 15.3. Snapshot/Assertion Strategy Usable in CI
 
-Thay vì chụp nguyên toàn bộ HTML (dễ bị nhiễu do timestamp/layout), có thể kiểm **các điều kiện mang tính ngữ nghĩa**:
-
-```text
-DocumentedRegex.html tồn tại.
-Phần mô tả class có đoạn "Tiện ích kiểm tra dấu slash cuối chuỗi".
-Code span regex hiển thị đủ ký tự .*/
-Code block hiển thị cả //, /* ... */, chuỗi "*/".
-Mô tả @param path xuất hiện trong Parameters.
-Mô tả @return xuất hiện trong Returns.
-Javadoc link String#matches(String) resolve đúng target.
-Không xuất hiện "invalid @code", "unknown tag" hoặc broken HTML.
-```
-
-**Cảnh báo:** ký tự `<`/`>`/`&` trong HTML có thể được **entity-escaped**, nên đừng dựa vào simple string search nguyên code để kết luận element có hiển thị hay không. Khi build snapshot checker, hãy parse DOM/render hoặc kiểm có chọn lọc, tránh parser quá phụ thuộc CSS classes nội bộ.
-
-## 16. Bài tập thực hành
-
-### Bài 1 — Chọn code span
-
-Hãy viết Markdown Javadoc cho phương thức `parse(String)`, trong một câu phải hiển thị nguyên văn `List<Map<String, Integer>>`, `@Override` và `{@link String}`. Chứng minh ba biểu thức **không** trở thành HTML tags hoặc Javadoc link ngoài ý muốn.
-
-**Tiêu chí đạt:** dùng backticks hợp lệ, HTML render đúng, không cần preview.
-
-### Bài 2 — Code span có backtick literal
-
-Trong API docs, hãy hiển thị đúng một dấu backtick hoặc một đoạn ``code`` có backtick bên trong. Vì sao một cặp single backticks không đủ trong trường hợp nội dung đã có backtick?
-
-**Tiêu chí đạt:** chọn delimiter dài hơn chuỗi backtick bên trong, theo CommonMark code-span rules.
-
-### Bài 3 — Fenced Java code block
-
-Viết `///` comment có fenced block Java: một vòng `for`, một `//` comment, một `/* ... */` comment và một dòng chứa `@Override` như text. Đảm bảo `@param` thật nằm sau dấu fence đóng.
-
-**Tiêu chí đạt:** indentation giữ đúng; Javadoc tags trong code là literal, tags bên ngoài được xử lý.
-
-### Bài 4 — Chuỗi `*/`
-
-Giải thích tại sao `"/home/*/*.txt"` hoặc `".*/"` có thể phá traditional `/** ... */`. Viết lại example bằng Markdown `///` mà **không thay đổi pattern**.
-
-**Tiêu chí đạt:** hiểu khác biệt Java lexer với Markdown parser và có source biên dịch được.
-
-### Bài 5 — Fence dài hơn
-
-Một API documentation dạy cách viết ba backticks. Hãy chọn **bốn backticks** hoặc **tildes** để code block bao ngoài vẫn chứa literal triple-backtick lines.
-
-**Tiêu chí đạt:** không đóng block sớm, xem HTML hiển thị đúng ba backticks.
-
-### Bài 6 — Dòng trống đúng
-
-Viết một comment gồm ba paragraphs, một fenced block và hai tags `@param`/`@return`. Hãy cố ý thay một dòng `///` trống bằng dòng trống không prefix trong fixture, rồi so output HTML.
-
-**Tiêu chí đạt:** mô tả được tại sao documentation comment bị tách và cách sửa.
-
-### Bài 7 — Javadoc link và literal
-
-So sánh:
+Instead of snapshotting entire raw HTML (noisy due to timestamps/layout), assert **semantic conditions**:
 
 ```text
-/// Dùng {@link String} để tạo link.
-/// Dùng `{@link String}` để in cú pháp thô.
+DocumentedRegex.html exists.
+Class description contains "Utility checking for a trailing slash on a string".
+Regex code span displays full characters .*/
+Code block displays //, /* ... */, and string "*/".
+@param path description appears under Parameters.
+@return description appears under Returns.
+Javadoc link String#matches(String) resolves to right target.
+No "invalid @code", "unknown tag", or broken HTML appears.
 ```
 
-**Tiêu chí đạt:** biết rằng nội dung trong code span **không kích hoạt Javadoc tag**, còn ngoài code span có xử lý link.
+**Warning:** `<`/`>`/`&` characters in HTML can be **entity-escaped**, so do not rely on naive raw-code substring searches to decide whether an element rendered. When writing snapshot checkers, parse the DOM/rendered text or assert selectively, avoiding parsers overly coupled to internal CSS classes.
 
-### Bài 8 — Đổi fenced block sang external snippet
+## 16. Practice Exercises
 
-Một đoạn Java 40 dòng được copy vào docs và thường xuyên bị lệch với source thật. Nên giữ fenced block hay chuyển sang `{@snippet}`? Đề xuất cách đặt file testable, region, build tests.
+### Exercise 1 — Choose Code Spans
 
-**Tiêu chí đạt:** dùng external/hybrid snippet cho code cần đồng bộ với thực thi, không tuyên bố Javadoc tự compile code.
+Write Markdown Javadoc for method `parse(String)` displaying `List<Map<String, Integer>>`, `@Override`, and `{@link String}` verbatim in one sentence. Prove all three expressions **do not** become unintended HTML tags or Javadoc links.
 
-### Bài 9 — DocLint và kiểm HTML
+**Pass criteria:** valid backticks, accurate HTML rendering, no preview needed.
 
-Tạo project theo phần 9, chạy `javac` và `javadoc -Xdoclint:all -Werror`, mở trang HTML. Liệt kê tối thiểu năm tiêu chí kiểm: code spans, fence, `*/`, API links, tag placement.
+### Exercise 2 — Code Span with Literal Backticks
 
-**Tiêu chí đạt:** phân biệt compile source với render docs, có bằng chứng từ HTML.
+In API docs, display a single backtick or a snippet ``code`` containing backticks inside. Why is a pair of single backticks insufficient when content already contains a backtick?
 
-### Bài 10 — Security review
+**Pass criteria:** choose a delimiter longer than any internal backtick run, per CommonMark code-span rules.
 
-Một code block docs hiển thị token thật, còn config Javadoc dùng script tô màu từ nguồn không tin cậy. Đề xuất thay dữ liệu test, quy trình audit và chính sách JavaScript/CSS.
+### Exercise 3 — Fenced Java Code Block
 
-**Tiêu chí đạt:** ví dụ không chứa secrets; chỉ sử dụng scripts/assets được review.
+Write a `///` comment with a Java fenced block: a `for` loop, a `//` comment, a `/* ... */` comment, and a line containing `@Override` as text. Ensure a real `@param` sits after the closing fence.
 
-### Bài 11 — Multi-JDK compatibility
+**Pass criteria:** indentation preserved; Javadoc tags in code are literal, tags outside are processed.
 
-Một thư viện runtime nhắm Java 17 nhưng đội viết tài liệu muốn dùng JEP 467. Chỉ ra cách tách **toolchain tạo Javadoc** (JDK 23+) với **compiler/runtime target** của Java source, và loại test cần chạy để đảm bảo backward compatibility.
+### Exercise 4 — `*/` Sequence
 
-**Tiêu chí đạt:** không suy ra Markdown Javadoc là preview class-file feature; vẫn kiểm bytecode/API target thật.
+Explain why `"/home/*/*.txt"` or `".*/"` can break traditional `/** ... */`. Rewrite the example using Markdown `///` **without altering the pattern**.
 
-### Bài 12 — Chẩn đoán hỏng Javadoc
+**Pass criteria:** understand the difference between Java lexer and Markdown parser, with compilable source.
 
-Một class có `///` docs liền nhau, tuy nhiên sau một fenced example các dòng `@param` và `@return` xuất hiện như code thô. Hãy xác định nguyên nhân khả dĩ, quy trình xác minh, và cách sửa **không dùng `-Xdoclint:none`**.
+### Exercise 5 — Longer Fence
 
-**Tiêu chí đạt:** kiểm fence đóng, CommonMark parsing và HTML trước khi chỉnh tag.
+An API doc teaches how to write triple backticks. Choose **four backticks** or **tildes** so the outer code block holds literal triple-backtick lines.
 
-## 17. Đáp án định hướng và tự kiểm tra
+**Pass criteria:** does not close block early; HTML displays all three backticks properly.
 
-| Bài | Ý trả lời cốt lõi |
+### Exercise 6 — Proper Blank Lines
+
+Write a comment with three paragraphs, one fenced block, and two `@param`/`@return` tags. Intentionally replace one empty `///` line with an unprefixed blank line in a fixture, then compare HTML output.
+
+**Pass criteria:** explain why the documentation comment split and how to fix it.
+
+### Exercise 7 — Javadoc Link vs. Literal
+
+Compare:
+
+```text
+/// Use {@link String} to create a link.
+/// Use `{@link String}` to print raw syntax.
+```
+
+**Pass criteria:** know that content inside a code span **does not trigger Javadoc tags**, while outside code spans links are processed.
+
+### Exercise 8 — Convert Fenced Block to External Snippet
+
+A 40-line Java excerpt was copied into docs and repeatedly drifted out of sync with real source. Should you keep a fenced block or switch to `{@snippet}`? Propose how to place a testable file, region, and build tests.
+
+**Pass criteria:** use external/hybrid snippets for code needing execution sync, without claiming Javadoc compiles code automatically.
+
+### Exercise 9 — DocLint and HTML Inspection
+
+Build the project per Section 9, run `javac` and `javadoc -Xdoclint:all -Werror`, and open the HTML page. List at least five check criteria: code spans, fences, `*/`, API links, tag placement.
+
+**Pass criteria:** distinguish source compilation from docs rendering, with evidence from HTML.
+
+### Exercise 10 — Security Review
+
+A docs code block displays a real token, while the Javadoc config uses a syntax-highlighting script from an untrusted source. Propose replacing test data, an audit process, and a JavaScript/CSS policy.
+
+**Pass criteria:** examples contain no secrets; only reviewed scripts/assets are used.
+
+### Exercise 11 — Multi-JDK Compatibility
+
+A runtime library targets Java 17 while the docs team wants to use JEP 467. Show how to separate the **Javadoc generation toolchain** (JDK 23+) from the **compiler/runtime target** of Java source, and which tests to run to guarantee backward compatibility.
+
+**Pass criteria:** do not treat Markdown Javadoc as a preview class-file feature; still test actual bytecode/API targets.
+
+### Exercise 12 — Diagnose Broken Javadoc
+
+A class has contiguous `///` docs, yet after a fenced example `@param` and `@return` appear as raw code. Identify the likely cause, verification steps, and fix **without using `-Xdoclint:none`**.
+
+**Pass criteria:** inspect closing fence, CommonMark parsing, and HTML before adjusting tags.
+
+## 17. Reference Answers and Self-Check
+
+| Exercise | Core Answer |
 |---|---|
-| **1–2** | Backtick code spans giữ literal; dấu backtick bên trong cần delimiter dài hơn, không dùng cách escape tùy tiện. |
-| **3** | Fence `java` với đủ dấu đóng; `@Override`/`//`/`/* */` ở trong là code, còn `@param` ngoài là block tag. |
-| **4** | Lexer Java sẽ kết thúc traditional block comment tại `*/`; `///` không có giới hạn đó. |
-| **5** | Dùng ≥4 backticks hoặc ~~~ để chứa literal triple backticks. |
-| **6** | Chuỗi `///` phải liên tiếp; dòng trống nội bộ phải có prefix `///`. |
-| **7** | `{@link String}` ngoài code literal tạo link; trong backticks chỉ in chuỗi ký tự. |
-| **8** | Code cần compile/test/đồng bộ thường thích hợp external/hybrid snippets; doclet không tự test. |
-| **9** | `javac` + `javadoc` + DocLint + HTML render review là các lớp kiểm tra khác nhau. |
-| **10** | Không đưa secret/JS không tin cậy vào docs; review assets và publish path. |
-| **11** | JEP 467 stable cho Javadoc toolchain từ 23, nhưng runtime target của code Java vẫn phải build/test riêng. |
-| **12** | Khả năng cao fence bị quên đóng hoặc tags nằm trong code block; sửa layout và kiểm HTML, không tắt lint. |
+| **1–2** | Backtick code spans stay literal; internal backticks need a longer delimiter rather than arbitrary escaping. |
+| **3** | `java` fence with proper closing; `@Override`/`//`/`/* */` inside are code, while `@param` outside is a block tag. |
+| **4** | The Java lexer terminates traditional block comments at `*/`; `///` has no such limit. |
+| **5** | Use ≥4 backticks or `~~~` to enclose literal triple backticks. |
+| **6** | `///` lines must be contiguous; internal blank lines must have the `///` prefix. |
+| **7** | `{@link String}` outside literal code creates a link; inside backticks it prints literal text. |
+| **8** | Code needing compilation/testing/sync usually fits external/hybrid snippets; the doclet does not auto-test. |
+| **9** | `javac` + `javadoc` + DocLint + HTML render review are distinct verification layers. |
+| **10** | Never put secrets/untrusted JS into docs; review assets and publish paths. |
+| **11** | JEP 467 is stable for the Javadoc toolchain from 23, though Java code's runtime target still requires separate building/testing. |
+| **12** | Likely forgot closing fence or placed tags inside code block; fix layout and inspect HTML without disabling lint. |
 
-## 18. Checklist trước khi merge thay đổi Javadoc Markdown
+## 18. Checklist Before Merging Markdown Javadoc Changes
 
 ```text
-[ ] Đã xác định JDK/Javadoc Standard Doclet 23+ hiện hành.
-[ ] Không bật --enable-preview cho JEP467 stable.
-[ ] Mọi Markdown documentation comment được viết bằng các dòng /// liền nhau.
-[ ] Dòng trống bên trong comment vẫn bắt đầu bằng ///.
-[ ] Main description xuất hiện trước block tags.
-[ ] Code ngắn được đặt trong code spans, không bị parse thành HTML/tags.
-[ ] Code span chứa backticks dùng delimiter đủ dài.
-[ ] Code nhiều dòng dùng fence hoặc indented code block hợp lệ.
-[ ] Mọi fence được đóng đúng ký tự và đủ độ dài.
-[ ] Info string java chỉ được xem là language hint, không cam kết highlighting.
-[ ] Các dòng //, /* ... */, /** ... */ và */ hiển thị chính xác.
-[ ] Chuỗi */ được bảo vệ bằng việc dùng /// chứ không làm biến đổi pattern.
-[ ] JavaDoc tags trong code span/block là literal theo yêu cầu.
-[ ] JavaDoc @param/@return/@throws thật nằm ngoài code block.
-[ ] API links thực sự resolve khi dùng {@link ...} hoặc [Type#member()].
-[ ] Không đưa untrusted raw HTML/scripts/secrets vào API documentation.
-[ ] Source compile với JDK/compiler target đúng.
-[ ] javadoc -Xdoclint:all -Werror và rendered HTML đã được review.
-[ ] Các ví dụ cần kiểm thử được đưa vào Java tests/external snippets.
-[ ] File docs được version hóa cùng API/library release.
+[ ] Confirmed current JDK/Javadoc Standard Doclet 23+.
+[ ] Did not enable --enable-preview for stable JEP467.
+[ ] Every Markdown documentation comment is written with contiguous /// lines.
+[ ] Blank lines inside comments still begin with ///.
+[ ] Main description appears before block tags.
+[ ] Short code is placed in code spans, not parsed as HTML/tags.
+[ ] Code spans containing backticks use sufficiently long delimiters.
+[ ] Multi-line code uses valid fences or indented code blocks.
+[ ] Every fence is closed with matching character and sufficient length.
+[ ] java info string is treated only as a language hint, not guaranteed highlighting.
+[ ] //, /* ... */, /** ... */, and */ lines display accurately.
+[ ] */ sequences are protected by using /// rather than mutating patterns.
+[ ] JavaDoc tags inside code spans/blocks remain literal as intended.
+[ ] Real JavaDoc @param/@return/@throws sit outside code blocks.
+[ ] API links actually resolve when using {@link ...} or [Type#member()].
+[ ] No untrusted raw HTML/scripts/secrets included in API documentation.
+[ ] Source compiles with the proper JDK/compiler target.
+[ ] javadoc -Xdoclint:all -Werror and rendered HTML have been reviewed.
+[ ] Examples requiring testing are placed into Java tests/external snippets.
+[ ] Docs files are versioned alongside the API/library release.
 ```
 
-## 19. Câu hỏi nhanh: điều gì thực sự thay đổi từ Java 23?
+## 19. Quick Q&A: What Actually Changed in Java 23?
 
-| Câu hỏi | Trả lời chính xác theo JDK 27 |
+| Question | Exact Answer per JDK 27 |
 |---|---|
-| **Javadoc Markdown có phải preview ở Java 23?** | **Không.** JEP 467 được triển khai chính thức ở JDK 23. |
-| **Có dùng `///` thay cho `/** ... */` được không?** | **Có.** Cả hai loại docs được hỗ trợ; có thể dùng trong cùng source file. |
-| **Một dòng trống thật có thuộc cùng `///` comment?** | **Không.** Muốn tạo blank line trong comment phải có dòng `///`. |
-| **Có thể ghi nguyên `*/` trong Markdown docs không?** | **Có**, nếu dùng các dòng end-of-line documentation comments `///`, không phải traditional block comments. |
-| **Code span có hiểu `{@link String}` thành link?** | **Không.** Bên trong code span, đó là literal text. |
-| **Fenced block có xử lý `@param` không?** | **Không** ở bên trong code block; viết tag thật ở phần ngoài. |
-| **Fenced block dùng dấu gì?** | Ba hoặc nhiều backticks; hoặc ba hoặc nhiều tildes. |
-| **Ghi `java` sau fence đã tự tô màu syntax chưa?** | **Chưa chắc.** Doclet dùng info string làm CSS class/hint; highlighter cần hỗ trợ phù hợp. |
-| **`{@snippet}` đã bị thay thế bởi Markdown fence?** | **Không.** Vẫn hỗ trợ từ JDK 18 và hữu ích cho regions, highlighting, linked examples. |
-| **Javadoc tự compile/test Java snippet không?** | **Không.** Standard Doclet không tự compile/test snippets hoặc Markdown code blocks. |
-| **`javac` thành công đã chứng minh Javadoc đúng chưa?** | **Chưa.** Phải chạy `javadoc` và xem HTML/DocLint. |
-| **Có nên chuyển toàn bộ HTML/Javadoc truyền thống sang Markdown?** | **Không bắt buộc.** Chuyển có chọn lọc khi tăng readability, giảm lỗi `*/` và phù hợp style guide. |
+| **Was Javadoc Markdown preview in Java 23?** | **No.** JEP 467 was delivered officially in JDK 23. |
+| **Can `///` be used instead of `/** ... */`?** | **Yes.** Both doc forms are supported and can coexist in the same source file. |
+| **Does a true blank line belong to the same `///` comment?** | **No.** To create a blank line inside a comment, write a `///` line. |
+| **Can literal `*/` be written in Markdown docs?** | **Yes**, when using end-of-line documentation comments `///`, not traditional block comments. |
+| **Does a code span resolve `{@link String}` into a link?** | **No.** Inside a code span, it is literal text. |
+| **Does a fenced block process `@param`?** | **No** inside the code block; write real tags outside. |
+| **What markers do fenced blocks use?** | Three or more backticks; or three or more tildes. |
+| **Does writing `java` after a fence automatically color syntax?** | **Not necessarily.** The doclet uses the info string as a CSS class/hint; a highlighter must support it. |
+| **Was `{@snippet}` replaced by Markdown fences?** | **No.** Supported since JDK 18 and useful for regions, highlighting, and linked examples. |
+| **Does Javadoc auto-compile/test Java snippets?** | **No.** The Standard Doclet does not automatically compile/test snippets or Markdown code blocks. |
+| **Does `javac` succeeding prove Javadoc is correct?** | **Not yet.** You must run `javadoc` and check HTML/DocLint. |
+| **Should all HTML/traditional Javadoc be converted to Markdown?** | **Not mandatory.** Convert selectively when it improves readability, avoids `*/` issues, and fits the style guide. |
 
-## 20. Kết luận vận dụng
+## 20. Practical Conclusion
 
-**JEP 467 là một cải tiến Javadoc đã ổn định từ Java 23, không phải preview.** Với JDK hiện đại, có thể dùng `///` Markdown documentation comments để viết những câu mô tả API dễ đọc và **giữ nguyên nội dung code**:
+**JEP 467 is a stable Javadoc improvement since Java 23, not preview.** With modern JDKs, you can use `///` Markdown documentation comments to write readable API descriptions while **preserving literal code**:
 
-- Dùng **code span** cho method names, generic types, annotation names, patterns và Javadoc-tag syntax muốn in như text.
-- Dùng **fenced code block** cho ví dụ Java nhiều dòng, kể cả dòng chứa `//`, `/* ... */`, `/** ... */`, `*/` và `{@link ...}`. Chúng được hiển thị nguyên văn, không mở thêm Java comments hay Javadoc tags.
-- Nhớ các dòng `///` phải **liền nhau**, blank lines bên trong cần `///`, và tags `@param`/`@return`/`@throws` phải nằm **ngoài vùng literal** khi muốn doclet xử lý.
-- Dùng fence đủ dài/tilde nếu chính ví dụ có dấu backticks; language hint `java` giúp cung cấp metadata CSS nhưng **không tự động biên dịch hoặc tô màu syntax**.
-- Khi cần test/reuse ví dụ thật, cân nhắc **external/hybrid `{@snippet}`** và automated tests; Markdown fence đơn thuần chỉ lo phần trình bày.
-- Kết hợp **compile source, DocLint, xem HTML và test code examples** trước khi merge tài liệu API.
+- Use **code spans** for method names, generic types, annotation names, patterns, and Javadoc-tag syntax meant to print as text.
+- Use **fenced code blocks** for multi-line Java examples, including lines with `//`, `/* ... */`, `/** ... */`, `*/`, and `{@link ...}`. They render verbatim without starting extra Java comments or Javadoc tags.
+- Remember `///` lines must be **contiguous**, internal blank lines need `///`, and `@param`/`@return`/`@throws` tags must sit **outside literal regions** when the doclet should process them.
+- Use sufficiently long fences/tildes if examples contain backticks; the `java` language hint provides CSS metadata yet **does not automatically compile or syntax-highlight**.
+- When needing to test/reuse real examples, consider **external/hybrid `{@snippet}`** and automated tests; plain Markdown fences handle presentation only.
+- Combine **source compilation, DocLint, HTML inspection, and code example tests** before merging API documentation.
 
-**Quan trọng nhất:** lỗi `*/` trong traditional comment được tạo ở **Java lexer**, không thể chữa bằng Markdown styling sau đó. Dùng `///` đúng chỗ là giải pháp chuẩn, còn được hỗ trợ trong **JDK 27**, không cần cờ preview và không áp dụng bất kỳ API legacy mới nào.
+**Most importantly:** the `*/` failure in traditional comments happens in the **Java lexer**, which cannot be fixed later with Markdown styling. Using `///` in the right place is the standard solution, still supported in **JDK 27**, requiring no preview flags and no new legacy mechanisms.
 
-## 21. Nguồn chính thức và tài liệu tiếp tục
+## 21. Official Sources and Further Reading
 
-1. **OpenJDK [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467)** — tính năng được triển khai trong JDK 23, không phải preview; phân biệt `///` với `/** ... */`, hỗ trợ Markdown.
-2. **[Oracle JDK 27 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/27/javadoc/using-markdown-documentation-comments.html)** — giới thiệu, cú pháp `///`, whitespace/blank lines, code spans, fenced code blocks, `*/`, JavaDoc tags, rendered HTML.
-3. **[Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html)** — quy tắc Standard Doclet, Markdown/CommonMark, CSS info strings, code literals, tag boundaries, escape sequences.
-4. **[Oracle JDK 24 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html)** — đối chiếu tính ổn định của JEP 467 ngay sau Java 23.
-5. **[Oracle JDK 27 — The javadoc Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html)** — `-d`, `-encoding`, `-docencoding`, `-charset`, `-Werror`, `-Xdoclint:all`, `--add-script` và các tùy chọn chuẩn.
-6. **[Oracle JDK 27 — JavaDoc Tool](https://docs.oracle.com/en/java/javase/27/javadoc/javadoc-tool.html)** — pipeline doclet, DocLint, HTML review, giới hạn kiểm HTML và custom doclet.
+1. **OpenJDK [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467)** — feature delivered in JDK 23, not preview; distinguishes `///` from `/** ... */`, supports Markdown.
+2. **[Oracle JDK 27 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/27/javadoc/using-markdown-documentation-comments.html)** — overview, `///` syntax, whitespace/blank lines, code spans, fenced code blocks, `*/`, JavaDoc tags, rendered HTML.
+3. **[Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html)** — Standard Doclet rules, Markdown/CommonMark, CSS info strings, code literals, tag boundaries, escape sequences.
+4. **[Oracle JDK 24 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html)** — cross-check of JEP 467 stability right after Java 23.
+5. **[Oracle JDK 27 — The javadoc Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html)** — `-d`, `-encoding`, `-docencoding`, `-charset`, `-Werror`, `-Xdoclint:all`, `--add-script`, and standard options.
+6. **[Oracle JDK 27 — JavaDoc Tool](https://docs.oracle.com/en/java/javase/27/javadoc/javadoc-tool.html)** — doclet pipeline, DocLint, HTML review, HTML checking limits, and custom doclets.
 7. **[Oracle JDK 27 — Snippets](https://docs.oracle.com/en/java/javase/27/javadoc/snippets.html)** — `{@snippet}`, inline/external/hybrid snippets, regions, markup, testing snippets.
-8. **OpenJDK [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413)** — snippet tags đã có từ JDK 18 và vẫn phù hợp cùng Markdown.
-9. **[CommonMark 0.31.2 — Code Spans](https://spec.commonmark.org/0.31.2/#code-spans)** — backtick delimiters, dấu backtick literal, xử lý whitespace ở code span.
-10. **[CommonMark 0.31.2 — Fenced Code Blocks](https://spec.commonmark.org/0.31.2/#fenced-code-blocks)** — backticks/tildes, info string, số ký tự fence mở/đóng.
-11. **[CommonMark 0.31.2 — Indented Code Blocks](https://spec.commonmark.org/0.31.2/#indented-code-blocks)** — code literal được thụt lề.
-12. **[Java Language Specification 27 §3.7 — Comments](https://docs.oracle.com/javase/specs/jls/se27/html/jls-3.html#jls-3.7)** — lexer phân biệt end-of-line comments với traditional comments và dấu `*/`.
-13. **[Oracle JDK 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html)** — khi cần phân biệt tính năng ngôn ngữ preview với **Javadoc tooling** đã chuẩn hóa.
+8. **OpenJDK [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413)** — snippet tags available since JDK 18 and still compatible alongside Markdown.
+9. **[CommonMark 0.31.2 — Code Spans](https://spec.commonmark.org/0.31.2/#code-spans)** — backtick delimiters, literal backticks, whitespace handling in code spans.
+10. **[CommonMark 0.31.2 — Fenced Code Blocks](https://spec.commonmark.org/0.31.2/#fenced-code-blocks)** — backticks/tildes, info strings, opening/closing fence lengths.
+11. **[CommonMark 0.31.2 — Indented Code Blocks](https://spec.commonmark.org/0.31.2/#indented-code-blocks)** — indented literal code.
+12. **[Java Language Specification 27 §3.7 — Comments](https://docs.oracle.com/javase/specs/jls/se27/html/jls-3.html#jls-3.7)** — lexer distinction between end-of-line comments, traditional comments, and `*/`.
+13. **[Oracle JDK 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html)** — when distinguishing preview language features from standardized **Javadoc tooling**.
 
-> **Giới hạn của bài STEP 4:** Tài liệu này cung cấp hướng dẫn, source mẫu và lệnh để người học tự thực hiện; worker **chưa chạy build, javadoc hay các bài test trong workspace**, và chưa thực hiện vòng **Content QA chuyên môn STEP 6**. Các kết quả HTML được mô tả là **kỳ vọng cần xác minh khi chạy thực tế**, không phải kết quả benchmark/test đã được thực thi.
+> **Scope note for STEP 4:** This document provides instructions, sample source, and commands for learners to execute themselves; the worker **did not run builds, javadoc, or tests in the workspace**, and has not performed a **Content QA specialist STEP 6** pass. Described HTML outputs are **expected results to verify when running**, not executed benchmark/test outcomes.

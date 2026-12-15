@@ -1,25 +1,25 @@
-# Virtual thread chờ khởi tạo lớp và hành vi unmount trên Java 26
+# Virtual Threads Waiting on Class Initialization and Unmount Behavior in Java 26
 
-## 1. Mục tiêu và trạng thái hiện hành
+## 1. Objective and Current Status
 
-Virtual thread được JVM mount lên một platform thread gọi là carrier để chạy Java code. Khi virtual thread chờ ở một thao tác có thể unmount, JVM lưu continuation của nó và trả carrier về scheduler để chạy virtual thread khác.
+A virtual thread is mounted onto a platform thread called a carrier to execute Java code. When the virtual thread waits on an operation that supports unmounting, the JVM saves its continuation and returns the carrier to the scheduler to run another virtual thread.
 
-Trước JDK 26, một virtual thread truy cập lớp đang được một thread khác khởi tạo thường bị pin vào carrier trong lúc chờ class initializer hoàn tất. JDK 26 bổ sung khả năng preempt/unmount virtual thread ở các đường chờ khởi tạo lớp phổ biến. Thay đổi được ghi nhận trong JDK-8369238:
+Before JDK 26, a virtual thread accessing a class currently being initialized by another thread was typically pinned to its carrier while waiting for the class initializer to finish. JDK 26 adds the ability to preempt/unmount virtual threads on common class-initialization wait paths. The change is tracked in JDK-8369238:
 
-- Virtual thread chờ một thread khác chạy class initializer có thể unmount khỏi carrier trong hầu hết trường hợp.
-- Carrier được trả về scheduler để chạy virtual thread khác.
-- Điều này giảm carrier starvation và rủi ro deadlock trong một số tình huống khởi tạo lớp đồng thời.
-- Ngữ nghĩa khởi tạo lớp của Java không thay đổi; chỉ thay đổi cách JVM giữ hoặc trả carrier khi một virtual thread phải chờ.
+- A virtual thread waiting for another thread to execute a class initializer can unmount from its carrier in most cases.
+- The carrier is returned to the scheduler to run other virtual threads.
+- This reduces carrier starvation and deadlock risk in certain concurrent class-initialization scenarios.
+- Java's class-initialization semantics do not change; only how the JVM holds or releases a carrier while a virtual thread waits changes.
 
-Đây là cải tiến runtime của HotSpot, không phải API Java mới, preview hoặc incubator. Không cần `--enable-preview` hay JVM flag riêng để bật. JDK 27 tiếp tục hỗ trợ virtual thread và cơ chế này.
+This is a HotSpot runtime improvement, not a new Java API, preview, or incubator feature. Neither `--enable-preview` nor any separate JVM flag is needed to enable it. JDK 27 continues supporting virtual threads and this mechanism.
 
-Bài học giải thích class initialization lock, pinning, giới hạn của cơ chế unmount mới, cách viết static initializer an toàn và cách chẩn đoán bằng JFR/jcmd.
+This lesson explains the class initialization lock, pinning, limits of the new unmount mechanism, how to write safe static initializers, and how to diagnose issues using JFR/jcmd.
 
-## 2. Virtual thread, carrier và mount/unmount
+## 2. Virtual Threads, Carriers, and Mount/Unmount
 
-### 2.1. Virtual thread không gắn cố định với OS thread
+### 2.1. Virtual Threads Are Not Permanently Bound to an OS Thread
 
-Platform thread gắn với một OS thread trong suốt vòng đời. Virtual thread là một đối tượng `java.lang.Thread` do Java runtime lập lịch và có thể được mount lên các carrier khác nhau theo từng khoảng thực thi.
+A platform thread is bound to one OS thread for its entire lifecycle. A virtual thread is a `java.lang.Thread` object scheduled by the Java runtime and can be mounted onto different carriers across execution slices.
 
 ~~~text
 Virtual thread V1 ----\
@@ -27,42 +27,42 @@ Virtual thread V2 -----+----> Scheduler ----> Carrier P1
 Virtual thread V3 ----/                     -> Carrier P2
 ~~~
 
-Khi virtual thread chạy, nó được mount lên carrier. Khi thực hiện một thao tác blocking mà JVM có thể xử lý bằng cách suspend continuation, virtual thread unmount và carrier được dùng cho virtual thread khác.
+When a virtual thread runs, it is mounted onto a carrier. When performing a blocking operation that the JVM can handle by suspending its continuation, the virtual thread unmounts and the carrier is reused for another virtual thread.
 
-Ví dụ các thao tác blocking I/O được hỗ trợ thường cho phép virtual thread nhường carrier trong lúc chờ.
+For example, supported blocking I/O operations typically allow virtual threads to yield their carriers while waiting.
 
-### 2.2. Pinning là gì?
+### 2.2. What Is Pinning?
 
-Virtual thread bị pin khi không thể unmount trong lúc bị chặn. Khi đó carrier vẫn bị giữ, dù virtual thread không chạy Java code hữu ích.
+A virtual thread is pinned when it cannot unmount while blocked. The carrier remains held even though the virtual thread is not executing useful Java code.
 
-Pinning không làm chương trình sai về mặt logic, nhưng nhiều virtual thread cùng pin có thể chiếm hết carrier và làm các virtual thread khác không được chạy.
+Pinning does not make a program logically incorrect, but many simultaneously pinned virtual threads can exhaust carriers and prevent other virtual threads from running.
 
-Theo hướng dẫn virtual thread của JDK 26, những trường hợp quan trọng còn có thể pin gồm:
+According to the JDK 26 virtual threads guide, notable cases that can still pin include:
 
-- Virtual thread chạy native method.
-- Virtual thread chạy foreign function qua Foreign Function & Memory API.
-- Một số đường chờ bên trong VM chưa thể preempt/unmount.
+- A virtual thread executing a native method.
+- A virtual thread executing a foreign function via the Foreign Function & Memory API.
+- Certain internal VM wait paths that cannot yet preempt/unmount.
 
-Pinning là vấn đề về khả năng mở rộng, không đồng nghĩa mọi blocking operation đều pin. Cần dùng JFR và thread dump để xác định trường hợp thực tế.
+Pinning is a scalability concern, not an indicator that every blocking operation pins. Use JFR and thread dumps to identify actual occurrences.
 
-## 3. Java class initialization hoạt động như thế nào?
+## 3. How Java Class Initialization Works
 
-### 3.1. Khi nào một class được khởi tạo?
+### 3.1. When Is a Class Initialized?
 
-Class initialization xảy ra khi chương trình thực hiện một active use theo quy tắc của JVM, ví dụ:
+Class initialization occurs when the program performs an active use according to JVM rules, for example:
 
-- Tạo object bằng `new`.
-- Gọi static method bằng `invokestatic`.
-- Đọc hoặc ghi static field không phải constant variable bằng `getstatic` hoặc `putstatic`.
-- Một số thao tác reflection như `Class.forName` yêu cầu khởi tạo class.
+- Creating an object with `new`.
+- Invoking a static method with `invokestatic`.
+- Reading or writing a non-constant static field with `getstatic` or `putstatic`.
+- Certain reflection operations such as `Class.forName` requesting class initialization.
 
-JVM thực hiện quá trình load, link và initialize theo quy tắc của Java Language Specification. Class initializer là phần static field initializer và static initializer block được trình biên dịch gom vào phương thức nội bộ `<clinit>()`.
+The JVM performs loading, linking, and initialization per the Java Language Specification. The class initializer combines static field initializers and static initializer blocks into the internal `<clinit>()` method generated by the compiler.
 
-### 3.2. Một thread khởi tạo, các thread khác phải chờ
+### 3.2. One Thread Initializes, Other Threads Must Wait
 
-Theo JLS `12.4.2, JVM đồng bộ hóa quá trình khởi tạo mỗi class bằng một initialization lock. Khi thread A đang chạy `<clinit>()`, thread B truy cập cùng class sẽ chờ cho đến khi quá trình khởi tạo hoàn tất.
+According to JLS §12.4.2, the JVM synchronizes initialization of each class using an initialization lock. When thread A is executing `<clinit>()`, thread B accessing the same class waits until initialization finishes.
 
-Ví dụ:
+Example:
 
 ~~~java
 final class PluginRegistry {
@@ -73,161 +73,161 @@ final class PluginRegistry {
     }
 
     private static Map<String, Plugin> loadPlugins() {
-        // Có thể đọc metadata, scan classpath hoặc khởi tạo plugin.
+        // Might read metadata, scan classpath, or initialize plugins.
         return PluginLoader.loadAll();
     }
 }
 ~~~
 
-Nếu nhiều request đồng thời gọi `PluginRegistry.find()` lần đầu, chỉ một thread chạy `loadPlugins()`. Các thread còn lại phải đợi class initialization lock.
+If multiple requests call `PluginRegistry.find()` concurrently for the first time, only one thread executes `loadPlugins()`. The remaining threads must wait on the class initialization lock.
 
-Cơ chế này đảm bảo các thread khác không quan sát được static field ở trạng thái khởi tạo dở dang. JDK 26 không thay đổi quy tắc này.
+This mechanism ensures other threads never observe static fields in a partially initialized state. JDK 26 does not change this rule.
 
-### 3.3. Chờ khởi tạo lớp khác với tranh chấp synchronized thông thường
+### 3.3. Waiting on Class Initialization Differs from Ordinary Synchronized Contention
 
-Class initialization dùng synchronization nội bộ của JVM. Đây là đường chờ đặc biệt trong quá trình link/initialize class; không nên đánh đồng mọi trường hợp này với việc ứng dụng tự viết một `synchronized` block.
+Class initialization uses internal JVM synchronization. It is a specialized wait path during class linking/initialization; do not conflate all such cases with application-written `synchronized` blocks.
 
-Việc JDK 26 cho phép unmount trong lúc chờ class initialization không có nghĩa JVM bỏ initialization lock hoặc cho phép hai thread chạy `<clinit>()` đồng thời.
+Allowing unmounting while waiting on class initialization in JDK 26 does not mean the JVM removes the initialization lock or allows two threads to execute `<clinit>()` concurrently.
 
-## 4. Vấn đề trước JDK 26: virtual thread chờ class initializer bị pin
+## 4. The Pre-JDK 26 Problem: Virtual Threads Waiting on Class Initializers Were Pinned
 
-Khi một virtual thread chạm vào class đang được thread khác khởi tạo, nó có thể phải chờ bên trong VM. Trước JDK 26, đường chờ này có native/VM frame trên stack khiến continuation không thể unmount. Virtual thread bị pin vào carrier cho đến khi class initializer hoàn tất.
+When a virtual thread touches a class currently being initialized by another thread, it may have to wait inside the VM. Before JDK 26, this wait path left a native/VM frame on the stack, preventing the continuation from unmounting. The virtual thread remained pinned to its carrier until the class initializer finished.
 
-Tình huống dễ gặp trong ứng dụng:
+Common scenarios in applications:
 
-- Nhiều request cùng lần đầu truy cập một class registry.
-- Một static initializer thực hiện thao tác chậm.
-- Nhiều virtual thread chờ class initialization lock.
-- Carrier pool có ít platform thread hơn số virtual thread đang chờ.
+- Many requests accessing a registry class concurrently for the first time.
+- A static initializer performing a slow operation.
+- Many virtual threads waiting on the class initialization lock.
+- A carrier pool with fewer platform threads than waiting virtual threads.
 
-### 4.1. Ví dụ carrier starvation
+### 4.1. Carrier Starvation Example
 
-Giả sử scheduler chỉ có một carrier để minh họa:
+Suppose for illustration that the scheduler has only one carrier:
 
-1. Virtual thread A kích hoạt class `SlowBootstrap` và bắt đầu chạy `<clinit>()`.
-2. A chờ một latch hoặc thao tác I/O có thể unmount; carrier được trả lại scheduler.
-3. Virtual thread B truy cập `SlowBootstrap` và phải chờ class initializer của A.
-4. Trước JDK 26, B bị pin vào carrier trong lúc chờ initialization lock.
-5. Virtual thread C đang được xếp hàng để giải phóng latch mà A chờ. Nhưng carrier duy nhất bị B pin nên C không được chạy.
-6. A không thể hoàn tất class initialization cho đến khi C chạy; B không thể nhả carrier cho đến khi A hoàn tất.
+1. Virtual thread A triggers class `SlowBootstrap` and starts running `<clinit>()`.
+2. A waits on a latch or an unmount-capable I/O operation; the carrier is returned to the scheduler.
+3. Virtual thread B accesses `SlowBootstrap` and must wait for A's class initializer.
+4. Before JDK 26, B was pinned to the carrier while waiting on the initialization lock.
+5. Virtual thread C is queued to release the latch that A is awaiting. However, the sole carrier is pinned by B, so C cannot run.
+6. A cannot finish class initialization until C runs; B cannot release the carrier until A finishes.
 
-Đây là tình huống carrier starvation có thể dẫn tới deadlock: thread giữ trách nhiệm hoàn tất class initialization đang chờ một virtual thread khác, nhưng carrier đã bị các virtual thread chờ class initialization chiếm hết.
+This is a carrier starvation scenario that can lead to deadlock: the thread responsible for completing class initialization is waiting on another virtual thread, yet carriers are completely occupied by virtual threads waiting on class initialization.
 
-### 4.2. Sơ đồ trước JDK 26
-
-~~~mermaid
-flowchart TD
-    A["Virtual thread A"] --> B["Chạy class initializer"]
-    B --> C["Chờ latch / I/O"]
-    C --> D["A unmount, carrier được trả lại"]
-    E["Virtual thread B"] --> F["Truy cập cùng class"]
-    F --> G["Chờ initialization lock"]
-    G --> H["B bị pin vào carrier"]
-    I["Virtual thread C"] --> J["Cần chạy để mở latch cho A"]
-    H -. "carrier bị giữ" .-> J
-    J -. "không được scheduler chạy" .-> C
-~~~
-
-Sơ đồ minh họa điều kiện xấu nhất khi carrier pool không còn carrier rảnh. Trong production, scheduler có thể có nhiều carrier, nhưng khi tải tăng và nhiều thread cùng bị pin, vấn đề vẫn có thể xuất hiện.
-
-## 5. JDK 26: unmount virtual thread trong lúc chờ class initialization
-
-JDK 26 tích hợp thay đổi JDK-8369238: virtual thread chờ một thread khác khởi tạo class có thể được preempt và unmount khỏi carrier trong các đường khởi tạo phổ biến.
-
-Khi B chờ initialization lock:
-
-1. JVM nhận diện đây là đường VM có thể preempt.
-2. Continuation của B được suspend.
-3. B chuyển sang trạng thái chờ mà không giữ carrier.
-4. Carrier được trả về virtual thread scheduler.
-5. Scheduler có thể chạy C hoặc virtual thread khác.
-6. Khi class initializer hoàn tất, B được schedule lại và tiếp tục từ điểm chờ.
-
-### 5.1. Các đường bytecode được hỗ trợ trong implementation ban đầu
-
-OpenJDK review của JDK-8369238 mô tả các đường phổ biến được xử lý:
-
-| Đường truy cập | Bytecode/điểm gọi | Ví dụ |
-|---|---|---|
-| Tạo instance | `new` | `new PluginRegistry()` |
-| Gọi static method | `invokestatic` | `PluginRegistry.find(name)` |
-| Đọc static field | `getstatic` | `PluginRegistry.PLUGINS` |
-| Ghi static field | `putstatic` | Ghi static field trong quá trình active use |
-
-Thay đổi cũng xử lý các đường đồng bộ liên quan đến link class và initialization lock ở các điểm gọi này.
-
-### 5.2. Vì sao release note ghi “in most cases”?
-
-Không nên hiểu đây là bảo đảm mọi trường hợp class loading hoặc reflection đều unmount được.
-
-OpenJDK review của implementation ban đầu nêu rõ những đường interpreter phổ biến như `new`, `invokestatic`, `getstatic` và `putstatic`. Các đường khởi tạo xuất phát từ native method, ví dụ `Class.forName0`, được nêu là hướng có thể mở rộng sau.
-
-Vì vậy:
-
-- Không giả định mọi thao tác reflection/class loading đều có cùng hành vi unmount.
-- Không giả định một virtual thread đang chạy native hoặc foreign function sẽ tự unmount được.
-- Nếu JFR vẫn ghi nhận class-initialization pinning trên JDK 26+, hãy xem stack trace, bytecode path, provider/agent và JDK update cụ thể.
-- Dùng bản JDK update còn được nhà cung cấp hỗ trợ và kiểm tra release notes của bản đó.
-
-### 5.3. Sơ đồ sau JDK 26
+### 4.2. Pre-JDK 26 Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Virtual thread A"] --> B["Chạy class initializer"]
-    B --> C["Chờ latch / I/O"]
-    C --> D["A unmount"]
-    E["Virtual thread B"] --> F["Truy cập cùng class"]
-    F --> G["Chờ initialization lock"]
-    G --> H["B preempt và unmount"]
-    H --> I["Carrier được trả cho scheduler"]
-    I --> J["Virtual thread C được chạy"]
-    J --> K["Giải phóng latch"]
-    K --> L["A hoàn tất initializer"]
-    L --> M["B được schedule và tiếp tục"]
+    A["Virtual thread A"] --> B["Runs class initializer"]
+    B --> C["Waits on latch / I/O"]
+    C --> D["A unmounts, carrier returned"]
+    E["Virtual thread B"] --> F["Accesses same class"]
+    F --> G["Waits on initialization lock"]
+    G --> H["B is pinned to carrier"]
+    I["Virtual thread C"] --> J["Needs to run to release latch for A"]
+    H -. "carrier held" .-> J
+    J -. "not run by scheduler" .-> C
 ~~~
 
-JDK 26 làm giảm khả năng các waiter giữ hết carrier. Nó không chạy class initializer song song và không loại bỏ thời gian chờ của các thread đang truy cập class đó.
+The diagram illustrates the worst case when the carrier pool has no free carriers left. In production, the scheduler may have multiple carriers, but under rising load with many pinned threads, the issue can still appear.
 
-## 6. Phân biệt với JEP 491 của JDK 24
+## 5. JDK 26: Unmounting Virtual Threads While Waiting on Class Initialization
 
-Một nguồn nhầm lẫn phổ biến là coi tất cả pinning liên quan monitor đã được xử lý trong cùng một thay đổi.
+JDK 26 integrates JDK-8369238: a virtual thread waiting for another thread to initialize a class can be preempted and unmounted from its carrier on common initialization paths.
 
-| Nội dung | JDK 24 — JEP 491 | JDK 26 — JDK-8369238 |
+When B waits on the initialization lock:
+
+1. The JVM recognizes this as a preemptible VM path.
+2. B's continuation is suspended.
+3. B enters a waiting state without holding the carrier.
+4. The carrier is returned to the virtual thread scheduler.
+5. The scheduler can run C or other virtual threads.
+6. Once class initialization finishes, B is rescheduled and resumes from the wait point.
+
+### 5.1. Bytecode Paths Supported in the Initial Implementation
+
+The OpenJDK review for JDK-8369238 describes the common paths handled:
+
+| Access Path | Bytecode/Call Site | Example |
 |---|---|---|
-| Vấn đề | Virtual thread bị pin khi blocking trong synchronized method/block | Virtual thread bị pin khi chờ class initializer của thread khác |
-| Cơ chế | Thay đổi cách JVM quản lý monitor để virtual thread có thể unmount | Cho phép preempt/unmount ở các đường class initialization phổ biến |
-| Phạm vi | Java monitor và synchronized | Initialization lock và các đường link/initialize class |
-| Mục tiêu | Giảm pinning do synchronized | Trả carrier khi virtual thread chờ class initialization |
-| Có thay đổi Java API? | Không | Không |
+| Instance creation | `new` | `new PluginRegistry()` |
+| Static method invocation | `invokestatic` | `PluginRegistry.find(name)` |
+| Static field read | `getstatic` | `PluginRegistry.PLUGINS` |
+| Static field write | `putstatic` | Writing a static field during active use |
 
-Không nên áp dụng hướng dẫn cũ yêu cầu thay mọi `synchronized` bằng `ReentrantLock` chỉ vì sợ monitor pinning. JEP 491 đã xử lý phần pinning do synchronized trên JDK 24 trở lên.
+The change also handles synchronization paths related to class linking and initialization locks at these call sites.
 
-JDK 26 xử lý một đường pinning khác. Native method và foreign function vẫn là các trường hợp cần quan sát riêng.
+### 5.2. Why the Release Note Says “in most cases”
 
-## 7. Thiết kế static initializer để tránh chờ kéo dài
+Do not interpret this as a guarantee that every case of class loading or reflection unmounts.
 
-Cải tiến JDK 26 giúp scheduler sử dụng carrier hiệu quả hơn, nhưng không làm cho static initializer trở thành nơi phù hợp để thực hiện tác vụ chậm.
+The OpenJDK review of the initial implementation specifies common interpreter paths such as `new`, `invokestatic`, `getstatic`, and `putstatic`. Initialization paths originating from native methods, such as `Class.forName0`, are noted as potential areas for future extension.
 
-### 7.1. Giữ initializer nhỏ và xác định
+Therefore:
 
-Nên dùng static initializer cho:
+- Do not assume all reflection/class-loading operations exhibit identical unmount behavior.
+- Do not assume a virtual thread currently executing a native or foreign function will unmount on its own.
+- If JFR still records class-initialization pinning on JDK 26+, inspect the stack trace, bytecode path, providers/agents, and specific JDK update.
+- Use a vendor-supported JDK update and check that release's release notes.
 
-- Tạo immutable constant.
-- Khởi tạo cấu trúc dữ liệu nội bộ nhỏ.
-- Tạo lookup table có chi phí thấp và xác định.
-- Khởi tạo dữ liệu không phụ thuộc network/database hoặc trạng thái bên ngoài.
+### 5.3. Post-JDK 26 Diagram
 
-Tránh thực hiện trực tiếp trong `<clinit>()`:
+~~~mermaid
+flowchart TD
+    A["Virtual thread A"] --> B["Runs class initializer"]
+    B --> C["Waits on latch / I/O"]
+    C --> D["A unmounts"]
+    E["Virtual thread B"] --> F["Accesses same class"]
+    F --> G["Waits on initialization lock"]
+    G --> H["B preempts and unmounts"]
+    H --> I["Carrier returned to scheduler"]
+    I --> J["Virtual thread C runs"]
+    J --> K["Releases latch"]
+    K --> L["A finishes initializer"]
+    L --> M["B is scheduled and resumes"]
+~~~
 
-- HTTP request hoặc gọi service từ xa.
-- Truy vấn database.
-- Đọc file lớn hoặc scan toàn bộ classpath.
-- Chờ thread khác hoàn thành tác vụ có thể phụ thuộc scheduler.
-- Chờ lock nghiệp vụ hoặc khởi tạo nhiều plugin có side effect.
+JDK 26 reduces the likelihood of waiters holding onto all carriers. It does not run class initializers in parallel and does not eliminate the wait time for threads accessing that class.
 
-### 7.2. Chuyển bootstrap chậm thành bước tường minh
+## 6. Distinguishing from JEP 491 in JDK 24
 
-Ví dụ, thay vì load plugin trong static initializer:
+A common misconception is treating all monitor-related pinning as solved by a single change.
+
+| Aspect | JDK 24 — JEP 491 | JDK 26 — JDK-8369238 |
+|---|---|---|
+| Problem | Virtual thread pinned when blocking inside `synchronized` method/block | Virtual thread pinned while waiting on another thread's class initializer |
+| Mechanism | Changes how the JVM manages monitors so virtual threads can unmount | Allows preemption/unmounting on common class-initialization paths |
+| Scope | Java monitors and `synchronized` | Initialization locks and class linking/initialization paths |
+| Goal | Reduce pinning caused by `synchronized` | Return carriers while virtual threads wait on class initialization |
+| Any Java API change? | No | No |
+
+Do not follow outdated advice demanding replacing every `synchronized` with `ReentrantLock` solely out of fear of monitor pinning. JEP 491 addressed `synchronized` pinning in JDK 24 and later.
+
+JDK 26 addresses a different pinning path. Native methods and foreign functions remain cases requiring separate observation.
+
+## 7. Designing Static Initializers to Avoid Prolonged Waits
+
+The JDK 26 improvement helps the scheduler use carriers more efficiently, but it does not make static initializers an appropriate place for slow operations.
+
+### 7.1. Keep Initializers Small and Deterministic
+
+Use static initializers for:
+
+- Creating immutable constants.
+- Initializing small internal data structures.
+- Building low-cost, deterministic lookup tables.
+- Initializing data independent of network/database or external state.
+
+Avoid performing directly inside `<clinit>()`:
+
+- HTTP requests or remote service calls.
+- Database queries.
+- Reading large files or scanning the entire classpath.
+- Waiting on other threads to complete work that may depend on the scheduler.
+- Waiting on business locks or initializing multiple plugins with side effects.
+
+### 7.2. Move Slow Bootstrap into an Explicit Step
+
+For example, instead of loading plugins in a static initializer:
 
 ~~~java
 final class PluginRegistry {
@@ -235,7 +235,7 @@ final class PluginRegistry {
 }
 ~~~
 
-có thể chuyển thành bước bootstrap do application lifecycle quản lý:
+move it into a bootstrap step managed by the application lifecycle:
 
 ~~~java
 final class PluginRegistry {
@@ -252,7 +252,7 @@ final class PluginRegistry {
         Map<String, Plugin> current = plugins;
         if (current == null) {
             throw new IllegalStateException(
-                    "PluginRegistry chưa được initialize"
+                    "PluginRegistry has not been initialized"
             );
         }
         return current.get(name);
@@ -260,46 +260,46 @@ final class PluginRegistry {
 }
 ~~~
 
-Ứng dụng gọi `PluginRegistry.initialize(...)` trong giai đoạn startup trước khi nhận traffic. `volatile` đảm bảo công bố map đã khởi tạo cho các thread đọc sau đó.
+The application calls `PluginRegistry.initialize(...)` during startup before accepting traffic. `volatile` ensures safe publication of the initialized map to subsequent reader threads.
 
-Trong ứng dụng dùng dependency injection, có thể đặt công việc này trong lifecycle hook phù hợp của framework. Cần giữ quy tắc chỉ initialize một lần hoặc dùng cơ chế đồng bộ phù hợp nếu bootstrap có thể được gọi đồng thời.
+In applications using dependency injection, place this work in the appropriate framework lifecycle hook. Maintain single-initialization guarantees or use appropriate synchronization if bootstrap can be called concurrently.
 
-### 7.3. Class initializer lỗi có hậu quả lâu dài
+### 7.3. Failed Class Initializers Have Lasting Consequences
 
-Nếu `<clinit>()` ném exception, class có thể chuyển sang trạng thái erroneous. Lần active use đầu có thể nhận `ExceptionInInitializerError`; các lần truy cập sau có thể nhận `NoClassDefFoundError`.
+If `<clinit>()` throws an exception, the class can enter an erroneous state. The first active use may receive `ExceptionInInitializerError`; subsequent accesses may receive `NoClassDefFoundError`.
 
-Vì vậy, tránh đưa các tác vụ dễ thất bại do network, credential hoặc hệ thống bên ngoài vào static initializer. JDK 26 chỉ cải thiện khả năng scheduler xử lý waiter; nó không thay đổi semantics lỗi của class initialization.
+Therefore, avoid putting operations prone to network, credential, or external system failures inside static initializers. JDK 26 improves only how the scheduler handles waiters; it does not change class-initialization failure semantics.
 
-## 8. Chẩn đoán pinning và carrier starvation
+## 8. Diagnosing Pinning and Carrier Starvation
 
-### 8.1. JFR event jdk.VirtualThreadPinned
+### 8.1. JFR Event jdk.VirtualThreadPinned
 
-JDK Flight Recorder có event `jdk.VirtualThreadPinned` để ghi nhận virtual thread bị pin lâu hơn ngưỡng cấu hình. Theo hướng dẫn JDK 26, event được bật mặc định với threshold 20 ms và ghi lại blocking operation, lý do pin, carrier và stack trace.
+JDK Flight Recorder provides the `jdk.VirtualThreadPinned` event to record virtual threads pinned longer than the configured threshold. Per the JDK 26 guide, the event is enabled by default with a 20 ms threshold and records the blocking operation, pinning reason, carrier, and stack trace.
 
-Bắt đầu JFR recording:
+Start a JFR recording:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=virtual-threads.jfr,dumponexit=true -jar app.jar
 ~~~
 
-Đọc các event:
+Print the events:
 
 ~~~bash
 jfr print --events jdk.VirtualThreadPinned virtual-threads.jfr
 ~~~
 
-Khi phân tích:
+When analyzing:
 
-- Xem `pinnedReason` và `blockingOperation`.
-- Xem stack trace có `Object.wait`, native method, FFM hoặc class initialization path không.
-- Xem carrier thread có lặp lại cùng stack hay không.
-- Đối chiếu timestamp với latency spike và throughput drop.
+- Inspect `pinnedReason` and `blockingOperation`.
+- Check whether the stack trace contains `Object.wait`, native methods, FFM, or class-initialization paths.
+- Check whether carrier threads repeat the same stack.
+- Correlate timestamps with latency spikes and throughput drops.
 
-Event chỉ ghi pinning vượt threshold. Không thấy event không chứng minh không có pinning ngắn hơn 20 ms; có thể cấu hình JFR threshold thấp hơn trong môi trường kiểm thử.
+The event records only pinning exceeding the threshold. Seeing no events does not prove there is no pinning shorter than 20 ms; you can configure a lower JFR threshold in test environments.
 
-Trên JDK 26, các class-init wait thuộc đường phổ biến được xử lý bằng unmount nên thường không còn tạo event pinning cho đúng đường đó. Nếu vẫn thấy event với `Waited for initialization`, cần xác định đường gọi và bản JDK cụ thể.
+On JDK 26, class-init waits along common paths are handled via unmounting, so they typically no longer emit pinning events for those paths. If you still see events with `Waited for initialization`, identify the exact call path and JDK build.
 
-### 8.2. Thread dump có tất cả virtual thread
+### 8.2. Thread Dumps Including All Virtual Threads
 
 HotSpot thread dump:
 
@@ -307,52 +307,52 @@ HotSpot thread dump:
 jcmd <pid> Thread.print
 ~~~
 
-Lệnh này hiển thị platform threads và virtual threads đang mounted cùng stack trace. Nó hữu ích để nhìn carrier đang chạy virtual thread nào.
+This command displays platform threads and mounted virtual threads along with stack traces. It is useful for seeing which virtual thread a carrier is currently running.
 
-Để xem cả virtual thread đang unmounted hoặc chờ scheduler:
+To inspect unmounted virtual threads or those waiting on the scheduler as well:
 
 ~~~bash
 jcmd <pid> Thread.dump_to_file -format=json virtual-threads.json
 ~~~
 
-Hoặc dạng text:
+Or in text format:
 
 ~~~bash
 jcmd <pid> Thread.dump_to_file -format=text virtual-threads.txt
 ~~~
 
-Thread dump dạng file liệt kê tất cả virtual thread, trạng thái và thông tin lock. Đây không phải snapshot nhất quán dừng toàn bộ VM và không tự thực hiện deadlock detection.
+File-based thread dumps list all virtual threads, their states, and lock information. This is not a stop-the-world consistent VM snapshot and does not automatically perform deadlock detection.
 
-### 8.3. Quan sát scheduler
+### 8.3. Observing the Scheduler
 
-Có thể xem thông tin scheduler bằng:
+You can inspect scheduler details with:
 
 ~~~bash
 jcmd <pid> Thread.vthread_scheduler
 ~~~
 
-Lệnh này giúp quan sát parallelism, carrier workers và số virtual thread đang xếp hàng. Có thể dùng thêm:
+This command helps observe parallelism, carrier workers, and queued virtual threads. You can also run:
 
 ~~~bash
 jcmd <pid> Thread.vthread_pollers
 ~~~
 
-`Thread.vthread_pollers` cung cấp thông tin về virtual thread chờ socket/network I/O. Kết hợp dữ liệu này với JFR và thread dump để phân biệt chờ I/O bình thường với carrier starvation.
+`Thread.vthread_pollers` provides information about virtual threads waiting on socket/network I/O. Combine this data with JFR and thread dumps to distinguish normal I/O waiting from carrier starvation.
 
-## 9. Kiểm thử và benchmark trước/sau JDK 26
+## 9. Testing and Benchmarking Before/After JDK 26
 
-### 9.1. Workload cần có đồng thời class initialization
+### 9.1. Workloads Must Include Concurrent Class Initialization
 
-Benchmark chỉ tạo hàng nghìn virtual thread chạy `Thread.sleep` hoặc HTTP request không đủ để đánh giá thay đổi này.
+A benchmark that merely spawns thousands of virtual threads running `Thread.sleep` or HTTP requests is insufficient to evaluate this change.
 
-Cần có workload mô phỏng:
+You need a workload modeling:
 
-- Nhiều virtual thread cùng lần đầu truy cập một class.
-- Class initializer có thời gian chạy đáng kể hoặc chờ một thao tác có thể unmount.
-- Một số virtual thread khác cần được scheduler chạy để hoàn tất tác vụ mà initializer đang chờ.
-- Class được truy cập qua các đường `new`, `invokestatic`, `getstatic` hoặc `putstatic`.
+- Many virtual threads concurrently accessing a class for the first time.
+- A class initializer with appreciable execution time or waiting on an unmount-capable operation.
+- Other virtual threads needing scheduler execution to complete the work the initializer awaits.
+- Class access via `new`, `invokestatic`, `getstatic`, or `putstatic`.
 
-Một static initializer dùng để mô phỏng có thể có dạng:
+A static initializer used for simulation might look like:
 
 ~~~java
 final class SlowBootstrap {
@@ -361,113 +361,112 @@ final class SlowBootstrap {
     }
 
     static void touch() {
-        // Chỉ cần active use để kích hoạt class initialization.
+        // Only an active use is needed to trigger class initialization.
     }
 }
 ~~~
 
-`BootstrapGate.awaitRelease()` là thao tác chờ được kiểm soát bởi test harness. Không dùng network hoặc database production trong benchmark.
+`BootstrapGate.awaitRelease()` is a wait operation controlled by the test harness. Do not use production networks or databases in benchmarks.
 
-### 9.2. So sánh JDK 25 và JDK 26/27
+### 9.2. Comparing JDK 25 and JDK 26/27
 
-Giữ các yếu tố sau giống nhau:
+Keep the following factors identical:
 
-- Cùng phần cứng, OS, CPU quota và memory limit.
-- Cùng workload, classpath và số virtual thread.
-- Cùng giá trị `jdk.virtualThreadScheduler.parallelism` nếu có đặt tường minh.
-- Cùng warmup, số lần lặp và thời gian đo.
-- Cùng JFR configuration và ngưỡng event.
+- Same hardware, OS, CPU quota, and memory limits.
+- Same workload, classpath, and virtual thread count.
+- Same `jdk.virtualThreadScheduler.parallelism` value if set explicitly.
+- Same warm-up, repetition count, and measurement duration.
+- Same JFR configuration and event thresholds.
 
-Theo dõi:
+Track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Throughput | Số tác vụ hoàn thành mỗi giây |
-| p95/p99 latency | Độ trễ khi nhiều thread cùng truy cập class |
-| Carrier utilization | Mức độ carrier bị chiếm giữ |
-| Scheduler queue | Số virtual thread chờ được chạy |
-| `jdk.VirtualThreadPinned` | Thời gian và nguyên nhân pinning |
-| Class initialization duration | Thời gian class initializer thực thi |
-| CPU utilization | CPU dành cho ứng dụng và scheduler |
-| Completion time | Thời gian toàn bộ burst hoàn thành |
+| Throughput | Tasks completed per second |
+| p95/p99 latency | Latency when many threads access the class concurrently |
+| Carrier utilization | Degree to which carriers are occupied |
+| Scheduler queue | Number of virtual threads waiting to run |
+| `jdk.VirtualThreadPinned` | Pinning duration and reason |
+| Class initialization duration | Time spent executing the class initializer |
+| CPU utilization | CPU spent by application and scheduler |
+| Completion time | Time for the entire burst to finish |
 
-Không kết luận dựa trên một lần chạy. Cần chạy nhiều lần, có warmup và kiểm soát scheduling noise.
+Do not conclude from a single run. Run multiple repetitions with warm-up and control scheduling noise.
 
-### 9.3. Đọc kết quả đúng cách
+### 9.3. Interpreting Results Correctly
 
-Kỳ vọng chính của JDK 26 là giảm carrier bị giữ bởi virtual thread đang chờ class initializer. Không nên kỳ vọng:
+The primary expectation of JDK 26 is reducing carriers held by virtual threads waiting on class initializers. Do not expect:
 
-- Thời gian chạy `<clinit>()` tự giảm.
-- Các thread chờ class initialization không còn phải đợi.
-- Một class có thể được khởi tạo đồng thời bởi nhiều thread.
-- Tác vụ CPU-bound tự động chạy nhanh hơn.
-- Mọi loại pinning đều được loại bỏ.
+- `<clinit>()` execution time itself to shrink.
+- Threads waiting on class initialization to stop waiting.
+- A class to be initialized concurrently by multiple threads.
+- CPU-bound tasks to automatically run faster.
+- Every type of pinning to disappear.
 
-Nếu class initializer mất 2 giây để tải cấu hình, JDK 26 không làm tác vụ đó thành 200 ms. Cải tiến nằm ở việc các virtual thread đang chờ không giữ carrier trong những đường được hỗ trợ.
+If a class initializer takes 2 seconds to load configuration, JDK 26 does not turn that operation into 200 ms. The improvement lies in waiting virtual threads not holding carriers along supported paths.
 
-## 10. Hướng dẫn vận hành khi nâng cấp JDK
+## 10. Operational Guidance When Upgrading the JDK
 
-### 10.1. Chọn runtime có hỗ trợ
+### 10.1. Choose a Supported Runtime
 
-- JDK 26 giới thiệu thay đổi JDK-8369238.
-- JDK 27 tiếp tục hỗ trợ virtual thread và scheduler.
-- Không cần preview flag hoặc module incubator.
-- Dùng JDK update còn được nhà cung cấp hỗ trợ và kiểm tra release notes của runtime cụ thể.
+- JDK 26 introduces change JDK-8369238.
+- JDK 27 continues supporting virtual threads and the scheduler.
+- No preview flags or incubator modules are needed.
+- Use a vendor-supported JDK update and inspect release notes for the specific runtime.
 
-### 10.2. Không tăng carrier pool để che giấu mọi pinning
+### 10.2. Do Not Increase the Carrier Pool to Mask Pinning
 
-Có thể cấu hình scheduler parallelism bằng system property:
+Scheduler parallelism can be configured via a system property:
 
 ~~~bash
 java -Djdk.virtualThreadScheduler.parallelism=8 -jar app.jar
 ~~~
 
-Nhưng tăng parallelism không sửa nguyên nhân pinning. Nếu hàng trăm virtual thread bị pin, thêm carrier chỉ trì hoãn lúc pool cạn và có thể tăng áp lực CPU/native thread.
+However, increasing parallelism does not fix the root cause of pinning. If hundreds of virtual threads pin, adding carriers only delays pool exhaustion and can increase CPU/native thread pressure.
 
-Hãy xác định nguyên nhân qua JFR trước khi thay đổi scheduler. Đặc biệt, không dựa vào việc tăng pool size để bù cho static initializer chậm hoặc native call giữ carrier.
+Identify root causes via JFR before modifying scheduler settings. In particular, do not rely on enlarging the pool size to compensate for slow static initializers or carrier-holding native calls.
 
-### 10.3. Virtual thread không thay thế giới hạn tài nguyên bên ngoài
+### 10.3. Virtual Threads Do Not Replace External Resource Limits
 
-Virtual thread giúp biểu diễn nhiều concurrent task với chi phí thấp hơn, nhưng không làm database, remote service, file descriptor hoặc CPU có năng lực vô hạn.
+Virtual threads make representing many concurrent tasks cheaper, but they do not give databases, remote services, file descriptors, or CPUs infinite capacity.
 
-Dùng connection pool, semaphore, rate limiter hoặc bulkhead để giới hạn tài nguyên downstream. Cải tiến unmount giúp scheduler sử dụng carrier hiệu quả hơn; nó không thay đổi giới hạn concurrency của hệ thống bên ngoài.
+Use connection pools, semaphores, rate limiters, or bulkheads to bound downstream resources. Unmount improvements help the scheduler utilize carriers more efficiently; they do not alter the concurrency limits of external systems.
 
-## 11. Những hiểu lầm cần tránh
+## 11. Misconceptions to Avoid
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| JDK 26 loại bỏ mọi pinning | Chỉ xử lý các đường class initialization phổ biến; native/foreign function vẫn có thể pin |
-| Class initializer chạy song song sau JDK 26 | Vẫn chỉ một thread khởi tạo class; các thread khác vẫn chờ |
-| JDK 26 làm static initializer nhanh hơn | Chủ yếu trả carrier cho scheduler trong lúc waiter chờ |
-| Thay đổi này là preview API | Đây là runtime implementation fix, không cần `--enable-preview` |
-| JEP 491 và JDK-8369238 là cùng một thay đổi | JEP 491 xử lý synchronized monitor pinning ở JDK 24; JDK-8369238 xử lý class-init wait ở JDK 26 |
-| Không có JFR pin event nghĩa là không có pinning | Event mặc định chỉ ghi pinning vượt 20 ms |
-| Thread.print hiển thị tất cả virtual thread | `Thread.dump_to_file` mới liệt kê cả virtual thread đang unmounted |
+| JDK 26 eliminates all pinning | Handles only common class-initialization paths; native/foreign functions can still pin |
+| Class initializers run in parallel after JDK 26 | Still only one thread initializes a class; others still wait |
+| JDK 26 makes static initializers faster | Primarily returns carriers to the scheduler while waiters wait |
+| This change is a preview API | It is a runtime implementation fix; no `--enable-preview` needed |
+| JEP 491 and JDK-8369238 are the same change | JEP 491 addressed `synchronized` monitor pinning in JDK 24; JDK-8369238 addresses class-init waits in JDK 26 |
+| No JFR pin event means no pinning | Default event only records pinning exceeding 20 ms |
+| `Thread.print` displays all virtual threads | `Thread.dump_to_file` lists unmounted virtual threads as well |
 
-## 12. Kết luận
+## 12. Conclusion
 
-JDK 26 cải thiện khả năng mở rộng của virtual thread khi nhiều thread đồng thời chờ một class đang được khởi tạo. Trước thay đổi JDK-8369238, virtual thread waiter thường bị pin vào carrier do đường chờ initialization lock có VM/native frame. Trong các đường class initialization phổ biến, JDK 26 cho phép preempt continuation và unmount waiter, trả carrier về scheduler.
+JDK 26 improves virtual thread scalability when many threads concurrently wait on a class being initialized. Before JDK-8369238, waiting virtual threads were often pinned to carriers because the initialization lock wait path held VM/native frames. On common class-initialization paths, JDK 26 allows preempting the continuation and unmounting the waiter, returning the carrier to the scheduler.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Class initialization vẫn được đồng bộ theo JLS; chỉ một thread thực thi `<clinit>()` cho một class tại một thời điểm.
-- Virtual thread chờ class initializer có thể unmount trên các đường phổ biến trong JDK 26.
-- Implementation ban đầu tập trung vào `new`, `invokestatic`, `getstatic` và `putstatic`; không giả định mọi đường native/reflection đều được bao phủ.
-- JEP 491 của JDK 24 xử lý synchronized monitor pinning; đây là vấn đề khác với class initialization.
-- JFR `jdk.VirtualThreadPinned`, `jcmd Thread.dump_to_file` và `Thread.vthread_scheduler` giúp chẩn đoán.
-- Static initializer nên ngắn, xác định và tránh network/database hoặc chờ tác vụ khác.
-- Cần benchmark workload class initialization đồng thời trên JDK 25 và JDK 26/27 để xác nhận tác động thực tế.
+- Class initialization remains synchronized per the JLS; only one thread executes `<clinit>()` for a class at a time.
+- Virtual threads waiting on class initializers can unmount on common paths in JDK 26.
+- The initial implementation focuses on `new`, `invokestatic`, `getstatic`, and `putstatic`; do not assume all native/reflection paths are covered.
+- JDK 24's JEP 491 addressed `synchronized` monitor pinning; that is a separate issue from class initialization.
+- JFR `jdk.VirtualThreadPinned`, `jcmd Thread.dump_to_file`, and `Thread.vthread_scheduler` aid diagnostics.
+- Static initializers should remain short, deterministic, and avoid network/database calls or waiting on other tasks.
+- Benchmark concurrent class-initialization workloads on JDK 25 and JDK 26/27 to verify real-world impact.
 
-Cải tiến này giúp scheduler sử dụng carrier hiệu quả hơn trong lúc class initialization đang diễn ra. Ứng dụng vẫn cần thiết kế bootstrap rõ ràng, tránh static initializer kéo dài và theo dõi các nguyên nhân pinning còn lại.
+This improvement helps the scheduler use carriers more effectively while class initialization is underway. Applications still need clear bootstrap designs, avoidance of long static initializers, and monitoring for remaining pinning causes.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JDK 26 Release Notes — Virtual Threads Now Unmount from Carrier When Waiting for Another Thread to Execute a Class Initializer (JDK-8369238)](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html)
 - [JDK-8369238 — Allow virtual thread preemption on some common class initialization paths (OpenJDK review)](https://www.mail-archive.com/core-libs-dev%40openjdk.org/msg61386.html)
 - [Performance Improvements in JDK 26 — Inside Java](https://inside.java/2026/06/09/jdk-26-performance-improvements/)
 - [Virtual Threads — Java SE 26 Core Libraries Developer Guide](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html)
 - [Virtual Threads — Java SE 27 Core Libraries Developer Guide](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html)
-- [JLS `12.4.2 — Detailed Initialization Procedure, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-12.html)
+- [JLS §12.4.2 — Detailed Initialization Procedure, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-12.html)
 - [JEP 491 — Synchronize Virtual Threads without Pinning (JDK 24)](https://openjdk.org/jeps/491)
 - [JDK 24 Migration Guide — Synchronize Virtual Threads without Pinning](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html)
-

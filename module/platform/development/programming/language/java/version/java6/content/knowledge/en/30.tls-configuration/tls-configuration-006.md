@@ -1,41 +1,41 @@
-# Timeout đọc của SSLSocket và quản lý kết nối trong Java TLS
+# SSLSocket Read Timeout and Connection Management in Java TLS
 
-`SSLSocket` thuộc `javax.net.ssl`, kế thừa `java.net.Socket` và bổ sung TLS để mã hóa, bảo đảm toàn vẹn dữ liệu và xác thực peer. Khi viết ứng dụng mạng bằng Java, cần **phân biệt thời gian chờ TCP connect, TLS handshake, đọc application data, ghi dữ liệu, accept kết nối và deadline tổng của một request**. Chỉ gọi `setSoTimeout(3000)` không làm mọi thao tác của một TLS request hoàn thành trong ba giây.
+`SSLSocket` belongs to `javax.net.ssl`, extends `java.net.Socket`, and adds TLS for encryption, data integrity, and peer authentication. When writing network applications in Java, you must **distinguish TCP connect timeout, TLS handshake time, application data read time, write time, connection accept time, and total request deadline**. Merely calling `setSoTimeout(3000)` does not guarantee every operation of a TLS request finishes within three seconds.
 
-Đây là bài Knowledge thuộc nhóm **Cấu hình TLS**, tập trung vào **timeout đọc của `SSLSocket` và quản lý kết nối**. Nội dung dựa trên API Java 17+ và Java SE 26, không dùng các mẫu TLS yếu hoặc legacy để khuyên dùng. Một ví dụ Java hoàn chỉnh dùng **TLS 1.3**, certificate/truststore thử nghiệm được tạo bằng `keytool`, **endpoint identification HTTPS**, socket loopback, **đọc quá hạn**, **handshake quá hạn**, close và reconnect; ví dụ đã được biên dịch `javac --release 17` và chạy trên OpenJDK 21 với **12/12 kiểm tra PASS**.
+This is a Knowledge lesson under the **TLS Configuration** group, focusing on **`SSLSocket` read timeout and connection management**. Content is based on Java 17+ and Java SE 26 APIs, and does not recommend weak or legacy TLS patterns. A complete Java example uses **TLS 1.3**, test certificate/truststore created with `keytool`, **HTTPS endpoint identification**, loopback sockets, **read timeout**, **handshake timeout**, closing, and reconnecting; the example was compiled with `javac --release 17` and run on OpenJDK 21 with **12/12 checks PASS**.
 
-**Kết luận cần nhớ ngay:**
+**Key takeaways to remember immediately:**
 
-- `Socket.connect(endpoint, timeoutMs)` giới hạn **kết nối TCP**.
-- `SSLSocket.setSoTimeout(ms)` giới hạn thời gian **một blocking read**; với JSSE có thể giới hạn các blocking reads trong TLS handshake khi đặt **trước** `startHandshake()`.
-- `SSLServerSocket.setSoTimeout(ms)` giới hạn chờ **`accept()`**, không áp cho mọi reads của socket đã nhận.
-- `SO_TIMEOUT` **không phải timeout của write**, **không phải deadline tổng**, không tự đóng socket sau một application read timeout.
-- Khi TLS handshake thất bại, **không tái sử dụng connection**. Nếu application read timeout khiến protocol state không rõ, lựa chọn bảo thủ là đóng socket và tạo connection mới với retry policy.
-- Raw `SSLSocket` client cần tin đúng certificate **và xác thực tên máy/IP trong certificate**; dùng `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` trước handshake, không viết trust-all `TrustManager`.
+- `Socket.connect(endpoint, timeoutMs)` bounds **TCP connect**.
+- `SSLSocket.setSoTimeout(ms)` bounds the wait time of **a single blocking read**; with JSSE it can also bound blocking reads during the TLS handshake when set **before** `startHandshake()`.
+- `SSLServerSocket.setSoTimeout(ms)` bounds waiting on **`accept()`**, and does not apply to reads on accepted sockets.
+- `SO_TIMEOUT` is **not a write timeout**, is **not a total deadline**, and does not automatically close the socket after an application read timeout.
+- When the TLS handshake fails, **do not reuse the connection**. If an application read timeout leaves protocol state ambiguous, the conservative choice is to close the socket and create a new connection under a retry policy.
+- A raw `SSLSocket` client must trust the right certificate **and verify the hostname/IP in the certificate**; use `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` before the handshake, and never write a trust-all `TrustManager`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Hiểu `SSLContext`, `SSLSocketFactory`, `SSLSocket` và `SSLServerSocket` hoạt động ở những tầng nào.
-2. Phân biệt TCP connect timeout, server accept timeout, handshake read timeout, application read timeout, idle timeout, write và total deadline.
-3. Dùng `setSoTimeout`, `getSoTimeout`, `SocketTimeoutException` đúng contract, hiểu giá trị 0, dương và âm.
-4. Tạo TLS socket từ `Socket.connect(endpoint, timeout)` rồi bọc bằng `SSLSocketFactory.createSocket(Socket, String, int, boolean)`.
-5. Bật endpoint identification `HTTPS` trước `startHandshake()`; không nhầm truststore với hostname verification.
-6. Xử lý read timeout khác EOF, `SSLHandshakeException`, `SSLException` và `SocketException`.
-7. Biết giới hạn per-read không ngăn một peer gửi dữ liệu nhỏ liên tục để kéo dài tổng thời gian.
-8. Thiết kế application framing, max response size, total request deadline, cancellation và retry.
-9. Quản lý tài nguyên bằng try-with-resources, chủ sở hữu socket, executor, connection pool và `close()`.
-10. Biết sự khác nhau giữa TCP `SO_KEEPALIVE` và application heartbeat, TLS session và user session.
-11. Hiểu TLS 1.3 half-close, `close_notify` và cách kiểm tra response bị cắt.
-12. Chạy ví dụ offline/localhost, giải thích 12 kiểm tra Java đã được chứng thực.
+1. Understand which layers `SSLContext`, `SSLSocketFactory`, `SSLSocket`, and `SSLServerSocket` operate at.
+2. Distinguish TCP connect timeout, server accept timeout, handshake read timeout, application read timeout, idle timeout, writes, and total deadlines.
+3. Use `setSoTimeout`, `getSoTimeout`, and `SocketTimeoutException` per contract, understanding `0`, positive, and negative values.
+4. Create a TLS socket from `Socket.connect(endpoint, timeout)` and wrap it via `SSLSocketFactory.createSocket(Socket, String, int, boolean)`.
+5. Enable `HTTPS` endpoint identification before `startHandshake()`; avoid confusing truststore setup with hostname verification.
+6. Handle read timeouts separately from EOF, `SSLHandshakeException`, `SSLException`, and `SocketException`.
+7. Recognize that a per-read limit does not prevent a peer from trickling small bytes continuously to stretch total duration.
+8. Design application framing, max response size, total request deadlines, cancellation, and retries.
+9. Manage resources with try-with-resources, socket ownership, executors, connection pools, and `close()`.
+10. Know the differences between TCP `SO_KEEPALIVE` and application heartbeats, and between TLS sessions and user sessions.
+11. Understand TLS 1.3 half-close, `close_notify`, and how to detect truncated responses.
+12. Run the offline/localhost example and explain the 12 verified Java checks.
 
-## 2. Một kết nối TLS có nhiều giai đoạn độc lập
+## 2. A TLS Connection Has Multiple Independent Phases
 
 ```text
 Client                         Server
   |                              |
-  |-- DNS (nếu có hostname)      |
+  |-- DNS (if hostname)          |
   |-- TCP connect -------------->|  Socket.connect(..., timeout)
   |<- TCP established -----------|
   |                              |
@@ -51,37 +51,37 @@ Client                         Server
   |-- close / TLS shutdown ----->|  try-with-resources
 ```
 
-Đây là sơ đồ khái niệm, không mô tả đầy đủ TLS record flow của mọi protocol/version. Nếu request có DNS lookup, proxy, TLS handshake, application framing và multiple reads, chỉ một `SO_TIMEOUT` không thể thay thế các deadline đó.
+This is a conceptual diagram, not a complete depiction of the TLS record flow for every protocol/version. When a request involves DNS lookup, proxies, TLS handshake, application framing, and multiple reads, a single `SO_TIMEOUT` cannot replace all those deadlines.
 
-| Giai đoạn | API chủ yếu | Phạm vi giới hạn | Không giải quyết |
+| Phase | Primary API | Bounded Scope | What It Does Not Solve |
 | --- | --- | --- | --- |
-| DNS lookup | Resolver/runtime/network policy | Thời gian tìm địa chỉ theo cơ chế resolver. | `Socket.connect` không phải DNS deadline độc lập. |
-| TCP connect | `Socket.connect(address, timeout)` | Thời gian TCP connect. | TLS handshake và reads. |
-| TLS handshake | `SSLSocket.startHandshake()`, `setSoTimeout` trước handshake | Các blocking read waits trong handshake. | Deadline tổng của nhiều bước handshake/write. |
-| Application read | `SSLSocket.setSoTimeout` | Một blocking `InputStream.read`. | Tổng thời gian nhận cả response. |
-| TCP server accept | `SSLServerSocket.setSoTimeout` | `accept()` chờ client mới. | Reads trên accepted socket. |
-| Application write | `getOutputStream().write/flush` | Không có `SSLSocket.setSoWriteTimeout` trong API chuẩn. | SO_TIMEOUT không khống chế write. |
-| TCP liveness | `setKeepAlive(true)` | TCP probes theo OS. | Request deadline, TLS application idle. |
-| Tổng request | Deadline/cancellation do ứng dụng tạo | Từ lúc bắt đầu đến lúc response hoàn tất. | Không tự phát sinh từ SO_TIMEOUT. |
+| DNS lookup | Resolver/runtime/network policy | Address resolution time per resolver mechanism. | `Socket.connect` is not an independent DNS deadline. |
+| TCP connect | `Socket.connect(address, timeout)` | TCP connect duration. | TLS handshake and reads. |
+| TLS handshake | `SSLSocket.startHandshake()`, `setSoTimeout` before handshake | Blocking read waits during the handshake. | Total deadline across multiple handshake steps/writes. |
+| Application read | `SSLSocket.setSoTimeout` | A single blocking `InputStream.read`. | Total time to receive the entire response. |
+| TCP server accept | `SSLServerSocket.setSoTimeout` | `accept()` waiting for a new client. | Reads on the accepted socket. |
+| Application write | `getOutputStream().write/flush` | No `SSLSocket.setSoWriteTimeout` in standard API. | `SO_TIMEOUT` does not constrain writes. |
+| TCP liveness | `setKeepAlive(true)` | OS-configured TCP probes. | Request deadline, TLS application idle. |
+| Total request | Application-built deadline/cancellation | From start until response completion. | Not produced automatically by `SO_TIMEOUT`. |
 
-**Điểm quan trọng:** hai giá trị 2.000 ms, một cho TCP connect và một cho TLS read, **không hợp thành** một deadline 2.000 ms tổng.
+**Important point:** two 2,000 ms values — one for TCP connect and one for TLS read — **do not add up to** a 2,000 ms total deadline.
 
-## 3. Vai trò của các API
+## 3. Roles of the APIs
 
-`SSLContext` nắm configuration TLS provider cùng `KeyManager[]`, `TrustManager[]` và nguồn random. Nó tạo `SSLSocketFactory`/`SSLServerSocketFactory`, không tự là một connection.
+`SSLContext` holds TLS provider configuration along with `KeyManager[]`, `TrustManager[]`, and a random source. It creates `SSLSocketFactory`/`SSLServerSocketFactory`, and is not itself a connection.
 
-`SSLSocketFactory` tạo client sockets hoặc bọc một `Socket` đã kết nối bằng TLS. Khi bọc:
+`SSLSocketFactory` creates client sockets or wraps an already-connected `Socket` with TLS. When wrapping:
 
 ```java
 SSLSocket ssl = (SSLSocket) context.getSocketFactory()
         .createSocket(tcp, "127.0.0.1", port, true);
 ```
 
-`true` nghĩa đóng layered TLS socket sẽ đóng underlying TCP socket được bọc. `SSLSocket` là connection để handshake, đọc/ghi dữ liệu và đóng.
+`true` means closing the layered TLS socket will also close the wrapped underlying TCP socket. `SSLSocket` is the connection used to handshake, read/write data, and close.
 
-`SSLServerSocket` listen/accept TLS-capable connections. Sau `accept()`, mỗi accepted connection là một `SSLSocket` riêng, phải có timeouts và resource owner riêng.
+`SSLServerSocket` listens for and accepts TLS-capable connections. After `accept()`, each accepted connection is its own `SSLSocket`, and must have its own timeouts and resource owner.
 
-`SSLParameters` chứa TLS protocol list, ciphers, SNI và **endpoint identification algorithm**. Với raw SSLSocket client, phải cấu hình xác minh hostname/IP:
+`SSLParameters` holds the TLS protocol list, ciphers, SNI, and **endpoint identification algorithm**. For a raw client `SSLSocket`, configure hostname/IP verification:
 
 ```java
 SSLParameters params = ssl.getSSLParameters();
@@ -91,79 +91,79 @@ ssl.setSoTimeout(2000);
 ssl.startHandshake();
 ```
 
-Đây là **mảnh code** yêu cầu `ssl` đã được tạo bằng đúng trust material; phần đầy đủ ở mục 9. Không gọi `getSession()` hoặc đọc/ghi trước cấu hình, vì những operation đó có thể **tự kích hoạt handshake**. Cấu hình TLS sau handshake có thể là quá muộn.
+This is a **code snippet** requiring `ssl` created with valid trust material; full code is in Section 9. Do not call `getSession()` or read/write before configuring, as those operations can **implicitly trigger the handshake**. Configuring TLS after the handshake can be too late.
 
-### 3.1. getSession không phải user session
+### 3.1. `getSession` Is Not a User Session
 
-`SSLSession.getProtocol()`/`getCipherSuite()` cung cấp thông tin TLS negotiation. TLS session resumption có thể cho nhiều TLS connections sử dụng thông tin bắt tay trước đó, **không phải** phiên đăng nhập application. Đừng lấy `SSLSession.getId()` làm session token hoặc tenant identity.
+`SSLSession.getProtocol()`/`getCipherSuite()` provide TLS negotiation details. TLS session resumption can allow multiple TLS connections to reuse prior handshake state, **not** an application login session. Never use `SSLSession.getId()` as a session token or tenant identity.
 
-### 3.2. TLS versions hiện hành
+### 3.2. Current TLS Versions
 
-Java SE 26 chuẩn hóa `SSLContext` cho TLS 1.2 và TLS 1.3. Với hệ thống mới, ưu tiên **TLS 1.3**, có thể cho phép TLS 1.2 nếu cần interoperability và được security policy duyệt. Không bật SSLv3, TLS 1.0/1.1, NULL ciphers hoặc bypass certificate validation chỉ để làm test pass.
+Java SE 26 standardizes `SSLContext` for TLS 1.2 and TLS 1.3. For new systems, prefer **TLS 1.3**, and allow TLS 1.2 if interoperability requires it and security policy permits. Do not enable SSLv3, TLS 1.0/1.1, NULL ciphers, or bypass certificate validation just to make tests pass.
 
-## 4. setSoTimeout(int): ý nghĩa theo Javadoc Socket
+## 4. `setSoTimeout(int)`: Meaning per Socket Javadoc
 
-`SSLSocket` kế thừa `Socket.setSoTimeout(int)`. Trong Java SE 26:
+`SSLSocket` inherits `Socket.setSoTimeout(int)`. In Java SE 26:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `timeout > 0` | Bật per-read timeout theo milliseconds; hết hạn ném `SocketTimeoutException`. |
-| `timeout == 0` | **Vô hiệu** read timeout; read có thể chờ vô hạn nếu không có bytes, EOF hoặc I/O error. |
-| `timeout < 0` | Ném `IllegalArgumentException`. |
+| `timeout > 0` | Enables per-read timeout in milliseconds; expiration throws `SocketTimeoutException`. |
+| `timeout == 0` | **Disables** read timeout; reads may block indefinitely if no bytes, EOF, or I/O error occurs. |
+| `timeout < 0` | Throws `IllegalArgumentException`. |
 
-Phải đặt timeout **trước blocking operation** để nó có hiệu lực theo contract. `getSoTimeout()` đọc giá trị hiện tại.
+The timeout must be set **before the blocking operation** to take effect per contract. `getSoTimeout()` reads the current setting.
 
 ```java
 ssl.setSoTimeout(1500);
 try {
     int first = ssl.getInputStream().read();
     if (first == -1) {
-        // EOF: peer đã đóng stream. Không phải timeout.
+        // EOF: peer closed stream. Not a timeout.
     } else {
-        // Nhận được một byte application data.
+        // Received one byte of application data.
     }
 } catch (SocketTimeoutException ex) {
-    // Không có data kịp per-read deadline.
+    // No data arrived within the per-read deadline.
 }
 ```
 
-Mảnh code chưa bao gồm setup/cleanup và không tự chạy. `SocketTimeoutException` là một `IOException`, nhưng **không tương đương** mọi `IOException`. Không tự retry toàn bộ request khi mới thấy exception.
+This snippet omits setup/cleanup and is not runnable standalone. `SocketTimeoutException` is an `IOException`, but **is not equivalent** to every `IOException`. Do not blindly retry the whole request whenever you see this exception.
 
-### 4.1. Socket có thể vẫn mở sau application read timeout
+### 4.1. The Socket May Still Be Open After an Application Read Timeout
 
-Theo `Socket` Javadoc, sau `SocketTimeoutException` từ read, socket **vẫn có thể hợp lệ**. Demo ở mục 9 kiểm tra `timeoutDoesNotAutoClose=PASS` trên OpenJDK 21. Nhưng đó **không phải cam kết** rằng mọi TLS implementation và application protocol vẫn có thể reuse connection an toàn:
+Per the `Socket` Javadoc, after a `SocketTimeoutException` from a read, the socket **is still valid**. The demo in Section 9 verifies `timeoutDoesNotAutoClose=PASS` on OpenJDK 21. However, that is **no guarantee** that every TLS implementation and application protocol can safely reuse the connection:
 
-- TLS internal state có thể có khác biệt theo provider.
-- Response có thể đang nhận một phần.
-- Server có thể đang xử lý lệnh có side effects.
-- Một byte stream không cho biết phần dữ liệu nào là một full message nếu thiếu framing.
+- TLS internal state may vary by provider.
+- A response may have been partially received.
+- The server may currently be executing a command with side effects.
+- A byte stream does not indicate which slice is a complete message without framing.
 
-Nếu tình trạng protocol không rõ, **đóng socket và reconnect**, kiểm tra idempotency trước khi retry. Với handshake failure, `SSLSocket` Javadoc nêu kết nối không còn dùng được.
+If protocol state is unclear, **close the socket and reconnect**, checking idempotency before retrying. On handshake failure, the `SSLSocket` Javadoc states the connection is no longer usable.
 
-### 4.2. SO_TIMEOUT không phải tổng request deadline
+### 4.2. `SO_TIMEOUT` Is Not a Total Request Deadline
 
-Một peer có thể gửi một byte mỗi 900 ms, còn client đặt `SO_TIMEOUT=1000 ms`. **Mỗi lần read** có thể nhận được byte, nhưng một message dài 1.000 bytes có thể kéo dài rất lâu.
+A peer might send one byte every 900 ms while the client sets `SO_TIMEOUT = 1000 ms`. **Each `read`** succeeds in receiving a byte, yet a 1,000-byte message can take a very long time.
 
-`BufferedReader.readLine()` cũng có thể thực hiện nhiều reads để chờ ký tự newline; đừng coi `SO_TIMEOUT=1000` là cam kết đọc xong cả dòng trong 1 giây.
+`BufferedReader.readLine()` can also perform multiple reads waiting for a newline character; do not treat `SO_TIMEOUT = 1000` as a guarantee that a full line finishes reading within 1 second.
 
-Thiết kế thêm:
+Also design:
 
-- Deadline tổng tính bằng đồng hồ monotonic `System.nanoTime()`.
-- Max bytes và max number of records.
-- Framing (newline hoặc length prefix + kiểm tra đủ bytes).
-- Per-read cap nhỏ hơn ngân sách còn lại.
-- Cancellation/close socket khi hết total deadline.
+- Total deadline measured using monotonic clock `System.nanoTime()`.
+- Max bytes and max number of records.
+- Framing (newline or length prefix + completeness check).
+- Per-read cap smaller than the remaining budget.
+- Cancellation/socket close when the total deadline expires.
 - Retry budget/idempotency policy.
 
-### 4.3. Một pattern kiểm tra ngân sách còn lại
+### 4.3. A Pattern for Checking Remaining Budget
 
 ```java
 long totalNanos = java.time.Duration.ofSeconds(5).toNanos();
 long start = System.nanoTime();
-// ... thực hiện các bước trước ...
+// ... perform preceding steps ...
 long remainingNanos = totalNanos - (System.nanoTime() - start);
 if (remainingNanos <= 0) {
-    // Đã hết deadline: cancel và đóng kết nối.
+    // Deadline exceeded: cancel and close connection.
 }
 long millis = Math.max(1L,
         java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remainingNanos));
@@ -171,18 +171,18 @@ int waitMs = (int) Math.min(millis, 1200L);
 ssl.setSoTimeout(waitMs);
 ```
 
-Đây là mảnh code **minh họa**, không phải một deadline manager hoàn chỉnh. Trước khi thực hiện read mới phải cập nhật remaining; không truyền `0` vào `setSoTimeout` để biểu thị “hết thời gian”, vì **0 có nghĩa vô hiệu timeout**. Nếu cần hard total deadline cả khi write bị block, tầng điều phối phải đóng socket/cancel task theo policy.
+This is an **illustrative** snippet, not a complete deadline manager. Update remaining time before each new read; never pass `0` to `setSoTimeout` to represent "out of time", because **0 disables the timeout**. If a hard total deadline including blocked writes is needed, the orchestration layer must close the socket/cancel the task per policy.
 
-## 5. TCP connect timeout: cần thực hiện trước TLS
+## 5. TCP Connect Timeout: Must Happen Before TLS
 
-Sai lầm phổ biến:
+Common mistake:
 
 ```java
 SSLSocket ssl = (SSLSocket) factory.createSocket(host, port);
 ssl.setSoTimeout(3000);
 ```
 
-Lời gọi `createSocket(host, port)` có thể **đã thực hiện TCP connect** trước khi code kịp đặt `setSoTimeout`. Để quản lý connect đúng:
+Calling `createSocket(host, port)` can **already perform the TCP connect** before your code ever reaches `setSoTimeout`. To control connect properly:
 
 ```java
 Socket tcp = new Socket();
@@ -193,30 +193,30 @@ ssl.setSoTimeout(2000);
 ssl.startHandshake();
 ```
 
-Đây chỉ là mảnh code, **chưa có cleanup nếu exception xảy ra giữa chừng**. Chương trình đầy đủ ở mục 9 thể hiện cách bọc TCP socket và cleanup. Trong production cần đóng **cả layered socket nếu một bước cấu hình sau createSocket thất bại**.
+This is just a snippet, **lacking cleanup if an exception occurs mid-way**. The complete program in Section 9 demonstrates wrapping the TCP socket and cleaning up. In production, close **the layered socket as well if any configuration step after `createSocket` fails**.
 
-Khi dùng hostname thay IP, DNS lookup có thể có thời gian riêng; connect timeout không phải DNS timeout toàn cục. Không suy đoán connect thành công nghĩa TLS handshake đã qua certificate verification.
+When using a hostname instead of an IP, DNS lookup can take its own time; connect timeout is not a global DNS timeout. Do not assume a successful TCP connect means the TLS handshake passed certificate verification.
 
-### 5.1. Vì sao có hai con số 2.000 ms?
+### 5.1. Why Are There Two 2,000 ms Numbers?
 
-`tcp.connect(..., 2000)` áp cho **TCP**. `ssl.setSoTimeout(2000)` áp cho **blocking read** (kể cả handshake reads ở JSSE). Chúng bắt đầu ở các giai đoạn khác nhau, không cùng một ngân sách tổng.
+`tcp.connect(..., 2000)` applies to **TCP**. `ssl.setSoTimeout(2000)` applies to **blocking reads** (including handshake reads in JSSE). They start in different phases, not from a single combined budget.
 
-### 5.2. Đặt timeout trên đúng socket
+### 5.2. Set the Timeout on the Right Socket
 
-Sau khi có layered `SSLSocket`, cấu hình `ssl.setSoTimeout`. Đừng đặt timeout lên raw TCP socket rồi kỳ vọng mọi TLS provider tự kế thừa và áp dụng như nhau. Bảo đảm đúng object thực hiện blocking read có policy cần thiết.
+Once you have the layered `SSLSocket`, configure `ssl.setSoTimeout`. Do not set the timeout on the raw TCP socket and expect every TLS provider to inherit and enforce it identically. Ensure the actual object performing blocking reads has the required policy.
 
-## 6. TLS handshake và hostname verification
+## 6. TLS Handshake and Hostname Verification
 
-`SSLSocket.startHandshake()` đồng bộ trong initial handshake. TLS peer có thể:
+`SSLSocket.startHandshake()` is synchronous for the initial handshake. A TLS peer may:
 
-- Không trả lời TCP accepted connection.
-- Gửi handshake records chậm.
-- Trả certificate không được trust.
-- Trả certificate đúng CA nhưng **không match hostname**.
-- Không có TLS protocol/cipher suite chung.
-- Gửi TLS alert hoặc đóng bất thường.
+- Fail to respond on the accepted TCP connection.
+- Send handshake records slowly.
+- Return an untrusted certificate.
+- Return a valid-CA certificate that **does not match the hostname**.
+- Share no common TLS protocol/cipher suite.
+- Send a TLS alert or close abnormally.
 
-### 6.1. Đặt cấu hình trước handshake
+### 6.1. Apply Configuration Before the Handshake
 
 ```java
 ssl.setEnabledProtocols(new String[]{"TLSv1.3"});
@@ -227,63 +227,63 @@ ssl.setSoTimeout(1500);
 ssl.startHandshake();
 ```
 
-Đây là mảnh code. `setSoTimeout(1500)` giúp giới hạn các **blocking reads trong handshake** trên provider được thử, nhưng không tạo deadline tổng độc lập cho mọi I/O trong handshake. Với yêu cầu hard handshake deadline, cần timeout/cancellation layer bên ngoài cùng resource cleanup.
+This is a code snippet. `setSoTimeout(1500)` helps bound **blocking reads during the handshake** on the tested provider, yet does not establish an independent total deadline for all handshake I/O. For a hard handshake deadline, an outer timeout/cancellation layer with resource cleanup is required.
 
-### 6.2. Trust chain khác endpoint identity
+### 6.2. Trust Chain Differs from Endpoint Identity
 
-`TrustManagerFactory` kiểm tra chứng chỉ theo trust material. Trong một raw `SSLSocket`, **đừng giả định** hostname verification được bật như các HTTP client HTTPS mức cao. `setEndpointIdentificationAlgorithm("HTTPS")` làm provider đối chiếu host/IP với certificate theo quy tắc endpoint identification trong TLS handshake.
+`TrustManagerFactory` validates certificates against trust material. On a raw `SSLSocket`, **do not assume** hostname verification is enabled automatically as in high-level HTTPS clients. `setEndpointIdentificationAlgorithm("HTTPS")` makes the provider match the host/IP against the certificate per HTTPS endpoint identification rules during the TLS handshake.
 
-Đối với IP literal, certificate test có **SAN=IP:127.0.0.1**; với DNS name `localhost` có SAN DNS tương ứng. Không tắt identity check hoặc sử dụng trust-all `X509TrustManager` để sửa lỗi khi certificate mismatch.
+For an IP literal, the test certificate has **SAN=IP:127.0.0.1**; for DNS name `localhost`, it has the matching DNS SAN. Do not disable identity checks or use a trust-all `X509TrustManager` to work around certificate mismatch errors.
 
-### 6.3. Handshake lỗi thì phải bỏ connection
+### 6.3. Discard the Connection When the Handshake Fails
 
-Javadoc `SSLSocket` nêu initial handshake lỗi khiến connection bị đóng, không thể tiếp tục giao tiếp. Khi nhận `SSLHandshakeException`, `SSLException` hoặc timeout trong handshake:
+The `SSLSocket` Javadoc states that an initial handshake failure closes the connection, making further communication impossible. Upon `SSLHandshakeException`, `SSLException`, or a handshake timeout:
 
-1. Dừng trao đổi application data.
-2. Close socket/underlying transport.
-3. Phân loại lỗi trust, protocol, network và timeout.
-4. Chỉ retry khi nguyên nhân có thể transient và retry policy cho phép.
-5. Không downgrade TLS, tắt hostname verification hoặc trust tất cả certificates.
+1. Stop exchanging application data.
+2. Close the socket/underlying transport.
+3. Classify the error across trust, protocol, network, and timeout.
+4. Retry only when the cause may be transient and retry policy allows.
+5. Never downgrade TLS, disable hostname verification, or trust all certificates.
 
-## 7. Server accept timeout và connection lifetime
+## 7. Server Accept Timeout and Connection Lifetime
 
-`SSLServerSocket` có `setSoTimeout` kế thừa từ `ServerSocket`. Nó giới hạn `accept()`, **không giới hạn reads của socket được accept**.
+`SSLServerSocket` inherits `setSoTimeout` from `ServerSocket`. It bounds `accept()`, **not reads on accepted sockets**.
 
 ```java
 try (SSLServerSocket listener = createListener()) {
-    listener.setSoTimeout(3000); // Chỉ giới hạn accept().
+    listener.setSoTimeout(3000); // Bounds accept() only.
     try (SSLSocket peer = (SSLSocket) listener.accept()) {
-        peer.setSoTimeout(2000); // Giới hạn handshake/read của peer.
+        peer.setSoTimeout(2000); // Bounds peer handshake/reads.
         peer.startHandshake();
-        // Đọc application request với framing, quotas và deadline.
+        // Read application request with framing, quotas, and deadline.
     }
 }
 ```
 
-Đây là mảnh code yêu cầu helper `createListener` và exception handling. Nếu `accept()` timeout, listener thường **vẫn valid** và có thể tiếp tục nhận request. Nếu peer đã được accept nhưng không gửi TLS handshake, chính accepted socket/worker cần timeout.
+This snippet requires helper `createListener` and exception handling. If `accept()` times out, the listener normally **remains valid** and can keep accepting requests. If a peer is accepted but sends no TLS handshake, the accepted socket/worker itself needs a timeout.
 
-### 7.1. Đừng chỉ đặt timeout cho listener
+### 7.1. Do Not Set Timeouts Only on the Listener
 
-Một listener có thể nhận nhiều connections. Các accepted sockets có lifecycle riêng, và mỗi connection phải có:
+A listener can accept many connections. Accepted sockets have their own lifecycles, and each connection needs:
 
-- Handshake timeout và total handshake budget.
-- Application read timeout, max size và idle timeout.
-- Connection concurrent quota và bounded executor.
+- Handshake timeout and total handshake budget.
+- Application read timeout, max size, and idle timeout.
+- Concurrent connection quota and bounded executor.
 - Failure cleanup.
-- TLS client authentication/authorization khi giao thức yêu cầu.
-- Max lifetime, drain/shutdown policy.
+- TLS client authentication/authorization when required by protocol.
+- Max lifetime and drain/shutdown policy.
 
-`backlog` không phải thread pool size hoặc max active TLS connections. Một peer cố tình kết nối nhưng không handshake có thể gây resource exhaustion nếu server không giới hạn worker/connection lifetime.
+`backlog` is neither a thread pool size nor a max active TLS connections limit. A peer deliberately connecting without handshaking can cause resource exhaustion if the server does not bound workers/connection lifetimes.
 
-## 8. Chứng chỉ và truststore dành riêng cho ví dụ
+## 8. Certificates and Truststore Dedicated to the Example
 
-Chương trình ở mục 9 không dùng Internet hoặc certificate của website thật. Hãy tạo test key/trust material trong thư mục **tạm, không phải production/repo**:
+The program in Section 9 uses neither the Internet nor any real website's certificate. Create test key/trust material in a **temporary directory, not production/repo**:
 
-- `server.p12`: PKCS12 keystore chứa private key và certificate test.
-- `server.crt`: public certificate đã export.
-- `trust.p12`: PKCS12 truststore chứa đúng certificate server test.
-- `SAN=DNS:localhost,IP:127.0.0.1`: hostname/IP phù hợp để client kiểm tra endpoint.
-- Password `changeit` **chỉ dành cho lab disposable**. Không hardcode secrets/đưa password lên command line production.
+- `server.p12`: PKCS12 keystore holding the test private key and certificate.
+- `server.crt`: exported public certificate.
+- `trust.p12`: PKCS12 truststore containing that exact test server certificate.
+- `SAN=DNS:localhost,IP:127.0.0.1`: hostname/IP matching client endpoint verification.
+- Password `changeit` **for disposable lab use only**. Never hardcode secrets or pass passwords on production command lines.
 
 ### 8.1. Bash / Linux / macOS
 
@@ -305,29 +305,29 @@ keytool -importcert -noprompt -alias localtls \
   -storetype PKCS12 -storepass changeit
 ```
 
-Các lệnh `keytool` và chương trình Java đã được chạy thành công trên JDK 21. Certificate có hạn 2 ngày kể từ khi được tạo, nên hãy **tạo mới** trước khi chạy demo và xóa các file sau khi thử.
+These `keytool` commands and the Java program ran successfully on JDK 21. The certificate is valid for 2 days from creation, so **regenerate** it before running the demo and delete the files afterward.
 
 ### 8.2. Windows PowerShell
 
-PowerShell có thể chạy cùng các command `keytool` **mỗi lệnh trên một dòng**, không dùng dấu `\` nối dòng Bash. Ví dụ lệnh đầu:
+PowerShell can run the same `keytool` commands **each on a single line**, without Bash `\` line continuation. Example for the first command:
 
 ```powershell
 keytool -genkeypair -alias localtls -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -validity 2 -storetype PKCS12 -keystore server.p12 -storepass changeit -keypass changeit -dname "CN=localhost,OU=Local Test,O=Example,C=VN" -ext "SAN=DNS:localhost,IP:127.0.0.1" -noprompt
 ```
 
-Tiếp theo dùng `-exportcert` và `-importcert` như trên, viết mỗi lệnh trên một dòng. Không commit `server.p12` vì chứa private key. Trong production, dùng certificate/CA/truststore và key management theo chính sách, không sử dụng test password/certificates.
+Then run `-exportcert` and `-importcert` as above, each on one line. Never commit `server.p12` since it contains a private key. In production, use managed certificates/CAs/truststores and key management policies rather than test passwords/certificates.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
 **File:** `SSLSocketTimeoutDemo.java`
 
-Ba kết nối TLS nội bộ:
+Three internal TLS connections:
 
-1. Kết nối thứ nhất handshake thành công, server im lặng 650 ms; client đọc với SO_TIMEOUT 150 ms, bắt `SocketTimeoutException` rồi close.
-2. Kết nối thứ hai handshake thành công và đọc một dòng `"chao TLS"`, kiểm tra `SO_TIMEOUT=0`, giá trị âm bị từ chối và `SO_KEEPALIVE` độc lập.
-3. Kết nối thứ ba server accept TCP nhưng chờ 700 ms không trả TLS handshake; client gọi `startHandshake()` với SO_TIMEOUT 150 ms và nhận timeout.
+1. First connection completes handshake, server stays silent for 650 ms; client reads with `SO_TIMEOUT` 150 ms, catches `SocketTimeoutException`, and closes.
+2. Second connection completes handshake and reads a line `"chao TLS"`, checks `SO_TIMEOUT=0`, negative value rejection, and independent `SO_KEEPALIVE`.
+3. Third connection has the server accept TCP and wait 700 ms without sending a TLS handshake; client calls `startHandshake()` with `SO_TIMEOUT` 150 ms and receives a timeout.
 
-Source dùng SSLContext riêng server/client, truststore test **không bypass trust**, xác minh endpoint `HTTPS` và loopback `127.0.0.1`.
+Source uses separate server/client `SSLContext`s, a test truststore **without bypassing trust**, `HTTPS` endpoint verification, and loopback `127.0.0.1`.
 
 ```java
 import javax.net.ssl.SSLContext;
@@ -516,16 +516,16 @@ public final class SSLSocketTimeoutDemo {
 }
 ```
 
-### 9.1. Lệnh chạy
+### 9.1. Run Commands
 
 ```bash
 javac --release 17 -encoding UTF-8 SSLSocketTimeoutDemo.java
 java SSLSocketTimeoutDemo server.p12 trust.p12
 ```
 
-`java.base` đã chứa `javax.net.ssl`; không cần một thư viện TLS ngoài hoặc `--add-exports`. Java file mã hóa UTF-8, đặt cùng thư mục chứa `server.p12` và `trust.p12` (hoặc truyền đường dẫn thực).
+`java.base` already contains `javax.net.ssl`; no external TLS library or `--add-exports` is needed. Save the UTF-8 encoded Java file in the same directory as `server.p12` and `trust.p12` (or pass their real paths).
 
-### 9.2. Stdout đã kiểm chứng trên OpenJDK 21
+### 9.2. Stdout Verified on OpenJDK 21
 
 ```text
 endpointIdEnabled=PASS
@@ -543,286 +543,286 @@ serverFinished=PASS
 checks=12/12
 ```
 
-Có **12 assertion PASS** và một dòng tổng kết. `keytool` có thể in log riêng trước khi chạy; đây **chỉ là stdout của Java demo**, không chứa private key, random key bytes hay local port. Cert test được sinh mới nên giá trị key/certificate không được coi là output cố định.
+There are **12 PASS assertions** and a summary line. `keytool` may print its own logs beforehand; this is **only the Java demo stdout**, containing no private keys, random key bytes, or local ports. Test certificates are freshly generated, so key/certificate values should not be treated as fixed output.
 
-### 9.3. Ý nghĩa của từng phép kiểm tra
+### 9.3. Meaning of Each Check
 
-**`endpointIdEnabled`:** client đã đặt `SSLParameters` kiểm tra HTTPS endpoint trước handshake. Certificate có SAN cho IP literal; truststore chứa cert test.
+**`endpointIdEnabled`:** the client configured `SSLParameters` for HTTPS endpoint checking before the handshake. The certificate has a SAN for the IP literal; the truststore contains the test cert.
 
-**`handshakeProtocolTLS13`:** sau handshake, `SSLSession.getProtocol()` cho thấy TLSv1.3.
+**`handshakeProtocolTLS13`:** after the handshake, `SSLSession.getProtocol()` shows `TLSv1.3`.
 
-**`readTimeoutConfigured`:** getter của `Socket` cho biết 150 ms đã được đặt trước read.
+**`readTimeoutConfigured`:** the `Socket` getter confirms 150 ms was set before reading.
 
-**`readTimeoutObserved`:** server đã hoàn thành handshake nhưng không gửi application byte trong khoảng 650 ms. Client phát sinh `SocketTimeoutException` theo per-read wait 150 ms.
+**`readTimeoutObserved`:** the server completed the handshake but sent no application bytes for 650 ms. The client threw `SocketTimeoutException` per its 150 ms per-read wait.
 
-**`timeoutDoesNotAutoClose`:** sau application read timeout, `SSLSocket.isClosed()` vẫn false trong runtime thử nghiệm. Không sử dụng kết quả này để bảo đảm có thể tiếp tục parse message trên socket cũ.
+**`timeoutDoesNotAutoClose`:** after the application read timeout, `SSLSocket.isClosed()` remained `false` in the tested runtime. Do not use this result to assume you can continue parsing messages on the old socket.
 
-**`reconnectedAfterTimeout`:** client **đóng kết nối cũ** rồi tạo connection TLS mới. Đây là recovery đơn giản khi trạng thái message không chắc chắn.
+**`reconnectedAfterTimeout`:** the client **closed the old connection** and created a new TLS connection. This is a simple recovery when message state is uncertain.
 
-**`utf8Message`:** server mới trả một dòng theo UTF-8 và client nhận đúng `chao TLS`.
+**`utf8Message`:** the new server sent a UTF-8 line and the client received `chao TLS` accurately.
 
-**`zeroMeansInfinite`:** `setSoTimeout(0)` đã làm option về zero; chương trình không cố read vô hạn để minh họa.
+**`zeroMeansInfinite`:** `setSoTimeout(0)` reset the option to zero; the program does not attempt an infinite read to demonstrate it.
 
-**`negativeTimeoutRejected`:** `setSoTimeout(-1)` ném `IllegalArgumentException` như contract.
+**`negativeTimeoutRejected`:** `setSoTimeout(-1)` threw `IllegalArgumentException` per contract.
 
-**`keepAliveIsNotReadTimeout`:** bật TCP keepalive không biến timeout read hiện tại từ zero thành số khác. Đây không phải test phát hiện mạng bị đứt.
+**`keepAliveIsNotReadTimeout`:** enabling TCP keepalive does not change the current read timeout from zero to another number. This is not a broken-network detection test.
 
-**`handshakeReadTimeoutObserved`:** server nhận TCP nhưng không trả handshake record; client `startHandshake()` quá hạn blocking read.
+**`handshakeReadTimeoutObserved`:** the server accepted TCP but returned no handshake records; client `startHandshake()` timed out on blocking read.
 
-**`serverFinished`:** server xử lý đủ ba connections và Future hoàn thành trong 10 giây.
+**`serverFinished`:** the server handled all three connections and the `Future` finished within 10 seconds.
 
-### 9.4. Giới hạn và tính ổn định
+### 9.4. Limitations and Stability
 
-Test sử dụng `Thread.sleep` để tạo peer im lặng, vì vậy trên CI quá tải có thể có timing jitter; các kết quả trên đã được **kiểm chứng trên OpenJDK 21** chứ không cam kết mọi provider/OS sẽ có chính xác timing tương tự. Không sử dụng số mili giây trong demo như SLA production.
+The test uses `Thread.sleep` to simulate a silent peer, so heavily loaded CI environments may experience timing jitter; these results were **verified on OpenJDK 21** and do not guarantee every provider/OS exhibits identical timing. Never treat the demo's millisecond numbers as production SLAs.
 
-Hàm `connect` đóng raw TCP socket nếu chưa tạo layered SSL socket; **trong production** cần thêm cleanup nếu setup thất bại sau khi layered socket đã được tạo. Chương trình là **bài tập xác minh timeout**, không phải một network client framework xử lý đủ mọi failure path.
+The `connect` helper closes the raw TCP socket if the layered SSL socket has not been created yet; **in production**, also add cleanup if setup fails after creating the layered socket. The program is a **timeout verification exercise**, not a network client framework handling all failure paths.
 
-## 10. Quản lý kết nối và tài nguyên
+## 10. Connection and Resource Management
 
-### 10.1. Try-with-resources
+### 10.1. Try-with-Resources
 
-`SSLSocket` là `AutoCloseable`. Hãy giữ ownership rõ ràng:
+`SSLSocket` is `AutoCloseable`. Maintain clear ownership:
 
 ```java
 try (SSLSocket socket = obtainConfiguredTlsSocket()) {
     socket.startHandshake();
-    // Ghi request và đọc response theo framing/deadline.
+    // Write request and read response with framing/deadline.
 }
 ```
 
-Mảnh code cần helper `obtainConfiguredTlsSocket()` do ứng dụng cung cấp. Với layered socket tạo bằng `createSocket(raw, host, port, true)`, đóng SSL socket cũng đóng underlying raw TCP socket.
+This snippet requires an application-provided `obtainConfiguredTlsSocket()` helper. With a layered socket created via `createSocket(raw, host, port, true)`, closing the SSL socket also closes the underlying raw TCP socket.
 
-Khi thread bị interrupted, Future bị cancel hoặc timeout xảy ra, caller/owner phải đảm bảo `close()` được gọi. Đừng chỉ hủy một Future nhưng để socket đang block và resource manager không có khả năng đóng nó.
+When a thread is interrupted, a `Future` is cancelled, or a timeout occurs, the caller/owner must ensure `close()` is invoked. Never cancel a `Future` while leaving a blocking socket open with no resource manager able to close it.
 
-### 10.2. SO_KEEPALIVE không là timeout đọc
+### 10.2. `SO_KEEPALIVE` Is Not a Read Timeout
 
-`socket.setKeepAlive(true)` bật TCP probes theo chính sách OS. Nó:
+`socket.setKeepAlive(true)` enables OS-policy TCP probes. It:
 
-- Không đảm bảo peer TLS application vẫn xử lý request.
-- Không đặt thời gian đọc tối đa cho `InputStream.read`.
-- Không làm `OutputStream.write` tự có deadline.
-- Không thay timeout/heartbeat của ứng dụng.
+- Does not ensure the TLS application peer is still processing requests.
+- Does not set a maximum read wait for `InputStream.read`.
+- Does not give `OutputStream.write` a deadline.
+- Does not replace application timeouts/heartbeats.
 
-`getSoTimeout()` độc lập với `getKeepAlive()`. Nếu cần response trong ba giây, phải có per-read/total deadline riêng.
+`getSoTimeout()` is independent of `getKeepAlive()`. If a response is needed within three seconds, separate per-read/total deadlines are required.
 
-### 10.3. SO_TIMEOUT không khống chế write
+### 10.3. `SO_TIMEOUT` Does Not Bound Writes
 
-Không có `SSLSocket.setSoWriteTimeout` trong public API Java 17+. `OutputStream.write` có thể block vì TCP buffers/peer không đọc. Với hard deadline bao gồm write:
+There is no `SSLSocket.setSoWriteTimeout` in the public Java 17+ API. `OutputStream.write` can block due to TCP buffers or an unread peer. For a hard deadline covering writes:
 
-- Áp giới hạn bytes gửi và backpressure.
-- Có worker cancellation kết hợp close socket từ tầng quản lý.
-- Có deadline chung đo bằng `System.nanoTime()`.
-- Đánh giá `SSLEngine`/nonblocking transport hoặc HTTP client/server có API timeout rõ ràng nếu nhu cầu phức tạp.
-- Không coi `setSoLinger` là write deadline; close behavior có thể phức tạp và gây block.
+- Enforce outbound byte limits and backpressure.
+- Pair worker cancellation with socket closing from the management layer.
+- Track an overall deadline using `System.nanoTime()`.
+- Evaluate `SSLEngine`/nonblocking transport or an HTTP client/server with explicit timeout APIs for complex requirements.
+- Do not treat `setSoLinger` as a write deadline; close behavior can be complex and block.
 
-### 10.4. TLS close_notify và TLS 1.3 half-close
+### 10.4. TLS `close_notify` and TLS 1.3 Half-Close
 
-JSSE Reference Guide nêu TLS 1.2 và trước đó thường có duplex-close, còn TLS 1.3 có **half-close semantics**: inbound/outbound `close_notify` độc lập. Khi thiết kế streaming/protocol parsing, phải xét full completion và close messages, không giả định một bên đóng outbound đồng nghĩa đã đọc xong mọi data bên kia.
+The JSSE Reference Guide notes that TLS 1.2 and earlier generally used duplex-close, whereas TLS 1.3 has **half-close semantics**: inbound and outbound `close_notify` are independent. When designing streaming/protocol parsing, account for full completion and close messages, and do not assume one side closing outbound means it has finished reading all data from the other side.
 
-`SSLSocket.close()` là cách dọn resources thông thường trong blocking code. `SSLEngine.closeOutbound()/closeInbound()` là API khác dành cho nonblocking TLS engine; không trộn lẫn hai vòng đời.
+`SSLSocket.close()` is the normal resource cleanup mechanism in blocking code. `SSLEngine.closeOutbound()/closeInbound()` is a different API for nonblocking TLS engines; do not mix the two lifecycles.
 
-### 10.5. EOF không đồng nghĩa đã nhận đủ message
+### 10.5. EOF Does Not Mean the Full Message Arrived
 
-Nếu application protocol yêu cầu 1.000 bytes mà client chỉ nhận 600 bytes rồi gặp EOF, **không được chấp nhận 600 bytes như response hoàn chỉnh**. TLS record integrity không thay thế application message framing. Luôn kiểm tra length-prefix, terminator, checksum/serialization và resource limits; phân biệt EOF với timeout.
+If the application protocol expects 1,000 bytes and the client receives only 600 bytes before hitting EOF, **do not accept those 600 bytes as a complete response**. TLS record integrity does not replace application message framing. Always verify length prefixes, terminators, checksums/serialization, and resource limits; distinguish EOF from timeout.
 
-## 11. Connection reuse, pooling và TLS session resumption
+## 11. Connection Reuse, Pooling, and TLS Session Resumption
 
-`SSLSocket` tự nó không cung cấp một HTTP connection pool đầy đủ. Nếu bạn xây pool:
+`SSLSocket` itself does not provide a full HTTP connection pool. If you build a pool:
 
-- Chỉ đưa socket vào pool **sau khi handshake, trust và endpoint identification thành công**.
-- Một request phải kết thúc đủ framing trước khi trả socket về pool.
-- Sau TLS handshake failure, SSLException nghiêm trọng, truncated response hoặc timeout làm state không rõ: **discard**, không cho borrower tiếp theo sử dụng.
-- Theo dõi idle lifetime, max age, max concurrent connections, acquire deadline và shutdown.
-- Cách ly credentials/client certificates và authorization contexts nếu nhiều principals dùng chung service.
-- Có retry idempotency, backoff và tổng thời gian giới hạn.
-- Không nhầm TLS `SSLSession`/session ticket với user application session.
+- Place a socket into the pool **only after handshake, trust, and endpoint identification succeed**.
+- A request must finish complete framing before returning the socket to the pool.
+- After a TLS handshake failure, serious `SSLException`, truncated response, or timeout leaving state unclear: **discard** the socket rather than handing it to the next borrower.
+- Track idle lifetime, max age, max concurrent connections, acquire deadline, and shutdown.
+- Isolate credentials/client certificates and authorization contexts if multiple principals share a service.
+- Define retry idempotency, backoff, and total time budgets.
+- Do not confuse a TLS `SSLSession`/session ticket with a user application session.
 
-**Chọn công nghệ:** nếu mục tiêu chỉ là gọi HTTPS APIs thông thường, có thể dùng `java.net.http.HttpClient` với request timeout và SSLContext/trust options của nó thay vì tự code HTTP protocol trên `SSLSocket`. Đừng cố gán `SSLSocket.setSoTimeout` cho network connections nằm bên trong `HttpClient`, bởi đó là implementation detail và HTTP client có timeout API riêng.
+**Technology choice:** if the goal is simply calling standard HTTPS APIs, use `java.net.http.HttpClient` with its request timeouts and `SSLContext`/trust options rather than hand-rolling HTTP over `SSLSocket`. Do not try to set `SSLSocket.setSoTimeout` on internal connections inside `HttpClient`, as those are implementation details and the HTTP client provides its own timeout APIs.
 
-## 12. Phân loại exception để xử lý đúng
+## 12. Exception Classification for Proper Handling
 
-| Tín hiệu | Phase thường gặp | Hướng phân tích |
+| Signal | Typical Phase | Analysis Direction |
 | --- | --- | --- |
-| `ConnectException` / connection refused | TCP connect. | Địa chỉ/port không lắng nghe, firewall hoặc service down. |
-| `SocketTimeoutException` tại `tcp.connect` | TCP connect. | Network/route không connect kịp. |
-| `SocketTimeoutException` tại `startHandshake` | TLS handshake read. | Peer không phản hồi TLS records kịp. |
+| `ConnectException` / connection refused | TCP connect. | Address/port not listening, firewall, or service down. |
+| `SocketTimeoutException` at `tcp.connect` | TCP connect. | Network/route failed to connect in time. |
+| `SocketTimeoutException` at `startHandshake` | TLS handshake read. | Peer failed to return TLS records in time. |
 | `SSLHandshakeException` | TLS negotiation/trust. | Certificate chain, SAN, algorithms, versions, peer alert. |
-| `SSLException` | TLS protocol processing. | Record/certificate/protocol errors; bỏ socket không chắc chắn. |
-| `SocketTimeoutException` tại `read` | Application data read. | Peer gửi chậm/không gửi hoặc response quá dài. |
-| `read() == -1` | Stream EOF. | Kiểm tra message đủ chưa; có thể truncated. |
-| `SocketException` connection reset | Transport. | Peer/network đóng bất thường. |
-| `IOException` lúc close | Resource cleanup. | Giữ original exception, log metadata không có secrets. |
+| `SSLException` | TLS protocol processing. | Record/certificate/protocol errors; discard uncertain socket. |
+| `SocketTimeoutException` at `read` | Application data read. | Peer sending slowly/silent or response too long. |
+| `read() == -1` | Stream EOF. | Check message completeness; may be truncated. |
+| `SocketException` connection reset | Transport. | Peer/network closed abnormally. |
+| `IOException` during close | Resource cleanup. | Preserve original exception; log metadata without secrets. |
 
-**Ghi log phase**, không chỉ tên exception. Cùng loại `SocketTimeoutException` nhưng connect và read có ý nghĩa khác nhau. Không retry vô hạn khi certificate/hostname validation fail.
+**Log the phase**, not just the exception class name. The same `SocketTimeoutException` means different things during connect vs. read. Never retry indefinitely when certificate/hostname validation fails.
 
-### 12.1. Retry khi request đã có side effects
+### 12.1. Retrying Requests That Already Have Side Effects
 
-Ví dụ một lệnh thanh toán được server thực hiện xong, nhưng response tới client chậm. Client bị **read timeout**, rồi retry POST lần hai không có idempotency key có thể gây thực hiện hai lần.
+Suppose a payment command succeeded on the server, but the response reached the client slowly. The client experiences a **read timeout**, and retrying the POST without an idempotency key can execute it twice.
 
-Do đó:
+Therefore:
 
-- Đánh giá semantics idempotent/at-most-once/at-least-once của protocol.
-- Dùng idempotency key nếu server hỗ trợ.
-- Retry trên connection mới nếu trạng thái cũ không chắc chắn.
-- Giới hạn số attempts và tổng deadline, có backoff/jitter.
-- Không retry certificate errors như một transient timeout.
-- Tránh để pool reuse broken sockets.
+- Evaluate idempotent/at-most-once/at-least-once semantics of the protocol.
+- Use an idempotency key if the server supports it.
+- Retry on a new connection if the old state is uncertain.
+- Limit attempts and total deadline, with backoff/jitter.
+- Do not retry certificate errors as if they were transient timeouts.
+- Prevent pools from reusing broken sockets.
 
-## 13. Logging và quan sát
+## 13. Logging and Observability
 
-Nên log metadata an toàn, không log private keys, passwords, plaintext secrets hay TLS session tokens:
+Log safe metadata, without logging private keys, passwords, plaintext secrets, or TLS session tokens:
 
-| Field | Dùng để làm gì |
+| Field | Purpose |
 | --- | --- |
-| `connectionId` | Correlation không chứa secret. |
-| `destinationHost/port` | Server dự kiến, không log URL có credentials. |
-| `tcpConnectMs` | Thời gian connect TCP. |
-| `tlsHandshakeMs` | Thời gian handshake TLS riêng. |
-| `soTimeoutMs` | Giá trị per-read wait tại thời điểm lỗi. |
-| `overallBudgetMs` | Deadline tổng và thời gian đã dùng. |
-| `negotiatedProtocol` | TLSv1.3/TLSv1.2 sau handshake thành công. |
-| `phase` | CONNECT, HANDSHAKE, WRITE, READ, CLOSE. |
-| `outcome` | SUCCESS, CONNECT_TIMEOUT, READ_TIMEOUT, TLS_FAIL, TRUNCATED, EOF. |
-| `retryAttempt` | Theo dõi retry storm và idempotency. |
+| `connectionId` | Secret-free correlation. |
+| `destinationHost/port` | Target server; never log URLs containing credentials. |
+| `tcpConnectMs` | TCP connect duration. |
+| `tlsHandshakeMs` | Separate TLS handshake duration. |
+| `soTimeoutMs` | Per-read wait value at time of error. |
+| `overallBudgetMs` | Total deadline and elapsed time. |
+| `negotiatedProtocol` | `TLSv1.3`/`TLSv1.2` after successful handshake. |
+| `phase` | `CONNECT`, `HANDSHAKE`, `WRITE`, `READ`, `CLOSE`. |
+| `outcome` | `SUCCESS`, `CONNECT_TIMEOUT`, `READ_TIMEOUT`, `TLS_FAIL`, `TRUNCATED`, `EOF`. |
+| `retryAttempt` | Track retry storms and idempotency. |
 
-Khi debug JSSE trên máy local, có thể dùng:
+When debugging JSSE locally, you can use:
 
 ```bash
 java -Djavax.net.debug=ssl,handshake SSLSocketTimeoutDemo server.p12 trust.p12
 ```
 
-Chế độ này có thể ghi log TLS rất dài ra stderr; không dùng làm stdout cố định hoặc bật rộng ở production không có bảo vệ dữ liệu. Với Java 17+, luôn kiểm tra security updates và cipher defaults theo provider/JDK đang triển khai.
+This mode writes very verbose TLS logs to stderr; never use it as permanent stdout or enable it broadly in production without data protection. On Java 17+, always track security updates and cipher defaults for your deployed provider/JDK.
 
-## 14. Các lỗi phổ biến
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| `setSoTimeout` được hiểu là TCP connect timeout. | Connect có thể diễn ra trước setting. | `Socket.connect(endpoint, timeout)`. |
-| Dùng `SO_TIMEOUT=0` để “tránh timeout error”. | Read có thể chờ vô hạn. | Positive limit + total deadline. |
-| Nghĩ `SO_TIMEOUT=-1` là infinite. | Ném IllegalArgumentException. | 0 nghĩa disabled. |
-| Nghĩ mỗi lần read timeout làm socket tự đóng. | Socket Javadoc nói có thể vẫn valid. | Quyết định close/reuse theo protocol state. |
-| Reuse sau handshake failure. | TLS connection không usable. | Close và connect mới. |
-| Gọi `getSession()` trước SSLParameters. | Có thể implicit handshake. | Set trust/hostname/protocol/timeout trước. |
-| Dùng trust-all TrustManager. | Mất xác thực TLS, có thể MITM. | Truststore/CA đúng. |
-| Chỉ trust certificate mà không verify hostname. | Có thể kết nối nhầm peer identity. | Endpoint identification HTTPS/SAN. |
-| Chỉ đặt timeout của SSLServerSocket. | Đã accept rồi vẫn có thể read treo. | Set timeout cho từng accepted SSLSocket. |
-| Nghĩ `SO_KEEPALIVE` là 1s app deadline. | TCP probes phụ thuộc OS. | Application timeout riêng. |
-| Nghĩ 1 lần `read()` nhận cả message. | TLS là byte stream. | Framing và length/max bytes. |
-| Không giới hạn total response time. | Peer gửi trickle bytes để kéo dài. | Monotonic deadline/cancellation. |
-| Nghĩ SO_TIMEOUT giới hạn write. | Không có public write-timeout counterpart. | Bounded work, cancellation/close. |
-| Nhận EOF là response hợp lệ. | Có thể bị cắt dữ liệu. | Check framing/content completeness. |
-| Retry POST ngay sau read timeout. | Server có thể đã hoàn thành operation. | Idempotency key/policy. |
-| Không đóng socket trong exception path. | Rò resources/connections/threads. | Try-with-resources, cleanup. |
-| Nhầm TLS session và user session. | Sai authentication/authorization. | Domain session riêng. |
-| Log toàn bộ `javax.net.debug` production. | Dữ liệu và chi phí log lớn. | Debug có giới hạn, redact. |
+| Treating `setSoTimeout` as TCP connect timeout. | Connect may already occur before setting it. | `Socket.connect(endpoint, timeout)`. |
+| Using `SO_TIMEOUT=0` to "avoid timeout errors". | Reads can hang forever. | Positive limit + total deadline. |
+| Thinking `SO_TIMEOUT=-1` means infinite. | Throws `IllegalArgumentException`. | `0` means disabled. |
+| Thinking every read timeout auto-closes the socket. | Socket Javadoc says it may stay valid. | Decide close/reuse by protocol state. |
+| Reusing after handshake failure. | TLS connection is unusable. | Close and open a new connection. |
+| Calling `getSession()` before `SSLParameters`. | Can trigger implicit handshake. | Set trust/hostname/protocol/timeout first. |
+| Using a trust-all `TrustManager`. | Loses TLS authentication, invites MITM. | Proper truststore/CA. |
+| Trusting certificate without verifying hostname. | May connect to wrong peer identity. | `HTTPS` endpoint identification/SAN. |
+| Setting timeout only on `SSLServerSocket`. | Accepted sockets can still hang on reads. | Set timeout on each accepted `SSLSocket`. |
+| Thinking `SO_KEEPALIVE` is a 1s app deadline. | TCP probes depend on OS. | Dedicated application timeout. |
+| Thinking one `read()` receives the whole message. | TLS is a byte stream. | Framing and length/max bytes. |
+| Not bounding total response time. | Peer can trickle bytes to stall indefinitely. | Monotonic deadline/cancellation. |
+| Thinking `SO_TIMEOUT` bounds writes. | No public write-timeout counterpart exists. | Bounded work, cancellation/close. |
+| Accepting EOF as a complete response. | Data may be truncated. | Check framing/content completeness. |
+| Retrying POST immediately after read timeout. | Server may already have completed the operation. | Idempotency key/policy. |
+| Not closing sockets on exception paths. | Leaks resources/connections/threads. | Try-with-resources, cleanup. |
+| Confusing TLS session with user session. | Wrong authentication/authorization. | Separate domain session. |
+| Logging full `javax.net.debug` in production. | Data exposure and high log volume. | Scoped debugging, redaction. |
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- [ ] Đã phân biệt TCP connect, TLS handshake, read, write, accept và total request deadline?
-- [ ] Có `Socket.connect(..., positiveTimeoutMs)` thay vì chỉ setSoTimeout sau connect?
-- [ ] Có `setSoTimeout(positive)` **trước handshake/read**?
-- [ ] Đã cấu hình `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")`?
-- [ ] Có trusted CA/certificate, không trust-all?
-- [ ] Certificate SAN khớp hostname/IP thật?
-- [ ] Có policies cho TLS 1.3/1.2 và cipher suites hiện hành?
-- [ ] Có total deadline, framing, max body size, max lifetime?
-- [ ] Có xử lý timeout khác EOF và TLS handshake failure?
-- [ ] Có close connection sau lỗi protocol không chắc chắn?
-- [ ] Có ownership/cleanup cho raw socket và layered SSLSocket?
-- [ ] Server accepted sockets có timeouts và connection limits riêng?
-- [ ] Executor/queue/connection pool có bounded capacities?
-- [ ] Có phân biệt SO_KEEPALIVE với application heartbeat?
-- [ ] Có kiểm tra complete message và close_notify/truncation?
-- [ ] Có retry/idempotency policy cho side-effect operations?
-- [ ] Có exception-phase logging, metrics, backoff và alerts?
-- [ ] Không dùng SSLv3/TLS1.0/1.1 hoặc tắt certificate validation để chữa lỗi?
-- [ ] Không commit test keystore hoặc production private key vào repo?
-- [ ] Có tests silent handshake, slow data, wrong certificate, wrong hostname và reconnect?
-- [ ] Có chạy integration tests trên JDK/provider/OS đúng môi trường production?
+- [ ] Distinguished TCP connect, TLS handshake, read, write, accept, and total request deadline?
+- [ ] Used `Socket.connect(..., positiveTimeoutMs)` instead of only `setSoTimeout` after connecting?
+- [ ] Set `setSoTimeout(positive)` **before handshake/read**?
+- [ ] Configured `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")`?
+- [ ] Using trusted CA/certificates, no trust-all?
+- [ ] Certificate SAN matches real hostname/IP?
+- [ ] Policies in place for TLS 1.3/1.2 and current cipher suites?
+- [ ] Total deadline, framing, max body size, and max lifetime enforced?
+- [ ] Timeouts handled separately from EOF and TLS handshake failures?
+- [ ] Connections closed after uncertain protocol errors?
+- [ ] Ownership/cleanup established for raw sockets and layered `SSLSocket`s?
+- [ ] Server accepted sockets have separate timeouts and connection limits?
+- [ ] Executor/queue/connection pool have bounded capacities?
+- [ ] `SO_KEEPALIVE` distinguished from application heartbeats?
+- [ ] Message completeness and `close_notify`/truncation checked?
+- [ ] Retry/idempotency policy applied to side-effecting operations?
+- [ ] Exception-phase logging, metrics, backoff, and alerts configured?
+- [ ] Not using SSLv3/TLS 1.0/1.1 or disabling certificate validation to fix errors?
+- [ ] Test keystores or production private keys never committed to repo?
+- [ ] Tests exist for silent handshake, slow data, wrong certificate, wrong hostname, and reconnect?
+- [ ] Integration tests run on the exact JDK/provider/OS of the production environment?
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**A.** Thay `setSoTimeout(150)` bằng 350 ms ở first connection; giải thích vì sao vẫn có thể timeout khi server đợi 650 ms.
+**A.** Change `setSoTimeout(150)` to 350 ms on the first connection; explain why it can still time out when the server waits 650 ms.
 
-**B.** Chứng minh `Socket.connect(endpoint, 2000)` không phải total TLS request deadline bằng cách cho server hoàn thành TCP nhưng trì hoãn handshake.
+**B.** Prove `Socket.connect(endpoint, 2000)` is not a total TLS request deadline by having the server complete TCP but delay the handshake.
 
-**C.** Thay `SO_TIMEOUT=0` trong sandbox và thiết kế cancellation để test không treo vô hạn.
+**C.** Change `SO_TIMEOUT=0` in a sandbox and design cancellation so the test does not hang forever.
 
-**D.** Cho server gửi một byte mỗi 500 ms trong 20 giây, client đặt SO_TIMEOUT 600 ms. Giải thích tại sao cần total deadline dù mỗi read thành công.
+**D.** Have the server send one byte every 500 ms for 20 seconds while the client sets `SO_TIMEOUT` 600 ms. Explain why a total deadline is needed even though each read succeeds.
 
-**E.** Tạo truststore test không chứa certificate server. Đoán `SSLHandshakeException`, không sửa bằng trust-all.
+**E.** Create a test truststore without the server certificate. Predict `SSLHandshakeException`, and do not fix it with trust-all.
 
-**F.** Dùng SAN không khớp IP/hostname của client. Quan sát endpoint identification fail, giải thích khác trust chain.
+**F.** Use a SAN that does not match the client's IP/hostname. Observe endpoint identification failing, and explain how it differs from trust chain verification.
 
-**G.** Đặt listener `setSoTimeout(300)` nhưng accepted socket không timeout. Phân tích server bị treo ở đâu.
+**G.** Set `setSoTimeout(300)` on the listener while leaving accepted sockets without a timeout. Analyze where the server hangs.
 
-**H.** Cho server gửi 4/10 bytes rồi đóng; client phải từ chối response bị cắt bằng length-prefix validation.
+**H.** Have the server send 4/10 bytes and close; the client must reject the truncated response via length-prefix validation.
 
-**I.** Bật `setKeepAlive(true)`; kiểm tra `getSoTimeout()` giữ nguyên và giải thích khác application liveness.
+**I.** Enable `setKeepAlive(true)`; verify `getSoTimeout()` stays unchanged and explain how it differs from application liveness.
 
-**J.** Mô phỏng slow writer: server không đọc request body; đề xuất tổng deadline, cancellation và đóng socket.
+**J.** Simulate a slow writer: server stops reading the request body; propose total deadline, cancellation, and socket closing.
 
-**K.** Thiết kế reusable TLS connection pool với các trạng thái NEW, HANDSHAKING, READY, IN_USE, BROKEN, CLOSED. Khi timeout ở read thì state chuyển thế nào?
+**K.** Design a reusable TLS connection pool with states `NEW`, `HANDSHAKING`, `READY`, `IN_USE`, `BROKEN`, `CLOSED`. On a read timeout, which state should it transition to?
 
-**L.** Đọc JSSE close_notify guidance về TLS 1.3 half-close; viết các test peer normal close và abrupt close.
+**L.** Read the JSSE `close_notify` guidance for TLS 1.3 half-close; write tests for normal peer close and abrupt close.
 
-**M.** Xây retry policy cho idempotent GET và non-idempotent POST, có max attempts/backoff/total time budget.
+**M.** Build a retry policy for idempotent GET and non-idempotent POST with max attempts/backoff/total time budget.
 
-**N.** Dùng monotonic `System.nanoTime()` để tính remainingMillis trước mỗi read, không truyền 0 vào `setSoTimeout` khi deadline hết.
+**N.** Use monotonic `System.nanoTime()` to compute `remainingMillis` before each read, never passing 0 to `setSoTimeout` when the deadline expires.
 
-**O.** Viết một bảng monitoring gồm handshake duration, connect failures, read timeout rate, truncated data và active connections.
+**O.** Write a monitoring table covering handshake duration, connect failures, read timeout rate, truncated data, and active connections.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. `SSLSocket` kế thừa timeout của class nào?** — `java.net.Socket`.
+**1. Which class does `SSLSocket` inherit its timeout from?** — `java.net.Socket`.
 
-**2. `setSoTimeout(1500)` kiểm soát gì?** — Blocking InputStream read wait, không phải tổng request.
+**2. What does `setSoTimeout(1500)` control?** — Blocking `InputStream` read wait, not the total request.
 
-**3. Giá trị 0 nghĩa gì?** — Vô hiệu read timeout.
+**3. What does value `0` mean?** — Disables the read timeout.
 
-**4. Giá trị âm được chấp nhận không?** — Không; IllegalArgumentException.
+**4. Are negative values accepted?** — No; `IllegalArgumentException`.
 
-**5. TCP connect được giới hạn bằng API nào?** — `Socket.connect(SocketAddress,int)`.
+**5. Which API bounds TCP connect?** — `Socket.connect(SocketAddress, int)`.
 
-**6. Server listener setSoTimeout kiểm soát gì?** — `accept()`, không tự kiểm soát read của accepted socket.
+**6. What does server listener `setSoTimeout` control?** — `accept()`, not automatically reads on accepted sockets.
 
-**7. Vì sao nên đặt SO_TIMEOUT trước `startHandshake()`?** — Handshake có thể blocking read.
+**7. Why set `SO_TIMEOUT` before `startHandshake()`?** — The handshake performs blocking reads.
 
-**8. SetSoTimeout có đảm bảo total handshake deadline không?** — Không, nó chỉ giới hạn các blocking reads.
+**8. Does `setSoTimeout` guarantee a total handshake deadline?** — No, it only bounds individual blocking reads.
 
-**9. Truststore đủ để kiểm chứng đúng hostname không?** — Không nên giả định; bật HTTPS endpoint identification.
+**9. Is a truststore sufficient to verify the right hostname?** — Do not assume so; enable HTTPS endpoint identification.
 
-**10. SSLSession có phải phiên đăng nhập?** — Không; đó là TLS negotiation/resumption state.
+**10. Is `SSLSession` a user login session?** — No; it is TLS negotiation/resumption state.
 
-**11. Khi application read timeout, socket có tự closed?** — Theo Socket contract vẫn có thể valid; demo JDK21 thấy chưa closed, nhưng nên close nếu protocol state không chắc chắn.
+**11. On an application read timeout, is the socket auto-closed?** — Per `Socket` contract it can remain valid; the JDK 21 demo observed it not closed, though closing is recommended if protocol state is uncertain.
 
-**12. Khi initial TLS handshake fail, có reuse được SSLSocket?** — Không.
+**12. On an initial TLS handshake failure, can the `SSLSocket` be reused?** — No.
 
-**13. SO_KEEPALIVE có thay read timeout không?** — Không.
+**13. Does `SO_KEEPALIVE` replace read timeout?** — No.
 
-**14. SO_TIMEOUT có khống chế write không?** — Không.
+**14. Does `SO_TIMEOUT` bound writes?** — No.
 
-**15. EOF có bảo đảm đầy đủ response không?** — Không; cần framing.
+**15. Does EOF guarantee a full response?** — No; framing is required.
 
-**16. Retry POST khi read timeout có an toàn tuyệt đối không?** — Không, server có thể đã thực thi; cần idempotency.
+**16. Is retrying a POST upon read timeout always safe?** — No, the server may have executed it; idempotency is required.
 
-**17. Ví dụ có dùng Internet, trust-all hoặc external library không?** — Không. Chỉ dùng TLS test trên loopback với cert/truststore riêng.
+**17. Does the example use the Internet, trust-all, or external libraries?** — No. It uses TLS testing over loopback with dedicated cert/truststore.
 
-**18. Ví dụ đã kiểm chứng mấy tests?** — 12/12, biên dịch cho Java 17 và chạy trên OpenJDK 21.
+**18. How many tests did the example verify?** — 12/12, compiled for Java 17 and run on OpenJDK 21.
 
-## 18. Nguồn tài liệu chính thức còn hiệu lực
+## 18. Official Still-Valid References
 
-- [Oracle Java SE 26 — SSLSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): TLS handshake, socket lifecycle, SSLSession, thiết lập protocol.
+- [Oracle Java SE 26 — SSLSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): TLS handshake, socket lifecycle, `SSLSession`, protocol settings.
 - [Oracle Java SE 26 — Socket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/Socket.html): `connect(endpoint, timeout)`, `setSoTimeout`, `getSoTimeout`, `SO_KEEPALIVE`.
-- [Oracle Java SE 26 — ServerSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/ServerSocket.html): `accept` timeout và socket listener semantics.
+- [Oracle Java SE 26 — ServerSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/ServerSocket.html): `accept` timeout and socket listener semantics.
 - [Oracle Java SE 26 — SSLServerSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLServerSocket.html): server TLS socket.
-- [Oracle Java SE 26 — SSLParameters](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): endpoint identification, SNI, protocols và cipher suites.
+- [Oracle Java SE 26 — SSLParameters](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): endpoint identification, SNI, protocols, and cipher suites.
 - [Oracle Java SE 26 — SSLContext](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLContext.html): key/trust managers, TLS 1.2/1.3, socket factories.
 - [Oracle Java SE 26 — SSLSocketFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocketFactory.html): layered TLS socket.
 - [Oracle Java SE 26 — KeyManagerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): server key material.
 - [Oracle Java SE 26 — TrustManagerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): trusted certificates.
-- [Oracle Java SE 17 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/17/security/java-secure-socket-extension-jsse-reference-guide.html): close_notify, TLS 1.3, bảo mật JSSE.
-- [Oracle Java SE 17 — SSLSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLSocket.html): API phù hợp `--release 17`.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS protocol, handshake và closure.
+- [Oracle Java SE 17 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/17/security/java-secure-socket-extension-jsse-reference-guide.html): `close_notify`, TLS 1.3, JSSE security.
+- [Oracle Java SE 17 — SSLSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLSocket.html): API compatible with `--release 17`.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS protocol, handshake, and closure.
 
-**Ghi nhớ:** `SSLSocket.setSoTimeout(ms)` là **read wait timeout**, không phải TCP connect timeout, write timeout hoặc total deadline. Hãy tách từng giai đoạn, bật trust và hostname verification trước handshake, có framing và ngân sách tổng, đóng connection lỗi/không rõ trạng thái, và chỉ retry theo idempotency policy. Đây là nền tảng quản lý TLS connection đúng trong ứng dụng Java hiện đại.
+**Key takeaway:** `SSLSocket.setSoTimeout(ms)` is a **read wait timeout**, not a TCP connect timeout, write timeout, or total deadline. Separate each phase, enable trust and hostname verification before the handshake, enforce framing and a total budget, close failed/uncertain connections, and retry only under an idempotency policy. This is the foundation of proper TLS connection management in modern Java applications.

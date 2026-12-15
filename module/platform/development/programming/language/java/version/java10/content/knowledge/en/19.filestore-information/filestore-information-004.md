@@ -1,14 +1,14 @@
-# Phân biệt dung lượng tổng, dung lượng trống và dung lượng sử dụng được của `FileStore` (Java hiện đại)
+# Distinguishing Total, Unallocated, and Usable Space of `FileStore` (Modern Java)
 
-## 1. Vấn đề: ba con số giống nhau về đơn vị nhưng khác về ý nghĩa
+## 1. Problem: Three Metrics with the Same Unit but Different Meanings
 
-Khi triển khai tính năng upload, xuất báo cáo, sao lưu, ghi log hoặc lưu tệp trong Java, chúng ta thường muốn biết “ổ đĩa còn bao nhiêu dung lượng?”. Câu hỏi này thực tế có **ít nhất ba ý nghĩa khác nhau**:
+When implementing uploads, report exports, backups, logging, or file saving in Java, we often want to know "how much space does the disk have left?". That question actually has **at least three different meanings**:
 
-1. **Tổng dung lượng kho lưu trữ**: kho lưu trữ đang có quy mô bao nhiêu?
-2. **Dung lượng chưa được phân bổ (trống)**: có bao nhiêu byte chưa được cấp phát trong kho?
-3. **Dung lượng sử dụng được đối với JVM**: JVM đang chạy được báo là có thể sử dụng bao nhiêu byte để ghi dữ liệu mới?
+1. **Total capacity of the storage store**: how large is the storage store overall?
+2. **Unallocated (free) space**: how many bytes are unallocated in the store?
+3. **Space usable by the JVM**: how many bytes is the running JVM reported as able to use for writing new data?
 
-Java NIO.2 cung cấp `java.nio.file.FileStore` và ba phương thức tương ứng:
+Java NIO.2 provides `java.nio.file.FileStore` and three corresponding methods:
 
 ```java
 long total       = store.getTotalSpace();
@@ -16,55 +16,55 @@ long unallocated = store.getUnallocatedSpace();
 long usable      = store.getUsableSpace();
 ```
 
-Đây là đoạn minh họa trong phương thức đã có biến `FileStore store` và xử lý `IOException`. **Cả ba trả số byte dưới dạng `long`**, nhưng không được dùng lẫn nhau.
+This is an illustrative snippet inside a method that already has a `FileStore store` variable and handles `IOException`. **All three return byte counts as `long`**, yet they must not be used interchangeably.
 
-Ví dụ giả định, **không phải số liệu thực từ máy người học**:
+Hypothetical example, **not actual figures from the learner's machine**:
 
-| Chỉ số | Dung lượng giả định | Ý nghĩa |
+| Metric | Hypothetical Space | Meaning |
 | --- | ---: | --- |
-| `getTotalSpace()` | 100 GiB | Quy mô file store |
-| `getUnallocatedSpace()` | 40 GiB | Byte chưa được phân bổ theo file store |
-| `getUsableSpace()` | 25 GiB | Byte hiện được báo có thể dùng bởi JVM |
-| `total - unallocated` | 60 GiB | **Ước tính** phần đã phân bổ |
-| `unallocated - usable` | 15 GiB | Phần chênh giữa chưa phân bổ và khả dụng cho JVM tại thời điểm đo |
+| `getTotalSpace()` | 100 GiB | Scale of the file store |
+| `getUnallocatedSpace()` | 40 GiB | Unallocated bytes according to the file store |
+| `getUsableSpace()` | 25 GiB | Bytes currently reported usable by the JVM |
+| `total - unallocated` | 60 GiB | **Estimate** of allocated portion |
+| `unallocated - usable` | 15 GiB | Difference between unallocated and JVM-usable at measurement time |
 
-Trong ví dụ, **40 GiB trống không đồng nghĩa JVM ghi được 40 GiB**. Một phần dung lượng có thể chịu các giới hạn truy cập, mức dành riêng cho hệ thống, quota hoặc các ràng buộc của file-system provider. Cũng không được gán chắc chắn toàn bộ **15 GiB chênh lệch** cho một nguyên nhân duy nhất khi chưa có thông tin hệ thống file.
+In the example, **40 GiB unallocated does not mean the JVM can write 40 GiB**. Part of the space may be subject to access restrictions, system reservations, quotas, or file-system provider constraints. Nor should the entire **15 GiB difference** be attributed to a single cause without file system details.
 
-**Ghi nhớ quan trọng:** `getUsableSpace()` trả về **gợi ý tại thời điểm kiểm tra**, **không bảo đảm** thao tác ghi kế tiếp sẽ thành công.
+**Important takeaway:** `getUsableSpace()` returns a **hint at the time of inspection**, **not a guarantee** that the next write operation will succeed.
 
-### Vị trí trong Java 10
+### Place in Java 10
 
-`FileStore` và ba phép đo dung lượng trên đã có từ **Java 7** (NIO.2), **không phải** API mới được giới thiệu riêng trong Java 10. Trong Java 10, `FileStore` được bổ sung `getBlockSize()`; ba phương thức `getTotalSpace`, `getUnallocatedSpace` và `getUsableSpace` vẫn còn hiệu lực trong Java hiện đại. Bài học dùng ngữ nghĩa hiện hành, không trình bày đây là tính năng mới chỉ xuất hiện ở Java 10.
+`FileStore` and these three space measurements have existed since **Java 7** (NIO.2); they are **not** new APIs introduced specifically in Java 10. In Java 10, `FileStore` gained `getBlockSize()`; the three methods `getTotalSpace`, `getUnallocatedSpace`, and `getUsableSpace` remain valid in modern Java. This lesson uses current semantics rather than presenting them as features introduced solely in Java 10.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa chính xác của ba chỉ số FileStore.
-- Lấy đúng file store từ một `Path` bằng `Files.getFileStore(path)`.
-- Tính **ước lượng** dung lượng đã phân bổ bằng `total - unallocated` và hiểu giới hạn của phép tính.
-- Phân biệt phần chưa cấp phát và phần khả dụng cho JVM, bao gồm trường hợp bị quota/quyền/không gian dự trữ hạn chế.
-- Biết vì sao `getUsableSpace()` không thể thay thế việc xử lý `IOException` khi ghi tệp.
-- Hiểu các số được đo **không nhất thiết cùng một thời điểm**, không tạo snapshot nguyên tử.
-- Đổi byte sang GiB/GB, tính phần trăm và tránh lỗi `int`, phép chia nguyên, tràn số.
-- Dùng `FileStore.isReadOnly()` đúng phạm vi mà không cho rằng `false` bảo đảm ghi được tệp.
-- Không nhầm dung lượng file store với `Files.size(file)`, RAM hoặc Java heap.
-- Viết chương trình Java 17+ gồm phần **mô phỏng có stdout xác định** và phần **đọc hệ thống thật tùy chọn**.
-- Thiết kế kiểm tra trước upload/sao lưu theo hướng dự báo, vẫn xử lý lỗi I/O thực tế.
-- Biết khi nào con số có thể khác do mount point, quota, mạng, cloud và file-system provider.
+- Explain the exact meaning of the three FileStore metrics.
+- Retrieve the right file store from a `Path` using `Files.getFileStore(path)`.
+- Compute an **estimate** of allocated space using `total - unallocated` and understand the calculation's limits.
+- Distinguish the unallocated portion from the JVM-usable portion, including cases restricted by quotas/permissions/reserved space.
+- Know why `getUsableSpace()` cannot replace handling `IOException` when writing files.
+- Understand that the metrics are **not necessarily measured at the exact same instant** and do not form an atomic snapshot.
+- Convert bytes to GiB/GB, compute percentages, and avoid `int` overflow, integer division, and arithmetic overflow bugs.
+- Use `FileStore.isReadOnly()` within its proper scope without assuming `false` guarantees writing a file will succeed.
+- Avoid confusing file store capacity with `Files.size(file)`, RAM, or Java heap.
+- Write a Java 17+ program containing a **deterministic simulation with fixed stdout** and an **optional real-system inspection**.
+- Design pre-upload/backup checks as advisory hints while still handling real I/O errors.
+- Recognize when numbers can differ due to mount points, quotas, networks, cloud storage, and file-system providers.
 
-## 3. `FileStore` đại diện cho cái gì?
+## 3. What Does `FileStore` Represent?
 
-`FileStore` là một biểu diễn trừu tượng của nơi lưu trữ file. Theo Java API, nó có thể là:
+`FileStore` is an abstract representation of where files are stored. Per the Java API, it can be:
 
-- Thiết bị lưu trữ hoặc phân vùng/volume.
-- Storage pool hoặc một file system cụ thể.
-- Kho lưu trữ mạng hoặc một cơ chế lưu trữ theo implementation.
-- File store được cung cấp bởi một `FileSystemProvider` tùy chỉnh.
+- A storage device or partition/volume.
+- A storage pool or a specific file system.
+- Network storage or an implementation-defined storage mechanism.
+- A file store provided by a custom `FileSystemProvider`.
 
-Một `FileStore` **không nhất thiết bằng một ổ đĩa vật lý**. Ví dụ một phân vùng, volume logic, mount point hoặc môi trường ảo hóa có thể biểu diễn khác với khái niệm “ổ cứng” mà người dùng nhìn thấy.
+A `FileStore` **does not necessarily equal a physical disk**. For example, a partition, logical volume, mount point, or virtualized environment may represent storage differently from the "hard drive" concept visible to end users.
 
-### Lấy FileStore từ đường dẫn
+### Obtaining FileStore from a Path
 
 ```java
 import java.nio.file.Files;
@@ -79,110 +79,110 @@ System.out.println(store.name());
 System.out.println(store.type());
 ```
 
-Đây là đoạn code đặt trong phương thức khai báo hoặc xử lý `IOException`. Vì `"."` thường là thư mục làm việc đang tồn tại, nó thích hợp cho ví dụ đọc file store mà không cần tạo file mới.
+This is a code snippet placed in a method declaring or handling `IOException`. Because `"."` is normally an existing working directory, it works well for examples reading a file store without creating a new file.
 
-- `store.name()`: tên file store, phụ thuộc hệ thống/provider.
-- `store.type()`: loại file store, cũng phụ thuộc implementation, ví dụ format hoặc loại lưu trữ.
-- `store.isReadOnly()`: chỉ ra file store được khai báo read-only.
-- `Files.getFileStore(directory)`: lấy file store nơi **đường dẫn đó** nằm.
+- `store.name()`: file store name, system/provider-dependent.
+- `store.type()`: file store type, also implementation-dependent, such as format or storage type.
+- `store.isReadOnly()`: indicates whether the file store is declared read-only.
+- `Files.getFileStore(directory)`: retrieves the file store where **that path** resides.
 
-**Không nên so sánh tên file store hoặc type với một literal cố định** trên mọi hệ điều hành, cũng không khẳng định tên file store luôn là `C:` hoặc `/dev/...`.
+**Do not compare file store name or type against a fixed literal** across all OSes, and do not assert the file store name is always `C:` or `/dev/...`.
 
-### Đường dẫn chưa tồn tại thì sao?
+### What About Non-Existent Paths?
 
-Đối với file upload **sẽ được tạo**, nên kiểm tra file store của **thư mục đích đã tồn tại**:
+For an upload file **about to be created**, inspect the file store of the **existing destination directory**:
 
 ```java
 Path targetDirectory = Path.of("data").toAbsolutePath();
-// Cần bảo đảm "data" đã tồn tại và có thể truy cập trước khi gọi:
+// Ensure "data" exists and is accessible before calling:
 FileStore store = Files.getFileStore(targetDirectory);
 ```
 
-Đây chỉ là đoạn minh họa; nếu `data` không tồn tại thì lời gọi có thể thất bại. Không tự tạo file dự kiến rồi mới lấy file store chỉ để kiểm tra dung lượng nếu không cần. Nếu có mount point trong cây thư mục, file store của `"."` có thể **khác** file store của thư mục upload thực.
+This is only an illustrative snippet; if `data` does not exist, the call may fail. Do not create a dummy target file beforehand just to query the file store unless necessary. If there is a mount point in the directory tree, the file store of `"."` may **differ** from the file store of the actual upload directory.
 
-## 4. `getTotalSpace()`: dung lượng tổng của file store
+## 4. `getTotalSpace()`: Total Capacity of the File Store
 
-Chữ ký:
+Signature:
 
 ```java
 public abstract long getTotalSpace() throws IOException
 ```
 
-Hợp đồng API: trả về **kích thước file store, tính bằng byte**.
+API contract: returns the **size of the file store, in bytes**.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-File store có tổng 100 GiB.
+File store has 100 GiB total.
 getTotalSpace() = 100 × 1024³
-                = 107374182400 byte
+                = 107374182400 bytes
 ```
 
-Đây là dung lượng của **toàn file store theo provider**, không phải tổng byte của các file nằm trong một thư mục hay dung lượng còn có thể ghi.
+This is the capacity of the **entire file store per the provider**, not the sum of bytes of files inside one directory or the remaining writable capacity.
 
-Điều `getTotalSpace()` **không có nghĩa**:
+What `getTotalSpace()` **does not mean**:
 
-- Không phải “dung lượng trống”.
-- Không phải “dung lượng JVM được phép dùng thêm”.
-- Không phải kích thước của một file (`Files.size(path)`).
-- Không phải lượng RAM hoặc heap của JVM.
-- Không nhất thiết là dung lượng vật lý của một thiết bị: volume logic/storage pool có thể có cách báo riêng.
+- Not "free space".
+- Not "extra space the JVM is allowed to use".
+- Not the size of a single file (`Files.size(path)`).
+- Not JVM RAM or heap size.
+- Not necessarily the physical capacity of a device: logical volumes/storage pools may report differently.
 
-API quy định nếu kích thước vượt `Long.MAX_VALUE`, kết quả được bão hòa ở `Long.MAX_VALUE`. Vì vậy không nên hiểu mọi kết quả `long` đều là thông tin chính xác vô hạn cho storage quy mô cực lớn.
+The API specifies that if the size exceeds `Long.MAX_VALUE`, the result saturates at `Long.MAX_VALUE`. Therefore, do not assume every `long` result is an unboundedly exact number for extremely large storage systems.
 
-### Total có cố định mãi không?
+### Is Total Always Fixed Forever?
 
-Không nên giả định. Dung lượng volume, storage pool hoặc quota có thể thay đổi do mở rộng/thu hẹp volume, thay đổi cấu hình hoặc hành vi của provider. Khi một dashboard cần số liệu mới, cần lấy lại thay vì lưu `total` từ lúc khởi động cho toàn bộ vòng đời hệ thống.
+Do not assume so. Volume, storage pool, or quota capacity can change due to volume expansion/shrinking, configuration changes, or provider behavior. When a dashboard needs fresh metrics, re-query rather than keeping a `total` captured at startup for the entire system lifecycle.
 
-## 5. `getUnallocatedSpace()`: dung lượng chưa được phân bổ
+## 5. `getUnallocatedSpace()`: Unallocated Capacity
 
-Chữ ký:
+Signature:
 
 ```java
 public abstract long getUnallocatedSpace() throws IOException
 ```
 
-Hợp đồng API: trả về **số byte chưa được phân bổ trong file store**. Đây thường tương ứng với ý tưởng “free space” ở cấp file store, nhưng không đồng nghĩa chắc chắn với “số byte JVM hiện có thể ghi”.
+API contract: returns the **number of unallocated bytes in the file store**. This generally corresponds to the idea of "free space" at the file store level, yet is not guaranteed to match "bytes the JVM can currently write".
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Tổng:           100 GiB
-Chưa phân bổ:     40 GiB
+Total:                100 GiB
+Unallocated:           40 GiB
 
-Ước tính đã phân bổ: 100 - 40 = 60 GiB
+Estimated allocated:  100 - 40 = 60 GiB
 ```
 
-Trong điều kiện thông thường, có thể tính:
+Under normal conditions, you can compute:
 
 ```java
 long allocatedEstimate =
         store.getTotalSpace() - store.getUnallocatedSpace();
 ```
 
-**Tên biến nên là `allocatedEstimate` hoặc `usedEstimate`**, không nên hiểu là tổng chính xác byte nội dung file người dùng. Dung lượng đã phân bổ có thể bao gồm metadata của file system, dữ liệu riêng của hệ thống, snapshots, không gian phục vụ quản lý lưu trữ và các cấu trúc không phải một file thông thường.
+**The variable should be named `allocatedEstimate` or `usedEstimate`**, and should not be interpreted as the exact sum of user file content bytes. Allocated space can include file system metadata, system-private data, snapshots, storage management space, and structures other than regular files.
 
-### Chưa phân bổ ≠ phần đang được phép dùng
+### Unallocated ≠ Portion Permitted for Use
 
-Một file store có thể báo 40 GiB chưa phân bổ nhưng JVM chỉ dùng được 25 GiB. Có thể có vùng dành riêng cho quản trị/hệ điều hành, quota, hạn chế quyền hoặc logic của provider.
+A file store can report 40 GiB unallocated while the JVM can use only 25 GiB. There may be space reserved for admins/OS, quotas, permission limits, or provider logic.
 
-**Điểm tinh tế:** phép đo số byte chưa phân bổ không bảo đảm rằng một lần ghi tới đây sẽ thành công. Javadoc gọi số đó là **hint, not a guarantee**.
+**Subtle point:** measuring unallocated bytes does not guarantee an upcoming write will succeed. The Javadoc calls that number a **hint, not a guarantee**.
 
-Không dùng `getUnallocatedSpace()` làm số duy nhất quyết định một tiến trình không đặc quyền có thể ghi thêm bao nhiêu dữ liệu.
+Do not use `getUnallocatedSpace()` as the sole number deciding how much more data an unprivileged process can write.
 
-## 6. `getUsableSpace()`: dung lượng báo khả dụng cho JVM hiện tại
+## 6. `getUsableSpace()`: Space Reported Usable to the Current JVM
 
-Chữ ký:
+Signature:
 
 ```java
 public abstract long getUsableSpace() throws IOException
 ```
 
-Hợp đồng API: trả về **số byte hiện được báo khả dụng đối với Java virtual machine trên file store**.
+API contract: returns the **number of bytes currently reported as available to this Java virtual machine on the file store**.
 
-`getUsableSpace()` là phép đo gần nhất với câu hỏi “tiến trình JVM này có thể sử dụng thêm bao nhiêu dung lượng?”. Trên một số hệ thống, nó có thể phản ánh các giới hạn mà `getUnallocatedSpace()` không phản ánh đầy đủ.
+`getUsableSpace()` is the closest metric to the question "how much more space can this JVM process use?". On some systems, it reflects constraints that `getUnallocatedSpace()` does not fully reflect.
 
-Ví dụ:
+Example:
 
 ```text
 getTotalSpace()       = 100 GiB
@@ -190,113 +190,113 @@ getUnallocatedSpace() =  40 GiB
 getUsableSpace()      =  25 GiB
 ```
 
-Diễn giải hợp lý:
+Reasonable interpretation:
 
-- Hệ thống báo tổng 100 GiB.
-- Còn 40 GiB chưa phân bổ ở cấp file store.
-- Chỉ 25 GiB được **báo** khả dụng cho JVM này tại thời điểm đo.
+- The system reports 100 GiB total.
+- 40 GiB remain unallocated at the file store level.
+- Only 25 GiB are **reported** as usable to this JVM at the time of measurement.
 
-**Không được kết luận chắc chắn 25 GiB có thể ghi thành công**. Dữ liệu có thể bị ghi bởi tiến trình khác ngay sau khi kiểm tra; hạn ngạch, path permissions, mount state hoặc hạn chế hệ thống còn có thể gây lỗi. Java API nói rõ con số khả dụng chỉ là **gợi ý** và có thể nhanh chóng không còn chính xác.
+**Do not conclude with certainty that 25 GiB can be written successfully**. Data may be written by another process immediately after the check; quotas, path permissions, mount state, or system limits can still cause failures. The Java API states clearly that usable space is only a **hint** and may quickly become inaccurate.
 
-### Phần chênh chưa phân bổ nhưng không dùng được
+### The Unallocated-but-Unusable Difference
 
-Ở ví dụ trên:
+In the example above:
 
 ```text
 unallocated - usable = 40 - 25 = 15 GiB
 ```
 
-Có thể gọi đây là **ước lượng chênh lệch tại thời điểm kiểm tra**. Nhưng **không được** mặc định toàn bộ 15 GiB là “hệ điều hành đã giữ lại”, “bị quota chặn” hay “không thể ghi dưới mọi tài khoản”. Java API không cho biết nguyên nhân chính xác từ phép trừ ấy.
+You can call this an **estimated difference at the time of inspection**. However, **do not** assume all 15 GiB are "reserved by the OS", "blocked by quota", or "unwritable under any account". The Java API does not tell you the exact cause from that subtraction.
 
-### Phép đọc `usable` và quyền ghi file
+### Reading `usable` vs. File Write Permissions
 
-Ngay cả khi `store.getUsableSpace() > 0`:
+Even when `store.getUsableSpace() > 0`:
 
-- Thư mục đích có thể không cho tạo file.
-- File đích có thể bị khóa, trùng tên, read-only hoặc bị kiểm soát truy cập.
-- Quota được cập nhật sau đó.
-- Một tiến trình khác có thể chiếm dung lượng trống.
-- Bộ lưu trữ hoặc kết nối mạng có thể lỗi.
+- The destination directory may prohibit file creation.
+- The target file may be locked, colliding, read-only, or access-controlled.
+- Quotas may be updated afterwards.
+- Another process may consume the free space.
+- The storage or network connection may fail.
 
-Vì vậy **luôn xử lý `IOException` ở thao tác ghi thực tế**. Không biến pre-check thành lời hứa chắc chắn.
+Hence **always handle `IOException` on the actual write operation**. Do not turn a pre-check into a certainty promise.
 
-## 7. Bảng so sánh ba chỉ số
+## 7. Comparison Table of the Three Metrics
 
-| Phương thức | Diễn giải đúng | Giá trị trả về | Có bảo đảm ghi được số byte ấy? |
+| Method | Proper Interpretation | Return Value | Guarantees That Many Bytes Can Be Written? |
 | --- | --- | --- | --- |
-| `getTotalSpace()` | Tổng quy mô file store | `long`, byte | **Không** |
-| `getUnallocatedSpace()` | Tổng byte chưa được phân bổ | `long`, byte | **Không** |
-| `getUsableSpace()` | Byte được báo có thể sử dụng bởi JVM hiện tại | `long`, byte | **Không** |
+| `getTotalSpace()` | Total scale of the file store | `long`, bytes | **No** |
+| `getUnallocatedSpace()` | Total unallocated bytes | `long`, bytes | **No** |
+| `getUsableSpace()` | Bytes reported usable by the current JVM | `long`, bytes | **No** |
 
-| Nhu cầu nghiệp vụ | Chỉ số phù hợp hoặc cách đánh giá |
+| Business Need | Appropriate Metric or Evaluation Approach |
 | --- | --- |
-| Hiển thị tổng dung lượng của volume | `getTotalSpace()` |
-| Hiển thị số byte chưa được cấp phát | `getUnallocatedSpace()` |
-| Ước lượng mức độ đã phân bổ | `total - unallocated`, có kiểm tra tính nhất quán và độ mới |
-| Cảnh báo gần hết dung lượng đối với tiến trình | Chủ yếu `getUsableSpace()`, kèm threshold và monitoring |
-| Kiểm tra sơ bộ upload 2 GiB | So với `usable` như **hint**, không bỏ `IOException` |
-| Xác định user có quyền ghi vào thư mục cụ thể | Kiểm tra access + thử thao tác đúng quy trình; dung lượng chưa đủ để kết luận |
-| Tính tổng kích thước file trong một folder | Không dùng ba chỉ số FileStore; dùng giải pháp duyệt file phù hợp |
-| Ước lượng RAM cho JVM | Không dùng FileStore; xem API quản lý bộ nhớ tương ứng |
+| Display total volume capacity | `getTotalSpace()` |
+| Display unallocated bytes | `getUnallocatedSpace()` |
+| Estimate allocated level | `total - unallocated`, checking consistency and freshness |
+| Alert when process is running low on space | Primarily `getUsableSpace()`, with thresholds and monitoring |
+| Preliminary check for a 2 GiB upload | Compare with `usable` as a **hint**; still catch `IOException` |
+| Determine if a user has permission to write to a specific folder | Check access + attempt proper workflow; space alone is insufficient |
+| Sum file sizes inside a folder | Do not use the three FileStore metrics; use a proper file traversal solution |
+| Estimate RAM for the JVM | Do not use FileStore; check corresponding memory management APIs |
 
-`getUsableSpace()` thường là phép đo gần nhất cho quyết định “có đủ chỗ không?”, nhưng không phải phép kiểm tra quyền ghi, quota toàn diện hoặc giao dịch dự trữ dung lượng.
+`getUsableSpace()` is usually the closest metric for deciding "is there enough room?", yet it is not a write-permission check, comprehensive quota check, or space reservation transaction.
 
-## 8. Công thức tính “đã dùng” phải có điều kiện
+## 8. The "Used" Formula Must Be Conditional
 
-Một công thức thường thấy:
+A common formula:
 
 ```java
 long usedEstimate = total - unallocated;
 ```
 
-Nó mô tả phần **đã được phân bổ** theo hai phép đo, không nhất thiết mô tả dung lượng file của một ứng dụng.
+It describes the **allocated** portion from two measurements, not necessarily the size of one application's files.
 
-Tương tự:
+Similarly:
 
 ```java
 long notUsableFromUnallocatedEstimate = unallocated - usable;
 ```
 
-Đây là phần chênh được báo, **không phải một phân loại vật lý chính xác** về byte đã dự trữ.
+This is a reported difference, **not an exact physical classification** of reserved bytes.
 
-### Không dùng `total - usable` làm “dung lượng đã dùng”
+### Do Not Use `total - usable` as "Used Space"
 
-Với tổng 100 GiB và usable 25 GiB:
+With 100 GiB total and 25 GiB usable:
 
 ```text
 total - usable = 75 GiB
 ```
 
-Con số 75 GiB bao gồm cả **60 GiB đã phân bổ** và **15 GiB chưa phân bổ nhưng không được báo khả dụng cho JVM** theo giả định. Vì vậy:
+The 75 GiB figure includes both the **60 GiB allocated** and the **15 GiB unallocated yet not reported usable to the JVM** under our assumptions. Therefore:
 
 ```java
-long wrongUsed = total - usable; // Sai nếu mục tiêu là “đã phân bổ”
+long wrongUsed = total - usable; // Wrong if the goal is "allocated"
 ```
 
-Nó có thể có ý nghĩa riêng trong dashboard (“phần không khả dụng cho JVM”), nhưng **không tương đương** `usedEstimate = total - unallocated`.
+It may have a separate meaning on a dashboard ("portion unavailable to the JVM"), but it is **not equivalent** to `usedEstimate = total - unallocated`.
 
-### Không áp đặt công thức thành bất biến của mọi provider
+### Do Not Impose the Formula as an Invariant Across All Providers
 
-Trong một snapshot giả định lý tưởng, thường có:
+In an idealized hypothetical snapshot, one typically has:
 
 ```text
 0 ≤ usable ≤ unallocated ≤ total
 ```
 
-Nhưng Java API không cam kết ba lời gọi được đọc nguyên tử ở cùng thời điểm hoặc mọi provider đều định nghĩa và báo số liệu giống nhau. Thực tế:
+However, the Java API does not guarantee the three calls are read atomically at the same instant, nor that every provider defines and reports metrics identically. In practice:
 
-- Một tiến trình khác có thể ghi/xóa dữ liệu giữa các lời gọi.
-- Quota, mount point, size được cập nhật.
-- Một số provider báo thông tin ước lượng hoặc số đã bão hòa ở `Long.MAX_VALUE`.
-- Các hệ thống file ảo/network có thể có cách phản ánh capacity khác.
+- Another process may write/delete data between calls.
+- Quotas, mount points, or sizes may be updated.
+- Some providers report estimated figures or numbers saturated at `Long.MAX_VALUE`.
+- Virtual/network file systems may reflect capacity differently.
 
-Vì vậy, nếu số đo vi phạm quan hệ mong đợi, **đừng âm thầm dùng phép trừ dẫn đến giá trị âm rồi đưa lên dashboard**. Nên hiển thị số liệu gốc, ghi nhận tình trạng không nhất quán và tránh suy ra “used”/percent từ bộ số đó.
+Therefore, if measurements violate the expected ordering, **do not silently subtract into negative values and show them on a dashboard**. Display the raw metrics, record the inconsistency, and avoid deriving "used"/percentages from that set.
 
-Đây là cách xử lý **phòng vệ của ứng dụng**, không phải khẳng định vi phạm quan hệ luôn là lỗi của JDK.
+This is **defensive application handling**, not claiming every ordering violation is a JDK bug.
 
-## 9. `FileStore` không cho snapshot nguyên tử ba giá trị
+## 9. `FileStore` Does Not Provide an Atomic Snapshot of the Three Values
 
-Các lời gọi:
+The calls:
 
 ```java
 long total = store.getTotalSpace();
@@ -304,58 +304,58 @@ long unallocated = store.getUnallocatedSpace();
 long usable = store.getUsableSpace();
 ```
 
-được thực hiện **riêng rẽ**. Giữa chúng, tiến trình khác hoặc hệ điều hành có thể ghi/xóa file, thay đổi cấp phát hoặc cập nhật quota.
+are executed **separately**. Between them, another process or the OS can write/delete files, change allocations, or update quotas.
 
-Hệ quả:
+Consequences:
 
-- `total`, `unallocated`, `usable` có thể phản ánh những thời điểm không hoàn toàn giống nhau.
-- `usedEstimate` và các phần trăm chỉ là **ước lượng gần thời điểm đo**.
-- Một số liệu “vừa đo xong” vẫn có thể lỗi thời ngay trước thao tác ghi.
-- Không nên lấy `usable` đã cache từ nhiều giờ trước để quyết định upload lớn.
+- `total`, `unallocated`, and `usable` may reflect slightly different points in time.
+- `usedEstimate` and percentages are only **estimates near measurement time**.
+- A "just-measured" number can become stale right before a write operation.
+- Do not rely on a `usable` value cached hours earlier to decide on a large upload.
 
-**Thiết kế dashboard:** lưu timestamp của lần lấy mẫu, refresh theo chu kỳ phù hợp, và thể hiện đây là số quan sát, không phải dự trữ dung lượng đã được cấp quyền.
+**Dashboard design:** store the sample timestamp, refresh at an appropriate cadence, and indicate these are observed values rather than authorized space reservations.
 
-**Thiết kế ghi tệp:** kiểm tra nhanh trước khi ghi nếu có giá trị UX, nhưng thao tác ghi phải tự xử lý lỗi hết chỗ, permission, quota và các lỗi I/O khác.
+**File-writing design:** perform a quick pre-write check if useful for UX, yet the write operation itself must handle out-of-space, permission, quota, and other I/O errors.
 
-### Vì sao không thể “đặt trước chỗ” bằng `getUsableSpace()`?
+### Why Can't You "Reserve Space" with `getUsableSpace()`?
 
-Đọc chỉ số không làm hệ điều hành giữ lại byte nào cho ứng dụng. Hai tiến trình có thể cùng đọc “còn 5 GiB” rồi đồng thời cố ghi 4 GiB. Mỗi tiến trình đều thấy hint có vẻ đủ, nhưng tổng nhu cầu vượt dung lượng. Đây là ví dụ *time-of-check to time-of-use* (TOCTOU).
+Reading a metric does not make the OS set aside any bytes for the application. Two processes can both read "5 GiB left" and then concurrently attempt to write 4 GiB each. Each process sees a seemingly sufficient hint, yet total demand exceeds capacity. This is an example of *time-of-check to time-of-use* (TOCTOU).
 
-Nếu yêu cầu phải đảm bảo dành chỗ, giải pháp thuộc tầng quản lý quota/storage hoặc cơ chế ghi/dự trữ do hệ thống file hỗ trợ; **`FileStore` không cung cấp thao tác đặt chỗ**.
+If guaranteed space reservation is required, the solution belongs to quota/storage management layers or file-system-supported reservation/write mechanisms; **`FileStore` provides no reservation operation**.
 
-## 10. Lấy đúng FileStore khi có nhiều volume hoặc mount point
+## 10. Picking the Right FileStore with Multiple Volumes or Mount Points
 
-### 10.1. Đường dẫn tệp/ thư mục thực sự quan trọng
+### 10.1. The Real Target File/Directory Path Matters
 
-Một máy có thể có:
+A machine may have:
 
-- Ổ hệ điều hành và ổ lưu dữ liệu riêng.
-- Nhiều phân vùng hoặc mount point.
-- Container volume, network mount hoặc storage pool.
-- Thư mục tạm trên file store khác thư mục lưu thành phẩm.
+- Separate OS drive and data drive.
+- Multiple partitions or mount points.
+- Container volumes, network mounts, or storage pools.
+- A temporary directory on a different file store than the final output directory.
 
-Ví dụ:
+Example:
 
 ```java
 Path tempDir = Path.of(System.getProperty("java.io.tmpdir"));
 Path outputDir = Path.of("data").toAbsolutePath();
 
-// Nếu hai thư mục tồn tại:
+// If both directories exist:
 FileStore tempStore = Files.getFileStore(tempDir);
 FileStore outputStore = Files.getFileStore(outputDir);
 ```
 
-Đây là mã minh họa có import `Path`, `Files`, `FileStore`, yêu cầu các đường dẫn tồn tại và xử lý `IOException`.
+This is illustrative code with `Path`, `Files`, `FileStore` imports, requiring the paths to exist and handling `IOException`.
 
-Đừng lấy `FileStore` của `"."` rồi áp dụng con số đó cho upload thực sự được ghi vào mount khác. Nếu file dự kiến chưa tồn tại, lấy FileStore của **thư mục cha đã tồn tại** nơi file sẽ được tạo, đồng thời vẫn cần kiểm tra permission trên đường dẫn thực tế.
+Do not retrieve the `FileStore` of `"."` and apply those figures to an upload actually written to another mount. If the target file does not exist yet, retrieve the FileStore of the **existing parent directory** where the file will be created, while still checking permissions on the actual path.
 
-### 10.2. Các mount point có thể thay đổi
+### 10.2. Mount Points Can Change
 
-`Files.getFileStore(Path)` trả file store nơi đường dẫn tọa lạc. Nếu file bị xóa hoặc chuyển sang file store khác sau khi đã lấy object, Javadoc cho biết hành vi tiếp theo với object `FileStore` có thể phụ thuộc implementation.
+`Files.getFileStore(Path)` returns the file store where the path resides. If the file is deleted or moved to a different file store after obtaining the object, the Javadoc states that subsequent behavior of the `FileStore` object may be implementation-dependent.
 
-Vì vậy, khi đường dẫn hoặc mount state có thể thay đổi, hãy dùng lại đường dẫn hiện hành và xử lý lỗi thực tế thay vì coi FileStore handle lấy một lần là mãi mãi chính xác.
+Therefore, when paths or mount states can change, re-use the current path and handle real errors rather than treating a one-time FileStore handle as permanently accurate.
 
-### 10.3. Liệt kê các file store
+### 10.3. Enumerating File Stores
 
 ```java
 for (FileStore fs : FileSystems.getDefault().getFileStores()) {
@@ -363,44 +363,44 @@ for (FileStore fs : FileSystems.getDefault().getFileStores()) {
 }
 ```
 
-Đoạn minh họa có import `FileStore` và `FileSystems`. Thứ tự các file store được trả **không được cam kết**; danh sách có thể thay đổi theo thời gian và có thể không chứa store không truy cập được khi xảy ra I/O error.
+Illustrative snippet with `FileStore` and `FileSystems` imports. The order of returned file stores is **not guaranteed**; the list can change over time and may omit inaccessible stores when an I/O error occurs.
 
-Không đồng nhất “một store trong danh sách” với “một ổ cứng vật lý”, và không cộng cơ học capacity của tất cả store nếu chúng có thể trùng lặp, ánh xạ chồng lấn hoặc là storage pool/volume ảo. Muốn báo cáo tổng capacity toàn hạ tầng phải có mô hình lưu trữ ở tầng hệ thống.
+Do not equate "one store in the list" with "one physical hard drive", and do not mechanically sum the capacities of all stores if they may overlap, cross-map, or represent virtual pools/volumes. Reporting total infrastructure capacity requires a system-level storage model.
 
-## 11. `isReadOnly()` không phải phép đo dung lượng
+## 11. `isReadOnly()` Is Not a Capacity Measurement
 
-`FileStore.isReadOnly()` cho biết file store có được khai báo là **chỉ đọc** hay không:
+`FileStore.isReadOnly()` indicates whether the file store is declared **read-only**:
 
 ```java
 boolean readOnly = store.isReadOnly();
 ```
 
-Nếu `readOnly == true`, không nên thử tạo/ghi tệp trên store như thể writable bình thường. Nhưng:
+If `readOnly == true`, do not attempt to create/write files on the store as if it were normally writable. However:
 
-- `readOnly == false` **không bảo đảm** một user/process được quyền ghi mọi thư mục trong store.
-- `usable > 0` **không bảo đảm** đường dẫn đích cho phép ghi.
-- Ngược lại, **không suy luận tuyệt đối** mọi provider bắt buộc báo `usable == 0` khi `readOnly == true`; API mô tả hai phép đo khác mục đích.
+- `readOnly == false` **does not guarantee** a user/process has write permission to every directory in the store.
+- `usable > 0` **does not guarantee** the target path allows writing.
+- Conversely, **do not strictly assume** every provider must report `usable == 0` when `readOnly == true`; the API describes two metrics with different purposes.
 
-Ví dụ một volume về nguyên tắc writable, nhưng thư mục `/private` có quyền chỉ cho user khác ghi. FileStore vẫn có thể báo số `usable`, trong khi thao tác thực của ứng dụng thất bại do `AccessDeniedException` hoặc loại `IOException` thích hợp.
+For example, a volume may be writable in principle, while `/private` only grants write permission to another user. FileStore may still report a `usable` figure, while the application's actual operation fails with `AccessDeniedException` or another appropriate `IOException`.
 
-**Thiết kế đúng:** dùng `isReadOnly()` để nhận diện một điều kiện loại trừ rõ ràng; dùng thông tin thư mục, quyền và **xử lý kết quả thật của lệnh ghi** để quyết định thành công.
+**Proper design:** use `isReadOnly()` to detect a clear disqualifying condition; use directory info, permissions, and **handling the real outcome of the write call** to determine success.
 
-## 12. Byte, KB, KiB, GB và GiB: đừng sai đơn vị
+## 12. Bytes, KB, KiB, GB, and GiB: Don't Get Units Wrong
 
-Ba API dung lượng FileStore trả **byte**. Đổi đơn vị đúng:
+All three FileStore space APIs return **bytes**. Accurate unit conversions:
 
 ```text
-1 KB  = 1.000 byte
-1 KiB = 1.024 byte
+1 KB  = 1,000 bytes
+1 KiB = 1,024 bytes
 
-1 MB  = 1.000.000 byte
-1 MiB = 1.048.576 byte
+1 MB  = 1,000,000 bytes
+1 MiB = 1,048,576 bytes
 
-1 GB  = 1.000.000.000 byte
-1 GiB = 1.073.741.824 byte
+1 GB  = 1,000,000,000 bytes
+1 GiB = 1,073,741,824 bytes
 ```
 
-Trong Java:
+In Java:
 
 ```java
 long bytesPerGiB = 1024L * 1024L * 1024L;
@@ -410,22 +410,22 @@ double gib = totalBytes / (double) bytesPerGiB;
 double gb  = totalBytes / (double) bytesPerGB;
 ```
 
-Đây là đoạn minh họa giả sử `totalBytes` đã khai báo.
+This is an illustrative snippet assuming `totalBytes` is already declared.
 
-### Vì sao cần `1024L` chứ không chỉ `1024`?
+### Why Use `1024L` Instead of Just `1024`?
 
-Kiểu `long` giúp phép nhân được thực hiện ở độ rộng 64-bit. Với kích thước thực tế của file store, dùng `int` rất dễ tràn.
+The `long` type ensures multiplication is carried out in 64-bit width. With realistic file store sizes, using `int` overflows easily.
 
 ```java
-long gib = 1024L * 1024L * 1024L; // Đúng: 1_073_741_824
-long hundredGiB = 100L * gib;      // Đúng với long
+long gib = 1024L * 1024L * 1024L; // Correct: 1_073_741_824
+long hundredGiB = 100L * gib;      // Correct with long
 
-// int wrong = 100 * 1024 * 1024 * 1024; // Tràn int
+// int wrong = 100 * 1024 * 1024 * 1024; // int overflow
 ```
 
-Nếu một đầu vào như `requestedGiB` rất lớn, phép nhân sang byte vẫn có thể vượt cả `Long.MAX_VALUE`. Khi cần phòng vệ, dùng `Math.multiplyExact(requestedGiB, GIB)` để phát hiện tràn số, hoặc kiểm tra giới hạn trước khi nhân.
+If an input such as `requestedGiB` is very large, multiplying into bytes can still exceed even `Long.MAX_VALUE`. When defensive checking is needed, use `Math.multiplyExact(requestedGiB, GIB)` to detect overflow, or validate bounds before multiplying.
 
-### Phép chia nguyên và phần trăm
+### Integer Division and Percentages
 
 ```java
 long total = 100L * gib;
@@ -434,23 +434,23 @@ long unallocated = 40L * gib;
 System.out.println(unallocated / gib); // 40
 ```
 
-Đây là số nguyên GiB được làm tròn xuống nếu có phần dư. Với tỷ lệ phần trăm, tránh:
+This is whole GiB truncated downward if there is a remainder. For percentages, avoid:
 
 ```java
 long wrongPercent = (unallocated / total) * 100; // 0
 ```
 
-Vì `unallocated / total` dùng chia nguyên. Dùng:
+because `unallocated / total` uses integer division. Use:
 
 ```java
 double pct = 100.0 * unallocated / total;
 ```
 
-và kiểm tra `total > 0` để tránh chia cho 0. Khi hiển thị, truyền `Locale.ROOT` hoặc locale tường minh nếu cần dấu thập phân nhất quán.
+and check `total > 0` to prevent division by zero. When formatting for display, pass `Locale.ROOT` or an explicit locale if consistent decimal separators are required.
 
-## 13. Tính phần trăm và báo cáo dung lượng đúng nghĩa
+## 13. Calculating Percentages and Reporting Space Meaningfully
 
-Với bộ số giả định:
+With the hypothetical numbers:
 
 ```text
 total = 100 GiB
@@ -458,7 +458,7 @@ unallocated = 40 GiB
 usable = 25 GiB
 ```
 
-Ta có các tỷ lệ theo **tổng**:
+We have the proportions relative to **total**:
 
 ```text
 allocated estimate / total = 60%
@@ -466,82 +466,82 @@ unallocated / total        = 40%
 usable / total             = 25%
 ```
 
-**Điểm dễ nhầm:** `60% + 40% = 100%` trong mô hình nhất quán vì allocated và unallocated là hai phần bù của nhau. Nhưng **không nên cộng** `allocated% + usable%` rồi chờ 100%: usable là một **tập con tiềm năng** của phần chưa phân bổ trong mô hình thông thường.
+**Common pitfall:** `60% + 40% = 100%` in a consistent model because allocated and unallocated are complements. However, **do not add** `allocated% + usable%` expecting 100%: `usable` is a **potential subset** of the unallocated portion in the usual model.
 
-Nếu dashboard chỉ có hai màu “đã dùng” và “còn lại”, chọn rõ bạn đang mô tả:
+If a dashboard only has two colors "used" and "remaining", clearly choose which perspective you are describing:
 
-- **Góc nhìn file store:** đã phân bổ so với chưa phân bổ.
-- **Góc nhìn JVM:** byte được báo khả dụng, còn lại không khả dụng cho JVM (có thể bao gồm phần đã phân bổ và giới hạn khác).
+- **File store perspective:** allocated vs. unallocated.
+- **JVM perspective:** bytes reported usable vs. remaining bytes not usable by the JVM (which may include allocated space plus other limits).
 
-Không trộn hai góc nhìn vào một thanh phần trăm mà không chú thích.
+Do not mix the two perspectives into a single percentage bar without labeling.
 
-### Trường hợp total bằng 0 hoặc số liệu thiếu nhất quán
+### When Total Equals 0 or Metrics Lack Consistency
 
-Có thể gặp provider đặc biệt, số đo thiếu/không đại diện storage thông thường, hoặc một lỗi đọc đã được báo. Nếu `total <= 0`, **không tính phần trăm**. Nếu các số liệu không khớp quan hệ thường gặp, hiển thị raw values và trạng thái cảnh báo thay vì tạo phần trăm giả hoặc số âm.
+You may encounter special providers, missing measurements/representations atypical of normal storage, or a reported read error. If `total <= 0`, **do not compute percentages**. If metrics do not satisfy typical ordering, display raw values and a warning state rather than generating fake percentages or negative numbers.
 
-## 14. Dùng chỉ số khi kiểm tra trước upload: pre-check chỉ là hint
+## 14. Using Metrics for Pre-Upload Checks: Pre-Checks Are Only Hints
 
-Giả sử ứng dụng dự định lưu một tệp mới kích thước 20 GiB.
+Suppose an application plans to save a new file of size 20 GiB.
 
 ```java
 long requestedBytes = 20L * 1024 * 1024 * 1024;
 long usable = store.getUsableSpace();
 
 if (usable < requestedBytes) {
-    System.out.println("Dung lượng báo khả dụng đang thấp.");
+    System.out.println("Reported usable space is low.");
 } else {
-    System.out.println("Dung lượng báo khả dụng có vẻ đủ.");
+    System.out.println("Reported usable space appears sufficient.");
 }
 ```
 
-Đây là **pre-check tư vấn**, không phải lệnh đặt trước dung lượng. Chưa có file nào được ghi chỉ bởi các phép đo.
+This is an **advisory pre-check**, not a space reservation command. No file has been written solely by these measurements.
 
-Ngay sau khi pre-check:
+Right after the pre-check:
 
-- Một tiến trình khác có thể bắt đầu ghi.
-- Hệ thống có thể cập nhật quota.
-- Directory permissions có thể khác với store-level availability.
-- Nội dung thực tế có thể vượt kích thước dự kiến do encoding, metadata, block allocation, file-system overhead.
-- Network storage có thể mất kết nối hoặc filesystem thay đổi trạng thái.
+- Another process may start writing.
+- The system may update quotas.
+- Directory permissions may differ from store-level availability.
+- Actual content may exceed the expected size due to encoding, metadata, block allocation, or file-system overhead.
+- Network storage may disconnect or the filesystem state may change.
 
-Vì vậy bước thực sự lưu tệp vẫn phải xử lý exception và bảo đảm cleanup.
+Hence the actual file-saving step must still handle exceptions and ensure cleanup.
 
-### Mẫu thiết kế ở cấp quy trình
+### Process-Level Design Pattern
 
 ```text
-1. Xác định thư mục đích có thật và file store của nó.
-2. Đọc usable space như một chỉ số tham khảo.
-3. Nếu usable thấp: cảnh báo hoặc từ chối theo chính sách sản phẩm.
-4. Thực hiện ghi tệp theo thiết kế ứng dụng.
-5. Xử lý IOException, quota/permission/disk-full và file ghi dở.
-6. Nếu quan trọng: ghi tạm, xác minh, publish/rename an toàn.
-7. Thu thập monitoring sau thao tác.
+1. Identify the real destination directory and its file store.
+2. Read usable space as a reference metric.
+3. If usable is low: warn or reject per product policy.
+4. Perform the file write per application design.
+5. Handle IOException, quota/permission/disk-full, and partial files.
+6. If critical: write to temp file, verify, safely publish/rename.
+7. Collect post-operation monitoring.
 ```
 
-**Không sử dụng `getUsableSpace()` làm bảo đảm write thành công**, cũng không bỏ `IOException` khi đã vượt qua pre-check.
+**Do not use `getUsableSpace()` as a guarantee that a write will succeed**, and do not omit `IOException` handling after passing the pre-check.
 
-## 15. Vì sao tổng kích thước file không bằng “đã dùng” của FileStore?
+## 15. Why Doesn't Total File Size Equal "Used" Space of FileStore?
 
-Giả sử chương trình dùng `Files.walk` để duyệt folder và cộng `Files.size(file)`. Kết quả ấy là **tổng kích thước logic** của các file mà chương trình đi qua, không phải số byte allocated trên toàn file store.
+Suppose a program uses `Files.walk` to traverse a folder and sums `Files.size(file)`. That result is the **sum of logical sizes** of the files visited, not the allocated bytes across the entire file store.
 
-Có thể khác biệt bởi:
+Differences can come from:
 
-- File system metadata và cấu trúc quản lý.
-- File trên cùng volume nhưng nằm ngoài folder.
-- Hard links, symbolic links hoặc snapshots.
-- Compression, sparse files và cách block allocation.
-- Nội dung hệ điều hành, recycle bin hoặc dữ liệu không được quyền duyệt.
-- Các đặc trưng riêng của provider.
+- File system metadata and management structures.
+- Files on the same volume outside that folder.
+- Hard links, symbolic links, or snapshots.
+- Compression, sparse files, and block allocation strategies.
+- OS content, recycle bin, or data without traversal permissions.
+- Provider-specific traits.
 
-`Files.size(path)` cũng không được tài liệu bảo đảm luôn tương đương dung lượng thực được cấp phát cho file trên đĩa, đặc biệt khi có compression/sparse files.
+`Files.size(path)` is also not documented as guaranteed to equal actual disk space allocated to a file, especially with compression/sparse files.
 
-Vì vậy **đừng chứng minh `getTotalSpace() - getUnallocatedSpace()` sai** chỉ vì phép cộng `Files.size` của một folder không bằng số ấy. Hai phép đo mô tả **hai tầng khác nhau**.
+Therefore, **do not claim `getTotalSpace() - getUnallocatedSpace()` is wrong** merely because summing `Files.size` of one folder differs from it. The two measurements describe **two different layers**.
 
-Tương tự, `Runtime.getRuntime().freeMemory()` hay `maxMemory()` là thông tin về **bộ nhớ JVM**, không phải dung lượng file store.
+Similarly, `Runtime.getRuntime().freeMemory()` or `maxMemory()` is information about **JVM memory**, not file store capacity.
 
-## 16. Chương trình Java 17+ độc lập: mô phỏng xác định và đo thật khi cần
+## 16. Standalone Java 17+ Program: Deterministic Simulation and Live Measurement When Needed
 
-Tạo tệp **`FileStoreSpaceDemo.java`**:
+Create **`FileStoreSpaceDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -614,7 +614,7 @@ public class FileStoreSpaceDemo {
             System.out.println("liveAllocatedEstimateBytes="
                     + live.allocatedEstimate());
         }
-        // Các số live thay đổi theo máy, volume và thời điểm đo.
+        // Live figures vary by machine, volume, and time of measurement.
     }
 
     public static void main(String[] args) throws IOException {
@@ -663,14 +663,14 @@ public class FileStoreSpaceDemo {
 }
 ```
 
-### Chạy mô phỏng với stdout cố định
+### Running the Simulation with Deterministic Stdout
 
 ```bash
 javac --release 17 -encoding UTF-8 FileStoreSpaceDemo.java
 java FileStoreSpaceDemo
 ```
 
-**Stdout chính xác của lệnh không truyền tham số:**
+**Exact stdout with no arguments:**
 
 ```text
 totalGiB=100
@@ -690,199 +690,199 @@ zeroTotalPercent=n/a
 inconsistentOrdering=false
 ```
 
-### Đọc FileStore thật (đầu ra phụ thuộc môi trường)
+### Reading a Real FileStore (Environment-Dependent Output)
 
-Sau khi biên dịch, có thể chạy:
+After compiling, you can run:
 
 ```bash
 java FileStoreSpaceDemo .
 ```
 
-Dấu chấm `.` chỉ thư mục hiện tại. Khi truyền một đường dẫn tồn tại, chương trình lấy `Files.getFileStore(path)` và in tên store, loại store, `isReadOnly` và ba dung lượng thực của **volume chứa path**. Không cung cấp stdout giả cho phần này vì các giá trị **không cố định** giữa máy, container, mount hoặc thời điểm.
+The dot `.` refers to the current directory. When an existing path is passed, the program calls `Files.getFileStore(path)` and prints the store name, store type, `isReadOnly`, and the three real capacities of the **volume containing the path**. No fake stdout is provided for this part because values **are not fixed** across machines, containers, mounts, or timestamps.
 
-Chương trình mặc định **không ghi tệp, không xóa tệp và không dự trữ dung lượng**. Nó chỉ chạy minh họa dữ liệu giả định. Chế độ có tham số chỉ đọc metadata file store.
+By default, the program **does not write files, delete files, or reserve space**. It simply runs an illustration with hypothetical data. The argument mode only reads file store metadata.
 
-### Phân tích stdout cố định
+### Analysis of Deterministic Stdout
 
-1. Tổng 100 GiB, trống chưa phân bổ 40 GiB, usable 25 GiB.
-2. Ước tính đã phân bổ: `100 - 40 = 60 GiB`.
-3. Chênh chưa phân bổ nhưng không được báo usable: `40 - 25 = 15 GiB`.
-4. Ba phần trăm đều chia cho `total`: 60%, 40%, 25%. Không cộng 60% và 25% để tìm 100%.
-5. Pre-check 20 GiB trả true vì `20 <= 25`; pre-check 30 GiB trả false. **True chỉ là hint**, không bảo đảm write thành công.
-6. `totalMinusUsableGiB=75` khác `allocatedEstimateGiB=60`: không được gọi 75 GiB là “đã phân bổ” trong ví dụ.
-7. `percent(0, 0)` trả `n/a` thay vì chia cho 0.
-8. Bộ số giả định không nhất quán `(total=100, unallocated=150)` khiến `typicalOrdering` trả false. Chương trình tránh tính “used” từ bộ số bất thường.
-9. Khi chạy với đối số, code in thông tin live nhưng **không suy ra bảo đảm ghi**.
+1. Total 100 GiB, unallocated 40 GiB, usable 25 GiB.
+2. Allocated estimate: `100 - 40 = 60 GiB`.
+3. Unallocated-but-not-reported-usable difference: `40 - 25 = 15 GiB`.
+4. All three percentages divide by `total`: 60%, 40%, 25%. Do not add 60% and 25% looking for 100%.
+5. The 20 GiB pre-check returns true because `20 <= 25`; the 30 GiB pre-check returns false. **`True` is only a hint**, not a guarantee that writing succeeds.
+6. `totalMinusUsableGiB=75` differs from `allocatedEstimateGiB=60`: 75 GiB must not be called "allocated" in the example.
+7. `percent(0, 0)` returns `n/a` instead of dividing by 0.
+8. The inconsistent hypothetical tuple `(total=100, unallocated=150)` causes `typicalOrdering` to return false. The program avoids calculating "used" from anomalous numbers.
+9. When run with an argument, the code prints live info yet **infers no write guarantee**.
 
-### Vì sao ví dụ không cố gắng dự đoán số liệu thật?
+### Why Doesn't the Example Try to Predict Real Metrics?
 
-Một chương trình giáo dục cần stdout xác định cho phép QA chính xác; còn chỉ số storage thật vốn thay đổi liên tục. Tách phần **mô phỏng để kiểm logic** và **đo hệ thống thật để quan sát** tránh khẳng định sai về dung lượng máy người học.
+An educational program needs deterministic stdout for accurate QA, whereas real storage metrics change continuously. Separating **simulation for testing logic** from **real-system measurement for observation** avoids false assertions about a learner's machine capacity.
 
-## 17. Những lỗi phổ biến và cách sửa
+## 17. Common Mistakes and How to Fix Them
 
-### Lỗi A: Gọi `getTotalSpace()` là dung lượng còn trống
-
-```java
-long free = store.getTotalSpace(); // Sai tên biến và ý nghĩa
-```
-
-**Sửa:** dùng `total`; để hỏi trống dùng `getUnallocatedSpace`, để hỏi khả dụng cho JVM dùng `getUsableSpace`.
-
-### Lỗi B: Lấy `total - usable` làm “đã dùng”
+### Mistake A: Calling `getTotalSpace()` Free Space
 
 ```java
-long used = total - usable; // Không tương đương “đã phân bổ”
+long free = store.getTotalSpace(); // Wrong variable name and meaning
 ```
 
-**Sửa:** nếu số liệu đủ nhất quán, dùng `total - unallocated` như **ước tính đã phân bổ**; giải thích rõ nó không bằng tổng file size.
+**Fix:** use `total`; to query unallocated use `getUnallocatedSpace`, and to query JVM-usable use `getUsableSpace`.
 
-### Lỗi C: Cho rằng `unallocated == usable`
+### Mistake B: Treating `total - usable` as "Used"
 
-Điều này không phải bất biến. Quota, quyền, vùng dành riêng, provider và khác biệt thời điểm lấy mẫu có thể khiến hai số khác nhau.
+```java
+long used = total - usable; // Not equivalent to "allocated"
+```
 
-**Sửa:** hiển thị cả hai khi phân tích không gian hệ thống và ưu tiên `usable` để đánh giá sơ bộ dung lượng có thể ghi bởi JVM.
+**Fix:** if metrics are sufficiently consistent, use `total - unallocated` as an **allocated estimate**; make clear it does not equal total file sizes.
 
-### Lỗi D: Tin rằng `usable >= requestBytes` bảo đảm upload thành công
+### Mistake C: Assuming `unallocated == usable`
 
-`getUsableSpace` chỉ là hint, có thể lỗi thời trước khi ghi. Ngoài hết chỗ còn có permission, network, file lock và các điều kiện I/O khác.
+This is not an invariant. Quotas, permissions, reserved regions, providers, and sampling-time differences can make the two numbers diverge.
 
-**Sửa:** giữ pre-check như cảnh báo, vẫn `try/catch IOException` ở bước ghi và xử lý cleanup.
+**Fix:** display both when analyzing system space and prefer `usable` for preliminary assessment of space writable by the JVM.
 
-### Lỗi E: Lấy FileStore của thư mục làm việc, nhưng ghi vào volume khác
+### Mistake D: Believing `usable >= requestBytes` Guarantees Upload Success
+
+`getUsableSpace` is only a hint that can become stale before writing. Besides running out of space, permissions, network, file locks, and other I/O conditions exist.
+
+**Fix:** keep the pre-check as an advisory warning, still `try/catch IOException` during writing, and handle cleanup.
+
+### Mistake E: Getting the FileStore of the Working Directory While Writing to Another Volume
 
 ```java
 FileStore wrongStore = Files.getFileStore(Path.of("."));
-// Nhưng file thật được ghi sang một mount/volume khác.
+// Yet the actual file is written to another mount/volume.
 ```
 
-**Sửa:** lấy store của **thư mục đích thực sự tồn tại**.
+**Fix:** obtain the store of the **actual existing destination directory**.
 
-### Lỗi F: Dùng `int` và phép chia nguyên
+### Mistake F: Using `int` and Integer Division
 
 ```java
-int size = 100 * 1024 * 1024 * 1024; // Có thể tràn int
-long percent = (free / total) * 100; // Có thể thành 0
+int size = 100 * 1024 * 1024 * 1024; // May overflow int
+long percent = (free / total) * 100; // May become 0
 ```
 
-**Sửa:** dùng `long`/`1024L`, `Math.multiplyExact` khi cần và phép chia số thực cho tỷ lệ.
+**Fix:** use `long`/`1024L`, `Math.multiplyExact` when needed, and floating-point division for ratios.
 
-### Lỗi G: Nhầm GB với GiB
+### Mistake G: Confusing GB with GiB
 
-Dùng 1000³ để đổi GB, 1024³ để đổi GiB. Nếu giao diện ghi “GB” nhưng tính bằng GiB, người dùng thấy các số khác báo cáo của hệ điều hành.
+Use 1000³ to convert to GB and 1024³ to convert to GiB. If a UI writes "GB" yet calculates in GiB, users see numbers differing from OS reports.
 
-**Sửa:** khai báo nhất quán đơn vị và công thức.
+**Fix:** declare units and formulas consistently.
 
-### Lỗi H: Tưởng `store.isReadOnly() == false` nghĩa là mọi thư mục writable
+### Mistake H: Thinking `store.isReadOnly() == false` Means Every Folder Is Writable
 
-`isReadOnly` mô tả file store, không phải quyền tạo file của user đối với mọi path. **Sửa:** xử lý quyền trên đường dẫn cụ thể và lỗi ghi thật.
+`isReadOnly` describes the file store, not the user's file-creation permissions for every path. **Fix:** handle path-specific permissions and actual write errors.
 
-### Lỗi I: Coi ba phép đo tạo một snapshot nguyên tử
+### Mistake I: Treating the Three Measurements as an Atomic Snapshot
 
-Các lời gọi là độc lập; hệ thống có thể thay đổi giữa chúng. **Sửa:** dùng dấu thời gian, diễn giải là số gần thời điểm đo và tránh suy ra số âm không hợp lý.
+The calls are independent; the system can change between them. **Fix:** include timestamps, interpret them as near-time measurements, and avoid deriving nonsensical negative numbers.
 
-### Lỗi J: Cộng `Files.size` của thư mục rồi so trực tiếp với `usedEstimate`
+### Mistake J: Summing `Files.size` of a Directory and Comparing Directly with `usedEstimate`
 
-Dữ liệu folder không bao gồm toàn bộ filesystem, còn allocated space có thể gồm metadata, files ngoài folder, snapshot và cơ chế file system khác.
+Folder data does not cover the entire filesystem, while allocated space can include metadata, files outside the folder, snapshots, and other file-system mechanisms.
 
-**Sửa:** xem phép đo folder và FileStore là hai tầng khác nhau.
+**Fix:** treat folder measurements and FileStore metrics as two different layers.
 
-### Lỗi K: Hardcode kết quả FileStore cho mọi máy
+### Mistake K: Hardcoding FileStore Results Across All Machines
 
-FileStore của Windows, Linux, container, máy ảo hoặc network storage có thể báo hoàn toàn khác.
+FileStores on Windows, Linux, containers, VMs, or network storage can report completely differently.
 
-**Sửa:** test logic bằng số giả định, test integration trên môi trường được hỗ trợ và không assert literal capacity thật.
+**Fix:** test logic with hypothetical data, run integration tests on supported environments, and do not assert literal real capacities.
 
-### Lỗi L: Không xử lý `IOException` khi đọc thống kê
+### Mistake L: Not Handling `IOException` When Reading Statistics
 
-Ba phương thức có `throws IOException`. **Sửa:** báo lỗi đo lường thật, không tự mặc định mọi lỗi nghĩa là “còn 0 byte” vì điều này làm sai thông tin vận hành.
+All three methods declare `throws IOException`. **Fix:** report genuine measurement errors; do not default every error to "0 bytes free" because that distorts operational data.
 
-## 18. Checklist khi làm tính năng thực tế
+## 18. Checklist for Real Feature Implementation
 
-1. **Đường dẫn ghi thật ở đâu?** Xác định thư mục đích có tồn tại.
-2. **Bạn muốn hiển thị tổng, trống hay usable?** Chọn đúng phương thức.
-3. **Dữ liệu là byte hay GiB/GB?** Ghi rõ đơn vị.
-4. **Có sử dụng `long` không?** Không lưu bytes vào `int`.
-5. **Số liệu có thay đổi theo thời điểm không?** Đánh timestamp và refresh phù hợp.
-6. **Bạn có tính used từ `total - unallocated`?** Chỉ xem là ước lượng allocated; tránh `total - usable`.
-7. **Có suy ra reserved bytes từ phép trừ không?** Không gán nguyên nhân cụ thể khi chỉ có ba số.
-8. **Có giới hạn quota/permission không?** Đừng tin unallocated = usable.
-9. **File store có read-only không?** Tham khảo `isReadOnly` và quyền thư mục.
-10. **Có dùng pre-check làm bảo đảm không?** Không, vẫn xử lý lỗi I/O khi ghi.
-11. **Có giới hạn file size/transaction quota không?** Tính theo policy của ứng dụng, không chỉ theo store.
-12. **Có dùng đường dẫn của đúng mount không?** Tránh đọc từ một volume rồi ghi sang volume khác.
-13. **Phần trăm có chia cho 0 không?** Nếu total không hợp lệ, hiển thị n/a.
-14. **Các phép đo có thể không nhất quán không?** Hiển thị raw values, tránh kết quả trừ âm.
-15. **Có test trên storage ảo/mạng không?** Provider có thể báo khác local disk.
-16. **Có cộng trùng file stores không?** Kiểm mô hình volume/storage pool khi tổng hợp.
-17. **Bạn có phân biệt FileStore và tổng Files.size không?** Hai số không đồng nghĩa.
-18. **Nếu ghi file quan trọng bị lỗi giữa chừng thì sao?** Xử lý file tạm, cleanup và thông báo chính xác.
+1. **Where is the real write path?** Identify an existing destination directory.
+2. **Do you want to display total, unallocated, or usable?** Pick the right method.
+3. **Is the data in bytes or GiB/GB?** Label units clearly.
+4. **Are you using `long`?** Do not store byte counts in `int`.
+5. **Can metrics change over time?** Timestamp them and refresh appropriately.
+6. **Do you compute used from `total - unallocated`?** Treat it strictly as an allocated estimate; avoid `total - usable`.
+7. **Do you infer reserved bytes from subtraction?** Do not assign a specific cause given only the three numbers.
+8. **Are there quota/permission limits?** Do not assume unallocated = usable.
+9. **Is the file store read-only?** Check `isReadOnly` and directory permissions.
+10. **Do you use pre-checks as guarantees?** No; still handle I/O errors during writes.
+11. **Are there file-size/transaction quota limits?** Enforce per application policy, not solely per store.
+12. **Are you using the path on the right mount?** Avoid reading from one volume and writing to another.
+13. **Could percentages divide by 0?** If total is invalid, display n/a.
+14. **Can measurements be inconsistent?** Display raw values and avoid negative subtraction results.
+15. **Have you tested on virtual/network storage?** Providers may report differently from local disks.
+16. **Could you double-count file stores?** Check volume/storage-pool models when aggregating.
+17. **Do you distinguish FileStore metrics from total `Files.size`?** The two numbers are not synonymous.
+18. **What if writing an important file fails midway?** Handle temporary files, cleanup, and accurate error reporting.
 
-## 19. Bài tập tự đánh giá
+## 19. Self-Assessment Exercises
 
-**Câu 1.** `getTotalSpace()` trả về byte tổng, byte trống hay byte khả dụng cho JVM?
+**Question 1.** Does `getTotalSpace()` return total bytes, unallocated bytes, or JVM-usable bytes?
 
-**Câu 2.** `getUnallocatedSpace()` có luôn bằng `getUsableSpace()` không?
+**Question 2.** Does `getUnallocatedSpace()` always equal `getUsableSpace()`?
 
-**Câu 3.** Cho `total=100 GiB`, `unallocated=40 GiB`, `usable=25 GiB`. Ước lượng đã phân bổ bằng bao nhiêu?
+**Question 3.** Given `total=100 GiB`, `unallocated=40 GiB`, `usable=25 GiB`, what is the allocated estimate?
 
-**Câu 4.** Cùng bộ số trên, vì sao `total - usable = 75 GiB` **không** thể gọi là phần đã phân bổ?
+**Question 4.** With the same numbers, why **cannot** `total - usable = 75 GiB` be called the allocated portion?
 
-**Câu 5.** Chênh `unallocated - usable = 15 GiB` có chứng minh 15 GiB đều bị hệ điều hành giữ lại không?
+**Question 5.** Does the difference `unallocated - usable = 15 GiB` prove all 15 GiB are reserved by the OS?
 
-**Câu 6.** Nếu `usable=5 GiB` và file dự định ghi 4 GiB, Java có bảo đảm ghi thành công không?
+**Question 6.** If `usable=5 GiB` and a planned file write is 4 GiB, does Java guarantee the write succeeds?
 
-**Câu 7.** Tại sao phải gọi `Files.getFileStore(targetDirectory)` thay vì luôn gọi cho `"."`?
+**Question 7.** Why must you call `Files.getFileStore(targetDirectory)` instead of always calling it on `"."`?
 
-**Câu 8.** Ba lời gọi đo dung lượng có tạo snapshot nguyên tử không?
+**Question 8.** Do the three space calls form an atomic snapshot?
 
-**Câu 9.** `getTotalSpace` trả về byte, vậy muốn hiển thị GiB chia cho số nào?
+**Question 9.** `getTotalSpace` returns bytes; what do you divide by to display GiB?
 
-**Câu 10.** `isReadOnly()==false` có chứng minh ứng dụng ghi được thư mục `/protected` không?
+**Question 10.** Does `isReadOnly()==false` prove the application can write to `/protected`?
 
-**Câu 11.** Một thư mục chứa tổng `Files.size` là 20 GiB nhưng FileStore báo đã phân bổ 70 GiB. Có chắc số đo sai không?
+**Question 11.** A directory has total `Files.size` of 20 GiB, yet FileStore reports 70 GiB allocated. Is a measurement definitely wrong?
 
-**Câu 12.** Vì sao test không nên `assertEquals(100*GiB, Files.getFileStore(Path.of(".")).getTotalSpace())`?
+**Question 12.** Why shouldn't a test run `assertEquals(100*GiB, Files.getFileStore(Path.of(".")).getTotalSpace())`?
 
-**Câu 13.** Nếu total=0, nên hiển thị `usedPercent` bao nhiêu?
+**Question 13.** If total=0, what should `usedPercent` display?
 
-**Câu 14.** Tại sao `long request = 100 * 1024 * 1024 * 1024` có thể sai dù biến đích là `long`?
+**Question 14.** Why can `long request = 100 * 1024 * 1024 * 1024` be wrong even though the target variable is `long`?
 
-**Câu 15.** Ba chỉ số FileStore được giới thiệu mới ở Java 10 hay đã có từ trước?
+**Question 15.** Were the three FileStore metrics newly introduced in Java 10, or did they exist earlier?
 
-**Đáp án:**
+**Answers:**
 
-1. Byte **tổng dung lượng file store**.
-2. Không. `usable` đo byte khả dụng cho JVM; quota/quyền/dự trữ và hoàn cảnh khác có thể tạo chênh.
-3. `100 - 40 = 60 GiB`, chỉ là ước lượng phần đã phân bổ.
-4. Vì 75 gồm cả phần đã phân bổ và phần trống nhưng không được báo dùng được cho JVM.
-5. Không. Chênh lệch là dữ liệu quan sát, không xác định chính xác mọi nguyên nhân.
-6. Không. Pre-check chỉ là hint; vẫn phải xử lý lỗi ghi.
-7. Để kiểm tra đúng volume/mount thực sự chứa file sẽ lưu.
-8. Không. Các phép đo độc lập; hệ thống có thể đổi giữa chúng.
-9. Chia cho `1024L * 1024L * 1024L`; ghi đơn vị GiB.
-10. Không. Quyền path và các lỗi I/O là chuyện riêng.
-11. Không. Tổng size file của folder khác allocated space trên cả store.
-12. Dung lượng máy, mount và thời điểm khác nhau; test nên dùng dữ liệu mô phỏng cho logic.
-13. `n/a` hoặc trạng thái không xác định; không chia cho 0.
-14. Phép nhân có thể được đánh giá bằng `int` rồi **tràn trước** khi gán sang `long`. Dùng `100L * 1024 * 1024 * 1024`.
-15. `FileStore` và các phép đo này có từ Java 7; `getBlockSize()` được thêm vào Java 10. Các phép đo vẫn được dùng trong Java hiện đại.
+1. Bytes of **total file store capacity**.
+2. No. `usable` measures bytes usable by the JVM; quotas/permissions/reservations and other circumstances can create a difference.
+3. `100 - 40 = 60 GiB`, which is only an estimate of the allocated portion.
+4. Because 75 includes both the allocated portion and unallocated space not reported usable to the JVM.
+5. No. The difference is an observation; it does not pinpoint every exact cause.
+6. No. A pre-check is only a hint; write errors must still be handled.
+7. To inspect the actual volume/mount containing the file to be saved.
+8. No. The measurements are independent; the system can change between them.
+9. Divide by `1024L * 1024L * 1024L`; label the unit GiB.
+10. No. Path permissions and I/O errors are separate matters.
+11. No. Total file size of a folder differs from allocated space across the entire store.
+12. Machine capacity, mounts, and timestamps vary; tests should use simulated data for logic.
+13. `n/a` or unknown status; do not divide by 0.
+14. Multiplication can be evaluated as `int` and **overflow before** assignment to `long`. Use `100L * 1024 * 1024 * 1024`.
+15. `FileStore` and these measurements have existed since Java 7; `getBlockSize()` was added in Java 10. These measurements remain in use in modern Java.
 
-## 20. Ghi nhớ và nguồn Java chính thức
+## 20. Takeaways and Official Java Sources
 
-- **`getTotalSpace()`:** tổng byte của file store.
-- **`getUnallocatedSpace()`:** byte chưa được phân bổ trong file store.
-- **`getUsableSpace()`:** byte được báo khả dụng cho **JVM hiện tại**, không phải bảo đảm ghi.
-- **Ước lượng đã phân bổ:** `total - unallocated` nếu bộ số liệu đủ nhất quán. **Không dùng `total - usable` làm “used”.**
-- **Chênh `unallocated - usable` không tự giải thích được nguyên nhân**; có thể liên quan quota/quyền/dung lượng dành riêng/đặc điểm provider.
-- **Cả ba đo bằng byte `long`, có thể đổi theo thời điểm và không là snapshot nguyên tử.**
-- **Chọn đúng FileStore của thư mục đích**; pre-check không thay `IOException` ở lệnh ghi.
-- Dùng đúng **GiB/GB**, tránh tràn `int` và chia nguyên khi tính tỷ lệ.
-- `FileStore` và ba phép đo thuộc NIO.2 từ Java 7; phần bổ sung `getBlockSize()` xuất hiện ở Java 10. Kiến thức trình bày trong bài vẫn áp dụng hiện nay.
+- **`getTotalSpace()`:** total bytes of the file store.
+- **`getUnallocatedSpace()`:** unallocated bytes in the file store.
+- **`getUsableSpace()`:** bytes reported usable to the **current JVM**, not a write guarantee.
+- **Allocated estimate:** `total - unallocated` if metrics are sufficiently consistent. **Do not use `total - usable` as "used".**
+- **The difference `unallocated - usable` does not explain its own cause**; it may relate to quotas/permissions/reserved space/provider traits.
+- **All three measure in `long` bytes, can change over time, and are not an atomic snapshot.**
+- **Pick the exact FileStore of the destination directory**; pre-checks do not replace `IOException` handling on writes.
+- Use **GiB/GB** accurately, avoiding `int` overflow and integer division when computing ratios.
+- `FileStore` and the three metrics belong to NIO.2 from Java 7; the `getBlockSize()` addition appeared in Java 10. All knowledge presented remains applicable today.
 
-Tài liệu chính thức, còn hiệu lực:
+Official, still-valid documentation:
 
-1. [Java SE 26 — `java.nio.file.FileStore`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileStore.html): khái niệm file store, `getTotalSpace`, `getUnallocatedSpace`, `getUsableSpace`, `isReadOnly` và `getBlockSize`.
-2. [Java SE 26 — `Files.getFileStore(Path)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#getFileStore(java.nio.file.Path)): xác định file store chứa một path và các giới hạn khi file bị chuyển/xóa.
-3. [Java SE 26 — `FileSystem.getFileStores()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystem.html#getFileStores()): liệt kê file store, thứ tự không được cam kết.
-4. [Java SE 26 — `Files.size(Path)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#size(java.nio.file.Path)): kích thước logic file có thể khác dung lượng được cấp phát thực tế.
-5. [Java SE 26 — `java.io.File.getUsableSpace()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/File.html#getUsableSpace()): API tương tự trên `File`, hữu ích để đối chiếu nhưng không thay ngữ nghĩa `FileStore`.
+1. [Java SE 26 — `java.nio.file.FileStore`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileStore.html): file store concept, `getTotalSpace`, `getUnallocatedSpace`, `getUsableSpace`, `isReadOnly`, and `getBlockSize`.
+2. [Java SE 26 — `Files.getFileStore(Path)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#getFileStore(java.nio.file.Path)): identifying the file store containing a path and limitations when a file is moved/deleted.
+3. [Java SE 26 — `FileSystem.getFileStores()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystem.html#getFileStores()): enumerating file stores, with no guaranteed ordering.
+4. [Java SE 26 — `Files.size(Path)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#size(java.nio.file.Path)): logical file size may differ from actual allocated space.
+5. [Java SE 26 — `java.io.File.getUsableSpace()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/File.html#getUsableSpace()): similar API on `File`, useful for comparison without replacing `FileStore` semantics.

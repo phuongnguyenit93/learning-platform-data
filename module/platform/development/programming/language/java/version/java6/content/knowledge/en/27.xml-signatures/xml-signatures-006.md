@@ -1,48 +1,48 @@
-# Enveloped, enveloping và detached signature
+# Enveloped, Enveloping, and Detached Signatures
 
-## 1. Cùng là XML Digital Signature, nhưng ký dữ liệu ở đâu?
+## 1. Same XML Digital Signature, Yet Where Is the Signed Data Located?
 
-**XML Digital Signature (XMLDSig)** là định dạng chữ ký số thể hiện bằng XML. Nó cho phép kiểm tra dữ liệu được tham chiếu có thay đổi hay không và liệu chữ ký mật mã có được tạo bởi private key tương ứng với public key xác minh. **Để kết luận ai đã ký và người đó có quyền làm gì, ứng dụng còn phải kiểm tra danh tính/trust/ủy quyền của public key**. XMLDSig **không mã hóa nội dung**; dữ liệu đã ký thường vẫn đọc được.
+**XML Digital Signature (XMLDSig)** is a digital signature format expressed in XML. It lets you check whether referenced data has been altered and whether the cryptographic signature was created by the private key corresponding to the verifying public key. **To conclude who signed and what they are authorized to do, the application must also verify the identity/trust/authorization of the public key**. XMLDSig **does not encrypt content**; signed data usually remains readable.
 
-Có ba bố cục thường gặp:
+There are three common layouts:
 
-- **Enveloped signature**: phần tử `ds:Signature` được đặt **bên trong** phần XML mà nó ký.
-- **Enveloping signature**: phần XML được ký được đặt **bên trong `ds:Object`**, còn `ds:Object` nằm trong `ds:Signature`.
-- **Detached signature**: `ds:Signature` nằm **ngoài** phần dữ liệu nó ký. Dữ liệu có thể là một phần tử **anh em trong cùng document** hoặc **tệp/bytes bên ngoài**.
+- **Enveloped signature**: the `ds:Signature` element is placed **inside** the XML part that it signs.
+- **Enveloping signature**: the signed XML part is placed **inside `ds:Object`**, while `ds:Object` resides inside `ds:Signature`.
+- **Detached signature**: `ds:Signature` resides **outside** the data it signs. The data can be a **sibling element in the same document** or an **external file/bytes**.
 
-Đó là phân loại **về quan hệ giữa chữ ký và nội dung**, không phải ba thuật toán mật mã. Cả ba đều có thể sử dụng `DigestMethod.SHA256`, `SignatureMethod.RSA_SHA256` và các canonicalization/transforms phù hợp.
+This classification concerns the **relationship between the signature and the content**, not three cryptographic algorithms. All three can use `DigestMethod.SHA256`, `SignatureMethod.RSA_SHA256`, and appropriate canonicalization/transforms.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể nhận diện đúng ba bố cục; hiểu `Reference` và phạm vi dữ liệu được bảo vệ; tạo/kiểm tra chữ ký XML bằng API JSR 105 trong Java 17+; dùng SHA-256 thay cho SHA-1 cũ; đăng ký ID attribute; khóa URI dereferencing nguy hiểm; hiểu XML Signature Wrapping; kiểm thử thay đổi dữ liệu được ký và dữ liệu **không được ký**; phân biệt core cryptographic validation với PKI trust, schema validation và business authorization.
+After this lesson, you will be able to recognize the three layouts; understand `Reference` and the scope of protected data; create/verify XML signatures using the JSR 105 API in Java 17+; use SHA-256 instead of legacy SHA-1; register ID attributes; lock down dangerous URI dereferencing; understand XML Signature Wrapping; test edits to signed data and **unsigned** data; and distinguish core cryptographic validation from PKI trust, schema validation, and business authorization.
 
-## 2. API Java SE hiện hành, nguồn gốc Java 6
+## 2. Current Java SE API, Java 6 Origins
 
-JSR 105 (Java XML Digital Signature API) xuất hiện từ **Java 6** và vẫn là API hiện hành trong **module `java.xml.crypto` của Java SE 26**. Ví dụ trong bài này dùng **Java 17+** và đã được biên dịch/chạy với `javac --release 17`.
+JSR 105 (Java XML Digital Signature API) appeared in **Java 6** and remains the current API in the **`java.xml.crypto` module of Java SE 26**. The examples in this lesson use **Java 17+** and have been compiled/run with `javac --release 17`.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `XMLSignatureFactory.getInstance("DOM")` | Factory tạo/unmarshal XMLDSig theo DOM mechanism |
-| `Reference` | URI chỉ tới data, transforms và digest của data |
-| `DigestMethod` | Thuật toán băm cho dữ liệu mỗi Reference |
-| `SignedInfo` | Chứa CanonicalizationMethod, SignatureMethod và các References |
-| `SignatureMethod` | Thuật toán ký lên canonicalized SignedInfo |
-| `CanonicalizationMethod` | Chuẩn hóa biểu diễn XML của SignedInfo |
-| `Transform` | Xử lý nội dung Referenced data trước khi hash |
-| `XMLSignature` | `sign` hoặc `validate` |
-| `XMLObject` | Dữ liệu bên trong Signature của bố cục enveloping |
-| `DOMStructure` | Bọc DOM Node cho nội dung XMLObject |
-| `DOMSignContext` | Private key, vị trí Signature, đăng ký ID/resolver |
+| `XMLSignatureFactory.getInstance("DOM")` | Factory to create/unmarshal XMLDSig under the DOM mechanism |
+| `Reference` | URI pointing to data, transforms, and data digest |
+| `DigestMethod` | Hash algorithm for each Reference's data |
+| `SignedInfo` | Holds CanonicalizationMethod, SignatureMethod, and References |
+| `SignatureMethod` | Algorithm signing the canonicalized SignedInfo |
+| `CanonicalizationMethod` | Normalizes the XML representation of SignedInfo |
+| `Transform` | Processes Referenced data content before hashing |
+| `XMLSignature` | `sign` or `validate` |
+| `XMLObject` | Data inside Signature in the enveloping layout |
+| `DOMStructure` | Wraps a DOM Node for XMLObject content |
+| `DOMSignContext` | Private key, Signature placement, ID/resolver registration |
 | `DOMValidateContext` | Trusted public key, Signature Node, ID/resolver, security policy |
-| `URIDereferencer` | Quyết định dữ liệu lấy từ Reference URI |
-| `OctetStreamData` | Input bytes cho external detached reference |
-| `KeyInfo` | Metadata gợi ý vị trí key/certificate, **không tự chứng minh trust** |
+| `URIDereferencer` | Determines data fetched from a Reference URI |
+| `OctetStreamData` | Input bytes for external detached references |
+| `KeyInfo` | Metadata hinting key/certificate location; **does not prove trust by itself** |
 
-Package của chữ ký là `javax.xml.crypto.dsig`, không phải `java.security.Signature` trực tiếp (dù JSR 105 dùng JCA engines bên dưới). API có thể làm việc với XML hoặc binary referenced data.
+The signature package is `javax.xml.crypto.dsig`, not `java.security.Signature` directly (though JSR 105 uses JCA engines underneath). The API can work with XML or binary referenced data.
 
-**Đúng lịch sử, vẫn dạy hiện hành:** `SignatureMethod.RSA_SHA256` có trong JDK 17+ (constant Javadoc từ Java 11), còn cú pháp Java text blocks và `List.of` là tính năng Java mới hơn Java 6. Vì vậy **không** khẳng định code chạy nguyên xi trên JDK 6; kiến thức XMLDSig bắt đầu từ Java 6 nhưng ứng dụng hiện đại nên build/run theo JDK đang được hỗ trợ.
+**Historically accurate, still taught as current:** `SignatureMethod.RSA_SHA256` is available in JDK 17+ (Javadoc constant since Java 11), while Java text blocks and `List.of` are newer Java features than Java 6. Therefore, do **not** claim the code runs unmodified on JDK 6; XMLDSig concepts started in Java 6, but modern applications should build/run on a supported JDK.
 
-## 3. Cấu trúc chung của một chữ ký XML
+## 3. General Structure of an XML Signature
 
 ~~~xml
 <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
@@ -56,34 +56,34 @@ Package của chữ ký là `javax.xml.crypto.dsig`, không phải `java.securit
     </ds:Reference>
   </ds:SignedInfo>
   <ds:SignatureValue>...</ds:SignatureValue>
-  <!-- ds:KeyInfo (tùy chọn) -->
-  <!-- ds:Object (tùy chọn) -->
+  <!-- ds:KeyInfo (optional) -->
+  <!-- ds:Object (optional) -->
 </ds:Signature>
 ~~~
 
-Đây chỉ là **sơ đồ cấu trúc**, có dấu `...` minh họa, không phải chữ ký có thể validate. Namespace `http://www.w3.org/2000/09/xmldsig#` là định danh chính; prefix `ds` chỉ là alias.
+This is only a **structural diagram** with illustrative `...` placeholders, not a verifiable signature. The namespace `http://www.w3.org/2000/09/xmldsig#` is the primary identifier; the `ds` prefix is merely an alias.
 
-### 3.1. Hai bước mật mã bắt buộc
+### 3.1. Two Mandatory Cryptographic Steps
 
-**Digest verification:** với mỗi `Reference`, resolver xác định data được tham chiếu; áp dụng transforms theo thứ tự; băm bằng `DigestMethod`; so với `DigestValue`.
+**Digest verification:** for each `Reference`, the resolver locates the referenced data; applies transforms in order; hashes with `DigestMethod`; compares against `DigestValue`.
 
-**Signature verification:** canonicalize `SignedInfo` theo `CanonicalizationMethod` rồi dùng `SignatureMethod` và public key đã tin cậy để kiểm tra `SignatureValue`.
+**Signature verification:** canonicalizes `SignedInfo` per `CanonicalizationMethod`, then uses `SignatureMethod` and a trusted public key to verify `SignatureValue`.
 
-`XMLSignature.validate(context)` thực hiện **core validation** hai mặt trên. Một Boolean `true` **không** có nghĩa tất cả nodes XML được bảo vệ hay mọi business rule đều đúng. Ứng dụng phải xác định chính xác **node/bytes nào được ký** và chỉ đọc dữ liệu nghiệp vụ **từ đối tượng đó** sau khi verify.
+`XMLSignature.validate(context)` performs the two-sided **core validation** above. A boolean `true` **does not** mean all XML nodes are protected or all business rules hold. The application must identify the exact **node/bytes that were signed** and read business data **only from that object** after verification.
 
-### 3.2. DigestMethod khác SignatureMethod
+### 3.2. DigestMethod Differs from SignatureMethod
 
-| Khái niệm | Ví dụ hiện đại | Chức năng |
+| Concept | Modern example | Function |
 | --- | --- | --- |
-| `DigestMethod.SHA256` | SHA-256 | Hash nội dung mà Reference trỏ tới |
-| `SignatureMethod.RSA_SHA256` | RSA/SHA-256 | Ký canonicalized SignedInfo bằng private key |
-| `CanonicalizationMethod.EXCLUSIVE` | Exclusive XML Canonicalization | Chuẩn hóa SignedInfo trước ký |
-| `Transform.ENVELOPED` | Enveloped transform | Loại chính Signature khỏi dữ liệu được hash |
-| `CanonicalizationMethod.EXCLUSIVE` dạng Reference Transform | Exclusive C14N | Chuẩn hóa node-set XML được tham chiếu |
+| `DigestMethod.SHA256` | SHA-256 | Hashes the content pointed to by Reference |
+| `SignatureMethod.RSA_SHA256` | RSA/SHA-256 | Signs canonicalized SignedInfo with the private key |
+| `CanonicalizationMethod.EXCLUSIVE` | Exclusive XML Canonicalization | Normalizes SignedInfo prior to signing |
+| `Transform.ENVELOPED` | Enveloped transform | Excludes Signature itself from hashed data |
+| `CanonicalizationMethod.EXCLUSIVE` as Reference Transform | Exclusive C14N | Normalizes referenced XML node-set |
 
-**Canonicalization không phải encryption.** Nó biến biểu diễn XML thành một dạng chuẩn theo thuật toán, không làm nội dung trở nên bí mật.
+**Canonicalization is not encryption.** It converts an XML representation into an algorithmically canonical form; it does not make content secret.
 
-## 4. Enveloped: chữ ký ở trong phần tử được ký
+## 4. Enveloped: Signature Inside the Signed Element
 
 ~~~xml
 <Invoice Id="invoice-42">
@@ -94,9 +94,9 @@ Package của chữ ký là `javax.xml.crypto.dsig`, không phải `java.securit
 </Invoice>
 ~~~
 
-Đây là sơ đồ minh họa. `Invoice` là đối tượng được ký, còn `ds:Signature` nằm bên trong nó. Để tránh chữ ký bị bao gồm trong chính digest mà nó đang tính, Reference thường cần **`Transform.ENVELOPED`**.
+This is an illustrative diagram. `Invoice` is the signed object, and `ds:Signature` sits inside it. To avoid including the signature inside the digest it is computing, the Reference usually requires **`Transform.ENVELOPED`**.
 
-### 4.1. Reference cho enveloped
+### 4.1. Reference for Enveloped
 
 ~~~java
 Reference reference = factory.newReference(
@@ -110,22 +110,22 @@ Reference reference = factory.newReference(
     null, null);
 ~~~
 
-Đây là **đoạn trích**, không phải file độc lập; `factory` là `XMLSignatureFactory`. Thứ tự transforms quan trọng: loại chữ ký trước, canonicalize sau. Một lựa chọn khác là `URI=""` để tham chiếu toàn document, nhưng fragment `#id` giúp application ràng buộc rõ đối tượng nghiệp vụ nếu ID được đăng ký/kiểm tra đúng.
+This is an **excerpt**, not a standalone file; `factory` is an `XMLSignatureFactory`. Transform order matters: remove the signature first, canonicalize second. Another option is `URI=""` to reference the whole document, though a `#id` fragment helps the application bind clearly to the business object if the ID is properly registered/checked.
 
-### 4.2. Id trong DOM không tự được nhận là XML ID
+### 4.2. Id in DOM Is Not Automatically Treated as an XML ID
 
 ~~~java
 DOMSignContext ctx = new DOMSignContext(privateKey, invoice);
 ctx.setIdAttributeNS(invoice, null, "Id");
 ~~~
 
-Cần gắn attribute `Id` đúng element và đúng namespace vào signing context. Khi verify, `DOMValidateContext` cũng cần biết đúng ID ấy nếu parser/provider chưa tự xác định được kiểu ID. Dùng literal `Id` không có nghĩa DOM tự đảm bảo unique.
+The `Id` attribute must be bound with the right element and namespace in the signing context. During verification, `DOMValidateContext` also needs to know that exact ID if the parser/provider has not already typed the ID. Using a literal `Id` does not mean DOM automatically guarantees uniqueness.
 
-### 4.3. Ý nghĩa của tamper
+### 4.3. Significance of Tampering
 
-Nếu ký `<Amount>900</Amount>` rồi sửa thành `901` thì Reference digest của Invoice phải fail. Nếu chỉ ký một subtree nhỏ, các phần XML khác không nằm trong Reference có thể bị sửa mà core validation vẫn true. **Luôn quyết định phạm vi ký dựa trên business contract**, không dựa vào việc mắt thấy Signature nằm trong file.
+If `<Amount>900</Amount>` is signed and then changed to `901`, the Invoice Reference digest must fail. If only a small subtree is signed, other XML parts outside the Reference can be edited while core validation remains true. **Always determine signing scope from the business contract**, not from visually spotting a Signature in the file.
 
-## 5. Enveloping: data nằm bên trong ds:Object của Signature
+## 5. Enveloping: Data Inside Signature's ds:Object
 
 ~~~xml
 <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
@@ -139,9 +139,9 @@ Nếu ký `<Amount>900</Amount>` rồi sửa thành `901` thì Reference digest 
 </ds:Signature>
 ~~~
 
-Đây là minh họa hình dạng, chưa có chữ ký hợp lệ. Phần `Message` được bọc bởi `ds:Object`, và `Reference` chỉ tới **Object có ID cụ thể**. Không sử dụng `Transform.ENVELOPED` trong Reference tới Object vì Signature không nằm **bên trong Object**.
+This is a structural illustration without a valid signature. `Message` is wrapped inside `ds:Object`, and `Reference` points to the **Object with that specific ID**. Do not use `Transform.ENVELOPED` in a Reference pointing to Object because Signature is not located **inside Object**.
 
-### 5.1. XMLObject trong Java
+### 5.1. XMLObject in Java
 
 ~~~java
 XMLObject object = factory.newXMLObject(
@@ -157,17 +157,17 @@ XMLSignature signature = factory.newXMLSignature(
     signedInfo, null, List.of(object), "sig-42", null);
 ~~~
 
-Đây là **đoạn trích** với các biến `factory`, `payloadElement` và `signedInfo` đã được khởi tạo. Trong code runnable ở mục 9, XMLObject có `Id="object-42"` và chứa `Message`, còn Signature là root document.
+This is an **excerpt** with variables `factory`, `payloadElement`, and `signedInfo` already initialized. In the runnable code in Section 9, `XMLObject` has `Id="object-42"` and contains `Message`, while `Signature` is the document root.
 
-### 5.2. Đừng nhầm Object với toàn bộ nội dung nghiệp vụ
+### 5.2. Do Not Confuse Object with All Business Content
 
-`ds:Object` có thể chứa XML, arbitrary data hoặc cấu trúc như `Manifest`. **Core validation** không tự cho phép ứng dụng giả định mọi thứ bên trong Signature đều là payload đã ký nếu Reference trỏ tới một đối tượng khác. Đặc biệt, Manifest references có quy tắc validation riêng; trong JDK, property `org.jcp.xml.dsig.validateManifests` ảnh hưởng việc kiểm tra chúng, mặc định false. Ví dụ của bài **không dùng Manifest**.
+`ds:Object` can hold XML, arbitrary data, or structures like `Manifest`. **Core validation** does not let an application assume everything inside Signature is signed payload if the Reference points to a different object. Notably, Manifest references have separate validation rules; in the JDK, property `org.jcp.xml.dsig.validateManifests` controls checking them, defaulting to false. This lesson's examples **do not use Manifest**.
 
-Enveloping thường thuận tiện khi muốn phân phối một **gói XML Signature mang chính payload**. Với dữ liệu lớn, DOM XMLObject có thể tốn heap; detached external có thể phù hợp hơn nếu kèm thiết kế storage/resolver an toàn.
+Enveloping is often convenient when distributing a **self-contained XML Signature package carrying the payload**. For large data, DOM `XMLObject` can consume significant heap; detached external may fit better when paired with a safe storage/resolver design.
 
-## 6. Detached: chữ ký nằm ngoài dữ liệu được ký
+## 6. Detached: Signature Resides Outside Signed Data
 
-### 6.1. Same-document detached: hai phần tử anh em
+### 6.1. Same-Document Detached: Two Sibling Elements
 
 ~~~xml
 <Bundle>
@@ -181,154 +181,154 @@ Enveloping thường thuận tiện khi muốn phân phối một **gói XML Sig
 </Bundle>
 ~~~
 
-`Payload` và `ds:Signature` là **sibling elements** trong `Bundle`. Theo W3C, đây **vẫn là detached**, dù XML chỉ có một file. Data được Reference bảo vệ là **Payload**, không phải toàn bộ Bundle.
+`Payload` and `ds:Signature` are **sibling elements** inside `Bundle`. Per W3C, this **is still detached**, even though the XML is a single file. The data protected by Reference is **`Payload`**, not the entire `Bundle`.
 
-Khi ký đúng Payload:
+When `Payload` is properly signed:
 
-- Sửa `Payload` → verify **false**.
-- Sửa `UnsignedNote` → verify **vẫn true**, vì note **ngoài phạm vi được ký**.
-- Không cần `Transform.ENVELOPED`, vì Signature không nằm trong Payload.
-- Ứng dụng **không được dựa vào UnsignedNote làm dữ liệu đã được phê duyệt**; nếu quan trọng, phải đưa note vào phạm vi ký hoặc có cơ chế xác thực khác.
+- Modifying `Payload` → verification returns **false**.
+- Modifying `UnsignedNote` → verification **still returns true**, because the note is **outside the signed scope**.
+- `Transform.ENVELOPED` is not needed, because Signature is not inside Payload.
+- The application **must not rely on UnsignedNote as approved data**; if important, include the note in the signed scope or apply another authentication mechanism.
 
-### 6.2. External detached: signature và dữ liệu tách riêng
+### 6.2. External Detached: Signature and Data Are Separate
 
 ~~~text
-Data riêng:      invoice=42;amount=900
+Separate data:   invoice=42;amount=900
 Signature XML:   <ds:Signature><ds:SignedInfo><ds:Reference
                    URI="urn:lesson:payload:42"/> ...</ds:SignedInfo>...</ds:Signature>
 ~~~
 
-Đây là **sơ đồ text**, không phải XML signature hoàn chỉnh. Signature nằm trong một tài liệu riêng; `Reference URI` trỏ tới data có thể là **binary bytes**, XML file hoặc một content object của storage.
+This is a **text diagram**, not a complete XML signature. The signature lives in a separate document; `Reference URI` points to data that may be **binary bytes**, an XML file, or a storage content object.
 
-Một chữ ký external detached đúng sẽ fail nếu bytes nhận được khi verify không còn đúng bytes đã được hash khi sign. Với dữ liệu ngoài dạng **octet stream**, thay đổi một byte, newline hoặc encoding có thể thay digest. Nếu muốn canonicalize external XML thay vì ký exact bytes, cần quy định transforms/c14n chung cho cả hai bên.
+A valid external detached signature will fail if the bytes received at verification time differ from the exact bytes hashed during signing. For external **octet stream** data, changing a single byte, newline, or encoding alters the digest. If you want to canonicalize external XML rather than sign exact bytes, both sides must agree on shared transforms/C14N.
 
-### 6.3. Không để URI tự dẫn tới mạng và file tùy ý
+### 6.3. Never Let URIs Lead Arbitrarily to Network or Files
 
-`Reference URI` nằm trong XML có thể do người khác cung cấp. Nếu cho library tự tải `http://`, `https://` hoặc `file://`, application có thể bị SSRF, đọc private files, đọc cloud metadata hoặc tiêu tốn băng thông.
+`Reference URI` resides inside XML that may be supplied by someone else. Letting the library automatically fetch `http://`, `https://`, or `file://` exposes the application to SSRF, local file disclosure, cloud metadata access, or bandwidth exhaustion.
 
-Trong Java hiện đại, dùng `URIDereferencer` có **allowlist URI** và nội dung do **nguồn đáng tin/được ủy quyền** cung cấp. Ví dụ runnable mục 10 chỉ cho `urn:lesson:payload:42` và trả `OctetStreamData` từ mảng bytes an toàn; không tạo network request.
+In modern Java, use a `URIDereferencer` with a **URI allowlist** where content is served from a **trusted/authorized source**. The runnable example in Section 10 allows only `urn:lesson:payload:42` and returns `OctetStreamData` from a safe byte array, making zero network requests.
 
-## 7. Ký và verify phải nối với phạm vi dữ liệu nghiệp vụ
+## 7. Signing and Verification Must Connect to Business Data Scope
 
-### 7.1. Luồng tạo chữ ký
+### 7.1. Signature Creation Flow
 
 ~~~text
-Chọn đúng business element / byte content
+Select exact business element / byte content
        |
        v
-Tạo Reference URI + Transforms + DigestMethod
+Create Reference URI + Transforms + DigestMethod
        |
        v
-Hash từng Reference -> DigestValue
+Hash each Reference -> DigestValue
        |
        v
-Tạo SignedInfo (C14N, SignatureMethod, references)
+Create SignedInfo (C14N, SignatureMethod, references)
        |
        v
-Ký SignedInfo bằng trusted PrivateKey
+Sign SignedInfo with trusted PrivateKey
        |
        v
-Gắn ds:Signature vào vị trí phù hợp bố cục
+Attach ds:Signature at layout-appropriate location
 ~~~
 
-`XMLSignatureFactory.newXMLSignature` chỉ xây dựng cấu trúc; `XMLSignature.sign(DOMSignContext)` mới thực sự tính digest, SignatureValue và chèn XML vào DOM. `DOMSignContext` có private key, parent node, ID registry và tùy chọn URI resolver.
+`XMLSignatureFactory.newXMLSignature` only builds the structure; `XMLSignature.sign(DOMSignContext)` actually computes digests, `SignatureValue`, and inserts the XML into the DOM. `DOMSignContext` holds the private key, parent node, ID registry, and optional URI resolver.
 
-### 7.2. Luồng xác minh
+### 7.2. Verification Flow
 
 ~~~text
-Parse XML có khóa DTD/XXE, size/depth limits
+Parse XML with DTD/XXE disabled, size/depth limits
        |
        v
-Chọn đúng ds:Signature ở vị trí được chấp nhận
+Select exact ds:Signature at accepted location
        |
        v
-Tạo DOMValidateContext(trusted PublicKey, Signature Node)
+Create DOMValidateContext(trusted PublicKey, Signature Node)
        |
        v
-Bật secureValidation, đăng ký ID, URI allowlist
+Enable secureValidation, register ID, URI allowlist
        |
        v
-Unmarshal, kiểm tra Reference URI/count/transforms/algorithms
+Unmarshal, verify Reference URI/count/transforms/algorithms
        |
        v
 XMLSignature.validate(context)
        |
-       +-- SignatureValue check trên SignedInfo
+       +-- SignatureValue check on SignedInfo
        |
-       +-- Digest checks của từng Reference
-       |
-       v
-Chỉ dùng đúng business node/bytes đã được xác minh
+       +-- Digest checks on each Reference
        |
        v
-Thực hiện thêm kiểm tra PKI trust, authorization, schema
+Consume only the exact verified business node/bytes
+       |
+       v
+Perform additional PKI trust, authorization, and schema checks
 ~~~
 
-**Một boolean `validate()==true` không có nghĩa một node XML tùy ý khác cũng đã được ký.** Ví dụ hệ thống ký `<Invoice Id="original">` nhưng sau đó đọc `//Invoice` khác chưa ký có thể bị **XML Signature Wrapping**.
+**A `validate()==true` boolean does not mean an arbitrary different XML node was signed.** For example, a system signing `<Invoice Id="original">` that later reads a different unsigned `//Invoice` is vulnerable to **XML Signature Wrapping**.
 
-### 7.3. Khóa tin cậy: public key không phải chỉ lấy từ KeyInfo
+### 7.3. Trusted Key: Public Keys Are Not Simply Taken from KeyInfo
 
-Hai chương trình mẫu sinh RSA `KeyPair` tạm và verify bằng `keys.getPublic()` từ **nguồn độc lập**, tức chính fixture. Chúng **không cung cấp PKI production**. Thực tế phải:
+The two sample programs generate an ephemeral RSA `KeyPair` and verify using `keys.getPublic()` from an **independent source** — namely the fixture itself. They **do not provide production PKI**. In practice you must:
 
-- Lấy public key/certificate theo trust store, PKIX path validation, issuer, expiration, revocation/status, key usage và policy.
-- Kiểm tra signer đó có **quyền ký loại tài liệu/nghiệp vụ** tương ứng.
-- Giữ private key trong KeyStore/HSM/key management system, không hardcode hoặc log.
-- Xử lý key rotation, audit, timestamp, long-term verification.
-- Không coi một `KeyInfo` do attacker đính kèm là bằng chứng chứng thư hoặc signer trusted: bất cứ ai cũng có thể tự sinh key và tạo một chữ ký crypto hợp lệ với chính key của họ.
+- Obtain public keys/certificates via trust store, PKIX path validation, issuer, expiration, revocation/status, key usage, and policy.
+- Verify the signer is **authorized to sign that document/business type**.
+- Store private keys in a KeyStore/HSM/key management system, never hardcoding or logging them.
+- Handle key rotation, auditing, timestamps, and long-term verification.
+- Never treat an attacker-attached `KeyInfo` as proof of a trusted certificate or signer: anyone can generate a key pair and produce a cryptographically valid signature with their own key.
 
-### 7.4. Cả XML schema lẫn signature đều cần
+### 7.4. Both XML Schema and Signature Are Needed
 
-Một XML hợp chữ ký số có thể vẫn chứa amount âm, customer ID sai, hoặc thông tin không được phép; cần XSD/domain validation và authorization. Ngược lại XML hợp XSD không chứng minh nội dung không bị sửa. Signature không cung cấp confidentiality; nếu cần bí mật dùng TLS/encryption theo thiết kế.
+An XML document with a valid digital signature can still contain a negative amount, wrong customer ID, or unauthorized data; XSD/domain validation and authorization are needed. Conversely, valid XSD does not prove content was not tampered with. Signatures do not provide confidentiality; use TLS/encryption by design if secrecy is needed.
 
-## 8. Thuật toán còn phù hợp và secure validation
+## 8. Applicable Algorithms and Secure Validation
 
-Ví dụ sử dụng:
+The examples use:
 
-- `DigestMethod.SHA256` — hash Reference.
-- `SignatureMethod.RSA_SHA256` — ký canonicalized SignedInfo.
-- RSA **3072 bits** — key sinh tạm cho fixture.
+- `DigestMethod.SHA256` — Reference hash.
+- `SignatureMethod.RSA_SHA256` — signs canonicalized SignedInfo.
+- **3072-bit** RSA — ephemeral key generated for fixtures.
 - `CanonicalizationMethod.EXCLUSIVE`.
-- Enveloped reference: `Transform.ENVELOPED` rồi exclusive canonicalization.
-- Enveloping và detached sibling: exclusive canonicalization, **không** cần enveloped transform.
+- Enveloped reference: `Transform.ENVELOPED` followed by exclusive canonicalization.
+- Enveloping and detached sibling: exclusive canonicalization, **without** enveloped transform.
 
-Không dùng `RSA_SHA1`, `DSA_SHA1`, MD5/SHA-1 signatures cho ứng dụng mới. Các thuật toán ECDSA-SHA256, RSA-PSS hoặc EdDSA có thể phù hợp với môi trường/hạ tầng hiện đại nếu **JDK/nhà cung cấp và đối tác** hỗ trợ cùng chuẩn, không lựa chọn chỉ dựa vào sở thích.
+Do not use `RSA_SHA1`, `DSA_SHA1`, or MD5/SHA-1 signatures in new applications. ECDSA-SHA256, RSA-PSS, or EdDSA may fit modern environments/infrastructure when **JDK/providers and partners** support the same standard, never chosen purely on preference.
 
-### 8.1. C14N không làm mọi thay đổi XML vô hại
+### 8.1. C14N Does Not Make Every XML Change Harmless
 
-Exclusive C14N chuẩn hóa theo quy tắc, nhưng thay đổi text nodes, significant whitespace, namespace scope, transform order, ID typing hoặc bytes bên ngoài vẫn có thể phá chữ ký. Không parse-serialize XML đã ký rồi mong byte-identical. Nếu muốn xác nhận **XML semantic equality** cần chính sách canonicalization phù hợp, đặc biệt với namespace và detached external payload.
+Exclusive C14N normalizes per rules, yet modifying text nodes, significant whitespace, namespace scope, transform order, ID typing, or external bytes can still break the signature. Never parse-serialize signed XML and assume byte-identity. To confirm **XML semantic equality**, you need an appropriate canonicalization policy, especially regarding namespaces and detached external payloads.
 
-### 8.2. Secure validation của JDK
+### 8.2. JDK Secure Validation
 
-`DOMValidateContext` hỗ trợ:
+`DOMValidateContext` supports:
 
 ~~~java
 ctx.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
 ~~~
 
-Trong JDK hiện đại, secure validation **mặc định bật**. Oracle Java SE 26 mô tả các hạn chế mặc định đối với XMLDSig verification:
+In modern JDKs, secure validation is **enabled by default**. Oracle Java SE 26 documents the default restrictions on XMLDSig verification:
 
-- Cấm XSLT transforms trong chữ ký.
-- Giới hạn số `Reference` và transforms.
-- Cấm MD5/SHA-1 signature và MAC MD5.
-- Chống duplicate Reference IDs và retrieval-method loops.
-- Không cho external `http/https/file` Reference URIs.
-- Kiểm soát độ dài khóa tối thiểu, phụ thuộc `jdk.xml.dsig.secureValidationPolicy`.
-- Những policy chi tiết có thể thay đổi theo JDK version; ngoài ra JDK 26 có cập nhật liên quan XPath transform policies.
+- Prohibits XSLT transforms inside signatures.
+- Caps `Reference` and transform counts.
+- Prohibits MD5/SHA-1 signatures and MD5 MACs.
+- Prevents duplicate Reference IDs and retrieval-method loops.
+- Disallows external `http/https/file` Reference URIs.
+- Enforces minimum key lengths, governed by `jdk.xml.dsig.secureValidationPolicy`.
+- Policy details may change across JDK versions; additionally, JDK 26 introduces updates related to XPath transform policies.
 
-**System property** `org.jcp.xml.dsig.secureValidation` nếu có sẽ **ưu tiên per-context property**. Vì vậy production cần kiểm tra JVM configuration; không giải quyết incompatibility bằng cách vô hiệu hóa secure validation.
+The **system property** `org.jcp.xml.dsig.secureValidation`, if set, **takes precedence over the per-context property**. Therefore, production must inspect JVM configuration; never resolve incompatibility by disabling secure validation.
 
-Một **XSLT transform bên trong ds:Reference** (bị chính sách hạn chế) khác với một chương trình Java dùng XSLT ngoài quy trình chữ ký để chuyển đổi XML ở bước độc lập. Không nới lỏng policy chữ ký để dùng XSLT cho mục đích khác.
+An **XSLT transform inside `ds:Reference`** (restricted by policy) differs from a Java program running XSLT outside the signature workflow to transform XML in an independent step. Do not relax signature policy to use XSLT for other purposes.
 
-## 9. Java 17+ runnable: ba kiểu XMLDSig, verify và tamper tests
+## 9. Java 17+ Runnable: Three XMLDSig Shapes, Verification, and Tamper Tests
 
-File `XmlSignatureShapesDemo.java` được biên dịch và chạy thành công trên OpenJDK 24 với target Java 17. Nó tạo các tài liệu DOM nội bộ, sign RSA-SHA256, verify với `DOMValidateContext`, ràng buộc đúng `Reference URI` và kiểm tra sửa dữ liệu sau khi ký.
+`XmlSignatureShapesDemo.java` compiled and ran successfully on OpenJDK 24 targeting Java 17. It creates internal DOM documents, signs with RSA-SHA256, verifies with `DOMValidateContext`, enforces the exact `Reference URI`, and tests post-signing data modification.
 
-- **Enveloped:** Signature bên trong `Invoice Id="invoice-42"`, reference có enveloped transform.
-- **Enveloping:** Signature root chứa `ds:Object Id="object-42"` và `Message`.
-- **Detached sibling:** Signature và `Payload Id="payload-42"` nằm cùng `Bundle`; `UnsignedNote` không nằm trong reference.
-- Khi sửa signed data, verify trả false; khi sửa riêng unsigned sibling, verify vẫn true.
+- **Enveloped:** Signature inside `Invoice Id="invoice-42"`, reference has enveloped transform.
+- **Enveloping:** Signature root contains `ds:Object Id="object-42"` and `Message`.
+- **Detached sibling:** Signature and `Payload Id="payload-42"` sit together in `Bundle`; `UnsignedNote` is excluded from the reference.
+- Modifying signed data causes verify to return false; modifying only the unsigned sibling leaves verify true.
 
-**Giới hạn:** demo dùng DOM và private key tạm, không có KeyStore/PKI/certificate; không phải hệ thống chống XML Signature Wrapping đầy đủ. XML parser trong demo tạo document mới, không đọc file không tin cậy.
+**Limitations:** the demo uses DOM and ephemeral private keys with no KeyStore/PKI/certificates; it is not a complete anti-XML Signature Wrapping system. The XML parser in the demo creates fresh documents and does not read untrusted files.
 
 ### 9.1. File XmlSignatureShapesDemo.java
 
@@ -522,14 +522,14 @@ public final class XmlSignatureShapesDemo {
 }
 ~~~
 
-### 9.2. Biên dịch/chạy và stdout đã kiểm chứng
+### 9.2. Compile/Run and Verified Stdout
 
 ~~~bash
 javac -encoding UTF-8 --release 17 XmlSignatureShapesDemo.java
 java XmlSignatureShapesDemo
 ~~~
 
-Stdout **chính xác**, chạy thành công trên OpenJDK 24 với `--release 17`:
+**Exact** stdout, executed successfully on OpenJDK 24 with `--release 17`:
 
 ~~~text
 enveloped-valid=true
@@ -542,23 +542,23 @@ detached-payload-tamper-detected=true
 tests=PASS
 ~~~
 
-Giải thích:
+Explanation:
 
-- Enveloped và enveloping đều `valid=true` với dữ liệu không đổi và `tamper-detected=true` sau thay đổi phần **đã ký**.
-- Detached sibling `valid=true` khi Signature và Payload là **sibling** (không phải signature bên trong Payload).
-- `unsigned-sibling-can-change=true` là **điểm bảo mật quan trọng**: thay metadata nằm ngoài Reference thì chữ ký vẫn hợp lệ.
-- `detached-payload-tamper-detected=true` xác nhận chính Payload được Reference trỏ tới được bảo vệ.
-- `tests=PASS` chỉ chứng minh implementation/provider JDK trong môi trường test cho những fixtures cụ thể, **không** khẳng định hệ thống có PKI/trust hoặc anti-wrapping đầy đủ.
+- Both enveloped and enveloping report `valid=true` on unaltered data and `tamper-detected=true` after modifying the **signed** part.
+- Detached sibling reports `valid=true` when `Signature` and `Payload` are **siblings** (not signature inside Payload).
+- `unsigned-sibling-can-change=true` is a **critical security point**: altering metadata outside Reference leaves the signature valid.
+- `detached-payload-tamper-detected=true` confirms that the exact `Payload` targeted by Reference is protected.
+- `tests=PASS` only demonstrates the JDK implementation/provider in the test environment for these specific fixtures; it **does not** assert the system has full PKI/trust or anti-wrapping protection.
 
-## 10. Java 17+ runnable: external detached và URIDereferencer giới hạn
+## 10. Java 17+ Runnable: External Detached and Restricted URIDereferencer
 
-`XmlExternalDetachedDemo.java` là ví dụ độc lập thứ hai. Chữ ký nằm **trong một DOM document chỉ chứa Signature**, còn dữ liệu là **bytes được cung cấp riêng**.
+`XmlExternalDetachedDemo.java` is a second standalone example. The signature resides **in a DOM document containing only Signature**, while the data consists of **separately supplied bytes**.
 
-- URI logic cố định: `urn:lesson:payload:42`.
-- `URIDereferencer` clone bytes, từ chối URI khác và trả `OctetStreamData`.
-- Không tự tải HTTP, HTTPS hay file.
-- Dữ liệu gốc verify true; thay amount từ 900 thành 901 verify false.
-- Test URI không nằm trong allowlist bị `URIReferenceException`.
+- Fixed logical URI: `urn:lesson:payload:42`.
+- `URIDereferencer` clones the bytes, rejects any other URI, and returns `OctetStreamData`.
+- Never fetches HTTP, HTTPS, or files automatically.
+- Original data verifies true; changing amount from 900 to 901 verifies false.
+- Testing a URI not on the allowlist throws `URIReferenceException`.
 
 ### 10.1. File XmlExternalDetachedDemo.java
 
@@ -673,14 +673,14 @@ public final class XmlExternalDetachedDemo {
 }
 ~~~
 
-### 10.2. Biên dịch/chạy và stdout đã kiểm chứng
+### 10.2. Compile/Run and Verified Stdout
 
 ~~~bash
 javac -encoding UTF-8 --release 17 XmlExternalDetachedDemo.java
 java XmlExternalDetachedDemo
 ~~~
 
-Stdout **chính xác** trên OpenJDK 24 với `--release 17`:
+**Exact** stdout on OpenJDK 24 with `--release 17`:
 
 ~~~text
 external-detached-valid=true
@@ -689,18 +689,18 @@ unlisted-uri-rejected=true
 tests=PASS
 ~~~
 
-Giải thích:
+Explanation:
 
-- `external-detached-valid=true`: XML Signature tham chiếu dữ liệu ngoài qua URI logic, resolver trả đúng bytes, cả digest và SignedInfo đúng.
-- `changed-payload-invalid=true`: một thay đổi trong exact bytes làm hash mismatch, dù Signature XML không đổi.
-- `unlisted-uri-rejected=true`: resolver **không** chấp nhận URL HTTPS do người khác chỉ định.
-- `tests=PASS`: hai phép verify và kiểm tra URI allowlist đã đúng trên fixture.
+- `external-detached-valid=true`: the XML Signature references external data via a logical URI, the resolver supplies the exact bytes, and both digest and `SignedInfo` validate.
+- `changed-payload-invalid=true`: a change in the exact bytes causes a hash mismatch, even though the Signature XML is unchanged.
+- `unlisted-uri-rejected=true`: the resolver **does not** accept an arbitrary HTTPS URL specified externally.
+- `tests=PASS`: both verification checks and the URI allowlist check passed on the fixture.
 
-**Không suy rộng:** demo dùng `byte[]` trong bộ nhớ và khóa RSA tự sinh, không phải storage service hay PKI production. Với file lớn, resolver có thể đọc từ stream đã được ủy quyền và giới hạn bytes; còn `blankDocument()` chỉ tạo document rỗng, **không dùng để parse XML untrusted**. Nguồn content phải được khóa theo URI/version và tránh TOCTOU khi dữ liệu đổi sau verify.
+**Do not overgeneralize:** the demo uses in-memory `byte[]` and self-generated RSA keys, not a storage service or production PKI. For large files, the resolver can read from an authorized stream with byte limits; `blankDocument()` only creates an empty document and **must not be used to parse untrusted XML**. The content source must be bound by URI/version and avoid TOCTOU if data changes after verification.
 
-## 11. XML Signature Wrapping: verify đúng chữ ký nhưng đọc sai dữ liệu
+## 11. XML Signature Wrapping: Valid Signature Yet Wrong Data Read
 
-Giả sử XML có hai phần giống tên:
+Suppose XML has two similarly named parts:
 
 ~~~xml
 <Envelope>
@@ -710,30 +710,30 @@ Giả sử XML có hai phần giống tên:
   <Invoice>
     <Amount>9999</Amount>
   </Invoice>
-  <!-- Chữ ký hợp lệ chỉ trỏ tới #original -->
+  <!-- Valid signature points only to #original -->
 </Envelope>
 ~~~
 
-Đây chỉ là XML minh họa, **chưa có SignatureValue thật**. Nếu code crypto verify `#original`, nhưng xử lý thanh toán bằng XPath `//Invoice` hoặc element đầu/element cuối không được verify, attacker có thể đạt `validate()==true` trong khi business dùng data **chưa ký**.
+This is merely illustrative XML, **without a real SignatureValue**. If crypto code verifies `#original`, yet payment processing reads `//Invoice` via XPath or the unverified first/last element, an attacker can achieve `validate()==true` while business logic consumes **unsigned** data.
 
-Để tránh:
+To prevent this:
 
-1. Hạn chế document schema/root/namespaces và nơi Signature được phép xuất hiện.
-2. Kiểm tra **số lượng Signature** như business contract yêu cầu; không tự lấy signature đầu tiên khi có nhiều signatures.
-3. Kiểm tra **số lượng và URI của References** đúng expected payload IDs.
-4. Đăng ký ID đúng element/namespace và **kiểm tra ID duy nhất**; tránh trùng `Id` và những alias mơ hồ.
-5. Dùng **chính xác Element/bytes đã xác minh** cho business processing; không tìm lại theo tag name rộng.
-6. Allowlist thuật toán/canonicalization/transforms, không tin mọi transform chain được đưa từ bên ngoài.
-7. Xác minh trusted public key/certificate path và signer authorization.
-8. Không coi unsigned sibling fields là authenticated.
-9. Xem xét Manifest/KeyInfo/Reference interactions đúng policy và giới hạn URI dereferencing.
-10. Viết adversarial tests cho duplicate IDs, signature wrapping, nested signatures, Unicode/namespace confusion.
+1. Constrain document schema/root/namespaces and where `Signature` is permitted to appear.
+2. Check **`Signature` count** as required by the business contract; never blindly grab the first signature when multiple signatures exist.
+3. Check **`Reference` count and URIs** match the expected payload IDs.
+4. Register IDs on the right element/namespace and **check ID uniqueness**; avoid duplicate `Id`s and ambiguous aliases.
+5. Pass the **exact verified Element/bytes** to business processing; do not re-query broadly by tag name.
+6. Allowlist algorithms/canonicalization/transforms; never trust arbitrary transform chains supplied externally.
+7. Verify trusted public keys/certificate paths and signer authorization.
+8. Never treat unsigned sibling fields as authenticated.
+9. Handle Manifest/KeyInfo/Reference interactions per policy and restrict URI dereferencing.
+10. Write adversarial tests for duplicate IDs, signature wrapping, nested signatures, and Unicode/namespace confusion.
 
-Code runnable kiểm tra số Signature = 1, expected Reference URI và đăng ký IDs cho ví dụ đơn giản. **Đó chưa phải verifier production hoàn chỉnh** vì chưa implement đầy đủ schema/path policy, duplicate-ID scanning hoặc PKIX trust.
+The runnable code checks Signature count = 1, expected Reference URI, and ID registration for a simple example. **That is not a complete production verifier** as it does not yet implement full schema/path policies, duplicate-ID scanning, or PKIX trust.
 
-## 12. Quy trình bảo mật XML đầu vào
+## 12. Input XML Security Workflow
 
-Nếu bạn nhận XML Signature từ người khác, bước **parse DOM** phải được cấu hình phòng XXE và resource exhaustion **trước khi JSR 105 unmarshal**:
+When receiving XML Signatures from others, the **DOM parsing** step must be configured against XXE and resource exhaustion **prior to JSR 105 unmarshalling**:
 
 ~~~java
 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -751,13 +751,13 @@ factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 ~~~
 
-Đây là **đoạn trích** của factory configuration, không phải toàn bộ parser. Khi tạo `DocumentBuilder` để parse InputStream, phải đóng input; với untrusted XML, nếu provider không hỗ trợ cài đặt bắt buộc, **fail closed** chứ không nuốt lỗi và parse tiếp. Ngoài ra còn cần giới hạn **tổng bytes, depth, text, entity expansion, timeout, concurrent requests**.
+This is an **excerpt** of factory configuration, not a full parser. When creating a `DocumentBuilder` to parse an `InputStream`, close the input; for untrusted XML, if the provider does not support required settings, **fail closed** rather than swallowing the error and continuing to parse. Additionally, cap **total bytes, depth, text, entity expansion, timeouts, and concurrent requests**.
 
-Không tự cho phép giải quyết external URI chỉ vì Signature XML có Reference URL. Với detached, dùng resolver có scope riêng; không lấy URI như một URL tải được trực tiếp từ client.
+Never automatically allow resolving external URIs simply because Signature XML includes a Reference URL. For detached signatures, use a scoped resolver; never treat the URI as a directly downloadable client URL.
 
-## 13. Chẩn đoán lỗi chữ ký và giới hạn cache validation
+## 13. Diagnosing Signature Failures and Validation Cache Limits
 
-`XMLSignature.validate(context)` có thể trả `false` hoặc ném `XMLSignatureException` cho lỗi xử lý. Có thể kiểm tra:
+`XMLSignature.validate(context)` can return `false` or throw `XMLSignatureException` on processing errors. You can inspect:
 
 ~~~java
 boolean signatureValueOk =
@@ -771,141 +771,141 @@ for (Object item : xmlSignature.getSignedInfo().getReferences()) {
 }
 ~~~
 
-**Đoạn trích** cần `xmlSignature` đã được unmarshal và `validateContext` đã có key/IDs/resolver. Chú ý Javadoc: `XMLSignature.validate` và `Reference.validate` **cache kết quả của lần kiểm tra đầu tiên** trên đối tượng; vì vậy **không** sửa DOM rồi gọi lại cùng XMLSignature instance/context để mong kiểm chứng thay đổi. Mỗi test tamper nên **unmarshal lại** với context mới, như hai chương trình đã làm.
+This **excerpt** assumes `xmlSignature` is already unmarshalled and `validateContext` has key/IDs/resolver configured. Note the Javadoc: `XMLSignature.validate` and `Reference.validate` **cache the result of the first check** on the object; therefore, **do not** mutate the DOM and re-call on the same `XMLSignature` instance/context expecting to re-verify edits. Each tamper test should **re-unmarshal** with a fresh context, as both programs do.
 
-Các lỗi cần phân loại:
+Failures to classify:
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `#Id` không resolve | DOM chưa nhận attribute kiểu ID | `setIdAttributeNS` đúng element/namespace |
-| Enveloped verify fail | Thiếu ENVELOPED transform hoặc dữ liệu bị sửa | Chọn transforms đúng thứ tự |
-| Enveloping verify fail | `XMLObject Id` và Reference mismatch | Kiểm tra object được tham chiếu |
-| Detached sibling note đổi mà vẫn true | Note ngoài phạm vi ký | Bảo vệ/không dùng trường unsigned |
-| Detached external digest fail | Bytes/encoding/version thay đổi | Ràng buộc đúng bytes và storage version |
-| Verify true với key của attacker | Sai key trust, tự chấp nhận KeyInfo | PKIX/trust store/authorization |
-| SHA-1 signature bị từ chối | Secure validation policy | Chuyển sang thuật toán còn an toàn |
-| Duplicate IDs | Signature wrapping risk | Reject theo schema/policy |
-| `XMLSignatureException` | URI/transform/provider/key issues | Inspect cause chain và policy |
-| DTD/XXE | Parser chưa khóa external refs | Fail closed, secure parsing |
-| Heap tăng | DOM/materialization/external byte arrays | Giới hạn input/memory và benchmark |
+| `#Id` does not resolve | DOM does not recognize attribute as ID type | `setIdAttributeNS` on right element/namespace |
+| Enveloped verify fails | Missing ENVELOPED transform or data altered | Configure transforms in right order |
+| Enveloping verify fails | `XMLObject Id` and Reference mismatch | Check referenced object |
+| Detached sibling note changed yet stays true | Note is outside signing scope | Protect or avoid trusting unsigned fields |
+| Detached external digest fails | Bytes/encoding/version changed | Bind exact bytes and storage version |
+| Verifies true with attacker's key | Flawed key trust, blindly accepting KeyInfo | PKIX/trust store/authorization |
+| SHA-1 signature rejected | Secure validation policy | Migrate to still-secure algorithms |
+| Duplicate IDs | Signature wrapping risk | Reject per schema/policy |
+| `XMLSignatureException` | URI/transform/provider/key issues | Inspect cause chain and policy |
+| DTD/XXE | Parser did not disable external refs | Fail closed, secure parsing |
+| Heap spikes | DOM/materialization/external byte arrays | Bound input/memory and benchmark |
 
-## 14. Chọn bố cục theo nghiệp vụ
+## 14. Choosing a Layout Based on Business Needs
 
-| Yêu cầu | Cân nhắc |
+| Requirement | Consideration |
 | --- | --- |
-| XML tài liệu phải tự chứa chữ ký bên trong | Enveloped |
-| Muốn truyền một gói XML Signature chứa chính payload | Enveloping với `ds:Object` |
-| Payload và Signature là sibling trong một envelope | Detached same-document |
-| Muốn ký file/bytes không đưa vào Signature XML | Detached external |
-| Chỉ một số fields cần bảo vệ | Bắt buộc khai báo scope/Reference rõ ràng; không dùng unsigned fields cho quyết định an ninh |
-| Ký nhiều XML nodes | Nhiều References và policy validation rõ; xem giới hạn secure validation |
-| Dữ liệu rất lớn | Có thể tách detached external, giới hạn resolver buffers; DOM XMLDSig vẫn có overhead |
-| Cần xác định người ký | PKIX/trust store + certificate/authorization, không chỉ KeyInfo |
-| Nội dung cần bí mật | TLS/encryption riêng; XML Signature không mã hóa |
+| XML document must carry the signature inside itself | Enveloped |
+| Want to transmit an XML Signature package wrapping the payload | Enveloping with `ds:Object` |
+| Payload and Signature are siblings inside an envelope | Detached same-document |
+| Want to sign files/bytes without embedding inside Signature XML | Detached external |
+| Only certain fields need protection | Must declare clear scope/Reference; never rely on unsigned fields for security decisions |
+| Signing multiple XML nodes | Multiple References and clear validation policy; watch secure validation limits |
+| Very large data | Consider detached external, bound resolver buffers; DOM XMLDSig still incurs overhead |
+| Need signer identification | PKIX/trust store + certificate/authorization, not just KeyInfo |
+| Content requires confidentiality | Separate TLS/encryption; XML Signature does not encrypt |
 
-### 14.1. Detached không đồng nghĩa ký “tất cả”
+### 14.1. Detached Does Not Mean Signing "Everything"
 
-Detached thường chỉ ký đúng resource được Reference chỉ đến. Nếu envelope chứa `Payload` cùng `AmountOverride` hoặc `UnsignedNote`, application phải **không** dùng dữ liệu chưa ký làm nguồn sự thật. Khi cần bảo vệ toàn bundle, ký đúng root/bộ References hoặc chuyển bố cục theo contract.
+Detached typically signs only the exact resource pointed to by Reference. If an envelope contains `Payload` alongside `AmountOverride` or `UnsignedNote`, the application must **not** use unsigned data as a source of truth. When the whole bundle needs protection, sign the root/appropriate set of References or switch layouts per contract.
 
-### 14.2. Không dùng raw output XML serialization làm thước đo
+### 14.2. Do Not Use Raw XML Serialization Output as the Yardstick
 
-XML canonicalization và transforms có thể thay đổi cách serialize namespace prefixes, attribute order hoặc whitespace; so sánh raw XML byte-for-byte dễ thất bại dù XML có cùng ý nghĩa. Với detached external binary octets, ngược lại, **exact bytes** mới là điều digest bảo vệ nếu không có XML transforms.
+XML canonicalization and transforms can alter how namespace prefixes, attribute order, or whitespace serialize; comparing raw XML byte-for-byte easily fails even when XML semantics match. For detached external binary octets, conversely, **exact bytes** are what the digest protects when no XML transforms apply.
 
-## 15. Integration tests cần thực hiện trên sản phẩm thực
+## 15. Integration Tests Needed in Real Products
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Result to Verify |
 | --- | --- |
-| Enveloped không sửa | Verify true, đúng Signature position |
-| Enveloped đổi signed amount | Verify false |
-| Enveloped thiếu ENVELOPED transform | Fail hoặc không đáp ứng signature contract |
-| Enveloping Object Id đúng | Verify true |
-| Enveloping sửa Object | Verify false |
-| Detached sibling đúng URI | Verify true |
-| Detached sửa unsigned sibling | Verify vẫn true; app **không tin** trường này |
-| Detached sửa Payload | Verify false |
-| External detached bytes nguyên bản | Verify true |
-| External detached đổi 1 byte | Verify false |
-| Unknown URI, file/http/https | Bị chặn, không SSRF/file read |
-| Public key sai | Signature false |
-| KeyInfo giả | Không tự coi signer trusted |
-| Duplicate IDs/Signature | Reject anti-wrapping policy |
-| Reference trỏ node không đúng business object | Reject |
-| Malformed XML/DOCTYPE/XXE | Parser từ chối |
-| Unsupported/legacy algorithms | Reject theo policy |
-| Too many references/transforms | SecureValidation/quotas chặn |
-| XML lớn | Memory, CPU, concurrent quotas hợp SLA |
-| JDK/provider upgrade | Policy và interoperability verified |
-| Business authorization | Chỉ signer phù hợp được chấp nhận |
+| Intact enveloped | Verifies true, correct Signature position |
+| Enveloped signed amount altered | Verifies false |
+| Enveloped missing ENVELOPED transform | Fails or violates signature contract |
+| Correct enveloping Object Id | Verifies true |
+| Enveloping Object altered | Verifies false |
+| Detached sibling valid URI | Verifies true |
+| Detached unsigned sibling altered | Verifies true; app **does not trust** this field |
+| Detached Payload altered | Verifies false |
+| Intact external detached bytes | Verifies true |
+| External detached 1 byte altered | Verifies false |
+| Unknown URI, file/http/https | Blocked, no SSRF/file read |
+| Wrong public key | Signature false |
+| Forged KeyInfo | Signer not treated as trusted |
+| Duplicate IDs/Signature | Rejects under anti-wrapping policy |
+| Reference pointing to wrong business object node | Rejects |
+| Malformed XML/DOCTYPE/XXE | Parser rejects |
+| Unsupported/legacy algorithms | Rejects per policy |
+| Too many references/transforms | Blocked by SecureValidation/quotas |
+| Large XML | Memory, CPU, concurrent quotas meet SLA |
+| JDK/provider upgrade | Policy and interoperability verified |
+| Business authorization | Only appropriate signers accepted |
 
-## 16. Tự đánh giá và bài tập
+## 16. Self-Assessment and Exercises
 
-**1.** Enveloped và enveloping khác nhau thế nào?
+**1.** How do enveloped and enveloping differ?
 
-**Đáp án:** Enveloped có Signature nằm trong phần XML được ký; enveloping có data nằm trong `ds:Object` thuộc Signature.
+**Answer:** Enveloped places Signature inside the signed XML part; enveloping places data inside `ds:Object` belonging to Signature.
 
-**2.** Detached có luôn là chữ ký trong file khác không?
+**2.** Is detached always a signature in a separate file?
 
-**Đáp án:** Không. Signature và Payload là sibling trong cùng XML vẫn là detached.
+**Answer:** No. Signature and Payload as siblings inside the same XML is still detached.
 
-**3.** Enveloped phải loại gì trước khi hash?
+**3.** What must enveloped exclude before hashing?
 
-**Đáp án:** Phần tử Signature đang nằm trong nội dung được ký, bằng `Transform.ENVELOPED` hoặc kỹ thuật transform thích hợp.
+**Answer:** The Signature element sitting inside the signed content, via `Transform.ENVELOPED` or an appropriate transform technique.
 
-**4.** Tại sao phải đăng ký attribute Id trong DOM?
+**4.** Why must the Id attribute be registered in DOM?
 
-**Đáp án:** Chuỗi tên `Id` không tự biến nó thành XML ID có thể resolve bằng `#fragment`. Cần typing/registration và đảm bảo uniqueness.
+**Answer:** An attribute named `Id` does not automatically become an XML ID resolvable via `#fragment`. Typing/registration and uniqueness checks are required.
 
-**5.** Nếu sửa `UnsignedNote` trong detached sibling, chữ ký có fail không?
+**5.** If `UnsignedNote` is modified in a detached sibling case, does the signature fail?
 
-**Đáp án:** Không nếu Reference chỉ ký Payload. Điều này cảnh báo mọi unsigned data đều có thể bị thay đổi.
+**Answer:** Not if Reference only signs Payload. This warns that any unsigned data can be tampered with.
 
-**6.** `DigestMethod` có phải RSA signing method?
+**6.** Is `DigestMethod` an RSA signing method?
 
-**Đáp án:** Không. Digest SHA-256 hash Reference; SignatureMethod RSA-SHA256 ký SignedInfo.
+**Answer:** No. Digest SHA-256 hashes Reference; SignatureMethod RSA-SHA256 signs SignedInfo.
 
-**7.** Verify true có chứng minh signer được doanh nghiệp tin cậy?
+**7.** Does verifying true prove the signer is trusted by the enterprise?
 
-**Đáp án:** Không. Cần PKI/trust/authorization ngoài core signature verification.
+**Answer:** No. PKI/trust/authorization outside core signature verification is required.
 
-**8.** Tại sao không tự mở `Reference URI="file:///..."`?
+**8.** Why not automatically open `Reference URI="file:///..."`?
 
-**Đáp án:** File/network dereferencing từ chữ ký không tin cậy có thể gây SSRF/local-file access; dùng allowlist URIDereferencer.
+**Answer:** File/network dereferencing from untrusted signatures can cause SSRF/local-file access; use an allowlisted `URIDereferencer`.
 
-**9.** SHA-1 signatures có phù hợp hệ thống mới không?
+**9.** Are SHA-1 signatures suitable for new systems?
 
-**Đáp án:** Không. Chọn thuật toán được hỗ trợ và an toàn theo policy, như RSA-SHA256; JDK secure validation có hạn chế SHA-1 signatures.
+**Answer:** No. Choose supported, policy-compliant algorithms like RSA-SHA256; JDK secure validation restricts SHA-1 signatures.
 
-**10.** XML Signature Wrapping là gì?
+**10.** What is XML Signature Wrapping?
 
-**Đáp án:** Verify dữ liệu A có ký nhưng business layer dùng dữ liệu B chưa ký; cần ràng buộc đúng business node.
+**Answer:** Verifying signed data A while the business layer consumes unsigned data B; binding to the exact business node is required.
 
-**11.** XML signature có che nội dung không?
+**11.** Does an XML signature conceal content?
 
-**Đáp án:** Không, muốn confidentiality phải dùng encryption/TLS riêng.
+**Answer:** No; confidentiality requires separate encryption/TLS.
 
-**12.** Vì sao không validate nhiều lần trên cùng XMLSignature instance sau khi đổi DOM?
+**12.** Why not validate multiple times on the same `XMLSignature` instance after mutating the DOM?
 
-**Đáp án:** JSR 105 có caching kết quả validation; cần unmarshal context mới cho kiểm thử tamper.
+**Answer:** JSR 105 caches validation results; unmarshal in a fresh context for tamper tests.
 
-### Bài tập mở rộng
+### Extended Exercises
 
-1. Chạy `XmlSignatureShapesDemo` và giải thích từng dòng `tests=PASS`.
-2. Thay `Amount` rồi kiểm tra Reference digest bị sai.
-3. Bỏ `Transform.ENVELOPED` trong một test riêng để tìm hiểu điều kiện enveloped signature.
-4. Đổi `XMLObject Id` nhưng giữ Reference cũ, kiểm tra lỗi.
-5. Tạo hai `Payload` có cùng `Id` để kiểm tra wrapping/duplicate-ID policy.
-6. Thêm trường unsigned quan trọng vào Bundle, kiểm tra nó có thể bị sửa mà verify vẫn true.
-7. Đổi verify public key sang key khác và xác nhận fail.
-8. Thử external detached data có newline/encoding khác và phân tích digest.
-9. Viết allowlist resolver đọc file từ thư mục được phép, có path/size/time constraints.
-10. Bổ sung certificate validation/trust store cho signer thật.
-11. Kiểm thử qua hai JDK/providers và chính sách security khác nhau.
-12. Thiết kế verifier trả đúng **verified payload Element** thay vì boolean thuần.
-13. Thử lớn hơn 100 MB với detached external streaming và đo heap/GC.
-14. Định nghĩa signed business data vs unsigned metadata trong contract XML.
-15. Thiết kế pipeline lưu chữ ký + timestamp/audit + revision/immutability.
+1. Run `XmlSignatureShapesDemo` and explain each `tests=PASS` line.
+2. Modify `Amount` and verify the Reference digest fails.
+3. Remove `Transform.ENVELOPED` in a separate test to see the enveloped signature requirement.
+4. Change `XMLObject Id` while keeping the old Reference and inspect the error.
+5. Create two `Payload` elements with the same `Id` to test wrapping/duplicate-ID policy.
+6. Add an important unsigned field to `Bundle` and verify it can be altered while verify remains true.
+7. Swap the verifying public key to another key and confirm failure.
+8. Test external detached data with differing newlines/encoding and analyze the digest.
+9. Write an allowlist resolver reading files from a permitted directory, with path/size/time constraints.
+10. Add certificate validation/trust store handling for a real signer.
+11. Test across two JDKs/providers and differing security policies.
+12. Design a verifier returning the exact **verified payload Element** instead of a plain boolean.
+13. Test over 100 MB with detached external streaming and measure heap/GC.
+14. Define signed business data vs. unsigned metadata in an XML contract.
+15. Design a pipeline storing signature + timestamp/audit + revision/immutability.
 
-## 17. Tài liệu hiện hành
+## 17. Current Documentation
 
 - [Oracle Java SE 26 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/26/security/java-xml-digital-signature-api-overview-and-tutorial.html).
 - [Oracle Java SE 26 — XMLSignatureFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignatureFactory.html).
@@ -928,4 +928,4 @@ XML canonicalization và transforms có thể thay đổi cách serialize namesp
 - [W3C — XML Signature Best Practices](https://www.w3.org/TR/xmldsig-bestpractices/).
 - [OWASP — XML External Entity Prevention](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html).
 
-**Ghi nhớ:** Enveloped = **Signature nằm trong nội dung được ký**; enveloping = **nội dung nằm trong ds:Object của Signature**; detached = **Signature nằm ngoài nội dung được ký**, kể cả cùng document là sibling. Hãy xác minh **Reference URI, transforms, digests, SignatureValue, public key trust và chính business element**, không tự coi toàn bộ XML được bảo vệ chỉ vì có một chữ ký hợp lệ. Với external detached phải kiểm soát URI dereferencing; với Java hiện đại dùng thuật toán và secure-validation policy còn an toàn, không dùng lại SHA-1 signature chỉ vì nó có trong Javadoc lịch sử.
+**Remember:** Enveloped = **Signature sits inside the signed content**; enveloping = **content sits inside Signature's `ds:Object`**; detached = **Signature sits outside the signed content**, even as a sibling in the same document. Always verify **Reference URI, transforms, digests, SignatureValue, public key trust, and the exact business element**, never assuming the entire XML is protected merely because a valid signature is present. For external detached signatures, lock down URI dereferencing; in modern Java, use still-secure algorithms and secure-validation policies, never reusing SHA-1 signatures just because they appear in historical Javadocs.

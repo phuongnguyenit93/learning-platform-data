@@ -1,47 +1,47 @@
-# Đối chiếu GC log, CPU và thời gian dừng
+# Correlating GC Logs, CPU, and Pause Times
 
-GC log cho biết JVM thu gom bộ nhớ khi nào, loại collection nào xảy ra, heap thay đổi ra sao và ứng dụng bị dừng bao lâu. Tuy nhiên, thời gian dừng (pause time) không phản ánh toàn bộ chi phí của G1. G1 thực hiện nhiều công việc đồng thời với ứng dụng, vì vậy một ứng dụng có pause ngắn vẫn có thể tiêu thụ đáng kể CPU cho GC và làm giảm phần CPU còn lại dành cho xử lý nghiệp vụ.
+GC logs tell us when the JVM collects memory, which collection type occurs, how the heap changes, and how long the application is paused. However, pause time does not reflect the full cost of G1. G1 performs significant work concurrently with the application, so an application with short pauses can still consume considerable CPU for GC and reduce the CPU left for business processing.
 
-Java 26 cải thiện G1 qua JEP 522 bằng cách giảm đồng bộ giữa application threads và các GC refinement threads. Cùng release này, HotSpot bổ sung cách ghi nhận CPU time của GC đầy đủ hơn qua `-Xlog:cpu` và `MemoryMXBean.getTotalGcCpuTime()`. Để đánh giá đúng hiệu quả, cần đặt ba nhóm dữ liệu cạnh nhau: **GC log và các phase**, **GC CPU so với process CPU**, và **pause time mà ứng dụng thật sự phải chờ**.
+Java 26 improves G1 via JEP 522 by reducing synchronization between application threads and GC refinement threads. In the same release, HotSpot adds more complete GC CPU time accounting via `-Xlog:cpu` and `MemoryMXBean.getTotalGcCpuTime()`. To evaluate effectiveness properly, place three sets of data side by side: **GC logs and phases**, **GC CPU versus process CPU**, and **pause times that the application actually has to wait through**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích JEP 522 thay đổi card table và write barrier của G1 như thế nào.
-- Phân biệt thời gian một GC cycle, stop-the-world pause, CPU time của GC và thời gian xử lý request.
-- Bật unified GC logging phù hợp trên JDK 26/27 và đọc các dòng `Pause`, `gc,cpu`, heap summary và phase summary.
-- Dùng `-Xlog:cpu` hoặc `MemoryMXBean.getTotalGcCpuTime()` để ước lượng phần CPU mà GC tiêu thụ.
-- Dùng JFR để tính tổng pause và tìm phase gây dừng lâu.
-- Nhận biết trường hợp pause ngắn nhưng GC CPU cao, pause dài do GC phase hoặc do môi trường, và Full GC do thiếu khả năng thu hồi.
-- So sánh JDK 25, 26 và 27 mà không nhầm thay đổi cách đo CPU với thay đổi hiệu năng thực tế.
+- Explain how JEP 522 changes G1's card table and write barrier.
+- Distinguish GC cycle duration, stop-the-world pause, GC CPU time, and request processing time.
+- Enable appropriate unified GC logging on JDK 26/27 and read `Pause`, `gc,cpu`, heap summary, and phase summary lines.
+- Use `-Xlog:cpu` or `MemoryMXBean.getTotalGcCpuTime()` to estimate the CPU share consumed by GC.
+- Use JFR to compute total pauses and locate phases causing long stops.
+- Recognize cases of short pauses with high GC CPU, long pauses due to GC phases or environment, and Full GCs due to insufficient reclamation capacity.
+- Compare JDK 25, 26, and 27 without mistaking CPU accounting changes for actual performance changes.
 
-## 1. Những cải tiến G1 đáng chú ý trong Java 26 và trạng thái hiện tại
+## 1. Notable G1 Improvements in Java 26 and Current Status
 
-### JEP 522 — giảm đồng bộ trong G1
+### JEP 522 — Reducing Synchronization in G1
 
-G1 chia heap thành các region và dùng remembered set để biết region khác đang giữ reference trỏ vào region được thu gom. Khi ứng dụng thay đổi một object reference, write barrier được chèn vào mã máy để đánh dấu card tương ứng trong card table. Các GC refinement threads xử lý những card này trong lúc ứng dụng vẫn chạy, phân loại reference và cập nhật remembered set để giảm công việc cần làm trong pause tiếp theo.
+G1 divides the heap into regions and uses remembered sets to know which other regions hold references pointing into a region being collected. When the application modifies an object reference, a write barrier inserted into machine code marks the corresponding card in the card table. GC refinement threads process these cards while the application continues running, classifying references and updating remembered sets to reduce work needed in the next pause.
 
-Ở thiết kế trước JEP 522, application threads và refinement threads có thể cùng cập nhật hoặc xóa trạng thái của một card. Để tránh mất dấu reference, write barrier phải thực hiện đồng bộ bộ nhớ ở mức chi tiết. Nó cũng phải lưu vị trí card vào refinement buffer để GC thread xử lý sau. Phần mã này làm write barrier lớn và tốn CPU, nhất là ứng dụng thường xuyên thay đổi reference giữa các object.
+In the design prior to JEP 522, application threads and refinement threads could concurrently update or clear a card's state. To avoid losing reference marks, the write barrier had to perform fine-grained memory synchronization. It also had to store card locations in refinement buffers for GC threads to process later. This code made the write barrier large and CPU-intensive, especially in applications that frequently change references between objects.
 
-JEP 522 đưa vào **hai card table**:
+JEP 522 introduces **two card tables**:
 
-1. Application threads ghi card vào bảng đang hoạt động của ứng dụng.
-2. Refinement threads xử lý bảng còn lại, độc lập với việc ứng dụng ghi bảng của mình.
-3. Khi heuristic dự đoán số card chưa được xử lý có thể vượt lượng công việc phù hợp với pause-time goal, G1 hoán đổi hai bảng một cách nguyên tử.
-4. Ứng dụng tiếp tục ghi vào bảng mới; refinement threads quét bảng vừa được chuyển giao.
+1. Application threads write cards into the application's active table.
+2. Refinement threads process the other table, independent of the application writing its own table.
+3. When heuristics predict that unprocessed cards may exceed the work budget fitting the pause-time goal, G1 atomically swaps the two tables.
+4. The application continues writing to the new table; refinement threads scan the newly handed-over table.
 
-Thiết kế này loại bỏ phần lớn fine-grained synchronization trong write barrier và không còn cần refinement buffer để lưu từng vị trí card. Write barrier ngắn hơn, ít ảnh hưởng đến tối ưu của JIT hơn và công việc refinement dễ được quét theo vùng nhớ tuần tự.
+This design eliminates most fine-grained synchronization in the write barrier and removes the need for refinement buffers to store individual card locations. The write barrier is shorter, interferes less with JIT optimizations, and refinement work is easier to scan sequentially across memory areas.
 
-**Sơ đồ khái niệm:**
+**Conceptual diagram:**
 
 ```text
-Trước JEP 522
+Before JEP 522
 Application threads ──┐
-                      ├── một card table + đồng bộ chi tiết
+                      ├── single card table + fine-grained sync
 Refinement threads ───┘    + refinement buffers
 
-Từ JDK 26
+From JDK 26
 Application threads ─────> Application card table
                                   │
                          atomic table swap
@@ -49,53 +49,53 @@ Application threads ─────> Application card table
 Refinement threads ──────> Refinement card table
 ```
 
-Theo kết quả được công bố trong JEP và bài viết của nhóm phát triển G1, throughput tăng khoảng 5–15% ở workload cập nhật reference nhiều; một số workload ít cập nhật reference cũng có thể tăng tới khoảng 5%. Pause time thường giữ nguyên hoặc giảm nhẹ. Đổi lại, card table bổ sung có chi phí native memory xấp xỉ 0,2% dung lượng heap, khoảng 2 MB cho mỗi 1 GB heap; một phần chi phí có thể được bù bởi việc bỏ refinement buffers và giảm cấu trúc remembered set phụ.
+According to results published in the JEP and articles from the G1 development team, throughput increases by about 5–15% on heavy reference-update workloads; some light reference-update workloads can also gain up to about 5%. Pause times typically stay the same or decrease slightly. In return, the additional card table incurs a native memory cost of approximately 0.2% of heap capacity, about 2 MB per 1 GB of heap; part of the cost may be offset by removing refinement buffers and reducing auxiliary remembered-set structures.
 
-Các con số này là kết quả benchmark trên workload cụ thể, không phải cam kết mọi ứng dụng đều nhanh hơn cùng tỷ lệ. JEP 522 là thay đổi đã hoàn tất trong JDK 26, không phải preview, không cần bật cờ và vẫn là nền tảng G1 ở JDK 27.
+These numbers are benchmark results on specific workloads, not guarantees that every application will be faster by the same percentage. JEP 522 is a finalized change in JDK 26, not a preview, requires no flag to enable, and remains G1's foundation in JDK 27.
 
-### Điều chỉnh mục tiêu GC CPU của G1
+### Adjusting G1's GC CPU Target
 
-JDK 26 đổi mặc định `-XX:GCTimeRatio` của G1 từ `12` sang `24`:
+JDK 26 changes G1's default `-XX:GCTimeRatio` from `12` to `24`:
 
-| JDK | Giá trị mặc định | Tỷ lệ mục tiêu theo công thức `1 / (1 + GCTimeRatio)` |
+| JDK | Default value | Target ratio by formula `1 / (1 + GCTimeRatio)` |
 |---|---:|---:|
-| JDK 25 | 12 | Khoảng 7,7%, thường làm tròn thành 8% |
-| JDK 26 và JDK 27 | 24 | 4% |
+| JDK 25 | 12 | About 7.7%, often rounded to 8% |
+| JDK 26 and JDK 27 | 24 | 4% |
 
-Đây là mục tiêu mà heuristic quản lý heap của G1 dùng để cân bằng CPU dành cho GC với CPU dành cho ứng dụng. Khi GC tiêu thụ tỷ lệ CPU cao hơn mục tiêu trong một khoảng thời gian, G1 có thể tăng heap để giảm tần suất hoặc chi phí thu gom; khi hoạt động GC thấp, G1 có thể thu nhỏ heap. Đây **không phải giới hạn cứng** bảo đảm GC luôn tiêu thụ tối đa 4% CPU. Nếu `-Xmx` hoặc giới hạn bộ nhớ của container không cho phép heap tăng, G1 không thể dùng thêm heap để đáp ứng mục tiêu.
+This is the target used by G1's heap management heuristics to balance CPU spent on GC with CPU spent on the application. When GC consumes a higher CPU ratio than the target over a period, G1 can expand the heap to reduce collection frequency or cost; when GC activity is low, G1 can shrink the heap. This is **not a hard limit** guaranteeing GC always consumes at most 4% CPU. If `-Xmx` or container memory limits prevent heap expansion, G1 cannot use additional heap to meet the target.
 
-Khi so sánh JDK 25 với JDK 26, hãy ghi nhận thay đổi mặc định này. Nếu muốn cô lập tác động của JEP 522, có thể chạy thêm một phép đo kiểm soát với cùng `-XX:GCTimeRatio` và cùng giới hạn heap trên cả hai JDK; sau đó chạy một phép đo khác với mặc định để phản ánh hành vi triển khai thực tế.
+When comparing JDK 25 with JDK 26, note this default change. If you want to isolate JEP 522's impact, run a controlled measurement with the same `-XX:GCTimeRatio` and identical heap limits on both JDKs; then run another measurement with defaults to reflect real deployment behavior.
 
-### Những thay đổi còn liên quan trong JDK 27
+### Additional Relevant Changes in JDK 27
 
-JDK 27 tiếp tục giữ cải tiến JEP 522 và có hai thay đổi cần biết khi so sánh log trên môi trường hiện tại:
+JDK 27 retains the JEP 522 improvement and has two changes worth knowing when comparing logs in current environments:
 
-- Qua JEP 523, G1 trở thành collector mặc định trong mọi môi trường HotSpot nếu người dùng không chỉ định collector. JDK 26 có thể chọn Serial GC trong môi trường rất hạn chế; JDK 27 chọn G1 ngay cả trong container nhỏ hoặc máy một CPU. Serial GC vẫn có thể được chọn tường minh bằng `-XX:+UseSerialGC`.
-- Mặc định `-XX:MinHeapFreeRatio` và `-XX:MaxHeapFreeRatio` của G1 đổi từ `40`/`70` thành `0`/`100`, để các heuristic thu/phóng heap không xung đột với việc điều chỉnh heap dựa trên CPU của GC. Nếu ứng dụng đã đặt tường minh các cờ này, giá trị của ứng dụng vẫn được giữ.
+- Through JEP 523, G1 becomes the default collector in all HotSpot environments if no collector is specified. JDK 26 may choose Serial GC in very constrained environments; JDK 27 chooses G1 even in small containers or single-CPU machines. Serial GC can still be chosen explicitly with `-XX:+UseSerialGC`.
+- G1's default `-XX:MinHeapFreeRatio` and `-XX:MaxHeapFreeRatio` changed from `40`/`70` to `0`/`100`, so heap shrinking/growing heuristics do not conflict with GC CPU-based heap sizing. If an application sets these flags explicitly, the application's values are preserved.
 
-Vì vậy, trước khi phân tích hiệu năng, hãy xác nhận collector thực tế trong log. Không giả định cùng một ứng dụng tự động dùng cùng collector khi chạy JDK 25, 26 và 27 trên các container có cấu hình CPU/RAM khác nhau.
+Therefore, before analyzing performance, verify the actual collector in logs. Do not assume the same application automatically uses the same collector when running JDK 25, 26, and 27 on containers with varying CPU/RAM configurations.
 
-## 2. Bốn loại thời gian không nên đánh đồng
+## 2. Four Types of Time Not to Conflate
 
-| Chỉ số | Đo điều gì? | Đọc ở đâu? |
+| Metric | What does it measure? | Where to read it? |
 |---|---|---|
-| GC cycle elapsed time | Thời gian từ lúc một chu kỳ GC bắt đầu tới lúc kết thúc, có thể bao gồm nhiều phase concurrent và nhiều pause | Các dòng cycle/phase trong GC log |
-| Stop-the-world pause time | Khoảng thời gian application threads bị dừng để JVM thực hiện một thao tác GC tại safepoint | Dòng `Pause ...` trong GC log; JFR `jdk.GCPhasePause` |
-| GC CPU time | Tổng CPU time các thread/công việc GC đã tiêu thụ; nhiều thread có thể cộng dồn CPU time song song | JDK 26 `-Xlog:cpu`, `MemoryMXBean.getTotalGcCpuTime()` |
-| Request/operation latency | Thời gian người dùng hoặc tác vụ nghiệp vụ phải chờ để hoàn tất | APM, metrics ứng dụng, load test hoặc tracing |
+| GC cycle elapsed time | Time from when a GC cycle begins until it ends; may include multiple concurrent phases and multiple pauses | Cycle/phase lines in GC logs |
+| Stop-the-world pause time | Duration during which application threads are stopped for the JVM to perform a GC operation at a safepoint | `Pause ...` lines in GC logs; JFR `jdk.GCPhasePause` |
+| GC CPU time | Total CPU time consumed by GC threads/work; multiple threads can accumulate CPU time in parallel | JDK 26 `-Xlog:cpu`, `MemoryMXBean.getTotalGcCpuTime()` |
+| Request/operation latency | Time users or business tasks wait to complete | APM, application metrics, load tests, or tracing |
 
-G1 thực hiện concurrent marking và remembered-set refinement trong khi ứng dụng vẫn chạy. Các phase đó có thể tiêu thụ CPU nhưng không phải toàn bộ đều làm ứng dụng dừng. Vì thế:
+G1 performs concurrent marking and remembered-set refinement while the application continues running. Those phases can consume CPU without stopping the application for their entirety. Thus:
 
-- Pause ngắn không chứng minh GC rẻ về CPU.
-- GC CPU time lớn hơn pause time là điều bình thường khi collector chạy song song hoặc concurrent.
-- GC cycle kéo dài không có nghĩa ứng dụng bị dừng suốt cả cycle.
-- Request latency không bằng một pause riêng lẻ. Một request dài có thể bị gián đoạn bởi nhiều pause ngắn và còn chịu ảnh hưởng của CPU contention, lock, I/O hoặc network.
+- Short pauses do not prove GC is cheap in CPU.
+- GC CPU time exceeding pause time is normal when a collector runs in parallel or concurrently.
+- A long GC cycle does not mean the application was stopped for the entire cycle.
+- Request latency does not equal a single pause. A long request may be interrupted by several short pauses and is also affected by CPU contention, locks, I/O, or network.
 
-Khi đánh giá ảnh hưởng lên ứng dụng, hãy quan sát cả từng pause dài nhất, phân vị pause, tổng pause trong khoảng đo và request latency p95/p99.
+When evaluating impact on an application, observe the longest individual pause, pause percentiles, total pause over the measurement interval, and p95/p99 request latency.
 
-## 3. Bật unified GC logging trên JDK 26/27
+## 3. Enabling Unified GC Logging on JDK 26/27
 
-JDK hiện hành dùng Unified Logging với `-Xlog`. Một cấu hình chẩn đoán có thể bắt đầu như sau:
+Current JDKs use Unified Logging with `-Xlog`. A diagnostic configuration can start as follows:
 
 ```bash
 java \
@@ -104,57 +104,57 @@ java \
   -jar app.jar
 ```
 
-Ý nghĩa các phần chính:
+Meaning of key parts:
 
-- `gc*=info`: ghi các thông điệp GC ở mức info, gồm loại collection, nguyên nhân, heap trước/sau và các phase chính.
-- `gc+phases=debug`: ghi thời gian chi tiết của các phase như `Merge Heap Roots`, `Scan Heap Roots`, `Object Copy` và `Reference Processing`.
-- `gc+cpu=info`: ghi phần User/Sys/Real gắn với pause GC.
-- `cpu=info`: trên JDK 26 ghi bảng tổng hợp CPU của process và GC khi JVM kết thúc.
-- `safepoint=info`: giúp đối chiếu thời gian và hoạt động đưa thread tới safepoint.
-- `filecount=5,filesize=20M`: xoay vòng log để giới hạn dung lượng file.
+- `gc*=info`: logs GC messages at info level, including collection type, cause, heap before/after, and major phases.
+- `gc+phases=debug`: logs detailed timing of phases such as `Merge Heap Roots`, `Scan Heap Roots`, `Object Copy`, and `Reference Processing`.
+- `gc+cpu=info`: logs User/Sys/Real time associated with GC pauses.
+- `cpu=info`: on JDK 26, prints the process and GC CPU summary table when the JVM exits.
+- `safepoint=info`: helps correlate timing and activities bringing threads to safepoints.
+- `filecount=5,filesize=20M`: rotates logs to cap file size.
 
-`-Xms4g -Xmx4g` chỉ là cấu hình minh họa cho một phép đo heap cố định; không sao chép giá trị này nếu workload hoặc giới hạn container khác. Trong production, cân nhắc log rotation và dung lượng đĩa. Có thể bắt đầu bằng mức `info`, sau đó chỉ bật phase `debug` trong lần chẩn đoán có mục tiêu vì log chi tiết làm tăng lượng I/O và dung lượng ghi.
+`-Xms4g -Xmx4g` is only an illustrative configuration for a fixed-heap measurement; do not copy these values if workload or container limits differ. In production, consider log rotation and disk capacity. Start at `info` level, then enable `debug` phases only for targeted diagnostics because verbose logs increase I/O and write volume.
 
-Nếu chỉ muốn kiểm tra collector được chọn, có thể chạy:
+If you only want to check the selected collector, run:
 
 ```bash
 java -Xlog:gc+init=info -version
 ```
 
-Đối chiếu dòng khởi tạo GC và các dòng đầu của log ứng dụng để chắc chắn đang quan sát G1. Khi cần log nhiều tag, dùng `java -Xlog:help` trên chính JDK đích để kiểm tra tag và cú pháp được hỗ trợ.
+Check the GC initialization line and early application log lines to verify you are observing G1. When needing more log tags, run `java -Xlog:help` on the target JDK itself to inspect supported tags and syntax.
 
-Không dùng các cờ GC logging cũ như `-XX:+PrintGCDetails`, `-XX:+PrintGCDateStamps` hoặc `-Xloggc`; hãy dùng Unified Logging. Cách viết `-Xlog:gc*` là cú pháp hiện hành để thu thập GC log chi tiết.
+Do not use legacy GC logging flags such as `-XX:+PrintGCDetails`, `-XX:+PrintGCDateStamps`, or `-Xloggc`; use Unified Logging. Writing `-Xlog:gc*` is the current syntax for collecting detailed GC logs.
 
-## 4. Đọc một dòng pause và dòng CPU tương ứng
+## 4. Reading a Pause Line and Its Corresponding CPU Line
 
-Ví dụ rút gọn dưới đây là log minh họa:
+The condensed example below is an illustrative log:
 
 ```text
 [120.000s][info][gc] GC(42) Pause Young (Normal) (G1 Evacuation Pause) 1G->600M(4G) 18.2ms
 [120.000s][info][gc,cpu] GC(42) User=0.12s Sys=0.01s Real=0.02s
 ```
 
-Đọc dòng thứ nhất:
+Reading the first line:
 
-- `GC(42)` là mã định danh để ghép các dòng thuộc cùng collection.
-- `Pause Young` là pause thu gom vùng young; `G1 Evacuation Pause` mô tả hoạt động evacuation.
-- `1G->600M` là lượng heap đang dùng trước và sau pause.
-- `(4G)` là dung lượng heap tại thời điểm đó, không nhất thiết là `-Xmx` trong mọi cấu hình.
-- `18.2ms` là thời gian pause theo wall clock.
+- `GC(42)` is the identifier for matching lines belonging to the same collection.
+- `Pause Young` is a young-region collection pause; `G1 Evacuation Pause` describes the evacuation operation.
+- `1G->600M` is used heap before and after the pause.
+- `(4G)` is the heap capacity at that time, not necessarily `-Xmx` in all configurations.
+- `18.2ms` is wall-clock pause duration.
 
-Đọc dòng thứ hai:
+Reading the second line:
 
-- `User=0.12s` là CPU time chạy ở user mode trong quá trình pause.
-- `Sys=0.01s` là CPU time ở system mode.
-- `Real=0.02s` là thời gian thực đã trôi qua.
+- `User=0.12s` is CPU time spent in user mode during the pause.
+- `Sys=0.01s` is CPU time in system mode.
+- `Real=0.02s` is real elapsed wall-clock time.
 
-User + Sys xấp xỉ 0,13 giây CPU trong khi wall-clock chỉ 0,02 giây. Điều đó tương ứng trung bình khoảng 6,5 CPU cores làm việc trong khoảng pause này. CPU time được cộng dồn trên các thread; vì vậy tổng CPU time có thể lớn hơn thời gian thực. Nó không có nghĩa ứng dụng bị dừng 130 ms. Ứng dụng bị dừng khoảng 20 ms theo dòng pause.
+User + Sys is approximately 0.13 CPU seconds while wall-clock time is only 0.02 seconds. That corresponds to an average of about 6.5 CPU cores working during this pause. CPU time is summed across threads; therefore total CPU time can exceed real time. It does not mean the application stopped for 130 ms. The application stopped for about 20 ms per the pause line.
 
-Nếu `Real` lớn hơn nhiều so với `User + Sys`, có thể JVM đã không được cấp đủ CPU hoặc bị trì hoãn bởi hệ điều hành, hypervisor, container quota, page fault hay I/O. Nếu `Sys` cao bất thường, kiểm tra hoạt động kernel, cấp phát/thu hồi bộ nhớ từ OS, Transparent Huge Pages và I/O ghi log. Đối chiếu cùng lúc với CPU throttling và tải của host trước khi quy kết cho G1.
+If `Real` is much larger than `User + Sys`, the JVM may not have been allocated enough CPU or was delayed by the OS, hypervisor, container quota, page faults, or I/O. If `Sys` is unusually high, check kernel activity, OS memory allocation/reclamation, Transparent Huge Pages, and log-writing I/O. Correlate simultaneously with CPU throttling and host load before blaming G1.
 
-## 5. Đọc bảng CPU tổng hợp của JDK 26
+## 5. Reading JDK 26's CPU Summary Table
 
-JDK 26 bổ sung `-Xlog:cpu`, ghi bảng tổng hợp khi JVM kết thúc. Ví dụ trích từ JDK 26 Release Notes:
+JDK 26 adds `-Xlog:cpu`, printing a summary table when the JVM exits. Example excerpt from the JDK 26 Release Notes:
 
 ```text
 [info][cpu] === CPU time Statistics =============================================
@@ -166,19 +166,19 @@ JDK 26 bổ sung `-Xlog:cpu`, ghi bảng tổng hợp khi JVM kết thúc. Ví d
 [info][cpu] =====================================================================
 ```
 
-Các cột lần lượt là CPU seconds, phần trăm CPU time của process và số CPU cores trung bình được sử dụng. Trong ví dụ:
+The columns are CPU seconds, percentage of process CPU time, and average CPU cores used, respectively. In the example:
 
-- Process tiêu thụ khoảng 410,3 CPU seconds, trung bình 6,5 cores trong khoảng thời gian đo.
-- GC được ghi nhận khoảng 124,8 CPU seconds, chiếm 30,42% tổng CPU time của process.
-- GC Threads chiếm phần lớn chi phí GC; VM Thread có phần nhỏ hơn.
+- The process consumed about 410.3 CPU seconds, averaging 6.5 cores over the measurement period.
+- GC accounted for about 124.8 CPU seconds, or 30.42% of total process CPU time.
+- GC Threads accounted for most of the GC cost; VM Thread had a smaller share.
 
-Con số 30,42% là tỷ trọng trong CPU time của process, không phải 30,42% wall-clock pause và cũng không phải 30,42% tổng CPU của toàn host. Một process có thể dùng nhiều cores đồng thời nên CPU seconds của process có thể lớn hơn wall-clock seconds.
+The 30.42% figure is the share of process CPU time, not 30.42% wall-clock pause and not 30.42% of total host CPU. A process can use multiple cores concurrently, so process CPU seconds can exceed wall-clock seconds.
 
-JDK 26 cải thiện việc hạch toán GC CPU trên toàn collector. Phần này bao gồm cả CPU time trong pause, concurrent work như marking/refinement và công việc liên quan như string deduplication. Vì vậy, tổng GC CPU trong JDK 26 có thể cao hơn số đo từ công cụ cũ hoặc từ JDK trước đó vốn không tính đầy đủ concurrent work. Đừng tự động kết luận JDK 26 chậm hơn chỉ vì con số GC CPU mới cao hơn; hãy so sánh cùng một phương pháp đo và đối chiếu throughput, latency, heap và pause.
+JDK 26 improves GC CPU accounting across the entire collector. This includes CPU time during pauses, concurrent work such as marking/refinement, and related work such as string deduplication. Therefore, total GC CPU in JDK 26 may appear higher than measurements from older tools or previous JDKs that did not fully count concurrent work. Do not automatically conclude JDK 26 is slower just because the new GC CPU figure is higher; compare using the same measurement method and correlate with throughput, latency, heap, and pauses.
 
-## 6. Đo GC CPU trong ứng dụng bằng MemoryMXBean
+## 6. Measuring GC CPU in an Application with MemoryMXBean
 
-Java 26 bổ sung `MemoryMXBean.getTotalGcCpuTime()`, trả về tổng CPU nanoseconds đã được hạch toán cho GC. Có thể lấy delta trước và sau một khoảng workload rồi so sánh với CPU time của process:
+Java 26 adds `MemoryMXBean.getTotalGcCpuTime()`, returning total CPU nanoseconds accounted for GC. You can take a delta before and after a workload interval and compare it against process CPU time:
 
 ```java
 import com.sun.management.OperatingSystemMXBean;
@@ -193,10 +193,10 @@ public class GcCpuMeasurement {
 
         if (osBean == null) {
             throw new IllegalStateException(
-                    "Process CPU time không được hỗ trợ trên runtime này");
+                    "Process CPU time is not supported on this runtime");
         }
 
-        // Chạy warm-up trước, rồi đo một khoảng workload đủ dài.
+        // Run warm-up first, then measure a sufficiently long workload interval.
         runWorkload();
 
         long gcStart = memoryBean.getTotalGcCpuTime();
@@ -211,7 +211,7 @@ public class GcCpuMeasurement {
 
         if (gcStart < 0 || processStart < 0
                 || gcElapsed < 0 || processElapsed <= 0 || wallElapsed <= 0) {
-            throw new IllegalStateException("Không có đủ dữ liệu CPU time để tính");
+            throw new IllegalStateException("Insufficient CPU time data to compute");
         }
 
         double gcCpuShare = 100.0 * gcElapsed / processElapsed;
@@ -222,34 +222,34 @@ public class GcCpuMeasurement {
     }
 
     private static void runWorkload() {
-        // Thay bằng workload thật; không dùng System.gc() để tạo số đo.
+        // Replace with real workload; do not use System.gc() to generate measurements.
     }
 
     private static void runMeasuredWorkload() {
-        // Chạy đủ lâu và với dữ liệu đại diện cho ứng dụng.
+        // Run long enough and with data representative of the application.
     }
 }
 ```
 
-`getTotalGcCpuTime()` trả về số nanoseconds tích lũy xấp xỉ, có thể bao gồm overhead GC nên giá trị đôi khi vẫn lớn hơn 0 dù chưa có collection pause. API trả `-1` nếu runtime không hỗ trợ hoặc không có dữ liệu. Trong HotSpot, phép đo gồm các thành phần GC như driver threads, worker threads, VM operations và string deduplication nếu được bật. `OperatingSystemMXBean.getProcessCpuTime()` thuộc package `com.sun.management` trong module `jdk.management`; với ứng dụng dùng module path, khai báo `requires jdk.management;` nếu cần.
+`getTotalGcCpuTime()` returns approximate accumulated nanoseconds and may include GC overhead, so the value can sometimes exceed 0 even if no collection pause has occurred. The API returns `-1` if the runtime does not support it or data is unavailable. In HotSpot, the measurement includes GC components such as driver threads, worker threads, VM operations, and string deduplication if enabled. `OperatingSystemMXBean.getProcessCpuTime()` belongs to package `com.sun.management` in module `jdk.management`; for applications using the module path, declare `requires jdk.management;` if needed.
 
-Hai tỷ lệ trong ví dụ trả lời hai câu hỏi khác nhau:
+The two ratios in the example answer two different questions:
 
-- `gcElapsed / processElapsed`: phần trăm CPU time của process được hạch toán cho GC.
-- `gcElapsed / wallElapsed`: số cores trung bình mà GC tiêu thụ trong khoảng đo.
+- `gcElapsed / processElapsed`: percentage of process CPU time accounted for GC.
+- `gcElapsed / wallElapsed`: average number of cores consumed by GC during the measurement interval.
 
-Đo một khoảng quá ngắn dễ bị nhiễu bởi startup, JIT warm-up và độ phân giải của OS. Hãy warm-up, đo nhiều iteration đủ dài, dùng cùng một workload và không gọi `System.gc()` để cố tạo GC vì nó thay đổi hành vi đang cần quan sát.
+Measuring too short an interval is easily skewed by startup, JIT warm-up, and OS timer resolution. Warm up, measure across multiple sufficiently long iterations, use the same workload, and do not call `System.gc()` to force GC because that alters the very behavior you want to observe.
 
-## 7. Đo tổng pause bằng JFR
+## 7. Measuring Total Pauses with JFR
 
-GC log phù hợp để đọc nguyên nhân và phase. Java Flight Recorder (JFR) bổ sung dữ liệu sự kiện có timestamp và duration để tính tổng thời gian ứng dụng bị dừng. Oracle khuyến nghị dùng event `jdk.GCPhasePause` để tính:
+GC logs are suitable for reading causes and phases. Java Flight Recorder (JFR) adds event data with timestamps and durations to calculate total application stop time. Oracle recommends using the `jdk.GCPhasePause` event to compute:
 
-- Tổng pause trong toàn recording.
-- Pause lớn nhất.
-- Trung bình pause và phân bố theo GC ID hoặc loại pause.
-- Tỷ lệ tổng pause trên wall-clock duration của khoảng đo.
+- Total pauses across the entire recording.
+- Maximum pause.
+- Average pause and distribution by GC ID or pause type.
+- Ratio of total pause over wall-clock duration of the measurement interval.
 
-Khởi động ứng dụng với một profiling recording:
+Start the application with a profiling recording:
 
 ```bash
 java \
@@ -257,142 +257,142 @@ java \
   -jar app.jar
 ```
 
-Sau khi JVM kết thúc, in các pause event:
+After the JVM exits, print the pause events:
 
 ```bash
 jfr print --events jdk.GCPhasePause gc-profile.jfr
 ```
 
-Có thể mở file trong JDK Mission Control để xem đồ thị GC pause, sum of pauses, allocation pressure và các event liên quan. Không bật Heap Statistics trong recording benchmark latency thông thường: tùy chọn này có thể kích hoạt old GC ở đầu và cuối recording, làm thay đổi chính số pause đang đo. Với profiling hiệu năng, dùng recording profile tiêu chuẩn trước rồi chỉ bật dữ liệu heap statistics khi điều tra memory leak/live set.
+You can open the file in JDK Mission Control to view GC pause graphs, sum of pauses, allocation pressure, and related events. Do not enable Heap Statistics in regular latency benchmark recordings: that option can trigger old GCs at the start and end of the recording, altering the very pauses being measured. For performance profiling, use the standard profile recording first, and only enable heap statistics data when investigating memory leaks or live set.
 
-Tổng pause là thước đo tốt cho mức độ ứng dụng bị dừng bởi GC. Nhưng nó không đo concurrent GC CPU. Hãy đặt kết quả JFR cạnh `-Xlog:cpu` hoặc `getTotalGcCpuTime()` để không bỏ sót chi phí nền.
+Sum of pauses is a good metric for how much an application is stopped by GC. However, it does not measure concurrent GC CPU. Place JFR results next to `-Xlog:cpu` or `getTotalGcCpuTime()` so background costs are not overlooked.
 
-## 8. Đối chiếu heap, phase và CPU để tìm nguyên nhân
+## 8. Correlating Heap, Phases, and CPU to Find Causes
 
-Khi có một đợt pause tăng, hãy ghép các dòng cùng GC ID và xem các chỉ số theo thứ tự:
+When a pause spike occurs, group lines sharing the same GC ID and inspect metrics in order:
 
-1. **Loại collection và nguyên nhân:** `Pause Young`, `Pause Mixed`, `Pause Remark`, `Pause Cleanup` hay `Pause Full`; kiểm tra cause như allocation failure hoặc explicit GC.
-2. **Heap trước/sau:** lượng dùng trước và sau collection, dung lượng heap, Eden/Survivor/Old regions và Humongous regions.
-3. **Phase chiếm thời gian:** `Merge Heap Roots`, `Scan Heap Roots`, `Object Copy`, `Reference Processing`, `Other` hoặc các phase marking.
-4. **CPU trong pause:** User, Sys và Real để biết pause tốn CPU hay bị trì hoãn bởi môi trường.
-5. **CPU tổng của GC:** so với CPU process để biết concurrent GC đang chiếm bao nhiêu tài nguyên ngoài pause.
-6. **Tác động nghiệp vụ:** throughput, request p95/p99, error rate và CPU throttling cùng khoảng thời gian.
+1. **Collection type and cause:** `Pause Young`, `Pause Mixed`, `Pause Remark`, `Pause Cleanup`, or `Pause Full`; check causes such as allocation failure or explicit GC.
+2. **Heap before/after:** usage before and after collection, heap capacity, Eden/Survivor/Old regions, and Humongous regions.
+3. **Time-consuming phases:** `Merge Heap Roots`, `Scan Heap Roots`, `Object Copy`, `Reference Processing`, `Other`, or marking phases.
+4. **CPU during pause:** User, Sys, and Real to know whether the pause consumed CPU or was delayed by the environment.
+5. **Total GC CPU:** compared against process CPU to see how much resource concurrent GC uses outside pauses.
+6. **Business impact:** throughput, request p95/p99, error rate, and CPU throttling in the same time window.
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-| Dấu hiệu | Cách diễn giải | Hướng điều tra |
+| Symptom | Interpretation | Investigation direction |
 |---|---|---|
-| Pause ngắn, GC CPU share cao | Nhiều công việc GC chạy concurrent; pause không đại diện tổng chi phí | Kiểm tra concurrent marking/refinement, allocation rate, heap headroom và CPU quota |
-| Pause dài, GC CPU cao, `Object Copy` lớn | Nhiều live object phải di chuyển trong collection set | Xem live set, kích thước young generation, survivor/promotion và tỷ lệ object sống |
-| `Merge Heap Roots` hoặc `Scan Heap Roots` chiếm nhiều thời gian | Công việc remembered set/card scan lớn | Bật `gc+phases=debug`, kiểm tra pending/scanned cards và đặc điểm reference graph |
-| `Reference Processing` kéo dài | Nhiều soft/weak/phantom references hoặc xử lý reference tốn thời gian | Kiểm tra ứng dụng dùng Reference API và số lượng reference được xử lý |
-| Pause Real dài hơn nhiều User + Sys | JVM bị chờ CPU hoặc hệ điều hành trì hoãn | Kiểm tra CPU throttling, host oversubscription, page fault, THP và I/O |
-| Nhiều pause nhỏ sát nhau | Tần suất GC cao; tổng gián đoạn có thể lớn dù từng pause ngắn | Tính sum of pauses, allocation rate, heap size và khoảng cách giữa các pause |
-| `Pause Full` lặp lại, heap sau GC vẫn cao | Live set lớn, heap thiếu headroom, marking không kịp hoặc có memory leak | Kiểm tra old occupancy, evacuation failure, humongous regions, `System.gc()` và retained objects |
-| Process CPU cao nhưng GC CPU thấp, pause thấp | CPU chủ yếu do ứng dụng, JIT hoặc công việc khác | Dùng JFR/CPU profiler để tìm hot methods, lock và I/O |
+| Short pauses, high GC CPU share | Significant GC work runs concurrently; pauses do not represent total cost | Check concurrent marking/refinement, allocation rate, heap headroom, and CPU quota |
+| Long pauses, high GC CPU, large `Object Copy` | Many live objects must be moved in the collection set | Inspect live set, young generation size, survivor/promotion, and survival rate |
+| `Merge Heap Roots` or `Scan Heap Roots` takes significant time | Heavy remembered-set/card-scan work | Enable `gc+phases=debug`, check pending/scanned cards and reference graph characteristics |
+| Prolonged `Reference Processing` | Many soft/weak/phantom references or costly reference handling | Inspect application's Reference API usage and number of references processed |
+| Pause Real much longer than User + Sys | JVM waited for CPU or was delayed by the OS | Check CPU throttling, host oversubscription, page faults, THP, and I/O |
+| Many small pauses close together | High GC frequency; total interruption can be large even with short individual pauses | Compute sum of pauses, allocation rate, heap size, and inter-pause intervals |
+| Repeated `Pause Full`, heap still high after GC | Large live set, insufficient heap headroom, marking falling behind, or memory leak | Check old occupancy, evacuation failure, humongous regions, `System.gc()`, and retained objects |
+| High process CPU but low GC CPU, low pauses | CPU dominated by application, JIT, or other work | Use JFR/CPU profiler to find hot methods, locks, and I/O |
 
-G1 có thể thực hiện một số phase concurrent trong lúc application chạy. Không cộng thời gian của mọi phase concurrent rồi gọi đó là pause. Dùng dòng `Pause` hoặc `jdk.GCPhasePause` để tính thời gian dừng; dùng CPU accounting để tính chi phí CPU.
+G1 can execute several phases concurrently while the application runs. Do not sum durations of all concurrent phases and call that pause time. Use `Pause` lines or `jdk.GCPhasePause` to calculate stop time; use CPU accounting to calculate CPU cost.
 
-### Ví dụ: pause thấp không có nghĩa GC miễn phí
+### Example: Low Pauses Do Not Mean Free GC
 
-Giả sử trong một khoảng chạy 60 giây, log và CPU accounting cho thấy:
+Suppose over a 60-second run, logs and CPU accounting show:
 
-| Chỉ số | Giá trị minh họa |
+| Metric | Illustrative value |
 |---|---:|
-| Tổng GC pause | 0,8 giây |
-| Pause lớn nhất | 24 ms |
-| GC CPU time | 18 giây |
-| Process CPU time | 50 giây |
+| Total GC pause | 0.8 seconds |
+| Max pause | 24 ms |
+| GC CPU time | 18 seconds |
+| Process CPU time | 50 seconds |
 | GC CPU share | 36% |
 
-Ứng dụng chỉ bị dừng tổng cộng khoảng 0,8 giây, nhưng GC đã dùng 18 CPU seconds trong 50 CPU seconds của process. Phần lớn công việc GC được thực hiện ngoài các pause. Nếu máy chủ đang bị giới hạn CPU, công việc concurrent đó có thể cạnh tranh trực tiếp với request threads và làm throughput hoặc request latency xấu đi dù dashboard pause time vẫn đẹp.
+The application was only stopped for a total of about 0.8 seconds, yet GC used 18 CPU seconds out of the process's 50 CPU seconds. Most GC work occurred outside pauses. If the server is CPU-constrained, that concurrent work can directly contend with request threads and degrade throughput or request latency even when pause dashboards look clean.
 
-### Ví dụ: pause dài nhưng không phải G1 tiêu tốn nhiều CPU
+### Example: Long Pauses Without Heavy G1 CPU Usage
 
-Nếu một pause có `Real=250ms` nhưng `User=35ms` và `Sys=5ms`, phần chênh lệch khoảng 210ms có thể là thời gian chờ lịch CPU hoặc một chậm trễ của hệ điều hành. Hãy kiểm tra host/container và safepoint logs. Không nên chỉ tăng heap hoặc đổi collector trước khi xác định thời gian đó thực sự được tiêu thụ ở đâu.
+If a pause reports `Real=250ms` while `User=35ms` and `Sys=5ms`, the roughly 210ms gap may be CPU scheduling wait time or an OS delay. Inspect host/container metrics and safepoint logs. Do not simply expand the heap or switch collectors before determining where that time was actually spent.
 
-## 9. Dùng phase log để khoanh vùng vấn đề G1
+## 9. Using Phase Logs to Isolate G1 Issues
 
-Khi pause dài, `-Xlog:gc+phases=debug` giúp xác định phần việc cụ thể. Một số phase cần biết:
+When pauses are long, `-Xlog:gc+phases=debug` helps identify the specific piece of work. Key phases to know:
 
-- `Merge Heap Roots`: hợp nhất các remembered set để chuẩn bị quét reference vào collection set.
-- `Scan Heap Roots`: quét card và root để tìm reference tới object sẽ được evacuate.
-- `Object Copy`: sao chép live objects ra khỏi region được thu gom và cập nhật reference.
-- `Reference Processing`: xử lý `java.lang.ref.Reference` theo loại reference và chính sách tương ứng.
-- `Concurrent Mark`: đánh dấu object còn sống trong old generation; phần lớn công việc này chạy đồng thời với ứng dụng, nhưng có các pause Remark/Cleanup để hoàn tất và cập nhật dữ liệu.
+- `Merge Heap Roots`: merges remembered sets to prepare scanning references entering the collection set.
+- `Scan Heap Roots`: scans cards and roots to find references to objects to be evacuated.
+- `Object Copy`: copies live objects out of collected regions and updates references.
+- `Reference Processing`: processes `java.lang.ref.Reference` by reference type and corresponding policy.
+- `Concurrent Mark`: marks live objects in the old generation; most of this work runs concurrently with the application, though Remark/Cleanup pauses finish and update metadata.
 
-Nếu `Merge Heap Roots` và `Scan Heap Roots` chiếm phần lớn pause, xem `gc+ergo+cset=debug` và log phase để hiểu collection set, predicted time, pending cards và scanned cards. Oracle G1 tuning guide đề xuất xem xét region size và remembered-set granularity khi hai phase này chiếm tỷ trọng rất cao; thay đổi các cờ đó có trade-off về lượng object phải copy và native memory, nên chỉ thử sau khi có bằng chứng từ log.
+If `Merge Heap Roots` and `Scan Heap Roots` dominate pauses, inspect `gc+ergo+cset=debug` and phase logs to understand collection sets, predicted times, pending cards, and scanned cards. The Oracle G1 tuning guide suggests reviewing region size and remembered-set granularity when these two phases account for a very high share; changing those flags carries trade-offs in copied object volume and native memory, so test only with evidence from logs.
 
-Nếu `Object Copy` chiếm nhiều thời gian, hãy kiểm tra số lượng live objects trong collection set và cấu hình young generation. Nếu `Reference Processing` chiếm nhiều thời gian, kiểm tra việc tạo và giữ các `SoftReference`, `WeakReference` hoặc `PhantomReference`. Nếu pause là Full GC, tìm nguyên nhân trước đó: evacuation failure, allocation failure, humongous allocation, explicit `System.gc()` hoặc heap không đủ chứa live set.
+If `Object Copy` consumes significant time, check the volume of live objects in the collection set and young generation sizing. If `Reference Processing` takes long, check creation and retention of `SoftReference`, `WeakReference`, or `PhantomReference`. If a pause is a Full GC, look for its preceding trigger: evacuation failure, allocation failure, humongous allocation, explicit `System.gc()`, or heap too small for the live set.
 
-## 10. Đánh giá hiệu quả JEP 522 bằng phép đo có kiểm soát
+## 10. Evaluating JEP 522 Effectiveness with Controlled Measurements
 
-Để so sánh JDK 25 với JDK 26/27, không chỉ so một dòng pause. Hãy chạy cùng một workload và ghi các điều kiện:
+To compare JDK 25 with JDK 26/27, do not compare a single pause line alone. Run the same workload and record conditions:
 
-- Cùng phần cứng hoặc cùng giới hạn CPU/RAM của container.
-- Cùng ứng dụng, dependency, dữ liệu đầu vào và mức đồng thời.
-- Cùng collector được chọn tường minh; với phép thử G1, dùng `-XX:+UseG1GC` để tránh JDK 25 chọn Serial trong môi trường nhỏ.
-- Cùng heap size, `-Xms`, `-Xmx`, và các cờ tuning khác trong phép thử cô lập.
-- Warm-up JIT trước khi lấy số liệu; đo nhiều lần và so sánh phân bố thay vì chỉ một lần chạy.
-- Ghi throughput, request p95/p99, GC CPU share, average GC cores, tổng pause, pause p99/max, số lần GC và heap sau GC.
+- Identical hardware or identical container CPU/RAM limits.
+- Identical application, dependencies, input data, and concurrency.
+- Identical explicitly selected collector; for G1 tests, use `-XX:+UseG1GC` to prevent JDK 25 from selecting Serial in small environments.
+- Identical heap size, `-Xms`, `-Xmx`, and other tuning flags in the isolated test.
+- Warm up JIT before capturing data; measure multiple times and compare distributions rather than a single run.
+- Record throughput, request p95/p99, GC CPU share, average GC cores, total pause, pause p99/max, GC count, and heap after GC.
 
-Nên thực hiện hai nhóm so sánh:
+Two comparison groups should be run:
 
-1. **So sánh kiểm soát:** cố định `GCTimeRatio`, heap, collector và các cờ khác giữa các JDK để giảm tác động của thay đổi mặc định khi đánh giá JEP 522.
-2. **So sánh cấu hình mặc định:** chạy JDK 26/27 với default tương ứng để xem kết quả thực tế khi nâng cấp, bao gồm thay đổi mục tiêu GC CPU và việc G1 trở thành collector mặc định trong mọi môi trường ở JDK 27.
+1. **Controlled comparison:** fix `GCTimeRatio`, heap, collector, and other flags across JDKs to minimize default-change effects when evaluating JEP 522.
+2. **Default configuration comparison:** run JDK 26/27 with their respective defaults to observe actual upgrade results, including the GC CPU target change and G1 becoming the default collector in all environments in JDK 27.
 
-JDK 26 cải thiện hạch toán GC CPU đầy đủ hơn so với JDK trước. Do đó, nếu GC CPU share tăng sau khi nâng cấp nhưng pause và throughput không xấu đi, hãy kiểm tra xem đó có phải do phép đo mới đã tính thêm concurrent GC work hay không. Không dùng CPU metric từ JDK 25 và JDK 26 như hai phép đo hoàn toàn đồng nhất nếu cách hạch toán khác nhau.
+JDK 26 performs more complete GC CPU accounting than previous JDKs. Thus, if GC CPU share rises after upgrading while pauses and throughput do not degrade, check whether the new measurement simply counts additional concurrent GC work. Do not treat CPU metrics from JDK 25 and JDK 26 as completely identical measurements if accounting differs.
 
-JEP 522 hướng tới giảm overhead của G1, đặc biệt với workload cập nhật nhiều object references. Một benchmark tạo nhiều primitive arrays hoặc workload không có nhiều reference writes có thể không thể hiện rõ lợi ích. Chọn workload đại diện cho hành vi thực tế của ứng dụng, nhất là các thao tác cập nhật graph object, collection, cache và cấu trúc dữ liệu có nhiều reference.
+JEP 522 targets reducing G1 overhead, especially on workloads that update many object references. A benchmark creating many primitive arrays or a workload without heavy reference writes may not clearly show benefits. Choose workloads representative of real application behavior, especially operations updating object graphs, collections, caches, and reference-rich data structures.
 
-## 11. Điều chỉnh G1 sau khi đã xác định nguyên nhân
+## 11. Tuning G1 After Identifying Root Causes
 
-Ưu tiên giữ cấu hình mặc định của G1, sau đó chỉ thay đổi tham số khi log và benchmark chỉ ra một vấn đề cụ thể. Một số nguyên tắc:
+Prefer keeping G1 default settings, then change parameters only when logs and benchmarks point to a specific problem. Key principles:
 
-- `-XX:MaxGCPauseMillis` là mục tiêu gợi ý, không phải SLA hoặc bảo đảm mọi pause đều nhỏ hơn giá trị đó.
-- Nếu throughput quan trọng hơn pause, có thể nới pause-time goal hoặc cung cấp thêm heap headroom; đổi lại pause có thể dài hơn.
-- Tránh cố định young generation bằng `-Xmn`, `-XX:NewRatio` hoặc cấu hình tương đương khi muốn G1 tự điều chỉnh theo pause-time goal. Cố định young generation có thể vô hiệu hóa khả năng điều khiển pause của G1.
-- Không tắt concurrent refinement chỉ vì GC CPU cao. Tắt refinement có thể chuyển nhiều công việc vào pause và làm latency tăng đáng kể.
-- Khi GC CPU share cao, xem allocation rate, heap headroom và live set trước khi tăng số GC threads hoặc thay collector.
-- Khi Full GC xảy ra, kiểm tra cause và heap sau GC. Nếu heap sau GC vẫn gần đầy, cần xử lý live set, leak hoặc heap limit thay vì chỉ tinh chỉnh pause-time goal.
-- Trong container, xác nhận JVM nhận đúng CPU quota và memory limit. Một GC thread pool lớn so với CPU được cấp có thể tạo contention dù host còn CPU tổng.
+- `-XX:MaxGCPauseMillis` is an advisory goal, not an SLA or a guarantee that every pause stays below that value.
+- If throughput matters more than pauses, you can relax the pause-time goal or provide more heap headroom; in return, pauses may be longer.
+- Avoid fixing the young generation using `-Xmn`, `-XX:NewRatio`, or equivalent settings when you want G1 to auto-tune for the pause-time goal. Fixing the young generation can disable G1's pause control.
+- Do not disable concurrent refinement just because GC CPU is high. Disabling refinement can shift substantial work into pauses and sharply raise latency.
+- When GC CPU share is high, check allocation rate, heap headroom, and live set before increasing GC threads or switching collectors.
+- When Full GC occurs, check its cause and heap after GC. If heap after GC remains nearly full, address live set, leaks, or heap limits instead of merely tweaking the pause-time goal.
+- In containers, verify the JVM sees the correct CPU quota and memory limit. A GC thread pool too large for allocated CPU can cause contention even when the host has spare total CPU.
 
-Đừng sao chép các cờ từ một bài viết cũ hoặc từ collector khác. Dùng tài liệu G1 tuning của JDK đang triển khai và kiểm tra bằng `java -XX:+PrintFlagsFinal -version` hoặc log khởi tạo tương ứng khi cần xác minh giá trị hiệu lực.
+Do not copy flags from old articles or from other collectors. Use the G1 tuning documentation for the deployed JDK and verify effective values with `java -XX:+PrintFlagsFinal -version` or corresponding startup logs when needed.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Một dịch vụ Java xử lý nhiều object reference trong cache. Sau khi nâng từ JDK 25 lên JDK 26, dashboard cho thấy tổng pause gần như không đổi nhưng CPU process tăng. Nhóm cần xác định thay đổi này đến từ JEP 522, từ cách đo CPU mới hay từ workload.
+A Java service processes many object references in a cache. After upgrading from JDK 25 to JDK 26, dashboards show total pauses nearly unchanged while process CPU increased. The team needs to determine whether this change comes from JEP 522, the new CPU measurement method, or the workload.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chạy ứng dụng trên JDK 26 với G1 và bật GC log gồm `gc*=info`, `gc+phases=debug`, `gc+cpu=info`, `cpu=info` và `safepoint=info`.
-2. Ghi nhận các dòng `Pause Young`, `Pause Mixed`, `Pause Remark`, `Pause Cleanup` và `Pause Full`; tính tổng pause và pause lớn nhất.
-3. Đọc `User`, `Sys`, `Real` cho một số pause; giải thích vì sao tổng User + Sys có thể lớn hơn Real.
-4. Đọc bảng `-Xlog:cpu` ở cuối tiến trình; tính phần trăm GC CPU trên process CPU và số cores trung bình của GC.
-5. Dùng `MemoryMXBean.getTotalGcCpuTime()` và `OperatingSystemMXBean.getProcessCpuTime()` để đo delta CPU trong một khoảng workload đủ dài.
-6. Tạo JFR recording và dùng `jfr print --events jdk.GCPhasePause` để xác nhận tổng pause độc lập với GC log.
-7. Lặp lại trên JDK 25 và JDK 27 với cùng collector, heap và workload; ghi nhận khác biệt default `GCTimeRatio` và việc JDK 27 dùng G1 làm mặc định mọi môi trường.
-8. Giải thích vì sao GC CPU time được hạch toán đầy đủ hơn ở JDK 26 có thể tăng so với số đo JDK 25 ngay cả khi pause không đổi.
-9. Đề xuất thay đổi chỉ khi phase log, CPU metrics và request latency cùng chỉ ra một nguyên nhân cụ thể.
+1. Run the application on JDK 26 with G1 and enable GC logs including `gc*=info`, `gc+phases=debug`, `gc+cpu=info`, `cpu=info`, and `safepoint=info`.
+2. Record `Pause Young`, `Pause Mixed`, `Pause Remark`, `Pause Cleanup`, and `Pause Full` lines; calculate total pause and max pause.
+3. Read `User`, `Sys`, and `Real` for several pauses; explain why `User + Sys` can exceed `Real`.
+4. Read the `-Xlog:cpu` table at process exit; compute GC CPU percentage of process CPU and average GC cores.
+5. Use `MemoryMXBean.getTotalGcCpuTime()` and `OperatingSystemMXBean.getProcessCpuTime()` to measure CPU deltas over a sufficiently long workload interval.
+6. Capture a JFR recording and use `jfr print --events jdk.GCPhasePause` to confirm total pauses independently of GC logs.
+7. Repeat on JDK 25 and JDK 27 with the same collector, heap, and workload; note the `GCTimeRatio` default difference and JDK 27 using G1 as default in all environments.
+8. Explain why more complete GC CPU time accounting in JDK 26 can increase compared to JDK 25 measurements even when pauses are unchanged.
+9. Propose changes only when phase logs, CPU metrics, and request latency point together to a concrete cause.
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-- Người học phân biệt được GC cycle, stop-the-world pause, GC CPU time và request latency.
-- Có thể tính tổng pause, pause lớn nhất, GC CPU share và average GC cores.
-- Nhận ra concurrent GC work có thể làm GC CPU cao trong khi pause thấp.
-- Biết dùng `gc+phases=debug` để tìm phase gây pause và `gc+cpu` để phân tích User/Sys/Real.
-- Giải thích được JEP 522 giảm đồng bộ bằng hai card table và hiểu mức cải thiện benchmark không phải cam kết cho mọi workload.
-- So sánh JDK 25/26/27 trong điều kiện kiểm soát và không coi thay đổi cách hạch toán CPU là regression hiệu năng.
+- Learners can distinguish GC cycles, stop-the-world pauses, GC CPU time, and request latency.
+- Can compute total pause, max pause, GC CPU share, and average GC cores.
+- Recognize that concurrent GC work can produce high GC CPU while pauses remain low.
+- Know how to use `gc+phases=debug` to find pause-causing phases and `gc+cpu` to analyze User/Sys/Real.
+- Can explain how JEP 522 reduces synchronization via two card tables and understand benchmark gains are not guaranteed for every workload.
+- Compare JDK 25/26/27 under controlled conditions without mistaking CPU accounting changes for performance regressions.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 522: G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522): thiết kế hai card table và mục tiêu giảm đồng bộ của G1 trong JDK 26.
-- [New Write Barriers for G1 — Thomas Schatzl](https://tschatzl.github.io/2025/02/21/new-write-barriers.html): giải thích card marking, write barrier, refinement và tác động throughput/pause/native memory.
-- [JDK 26 G1/Parallel/Serial GC changes — Thomas Schatzl](https://tschatzl.github.io/2026/02/26/jdk26-g1-serial-parallel-gc-changes.html): các thay đổi GC trong JDK 26, gồm GC CPU accounting, G1 CPU target và JEP 522.
-- [JDK 26 Release Notes — New CPU Time Logging](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): định dạng bảng `-Xlog:cpu` được in khi JVM kết thúc.
-- [MemoryMXBean — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryMXBean.html): hợp đồng và giới hạn của `getTotalGcCpuTime()`.
-- [Garbage-First Garbage Collector Tuning — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): chẩn đoán Full GC, phase timing, User/Sys/Real, throughput và heap sizing.
-- [Troubleshoot Performance Issues Using Flight Recorder — Java SE 26](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): cách phân tích GC pause, sum of pauses và allocation pressure bằng JFR.
-- [JDK 27 G1/Parallel/Serial GC changes — Thomas Schatzl](https://tschatzl.github.io/2026/08/10/jdk27-g1-serial-parallel-gc-changes.html): cập nhật G1 trong JDK 27.
-- [JEP 523: Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): thay đổi collector mặc định từ JDK 27.
-- [Garbage-First Garbage Collector Tuning — Java SE 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): xác nhận G1 defaults, `GCTimeRatio=24` và khuyến nghị tuning hiện hành.
+- [JEP 522: G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522): two-card-table design and G1 synchronization-reduction goals in JDK 26.
+- [New Write Barriers for G1 — Thomas Schatzl](https://tschatzl.github.io/2025/02/21/new-write-barriers.html): explains card marking, write barriers, refinement, and throughput/pause/native memory impact.
+- [JDK 26 G1/Parallel/Serial GC changes — Thomas Schatzl](https://tschatzl.github.io/2026/02/26/jdk26-g1-serial-parallel-gc-changes.html): GC changes in JDK 26, including GC CPU accounting, G1 CPU target, and JEP 522.
+- [JDK 26 Release Notes — New CPU Time Logging](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): format of the `-Xlog:cpu` table printed on JVM exit.
+- [MemoryMXBean — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryMXBean.html): contract and limitations of `getTotalGcCpuTime()`.
+- [Garbage-First Garbage Collector Tuning — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): diagnosing Full GC, phase timing, User/Sys/Real, throughput, and heap sizing.
+- [Troubleshoot Performance Issues Using Flight Recorder — Java SE 26](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): analyzing GC pauses, sum of pauses, and allocation pressure with JFR.
+- [JDK 27 G1/Parallel/Serial GC changes — Thomas Schatzl](https://tschatzl.github.io/2026/08/10/jdk27-g1-serial-parallel-gc-changes.html): G1 updates in JDK 27.
+- [JEP 523: Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): default collector change from JDK 27.
+- [Garbage-First Garbage Collector Tuning — Java SE 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): confirms G1 defaults, `GCTimeRatio=24`, and current tuning recommendations.

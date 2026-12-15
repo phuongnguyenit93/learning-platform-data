@@ -1,65 +1,65 @@
-# Tại sao ArrayDeque không bảo đảm an toàn khi dùng chung giữa nhiều luồng
+# Why ArrayDeque Is Not Thread-Safe When Shared Across Multiple Threads
 
-## 1. Từ hàng đợi hai đầu đến trạng thái dùng chung
+## 1. From a double-ended queue to shared mutable state
 
-`ArrayDeque<E>` là một hàng đợi hai đầu dựa trên mảng: có thể thêm, lấy hoặc xóa phần tử ở đầu và cuối. Nó phù hợp làm hàng đợi hoặc ngăn xếp trong một luồng. Vấn đề xuất hiện khi nhiều luồng cùng giữ tham chiếu đến **một đối tượng deque có thể thay đổi**.
+`ArrayDeque<E>` is an array-backed double-ended queue: elements can be added, retrieved, or removed at the head and tail. It is well suited as a queue or stack within a single thread. Problems arise when multiple threads hold references to **a single mutable deque object**.
 
-An toàn luồng (thread safety) nghĩa là các thao tác đồng thời vẫn duy trì hợp đồng của cấu trúc dữ liệu và bảo đảm cần thiết về khả năng nhìn thấy dữ liệu. `ArrayDeque` không tự cung cấp điều đó. Tài liệu Java nêu rõ cần đồng bộ bên ngoài khi dùng chung giữa các luồng. Đây vẫn là đặc tính hiện hành, không phải hạn chế chỉ có ở Java 6. Xem [hợp đồng ArrayDeque của Java 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html).
+Thread safety means that concurrent operations preserve the data structure's contract and required visibility guarantees. `ArrayDeque` does not provide this itself. The Java documentation explicitly states that external synchronization is required when shared across threads. This remains a current characteristic, not a limitation specific to Java 6. See the [Java 21 ArrayDeque contract](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html).
 
-Ví dụ thực tế: hai luồng nhận yêu cầu cùng thêm công việc vào một deque, còn luồng xử lý lấy việc ra. Nếu coi mọi lời gọi `addLast` và `pollFirst` như thao tác tự được bảo vệ, chương trình đã dựa vào một bảo đảm mà lớp này không có.
+Real-world example: two request-handling threads concurrently add jobs to a deque while a worker thread removes jobs. If every `addLast` and `pollFirst` call is assumed to be self-protected, the program is relying on a guarantee that this class does not have.
 
-## 2. Một lời gọi phương thức chứa nhiều bước
+## 2. A single method call involves multiple steps
 
-Trong cách triển khai OpenJDK 21, deque giữ mảng chứa phần tử cùng chỉ số đầu và cuối. Thêm hoặc xóa cần phối hợp việc đọc chỉ số, truy cập ô mảng và cập nhật vị trí. Khi tăng sức chứa, còn phải thay mảng và sắp xếp lại dữ liệu. Những bước này không được bao bởi khóa nội bộ. Chi tiết có thể thay đổi giữa các bản JDK; không nên dựa vào tên trường hoặc công thức tăng kích thước để viết mã ứng dụng. Xem [mã nguồn ArrayDeque trong OpenJDK 21](https://raw.githubusercontent.com/openjdk/jdk21u/master/src/java.base/share/classes/java/util/ArrayDeque.java).
+In the OpenJDK 21 implementation, the deque maintains an element array along with head and tail indices. Adding or removing requires coordinating index reads, array slot accesses, and position updates. When increasing capacity, it must also replace the array and rearrange data. These steps are not enclosed by an internal lock. Details may change across JDK releases; do not rely on field names or growth formulas when writing application code. See the [OpenJDK 21 ArrayDeque source](https://raw.githubusercontent.com/openjdk/jdk21u/master/src/java.base/share/classes/java/util/ArrayDeque.java).
 
-Để thấy nguyên nhân, tưởng tượng một hàng đợi vòng đơn giản thêm phần tử theo ba bước:
+To see why, imagine a simple circular queue appending an element in three steps:
 
-1. Đọc vị trí cuối.
-2. Ghi phần tử vào ô ở vị trí đó.
-3. Dịch vị trí cuối sang ô tiếp theo.
+1. Read the tail position.
+2. Write the element into the slot at that position.
+3. Advance the tail position to the next slot.
 
-Đây là **mô hình giải thích**, không phải mã nguồn để tự cài đặt deque và không mô tả mọi cách xen kẽ của JVM.
+This is an **explanatory model**, not source code to implement your own deque and not a description of every possible JVM interleaving.
 
-| Thời điểm | Luồng A thêm X | Luồng B thêm Y |
+| Time | Thread A adds X | Thread B adds Y |
 | --- | --- | --- |
-| 1 | Đọc vị trí cuối là 5 | |
-| 2 | | Cũng đọc vị trí cuối là 5 |
-| 3 | Ghi X vào ô 5 | |
-| 4 | | Ghi Y vào ô 5 |
-| 5 | Cập nhật vị trí cuối thành 6 | |
-| 6 | | Cập nhật vị trí cuối thành 6 |
+| 1 | Reads tail position as 5 | |
+| 2 | | Also reads tail position as 5 |
+| 3 | Writes X into slot 5 | |
+| 4 | | Writes Y into slot 5 |
+| 5 | Updates tail position to 6 | |
+| 6 | | Updates tail position to 6 |
 
-Hai lần thêm đã tranh chấp cùng một ô. Mô hình cho thấy vì sao **một phép gán đơn lẻ có thể nguyên tử nhưng cả thuật toán vẫn không nguyên tử**. Không được suy ra mọi lần chạy `ArrayDeque` thực tế đều mất đúng một phần tử theo bảng này.
+The two insertions raced for the same slot. The model shows why **a single assignment may be atomic while the overall algorithm remains non-atomic**. Do not infer that every real `ArrayDeque` run loses exactly one element as shown in this table.
 
-Với ứng dụng, câu hỏi cần đặt ra là: “Ai bảo vệ toàn bộ trạng thái liên quan trong lúc một thao tác đang diễn ra?” Nếu câu trả lời là “không có cơ chế nào”, việc các phương thức ngắn hoặc thường chạy rất nhanh không giúp chúng an toàn.
+For an application, the question to ask is: "Who protects all relevant state while an operation is underway?" If the answer is "no mechanism," the fact that methods are short or usually run very fast does not make them safe.
 
-## 3. Hai vấn đề khác nhau: xen kẽ thao tác và nhìn thấy dữ liệu
+## 3. Two distinct problems: operation interleaving and data visibility
 
-### Xen kẽ thao tác
+### Operation interleaving
 
-Điều kiện tranh chấp (race condition) xuất hiện khi kết quả phụ thuộc vào thứ tự xen kẽ giữa các luồng mà chương trình chưa kiểm soát. Cả hai luồng có thể cùng quyết định dựa trên trạng thái đã cũ trước khi ghi kết quả.
+A race condition arises when the outcome depends on uncontrolled interleaving between threads. Both threads can make decisions based on stale state before writing their results.
 
-Đặc biệt, một luồng thêm ở cuối và một luồng lấy ở đầu **vẫn chưa đủ để kết luận an toàn**. Chúng cùng làm việc trên một cấu trúc có các quan hệ nội bộ; trường hợp rỗng hoặc thay đổi sức chứa không thể được giải quyết chỉ bằng lập luận “khác đầu thì khác dữ liệu”.
+In particular, having one thread add at the tail and one thread remove at the head **is still not enough to conclude safety**. They both operate on a single structure with internal invariants; empty states or capacity resizing cannot be resolved merely by arguing "different ends mean different data."
 
-### Nhìn thấy dữ liệu và quan hệ happens-before
+### Data visibility and the happens-before relationship
 
-Java Memory Model dùng quan hệ `happens-before` để quy định thứ tự và khả năng nhìn thấy các hành động giữa các luồng. Thoát khỏi một khối `synchronized` tạo quan hệ này với lần lấy **cùng khóa** về sau. Gọi `Thread.start()` và đợi luồng kết thúc bằng `join()` cũng có các bảo đảm công bố dữ liệu tương ứng. Xem [JLS, chương 17](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.5).
+The Java Memory Model uses the `happens-before` relationship to define ordering and visibility of actions across threads. Exiting a `synchronized` block establishes this relationship with a subsequent acquisition of **the same lock**. Calling `Thread.start()` and waiting for a thread to finish via `join()` also carry corresponding data-publication guarantees. See [JLS, Chapter 17](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.5).
 
-Không có giao thức đồng bộ thích hợp, một luồng đọc không có bảo đảm cần thiết để quan sát các thay đổi của luồng khác theo cách thuật toán yêu cầu. “Luồng kia chắc đã ghi xong từ lâu” không phải một quan hệ đồng bộ.
+Without an appropriate synchronization protocol, a reading thread lacks the required guarantee to observe another thread's changes as the algorithm demands. "The other thread must have finished writing long ago" is not a synchronization relationship.
 
-Những cách sau không tự sửa được vấn đề:
+The following approaches do not fix the problem on their own:
 
-- `final Deque<Integer> q = new ArrayDeque<>();` ngăn gán lại biến `q`; nó không khóa các lần sửa deque.
-- Khai báo tham chiếu là `volatile` không biến các thao tác sửa đối tượng mà nó trỏ tới thành thao tác có khóa.
-- `Thread.sleep(...)` không thay cho giao thức đồng bộ.
-- Chỉ khóa bên ghi, trong khi bên đọc gọi trực tiếp `size()`, `peekFirst()` hoặc duyệt deque, không tạo thành một giao thức thống nhất.
-- Hai luồng dùng hai đối tượng khóa khác nhau không loại trừ lẫn nhau.
+- `final Deque<Integer> q = new ArrayDeque<>();` prevents reassigning the variable `q`; it does not lock mutations to the deque.
+- Declaring the reference `volatile` does not turn mutations to the object it points to into locked operations.
+- `Thread.sleep(...)` is not a substitute for a synchronization protocol.
+- Locking only the writer while readers call `size()`, `peekFirst()`, or iterate directly does not form a unified protocol.
+- Two threads using two different lock objects do not exclude each other.
 
-`volatile` có thể là một phần của thiết kế công bố dữ liệu đúng, nhưng không tự gộp chuỗi đọc–sửa–ghi thành một thao tác nguyên tử. Các bảo đảm của `start`, `join`, `volatile` và khóa được tóm tắt tại [java.util.concurrent: Memory Consistency Properties](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html).
+`volatile` can be part of a sound data-publication design, yet does not turn a read-modify-write sequence into an atomic operation. The guarantees of `start`, `join`, `volatile`, and locks are summarized in [java.util.concurrent: Memory Consistency Properties](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html).
 
-## 4. Kiểm tra rồi mới lấy: một lỗi ở cấp nghiệp vụ
+## 4. Check-then-act: an application-level bug
 
-Đoạn dưới là mã minh họa **không an toàn khi thiếu bảo vệ**, giả sử `q` là deque dùng chung:
+The snippet below is **unsafe without protection**, assuming `q` is a shared deque:
 
 ```java
 if (!q.isEmpty()) {
@@ -68,9 +68,9 @@ if (!q.isEmpty()) {
 }
 ```
 
-Ngay sau khi luồng A kiểm tra “chưa rỗng”, luồng B có thể lấy phần tử cuối cùng. Khi A gọi `removeFirst()`, điều kiện vừa kiểm tra không còn đúng.
+Right after thread A checks "not empty," thread B can remove the last element. When A calls `removeFirst()`, the condition it just checked no longer holds.
 
-Nếu sử dụng một cấu trúc hỗ trợ truy cập đồng thời, thường nên dùng phép “lấy hoặc trả về rỗng”:
+When using a data structure that supports concurrent access, it is usually better to use a "retrieve or return empty" operation:
 
 ```java
 Integer item = concurrentDeque.pollFirst();
@@ -79,25 +79,25 @@ if (item != null) {
 }
 ```
 
-Tuy nhiên, **đổi `removeFirst()` thành `pollFirst()` trên chính ArrayDeque chưa được đồng bộ không làm nó an toàn luồng**. Đổi phương thức chỉ đổi cách biểu diễn trường hợp rỗng. Muốn dùng `ArrayDeque` chung, vẫn cần khóa; muốn dùng deque đồng thời, phải chọn một triển khai phù hợp.
+However, **changing `removeFirst()` to `pollFirst()` on an unsynchronized ArrayDeque does not make it thread-safe**. Changing the method only changes how the empty case is represented. To share `ArrayDeque`, you still need a lock; to use a concurrent deque, you must choose a suitable implementation.
 
-Ngoài ra, `null` từ `pollFirst()` chỉ cho biết không lấy được phần tử tại thời điểm thao tác. Nó không chứng minh các luồng sản xuất đã hoàn thành hoặc sẽ không thêm việc nữa. Cơ chế kết thúc công việc là một yêu cầu riêng.
+Furthermore, `null` from `pollFirst()` only indicates that no element was retrieved at the moment of the operation. It does not prove producer threads have finished or will add no more work. Work-termination signaling is a separate requirement.
 
-## 5. Cách 1: giữ deque trong một luồng
+## 5. Approach 1: keep the deque confined to one thread
 
-Nếu mỗi tác vụ chỉ cần ngăn xếp để duyệt cây, phân tích biểu thức hoặc lưu công việc cục bộ, hãy tạo deque riêng trong tác vụ đó. Nhiều luồng có thể đồng thời dùng **các đối tượng ArrayDeque khác nhau** mà không chia sẻ trạng thái deque.
+If each task only needs a stack for tree traversal, expression parsing, or local work tracking, create a separate deque inside that task. Multiple threads can concurrently use **distinct ArrayDeque instances** without sharing deque state.
 
-Biến cục bộ không tự bảo đảm cô lập: nếu truyền deque cho một tác vụ bất đồng bộ hoặc lưu nó vào nơi các luồng khác truy cập được, đối tượng đã thoát khỏi phạm vi riêng. Cần theo dõi đối tượng và quyền truy cập, không chỉ nhìn vị trí khai báo biến.
+A local variable does not automatically guarantee confinement: passing the deque to an asynchronous task or storing it somewhere other threads can reach lets the object escape local scope. You must track the object and access rights, not merely where the variable is declared.
 
-Một trường hợp khác là xây dựng deque, công bố an toàn cho các luồng đọc, rồi **không sửa nữa**. Khi đó phải bảo đảm không còn đường ghi nào và các đối tượng phần tử cũng được xử lý đúng. Nếu nhu cầu thực sự là dữ liệu chỉ đọc, có thể cân nhắc biểu diễn bất biến để tránh vô tình sửa về sau.
+Another pattern is building a deque, safely publishing it to reader threads, and then **never modifying it again**. In that case, ensure no write paths remain and that element objects are also handled safely. If the requirement is truly read-only data, consider an immutable representation to prevent accidental modification later.
 
-## 6. Cách 2: một khóa bảo vệ mọi đường truy cập
+## 6. Approach 2: one lock protecting every access path
 
-Khi thật sự cần dùng chung `ArrayDeque`, có thể đặt nó trong một lớp sở hữu khóa riêng. Mọi lần thêm, xóa, đọc, lấy kích thước và tạo bản sao đều phải tuân thủ cùng giao thức. Không trả deque gốc hoặc iterator của nó ra ngoài.
+When `ArrayDeque` truly must be shared, you can encapsulate it inside a class that owns a private lock. Every insertion, removal, read, size check, and copy must follow the same protocol. Never expose the raw deque or its iterator outside.
 
-Ví dụ đầy đủ dưới đây chạy trên Java 17+. Hai luồng thêm các số từ 1 đến 2.000. Luồng chính đợi chúng hoàn thành, rồi lấy hết các số để kiểm tra số lượng và tổng. Chương trình không giả định thứ tự xen kẽ của hai luồng.
+The complete example below runs on Java 17+. Two threads add numbers from 1 to 2,000. The main thread waits for them to finish, then drains all numbers to verify count and sum. The program assumes no particular interleaving order between the two threads.
 
-Tệp `LockedArrayDequeDemo.java`:
+File `LockedArrayDequeDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -159,14 +159,14 @@ public class LockedArrayDequeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --release 17 LockedArrayDequeDemo.java
 java LockedArrayDequeDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 count=2000
@@ -174,41 +174,41 @@ sum=2001000
 remaining=0
 ```
 
-Khóa bảo vệ hai luồng ghi trong lúc chúng chạy. `join()` giúp luồng chính biết giai đoạn sản xuất đã kết thúc trước khi lấy hết dữ liệu. Chỉ thêm `join()` vào một phiên bản ghi không khóa sẽ không sửa những cập nhật đã tranh chấp trước đó.
+The lock protects both writer threads while they run. `join()` tells the main thread that the production phase has finished before draining all data. Simply adding `join()` to an unlocked writer version would not fix updates that already raced earlier.
 
-Ví dụ sử dụng các giá trị `Integer` bất biến. Nếu phần tử là đối tượng có trạng thái thay đổi, khóa bảo vệ deque không tự bảo vệ mọi lần sửa đối tượng đó ở bên ngoài.
+The example uses immutable `Integer` values. If elements are objects with mutable state, a lock protecting the deque does not automatically protect external modifications to those objects.
 
-Nếu một quy tắc cần nhiều thao tác, chẳng hạn “chỉ thêm khi số lượng nhỏ hơn giới hạn”, hãy đặt **cả kiểm tra và thêm** trong một lần giữ khóa. Hai phương thức riêng đều có khóa nhưng gọi nối tiếp từ bên ngoài vẫn cho phép luồng khác chen vào giữa chúng.
+If a rule requires multiple operations, such as "add only when count is below a limit," put **both the check and the addition** under a single lock acquisition. Two separate methods that each acquire the lock, when called sequentially from outside, still allow another thread to interleave between them.
 
-Không giữ khóa trong lúc xử lý công việc lâu hoặc gọi mã ngoài không kiểm soát. Thông thường, lấy phần tử trong khóa rồi xử lý nó sau khi đã nhả khóa.
+Do not hold the lock while performing slow work or calling uncontrolled external code. Typically, retrieve the element while holding the lock and process it after releasing the lock.
 
-## 7. Duyệt deque cũng thuộc phạm vi bảo vệ
+## 7. Iterating the deque also falls under protection scope
 
-`ConcurrentModificationException` không phải công cụ khóa. Iterator của `ArrayDeque` phát hiện thay đổi trên cơ sở nỗ lực tốt nhất; việc không phát sinh ngoại lệ không chứng minh chương trình an toàn. Không dùng `catch` ngoại lệ rồi thử lại làm cơ chế đồng bộ. Xem [quy định về iterator của ArrayDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html).
+`ConcurrentModificationException` is not a locking tool. `ArrayDeque`'s iterator detects changes on a best-effort basis; the absence of an exception does not prove the program is safe. Do not catch the exception and retry as a synchronization mechanism. See [ArrayDeque iterator rules](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html).
 
-Có hai hướng thiết kế với deque được bảo vệ bằng khóa:
+There are two design options for a lock-protected deque:
 
-- Giữ cùng khóa trong toàn bộ quá trình tạo và sử dụng iterator. Các đường sửa khác cũng phải dùng khóa đó.
-- Giữ khóa để sao chép dữ liệu sang danh sách riêng, nhả khóa rồi xử lý bản sao.
+- Hold the same lock throughout creating and using the iterator. Other mutation paths must use that same lock too.
+- Hold the lock to copy data into a separate list, release the lock, and then process the copy.
 
-Hướng sao chép giảm thời gian giữ khóa nếu phần xử lý chậm. Bản sao cấu trúc thường chỉ sao chép tham chiếu phần tử; nó không làm các đối tượng phần tử trở nên bất biến.
+The copying approach reduces lock hold time if processing is slow. A structural copy usually copies only element references; it does not make element objects immutable.
 
-Đặc biệt, lấy iterator trong khóa rồi trả nó cho nơi gọi sử dụng sau khi khóa đã nhả không bảo vệ được quá trình duyệt.
+In particular, obtaining an iterator under the lock and returning it to a caller to use after the lock is released does not protect the traversal.
 
-## 8. Cách 3: chọn deque được thiết kế cho truy cập đồng thời
+## 8. Approach 3: choose a deque designed for concurrent access
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Requirement | Usually suitable choice |
 | --- | --- |
-| Ngăn xếp/hàng đợi riêng của một tác vụ | `ArrayDeque` |
-| Cần phối hợp deque với một quy tắc nhiều bước bằng cùng khóa | Lớp bao `ArrayDeque` với khóa riêng |
-| Nhiều luồng thêm/lấy, không cần chờ có phần tử | `ConcurrentLinkedDeque` |
-| Luồng tiêu thụ cần chờ việc hoặc bên sản xuất cần chờ chỗ trống | `LinkedBlockingDeque`, thường đặt sức chứa rõ ràng |
+| Stack/queue private to a single task | `ArrayDeque` |
+| Need to coordinate a deque with multi-step rules under one lock | Wrapper around `ArrayDeque` with a private lock |
+| Multiple threads adding/removing without waiting for elements | `ConcurrentLinkedDeque` |
+| Consumers need to wait for work or producers need to wait for space | `LinkedBlockingDeque`, typically with an explicit capacity |
 
 ### ConcurrentLinkedDeque
 
-Lớp này hỗ trợ thêm, lấy và truy cập đồng thời. Iterator có tính nhất quán yếu: có thể duyệt trong khi deque thay đổi, không phải ảnh chụp cố định. `size()` cần duyệt và có thể không phản ánh một số lượng ổn định nếu có sửa đổi đồng thời. Các thao tác hàng loạt không được bảo đảm nguyên tử như một giao dịch. Xem [ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html).
+This class supports concurrent insertion, removal, and access. Its iterators are weakly consistent: they can traverse while the deque changes, rather than providing a fixed snapshot. `size()` requires traversal and may not reflect a steady count when concurrent modifications occur. Bulk operations are not guaranteed atomic as a transaction. See [ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html).
 
-Mã minh họa thao tác, không phải chương trình độc lập:
+Code illustrating usage, not a standalone program:
 
 ```java
 Deque<String> jobs = new java.util.concurrent.ConcurrentLinkedDeque<>();
@@ -220,26 +220,26 @@ if (job != null) {
 }
 ```
 
-Không dùng `size() < limit` rồi `addLast(...)` để tạo giới hạn cứng cho deque này. Dù từng thao tác hỗ trợ truy cập đồng thời, chuỗi quyết định của ứng dụng vẫn cần cơ chế phối hợp riêng.
+Do not use `size() < limit` followed by `addLast(...)` to enforce a hard bound on this deque. Even though individual operations support concurrent access, the application's decision sequence still requires its own coordination mechanism.
 
 ### LinkedBlockingDeque
 
-Ví dụ khai báo `new LinkedBlockingDeque<String>(100)` tạo deque có sức chứa 100. `putLast(...)` có thể chờ chỗ trống; `takeFirst()` có thể chờ phần tử. Các thao tác chờ có thể bị ngắt bằng `InterruptedException`; ứng dụng phải có chính sách xử lý ngắt và kết thúc công việc. Xem [BlockingDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
+For example, `new LinkedBlockingDeque<String>(100)` creates a deque with capacity 100. `putLast(...)` can wait for space; `takeFirst()` can wait for an element. Waiting operations can be interrupted with `InterruptedException`; the application must have a policy for handling interrupts and work termination. See [BlockingDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
 
-Sức chứa rõ ràng hữu ích khi cần hạn chế lượng công việc đang chờ. Constructor không truyền sức chứa của `LinkedBlockingDeque` dùng giới hạn `Integer.MAX_VALUE`, không phải giới hạn thực tế nhỏ phù hợp với mọi ứng dụng. Xem [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
+An explicit capacity is useful when you need to cap pending work. The no-capacity constructor of `LinkedBlockingDeque` uses `Integer.MAX_VALUE`, not a small practical limit suited to every application. See [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
 
-Đổi cấu trúc dữ liệu giải quyết phần hợp đồng đồng thời của cấu trúc. Nó không tự quyết định thay ứng dụng về thứ tự nghiệp vụ, số tác vụ phải xử lý, tín hiệu kết thúc hoặc cách phục hồi khi xử lý thất bại.
+Changing the data structure handles the structural concurrency contract. It does not decide business ordering, how many tasks must run, termination signaling, or failure recovery on behalf of the application.
 
-## 9. Tự kiểm tra cách thiết kế
+## 9. Self-check on design
 
-Trước khi dùng một deque trong mã nhiều luồng, hãy trả lời:
+Before using a deque in multi-threaded code, answer:
 
-1. Có những luồng nào giữ được tham chiếu đến cùng deque?
-2. Ai có quyền sửa và các đường đọc có dùng cùng giao thức không?
-3. Quy tắc nghiệp vụ gồm một thao tác hay nhiều thao tác cần nguyên tử?
-4. Nếu lấy về `null`, nghĩa là tạm hết việc hay toàn hệ thống đã hoàn thành?
-5. Iterator hoặc đối tượng phần tử có thoát ra ngoài vùng bảo vệ không?
+1. Which threads can hold a reference to the same deque?
+2. Who has permission to mutate it, and do read paths use the same protocol?
+3. Does the business rule involve a single operation or multiple operations that must be atomic?
+4. If `null` is returned, does it mean work is temporarily empty or the entire system is done?
+5. Can the iterator or element objects escape outside the protected boundary?
 
-Bài tập: trong ví dụ có khóa, thay `LockedDeque` bằng deque hỗ trợ truy cập đồng thời nhưng giữ nguyên cách chia khoảng số và đợi hai luồng kết thúc. Giải thích vì sao có thể bỏ khóa quanh từng lần thêm/lấy, đồng thời vì sao vẫn cần biết giai đoạn sản xuất đã kết thúc trước khi kết luận đã lấy hết dữ liệu.
+Exercise: in the locked example, replace `LockedDeque` with a concurrent deque while keeping the number-range split and waiting for both threads to finish. Explain why per-call locking around individual add/remove calls can be dropped, yet you still need to know that the production phase has finished before concluding all data has been drained.
 
-Không dùng một lần chạy “đúng kết quả” của phiên bản thiếu đồng bộ làm bằng chứng. Lỗi tranh chấp phụ thuộc lịch chạy; kiểm thử không quan sát được lỗi không bổ sung bảo đảm mà hợp đồng và thiết kế đang thiếu.
+Do not use a single "correct output" run of an unsynchronized version as evidence. Race bugs depend on scheduling; a test that fails to observe a bug does not add guarantees missing from the contract and design.

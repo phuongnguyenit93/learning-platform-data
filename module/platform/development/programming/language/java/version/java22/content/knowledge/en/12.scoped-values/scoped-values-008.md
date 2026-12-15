@@ -1,57 +1,57 @@
-# Tách biệt phạm vi ràng buộc với tính an toàn luồng của đối tượng được tham chiếu
+# Separating Binding Scope from Thread Safety of the Referenced Object
 
-## 1. Bối cảnh và mục tiêu
+## 1. Background and Objectives
 
-Trong chương Scoped Value của module Java 22, bài này làm rõ hai câu hỏi độc lập:
+In the Scoped Value chapter of the Java 22 module, this lesson clarifies two independent questions:
 
-- Trong lời gọi và luồng hiện tại, `ScopedValue.get()` trả về tham chiếu nào?
-- Nếu nhiều luồng cùng có tham chiếu đến một đối tượng, các thao tác trên đối tượng đó có an toàn không?
+- In the current call and thread, which reference does `ScopedValue.get()` return?
+- If multiple threads hold a reference to an object, are operations on that object safe?
 
-Scoped Values xuất hiện ở Java 22 dưới dạng **preview lần thứ hai**, vì vậy không nên coi Java 22 là lần đầu tính năng này tồn tại. Từ Java 25, API đã trở thành tính năng chính thức. Bài tập trung vào nguyên lý còn áp dụng với Java hiện đại và sử dụng `ScopedValue.where(...).run(...)`, có ở cả Java 22 và Java 25. Xem [các thay đổi ở JDK 22](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-22.html), [các thay đổi ở JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) và [Carrier của Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
+Scoped Values appeared in Java 22 as a **second preview**, so Java 22 should not be treated as the first time this feature existed. As of Java 25, the API became a permanent feature. This lesson focuses on principles still applicable to modern Java and uses `ScopedValue.where(...).run(...)`, present in both Java 22 and Java 25. See [significant changes in JDK 22](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-22.html), [significant changes in JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html), and [Java 22 Carrier](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
 
-Sau bài học, bạn cần giải thích được vì sao một ràng buộc được quản lý đúng phạm vi vẫn có thể dẫn tới lỗi tranh chấp dữ liệu nếu giá trị được ràng buộc là đối tượng mutable dùng chung.
+After this lesson, you should be able to explain why a properly scoped binding can still lead to data races if the bound value is a shared mutable object.
 
-## 2. Khóa, ràng buộc và đối tượng là ba khái niệm khác nhau
+## 2. Key, Binding, and Object Are Three Distinct Concepts
 
-Xét khai báo:
+Consider the declaration:
 
 ```java
 private static final ScopedValue<StringBuilder> MESSAGE =
         ScopedValue.newInstance();
 ```
 
-Có ba thành phần cần phân biệt:
+Three components must be distinguished:
 
-| Thành phần | Vai trò | Điều không thể suy ra |
+| Component | Role | What Cannot Be Inferred |
 | --- | --- | --- |
-| Khóa `MESSAGE` | Định danh dùng để tìm ràng buộc hiện hành | `static` không có nghĩa mọi luồng nhận cùng một giá trị |
-| Ràng buộc trong phạm vi động | Liên kết khóa với giá trị khi thực thi một thao tác | Có phạm vi không đồng nghĩa đối tượng được sao chép |
-| Đối tượng `StringBuilder` | Dữ liệu được truy cập qua tham chiếu trả về | Khóa `final` không làm nội dung builder bất biến |
+| Key `MESSAGE` | Identifier used to look up the active binding | `static` does not mean every thread receives the same value |
+| Binding in a dynamic scope | Associates the key with a value while executing an operation | Being scoped does not mean the object is copied |
+| `StringBuilder` object | Data accessed via the returned reference | A `final` key does not make the builder's contents immutable |
 
-Phạm vi động đi theo quá trình thực thi: phương thức được gọi trực tiếp hoặc gián tiếp trong thao tác có thể đọc ràng buộc nếu truy cập được khóa. Hai luồng có thể dùng cùng khóa nhưng ràng buộc những giá trị khác nhau. Một phạm vi lồng nhau có thể tạo ràng buộc mới; khi nó kết thúc, ràng buộc trước đó được khôi phục, kể cả khi thao tác ném ngoại lệ. Đây là các quy tắc của [ScopedValue trong Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html).
+Dynamic scope follows execution: methods called directly or indirectly within the operation can read the binding if they can access the key. Two threads can use the same key while binding different values. A nested scope can create a new binding; when it ends, the prior binding is restored, even if the operation throws an exception. These are the rules of [ScopedValue in Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html).
 
-Có thể hình dung:
+You can visualize this as:
 
 ```text
-khóa ScopedValue
+ScopedValue key
         |
         v
-ràng buộc hiện hành trong luồng/phạm vi
+active binding in thread/scope
         |
         v
-tham chiếu --------------------> đối tượng trên heap
+reference --------------------> object on heap
                                       |
                                       v
-                              trạng thái và đối tượng con
+                              state and child objects
 ```
 
-Từ mô hình này, cần xem xét cả những tham chiếu khác đến cùng đối tượng, gọi là **alias**. Một phương thức giữ alias vẫn có thể sửa đối tượng, dù nó không đọc khóa Scoped Value.
+From this model, you must also consider other references to the same object, called **aliases**. A method holding an alias can still mutate the object, even if it does not read the Scoped Value key.
 
-Bản thân `ScopedValue.Carrier` được tài liệu quy định là immutable và thread-safe. Tính chất này thuộc đối tượng chứa các ánh xạ; nó không biến các giá trị được ánh xạ thành immutable. Xem [đặc tả Carrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
+`ScopedValue.Carrier` itself is documented as immutable and thread-safe. That property belongs to the object holding the mappings; it does not make the mapped values immutable. See the [Carrier specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
 
-## 3. Ví dụ: khôi phục ràng buộc không hoàn tác thay đổi dữ liệu
+## 3. Example: Restoring a Binding Does Not Undo Data Mutations
 
-Ví dụ hoàn chỉnh dưới đây chỉ chạy trên một luồng, nhằm quan sát riêng cơ chế phạm vi. Lưu mã thành `ScopeObjectDemo.java` nếu muốn thực hành:
+The complete example below runs on a single thread only, to observe the scoping mechanism in isolation. Save the code as `ScopeObjectDemo.java` if you want to practice:
 
 ```java
 public class ScopeObjectDemo {
@@ -85,7 +85,7 @@ public class ScopeObjectDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 outer before = outer
@@ -95,37 +95,37 @@ bound outside = false
 original = outer/edited/after-scope
 ```
 
-Diễn giải theo danh tính đối tượng:
+Interpretation by object identity:
 
-1. Ràng buộc ngoài trỏ tới đối tượng mà biến `original` đang giữ.
-2. `append("/edited")` sửa chính đối tượng đó.
-3. Ràng buộc trong trỏ tới một builder khác; thao tác `append("/local")` tác động lên builder mới.
-4. Khi phạm vi trong kết thúc, `get()` lại tìm thấy đối tượng ngoài, với nội dung đã sửa.
-5. Sau phạm vi ngoài, khóa không còn được ràng buộc trong luồng này, nhưng alias `original` vẫn sử dụng được.
+1. The outer binding points to the object held by the `original` variable.
+2. `append("/edited")` mutates that exact object.
+3. The inner binding points to a different builder; `append("/local")` operates on the new builder.
+4. When the inner scope ends, `get()` finds the outer object again, with its modified contents.
+5. After the outer scope, the key is no longer bound on this thread, but the `original` alias remains usable.
 
-Nếu thay builder mới ở phạm vi trong bằng `original`, cả hai phạm vi sẽ trỏ tới cùng đối tượng. Khi đó, thay đổi dữ liệu trong phạm vi trong vẫn còn nhìn thấy ở phạm vi ngoài.
+If the new builder in the inner scope were replaced with `original`, both scopes would point to the same object. Then data mutations inside the inner scope would remain visible in the outer scope.
 
-**Rebinding thay đổi kết quả tra cứu tham chiếu trong phạm vi lồng nhau; nó không tạo giao dịch hay bản sao dữ liệu.**
+**Rebinding changes the reference lookup result in a nested scope; it does not create a transaction or a copy of the data.**
 
-Để chạy trên **đúng JDK 22**, cần bật preview khi biên dịch và chạy:
+To run on **JDK 22 specifically**, preview must be enabled when compiling and running:
 
 ```shell
 javac --enable-preview --release 22 ScopeObjectDemo.java
 java --enable-preview ScopeObjectDemo
 ```
 
-Với **JDK 25**, ví dụ này dùng API chính thức:
+With **JDK 25**, this example uses the final API:
 
 ```shell
 javac --release 25 ScopeObjectDemo.java
 java ScopeObjectDemo
 ```
 
-Các lệnh đầu dành cho bộ công cụ JDK 22; không dùng JDK 25 để biên dịch preview của Java 22. Quy tắc bật preview theo phiên bản được trình bày trong [tài liệu preview của Java 22](https://docs.oracle.com/en/java/javase/22/core/scoped-values.html).
+The first commands are for the JDK 22 toolchain; do not use JDK 25 to compile Java 22 preview code. Version-specific preview rules are presented in the [Java 22 preview documentation](https://docs.oracle.com/en/java/javase/22/core/scoped-values.html).
 
-## 4. Hai ràng buộc riêng vẫn có thể trỏ tới một đối tượng chung
+## 4. Two Separate Bindings Can Still Point to One Shared Object
 
-Giả sử hai luồng đều có ràng buộc tới cùng một `MutableStats`:
+Suppose two threads both have a binding to the same `MutableStats`:
 
 ```java
 final class MutableStats {
@@ -133,49 +133,49 @@ final class MutableStats {
 }
 ```
 
-Quan hệ tham chiếu có thể là:
+The reference relationship could be:
 
 ```mermaid
 flowchart LR
-    A["Luồng A: ràng buộc STATS"] --> S["Cùng một MutableStats"]
-    B["Luồng B: ràng buộc STATS"] --> S
+    A["Thread A: STATS binding"] --> S["Same MutableStats"]
+    B["Thread B: STATS binding"] --> S
     S --> C["completed"]
 ```
 
-Đây là sơ đồ chia sẻ đối tượng, không ngụ ý mọi cách tạo luồng đều tự kế thừa ràng buộc.
+This is an object-sharing diagram, and does not imply that every way of creating threads automatically inherits bindings.
 
-Giả sử cả hai luồng đều thực hiện thao tác sau trên đối tượng chung:
+Suppose both threads execute the following operation on the shared object:
 
 ```java
 stats.completed++;
 ```
 
-Một lịch xen kẽ có thể xảy ra:
+One possible interleaving:
 
-| Bước | Luồng A | Luồng B |
+| Step | Thread A | Thread B |
 | --- | --- | --- |
-| 1 | Đọc `completed = 0` | |
-| 2 | | Đọc `completed = 0` |
-| 3 | Tính `0 + 1`, ghi `1` | |
-| 4 | | Tính `0 + 1`, ghi `1` |
+| 1 | Read `completed = 0` | |
+| 2 | | Read `completed = 0` |
+| 3 | Compute `0 + 1`, write `1` | |
+| 4 | | Compute `0 + 1`, write `1` |
 
-Cả hai lần tăng đã chạy, nhưng kết quả cuối có thể là `1`. Lỗi này là **lost update**: một cập nhật ghi đè kết quả của cập nhật khác.
+Both increments ran, yet the final result can be `1`. This bug is a **lost update**: one update overwrites the result of another.
 
-Mỗi luồng tìm đúng ràng buộc vẫn không làm phép tăng trở thành nguyên tử. Đổi trường thành `volatile int completed` cũng không biến chuỗi đọc–tính–ghi thành một thao tác nguyên tử.
+Each thread resolving the right binding still does not make the increment atomic. Changing the field to `volatile int completed` also does not turn the read–compute–write sequence into an atomic operation.
 
-Khi phân tích mã chạy đồng thời, cần phân biệt:
+When analyzing concurrent code, distinguish:
 
-- **Visibility:** luồng đọc có quan sát được cập nhật từ luồng ghi theo các bảo đảm của mô hình bộ nhớ không?
-- **Atomicity:** thao tác cần thực hiện liền khối có bị thao tác khác xen vào không?
-- **Invariant:** các quan hệ nghiệp vụ giữa nhiều trường hoặc nhiều thao tác có được duy trì không?
+- **Visibility:** does the reading thread observe updates from the writing thread under the memory model's guarantees?
+- **Atomicity:** can an operation that needs to execute indivisibly be interleaved with another operation?
+- **Invariant:** are business relationships across multiple fields or multiple operations preserved?
 
-Các quan hệ `happens-before`, như unlock–lock trên cùng monitor hay ghi–đọc trường `volatile`, thuộc [Java Memory Model, mục 17.4.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5). Không thể suy ra các quan hệ cần thiết cho mọi cập nhật của `stats` chỉ từ việc nó được đặt trong Scoped Value.
+`happens-before` relationships, such as unlock–lock on the same monitor or write–read of a `volatile` field, belong to the [Java Memory Model, section 17.4.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5). You cannot deduce the relationships needed for all updates to `stats` solely from placing it in a Scoped Value.
 
-## 5. Thiết kế context bất biến để chia sẻ dữ liệu đọc
+## 5. Designing Immutable Context for Sharing Read-Only Data
 
-Một lựa chọn dễ kiểm soát cho metadata của request là dùng giá trị bất biến: mã request, mã tenant, tên người dùng hoặc danh sách quyền đã được chụp lại.
+A controllable option for request metadata is using immutable values: request ID, tenant ID, username, or a captured list of permissions.
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```java
 import java.util.ArrayList;
@@ -228,7 +228,7 @@ public class ImmutableContextDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [READ]
@@ -236,30 +236,30 @@ Kết quả dự kiến:
 [READ]
 ```
 
-Trong ví dụ tự xây dựng này:
+In this self-contained example:
 
-- Sửa cấu trúc của `source` sau khi dựng context không thêm quyền vào context.
-- Phạm vi trong chọn một context mới với danh sách quyền rỗng.
-- Phạm vi ngoài vẫn đọc context cũ.
-- Các thành phần `String` không có thao tác sửa nội dung, và danh sách quyền không cho phép thay đổi cấu trúc.
+- Modifying the structure of `source` after constructing the context does not add permissions to the context.
+- The inner scope selects a new context with an empty permission list.
+- The outer scope still reads the old context.
+- `String` components have no content-mutating operations, and the permission list forbids structural modification.
 
-Tên `narrower` mô tả dữ liệu minh họa; việc thực thi kiểm tra quyền vẫn là trách nhiệm của logic ứng dụng.
+The name `narrower` describes illustrative data; enforcing permission checks remains the responsibility of application logic.
 
-Có thể chạy ví dụ bằng các lệnh ở phần trước sau khi đổi tên lớp và tệp tương ứng.
+You can run the example using the commands from the previous section after renaming the class and file accordingly.
 
-### 5.1. Record chỉ bất biến nông
+### 5.1. Records Provide Only Shallow Immutability
 
-Khai báo sau vẫn chứa danh sách mutable:
+The following declaration still holds a mutable list:
 
 ```java
 record UnsafeContext(List<String> permissions) {}
 ```
 
-Người gọi có thể giữ danh sách nguồn rồi thêm phần tử, hoặc lấy danh sách qua accessor để sửa. Trường component là `final` nhưng đối tượng mà trường tham chiếu tới vẫn có thể thay đổi. Đặc tả [java.lang.Record](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html) gọi đây là tính bất biến nông, tức shallow immutability.
+The caller can keep the source list and add elements, or obtain the list via the accessor and modify it. The component field is `final`, but the object the field references can still change. The [java.lang.Record](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html) specification calls this shallow immutability.
 
-### 5.2. Copy danh sách chưa đủ khi phần tử mutable
+### 5.2. Copying a List Is Not Enough When Elements Are Mutable
 
-Đoạn mã minh họa, giả sử đã import `java.util.List`:
+Illustrative snippet, assuming `java.util.List` is imported:
 
 ```java
 var item = new StringBuilder("READ");
@@ -270,20 +270,20 @@ item.append("_CHANGED");
 System.out.println(snapshot.get(0)); // READ_CHANGED
 ```
 
-`List.copyOf` tạo danh sách không cho phép sửa cấu trúc, tách khỏi các thay đổi cấu trúc tiếp theo của collection nguồn. Tuy nhiên, nó không sao chép sâu từng phần tử. Vì vậy, ví dụ `RequestContext` dùng `List<String>` có đặc điểm khác với `List<StringBuilder>`. Xem [hợp đồng List.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
+`List.copyOf` creates a structurally unmodifiable list, isolated from subsequent structural changes to the source collection. However, it does not deep-copy each element. Thus, the `RequestContext` example using `List<String>` behaves differently from `List<StringBuilder>`. See the [`List.copyOf` contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
 
-Nếu phần tử là đối tượng miền nghiệp vụ mutable, hãy chuyển từng phần tử sang giá trị bất biến hoặc thiết kế bản sao phòng vệ phù hợp. Khi chụp dữ liệu đang có luồng khác sửa, việc tạo snapshot cũng cần tuân thủ cơ chế đồng bộ của nguồn.
+If elements are mutable domain objects, convert each element to an immutable value or design an appropriate defensive copy. When snapshotting data that another thread is modifying, snapshot creation must also follow the source's synchronization mechanism.
 
-### 5.3. Unmodifiable view vẫn phản ánh nguồn
+### 5.3. An Unmodifiable View Still Reflects the Source
 
-Đoạn mã sau minh họa một vấn đề khác:
+The following snippet illustrates another issue:
 
 ```java
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-// Đặt trong một phương thức:
+// Placed inside a method:
 var source = new ArrayList<>(List.of("READ"));
 var view = Collections.unmodifiableList(source);
 
@@ -291,23 +291,23 @@ source.add("WRITE");
 System.out.println(view); // [READ, WRITE]
 ```
 
-`Collections.unmodifiableList` tạo một view đọc xuyên tới danh sách nền. Nó chặn sửa qua view, nhưng không chặn chủ sở hữu sửa danh sách nền. Vì thế, bọc một danh sách mutable bằng view chưa tạo ra snapshot độc lập. Xem [đặc tả unmodifiableList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)).
+`Collections.unmodifiableList` creates a read-through view onto the backing list. It blocks modifications through the view, but does not stop the owner from modifying the backing list. Hence, wrapping a mutable list with a view does not create an independent snapshot. See the [`unmodifiableList` specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)).
 
-## 6. Khi thật sự cần dữ liệu mutable
+## 6. When Mutable Data Is Truly Needed
 
-Một đối tượng mutable có thể được ràng buộc vào Scoped Value. Câu hỏi thiết kế là ai có quyền đọc, ghi và theo cơ chế nào.
+A mutable object can be bound to a Scoped Value. The design question is who has the right to read and write, and under what mechanism.
 
-| Nhu cầu | Cách tổ chức có thể chọn | Điều kiện cần kiểm tra |
+| Need | Possible Organization | Condition to Verify |
 | --- | --- | --- |
-| Truyền metadata cho nhiều lời gọi | Context bất biến | Cả dữ liệu lồng nhau cũng phải phù hợp |
-| Tích lũy dữ liệu chỉ trong một luồng | Đối tượng thuộc riêng luồng | Không có alias được dùng đồng thời ở luồng khác |
-| Đếm số tác vụ hoàn tất dùng chung | Bộ đếm atomic | Phép toán được chọn phải bao phủ thao tác cần nguyên tử |
-| Cập nhật nhiều trường liên quan | Một khóa chung hoặc thiết kế giao dịch phù hợp | Mọi đường truy cập phải tuân thủ cùng quy tắc |
-| Mỗi tác vụ tạo một kết quả | Trả kết quả để bên điều phối tổng hợp | Tránh để nhiều tác vụ sửa cùng vùng trạng thái |
+| Passing metadata to many calls | Immutable context | Nested data must also conform |
+| Accumulating data in a single thread only | Thread-private object | No alias is used concurrently on another thread |
+| Counting shared completed tasks | Atomic counter | The chosen operation must cover the operation needing atomicity |
+| Updating multiple related fields | A shared lock or suitable transactional design | Every access path must follow the same rule |
+| Each task produces one result | Return results for the coordinator to aggregate | Avoid having multiple tasks write to the same state |
 
-### 6.1. Bộ đếm atomic có phạm vi bảo đảm cụ thể
+### 6.1. An Atomic Counter Has a Specific Scope of Guarantees
 
-Một kiểu dữ liệu hỗ trợ phép tăng nguyên tử có thể viết như sau:
+A data type supporting atomic increments can be written as:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -325,90 +325,90 @@ final class RequestMetrics {
 }
 ```
 
-Nếu đối tượng này được chia sẻ qua Scoped Value, sự an toàn của phép tăng đến từ `AtomicInteger.incrementAndGet()`. API quy định phép tăng đó là nguyên tử; xem [AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html#incrementAndGet()).
+If this object is shared via a Scoped Value, the safety of the increment comes from `AtomicInteger.incrementAndGet()`. The API specifies that increment as atomic; see [`AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html#incrementAndGet()).
 
-Tuy nhiên, chuỗi `if (counter.get() < limit) counter.incrementAndGet();` vẫn gồm nhiều thao tác. Khi cần bảo đảm giới hạn, phải thiết kế một thao tác cập nhật nguyên tử phù hợp, chẳng hạn vòng lặp CAS, hoặc khóa bao trùm toàn bộ điều kiện và cập nhật.
+However, the sequence `if (counter.get() < limit) counter.incrementAndGet();` still consists of multiple operations. When enforcing a limit, design an appropriate atomic update operation, such as a CAS loop, or a lock covering both the condition and the update.
 
-Tương tự, hai trường atomic riêng lẻ chưa đủ để bảo đảm người đọc luôn quan sát một cặp dữ liệu nhất quán. Hãy xác định invariant trước khi chọn primitive đồng thời.
+Similarly, two separate atomic fields are not enough to guarantee readers always observe a consistent pair of values. Identify invariants before choosing concurrency primitives.
 
-### 6.2. Concurrent collection không bảo vệ mọi đối tượng bên trong
+### 6.2. Concurrent Collections Do Not Protect Every Inner Object
 
-Ví dụ kiểu dữ liệu:
+Example data type:
 
 ```java
 ConcurrentHashMap<String, ArrayList<String>>
 ```
 
-Map hỗ trợ truy cập đồng thời, nhưng các `ArrayList` làm value vẫn cần chính sách truy cập riêng. Đưa map này vào Scoped Value không bổ sung bảo vệ cho từng list.
+The map supports concurrent access, yet the `ArrayList` values still require their own access policy. Placing this map in a Scoped Value adds no protection for each list.
 
-Ngay trên map, kiểm tra rồi thêm bằng nhiều lời gọi cũng phải được đánh giá như một thao tác tổng hợp. Với nhu cầu khởi tạo theo khóa, `computeIfAbsent` có hợp đồng nguyên tử riêng; điều đó vẫn không quy định cách dùng an toàn đối tượng trả về. Xem [ConcurrentHashMap.computeIfAbsent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html#computeIfAbsent(K,java.util.function.Function)).
+Even on the map itself, checking then inserting across multiple calls must be evaluated as a compound operation. For per-key initialization, `computeIfAbsent` has its own atomic contract; that still does not specify how to safely use the returned object. See [`ConcurrentHashMap.computeIfAbsent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html#computeIfAbsent(K,java.util.function.Function)).
 
-## 7. Kế thừa ràng buộc không tạo bản sao đối tượng
+## 7. Binding Inheritance Does Not Create Object Copies
 
-Scoped Values hỗ trợ chia sẻ sang luồng con trong các trường hợp có cấu trúc. Với `StructuredTaskScope`, các ràng buộc được chụp khi tạo task scope và được kế thừa bởi các luồng do `fork` của scope khởi chạy. Tài liệu yêu cầu giá trị dùng chung phải bất biến hoặc mọi truy cập phải được đồng bộ hóa thích hợp. Xem [quy tắc inheritance của ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html).
+Scoped Values support sharing with child threads in structured cases. With `StructuredTaskScope`, bindings are captured when creating the task scope and inherited by threads launched by the scope's `fork`. The documentation requires shared values to be immutable or all accesses to be appropriately synchronized. See the [`ScopedValue` inheritance rules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html).
 
-Vì vậy, với context mutable:
+Therefore, with a mutable context:
 
 ```text
-request cha
+parent request
   |
-  +-- tác vụ con A ----+
-  |                   +--> cùng context và trạng thái mutable
-  +-- tác vụ con B ----+
+  +-- subtask A ----+
+  |                 +--> same context and mutable state
+  +-- subtask B ----+
 ```
 
-Những tác vụ này không nhận các bản sao sâu độc lập. Dù đối tượng được tạo mới cho mỗi request, các tác vụ trong cùng request vẫn có thể dùng chung nó.
+These tasks do not receive independent deep copies. Even if the object is created fresh per request, tasks within the same request can still share it.
 
-Không giả định `new Thread(...)`, `Thread.startVirtualThread(...)`, executor hay `CompletableFuture` tự kế thừa Scoped Value. Tạo một lambda bên trong phạm vi cũng không có nghĩa lambda mang theo ràng buộc động khi được chạy về sau.
+Do not assume `new Thread(...)`, `Thread.startVirtualThread(...)`, executors, or `CompletableFuture` automatically inherit Scoped Values. Creating a lambda inside a scope also does not mean the lambda carries the dynamic binding when run later.
 
-Cần phân biệt hai trường hợp:
+Distinguish two cases:
 
-- Lambda gọi `CONTEXT.get()` khi chạy: cần có ràng buộc trong luồng và phạm vi thực thi lúc đó.
-- Lambda giữ biến `context` đã lấy trước đó: giữ trực tiếp tham chiếu tới đối tượng, nên vẫn phải xét alias, vòng đời và đồng bộ.
+- Lambda calls `CONTEXT.get()` when running: requires a binding in the executing thread and scope at that time.
+- Lambda captures a previously retrieved `context` variable: holds a direct reference to the object, so aliases, lifecycle, and synchronization must still be considered.
 
-Khi chuyển dữ liệu qua một cơ chế bất đồng bộ khác, hãy truyền dữ liệu cần thiết một cách rõ ràng theo hợp đồng của cơ chế đó. Chủ đề này độc lập với việc chọn đối tượng bất biến hay mutable.
+When handing data across another asynchronous mechanism, pass the needed data explicitly per that mechanism's contract. This topic is independent of choosing immutable versus mutable objects.
 
-## 8. Kết thúc scope không kết thúc vòng đời đối tượng
+## 8. Ending a Scope Does Not End the Object's Lifetime
 
-Từ ví dụ `ScopeObjectDemo`, biến `original` vẫn giữ builder sau khi `run` trả về. Đây là hệ quả của việc quản lý tham chiếu trong chương trình.
+From the `ScopeObjectDemo` example, the `original` variable still holds the builder after `run` returns. This is a consequence of reference management in the program.
 
-Khi thoát phạm vi, điều bị gỡ bỏ hoặc khôi phục là **ràng buộc** trong luồng. Không nên suy ra rằng:
+On scope exit, what is removed or restored is the **binding** on the thread. Do not infer that:
 
-- Đối tượng đã bị hủy hoặc không còn alias.
-- Những thay đổi dữ liệu trước đó đã được hoàn tác.
-- Tài nguyên bên trong đối tượng đã được đóng.
-- Mọi tác vụ bất đồng bộ giữ tham chiếu đều đã hoàn tất.
+- The object has been destroyed or has no remaining aliases.
+- Earlier data mutations have been undone.
+- Resources inside the object have been closed.
+- All asynchronous tasks holding references have finished.
 
-Chẳng hạn, nếu một callback đưa context vào hàng đợi để xử lý sau, hàng đợi có thể tiếp tục giữ đối tượng dù request đã kết thúc. Với tài nguyên cần đóng, dùng cơ chế quản lý vòng đời phù hợp như `try-with-resources`; Scoped Value không gọi `close()` thay ứng dụng.
+For example, if a callback puts the context into a queue for later processing, the queue may continue holding the object even after the request ends. For resources that need closing, use an appropriate lifecycle mechanism such as `try-with-resources`; Scoped Value does not call `close()` on behalf of the application.
 
-Ngoài phạm vi có ràng buộc, `get()` ném `NoSuchElementException` khi khóa không được ràng buộc trong luồng hiện tại. Điều đó chỉ nói về việc tra cứu qua khóa, không thu hồi tham chiếu đã được trả ra trước đó. Xem [hợp đồng get() của ScopedValue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.html#get()).
+Outside a bound scope, `get()` throws `NoSuchElementException` when the key is unbound on the current thread. That speaks only to lookup via the key, and does not revoke references already returned earlier. See the [`ScopedValue.get()` contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.html#get()).
 
-## 9. Áp dụng cho luồng xử lý request
+## 9. Applying This to a Request-Processing Flow
 
-Giả sử dịch vụ dựng trang tổng hợp đơn hàng bằng nhiều tác vụ: tải hồ sơ, tải đơn và tính ưu đãi.
+Suppose a service builds an order summary page using multiple tasks: loading profile, loading orders, and computing promotions.
 
-Một cách phân chia trách nhiệm:
+One way to divide responsibilities:
 
-| Loại dữ liệu | Ví dụ | Cách truyền hoặc lưu |
+| Data Category | Example | How to Pass or Store |
 | --- | --- | --- |
-| Metadata dùng để đọc | Request ID, tenant ID, danh sách quyền | Một context bất biến được ràng buộc |
-| Dữ liệu làm việc của từng tác vụ | Bộ đệm, danh sách tạm | Biến cục bộ thuộc tác vụ |
-| Kết quả nghiệp vụ | Hồ sơ, danh sách đơn, ưu đãi | Kết quả trả về để tổng hợp |
-| Chỉ số thật sự cần chia sẻ | Số tác vụ hoàn tất | Đối tượng có hợp đồng đồng thời rõ ràng |
+| Read-only metadata | Request ID, tenant ID, permission list | One bound immutable context |
+| Per-task working data | Buffers, temporary lists | Task-local variables |
+| Business results | Profile, order list, promotions | Return values to aggregate |
+| Metrics truly needing sharing | Completed task count | Object with explicit concurrency contract |
 
-Nếu cần thay metadata trong một nhánh xử lý, tạo context mới rồi rebind ở phạm vi con. Nếu cần tổng hợp kết quả, ưu tiên để tác vụ trả kết quả thay vì cùng ghi vào một `ArrayList` trong context.
+If metadata needs to change in one processing branch, create a new context and rebind in a child scope. If results need aggregation, prefer having tasks return results rather than writing concurrently into an `ArrayList` in the context.
 
-Cách phân chia này giúp đọc mã theo hai bước: tìm phạm vi để biết context nào được chọn, rồi xem kiểu dữ liệu để biết cách truy cập nó có an toàn hay không.
+This separation lets you read code in two steps: find the scope to see which context is selected, then inspect the data type to see whether accessing it is safe.
 
-## 10. Câu hỏi tự kiểm tra khi đọc mã
+## 10. Self-Check Questions When Reading Code
 
-1. Khóa đang được ràng buộc ở đâu, và phạm vi nào quyết định giá trị của `get()`?
-2. Hai lời gọi hoặc hai luồng đang nhận cùng một đối tượng hay hai đối tượng khác nhau?
-3. Đối tượng có chứa collection, mảng hoặc thành phần mutable không?
-4. Có alias nào sửa dữ liệu qua đường khác, kể cả sau khi scope kết thúc không?
-5. Nếu có truy cập đồng thời, cơ chế nào bảo đảm visibility, atomicity và invariant?
-6. Rebinding đang thay tham chiếu được chọn hay mã thực sự đang sửa đối tượng cũ?
-7. Tác vụ con nhận ràng buộc theo hợp đồng nào, và ai quản lý thời điểm hoàn tất?
-8. Tài nguyên và kết quả dùng chung có chủ sở hữu rõ ràng không?
+1. Where is the key bound, and which scope determines the value of `get()`?
+2. Do two calls or two threads receive the same object or two different objects?
+3. Does the object contain collections, arrays, or mutable components?
+4. Does any alias mutate the data via another path, including after the scope ends?
+5. If there is concurrent access, what mechanism ensures visibility, atomicity, and invariants?
+6. Is rebinding swapping the selected reference, or is code actually mutating the old object?
+7. Under what contract do subtasks receive bindings, and who manages completion timing?
+8. Do shared resources and results have clear ownership?
 
-Nếu lý do duy nhất để kết luận mã an toàn là “đối tượng đã nằm trong Scoped Value”, phân tích vẫn còn thiếu. Cần chỉ ra được tính bất biến, sự giới hạn truy cập trong một luồng hoặc cơ chế đồng bộ cụ thể của chính dữ liệu.
+If the only reason for concluding that code is safe is “the object is inside a Scoped Value,” the analysis is incomplete. You must point to immutability, single-thread access confinement, or a specific synchronization mechanism on the data itself.

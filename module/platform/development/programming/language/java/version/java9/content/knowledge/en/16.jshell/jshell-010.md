@@ -1,21 +1,21 @@
-# Tách thử nghiệm ngắn khỏi mã ứng dụng cần kiểm thử đầy đủ
+# Separating Short Experiments from Application Code Requiring Full Testing
 
-JShell là môi trường tương tác của JDK, cho phép nhập và chạy từng biểu thức, câu lệnh hoặc khai báo Java ngay trong một phiên làm việc. Nó rất hữu ích khi cần kiểm tra nhanh một giả thuyết về API, kiểu dữ liệu, phép tính hoặc cách xử lý một giá trị. Tuy nhiên, một đoạn mã chạy đúng trong JShell chỉ chứng minh đoạn thử nghiệm đó hoạt động trong ngữ cảnh hiện tại. Nó chưa chứng minh ứng dụng hoàn chỉnh biên dịch đúng, phối hợp đúng với các thành phần khác hoặc đáp ứng yêu cầu khi chạy trong môi trường thật.
+JShell is an interactive tool in the JDK that lets you enter and run Java expressions, statements, or declarations directly inside a session. It is very useful for quickly testing a hypothesis about an API, data type, calculation, or how a value is processed. However, a snippet that runs correctly in JShell only proves that the experiment works in the current context. It does not prove that the complete application compiles properly, integrates properly with other components, or meets requirements when running in a real environment.
 
-Cách làm hiệu quả là dùng JShell để khám phá nhanh, sau đó chuyển những hành vi quan trọng thành kiểm thử tự động trong dự án. Hai bước phục vụ hai mục tiêu khác nhau và bổ trợ cho nhau.
+An effective practice is to use JShell for rapid exploration, then turn important behaviors into automated tests in the project. The two steps serve different purposes and complement one another.
 
-## 1. Việc nào phù hợp với JShell?
+## 1. Which Tasks Suit JShell?
 
-JShell phù hợp với những câu hỏi nhỏ, có thể kiểm tra trong một phiên độc lập:
+JShell suits small questions that can be tested in an isolated session:
 
-- Một biểu thức Java trả về giá trị nào với dữ liệu cụ thể?
-- Một API có phương thức hoặc overload nào phù hợp?
-- Một phép chuyển kiểu, xử lý chuỗi, collection hoặc Stream có tạo ra kết quả mong đợi không?
-- Một trường hợp biên như chuỗi rỗng, giá trị bằng 0 hoặc đầu vào âm được xử lý thế nào?
-- Một lớp đã biên dịch có thể được gọi ra sao từ mã đang viết?
-- Một ý tưởng thuật toán có đúng trước khi đưa vào mã nguồn chính không?
+- What value does a Java expression return for specific data?
+- Which method or overload does an API provide that fits?
+- Does a type conversion, string operation, collection, or Stream produce the expected result?
+- How is an edge case such as an empty string, zero value, or negative input handled?
+- How can a compiled class be called from code currently being written?
+- Is an algorithm idea sound before putting it into main source code?
 
-Ví dụ, có thể kiểm tra nhanh quy tắc tính giá sau giảm giá. Đoạn mã dưới đây dùng số nguyên để biểu diễn đơn vị tiền nhỏ nhất; phép chia nguyên làm tròn xuống:
+For example, you can quickly test a discounted price calculation rule. The code below uses integers to represent the smallest currency unit; integer division rounds down:
 
 ~~~java
 int discountedPrice(int price, int percent) {
@@ -38,7 +38,7 @@ assert discountedPrice(1, 100) == 0;
 System.out.println("quick checks passed");
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 324
@@ -47,62 +47,62 @@ Kết quả:
 quick checks passed
 ~~~
 
-JShell có thể chạy cả khai báo phương thức và câu lệnh assert. Đây là cách tốt để thử nhanh một vài giá trị đại diện và xác nhận một giả thuyết trước khi viết kiểm thử chính thức.
+JShell can run both method declarations and assert statements. This is a good way to quickly try a few representative values and confirm a hypothesis before writing formal tests.
 
-Ví dụ trên chưa phải đặc tả đầy đủ cho nghiệp vụ tiền tệ. Quy tắc làm tròn, đơn vị tiền, thuế, giới hạn giá trị và cách xử lý số thập phân phải được xác định theo yêu cầu thực tế. JShell giúp thử quy tắc; nhóm phát triển vẫn phải quyết định và ghi lại quy tắc đúng của ứng dụng.
+The example above is not a complete specification for monetary business logic. Rounding rules, currency units, taxes, value bounds, and decimal handling must be defined according to real requirements. JShell helps test rules; the development team must still decide and document the application's exact rules.
 
-## 2. Chạy thử tương tác và giữ lại thí nghiệm
+## 2. Interactive Testing and Preserving Experiments
 
-Khởi động JShell bằng lệnh:
+Start JShell with the command:
 
 ~~~shell
 jshell
 ~~~
 
-Sau đó nhập các khai báo và biểu thức trực tiếp. JShell giữ trạng thái trong phiên: biến, phương thức và lớp đã khai báo có thể được sử dụng ở các snippet tiếp theo. Điều này thuận tiện khi khám phá, nhưng cũng có thể làm kết quả phụ thuộc vào thứ tự những gì đã nhập.
+Then enter declarations and expressions directly. JShell maintains state in the session: declared variables, methods, and classes can be used in subsequent snippets. This is convenient for exploration, but it can also make results depend on the order of what was entered.
 
-Các lệnh hữu ích trong phiên hiện tại:
+Useful commands in the current session:
 
-| Lệnh | Công dụng |
+| Command | Purpose |
 |---|---|
-| /vars | Xem các biến đang hoạt động và giá trị của chúng. |
-| /methods | Xem các phương thức đã khai báo. |
-| /types | Xem các kiểu như lớp và interface. |
-| /imports | Xem các import đang có hiệu lực. |
-| /list | Xem mã nguồn snippet đã nhập cùng ID. |
-| /history | Xem lịch sử lệnh và mã đã nhập. |
-| /save -all explore.jsh | Lưu mã snippet vào tệp để dùng lại. |
-| /open explore.jsh | Nạp và chạy nội dung tệp trong phiên hiện tại. |
-| /reset | Tạo lại ngữ cảnh JShell và xóa các khai báo của phiên. |
-| /exit | Thoát JShell. |
+| /vars | View active variables and their values. |
+| /methods | View declared methods. |
+| /types | View types such as classes and interfaces. |
+| /imports | View active imports. |
+| /list | View entered snippet source code along with IDs. |
+| /history | View command and code input history. |
+| /save -all explore.jsh | Save snippet code to a file for reuse. |
+| /open explore.jsh | Load and run file contents in the current session. |
+| /reset | Recreate the JShell context and clear session declarations. |
+| /exit | Exit JShell. |
 
-Một thí nghiệm cần dùng lại nên được lưu thành tệp .jsh thay vì chỉ tồn tại trong lịch sử terminal. Có thể chạy lại tệp bằng:
+An experiment worth reusing should be saved as a .jsh file rather than living only in terminal history. You can rerun the file with:
 
 ~~~shell
 jshell --feedback concise explore.jsh
 ~~~
 
-Khi một kết quả bất ngờ xuất hiện, hãy mở một phiên mới hoặc dùng /reset rồi chạy lại thí nghiệm từ đầu. Việc này giúp phát hiện trường hợp mã đang dựa vào một biến hoặc khai báo cũ còn sót trong phiên.
+When an unexpected result appears, open a new session or use /reset and rerun the experiment from the beginning. This helps catch cases where code relies on an old variable or declaration left over in the session.
 
-## 3. Thử trực tiếp lớp đã biên dịch của ứng dụng
+## 3. Directly Testing Compiled Application Classes
 
-JShell không chỉ dùng cho biểu thức độc lập. Có thể nạp lớp ứng dụng đã biên dịch vào classpath để kiểm tra cách gọi API thực tế.
+JShell is not limited to standalone expressions. You can load compiled application classes onto the classpath to test how real APIs are called.
 
-Với dự án Maven, sau khi biên dịch mã chính:
+For a Maven project, after compiling the main code:
 
 ~~~shell
 mvn compile
 jshell --class-path target/classes
 ~~~
 
-Với dự án Gradle:
+For a Gradle project:
 
 ~~~shell
 ./gradlew classes
 jshell --class-path build/classes/java/main
 ~~~
 
-Trong JShell, import lớp thuộc package của ứng dụng rồi gọi thử:
+In JShell, import a class from the application's package and try calling it:
 
 ~~~java
 import com.example.pricing.DiscountCalculator;
@@ -111,29 +111,29 @@ DiscountCalculator calculator = new DiscountCalculator();
 System.out.println(calculator.discountedPrice(360, 10));
 ~~~
 
-Thay tên package và lớp bằng cấu trúc thật của dự án. Nếu lớp phụ thuộc vào thư viện bên ngoài, classpath của JShell cũng phải chứa các thư viện cần thiết. Việc nạp được một lớp đã biên dịch giúp khám phá API thuận tiện, nhưng không thay thế bước build và kiểm thử của dự án.
+Replace the package and class names with your project's actual structure. If the class depends on external libraries, JShell's classpath must also include the required libraries. Being able to load a compiled class makes API exploration convenient, but does not replace the project's build and test steps.
 
-## 4. Vì sao JShell không thay thế kiểm thử ứng dụng?
+## 4. Why Does JShell Not Replace Application Testing?
 
-Một phiên JShell thường là chuỗi thao tác tương tác. Người chạy có thể vô tình dựa vào biến, import hoặc trạng thái được tạo từ trước. Một phiên mới, một máy khác hoặc một lần chạy tự động có thể không có cùng trạng thái đó.
+A JShell session is typically a sequence of interactive operations. A user can accidentally rely on variables, imports, or state created earlier. A fresh session, another machine, or an automated run might not have that same state.
 
-Ngoài ra, đoạn mã snippet không tự kiểm tra toàn bộ cấu trúc của ứng dụng. JShell không tự chạy đầy đủ quy trình build, test, đóng gói, nạp tài nguyên, khởi tạo dependency injection, migration cơ sở dữ liệu hoặc cấu hình môi trường của dự án. Ngay cả khi nạp được lớp đã biên dịch, điều đó cũng không xác nhận các module khác đang phối hợp đúng.
+Furthermore, snippets do not verify the entire application structure. JShell does not automatically run the full build, test, packaging, resource loading, dependency injection initialization, database migration, or environment configuration process of a project. Even if a compiled class can be loaded, that does not verify that other modules collaborate properly.
 
-Các trường hợp sau cần kiểm thử trong dự án:
+The following cases must be tested within the project:
 
-- Hành vi của nhiều lớp khi phối hợp và trao đổi dữ liệu.
-- Đọc ghi cơ sở dữ liệu, transaction, migration và rollback.
-- Gọi HTTP, xử lý timeout, retry, lỗi mạng và xác thực.
-- Đọc cấu hình, biến môi trường, tệp tài nguyên và quyền truy cập.
-- Đồng thời, đồng bộ, race condition và xử lý vòng đời tài nguyên.
-- Serialization, tương thích dữ liệu và giao tiếp giữa các module.
-- Các quy tắc nghiệp vụ có nhiều nhánh, nhiều trường hợp biên hoặc ảnh hưởng tới dữ liệu thật.
+- Behavior of multiple classes collaborating and exchanging data.
+- Database reads/writes, transactions, migrations, and rollbacks.
+- HTTP calls, timeout handling, retries, network errors, and authentication.
+- Reading configuration, environment variables, resource files, and permissions.
+- Concurrency, synchronization, race conditions, and resource lifecycle management.
+- Serialization, data compatibility, and cross-module communication.
+- Business rules with multiple branches, edge cases, or impact on real data.
 
-Một lần chạy thành công trong JShell cũng không đảm bảo mã nguồn của dự án biên dịch sạch từ đầu. Muốn xác nhận điều đó, phải chạy build và test bằng công cụ mà dự án sử dụng.
+A successful run in JShell also does not guarantee that the project's source code compiles cleanly from scratch. To confirm that, you must run builds and tests using the project's build tool.
 
-## 5. Chuyển thí nghiệm thành unit test có thể chạy lặp lại
+## 5. Turning Experiments into Repeatable Unit Tests
 
-Sau khi tìm được hành vi mong muốn trong JShell, hãy đưa quy tắc ổn định vào lớp ứng dụng và viết unit test. Ví dụ lớp tính giá sau giảm giá:
+Once you find the desired behavior in JShell, put the stable rule into an application class and write unit tests. Example discounted price calculation class:
 
 ~~~java
 package com.example.pricing;
@@ -151,7 +151,7 @@ public final class DiscountCalculator {
 }
 ~~~
 
-Trong dự án đã cấu hình JUnit Jupiter, có thể viết kiểm thử tương ứng:
+In a project configured with JUnit Jupiter, you can write corresponding tests:
 
 ~~~java
 package com.example.pricing;
@@ -197,9 +197,9 @@ class DiscountCalculatorTest {
 }
 ~~~
 
-Mỗi test có tên mô tả hành vi, thiết lập dữ liệu rõ ràng và kiểm tra kết quả bằng assertion. Khi test thất bại, runner chỉ ra test nào không đạt để có thể điều tra và sửa lỗi. Bộ test có thể được chạy lại trên máy lập trình viên và trong CI mà không cần nhập từng lệnh bằng tay.
+Each test has a name describing the behavior, sets up clear data, and verifies the result with assertions. When a test fails, the runner points out which test did not pass so you can investigate and fix it. The test suite can be rerun on developer machines and in CI without entering commands manually.
 
-Chạy test theo build tool của dự án:
+Run tests with the project's build tool:
 
 ~~~shell
 # Maven
@@ -209,41 +209,41 @@ Chạy test theo build tool của dự án:
 ./gradlew test
 ~~~
 
-Trên Windows có thể dùng các tệp wrapper tương ứng là mvnw.cmd và gradlew.bat. Dự án phải có dependency và cấu hình test runner phù hợp với JUnit Jupiter; hãy giữ phiên bản thư viện theo quản lý dependency hiện tại của dự án.
+On Windows you can use the corresponding wrapper files mvnw.cmd and gradlew.bat. The project must have the appropriate JUnit Jupiter dependency and test runner configuration; keep library versions consistent with the project's current dependency management.
 
-## 6. Phân biệt unit test, integration test và end-to-end test
+## 6. Distinguishing Unit Tests, Integration Tests, and End-to-End Tests
 
-Không phải mọi kiểm thử đều cần chạy qua toàn bộ ứng dụng. Chọn phạm vi nhỏ nhất vẫn xác nhận được hành vi cần thiết:
+Not every test needs to run through the entire application. Choose the smallest scope that still verifies the required behavior:
 
-| Loại kiểm thử | Phạm vi | Ví dụ |
+| Test Type | Scope | Example |
 |---|---|---|
-| Unit test | Một lớp hoặc một đơn vị logic, với phụ thuộc được kiểm soát. | Tính giá, kiểm tra dữ liệu đầu vào, chuyển đổi giá trị. |
-| Integration test | Nhiều thành phần thật được kết nối với nhau. | Repository với cơ sở dữ liệu thử nghiệm, HTTP client với mock server, transaction. |
-| End-to-end test | Một luồng nghiệp vụ đi qua các thành phần chính của ứng dụng. | Tạo đơn hàng, thanh toán thử nghiệm và xác nhận trạng thái cuối. |
+| Unit test | A single class or logic unit, with controlled dependencies. | Price calculation, input validation, value conversion. |
+| Integration test | Multiple real components wired together. | Repository with a test database, HTTP client with a mock server, transactions. |
+| End-to-end test | A business flow passing through the application's main components. | Creating an order, test checkout, and verifying final state. |
 
-Unit test nên chạy nhanh và ít phụ thuộc môi trường. Integration test xác nhận ranh giới giữa các thành phần. End-to-end test xác nhận luồng người dùng quan trọng trong cấu hình gần với cách ứng dụng được triển khai.
+Unit tests should run fast with minimal environment dependencies. Integration tests verify boundaries between components. End-to-end tests verify critical user flows in a configuration close to how the application is deployed.
 
-JShell hữu ích nhất ở bước khám phá. Nó có thể gọi thử một phương thức hoặc lớp đã biên dịch, nhưng không tự cung cấp fixture, database cô lập, test lifecycle hay báo cáo kiểm thử tích hợp.
+JShell is most useful in the exploration step. It can test-call a method or compiled class, but does not provide test fixtures, isolated databases, test lifecycles, or integrated test reporting.
 
-## 7. Quy trình làm việc kết hợp JShell và test suite
+## 7. Workflow Combining JShell and the Test Suite
 
-1. **Đặt câu hỏi nhỏ:** xác định chính xác biểu thức, API hoặc quy tắc đang cần kiểm tra.
-2. **Thử trong JShell:** nhập dữ liệu đại diện, giá trị biên và một trường hợp lỗi. Quan sát kết quả hoặc exception.
-3. **Làm thí nghiệm có thể lặp lại:** lưu snippet quan trọng thành tệp .jsh; chạy lại trong phiên mới để loại bỏ phụ thuộc vào trạng thái cũ.
-4. **Chốt hành vi:** xác nhận quy tắc nghiệp vụ, kiểu dữ liệu, giới hạn và cách xử lý lỗi trước khi đưa vào mã chính.
-5. **Viết unit test:** chuyển các trường hợp quan trọng thành test có tên rõ ràng và assertion cụ thể.
-6. **Bổ sung integration hoặc end-to-end test:** khi hành vi phụ thuộc vào cơ sở dữ liệu, mạng, cấu hình, nhiều module hoặc luồng người dùng.
-7. **Chạy build và test suite:** kiểm tra từ trạng thái dự án sạch và để CI thực thi lại cùng bộ kiểm thử.
+1. **Ask a small question:** define the exact expression, API, or rule to test.
+2. **Try in JShell:** enter representative data, boundary values, and an error case. Observe the result or exception.
+3. **Make the experiment repeatable:** save important snippets as a .jsh file; rerun in a fresh session to eliminate reliance on old state.
+4. **Finalize the behavior:** confirm business rules, data types, bounds, and error handling before putting code into main sources.
+5. **Write unit tests:** turn important cases into tests with clear names and specific assertions.
+6. **Add integration or end-to-end tests:** when behavior depends on databases, networks, configuration, multiple modules, or user flows.
+7. **Run the build and test suite:** verify from a clean project state and let CI execute the same test suite.
 
-Nếu JShell phát hiện một lỗi, hãy tạo một thí nghiệm nhỏ tái hiện lỗi, sau đó chuyển trường hợp đó thành test hồi quy. Khi sửa xong, test hồi quy phải tiếp tục chạy đạt ở những lần build sau.
+If JShell uncovers a bug, create a minimal experiment reproducing the bug, then turn that case into a regression test. Once fixed, the regression test must continue to pass in subsequent builds.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-- **Nhầm một snippet chạy được với ứng dụng đã được kiểm thử.** Snippet chỉ xác nhận phần mã được chạy trong phiên hiện tại.
-- **Dựa vào trạng thái phiên cũ.** Một biến hoặc import có thể đã được khai báo trước đó; hãy thử lại từ phiên mới.
-- **Chỉ kiểm tra dữ liệu thuận lợi.** Cần xem cả giá trị rỗng, biên, không hợp lệ và lỗi từ phụ thuộc.
-- **Chỉ nhìn kết quả in ra.** Trong test tự động, assertion phải xác nhận kết quả mong đợi; dòng log không tự làm test thất bại khi kết quả sai.
-- **Không đưa lỗi đã tìm thấy vào bộ test.** Nếu lỗi không có test hồi quy, nó có thể xuất hiện trở lại.
-- **Bỏ qua build và test của dự án.** Việc gọi được một lớp từ JShell không xác nhận package, module, tài nguyên hoặc các thành phần còn lại.
+- **Mistaking a working snippet for a tested application.** A snippet only confirms the code executed in the current session.
+- **Relying on old session state.** A variable or import may have been declared earlier; retry from a fresh session.
+- **Testing only happy-path data.** Empty, boundary, invalid values, and dependency failures must also be checked.
+- **Looking only at printed output.** In automated tests, assertions must verify expected results; log lines do not automatically fail a test when results are wrong.
+- **Not adding discovered bugs to the test suite.** Without a regression test, a bug can reappear.
+- **Skipping the project build and tests.** Calling a class from JShell does not verify packages, modules, resources, or remaining components.
 
-JShell giúp rút ngắn vòng lặp khám phá và làm rõ hành vi của một đoạn Java nhỏ. Unit test, integration test và end-to-end test biến những hành vi đã xác nhận thành bằng chứng có thể chạy lặp lại cho ứng dụng. Hãy dùng JShell để tìm hiểu nhanh, rồi đưa các quy tắc quan trọng vào bộ kiểm thử chính thức trước khi dựa vào chúng trong ứng dụng.
+JShell shortens the exploration loop and clarifies how a small piece of Java behaves. Unit tests, integration tests, and end-to-end tests turn verified behaviors into repeatable evidence for the application. Use JShell for quick discovery, then put important rules into the formal test suite before relying on them in the application.

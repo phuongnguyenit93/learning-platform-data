@@ -1,28 +1,28 @@
-# Reduction, chuyển kiểu và sắp xếp lại lane theo yêu cầu thuật toán
+# Reductions, Type Conversions, and Rearranging Lanes per Algorithm Requirements
 
-Một thuật toán vector thường bắt đầu bằng phép tính độc lập trên từng lane, nhưng không phải lúc nào kết quả cũng giữ nguyên kiểu và vị trí. Tính tổng cần gộp nhiều lane thành một giá trị; cộng số nguyên lớn cần mở rộng kiểu trước khi tràn; xử lý dữ liệu theo cặp cần đưa các phần tử liên quan về đúng vị trí.
+A vector algorithm often starts with independent lane-wise computations, yet the results do not always stay in the same type and position. Summing requires combining multiple lanes into one value; adding large integers requires widening the type before overflow; processing paired data requires moving related elements into the right positions.
 
-Bài này trình bày cách phối hợp ba thao tác đó theo ý nghĩa của thuật toán. Mục tiêu là giữ đúng dữ liệu, kiểu số và quan hệ chỉ số trước khi xét lợi ích hiệu năng.
+This lesson explains how to combine these three operations according to the algorithm's semantics. The goal is to get the data, numeric types, and index relationships right before evaluating performance gains.
 
-Các khái niệm và API nền tảng đã có trong Java 22 vẫn hiện diện ở tài liệu Java hiện đại. Phần hợp đồng API được đối chiếu với **JDK 27**; `jdk.incubator.vector` tại mốc này vẫn là incubator module, chưa phải API ổn định giữa mọi bản JDK. Xem [IntVector của Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) và [mô-đun Vector API hiện hành](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html).
+The foundational concepts and APIs from Java 22 remain present in modern Java documentation. API contracts are cross-checked against **JDK 27**; at this point `jdk.incubator.vector` is still an incubator module, not a stable API across all JDK releases. See [Java 22 `IntVector`](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) and [the current Vector API module](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html).
 
-## 1. Ba thao tác thay đổi những gì?
+## 1. What Do the Three Operations Change?
 
-| Thao tác | Ví dụ về dữ liệu | Kết quả cần quan tâm |
+| Operation | Data example | Output considerations |
 | --- | --- | --- |
-| Reduction | `[3, 5, 7, 9]` thành tổng `24` | Kiểu của phép gộp, giá trị khởi tạo và thứ tự tính |
-| Chuyển giá trị số | Bốn `int` được biểu diễn thành các `long` | Giá trị có được giữ đúng không, cần bao nhiêu phần kết quả |
-| Sắp xếp lại lane | `[3, 5, 7, 9]` thành `[5, 3, 9, 7]` | Mỗi lane đích đọc từ lane nguồn nào |
+| Reduction | `[3, 5, 7, 9]` into sum `24` | Reduction operator type, initial/identity value, and evaluation order |
+| Numeric conversion | Four `int` values represented as `long` values | Whether values are preserved accurately and how many result parts are needed |
+| Lane rearrangement | `[3, 5, 7, 9]` into `[5, 3, 9, 7]` | Which source lane each destination lane reads from |
 
-Phép cộng hai vector tương ứng từng lane vẫn tạo một vector. Reduction đi qua ranh giới lane để tạo một scalar. Shuffle chuyển vị trí dữ liệu theo bản đồ chỉ số. Các nhóm thao tác này được phân biệt trong [mô hình Vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
+Adding two vectors lane by lane still produces a vector. A reduction crosses lane boundaries to produce a scalar. A shuffle moves data positions according to an index map. These operation families are distinguished in the [Vector model](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
 
-Ví dụ các lane có thể biểu diễn số phút học, số lượt tương tác hoặc các cặp đặc trưng. Chính cách biểu diễn đó quyết định nên gộp, chuyển kiểu hay đổi bố trí ở bước nào.
+For example, lanes might represent study minutes, interaction counts, or feature pairs. That representation dictates when to reduce, convert types, or rearrange layout.
 
-## 2. Reduction: từ nhiều lane về một kết quả
+## 2. Reduction: From Multiple Lanes to One Result
 
-### Chọn phép gộp có ngữ nghĩa phù hợp
+### Choosing a Reduction Operator with the Right Semantics
 
-Với một `IntVector v`, các lời gọi quen thuộc là:
+For an `IntVector v`, familiar calls are:
 
 ```java
 int sum = v.reduceLanes(VectorOperators.ADD);
@@ -30,40 +30,40 @@ int minimum = v.reduceLanes(VectorOperators.MIN);
 int maximum = v.reduceLanes(VectorOperators.MAX);
 ```
 
-Những đoạn ngắn trong bài giả định đã import các kiểu của `jdk.incubator.vector` được sử dụng. Ví dụ hoàn chỉnh ở phần sau cung cấp đầy đủ import và lệnh chạy.
+Short snippets in this lesson assume the used types from `jdk.incubator.vector` are imported. The complete example later provides full imports and run commands.
 
-Reduction nhận một operator thuộc nhóm `VectorOperators.Associative`, không nhận một lambda tùy ý. Phép trừ tuần tự không thể được thay trực tiếp bằng một reduction cộng mà vẫn giữ nguyên ý nghĩa. Hợp đồng operator nằm trong [VectorOperators](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
+Reduction takes an operator belonging to `VectorOperators.Associative`, not an arbitrary lambda. Sequential subtraction cannot be directly replaced by an additive reduction while preserving meaning. Operator contracts are in [`VectorOperators`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
 
-Với phép tổng trên số nguyên, một mô hình hữu ích là tích lũy theo lane qua nhiều khối rồi reduction ở cuối:
+For integer summation, a useful pattern is accumulating lane-wise across multiple chunks and reducing once at the end:
 
 ```text
-Khối 0:  [a0, a1, a2, a3]
-Khối 1:  [a4, a5, a6, a7]
-                ↓ cộng theo lane
-Tích lũy: [a0+a4, a1+a5, a2+a6, a3+a7]
-                ↓ reduction
-Tổng các phần tử
+Chunk 0:     [a0, a1, a2, a3]
+Chunk 1:     [a4, a5, a6, a7]
+                    ↓ lane-wise add
+Accumulator: [a0+a4, a1+a5, a2+a6, a3+a7]
+                    ↓ reduction
+Sum of elements
 ```
 
-Cách tổ chức này giảm số lần chuyển từ kết quả vector về scalar so với reduction từng khối. Đó là một lựa chọn cần đo trên thuật toán thực tế, không phải bảo đảm mọi máy đều chạy nhanh hơn.
+This structure reduces the number of transitions from vector results to scalars compared to reducing every chunk. It is a design option to benchmark on real algorithms, not a guarantee that every machine runs faster.
 
-### Giá trị đơn vị phụ thuộc phép gộp
+### Identity Value Depends on the Reduction Operator
 
-Khi mask không chọn lane nào, reduction trả về giá trị đơn vị của operator. Với `IntVector`:
+When a mask selects no lanes, reduction returns the operator's identity value. For `IntVector`:
 
-| Operator | Giá trị khi không có lane được chọn |
+| Operator | Value when no lanes are selected |
 | --- | --- |
 | `ADD`, `OR`, `XOR` | `0` |
 | `MUL` | `1` |
 | `MIN` | `Integer.MAX_VALUE` |
 | `MAX` | `Integer.MIN_VALUE` |
-| `AND` | `-1`, tức mọi bit đều bằng 1 |
+| `AND` | `-1`, i.e. all bits set to 1 |
 
-Các giá trị này được quy định trong [IntVector.reduceLanes](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html). Chúng không thay thế quyết định nghiệp vụ cho tập dữ liệu rỗng. Ví dụ một phương thức tìm điểm nhỏ nhất có thể chọn trả `OptionalInt.empty()` khi không có điểm, thay vì công khai `Integer.MAX_VALUE` như một điểm thật.
+These values are specified in [`IntVector.reduceLanes`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html). They do not replace business decisions for empty datasets. For example, a method finding a minimum score might return `OptionalInt.empty()` when no scores exist rather than exposing `Integer.MAX_VALUE` as a real score.
 
-### Phần cuối mảng cần đúng mask của phép reduction
+### The Array Tail Needs the Right Reduction Mask
 
-Một đoạn đọc phần cuối có thể viết:
+A tail-reading snippet can be written as:
 
 ```java
 var valid = species.indexInRange(offset, data.length);
@@ -71,49 +71,49 @@ var tail = IntVector.fromArray(species, data, offset, valid);
 int minimum = tail.reduceLanes(VectorOperators.MIN, valid);
 ```
 
-Ở đây `species` là `VectorSpecies<Integer>` và `offset` nằm trong khoảng từ 0 đến độ dài mảng. Đọc có mask không cho phép phần tử ngoài mảng trở thành dữ liệu thật của thuật toán.
+Here `species` is `VectorSpecies<Integer>` and `offset` lies between 0 and the array length. Masked loading prevents out-of-bounds elements from becoming real algorithm inputs.
 
-Các lane không được tải có giá trị 0. Nếu dữ liệu hợp lệ toàn số dương mà bỏ mask ở bước tìm `MIN`, các số 0 đệm có thể làm kết quả sai. Với phép cộng, 0 tình cờ là giá trị đơn vị; không được khái quát điều đó cho mọi operator.
+Unloaded lanes take the value 0. If all valid inputs are positive and the mask is omitted on the `MIN` step, those padded zeros can corrupt the result. For addition, 0 happens to be the identity value; do not generalize that to every operator.
 
-## 3. Chọn kiểu tích lũy trước khi xảy ra tràn
+## 3. Choose the Accumulation Type Before Overflow Occurs
 
-Giả sử cần cộng hai giá trị `2_000_000_000`. Tổng toán học là `4_000_000_000`, vượt miền của `int` nhưng vẫn nằm trong miền của `long`.
+Suppose you need to add two values of `2_000_000_000`. The mathematical sum is `4_000_000_000`, which exceeds `int` range yet fits in `long`.
 
-Đoạn sau không giải quyết được việc tràn trong reduction:
+The following snippet does not prevent overflow during reduction:
 
 ```java
 long total = v.reduceLanes(VectorOperators.ADD);
 ```
 
-Reduction của `IntVector` tạo kết quả `int`, sau đó phép gán mới mở rộng kết quả sang `long`. Nếu `int` đã tràn, phép mở rộng không khôi phục tổng toán học.
+An `IntVector` reduction produces an `int` result, and only then does assignment widen the result to `long`. If the `int` already overflowed, widening does not recover the mathematical sum.
 
-Tên phương thức sau cũng dễ gây hiểu lầm:
+The following method name is also easy to misread:
 
 ```java
 long total = v.reduceLanesToLong(VectorOperators.ADD);
 ```
 
-Hợp đồng của `reduceLanesToLong` tương đương việc reduction theo kiểu lane rồi cast kết quả sang `long`. Nó không tự mở rộng từng lane sang `long` trước khi cộng. Xem [Vector.reduceLanesToLong](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
+The contract of `reduceLanesToLong` is equivalent to reducing in the lane type and then casting the result to `long`. It does not widen individual lanes to `long` prior to adding. See [`Vector.reduceLanesToLong`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
 
-Khi cần tổng chính xác của các `int`, hãy mở rộng dữ liệu sang lane `long` trước khi cộng, rồi reduction trên `LongVector`. Tương tự, với tích có thể vượt `int`, việc chuyển sang `long` phải xảy ra trước phép nhân có nguy cơ tràn.
+When an exact sum of `int` values is required, widen the data to `long` lanes before adding, and then reduce on `LongVector`. Similarly, for products that may exceed `int`, conversion to `long` must happen before the multiplication that could overflow.
 
-Lựa chọn kiểu là một phần của hợp đồng thuật toán. Nếu chủ đích là số học `int` có tràn theo quy tắc Java, phép tính đó có thể phù hợp; nếu cần tổng toán học rộng hơn thì phải chọn kiểu tích lũy tương ứng.
+Type choice is part of the algorithm's contract. If `int` arithmetic with Java wrap-around overflow is intentional, that computation may fit; if a wider mathematical sum is required, choose the corresponding accumulation type.
 
-## 4. Chuyển kiểu phải xét cả giá trị và số lane
+## 4. Type Conversion Must Account for Both Values and Lane Counts
 
-### Cùng shape không có nghĩa cùng số phần tử
+### Same Shape Does Not Mean Same Element Count
 
-Một shape 128 bit chứa bốn lane `int` hoặc hai lane `long`. Khi chuyển bốn `int` sang giá trị `long`, kết quả logic cần 256 bit. Một vector `long` 128 bit chỉ chứa được một nửa kết quả đó:
+A 128-bit shape holds four `int` lanes or two `long` lanes. Converting four `int` values to `long` logically requires 256 bits. A single 128-bit `long` vector holds only half of that result:
 
 ```text
-Nguồn int 128 bit:      [10, 20, 30, 40]
-Kết quả logic long:    [10L, 20L, 30L, 40L]
+128-bit int source:    [10, 20, 30, 40]
+Logical long result:   [10L, 20L, 30L, 40L]
 
 convert(I2L, 0):       [10L, 20L]
 convert(I2L, 1):       [30L, 40L]
 ```
 
-Một ví dụ về chính phép chuyển này:
+An example of this exact conversion:
 
 ```java
 var ints = IntVector.fromArray(
@@ -123,113 +123,113 @@ LongVector first = (LongVector) ints.convert(VectorOperators.I2L, 0);
 LongVector second = (LongVector) ints.convert(VectorOperators.I2L, 1);
 ```
 
-`part` chọn phần kết quả khi số lane không khớp; nó không phải chỉ số phần tử đầu trong mảng. Dùng duy nhất `part = 0` ở ví dụ này bỏ qua hai phần tử cuối nếu thuật toán cần toàn bộ dữ liệu.
+`part` selects which portion of the result to take when lane counts differ; it is not an array start index. Using only `part = 0` in this example drops the last two elements if the algorithm needs all of the data.
 
-`convert` giữ nguyên shape và suy ra species đích từ kiểu của operator. `convertShape` cho phép chỉ định species đích; khi thay đổi shape, tỷ lệ số lane và cách chọn phần kết quả cũng phải được tính lại. Hợp đồng nằm trong [Vector.convert và convertShape](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
+`convert` preserves the shape and infers the target species from the operator's types. `convertShape` allows specifying a target species; when changing shape, lane-count ratios and part selection must also be recalculated. The contract is in [`Vector.convert` and `convertShape`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
 
-Ví dụ tổng hợp bên dưới dùng `convert(I2L, 0)` và `convert(I2L, 1)`. Species `long` có cùng shape được tạo bằng `intSpecies.withLanes(long.class)`, theo [VectorSpecies.withLanes](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
+The complete example below uses `convert(I2L, 0)` and `convert(I2L, 1)`. The `long` species of the same shape is obtained via `intSpecies.withLanes(long.class)`, per [`VectorSpecies.withLanes`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
 
-### Chuyển giá trị số khác với đọc lại bit
+### Converting Numeric Values Differs from Reinterpreting Bits
 
-Với các lane `float` như `[1.0f, -2.0f, 3.5f, 0.0f]`:
+Given `float` lanes such as `[1.0f, -2.0f, 3.5f, 0.0f]`:
 
 ```java
 IntVector numbers = (IntVector) floats.convert(VectorOperators.F2I, 0);
 IntVector bits = floats.reinterpretAsInts();
 ```
 
-Ở đây `floats` là `FloatVector` tương thích về shape. `numbers` chứa giá trị số nguyên sau cast, chẳng hạn `[1, -2, 3, 0]`. `bits` chứa các mẫu bit của giá trị `float` được đọc như `int`; lane của `1.0f` tương ứng mẫu `0x3f800000`, không phải số nguyên 1.
+Here `floats` is a shape-compatible `FloatVector`. `numbers` contains integer values after casting, namely `[1, -2, 3, 0]`. `bits` contains the bit patterns of the `float` values interpreted as `int`; the lane for `1.0f` holds the pattern `0x3f800000`, not the integer 1.
 
-Chọn chuyển giá trị khi thuật toán cần số ở kiểu mới. Chọn reinterpret khi xử lý biểu diễn nhị phân, chẳng hạn thao tác trên bit của dữ liệu. Việc dùng reinterpret để thay một phép cast số sẽ thay đổi ý nghĩa đầu vào.
+Choose value conversion when the algorithm needs numbers in the new type. Choose reinterpretation when manipulating binary representations, such as bitwise inspection of data. Using reinterpret in place of a numeric cast changes the input's meaning.
 
-### Chuyển hẹp không tự thực hiện quy tắc làm tròn nghiệp vụ
+### Narrowing Conversions Do Not Apply Business Rounding Rules
 
-Operator `F2I` tương ứng cast `(int) floatValue`. Với giá trị hữu hạn trong miền phù hợp, phần lẻ bị bỏ theo hướng về 0: `3.9f` thành `3`, `-3.9f` thành `-3`. `NaN` thành 0; giá trị quá lớn hoặc quá nhỏ được xử lý theo quy tắc cast sang số nguyên của Java. Xem [JLS §5.1.3](https://docs.oracle.com/javase/specs/jls/se27/html/jls-5.html#jls-5.1.3).
+The `F2I` operator corresponds to the `(int) floatValue` cast. For finite values in range, the fractional part is truncated toward zero: `3.9f` becomes `3`, `-3.9f` becomes `-3`. `NaN` becomes 0; out-of-range values follow Java's integer narrowing cast rules. See [JLS §5.1.3](https://docs.oracle.com/javase/specs/jls/se27/html/jls-5.html#jls-5.1.3).
 
-Nếu thuật toán yêu cầu làm tròn gần nhất, báo lỗi khi ngoài miền hoặc chặn giá trị trong một khoảng nghiệp vụ, hãy thực hiện chính sách đó một cách rõ ràng. Đừng suy ra rằng mọi conversion đều tự làm tròn hoặc kiểm tra tràn theo cùng một cách.
+If an algorithm requires round-to-nearest, throwing on out-of-range values, or clamping within a business interval, implement that policy explicitly. Do not assume all conversions round or check overflow in the same way.
 
-## 5. Số thực: đổi thứ tự cộng có thể đổi kết quả
+## 5. Floating Point: Changing Addition Order Can Change Results
 
-Phép cộng số thực không kết hợp chính xác như phép cộng trên số thực toán học. Hai cách nhóm `((a + b) + c)` và `(a + (b + c))` có thể làm tròn khác nhau.
+Floating-point addition is not strictly associative like addition on mathematical real numbers. The two groupings `((a + b) + c)` and `(a + (b + c))` can round differently.
 
-Reduction `ADD` hoặc `MUL` trên vector số thực có thể chọn thứ tự gộp để phù hợp phần cứng. Không giả định nó giống vòng lặp scalar cộng từ trái sang phải, hoặc cho kết quả bit giống nhau ở mọi lần thực thi và mọi nền tảng. Xem [FloatVector.reduceLanes](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html).
+`ADD` or `MUL` reductions on floating-point vectors may pick a reduction order suited to hardware. Do not assume it matches a left-to-right scalar loop or produces identical bits across every execution and platform. See [`FloatVector.reduceLanes`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html).
 
-Ví dụ, ba giá trị `1e20f`, `-1e20f`, `3.0f` có thể cho kết quả khác nhau tùy cách nhóm phép cộng. Đây là hệ quả của cách biểu diễn và làm tròn, không tự chứng minh cài đặt vector sai.
+For example, the three values `1e20f`, `-1e20f`, and `3.0f` can yield different results depending on how additions are grouped. This is a consequence of representation and rounding, not proof that the vector implementation is broken.
 
-Trước khi vector hóa một phép tổng số thực, cần xác định mức sai số chấp nhận được, cách xử lý `NaN`, vô cực và yêu cầu tái lập kết quả. Nếu kết quả buộc phải đúng từng bit theo một thứ tự tính cụ thể, không đổi sang reduction có thứ tự không xác định rồi giữ nguyên kỳ vọng so sánh.
+Before vectorizing a floating-point summation, determine acceptable error bounds, handling of `NaN` and infinities, and reproducibility requirements. If results must match bit-for-bit with a specific evaluation order, do not switch to an unspecified-order reduction while keeping the same strict comparison expectation.
 
-## 6. Shuffle: mô tả lane đích đọc từ đâu
+## 6. Shuffle: Describing Where Each Destination Lane Reads From
 
-Với vector `[10, 20, 30, 40]` và shuffle `[1, 0, 3, 2]`:
+Given vector `[10, 20, 30, 40]` and shuffle `[1, 0, 3, 2]`:
 
 ```text
-Lane đích:         0   1   2   3
-Lane nguồn được lấy: 1   0   3   2
-Kết quả:          20  10  40  30
+Destination lane:    0   1   2   3
+Source lane fetched: 1   0   3   2
+Result:             20  10  40  30
 ```
 
-Quy tắc cần ghi nhớ là:
+The rule to remember is:
 
 ```text
 result[destination] = input[sourceIndex[destination]]
 ```
 
-Shuffle chỉ định chỉ số nguồn cho từng lane đích. Cùng một chỉ số nguồn có thể được chọn nhiều lần; đây không nhất thiết là phép hoán vị một-một. `VectorShuffle` lưu các chỉ số, không lưu giá trị dữ liệu cần xử lý. Xem [VectorShuffle](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShuffle.html).
+A shuffle specifies the source index for each destination lane. The same source index can be selected multiple times; it need not be a one-to-one permutation. `VectorShuffle` stores indices, not the data values being processed. See [`VectorShuffle`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShuffle.html).
 
-Để đổi chỗ các cặp lane liền kề trong species `int` đang dùng:
+To swap adjacent lane pairs in the current `int` species:
 
 ```java
 var swapPairs = VectorShuffle.fromOp(species, lane -> lane ^ 1);
 var swapped = vector.rearrange(swapPairs);
 ```
 
-Ví dụ ánh xạ `0 → 1`, `1 → 0`, `2 → 3`, `3 → 2`. Species `int` trong các shape thông dụng của ví dụ có số lane chẵn, nên ánh xạ này nằm trong miền hợp lệ. Tạo shuffle cố định ngoài vòng lặp, sau đó tái sử dụng cho các khối có cùng species.
+This maps `0 → 1`, `1 → 0`, `2 → 3`, `3 → 2`. The `int` species in common shapes used by the examples have even lane counts, so this mapping stays within valid bounds. Create fixed shuffles outside the loop and reuse them across chunks of the same species.
 
-Một shuffle đảo thứ tự trong khối có thể dùng `lane -> species.length() - 1 - lane`. Đảo từng khối không đồng nghĩa đảo toàn bộ mảng: thuật toán đảo cả mảng còn phải thay đổi vị trí của các khối khi lưu kết quả.
+A within-chunk reversal shuffle can use `lane -> species.length() - 1 - lane`. Reversing each chunk does not reverse the entire array: an algorithm reversing an entire array must also reverse the order of chunks when storing results.
 
-### Ghép hai nguồn theo bố trí thuật toán
+### Interleaving Two Sources According to Algorithm Layout
 
-Khi có hai vector `a = [a0, a1, a2, a3]` và `b = [b0, b1, b2, b3]`, `makeZip` có thể giúp tạo bố trí xen kẽ:
-
-```text
-Phần 0: [a0, b0, a1, b1]
-Phần 1: [a2, b2, a3, b3]
-```
-
-Hai phần cần thiết vì kết quả logic có tám lane, trong khi mỗi vector đầu ra chứa bốn lane. Các phương thức `VectorShuffle.makeZip` và `makeUnzip` mô tả kiểu tổ chức này trong [tài liệu VectorShuffle](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShuffle.html).
-
-Chọn bố trí theo bước tính kế tiếp. Ví dụ dữ liệu hai thành phần của một cặp có thể cần xen kẽ khi lưu nhưng cần tách riêng khi tính toán. Mỗi lần đổi bố trí có chi phí, nên không thêm shuffle chỉ để làm đoạn mã có vẻ vector hóa hơn.
-
-## 7. Mask phải theo đúng vị trí dữ liệu sau shuffle
-
-Có hai vấn đề khác nhau: đọc bộ nhớ an toàn và biết lane nào đại diện cho dữ liệu thật sau khi di chuyển.
-
-Giả sử một khối cuối bốn lane chỉ có hai phần tử hợp lệ:
+Given two vectors `a = [a0, a1, a2, a3]` and `b = [b0, b1, b2, b3]`, `makeZip` can help build an interleaved layout:
 
 ```text
-Dữ liệu sau masked load: [4, 8, 0, 0]
-Mask hợp lệ ban đầu:    [T, T, F, F]
-
-Sau khi đảo khối:       [0, 0, 8, 4]
-Mask hợp lệ tương ứng:  [F, F, T, T]
+Part 0: [a0, b0, a1, b1]
+Part 1: [a2, b2, a3, b3]
 ```
 
-Nếu giữ mask cũ rồi reduction trên hai lane đầu, thuật toán chọn các số 0 đệm thay vì hai giá trị thật. Khi shuffle được dùng cho dữ liệu có mask ngữ nghĩa, phải xác định lại tính hợp lệ của lane đích dựa trên lane nguồn được chọn.
+Two parts are needed because the logical result has eight lanes while each output vector holds four lanes. `VectorShuffle.makeZip` and `makeUnzip` describe this organization in the [`VectorShuffle` documentation](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShuffle.html).
 
-Overload `rearrange(shuffle, mask)` dùng mask để chọn **lane đầu ra** và đặt lane không được chọn thành 0. Nó không tự hiểu mask nào đánh dấu dữ liệu thật ở bố trí ban đầu. Xem [IntVector.rearrange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html).
+Choose layouts according to the next computation step. For example, two-component pairs may need to be interleaved when stored yet separated during computation. Each layout change has a cost, so do not add shuffles merely to make code look more vectorized.
 
-Khi conversion thay đổi số lane, mask cũ cũng không thể được áp lại máy móc cho species mới. Ví dụ hoàn chỉnh bên dưới dùng vòng lặp scalar cho phần cuối để giữ việc theo dõi chỉ số đơn giản.
+## 7. Masks Must Track Data Positions After a Shuffle
 
-## 8. Ví dụ hoàn chỉnh: tổng rộng và đổi chỗ từng cặp
+There are two distinct concerns: safe memory reading and knowing which lanes hold real data after rearrangement.
 
-Chương trình sau có hai thuật toán độc lập:
+Suppose a four-lane final chunk has only two valid elements:
 
-- `sumAsLong` mở rộng các lane `int` sang `long`, tích lũy rồi reduction một lần ở cuối.
-- `swapAdjacent` đổi chỗ từng cặp phần tử, giữ nguyên phần tử cuối nếu số phần tử lẻ.
+```text
+Data after masked load:  [4, 8, 0, 0]
+Initial valid mask:      [T, T, F, F]
 
-Cả hai dùng `SPECIES_PREFERRED` cho đường xử lý khối đầy đủ và scalar cho phần dư. Mảng được giả định khác `null`.
+After reversing chunk:   [0, 0, 8, 4]
+Corresponding mask:      [F, F, T, T]
+```
 
-Lưu vào `VectorLaneOpsDemo.java`:
+If you keep the old mask and reduce over the first two lanes, the algorithm selects the zero-padded slots instead of the two real values. When shuffling data that has a semantic mask, recompute destination-lane validity based on the selected source lanes.
+
+The `rearrange(shuffle, mask)` overload uses the mask to select **output lanes** and sets unselected lanes to 0. It does not automatically know which mask marked real data in the original layout. See [`IntVector.rearrange`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html).
+
+When conversion changes lane count, the old mask likewise cannot be applied mechanically to the new species. The complete example below uses a scalar loop for the tail to keep index tracking straightforward.
+
+## 8. Complete Example: Widened Sum and Adjacent Pair Swap
+
+The following program contains two independent algorithms:
+
+- `sumAsLong` widens `int` lanes to `long`, accumulates them, and reduces once at the end.
+- `swapAdjacent` swaps adjacent pairs of elements, keeping the last element unchanged if the count is odd.
+
+Both use `SPECIES_PREFERRED` for the full-chunk path and scalar code for the remainder. Arrays are assumed non-`null`.
+
+Save to `VectorLaneOpsDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -312,57 +312,57 @@ public class VectorLaneOpsDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK có mô-đun Vector API tương ứng; ví dụ được đối chiếu API JDK 27:
+Compile and run on a JDK with the corresponding Vector API module; the example is verified against the JDK 27 API:
 
 ```shell
 javac --add-modules jdk.incubator.vector VectorLaneOpsDemo.java
 java --add-modules jdk.incubator.vector VectorLaneOpsDemo
 ```
 
-Kết quả ứng dụng mong đợi, ngoài cảnh báo incubator nếu có:
+Expected application output, aside from any incubator warning:
 
 ```text
 sumMatches=true
 swapMatches=true
 ```
 
-Độ dài dữ liệu được tạo dựa trên species để luôn có một khối đầy đủ và phần dư, thay vì vô tình chỉ chạy đường scalar trên máy có vector rộng. Hai giá trị lớn bảo đảm ví dụ tổng cần miền kết quả rộng hơn `int`.
+Input length is derived from the species so there is always at least one full chunk and a tail, rather than accidentally running only the scalar path on wide-vector machines. Two large values ensure the sum example requires a wider range than `int`.
 
-### Vì sao không bỏ sót nửa sau khi mở rộng?
+### Why Doesn't Widening Drop the Second Half?
 
-Mỗi vector nguồn `int` có số lane gấp đôi species `long` cùng shape. Hai lần `convert` lấy lần lượt nửa đầu và nửa sau. Hai vector tích lũy giữ toàn bộ phần đóng góp, sau đó được cộng và reduction bằng [LongVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/LongVector.html).
+Each `int` source vector has twice as many lanes as the same-shape `long` species. Two `convert` calls extract the first half and second half respectively. Two accumulator vectors preserve all contributions, and are then added and reduced via [`LongVector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/LongVector.html).
 
-Với một mảng Java gồm các `int`, tổng của mọi phần tử nằm trong miền của `long`; phương pháp này tránh tràn do cộng trong lane `int`. Không khái quát kết luận đó cho tích hoặc tổng nhiều tập dữ liệu có thể vượt cả `long`.
+For any Java array of `int`s, the sum of all elements fits in `long`; this approach prevents overflow from adding inside `int` lanes. Do not generalize that conclusion to products or sums across multiple datasets that could overflow even `long`.
 
-### Vì sao đổi cặp trong từng khối vẫn đúng trên cả mảng?
+### Why Does Swapping Pairs Within Each Chunk Stay Correct Across the Whole Array?
 
-Số lane `int` của species dùng trong ví dụ là chẵn, nên ranh giới giữa các khối cũng là ranh giới giữa các cặp. Phần scalar tiếp tục từ một chỉ số chẵn và giữ lại phần tử cuối nếu cần. Nếu thuật toán dùng nhóm ba hoặc một bố trí khác, phải kiểm tra lại quan hệ giữa kích thước nhóm và ranh giới khối.
+The `int` species lane count in this example is even, so chunk boundaries align with pair boundaries. The scalar tail continues from an even index and leaves the final element untouched if needed. If an algorithm uses groups of three or another layout, verify the relationship between group size and chunk boundaries.
 
-Phép kiểm tra trong `main` minh họa đối chiếu với định nghĩa scalar. Nó không đo thông lượng, chi phí conversion hoặc chi phí shuffle.
+The check in `main` demonstrates verification against the scalar definition. It does not measure throughput, conversion cost, or shuffle cost.
 
-## 9. Chọn thứ tự thao tác theo yêu cầu thuật toán
+## 9. Choosing Operation Order Based on Algorithm Requirements
 
-| Nhu cầu | Thứ tự cần cân nhắc |
+| Need | Ordering to consider |
 | --- | --- |
-| Tổng các số `int` có thể vượt `int` | Mở rộng giá trị → cộng lane `long` → reduction |
-| Tổng có điều kiện | Tạo điều kiện hợp lệ → tích lũy/reduction theo mask đúng bố trí |
-| Phân tích bit của giá trị `float` | Reinterpret biểu diễn → thao tác bit |
-| Chuyển dữ liệu số thực sang chỉ số nguyên | Xác định quy tắc miền và làm tròn → conversion |
-| Xử lý từng cặp hoặc đổi bố trí đặc trưng | Xác định ánh xạ nguồn–đích → shuffle → phép tính kế tiếp |
-| Đổi bố trí một khối cuối chưa đầy | Theo dõi dữ liệu hợp lệ sau ánh xạ hoặc xử lý scalar |
+| Sum of `int`s that may exceed `int` | Widen values → `long` lane addition → reduction |
+| Conditional sum | Build validity condition → accumulate/reduce with layout-aligned mask |
+| Bit-level inspection of `float` values | Reinterpret representation → bitwise operations |
+| Converting floating-point values to integer indices | Define range and rounding policy → conversion |
+| Pairwise processing or feature layout change | Define source-to-destination mapping → shuffle → next computation |
+| Rearranging an incomplete final chunk | Track valid data after mapping or handle via scalar code |
 
-Không đổi thứ tự conversion và phép tính một cách tùy ý. Chẳng hạn “cộng hai `int` rồi chuyển kết quả sang `long`” khác “chuyển hai `int` sang `long` rồi cộng” khi có tràn. Tương tự, conversion số thực và reduction có thể thay đổi cách làm tròn.
+Do not swap conversion and computation order arbitrarily. For example, "add two `int`s then convert result to `long`" differs from "convert two `int`s to `long` then add" when overflow occurs. Similarly, floating-point conversion and reduction order can alter rounding.
 
-Trước khi tối ưu, hãy xác định kiểu kết quả, miền giá trị, số phần đầu ra của conversion và ý nghĩa từng lane. Khi những điều này rõ ràng, việc chọn `reduceLanes`, `convert` hay `rearrange` trở thành lựa chọn có cơ sở từ thuật toán thay vì thử ghép các API.
+Before optimizing, identify the result type, value range, number of conversion output parts, and meaning of each lane. Once these are clear, choosing `reduceLanes`, `convert`, or `rearrange` becomes a principled algorithmic decision rather than trial-and-error API stitching.
 
-## 10. Những trường hợp nên đối chiếu khi áp dụng
+## 10. Cases to Cross-Check When Applying
 
-Một triển khai thực tế nên được đối chiếu với định nghĩa scalar bằng các dữ liệu làm lộ sai lệch:
+A real implementation should be verified against its scalar definition using inputs that expose discrepancies:
 
-- Mảng rỗng, một phần tử, khối đầy đủ và độ dài không chia hết số lane.
-- Giá trị âm và tổng vượt `int`, để phát hiện conversion quá muộn.
-- Dữ liệu có kết quả khác nhau ở nửa đầu và nửa sau, để phát hiện bỏ quên `part`.
-- Shuffle có bản đồ chỉ số bất đối xứng hoặc lặp chỉ số, để phát hiện nhầm chiều nguồn–đích.
-- Số thực có độ lớn chênh lệch, cùng chính sách rõ cho sai số và giá trị đặc biệt.
+- Empty arrays, single elements, full chunks, and lengths not divisible by lane count.
+- Negative values and sums exceeding `int`, to catch late conversions.
+- Inputs with distinct values in the first and second halves, to catch omitted `part` indices.
+- Shuffles with asymmetric index maps or repeated indices, to catch inverted source/destination direction.
+- Floating-point numbers with wide magnitude differences, along with clear error and special-value policies.
 
-Sau khi đúng ngữ nghĩa, mới so sánh hiệu năng trên JDK và CPU mục tiêu, với dữ liệu đại diện cho ứng dụng. Giữ shuffle không đổi ngoài vòng lặp và hạn chế chuyển qua lại giữa kiểu/bố trí khi không cần thiết. Những lựa chọn này cần được đánh giá trên cả thuật toán, vì một phép vector riêng lẻ chưa nói lên chi phí của toàn bộ chuỗi xử lý.
+Only after semantic correctness is established should you compare performance on the target JDK and CPU using representative application data. Keep shuffles constant outside loops and avoid unnecessary back-and-forth conversions between types and layouts. Evaluate these choices over the whole algorithm, because an isolated vector operation does not reflect the cost of the entire pipeline.

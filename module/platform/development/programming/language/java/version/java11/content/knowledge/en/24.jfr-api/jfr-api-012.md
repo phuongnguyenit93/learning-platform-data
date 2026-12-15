@@ -1,22 +1,22 @@
-# Kiểm thử JFR API: sự kiện được ghi đúng trường, thời điểm và điều kiện (Java 11+)
+# Testing the JFR API: Verifying Events Record Exact Fields, Timing, and Conditions (Java 11+)
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-**JDK Flight Recorder (JFR)** là hệ thống ghi sự kiện chẩn đoán của JVM. Java 11 cung cấp public API `jdk.jfr.Event`, `Recording`, `EventSettings`, `RecordingFile` và `RecordedEvent` để ứng dụng tự phát và kiểm tra sự kiện. Chỉ nhìn thấy một file `.jfr` chưa đủ khẳng định sự kiện nghiệp vụ đã được ghi đúng.
+**JDK Flight Recorder (JFR)** is the JVM's diagnostic event recording system. Java 11 provides public APIs `jdk.jfr.Event`, `Recording`, `EventSettings`, `RecordingFile`, and `RecordedEvent` so applications can emit and verify events themselves. Seeing a `.jfr` file alone is not enough to prove business events were recorded accurately.
 
-Một **integration test JFR** nên chứng minh đầy đủ:
+A thorough **JFR integration test** should verify:
 
-1. **Đúng fields:** các giá trị `long`, `String`, `int`, `boolean` phải được ghi đúng tên và kiểu; không có những trường `static` hoặc `transient` không thuộc event schema.
-2. **Đúng event type:** kiểm tra `@Name`, `@Label`, `@Category` qua `EventType`, lọc chính xác custom event thay vì đếm mọi JVM event.
-3. **Đúng thời điểm:** `getStartTime()`, `getEndTime()`, `getDuration()` phải nhất quán với khoảng xử lý và ngưỡng thời lượng.
-4. **Đúng điều kiện:** event chỉ được ghi khi recording đang chạy, event được bật, vượt threshold và code thực hiện `commit()` theo business rule.
-5. **Đọc lại sau khi dump:** dùng `RecordingFile`/`RecordedEvent` để assert nội dung thực, không kết luận chỉ từ `event.commit()` hoặc stdout của application.
+1. **Exact fields:** `long`, `String`, `int`, and `boolean` values must be recorded with the right names and types; `static` or `transient` fields outside the event schema must be absent.
+2. **Exact event type:** check `@Name`, `@Label`, and `@Category` via `EventType`, filtering strictly for the custom event rather than counting all JVM events.
+3. **Accurate timing:** `getStartTime()`, `getEndTime()`, and `getDuration()` must be consistent with the execution window and duration threshold.
+4. **Exact conditions:** events are recorded only when the recording is running, the event is enabled, meets the threshold, and code invokes `commit()` per business rules.
+5. **Readback after dump:** use `RecordingFile`/`RecordedEvent` to assert actual file contents rather than concluding from `event.commit()` or application stdout alone.
 
-Toàn bộ API sử dụng **vẫn còn áp dụng trong JDK hiện đại** và tương thích **Java 11 trở lên**. Không dựa vào API nội bộ `jdk.internal.*`, thư viện JFR lỗi thời hay tiện ích chỉ có ở một phiên bản JDK mới.
+All APIs used **remain applicable in modern JDKs** and are compatible with **Java 11 and above**. They do not rely on internal `jdk.internal.*` APIs, obsolete JFR libraries, or utilities restricted to a newer JDK release.
 
-Bài có **hai chương trình Java 11 độc lập đã được biên dịch và chạy thật**: một kiểm tra fields, timestamp và business condition; một kiểm tra trường hợp event bị threshold lọc. Đầu ra của cả hai được ghi chính xác để học và tái hiện.
+This lesson contains **two standalone Java 11 programs that were compiled and executed**: one validates fields, timestamps, and business conditions; the other verifies events filtered out by a threshold. Exact outputs of both are provided for study and reproduction.
 
-## 2. Luồng dữ liệu từ Event đến RecordedEvent
+## 2. Data Flow from `Event` to `RecordedEvent`
 
 ```text
 @Name, @Label, @Category, public fields
@@ -32,9 +32,9 @@ Bài có **hai chương trình Java 11 độc lập đã được biên dịch v
    +---------+-----------------------------+
    |         |                             |
    v         v                             v
-event đúng  disabled / under threshold  business rule false
-fields      có thể gọi commit nhưng      không gọi commit
-begin/end   JFR không ghi
+valid event disabled / under threshold  business rule false
+fields      may call commit but         does not call commit
+begin/end   JFR does not record
 commit()
    |         |                             |
    +---------+-----------------------------+
@@ -44,14 +44,14 @@ commit()
              |
         RecordingFile
              |
-   lọc EventType.getName()
+   filter EventType.getName()
              |
-   assert count + fields + metadata + thời gian
+   assert count + fields + metadata + timing
 ```
 
-**`.jfr` là file recording nhị phân**, không phải cấu hình `.jfc`. JVM có thể ghi các loại event khác nhau; `RecordingFile.readAllEvents(file).size()` không phải số custom events nghiệp vụ. Filter bằng event name trước khi xác minh.
+**`.jfr` is a binary recording file**, not a `.jfc` configuration file. The JVM can record various event types; `RecordingFile.readAllEvents(file).size()` is not the count of business custom events. Filter by event name before asserting.
 
-## 3. Định nghĩa event có dữ liệu và metadata rõ ràng
+## 3. Defining an Event with Clear Data and Metadata
 
 ```java
 import jdk.jfr.Category;
@@ -79,35 +79,35 @@ public class OrderValidation extends Event {
 }
 ```
 
-Đây là **một class Java dùng để minh họa**, có thể lưu thành `OrderValidation.java`. Trong chương trình đầy đủ ở mục 8, một class tương đương được khai báo dưới dạng nested class để thuận tiện chạy một file.
+This is an **illustrative Java class**, which can be saved as `OrderValidation.java`. In the full program in Section 8, an equivalent class is declared as a nested class for convenient single-file execution.
 
-| Thành phần | Hợp đồng cần kiểm tra |
+| Component | Contract to Verify |
 | --- | --- |
-| `@Name` | Tên định danh ổn định `lesson.OrderValidation`, dùng để filter |
-| `@Label` | Nhãn thân thiện `Order validation`, qua `EventType.getLabel()` |
-| `@Category` | Hai nhóm `Learning`, `JFR`, qua `EventType.getCategoryNames()` |
-| `@Threshold("10 ms")` | Threshold mặc định của timed event, có thể override |
-| `long orderId` | Đọc bằng `RecordedEvent.getLong("orderId")` |
-| `String status` | Đọc bằng `getString("status")` |
-| `int quantity` | Đọc bằng `getInt("quantity")` |
-| `boolean approved` | Đọc bằng `getBoolean("approved")` |
+| `@Name` | Stable identifier `lesson.OrderValidation`, used for filtering |
+| `@Label` | Friendly label `Order validation`, via `EventType.getLabel()` |
+| `@Category` | Two levels `Learning`, `JFR`, via `EventType.getCategoryNames()` |
+| `@Threshold("10 ms")` | Default threshold of the timed event, overridable |
+| `long orderId` | Read via `RecordedEvent.getLong("orderId")` |
+| `String status` | Read via `getString("status")` |
+| `int quantity` | Read via `getInt("quantity")` |
+| `boolean approved` | Read via `getBoolean("approved")` |
 
-**Name khác Label:** label có thể thay đổi để đẹp hơn trong công cụ JFR; name là định danh mà consumer code nên dùng. Nếu test lọc bằng label, việc chỉnh UI metadata có thể làm test fail ngoài ý muốn.
+**Name vs Label:** labels can be refined for nicer display in JFR tools; names are the identifiers consumer code should rely on. If tests filter by label, UI metadata tweaks can unexpectedly break tests.
 
-### 3.1. Field types và những field bị bỏ qua
+### 3.1. Field Types and Ignored Fields
 
-Theo Javadoc `jdk.jfr.Event`, field có thể dùng các kiểu primitive Java (`boolean`, `char`, `byte`, `short`, `int`, `long`, `float`, `double`) và các kiểu tham chiếu được hỗ trợ như `String`, `Thread`, `Class`. Các field `static` và `transient` **không được ghi vào event data**.
+Per the `jdk.jfr.Event` Javadoc, fields can use Java primitive types (`boolean`, `char`, `byte`, `short`, `int`, `long`, `float`, `double`) and supported reference types such as `String`, `Thread`, and `Class`. `static` and `transient` fields **are not recorded in event data**.
 
 ```java
-public long orderId;                     // Được ghi.
-public String status;                    // Được ghi.
-public transient String notRecorded;     // Bị loại.
-public static String note = "constant";  // Bị loại.
+public long orderId;                     // Recorded.
+public String status;                    // Recorded.
+public transient String notRecorded;     // Excluded.
+public static String note = "constant";  // Excluded.
 ```
 
-`List<String>`, array, enum hoặc một POJO tùy ý **không tự được serialize như field JFR**. Nếu cần lưu thông tin, chọn một biểu diễn đơn giản được hỗ trợ, có giới hạn: `itemCount`, `operation`, `latencyNanos`... Không đưa password, token, cookie hay dữ liệu khách hàng nhạy cảm vào event hoặc file .jfr.
+`List<String>`, arrays, enums, or arbitrary POJOs **are not automatically serialized as JFR fields**. When storing information, choose simple supported representations with bounds: `itemCount`, `operation`, `latencyNanos`, etc. Never put passwords, tokens, cookies, or sensitive customer data into events or `.jfr` files.
 
-### 3.2. Kiểm tra kiểu trường qua EventType
+### 3.2. Checking Field Types via `EventType`
 
 ```java
 EventType type = e.getEventType();
@@ -116,11 +116,11 @@ boolean orderIdIsLong = type.getFields().stream()
                     && f.getTypeName().equals("long"));
 ```
 
-Đây là snippet có biến `RecordedEvent e` từ file và import `EventType`. `ValueDescriptor.getName()/getTypeName()` giúp kiểm tra schema ngay cả khi field value tạm thời bằng 0 hoặc null.
+This is a snippet assuming `RecordedEvent e` from a file and `EventType` imported. `ValueDescriptor.getName()/getTypeName()` verifies the schema even when a field's runtime value happens to be 0 or null.
 
-## 4. Vòng đời Event và ý nghĩa commit
+## 4. Event Lifecycle and Meaning of `commit`
 
-### 4.1. Instant event
+### 4.1. Instant Event
 
 ```java
 OrderValidation e = new OrderValidation();
@@ -131,9 +131,9 @@ e.approved = true;
 e.commit();
 ```
 
-Một event chỉ `commit()`, không `begin()`/`end()`, thông thường có start time bằng end time và duration 0 (instant event). Nếu recording đặt threshold dương cho event thời lượng, instant event này có thể **bị lọc**, dù đã gọi commit.
+An event calling only `commit()`, without `begin()`/`end()`, normally has start time equal to end time and duration 0 (an instant event). If a recording sets a positive threshold for duration events, this instant event can **be filtered out**, even though `commit()` was called.
 
-### 4.2. Timed event
+### 4.2. Timed Event
 
 ```java
 OrderValidation e = new OrderValidation();
@@ -141,7 +141,7 @@ e.orderId = 101L;
 e.status = "APPROVED";
 
 e.begin();
-performWork(); // Hàm nghiệp vụ minh họa, chưa định nghĩa.
+performWork(); // Illustrative business function, undefined here.
 e.end();
 
 if (e.shouldCommit()) {
@@ -149,28 +149,28 @@ if (e.shouldCommit()) {
 }
 ```
 
-Đây là snippet minh họa cần class event và hàm `performWork`; chương trình đầy đủ dùng `Thread.sleep(45)` thay cho `performWork()`.
+This is an illustrative snippet needing the event class and `performWork`; the full program uses `Thread.sleep(45)` in place of `performWork()`.
 
-- `begin()`: ghi nhận thời điểm bắt đầu.
-- `end()`: kết thúc đo thời lượng; phải gọi sau begin. Nếu đã begin nhưng chưa end, `commit()` tự kết thúc event theo contract.
-- `commit()`: cố ghi field values, timestamp và duration vào JFR nếu thỏa settings hiện tại; **không trả boolean cho biết đã có trong file**.
-- `isEnabled()`: true nếu **ít nhất một recording đang chạy** bật loại event.
-- `shouldCommit()`: true khi event instance thỏa enabled và duration/threshold để có thể được ghi.
+- `begin()`: records start timestamp.
+- `end()`: finishes duration measurement; must be called after begin. If `begin` was called without `end`, `commit()` ends the event automatically per contract.
+- `commit()`: attempts to record field values, timestamp, and duration into JFR if current settings permit; **returns no boolean indicating presence in a file**.
+- `isEnabled()`: true if **at least one running recording** enables the event type.
+- `shouldCommit()`: true when the event instance meets enabled and duration/threshold rules to be recorded.
 
-**Gọi `shouldCommit()` sau `end()`** với timed event; nếu duration chưa xác định, kết luận về threshold sẽ không phản ánh khoảng xử lý hoàn tất.
+**Call `shouldCommit()` after `end()`** for timed events; if duration is not yet determined, threshold evaluation will not reflect the completed span.
 
-### 4.3. `isEnabled()` không giống `shouldCommit()`
+### 4.3. `isEnabled()` vs `shouldCommit()`
 
-| Trạng thái | `isEnabled()` | `shouldCommit()` |
+| State | `isEnabled()` | `shouldCommit()` |
 | --- | --- | --- |
-| Không có recording đang bật event | false | false |
-| Đã bật event, duration chưa đủ threshold | true | false |
-| Đã bật event, duration >= threshold | true | true |
-| Business rule false nhưng JFR vẫn bật | Có thể true | Có thể true; **ứng dụng vẫn không commit** |
+| No recording enables the event | false | false |
+| Event enabled, duration below threshold | true | false |
+| Event enabled, duration >= threshold | true | true |
+| Business rule false while JFR still enabled | May be true | May be true; **app still skips commit** |
 
-Ví dụ event enabled, duration 2 ms, threshold 15 ms: `isEnabled` có thể true, nhưng `shouldCommit` false. Ngược lại, `shouldCommit` true **không đồng nghĩa** business policy muốn ghi event.
+For instance, event enabled, duration 2 ms, threshold 15 ms: `isEnabled` can be true while `shouldCommit` is false. Conversely, `shouldCommit` being true **does not imply** business policy wants the event emitted.
 
-## 5. Cấu hình Recording và điều kiện ghi
+## 5. Recording Configuration and Recording Conditions
 
 ```java
 try (Recording recording = new Recording()) {
@@ -178,30 +178,30 @@ try (Recording recording = new Recording()) {
             .withThreshold(Duration.ofMillis(15))
             .withoutStackTrace();
     recording.start();
-    // Phát event trong khoảng recording đang chạy.
+    // Emit events while recording is running.
     recording.stop();
     recording.dump(Path.of("validated.jfr"));
 }
 ```
 
-Đây là snippet cần imports `Recording`, `Duration`, `Path` và class event. Nó cho thấy:
+This snippet requires importing `Recording`, `Duration`, `Path`, and the event class. It shows:
 
-1. `@Threshold("10 ms")` là **mặc định trên event class**.
-2. `Recording.enable(...).withThreshold(Duration.ofMillis(15))` chọn threshold **15 ms cho recording này**, ghi đè default.
-3. `withoutStackTrace()` giúp giảm event overhead khi test không cần stack traces.
-4. `start()` phải diễn ra trước `commit`; sau `stop()` không thu thập event mới cho recording đã dừng.
-5. `dump(...)` tạo .jfr đọc được; gọi trong vòng đời recording, trước `close()`.
-6. `try-with-resources` đảm bảo cleanup kể cả khi có exception.
+1. `@Threshold("10 ms")` is the **default on the event class**.
+2. `Recording.enable(...).withThreshold(Duration.ofMillis(15))` picks a **15 ms threshold for this recording**, overriding the default.
+3. `withoutStackTrace()` reduces event overhead when tests do not need stack traces.
+4. `start()` must happen before `commit`; after `stop()`, no new events are captured for that stopped recording.
+5. `dump(...)` produces a readable `.jfr` file; call within the recording lifecycle before `close()`.
+6. `try-with-resources` guarantees cleanup even on exceptions.
 
-### 5.1. Nhiều recording trong cùng một JVM
+### 5.1. Multiple Recordings in the Same JVM
 
-Nếu recording A disable loại event nhưng recording B đang enable cùng loại, `e.isEnabled()` vẫn có thể **true**. `shouldCommit()` xét những setting của các recording đang chạy, không phải một bản ghi riêng lẻ.
+If recording A disables an event type while recording B enables the same type, `e.isEnabled()` can still be **true**. `shouldCommit()` evaluates settings across all running recordings, not a single isolated recording.
 
-Để test cô lập: không khởi động JFR từ startup flag cùng event, không để test khác giữ recording đang chạy, và tốt nhất mỗi suite điều kiện nhạy cảm với `isEnabled` chạy trong JVM process riêng.
+To test in isolation: do not launch JFR from startup flags with the same event, do not let other tests leave recordings running, and ideally run suites sensitive to `isEnabled` in separate JVM processes.
 
-### 5.2. Lọc theo duration và business rule
+### 5.2. Filtering by Duration vs Business Rules
 
-Một event được bật vẫn có thể không ghi vì **duration < threshold**. Khi cần lọc nghiệp vụ, dùng:
+An enabled event can still go unrecorded due to **duration < threshold**. For business filtering, use:
 
 ```java
 if (approvedByPolicy && event.shouldCommit()) {
@@ -209,9 +209,9 @@ if (approvedByPolicy && event.shouldCommit()) {
 }
 ```
 
-Biến `approvedByPolicy` do application tính; nếu false, **không gọi commit**. Đừng nhầm conditional branch trong ứng dụng với JFR threshold. Cũng không nên gộp cả điều kiện disabled và threshold cao vào cùng một negative test, vì sẽ khó chỉ ra nguyên nhân riêng.
+`approvedByPolicy` is computed by the application; if false, **do not call commit**. Never confuse application conditional branches with JFR thresholds. Nor should you combine disabled and high-threshold conditions in a single negative test, as isolating the exact cause becomes harder.
 
-## 6. Xác minh một file recording thật
+## 6. Verifying a Real Recording File
 
 ```java
 List<RecordedEvent> events =
@@ -221,9 +221,9 @@ List<RecordedEvent> events =
         .collect(Collectors.toList());
 ```
 
-Snippet cần imports `List`, `Collectors`, `RecordedEvent`, `RecordingFile` và biến `Path recordingPath`.
+Snippet requires importing `List`, `Collectors`, `RecordedEvent`, `RecordingFile`, and declaring `Path recordingPath`.
 
-Với một sự kiện hợp lệ, assert đầy đủ:
+For a valid event, assert completely:
 
 ```java
 if (events.size() != 1) {
@@ -237,9 +237,9 @@ boolean correct =
         && event.getBoolean("approved");
 ```
 
-**Không chỉ kiểm tra có một event bất kỳ:** file .jfr có thể chứa JVM events. Và **không chỉ kiểm tra field tồn tại:** các kiểu primitive có giá trị mặc định 0/false ngay cả khi quên gán.
+**Do not merely check for any arbitrary event:** `.jfr` files can contain JVM events. And **do not merely check field existence:** primitives default to 0/false even if you forgot to assign them.
 
-### 6.1. Metadata và field bị loại
+### 6.1. Metadata and Excluded Fields
 
 ```java
 EventType type = event.getEventType();
@@ -255,21 +255,21 @@ boolean staticAbsent = type.getFields().stream()
         .noneMatch(f -> f.getName().equals("staticNote"));
 ```
 
-Kiểm tra này phát hiện một thay đổi không mong muốn về event metadata và tránh vô tình đưa field nhạy cảm vào event schema. Nên dùng assertions thật để fail test nếu giá trị khác, không chỉ in ra console rồi tuyên bố PASS.
+These checks catch unintended event metadata changes and prevent accidentally adding sensitive fields to the event schema. Use real assertions that fail the test on mismatches rather than merely printing to console and declaring PASS.
 
-## 7. Kiểm thử thời điểm: start, end, duration, thread
+## 7. Testing Timing: Start, End, Duration, Thread
 
-`RecordedEvent` cung cấp:
+`RecordedEvent` provides:
 
-| API | Kiểu | Dùng để kiểm tra |
+| API | Type | Used to Verify |
 | --- | --- | --- |
-| `getStartTime()` | `Instant` | Mốc bắt đầu event |
-| `getEndTime()` | `Instant` | Mốc kết thúc |
-| `getDuration()` | `Duration` | Khoảng thời gian đã đo |
-| `getThread()` | `RecordedThread` hoặc null | Thread ghi event nếu có metadata |
-| `getEventType()` | `EventType` | Schema và metadata |
+| `getStartTime()` | `Instant` | Event start timestamp |
+| `getEndTime()` | `Instant` | End timestamp |
+| `getDuration()` | `Duration` | Measured time span |
+| `getThread()` | `RecordedThread` or null | Thread that recorded the event if metadata exists |
+| `getEventType()` | `EventType` | Schema and metadata |
 
-Trong code test:
+In test code:
 
 ```java
 Instant before = Instant.now();
@@ -280,7 +280,7 @@ event.commit();
 Instant after = Instant.now();
 ```
 
-Sau khi đọc lại `RecordedEvent recorded`:
+After reading back `RecordedEvent recorded`:
 
 ```java
 Instant start = recorded.getStartTime();
@@ -295,23 +295,23 @@ boolean consistent =
         Duration.between(start, end).equals(duration);
 ```
 
-Đây là snippets, cần import `Instant`, `Duration` và khai báo các biến tương ứng.
+These are snippets requiring `Instant`, `Duration` imports and corresponding variable declarations.
 
-### 7.1. Vì sao không so thời gian chính xác?
+### 7.1. Why Not Compare Exact Times?
 
-`Thread.sleep(45)` không có cam kết chỉ ngủ đúng 45.000 ms. GC pause, OS scheduling, CPU load, clock resolution, virtualization và việc JFR chuyển timestamp sang `Instant` đều có thể ảnh hưởng. Test exact nanosecond sẽ dễ flaky.
+`Thread.sleep(45)` carries no guarantee of sleeping exactly 45.000 ms. GC pauses, OS scheduling, CPU load, clock resolution, virtualization, and JFR's conversion of timestamps to `Instant` can all affect timings. Exact nanosecond tests are prone to flakiness.
 
-**Kiểm tra tốt:** duration ít nhất threshold (15ms), start/end đúng thứ tự, start và end nằm trong cửa sổ đủ rộng quanh thao tác test (ví dụ ±2 giây). Đây là kiểm thử **đúng giai đoạn**, không phải benchmark chuẩn đo latency production.
+**Better checks:** duration at least the threshold (15 ms), start/end properly ordered, and start/end falling within a generous bracket around the test operation (e.g. ±2 seconds). This verifies **phase correctness**, not a production latency benchmark.
 
-Nếu muốn so thời lượng ở độ chính xác cao, thiết kế benchmark và dữ liệu đo riêng; không dùng `System.currentTimeMillis()` làm monotonic latency timer.
+For high-precision timing comparisons, design dedicated benchmarks and datasets; do not use `System.currentTimeMillis()` as a monotonic latency timer.
 
-### 7.2. Thread metadata
+### 7.2. Thread Metadata
 
-Khi `event.getThread()!=null`, `getJavaName()` giúp xem thread. Trong demo đồng bộ chạy từ `main`, đầu ra được kiểm thử là `thread name: main`. Với async executor, thread name có thể khác; đừng hardcode `main` ngoài unit test cô lập. Trường hợp event không có thread metadata, `getThread()` có thể trả null.
+When `event.getThread()!=null`, `getJavaName()` inspects the thread. In a synchronous demo running on `main`, the verified output is `thread name: main`. With async executors, thread names can differ; never hardcode `main` outside isolated synchronous tests. When an event lacks thread metadata, `getThread()` can return null.
 
-### 7.3. Timestamp tự định nghĩa khác JFR timestamp
+### 7.3. Custom Timestamps Differ from JFR Timestamps
 
-Nếu cần lưu thêm thời điểm nghiệp vụ:
+To store additional business timestamps:
 
 ```java
 import jdk.jfr.Event;
@@ -329,18 +329,18 @@ public class TimingMetadata extends Event {
 }
 ```
 
-Đây là class minh họa, không thuộc chương trình đầy đủ. `@Timestamp`/`@Timespan` giúp diễn giải **field do ứng dụng gán**; không thay thế `getStartTime()/getEndTime()/getDuration()` do JFR ghi. Không ghi `System.nanoTime()` vào field được chú thích epoch milliseconds.
+This is an illustrative class, separate from the complete program. `@Timestamp`/`@Timespan` annotate **application-assigned fields**; they do not replace JFR-recorded `getStartTime()/getEndTime()/getDuration()`. Never assign `System.nanoTime()` into a field annotated with epoch milliseconds.
 
 
-## 8. Ví dụ Java 11 hoàn chỉnh: kiểm tra trường, thời gian và điều kiện nghiệp vụ
+## 8. Complete Java 11 Example: Validating Fields, Timing, and Business Conditions
 
-Chương trình `JfrEventValidationDemo.java` dưới đây đã được biên dịch bằng `javac --release 11`, chạy trên JDK có JFR mà không cần Internet/Maven/Gradle. Nó tạo **hai recording riêng**:
+The `JfrEventValidationDemo.java` program below was compiled with `javac --release 11` and run on a JFR-enabled JDK without Internet/Maven/Gradle. It creates **two separate recordings**:
 
-- Recording thứ nhất: event disabled, dù gọi commit nhưng count đọc lại bằng **0**.
-- Recording thứ hai: event enabled, threshold 15 ms, một event kéo dài ~45 ms được commit; một event bị business rule từ chối **không được commit**.
-- Sau khi `stop/dump`, đọc file và assert count, fields, metadata, timestamps, duration, static/transient và thread name.
+- First recording: event disabled; despite calling commit, the readback count is **0**.
+- Second recording: event enabled, 15 ms threshold; one event lasting ~45 ms is committed; another event rejected by business rules **is not committed**.
+- After `stop/dump`, reads the file and asserts count, fields, metadata, timestamps, duration, static/transient exclusion, and thread name.
 
-### 8.1. Tệp `JfrEventValidationDemo.java`
+### 8.1. File `JfrEventValidationDemo.java`
 
 ```java
 import java.nio.file.Files;
@@ -511,7 +511,7 @@ public class JfrEventValidationDemo {
 }
 ```
 
-### 8.2. Lệnh chạy
+### 8.2. Run Commands
 
 Linux/macOS:
 
@@ -533,7 +533,7 @@ jfr summary .\jfr-test-output\validated.jfr
 jfr print --events lesson.OrderValidation .\jfr-test-output\validated.jfr
 ```
 
-**Đầu ra chính xác đã chạy thử (17 dòng):**
+**Verified exact output (17 lines):**
 
 ```text
 disabled isEnabled: false
@@ -555,30 +555,30 @@ thread name: main
 recording file nonempty: true
 ```
 
-Lệnh `jfr summary` đã nhận diện đúng **1 event `lesson.OrderValidation`**; tổng số event JVM, timestamp và file size là các con số phụ thuộc runtime và không được dùng làm expected stdout cố định.
+`jfr summary` recognized exactly **1 `lesson.OrderValidation` event**; total JVM events, timestamps, and file sizes depend on runtime and must not be hardcoded as fixed expected stdout.
 
-### 8.3. Giải thích assertions
+### 8.3. Explanation of Assertions
 
-1. `disabled file event count: 0`: gọi `commit()` chưa đủ khi recording disabled.
-2. `positive shouldCommit: true`: event sau begin/end vượt threshold 15 ms.
-3. `business rule skipped event: true`: event `REJECTED` bị ứng dụng loại, không xuất hiện trong file.
-4. `recorded event count: 1`: không mất event hợp lệ và không xuất hiện event không mong đợi.
-5. `correct fields`: `orderId=20261107L`, `status="APPROVED"`, `quantity=3`, `approved=true` đều khớp.
-6. `correct event name/label/categories`: metadata đúng như annotations.
-7. `duration >= 15 ms` và `timestamps bracketed`: duration và thời điểm ghi đúng giai đoạn thử nghiệm, có dung sai.
-8. `times add up`: duration bằng khoảng chênh lệch giữa end/start trong dữ liệu đã đọc.
-9. `transient excluded` và `static excluded`: hai field bị bỏ qua đúng hợp đồng JFR.
-10. `thread name: main`: chương trình chạy đồng bộ trên main thread; ứng dụng async không nên hardcode kết quả này.
-11. `recording file nonempty`: file đã có dữ liệu, nhưng đây **không phải assertion duy nhất**.
+1. `disabled file event count: 0`: calling `commit()` is not enough when the recording disables the event.
+2. `positive shouldCommit: true`: after begin/end, the event exceeded the 15 ms threshold.
+3. `business rule skipped event: true`: the `REJECTED` event was skipped by the app and absent from the file.
+4. `recorded event count: 1`: the valid event was retained and no unexpected event appeared.
+5. `correct fields`: `orderId=20261107L`, `status="APPROVED"`, `quantity=3`, `approved=true` all match.
+6. `correct event name/label/categories`: metadata matches the annotations.
+7. `duration >= 15 ms` and `timestamps bracketed`: duration and timestamps fall within the test window with tolerance.
+8. `times add up`: duration equals the difference between end and start in the recorded data.
+9. `transient excluded` and `static excluded`: both fields are omitted per JFR contract.
+10. `thread name: main`: the program ran synchronously on the main thread; async apps should not hardcode this.
+11. `recording file nonempty`: file contains data, though this **is never sufficient as the sole assertion**.
 
-Nếu muốn tránh mọi biến động do lịch chạy của OS, hãy kiểm tra bất biến **threshold** và **vùng thời gian** thay vì số milli giây cụ thể của event.
+To avoid OS scheduling variability, assert **threshold** and **time-window** invariants rather than an exact millisecond count for an event.
 
 
-## 9. Chương trình thứ hai: âm tính do threshold quá cao
+## 9. Second Program: Negative Test from an Excessively High Threshold
 
-Mục 8 có negative cases disabled và business condition. Để chứng minh một event **bị lọc chỉ vì duration dưới threshold**, dùng recording **riêng biệt** với threshold một giờ, trong khi event chỉ kéo dài khoảng vài milli giây.
+Section 8 covers disabled and business-rule negative cases. To prove an event **is filtered solely because its duration falls below threshold**, use a **separate** recording with a one-hour threshold while the event runs only a few milliseconds.
 
-**Tệp `JfrThresholdFilterDemo.java`:**
+**File `JfrThresholdFilterDemo.java`:**
 
 ```java
 import java.nio.file.Path;
@@ -629,27 +629,27 @@ public class JfrThresholdFilterDemo {
 }
 ```
 
-Lệnh chạy, trong thư mục nguồn và đã có `jfr-test-output`:
+Run commands, inside the source directory with `jfr-test-output` present:
 
 ```bash
 javac --release 11 -encoding UTF-8 JfrThresholdFilterDemo.java
 java JfrThresholdFilterDemo jfr-test-output
 ```
 
-**Đầu ra chính xác đã kiểm thử:**
+**Verified exact output:**
 
 ```text
 large threshold shouldCommit: false
 threshold event count: 0
 ```
 
-Dù `r.enable(Timed.class)` và đã gọi `t.commit()`, JFR vẫn **không ghi** vì duration không đạt ngưỡng 1 giờ. Không dùng ngưỡng quá sát khoảng `sleep` (ví dụ 5ms so 6ms) để test stable: scheduler, JVM pauses và timer resolution có thể làm test flaky.
+Even though `r.enable(Timed.class)` was called and `t.commit()` ran, JFR **did not record** the event because its duration did not reach the 1-hour threshold. Never set thresholds close to `sleep` durations (e.g., 5 ms vs 6 ms) if you want stable tests: schedulers, JVM pauses, and timer resolution cause flakiness.
 
-## 10. Kiểm thử nhiều events, schema và thứ tự
+## 10. Testing Multiple Events, Schemas, and Ordering
 
-Với các events có `orderId` khác nhau, kiểm tra đúng **tập ID và số lượng**, không chỉ dùng `findFirst()`. Nếu có duplicate, kiểm tra tập ID không đủ vì `Set` làm mất thông tin số lần xuất hiện.
+For events with distinct `orderId` values, verify both the **set of IDs and total count**, rather than using `findFirst()` alone. If duplicates occur, checking only a `Set` of IDs loses occurrence counts.
 
-Ví dụ snippet Java 11:
+Java 11 snippet:
 
 ```java
 Set<Long> actualIds = events.stream()
@@ -662,13 +662,13 @@ if (!actualIds.equals(expectedIds) || events.size() != 3) {
 }
 ```
 
-Snippet cần import `Set`, `Collectors` và khai báo `events`. Nếu requirement có thứ tự nghiệp vụ, nên dùng sequence ID được ghi rõ vào event để assert; không phụ thuộc thứ tự của **mọi JVM events** không liên quan.
+Snippet requires importing `Set`, `Collectors` and declaring `events`. If business requirements mandate ordering, record an explicit sequence ID field on the event to assert; never depend on global ordering relative to unrelated **JVM events**.
 
-### 10.1. Custom `@SettingDefinition` cho bộ lọc phức tạp
+### 10.1. Custom `@SettingDefinition` for Complex Filters
 
-JFR hỗ trợ `@SettingDefinition` và `SettingControl` để định nghĩa custom event setting có thể cấu hình theo recording. Tuy nhiên đây là tính năng nâng cao; khi có **nhiều recording** phải hiểu cách kết hợp các giá trị setting, đặc biệt `SettingControl.combine(Set<String>)`.
+JFR supports `@SettingDefinition` and `SettingControl` to define custom event settings configurable per recording. However, this is an advanced feature; with **multiple recordings**, you must carefully implement value combining, especially `SettingControl.combine(Set<String>)`.
 
-Nếu mục tiêu chỉ là ghi khi đơn hàng đã được phê duyệt, điều kiện application:
+If your goal is simply recording only approved orders, an application condition:
 
 ```java
 if (approvedByPolicy && event.shouldCommit()) {
@@ -676,44 +676,44 @@ if (approvedByPolicy && event.shouldCommit()) {
 }
 ```
 
-rõ ràng hơn, dễ test hơn và không tạo thêm state trong JFR settings. Chỉ sử dụng custom setting khi có nhu cầu quản trị cụ thể và đã kiểm thử đầy đủ hợp đồng giữa recordings.
+is clearer, easier to test, and avoids extra state in JFR settings. Use custom settings only when there is a specific management need and the multi-recording contract is thoroughly tested.
 
-## 11. Những lỗi phổ biến
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tệp .jfr tồn tại nên báo PASS | Không chứng minh có event nghiệp vụ | Lọc chính xác EventType.getName và assert count |
-| Gọi commit rồi in success | commit không bảo đảm ghi | Đọc lại từ RecordingFile |
-| `isEnabled()==true` nên luôn ghi | Chưa xét threshold | Dùng `shouldCommit()` sau end |
-| Quên begin/end khi đo duration | Instant event có thể duration 0 | Gọi đúng timed lifecycle |
-| Assert sleep 45 ms bằng duration đúng 45 | Scheduler/GC gây flaky | Assert > threshold và timestamp window |
-| Kiểm tra tổng số JFR events | Lẫn các sự kiện JVM | Lọc custom event name |
-| Sai tên field/getter type | Đọc lỗi hoặc giá trị không đúng | Kiểm tra metadata + value |
-| Trường `List<String>` không xuất hiện | JFR không tự serialize collection | Dùng field đơn giản được hỗ trợ |
-| `static`/`transient` không có | Đây là hành vi đúng của JFR | Test schema âm tính |
-| Negative disabled vẫn isEnabled true | Một recording khác trong JVM đang bật | Test isolation, đóng recordings |
-| Event dưới threshold vẫn được ghi vào recording khác | Các recordings có settings khác nhau | Không coi shouldCommit là sự đảm bảo cho mọi recording |
-| Chỉ so tập ID, không so count | Trùng ID bị Set loại | Assert cả count và ID |
-| Async task commit sau recording.stop | Event không được ghi | Chờ future/executor hoàn thành trước stop/dump |
-| `getThread()==null` gây NPE | Thread metadata có thể không tồn tại | Kiểm tra null và settings |
-| Dữ liệu field bị sửa sau commit | Thời điểm ghi không như mong muốn | Gán field đầy đủ trước commit |
-| Đọc file nhiều GB bằng `readAllEvents` | OOM / RAM lớn | Dùng `RecordingFile` streaming |
-| Ghi token/password vào event | Rò rỉ qua tệp .jfr | Omit/mask và kiểm soát retention |
-| Dùng JFR thay audit log giao dịch | Có thể mất/filtered event | Sử dụng audit system có durability phù hợp |
+| Reporting PASS because `.jfr` file exists | Does not prove business events exist | Filter strictly by `EventType.getName()` and assert count |
+| Printing success right after calling `commit()` | Commit does not guarantee recording | Read back via `RecordingFile` |
+| Assuming `isEnabled()==true` always records | Ignores threshold | Use `shouldCommit()` after `end` |
+| Forgetting `begin/end` when timing | Instant event may have duration 0 | Follow timed lifecycle |
+| Asserting `sleep(45)` yields exact 45 ms duration | Scheduler/GC causes flakiness | Assert `>= threshold` and timestamp window |
+| Checking total JFR event count | Mixes in JVM events | Filter by custom event name |
+| Wrong field name or getter type | Read error or incorrect value | Verify metadata + values |
+| `List<String>` field missing | JFR does not auto-serialize collections | Use simple supported fields |
+| `static`/`transient` absent | Expected JFR behavior | Write negative schema test |
+| Disabled test still sees `isEnabled` true | Another recording in JVM enables it | Test isolation; close recordings |
+| Event below threshold still appears in another recording | Different recordings have different settings | Do not treat `shouldCommit` as per-file guarantee |
+| Comparing only ID Set without count | Duplicates hidden by Set | Assert both count and IDs |
+| Async task commits after `recording.stop` | Event not captured | Wait for future/executor completion before stop/dump |
+| `getThread()==null` causes NPE | Thread metadata may be absent | Check null and settings |
+| Mutating field data after commit | Recorded state differs from expectations | Populate all fields before commit |
+| Reading multi-GB files with `readAllEvents` | OOM / high RAM usage | Stream with `RecordingFile` |
+| Putting tokens/passwords into events | Leaks via `.jfr` files | Omit/mask and control retention |
+| Using JFR instead of transaction audit logs | Events can be dropped/filtered | Use a durable audit system |
 
-### 11.1. Nhiều recording và isolation
+### 11.1. Multiple Recordings and Isolation
 
-`Event.isEnabled()` trả true khi **ít nhất một recording đang chạy bật event type**. `Event.shouldCommit()` cũng có thể true theo cấu hình tổng hợp dù một recording riêng đang disable hoặc đặt threshold cao hơn. Để test đúng nhánh disabled, phải tránh recording khác cùng JVM đang bật event.
+`Event.isEnabled()` returns true when **at least one running recording enables the event type**. `Event.shouldCommit()` can also return true under aggregated settings even when one specific recording disables it or sets a higher threshold. To test the disabled branch reliably, ensure no other recording in the same JVM enables the event.
 
-Không chạy các unit tests JFR dùng chung static event class và recording ở nhiều threads/process context mà không có isolation. Với một test suite lớn, cân nhắc JVM riêng theo nhóm test và chỉ để một recording hoạt động trong các assertions nhạy cảm về enabled.
+Do not run JFR unit tests sharing static event classes and recordings across concurrent threads/processes without isolation. For large test suites, consider separate JVMs per test group and ensure only a single recording is active during `isEnabled`-sensitive assertions.
 
-### 11.2. Không dùng JFR làm nguồn audit duy nhất
+### 11.2. Never Use JFR as Your Sole Audit Source
 
-JFR là hệ thống profiling/diagnostics, có thể filtered theo event settings và giới hạn bởi lifecycle của recording, dung lượng, flush và tình huống JVM crash. Một test PASS không chứng minh event luôn được lưu bền vững trong mọi điều kiện sự cố. Audit giao dịch cần thiết kế lưu trữ chuyên dụng.
+JFR is a profiling/diagnostic system that can be filtered by event settings and bounded by recording lifecycles, capacity, flushes, and JVM crashes. A passing test does not prove an event will be durably preserved under every failure scenario. Transactional auditing requires dedicated durable storage.
 
-## 12. Đọc tệp lớn theo streaming
+## 12. Streaming Large Files
 
-`RecordingFile.readAllEvents(...)` nạp danh sách các event và phù hợp test file nhỏ. Trong production với file lớn:
+`RecordingFile.readAllEvents(...)` loads an entire list of events and fits small test files. In production for large files:
 
 ```java
 long count = 0L;
@@ -728,62 +728,62 @@ try (RecordingFile input = new RecordingFile(recordingPath)) {
 }
 ```
 
-Snippet cần import `RecordingFile`, `RecordedEvent`, `Path` cùng biến `recordingPath`. Không giữ toàn bộ payload vào memory hoặc console nếu chỉ cần count/aggregate. Một số API streaming JFR khác được thêm ở JDK mới; code bài học giữ phạm vi **Java 11** với `RecordingFile`.
+Snippet requires importing `RecordingFile`, `RecordedEvent`, `Path`, and declaring `recordingPath`. Avoid retaining full payloads in memory or printing to console when only counts/aggregates are needed. Additional JFR streaming APIs arrived in newer JDKs; this lesson stays within **Java 11** scope using `RecordingFile`.
 
-## 13. Cách đưa test vào CI
+## 13. Integrating JFR Tests into CI
 
-- Dùng JDK có module `jdk.jfr`; biên dịch với `javac --release 11` để tránh vô tình gọi API mới.
-- Tạo thư mục output tạm có quyền ghi; đóng recording và xóa artifacts khi hoàn thành.
-- Chạy riêng các negative cases disabled/threshold/business rule để tìm đúng nguyên nhân.
-- Test count của **event type**, field values, schema, metadata, duration/time window và các trường bị loại.
-- Khi có async tasks, chờ tasks hoàn tất trước `stop()/dump()`; không cho event commit sau khi recording đã dừng.
-- Không assert exact thời gian, số event hệ thống hoặc kích thước file .jfr.
-- Khi lỗi, có thể dùng `jfr summary` và `jfr print --events lesson.OrderValidation` để chẩn đoán, nhưng bảo vệ file có dữ liệu nhạy cảm.
-- Nếu test framework có JUnit, chuyển `verify`/`AssertionError` thành assertions tương ứng; ví dụ ở mục 8/9 cố tình không cần thư viện test ngoài JDK.
+- Use a JDK containing the `jdk.jfr` module; compile with `javac --release 11` to avoid accidentally calling newer APIs.
+- Create a writable temporary output directory; close recordings and delete artifacts upon completion.
+- Test negative cases (disabled, under threshold, business rule false) separately to isolate causes.
+- Assert **event type** counts, field values, schemas, metadata, duration/time windows, and excluded fields.
+- With async tasks, await task completion before `stop()/dump()`; never commit events after the recording stops.
+- Never assert exact timings, system event counts, or `.jfr` file sizes.
+- On failures, use `jfr summary` and `jfr print --events lesson.OrderValidation` to diagnose, while protecting files with sensitive data.
+- If using JUnit, translate `verify`/`AssertionError` into framework assertions; Sections 8/9 intentionally require no external test libraries.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Gọi `Event.commit()` là đã ghi vào file .jfr chắc chắn chưa?  
-**Trả lời:** Chưa. Phải xét recording active/enabled/threshold và đọc lại file.
+**Q1.** Does calling `Event.commit()` guarantee the event was written to the `.jfr` file?  
+**Answer:** No. The recording must be active/enabled/passing thresholds, and you must read back the file to verify.
 
-**Câu 2.** `isEnabled()` và `shouldCommit()` khác gì?  
-**Trả lời:** isEnabled xác nhận event type được bật ở ít nhất một recording, shouldCommit còn xét duration/threshold của instance.
+**Q2.** How do `isEnabled()` and `shouldCommit()` differ?  
+**Answer:** `isEnabled` confirms the event type is enabled in at least one recording; `shouldCommit` also evaluates the instance's duration/threshold.
 
-**Câu 3.** `@Name` có ý nghĩa gì?  
-**Trả lời:** Là tên định danh event type ổn định; dùng để filter thay vì label chỉ để hiển thị.
+**Q3.** What is `@Name` used for?  
+**Answer:** It sets a stable event type identifier used for filtering instead of display-only labels.
 
-**Câu 4.** `getStartTime()` và `getDuration()` trả cùng kiểu?  
-**Trả lời:** Không, `Instant` và `Duration`.
+**Q4.** Do `getStartTime()` and `getDuration()` return the same type?  
+**Answer:** No, `Instant` and `Duration`.
 
-**Câu 5.** Vì sao `Thread.sleep(45)` không đảm bảo duration đúng 45 ms?  
-**Trả lời:** OS scheduling, GC, JVM runtime và clock precision ảnh hưởng.
+**Q5.** Why doesn't `Thread.sleep(45)` guarantee a duration of exactly 45 ms?  
+**Answer:** OS scheduling, GC, JVM runtime behavior, and clock precision all affect actual sleep duration.
 
-**Câu 6.** Field `transient` có xuất hiện trong JFR metadata?  
-**Trả lời:** Không, JFR bỏ qua static và transient fields.
+**Q6.** Does a `transient` field appear in JFR metadata?  
+**Answer:** No; JFR excludes `static` and `transient` fields.
 
-**Câu 7.** Khi recording A disabled, recording B enabled, `isEnabled()` chắc false?  
-**Trả lời:** Không, vì event type được bật ở B.
+**Q7.** When recording A disables an event and recording B enables it, is `isEnabled()` guaranteed to be false?  
+**Answer:** No, because the event type is enabled in B.
 
-**Câu 8.** Vì sao phải lọc đúng event name khi đếm?  
-**Trả lời:** Vì .jfr có thể có nhiều event hệ thống, tổng count không bằng custom event count.
+**Q8.** Why filter by exact event name when counting?  
+**Answer:** Because `.jfr` files can contain many system events; total count does not equal custom event count.
 
-**Câu 9.** Test threshold 1 giờ với event vài ms chứng minh gì?  
-**Trả lời:** Event enabled nhưng không đủ duration, nên `shouldCommit=false` và không được ghi.
+**Q9.** What does testing a 1-hour threshold on a few-millisecond event prove?  
+**Answer:** That the event is enabled yet fails the duration requirement, so `shouldCommit=false` and it is not recorded.
 
-**Câu 10.** JFR có thay thế audit log đảm bảo mọi giao dịch?  
-**Trả lời:** Không; JFR dành cho diagnostics/profiling với filtering/retention.
+**Q10.** Can JFR replace an audit log guaranteeing every transaction?  
+**Answer:** No; JFR is for diagnostics/profiling with filtering and retention limits.
 
-## 15. Tổng kết và nguồn tham khảo
+## 15. Summary and References
 
-- **Event** là nguồn field dữ liệu; **Recording** quyết định khi nào/loại nào được thu thập.
-- **EventType** mô tả schema/label/category; **RecordedEvent** chứa giá trị fields, timestamp và duration.
-- **RecordingFile** là nơi đọc kết quả từ .jfr để assert; đừng báo PASS chỉ vì đã gọi commit.
-- **`begin/end`** đo timed event, **`shouldCommit`** xét enabled/threshold, **`commit`** gửi dữ liệu đủ điều kiện.
-- **Kiểm thử âm tính riêng** cho disabled, dưới threshold và business condition để tránh giả kết luận.
-- **Không assert thời gian chính xác** bằng sleep hay cứng số event JVM. Dùng cửa sổ thời gian và các bất biến.
-- **Hai ví dụ Java 11 đã chạy thật:** 17 dòng cho `JfrEventValidationDemo` và 2 dòng cho `JfrThresholdFilterDemo`.
+- **Event** provides field data; **Recording** controls when and which types are captured.
+- **EventType** describes schema/label/category; **RecordedEvent** holds field values, timestamps, and durations.
+- **RecordingFile** reads results from `.jfr` for assertions; never report PASS merely because `commit()` ran.
+- **`begin/end`** measures timed events, **`shouldCommit`** checks enablement/threshold, and **`commit`** submits eligible data.
+- **Test negative cases separately** for disabled, under-threshold, and business conditions to avoid false conclusions.
+- **Never assert exact sleep timings** or hardcoded JVM event counts. Use time windows and invariants.
+- **Two runnable Java 11 examples verified:** 17 output lines for `JfrEventValidationDemo` and 2 lines for `JfrThresholdFilterDemo`.
 
-**Tài liệu chính thức còn áp dụng:**
+**Official Still-Applicable Documentation:**
 
 1. [Oracle Java 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html).
 2. [Oracle Java 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html).

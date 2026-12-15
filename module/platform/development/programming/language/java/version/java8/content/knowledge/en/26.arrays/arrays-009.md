@@ -1,35 +1,35 @@
-# Mảng trong Java: Đối chiếu kết quả tuần tự, song song và tràn số
+# Arrays in Java: Comparing Sequential vs. Parallel Results and Numeric Overflow
 
-**Chủ đề cha:** Mảng (Arrays). **Trọng tâm:** Khi xử lý `int[]`, `long[]`, `double[]` hoặc mảng đối tượng, chương trình có thể dùng thuật toán **tuần tự** hay **song song**. Muốn kiểm tra tính đúng đắn, cần tách ba câu hỏi: (1) hai cách chạy có bảo đảm tạo **cùng kết quả theo hợp đồng** không; (2) kết quả đó có **đúng ý nghĩa toán học/nghiệp vụ** không; (3) có sự cố **tràn số, sai số thực hoặc side effect dùng chung** không.
+**Parent topic:** Arrays. **Focus:** When processing `int[]`, `long[]`, `double[]`, or object arrays, a program can use **sequential** or **parallel** algorithms. To verify correctness, separate three questions: (1) are both execution modes guaranteed to produce **the same result per the contract**; (2) is that result **mathematically and domain-wise valid**; (3) are there issues with **numeric overflow, floating-point rounding, or shared side effects**.
 
-Các API `Arrays.sort`, `Arrays.parallelSort`, `Arrays.setAll`, `Arrays.parallelSetAll` và `Arrays.parallelPrefix` vẫn là API được hỗ trợ trên JDK hiện đại. `Arrays.stream(array).parallel()` cho phép áp dụng Stream song song lên mảng. Các chương trình độc lập trong bài biên dịch với **Java 17+**, dùng cú pháp có kiểm tra kết quả và không phụ thuộc thứ tự thread chạy.
+`Arrays.sort`, `Arrays.parallelSort`, `Arrays.setAll`, `Arrays.parallelSetAll`, and `Arrays.parallelPrefix` remain supported APIs on modern JDKs. `Arrays.stream(array).parallel()` enables parallel Streams over arrays. Standalone programs in this lesson compile on **Java 17+**, use checks that verify results, and do not rely on thread execution order.
 
-> **Ghi nhớ ngay:** “Tuần tự và song song trả ra cùng số” **không chứng minh số đó không bị tràn**. Ví dụ tổng `int` có thể tràn giống nhau ở cả hai chế độ. Ngược lại, với `double`, hai cách gộp các số hữu hạn theo thứ tự khác nhau có thể tạo kết quả khác nhau **mà không có data race**.
+> **Immediate takeaway:** "Sequential and parallel return the same number" **does not prove that number did not overflow**. For instance, an `int` sum can overflow identically in both modes. Conversely, with `double`, combining finite numbers in different orders can produce different results **without any data race**.
 
-## 1. Hiểu đúng “tuần tự” và “song song” trên mảng
+## 1. Understanding "Sequential" and "Parallel" on Arrays
 
-**Tuần tự** (sequential) thường là một vòng lặp xử lý phần tử theo thứ tự xác định, hoặc một API như `Arrays.sort(array)`, `Arrays.setAll(array, ...)`, `Arrays.stream(array).sum()` (stream mặc định tuần tự). **Song song** (parallel) cho phép chia dữ liệu thành các phần và thực thi công việc trên nhiều tác vụ, ví dụ `Arrays.parallelSort`, `Arrays.parallelSetAll`, `Arrays.parallelPrefix` và `Arrays.stream(array).parallel()`.
+**Sequential** execution typically means a loop processing elements in deterministic order, or APIs like `Arrays.sort(array)`, `Arrays.setAll(array, ...)`, or `Arrays.stream(array).sum()` (streams are sequential by default). **Parallel** execution allows splitting data into chunks and running work across multiple tasks, such as `Arrays.parallelSort`, `Arrays.parallelSetAll`, `Arrays.parallelPrefix`, and `Arrays.stream(array).parallel()`.
 
-Không nhầm các dạng xử lý sau:
+Do not confuse these processing patterns:
 
-| Nhu cầu | Cách tuần tự | Cách song song / lưu ý |
+| Need | Sequential approach | Parallel approach / notes |
 | --- | --- | --- |
-| Sắp xếp mảng | `Arrays.sort(copy)` | `Arrays.parallelSort(copy)` |
-| Tạo giá trị theo **chỉ số** | `Arrays.setAll(array, i -> ...)` | `Arrays.parallelSetAll(array, i -> ...)` |
-| Tính tiền tố tích lũy (*prefix scan*) | Vòng lặp cộng dồn từ trái sang phải | `Arrays.parallelPrefix(array, op)` |
-| Tính tổng từ `int[]` | `Arrays.stream(a).sum()` | `Arrays.stream(a).parallel().sum()` |
-| Biến đổi thành mảng mới | `Arrays.stream(a).map(...).toArray()` | `Arrays.stream(a).parallel().map(...).toArray()` |
-| Thực hiện action cho từng phần tử | `forEach(...)` | `parallel().forEach(...)`, **thứ tự action không cam kết** |
+| Sort array | `Arrays.sort(copy)` | `Arrays.parallelSort(copy)` |
+| Generate values by **index** | `Arrays.setAll(array, i -> ...)` | `Arrays.parallelSetAll(array, i -> ...)` |
+| Cumulative prefix (*prefix scan*) | Left-to-right accumulation loop | `Arrays.parallelPrefix(array, op)` |
+| Sum from `int[]` | `Arrays.stream(a).sum()` | `Arrays.stream(a).parallel().sum()` |
+| Transform into new array | `Arrays.stream(a).map(...).toArray()` | `Arrays.stream(a).parallel().map(...).toArray()` |
+| Perform action per element | `forEach(...)` | `parallel().forEach(...)`, **action order not guaranteed** |
 
-Chữ **parallel** không có nghĩa kết quả ngẫu nhiên hoặc phải khác tuần tự. Với một phép tính không có trạng thái chia sẻ, có hợp đồng đủ chặt và dữ liệu phù hợp, kết quả thường phải tương đương; **thứ tự callback, thời gian chạy và số thread** thì không nên được dùng làm điều kiện đúng/sai.
+The word **parallel** does not mean random results or results differing from sequential. For a stateless computation with a strict contract and suitable data, results should generally match; **callback order, runtime duration, and thread count** must not be used as pass/fail criteria.
 
-`Arrays.parallelSort`/`parallelSetAll`/`parallelPrefix` có thể làm việc song song nhưng **không cam kết luôn nhanh hơn**. Kích thước mảng, số lõi, tác vụ đang chạy, bộ nhớ, chi phí chia/gộp và thuật toán đều ảnh hưởng. Đừng viết unit test dựa vào kỳ vọng “cứ gọi parallel là chạy trên nhiều thread” hoặc “phải nhanh hơn 2 lần”.
+`Arrays.parallelSort`/`parallelSetAll`/`parallelPrefix` can perform parallel work, yet **do not guarantee always being faster**. Array size, core count, active tasks, memory, split/merge cost, and algorithm all matter. Never write unit tests assuming "calling parallel guarantees multiple threads" or "must be 2x faster".
 
-## 2. Cách đối chiếu công bằng: cùng dữ liệu đầu vào, hai bản sao riêng
+## 2. How to Compare Fairly: Identical Input, Two Separate Copies
 
-Các thao tác `sort` và `parallelSort` **sửa trực tiếp mảng đầu vào**. `parallelPrefix` cũng sửa mảng trực tiếp. Nếu chạy thuật toán tuần tự trên chính mảng rồi mới chạy thuật toán song song trên **mảng đã bị biến đổi**, bạn không còn kiểm tra cùng một đầu vào.
+`sort` and `parallelSort` **mutate the input array directly**. `parallelPrefix` also mutates the array directly. If you run the sequential algorithm on the array first and then run the parallel algorithm on the **already-mutated array**, you are no longer testing the same input.
 
-**Mẫu đối chiếu đúng**:
+**Correct comparison pattern**:
 
 ```java
 int[] input = {5, 1, 3, 1, -2, 5};
@@ -42,24 +42,24 @@ Arrays.parallelSort(parallel);
 boolean same = Arrays.equals(sequential, parallel);
 ```
 
-Đây là **đoạn trong một phương thức** với import `java.util.Arrays`. `clone()` tạo **một mảng mới** chứa bản sao các phần tử. Với mảng nguyên thủy, các giá trị được sao chép độc lập; với mảng đối tượng, `clone()` chỉ tạo **bản sao nông** của mảng (cùng các tham chiếu phần tử), không sao chép sâu trạng thái các object.
+This is a **snippet inside a method** importing `java.util.Arrays`. `clone()` creates **a new array** containing a copy of the elements. For primitive arrays, values are copied independently; for object arrays, `clone()` creates only a **shallow copy** of the array (same element references), without deep-copying object state.
 
-Để so sánh hai mảng một chiều, dùng:
+To compare two one-dimensional arrays, use:
 
-- `Arrays.equals(int[], int[])`, `Arrays.equals(long[], long[])` và các overload nguyên thủy phù hợp.
-- `Arrays.equals(T[], T[])` khi muốn so sánh phần tử theo `Objects.equals`.
-- `Arrays.deepEquals(Object[], Object[])` khi cần so sánh cấu trúc lồng nhau gồm các array phù hợp.
-- `Arrays.mismatch(a, b)` (Java 9+) để xác định chỉ số đầu tiên khác nhau; trả `-1` nếu không khác.
+- `Arrays.equals(int[], int[])`, `Arrays.equals(long[], long[])`, and matching primitive overloads.
+- `Arrays.equals(T[], T[])` when comparing elements via `Objects.equals`.
+- `Arrays.deepEquals(Object[], Object[])` when comparing nested structures of arrays appropriately.
+- `Arrays.mismatch(a, b)` (Java 9+) to find the first differing index; returns `-1` if identical.
 
-**Không dùng `a == b` để so nội dung mảng**: `==` chỉ so **tham chiếu mảng**. `Arrays.toString(a)` giúp in log/debug, nhưng cách kiểm thử nên dựa vào assertion/`Arrays.equals` và quy tắc dữ liệu cụ thể.
+**Do not use `a == b` to compare array contents**: `==` compares **array references**. `Arrays.toString(a)` helps with logging/debugging, while testing should rely on assertions/`Arrays.equals` and explicit data rules.
 
-## 3. `Arrays.sort` so với `Arrays.parallelSort`: Kết quả và thứ tự
+## 3. `Arrays.sort` vs. `Arrays.parallelSort`: Results and Ordering
 
-Với `int[]` và comparator/ngữ nghĩa tự nhiên hợp lệ, cả hai phải sắp xếp thành thứ tự được đặc tả. Không có lợi ích gì khi cho rằng parallel sort được quyền trả một mảng chưa sắp xếp chỉ vì lịch thread khác nhau.
+For `int[]` and valid comparators/natural semantics, both must sort into the specified order. There is no justification for thinking parallel sort may return an unsorted array simply due to different thread schedules.
 
-### 3.1. Ví dụ chạy được: mảng nguyên thủy và object có khóa trùng
+### 3.1. Runnable Example: Primitives and Objects with Duplicate Keys
 
-Tạo file **`ArraySortComparisonDemo.java`**:
+Create the file **`ArraySortComparisonDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -92,14 +92,14 @@ public class ArraySortComparisonDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 17 ArraySortComparisonDemo.java
 java ArraySortComparisonDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 sort sequential: [-2, 1, 1, 3, 5, 5]
@@ -108,18 +108,18 @@ same: true
 stable words: [a, d, bb, cc, eee]
 ```
 
-Giải thích:
+Explanation:
 
-1. `Arrays.sort` và `Arrays.parallelSort` đều làm thay đổi bản sao của mảng, không làm thay đổi `original`.
-2. `Arrays.equals` trả true vì hai mảng `int[]` có cùng kích thước và cùng giá trị tương ứng tại từng vị trí.
-3. `Arrays.parallelSort(String[], comparator)` **bảo đảm stable** cho mảng đối tượng: `"bb"` và `"cc"` cùng độ dài 2 nên vẫn giữ thứ tự tương đối ban đầu; tương tự `"a"` và `"d"` có độ dài 1. `Arrays.sort(Object[], comparator)` cũng có bảo đảm stable.
-4. Lời gọi comparator trong quá trình parallel sort có thể diễn ra trên nhiều tác vụ; comparator phải nhất quán, không phụ thuộc thứ tự được gọi và không sửa trạng thái dùng chung thiếu đồng bộ.
+1. Both `Arrays.sort` and `Arrays.parallelSort` mutate their own copies without altering `original`.
+2. `Arrays.equals` returns `true` because both `int[]` arrays have the same length and matching values at every index.
+3. `Arrays.parallelSort(String[], comparator)` **guarantees stability** for object arrays: `"bb"` and `"cc"` both have length 2 and preserve their original relative order; likewise `"a"` and `"d"` of length 1. `Arrays.sort(Object[], comparator)` also guarantees stability.
+4. Comparator invocations during parallel sort may run across multiple tasks; the comparator must be consistent, independent of call order, and must not mutate unsynchronized shared state.
 
-**Lưu ý quan trọng:** Tính stable dành cho **mảng object** khi comparator coi hai phần tử là bằng nhau. Mảng nguyên thủy không có thông tin riêng về “bản sắc phần tử” khi hai giá trị số bằng nhau; đừng suy luận từ output của `int[]` để kiểm chứng stable ordering của object.
+**Important note:** Stability applies to **object arrays** when the comparator treats two elements as equal. Primitive arrays have no distinct "element identity" when two numbers are equal; do not infer object-sort stability guarantees from `int[]` output.
 
-### 3.2. Đối chiếu trên một đoạn mảng
+### 3.2. Comparing on an Array Range
 
-Các overload `sort(a, fromIndex, toIndex)` và `parallelSort(a, fromIndex, toIndex)` sắp xếp phần `[fromIndex, toIndex)`: **cận trái được lấy, cận phải không được lấy**. Ngoài đoạn này, các giá trị phải giữ nguyên.
+The `sort(a, fromIndex, toIndex)` and `parallelSort(a, fromIndex, toIndex)` overloads sort the `[fromIndex, toIndex)` segment: **left bound inclusive, right bound exclusive**. Outside this range, values must stay unchanged.
 
 ```java
 int[] values = {9, 5, 3, 4, 1, 8};
@@ -127,69 +127,69 @@ Arrays.parallelSort(values, 1, 5);
 System.out.println(Arrays.toString(values));
 ```
 
-Đây là **đoạn mã trong phương thức** với import `java.util.Arrays`, in:
+This is a **code snippet inside a method** importing `java.util.Arrays`, printing:
 
 ```text
 [9, 1, 3, 4, 5, 8]
 ```
 
-Vì chỉ các vị trí 1, 2, 3, 4 được sắp xếp; chỉ số 0 và 5 vẫn là 9 và 8. Đối chiếu cả **mảng kết quả** chứ không chỉ một đoạn con. Test biên cần bao gồm `fromIndex == toIndex` (đoạn rỗng), đoạn dài 1, `fromIndex == 0`, `toIndex == array.length` và trường hợp chỉ số không hợp lệ. Với `fromIndex > toIndex` hoặc vượt phạm vi, API ném exception theo hợp đồng.
+Because only indices 1, 2, 3, 4 are sorted; indices 0 and 5 remain 9 and 8. Compare the entire **result array**, not just the subrange. Boundary tests should cover `fromIndex == toIndex` (empty range), length-1 ranges, `fromIndex == 0`, `toIndex == array.length`, and invalid indices. For `fromIndex > toIndex` or out-of-bounds, the API throws the contracted exception.
 
-### 3.3. Mảng `double[]` khi có giá trị đặc biệt
+### 3.3. `double[]` Arrays with Special Values
 
-`Arrays.sort(double[])` và `Arrays.parallelSort(double[])` áp dụng thứ tự toàn phần tương thích với `Double.compare`: `-0.0` đứng trước `+0.0` và `NaN` được xem lớn hơn các giá trị số khác. Đừng kiểm thử bằng comparator tự viết chỉ dùng `<` và `>`, vì `NaN` sẽ phá tính nhất quán.
+`Arrays.sort(double[])` and `Arrays.parallelSort(double[])` enforce a total order compatible with `Double.compare`: `-0.0` precedes `+0.0` and `NaN` is treated as greater than all numeric values. Do not test with a hand-written comparator using only `<` and `>`, because `NaN` breaks consistency.
 
-Thí dụ đầu vào gồm `NaN`, vô cùng và signed zero có kết quả:
+For example, an input containing `NaN`, infinities, and signed zeros yields:
 
 ```text
 [-Infinity, -0.0, 0.0, Infinity, NaN]
 ```
 
-Hãy xem chương trình `ArrayFloatingComparisonDemo` bên dưới để kiểm chứng độc lập.
+See the `ArrayFloatingComparisonDemo` program below for standalone verification.
 
-## 4. `setAll` với `parallelSetAll`: Bản chất là sinh theo chỉ số
+## 4. `setAll` vs. `parallelSetAll`: Index-Based Generation by Nature
 
-`Arrays.setAll(array, generator)` và `Arrays.parallelSetAll(array, generator)` gán giá trị ở từng chỉ số `i` theo một generator:
+`Arrays.setAll(array, generator)` and `Arrays.parallelSetAll(array, generator)` assign the value at each index `i` via a generator:
 
 ```java
 int[] values = new int[6];
 Arrays.parallelSetAll(values, i -> i * i - 2 * i);
 ```
 
-Đây là **đoạn trong phương thức** cần import `java.util.Arrays`, kết quả là `[0, -1, 0, 3, 8, 15]`. Mỗi đầu ra chỉ phụ thuộc **chỉ số i**, nên không cần đọc giá trị do một thread khác vừa ghi.
+This is a **snippet inside a method** requiring `import java.util.Arrays`, producing `[0, -1, 0, 3, 8, 15]`. Each output depends only on **index `i`**, so there is no need to read values just written by another thread.
 
-**Điều kiện để đối chiếu có ý nghĩa:** generator phải **độc lập giữa các index**, không dùng một counter mutable chung, không đọc/ghi cùng mảng đang cập nhật theo cách phụ thuộc vào các index khác, và không dựa vào thời gian thực/thứ tự callback.
+**Requirement for meaningful comparison:** the generator must be **independent across indices**, use no shared mutable counter, avoid reading/writing the array being updated in ways depending on other indices, and avoid relying on wall-clock time or callback order.
 
-**Sai về mặt thiết kế song song**:
+**Flawed parallel design**:
 
 ```java
-// Phản ví dụ, không chạy để dự đoán stdout:
+// Counter-example, do not run expecting predictable stdout:
 int[] result = new int[1000];
 int[] counter = {0};
 Arrays.parallelSetAll(result, i -> counter[0]++);
 ```
 
-Đây là **đoạn mã không an toàn** vì các lần tăng `counter[0]++` tranh chấp nhau. Chạy tuần tự có thể cho dãy 0,1,2,..., còn song song có thể mất cập nhật và không bảo đảm kết quả theo index.
+This is **unsafe code** because `counter[0]++` increments race against each other. Sequential execution may produce `0,1,2,...`, whereas parallel execution can lose updates and fails to guarantee index-mapped results.
 
-Nếu mục tiêu là điền số `0,1,2,...`, chỉ cần:
+If the goal is filling `0,1,2,...`, simply write:
 
 ```java
 Arrays.parallelSetAll(result, i -> i);
 ```
 
-Đây là **đoạn trong phương thức**, sử dụng cùng `result` đã tạo; phép tạo giá trị là hàm của index, không có trạng thái chia sẻ.
+This is a **snippet inside a method**, using the same allocated `result`; value generation is a pure function of the index with no shared state.
 
-### 4.1. Nếu generator ném exception?
+### 4.1. What If the Generator Throws an Exception?
 
-Theo tài liệu `Arrays.setAll`/`parallelSetAll`, nếu generator ném exception, thao tác thất bại và mảng có thể ở **trạng thái chỉ được ghi một phần, không thể giả định giá trị từng vị trí**. Cụ thể với `parallelSetAll`, một unchecked exception được ném ra và mảng ở trạng thái không xác định theo hợp đồng API.
+Per the `Arrays.setAll`/`parallelSetAll` documentation, if the generator throws an exception, the operation fails and the array may be left in a **partially written state where per-slot values cannot be assumed**. Specifically for `parallelSetAll`, an unchecked exception is thrown and the array is in an indeterminate state per the API contract.
 
-**Không** dựa vào việc “hoặc tất cả index được gán, hoặc không index nào được gán”. Nếu muốn atomic publish, sinh kết quả vào một **mảng tạm riêng**, chỉ đưa mảng đó ra hệ thống sau khi toàn bộ việc tính toán thành công và validate xong. Với object mutable, cần tính tới bản sao nông của mảng và quyền sở hữu tham chiếu.
+**Do not** assume "either all indices are assigned, or none are assigned". To achieve atomic publication, generate results into a **separate temporary array**, and expose that array to the system only after computation succeeds and validation passes. For mutable objects, account for shallow array copying and reference ownership.
 
-## 5. Ví dụ đầy đủ: điền mảng và tính prefix tuần tự/song song
+## 5. Complete Example: Populating Arrays and Computing Prefix Sequentially/in Parallel
 
-Prefix sum (tổng tiền tố) là dãy trong đó phần tử `i` chứa tổng của mọi phần tử từ đầu đến `i`. Với `[2, 1, 0, 3]`, prefix cộng là `[2, 3, 3, 6]`.
+A prefix sum is a sequence where element `i` contains the sum of all elements from the start up to `i`. For `[2, 1, 0, 3]`, the additive prefix is `[2, 3, 3, 6]`.
 
-Mẫu tuần tự:
+Sequential pattern:
 
 ```java
 for (int i = 1; i < values.length; i++) {
@@ -197,9 +197,9 @@ for (int i = 1; i < values.length; i++) {
 }
 ```
 
-Đây là **đoạn mã bên trong phương thức** với `values` là một mảng có thể sửa. Cách song song là `Arrays.parallelPrefix(values, Integer::sum)`; phép cộng các số nguyên theo ngữ nghĩa Java thỏa tính kết hợp modulo độ rộng bit, nhưng **vẫn có thể bị tràn đối với tổng toán học**.
+This is a **code snippet inside a method** with mutable array `values`. The parallel equivalent is `Arrays.parallelPrefix(values, Integer::sum)`; integer addition under Java semantics satisfies associativity modulo bit width, yet **can still overflow relative to the mathematical sum**.
 
-Tạo file **`ArrayFillAndPrefixDemo.java`**:
+Create the file **`ArrayFillAndPrefixDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -239,14 +239,14 @@ public class ArrayFillAndPrefixDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ArrayFillAndPrefixDemo.java
 java ArrayFillAndPrefixDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 setAll: [0, -1, 0, 3, 8, 15]
@@ -256,64 +256,64 @@ prefix equals: true
 partial prefix: [100, 1, 3, 6, 200]
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `setAll` và `parallelSetAll` có cùng biểu thức tính theo chỉ số, không có side effect và luôn được kiểm tra bằng `Arrays.equals`.
-- `parallelPrefix` là thao tác **in-place**. Vì cần đối chiếu, mảng ban đầu được clone hai lần trước khi xử lý.
-- `parallelPrefix(range, 1, 4, Integer::sum)` chỉ cộng dồn **bên trong đoạn chỉ số 1..3**. Phần tử 0 (100) và 4 (200) không tham gia prefix và không đổi.
-- Nếu dùng phép trừ `(a,b) -> a-b` thay vì phép cộng cho prefix, toán tử **không kết hợp**; khi nhóm dữ liệu khác nhau, phép tính song song không nhất thiết khớp vòng lặp tuần tự. Không dùng phép toán không thỏa hợp đồng để đòi kết quả song song ổn định.
+- `setAll` and `parallelSetAll` use the exact same index formula without side effects and are verified with `Arrays.equals`.
+- `parallelPrefix` is an **in-place** operation. To compare them, the initial array is cloned twice beforehand.
+- `parallelPrefix(range, 1, 4, Integer::sum)` accumulates only **within indices 1..3**. Elements 0 (100) and 4 (200) do not participate in the prefix and stay unchanged.
+- Using subtraction `(a,b) -> a-b` instead of addition for prefix uses a **non-associative** operator; when data is grouped differently, parallel computation does not necessarily match the sequential loop. Do not expect stable parallel results from an operator violating the contract.
 
-## 6. Tính kết hợp: Điều kiện toán học phía sau parallel reduction/prefix
+## 6. Associativity: The Mathematical Condition Behind Parallel Reduction/Prefix
 
-Một phép toán `op` là **kết hợp** (*associative*) nếu:
+An operation `op` is **associative** if:
 
 ```text
 (a op b) op c == a op (b op c)
 ```
 
-Với phép kết hợp, thuật toán có thể chia dãy ra rồi gộp từng nhóm mà vẫn giữ kết quả theo phép toán đã định nghĩa. Chẳng hạn cộng số nguyên **trong ngữ nghĩa tràn số của `int`** là phép cộng modulo `2^32`: các cách nhóm cho cùng bit kết quả. Nhưng đó **không có nghĩa** tổng tính ra bằng tổng số học không giới hạn.
+With an associative operation, an algorithm can split a sequence and combine groups while preserving the result of the defined operation. For instance, integer addition **under `int` overflow semantics** is addition modulo `2^32`: different groupings produce identical result bits. However, that **does not mean** the computed sum equals the unbounded mathematical sum.
 
-**Các phép có thể phù hợp** khi áp dụng đúng:
+**Operations that can work well** when applied properly:
 
-- Cộng `int`/`long` theo ngữ nghĩa Java, nếu bài toán chấp nhận modulo wraparound.
-- `Integer::max` / `Long::min` cho miền dữ liệu phù hợp.
-- Phép gộp bất biến, kết hợp trên kiểu dữ liệu riêng khi đã chứng minh được tính kết hợp.
-- `BigInteger::add` nếu cần tổng nguyên chính xác vượt phạm vi của `long`.
+- `int`/`long` addition under Java semantics, if modulo wraparound is acceptable to the problem.
+- `Integer::max` / `Long::min` over suitable data domains.
+- Immutable, associative merge operations on custom types once associativity is proven.
+- `BigInteger::add` when exact integer sums beyond `long` range are required.
 
-**Các phép không mặc nhiên phù hợp:**
+**Operations not suitable by default:**
 
-- Trừ liên tiếp: `(a - b) - c` khác `a - (b - c)`.
-- Chia số thực: `(a / b) / c` thường khác `a / (b / c)`.
-- Nối string mà thay đổi thứ tự phần tử hoặc cố dùng một `StringBuilder` mutable chung trong callback.
-- “Cộng có giới hạn/trả giá trị đặc biệt khi overflow”, nếu logic làm mất tính kết hợp do quy tắc cắt/xử lý lỗi.
-- Phép cộng `double` thông thường không có tính kết hợp chặt do làm tròn số thực.
+- Chained subtraction: `(a - b) - c` differs from `a - (b - c)`.
+- Floating-point division: `(a / b) / c` usually differs from `a / (b / c)`.
+- String concatenation that reorders elements or tries to share a mutable `StringBuilder` inside callbacks.
+- "Clamped addition / returning sentinel on overflow", if clamping/error handling breaks associativity.
+- Standard `double` addition is not strictly associative due to floating-point rounding.
 
-**Quy tắc an toàn:** Với `parallelPrefix`, toán tử nên là **side-effect-free** và có tính kết hợp trên miền dữ liệu được phép. Với `Stream.reduce` song song, toán tử cũng phải thỏa identity/associativity và statelessness theo hợp đồng Stream. Không dùng counter ngoài lambda để mô phỏng reduction.
+**Safe rule:** For `parallelPrefix`, the operator should be **side-effect-free** and associative over the permitted domain. For parallel `Stream.reduce`, the operator must likewise satisfy identity, associativity, and statelessness per the Stream contract. Do not use external counters inside lambdas to simulate reduction.
 
-## 7. Tràn số nguyên: Kết quả giống nhau nhưng đều sai về toán học
+## 7. Integer Overflow: Identical Results, Both Mathematically Wrong
 
-Java dùng `int` có dấu 32 bit và `long` có dấu 64 bit. Phép cộng thông thường **không tự ném exception khi tràn**: kết quả wrap theo độ rộng bit.
+Java uses signed 32-bit `int` and signed 64-bit `long`. Ordinary addition **does not throw an exception on overflow**: results wrap modulo bit width.
 
-### 7.1. Tràn `int` ở cả stream tuần tự và song song
+### 7.1. `int` Overflow in Both Sequential and Parallel Streams
 
-Giả sử:
+Suppose:
 
 ```java
 int[] amounts = {Integer.MAX_VALUE, 1, 1};
 ```
 
-Đây là một mảng trong phương thức. Tổng toán học chính xác là **2.147.483.649**. Nhưng `int` có giá trị lớn nhất **2.147.483.647**, nên:
+This is an array inside a method. The exact mathematical sum is **2,147,483,649**. Yet `int`'s maximum value is **2,147,483,647**, so:
 
 ```java
 int sequentialSum = Arrays.stream(amounts).sum();
 int parallelSum = Arrays.stream(amounts).parallel().sum();
 ```
 
-Hai biến đều có thể nhận cùng kết quả `-2147483647` theo ngữ nghĩa phép cộng `int`, vì kết quả đã wrap. **Đối chiếu chỉ bằng `sequentialSum == parallelSum` sẽ báo PASS mặc dù tổng tiền/số lượng thực bị sai.**
+Both variables can receive the identical result `-2147483647` under `int` addition semantics because the value wrapped. **Checking only `sequentialSum == parallelSum` reports PASS even though the real money/quantity total is wrong.**
 
-### 7.2. Mở rộng kiểu **trước** khi cộng
+### 7.2. Widen Types **Before** Adding
 
-Với `int[]`, dùng:
+For `int[]`, use:
 
 ```java
 long correct = Arrays.stream(amounts)
@@ -321,7 +321,7 @@ long correct = Arrays.stream(amounts)
         .sum();
 ```
 
-hoặc:
+or:
 
 ```java
 long correct = Arrays.stream(amounts)
@@ -329,19 +329,19 @@ long correct = Arrays.stream(amounts)
         .sum();
 ```
 
-Hai cách mở rộng **từng phần tử `int` thành `long` trước khi cộng**, cho `2147483649L`. Đừng viết `(long) Arrays.stream(amounts).sum()`: phép ép kiểu xảy ra **sau khi tổng `int` đã tràn**, không thể khôi phục dữ liệu.
+Both widen **each `int` element to `long` before summing**, yielding `2147483649L`. Do not write `(long) Arrays.stream(amounts).sum()`: the cast happens **after the `int` sum has already overflowed**, so lost data cannot be recovered.
 
-Tuy nhiên, `long` cũng có giới hạn. `asLongStream().sum()` chỉ đúng về tổng toán học **nếu tổng thực tế nằm trong miền `long` và các thao tác trung gian được thiết kế phù hợp**. Khi tổng có thể vượt quá `Long.MAX_VALUE`, cân nhắc `BigInteger`.
+However, `long` also has limits. `asLongStream().sum()` is mathematically accurate only **if the true total fits in `long` and intermediate operations are designed appropriately**. When totals can exceed `Long.MAX_VALUE`, consider `BigInteger`.
 
-### 7.3. Prefix cũng tràn
+### 7.3. Prefixes Overflow Too
 
-`Arrays.parallelPrefix(intArray, Integer::sum)` giữ mỗi phần tử prefix trong `int`. Với đầu vào `{Integer.MAX_VALUE, 1, 1}`:
+`Arrays.parallelPrefix(intArray, Integer::sum)` stores every prefix element as an `int`. Given `{Integer.MAX_VALUE, 1, 1}`:
 
 ```text
 [2147483647, -2147483648, -2147483647]
 ```
 
-Nếu mong prefix toán học là `[2147483647, 2147483648, 2147483649]`, phải dùng **`long[]` từ đầu**:
+If the desired mathematical prefixes are `[2147483647, 2147483648, 2147483649]`, start with **`long[]` from the beginning**:
 
 ```java
 long[] wide = Arrays.stream(amounts)
@@ -350,11 +350,11 @@ long[] wide = Arrays.stream(amounts)
 Arrays.parallelPrefix(wide, Long::sum);
 ```
 
-Đây là các dòng trong một phương thức; kết quả `wide` là `[2147483647, 2147483648, 2147483649]`.
+These lines belong inside a method; `wide` becomes `[2147483647, 2147483648, 2147483649]`.
 
-## 8. Ví dụ đầy đủ: so sánh int, long, BigInteger và kiểm tra overflow
+## 8. Complete Example: Comparing int, long, BigInteger, and Checking Overflow
 
-Tạo file **`ArrayOverflowComparisonDemo.java`**:
+Create the file **`ArrayOverflowComparisonDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -409,14 +409,14 @@ public class ArrayOverflowComparisonDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ArrayOverflowComparisonDemo.java
 java ArrayOverflowComparisonDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 int sequential: -2147483647
@@ -430,30 +430,30 @@ long sum: -9223372036854775808
 big sum: 9223372036854775808
 ```
 
-**Bài học:**
+**Lessons:**
 
-- `int` và `long` wrap khi cộng vượt phạm vi; cả hai có thể “đồng nhất giữa tuần tự và song song” nhưng sai so với toán học.
-- `Math.addExact` báo `ArithmeticException` khi hai toán hạng không thể cộng chính xác trong kiểu đã chọn. Nó giúp **phát hiện** tràn chứ không tạo kiểu kết quả rộng hơn.
-- Nếu dùng `addExact` như toán tử reduction song song, phải đặc biệt thận trọng: **nhóm các tổng trung gian khác nhau có thể làm phát sinh ngoại lệ ở một nhánh dù tổng cuối theo số học vẫn nằm trong miền kiểu**. Đó không phải một toán tử kết hợp toàn phần trên các giá trị có thể gây overflow. Để tính tổng lớn chính xác, mở rộng miền số trước.
-- Với `BigInteger`, phép cộng số nguyên có độ chính xác tùy ý theo khả năng tài nguyên. Cả `BigInteger.ZERO` và `BigInteger::add` hợp với phép reduction theo cộng. Chỉ dùng khi dữ liệu/kiểu đầu ra thật sự cần, vì cấp phát và hiệu năng khác số nguyên thủy.
+- `int` and `long` wrap when sums exceed range; both can be "identical between sequential and parallel" yet mathematically wrong.
+- `Math.addExact` signals `ArithmeticException` when two operands cannot be added accurately in the chosen type. It helps **detect** overflow rather than widening the result type.
+- Exercise extreme caution if using `addExact` as a parallel reduction operator: **different groupings of partial sums can trigger an exception in one branch even when the final arithmetic total fits within the type**. It is not a total associative operator across values that can overflow. To compute large exact sums, widen the numeric domain beforehand.
+- With `BigInteger`, integer addition has arbitrary precision limited only by resources. Both `BigInteger.ZERO` and `BigInteger::add` fit additive reduction. Use it only when data/output types truly require it, since allocation and performance differ from primitives.
 
-### 8.1. Nếu không được phép tràn, chọn cách nào?
+### 8.1. If Overflow Is Disallowed, Which Approach Should You Pick?
 
-| Yêu cầu | Hướng xử lý |
+| Requirement | Approach |
 | --- | --- |
-| Dữ liệu `int[]`, tổng chắc chắn nằm trong `long` | `Arrays.stream(a).asLongStream().sum()` |
-| Dữ liệu `long[]`, tổng có thể vượt `long` | Chuyển từng giá trị sang `BigInteger` rồi reduce |
-| Cần báo lỗi ngay khi một phép cộng tràn | `Math.addExact` trong thuật toán có thứ tự kiểm soát được; lưu ý cả overflow ở intermediate |
-| Cần tính tất cả prefix chính xác trên miền số rộng | `long[]` nếu đủ; `BigInteger[]` khi cần số nguyên lớn |
-| Giá trị số dùng cho tiền/đơn vị | Quy định rõ đơn vị, miền giá trị, làm tròn; dùng cents nguyên có kiểm tra hoặc `BigDecimal` khi thích hợp |
+| `int[]` data, sum definitely fits in `long` | `Arrays.stream(a).asLongStream().sum()` |
+| `long[]` data, sum may exceed `long` | Map each value to `BigInteger` and reduce |
+| Fail immediately when any addition overflows | `Math.addExact` in an algorithm with controlled ordering; watch intermediate overflows |
+| Compute all exact prefixes across a wide range | `long[]` if sufficient; `BigInteger[]` when large integers are needed |
+| Values representing money/units | Specify unit, range, and rounding explicitly; use checked integer cents or `BigDecimal` when suitable |
 
-Đừng cố sửa bằng việc “thêm `parallel()`” hay “ép kiểu sau phép tính”. Hai thao tác này **không thay đổi miền chứa tổng đã được tính**.
+Do not try to fix it by "adding `parallel()`" or "casting after the calculation". Neither **changes the width in which the sum is accumulated**.
 
-## 9. Số thực: Cùng input vẫn có thể khác kết quả hợp lệ
+## 9. Floating-Point: Identical Inputs Can Still Yield Different Valid Results
 
-Không nên kết luận song song có race chỉ vì tổng `double` chênh lệch vài bit. Số dấu phẩy động `double` được làm tròn sau mỗi phép toán, và phép cộng **không kết hợp chặt**.
+Do not conclude parallel execution has a race solely because `double` totals differ by a few bits. Floating-point `double` numbers round after every operation, and addition **is not strictly associative**.
 
-Ví dụ ba giá trị:
+Three-value example:
 
 ```java
 double a = 1e16;
@@ -461,33 +461,33 @@ double b = -1e16;
 double c = 1.0;
 ```
 
-Về toán học, tổng là 1. Nhưng các cách nhóm khác nhau trong `double` cho:
+Mathematically, the sum is 1. Yet different groupings in `double` give:
 
 ```java
 double left = (a + b) + c;   // 1.0
 double right = a + (b + c);  // 0.0
 ```
 
-Ở biểu thức thứ hai, `b + c` bị làm tròn khiến `1.0` không còn đóng góp ở độ lớn `1e16`. Sau đó cộng với `a` cho 0. Không có thread nào sửa dữ liệu ngoài; sai khác do **thứ tự làm tròn**.
+In the second expression, `b + c` rounds so `1.0` disappears against magnitude `1e16`. Adding `a` then yields `0.0`. No thread modified external data; the discrepancy comes from **rounding order**.
 
-### 9.1. `DoubleStream.sum` và `Arrays.parallelPrefix(double[], ...)`
+### 9.1. `DoubleStream.sum` and `Arrays.parallelPrefix(double[], ...)`
 
-- `Arrays.stream(doubleArray).sum()` và `Arrays.stream(doubleArray).parallel().sum()` là các phép reduction có thể dùng chiến lược chia/gộp khác. Javadoc `DoubleStream.sum` có lưu ý về độ chính xác số học và không nên kiểm thử dựa trên giả định kết quả phải có bit pattern giống nhau ở mọi lịch gộp.
-- `Arrays.parallelPrefix(doubleArray, Double::sum)` cũng có thể khác vòng lặp cộng dồn tuần tự: tài liệu `Arrays.parallelPrefix(double[])` **nêu rõ** kết quả có thể không trùng với cách tính tuần tự do phép toán floating-point không kết hợp chặt.
-- `NaN` và `Infinity` làm phức tạp việc cộng và so sánh; cần xác định chúng có được phép trong domain không.
-- Nếu bài toán cần tính tiền hoặc số thập phân với quy tắc chính xác, không dùng phép so sánh `double == expected` như thể mọi phép toán là số thực toán học. Cân nhắc `BigDecimal`, fixed-point hoặc chiến lược xử lý được domain quy định.
+- `Arrays.stream(doubleArray).sum()` and `Arrays.stream(doubleArray).parallel().sum()` are reductions that may use different split/merge strategies. `DoubleStream.sum` Javadoc notes arithmetic precision caveats, so tests should not assume identical bit patterns across every merge schedule.
+- `Arrays.parallelPrefix(doubleArray, Double::sum)` can also differ from a sequential accumulation loop: the `Arrays.parallelPrefix(double[])` documentation **explicitly states** results may not match sequential computation because floating-point arithmetic is not strictly associative.
+- `NaN` and `Infinity` complicate summing and comparisons; define whether they are permitted in your domain.
+- If the problem involves currency or decimal numbers with exactness rules, do not compare `double == expected` as if every operation were exact real arithmetic. Consider `BigDecimal`, fixed-point, or a domain-defined strategy.
 
-**Đừng viết một unit test bắt buộc `parallelSum != sequentialSum`**: một lần chạy vẫn có thể cho cùng kết quả, vì thuật toán có thể chọn cùng hoặc tương đương cách gộp. Ví dụ phân nhóm ở trên chứng minh **có khả năng khác nhau**, không cam kết Java luôn chọn hai nhánh khác nhau.
+**Do not write a unit test asserting `parallelSum != sequentialSum`**: a run may still return identical results because the algorithm may pick the same or equivalent grouping. The grouping example above proves **divergence is possible**, not that Java always picks two different branches.
 
-### 9.2. Kiểm thử `double[]` và signed zero
+### 9.2. Testing `double[]` and Signed Zero
 
-`Arrays.equals(double[], double[])` dùng ngữ nghĩa so sánh tương thích với `Double.doubleToLongBits`: các biểu diễn `NaN` được xem bằng nhau theo quy tắc đó, còn `-0.0` và `+0.0` **không giống nhau** cho mục đích equals của mảng.
+`Arrays.equals(double[], double[])` uses comparison semantics compatible with `Double.doubleToLongBits`: `NaN` representations are considered equal under that rule, whereas `-0.0` and `+0.0` **are not equal** for array equality.
 
-Nếu nghiệp vụ coi hai số gần nhau là tương đương, hãy viết **hàm so sánh xấp xỉ** theo tolerance cụ thể và xử lý `NaN`/Infinity/từng vị trí. Không tùy tiện áp dụng một epsilon tuyệt đối nhỏ cho mọi độ lớn: có thể cần kết hợp sai số tuyệt đối và tương đối, tùy miền dữ liệu.
+If business logic treats nearby numbers as equivalent, write an **approximate comparison function** with explicit tolerance and handle `NaN`/Infinity/position checks. Do not blindly apply a tiny absolute epsilon across all magnitudes: a combination of absolute and relative error may be needed depending on the data domain.
 
-### 9.3. Ví dụ đầy đủ: Floating-point và thứ tự sort
+### 9.3. Complete Example: Floating-Point and Sort Order
 
-Tạo file **`ArrayFloatingComparisonDemo.java`**:
+Create the file **`ArrayFloatingComparisonDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -528,7 +528,7 @@ public class ArrayFloatingComparisonDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ArrayFloatingComparisonDemo.java
@@ -545,21 +545,21 @@ NaN arrays equal: true
 signed-zero arrays equal: false
 ```
 
-Điểm cần kiểm thử riêng:
+Cases that need dedicated testing:
 
-1. **Giá trị rất lớn và rất nhỏ** trong cùng một phép cộng.
-2. **Số dương và âm triệt tiêu nhau**, dẫn đến sai số làm tròn.
-3. **NaN, ±Infinity, +0.0 và -0.0** trong dữ liệu.
-4. **Giá trị âm nhỏ**, số dưới chuẩn (subnormal) nếu có trong domain.
-5. Kết quả **được phép xấp xỉ** hay bắt buộc đúng bit pattern theo yêu cầu thuật toán.
+1. **Very large and very small values** in the same sum.
+2. **Positive and negative numbers canceling out**, exposing rounding error.
+3. **`NaN`, `±Infinity`, `+0.0`, and `-0.0`** in the dataset.
+4. **Small negative values** and subnormal numbers if present in the domain.
+5. Whether results **may be approximate** or must match exact bit patterns per algorithm requirements.
 
-Tốt hơn hãy so sánh **độ đúng với một reference chính xác thích hợp** thay vì chỉ đối chiếu tuần tự và song song mà không biết cả hai có chính xác không.
+Better yet, compare **accuracy against a suitable high-precision reference** rather than merely checking sequential against parallel when neither might be accurate.
 
-## 10. Thứ tự dữ liệu đầu ra không giống thứ tự chạy lambda
+## 10. Output Data Order Is Not Lambda Execution Order
 
-Với stream tạo từ mảng, có **encounter order**. Một pipeline stateless dùng `map` rồi `toArray` có thể chạy các phép biến đổi trên nhiều tác vụ nhưng vẫn lắp kết quả **theo thứ tự nguồn**.
+Streams created from arrays have an **encounter order**. A stateless pipeline using `map` followed by `toArray` may run transformations across multiple tasks yet still assemble results **in source order**.
 
-Ví dụ:
+Example:
 
 ```java
 int[] transformed = Arrays.stream(new int[]{10, 20, 30, 40})
@@ -570,13 +570,13 @@ int[] transformed = Arrays.stream(new int[]{10, 20, 30, 40})
 System.out.println(Arrays.toString(transformed));
 ```
 
-Đây là đoạn trong một phương thức với import `java.util.Arrays`. Kết quả:
+This is a snippet inside a method importing `java.util.Arrays`. Result:
 
 ```text
 [11, 21, 31, 41]
 ```
 
-Nhưng với:
+However, with:
 
 ```java
 Arrays.stream(new int[]{10, 20, 30, 40})
@@ -584,14 +584,14 @@ Arrays.stream(new int[]{10, 20, 30, 40})
         .forEach(System.out::println);
 ```
 
-Đây là **đoạn minh họa**, không có stdout theo thứ tự cố định. `forEach` có thể gọi action ở thứ tự bất kỳ khi chạy song song. Nếu muốn action theo encounter order, `forEachOrdered` làm rõ hợp đồng nhưng có thể giảm lợi ích song song. Khi muốn **thu mảng kết quả**, `toArray` thường phù hợp hơn việc tự ghi vào `ArrayList` dùng chung.
+This is an **illustrative snippet** with no guaranteed stdout order. `forEach` may invoke its action in arbitrary order when running in parallel. If action ordering by encounter order is wanted, `forEachOrdered` clarifies the contract though it may reduce parallel gains. When **collecting a result array**, `toArray` is usually far better than writing into a shared `ArrayList`.
 
-### 10.1. Vì sao dùng biến/cấu trúc ngoài là nguy hiểm?
+### 10.1. Why Using External Variables/Structures Is Dangerous
 
-Phản ví dụ:
+Counter-example:
 
 ```java
-// Không an toàn và không có stdout được cam kết:
+// Unsafe and has no guaranteed stdout:
 int[] counter = {0};
 
 Arrays.stream(new int[10_000])
@@ -599,25 +599,25 @@ Arrays.stream(new int[10_000])
         .forEach(x -> counter[0]++);
 ```
 
-Nhiều thread cùng cập nhật một ô mảng bằng `++` không nguyên tử, có thể mất lần tăng. Thay bằng `count()` nếu muốn đếm phần tử, `sum()` hoặc `reduce` với phép kết hợp đúng nếu muốn tổng. Nếu bài toán thực sự đòi hỏi side effect, phải có thiết kế đồng bộ rõ ràng và không làm hỏng source trong lúc stream đang duyệt.
+Multiple threads concurrently updating one array slot with non-atomic `++` can lose increments. Replace with `count()` to count elements, or `sum()`/`reduce` with a proper associative operation for totals. If a problem truly requires side effects, design explicit synchronization and do not corrupt the source while the stream traverses it.
 
-Đồng thời **không** sửa chính mảng nguồn trong các lambda của `Arrays.stream(array).parallel()` rồi giả định Spliterator/Stream tự bảo vệ kết quả; dữ liệu nguồn cần ổn định trong khi pipeline tiêu thụ, trừ khi một API chuyên biệt cho phép đồng thời và có hợp đồng rõ.
+Also **do not** mutate the source array inside lambdas of `Arrays.stream(array).parallel()` assuming the Spliterator/Stream protects results; source data must remain stable while the pipeline consumes it, unless a specialized API explicitly allows concurrency under a clear contract.
 
-## 11. Kiểm thử tự động: So với reference và so với hai chế độ
+## 11. Automated Testing: Against a Reference and Across Both Modes
 
-Chỉ kiểm tra `Arrays.equals(sequential, parallel)` là chưa đủ. Cần thêm **reference expected** ở những ca quan trọng. Một unit test tốt:
+Checking only `Arrays.equals(sequential, parallel)` is insufficient. Add an **expected reference** for critical cases. A good unit test:
 
-- So sánh hai cách chạy **trên hai bản sao** cùng input.
-- Xác nhận kết quả với expected đã được xác lập độc lập.
-- Xác minh không thay đổi input gốc nếu API/thuật toán không được phép.
-- Có **dữ liệu biên gây tràn** và kiểm tra bằng `long`/`BigInteger`.
-- Không gắn assertion với thứ tự callback/thời gian hoàn tất thread.
-- Dùng so sánh xấp xỉ cho `double` nếu yêu cầu chỉ quy định sai số cho phép.
-- Kiểm tra các API in-place đúng phạm vi, không làm đổi phần tử ngoài đoạn.
+- Compares both execution modes **on two copies** of the same input.
+- Verifies results against an independently established expected value.
+- Confirms the original input is not modified when the API/algorithm forbids it.
+- Includes **overflow-triggering boundary inputs** verified against `long`/`BigInteger`.
+- Never ties assertions to callback order or thread completion timing.
+- Uses approximate comparison for `double` when requirements specify tolerance bounds.
+- Verifies in-place APIs stay strictly within range without altering outside elements.
 
-### 11.1. Chương trình Java 17+ dùng assertions chủ động
+### 11.1. Java 17+ Program Using Explicit Assertions
 
-Tạo file **`ArrayComparisonChecks.java`**:
+Create the file **`ArrayComparisonChecks.java`**:
 
 ```java
 import java.util.Arrays;
@@ -683,7 +683,7 @@ public class ArrayComparisonChecks {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ArrayComparisonChecks.java
@@ -699,58 +699,58 @@ Overflow detected: PASS
 Empty and singleton: PASS
 ```
 
-Mẫu `check(...)` chủ động ném `AssertionError` khi có sai, nên hoạt động ngay cả khi không bật cờ JVM `-ea`. Nếu dùng Java `assert ...;` thông thường, cần bật `java -ea` trong kiểm thử; mặc định nhiều môi trường không bật Java assertion.
+The `check(...)` helper throws `AssertionError` unconditionally on failure, so it works even without the JVM `-ea` flag. If you use standard Java `assert ...;` statements, you must enable `java -ea` during testing; many environments disable Java assertions by default.
 
-**Ranh giới của test:** Chương trình kiểm tra bộ dữ liệu cụ thể, không chứng minh mọi thuật toán tương đương trên mọi input. Bổ sung các mảng với kích thước khác nhau, dữ liệu trùng nhiều, số âm, số cực trị và trường hợp nhiều phần tử khiến thuật toán thật sự chia tác vụ song song.
+**Test scope limits:** This program verifies concrete datasets, not equivalence across all inputs. Supplement it with arrays of varied sizes, heavy duplicates, negatives, extreme values, and larger lengths where algorithms actually split parallel tasks.
 
-## 12. Tập ca biên nên có khi thử thuật toán mảng
+## 12. Essential Boundary Cases When Testing Array Algorithms
 
-| Nhóm test | Input tiêu biểu | Điều cần khẳng định |
+| Test group | Representative input | What to assert |
 | --- | --- | --- |
-| Mảng rỗng | `new int[0]` | Kết quả/exception đúng contract; sort không làm hỏng dữ liệu |
-| Một phần tử | `{42}` | Không dựa vào giả định có nhiều tác vụ |
-| Hai phần tử đảo | `{2, 1}` | Sort và prefix đúng |
-| Nhiều phần tử trùng | `{5, 5, 5, 1, 1}` | Sort không mất giá trị, object sort giữ stable order khi cần |
-| Đã sắp xếp | `{1, 2, 3, 4}` | Không thay đổi sai |
-| Đảo ngược | `{4, 3, 2, 1}` | Đúng mọi vị trí |
-| Số âm và số 0 | `{-3, 0, 2}` | Tổng/prefix đúng dấu |
-| `int` cực trị | `{MIN_VALUE, MAX_VALUE, 1}` | Không suy luận sai do phép cộng overflow |
-| `long` cực trị | `{Long.MAX_VALUE, 1}` | Chọn BigInteger nếu cần chính xác |
-| Range đầu/cuối | `from=0, to=length` | Đoạn sort/prefix được chọn đúng |
-| Range rỗng | `from=to` | Không sửa phần tử ngoài đoạn |
-| Index sai | `from=-1`, `to>length` | Exception đúng hợp đồng |
-| Object keys bằng nhau | Comparator trả 0 trên hai object khác | Stable order với object sort |
-| Generator có side effect | Counter mutable dùng chung | Phát hiện mẫu sai, thay bằng generator thuần |
-| Số thực rất lớn + rất nhỏ | `1e16, -1e16, 1.0` | Nhận biết phép cộng không kết hợp |
-| Số thực đặc biệt | `NaN`, `±Infinity`, `±0.0` | So sánh phù hợp contract |
-| Chạy nhiều lần | Dữ liệu tự sinh với seed ổn định | Không phụ thuộc ngẫu nhiên không kiểm soát |
+| Empty array | `new int[0]` | Result/exception matches contract; sort does not break data |
+| Single element | `{42}` | Does not rely on assuming multiple tasks |
+| Two reversed elements | `{2, 1}` | Sort and prefix are accurate |
+| Many duplicates | `{5, 5, 5, 1, 1}` | Sort loses no values; object sort keeps stable order where required |
+| Already sorted | `{1, 2, 3, 4}` | Not mutated erroneously |
+| Reversed | `{4, 3, 2, 1}` | Accurate at every position |
+| Negatives and zero | `{-3, 0, 2}` | Sums/prefixes have accurate signs |
+| `int` extremes | `{MIN_VALUE, MAX_VALUE, 1}` | Do not misread due to overflowing addition |
+| `long` extremes | `{Long.MAX_VALUE, 1}` | Choose `BigInteger` if exactness is needed |
+| Full range | `from=0, to=length` | Sort/prefix segment selected properly |
+| Empty range | `from=to` | Elements outside range unchanged |
+| Invalid indices | `from=-1`, `to>length` | Contracted exceptions thrown |
+| Objects with equal keys | Comparator returns 0 on distinct objects | Stable order in object sort |
+| Side-effecting generator | Shared mutable counter | Detect bad pattern, replace with pure generator |
+| Huge + tiny floats | `1e16, -1e16, 1.0` | Recognize non-associative addition |
+| Special floats | `NaN`, `±Infinity`, `±0.0` | Comparisons match contract |
+| Repeated runs | Deterministically seeded generated data | No uncontrolled randomness dependency |
 
-Chỉ chạy nhiều lần không **chứng minh vắng mặt race**. Khi test đồng thời, cần xem hợp đồng thread safety và, nếu cần, stress-test/property-test có dữ liệu được thiết kế để kích hoạt lỗi.
+Simply running multiple times does not **prove absence of races**. When testing concurrency, inspect thread-safety contracts and, if needed, run stress tests or property tests designed to trigger race conditions.
 
-## 13. Kiến trúc kiểm thử tốt hơn cho dữ liệu lớn
+## 13. Better Testing Architecture for Large Datasets
 
-Khi bài toán xử lý hàng triệu bản ghi:
+When handling millions of records:
 
-1. **Định nghĩa expected behavior trước:** sort tăng, prefix đúng toán học, tổng không được tràn hay được wrap theo protocol? Không có câu trả lời chung cho mọi nghiệp vụ.
-2. **Chọn reference đơn giản:** thuật toán tuần tự rõ ràng, có kiểu rộng/độ chính xác thích hợp. Với dữ liệu giá trị lớn, reference `BigInteger` có thể dễ kiểm chứng hơn.
-3. **Đối chiếu độc lập:** chạy tuần tự và song song trên **bản sao đầu vào**. Đừng dùng cùng một mảng mutable cho hai phép tính.
-4. **Kiểm tra toàn bộ hoặc đặc trưng cần thiết:** `Arrays.equals`, `Arrays.mismatch`, kiểm tra permutation/đếm giá trị nếu cần. Nếu output là float, định nghĩa tolerance.
-5. **Kiểm tra bất biến dữ liệu:** kết quả không mất phần tử, số lượng không đổi khi sort, phần tử ngoài range giữ nguyên.
-6. **Kiểm thử mọi miền dữ liệu được phép:** âm, 0, min/max, duplicates, rỗng, giá trị cực lớn, null object khi có Comparator xử lý.
-7. **Tách test đúng/sai và đo hiệu năng:** benchmark không được đánh đồng với tính đúng đắn; pass unit test không chứng minh parallel nhanh hơn.
-8. **Chỉ tối ưu khi cần:** nếu kích thước mảng nhỏ hoặc chi phí tác vụ thấp, chi phí chia/gộp có thể làm parallel chậm hơn tuần tự.
+1. **Define expected behavior first:** ascending sort, mathematically exact prefix, disallow overflow or wrap per protocol? No single answer fits all domains.
+2. **Pick a simple reference:** a clear sequential algorithm with sufficient type width/precision. For large-value data, a `BigInteger` reference can be easier to verify.
+3. **Compare independently:** run sequential and parallel on **copies of the input**. Never reuse the same mutable array for both runs.
+4. **Verify all elements or required properties:** `Arrays.equals`, `Arrays.mismatch`, permutation/frequency checks if needed. If output is floating-point, define tolerances.
+5. **Check data invariants:** no lost elements, counts preserved during sort, elements outside ranges untouched.
+6. **Test all permitted data domains:** negatives, zeros, min/max, duplicates, empty, extreme values, null objects where handled by a Comparator.
+7. **Separate correctness tests from performance benchmarks:** benchmarks do not prove correctness; passing unit tests does not prove parallel is faster.
+8. **Optimize only when needed:** for small arrays or cheap tasks, split/merge costs can make parallel slower than sequential.
 
-Nếu muốn benchmark nghiêm túc trong Java, nên dùng **JMH** để xử lý warm-up/JIT, tránh dead-code elimination, lặp đo và cấu hình môi trường. Không nên kết luận thuật toán nào nhanh chỉ từ một lần `System.nanoTime()` trong một chương trình không có warm-up; có thể chạy ngoài lúc CPU tải cao, bộ nhớ/GC khác nhau và trạng thái cache khác nhau.
+For serious Java benchmarking, use **JMH** to handle warm-up/JIT, avoid dead-code elimination, repeat runs, and control environment settings. Never conclude which algorithm is faster from a single `System.nanoTime()` call in an unwarmed program; background CPU load, memory/GC, and cache state vary.
 
-## 14. Một ví dụ nghiệp vụ: Tổng số lượng và tổng tiền
+## 14. Business Example: Total Quantity and Total Amount
 
-Giả sử một `int[] quantities` chứa số lượng bán theo đơn và mỗi lượng có thể rất lớn. Khi chỉ tính số đơn:
+Suppose an `int[] quantities` array stores sold quantities per order, and each quantity can be very large. When counting only orders:
 
 ```java
 long numberOfOrders = quantities.length;
 ```
 
-Nếu tính tổng sản phẩm, **đừng** dùng `Arrays.stream(quantities).sum()` khi tổng có thể vượt `int`. Với miền dữ liệu số lượng thỏa tổng nằm trong `long`:
+When summing product quantities, **do not** use `Arrays.stream(quantities).sum()` if the total can exceed `int`. When quantity totals fit in `long`:
 
 ```java
 long totalQuantity = Arrays.stream(quantities)
@@ -759,64 +759,64 @@ long totalQuantity = Arrays.stream(quantities)
         .sum();
 ```
 
-Đây là các đoạn mã **trong phương thức**, giả sử `quantities` là `int[]` đã khởi tạo. Một biến `long` để chứa kết quả **không đủ** nếu phép cộng được tính trước bằng `int`; cần mở rộng từng phần tử trước reduction.
+These snippets belong **inside a method**, assuming `quantities` is an initialized `int[]`. Storing the result in a `long` variable **is not enough** if addition was computed in `int` first; widen each element before reduction.
 
-Nếu các lượng là số tiền tính theo **đơn vị nhỏ nhất** (ví dụ cents) và đầu vào là `long[]`, hãy xác định miền tổng tối đa. Nếu có khả năng tràn `long`, cân nhắc `BigInteger`; nếu cần giá thập phân, cân nhắc `BigDecimal` theo chính sách làm tròn của hệ thống. Việc dùng mảng song song không tự khắc phục được vấn đề overflow hoặc đồng bộ dữ liệu với database bên ngoài JVM.
+If quantities represent money in the **smallest currency unit** (e.g., cents) and the input is `long[]`, determine the maximum sum range. If `long` can overflow, consider `BigInteger`; if decimal prices are needed, consider `BigDecimal` per system rounding rules. Using parallel arrays does not solve overflow or database synchronization outside the JVM.
 
-Nếu cần **tổng tích lũy theo thời gian** từ các đơn được đặt đúng thứ tự, `parallelPrefix` trên mảng kiểu rộng là một lựa chọn, với điều kiện phép gộp có tính kết hợp theo ngữ nghĩa mong muốn. Tránh dùng `parallelPrefix` với logic có tác dụng phụ lên hệ thống ngoài hoặc phụ thuộc thời điểm thread thực thi.
+If a **cumulative running total over time** from ordered entries is needed, `parallelPrefix` on a wide-typed array is an option, provided the combining operation is associative with the desired semantics. Avoid using `parallelPrefix` for logic with external side effects or thread-timing dependencies.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Đối chiếu trên cùng mảng đã bị `sort` sửa trước đó:** phải clone đầu vào cho từng thuật toán.
-2. **Dùng `arrayA == arrayB` để so kết quả:** đó là tham chiếu, không phải nội dung; dùng `Arrays.equals`.
-3. **Nghĩ song song luôn nhanh hơn:** song song có overhead và phụ thuộc dữ liệu/hệ thống.
-4. **Nghĩ song song luôn phải cho thứ tự callback giống tuần tự:** `parallel().forEach` không cam kết thứ tự.
-5. **Nghĩ song song cho phép sort sai thứ tự:** `parallelSort` vẫn phải tuân theo hợp đồng sắp xếp.
-6. **Quên stable sorting của mảng object:** `Arrays.parallelSort(T[], Comparator)` giữ thứ tự tương đối của phần tử comparator coi bằng nhau.
-7. **Dùng comparator có state mutable:** có thể gây data race hoặc thứ tự không nhất quán trong sort.
-8. **Đếm `sum()` int tuần tự bằng `sum()` int song song rồi kết luận không tràn:** hai bên có thể cùng wrap.
-9. **Ép `long` sau khi đã tính `int` sum:** giá trị int tràn không được phục hồi.
-10. **Nghĩ `long` không bao giờ tràn:** `long[]` cộng cũng có giới hạn 64 bit.
-11. **Dùng `Math.addExact` rồi tưởng kết quả sẽ có độ rộng vô hạn:** addExact chỉ phát hiện overflow bằng exception.
-12. **Cho rằng `Math.addExact` là reduction parallel an toàn cho mọi dãy nếu tổng cuối vừa kiểu:** overflow trung gian phụ thuộc cách gộp có thể dẫn tới lỗi.
-13. **Dùng phép trừ làm operator cho `parallelPrefix`:** phép trừ không kết hợp.
-14. **Nghĩ `parallelPrefix` trả mảng mới:** nó sửa trực tiếp mảng được truyền vào.
-15. **Lấy prefix của đoạn [from,to) nhưng cộng thêm phần tử ngoài range:** prefix cho range bắt đầu từ chính phần tử ở `fromIndex`.
-16. **Dùng generator có counter ngoài ở `parallelSetAll`:** phụ thuộc shared state và thứ tự chạy.
-17. **Bỏ qua khả năng generator ném lỗi:** mảng có thể bị sửa một phần; không tự động rollback.
-18. **Ghi vào `ArrayList` từ `parallel().forEach`:** `ArrayList` không thread-safe; dùng `toArray`/collector phù hợp.
-19. **Dùng `DoubleStream.sum` rồi assert tuyệt đối giống bitwise trong mọi parallel execution:** thứ tự gộp và làm tròn số thực cần được xem xét.
-20. **Coi `NaN` hoặc `-0.0` như số thường trong mọi phép so sánh:** phải hiểu `Double.compare` và `Arrays.equals(double[])`.
-21. **Dùng `Arrays.equals` như deep compare cho mọi mảng lồng nhau:** với object arrays chứa arrays, cân nhắc `Arrays.deepEquals`.
-22. **Đổi input trong khi song song đang duyệt:** gây vi phạm quy tắc về nguồn ổn định, kết quả khó xác định.
-23. **Không thử mảng rỗng, 1 phần tử, range lỗi:** test không bao phủ giới hạn API.
-24. **Đo thời gian một lần, không warm-up, rồi tuyên bố parallel tốt hơn:** phải benchmark phù hợp và đo dữ liệu thực.
+1. **Comparing on the same array already mutated by `sort`:** clone input separately for each algorithm.
+2. **Using `arrayA == arrayB` to compare results:** that checks references, not contents; use `Arrays.equals`.
+3. **Thinking parallel is always faster:** parallelism has overhead and depends on data and system state.
+4. **Thinking parallel must match sequential callback order:** `parallel().forEach` does not guarantee order.
+5. **Thinking parallel allows sorting into the wrong order:** `parallelSort` must still obey the sorting contract.
+6. **Forgetting object sort stability:** `Arrays.parallelSort(T[], Comparator)` preserves relative order of elements considered equal by the comparator.
+7. **Using a comparator with mutable state:** can cause data races or inconsistent order during sorting.
+8. **Comparing sequential `int` `sum()` with parallel `int` `sum()` and concluding no overflow occurred:** both sides can wrap identically.
+9. **Casting to `long` after computing an `int` sum:** an overflowed `int` cannot be recovered.
+10. **Thinking `long` never overflows:** `long[]` sums still have a 64-bit limit.
+11. **Using `Math.addExact` and thinking results gain infinite width:** `addExact` only detects overflow by throwing an exception.
+12. **Assuming `Math.addExact` is a safe parallel reduction for all sequences whose final sum fits the type:** intermediate overflow depending on grouping can trigger failures.
+13. **Using subtraction as the `parallelPrefix` operator:** subtraction is non-associative.
+14. **Thinking `parallelPrefix` returns a new array:** it mutates the passed array in place.
+15. **Taking a prefix of `[from,to)` and adding elements outside the range:** range prefix starts at the element at `fromIndex` itself.
+16. **Using an external-counter generator in `parallelSetAll`:** depends on shared state and execution order.
+17. **Ignoring the possibility that a generator throws:** the array may be partially mutated; there is no automatic rollback.
+18. **Writing to an `ArrayList` from `parallel().forEach`:** `ArrayList` is not thread-safe; use `toArray` or a proper collector.
+19. **Using `DoubleStream.sum` and asserting exact bitwise equality across all parallel runs:** grouping order and floating-point rounding must be considered.
+20. **Treating `NaN` or `-0.0` like ordinary numbers in every comparison:** understand `Double.compare` and `Arrays.equals(double[])`.
+21. **Using `Arrays.equals` as a deep compare for nested arrays:** for object arrays containing arrays, consider `Arrays.deepEquals`.
+22. **Modifying input during parallel traversal:** violates stable-source rules and produces unpredictable results.
+23. **Skipping empty, 1-element, and invalid-range tests:** tests fail to cover API boundaries.
+24. **Timing once without warm-up and declaring parallel better:** benchmark properly on real data.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao phải `clone()` mảng trước khi chạy `Arrays.sort` và `Arrays.parallelSort` để đối chiếu?
-2. Với `int[]{Integer.MAX_VALUE, 1, 1}`, tại sao hai lệnh `Arrays.stream(a).sum()` và `Arrays.stream(a).parallel().sum()` có thể trả giống nhau nhưng không bằng tổng toán học?
-3. `(long) Arrays.stream(a).sum()` khác `Arrays.stream(a).asLongStream().sum()` ở điểm nào?
-4. `Arrays.parallelPrefix(a, Integer::sum)` sửa mảng gốc hay tạo mảng mới?
-5. Vì sao phép trừ không phù hợp làm operator của `parallelPrefix` khi muốn tương đương cộng dồn tuần tự?
-6. `Arrays.parallelSetAll(a, i -> counter++)` có thể gây lỗi gì khi counter dùng chung giữa các thread? Nên thay bằng cách nào nếu muốn `a[i] = i`?
-7. `Arrays.parallelSort(T[], Comparator)` có được phép đảo hai object có `compare == 0` không?
-8. Vì sao `(1e16 + (-1e16)) + 1.0` khác `1e16 + ((-1e16) + 1.0)` trong double?
-9. Vì sao `Arrays.equals(new double[]{-0.0}, new double[]{+0.0})` trả false dù `-0.0 == +0.0` trả true?
-10. Trong `Arrays.parallelSort(a, 1, 5)`, các chỉ số nào bị sắp xếp? Chỉ số 5 có được lấy không?
-11. Nếu cần cộng `Long.MAX_VALUE + 1` chính xác, nên mở rộng sang kiểu nào?
-12. Khi `Arrays.parallelSetAll` có generator ném exception, có được coi toàn mảng chưa bị thay đổi không?
+1. Why must you `clone()` an array before running `Arrays.sort` and `Arrays.parallelSort` to compare them?
+2. For `int[]{Integer.MAX_VALUE, 1, 1}`, why can `Arrays.stream(a).sum()` and `Arrays.stream(a).parallel().sum()` return the same value yet not equal the mathematical sum?
+3. How does `(long) Arrays.stream(a).sum()` differ from `Arrays.stream(a).asLongStream().sum()`?
+4. Does `Arrays.parallelPrefix(a, Integer::sum)` mutate the original array or create a new array?
+5. Why is subtraction unsuitable as a `parallelPrefix` operator when expecting equivalence to sequential accumulation?
+6. What bug can `Arrays.parallelSetAll(a, i -> counter++)` cause when `counter` is shared across threads? How should it be replaced if you want `a[i] = i`?
+7. Is `Arrays.parallelSort(T[], Comparator)` permitted to swap two objects where `compare == 0`?
+8. Why does `(1e16 + (-1e16)) + 1.0` differ from `1e16 + ((-1e16) + 1.0)` in `double`?
+9. Why does `Arrays.equals(new double[]{-0.0}, new double[]{+0.0})` return `false` even though `-0.0 == +0.0` is `true`?
+10. In `Arrays.parallelSort(a, 1, 5)`, which indices are sorted? Is index 5 included?
+11. If you need to add `Long.MAX_VALUE + 1` accurately, which type should you widen to?
+12. When `Arrays.parallelSetAll` has a generator that throws an exception, may you assume the whole array remained untouched?
 
-**Đáp án gợi ý:** (1) Các API sort sửa mảng trực tiếp; cần hai đầu vào độc lập. (2) Cùng overflow trong `int`; modulo wrap không phải tổng toán học. (3) Cách đầu ép kiểu sau overflow, cách sau mở rộng phần tử trước khi cộng. (4) Sửa in-place. (5) Không associative, nhóm khác có thể khác kết quả. (6) Data race/mất cập nhật; dùng `i -> i`. (7) Không, object parallel sort được bảo đảm stable. (8) Làm tròn floating point và phép cộng không kết hợp chặt. (9) Arrays.equals dùng quy tắc so sánh khác toán tử `==` đối với signed zero. (10) 1,2,3,4; không gồm 5. (11) `BigInteger`. (12) Không; mảng có thể ở trạng thái được điền một phần.
+**Suggested answers:** (1) Sort APIs mutate the array directly; two independent inputs are needed. (2) Both overflow in `int`; modulo wrap is not the mathematical sum. (3) The first casts after overflow, while the second widens elements before summing. (4) Mutates in place. (5) Non-associative, so different groupings yield different results. (6) Data races/lost updates; use `i -> i`. (7) No, object parallel sort is guaranteed to be stable. (8) Floating-point rounding and non-strictly-associative addition. (9) `Arrays.equals` uses comparison rules differing from `==` for signed zero. (10) 1, 2, 3, 4; does not include 5. (11) `BigInteger`. (12) No; the array may be left partially populated.
 
-**Kết luận:** Kết quả **tuần tự và song song** cần được đối chiếu bằng đúng hợp đồng từng API và **trên cùng input được sao chép độc lập**. Với mảng nguyên, phép cộng có thể wrap khiến hai cách chạy **bằng nhau nhưng sai số học**; với `double`, cách nhóm có thể khác nhau dù code không có data race. Hãy chọn kiểu số phù hợp, toán tử kết hợp/không side effect, các phép so sánh mảng đúng kiểu, bộ ca biên đầy đủ và kiểm thử expected độc lập trước khi dùng parallel để tối ưu tốc độ.
+**Conclusion:** **Sequential and parallel** results must be compared according to each API's exact contract and **on independently copied identical inputs**. With integer arrays, addition can wrap so both modes **agree yet are arithmetically wrong**; with `double`, groupings can differ even when code has no data race. Pick appropriate numeric types, associative/side-effect-free operators, type-appropriate array equality checks, full boundary test suites, and independent reference verification before using parallelism to optimize speed.
 
-## Tài liệu Java chính thức — API còn áp dụng
+## Official Java Documentation — Current APIs
 
-- `Arrays` — `sort`, `parallelSort`, `setAll`, `parallelSetAll`, `parallelPrefix`, `equals` và `mismatch`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html
+- `Arrays` — `sort`, `parallelSort`, `setAll`, `parallelSetAll`, `parallelPrefix`, `equals`, and `mismatch`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html
 - `IntStream` — `sum`, `asLongStream`, `parallel`, `toArray`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html
 - `LongStream` — `sum`, `mapToObj`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/LongStream.html
-- `DoubleStream` — `sum` và lưu ý số thực: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/DoubleStream.html
-- Stream package — associative reduction, statelessness, non-interference và parallel execution: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
-- `Math.addExact` — phát hiện overflow bằng exception: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html
-- `BigInteger` — số nguyên chính xác có miền giá trị lớn: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html
+- `DoubleStream` — `sum` and floating-point notes: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/DoubleStream.html
+- Stream package — associative reduction, statelessness, non-interference, and parallel execution: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
+- `Math.addExact` — detecting overflow via exception: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html
+- `BigInteger` — exact integers with large value range: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html

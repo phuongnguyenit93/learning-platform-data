@@ -1,31 +1,31 @@
-# Tính chi phối và các chuyển đổi luôn chính xác
+# Dominance and unconditionally exact conversions
 
-Trong pattern matching, một giá trị chỉ nên được gán vào biến pattern khi việc chuyển đổi sang kiểu đích không làm mất thông tin. Java 26 mở rộng quy tắc này cho primitive type patterns, `instanceof` và `switch`; đồng thời siết chặt kiểm tra **dominance** để compiler phát hiện nhãn `case` không bao giờ có cơ hội được chọn.
+In pattern matching, a value should be bound to a pattern variable only when converting to the target type loses no information. Java 26 extends this rule to primitive type patterns, `instanceof`, and `switch`, while tightening **dominance** checks so the compiler catches `case` labels that can never be selected.
 
-Hai khái niệm gắn chặt với nhau:
+Two concepts are closely linked:
 
-- **Exact testing conversion**: phép chuyển đổi kiểm tra chỉ thành công nếu không làm mất thông tin và không ném exception.
-- **Unconditionally exact conversion**: compiler có thể chứng minh trước rằng phép chuyển đổi luôn chính xác, hoặc chính xác với một constant expression cụ thể. Quy tắc này giúp compiler xác định pattern nào chi phối pattern khác.
+- **Exact testing conversion**: a testing conversion succeeds only if it loses no information and throws no exception.
+- **Unconditionally exact conversion**: the compiler can prove beforehand that the conversion is always exact, or exact for a specific constant expression. This rule helps the compiler determine which pattern dominates another.
 
-## 1. Trạng thái tính năng cần biết
+## 1. Feature status to know
 
-Primitive Types in Patterns, `instanceof`, and `switch` vẫn là **preview language feature** trong JDK 26 và JDK 27. Lịch sử các vòng preview:
+Primitive Types in Patterns, `instanceof`, and `switch` remains a **preview language feature** in JDK 26 and JDK 27. History of preview rounds:
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 | --- | --- | --- |
-| 23 | JEP 455 | Preview lần đầu |
-| 24 | JEP 488 | Preview lần hai |
-| 25 | JEP 507 | Preview lần ba |
-| 26 | JEP 530 | Preview lần thứ tư; bổ sung định nghĩa unconditional exactness và siết dominance |
-| 27 | JEP 532 | Preview lần thứ năm; JLS không có thay đổi quy phạm so với bản thứ tư |
+| 23 | JEP 455 | First preview |
+| 24 | JEP 488 | Second preview |
+| 25 | JEP 507 | Third preview |
+| 26 | JEP 530 | Fourth preview; added unconditional exactness definitions and tightened dominance |
+| 27 | JEP 532 | Fifth preview; JLS has no normative changes compared to the fourth preview |
 
-Vì vậy, cú pháp primitive pattern được mô tả ở đây vẫn cần bật preview. Các tính năng pattern matching đã final trước đó, chẳng hạn pattern matching for `switch` với kiểu tham chiếu, vẫn dùng bình thường mà không cần cờ preview. Không được suy luận rằng toàn bộ pattern matching đều là preview chỉ vì phần primitive pattern chưa final.
+Therefore, the primitive pattern syntax described here still requires enabling preview. Pattern matching features that were finalized earlier, such as pattern matching for `switch` with reference types, continue to work normally without preview flags. Do not infer that all of pattern matching is in preview simply because primitive patterns are not yet final.
 
-## 2. Exact testing conversion là gì?
+## 2. What is an exact testing conversion?
 
-Trong testing context của `instanceof` hoặc `case` pattern, Java có thể thử chuyển giá trị từ kiểu nguồn sang kiểu mà pattern khai báo. Phép thử chỉ được xem là khớp khi chuyển đổi **exact**: kết quả giữ nguyên thông tin và không phát sinh exception. Nếu chuyển đổi bị mất thông tin, pattern không khớp; Java không âm thầm lấy giá trị đã bị cắt cụt để khởi tạo biến pattern.
+In the testing context of `instanceof` or a `case` pattern, Java may attempt to convert a value from its source type to the type declared by the pattern. The test is considered a match only when the conversion is **exact**: the result preserves information and raises no exception. If the conversion loses information, the pattern does not match; Java does not silently take a truncated value to initialize the pattern variable.
 
-Ví dụ với `int` và `byte`:
+Example with `int` and `byte`:
 
 ```java
 static void printByteIfExact(int value) {
@@ -37,81 +37,81 @@ static void printByteIfExact(int value) {
 }
 ```
 
-Với `value = 10`, chuyển đổi `int` sang `byte` giữ nguyên giá trị nên pattern khớp và `b` nhận `10`. Với `value = 1000`, ép kiểu thông thường `(byte) 1000` cho kết quả `-24`, làm thay đổi giá trị; vì vậy pattern `byte b` không khớp và nhánh `else` chạy.
+With `value = 10`, converting `int` to `byte` preserves the value, so the pattern matches and `b` receives `10`. With `value = 1000`, a regular cast `(byte) 1000` yields `-24`, altering the value; thus the pattern `byte b` does not match and the `else` branch runs.
 
-Điều này khác với ép kiểu primitive thông thường:
+This differs from regular primitive casting:
 
 ```java
 int value = 1000;
-byte truncated = (byte) value; // -24: mất thông tin nhưng vẫn thực hiện
+byte truncated = (byte) value; // -24: loses information but still executes
 ```
 
-Pattern matching dùng phép thử an toàn. Khi phép chuyển đổi không chính xác, nó chỉ trả về kết quả không khớp; không đưa giá trị sai vào biến pattern.
+Pattern matching uses a safe test. When the conversion is not exact, it simply returns a non-match result; it does not place an erroneous value into the pattern variable.
 
-Exactness có thể bị ảnh hưởng bởi nhiều dạng mất thông tin:
+Exactness can be affected by multiple forms of information loss:
 
-- **Magnitude**: độ lớn của giá trị thay đổi, ví dụ `1000` thành `-24` khi ép `int` sang `byte`.
-- **Precision**: mất các bit có nghĩa, ví dụ một số `int` lớn được chuyển sang `float`.
-- **Range**: giá trị vượt miền biểu diễn của kiểu đích.
-- **Sign**: mất dấu, ví dụ `-0.0f` chuyển sang kiểu số nguyên thành `0`.
+- **Magnitude**: the magnitude of the value changes, e.g., `1000` becoming `-24` when casting `int` to `byte`.
+- **Precision**: significant bits are lost, e.g., a large `int` converted to `float`.
+- **Range**: the value exceeds the representable range of the target type.
+- **Sign**: sign is lost, e.g., `-0.0f` converted to an integral type becoming `0`.
 
-Với `float` sang `int`, `100.0f` có thể chuyển đổi chính xác thành `100`; `100.25f` không chính xác vì phép chuyển đổi số nguyên sẽ bỏ phần thập phân. `NaN`, hai giá trị vô cực và `-0.0f` cũng không chuyển đổi exact sang kiểu số nguyên: kết quả lần lượt có thể mất thông tin về giá trị đặc biệt hoặc dấu âm. Nếu phép thử không exact, primitive pattern không khớp.
+With `float` to `int`, `100.0f` can convert exactly to `100`; `100.25f` is inexact because integer conversion drops the fractional part. `NaN`, both infinities, and `-0.0f` also do not convert exactly to integral types: the result may lose special-value information or the negative sign, respectively. If the test is inexact, the primitive pattern does not match.
 
-## 3. Hai loại unconditionally exact conversion
+## 3. Two kinds of unconditionally exact conversions
 
-Phần lớn testing conversion chỉ có thể xác định exact hay inexact khi có giá trị thực tại runtime. Tuy nhiên, có những trường hợp compiler chứng minh được tính chính xác ngay từ compile time. JLS gọi chúng là *unconditionally exact testing conversions* và chia thành hai loại.
+Most testing conversions can only be determined as exact or inexact once an actual value is available at runtime. However, there are cases where the compiler can prove exactness at compile time. The JLS calls these *unconditionally exact testing conversions* and divides them into two kinds.
 
 ### Type-based unconditionally exact
 
-Đây là chuyển đổi luôn chính xác chỉ dựa trên hai kiểu nguồn và đích, bất kể giá trị cụ thể. Theo JLS, các trường hợp gồm:
+These are conversions that are always exact based solely on the source and target types, regardless of the specific value. According to the JLS, these cases include:
 
-- Identity conversion: kiểu nguồn và đích giống nhau.
-- Exact widening primitive conversion: mở rộng primitive mà luôn giữ nguyên giá trị.
-- Widening reference conversion: chuyển từ kiểu tham chiếu con sang kiểu cha/interface phù hợp.
-- Boxing conversion: chuyển primitive sang wrapper tương ứng.
-- Boxing conversion tiếp theo là widening reference conversion: ví dụ `int` sang `Integer`, rồi `Integer` sang `Number`.
+- Identity conversion: the source and target types are the same.
+- Exact widening primitive conversion: primitive widening that always preserves the value.
+- Widening reference conversion: converting from a subtype reference to an appropriate supertype/interface.
+- Boxing conversion: converting a primitive to its corresponding wrapper.
+- Boxing conversion followed by a widening reference conversion: e.g., `int` to `Integer`, then `Integer` to `Number`.
 
-Một số ví dụ chuyển đổi primitive luôn exact:
+Some examples of primitive conversions that are always exact:
 
-| Kiểu nguồn | Kiểu đích | Luôn exact? | Lý do |
+| Source type | Target type | Always exact? | Reason |
 | --- | --- | --- | --- |
-| `byte` | `int` | Có | Mọi giá trị byte đều biểu diễn được bằng int |
-| `short` | `long` | Có | Mở rộng miền biểu diễn, không mất giá trị |
-| `int` | `double` | Có | double có đủ độ chính xác để biểu diễn mọi giá trị int |
-| `float` | `double` | Có | Mọi giá trị float đều biểu diễn chính xác bằng double |
-| `int` | `float` | Không | Một số int lớn mất bit chính xác khi chuyển sang float |
-| `long` | `double` | Không | Một số long không thể biểu diễn chính xác bằng double |
+| `byte` | `int` | Yes | Every byte value can be represented as an int |
+| `short` | `long` | Yes | Expands representation range without losing values |
+| `int` | `double` | Yes | double has sufficient precision to represent every int value |
+| `float` | `double` | Yes | Every float value is represented exactly as a double |
+| `int` | `float` | No | Some large ints lose precision bits when converted to float |
+| `long` | `double` | No | Some longs cannot be represented exactly as double |
 
-Chú ý: *widening* không đồng nghĩa với *exact*. Các widening primitive conversion exact gồm chuyển giữa các kiểu số nguyên, `byte`/`short`/`char` sang kiểu dấu phẩy động, `int` sang `double`, và `float` sang `double`. `int` sang `float` và `long` sang `double` đều là widening primitive conversion nhưng có thể mất precision; chúng không thuộc loại type-based unconditionally exact.
+Note: *widening* is not synonymous with *exact*. Exact widening primitive conversions include conversions between integral types, `byte`/`short`/`char` to floating-point types, `int` to `double`, and `float` to `double`. `int` to `float` and `long` to `double` are both widening primitive conversions yet can lose precision; they are not type-based unconditionally exact.
 
 ### Value-based unconditionally exact
 
-Một số chuyển đổi có thể mất thông tin với nhiều giá trị cùng kiểu, nhưng lại chính xác với một constant expression cụ thể. Compiler có thể tính trước giá trị đó và chứng minh phép chuyển đổi không mất thông tin. Đây là *value-based unconditionally exact conversion*.
+Some conversions can lose information for many values of the same type, yet are exact for a specific constant expression. The compiler can evaluate that value beforehand and prove the conversion loses no information. This is a *value-based unconditionally exact conversion*.
 
-Loại này chỉ áp dụng khi giá trị nguồn là constant expression và phép testing conversion của chính giá trị đó exact. Các nhóm chuyển đổi có thể xuất hiện gồm:
+This kind applies only when the source value is a constant expression and the testing conversion of that specific value is exact. The conversion groups that can appear include:
 
 - Narrowing primitive conversion.
 - Widening-and-narrowing primitive conversion.
-- Widening primitive conversion vốn không exact với mọi giá trị của kiểu nguồn.
+- Widening primitive conversion that is not inherently exact for all values of the source type.
 
-Ví dụ:
+Example:
 
 ```java
-// int -> byte là narrowing, nhưng literal 42 nằm trong miền byte.
-// Compiler chứng minh được chuyển đổi này exact.
+// int -> byte is narrowing, but literal 42 is within the byte range.
+// The compiler proves this conversion is exact.
 ```
 
-`int` literal `42` có thể chuyển sang `byte` mà không thay đổi giá trị. Tương tự, `int` literal `16_777_216` có thể chuyển sang `float` chính xác. Ngược lại, `16_777_217` không thể được biểu diễn chính xác bằng `float`; nó bị làm tròn thành giá trị float lân cận.
+The `int` literal `42` can convert to `byte` without changing its value. Similarly, the `int` literal `16_777_216` can convert to `float` exactly. Conversely, `16_777_217` cannot be represented exactly as a `float`; it is rounded to an adjacent float value.
 
-Một biến chỉ tình cờ đang chứa giá trị `42` không tự động trở thành constant expression. Ví dụ `int value = 42;` là biến có thể thay đổi; compiler không thể dựa vào giá trị hiện tại để kết luận một chuyển đổi luôn exact. Một constant variable như `static final int LIMIT = 42;` được khởi tạo bằng constant expression có thể được dùng như hằng compile-time.
+A variable that merely happens to hold `42` does not automatically become a constant expression. For example, `int value = 42;` is a mutable variable; the compiler cannot rely on its current value to conclude a conversion is always exact. A constant variable such as `static final int LIMIT = 42;` initialized with a constant expression can be used as a compile-time constant.
 
-## 4. Dominance trong switch
+## 4. Dominance in switch
 
-Một `case` bị **dominated** nếu mọi giá trị có thể khớp với nhãn đó đều đã khớp với một nhãn `case` đứng trước. Compiler báo lỗi compile-time vì nhãn phía sau không bao giờ được chọn.
+A `case` is **dominated** if every value that can match that label already matches a preceding `case` label. The compiler reports a compile-time error because the later label can never be selected.
 
-Với pattern, một pattern `p` dominates pattern `q` khi mọi giá trị khớp `q` cũng khớp `p`. Quy tắc này dựa trên khả năng chuyển đổi chính xác giữa các kiểu, không dựa trên việc thử một vài giá trị runtime.
+For patterns, a pattern `p` dominates a pattern `q` when every value matching `q` also matches `p`. This rule is based on exact convertibility between types, not on testing a few runtime values.
 
-Ví dụ với kiểu tham chiếu:
+Example with reference types:
 
 ```java
 static String describe(Object value) {
@@ -122,7 +122,7 @@ static String describe(Object value) {
 }
 ```
 
-Mọi `String` đều là `Object`, nên `case Object object` đứng trước đã nhận tất cả giá trị mà `case String text` có thể nhận. Đặt pattern cụ thể trước pattern tổng quát:
+Every `String` is an `Object`, so the preceding `case Object object` already receives all values that `case String text` could receive. Place specific patterns before general patterns:
 
 ```java
 static String describe(Object value) {
@@ -133,11 +133,11 @@ static String describe(Object value) {
 }
 ```
 
-Quy tắc tương tự áp dụng cho primitive pattern, nhưng compiler phải xét exactness của chuyển đổi primitive.
+The same rule applies to primitive patterns, except the compiler must account for the exactness of primitive conversions.
 
-## 5. Type-based exactness quyết định dominance giữa primitive patterns
+## 5. Type-based exactness determines dominance between primitive patterns
 
-Xét switch có selector kiểu `float`:
+Consider a switch with a `float` selector:
 
 ```java
 static String classify(float value) {
@@ -149,11 +149,11 @@ static String classify(float value) {
 }
 ```
 
-Compiler báo lỗi ở `case byte b`. Lý do không phải vì mọi `float` đều chuyển được thành `int` hay `byte`. Cả hai pattern đều chỉ khớp với các giá trị có thể chuyển đổi exact. Nhưng mọi giá trị `float` có thể chuyển đổi exact thành `byte` cũng chuyển đổi exact thành `int`, bởi `byte` sang `int` là exact widening primitive conversion.
+The compiler reports an error on `case byte b`. The reason is not that every `float` converts to `int` or `byte`. Both patterns match only values that can be converted exactly. However, every `float` value that can convert exactly to `byte` also converts exactly to `int`, because `byte` to `int` is an exact widening primitive conversion.
 
-Vì thế, bất cứ giá trị nào có thể khớp `case byte b` đều đã khớp `case int i` trước đó. `case int i` dominates `case byte b`.
+Thus, any value that could match `case byte b` has already matched the preceding `case int i`. `case int i` dominates `case byte b`.
 
-Đổi thứ tự để pattern hẹp hơn được xét trước:
+Reorder so that the narrower pattern is tested first:
 
 ```java
 static String classify(float value) {
@@ -165,26 +165,26 @@ static String classify(float value) {
 }
 ```
 
-Ví dụ, `100.0f` khớp `byte` trước; `1000.0f` không thể biểu diễn bằng byte nhưng có thể chuyển exact thành int nên khớp nhánh int; `100.25f` không chuyển exact thành int nên đi vào `default`.
+For example, `100.0f` matches `byte` first; `1000.0f` cannot be represented as byte but can convert exactly to int so it matches the int branch; `100.25f` does not convert exactly to int so it enters `default`.
 
-Điều này cũng giải thích vì sao `case int i` là unconditional khi selector có kiểu `int`: chuyển đổi identity luôn exact, nên pattern khớp mọi giá trị selector. Một pattern unconditional hoạt động như `default` và dominates các pattern hoặc `default` đặt sau nó:
+This also explains why `case int i` is unconditional when the selector has type `int`: the identity conversion is always exact, so the pattern matches every selector value. An unconditional pattern acts like `default` and dominates any patterns or `default` placed after it:
 
 ```java
 static String invalid(int value) {
     return switch (value) {
         case int i -> "int";
-        case float f -> "float"; // Compile-time error: int pattern là unconditional
+        case float f -> "float"; // Compile-time error: int pattern is unconditional
     };
 }
 ```
 
-Ngược lại, `case float f` không unconditional cho selector kiểu `int`, vì chuyển `int` sang `float` có thể mất precision. Nó chỉ khớp những giá trị int có thể biểu diễn chính xác bằng float.
+Conversely, `case float f` is not unconditional for an `int` selector, because converting `int` to `float` can lose precision. It matches only those int values that can be represented exactly as float.
 
-## 6. Value-based exactness quyết định dominance với case constant
+## 6. Value-based exactness determines dominance with case constants
 
-Một pattern đứng trước cũng có thể dominate một `case` constant nếu compiler chứng minh constant đó chuyển sang kiểu pattern một cách exact.
+A preceding pattern can also dominate a `case` constant if the compiler proves that constant converts to the pattern type exactly.
 
-Ví dụ narrowing `int` sang `byte`:
+Narrowing example from `int` to `byte`:
 
 ```java
 static String invalid(int value) {
@@ -196,9 +196,9 @@ static String invalid(int value) {
 }
 ```
 
-`case byte b` chỉ khớp các giá trị int nằm trong miền byte. Literal `42` chắc chắn nằm trong miền đó, nên chuyển đổi từ int sang byte cho constant `42` là value-based unconditionally exact. Vì vậy nhánh `case 42` không thể được chọn.
+`case byte b` matches only int values within the byte range. The literal `42` definitely falls within that range, so converting constant `42` from int to byte is value-based unconditionally exact. Consequently, the `case 42` branch can never be selected.
 
-Ví dụ widening `int` sang `float`:
+Widening example from `int` to `float`:
 
 ```java
 static String invalid(int value) {
@@ -210,15 +210,15 @@ static String invalid(int value) {
 }
 ```
 
-`16_777_216` biểu diễn chính xác được bằng `float`, nên nó đã khớp pattern `float f`. Đây là value-based unconditionally exact: kiểu `int` nói chung không chuyển sang `float` luôn chính xác, nhưng compiler biết literal cụ thể này chuyển chính xác.
+`16_777_216` can be represented exactly as `float`, so it already matches the `float f` pattern. This is value-based unconditionally exact: the `int` type in general does not always convert to `float` exactly, but the compiler knows this specific literal converts exactly.
 
-Giá trị `16_777_217` thì khác: nó không biểu diễn chính xác được bằng float. Vì vậy pattern `float f` không nhận giá trị đó; compiler không xem một nhãn constant chứa giá trị này là bị pattern float dominate. Đừng khái quát rằng mọi số nguyên lớn hơn `16_777_216` đều không biểu diễn được bằng float; một số giá trị lớn hơn vẫn biểu diễn chính xác, nhưng không phải mọi số nguyên liên tiếp.
+The value `16_777_217` is different: it cannot be represented exactly as float. Thus the `float f` pattern does not accept that value; the compiler does not treat a constant label containing this value as dominated by the float pattern. Do not generalize that all integers larger than `16_777_216` are unrepresentable as float; some larger values are still represented exactly, just not every consecutive integer.
 
-## 7. Guard và thứ tự nhãn case
+## 7. Guards and case label ordering
 
-Dominance chỉ xét nhãn pattern không guard, hoặc guard là constant expression `true`. Một guard thông thường có thể trả về `false`, vì vậy compiler không xem nó là nhãn bao phủ toàn bộ pattern.
+Dominance considers only unguarded pattern labels, or labels whose guard is the constant expression `true`. A normal guard can evaluate to `false`, so the compiler does not treat it as covering the entire pattern.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 static String classify(int value) {
@@ -230,9 +230,9 @@ static String classify(int value) {
 }
 ```
 
-Guard `i > 0` không được xem là unconditional; compiler không kết luận nó dominates `case 1`. Tuy nhiên, khi `case int i` không có guard xuất hiện, pattern đó unconditional với selector int và phải là nhãn cuối cùng có thể nhận giá trị int.
+The guard `i > 0` is not treated as unconditional; the compiler does not conclude that it dominates `case 1`. However, when an unguarded `case int i` appears, that pattern is unconditional for an int selector and must be the last label that can receive int values.
 
-Nếu guard là constant expression `true`, nhãn đó được xem như unguarded:
+If the guard is the constant expression `true`, the label is treated as unguarded:
 
 ```java
 switch (value) {
@@ -241,44 +241,44 @@ switch (value) {
 }
 ```
 
-> Một thứ tự dễ đọc trong nhiều switch có guard là: case constant cụ thể, pattern có guard, rồi pattern không guard tổng quát. Dù vậy, hãy kiểm tra dominance theo kiểu và exactness thực tế, không áp dụng thứ tự này như một quy tắc thay thế cho JLS.
+> A readable ordering in many guarded switches is: specific constant cases, guarded patterns, then broad unguarded patterns. Even so, verify dominance using actual types and exactness rather than applying this ordering as a substitute for the JLS rules.
 
-## 8. Cách bật preview để thử trên JDK 26 và 27
+## 8. How to enable preview to test on JDK 26 and 27
 
-Primitive Types in Patterns, `instanceof`, and `switch` chưa phải tính năng permanent. Cần dùng cùng một phiên bản JDK ở compile time và runtime, đồng thời bật preview ở cả hai bước.
+Primitive Types in Patterns, `instanceof`, and `switch` is not yet a permanent feature. You must use the same JDK version at compile time and runtime, and enable preview in both steps.
 
-Với JDK 26:
+With JDK 26:
 
 ```bash
 javac --enable-preview --release 26 -d out src/PrimitivePatternDemo.java
 java --enable-preview -cp out PrimitivePatternDemo
 ```
 
-Với JDK 27:
+With JDK 27:
 
 ```bash
 javac --enable-preview --release 27 -d out src/PrimitivePatternDemo.java
 java --enable-preview -cp out PrimitivePatternDemo
 ```
 
-Không biên dịch preview bằng JDK 26 rồi chạy class file đó trên JDK 27. Preview class file gắn với bản phát hành đã tạo ra nó; chuyển sang JDK khác cần đọc JEP/JLS của bản đích và biên dịch lại bằng đúng JDK đó.
+Do not compile preview code with JDK 26 and then run that class file on JDK 27. Preview class files are tied to the release that generated them; moving to another JDK requires reading the JEP/JLS of the target release and recompiling with that exact JDK.
 
-## 9. Quy trình phân tích lỗi dominance
+## 9. Procedure for analyzing dominance errors
 
-Khi compiler báo `this case label is dominated by a preceding case label`, hãy kiểm tra theo trình tự:
+When the compiler reports `this case label is dominated by a preceding case label`, inspect in sequence:
 
-1. Xác định kiểu selector của `switch` và kiểu mà từng pattern khai báo.
-2. Xác định testing conversion từ selector đến từng pattern có thể exact với những giá trị nào.
-3. Với hai pattern, kiểm tra xem mọi giá trị có thể khớp pattern phía sau có luôn khớp pattern phía trước hay không.
-4. Với case constant, kiểm tra pattern đứng trước có unconditional cho kiểu constant hay có value-based unconditionally exact conversion cho chính constant đó không.
-5. Kiểm tra guard: guard không phải constant `true` thường không tạo dominance vì có thể thất bại.
-6. Di chuyển nhãn cụ thể hơn lên trước, hoặc sửa pattern tổng quát khiến nhãn sau không còn reachable.
+1. Identify the selector type of the `switch` and the type declared by each pattern.
+2. Determine for which values the testing conversion from the selector to each pattern can be exact.
+3. For two patterns, check whether every value that can match the later pattern always matches the preceding pattern.
+4. For a constant case, check whether a preceding pattern is unconditional for the constant's type or has a value-based unconditionally exact conversion for that specific constant.
+5. Check guards: guards other than constant `true` generally do not establish dominance because they can fail.
+6. Move the more specific label earlier, or adjust the broad pattern making the later label unreachable.
 
-Nếu compiler báo lỗi chuyển đổi hoặc pattern không applicable, đó là vấn đề khác với dominance: trước tiên phải xác nhận testing conversion được phép giữa kiểu nguồn và kiểu pattern. Một conversion có thể tồn tại nhưng vẫn không exact với giá trị runtime.
+If the compiler reports a conversion error or an inapplicable pattern, that is a different issue from dominance: first verify that a testing conversion is permitted between the source type and the pattern type. A conversion may exist yet still be inexact for runtime values.
 
-## 10. Áp dụng vào mã production
+## 10. Applying in production code
 
-Primitive pattern trong JDK 26 và 27 vẫn là preview. Nếu dự án cần ngôn ngữ ổn định, không bật preview chỉ để dùng cú pháp mới trong thư viện hoặc API công khai. Có thể dùng kiểm tra miền giá trị rõ ràng rồi mới ép kiểu:
+Primitive patterns in JDK 26 and 27 remain in preview. If a project requires a stable language, do not enable preview merely to use new syntax in public libraries or APIs. You can use explicit range checks before casting:
 
 ```java
 static Byte toByteIfInRange(int value) {
@@ -289,24 +289,24 @@ static Byte toByteIfInRange(int value) {
 }
 ```
 
-Đây là cách hiện hành, không phụ thuộc preview. Khi tính năng được final ở một JDK tương lai, hãy kiểm tra lại JEP và tài liệu ngôn ngữ của phiên bản đó trước khi thay thế logic đã kiểm chứng.
+This is the current standard approach with no preview dependency. When the feature is finalized in a future JDK, re-check the JEP and language documentation of that version before replacing verified logic.
 
-## Ghi nhớ
+## Key takeaways
 
-- Testing conversion chỉ khớp khi không mất thông tin và không ném exception; phép chuyển đổi inexact làm pattern không khớp.
-- Type-based unconditionally exact được chứng minh từ kiểu nguồn/đích; value-based unconditionally exact được chứng minh cho một constant expression cụ thể.
-- Widening không luôn exact: `int` sang `float` và `long` sang `double` có thể mất precision.
-- Một pattern không guard đứng trước dominates pattern phía sau nếu mọi giá trị khớp pattern sau cũng khớp pattern trước.
-- Unconditional pattern hoạt động như `default`; constant có thể bị pattern trước dominate nếu chuyển đổi của constant exact.
-- Guard không phải constant `true` thường không được dùng để kết luận dominance.
-- Primitive Types in Patterns vẫn là preview trong JDK 26 (JEP 530) và JDK 27 (JEP 532); cần `--enable-preview` ở cả compile và run.
+- A testing conversion matches only when it loses no information and throws no exception; an inexact conversion causes the pattern not to match.
+- Type-based unconditionally exactness is proven from source/target types; value-based unconditionally exactness is proven for a specific constant expression.
+- Widening is not always exact: `int` to `float` and `long` to `double` can lose precision.
+- A preceding unguarded pattern dominates a later pattern if every value matching the later pattern also matches the preceding pattern.
+- Unconditional patterns act like `default`; constants can be dominated by a preceding pattern if the constant's conversion is exact.
+- Guards other than constant `true` are generally not used to determine dominance.
+- Primitive Types in Patterns remains preview in JDK 26 (JEP 530) and JDK 27 (JEP 532); `--enable-preview` is required at both compile and run time.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Changes by Release, Java SE 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html) — thay đổi của JEP 530 trong JDK 26.
-- [Pattern Matching with switch, Java SE 26](https://docs.oracle.com/en/java/javase/26/language/pattern-matching-switch.html) — dominance và unconditionally exact conversions, kèm ví dụ compile-time error.
-- [Safe Casting with instanceof and switch, Java SE 26](https://docs.oracle.com/en/java/javase/26/language/safe-casting-instanceof-switch.html) — exact testing conversion giữa primitive types.
-- [JLS Preview Specification, Java SE 26: Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/javase/specs/jls/se26/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — mục 5.7.1, 5.7.2, 14.11.1 và 14.30.3.
-- [Java Language Changes by Release, Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — JEP 532, preview lần thứ năm.
-- [JLS Preview Specification, Java SE 27: Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — xác nhận vòng preview thứ năm không có thay đổi quy phạm.
-- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530) và [JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532) — mục tiêu và vòng đời tính năng.
+- [Java Language Changes by Release, Java SE 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html) — JEP 530 changes in JDK 26.
+- [Pattern Matching with switch, Java SE 26](https://docs.oracle.com/en/java/javase/26/language/pattern-matching-switch.html) — dominance and unconditionally exact conversions, with compile-time error examples.
+- [Safe Casting with instanceof and switch, Java SE 26](https://docs.oracle.com/en/java/javase/26/language/safe-casting-instanceof-switch.html) — exact testing conversions between primitive types.
+- [JLS Preview Specification, Java SE 26: Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/javase/specs/jls/se26/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — sections 5.7.1, 5.7.2, 14.11.1, and 14.30.3.
+- [Java Language Changes by Release, Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — JEP 532, fifth preview.
+- [JLS Preview Specification, Java SE 27: Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — confirms the fifth preview has no normative changes.
+- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530) and [JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532) — feature goals and lifecycle.

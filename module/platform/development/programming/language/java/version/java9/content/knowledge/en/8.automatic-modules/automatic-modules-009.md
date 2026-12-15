@@ -1,60 +1,60 @@
-# Kiểm tra hành vi trên cả class path và module path trong Java
+# Testing Behavior on Both the Class Path and the Module Path in Java
 
-Từ Java 9, JPMS (Java Platform Module System) bổ sung module path và module descriptor để kiểm soát phụ thuộc, khả năng đọc module và package được công bố. Tuy nhiên, classpath vẫn được hỗ trợ để chạy ứng dụng Java truyền thống và hỗ trợ quá trình chuyển đổi từng bước.
+Starting in Java 9, JPMS (Java Platform Module System) added the module path and module descriptors to control dependencies, module readability, and exposed packages. However, the classpath remains supported for running traditional Java applications and assisting incremental migration.
 
-Điểm quan trọng là **cùng một JAR có thể có hành vi khác nhau tùy vị trí đặt nó**:
+The key point is that **the same JAR can behave differently depending on where it is placed**:
 
-- Trên **classpath**, các lớp được nạp vào unnamed module của class loader. Nếu JAR có module-info.class, descriptor đó không được dùng để thiết lập ranh giới module trong lần chạy này.
-- Trên **module path**, modular JAR có module-info.class trở thành named module; các directive như requires và exports được áp dụng.
-- Một JAR không có module descriptor nếu đặt trên module path sẽ được nhận diện là automatic module; nếu đặt trên classpath, nó thuộc unnamed module.
+- On the **classpath**, classes are loaded into the class loader's unnamed module. Even if the JAR contains `module-info.class`, that descriptor is not used to establish module boundaries in that run.
+- On the **module path**, a modular JAR with `module-info.class` becomes a named module; directives such as `requires` and `exports` are enforced.
+- A JAR without a module descriptor placed on the module path is recognized as an automatic module; placed on the classpath, it belongs to the unnamed module.
 
-Vì vậy, kiểm tra một ứng dụng trên cả hai đường dẫn giúp phát hiện khác biệt về phân giải dependency, đóng gói package và khả năng tương thích khi chuyển từ classpath sang JPMS.
+Therefore, testing an application on both paths helps uncover differences in dependency resolution, package encapsulation, and compatibility when migrating from the classpath to JPMS.
 
-## 1. Classpath và module path khác nhau thế nào?
+## 1. How do the classpath and module path differ?
 
-| Tiêu chí | Classpath | Module path |
+| Criterion | Classpath | Module path |
 |---|---|---|
-| Cách chỉ định | -cp hoặc --class-path | --module-path |
-| Mô hình nạp lớp | Các lớp trên classpath thuộc unnamed module tương ứng với class loader | JAR hoặc thư mục module được phân giải thành named module hoặc automatic module |
-| module-info.class trong modular JAR | Không được dùng để tạo named module trong lần chạy classpath | Được dùng làm module descriptor |
-| requires | Không thiết lập quan hệ đọc trong lần chạy classpath | Thiết lập dependency và khả năng đọc giữa named module |
-| exports | Không áp dụng như ranh giới module đối với các lớp trên classpath | Quy định package nào được module khác đọc sử dụng như API |
-| Package không export | Public class vẫn có thể được truy cập từ classpath nếu thỏa quy tắc Java thông thường | Module khác không thể truy cập package qua ranh giới JPMS |
-| JAR không có descriptor | Nằm trong unnamed module | Trở thành automatic module |
-| Đóng gói | Linh hoạt và tương thích với hệ sinh thái classpath lâu đời | Ranh giới module rõ ràng, dependency được khai báo tường minh |
+| How specified | `-cp` or `--class-path` | `--module-path` |
+| Class-loading model | Classes on the classpath belong to the unnamed module corresponding to the class loader | Modular JARs or directories are resolved into named modules or automatic modules |
+| `module-info.class` in modular JAR | Not used to create a named module in a classpath run | Used as the module descriptor |
+| `requires` | Does not establish readability relationships in a classpath run | Establishes dependencies and readability between named modules |
+| `exports` | Not enforced as a module boundary for classes on the classpath | Governs which packages other modules can read and use as API |
+| Unexported packages | Public classes can still be accessed from the classpath if standard Java access rules are met | Other modules cannot access the package across JPMS boundaries |
+| JAR without descriptor | Resides in the unnamed module | Becomes an automatic module |
+| Encapsulation | Flexible and compatible with the longstanding classpath ecosystem | Clear module boundaries, explicitly declared dependencies |
 
-### 1.1. Classpath tạo unnamed module
+### 1.1. The classpath creates the unnamed module
 
-Khi chạy bằng classpath, các lớp được nạp từ classpath thuộc unnamed module của class loader tương ứng. Unnamed module đọc các module quan sát được và các package của nó được công bố theo quy tắc unnamed module.
+When running via the classpath, classes loaded from the classpath belong to the unnamed module of the corresponding class loader. The unnamed module reads observable modules and its packages are exposed under unnamed module rules.
 
-Nếu một JAR có module-info.class nhưng được đưa lên classpath, module descriptor không tham gia đồ thị module. Các directive requires, exports, opens, uses và provides trong descriptor không thiết lập ranh giới JPMS cho lần chạy đó.
+If a JAR contains `module-info.class` yet is placed on the classpath, the module descriptor does not participate in the module graph. The `requires`, `exports`, `opens`, `uses`, and `provides` directives in the descriptor do not enforce JPMS boundaries for that run.
 
-Điều này không xóa bỏ quy tắc truy cập Java. Từ khóa private, protected, package-private và public vẫn có ý nghĩa; classpath chỉ không áp dụng ranh giới đóng gói giữa named module như module path.
+This does not erase Java access rules. The keywords `private`, `protected`, package-private, and `public` still have meaning; the classpath simply does not enforce encapsulation boundaries between named modules the way the module path does.
 
-### 1.2. Module path tạo named module hoặc automatic module
+### 1.2. The module path creates named modules or automatic modules
 
-Một modular JAR có module-info.class được nhận diện là named module. Module descriptor quy định:
+A modular JAR with `module-info.class` is recognized as a named module. The module descriptor specifies:
 
-- Tên module.
-- Các module cần đọc qua requires.
-- Các package được công bố qua exports.
-- Các package được mở cho reflection qua opens.
-- Các service được sử dụng hoặc cung cấp qua uses và provides.
+- The module name.
+- Modules to read via `requires`.
+- Packages exposed via `exports`.
+- Packages opened for reflection via `opens`.
+- Services consumed or provided via `uses` and `provides`.
 
-Một JAR không có module-info.class khi đặt trên module path trở thành automatic module. Tên của nó lấy từ thuộc tính Automatic-Module-Name trong manifest nếu có; nếu không, tên được suy ra từ tên file JAR.
+A JAR without `module-info.class` placed on the module path becomes an automatic module. Its name comes from the `Automatic-Module-Name` attribute in the manifest if present; otherwise, the name is derived from the JAR file name.
 
-Automatic module vẫn có tên và tham gia đồ thị module. Nó đọc các module quan sát được và tự động export các package của mình. Đây là cầu nối hữu ích cho thư viện chưa được modular hóa.
+An automatic module still has a name and participates in the module graph. It reads observable modules and automatically exports its own packages. It serves as a useful bridge for unmodularized libraries.
 
-## 2. Ví dụ: cùng một modular JAR chạy trên hai đường dẫn
+## 2. Example: running the same modular JARs on both paths
 
-Ví dụ có hai module:
+This example has two modules:
 
-- com.example.greeter cung cấp API Greeting.
-- com.example.app sử dụng API đó và khai báo requires com.example.greeter.
+- `com.example.greeter` provides the `Greeting` API.
+- `com.example.app` uses that API and declares `requires com.example.greeter`.
 
-Cả hai JAR được biên dịch và đóng gói một lần. Sau đó, ta chạy chính các file JAR này trên classpath và module path để so sánh.
+Both JARs are compiled and packaged once. Afterward, we run these exact same JAR files on the classpath and the module path to compare.
 
-### 2.1. Cấu trúc nguồn
+### 2.1. Source structure
 
 ~~~text
 src/
@@ -71,9 +71,9 @@ src/
         └── Main.java
 ~~~
 
-### 2.2. Module thư viện
+### 2.2. Library module
 
-File src/com.example.greeter/module-info.java:
+File `src/com.example.greeter/module-info.java`:
 
 ~~~java
 module com.example.greeter {
@@ -81,9 +81,9 @@ module com.example.greeter {
 }
 ~~~
 
-Module chỉ công bố package com.example.greeter.api. Package com.example.greeter.internal được giữ nội bộ.
+The module exposes only package `com.example.greeter.api`. Package `com.example.greeter.internal` is kept internal.
 
-File src/com.example.greeter/com/example/greeter/api/Greeting.java:
+File `src/com.example.greeter/com/example/greeter/api/Greeting.java`:
 
 ~~~java
 package com.example.greeter.api;
@@ -98,7 +98,7 @@ public final class Greeting {
 }
 ~~~
 
-File src/com.example.greeter/com/example/greeter/internal/InternalMessage.java:
+File `src/com.example.greeter/com/example/greeter/internal/InternalMessage.java`:
 
 ~~~java
 package com.example.greeter.internal;
@@ -113,11 +113,11 @@ public final class InternalMessage {
 }
 ~~~
 
-InternalMessage là public, nhưng package chứa lớp này không được export trong module descriptor.
+`InternalMessage` is public, but the package containing this class is not exported in the module descriptor.
 
-### 2.3. Module ứng dụng
+### 2.3. Application module
 
-File src/com.example.app/module-info.java:
+File `src/com.example.app/module-info.java`:
 
 ~~~java
 module com.example.app {
@@ -125,7 +125,7 @@ module com.example.app {
 }
 ~~~
 
-File src/com.example.app/com/example/app/Main.java:
+File `src/com.example.app/com/example/app/Main.java`:
 
 ~~~java
 package com.example.app;
@@ -139,23 +139,23 @@ public class Main {
 }
 ~~~
 
-Ứng dụng chỉ import API được export. Quan hệ requires cho phép module app đọc module greeter.
+The application only imports the exported API. The `requires` relationship lets module `app` read module `greeter`.
 
-## 3. Biên dịch và đóng gói modular JAR
+## 3. Compiling and packaging modular JARs
 
-Từ thư mục chứa src, tạo thư mục đầu ra:
+From the directory containing `src`, create output directories:
 
 ~~~bash
 mkdir -p out mods
 ~~~
 
-Biên dịch hai module cùng lúc:
+Compile both modules at once:
 
 ~~~bash
 javac -d out --module-source-path src -m com.example.greeter,com.example.app
 ~~~
 
-Sau khi biên dịch, cấu trúc đầu ra có dạng:
+After compilation, the output structure looks like:
 
 ~~~text
 out/
@@ -169,20 +169,20 @@ out/
     └── com/example/app/Main.class
 ~~~
 
-Đóng gói từng module thành JAR:
+Package each module into a JAR:
 
 ~~~bash
 jar --create --file mods/com.example.greeter.jar -C out/com.example.greeter .
 jar --create --file mods/com.example.app.jar -C out/com.example.app .
 ~~~
 
-Có thể kiểm tra descriptor của thư viện:
+You can inspect the library's descriptor:
 
 ~~~bash
 jar --describe-module --file mods/com.example.greeter.jar
 ~~~
 
-Output quan trọng:
+Key output:
 
 ~~~text
 com.example.greeter
@@ -191,69 +191,69 @@ requires java.base mandated
 contains com.example.greeter.internal
 ~~~
 
-Đường dẫn URI hoặc dòng đầu chi tiết có thể thay đổi theo vị trí file và phiên bản JDK. Các directive thể hiện package api được export, còn package internal chỉ được chứa trong module.
+URI paths or exact first-line details may vary by file location and JDK version. The directives show that package `api` is exported, while package `internal` is merely contained in the module.
 
-## 4. Chạy cùng JAR trên classpath
+## 4. Running the same JARs on the classpath
 
-Classpath không tạo named module từ các descriptor trong JAR. Đặt cả hai JAR lên classpath:
+The classpath does not create named modules from descriptors inside JARs. Put both JARs on the classpath:
 
-Trên Windows PowerShell, dấu phân cách classpath là dấu chấm phẩy:
+On Windows PowerShell, the classpath separator is a semicolon:
 
 ~~~powershell
 java -cp "mods/com.example.app.jar;mods/com.example.greeter.jar" com.example.app.Main
 ~~~
 
-Trên Linux hoặc macOS, dấu phân cách classpath là dấu hai chấm:
+On Linux or macOS, the classpath separator is a colon:
 
 ~~~bash
 java -cp "mods/com.example.app.jar:mods/com.example.greeter.jar" com.example.app.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Ứng dụng vẫn chạy vì:
+The application still runs because:
 
-- Lớp Main được tìm thấy trên classpath.
-- Lớp Greeting được tìm thấy trong JAR thư viện.
-- Cả hai JAR được nạp như nội dung classpath thuộc unnamed module.
-- module-info.class trong hai JAR không được dùng để tạo named module trong lần chạy này.
-- Quan hệ requires và ranh giới exports không được áp dụng như khi chạy trên module path.
+- Class `Main` is found on the classpath.
+- Class `Greeting` is found in the library JAR.
+- Both JARs are loaded as classpath content belonging to the unnamed module.
+- `module-info.class` in the two JARs is not used to create named modules in this run.
+- `requires` relationships and `exports` boundaries are not enforced as they are when running on the module path.
 
-Lưu ý rằng public API vẫn phải thỏa quy tắc truy cập Java. Classpath không làm thành viên private trở thành public; nó chỉ không thực thi ranh giới package của named module.
+Note that the public API must still satisfy Java access rules. The classpath does not turn private members into public ones; it simply does not enforce named-module package boundaries.
 
-## 5. Chạy cùng JAR trên module path
+## 5. Running the same JARs on the module path
 
-Đưa thư mục mods lên module path:
+Put the `mods` directory on the module path:
 
 ~~~bash
 java --module-path mods -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Lần chạy này khác với classpath:
+This run differs from the classpath run:
 
-- com.example.app và com.example.greeter là named module.
-- JVM đọc module-info.class trong từng JAR.
-- Module app phải đọc com.example.greeter theo requires.
-- Module greeter chỉ công bố package com.example.greeter.api.
-- Package internal không được export và bị bảo vệ bởi ranh giới JPMS.
+- `com.example.app` and `com.example.greeter` are named modules.
+- The JVM reads `module-info.class` in each JAR.
+- Module `app` must read `com.example.greeter` per `requires`.
+- Module `greeter` only exposes package `com.example.greeter.api`.
+- Package `internal` is not exported and is protected by JPMS boundaries.
 
-Cùng một bộ JAR có thể chạy ở cả hai chế độ, nhưng cách kiểm tra quyền truy cập và phân giải dependency khác nhau.
+The same set of JARs can run in both modes, but access checking and dependency resolution work differently.
 
-## 6. Kiểm chứng package không export
+## 6. Verifying unexported packages
 
-Để thấy rõ khác biệt về đóng gói, thử import lớp public InternalMessage trong package không export.
+To clearly observe the difference in encapsulation, try importing the public class `InternalMessage` in an unexported package.
 
-Mã kiểm tra:
+Test code:
 
 ~~~java
 package com.example.probe;
@@ -267,35 +267,35 @@ public class ClasspathProbe {
 }
 ~~~
 
-### 6.1. Biên dịch và chạy trên classpath
+### 6.1. Compiling and running on the classpath
 
 ~~~bash
 javac -cp mods/com.example.greeter.jar -d cp-probe-out cp-probe-src/com/example/probe/ClasspathProbe.java
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java -cp "cp-probe-out;mods/com.example.greeter.jar" com.example.probe.ClasspathProbe
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 java -cp "cp-probe-out:mods/com.example.greeter.jar" com.example.probe.ClasspathProbe
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Internal package detail
 ~~~
 
-Classpath cho phép probe sử dụng public class trong package này vì module descriptor của greeter không được áp dụng khi JAR nằm trên classpath. Quy tắc truy cập Java thông thường vẫn được áp dụng.
+The classpath allows the probe to use the public class in this package because `greeter`'s module descriptor is not enforced when the JAR is on the classpath. Standard Java access rules still apply.
 
-### 6.2. Biên dịch cùng mã trên module path
+### 6.2. Compiling the same code on the module path
 
-Tạo module descriptor cho probe:
+Create a module descriptor for the probe:
 
 ~~~java
 module com.example.probe {
@@ -303,51 +303,51 @@ module com.example.probe {
 }
 ~~~
 
-Đặt module-info.java và ClasspathProbe.java trong cấu trúc nguồn của module com.example.probe, rồi biên dịch:
+Place `module-info.java` and `ClasspathProbe.java` in the source structure of module `com.example.probe`, then compile:
 
 ~~~bash
 javac --module-path mods --module-source-path probe-module-src -d probe-module-out -m com.example.probe
 ~~~
 
-Compiler từ chối truy cập package internal vì module greeter không export package đó. Diagnostic có dạng:
+The compiler rejects access to the `internal` package because module `greeter` does not export that package. The diagnostic looks like:
 
 ~~~text
 error: package com.example.greeter.internal is not visible
 (package com.example.greeter.internal is declared in module com.example.greeter, which does not export it)
 ~~~
 
-Nếu package thực sự cần là API, module greeter phải công bố nó bằng exports. Nếu đó là chi tiết triển khai, hãy giữ package không export và cung cấp API công khai phù hợp.
+If the package truly needs to be API, module `greeter` must expose it with `exports`. If it is an implementation detail, keep the package unexported and provide an appropriate public API.
 
-Không nên thêm exports chỉ để làm mất lỗi biên dịch. Việc export package biến nó thành bề mặt API mà module khác có thể phụ thuộc.
+Do not add `exports` merely to silence a compiler error. Exporting a package turns it into an API surface that other modules can depend on.
 
-## 7. JAR không có module descriptor trên hai đường dẫn
+## 7. JARs without a module descriptor on both paths
 
-Một thư viện cũ có thể không chứa module-info.class.
+A legacy library may not contain `module-info.class`.
 
-Cùng JAR đó có cách tham gia runtime khác nhau:
+The same JAR participates in runtime differently:
 
-| Vị trí JAR | Cách module system xử lý |
+| JAR Location | How the module system handles it |
 |---|---|
-| Classpath | Các lớp thuộc unnamed module của class loader |
-| Module path | JAR trở thành automatic module có tên |
+| Classpath | Classes belong to the class loader's unnamed module |
+| Module path | JAR becomes a named automatic module |
 
 ### 7.1. Automatic-Module-Name
 
-Tác giả thư viện có thể thêm thuộc tính Automatic-Module-Name vào manifest:
+Library authors can add the `Automatic-Module-Name` attribute to the manifest:
 
 ~~~text
 Manifest-Version: 1.0
 Automatic-Module-Name: com.example.legacy
 ~~~
 
-Đóng gói thư viện và kiểm tra:
+Package the library and inspect:
 
 ~~~bash
 jar --create --file libs/legacy-utils.jar --manifest manifest.mf -C legacy-classes .
 jar --describe-module --file libs/legacy-utils.jar
 ~~~
 
-Output minh họa:
+Illustrative output:
 
 ~~~text
 No module descriptor found. Derived automatic module.
@@ -357,9 +357,9 @@ requires java.base mandated
 contains com.example.legacy
 ~~~
 
-Khi manifest có Automatic-Module-Name, giá trị đó được dùng làm tên automatic module. Nếu không có thuộc tính này, tên được suy ra từ tên file JAR và có thể thay đổi khi tên file thay đổi.
+When the manifest contains `Automatic-Module-Name`, that value is used as the automatic module name. If this attribute is absent, the name is derived from the JAR file name and can change when the file name changes.
 
-Một named module có thể phụ thuộc vào automatic module bằng requires:
+A named module can depend on an automatic module via `requires`:
 
 ~~~java
 module com.example.autoapp {
@@ -367,99 +367,99 @@ module com.example.autoapp {
 }
 ~~~
 
-Biên dịch và chạy module consumer với JAR trên module path:
+Compile and run the consumer module with the JAR on the module path:
 
 ~~~bash
 javac --module-path libs --module-source-path src-auto -d out-auto -m com.example.autoapp
 java --module-path "libs;out-auto" -m com.example.autoapp/com.example.autoapp.Main
 ~~~
 
-Trong ví dụ trên, dấu phân cách module path trên Windows là dấu chấm phẩy. Trên Linux hoặc macOS, thay bằng dấu hai chấm.
+In the example above, the module path separator on Windows is a semicolon. On Linux or macOS, replace it with a colon.
 
-Automatic module tự động export các package và đọc các module quan sát được trong cấu hình. Nó là cơ chế chuyển tiếp để thư viện chưa có descriptor tham gia module path. Khi có thể, tác giả nên chuyển sang named module tường minh để kiểm soát requires và exports rõ ràng hơn.
+An automatic module automatically exports its packages and reads observable modules in the configuration. It is a transitional mechanism for libraries without descriptors to join the module path. When possible, authors should migrate to an explicit named module to control `requires` and `exports` more clearly.
 
-## 8. Khác biệt về khả năng tương thích và cách chọn đường dẫn
+## 8. Differences in compatibility and choosing a path
 
-| Tình huống | Classpath | Module path |
+| Scenario | Classpath | Module path |
 |---|---|---|
-| Ứng dụng cũ chưa có module-info.java | Chạy trực tiếp theo cách truyền thống | Cần modular hóa ứng dụng hoặc dùng module phù hợp |
-| Thư viện có module-info.class | Descriptor không được dùng trên classpath | Thành named module |
-| Thư viện không có descriptor | Thuộc unnamed module | Thành automatic module |
-| Muốn bảo vệ package triển khai | Không có ranh giới module cho package đó | Có thể giữ package không export |
-| Muốn dependency được khai báo tường minh | Không có requires trong runtime classpath | Dùng requires trong module descriptor |
-| Chuyển đổi hệ thống theo từng phần | Hỗ trợ các thành phần chưa modular hóa | Có thể kết hợp named module với automatic module |
+| Legacy app without module-info.java | Runs directly in the traditional way | Requires modularizing the app or using appropriate modules |
+| Library with module-info.class | Descriptor is not used on the classpath | Becomes a named module |
+| Library without descriptor | Belongs to the unnamed module | Becomes an automatic module |
+| Wanting to protect implementation packages | No module boundary for those packages | Can keep packages unexported |
+| Wanting dependencies declared explicitly | No `requires` in classpath runtime | Use `requires` in the module descriptor |
+| Incremental system migration | Supports unmodularized components | Can combine named modules with automatic modules |
 
-### 8.1. Khi nào nên tiếp tục dùng classpath?
+### 8.1. When should you keep using the classpath?
 
-Classpath vẫn phù hợp khi:
+The classpath remains appropriate when:
 
-- Ứng dụng hoặc thư viện chưa cần module descriptor.
-- Tooling hoặc môi trường triển khai hiện tại dựa trên classpath.
-- Đang chuyển đổi một hệ thống lớn theo từng bước.
-- Dependency chưa thể được đặt trên module path trong cấu hình hiện tại.
+- The application or library does not yet need a module descriptor.
+- Current tooling or deployment environments are classpath-based.
+- Migrating a large system incrementally.
+- Dependencies cannot yet be placed on the module path in the current setup.
 
-### 8.2. Khi nào nên dùng module path?
+### 8.2. When should you use the module path?
 
-Module path phù hợp khi:
+The module path is appropriate when:
 
-- Muốn khai báo dependency rõ ràng bằng requires.
-- Muốn công bố API bằng exports và giữ package nội bộ không export.
-- Muốn phát hiện thiếu dependency khi phân giải module.
-- Muốn đóng gói runtime hoặc ứng dụng theo đồ thị module.
-- Cần tích hợp dịch vụ JPMS qua uses và provides.
+- You want to declare dependencies explicitly via `requires`.
+- You want to expose APIs via `exports` and keep internal packages unexported.
+- You want to detect missing dependencies during module resolution.
+- You want to package the runtime or application according to the module graph.
+- You need JPMS service integration via `uses` and `provides`.
 
-### 8.3. Kết hợp classpath và module path trong giai đoạn chuyển đổi
+### 8.3. Combining classpath and module path during migration
 
-Một ứng dụng có thể vẫn cần thư viện classpath trong khi một phần ứng dụng đã là named module. Tuy nhiên, named module không tự động đọc unnamed module. Nếu cần tích hợp tạm thời, có thể cấp quan hệ đọc lúc chạy:
+An application might still need classpath libraries while part of the application is already a named module. However, a named module does not automatically read the unnamed module. If temporary integration is needed, you can grant readability at runtime:
 
 ~~~bash
 java --add-reads com.example.app=ALL-UNNAMED --module-path mods -cp legacy-utils.jar -m com.example.app/com.example.app.Main
 ~~~
 
-Tùy chọn này tạo quan hệ đọc bổ sung từ com.example.app tới unnamed module. Nó không export package của named module và không thay thế thiết kế dependency dài hạn.
+This option creates an additional read relationship from `com.example.app` to the unnamed module. It does not export packages of the named module and does not replace long-term dependency design.
 
-Nếu có thể, hãy chuyển dependency lên module path để nó trở thành named module hoặc automatic module, sau đó khai báo requires theo tên module thực tế.
+When possible, move the dependency to the module path so it becomes a named module or automatic module, then declare `requires` using the actual module name.
 
-## 9. Các lỗi thường gặp
+## 9. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| ClassNotFoundException khi chạy classpath | Thiếu JAR hoặc đường dẫn classpath sai | Kiểm tra -cp, tên class và dấu phân cách theo hệ điều hành |
-| Module not found khi chạy module path | Module không có trên module path hoặc tên module không khớp | Kiểm tra tên module bằng jar --describe-module và cấu hình --module-path |
-| Package is not visible khi biên dịch module | Module nguồn không export package hoặc module đích không đọc module nguồn | Kiểm tra exports và requires |
-| Ứng dụng chạy trên classpath nhưng lỗi khi chuyển sang module path | Ứng dụng đang dựa vào package không export hoặc dependency chưa khai báo | Xác định package API, bổ sung requires/exports cần thiết hoặc thay đổi cách sử dụng API |
-| Cùng JAR có tên module khác dự kiến | Automatic module lấy tên từ manifest hoặc tên file | Đặt Automatic-Module-Name ổn định và kiểm tra bằng jar --describe-module |
-| Classpath chạy được nhưng module path không tìm thấy dependency | Dependency chỉ được thêm vào classpath hoặc không có trên module path | Đưa dependency vào module path và khai báo requires phù hợp |
-| Module descriptor có trong JAR nhưng ứng dụng vẫn chạy như classpath | JAR đang được đặt trên classpath | Kiểm tra lệnh chạy; dùng --module-path và -m để chạy named module |
+| ClassNotFoundException when running on classpath | Missing JAR or wrong classpath path | Check `-cp`, class name, and OS-specific separator |
+| Module not found when running on module path | Module missing from module path or module name mismatch | Check module name with `jar --describe-module` and `--module-path` configuration |
+| Package is not visible when compiling module | Source module does not export package or target module does not read source module | Check `exports` and `requires` |
+| App works on classpath but fails when moving to module path | App relies on unexported packages or undeclared dependencies | Identify API packages, add required `requires`/`exports`, or adjust API usage |
+| Same JAR has a different module name than expected | Automatic module gets its name from manifest or file name | Set a stable `Automatic-Module-Name` and inspect with `jar --describe-module` |
+| Classpath works but module path cannot find dependency | Dependency was only added to classpath or is absent from module path | Put dependency on module path and declare appropriate `requires` |
+| Module descriptor exists in JAR yet app still runs as classpath | JAR is being placed on the classpath | Inspect run command; use `--module-path` and `-m` to run a named module |
 
-## 10. Quy trình kiểm tra khi chuyển ứng dụng sang JPMS
+## 10. Verification workflow when migrating an application to JPMS
 
-1. Xác định chính xác JAR và phiên bản đang được chạy.
-2. Dùng jar --describe-module để kiểm tra module descriptor hoặc tên automatic module.
-3. Chạy bộ JAR hiện tại trên classpath và ghi nhận kết quả.
-4. Đưa các modular JAR lên module path, khai báo requires và chạy lại ứng dụng.
-5. Kiểm tra package public nào cần exports; giữ package triển khai không export nếu không cần công bố.
-6. Với thư viện chưa modular, kiểm tra Automatic-Module-Name hoặc tên automatic module được suy ra.
-7. Kiểm tra dependency runtime thực tế; một JAR có descriptor đúng vẫn có thể thiếu dependency khác trong module path.
-8. Chạy kiểm thử tích hợp để phát hiện truy cập reflection, service hoặc resource phụ thuộc vào cách nạp lớp.
-9. Chỉ gỡ bỏ classpath hoặc các tùy chọn tương thích tạm thời sau khi các dependency đã được chuyển đổi và kiểm thử đầy đủ.
+1. Identify the exact JARs and versions being run.
+2. Use `jar --describe-module` to inspect module descriptors or automatic module names.
+3. Run the current set of JARs on the classpath and record the results.
+4. Put modular JARs on the module path, declare `requires`, and re-run the application.
+5. Check which public packages need `exports`; keep implementation packages unexported if they do not need to be exposed.
+6. For unmodularized libraries, check `Automatic-Module-Name` or the derived automatic module name.
+7. Verify actual runtime dependencies; a JAR with a valid descriptor can still miss another dependency on the module path.
+8. Run integration tests to detect reflection, service, or resource accesses that depend on class-loading behavior.
+9. Remove the classpath or temporary compatibility options only after dependencies have been migrated and thoroughly tested.
 
 ## 11. Checklist
 
-- [ ] Đã xác định JAR nào nằm trên classpath và JAR nào nằm trên module path.
-- [ ] Đã kiểm tra module descriptor bằng jar --describe-module.
-- [ ] Đã hiểu rằng module-info.class không tạo named module khi JAR nằm trên classpath.
-- [ ] Đã phân biệt unnamed module với automatic module.
-- [ ] Đã kiểm tra Automatic-Module-Name cho thư viện chưa modular.
-- [ ] Đã kiểm tra requires và exports khi chạy trên module path.
-- [ ] Đã kiểm tra package nội bộ có bị truy cập ngoài dự kiến không.
-- [ ] Đã chạy cùng artifact trên cả hai đường dẫn khi cần tương thích.
-- [ ] Đã kiểm tra dependency và resource ở cấu hình runtime thực tế.
+- [ ] Identified which JARs reside on the classpath and which reside on the module path.
+- [ ] Inspected module descriptors using `jar --describe-module`.
+- [ ] Understood that `module-info.class` does not create a named module when a JAR is on the classpath.
+- [ ] Distinguished the unnamed module from automatic modules.
+- [ ] Checked `Automatic-Module-Name` for unmodularized libraries.
+- [ ] Verified `requires` and `exports` when running on the module path.
+- [ ] Checked whether internal packages are unexpectedly accessed.
+- [ ] Run the same artifacts on both paths when compatibility is needed.
+- [ ] Verified dependencies and resources under the actual runtime configuration.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Java SE 26 — java command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): tùy chọn classpath, module path và chạy module.
-- [Java SE 26 — javac command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): biên dịch module và cấu hình module path.
-- [Java SE 26 — jar command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html): tạo, liệt kê và mô tả module trong JAR.
-- [Java Language Specification, Java SE 26 — Modules](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): quy tắc module declaration, named module, automatic module và unnamed module.
-- [Dev.java — Organizing Code into Modules](https://dev.java/learn/organizing/modules/): hướng dẫn thực hành JPMS.
+- [Java SE 26 — java command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): classpath, module path, and running modules options.
+- [Java SE 26 — javac command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): compiling modules and configuring the module path.
+- [Java SE 26 — jar command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html): creating, listing, and describing modules in JARs.
+- [Java Language Specification, Java SE 26 — Modules](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): rules for module declarations, named modules, automatic modules, and unnamed modules.
+- [Dev.java — Organizing Code into Modules](https://dev.java/learn/organizing/modules/): practical JPMS guide.

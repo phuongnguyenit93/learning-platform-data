@@ -1,26 +1,26 @@
-# Chi phí bộ nhớ khi mỗi virtual thread giữ một bản sao dữ liệu
+# Memory Overhead When Each Virtual Thread Keeps a Copy of Data
 
-Virtual thread giúp tạo nhiều tác vụ đồng thời với chi phí luồng thấp hơn platform thread, nhưng không làm cho mỗi tác vụ trở nên miễn phí về bộ nhớ. Mỗi virtual thread vẫn cần đối tượng thread, trạng thái thực thi, stack chunks trên heap và các dữ liệu mà tác vụ giữ lại. Nếu mỗi virtual thread còn lưu một bản sao lớn của request context, buffer hoặc dữ liệu nghiệp vụ trong `ThreadLocal`, mức dùng heap có thể tăng gần theo số virtual thread đang giữ dữ liệu đó.
+Virtual threads allow creating many concurrent tasks with lower thread overhead than platform threads, but they do not make each task free in terms of memory. Each virtual thread still needs a thread object, execution state, stack chunks on the heap, and any data retained by the task. If each virtual thread also stores a large copy of a request context, buffer, or business data in `ThreadLocal`, heap usage can grow roughly with the number of virtual threads retaining that data.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), cần phân biệt một slot `ThreadLocal` riêng với một bản sao độc lập của object được lưu trong slot. Mỗi thread có vùng ánh xạ ThreadLocal riêng, nhưng nhiều thread có thể cùng giữ tham chiếu đến một object dùng chung. Bộ nhớ tăng mạnh khi ứng dụng thực sự tạo bản sao hoặc tạo object graph mới cho từng virtual thread.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), it is important to distinguish a separate `ThreadLocal` slot from an independent copy of the object stored in that slot. Each thread has its own ThreadLocal mapping region, but multiple threads can hold references to the same shared object. Memory rises sharply when the application actually creates copies or builds a new object graph per virtual thread.
 
-## Virtual thread nhẹ hơn platform thread nhưng vẫn dùng bộ nhớ
+## Virtual Threads Are Lighter Than Platform Threads but Still Use Memory
 
-Platform thread thường gắn với một OS thread và có stack native tương ứng. Virtual thread do JVM quản lý, có stack được lưu thành các heap stack chunks và có thể được mount lên carrier khi chạy rồi unmount khi chờ. Vì không cần một OS thread riêng cho mỗi virtual thread, ứng dụng có thể quản lý số lượng tác vụ đồng thời lớn hơn.
+A platform thread is typically backed by an OS thread and has a corresponding native stack. A virtual thread is managed by the JVM, has its stack stored as heap stack chunks, and can be mounted onto a carrier when running and unmounted when waiting. Because a dedicated OS thread is not needed for every virtual thread, an application can manage a larger number of concurrent tasks.
 
-Tuy nhiên, mỗi virtual thread vẫn cần bộ nhớ cho:
+However, each virtual thread still requires memory for:
 
-- Đối tượng `Thread` và trạng thái lập lịch, interruption, tên, ID.
-- Stack chunks chứa trạng thái thực thi khi virtual thread chạy hoặc tạm dừng.
-- Các tham chiếu và dữ liệu mà tác vụ đang giữ trong local variables, closure hoặc context.
-- Các cấu trúc `ThreadLocal`/`InheritableThreadLocal` đã được sử dụng bởi thread đó.
-- Những object được giữ gián tiếp qua các giá trị ThreadLocal, chẳng hạn map, buffer, request metadata hoặc object graph lớn.
+- The `Thread` object and its scheduling state, interruption state, name, and ID.
+- Stack chunks holding execution state while the virtual thread is running or suspended.
+- References and data held by the task in local variables, closures, or context.
+- The `ThreadLocal`/`InheritableThreadLocal` structures used by that thread.
+- Objects retained indirectly through ThreadLocal values, such as maps, buffers, request metadata, or large object graphs.
 
-Vì vậy, giảm số OS thread không đồng nghĩa với việc heap không tăng khi số virtual thread tăng. Nếu mỗi tác vụ giữ nhiều dữ liệu trong suốt thời gian chờ I/O, các object đó vẫn là live objects và chưa thể được garbage collector thu hồi.
+Therefore, reducing the number of OS threads does not mean heap usage stops growing as the number of virtual threads increases. If each task retains substantial data throughout I/O wait time, those objects remain live objects and cannot yet be reclaimed by the garbage collector.
 
-## ThreadLocal tạo vùng giá trị riêng cho từng thread
+## ThreadLocal Creates a Separate Value Slot per Thread
 
-`ThreadLocal<T>` cho phép mỗi thread có một giá trị riêng gắn với cùng một đối tượng `ThreadLocal`. Khi một thread gọi `set()` hoặc lần đầu gọi `get()` với `withInitial()`, giá trị được lưu trong vùng ThreadLocal của thread đó.
+`ThreadLocal<T>` lets each thread hold its own value associated with the same `ThreadLocal` instance. When a thread calls `set()`, or calls `get()` for the first time with `withInitial()`, the value is stored in that thread's ThreadLocal storage.
 
 ```java
 private static final ThreadLocal<byte[]> BUFFER =
@@ -32,21 +32,21 @@ static void process() {
 }
 ```
 
-Mỗi thread lần đầu gọi `BUFFER.get()` sẽ nhận một mảng 1 MiB riêng do initializer tạo ra. Nếu 10.000 virtual thread cùng gọi `process()` và đồng thời giữ giá trị này, riêng các mảng có thể chiếm khoảng 10.000 MiB, tương đương gần 9,77 GiB, chưa tính đối tượng thread, stack chunks, bảng ThreadLocal và các dữ liệu khác.
+Each thread calling `BUFFER.get()` for the first time receives its own 1 MiB array created by the initializer. If 10,000 virtual threads all call `process()` and retain this value simultaneously, the arrays alone can take roughly 10,000 MiB—nearly 9.77 GiB—not counting thread objects, stack chunks, ThreadLocal tables, and other data.
 
-`ThreadLocal.withInitial()` khởi tạo giá trị khi thread lần đầu gọi `get()`, không phải ngay khi tạo thread. Do đó, virtual thread không truy cập `BUFFER` sẽ không tạo mảng này. Chi phí thực tế phụ thuộc vào số thread đã truy cập, số ThreadLocal được dùng trên mỗi thread, kích thước object graph và thời gian các giá trị còn được giữ.
+`ThreadLocal.withInitial()` initializes the value when a thread first calls `get()`, not immediately upon thread creation. Consequently, virtual threads that never access `BUFFER` do not allocate this array. Actual overhead depends on how many threads access it, how many ThreadLocals are used per thread, the size of the object graph, and how long values are retained.
 
-Một cách ước lượng sơ bộ cho phần dữ liệu riêng là:
+A rough estimate for the per-thread private data portion is:
 
 \[
 M_{values} \approx N_{threads} \times S_{per\ thread}
 \]
 
-Trong đó `S_per thread` gồm giá trị ThreadLocal và object graph chỉ thuộc về thread đó. Đây không phải công thức tính chính xác heap: còn có header, alignment, bảng map, stack chunks, dữ liệu dùng chung và chi phí GC.
+Where `S_per thread` consists of the ThreadLocal values and the object graph owned exclusively by that thread. This is not an exact heap formula: there are also object headers, alignment, map tables, stack chunks, shared data, and GC overhead.
 
-## Một ThreadLocal riêng không đồng nghĩa với một bản sao object
+## A Separate ThreadLocal Does Not Mean an Object Copy
 
-Điểm quan trọng nhất khi đánh giá bộ nhớ là phân biệt tham chiếu với object được tham chiếu.
+The most important point when evaluating memory is distinguishing the reference from the referenced object.
 
 ```java
 private static final RequestPolicy POLICY = loadImmutablePolicy();
@@ -54,22 +54,22 @@ private static final ThreadLocal<RequestPolicy> CURRENT_POLICY =
         ThreadLocal.withInitial(() -> POLICY);
 ```
 
-Mỗi thread có một entry riêng trong ThreadLocal map, nhưng initializer trả về cùng tham chiếu `POLICY`. Nếu object đó thực sự immutable và có thể chia sẻ an toàn, payload lớn của policy không bị nhân bản cho từng thread. Vẫn có chi phí entry và tham chiếu trên mỗi thread, nhưng không phải toàn bộ object graph được sao chép.
+Each thread has its own entry in the ThreadLocal map, but the initializer returns the same `POLICY` reference. If that object is truly immutable and safely shareable, the large policy payload is not duplicated per thread. There is still entry and reference overhead per thread, but the entire object graph is not copied.
 
-Ngược lại, nếu initializer tạo object mới hoặc mã gọi `new RequestContext(...)`, `new HashMap<>(...)`, `clone()` hay deep copy cho từng virtual thread, mỗi thread có thể giữ một bản sao riêng. Khi đó, bộ nhớ tăng theo số bản sao đang sống.
+Conversely, if the initializer creates a new object or code calls `new RequestContext(...)`, `new HashMap<>(...)`, `clone()`, or deep copy per virtual thread, each thread can hold its own copy. In that case, memory grows with the number of live copies.
 
-| Cách lưu dữ liệu | Hành vi bộ nhớ thường gặp |
+| How Data Is Stored | Typical Memory Behavior |
 | --- | --- |
-| Mỗi thread giữ một tham chiếu đến cùng object immutable | Có entry theo thread; payload object có thể được chia sẻ |
-| Mỗi thread tạo một object nhỏ riêng | Có object riêng cho từng thread |
-| Mỗi thread deep-copy một object graph lớn | Payload có thể tăng gần tuyến tính theo số thread |
-| Nhiều ThreadLocal cùng được truy cập trên mỗi thread | Số entry và giá trị được giữ tăng theo số cặp thread/ThreadLocal |
+| Each thread holds a reference to the same immutable object | Per-thread entry exists; object payload can be shared |
+| Each thread creates a small private object | Dedicated object per thread |
+| Each thread deep-copies a large object graph | Payload can grow nearly linearly with thread count |
+| Many ThreadLocals accessed per thread | Entries and retained values grow with the number of thread/ThreadLocal pairs |
 
-Không nên dùng chung object mutable chỉ để tiết kiệm heap nếu nhiều thread có thể sửa nó đồng thời. Chia sẻ dữ liệu cần có tính bất biến hoặc cơ chế đồng bộ hóa phù hợp. Tiết kiệm bộ nhớ không được đánh đổi tính đúng đắn của dữ liệu.
+Do not share mutable objects just to save heap if multiple threads can modify them concurrently. Data sharing requires immutability or an appropriate synchronization mechanism. Saving memory must not come at the expense of data correctness.
 
-## InheritableThreadLocal có thể truyền tham chiếu, không tự deep-copy
+## InheritableThreadLocal Can Pass References Without Deep-Copying
 
-Virtual thread mặc định kế thừa các giá trị `InheritableThreadLocal` từ thread tạo nó. Cần lưu ý: hành vi mặc định của `InheritableThreadLocal.childValue(parentValue)` trả lại chính `parentValue`. Điều đó có nghĩa thread con nhận một tham chiếu đến cùng object, không tự động tạo bản sao độc lập.
+By default, a virtual thread inherits `InheritableThreadLocal` values from the thread that creates it. Note that the default behavior of `InheritableThreadLocal.childValue(parentValue)` returns `parentValue` itself. That means the child thread receives a reference to the same object rather than automatically creating an independent copy.
 
 ```java
 import java.util.HashMap;
@@ -93,9 +93,9 @@ static void startChild() throws InterruptedException {
 }
 ```
 
-Trong ví dụ, giá trị map được kế thừa theo tham chiếu. Nếu thread cha và thread con cùng sửa map, chúng có thể quan sát thay đổi của nhau và phát sinh race condition. Nếu override `childValue()` để sao chép map hoặc object graph, mỗi lần tạo thread con có thể phát sinh allocation và tăng bộ nhớ theo số thread.
+In the example, the map value is inherited by reference. If the parent and child threads both modify the map, they can observe each other's changes and introduce a race condition. If you override `childValue()` to copy the map or object graph, each child thread creation can trigger allocations and increase memory with thread count.
 
-Thread builder cho phép tắt kế thừa khi không cần truyền context:
+The thread builder lets you disable inheritance when context propagation is not needed:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -111,15 +111,15 @@ try (var executor = Executors.newThreadPerTaskExecutor(factory)) {
 }
 ```
 
-Mặc định của builder là kế thừa inheritable thread locals. Chỉ tắt khi ứng dụng đã có cách truyền context cần thiết qua tham số hoặc cơ chế khác; nếu tắt tùy tiện, thông tin như security context hoặc trace context có thể không còn sẵn trong tác vụ con.
+The builder's default is to inherit inheritable thread locals. Disable it only when the application already passes required context via parameters or another mechanism; disabling it indiscriminately may leave information such as security context or trace context unavailable in child tasks.
 
-## Thời gian sống của ThreadLocal value ảnh hưởng peak heap
+## ThreadLocal Value Lifetime Affects Peak Heap
 
-Giá trị ThreadLocal được giữ trong suốt thời gian thread còn giữ entry đó. Nếu một virtual thread chờ network trong vài giây và trong thời gian đó giữ một buffer 20 MiB, buffer vẫn là live object trong suốt thời gian chờ. Khi hàng nghìn tác vụ cùng chờ, các buffer có thể tạo ra peak heap rất lớn dù CPU không bận.
+A ThreadLocal value is retained as long as the thread holds that entry. If a virtual thread waits on network I/O for several seconds while holding a 20 MiB buffer, that buffer stays a live object for the entire wait. When thousands of tasks wait simultaneously, buffers can cause a massive heap peak even when the CPU is idle.
 
-Với virtual thread theo mô hình một thread cho mỗi task, thread thường kết thúc khi task hoàn tất. Khi thread kết thúc và không còn tham chiếu giữ nó hoặc dữ liệu của nó, các giá trị gắn với thread có thể trở nên eligible for garbage collection. Tuy nhiên, không nên dựa vào việc thu hồi xảy ra ngay lập tức: GC hoạt động theo chu kỳ và dữ liệu có thể còn được giữ bởi tham chiếu khác.
+With virtual threads using one thread per task, the thread typically terminates when the task finishes. Once the thread terminates and no other references retain it or its data, values attached to the thread can become eligible for garbage collection. However, do not rely on immediate reclamation: GC runs in cycles and data may still be retained by other references.
 
-`ThreadLocal.remove()` xóa giá trị của thread hiện tại khỏi ThreadLocal đó. Dùng `remove()` khi context hoặc buffer không còn cần thiết, nhất là trong tác vụ dài hoặc khi cùng thread tiếp tục xử lý nhiều đơn vị công việc. Với virtual thread chuyên biệt cho một task, việc thread kết thúc cũng kết thúc vòng đời của map, nhưng `remove()` vẫn hữu ích để giải phóng sớm dữ liệu lớn trước khi task hoàn toàn kết thúc.
+`ThreadLocal.remove()` removes the current thread's value from that ThreadLocal. Use `remove()` when the context or buffer is no longer needed, especially in long-running tasks or when the same thread continues processing multiple units of work. With a virtual thread dedicated to a single task, thread termination also ends the map's lifetime, yet `remove()` remains useful for releasing large data early before the task completely finishes.
 
 ```java
 private static final ThreadLocal<RequestContext> CURRENT = new ThreadLocal<>();
@@ -134,26 +134,26 @@ static void handle(RequestContext context) {
 }
 ```
 
-Không nhầm hành vi này với platform thread pool. Trong pool, một platform thread được tái sử dụng cho nhiều task; nếu không gọi `remove()`, context của task trước có thể còn hiện diện khi thread chạy task sau. Virtual thread thường không được tái sử dụng cho task tiếp theo, nhưng dữ liệu lớn vẫn chiếm heap trong suốt vòng đời của virtual thread.
+Do not confuse this behavior with a platform thread pool. In a pool, a platform thread is reused for many tasks; failing to call `remove()` can leave the previous task's context visible when the thread runs the next task. Virtual threads are generally not reused for subsequent tasks, yet large data still occupies heap throughout the virtual thread's lifetime.
 
-## Không dùng ThreadLocal để tạo một pool tài nguyên cho mỗi virtual thread
+## Do Not Use ThreadLocal to Create a Resource Pool per Virtual Thread
 
-Một anti-pattern là khởi tạo tài nguyên nặng trong ThreadLocal với giả định mỗi thread sẽ được tái sử dụng lâu dài:
+An anti-pattern is initializing a heavy resource inside ThreadLocal on the assumption that each thread will be reused long-term:
 
 ```java
 private static final ThreadLocal<DatabaseConnection> CONNECTION =
         ThreadLocal.withInitial(Database::openConnection);
 ```
 
-Nếu mỗi request chạy trên một virtual thread, mỗi thread có thể mở một connection riêng khi lần đầu truy cập. Một lượng lớn request đồng thời có thể tạo quá nhiều kết nối, vượt giới hạn database. Virtual thread không phải connection pool.
+If each request runs on a virtual thread, each thread can open its own connection on first access. A large volume of concurrent requests can open too many connections, exceeding database limits. Virtual threads are not a connection pool.
 
-Với tài nguyên có giới hạn như database connection, HTTP connection hoặc client session, hãy dùng pool hoặc semaphore được thiết kế để quản lý số lượng tài nguyên. Mỗi task lấy tài nguyên trong phạm vi cần thiết rồi trả lại bằng `try-with-resources` hoặc API tương ứng. Không giữ connection trong ThreadLocal chỉ để tránh truyền tham số.
+For bounded resources such as database connections, HTTP connections, or client sessions, use a pool or semaphore designed to manage resource count. Each task acquires a resource for the required scope and returns it using `try-with-resources` or the corresponding API. Do not keep connections in ThreadLocal merely to avoid passing parameters.
 
-Tương tự, tránh cấp một buffer lớn cho mọi virtual thread nếu buffer chỉ cần trong một đoạn ngắn. Có thể dùng buffer nhỏ hơn, tái sử dụng theo cơ chế pool có giới hạn, hoặc xử lý dữ liệu theo chunk để giảm peak heap. Pool cần có giới hạn và chính sách back-pressure; nếu không, nó chỉ chuyển nơi tích tụ bộ nhớ.
+Similarly, avoid allocating a large buffer for every virtual thread if the buffer is only needed briefly. You can use a smaller buffer, reuse buffers from a bounded pool, or process data in chunks to reduce peak heap. Any pool needs bounds and a back-pressure policy; otherwise, it merely shifts where memory accumulates.
 
-## Ưu tiên truyền context tường minh khi có thể
+## Prefer Passing Context Explicitly When Possible
 
-Nếu một phương thức cần request context để làm việc, truyền context qua tham số thường giúp nhìn rõ dependency và vòng đời dữ liệu:
+If a method needs a request context to do its work, passing the context as a parameter makes dependencies and data lifetime clear:
 
 ```java
 record RequestContext(String requestId, String tenantId) {}
@@ -164,7 +164,7 @@ static void handle(RequestContext context) {
 }
 ```
 
-Khi submit task, có thể truyền cùng một context immutable cho tác vụ nếu nó được chia sẻ an toàn:
+When submitting a task, you can pass the same immutable context to the task if it is safely shareable:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -181,38 +181,38 @@ static void submit(String requestId, String tenantId) throws Exception {
 }
 ```
 
-Việc truyền tham số không tự sao chép object. Nếu context immutable, nhiều task có thể dùng chung tham chiếu và tránh tạo bản sao không cần thiết. Nếu mỗi task cần dữ liệu mutable độc lập, hãy tạo bản sao có chủ đích và tính trước chi phí của nó.
+Passing parameters does not automatically copy objects. If the context is immutable, many tasks can share the same reference and avoid unnecessary copies. If each task needs independent mutable data, create a copy deliberately and account for its cost upfront.
 
-ThreadLocal vẫn có chỗ dùng khi cần tích hợp với API đồng bộ hiện hữu hoặc framework dựa trên thread context. Tuy nhiên, chỉ nên giữ dữ liệu nhỏ, cần thiết trong phạm vi task và có quy tắc cleanup rõ ràng.
+ThreadLocal still has a role when integrating with existing synchronous APIs or frameworks built around thread context. Still, store only small data needed within the task scope and enforce clear cleanup rules.
 
-## Đo bộ nhớ thay vì đoán từ số virtual thread
+## Measure Memory Instead of Guessing from Virtual Thread Counts
 
-Để xác định ThreadLocal có đang tạo áp lực heap hay không, hãy đo trong tải đại diện:
+To determine whether ThreadLocal is creating heap pressure, measure under representative load:
 
-1. Ghi nhận số virtual thread đồng thời và số task thực sự truy cập từng ThreadLocal.
-2. Dùng Java Flight Recorder với allocation profiling để tìm nơi tạo buffer, context hoặc object graph lớn.
-3. Chụp heap dump khi heap đang cao và xem dominator tree/retained size để xác định object nào giữ dữ liệu.
-4. Kiểm tra đường tham chiếu từ thread, ThreadLocal value hoặc closure tới object lớn.
-5. So sánh peak heap, allocation rate, GC frequency và latency trước/sau khi bỏ bản sao hoặc rút ngắn thời gian giữ dữ liệu.
-6. Thử ở nhiều mức concurrency; một giá trị nhỏ trên một task có thể trở thành vấn đề lớn khi nhân lên hàng nghìn task.
+1. Record the number of concurrent virtual threads and how many tasks actually access each ThreadLocal.
+2. Use Java Flight Recorder with allocation profiling to find where large buffers, contexts, or object graphs are created.
+3. Capture a heap dump when heap usage is high and inspect the dominator tree/retained size to identify which objects hold the data.
+4. Trace reference paths from threads, ThreadLocal values, or closures to large objects.
+5. Compare peak heap, allocation rate, GC frequency, and latency before and after eliminating copies or shortening retention lifetimes.
+6. Test across multiple concurrency levels; a small per-task value can become a major issue when multiplied by thousands of tasks.
 
-Không dùng số lượng OS thread làm đại diện cho số virtual thread hoặc số bản sao dữ liệu. Cũng không kết luận ThreadLocal là nguyên nhân chỉ vì heap tăng; cần kiểm tra object allocation và retained size để tìm đúng nguồn giữ bộ nhớ.
+Do not use OS thread count as a proxy for virtual thread count or data copy count. Also do not conclude ThreadLocal is the cause solely because heap rises; inspect object allocations and retained sizes to pinpoint the true source of memory retention.
 
-## Phân biệt với ScopedValue trong Java 21
+## Distinguishing from ScopedValue in Java 21
 
-Java 21 có Scoped Values ở trạng thái preview (JEP 446). API này hướng tới truyền dữ liệu bất biến theo phạm vi thực thi và có thể phù hợp với một số trường hợp context chỉ đọc. Tuy nhiên, trong phạm vi Java 21, đây vẫn là preview feature, cần bật `--enable-preview` và không nên trình bày như API ổn định mặc định cho production.
+Java 21 includes Scoped Values in preview (JEP 446). This API targets passing immutable data within an execution scope and can fit certain read-only context scenarios. However, within the scope of Java 21, it remains a preview feature requiring `--enable-preview` and should not be presented as a default stable API for production.
 
-Với mã Java 21 không dùng preview, có thể truyền context tường minh qua tham số hoặc dùng `ThreadLocal` với giá trị nhỏ, phạm vi rõ và cleanup phù hợp. Nếu chủ động thử Scoped Values, cần đánh giá trạng thái preview, khả năng tương thích JDK và kế hoạch nâng cấp riêng.
+For Java 21 code without preview enabled, pass context explicitly via parameters or use `ThreadLocal` with small values, clear scope, and proper cleanup. If actively experimenting with Scoped Values, evaluate its preview status, JDK compatibility, and a dedicated upgrade plan.
 
-## Quy trình kiểm soát bộ nhớ cho virtual thread
+## Memory Control Process for Virtual Threads
 
-1. **Ước lượng concurrency thực tế.** Xác định số virtual thread có thể cùng sống và thời gian mỗi task giữ dữ liệu.
-2. **Kiểm kê ThreadLocal.** Liệt kê các giá trị được tạo bởi `withInitial()`, `set()` và `InheritableThreadLocal`; xác định kích thước và vòng đời của chúng.
-3. **Phân biệt tham chiếu và bản sao.** Kiểm tra initializer hoặc `childValue()` có tạo object mới/deep copy hay chỉ trả lại tham chiếu dùng chung.
-4. **Giảm dữ liệu theo thread.** Chỉ lưu request ID hoặc context tối thiểu; truyền object immutable dùng chung khi an toàn.
-5. **Dọn dẹp đúng thời điểm.** Dùng `remove()` sau phạm vi sử dụng nếu dữ liệu không cần giữ đến cuối thread.
-6. **Giới hạn tài nguyên nặng.** Dùng connection pool, semaphore hoặc pool có giới hạn thay cho một resource trong mỗi ThreadLocal.
-7. **Kiểm soát kế thừa.** Chỉ truyền `InheritableThreadLocal` khi cần; cân nhắc `inheritInheritableThreadLocals(false)` nếu context được truyền theo cách khác.
-8. **Đo lại dưới tải.** Dùng JFR, heap dump và load test để xác nhận peak heap, allocation rate và latency cải thiện.
+1. **Estimate realistic concurrency.** Determine how many virtual threads may be alive simultaneously and how long each task holds data.
+2. **Inventory ThreadLocals.** List values created via `withInitial()`, `set()`, and `InheritableThreadLocal`; determine their sizes and lifetimes.
+3. **Distinguish references from copies.** Check whether initializers or `childValue()` allocate new objects/deep copies or return shared references.
+4. **Shrink per-thread data.** Store only a request ID or minimal context; pass shared immutable objects when safe.
+5. **Clean up at the right time.** Call `remove()` after the usage scope if data does not need to live until the end of the thread.
+6. **Bound heavy resources.** Use a connection pool, semaphore, or bounded pool instead of one resource per ThreadLocal.
+7. **Control inheritance.** Propagate `InheritableThreadLocal` only when needed; consider `inheritInheritableThreadLocals(false)` if context is passed differently.
+8. **Re-measure under load.** Use JFR, heap dumps, and load tests to verify improvements in peak heap, allocation rate, and latency.
 
-Virtual thread giúp giảm chi phí quản lý OS thread, nhưng dữ liệu mà mỗi task giữ vẫn tiêu tốn heap. Nếu mỗi virtual thread tạo một bản sao context hoặc buffer lớn, tổng bộ nhớ có thể tăng theo số task đồng thời. Hãy phân biệt entry ThreadLocal với object được tham chiếu, tránh deep-copy không cần thiết, giới hạn vòng đời dữ liệu và đo retained heap trên tải thực tế.
+Virtual threads reduce OS thread management overhead, but the data retained by each task still consumes heap. If every virtual thread creates a copy of a large context or buffer, total memory can grow with the number of concurrent tasks. Distinguish ThreadLocal entries from referenced objects, avoid unnecessary deep copies, limit data lifetimes, and measure retained heap under realistic load.

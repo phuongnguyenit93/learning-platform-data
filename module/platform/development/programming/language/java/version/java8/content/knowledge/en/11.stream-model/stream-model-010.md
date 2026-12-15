@@ -1,23 +1,23 @@
-# Lựa chọn Stream hoặc vòng lặp theo độ rõ ràng trong Java
+# Choosing Stream or Loop for Clarity in Java
 
-## 1. Câu hỏi đúng không phải “Stream hay vòng lặp nhanh hơn?”
+## 1. The Right Question Is Not "Is Stream or Loop Faster?"
 
-Java 8 giới thiệu **Stream API** để mô tả việc xử lý một dãy phần tử dưới dạng pipeline: lấy nguồn, lọc/biến đổi rồi thực hiện một phép kết thúc. Trước đó và cả hiện nay, các vòng lặp `for`, enhanced `for` và `while` vẫn là cấu trúc cơ bản, hữu ích của Java. Hai cách **không loại trừ nhau** và không có quy tắc “mã Java hiện đại thì bắt buộc phải dùng Stream”.
+Java 8 introduced the **Stream API** to describe processing a sequence of elements as a pipeline: take a source, filter/transform, then run a terminal operation. Both before and today, `for`, enhanced `for`, and `while` loops remain fundamental, useful Java constructs. The two approaches are **not mutually exclusive**, and there is no rule saying "modern Java code must use Streams."
 
-Ví dụ cùng một yêu cầu — chuẩn hóa và chọn tên hợp lệ — có thể viết dưới hai dạng:
+For example, the same requirement—normalizing and selecting valid names—can be written in two forms:
 
 ~~~java
-// Mảnh mã minh họa, cần nguồn names kiểu List<String>.
+// Illustrative snippet, requires source names of type List<String>.
 List<String> result = names.stream()
         .filter(name -> name != null && !name.isBlank())
         .map(String::trim)
         .toList();
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
-// Mảnh mã minh họa, cần imports List và ArrayList.
+// Illustrative snippet, requires List and ArrayList imports.
 List<String> result = new ArrayList<>();
 for (String name : names) {
     if (name == null || name.isBlank()) {
@@ -27,45 +27,45 @@ for (String name : names) {
 }
 ~~~
 
-Cả hai đều có thể diễn đạt đúng yêu cầu. Câu hỏi quan trọng là **người đọc có hiểu ngay trình tự xử lý, trạng thái, điều kiện dừng, lỗi và kết quả không?** Khả năng mở rộng, kiểm thử và hiệu năng cũng quan trọng, nhưng đừng hy sinh tính đúng đắn hoặc khả năng đọc chỉ vì thích một cú pháp.
+Both can express the requirement accurately. The key question is: **can a reader immediately grasp the processing sequence, state, stopping conditions, errors, and results?** Extensibility, testability, and performance matter too, yet never sacrifice correctness or readability just out of preference for a particular syntax.
 
-**Nguyên tắc làm việc:** ưu tiên **Stream** khi bài toán là một pipeline xử lý tập dữ liệu với các phép *lọc — ánh xạ — gom/giảm* rõ ràng; ưu tiên **vòng lặp** khi bài toán đòi hỏi các bước có trạng thái, điều khiển luồng phức tạp, dừng/thoát nhiều tầng, xử lý ngoại lệ theo từng phần tử hoặc side effect tuần tự rõ ràng. Khi hai dạng đều dễ hiểu, chọn theo quy ước nhóm và kiểm thử thực tế.
+**Working rule:** prefer **Stream** when the problem is a data-processing pipeline with clear *filter — map — collect/reduce* steps; prefer a **loop** when the problem requires stateful steps, complex control flow, multi-level break/exit, per-element exception handling, or explicit sequential side effects. When both are equally clear, choose according to team conventions and practical testing.
 
-Các nội dung dưới đây dùng Java 17+ cho các chương trình chạy đầy đủ. `Stream` là API từ Java 8; `List.of` có từ Java 9, `String.isBlank` từ Java 11, `Stream.toList()` từ Java 16 và `record` được chuẩn hóa từ Java 16. Các khác biệt phiên bản đều được ghi rõ để không nhầm API mới là Java 8 nguyên bản.
+The material below uses Java 17+ for complete runnable programs. `Stream` is a Java 8 API; `List.of` is from Java 9, `String.isBlank` from Java 11, `Stream.toList()` from Java 16, and `record` was standardized in Java 16. Version differences are noted explicitly so newer APIs are not mistaken for original Java 8 features.
 
-## 2. Mô hình tư duy: pipeline khai báo và thủ tục điều khiển
+## 2. Mental Model: Declarative Pipeline vs. Imperative Control
 
-### Stream mô tả **điều gì** xảy ra với dữ liệu
+### Stream Describes **What** Happens to Data
 
-Một pipeline có dạng:
+A pipeline has the form:
 
 ~~~text
-Nguồn           Trung gian                                  Kết thúc
+Source              Intermediate                                Terminal
 collection.stream() -> filter(...) -> map(...) -> distinct() -> toList()
 ~~~
 
-Những thao tác trung gian như `filter`, `map`, `flatMap`, `sorted` và `distinct` thường **lazy**: chúng ghi nhận công việc cần làm; khi terminal như `toList`, `collect`, `count`, `findFirst` hoặc `anyMatch` được gọi, pipeline mới được đánh giá theo quy tắc của Stream.
+Intermediate operations like `filter`, `map`, `flatMap`, `sorted`, and `distinct` are normally **lazy**: they record work to be done; when a terminal like `toList`, `collect`, `count`, `findFirst`, or `anyMatch` is called, the pipeline is evaluated under Stream rules.
 
-Một pipeline tốt thường đọc gần với câu yêu cầu nghiệp vụ:
+A good pipeline often reads close to the business requirement sentence:
 
-> Lấy các hóa đơn, chỉ giữ hóa đơn đã thanh toán, chuyển thành số tiền, rồi tính tổng.
+> Take the invoices, keep only paid ones, convert to amounts, and compute the total.
 
 ~~~java
-// Mảnh mã minh họa, Invoice có paid() và amount() thích hợp:
+// Illustrative snippet, Invoice has appropriate paid() and amount():
 long total = invoices.stream()
         .filter(Invoice::paid)
         .mapToLong(Invoice::amount)
         .sum();
 ~~~
 
-Trong code phù hợp, người đọc thấy rõ **nguồn**, **điều kiện**, **ánh xạ**, **terminal** và kiểu số của tổng.
+In well-written code, the reader clearly sees the **source**, **condition**, **mapping**, **terminal**, and numeric type of the sum.
 
-### Vòng lặp mô tả **trình tự thực hiện**
+### Loops Describe **Execution Sequence**
 
-Một vòng lặp thể hiện trực tiếp thứ tự, nhánh, cập nhật trạng thái và điểm dừng:
+A loop directly expresses order, branches, state updates, and stopping points:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 long total = 0;
 for (Invoice invoice : invoices) {
     if (!invoice.paid()) {
@@ -75,26 +75,26 @@ for (Invoice invoice : invoices) {
 }
 ~~~
 
-Điểm mạnh của vòng lặp là mọi thay đổi của `total`, điều kiện `continue` và các lệnh khác đều xuất hiện như những bước rõ ràng trong một block. Một vòng lặp ngắn, không chứa nhiều nhánh, có thể **dễ đọc ngang hoặc hơn** một pipeline Stream.
+A loop's strength is that every update to `total`, `continue` condition, and other statements appear as explicit steps inside a single block. A short loop without heavy branching can be **just as readable or more readable** than a Stream pipeline.
 
-**Kết luận:** không đánh giá code chỉ bằng số dòng. Một pipeline 5 lời gọi có thể dễ đọc hơn vòng lặp 12 dòng; cũng có pipeline 12 lời gọi lồng lambda và Optional phức tạp còn khó hiểu hơn vòng lặp 15 dòng.
+**Conclusion:** never judge code by line count alone. A 5-call pipeline can be easier to read than a 12-line loop; equally, a 12-call pipeline nesting complex lambdas and `Optional`s can be harder to understand than a 15-line loop.
 
-## 3. Những trường hợp Stream thường diễn đạt rõ hơn
+## 3. Cases Where Stream Usually Expresses Intent More Clearly
 
-Stream thường phù hợp khi dữ liệu đi qua các phép biến đổi **độc lập, dễ đặt tên** và kết quả là một giá trị hoặc một tập mới:
+Streams generally fit well when data flows through **independent, clearly named** transformations and the result is a new value or collection:
 
-- **Lọc**: `filter(predicate)`.
-- **Biến đổi**: `map(function)` hoặc primitive mapping như `mapToInt`.
-- **Trải phẳng** dữ liệu lồng nhau: `flatMap`.
-- **Loại trùng**: `distinct`.
-- **Sắp xếp**: `sorted(comparator)`.
-- **Phân nhóm/tổng hợp**: `collect(Collectors.groupingBy(...))`, `summingInt`, `counting`, `joining`.
-- **Tìm phần tử/thử điều kiện**: `findFirst`, `anyMatch`, `allMatch`, `noneMatch`.
-- **Đầu ra rõ ràng**: `toList` hoặc một collector phù hợp.
+- **Filtering**: `filter(predicate)`.
+- **Transforming**: `map(function)` or primitive mapping like `mapToInt`.
+- **Flattening** nested data: `flatMap`.
+- **Deduplicating**: `distinct`.
+- **Sorting**: `sorted(comparator)`.
+- **Grouping/aggregating**: `collect(Collectors.groupingBy(...))`, `summingInt`, `counting`, `joining`.
+- **Finding/testing conditions**: `findFirst`, `anyMatch`, `allMatch`, `noneMatch`.
+- **Clear output**: `toList` or an appropriate collector.
 
-Mỗi bước có thể tách thành helper method hoặc method reference có tên cụ thể, giúp người đọc nhận diện ý nghĩa mà không cần giải mã lambda dài.
+Each step can be extracted into a helper method or named method reference, helping readers recognize meaning without decoding long lambdas.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> labels = products.stream()
@@ -105,40 +105,40 @@ List<String> labels = products.stream()
         .toList();
 ~~~
 
-Đây là mảnh mã minh họa, giả sử `Product` có hai method nêu trên và đã import `Objects`. Nó biểu đạt tập hợp kết quả: **tên hiển thị đã sắp xếp của sản phẩm khả dụng**.
+This is an illustrative snippet assuming `Product` has the two methods above and `Objects` is imported. It expresses the result set: **sorted display names of available products**.
 
-### Khi nào pipeline bắt đầu khó đọc?
+### When Does a Pipeline Start Becoming Hard to Read?
 
-Cẩn thận nếu bạn phải:
+Be careful if you have to:
 
-- Đặt nhiều phép biến đổi có lambda dài hàng chục dòng.
-- Dùng `AtomicInteger` hoặc mảng một phần tử chỉ để có biến mutable ở bên ngoài lambda.
-- Dùng `peek` để cập nhật database, gửi email, ghi audit bắt buộc hoặc tạo side effect nghiệp vụ.
-- Lồng `Optional`, nhiều `flatMap` và `collect` khiến kiểu dữ liệu ở từng bước khó theo dõi.
-- Dùng `reduce` với accumulator thay đổi danh sách mutable hoặc phụ thuộc thứ tự trong khi kết quả có thể sai khi parallel.
-- Cần `break`, `continue` theo nhiều mức, `return` khỏi method chứa vòng lặp hay xử lý lỗi khác nhau cho từng phần tử.
+- Write multiple transformations with lambdas dozens of lines long.
+- Use `AtomicInteger` or single-element arrays solely to hold mutable state outside a lambda.
+- Use `peek` to update a database, send emails, write mandatory audits, or trigger business side effects.
+- Nest `Optional`, multiple `flatMap`s, and `collect`s so step-by-step types become hard to follow.
+- Use `reduce` with an accumulator mutating a list or depending on order where parallel execution would fail.
+- Need multi-level `break`, `continue`, `return` from the enclosing method, or distinct per-element error handling.
 
-Đừng cố đưa mọi thuật toán vào Stream. **Một API hiện đại không đồng nghĩa một cú pháp luôn là tốt nhất**.
+Do not force every algorithm into a Stream. **A modern API does not mean one syntax is always best.**
 
-## 4. Khi nào vòng lặp thường rõ hơn?
+## 4. When Loops Are Usually Clearer
 
-### 4.1. Trạng thái giữa các phần tử
+### 4.1. State Carried Across Elements
 
-Ví dụ cần chia các giá trị thành nhóm sao cho tổng mỗi nhóm không vượt một giới hạn. Việc xử lý giá trị hiện tại phụ thuộc **tổng đang tích lũy của nhóm trước**; đây là trạng thái tuyến tính:
+For instance, partitioning values into groups so each group's sum does not exceed a limit. Processing the current value depends on **the accumulated sum of the current group**; this is linear sequential state:
 
 ~~~text
-số hiện tại -> đủ chỗ trong nhóm? -> thêm vào
-                            không -> chốt nhóm cũ -> mở nhóm mới
+current number -> fits in group? -> add to group
+                            no   -> close old group -> open new group
 ~~~
 
-Một vòng lặp ghi rõ ranh giới nhóm và thời điểm reset trạng thái. Nếu biến việc này thành một `forEach` với nhiều biến mutable được capture qua object bao, bạn không làm thuật toán đơn giản hơn mà chỉ che đi state transition.
+A loop clearly shows group boundaries and when state resets. Turning this into a `forEach` capturing multiple mutable variables via wrapper objects does not simplify the algorithm; it only obscures state transitions.
 
-### 4.2. Dừng ở một điều kiện và trả về sớm
+### 4.2. Stopping on a Condition and Returning Early
 
-Nếu đang duyệt các bước một quy trình và phải **return cả method** khi nhận lỗi đầu tiên, vòng lặp biểu diễn `return` rất trực tiếp:
+When walking through validation steps and needing to **return from the whole method** on the first error, a loop expresses `return` directly:
 
 ~~~java
-// Mảnh mã minh họa, validate(...) trả Optional<Problem>.
+// Illustrative snippet, validate(...) returns Optional<Problem>.
 for (Item item : items) {
     Optional<Problem> problem = validate(item);
     if (problem.isPresent()) {
@@ -148,21 +148,21 @@ for (Item item : items) {
 return Optional.empty();
 ~~~
 
-Stream cũng có terminal `findFirst`, `anyMatch` và có thể short-circuit. Nó có thể **rõ hơn** vòng lặp khi điều kiện rất đơn giản. Nhưng nếu nhiều loại lỗi cần xử lý ngay, logging và rollback khác nhau, vòng lặp thường biểu đạt tốt hơn.
+Stream also has `findFirst` and `anyMatch` terminals that can short-circuit. It can be **clearer** than a loop when the condition is very simple. However, if multiple error types require immediate handling, distinct logging, and rollback, a loop usually expresses that better.
 
-### 4.3. Ngoại lệ kiểm tra và tài nguyên theo từng phần tử
+### 4.3. Checked Exceptions and Per-Element Resources
 
-Một đoạn nhập dữ liệu có thể cần: thử parse, ghi danh sách lỗi, báo vị trí dòng, bỏ qua một lỗi được phép, dừng với lỗi nghiêm trọng. Với một vòng lặp, `try/catch`, `continue`, `break` và `return` đều là control flow thông thường.
+An import routine might need to: try parsing, record an error list, report line numbers, skip tolerable errors, and abort on fatal errors. In a loop, `try/catch`, `continue`, `break`, and `return` are standard control flow.
 
-Trong Stream, `Function.apply` và `Predicate.test` của các interface chuẩn không khai báo checked exception tùy ý. Có thể dùng helper trả `Result`/record kết quả từng phần tử, nhưng điều đó **chỉ nên làm nếu kết quả trung gian có giá trị thiết kế thật sự**, không phải để giữ bằng được cú pháp Stream.
+In Streams, standard `Function.apply` and `Predicate.test` interfaces do not declare arbitrary checked exceptions. You can write a helper returning a per-element `Result`/record, yet you should **only do so if intermediate results have real design value**, not merely to force Stream syntax.
 
-### 4.4. Nhiều side effects bắt buộc có thứ tự
+### 4.4. Multiple Mandatory Ordered Side Effects
 
-Nếu mỗi phần tử phải gọi một API bên ngoài theo thứ tự, xử lý retry, áp backoff, cập nhật checkpoint và rollback, vòng lặp tuần tự thường phản ánh đúng mô hình vận hành. Stream `forEach` có thể dùng cho một side effect đơn giản, nhưng không phải lựa chọn mặc định tốt cho một workflow I/O nhiều nhánh.
+If each element must call an external API in order, handle retries, apply backoff, update checkpoints, and roll back, a sequential loop accurately reflects the operational model. Stream `forEach` works for a simple side effect, yet is not a good default for multi-branch I/O workflows.
 
-## 5. Ví dụ chạy đầy đủ 1: hai cách có cùng kết quả
+## 5. Complete Runnable Example 1: Two Approaches with the Same Result
 
-Tạo tệp **StreamOrLoopDemo.java**:
+Create the file **StreamOrLoopDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -214,14 +214,14 @@ public class StreamOrLoopDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac StreamOrLoopDemo.java
 java StreamOrLoopDemo
 ~~~
 
-Stdout dự kiến chính xác:
+Exact expected stdout:
 
 ~~~text
 loop=[AN, BINH, LAN, BAO]
@@ -230,22 +230,22 @@ same=true
 source-size=6
 ~~~
 
-### Phân tích lựa chọn
+### Choice Analysis
 
-- Vòng lặp diễn đạt rõ một phiên duyệt, phép chuẩn hóa, kiểm tra rỗng, tập `seen` và việc thêm vào kết quả.
-- Stream trình bày tuyến biến đổi từ đầu vào sang kết quả bằng các operation có tên, không đòi người đọc theo dõi biến `seen` và `result`.
-- `distinct()` trên stream có encounter order giữ phần tử đầu tiên trong mỗi nhóm bằng nhau, tương ứng với `LinkedHashSet` trong ví dụ.
-- `Locale.ROOT` giúp phép uppercase không dựa vào locale mặc định, làm ví dụ ổn định.
-- `source` chỉ chứa các `String` không null; nếu cho phép null, **cả hai cách cần xử lý null rõ ràng** trước `trim()`.
-- Danh sách từ `Stream.toList()` là **unmodifiable**; `ArrayList` từ vòng lặp có thể sửa. Hai cách hiện tại cho **nội dung giống nhau**, nhưng chưa có **hợp đồng mutability giống nhau**. Đây là khác biệt cần xét trước khi thay thế trong production.
+- The loop explicitly expresses one traversal pass, normalization, blank check, the `seen` set, and appending to the result.
+- The Stream presents a transformation pipeline from input to output using named operations, without requiring the reader to track `seen` and `result`.
+- `distinct()` on an encounter-ordered stream retains the first element in each equal group, corresponding to `LinkedHashSet` in the example.
+- `Locale.ROOT` keeps uppercasing independent of the default locale, making the example deterministic.
+- `source` holds only non-null `String`s; if nulls are allowed, **both approaches must handle null explicitly** before `trim()`.
+- The list from `Stream.toList()` is **unmodifiable**; the `ArrayList` from the loop is modifiable. The two approaches currently produce **identical contents**, yet do not share **the same mutability contract**. This difference must be checked before substituting in production.
 
-Nếu contract yêu cầu `List` có thể sửa, đổi terminal Stream thành `collect(Collectors.toCollection(ArrayList::new))`. Nếu contract cần danh sách không sửa được ở cả hai cách, có thể trả `List.copyOf(result)` ở nhánh vòng lặp khi dữ liệu thích hợp. **Tính tương đương không chỉ là `equals` của kết quả**.
+If the contract requires a modifiable `List`, change the Stream terminal to `collect(Collectors.toCollection(ArrayList::new))`. If the contract requires an unmodifiable list in both, you can return `List.copyOf(result)` in the loop branch when data allows. **Equivalence is not merely `equals` on the result.**
 
-## 6. Stream làm nổi bật kiểu biến đổi, vòng lặp làm nổi bật biến trạng thái
+## 6. Streams Highlight Transformation Types; Loops Highlight State Variables
 
-Một cách đánh giá nhanh là xem biến nào người đọc phải theo dõi.
+A quick evaluation method is checking which variables the reader has to track.
 
-Với Stream:
+With Stream:
 
 ~~~java
 orders.stream()
@@ -254,9 +254,9 @@ orders.stream()
         .sum();
 ~~~
 
-các giá trị tạm được truyền qua pipeline; thông thường không có biến mutable bên ngoài. Người đọc tập trung vào kiểu dữ liệu và operator.
+temporary values flow through the pipeline; normally there are no external mutable variables. The reader focuses on data types and operators.
 
-Với vòng lặp:
+With a loop:
 
 ~~~java
 long sum = 0;
@@ -267,36 +267,36 @@ for (Order order : orders) {
 }
 ~~~
 
-chỉ một biến trạng thái `sum` và một nhánh. Nó cũng rất rõ ràng. Không có lý do kỹ thuật để kết luận một trong hai “kém chuyên nghiệp” hơn.
+there is only one state variable `sum` and one branch. It is also very clear. There is no technical reason to judge either one "less professional."
 
-Nhưng nếu vòng lặp có bảy biến cập nhật, bốn mức lồng và nhiều nhánh `continue`, hãy xem có thể tách một phần lọc/biến đổi thành hàm hay Stream không. Ngược lại, nếu một Stream phải giữ state qua `AtomicReference`, `StringBuilder` bên ngoài và `peek`, thử viết lại bằng vòng lặp. **Cần tối ưu ý nghĩa, không tối ưu số dấu ngoặc.**
+However, if a loop updates seven variables across four nesting levels with many `continue` branches, check whether part of the filtering/mapping can be extracted into functions or a Stream. Conversely, if a Stream must hold state through external `AtomicReference`, `StringBuilder`, and `peek`, try rewriting it as a loop. **Optimize for meaning, not bracket count.**
 
-## 7. Dừng sớm: `break`/`return` và Stream short-circuit
+## 7. Early Exit: `break`/`return` vs. Stream Short-Circuit
 
-Vòng lặp có thể dừng bằng `break`, `return` hoặc tiếp tục bằng `continue`. Stream cung cấp nhiều terminal short-circuit:
+Loops can stop with `break`, `return`, or skip with `continue`. Streams provide several short-circuiting terminals:
 
-- `findFirst()`: lấy phần tử đầu tiên theo encounter order nếu có.
-- `findAny()`: lấy một phần tử bất kỳ; không cam kết là đầu tiên, đặc biệt trong parallel.
-- `anyMatch(predicate)`: dừng khi tìm được phần tử thỏa.
-- `allMatch(predicate)`: dừng khi tìm được phần tử **không** thỏa.
-- `noneMatch(predicate)`: dừng khi tìm được phần tử thỏa.
+- `findFirst()`: takes the first element in encounter order if available.
+- `findAny()`: takes any element; no guarantee it is the first, especially in parallel.
+- `anyMatch(predicate)`: stops upon finding a matching element.
+- `allMatch(predicate)`: stops upon finding a **non**-matching element.
+- `noneMatch(predicate)`: stops upon finding a matching element.
 
-Các phép `limit` và `takeWhile` là intermediate có thể giới hạn việc xử lý; `takeWhile` được thêm từ Java 9. Không phải mọi terminal cần duyệt toàn bộ nguồn.
+`limit` and `takeWhile` are intermediates that can bound processing; `takeWhile` was added in Java 9. Not every terminal needs to traverse the entire source.
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean hasInvalid = values.stream()
         .anyMatch(value -> value < 0);
 ~~~
 
-Điều kiện này đơn giản và dễ đọc; Stream có ưu thế vì không cần biến mutable `hasInvalid` và nhánh `break`.
+This condition is simple and readable; Stream has an advantage by avoiding a mutable `hasInvalid` variable and `break` branch.
 
-Trong tình huống cần **vị trí đầu tiên** của dữ liệu không hợp lệ, vòng lặp dùng index trực tiếp; Stream có thể dùng `IntStream.range(...)`, nhưng độ rõ ràng phụ thuộc mức phức tạp.
+When you need the **first index** of invalid data, a loop uses the index directly; a Stream can use `IntStream.range(...)`, though clarity depends on overall complexity.
 
-## 8. Ví dụ chạy đầy đủ 2: tìm vị trí lỗi đầu tiên
+## 8. Complete Runnable Example 2: Finding the First Error Index
 
-Tạo file **EarlyExitChoiceDemo.java**:
+Create the file **EarlyExitChoiceDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -331,7 +331,7 @@ public class EarlyExitChoiceDemo {
 }
 ~~~
 
-Biên dịch/chạy JDK 17+:
+Compile/run on JDK 17+:
 
 ~~~bash
 javac EarlyExitChoiceDemo.java
@@ -346,25 +346,25 @@ stream-index=2
 loop-checked=3
 ~~~
 
-Hai cách đều tìm được vị trí 2. Với vòng lặp, `checkedLoop` diễn đạt rõ số lần đã kiểm tra. Với Stream, `IntStream.range(...).filter(...).findFirst()` diễn đạt ý định **vị trí đầu tiên thỏa điều kiện**. Trong ví dụ tuần tự này, `findFirst()` dừng khi tìm được chỉ số 2.
+Both find index 2. In the loop, `checkedLoop` explicitly expresses how many checks ran. In the Stream, `IntStream.range(...).filter(...).findFirst()` expresses the intent **first index matching the condition**. In this sequential example, `findFirst()` stops once index 2 is found.
 
-**Không thêm biến đếm bên ngoài `filter` để “tái tạo” `checkedLoop` nếu nó không phục vụ yêu cầu nghiệp vụ.** Bộ đếm side effect dễ gây nhầm lẫn khi pipeline được tối ưu hoặc chuyển sang parallel. Nếu số phần tử đã kiểm tra thật sự là output cần thiết, vòng lặp hoặc một thuật toán trả kết quả có cấu trúc sẽ rõ và đáng tin hơn.
+**Do not add an external counter inside `filter` to "reproduce" `checkedLoop` if it serves no business requirement.** Side-effect counters cause confusion when pipelines are optimized or switched to parallel. If the number of inspected elements is genuinely a required output, a loop or an algorithm returning a structured result is clearer and more reliable.
 
-### Lưu ý về `Optional` và kết quả không có phần tử
+### Note on `Optional` and Missing Results
 
-`IntStream.findFirst()` trả `OptionalInt`; `orElse(-1)` tạo sentinel khi không tìm thấy lỗi. Chỉ dùng `-1` khi hợp đồng đã quy định nó nghĩa là “không có vị trí”. Một API phức tạp có thể trả `OptionalInt` ra ngoài thay vì che sự vắng mặt thành một số nguyên đặc biệt.
+`IntStream.findFirst()` returns `OptionalInt`; `orElse(-1)` produces a sentinel when no error is found. Only use `-1` when the contract defines it as "no index." A complex API might return `OptionalInt` directly rather than masking absence as a special integer.
 
-## 9. Trạng thái tích lũy theo từng bước: vòng lặp thường thắng về độ rõ ràng
+## 9. Step-by-Step Accumulated State: Loops Usually Win on Clarity
 
-Không phải mọi phép “gộp” đều nên trở thành `reduce` hoặc `collect`. Các phép gom với toán tử kết hợp rõ ràng như tổng, max, nhóm theo key có collector phù hợp. Nhưng thuật toán **phụ thuộc thứ tự và quyết định dựa trên trạng thái trước đó** đôi khi hợp với vòng lặp hơn.
+Not every "combine" operation should become `reduce` or `collect`. Aggregations with clear associative operators like sum, max, or grouping by key have suitable collectors. However, algorithms **dependent on order and prior-state decisions** often fit loops better.
 
-Ví dụ: gom dãy số thành các nhóm liên tiếp; tổng mỗi nhóm không vượt `7`. Khi thêm một số khiến tổng vượt `7`, chốt nhóm hiện tại rồi mở nhóm mới. Đây là quy trình greedy có ranh giới và trạng thái tường minh.
+Example: group a sequence of numbers into contiguous batches whose sum does not exceed `7`. When adding a number would push the sum over `7`, finalize the current group and start a new one. This is a greedy process with explicit boundaries and state.
 
-Một phiên bản Stream bằng `forEach` và trạng thái mutable bên ngoài không tự tốt hơn. Trong parallel stream, logic giữ nhóm theo thứ tự càng khó đúng. Vòng lặp làm rõ việc các phần tử **phải được duyệt theo thứ tự** và ranh giới nhóm **phụ thuộc kết quả trước đó**.
+A Stream version using `forEach` and external mutable state is not inherently better. In parallel streams, ordered grouping logic becomes even harder to get right. A loop makes clear that elements **must be traversed in order** and group boundaries **depend on prior results**.
 
-## 10. Ví dụ chạy đầy đủ 3: thuật toán phân nhóm có trạng thái
+## 10. Complete Runnable Example 3: Stateful Grouping Algorithm
 
-Tạo tệp **StatefulGroupingLoopDemo.java**:
+Create the file **StatefulGroupingLoopDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -415,7 +415,7 @@ public class StatefulGroupingLoopDemo {
 }
 ~~~
 
-Lệnh chạy:
+Run commands:
 
 ~~~bash
 javac StatefulGroupingLoopDemo.java
@@ -429,25 +429,25 @@ groups=[[4, 3], [5, 2], [1]]
 count=3
 ~~~
 
-Vì sao chọn vòng lặp?
+Why choose a loop?
 
-1. `current` và `sum` là trạng thái có mục đích rõ ràng.
-2. Mỗi số phải được xử lý đúng thứ tự xuất hiện.
-3. Điều kiện chốt nhóm và reset được nhìn thấy tại cùng vị trí.
-4. Validation đầu vào nằm ngay trước thao tác cộng vào nhóm.
-5. Kết quả trả về là bản sao không sửa được ở các tầng được tạo, giảm nguy cơ caller chỉnh nhóm sau khi xây.
-6. Một pipeline Stream có side effects ghi vào `current` và `groups` sẽ khó dùng đúng với parallel và không làm giảm phức tạp thuật toán.
+1. `current` and `sum` are state with clear purpose.
+2. Each number must be processed strictly in appearance order.
+3. Group finalization and reset conditions appear right together.
+4. Input validation sits directly before adding to the group.
+5. The return value is unmodifiable copies at each created level, reducing the risk of callers mutating groups after construction.
+6. A Stream pipeline with side effects writing into `current` and `groups` would be hard to make parallel-safe and would not reduce algorithmic complexity.
 
-Nếu cần tính tổng toàn bộ số đơn thuần, `numbers.stream().mapToInt(Integer::intValue).sum()` mới là ví dụ phù hợp của Stream. **Sự lựa chọn phụ thuộc cấu trúc bài toán**, không phụ thuộc việc dữ liệu có ở dạng List hay không.
+If you simply need the total sum of all numbers, `numbers.stream().mapToInt(Integer::intValue).sum()` is the right place for a Stream. **The choice depends on problem structure**, not whether data happens to be in a List.
 
-## 11. Phân nhóm/tổng hợp nhiều phần tử: Stream có collector sẵn rất tiện
+## 11. Multi-Element Grouping/Aggregation: Built-in Stream Collectors Are Very Convenient
 
-Java Stream mạnh ở các bài toán `groupingBy`, `partitioningBy`, `joining`, `summingInt`, `mapping`. Chúng thể hiện mục tiêu tổng hợp tập dữ liệu mà không cần người đọc theo dõi cách tạo và cập nhật `Map`.
+Java Streams excel at `groupingBy`, `partitioningBy`, `joining`, `summingInt`, and `mapping`. They express the dataset aggregation goal without making the reader trace how a `Map` is created and updated.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh mã minh họa, Invoice là record có category() và amount().
+// Illustrative snippet, Invoice is a record with category() and amount().
 Map<String, Integer> totals = invoices.stream()
         .collect(Collectors.groupingBy(
                 Invoice::category,
@@ -455,23 +455,23 @@ Map<String, Integer> totals = invoices.stream()
                 Collectors.summingInt(Invoice::amount)));
 ~~~
 
-Nghĩa là “nhóm hóa đơn theo category, sắp xếp key theo thứ tự tự nhiên và cộng amount trong mỗi nhóm”. Nếu nhóm đã dùng collectors thành thạo, cách viết này rất rõ.
+This reads as "group invoices by category, sort keys in natural order, and sum `amount` within each group." If the team is comfortable with collectors, this style is very clear.
 
-Vòng lặp có thể đơn giản không kém khi logic là phép merge:
+A loop can be just as simple when the logic is a `merge`:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 Map<String, Integer> totals = new TreeMap<>();
 for (Invoice item : invoices) {
     totals.merge(item.category(), item.amount(), Integer::sum);
 }
 ~~~
 
-Hai cách đều hợp lý; không nên tranh luận theo sở thích nếu cả hai đều có ý nghĩa tốt. Cần xem xét null keys, overflow của `int`, hợp đồng `Map` được trả về, tính thread-safe và loại `Map` khi dùng trong sản phẩm thật.
+Both are reasonable; do not argue over style preferences when both convey meaning well. Consider null keys, `int` overflow, returned `Map` contract, thread safety, and `Map` type in production code.
 
-## 12. Ví dụ chạy đầy đủ 4: tổng hợp bằng Stream và vòng lặp
+## 12. Complete Runnable Example 4: Aggregating with Stream vs. Loop
 
-Tạo file **StreamVsLoopGroupingDemo.java**:
+Create the file **StreamVsLoopGroupingDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -519,14 +519,14 @@ public class StreamVsLoopGroupingDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac StreamVsLoopGroupingDemo.java
 java StreamVsLoopGroupingDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 loop={book=27, pen=5}
@@ -534,13 +534,13 @@ stream={book=27, pen=5}
 same=true
 ~~~
 
-Ở đây `TreeMap` được chọn để thứ tự key in ra ổn định trong ví dụ. Cả hai method trả một `Map` có thể thay đổi. `Collectors.groupingBy` không được mặc định là `TreeMap` nếu bạn không chỉ định map factory như trong ví dụ; loại map có thể khác theo collector.
+Here `TreeMap` was chosen so printed key order is stable in the example. Both methods return a modifiable `Map`. `Collectors.groupingBy` does not default to `TreeMap` unless you supply a map factory as shown; the map type may vary by collector.
 
-Nếu có tổng tiền lớn, `int` có thể overflow; thiết kế thực tế cân nhắc `long`, `BigDecimal` hoặc kiểu tiền tệ phù hợp, dù dùng Stream hay vòng lặp.
+For large total amounts, `int` can overflow; real-world designs consider `long`, `BigDecimal`, or an appropriate currency type regardless of whether Stream or loop is used.
 
-## 13. Độ rõ ràng trong xử lý ngoại lệ
+## 13. Clarity in Exception Handling
 
-Một pipeline có chuỗi như:
+A pipeline chain like:
 
 ~~~java
 inputs.stream()
@@ -549,16 +549,16 @@ inputs.stream()
         .toList();
 ~~~
 
-sẽ ném `NumberFormatException` nếu gặp input không phải số nguyên hợp lệ. Nếu yêu cầu là **fail fast** ở input sai đầu tiên, hành vi đó có thể phù hợp. Nếu yêu cầu là thu thập **tất cả lỗi** và vẫn trả các giá trị hợp lệ, một vòng lặp với `try/catch` rõ ràng thường dễ đọc hơn.
+will throw `NumberFormatException` upon encountering an input that is not a valid integer. If the requirement is **fail fast** on the first invalid input, this behavior can fit well. If the requirement is to collect **all errors** while still returning valid values, a loop with explicit `try/catch` is usually easier to read.
 
-Với Stream, có thể viết helper chuyển `String` thành một result object biểu diễn thành công/thất bại và tiếp tục gom bằng collector, nhưng không nên tạo cả hệ thống wrapper chỉ để tránh một vòng lặp 12 dòng. Nếu dữ liệu parse được tái sử dụng ở nhiều nơi, kiểu `ParseResult` và các hàm `map`/ `flatMap` lại có thể là thiết kế đáng giá.
+With Streams, you can write a helper converting `String` into a result object representing success/failure and continue collecting, yet you should not invent a whole wrapper system just to avoid a 12-line loop. Conversely, if parsed results are reused across many places, a `ParseResult` type with `map`/`flatMap` helpers can be a worthwhile design.
 
-### Không giấu lỗi trong lambda
+### Do Not Hide Errors Inside Lambdas
 
-Tránh pattern:
+Avoid this pattern:
 
 ~~~java
-// Mảnh mã minh họa về cách xử lý lỗi thiếu hợp đồng:
+// Illustrative snippet of exception handling lacking a clear contract:
 inputs.stream().map(s -> {
     try {
         return Integer.parseInt(s);
@@ -568,11 +568,11 @@ inputs.stream().map(s -> {
 });
 ~~~
 
-Giá trị `0` có thể là dữ liệu hợp lệ hoặc đầu vào không hợp lệ; cả hai bị gộp lại khiến consumer không biết nguyên nhân. Nếu quyết định fallback về 0 là một yêu cầu nghiệp vụ thật, cần tài liệu hóa và kiểm thử; không dùng nó chỉ để tránh exception trong `map`.
+The value `0` could be valid data or invalid input; both are conflated so consumers cannot tell the cause. If falling back to `0` is a genuine business requirement, document and test it; do not use it merely to suppress exceptions inside `map`.
 
-## 14. Ví dụ chạy đầy đủ 5: parse, lọc và ghi nhận lỗi
+## 14. Complete Runnable Example 5: Parsing, Filtering, and Recording Errors
 
-Tạo file **ParsingWithLoopDemo.java**:
+Create the file **ParsingWithLoopDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -608,7 +608,7 @@ public class ParsingWithLoopDemo {
 }
 ~~~
 
-Biên dịch/chạy JDK 17+:
+Compile/run on JDK 17+:
 
 ~~~bash
 javac ParsingWithLoopDemo.java
@@ -623,46 +623,46 @@ invalid=[bad]
 non-positive=2
 ~~~
 
-Điểm mạnh của vòng lặp ở đây là **ba kết quả độc lập** có cách xây khác nhau: giá trị dương hợp lệ, input không parse được, và số lượng giá trị không dương. Người đọc thấy rõ rằng `bad` không bị biến âm thầm thành `0`.
+The strength of a loop here is **three independent outputs** constructed in different ways: valid positive values, unparseable inputs, and count of non-positive values. Readers clearly see that `bad` is not silently turned into `0`.
 
-Về mặt thiết kế production, nếu danh sách lỗi cần có vị trí dòng hoặc nguyên nhân, có thể dùng record `InvalidRow(int index, String input, String reason)` rồi thêm vào `invalid`. Nếu cần phép parse này ở nhiều chỗ, tách helper trả một kiểu kết quả có trạng thái rõ thay vì lặp lại `try/catch` ở nhiều nơi.
+In production design, if the error list needs line indices or reasons, you can use a record `InvalidRow(int index, String input, String reason)` and add it to `invalid`. If this parsing logic is needed in multiple places, extract a helper returning a clear stateful result type rather than duplicating `try/catch` everywhere.
 
-## 15. Side effects, `peek` và mối nguy “vòng lặp ẩn” trong Stream
+## 15. Side Effects, `peek`, and the Danger of "Hidden Loops" in Streams
 
-`Stream.peek(Consumer)` là intermediate, thường hữu ích cho quan sát khi debug, nhưng **không nên dùng cho hành vi bắt buộc**:
+`Stream.peek(Consumer)` is intermediate, often useful for debug observation, yet **should not be used for mandatory behavior**:
 
 ~~~java
-// Mảnh mã minh họa về điều KHÔNG nên giả định:
+// Illustrative snippet of what NOT to assume:
 long count = values.stream()
         .peek(v -> audit(v))
         .count();
 ~~~
 
-`count()` có thể tối ưu hóa khi số phần tử xác định được mà không cần duyệt toàn bộ pipeline. Java không cam kết mỗi `audit(v)` đều được chạy. Tương tự, một terminal short-circuit như `findFirst` không cần đi hết nguồn; `peek` không thể dùng như cam kết “mỗi phần tử được ghi log”.
+`count()` can optimize when the element count can be determined without traversing the whole pipeline. Java does not promise every `audit(v)` will run. Likewise, a short-circuiting terminal like `findFirst` need not exhaust the source; `peek` cannot serve as a guarantee that "every element was logged."
 
-Nếu mỗi phần tử phải được xử lý bằng side effect chính, ví dụ lưu một bản ghi vào database và cập nhật trạng thái tiến độ, có thể chọn vòng lặp:
+If every element must be processed with a primary side effect—such as saving a record to a database and updating progress state—a loop can be chosen:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 for (Record record : records) {
     repository.save(record);
     progress.increment();
 }
 ~~~
 
-Vòng lặp khiến thứ tự gọi rõ, dễ định nghĩa retry/rollback. Nếu dùng Stream `forEach` cho hành vi này, vẫn phải quản lý ngoại lệ, thứ tự, transaction và concurrency tương tự; Stream không tự làm những việc đó.
+The loop makes call order clear and simplifies defining retries/rollbacks. Using Stream `forEach` for this still requires managing exceptions, ordering, transactions, and concurrency identically; Stream does not do those for you.
 
-### `forEach` không phải luôn sai
+### `forEach` Is Not Always Wrong
 
-Khi chỉ cần in một số giá trị hoặc gọi một callback đơn giản, `stream.forEach(action)` là terminal hợp lệ. Nhưng nếu logic phức tạp, việc chọn vòng lặp không hề “lạc hậu”. Đặc biệt trên `parallelStream`, `forEach` không bảo đảm thứ tự gặp phần tử; nếu cần thứ tự, `forEachOrdered` có bảo đảm liên quan encounter order nhưng có thể giảm lợi ích của song song.
+When you simply need to print values or invoke a simple callback, `stream.forEach(action)` is a valid terminal. Yet when logic is complex, choosing a loop is not "outdated." Especially on `parallelStream`, `forEach` does not guarantee encounter order; if order is needed, `forEachOrdered` offers encounter-order guarantees yet may diminish parallel benefits.
 
-### Không sửa nguồn đang được duyệt
+### Do Not Modify the Source Currently Being Traversed
 
-Với cả hai cách, sửa collection trực tiếp trong lúc duyệt không đúng cách có thể gây lỗi. Stream yêu cầu các behavioral parameters của phần lớn operation là **non-interfering** và **stateless**. Nếu bạn cần xóa phần tử ngay khi duyệt trong vòng lặp, có thể dùng `Iterator.remove()` phù hợp loại collection thay vì sửa bằng `list.remove(...)` không đúng lúc. Nếu muốn tạo danh sách mới, Stream `filter` hoặc vòng lặp xây `new ArrayList` thường rõ hơn.
+In both approaches, mutating a collection improperly during traversal causes errors. Streams require behavioral parameters of most operations to be **non-interfering** and **stateless**. If you need to remove elements mid-traversal in a loop, use `Iterator.remove()` appropriate to the collection type rather than an untimely `list.remove(...)`. If building a new list, Stream `filter` or a loop constructing a `new ArrayList` is usually clearer.
 
-## 16. Tránh lồng Stream chỉ để thay vòng lặp lồng nhau
+## 16. Avoid Nesting Streams Just to Replace Nested Loops
 
-Dữ liệu nhiều tầng như `List<List<T>>` là trường hợp `flatMap` hữu ích:
+Multi-level data like `List<List<T>>` is where `flatMap` shines:
 
 ~~~java
 List<Integer> values = groups.stream()
@@ -670,10 +670,10 @@ List<Integer> values = groups.stream()
         .toList();
 ~~~
 
-Nếu yêu cầu là “trải phẳng tất cả phần tử”, một dòng `flatMap` có thể rất dễ đọc. Nhưng khi cần gắn mỗi phần tử với **chỉ số nhóm, chỉ số phần tử, trạng thái phân trang** và phân loại lỗi ở từng cấp, vòng lặp lồng nhau với hai chỉ số có thể phản ánh yêu cầu tốt hơn:
+If the requirement is "flatten all elements," a one-line `flatMap` can be very readable. Yet when you must attach **group index, item index, pagination state**, and classify errors at each level, nested loops with two indices may reflect the requirement better:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 for (int groupIndex = 0; groupIndex < groups.size(); groupIndex++) {
     List<Item> group = groups.get(groupIndex);
     for (int itemIndex = 0; itemIndex < group.size(); itemIndex++) {
@@ -682,19 +682,19 @@ for (int groupIndex = 0; groupIndex < groups.size(); groupIndex++) {
 }
 ~~~
 
-Đừng mặc định nested loops là một “code smell”. Điều nên xem xét là các tầng lồng có diễn đạt một quan hệ nghiệp vụ có thật hay chỉ là sản phẩm của việc tổ chức code chưa tốt.
+Do not assume nested loops are automatically a "code smell." What to examine is whether the nested levels express a genuine business relationship or merely poor code organization.
 
-Nếu chỉ cần flatten, Stream thường ngắn và rõ; nếu cần state/indices/điều khiển từng tầng, loop thường trực quan.
+If flattening is all that is needed, Stream is usually concise and clear; if per-level state, indices, and control are required, loops are usually more intuitive.
 
-## 17. Null, dữ liệu rỗng và tính tương đương của hai cách
+## 17. Nulls, Empty Data, and Equivalence Between the Two Approaches
 
-Khi so sánh Stream và vòng lặp, cần xét cả trường hợp biên.
+When comparing Stream and loop, edge cases must be examined.
 
-### Null trong nguồn
+### Null in the Source
 
-`Stream.of((String) null)` chứa **một phần tử null**; đó không phải stream rỗng. `map(String::trim)` hoặc `map(String::length)` gặp phần tử null sẽ ném `NullPointerException`. Với vòng lặp, gọi `name.trim()` trên null cũng vậy.
+`Stream.of((String) null)` holds **one null element**; it is not an empty stream. Calling `map(String::trim)` or `map(String::length)` on a null element throws `NullPointerException`. In a loop, calling `name.trim()` on null behaves the same way.
 
-Nếu hợp đồng cho phép null:
+If the contract allows null:
 
 ~~~java
 List<String> result = values.stream()
@@ -703,98 +703,98 @@ List<String> result = values.stream()
         .toList();
 ~~~
 
-Đây là mảnh mã minh họa cần import `Objects`. Vòng lặp tương ứng sẽ kiểm tra `name == null` và `continue`.
+This is an illustrative snippet requiring `Objects` imported. The corresponding loop checks `name == null` and `continue`s.
 
-### Empty stream
+### Empty Stream
 
-`count()` trả 0; `findFirst()` trả `Optional.empty()`; `anyMatch` trả false; `allMatch` và `noneMatch` trả true với stream rỗng. Nếu nghiệp vụ yêu cầu “ít nhất một phần tử và tất cả hợp lệ”, chỉ dùng `allMatch` là chưa đủ.
+`count()` returns 0; `findFirst()` returns `Optional.empty()`; `anyMatch` returns false; `allMatch` and `noneMatch` return true on an empty stream. If business rules require "at least one element and all valid," `allMatch` alone is insufficient.
 
-Vòng lặp cũng phải có chính sách với danh sách rỗng; không có cấu trúc nào tự hiểu business requirement.
+A loop also needs an explicit policy for empty lists; neither construct guesses business requirements automatically.
 
-### Mutability, thứ tự, duplicates
+### Mutability, Order, Duplicates
 
-Hai kết quả có thể cùng nội dung nhưng khác hợp đồng:
+Two results can hold equal contents yet differ in contract:
 
-- `stream.toList()` từ Java 16 trả List **unmodifiable**.
-- `stream.collect(Collectors.toList())` không hứa List có thể sửa hay kiểu implementation cụ thể.
-- Vòng lặp với `new ArrayList<>()` trả List có thể sửa.
-- `distinct()` trên ordered stream giữ phần tử đầu tiên tương ứng encounter order; một `HashSet` trong vòng lặp **không tự** bảo đảm cùng thứ tự đó.
-- `sorted()` có thể thay đổi thứ tự; không bỏ nó khi chuyển sang loop nếu thứ tự đầu ra là một phần contract.
-- Nếu object là mutable, danh sách unmodifiable **không** làm object bên trong bất biến sâu.
+- `stream.toList()` from Java 16 returns an **unmodifiable** List.
+- `stream.collect(Collectors.toList())` promises neither mutability nor concrete implementation type.
+- A loop with `new ArrayList<>()` returns a modifiable List.
+- `distinct()` on an ordered stream retains the first element in encounter order; a `HashSet` in a loop **does not automatically** guarantee that same order.
+- `sorted()` can alter order; do not omit it when switching to a loop if output order is part of the contract.
+- If elements are mutable objects, an unmodifiable list **does not** make inner objects deeply immutable.
 
-Khi refactor giữa Stream và loop, hãy viết test cho cả **giá trị**, **thứ tự**, **duplicates**, **null**, **empty case**, **mutability** và **ngoại lệ**, chứ không chỉ so `equals` của một ví dụ đẹp.
+When refactoring between Stream and loop, write tests covering **values**, **order**, **duplicates**, **nulls**, **empty cases**, **mutability**, and **exceptions**, rather than checking `equals` on a single happy-path sample.
 
-## 18. Tài nguyên và vòng đời dữ liệu
+## 18. Resources and Data Lifecycles
 
-Stream có thể gắn với tài nguyên bên ngoài như tệp:
+A Stream can be backed by external resources such as a file:
 
 ~~~java
-// Mảnh mã minh họa, có path kiểu Path và import cần thiết.
+// Illustrative snippet, with path of type Path and required imports.
 try (Stream<String> lines = Files.lines(path)) {
     long valid = lines.filter(line -> !line.isBlank()).count();
     System.out.println(valid);
 }
 ~~~
 
-Nguồn `Files.lines` nên được đóng bằng try-with-resources. **Gọi terminal không tự có nghĩa stream đã được đóng.** Nếu chuyển sang vòng lặp đọc `BufferedReader`, vẫn cần try-with-resources đúng. Sự lựa chọn Stream/loop không miễn trách nhiệm giải phóng tài nguyên.
+`Files.lines` sources should be closed with try-with-resources. **Calling a terminal does not automatically mean the stream was closed.** If switching to a `BufferedReader` loop, proper try-with-resources is still required. Choosing Stream vs. loop does not absolve resource-cleanup responsibility.
 
-Một Stream là **one-shot**: sau terminal, không được sử dụng lại cho terminal khác. Với collection nguồn có thể duyệt lại, gọi `collection.stream()` thêm lần nữa; với file I/O, phải xác định việc mở/đọc mới có hợp lệ không.
+A Stream is **one-shot**: after a terminal operation, it cannot be reused for another terminal. With re-traversable collection sources, call `collection.stream()` again; with file I/O, verify whether reopening/re-reading is valid.
 
-### Khi nào loop thuận lợi hơn cho I/O?
+### When Is a Loop Advantageous for I/O?
 
-Nếu mỗi dòng cần quyết định đọc tiếp hay ngừng, xử lý lỗi theo số dòng, checkpoint hay hủy tác vụ, một vòng lặp `while ((line = reader.readLine()) != null)` có thể rất trực quan. Stream `Files.lines(...)` phù hợp khi bạn muốn các phép biến đổi trên dòng và dùng tài nguyên đúng scope.
+If each line requires deciding whether to continue reading or stop, handling line-number errors, checkpointing, or cancellation, a `while ((line = reader.readLine()) != null)` loop can be very intuitive. `Files.lines(...)` suits cases where you want transformations over lines with properly scoped resources.
 
-Không ép việc xử lý file có nhiều bước trạng thái thành một pipeline lồng `map`/ `peek` nếu làm cho điều kiện dừng và cleanup khó nhận thấy.
+Do not force stateful file processing into nested `map`/`peek` pipelines if it obscures stopping conditions and cleanup.
 
-## 19. Song song không phải tiêu chí mặc định để chọn Stream
+## 19. Parallelism Is Not a Default Criterion for Choosing Stream
 
-Một lợi thế của Stream API là hỗ trợ chế độ parallel bằng `parallelStream()` hoặc `parallel()`. Nhưng **bật parallel không tự bảo đảm nhanh hơn** và không phải giải pháp mặc định cho bài toán có hiệu năng chưa đo.
+One advantage of the Stream API is supporting parallel mode via `parallelStream()` or `parallel()`. However, **enabling parallel does not automatically guarantee faster speed** and is not the default solution for unmeasured performance issues.
 
-Những yếu tố có thể khiến parallel kém hiệu quả hoặc sai logic:
+Factors that can make parallel inefficient or logically wrong:
 
-- Nguồn quá nhỏ so với chi phí tách/gộp task.
-- Các thao tác rất rẻ, overhead chiếm ưu thế.
-- `sorted`, `distinct` hay `limit` có ràng buộc thứ tự và state.
-- Bộ tích lũy dùng chung không thread-safe.
-- Side effects vào database, network, logs hoặc UI có yêu cầu thứ tự.
-- Dữ liệu cần xử lý theo trình tự (state machine, phụ thuộc phần tử trước).
-- Nguồn khó chia hoặc xử lý I/O bị nghẽn tài nguyên.
+- Source too small relative to task splitting/merging overhead.
+- Very cheap operations where overhead dominates.
+- `sorted`, `distinct`, or `limit` imposing ordering and stateful barriers.
+- Unsynchronized shared accumulators.
+- Side effects to databases, networks, logs, or UI requiring ordering.
+- Data requiring sequential processing (state machines, dependence on previous elements).
+- Hard-to-split sources or resource-bound I/O.
 
-Nếu bài toán thiên về CPU, dữ liệu lớn, operation độc lập, accumulator/collector đáp ứng yêu cầu kết hợp và có phép đo xác nhận, parallel stream có thể đáng xem xét. Nhưng khi mục tiêu là **độ rõ ràng**, không nên biến một vòng lặp tuần tự dễ hiểu thành parallel pipeline chỉ vì API cho phép.
+If the problem is CPU-bound with large data, independent operations, valid associative accumulators/collectors, and benchmark confirmation, parallel streams may be worth considering. Yet when the goal is **clarity**, never turn a readable sequential loop into a parallel pipeline merely because the API permits it.
 
-### Thứ tự trong parallel
+### Order in Parallel
 
 ~~~java
 List.of(1, 2, 3, 4).parallelStream()
         .forEach(System.out::println);
 ~~~
 
-Không có stdout thứ tự cố định. Nếu cần giữ encounter order, `forEachOrdered` có ràng buộc đó, nhưng không nên dựa vào parallel để thực hiện chuỗi side effects phải diễn ra có thứ tự mạnh.
+There is no fixed stdout order. If encounter order must be kept, `forEachOrdered` enforces that constraint, yet you should not rely on parallel execution for strongly ordered chains of side effects.
 
-Vòng lặp tuần tự là lựa chọn rất tự nhiên khi tính đúng đắn phụ thuộc thứ tự.
+A sequential loop is a very natural choice when correctness depends on ordering.
 
-## 20. Hiệu năng: đo trước, tối ưu sau
+## 20. Performance: Measure First, Optimize Later
 
-Không có kết luận luôn đúng rằng Stream **nhanh hơn** hoặc vòng lặp **nhanh hơn**.
+There is no universally true rule that Streams are **faster** or loops are **faster**.
 
-Hiệu năng còn phụ thuộc:
+Performance depends on:
 
-1. **Dạng dữ liệu**: mảng primitive, `List<Integer>`, `ArrayList`, `LinkedList`, `HashSet`, tệp I/O.
-2. **Số phần tử**: vài mục so với hàng triệu mục.
-3. **Độ phức tạp phép biến đổi**: gọi method vài nanosecond hay truy vấn network.
-4. **Boxing/unboxing**: `Stream<Integer>` khác `IntStream`.
-5. **Tối ưu hóa JIT**: JVM có thể inline một số lambda và loại bỏ allocation, nhưng kết quả phụ thuộc workload.
-6. **Tính lazy và short-circuit**: `findFirst`, `anyMatch` có thể tránh đi hết nguồn.
-7. **Thao tác stateful**: `sorted`/`distinct` có thể cần bộ nhớ và chi phí điều phối.
-8. **Parallelism**: overhead, thread scheduling và contention.
-9. **Bộ nhớ**: danh sách kết quả, các cấu trúc tạm và khả năng garbage collection.
-10. **Compiler/JDK version và flags**: hiệu năng có thể khác qua môi trường.
+1. **Data representation**: primitive arrays, `List<Integer>`, `ArrayList`, `LinkedList`, `HashSet`, I/O files.
+2. **Element count**: a handful of items vs. millions of items.
+3. **Transformation cost**: a few-nanosecond method call vs. a network query.
+4. **Boxing/unboxing**: `Stream<Integer>` differs from `IntStream`.
+5. **JIT optimizations**: the JVM can inline certain lambdas and eliminate allocations, depending on workload.
+6. **Laziness and short-circuiting**: `findFirst` and `anyMatch` can avoid traversing the whole source.
+7. **Stateful operations**: `sorted`/`distinct` may require memory and coordination overhead.
+8. **Parallelism**: overhead, thread scheduling, and contention.
+9. **Memory**: result lists, temporary structures, and garbage collection pressure.
+10. **Compiler/JDK version and flags**: performance can vary across environments.
 
-Nếu cần benchmark Java nghiêm túc, dùng một harness như **JMH** với warmup, nhiều iteration, dữ liệu đại diện và cách ngăn dead-code elimination. Không kết luận từ một lần `System.nanoTime()` quanh vòng lặp nhỏ vì JIT warmup, GC và tối ưu hóa có thể làm số đo không đáng tin.
+For serious Java benchmarking, use a harness such as **JMH** with warmup, multiple iterations, representative data, and dead-code-elimination prevention. Do not draw conclusions from one `System.nanoTime()` around a tiny loop, since JIT warmup, GC, and optimizations make single measurements unreliable.
 
-### Primitive stream và boxing
+### Primitive Streams and Boxing
 
-Nếu bài toán tính tổng `int` đơn giản:
+For summing `int`s simply:
 
 ~~~java
 int total = numbers.stream()
@@ -802,15 +802,15 @@ int total = numbers.stream()
         .sum();
 ~~~
 
-`mapToInt` chuyển sang primitive stream, tránh tạo một `Stream<Integer>` mới ở các bước phía sau một cách không cần thiết. Tuy nhiên, chỉ đo mới biết nó hơn hay kém vòng lặp `int total = 0; for (int n : numbers) total += n;` trong bối cảnh thực tế.
+`mapToInt` switches to a primitive stream, avoiding creating a boxed `Stream<Integer>` unnecessarily in subsequent steps. Still, only measurement tells whether it beats `int total = 0; for (int n : numbers) total += n;` in a real context.
 
-Nếu tổng có thể vượt `int`, cần chuyển sang `long` hoặc kiểu số thích hợp. Cả vòng lặp và Stream đều cần hiểu giới hạn kiểu.
+If the sum can exceed `int`, switch to `long` or an appropriate numeric type. Both loops and Streams require understanding type limits.
 
-## 21. Những trường hợp quy tắc “Stream cho dữ liệu, loop cho điều khiển” cần điều chỉnh
+## 21. Cases Where the "Stream for Data, Loop for Control" Rule Needs Nuance
 
-Đó chỉ là heuristic, không phải luật.
+It is a heuristic, not a law.
 
-**Stream có thể rất rõ khi tìm kiếm dừng sớm:**
+**Streams can be very clear for early-exit searches:**
 
 ~~~java
 Optional<User> user = users.stream()
@@ -818,9 +818,9 @@ Optional<User> user = users.stream()
         .findFirst();
 ~~~
 
-Nếu yêu cầu đúng là “người dùng active đầu tiên”, đây là mã rõ ràng. Vòng lặp với `return Optional.of(user)` cũng rõ; nhóm có thể chọn theo thói quen.
+If the requirement is literally "the first active user," this code is clear. A loop with `return Optional.of(user)` is also clear; teams can pick based on convention.
 
-**Vòng lặp có thể rất rõ khi biến đổi đơn giản:**
+**Loops can be very clear for simple transformations:**
 
 ~~~java
 List<String> upper = new ArrayList<>();
@@ -829,12 +829,12 @@ for (String word : words) {
 }
 ~~~
 
-Một vòng lặp không bị “lỗi thời” vì có `map` tương đương. Ngược lại, nếu hiện tại đã có nhiều bước liên tiếp, Stream có thể giảm các biến tạm và nesting.
+A loop is not "obsolete" just because an equivalent `map` exists. Conversely, if there are already several consecutive steps, a Stream can cut temporary variables and nesting.
 
-**Một method có thể kết hợp cả hai:**
+**A single method can combine both:**
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 List<Task> ready = tasks.stream()
         .filter(Task::isReady)
         .toList();
@@ -844,90 +844,90 @@ for (Task task : ready) {
 }
 ~~~
 
-Ở đây Stream chuẩn bị danh sách theo điều kiện thuần, vòng lặp vận hành các side effects có retry. Chỉ làm như vậy khi việc materialize `ready` là hợp lý: nó tạo một danh sách trung gian và có thể tiêu tốn bộ nhớ. Với nguồn rất lớn, có thể cân nhắc duyệt trực tiếp trong vòng lặp với điều kiện lọc để tránh gom toàn bộ.
+Here the Stream prepares the list under pure conditions, and the loop executes side effects with retries. Only do this when materializing `ready` makes sense: it allocates an intermediate list and uses memory. For huge sources, consider filtering directly inside the loop to avoid collecting everything.
 
-Đôi khi **tách pipeline và workflow** thành hai phase rõ ràng quan trọng hơn việc chọn độc quyền một công cụ.
+Sometimes **separating pipeline and workflow** into two clear phases matters more than exclusively choosing one construct.
 
-## 22. Review code theo tiêu chí có thể kiểm chứng
+## 22. Reviewing Code with Verifiable Criteria
 
-Khi hai cách viết đều hoạt động, thay vì nêu cảm giác “ngắn hơn” hoặc “đẹp hơn”, hãy hỏi:
+When both styles work, instead of citing subjective feelings like "shorter" or "prettier," ask:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| Ý nghĩa | Chỉ cần đọc tên operator có hiểu chính xác yêu cầu không? |
-| State | Có phải theo dõi nhiều biến thay đổi qua từng phần tử không? |
-| Control flow | Có `break`/`continue`/`return`/exception theo nhiều nhánh không? |
-| Side effect | Có network/DB/logging bắt buộc theo thứ tự không? |
-| Kết quả | Có cần một List/Map mới hay chỉ cần hành động? |
-| Null/empty | Hành vi với null và nguồn rỗng có hiển nhiên không? |
-| Order | Encounter order, sorted order và ưu tiên đầu tiên có được giữ không? |
-| Mutability | Kết quả có thể sửa không, có chia sẻ object mutable không? |
-| Resources | Stream/file/reader có được đóng đúng lúc không? |
-| Concurrency | Nếu dùng parallel, phép biến đổi có stateless/non-interfering không? |
-| Testing | Có thể xác minh đầu ra, ngoại lệ và ranh giới bằng test nhỏ không? |
-| Performance | Có dữ liệu benchmark đáng tin nếu hiệu năng là lý do refactor không? |
+| Clarity | Can you understand the exact requirement just by reading the operator names? |
+| State | Do you have to track multiple variables mutating per element? |
+| Control flow | Are there multi-branch `break`/`continue`/`return`/exceptions? |
+| Side effects | Are there mandatory ordered network/DB/logging actions? |
+| Result | Do you need a new List/Map or simply an action? |
+| Null/empty | Is behavior for nulls and empty sources obvious? |
+| Order | Are encounter order, sorted order, and first-item priority preserved? |
+| Mutability | Is the result modifiable, and are mutable objects shared? |
+| Resources | Are streams/files/readers closed promptly? |
+| Concurrency | If parallel, are operations stateless and non-interfering? |
+| Testing | Can outputs, exceptions, and boundaries be verified with small tests? |
+| Performance | Is there reliable benchmark data if performance motivates the refactor? |
 
-Một review tốt xem **contract bên ngoài** của method, không chỉ nhìn phần thân. Chuyển `ArrayList` thành `Stream.toList()` có thể phá caller muốn `add`; chuyển vòng lặp cập nhật tuần tự thành `parallelStream().forEach(...)` có thể đổi thứ tự side effects. Những khác biệt này quan trọng hơn số dòng code.
+A good review checks the method's **external contract**, not just its body. Replacing `ArrayList` with `Stream.toList()` can break callers expecting `add`; changing a sequential updating loop to `parallelStream().forEach(...)` can alter side-effect order. Those differences matter far more than line count.
 
-## 23. Sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Vì sao chưa đúng | Cách sửa |
+| Mistake | Why It Is Not Right | How to Fix |
 | --- | --- | --- |
-| “Java hiện đại luôn phải dùng Stream” | Vòng lặp vẫn là cú pháp cốt lõi | Chọn cách làm rõ business intent |
-| “Vòng lặp luôn nhanh hơn Stream” | Hiệu năng phụ thuộc workload/JVM | Benchmark trên dữ liệu thật |
-| “Stream ngắn hơn tức dễ đọc hơn” | Lambda dài/lồng sâu có thể khó hiểu | Tách helper hoặc dùng loop |
-| “`peek` thích hợp cho audit bắt buộc” | Intermediate side effect không được bảo đảm mọi trường hợp | Dùng quy trình side effect tường minh |
-| “`forEach` tương đương loop với mọi nguồn” | Thứ tự/parallel/exceptions có thể khác | Kiểm tra encounter order và contract |
-| “Mọi bài toán stateful đều nên dùng `reduce`” | Mutable accumulator dễ sai, đặc biệt parallel | Dùng loop hoặc collector phù hợp |
-| “`findAny` luôn là phần tử đầu” | Không có cam kết đó | Dùng `findFirst` nếu cần |
-| “`allMatch` trả false khi nguồn rỗng” | Với nguồn rỗng nó trả true | Kiểm tra non-empty riêng |
-| “`toList()` giống `new ArrayList`” | Kết quả unmodifiable | Chọn terminal/copy đúng |
-| “`Collectors.toList()` luôn mutable” | Không có hợp đồng mutability cụ thể | Dùng `toCollection(ArrayList::new)` |
-| “Đưa `limit` lên trước `sorted` vẫn như cũ” | Kết quả có thể khác | Bảo toàn thứ tự operation |
-| “Dùng Stream rồi gọi nhiều terminal trên cùng object” | Stream one-shot | Tạo Stream mới |
-| “Parallel là tối ưu miễn phí” | Overhead và side effects có thể hại | Chứng minh tính đúng và đo hiệu năng |
-| “Source có null thì Stream tự bỏ null” | Null vẫn là phần tử hợp lệ ở nhiều nguồn | Lọc/validate theo contract |
-| “Code chạy một test mẫu là đủ” | Có thể khác ở empty/duplicate/order/exception | Test các trường hợp biên |
+| "Modern Java must always use Streams" | Loops remain core syntax | Choose whichever clarifies business intent |
+| "Loops are always faster than Streams" | Performance depends on workload/JVM | Benchmark on real data |
+| "Shorter Stream means more readable" | Long/deeply nested lambdas can obscure intent | Extract helpers or use a loop |
+| "`peek` suits mandatory auditing" | Intermediate side effects are not guaranteed in all cases | Use an explicit side-effect process |
+| "`forEach` equals a loop on every source" | Order/parallel/exceptions can differ | Check encounter order and contract |
+| "Every stateful problem should use `reduce`" | Mutable accumulators are error-prone, especially in parallel | Use a loop or appropriate collector |
+| "`findAny` is always the first element" | No such promise | Use `findFirst` if needed |
+| "`allMatch` returns false on empty source" | On an empty source it returns true | Check non-empty separately |
+| "`toList()` is like `new ArrayList`" | Result is unmodifiable | Choose appropriate terminal/copy |
+| "`Collectors.toList()` is always mutable" | No concrete mutability contract | Use `toCollection(ArrayList::new)` |
+| "Moving `limit` before `sorted` stays the same" | Results can differ | Preserve operation order |
+| "Calling multiple terminals on one Stream object" | Streams are one-shot | Create a fresh Stream |
+| "Parallel is a free optimization" | Overhead and side effects can hurt | Prove correctness and measure performance |
+| "If source has nulls, Stream drops them automatically" | Null is a valid element in many sources | Filter/validate per contract |
+| "Passing one sample test is enough" | Empty/duplicate/order/exception cases can differ | Test edge cases |
 
-## 24. Bài tập thực hành có hướng dẫn
+## 24. Guided Practice Exercises
 
-**Bài 1 — So sánh hành vi và contract.** Viết một phép lọc tên bằng vòng lặp `ArrayList` và bằng Stream `toList()`. Kiểm tra giá trị, thứ tự, duplicate, null, empty input và thử `add` vào kết quả. Giải thích vì sao hai list bằng nhau theo `equals` chưa bảo đảm thay thế API là an toàn.
+**Exercise 1 — Comparing behavior and contracts.** Write a name filter using an `ArrayList` loop and using Stream `toList()`. Test values, order, duplicates, nulls, empty input, and try calling `add` on the result. Explain why two lists equal by `equals` do not guarantee a safe API drop-in replacement.
 
-**Bài 2 — Short-circuit.** Với danh sách số nguyên, tìm số âm đầu tiên bằng vòng lặp `break` và bằng `filter(...).findFirst()`. Thử nguồn rỗng, danh sách không có số âm, số âm ở đầu và cuối. Khi nào vòng lặp có thể rõ hơn vì cần thêm index?
+**Exercise 2 — Short-circuiting.** Given a list of integers, find the first negative number using a `break` loop and using `filter(...).findFirst()`. Test an empty source, a list with no negatives, and negatives at the start and end. When might a loop be clearer because an index is also needed?
 
-**Bài 3 — Gom nhóm.** Với hóa đơn có `category` và `amount`, tính tổng theo nhóm bằng `Map.merge` trong vòng lặp và `Collectors.groupingBy(..., summingInt(...))`. Dùng `TreeMap` cho output ổn định. Kiểm tra nhóm không có phần tử và các giá trị lớn gây overflow.
+**Exercise 3 — Grouping.** Given invoices with `category` and `amount`, compute category totals using `Map.merge` in a loop and `Collectors.groupingBy(..., summingInt(...))`. Use `TreeMap` for deterministic output. Test empty groups and large values causing overflow.
 
-**Bài 4 — Logic trạng thái.** Với dãy `4,3,5,2,1` và giới hạn nhóm 7, cài đặt chia nhóm bằng vòng lặp. Thử giới hạn 0, phần tử âm và phần tử lớn hơn giới hạn. Giải thích vì sao `parallelStream` không phù hợp nếu nhóm phải giữ thứ tự.
+**Exercise 4 — Stateful logic.** Given `4,3,5,2,1` and group limit 7, implement grouping with a loop. Test limit 0, negative elements, and elements exceeding the limit. Explain why `parallelStream` does not fit if groups must preserve order.
 
-**Bài 5 — Xử lý lỗi parse.** Nhận chuỗi số, tách số dương hợp lệ, chuỗi không parse được và số không dương. Viết vòng lặp rõ ràng. Sau đó thử thiết kế `ParseResult` có trạng thái thành công/thất bại rồi dùng Stream; đánh giá cách nào dễ bảo trì với số rule hiện có.
+**Exercise 5 — Parse error handling.** Accept number strings, separating valid positive numbers, unparseable strings, and non-positive numbers. Write a clear loop. Then try designing a `ParseResult` with success/failure state and using a Stream; evaluate which is easier to maintain given the current rules.
 
-**Bài 6 — Phân tích side effect.** Viết pipeline `Stream.of(1,2,3).peek(log).count()` và dự đoán liệu `log` có chắc được gọi ba lần không. Giải thích tại sao không được dùng cách đó làm audit. Chọn cấu trúc phù hợp nếu phải bảo đảm mỗi record đã được xử lý.
+**Exercise 6 — Analyzing side effects.** Write `Stream.of(1,2,3).peek(log).count()` and predict whether `log` is guaranteed to run three times. Explain why it must not be used for auditing. Choose an appropriate construct if processing every record must be guaranteed.
 
-**Bài 7 — Nested data.** Dùng `flatMap` lấy tất cả item từ `List<List<Item>>`. Sau đó cần ghi lỗi kèm `groupIndex` và `itemIndex` rồi dừng ở lỗi đầu: so sánh với hai vòng lặp for có chỉ số.
+**Exercise 7 — Nested data.** Use `flatMap` to extract all items from `List<List<Item>>`. Then require logging errors with `groupIndex` and `itemIndex` and stopping on the first error: compare with two indexed `for` loops.
 
-**Bài 8 — Tài nguyên.** Viết code đếm dòng không rỗng từ `Files.lines(path)` trong try-with-resources. Viết lại bằng `BufferedReader` và vòng lặp `while`. Cả hai có đóng tài nguyên khi lỗi phát sinh không?
+**Exercise 8 — Resources.** Write code counting non-blank lines from `Files.lines(path)` in try-with-resources. Rewrite using `BufferedReader` and a `while` loop. Do both close resources when an error occurs?
 
-**Bài 9 — Benchmark.** Thiết kế một microbenchmark dùng JMH so sánh tổng số từ một `int[]`, một `List<Integer>` và một phép biến đổi tốn CPU. Nêu các biến cần giữ giống nhau và cách tránh dead-code elimination. Không đo bằng một lần `nanoTime` rồi đưa ra kết luận chung.
+**Exercise 9 — Benchmarking.** Design a JMH microbenchmark comparing summing an `int[]`, a `List<Integer>`, and a CPU-heavy transformation. List the variables to hold constant and how to avoid dead-code elimination. Never benchmark with a single `nanoTime` call to draw general conclusions.
 
-**Bài 10 — Chọn giải pháp cho API thực tế.** Một batch service phải lọc task sẵn sàng, gọi external API từng task, retry có giới hạn, ghi checkpoint và dừng khi gặp lỗi nghiêm trọng. Đề xuất pipeline lọc thuần + vòng lặp side effect hoặc vòng lặp duy nhất; phân tích chi phí tạo danh sách tạm.
+**Exercise 10 — Choosing a solution for a real API.** A batch service must filter ready tasks, call an external API per task with bounded retries, save checkpoints, and halt on critical errors. Propose a pure filter pipeline + side-effect loop or a single loop; analyze the cost of creating a temporary list.
 
-## 25. Checklist quyết định nhanh
+## 25. Quick Decision Checklist
 
-- Yêu cầu có thể đọc như một chuỗi **filter/map/collect** thuần không?
-- Dữ liệu có nhiều trạng thái cần thay đổi qua từng phần tử không?
-- Có cần `break`, `continue`, return sớm hoặc xử lý lỗi phức tạp không?
-- Có side effects **bắt buộc** và yêu cầu thứ tự cụ thể không?
-- Có dùng `peek` hay lambda sửa state bên ngoài chỉ để giữ Stream không?
-- Kết quả mong muốn là List, Map, tổng, phần tử đầu tiên, boolean hay một workflow?
-- Nếu refactor, đã giữ đúng order, null/empty, duplicates, mutability và ngoại lệ chưa?
-- Nếu đọc file hoặc tài nguyên I/O, lifecycle đóng tài nguyên có rõ chưa?
-- Nếu dùng parallel, các operation có stateless và không can thiệp nguồn không?
-- Nếu mục tiêu là hiệu năng, đã có benchmark đại diện thay vì trực giác chưa?
-- Code của đồng đội sẽ hiểu nhanh hơn với cấu trúc nào trong sáu tháng tới?
-- Các API chọn có phù hợp JDK của dự án không? Với Java 8 thuần, thay `toList()` bằng collector thích hợp; với Java 17+ có thể dùng API mới hiện vẫn được hỗ trợ.
+- Does the requirement read like a pure **filter/map/collect** chain?
+- Does the data involve multiple states mutating from element to element?
+- Do you need `break`, `continue`, early return, or complex error handling?
+- Are there **mandatory** side effects requiring a specific order?
+- Are you using `peek` or lambdas mutating external state just to keep using a Stream?
+- Is the desired result a List, Map, sum, first element, boolean, or a workflow?
+- If refactoring, have you preserved order, null/empty behavior, duplicates, mutability, and exceptions?
+- If reading files or I/O resources, is the resource-closing lifecycle clear?
+- If using parallel, are operations stateless and non-interfering with the source?
+- If performance is the goal, do you have representative benchmarks rather than intuition?
+- Which structure will teammates understand faster six months from now?
+- Do chosen APIs match the project's JDK? On pure Java 8, replace `toList()` with an appropriate collector; on Java 17+, newer supported APIs can be used.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Stream** thường sáng rõ khi bài toán là xử lý tập hợp theo pipeline khai báo, với các thao tác `filter`, `map`, `flatMap`, `distinct`, `sorted`, `collect`, `toList`, `reduce` hoặc phép tìm kiếm ngắn gọn. **Vòng lặp** thường sáng rõ khi thuật toán có trạng thái qua từng phần tử, nhiều điểm dừng, ngoại lệ theo bước hoặc tác vụ side effect tuần tự.
+**Streams** usually shine when the problem is processing collections via a declarative pipeline with `filter`, `map`, `flatMap`, `distinct`, `sorted`, `collect`, `toList`, `reduce`, or concise searches. **Loops** usually shine when the algorithm carries per-element state, multiple exit points, per-step exceptions, or sequential side-effect tasks.
 
-Không có lựa chọn đúng cho mọi trường hợp. So sánh bằng **hợp đồng đầu ra, cách người đọc suy luận về dữ liệu và trạng thái, điều kiện biên, khả năng kiểm thử và số đo hiệu năng khi cần**. Việc giữ một vòng lặp có ý nghĩa là quyết định Java hiện đại hoàn toàn hợp lý; việc thay một chuỗi lọc-biến đổi rõ ràng bằng Stream cũng hợp lý. Chọn cấu trúc khiến **ý định và hành vi** dễ nhìn thấy nhất.
+Neither choice is right for every case. Compare them by **output contract, how a reader reasons about data and state, edge cases, testability, and measured performance when needed**. Keeping a meaningful loop is a completely valid modern Java decision; replacing a clear filter-transform chain with a Stream is equally valid. Choose the construct that makes **intent and behavior** clearest.

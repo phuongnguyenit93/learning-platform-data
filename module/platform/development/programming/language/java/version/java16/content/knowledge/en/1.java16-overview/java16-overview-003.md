@@ -1,58 +1,58 @@
-# Phân biệt phiên bản ngôn ngữ, thư viện chuẩn, JVM và công cụ JDK
+# Distinguishing Language Version, Standard Library, JVM, and JDK Tools
 
-> **Chương:** Định hướng Java 16  
-> **Phạm vi:** Hiểu bốn lớp thường bị gọi chung là “phiên bản Java”, biết mỗi lớp được mô tả bởi tài liệu nào và chọn đúng cấu hình build/runtime. Các ví dụ dùng Java 16 để minh họa, đồng thời hướng đến cách triển khai ổn định trên JDK hiện đại.
+> **Chapter:** Java 16 Overview  
+> **Scope:** Understand the four layers often lumped together as "Java version," know which document specifies each layer, and choose appropriate build and runtime settings. Examples use Java 16 for illustration while aiming for stable deployment on modern JDKs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt phiên bản cú pháp/ngôn ngữ, Java SE API, định dạng bytecode/JVM và bộ công cụ JDK.
-2. Giải thích vì sao một chương trình có thể biên dịch được nhưng lại lỗi khi chạy trên JDK cũ.
-3. Chọn đúng giữa `--source`, `--target` và `--release`.
-4. Xác định phiên bản thực tế của compiler, runtime và công cụ trên máy.
-5. Lập cấu hình build, kiểm thử và đóng gói phù hợp với JDK đích.
+1. Distinguish language/syntax version, Java SE API, bytecode/JVM format, and the JDK toolset.
+2. Explain why a program can compile cleanly yet fail at runtime on an older JDK.
+3. Choose appropriately among `--source`, `--target`, and `--release`.
+4. Identify the actual versions of the compiler, runtime, and tools installed on a machine.
+5. Configure builds, testing, and packaging to match the target JDK.
 
-## 1. “Java 16” có thể nói đến nhiều lớp khác nhau
+## 1. "Java 16" Can Refer to Different Layers
 
-Khi nghe “ứng dụng dùng Java 16”, cần hỏi rõ đó là **ngôn ngữ Java 16**, **API Java 16**, **bytecode tương thích Java 16**, **JVM của JDK 16** hay **công cụ từ JDK 16**. Những khái niệm này liên quan nhưng không đồng nghĩa.
+When someone says "this application uses Java 16," ask whether they mean the **Java 16 language**, the **Java 16 API**, **Java 16-compatible bytecode**, the **JDK 16 JVM**, or **tools from JDK 16**. These concepts are related, not synonymous.
 
-Java SE là nền tảng được mô tả bằng các đặc tả và API chuẩn. JDK là bộ phát triển cụ thể cung cấp compiler, runtime, thư viện và công cụ để xây dựng/chạy ứng dụng theo nền tảng đó. Bên trong JDK có một hiện thực JVM, nhưng đặc tả JVM không bắt buộc mọi nhà cung cấp phải dùng cùng một hiện thực hay cùng thuật toán tối ưu.
+Java SE is the platform defined by specifications and standard APIs. A JDK is a concrete development kit that provides a compiler, runtime, libraries, and tools to build and run applications for that platform. Inside a JDK is a JVM implementation, though the JVM specification does not require every vendor to use the same implementation or the same optimization algorithms.
 
-Java 16 là một **feature release không thuộc nhóm LTS**. Vì vậy, hãy học các thay đổi ổn định của nó để hiểu lịch sử và tương thích mã nguồn; khi triển khai hệ thống mới, chọn JDK còn được nhà cung cấp hỗ trợ theo chính sách của tổ chức. Một dự án có thể dùng JDK mới hơn để build và đặt baseline bằng `--release 16` khi thật sự cần tương thích Java 16.
+Java 16 was a **non-LTS feature release**. Learn its stable changes to understand language evolution and source compatibility; when deploying new systems, pick a JDK still supported by a vendor under your organization's policy. A project can use a newer JDK for builds and lock its baseline with `--release 16` when Java 16 compatibility is genuinely required.
 
-| Lớp | Câu hỏi cần trả lời | Nguồn mô tả chính | Ví dụ gắn với Java 16 |
+| Layer | Question to Answer | Primary Specification/Source | Java 16 Example |
 | --- | --- | --- | --- |
-| **Ngôn ngữ Java** | Cú pháp, kiểu dữ liệu, quy tắc biên dịch nào được phép? | Java Language Specification (JLS), JEP và tài liệu thay đổi ngôn ngữ | `record`, pattern matching cho `instanceof` là chính thức từ Java 16 |
-| **Thư viện chuẩn/API** | Lớp, interface, phương thức nào có thể gọi? | Java SE API Specification, Javadoc, mục `Since` | `Stream.toList()` và `Stream.mapMulti()` có từ Java 16 |
-| **Bytecode và JVM** | File `.class` có cấu trúc gì, runtime phải thực hiện điều gì? | Java Virtual Machine Specification (JVMS) | Class file Java 16 có major version 60; JVM phải hiểu định dạng và bytecode tương ứng |
-| **Hiện thực JVM** | JVM cụ thể quản lý bộ nhớ, JIT, GC ra sao? | Tài liệu của nhà cung cấp/JVM, release notes và số liệu vận hành | HotSpot có các collector và tối ưu riêng; Java 16 có thay đổi như Elastic Metaspace và cải tiến ZGC |
-| **Công cụ JDK** | Dùng lệnh nào để biên dịch, chạy, phân tích và đóng gói? | JDK Tool Specifications, hướng dẫn công cụ và release notes | `javac`, `java`, `jlink`, `jpackage`, `jdeps` |
+| **Java Language** | What syntax, types, and compilation rules are permitted? | Java Language Specification (JLS), JEPs, and language change docs | `record` and pattern matching for `instanceof` became final in Java 16 |
+| **Standard Library / API** | Which classes, interfaces, and methods can be called? | Java SE API Specification, Javadoc, `Since` tags | `Stream.toList()` and `Stream.mapMulti()` appeared in Java 16 |
+| **Bytecode and JVM** | What is the `.class` file format and what must the runtime execute? | Java Virtual Machine Specification (JVMS) | Java 16 class files have major version 60; the JVM must support that format and bytecode |
+| **JVM Implementation** | How does a specific JVM manage memory, JIT, and GC? | Vendor/JVM docs, release notes, and operational metrics | HotSpot has specific collectors and optimizations; Java 16 introduced Elastic Metaspace and ZGC improvements |
+| **JDK Tools** | Which commands compile, run, inspect, and package code? | JDK Tool Specifications, tool guides, and release notes | `javac`, `java`, `jlink`, `jpackage`, `jdeps` |
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn Java"] --> B["JLS: cú pháp và ngữ nghĩa"]
-    B --> C["javac: compiler trong JDK"]
-    C --> D["File .class: bytecode"]
-    D --> E["JVMS: hợp đồng cho JVM"]
-    E --> F["Hiện thực JVM trong JDK"]
-    F --> G["Ứng dụng đang chạy"]
+    A["Java Source Code"] --> B["JLS: syntax and semantics"]
+    B --> C["javac: compiler in the JDK"]
+    C --> D[".class file: bytecode"]
+    D --> E["JVMS: contract for the JVM"]
+    E --> F["JVM implementation in the JDK"]
+    F --> G["Running application"]
     H["Java SE API"] --> C
     H --> F
-    I["Công cụ JDK: jdeps, jlink, jpackage..."] --> C
+    I["JDK Tools: jdeps, jlink, jpackage..."] --> C
     I --> D
     I --> G
 ```
 
-**Cách đọc sơ đồ:** JLS mô tả ngôn ngữ mà compiler phải chấp nhận; API cung cấp các kiểu và phương thức mà mã nguồn gọi; compiler tạo bytecode; JVMS mô tả môi trường thực thi bytecode; JVM cụ thể chạy chương trình. Các công cụ JDK hỗ trợ từng bước của quy trình.
+**Reading the diagram:** The JLS defines the language the compiler must accept; the API provides the types and methods source code calls; the compiler produces bytecode; the JVMS defines the bytecode execution environment; and a concrete JVM runs the program. JDK tools support each stage of this pipeline.
 
-## 2. Phiên bản ngôn ngữ: mã nguồn được phép viết như thế nào?
+## 2. Language Version: What Source Code Is Allowed?
 
-Phiên bản ngôn ngữ quy định cú pháp và ngữ nghĩa Java mà compiler chấp nhận. Ví dụ, `record` trở thành tính năng chính thức trong Java 16 theo JEP 395; pattern matching cho `instanceof` trở thành chính thức trong Java 16 theo JEP 394.
+The language version defines the Java syntax and semantics accepted by the compiler. For instance, `record` became finalized in Java 16 under JEP 395, and pattern matching for `instanceof` became finalized in Java 16 under JEP 394.
 
-Ví dụ:
+Example:
 
 ```java
 class ProductExample {
@@ -67,35 +67,35 @@ class ProductExample {
 }
 ```
 
-Đoạn mã dùng hai khả năng ngôn ngữ chính thức từ Java 16. Nếu compiler đang dùng chỉ hỗ trợ ngôn ngữ Java 15, mã trên không biên dịch theo chế độ Java 15, bất kể runtime có thể mới hay cũ.
+This snippet uses two language features finalized in Java 16. If your compiler only supports Java 15 language rules, this code will not compile in Java 15 mode regardless of whether the runtime is newer or older.
 
-### Ngôn ngữ không đồng nghĩa với API
+### Language Is Not the Same as API
 
-JLS trả lời câu hỏi “được phép viết cú pháp nào?”. Nó không phải danh mục đầy đủ các phương thức thư viện. Một chương trình có thể dùng cú pháp cũ nhưng gọi API mới; cũng có thể dùng cú pháp mới nhưng chỉ gọi các API đã tồn tại từ lâu.
+The JLS answers "what syntax may I write?" It is not a complete catalog of library methods. A program can use old syntax while calling new APIs, or use new syntax while calling only long-standing APIs.
 
-Ví dụ:
+For example:
 
-- `record Product(...)` phụ thuộc mức ngôn ngữ hỗ trợ record.
-- `Stream.toList()` phụ thuộc API có phương thức đó.
-- `String.length()` là API có từ rất lâu; gọi phương thức này không đòi hỏi cú pháp Java 16.
+- `record Product(...)` depends on language-level record support.
+- `Stream.toList()` depends on the API having that method.
+- `String.length()` has existed for a very long time; calling it does not require Java 16 syntax.
 
-Preview features là trường hợp đặc biệt: một cú pháp ở giai đoạn preview phải được bật theo quy tắc của đúng bản JDK tương ứng. Tính năng đã trở thành chính thức như record và pattern matching cho `instanceof` không cần `--enable-preview`. Không mang cờ preview của bản cũ sang JDK mới để kỳ vọng nó giữ nguyên hành vi.
+Preview features are a special case: preview syntax must be enabled according to the rules of that exact JDK release. Finalized features such as records and pattern matching for `instanceof` do not need `--enable-preview`. Do not carry preview flags from an older release into a newer JDK expecting identical behavior.
 
-## 3. Thư viện chuẩn: chương trình được phép gọi những API nào?
+## 3. Standard Library: Which APIs May a Program Call?
 
-Thư viện chuẩn gồm các lớp và interface có hợp đồng công khai, chẳng hạn `java.lang`, `java.util`, `java.time`, `java.nio` và `java.util.stream`. Từ Java 9, các phần của nền tảng còn được tổ chức thành module; ví dụ `java.util.stream` thuộc module `java.base`.
+The standard library consists of classes and interfaces with public contracts, such as `java.lang`, `java.util`, `java.time`, `java.nio`, and `java.util.stream`. Since Java 9, parts of the platform have been organized into modules; for example, `java.util.stream` belongs to `java.base`.
 
-Một API có thể được thêm sau khi ngôn ngữ đã tồn tại nhiều phiên bản. Bởi vậy, hãy tra **mục `Since` của đúng lớp hoặc phương thức**, không suy luận từ phiên bản của package hay interface chứa nó.
+An API can be added many releases after the language or enclosing type existed. Therefore, check the **`Since` tag of the specific class or method**, rather than inferring it from the package or enclosing interface.
 
-Ví dụ với Java 16:
+Java 16 examples:
 
-| API | Mốc có trong Java SE | Ý nghĩa |
+| API | Java SE Milestone | Meaning |
 | --- | --- | --- |
-| `Stream.toList()` | `Since: 16` | Thu các phần tử thành danh sách không thể sửa |
-| `Stream.mapMulti(...)` | `Since: 16` | Phát 0 đến nhiều phần tử đầu ra cho mỗi phần tử đầu vào |
-| `Stream.takeWhile(...)` | `Since: 9` | API cũ hơn, không phải cải tiến mới của Java 16 |
+| `Stream.toList()` | `Since: 16` | Collects elements into an unmodifiable list |
+| `Stream.mapMulti(...)` | `Since: 16` | Emits zero to many output elements per input element |
+| `Stream.takeWhile(...)` | `Since: 9` | Older API, not a new Java 16 addition |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -111,40 +111,40 @@ class ApiExample {
 }
 ```
 
-Mã dùng cú pháp thông thường, nhưng phụ thuộc vào phương thức `Stream.toList()` được bổ sung ở Java 16. Nếu triển khai trên Java 11, compiler/runtime của Java 11 không có phương thức này.
+This code uses ordinary syntax, yet depends on `Stream.toList()` added in Java 16. If deployed on Java 11, the Java 11 compiler and runtime do not have that method.
 
-### Java SE API và API riêng của JDK
+### Java SE APIs vs. JDK-Specific APIs
 
-Không phải mọi API đi kèm một bản phân phối JDK đều thuộc chuẩn Java SE:
+Not every API shipped in a JDK distribution belongs to the Java SE standard:
 
-- **Java SE API** là phần API được chuẩn hóa cho nền tảng Java SE. Đây là lựa chọn ưu tiên khi cần tính di động giữa các JDK tương thích.
-- **JDK-specific API** thuộc các module/công cụ riêng của JDK. Một số API có tài liệu công khai và được export, nhưng không phải tất cả đều là hợp đồng của Java SE.
-- **API nội bộ** không phải bề mặt công khai để ứng dụng phụ thuộc. Truy cập lớp hoặc thành viên nội bộ có thể bị chặn hoặc thay đổi khi nâng JDK.
+- **Java SE API:** Standardized APIs across the Java SE platform. Prefer these when portability across compliant JDKs matters.
+- **JDK-specific API:** APIs belonging to JDK-specific modules or tools. Some are documented and exported, though not all are part of the Java SE contract.
+- **Internal APIs:** Not part of the public surface for applications to depend on. Accessing internal classes or members can be blocked or changed during JDK upgrades.
 
-Không nên phân loại chỉ dựa vào tiền tố package. Hãy xem module, tài liệu API, trạng thái export và cam kết hỗ trợ của nhà cung cấp. Công cụ `jdeps --jdk-internals` giúp tìm một số phụ thuộc vào API nội bộ trong ứng dụng và thư viện.
+Do not classify an API solely by its package prefix. Check its module, API documentation, export status, and vendor support guarantees. The tool `jdeps --jdk-internals` helps identify static dependencies on internal APIs in applications and libraries.
 
-## 4. Bytecode và JVM: mã đã biên dịch được đóng gói ra sao và chạy ở đâu?
+## 4. Bytecode and JVM: How Compiled Code Is Packaged and Executed
 
-Compiler Java thường biến mã nguồn thành các file `.class` chứa **bytecode** và metadata. JVM nạp, kiểm tra, liên kết và thực thi các class này. JVM có thể diễn giải bytecode hoặc biên dịch một số phần sang mã máy trong lúc chạy bằng JIT; cách tối ưu cụ thể phụ thuộc hiện thực JVM.
+The Java compiler generally turns source code into `.class` files containing **bytecode** and metadata. The JVM loads, verifies, links, and executes those classes. A JVM can interpret bytecode or JIT-compile hot sections to native machine code at runtime; specific optimizations depend on the JVM implementation.
 
-### 4.1. JVMS là đặc tả, còn HotSpot là một hiện thực
+### 4.1. JVMS Is the Specification; HotSpot Is One Implementation
 
-JVMS quy định những phần như:
+The JVMS specifies areas such as:
 
-- Cấu trúc file class và constant pool.
-- Kiểu dữ liệu, tập lệnh bytecode và quy tắc xác minh.
-- Các vùng dữ liệu runtime như heap, stack của luồng và frame.
-- Cơ chế nạp, liên kết và khởi tạo lớp.
+- Class file structure and the constant pool.
+- Data types, bytecode instruction set, and verification rules.
+- Runtime data areas such as heap, thread stacks, and frames.
+- Class loading, linking, and initialization mechanisms.
 
-JVMS **không yêu cầu mọi JVM dùng cùng một thuật toán garbage collection, JIT hay cách bố trí bộ nhớ vật lý**. HotSpot là hiện thực JVM phổ biến trong nhiều bản phân phối OpenJDK/Oracle JDK. Các hiện thực khác có thể có lựa chọn GC, cờ cấu hình và hành vi vận hành riêng, miễn đáp ứng đặc tả và hợp đồng tương ứng.
+The JVMS **does not require every JVM to use the same garbage collection algorithm, JIT compiler, or physical memory layout**. HotSpot is the common JVM implementation across many OpenJDK and Oracle JDK distributions. Other implementations may offer different GC choices, flags, and operational behavior as long as they satisfy the specification and applicable contracts.
 
-Vì thế, một thay đổi JVM ở Java 16 như Elastic Metaspace (JEP 387) hoặc cải tiến ZGC (JEP 376) là thông tin về runtime/hiện thực trong bản phát hành, không phải cú pháp mới hay một phương thức Java SE để gọi trực tiếp.
+Consequently, a Java 16 JVM change such as Elastic Metaspace (JEP 387) or ZGC improvements (JEP 376) describes runtime/implementation behavior in that release—not new Java syntax or a Java SE method to call directly.
 
-### 4.2. Class file có phiên bản riêng
+### 4.2. Class Files Have Their Own Version
 
-File `.class` chứa cặp số `minor_version` và `major_version`. JVM kiểm tra phiên bản class file khi nạp. Một JVM cũ thường không hiểu class file được tạo cho phiên bản mới hơn.
+Each `.class` file stores a `minor_version` and `major_version` pair. The JVM checks the class file version during loading. An older JVM generally cannot read class files generated for a newer version.
 
-| Nền tảng đích | Major version của class file |
+| Target Platform | Class File Major Version |
 | --- | ---: |
 | Java 8 | 52 |
 | Java 11 | 55 |
@@ -153,67 +153,67 @@ File `.class` chứa cặp số `minor_version` và `major_version`. JVM kiểm 
 | Java 21 | 65 |
 | Java 25 | 69 |
 
-Ví dụ, mã được biên dịch để nhắm Java 16 tạo class file major version 60. Khi chạy bằng Java 15, JVM thường báo `UnsupportedClassVersionError` vì Java 15 không hỗ trợ class file của Java 16.
+For example, code compiled targeting Java 16 produces class files with major version 60. When executed on Java 15, the JVM typically throws `UnsupportedClassVersionError` because Java 15 does not support Java 16 class files.
 
-Có thể kiểm tra bằng:
+You can inspect this with:
 
 ```bash
 javap -verbose -classpath out ApiExample
 ```
 
-Trong phần đầu ra, tìm `major version`. Lệnh này kiểm tra bytecode; nó không chứng minh toàn bộ thư viện phụ thuộc hoặc môi trường runtime tương thích.
+In the output, look for `major version`. This command inspects bytecode; it does not prove that all third-party libraries or the runtime environment are compatible.
 
-## 5. JDK: bộ phát triển gồm compiler, runtime và công cụ
+## 5. JDK: The Development Kit Containing Compiler, Runtime, and Tools
 
-**JDK (Java Development Kit)** là bộ công cụ để phát triển và vận hành ứng dụng Java. Một bản JDK thông thường cung cấp:
+The **JDK (Java Development Kit)** is the toolkit for developing and running Java applications. A typical JDK distribution provides:
 
-- Compiler `javac` để biên dịch mã nguồn.
-- Launcher `java` để khởi chạy ứng dụng.
-- Runtime, gồm hiện thực JVM và các module/thư viện cần thiết.
-- Công cụ phát triển, kiểm tra và phân phối như `jar`, `javadoc`, `jshell`, `javap`, `jdeps`, `jlink`, `jpackage`, `jcmd` và `jfr`.
+- The `javac` compiler to compile source code.
+- The `java` launcher to start applications.
+- A runtime, consisting of a JVM implementation and required modules/libraries.
+- Development, inspection, and packaging tools such as `jar`, `javadoc`, `jshell`, `javap`, `jdeps`, `jlink`, `jpackage`, `jcmd`, and `jfr`.
 
-Một môi trường chỉ chạy ứng dụng có thể được gọi khái niệm là **runtime/JRE**: JVM cùng thư viện và thành phần cần để chạy. Cách nhà cung cấp đóng gói runtime thay đổi theo sản phẩm; không nên mặc định mọi nhà cung cấp đều phân phối một gói cài JRE độc lập. JDK chứa các thành phần runtime cần thiết và công cụ phát triển.
+An environment that only runs applications is conceptually referred to as a **runtime / JRE**: the JVM plus the libraries and components needed to execute code. How vendors package runtimes varies by product; do not assume every vendor distributes a standalone JRE installer. The JDK includes the necessary runtime components alongside development tools.
 
-### Các công cụ thường gặp
+### Common Tools
 
-| Công cụ | Vai trò | Không nên nhầm với |
+| Tool | Role | Do Not Confuse With |
 | --- | --- | --- |
-| `javac` | Biên dịch `.java` thành `.class` | JVM thực thi ứng dụng |
-| `java` | Khởi chạy ứng dụng trên runtime | Compiler `javac` |
-| `jar` | Tạo/xem/cập nhật file JAR | Trình cài đặt ứng dụng |
-| `javadoc` | Sinh tài liệu API từ comment | Đặc tả JLS |
-| `jshell` | REPL để thử câu lệnh/biểu thức Java | Một phiên bản ngôn ngữ khác |
-| `javap` | Phân tích class file/bytecode | Công cụ build |
-| `jdeps` | Phân tích phụ thuộc module/package và phát hiện một số API nội bộ | Runtime linker |
-| `jlink` | Tạo runtime image tùy biến từ module và phụ thuộc | Compiler hoặc installer |
-| `jpackage` | Tạo application image/gói cài đặt theo nền tảng | Tính năng cú pháp Java |
-| `jcmd`, `jfr` | Chẩn đoán tiến trình và phân tích Java Flight Recorder | API nghiệp vụ của ứng dụng |
+| `javac` | Compiles `.java` into `.class` | The JVM executing the app |
+| `java` | Launches the application on the runtime | The `javac` compiler |
+| `jar` | Creates/inspects/updates JAR files | An application installer |
+| `javadoc` | Generates API documentation from comments | The JLS specification |
+| `jshell` | REPL for trying Java statements/expressions | A separate language version |
+| `javap` | Inspects class files and bytecode | A build tool |
+| `jdeps` | Analyzes module/package dependencies and detects some internal APIs | A runtime linker |
+| `jlink` | Builds custom runtime images from modules and dependencies | A compiler or installer |
+| `jpackage` | Builds platform-specific application images and installers | A Java syntax feature |
+| `jcmd`, `jfr` | Process diagnostics and Java Flight Recorder analysis | Application business APIs |
 
-`jlink` được giới thiệu từ Java 9, không phải mới xuất hiện ở Java 16. Nó có thể được dùng cùng `jpackage`, nhưng không phải một tính năng ngôn ngữ hay một cải tiến mới của Java 16. `jpackage` có quá trình incubator trước đó và trở thành công cụ chính thức ở Java 16 theo JEP 392. Khi sử dụng các công cụ này, hãy đọc hướng dẫn của **JDK đang build** và kiểm tra định dạng gói được hệ điều hành đích hỗ trợ.
+`jlink` was introduced in Java 9, not Java 16. It can be used alongside `jpackage`, but it is neither a language feature nor a new Java 16 improvement. `jpackage` went through incubation earlier and became a finalized tool in Java 16 under JEP 392. When using these tools, read the documentation for the **JDK performing the build** and check which package formats the target OS supports.
 
-### JDK, runtime image và đóng gói ứng dụng
+### JDK, Runtime Image, and Application Packaging
 
-- Dùng **JDK** để biên dịch, kiểm thử và thực hiện các tác vụ phát triển.
-- Dùng **`jlink`** khi muốn tạo runtime image nhỏ hơn từ các module cần thiết.
-- Dùng **`jpackage`** khi muốn tạo application image hoặc gói cài đặt cho người dùng.
+- Use the **JDK** for compiling, testing, and development tasks.
+- Use **`jlink`** when creating a smaller custom runtime image from required modules.
+- Use **`jpackage`** when creating an application image or installer package for end users.
 
-Runtime tùy biến phải chứa đủ module và tài nguyên mà ứng dụng thực sự cần. Phân tích bằng `jdeps` là bước hỗ trợ; các phần phụ thuộc reflection, service provider, native library và cấu hình động vẫn cần được kiểm thử. Gói cài đặt cũng phụ thuộc hệ điều hành và công cụ đóng gói tương ứng.
+A custom runtime must include all modules and resources the application actually needs. Analysis via `jdeps` is a helpful step, while reflection dependencies, service providers, native libraries, and dynamic configuration still require testing. Installers also depend on the target OS and its corresponding packaging tools.
 
-## 6. Cấu hình compiler: `--source`, `--target` và `--release`
+## 6. Compiler Settings: `--source`, `--target`, and `--release`
 
-Đây là nơi các lớp phiên bản dễ bị nhầm lẫn nhất.
+This is where the version layers are most frequently confused.
 
-| Tùy chọn | Kiểm soát điều gì? | Không bảo đảm điều gì? |
+| Option | What It Controls | What It Does Not Guarantee |
 | --- | --- | --- |
-| `--source N` | Quy tắc cú pháp/ngôn ngữ Java của phiên bản N | Không tự giới hạn đầy đủ API mà compiler nhìn thấy |
-| `--target N` | Phiên bản class file mà compiler tạo ra | Không tự giới hạn API theo JDK N |
-| `--release N` | Kết hợp quy tắc ngôn ngữ, class file và API Java/JDK được hỗ trợ của phiên bản N | Không bảo đảm thư viện bên thứ ba hoặc môi trường triển khai tương thích |
+| `--source N` | Java syntax/language rules for version N | Does not restrict the APIs visible to the compiler |
+| `--target N` | Class file version generated by the compiler | Does not restrict syntax or APIs to JDK N |
+| `--release N` | Combines language rules, class file version, and supported Java/JDK APIs for version N | Does not guarantee third-party libraries or the deployment environment are compatible |
 
-Với các dự án mới cần tương thích một bản Java cụ thể, ưu tiên **`--release`** thay vì chỉ đặt `--source` và `--target`.
+For new projects needing compatibility with a specific Java version, prefer **`--release`** instead of setting only `--source` and `--target`.
 
-### Ví dụ: build bằng JDK 21 nhưng nhắm Java 16
+### Example: Building with JDK 21 While Targeting Java 16
 
-Giả sử máy build cài JDK 21 và mã dùng record cùng `Stream.toList()`:
+Suppose the build machine has JDK 21 installed and the code uses records plus `Stream.toList()`:
 
 ```java
 import java.util.List;
@@ -234,7 +234,7 @@ public class CompatibilityDemo {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 16 -d out CompatibilityDemo.java
@@ -242,26 +242,26 @@ java -cp out CompatibilityDemo
 javap -verbose -classpath out CompatibilityDemo
 ```
 
-Kết quả:
+Results:
 
-- Compiler áp dụng quy tắc ngôn ngữ Java 16, nên cú pháp `record` được chấp nhận.
-- Compiler chỉ cho dùng API thuộc nền tảng đích Java 16; `Stream.toList()` có từ Java 16 nên hợp lệ.
-- File class nhắm major version 60.
-- Chạy trên Java 16 hoặc JVM mới hơn có hỗ trợ class file/API liên quan, với điều kiện các phụ thuộc và môi trường khác cũng tương thích.
+- The compiler applies Java 16 language rules, so `record` syntax is accepted.
+- The compiler allows only APIs in the Java 16 target platform; `Stream.toList()` has existed since Java 16, so it is valid.
+- The class file targets major version 60.
+- It runs on Java 16 or a newer JVM supporting the class file and APIs, provided other dependencies and environment requirements are also compatible.
 
-### Vì sao chỉ đặt `--source 11 --target 11` có thể gây lỗi?
+### Why Setting Only `--source 11 --target 11` Can Cause Failures
 
-Giả sử compiler chạy trên JDK 16. Nếu chỉ giới hạn cú pháp ở Java 11 và class file ở Java 11, compiler vẫn có thể nhìn thấy thư viện của JDK 16. Mã gọi `Stream.toList()` vì vậy có thể biên dịch thành class file nhắm Java 11 nhưng tham chiếu đến phương thức chỉ tồn tại từ Java 16. Khi chạy trên Java 11, chương trình có thể lỗi `NoSuchMethodError`.
+Suppose the compiler runs on JDK 16. If you restrict only language syntax to Java 11 and class file format to Java 11, the compiler can still see JDK 16's libraries. Code calling `Stream.toList()` can therefore compile into a class file targeting Java 11 while referencing a method that only exists starting in Java 16. When run on Java 11, the program can fail with `NoSuchMethodError`.
 
-`--release 11` giải quyết đúng vấn đề đó bằng cách giới hạn cả API của nền tảng đích. Nếu dùng `Stream.toList()`, mã sẽ không biên dịch khi nhắm Java 11.
+`--release 11` solves that exact problem by constraining the target platform's APIs as well. Code using `Stream.toList()` will fail to compile when targeting Java 11.
 
-Không kết luận rằng `--release` bảo đảm mọi thứ: thư viện bên thứ ba có thể yêu cầu JDK mới hơn, mã reflection có thể phụ thuộc cấu trúc runtime, native library có thể không tương thích, và hành vi của JVM có thể khác theo nhà cung cấp.
+Do not conclude that `--release` guarantees everything: third-party libraries may require a newer JDK, reflection code may depend on runtime structure, native libraries may be incompatible, and JVM behavior can vary across vendors.
 
-## 7. Đọc đúng thông tin phiên bản trên máy
+## 7. Reading Accurate Version Information on a Machine
 
-Một máy có thể cài nhiều JDK cùng lúc. Lệnh `java` và `javac` thậm chí có thể trỏ đến hai thư mục cài đặt khác nhau nếu `PATH` hoặc `JAVA_HOME` cấu hình sai.
+A single machine can have multiple JDKs installed. The `java` and `javac` commands can even point to two different installation directories if `PATH` or `JAVA_HOME` is misconfigured.
 
-Kiểm tra:
+Verify:
 
 ```bash
 java --version
@@ -269,113 +269,113 @@ javac --version
 javap -version
 ```
 
-`java --version` cho biết runtime launcher đang được gọi; `javac --version` cho biết compiler đang được gọi. Không suy ra phiên bản compiler chỉ từ kết quả của `java --version`.
+`java --version` shows which runtime launcher is invoked; `javac --version` shows which compiler is invoked. Do not infer the compiler version solely from `java --version`.
 
-Để xem thêm thông tin runtime:
+To inspect additional runtime details:
 
 ```bash
 java -XshowSettings:properties -version
 ```
 
-Quan sát các thuộc tính như `java.version`, `java.vendor` và `java.home`. Trên Windows, có thể dùng `where.exe java` và `where.exe javac`; trên Linux/macOS, dùng `which -a java javac` để xem đường dẫn được tìm thấy. Sau đó kiểm tra `JAVA_HOME`, cấu hình IDE và toolchain của hệ thống build.
+Inspect properties such as `java.version`, `java.vendor`, and `java.home`. On Windows, you can run `where.exe java` and `where.exe javac`; on Linux/macOS, run `which -a java javac` to see which executables are resolved. Then inspect `JAVA_HOME`, IDE settings, and your build system toolchains.
 
-### Những phiên bản nên ghi riêng trong cấu hình dự án
+### Versions to Track Separately in Project Configuration
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| JDK dùng để build | JDK 21 | Compiler và công cụ được gọi khi build |
-| Language/API baseline | Java 16 (`--release 16`) | Cú pháp và API mục tiêu mà mã được phép dùng |
-| Class file target | Major 60 | Mức bytecode tạo ra |
-| Runtime triển khai | Java 16+ theo chính sách hỗ trợ | JVM thực tế chạy ứng dụng |
-| JDK tool đóng gói | JDK 21 | Phiên bản `jlink`/`jpackage` được dùng để tạo gói |
+| Build JDK | JDK 21 | Compiler and tools invoked during the build |
+| Language/API baseline | Java 16 (`--release 16`) | Target syntax and APIs the code is permitted to use |
+| Class file target | Major 60 | Bytecode level generated |
+| Deployment runtime | Java 16+ per support policy | Actual JVM executing the application |
+| Packaging JDK tool | JDK 21 | Version of `jlink`/`jpackage` used to build packages |
 
-Các giá trị có thể khác nhau có chủ đích. Ví dụ, build bằng JDK 21, nhắm Java 16 và chạy trên Java 21 là một cấu hình hợp lệ nếu tất cả phụ thuộc đáp ứng yêu cầu. Không nên nhầm “đã cài JDK 21” với “mã đang dùng API Java 21”.
+These values can differ intentionally. For instance, building with JDK 21, targeting Java 16, and running on Java 21 is a valid setup if all dependencies meet the requirements. Do not confuse "JDK 21 is installed" with "the code uses Java 21 APIs."
 
-## 8. Kiểm tra tương thích trước khi phát hành
+## 8. Compatibility Checks Before Release
 
-Khi nâng JDK hoặc thay đổi phiên bản đích, hãy xác minh từng lớp:
+When upgrading a JDK or changing a target version, verify each layer:
 
-1. **Ngôn ngữ:** mã có dùng cú pháp hoặc preview feature không được hỗ trợ ở đích không?
-2. **API:** các lớp/phương thức có mặt trong phiên bản runtime nhỏ nhất không? Kiểm tra `Since`, deprecated và removed API.
-3. **Bytecode:** class file có phiên bản mà JVM đích đọc được không? Dùng `javap -verbose` để kiểm tra.
-4. **JVM:** ứng dụng có phụ thuộc cờ GC, tùy chọn JVM, nội dung nội bộ hoặc hành vi riêng của nhà cung cấp không?
-5. **Công cụ và đóng gói:** phiên bản `jlink`, `jpackage`, module path và định dạng gói có phù hợp hệ điều hành triển khai không?
-6. **Phụ thuộc:** thư viện bên thứ ba, plugin build, agent, driver và native library có hỗ trợ runtime mục tiêu không?
+1. **Language:** Does the code use syntax or preview features unsupported by the target?
+2. **API:** Are the called classes and methods present in the minimum supported runtime? Check `Since`, deprecated, and removed APIs.
+3. **Bytecode:** Do the class files use a version the target JVM can load? Verify with `javap -verbose`.
+4. **JVM:** Does the application rely on GC flags, JVM options, internal APIs, or vendor-specific behavior?
+5. **Tools and packaging:** Do `jlink`, `jpackage`, module paths, and package formats match the deployment OS?
+6. **Dependencies:** Do third-party libraries, build plugins, agents, drivers, and native libraries support the target runtime?
 
-Phân biệt ba dạng tương thích:
+Distinguish the three types of compatibility:
 
-- **Source compatibility:** mã nguồn có biên dịch được theo ngôn ngữ đích không?
-- **Binary compatibility:** bytecode/thư viện đã biên dịch có liên kết được với nhau và với runtime không?
-- **Behavioral compatibility:** chương trình có còn hành xử đúng với dữ liệu, thời gian, charset, bảo mật, GC và môi trường thực tế không?
+- **Source compatibility:** Does the source code compile under the target language rules?
+- **Binary compatibility:** Does compiled bytecode/libraries link together and against the runtime?
+- **Behavioral compatibility:** Does the program still behave properly with real data, time/timezones, charsets, security, GC, and environment conditions?
 
-Build thành công chỉ trả lời một phần câu hỏi. Cần chạy test tích hợp trên **runtime nhỏ nhất được hỗ trợ** và trên runtime triển khai thực tế.
+A successful build answers only part of the question. Run integration tests on the **minimum supported runtime** as well as the actual deployment runtime.
 
-## 9. Những thay đổi Java 16 thuộc lớp nào?
+## 9. Which Layer Do Java 16 Changes Belong To?
 
-Bảng sau giúp tránh gọi mọi thay đổi của Java 16 là “tính năng ngôn ngữ”:
+The table below helps avoid calling every Java 16 change a "language feature":
 
-| Cải tiến Java 16 | Lớp chính | Nguồn đối chiếu |
+| Java 16 Improvement | Primary Layer | Reference |
 | --- | --- | --- |
-| Records | Ngôn ngữ Java | JEP 395, JLS |
-| Pattern Matching for `instanceof` | Ngôn ngữ Java | JEP 394, JLS |
-| `Stream.toList()` và `Stream.mapMulti()` | Java SE API | Javadoc `Stream`, `Since: 16` |
-| `jpackage` trở thành công cụ chính thức | Công cụ JDK | JEP 392, JDK Tool Specifications |
-| Elastic Metaspace | Hiện thực/quản lý bộ nhớ JVM | JEP 387, release notes và số liệu runtime |
-| ZGC: Concurrent Thread-Stack Processing | Hiện thực JVM/GC | JEP 376, tài liệu GC |
-| Đóng gói mạnh nội bộ JDK theo mặc định | Chính sách nền tảng/module/runtime | JEP 396; thay đổi tiếp ở JEP 403 |
+| Records | Java Language | JEP 395, JLS |
+| Pattern Matching for `instanceof` | Java Language | JEP 394, JLS |
+| `Stream.toList()` and `Stream.mapMulti()` | Java SE API | Javadoc `Stream`, `Since: 16` |
+| `jpackage` becomes an official tool | JDK Tool | JEP 392, JDK Tool Specifications |
+| Elastic Metaspace | JVM implementation / memory management | JEP 387, release notes and runtime metrics |
+| ZGC: Concurrent Thread-Stack Processing | JVM / GC implementation | JEP 376, GC documentation |
+| Strong encapsulation of JDK internals by default | Platform / module / runtime policy | JEP 396; further changes in JEP 403 |
 
-`jlink` là công cụ JDK có từ Java 9. Nó có thể được dùng cùng `jpackage`, nhưng không phải một tính năng ngôn ngữ hay một cải tiến mới của Java 16. Tương tự, một thay đổi GC không làm xuất hiện cú pháp Java mới và một phương thức Stream mới không đồng nghĩa JVM đã đổi định dạng bytecode.
+`jlink` is a JDK tool introduced in Java 9. It can be used with `jpackage`, but it is not a language feature or a new Java 16 improvement. Likewise, a GC improvement does not introduce new Java syntax, and a new Stream method does not mean the JVM changed its bytecode format.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài 1 — Phân loại một thay đổi
+### Exercise 1 — Classify Each Change
 
-Phân loại từng mục vào một trong các nhóm: **ngôn ngữ**, **Java SE API**, **JVM**, **công cụ JDK**:
+Classify each item into one of: **language**, **Java SE API**, **JVM**, or **JDK tool**:
 
 - `record Product(String code) {}`
 - `Stream.toList()`
 - `jpackage`
 - Elastic Metaspace
-- Pattern matching cho `instanceof`
+- Pattern matching for `instanceof`
 - `jlink`
 
-Sau đó giải thích nguồn nào là bằng chứng phù hợp cho mỗi mục.
+Then explain which source provides the right evidence for each item.
 
-### Bài 2 — Tìm nguyên nhân lỗi runtime
+### Exercise 2 — Find the Cause of a Runtime Error
 
-Một ứng dụng được build bằng JDK 16 với `--source 11 --target 11`, dùng `Stream.toList()` và tạo class file major version 55. Khi chạy trên Java 11, ứng dụng gặp `NoSuchMethodError`.
+An application is built on JDK 16 with `--source 11 --target 11`, calls `Stream.toList()`, and produces class files with major version 55. When run on Java 11, it throws `NoSuchMethodError`.
 
-Hãy giải thích:
+Explain:
 
-1. Vì sao cú pháp và bytecode có vẻ phù hợp Java 11 nhưng chương trình vẫn lỗi?
-2. `--release 11` sẽ phát hiện lỗi ở bước nào?
-3. Nếu muốn giữ `Stream.toList()`, phiên bản runtime nhỏ nhất theo Java SE cần là bao nhiêu?
+1. Why the syntax and bytecode appear valid for Java 11 yet the program still fails.
+2. At which stage `--release 11` would catch the problem.
+3. If `Stream.toList()` must be kept, what minimum Java SE runtime version is required.
 
-### Bài 3 — Kiểm tra môi trường
+### Exercise 3 — Inspect Your Environment
 
-Chạy `java --version`, `javac --version`, `java -XshowSettings:properties -version` và `javap -verbose` trên một class đã biên dịch. Ghi lại:
+Run `java --version`, `javac --version`, `java -XshowSettings:properties -version`, and `javap -verbose` on a compiled class. Record:
 
-- Nhà cung cấp và phiên bản runtime.
-- Phiên bản compiler.
-- Đường dẫn runtime (`java.home`).
-- Major version của class file.
-- Phiên bản API mục tiêu trong cấu hình build.
+- Runtime vendor and version.
+- Compiler version.
+- Runtime path (`java.home`).
+- Class file major version.
+- Target API version in build configuration.
 
-Giải thích vì sao các số phiên bản này không nhất thiết giống nhau.
+Explain why these version numbers do not necessarily have to match.
 
-### Bài 4 — Lập ma trận phát hành
+### Exercise 4 — Create a Release Matrix
 
-Chọn một runtime nhỏ nhất mà ứng dụng cần hỗ trợ. Lập bảng kiểm tra cú pháp, API, bytecode, JVM, thư viện bên thứ ba và công cụ đóng gói. Đề xuất một cấu hình build dùng `--release` và nêu các test phải chạy trên runtime nhỏ nhất.
+Pick a minimum runtime your application must support. Create a checklist covering syntax, APIs, bytecode, JVM, third-party libraries, and packaging tools. Propose a build configuration using `--release` and list the tests that must run on the minimum runtime.
 
-## Tài liệu chính thức để tra cứu
+## Official Documentation for Reference
 
-- [Java Language Specification, Java SE 16](https://docs.oracle.com/javase/specs/jls/se16/html/index.html) — cú pháp và ngữ nghĩa ngôn ngữ.
-- [Java Virtual Machine Specification, Java SE 16](https://docs.oracle.com/javase/specs/jvms/se16/html/index.html) — class file, bytecode và hợp đồng JVM.
-- [Java SE 16 API Specification](https://docs.oracle.com/en/java/javase/16/docs/api/index.html) — API chuẩn và tài liệu `Since`.
-- [JDK 16 Tool Specifications](https://docs.oracle.com/en/java/javase/16/docs/specs/man/) — hướng dẫn `javac`, `java`, `jlink`, `jpackage`, `jdeps` và các công cụ.
-- [The `javac` Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/javac.html) — phân biệt `--source`, `--target`, `--release`.
-- [The Java SE Specifications index](https://docs.oracle.com/javase/specs/) — chọn JLS/JVMS của phiên bản Java đang mục tiêu.
-- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) và [JEP 395 — Records](https://openjdk.org/jeps/395) — thay đổi ngôn ngữ Java 16.
-- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392), [JEP 387 — Elastic Metaspace](https://openjdk.org/jeps/387), [JEP 376 — ZGC: Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376) — công cụ và thay đổi runtime.
+- [Java Language Specification, Java SE 16](https://docs.oracle.com/javase/specs/jls/se16/html/index.html) — language syntax and semantics.
+- [Java Virtual Machine Specification, Java SE 16](https://docs.oracle.com/javase/specs/jvms/se16/html/index.html) — class files, bytecode, and JVM contract.
+- [Java SE 16 API Specification](https://docs.oracle.com/en/java/javase/16/docs/api/index.html) — standard APIs and `Since` tags.
+- [JDK 16 Tool Specifications](https://docs.oracle.com/en/java/javase/16/docs/specs/man/) — manuals for `javac`, `java`, `jlink`, `jpackage`, `jdeps`, and other tools.
+- [The `javac` Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/javac.html) — distinguishing `--source`, `--target`, and `--release`.
+- [The Java SE Specifications index](https://docs.oracle.com/javase/specs/) — select the JLS/JVMS for your target Java version.
+- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) and [JEP 395 — Records](https://openjdk.org/jeps/395) — Java 16 language changes.
+- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392), [JEP 387 — Elastic Metaspace](https://openjdk.org/jeps/387), [JEP 376 — ZGC: Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376) — tool and runtime changes.
 
-**Nguyên tắc áp dụng:** Khi nói “dự án dùng Java 16”, hãy ghi rõ mức ngôn ngữ/API, mức bytecode, JDK dùng để build, JVM dùng để chạy và bộ công cụ dùng để đóng gói. Dùng `--release` để khóa baseline Java SE/JDK, kiểm tra runtime thực tế và kiểm thử trên phiên bản nhỏ nhất cần hỗ trợ. Cách diễn đạt rõ từng lớp giúp tránh lỗi “biên dịch được nhưng chạy không được” và giữ cho dự án dễ nâng cấp.
+**Rule of thumb:** Whenever someone says "the project uses Java 16," specify the language/API level, bytecode level, build JDK, execution JVM, and packaging toolset. Use `--release` to lock the Java SE/JDK baseline, verify the actual runtime, and test on the minimum supported version. Naming each layer clearly helps prevent "compiles fine, fails at runtime" bugs and keeps projects easy to upgrade.

@@ -1,25 +1,25 @@
-# TreeSet, TreeMap, Comparable và Comparator trong Java 27
+# TreeSet, TreeMap, Comparable, and Comparator in Java 27
 
-Trong **Java 27**, khi cần lưu một tập giá trị **không trùng nhau và luôn có thứ tự**, có thể dùng `TreeSet`. Khi cần ánh xạ **khóa → giá trị** và muốn duyệt khóa theo thứ tự, có thể dùng `TreeMap`. Cả hai đều dựa vào một quy tắc **so sánh thứ tự**, được cung cấp bởi:
+In **Java 27**, when you need to store a set of **unique and always ordered** values, you can use `TreeSet`. When you need a **key → value** mapping and want to iterate keys in order, you can use `TreeMap`. Both rely on an **ordering comparison** rule provided by:
 
-- `Comparable<T>`: kiểu dữ liệu tự định nghĩa **thứ tự tự nhiên** (*natural ordering*).
-- `Comparator<T>`: một đối tượng/hàm bên ngoài định nghĩa **thứ tự tùy chọn** (*custom ordering*).
+- `Comparable<T>`: the data type defines its own **natural ordering**.
+- `Comparator<T>`: an external object/function defines a **custom ordering**.
 
-Điều quan trọng là các cấu trúc này không chỉ dùng phép so sánh để hiển thị phần tử theo thứ tự. **Kết quả so sánh bằng `0` còn quyết định hai phần tử/khóa có bị coi là trùng nhau hay không.** Vì vậy, thiết kế thứ tự sai có thể khiến `TreeSet` bỏ qua một phần tử, hoặc `TreeMap` thay thế một giá trị dưới một khóa mà lập trình viên nghĩ là khác.
+Crucially, these structures do not use comparison only to display elements in order. **A comparison result of `0` also decides whether two elements/keys are considered duplicates.** Therefore, a flawed ordering design can cause `TreeSet` to drop an element, or `TreeMap` to replace a value under a key that the developer considered distinct.
 
-Bài học thuộc chương **Collections hiện đại**, chỉ sử dụng các API Java Collections Framework hiện hành và ổn định trong Java SE 27.
+This lesson belongs to the **Modern Collections** chapter and uses only current, stable Java Collections Framework APIs in Java SE 27.
 
-## 1. Bức tranh tổng quan
+## 1. Big picture
 
-### 1.1. `TreeSet` là gì?
+### 1.1. What is `TreeSet`?
 
-`TreeSet<E>` là một cách triển khai `NavigableSet<E>`, có các đặc điểm:
+`TreeSet<E>` is an implementation of `NavigableSet<E>` with the following characteristics:
 
-- Lưu **tập hợp phần tử không trùng theo quy tắc so sánh**.
-- Duyệt theo **thứ tự tăng dần** của quy tắc so sánh, không phải thứ tự thêm vào.
-- Hỗ trợ truy vấn gần nhất như phần tử nhỏ hơn/lớn hơn một mốc.
-- Hỗ trợ lấy một **vùng giá trị** (*range view*), ví dụ các mã từ "B" đến trước "M".
-- Các thao tác cơ bản `add`, `remove`, `contains` có chi phí được bảo đảm ở mức `O(log n)`.
+- Stores a **set of unique elements according to comparison rules**.
+- Iterates in **ascending order** of the comparison rule, not insertion order.
+- Supports nearest-element queries such as the greatest element less than or least element greater than a threshold.
+- Supports retrieving a **range view**, such as codes from "B" up to (before) "M".
+- Basic operations `add`, `remove`, and `contains` have a guaranteed cost of `O(log n)`.
 
 ```java
 import java.util.TreeSet;
@@ -33,17 +33,17 @@ numbers.add(10);
 System.out.println(numbers); // [10, 20, 30]
 ```
 
-Thêm số `10` lần thứ hai không làm tăng kích thước tập hợp; dữ liệu được duyệt theo thứ tự tăng, bất kể thứ tự `add`.
+Adding `10` a second time does not increase the set's size; elements are iterated in ascending order regardless of `add` order.
 
-### 1.2. `TreeMap` là gì?
+### 1.2. What is `TreeMap`?
 
-`TreeMap<K,V>` là một cách triển khai `NavigableMap<K,V>`, có các đặc điểm:
+`TreeMap<K,V>` is an implementation of `NavigableMap<K,V>` with the following characteristics:
 
-- Mỗi **khóa** ánh xạ đến một giá trị; khóa được tổ chức theo thứ tự so sánh.
-- Khi duyệt `entrySet()` hoặc `keySet()`, các khóa xuất hiện theo thứ tự tăng.
-- Hỗ trợ truy vấn khóa hoặc entry gần một mốc, lấy vùng khóa, duyệt ngược.
-- Các thao tác cơ bản `containsKey`, `get`, `put`, `remove` có chi phí được bảo đảm ở mức `O(log n)`.
-- Phần **giá trị** không cần triển khai `Comparable`; chỉ khóa cần có thứ tự phù hợp.
+- Each **key** maps to one value; keys are organized in comparison order.
+- When iterating `entrySet()` or `keySet()`, keys appear in ascending order.
+- Supports querying keys or entries near a threshold, retrieving key ranges, and reverse iteration.
+- Basic operations `containsKey`, `get`, `put`, and `remove` have a guaranteed cost of `O(log n)`.
+- The **values** do not need to implement `Comparable`; only the keys need a suitable ordering.
 
 ```java
 import java.util.TreeMap;
@@ -56,26 +56,26 @@ prices.put("banana", 20);
 System.out.println(prices); // {apple=15, banana=20, orange=25}
 ```
 
-Theo thứ tự tự nhiên của `String`, các khóa được sắp xếp theo thứ tự từ điển theo đơn vị UTF-16. Đây không tự động là cách sắp xếp ngôn ngữ tự nhiên phù hợp với mọi người dùng hoặc mọi locale.
+Under `String`'s natural ordering, keys are sorted lexicographically by UTF-16 code units. This is not automatically a natural-language collation suitable for every user or every locale.
 
-### 1.3. Khác biệt nhanh so với các collection thông dụng
+### 1.3. Quick comparison with common collections
 
-| Cấu trúc | Dữ liệu lưu trữ | Thứ tự duyệt | Thao tác tra cứu/thêm/xóa thông dụng |
+| Structure | Stored Data | Iteration Order | Typical Lookup/Insert/Remove |
 | --- | --- | --- | --- |
-| `HashSet` | Phần tử không trùng theo `equals`/`hashCode` | Không bảo đảm thứ tự | Trung bình gần `O(1)` khi phân phối băm phù hợp |
-| `TreeSet` | Phần tử không trùng theo phép so sánh | **Tăng dần** theo thứ tự so sánh | `O(log n)` |
-| `HashMap` | Khóa → giá trị, dựa vào `equals`/`hashCode` | Không bảo đảm thứ tự khóa | Trung bình gần `O(1)` khi băm phù hợp |
-| `TreeMap` | Khóa → giá trị, dựa vào phép so sánh | **Tăng dần** theo thứ tự khóa | `O(log n)` |
-| `LinkedHashMap` | Khóa → giá trị | Có thể duy trì thứ tự chèn/truy cập theo cấu hình | Thường gần `O(1)` cho thao tác cơ bản |
+| `HashSet` | Unique elements by `equals`/`hashCode` | No order guaranteed | Near `O(1)` average with good hash distribution |
+| `TreeSet` | Unique elements by comparison | **Ascending** by comparison order | `O(log n)` |
+| `HashMap` | Key → value, based on `equals`/`hashCode` | No key order guaranteed | Near `O(1)` average with good hashing |
+| `TreeMap` | Key → value, based on comparison | **Ascending** by key order | `O(log n)` |
+| `LinkedHashMap` | Key → value | Can maintain insertion/access order as configured | Typically near `O(1)` for basic ops |
 
-**Chỉ chọn cấu trúc cây khi thật sự cần thứ tự hoặc các phép truy vấn vùng/láng giềng.** Nếu chỉ cần tra cứu theo khóa không có thứ tự, `HashMap` thường phù hợp hơn.
+**Choose a tree structure only when you genuinely need ordering or range/neighbor queries.** If you only need unordered key lookup, `HashMap` is usually more appropriate.
 
-## 2. Cơ chế xác định thứ tự: tự nhiên hoặc do `Comparator` cung cấp
+## 2. How ordering is determined: natural or supplied by `Comparator`
 
-Khi tạo một `TreeSet` hoặc `TreeMap`, có hai cách chính:
+When creating a `TreeSet` or `TreeMap`, there are two main approaches:
 
-1. **Không đưa comparator vào constructor:** dùng *natural ordering* từ `Comparable.compareTo`.
-2. **Đưa một `Comparator`:** sử dụng `Comparator.compare` để xác định thứ tự.
+1. **Do not pass a comparator to the constructor:** uses *natural ordering* from `Comparable.compareTo`.
+2. **Pass a `Comparator`:** uses `Comparator.compare` to determine order.
 
 ```java
 import java.util.Comparator;
@@ -92,31 +92,31 @@ System.out.println(ascending);  // [1, 2, 3]
 System.out.println(descending); // [3, 2, 1]
 ```
 
-Thứ tự so sánh ảnh hưởng đồng thời đến việc **duyệt dữ liệu, tìm láng giềng, xác định vùng, và xem hai khóa/phần tử có tương đương nhau hay không**.
+Comparison order simultaneously affects **data traversal, neighbor lookups, range boundaries, and whether two keys/elements are considered equivalent**.
 
-Một comparator có thể đảo thứ tự mà không làm đổi tính duy nhất; nhưng comparator chỉ so sánh một thuộc tính có thể **gộp** những đối tượng mà ứng dụng muốn giữ riêng. Đây là một rủi ro thiết kế cần xem xét từ đầu.
+A comparator can reverse the order without changing uniqueness; however, a comparator that compares only a single attribute might **merge** objects that the application intended to keep separate. This is a design risk to evaluate upfront.
 
-## 3. `Comparable<T>` — thứ tự tự nhiên do chính lớp định nghĩa
+## 3. `Comparable<T>` — natural ordering defined by the class itself
 
-Interface `java.lang.Comparable<T>` có một phương thức:
+The `java.lang.Comparable<T>` interface has one method:
 
 ```java
 int compareTo(T other);
 ```
 
-Ý nghĩa kết quả:
+Meaning of the return value:
 
-| `a.compareTo(b)` | Diễn giải |
+| `a.compareTo(b)` | Interpretation |
 | --- | --- |
-| Nhỏ hơn `0` | `a` đứng **trước** `b` |
-| Bằng `0` | `a` và `b` **tương đương về thứ tự** |
-| Lớn hơn `0` | `a` đứng **sau** `b` |
+| Less than `0` | `a` comes **before** `b` |
+| Equal to `0` | `a` and `b` are **order-equivalent** |
+| Greater than `0` | `a` comes **after** `b` |
 
-Không cần trả chính xác `-1`, `0` hoặc `1`. Hợp đồng quan tâm **dấu** của kết quả, không phải trị tuyệt đối.
+You do not have to return exact `-1`, `0`, or `1`. The contract cares about the **sign** of the result, not its magnitude.
 
-### 3.1. Ví dụ: khóa bất biến có thứ tự theo hai trường
+### 3.1. Example: immutable key ordered by two fields
 
-Giả sử mã sản phẩm được xác định bởi một nhóm hàng và một mã trong nhóm. Có thể biểu diễn bằng `record` bất biến:
+Suppose a product key is identified by a category and a code within that category. It can be modeled as an immutable `record`:
 
 ```java
 import java.util.Objects;
@@ -140,9 +140,9 @@ record ProductKey(String category, String code)
 }
 ```
 
-Đây là thứ tự tăng theo `category`; khi cùng nhóm mới so tiếp `code`. Với hai record, `equals` được sinh từ **cả hai component**. `compareTo` cũng trả về `0` khi và chỉ khi cả hai component bằng nhau, nên thứ tự nhất quán với `equals`.
+This defines an ascending order by `category`; when categories match, it compares `code`. For two records, `equals` is generated from **both components**. `compareTo` also returns `0` if and only if both components are equal, so the ordering is consistent with `equals`.
 
-Sử dụng:
+Usage:
 
 ```java
 var keys = new java.util.TreeSet<ProductKey>();
@@ -155,7 +155,7 @@ for (ProductKey key : keys) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 book/B01
@@ -163,51 +163,51 @@ book/B02
 pen/P01
 ```
 
-### 3.2. Hợp đồng `compareTo`
+### 3.2. The `compareTo` contract
 
-Một triển khai `Comparable` hợp lệ phải tuân thủ các tính chất quan trọng:
+A valid `Comparable` implementation must satisfy key properties:
 
-- **Đối xứng về dấu:** dấu của `x.compareTo(y)` phải đối nghịch dấu của `y.compareTo(x)`.
-- **Bắc cầu:** nếu `x > y` và `y > z` thì `x > z` theo quy tắc đã chọn.
-- **Các nhóm tương đương nhất quán:** nếu `x.compareTo(y) == 0` thì với mọi `z`, dấu của `x.compareTo(z)` phải bằng dấu của `y.compareTo(z)`.
-- So sánh phải có ý nghĩa ổn định với trạng thái đang xét; không phụ thuộc tùy ý vào thời gian, số lần gọi hay biến toàn cục.
+- **Sign antisymmetry:** the sign of `x.compareTo(y)` must be the opposite of the sign of `y.compareTo(x)`.
+- **Transitivity:** if `x > y` and `y > z`, then `x > z` under the chosen rule.
+- **Consistent equivalence classes:** if `x.compareTo(y) == 0`, then for all `z`, `x.compareTo(z)` must have the same sign as `y.compareTo(z)`.
+- Comparison must be stable with respect to the state being compared; it must not depend arbitrarily on time, invocation count, or global variables.
 
-Tài liệu API **khuyến nghị mạnh** quan hệ `x.compareTo(y) == 0` đồng nhất với `x.equals(y)`, dù điều đó không phải yêu cầu tuyệt đối của `Comparable`. Nếu khác nhau, đặc biệt phải chú ý khi dùng `TreeSet` hoặc `TreeMap`.
+The API documentation **strongly recommends** that `x.compareTo(y) == 0` aligns with `x.equals(y)`, although that is not an absolute requirement of `Comparable`. When they differ, pay special attention when using `TreeSet` or `TreeMap`.
 
-**Không nên viết phép so sánh số nguyên bằng cách trừ**:
+**Do not write integer comparisons using subtraction**:
 
 ```java
-// Dễ sai do tràn số:
+// Bug-prone due to overflow:
 // return this.priority - other.priority;
 ```
 
-Hai số `int` ở hai cực trị có thể làm kết quả phép trừ bị tràn và đảo dấu. Hãy dùng:
+Two `int` values near opposite extremes can cause subtraction to overflow and flip the sign. Use:
 
 ```java
 return Integer.compare(this.priority, other.priority);
 ```
 
-Với `long` dùng `Long.compare`; với `double` dùng `Double.compare` khi muốn semantics phù hợp với lớp wrapper, bao gồm trường hợp `NaN` và số không có dấu.
+For `long` use `Long.compare`; for `double` use `Double.compare` when you want semantics matching the wrapper class, including `NaN` and signed zeros.
 
-### 3.3. Khi nào nên để lớp triển khai `Comparable`?
+### 3.3. When should a class implement `Comparable`?
 
-Nên dùng khi kiểu có một thứ tự **tự nhiên, ổn định và được mọi người đồng thuận** trong miền dữ liệu, ví dụ:
+Use it when the type has a single **natural, stable, universally agreed-upon** ordering in the domain, for example:
 
-- Mã định danh có quy tắc thứ tự rõ ràng.
-- Giá trị ngày/giờ từ các kiểu như `LocalDate`.
-- Số nguyên, chuỗi có thứ tự tự nhiên như API định nghĩa.
+- Identifiers with a clear ordering rule.
+- Date/time values from types like `LocalDate`.
+- Integers and strings with natural ordering as defined by their APIs.
 
-Nếu ứng dụng cần nhiều thứ tự đều hợp lý — xếp theo tên, điểm, ngày tạo, mức ưu tiên — đừng cố nhồi mọi trường hợp vào một `compareTo`; dùng các `Comparator` riêng.
+If an application needs multiple equally reasonable orderings—sorting by name, score, creation date, or priority—do not cram all cases into one `compareTo`; use separate `Comparator`s.
 
-## 4. `Comparator<T>` — khai báo thứ tự bên ngoài kiểu dữ liệu
+## 4. `Comparator<T>` — declaring ordering outside the data type
 
-`java.util.Comparator<T>` là functional interface với phương thức chính:
+`java.util.Comparator<T>` is a functional interface with the primary method:
 
 ```java
 int compare(T first, T second);
 ```
 
-Có thể tạo comparator bằng lambda, method reference hoặc các factory method tiện ích:
+You can create comparators using lambdas, method references, or helper factory methods:
 
 ```java
 import java.util.Comparator;
@@ -221,11 +221,11 @@ Comparator<Ticket> byId =
         Comparator.comparing(Ticket::id);
 ```
 
-Hàm `comparingInt` tránh boxing chỉ để lấy khóa so sánh kiểu `int`. Các phương thức hiện hành khác gồm `comparingLong`, `comparingDouble`, `comparing`, `thenComparing` và `reversed`.
+`comparingInt` avoids boxing just to extract an `int` sort key. Other current methods include `comparingLong`, `comparingDouble`, `comparing`, `thenComparing`, and `reversed`.
 
-### 4.1. Thêm tiêu chí phụ bằng `thenComparing`
+### 4.1. Adding secondary criteria with `thenComparing`
 
-Giả sử hai ticket có thể có cùng `priority` nhưng khác `id`. Nếu dùng `Comparator.comparingInt(Ticket::priority)` trong `TreeSet`, hai ticket cùng mức ưu tiên sẽ bị coi là trùng. Để giữ chúng riêng, thêm tiêu chí `id`:
+Suppose two tickets can share the same `priority` yet have different `id`s. If you use `Comparator.comparingInt(Ticket::priority)` in a `TreeSet`, two tickets with the same priority will be treated as duplicates. To keep them distinct, add `id` as a tie-breaker:
 
 ```java
 Comparator<Ticket> byPriorityThenId =
@@ -233,13 +233,13 @@ Comparator<Ticket> byPriorityThenId =
                   .thenComparing(Ticket::id);
 ```
 
-So sánh diễn ra theo thứ tự:
+Comparison proceeds in order:
 
-1. So `priority`.
-2. Nếu bằng nhau, so `id`.
-3. Chỉ trả về `0` nếu cả hai tiêu chí bằng nhau.
+1. Compare `priority`.
+2. If equal, compare `id`.
+3. Return `0` only if both criteria are equal.
 
-Với record `Ticket(String id, int priority)` và giả định `id` không `null`, comparator này nhất quán với `equals` do record sinh ra. Nếu `id` có thể `null`, cần định nghĩa chính sách so sánh `null` rõ ràng.
+For `record Ticket(String id, int priority)` assuming non-`null` `id`, this comparator is consistent with the record's generated `equals`. If `id` can be `null`, define an explicit `null` comparison policy.
 
 ```java
 var tickets = new java.util.TreeSet<>(byPriorityThenId);
@@ -253,7 +253,7 @@ for (Ticket ticket : tickets) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 T-01
@@ -261,13 +261,13 @@ T-02
 T-03
 ```
 
-### 4.2. Đảo thứ tự bằng `reversed()`
+### 4.2. Reversing order with `reversed()`
 
 ```java
 Comparator<Ticket> highFirst = byPriorityThenId.reversed();
 ```
 
-Cách này đảo **toàn bộ** thứ tự: ưu tiên cao trước, và ID cũng đảo trong cùng mức ưu tiên. Nếu chỉ muốn ưu tiên giảm dần nhưng ID vẫn tăng dần, hãy diễn đạt riêng:
+This reverses the **entire** ordering: higher priority comes first, and IDs are also reversed within the same priority. If you want descending priority while keeping IDs ascending, express it separately:
 
 ```java
 Comparator<Ticket> highPriorityThenId =
@@ -276,11 +276,11 @@ Comparator<Ticket> highPriorityThenId =
                   .thenComparing(Ticket::id);
 ```
 
-Thứ tự đặt `reversed()` và `thenComparing()` ảnh hưởng kết quả. Đừng xem chúng là hai thao tác hoán đổi tự do.
+The order of chaining `reversed()` and `thenComparing()` affects the outcome. Do not treat them as freely interchangeable operations.
 
-### 4.3. `nullsFirst` và `nullsLast`
+### 4.3. `nullsFirst` and `nullsLast`
 
-Nếu miền dữ liệu **cố ý cho phép `null`**, có thể viết comparator biết xử lý `null`:
+If the data domain **intentionally permits `null`**, you can build a null-aware comparator:
 
 ```java
 Comparator<String> nullableNames =
@@ -289,15 +289,15 @@ Comparator<String> nullableNames =
 System.out.println(nullableNames.compare("Lan", null) < 0); // true
 ```
 
-Với `TreeSet`/`TreeMap`, việc có chấp nhận khóa/phần tử `null` phụ thuộc comparator. Thứ tự tự nhiên thông thường **không chấp nhận `null`**. Trong nhiều hệ thống, một khóa không được `null` là thiết kế an toàn và dễ hiểu hơn; chỉ sử dụng hỗ trợ `null` nếu nghiệp vụ thật sự cần.
+With `TreeSet`/`TreeMap`, whether `null` keys/elements are accepted depends on the comparator. Standard natural ordering **rejects `null`**. In many systems, non-`null` keys are safer and easier to reason about; only add `null` support if business logic genuinely needs it.
 
-## 5. Phân biệt `compare(...) == 0` với `equals(...)`
+## 5. Distinguishing `compare(...) == 0` from `equals(...)`
 
-Đây là điểm quan trọng nhất khi dùng cấu trúc sắp xếp.
+This is the most critical point when using sorted collections.
 
-`HashSet`/`HashMap` dựa vào quy tắc `equals`/`hashCode`. `TreeSet`/`TreeMap` dựa vào `compareTo` hoặc `Comparator.compare` để xác định các phần tử/khóa tương đương về thứ tự.
+`HashSet`/`HashMap` rely on `equals`/`hashCode`. `TreeSet`/`TreeMap` rely on `compareTo` or `Comparator.compare` to decide which elements/keys are order-equivalent.
 
-Xét hai chuỗi:
+Consider two strings:
 
 ```java
 String a = "java";
@@ -309,7 +309,7 @@ System.out.println(
 ); // true
 ```
 
-Nếu dùng comparator không phân biệt hoa/thường trong `TreeSet`:
+If you use a case-insensitive comparator in `TreeSet`:
 
 ```java
 var names = new java.util.TreeSet<String>(
@@ -321,9 +321,9 @@ System.out.println(names.add("JAVA")); // false
 System.out.println(names.size());      // 1
 ```
 
-Đối với cây, hai chuỗi **được coi là một phần tử**, vì kết quả so sánh là `0`. Đây có thể là ý đồ của nghiệp vụ muốn gộp tên không phân biệt hoa/thường; nhưng nếu muốn giữ cả hai chuỗi, comparator này không phù hợp.
+To the tree, the two strings **are treated as a single element** because the comparison returns `0`. This may match a business requirement to merge names case-insensitively; however, if you want to keep both strings, this comparator is unsuitable.
 
-Tương tự, với `TreeMap`:
+Similarly, with `TreeMap`:
 
 ```java
 var scores = new java.util.TreeMap<String, Integer>(
@@ -337,13 +337,13 @@ System.out.println(scores.size());       // 1
 System.out.println(scores.get("java"));   // 20
 ```
 
-Lệnh `put` thứ hai **cập nhật giá trị** của khóa tương đương theo comparator thay vì thêm một khóa mới. Khóa được giữ trong cấu trúc không nhất thiết đổi thành chuỗi được đưa vào lần `put` thứ hai; không nên suy luận giá trị khóa hiển thị dựa trên lần ghi sau.
+The second `put` **updates the value** of the comparator-equivalent key rather than adding a new key. The key retained in the structure does not necessarily change to the string passed in the second `put`; do not assume the stored key reflects the later write.
 
-> **Hợp đồng:** Các tài liệu `TreeSet` và `TreeMap` yêu cầu quy tắc thứ tự phải nhất quán với `equals` **nếu muốn tuân thủ đầy đủ hợp đồng chung của `Set`/`Map`**. Khi comparator không nhất quán, hành vi so sánh theo cây vẫn được xác định, nhưng có thể trái với kỳ vọng về tính duy nhất dựa trên `equals`. Phải ghi rõ và chấp nhận chủ đích nếu sử dụng.
+> **Contract:** The `TreeSet` and `TreeMap` documentation state that the ordering must be consistent with `equals` **if the collection is to obey the general `Set`/`Map` contract**. When a comparator is inconsistent, tree comparison behavior remains well-defined, but may violate expectations around `equals`-based uniqueness. Document and accept this deliberately if used.
 
-### 5.1. Khi muốn sắp xếp không phân biệt hoa/thường nhưng vẫn giữ hai khóa
+### 5.1. When you want case-insensitive sorting while keeping both keys
 
-Thêm tiêu chí phụ phân biệt chính tả chính xác:
+Add a secondary criterion that distinguishes exact spelling:
 
 ```java
 Comparator<String> ignoreCaseThenExact =
@@ -357,13 +357,13 @@ set.add("JAVA");
 System.out.println(set.size()); // 2
 ```
 
-So sánh không phân biệt hoa/thường chỉ là tiêu chí đầu. Nếu hòa, dùng thứ tự tự nhiên của `String` để phân biệt chính xác. Vì vậy, hai chuỗi chỉ tương đương (kết quả `0`) khi chúng có cùng nội dung theo `String.equals`.
+Case-insensitive comparison is only the primary criterion. On ties, natural `String` order distinguishes exact characters. Thus, two strings are equivalent (result `0`) only when they have identical content under `String.equals`.
 
-Nếu **nghiệp vụ yêu cầu** mã không phân biệt hoa/thường phải là *cùng một khóa*, một cách khác là chuẩn hóa khóa về dạng chuẩn có kiểm soát ngay từ đầu và dùng dạng chuẩn ở mọi nơi. Cần quy định rõ locale/Unicode của quá trình chuẩn hóa, thay vì mặc định `toLowerCase()` là đủ cho mọi ngôn ngữ.
+If **business logic requires** case-insensitive codes to represent *the same key*, an alternative is normalizing keys to a controlled canonical form upfront and using that canonical form everywhere. Specify the locale/Unicode rules for normalization explicitly instead of assuming `toLowerCase()` works for every language.
 
-### 5.2. Ngoại lệ nổi tiếng: `BigDecimal`
+### 5.2. Well-known exception: `BigDecimal`
 
-`BigDecimal.compareTo` và `BigDecimal.equals` có semantics khác nhau:
+`BigDecimal.compareTo` and `BigDecimal.equals` have different semantics:
 
 ```java
 import java.math.BigDecimal;
@@ -375,13 +375,13 @@ System.out.println(x.compareTo(y)); // 0
 System.out.println(x.equals(y));    // false
 ```
 
-Thứ tự tự nhiên của `BigDecimal` so sánh theo **giá trị số học**, còn `equals` còn xét *scale*. Vì vậy, hai đối tượng có thể bị `TreeSet<BigDecimal>` coi là trùng dù một `HashSet<BigDecimal>` có thể giữ cả hai.
+`BigDecimal`'s natural ordering compares **numeric value**, whereas `equals` also checks *scale*. Consequently, two objects can be considered duplicates by `TreeSet<BigDecimal>` even though a `HashSet<BigDecimal>` can retain both.
 
-Đây là ngoại lệ đã được **ghi rõ trong tài liệu API hiện hành**, không phải lỗi của cây. Hãy quyết định liệu miền dữ liệu muốn bình đẳng theo giá trị số học hay theo cả `scale`, rồi chọn cách lưu/chuẩn hóa phù hợp.
+This exception is **explicitly documented in the current API**, not a bug in the tree. Decide whether your domain wants equality by numeric value or by both value and `scale`, and choose storage/normalization accordingly.
 
-## 6. `TreeSet` — các thao tác tìm phần tử theo thứ tự
+## 6. `TreeSet` — order-based element lookup operations
 
-Vì `TreeSet` triển khai `NavigableSet`, ta có nhiều thao tác hơn `add`, `contains` và `remove`.
+Because `TreeSet` implements `NavigableSet`, you get more operations than `add`, `contains`, and `remove`.
 
 ```java
 import java.util.List;
@@ -390,16 +390,16 @@ import java.util.TreeSet;
 var points = new TreeSet<>(List.of(10, 20, 30, 40));
 ```
 
-| Phương thức | Ý nghĩa | Kết quả với ví dụ |
+| Method | Meaning | Result with Example |
 | --- | --- | --- |
-| `first()` | Phần tử nhỏ nhất | `10` |
-| `last()` | Phần tử lớn nhất | `40` |
-| `lower(20)` | Phần tử lớn nhất **nhỏ hơn** 20 | `10` |
-| `floor(20)` | Phần tử lớn nhất **nhỏ hơn hoặc bằng** 20 | `20` |
-| `ceiling(25)` | Phần tử nhỏ nhất **lớn hơn hoặc bằng** 25 | `30` |
-| `higher(20)` | Phần tử nhỏ nhất **lớn hơn** 20 | `30` |
-| `pollFirst()` | Lấy và **xóa** phần tử nhỏ nhất | `10`; tập bị thay đổi |
-| `pollLast()` | Lấy và **xóa** phần tử lớn nhất | `40`; tập bị thay đổi |
+| `first()` | Least element | `10` |
+| `last()` | Greatest element | `40` |
+| `lower(20)` | Greatest element **strictly less than** 20 | `10` |
+| `floor(20)` | Greatest element **less than or equal to** 20 | `20` |
+| `ceiling(25)` | Least element **greater than or equal to** 25 | `30` |
+| `higher(20)` | Least element **strictly greater than** 20 | `30` |
+| `pollFirst()` | Retrieve and **remove** least element | `10`; set is modified |
+| `pollLast()` | Retrieve and **remove** greatest element | `40`; set is modified |
 
 ```java
 System.out.println(points.lower(20));   // 10
@@ -408,11 +408,11 @@ System.out.println(points.ceiling(25)); // 30
 System.out.println(points.higher(20));  // 30
 ```
 
-Các phương thức `lower`, `floor`, `ceiling`, `higher` trả về `null` nếu không tìm thấy phần tử phù hợp. Ngược lại, `first()` và `last()` sẽ ném `NoSuchElementException` nếu tập hợp rỗng. `pollFirst()`/`pollLast()` trả về `null` nếu rỗng.
+`lower`, `floor`, `ceiling`, and `higher` return `null` if no matching element exists. Conversely, `first()` and `last()` throw `NoSuchElementException` if the set is empty. `pollFirst()`/`pollLast()` return `null` when empty.
 
-Với comparator cho phép lưu `null`, không nên mặc định `null` trả về từ các phương thức tìm láng giềng luôn biểu thị “không có phần tử”. Một thiết kế không chứa `null` giúp giao diện dễ sử dụng hơn.
+With a comparator that allows storing `null`, do not assume `null` returned from neighbor-lookup methods always means "no element found". A `null`-free design makes the interface much cleaner to use.
 
-### 6.1. Tập con và các ranh giới inclusive/exclusive
+### 6.1. Subsets and inclusive/exclusive bounds
 
 ```java
 var set = new TreeSet<>(List.of(10, 20, 30, 40, 50));
@@ -421,11 +421,11 @@ var range = set.subSet(20, true, 40, false);
 System.out.println(range); // [20, 30]
 ```
 
-Tham số `true`/`false` lần lượt quy định có **bao gồm** biên dưới và biên trên hay không. Ngoài `subSet` còn có:
+The `true`/`false` parameters specify whether the lower and upper bounds are **inclusive**, respectively. Besides `subSet`, there are:
 
-- `headSet(to, inclusive)`: phần trước một giới hạn.
-- `tailSet(from, inclusive)`: phần từ một giới hạn trở đi.
-- `descendingSet()`: view theo thứ tự ngược.
+- `headSet(to, inclusive)`: portion strictly or inclusively before an upper bound.
+- `tailSet(from, inclusive)`: portion from a lower bound onward.
+- `descendingSet()`: reverse-ordered view.
 
 ```java
 System.out.println(set.headSet(30, false)); // [10, 20]
@@ -433,7 +433,7 @@ System.out.println(set.tailSet(30, true));  // [30, 40, 50]
 System.out.println(set.descendingSet());    // [50, 40, 30, 20, 10]
 ```
 
-**Quan trọng:** `subSet`, `headSet`, `tailSet` và `descendingSet` là **view được hỗ trợ bởi collection gốc** (*backed view*), không mặc định là bản sao độc lập.
+**Important:** `subSet`, `headSet`, `tailSet`, and `descendingSet` are **views backed by the original collection**, not independent copies by default.
 
 ```java
 var set = new TreeSet<>(List.of(10, 20, 30, 40));
@@ -445,56 +445,56 @@ System.out.println(set);    // [10, 30, 40]
 System.out.println(middle); // [10, 30]
 ```
 
-Xóa trong view đã xóa phần tử khỏi tập gốc. Ngược lại, thay đổi tập gốc cũng phản ánh trong view theo giới hạn tương ứng. Thao tác thêm vào view một phần tử nằm ngoài khoảng cho phép sẽ ném `IllegalArgumentException`.
+Removing from the view removes the element from the original set. Conversely, changes to the original set are reflected in the view within its range bounds. Attempting to add an out-of-range element through the view throws `IllegalArgumentException`.
 
-Nếu cần một collection riêng biệt, hãy chủ động sao chép:
+If you need an independent collection, copy it explicitly:
 
 ```java
 var independent = new TreeSet<>(middle);
 ```
 
-Bản sao này không chia sẻ cấu trúc tập với `middle`, nhưng chỉ sao chép tham chiếu tới các phần tử; nếu phần tử mutable thì bản thân chúng vẫn là những đối tượng dùng chung.
+This copy does not share set structure with `middle`, though it only copies element references; if elements are mutable, they remain shared objects.
 
-### 6.2. Lưu ý với API `SequencedSet`
+### 6.2. Note on the `SequencedSet` API
 
-Kể từ Java 21, `TreeSet` cũng thuộc hệ API *sequenced collections*. Nó có thể lấy phần tử đầu/cuối theo thứ tự và tạo view đảo chiều. Tuy nhiên, **không thể chủ động đặt vị trí chèn** trong một cây có thứ tự so sánh: `TreeSet.addFirst(...)` và `TreeSet.addLast(...)` ném `UnsupportedOperationException`.
+Since Java 21, `TreeSet` also belongs to the *sequenced collections* API family. It can retrieve first/last elements in order and create a reverse view. However, you **cannot explicitly choose an insertion position** in a comparison-ordered tree: `TreeSet.addFirst(...)` and `TreeSet.addLast(...)` throw `UnsupportedOperationException`.
 
-Đừng nhầm “có thứ tự được duyệt” với “được phép chọn vị trí chèn như `List` hoặc một collection theo thứ tự chèn”. Thứ tự của `TreeSet` do comparator hoặc natural ordering quyết định.
+Do not confuse "having a defined traversal order" with "being allowed to pick insertion positions like `List` or an insertion-ordered collection". `TreeSet`'s order is governed by its comparator or natural ordering.
 
-## 7. `TreeMap` — ánh xạ có thứ tự khóa và các phép tìm lân cận
+## 7. `TreeMap` — key-ordered map and neighbor lookups
 
-Tạo `TreeMap` theo thứ tự tự nhiên:
+Creating a `TreeMap` with natural ordering:
 
 ```java
 import java.util.TreeMap;
 
 var inventory = new TreeMap<Integer, String>();
 
-inventory.put(100, "Bút");
-inventory.put(300, "Sổ");
-inventory.put(200, "Thước");
+inventory.put(100, "Pen");
+inventory.put(300, "Notebook");
+inventory.put(200, "Ruler");
 
 System.out.println(inventory);
-// {100=Bút, 200=Thước, 300=Sổ}
+// {100=Pen, 200=Ruler, 300=Notebook}
 ```
 
-Gọi `inventory.put(200, "Thước mới")` thay thế giá trị gắn với khóa `200`, không tăng số lượng entry.
+Calling `inventory.put(200, "New Ruler")` replaces the value associated with key `200` without increasing the entry count.
 
-Trong `TreeMap`, giá trị có thể cùng nhau hoặc khác nhau tùy ý; phép so sánh dùng cho **khóa**, không phải `String` giá trị trong ví dụ.
+In `TreeMap`, values can be equal or distinct arbitrarily; comparisons apply to **keys**, not to the `String` values in the example.
 
-### 7.1. Truy vấn theo khóa và entry
+### 7.1. Key and entry queries
 
-| API | Kết quả hoặc ý nghĩa |
+| API | Result or Meaning |
 | --- | --- |
-| `firstKey()` / `lastKey()` | Khóa đầu/cuối; ném `NoSuchElementException` nếu map rỗng |
-| `firstEntry()` / `lastEntry()` | Entry có khóa đầu/cuối; trả về `null` nếu rỗng |
-| `lowerKey(k)` / `higherKey(k)` | Khóa ngay trước/sau `k` theo thứ tự |
-| `floorKey(k)` / `ceilingKey(k)` | Khóa gần nhất ≤ `k` / ≥ `k` |
-| `lowerEntry(k)` / `higherEntry(k)` | Entry của khóa trước/sau |
-| `floorEntry(k)` / `ceilingEntry(k)` | Entry gần nhất ≤ `k` / ≥ `k` |
-| `pollFirstEntry()` / `pollLastEntry()` | Lấy và **xóa** entry đầu/cuối |
-| `descendingMap()` | View duyệt map theo thứ tự khóa giảm dần |
-| `navigableKeySet()` | View tập khóa có thể điều hướng |
+| `firstKey()` / `lastKey()` | First/last key; throws `NoSuchElementException` if map is empty |
+| `firstEntry()` / `lastEntry()` | Entry with first/last key; returns `null` if empty |
+| `lowerKey(k)` / `higherKey(k)` | Key immediately before/after `k` in order |
+| `floorKey(k)` / `ceilingKey(k)` | Nearest key ≤ `k` / ≥ `k` |
+| `lowerEntry(k)` / `higherEntry(k)` | Entry of the preceding/succeeding key |
+| `floorEntry(k)` / `ceilingEntry(k)` | Entry nearest ≤ `k` / ≥ `k` |
+| `pollFirstEntry()` / `pollLastEntry()` | Retrieve and **remove** first/last entry |
+| `descendingMap()` | View iterating the map in descending key order |
+| `navigableKeySet()` | Navigable key set view |
 
 ```java
 var map = new TreeMap<Integer, String>();
@@ -508,9 +508,9 @@ System.out.println(map.lowerEntry(20)); // 10=basic
 System.out.println(map.higherEntry(20)); // 30=premium
 ```
 
-Khi chỉ cần khóa, dùng các biến thể `...Key`; khi cần cả khóa và giá trị, dùng `...Entry`. Một kết quả entry có thể là `null` khi không có ứng viên. Nếu map chứa giá trị `null`, đừng suy luận rằng `get(key) == null` chứng minh khóa không tồn tại: dùng `containsKey(key)` để kiểm tra.
+When you only need keys, use the `...Key` variants; when you need both key and value, use `...Entry`. An entry result can be `null` when no candidate exists. If the map stores `null` values, do not deduce from `get(key) == null` that the key is absent: use `containsKey(key)` to check.
 
-### 7.2. `subMap`, `headMap`, `tailMap` và view trực tiếp
+### 7.2. `subMap`, `headMap`, `tailMap`, and live views
 
 ```java
 var map = new TreeMap<Integer, String>();
@@ -526,17 +526,17 @@ middle.put(20, "B2");
 System.out.println(map.get(20)); // B2
 ```
 
-`subMap(from, fromInclusive, to, toInclusive)` trả về view được hỗ trợ bởi map gốc. Tương tự `TreeSet`, thay đổi view tác động lên map gốc trong phạm vi được phép. `headMap` và `tailMap` cũng cung cấp view theo vùng.
+`subMap(from, fromInclusive, to, toInclusive)` returns a view backed by the original map. Like `TreeSet`, changes through the view affect the original map within allowed bounds. `headMap` and `tailMap` also provide range views.
 
-- Với view, `put` khóa ngoài phạm vi sẽ ném `IllegalArgumentException`.
-- Các biên được hiểu theo **thứ tự comparator hiện hành**, không nhất thiết theo giá trị số tăng nếu comparator đảo chiều.
-- Nếu cần bản sao độc lập, tạo một `TreeMap` mới từ view. Hãy lưu ý constructor nhận `SortedMap` có thể giữ thứ tự comparator của nguồn; không cần tự giả định thứ tự luôn là natural.
+- Through a view, calling `put` with an out-of-range key throws `IllegalArgumentException`.
+- Bounds are interpreted according to the **current comparator's order**, not necessarily ascending numeric value if the comparator is reversed.
+- If an independent copy is needed, construct a new `TreeMap` from the view. Note that the constructor accepting `SortedMap` preserves the source's comparator order; do not assume the order is always natural.
 
 ```java
 var copy = new TreeMap<>(middle);
 ```
 
-### 7.3. Duyệt theo khóa, không dựa vào `entrySet()` của `HashMap`
+### 7.3. Iterating by key instead of `HashMap`'s `entrySet()`
 
 ```java
 for (var entry : map.entrySet()) {
@@ -544,7 +544,7 @@ for (var entry : map.entrySet()) {
 }
 ```
 
-Với `TreeMap`, thứ tự đi qua entry là thứ tự các **khóa tăng dần** theo quy tắc so sánh. Nếu muốn duyệt ngược mà không thay đổi collection gốc:
+With `TreeMap`, `entrySet()` iterates in **ascending key order** per the comparison rule. To iterate in reverse without modifying the original collection:
 
 ```java
 for (var entry : map.descendingMap().entrySet()) {
@@ -552,65 +552,65 @@ for (var entry : map.descendingMap().entrySet()) {
 }
 ```
 
-Không nên sắp xếp lại nhiều lần danh sách `entrySet()` nếu yêu cầu của ứng dụng là duy trì khả năng truy vấn có thứ tự thường xuyên. `TreeMap` đã thể hiện chính yêu cầu đó.
+Avoid repeatedly sorting `entrySet()` if the application requires maintaining frequent ordered queries. `TreeMap` directly models that requirement.
 
-## 8. So sánh đúng để bảo vệ tính nhất quán
+## 8. Correct comparisons to protect consistency
 
-### 8.1. Quy tắc ba ngôi của `Comparator.compare`
+### 8.1. The total order rules of `Comparator.compare`
 
-Tương tự `Comparable`, comparator phải đáp ứng:
+Like `Comparable`, a comparator must satisfy:
 
 1. `sign(compare(x, y)) == -sign(compare(y, x))`.
-2. Tính bắc cầu của quan hệ lớn hơn/nhỏ hơn.
-3. Nếu `compare(x, y) == 0` thì `compare(x, z)` và `compare(y, z)` có cùng dấu với mọi `z`.
-4. Xử lý đối số không hợp lệ nhất quán; nếu không chấp nhận `null`, nên để lỗi được phát hiện rõ.
+2. Transitivity of less-than/greater-than relations.
+3. If `compare(x, y) == 0`, then `compare(x, z)` and `compare(y, z)` have the same sign for all `z`.
+4. Consistent handling of invalid arguments; if `null` is not accepted, let errors surface clearly.
 
-Comparator không được tạo “vòng” như `A < B`, `B < C` nhưng lại `C < A`. Cây tìm kiếm theo thứ tự yêu cầu quan hệ thứ tự nhất quán.
+A comparator must never form a cycle such as `A < B`, `B < C`, and `C < A`. Ordered search trees require a consistent ordering relation.
 
-### 8.2. Tránh comparator phụ thuộc trạng thái có thể thay đổi
+### 8.2. Avoid comparators depending on mutable state
 
-Đây là một anti-pattern:
+This is an anti-pattern:
 
 ```java
-// Không nên làm: thứ tự thay đổi theo thời gian hiện tại.
+// Do not do this: ordering changes with the current time.
 // Comparator<Task> byDeadlineDistance =
 //         Comparator.comparingLong(t ->
 //                 Math.abs(t.deadlineMillis() - System.currentTimeMillis()));
 ```
 
-Nếu comparator thay đổi kết quả khi dữ liệu trong collection không đổi, cấu trúc cây có thể không còn phù hợp với thứ tự đã sử dụng khi chèn. Tương tự, khi một trường của đối tượng đang nằm trong `TreeSet` hoặc đang làm khóa trong `TreeMap` bị sửa, thứ tự nội bộ có thể bị phá vỡ.
+If a comparator changes its results while the data in the collection has not changed, the tree structure may no longer match the ordering used during insertion. Likewise, when a field of an object inside `TreeSet` or acting as a key in `TreeMap` is mutated, the internal order can break.
 
-Cách an toàn:
+Safe practices:
 
-- Ưu tiên **khóa bất biến**: `String`, `Integer`, `LocalDate`, `record` có thành phần bất biến.
-- Nếu giá trị phụ thuộc vào thời gian, tính và lưu một **khóa so sánh ổn định** tại thời điểm tạo; khi thay đổi thứ tự nghiệp vụ, xóa và chèn lại với khóa mới hoặc xây dựng lại cây.
-- Không để comparator gọi API gây tác dụng phụ hoặc trả kết quả không ổn định.
+- Prefer **immutable keys**: `String`, `Integer`, `LocalDate`, or a `record` with immutable components.
+- If a value depends on time, compute and store a **stable comparison key** at creation time; when business order changes, remove and reinsert with a new key or rebuild the tree.
+- Never let a comparator invoke APIs with side effects or return unstable results.
 
-### 8.3. Không dùng trừ số; chú ý số thực và `null`
+### 8.3. Do not use numeric subtraction; watch floats and `null`
 
-Sai tiềm ẩn:
+Potentially buggy:
 
 ```java
 // Comparator<Integer> unsafe = (a, b) -> a - b;
 ```
 
-Đúng hơn:
+Better:
 
 ```java
 Comparator<Integer> numeric = Integer::compare;
 ```
 
-Với giá trị có thể `null`, chọn `Comparator.nullsFirst(...)` hoặc `nullsLast(...)` theo yêu cầu nghiệp vụ. Với số thực, xác định rõ cách xử lý `NaN` và `-0.0`/`+0.0`; dùng `Double.compare` thay vì tự viết `a < b ? -1 : a > b ? 1 : 0` khi cần thứ tự giống `Double`.
+For nullable values, choose `Comparator.nullsFirst(...)` or `nullsLast(...)` per business requirements. For floating-point numbers, decide explicitly how `NaN` and `-0.0`/`+0.0` are handled; use `Double.compare` instead of manually writing `a < b ? -1 : a > b ? 1 : 0` when `Double`-consistent ordering is desired.
 
-### 8.4. Tránh quan hệ thứ tự không nhất quán với `equals`
+### 8.4. Avoid ordering inconsistent with `equals`
 
-Một `record` có ba component có thể có `equals` so cả ba component. Nếu comparator chỉ so một component, hai đối tượng khác nhau theo `equals` có thể bị coi là một phần tử trong `TreeSet`.
+A `record` with three components has an `equals` comparing all three components. If a comparator checks only one component, two objects that are distinct under `equals` may be collapsed into a single element in `TreeSet`.
 
-Nếu mục đích là giữ **mọi record khác nhau**, thêm tiêu chí phụ cho đủ những trường định danh. Nếu mục đích là gộp theo nhóm, hãy xác định một cấu trúc dữ liệu khác phù hợp: ví dụ `TreeMap<GroupKey, List<Record>>` để giữ nhiều bản ghi trong cùng nhóm, thay vì dựa vào hiện tượng mất phần tử của `TreeSet`.
+If the goal is to keep **every distinct record**, add tie-breaking criteria covering the remaining identifying fields. If the goal is grouping, choose an appropriate structure—such as `TreeMap<GroupKey, List<Record>>` to retain multiple records per group—rather than relying on `TreeSet` dropping elements.
 
-## 9. Lỗi với khóa/phần tử có thể thay đổi
+## 9. Bugs with mutable keys/elements
 
-Giả sử một đối tượng `Employee` có trường `rank` mutable và comparator sắp theo `rank`:
+Suppose an `Employee` object has a mutable `rank` field and a comparator sorts by `rank`:
 
 ```java
 final class Employee {
@@ -624,9 +624,9 @@ final class Employee {
 }
 ```
 
-Nếu đối tượng đang ở trong `TreeSet<Employee>` mà `rank` thay đổi, cây **không tự sắp xếp lại**. Các thao tác `contains`, `remove` hoặc duyệt theo thứ tự có thể cho kết quả bất ngờ. Đây là vấn đề thiết kế, không phải nghĩa vụ của collection phải phát hiện và di chuyển node sau khi trường thay đổi.
+If the object is already inside a `TreeSet<Employee>` and `rank` changes, the tree **does not automatically re-sort itself**. `contains`, `remove`, or ordered iteration can yield unexpected results. This is a design error, not the collection's responsibility to detect and relocate nodes after a field mutates.
 
-Một giải pháp là **tách dữ liệu và khóa thứ tự**:
+One solution is **separating data from the ordering key**:
 
 ```java
 record EmployeeRank(int rank, String employeeId)
@@ -642,63 +642,63 @@ record EmployeeRank(int rank, String employeeId)
 }
 ```
 
-`EmployeeRank` là record bất biến nếu các component là `int` và `String`, nên giá trị so sánh không tự thay đổi. Khi nhân viên đổi hạng, hãy xóa **khóa cũ** và thêm **khóa mới** vào cây.
+`EmployeeRank` is an immutable record since its components are `int` and `String`, so its comparison value cannot mutate behind the tree's back. When an employee's rank changes, remove the **old key** and insert the **new key** into the tree.
 
-## 10. `null`, lỗi kiểu và các ngoại lệ thường gặp
+## 10. `null`, type errors, and common exceptions
 
-| Tình huống | Kết quả cần hiểu |
+| Situation | Expected Outcome |
 | --- | --- |
-| Thêm `null` vào `TreeSet` dùng natural ordering | Bị từ chối với `NullPointerException` |
-| Đặt khóa `null` vào `TreeMap` dùng natural ordering | Bị từ chối với `NullPointerException` |
-| Dùng comparator chấp nhận `null` | Có thể cho phép `null` làm phần tử hoặc khóa; cần xử lý hệ quả của các API trả `null` |
-| Thêm đối tượng không so sánh được với những phần tử/khóa hiện có | Có thể ném `ClassCastException` |
-| Gọi `first()` / `last()` trên `TreeSet` rỗng | `NoSuchElementException` |
-| Gọi `firstKey()` / `lastKey()` trên `TreeMap` rỗng | `NoSuchElementException` |
-| Dùng view để chèn phần tử/khóa ngoài khoảng | `IllegalArgumentException` |
-| Gọi `addFirst` / `addLast` trên `TreeSet` | `UnsupportedOperationException` vì không hỗ trợ chèn theo vị trí |
+| Adding `null` to a `TreeSet` using natural ordering | Rejected with `NullPointerException` |
+| Putting a `null` key in a `TreeMap` using natural ordering | Rejected with `NullPointerException` |
+| Using a `null`-accepting comparator | May permit `null` elements/keys; must handle implications for `null`-returning APIs |
+| Adding an object incomparable with existing elements/keys | May throw `ClassCastException` |
+| Calling `first()` / `last()` on an empty `TreeSet` | `NoSuchElementException` |
+| Calling `firstKey()` / `lastKey()` on an empty `TreeMap` | `NoSuchElementException` |
+| Using a view to insert an out-of-range element/key | `IllegalArgumentException` |
+| Calling `addFirst` / `addLast` on `TreeSet` | `UnsupportedOperationException` because positional insertion is unsupported |
 
-Không nên dựa vào collection để “tự sửa” dữ liệu sai kiểu hoặc trùng khóa. Dùng generics để mô tả kiểu dữ liệu rõ ràng; xác minh và chuẩn hóa đầu vào trước khi chèn.
+Do not rely on the collection to "auto-fix" mismatched types or duplicate keys. Use generics to express data types clearly; validate and normalize inputs before insertion.
 
-**Lưu ý về `null` trong map:** `TreeMap` có thể cho phép **giá trị** `null`, khác với điều kiện của **khóa**. Nếu dùng `get(key)` và nhận `null`, điều đó có thể là khóa không tồn tại *hoặc* khóa ánh xạ tới giá trị `null`.
+**Note on `null` in maps:** `TreeMap` can allow `null` **values**, unlike the constraint on **keys**. If `get(key)` returns `null`, it could mean either an absent key *or* a key mapped to `null`.
 
-## 11. Độ phức tạp, bộ nhớ và chọn collection đúng việc
+## 11. Complexity, memory, and choosing the right collection
 
-`TreeMap` trong Java SE là cấu trúc cây tìm kiếm cân bằng kiểu **red-black tree**; `TreeSet` được triển khai dựa trên `TreeMap`. Nhờ tính cân bằng, các thao tác cơ bản có chi phí theo logarit số phần tử.
+`TreeMap` in Java SE is a balanced binary search tree (**red-black tree**); `TreeSet` is implemented on top of `TreeMap`. Thanks to balancing, basic operations take logarithmic time in the number of elements.
 
-| Thao tác | `TreeSet` / `TreeMap` | Ghi chú |
+| Operation | `TreeSet` / `TreeMap` | Notes |
 | --- | --- | --- |
-| Thêm, xóa, tìm một khóa/phần tử | `O(log n)` | Bảo đảm cho các thao tác cơ bản do API mô tả |
-| Tìm láng giềng như `floor`/`ceiling` | Đi theo thứ tự cây | Tận dụng khả năng điều hướng |
-| Duyệt toàn bộ theo thứ tự | `O(n)` cho việc duyệt các phần tử/entry | Không cần gọi `sort` mỗi lần |
-| Bộ nhớ bổ sung | `O(n)` cho cấu trúc lưu dữ liệu | Có chi phí node và liên kết cây |
-| Tra cứu băm trung bình | `HashSet`/`HashMap` thường gần `O(1)` | Không có thứ tự sắp xếp |
+| Insert, remove, find a key/element | `O(log n)` | Guaranteed for basic operations as documented in the API |
+| Neighbor lookups like `floor`/`ceiling` | Follows tree order | Leverages navigable capabilities |
+| Full ordered traversal | `O(n)` to traverse elements/entries | No need to call `sort` every time |
+| Extra memory | `O(n)` for storage structure | Incurs node and tree-link overhead |
+| Average hash lookup | `HashSet`/`HashMap` typically near `O(1)` | No sorted order |
 
-Tuy cây giúp dữ liệu luôn có thứ tự, nó không tự làm mọi việc “nhanh hơn” một hash-based collection. Với bảng tra cứu ID thông thường, ưu tiên `HashMap` khi thứ tự khóa không cần thiết.
+Although a tree keeps data continuously sorted, it does not make everything "faster" than a hash-based collection. For ordinary ID lookup tables, prefer `HashMap` when key ordering is unnecessary.
 
-**Khi dùng cây:** Bài toán cần tìm bản ghi gần ngưỡng, chọn khoảng thời gian, duyệt theo thứ tự ưu tiên, hoặc duy trì danh sách có thứ tự trong khi dữ liệu liên tục được thêm/xóa.
+**When to use a tree:** Problems needing nearest-threshold records, time-range selection, priority-ordered traversal, or maintaining a sorted list while data is continuously inserted/removed.
 
-**Khi không cần cây:** Chỉ kiểm tra membership, đếm số phần tử duy nhất, hoặc tra cứu khóa chính không quan tâm thứ tự. Khi đó các collection băm có thể phù hợp hơn.
+**When a tree is unnecessary:** Simple membership checks, counting unique elements, or primary-key lookups where order does not matter. In those cases, hash collections are generally more suitable.
 
-## 12. Đồng thời: `TreeSet` và `TreeMap` không tự đồng bộ
+## 12. Concurrency: `TreeSet` and `TreeMap` are not self-synchronizing
 
-Hai lớp này không cung cấp bảo đảm thread-safe cho việc cập nhật đồng thời mà không có cơ chế điều phối thích hợp.
+Neither class provides thread-safety guarantees for concurrent updates without proper coordination.
 
-Nếu nhiều luồng cùng truy cập một `TreeSet`/`TreeMap` và có ít nhất một luồng sửa, cần chiến lược đồng bộ hóa phù hợp (ví dụ bảo vệ toàn bộ quy trình bằng lock, hoặc dùng collection đồng thời được thiết kế riêng).
+If multiple threads access a `TreeSet`/`TreeMap` and at least one thread modifies it, a suitable synchronization strategy is required (e.g., guarding the entire workflow with a lock, or using a dedicated concurrent collection).
 
-Một số lựa chọn hiện hành khi cần **concurrent sorted/navigable collections**:
+Current options when you need **concurrent sorted/navigable collections**:
 
-- `ConcurrentSkipListSet`: tập có thứ tự và hỗ trợ thao tác đồng thời.
-- `ConcurrentSkipListMap`: map có thứ tự hỗ trợ thao tác đồng thời.
+- `ConcurrentSkipListSet`: sorted set supporting concurrent operations.
+- `ConcurrentSkipListMap`: sorted map supporting concurrent operations.
 
-Những lớp đó có semantics về iterator, snapshot, tính nhất quán và giới hạn `null` riêng; không thể hoán đổi chúng với `TreeSet`/`TreeMap` mà không đọc hợp đồng của từng lớp.
+These classes have their own semantics regarding iterators, snapshots, consistency, and `null` restrictions; do not swap them in for `TreeSet`/`TreeMap` without reading each class's contract.
 
-Iterator của `TreeSet`/`TreeMap` có cơ chế *fail-fast* mang tính **best effort** khi bị thay đổi cấu trúc ngoài iterator; **không** được dùng việc ném `ConcurrentModificationException` như một biện pháp đồng bộ hóa hoặc bảo đảm tính đúng đắn.
+`TreeSet`/`TreeMap` iterators are **best-effort** *fail-fast* when structurally modified outside the iterator; **never** rely on `ConcurrentModificationException` as a synchronization mechanism or correctness guarantee.
 
-## 13. Chương trình Java 27 hoàn chỉnh
+## 13. Complete Java 27 program
 
-Ví dụ dưới đây cho thấy một `TreeSet` của ticket với thứ tự do comparator xác định, cùng một `TreeMap` hỗ trợ tra cứu theo khoảng và lấy láng giềng.
+The example below demonstrates a `TreeSet` of tickets ordered by a comparator, alongside a `TreeMap` supporting range and neighbor lookups.
 
-Tạo file `SortedCollectionsDemo.java`:
+Create the file `SortedCollectionsDemo.java`:
 
 ```java
 import java.util.Comparator;
@@ -743,14 +743,14 @@ public class SortedCollectionsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 SortedCollectionsDemo.java
 java SortedCollectionsDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Tickets:
@@ -764,56 +764,56 @@ Range: {10=basic, 20=standard}
 Descending keys: [30, 20, 10]
 ```
 
-Giải thích:
+Explanation:
 
-1. `Comparator.comparingInt(...).thenComparing(...)` chọn ticket theo mức ưu tiên tăng dần; nếu trùng mức ưu tiên, dùng ID để xác định thứ tự.
-2. Ticket `T-01` được thêm hai lần nhưng không làm tăng số lượng phần tử vì comparator trả về `0` khi so với ticket đã có cùng ID và priority.
-3. `TreeMap` tổ chức các mức `10`, `20`, `30` theo natural ordering của `Integer`.
-4. `floorKey(25)` tìm mức gần nhất **không vượt quá** `25`, còn `ceilingKey(25)` tìm mức gần nhất **không nhỏ hơn** `25`.
-5. `subMap(10, true, 30, false)` cho view của các mức từ `10` đến trước `30`.
-6. `descendingMap()` cho view thứ tự ngược, không tạo một bản sao độc lập và không sửa dữ liệu gốc.
+1. `Comparator.comparingInt(...).thenComparing(...)` orders tickets by ascending priority; on priority ties, it uses ID to break the tie.
+2. Ticket `T-01` is added twice without increasing the element count because the comparator returns `0` against the existing ticket with the same ID and priority.
+3. `TreeMap` organizes levels `10`, `20`, `30` by `Integer`'s natural ordering.
+4. `floorKey(25)` finds the nearest level **not exceeding** `25`, while `ceilingKey(25)` finds the nearest level **not less than** `25`.
+5. `subMap(10, true, 30, false)` returns a view of levels from `10` up to (before) `30`.
+6. `descendingMap()` provides a reverse-ordered view without creating an independent copy or mutating the original data.
 
-## 14. Bảng lỗi thường gặp và hướng sửa
+## 14. Common mistakes and fixes
 
-| Cách viết/giả định | Vấn đề | Cách phù hợp |
+| Pattern / Assumption | Problem | Appropriate Approach |
 | --- | --- | --- |
-| Cho `Comparator.comparingInt(Ticket::priority)` vào `TreeSet<Ticket>` | Các ticket cùng priority bị coi là trùng | Thêm `thenComparing(Ticket::id)` nếu ID xác định đối tượng riêng |
-| Viết `(a, b) -> a - b` | Có thể tràn số và đảo thứ tự | Dùng `Integer.compare` |
-| Mặc định `compare(a,b)==0` luôn có nghĩa `a.equals(b)` | Không đúng với comparator tùy ý và một số kiểu chuẩn | Xác định hợp đồng bình đẳng, document khi không nhất quán |
-| Sửa trường dùng để so sánh khi phần tử đang trong cây | Cây không tự tổ chức lại | Dùng khóa bất biến; xóa và chèn lại |
-| Coi `subSet`/`subMap` là snapshot | Thay đổi view ảnh hưởng cấu trúc gốc | Chủ động tạo collection mới khi cần bản sao |
-| Coi thứ tự `TreeSet` là thứ tự chèn | Cây duyệt theo quy tắc so sánh | Dùng cấu trúc theo thứ tự chèn nếu đó mới là yêu cầu |
-| Coi `HashMap` và `TreeMap` có cùng chi phí cơ bản | Một bên băm, một bên cây cân bằng | Chọn theo yêu cầu ordering và tra cứu |
-| Thêm `null` với natural ordering | Không so sánh được `null` | Dùng khóa không `null`; comparator nullable chỉ khi cần |
-| Dùng `TreeSet.addFirst` để ưu tiên chèn | Không hỗ trợ định vị theo ý muốn | Chọn thứ tự comparator hoặc cấu trúc khác |
-| Đọc `TreeMap.get(k)==null` là “không có khóa” | Có thể tồn tại khóa ánh xạ tới `null` | Dùng `containsKey` khi cần phân biệt |
-| Dựa vào fail-fast iterator để an toàn đa luồng | Fail-fast chỉ best effort | Thiết kế đồng bộ hóa hoặc concurrent sorted collection |
-| Cho rằng `String` tự nhiên sắp theo quy tắc tiếng Việt | Natural order không tự áp dụng locale | Dùng chiến lược collation phù hợp khi mục tiêu là hiển thị theo ngôn ngữ, đồng thời cân nhắc hệ quả về tính nhất quán với `equals` |
+| Passing `Comparator.comparingInt(Ticket::priority)` to `TreeSet<Ticket>` | Tickets with equal priority are treated as duplicates | Add `thenComparing(Ticket::id)` if ID distinguishes objects |
+| Writing `(a, b) -> a - b` | Can overflow and invert order | Use `Integer.compare` |
+| Assuming `compare(a,b)==0` always means `a.equals(b)` | False for arbitrary comparators and some standard types | Define equality contract; document inconsistencies |
+| Mutating comparison fields while element is in tree | Tree does not re-organize automatically | Use immutable keys; remove and reinsert |
+| Treating `subSet`/`subMap` as snapshots | Changes to view affect original structure | Explicitly construct a new collection when a copy is needed |
+| Treating `TreeSet` order as insertion order | Tree traverses by comparison rule | Use an insertion-ordered structure if that is the requirement |
+| Assuming `HashMap` and `TreeMap` have equal basic cost | One is hashing, the other is a balanced tree | Choose based on ordering and lookup requirements |
+| Adding `null` with natural ordering | Cannot compare `null` | Use non-`null` keys; nullable comparator only when needed |
+| Using `TreeSet.addFirst` to force insertion position | Positional placement is unsupported | Choose comparator order or a different structure |
+| Reading `TreeMap.get(k)==null` as "absent key" | Key may exist mapped to `null` | Use `containsKey` when distinction is needed |
+| Relying on fail-fast iterator for thread safety | Fail-fast is only best effort | Design synchronization or use concurrent sorted collections |
+| Assuming natural `String` order follows Vietnamese rules | Natural order does not apply locale collation | Use an appropriate collation strategy for language display, while weighing `equals`-consistency implications |
 
-## 15. Checklist thiết kế cho bài toán thực tế
+## 15. Design checklist for real-world problems
 
-Trước khi dùng `TreeSet` hoặc `TreeMap`, hãy tự trả lời:
+Before using `TreeSet` or `TreeMap`, ask yourself:
 
-1. **Có thật sự cần dữ liệu được duy trì theo thứ tự?** Nếu không, hash-based collection thường đơn giản và hiệu quả hơn.
-2. **Thứ tự tự nhiên có ý nghĩa không?** Nếu có, dùng `Comparable`; nếu cần nhiều thứ tự, dùng `Comparator`.
-3. **Tiêu chí nào xác định trùng lặp?** Nhớ rằng cây dùng kết quả so sánh `0`, không chỉ `equals`.
-4. **Có cần tiêu chí phụ để phân biệt phần tử/khóa?** Cân nhắc `thenComparing` cho các thuộc tính định danh còn thiếu.
-5. **So sánh có nhất quán, bắc cầu và ổn định không?** Tránh trừ số, thời gian hiện tại và tác dụng phụ.
-6. **Phần tử/khóa có mutable không?** Giữ các thành phần so sánh bất biến trong thời gian nằm trong cây.
-7. **Có cần tìm láng giềng hoặc vùng giá trị không?** Dùng `lower`, `floor`, `ceiling`, `higher` và các range view.
-8. **View có bị thay đổi ngoài ý muốn không?** `subSet`/`subMap` và view đảo chiều được hỗ trợ bởi collection gốc.
-9. **Có dữ liệu `null` hoặc không so sánh được không?** Định nghĩa hợp đồng đầu vào rõ ràng.
-10. **Có truy cập đồng thời không?** Chọn cơ chế đồng bộ hoặc `ConcurrentSkipListSet`/`ConcurrentSkipListMap` khi phù hợp.
+1. **Does the data truly need to be kept sorted?** If not, hash-based collections are usually simpler and more efficient.
+2. **Does a natural order make sense?** If yes, use `Comparable`; if multiple orderings are needed, use `Comparator`.
+3. **What criterion defines duplicates?** Remember the tree uses a comparison result of `0`, not just `equals`.
+4. **Is a tie-breaker needed to distinguish elements/keys?** Consider `thenComparing` for remaining identifying attributes.
+5. **Is the comparison consistent, transitive, and stable?** Avoid subtraction, current wall-clock time, and side effects.
+6. **Are elements/keys mutable?** Keep compared components immutable while inside the tree.
+7. **Are neighbor or range lookups needed?** Use `lower`, `floor`, `ceiling`, `higher`, and range views.
+8. **Could views be mutated unintentionally?** `subSet`/`subMap` and reverse views are backed by the original collection.
+9. **Can there be `null` or incomparable data?** Define clear input contracts.
+10. **Is there concurrent access?** Choose synchronization or `ConcurrentSkipListSet`/`ConcurrentSkipListMap` when appropriate.
 
-**Ghi nhớ:** `Comparable` cho kiểu một thứ tự tự nhiên; `Comparator` cho collection một quy tắc thứ tự; `TreeSet` dùng quy tắc đó để vừa **sắp xếp** vừa **loại trùng**; `TreeMap` dùng quy tắc đó để vừa **sắp xếp khóa** vừa **xác định khóa tương đương**.
+**Remember:** `Comparable` gives a type a natural order; `Comparator` gives a collection an ordering rule; `TreeSet` uses that rule to both **sort** and **deduplicate**; `TreeMap` uses that rule to both **sort keys** and **identify equivalent keys**.
 
-## 16. Tài liệu chính thức của Java SE 27
+## 16. Official Java SE 27 documentation
 
-- [`TreeSet<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeSet.html): ordering, hợp đồng `Set`, độ phức tạp, phương thức điều hướng và range views.
-- [`TreeMap<K,V>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeMap.html): red-black tree, cách so sánh khóa, thời gian `O(log n)` và các thao tác map.
-- [`Comparable<T>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Comparable.html): natural ordering và các yêu cầu đối với `compareTo`.
+- [`TreeSet<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeSet.html): ordering, `Set` contract, complexity, navigation methods, and range views.
+- [`TreeMap<K,V>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeMap.html): red-black tree, key comparison, `O(log n)` time, and map operations.
+- [`Comparable<T>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Comparable.html): natural ordering and requirements for `compareTo`.
 - [`Comparator<T>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): `compare`, `comparing`, `thenComparing`, `reversed`, `nullsFirst`/`nullsLast`.
-- [`NavigableSet<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/NavigableSet.html): `lower`, `floor`, `ceiling`, `higher`, `subSet` và `descendingSet`.
-- [`NavigableMap<K,V>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/NavigableMap.html): tra cứu láng giềng, các view có thứ tự và `subMap`.
-- [`BigDecimal` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): khác biệt được ghi nhận giữa `compareTo` và `equals`.
-- [`ConcurrentSkipListSet` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html) và [`ConcurrentSkipListMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html): lựa chọn hiện đại khi cần collection có thứ tự hỗ trợ thao tác đồng thời.
+- [`NavigableSet<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/NavigableSet.html): `lower`, `floor`, `ceiling`, `higher`, `subSet`, and `descendingSet`.
+- [`NavigableMap<K,V>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/NavigableMap.html): neighbor lookups, ordered views, and `subMap`.
+- [`BigDecimal` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): documented difference between `compareTo` and `equals`.
+- [`ConcurrentSkipListSet` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html) and [`ConcurrentSkipListMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html): modern choices when sorted collections need concurrent operations.

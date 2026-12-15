@@ -1,72 +1,72 @@
-# Chữ ký XML: Phân biệt chữ ký hợp lệ với chứng chỉ đáng tin và nội dung đúng nghiệp vụ
+# XML Signatures: Distinguishing Valid Signatures from Trusted Certificates and Valid Business Content
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi một hệ thống Java nhận hóa đơn, lệnh thanh toán, chứng từ hoặc thông điệp XML có **XML Digital Signature (XMLDSig)**, gọi **XMLSignature.validate(...)** trả về **true** là một kiểm tra quan trọng, nhưng **chưa đủ cơ sở để thực thi nghiệp vụ**.
+When a Java system receives an invoice, payment order, voucher, or XML message with an **XML Digital Signature (XMLDSig)**, calling **`XMLSignature.validate(...)`** and getting **`true`** is an important check, yet **not sufficient grounds to execute business logic**.
 
-Có ít nhất **ba câu hỏi độc lập** cần được trả lời:
+At least **three independent questions** must be answered:
 
-1. **Chữ ký có hợp lệ về mặt mật mã và tham chiếu hay không?** Tức là XML Signature core validation thành công, bao gồm **Reference digest validation** và **SignatureValue validation**.
-2. **Khóa công khai/chứng chỉ đại diện cho ai và có thực sự đáng tin theo chính sách của hệ thống không?** Một `KeyValue` hoặc `X509Data` nằm trong XML do người gửi tự cung cấp **không trở thành trust anchor chỉ vì chữ ký dùng được khóa đó**. Chứng chỉ X.509 cần được kiểm tra bằng chuỗi PKIX, trust anchors độc lập, mục đích sử dụng, danh tính, thời gian, revocation policy và các điều kiện liên quan.
-3. **Thông tin XML được ký có phù hợp nghiệp vụ không?** Một số tiền âm, người nhận không được phép, `orderId` trùng, giao dịch quá hạn hoặc sai trạng thái vẫn có thể được ký bằng **khóa hợp lệ** và có **chữ ký mật mã đúng**.
+1. **Is the signature cryptographically and referentially valid?** That is, XML Signature core validation succeeds, covering **Reference digest validation** and **SignatureValue validation**.
+2. **Whom does the public key/certificate represent, and is it genuinely trusted per system policy?** A `KeyValue` or `X509Data` embedded inside sender-supplied XML **does not become a trust anchor merely because the signature verifies with that key**. X.509 certificates must be verified using PKIX chains, independent trust anchors, key usage, identity, time, revocation policy, and related conditions.
+3. **Is the signed XML information business-valid?** A negative amount, unauthorized recipient, duplicate `orderId`, expired transaction, or invalid state can still be signed with a **valid key** and carry a **valid cryptographic signature**.
 
-Trong hệ thống thực tế nên có một câu hỏi thứ tư: **người sở hữu khóa/chứng chỉ đó có quyền thực hiện operation cụ thể này không?** Certificate chain hợp lệ **không tự cấp quyền duyệt khoản thanh toán, phát hành hóa đơn hay thay đổi trạng thái hợp đồng**.
+In real systems there should be a fourth question: **is the holder of that key/certificate authorized to perform this specific operation?** A valid certificate chain **does not automatically grant authority to approve a payment, issue an invoice, or mutate a contract's state**.
 
 ~~~text
-XML từ bên ngoài
+External XML
       │
       ▼
-[0] XML parsing an toàn, đúng cấu trúc dự kiến
+[0] Safe XML parsing, matches expected structure
       │
       ▼
 [1] XMLDSig CORE VALIDATION
-    - SignatureValue hợp lệ?
-    - Mọi Reference digests hợp lệ?
-    - Algorithms, URI/transforms, signed scope đúng profile?
+    - SignatureValue valid?
+    - All Reference digests valid?
+    - Algorithms, URI/transforms, signed scope match profile?
       │
       ▼
 [2] TRUST & SIGNER IDENTITY
-    - Khóa từ đâu?
-    - Chứng chỉ/chuỗi PKIX đến trust anchor được phép?
-    - Time, usage, revocation, tên chủ thể đúng?
+    - Where does the key come from?
+    - Certificate/PKIX chain to an approved trust anchor?
+    - Time, usage, revocation, subject name valid?
       │
       ▼
 [3] AUTHORIZATION
-    - Chủ thể này được phép thực hiện operation?
+    - Is this principal authorized to perform the operation?
       │
       ▼
 [4] BUSINESS VALIDATION
-    - Số tiền, currency, recipient, trạng thái, idempotency, hạn?
-    - Các trường được sử dụng chính là những trường đã được ký?
+    - Amount, currency, recipient, state, idempotency, expiration?
+    - Are the consumed fields the exact ones that were signed?
       │
       ▼
-Chỉ khi tất cả điều kiện bắt buộc PASS → chấp nhận
+Only when all mandatory checks PASS → accept
 ~~~
 
-Thứ tự triển khai có thể kiểm tra metadata và chính sách key trước khi thực hiện các transforms tốn kém để giảm rủi ro DoS; bản chất **các điều kiện đều phải đúng trước khi tin dùng dữ liệu**.
+The implementation order may check metadata and key policy prior to running expensive transforms to reduce DoS risk; fundamentally, **all conditions must pass before trusting the data**.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-- Phân biệt **XMLSignature.validate**, **SignatureValue.validate** và **Reference.validate**, tránh xác nhận thiếu một phần.
-- Hiểu chữ ký xác thực **mối liên kết giữa khóa và dữ liệu tham chiếu**, không tự chứng minh khóa thuộc một người hoặc công ty được phép.
-- Nhận biết nguy cơ **KeyInfo self-assertion**, X509Data không được kiểm chứng và CA/truststore cấu hình sai.
-- Hiểu quy trình **PKIX CertPathValidator**, **TrustAnchor**, hạn chứng chỉ, KeyUsage/ExtendedKeyUsage, revocation và signer identity mapping.
-- Phân biệt **valid certificate chain** với **authorized signer** và **valid business payload**.
-- Nhận biết **XML Signature Wrapping (XSW)**, duplicate ID, external URI, transforms nguy hiểm và sự khác nhau giữa *what was signed* với *what the application consumes*.
-- Cấu hình **secure validation mode** hiện hành và XML parser chống DTD/XXE.
-- Chạy ví dụ **Java 17+ độc lập** tạo XMLDSig với **RSA-SHA256**, ký toàn bộ document, kiểm tra một khóa công khai được ghim độc lập và một số business rules.
-- Quan sát bốn trường hợp: hợp lệ; khóa người ký không được tin; chữ ký đúng nhưng nghiệp vụ sai; nội dung bị sửa sau khi ký.
-- Thiết kế error handling, audit, replay protection, test matrix và acceptance policy cho hệ thống production.
+- Distinguish **`XMLSignature.validate`**, **`SignatureValue.validate`**, and **`Reference.validate`**, avoiding partial verification.
+- Understand that a signature verifies **the binding between a key and referenced data**, without automatically proving the key belongs to an authorized person or company.
+- Recognize the risks of **KeyInfo self-assertion**, unverified `X509Data`, and misconfigured CAs/truststores.
+- Understand the workflow of **PKIX `CertPathValidator`**, **`TrustAnchor`**, certificate validity, `KeyUsage`/`ExtendedKeyUsage`, revocation, and signer identity mapping.
+- Distinguish a **valid certificate chain** from an **authorized signer** and a **valid business payload**.
+- Recognize **XML Signature Wrapping (XSW)**, duplicate IDs, external URIs, dangerous transforms, and the gap between *what was signed* and *what the application consumes*.
+- Configure current **secure validation mode** and an XML parser hardened against DTD/XXE.
+- Run a standalone **Java 17+** example creating XMLDSig with **RSA-SHA256**, signing the whole document, checking an independently pinned public key, and checking sample business rules.
+- Observe four cases: valid; untrusted signer key; valid signature yet invalid business rules; content modified after signing.
+- Design error handling, auditing, replay protection, test matrices, and acceptance policies for production systems.
 
-**Phiên bản hiện hành:** Java XML Digital Signature API nằm trong **module `java.xml.crypto`**, DOM/JAXP parser trong `java.xml`, cryptography/PKIX trong `java.base`. Ví dụ được kiểm thử bằng **OpenJDK 24.0.2**, biên dịch với **`javac --release 17`**, dùng API còn được hỗ trợ trong Java SE 17+ và Java SE 26. Không sử dụng kỹ thuật legacy bị loại bỏ.
+**Current versions:** The Java XML Digital Signature API resides in the **`java.xml.crypto` module**, DOM/JAXP parsers in `java.xml`, and cryptography/PKIX in `java.base`. The example was tested on **OpenJDK 24.0.2**, compiled with **`javac --release 17`**, using APIs still supported in Java SE 17+ and Java SE 26. No obsolete legacy techniques are used.
 
 ---
 
-## 1. XMLDSig bảo vệ điều gì?
+## 1. What Does XMLDSig Protect?
 
-XMLDSig là tiêu chuẩn W3C để biểu diễn chữ ký trên **một hoặc nhiều tài nguyên được tham chiếu**. Những tài nguyên đó có thể là XML trong cùng document, dữ liệu bên ngoài hoặc các đối tượng khác tùy profile.
+XMLDSig is a W3C standard for representing signatures over **one or more referenced resources**. Those resources can be XML in the same document, external data, or other objects depending on the profile.
 
-Cấu trúc thường gặp:
+Common structure:
 
 ~~~xml
 <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
@@ -84,35 +84,35 @@ Cấu trúc thường gặp:
 </ds:Signature>
 ~~~
 
-**Đây là sơ đồ XML với dấu `...` minh họa, không phải một signature thực có thể xác minh.** Tên có prefix `ds` là quy ước phổ biến; XML namespace URI và cấu trúc mới là điều cần kiểm tra.
+**This is an XML diagram with illustrative `...` placeholders, not a real verifiable signature.** The `ds` prefix is a common convention; the XML namespace URI and structure are what must be verified.
 
-### 1.1. Reference digest validation
+### 1.1. Reference Digest Validation
 
-Mỗi **Reference** chỉ ra dữ liệu được bảo vệ, thường qua **URI** và **Transforms**. Phần mềm xác minh:
+Each **Reference** identifies protected data, usually via **URI** and **Transforms**. Verification software:
 
-1. Tìm đúng data object mà Reference đề cập.
-2. Thực thi đúng transforms đã được profile cho phép.
-3. Tính hash bằng DigestMethod được phép, ví dụ SHA-256.
-4. So sánh với DigestValue nằm trong SignedInfo.
+1. Locates the exact data object referenced by `Reference`.
+2. Executes the exact profile-permitted transforms.
+3. Computes the hash with an allowed `DigestMethod`, such as SHA-256.
+4. Compares against `DigestValue` inside `SignedInfo`.
 
-Nếu nội dung đã ký bị thay đổi sau thời điểm ký, Reference validation thường thất bại. Nhưng **nếu ứng dụng lấy một node khác không nằm trong phạm vi Reference đã ký**, chữ ký vẫn có thể hợp lệ trong khi thông tin ứng dụng dùng là không được bảo vệ.
+If signed content is modified after signing, Reference validation typically fails. However, **if the application reads another node outside the signed Reference scope**, the signature can still pass while the information consumed by the app is unprotected.
 
-### 1.2. SignatureValue validation
+### 1.2. SignatureValue Validation
 
-**SignedInfo** được canonicalize theo CanonicalizationMethod, rồi xác minh SignatureValue bằng khóa công khai tương ứng với khóa bí mật đã ký.
+**`SignedInfo`** is canonicalized per `CanonicalizationMethod`, and `SignatureValue` is verified using the public key matching the signing private key.
 
-Điều này trả lời: **chữ ký được tạo bằng khóa tương ứng với public key đang kiểm tra, cho SignedInfo cụ thể đó hay không?**
+This answers: **was the signature created by the key corresponding to the verifying public key for that specific `SignedInfo`?**
 
-Nó **không** trả lời:
+It does **not** answer:
 
-- Khóa này thuộc ai?
-- Có được CA tin cậy chứng nhận không?
-- Chứng chỉ có bị thu hồi hay hết hạn không?
-- Người ký có quyền thực hiện giao dịch này không?
-- Số tiền, bên nhận, trạng thái trong document có đúng quy định không?
-- Bên nhận XML có thật sự sử dụng đúng nội dung đã ký không?
+- Who owns this key?
+- Was it certified by a trusted CA?
+- Is the certificate revoked or expired?
+- Is the signer authorized to perform this transaction?
+- Are the amount, recipient, and state in the document valid per policy?
+- Is the XML receiver actually consuming the exact signed content?
 
-### 1.3. Hai phần phải cùng đúng
+### 1.3. Both Parts Must Pass Together
 
 ~~~text
 core validation =
@@ -121,142 +121,142 @@ core validation =
   all required Reference digest validations PASS
 ~~~
 
-Trong Java, dùng **`XMLSignature.validate(DOMValidateContext)`** để thực hiện **core validation** theo profile.
+In Java, use **`XMLSignature.validate(DOMValidateContext)`** to perform **core validation** per profile.
 
-Một sai lầm:
+A mistake:
 
 ~~~java
-// Mảnh minh họa SAI nếu dùng riêng để quyết định chấp nhận.
+// Illustration snippet — WRONG if used alone to decide acceptance.
 boolean signatureOnly =
         signature.getSignatureValue().validate(validationContext);
 if (signatureOnly) {
-    // KHÔNG được lập tức trả tiền hoặc tin payload.
+    // NEVER immediately disburse funds or trust the payload.
 }
 ~~~
 
-`SignatureValue.validate(...)` có thể đúng trong khi một Reference đã bị đổi dữ liệu. Với trường hợp đó, **core validity phải false**. Khi cần diagnostics, bạn có thể kiểm tra riêng SignatureValue và từng Reference, nhưng **không bỏ bước xác minh cả hai**.
+`SignatureValue.validate(...)` can pass while a Reference's data has been altered. In that case, **core validity must be false**. For diagnostics, you can inspect `SignatureValue` and each `Reference` separately, but **never skip verifying both**.
 
-### 1.4. KeyInfo không phải trust anchor
+### 1.4. KeyInfo Is Not a Trust Anchor
 
-**KeyInfo** có thể chứa `KeyValue`, `X509Data`, `KeyName`, `RetrievalMethod` hoặc dạng metadata khóa khác. Nội dung này thường nằm trong XML nhận từ bên ngoài.
+**`KeyInfo`** can contain `KeyValue`, `X509Data`, `KeyName`, `RetrievalMethod`, or other key metadata. This content usually resides inside externally received XML.
 
-Nếu một bên tấn công tự tạo cặp khóa RSA, tự ký một tài liệu rồi nhúng **public key của chính họ** vào `KeyInfo`, chữ ký **vẫn có thể xác minh mật mã đúng bằng khóa vừa nhúng**. Đó chỉ chứng minh **self-consistency**, không chứng minh người ký là đối tác được ủy quyền.
+If an attacker generates an RSA key pair, signs a document, and embeds **their own public key** in `KeyInfo`, the signature **can still verify cryptographically using that embedded key**. That proves only **self-consistency**, not that the signer is an authorized partner.
 
-**Không auto trust public key/certificate được lấy từ chính XML không đáng tin.** Xác minh với một khóa hoặc trust policy được thiết lập **độc lập với payload**.
+**Never auto-trust public keys/certificates extracted from untrusted XML.** Verify against a key or trust policy established **independently of the payload**.
 
 ---
 
-## 2. Ba lớp kiểm tra và quyền của người ký
+## 2. Three Verification Layers and Signer Authority
 
-| Điều cần xác nhận | Câu hỏi | Công cụ/cơ chế | Nếu FAIL |
+| Aspect to Confirm | Question | Tool/Mechanism | If FAIL |
 | --- | --- | --- | --- |
-| **Core XMLDSig** | SignedInfo, SignatureValue, References có đúng? | XMLSignature.validate và profile allowlist | Không được tin nội dung |
-| **Trust/key binding** | Khóa/chứng chỉ có thuộc nguồn đáng tin theo policy? | Trusted key pin, PKIX validation, trust anchors | Từ chối dù core đúng |
-| **Signer identity/authorization** | Chủ thể này có được phép ký loại document/action này? | Contract registry, identity mapping, ACL/role | Từ chối dù cert hợp lệ |
-| **Business semantics** | Payload có đúng schema và quy tắc nghiệp vụ không? | Validated domain model, amount/currency/recipient/idempotency | Từ chối dù crypto và PKIX đúng |
+| **Core XMLDSig** | Are SignedInfo, SignatureValue, and References valid? | `XMLSignature.validate` and profile allowlist | Do not trust content |
+| **Trust/key binding** | Does the key/certificate come from a policy-trusted source? | Trusted key pin, PKIX validation, trust anchors | Reject even if core passes |
+| **Signer identity/authorization** | Is this principal authorized to sign this document/action? | Contract registry, identity mapping, ACL/role | Reject even if cert is valid |
+| **Business semantics** | Does payload satisfy schema and business rules? | Validated domain model, amount/currency/recipient/idempotency | Reject even if crypto and PKIX pass |
 
-Đây là **bốn điều kiện kiểm tra**, trong đó **trust/certificate** và **authorization** nên tách riêng dù cùng liên quan “người ký”.
+These are **four verification conditions**, where **trust/certificate** and **authorization** should be separated even though both relate to "the signer."
 
-### 2.1. Ma trận quyết định
+### 2.1. Decision Matrix
 
-| Core signature | Khóa/chứng chỉ đáng tin | Signer có quyền | Nội dung đúng nghiệp vụ | Chấp nhận? |
+| Core signature | Trusted key/cert | Signer authorized | Business-valid content | Accept? |
 | --- | --- | --- | --- | --- |
-| FAIL | Bất kỳ | Bất kỳ | Bất kỳ | **Không** |
-| PASS | FAIL | Bất kỳ | PASS | **Không** |
-| PASS | PASS | FAIL | PASS | **Không** |
-| PASS | PASS | PASS | FAIL | **Không** |
-| PASS | PASS | PASS | PASS | **Có thể**, sau các kiểm tra trạng thái/replay cần thiết |
+| FAIL | Any | Any | Any | **No** |
+| PASS | FAIL | Any | PASS | **No** |
+| PASS | PASS | FAIL | PASS | **No** |
+| PASS | PASS | PASS | FAIL | **No** |
+| PASS | PASS | PASS | PASS | **Potentially**, after required state/replay checks |
 
-“Có thể” thay vì “chắc chắn” vì hệ thống còn có thể phải kiểm tra **request chưa bị dùng lại, giao dịch chưa hoàn tất, deadline, đối soát hoặc xác nhận người dùng** theo contract.
+"Potentially" rather than "definitely" because the system may still need to verify **the request has not been replayed, transaction is not yet finalized, deadlines, reconciliation, or user confirmation** per contract.
 
-### 2.2. Một chữ ký đúng trên một lệnh sai
+### 2.2. A Valid Signature on an Invalid Command
 
-Ví dụ một đối tác có khóa được công nhận ký:
+For example, a partner with a recognized key signs:
 
 ~~~xml
 <order orderId="O-2026-001">
   <amount>-10</amount>
   <currency>VND</currency>
   <recipient>SHOP-APPROVED</recipient>
-  <!-- Signature được tạo hợp lệ ở thời điểm ký -->
+  <!-- Signature validly created at signing time -->
 </order>
 ~~~
 
-Ở đây **âm số tiền** có thể vi phạm business rule, nhưng **chữ ký vẫn đúng** vì người ký thực sự đã ký nguyên nội dung đó.
+Here a **negative amount** may violate business rules, yet **the signature remains valid** because the signer genuinely signed that exact content.
 
-Chữ ký không thể tự biến dữ liệu sai thành dữ liệu đúng.
+A signature cannot turn invalid data into valid data.
 
-### 2.3. Một chứng chỉ đáng tin nhưng không đủ quyền
+### 2.3. A Trusted Certificate Without Sufficient Authority
 
-Giả sử chứng chỉ của phòng Kế toán có chuỗi CA hợp lệ, còn một quyết định chi tiền trên 100 triệu chỉ được ký bởi role APPROVER. Nếu chứng chỉ đó thuộc người không có role APPROVER, **PKIX validation thành công vẫn phải bị từ chối**.
+Suppose the Accounting department's certificate has a valid CA chain, whereas a disbursement over 100 million may only be signed by the `APPROVER` role. If that certificate belongs to someone lacking the `APPROVER` role, **even passing PKIX validation must result in rejection**.
 
-Xác minh signer authority theo **danh tính được ánh xạ và policy do ứng dụng quản lý**, có thể kèm scope như tenant, phòng ban, loại giao dịch, giới hạn tiền và thời gian ủy quyền.
+Verify signer authority using **mapped identity and application-managed policy**, possibly scoped by tenant, department, transaction type, monetary limit, and authorization window.
 
-### 2.4. Một giao dịch được ký hợp lệ nhưng đã được xử lý
+### 2.4. A Validly Signed Transaction Already Processed
 
-Ngay cả khi chữ ký, trust và business fields đều đúng, kẻ khác có thể **gửi lại cùng một XML cũ**. Mật mã không tự phát hiện “lệnh này đã từng được xử lý”.
+Even when signature, trust, and business fields are all valid, someone can **replay the same old XML**. Cryptography does not automatically detect "this command was already executed."
 
-Cần **operationId/nonce, idempotency key, issuedAt/expiry** hoặc transaction status theo contract, được ràng buộc vào phần dữ liệu có chữ ký. Lưu kết quả đã xử lý theo key để không tạo double payment/duplicate order. Một `createdAt` xuất hiện trong XML **không tự chứng minh thời gian đã được người thứ ba xác thực**.
+You need an **`operationId`/nonce, idempotency key, `issuedAt`/expiry**, or transaction state per contract, bound inside the signed data. Store processed outcomes by key to prevent double payments/duplicate orders. A `createdAt` appearing in XML **does not prove the time was attested by a third party**.
 
 ---
 
-## 3. Chứng chỉ X.509 đáng tin khác chữ ký XML hợp lệ
+## 3. Trusted X.509 Certificate Differs from Valid XML Signature
 
-### 3.1. Chứng chỉ chứa public key và thông tin chủ thể
+### 3.1. A Certificate Contains Public Key and Subject Info
 
-Một chứng chỉ X.509 có thể chứa:
+An X.509 certificate can contain:
 
 - Public key.
-- Subject và issuer names.
-- Thời hạn có hiệu lực.
+- Subject and issuer names.
+- Validity period.
 - Serial number.
-- Signature của issuer.
-- Basic Constraints, KeyUsage, ExtendedKeyUsage, certificate policies và các extensions khác.
-- Subject Alternative Names hoặc identifiers theo profile.
+- Issuer's signature.
+- Basic Constraints, KeyUsage, ExtendedKeyUsage, certificate policies, and other extensions.
+- Subject Alternative Names or profile-specific identifiers.
 
-Chứng chỉ **không phải cam kết rằng mọi thông điệp do chủ thể đó ký đều đúng nghiệp vụ**. Nó là một phần của hạ tầng định danh/PKI.
+A certificate **is not a guarantee that every message signed by that subject is business-valid**. It is part of identity/PKI infrastructure.
 
-### 3.2. Chuỗi chứng chỉ và trust anchor
+### 3.2. Certificate Chain and Trust Anchor
 
 ~~~text
-End-entity certificate (người ký XML)
+End-entity certificate (XML signer)
                 │
                 ▼
 Intermediate CA certificate
                 │
                 ▼
 Root CA / Trust Anchor
-(được hệ thống cấu hình tin cậy từ trước)
+(pre-configured as trusted by the system)
 ~~~
 
-**PKIX CertPathValidator** kiểm tra certification path theo quy tắc PKIX phù hợp. Điểm gốc là **TrustAnchor được cấu hình ngoài dữ liệu XML nhận**, không phải cứ gặp chứng chỉ “Root CA” trong KeyInfo thì tự tin nó.
+**PKIX `CertPathValidator`** verifies the certification path per PKIX rules. The root is a **`TrustAnchor` configured outside the received XML**, not blindly trusting any "Root CA" certificate encountered inside `KeyInfo`.
 
-Nếu tổ chức chỉ chấp nhận chứng chỉ từ một private CA riêng, không nên dùng mọi CA có sẵn trong truststore hệ điều hành/JDK mà không có lý do.
+If the organization only accepts certificates from a dedicated private CA, do not unnecessarily trust every CA bundled in the OS/JDK truststore.
 
-### 3.3. Những bước bổ sung bên cạnh chain validity
+### 3.3. Additional Steps Beyond Chain Validity
 
-Một policy hợp lệ thường phải xác định:
+A sound policy typically defines:
 
-1. **Trust anchors**: CA hoặc khóa công khai nào được hệ thống cho phép.
-2. **Thời gian**: chứng chỉ hợp lệ tại thời điểm kiểm tra theo business contract; xác minh historical signing-time cần trusted timestamp/evidence phù hợp.
-3. **KeyUsage**: khóa có thể được dùng để xác thực chữ ký số theo profile không?
-4. **ExtendedKeyUsage/certificate policies**: đúng mục đích nghiệp vụ/chứng chỉ nếu profile yêu cầu?
-5. **Revocation**: CRL/OCSP hoặc cơ chế xác minh thu hồi theo policy, có quy tắc rõ ràng khi network không sẵn sàng.
-6. **Algorithm/key strength**: không chấp nhận thuật toán yếu hoặc key size ngoài policy.
-7. **Signer identity binding**: ánh xạ certificate subject/SAN/identifier vào đối tác hoặc tài khoản đã được đăng ký.
-8. **Authorized operation scope**: chủ thể được làm gì, cho tenant nào, hạn mức nào?
-9. **Key rotation/incident handling**: khi certificate hoặc signer key bị thay thế/thu hồi, làm gì với các tài liệu cũ/mới?
-10. **Evidence/audit**: giữ lại bằng chứng cần thiết để xử lý tranh chấp và tuân thủ theo retention policy.
+1. **Trust anchors**: which CAs or public keys the system permits.
+2. **Time**: certificate validity at check time per business contract; historical signing-time verification requires appropriate trusted timestamps/evidence.
+3. **KeyUsage**: is the key permitted to verify digital signatures per profile?
+4. **ExtendedKeyUsage/certificate policies**: appropriate business/certificate purpose if mandated by profile?
+5. **Revocation**: CRL/OCSP or revocation verification mechanism per policy, with clear fail-open/fail-closed rules when the network is unavailable.
+6. **Algorithm/key strength**: reject weak algorithms or out-of-policy key sizes.
+7. **Signer identity binding**: map certificate subject/SAN/identifier to a registered partner or account.
+8. **Authorized operation scope**: what may this principal do, for which tenant, up to what limit?
+9. **Key rotation/incident handling**: when a certificate or signer key is replaced/revoked, how are old/new documents handled?
+10. **Evidence/audit**: retain necessary evidence for dispute resolution and compliance per retention policy.
 
-**Không nên vô hiệu hóa revocation checking chỉ để PKIX path validation chạy nhanh.** Nếu hệ thống dùng offline validation, cần có chính sách dữ liệu CRL/OCSP cache, thời gian và soft-fail/hard-fail được phê duyệt.
+**Do not disable revocation checking merely to make PKIX path validation fast.** If using offline validation, maintain an approved CRL/OCSP cache, freshness, and soft-fail/hard-fail policy.
 
-### 3.4. Mảnh code PKIX chỉ minh họa cơ chế
+### 3.4. PKIX Snippet Illustrating the Mechanism Only
 
 ~~~java
-// MẢNH MINH HỌA, không phải file độc lập.
-// certPath: X.509 CertPath đã được dựng đúng.
-// trustAnchors: Set<TrustAnchor> lấy từ cấu hình độc lập, đáng tin.
-// validationDate: thời điểm xác minh theo chính sách.
+// ILLUSTRATIVE SNIPPET, not a standalone file.
+// certPath: properly constructed X.509 CertPath.
+// trustAnchors: Set<TrustAnchor> loaded from independent, trusted config.
+// validationDate: verification time per policy.
 java.security.cert.PKIXParameters parameters =
         new java.security.cert.PKIXParameters(trustAnchors);
 parameters.setDate(validationDate);
@@ -267,125 +267,125 @@ java.security.cert.CertPathValidator validator =
 validator.validate(certPath, parameters);
 ~~~
 
-**Đoạn này KHÔNG phải một trình xác minh chứng chỉ hoàn chỉnh.** Nó chưa chỉ ra cách dựng `CertPath`, cung cấp CRLs/OCSP, xử lý revocation network failures, kiểm tra signer identity/KeyUsage/EKU/business profile hay mapping certificate leaf public key vào XML signature. Các bước đó phải được triển khai và kiểm thử bằng PKI của hệ thống.
+**This snippet is NOT a complete certificate verifier.** It does not show how to construct `CertPath`, supply CRLs/OCSP, handle revocation network failures, verify signer identity/KeyUsage/EKU/business profile, or bind the leaf certificate's public key to the XML signature. Those steps must be implemented and tested using your system's PKI.
 
-Khi dùng chứng chỉ chứa trong `X509Data`, `CertPathValidator` **không được XMLSignature.validate tự động gọi thay cho bạn chỉ vì có X509Data**. Cần chính sách `KeySelector`/validator chủ động kiểm chứng chứng chỉ.
+When using certificates inside `X509Data`, `CertPathValidator` **is not automatically invoked by `XMLSignature.validate` simply because `X509Data` is present**. A `KeySelector`/validator policy must actively verify the certificate.
 
-### 3.5. Không nhầm fingerprint/public key pin với PKIX
+### 3.5. Do Not Confuse Fingerprint/Public Key Pinning with PKIX
 
-Một hệ thống B2B có thể dùng **public-key pinning**: người quản trị cấu hình trước public key hợp lệ của đối tác thông qua kênh tin cậy. Nếu XML signature xác minh bằng đúng public key đó, ta có một trust binding theo **pinned key policy**.
+A B2B system may use **public-key pinning**: administrators pre-configure a partner's valid public key through a trusted channel. If the XML signature validates with that exact public key, you have trust binding via a **pinned key policy**.
 
-Điều này **không phải** PKIX certification path validation. Pinning vẫn cần quản lý rotation, expiry của quyền, quyền người ký, thu hồi key và key compromise. Một key có thể đúng theo pin nhưng người giữ key không có quyền ký một payment cụ thể.
+This is **not** PKIX certification path validation. Pinning still requires managing rotation, authorization expiry, signer permissions, key revocation, and key compromise. A key can match the pin yet its holder may lack authority to sign a specific payment.
 
-**Ví dụ runnable dưới đây chỉ mô phỏng trust bằng public-key pinning**, không sinh chứng chỉ X.509 và không tuyên bố đã xác minh PKIX.
+**The runnable example below models trust purely via public-key pinning**, generating no X.509 certificates and making no claim of PKIX verification.
 
 ---
 
-## 4. XML Signature Wrapping: chữ ký hợp lệ trên sai node
+## 4. XML Signature Wrapping: Valid Signature on the Wrong Node
 
-Một rủi ro nổi bật trong XMLDSig là **XML Signature Wrapping (XSW)**. Kẻ tấn công có thể giữ nguyên một phần tử đã được ký hợp lệ nhưng chèn thêm một phần tử khác ở vị trí ứng dụng đọc trước.
+A prominent risk in XMLDSig is **XML Signature Wrapping (XSW)**. An attacker keeps a validly signed element intact while inserting another element at the position where the application reads first.
 
-Sơ đồ:
+Diagram:
 
 ~~~xml
 <Envelope>
   <Order>
     <amount>999999</amount>
-    <!-- Phần tử bị ứng dụng lấy nhầm, không nằm trong Reference -->
+    <!-- Element mistakenly read by app, outside Reference -->
   </Order>
   <Wrapper>
     <Order Id="signed-1">
       <amount>100</amount>
-      <!-- Signature hợp lệ cho signed-1 -->
+      <!-- Valid signature for signed-1 -->
     </Order>
   </Wrapper>
 </Envelope>
 ~~~
 
-**Đây là ví dụ khái niệm, không phải một XMLDSig hợp lệ có chữ ký đầy đủ.** Nếu verifier kiểm tra Reference tới `signed-1` nhưng business code lại đọc `/Envelope/Order` đầu tiên, verifier có thể báo valid cho dữ liệu **100** trong khi ứng dụng xử lý **999999**. Sai lầm nằm ở **mismatch giữa signed node và consumed node**.
+**This is a conceptual example, not a valid XMLDSig with full signatures.** If the verifier checks the Reference to `signed-1` while business code reads the first `/Envelope/Order`, the verifier may report valid for **`100`** while the app processes **`999999`**. The flaw lies in the **mismatch between the signed node and the consumed node**.
 
-### 4.1. Các nguyên tắc phòng ngừa
+### 4.1. Prevention Principles
 
-- Xác định rõ **document profile**: chấp nhận chữ ký enveloped, enveloping hay detached? Reference URI nào?
-- Xác minh **số lượng/vị trí `Signature`**; không chỉ lấy `getElementsByTagNameNS(...).item(0)` rồi bỏ qua mọi signature khác.
-- Từ chối **duplicate ID** và registration không an toàn; khi dùng `#id`, xác định ID attribute theo schema và đảm bảo chỉ một target.
-- Kiểm tra **Reference URI và transforms** theo allowlist.
-- Không mặc định mọi XPath/XSLT/external Reference đều an toàn; không bật các thuật toán/transform không dùng.
-- Đảm bảo **đúng node đã được cryptographically authenticated chính là node mà business parser sử dụng**.
-- Không dùng một DOM tree cho verification rồi parse lại theo quy tắc khác khiến ứng dụng chọn node không tương ứng.
-- Áp schema/profile validation độc lập để loại bỏ extra elements, nested payloads và namespace confusion.
-- Không đọc business fields từ một vị trí XML tùy tiện (`getElementsByTagName(...).item(0)`) nếu có thể có duplicates/nesting.
-- Không dùng XML `SignatureValue`/`KeyInfo` như bằng chứng rằng mọi dữ liệu trong cùng file đều được ký.
+- Explicitly define the **document profile**: allow enveloped, enveloping, or detached signatures? Which Reference URIs?
+- Verify **`Signature` count/placement**; do not blindly take `getElementsByTagNameNS(...).item(0)` and ignore all other signatures.
+- Reject **duplicate IDs** and unsafe registration; when using `#id`, identify ID attributes per schema and enforce a single target.
+- Verify **Reference URI and transforms** against an allowlist.
+- Never assume arbitrary XPath/XSLT/external References are safe; disable unused algorithms/transforms.
+- Ensure **the exact node cryptographically authenticated is the node used by the business parser**.
+- Never verify on one DOM tree and reparse under different rules causing the app to pick a non-matching node.
+- Apply independent schema/profile validation to reject extra elements, nested payloads, and namespace confusion.
+- Never read business fields from an arbitrary XML path (`getElementsByTagName(...).item(0)`) if duplicates/nesting are possible.
+- Never treat XML `SignatureValue`/`KeyInfo` as proof that every piece of data in the same file is signed.
 
-### 4.2. Vì sao bài demo chọn Reference URI rỗng?
+### 4.2. Why Did the Demo Choose an Empty Reference URI?
 
-Trong chương trình, `Reference URI=""` chỉ **toàn bộ XML document** theo XMLDSig same-document semantics. Signature là enveloped và được loại khỏi digest bằng **Transform.ENVELOPED**. Code cũng:
+In the program, `Reference URI=""` targets **the entire XML document** per XMLDSig same-document semantics. The signature is enveloped and excluded from the digest by **`Transform.ENVELOPED`**. The code also:
 
-- Cho phép **đúng một `Signature` là con trực tiếp của root**.
-- Cho phép **đúng một Reference**.
-- Cho phép **chính xác hai transforms**: enveloped + exclusive canonicalization.
-- Chỉ chấp nhận **SHA-256**, **RSA-SHA256**, canonicalization đã dự kiến.
-- Đọc dữ liệu nghiệp vụ từ **chính DOM document đã xác minh**, trong các **direct children** của root.
-- Kiểm tra số lượng phần tử con theo cấu trúc mong đợi.
+- Permits **only one `Signature` as a direct child of root**.
+- Permits **only one Reference**.
+- Permits **exactly two transforms**: enveloped + exclusive canonicalization.
+- Accepts only **SHA-256**, **RSA-SHA256**, and the expected canonicalization.
+- Reads business data from **the exact verified DOM document**, among the **direct children** of root.
+- Verifies child element counts against the expected structure.
 
-Đó là một **profile nhỏ có kiểm soát**, phù hợp ví dụ. **Không phải một thư viện chống XSW tổng quát** cho SOAP/SAML/XAdES hoặc các chữ ký detached/multiple references. Những định dạng đó cần profile ID, namespace, schema, transform và trust semantics riêng.
+That is a **small controlled profile** suited to the example. **It is not a general-purpose anti-XSW library** for SOAP/SAML/XAdES or detached/multi-reference signatures. Those formats require dedicated ID, namespace, schema, transform, and trust semantics.
 
-### 4.3. Cẩn thận với namespace và canonicalization
+### 4.3. Watch Out for Namespaces and Canonicalization
 
-Hai element nhìn giống nhau ở prefix có thể có **namespace URI khác nhau**; hai prefix khác nhau có thể cùng một expanded name. So sánh **namespace URI + localName** theo schema, không chỉ raw XML prefix.
+Two elements with identical prefixes can have **different namespace URIs**; two different prefixes can share the same expanded name. Compare **namespace URI + localName** per schema, not raw XML prefixes alone.
 
-Canonicalization giải quyết một số khác biệt biểu diễn XML nhưng **không tự xác nhận tài liệu có đúng nghiệp vụ**. Đừng nghĩ đổi whitespace/namespace miễn canonicalization vẫn pass thì app không cần validate schema.
+Canonicalization resolves certain XML lexical differences yet **does not automatically verify business validity**. Never assume that as long as whitespace/namespace edits still pass canonicalization, schema validation is unnecessary.
 
 ---
 
-## 5. Secure validation trong JDK hiện hành
+## 5. Secure Validation in Current JDKs
 
-Theo Oracle Java SE 26, **XML Signature secure validation mode bật mặc định** trong JDK XMLDSig implementation. Có thể đặt tường minh:
+According to Oracle Java SE 26, **XML Signature secure validation mode is enabled by default** in the JDK XMLDSig implementation. It can be set explicitly:
 
 ~~~java
 DOMValidateContext context = new DOMValidateContext(keySelector, signatureNode);
 context.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
 ~~~
 
-Đây là mảnh minh họa; `keySelector` cần được thiết kế và `signatureNode` phải đúng vị trí XMLDSig. JDK còn hỗ trợ system property cùng tên, và **system property có thể ghi đè context property**, vì vậy môi trường triển khai phải được kiểm tra/khóa cấu hình.
+This is an illustration snippet; `keySelector` must be designed properly and `signatureNode` must be at the right XMLDSig position. The JDK also supports a system property of the same name, and **the system property can override the context property**, so deployment environments must inspect/lock down configuration.
 
-### 5.1. Một số hạn chế mà secure validation áp dụng
+### 5.1. Restrictions Enforced by Secure Validation
 
-Theo hướng dẫn JDK hiện hành, mặc định mode này có thể:
+Per current JDK guides, by default this mode can:
 
-- Từ chối **XSLT transforms**.
-- Giới hạn **số lượng References** và **transforms** để giảm DoS.
-- Từ chối một số **thuật toán yếu** như MD5, SHA-1 trong XMLDSig policy hiện hành.
-- Từ chối **external Reference URI schemes** như `http`, `https`, `file`.
-- Từ chối duplicate Reference IDs theo policy.
-- Ngăn một `RetrievalMethod` tham chiếu tiếp sang một RetrievalMethod khác.
-- Đặt ngưỡng tối thiểu cho một số public-key sizes.
-- Dùng security property **`jdk.xml.dsig.secureValidationPolicy`** để cấu hình các giới hạn do JDK triển khai.
+- Reject **XSLT transforms**.
+- Limit **the number of References** and **transforms** to mitigate DoS.
+- Reject certain **weak algorithms** like MD5 and SHA-1 under current XMLDSig policy.
+- Reject **external Reference URI schemes** like `http`, `https`, `file`.
+- Reject duplicate Reference IDs per policy.
+- Prevent a `RetrievalMethod` from chaining to another `RetrievalMethod`.
+- Enforce minimum thresholds for certain public-key sizes.
+- Use security property **`jdk.xml.dsig.secureValidationPolicy`** to configure JDK-enforced limits.
 
-**Không coi ngưỡng tối thiểu do runtime áp đặt là chính sách mật mã đủ mạnh cho sản phẩm.** Thiết lập business/organization algorithm allowlist và key-lifecycle riêng. Trong Java 26, security policy đối với một số XPath transforms cũng có thay đổi, vì thế phải kiểm thử chính xác JDK/runtime đang triển khai.
+**Never treat runtime minimums as a sufficient production cryptographic policy.** Establish an independent business/organization algorithm allowlist and key-lifecycle policy. In Java 26, security policies for certain XPath transforms also changed, so always test against the exact target JDK/runtime.
 
-### 5.2. Secure validation không thay thế trust hoặc business rules
+### 5.2. Secure Validation Does Not Replace Trust or Business Rules
 
-Ngay cả khi secure validation bật:
+Even with secure validation enabled:
 
-- `KeyInfo` tự khai vẫn có thể cung cấp một public key mà chữ ký xác minh đúng.
-- `XMLSignature.validate()` không tự lấy trust anchors do ứng dụng thiết kế.
-- Chữ ký đúng trên số tiền âm vẫn đúng.
-- Reference chỉ một phần của document vẫn không bảo vệ phần ngoài scope.
-- Replay của một XML cũ vẫn có thể có core signature hợp lệ.
+- A self-asserted `KeyInfo` can still supply a public key against which the signature validates.
+- `XMLSignature.validate()` does not fetch application-designed trust anchors.
+- A valid signature over a negative amount still validates.
+- A Reference covering only part of a document leaves out-of-scope parts unprotected.
+- Replay of an old XML can still pass core signature checks.
 
-**Secure validation là cơ chế hardening cho phần kiểm tra chữ ký**, không phải một hệ thống authorization/PKIX/domain validation hoàn chỉnh.
+**Secure validation is a hardening mechanism for signature checking**, not a complete authorization/PKIX/domain validation system.
 
 ---
 
-## 6. XML parser phải an toàn trước khi kiểm tra chữ ký
+## 6. XML Parser Must Be Hardened Before Checking Signatures
 
-XMLDSig DOM provider cần một **DOM document đã được parse**. Nếu XML đến từ nguồn ngoài, việc parse phải an toàn **trước khi gọi XMLSignatureFactory**.
+The XMLDSig DOM provider needs an **already-parsed DOM document**. When XML arrives externally, parsing must be secured **before invoking `XMLSignatureFactory`**.
 
-Một `DocumentBuilderFactory` hiện hành:
+A current `DocumentBuilderFactory`:
 
 ~~~java
-// MẢNH MINH HỌA với imports javax.xml.parsers.DocumentBuilderFactory,
+// ILLUSTRATIVE SNIPPET importing javax.xml.parsers.DocumentBuilderFactory,
 // javax.xml.XMLConstants.
 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
 factory.setNamespaceAware(true);
@@ -401,16 +401,16 @@ factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 ~~~
 
-Nếu một security property bắt buộc **không được provider hỗ trợ**, ứng dụng nhạy cảm phải **fail closed**, không im lặng tiếp tục với XML parser có thể mở file/URL từ external entities.
+If a required security property **is unsupported by the provider**, sensitive applications must **fail closed**, rather than silently continuing with a parser capable of opening files/URLs from external entities.
 
-Cần thêm quotas về **input bytes, element depth, total nodes, attributes, text lengths, parse time và concurrency**, vì DOM xây cả cây vào heap; chặn DTD/XXE không tự giải quyết mọi XML bombs.
+Also enforce quotas on **input bytes, element depth, total nodes, attributes, text lengths, parse time, and concurrency**, since DOM materializes the entire tree on the heap; blocking DTD/XXE alone does not stop all XML bombs.
 
-### 6.1. Parser và XMLDSig không phải cùng một bước
+### 6.1. Parser and XMLDSig Are Not the Same Step
 
 ~~~text
 Untrusted bytes
     │
-    ├── XML parser có XXE / DTD?      → vấn đề có thể xảy ra TRƯỚC chữ ký
+    ├── XML parser allows XXE / DTD?  → compromise can happen BEFORE signature check
     │
     ▼
 DOM (structure checked)
@@ -422,30 +422,30 @@ XMLSignature.validate(context)
 Trust + signer authorization + business
 ~~~
 
-Không để `ResourceResolver` hoặc Reference URI từ untrusted XML truy cập arbitrary network/file trước khi trust policy được áp dụng. Trong profile của ví dụ, **chỉ cho Reference URI=""** để tránh external reference dereferencing.
+Never let a `ResourceResolver` or Reference URI from untrusted XML hit arbitrary network/files before trust policy is applied. In the example's profile, **only `Reference URI=""` is allowed** to avoid external reference dereferencing.
 
-### 6.2. Không dùng raw XML/stacktrace làm public error
+### 6.2. Never Return Raw XML/Stacktraces as Public Errors
 
-Một XML có thể chứa thông tin định danh khách hàng, số tài khoản, số tiền, certificate subject hoặc signed assertions. Với lỗi signature verification, public API nên trả **mã lỗi ổn định** và correlation ID. Diagnostic logs nội bộ có thể ghi bước nào fail (CORE, TRUST, AUTHORIZATION, BUSINESS), algorithm URI, reference URI đã sanitize, cert thumbprint hoặc issuer phù hợp với policy, **không dump toàn bộ XML**.
+An XML document may hold customer PII, account numbers, amounts, certificate subjects, or signed assertions. For signature verification failures, public APIs should return **stable error codes** and correlation IDs. Internal diagnostic logs can record which step failed (CORE, TRUST, AUTHORIZATION, BUSINESS), algorithm URI, sanitized reference URI, cert thumbprint, or issuer per policy, **without dumping full XML**.
 
 ---
 
-## 7. Ví dụ Java 17+ độc lập: chữ ký hợp lệ ≠ đáng tin ≠ hợp lệ nghiệp vụ
+## 7. Standalone Java 17+ Example: Valid Signature ≠ Trusted ≠ Business-Valid
 
-### 7.1. Thiết kế ví dụ
+### 7.1. Example Design
 
-File **`XmlSignatureTrustLayersDemo.java`** sử dụng:
+**`XmlSignatureTrustLayersDemo.java`** uses:
 
-- **`KeyPairGenerator` RSA 2048** để tạo hai cặp khóa trong memory: một khóa được app **ghim** như người ký được phép, một khóa của người ngoài. **2048 bits chỉ là độ dài chọn cho demo**; hệ thống thực theo crypto profile/key rotation hiện hành.
-- **`XMLSignatureFactory.getInstance("DOM")`**, SHA-256 digest, RSA-SHA256 signature, Exclusive Canonicalization và enveloped transform.
-- **`KeyInfo` chứa `KeyValue`**; chứng minh attacker cũng có thể ký hợp lệ bằng public key tự nhúng.
-- **`DOMValidateContext`** với `secureValidation=true` và `KeySelector` chỉ để lấy embedded public key rồi xác minh XMLDSig core.
-- **Public-key pinning** so sánh với trusted public key có sẵn ngoài XML.
-- **Business rule đơn giản**: orderId đúng expected, amount > 0 và <= 1.000.000, currency VND, recipient SHOP-APPROVED, cấu trúc root/direct children đúng.
-- Ký và **serialize + parse lại XML** trước khi verify, để kiểm tra XMLDSig không chỉ đúng trên DOM nội bộ lúc ký.
-- Một trường hợp bị sửa `amount` sau khi ký để cho thấy Reference digest fail.
+- **`KeyPairGenerator` RSA 2048** to generate two key pairs in memory: one **pinned** by the app as an authorized signer, and one outsider key. **2048 bits is chosen solely for the demo**; real systems follow current crypto profiles/key rotation.
+- **`XMLSignatureFactory.getInstance("DOM")`**, SHA-256 digest, RSA-SHA256 signature, Exclusive Canonicalization, and enveloped transform.
+- **`KeyInfo` carrying `KeyValue`**; demonstrating an attacker can sign validly using a self-embedded public key.
+- **`DOMValidateContext`** with `secureValidation=true` and a `KeySelector` solely to extract the embedded public key and run XMLDSig core verification.
+- **Public-key pinning** comparing against a trusted public key configured outside XML.
+- **Simple business rules**: expected `orderId`, `amount > 0` and `<= 1,000,000`, currency `VND`, recipient `SHOP-APPROVED`, right root/direct children structure.
+- Signing and **serializing + reparsing XML** before verifying, testing XMLDSig beyond the signing-time in-memory DOM.
+- A case where `amount` is altered after signing to demonstrate Reference digest failure.
 
-**Giới hạn rất quan trọng:** Ví dụ **không tạo chứng chỉ X.509, không chạy PKIX, CRL hoặc OCSP**, và chưa có một authorization database thực. Cột `trust` có nghĩa là **khóa khớp pinned public key được ứng dụng cấu hình**; nó KHÔNG có nghĩa chứng chỉ đáng tin theo PKIX. Ví dụ chỉ mô phỏng acceptance gates, không dùng trực tiếp làm hệ thống hóa đơn/thanh toán production.
+**Critical limitation:** The example **does not create X.509 certificates, does not run PKIX, CRL, or OCSP**, and lacks a real authorization database. The `trust` column means **the key matched the application-configured pinned public key**; it does NOT mean a certificate is trusted under PKIX. The example models acceptance gates only and must not be used directly as a production invoicing/payment system.
 
 ### 7.2. Source: XmlSignatureTrustLayersDemo.java
 
@@ -723,18 +723,18 @@ public final class XmlSignatureTrustLayersDemo {
 }
 ~~~
 
-### 7.3. Biên dịch và chạy
+### 7.3. Compile and Run
 
-Lưu file thành **XmlSignatureTrustLayersDemo.java**, dùng JDK 17 trở lên:
+Save file as **XmlSignatureTrustLayersDemo.java**, using JDK 17 or higher:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 XmlSignatureTrustLayersDemo.java
 java XmlSignatureTrustLayersDemo
 ~~~
 
-Không cần database, mạng, Maven, Gradle, bên phát hành chứng chỉ hay thư viện ngoài JDK. Demo tạo cặp khóa mới cho mỗi lần chạy và không dùng/cất private key của người thật. **Không sử dụng cơ chế sinh khóa tạm bằng memory như vậy cho chữ ký production**; khóa production thường nằm trong hệ thống quản lý khóa/HSM hoặc một kho khóa có policy được phê duyệt.
+No database, network, Maven, Gradle, certificate authority, or external JDK dependencies required. The demo creates fresh key pairs on every run and never uses/stores real people's private keys. **Never use such in-memory ephemeral key generation for production signing**; production keys typically reside in a key management system/HSM or policy-governed keystore.
 
-### 7.4. Stdout chính xác đã kiểm chứng
+### 7.4. Exact Verified Stdout
 
 ~~~text
 trustedValid=core=true trust=true business=true accept=true
@@ -744,55 +744,55 @@ tampered=core=false trust=false business=false accept=false
 noCertificateChainValidation=true
 ~~~
 
-**Đã biên dịch và chạy thành công trên OpenJDK 24.0.2 với `--release 17`, kiểm tra đúng toàn bộ 5 dòng stdout**. Những kết quả này là demo Java/JDK trên dữ liệu tự tạo, không phải đầu ra từ một CA hay dịch vụ ký/chứng thực bên ngoài.
+**Compiled and run successfully on OpenJDK 24.0.2 with `--release 17`, verifying all 5 stdout lines.** These results are a Java/JDK demo on self-generated data, not output from an external CA or signing/certification service.
 
-### 7.5. Cách diễn giải từng trường hợp
+### 7.5. Interpreting Each Case
 
 **1. trustedValid**
 
-- `core=true`: XMLDSig SignatureValue và References hợp lệ.
-- `trust=true`: public key dùng để verify **khớp public key được ghim độc lập**.
-- `business=true`: document có cấu trúc hợp lệ, amount 20000, currency VND, recipient SHOP-APPROVED theo rule giả lập.
-- `accept=true`: ba gates trong demo pass.
+- `core=true`: XMLDSig SignatureValue and References are valid.
+- `trust=true`: the verifying public key **matches the independently pinned public key**.
+- `business=true`: the document has valid structure, amount 20000, currency VND, recipient SHOP-APPROVED per the simulated rules.
+- `accept=true`: all three gates in the demo passed.
 
-Điều này **không chứng minh một chứng chỉ X.509 đã được kiểm tra**. Demo chỉ dùng public-key pinning.
+This **does not prove an X.509 certificate was verified**. The demo uses public-key pinning only.
 
 **2. unknownSigner**
 
-- Người ngoài tự tạo cặp khóa khác, tự ký nội dung business hoàn toàn hợp lệ.
-- `core=true`: chữ ký mật mã và Reference digest đúng với public key do họ tự nhúng vào KeyInfo.
-- `trust=false`: public key không bằng key đã được application tin cậy.
-- `business=false`: trong code mẫu đây là **gated evaluation**, nghĩa là **businessValid() không được gọi khi trust fail**; không có nghĩa amount/currency trong document này nhất thiết sai.
-- `accept=false`: fail trust gate nên không được xử lý.
+- An outsider generates a different key pair and signs completely valid business content.
+- `core=true`: the cryptographic signature and Reference digest validate against the public key they embedded in `KeyInfo`.
+- `trust=false`: the public key does not equal the key trusted by the application.
+- `business=false`: in the sample code this is **gated evaluation**, meaning `businessValid()` is not called when trust fails; it does not mean amount/currency in this document are necessarily wrong.
+- `accept=false`: fails the trust gate and is not processed.
 
-Đây chính là ví dụ cho thấy **“verify thành công bằng KeyValue trong XML” không đồng nghĩa “chứng chỉ hoặc người ký đáng tin”**.
+This is the exact illustration showing **"verifying successfully using KeyValue in XML" does not mean "the certificate or signer is trusted."**
 
 **3. badBusiness**
 
-- Người ký dùng đúng key đã ghim.
-- Số tiền `-10` bị người ký ký nguyên như vậy, nên `core=true` và `trust=true`.
-- `business=false`: amount không dương, vi phạm contract.
-- `accept=false`: **chữ ký đúng không làm số tiền âm trở nên hợp lệ**.
+- The signer uses the exact pinned key.
+- The amount `-10` was signed as-is by the signer, so `core=true` and `trust=true`.
+- `business=false`: amount is not positive, violating the contract.
+- `accept=false`: **a valid signature does not make a negative amount valid**.
 
 **4. tampered**
 
-- XML được ký hợp lệ với amount=20000.
-- Sau khi ký, application giả lập kẻ tấn công sửa DOM thành amount=90000 mà **không tạo lại signature**.
-- Core Reference validation thất bại, nên `core=false`.
-- Các cờ `trust=false`, `business=false` trong code là **gated evaluation**: chương trình dừng các bước sau nếu core không đạt.
-- `accept=false`: không xử lý nội dung đã bị sửa.
+- The XML was validly signed with amount=20000.
+- After signing, the app simulates an attacker altering the DOM to amount=90000 without **regenerating the signature**.
+- Core Reference validation fails, so `core=false`.
+- The `trust=false` and `business=false` flags in code reflect **gated evaluation**: the program halts subsequent steps if core fails.
+- `accept=false`: tampered content is not processed.
 
 **5. noCertificateChainValidation**
 
-Dòng này là nhãn rõ ràng để người học không suy sai demo đã kiểm tra CA chain. **Không hề có chứng chỉ X.509 hoặc CertPathValidator trong chương trình.** Để đánh giá chứng chỉ thật, phải bổ sung bước PKIX độc lập.
+This line is an explicit label so learners do not misread the demo as having verified a CA chain. **There are zero X.509 certificates or `CertPathValidator` calls in the program.** To evaluate real certificates, an independent PKIX step must be added.
 
 ---
 
-## 8. Phân tích code: nơi tạo ranh giới trust
+## 8. Code Analysis: Where Trust Boundaries Are Created
 
-### 8.1. Tại sao cần kiểm tra Reference policy trước validate?
+### 8.1. Why Check Reference Policy Before Validating?
 
-Hàm `expectedReferencePolicy` chỉ chấp nhận:
+`expectedReferencePolicy` permits only:
 
 ~~~text
 SignatureMethod = RSA-SHA256
@@ -803,40 +803,40 @@ Reference URI   = "" (whole document)
 Transforms      = Enveloped + Exclusive C14N
 ~~~
 
-Nếu một XML được ký bằng **reference URI khác**, có thể nó chỉ bảo vệ một node con không phải nội dung mà business sẽ đọc. Nếu ký bằng thuật toán ngoài profile hoặc reference tới URL bên ngoài, ứng dụng này không có lý do chấp nhận.
+If XML is signed using a **different reference URI**, it might protect only a child node rather than the content business logic reads. If signed with an out-of-profile algorithm or referencing an external URL, this application has no reason to accept it.
 
-**Không dùng policy của demo như whitelist bắt buộc cho mọi profile XMLDSig.** SAML, SOAP, e-invoice và detached signatures có rules khác, cần yêu cầu riêng. Điều quan trọng là **profile explicit, minimal và được test**, không auto accept mọi XMLDSig mà thư viện có thể xử lý.
+**Never use the demo's policy as a mandatory whitelist for every XMLDSig profile.** SAML, SOAP, e-invoices, and detached signatures have different rules requiring dedicated criteria. What matters is an **explicit, minimal, tested profile**, rather than auto-accepting every XMLDSig the library can process.
 
-### 8.2. Vì sao demo vẫn có `EmbeddedPublicKey`?
+### 8.2. Why Does the Demo Still Include `EmbeddedPublicKey`?
 
-Vì mục tiêu bài học là **quan sát sự khác nhau giữa core validity và trust**. Đọc KeyValue do signer cung cấp cho phép ta thấy:
+Because the lesson's goal is to **observe the difference between core validity and trust**. Reading the signer-supplied `KeyValue` lets us demonstrate:
 
 ~~~text
-KeyInfo của outsider
+Outsider's KeyInfo
     │
     ├── core signature validate → true
     └── independently pinned public key compare → false
 ~~~
 
-**Trong ứng dụng production, tốt hơn là xác minh trực tiếp bằng public key được chọn từ trusted registry hoặc từ X.509 certificate đã được validate**, thay vì lấy embedded KeyValue rồi chỉ phân loại trust sau. Nếu buộc dùng embedded key để xác minh, phải kết hợp chính sách allowlist/trust và ràng buộc danh tính chặt chẽ.
+**In production applications, it is better to verify directly using a public key chosen from a trusted registry or a validated X.509 certificate**, rather than extracting an embedded `KeyValue` and categorizing trust afterward. If you must use an embedded key for verification, combine it with a strict allowlist/trust policy and tight identity binding.
 
-### 8.3. Vì sao so sánh khóa với `MessageDigest.isEqual`?
+### 8.3. Why Compare Keys with `MessageDigest.isEqual`?
 
-Code so sánh encoded public keys để mô phỏng một registry chỉ có **một key** được tin. Việc dùng `MessageDigest.isEqual` cho byte arrays là một kỹ thuật so sánh xác định; **đừng coi điều đó tạo ra PKIX trust**. Quản lý trust/rotation/revocation và chính sách liên quan vẫn phải tồn tại ngoài XML.
+The code compares encoded public keys to simulate a registry trusting **one key**. Using `MessageDigest.isEqual` on byte arrays is a deterministic comparison technique; **do not think it creates PKIX trust**. Trust/rotation/revocation management and related policies must still exist outside XML.
 
-Với nhiều partners, một registry đáng tin có thể ánh xạ **keyId/certificate fingerprint → partner identity/tenant/permissions**, nhưng ID lấy từ XML chỉ là chỉ dẫn để tìm candidate. **Không auto-register unknown public keys**.
+With multiple partners, a trusted registry can map **keyId/certificate fingerprint → partner identity/tenant/permissions**, where an XML-supplied ID serves only as a candidate lookup hint. **Never auto-register unknown public keys**.
 
-### 8.4. Tại sao phải lấy đúng node cùng DOM?
+### 8.4. Why Read the Exact Node from the Same DOM?
 
-`businessValid` nhìn root và các direct child nodes của **Document đã được dùng trong core validation**. Nó không lấy một `Order` bất kỳ ở vị trí khác theo `getElementsByTagName(...).item(0)`, giảm nguy cơ “verify một node, xử lý node khác”.
+`businessValid` inspects root and the direct child nodes of **the Document used in core validation**. It does not grab an arbitrary `Order` elsewhere via `getElementsByTagName(...).item(0)`, reducing "verify one node, process another" risk.
 
-Mã còn kiểm tra số direct element children và giá trị cụ thể, nhưng **không phải XML schema validator đa dụng**. Một ứng dụng XMLDSig thật cần namespace/schema profile, unique ID handling, content/transform scope và một cấu trúc domain model được validate kỹ hơn.
+The code also checks direct element child count and exact values, yet **is not a general-purpose XML schema validator**. A real XMLDSig application needs a namespace/schema profile, unique ID handling, content/transform scoping, and a thoroughly validated domain model.
 
-### 8.5. Không dùng dữ liệu trước khi xác minh
+### 8.5. Never Consume Data Before Verification
 
-Trong `evaluate`, `businessValid` chỉ được chạy khi cả core và pinned key đều true. Các flags `business=false` của trường hợp earlier gate fail nên được hiểu là **not evaluated/denied**, không phải bằng chứng về bản thân payload.
+In `evaluate`, `businessValid` runs only when both core and pinned key are true. The `business=false` flags when earlier gates fail should be read as **not evaluated/denied**, not as evidence about the payload itself.
 
-Ở API production, có thể dùng kiểu kết quả giàu ngữ nghĩa:
+In production APIs, richer result types can be used:
 
 ~~~text
 VerificationStatus:
@@ -848,65 +848,65 @@ VerificationStatus:
   ACCEPTED
 ~~~
 
-Không đưa full XML message, certificate private fields hoặc raw exception stack trace vào response công khai. Phân loại lý do có thể được ghi chi tiết nội bộ theo audit policy và dùng error code chung với client nếu tránh lộ thông tin xác minh.
+Never put full XML messages, certificate private fields, or raw exception stack traces into public responses. Failure reasons can be logged internally in detail per audit policy while returning generic error codes to clients to avoid leaking verification internals.
 
 ---
 
-## 9. Đánh giá certificate trust với PKIX trong production
+## 9. Evaluating Certificate Trust with PKIX in Production
 
-### 9.1. Quy trình khái quát
+### 9.1. General Workflow
 
 ~~~text
 Signature/KeyInfo X509Data
              │
              ▼
-Tách và parse X509Certificate candidate
+Extract and parse candidate X509Certificate
              │
              ▼
-Tìm đúng certificate chain theo issuer identifiers
+Build certificate chain via issuer identifiers
              │
              ▼
-PKIX CertPathValidator + TrustAnchors do app quản lý
+PKIX CertPathValidator + app-managed TrustAnchors
              │
              ▼
-Thời gian, KeyUsage/EKU, revocation và policies
+Time, KeyUsage/EKU, revocation, and policies
              │
              ▼
-Ràng buộc signer identity ↔ trusted registry / authorized partner
+Bind signer identity ↔ trusted registry / authorized partner
              │
              ▼
-Dùng leaf public key đúng với XML SignatureMethod
+Use leaf public key matching XML SignatureMethod
              │
              ▼
 XMLDSig core + Reference scope + business validation
 ~~~
 
-**Thứ tự kiểm tra các phần có thể thay đổi cho mục tiêu an ninh**, nhưng không bước nào được bỏ qua nếu thuộc security contract.
+**The check order of parts may vary for security goals**, but no step may be skipped if part of the security contract.
 
-### 9.2. CertPathValidator và CertPathBuilder
+### 9.2. CertPathValidator and CertPathBuilder
 
-- **`CertPathValidator.getInstance("PKIX")`** xác minh một `CertPath` đã có theo PKIX parameters.
-- **`CertPathBuilder.getInstance("PKIX")`** có thể giúp xây đường dẫn chứng chỉ dựa trên constraints và certificate stores được cấp quyền.
-- **`PKIXParameters`** mang trust anchors, thời gian và policy kiểm tra.
-- **`PKIXRevocationChecker`** là cơ chế bổ sung kiểm soát revocation behavior theo implementation.
-- **`X509Certificate.checkValidity(date)`** kiểm tra ngày nhưng **không thay thế full PKIX validation**.
-- **`KeyStore`** là một nguồn có thể chứa trusted certificate entries; chỉ chứa một cert trong store không có nghĩa cert đó được ủy quyền cho mọi action.
+- **`CertPathValidator.getInstance("PKIX")`** verifies an existing `CertPath` against PKIX parameters.
+- **`CertPathBuilder.getInstance("PKIX")`** can assist in building a certificate path given constraints and authorized certificate stores.
+- **`PKIXParameters`** carries trust anchors, time, and validation policies.
+- **`PKIXRevocationChecker`** is an additional mechanism controlling revocation behavior per implementation.
+- **`X509Certificate.checkValidity(date)`** checks dates yet **does not replace full PKIX validation**.
+- **`KeyStore`** is a source capable of holding trusted certificate entries; merely having a cert in a store does not mean that cert is authorized for every action.
 
-Tùy hạ tầng, chain được gửi trong `X509Data` có thể không đầy đủ, hoặc chứa những certificate không đáng tin. Không tự coi certificate đầu tiên/ cuối cùng trong XML là trust anchor.
+Depending on infrastructure, a chain sent in `X509Data` may be incomplete or contain untrusted certificates. Never automatically treat the first/last certificate in XML as a trust anchor.
 
-### 9.3. Revocation và thời điểm xác minh
+### 9.3. Revocation and Verification Time
 
-Một certificate hôm nay đã hết hạn/thu hồi nhưng một document được ký từ nhiều năm trước có thể cần **long-term validation**. Xác minh historical validity không chỉ dựa vào XML field `signingTime`, vì người ký có thể tự khai thời gian.
+A certificate expired/revoked today while a document signed years ago may require **long-term validation**. Verifying historical validity cannot rely solely on an XML `signingTime` field, because the signer can self-declare that timestamp.
 
-Cần có **trusted timestamp**, revocation evidence và chính sách lưu trữ bằng chứng phù hợp chuẩn nghiệp vụ/pháp lý nếu muốn xác nhận chữ ký đã hợp lệ tại một thời điểm quá khứ.
+You need a **trusted timestamp**, revocation evidence, and an evidence retention policy matching business/legal standards if confirming a signature was valid at a past point in time.
 
-Không tự “quay thời gian xác minh” về `SigningTime` lấy từ XML mà không có bằng chứng thời gian tin cậy.
+Never automatically "roll back verification time" to an XML `SigningTime` without trusted time evidence.
 
-### 9.4. Chứng chỉ tin cậy nhưng signer chưa được cấp quyền
+### 9.4. Trusted Certificate Yet Unauthorized Signer
 
-Một CA public được tin cậy có thể cấp hàng triệu certificates. “Chain to trusted CA” không tự có nghĩa certificate đó thuộc **partner A** hoặc có quyền duyệt **invoice của tenant B**.
+A trusted public CA can issue millions of certificates. "Chains to a trusted CA" does not automatically mean that certificate belongs to **partner A** or has permission to approve **tenant B's invoice**.
 
-Sau khi xác minh chain, hệ thống cần kiểm tra **identity/authorization binding**, ví dụ:
+After verifying the chain, the system must verify **identity/authorization binding**, e.g.:
 
 ~~~text
 certificate identity → registered partner ID
@@ -916,94 +916,94 @@ role/contract        → amount threshold and time window
 current policy       → not disabled/suspended
 ~~~
 
-Các quy tắc này thuộc ứng dụng và có thể thay đổi theo hợp đồng; XMLDSig library không biết.
+These rules belong to the application and can vary by contract; XMLDSig libraries have no knowledge of them.
 
 ---
 
-## 10. Replay, business state và quyền sử dụng dữ liệu đã ký
+## 10. Replay, Business State, and Authority to Use Signed Data
 
-### 10.1. Trường được ký phải bao trùm decision
+### 10.1. Signed Fields Must Cover the Decision
 
-Nếu business xử lý **amount, currency, recipient, orderId, expiry**, các trường quyết định đó phải nằm trong phần được Reference bảo vệ hoặc được xác minh qua một mechanism tin cậy khác.
+If business logic processes **amount, currency, recipient, orderId, expiry**, those decision fields must lie inside the Reference-protected region or be verified by another trusted mechanism.
 
-Một request có chữ ký bảo vệ amount nhưng không bảo vệ recipient có thể cho kẻ tấn công đổi người nhận, dù core signature vẫn pass cho phần đã ký. Điều này thường là lỗi **signature scope policy**, không phải bug trong thuật toán RSA.
+A request whose signature covers `amount` without covering `recipient` allows an attacker to change the recipient while core signature validation still passes for the signed part. This is typically a **signature scope policy** flaw, not a bug in RSA.
 
-### 10.2. Không coi signature pass là authorization của user hiện tại
+### 10.2. Never Treat Signature Pass as Current User Authorization
 
-Một document có chữ ký hợp lệ do đối tác phát hành có thể được chuyển tiếp qua một client khác. Client gửi tài liệu **không tự trở thành người ký**, và chữ ký cũng không thay thế session authentication của sender hiện tại. Nếu yêu cầu nghiệp vụ cần quyền của cả sender/requester, kiểm tra thêm authn/authz của API.
+A validly signed document issued by a partner can be forwarded by another client. The client submitting the document **does not automatically become the signer**, nor does the signature replace the current sender's session authentication. If business requirements demand authority from both sender/requester, also verify API authn/authz.
 
-### 10.3. Idempotency/replay prevention
+### 10.3. Idempotency/Replay Prevention
 
-Ví dụ quy trình xử lý:
+Example processing flow:
 
 ~~~text
-1. Parse XML an toàn, giới hạn size/depth.
-2. Kiểm tra XMLDSig scope + cryptographic validity.
-3. Xác nhận signer identity/trust/authorization.
-4. Kiểm tra domain fields và document profile.
-5. Kiểm tra operationId/nonce/expiry và trạng thái hiện có.
-6. Trong transaction phù hợp, ghi nhận operationId duy nhất.
-7. Thực hiện business operation một lần.
-8. Commit và trả kết quả xác định; retry sử dụng idempotency contract.
+1. Parse XML safely, enforce size/depth limits.
+2. Verify XMLDSig scope + cryptographic validity.
+3. Confirm signer identity/trust/authorization.
+4. Check domain fields and document profile.
+5. Check operationId/nonce/expiry and existing state.
+6. Within an appropriate transaction, record unique operationId.
+7. Execute the business operation once.
+8. Commit and return deterministic result; retries use idempotency contract.
 ~~~
 
-Một chữ ký có thể hợp lệ mãi về mặt mật mã nếu dữ liệu không bị sửa; điều đó không cho phép **thực hiện vô hạn một lệnh thanh toán**.
+A signature can remain cryptographically valid forever if the data is unaltered; that does not permit **executing a payment order infinitely many times**.
 
-### 10.4. Không tự tạo “non-repudiation” tuyệt đối từ XMLDSig
+### 10.4. Do Not Invent Absolute "Non-Repudiation" from XMLDSig Alone
 
-Chữ ký số là bằng chứng mật mã quan trọng, nhưng việc suy diễn thành **ý chí pháp lý, quyền đại diện hoặc phủ nhận/không thể phủ nhận giao dịch** còn phụ thuộc chứng chỉ, quản lý private key, chứng cứ thời gian, quy trình ký, hợp đồng và pháp luật áp dụng.
+A digital signature is important cryptographic evidence, yet inferring **legal intent, agency authority, or non-repudiation** also depends on certificates, private key management, time evidence, signing workflows, contracts, and applicable law.
 
-Không viết log “chữ ký hợp lệ → người A chắc chắn đồng ý mọi điều kiện” nếu bạn chỉ kiểm tra core signature.
+Never log "valid signature → person A definitely agreed to all terms" if you only verified the core signature.
 
 ---
 
-## 11. Lỗi thường gặp và cách sửa
+## 11. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Cách xử lý |
+| Mistake | Why wrong | Resolution |
 | --- | --- | --- |
-| Core validate true → accept | Không chứng minh trust/business | Separate gates |
-| Chỉ gọi SignatureValue.validate | Có thể bỏ qua Reference digest failures | Dùng XMLSignature.validate |
-| Tin `KeyInfo/KeyValue` do XML nhúng | Người gửi tự tạo key bất kỳ | Trusted pin/PKIX độc lập |
-| X509Data chứa cert → cert trusted | Chưa xác minh chain/trust anchor | CertPathValidator/PKIX policy |
-| CertPath hợp lệ → signer được duyệt tiền | CA trust không cấp business role | Identity mapping + authorization |
-| CertPath hợp lệ → payload đúng | PKIX không biết business rules | Domain validation |
-| Amount âm vẫn core true | Người ký có thể ký dữ liệu sai | Kiểm tra amount/currency/recipient |
-| Coi XML cũ được ký là request mới | Replay/double processing | Idempotency/nonce/state |
-| Dùng truststore tùy tiện | CA không thuộc partner policy vẫn được tin | Trust anchors theo đối tác |
-| Tắt revocation checking để chạy nhanh | Có thể chấp nhận cert bị thu hồi | Revocation policy rõ và test |
-| Dùng signingTime tự khai để chấp nhận cert cũ | Thời gian có thể không đáng tin | Trusted timestamp/evidence |
-| Lấy `Signature` đầu tiên trong document | Có thể chọn signature sai | Đúng số lượng/vị trí |
-| Verify signed node A, business đọc node B | XML signature wrapping | “See what is signed” |
-| Chấp nhận duplicate ID | Resolver có thể chọn sai element | Unique ID enforcement |
-| Reference tới file/http URL | Có thể SSRF/file access, scope sai | Strict URI allowlist |
-| Cho XSLT transforms tùy ý | Tăng rủi ro DoS/complexity | Secure validation, allowlist |
-| Dùng SHA-1/MD5 | Thuật toán yếu, có thể bị JDK cấm | Hiện đại SHA-256+ theo policy |
-| Tắt secure validation | Mất hardening | Bật/kiểm chứng runtime policy |
-| Cho DTD/XXE trong XML input | File/network leak trước verify | JAXP parser hardening |
-| Parse XML nhiều lần khác schema | Dùng node khác node ký | Giữ cùng verified DOM/model |
-| Log raw signed XML và private data | Lộ PII/identifiers | Redacted diagnostics |
-| Không test tampering | Không biết Reference scope đủ chưa | Mutate từng business field |
-| Test chỉ với self-generated valid sample | Không phát hiện wrapping/rogue signer | Negative/adversarial tests |
+| Core validate true → accept | Does not prove trust/business | Separate gates |
+| Calling only `SignatureValue.validate` | Can miss Reference digest failures | Use `XMLSignature.validate` |
+| Trusting XML-embedded `KeyInfo/KeyValue` | Sender can generate any key | Independent trusted pin/PKIX |
+| `X509Data` holds cert → cert trusted | Chain/trust anchor unverified | `CertPathValidator`/PKIX policy |
+| Valid CertPath → signer authorized for money | CA trust does not grant business role | Identity mapping + authorization |
+| Valid CertPath → valid payload | PKIX knows nothing of business rules | Domain validation |
+| Negative amount still core true | Signer can sign bad data | Check amount/currency/recipient |
+| Treating old signed XML as a new request | Replay/double processing | Idempotency/nonce/state |
+| Using an arbitrary truststore | Unapproved CAs get trusted | Partner-scoped trust anchors |
+| Disabling revocation checking for speed | Risk of accepting revoked certs | Clear revocation policy and tests |
+| Using self-declared signingTime to accept old cert | Time can be untrustworthy | Trusted timestamp/evidence |
+| Taking the first `Signature` in document | May select wrong signature | Exact count/placement |
+| Verify signed node A, business reads node B | XML signature wrapping | "See what is signed" |
+| Accepting duplicate IDs | Resolver may pick wrong element | Unique ID enforcement |
+| Reference pointing to file/http URL | Risk of SSRF/file access, wrong scope | Strict URI allowlist |
+| Allowing arbitrary XSLT transforms | Increases DoS/complexity risk | Secure validation, allowlist |
+| Using SHA-1/MD5 | Weak algorithms, may be blocked by JDK | Modern SHA-256+ per policy |
+| Disabling secure validation | Loses hardening | Enable/verify runtime policy |
+| Allowing DTD/XXE in XML input | File/network leaks prior to verification | JAXP parser hardening |
+| Parsing XML multiple times with different schemas | Consuming a different node than signed | Keep same verified DOM/model |
+| Logging raw signed XML and private data | Leaks PII/identifiers | Redacted diagnostics |
+| Not testing tampering | Unknown whether Reference scope suffices | Mutate every business field |
+| Testing only self-generated valid samples | Misses wrapping/rogue signer | Negative/adversarial tests |
 
-### 11.1. Tại sao một key/cert “đúng” nhưng verify fail?
+### 11.1. Why Can a "Right" Key/Cert Fail Verification?
 
-Có thể do:
+Possible causes:
 
-- Chữ ký hoặc tài liệu đã bị sửa.
-- Reference URI/digest khác nội dung.
-- Canonicalization hoặc namespace thay đổi không được profile cho phép.
-- Thuật toán yếu/bị JDK secure validation từ chối.
-- Dùng sai public key so với private key ký.
-- Reference resolver thiếu ID registration.
-- Input bị parser transform/normalize ngoài phạm vi đã ký.
-- Chữ ký ở vị trí ngoài document profile hoặc có multiple signatures.
-- Format XMLDSig không khớp yêu cầu protocol.
+- Signature or document was modified.
+- Reference URI/digest differs from content.
+- Canonicalization or namespaces changed outside profile allowances.
+- Weak algorithm rejected by JDK secure validation.
+- Wrong public key compared to signing private key.
+- Reference resolver missing ID registration.
+- Input transformed/normalized by parser outside signed scope.
+- Signature sits outside document profile placement or multiple signatures exist.
+- XMLDSig format mismatches protocol requirements.
 
-Thường kiểm tra **XMLSignature.validate** rồi, chỉ để diagnostics, tách **SignatureValue.validate** và **Reference.validate** trên cùng context. Không in raw XML chứa dữ liệu nhạy cảm ra public logs.
+Usually check **`XMLSignature.validate`** first, then solely for diagnostics, check **`SignatureValue.validate`** and **`Reference.validate`** on the same context. Never print raw XML containing sensitive data to public logs.
 
-### 11.2. Tại sao một chữ ký hợp lệ nhưng hệ thống vẫn từ chối?
+### 11.2. Why Does the System Still Reject a Valid Signature?
 
-Vì hợp lệ ở một tầng nhưng fail tầng khác:
+Because it passes one layer while failing another:
 
 ~~~text
 CORE_VALID / UNTRUSTED_SIGNER
@@ -1015,49 +1015,49 @@ CORE_VALID / DUPLICATE_OPERATION
 CORE_VALID / EXPIRED_REQUEST
 ~~~
 
-Đó là **những kết quả có thể chính xác và cần thiết**, không có gì mâu thuẫn.
+Those are **correct and necessary outcomes**, with no contradiction.
 
 ---
 
-## 12. Kiểm thử theo các lớp bảo vệ
+## 12. Layered Defense Testing
 
 | Test case | Core | Trust | Business | Accept |
 | --- | --- | --- | --- | --- |
-| Trusted key, hợp lệ | PASS | PASS | PASS | Có thể PASS |
-| Unknown key tự ký XML | PASS | FAIL | Không cần chạy | FAIL |
-| Trusted key, amount âm | PASS | PASS | FAIL | FAIL |
-| Trusted key, sửa amount sau ký | FAIL | Không cần chạy | Không cần chạy | FAIL |
-| Tự sửa `SignatureValue` | FAIL | Không cần chạy | Không cần chạy | FAIL |
-| Sửa phần được Reference bảo vệ | FAIL | Không cần chạy | Không cần chạy | FAIL |
-| Chữ ký chỉ bảo vệ node phụ | Có thể PASS | PASS | Scope FAIL | FAIL |
-| Duplicate XML ID / wrapping | Từ chối theo profile | — | — | FAIL |
-| Multiple `Signature` sai profile | Từ chối | — | — | FAIL |
-| XML có external Reference URI | Từ chối theo policy | — | — | FAIL |
-| DTD/XXE input | Bị chặn trước verify | — | — | FAIL |
-| Self-signed X.509 không được pin/trust | Có thể PASS | FAIL | — | FAIL |
-| Chain đến CA không được phép | Có thể PASS | FAIL | — | FAIL |
-| Expired certificate | Có thể PASS | FAIL theo policy | — | FAIL |
-| Revoked certificate | Có thể PASS | FAIL theo policy | — | FAIL |
-| Trusted cert nhưng sai identity | PASS | Signer binding FAIL | — | FAIL |
-| Trusted cert nhưng thiếu role | PASS | Authorization FAIL | — | FAIL |
+| Trusted key, valid | PASS | PASS | PASS | Potentially PASS |
+| Unknown key self-signs XML | PASS | FAIL | Not needed | FAIL |
+| Trusted key, negative amount | PASS | PASS | FAIL | FAIL |
+| Trusted key, edit amount after sign | FAIL | Not needed | Not needed | FAIL |
+| Edit `SignatureValue` | FAIL | Not needed | Not needed | FAIL |
+| Edit Reference-protected part | FAIL | Not needed | Not needed | FAIL |
+| Signature protects only auxiliary node | May PASS | PASS | Scope FAIL | FAIL |
+| Duplicate XML ID / wrapping | Rejected per profile | — | — | FAIL |
+| Multiple `Signature`s outside profile | Rejected | — | — | FAIL |
+| XML with external Reference URI | Rejected per policy | — | — | FAIL |
+| DTD/XXE input | Blocked prior to verify | — | — | FAIL |
+| Unpinned/untrusted self-signed X.509 | May PASS | FAIL | — | FAIL |
+| Chain to disallowed CA | May PASS | FAIL | — | FAIL |
+| Expired certificate | May PASS | FAIL per policy | — | FAIL |
+| Revoked certificate | May PASS | FAIL per policy | — | FAIL |
+| Trusted cert, wrong identity | PASS | Signer binding FAIL | — | FAIL |
+| Trusted cert, missing role | PASS | Authorization FAIL | — | FAIL |
 | Trusted cert, wrong recipient | PASS | PASS | FAIL | FAIL |
 | Trusted cert, duplicate operationId | PASS | PASS | Replay FAIL | FAIL |
-| Trusted cert, đã hết hạn yêu cầu | PASS | PASS | FAIL | FAIL |
-| Chứng chỉ cũ có timestamp đáng tin | Theo signature policy | PKIX theo evidence | Theo contract | Có thể PASS |
+| Trusted cert, expired request | PASS | PASS | FAIL | FAIL |
+| Old cert with trusted timestamp | Per signature policy | PKIX per evidence | Per contract | Potentially PASS |
 
-**Bảng là test expectation theo policy mẫu**, không phải mọi trường hợp đều tạo được bằng code demo. Những case PKIX/revocation/wrapping cần integration tests với certificate chain, truststore và schema thực tế.
+**Table reflects test expectations under the sample policy**; not every case can be built with the demo code. PKIX/revocation/wrapping cases need integration tests with real certificate chains, truststores, and schemas.
 
-### 12.1. Unit test và integration test khác nhau
+### 12.1. Unit Tests vs. Integration Tests
 
-**Unit tests:** dùng cặp key tạm, signed DOM, mutate field, compare pin, kiểm tra business predicate; đây là các test demo đã thực hiện.
+**Unit tests:** ephemeral key pairs, signed DOM, field mutations, pin comparisons, business predicate checks; these are what the demo executes.
 
-**Integration tests:** dùng certificate thật của test CA, certificates expired/revoked, CRL/OCSP trong môi trường test, KeyUsage/EKU, partner registry, signed SOAP/SAML/e-invoice envelope, duplicate ID, detached refs, data stream limits và replay state.
+**Integration tests:** real test CA certificates, expired/revoked certificates, CRL/OCSP in test environments, KeyUsage/EKU, partner registries, signed SOAP/SAML/e-invoice envelopes, duplicate IDs, detached refs, data stream limits, and replay state.
 
-**Security/adversarial tests:** dữ liệu có XML Signature Wrapping, extra unsigned Order, nhiều Signature/Reference, attributes trùng lặp/namespace lẫn, external URI schemes, DTD và entity expansion. Chạy trong sandbox, không cho phép truy cập file/network production.
+**Security/adversarial tests:** payloads with XML Signature Wrapping, extra unsigned `Order`s, multiple `Signature`/`Reference`s, duplicate attributes/mixed namespaces, external URI schemes, DTDs, and entity expansion. Run in a sandbox, never touching production files/networks.
 
-### 12.2. Một test quan trọng: sửa mọi trường nghiệp vụ
+### 12.2. A Crucial Test: Mutate Every Business Field
 
-Với một document đã ký hợp lệ, lần lượt mutate từng trường:
+Starting from a validly signed document, mutate each field one by one:
 
 - amount
 - currency
@@ -1066,82 +1066,82 @@ Với một document đã ký hợp lệ, lần lượt mutate từng trường:
 - tenantId
 - issuedAt/expiresAt
 
-Nếu một trường quyết định business acceptance có thể đổi mà core signature vẫn PASS, có thể **trường đó không nằm trong scope được bảo vệ**, hoặc có lỗi resolver/DOM mapping. Không triển khai cho production cho đến khi xác nhận được coverage theo profile.
+If any decision-affecting field can change while the core signature still PASSes, **that field may be outside the protected scope**, or there is a resolver/DOM mapping bug. Never deploy to production until profile coverage is confirmed.
 
 ---
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-1. Chạy `XmlSignatureTrustLayersDemo`, giải thích vì sao `unknownSigner` có `core=true` nhưng `trust=false`.
-2. Đổi amount của `badBusiness` từ `-10` thành `500`, kiểm tra điều kiện business.
-3. Đổi recipient từ SHOP-APPROVED thành SHOP-UNKNOWN khi ký bằng trusted key; giải thích core/trust/business.
-4. Mutate currency sau khi ký; dự đoán kết quả Reference validation.
-5. Chỉnh XML `SignatureValue` sau ký; giải thích khác biệt với mutate Reference data.
-6. Thêm `Order` thứ hai ngoài Reference scope trong một profile khác, vẽ kịch bản XML Signature Wrapping.
-7. Xây utility lấy **một direct child** với namespace URI/local name và từ chối duplicates.
-8. So sánh `XMLSignature.validate` với `getSignatureValue().validate` và từng `Reference.validate` trên một XML bị sửa.
-9. Thử tạo chữ ký bằng outsider key nhưng dùng public KeyValue chính họ trong KeyInfo; giải thích vì sao core vẫn pass.
-10. Thử thay KeyInfo bằng key không khớp SignatureValue; giải thích crypto fail.
-11. Tạo test certificate chain với một test Root CA được ghim trong truststore; không dùng certificate của production.
-12. Tạo các certificates expired/revoked trong test PKI; xác nhận theo revocation policy.
-13. Thêm signer authorization theo tenant/role/amount threshold, tách với certificate trust.
-14. Tạo operationId cho mỗi XML; lưu unique idempotency record và reject replay.
-15. Thêm issuer/subject identity mapping dựa trên thuộc tính chứng chỉ thực, không dùng raw XML `<signerName>` tự khai.
-16. Thêm giới hạn số lượng Reference/Transform và URL scheme allowlist theo profile.
-17. Thử đổi `Reference URI=""` thành `URI="#data"` trong một profile có ID hợp lệ; cập nhật code để kiểm tra scope đúng.
-18. Thử XML có multiple `Signature` và từ chối thay vì lấy chữ ký đầu tiên.
-19. Tạo XML namespace prefix khác nhưng cùng URI, kiểm tra parser/profile.
-20. Thử XML có DOCTYPE và external entity chỉ vào URL/file giả; kiểm tra parser từ chối trước khi verify.
-21. Soạn error response chỉ có public code/correlation ID, không dump XML/certificate details.
-22. Viết ma trận test đủ 4 lớp: core, trust, authorization, business + replay.
-23. Thiết kế policy kiểm chứng timestamp trước khi chấp nhận chứng chỉ đã hết hạn ở hiện tại.
-24. So sánh trusted public key pinning với PKIX trust anchors và nêu trách nhiệm key rotation của mỗi cách.
+1. Run `XmlSignatureTrustLayersDemo` and explain why `unknownSigner` has `core=true` yet `trust=false`.
+2. Change `badBusiness` amount from `-10` to `500` and check the business condition.
+3. Change recipient from `SHOP-APPROVED` to `SHOP-UNKNOWN` while signing with the trusted key; explain core/trust/business.
+4. Mutate `currency` after signing; predict the Reference validation outcome.
+5. Modify XML `SignatureValue` after signing; explain the difference from mutating Reference data.
+6. Add a second `Order` outside Reference scope in another profile and sketch an XML Signature Wrapping scenario.
+7. Build a utility extracting **a single direct child** by namespace URI/local name and rejecting duplicates.
+8. Compare `XMLSignature.validate` with `getSignatureValue().validate` and individual `Reference.validate` on tampered XML.
+9. Sign with an outsider key while putting their own public `KeyValue` in `KeyInfo`; explain why core still passes.
+10. Swap `KeyInfo` with a key mismatching `SignatureValue`; explain the crypto failure.
+11. Create a test certificate chain with a test Root CA pinned in a truststore; never use production certificates.
+12. Create expired/revoked certificates in a test PKI; verify revocation policy behavior.
+13. Add signer authorization by tenant/role/amount threshold, separate from certificate trust.
+14. Assign an `operationId` per XML; persist unique idempotency records and reject replays.
+15. Add issuer/subject identity mapping based on real certificate attributes rather than raw self-asserted XML `<signerName>`.
+16. Add limits on Reference/Transform counts and URL scheme allowlists per profile.
+17. Switch `Reference URI=""` to `URI="#data"` in a profile with valid IDs; update code to enforce proper scope.
+18. Test XML with multiple `Signature` elements and reject rather than picking the first signature.
+19. Create XML with a different namespace prefix yet identical URI; test parser/profile behavior.
+20. Test XML with DOCTYPE and an external entity pointing to a dummy URL/file; verify the parser rejects prior to validation.
+21. Construct an error response carrying only public code/correlation ID, without dumping XML/certificate details.
+22. Write a 4-layer test matrix: core, trust, authorization, business + replay.
+23. Design a timestamp verification policy before accepting currently expired certificates.
+24. Compare trusted public key pinning with PKIX trust anchors and state the key rotation responsibilities of each.
 
-## 14. Checklist trước production
+## 14. Pre-Production Checklist
 
-- [ ] Có một profile XMLDSig rõ ràng: enveloped/enveloping/detached, References và transforms.
-- [ ] Cấu hình JAXP parser chống DTD/XXE, namespace-aware, giới hạn input.
-- [ ] Không cho external Reference URI ngoài allowlist.
-- [ ] Secure validation mode của JDK được bật/kiểm tra.
-- [ ] Thuật toán chữ ký/digest/canonicalization phù hợp allowlist hiện hành.
-- [ ] Dùng XMLSignature.validate cho core validation, không chỉ SignatureValue.
-- [ ] Mọi Reference quan trọng được xác minh; Manifest/extra objects có policy riêng.
-- [ ] Đúng số lượng/vị trí Signature và Reference theo document profile.
-- [ ] Không có duplicate ID, XML wrapping hay unsigned business-critical field.
-- [ ] Business parser dùng **đúng node đã được ký/xác minh**, không node tương tự.
-- [ ] Không auto trust KeyInfo/KeyValue/X509Data do bên ngoài gửi.
-- [ ] Public key được chọn từ nguồn trusted độc lập, hoặc certificate chain được PKIX validate.
-- [ ] TrustAnchor/truststore được kiểm soát và cập nhật theo organization policy.
-- [ ] Certificate validity period, KeyUsage/EKU, algorithms và revocation được kiểm tra phù hợp.
-- [ ] Không tin `SigningTime` tự khai để thay trusted timestamp/evidence.
-- [ ] Signer identity được ánh xạ tới partner/tenant/account đã đăng ký.
-- [ ] Signer authorization được kiểm tra theo document type, role và monetary scope.
-- [ ] Business rules được áp sau crypto/trust checks và trên dữ liệu signed.
-- [ ] Có operationId/idempotency/expiry/replay policy khi XML ra lệnh thay đổi trạng thái.
-- [ ] Audit trail có status từng gate nhưng không dump secrets/raw XML ở public channels.
-- [ ] Error handling fail closed với unknown algorithms/certs/reference scope.
-- [ ] Có tests cho tampering, unknown keys, invalid business, expired/revoked cert và unauthorized signer.
-- [ ] Có adversarial tests cho wrapping, duplicate IDs, external references và XXE.
-- [ ] Có quy trình quản lý khóa, certificate rotation/revocation, truststore updates và incident response.
-- [ ] Không dựa vào demo public-key pinning như chứng cứ đã làm PKIX certificate validation.
-- [ ] Chỉ dùng API/thuật toán và JDK security policies còn được hỗ trợ ở runtime hiện hành.
+- [ ] Is there an explicit XMLDSig profile: enveloped/enveloping/detached, References, and transforms?
+- [ ] Is the JAXP parser configured against DTD/XXE, namespace-aware, with input limits?
+- [ ] Are external Reference URIs disallowed outside an allowlist?
+- [ ] Is JDK secure validation mode enabled/verified?
+- [ ] Do signature/digest/canonicalization algorithms match the current allowlist?
+- [ ] Is `XMLSignature.validate` used for core validation, rather than only `SignatureValue`?
+- [ ] Are all critical References verified, with explicit policies for Manifest/extra objects?
+- [ ] Do `Signature` and `Reference` counts/placements match the document profile?
+- [ ] Are duplicate IDs, XML wrapping, and unsigned business-critical fields eliminated?
+- [ ] Does the business parser consume **the exact signed/verified node**, not a lookalike node?
+- [ ] Is auto-trusting externally supplied `KeyInfo`/`KeyValue`/`X509Data` forbidden?
+- [ ] Is the public key chosen from an independent trusted source, or the certificate chain PKIX-validated?
+- [ ] Are `TrustAnchor`/truststores controlled and updated per organizational policy?
+- [ ] Are certificate validity period, KeyUsage/EKU, algorithms, and revocation properly checked?
+- [ ] Is trusting self-declared `SigningTime` in place of a trusted timestamp/evidence forbidden?
+- [ ] Is signer identity mapped to a registered partner/tenant/account?
+- [ ] Is signer authorization verified by document type, role, and monetary scope?
+- [ ] Are business rules applied after crypto/trust checks and on signed data?
+- [ ] Are `operationId`/idempotency/expiry/replay policies enforced when XML triggers state changes?
+- [ ] Does the audit trail record each gate's status without dumping secrets/raw XML to public channels?
+- [ ] Does error handling fail closed on unknown algorithms/certs/reference scopes?
+- [ ] Are there tests for tampering, unknown keys, invalid business data, expired/revoked certs, and unauthorized signers?
+- [ ] Are there adversarial tests for wrapping, duplicate IDs, external references, and XXE?
+- [ ] Are procedures established for key management, certificate rotation/revocation, truststore updates, and incident response?
+- [ ] Is avoiding reliance on demo public-key pinning as proof of PKIX certificate validation enforced?
+- [ ] Are only APIs/algorithms and JDK security policies supported in the current runtime used?
 
-## Kết luận
+## Conclusion
 
-**Chữ ký XML hợp lệ, chứng chỉ đáng tin và dữ liệu đúng nghiệp vụ là những thuộc tính khác nhau.** `XMLSignature.validate(...)` chỉ xác nhận **core cryptographic validity** của SignatureValue và các Reference; nó không tự tin `KeyInfo` là một danh tính đáng tin, không tự kiểm chứng PKIX certificate path/thu hồi theo business policy, không tự biết signer có quyền hay không, và không tự biết số tiền hoặc người nhận có hợp lệ.
+**A valid XML signature, a trusted certificate, and business-valid data are distinct properties.** `XMLSignature.validate(...)` only confirms the **core cryptographic validity** of `SignatureValue` and `Reference`s; it does not treat `KeyInfo` as a trusted identity, does not validate PKIX certificate paths/revocation per business policy, does not know whether the signer has authority, and does not know whether the amount or recipient is valid.
 
-Vì vậy, acceptance của một XML có tác động nghiệp vụ cần **đủ các gates**: parse an toàn → validate signature và signed scope → xác minh key/certificate trust từ nguồn độc lập → ánh xạ danh tính và authorization → kiểm tra business/replay/idempotency. **Một chữ ký hợp lệ trên dữ liệu sai vẫn phải bị từ chối**; một chữ ký hợp lệ của người lạ cũng phải bị từ chối; một nội dung bị chỉnh sửa phải thất bại ở cryptographic core validation.
+Therefore, accepting business-impacting XML requires **all gates**: safe parsing → validate signature and signed scope → verify key/certificate trust from an independent source → map identity and authorization → verify business/replay/idempotency rules. **A valid signature over bad data must still be rejected**; a valid signature from an unknown party must also be rejected; modified content must fail cryptographic core validation.
 
-Ví dụ Java 17+ trên đã chứng minh bốn trường hợp bằng một signature profile nhỏ có kiểm soát, đồng thời minh bạch **chỉ dùng public-key pinning, không giả mạo PKIX validation**. Khi triển khai thật, luôn tuân thủ chuẩn ngành/profile XML, PKI và chính sách bảo mật của hệ thống.
+The Java 17+ example above demonstrated all four cases using a small controlled signature profile, while transparently stating **it uses public-key pinning only and does not fake PKIX validation**. In real deployments, always adhere to industry/XML standards, PKI, and organizational security policies.
 
-**Tài liệu chính thức, còn áp dụng:**
+**Official, currently applicable documentation:**
 
 - [W3C XML Signature Syntax and Processing Version 1.1](https://www.w3.org/TR/xmldsig-core/)
 - [Oracle Java SE 26 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/26/security/java-xml-digital-signature-api-overview-and-tutorial.html)
 - [XMLSignature — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignature.html)
 - [DOMValidateContext — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/dom/DOMValidateContext.html)
 - [XMLSignatureFactory — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignatureFactory.html)
-- [KeyInfo và KeyValue — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/package-summary.html)
+- [KeyInfo and KeyValue — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/package-summary.html)
 - [Oracle Java SE 26 — Java PKI Programmer's Guide](https://docs.oracle.com/en/java/javase/26/security/java-pki-programmers-guide.html)
 - [CertPathValidator — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/CertPathValidator.html)
 - [PKIXParameters — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/PKIXParameters.html)

@@ -1,93 +1,93 @@
-# Phân biệt đọc một phần với đọc đủ theo giao thức (Java 11, Byte stream)
+# Distinguishing Partial Reads from Protocol-Complete Reads (Java 11, Byte Stream)
 
-## 1. Bài toán: số byte một lần đọc khác với độ dài thông điệp
+## 1. The Problem: Bytes Per Read Differ from Message Length
 
-Khi làm việc với `InputStream`, đặc biệt là stream từ socket, file, bộ giải nén hoặc các tầng I/O khác, **một lần gọi `read(...)` không có nghĩa là đã nhận được toàn bộ một thông điệp**.
+When working with `InputStream`, especially streams from sockets, files, decompressors, or other I/O layers, **a single `read(...)` call does not mean an entire message has been received**.
 
-Giả sử giao thức quy định bản tin tiếp theo có 5 byte `HELLO`. Một lời gọi:
+Suppose a protocol specifies the next message has 5 bytes `HELLO`. A call:
 
 ```java
 byte[] body = new byte[5];
 int count = input.read(body);
 ```
 
-có thể trả về `count = 2` cùng hai byte `HE`. Đây là một lần đọc **hợp lệ** theo hợp đồng `InputStream.read(byte[])`: phương thức đọc **tối đa** số byte mà buffer chứa, không cam kết lấp đầy buffer. Ba byte `LLO` còn lại cần được đọc ở các lần tiếp theo.
+may return `count = 2` with the two bytes `HE`. This is a **valid** read under the `InputStream.read(byte[])` contract: the method reads **up to** the number of bytes the buffer holds, without promising to fill the buffer. The remaining three bytes `LLO` must be read in subsequent calls.
 
-Hai khái niệm phải tách rõ:
+Two concepts must be separated clearly:
 
-- **Đọc một phần (partial read):** một lần gọi API nhận được `n` byte, `0 < n < requested`, dù dòng dữ liệu có thể còn byte tiếp theo.
-- **Đọc đủ theo giao thức (complete frame/message read):** chương trình đã thu thập **đúng tập byte mà đặc tả giao thức quy định** cho một đơn vị dữ liệu. Muốn biết "đủ" phải có quy tắc phân định thông điệp (*framing*): số byte cố định, độ dài nằm trong header, delimiter, kết thúc kết nối, hoặc cách mã hóa khung khác.
+- **Partial read:** a single API call receives `n` bytes, `0 < n < requested`, even though more bytes may remain in the data stream.
+- **Protocol-complete read (complete frame/message read):** the program has collected the **exact set of bytes specified by the protocol** for one unit of data. Knowing when it is "complete" requires a message framing rule (*framing*): fixed byte count, length in a header, delimiter, connection close, or another frame encoding scheme.
 
-Ví dụ: nếu nhận 2/5 byte thì việc đọc đã tiến triển, nhưng **khung 5 byte vẫn chưa hoàn tất**. Nếu đã nhận 5/5 byte thì khung hoàn tất, ngay cả khi stream có byte tiếp theo thuộc khung khác. Trong kết nối giữ lâu, không được chờ EOF để quyết định thông điệp vừa hoàn tất khi giao thức có độ dài riêng.
+For example, receiving 2/5 bytes means reading has progressed, yet the **5-byte frame is still incomplete**. Once 5/5 bytes are received, the frame is complete, even if the stream contains subsequent bytes belonging to another frame. On persistent connections, you must not wait for EOF to decide the current message is finished when the protocol defines its own length.
 
-Nội dung này áp dụng cho Java 11 và các phiên bản Java hiện hành. Đặc biệt, từ **Java 11** có overload `InputStream.readNBytes(int len)` giúp đọc đến giới hạn byte được yêu cầu mà không phải tự tạo mảng trước.
+This applies to Java 11 and modern Java versions. Specifically, **Java 11** added the overload `InputStream.readNBytes(int len)` to read up to the requested byte limit without pre-allocating an array yourself.
 
-## 2. Hiểu đúng hợp đồng của những API đọc byte
+## 2. Understanding the Contracts of Byte-Reading APIs
 
-| API | Có thể đọc ít hơn số yêu cầu? | Điều kiện kết thúc / kết quả | Cách dùng phù hợp |
+| API | Can it read fewer than requested? | Termination condition / result | Appropriate usage |
 | --- | --- | --- | --- |
-| `int read()` | Chỉ đọc một byte mỗi lần | Trả về `0..255` hoặc `-1` ở EOF; có thể chặn chờ dữ liệu | Đọc một byte hay cấu trúc đơn giản |
-| `int read(byte[] b)` | **Có** | Trả số byte thực đọc, `-1` ở EOF; buffer không tự lấp đầy | Đọc theo khối, loop xử lý từng phần |
-| `int read(byte[] b, int off, int len)` | **Có** | Tối đa `len` byte vào vị trí `off`; trả số thực đọc, `-1` ở EOF | Đọc tiếp vào vị trí còn thiếu |
-| `int readNBytes(byte[] b, int off, int len)` | **Có, nếu gặp EOF trước** | Cố đọc đến `len` byte, EOF hoặc lỗi I/O; trả số byte thực đọc (`0..len`) | Đọc nhiều lần để tích lũy số byte biết trước |
-| `byte[] readNBytes(int len)` | **Có, nếu gặp EOF trước** | Cố đọc đến `len`, EOF hoặc lỗi I/O; trả mảng dài bằng số byte thực nhận | Khung nhỏ có độ dài biết trước, sau đó kiểm tra `array.length` |
-| `DataInputStream.readFully(byte[] b)` | Không trả một phần như kết quả hợp lệ | Đọc đủ `b.length` hoặc ném `EOFException` khi hết stream sớm | Khung cố định hoặc payload biết độ dài |
-| `DataInputStream.readFully(b, off, len)` | Tương tự | Đọc đúng `len` hoặc ném `EOFException` | Đọc đủ vào một phần buffer |
-| `readAllBytes()` | Đọc đến EOF, không theo chiều dài khung | Trả các byte còn lại đến EOF; có thể chiếm nhiều bộ nhớ hoặc chờ rất lâu | Nguồn hữu hạn, kích thước được kiểm soát |
-| `available()` | Không phải lệnh đọc | Ước lượng byte có thể đọc ngay mà không chặn, **không phải số byte còn lại** | Tình huống tối ưu hóa hạn chế, không dùng làm ranh giới thông điệp |
+| `int read()` | Reads only one byte per call | Returns `0..255` or `-1` at EOF; may block waiting for data | Reading single bytes or simple structures |
+| `int read(byte[] b)` | **Yes** | Returns actual bytes read, `-1` at EOF; buffer does not auto-fill | Reading in chunks, loops processing parts |
+| `int read(byte[] b, int off, int len)` | **Yes** | Up to `len` bytes into position `off`; returns actual read, `-1` at EOF | Reading remaining bytes into remaining buffer space |
+| `int readNBytes(byte[] b, int off, int len)` | **Yes, if EOF occurs first** | Attempts to read `len` bytes, EOF, or I/O error; returns actual bytes read (`0..len`) | Multiple reads to accumulate a known byte count |
+| `byte[] readNBytes(int len)` | **Yes, if EOF occurs first** | Attempts to read `len`, EOF, or I/O error; returns array of length equal to bytes received | Small frames of known length, then checking `array.length` |
+| `DataInputStream.readFully(byte[] b)` | Does not return partial as valid result | Reads full `b.length` or throws `EOFException` on early stream end | Fixed frames or length-known payloads |
+| `DataInputStream.readFully(b, off, len)` | Same | Reads exact `len` or throws `EOFException` | Reading full amount into a buffer slice |
+| `readAllBytes()` | Reads to EOF, unaware of frame length | Returns remaining bytes to EOF; may use lots of memory or wait very long | Finite sources of controlled size |
+| `available()` | Not a read call | Estimates bytes readable immediately without blocking, **not remaining bytes** | Limited optimizations, never use as message boundary |
 
-Với buffer có chiều dài dương, hợp đồng thông thường của `read(b, off, len)` là trả ít nhất một byte nếu chưa EOF và không có exception; trả `0` khi `len == 0`. Đừng dùng `buffer.length` để đo số byte nhận được: chỉ `count` do phương thức trả về mới cho biết phần có dữ liệu hợp lệ.
+For a positive-length buffer, the standard contract of `read(b, off, len)` is to return at least one byte if not at EOF and no exception occurs; return `0` when `len == 0`. Never use `buffer.length` to measure received bytes: only the `count` returned by the method indicates the valid data slice.
 
-**Lưu ý quan trọng:** `readNBytes(...)` là công cụ **cố đọc đủ**; nó **không bảo đảm giao thức đã nhận đủ** khi đầu vào kết thúc sớm. Với overload trả `byte[]`, phải kiểm tra `bytes.length == expectedLength`. Với overload ghi vào buffer, phải kiểm tra `count == expectedLength`. `DataInputStream.readFully` đóng gói luôn việc kiểm tra thiếu byte và ném `EOFException`.
+**Important note:** `readNBytes(...)` is a tool that **attempts to read enough**; it **does not guarantee the protocol received enough** when input ends early. With the `byte[]` overload, you must check `bytes.length == expectedLength`. With the buffer-writing overload, you must check `count == expectedLength`. `DataInputStream.readFully` packages the short-read check and throws `EOFException` for you.
 
-### Giá trị trả về của `read(...)` nói gì?
+### What Does the Return Value of `read(...)` Tell You?
 
-Giả sử `read(buffer, 0, 5)`:
+Suppose `read(buffer, 0, 5)`:
 
-- Trả `5`: đã nhận 5 byte, có thể hoàn tất phần giao thức cần 5 byte.
-- Trả `2`: có 2 byte hợp lệ trong `buffer[0]` và `buffer[1]`; phải tiếp tục tích lũy nếu giao thức yêu cầu 5 byte.
-- Trả `-1`: đã gặp **end of stream** (EOF) tại vị trí này. Nếu giao thức còn thiếu byte, đây là một thông điệp bị cắt cụt; nếu giao thức định nghĩa EOF là kết thúc thông điệp thì có thể là kết thúc hợp lệ.
-- Ném `IOException`: xảy ra lỗi I/O; không được tự coi là EOF thông thường. Nếu lỗi xảy ra sau khi đã đọc một phần, trạng thái stream/buffer có thể không còn phù hợp để tiếp tục parse khung mà không có quy tắc khôi phục.
+- Returns `5`: 5 bytes received, which may complete the protocol section needing 5 bytes.
+- Returns `2`: 2 valid bytes are in `buffer[0]` and `buffer[1]`; you must keep accumulating if the protocol requires 5 bytes.
+- Returns `-1`: reached **end of stream** (EOF) at this point. If the protocol still needs bytes, this is a truncated message; if the protocol defines EOF as message end, it may be a valid completion.
+- Throws `IOException`: an I/O error occurred; must not be treated as normal EOF. If the error happened after a partial read, the stream/buffer state may no longer be suitable for continuing frame parsing without recovery rules.
 
-Một số triển khai có thể **block** trong lời gọi đọc cho đến khi có dữ liệu, phát hiện EOF hoặc gặp lỗi. "Đọc một phần" không có nghĩa là `read` luôn trả về ngay nếu chưa có byte.
+Some implementations may **block** during a read call until data arrives, EOF is detected, or an error occurs. "Partial read" does not mean `read` always returns immediately if no bytes are available.
 
-## 3. Nguyên tắc giao thức: byte stream không tự mang ranh giới thông điệp
+## 3. Protocol Principle: Byte Streams Do Not Carry Inherent Message Boundaries
 
-Xem một luồng byte logic:
+Consider a logical byte stream:
 
 ```text
 [HELLO][WORLD]
   frame1  frame2
 ```
 
-Các lần `read` có thể quan sát những đoạn dữ liệu như:
+Successive `read` calls may observe segments like:
 
 ```text
-Lần 1: [HE]
-Lần 2: [LLO]
-Lần 3: [W]
-Lần 4: [ORLD]
+Call 1: [HE]
+Call 2: [LLO]
+Call 3: [W]
+Call 4: [ORLD]
 ```
 
-Hoặc bất kỳ kiểu chia nào khác mà hợp đồng của stream cho phép. **Số byte trả về ở mỗi lần gọi không phải số byte thuộc về một bản tin.** Điều này đặc biệt quan trọng với TCP: TCP cung cấp byte stream có thứ tự, không cam kết một lần `write` của phía gửi ứng với một lần `read` của phía nhận. Một thông điệp có thể đến thành nhiều lần đọc; nhiều thông điệp cũng có thể nằm sát nhau trong stream.
+Or any other split permitted by the stream's contract. **The number of bytes returned per call is not the number of bytes belonging to one message.** This is especially critical for TCP: TCP provides an ordered byte stream, with no promise that one sender `write` maps to one receiver `read`. One message may arrive across multiple reads; multiple messages may also sit back-to-back in the stream.
 
-Không có parser framing thì `InputStream` không thể tự nhận biết chỗ kết thúc `HELLO` và bắt đầu `WORLD`.
+Without a framing parser, `InputStream` cannot tell where `HELLO` ends and `WORLD` begins.
 
-Các kiểu framing phổ biến:
+Common framing styles:
 
-| Kiểu giao thức | Biết khi nào đủ? | Rủi ro cần xử lý |
+| Protocol style | How do you know it's complete? | Risks to handle |
 | --- | --- | --- |
-| **Cố định N byte** | Đã đọc đúng `N` byte | EOF sớm; nhầm đệm dữ liệu cuối khung |
-| **Length-prefixed** | Đọc header, lấy `length`, rồi đọc đúng `length` byte payload | Header thiếu, độ dài âm/quá lớn, endianness hoặc đơn vị độ dài không thống nhất |
-| **Delimiter-terminated** | Đã gặp dấu kết thúc quy định, ví dụ `LF` | Dấu phân cách nằm trong payload, escaping, byte encoding, giới hạn chiều dài trước delimiter |
-| **EOF-delimited** | Phía gửi đóng/half-close theo giao thức để đánh dấu hết thông điệp | Không thích hợp khi cần giữ kết nối để gửi tiếp nhiều thông điệp không có marker |
-| **Chunked/structured framing** | Phân tích lần lượt header chunk và số byte của từng chunk, đến marker cuối theo protocol | Đếm sai byte, thiếu chunk, giới hạn tài nguyên, parser sai trạng thái |
+| **Fixed N bytes** | Exactly `N` bytes read | Early EOF; confusing end-of-frame padding |
+| **Length-prefixed** | Read header, get `length`, then read exact `length` payload bytes | Short header, negative/excessive length, inconsistent endianness or length units |
+| **Delimiter-terminated** | Encountered specified terminator, e.g., `LF` | Delimiter inside payload, escaping, byte encoding, length limit before delimiter |
+| **EOF-delimited** | Sender closes/half-closes per protocol to mark message end | Unsuitable when keeping connection open for more messages without markers |
+| **Chunked/structured framing** | Sequentially parse chunk headers and each chunk's byte count until protocol end marker | Miscounting bytes, missing chunks, resource caps, invalid parser state |
 
-Chọn thuật toán đọc theo **đặc tả giao thức** trước, rồi mới chọn API Java. Không phải mọi giao thức đều nên dùng `readNBytes(N)`: API này hợp lý khi đã biết chính xác `N`. Với giao thức delimiter, cần parser tìm delimiter; với protocol có khung phân cấp, cần parser trạng thái phù hợp.
+Choose the read algorithm based on the **protocol specification** first, then pick the Java API. Not every protocol should use `readNBytes(N)`: this API makes sense when `N` is known exactly. Delimiter protocols need a delimiter-scanning parser; hierarchical framed protocols need an appropriate stateful parser.
 
-## 4. Ví dụ tái hiện partial read bằng stream trả tối đa hai byte
+## 4. Example Reproducing Partial Reads with a Stream Returning at Most Two Bytes
 
-`ByteArrayInputStream` có thể trả đủ byte sẵn có trong một lần đọc, nên không phải mô phỏng tốt cho lần đọc ngắn. Để thử parser, tạo lớp wrapper chủ động giới hạn mỗi lần `read(byte[], off, len)` tối đa hai byte:
+`ByteArrayInputStream` may return all available bytes in one read, so it is not a good simulator for short reads. To test a parser, create a wrapper class that intentionally caps each `read(byte[], off, len)` at most two bytes:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -109,7 +109,7 @@ final class ChunkedInputStream extends FilterInputStream {
 }
 ```
 
-Đây là **lớp hỗ trợ dùng trong test**, không phải stream mạng. Với `byte[] raw = "HELLO!".getBytes(StandardCharsets.UTF_8)`:
+This is a **test helper class**, not a network stream. With `byte[] raw = "HELLO!".getBytes(StandardCharsets.UTF_8)`:
 
 ```java
 try (InputStream input = new ChunkedInputStream(raw)) {
@@ -122,13 +122,13 @@ try (InputStream input = new ChunkedInputStream(raw)) {
 }
 ```
 
-Chúng ta đã **yêu cầu tối đa 5 byte** nhưng chỉ nhận **2 byte**. Đó không phải lỗi parser hay lỗi `InputStream`. Sai lầm nằm ở việc viết chương trình giả định buffer đã được lấp đầy.
+We **requested up to 5 bytes** but received only **2 bytes**. That is not a parser bug or an `InputStream` bug. The mistake lies in writing code that assumes the buffer was filled.
 
-Điều cần làm khi muốn đủ 5 byte: tích lũy đọc nhiều lần hoặc dùng API hỗ trợ đọc theo số lượng byte, rồi đối chiếu chính xác kết quả. Trong cả hai trường hợp, phải phân biệt thiếu dữ liệu tạm thời với **EOF** và **lỗi I/O**.
+What to do when you want all 5 bytes: accumulate across multiple reads or use an API that supports reading a byte count, then check the exact result. In both cases, distinguish temporary data shortage from **EOF** and **I/O errors**.
 
-## 5. Đọc chính xác N byte trong Java 11
+## 5. Reading Exactly N Bytes in Java 11
 
-### 5.1. Dùng `InputStream.readNBytes(int)` và kiểm tra độ dài
+### 5.1. Using `InputStream.readNBytes(int)` and Checking Length
 
 ```java
 import java.io.EOFException;
@@ -154,11 +154,11 @@ static byte[] readExactly(InputStream input, int length)
 }
 ```
 
-Đây là **phương thức đặt trong một lớp**, không phải chương trình độc lập. `readNBytes(int)` được bổ sung từ Java 11. Nó cố đọc `length` byte và trả về mảng chứa số byte thực nhận, kể cả khi gặp EOF sớm. Kiểm tra `bytes.length` biến điều kiện "khung chưa đủ" thành `EOFException` phù hợp với giao thức yêu cầu độ dài chính xác.
+This is a **method placed inside a class**, not a standalone program. `readNBytes(int)` was added in Java 11. It attempts to read `length` bytes and returns an array containing the bytes actually received, even on early EOF. Checking `bytes.length` turns the "incomplete frame" condition into an `EOFException` matching protocols requiring exact lengths.
 
-Trong hệ thống thật, `maxFrameBytes` phải là một giới hạn do protocol/nghiệp vụ xác định; giá trị **1024 chỉ là giới hạn minh họa**. Không tạo buffer dựa trực tiếp trên length do client gửi nếu chưa xác thực giá trị, kể cả khi `readNBytes` có sẵn.
+In real systems, `maxFrameBytes` must be a limit determined by the protocol/business logic; **1024 is only an illustrative limit**. Never create a buffer directly from a client-supplied length without validating the value first, even with `readNBytes` available.
 
-### 5.2. Dùng `readNBytes(byte[], off, len)` khi có buffer
+### 5.2. Using `readNBytes(byte[], off, len)` When You Have a Buffer
 
 ```java
 byte[] body = new byte[5];
@@ -169,12 +169,12 @@ if (received != 5) {
             "Expected 5 bytes, got " + received);
 }
 
-// Chỉ dùng body[0..4] sau khi đã xác nhận received == 5
+// Only use body[0..4] after confirming received == 5
 ```
 
-Overload ghi vào buffer có từ Java 9 và vẫn hữu ích trong Java 11+. Khi EOF sớm, nó trả số byte đã nhận thay vì tự ném `EOFException`. Trên buffer có dữ liệu cũ, các ô ngoài vùng được ghi **không tự bị xóa**. Vì thế phải dựa trên `received` và không parse phần chưa được xác nhận có dữ liệu.
+The buffer-writing overload exists since Java 9 and remains useful in Java 11+. On early EOF, it returns the bytes received rather than throwing `EOFException`. On a buffer with old data, slots outside the written region **are not cleared automatically**. Therefore, rely on `received` and never parse unconfirmed regions.
 
-### 5.3. Dùng `DataInputStream.readFully(...)` khi muốn API ném EOFException
+### 5.3. Using `DataInputStream.readFully(...)` When You Want the API to Throw EOFException
 
 ```java
 import java.io.DataInputStream;
@@ -183,14 +183,14 @@ import java.io.EOFException;
 DataInputStream data = new DataInputStream(input);
 byte[] body = new byte[5];
 
-data.readFully(body); // Hoàn tất 5 byte hoặc ném EOFException
+data.readFully(body); // Completes 5 bytes or throws EOFException
 ```
 
-`readFully` xử lý các lần đọc ngắn và tự ném `EOFException` nếu không đủ byte trước EOF. Bản thân `readFully` **không biết framing**; người gọi vẫn phải quyết định cần đúng bao nhiêu byte và kiểm tra giới hạn. Việc tạo `DataInputStream` không làm thay đổi giao thức hoặc tự giải quyết length prefix.
+`readFully` handles short reads and automatically throws `EOFException` if insufficient bytes exist before EOF. `readFully` itself **knows nothing about framing**; the caller still must decide the exact byte count needed and validate limits. Wrapping in `DataInputStream` does not alter the protocol or automatically parse length prefixes.
 
-Nếu `input` thuộc sở hữu của caller (ví dụ socket dùng cho nhiều thông điệp), phải xác định rõ thành phần nào chịu trách nhiệm đóng stream; đóng wrapper `DataInputStream` thường đóng luôn stream bên trong.
+If `input` is owned by the caller (e.g., a socket used for multiple messages), you must clarify which component is responsible for closing the stream; closing the `DataInputStream` wrapper typically closes the underlying stream as well.
 
-### 5.4. Viết vòng lặp khi cần kiểm soát tiến độ
+### 5.4. Writing a Loop When Progress Control Is Needed
 
 ```java
 import java.io.EOFException;
@@ -217,13 +217,13 @@ static void readFullyManually(
 }
 ```
 
-Vòng lặp này **chỉ yêu cầu phần byte còn thiếu**, nên không đọc sang thông điệp kế tiếp. Theo hợp đồng `InputStream.read(byte[],off,len)` thông thường, khi `len > 0`, lời gọi sẽ trả số byte dương hoặc `-1` (hoặc ném exception); vì thế `received` sẽ tăng hoặc có lỗi. Trong adapter tùy biến không tuân thủ hợp đồng mà liên tục trả `0`, vòng lặp có thể không tiến triển; đây là lỗi của adapter cần được phát hiện và sửa.
+This loop **requests only the remaining missing bytes**, so it will not read into the next message. Under the standard `InputStream.read(byte[],off,len)` contract, when `len > 0`, the call returns a positive byte count or `-1` (or throws an exception); thus `received` advances or errors out. In a non-compliant custom adapter that repeatedly returns `0`, the loop could fail to make progress; that is an adapter bug to detect and fix.
 
-Vòng lặp thủ công hữu ích khi muốn gắn thống kê tiến độ, áp đặt deadline tổng hoặc tích hợp parser nhiều trạng thái. Với trường hợp đơn giản, `readNBytes` hoặc `readFully` dễ đọc hơn và ít rủi ro sai offset.
+Manual loops are useful when attaching progress metrics, enforcing an overall deadline, or integrating a multi-state parser. For simple cases, `readNBytes` or `readFully` is easier to read with less risk of offset errors.
 
-## 6. Độ dài tiền tố: đọc header rồi đọc payload
+## 6. Length Prefix: Read Header Then Read Payload
 
-Một thiết kế binary frame đơn giản có cấu trúc:
+A simple binary frame design has the structure:
 
 ```text
 +----------------------+-------------------------+
@@ -232,19 +232,19 @@ Một thiết kế binary frame đơn giản có cấu trúc:
 +----------------------+-------------------------+
 ```
 
-Quy tắc của giao thức minh họa:
+Rules of the illustrative protocol:
 
-1. Đọc đúng 4 byte header.
-2. Diễn giải số nguyên có dấu 32-bit theo thứ tự **big-endian** thành `L`.
-3. Kiểm tra `0 <= L <= MAX_FRAME_BYTES`.
-4. Đọc **đúng L byte**; thiếu byte là thông điệp lỗi/không hoàn chỉnh.
-5. Giải mã nội dung bằng UTF-8. Byte tiếp theo, nếu có, thuộc khung/đối tượng tiếp theo.
+1. Read exactly 4 header bytes.
+2. Interpret the 32-bit signed integer in **big-endian** order as `L`.
+3. Check `0 <= L <= MAX_FRAME_BYTES`.
+4. Read **exactly L bytes**; missing bytes mean an invalid/incomplete message.
+5. Decode content as UTF-8. Any subsequent bytes, if present, belong to the next frame/object.
 
-`DataInputStream.readInt()` phù hợp với header big-endian kiểu `DataOutputStream.writeInt()`. **Đây là một giao thức ví dụ**, không phải Java tự động chọn framing cho mọi stream. Khi giao tiếp với hệ thống khác, phải thống nhất thứ tự byte, kiểu số, độ dài header và encoding theo tài liệu protocol.
+`DataInputStream.readInt()` matches a big-endian header like `DataOutputStream.writeInt()`. **This is an example protocol**, not Java automatically choosing framing for all streams. When communicating with other systems, byte order, numeric types, header length, and encoding must match the protocol specification.
 
-### Phải đếm byte, không đếm số ký tự
+### Must Count Bytes, Not Characters
 
-`String.length()` đếm các đơn vị UTF-16, không phải số byte UTF-8. Ví dụ Java string `"Xin ch\u00E0o"` (hiển thị là "Xin chào") có 8 đơn vị UTF-16 nhưng mã hóa UTF-8 chiếm **9 byte**. Đối với protocol biểu diễn độ dài payload bằng byte:
+`String.length()` counts UTF-16 code units, not UTF-8 byte counts. For example, the Java string `"Xin ch\u00E0o"` (displayed as "Xin chào") has 8 UTF-16 units, but its UTF-8 encoding takes **9 bytes**. For a protocol expressing payload length in bytes:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -256,17 +256,17 @@ System.out.println(text.length());    // 8
 System.out.println(payload.length);   // 9
 ```
 
-Phía gửi phải ghi `payload.length` vào header, không dùng `text.length()`. Phía nhận đọc đúng số byte rồi mới giải mã UTF-8. Không giải mã tùy tiện các fragment ngay lập tức, vì một ký tự UTF-8 nhiều byte có thể bị chia giữa hai lần đọc.
+The sender must write `payload.length` into the header, not `text.length()`. The receiver reads the exact byte count before decoding UTF-8. Do not arbitrarily decode fragments immediately, because a multi-byte UTF-8 character may be split across two reads.
 
-### Kiểm tra length trước khi cấp phát
+### Validate Length Before Allocating
 
-Nếu một client gửi header `L = 2_147_483_647`, gọi ngay `new byte[L]` hoặc `readNBytes(L)` có thể gây tiêu hao bộ nhớ nghiêm trọng. Quy trình nhận phải kiểm tra `L < 0`, `L > MAX_FRAME_BYTES`, giới hạn tài nguyên và trạng thái phiên **trước khi** phân bổ. Độ dài bằng 0 có thể hợp lệ nếu giao thức cho phép payload rỗng.
+If a client sends header `L = 2_147_483_647`, immediately calling `new byte[L]` or `readNBytes(L)` can cause severe memory exhaustion. The receiving logic must check `L < 0`, `L > MAX_FRAME_BYTES`, resource caps, and session state **before** allocating. Length 0 may be valid if the protocol allows empty payloads.
 
-Khi parse nhiều frame trên một stream, sau khi đọc đúng `L` byte, không cần chờ EOF: tiếp tục đọc header của frame sau theo protocol.
+When parsing multiple frames on one stream, after reading exactly `L` bytes, do not wait for EOF: proceed to read the next frame's header per the protocol.
 
-## 7. Chương trình Java 11+ hoàn chỉnh: partial read, exact read, EOF và length prefix
+## 7. Complete Java 11+ Program: Partial Read, Exact Read, EOF, and Length Prefix
 
-Lưu toàn bộ ví dụ sau thành **`PartialReadVsExactDemo.java`**:
+Save the full example below as **`PartialReadVsExactDemo.java`**:
 
 ```java
 import java.io.*;
@@ -275,7 +275,7 @@ import java.nio.charset.StandardCharsets;
 public class PartialReadVsExactDemo {
     private static final int MAX_FRAME = 1024;
 
-    // Test stream: mỗi lần đọc vào buffer trả tối đa 2 byte.
+    // Test stream: each read into buffer returns at most 2 bytes.
     static final class ChunkedInputStream extends FilterInputStream {
         ChunkedInputStream(byte[] bytes) {
             super(new ByteArrayInputStream(bytes));
@@ -312,7 +312,7 @@ public class PartialReadVsExactDemo {
         try (DataOutputStream out = new DataOutputStream(buffer)) {
             out.writeInt(payload.length);  // Header: big-endian int
             out.write(payload);             // Payload: UTF-8 bytes
-            out.writeByte(127);             // Byte đánh dấu sau payload
+            out.writeByte(127);             // Marker byte after payload
         }
 
         return buffer.toByteArray();
@@ -321,7 +321,7 @@ public class PartialReadVsExactDemo {
     public static void main(String[] args) throws IOException {
         byte[] raw = "HELLO!".getBytes(StandardCharsets.UTF_8);
 
-        // Một lần đọc chỉ trả 2 byte dù buffer chứa được 5.
+        // One read returns only 2 bytes even though buffer holds 5.
         try (InputStream input = new ChunkedInputStream(raw)) {
             byte[] buffer = new byte[5];
             int count = input.read(buffer);
@@ -337,7 +337,7 @@ public class PartialReadVsExactDemo {
             System.out.println("last=" + (char) last);
         }
 
-        // readExactly lấy đúng 5 byte, giữ byte "!" cho phần sau.
+        // readExactly gets exact 5 bytes, leaving "!" for later.
         try (InputStream input = new ChunkedInputStream(raw)) {
             byte[] exact = readExactly(input, 5);
             System.out.println("exact=" +
@@ -345,7 +345,7 @@ public class PartialReadVsExactDemo {
             System.out.println("afterExact=" + (char) input.read());
         }
 
-        // readNBytes vào buffer có thể trả ít hơn 5 khi EOF.
+        // readNBytes into buffer can return fewer than 5 on EOF.
         try (InputStream input = new ChunkedInputStream(
                 "ABC".getBytes(StandardCharsets.UTF_8))) {
             byte[] buffer = new byte[5];
@@ -355,7 +355,7 @@ public class PartialReadVsExactDemo {
                     new String(buffer, 0, count, StandardCharsets.UTF_8));
         }
 
-        // Trường hợp giao thức đòi 5 byte: EOF sớm là lỗi.
+        // Protocol requires 5 bytes: early EOF is an error.
         try (InputStream input = new ChunkedInputStream(
                 "ABC".getBytes(StandardCharsets.UTF_8))) {
             try {
@@ -365,7 +365,7 @@ public class PartialReadVsExactDemo {
             }
         }
 
-        // Khung: 4 byte length + payload UTF-8 + marker 127.
+        // Frame: 4-byte length + UTF-8 payload + marker 127.
         try (DataInputStream input = new DataInputStream(
                 new ChunkedInputStream(encodeFrame("Xin ch\u00E0o")))) {
             int length = input.readInt();
@@ -386,7 +386,7 @@ public class PartialReadVsExactDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 11 trở lên:
+Compile and run with JDK 11 or later:
 
 ```bash
 javac --release 11 PartialReadVsExactDemo.java
@@ -408,146 +408,146 @@ frameTextOK=true
 marker=127
 ```
 
-**Giải thích kết quả:**
+**Explanation of output:**
 
-- `oneRead=2:HE` chứng minh một lần `read(buffer)` không bảo đảm buffer đầy; `nextThree=LLO` là ba byte kế tiếp và `last=!` còn sau đó.
-- `exact=HELLO` chứng minh `readNBytes(5)` trong helper tích lũy đủ 5 byte dù nguồn cung cấp tối đa 2 byte mỗi lần; `afterExact=!` cho thấy không đọc tràn sang dữ liệu tiếp theo.
-- `shortRead=3:ABC` chứng minh `readNBytes(buffer,0,5)` khi gặp EOF sớm có thể trả 3 mà không tự ném `EOFException`. Khi *giao thức* yêu cầu đủ 5, `readExactly` biến tình huống ấy thành `incomplete=...`.
-- `frameLength=9` vì chuỗi có ký tự `à` chiếm 2 byte UTF-8. `DataInputStream.readInt()` đọc đủ header và `readFully` đọc đúng payload dài 9 byte qua nhiều lần đọc nhỏ.
-- `frameTextOK=true` xác nhận giải mã sau khi thu đủ payload; `marker=127` chứng minh byte nằm sau payload vẫn còn nguyên, để parser đọc phần tiếp theo.
+- `oneRead=2:HE` proves a single `read(buffer)` does not guarantee filling the buffer; `nextThree=LLO` are the next three bytes and `last=!` remains after them.
+- `exact=HELLO` proves `readNBytes(5)` in the helper accumulates all 5 bytes even though the source provides at most 2 bytes per call; `afterExact=!` shows it does not over-read into subsequent data.
+- `shortRead=3:ABC` proves `readNBytes(buffer,0,5)` on early EOF can return 3 without throwing `EOFException`. When the *protocol* demands 5, `readExactly` turns that situation into `incomplete=...`.
+- `frameLength=9` because the string contains `à` which takes 2 UTF-8 bytes. `DataInputStream.readInt()` reads the full header and `readFully` reads the exact 9-byte payload across multiple small reads.
+- `frameTextOK=true` confirms decoding after collecting the full payload; `marker=127` proves the byte following the payload remains intact for the parser to read next.
 
-Mẫu này dùng stream trong bộ nhớ để kết quả quyết định và dễ chạy. Trong mạng thật, lần đọc ngắn có thể đến từ các lớp I/O hay thời điểm dữ liệu sẵn sàng; không nên dùng kết quả 2 byte từ mô phỏng làm một giả định cố định về TCP.
+This sample uses in-memory streams so results are deterministic and easy to run. On real networks, short reads can come from I/O layers or data arrival timing; never treat the 2-byte simulation result as a fixed assumption about TCP.
 
-## 8. EOF, timeout và dữ liệu thiếu: phân biệt đúng trạng thái
+## 8. EOF, Timeout, and Missing Data: Distinguishing States Properly
 
-Một parser framing chặt chẽ nên phân biệt:
+A rigorous framing parser should distinguish:
 
-| Trạng thái | Ví dụ | Xử lý |
+| State | Example | Handling |
 | --- | --- | --- |
-| Đã đọc đủ | Đã nhận đúng `L` byte payload | Xác nhận frame, chuyển sang frame kế |
-| Partial read nhưng chưa EOF | `read` trả 2/5 | Tiếp tục đọc phần thiếu |
-| EOF sau khi đã đọc hết **trọn** các frame | Không còn header của frame tiếp theo và giao thức cho phép đóng kết nối | Kết thúc phiên theo quy tắc |
-| EOF ở giữa header/payload | Header 4 byte mới nhận 2, hoặc payload 5 byte mới nhận 3 | Báo frame bị cắt cụt, thường `EOFException` |
-| Socket read timeout | Peer chưa cung cấp byte cần thiết trong thời hạn đọc | Xử lý `SocketTimeoutException` theo chính sách timeout; **không** coi là EOF |
-| Lỗi I/O khác | Kết nối reset, storage error, v.v. | Bảo toàn thông tin lỗi, xử lý/đóng tài nguyên phù hợp; không giả định dữ liệu đã hoàn chỉnh |
-| Length prefix không hợp lệ | `L < 0` hoặc `L > max` | Từ chối trước khi cấp phát/đọc payload |
+| Full read completed | Received exact `L` payload bytes | Commit frame, move to next frame |
+| Partial read, not EOF | `read` returns 2/5 | Continue reading missing portion |
+| EOF after reading **complete** frames | No next frame header and protocol allows closing connection | End session per rules |
+| EOF mid-header/payload | 4-byte header only got 2, or 5-byte payload only got 3 | Report truncated frame, typically `EOFException` |
+| Socket read timeout | Peer failed to supply needed bytes within read timeout | Handle `SocketTimeoutException` per timeout policy; **do not** treat as EOF |
+| Other I/O error | Connection reset, storage error, etc. | Preserve error info, handle/close resources appropriately; do not assume complete data |
+| Invalid length prefix | `L < 0` or `L > max` | Reject before allocating/reading payload |
 
-### `-1` không phải ranh giới bản tin trong mọi giao thức
+### `-1` Is Not a Message Boundary in Every Protocol
 
-`-1` từ `InputStream.read()` là EOF của **stream**, không phải tín hiệu "đã đọc hết một frame" trừ khi giao thức thật sự định nghĩa frame kết thúc bằng việc bên gửi đóng đầu ghi. Kết nối có thể giữ mở sau khi gửi một frame để gửi tiếp frame khác.
+`-1` from `InputStream.read()` is stream **EOF**, not a signal that "one full frame has been read" unless the protocol genuinely defines frame end by the sender closing its write half. A connection can stay open after sending one frame to send subsequent frames.
 
-Ví dụ, server nhận 4-byte length prefix và đúng `L` byte payload: frame đã đủ. Chờ đến `-1` sẽ làm server đợi peer đóng kết nối, có thể gây treo nếu peer đang chờ phản hồi của server.
+For example, a server receives a 4-byte length prefix and exact `L` payload bytes: the frame is complete. Waiting for `-1` would make the server wait for the peer to close the connection, causing a hang if the peer is waiting for the server's response.
 
-### Không dùng `available()` để đo số byte còn thiếu
+### Do Not Use `available()` to Measure Remaining Bytes
 
-`available()` chỉ ước lượng số byte có thể đọc mà không block **ở thời điểm gọi**. Nó có thể trả `0` ngay cả khi phía gửi sẽ gửi thêm dữ liệu hoặc dữ liệu đang truyền. Vì vậy:
+`available()` only estimates bytes readable without blocking **at the moment of the call**. It can return `0` even when the sender will send more data or data is in transit. Therefore:
 
 ```java
-// SAI: không phải cách xác định đã nhận đủ frame
+// WRONG: not a way to determine if a full frame was received
 while (input.available() > 0) {
     // ...
 }
 ```
 
-Đặc biệt **không** dùng `new byte[input.available()]` rồi gọi một lần `read` và coi kết quả là toàn bộ một message. Với file hay `ByteArrayInputStream`, kết quả có thể "trông đúng" trong thử nghiệm nhỏ, nhưng không phải hợp đồng dùng chung cho `InputStream`.
+Especially **do not** do `new byte[input.available()]` followed by a single `read` and treat the result as a complete message. With files or `ByteArrayInputStream`, it might "look right" in small tests, but it is not a general `InputStream` contract.
 
-### Không dùng `readAllBytes()` theo thói quen trên kết nối giữ lâu
+### Do Not Habitually Use `readAllBytes()` on Persistent Connections
 
-`readAllBytes()` đợi EOF; nó không có thông tin về frame length, delimiter hoặc boundary của protocol. Nếu peer gửi một frame rồi giữ socket mở để chờ phản hồi, receiver dùng `readAllBytes()` có thể đợi đến khi timeout hoặc đóng kết nối. Ngoài ra, nó có thể cấp phát nhiều bộ nhớ khi nguồn chưa giới hạn.
+`readAllBytes()` waits for EOF; it has no knowledge of frame length, delimiters, or protocol boundaries. If the peer sends one frame and keeps the socket open waiting for a reply, a receiver using `readAllBytes()` may wait until timeout or connection close. Furthermore, it can allocate excessive memory if the source is unbounded.
 
-Dùng `readAllBytes()` phù hợp hơn cho nội dung hữu hạn mà ta chấp nhận đọc đến EOF và đã có giới hạn nguồn/tài nguyên, ví dụ một file nhỏ đã biết kích thước và nằm trong phạm vi tin cậy.
+`readAllBytes()` is better suited for finite content where reading until EOF is expected and source/resource bounds exist, such as a small file of known size from a trusted scope.
 
-## 9. Thiết kế parser an toàn và dễ kiểm thử
+## 9. Designing a Safe and Testable Parser
 
-### 9.1. Giới hạn độ dài, thời gian và tài nguyên
+### 9.1. Length, Time, and Resource Limits
 
-- **Giới hạn khung:** xác nhận length prefix trước khi cấp phát; đặt `MAX_FRAME_BYTES` theo nghiệp vụ. Cần thêm giới hạn tổng số frame, tổng byte mỗi phiên hoặc tốc độ nhập khi hệ thống đối diện dữ liệu không tin cậy.
-- **Deadline/timeout:** các hàm đọc đủ có thể tiếp tục chờ nếu peer không gửi đủ và cũng không đóng kết nối. Với blocking `Socket`, cân nhắc `setSoTimeout(...)` để đặt read timeout; nếu cần giới hạn thời gian **cho cả một frame**, deadline tổng là một chính sách riêng, không được mặc nhiên xem mỗi lần read timeout là deadline của toàn frame.
-- **Giới hạn bộ nhớ:** `readNBytes(int)` cần đủ bộ nhớ cho dữ liệu mà nó giữ; với payload lớn, xử lý theo từng chunk giới hạn rồi ghi ra đích phù hợp thay vì materialize toàn bộ.
-- **Không bỏ qua IOException:** một lỗi I/O giữa frame có thể khiến stream và buffer rơi vào trạng thái khó khôi phục; không tiếp tục parse cùng frame một cách mù quáng.
+- **Frame limit:** validate the length prefix before allocating; set `MAX_FRAME_BYTES` per business rules. Also cap total frame count, total bytes per session, or ingestion rate when facing untrusted data.
+- **Deadline/timeout:** full-read methods may keep waiting if the peer neither sends enough bytes nor closes the connection. With blocking `Socket`, consider `setSoTimeout(...)` for read timeouts; if a time limit is needed **for an entire frame**, an overall deadline is a separate policy—never assume each read timeout equals a whole-frame deadline.
+- **Memory limit:** `readNBytes(int)` needs enough memory for the data it holds; for large payloads, process in bounded chunks and write to an appropriate destination rather than materializing everything.
+- **Do not ignore IOException:** a mid-frame I/O error can leave the stream and buffer in an unrecoverable state; do not blindly keep parsing the same frame.
 
-### 9.2. Đơn vị đo của protocol phải là byte
+### 9.2. Protocol Measurement Unit Must Be Bytes
 
-Length prefix của binary protocol thông thường đo bằng **byte payload đã mã hóa**. Một ký tự Unicode có thể cần nhiều byte UTF-8; byte order của header cũng phải khớp ở cả hai phía. Nếu protocol quy định *code points*, *UTF-16 code units* hay số phần tử thay vì byte, cần tuân thủ đúng định nghĩa đó và không tự đồng nhất với `byte[].length`.
+Binary protocol length prefixes are normally measured in **encoded payload bytes**. A single Unicode character may take multiple UTF-8 bytes; header byte order must also match on both sides. If a protocol specifies *code points*, *UTF-16 code units*, or element counts instead of bytes, follow that exact definition and do not equate it with `byte[].length`.
 
-Để giải mã UTF-8 nghiêm ngặt (khi dữ liệu lỗi phải bị từ chối), `new String(bytes, StandardCharsets.UTF_8)` mặc định có thể thay thế byte lỗi bằng ký tự replacement; trong parser yêu cầu strict validation, sử dụng `CharsetDecoder` với `CodingErrorAction.REPORT` để phát hiện dữ liệu mã hóa không hợp lệ. Đây là bước kiểm tra **sau khi đã đọc đủ byte của frame**.
+For strict UTF-8 decoding (where malformed data must be rejected), default `new String(bytes, StandardCharsets.UTF_8)` may replace bad bytes with a replacement character; in parsers requiring strict validation, use `CharsetDecoder` with `CodingErrorAction.REPORT` to catch invalid encoded data. This check runs **after reading all bytes of the frame**.
 
-### 9.3. Framing delimiter và vấn đề escape
+### 9.3. Delimiter Framing and Escaping Issues
 
-Với giao thức phân cách bằng `\n`, cần quyết định rõ:
+For `\n`-delimited protocols, decide clearly:
 
-- Delimiter có thuộc nội dung message không?
-- Payload có cho phép `\n` bên trong không? Nếu có, escape/quoting như thế nào?
-- Độ dài tối đa trước khi gặp delimiter là bao nhiêu?
-- Dữ liệu được mã hóa theo charset gì? Có được phép cắt byte ở giữa ký tự đa byte không?
+- Is the delimiter part of the message content?
+- Are internal `\n` bytes allowed inside payloads? If so, how are they escaped/quoted?
+- What is the maximum length before hitting a delimiter?
+- What charset encodes the data? Are byte cuts mid-multibyte character forbidden?
 
-`BufferedReader.readLine()` tiện cho một số giao thức văn bản theo dòng, nhưng tự bỏ ký tự kết thúc dòng và không giải quyết escaping, length limit hoặc binary payload. Không ép dữ liệu nhị phân tùy ý thành chuỗi bằng `readLine()`.
+`BufferedReader.readLine()` is convenient for some line-based text protocols, but it strips line terminators and does not handle escaping, length limits, or binary payloads. Do not force arbitrary binary data into strings via `readLine()`.
 
-### 9.4. Một stream, một parser giữ trạng thái khung
+### 9.4. One Stream, One Stateful Frame Parser
 
-Nếu có nhiều consumer đồng thời đọc chung một `InputStream` mà không có cơ chế đồng bộ và phân phối, mỗi consumer có thể lấy một phần byte của frame do consumer khác đang chờ. Thông thường nên có **một nơi sở hữu parser/stream** và phân phối các message đã hoàn chỉnh. Đọc song song ở tầng ứng dụng phải được thiết kế rõ ràng theo protocol, không chỉ gọi `read` từ nhiều thread rồi ghép kết quả.
+If multiple consumers concurrently read the same `InputStream` without synchronization and dispatching, each consumer may grab partial bytes of a frame meant for another consumer. Typically there should be **one owner of the parser/stream** that dispatches completed messages. Concurrent reading at the application layer must be explicitly designed around the protocol, not just calling `read` from multiple threads and stitching results.
 
-### 9.5. Kiểm thử các tình huống fragment có chủ đích
+### 9.5. Intentionally Testing Fragmented Scenarios
 
-Dù bài chạy với `ByteArrayInputStream` một cách trơn tru, code production nên được thử với wrapper khiến mỗi `read` trả 1 byte, 2 byte, đôi khi đủ buffer, và EOF đúng lúc đang đọc header hoặc payload. Xác nhận parser vẫn cho cùng thông điệp hoàn chỉnh khi dữ liệu được chia thành các đoạn khác nhau.
+Even if the lesson runs smoothly on `ByteArrayInputStream`, production code should be tested with a wrapper making each `read` return 1 byte, 2 bytes, occasionally a full buffer, and EOF right in the middle of reading a header or payload. Verify the parser yields the exact same complete message regardless of how data is fragmented.
 
-Có thể kiểm thử thêm: payload rỗng nếu protocol cho phép; length âm; length vượt giới hạn; hai frame liên tiếp; UTF-8 nhiều byte bị chia giữa các lần đọc; timeout/lỗi I/O; giải mã sai charset; delimiter không xuất hiện trước giới hạn.
+Additional cases to test: empty payload if protocol allows; negative length; oversized length; two consecutive frames; multi-byte UTF-8 split across reads; timeout/I/O errors; wrong-charset decoding; delimiter missing before the length limit.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Errors and Fixes
 
-| Biểu hiện | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Buffer dài 1024 nhưng chỉ có vài byte hợp lệ | `read` có quyền trả về ít hơn yêu cầu | Sử dụng `n` thực đọc, tích lũy hoặc `readNBytes`/`readFully` |
-| Hiển thị ký tự `\0` hoặc dữ liệu rác cuối buffer | Parse toàn bộ `buffer.length` thay vì `n` | Chỉ xử lý `buffer[0..n-1]`, kiểm tra n trước |
-| Nhận message thiếu mà vẫn xử lý | Dùng `readNBytes` nhưng không so `n`/`length` | Kiểm tra đủ byte, báo `EOFException` khi EOF sớm |
-| Client/server chờ nhau vô hạn | Receiver đợi EOF thay vì đọc đúng protocol length | Dựa vào framing, áp dụng timeout/deadline |
-| Một request bị ghép với request sau | Đọc quá ranh giới frame, hoặc thiếu parser trạng thái | Chỉ tiêu thụ đúng byte của frame |
-| Chia một request làm hai vì mỗi `read` ít byte | Xem mỗi lần `read` là một message | Đọc theo định nghĩa frame, tách khỏi số lần đọc |
-| `available() == 0` bị coi là EOF | Nhầm ước lượng không block với kết thúc stream | EOF dùng `read(...) == -1`; đủ frame dùng bộ đếm theo protocol |
-| Độ dài header bé hơn payload UTF-8 thật | Dùng `String.length()` thay vì byte count | Mã hóa trước, header ghi `payload.length` |
-| Cấp phát bộ nhớ rất lớn | Tin length prefix do bên ngoài cung cấp | Validate length theo giới hạn trước khi allocate |
-| Bỏ qua timeout rồi tiếp tục parse từ đầu | Một phần frame có thể đã được tiêu thụ | Quản lý trạng thái/offset và chính sách retry rõ ràng |
+| Buffer of length 1024 has only a few valid bytes | `read` is allowed to return fewer than requested | Use the actual `n` read, accumulate, or use `readNBytes`/`readFully` |
+| `\0` characters or garbage at end of buffer appear | Parsing full `buffer.length` instead of `n` | Process only `buffer[0..n-1]`, checking `n` first |
+| Short message received yet still processed | Using `readNBytes` without comparing `n`/`length` | Verify full byte count; throw `EOFException` on early EOF |
+| Client/server hang waiting on each other | Receiver waits for EOF instead of reading protocol length | Rely on framing, apply timeouts/deadlines |
+| One request merged with the next request | Reading past frame boundary or missing stateful parser | Consume only the exact bytes of the frame |
+| Splitting one request in two because each `read` got few bytes | Treating each `read` call as one message | Read per frame definition, decoupled from read call count |
+| `available() == 0` treated as EOF | Confusing non-blocking estimate with stream end | Use `read(...) == -1` for EOF; protocol counter for frame completion |
+| Header length smaller than actual UTF-8 payload | Using `String.length()` instead of byte count | Encode first, write `payload.length` to header |
+| Huge memory allocation | Trusting externally supplied length prefix | Validate length against limits before allocating |
+| Ignoring timeout and restarting parse from scratch | Part of frame may already be consumed | Manage state/offset and explicit retry policy |
 
-## 11. Tự kiểm tra (có đáp án)
+## 11. Self-Check (with Answers)
 
-**1.** `byte[] b = new byte[10]; int n = in.read(b);` trả `n=3`. Có phải API lỗi vì không lấp đầy buffer?
+**1.** `byte[] b = new byte[10]; int n = in.read(b);` returns `n=3`. Is the API buggy for not filling the buffer?
 
-**Đáp án:** Không. `read` được phép trả số byte ít hơn yêu cầu. Chỉ 3 byte đầu hợp lệ cho lần đọc đó; nếu protocol yêu cầu 10 byte thì phải đọc tiếp.
+**Answer:** No. `read` is permitted to return fewer bytes than requested. Only the first 3 bytes are valid for that call; if the protocol requires 10 bytes, keep reading.
 
-**2.** `in.readNBytes(10)` trả về mảng 7 byte. Mặc định Java có ném `EOFException` không?
+**2.** `in.readNBytes(10)` returns a 7-byte array. Does Java throw `EOFException` by default?
 
-**Đáp án:** Không. Overload trả mảng sẽ trả các byte đã đọc khi gặp EOF trước 10. Caller phải kiểm tra `bytes.length == 10` nếu giao thức yêu cầu đủ.
+**Answer:** No. The array-returning overload returns the bytes read when EOF occurs before 10. The caller must check `bytes.length == 10` if the protocol requires the full count.
 
-**3.** Gọi `data.readFully(new byte[10])` trên stream chỉ có 7 byte sẽ thế nào?
+**3.** What happens when calling `data.readFully(new byte[10])` on a stream with only 7 bytes?
 
-**Đáp án:** `DataInputStream.readFully` ném `EOFException` khi không đủ 10 byte trước EOF.
+**Answer:** `DataInputStream.readFully` throws `EOFException` when 10 bytes are not available before EOF.
 
-**4.** Sau khi đọc đủ 4-byte header và 20-byte payload, socket còn mở. Frame đã hoàn tất chưa?
+**4.** After reading a 4-byte header and a 20-byte payload, the socket remains open. Is the frame complete?
 
-**Đáp án:** Nếu đặc tả nói frame gồm header 4 byte và payload 20 byte thì **đã hoàn tất**. EOF không phải điều kiện bắt buộc.
+**Answer:** If the specification states a frame consists of a 4-byte header and a 20-byte payload, **yes, it is complete**. EOF is not mandatory.
 
-**5.** Có được dùng `available()==0` để kết luận phía gửi không còn dữ liệu?
+**5.** Can `available()==0` be used to conclude the sender has no more data?
 
-**Đáp án:** Không. `available()` không phản ánh tổng dữ liệu sẽ đến hoặc EOF một cách tổng quát.
+**Answer:** No. `available()` does not reflect total incoming data or EOF in general.
 
-**6.** Chuỗi `"Xin ch\u00E0o"` có `length() == 8` và UTF-8 byte length bằng 9. Protocol length-prefix lưu byte count thì gửi giá trị mấy?
+**6.** The string `"Xin ch\u00E0o"` has `length() == 8` and UTF-8 byte length 9. If a length-prefix protocol stores byte count, what value is sent?
 
-**Đáp án:** **9**, vì đơn vị độ dài là byte payload đã mã hóa.
+**Answer:** **9**, because the length unit is encoded payload bytes.
 
-**7.** Vì sao `readAllBytes()` có thể gây chờ lâu trên kết nối giữ mở?
+**7.** Why can `readAllBytes()` hang on persistent connections?
 
-**Đáp án:** Nó cần EOF mới kết thúc bình thường; phía gửi có thể chưa đóng kết nối sau frame và đang chờ phản hồi.
+**Answer:** It requires EOF to finish normally; the sender may keep the connection open after the frame while waiting for a reply.
 
-**8.** Có thể sử dụng `readFully` cho một giao thức có payload kết thúc bằng newline nhưng chưa biết độ dài không?
+**8.** Can `readFully` be used directly for a protocol with newline-terminated payloads of unknown length?
 
-**Đáp án:** Không trực tiếp, vì `readFully` cần biết số byte phải đọc. Cần parser phát hiện delimiter theo đúng encoding/escape rule, có giới hạn chiều dài, rồi hoàn tất message khi gặp điều kiện của giao thức.
+**Answer:** Not directly, because `readFully` requires knowing how many bytes to read. You need a parser that detects the delimiter under the proper encoding/escape rules, with a length cap, completing the message upon meeting the protocol condition.
 
-## Tài liệu chuẩn còn áp dụng
+## Official Standards Still Applicable
 
-- [Oracle Java SE 11: InputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html) — hợp đồng `read`, `readNBytes`, `available`, `readAllBytes`; overload `readNBytes(int)` xuất hiện từ Java 11.
-- [Oracle Java SE 11: DataInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/DataInputStream.html) — `readFully`, `readInt` và các ngoại lệ khi thiếu byte.
-- [Oracle Java SE 11: DataOutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/DataOutputStream.html) — ghi byte payload và các giá trị nguyên thủy tương thích với `DataInputStream`.
-- [Oracle Java SE 11: Socket.setSoTimeout](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/Socket.html#setSoTimeout(int)) — giới hạn thời gian chờ của một blocking read trên socket.
-- [Oracle Java SE 26: InputStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html) — xác nhận ý nghĩa các API đọc byte vẫn được duy trì trong JDK hiện hành.
+- [Oracle Java SE 11: InputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html) — contracts for `read`, `readNBytes`, `available`, `readAllBytes`; `readNBytes(int)` overload introduced in Java 11.
+- [Oracle Java SE 11: DataInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/DataInputStream.html) — `readFully`, `readInt`, and exceptions on missing bytes.
+- [Oracle Java SE 11: DataOutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/DataOutputStream.html) — writing payload bytes and primitives compatible with `DataInputStream`.
+- [Oracle Java SE 11: Socket.setSoTimeout](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/Socket.html#setSoTimeout(int)) — bounding wait time for a blocking socket read.
+- [Oracle Java SE 26: InputStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html) — confirms byte-reading API semantics remain maintained in current JDKs.
 
-**Điểm cốt lõi:** `read(...)` cho biết **lần gọi này đã nhận bao nhiêu byte**; giao thức mới quyết định **khi nào thông điệp hoàn chỉnh**. Muốn đọc đủ, phải xác định framing, tích lũy đúng số byte hoặc đúng marker, xử lý EOF trước hạn, giới hạn tài nguyên và tránh đọc tràn sang khung tiếp theo.
+**Core takeaway:** `read(...)` tells you **how many bytes this call received**; the protocol decides **when a message is complete**. To read completely, define framing, accumulate the exact byte count or marker, handle premature EOF, bound resources, and avoid over-reading into the next frame.

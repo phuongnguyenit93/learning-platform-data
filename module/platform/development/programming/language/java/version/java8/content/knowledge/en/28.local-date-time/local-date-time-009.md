@@ -1,46 +1,46 @@
-# Năm nhuận, cuối tháng và phép cộng theo lịch (Java 8+)
+# Leap Years, End of Month, and Calendar Arithmetic (Java 8+)
 
-> **Chủ đề:** Ngày giờ cục bộ. Bài này hướng dẫn xử lý ngày nhuận, tìm ngày cuối tháng và làm phép cộng **theo lịch** bằng `LocalDate`, `Year`, `YearMonth`, `Period` và `TemporalAdjusters` trong `java.time`. Đây là các API từ Java 8, vẫn phù hợp trên JDK hiện đại. Ví dụ chính tương thích Java 8 và có thể biên dịch với `javac --release 8` trên JDK 17+.
+> **Topic:** Local Date and Time. This article shows how to handle leap dates, find the last day of a month, and perform **calendar-based** arithmetic using `LocalDate`, `Year`, `YearMonth`, `Period`, and `TemporalAdjusters` in `java.time`. These are Java 8 APIs that remain appropriate on modern JDKs. The main examples are Java 8 compatible and can be compiled with `javac --release 8` on JDK 17+.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Bạn sẽ biết cách kiểm tra năm nhuận theo quy tắc 4–100–400; tạo và kiểm tra ngày hợp lệ; dùng `YearMonth.atEndOfMonth` và `TemporalAdjusters.lastDayOfMonth`; phân biệt `plusDays`, `plusMonths`, `plusYears` và `Period`; thiết kế lịch định kỳ không **trôi ngày** khi qua tháng 2; phân biệt một **ngày lịch** với chính xác **24 giờ** nếu có múi giờ và DST.
+You will learn how to check leap years using the 4–100–400 rule; construct and validate dates; use `YearMonth.atEndOfMonth` and `TemporalAdjusters.lastDayOfMonth`; distinguish `plusDays`, `plusMonths`, `plusYears`, and `Period`; design recurring schedules without **day drift** across February; and distinguish one **calendar day** from exactly **24 hours** when time zones and DST are involved.
 
-## 2. Kiểu dữ liệu nào hợp lý?
+## 2. Which Data Type Makes Sense?
 
-| Kiểu | Ý nghĩa | Khi dùng |
+| Type | Meaning | When to use |
 | --- | --- | --- |
-| `LocalDate` | Năm–tháng–ngày theo lịch ISO, không có giờ/zone | Ngày sinh, chốt sổ, hạn theo ngày |
-| `Year` | Chỉ một năm | Kiểm tra năm nhuận |
-| `YearMonth` | Năm và tháng, chưa chọn ngày | Kỳ báo cáo, kỳ thanh toán |
-| `Period` | Lượng năm/tháng/ngày **theo lịch** | Sau một tháng, một năm |
-| `Duration` | Lượng giây/nanosecond | Sau đúng 24 giờ |
-| `ZonedDateTime` | Ngày giờ theo region `ZoneId` | Lịch hẹn với giờ địa phương và DST |
+| `LocalDate` | ISO year–month–day, no time/zone | Birthdays, closing dates, date-based deadlines |
+| `Year` | Just a year | Leap-year checks |
+| `YearMonth` | Year and month, no day chosen | Reporting periods, billing periods |
+| `Period` | Amount of **calendar** years/months/days | One month later, one year later |
+| `Duration` | Amount of seconds/nanoseconds | Exactly 24 hours later |
+| `ZonedDateTime` | Date and time in a region `ZoneId` | Appointments with local time and DST |
 
-`LocalDate` không đại diện cho một thời điểm UTC. Khi cần log timestamp trên timeline, dùng `Instant`; khi cần một lịch hẹn ở địa điểm cụ thể, gắn `ZoneId` và xử lý quy tắc giờ của vùng đó. Các kiểu java.time này là immutable: mọi `plus...`/`with...` trả **bản mới**, không làm thay đổi ngày gốc.
+`LocalDate` does not represent a UTC instant. When you need to log a timeline timestamp, use `Instant`; when you need an appointment at a specific location, attach `ZoneId` and handle that region's clock rules. These `java.time` types are immutable: every `plus...`/`with...` returns a **new copy** without mutating the original date.
 
 ```java
 LocalDate original = LocalDate.of(2024, 1, 31);
 LocalDate next = original.plusMonths(1);
-// original vẫn 2024-01-31; next là 2024-02-29.
+// original is still 2024-01-31; next is 2024-02-29.
 ```
 
-## 3. Năm nhuận ISO/Gregorian
+## 3. ISO/Gregorian Leap Years
 
-Quy tắc:
+Rules:
 
-1. Chia hết cho **4** thì có thể nhuận.
-2. Nhưng chia hết cho **100** thì không nhuận.
-3. Ngoại lệ: chia hết cho **400** vẫn nhuận.
+1. Divisible by **4** may be a leap year.
+2. Yet divisible by **100** is not a leap year.
+3. Exception: divisible by **400** is still a leap year.
 
-Có thể diễn đạt toán học:
+Expressed mathematically:
 
 ```java
 boolean leap = year % 4 == 0
         && (year % 100 != 0 || year % 400 == 0);
 ```
 
-Đoạn trên chỉ minh họa quy tắc với biến `year` giả định. Trong chương trình thực, ưu tiên API:
+The snippet above merely illustrates the rule with an assumed `year` variable. In real programs, prefer the API:
 
 ```java
 boolean leap2024 = Year.isLeap(2024); // true.
@@ -48,18 +48,18 @@ boolean leap2000 = Year.of(2000).isLeap(); // true.
 boolean leapOfDate = LocalDate.of(2024, 2, 1).isLeapYear(); // true.
 ```
 
-| Năm | Kết quả | Nguyên nhân |
+| Year | Result | Reason |
 | ---: | --- | --- |
-| 1900 | Không nhuận | Chia hết 100 nhưng không chia hết 400 |
-| 2000 | Nhuận | Chia hết 400 |
-| 2024 | Nhuận | Chia hết 4, không chia hết 100 |
-| 2025 | Không nhuận | Không chia hết 4 |
-| 2100 | Không nhuận | Ngoại lệ thế kỷ |
-| 2400 | Nhuận | Chia hết 400 |
+| 1900 | Common | Divisible by 100 but not 400 |
+| 2000 | Leap | Divisible by 400 |
+| 2024 | Leap | Divisible by 4, not 100 |
+| 2025 | Common | Not divisible by 4 |
+| 2100 | Common | Century exception |
+| 2400 | Leap | Divisible by 400 |
 
-`java.time` dùng **proleptic ISO/Gregorian calendar** (áp dụng quy tắc Gregorian xuyên suốt các năm hỗ trợ). Nếu nghiên cứu những lịch sử địa phương trước lúc áp dụng lịch Gregorian thì cần mô hình tương ứng; không được mặc định mọi lịch sử đều dùng cùng quy tắc.
+`java.time` uses the **proleptic ISO/Gregorian calendar** (applying Gregorian rules across all supported years). If studying local historical calendars before Gregorian adoption, use an appropriate calendar model; do not assume all historical records followed the same rules.
 
-### 3.1. Cách lấy độ dài tháng và năm
+### 3.1. Getting Month and Year Lengths
 
 ```java
 int febLeap = YearMonth.of(2024, 2).lengthOfMonth(); // 29.
@@ -69,9 +69,9 @@ int days2024 = LocalDate.of(2024, 1, 1).lengthOfYear(); // 366.
 int days2025 = LocalDate.of(2025, 1, 1).lengthOfYear(); // 365.
 ```
 
-Các tháng 1,3,5,7,8,10,12 có 31 ngày; tháng 4,6,9,11 có 30 ngày; tháng 2 thay đổi theo năm nhuận. `YearMonth.lengthOfMonth` giúp tránh mã hardcode một bảng tháng không có xử lý năm.
+Months 1, 3, 5, 7, 8, 10, 12 have 31 days; months 4, 6, 9, 11 have 30 days; February varies by leap year. `YearMonth.lengthOfMonth` avoids hard-coding a month-length table without leap-year handling.
 
-### 3.2. `LocalDate.of` kiểm tra ngày hợp lệ
+### 3.2. `LocalDate.of` Validates Dates
 
 ```java
 LocalDate valid = LocalDate.of(2024, 2, 29);
@@ -80,9 +80,9 @@ LocalDate valid = LocalDate.of(2024, 2, 29);
 // LocalDate.of(2024, 4, 31) -> DateTimeException.
 ```
 
-Khi **tạo** ngày sai bằng `of`, Java không tự điều chỉnh. Điều chỉnh về cuối tháng chỉ xuất hiện với **một số phép thay đổi/cộng ngày lịch** như `plusMonths` và `plusYears`. Đừng nhầm hai cơ chế.
+When **constructing** an invalid date with `of`, Java does not auto-adjust. End-of-month clamping only appears in **certain calendar adjustment/addition methods** like `plusMonths` and `plusYears`. Do not confuse the two mechanisms.
 
-## 4. Lấy ngày cuối tháng
+## 4. Finding the Last Day of the Month
 
 ### `YearMonth.atEndOfMonth()`
 
@@ -97,7 +97,7 @@ LocalDate endApril = YearMonth.of(2024, 4).atEndOfMonth();
 // 2024-04-30.
 ```
 
-Đây là lựa chọn dễ hiểu nhất khi ứng dụng có **kỳ tháng** từ đầu.
+This is the clearest option when an application starts with a **monthly period**.
 
 ### `TemporalAdjusters.lastDayOfMonth()`
 
@@ -111,22 +111,22 @@ LocalDate alsoLast = day.withDayOfMonth(day.lengthOfMonth());
 // 2024-04-30.
 ```
 
-`YearMonth.atEndOfMonth` và `TemporalAdjusters.lastDayOfMonth` đều quan tâm năm nhuận. Không đồng nhất ngày cuối tháng với ngày làm việc cuối: thứ Bảy, Chủ Nhật và ngày nghỉ lễ thuộc **chính sách nghiệp vụ khác**.
+Both `YearMonth.atEndOfMonth` and `TemporalAdjusters.lastDayOfMonth` handle leap years. Never equate the last calendar day of the month with the last business day: Saturdays, Sundays, and holidays belong to **different business policies**.
 
-### Phân biệt ngày cụ thể với ngày cuối tháng
+### Distinguishing a Specific Day from End of Month
 
 ```java
 YearMonth april = YearMonth.of(2024, 4);
 LocalDate last = april.atEndOfMonth(); // 2024-04-30.
 
-// april.atDay(31) sẽ ném DateTimeException.
+// april.atDay(31) will throw DateTimeException.
 ```
 
-`atDay(31)` là “ngày 31 chính xác hoặc báo lỗi”, không phải “cố lấy ngày cuối tháng”. Nếu yêu cầu là ngày cuối, dùng `atEndOfMonth`.
+`atDay(31)` means "the 31st day specifically or error", not "try to get the end of the month". When the requirement is the last day of the month, use `atEndOfMonth`.
 
-## 5. Cộng ngày, tuần, tháng, năm theo lịch
+## 5. Adding Days, Weeks, Months, and Years on the Calendar
 
-### 5.1. `plusDays` và `plusWeeks`
+### 5.1. `plusDays` and `plusWeeks`
 
 ```java
 LocalDate leapDay = LocalDate.of(2024, 2, 29);
@@ -141,15 +141,15 @@ LocalDate yesterday = leapDay.minusDays(1);
 // 2024-02-28.
 ```
 
-Với `LocalDate`, `plusWeeks(1)` tương đương cộng 7 ngày lịch; ranh giới năm/tháng được tính tự động. Không suy ra ngay rằng một ngày lịch luôn bằng 86.400 giây, vì `LocalDate` không chứa timezone hay giờ. Khi gắn zone và DST, một ngày trên lịch có thể có 23 hoặc 25 giờ elapsed.
+For `LocalDate`, `plusWeeks(1)` is equivalent to adding 7 calendar days; month and year boundaries are handled automatically. Do not jump to assuming one calendar day always equals 86,400 seconds, because `LocalDate` holds neither timezone nor time. When a zone and DST are involved, one calendar day can have 23 or 25 elapsed hours.
 
-### 5.2. `plusMonths` điều chỉnh khi ngày đích không có
+### 5.2. `plusMonths` Adjusts When the Target Day Does Not Exist
 
-`LocalDate.plusMonths(n)` thực hiện:
+`LocalDate.plusMonths(n)` performs:
 
-1. Cộng `n` vào tháng.
-2. Cố giữ cùng ngày trong tháng.
-3. Nếu ngày đó không tồn tại trong tháng đích, chọn **ngày cuối cùng hợp lệ của tháng đích**.
+1. Adds `n` to the month.
+2. Tries to keep the same day of month.
+3. If that day does not exist in the target month, chooses the **last valid day of the target month**.
 
 ```java
 LocalDate jan31 = LocalDate.of(2024, 1, 31);
@@ -159,7 +159,7 @@ LocalDate mar = jan31.plusMonths(2); // 2024-03-31.
 LocalDate apr = jan31.plusMonths(3); // 2024-04-30.
 ```
 
-| Ngày gốc | Phép cộng | Kết quả |
+| Original date | Operation | Result |
 | --- | --- | --- |
 | 2023-01-31 | `plusMonths(1)` | 2023-02-28 |
 | 2024-01-31 | `plusMonths(1)` | 2024-02-29 |
@@ -167,7 +167,7 @@ LocalDate apr = jan31.plusMonths(3); // 2024-04-30.
 | 2024-01-31 | `plusMonths(3)` | 2024-04-30 |
 | 2024-03-31 | `plusMonths(1)` | 2024-04-30 |
 
-**Bẫy quan trọng: cộng 2 tháng trực tiếp khác cộng 1 tháng hai lần.**
+**Major pitfall: adding 2 months directly differs from adding 1 month twice.**
 
 ```java
 LocalDate jan31 = LocalDate.of(2024, 1, 31);
@@ -179,20 +179,20 @@ LocalDate repeated = jan31.plusMonths(1).plusMonths(1);
 // 2024-03-29.
 ```
 
-Khi đi qua tháng 2, ngày 31 bị **clamp xuống 29**. Kỳ tiếp theo chỉ thấy ngày gốc của nó là 29, không tự nhớ 31. Trong khi đó, cộng 2 tháng trực tiếp từ 31/1 sang tháng 3 vẫn có ngày 31.
+When passing through February, day 31 gets **clamped down to 29**. The next step sees only 29 as its base day and does not remember 31. Meanwhile, adding 2 months directly from Jan 31 to March still lands on day 31.
 
-Điều này cũng khiến phép cộng rồi trừ tháng **không nhất thiết đảo ngược**:
+This also means adding and then subtracting months **is not necessarily reversible**:
 
 ```java
 LocalDate start = LocalDate.of(2024, 1, 31);
 
 LocalDate after = start.plusMonths(1).minusMonths(1);
-// 2024-01-29, không phải 2024-01-31.
+// 2024-01-29, not 2024-01-31.
 ```
 
-Nếu cần chức năng hoàn tác, hãy lưu ngày ban đầu hoặc quy tắc anchor; không dùng `minusMonths` như một “inverse” bảo đảm.
+If an undo feature is needed, save the original date or anchor rule; do not rely on `minusMonths` as a guaranteed inverse.
 
-### 5.3. `plusYears` và ngày 29 tháng 2
+### 5.3. `plusYears` and February 29
 
 ```java
 LocalDate leap = LocalDate.of(2024, 2, 29);
@@ -202,9 +202,9 @@ LocalDate afterFour = leap.plusYears(4); // 2028-02-29.
 LocalDate nextDay = leap.plusDays(1); // 2024-03-01.
 ```
 
-`plusYears` cũng giữ tháng/ngày nếu hợp lệ; nếu không hợp lệ thì clamp về cuối tháng. Nhưng lịch kỷ niệm ngày 29/2 trong năm không nhuận có thể được quy định theo **28/2 hoặc 1/3** tùy nghiệp vụ/pháp lý. API không thể quyết định chính sách đó thay cho ứng dụng.
+`plusYears` also preserves month/day if valid, or clamps to end of month. However, a Feb 29 anniversary in a common year may be governed by **Feb 28 or Mar 1** depending on business/legal policy. The API cannot decide that policy on the application's behalf.
 
-Cũng có thể bị mất ngày neo khi cộng năm từng bước:
+The anchor day can also be lost when adding years step by step:
 
 ```java
 LocalDate start = LocalDate.of(2024, 2, 29);
@@ -214,11 +214,11 @@ LocalDate chained = start.plusYears(1).plusYears(3);
 // 2028-02-28.
 ```
 
-Khi đã giảm từ 29 sang 28 trong năm thường, ngày 29 không được tự khôi phục khi sang năm nhuận. Với lịch kỷ niệm, luôn giữ **ngày neo ban đầu** hoặc policy riêng.
+Once reduced from 29 to 28 in a common year, day 29 is not automatically restored upon reaching a leap year. For anniversaries, always keep the **original anchor date** or an explicit policy.
 
-## 6. `Period` khác `Duration`
+## 6. `Period` Differs from `Duration`
 
-`Period` mô tả lượng **năm, tháng, ngày lịch**:
+`Period` describes an amount of **calendar years, months, and days**:
 
 ```java
 Period oneMonth = Period.ofMonths(1);
@@ -228,31 +228,31 @@ Period quarter = Period.ofMonths(3);
 LocalDate start = LocalDate.of(2024, 1, 31);
 LocalDate a = start.plusMonths(1);
 LocalDate b = start.plus(Period.ofMonths(1));
-// Cả a và b đều 2024-02-29.
+// Both a and b are 2024-02-29.
 ```
 
-Một tháng `Period` không có số ngày cố định. `Duration.ofDays(30)` là 30×24 giờ thực, trong khi “một tháng lịch” có thể tương ứng tháng 28, 29, 30 hoặc 31 ngày theo mốc và quy tắc clamp.
+One `Period` month has no fixed number of days. `Duration.ofDays(30)` is 30 × 24 real hours, whereas "one calendar month" can correspond to 28, 29, 30, or 31 days depending on the starting date and clamp rule.
 
-`Period.between(a,b)` cho **các thành phần lịch** (năm/tháng/ngày), không trực tiếp cho số ngày tổng. Muốn đếm ngày giữa hai `LocalDate` dùng `ChronoUnit.DAYS.between(a,b)`:
+`Period.between(a,b)` returns **calendar components** (years/months/days), not directly a total day count. To count days between two `LocalDate`s, use `ChronoUnit.DAYS.between(a,b)`:
 
 ```java
 LocalDate a = LocalDate.of(2024, 2, 1);
 LocalDate b = LocalDate.of(2024, 3, 1);
 
 Period period = Period.between(a, b);
-// P1M: một tháng.
+// P1M: one month.
 
 long days = ChronoUnit.DAYS.between(a, b);
-// 29 ngày.
+// 29 days.
 ```
 
-Đừng đồng nhất cộng `Period.ofMonths(1)` với cộng 30 ngày. Nếu yêu cầu hợp đồng là “1 tháng theo lịch”, hãy nói rõ cách tính ngày đến hạn trong tháng thiếu ngày gốc.
+Do not equate adding `Period.ofMonths(1)` with adding 30 days. If a contract specifies "1 calendar month", explicitly state how due dates are computed in shorter months.
 
-## 7. Sinh lịch định kỳ KHÔNG trôi ngày
+## 7. Generating Recurring Schedules WITHOUT Day Drift
 
-### Chính sách A — luôn là ngày cuối tháng
+### Policy A — Always the Last Day of the Month
 
-Với kỳ chốt sổ “ngày cuối cùng của mỗi tháng”, nên lấy mỗi kỳ `YearMonth` rồi gọi `atEndOfMonth`:
+For closing cycles on "the last day of every month", take each period's `YearMonth` and call `atEndOfMonth`:
 
 ```java
 YearMonth start = YearMonth.of(2024, 1);
@@ -263,9 +263,9 @@ List<LocalDate> schedule = IntStream.range(0, 4)
 // [2024-01-31, 2024-02-29, 2024-03-31, 2024-04-30].
 ```
 
-Không dùng vòng lặp `current = current.plusMonths(1)` từ 31/1 rồi cho rằng mọi kỳ tự động là cuối tháng: sau tháng 2, ngày có thể bị trôi.
+Do not loop `current = current.plusMonths(1)` from Jan 31 assuming every period stays at the end of the month: after February, the day will drift.
 
-### Chính sách B — ngày 30, nếu thiếu thì cuối tháng
+### Policy B — Day 30, or Last Day If Shorter
 
 ```java
 static LocalDate dayOfMonthOrLast(YearMonth month, int requestedDay) {
@@ -276,7 +276,7 @@ static LocalDate dayOfMonthOrLast(YearMonth month, int requestedDay) {
 }
 ```
 
-Đây là snippet method trong một class, được dùng trong chương trình đầy đủ bên dưới.
+This is a method snippet inside a class, used in the complete program below.
 
 ```java
 YearMonth jan = YearMonth.of(2024, 1);
@@ -287,15 +287,15 @@ List<LocalDate> dates = IntStream.range(0, 4)
 // [2024-01-30, 2024-02-29, 2024-03-30, 2024-04-30].
 ```
 
-Ngày 30 là **ngày neo lưu riêng**. Sau khi tháng 2 tạm dùng 29, tháng 3 trở lại 30 chứ không dùng 29 làm neo mới.
+Day 30 is the **separately stored anchor day**. After February temporarily uses 29, March returns to 30 rather than adopting 29 as the new anchor.
 
-### Chính sách C — 29/2 hằng năm
+### Policy C — Annual Feb 29
 
-Phải xác định chính sách khi năm đích không nhuận: dùng 28/2 hay 1/3. `plusYears(1)` mặc định cho 28/2; đừng coi đó là đáp án cho mọi quy định. Nên sinh từng kỳ theo năm mục tiêu và **ngày/điều khoản gốc**, thay vì lấy ngày đã điều chỉnh của kỳ trước.
+You must specify the policy when the target year is not a leap year: use Feb 28 or Mar 1. `plusYears(1)` defaults to Feb 28; do not treat that as universal for every rule. Generate each occurrence from the target year and the **original anchor day/rule**, rather than advancing from the previous year's adjusted date.
 
-### Chính sách D — ngày làm việc cuối tháng
+### Policy D — Last Business Day of the Month
 
-`atEndOfMonth` không biết ngày nghỉ lễ hoặc lịch làm việc. Nếu chỉ muốn tránh cuối tuần, có thể điều chỉnh lùi từ cuối tháng:
+`atEndOfMonth` knows nothing about public holidays or work schedules. If you only need to avoid weekends, you can step backward from month-end:
 
 ```java
 LocalDate d = YearMonth.of(2024, 8).atEndOfMonth();
@@ -306,15 +306,15 @@ while (d.getDayOfWeek() == DayOfWeek.SATURDAY
 }
 ```
 
-Đây chỉ giải quyết ngày cuối tuần, **chưa** giải quyết nghỉ lễ theo quốc gia/vùng. Sản phẩm cần chính sách rõ về ngày làm việc, dời tới hay dời lui và dữ liệu holiday calendar.
+This only handles weekends, **not** national/regional holidays. Products need explicit policies on business days, shifting forward vs. backward, and holiday calendar data.
 
-**Thiết kế lưu trữ nên có:** kỳ gốc, kiểu ngày neo (ví dụ `END_OF_MONTH` hoặc `DAY_N_OR_LAST`), số N nếu có, số kỳ và chính sách xử lý ngày nghỉ. Đừng lưu riêng một ngày đã bị clamp rồi dùng nó làm nguồn chân lý cho mọi kỳ kế tiếp.
+**Recommended storage design:** initial period, anchor rule type (e.g., `END_OF_MONTH` or `DAY_N_OR_LAST`), value of N if applicable, period count, and holiday policy. Never store only a clamped date and use it as the source of truth for all future periods.
 
-## 8. Một ngày lịch có thể không phải 24 giờ thực
+## 8. A Calendar Day May Not Be 24 Real Hours
 
-Với `LocalDate` không có timezone, `plusDays(1)` chỉ nghĩa “ngày tiếp theo”. Khi gắn giờ và region zone có DST, `ZonedDateTime.plusDays(1)` giữ logic **ngày và giờ địa phương**, trong khi `plus(Duration.ofHours(24))` tăng một thời lượng **24 giờ thực**.
+For timezone-free `LocalDate`, `plusDays(1)` simply means "the next day". When a time and a DST-observing region zone are attached, `ZonedDateTime.plusDays(1)` preserves **local date and wall-clock time**, whereas `plus(Duration.ofHours(24))` adds **24 real elapsed hours**.
 
-Ví dụ tại Paris trước ngày đổi sang giờ mùa hè:
+Example in Paris around the spring DST transition:
 
 ```java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -329,13 +329,13 @@ ZonedDateTime elapsed24h = start.plus(Duration.ofHours(24));
 // 2024-03-31T13:00+02:00[Europe/Paris].
 ```
 
-Ngày này có **DST gap**: từ 12:00 hôm trước đến 12:00 hôm sau chỉ trôi qua **23 giờ thực**. Cộng chính xác 24 giờ cho kết quả 13:00 ở ngày kế tiếp. Nếu yêu cầu là “ngày mai cùng giờ”, chọn phép lịch; nếu yêu cầu “sau đúng 24 giờ”, chọn `Duration`/`Instant`.
+This day has a **DST gap**: from 12:00 the previous day to 12:00 the next day, only **23 real hours** elapse. Adding exactly 24 hours lands on 13:00 the next day. If the requirement is "tomorrow at the same time", choose calendar arithmetic; if it is "after exactly 24 hours", choose `Duration`/`Instant`.
 
-Các quy tắc vùng thay đổi theo lịch sử và bản cập nhật timezone database. Với lịch hẹn ở vùng có giờ không tồn tại hoặc trùng lặp, ứng dụng cần chính sách xử lý rõ ràng, không thể chỉ dựa vào LocalDateTime để suy ra một Instant duy nhất.
+Region rules change over history and with timezone database updates. For appointments in regions with nonexistent or repeated hours, applications need an explicit handling policy rather than relying on `LocalDateTime` alone to infer a unique `Instant`.
 
-## 9. Chương trình Java hoàn chỉnh
+## 9. Complete Java Program
 
-Tạo file **`CalendarArithmeticDemo.java`**. Chương trình kiểm tra năm nhuận, ngày cuối tháng, sự khác nhau giữa cộng trực tiếp và cộng lặp, lịch theo ngày neo, xử lý ngày không hợp lệ và DST. Không dùng `now()` nên các ví dụ có đầu ra xác định.
+Create file **`CalendarArithmeticDemo.java`**. The program verifies leap years, month-end dates, direct vs. repeated addition, anchor-based schedules, invalid date rejection, and DST. Because it never calls `now()`, its output is deterministic.
 
 ```java
 import java.time.DateTimeException;
@@ -450,14 +450,14 @@ public class CalendarArithmeticDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac --release 8 CalendarArithmeticDemo.java
 java CalendarArithmeticDemo
 ```
 
-**Stdout đã kiểm chứng trên OpenJDK 24:**
+**Verified Stdout on OpenJDK 24:**
 
 ```text
 Leap 1900/2000/2024/2025: false/true/true/false
@@ -480,49 +480,49 @@ Elapsed hours for calendar day: 23
 Checks passed.
 ```
 
-Phần tự kiểm tra trong chương trình không dùng Java `assert` (có thể bị tắt nếu thiếu `-ea`) mà ném `AssertionError` nếu kết quả không đúng. Điều này làm stdout tự kiểm thử đáng tin hơn trong ví dụ.
+The self-check inside the program avoids Java's `assert` statement (which can be disabled without `-ea`) and throws `AssertionError` directly if any result disagrees. This makes the example stdout self-verifying.
 
-## 10. Lỗi phổ biến
+## 10. Common Mistakes
 
-| Lỗi | Vì sao sai? | Giải pháp |
+| Mistake | Why is it wrong? | Solution |
 | --- | --- | --- |
-| Chia hết cho 4 là luôn nhuận | 1900/2100 là ngoại lệ thế kỷ | `Year.isLeap` |
-| Tháng 2 lúc nào cũng 28 ngày | Năm nhuận có 29 | `YearMonth.lengthOfMonth` |
-| `LocalDate.of(2025,2,29)` tự sửa | `of` ném exception cho ngày sai | Xác thực dữ liệu |
-| Gọi `withDayOfMonth(31)` trên tháng 4 | Ngày 31 không có | `atEndOfMonth` nếu muốn cuối tháng |
-| `plusMonths(1)` lặp luôn giữ cuối tháng | Clamp mất ngày neo | Tính từ từng `YearMonth` và policy gốc |
-| Cộng trực tiếp 2 tháng luôn bằng cộng 1 tháng hai lần | Không đúng khi gặp clamp | Test mốc 31/1 |
-| Cộng rồi trừ tháng trả về ngày cũ | Clamp có thể làm mất thông tin | Lưu ngày/anchor gốc |
-| 29/2 cộng 1 năm tự đúng mọi quy định | API chọn 28/2, policy có thể chọn 1/3 | Định nghĩa policy |
-| `Period.ofMonths(1)` là 30 ngày | Độ dài tháng khác nhau | Phân biệt calendar period |
-| `Period.between` là tổng số ngày | Kết quả có năm/tháng/ngày | `ChronoUnit.DAYS.between` |
-| Một ngày lịch bằng đúng 24 giờ thực | DST thay đổi số giờ elapsed | `plusDays` vs `Duration` |
-| Ngày cuối tháng là ngày làm việc cuối | Còn cuối tuần/ngày nghỉ | Holiday calendar riêng |
-| `LocalDate.now()` dùng để test ngày biên | Phụ thuộc thời gian chạy | `LocalDate.of` / `Clock.fixed` |
+| Divisible by 4 is always a leap year | 1900/2100 are century exceptions | `Year.isLeap` |
+| February always has 28 days | Leap years have 29 | `YearMonth.lengthOfMonth` |
+| `LocalDate.of(2025,2,29)` auto-adjusts | `of` throws an exception for invalid dates | Validate input |
+| Calling `withDayOfMonth(31)` on April | Day 31 does not exist | `atEndOfMonth` if end-of-month is desired |
+| Repeating `plusMonths(1)` always keeps end of month | Clamping loses the anchor day | Compute from each `YearMonth` and original policy |
+| Adding 2 months directly always equals adding 1 month twice | False when clamping occurs | Test Jan 31 anchor |
+| Adding and subtracting months returns the original date | Clamping can lose information | Store original anchor date |
+| Feb 29 + 1 year fits every legal rule automatically | API picks Feb 28, policy might pick Mar 1 | Define policy |
+| `Period.ofMonths(1)` equals 30 days | Month lengths vary | Distinguish calendar periods |
+| `Period.between` gives total days | Result has years/months/days | `ChronoUnit.DAYS.between` |
+| One calendar day equals exactly 24 real hours | DST changes elapsed hours | `plusDays` vs. `Duration` |
+| Last day of month is last business day | Weekends/holidays still apply | Separate holiday calendar |
+| Using `LocalDate.now()` to test boundary dates | Depends on execution time | `LocalDate.of` / `Clock.fixed` |
 
-## 11. Kiểm thử và bài tập
+## 11. Testing and Exercises
 
-Kiểm thử nên bao phủ: 1900, 2000, 2024, 2025, 2100; ngày 29/2 hợp lệ và không hợp lệ; 31/1 cộng tháng ở năm nhuận và năm thường; 31/3 sang tháng 4; 31/12 qua năm mới; phép trừ tháng; ngày cuối tháng khi trùng cuối tuần; quy tắc neo; và DST nếu có giờ địa phương. Nếu cần tính ngày từ một Instant, hãy chuyển nó về **múi giờ nghiệp vụ** trước khi lấy `toLocalDate()`.
+Tests should cover: 1900, 2000, 2024, 2025, 2100; valid and invalid Feb 29; Jan 31 plus months in leap and common years; Mar 31 into April; Dec 31 across new year; subtracting months; end of month falling on weekends; anchor rules; and DST if local times are involved. To extract a date from an `Instant`, convert it to the **business time zone** before calling `toLocalDate()`.
 
-**Bài 1.** Năm 2100 và 2400 có nhuận? — 2100 **không**, 2400 **có**.
+**Exercise 1.** Are 2100 and 2400 leap years? — 2100 **no**, 2400 **yes**.
 
-**Bài 2.** Ngày cuối tháng 2/2028:
+**Exercise 2.** Last day of February 2028:
 
 ```java
 LocalDate last = YearMonth.of(2028, 2).atEndOfMonth();
 // 2028-02-29.
 ```
 
-**Bài 3.** 31/1/2025 cộng một tháng là ngày nào?
+**Exercise 3.** What date is 2025-01-31 plus one month?
 
 ```java
 LocalDate result = LocalDate.of(2025, 1, 31).plusMonths(1);
 // 2025-02-28.
 ```
 
-**Bài 4.** 31/1/2024 cộng hai tháng trực tiếp so với cộng một tháng hai lần. — Lần lượt **31/3** và **29/3**. Bước trung gian qua tháng 2 đã điều chỉnh ngày.
+**Exercise 4.** Adding two months directly to 2024-01-31 vs. adding one month twice. — Respectively **Mar 31** and **Mar 29**. The intermediate step through February clamped the day.
 
-**Bài 5.** Sinh các ngày cuối tháng 2, 3 và 4/2024:
+**Exercise 5.** Generate the last days of February, March, and April 2024:
 
 ```java
 YearMonth feb = YearMonth.of(2024, 2);
@@ -532,24 +532,24 @@ List<LocalDate> dates = IntStream.range(0, 3)
 // [2024-02-29, 2024-03-31, 2024-04-30].
 ```
 
-**Bài 6.** Cần ngày 30 hàng tháng nhưng tháng 2 không có ngày 30. Tháng 3 sau tháng 2/2024 nên là ngày 29 hay 30? — **30/3**, vì ngày neo là 30, không phải ngày đã clamp tháng trước.
+**Exercise 6.** Day 30 of every month is needed, yet February has no day 30. Should March after Feb 2024 be the 29th or the 30th? — **Mar 30**, because the anchor is day 30, not the clamped date of the previous month.
 
-**Bài 7.** 29/2/2024 cộng một năm theo `LocalDate.plusYears` ra ngày nào? — **28/2/2025**; nếu hợp đồng cần 1/3, phải thiết kế policy riêng.
+**Exercise 7.** What does `LocalDate.plusYears` return for 2024-02-29 plus one year? — **2025-02-28**; if a contract specifies Mar 1, design an explicit policy.
 
-**Bài 8.** `Period.ofMonths(1)` có giống `Duration.ofDays(30)` không? — **Không**. Một lượng tháng lịch và 30×24 giờ thực là các khái niệm khác nhau.
+**Exercise 8.** Is `Period.ofMonths(1)` the same as `Duration.ofDays(30)`? — **No**. A calendar month amount and 30 × 24 real hours are different concepts.
 
-**Bài 9.** Tại Paris ngày chuyển DST, “ngày mai cùng giờ địa phương” và “sau đúng 24 giờ” có chắc cùng kết quả? — **Không**. Dùng `plusDays` cho lịch địa phương, `Duration` cho thời lượng thực.
+**Exercise 9.** In Paris on a DST transition day, do "tomorrow at the same local time" and "after exactly 24 hours" always yield the same result? — **No**. Use `plusDays` for local calendar time and `Duration` for elapsed time.
 
-**Bài 10.** `YearMonth.atDay(31)` với tháng 4 có tự về ngày 30 không? — **Không**; ném `DateTimeException`. Dùng `atEndOfMonth` khi ý định là cuối tháng.
+**Exercise 10.** Does `YearMonth.atDay(31)` on April automatically fall back to day 30? — **No**; it throws `DateTimeException`. Use `atEndOfMonth` when end-of-month is intended.
 
-## 12. Nguồn tham khảo API hiện hành
+## 12. Current API References
 
-- [Oracle Java SE 25 — LocalDate](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html): `isLeapYear`, `lengthOfMonth`, `plusDays`, `plusMonths`, `plusYears` và quy tắc clamp.
+- [Oracle Java SE 25 — LocalDate](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html): `isLeapYear`, `lengthOfMonth`, `plusDays`, `plusMonths`, `plusYears`, and clamp rules.
 - [Oracle Java SE 25 — Year](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Year.html): `isLeap`, `length`.
 - [Oracle Java SE 25 — YearMonth](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/YearMonth.html): `lengthOfMonth`, `atDay`, `atEndOfMonth`.
 - [Oracle Java SE 25 — TemporalAdjusters](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalAdjusters.html): `lastDayOfMonth`.
-- [Oracle Java SE 25 — Period](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Period.html) và [Duration](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html): calendar period đối chiếu elapsed duration.
-- [Oracle Java SE 25 — ZonedDateTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html): local timeline, `plusDays` và DST.
-- [Oracle Java SE 8 — java.time](https://docs.oracle.com/javase/8/docs/api/java/time/package-summary.html): API nền tảng đã xuất hiện từ Java 8.
+- [Oracle Java SE 25 — Period](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Period.html) and [Duration](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html): calendar period vs. elapsed duration.
+- [Oracle Java SE 25 — ZonedDateTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html): local timeline, `plusDays`, and DST.
+- [Oracle Java SE 8 — java.time](https://docs.oracle.com/javase/8/docs/api/java/time/package-summary.html): foundational API introduced in Java 8.
 
-**Tóm tắt:** `YearMonth.atEndOfMonth()` là giải pháp rõ ràng cho cuối tháng; `Year.isLeap` xử lý ngoại lệ năm chia hết 100/400; `plusMonths` và `plusYears` tự điều chỉnh ngày không còn hợp lệ nhưng **không ghi nhớ ngày neo cũ**. Lịch định kỳ đúng phải được tính lại từ tháng/năm mục tiêu và chính sách ngày neo, không cộng lặp trên kết quả đã clamp.
+**Summary:** `YearMonth.atEndOfMonth()` is the clearest solution for month-end dates; `Year.isLeap` handles the 100/400 century exceptions; `plusMonths` and `plusYears` adjust nonexistent dates yet **do not remember the old anchor day**. Correct recurring schedules must be recomputed from the target year/month and anchor-day policy, not by chaining repeatedly onto clamped results.

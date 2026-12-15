@@ -1,87 +1,87 @@
-# Lập danh mục ứng dụng, dependency, plugin và agent cần nâng cấp
+# Inventorying Applications, Dependencies, Plugins, and Agents for Upgrade
 
-## 1. Vì sao phải lập danh mục trước khi nâng cấp?
+## 1. Why Create an Inventory Before Upgrading?
 
-Nâng cấp lên Java 21 không chỉ là đổi phiên bản JDK trong một lệnh build. Một hệ thống thường gồm nhiều ứng dụng, job nền, công cụ build, thư viện bắc cầu, plugin, Java agent, native library và môi trường triển khai. Chỉ một thành phần không tương thích cũng có thể làm build thất bại, khiến ứng dụng không khởi động hoặc gây lỗi chỉ xuất hiện khi một tính năng hiếm được sử dụng.
+Upgrading to Java 21 is not just changing the JDK version in a single build command. A system typically consists of multiple applications, background jobs, build tools, transitive libraries, plugins, Java agents, native libraries, and deployment environments. Even a single incompatible component can break the build, prevent an application from starting, or cause errors that only appear when a rarely used feature is exercised.
 
-Danh mục migration (migration inventory) giúp trả lời:
+A migration inventory helps answer:
 
-- Có những JVM application nào cần chuyển sang Java 21?
-- Ứng dụng đang build, test và chạy bằng JDK nào?
-- Dependency trực tiếp và bắc cầu nào cần xác minh hoặc nâng phiên bản?
-- Maven/Gradle plugin, compiler, test runner và annotation processor có hỗ trợ JDK mục tiêu không?
-- Agent, profiler, APM, coverage tool hoặc native library nào được nạp vào JVM?
-- Thành phần nào đã được kiểm thử, thành phần nào còn thiếu bằng chứng và ai chịu trách nhiệm?
+- Which JVM applications need to be moved to Java 21?
+- Which JDK is each application currently built, tested, and run with?
+- Which direct and transitive dependencies need verification or version upgrades?
+- Do Maven/Gradle plugins, compilers, test runners, and annotation processors support the target JDK?
+- Which agents, profilers, APMs, coverage tools, or native libraries are loaded into the JVM?
+- Which components have been tested, which still lack evidence, and who owns them?
 
-Lập danh mục trước khi sửa code để xác định phạm vi và thứ tự nâng cấp. Không nên nâng tất cả dependency cùng lúc nếu chưa biết thành phần nào thực sự gây lỗi; hãy dùng inventory để cô lập thay đổi và theo dõi bằng chứng tương thích.
+Create the inventory before modifying code to establish the scope and upgrade order. Avoid upgrading all dependencies at once before knowing which component actually causes failures; use the inventory to isolate changes and track compatibility evidence.
 
-## 2. Xác định phạm vi ứng dụng và tiến trình JVM
+## 2. Scoping Applications and JVM Processes
 
-Đầu tiên, liệt kê mọi thứ thực sự chạy trên JVM trong môi trường phát triển, kiểm thử, staging và production. Không chỉ tìm các service chính.
+First, list everything that actually runs on a JVM across development, testing, staging, and production environments. Do not look only for the main services.
 
-| Nhóm | Ví dụ cần đưa vào danh mục |
+| Category | Examples to Include in the Inventory |
 |---|---|
-| Ứng dụng chạy lâu dài | REST API, worker, scheduler, consumer, batch service |
-| Ứng dụng chạy theo lệnh | CLI, migration utility, data import/export, admin tool |
-| Tác vụ theo lịch | Cron job, ETL, report generator, housekeeping job |
-| Kiểm thử | Unit test, integration test, contract test, performance test |
-| Build và release | Maven/Gradle process, code generator, packaging/signing task |
-| Công cụ vận hành | Migration tool, database tool, diagnostic utility, deployment helper |
-| Thành phần nhúng JVM | Plugin chạy trong host application, embedded server hoặc scripting runtime |
+| Long-running applications | REST APIs, workers, schedulers, consumers, batch services |
+| Command-line applications | CLIs, migration utilities, data import/export tools, admin tools |
+| Scheduled tasks | Cron jobs, ETL jobs, report generators, housekeeping jobs |
+| Tests | Unit tests, integration tests, contract tests, performance tests |
+| Build and release | Maven/Gradle processes, code generators, packaging/signing tasks |
+| Operational tools | Migration tools, database tools, diagnostic utilities, deployment helpers |
+| Embedded JVM components | Plugins running inside a host application, embedded servers, or scripting runtimes |
 
-Với mỗi ứng dụng, xác định nơi JVM được khởi chạy: systemd/service manager, container entrypoint, Kubernetes workload, application server, CI runner, IDE hoặc script vận hành. Một ứng dụng có thể có nhiều process với JDK và JVM arguments khác nhau, ví dụ process chạy service và process chạy migration job.
+For each application, identify where the JVM is launched: systemd/service manager, container entrypoint, Kubernetes workload, application server, CI runner, IDE, or operational scripts. One application may have multiple processes with different JDKs and JVM arguments—for example, a process running the service and a process running a migration job.
 
-Không gộp nhiều tiến trình vào một dòng inventory nếu chúng có cấu hình, chủ sở hữu hoặc vòng đời phát hành khác nhau. Một batch job chạy JDK riêng có thể cần kế hoạch nâng cấp khác với API service cùng repository.
+Do not merge multiple processes into a single inventory row if they have different configurations, owners, or release lifecycles. A batch job running on a separate JDK may require a different upgrade plan from the API service in the same repository.
 
-## 3. Phân biệt JDK dùng để build, toolchain và runtime
+## 3. Distinguishing Build JDK, Toolchain, and Runtime JDK
 
-Một nguyên nhân thường gặp khiến migration bị bỏ sót là nhầm lẫn JDK chạy build với JDK dùng để biên dịch và JDK chạy ứng dụng.
+A common cause of missed migration issues is confusing the JDK that runs the build with the JDK used for compilation and the JDK that runs the application.
 
-| Thành phần | Câu hỏi cần ghi nhận |
+| Component | Questions to Record |
 |---|---|
-| Build JVM | Maven/Gradle daemon hoặc build process đang chạy bằng JDK nào? |
-| Compiler toolchain | `javac` nào biên dịch source? Có toolchain được cấu hình rõ không? |
-| Source/API target | Source language level và Java API target là bao nhiêu? |
-| Test JVM | Unit/integration test chạy bằng JDK nào? Có forked test process không? |
-| Runtime JVM | Container, VM hoặc server production sử dụng JDK vendor/build nào? |
-| Diagnostic JVM | JFR, profiler, attach tool và script vận hành dùng JDK nào? |
+| Build JVM | Which JDK runs the Maven/Gradle daemon or build process? |
+| Compiler toolchain | Which `javac` compiles the source? Is a toolchain explicitly configured? |
+| Source/API target | What are the source language level and Java API target? |
+| Test JVM | Which JDK runs unit/integration tests? Are there forked test processes? |
+| Runtime JVM | Which JDK vendor/build do production containers, VMs, or servers use? |
+| Diagnostic JVM | Which JDK do JFR, profilers, attach tools, and operational scripts use? |
 
-Ví dụ, Gradle daemon có thể chạy bằng một JDK, trong khi Java toolchain được cấu hình để biên dịch và chạy test bằng JDK 21. Ngược lại, build thành công trên máy developer không chứng minh container production đang dùng đúng runtime.
+For example, the Gradle daemon may run on one JDK while the Java toolchain is configured to compile and run tests on JDK 21. Conversely, a successful build on a developer machine does not prove that production containers are using the right runtime.
 
-Khi chuyển target lên Java 21, cần hiểu vai trò của `--release`:
+When targeting Java 21, understand the role of `--release`:
 
 ```bash
 javac --release 21 -d out src/main/java/example/App.java
 ```
 
-`--release 21` chọn source rules, class-file target và tập Java SE API được phép dùng cho release 21. Nó hữu ích hơn việc chỉ đặt `-source` và `-target` riêng lẻ khi cần bảo đảm code không vô tình tham chiếu API của JDK mới hơn. Nó không chọn JDK runtime để triển khai ứng dụng.
+`--release 21` selects the source rules, class-file target, and the set of Java SE APIs permitted for release 21. It is more useful than setting `-source` and `-target` separately when you need to ensure code does not accidentally reference APIs from a newer JDK. It does not select the runtime JDK used to deploy the application.
 
-Trong Maven, kiểm tra `maven-compiler-plugin` và cấu hình `release`; trong Gradle, kiểm tra Java toolchain và `options.release`. Đồng thời xác nhận test task cũng chạy trên đúng JDK mục tiêu. Không chỉ đổi `JAVA_HOME` rồi giả định mọi task đã dùng Java 21.
+In Maven, check `maven-compiler-plugin` and the `release` configuration; in Gradle, check the Java toolchain and `options.release`. Also confirm that test tasks run on the intended target JDK. Do not simply change `JAVA_HOME` and assume every task already uses Java 21.
 
-## 4. Lập danh mục dependency trực tiếp và bắc cầu
+## 4. Inventorying Direct and Transitive Dependencies
 
-Dependency inventory phải bao gồm các dependency theo từng scope/configuration, không chỉ các thư viện được import trong source.
+The dependency inventory must include dependencies by scope/configuration, not only libraries imported in source code.
 
-Các nhóm nên kiểm tra:
+Categories to inspect:
 
-- Runtime dependency: framework, HTTP client, JDBC driver, ORM, serialization, logging và messaging client.
-- Compile-time dependency: API, annotation, code-generation API và thư viện được dùng khi biên dịch.
-- Test dependency: JUnit, Mockito, MockK, test container, mock server, coverage và assertion library.
-- Annotation processor/compiler plugin: Lombok, MapStruct, Error Prone, Checker Framework hoặc processor riêng.
-- Build-time dependency: code generator, shading, packaging, signing, bytecode enhancement và documentation tool.
-- Native/transitive dependency: thư viện JNI/JNA, thư viện platform-specific và các artifact được nạp động.
+- Runtime dependencies: frameworks, HTTP clients, JDBC drivers, ORMs, serialization, logging, and messaging clients.
+- Compile-time dependencies: APIs, annotations, code-generation APIs, and libraries used during compilation.
+- Test dependencies: JUnit, Mockito, MockK, test containers, mock servers, coverage, and assertion libraries.
+- Annotation processors/compiler plugins: Lombok, MapStruct, Error Prone, Checker Framework, or custom processors.
+- Build-time dependencies: code generators, shading, packaging, signing, bytecode enhancement, and documentation tools.
+- Native/transitive dependencies: JNI/JNA libraries, platform-specific libraries, and dynamically loaded artifacts.
 
-Với mỗi dependency, ghi version đang dùng, version dự kiến, scope, nguồn kéo vào (direct/transitive), chức năng được sử dụng, bằng chứng hỗ trợ Java 21 và hành động cần làm.
+For each dependency, record the current version, target version, scope, source (direct/transitive), features used, Java 21 support evidence, and required action.
 
-### 4.1. Kiểm tra dependency graph bằng Maven
+### 4.1. Inspecting the Dependency Graph with Maven
 
-In cây dependency của project:
+Print the project's dependency tree:
 
 ```bash
 mvn dependency:tree
 ```
 
-Có thể giới hạn theo scope hoặc tìm một artifact cụ thể:
+You can filter by scope or locate a specific artifact:
 
 ```bash
 mvn dependency:tree -Dscope=runtime
@@ -89,276 +89,276 @@ mvn dependency:tree -Dscope=test
 mvn dependency:tree -Dincludes=groupId:artifactId
 ```
 
-Khi một thư viện chỉ xuất hiện trong test runtime, không nhất thiết phải nâng nó cùng runtime dependency của ứng dụng. Ngược lại, dependency được đóng gói vào fat JAR hoặc container image phải được kiểm tra theo đúng artifact triển khai.
+When a library appears only in the test runtime, it does not necessarily need to be upgraded together with the application's runtime dependencies. Conversely, dependencies packaged into a fat JAR or container image must be verified against the exact deployed artifact.
 
-### 4.2. Kiểm tra dependency graph bằng Gradle
+### 4.2. Inspecting the Dependency Graph with Gradle
 
-Liệt kê configuration tương ứng:
+List the relevant configurations:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Truy ngược nguồn của một dependency:
+Trace the origin of a dependency:
 
 ```bash
 ./gradlew dependencyInsight --dependency byte-buddy --configuration testRuntimeClasspath
 ```
 
-Trên Windows có thể dùng `gradlew.bat`. Thay configuration theo project thực tế, vì Android, plugin, integration test hoặc custom source set có thể có classpath riêng.
+On Windows, `gradlew.bat` can be used. Adjust the configuration names to match the actual project, because Android, plugins, integration tests, or custom source sets may have separate classpaths.
 
-### 4.3. Không chỉ dựa vào file khai báo
+### 4.3. Do Not Rely Only on Declaration Files
 
-Dependency tree cho biết quan hệ được build tool giải quyết, nhưng chưa chắc phản ánh toàn bộ thành phần được triển khai. Kiểm tra thêm:
+The dependency tree shows relationships resolved by the build tool, but it may not reflect all deployed components. Also check:
 
-- Fat JAR, shaded JAR, WAR/EAR và thư mục `lib` trong image.
-- Dependency được tải bằng classloader tùy chỉnh hoặc plugin runtime.
-- JAR được copy thủ công vào server hoặc mount từ volume.
-- Dependency lockfile, BOM và version catalog.
-- SBOM hoặc danh sách artifact được tạo ở pipeline release.
+- Fat JARs, shaded JARs, WAR/EAR archives, and `lib` directories inside images.
+- Dependencies loaded by custom classloaders or plugin runtimes.
+- JARs copied manually onto servers or mounted from volumes.
+- Dependency lockfiles, BOMs, and version catalogs.
+- SBOMs or artifact lists generated by release pipelines.
 
-Nếu có nhiều module, tạo inventory theo từng deployable artifact. Không lấy dependency tree của root project rồi coi đó là toàn bộ dependency của mọi service.
+If there are multiple modules, create the inventory per deployable artifact. Do not take the root project's dependency tree and treat it as the complete dependency list of every service.
 
-## 5. Kiểm tra framework và thư viện tích hợp
+## 5. Checking Frameworks and Integrated Libraries
 
-Một thư viện có thể biên dịch được với Java 21 nhưng vẫn gặp vấn đề lúc chạy do reflection, bytecode generation, classloader, TLS, serialization hoặc thay đổi hành vi runtime. Với mỗi framework, kiểm tra release notes và compatibility matrix của đúng phiên bản.
+A library may compile with Java 21 and still fail at runtime due to reflection, bytecode generation, classloaders, TLS, serialization, or runtime behavioral changes. For each framework, check the release notes and compatibility matrix for the exact version.
 
-Các nhóm quan trọng:
+Important categories:
 
-| Nhóm | Ví dụ cần xác minh |
+| Category | Examples to Verify |
 |---|---|
-| Application framework | Spring, Jakarta EE runtime, Quarkus, Micronaut hoặc framework nội bộ |
-| Server/container | Servlet container, application server, embedded server và plugin container |
-| Database | JDBC driver, connection pool, ORM, migration tool và database client |
-| Messaging | Kafka/RabbitMQ client, JMS implementation và serialization format |
-| HTTP/network | HTTP client, Netty, TLS provider, proxy integration và DNS resolver |
-| Serialization | Jackson, JSON-B, protobuf, Avro, Kryo hoặc thư viện binary format |
-| Logging/metrics/tracing | SLF4J implementation, Log4j, OpenTelemetry, APM SDK và exporter |
-| Security | Authentication provider, crypto provider, keystore/truststore và SSO client |
-| Test/mocking | JUnit, Mockito, MockK, Byte Buddy, ASM và test runtime |
+| Application frameworks | Spring, Jakarta EE runtime, Quarkus, Micronaut, or internal frameworks |
+| Servers/containers | Servlet containers, application servers, embedded servers, and plugin containers |
+| Databases | JDBC drivers, connection pools, ORMs, migration tools, and database clients |
+| Messaging | Kafka/RabbitMQ clients, JMS implementations, and serialization formats |
+| HTTP/networking | HTTP clients, Netty, TLS providers, proxy integrations, and DNS resolvers |
+| Serialization | Jackson, JSON-B, protobuf, Avro, Kryo, or binary format libraries |
+| Logging/metrics/tracing | SLF4J implementations, Log4j, OpenTelemetry, APM SDKs, and exporters |
+| Security | Authentication providers, crypto providers, keystores/truststores, and SSO clients |
+| Testing/mocking | JUnit, Mockito, MockK, Byte Buddy, ASM, and test runtimes |
 
-Không chỉ kiểm tra “thư viện hỗ trợ Java 21”. Cần xác minh cả framework version, JDK support range, phiên bản dependency bắc cầu và tính năng ứng dụng thực sự sử dụng. Một thư viện có thể hỗ trợ JDK 21 nhưng phiên bản cũ đang dùng trong ứng dụng đã hết hỗ trợ hoặc chứa lỗi đã được sửa ở bản mới.
+Do not just check whether "the library supports Java 21." Verify the framework version, JDK support range, transitive dependency versions, and the features the application actually uses. A library may support JDK 21 while the older version currently used in the application is end-of-life or contains bugs fixed in newer releases.
 
-## 6. Lập danh mục Maven/Gradle plugin và build extension
+## 6. Inventorying Maven/Gradle Plugins and Build Extensions
 
-Build có thể thất bại trước khi source code được biên dịch vì plugin hoặc build extension chạy bằng JDK mới chưa tương thích.
+Builds can fail before source code is even compiled because a plugin or build extension runs on an incompatible new JDK.
 
 ### 6.1. Maven
 
-Kiểm tra cả Maven distribution/wrapper và plugin trong `pom.xml`, parent POM, profile, plugin management và extension. Những plugin thường cần xác minh gồm:
+Check both the Maven distribution/wrapper and plugins in `pom.xml`, parent POMs, profiles, plugin management, and extensions. Plugins that commonly need verification include:
 
 - `maven-compiler-plugin`: compiler JDK, `release`, annotation processing.
-- `maven-surefire-plugin` và `maven-failsafe-plugin`: test JVM, fork, module path và provider.
-- `maven-enforcer-plugin`: rule về JDK, Maven và dependency convergence.
-- `maven-jar-plugin`, `maven-war-plugin`, `maven-shade-plugin`: đóng gói và manifest.
-- `maven-javadoc-plugin`: doclet và JDK API compatibility.
-- `maven-checkstyle-plugin`, SpotBugs, PMD và các static analysis plugin.
-- JaCoCo hoặc coverage plugin khác: agent và khả năng instrument class file.
-- Plugin tạo source/resource, ORM metamodel, protobuf hoặc client code.
+- `maven-surefire-plugin` and `maven-failsafe-plugin`: test JVM, forking, module path, and providers.
+- `maven-enforcer-plugin`: rules for JDK, Maven, and dependency convergence.
+- `maven-jar-plugin`, `maven-war-plugin`, `maven-shade-plugin`: packaging and manifests.
+- `maven-javadoc-plugin`: doclets and JDK API compatibility.
+- `maven-checkstyle-plugin`, SpotBugs, PMD, and static analysis plugins.
+- JaCoCo or other coverage plugins: agents and class-file instrumentation capability.
+- Plugins generating sources/resources, ORM metamodels, protobuf, or client code.
 
-Ghi lại Maven Wrapper version và Maven runtime JDK. Plugin có thể được quản lý tập trung trong parent POM hoặc được thêm qua build extension nên tìm trong một `pom.xml` duy nhất là chưa đủ.
+Record the Maven Wrapper version and Maven runtime JDK. Plugins may be centrally managed in a parent POM or added via build extensions, so searching a single `pom.xml` is insufficient.
 
 ### 6.2. Gradle
 
-Kiểm tra Gradle Wrapper, Gradle daemon JVM, Java toolchain, plugin DSL, legacy buildscript classpath và custom plugin nội bộ.
+Check the Gradle Wrapper, Gradle daemon JVM, Java toolchain, plugin DSL, legacy buildscript classpath, and internal custom plugins.
 
-Các nhóm thường gặp:
+Common categories:
 
-- Java/application/library plugin và compiler/test task.
-- Kotlin/Groovy/Scala plugin nếu build có nhiều ngôn ngữ JVM.
-- Spring Boot, Shadow, application packaging và distribution plugin.
-- JaCoCo, test logger, mutation testing và static analysis plugin.
-- Code generation, annotation processor và bytecode enhancement.
-- Custom Gradle plugin hoặc convention plugin trong `buildSrc`/included build.
+- Java/application/library plugins and compiler/test tasks.
+- Kotlin/Groovy/Scala plugins if the build contains multiple JVM languages.
+- Spring Boot, Shadow, application packaging, and distribution plugins.
+- JaCoCo, test loggers, mutation testing, and static analysis plugins.
+- Code generation, annotation processors, and bytecode enhancement.
+- Custom Gradle plugins or convention plugins in `buildSrc`/included builds.
 
-Kiểm tra compatibility matrix của Gradle để xác nhận phiên bản nào có thể chạy trên JDK 21 và phiên bản nào có thể dùng Java 21 toolchain. Đây là hai điều kiện khác nhau; một Gradle release có thể hỗ trợ toolchain JDK 21 trước khi chính Gradle daemon có thể chạy trên JDK đó.
+Check Gradle's compatibility matrix to confirm which version can run on JDK 21 and which version can use a Java 21 toolchain. These are two different conditions; a Gradle release may support a JDK 21 toolchain before the Gradle daemon itself can run on that JDK.
 
-### 6.3. Build plugin cũng là dependency cần quản lý
+### 6.3. Build Plugins Are Also Managed Dependencies
 
-Plugin thường kéo theo thư viện bytecode, ASM, Groovy, Kotlin, parser hoặc agent riêng. Khi plugin lỗi trên Java 21, hãy xác định lỗi đến từ plugin, dependency của plugin, build daemon hay application source. Nâng plugin có thể thay đổi cả dependency graph của build process, do đó lưu lại phiên bản và output của từng lần thử.
+Plugins often pull in bytecode libraries, ASM, Groovy, Kotlin, parsers, or their own agents. When a plugin fails on Java 21, determine whether the error comes from the plugin, a plugin dependency, the build daemon, or application source. Upgrading a plugin can also change the build process's dependency graph, so record the version and output of each attempt.
 
-## 7. Lập danh mục Java agent và công cụ instrumentation
+## 7. Inventorying Java Agents and Instrumentation Tools
 
-Agent cần được inventory riêng vì chúng chạy trong hoặc tác động trực tiếp đến JVM, có thể instrument class, quan sát runtime hoặc thay đổi hành vi thực thi.
+Agents must be inventoried separately because they run inside or directly affect the JVM, and can instrument classes, observe runtime behavior, or alter execution semantics.
 
-Tìm các cách nạp agent trong script, manifest, container command, service configuration và CI:
+Look for agent loading mechanisms in scripts, manifests, container commands, service configurations, and CI:
 
-| Cơ chế | Dấu hiệu cần tìm | Thời điểm nạp |
+| Mechanism | Indicator to Look For | Load Timing |
 |---|---|---|
-| Java startup agent | `-javaagent:/path/agent.jar` | Khi JVM khởi động, gọi `premain` |
-| Native JVM TI agent | `-agentlib:name` hoặc `-agentpath:/path/library` | Khi JVM khởi động |
-| Dynamic Java agent | Attach API, `VirtualMachine.loadAgent`, `agentmain` | Sau khi JVM đã chạy |
-| Dynamic native agent | Attach/serviceability tooling nạp native agent | Sau khi JVM đã chạy |
+| Java startup agent | `-javaagent:/path/agent.jar` | At JVM startup, invokes `premain` |
+| Native JVM TI agent | `-agentlib:name` or `-agentpath:/path/library` | At JVM startup |
+| Dynamic Java agent | Attach API, `VirtualMachine.loadAgent`, `agentmain` | After JVM is already running |
+| Dynamic native agent | Attach/serviceability tooling loading a native agent | After JVM is already running |
 
-Các agent thường gặp gồm APM, tracing, profiler, code coverage, security monitoring, async profiler, test instrumentation và mocking framework. Ghi lại agent artifact, version, vendor, checksum/source, cách nạp, process áp dụng và tính năng phụ thuộc vào agent.
+Common agents include APMs, tracing, profilers, code coverage, security monitoring, async profilers, test instrumentation, and mocking frameworks. Record the agent artifact, version, vendor, checksum/source, loading mechanism, target processes, and features that depend on the agent.
 
-### 7.1. Lưu ý JEP 451 trong Java 21
+### 7.1. JEP 451 Considerations in Java 21
 
-Java 21 phát cảnh báo khi Java agent được nạp động vào một JVM đang chạy. Dynamic loading vẫn được cho phép mặc định trong Java 21, nhưng JEP 451 chuẩn bị cho việc yêu cầu opt in rõ ràng ở release tương lai.
+Java 21 emits warnings when a Java agent is dynamically loaded into a running JVM. Dynamic loading is still allowed by default in Java 21, but JEP 451 prepares for requiring explicit opt-in in a future release.
 
-Khi thấy warning, hãy ghi lại đường dẫn JAR được nạp. Dùng dependency graph, startup command và trace để xác định thư viện nào kích hoạt attach. `-Djdk.instrument.traceUsage` có thể giúp truy tìm việc sử dụng API `java.lang.instrument`:
+When a warning appears, record the path of the loaded JAR. Use the dependency graph, startup command, and traces to identify which library triggers the attach. `-Djdk.instrument.traceUsage` can help trace usage of the `java.lang.instrument` API:
 
 ```bash
 java -Djdk.instrument.traceUsage=true -jar application.jar
 ```
 
-Nếu dynamic attach là nhu cầu vận hành đã được xác nhận trên HotSpot, Java 21 có thể bật rõ ràng:
+If dynamic attach is a confirmed operational requirement on HotSpot, Java 21 allows enabling it explicitly:
 
 ```bash
 java -XX:+EnableDynamicAgentLoading -jar application.jar
 ```
 
-Đây là opt in cho dynamic loading, không chuyển agent thành startup agent. Nếu agent hỗ trợ startup, ưu tiên cấu hình nó bằng `-javaagent` trong JVM arguments và xác minh hướng dẫn của vendor. Không bật cờ chỉ để che warning khi chưa biết agent nào đang được nạp.
+This is an opt-in for dynamic loading; it does not convert an agent into a startup agent. If an agent supports startup loading, prefer configuring it with `-javaagent` in JVM arguments and verify the vendor's guidance. Do not enable the flag just to hide warnings before knowing which agent is being loaded.
 
-## 8. Kiểm tra native library và thành phần phụ thuộc nền tảng
+## 8. Checking Native Libraries and Platform-Dependent Components
 
-Java 21 không làm cho native dependency tự động tương thích. Nếu ứng dụng dùng JNI, JNA, native transport, compression, crypto, database driver có native component hoặc agent native, cần kiểm tra riêng:
+Java 21 does not automatically make native dependencies compatible. If the application uses JNI, JNA, native transport, compression, crypto, database drivers with native components, or native agents, inspect them separately:
 
-- Hệ điều hành và kiến trúc CPU được hỗ trợ (x64, ARM64...).
-- ABI, libc và các native dependency hệ thống.
-- Phiên bản binary được đóng gói hoặc tải trong runtime.
-- `java.library.path`, biến môi trường và vị trí mount library.
-- Native agent được nạp qua `-agentlib`/`-agentpath`.
-- Hành vi shutdown, signal, thread attach/detach và native memory.
+- Supported operating systems and CPU architectures (x64, ARM64, etc.).
+- ABI, libc, and system native dependencies.
+- Binary versions packaged or downloaded at runtime.
+- `java.library.path`, environment variables, and library mount locations.
+- Native agents loaded via `-agentlib`/`-agentpath`.
+- Shutdown behavior, signals, thread attach/detach, and native memory.
 
-Một JAR có thể chạy trên nhiều JDK nhưng native library bên trong chỉ có binary cho một số OS/architecture. Vì vậy, inventory phải ghi cả platform artifact và image nền production.
+A JAR may run on multiple JDKs while the native library inside it only provides binaries for certain OS/architectures. Therefore, the inventory must record both platform artifacts and production base images.
 
-## 9. Tìm API nội bộ JDK và API deprecated
+## 9. Finding JDK Internal APIs and Deprecated APIs
 
-Ứng dụng cũ có thể phụ thuộc vào class nội bộ như `sun.*`, `com.sun.*` hoặc API không thuộc Java SE được cam kết ổn định. Strong encapsulation của JDK đã được tăng cường từ các release trước; khi chuyển lên Java 21, các truy cập phản chiếu hoặc compile-time vào internals có thể tiếp tục gây lỗi hoặc cần cấu hình module access.
+Older applications may depend on internal classes such as `sun.*`, `com.sun.*`, or APIs outside the Java SE stability contract. JDK strong encapsulation was tightened in earlier releases; when moving to Java 21, reflective or compile-time accesses to internals may continue to fail or require module access configuration.
 
-Có thể dùng `jdeps` để tìm phụ thuộc vào JDK internal API:
+You can use `jdeps` to locate dependencies on JDK internal APIs:
 
 ```bash
 jdeps --jdk-internals --multi-release 21 path/to/application.jar
 ```
 
-Có thể dùng `jdeprscan` để rà soát việc sử dụng API deprecated theo release mục tiêu:
+You can use `jdeprscan` to scan for deprecated API usage against the target release:
 
 ```bash
 jdeprscan --release 21 --for-removal path/to/application.jar
 ```
 
-Các công cụ phân tích tĩnh có giới hạn: reflection dựa trên tên chuỗi, service loading, class được tải động, generated code hoặc native code có thể không được phát hiện đầy đủ. Hãy bổ sung tìm kiếm source, runtime test và log.
+Static analysis tools have limitations: string-based reflection, service loading, dynamically loaded classes, generated code, or native code may not be fully detected. Supplement them with source searches, runtime tests, and logs.
 
-Nếu tạm thời cần `--add-exports` hoặc `--add-opens`, ghi rõ module/package, lý do, dependency sở hữu và kế hoạch loại bỏ. Đây là cấu hình mở quyền truy cập module, không phải bằng chứng rằng dependency đã tương thích lâu dài. Ưu tiên API công khai hoặc phiên bản thư viện đã thay thế truy cập internal.
+If `--add-exports` or `--add-opens` is temporarily needed, document the module/package, reason, owning dependency, and removal plan. These configure module access permissions, not proof that a dependency is compatible long-term. Prefer public APIs or library versions that have replaced internal access.
 
-## 10. Kiểm kê preview feature và incubator API
+## 10. Inventorying Preview Features and Incubator APIs
 
-Java 21 có một số tính năng preview hoặc incubator. Nếu code hoặc dependency sử dụng chúng, cần ghi rõ vì preview API gắn với release cụ thể và có thể thay đổi hoặc bị loại bỏ.
+Java 21 includes several preview or incubator features. If code or dependencies use them, document this explicitly because preview APIs are tied to a specific release and may change or be removed.
 
-Trong Java 21, ví dụ có các preview feature như String Templates, Structured Concurrency, Scoped Values, Unnamed Patterns and Variables, và Foreign Function & Memory API; Vector API ở trạng thái incubator. Các tính năng đã được final trong Java 21 như Record Patterns và Pattern Matching for `switch` không cần `--enable-preview`.
+In Java 21, examples include preview features such as String Templates, Structured Concurrency, Scoped Values, Unnamed Patterns and Variables, and the Foreign Function & Memory API; the Vector API is in incubator status. Features finalized in Java 21 such as Record Patterns and Pattern Matching for `switch` do not require `--enable-preview`.
 
-Kiểm tra:
+Check:
 
-- Source có dùng preview API hoặc syntax không?
-- Compiler task có `--enable-preview` không?
-- Test/runtime process có `--enable-preview` tương ứng không?
-- Dependency có bytecode hoặc API phụ thuộc preview/incubator không?
-- Nâng lên JDK release khác có cần viết lại hoặc biên dịch lại phần đó không?
+- Does the source use preview APIs or syntax?
+- Do compiler tasks specify `--enable-preview`?
+- Do test/runtime processes specify the matching `--enable-preview`?
+- Do dependencies contain bytecode or APIs depending on preview/incubator features?
+- Will upgrading to another JDK release require rewriting or recompiling that code?
 
-Không bật `--enable-preview` đại trà chỉ để làm build qua. Chỉ bật khi tính năng preview thực sự là một phần có chủ đích của ứng dụng, và ghi nhận rủi ro phải cập nhật khi đổi JDK release.
+Do not enable `--enable-preview` broadly just to make a build pass. Enable it only when a preview feature is intentionally part of the application, and record the risk of needing updates when changing JDK releases.
 
-## 11. Kiểm tra runtime image, container và cấu hình triển khai
+## 11. Checking Runtime Images, Containers, and Deployment Configurations
 
-Inventory phải đi tới đúng artifact được deploy. Kiểm tra:
+The inventory must reach the exact deployed artifact. Verify:
 
-- Base image và JDK distribution/version tag.
-- Image digest hoặc package version thực tế, tránh chỉ ghi tag trôi nổi.
-- Startup command, `JAVA_HOME`, `PATH` và JVM arguments.
-- Environment variables, truststore, keystore và security provider.
-- CPU/memory limit, container user, filesystem và quyền ghi.
-- Liveness/readiness probe, graceful shutdown và signal handling.
-- Script migration database, init container, sidecar và job chạy một lần.
+- Base image and JDK distribution/version tag.
+- Actual image digest or package version; avoid recording only floating tags.
+- Startup command, `JAVA_HOME`, `PATH`, and JVM arguments.
+- Environment variables, truststores, keystores, and security providers.
+- CPU/memory limits, container user, filesystem, and write permissions.
+- Liveness/readiness probes, graceful shutdown, and signal handling.
+- Database migration scripts, init containers, sidecars, and one-off jobs.
 
-Một pipeline có thể build bằng Java 21 nhưng image production vẫn dùng JDK cũ nếu Dockerfile hoặc deployment manifest không được cập nhật. Cũng có thể runtime image đã chuyển Java 21 nhưng sidecar hoặc migration job vẫn dùng image riêng với JDK khác.
+A pipeline may build with Java 21 while the production image still uses an older JDK if the Dockerfile or deployment manifest is not updated. Likewise, the runtime image may be moved to Java 21 while a sidecar or migration job still uses a separate image with another JDK.
 
-## 12. Mẫu migration inventory
+## 12. Migration Inventory Template
 
-Nên lưu inventory trong hệ thống quản lý migration của nhóm để có owner, trạng thái và bằng chứng. Mỗi dòng tương ứng một thành phần có thể được nâng cấp hoặc xác minh độc lập.
+Store the inventory in the team's migration tracking system so that it has owners, statuses, and evidence. Each row should correspond to a component that can be upgraded or verified independently.
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Component ID | Tên duy nhất của ứng dụng, module, dependency, plugin hoặc agent |
+| Component ID | Unique name of the application, module, dependency, plugin, or agent |
 | Component type | Application / dependency / build plugin / agent / native / runtime image |
-| Owner | Nhóm hoặc người chịu trách nhiệm |
-| Current version | JDK/library/plugin/agent version hiện tại |
-| Target version | Phiên bản hoặc compatibility target cần dùng |
+| Owner | Responsible team or person |
+| Current version | Current JDK/library/plugin/agent version |
+| Target version | Version or compatibility target to use |
 | Scope | Build / compile / test / runtime / production / CI |
-| Usage | Chức năng hoặc module đang sử dụng thành phần |
-| Java 21 evidence | Compatibility matrix, release note, vendor support hoặc test result |
+| Usage | Feature or module using the component |
+| Java 21 evidence | Compatibility matrix, release notes, vendor support, or test results |
 | Action | Keep / upgrade / replace / remove / investigate |
-| Validation | Build, test, smoke, integration, load hoặc startup test |
+| Validation | Build, test, smoke, integration, load, or startup tests |
 | Status | Not started / investigating / ready / validated / blocked |
-| Evidence link | Log, report, PR, SBOM hoặc tài liệu nhà cung cấp |
+| Evidence link | Logs, reports, PRs, SBOMs, or vendor documentation |
 
-Ví dụ minh họa:
+Illustrative example:
 
 | Component | Type/scope | Current | Target/action | Validation |
 |---|---|---|---|---|
-| `catalog-api` | Application/runtime | JDK 17 | Chạy trên JDK 21 | Startup + integration + load test |
-| `jdbc-driver` | Runtime dependency | Version đang dùng | Xác minh support Java 21; nâng nếu cần | Database integration test |
-| `maven-surefire-plugin` | Build/test plugin | Version đang dùng | Xác minh test fork trên JDK 21 | Unit + integration test |
-| `byte-buddy-agent` | Test agent | Version đang dùng | Xác minh cách attach/startup theo framework | Test có inline mocking |
-| `native-transport` | Native dependency | Binary hiện tại | Xác minh OS/architecture và ABI | Container smoke test |
+| `catalog-api` | Application/runtime | JDK 17 | Run on JDK 21 | Startup + integration + load test |
+| `jdbc-driver` | Runtime dependency | Current version | Verify Java 21 support; upgrade if needed | Database integration test |
+| `maven-surefire-plugin` | Build/test plugin | Current version | Verify test fork on JDK 21 | Unit + integration test |
+| `byte-buddy-agent` | Test agent | Current version | Verify attach/startup behavior per framework | Tests with inline mocking |
+| `native-transport` | Native dependency | Current binary | Verify OS/architecture and ABI | Container smoke test |
 
-Các dòng trên chỉ là ví dụ cách ghi. Hãy điền version và kết quả kiểm chứng từ chính dependency graph và artifact của dự án; không suy đoán target version từ ví dụ.
+These rows are only examples of how to record entries. Fill in versions and verification results from your project's actual dependency graph and artifacts; do not infer target versions from the examples.
 
-## 13. Ma trận xác minh sau khi lập danh mục
+## 13. Post-Inventory Verification Matrix
 
-Không đánh dấu một thành phần “compatible” chỉ vì build thành công. Chọn test theo phạm vi sử dụng:
+Do not mark a component as "compatible" solely because the build succeeded. Choose tests matching the scope of use:
 
-| Phạm vi | Bằng chứng tối thiểu |
+| Scope | Minimum Evidence |
 |---|---|
-| Build tool/plugin | Build sạch trên JDK 21; compiler và packaging hoàn tất |
-| Unit/test dependency | Toàn bộ test liên quan chạy trên đúng test JVM; agent warning/lỗi được giải thích |
-| Runtime dependency | Startup, class loading, reflection, serialization và luồng nghiệp vụ chính hoạt động |
-| Database/messaging/HTTP | Integration test với driver/client và dependency thực tế |
-| Native/agent | Nạp thành công trên OS/architecture đích; chức năng instrumentation hoạt động |
-| Container/deployment | Image đúng JDK, startup command, health check, graceful shutdown và quyền hệ thống đúng |
-| Production behavior | Canary/smoke, error rate, latency, GC và resource metrics đạt tiêu chí |
+| Build tool/plugin | Clean build on JDK 21; compilation and packaging complete |
+| Unit/test dependency | All relevant tests run on the right test JVM; agent warnings/errors explained |
+| Runtime dependency | Startup, class loading, reflection, serialization, and core business flows work |
+| Database/messaging/HTTP | Integration tests with actual drivers/clients and dependencies |
+| Native/agent | Loads successfully on target OS/architecture; instrumentation functions properly |
+| Container/deployment | Image has the right JDK, startup command, health checks, graceful shutdown, and system permissions |
+| Production behavior | Canary/smoke, error rate, latency, GC, and resource metrics meet criteria |
 
-Với thành phần chỉ được dùng ở một nhánh hiếm, thêm test kích hoạt nhánh đó. Test startup thông thường không thể xác nhận một native library hoặc agent được nạp muộn sẽ hoạt động.
+For components used only on a rare branch, add tests that trigger that branch. A standard startup test cannot confirm that a lazily loaded native library or agent will work.
 
-## 14. Quy trình lập danh mục theo thứ tự
+## 14. Step-by-Step Inventory Process
 
-1. **Liệt kê deployable**: service, worker, batch, CLI, test runtime và công cụ vận hành.
-2. **Ghi JDK theo từng process**: build JVM, compiler toolchain, test JVM và production runtime.
-3. **Xuất dependency graph**: direct/transitive theo compile, runtime, test và custom configuration.
-4. **Liệt kê build plugin**: Maven/Gradle wrapper, plugin, extension, annotation processor và custom build logic.
-5. **Tìm agent**: startup flags, Attach API, warning JEP 451, profiler, APM, coverage và mocking.
-6. **Tìm native/internal/preview**: JNI/JNA, JDK internals, deprecated API, preview/incubator và module access flags.
-7. **Kiểm tra artifact triển khai**: JAR/WAR/image, startup scripts, base image, environment và deployment manifest.
-8. **Đối chiếu compatibility evidence**: support matrix, release notes, issue tracker và test với JDK 21.
-9. **Gán owner và hành động**: upgrade, replace, remove hoặc investigate; ghi blocker và dependency liên quan.
-10. **Chạy validation theo phạm vi**: build, test, integration, native/agent smoke, deployment và performance baseline.
+1. **List deployables**: services, workers, batch jobs, CLIs, test runtimes, and operational tools.
+2. **Record JDK per process**: build JVM, compiler toolchain, test JVM, and production runtime.
+3. **Export dependency graphs**: direct/transitive across compile, runtime, test, and custom configurations.
+4. **List build plugins**: Maven/Gradle wrappers, plugins, extensions, annotation processors, and custom build logic.
+5. **Find agents**: startup flags, Attach API, JEP 451 warnings, profilers, APMs, coverage, and mocking.
+6. **Find native/internal/preview usage**: JNI/JNA, JDK internals, deprecated APIs, preview/incubator usage, and module access flags.
+7. **Inspect deployment artifacts**: JARs/WARs/images, startup scripts, base images, environment, and deployment manifests.
+8. **Cross-check compatibility evidence**: support matrices, release notes, issue trackers, and JDK 21 test runs.
+9. **Assign owners and actions**: upgrade, replace, remove, or investigate; record blockers and related dependencies.
+10. **Run scoped validation**: build, unit/integration tests, native/agent smoke tests, deployment checks, and performance baselines.
 
-## 15. Checklist hoàn tất inventory
+## 15. Inventory Completion Checklist
 
-Trước khi chuyển sang bước nâng cấp, xác nhận:
+Before moving to the upgrade phase, confirm:
 
-- [ ] Đã liệt kê tất cả JVM application, job, CLI và test process.
-- [ ] Đã ghi riêng JDK build, compiler toolchain, test JVM và production runtime.
-- [ ] Đã kiểm tra direct/transitive dependency ở mọi scope/configuration.
-- [ ] Đã kiểm tra artifact đóng gói và dependency được tải động.
-- [ ] Đã liệt kê Maven/Gradle wrapper, plugin, extension và annotation processor.
-- [ ] Đã liệt kê Java agent, native agent và cách nạp của từng agent.
-- [ ] Đã điều tra warning dynamic attach theo JEP 451 nếu xuất hiện.
-- [ ] Đã rà soát native library, JDK internal API và preview/incubator usage.
-- [ ] Đã xác minh container image, startup flags, truststore và deployment scripts.
-- [ ] Mỗi thành phần có owner, action, status và bằng chứng Java 21.
-- [ ] Đã xác định thành phần chưa tương thích hoặc chưa đủ bằng chứng làm blocker.
+- [ ] All JVM applications, jobs, CLIs, and test processes are listed.
+- [ ] Build JDK, compiler toolchain, test JVM, and production runtime are recorded separately.
+- [ ] Direct/transitive dependencies are checked across every scope/configuration.
+- [ ] Packaged artifacts and dynamically loaded dependencies are inspected.
+- [ ] Maven/Gradle wrappers, plugins, extensions, and annotation processors are listed.
+- [ ] Java agents, native agents, and each agent's loading mechanism are listed.
+- [ ] Dynamic attach warnings under JEP 451 have been investigated if present.
+- [ ] Native libraries, JDK internal APIs, and preview/incubator usage have been reviewed.
+- [ ] Container images, startup flags, truststores, and deployment scripts are verified.
+- [ ] Each component has an owner, action, status, and Java 21 evidence.
+- [ ] Incompatible components or components lacking sufficient evidence are flagged as blockers.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Java SE 21 Migration Guide](https://docs.oracle.com/en/java/javase/21/migrate/): thay đổi cần kiểm tra khi chuyển ứng dụng sang JDK 21.
-- [Java SE 21 `jdeps` tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeps.html): phân tích dependency và JDK internal API.
-- [Java SE 21 `jdeprscan` tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeprscan.html): rà soát việc sử dụng API deprecated.
-- [Java SE 21 `javac` tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html): `--release`, source và target platform.
-- [JEP 451 — Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451): cảnh báo và chính sách dynamic agent loading.
-- [Java SE 21 Instrumentation API](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/package-summary.html): startup và dynamic Java agent.
-- [Java SE 21 Attach API](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.attach/com/sun/tools/attach/VirtualMachine.html): attach vào JVM đang chạy.
-- [Gradle Java compatibility](https://docs.gradle.org/current/userguide/compatibility.html): phân biệt Java version dùng để chạy Gradle và Java toolchain.
+- [Java SE 21 Migration Guide](https://docs.oracle.com/en/java/javase/21/migrate/): changes to check when moving applications to JDK 21.
+- [Java SE 21 `jdeps` tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeps.html): analyze dependencies and JDK internal APIs.
+- [Java SE 21 `jdeprscan` tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeprscan.html): scan for deprecated API usage.
+- [Java SE 21 `javac` tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html): `--release`, source, and target platform.
+- [JEP 451 — Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451): warnings and policy for dynamic agent loading.
+- [Java SE 21 Instrumentation API](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/package-summary.html): startup and dynamic Java agents.
+- [Java SE 21 Attach API](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.attach/com/sun/tools/attach/VirtualMachine.html): attaching to a running JVM.
+- [Gradle Java compatibility](https://docs.gradle.org/current/userguide/compatibility.html): distinguishing the Java version used to run Gradle from the Java toolchain.
 
-Migration inventory tốt phải bao phủ toàn bộ đường đi từ build đến runtime: ứng dụng, JDK/toolchain, dependency, plugin, agent, native library và deployment image. Khi mỗi thành phần có owner, phiên bản hiện tại, mục tiêu, bằng chứng tương thích Java 21 và bước xác minh cụ thể, nhóm có thể nâng cấp có kiểm soát, xử lý blocker đúng nơi và tránh bỏ sót lỗi chỉ xuất hiện trong test hoặc production.
+A good migration inventory covers the full path from build to runtime: applications, JDKs/toolchains, dependencies, plugins, agents, native libraries, and deployment images. When each component has an owner, current version, target, Java 21 compatibility evidence, and specific verification steps, the team can upgrade in a controlled manner, resolve blockers in the right place, and avoid missing bugs that only surface in tests or production.

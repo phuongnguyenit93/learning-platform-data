@@ -1,25 +1,25 @@
-# Factory method có tên cho các cách tạo record có ý nghĩa nghiệp vụ
+# Named Factory Methods for Domain-Meaningful Ways to Create Records
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá các cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này hướng dẫn dùng static factory method có tên để diễn đạt ý nghĩa nghiệp vụ của từng cách tạo record, tổ chức xác thực và chuyển đổi dữ liệu nhất quán.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still useful in modern Java, especially `record`. This lesson guides you through using named static factory methods to express the domain intent of each way of constructing a record, organizing validation and data conversion consistently.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích static factory method là gì và phân biệt nó với constructor.
-- Nhận biết khi nào tên constructor chưa diễn đạt rõ ý nghĩa nghiệp vụ.
-- Thiết kế các factory như `of`, `from`, `parse`, `copyOf` hoặc tên miền nghiệp vụ.
-- Đưa xác thực chung vào canonical constructor và để factory xử lý chuyển đổi đầu vào đặc thù.
-- Chọn overload hay factory method dựa trên độ rõ nghĩa của API.
-- Hiểu giới hạn của factory method đối với `public record` và lựa chọn kiểu dữ liệu phù hợp.
-- Kiểm thử kết quả, lỗi đầu vào và hợp đồng của từng factory.
+- Explain what a static factory method is and distinguish it from a constructor.
+- Recognize when a constructor name does not clearly convey domain intent.
+- Design factories such as `of`, `from`, `parse`, `copyOf`, or domain-specific names.
+- Place shared validation in the canonical constructor and let factories handle source-specific input conversion.
+- Choose between overloads and factory methods based on API clarity.
+- Understand the limitation of factory methods on `public record` types and choose the right data type accordingly.
+- Test the results, input errors, and contracts of each factory.
 
-## 1. Static factory method là gì?
+## 1. What Is a Static Factory Method?
 
-Một **static factory method** là phương thức tĩnh trả về một đối tượng của kiểu đang xét hoặc một kiểu tương thích. Trong record, phương thức này thường được khai báo ngay trong thân record và gọi canonical constructor để tạo đối tượng.
+A **static factory method** is a static method that returns an instance of the enclosing type or a compatible type. In a record, this method is usually declared directly inside the record body and calls the canonical constructor to create the instance.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -40,7 +40,7 @@ public record UserId(String value) {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 UserId id = UserId.of(" U-100 ");
@@ -48,41 +48,41 @@ UserId id = UserId.of(" U-100 ");
 System.out.println(id.value()); // U-100
 ```
 
-`UserId.of(...)` là static factory method. Nó không phải constructor vì:
+`UserId.of(...)` is a static factory method. It is not a constructor because:
 
-- Có modifier `static`.
-- Có tên riêng là `of`, không phải tên record `UserId`.
-- Có kiểu trả về `UserId`.
-- Tạo đối tượng bằng cách gọi `new UserId(value)` bên trong.
-- Có thể đặt tên theo ý nghĩa nghiệp vụ và tổ chức logic trước khi tạo record.
+- It has the `static` modifier.
+- It has its own name `of`, not the record name `UserId`.
+- It has return type `UserId`.
+- It creates the object by calling `new UserId(value)` internally.
+- It can be named for its domain meaning and organize logic before creating the record.
 
-Một lời gọi constructor trực tiếp cũng hợp lệ:
+A direct constructor call is also valid:
 
 ```java
 UserId id = new UserId(" U-100 ");
 ```
 
-Cả hai cách đều đi qua canonical constructor, vì vậy cùng áp dụng việc kiểm tra và chuẩn hóa `value`.
+Both approaches pass through the canonical constructor, so both apply the `value` validation and normalization.
 
-## 2. Vì sao cần factory method có tên?
+## 2. Why Use Named Factory Methods?
 
-Constructor luôn có tên trùng với record. Khi record có nhiều cách tạo mang ý nghĩa khác nhau, các lời gọi `new` có thể khó phân biệt nếu chỉ nhìn vào danh sách đối số.
+A constructor always shares the record's name. When a record has multiple creation modes with different meanings, `new` calls can be hard to tell apart from the argument list alone.
 
-Ví dụ một khoảng ngày có thể được tạo theo hai quy ước:
+For example, a date range might be created under two conventions:
 
-- Khoảng đóng: bao gồm cả ngày bắt đầu và ngày kết thúc.
-- Khoảng nửa mở: bao gồm ngày bắt đầu nhưng không bao gồm ngày kết thúc.
+- Closed interval: includes both start date and end date.
+- Half-open interval: includes start date but excludes end date.
 
-Nếu cả hai đều nhận hai tham số `LocalDate`, không thể khai báo hai constructor chỉ khác nhau về ý nghĩa nghiệp vụ vì chữ ký kiểu tham số giống nhau.
+If both take two `LocalDate` parameters, you cannot declare two constructors that differ only in business meaning because their parameter type signatures are identical.
 
-Factory method giải quyết vấn đề bằng tên:
+Factory methods solve this with names:
 
 ```java
 DateRange.closed(start, end);
 DateRange.halfOpen(start, end);
 ```
 
-Người đọc hiểu quy tắc của khoảng ngay tại nơi gọi. Tuy nhiên, **chỉ đổi tên factory không tự thay đổi ngữ nghĩa của dữ liệu**. Record phải lưu hoặc biểu đạt được quy tắc biên đó; nếu record chỉ có hai component `start` và `end`, hai factory không thể tạo ra hai loại khoảng khác nhau sau khi khởi tạo. Ví dụ, record có thể lưu thêm một component mô tả biên kết thúc:
+Readers understand the range rule right at the call site. However, **renaming a factory alone does not change the semantics of the data**. The record must store or represent that boundary rule; if the record only has two components `start` and `end`, two factories cannot produce two distinct kinds of intervals after initialization. For instance, the record can store an extra component describing the ending boundary:
 
 ```java
 import java.time.LocalDate;
@@ -120,37 +120,37 @@ public record DateRange(
 }
 ```
 
-Tên phương thức trở thành một phần của hợp đồng API, còn component `endInclusive` bảo đảm đối tượng lưu được chính sách mà tên factory thể hiện.
+The method name becomes part of the API contract, while the `endInclusive` component ensures the object preserves the policy expressed by the factory name.
 
-Factory có tên đặc biệt hữu ích khi:
+Named factories are especially useful when:
 
-- Có nhiều quy tắc tạo đối tượng từ cùng loại tham số.
-- Đầu vào đến từ nhiều định dạng khác nhau.
-- Có giá trị mặc định mang ý nghĩa nghiệp vụ.
-- Việc tạo cần chuyển đổi, chuẩn hóa hoặc kiểm tra bổ sung.
-- Cần diễn đạt rõ trạng thái đặc biệt như rỗng, mặc định, không giới hạn hoặc giá trị hệ thống.
+- There are multiple creation rules from the same parameter types.
+- Inputs arrive in different formats.
+- There are default values with domain significance.
+- Creation requires conversion, normalization, or extra checks.
+- Special states such as empty, default, unbounded, or system values need clear expression.
 
-## 3. Quy ước đặt tên thường gặp
+## 3. Common Naming Conventions
 
-Tên factory nên mô tả loại đầu vào hoặc ý nghĩa của đối tượng được tạo. Một số tên thường dùng trong Java:
+A factory name should describe the kind of input or the meaning of the created object. Some common names in Java:
 
-| Tên | Ý nghĩa thường gặp | Ví dụ |
+| Name | Common meaning | Example |
 | --- | --- | --- |
-| `of(...)` | Tạo từ các giá trị component đã có đúng kiểu đích | `Money.of(amount, currency)` |
-| `from(...)` | Chuyển đổi từ một nguồn dữ liệu khác | `UserId.from(externalId)` |
-| `parse(...)` | Phân tích chuỗi theo cú pháp xác định | `Version.parse("1.2.0")` |
-| `valueOf(...)` | Chuyển đổi giá trị theo quy ước của kiểu | `UserId.valueOf(raw)` |
-| `copyOf(...)` | Tạo snapshot hoặc bản sao từ dữ liệu khác | `Labels.copyOf(values)` |
-| `empty()` | Tạo giá trị rỗng có ý nghĩa | `SearchFilter.empty()` |
-| Tên miền nghiệp vụ | Nêu rõ mục đích tạo | `ServerPort.https()`, `DateRange.singleDay(date)` |
+| `of(...)` | Create from component values already in target types | `Money.of(amount, currency)` |
+| `from(...)` | Convert from another data source | `UserId.from(externalId)` |
+| `parse(...)` | Parse a string according to a defined syntax | `Version.parse("1.2.0")` |
+| `valueOf(...)` | Convert a value per the type's convention | `UserId.valueOf(raw)` |
+| `copyOf(...)` | Create a snapshot or copy from other data | `Labels.copyOf(values)` |
+| `empty()` | Create a meaningful empty value | `SearchFilter.empty()` |
+| Domain name | Clearly state creation intent | `ServerPort.https()`, `DateRange.singleDay(date)` |
 
-Đây là **quy ước đặt tên**, không phải quy tắc bắt buộc của Java. Hãy dùng tên nhất quán trong cùng API và tránh nhiều tên khác nhau cho cùng một hành vi mà không có lý do rõ ràng.
+These are **naming conventions**, not mandatory Java language rules. Use names consistently within an API and avoid multiple different names for the same behavior without a clear reason.
 
-Một factory method có thể được overload như phương thức Java thông thường, nhưng không nên tạo quá nhiều chữ ký gần giống nhau khiến người gọi khó chọn.
+A factory method can be overloaded like any ordinary Java method, though you should avoid creating too many near-identical signatures that make choosing hard for callers.
 
-## 4. Ví dụ: DateRange với các cách tạo có ý nghĩa
+## 4. Example: `DateRange` with Meaningful Creation Methods
 
-Ở ví dụ này, xét một record đơn giản chỉ biểu diễn khoảng ngày đóng, trong đó ngày bắt đầu và kết thúc đều được tính vào khoảng. Ta có thể đặt bất biến chung trong canonical constructor và tạo các factory diễn đạt từng trường hợp:
+In this example, consider a simple record representing only a closed date range where both start and end dates are included. We can place shared invariants in the canonical constructor and create factories expressing each use case:
 
 ```java
 import java.time.Clock;
@@ -188,7 +188,7 @@ public record DateRange(LocalDate start, LocalDate end) {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 DateRange projectPeriod = DateRange.closed(
@@ -203,9 +203,9 @@ DateRange releaseDay = DateRange.singleDay(
 DateRange currentDay = DateRange.today();
 ```
 
-Các tên `closed`, `singleDay` và `today` nói rõ mục đích tạo đối tượng. Factory `today()` lấy ngày hiện tại theo múi giờ mặc định của JVM thông qua `LocalDate.now()`. Nếu nghiệp vụ cần múi giờ cụ thể, nên nhận `Clock` hoặc `ZoneId` từ bên ngoài để kết quả dễ dự đoán và kiểm thử.
+The names `closed`, `singleDay`, and `today` clearly state the purpose of creating the object. The `today()` factory takes the current date in the JVM's default time zone via `LocalDate.now()`. If the domain requires a specific time zone, accept a `Clock` or `ZoneId` from outside so results are predictable and testable.
 
-Ví dụ factory có nhận Clock:
+Example factory accepting a `Clock`:
 
 ```java
 public static DateRange today(Clock clock) {
@@ -215,13 +215,13 @@ public static DateRange today(Clock clock) {
 }
 ```
 
-Đây là phần phương thức bổ sung bên trong record `DateRange` ở ví dụ trên; các import `Clock`, `LocalDate` và `Objects` đã có trong khai báo đó. Khi truyền `Clock.fixed(...)` trong test, kết quả không phụ thuộc ngày thực tế của máy chạy.
+This is an additional method inside the `DateRange` record from the example above; the `Clock`, `LocalDate`, and `Objects` imports are already present in that declaration. Passing `Clock.fixed(...)` in tests makes the result independent of the machine's actual date.
 
-## 5. Phân biệt of, from và parse qua ví dụ
+## 5. Distinguishing `of`, `from`, and `parse` by Example
 
-Ba tên `of`, `from` và `parse` thường thể hiện ba ý định khác nhau.
+The three names `of`, `from`, and `parse` typically convey three different intents.
 
-### of: đầu vào đã có dạng component
+### `of`: input is already in component form
 
 ```java
 public record UserId(String value) {
@@ -239,9 +239,9 @@ public record UserId(String value) {
 }
 ```
 
-`of` nhận trực tiếp giá trị cùng kiểu với component `String`.
+`of` directly accepts a value of the same type as the `String` component.
 
-### from: chuyển đổi từ một kiểu nguồn
+### `from`: converting from a source type
 
 ```java
 public record UserId(String value) {
@@ -263,9 +263,9 @@ public record UserId(String value) {
 }
 ```
 
-`from` diễn tả việc chuyển số sang biểu diễn `String` của `UserId`. Quy tắc không cho phép ID âm thuộc riêng nguồn đầu vào này, còn bất biến chung về giá trị chuỗi vẫn được canonical constructor kiểm tra.
+`from` expresses converting a number into `UserId`'s `String` representation. The rule disallowing negative IDs belongs specifically to this input source, while the general invariant on the string value is still checked by the canonical constructor.
 
-### parse: phân tích một định dạng văn bản
+### `parse`: parsing a textual format
 
 ```java
 public record UserId(String value) {
@@ -296,7 +296,7 @@ public record UserId(String value) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 UserId direct = UserId.of("U-100");
@@ -308,15 +308,15 @@ System.out.println(converted.value()); // 100
 System.out.println(parsed.value());    // U-100
 ```
 
-Các factory cùng trả về `UserId` nhưng có hợp đồng đầu vào khác nhau. `parse` kiểm tra cú pháp văn bản; `from` chuyển đổi kiểu; `of` nhận giá trị đã ở dạng component.
+All factories return `UserId` yet have distinct input contracts. `parse` validates textual syntax; `from` converts types; `of` accepts values already in component form.
 
-Không cần ép mọi record phải có đủ các tên này. Chỉ tạo factory khi có một cách tạo có ý nghĩa riêng.
+Do not force every record to have all of these names. Add a factory only when there is a distinct, meaningful creation path.
 
-## 6. Đặt bất biến chung ở canonical constructor
+## 6. Place Shared Invariants in the Canonical Constructor
 
-Factory method không nên trở thành nơi duy nhất bảo vệ dữ liệu nếu record có thể được khởi tạo trực tiếp bằng `new`.
+A factory method must not become the sole protector of data if the record can be instantiated directly via `new`.
 
-Ví dụ:
+Example:
 
 ```java
 public record PageRequest(int page, int size) {
@@ -346,7 +346,7 @@ public record PageRequest(int page, int size) {
 }
 ```
 
-Các cách tạo:
+Creation ways:
 
 ```java
 PageRequest first = PageRequest.firstPage(50);
@@ -354,13 +354,13 @@ PageRequest custom = PageRequest.of(3, 25);
 PageRequest defaults = PageRequest.defaults();
 ```
 
-Canonical constructor đảm bảo mọi đối tượng `PageRequest` đều có `page` và `size` hợp lệ, kể cả khi người gọi viết `new PageRequest(0, 10)` trực tiếp.
+The canonical constructor guarantees every `PageRequest` object has valid `page` and `size`, even when a caller writes `new PageRequest(0, 10)` directly.
 
-Factory có thể kiểm tra thêm điều kiện đặc thù của nguồn đầu vào, nhưng không nên lặp lại toàn bộ bất biến chung ở từng factory. Điều này tránh tình trạng một đường tạo kiểm tra dữ liệu, đường khác lại bỏ sót.
+Factories can validate extra conditions specific to their input source, but should not duplicate all shared invariants across every factory. This prevents one creation path from validating data while another misses a check.
 
-## 7. Factory method có thể chuẩn hóa hoặc chuyển đổi trước khi gọi constructor
+## 7. Factory Methods Can Normalize or Convert Before Calling the Constructor
 
-Một factory có thể làm rõ một chính sách chuyển đổi cụ thể trước khi tạo record:
+A factory can make a specific conversion policy explicit before creating the record:
 
 ```java
 import java.util.Locale;
@@ -398,16 +398,16 @@ public record CountryCode(String value) {
 }
 ```
 
-Hai factory có mục đích khác nhau:
+The two factories serve different purposes:
 
-- `fromUserInput` chấp nhận khoảng trắng hai đầu và chữ thường vì canonical constructor chuẩn hóa.
-- `parseStrict` yêu cầu chuỗi đầu vào có đúng hai chữ cái ASCII trước khi chuyển đến canonical constructor.
+- `fromUserInput` accepts surrounding whitespace and lowercase because the canonical constructor normalizes them.
+- `parseStrict` requires the input string to have exactly two ASCII letters before passing it to the canonical constructor.
 
-Sau đó canonical constructor vẫn áp dụng bất biến chung. Factory kiểm tra yêu cầu riêng của nguồn dữ liệu; canonical constructor bảo vệ trạng thái cuối cùng của record.
+Afterward, the canonical constructor still applies the shared invariant. The factory checks source-specific requirements; the canonical constructor protects the record's final state.
 
-## 8. Factory cho giá trị mặc định và trạng thái đặc biệt
+## 8. Factories for Default Values and Special States
 
-Factory method có tên đặc biệt hữu ích khi một giá trị mặc định có ý nghĩa nghiệp vụ. Ví dụ:
+Named factory methods are especially helpful when a default value carries business meaning. Example:
 
 ```java
 public record ServerPort(int value) {
@@ -432,7 +432,7 @@ public record ServerPort(int value) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 ServerPort web = ServerPort.http();
@@ -440,13 +440,13 @@ ServerPort secureWeb = ServerPort.https();
 ServerPort custom = ServerPort.of(8443);
 ```
 
-Tên `http()` và `https()` thể hiện ý nghĩa nghiệp vụ rõ hơn `new ServerPort(80)` hoặc `new ServerPort(443)`.
+The names `http()` and `https()` express business meaning more clearly than `new ServerPort(80)` or `new ServerPort(443)`.
 
-Không nên dùng factory tên `default()` hoặc `empty()` nếu khái niệm mặc định/rỗng không rõ nghĩa trong miền dữ liệu. Tên phải giúp người gọi hiểu giá trị được tạo đại diện cho điều gì.
+Avoid factories named `default()` or `empty()` if the concept of default/empty is ambiguous in the domain. Names should help callers understand what the created value represents.
 
-## 9. Factory method với collection: copyOf
+## 9. Factory Methods with Collections: `copyOf`
 
-Khi record lưu một collection, factory `copyOf` có thể diễn đạt rõ rằng dữ liệu đầu vào được chụp thành một bản sao không thể sửa đổi qua API collection thông thường.
+When a record stores a collection, a `copyOf` factory can clearly express that input data is captured as a copy that cannot be modified via ordinary collection APIs.
 
 ```java
 import java.util.List;
@@ -477,20 +477,20 @@ public record Labels(List<String> values) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Labels labels = Labels.copyOf(List.of("java", "record"));
 Labels none = Labels.empty();
 ```
 
-Canonical constructor vẫn dùng `List.copyOf` để bảo vệ mọi đường khởi tạo, kể cả `new Labels(mutableList)`. Factory `copyOf` mở rộng kiểu nguồn thành `Iterable`, sao chép dữ liệu và tạo record. `empty` diễn đạt trạng thái không có nhãn.
+The canonical constructor still uses `List.copyOf` to protect every construction path, including `new Labels(mutableList)`. The `copyOf` factory widens the source type to `Iterable`, copies the elements, and creates the record. `empty` expresses the state with no labels.
 
-`List.copyOf` tạo danh sách không thể sửa đổi và không chấp nhận phần tử null. Đây là sao chép cấu trúc nông; nếu phần tử là đối tượng mutable, trạng thái bên trong phần tử vẫn có thể thay đổi. Nếu cần bất biến sâu, phải thiết kế thêm cho kiểu phần tử.
+`List.copyOf` produces an unmodifiable list and rejects null elements. This is a shallow structural copy; if elements are mutable objects, their internal state can still change. If deep immutability is needed, additional design for the element types is required.
 
-## 10. Factory method có thể trả về interface hoặc kiểu trừu tượng
+## 10. Factory Methods Can Return an Interface or Abstract Type
 
-Một static factory method không bắt buộc phải trả về chính kiểu record khai báo nó. Nó có thể trả về một interface hoặc kiểu cha mà record triển khai. Nếu interface là một phần API công khai, khai báo nó trong file riêng:
+A static factory method does not have to return the exact record type declaring it. It can return an interface or supertype that the record implements. If the interface is part of the public API, declare it in its own file:
 
 ```java
 // File: Identifier.java
@@ -499,7 +499,7 @@ public interface Identifier {
 }
 ```
 
-Record triển khai interface và có factory trả về abstraction:
+The record implements the interface and provides a factory returning the abstraction:
 
 ```java
 // File: UserId.java
@@ -521,20 +521,20 @@ public record UserId(String value) implements Identifier {
 }
 ```
 
-Người gọi có thể phụ thuộc vào hợp đồng `Identifier`:
+Callers can depend on the `Identifier` contract:
 
 ```java
 Identifier id = UserId.from("U-100");
 System.out.println(id.value());
 ```
 
-Cách này hữu ích khi API muốn trả về abstraction thay vì buộc người gọi phụ thuộc kiểu triển khai. Tuy nhiên, `UserId` vẫn là public record và canonical constructor công khai vẫn có thể được gọi trực tiếp. Việc trả về interface không tự ẩn hoặc khóa constructor của record.
+This is useful when an API wants to return an abstraction rather than tying callers to the implementation type. However, `UserId` is still a public record and its public canonical constructor can still be called directly. Returning an interface does not automatically hide or lock the record's constructor.
 
-## 11. Giới hạn quan trọng: factory không bắt buộc người gọi dùng factory
+## 11. Important Limitation: Factories Do Not Force Callers to Use Factories
 
-Một `public record` phải có canonical constructor với mức truy cập ít nhất rộng bằng mức truy cập của record. Do đó, public record không thể dùng canonical constructor `private` để buộc mọi bên gọi phải đi qua static factory.
+A `public record` must have a canonical constructor with access at least as broad as the record itself. Thus, a public record cannot use a `private` canonical constructor to force all callers through static factories.
 
-Ví dụ:
+Example:
 
 ```java
 public record UserId(String value) {
@@ -551,71 +551,71 @@ public record UserId(String value) {
 }
 ```
 
-Cả hai cách đều có thể được gọi:
+Both can be called:
 
 ```java
 UserId a = UserId.guest();
 UserId b = new UserId("admin");
 ```
 
-Factory `guest()` cung cấp một cách tạo có tên và ý nghĩa. Nó không cấm bên gọi sử dụng canonical constructor trực tiếp.
+The `guest()` factory provides a named, meaningful way to create an instance. It does not prevent callers from invoking the canonical constructor directly.
 
-Nếu yêu cầu thiết kế là kiểm soát tuyệt đối việc tạo đối tượng, dùng cache để đảm bảo một instance duy nhất, hoặc buộc mọi lần tạo đi qua một quy trình riêng, class thông thường với constructor có quyền truy cập phù hợp có thể là lựa chọn tốt hơn. Record phù hợp khi mô hình dữ liệu giá trị và canonical construction công khai là điều chấp nhận được.
+If the design requires strict control over object creation, caching to guarantee a single instance, or forcing every creation through a custom workflow, an ordinary class with appropriately scoped constructors may be a better choice. Records fit when a value-data model and public canonical construction are acceptable.
 
-## 12. Phân biệt static factory method với Factory Method pattern
+## 12. Distinguishing Static Factory Methods from the Factory Method Pattern
 
-Hai thuật ngữ dễ bị nhầm:
+These two terms are easily confused:
 
-- **Static factory method:** một phương thức tĩnh trả về một đối tượng, ví dụ `UserId.parse(text)`.
-- **Factory Method pattern:** một mẫu thiết kế hướng đối tượng, trong đó việc tạo sản phẩm được ủy quyền cho các phương thức có thể được lớp con triển khai hoặc thay đổi theo cấu trúc thiết kế.
+- **Static factory method:** a static method that returns an object, e.g. `UserId.parse(text)`.
+- **Factory Method pattern:** an object-oriented design pattern where product creation is delegated to methods that subclasses can implement or vary according to class structure.
 
-Bài này nói về static factory method như một kỹ thuật thiết kế API Java. Không cần tạo hệ thống lớp factory riêng hoặc áp dụng Factory Method pattern chỉ để tạo một record.
+This lesson covers static factory methods as a Java API design technique. You do not need to create separate factory class hierarchies or apply the Factory Method pattern just to construct a record.
 
-Một static factory method thường đủ khi:
+A static factory method is usually sufficient when:
 
-- Việc tạo chỉ cần chuyển đổi hoặc xác thực đầu vào.
-- Các biến thể tạo có tên rõ ràng.
-- Không cần một họ lớp sản phẩm hoặc cơ chế thay thế triển khai phức tạp.
+- Creation only needs input conversion or validation.
+- Creation variants have clear names.
+- There is no need for a family of product classes or complex implementation-swapping mechanics.
 
-## 13. So sánh constructor, overload và static factory
+## 13. Comparing Constructors, Overloads, and Static Factories
 
-| Tiêu chí | Constructor trực tiếp | Constructor overload | Static factory có tên |
+| Criterion | Direct constructor | Overloaded constructor | Named static factory |
 | --- | --- | --- | --- |
-| Cách gọi | `new UserId(value)` | `new UserId(id)` | `UserId.from(id)` |
-| Tên biểu đạt ý nghĩa | Chỉ dùng tên record | Vẫn dùng tên record | Có tên riêng theo nghiệp vụ |
-| Phân biệt hai cách tạo cùng kiểu tham số | Không thể chỉ khác ý nghĩa | Không thể trùng chữ ký | Có thể dùng hai tên khác nhau |
-| Giá trị mặc định | Có thể truyền trong overload | Phù hợp giá trị mặc định đơn giản | Có thể đặt tên như `defaults()` |
-| Chuyển đổi đầu vào | Thực hiện trong constructor | Thường ủy quyền đến canonical | Thực hiện trước khi gọi constructor |
-| Trả về interface | Không | Không | Có |
-| Kiểm soát canonical constructor của public record | Không | Không | Không; factory không khóa `new` |
+| Call syntax | `new UserId(value)` | `new UserId(id)` | `UserId.from(id)` |
+| Expressive name | Only uses record name | Still uses record name | Has its own domain name |
+| Distinguishing two creations with same param types | Cannot differ only by meaning | Cannot share signature | Can use two distinct names |
+| Default values | Can pass in overload | Fits simple defaults | Can be named e.g. `defaults()` |
+| Input conversion | Done in constructor | Usually delegates to canonical | Done before calling constructor |
+| Return an interface | No | No | Yes |
+| Restricting public record's canonical constructor | No | No | No; factory does not lock `new` |
 
-Ví dụ hai ý nghĩa khác nhau nhưng cùng kiểu đầu vào:
+Example of two different meanings with the same input types:
 
 ```java
 DateRange.closed(start, end);
 DateRange.halfOpen(start, end);
 ```
 
-Nếu dùng constructor, hai cách này đều có chữ ký `DateRange(LocalDate, LocalDate)` nên không thể khai báo đồng thời. Factory method giải quyết bằng tên có ý nghĩa.
+With constructors, both would share the signature `DateRange(LocalDate, LocalDate)` and cannot be declared simultaneously. Factory methods resolve this with meaningful names.
 
-## 14. Nguyên tắc thiết kế factory method tốt
+## 14. Principles for Designing Good Factory Methods
 
-Một factory method tốt nên có các đặc điểm:
+A good factory method should have these traits:
 
-1. **Tên nói lên ý định:** `parse` cho văn bản, `from` cho chuyển đổi, `of` cho giá trị đã có dạng đích, hoặc tên nghiệp vụ cụ thể.
-2. **Hợp đồng đầu vào rõ ràng:** mô tả chấp nhận null hay không, định dạng, miền giá trị và chính sách chuẩn hóa.
-3. **Không lặp bất biến chung:** canonical constructor vẫn là nơi bảo vệ trạng thái cuối cùng của record.
-4. **Không gây bất ngờ:** factory không âm thầm làm mất thông tin hoặc trả về trạng thái khác với tên gọi.
-5. **Giữ số lượng hợp lý:** chỉ thêm factory khi có ý nghĩa tạo riêng biệt.
-6. **Kiểm thử được:** xác minh component được lưu, ngoại lệ và các giá trị biên.
+1. **Intent-revealing names:** `parse` for text, `from` for conversion, `of` for values already in target form, or specific domain names.
+2. **Clear input contract:** specify whether null is accepted, format, value range, and normalization policy.
+3. **Do not duplicate shared invariants:** the canonical constructor remains the guardian of the record's final state.
+4. **No surprises:** the factory does not silently drop information or return a state inconsistent with its name.
+5. **Keep the count reasonable:** add factories only when there is a distinct creation meaning.
+6. **Testable:** verify stored components, exceptions, and boundary values.
 
-Không nên tạo nhiều tên factory chỉ để gọi cùng một constructor mà không có khác biệt về hợp đồng hoặc ý nghĩa. API có quá nhiều lựa chọn tương tự sẽ khó học và khó bảo trì.
+Avoid creating multiple factory names just to call the same constructor with no difference in contract or intent. An API with too many similar options becomes harder to learn and maintain.
 
-## 15. Kiểm thử factory method
+## 15. Testing Factory Methods
 
-Kiểm thử nên xác nhận factory tạo đúng component và canonical constructor vẫn áp dụng validation.
+Tests should verify that the factory populates the expected components and that the canonical constructor still applies validation.
 
-Ví dụ JUnit Jupiter:
+JUnit Jupiter example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -643,49 +643,49 @@ class ServerPortTest {
 }
 ```
 
-Với `DateRange`, nên kiểm tra:
+For `DateRange`, check:
 
-- `closed(start, end)` giữ đúng hai đầu mút.
-- `singleDay(date)` tạo khoảng có start bằng end.
-- `today(Clock)` cho kết quả ổn định khi dùng clock cố định.
-- Ngày null hoặc start sau end bị từ chối bởi canonical constructor.
+- `closed(start, end)` preserves both endpoints.
+- `singleDay(date)` creates a range where start equals end.
+- `today(Clock)` yields predictable results when given a fixed clock.
+- Null dates or start after end are rejected by the canonical constructor.
 
-Với factory `parse` hoặc `from`, kiểm tra thêm định dạng sai, dữ liệu null và trường hợp chuyển đổi biên. Đừng chỉ kiểm tra factory trả về một đối tượng; hãy kiểm tra các accessor thể hiện đúng dữ liệu đã được chuẩn hóa.
+For `parse` or `from` factories, also test malformed formats, null inputs, and conversion edge cases. Do not only check that the factory returns an object; check that accessors reflect the normalized data.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng factory tên `of` cho một phép parse phức tạp | Ý định của lời gọi không rõ. | Dùng `parse` khi xử lý cú pháp văn bản. |
-| Factory tự xác thực nhưng canonical constructor không bảo vệ dữ liệu | Người gọi có thể bỏ qua factory và gọi `new` trực tiếp. | Đặt bất biến chung trong canonical constructor. |
-| Lặp toàn bộ validation ở mọi factory | Quy tắc dễ lệch nhau khi thay đổi. | Chỉ kiểm tra điều kiện đặc thù nguồn; ủy quyền constructor chuẩn. |
-| Nghĩ factory khóa được constructor public | Bên gọi vẫn có thể gọi canonical constructor. | Dùng class thường nếu cần kiểm soát quyền tạo đối tượng. |
-| Tạo quá nhiều factory có cùng ý nghĩa | API khó học và khó bảo trì. | Giữ những factory có hợp đồng khác biệt rõ ràng. |
-| Dùng tên không nói lên quy tắc dữ liệu | Người gọi phải đọc implementation mới hiểu. | Đặt tên theo nguồn hoặc ý nghĩa nghiệp vụ. |
-| Factory âm thầm làm tròn hoặc bỏ dữ liệu | Kết quả có thể gây bất ngờ. | Công bố chính sách chuyển đổi và kiểm thử biên. |
-| Nhầm static factory method với Factory Method pattern | Dẫn đến thiết kế lớp factory không cần thiết. | Dùng static factory đơn giản khi chỉ cần tạo record. |
+| Naming a complex parsing factory `of` | Call-site intent is unclear. | Use `parse` when handling textual syntax. |
+| Factory validates inputs while canonical constructor does not | Callers can bypass the factory and call `new` directly. | Put shared invariants in the canonical constructor. |
+| Duplicating all validation in every factory | Rules easily diverge when changed. | Validate only source-specific conditions; delegate to canonical constructor. |
+| Thinking a factory locks a public constructor | Callers can still call the canonical constructor. | Use an ordinary class if instantiation control is required. |
+| Creating too many factories with identical meaning | API is hard to learn and maintain. | Keep factories with clearly distinct contracts. |
+| Using names that hide data rules | Callers must read the implementation to understand behavior. | Name after the source or domain intent. |
+| Factory silently rounds or discards data | Results can be surprising. | Document conversion policy and test boundaries. |
+| Confusing static factory methods with the Factory Method pattern | Leads to unnecessary factory class designs. | Use simple static factories when only creating records. |
 
-## 17. Bài tập tự luyện
+## 17. Practice Exercises
 
-### Bài 1: Chọn tên factory
+### Exercise 1: Choose factory names
 
-Một record `Version` có component `major`, `minor` và `patch`. Bạn cần:
+A record `Version` has components `major`, `minor`, and `patch`. You need:
 
-- Tạo từ ba số nguyên đã có: tên nào phù hợp?
-- Chuyển từ một chuỗi như `"1.2.3"`: tên nào phù hợp?
-- Tạo phiên bản ban đầu của ứng dụng: tên nào phù hợp?
+- Create from three existing integers: what name fits?
+- Convert from a string such as `"1.2.3"`: what name fits?
+- Create the initial version of an application: what name fits?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-- `Version.of(1, 2, 3)` cho các component đã có dạng đích.
-- `Version.parse("1.2.3")` cho đầu vào văn bản cần phân tích.
-- `Version.initial()` hoặc `Version.firstRelease()` nếu đó là khái niệm nghiệp vụ được định nghĩa rõ.
+- `Version.of(1, 2, 3)` for components already in target form.
+- `Version.parse("1.2.3")` for text input needing parsing.
+- `Version.initial()` or `Version.firstRelease()` if that is a clearly defined domain concept.
 
-### Bài 2: Viết factory có tên
+### Exercise 2: Write named factories
 
-Cho record `ServerPort(int value)` với miền giá trị từ 1 đến 65535. Viết factory `http()`, `https()` và `of(int value)`.
+Given `record ServerPort(int value)` with range 1 to 65535, write factories `http()`, `https()`, and `of(int value)`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 public record ServerPort(int value) {
@@ -709,27 +709,27 @@ public record ServerPort(int value) {
 }
 ```
 
-### Bài 3: Vì sao validation phải nằm ở canonical constructor?
+### Exercise 3: Why must validation live in the canonical constructor?
 
-Một record có factory `of(String value)` kiểm tra null, nhưng canonical constructor không kiểm tra gì. Người gọi khác dùng `new MyValue(null)`.
+A record has a factory `of(String value)` that checks null, but the canonical constructor checks nothing. Another caller invokes `new MyValue(null)`.
 
-**Đáp án:** Đối tượng không hợp lệ vẫn được tạo qua constructor trực tiếp. Đặt bất biến chung trong canonical constructor để cả factory lẫn `new` đều đi qua cùng kiểm tra.
+**Answer:** Invalid instances can still be created via the direct constructor. Place shared invariants in the canonical constructor so both the factory and `new` go through the same checks.
 
-### Bài 4: Factory có khóa được constructor không?
+### Exercise 4: Can a factory lock down a constructor?
 
-Với `public record UserId(String value)`, khai báo `public static UserId of(String value)` có buộc mọi bên gọi phải dùng `UserId.of(value)` không?
+For `public record UserId(String value)`, does declaring `public static UserId of(String value)` force all callers to use `UserId.of(value)`?
 
-**Đáp án:** Không. Public record phải có canonical constructor truy cập được ít nhất như record. Factory tạo cách gọi có tên nhưng không thể làm canonical constructor thành private.
+**Answer:** No. A public record must have a canonical constructor accessible at least as broadly as the record. A factory provides a named call option, but cannot make the canonical constructor private.
 
-## Ghi nhớ
+## Key Takeaways
 
-Static factory method giúp record diễn đạt nhiều cách tạo có ý nghĩa nghiệp vụ bằng tên rõ ràng như `of`, `from`, `parse`, `copyOf` hoặc tên miền cụ thể. Factory có thể chuyển đổi đầu vào, cung cấp giá trị mặc định và trả về abstraction. Hãy giữ bất biến chung trong canonical constructor để mọi đường tạo đều được bảo vệ. Với public record, factory không khóa được canonical constructor; nếu cần kiểm soát quyền tạo đối tượng, hãy cân nhắc class thông thường.
+Static factory methods help records express multiple domain-meaningful creation paths through clear names like `of`, `from`, `parse`, `copyOf`, or specific domain terms. Factories can convert inputs, provide defaults, and return abstractions. Keep shared invariants in the canonical constructor so every creation path is protected. For a public record, a factory cannot hide the canonical constructor; if instantiation control is required, consider an ordinary class.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — Java SE 16, `8.10` Record Classes](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html#jls-8.10).
 - [Java Language Specification — Java SE 26, `8.10` Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
 - [Java API — LocalDate](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html).
 - [Java API — Clock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html).
 - [Effective Java, Item 1 — Consider static factory methods instead of constructors](https://www.oreilly.com/library/view/effective-java/9780134686097/).
-- [JEP 395 — Records (hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

@@ -1,33 +1,33 @@
-# Bài tập tính tích vô hướng, lọc dữ liệu và so sánh hiệu năng với vòng lặp vô hướng
+# Exercise: Dot Product, Data Filtering, and Performance Comparison with Scalar Loops
 
-## 1. Mục tiêu và phạm vi phiên bản
+## 1. Objectives and Version Scope
 
-Bài thực hành này thuộc chương **Vector API** của module **JAVA_VERSION_JAVA22 — Học các tính năng được giới thiệu trong Java 22 còn hữu ích ở Java hiện đại**. Bạn sẽ viết hai thuật toán theo cả cách vô hướng và cách dùng SIMD, kiểm tra tính đúng, rồi đo xem cách dùng vector có mang lại lợi ích trên máy của mình hay không.
+This hands-on exercise belongs to the **Vector API** chapter of module **JAVA_VERSION_JAVA22 — Learning features introduced in Java 22 that remain useful in modern Java**. You will implement two algorithms in both scalar and SIMD forms, verify correctness, and measure whether vectorization brings benefits on your machine.
 
-Trong Java 22, Vector API được đưa vào vòng incubator thứ bảy theo JEP 460; API này đã xuất hiện trước Java 22. Vì vậy, đừng xem mọi phương thức trong bài là tính năng mới được thêm riêng ở phiên bản 22. Xem phần Vector API trong [thông báo phát hành Java 22 của Oracle](https://blogs.oracle.com/java/the-arrival-of-java-22).
+In Java 22, the Vector API entered its seventh incubator round under JEP 460; the API had already appeared before Java 22. Therefore, do not treat every method in this exercise as a new feature added specifically in version 22. See the Vector API section in [Oracle's Java 22 release announcement](https://blogs.oracle.com/java/the-arrival-of-java-22).
 
-**Mốc đối chiếu: ngày 25/11/2026.** Java 27 vẫn cung cấp Vector API ở trạng thái incubator, vòng thứ mười hai theo JEP 537. Các kỹ thuật xử lý mảng, mask và phép giảm trong bài vẫn có ý nghĩa, nhưng API chưa phải một API Java SE ổn định. Khi đổi JDK, hãy biên dịch lại, kiểm tra lại và đo lại. Xem [ghi chú phát hành JDK 27](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
+**Reference date: November 25, 2026.** Java 27 still provides the Vector API in incubator status, in its twelfth round under JEP 537. The array, mask, and reduction techniques in this exercise remain relevant, yet the API is not yet a stable Java SE API. When changing JDKs, recompile, re-verify, and re-benchmark. See [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
 
-Kết quả cần đạt:
+Deliverables to achieve:
 
-- Tính tích vô hướng của hai mảng `float[]` bằng một bộ tích lũy vector.
-- Lọc mảng theo điều kiện `x > threshold`, nén kết quả liên tục và giữ thứ tự.
-- Xử lý đúng mảng rỗng, mảng ngắn hơn vector và phần đuôi không đủ một vector.
-- So sánh thời gian bằng JMH và giải thích kết quả dựa trên dữ liệu đo thực tế.
+- Compute the dot product of two `float[]` arrays using a vector accumulator.
+- Filter an array by `x > threshold`, packing results contiguously while preserving order.
+- Correctly handle empty arrays, arrays shorter than one vector, and tails smaller than a full vector.
+- Compare execution times using JMH and explain results based on actual measured data.
 
-Đây là SIMD trong một luồng xử lý: một phép toán tác động đến nhiều lane dữ liệu. Không cần tạo thêm thread để sử dụng các kernel trong bài. Khả năng tăng tốc phụ thuộc phần cứng, JVM và phép toán cụ thể; xem [mô hình thực thi trong tài liệu Vector API hiện đại](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
+This is single-threaded SIMD: one operation acts on multiple data lanes. You do not need to spawn extra threads to use the kernels in this exercise. Speedup depends on hardware, the JVM, and the specific operations; see the [execution model in modern Vector API docs](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
 
-## 2. Đề bài và hợp đồng đầu vào
+## 2. Problem Statements and Input Contracts
 
-### 2.1. Bài A — Tích vô hướng
+### 2.1. Task A — Dot Product
 
-Với hai mảng cùng độ dài `n`, tính:
+Given two arrays of the same length `n`, compute:
 
 ```text
 dot(a, b) = a[0] * b[0] + a[1] * b[1] + ... + a[n-1] * b[n-1]
 ```
 
-Ví dụ:
+Example:
 
 ```text
 a = [1, 2, 3]
@@ -36,107 +36,107 @@ b = [4, 5, 6]
 dot(a, b) = 32
 ```
 
-Viết hai hàm `dotScalar` và `dotVector` có cùng hợp đồng:
+Write two methods `dotScalar` and `dotVector` sharing the same contract:
 
-| Điều kiện | Yêu cầu |
+| Condition | Requirement |
 |---|---|
-| Một trong hai mảng là `null` | Ném `NullPointerException` |
-| Hai mảng khác độ dài | Ném `IllegalArgumentException` |
-| Hai mảng rỗng | Trả về `0.0f` |
-| Dữ liệu dùng trong kiểm tra số học | Hữu hạn, có độ lớn được kiểm soát để tránh tràn |
-| Độ chính xác | Được kiểm tra bằng sai số đã công bố, không đòi giống từng bit |
+| Either array is `null` | Throw `NullPointerException` |
+| Arrays have different lengths | Throw `IllegalArgumentException` |
+| Both arrays are empty | Return `0.0f` |
+| Data used in numerical checks | Finite, with controlled magnitude to avoid overflow |
+| Precision | Checked against a stated error tolerance, not required to match bit-for-bit |
 
-Không quét kiểm tra tính hữu hạn của mọi phần tử bên trong kernel. Bộ dữ liệu của bài phải đáp ứng tiền điều kiện này; nếu ứng dụng thực tế nhận dữ liệu bất kỳ thì cần thiết kế chính sách cho `NaN`, vô cực và tràn số riêng.
+Do not scan every element for finiteness inside the kernel. The exercise datasets must satisfy this precondition; if a real application accepts arbitrary inputs, design explicit policies for `NaN`, infinities, and overflow separately.
 
-### 2.2. Bài B — Lọc dữ liệu và nén kết quả
+### 2.2. Task B — Data Filtering and Output Compaction
 
-Cho mảng `input`, ngưỡng `threshold` và bộ đệm `output`. Giữ mọi phần tử thỏa `input[i] > threshold` theo đúng thứ tự ban đầu.
+Given an `input` array, `threshold`, and `output` buffer, keep every element satisfying `input[i] > threshold` in its original order.
 
 ```text
 input     = [3, -1, 0, 5, 2]
 threshold = 1
 
 output[0..count) = [3, 5, 2]
-count           = 3
+count            = 3
 ```
 
-Hai hàm `filterScalar` và `filterVector` phải:
+Both `filterScalar` and `filterVector` must:
 
-- Trả về số phần tử đã ghi, gọi là `count`.
-- Chỉ coi `output[0..count)` là kết quả hợp lệ.
-- Không thay đổi phần còn lại `output[count..output.length)`.
-- Không cấp phát mảng kết quả bên trong kernel.
-- Yêu cầu `output.length >= input.length` và `input != output`.
+- Return the number of elements written, called `count`.
+- Treat only `output[0..count)` as valid results.
+- Leave the remainder `output[count..output.length)` untouched.
+- Allocate no result array inside the kernel.
+- Require `output.length >= input.length` and `input != output`.
 
-Yêu cầu sức chứa bằng độ dài đầu vào là lựa chọn đơn giản của bài tập. Nó bảo đảm đủ chỗ ngay cả khi mọi phần tử đều đạt điều kiện. Hai mảng trùng nhau bị từ chối để giữ hợp đồng rõ ràng; bài này không triển khai lọc tại chỗ.
+Requiring capacity at least equal to the input length is a deliberate simplification for this exercise. It guarantees sufficient space even when all elements match. Identical array references are rejected to keep the contract clear; in-place filtering is not implemented here.
 
-Điều kiện `>` giữ nguyên ngữ nghĩa của Java: giá trị bằng ngưỡng bị loại; `NaN > threshold` là `false`; ngưỡng `NaN` làm mọi so sánh đều `false`. Với ngưỡng `0.0f`, cả `+0.0f` và `-0.0f` đều bị loại. Phép so sánh `GT` của Vector API biểu diễn cùng điều kiện; xem [VectorOperators của Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
+The `>` condition preserves Java semantics: values equal to the threshold are excluded; `NaN > threshold` is `false`; a `NaN` threshold makes all comparisons `false`. With threshold `0.0f`, both `+0.0f` and `-0.0f` are excluded. The Vector API's `GT` comparison expresses the same condition; see [Java 22 `VectorOperators`](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
 
-### 2.3. Bài C — Đo hiệu năng
+### 2.3. Task C — Performance Measurement
 
-Thiết kế benchmark để trả lời ba câu hỏi:
+Design a benchmark to answer three questions:
 
-1. Từ kích thước nào phiên bản vector bắt đầu có lợi trên máy đang dùng?
-2. Lọc dữ liệu thay đổi thế nào khi giữ lại 0%, 50% hoặc 100% số phần tử?
-3. Khi tăng kích thước mảng, tốc độ còn tăng nhờ SIMD hay đã bị giới hạn bởi việc truy cập bộ nhớ?
+1. Starting at what size does the vector version begin to show an advantage on your machine?
+2. How does filtering behave when retaining 0%, 50%, or 100% of elements?
+3. As array size grows, does speed continue to scale with SIMD or become memory-access bound?
 
-Không đặt mục tiêu bắt buộc SIMD phải nhanh hơn. Một kết quả chậm hơn nhưng được đo đúng và giải thích hợp lý vẫn hoàn thành bài tập.
+Do not treat "SIMD must be faster" as a mandatory goal. A slower result that is measured accurately and explained soundly still completes the exercise.
 
-## 3. Phác thảo thuật toán trước khi viết mã
+## 3. Sketching the Algorithms Before Writing Code
 
-### 3.1. Độ rộng vector và phần đuôi
+### 3.1. Vector Width and Tail
 
-Gọi `L` là số lane của `FloatVector.SPECIES_PREFERRED`. Mỗi vòng vector xử lý `L` số `float`.
+Let `L` be the lane count of `FloatVector.SPECIES_PREFERRED`. Each vector iteration processes `L` `float` values.
 
 ```text
 n = 2 * L + 3
 
-[ L phần tử ][ L phần tử ][ 3 phần tử ]
-      SIMD         SIMD       vô hướng
+[ L elements ][ L elements ][ 3 elements ]
+     SIMD          SIMD         scalar
 ```
 
-Sử dụng `SPECIES.loopBound(n)` để tìm ranh giới phần có thể đọc đủ một vector. Khi vòng vector kết thúc, xử lý các chỉ số còn lại bằng vòng lặp vô hướng. Không giả định mọi máy đều có cùng `L`, và không tự thay `loopBound` bằng mẹo bit đòi hỏi số lane là lũy thừa của hai. Xem [VectorSpecies.loopBound và indexInRange](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#loopBound(int)).
+Use `SPECIES.loopBound(n)` to find the boundary where full vectors can be safely read. Once the vector loop ends, process the remaining indices with a scalar loop. Do not assume every machine has the same `L`, and do not replace `loopBound` with bit tricks requiring the lane count to be a power of two. See [`VectorSpecies.loopBound` and `indexInRange`](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#loopBound(int)).
 
-### 3.2. Tích lũy theo lane rồi giảm một lần
+### 3.2. Accumulate Lane-by-Lane, Then Reduce Once
 
-Phiên bản tích vô hướng thực hiện ba bước:
+The dot-product version follows three steps:
 
-1. Nạp hai khối dữ liệu.
-2. Nhân theo lane và cộng vào bộ tích lũy vector.
-3. Sau vòng lặp, giảm các lane thành một số rồi cộng phần đuôi.
+1. Load two data chunks.
+2. Multiply lane-by-lane and add into a vector accumulator.
+3. After the loop, reduce lanes to one number and add the scalar tail.
 
-Với `L = 4` chỉ để minh họa:
+With `L = 4` for illustration only:
 
 ```text
-acc[0] nhận các tích ở chỉ số 0, 4, 8, ...
-acc[1] nhận các tích ở chỉ số 1, 5, 9, ...
-acc[2] nhận các tích ở chỉ số 2, 6, 10, ...
-acc[3] nhận các tích ở chỉ số 3, 7, 11, ...
+acc[0] accumulates products at indices 0, 4, 8, ...
+acc[1] accumulates products at indices 1, 5, 9, ...
+acc[2] accumulates products at indices 2, 6, 10, ...
+acc[3] accumulates products at indices 3, 7, 11, ...
 
-result = tổng các lane của acc + tổng phần đuôi
+result = sum of lanes in acc + tail sum
 ```
 
-Không lấy từng lane ra rồi cộng bằng Java ở mỗi vòng. Trong bài này, giữ dữ liệu trong vector đến cuối vòng lặp để tránh liên tục chuyển từ xử lý theo vector sang xử lý từng phần tử.
+Do not extract lanes and sum them in Java on every iteration. In this exercise, keep data in vector registers until the end of the loop to avoid repeatedly switching between vector processing and element-by-element processing.
 
-### 3.3. So sánh, nén rồi ghi tiền tố
+### 3.3. Compare, Compress, Then Store the Prefix
 
-Với phép lọc, một mask xác định lane nào đạt điều kiện:
+For filtering, a mask identifies which lanes meet the condition:
 
 ```text
-Dữ liệu:              [3, -1, 5, 0]
-Điều kiện x > 1:      [T,  F, T, F]
-Sau compress:         [3,  5, 0, 0]
-Số phần tử hợp lệ:     2
-Mask dùng để ghi:      [T,  T, F, F]
+Data:                  [3, -1, 5, 0]
+Condition x > 1:       [T,  F, T, F]
+After compress:        [3,  5, 0, 0]
+Valid element count:    2
+Mask used for store:   [T,  T, F, F]
 ```
 
-`compress` chuyển các phần tử được chọn về đầu vector theo thứ tự lane. Các lane còn lại được điền zero; chúng không phải kết quả lọc. Vì vị trí dữ liệu đã thay đổi sau khi nén, mask dùng để ghi phải chọn **`count` lane đầu**, thay vì dùng lại mask so sánh ban đầu. Xem [FloatVector.compress](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html#compress(jdk.incubator.vector.VectorMask)).
+`compress` shifts selected elements to the front of the vector in lane order. Remaining lanes are filled with zero; they are not filter results. Because element positions changed after compression, the store mask must select the **first `count` lanes** rather than reusing the original comparison mask. See [`FloatVector.compress`](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html#compress(jdk.incubator.vector.VectorMask)).
 
-`selected.trueCount()` cho biết số lane được giữ lại. Đây là số phần tử cần tăng cho con trỏ đầu ra, không phải `L`. Xem [VectorMask.trueCount](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html#trueCount()).
+`selected.trueCount()` reports how many lanes were kept. That is the amount by which to advance the output pointer, not `L`. See [`VectorMask.trueCount`](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html#trueCount()).
 
-## 4. Lời giải tham khảo cho hai kernel
+## 4. Reference Solution for Both Kernels
 
-Lưu lớp sau thành `src/main/java/lab/VectorKernels.java` trong dự án thực hành. Các đường dẫn ở phần mã là vị trí gợi ý trong dự án bạn tạo khi học bài.
+Save the following class as `src/main/java/lab/VectorKernels.java` in your practice project. Paths in the code sections are suggested locations within the project you create for this lesson.
 
 ```java
 package lab;
@@ -249,64 +249,64 @@ public final class VectorKernels {
 }
 ```
 
-Các hàm kiểm tra đầu vào nằm ngoài vòng lặp dữ liệu và có mặt ở cả hai phiên bản. Không có bước copy toàn bộ mảng, tạo stream hay cấp phát kết quả chen vào một phía của phép so sánh.
+Input validation sits outside the data loops and is present in both versions. Neither side sneaks in full-array copies, stream creation, or result allocations.
 
-### 4.1. Vì sao phép lọc không ghi tràn?
+### 4.1. Why Doesn't Filtering Overflow the Output Buffer?
 
-Trước mỗi khối, `written` bằng số phần tử đã giữ từ phần đầu vào đã duyệt, nên `written <= i`.
+Before each chunk, `written` equals the number of elements kept from the already-scanned prefix, so `written <= i`.
 
-Trong một khối đầy đủ:
+Within any full chunk:
 
 ```text
 0 <= count <= L
 written + count <= i + L <= input.length <= output.length
 ```
 
-Chỉ `count` lane đầu được ghi, do đó mọi vị trí thực sự được truy cập đều nằm trong bộ đệm. `intoArray` có mask chỉ ghi và kiểm tra giới hạn ở lane được bật; lane tắt giữ nguyên phần tử đích. Điều này cũng bảo toàn phần hậu tố của `output`. Xem [quy tắc masked store của FloatVector](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html#intoArray(float%5B%5D,int,jdk.incubator.vector.VectorMask)).
+Only the first `count` lanes are written, so every accessed position stays within the buffer. Masked `intoArray` writes and bounds-checks only enabled lanes; disabled lanes leave destination elements unchanged. This also preserves the suffix of `output`. See [`FloatVector` masked store rules](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html#intoArray(float%5B%5D,int,jdk.incubator.vector.VectorMask)).
 
-Tính ổn định về thứ tự đến từ hai yếu tố: `compress` giữ thứ tự trong từng khối, còn các khối được nối vào đầu ra theo thứ tự duyệt.
+Order preservation comes from two properties: `compress` preserves order within each chunk, and chunks are appended to the output in traversal order.
 
-### 4.2. Vì sao tích vô hướng có thể khác kết quả scalar?
+### 4.2. Why Can the Dot Product Differ from the Scalar Result?
 
-Phiên bản scalar cộng các tích theo thứ tự từ trái sang phải. Phiên bản vector cộng riêng từng lane rồi mới gộp lại. Số thực dấu phẩy động có làm tròn, nên thay cách nhóm phép cộng có thể thay kết quả.
+The scalar version sums products left-to-right. The vector version accumulates lanes separately and combines them afterward. Floating-point numbers involve rounding, so changing addition grouping can change the result.
 
-Ví dụ toán học:
+Mathematical example:
 
 ```text
 16_777_216 + 1 - 16_777_216 = 1
 ```
 
-Nhưng nếu cộng lần lượt bằng `float`, số `1` có thể bị mất ở phép cộng đầu tiên. Vì vậy, scalar không tự động là đáp án chính xác tuyệt đối.
+Yet if summed sequentially in `float`, `1` can be lost on the very first addition. Therefore, scalar is not automatically the exact mathematical answer.
 
-Thứ tự giảm của `ADD` trên số thực không được API cố định để JVM có thể chọn cách thực thi phù hợp. Không dùng phép so sánh `dotScalar(a, b) == dotVector(a, b)` như tiêu chuẩn chung. Xem [quy tắc phép toán số thực của Vector API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
+The reduction order of `ADD` on floating-point values is left unspecified by the API so the JVM can choose a suitable execution strategy. Do not use `dotScalar(a, b) == dotVector(a, b)` as a general assertion. See [Vector API floating-point operator rules](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
 
-Lời giải dùng `mul` rồi `add`. Nếu thử thay bằng `fma`, bạn đang thay cả cách làm tròn vì phép nhân cộng hợp nhất chỉ làm tròn một lần. Hãy coi đó là biến thể riêng, có đối chứng và tiêu chí sai số riêng; không âm thầm đổi một phía của benchmark.
+The solution uses `mul` then `add`. If you try switching to `fma`, you also change rounding because fused multiply-add rounds only once. Treat that as a separate variant with its own baseline and error criteria; do not silently change only one side of a benchmark.
 
-## 5. Kiểm tra tính đúng trước khi đo
+## 5. Verifying Correctness Before Benchmarking
 
-### 5.1. Ma trận trường hợp bắt buộc
+### 5.1. Required Case Matrix
 
-Với `L = SPECIES.length()`, kiểm tra các độ dài:
+With `L = SPECIES.length()`, test lengths:
 
 ```text
 0, 1, L - 1, L, L + 1, 2 * L + 3, 16_387
 ```
 
-Nếu `L = 1` thì `L - 1` chính là trường hợp rỗng. Bộ trường hợp này phải được tính từ species đang chạy, thay vì giả định máy có tám hay mười sáu lane.
+If `L = 1`, then `L - 1` is the empty case. This test matrix must be computed from the active species rather than assuming eight or sixteen lanes.
 
-| Nhóm | Trường hợp cần bao phủ |
+| Category | Cases to cover |
 |---|---|
-| Tích vô hướng | Ví dụ có đáp án 32; mảng rỗng; dữ liệu hữu hạn sinh từ seed cố định |
-| Độ dài | Nhỏ hơn một vector, đúng một vector, có nhiều khối và có phần đuôi |
-| Lọc | Không giữ phần tử nào, giữ một phần, giữ tất cả |
-| Ranh giới | Giá trị bằng ngưỡng, `+0.0f`, `-0.0f` |
-| Giá trị đặc biệt của phép lọc | `NaN`, vô cực dương, vô cực âm, ngưỡng `NaN` |
-| Bộ đệm | Kiểm tra tiền tố đúng và hậu tố giữ nguyên sentinel |
-| Hợp đồng | `null`, độ dài dot khác nhau, output quá nhỏ, input và output trùng nhau |
+| Dot product | Example yielding 32; empty arrays; finite data generated from a fixed seed |
+| Lengths | Shorter than one vector, exact single vector, multiple chunks with tail |
+| Filtering | Keep none, keep some, keep all |
+| Threshold boundaries | Equal to threshold, `+0.0f`, `-0.0f` |
+| Special values in filtering | `NaN`, positive infinity, negative infinity, `NaN` threshold |
+| Buffer integrity | Verify valid prefix and untouched sentinel suffix |
+| Contracts | `null`, mismatched dot lengths, output too small, aliased input and output |
 
-### 5.2. Chương trình kiểm tra có thể chạy độc lập
+### 5.2. Standalone Verification Program
 
-Lưu thành `src/main/java/lab/VectorSelfTest.java`. Chương trình này không dùng JMH và không đo thời gian.
+Save as `src/main/java/lab/VectorSelfTest.java`. This program does not use JMH and does not measure time.
 
 ```java
 package lab;
@@ -456,41 +456,41 @@ public final class VectorSelfTest {
 }
 ```
 
-Tham chiếu `double` ở đây giảm ảnh hưởng làm tròn so với tính toàn bộ bằng `float`; nó vẫn là phép tính dấu phẩy động, không phải số học chính xác tùy ý.
+The `double` reference here reduces rounding loss compared to computing everything in `float`; it is still floating-point arithmetic, not arbitrary-precision arithmetic.
 
-Ngưỡng sai số `1e-6 + 1e-4 * sum(abs(a[i] * b[i]))` là chính sách minh họa cho bộ dữ liệu hữu hạn, có giới hạn kích thước của bài. Nó tránh chỉ chia sai số cho một tổng có thể gần zero do triệt tiêu. Đây không phải bảo đảm sai số áp dụng cho mọi độ dài hay mọi miền dữ liệu. Với ứng dụng có yêu cầu chặt hơn, cần xây dựng giới hạn sai số và bộ tham chiếu phù hợp.
+The tolerance `1e-6 + 1e-4 * sum(abs(a[i] * b[i]))` is an illustrative policy for the finite, size-bounded datasets in this exercise. It avoids dividing error solely by a sum that might be near zero due to cancellation. This is not a universal error guarantee for all lengths or input domains. For applications with stricter requirements, construct tailored error bounds and reference evaluators.
 
-Phép lọc chỉ chọn và di chuyển dữ liệu nên có thể so sánh các phần tử đầu ra theo bit. Kiểm tra cả số lượng lẫn thứ tự: chỉ so sánh tổng các phần tử sẽ bỏ sót lỗi đảo vị trí hoặc mất phần tử.
+Filtering only selects and moves data, so output elements can be compared bit-for-bit. Verify both count and order: checking only the sum of elements would miss out-of-order or missing elements.
 
-### 5.3. Biên dịch và chạy với module incubator
+### 5.3. Compiling and Running with the Incubator Module
 
-Từ thư mục gốc của dự án thực hành:
+From the root directory of the practice project:
 
 ```powershell
 javac --add-modules jdk.incubator.vector -encoding UTF-8 -d out src/main/java/lab/VectorKernels.java src/main/java/lab/VectorSelfTest.java
 java --add-modules jdk.incubator.vector -cp out lab.VectorSelfTest
 ```
 
-`--add-modules jdk.incubator.vector` dùng khi biên dịch và khi chạy. Bài này không dùng tính năng ngôn ngữ preview nên không cần `--enable-preview`. Module cần nạp được mô tả tại [jdk.incubator.vector của JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html).
+`--add-modules jdk.incubator.vector` is used at both compile time and runtime. This exercise uses no preview language features, so `--enable-preview` is not needed. The module to load is described in [JDK 22 `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html).
 
-Dùng `java -version` và `javac -version` để bảo đảm bạn đang biên dịch và chạy bằng cùng bản JDK dự định thử nghiệm. Không dùng kết quả kiểm tra tính đúng để suy ra rằng chương trình đã được tăng tốc.
+Use `java -version` and `javac -version` to ensure you compile and run with the exact JDK version you intend to test. Do not infer from passing correctness checks that the program is already accelerated.
 
-## 6. Tạo benchmark JMH
+## 6. Creating the JMH Benchmark
 
-### 6.1. Chuẩn bị dự án
+### 6.1. Setting Up the Project
 
-JMH cần mã benchmark được sinh bởi annotation processor. Cách bắt đầu trong bài là tạo dự án từ archetype chính thức, sau đó thêm các lớp ở trên. Xem [hướng dẫn sử dụng JMH](https://github.com/openjdk/jmh#usage).
+JMH requires benchmark harness code generated by an annotation processor. The starting point here is generating a project from the official archetype, then adding the classes above. See the [JMH usage guide](https://github.com/openjdk/jmh#usage).
 
-Chạy từ một thư mục thực hành chưa có dự án Maven:
+Run from a practice directory without an existing Maven project:
 
 ```powershell
 mvn archetype:generate "-DinteractiveMode=false" "-DarchetypeGroupId=org.openjdk.jmh" "-DarchetypeArtifactId=jmh-java-benchmark-archetype" "-DgroupId=lab" "-DartifactId=vector-lab" "-Dversion=1.0"
 Set-Location vector-lab
 ```
 
-Lệnh chọn phiên bản archetype theo cơ chế của Maven. Khi ghi báo cáo, lưu phiên bản JMH thực tế từ `pom.xml` và giữ file này cùng mã benchmark để người khác có thể dựng lại cùng cấu hình.
+The command resolves the archetype version via Maven. When writing your report, record the actual JMH version from `pom.xml` and keep that file alongside the benchmark source so others can reproduce the setup.
 
-Thêm `VectorKernels.java` và `VectorSelfTest.java` vào `src/main/java/lab/`. Trong `maven-compiler-plugin` của `pom.xml` được sinh, thay phần `configuration` bằng cấu hình sau khi dùng JDK 27:
+Add `VectorKernels.java` and `VectorSelfTest.java` under `src/main/java/lab/`. In `maven-compiler-plugin` within the generated `pom.xml`, replace the `configuration` section with the following when using JDK 27:
 
 ```xml
 <configuration>
@@ -509,11 +509,11 @@ Thêm `VectorKernels.java` và `VectorSelfTest.java` vào `src/main/java/lab/`. 
 </configuration>
 ```
 
-Nếu thực hành trên JDK 22, đổi cả `source` và `target` thành `22`; với JDK khác, dùng đúng phiên bản đang thử. Giữ các dependency JMH và cấu hình đóng gói executable JAR của archetype. Khai báo processor tường minh giúp việc sinh benchmark không phụ thuộc cơ chế tự dò processor của JDK. Xem [cấu trúc dự án mẫu chính thức](https://github.com/openjdk/jmh/blob/master/jmh-archetypes/jmh-java-benchmark-archetype/src/main/resources/archetype-resources/pom.xml).
+If practicing on JDK 22, change both `source` and `target` to `22`; for another JDK, use the exact version under test. Keep the JMH dependencies and executable JAR packaging configuration from the archetype. Declaring the annotation processor explicitly prevents benchmark generation from relying on JDK processor auto-discovery. See the [official sample project structure](https://github.com/openjdk/jmh/blob/master/jmh-archetypes/jmh-java-benchmark-archetype/src/main/resources/archetype-resources/pom.xml).
 
-### 6.2. Mã benchmark
+### 6.2. Benchmark Code
 
-Lưu thành `src/main/java/lab/VectorBenchmark.java`:
+Save as `src/main/java/lab/VectorBenchmark.java`:
 
 ```java
 package lab;
@@ -615,21 +615,21 @@ public class VectorBenchmark {
 }
 ```
 
-Các kích thước benchmark là điểm bắt đầu cho khảo sát. Trong báo cáo, ghi thêm `size % L` vì một độ dài cụ thể có phần đuôi hay không phụ thuộc species. Ma trận kiểm tra tính đúng ở phần trước đã bao phủ các trường hợp quanh `L` một cách độc lập.
+These benchmark sizes are a starting point for exploration. In your report, also record `size % L` because whether a given length has a tail depends on the species. The correctness matrix earlier covered cases around `L` independently.
 
-Với kích thước lẻ, nhãn `50` tạo `floor(size / 2)` phần tử đạt điều kiện, nên tỷ lệ thực tế xấp xỉ 50%. Hai nhãn `0` và `100` là chính xác.
+For odd sizes, the `50` label generates `floor(size / 2)` matching elements, so the actual ratio is approximately 50%. The `0` and `100` labels are exact.
 
-### 6.3. Những chi tiết giúp phép so sánh có ý nghĩa
+### 6.3. Details That Keep the Comparison Meaningful
 
-Dữ liệu và bộ đệm được tạo trong `@Setup(Level.Trial)`. Mỗi lần benchmark chỉ gọi một kernel trên toàn mảng. Không đưa sinh số ngẫu nhiên, in console, xác minh kết quả hay copy mảng vào vùng đo.
+Data and buffers are created in `@Setup(Level.Trial)`. Each benchmark invocation calls only one kernel across the entire array. Random generation, console printing, result verification, and array copying are kept out of the measured path.
 
-Các hàm dot trả về kết quả. Các hàm lọc trả về số lượng và chuyển tham chiếu bộ đệm đã ghi cho `Blackhole`. Cách này giữ kết quả quan sát được đối với harness, giảm nguy cơ JIT loại bỏ phần tính toán không có người dùng. Nó không thay cho việc kiểm tra nội dung đầu ra trước khi đo. Xem [mẫu JMH về dead-code elimination](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java).
+Dot methods return their result. Filter methods return the count and pass the written buffer reference to `Blackhole`. This keeps results observable to the harness, reducing the risk of the JIT eliminating unused computations. It does not replace verifying output contents before measuring. See the [JMH sample on dead-code elimination](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java).
 
-Warmup cho JVM thời gian thu thập profile và biên dịch mã nóng. Hai fork tạo hai tiến trình JVM riêng, giúp hạn chế ảnh hưởng profile giữa các lần chạy. Số vòng trong ví dụ là cấu hình khởi đầu, không phải chứng nhận rằng mọi benchmark đã đạt trạng thái ổn định. Xem [mẫu JMH về fork](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java).
+Warmup gives the JVM time to gather profiles and compile hot code. Two forks spawn two separate JVM processes, limiting profile cross-contamination between runs. The iteration counts in this example are a starting configuration, not a guarantee that every benchmark has reached steady state. See the [JMH sample on forking](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java).
 
-`@Fork(... jvmArgsAppend = ...)` truyền cờ module cho JVM con. Cần chú ý cả JVM chạy harness lẫn JVM được JMH fork; xem [khai báo Fork của JMH](https://github.com/openjdk/jmh/blob/master/jmh-core/src/main/java/org/openjdk/jmh/annotations/Fork.java).
+`@Fork(... jvmArgsAppend = ...)` passes the module flag to child JVMs. Pay attention to both the harness JVM and the forked JVMs; see [JMH's Fork annotation](https://github.com/openjdk/jmh/blob/master/jmh-core/src/main/java/org/openjdk/jmh/annotations/Fork.java).
 
-### 6.4. Chạy kiểm tra rồi mới chạy benchmark
+### 6.4. Run Verification Before Running Benchmarks
 
 ```powershell
 mvn clean verify
@@ -638,115 +638,115 @@ java --add-modules jdk.incubator.vector -jar target/benchmarks.jar "lab.VectorBe
 java --add-modules jdk.incubator.vector -jar target/benchmarks.jar "lab.VectorBenchmark.filter.*" -prof gc -rf json -rff filter-results.json
 ```
 
-Lệnh thứ hai chạy chương trình kiểm tra thủ công của bài; riêng `mvn verify` không tự biến lớp `VectorSelfTest` thành một bài kiểm thử tự động.
+The second command runs this lesson's manual verification program; `mvn verify` alone does not automatically turn `VectorSelfTest` into a test suite execution.
 
-Muốn khảo sát thêm điểm chuyển tiếp của dot:
+To further investigate the crossover point for dot product:
 
 ```powershell
 java --add-modules jdk.incubator.vector -jar target/benchmarks.jar "lab.VectorBenchmark.dot.*" -p size=16,32,64,128,256,512,1024,4096
 ```
 
-Toàn bộ ma trận với warmup và nhiều fork có thể mất vài phút. Nếu rút ngắn để kiểm tra cấu hình có chạy được hay không, không dùng số liệu chạy nhanh đó làm kết luận hiệu năng cuối cùng.
+Running the full matrix with warmups and multiple forks can take several minutes. If you shorten runs just to verify the setup works, do not use those quick-run numbers for final performance conclusions.
 
-## 7. Đọc và giải thích kết quả
+## 7. Reading and Interpreting Results
 
-### 7.1. Một operation là xử lý cả mảng
+### 7.1. One Operation Processes the Whole Array
 
-Benchmark dùng `AverageTime` và đơn vị `ns/op`. Ở đây, một operation xử lý **toàn bộ mảng**, không phải một phần tử hay một lane.
+The benchmark uses `AverageTime` in `ns/op`. Here, one operation processes the **entire array**, not one element or one lane.
 
-Tính mức tăng tốc theo:
+Compute speedup as:
 
 ```text
-speedup = thời gian scalar / thời gian vector
+speedup = scalar time / vector time
 ```
 
-- `speedup > 1`: vector nhanh hơn ở trường hợp đo đó.
-- `speedup < 1`: scalar nhanh hơn ở trường hợp đo đó.
-- Khi chênh lệch nhỏ so với độ dao động, chưa có đủ cơ sở để kết luận lợi ích rõ ràng.
+- `speedup > 1`: vector is faster in that measured case.
+- `speedup < 1`: scalar is faster in that measured case.
+- When the difference is small relative to variance, there is not enough basis to conclude a clear gain.
 
-Lập bảng từ dữ liệu JMH thực tế:
+Build a table from real JMH data:
 
-| Kernel | n | Tỷ lệ giữ | n % L | Scalar ns/op | Vector ns/op | Speedup |
+| Kernel | n | Keep rate | n % L | Scalar ns/op | Vector ns/op | Speedup |
 |---|---:|---:|---:|---:|---:|---:|
-| Dot | 31 | Không áp dụng | Điền | Điền | Điền | Tính |
-| Dot | 1024 | Không áp dụng | Điền | Điền | Điền | Tính |
-| Dot | 1048579 | Không áp dụng | Điền | Điền | Điền | Tính |
-| Filter | 1048579 | 0% | Điền | Điền | Điền | Tính |
-| Filter | 1048579 | Xấp xỉ 50% | Điền | Điền | Điền | Tính |
-| Filter | 1048579 | 100% | Điền | Điền | Điền | Tính |
+| Dot | 31 | N/A | Fill in | Fill in | Fill in | Compute |
+| Dot | 1024 | N/A | Fill in | Fill in | Fill in | Compute |
+| Dot | 1048579 | N/A | Fill in | Fill in | Fill in | Compute |
+| Filter | 1048579 | 0% | Fill in | Fill in | Fill in | Compute |
+| Filter | 1048579 | ~50% | Fill in | Fill in | Fill in | Compute |
+| Filter | 1048579 | 100% | Fill in | Fill in | Fill in | Compute |
 
-Không điền các hệ số tăng tốc dự đoán vào bảng như số đo. Bài này không cung cấp số benchmark đã chạy sẵn.
+Do not populate predicted speedup ratios into the table as measurements. This lesson does not supply pre-run benchmark numbers.
 
-### 7.2. Các giả thuyết cần kiểm chứng
+### 7.2. Hypotheses to Test
 
-**Mảng nhỏ:** chi phí gọi hàm, kiểm tra đầu vào, giảm lane và xử lý đuôi có thể chiếm phần lớn thời gian. `L` lane không kéo theo tốc độ nhanh hơn `L` lần.
+**Small arrays:** call overhead, input validation, lane reduction, and tail handling can dominate runtime. `L` lanes do not imply an `L`-fold speedup.
 
-**Tích vô hướng:** phiên bản vector phá một chuỗi cộng tuần tự thành nhiều chuỗi theo lane. Tuy nhiên, một bộ tích lũy vector vẫn có phụ thuộc giữa các lần cộng. Nhiều bộ tích lũy độc lập là một hướng thử tiếp, đồng thời thay đổi thứ tự làm tròn.
+**Dot product:** the vector version breaks one sequential addition chain into multiple lane-wise chains. Still, a single vector accumulator retains dependencies between successive additions. Multiple independent accumulators are a next experiment to try, which also alters rounding order.
 
-**Lọc 0% hoặc 100%:** nhánh scalar có thể dễ dự đoán. Trường hợp không giữ phần tử nào còn tránh toàn bộ ghi dữ liệu đầu ra trong cả hai kernel.
+**Filtering 0% or 100%:** scalar branches can be highly predictable. The 0%-kept case also avoids all output writes in both kernels.
 
-**Lọc xấp xỉ 50%:** dữ liệu được xáo trộn làm kết quả điều kiện xen kẽ khó đoán hơn. Phiên bản vector có thể hưởng lợi từ so sánh theo lane, nhưng vẫn phải trả chi phí đếm mask, nén và ghi tiền tố.
+**Filtering ~50%:** shuffled data makes branch outcomes interleaved and harder to predict. The vector version can benefit from lane-wise comparisons, yet still pays for mask counting, compression, and prefix stores.
 
-**Mảng lớn:** lượng dữ liệu phải đọc và ghi có thể trở thành giới hạn. Ước lượng khối lượng dữ liệu hữu ích cho một lần gọi:
+**Large arrays:** the volume of data read and written can become the bottleneck. Estimated useful data traffic per invocation:
 
 ```text
-Dot:     8 * n byte                    // đọc hai mảng float
-Filter:  4 * n + 4 * count byte        // đọc input, ghi các phần tử giữ lại
+Dot:     8 * n bytes                   // read two float arrays
+Filter:  4 * n + 4 * count bytes       // read input, write retained elements
 ```
 
-Đây là ước lượng dữ liệu của thuật toán, chưa gồm mọi lưu lượng cache, write allocation hay chi phí quản lý của hệ thống. Không dùng nó như số đọc trực tiếp từ bộ điều khiển bộ nhớ.
+This is the algorithmic data estimate, excluding cache traffic, write allocations, or system management overhead. Do not treat it as direct readings from a memory controller.
 
-Các ý trên là giả thuyết phân tích, không phải kết quả đã xác nhận cho máy của bạn.
+These points are analytical hypotheses, not confirmed findings for your machine.
 
-### 7.3. Scalar trong mã nguồn có thể được JIT tối ưu
+### 7.3. Scalar Code in Source Can Be Optimized by the JIT
 
-Tên `dotScalar` và `filterScalar` mô tả cách viết trong Java. Nó không bảo đảm mã máy không có lệnh vector: JIT có thể tối ưu hoặc tự vector hóa những mẫu phù hợp.
+The names `dotScalar` and `filterScalar` describe how they are written in Java. They do not guarantee the machine code contains no vector instructions: the JIT can optimize or auto-vectorize suitable patterns.
 
-So sánh chính nên giữ nguyên cấu hình JVM thông thường để trả lời câu hỏi thực tế: cách viết tường minh bằng Vector API có tốt hơn vòng lặp thông thường trên môi trường này hay không? Không cố làm chậm scalar để tạo hệ số tăng tốc đẹp hơn.
+The primary comparison should keep standard JVM flags to answer the practical question: does writing explicit Vector API code outperform the ordinary loop in this environment? Do not artificially handicap the scalar version to inflate speedup ratios.
 
-Nếu cần giải thích sâu hơn, quan sát mã máy bằng công cụ profiler phù hợp với hệ điều hành và bản JDK. Số `ns/op` tự nó không chứng minh CPU đã dùng một tập lệnh cụ thể.
+If deeper explanation is needed, inspect machine code with a profiler appropriate for your OS and JDK build. `ns/op` numbers alone do not prove the CPU executed a specific instruction set.
 
-### 7.4. Cache, cấp phát và độ nhiễu
+### 7.4. Caches, Allocation, and Noise
 
-Benchmark tái sử dụng cùng dữ liệu qua nhiều lần gọi. Khi tập dữ liệu đủ nhỏ, nhiều truy cập có thể được phục vụ từ cache. Kết luận phải mô tả đây là phép đo kernel trên bộ đệm tái sử dụng; nếu ứng dụng luôn nhận dữ liệu mới, cần thêm phép đo tương ứng.
+The benchmark reuses the same arrays across invocations. When the dataset is small enough, many accesses may be served from cache. Conclusions must specify that this measures kernels on reused buffers; if the application constantly receives fresh data, add measurements reflecting that pattern.
 
-Hai kernel lọc không cấp phát mảng trong vùng đo. Nếu mục tiêu thực tế là trả về một mảng mới có độ dài chính xác, hãy tạo benchmark riêng trong đó **cả hai** cách đều chịu cùng chi phí cấp phát và cắt mảng. Ghi lại số liệu allocation từ `-prof gc`, tránh đoán rằng mọi biểu thức vector chắc chắn không cấp phát trên mọi JVM.
+Neither filter kernel allocates arrays inside the measured path. If the real goal is returning a new array of exact length, write a separate benchmark where **both** approaches pay the exact same allocation and trimming cost. Record allocation metrics from `-prof gc` rather than guessing that every vector expression is allocation-free on every JVM.
 
-Khi đọc `Score` và `Error`, xem cả độ dao động giữa các lần đo và các fork. Hai khoảng lỗi chồng nhau hoặc chênh lệch rất nhỏ cần được khảo sát thêm; không diễn giải một lần chạy ngắn thành bằng chứng thống kê chắc chắn.
+When reading `Score` and `Error`, inspect variance across iterations and forks. Overlapping error margins or tiny differences warrant further investigation; do not interpret a single short run as firm statistical proof.
 
-Báo cáo nên lưu:
+Your report should record:
 
-- CPU, hệ điều hành, phiên bản đầy đủ của JDK và nhà cung cấp JVM.
-- Phiên bản JMH, cờ JVM, số thread, warmup, measurement và fork.
-- `SPECIES`, số lane `L`, kích thước mảng, tỷ lệ giữ thực tế và kiểu phân bố dữ liệu.
-- Thời gian, độ dao động, speedup, allocation và các file JSON kết quả.
-- Điều kiện chạy ảnh hưởng rõ rệt như chế độ nguồn, tải nền hoặc giới hạn tài nguyên.
+- CPU, OS, full JDK version, and JVM vendor.
+- JMH version, JVM flags, thread count, warmup, measurement, and fork counts.
+- `SPECIES`, lane count `L`, array sizes, actual keep rates, and data distribution.
+- Timings, variance, speedup, allocation stats, and the JSON result files.
+- Environmental conditions with noticeable effects, such as power mode, background load, or resource limits.
 
-## 8. Các lỗi thường gặp khi làm bài
+## 8. Common Mistakes During the Exercise
 
-| Biểu hiện hoặc cách viết | Nguyên nhân cần kiểm tra |
+| Symptom or coding pattern | Cause to check |
 |---|---|
-| Sai khi độ dài là `L + 1` | Bỏ quên phần đuôi |
-| Lọc ra nhiều zero thừa | Ghi tất cả lane sau `compress` thay vì chỉ ghi tiền tố hợp lệ |
-| Mất phần tử hoặc có lỗ trong output | Dùng mask so sánh cũ để ghi vector đã nén |
-| Sai vị trí bắt đầu khối đầu ra kế tiếp | Tăng `written` theo `L` thay vì theo số lane được chọn |
-| Dot khác vài bit nhưng sai số nhỏ | Thay đổi thứ tự cộng và làm tròn |
-| Kết quả cực nhanh bất thường | Kết quả không được sử dụng, dữ liệu quá đơn giản hoặc benchmark cấu hình sai |
-| Chỉ một phía chịu chi phí tạo mảng | Hai benchmark đang thực hiện khối lượng công việc khác nhau |
-| JVM con không nạp được Vector API | Cờ module chưa được truyền vào fork |
-| Chỉ so sánh số phần tử lọc | Chưa phát hiện được lỗi thứ tự hoặc nội dung |
-| Nói SIMD luôn nhanh hơn | Chưa xét kích thước, chi phí nén, cache và mã JIT thực tế |
+| Wrong when length is `L + 1` | Forgot the tail |
+| Filter outputs many extra zeros | Stored all lanes after `compress` instead of writing only the valid prefix |
+| Missing elements or holes in output | Used the old comparison mask to store the compressed vector |
+| Wrong start offset for the next output block | Incremented `written` by `L` instead of the selected lane count |
+| Dot differs by a few bits yet error is small | Changed addition order and rounding |
+| Unusually fast benchmark times | Result went unused, data was trivial, or benchmark was misconfigured |
+| Only one side pays array creation cost | The two benchmarks are performing unequal work |
+| Child JVM cannot load Vector API | Module flag was not passed to forks |
+| Only comparing filtered element counts | Missed ordering or content bugs |
+| Claiming SIMD is always faster | Ignored size, compression cost, cache effects, and actual JIT output |
 
-## 9. Bài tập mở rộng
+## 9. Extension Exercises
 
-Chỉ thực hiện sau khi lời giải cơ bản đã đúng và có số đo.
+Attempt these only after the basic solution is verified correct and measured.
 
-### 9.1. Dùng mask cho phần đuôi của bộ lọc
+### 9.1. Using a Mask for the Filter Tail
 
-Thay phần đuôi vô hướng bằng một lần nạp có mask. Các bước quan trọng:
+Replace the scalar tail with a masked load. Key steps:
 
 ```java
-// Đặt sau vòng xử lý các khối đầy đủ, tại vị trí i.
+// Place after the full-chunk loop, at position i.
 if (i < input.length) {
     VectorMask<Float> valid =
             SPECIES.indexInRange(i, input.length);
@@ -764,40 +764,39 @@ if (i < input.length) {
 }
 ```
 
-Đoạn trên thay thế vòng đuôi trong `filterVector` và dùng các biến cục bộ đã có. Đừng chạy cả hai đoạn xử lý đuôi.
+This snippet replaces the tail loop in `filterVector` and uses existing local variables. Do not execute both tail handlers.
 
-Phép `and(valid)` là bắt buộc về mặt logic. Các lane không được nạp mang giá trị zero; nếu ngưỡng âm, zero có thể đạt điều kiện so sánh dù không tương ứng phần tử thật. Thêm trường hợp `n = L + 1` với ngưỡng âm để phát hiện lỗi này.
+The `.and(valid)` intersection is logically mandatory. Unloaded lanes hold zero; if the threshold is negative, zero would pass the comparison even though it does not correspond to a real element. Add a test case `n = L + 1` with a negative threshold to catch this bug.
 
-### 9.2. Dùng nhiều bộ tích lũy cho dot
+### 9.2. Using Multiple Accumulators for Dot Product
 
-Thử hai hoặc bốn bộ tích lũy vector độc lập. Xác định ranh giới vòng lặp mới theo số vector mỗi lần duyệt, rồi xử lý những khối còn lại và phần đuôi.
+Try two or four independent vector accumulators. Compute the new loop bound according to the number of vectors per iteration, then handle remaining full chunks and the tail.
 
-Đánh giá cả thời gian và sai số. Việc thay đổi nhóm phép cộng có thể làm thay đổi kết quả, nên không bỏ qua kiểm tra số học chỉ vì phiên bản trước đã qua kiểm tra.
+Evaluate both runtime and error. Changing addition grouping can alter results, so do not skip numerical checks merely because the single-accumulator version passed.
 
-### 9.3. Thay đổi phân bố của bộ lọc
+### 9.3. Varying the Filter Data Distribution
 
-Giữ nguyên tỷ lệ phần tử đạt điều kiện, nhưng thử:
+Keep the keep rate unchanged, but test:
 
-- Xáo trộn ngẫu nhiên như benchmark tham khảo.
-- Gom mọi phần tử đạt điều kiện thành một vùng liên tiếp.
-- Xen kẽ đều một phần tử đạt và một phần tử không đạt.
+- Randomly shuffled data as in the reference benchmark.
+- Grouping all matching elements into a contiguous region.
+- Alternating strictly between one matching and one non-matching element.
 
-Nếu thời gian thay đổi dù tỷ lệ giữ giống nhau, hãy phân tích ảnh hưởng của vị trí dữ liệu và dự đoán nhánh, thay vì chỉ nhìn lượng ghi đầu ra.
+If timing changes despite identical keep rates, analyze the impact of data placement and branch prediction rather than looking solely at output write volume.
 
-### 9.4. Phân biệt lọc và đếm
+### 9.4. Distinguishing Filtering from Counting
 
-Viết thêm hàm chỉ đếm số phần tử thỏa điều kiện bằng `trueCount`, không tạo đầu ra. So sánh hàm đếm scalar với hàm đếm vector để khảo sát riêng chi phí xác định điều kiện.
+Write an additional method that only counts matching elements using `trueCount`, without producing output. Compare scalar counting against vector counting to isolate the cost of condition evaluation.
 
-Không đưa hàm chỉ đếm vào bảng như một lời giải nhanh hơn cho yêu cầu lọc: hai hàm phải hoàn thành cùng một công việc mới tạo thành phép so sánh hợp lệ.
+Do not place the counting-only method into the table as a faster solution for the filtering requirement: two methods must accomplish the same work to form a valid comparison.
 
-## 10. Sản phẩm cần nộp
+## 10. Deliverables to Submit
 
-Nộp mã hai phiên bản dot, hai phiên bản lọc, chương trình kiểm tra, benchmark JMH và kết quả đo của máy đang dùng. Phần nhận xét cần chỉ ra:
+Submit the code for both dot versions, both filter versions, the verification program, the JMH benchmark, and measurement results from your machine. Your commentary should address:
 
-1. Cách xử lý phần đuôi và lý do đầu ra lọc giữ đúng thứ tự.
-2. Chính sách sai số của dot và các trường hợp kiểm tra ranh giới.
-3. Ít nhất một trường hợp vector có lợi hoặc không có lợi, dựa trên số liệu thực.
-4. Phạm vi kết luận: JDK, CPU, kích thước, tỷ lệ giữ và điều kiện tái sử dụng dữ liệu.
+1. How the tail is handled and why filtered output preserves exact order.
+2. The error tolerance policy for dot product and boundary test cases.
+3. At least one case where vectorization helps or hurts, backed by actual measurements.
+4. Scope of conclusions: JDK, CPU, sizes, keep rates, and data-reuse conditions.
 
-Một bài hoàn chỉnh phải chứng minh được thuật toán đúng theo hợp đồng và phép đo so sánh cùng công việc. Hệ số tăng tốc là kết quả cần tìm hiểu, không phải một con số được ấn định trước.
-
+A complete submission must demonstrate both contract correctness and an apples-to-apples performance comparison. The speedup factor is a finding to investigate, not a predetermined target number.

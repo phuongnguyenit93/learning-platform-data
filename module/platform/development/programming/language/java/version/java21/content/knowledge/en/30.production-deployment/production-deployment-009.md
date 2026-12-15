@@ -1,39 +1,39 @@
-# Runbook thu thập thread dump, JFR và GC log khi xảy ra sự cố
+# Runbook for Collecting Thread Dumps, JFR, and GC Logs During Incidents
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Khi ứng dụng Java 21 chậm, treo, tăng CPU, tăng latency hoặc có dấu hiệu áp lực bộ nhớ, cần thu thập bằng chứng runtime trước khi restart hoặc thay đổi cấu hình. Ba nguồn dữ liệu thường bổ sung cho nhau:
+When a Java 21 application slows down, hangs, spikes in CPU, experiences high latency, or shows signs of memory pressure, capture runtime evidence before restarting or changing configuration. Three data sources typically complement one another:
 
-- **Thread dump** cho biết platform thread và/hoặc virtual thread đang chạy, chờ hoặc bị block tại stack trace nào.
-- **Java Flight Recorder (JFR)** ghi lại các sự kiện runtime theo thời gian như CPU sample, thread park, monitor contention, allocation và GC.
-- **GC log** cho biết chu kỳ thu gom, pause, heap occupancy và hoạt động của garbage collector.
+- **Thread dump** shows which stack traces platform threads and/or virtual threads are running, waiting, or blocked at.
+- **Java Flight Recorder (JFR)** records runtime events over time, such as CPU samples, thread parking, monitor contention, allocations, and GC.
+- **GC logs** reveal collection cycles, pauses, heap occupancy, and garbage collector behavior.
 
-Runbook này hướng dẫn thu thập trên HotSpot/OpenJDK Java 21 bằng `jcmd`, `jfr` và Unified Logging. Cần xác minh đúng PID, quyền truy cập và filesystem của JVM đích. Trong container, lệnh và đường dẫn phải được thực hiện trong đúng PID namespace và filesystem namespace.
+This runbook covers collection on HotSpot/OpenJDK Java 21 using `jcmd`, `jfr`, and Unified Logging. Verify the correct PID, access permissions, and filesystem of the target JVM. Inside containers, commands and paths must execute within the right PID namespace and filesystem namespace.
 
-Mục tiêu là thu thập đủ bằng chứng để phân tích, không phải chạy mọi diagnostic command trên mọi incident. Chọn dữ liệu theo triệu chứng và giữ thời gian recording/số snapshot ở mức có kiểm soát.
+The goal is to gather sufficient evidence for analysis—not to run every diagnostic command on every incident. Choose artifacts based on symptoms and keep recording durations and snapshot counts bounded.
 
-## 2. Nguyên tắc trước khi thu thập
+## 2. Principles Before Collecting
 
-1. Ghi lại thời điểm bắt đầu incident theo UTC và múi giờ vận hành.
-2. Xác định service, host/container, pod, PID, image digest, JDK vendor/build và phiên bản ứng dụng.
-3. Nếu process còn hoạt động, ưu tiên thu thập thread dump/JFR trước khi restart; restart có thể làm mất trạng thái và dữ liệu trong bộ nhớ.
-4. Dùng cùng effective user đã khởi chạy JVM để attach bằng `jcmd`.
-5. Chọn thư mục output có quyền ghi và đủ dung lượng; với container, kiểm tra filesystem bên trong container.
-6. Không thu thập lặp vô hạn hoặc tạo nhiều recording nặng cùng lúc trên process đang quá tải.
-7. Lưu command, timestamp, kết quả và mọi lỗi thu thập để người khác có thể tái hiện quy trình.
-8. Bảo vệ artifact: thread dump, JFR và command line có thể chứa tên class nội bộ, endpoint, tên người dùng, SQL hoặc thông tin nhạy cảm.
+1. Record the incident start time in UTC and the operational timezone.
+2. Identify the service, host/container, pod, PID, image digest, JDK vendor/build, and application version.
+3. If the process is still alive, prioritize collecting thread dumps/JFR before restarting; restarting discards in-memory state and evidence.
+4. Use the same effective user that launched the JVM when attaching with `jcmd`.
+5. Choose a writable output directory with enough free disk space; in containers, check the filesystem inside the container.
+6. Never collect in an infinite loop or run multiple heavy recordings simultaneously on an overloaded process.
+7. Record every command, timestamp, result, and collection error so others can reproduce the steps.
+8. Protect artifacts: thread dumps, JFR files, and command lines can expose internal class names, endpoints, usernames, SQL, or sensitive data.
 
-Nếu có nguy cơ OOM hoặc process sắp bị hệ thống kill, ưu tiên thu thập nhanh những dữ liệu có giá trị cao nhất. Không để hoạt động điều tra làm trì hoãn việc khôi phục dịch vụ.
+If OOM is imminent or the platform is about to kill the process, prioritize capturing the highest-value data quickly. Never let diagnostic collection delay service recovery.
 
-## 3. Xác định JVM và kiểm tra quyền attach
+## 3. Identifying the JVM and Verifying Attach Permissions
 
-Liệt kê các JVM mà `jcmd` nhìn thấy:
+List JVMs visible to `jcmd`:
 
 ```bash
 jcmd -l
 ```
 
-Sau khi xác định PID, kiểm tra runtime:
+Once the PID is identified, inspect the runtime:
 
 ```bash
 jcmd <pid> VM.version
@@ -41,9 +41,9 @@ jcmd <pid> VM.command_line
 jcmd <pid> VM.flags
 ```
 
-Các lệnh này giúp xác nhận phiên bản JVM và cấu hình khởi động. `VM.command_line` có thể chứa secret nếu ứng dụng truyền credential qua argument; hãy rà soát và che thông tin nhạy cảm trước khi lưu hoặc chia sẻ.
+These commands confirm the JVM version and startup settings. `VM.command_line` may contain secrets if the application passes credentials via arguments; review and redact sensitive details before storing or sharing.
 
-Kiểm tra các diagnostic command mà JVM đích hỗ trợ:
+Check which diagnostic commands the target JVM supports:
 
 ```bash
 jcmd <pid> help
@@ -52,28 +52,28 @@ jcmd <pid> help Thread.dump_to_file
 jcmd <pid> help JFR.start
 ```
 
-Nếu attach thất bại, kiểm tra:
+If attach fails, verify:
 
-- `jcmd` đang chạy trên cùng host hoặc trong đúng container/PID namespace.
-- User/group có quyền attach vào process.
-- PID chưa thay đổi do process restart.
-- JVM đích có phải runtime tương thích với công cụ đang dùng không.
-- Container có đủ dung lượng và quyền ghi vào thư mục output không.
+- `jcmd` is running on the same host or inside the right container/PID namespace.
+- The user/group has permission to attach to the process.
+- The PID has not changed due to a process restart.
+- The target JVM is a runtime compatible with the diagnostic tool being used.
+- The container has enough disk space and write permission to the output directory.
 
-Trong Kubernetes hoặc Docker, PID nhìn từ host có thể khác PID bên trong container. Khi không chắc, chạy `jcmd -l` bên trong container hoặc dùng công cụ quản lý container để xác định PID theo namespace mà JVM nhìn thấy.
+In Kubernetes or Docker, the PID seen from the host may differ from the PID inside the container. When unsure, run `jcmd -l` inside the container or use container management tools to resolve the PID within the JVM's namespace.
 
-## 4. Tạo thư mục và đặt tên artifact
+## 4. Creating Directories and Naming Artifacts
 
-Tạo thư mục riêng cho từng incident, có timestamp và tên service. Ví dụ trên Linux:
+Create a dedicated directory per incident with a timestamp and service name. Example on Linux:
 
 ```bash
 INCIDENT_DIR=/var/tmp/java-incident-20261116T143000Z
 mkdir -p "$INCIDENT_DIR"
 ```
 
-Chọn filesystem có đủ dung lượng. Dump của ứng dụng có hàng chục nghìn virtual thread hoặc recording JFR dài có thể tạo file lớn. Tránh ghi vào filesystem ephemeral nhỏ của container nếu dữ liệu cần được giữ sau khi pod bị thay thế.
+Choose a filesystem with adequate capacity. Dumps from applications with tens of thousands of virtual threads or long JFR recordings can produce large files. Avoid writing to a small ephemeral container filesystem if the data must survive pod replacement.
 
-Đặt tên file thể hiện loại dữ liệu, PID và thời điểm:
+Name files to reflect data type, PID, and timestamp:
 
 ```text
 thread-platform-<pid>-<timestamp>.txt
@@ -84,28 +84,28 @@ gc.log
 metadata.txt
 ```
 
-Ghi timestamp UTC cho mỗi lần thu thập. Đồng bộ thời gian host/container và hệ thống log/tracing để có thể đối chiếu các sự kiện.
+Record UTC timestamps for every collection. Keep host/container clocks synchronized with logging/tracing systems so events can be correlated.
 
-## 5. Thu thập thread dump cho platform thread
+## 5. Collecting Thread Dumps for Platform Threads
 
-`Thread.print` in thread dump truyền thống ra output của `jcmd`. Dùng `-l` để yêu cầu thêm thông tin về các `java.util.concurrent` lock mà command hỗ trợ:
+`Thread.print` writes a traditional thread dump to `jcmd` output. Pass `-l` to request additional details about `java.util.concurrent` locks supported by the command:
 
 ```bash
 jcmd <pid> Thread.print -l > "$INCIDENT_DIR/thread-platform-<pid>-1.txt"
 ```
 
-Dump này hữu ích để xem:
+This dump helps inspect:
 
-- Thread state như `RUNNABLE`, `BLOCKED`, `WAITING` và `TIMED_WAITING`.
-- Stack trace của platform thread.
-- Monitor và synchronizer liên quan đến việc chờ/giữ lock trong phạm vi thông tin command cung cấp.
-- Nhóm thread cùng chờ ở database, HTTP client, executor, queue hoặc đoạn code ứng dụng.
+- Thread states such as `RUNNABLE`, `BLOCKED`, `WAITING`, and `TIMED_WAITING`.
+- Stack traces of platform threads.
+- Monitors and synchronizers involved in lock waiting/holding within the scope reported by the command.
+- Thread groups waiting together on databases, HTTP clients, executors, queues, or application code.
 
-Một thread ở `WAITING` không tự động có nghĩa là deadlock. Cần xem stack trace, lock ownership, tài nguyên đang chờ và khả năng tiến triển của các thread khác.
+A thread in `WAITING` does not automatically indicate a deadlock. Examine stack traces, lock ownership, awaited resources, and whether other threads are making progress.
 
-### 5.1. Lấy nhiều snapshot
+### 5.1. Capturing multiple snapshots
 
-Một dump đơn lẻ chỉ là ảnh chụp trạng thái tại một thời điểm. Khi điều tra thread bị kẹt, lấy khoảng ba snapshot cách nhau 10–15 giây, tùy mức tải và mức độ khẩn cấp:
+A single dump is just a point-in-time snapshot. When investigating stuck threads, capture around three snapshots spaced 10–15 seconds apart, depending on load and urgency:
 
 ```bash
 jcmd <pid> Thread.print -l > "$INCIDENT_DIR/thread-platform-1.txt"
@@ -115,71 +115,71 @@ sleep 10
 jcmd <pid> Thread.print -l > "$INCIDENT_DIR/thread-platform-3.txt"
 ```
 
-So sánh stack trace và trạng thái của cùng thread giữa các file. Nếu thread liên tục đứng ở cùng lời gọi, hãy kiểm tra dependency mà lời gọi đó đang chờ. Nếu thread tiến triển qua các stack frame, đó có thể là xử lý chậm chứ không phải bị treo.
+Compare stack traces and states of the same thread across files. If a thread stays stuck on the exact same call, check the dependency that call is waiting on. If the thread progresses through stack frames, it may simply be slow processing rather than hung.
 
-Không tạo hàng chục dump liên tiếp khi process đang quá tải. Dump lớn có thể làm tăng I/O và dung lượng lưu trữ; chọn số snapshot đủ để thấy xu hướng.
+Do not capture dozens of consecutive dumps on an overloaded process. Large dumps increase I/O and storage consumption; take only enough snapshots to see trends.
 
-## 6. Thu thập dump có virtual thread trong Java 21
+## 6. Collecting Dumps Including Virtual Threads in Java 21
 
-Trong Java 21, dùng `Thread.dump_to_file` để tạo dump liệt kê cả platform thread và virtual thread. Command hỗ trợ định dạng `text` và `json`.
+In Java 21, use `Thread.dump_to_file` to generate a dump listing both platform threads and virtual threads. The command supports `text` and `json` formats.
 
-Dump dạng text:
+Text format dump:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=text "$INCIDENT_DIR/thread-virtual-<pid>.txt"
 ```
 
-Dump dạng JSON để phân tích tự động:
+JSON format dump for automated analysis:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=json "$INCIDENT_DIR/thread-virtual-<pid>.json"
 ```
 
-Chọn text khi cần đọc stack trace trực tiếp; chọn JSON khi cần parser để lọc hoặc nhóm số lượng lớn thread. Không cần tạo cả hai định dạng nếu không có nhu cầu phân tích tương ứng.
+Pick `text` when reading stack traces directly; pick `json` when using a parser to filter or group large numbers of threads. There is no need to generate both formats unless both analysis paths are needed.
 
-### 6.1. Giới hạn của `Thread.dump_to_file`
+### 6.1. Limitations of `Thread.dump_to_file`
 
-Dump này giúp quan sát số lượng lớn virtual thread, nhưng không chứa đầy đủ thông tin như traditional thread dump. Trong Java 21, không nên kỳ vọng nó cung cấp object address, lock/monitor ownership, JNI statistics hoặc heap statistics.
+This dump helps observe large numbers of virtual threads, but does not contain every detail of a traditional thread dump. On Java 21, do not expect it to include object addresses, lock/monitor ownership, JNI statistics, or heap statistics.
 
-Nếu cần điều tra monitor deadlock, bổ sung `Thread.print -l` cho platform thread và các công cụ phù hợp như `ThreadMXBean` hoặc JFR. `Thread.dump_to_file` cũng không thay thế heap dump, GC log hay JFR.
+If you need to investigate monitor deadlocks, supplement with `Thread.print -l` for platform threads and appropriate tools such as `ThreadMXBean` or JFR. `Thread.dump_to_file` also does not replace heap dumps, GC logs, or JFR.
 
-Dump virtual thread có thể rất lớn. Nếu ứng dụng tạo hàng chục nghìn hoặc hàng trăm nghìn virtual thread, kiểm tra dung lượng trước và bảo vệ file như dữ liệu production nhạy cảm.
+Virtual-thread dumps can grow very large. If the application creates tens or hundreds of thousands of virtual threads, check disk space first and protect the file as sensitive production data.
 
-## 7. Kiểm tra JFR đang chạy trước khi tạo recording mới
+## 7. Checking Active JFR Recordings Before Starting a New One
 
-Trước tiên, xem recording hiện có:
+First, list existing recordings:
 
 ```bash
 jcmd <pid> JFR.check
 ```
 
-Nếu ứng dụng hoặc nền tảng đã chạy continuous recording, có thể dump recording hiện có thay vì tạo một recording trùng lặp:
+If the application or platform already runs a continuous recording, dump the existing recording rather than starting a duplicate one:
 
 ```bash
 jcmd <pid> JFR.dump name=<recording-name> filename="$INCIDENT_DIR/existing-recording.jfr"
 ```
 
-Thay `<recording-name>` bằng tên hiển thị trong `JFR.check`. Không dừng recording do thành phần khác quản lý nếu chưa được chủ sở hữu đồng ý; có thể ảnh hưởng khả năng giám sát liên tục của service.
+Replace `<recording-name>` with the name shown by `JFR.check`. Do not stop a recording managed by another component without the owner's agreement; doing so could disrupt continuous service monitoring.
 
-JFR là công cụ ghi sự kiện runtime. Nó có thể giúp liên kết CPU, thread scheduling, lock contention, allocation và GC trong cùng một khoảng thời gian. Nội dung thực tế phụ thuộc recording settings và event được bật.
+JFR is a runtime event recorder. It helps correlate CPU, thread scheduling, lock contention, allocations, and GC over the same time window. Exact contents depend on recording settings and enabled events.
 
-## 8. Bắt đầu JFR recording có thời hạn
+## 8. Starting a Time-Bounded JFR Recording
 
-Nếu chưa có recording phù hợp, tạo một recording có thời hạn rõ ràng. Ví dụ dùng cấu hình `profile` trong năm phút:
+If no suitable recording exists, start one with an explicit duration. Example using the `profile` configuration for five minutes:
 
 ```bash
 jcmd <pid> JFR.start name=incident settings=profile duration=5m filename="$INCIDENT_DIR/incident-<pid>.jfr"
 ```
 
-`profile` thu thập nhiều sự kiện hơn cấu hình `default`, phù hợp cho một phiên điều tra ngắn nhưng có overhead lớn hơn. Hãy chọn thời lượng vừa đủ để bắt được triệu chứng và tránh ghi không giới hạn trên production.
+`profile` captures more events than `default`, making it suitable for short investigations with slightly higher overhead. Pick a duration long enough to capture the symptom and avoid unbounded recordings in production.
 
-Kiểm tra recording:
+Check recording status:
 
 ```bash
 jcmd <pid> JFR.check
 ```
 
-Nếu cần tự kiểm soát thời điểm kết thúc, có thể khởi động recording không đặt `duration`, sau đó dump và stop recording do chính mình tạo:
+If you need manual control over when it ends, start a recording without `duration`, then dump and stop only the recording you created:
 
 ```bash
 jcmd <pid> JFR.start name=incident settings=profile
@@ -187,61 +187,61 @@ jcmd <pid> JFR.dump name=incident filename="$INCIDENT_DIR/incident.jfr"
 jcmd <pid> JFR.stop name=incident
 ```
 
-Chỉ stop recording mà runbook/operator vừa tạo và sở hữu. Nếu cần lưu dữ liệu trước khi dừng, luôn dump trước. Khi recording có `duration` và `filename`, JVM tự kết thúc recording và ghi file khi hết thời hạn.
+Stop only recordings created and owned by the runbook/operator. If data must be saved before stopping, always dump first. When a recording has both `duration` and `filename`, the JVM stops the recording automatically and writes the file once the timer expires.
 
-### 8.1. Thu thập JFR từ lúc khởi động
+### 8.1. Collecting JFR from startup
 
-Nếu muốn luôn có recording ngắn sau khi service khởi động, có thể cấu hình startup option:
+If you always want a brief recording right after service startup, configure the startup option:
 
 ```bash
 java -XX:StartFlightRecording=name=startup,settings=profile,duration=5m,filename=/var/log/app/startup.jfr -jar application.jar
 ```
 
-Đây là cấu hình lúc khởi động JVM. Với incident bất ngờ xảy ra sau nhiều giờ hoặc nhiều ngày, nên có quy trình JFR continuous recording hoặc bắt đầu recording bằng `jcmd` khi phát hiện sự cố.
+This is a JVM startup flag. For unexpected incidents occurring hours or days later, maintain a continuous JFR recording process or start an on-demand recording with `jcmd` when an incident is detected.
 
-## 9. Phân tích file JFR
+## 9. Analyzing JFR Files
 
-Sau khi có file recording, dùng `jfr` tool của JDK 21:
+Once you have the recording file, use JDK 21's `jfr` tool:
 
 ```bash
 jfr summary "$INCIDENT_DIR/incident-<pid>.jfr"
 ```
 
-`summary` cho biết thời gian recording, số lượng event và các nhóm event có trong file. Sau đó có thể in một số event liên quan đến sự cố:
+`summary` reports recording duration, event counts, and event categories present in the file. Next, print events relevant to the incident:
 
 ```bash
 jfr print --events jdk.GarbageCollection,jdk.GCHeapSummary,jdk.CPULoad,jdk.ThreadPark,jdk.JavaMonitorEnter,jdk.VirtualThreadPinned "$INCIDENT_DIR/incident-<pid>.jfr"
 ```
 
-Các event hữu ích gồm:
+Useful events include:
 
-- `jdk.GarbageCollection`, `jdk.GCHeapSummary`: hoạt động GC và trạng thái heap.
-- `jdk.CPULoad`, `jdk.ExecutionSample`: mức tải CPU và các sample thực thi nếu có trong recording.
-- `jdk.ThreadPark`, `jdk.JavaMonitorEnter`: thread park và chờ monitor.
-- `jdk.VirtualThreadPinned`: virtual thread bị pin trong carrier thread trên Java 21.
+- `jdk.GarbageCollection`, `jdk.GCHeapSummary`: GC activity and heap status.
+- `jdk.CPULoad`, `jdk.ExecutionSample`: CPU load and execution samples if enabled in the recording.
+- `jdk.ThreadPark`, `jdk.JavaMonitorEnter`: thread parking and monitor waits.
+- `jdk.VirtualThreadPinned`: virtual threads pinned to carrier threads on Java 21.
 
-Event chỉ xuất hiện nếu recording settings và runtime ghi nhận event đó. Không kết luận event không xảy ra chỉ vì file không có event tương ứng; hãy kiểm tra cấu hình recording và thời điểm thu thập.
+An event appears only if recording settings and the runtime captured it. Never conclude an event did not occur just because the file lacks it; check recording configuration and collection timing.
 
-Có thể mở file JFR bằng JDK Mission Control (JMC) để phân tích timeline, method profile, allocation, lock contention và GC. Giữ JMC/JFR tool version tương thích với file recording và không chỉnh sửa file gốc trong quá trình điều tra.
+You can open JFR files in JDK Mission Control (JMC) to inspect timelines, method profiles, allocations, lock contention, and GC. Keep JMC/`jfr` tool versions compatible with the recording file and never modify original files during analysis.
 
-## 10. Thu thập GC log trong production
+## 10. Collecting GC Logs in Production
 
-### 10.1. Nếu GC logging đã được bật
+### 10.1. If GC logging is already enabled
 
-Thu thập file log hiện tại và các file đã rotate. Không chỉ lấy file mới nhất vì chu kỳ gây sự cố có thể nằm trong file cũ hơn.
+Collect the current log file and rotated files. Do not grab only the latest file, because the cycle triggering the incident may sit in an older rotated file.
 
-Kiểm tra:
+Check:
 
-- Thời gian bắt đầu/kết thúc log và khoảng trống giữa các file.
-- JVM có đang ghi vào file hiện tại không.
-- Rotation có xóa file cũ trước khi incident được phát hiện không.
-- Log có bao phủ thời điểm latency tăng, OOM hoặc restart không.
+- Log start/end timestamps and any gaps between files.
+- Whether the JVM is actively writing to the current file.
+- Whether rotation overwrote older files before the incident was noticed.
+- Whether logs cover the exact window of latency spikes, OOMs, or restarts.
 
-Không dùng `cat` toàn bộ file rất lớn trong terminal hoặc gửi log thô ra nơi không được phê duyệt. Sao lưu file gốc, sau đó dùng công cụ tìm kiếm/lọc theo timestamp hoặc GC event.
+Avoid running `cat` on huge files in a terminal or sending raw logs to unapproved locations. Back up original files, then use search/filter tools by timestamp or GC event.
 
-### 10.2. Cấu hình Unified Logging cho lần khởi động tiếp theo
+### 10.2. Configuring Unified Logging for the next startup
 
-Trên Java 21, dùng Unified Logging (`-Xlog`) để ghi GC và safepoint event:
+On Java 21, use Unified Logging (`-Xlog`) to record GC and safepoint events:
 
 ```bash
 java \
@@ -249,26 +249,26 @@ java \
   -jar application.jar
 ```
 
-Trong ví dụ:
+In this example:
 
-- `gc*` ghi các tag GC và tag con.
-- `safepoint` ghi sự kiện safepoint.
-- `time,uptime,level,tags` thêm timestamp, uptime, level và tag.
-- `filecount=5,filesize=20M` giới hạn rotation theo số file và kích thước mỗi file.
+- `gc*` logs GC and its sub-tags.
+- `safepoint` logs safepoint events.
+- `time,uptime,level,tags` adds timestamps, uptime, log level, and tags.
+- `filecount=5,filesize=20M` bounds rotation by file count and per-file size.
 
-Điều chỉnh đường dẫn, số file và kích thước theo retention, dung lượng disk và chính sách logging của service. Đảm bảo user JVM có quyền ghi thư mục log.
+Adjust path, file count, and size to match retention, disk space, and the service's logging policy. Ensure the JVM user has write permissions to the log directory.
 
-Không dùng các flag GC logging cũ như `-XX:+PrintGCDetails` hoặc `-XX:+PrintGCDateStamps` cho cấu hình mới; Java 21 sử dụng Unified Logging với `-Xlog`.
+Do not use legacy GC logging flags like `-XX:+PrintGCDetails` or `-XX:+PrintGCDateStamps` in new configurations; Java 21 uses Unified Logging with `-Xlog`.
 
-### 10.3. Nếu GC log chưa được bật khi incident xảy ra
+### 10.3. If GC logging was not enabled when the incident occurred
 
-Không thể khôi phục lịch sử GC trước thời điểm bật logging. Ghi rõ khoảng thời gian thiếu dữ liệu trong incident report. Có thể thu thập JFR từ thời điểm hiện tại nếu phù hợp và bổ sung `-Xlog` vào cấu hình startup cho lần restart có kiểm soát tiếp theo.
+GC history prior to enabling logging cannot be recovered. Document the missing time window clearly in the incident report. Collect JFR from the current moment onward if appropriate, and add `-Xlog` to startup settings for the next controlled restart.
 
-HotSpot có diagnostic command `VM.log` để quản lý Unified Logging trong runtime. Trước khi thay đổi logging của production, kiểm tra `jcmd <pid> help VM.log`, xác nhận selector/output theo đúng JDK 21 và đánh giá tác động đến disk/retention. Không thay đổi cấu hình log hiện tại một cách mù quáng hoặc ghi đè output mà hệ thống logging đang sử dụng.
+HotSpot provides the `VM.log` diagnostic command to manage Unified Logging at runtime. Before changing logging in production, inspect `jcmd <pid> help VM.log`, verify selectors/outputs for JDK 21, and evaluate disk/retention impact. Never alter existing log settings blindly or overwrite outputs already in use by the logging pipeline.
 
-## 11. Thu thập metadata và runtime metrics đi kèm
+## 11. Collecting Accompanying Metadata and Runtime Metrics
 
-Thread dump, JFR và GC log chỉ hữu ích khi có thể đặt chúng vào đúng bối cảnh. Ghi kèm:
+Thread dumps, JFR, and GC logs are useful only with proper context. Also record:
 
 ```bash
 jcmd <pid> VM.version
@@ -278,49 +278,49 @@ jcmd <pid> VM.uptime
 jcmd <pid> GC.heap_info
 ```
 
-Lưu ý `VM.command_line` có thể chứa thông tin nhạy cảm. Không thu thập toàn bộ system properties theo mặc định vì có thể chứa credential, token, endpoint nội bộ hoặc cấu hình bí mật.
+Note that `VM.command_line` can contain sensitive information. Avoid dumping all system properties by default since they may hold credentials, tokens, internal endpoints, or secret configs.
 
-Thu thập thêm từ hệ thống giám sát:
+Also gather from your monitoring system:
 
-- CPU usage và CPU throttling.
-- Process RSS, container memory và memory limit.
-- Heap usage, allocation rate, GC pause và GC CPU.
-- Số platform thread, virtual thread/task đang hoạt động nếu có metric.
-- Executor queue, semaphore wait, task rejection và timeout.
-- Database/HTTP connection pool active, idle, pending và acquisition latency.
-- Request throughput, p50/p95/p99, error rate và retry rate.
-- Pod restart, OOMKilled, node pressure và deployment event.
+- CPU usage and CPU throttling.
+- Process RSS, container memory, and memory limits.
+- Heap usage, allocation rate, GC pauses, and GC CPU.
+- Platform thread count and active virtual threads/tasks if instrumented.
+- Executor queues, semaphore waits, task rejections, and timeouts.
+- Database/HTTP connection pool active, idle, pending, and acquisition latency.
+- Request throughput, p50/p95/p99, error rate, and retry rate.
+- Pod restarts, `OOMKilled`, node pressure, and deployment events.
 
-Không dùng một metric riêng lẻ để kết luận. Ví dụ CPU thấp cùng queue tăng có thể là tác vụ đang chờ I/O/lock; CPU cao cùng `ExecutionSample` tập trung vào một method có thể là bottleneck tính toán.
+Never draw conclusions from a single metric in isolation. For instance, low CPU paired with growing queues may point to I/O or lock waits; high CPU with `ExecutionSample`s concentrated in one method may indicate a computational bottleneck.
 
-## 12. Trình tự thu thập theo loại sự cố
+## 12. Collection Sequence by Incident Type
 
-| Triệu chứng | Thu thập ưu tiên | Điều cần tìm |
+| Symptom | Priority artifacts to collect | What to look for |
 |---|---|---|
-| Request treo hoặc latency tăng | 2–3 `Thread.print -l`, virtual-thread dump, JFR ngắn | Thread chờ lock, pool, socket, queue hoặc cùng một stack |
-| CPU cao kéo dài | JFR `profile`, thread dump | Execution samples tập trung, vòng lặp nóng, retry hoặc contention |
-| GC pause/heap pressure | GC log, JFR GC events, `GC.heap_info` | Tần suất GC, pause, live set, allocation và heap headroom |
-| Nghi deadlock | `Thread.print -l` nhiều snapshot, JFR monitor events | Chu trình lock và owner; đối chiếu `ThreadMXBean` khi cần |
-| Nhiều virtual thread bị chờ/pin | `Thread.dump_to_file`, JFR `jdk.VirtualThreadPinned`, thread/queue metrics | Điểm chờ chung, pinning và downstream saturation |
-| Process sắp OOM/restart | Thread dump nhanh, JFR ngắn nếu còn khả năng, GC log và container metrics | Trạng thái trước khi process bị kill; không trì hoãn recovery |
+| Hung requests or latency spikes | 2–3 `Thread.print -l`, virtual-thread dump, short JFR | Threads waiting on locks, pools, sockets, queues, or identical stacks |
+| Sustained high CPU | JFR `profile`, thread dumps | Concentrated execution samples, hot loops, retries, or contention |
+| GC pauses / heap pressure | GC logs, JFR GC events, `GC.heap_info` | GC frequency, pauses, live set, allocations, and heap headroom |
+| Suspected deadlock | Multiple `Thread.print -l` snapshots, JFR monitor events | Lock cycles and owners; cross-check `ThreadMXBean` if needed |
+| Many virtual threads waiting/pinned | `Thread.dump_to_file`, JFR `jdk.VirtualThreadPinned`, thread/queue metrics | Shared wait points, pinning, and downstream saturation |
+| Process nearing OOM/restart | Quick thread dump, brief JFR if feasible, GC logs, container metrics | Pre-kill state without delaying recovery |
 
-Một số sự cố có nhiều nguyên nhân đồng thời. Ví dụ request latency tăng có thể do GC pressure cộng với database pool exhaustion. Cần đối chiếu timestamp của JFR, GC log, thread dump và distributed trace.
+Some incidents have multiple simultaneous causes. For example, request latency spikes can stem from GC pressure combined with database pool exhaustion. Correlate timestamps across JFR, GC logs, thread dumps, and distributed traces.
 
-## 13. Correlate dữ liệu bằng thời gian
+## 13. Correlating Data by Time
 
-Để phân tích chính xác:
+For accurate analysis:
 
-1. Ghi timestamp UTC khi bắt đầu mỗi lệnh thu thập.
-2. Giữ nguyên timestamp và timezone của application log, load balancer, database và tracing backend.
-3. Đối chiếu wall-clock timestamp với JVM uptime trong log/recording.
-4. Ghi thời gian bắt đầu/kết thúc của JFR recording và các thread dump.
-5. Ghi deployment, autoscaling, restart, config change và peak traffic xảy ra cùng khoảng thời gian.
+1. Record the UTC timestamp when starting every collection command.
+2. Preserve original timestamps and timezones of application logs, load balancers, databases, and tracing backends.
+3. Align wall-clock timestamps with JVM uptime in logs and recordings.
+4. Record start/end times of JFR recordings and thread dumps.
+5. Note deployments, autoscaling, restarts, config changes, and traffic peaks in the same window.
 
-GC log có thể chứa cả timestamp và uptime; JFR chứa timeline của recording. Nếu đồng hồ node lệch hoặc log được lưu theo timezone khác, hãy ghi nhận độ lệch trước khi so sánh.
+GC logs can contain both wall-clock timestamps and uptime; JFR records its own timeline. If node clocks drift or logs use different timezones, document the offset before comparing.
 
-## 14. Đóng gói và bảo vệ bằng chứng
+## 14. Packaging and Securing Evidence
 
-Một incident bundle nên có cấu trúc dễ hiểu:
+An incident bundle should have a clear layout:
 
 ```text
 incident-20261116T143000Z/
@@ -336,68 +336,68 @@ incident-20261116T143000Z/
   commands.txt
 ```
 
-Không phải incident nào cũng cần mọi file. Chỉ đưa vào những artifact thực sự được thu thập.
+Not every incident requires every file. Include only artifacts that were actually collected.
 
-Trước khi chia sẻ:
+Before sharing:
 
-- Rà soát command line, thread name, URL, SQL, file path và tên tenant/user.
-- Lưu artifact ở vị trí có quyền truy cập giới hạn.
-- Ghi checksum nếu cần bảo đảm tính toàn vẹn khi chuyển giao.
-- Không ghi đè file gốc; tạo bản đã redaction riêng nếu cần chia sẻ.
-- Áp dụng retention và xóa an toàn theo chính sách tổ chức.
+- Review command lines, thread names, URLs, SQL, file paths, and tenant/usernames.
+- Store artifacts in a location with restricted access.
+- Record checksums if integrity verification is needed during handoff.
+- Never overwrite original files; create separate redacted copies for sharing.
+- Apply retention and secure deletion per organizational policy.
 
-Thread dump/JFR có thể tiết lộ cấu trúc nội bộ và dữ liệu vận hành nhạy cảm dù không chứa password rõ ràng. Coi chúng là production diagnostic data.
+Thread dumps and JFR files can disclose internal architecture and sensitive operational data even without explicit passwords. Treat them as production diagnostic data.
 
-## 15. Những lỗi thường gặp khi chạy runbook
+## 15. Common Errors When Running the Runbook
 
-| Vấn đề | Nguyên nhân có thể | Cách xử lý |
+| Issue | Possible cause | Resolution |
 |---|---|---|
-| `jcmd -l` không thấy process | Khác user, namespace hoặc JVM không được attach | Chạy trong đúng host/container và user |
-| `AttachNotSupportedException` hoặc permission denied | Quyền attach, PID không đúng hoặc môi trường hạn chế | Xác minh PID, user/group và runtime |
-| Không tạo được dump/JFR | Đường dẫn không ghi được hoặc disk đầy | Chọn thư mục phù hợp trong filesystem của JVM đích |
-| Thread dump không thấy virtual thread | Dùng `Thread.print` và kỳ vọng nó liệt kê mọi virtual thread | Dùng `Thread.dump_to_file` trên Java 21 |
-| Không thấy lock owner trong virtual-thread dump | Dump này không chứa lock details như traditional dump | Thu thập thêm `Thread.print -l`, JFR hoặc `ThreadMXBean` |
-| JFR file không có event mong muốn | Recording settings không bật event hoặc recording sai thời điểm | Kiểm tra settings, `jfr summary` và thời lượng recording |
-| JFR recording đã tồn tại | Service hoặc operator khác đang quản lý recording | Dùng `JFR.check`, dump recording phù hợp; không stop recording của người khác |
-| Không có GC log cho thời điểm trước incident | GC logging chưa được bật hoặc file đã rotate mất | Ghi rõ thiếu dữ liệu; cấu hình `-Xlog` cho lần chạy tiếp theo |
-| Disk tăng nhanh | Dump lớn, JFR kéo dài hoặc GC log không rotate | Dùng duration, rotation và retention giới hạn |
-| Artifact chứa thông tin nhạy cảm | Thread name, command line hoặc URL có dữ liệu nội bộ | Giới hạn quyền đọc và redaction trước khi chia sẻ |
+| `jcmd -l` does not list the process | Different user, namespace, or non-attachable JVM | Run on the exact host/container and user |
+| `AttachNotSupportedException` or permission denied | Missing attach permissions, wrong PID, or restricted environment | Verify PID, user/group, and runtime |
+| Cannot create dump/JFR | Unwritable path or full disk | Choose a valid directory inside the target JVM's filesystem |
+| Thread dump misses virtual threads | Using `Thread.print` expecting it to list all virtual threads | Use `Thread.dump_to_file` on Java 21 |
+| Missing lock owners in virtual-thread dump | That dump omits lock details found in traditional dumps | Supplement with `Thread.print -l`, JFR, or `ThreadMXBean` |
+| JFR file lacks expected events | Recording settings disabled the event or wrong capture window | Check settings, `jfr summary`, and recording duration |
+| JFR recording already exists | Service or another operator manages a recording | Use `JFR.check` and dump the appropriate recording; do not stop others' recordings |
+| No GC logs prior to the incident | GC logging was not enabled or files rotated away | Document missing data; configure `-Xlog` for future runs |
+| Rapid disk growth | Large dumps, long JFRs, or unrotated GC logs | Bound duration, file rotation, and retention |
+| Artifacts contain sensitive data | Thread names, command lines, or URLs hold internal details | Restrict read permissions and redact before sharing |
 
-## 16. Checklist runbook
+## 16. Runbook Checklist
 
-### Trước khi chạy lệnh
+### Before running commands
 
-- [ ] Xác định đúng service, host/container, PID và JDK 21 build.
-- [ ] Ghi timestamp UTC và incident ID.
-- [ ] Xác nhận user có quyền attach và thư mục output có quyền ghi.
-- [ ] Kiểm tra dung lượng filesystem và phạm vi dữ liệu nhạy cảm.
-- [ ] Xem recording JFR hiện có trước khi tạo recording mới.
+- [ ] Identified exact service, host/container, PID, and JDK 21 build.
+- [ ] Recorded UTC timestamp and incident ID.
+- [ ] Verified attach permissions and writable output directory.
+- [ ] Checked filesystem free space and sensitive-data scope.
+- [ ] Checked existing JFR recordings before creating a new one.
 
-### Thu thập
+### Collection
 
-- [ ] Lấy 2–3 `Thread.print -l` nếu cần so sánh platform thread.
-- [ ] Lấy `Thread.dump_to_file -format=text` hoặc `-format=json` nếu ứng dụng dùng virtual thread.
-- [ ] Tạo hoặc dump JFR recording có thời hạn và lưu tên recording.
-- [ ] Thu thập GC log hiện tại và các file đã rotate.
-- [ ] Ghi metadata JVM, heap và metrics ứng dụng/container.
-- [ ] Ghi command và timestamp của từng artifact.
+- [ ] Captured 2–3 `Thread.print -l` snapshots if comparing platform threads.
+- [ ] Captured `Thread.dump_to_file -format=text` or `-format=json` if the app uses virtual threads.
+- [ ] Started or dumped a time-bounded JFR recording and noted its name.
+- [ ] Collected current and rotated GC logs.
+- [ ] Recorded JVM metadata, heap info, and app/container metrics.
+- [ ] Logged commands and timestamps for every artifact.
 
-### Sau khi thu thập
+### After collection
 
-- [ ] Kiểm tra file có tồn tại, kích thước hợp lý và đọc được.
-- [ ] Dừng chỉ recording JFR do incident operator tạo và sở hữu.
-- [ ] Không thay đổi hoặc xóa recording/GC logging do hệ thống khác quản lý.
-- [ ] Bảo vệ artifact, redaction khi cần và lưu theo retention policy.
-- [ ] Correlate thread dump, JFR, GC log, application log và metrics theo timestamp.
-- [ ] Ghi nhận giới hạn dữ liệu còn thiếu và bước điều tra tiếp theo.
+- [ ] Verified files exist, have reasonable sizes, and are readable.
+- [ ] Stopped only JFR recordings created and owned by the incident operator.
+- [ ] Left recordings/GC logging managed by other systems untouched.
+- [ ] Secured artifacts, redacted where needed, and stored per retention policy.
+- [ ] Correlated thread dumps, JFR, GC logs, app logs, and metrics by timestamp.
+- [ ] Documented missing data boundaries and next investigation steps.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Java SE 21 `jcmd` documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): diagnostic command, thread dump, JFR và `VM.log`.
-- [Java SE 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): `Thread.dump_to_file`, định dạng text/JSON và giới hạn của dump virtual thread.
-- [Java SE 21 — JFR Configuration](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-configurations.html): recording settings và cấu hình JFR.
-- [Java SE 21 — JFR Runtime Guide](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-runtime-guide.html): bắt đầu, kiểm tra, dump và dừng recording.
-- [Java SE 21 — Unified Logging](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): cú pháp `-Xlog`, output, decorators và file rotation.
-- [Java SE 21 Troubleshooting Guide](https://docs.oracle.com/en/java/javase/21/troubleshoot/): quy trình chẩn đoán JVM và ứng dụng.
+- [Java SE 21 `jcmd` documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): diagnostic commands, thread dumps, JFR, and `VM.log`.
+- [Java SE 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): `Thread.dump_to_file`, text/JSON formats, and virtual-thread dump limitations.
+- [Java SE 21 — JFR Configuration](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-configurations.html): recording settings and JFR configuration.
+- [Java SE 21 — JFR Runtime Guide](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-runtime-guide.html): starting, checking, dumping, and stopping recordings.
+- [Java SE 21 — Unified Logging](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): `-Xlog` syntax, outputs, decorators, and file rotation.
+- [Java SE 21 Troubleshooting Guide](https://docs.oracle.com/en/java/javase/21/troubleshoot/): JVM and application troubleshooting procedures.
 
-Runbook production nên thu thập thread dump, JFR và GC log theo đúng triệu chứng, có timestamp và metadata để đối chiếu. Với Java 21, dùng `Thread.print -l` cho thông tin platform-thread/lock, `Thread.dump_to_file` để quan sát cả virtual thread, JFR recording có thời hạn để xem diễn biến runtime và Unified Logging `-Xlog` để theo dõi GC. Hãy kiểm tra recording hiện có, giới hạn overhead/disk, bảo vệ artifact và ghi rõ dữ liệu nào không thể khôi phục nếu logging chưa được bật trước incident.
+A production runbook should collect thread dumps, JFR, and GC logs tailored to the observed symptoms, complete with timestamps and metadata for correlation. On Java 21, use `Thread.print -l` for platform-thread/lock details, `Thread.dump_to_file` to observe virtual threads as well, time-bounded JFR recordings for runtime timelines, and Unified Logging `-Xlog` for GC visibility. Check existing recordings, bound overhead and disk usage, secure artifacts, and clearly document any unrecoverable gaps if logging was not enabled prior to the incident.

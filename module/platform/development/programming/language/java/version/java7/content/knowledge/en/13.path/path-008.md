@@ -1,25 +1,25 @@
-# Kiểm tra tiền tố, hậu tố và quan hệ đường dẫn với `Path` trong Java
+# Checking Prefixes, Suffixes, and Path Relationships with `Path` in Java
 
-## 1. Mục tiêu: so sánh đường dẫn theo thành phần, không theo chuỗi
+## 1. Objective: Comparing Paths by Components, Not by Strings
 
-Khi thao tác với tệp và thư mục, chúng ta thường hỏi:
+When working with files and directories, we often ask:
 
-- Một đường dẫn có bắt đầu từ một thư mục gốc nhất định không?
-- Một đường dẫn có kết thúc bằng tên tệp hoặc chuỗi **thành phần tên** nào không?
-- Hai đường dẫn có biểu diễn cùng một **giá trị đường dẫn** không?
-- Có thể tính đường tương đối từ thư mục này đến tệp kia không?
-- Hai tên đường dẫn khác nhau có thực sự chỉ tới cùng một tệp hay không?
+- Does a path start from a particular base directory?
+- Does a path end with a given filename or sequence of **name elements**?
+- Do two paths represent the same **path value**?
+- Can we compute a relative route from one directory to another file?
+- Do two different path names actually point to the same file?
 
-Java NIO.2 cung cấp interface `java.nio.file.Path`, có từ **Java 7** và vẫn được sử dụng trong Java hiện đại. Hai phương thức trọng tâm là:
+Java NIO.2 provides the `java.nio.file.Path` interface, introduced in **Java 7** and still used in modern Java. Two central methods are:
 
 ```java
 boolean prefix = path.startsWith(other);
 boolean suffix = path.endsWith(other);
 ```
 
-Các biểu thức này là **đoạn minh họa trong phương thức**; `path` và `other` cần là biến kiểu `Path` đã khai báo. `startsWith` và `endsWith` kiểm tra **cấu trúc đường dẫn**, **không phải** tiền tố/hậu tố ký tự của `String`.
+These expressions are **illustrative snippets inside a method**; `path` and `other` must be declared `Path` variables. `startsWith` and `endsWith` inspect **path structure**, **not** `String` character prefixes/suffixes.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.file.Path;
@@ -32,47 +32,47 @@ boolean endsWithFile = report.endsWith("summary.txt");     // true
 boolean endsWithExtension = report.endsWith(".txt");       // false
 ```
 
-`Path.of` xuất hiện từ **Java 11**; với Java 7/8 có thể dùng `java.nio.file.Paths.get(...)`. Các khái niệm `Path`, `startsWith`, `endsWith`, `resolve`, `relativize` và `normalize` vẫn áp dụng từ Java 7 tới Java 17+.
+`Path.of` appeared in **Java 11**; for Java 7/8, you can use `java.nio.file.Paths.get(...)`. The concepts of `Path`, `startsWith`, `endsWith`, `resolve`, `relativize`, and `normalize` apply from Java 7 through Java 17+.
 
-**Quy tắc tổng quát:** Một đường dẫn là **giá trị thuộc một `FileSystem`**, không phải chính tệp trên ổ đĩa. Kiểm tra quan hệ theo thành phần đường dẫn thông thường **không đòi tệp tồn tại**. Khi cần nhận dạng tệp thực hoặc kiểm soát truy cập, phải dùng thêm API hệ thống tệp và cơ chế bảo vệ phù hợp.
+**General rule:** A path is **a value belonging to a `FileSystem`**, not the file on disk itself. Checking component-based path relationships normally **does not require the file to exist**. When real file identification or access control is needed, additional file system APIs and appropriate protections must be used.
 
-## 2. Các thành phần tên, root và đường dẫn tương đối/tuyệt đối
+## 2. Name Elements, Roots, and Relative/Absolute Paths
 
-Để hiểu tiền tố/hậu tố, hãy tách đường dẫn thành các **thành phần tên**:
+To understand prefixes and suffixes, break a path into **name elements**:
 
 ```text
 workspace / reports / 2026 / summary.txt
     0          1       2         3
 ```
 
-Đây là **cách biểu diễn minh họa**, không phải định dạng đường dẫn duy nhất của mọi hệ điều hành. Trên Windows, `Path.toString()` thông thường dùng separator `\`; trên Unix thường là `/`. Quan hệ `Path` do **file-system provider** quyết định.
+This is an **illustrative representation**, not the sole path format across all operating systems. On Windows, `Path.toString()` typically uses `\` as separator; on Unix, usually `/`. `Path` relationships are governed by the **file-system provider**.
 
-Xét các câu lệnh:
+Consider these statements:
 
 ```java
 Path report = Path.of("workspace", "reports", "2026", "summary.txt");
 
 Path name = report.getFileName(); // summary.txt
-Path parent = report.getParent(); // workspace/reports/2026 (minh họa dấu /)
+Path parent = report.getParent(); // workspace/reports/2026 (slash illustrated)
 Path first = report.getName(0);  // workspace
 
 boolean absolute = report.isAbsolute(); // false
 Path root = report.getRoot();            // null
 ```
 
-Đây là các câu lệnh minh họa trong phương thức có `import java.nio.file.Path;`.
+These are illustrative statements inside a method with `import java.nio.file.Path;`.
 
-- `getFileName()` chỉ lấy thành phần tên cuối. Nó **không kiểm tra** rằng tệp `summary.txt` tồn tại hoặc là tệp thông thường.
-- `getParent()` lấy phần giá trị đường dẫn đứng trước thành phần cuối, **không tự mở thư mục cha**.
-- `getRoot()` có thể là `null` nếu `Path` là đường dẫn tương đối.
-- `Path.of("summary.txt").getParent()` có thể trả `null`. Không gọi `getParent().resolve(...)` nếu chưa kiểm tra.
-- `getNameCount()` cho biết số thành phần tên, nhưng không phải độ sâu vật lý đã xác minh trên hệ thống tệp.
+- `getFileName()` only retrieves the final name element. It **does not verify** that `summary.txt` exists or is a regular file.
+- `getParent()` retrieves the path value preceding the final element, **without opening the parent directory**.
+- `getRoot()` can be `null` if the `Path` is relative.
+- `Path.of("summary.txt").getParent()` can return `null`. Do not call `getParent().resolve(...)` without checking.
+- `getNameCount()` reports the number of name elements, not a verified physical depth on the file system.
 
-**Tương đối và tuyệt đối:** Đường dẫn tương đối như `workspace/reports/summary.txt` không có root; đường dẫn tuyệt đối gắn với root và ngữ cảnh provider. Trên Windows root có thể liên quan tới ổ đĩa hoặc UNC; trên Unix thường là `/`. `startsWith`/`endsWith` cần được hiểu trong **ngữ cảnh dạng đường dẫn và hệ thống tệp**, không chỉ so chuỗi hiển thị.
+**Relative and absolute:** A relative path like `workspace/reports/summary.txt` has no root; an absolute path is tied to a root and provider context. On Windows, roots may involve drives or UNC shares; on Unix, usually `/`. `startsWith`/`endsWith` must be understood in the **context of path form and file system**, not just display string comparison.
 
-## 3. `Path.startsWith`: kiểm tra tiền tố theo thành phần
+## 3. `Path.startsWith`: Component-Based Prefix Checking
 
-### 3.1. Mẫu cơ bản
+### 3.1. Basic pattern
 
 ```java
 Path directory = Path.of("workspace", "reports");
@@ -81,18 +81,18 @@ Path file = Path.of("workspace", "reports", "2026", "summary.txt");
 System.out.println(file.startsWith(directory)); // true
 ```
 
-Ở ví dụ này, hai thành phần đầu của `file` là `workspace` và `reports`, trùng với toàn bộ `directory`. Cú pháp hỗ trợ cả overload nhận `Path` và overload nhận `String`:
+In this example, the first two components of `file` are `workspace` and `reports`, matching all of `directory`. The syntax supports both `Path` and `String` overloads:
 
 ```java
 boolean a = file.startsWith(Path.of("workspace", "reports"));
-boolean b = file.startsWith("workspace"); // String được diễn giải là Path.
+boolean b = file.startsWith("workspace"); // String is interpreted as a Path.
 ```
 
-Với `startsWith(String)`, chuỗi được diễn giải **thành một giá trị đường dẫn theo file system tương ứng**. Nó **không** tương đương với `file.toString().startsWith(text)`.
+With `startsWith(String)`, the string is interpreted **as a path value according to the corresponding file system**. It is **not** equivalent to `file.toString().startsWith(text)`.
 
-### 3.2. Vì sao tiền tố chuỗi dễ sai?
+### 3.2. Why is string prefix matching error-prone?
 
-Giả sử có hai thư mục gần giống tên:
+Suppose there are two similarly named directories:
 
 ```java
 Path allowed = Path.of("workspace", "reports");
@@ -103,31 +103,31 @@ boolean stringCheck =
 boolean pathCheck = lookalike.startsWith(allowed);           // false
 ```
 
-Cả hai biểu thức chạy trên đường dẫn tương đối trong hệ thống tệp mặc định thông thường:
+Both expressions operate on relative paths in a typical default file system:
 
-- `"workspace/reports-old/draft.txt"` **bắt đầu về ký tự** bằng `"workspace/reports"`.
-- Nhưng thành phần tên thứ hai là `reports-old`, **không bằng** `reports`. Do vậy `Path.startsWith` trả `false`.
+- `"workspace/reports-old/draft.txt"` **character-wise starts** with `"workspace/reports"`.
+- Yet the second name element is `reports-old`, which **does not equal** `reports`. Thus `Path.startsWith` returns `false`.
 
-Đây là lý do cần chọn phép so sánh theo thành phần khi muốn xác định vị trí logic thuộc nhánh nào.
+This is why component-based comparison is necessary when determining which logical branch a location belongs to.
 
-**Cảnh báo bảo mật:** `Path.startsWith` đúng về cấu trúc tên **chưa đủ** để chứng minh tệp thực nằm trong thư mục được phép: các thành phần `..`, symbolic link và race condition phải được xem xét riêng ở mục 11.
+**Security warning:** `Path.startsWith` being structurally true **is not enough** to prove the real file resides inside the allowed directory: `..` components, symbolic links, and race conditions must be addressed separately in section 11.
 
-### 3.3. Những quan hệ tiền tố khác
+### 3.3. Other prefix relationships
 
-| Đường dẫn đang kiểm tra | Tiền tố đưa vào | Kết quả minh họa |
+| Path being checked | Prefix given | Illustrative result |
 | --- | --- | --- |
 | `workspace/reports/2026/summary.txt` | `workspace` | `true` |
 | `workspace/reports/2026/summary.txt` | `workspace/reports` | `true` |
 | `workspace/reports/2026/summary.txt` | `workspace/reports/2026` | `true` |
 | `workspace/reports/2026/summary.txt` | `workspace/images` | `false` |
 | `workspace/reports-old/draft.txt` | `workspace/reports` | `false` |
-| `workspace/reports/2026/summary.txt` | Chính đường dẫn đó | `true` |
+| `workspace/reports/2026/summary.txt` | The same path itself | `true` |
 
-Ví dụ áp dụng cho các `Path` tương đối có cùng provider. Khi **đối số có root** hoặc thuộc file system khác, quy tắc matching phụ thuộc hợp đồng `Path`/provider và tính tương thích; không tự trộn đường dẫn Windows, Unix hoặc ZIP file system rồi mong kết quả giống nhau.
+These examples apply to relative `Path` values sharing the same provider. When the **argument has a root** or belongs to another file system, matching rules depend on the `Path`/provider contract and compatibility; do not arbitrarily mix Windows, Unix, or ZIP file system paths expecting identical results.
 
-## 4. `Path.endsWith`: kiểm tra hậu tố theo thành phần
+## 4. `Path.endsWith`: Component-Based Suffix Checking
 
-### 4.1. Hậu tố có thể gồm một hoặc nhiều thành phần
+### 4.1. A suffix can consist of one or more components
 
 ```java
 Path report = Path.of("workspace", "reports", "2026", "summary.txt");
@@ -137,19 +137,19 @@ boolean endByPath =
         report.endsWith(Path.of("2026", "summary.txt")); // true
 ```
 
-Khác với việc hỏi “tên file có mấy ký tự cuối”, `Path.endsWith` xem phần cuối của đường dẫn có **các thành phần tên khớp** hay không.
+Unlike asking "what trailing characters does the filename have?", `Path.endsWith` checks whether the end of the path has **matching name elements**.
 
-Ví dụ:
+Example:
 
 ```text
 workspace / reports / 2026 / summary.txt
                       \________________/
-                         hậu tố Path
+                          Path suffix
 ```
 
-`Path.of("2026", "summary.txt")` khớp vì nó bao gồm hai thành phần cuối. `Path.of("reports", "2026", "summary.txt")` cũng khớp với ba thành phần cuối.
+`Path.of("2026", "summary.txt")` matches because it covers the last two components. `Path.of("reports", "2026", "summary.txt")` also matches the last three components.
 
-### 4.2. `endsWith(".txt")` không phải kiểm tra phần mở rộng tệp
+### 4.2. `endsWith(".txt")` is not a file extension check
 
 ```java
 Path report = Path.of("workspace", "reports", "2026", "summary.txt");
@@ -158,9 +158,9 @@ System.out.println(report.endsWith("summary.txt")); // true
 System.out.println(report.endsWith(".txt"));        // false
 ```
 
-Hậu tố `Path` `".txt"` được hiểu là **một thành phần tên nguyên vẹn** có giá trị `.txt`. Nó không khớp với thành phần `summary.txt`.
+The `Path` suffix `".txt"` is interpreted as **an entire name element** equal to `.txt`. It does not match the element `summary.txt`.
 
-Khi thật sự cần hỏi **chuỗi tên tệp** kết thúc bằng `.txt`, có thể dùng:
+When you genuinely need to check whether **the filename string** ends with `.txt`, you can use:
 
 ```java
 Path fileName = report.getFileName();
@@ -169,17 +169,17 @@ boolean hasTxtSuffix = fileName != null
         && fileName.toString().endsWith(".txt");
 ```
 
-Đây là **kiểm tra hậu tố chuỗi của tên cuối**, không phải `Path.endsWith`. Nó không chứng minh đường dẫn dẫn tới tệp thường và không xử lý mọi quy ước đuôi tệp đa nền tảng; ví dụ `SUMMARY.TXT` có thể cần chính sách chữ hoa/thường riêng theo nghiệp vụ. Java `Path` không định nghĩa một “file extension” bắt buộc cho mọi file system.
+This is a **string suffix check on the final name**, not `Path.endsWith`. It does not prove the path leads to a regular file and does not handle all cross-platform extension conventions; for instance, `SUMMARY.TXT` may require a separate case policy per business rules. Java `Path` does not define a mandatory "file extension" across all file systems.
 
-### 4.3. Hậu tố tuyệt đối: đừng giả định root không quan trọng
+### 4.3. Absolute suffixes: do not assume the root is irrelevant
 
-Khi đối số `endsWith` có **root**, việc so sánh phải xét quy tắc root và các thành phần thích hợp của provider. Không coi một `Path` tuyệt đối là hậu tố tương đương với một `Path` tương đối có cùng tên cuối.
+When the `endsWith` argument has a **root**, comparison must account for root rules and matching components per provider. Do not treat an absolute `Path` as an equivalent suffix to a relative `Path` with the same trailing names.
 
-Nếu chỉ cần hậu tố gồm một hay nhiều **tên**, hãy truyền một `Path` tương đối như `Path.of("2026", "summary.txt")`. Nếu cần so sánh **toàn bộ** đường dẫn tuyệt đối, hãy xem xét `equals` sau khi đã xác định rõ dạng/cách chuẩn hóa. Không thay `endsWith` bằng so chuỗi `toString().endsWith(...)` vì có thể trùng những đoạn ký tự không nằm trên ranh giới thành phần tên.
+If you only need a suffix consisting of one or more **names**, pass a relative `Path` such as `Path.of("2026", "summary.txt")`. If you need to compare the **entire** absolute path, consider `equals` after defining its form/normalization. Do not replace `endsWith` with `toString().endsWith(...)` because it can match character sequences that do not align on name-element boundaries.
 
-## 5. `startsWith` và `endsWith` không tự sửa `.`, `..`
+## 5. `startsWith` and `endsWith` Do Not Automatically Resolve `.` or `..`
 
-Một điểm dễ sai là tưởng `Path.startsWith` tự động hiểu rằng `..` quay lại thư mục cha. Thực tế, các phép prefix/suffix xử lý **giá trị đường dẫn đang có**; muốn làm gọn cú pháp phải gọi `normalize()` theo chủ đích.
+A common pitfall is expecting `Path.startsWith` to automatically understand that `..` navigates back to the parent directory. In fact, prefix/suffix operations inspect the **path value as currently represented**; to simplify syntax, you must call `normalize()` intentionally.
 
 ```java
 Path raw = Path.of(
@@ -192,7 +192,7 @@ System.out.println(raw.equals(target));           // false
 System.out.println(normalized.equals(target));    // true
 ```
 
-Minh họa phép kiểm tra tiền tố:
+Illustrating the prefix check:
 
 ```java
 Path desiredPrefix = Path.of("workspace", "reports", "2026");
@@ -201,13 +201,13 @@ System.out.println(raw.startsWith(desiredPrefix));        // false
 System.out.println(normalized.startsWith(desiredPrefix)); // true
 ```
 
-Hai câu lệnh trên khác nhau vì giá trị `raw` chứa thành phần `old` ở vị trí mà `desiredPrefix` mong đợi `2026`. Sau `normalize()`, cặp `old/..` được loại bỏ **về mặt cú pháp**.
+The two statements differ because `raw` contains `old` where `desiredPrefix` expects `2026`. After `normalize()`, the `old/..` pair is removed **syntactically**.
 
-**Giới hạn:** `normalize` không truy cập file system để biết `old` có tồn tại hoặc là symbolic link hay không. Trong một số cấu trúc symbolic link, rút gọn `link/..` theo cú pháp có thể **khác cách hệ thống tệp xử lý đối tượng thật**. Vì vậy chuẩn hóa lexical hữu ích cho việc so sánh tên, nhưng không phải bằng chứng tuyệt đối về vị trí vật lý hoặc quyền truy cập.
+**Limitation:** `normalize` does not access the file system to know whether `old` exists or is a symbolic link. In certain symbolic link structures, syntactically collapsing `link/..` can **differ from how the file system resolves the real object**. Hence lexical normalization is useful for name comparison, yet is not absolute proof of physical location or access permissions.
 
-## 6. Root và absolute/relative quyết định quan hệ đường dẫn
+## 6. Roots and Absolute/Relative Forms Determine Path Relationships
 
-### 6.1. Đừng trộn tiền tố relative với đường dẫn absolute
+### 6.1. Do not mix a relative prefix with an absolute path
 
 ```java
 Path relativeBase = Path.of("workspace", "reports");
@@ -220,34 +220,34 @@ boolean mismatched = absoluteFile.startsWith(relativeBase); // false
 boolean matched = absoluteFile.startsWith(absoluteBase);    // true
 ```
 
-Đây là đoạn minh họa trong chương trình có cùng môi trường làm việc và file system. Những giá trị absolute được tạo từ cùng ngữ cảnh nên chia sẻ root và các tên tương ứng.
+This is an illustrative snippet inside a program sharing the same working environment and file system. Absolute values created from the same context share the corresponding root and names.
 
-Hãy **thống nhất dạng đường dẫn** trước khi so sánh. Nếu một bên là absolute và bên kia là relative, tiền tố không khớp theo cách bạn kỳ vọng dù khi đọc tên thấy giống nhau. `toAbsolutePath` có thể phụ thuộc **thư mục làm việc hiện tại**; không in ra một absolute path cố định rồi giả định kết quả ấy chạy giống mọi máy.
+**Unify path forms** before comparing. If one side is absolute and the other is relative, prefix matching will not succeed as you might expect even when the names look alike. `toAbsolutePath` can depend on the **current working directory**; do not print a fixed absolute path assuming identical results on every machine.
 
-### 6.2. Absolute không có nghĩa tồn tại
+### 6.2. Absolute does not mean existent
 
 ```java
 Path path = Path.of("not-created", "file.txt").toAbsolutePath();
 ```
 
-Câu lệnh không tạo tệp hoặc kiểm tra sự tồn tại. `isAbsolute()` là thuộc tính của **giá trị đường dẫn**, không phải chỉ báo tình trạng file.
+The statement neither creates the file nor checks existence. `isAbsolute()` is a property of the **path value**, not an indicator of file status.
 
-### 6.3. Các provider có thể khác nhau
+### 6.3. Providers can differ
 
-Một chương trình có thể làm việc với `Path` từ file system mặc định, ZIP/JAR provider hoặc các provider được cài đặt. Không nên áp dụng quy tắc so sánh bằng cách tự ép tất cả sang `String`.
+A program may work with `Path` values from the default file system, the ZIP/JAR provider, or installed custom providers. Comparison rules should not be bypassed by forcing everything to `String`.
 
-- `startsWith`/`endsWith` dùng semantics đường dẫn của provider.
-- `equals`, `hashCode` và `compareTo` cũng gắn với cách biểu diễn và quy tắc của implementation.
-- `relativize` cần các đường dẫn tương thích về file system/root.
-- Một chuỗi hợp lệ trên Unix có thể không hợp lệ trên Windows; phân biệt hoa/thường và ký tự tên cũng có thể khác.
+- `startsWith`/`endsWith` use the provider's path semantics.
+- `equals`, `hashCode`, and `compareTo` are also tied to the implementation's representation and rules.
+- `relativize` requires paths compatible in file system/root.
+- A string valid on Unix may be invalid on Windows; case sensitivity and filename characters can also differ.
 
-Ưu tiên **các giá trị `Path` sinh từ cùng file system** khi cần xét quan hệ thành phần. Nếu khác provider, hãy chuyển đổi ở **ranh giới giao thức** một cách có chủ đích, không dựa vào `toString()` như định dạng trao đổi phổ quát.
+Prefer **`Path` values originating from the same file system** when testing component relationships. Across providers, convert deliberately at **protocol boundaries** rather than relying on `toString()` as a universal interchange format.
 
-## 7. `getParent`, `resolveSibling`, `resolve` và `relativize` để diễn đạt quan hệ
+## 7. `getParent`, `resolveSibling`, `resolve`, and `relativize` to Express Relationships
 
-Một đường dẫn có thể được liên hệ tới một đường dẫn khác bằng nhiều phép biến đổi, không phải lúc nào cũng cần bắt đầu bằng `startsWith`.
+One path can be related to another via several transformations, not always starting with `startsWith`.
 
-### 7.1. Đường dẫn cha: `getParent()`
+### 7.1. Parent path: `getParent()`
 
 ```java
 Path report = Path.of("workspace", "reports", "2026", "summary.txt");
@@ -256,11 +256,11 @@ Path parent = report.getParent();
 // workspace/reports/2026
 ```
 
-`getParent()` biểu diễn **phần cha của giá trị đường dẫn**, không kiểm tra thư mục cha có thật. Nó có thể trả `null` khi đường dẫn không có parent theo cách biểu diễn.
+`getParent()` represents the **parent portion of the path value**, without checking whether the parent directory actually exists. It can return `null` when the path has no parent in its representation.
 
-**Cảnh báo:** tên cuối của một `Path` có thể là thư mục, file hoặc không tồn tại. `getParent` không suy ra “loại file” của đối tượng tại đường dẫn.
+**Warning:** the final name of a `Path` can be a directory, a file, or nonexistent. `getParent` does not infer the "file type" of the object at the path.
 
-### 7.2. Đường dẫn cùng cấp: `resolveSibling()`
+### 7.2. Sibling path: `resolveSibling()`
 
 ```java
 Path report = Path.of("workspace", "reports", "2026", "summary.txt");
@@ -268,18 +268,18 @@ Path sibling = report.resolveSibling("overview.md");
 // workspace/reports/2026/overview.md
 ```
 
-Đây là thao tác **thay thành phần tên cuối bằng tên khác ở cùng mức cha**. Nó không tạo file `overview.md` và không đổi tên tệp `summary.txt` trên đĩa. Nếu muốn đổi tên thực, cần API I/O tương ứng như `Files.move` và xử lý lỗi.
+This operation **replaces the final name element with another name at the same parent level**. It does not create `overview.md` and does not rename `summary.txt` on disk. To perform a real rename, use an I/O API like `Files.move` with error handling.
 
-### 7.3. Ghép từ base: `resolve()`
+### 7.3. Joining from a base: `resolve()`
 
 ```java
 Path base = Path.of("workspace", "reports");
 Path target = base.resolve(Path.of("2026", "summary.txt"));
 ```
 
-Với phần ghép **relative**, kết quả là giá trị biểu diễn `workspace/reports/2026/summary.txt`. Nếu đối số là **absolute**, `resolve` có các quy tắc khác, thường giữ đường dẫn absolute của đối số; không dựa vào `resolve` làm phép bảo vệ tự động giữ mọi đầu vào dưới base.
+With a **relative** suffix, the result is a value representing `workspace/reports/2026/summary.txt`. If the argument is **absolute**, `resolve` follows different rules, usually keeping the argument's absolute path; do not rely on `resolve` as an automatic guard keeping all inputs under `base`.
 
-### 7.4. Đường đi tương đối: `relativize()`
+### 7.4. Relative route: `relativize()`
 
 ```java
 Path base = Path.of("workspace", "reports");
@@ -292,13 +292,13 @@ Path rebuilt = base.resolve(relative);
 // workspace/reports/2026/summary.txt
 ```
 
-Với các giá trị tương thích trên, `rebuilt.equals(target)` là `true`. Đây là cách hữu ích khi cấu hình một thư mục làm việc cố định nhưng cần lưu **đường đi tương đối** cho từng mục.
+With the compatible values above, `rebuilt.equals(target)` is `true`. This is useful when a fixed working directory is configured while needing to store **relative routes** for each item.
 
-**Lưu ý:** `relativize` không yêu cầu tệp tồn tại. Nếu so giữa absolute và relative không tương thích, có thể ném `IllegalArgumentException`. Không coi `relativize` là kiểm tra “có quyền truy cập” hoặc “đường dẫn chắc chắn nằm dưới thư mục”.
+**Note:** `relativize` does not require the file to exist. Comparing incompatible absolute and relative paths can throw `IllegalArgumentException`. Do not treat `relativize` as a check for "has access permission" or "path definitely lies under directory".
 
-### 7.5. Có nên dùng `relativize` sau `startsWith`?
+### 7.5. Should `relativize` be called after `startsWith`?
 
-Khi đã bảo đảm hai đường dẫn có cùng cách biểu diễn và muốn lấy hậu tố tương đối, có thể làm:
+Once you have ensured two paths share the same representation and want the relative suffix, you can do:
 
 ```java
 Path base = Path.of("workspace", "reports");
@@ -306,84 +306,84 @@ Path target = Path.of("workspace", "reports", "2026", "summary.txt");
 
 if (target.startsWith(base)) {
     Path within = base.relativize(target);
-    System.out.println(within); // 2026/summary.txt (minh họa)
+    System.out.println(within); // 2026/summary.txt (illustrative)
 }
 ```
 
-Bước `startsWith` xác nhận **tiền tố tên**; `relativize` lấy các bước còn lại. Mẫu này hữu ích cho **logic xử lý đường dẫn đáng tin**, như tạo tên hiển thị tương đối trong một workspace đã kiểm soát. **Không dùng riêng mẫu này làm sandbox bảo mật cho đầu vào đối kháng**, vì các mục `..`, symbolic link và điều kiện thay đổi file system cần được xử lý ở mức phù hợp.
+The `startsWith` step confirms the **name prefix**; `relativize` extracts the remaining steps. This pattern is useful for **trusted path-processing logic**, such as generating relative display names inside a controlled workspace. **Do not use this pattern alone as a security sandbox for adversarial input**, because `..`, symbolic links, and concurrent file system changes must be handled at the appropriate level.
 
-## 8. `equals`, `hashCode` và `Files.isSameFile`: quan hệ tên khác quan hệ file
+## 8. `equals`, `hashCode`, and `Files.isSameFile`: Name Identity vs File Identity
 
-Cần phân biệt hai câu hỏi:
+Distinguish two questions:
 
-1. **Hai giá trị `Path` bằng nhau không?** → `a.equals(b)`, dựa trên semantics của provider.
-2. **Hai đường dẫn thực đang nói tới cùng một đối tượng tệp không?** → `Files.isSameFile(a,b)`, có thể cần truy cập file system và ném `IOException`.
+1. **Are two `Path` values equal?** → `a.equals(b)`, based on provider semantics.
+2. **Do two real paths refer to the same file object?** → `Files.isSameFile(a,b)`, which may access the file system and throw `IOException`.
 
 ```java
 Path file = Path.of("workspace", "reports", "summary.txt");
 Path withDot = Path.of("workspace", ".", "reports", "summary.txt");
 
-boolean sameValue = file.equals(withDot); // Có thể khác vì chứa thành phần ".".
+boolean sameValue = file.equals(withDot); // May differ because of the "." element.
 ```
 
-Đoạn trên **không kiểm tra** rằng tệp thực tồn tại. Những implementation file system thông thường phân biệt hai giá trị ở dạng chưa `normalize`, dù chúng có thể trỏ tới cùng tệp nếu file system giải quyết `.` theo cách kỳ vọng.
+The snippet above **does not check** whether the real file exists. Typical file system implementations distinguish the two un`normalize`d values, even though they may point to the same file if the file system resolves `.` as expected.
 
-Khi **có file thật**, có thể dùng:
+When **a real file exists**, you can use:
 
 ```java
 import java.nio.file.Files;
 
-// file và withDot là các Path hợp lệ; đoạn đặt trong phương thức
-// có khai báo throws java.io.IOException.
+// file and withDot are valid Paths; snippet placed inside a method
+// declaring throws java.io.IOException.
 boolean sameFile = Files.isSameFile(file, withDot);
 ```
 
-`Files.isSameFile` có thể kiểm tra danh tính tệp theo file system. Nó có ích khi đường dẫn khác tên do `.`, symbolic link hoặc hard link, nhưng điều kiện hoạt động/khả năng so sánh phụ thuộc provider và trạng thái file system. Không thay thế nó bằng `equals` nếu yêu cầu nghiệp vụ thực sự là **cùng đối tượng tệp**.
+`Files.isSameFile` checks file identity via the file system. It is useful when paths differ in name due to `.`, symbolic links, or hard links, though behavior/comparability depends on the provider and file system state. Do not substitute `equals` when the business requirement actually asks for **the same file object**.
 
-### Không kiểm tra danh tính vật lý bằng `toString()`
+### Do not check physical identity via `toString()`
 
-Cách sau không đủ:
+The following is insufficient:
 
 ```java
 file.toString().equals(withDot.toString())
 ```
 
-Hai chuỗi khác nhau vẫn có thể dẫn đến một tệp, và trên một file system cụ thể các kiểu chữ hoa/thường/root có thể được diễn giải khác. Khi cần so giá trị `Path`, dùng `Path.equals`; khi cần danh tính file đang tồn tại, dùng `Files.isSameFile`.
+Two different strings can still lead to the same file, and on a specific file system casing or roots can be interpreted differently. When comparing `Path` values, use `Path.equals`; when checking identity of existing files, use `Files.isSameFile`.
 
-### Lưu ý thời điểm và quyền
+### Timing and permission notes
 
-Ngay cả khi `Files.isSameFile` trả `true`, tệp vẫn có thể bị xóa hoặc thay thế sau đó. Đây là một quan sát trong hệ thống tệp có thể thay đổi, **không phải cam kết trạng thái tương lai**. Tương tự, `Files.exists` không phải kiểm tra quyền vĩnh viễn và cũng không thay việc xử lý ngoại lệ I/O lúc mở file.
+Even when `Files.isSameFile` returns `true`, the file can still be deleted or replaced afterward. It is an observation on a mutable file system, **not a promise about future state**. Similarly, `Files.exists` is neither a permanent permission check nor a substitute for handling I/O exceptions when opening files.
 
-## 9. `Path.endsWith` không phải glob, regex hoặc kiểm tra nội dung
+## 9. `Path.endsWith` Is Not Glob, Regex, or Content Checking
 
-Một số nhu cầu thường bị nhầm:
+Commonly confused needs:
 
-| Nhu cầu thật | Cách phù hợp | Không nên nhầm với |
+| Actual need | Appropriate approach | Do not confuse with |
 | --- | --- | --- |
-| Kiểm tra đường dẫn nằm sau một số thành phần nhất định | `path.endsWith(Path.of("reports", "summary.txt"))` | So ký tự cuối của một chuỗi |
-| Kiểm tra tên cuối có hậu tố `.csv` | `path.getFileName().toString().endsWith(".csv")` sau khi kiểm tra `null` | `path.endsWith(".csv")` |
-| Kiểm tra tên phù hợp mẫu `*.csv` | API pattern/glob phù hợp, ví dụ `PathMatcher`, hoặc xử lý tên theo yêu cầu | `path.endsWith("*.csv")` |
-| Tìm file thật trong cây thư mục | `Files.walk`, `Files.find` hay API duyệt thư mục thích hợp | Chỉ gọi `startsWith`/`endsWith` |
-| Kiểm tra hai tên cùng trỏ tới tệp | `Files.isSameFile` khi cần danh tính | `path.endsWith(filename)` |
-| Xác thực quyền truy cập thư mục | Cơ chế kiểm soát quyền và I/O an toàn theo môi trường | Kiểm tra chuỗi bằng `startsWith` |
+| Check whether a path ends with specific trailing components | `path.endsWith(Path.of("reports", "summary.txt"))` | Checking trailing characters of a string |
+| Check whether the final name has suffix `.csv` | `path.getFileName().toString().endsWith(".csv")` after `null` check | `path.endsWith(".csv")` |
+| Check whether a name matches pattern `*.csv` | Appropriate pattern/glob API, e.g. `PathMatcher`, or name processing per requirements | `path.endsWith("*.csv")` |
+| Find real files in a directory tree | `Files.walk`, `Files.find`, or directory traversal API | Calling `startsWith`/`endsWith` alone |
+| Check whether two names point to the same file | `Files.isSameFile` when identity is needed | `path.endsWith(filename)` |
+| Validate directory access permission | Environment-appropriate permission controls and safe I/O | String checking with `startsWith` |
 
-`startsWith` và `endsWith` không đọc file, không tìm trong thư mục và không sử dụng wildcard. Ví dụ `path.endsWith("*.txt")` không có nghĩa “mọi tệp .txt”; dấu sao là một phần tên theo cách phân tích của provider, hoặc có thể bị coi là không hợp lệ trên một số hệ thống.
+`startsWith` and `endsWith` do not read files, do not search directories, and do not interpret wildcards. For example, `path.endsWith("*.txt")` does not mean "all `.txt` files"; the asterisk is part of a literal name per provider parsing, or may even be deemed invalid on some systems.
 
-Khi đọc đường dẫn không tin cậy, không nên cố diễn giải tên tệp bằng thủ thuật chuỗi đơn giản nếu cần đảm bảo an toàn. Việc phân tích tên, xác minh quyền và mở file nên được thiết kế nhất quán.
+When reading untrusted paths, avoid relying on simple string tricks to interpret filenames if safety is required. Name parsing, permission verification, and file opening should be designed consistently.
 
-## 10. Ví dụ Java 17+ độc lập: toàn bộ phép kiểm tra tiền tố, hậu tố và quan hệ
+## 10. Standalone Java 17+ Example: All Prefix, Suffix, and Relationship Checks
 
-Chương trình sau minh họa:
+The following program illustrates:
 
-- So sánh **tiền tố ký tự** với **tiền tố thành phần đường dẫn**.
-- `endsWith` trên tên tệp và trên hai thành phần cuối.
-- Tính **đường tương đối**, **đường cùng cấp**, và chuẩn hóa `..`.
-- Phân biệt đường dẫn **absolute** với **relative**.
-- Tạo file tạm để chứng minh hai giá trị `Path` khác nhau có thể trỏ đến cùng một **tệp thật**.
+- Comparing **character prefixes** with **path component prefixes**.
+- `endsWith` on a filename and on two trailing components.
+- Computing **relative paths**, **sibling paths**, and normalizing `..`.
+- Distinguishing **absolute** vs **relative** paths.
+- Creating a temporary file to prove two different `Path` values can point to the same **real file**.
 
-Mã được kiểm thử bằng Java 17, không phụ thuộc thư mục làm việc cụ thể và không in tên thư mục tạm ngẫu nhiên.
+The code is verified on Java 17, independent of any specific working directory, and does not print random temporary directory names.
 
-Tạo tệp **`PathRelationsDemo.java`**:
+Create the file **`PathRelationsDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -470,14 +470,14 @@ public final class PathRelationsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 PathRelationsDemo.java
 java PathRelationsDemo
 ```
 
-**Stdout chính xác trong môi trường kiểm thử với hệ thống tệp mặc định thông thường:**
+**Exact stdout in a test environment with a typical default file system:**
 
 ```text
 report = workspace/reports/2026/summary.txt
@@ -499,38 +499,38 @@ same filesystem file = true
 checks = PASS
 ```
 
-### 10.1. Vì sao ví dụ in `show(path)` thay vì `toString()` trực tiếp?
+### 10.1. Why does the example print `show(path)` instead of `toString()` directly?
 
-`show` chỉ đổi dấu `\` trong **chuỗi để in kết quả** thành `/`, giúp phần hiển thị dễ đọc trên Windows và Unix. Không dùng kết quả này để xử lý file thật. Mọi phép so sánh `startsWith`/`endsWith`, `resolve`/`relativize` đều thao tác trên **đối tượng `Path`** nguyên gốc.
+`show` only converts `\` in the **output string** to `/`, making the display readable on both Windows and Unix. Do not use its result to operate on real files. Every `startsWith`/`endsWith` and `resolve`/`relativize` call operates on the original **`Path` objects**.
 
-### 10.2. Vì sao `similar text prefix = true` nhưng `similar path prefix = false`?
+### 10.2. Why is `similar text prefix = true` while `similar path prefix = false`?
 
-`reports-old` có chung những ký tự đầu với `reports`, nhưng **không phải cùng thành phần tên**. Đây là một trong những khác biệt thiết thực nhất giữa `String.startsWith` và `Path.startsWith`.
+`reports-old` shares leading characters with `reports`, yet **is not the same name element**. This is one of the most practical differences between `String.startsWith` and `Path.startsWith`.
 
-### 10.3. Hậu tố `summary.txt` và `.txt`
+### 10.3. Suffixes `summary.txt` and `.txt`
 
-`report.endsWith("summary.txt")` là `true` vì thành phần cuối trùng tên. `report.endsWith(".txt")` là `false` vì không có thành phần cuối nào tên đúng `.txt`. Nếu đang kiểm tra extension, phải lấy tên cuối rồi xét chuỗi theo hợp đồng file name của ứng dụng.
+`report.endsWith("summary.txt")` is `true` because the final element matches by name. `report.endsWith(".txt")` is `false` because no final element is named literally `.txt`. When checking extensions, retrieve the final name and inspect the string per your application's filename contract.
 
-### 10.4. Vì sao file tạm có `equals == false` nhưng `isSameFile == true`?
+### 10.4. Why does the temp file have `equals == false` yet `isSameFile == true`?
 
-`file` và `withDot` chứa các giá trị tên khác nhau vì `withDot` thêm thành phần `.`. Khi đã tạo file thật, provider giải quyết `.` và xác nhận hai đường dẫn truy tới **cùng đối tượng file**. Đây là ví dụ cụ thể rằng **bằng nhau theo giá trị đường dẫn** không nhất thiết tương đương **cùng một file vật lý**.
+`file` and `withDot` hold different name values because `withDot` includes a `.` element. Once a real file is created, the provider resolves `.` and confirms both paths refer to the **same file object**. This concretely demonstrates that **equality of path values** does not necessarily correspond to **the same physical file**.
 
-Phần file tạm yêu cầu quyền I/O; trên môi trường không cho phép tạo/ghi/xóa file tạm, lệnh có thể ném `IOException`. Phần tính toán tên đường dẫn trước đó không phụ thuộc vào việc tệp `workspace/...` có tồn tại hay không.
+The temporary-file section requires I/O permissions; in an environment disallowing creating/writing/deleting temp files, those calls can throw `IOException`. The earlier path name calculations do not depend on whether `workspace/...` exists.
 
-## 11. Bảo mật: tiền tố đúng về cú pháp chưa đảm bảo nằm trong thư mục cho phép
+## 11. Security: Syntactically Valid Prefixes Do Not Guarantee Staying Inside an Allowed Directory
 
-Đối với đường dẫn do người dùng cung cấp, lỗi thường gặp là dùng kiểm tra chuỗi đơn giản:
+For user-supplied paths, a common bug is using simple string checks:
 
 ```java
-// KHÔNG đủ để xác minh quyền truy cập.
+// INSUFFICIENT to verify access permissions.
 boolean allowed = candidate.toString().startsWith(root.toString());
 ```
 
-Nó có thể nhận nhầm `uploads-old` là bên trong `uploads`.
+It can falsely accept `uploads-old` as being inside `uploads`.
 
-`Path.startsWith` theo thành phần **giải quyết được lỗi tiền tố ký tự**, nhưng không tự loại bỏ các đường dẫn `..` và không chống symbolic link hoặc việc đối tượng file system thay đổi giữa các thao tác.
+Component-based `Path.startsWith` **solves the character-prefix bug**, yet does not automatically eliminate `..` paths and does not protect against symbolic links or file system objects changing between operations.
 
-Ví dụ một bước kiểm tra lexical:
+An example lexical check step:
 
 ```java
 Path root = Path.of("uploads").toAbsolutePath().normalize();
@@ -539,20 +539,20 @@ Path candidate = root.resolve(userSuppliedName).normalize();
 boolean lexicallyInside = candidate.startsWith(root);
 ```
 
-Đây chỉ là **đoạn minh họa**, với `userSuppliedName` đến từ nguồn chưa tin cậy. Nó giúp kiểm tra rằng biểu thức tên đã normalize có tiền tố phù hợp, nhưng **không đủ để kết luận tệp thật an toàn**:
+This is only an **illustrative snippet**, with `userSuppliedName` coming from an untrusted source. It checks whether the normalized name expression has the expected prefix, yet **is not enough to conclude the real file is safe**:
 
-1. `userSuppliedName` có thể chứa `..`, đường dẫn tuyệt đối hoặc cú pháp đặc biệt.
-2. Một symbolic link bên trong `root` có thể dẫn ra ngoài, dù biểu thức đường dẫn vẫn có tiền tố `root`.
-3. Một tiến trình khác có thể đổi liên kết, thư mục hoặc tệp giữa bước kiểm tra và bước mở (**TOCTOU**, time-of-check/time-of-use).
-4. Trên những provider khác nhau, quy tắc root, case sensitivity và quyền truy cập có thể khác.
+1. `userSuppliedName` may contain `..`, an absolute path, or special syntax.
+2. A symbolic link inside `root` may point outside, even though the path expression still starts with `root`.
+3. Another process may alter links, directories, or files between check time and open time (**TOCTOU**, time-of-check/time-of-use).
+4. Across different providers, root rules, case sensitivity, and permissions can differ.
 
-Để bảo vệ tài nguyên thật, cần **mô hình sở hữu thư mục**, kiểm soát quyền, kiểm tra chính sách symbolic link và cách mở file an toàn. Trên provider hỗ trợ, các API như `SecureDirectoryStream` có thể giúp một số thao tác theo directory handle giảm rủi ro race; không được coi đó là giải pháp mặc định chạy ở mọi nơi. Cần kiểm soát cả đường dẫn lẫn quyền I/O thực tế, không dựa vào một boolean từ `startsWith`.
+To protect real resources, you need a **directory ownership model**, permission controls, symbolic link policies, and safe file-opening practices. On supporting providers, APIs like `SecureDirectoryStream` can assist some directory-handle-based operations to reduce race risks; it must not be assumed to work everywhere by default. Control both paths and real I/O permissions rather than relying on a single `startsWith` boolean.
 
-### `toRealPath` có giải quyết mọi việc không?
+### Does `toRealPath` solve everything?
 
-`Path.toRealPath()` có thể giải quyết symbolic link theo tùy chọn và lấy đường dẫn thực của đối tượng đang tồn tại, nhưng nó có I/O, có thể ném `IOException` và **không tự loại bỏ toàn bộ race condition sau bước kiểm tra**.
+`Path.toRealPath()` can optionally resolve symbolic links and obtain the real path of an existing object, yet it performs I/O, can throw `IOException`, and **does not eliminate all race conditions after the check**.
 
-Ví dụ khi mục tiêu là phân tích một đối tượng đã tồn tại:
+For example, when inspecting an existing object:
 
 ```java
 Path realRoot = root.toRealPath();
@@ -561,143 +561,143 @@ Path realCandidate = candidate.toRealPath();
 boolean realPrefix = realCandidate.startsWith(realRoot);
 ```
 
-Đây là phần minh họa trong phương thức khai báo `throws IOException`. Nó kiểm tra quan hệ trên **đường dẫn thực tại thời điểm truy vấn**, nhưng các đối tượng có thể bị thay đổi sau đó. Với tệp chưa tồn tại, `toRealPath()` không phải phép thay thế trực tiếp cho bước tạo file an toàn.
+This is an illustrative snippet in a method declaring `throws IOException`. It checks the relationship on **real paths at query time**, though objects may change afterward. For nonexistent files, `toRealPath()` is not a direct substitute for a safe file creation step.
 
-## 12. Phân biệt những quan hệ đường dẫn hay bị lẫn
+## 12. Distinguishing Commonly Confused Path Relationships
 
-| Câu hỏi | API đúng trọng tâm | Có cần tệp tồn tại? |
+| Question | Focus API | Must file exist? |
 | --- | --- | --- |
-| Đường dẫn có những thành phần đầu giống một đường dẫn khác không? | `path.startsWith(prefix)` | Không |
-| Đường dẫn có những thành phần cuối giống một đường dẫn khác không? | `path.endsWith(suffix)` | Không |
-| Hai giá trị `Path` có bằng nhau theo provider không? | `a.equals(b)` | Không |
-| Cần lấy tên thành phần cuối? | `getFileName()` | Không |
-| Cần lấy phần cha của giá trị đường dẫn? | `getParent()` | Không |
-| Cần tạo đường dẫn cùng cấp? | `resolveSibling(...)` | Không |
-| Cần ghép đường con vào một base? | `resolve(...)` | Không |
-| Cần lấy đường đi tương đối giữa hai giá trị? | `base.relativize(target)` | Không, nhưng phải tương thích |
-| Cần bỏ các thành phần dư như `.`, `..` theo cú pháp? | `normalize()` | Không |
-| Cần absolute path theo ngữ cảnh hiện tại? | `toAbsolutePath()` | Không nhất thiết |
-| Cần đường dẫn thực, có thể giải quyết symbolic link? | `toRealPath()` | Thông thường có, có I/O |
-| Cần biết hai tên đang chỉ cùng file? | `Files.isSameFile(a,b)` | Có thể I/O, có thể ném lỗi |
-| Cần kiểm tra đuôi tên file `.txt`? | `getFileName().toString().endsWith(".txt")` với kiểm tra `null` | Không, chỉ là kiểm tra tên |
+| Does a path share leading components with another path? | `path.startsWith(prefix)` | No |
+| Does a path share trailing components with another path? | `path.endsWith(suffix)` | No |
+| Are two `Path` values equal per provider? | `a.equals(b)` | No |
+| Need the final name element? | `getFileName()` | No |
+| Need the parent part of a path value? | `getParent()` | No |
+| Need a sibling path? | `resolveSibling(...)` | No |
+| Need to append a child path onto a base? | `resolve(...)` | No |
+| Need the relative route between two values? | `base.relativize(target)` | No, but must be compatible |
+| Need to strip redundant `.` and `..` lexically? | `normalize()` | No |
+| Need an absolute path in the current context? | `toAbsolutePath()` | Not necessarily |
+| Need the real path, possibly resolving symlinks? | `toRealPath()` | Usually yes, performs I/O |
+| Need to know if two names point to the same file? | `Files.isSameFile(a,b)` | May perform I/O, may throw errors |
+| Need to check `.txt` filename suffix? | `getFileName().toString().endsWith(".txt")` with `null` check | No, name check only |
 
-**Đọc bảng đúng cách:** phép so sánh tên đường dẫn và phép nhận diện đối tượng file system không thay thế cho nhau. Dùng phép phù hợp với câu hỏi nghiệp vụ và xử lý lỗi, quyền, symbolic link nếu đã vượt từ tầng tên sang tầng file thật.
+**Read the table properly:** path name comparisons and file system object identification do not substitute for one another. Use the operation suited to the business question and handle errors, permissions, and symbolic links when moving from the name layer to the real file layer.
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Sai lầm | Tại sao sai? | Hướng xử lý |
+| Mistake | Why is it wrong? | Resolution |
 | --- | --- | --- |
-| Dùng `String.startsWith` để kiểm tra đường dẫn nằm dưới base | Nhận nhầm `reports-old` là `reports` | Dùng `Path.startsWith` theo thành phần |
-| Dùng `path.endsWith(".txt")` để kiểm tra đuôi file | `endsWith` kiểm tra thành phần tên, không kiểm tra hậu tố ký tự | Dùng `getFileName()` rồi kiểm tra chuỗi tên |
-| Dùng `path.endsWith("*.txt")` như wildcard | `endsWith` không phải matcher | Dùng API matching/phân tích tên phù hợp |
-| Cho rằng `startsWith`/`endsWith` tự normalize `..` | Hai phép không tự rút gọn thành phần tên | Dùng `normalize` có chủ đích khi cần lexical comparison |
-| Dùng `normalize` để kết luận hai tên trỏ tới cùng file thật | Symlink và trạng thái hệ thống tệp có thể làm khác | Xem xét `toRealPath` / `Files.isSameFile` |
-| Trộn absolute với relative trong `startsWith` | Root không khớp | Thống nhất dạng đường dẫn |
-| Gọi `getParent().resolve(...)` khi parent là `null` | Có thể ném `NullPointerException` | Kiểm tra kết quả trước |
-| Cho rằng `relativize` sẽ làm việc với mọi cặp `Path` | File system và root có thể không tương thích | Chọn các giá trị tương thích |
-| Tưởng `resolveSibling` di chuyển file | Nó chỉ tạo giá trị đường dẫn | Dùng `Files.move` cho I/O thật |
-| Coi `Path.equals` là cùng một tệp vật lý | Symlink/hard link cho phép nhiều tên cùng trỏ một tệp | Dùng `Files.isSameFile` khi cần |
-| Coi `Files.isSameFile` bảo đảm tệp sẽ không đổi | Hệ thống tệp có thể thay đổi sau khi kiểm tra | Thiết kế thao tác I/O an toàn và xử lý lỗi |
-| Thay toàn bộ `Path` bằng chuỗi để so sánh | Mất semantics root/provider, dễ sai separator/casing | Dùng các phương thức `Path` |
-| Coi kiểm tra tiền tố lexical là sandbox bảo mật hoàn chỉnh | Có `..`, symlink, race và quyền truy cập | Xác định threat model, xử lý ở tầng file system |
-| Mặc định file name có hậu tố là tệp thật | Tên có thể không tồn tại hoặc là thư mục | Dùng `Files` khi cần xác thực tệp |
+| Using `String.startsWith` to check whether a path is under `base` | Mistakes `reports-old` for `reports` | Use component-based `Path.startsWith` |
+| Using `path.endsWith(".txt")` to check file extensions | `endsWith` checks name elements, not character suffixes | Use `getFileName()` and check the name string |
+| Using `path.endsWith("*.txt")` as a wildcard | `endsWith` is not a matcher | Use an appropriate matching/name-parsing API |
+| Assuming `startsWith`/`endsWith` normalize `..` automatically | Neither method simplifies name elements | Call `normalize` intentionally for lexical comparison |
+| Using `normalize` to conclude two names target the same real file | Symlinks and file system state can differ | Consider `toRealPath` / `Files.isSameFile` |
+| Mixing absolute and relative in `startsWith` | Roots do not match | Align path forms |
+| Calling `getParent().resolve(...)` when parent is `null` | Can throw `NullPointerException` | Check the result first |
+| Assuming `relativize` works on every pair of `Path`s | File systems and roots may be incompatible | Use compatible values |
+| Thinking `resolveSibling` moves the file | It only constructs a path value | Use `Files.move` for real I/O |
+| Treating `Path.equals` as same physical file | Symlinks/hard links allow multiple names for one file | Use `Files.isSameFile` when needed |
+| Treating `Files.isSameFile` as guaranteeing the file won't change | The file system can change after checking | Design safe I/O and handle errors |
+| Replacing all `Path`s with strings for comparison | Loses root/provider semantics, prone to separator/casing bugs | Use `Path` methods |
+| Treating lexical prefix checks as a complete security sandbox | Leaves `..`, symlinks, races, and permissions exposed | Define a threat model and enforce at file system layer |
+| Assuming a filename with a suffix is a regular file | Name might not exist or might be a directory | Use `Files` when validating files |
 
-## 14. Bài tập và đáp án
+## 14. Exercises and Answers
 
-### Bài 1 — Phân biệt tiền tố ký tự với tiền tố `Path`
+### Exercise 1 — Character prefix vs `Path` prefix
 
 ```java
 Path root = Path.of("data", "images");
 Path other = Path.of("data", "images-old", "cover.png");
 ```
 
-**Câu hỏi:** `other.toString().startsWith(root.toString())` và `other.startsWith(root)` cho kết quả gì trên hệ thống tệp mặc định thông thường?
+**Question:** What do `other.toString().startsWith(root.toString())` and `other.startsWith(root)` return on a typical default file system?
 
-**Đáp án:** Phép chuỗi cho `true` do `images-old` bắt đầu bằng `images`; phép `Path` cho `false` vì thành phần `images-old` khác `images`.
+**Answer:** The string check returns `true` because `images-old` starts with `images`; the `Path` check returns `false` because the element `images-old` differs from `images`.
 
-### Bài 2 — Kiểm tra tên file hay phần mở rộng?
+### Exercise 2 — Checking filename or extension?
 
 ```java
 Path p = Path.of("data", "notes.txt");
 ```
 
-**Câu hỏi:** `p.endsWith("notes.txt")` và `p.endsWith(".txt")` có cùng kết quả không?
+**Question:** Do `p.endsWith("notes.txt")` and `p.endsWith(".txt")` produce the same result?
 
-**Đáp án:** Không. Lệnh đầu là `true` vì tên cuối bằng `notes.txt`; lệnh sau là `false` vì thành phần cuối không tên `.txt`. Muốn kiểm tra đuôi ký tự, lấy `p.getFileName().toString().endsWith(".txt")` sau khi đảm bảo tên cuối tồn tại.
+**Answer:** No. The first is `true` because the final name equals `notes.txt`; the second is `false` because the final element is not named `.txt`. To check trailing characters, inspect `p.getFileName().toString().endsWith(".txt")` after ensuring a final name exists.
 
-### Bài 3 — Hậu tố nhiều thành phần
+### Exercise 3 — Multi-component suffix
 
-Cho `p = Path.of("a","b","c","file.csv")`. Hai biểu thức `p.endsWith(Path.of("c","file.csv"))` và `p.endsWith(Path.of("b","file.csv"))` trả gì?
+Given `p = Path.of("a","b","c","file.csv")`, what do `p.endsWith(Path.of("c","file.csv"))` and `p.endsWith(Path.of("b","file.csv"))` return?
 
-**Đáp án:** `true` và `false`. Hai thành phần cuối là `c` và `file.csv`, không phải `b` và `file.csv`.
+**Answer:** `true` and `false`. The last two components are `c` and `file.csv`, not `b` and `file.csv`.
 
-### Bài 4 — Liên hệ `resolve` với `relativize`
+### Exercise 4 — Relating `resolve` and `relativize`
 
 ```java
 Path base = Path.of("a", "reports");
 Path file = Path.of("a", "reports", "q1", "total.csv");
 ```
 
-**Câu hỏi:** `base.relativize(file)` trả gì? `base.resolve(base.relativize(file)).equals(file)` có đúng không?
+**Question:** What does `base.relativize(file)` return? Is `base.resolve(base.relativize(file)).equals(file)` true?
 
-**Đáp án:** Kết quả tương ứng `q1/total.csv` và biểu thức kiểm tra bằng nhau là `true` trong trường hợp này. Đây là hai giá trị tương đối tương thích, không yêu cầu tệp thật tồn tại.
+**Answer:** The result corresponds to `q1/total.csv`, and the equality check is `true` in this case. Both are compatible relative values requiring no real files to exist.
 
-### Bài 5 — Chuẩn hóa trước hay sau?
+### Exercise 5 — Normalize before or after?
 
 ```java
 Path raw = Path.of("a", "old", "..", "reports", "item.txt");
 Path prefix = Path.of("a", "reports");
 ```
 
-**Câu hỏi:** Vì sao `raw.startsWith(prefix)` có thể `false` nhưng `raw.normalize().startsWith(prefix)` là `true`?
+**Question:** Why can `raw.startsWith(prefix)` be `false` while `raw.normalize().startsWith(prefix)` is `true`?
 
-**Đáp án:** `raw` chứa thành phần `old` ở vị trí thứ hai, không khớp `reports`. `normalize` loại cặp `old/..` về mặt cú pháp, làm kết quả tương ứng `a/reports/item.txt`. Không được coi điều này là bằng chứng file thật nằm dưới root an toàn trong mọi cấu trúc symbolic link.
+**Answer:** `raw` contains `old` at the second position, which does not match `reports`. `normalize` syntactically removes `old/..`, making the result correspond to `a/reports/item.txt`. Do not treat this as proof that the real file lies under a safe root across all symbolic link structures.
 
-### Bài 6 — Absolute và relative
+### Exercise 6 — Absolute and relative
 
-Một ứng dụng dùng `Path.of("data","report.txt")` và `toAbsolutePath()` của nó. Có nên kiểm tra tiền tố absolute bằng một `Path` relative không?
+An application uses `Path.of("data","report.txt")` and its `toAbsolutePath()`. Should you check the absolute path's prefix against a relative `Path`?
 
-**Đáp án:** Không nên trộn hai dạng. Nếu cần so theo tiền tố, hãy thống nhất cùng file system, root và ngữ cảnh. Kết quả absolute phụ thuộc môi trường khởi chạy, không phải tên cố định cho mọi máy.
+**Answer:** Do not mix the two forms. To check prefixes, unify them to the same file system, root, and context. The absolute result depends on the launch environment, not a fixed name across all machines.
 
-### Bài 7 — Hai tên nhưng cùng tệp
+### Exercise 7 — Two names, one file
 
-Hai `Path` khác nhau có thể cùng trỏ đến một tệp nhờ symbolic link. Phương thức nào thích hợp hơn để kiểm tra danh tính tệp thực: `equals` hay `Files.isSameFile`?
+Two distinct `Path`s can point to the same file via a symbolic link. Which method is better for checking real file identity: `equals` or `Files.isSameFile`?
 
-**Đáp án:** `Files.isSameFile(a,b)` khi cần kiểm tra **cùng đối tượng tệp đang tồn tại**. Nó có thể truy cập hệ thống tệp, ném `IOException` và kết quả là quan sát tại thời điểm gọi. `Path.equals` chỉ so sánh **giá trị đường dẫn theo provider**.
+**Answer:** `Files.isSameFile(a,b)` when checking **the same existing file object**. It can access the file system, throw `IOException`, and reflects an observation at call time. `Path.equals` only compares **path values per provider**.
 
-### Bài 8 — Vì sao `Path.startsWith` không đủ để kiểm soát path traversal?
+### Exercise 8 — Why is `Path.startsWith` insufficient to prevent path traversal?
 
-**Đáp án:** Vì nó chỉ đánh giá cấu trúc **giá trị tên đường dẫn**. Nếu đầu vào có `..`, đường dẫn absolute, symbolic link hoặc hệ thống có kẻ khác thay đổi thư mục/link giữa bước kiểm tra và bước mở, phép so sánh này chưa xác minh được vị trí tệp và quyền truy cập. Cần phối hợp chuẩn hóa theo mục đích, root kiểm soát, xử lý symlink, thao tác I/O an toàn và mô hình đe dọa.
+**Answer:** Because it only evaluates **path name value** structure. If input contains `..`, absolute paths, symbolic links, or another actor alters directories/links between check time and open time, this comparison does not verify the real file location or permissions. You must combine purposeful normalization, a controlled root, symlink handling, safe I/O, and threat modeling.
 
-### Bài 9 — Quan hệ cùng cấp
+### Exercise 9 — Sibling relationship
 
-`Path.of("a","b","old.txt").resolveSibling("new.txt")` biểu diễn gì? Có tạo file `new.txt` không?
+What does `Path.of("a","b","old.txt").resolveSibling("new.txt")` represent? Does it create `new.txt`?
 
-**Đáp án:** Tạo **giá trị** `a/b/new.txt`; không tự tạo tệp trên đĩa. Muốn ghi, đổi tên hoặc tạo tệp thật cần `Files` và xử lý I/O thích hợp.
+**Answer:** It creates the **value** `a/b/new.txt`; it does not create any file on disk. Writing, renaming, or creating a real file requires `Files` and appropriate I/O handling.
 
-### Bài 10 — Test nhiều môi trường
+### Exercise 10 — Multi-environment tests
 
-Bạn viết test so sánh một đường dẫn tuyệt đối với chuỗi `"/home/user/data/file.txt"`. Có phù hợp cho CI đa hệ điều hành không?
+You write a test comparing an absolute path against the string `"/home/user/data/file.txt"`. Is this suitable for cross-OS CI?
 
-**Đáp án:** Không. Root, separator, thư mục làm việc và provider khác nhau. Nên tạo `Path` bằng các thành phần, kiểm tra quan hệ có ý nghĩa thay vì hardcode chuỗi absolute. Nếu mục đích thật sự cần kiểm tra trên một hệ thống cụ thể, hãy tách test theo platform và ghi rõ precondition.
+**Answer:** No. Roots, separators, working directories, and providers differ. Construct `Path`s from components and test meaningful relationships rather than hardcoding absolute strings. If a check truly targets one specific system, isolate platform-specific tests and document preconditions.
 
-## 15. Checklist khi viết mã kiểm tra quan hệ đường dẫn
+## 15. Checklist When Writing Path Relationship Checks
 
-- [ ] Đang so sánh **thành phần đường dẫn** hay **ký tự của tên file**? Chọn `Path.startsWith/endsWith` hoặc phép chuỗi đúng mục đích.
-- [ ] Hai đường dẫn có cùng `FileSystem`, root và dạng absolute/relative tương thích không?
-- [ ] Đã phân biệt `getParent`, `getFileName` và `getRoot` với việc kiểm tra file thật chưa?
-- [ ] Nếu có `.`/`..`, đã quyết định có cần `normalize` theo cú pháp không?
-- [ ] Không nhầm `normalize` với `toRealPath` hoặc nhận dạng đối tượng file system.
-- [ ] Dùng `resolve` và `relativize` theo hợp đồng của các giá trị tương thích, không ghép chuỗi thủ công.
-- [ ] Có test tên tiền tố gần giống (`reports`/`reports-old`), hậu tố nhiều thành phần và phần mở rộng file.
-- [ ] Có test root/absolute vs relative và những trường hợp `getParent() == null`.
-- [ ] Khi cần cùng file vật lý, đã cân nhắc `Files.isSameFile` cùng xử lý `IOException`?
-- [ ] Không dùng riêng một phép `startsWith` làm cơ chế bảo mật với đầu vào không tin cậy, symlink hoặc race.
-- [ ] Đã ghi rõ baseline Java của dự án: `Path` từ Java 7, `Path.of` từ Java 11, `Files.writeString` từ Java 11.
-- [ ] Không suy diễn từ một phép quan hệ `Path` rằng tệp tồn tại, có quyền đọc hoặc sẽ không thay đổi.
+- [ ] Are you comparing **path components** or **filename characters**? Choose `Path.startsWith/endsWith` or string methods accordingly.
+- [ ] Do the two paths share a compatible `FileSystem`, root, and absolute/relative form?
+- [ ] Have you distinguished `getParent`, `getFileName`, and `getRoot` from real file inspection?
+- [ ] If `.`/`..` exist, have you decided whether syntactic `normalize` is needed?
+- [ ] Do not confuse `normalize` with `toRealPath` or file system object identity.
+- [ ] Use `resolve` and `relativize` per contract on compatible values, without manual string concatenation.
+- [ ] Test lookalike prefix names (`reports`/`reports-old`), multi-component suffixes, and file extensions.
+- [ ] Test root/absolute vs relative and cases where `getParent() == null`.
+- [ ] When same physical file is required, consider `Files.isSameFile` with `IOException` handling.
+- [ ] Do not rely on `startsWith` alone as a security mechanism against untrusted input, symlinks, or races.
+- [ ] Document the project's Java baseline: `Path` since Java 7, `Path.of` since Java 11, `Files.writeString` since Java 11.
+- [ ] Do not infer from a `Path` relationship check that the file exists, is readable, or will not change.
 
-## 16. Tổng kết
+## 16. Summary
 
-Để **kiểm tra tiền tố/hậu tố**, hãy ưu tiên `Path.startsWith` và `Path.endsWith` thay vì `String.startsWith`/`endsWith` trên toàn bộ đường dẫn. Hai phương thức này làm việc theo **thành phần tên**, nhờ vậy tránh các nhầm lẫn như `reports` với `reports-old` hoặc `endsWith(".txt")` với kiểm tra phần mở rộng. Khi cần diễn đạt **quan hệ đường dẫn**, kết hợp `getParent`, `resolveSibling`, `resolve`, `relativize` và `normalize` theo đúng mục tiêu.
+To **check prefixes/suffixes**, prefer `Path.startsWith` and `Path.endsWith` over `String.startsWith`/`endsWith` on whole path strings. Both methods operate on **name elements**, avoiding bugs like confusing `reports` with `reports-old` or `endsWith(".txt")` with extension checks. To express **path relationships**, combine `getParent`, `resolveSibling`, `resolve`, `relativize`, and `normalize` according to your goal.
 
-Phải phân biệt **đường dẫn như một giá trị** với **tệp vật lý đang tồn tại**. `Path.equals` so sánh giá trị theo provider; `Files.isSameFile` kiểm tra danh tính tệp thực khi phù hợp và có thể phát sinh I/O. Kiểm tra prefix/suffix không tự động đảm bảo an toàn thư mục, loại trừ symbolic link hoặc xử lý thay đổi trạng thái. Những nguyên tắc này vẫn là kiến thức nền tảng của Java NIO.2 từ Java 7 đến Java hiện đại.
+Always separate a **path as a value** from an **existing physical file**. `Path.equals` compares values per provider; `Files.isSameFile` verifies real file identity when appropriate and can trigger I/O. Prefix/suffix checks do not automatically secure directories, rule out symbolic links, or handle state mutations. These principles remain foundational in Java NIO.2 from Java 7 to modern Java.

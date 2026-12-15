@@ -1,64 +1,64 @@
-# Tạo, mô tả, liệt kê và giải nén JMOD bằng công cụ jmod
+# Creating, Describing, Listing, and Extracting JMODs with the jmod Tool
 
-**jmod** là công cụ dòng lệnh đi kèm JDK để tạo và kiểm tra archive JMOD. JMOD đóng gói nội dung của một module Java thành các phần riêng: class, file cấu hình, native library, native command, header, legal notice và man page.
+**jmod** is a command-line tool included with the JDK for creating and inspecting JMOD archives. A JMOD packages the contents of a Java module into distinct sections: classes, configuration files, native libraries, native commands, headers, legal notices, and man pages.
 
-Bốn thao tác chính trong bài:
+Four main operations covered in this lesson:
 
-- **create:** tạo file .jmod từ nội dung module và các thư mục tài nguyên đi kèm.
-- **describe:** đọc module descriptor và hiển thị thông tin module.
-- **list:** liệt kê tên các entry đang có trong archive.
-- **extract:** giải nén các entry ra một thư mục để kiểm tra hoặc xử lý.
+- **create:** creates a `.jmod` file from module contents and accompanying resource directories.
+- **describe:** reads the module descriptor and displays module information.
+- **list:** lists the names of entries present in the archive.
+- **extract:** extracts entries into a directory for inspection or processing.
 
-JMOD đặc biệt hữu ích khi chuẩn bị module cho **jlink** để tạo custom runtime image. Nó không phải định dạng thay thế cho modular JAR dùng trực tiếp trên runtime module path.
+JMOD is especially useful when preparing modules for **jlink** to create custom runtime images. It is not a replacement format for modular JARs used directly on the runtime module path.
 
-## 1. JMOD là gì và dùng trong trường hợp nào?
+## 1. What is JMOD and When Is It Used?
 
-Một modular JAR chủ yếu đóng gói class và resource Java. JMOD có thể chứa thêm những thành phần cần thiết khi liên kết một runtime image, chẳng hạn:
+A modular JAR primarily packages Java classes and resources. A JMOD can include additional components needed when linking a runtime image, such as:
 
-| Khu vực trong JMOD | Nội dung | Tùy chọn tạo tương ứng |
+| Area in JMOD | Contents | Corresponding Creation Option |
 |---|---|---|
-| classes/ | module-info.class, class Java và resource | --class-path |
-| bin/ | Native command đi kèm module | --cmds |
-| conf/ | File cấu hình | --config |
-| include/ | Header file, thường phục vụ native integration | --header-files |
-| legal/ | License và legal notice | --legal-notices |
-| lib/ | Native library | --libs |
-| man/ | Man page | --man-pages |
+| classes/ | module-info.class, Java classes, and resources | --class-path |
+| bin/ | Native commands accompanying the module | --cmds |
+| conf/ | Configuration files | --config |
+| include/ | Header files, typically for native integration | --header-files |
+| legal/ | Licenses and legal notices | --legal-notices |
+| lib/ | Native libraries | --libs |
+| man/ | Man pages | --man-pages |
 
-Các thư mục này là những section bên trong archive, không phải các package Java.
+These directories are sections inside the archive, not Java packages.
 
-JMOD phù hợp khi:
+JMOD is suitable when:
 
-- Đóng gói một module để đưa vào quy trình liên kết bằng jlink.
-- Một module cần đi kèm native library, command hoặc cấu hình.
-- Cần kiểm tra chính xác module descriptor và các file đã được đóng gói.
-- Cần trích xuất archive để kiểm tra nội dung hoặc phục vụ quy trình build.
+- Packaging a module to feed into a linking workflow with jlink.
+- A module needs to be accompanied by native libraries, commands, or configuration.
+- You need to inspect the exact module descriptor and packaged files.
+- You need to extract an archive to inspect its contents or feed a build workflow.
 
-**Phân biệt JMOD và modular JAR:**
+**Distinguishing JMOD and modular JAR:**
 
-- Modular JAR có thể được đặt trên runtime module path để chạy ứng dụng Java.
-- JMOD là định dạng phục vụ các công cụ JDK, đặc biệt là jlink. Lệnh java --module-path không nạp trực tiếp file .jmod.
-- Nếu cần phân phối thư viện để ứng dụng khác dùng trực tiếp, modular JAR thường là định dạng phù hợp. Nếu cần cung cấp module cho quá trình tạo runtime image, JMOD có thể là lựa chọn phù hợp.
+- A modular JAR can be placed on the runtime module path to run a Java application.
+- JMOD is a format serving JDK tools, especially jlink. The `java --module-path` command does not load `.jmod` files directly.
+- If you need to distribute a library for direct use by another application, a modular JAR is usually the right format. If you need to provide modules for creating a runtime image, JMOD can be an appropriate choice.
 
-Không nên đổi đuôi một file JAR thành .jmod để giả lập JMOD. Hãy dùng đúng công cụ jmod create.
+Do not rename a JAR file's extension to `.jmod` to simulate a JMOD. Use the proper `jmod create` tool.
 
-## 2. Kiểm tra phiên bản và cú pháp của jmod
+## 2. Checking Version and Syntax of jmod
 
-jmod nằm trong thư mục bin của JDK. Cần dùng JDK có công cụ này, không chỉ cài JRE.
+`jmod` resides in the JDK's `bin` directory. You need a JDK that includes this tool, not just a JRE installation.
 
-Kiểm tra phiên bản:
+Check the version:
 
 ~~~bash
 jmod --version
 ~~~
 
-Xem các chế độ và tùy chọn đang được JDK hỗ trợ:
+View the modes and options supported by your JDK:
 
 ~~~bash
 jmod --help
 ~~~
 
-Các chế độ liên quan đến bài học:
+Modes relevant to this lesson:
 
 ~~~text
 jmod create [OPTIONS] <jmod-file>
@@ -67,21 +67,21 @@ jmod list <jmod-file>
 jmod extract [--dir <directory>] <jmod-file>
 ~~~
 
-Có thể xem trợ giúp bổ sung:
+You can view additional help:
 
 ~~~bash
 jmod --help-extra
 ~~~
 
-Một số tùy chọn có thể khác nhau giữa các bản JDK. Khi build trên CI hoặc máy khác, hãy kiểm tra jmod --help của đúng JDK đang chạy.
+Some options may differ across JDK releases. When building on CI or another machine, check `jmod --help` for the exact JDK being run.
 
-## 3. Tạo JMOD bằng jmod create
+## 3. Creating a JMOD with jmod create
 
-### Chuẩn bị module
+### Preparing the Module
 
-jmod create nhận nội dung class từ thư mục hoặc application JAR thông qua --class-path. Với module có tên, đầu vào cần chứa module descriptor đã biên dịch là module-info.class.
+`jmod create` takes class contents from a directory or application JAR via `--class-path`. For a named module, the input must include the compiled module descriptor `module-info.class`.
 
-Ví dụ cấu trúc source:
+Example source structure:
 
 ~~~text
 src/
@@ -101,7 +101,7 @@ module com.acme.greeting {
 }
 ~~~
 
-**Class chạy ứng dụng — src/com.acme.greeting/com/acme/greeting/Main.java:**
+**Application runner class — src/com.acme.greeting/com/acme/greeting/Main.java:**
 
 ~~~java
 package com.acme.greeting;
@@ -113,7 +113,7 @@ public class Main {
 }
 ~~~
 
-Biên dịch module:
+Compile the module:
 
 **PowerShell:**
 
@@ -129,46 +129,46 @@ mkdir -p out jmods
 javac --module-source-path src -d out -m com.acme.greeting
 ~~~
 
-Sau khi biên dịch, thư mục out/com.acme.greeting chứa module-info.class và các class của module. Đây là đầu vào cho tùy chọn --class-path.
+After compilation, the `out/com.acme.greeting` directory contains `module-info.class` and the module's classes. This is the input for the `--class-path` option.
 
-### Cú pháp tạo cơ bản
+### Basic Creation Syntax
 
 ~~~bash
 jmod create --class-path <module-output-directory> <module-name>.jmod
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 jmod create --class-path out/com.acme.greeting jmods/com.acme.greeting.jmod
 ~~~
 
-Lệnh tạo archive jmods/com.acme.greeting.jmod từ nội dung đã biên dịch. Đường dẫn đầu ra là vị trí file JMOD; thư mục cha cần tồn tại trước khi chạy lệnh.
+The command creates the `jmods/com.acme.greeting.jmod` archive from the compiled contents. The output path is the location of the JMOD file; its parent directory must exist before running the command.
 
-### Các tùy chọn thường dùng
+### Commonly Used Options
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| --class-path <path> | Đưa class và resource của module vào section classes/; nhận application JAR hoặc thư mục chứa class |
-| --cmds <path> | Đưa native command vào bin/ |
-| --config <path> | Đưa file cấu hình vào conf/ |
-| --header-files <path> | Đưa header file vào include/ |
-| --legal-notices <path> | Đưa license/legal notice vào legal/ |
-| --libs <path> | Đưa native library vào lib/ |
-| --man-pages <path> | Đưa man page vào man/ |
-| --module-version <version> | Ghi phiên bản module |
-| --main-class <class-name> | Ghi main class của module |
-| --target-platform <platform> | Ghi thông tin nền tảng đích |
-| --compress zip-0 đến zip-9 | Chọn mức nén; mặc định là zip-6 |
-| --date <date-time> | Đặt timestamp cho các entry theo định dạng ISO-8601 |
+| --class-path <path> | Places module classes and resources into the `classes/` section; accepts an application JAR or directory containing classes |
+| --cmds <path> | Places native commands into `bin/` |
+| --config <path> | Places configuration files into `conf/` |
+| --header-files <path> | Places header files into `include/` |
+| --legal-notices <path> | Places licenses/legal notices into `legal/` |
+| --libs <path> | Places native libraries into `lib/` |
+| --man-pages <path> | Places man pages into `man/` |
+| --module-version <version> | Records the module version |
+| --main-class <class-name> | Records the module's main class |
+| --target-platform <platform> | Records target platform information |
+| --compress zip-0 to zip-9 | Selects compression level; default is zip-6 |
+| --date <date-time> | Sets timestamps for entries in ISO-8601 format |
 
-Ví dụ tạo archive với metadata trên một dòng lệnh:
+Example creating an archive with metadata on a single command line:
 
 ~~~bash
 jmod create --class-path out/com.acme.greeting --module-version 1.0.0 --main-class com.acme.greeting.Main --compress zip-6 --date 2026-01-01T00:00:00Z jmods/com.acme.greeting.jmod
 ~~~
 
-PowerShell cũng có thể chạy nguyên lệnh một dòng như trên. Nếu muốn nối nhiều dòng trong PowerShell, dùng dấu backtick ở cuối dòng; Bash dùng dấu gạch chéo ngược:
+PowerShell can also run the single-line command above as is. If you want to break it across multiple lines in PowerShell, use a backtick at the end of each line; Bash uses a backslash:
 
 **PowerShell:**
 
@@ -194,19 +194,19 @@ jmod create \
   jmods/com.acme.greeting.jmod
 ~~~
 
---date giúp kiểm soát timestamp của entry, hữu ích trong quy trình build cần kết quả ổn định hơn. Để build có thể tái lập, vẫn cần giữ ổn định nội dung đầu vào, JDK và các tùy chọn tạo archive.
+`--date` helps control entry timestamps, which is useful in build workflows requiring more consistent outputs. For reproducible builds, you still need to keep input contents, the JDK, and archive creation options consistent.
 
-Nếu module có native library hoặc native command, hãy chọn đúng nội dung cho nền tảng đích. Không đóng gói binary của Windows rồi kỳ vọng nó chạy trên Linux. --target-platform ghi metadata nền tảng; nó không tự biên dịch hay chuyển đổi native binary sang nền tảng khác.
+If the module includes native libraries or native commands, select the proper contents for the target platform. Do not package a Windows binary and expect it to run on Linux. `--target-platform` records platform metadata; it does not compile or convert native binaries for another platform.
 
-## 4. Mô tả module bằng jmod describe
+## 4. Describing a Module with jmod describe
 
-Sau khi tạo JMOD, dùng:
+After creating a JMOD, run:
 
 ~~~bash
 jmod describe jmods/com.acme.greeting.jmod
 ~~~
 
-Với ví dụ đã đặt module version và main class, kết quả có dạng:
+For the example with module version and main class set, the output looks like:
 
 ~~~text
 com.acme.greeting@1.0.0
@@ -215,58 +215,58 @@ requires java.base mandated
 main-class com.acme.greeting.Main
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- com.acme.greeting@1.0.0: tên module và phiên bản.
-- exports com.acme.greeting: package được export theo module descriptor.
-- requires java.base mandated: module phụ thuộc vào java.base; đây là dependency mặc định của module Java thông thường.
-- main-class ...: main class được ghi trong metadata của JMOD.
+- `com.acme.greeting@1.0.0`: module name and version.
+- `exports com.acme.greeting`: package exported according to the module descriptor.
+- `requires java.base mandated`: the module depends on `java.base`; this is the default dependency for standard Java modules.
+- `main-class ...`: the main class recorded in the JMOD metadata.
 
-Nếu archive được tạo với --target-platform, phần mô tả còn có thể hiển thị platform tương ứng.
+If the archive was created with `--target-platform`, the description can also display the corresponding platform.
 
-jmod describe hữu ích khi cần xác nhận module name, version, exports, requires, main class hoặc target platform. Lệnh này mô tả module descriptor và metadata; nó không liệt kê toàn bộ tên file trong archive.
+`jmod describe` is useful when you need to confirm the module name, version, exports, requires, main class, or target platform. This command describes the module descriptor and metadata; it does not list all filenames in the archive.
 
-Nếu jmod describe báo lỗi module descriptor, hãy kiểm tra đầu vào của jmod create: thư mục class có đúng module-info.class hay không, descriptor có hợp lệ và có đúng module cần đóng gói hay không.
+If `jmod describe` reports a module descriptor error, check the input to `jmod create`: whether the classes directory contains the right `module-info.class`, whether the descriptor is valid, and whether it is the intended module to package.
 
-## 5. Liệt kê nội dung archive bằng jmod list
+## 5. Listing Archive Contents with jmod list
 
-Dùng:
+Use:
 
 ~~~bash
 jmod list jmods/com.acme.greeting.jmod
 ~~~
 
-Với ví dụ tối giản, kết quả:
+For the minimal example, output:
 
 ~~~text
 classes/module-info.class
 classes/com/acme/greeting/Main.class
 ~~~
 
-Tên entry có tiền tố section:
+Entry names are prefixed by section:
 
-- classes/ chứa module descriptor, class và resource.
-- bin/, conf/, include/, legal/, lib/, man/ lần lượt chứa các thành phần tương ứng nếu chúng được thêm khi tạo JMOD.
+- `classes/` contains the module descriptor, classes, and resources.
+- `bin/`, `conf/`, `include/`, `legal/`, `lib/`, and `man/` contain the respective components if they were added when creating the JMOD.
 
-Ví dụ, nếu tạo JMOD với --libs native/ và --config config/, jmod list sẽ hiển thị các entry thuộc lib/ và conf/.
+For example, if you create a JMOD with `--libs native/` and `--config config/`, `jmod list` will show entries under `lib/` and `conf/`.
 
-jmod list chỉ in tên entry. Nó không hiển thị nội dung bên trong từng file và cũng không ghi file ra ổ đĩa. Muốn xem nội dung, dùng jmod extract.
+`jmod list` only prints entry names. It does not display the contents inside individual files and does not write files to disk. To inspect contents, use `jmod extract`.
 
-## 6. Giải nén archive bằng jmod extract
+## 6. Extracting an Archive with jmod extract
 
-Cú pháp:
+Syntax:
 
 ~~~bash
 jmod extract --dir <output-directory> <jmod-file>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 jmod extract --dir extracted jmods/com.acme.greeting.jmod
 ~~~
 
-Sau khi chạy, thư mục extracted có cấu trúc:
+After running, the `extracted` directory has the structure:
 
 ~~~text
 extracted/
@@ -278,7 +278,7 @@ extracted/
                 └── Main.class
 ~~~
 
-Nếu archive có native library, config hoặc legal notice, các section tương ứng cũng được tạo trong thư mục đích:
+If the archive has native libraries, config, or legal notices, the corresponding sections are also created in the target directory:
 
 ~~~text
 extracted/
@@ -291,53 +291,53 @@ extracted/
 └── man/
 ~~~
 
-Chỉ những section có entry mới xuất hiện.
+Only sections that have entries appear.
 
-Sau khi giải nén, có thể kiểm tra file, so sánh với đầu vào hoặc đưa các file đã trích xuất vào một bước xử lý khác. jmod extract giải nén nội dung archive; nó không cài đặt module, không tự thêm module vào runtime image và không thay đổi module descriptor.
+After extraction, you can inspect files, compare them against inputs, or feed the extracted files into another processing step. `jmod extract` unpacks the archive contents; it does not install the module, does not automatically add the module to a runtime image, and does not alter the module descriptor.
 
-Nên chỉ định --dir rõ ràng để biết chính xác nơi file được ghi. Nếu thư mục đích đã có nội dung, kiểm tra trước khi giải nén để tránh trộn các file cũ và mới.
+You should specify `--dir` explicitly to know exactly where files are written. If the destination directory already has contents, check beforehand to avoid mixing old and new files.
 
-## 7. Ví dụ hoàn chỉnh: create → describe → list → extract → jlink
+## 7. Complete Example: create → describe → list → extract → jlink
 
-Thực hiện theo thứ tự từ thư mục dự án có cấu trúc src/com.acme.greeting như phần 3.
+Execute in order from a project directory with the `src/com.acme.greeting` structure from section 3.
 
-**Bước 1 — biên dịch module:**
+**Step 1 — compile the module:**
 
 ~~~bash
 javac --module-source-path src -d out -m com.acme.greeting
 ~~~
 
-**Bước 2 — tạo thư mục JMOD và tạo archive:**
+**Step 2 — create the JMOD directory and create the archive:**
 
 ~~~bash
 jmod create --class-path out/com.acme.greeting --module-version 1.0.0 --main-class com.acme.greeting.Main jmods/com.acme.greeting.jmod
 ~~~
 
-**Bước 3 — xem thông tin module:**
+**Step 3 — view module information:**
 
 ~~~bash
 jmod describe jmods/com.acme.greeting.jmod
 ~~~
 
-**Bước 4 — xem danh sách entry:**
+**Step 4 — view the entry list:**
 
 ~~~bash
 jmod list jmods/com.acme.greeting.jmod
 ~~~
 
-**Bước 5 — giải nén để kiểm tra:**
+**Step 5 — extract to inspect:**
 
 ~~~bash
 jmod extract --dir extracted jmods/com.acme.greeting.jmod
 ~~~
 
-**Bước 6 — liên kết JMOD vào runtime image:**
+**Step 6 — link the JMOD into a runtime image:**
 
 ~~~bash
 jlink --module-path jmods --add-modules com.acme.greeting --output image
 ~~~
 
-**Bước 7 — chạy ứng dụng từ image đã tạo:**
+**Step 7 — run the application from the created image:**
 
 PowerShell:
 
@@ -351,82 +351,82 @@ Bash:
 ./image/bin/java -m com.acme.greeting/com.acme.greeting.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello from JMOD
 ~~~
 
-Ví dụ này đã được kiểm tra bằng OpenJDK 24: biên dịch thành công, tạo JMOD, đọc được thông tin module, liệt kê và giải nén được entry, sau đó jlink tạo runtime image và ứng dụng chạy thành công từ image.
+This example has been verified on OpenJDK 24: compilation succeeds, the JMOD is created, module info can be read, entries can be listed and extracted, then `jlink` creates the runtime image and the application runs successfully from the image.
 
-## 8. Vì sao không chạy JMOD trực tiếp bằng java?
+## 8. Why Not Run a JMOD Directly with java?
 
-Không chạy như sau:
+Do not run it like this:
 
 ~~~bash
 java --module-path jmods --add-modules com.acme.greeting -m com.acme.greeting/com.acme.greeting.Main
 ~~~
 
-Thư mục jmods chứa file .jmod, không phải modular JAR hoặc exploded module dành cho runtime module path. Trên OpenJDK 24, phép thử này báo:
+The `jmods` directory contains `.jmod` files, not modular JARs or exploded modules meant for the runtime module path. On OpenJDK 24, this attempt reports:
 
 ~~~text
 Error occurred during initialization of boot layer
 java.lang.module.FindException: Module com.acme.greeting not found
 ~~~
 
-Cách dùng đúng:
+Correct usage:
 
-- Dùng jmod để tạo, mô tả, liệt kê và giải nén archive.
-- Dùng jlink để liên kết JMOD cùng các module phụ thuộc thành runtime image.
-- Chạy ứng dụng bằng Java launcher bên trong runtime image.
-- Nếu cần chạy module trực tiếp bằng java --module-path, dùng modular JAR hoặc thư mục exploded module.
+- Use `jmod` to create, describe, list, and extract archives.
+- Use `jlink` to link JMODs along with dependent modules into a runtime image.
+- Run the application using the Java launcher inside the runtime image.
+- If you need to run a module directly with `java --module-path`, use a modular JAR or an exploded module directory.
 
-Điểm này đặc biệt quan trọng khi thiết kế pipeline build: tạo được JMOD chưa có nghĩa ứng dụng có thể khởi chạy trực tiếp từ thư mục JMOD.
+This point is particularly important when designing a build pipeline: being able to create a JMOD does not mean the application can be launched directly from the JMOD directory.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and How to Fix Them
 
-**Không tìm thấy lệnh jmod**
+**jmod command not found**
 
-Kiểm tra đang dùng JDK và thư mục bin của JDK đã nằm trong PATH. Có thể gọi bằng đường dẫn đầy đủ tới jmod.exe trên Windows hoặc jmod trên Unix-like systems.
+Verify that you are using a JDK and that the JDK's `bin` directory is in `PATH`. You can invoke it by full path to `jmod.exe` on Windows or `jmod` on Unix-like systems.
 
-**Tạo JMOD báo lỗi module descriptor**
+**Creating JMOD reports module descriptor error**
 
-Đảm bảo đã biên dịch module và thư mục --class-path chứa module-info.class hợp lệ. Không đưa thư mục source src/ thay cho thư mục output đã biên dịch.
+Ensure the module is compiled and the `--class-path` directory contains a valid `module-info.class`. Do not pass the `src/` source directory instead of the compiled output directory.
 
-**Dùng sai thư mục cho --class-path**
+**Wrong directory passed to --class-path**
 
-Giá trị phải trỏ tới thư mục chứa trực tiếp module-info.class và cây package, hoặc application JAR phù hợp. Nếu trỏ vào thư mục cha out/, công cụ có thể không tìm thấy descriptor ở vị trí mong đợi.
+The value must point to the directory directly containing `module-info.class` and the package tree, or an appropriate application JAR. If it points to the parent `out/` directory, the tool may fail to find the descriptor at the expected location.
 
-**Nhầm --class-path với runtime classpath**
+**Confusing --class-path with runtime classpath**
 
---class-path ở đây là đầu vào để đóng gói section classes/ của JMOD. Nó không làm JMOD trở thành file có thể chạy trực tiếp bằng java -cp hay java --module-path.
+Here `--class-path` is the input for packaging the `classes/` section of the JMOD. It does not make the JMOD a file that can be run directly with `java -cp` or `java --module-path`.
 
-**jmod describe không hiển thị file cần tìm**
+**jmod describe does not show the file you are looking for**
 
-Lệnh này mô tả module descriptor. Dùng jmod list để xem tên entry, rồi jmod extract để lấy nội dung.
+This command describes the module descriptor. Use `jmod list` to see entry names, then `jmod extract` to retrieve contents.
 
-**Giải nén nhưng không thấy resource**
+**Extracted archive is missing resources**
 
-Kiểm tra resource đã được sao chép vào thư mục output của module trước khi chạy jmod create hay chưa. javac biên dịch source Java nhưng không tự sao chép mọi file tài nguyên tùy ý trong source tree.
+Check whether resources were copied into the module's output directory before running `jmod create`. `javac` compiles Java sources but does not automatically copy arbitrary resource files in the source tree.
 
-**JMOD có native library nhưng không dùng được trên máy khác**
+**JMOD has native libraries but does not work on another machine**
 
-Kiểm tra kiến trúc và hệ điều hành của native binary. --target-platform ghi thông tin platform, không chuyển đổi binary. Cần chuẩn bị JMOD đúng nền tảng cho runtime image đích.
+Check the architecture and operating system of the native binaries. `--target-platform` records platform information; it does not convert binaries. You must prepare a JMOD matching the target platform of the destination runtime image.
 
-**Không tạo lại được archive có cùng timestamp**
+**Cannot reproduce an archive with identical timestamps**
 
-Có thể dùng --date để đặt thời gian entry cố định. Đồng thời cần giữ ổn định JDK, file đầu vào và các tùy chọn nén/metadata trong pipeline.
+You can use `--date` to set a fixed entry time. At the same time, keep the JDK, input files, and compression/metadata options consistent in the pipeline.
 
-## 10. Checklist sử dụng jmod
+## 10. Checklist for Using jmod
 
-1. Xác nhận JDK đang dùng có lệnh jmod; kiểm tra jmod --version và jmod --help.
-2. Biên dịch module trước và xác nhận module-info.class nằm ở gốc thư mục output.
-3. Dùng jmod create --class-path để đóng gói class/resource; thêm các section bin, conf, include, legal, lib, man khi module thực sự cần.
-4. Dùng --module-version, --main-class, --target-platform, --compress và --date khi phù hợp.
-5. Chạy jmod describe để xác nhận module descriptor và metadata.
-6. Chạy jmod list để xác nhận các entry cần thiết đã được đóng gói.
-7. Dùng jmod extract --dir để kiểm tra nội dung thật khi cần.
-8. Đưa JMOD vào jlink để tạo runtime image; không đặt file JMOD trực tiếp lên runtime module path của lệnh java.
-9. Chạy ứng dụng từ runtime image và kiểm tra kết quả thực tế.
+1. Confirm the JDK in use has the `jmod` command; check `jmod --version` and `jmod --help`.
+2. Compile the module first and confirm `module-info.class` is at the root of the output directory.
+3. Use `jmod create --class-path` to package classes/resources; add `bin`, `conf`, `include`, `legal`, `lib`, and `man` sections when the module actually needs them.
+4. Use `--module-version`, `--main-class`, `--target-platform`, `--compress`, and `--date` when appropriate.
+5. Run `jmod describe` to confirm the module descriptor and metadata.
+6. Run `jmod list` to confirm the required entries were packaged.
+7. Use `jmod extract --dir` to inspect actual contents when needed.
+8. Feed the JMOD into `jlink` to create a runtime image; do not place JMOD files directly on the `java` command's runtime module path.
+9. Run the application from the runtime image and verify the actual output.
 
-jmod create, describe, list và extract giải quyết bốn công việc khác nhau trong quy trình đóng gói module. Kiểm tra cả module descriptor lẫn danh sách entry trước khi đưa archive vào jlink giúp phát hiện sớm lỗi thiếu class, resource, metadata hoặc thành phần native.
+`jmod create`, `describe`, `list`, and `extract` address four distinct tasks in the module packaging workflow. Checking both the module descriptor and the entry list before feeding the archive into `jlink` helps catch missing classes, resources, metadata, or native components early.

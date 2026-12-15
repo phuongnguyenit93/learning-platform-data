@@ -1,47 +1,47 @@
-# Điều kiện dữ liệu đủ lớn, dễ chia và tác vụ đủ nặng cho Stream song song
+# Conditions of Sufficiently Large, Easily Splittable Data and Sufficiently Heavy Work for Parallel Streams
 
-## 1. Khi nào nên dùng Stream song song?
+## 1. When should Parallel Streams be used?
 
-Trong Java, `parallelStream()` hoặc `stream.parallel()` đặt một Stream pipeline vào **chế độ xử lý song song**. Thay vì một luồng thực thi xử lý toàn bộ phần tử, thư viện có thể chia nguồn thành nhiều phần, xử lý trên nhiều worker và kết hợp các kết quả. Chế độ song song **không bảo đảm** mỗi phần tử chạy trên một thread riêng, sử dụng hết mọi lõi CPU, hoặc nhanh hơn pipeline tuần tự.
+In Java, `parallelStream()` or `stream.parallel()` puts a Stream pipeline into **parallel processing mode**. Instead of a single execution thread processing all elements, the library can split the source into multiple chunks, process them across multiple workers, and combine the results. Parallel mode **does not guarantee** that each element runs on a separate thread, that all CPU cores are utilized, or that it is faster than a sequential pipeline.
 
-Ba điều kiện quan trọng nhất để cân nhắc sử dụng Stream song song là:
+The three most important conditions to consider when using Parallel Streams are:
 
-1. **Dữ liệu đủ lớn** để thời gian xử lý hữu ích bù được chi phí khởi tạo, phân chia, điều phối và ghép kết quả.
-2. **Nguồn dữ liệu dễ chia** thành các phần tương đối cân bằng, có thể duyệt độc lập với chi phí chia nhỏ thấp.
-3. **Tác vụ trên mỗi phần tử đủ nặng**, thường là phép tính CPU độc lập, để có đủ công việc thực sự chạy trên các worker.
+1. **Sufficiently large data** so that useful processing time offsets the overhead of initialization, splitting, coordination, and combining results.
+2. **Easily splittable data source** into relatively balanced chunks that can be traversed independently with low splitting overhead.
+3. **Sufficiently heavy work per element**, typically independent CPU computation, so there is enough real work running across workers.
 
-Đây là **điều kiện cần xem xét**, không phải ba phép kiểm tra bảo đảm có tăng tốc. Kết quả còn phụ thuộc thuật toán, phép toán kết thúc, bộ nhớ, yêu cầu thứ tự, số lõi CPU sẵn có và tải đồng thời của ứng dụng.
+These are **conditions to examine**, not three checks that guarantee speedup. Outcomes also depend on the algorithm, terminal operation, memory, ordering requirements, available CPU cores, and concurrent application load.
 
-Ví dụ: tính số nguyên tố trong khoảng lớn là công việc CPU có thể tách theo từng số; trái lại chỉ cộng vài trăm số bằng `sum()` rất nhanh ở chế độ tuần tự, nên overhead của song song dễ lớn hơn phần thời gian tiết kiệm.
+For example: computing prime numbers over a large range is CPU work that can be split by each number; conversely, simply adding a few hundred numbers with `sum()` is very fast sequentially, so parallel overhead easily exceeds the time saved.
 
-### 1.1. Mô hình chi phí để suy nghĩ đúng
+### 1.1. A cost model for thinking accurately
 
-Hãy xem tổng thời gian theo các thành phần gần đúng:
+Consider total time in approximate components:
 
 ```text
-T_sequential ≈ T_duyet_nguon + T_xu_ly
+T_sequential ≈ T_traverse_source + T_process
 
-T_parallel   ≈ T_chia_nguon + T_dieu_phoi
-             + T_xu_ly_tren_cac_nhanh
-             + T_gop_ket_qua + T_dong_bo/bo_nho
+T_parallel   ≈ T_split_source + T_coordinate
+             + T_process_on_branches
+             + T_combine_results + T_sync/memory
 ```
 
-Một cách diễn giải bằng ký hiệu:
+A symbolic interpretation:
 
 ```text
 T_sequential ≈ N × C
-T_parallel   ≈ O + (N × C) / P_hieu_dung + M
+T_parallel   ≈ O + (N × C) / P_effective + M
 ```
 
-Trong đó `N` là số phần tử, `C` là chi phí xử lý một phần tử, `O` là overhead chia và điều phối, `P_hieu_dung` là mức song song hiệu dụng (không nhất thiết bằng số CPU), còn `M` là chi phí hợp nhất, đồng bộ và truy cập bộ nhớ. Đây chỉ là **mô hình để nhận diện yếu tố ảnh hưởng**, không phải công thức dự đoán thời gian chính xác của Java Stream.
+Where `N` is the number of elements, `C` is the cost to process one element, `O` is splitting and coordination overhead, `P_effective` is effective parallelism (not necessarily equal to CPU count), and `M` is the cost of combining, synchronization, and memory access. This is only a **model for identifying influencing factors**, not an exact timing prediction formula for Java Streams.
 
-Nếu tăng `N` nhưng `C` gần bằng không, overhead có thể vẫn trội. Nếu `N` vừa phải nhưng `C` lớn và nguồn chia rất đều, song song vẫn có thể hữu ích. **Không tồn tại ngưỡng chung như “trên 1.000/10.000 phần tử thì dùng parallel”.** Ngưỡng phải đo với chính dữ liệu, chức năng và môi trường vận hành.
+If `N` increases while `C` is near zero, overhead may still dominate. If `N` is moderate while `C` is large and the source splits very evenly, parallel may still be beneficial. **There is no universal threshold like "use parallel above 1,000/10,000 elements".** Thresholds must be measured with the actual data, logic, and runtime environment.
 
-## 2. Điều kiện thứ nhất: dữ liệu đủ lớn
+## 2. First condition: sufficiently large data
 
-### 2.1. “Đủ lớn” là lớn so với overhead
+### 2.1. "Sufficiently large" means large relative to overhead
 
-Chế độ song song cần chi phí để phân hoạch, đưa việc đến worker, điều phối, đôi khi cấp vùng chứa tạm và hợp nhất. Với các phép xử lý đơn giản:
+Parallel mode incurs overhead for partitioning, dispatching work to workers, coordination, sometimes allocating temporary containers, and merging. With simple operations:
 
 ```java
 long sum = java.util.stream.LongStream.rangeClosed(1, 10_000)
@@ -49,63 +49,63 @@ long sum = java.util.stream.LongStream.rangeClosed(1, 10_000)
     .sum();
 ```
 
-Pipeline có thể hoàn toàn chính xác nhưng chưa chắc nhanh hơn:
+The pipeline can be completely correct yet not necessarily faster than:
 
 ```java
 long sum = java.util.stream.LongStream.rangeClosed(1, 10_000)
     .sum();
 ```
 
-Một phép cộng trên `long` rất rẻ; thậm chí nếu đầu vào lớn hơn nhiều, băng thông bộ nhớ, tối ưu loop và chi phí worker vẫn có thể khiến bản tuần tự cạnh tranh tốt. Ví dụ minh họa trên chỉ là snippet, không phải khẳng định benchmark cho mọi máy.
+A `long` addition is very cheap; even with much larger inputs, memory bandwidth, loop optimizations, and worker overhead can still keep the sequential version competitive. The illustrative example above is only a snippet, not a benchmark claim for all machines.
 
-### 2.2. Xét số phần tử trên từng nhánh, không chỉ tổng kích thước
+### 2.2. Consider elements per branch, not just total size
 
-Một tập một triệu phần tử có thể phù hợp khi mỗi phần tử tốn đủ CPU và chia cân bằng. Nhưng nếu phải tạo quá nhiều nhánh rất nhỏ, thời gian lên lịch và ghép có thể vượt lợi ích. Ở chiều ngược lại, ít phần tử nhưng mỗi phần tử là một phép tính CPU lớn có thể vẫn mang lại công việc đáng kể.
+A set of one million elements can fit well when each element uses enough CPU and splits evenly. But if too many tiny branches must be created, scheduling and merging time can outweigh the benefit. Conversely, fewer elements where each element is a heavy CPU calculation can still yield substantial work.
 
-Ưu tiên kiểm tra:
+Prioritize checking:
 
-- **Khối lượng công việc thực tế**: số phần tử nhân với chi phí tính toán của từng phần tử.
-- **Tính đồng đều**: nếu có vài phần tử rất nặng còn đa số rất nhẹ, những worker làm xong sớm có thể chờ nhánh nặng nhất.
-- **Số lõi thực sự có sẵn**: máy bị giới hạn CPU container, máy đang tải nặng hoặc dịch vụ phục vụ nhiều request đồng thời có thể không còn công suất dư.
-- **Tỷ lệ công việc trong toàn request**: tăng tốc một bước xử lý chiếm rất ít thời gian tổng thể sẽ khó cải thiện latency chung đáng kể.
+- **Actual workload:** number of elements multiplied by the computational cost of each element.
+- **Uniformity:** if a few elements are very heavy while most are very light, workers finishing early may wait on the heaviest branch.
+- **Truly available cores:** container CPU-limited machines, heavily loaded machines, or services handling many concurrent requests may have no spare capacity.
+- **Proportion of work in the whole request:** speeding up a processing step that takes very little of total time will barely improve overall latency.
 
-Ví dụ tổng thời gian request là 200 ms, trong đó 180 ms là I/O và chỉ 20 ms tính toán. Dù tăng tốc phần tính toán lên hai lần, latency lý tưởng chỉ giảm 10 ms (còn 190 ms), chưa tính overhead; không thể kết luận chỉ bằng số phần tử.
+For example, total request time is 200 ms, of which 180 ms is I/O and only 20 ms is computation. Even if computation speeds up by 2×, ideal latency drops by only 10 ms (to 190 ms), not counting overhead; you cannot conclude solely from element count.
 
-### 2.3. Đánh giá bằng nhiều kích thước đầu vào
+### 2.3. Evaluate across multiple input sizes
 
-Đừng chỉ đo một tập dữ liệu. Hãy thử các kích thước đại diện cho tải thật: nhỏ, trung bình, lớn và dữ liệu lệch phân bố. Theo dõi **thời gian xử lý**, CPU, áp lực cấp phát/GC, bộ nhớ và độ biến thiên của các lần chạy; giới hạn bộ nhớ hoặc contention có thể đảo chiều kết quả.
+Do not measure just one dataset. Test sizes representative of real load: small, medium, large, and skewed distributions. Track **processing time**, CPU, allocation/GC pressure, memory, and variance across runs; memory limits or contention can reverse the result.
 
-## 3. Điều kiện thứ hai: nguồn dữ liệu dễ chia bằng `Spliterator`
+## 3. Second condition: data source is easily splittable with `Spliterator`
 
-### 3.1. `Spliterator.trySplit()` tạo ra những phần việc riêng
+### 3.1. `Spliterator.trySplit()` creates separate units of work
 
-Java Stream dựa vào `Spliterator` của nguồn để duyệt và hỗ trợ phân chia. `trySplit()` có thể trả về một `Spliterator` khác phụ trách một phần phần tử chưa duyệt, hoặc trả `null` khi không thể/không muốn chia tiếp. Nguồn phù hợp thường có khả năng:
+Java Streams rely on the source's `Spliterator` to traverse and support splitting. `trySplit()` can return another `Spliterator` responsible for a portion of untraversed elements, or return `null` when it cannot or chooses not to split further. A suitable source generally has the ability to:
 
-- Chia với **chi phí thấp**, không phải duyệt phần lớn dữ liệu chỉ để xác định điểm cắt.
-- Chia thành các phần **tương đối cân bằng** (theo lượng công việc thực tế), giảm tình trạng một worker còn bận trong khi worker khác đã rảnh.
-- Cho các nhánh duyệt phần tử **độc lập**, ít khóa hoặc tranh chấp.
-- Ước lượng đúng hoặc gần đúng số phần tử còn lại để hỗ trợ quyết định chia tiếp.
+- Split at **low cost**, without having to traverse most of the data just to find a cut point.
+- Split into **relatively balanced** parts (in terms of actual work), reducing cases where one worker remains busy while others sit idle.
+- Let branches traverse elements **independently**, with minimal locks or contention.
+- Accurately or closely estimate remaining element count to guide further splitting decisions.
 
-Các đặc tính `Spliterator.SIZED` và `Spliterator.SUBSIZED` giúp mô tả kích thước:
+The characteristics `Spliterator.SIZED` and `Spliterator.SUBSIZED` help describe size:
 
-- **`SIZED`:** ước lượng kích thước của spliterator là chính xác theo hợp đồng khi chưa có thay đổi nguồn không hợp lệ.
-- **`SUBSIZED`:** các spliterator con thu được khi chia cũng có `SIZED` và `SUBSIZED`.
+- **`SIZED`:** the spliterator's size estimate is exact by contract when no invalid source modifications have occurred.
+- **`SUBSIZED`:** child spliterators obtained from splitting are also `SIZED` and `SUBSIZED`.
 
-Hai đặc tính này giúp một số thuật toán phân hoạch hiệu quả hơn, nhưng **không tự bảo đảm tăng tốc**; tính cân bằng và chi phí `trySplit()` vẫn quan trọng. Nguồn thiếu `SUBSIZED` cũng **không đồng nghĩa không thể song song**.
+These two characteristics help certain partitioning algorithms work more effectively, but **do not by themselves guarantee speedup**; balance and `trySplit()` cost still matter. A source lacking `SUBSIZED` also **does not mean it cannot run in parallel**.
 
-### 3.2. So sánh một số nguồn phổ biến
+### 3.2. Comparing some common sources
 
-| Nguồn | Xu hướng phân chia | Nhận xét |
+| Source | Splitting tendency | Notes |
 | --- | --- | --- |
-| `IntStream.range(...)`, `LongStream.range(...)` | Thường chia nhanh theo khoảng chỉ số | Rất phù hợp để thử nghiệm tác vụ số học độc lập. |
-| Array và `ArrayList` | Có truy cập theo chỉ số, biết kích thước | Thường dễ cắt thành các khoảng gần cân bằng. |
-| `LinkedList` | Không có truy cập ngẫu nhiên hiệu quả; cách split có thể tốn chi phí hơn | Vẫn có khả năng `trySplit()`, nhưng đừng giả định ngang hiệu năng với array. |
-| `HashSet`/`HashMap` | Có cơ chế split nhưng đặc tính và phân bố khác nguồn theo chỉ số | Cần đo trên kích thước, phân bố hash và phép xử lý thực tế. |
-| Nguồn tạo động, iterator hay I/O | Có thể không biết kích thước hoặc chia kém hiệu quả | Không mặc định phù hợp chỉ vì có API `parallel()`. |
+| `IntStream.range(...)`, `LongStream.range(...)` | Typically splits fast by index range | Very suitable for testing independent arithmetic tasks. |
+| Arrays and `ArrayList` | Indexed access, known size | Typically easy to slice into nearly balanced ranges. |
+| `LinkedList` | No efficient random access; splitting can be costlier | Still supports `trySplit()`, but do not assume parity with arrays. |
+| `HashSet`/`HashMap` | Has split support, but characteristics and distribution differ from indexed sources | Must measure with real size, hash distribution, and processing. |
+| Dynamically generated sources, iterators, or I/O | May have unknown size or split poorly | Do not assume suitable just because `parallel()` API exists. |
 
-Khác biệt phụ thuộc loại nguồn **và** triển khai JDK. Tránh biến bảng này thành quy tắc tuyệt đối. Với nguồn bên ngoài như tệp, database, API, bottleneck I/O, kết nối và backpressure thường cần cách thiết kế riêng.
+Differences depend on source type **and** JDK implementation. Avoid turning this table into an absolute rule. With external sources like files, databases, and APIs, I/O bottlenecks, connections, and backpressure usually require dedicated design.
 
-### 3.3. Kiểm tra đặc tính khi cần chẩn đoán
+### 3.3. Inspecting characteristics when diagnosing
 
 ```java
 Spliterator.OfInt split = IntStream.rangeClosed(2, 100_000)
@@ -115,17 +115,17 @@ boolean sized = split.hasCharacteristics(Spliterator.SIZED);
 boolean subsized = split.hasCharacteristics(Spliterator.SUBSIZED);
 ```
 
-Đoạn code sử dụng `java.util.Spliterator` và `java.util.stream.IntStream`. Có thể xem các flag bằng API trên, nhưng phép đo tốc độ mới trả lời liệu nguồn đó có thực sự phù hợp với bài toán cụ thể hay không.
+The code snippet uses `java.util.Spliterator` and `java.util.stream.IntStream`. Flags can be inspected via the API above, but speed measurement answers whether that source truly fits the specific problem.
 
-**Không duyệt lại cùng một spliterator sau khi đã dùng để tạo kết quả khác.** Nó là cơ chế tiêu thụ từng phần tử cho một phép tính, tương tự Stream chỉ có thể chạy một terminal operation.
+**Do not re-traverse the same spliterator after it has been used to produce another result.** It is an element-consuming mechanism for one calculation, similar to how a Stream can only run one terminal operation.
 
-## 4. Điều kiện thứ ba: tác vụ trên mỗi phần tử đủ nặng
+## 4. Third condition: per-element work is sufficiently heavy
 
-### 4.1. Công việc CPU độc lập là ứng viên rõ ràng
+### 4.1. Independent CPU work is the clearest candidate
 
-Các bài toán thường hợp với song song gồm tính toán số học tương đối nặng, kiểm tra nguyên tố, tính score độc lập theo phần tử, mô phỏng CPU hoặc xử lý ảnh theo các phần không giao nhau (khi có kiểm soát truy cập vùng nhớ).
+Problems well suited to parallelism include relatively heavy arithmetic computation, primality testing, independent per-element scoring, CPU simulations, or image processing on disjoint regions (with controlled memory access).
 
-Ví dụ tính số nguyên tố bằng phép thử ước số:
+Example primality test by trial division:
 
 ```java
 static boolean isPrime(int number) {
@@ -140,21 +140,21 @@ static boolean isPrime(int number) {
 }
 ```
 
-Mỗi số có thể được kiểm tra độc lập. Đây là phép tính CPU; khi tập số đủ lớn, các worker có thể xử lý nhiều phần tử mà không cần cập nhật biến dùng chung. Mã hoàn chỉnh ở mục 7 minh họa cả chế độ tuần tự lẫn song song.
+Each number can be checked independently. This is CPU computation; when the number set is sufficiently large, workers can process many elements without updating shared variables. The complete code in section 7 illustrates both sequential and parallel modes.
 
-### 4.2. Tác vụ nhẹ không tự nhiên nhanh hơn khi song song
+### 4.2. Light work does not automatically get faster in parallel
 
-Ví dụ chỉ kiểm tra số dương, cộng thêm 1 hoặc ánh xạ một trường đã có sẵn có thể mất ít thời gian hơn chi phí tổ chức worker. Đặc biệt `map(x -> x + 1)` trên `Stream<Integer>` có thể phát sinh boxing/unboxing; khi chỉ xử lý số nguyên, ưu tiên `IntStream`, `LongStream`, `DoubleStream` để hạn chế tạo đối tượng không cần thiết.
+For example, merely checking positive numbers, adding 1, or mapping an already-available field may take less time than organizing workers. In particular, `map(x -> x + 1)` on `Stream<Integer>` can incur boxing/unboxing; when processing only primitives, prefer `IntStream`, `LongStream`, and `DoubleStream` to reduce unnecessary object creation.
 
-### 4.3. Công việc chờ I/O không phải ứng viên mặc định
+### 4.3. I/O-waiting work is not a default candidate
 
-Gọi HTTP, JDBC hoặc đọc file blocking từ mỗi phần tử trong `parallelStream()` có thể làm nghẽn worker, gây tranh chấp pool kết nối và khó kiểm soát timeout/retry. Parallel Stream phù hợp nhất khi các hàm xử lý là **CPU-bound, stateless và không gây blocking kéo dài**. Nếu bottleneck là I/O, đánh giá mức đồng thời có giới hạn, pool kết nối và cơ chế bất đồng bộ/đồng thời phù hợp với ứng dụng; không dùng `parallel()` như cách tự động tăng tốc mọi tác vụ.
+Calling HTTP, JDBC, or blocking file reads per element inside `parallelStream()` can stall workers, cause connection pool contention, and make timeout/retry control difficult. Parallel Streams work best when processing functions are **CPU-bound, stateless, and do not cause prolonged blocking**. If the bottleneck is I/O, evaluate bounded concurrency, connection pools, and async/concurrent mechanisms suited to the application; do not use `parallel()` as an automatic way to speed up every task.
 
-## 5. Điều kiện bổ sung: kết quả dễ gộp, ít tranh chấp, ít ràng buộc thứ tự
+## 5. Additional conditions: easy-to-combine results, low contention, few ordering constraints
 
-### 5.1. Phép gộp phải đúng và đủ rẻ
+### 5.1. Combining must be correct and cheap enough
 
-Các terminal operations như `sum()`, `count()`, `min()` hoặc các reduction bằng phép gộp có tính kết hợp thường thuận lợi vì mỗi nhánh tính kết quả tạm rồi ghép lại nhanh.
+Terminal operations such as `sum()`, `count()`, `min()`, or reductions with associative combining operations are usually favorable because each branch computes a temporary result and merges quickly.
 
 ```java
 long sum = LongStream.rangeClosed(1, 1_000_000)
@@ -162,34 +162,34 @@ long sum = LongStream.rangeClosed(1, 1_000_000)
     .sum();
 ```
 
-Bản thân phép gộp nhanh **không** có nghĩa ví dụ này tăng tốc; xử lý mỗi phần tử cũng rất nhẹ. Một phép gộp tốn thời gian cấp phát, hợp nhất hàng triệu mục trong `Map` hoặc yêu cầu khóa đồng bộ có thể xóa mất lợi ích xử lý nhiều nhánh.
+A fast combine itself **does not** mean this example speeds up; per-element processing is also very light. A combine step that spends time allocating, merging millions of `Map` entries, or requiring synchronization locks can erase the benefit of multi-branch processing.
 
-Với `reduce(identity, accumulator)`, `identity` phải trung hòa và phép gộp phải kết hợp được. Với `Collector` tùy biến, supplier cần tạo vùng chứa độc lập, accumulator và combiner phải hợp đồng nhất quán; không cộng/ghi thêm một giá trị mặc định mỗi khi tạo nhánh. Chọn `Collectors.groupingByConcurrent` hoặc `toConcurrentMap` chỉ khi bài toán phù hợp cơ chế concurrent và không đòi hỏi bảo toàn thứ tự tương ứng; không xem chúng là bản thay thế mặc định cho mọi grouping.
+With `reduce(identity, accumulator)`, `identity` must be neutral and the combining operation must be associative. With a custom `Collector`, the supplier must create independent containers, and accumulator and combiner must have a consistent contract; do not add/write a default value every time a branch is created. Choose `Collectors.groupingByConcurrent` or `toConcurrentMap` only when the problem fits concurrent reduction and does not require preserving the corresponding order; do not treat them as default replacements for every grouping.
 
-### 5.2. Không dựa vào thứ tự hoàn thành các lambda
+### 5.2. Do not rely on lambda completion order
 
-Stream có encounter order vẫn có thể xử lý các phần tử **không theo thứ tự thời gian** khi chạy song song. Những thao tác có ràng buộc encounter order như `forEachOrdered`, `findFirst`, `limit`, `skip` hoặc một số bước stateful như `sorted`/`distinct` có thể thêm chi phí đồng bộ/buffer và làm giảm lợi ích song song, tùy pipeline.
+A Stream with an encounter order can still process elements **out of chronological order** when running in parallel. Operations with encounter-order constraints such as `forEachOrdered`, `findFirst`, `limit`, `skip`, or some stateful steps like `sorted`/`distinct` can add synchronization/buffering cost and reduce parallel benefits, depending on the pipeline.
 
-- `forEach()` trên stream song song **không bảo đảm thứ tự** tác dụng phụ.
-- `forEachOrdered()` giữ thứ tự theo encounter order nhưng có thể giảm mức song song hữu ích.
-- `findAny()` cho phép chọn bất kỳ phần tử phù hợp, khi ngữ nghĩa bài toán cho phép; `findFirst()` cần ưu tiên phần tử đầu theo encounter order.
-- `unordered()` có thể giảm một số ràng buộc cho các phép toán cụ thể, **chỉ dùng khi kết quả không yêu cầu thứ tự**.
-- `sorted()` hoặc `distinct()` vẫn có thể chạy song song nhưng có thể phát sinh chi phí trạng thái; không kết luận luôn chậm hoặc luôn nhanh.
+- `forEach()` on a parallel stream **does not guarantee** side-effect order.
+- `forEachOrdered()` preserves encounter order but can reduce useful parallelism.
+- `findAny()` allows selecting any matching element when problem semantics allow; `findFirst()` must prioritize the first element in encounter order.
+- `unordered()` can relax some constraints for specific operations, **only use when the result does not require order**.
+- `sorted()` or `distinct()` can still run in parallel but may incur state overhead; do not conclude they are always slow or always fast.
 
-Nếu phải thu kết quả theo đúng thứ tự, cần chọn terminal operation và collector có hợp đồng thứ tự tương ứng và **benchmark** cả đường đi đầy đủ.
+If results must be collected in exact order, choose a terminal operation and collector with the corresponding ordering contract and **benchmark** the full path.
 
-### 5.3. Tránh trạng thái dùng chung và tranh chấp
+### 5.3. Avoid shared state and contention
 
-**Sai:**
+**Wrong:**
 
 ```java
 List<Integer> result = new ArrayList<>();
 numbers.parallelStream().forEach(result::add);
 ```
 
-`ArrayList` không an toàn cho nhiều thread đồng thời thêm phần tử; có thể mất dữ liệu, làm hỏng cấu trúc hoặc cho kết quả khó dự đoán.
+`ArrayList` is not safe for multiple threads adding elements concurrently; it can lose data, corrupt structure, or yield unpredictable results.
 
-**Đúng khi cần thu danh sách:**
+**Right when collecting a list:**
 
 ```java
 List<Integer> result = numbers.parallelStream()
@@ -197,29 +197,29 @@ List<Integer> result = numbers.parallelStream()
     .collect(Collectors.toList());
 ```
 
-Đây là các đoạn code minh họa, giả sử đã khai báo/import `numbers`, `List`, `ArrayList` và `Collectors`. Dạng `collect` để thư viện xử lý các vùng chứa tạm và ghép chúng theo hợp đồng collector. Không dựa vào kiểu `List` cụ thể hay khả năng sửa `Collectors.toList()` trả về.
+These are illustrative code snippets, assuming `numbers`, `List`, `ArrayList`, and `Collectors` are declared/imported. The `collect` form lets the library handle temporary containers and merge them according to the collector contract. Do not rely on the concrete `List` type or mutability returned by `Collectors.toList()`.
 
-Có thể dùng cơ chế đồng bộ/atomic để tránh data race, nhưng các cập nhật liên tục vào một biến chung tạo **contention** và làm mất khả năng tăng tốc. Đối với phép tính tổng, thường nên dùng `mapToLong(...).sum()` hoặc `reduce` thuần túy.
+Synchronization/atomics can be used to avoid data races, but frequent updates to a shared variable create **contention** and defeat speedup. For summation, usually prefer `mapToLong(...).sum()` or a pure `reduce`.
 
-**Bất kể tuần tự hay song song**, lambda phải non-interfering (không sửa nguồn đang duyệt nếu nguồn không có hợp đồng concurrent) và phần lớn phải stateless; tránh cache mutable, tăng biến toàn cục, hoặc phụ thuộc số lần/thứ tự gọi `map`/`filter`.
+**Whether sequential or parallel**, lambdas must be non-interfering (do not modify the source being traversed unless the source has a concurrent contract) and mostly stateless; avoid mutable caches, incrementing global variables, or depending on the call count/order of `map`/`filter`.
 
-## 6. Hạn chế hệ thống có thể đảo ngược lợi ích
+## 6. System limits that can reverse the benefit
 
-Song song sử dụng tài nguyên xử lý chung. Một chương trình batch chạy độc lập và một dịch vụ xử lý hàng trăm request đồng thời có thể nhận kết quả hiệu năng khác nhau trên cùng thuật toán.
+Parallelism uses shared processing resources. A standalone batch program and a service handling hundreds of concurrent requests can observe different performance results on the same algorithm.
 
-- **CPU thực sự sẵn có:** `Runtime.getRuntime().availableProcessors()` chỉ cho biết số processor mà JVM nhìn thấy; đó không phải cam kết về phần CPU rảnh hoặc mức speedup.
-- **JVM và môi trường:** implementation phổ biến dùng cơ chế Fork/Join, thường liên quan common pool; đừng giả định số thread, lịch chia hoặc chính sách worker cụ thể là hợp đồng cố định của `Stream`.
-- **Tải đồng thời:** nhiều request cùng gọi `parallelStream()` có thể tranh chấp CPU và tài nguyên worker. Đo throughput toàn dịch vụ, latency ở các percentile, không chỉ một request riêng lẻ.
-- **Bộ nhớ/GC:** nhiều nhánh có thể tạo thêm object tạm và vùng chứa trung gian; nếu pipeline bị giới hạn băng thông bộ nhớ, tăng thread có thể không giúp.
-- **Độ lệch công việc:** số lượng phần tử được chia bằng nhau chưa chắc lượng CPU từng nhánh bằng nhau; có thể cần thiết kế phân hoạch khác nếu phần tử có chi phí rất lệch.
+- **Truly available CPU:** `Runtime.getRuntime().availableProcessors()` only reports the number of processors visible to the JVM; it is not a guarantee of free CPU share or speedup.
+- **JVM and environment:** common implementations use Fork/Join, often involving the common pool; do not assume a specific thread count, splitting schedule, or worker policy is a fixed contract of `Stream`.
+- **Concurrent load:** multiple requests calling `parallelStream()` simultaneously can contend for CPU and worker resources. Measure service-wide throughput and percentile latencies, not just a single isolated request.
+- **Memory/GC:** multiple branches can allocate extra temporary objects and intermediate containers; if a pipeline is memory-bandwidth bound, adding threads may not help.
+- **Work skew:** equal element counts split across branches do not guarantee equal CPU per branch; a different partitioning design may be needed if element costs are heavily skewed.
 
-Không nên dựa vào `parallel()` để giới hạn số request đồng thời hoặc thay thiết kế hàng đợi. Phạm vi bài này là **quyết định dùng Stream song song cho phép tính tổng hợp có thể phân chia**.
+Do not rely on `parallel()` to limit concurrent requests or replace queue design. The scope of this lesson is **deciding when to use Parallel Streams for splittable aggregate computations**.
 
-## 7. Ví dụ Java hoàn chỉnh: so sánh kết quả tuần tự và song song
+## 7. Complete Java example: comparing sequential and parallel results
 
-Bài toán tính số nguyên tố trong các khoảng `[2, 1_000]` và `[2, 100_000]`, dùng thuật toán kiểm tra nguyên tố độc lập trên từng số. `IntStream.rangeClosed` có nguồn biết kích thước, dễ phân chia theo các đoạn số. Terminal operation `count()` gộp số đếm của các nhánh, không yêu cầu thứ tự.
+Problem: count prime numbers in ranges `[2, 1_000]` and `[2, 100_000]`, using an independent primality test per number. `IntStream.rangeClosed` is a sized source that easily splits by numeric subranges. The terminal operation `count()` combines branch counts and requires no ordering.
 
-Lưu vào **ParallelStreamCriteriaDemo.java**. Ví dụ sử dụng API đã có từ Java 8, biên dịch được bằng `javac --release 8` trên JDK hỗ trợ tùy chọn này và chạy được trên JDK 17+.
+Save to **ParallelStreamCriteriaDemo.java**. The example uses APIs available since Java 8, compiles with `javac --release 8` on JDKs supporting that flag, and runs on JDK 17+.
 
 ```java
 import java.util.Spliterator;
@@ -280,7 +280,7 @@ public class ParallelStreamCriteriaDemo {
 }
 ```
 
-Biên dịch/chạy trong thư mục chứa file:
+Compile/run in the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 ParallelStreamCriteriaDemo.java
@@ -297,18 +297,18 @@ Range SUBSIZED: true
 Che do parallel: true
 ```
 
-**Diễn giải:**
+**Explanation:**
 
-1. `countPrimes` tạo **stream mới mỗi lần gọi**. Một đối tượng Stream đã chạy terminal operation không được dùng lại.
-2. `isPrime` chỉ nhận số và trả `boolean`, không cập nhật trạng thái dùng chung. Các số nguyên tố được kiểm tra độc lập; công việc là CPU, phù hợp để thử song song.
-3. `IntStream.rangeClosed` chia theo khoảng số và tránh boxing của `Stream<Integer>`; hai đặc tính `SIZED`/`SUBSIZED` quan sát được từ spliterator của khoảng.
-4. `count()` cho kết quả giống nhau trong cả hai chế độ vì phép đếm không phụ thuộc thứ tự hoàn thành các số.
-5. `parallel().isParallel()` trả `true` vì chế độ pipeline được bật; điều đó **không chứng minh** chương trình đã chạy nhiều thread hoặc tăng tốc.
-6. Hai số lượng `168` và `9_592` là kết quả số học xác định cho các khoảng trên. Chương trình **chưa đo thời gian**, vì một kết quả đúng không thể tự chứng minh lợi ích hiệu năng.
+1. `countPrimes` creates **a new stream on every call**. A Stream object that has executed a terminal operation cannot be reused.
+2. `isPrime` only takes a number and returns `boolean`, without updating shared state. Primes are tested independently; the work is CPU-bound, suitable for trying parallel execution.
+3. `IntStream.rangeClosed` splits by numeric range and avoids boxing of `Stream<Integer>`; the two characteristics `SIZED`/`SUBSIZED` are observed from the range's spliterator.
+4. `count()` returns the same result in both modes because counting does not depend on number completion order.
+5. `parallel().isParallel()` returns `true` because pipeline mode is enabled; that **does not prove** the program ran on multiple threads or sped up.
+6. The two counts `168` and `9_592` are deterministic arithmetic results for those ranges. The program **does not measure time**, because a correct result alone cannot prove a performance benefit.
 
-### 7.1. Cách đo thời gian nhanh để khám phá, chưa phải benchmark kết luận
+### 7.1. Quick timing for exploration, not a conclusive benchmark
 
-Có thể đo một lần để quan sát sơ bộ, nhưng **không cố định giá trị thời gian trong stdout** vì nó phụ thuộc máy, tải hệ thống và trạng thái JIT/GC:
+You can time once for preliminary observation, but **do not hardcode timing values in stdout** because they depend on machine, system load, and JIT/GC state:
 
 ```java
 long start = System.nanoTime();
@@ -318,68 +318,68 @@ System.out.println("Ket qua: " + answer);
 System.out.println("Elapsed ns: " + elapsedNanos);
 ```
 
-Đây là đoạn minh họa đặt **bên trong `main` của `ParallelStreamCriteriaDemo`**; không phải chương trình độc lập. Nếu so hai chế độ, cần chạy cả `false` và `true` với cùng input; làm nóng JVM (warm-up) trước, đo nhiều lần và kiểm tra kết quả giống nhau. Đừng kết luận chỉ từ một lần `System.nanoTime()` vì tối ưu JIT, garbage collection, turbo boost và scheduler làm số đo dao động. Với so sánh microbenchmark đáng tin cậy, dùng **JMH (Java Microbenchmark Harness)** và cấu hình warmup, measurement, forks/blackhole phù hợp.
+This is an illustrative snippet placed **inside `main` of `ParallelStreamCriteriaDemo`**; it is not a standalone program. To compare modes, run both `false` and `true` with the same input; warm up the JVM first, measure multiple iterations, and verify identical results. Do not draw conclusions from a single `System.nanoTime()` call because JIT optimization, garbage collection, turbo boost, and the scheduler cause measurements to fluctuate. For reliable microbenchmark comparisons, use **JMH (Java Microbenchmark Harness)** with proper warmup, measurement, and forks/blackhole configuration.
 
-Nếu quan tâm đến latency request sản xuất, còn phải đo khi nhiều request thực thi cùng lúc và khi hệ thống bị giới hạn CPU hoặc bộ nhớ. Một phép đo nhanh ở máy phát triển **không đủ** để quyết định cấu hình production.
+If production request latency matters, also measure when many requests execute concurrently and when the system is CPU- or memory-constrained. A quick measurement on a development machine **is not enough** to decide production configuration.
 
-## 8. Một số tình huống thực tế để lựa chọn
+## 8. Practical scenarios for choosing
 
-| Công việc | Dấu hiệu quan trọng | Hướng lựa chọn |
+| Work | Key signals | Selection guidance |
 | --- | --- | --- |
-| Cộng vài trăm/vài nghìn số nguyên | Mỗi phần tử quá nhẹ, `sum` rất rẻ | Bắt đầu bằng tuần tự; không bật song song chỉ vì có nhiều phần tử. |
-| Kiểm tra nhiều số nguyên tố độc lập | CPU đáng kể; `range` dễ chia; `count` dễ gộp | Ứng viên hợp lý để benchmark song song. |
-| Xử lý một `ArrayList` lớn bằng phép hash/đánh giá CPU thuần túy | Nguồn chia được, mỗi phần tử có chi phí tính đáng kể | Thử tuần tự và song song; đo CPU, GC và latency. |
-| Duyệt `LinkedList` để lấy thuộc tính đơn giản | Chia kém thuận lợi hơn nguồn theo chỉ số; tác vụ nhẹ | Thường nên ưu tiên tuần tự hoặc xem lại cấu trúc dữ liệu; cần đo. |
-| Truy vấn HTTP/JDBC cho mỗi phần tử | I/O blocking và giới hạn kết nối | Xem xét cơ chế concurrency/I/O có kiểm soát; không mặc định dùng parallel Stream. |
-| `groupingBy` vào `Map` lớn | Hợp nhất các map tạm có thể tốn bộ nhớ/CPU | Đo cả thời gian combiner; cân nhắc thuật toán/collector đúng yêu cầu. |
-| Xử lý có thứ tự bắt buộc, dùng `forEachOrdered` | Ràng buộc thứ tự có thể giảm lợi ích | Xác định chính xác chỗ cần thứ tự trước khi dùng song song. |
-| Dịch vụ web đã bão hòa CPU | Các request tranh CPU với nhau | Đo throughput/latency toàn hệ thống; không thêm song song một cách máy móc. |
+| Summing a few hundred/thousand integers | Each element is too light, `sum` is very cheap | Start with sequential; do not enable parallel just because there are many elements. |
+| Checking many independent primes | Substantial CPU; `range` splits easily; `count` combines cheaply | Reasonable candidate for parallel benchmarking. |
+| Processing a large `ArrayList` with pure CPU hashing/scoring | Splittable source, each element has significant compute cost | Test sequential and parallel; measure CPU, GC, and latency. |
+| Traversing `LinkedList` to extract a simple property | Less favorable splitting than indexed sources; light work | Usually prefer sequential or revisit data structure; measure. |
+| HTTP/JDBC query per element | Blocking I/O and connection limits | Consider controlled concurrency/I/O mechanisms; do not default to parallel Stream. |
+| `groupingBy` into a large `Map` | Merging temporary maps can cost memory/CPU | Measure combiner time too; consider algorithm/collector matching requirements. |
+| Mandatory ordered processing using `forEachOrdered` | Ordering constraints can reduce benefits | Identify exactly where order is needed before using parallel. |
+| CPU-saturated web service | Requests contend for CPU with each other | Measure system-wide throughput/latency; do not add parallelism mechanically. |
 
-Bảng thể hiện **giả thuyết kỹ thuật để kiểm chứng**, không phải phán quyết hiệu năng cho mọi JDK và phần cứng.
+The table presents **technical hypotheses to verify**, not a performance verdict for every JDK and hardware setup.
 
-## 9. Checklist quyết định và cách đọc kết quả đo
+## 9. Decision checklist and reading measurement results
 
-Trước khi đổi `stream()` thành `parallelStream()`, hãy trả lời tuần tự:
+Before changing `stream()` to `parallelStream()`, answer sequentially:
 
-1. **Đúng kết quả chưa?** Phép tính trên từng phần tử độc lập, lambda stateless/non-interfering, giảm/gộp có tính kết hợp và phần tử trung hòa hợp lệ? Kết quả tuần tự/song song có tương đương theo yêu cầu nghiệp vụ?
-2. **Dữ liệu đủ lớn chưa?** Số phần tử và độ nặng xử lý có đủ bù overhead? Dữ liệu có bị lệch khiến chỉ một vài nhánh rất nặng không?
-3. **Chia có tốt không?** `Spliterator` có thể `trySplit()` nhanh, thành những đoạn tương đối cân bằng? Nguồn có dễ duyệt độc lập và không bị khóa/IO hạn chế?
-4. **Tác vụ có đủ nặng và chủ yếu CPU không?** Có tránh blocking, contention, shared mutable state và boxing/cấp phát thừa?
-5. **Gộp có rẻ không?** `reduce`/`collect` có khả năng song song đúng hợp đồng? Có một bước `sorted`, `distinct` hoặc ràng buộc thứ tự làm tăng đồng bộ/buffer?
-6. **Môi trường có tài nguyên không?** Có đủ CPU thực sự sẵn dùng, bộ nhớ và mức tải đồng thời phù hợp?
-7. **Có phép đo công bằng không?** Đã warm-up, lặp nhiều lần, chạy nhiều kích thước, so theo latency/throughput/GC trong môi trường gần thực tế và kiểm tra đáp án?
-8. **Có lợi ích đáng giữ không?** Thời gian giảm đủ lớn và nhất quán để bù độ phức tạp, rủi ro contention và chi phí tài nguyên?
+1. **Is the result correct?** Are per-element calculations independent, lambdas stateless/non-interfering, and reduction/combining associative with a valid identity? Are sequential and parallel outputs equivalent per business requirements?
+2. **Is the data large enough?** Are element count and processing heaviness enough to offset overhead? Is data skewed so only a few branches are very heavy?
+3. **Does it split well?** Can `Spliterator` perform `trySplit()` fast into relatively balanced segments? Is the source easy to traverse independently without locks/I/O limits?
+4. **Is the task heavy enough and primarily CPU?** Have blocking, contention, shared mutable state, and unnecessary boxing/allocation been avoided?
+5. **Is combining cheap?** Can `reduce`/`collect` parallelize cleanly under contract? Is there a `sorted`, `distinct`, or ordering step adding synchronization/buffering?
+6. **Does the environment have resources?** Are there enough truly available CPUs, memory, and suitable concurrent load levels?
+7. **Is the measurement fair?** Have you warmed up, repeated many times, tested multiple sizes, compared latency/throughput/GC in a realistic environment, and verified answers?
+8. **Is the gain worth keeping?** Is the time reduction large and consistent enough to justify added complexity, contention risk, and resource cost?
 
-Tính tỷ lệ `speedup = T_sequential / T_parallel` từ các phép đo đáng tin. Ví dụ **giả định** `T_sequential=120 ms` và `T_parallel=60 ms` thì speedup là `2×`; nếu `T_parallel=150 ms` thì speedup là `0,8×` (chậm hơn). Đừng gọi một chênh lệch rất nhỏ là cải thiện thực sự nếu nó nằm trong độ nhiễu đo hoặc làm tăng mạnh tiêu thụ CPU toàn hệ thống.
+Compute `speedup = T_sequential / T_parallel` from reliable measurements. For a **hypothetical** example of `T_sequential=120 ms` and `T_parallel=60 ms`, speedup is `2×`; if `T_parallel=150 ms`, speedup is `0.8×` (slower). Do not call a tiny difference a real improvement if it falls within measurement noise or sharply raises system-wide CPU consumption.
 
-Không đồng nhất **throughput** với **latency**: một request riêng lẻ có thể hoàn thành nhanh hơn khi dùng nhiều CPU, nhưng toàn hệ thống lại xử lý ít request mỗi giây hơn vì tranh tài nguyên.
+Do not equate **throughput** with **latency**: a single request might finish faster using multiple CPUs, while the whole system handles fewer requests per second due to resource contention.
 
-## 10. Lỗi thường gặp và câu hỏi tự luyện
+## 10. Common mistakes and self-practice questions
 
-**Các lỗi dễ gặp:**
+**Common mistakes:**
 
-- Dùng ngưỡng số phần tử tùy ý như “hơn 10.000 là parallel” mà không xét chi phí xử lý, loại nguồn và máy.
-- Cho rằng `parallel().isParallel()` xác nhận sử dụng nhiều lõi; thực tế chỉ xác nhận chế độ.
-- Dùng stream song song rồi cập nhật `ArrayList` hoặc biến đếm dùng chung trong `forEach`.
-- Dùng `reduce`/`Collector` có combiner sai hoặc phần tử trung hòa sai khiến kết quả tùy cách phân hoạch.
-- Bỏ qua chi phí `groupingBy`, `sorted`, `distinct` hoặc `forEachOrdered` trong pipeline.
-- Đo đúng một lần chưa warm-up, không kiểm tra đáp án hoặc so sánh dưới tải không tương đương.
-- Tin rằng nguồn `SIZED/SUBSIZED` luôn mang lại tăng tốc, hoặc nguồn thiếu chúng không thể chạy song song.
-- Bật parallel tại từng điểm trong một dịch vụ có nhiều request cùng tranh CPU mà không đo tác động toàn ứng dụng.
+- Using arbitrary element-count thresholds like "over 10,000 means parallel" without considering processing cost, source type, and machine.
+- Assuming `parallel().isParallel()` confirms multi-core usage; in fact it only confirms the mode.
+- Using a parallel stream and mutating a shared `ArrayList` or counter inside `forEach`.
+- Using `reduce`/`Collector` with a wrong combiner or wrong identity causing results to depend on partitioning.
+- Ignoring the cost of `groupingBy`, `sorted`, `distinct`, or `forEachOrdered` in the pipeline.
+- Measuring once without warm-up, without checking the answer, or comparing under unequal load.
+- Believing `SIZED/SUBSIZED` sources always yield speedup, or sources without them cannot run in parallel.
+- Enabling parallel at every point in a multi-request service contending for CPU without measuring application-wide impact.
 
-**Tự luyện:**
+**Self-practice:**
 
-1. **Có 100 phần tử, mỗi phần tử tốn 20 ms CPU độc lập. Có chắc nên dùng parallel không?** Không. Có thể là ứng viên nếu nhiều CPU rảnh, chia tốt và combiner rẻ, nhưng phải đo. Độ lệch công việc và contention vẫn ảnh hưởng.
-2. **Có mười triệu phần tử, mỗi phần tử chỉ cộng 1. Có chắc parallel nhanh hơn?** Không. Overhead điều phối, memory bandwidth và tối ưu tuần tự có thể lấn át.
-3. **Vì sao `IntStream.range` thường dễ chia hơn một iterator tự xây không biết kích thước?** Vì nguồn biết chỉ số/giới hạn và có thể chia các khoảng nhanh thành các đoạn có kích thước dự đoán được.
-4. **`forEachOrdered` có bảo toàn thứ tự không?** Có theo encounter order của nguồn khi có định nghĩa; chi phí thứ tự có thể làm giảm lợi ích song song.
-5. **Hai phiên bản cho kết quả giống hệt thì có thể khẳng định parallel tốt hơn?** Không. Tính đúng đắn và hiệu năng là hai phép kiểm tra riêng, đều cần thiết.
+1. **There are 100 elements, each costing 20 ms of independent CPU work. Should parallel definitely be used?** No. It may be a candidate if multiple CPUs are free, splitting is good, and the combiner is cheap, but you must measure. Work skew and contention still matter.
+2. **There are ten million elements, each only adding 1. Is parallel guaranteed to be faster?** No. Coordination overhead, memory bandwidth, and sequential optimizations can dominate.
+3. **Why does `IntStream.range` usually split better than a custom unknown-size iterator?** Because the source knows its indices/bounds and can split ranges quickly into segments of predictable size.
+4. **Does `forEachOrdered` preserve order?** Yes, according to the source's encounter order when defined; the ordering cost can reduce parallel benefit.
+5. **If two versions give the exact same result, can you conclude parallel is better?** No. Correctness and performance are two separate checks, both necessary.
 
-## 11. Tài liệu API và đo hiệu năng
+## 11. API documentation and performance measurement
 
-Các API dưới đây đã có từ Java 8 và vẫn được duy trì; liên kết dùng tài liệu JDK hiện đại để nắm đúng hợp đồng:
+The APIs below have existed since Java 8 and remain maintained; links point to modern JDK docs to ensure accurate contracts:
 
 - [Java Stream package — Parallelism, non-interference, ordering](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html).
-- [`Stream` — các thao tác trung gian, kết thúc và reduction](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html).
+- [`Stream` — intermediate, terminal, and reduction operations](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html).
 - [`Spliterator` — `trySplit`, `SIZED`, `SUBSIZED`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html).
-- [JMH — Java Microbenchmark Harness (OpenJDK)](https://openjdk.org/projects/code-tools/jmh/) cho việc đo microbenchmark với warmup/forks.
+- [JMH — Java Microbenchmark Harness (OpenJDK)](https://openjdk.org/projects/code-tools/jmh/) for microbenchmarking with warmup/forks.

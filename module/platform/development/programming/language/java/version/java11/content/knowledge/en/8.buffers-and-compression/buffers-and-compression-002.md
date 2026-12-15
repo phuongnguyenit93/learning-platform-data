@@ -1,72 +1,72 @@
-# Mismatch trên các buffer ký tự, kiểu số (Java 11+)
+# Mismatch on Character and Numeric Buffers (Java 11+)
 
-## Mục tiêu
+## Objective
 
-Trong nhóm kiến thức **Buffer và nén**, đôi khi ta cần so sánh hai vùng dữ liệu đã được nạp vào `java.nio`: ký tự sau khi giải mã, một dãy số đo, tọa độ, mẫu tín hiệu, hoặc các byte đầu vào/đầu ra của một bước nén. Nếu chỉ cần biết **phần tử đầu tiên khác nhau nằm ở đâu**, Java 11 bổ sung phương thức `mismatch(...)` trực tiếp lên các buffer nguyên thủy.
+Within the **Buffers and Compression** topic, we sometimes need to compare two data regions already loaded into `java.nio`: decoded characters, a sequence of measurements, coordinates, signal samples, or input/output bytes of a compression step. When you only need to know **where the first differing element is**, Java 11 adds `mismatch(...)` directly onto primitive buffers.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác ý nghĩa của `bufferA.mismatch(bufferB)` và các giá trị trả về: `-1`, chỉ số khác nhau, hoặc độ dài tiền tố chung.
-- Phân biệt **chỉ số tương đối với `position`** và chỉ số tuyệt đối trong buffer.
-- Dùng `CharBuffer` và các buffer số `ShortBuffer`, `IntBuffer`, `LongBuffer`, `FloatBuffer`, `DoubleBuffer`; biết `ByteBuffer` cũng có API tương ứng.
-- Xử lý đúng vùng `position..limit`, trường hợp một buffer là tiền tố của buffer kia, `NaN`, dấu âm/dương của số 0 và ký tự Unicode.
-- Chọn đúng loại buffer theo dữ liệu cần so sánh, đặc biệt khi dữ liệu xuất phát từ định dạng nhị phân hoặc nén.
+- Explain accurately the meaning of `bufferA.mismatch(bufferB)` and its return values: `-1`, the differing index, or the common prefix length.
+- Distinguish **an index relative to `position`** from an absolute index within the buffer.
+- Use `CharBuffer` and numeric buffers `ShortBuffer`, `IntBuffer`, `LongBuffer`, `FloatBuffer`, `DoubleBuffer`; know that `ByteBuffer` has the corresponding API as well.
+- Properly handle the `position..limit` region, cases where one buffer is a prefix of another, `NaN`, positive/negative zero, and Unicode characters.
+- Choose the appropriate buffer type for the data being compared, especially when data originates from binary or compressed formats.
 
-**Phiên bản:** các phương thức `mismatch` của buffer dưới đây xuất hiện từ **Java 11** và tiếp tục được hỗ trợ trong JDK hiện đại. Ví dụ sử dụng API Java 11, có thể chạy trên các phiên bản Java mới tương thích.
+**Version:** the buffer `mismatch` methods below were introduced in **Java 11** and continue to be supported in modern JDKs. The examples use Java 11 APIs and can run on newer compatible Java versions.
 
-## 1. Những lớp nào có `mismatch`?
+## 1. Which Classes Have `mismatch`?
 
-Các kiểu buffer trong `java.nio` làm việc với phần tử nguyên thủy khác nhau:
+Buffer types in `java.nio` operate on different primitive elements:
 
-| Kiểu buffer | Mỗi phần tử là | Phương thức | Đơn vị chỉ số trả về |
+| Buffer type | Each element is | Method | Unit of returned index |
 | --- | --- | --- | --- |
-| `ByteBuffer` | `byte` | `mismatch(ByteBuffer that)` | Byte |
-| `CharBuffer` | `char` | `mismatch(CharBuffer that)` | Đơn vị UTF-16 (`char`) |
-| `ShortBuffer` | `short` | `mismatch(ShortBuffer that)` | Phần tử `short` |
-| `IntBuffer` | `int` | `mismatch(IntBuffer that)` | Phần tử `int` |
-| `LongBuffer` | `long` | `mismatch(LongBuffer that)` | Phần tử `long` |
-| `FloatBuffer` | `float` | `mismatch(FloatBuffer that)` | Phần tử `float` |
-| `DoubleBuffer` | `double` | `mismatch(DoubleBuffer that)` | Phần tử `double` |
+| `ByteBuffer` | `byte` | `mismatch(ByteBuffer that)` | Bytes |
+| `CharBuffer` | `char` | `mismatch(CharBuffer that)` | UTF-16 code units (`char`) |
+| `ShortBuffer` | `short` | `mismatch(ShortBuffer that)` | `short` elements |
+| `IntBuffer` | `int` | `mismatch(IntBuffer that)` | `int` elements |
+| `LongBuffer` | `long` | `mismatch(LongBuffer that)` | `long` elements |
+| `FloatBuffer` | `float` | `mismatch(FloatBuffer that)` | `float` elements |
+| `DoubleBuffer` | `double` | `mismatch(DoubleBuffer that)` | `double` elements |
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```java
 int index = first.mismatch(second);
 ```
 
-Đây là **đoạn minh họa**, cần `first` và `second` là hai buffer **cùng kiểu**. Ví dụ `CharBuffer.mismatch(CharBuffer)` nhận một `CharBuffer`, không nhận trực tiếp `IntBuffer`. Lớp cơ sở `Buffer` không cung cấp một phương thức `mismatch(Buffer)` dùng chung cho mọi kiểu.
+This is an **illustrative snippet**, requiring `first` and `second` to be two buffers of the **same type**. For example, `CharBuffer.mismatch(CharBuffer)` accepts a `CharBuffer`, not an `IntBuffer` directly. The base class `Buffer` does not provide a single generic `mismatch(Buffer)` method for all types.
 
-Các kiểu buffer lưu trữ các dãy phần tử nguyên thủy; dùng `mismatch` để so sánh **nội dung logic của phần còn lại** mà không cần tự viết vòng lặp so sánh từng phần tử.
+Buffer types store sequences of primitive elements; use `mismatch` to compare the **logical content of the remaining region** without writing your own element-by-element comparison loop.
 
-## 2. Hợp đồng của `mismatch`: so sánh phần còn lại
+## 2. The Contract of `mismatch`: Comparing the Remaining Region
 
-Mỗi buffer có:
+Each buffer has:
 
-- `capacity()`: sức chứa tối đa của buffer, tính theo phần tử của loại buffer.
-- `position()`: vị trí bắt đầu của phần đang đọc hoặc ghi tiếp.
-- `limit()`: biên **không bao gồm** ở cuối vùng có thể truy cập theo trạng thái hiện tại.
-- `remaining()`: số phần tử từ `position` tới trước `limit`, bằng `limit - position`.
+- `capacity()`: maximum capacity of the buffer, measured in elements of that buffer type.
+- `position()`: starting index of the region to be read or written next.
+- `limit()`: **exclusive** boundary at the end of the currently accessible region.
+- `remaining()`: number of elements from `position` up to before `limit`, equal to `limit - position`.
 
-Với hai buffer `a` và `b`, `a.mismatch(b)` chỉ xem các dãy:
+Given two buffers `a` and `b`, `a.mismatch(b)` examines only the sequences:
 
 ```text
 a[position(a) .. limit(a) - 1]
 b[position(b) .. limit(b) - 1]
 ```
 
-**Hai dãy được so từ phần tử đầu tiên của vùng còn lại, kể cả khi position của chúng khác nhau.** Chỉ số kết quả là số phần tử tính từ **position riêng của mỗi buffer**.
+**The two sequences are compared starting from the first element of their remaining regions, even if their positions differ.** The resulting index is an element offset counted from **each buffer's own position**.
 
-### Ba trường hợp trả về
+### Three return cases
 
-| Trạng thái so sánh | Giá trị trả về |
+| Comparison state | Return value |
 | --- | --- |
-| Hai dãy còn lại dài bằng nhau và từng phần tử tương đương | `-1` |
-| Phần tử đầu tiên khác nhau tại vị trí tương đối `i`, trước khi dãy nào kết thúc | `i`, bắt đầu từ `0` |
-| Mọi phần tử của dãy ngắn hơn đều giống tiền tố dãy dài hơn, nhưng độ dài khác nhau | `min(a.remaining(), b.remaining())` |
+| Both remaining sequences have equal length and all corresponding elements match | `-1` |
+| First differing element at relative index `i`, before either sequence ends | `i`, starting from `0` |
+| Every element of the shorter sequence matches the prefix of the longer sequence, but lengths differ | `min(a.remaining(), b.remaining())` |
 
-Nếu hai dãy cùng rỗng, kết quả là `-1`. Nếu một dãy rỗng và dãy còn lại không rỗng, kết quả là `0`: đây là **khác độ dài**, không phải “phần tử tại chỉ số 0 của dãy rỗng bị sai”.
+If both sequences are empty, the result is `-1`. If one sequence is empty and the other is non-empty, the result is `0`: this indicates a **length difference**, not that "the element at index 0 of the empty sequence is wrong".
 
-Có thể tự hình dung:
+You can visualize it as:
 
 ```text
 a remaining: [10, 20, 30]
@@ -76,7 +76,7 @@ mismatch = 2
 
 a remaining: [10, 20]
 b remaining: [10, 20, 31]
-relative:      0   1  [kết thúc a]
+relative:      0   1  [end of a]
 mismatch = 2
 
 a remaining: [10, 20]
@@ -84,11 +84,11 @@ b remaining: [10, 20]
 mismatch = -1
 ```
 
-Điểm quan trọng: chỉ số trả về **không đương nhiên là chỉ số tuyệt đối trong mảng**, và trong trường hợp tiền tố, nó **không thể dùng để đọc phần tử của dãy ngắn hơn**.
+Key point: the returned index is **not necessarily an absolute array index**, and in the prefix case, it **cannot be used to read an element from the shorter sequence**.
 
-### Cách lấy phần tử gây khác biệt một cách an toàn
+### Safely retrieving the differing elements
 
-Giả sử `a` và `b` là hai `IntBuffer`:
+Suppose `a` and `b` are two `IntBuffer`s:
 
 ```java
 int diff = a.mismatch(b);
@@ -103,20 +103,20 @@ if (diff == -1) {
 }
 ```
 
-Đây là **đoạn minh họa** sử dụng hai biến `IntBuffer a`, `IntBuffer b` đã có. `get(int)` là phương thức đọc **tuyệt đối**, không dịch `position`. Chỉ đọc theo cách này nếu `diff` nằm trong cả hai vùng còn lại. Đoạn code giả định buffer không bị thay đổi đồng thời giữa phép so sánh và phép đọc.
+This is an **illustrative snippet** using two existing `IntBuffer` variables `a` and `b`. `get(int)` is an **absolute** read method that does not move `position`. Only read this way if `diff` falls within both remaining regions. The snippet assumes the buffers are not concurrently modified between the comparison and the reads.
 
-## 3. Ví dụ hoàn chỉnh cho ký tự và các kiểu số
+## 3. Complete Example for Characters and Numeric Types
 
-Chương trình dưới đây thể hiện:
+The program below demonstrates:
 
-- `CharBuffer`: tìm ký tự đầu tiên khác nhau trong hai vùng bắt đầu ở `position = 4`.
-- `IntBuffer`: tìm khác biệt giữa hai dãy số khi bỏ qua phần tử đầu.
-- `ShortBuffer`: trả chỉ số tiền tố khi hai vùng dài ngắn khác nhau.
-- `FloatBuffer` và `DoubleBuffer`: cách so sánh đặc biệt đối với `NaN` và `+0.0/-0.0`.
-- `LongBuffer` và `ByteBuffer`: cùng nguyên tắc trên các kiểu phần tử tương ứng.
-- `CharBuffer` với emoji: chỉ số đếm theo **UTF-16**, không theo Unicode code point.
+- `CharBuffer`: finding the first differing character in two regions starting at `position = 4`.
+- `IntBuffer`: finding a difference between two numeric sequences after skipping the first element.
+- `ShortBuffer`: returning the prefix index when two regions have different lengths.
+- `FloatBuffer` and `DoubleBuffer`: special comparison rules for `NaN` and `+0.0/-0.0`.
+- `LongBuffer` and `ByteBuffer`: the same principle on their respective element types.
+- `CharBuffer` with emoji: indices are counted in **UTF-16 code units**, not Unicode code points.
 
-**Tệp: `BufferMismatchDemo.java`** — Java 11+
+**File: `BufferMismatchDemo.java`** — Java 11+
 
 ```java
 import java.nio.ByteBuffer;
@@ -179,21 +179,21 @@ public class BufferMismatchDemo {
 }
 ```
 
-Biên dịch/chạy trong thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 BufferMismatchDemo.java
 java BufferMismatchDemo
 ```
 
-Nếu muốn kiểm tra khả năng tương thích Java 11 khi đang dùng JDK mới hơn có hỗ trợ target 11:
+If you want to verify Java 11 compatibility when using a newer JDK that supports target 11:
 
 ```bash
 javac --release 11 -encoding UTF-8 BufferMismatchDemo.java
 java BufferMismatchDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 char mismatch=2
@@ -208,52 +208,52 @@ bytes equal=-1
 emoji char mismatch=3
 ```
 
-Ví dụ đã được **biên dịch thực tế với `javac --release 11 -encoding UTF-8`** và chạy để kiểm tra từng dòng kết quả.
+The example was **actually compiled with `javac --release 11 -encoding UTF-8`** and executed to verify every output line.
 
-### Diễn giải từng trường hợp
+### Interpretation of each case
 
-1. `charsA` và `charsB` có tiền tố bốn ký tự khác nhau, nhưng cả hai đều đặt `position(4)`. Vùng được so là `"abc"` và `"abd"`, vì vậy ký tự đầu tiên khác nhau có **chỉ số tương đối 2**. Phương thức `get(position + 2)` đọc được `c` và `d`.
-2. Sau `mismatch`, `position` của hai `CharBuffer` vẫn là `4`. Phép so sánh **không tiêu thụ** các phần tử của buffer như `get()` tương đối.
-3. Hai `IntBuffer` bỏ qua các phần tử ban đầu `99` và `88` bằng `position(1)`; dãy còn lại là `[10, 20, 30]` và `[10, 20, 31]`, khác ở chỉ số tương đối `2`.
-4. `[1, 2]` là tiền tố của `[1, 2, 3]`. `shortsA.mismatch(shortsB)` trả `2` vì độ dài còn lại khác nhau, dù **không có phần tử `shortsA[2]`** để đọc.
-5. `FloatBuffer` và `DoubleBuffer` xem hai giá trị `NaN` là tương đương, đồng thời xem `+0.0` và `-0.0` là tương đương trong so sánh buffer. Vì vậy hai ví dụ trả `-1`.
-6. `LongBuffer` khác ở phần tử tương đối `1`, còn hai `ByteBuffer` có toàn bộ phần tử bằng nhau nên trả `-1`.
-7. Chuỗi `"a🙂b"` gồm `a` tại chỉ số UTF-16 `0`, emoji chiếm **hai** vị trí `1, 2`, rồi `b` ở `3`. Thay `b` bằng `c` nên `CharBuffer.mismatch` trả **3**.
+1. `charsA` and `charsB` have different four-character prefixes, but both are set to `position(4)`. The compared regions are `"abc"` and `"abd"`, so the first differing character has **relative index 2**. Calling `get(position + 2)` reads `c` and `d`.
+2. After `mismatch`, the `position` of both `CharBuffer`s remains `4`. The comparison **does not consume** buffer elements like relative `get()` does.
+3. Both `IntBuffer`s skip their initial elements `99` and `88` via `position(1)`; the remaining sequences are `[10, 20, 30]` and `[10, 20, 31]`, differing at relative index `2`.
+4. `[1, 2]` is a prefix of `[1, 2, 3]`. `shortsA.mismatch(shortsB)` returns `2` because their remaining lengths differ, even though **there is no element `shortsA[2]`** to read.
+5. `FloatBuffer` and `DoubleBuffer` treat two `NaN` values as equivalent, and likewise treat `+0.0` and `-0.0` as equivalent in buffer comparisons. Hence both examples return `-1`.
+6. `LongBuffer` differs at relative element `1`, while the two `ByteBuffer`s have identical elements throughout and return `-1`.
+7. The string `"a🙂b"` consists of `a` at UTF-16 index `0`, the emoji occupying **two** positions `1, 2`, and `b` at `3`. Replacing `b` with `c` makes `CharBuffer.mismatch` return **3**.
 
-## 4. Đừng nhầm chỉ số của `mismatch` với `position/limit/capacity`
+## 4. Do Not Confuse the `mismatch` Index with `position/limit/capacity`
 
-Giả sử dữ liệu trông như:
+Suppose the data looks like this:
 
 ```text
 Buffer A:
-index tuyệt đối:  0   1   2   3   4
+absolute index:   0   1   2   3   4
 data:           [ 9, 10, 20, 30, 99 ]
 position = 1, limit = 4
-vùng so sánh:       [10, 20, 30]
+compared region:    [10, 20, 30]
 
 Buffer B:
-index tuyệt đối:  0   1   2   3
+absolute index:   0   1   2   3
 data:           [ 8, 10, 20, 31 ]
 position = 1, limit = 4
-vùng so sánh:       [10, 20, 31]
+compared region:    [10, 20, 31]
 
 mismatch = 2
-chỉ số tuyệt đối ở mỗi buffer = position + 2 = 3
+absolute index in each buffer = position + 2 = 3
 ```
 
-Các phần tử sau `limit` không tham gia so sánh, dù nằm trong capacity. Chẳng hạn, phần tử `99` ở Buffer A không ảnh hưởng vì `limit = 4`.
+Elements beyond `limit` do not participate in the comparison, even if they lie within capacity. For instance, element `99` in Buffer A has no effect because `limit = 4`.
 
-**Lưu ý khi dựng buffer:**
+**Notes when constructing buffers:**
 
-- `wrap(array)`: thường có `position = 0`, `limit = array.length`.
-- `wrap(array, offset, length)`: đặt `position = offset`, `limit = offset + length`. Nó không tự tạo một buffer có `position = 0` và dãy chỉ gồm phần cắt.
-- `slice()`: tạo một view của vùng còn lại với `position = 0`, `limit` bằng số phần tử còn lại; chia sẻ dữ liệu nền với buffer gốc nhưng có position/limit riêng.
-- `duplicate()`: tạo view chia sẻ nội dung nền nhưng có position/limit/mark độc lập.
-- `asReadOnlyBuffer()`: đọc được và so sánh được bằng `mismatch`, nhưng không `put(...)` qua view đó.
+- `wrap(array)`: normally has `position = 0`, `limit = array.length`.
+- `wrap(array, offset, length)`: sets `position = offset`, `limit = offset + length`. It does not automatically create a buffer with `position = 0` whose sequence consists solely of the slice.
+- `slice()`: creates a view of the remaining region with `position = 0` and `limit` equal to the remaining element count; it shares underlying data with the original buffer but has its own position/limit.
+- `duplicate()`: creates a view sharing the underlying content but with independent position/limit/mark.
+- `asReadOnlyBuffer()`: can be read and compared with `mismatch`, but cannot be written to via `put(...)`.
 
-Nếu buffer vừa được ghi bằng `put(...)`, hãy nhớ chuyển trạng thái thích hợp trước khi đọc/so sánh, thường bằng `flip()`. Không gọi `clear()` như một thao tác xóa dữ liệu: `clear()` chỉ đặt lại position/limit để chuẩn bị dùng buffer và có thể khiến vùng chứa dữ liệu cũ được xem là “còn lại”.
+If a buffer was just written using `put(...)`, remember to transition its state appropriately before reading or comparing, typically with `flip()`. Do not call `clear()` as a data-erasing operation: `clear()` only resets position/limit to prepare the buffer for writing and can cause a region containing stale data to be treated as "remaining".
 
-### Ví dụ thực tế với `flip`
+### Practical example with `flip`
 
 ```java
 CharBuffer first = CharBuffer.allocate(6);
@@ -264,20 +264,20 @@ CharBuffer second = CharBuffer.wrap("ABD");
 int index = first.mismatch(second); // 2
 ```
 
-Đoạn này minh họa trong ngữ cảnh đã import `java.nio.CharBuffer`. Nếu quên `flip()`, buffer `first` có `position = 3` và `limit = 6`; phép so sánh sẽ xét vùng khác với ba ký tự vừa ghi, dẫn đến kết quả sai ý định.
+This snippet assumes `java.nio.CharBuffer` is imported. If `flip()` is forgotten, `first` has `position = 3` and `limit = 6`; the comparison will inspect a region other than the three characters just written, producing an unintended result.
 
-## 5. Buffer ký tự khác gì so với buffer số?
+## 5. How Character Buffers Differ from Numeric Buffers
 
-### `CharBuffer` so sánh `char`, không tự hiểu Unicode ở cấp ký tự người dùng
+### `CharBuffer` compares `char`, without understanding user-perceived Unicode characters
 
-`CharBuffer` biểu diễn các đơn vị UTF-16. Vì thế:
+`CharBuffer` represents UTF-16 code units. Therefore:
 
-- So sánh **phân biệt hoa/thường**; `'A'` và `'a'` khác nhau.
-- Không tự chuẩn hóa Unicode: hai chuỗi hiển thị giống nhau có thể có các chuỗi code point khác nhau.
-- Ký tự ngoài BMP (ví dụ nhiều emoji) thường gồm **hai đơn vị `char`** (surrogate pair), nên vị trí mismatch có thể khác vị trí đếm bằng Unicode code point hoặc grapheme cluster.
-- Nó không tự giải mã UTF-8: trước khi so sánh ký tự trong bytes, phải dùng bộ giải mã đúng `Charset`, ví dụ `StandardCharsets.UTF_8`.
+- Comparison is **case-sensitive**; `'A'` and `'a'` differ.
+- No automatic Unicode normalization is performed: two visually identical strings may have different code point sequences.
+- Supplementary characters outside the BMP (such as many emojis) usually consist of **two `char` units** (a surrogate pair), so the mismatch position may differ from a count by Unicode code points or grapheme clusters.
+- It does not automatically decode UTF-8: before comparing characters stored in bytes, you must use a decoder with the proper `Charset`, such as `StandardCharsets.UTF_8`.
 
-Nếu cần so sánh theo **Unicode code point**, có thể đổi sang dãy `int` trước khi dùng `IntBuffer`:
+If you need to compare by **Unicode code point**, you can convert to an `int` sequence first and use `IntBuffer`:
 
 ```java
 IntBuffer pointsA =
@@ -288,105 +288,105 @@ IntBuffer pointsB =
 System.out.println(pointsA.mismatch(pointsB)); // 2
 ```
 
-Đây là đoạn minh họa cần `import java.nio.IntBuffer;`. Tại cấp code point, `a` là vị trí `0`, `🙂` là vị trí `1`, `b/c` là vị trí `2`. Tuy nhiên code point cũng không đồng nghĩa grapheme cluster và không tự thực hiện Unicode normalization.
+This illustrative snippet requires `import java.nio.IntBuffer;`. At the code point level, `a` is at index `0`, `🙂` is at index `1`, and `b/c` is at index `2`. However, code points are also not synonymous with grapheme clusters and do not perform Unicode normalization automatically.
 
 ### `ShortBuffer`, `IntBuffer`, `LongBuffer`
 
-Các buffer số nguyên so sánh **giá trị phần tử cùng kiểu**. Chỉ số mismatch được tính bằng số phần tử nguyên thủy, không phải số byte. Ví dụ một `IntBuffer` có mismatch tại `2` nghĩa là phần tử `int` thứ ba trong vùng còn lại khác nhau; không được suy ra “byte thứ ba khác”.
+Integer buffers compare **element values of the same type**. The mismatch index is measured in primitive elements, not bytes. For example, an `IntBuffer` mismatch at `2` means the third `int` element in the remaining region differs; you must not conclude that "the third byte differs".
 
-Khi dữ liệu gốc là chuỗi byte của một định dạng nhị phân, phải biết **endianness (byte order)** và cách giải mã byte thành số trước khi so sánh giá trị. Nếu tạo numeric view của `ByteBuffer`, `ByteOrder` có thể làm thay đổi giá trị số đọc được từ cùng một dãy byte. Chỉ dùng `mismatch` sau khi đã xác định hai dãy mang cùng ý nghĩa kiểu dữ liệu.
+When the original data is a byte stream from a binary format, you must know the **endianness (byte order)** and how bytes decode into numbers before comparing values. When creating a numeric view of a `ByteBuffer`, `ByteOrder` can change the numeric values read from the exact same bytes. Only use `mismatch` after confirming both sequences carry the same data-type semantics.
 
-### `FloatBuffer`, `DoubleBuffer`: trường hợp đặc biệt
+### `FloatBuffer`, `DoubleBuffer`: special cases
 
-Phép so sánh phần tử của `FloatBuffer.mismatch` và `DoubleBuffer.mismatch` tương thích với quy ước so sánh của các buffer dấu phẩy động:
+Element comparison in `FloatBuffer.mismatch` and `DoubleBuffer.mismatch` follows the comparison conventions of floating-point buffers:
 
-- Hai giá trị `NaN` được xem là **tương đương** cho mục đích mismatch, kể cả khi biểu diễn bit nội bộ khác nhau.
-- `+0.0` và `-0.0` được xem là **tương đương**.
-- Những giá trị số thông thường khác nhau vẫn được phát hiện tại phần tử đầu tiên khác.
+- Two `NaN` values are considered **equivalent** for mismatch purposes, even if their internal bit representations differ.
+- `+0.0` and `-0.0` are considered **equivalent**.
+- Ordinary differing numeric values are still detected at the first differing element.
 
-**Đừng dùng `mismatch` trên float/double để xác nhận hai chuỗi bit giống hệt.** Khi cần kiểm tra byte-for-byte trong định dạng nhị phân, hãy so sánh phần byte của định dạng đó (ví dụ `ByteBuffer` với cùng vùng dữ liệu) hoặc kiểm tra biểu diễn bit theo hợp đồng định dạng. Nếu cần phân biệt payload của `NaN`, cách đọc `Float.floatToRawIntBits`/`Double.doubleToRawLongBits` có thể hữu ích trong thuật toán chuyên biệt; các hàm chuyển đổi bit cũng phải được áp dụng có chủ đích theo đúng representation.
+**Do not use `mismatch` on float/double to verify two bit sequences are bit-identical.** When you need a byte-for-byte check in a binary format, compare the raw bytes of that format (e.g., `ByteBuffer` over the same data region) or inspect bit representations according to the format contract. If you need to distinguish `NaN` payloads, `Float.floatToRawIntBits`/`Double.doubleToRawLongBits` can be useful in specialized algorithms; bit-conversion functions must also be applied intentionally according to the exact representation.
 
-Nếu ứng dụng có yêu cầu *so sánh gần đúng* số thực với sai số, `mismatch` không thay thế phép kiểm tra dung sai, chẳng hạn kiểm tra `Math.abs(a - b) <= epsilon` theo quy tắc nghiệp vụ và cách xử lý `NaN`/vô cực đã định trước.
+If an application requires *approximate* floating-point comparison with a tolerance, `mismatch` does not replace a tolerance check, such as checking `Math.abs(a - b) <= epsilon` according to defined business rules and `NaN`/infinity handling.
 
-## 6. So với `equals`, `compareTo` và `Arrays.mismatch`
+## 6. Comparison with `equals`, `compareTo`, and `Arrays.mismatch`
 
-| Phương thức | Câu hỏi trả lời | Kết quả |
+| Method | Question answered | Result |
 | --- | --- | --- |
-| `a.mismatch(b)` | “Phần tử đầu tiên khác ở đâu trong vùng còn lại?” | Chỉ số tương đối, hoặc `-1` |
-| `a.equals(b)` | “Hai dãy phần tử còn lại tương đương hay không?” | `boolean` |
-| `a.compareTo(b)` | “Hai dãy phần tử còn lại có thứ tự từ điển thế nào?” | Số âm, 0 hoặc dương |
-| `Arrays.mismatch(arrayA, arrayB)` | “Hai **mảng** khác nhau từ vị trí nào?” | Chỉ số trên mảng (hoặc phần dãy đã chọn theo overload), hoặc `-1` |
+| `a.mismatch(b)` | "Where is the first differing element in the remaining region?" | Relative index, or `-1` |
+| `a.equals(b)` | "Are the two remaining element sequences equivalent?" | `boolean` |
+| `a.compareTo(b)` | "How do the two remaining element sequences compare lexicographically?" | Negative, 0, or positive |
+| `Arrays.mismatch(arrayA, arrayB)` | "At what position do two **arrays** differ?" | Array index (or selected subrange via overload), or `-1` |
 
-Với **hai buffer cùng kiểu và ổn định trong khi so sánh**, `a.mismatch(b) == -1` có nghĩa hai dãy **remaining** tương đương, phù hợp logic `a.equals(b)`. `compareTo` có mục đích khác, không trả vị trí khác nhau.
+For **two buffers of the same type that remain stable during comparison**, `a.mismatch(b) == -1` means the two **remaining** sequences are equivalent, aligning logically with `a.equals(b)`. `compareTo` serves a different purpose and does not return the differing position.
 
-`Arrays.mismatch` làm việc trên mảng và overload phạm vi mảng; nó **không tự biết `position/limit` của buffer**. Để so sánh dữ liệu đã ở `CharBuffer`/`IntBuffer`, dùng phương thức buffer giúp tránh tự chuyển toàn bộ sang mảng và vẫn tôn trọng vùng còn lại.
+`Arrays.mismatch` operates on arrays and array-range overloads; it **is unaware of a buffer's `position/limit`**. To compare data already in a `CharBuffer`/`IntBuffer`, using the buffer method avoids copying everything into an array and respects the remaining region.
 
-## 7. Ứng dụng với dữ liệu nén và so sánh các khối
+## 7. Applications with Compressed Data and Block Comparisons
 
-Dữ liệu nén thường xuất hiện trước hoặc sau một bước chuyển đổi giữa byte, ký tự và kiểu số:
+Compressed data often appears before or after a conversion step between bytes, characters, and numeric types:
 
-1. **Cần biết hai chuỗi byte nén có giống hệt về nội dung bytes không:** dùng `ByteBuffer.mismatch` trên vùng byte cần kiểm tra. Kết quả là vị trí **byte tương đối**; hai bản nén khác bytes vẫn có thể giải nén thành nội dung giống nhau, tùy định dạng và metadata.
-2. **Cần so sánh văn bản sau giải nén:** giải nén theo định dạng, giải mã bằng charset đúng, rồi so sánh `CharBuffer` hoặc cấp Unicode thích hợp. `CharBuffer.mismatch` không tự giải nén hoặc tự giải mã UTF-8.
-3. **Cần so sánh dãy số được khôi phục:** xác định kiểu, endian, độ dài và ranh giới record trước, sau đó so sánh các buffer kiểu số.
-4. **Cần phát hiện phần đầu tiên khác nhau giữa hai phần dữ liệu:** `mismatch` trả về vị trí hữu ích để báo chỗ khác biệt. Nó **không xác nhận tính toàn vẹn mật mã** và không thay thế hash/chữ ký số khi đó là yêu cầu bảo mật.
+1. **Need to know whether two compressed byte sequences are byte-for-byte identical:** use `ByteBuffer.mismatch` on the byte region to check. The result is a **relative byte** offset; two compressed outputs with different bytes may still decompress to the same content depending on format and metadata.
+2. **Need to compare text after decompression:** decompress according to the format, decode using the right charset, then compare `CharBuffer` or the appropriate Unicode level. `CharBuffer.mismatch` does not decompress or decode UTF-8 automatically.
+3. **Need to compare recovered numeric sequences:** establish the type, endianness, length, and record boundaries first, then compare the numeric buffers.
+4. **Need to find the first difference between two data chunks:** `mismatch` returns a useful position to report where they diverge. It **does not verify cryptographic integrity** and does not replace hashes/digital signatures when security is required.
 
-Khi dữ liệu được xử lý theo **nhiều khối**, mỗi lệnh `mismatch` chỉ so sánh vùng remaining của hai buffer ở thời điểm gọi. Muốn xác định offset toàn cục của file/luồng, chương trình phải tự cộng **số phần tử đã xử lý ở các khối trước**, đồng thời bảo đảm cách chia khối không làm sai ranh giới record/đơn vị ký tự.
+When data is processed across **multiple blocks**, each `mismatch` call compares only the remaining regions of the two buffers at the time of the call. To determine a global file/stream offset, the program must add the **count of elements processed in prior blocks**, while ensuring block splitting does not cut across record or character boundaries.
 
-Không tự tuyên bố byte offset toàn cục chỉ bằng chỉ số của một `CharBuffer` hay `IntBuffer`: index có đơn vị phần tử, còn byte offset phụ thuộc charset/kích thước phần tử và layout dữ liệu.
+Do not claim a global byte offset solely from a `CharBuffer` or `IntBuffer` index: the index is in element units, whereas byte offsets depend on the charset/element size and data layout.
 
-## 8. Tính đúng, hiệu năng và bộ nhớ
+## 8. Correctness, Performance, and Memory
 
-**Ưu điểm:** `mismatch` diễn đạt mục đích rất rõ, trả kết quả đầu tiên mà không cần tự viết vòng lặp, và không cần sao chép toàn bộ dữ liệu sang một collection mới. Khi có thể, triển khai JDK có thể sử dụng phương thức tối ưu theo nền tảng; không nên hứa một mức tăng tốc cố định.
+**Benefits:** `mismatch` expresses intent clearly, returns the first difference without requiring a manual loop, and avoids copying all data into a new collection. Where applicable, the JDK implementation can use platform-optimized intrinsics; however, you should not promise a fixed speedup factor.
 
-**Độ phức tạp:** về mặt logic, nó kiểm tra đến khác biệt đầu tiên hoặc hết dãy ngắn hơn. Trong trường hợp xấu nhất, lượng dữ liệu phải xem tăng theo `min(a.remaining(), b.remaining())`. Kết quả không chứa toàn bộ danh sách các điểm khác nhau; muốn tìm các điểm tiếp theo phải thiết kế cơ chế duyệt phù hợp.
+**Complexity:** logically, it checks up to the first difference or the end of the shorter sequence. In the worst case, the amount of data inspected scales with `min(a.remaining(), b.remaining())`. The result does not return a full list of all differences; finding subsequent differences requires designing an appropriate traversal mechanism.
 
-**Trạng thái:** `mismatch` là phép **so sánh, không tiêu thụ buffer**; position và limit không bị dịch bởi lời gọi. Các view như `slice()`/`duplicate()` dùng position/limit riêng, nhưng có thể chia sẻ dữ liệu bên dưới.
+**State:** `mismatch` is a **comparison, not a buffer-consuming operation**; position and limit are not moved by the call. Views such as `slice()`/`duplicate()` maintain their own position/limit, though they may share underlying data.
 
-**Song song:** nếu một luồng khác đang ghi vào bộ nhớ dùng chung của buffer trong lúc so sánh, không có lý do để kỳ vọng kết quả là một snapshot nhất quán. Phải đồng bộ hóa hoặc tạo snapshot theo yêu cầu ứng dụng; `mismatch` không tự đảm bảo atomicity cho toàn dãy.
+**Concurrency:** if another thread is writing to shared buffer memory during the comparison, there is no reason to expect the result to reflect a consistent snapshot. You must synchronize or take snapshots as required by the application; `mismatch` does not guarantee atomicity across the whole sequence.
 
-**Bộ nhớ:** buffer trực tiếp (*direct*) và buffer trên heap đều có thể so sánh nếu thuộc kiểu phù hợp. Một buffer read-only vẫn có thể được đọc để so sánh. Không cần sao chép sang mảng chỉ vì muốn `mismatch`, nhưng phải tôn trọng vòng đời dữ liệu khi liên quan tài nguyên ngoài heap/file mapping.
+**Memory:** *direct* buffers and heap buffers can be compared if they are of compatible types. A read-only buffer can still be read for comparison. You do not need to copy to an array just to call `mismatch`, but you must respect data lifetimes when off-heap or memory-mapped file resources are involved.
 
-## 9. Lỗi thường gặp
+## 9. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Remedy |
 | --- | --- | --- |
-| Coi chỉ số mismatch là chỉ số tuyệt đối | Đọc sai phần tử khi `position != 0` | Dùng `position() + mismatch`, nếu chỉ số còn hợp lệ |
-| Gọi `get(position + diff)` ngay cả khi `diff == remaining()` | Truy cập ngoài vùng của buffer ngắn hơn | Kiểm tra trường hợp tiền tố trước |
-| So sánh cả capacity thay vì vùng remaining | Dữ liệu cũ/ngoài giới hạn được đưa vào tính toán | Thiết lập `position/limit` đúng và nhớ `flip()` sau khi ghi |
-| Cho rằng `mismatch == 0` nghĩa là “hoàn toàn khác nhau” | Mất ý nghĩa “phần tử đầu tiên khác ngay đầu” hoặc “một dãy rỗng” | Đọc đúng ba nhóm kết quả: `-1`, khác phần tử, khác độ dài |
-| Nghĩ `CharBuffer` trả index theo Unicode code point | Sai vị trí với surrogate pair/emoji | Phân biệt UTF-16 `char` và code point |
-| Dùng `FloatBuffer.mismatch` để so bit chính xác | Không phân biệt `NaN` và dấu của 0 như dữ liệu raw | So byte/bit theo hợp đồng định dạng nếu cần |
-| So sánh `IntBuffer` chưa thống nhất endian | Hai bên có thể giải mã dãy byte thành giá trị khác | Chuẩn hóa byte order và định dạng đầu vào |
-| So sánh các buffer khác kiểu trực tiếp | Không khớp chữ ký phương thức | Chuyển về cùng kiểu logic với quy tắc rõ ràng |
-| Dùng `mismatch` làm checksum hoặc so sánh hash an toàn | Không giải quyết tính toàn vẹn/bảo mật | Dùng cơ chế xác minh phù hợp yêu cầu |
-| Để dữ liệu nền bị thay đổi đồng thời | Kết quả có thể không nhất quán | Đồng bộ hóa hoặc xử lý snapshot ổn định |
-| Dùng `Buffer` chung và gọi `mismatch` | Không có `Buffer.mismatch(Buffer)` | Sử dụng kiểu cụ thể như `CharBuffer`, `IntBuffer` |
+| Treating the mismatch index as an absolute index | Reads the wrong element when `position != 0` | Use `position() + mismatch`, if the index is still valid |
+| Calling `get(position + diff)` even when `diff == remaining()` | Accesses out of bounds on the shorter buffer | Check the prefix case first |
+| Comparing the full capacity instead of the remaining region | Stale or out-of-bounds data enters the comparison | Set `position/limit` properly and remember `flip()` after writing |
+| Thinking `mismatch == 0` means "completely different" | Misses the meaning "first element differs right at the start" or "one sequence is empty" | Interpret the three result categories properly: `-1`, differing element, differing length |
+| Assuming `CharBuffer` returns indices in Unicode code points | Wrong positions for surrogate pairs/emojis | Distinguish UTF-16 `char` from code points |
+| Using `FloatBuffer.mismatch` for exact bit comparison | Does not distinguish `NaN` payloads and sign of zero like raw data | Compare bytes/bits per format contract if needed |
+| Comparing `IntBuffer`s without consistent endianness | The two sides may decode the same bytes into different values | Standardize byte order and input format |
+| Comparing buffers of different types directly | Method signatures do not match | Convert to the same logical type under explicit rules |
+| Using `mismatch` as a checksum or secure hash comparison | Does not address integrity/security | Use verification mechanisms suited to the requirement |
+| Letting underlying data mutate concurrently | Results may be inconsistent | Synchronize or process stable snapshots |
+| Using generic `Buffer` and calling `mismatch` | `Buffer.mismatch(Buffer)` does not exist | Use a concrete type such as `CharBuffer`, `IntBuffer` |
 
-## 10. Bài tập và kiểm tra hiểu bài
+## 10. Exercises and Knowledge Check
 
-**Bài 1 — Vị trí tương đối.** Xét hai `IntBuffer` chứa `[99, 1, 2, 3]` và `[88, 1, 2, 4]`, đều đặt `position(1)`. Dự đoán mismatch. **Đáp án:** `2`; phần tử khác là `3` và `4` ở chỉ số tuyệt đối `3`.
+**Exercise 1 — Relative position.** Given two `IntBuffer`s containing `[99, 1, 2, 3]` and `[88, 1, 2, 4]`, both with `position(1)`. Predict `mismatch`. **Answer:** `2`; the differing elements are `3` and `4` at absolute index `3`.
 
-**Bài 2 — Tiền tố.** Xét `CharBuffer.wrap("cat")` và `CharBuffer.wrap("cater")`, position đều 0. **Đáp án:** `3`, biểu thị dãy ngắn đã hết; không truy cập `get(3)` trên buffer `"cat"`.
+**Exercise 2 — Prefix.** Given `CharBuffer.wrap("cat")` and `CharBuffer.wrap("cater")`, both at position 0. **Answer:** `3`, indicating the shorter sequence has ended; do not access `get(3)` on the `"cat"` buffer.
 
-**Bài 3 — Trạng thái.** Sau khi `first.put("ABC")` vào `CharBuffer.allocate(8)`, bạn muốn so với `CharBuffer.wrap("ABC")`. Cần làm gì? **Đáp án:** gọi `flip()` trên buffer vừa ghi để đặt position 0, limit 3 rồi mới mismatch.
+**Exercise 3 — State.** After `first.put("ABC")` into `CharBuffer.allocate(8)`, you want to compare with `CharBuffer.wrap("ABC")`. What must you do? **Answer:** call `flip()` on the buffer you just wrote to set position to 0 and limit to 3 before calling `mismatch`.
 
-**Bài 4 — Unicode.** So sánh `"a🙂b"` với `"a🙂c"` bằng `CharBuffer.mismatch` và bằng `IntBuffer.wrap(str.codePoints().toArray()).mismatch(...)`. **Đáp án:** UTF-16 `CharBuffer` trả 3; code point `IntBuffer` trả 2.
+**Exercise 4 — Unicode.** Compare `"a🙂b"` with `"a🙂c"` using `CharBuffer.mismatch` and using `IntBuffer.wrap(str.codePoints().toArray()).mismatch(...)`. **Answer:** UTF-16 `CharBuffer` returns 3; code point `IntBuffer` returns 2.
 
-**Bài 5 — Số thực.** So sánh `FloatBuffer.wrap(new float[]{Float.NaN, -0.0f})` với buffer chứa `{Float.NaN, +0.0f}`. **Đáp án:** `-1`; nếu cần kiểm tra bit, phải dùng cơ chế riêng.
+**Exercise 5 — Floating point.** Compare `FloatBuffer.wrap(new float[]{Float.NaN, -0.0f})` with a buffer containing `{Float.NaN, +0.0f}`. **Answer:** `-1`; if bit-level checks are required, a separate mechanism must be used.
 
-**Bài 6 — Vùng còn lại.** Tạo hai `LongBuffer` có cùng hai phần tử cuối nhưng các phần tử trước position khác nhau. Kết quả mismatch là gì? **Đáp án:** `-1` nếu **toàn bộ phần tử remaining** của hai bên bằng nhau; nội dung trước position không được so.
+**Exercise 6 — Remaining region.** Create two `LongBuffer`s with the same last two elements but different elements before `position`. What is the `mismatch` result? **Answer:** `-1` if **all remaining elements** on both sides are equal; content before `position` is not compared.
 
-### Checklist khi review
+### Review checklist
 
-Trước khi viết một phép `mismatch`, tự hỏi: (1) Hai buffer có **cùng loại phần tử và cùng ý nghĩa dữ liệu** không? (2) `position/limit` đã xác định đúng vùng muốn so chưa? (3) Nếu nhận index không âm, đó là **khác phần tử** hay **khác độ dài**? (4) Chỉ số đang tính theo byte, UTF-16 hay phần tử số? (5) Với float/double, có yêu cầu bit-exact hay chỉ cần tương đương theo buffer? (6) Có ai đang thay đổi dữ liệu nền trong lúc so sánh không?
+Before writing a `mismatch` call, ask yourself: (1) Do both buffers have **the same element type and data semantics**? (2) Have `position/limit` properly framed the region to compare? (3) If a non-negative index is returned, is it a **differing element** or a **length difference**? (4) Is the index measured in bytes, UTF-16 units, or numeric elements? (5) For float/double, is bit-exactness required or is buffer equivalence sufficient? (6) Could anything be mutating the underlying data during the comparison?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Oracle Java SE 11 — CharBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/CharBuffer.html): `mismatch(CharBuffer)` có từ Java 11, vùng remaining, position và giá trị trả về.
-- [Oracle Java SE 11 — IntBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/IntBuffer.html): phương thức `mismatch` và quy tắc so phần tử kiểu `int`.
-- [Oracle Java SE 11 — ShortBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ShortBuffer.html), [LongBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/LongBuffer.html): các bộ đệm số nguyên còn lại.
-- [Oracle Java SE 11 — FloatBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/FloatBuffer.html), [DoubleBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/DoubleBuffer.html): quy tắc so sánh số thực, NaN và dấu của zero.
-- [Oracle Java SE 11 — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): so sánh raw bytes trong buffer.
-- [Oracle Java SE 25 — java.nio](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/package-summary.html): các buffer và API vẫn hiện diện trong JDK hiện đại.
+- [Oracle Java SE 11 — CharBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/CharBuffer.html): `mismatch(CharBuffer)` since Java 11, remaining region, position, and return values.
+- [Oracle Java SE 11 — IntBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/IntBuffer.html): `mismatch` method and `int` element comparison rules.
+- [Oracle Java SE 11 — ShortBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ShortBuffer.html), [LongBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/LongBuffer.html): the remaining integer buffers.
+- [Oracle Java SE 11 — FloatBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/FloatBuffer.html), [DoubleBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/DoubleBuffer.html): floating-point comparison rules, `NaN`, and sign of zero.
+- [Oracle Java SE 11 — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): comparing raw bytes in a buffer.
+- [Oracle Java SE 25 — java.nio](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/package-summary.html): buffers and APIs still present in modern JDKs.
 
-**Nguyên tắc cốt lõi:** `mismatch` trả lời **“phần tử đầu tiên khác nhau trong hai vùng remaining nằm ở chỉ số tương đối nào?”**. Hiểu đúng **kiểu dữ liệu**, **đơn vị của index** và **ranh giới position/limit** quan trọng hơn việc chỉ nhớ cú pháp một dòng.
+**Core principle:** `mismatch` answers **"at what relative index does the first differing element in the two remaining regions appear?"**. Properly understanding the **data type**, **index unit**, and **`position/limit` boundaries** matters far more than memorizing a one-line call.

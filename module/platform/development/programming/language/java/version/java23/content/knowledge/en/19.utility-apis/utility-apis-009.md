@@ -1,28 +1,28 @@
-# Kiểm thử khác biệt hệ điều hành, locale và múi giờ
+# Testing OS, Locale, and Timezone Differences
 
-Các Java utility API thường tương tác với môi trường chạy: locale của người dùng, múi giờ hệ thống, charset, filesystem và cơ chế thông báo thay đổi file. Cùng một đoạn mã có thể cho kết quả khác khi chạy trên Windows, Linux, macOS, container hoặc một filesystem provider khác. Những khác biệt này không nhất thiết là lỗi của JDK; nhiều hành vi được thiết kế phụ thuộc vào cấu hình hoặc khả năng của nền tảng.
+Java utility APIs frequently interact with the runtime environment: user locale, system timezone, charset, filesystem, and file change notification mechanisms. The same code can produce different results when run on Windows, Linux, macOS, containers, or another filesystem provider. These differences are not necessarily JDK bugs; many behaviors are intentionally dependent on platform configuration or capabilities.
 
-Muốn kiểm thử đáng tin cậy, cần phân biệt hai nhóm:
+For reliable testing, distinguish two groups:
 
-- **Kiểm thử logic ứng dụng:** pin `Locale`, `ZoneId`, `Clock`, `Charset` và dữ liệu đầu vào để kết quả không phụ thuộc máy đang chạy test.
-- **Kiểm thử tích hợp môi trường:** chủ động chạy trên nhiều OS, filesystem/provider, locale và timezone để xác nhận ứng dụng xử lý đúng các khác biệt thực tế.
+- **Application logic testing:** pin `Locale`, `ZoneId`, `Clock`, `Charset`, and input data so results do not depend on the machine running the test.
+- **Environment integration testing:** deliberately run across multiple OSes, filesystems/providers, locales, and timezones to verify the application handles real-world differences properly.
 
-Không dùng default của máy phát triển làm dữ liệu chuẩn cho mọi môi trường. Hãy pin những đầu vào cần xác định, ghi lại thông tin môi trường và kiểm tra khả năng filesystem trước khi khẳng định một tính năng được hỗ trợ.
+Do not use your development machine's defaults as canonical expectations for every environment. Pin deterministic inputs, record environment details, and check filesystem capabilities before asserting a feature is supported.
 
-## 1. Những nguồn khác biệt cần kiểm soát
+## 1. Sources of Variation to Control
 
-| Nguồn | Có thể thay đổi điều gì? | Cách làm test ổn định |
+| Source | What Can Change? | How to Stabilize Tests |
 | --- | --- | --- |
-| OS và cấu hình người dùng | Default locale, timezone, charset môi trường, đường dẫn và thuộc tính file | Ghi nhận môi trường; truyền locale/timezone/charset tường minh |
-| Locale và locale data | Dấu thập phân, nhóm hàng nghìn, tên tháng/ngày, cách hiển thị tiền tệ | Dùng `Locale` tường minh; pin JDK/vendor khi so sánh chuỗi localized |
-| Timezone và TZDB | Offset, DST, gap/overlap, lịch chuyển đổi trong tương lai | Dùng `ZoneId` vùng cụ thể, `Clock.fixed`, ghi nhận phiên bản TZDB |
-| Charset | Cách chuyển byte thành ký tự | Chỉ định `StandardCharsets.UTF_8` hoặc charset hợp đồng dữ liệu |
-| Filesystem provider/store | Case sensitivity, quyền, symlink, attribute view, path syntax | Dùng temp directory, kiểm tra capabilities và provider thực tế |
-| `WatchService` | Loại sự kiện, số lần lặp, thời điểm, thứ tự, overflow | Chờ có timeout, chấp nhận coalescing, xử lý `OVERFLOW` bằng rescan |
+| OS and user settings | Default locale, timezone, environment charset, paths, and file attributes | Record environment; pass locale/timezone/charset explicitly |
+| Locale and locale data | Decimal separator, thousands grouping, month/day names, currency display | Use explicit `Locale`; pin JDK/vendor when comparing localized strings verbatim |
+| Timezone and TZDB | Offsets, DST, gaps/overlaps, future transition schedules | Use region `ZoneId`, `Clock.fixed`, record TZDB version |
+| Charset | How bytes map to characters | Specify `StandardCharsets.UTF_8` or data contract charset |
+| Filesystem provider/store | Case sensitivity, permissions, symlinks, attribute views, path syntax | Use temp directories, check actual capabilities and provider |
+| `WatchService` | Event kinds, repeat counts, timing, ordering, overflow | Wait with timeout, accept coalescing, handle `OVERFLOW` by rescanning |
 
-## 2. Ghi nhận môi trường trước khi chạy test
+## 2. Recording the Environment Before Running Tests
 
-Khi test thất bại trên một máy cụ thể, trước tiên cần biết JVM và môi trường thực tế. Không nên chỉ ghi “Windows” hoặc “Linux”; cần ghi JDK build, OS version, locale, timezone, charset, filesystem provider và file store.
+When a test fails on a specific machine, you first need to know the actual JVM and environment. Do not record just "Windows" or "Linux"; record the JDK build, OS version, locale, timezone, charset, filesystem provider, and file store.
 
 ```java
 import java.nio.charset.Charset;
@@ -65,27 +65,27 @@ static void printEnvironment(Path probePath) throws Exception {
 }
 ```
 
-Gọi hàm với một file hoặc thư mục tạm đã tồn tại. Không in thông tin nhạy cảm như đường dẫn home, username hoặc biến môi trường chứa secret vào log CI công khai. Với timezone, `ZoneRulesProvider.getVersions(zoneId)` cho biết các phiên bản rules mà provider cung cấp; định dạng version phụ thuộc provider, còn TZDB thường dùng dạng năm kèm chữ cái.
+Invoke this method with an existing temporary file or directory. Do not print sensitive information such as home paths, usernames, or environment variables containing secrets into public CI logs. For timezones, `ZoneRulesProvider.getVersions(zoneId)` reports the rule versions supplied by the provider; version formatting is provider-dependent, while TZDB typically uses a year followed by a letter.
 
-## 3. Kiểm thử Locale: không phụ thuộc default của máy
+## 3. Testing `Locale`: Do Not Depend on Machine Defaults
 
-`Locale` biểu diễn ngôn ngữ và quy ước văn hóa, không phải timezone hay charset. Các API như `NumberFormat`, `DateTimeFormatter` và tên hiển thị của `Locale` có thể sử dụng locale mặc định nếu không truyền locale tường minh.
+`Locale` represents language and cultural conventions, not timezone or charset. APIs like `NumberFormat`, `DateTimeFormatter`, and `Locale` display names may fall back to the default locale when no explicit locale is passed.
 
-Default locale được thiết lập khi JVM khởi động dựa trên môi trường host và các system properties như:
+The default locale is initialized at JVM startup from the host environment and system properties such as:
 
 - `user.language`, `user.script`, `user.country`, `user.variant`, `user.extensions`.
-- Các biến thể theo category, ví dụ `user.language.format`, `user.country.format`, `user.language.display` và `user.country.display`.
+- Category-specific variants, such as `user.language.format`, `user.country.format`, `user.language.display`, and `user.country.display`.
 
-Java có hai category thường cần phân biệt:
+Java distinguishes two primary categories:
 
-| Category | Mục đích |
+| Category | Purpose |
 | --- | --- |
-| `Locale.Category.FORMAT` | Định dạng số, ngày, giờ, tiền tệ và dữ liệu localized |
-| `Locale.Category.DISPLAY` | Tên hiển thị của ngôn ngữ, quốc gia và các giá trị locale |
+| `Locale.Category.FORMAT` | Formatting numbers, dates, times, currency, and localized data |
+| `Locale.Category.DISPLAY` | Display names for languages, countries, and locale values |
 
-Locale data được cung cấp bởi runtime hoặc `LocaleServiceProvider` đã cài đặt và có thể thay đổi theo JDK release. Vì vậy, test so sánh nguyên văn chuỗi localized nên pin cả JDK/vendor/build và locale provider. Nếu chỉ kiểm tra logic nghiệp vụ, hãy kiểm tra giá trị đã parse hoặc cấu trúc kết quả thay vì khóa cứng một câu hiển thị.
+Locale data is supplied by the runtime or installed `LocaleServiceProvider` implementations and can change across JDK releases. Therefore, tests comparing verbatim localized strings should pin the JDK/vendor/build and locale provider. When testing only business logic, verify parsed values or result structure instead of hard-coding an exact display sentence.
 
-### Truyền Locale tường minh
+### Passing `Locale` Explicitly
 
 ```java
 import java.text.NumberFormat;
@@ -111,11 +111,11 @@ DateTimeFormatter localized = DateTimeFormatter
 System.out.println(localized.format(date));
 ```
 
-Các kết quả hiển thị phụ thuộc locale data. Không nên gọi `NumberFormat.getInstance()` hoặc `DateTimeFormatter.ofLocalizedDate(...)` không truyền locale trong test mà kỳ vọng mọi máy trả cùng chuỗi.
+Display results depend on locale data. Do not call `NumberFormat.getInstance()` or `DateTimeFormatter.ofLocalizedDate(...)` without a locale in tests and expect every machine to return the same string.
 
-### Dùng Locale.ROOT cho định dạng máy đọc
+### Using `Locale.ROOT` for Machine-Readable Formats
 
-Nếu chuỗi là protocol, file format hoặc giá trị cần ổn định giữa các máy, dùng định dạng cố định và locale trung tính:
+If a string is a protocol, file format, or value that must remain stable across machines, use a fixed format and a neutral locale:
 
 ```java
 LocalDate date = LocalDate.of(2026, 11, 29);
@@ -128,13 +128,13 @@ if (!"2026-11-29".equals(serialized)) {
 }
 ```
 
-`Locale.ROOT` phù hợp cho dữ liệu không gắn với ngôn ngữ người dùng. Đối với nội dung hiển thị, hãy chọn locale theo user profile hoặc request thay vì đọc default global.
+`Locale.ROOT` is suited for data not tied to a user's language. For display content, choose the locale from the user profile or request rather than reading the global default.
 
-### Không thay đổi default locale trong test chạy song song
+### Do Not Mutate the Default Locale in Parallel Tests
 
-`Locale.setDefault(...)` và `Locale.setDefault(category, ...)` thay đổi trạng thái toàn JVM. Test khác đang chạy có thể vô tình nhận locale mới, dẫn đến lỗi phụ thuộc thứ tự hoặc lỗi ngẫu nhiên. Ưu tiên truyền locale trực tiếp vào API.
+`Locale.setDefault(...)` and `Locale.setDefault(category, ...)` mutate JVM-wide state. Other concurrently running tests may inadvertently pick up the new locale, causing order-dependent or flaky failures. Prefer passing `Locale` directly into APIs.
 
-Nếu cần kiểm thử hành vi default, chạy một JVM riêng với system properties ngay từ đầu:
+If default behavior must be tested, launch a separate JVM with system properties set from the start:
 
 ```bash
 java \
@@ -147,19 +147,19 @@ java \
   -jar utility-tests.jar
 ```
 
-Không dựa vào `System.setProperty("user.language", ...)` giữa test để thay đổi default locale; Locale Javadoc quy định default đã thiết lập không tự đổi theo việc thay system property. Nếu có test bắt buộc gọi `Locale.setDefault`, chạy riêng hoặc tuần tự và khôi phục trong `finally`.
+Do not rely on `System.setProperty("user.language", ...)` mid-test to change the default locale; the `Locale` Javadoc states that an already-established default does not automatically update when system properties change. If a test must call `Locale.setDefault`, run it isolated or sequentially and restore the original value in a `finally` block.
 
-## 4. Kiểm thử timezone và DST bằng java.time
+## 4. Testing Timezones and DST with `java.time`
 
-Timezone là tập quy tắc chuyển đổi giữa `Instant` và local date-time. Dùng region ID như `Asia/Ho_Chi_Minh`, `Europe/Paris` hoặc `America/New_York` khi cần quy tắc lịch sử và DST. Offset cố định như `+07:00` không chứa lịch chuyển đổi theo chính sách của một khu vực.
+A timezone is a set of rules converting between `Instant` and local date-times. Use region IDs such as `Asia/Ho_Chi_Minh`, `Europe/Paris`, or `America/New_York` when historical rules and DST are needed. Fixed offsets like `+07:00` do not carry a region's policy-driven transition schedule.
 
-Không dùng các abbreviation ba chữ cái như `CST`, `PST` hoặc `AST` để chọn vùng. Chúng mơ hồ và bị deprecated trong `TimeZone` vì cùng một abbreviation có thể chỉ nhiều timezone khác nhau. Dùng region ID IANA rõ nghĩa.
+Do not use three-letter abbreviations such as `CST`, `PST`, or `AST` to select regions. They are ambiguous and deprecated in `TimeZone` because the same abbreviation can denote multiple different timezones. Use unambiguous IANA region IDs.
 
-### Pin Clock thay vì gọi now() trực tiếp
+### Pin `Clock` Instead of Calling `now()` Directly
 
-Các phương thức `LocalDate.now()`, `LocalDateTime.now()` và `ZonedDateTime.now()` không truyền tham số sẽ dùng system clock và default timezone. Điều đó khiến test phụ thuộc thời điểm chạy, timezone máy và có thể thất bại khi chạy gần nửa đêm.
+Zero-argument `LocalDate.now()`, `LocalDateTime.now()`, and `ZonedDateTime.now()` use the system clock and default timezone. This makes tests depend on execution time, host timezone, and prone to failing around midnight.
 
-Hãy inject `Clock`:
+Inject `Clock` instead:
 
 ```java
 import java.time.Clock;
@@ -176,21 +176,21 @@ Clock fixedClock = Clock.fixed(
 LocalDate today = LocalDate.now(fixedClock);
 ```
 
-Test luôn nhận cùng một instant và timezone. Khi cần kiểm tra thời gian tiến lên, có thể dùng `Clock.offset(...)` trên clock cố định thay vì đợi đồng hồ thật.
+The test always sees the same instant and timezone. When advancing time must be tested, wrap the fixed clock with `Clock.offset(...)` rather than waiting on a real clock.
 
-### Hiểu gap và overlap khi chuyển DST
+### Understanding Gaps and Overlaps During DST Transitions
 
-Khi đồng hồ đổi giờ, ánh xạ từ `LocalDateTime` sang offset có ba trường hợp:
+When clocks change, mapping from `LocalDateTime` to an offset has three cases:
 
-| Trường hợp | Số offset hợp lệ | Ý nghĩa |
+| Case | Valid Offsets | Meaning |
 | --- | ---: | --- |
-| Normal | 1 | Local date-time có đúng một offset |
-| Gap | 0 | Đồng hồ nhảy tới; một khoảng local time không tồn tại |
-| Overlap | 2 | Đồng hồ lùi lại; một khoảng local time xuất hiện hai lần |
+| Normal | 1 | Local date-time has exactly one offset |
+| Gap | 0 | Clocks spring forward; an interval of local time does not exist |
+| Overlap | 2 | Clocks fall back; an interval of local time occurs twice |
 
-`ZoneRules.getValidOffsets(localDateTime)` trả danh sách offset hợp lệ. `getTransition(localDateTime)` trả transition nếu thời điểm nằm trong gap hoặc overlap. Không nên chỉ gọi `getOffset(localDateTime)` rồi giả định giá trị trả về luôn là offset chính xác cho một local time nằm trong transition.
+`ZoneRules.getValidOffsets(localDateTime)` returns the list of valid offsets. `getTransition(localDateTime)` returns the transition if the time lies in a gap or overlap. Do not simply call `getOffset(localDateTime)` and assume the returned offset is the sole valid offset for a local time inside a transition.
 
-Ví dụ kiểm tra các transition của vùng `America/New_York`:
+Example verifying transitions in `America/New_York`:
 
 ```java
 import java.time.LocalDateTime;
@@ -232,48 +232,48 @@ if (earlier.toInstant().equals(later.toInstant())) {
 }
 ```
 
-Các ngày trên là transition lịch sử của vùng được chọn. Với test tích hợp dựa trên TZDB, hãy ghi nhận JDK build và phiên bản rules để biết dữ liệu timezone nào đã được dùng.
+These dates are historical transitions for the chosen zone. For integration tests relying on TZDB, log the JDK build and rule version to know which timezone data was used.
 
-### Hành vi mặc định của ZonedDateTime
+### Default Behavior of `ZonedDateTime`
 
-Khi tạo `ZonedDateTime` từ `LocalDateTime` và `ZoneId`:
+When constructing a `ZonedDateTime` from a `LocalDateTime` and `ZoneId`:
 
-- Trong gap, `ZonedDateTime.of(...)` điều chỉnh local time tiến lên theo độ dài gap.
-- Trong overlap, nó chọn offset sớm hơn nếu không có offset trước đó để giữ lại.
-- Có thể chọn rõ bằng `withEarlierOffsetAtOverlap()` hoặc `withLaterOffsetAtOverlap()`.
+- In a gap, `ZonedDateTime.of(...)` pushes the local time forward by the gap duration.
+- In an overlap, it picks the earlier offset unless a prior offset is preserved.
+- You can choose explicitly via `withEarlierOffsetAtOverlap()` or `withLaterOffsetAtOverlap()`.
 
-Test nên xác nhận chính sách nghiệp vụ mong muốn, ví dụ lịch hẹn lúc 02:30 trong gap sẽ bị từ chối, được dời tới giờ hợp lệ tiếp theo hay chuyển thành một instant theo quy tắc riêng. Không để hành vi mặc định của API vô tình quyết định chính sách đặt lịch hoặc thanh toán.
+Tests should confirm the desired business policy—for example, whether an appointment at 02:30 during a gap is rejected, moved to the next valid time, or converted to an instant under a custom rule. Do not let default API behavior inadvertently dictate scheduling or billing policy.
 
-### Pin dữ liệu timezone và phân biệt test logic với test TZDB
+### Pinning Timezone Data and Separating Logic Tests from TZDB Tests
 
-Timezone rules do chính phủ quyết định và có thể thay đổi. JDK mặc định dùng TZDB; một bản cập nhật JDK có thể mang theo dữ liệu rules mới. Với test integration phụ thuộc một transition thực tế, ghi lại:
+Timezone rules are set by governments and can change. The JDK uses TZDB by default; a JDK update can bring new rule data. For integration tests depending on a real transition, record:
 
 ```java
 var versions = ZoneRulesProvider.getVersions("America/New_York");
 System.out.println("TZDB versions: " + versions.keySet());
 ```
 
-Với test thuật toán cần hoàn toàn độc lập dữ liệu host, có thể tạo `ZoneRules` tổng hợp bằng `ZoneRules.of(...)` và `ZoneOffsetTransition.of(...)`. Cách này phù hợp để kiểm tra xử lý gap/overlap một cách xác định; test integration vẫn nên chạy với region ID thực tế để phát hiện thay đổi TZDB.
+For algorithm tests that must be completely independent of host data, you can construct synthetic `ZoneRules` using `ZoneRules.of(...)` and `ZoneOffsetTransition.of(...)`. This is suited for deterministically testing gap/overlap handling; integration tests should still run against real region IDs to catch TZDB updates.
 
-## 5. Kiểm thử default timezone riêng biệt
+## 5. Testing Default Timezone in Isolation
 
-`ZoneId.systemDefault()` lấy default timezone của JVM thông qua `TimeZone.getDefault()`. Default này có thể được xác định từ `user.timezone` hoặc thông tin timezone của nền tảng và được cache. `ZoneId.systemDefault()` thay đổi khi system default timezone được đổi.
+`ZoneId.systemDefault()` obtains the JVM's default timezone via `TimeZone.getDefault()`. This default may be derived from `user.timezone` or platform timezone settings and cached. `ZoneId.systemDefault()` updates when the system default timezone is changed.
 
-Để test ứng dụng có sử dụng default timezone đúng hay không, chạy process riêng:
+To test whether the application uses the default timezone properly, run a separate process:
 
 ```bash
 java -Duser.timezone=UTC -jar utility-tests.jar
 ```
 
-Trong process đó, kiểm tra `ZoneId.systemDefault().getId()` hoặc `TimeZone.getDefault().getID()`. Không sửa `user.timezone` bằng `System.setProperty` trong cùng JVM rồi giả định cache timezone sẽ được cập nhật như mong muốn. Nếu test cần đổi default, dùng `TimeZone.setDefault(...)` một cách cô lập, tuần tự và khôi phục trạng thái trong `finally`.
+Inside that process, verify `ZoneId.systemDefault().getId()` or `TimeZone.getDefault().getID()`. Do not modify `user.timezone` via `System.setProperty` inside the same JVM and assume cached timezones will update as desired. If a test must alter the default, use `TimeZone.setDefault(...)` in isolation, sequentially, and restore state in `finally`.
 
-Đối với logic ứng dụng, tốt hơn là truyền `ZoneId` hoặc `Clock` rõ ràng. Chỉ kiểm thử default timezone ở lớp tích hợp môi trường, nơi hành vi phụ thuộc host thực sự là điều cần xác nhận.
+For application logic, passing `ZoneId` or `Clock` explicitly is preferable. Test the default timezone only at the environment-integration layer, where host-dependent behavior is genuinely what needs verification.
 
-## 6. Charset: UTF-8 mặc định không có nghĩa là nên dựa vào default
+## 6. Charset: Default UTF-8 Does Not Mean Relying on Defaults
 
-Từ JDK 18, UTF-8 là default charset trên các hệ điều hành theo JEP 400. Trong JDK 27, `Charset.defaultCharset()` trả UTF-8 trừ khi implementation cho phép thay đổi theo cách riêng. Oracle JDK hỗ trợ `-Dfile.encoding=COMPAT` để tái tạo charset theo môi trường host như trước JDK 18; đây là chế độ tương thích khi kiểm tra migration, không phải lựa chọn nên dùng cho file format mới.
+Since JDK 18, UTF-8 is the default charset across operating systems per JEP 400. In JDK 27, `Charset.defaultCharset()` returns UTF-8 unless an implementation permits overriding it in its own way. Oracle JDK supports `-Dfile.encoding=COMPAT` to reproduce pre-JDK-18 host-environment charsets; this is a compatibility mode for migration testing, not something to rely on for new file formats.
 
-Với dữ liệu trao đổi, file cấu hình, log machine-readable hoặc fixture test, hãy chỉ định charset rõ ràng:
+For interchange data, configuration files, machine-readable logs, or test fixtures, specify the charset explicitly:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -291,28 +291,28 @@ if (!expected.equals(actual)) {
 }
 ```
 
-Test này kiểm tra round-trip theo UTF-8, không phụ thuộc charset mặc định của host. Có thể bổ sung test đọc file fixture được tạo sẵn từ một hệ thống khác để kiểm tra byte-level compatibility.
+This test verifies a UTF-8 round-trip independently of the host's default charset. You can add tests reading pre-generated fixture files from another system to verify byte-level compatibility.
 
-### Phân biệt default charset với encoding của console
+### Distinguishing Default Charset from Console Encodings
 
-`Charset.defaultCharset()` không nhất thiết là charset của `System.in`, `System.out` hoặc `System.err`. JDK có các properties riêng `stdin.encoding`, `stdout.encoding` và `stderr.encoding`; các giá trị này được đặt theo platform/user environment và có thể khác `file.encoding`. `Console.charset()` cung cấp charset của Console khi Console tồn tại.
+`Charset.defaultCharset()` is not necessarily the charset of `System.in`, `System.out`, or `System.err`. The JDK exposes separate properties `stdin.encoding`, `stdout.encoding`, and `stderr.encoding`; these values are set according to the platform/user environment and may differ from `file.encoding`. `Console.charset()` provides the `Console`'s charset when a `Console` exists.
 
-Do đó:
+Therefore:
 
-- Dùng charset tường minh khi đọc/ghi file và protocol.
-- Khi kiểm thử input/output tương tác, kiểm tra encoding của stream tương ứng.
-- Không so sánh byte output của console với `Charset.defaultCharset()` nếu chưa xác định `stdout.encoding`.
-- Trong CI không có terminal, `System.console()` có thể là `null`; test Console cần chạy trong môi trường terminal thực hoặc tách riêng.
+- Use an explicit charset when reading/writing files and protocols.
+- When testing interactive input/output, inspect the encoding of the corresponding stream.
+- Do not compare console output bytes against `Charset.defaultCharset()` without verifying `stdout.encoding`.
+- In CI without a terminal, `System.console()` may be `null`; console tests should run in a real terminal environment or be separated.
 
-Nếu cần kiểm thử default charset, chạy process riêng với cấu hình JVM tương ứng và ghi lại `Charset.defaultCharset()`, `file.encoding` và `native.encoding`. Không thay `file.encoding` bằng `System.setProperty` sau khi JVM đã khởi tạo rồi mong các API đang dùng default charset đổi theo.
+If you need to test the default charset, launch a separate process with the target JVM configuration and log `Charset.defaultCharset()`, `file.encoding`, and `native.encoding`. Do not change `file.encoding` via `System.setProperty` after JVM startup expecting APIs using the default charset to follow suit.
 
-## 7. Filesystem: provider, path và capability
+## 7. Filesystem: Providers, Paths, and Capabilities
 
-`Files` là facade; phần lớn thao tác được ủy quyền cho `FileSystemProvider` gắn với `Path`. Default provider có URI scheme `file` và cung cấp filesystem mà JVM truy cập được trên hệ thống. Có thể cài provider bổ sung cho filesystem khác, ví dụ filesystem trong archive hoặc filesystem ảo.
+`Files` is a facade; most operations delegate to the `FileSystemProvider` associated with the `Path`. The default provider has URI scheme `file` and exposes the filesystem accessible to the JVM on the host. Additional providers can be installed for other filesystems, such as archive filesystems or virtual filesystems.
 
-Không nên giả định mọi `Path` đều là đường dẫn của filesystem mặc định. Một `Path` gắn với provider tạo ra nó; `Path` từ provider khác nhau có thể không so sánh hoặc kết hợp được. `Path.toFile()` cũng không được hỗ trợ với nhiều provider không tương thích `java.io.File`.
+Do not assume every `Path` belongs to the default filesystem. A `Path` is tied to the provider that created it; `Path` objects from different providers may not be comparable or combinable. `Path.toFile()` is also unsupported for many providers incompatible with `java.io.File`.
 
-### Tạo Path theo thành phần thay vì hard-code separator
+### Constructing `Path` by Components Rather Than Hard-Coding Separators
 
 ```java
 import java.nio.file.FileSystems;
@@ -325,9 +325,9 @@ System.out.println("separator=" + fileSystem.getSeparator());
 System.out.println("path=" + config);
 ```
 
-Tránh ghép chuỗi kiểu `"config\\application.properties"` hoặc giả định mọi OS dùng dấu `/`. `Path.of("config", "application.properties")` cũng tạo path từ các thành phần bằng default filesystem.
+Avoid string concatenation like `"config\\application.properties"` or assuming every OS uses `/`. `Path.of("config", "application.properties")` also constructs a path from components using the default filesystem.
 
-### Ghi nhận provider và danh sách provider
+### Recording the Provider and Installed Providers
 
 ```java
 import java.nio.file.FileSystems;
@@ -342,11 +342,11 @@ FileSystems.installedProviders().forEach(provider ->
 );
 ```
 
-Không assert thứ tự `installedProviders()`: thứ tự load provider là implementation-specific. Default provider cũng có thể được bọc bởi provider khác nếu cấu hình `java.nio.file.spi.DefaultFileSystemProvider` được dùng.
+Do not assert the order of `installedProviders()`: provider loading order is implementation-specific. The default provider may also be wrapped by another provider if `java.nio.file.spi.DefaultFileSystemProvider` is configured.
 
-### Kiểm tra capability thay vì đoán OS
+### Checking Capabilities Instead of Guessing the OS
 
-Filesystem và file store có thể hỗ trợ các attribute view khác nhau. Ví dụ `posix` cung cấp owner/group và permission bits; `dos` cung cấp các thuộc tính read-only, hidden, system và archive. Không nên giả định chỉ vì chương trình chạy trên Linux thì mọi mount đều hỗ trợ POSIX đầy đủ, hoặc chạy trên Windows thì mọi volume đều hỗ trợ cùng một tập thuộc tính.
+Filesystems and file stores may support different attribute views. For example, `posix` provides owner/group and permission bits; `dos` provides read-only, hidden, system, and archive attributes. Do not assume that running on Linux means every mount supports full POSIX semantics, or that running on Windows means every volume supports the same set of attributes.
 
 ```java
 import java.nio.file.Files;
@@ -361,11 +361,11 @@ System.out.println("dos=" + store.supportsFileAttributeView("dos"));
 System.out.println("acl=" + store.supportsFileAttributeView("acl"));
 ```
 
-Chỉ chạy assertion cho POSIX permissions nếu `supportsFileAttributeView("posix")` trả `true`. Khi tạo file với permission ban đầu, giá trị thực có thể khác yêu cầu do chính sách như umask. Nếu feature không được hỗ trợ, test nên đánh dấu không áp dụng hoặc skip có lý do, thay vì báo lỗi ứng dụng.
+Run assertions on POSIX permissions only if `supportsFileAttributeView("posix")` returns `true`. When creating a file with initial permissions, actual values may differ from requested ones due to policies like umask. If a feature is unsupported, tests should be marked inapplicable or skipped with a reason rather than reporting an application failure.
 
-### Case sensitivity và tên file
+### Case Sensitivity and File Names
 
-Không có một quy tắc case sensitivity chung cho mọi filesystem. Cùng một OS có thể gắn nhiều volume với semantics khác nhau. Hãy dùng thư mục tạm để probe thay vì hard-code giả định:
+There is no universal case-sensitivity rule across all filesystems. A single OS can mount multiple volumes with different semantics. Use a temporary directory to probe rather than hard-coding assumptions:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -385,30 +385,30 @@ System.out.println("alternateExists=" + alternateExists);
 System.out.println("sameFile=" + sameFile);
 ```
 
-Nếu `alternateCase` trỏ đến cùng file, filesystem xử lý tên không phân biệt hoa/thường cho probe đó. Nếu không tồn tại, có thể filesystem phân biệt hoa/thường. Dùng `Files.isSameFile(...)` để kiểm tra identity của file; `Path.equals(...)` chỉ so sánh biểu diễn path theo semantics của provider, không thay thế kiểm tra file identity.
+If `alternateCase` resolves to the same file, the filesystem treats names case-insensitively for that probe. If it does not exist, the filesystem may be case-sensitive. Use `Files.isSameFile(...)` to verify file identity; `Path.equals(...)` only compares path representations per provider semantics and does not replace a file-identity check.
 
-Ngoài case sensitivity, cần kiểm tra tên có dấu, Unicode normalization, ký tự bị cấm, reserved names, độ dài path, symlink và quyền truy cập. Những quy tắc này có thể phụ thuộc filesystem, mount option, quyền người dùng và phiên bản OS.
+Beyond case sensitivity, test accented names, Unicode normalization, forbidden characters, reserved names, path lengths, symlinks, and access permissions. These rules can depend on filesystem, mount options, user privileges, and OS version.
 
-### Symlink và permission không phải capability đồng nhất
+### Symlinks and Permissions Are Not Uniform Capabilities
 
-`Files.createSymbolicLink(...)` có thể không được hỗ trợ hoặc bị từ chối bởi quyền hệ điều hành. Trên một số môi trường Windows, tạo symlink còn phụ thuộc quyền hoặc Developer Mode; trên Unix, quyền và mount option cũng ảnh hưởng. Hãy phân loại `UnsupportedOperationException`, `AccessDeniedException` và lỗi I/O theo điều kiện môi trường, đồng thời giữ một test riêng trên hệ thống triển khai thực tế nếu ứng dụng bắt buộc dùng symlink.
+`Files.createSymbolicLink(...)` may be unsupported or rejected by OS privileges. In some Windows environments, creating symlinks depends on privileges or Developer Mode; on Unix, permissions and mount options also affect it. Classify `UnsupportedOperationException`, `AccessDeniedException`, and I/O errors according to environmental conditions, and keep a dedicated test on the real deployment target if the application strictly requires symlinks.
 
-## 8. Kiểm thử WatchService theo semantics, không theo event sequence cứng
+## 8. Testing `WatchService` by Semantics, Not Rigid Event Sequences
 
-`WatchService` theo dõi thay đổi của directory hoặc object được đăng ký. Provider có thể dùng native notification facility hoặc cơ chế polling. Vì vậy thời điểm nhận event, thứ tự, số event và khả năng phát hiện file tồn tại rất ngắn đều có thể khác giữa OS và provider.
+`WatchService` watches changes in a registered directory or object. Providers may use native notification facilities or polling mechanisms. Thus, event delivery timing, order, event count, and detection of very short-lived files can all differ across OSes and providers.
 
-Những điều không nên giả định:
+Things not to assume:
 
-- Một lần ghi file luôn tạo đúng một `ENTRY_MODIFY`.
-- `ENTRY_CREATE`, `ENTRY_MODIFY` và `ENTRY_DELETE` luôn đến theo một thứ tự cụ thể.
-- Event được nhận ngay lập tức.
-- Mọi thay đổi trên remote filesystem đều được phát hiện.
-- File tạo rồi xóa rất nhanh luôn được phát hiện bởi provider dùng polling.
-- Event modify có nghĩa chương trình ghi file đã hoàn tất.
+- A single file write always produces exactly one `ENTRY_MODIFY`.
+- `ENTRY_CREATE`, `ENTRY_MODIFY`, and `ENTRY_DELETE` always arrive in a fixed order.
+- Events arrive instantaneously.
+- Every change on a remote filesystem is detected.
+- Files created and deleted very rapidly are always detected by a polling provider.
+- A modify event means the writing program has finished writing the file.
 
-Khi provider bỏ event vì quá tải, `WatchService` có thể phát `OVERFLOW`. Khi nhận `OVERFLOW`, consumer phải quét lại trạng thái directory để đồng bộ, không cố suy ra các thay đổi đã mất từ danh sách event còn lại.
+When a provider drops events due to overload, `WatchService` can emit `OVERFLOW`. Upon receiving `OVERFLOW`, the consumer must rescan directory state to synchronize rather than trying to infer lost changes from remaining events.
 
-### Mẫu kiểm thử WatchService
+### `WatchService` Test Pattern
 
 ```java
 import java.nio.file.Files;
@@ -460,7 +460,7 @@ try (WatchService watcher = directory.getFileSystem().newWatchService()) {
                 createObserved = true;
             }
 
-            // event.count() có thể lớn hơn 1 nếu event được gộp.
+            // event.count() can be greater than 1 if events were coalesced.
         }
 
         if (!key.reset()) {
@@ -479,96 +479,96 @@ try (WatchService watcher = directory.getFileSystem().newWatchService()) {
         }
     }
 
-    // Dùng trạng thái file thực tế để xác nhận hậu điều kiện.
+    // Use actual file state to verify postconditions.
     if (!Files.exists(createdFile)) {
         throw new AssertionError("Created file is missing");
     }
 }
 ```
 
-Trong test thực tế, có thể cần lặp `poll(...)` đến deadline để nhận các event liên quan, vì một key có thể được signal nhiều lần và một event có thể đại diện nhiều lần xảy ra qua `count()`. Không chờ vô hạn; dùng timeout và log provider/OS khi thất bại. Với `OVERFLOW`, rescan là bước đồng bộ bắt buộc.
+In real tests, you may need to loop `poll(...)` until a deadline to receive relevant events, because a key can be signalled multiple times and an event can represent multiple occurrences via `count()`. Do not wait indefinitely; use a timeout and log the provider/OS on failure. On `OVERFLOW`, rescanning is a mandatory synchronization step.
 
-`FileSystem.newWatchService()` là optional operation với filesystem provider nói chung; provider không hỗ trợ có thể ném `UnsupportedOperationException`. Default provider của JDK phải hỗ trợ WatchService, nhưng các chi tiết quan sát vẫn phụ thuộc OS, filesystem và local/remote storage.
+`FileSystem.newWatchService()` is an optional operation for filesystem providers in general; unsupported providers may throw `UnsupportedOperationException`. The JDK's default provider must support `WatchService`, but observation details still depend on OS, filesystem, and local/remote storage.
 
-## 9. Ma trận kiểm thử đa môi trường
+## 9. Multi-Environment Test Matrix
 
-Không cần chạy mọi tổ hợp đầy đủ nếu chi phí quá lớn. Chọn ma trận bao phủ các khác biệt có ảnh hưởng đến ứng dụng:
+You do not need to run every full Cartesian combination if costs are too high. Pick a matrix covering the variations that affect the application:
 
-| Trục | Bộ test đề xuất | Điều cần xác nhận |
+| Axis | Recommended Test Set | What to Verify |
 | --- | --- | --- |
-| OS | Windows, Linux, macOS | Path, permissions, symlink, file store và WatchService |
-| JDK | JDK 27 build/vendor production; thêm JDK được hỗ trợ khác nếu cần | Locale data, TZDB, charset behavior và runtime compatibility |
-| Locale | `vi-VN`, `en-US`, `de-DE`, `Locale.ROOT` | Decimal/grouping, date format, display names, parsing |
-| Timezone | `UTC`, `Asia/Ho_Chi_Minh`, `America/New_York` hoặc vùng DST của nghiệp vụ | Default timezone, offset, gap/overlap và conversion instant/local |
-| Charset | UTF-8 tường minh; default charset; `COMPAT` chỉ khi cần kiểm tra migration trên JDK hỗ trợ | File round-trip, import/export, console riêng |
-| Filesystem | Default local FS; provider phụ trợ được ứng dụng dùng; network mount nếu có | Case, Unicode names, attribute views, symlink, file locking |
-| WatchService | Local directory; network/provider khác nếu triển khai hỗ trợ | Event latency, coalescing, overflow, reset và rescan |
+| OS | Windows, Linux, macOS | Paths, permissions, symlinks, file stores, and `WatchService` |
+| JDK | Production JDK 27 build/vendor; other supported JDKs if needed | Locale data, TZDB, charset behavior, and runtime compatibility |
+| Locale | `vi-VN`, `en-US`, `de-DE`, `Locale.ROOT` | Decimal/grouping, date formats, display names, parsing |
+| Timezone | `UTC`, `Asia/Ho_Chi_Minh`, `America/New_York`, or business DST zones | Default timezone, offsets, gaps/overlaps, and instant/local conversions |
+| Charset | Explicit UTF-8; default charset; `COMPAT` only when testing migration on supporting JDKs | File round-trips, import/export, console separately |
+| Filesystem | Default local FS; auxiliary providers used by app; network mounts if any | Case, Unicode names, attribute views, symlinks, file locking |
+| `WatchService` | Local directories; other/network providers if supported in deployment | Event latency, coalescing, overflow, reset, and rescan |
 
-Một pipeline CI hợp lý có thể chạy unit tests với locale/timezone/charset được pin trên mọi OS, sau đó chạy integration tests riêng cho filesystem và WatchService trên từng runner. Nếu production dùng NFS, SMB, container bind mount hoặc volume của cloud provider, cần có một stage chạy trên loại storage tương ứng; local filesystem test không đại diện cho remote storage.
+A sensible CI pipeline can run unit tests with pinned locale/timezone/charset on every OS, then run dedicated integration tests for filesystem and `WatchService` on each runner. If production uses NFS, SMB, container bind mounts, or cloud provider volumes, include a stage running on that corresponding storage type; local filesystem tests do not represent remote storage.
 
-## 10. Tách unit test, integration test và process-default test
+## 10. Separating Unit Tests, Integration Tests, and Process-Default Tests
 
-| Loại test | Mục tiêu | Cách cấu hình |
+| Test Type | Objective | How to Configure |
 | --- | --- | --- |
-| Unit test | Kiểm tra thuật toán định dạng, chuyển đổi thời gian, parsing | Truyền `Locale`, `ZoneId`, `Clock`, `Charset` tường minh |
-| TZDB integration test | Kiểm tra quy tắc vùng thật và DST | Chọn region ID, ghi JDK/TZDB version, xác định expected transitions |
-| Process-default test | Kiểm tra default locale/timezone/charset được JVM phát hiện | Fork JVM mới với `-Duser.*`, `-Dfile.encoding` khi phù hợp |
-| Filesystem integration test | Kiểm tra provider, attributes, permissions, symlink, path | Temp directory trên đúng file store và OS mục tiêu |
-| WatchService integration test | Kiểm tra event notification và rescan | Directory tồn tại trên provider mục tiêu, bounded timeout và overflow handling |
+| Unit test | Verify formatting algorithms, time conversions, parsing | Pass explicit `Locale`, `ZoneId`, `Clock`, `Charset` |
+| TZDB integration test | Verify real region rules and DST | Pick region IDs, record JDK/TZDB version, specify expected transitions |
+| Process-default test | Verify JVM-detected default locale/timezone/charset | Fork a new JVM with `-Duser.*`, `-Dfile.encoding` as appropriate |
+| Filesystem integration test | Verify provider, attributes, permissions, symlinks, paths | Temp directory on target file store and OS |
+| `WatchService` integration test | Verify event notification and rescan | Existing directory on target provider, bounded timeout, and overflow handling |
 
-Đừng đổi default locale/timezone/charset toàn JVM trong các unit test chạy song song. Những giá trị global này nên được thiết lập khi process khởi động hoặc được truyền như dependency tường minh.
+Do not mutate JVM-wide default locale/timezone/charset in parallel unit tests. These global settings should be established at process startup or passed as explicit dependencies.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-- **Dùng `Locale.getDefault()` trong logic cần kết quả cố định:** truyền locale rõ ràng; dùng `Locale.ROOT` cho dữ liệu máy đọc.
-- **Chỉ test default FORMAT locale:** tên hiển thị có thể dùng DISPLAY locale riêng.
-- **So sánh nguyên văn localized output trên các JDK khác nhau:** locale data có thể thay đổi; pin JDK hoặc kiểm tra cấu trúc/giá trị đã parse.
-- **Dùng timezone abbreviation như `CST` hoặc `PST`:** chọn region ID IANA rõ ràng.
-- **Dùng `LocalDateTime.now()` trong test:** inject `Clock.fixed(...)` để kiểm soát thời điểm.
-- **Giả định local time luôn có đúng một offset:** kiểm tra gap và overlap bằng `ZoneRules.getValidOffsets(...)`.
-- **Bỏ qua thay đổi TZDB:** ghi phiên bản rules và kiểm thử lại khi nâng JDK hoặc cập nhật timezone data.
-- **Giả định default charset vẫn theo codepage của Windows:** JDK 18+ mặc định UTF-8; chỉ định charset trong mọi file/protocol contract.
-- **Đồng nhất charset file với charset console:** kiểm tra `stdout.encoding`, `stdin.encoding` hoặc `Console.charset()` khi test console.
-- **Hard-code dấu path hoặc giả định case sensitivity:** dùng `Path` theo thành phần và probe filesystem.
-- **Giả định POSIX/DOS attributes luôn có:** kiểm tra `FileStore.supportsFileAttributeView(...)` trước.
-- **Assert đúng một WatchService event:** chấp nhận event count/coalescing và không khóa cứng thứ tự.
-- **Bỏ qua `OVERFLOW`:** quét lại directory để đồng bộ trạng thái.
-- **Coi ENTRY_MODIFY là file đã ghi xong:** phối hợp với producer, dùng atomic rename hoặc giao thức file hoàn tất rõ ràng.
-- **Chỉ test local disk trong khi production dùng remote mount:** bổ sung integration test trên đúng loại storage.
+- **Using `Locale.getDefault()` in logic needing deterministic output:** pass an explicit locale; use `Locale.ROOT` for machine-readable data.
+- **Testing only the default FORMAT locale:** display names can use a separate DISPLAY locale.
+- **Comparing localized output verbatim across different JDKs:** locale data can change; pin the JDK or verify structure/parsed values.
+- **Using timezone abbreviations like `CST` or `PST`:** choose explicit IANA region IDs.
+- **Using `LocalDateTime.now()` in tests:** inject `Clock.fixed(...)` to control the point in time.
+- **Assuming a local time always has one offset:** check gaps and overlaps using `ZoneRules.getValidOffsets(...)`.
+- **Ignoring TZDB changes:** record rule versions and re-test when upgrading JDKs or updating timezone data.
+- **Assuming the default charset still follows Windows codepages:** JDK 18+ defaults to UTF-8; specify charsets in every file/protocol contract.
+- **Equating file charset with console charset:** inspect `stdout.encoding`, `stdin.encoding`, or `Console.charset()` when testing consoles.
+- **Hard-coding path separators or assuming case sensitivity:** build `Path` by components and probe the filesystem.
+- **Assuming POSIX/DOS attributes always exist:** check `FileStore.supportsFileAttributeView(...)` first.
+- **Asserting a single `WatchService` event:** allow event counts/coalescing and do not hard-code ordering.
+- **Ignoring `OVERFLOW`:** rescan the directory to synchronize state.
+- **Treating `ENTRY_MODIFY` as a completed file write:** coordinate with the producer, using atomic renames or an explicit completion protocol.
+- **Testing only on local disk when production uses remote mounts:** add integration tests on the actual storage type.
 
-## 12. Quy trình thiết kế test có thể tái lập
+## 12. Workflow for Designing Reproducible Tests
 
-1. Xác định hành vi nào phụ thuộc locale, timezone, charset, OS hoặc filesystem.
-2. Với logic thuần, truyền `Locale`, `ZoneId`, `Clock` và `Charset` tường minh.
-3. Với test default, fork process mới và pin system properties từ startup.
-4. Dùng ngày/giờ cố định; test normal, DST gap và overlap riêng biệt.
-5. Ghi nhận JDK build và TZDB version khi test phụ thuộc timezone rules thật.
-6. Dùng file/directory tạm trên filesystem mục tiêu; ghi nhận provider, FileStore và attribute views.
-7. Probe case sensitivity, symlink và permissions thay vì giả định theo tên OS.
-8. Với WatchService, chờ bằng timeout, xử lý event count và `OVERFLOW`, rồi đối chiếu trạng thái filesystem.
-9. Chạy CI trên OS, locale, timezone và storage đại diện cho production.
-10. Lưu environment snapshot cùng log test để có thể tái hiện lỗi.
+1. Identify which behaviors depend on locale, timezone, charset, OS, or filesystem.
+2. For pure logic, pass `Locale`, `ZoneId`, `Clock`, and `Charset` explicitly.
+3. For default-setting tests, fork a new process and pin system properties from startup.
+4. Use fixed dates/times; test normal times, DST gaps, and overlaps separately.
+5. Record the JDK build and TZDB version when tests depend on real timezone rules.
+6. Use temporary files/directories on the target filesystem; record provider, `FileStore`, and attribute views.
+7. Probe case sensitivity, symlinks, and permissions instead of guessing from OS names.
+8. For `WatchService`, wait with timeouts, handle event counts and `OVERFLOW`, and reconcile filesystem state.
+9. Run CI across OSes, locales, timezones, and storage representative of production.
+10. Archive the environment snapshot alongside test logs so failures can be reproduced.
 
-Kiểm thử đa môi trường tốt không cố làm mọi máy trả cùng một default. Nó tách biệt logic cần xác định với hành vi được phép phụ thuộc nền tảng, pin đầu vào khi cần tính tái lập và kiểm tra capabilities trước khi dùng tính năng tùy chọn. Cách làm này giúp phát hiện lỗi thực tế do locale, DST, encoding, filesystem và WatchService mà không biến các khác biệt hợp lệ của OS thành test failure giả.
+Good multi-environment testing does not try to force every machine to produce the same defaults. It separates deterministic logic from legitimately platform-dependent behavior, pins inputs where reproducibility is needed, and checks capabilities before relying on optional features. This approach catches real bugs caused by locale, DST, encoding, filesystem, and `WatchService` differences without turning valid OS variations into false test failures.
 
-## Tài liệu tham khảo
+## References
 
-- [Locale — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html) — default locale, DISPLAY/FORMAT categories, BCP 47 và locale data.
-- [DateTimeFormatter — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/format/DateTimeFormatter.html) — formatter với locale, zone và pattern tường minh.
-- [Clock — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html) — `fixed`, `offset` và dependency injection cho kiểm thử thời gian.
-- [ZoneId — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/ZoneId.html) — region IDs và system default timezone.
-- [ZoneRules — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/zone/ZoneRules.html) — valid offsets, transitions, gap và overlap.
-- [ZoneRulesProvider — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/zone/ZoneRulesProvider.html) — provider TZDB và phiên bản rules.
-- [Charset — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html) — default charset UTF-8 và `file.encoding`.
-- [Supported Encodings — Java SE 27](https://docs.oracle.com/en/java/javase/27/intl/supported-encodings.html) — default charset, `COMPAT`, native encoding và console stream encodings.
-- [FileSystems — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/FileSystems.html) — default filesystem và provider loading.
-- [FileSystem — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/FileSystem.html) — path factory, file stores, attribute views và WatchService.
-- [FileSystemProvider — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html) — provider SPI và scheme.
-- [Path — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html) — path components, provider association và interoperability.
-- [FileStore — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/FileStore.html) — kiểm tra supported attribute views.
-- [PosixFileAttributeView — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html) — POSIX permissions và umask.
+- [Locale — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html) — default locale, DISPLAY/FORMAT categories, BCP 47, and locale data.
+- [DateTimeFormatter — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/format/DateTimeFormatter.html) — formatters with explicit locale, zone, and patterns.
+- [Clock — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html) — `fixed`, `offset`, and dependency injection for time testing.
+- [ZoneId — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/ZoneId.html) — region IDs and system default timezone.
+- [ZoneRules — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/zone/ZoneRules.html) — valid offsets, transitions, gaps, and overlaps.
+- [ZoneRulesProvider — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/zone/ZoneRulesProvider.html) — TZDB provider and rule versions.
+- [Charset — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html) — default charset UTF-8 and `file.encoding`.
+- [Supported Encodings — Java SE 27](https://docs.oracle.com/en/java/javase/27/intl/supported-encodings.html) — default charset, `COMPAT`, native encoding, and console stream encodings.
+- [FileSystems — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/FileSystems.html) — default filesystem and provider loading.
+- [FileSystem — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/FileSystem.html) — path factory, file stores, attribute views, and `WatchService`.
+- [FileSystemProvider — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html) — provider SPI and schemes.
+- [Path — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html) — path components, provider association, and interoperability.
+- [FileStore — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/FileStore.html) — checking supported attribute views.
+- [PosixFileAttributeView — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html) — POSIX permissions and umask.
 - [DosFileAttributeView — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/DosFileAttributeView.html) — DOS attributes.
-- [WatchService — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchService.html) — platform dependencies, event timing, remote filesystem và overflow.
-- [WatchKey — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchKey.html) — pollEvents, reset và lifecycle.
-- [WatchEvent — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchEvent.html) — event kind, count và context.
-- [JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400) — thay đổi default charset từ JDK 18.
+- [WatchService — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchService.html) — platform dependencies, event timing, remote filesystems, and overflow.
+- [WatchKey — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchKey.html) — `pollEvents`, `reset`, and lifecycle.
+- [WatchEvent — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchEvent.html) — event kind, count, and context.
+- [JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400) — change to the default charset since JDK 18.

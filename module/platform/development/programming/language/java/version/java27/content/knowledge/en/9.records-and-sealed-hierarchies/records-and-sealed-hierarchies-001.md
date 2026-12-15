@@ -1,18 +1,18 @@
-# Record, component và các thành viên được sinh tự động
+# Records, Components, and Automatically Generated Members
 
-> Phạm vi: Java 27, chương “Records và hệ phân cấp sealed”. Bài học tập trung vào cú pháp `record`, ý nghĩa của record component, các field/phương thức/constructor do trình biên dịch cung cấp và cách tùy chỉnh đúng hợp đồng. Record là tính năng chính thức từ Java 16 (JEP 395) và tiếp tục được hỗ trợ trong Java 27; các ví dụ dưới đây không cần bật preview.
+> Scope: Java 27, chapter “Records and Sealed Hierarchies”. This lesson focuses on `record` syntax, the meaning of record components, the fields/methods/constructors provided by the compiler, and how to customize them in accordance with the contract. Records have been a standard feature since Java 16 (JEP 395) and continue to be supported in Java 27; the examples below do not require enabling preview features.
 
-## 1. Record giải quyết vấn đề gì?
+## 1. What problem do records solve?
 
-Trong Java, nhiều kiểu dữ liệu chỉ cần mang một nhóm giá trị có tên: tọa độ, khoảng thời gian, kết quả tìm kiếm, yêu cầu đầu vào hoặc kết quả của một phép tính. Với lớp thông thường, lập trình viên phải lặp lại nhiều khai báo như field, constructor, accessor, `equals`, `hashCode` và `toString`.
+In Java, many data types simply need to carry a group of named values: coordinates, time intervals, search results, input requests, or the result of a calculation. With regular classes, developers have to repeat many declarations such as fields, constructors, accessors, `equals`, `hashCode`, and `toString`.
 
-`record` cho phép mô tả trực tiếp **dữ liệu cấu thành trạng thái** trong phần header. Trình biên dịch tạo các thành viên cần thiết theo một hợp đồng thống nhất:
+`record` lets you directly describe **the data that constitutes the state** in the header. The compiler generates the necessary members according to a unified contract:
 
 ~~~java
 public record Point(int x, int y) {}
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Point first = new Point(3, 5);
@@ -21,27 +21,27 @@ Point second = new Point(3, 5);
 System.out.println(first.x());        // 3
 System.out.println(first.y());        // 5
 System.out.println(first.equals(second)); // true
-System.out.println(first);            // dạng như Point[x=3, y=5]
+System.out.println(first);            // format like Point[x=3, y=5]
 ~~~
 
-Hai instance khác nhau vẫn có thể bằng nhau theo **giá trị các component**. Đây là hành vi khác với `equals` mặc định dựa trên identity của một lớp thông thường không tự override phương thức này.
+Two different instances can still be equal based on **the values of their components**. This differs from the default identity-based `equals` behavior of a regular class that does not override this method itself.
 
-Record phù hợp khi toàn bộ trạng thái của đối tượng được mô tả công khai bởi các component và đối tượng nên có ngữ nghĩa giá trị. Record không phải cơ chế tự động biến mọi đối tượng thành bất biến sâu; phần đó sẽ được làm rõ bên dưới.
+A record is suitable when the entire state of the object is publicly described by its components and the object should have value semantics. A record is not a mechanism that automatically makes every object deeply immutable; that aspect will be clarified below.
 
-## 2. Cú pháp và record component
+## 2. Syntax and record components
 
-Cú pháp tổng quát của một record:
+General syntax of a record:
 
 ~~~java
 [modifiers] record Name<TypeParameters>(
         ComponentType component1,
         ComponentType component2
 ) implements SomeInterface {
-    // constructor, method, static member nếu cần
+    // constructors, methods, static members if needed
 }
 ~~~
 
-Ví dụ với mô hình dữ liệu thực tế:
+Example with a practical data model:
 
 ~~~java
 import java.time.Instant;
@@ -54,15 +54,15 @@ public record AuditEvent(
 ) {}
 ~~~
 
-Mỗi khai báo trong cặp ngoặc sau tên record là một **record component**. Một component có:
+Each declaration inside the parentheses after the record name is a **record component**. A component has:
 
-- **Kiểu**: primitive như `int`, `boolean` hoặc kiểu tham chiếu như `String`, `Instant`, `List<String>`.
-- **Tên**: dùng để xác định field, tên accessor và tên tham số tương ứng của canonical constructor.
-- **Vị trí**: thứ tự khai báo ảnh hưởng thứ tự tham số constructor và thông tin thành phần phản ánh qua reflection.
-- **Annotation**, nếu có: có thể gắn lên component và, tùy `@Target`, được áp dụng cho field, accessor, tham số constructor hoặc kiểu sử dụng.
-- **Varargs** ở component cuối cùng, nếu cần; bản chất kiểu lưu trữ vẫn là mảng.
+- **Type**: a primitive such as `int`, `boolean`, or a reference type such as `String`, `Instant`, `List<String>`.
+- **Name**: used to determine the corresponding field, accessor name, and parameter name of the canonical constructor.
+- **Position**: the declaration order affects the constructor parameter order and the component information exposed via reflection.
+- **Annotations**, if any: can be placed on a component and, depending on `@Target`, applied to the field, accessor, constructor parameter, or type use.
+- **Varargs** on the last component, if needed; the underlying storage type is still an array.
 
-Ví dụ record generic và record không có component:
+Examples of a generic record and a record with no components:
 
 ~~~java
 record Pair<L, R>(L left, R right) {}
@@ -70,46 +70,46 @@ record Pair<L, R>(L left, R right) {}
 record Empty() {}
 ~~~
 
-Một record được phép có **0 component**. Hãy chỉ dùng dạng này khi mô hình nghiệp vụ thực sự cần một giá trị đánh dấu không chứa dữ liệu.
+A record is allowed to have **0 components**. Only use this form when the business domain genuinely needs a marker value that carries no data.
 
-### 2.1. Component khác với field khai báo thủ công
+### 2.1. Components differ from manually declared fields
 
-Khai báo `record Point(int x, int y) {}` cho trình biên dịch đủ thông tin để tạo các thành viên tương tự bảng sau:
+The declaration `record Point(int x, int y) {}` gives the compiler enough information to generate members analogous to the following table:
 
-| Khai báo trong header | Thành viên được cung cấp | Cách sử dụng |
+| Declaration in the header | Provided member | Usage |
 | --- | --- | --- |
-| `int x` | Field instance `private final int x` | Chỉ đọc nội bộ record |
+| `int x` | Instance field `private final int x` | Read only inside the record |
 | `int x` | Accessor `public int x()` | `point.x()` |
-| `int y` | Field instance `private final int y` | Chỉ đọc nội bộ record |
+| `int y` | Instance field `private final int y` | Read only inside the record |
 | `int y` | Accessor `public int y()` | `point.y()` |
-| Danh sách `(int x, int y)` | Canonical constructor tương ứng | `new Point(3, 5)` |
-| Toàn bộ component | `equals`, `hashCode`, `toString` | So sánh, băm, hiển thị |
+| Parameter list `(int x, int y)` | Corresponding canonical constructor | `new Point(3, 5)` |
+| All components | `equals`, `hashCode`, `toString` | Comparison, hashing, string representation |
 
-Đây là **diễn giải về thành viên và hành vi**, không phải gợi ý tự viết lại toàn bộ các field bên trong record. Các field component do compiler khai báo ngầm; bạn không được khai báo trùng chúng trong phần thân.
+This is an **explanation of members and behavior**, not a suggestion to manually rewrite all the fields inside a record. Component fields are implicitly declared by the compiler; you must not declare duplicates of them in the body.
 
-Một record component không phải là một field do người dùng tự khai báo, cũng không phải là một constructor parameter được viết trong record body. Nó là thành phần của **record descriptor**; từ descriptor đó, Java suy ra các thành viên liên quan.
+A record component is neither a user-declared field nor a constructor parameter written in the record body. It is part of the **record descriptor**; from that descriptor, Java derives the related members.
 
-### 2.2. Quy tắc tên và vị trí
+### 2.2. Naming and position rules
 
-Tên component không được trùng nhau; một số tên trùng với phương thức không tham số của `Object` như `hashCode`, `toString`, `getClass`, `wait`, `notify` cũng không hợp lệ.
+Component names must not duplicate one another; certain names that match zero-argument methods of `Object` such as `hashCode`, `toString`, `getClass`, `wait`, `notify` are also invalid.
 
-Component kiểu varargs chỉ được phép ở vị trí cuối cùng:
+A varargs component is only permitted in the last position:
 
 ~~~java
 record Command(String name, String... arguments) {}
 ~~~
 
-`arguments` có kiểu thực tế `String[]`. Có thể gọi `new Command("copy", "a.txt", "b.txt")`, nhưng mảng là mutable và cần bảo vệ nếu muốn đối tượng thực sự bất biến.
+`arguments` has the actual type `String[]`. You can call `new Command("copy", "a.txt", "b.txt")`, but the array is mutable and must be protected if you want the object to be truly immutable.
 
-## 3. Canonical constructor được sinh tự động
+## 3. Automatically generated canonical constructor
 
-Một record luôn có một **canonical constructor** dùng để khởi tạo toàn bộ các component. Nếu bạn không tự khai báo, compiler cung cấp constructor với tham số tương ứng **đúng kiểu và đúng thứ tự** trong header:
+A record always has a **canonical constructor** used to initialize all components. If you do not declare one yourself, the compiler provides a constructor with parameters corresponding **to the exact types and exact order** in the header:
 
 ~~~java
 public record Point(int x, int y) {}
 ~~~
 
-Về mặt hành vi khởi tạo, constructor ngầm tương đương với:
+In terms of initialization behavior, the implicit constructor is equivalent to:
 
 ~~~java
 public Point(int x, int y) {
@@ -118,13 +118,13 @@ public Point(int x, int y) {
 }
 ~~~
 
-Đoạn thứ hai chỉ minh họa phần thân của canonical constructor nếu được viết tường minh bên trong `Point`; không đặt nó thành constructor tự do ngoài record.
+The second snippet only illustrates the body of the canonical constructor if written explicitly inside `Point`; do not place it as a standalone constructor outside the record.
 
-Với record public, canonical constructor cần có mức truy cập public; với record không có modifier truy cập ở top level, constructor được sinh có package access. Nếu khai báo constructor một cách tường minh, mức truy cập của nó phải ít nhất rộng bằng record theo quy tắc JLS.
+For a public record, the canonical constructor needs public access; for a top-level record without an access modifier, the generated constructor has package access. If declared explicitly, its access level must be at least as permissive as the record according to JLS rules.
 
-### 3.1. Thêm kiểm tra đầu vào bằng compact canonical constructor
+### 3.1. Adding input validation with a compact canonical constructor
 
-Khi cần bảo đảm invariant, thường dùng **compact constructor**:
+When invariants need to be enforced, a **compact constructor** is commonly used:
 
 ~~~java
 import java.util.Objects;
@@ -144,17 +144,17 @@ public record UserProfile(String username, int age) {
 }
 ~~~
 
-Trong cú pháp `public UserProfile { ... }`:
+In the syntax `public UserProfile { ... }`:
 
-1. Java ngầm cung cấp các tham số có cùng tên và kiểu với component.
-2. Bạn kiểm tra hoặc chuẩn hóa **tham số** trong phần thân.
-3. Nếu constructor kết thúc bình thường, compiler tự gán giá trị cuối cùng của từng tham số vào field tương ứng, theo thứ tự component.
+1. Java implicitly provides parameters with the same names and types as the components.
+2. You validate or normalize the **parameters** in the body.
+3. If the constructor completes normally, the compiler automatically assigns the final value of each parameter to the corresponding field, in component order.
 
-Bạn không cần viết `this.username = username;` trong compact constructor và không được gán trực tiếp vào field component trong phần thân compact constructor.
+You do not need to write `this.username = username;` in a compact constructor, and you are not allowed to assign directly to a component field inside a compact constructor body.
 
-### 3.2. Chuẩn hóa component trước khi gán
+### 3.2. Normalizing components before assignment
 
-Compact constructor cho phép thay đổi giá trị tham số trước khi lưu:
+A compact constructor allows reassigning parameter values before storing them:
 
 ~~~java
 import java.util.Locale;
@@ -172,13 +172,13 @@ public record AccountCode(String value) {
 }
 ~~~
 
-Với `new AccountCode("  ab-12  ")`, `value()` trả về `"AB-12"`. Việc chuẩn hóa diễn ra **trước khi** dữ liệu được lưu trong field.
+With `new AccountCode("  ab-12  ")`, `value()` returns `"AB-12"`. Normalization takes place **before** the data is stored in the field.
 
-Điều kiện phải kiểm tra cần xuất phát từ nghiệp vụ. Chẳng hạn, việc ép chữ hoa chỉ phù hợp nếu mã tài khoản có quy tắc so sánh không phân biệt hoa/thường; không áp dụng cho mật khẩu, token hay dữ liệu phân biệt chữ hoa và chữ thường.
+The conditions checked must come from the business domain. For example, uppercasing is only appropriate if account codes follow case-insensitive comparison rules; do not apply it to passwords, tokens, or case-sensitive data.
 
-### 3.3. Canonical constructor đầy đủ
+### 3.3. Full canonical constructor
 
-Bạn cũng có thể viết đầy đủ tham số và gán field khi cần kiểm soát trình tự khởi tạo:
+You can also write the full parameter list and field assignments when you need to control the initialization sequence:
 
 ~~~java
 public record Rectangle(int width, int height) {
@@ -193,13 +193,13 @@ public record Rectangle(int width, int height) {
 }
 ~~~
 
-Canonical constructor đầy đủ cần khớp với descriptor của record, tuân thủ các hạn chế của canonical constructor như không generic, không có `throws` clause và không gọi constructor khác một cách tường minh.
+A full canonical constructor must match the record's descriptor and obey canonical constructor restrictions such as not being generic, having no `throws` clause, and not explicitly invoking another constructor.
 
-Chỉ được có **một** canonical constructor: chọn phiên bản ngầm, compact hoặc tường minh. Không khai báo đồng thời compact và một constructor đầy đủ cùng chữ ký.
+There can be only **one** canonical constructor: choose the implicit, compact, or explicit version. Do not declare both a compact constructor and a full constructor with the same signature.
 
-### 3.4. Constructor bổ sung phải chuyển tiếp đến canonical constructor
+### 3.4. Additional constructors must delegate to the canonical constructor
 
-Record có thể có constructor overload nhằm cung cấp giá trị mặc định:
+A record can have overloaded constructors to provide default values:
 
 ~~~java
 public record RetryPolicy(int maxAttempts, long delayMillis) {
@@ -215,11 +215,11 @@ public record RetryPolicy(int maxAttempts, long delayMillis) {
 }
 ~~~
 
-Một constructor không phải canonical phải gọi constructor khác của chính record bằng `this(...)`, cuối cùng đi qua canonical constructor. Như vậy mọi đường khởi tạo đều chịu cùng một hợp đồng và bước kiểm tra.
+A non-canonical constructor must invoke another constructor of the same record using `this(...)`, ultimately reaching the canonical constructor. This ensures every initialization path goes through the same contract and validation step.
 
-## 4. Accessor được sinh tự động
+## 4. Automatically generated accessors
 
-Với component `name` kiểu `String`, Java sinh accessor `public String name()`; với `active` kiểu `boolean`, accessor là `active()`.
+For a component `name` of type `String`, Java generates the accessor `public String name()`; for `active` of type `boolean`, the accessor is `active()`.
 
 ~~~java
 record Member(String name, boolean active) {}
@@ -229,13 +229,13 @@ System.out.println(member.name());   // Lan
 System.out.println(member.active()); // true
 ~~~
 
-Record không tự sinh các phương thức kiểu JavaBeans như `getName()` hay `isActive()`. Nếu một framework cần JavaBeans convention, cần kiểm tra khả năng hỗ trợ record của framework đó hoặc cấu hình mapping tương ứng.
+Records do not automatically generate JavaBeans-style methods such as `getName()` or `isActive()`. If a framework expects JavaBeans conventions, check that framework's support for records or configure the corresponding mapping.
 
-Accessor ngầm trả về **giá trị của field component**, không thực hiện defensive copy. Với reference component, nó trả cùng tham chiếu đã lưu. Đối với `String` hoặc `LocalDate`, cách này thường ổn vì các kiểu đó bất biến. Với mảng hoặc collection mutable, cần đánh giá thêm.
+An implicit accessor returns **the value of the component field** without making a defensive copy. For a reference component, it returns the same stored reference. For `String` or `LocalDate`, this is usually fine because those types are immutable. For arrays or mutable collections, further evaluation is needed.
 
-### 4.1. Ghi đè accessor và phép so sánh khi dữ liệu mutable
+### 4.1. Overriding accessors and equality when data is mutable
 
-Ví dụ record chứa `byte[]`:
+Example of a record containing `byte[]`:
 
 ~~~java
 import java.util.Arrays;
@@ -269,19 +269,19 @@ public record Payload(byte[] bytes) {
 }
 ~~~
 
-Constructor sao chép đầu vào; accessor trả bản sao ở đầu ra. Hai bước chặn việc caller thay đổi trạng thái qua mảng được chia sẻ. Trong ví dụ này, `equals` và `hashCode` cũng được viết tường minh theo **nội dung byte** để giữ hợp đồng giá trị của record khi tái tạo đối tượng từ accessor. `toString` chỉ cung cấp kích thước mà không in toàn bộ byte.
+The constructor copies the input; the accessor returns a copy on output. Both steps prevent the caller from mutating state through a shared array. In this example, `equals` and `hashCode` are also explicitly written based on **byte content** to preserve the record's value contract when reconstructing an object from its accessor. `toString` only provides the size without printing all the bytes.
 
-Nếu bỏ hai phương thức so sánh tùy chỉnh, record có mảng sẽ dùng `equals`/`hashCode` mặc định theo **identity của mảng**: một record được tạo lại từ `bytes()` sẽ chứa một mảng sao chép khác và không còn bằng record gốc. Vì vậy, defensive copy đơn thuần chưa đủ trong trường hợp này. Khi có thể, hãy ưu tiên kiểu component bất biến vốn đã có value equality phù hợp để không phải tự viết lại các phương thức này.
+If you omit those two custom comparison methods, a record with an array will use the default `equals`/`hashCode` based on **array identity**: a record reconstructed from `bytes()` will contain a different copied array and will no longer equal the original record. Therefore, defensive copying alone is not enough in this case. Whenever possible, prefer immutable component types that already have suitable value equality so you do not have to rewrite these methods yourself.
 
-### 4.2. Ràng buộc đối với accessor viết tường minh
+### 4.2. Constraints on explicitly written accessors
 
-Accessor tự viết phải là phương thức instance `public`, không tham số, có kiểu trả về đúng với component. Nó không được là generic method và không được có `throws` clause.
+A manually written accessor must be a `public` instance method with no parameters and a return type matching the component. It must not be a generic method and must not have a `throws` clause.
 
-Khi tự viết accessor, hãy giữ **tính minh bạch của record**: accessor phải biểu diễn chính xác component đã dùng để tạo đối tượng. Không âm thầm trả một giá trị khác với field, như cắt ngưỡng, ẩn dữ liệu hoặc thay đổi ý nghĩa của component. Nếu cần một góc nhìn biến đổi, hãy đặt tên phương thức khác như `displayName()` hay `maskedId()`.
+When writing an accessor explicitly, preserve **the transparency of the record**: the accessor must represent the exact component used to construct the object. Do not silently return a value different from the field, such as clamping thresholds, masking data, or changing the component's meaning. If you need a transformed view, give the method a different name such as `displayName()` or `maskedId()`.
 
-## 5. equals(Object) được sinh theo component
+## 5. Component-based generated equals(Object)
 
-Nếu không override, compiler cung cấp `equals(Object)` để so sánh hai instance của **cùng một record class** theo các component tương ứng.
+If not overridden, the compiler provides `equals(Object)` to compare two instances of **the same record class** by their corresponding components.
 
 ~~~java
 record ProductKey(String sku, int version) {}
@@ -290,20 +290,20 @@ var a = new ProductKey("SKU-01", 2);
 var b = new ProductKey("SKU-01", 2);
 var c = new ProductKey("SKU-01", 3);
 
-System.out.println(a == b);      // false: hai object khác nhau
-System.out.println(a.equals(b)); // true: component giống nhau
+System.out.println(a == b);      // false: two different objects
+System.out.println(a.equals(b)); // true: identical components
 System.out.println(a.equals(c)); // false
 ~~~
 
-Quy tắc ở mức khái niệm:
+Conceptual rules:
 
-- Với component tham chiếu, dùng ngữ nghĩa so sánh của `equals` tương ứng (có xử lý null).
-- Với primitive, áp dụng ngữ nghĩa so sánh của wrapper tương ứng, kể cả trường hợp `float` và `double`.
-- Việc so sánh dùng giá trị **field component**, không gọi accessor tùy chỉnh để lấy giá trị so sánh.
+- For reference components, the corresponding `equals` comparison semantics are used (with null handling).
+- For primitives, the comparison semantics of the corresponding wrapper are applied, including for `float` and `double`.
+- Comparison uses the **component field** values directly, without calling custom accessors to obtain the values to compare.
 
-### 5.1. Hai trường hợp dấu phẩy động đáng chú ý
+### 5.1. Two notable floating-point cases
 
-Đối với `double` và `float`, ngữ nghĩa sinh tự động giống `Double.compare`/`Float.compare` hơn là toán tử `==`:
+For `double` and `float`, the generated semantics behave like `Double.compare`/`Float.compare` rather than the `==` operator:
 
 ~~~java
 record Reading(double value) {}
@@ -317,9 +317,9 @@ System.out.println(
 ); // false
 ~~~
 
-NaN được coi bằng NaN theo hợp đồng `Double.compare`; `+0.0` và `-0.0` là các giá trị biểu diễn khác nhau nên không bằng nhau theo `equals` mặc định của record. Điều này giúp hợp đồng `equals`/`hashCode` nhất quán, ngay cả khi cách so sánh không giống `doubleValue1 == doubleValue2`.
+NaN is considered equal to NaN under the `Double.compare` contract; `+0.0` and `-0.0` have distinct representations and therefore are not equal under the default record `equals`. This keeps the `equals`/`hashCode` contract consistent, even though the comparison differs from `doubleValue1 == doubleValue2`.
 
-### 5.2. Mảng so sánh theo identity
+### 5.2. Arrays are compared by identity
 
 ~~~java
 record Blob(byte[] data) {}
@@ -330,11 +330,11 @@ var two = new Blob(new byte[] {1, 2});
 System.out.println(one.equals(two)); // false
 ~~~
 
-Mỗi mảng là một đối tượng khác nhau; `byte[]` không tự override `Object.equals` để so sánh nội dung. Tương tự, `hashCode` dựa trên hash của mảng, không tự gọi `Arrays.hashCode`. Nếu dùng record làm key, hãy ưu tiên component có hợp đồng `equals`/`hashCode` theo giá trị và có trạng thái bất biến.
+Each array is a different object; `byte[]` does not override `Object.equals` to compare contents. Similarly, `hashCode` is based on the array's hash rather than automatically calling `Arrays.hashCode`. If using a record as a key, prefer components that have a value-based `equals`/`hashCode` contract and immutable state.
 
-## 6. hashCode() được sinh theo component
+## 6. Component-based generated hashCode()
 
-Trình biên dịch cung cấp `hashCode()` dựa trên các component sao cho hai record bằng nhau phải có hash code bằng nhau. Ví dụ:
+The compiler provides `hashCode()` based on the components such that two equal records must have the same hash code. For example:
 
 ~~~java
 record Coordinate(int x, int y) {}
@@ -346,42 +346,42 @@ System.out.println(p1.equals(p2));           // true
 System.out.println(p1.hashCode() == p2.hashCode()); // true
 ~~~
 
-JLS không bảo đảm một **giá trị hash cụ thể** hoặc thuật toán phối hợp hash cố định để bạn lưu vào database hay truyền qua giao thức. Vì vậy:
+The JLS does not guarantee a **specific hash value** or a fixed hash-combining algorithm for you to persist to a database or transmit over a protocol. Therefore:
 
-- Không hard-code một giá trị hash mong đợi trong test.
-- Không dùng `hashCode()` làm mã định danh lâu dài hoặc checksum.
-- Không dựa vào hash code giữa các lần chạy/JDK khác nhau nếu tài liệu không cam kết.
-- Không thay đổi các đối tượng mutable được dùng trong component của record đang là key `HashMap`/`HashSet`.
+- Do not hard-code an expected hash value in tests.
+- Do not use `hashCode()` as a long-term identifier or checksum.
+- Do not rely on hash codes remaining identical across runs or different JDK versions unless documented as guaranteed.
+- Do not mutate mutable objects used in components of a record that is currently serving as a key in a `HashMap`/`HashSet`.
 
-Nếu override `equals`, cần override `hashCode` theo cùng cách hiểu về bình đẳng; nếu không, key có thể hoạt động sai trong cấu trúc hash-based.
+If you override `equals`, you must override `hashCode` according to the same notion of equality; otherwise, keys may behave incorrectly in hash-based data structures.
 
-## 7. toString() được sinh theo cấu trúc record
+## 7. Structure-based generated toString()
 
-`toString()` mặc định chứa tên record, tên component và biểu diễn giá trị của chúng:
+The default `toString()` includes the record name, component names, and string representations of their values:
 
 ~~~java
 record Coordinate(int x, int y) {}
 
 System.out.println(new Coordinate(8, 13));
-// Dạng thường thấy: Coordinate[x=8, y=13]
+// Typical format: Coordinate[x=8, y=13]
 ~~~
 
-Đây là biểu diễn tiện cho đọc log, debug và test thăm dò. **Không coi định dạng chuỗi của `toString` là giao thức serialization**: đặc tả cho phép chi tiết định dạng thay đổi, nên không parse chuỗi này để khôi phục dữ liệu. Dùng JSON mapper, định dạng nhị phân hoặc API encoding có hợp đồng khi cần giao tiếp giữa hệ thống.
+This representation is convenient for reading logs, debugging, and exploratory tests. **Do not treat the `toString` string format as a serialization protocol**: the specification allows formatting details to change, so do not parse this string to reconstruct data. Use a JSON mapper, binary format, or encoding API with a proper contract when communicating between systems.
 
-Nếu record mang mật khẩu, access token, số thẻ hoặc dữ liệu riêng tư, `toString()` mặc định có thể đưa giá trị component vào log. Trong trường hợp này, cân nhắc dùng lớp có mô hình dữ liệu phù hợp hơn, hoặc tự override `toString` để che/loại bỏ dữ liệu nhạy cảm. Hợp đồng `equals` và cấu trúc component vẫn cần được giữ nhất quán.
+If a record carries passwords, access tokens, card numbers, or private data, the default `toString()` may expose component values in logs. In that case, consider using a class with a more suitable data model, or override `toString` yourself to mask or omit sensitive data. The `equals` contract and component structure must still remain consistent.
 
-## 8. Các thành viên nào có thể viết thêm trong record?
+## 8. Which additional members can be written in a record?
 
-Record là một dạng class có quy tắc riêng. Bên cạnh các thành viên bắt buộc từ component, bạn có thể khai báo:
+A record is a kind of class with its own rules. Besides the required component-derived members, you can declare:
 
-- Phương thức instance bổ sung để biểu diễn tính toán **không thay đổi** record.
-- Phương thức `static` như factory, parser hoặc bộ kiểm tra.
-- Field `static` và khối khởi tạo `static` khi thực sự cần.
-- Các nested type và việc implement interface phù hợp.
-- Canonical constructor/constructor overload theo các quy tắc đã nêu.
-- Implement riêng `equals`, `hashCode`, `toString` và accessor khi có nhu cầu, nhưng phải giữ hợp đồng của record.
+- Additional instance methods representing computations that **do not mutate** the record.
+- `static` methods such as factories, parsers, or validators.
+- `static` fields and `static` initializers when genuinely needed.
+- Nested types and implementations of appropriate interfaces.
+- Canonical constructors / overloaded constructors according to the rules described.
+- Custom implementations of `equals`, `hashCode`, `toString`, and accessors when needed, while preserving the record contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record Money(long cents) {
@@ -403,33 +403,33 @@ public record Money(long cents) {
 }
 ~~~
 
-`plus` tạo một record mới, không sửa instance ban đầu. `Math.addExact` ngăn phép cộng số nguyên âm thầm tràn; điều đó quan trọng khi tiền đang được lưu theo đơn vị nhỏ nhất.
+`plus` creates a new record without modifying the original instance. `Math.addExact` prevents integer addition from silently overflowing; that matters when money is stored in its smallest unit.
 
-### 8.1. Các giới hạn cần nhớ
+### 8.1. Restrictions to keep in mind
 
-Record:
+A record:
 
-- Ngầm là `final`; không thể được subclass.
-- Trực tiếp kế thừa `java.lang.Record` và không được viết `extends` để chọn superclass khác.
-- Có thể `implements` một hoặc nhiều interface.
-- Không được khai báo field instance bổ sung (non-static), instance initializer, hoặc phương thức `abstract`/`native` trong body.
-- Không thể khai báo thành `abstract`, `sealed` hay `non-sealed`.
-- Không có setter mặc định và không gán lại được các field component `final` sau khi khởi tạo.
+- Is implicitly `final`; it cannot be subclassed.
+- Directly extends `java.lang.Record` and cannot have an `extends` clause to choose another superclass.
+- Can `implements` one or more interfaces.
+- Cannot declare additional (non-static) instance fields, instance initializers, or `abstract`/`native` methods in its body.
+- Cannot be declared `abstract`, `sealed`, or `non-sealed`.
+- Has no default setters, and `final` component fields cannot be reassigned after initialization.
 
-Bảng phân biệt:
+Comparison table:
 
-| Mục đích | Record | Class thông thường |
+| Purpose | Record | Regular class |
 | --- | --- | --- |
-| Mô hình dữ liệu có cấu trúc và hợp đồng theo giá trị | Rất phù hợp | Có thể nhưng viết nhiều thành viên |
-| Cần nhiều field instance ẩn không nằm trong hợp đồng dữ liệu | Không phù hợp | Phù hợp |
-| Cần kế thừa class hoặc thay đổi trạng thái thường xuyên | Không phù hợp | Phù hợp |
-| Implement interface | Có | Có |
-| Tham gia một sealed hierarchy với vai trò nhánh cuối | Có, vì record ngầm final | Có, theo quy tắc permits |
-| Cần giữ state mutable trong component | Cần cân nhắc kỹ | Cũng cần kiểm soát ownership |
+| Structured data model with value contract | Very suitable | Possible, but requires writing many members |
+| Need many hidden instance fields outside the data contract | Not suitable | Suitable |
+| Need class inheritance or frequent state mutation | Not suitable | Suitable |
+| Implement interfaces | Yes | Yes |
+| Participate in a sealed hierarchy as a leaf branch | Yes, because records are implicitly final | Yes, according to `permits` rules |
+| Need to hold mutable state in components | Requires careful consideration | Also requires ownership control |
 
-## 9. Record không đồng nghĩa với bất biến sâu
+## 9. Records do not imply deep immutability
 
-Các field tương ứng với component luôn là `private final`, nhưng nếu kiểu component là mảng, collection mutable hoặc một đối tượng có setter, dữ liệu bên trong vẫn có thể thay đổi:
+Component fields are always `private final`, but if a component's type is an array, a mutable collection, or an object with setters, the underlying data can still change:
 
 ~~~java
 import java.util.List;
@@ -444,7 +444,7 @@ items.add("pen");
 System.out.println(cart.items()); // [book, pen]
 ~~~
 
-Giải pháp với collection chứa phần tử immutable là sao chép cấu trúc tại constructor:
+The solution for a collection containing immutable elements is to copy the structure in the constructor:
 
 ~~~java
 import java.util.List;
@@ -459,22 +459,22 @@ public record Cart(List<String> items) {
 }
 ~~~
 
-`List.copyOf` tạo snapshot không cho phép thay đổi cấu trúc danh sách. Với `List<String>`, phần tử `String` bất biến nên đối tượng đủ ổn định trong trường hợp này. Với `List<MutableItem>`, `List.copyOf` chỉ sao chép nông; cần xử lý từng phần tử.
+`List.copyOf` creates a snapshot that does not allow structural modification of the list. With `List<String>`, `String` elements are immutable, so the object is sufficiently stable in this case. With `List<MutableItem>`, `List.copyOf` only performs a shallow copy; individual elements must be handled as well.
 
-**Đặc biệt:** việc ghi đè accessor để trả một bản sao không thay đổi ngữ nghĩa `equals`/`hashCode` mặc định: chúng vẫn dựa trên field component gốc. Hãy thiết kế rõ liệu record có ngữ nghĩa theo identity, theo nội dung hay có kiểu component phù hợp hơn.
+**Important:** overriding an accessor to return a copy does not change the default `equals`/`hashCode` semantics: they are still based on the original component fields. Design explicitly whether the record has identity-based semantics, content-based semantics, or a more suitable component type.
 
-## 10. Hợp đồng tính minh bạch của record
+## 10. The record transparency contract
 
-Theo tài liệu `java.lang.Record`, một record là carrier có thể quan sát được các component. Một bất biến quan trọng là:
+According to the `java.lang.Record` documentation, a record is a transparent carrier of its observable components. An important invariant is:
 
 ~~~java
 R copy = new R(original.c1(), original.c2(), /* ... */);
-boolean same = original.equals(copy); // phải true
+boolean same = original.equals(copy); // must be true
 ~~~
 
-Đây là cách diễn đạt tổng quát; `R`, `c1`, `c2` là tên tượng trưng, không phải một đoạn chương trình Java có thể biên dịch nguyên xi.
+This is a general formulation; `R`, `c1`, and `c2` are placeholder names, not a standalone compilable Java snippet.
 
-Ví dụ **thiết kế sai**:
+Example of a **flawed design**:
 
 ~~~java
 record Score(int value) {
@@ -488,7 +488,7 @@ var copied = new Score(original.value());
 System.out.println(original.equals(copied)); // false
 ~~~
 
-Accessor `value()` âm thầm cắt giá trị 130 thành 100, làm vi phạm kỳ vọng tái tạo record từ component. Cách tốt hơn là chuẩn hóa ngay tại constructor nếu miền dữ liệu chấp nhận:
+The `value()` accessor silently clamps 130 to 100, breaking the expectation of reconstructing a record from its components. A better approach is to normalize in the constructor if the domain allows it:
 
 ~~~java
 record Score(int value) {
@@ -498,13 +498,13 @@ record Score(int value) {
 }
 ~~~
 
-Hoặc giữ nguyên component và cung cấp phương thức `displayValue()` nếu muốn hiện giá trị khác trong UI.
+Or keep the component as-is and provide a `displayValue()` method if you want to display a different value in the UI.
 
-Một record phù hợp khi header thực sự là **mô tả dữ liệu công khai** của kiểu. Nếu cần giấu phần lớn state, duy trì invariant phụ thuộc vào state nội bộ khác, hay cung cấp identity khác với component, class thông thường có thể là mô hình rõ ràng hơn.
+A record is appropriate when the header is genuinely the **public data description** of the type. If you need to hide most of the state, maintain invariants depending on other internal state, or provide identity separate from components, a regular class may be a clearer model.
 
-## 11. Record generic, nested và local
+## 11. Generic, nested, and local records
 
-Record hỗ trợ tham số kiểu:
+Records support type parameters:
 
 ~~~java
 public record ApiResponse<T>(
@@ -513,14 +513,14 @@ public record ApiResponse<T>(
 ) {}
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 ApiResponse<String> response = new ApiResponse<>(200, "OK");
 System.out.println(response.body()); // OK
 ~~~
 
-Record cũng có thể là member type hoặc local type. Member record và local record ngầm là `static` về mặt ngữ nghĩa; chúng không giữ enclosing instance như inner class thông thường.
+Records can also be member types or local types. Member records and local records are implicitly `static` semantically; they do not hold a reference to an enclosing instance like ordinary inner classes.
 
 ~~~java
 public final class Geometry {
@@ -537,11 +537,11 @@ public final class Geometry {
 }
 ~~~
 
-Trong ví dụ này, `Point` là member record. Nếu độ lớn tọa độ có thể vượt giới hạn `int` khi bình phương, cần mở rộng thiết kế kết quả; các phép `Math.*Exact` chủ động báo lỗi tràn thay vì trả giá trị sai.
+In this example, `Point` is a member record. If coordinate magnitudes could exceed `int` limits when squared, the result design needs to be widened; the `Math.*Exact` operations actively report overflow errors instead of returning wrong values.
 
-## 12. Record trong sealed hierarchy
+## 12. Records in sealed hierarchies
 
-Một record có thể implement interface sealed và trở thành nhánh cuối của hệ phân cấp vì bản thân nó ngầm `final`:
+A record can implement a sealed interface and become a leaf branch of the hierarchy because it is itself implicitly `final`:
 
 ~~~java
 sealed interface PaymentResult
@@ -552,20 +552,20 @@ record Success(String receiptId) implements PaymentResult {}
 record Failure(String reason) implements PaymentResult {}
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- `PaymentResult` xác định tập nhánh được phép.
-- `Success` và `Failure` mô tả dữ liệu riêng cho từng trường hợp.
-- `Success` và `Failure` có các thành viên record được sinh như bình thường.
-- Khi bổ sung trường hợp mới, cần xem xét các nhánh sử dụng polymorphism/pattern matching.
+- `PaymentResult` defines the set of permitted branches.
+- `Success` and `Failure` describe the specific data for each case.
+- `Success` and `Failure` get the generated record members as usual.
+- When adding a new case, review the branches using polymorphism or pattern matching.
 
-Record không được tuyên bố là `sealed` vì bản thân record ngầm final. Sealed hierarchy có thể chứa nhiều loại nhánh khác nhau, và record là lựa chọn tự nhiên cho các trường hợp chỉ mang dữ liệu.
+A record cannot be declared `sealed` because a record is implicitly final. A sealed hierarchy can contain different kinds of branches, and records are a natural choice for data-carrying cases.
 
-## 13. Annotation trên record component
+## 13. Annotations on record components
 
-Bạn có thể gắn annotation cho component. Đích áp dụng (`@Target`) quyết định annotation có thể tồn tại tại component và có được truyền sang field, accessor, hoặc tham số canonical constructor được sinh hay không.
+You can attach annotations to components. The applicability target (`@Target`) determines whether an annotation can exist on the component and whether it propagates to the generated field, accessor, or canonical constructor parameter.
 
-Ví dụ định nghĩa annotation dành cho record component:
+Example defining an annotation targeting record components:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -582,21 +582,21 @@ import java.lang.annotation.Target;
 record Profile(@Label("display-name") String name) {}
 ~~~
 
-Annotation ở đây có thể được đọc bằng `Class.getRecordComponents()` và `RecordComponent.getAnnotation(...)`. Nó không tự động trở thành annotation của field hoặc accessor chỉ vì cùng mô tả một component: điều này còn phụ thuộc target. Nếu accessor được khai báo **tường minh**, annotation trên component cũng không tự động được truyền sang accessor tường minh.
+The annotation here can be read via `Class.getRecordComponents()` and `RecordComponent.getAnnotation(...)`. It does not automatically become an annotation on the field or accessor merely because they describe the same component: that depends on the target. If the accessor is declared **explicitly**, annotations on the component are also not automatically propagated to the explicit accessor.
 
-Điều này quan trọng khi dùng validation, serialization hoặc API documentation frameworks: không nên giả định mọi framework quét cùng vị trí annotation. Hãy kiểm tra phiên bản framework hiện tại và vị trí annotation mà nó hỗ trợ.
+This matters when using validation, serialization, or API documentation frameworks: do not assume every framework scans the same annotation location. Check your current framework version and the annotation locations it supports.
 
-## 14. Dùng reflection để đọc cấu trúc record
+## 14. Using reflection to inspect record structure
 
-Java cung cấp API reflection cho record:
+Java provides a reflection API for records:
 
-- `Class.isRecord()`: xác định một class là record.
-- `Class.getRecordComponents()`: lấy các component theo thứ tự khai báo.
-- `RecordComponent.getName()`, `getType()`, `getGenericType()`: lấy metadata về tên và kiểu.
-- `RecordComponent.getAccessor()`: lấy đối tượng `Method` tương ứng accessor.
-- `RecordComponent.getAnnotation(...)`: tra annotation tại component.
+- `Class.isRecord()`: determines whether a class is a record.
+- `Class.getRecordComponents()`: retrieves the components in declaration order.
+- `RecordComponent.getName()`, `getType()`, `getGenericType()`: retrieves metadata about names and types.
+- `RecordComponent.getAccessor()`: retrieves the `Method` object corresponding to the accessor.
+- `RecordComponent.getAnnotation(...)`: looks up an annotation on the component.
 
-Ví dụ đọc metadata:
+Example reading metadata:
 
 ~~~java
 import java.lang.reflect.RecordComponent;
@@ -619,21 +619,21 @@ public class RecordInspector {
 }
 ~~~
 
-`getRecordComponents()` trả về `null` nếu class không phải record, vì vậy nên kiểm tra `isRecord()` trước trong code tổng quát. Phản ánh được cấu trúc không có nghĩa là nên vượt qua encapsulation để sửa field final; dùng accessor và constructor công khai theo hợp đồng là hướng phù hợp.
+`getRecordComponents()` returns `null` if the class is not a record, so check `isRecord()` first in general-purpose code. Being able to inspect structure via reflection does not mean you should bypass encapsulation to mutate final fields; using the public accessors and constructor according to the contract is the proper approach.
 
-## 15. Record, serialization và thay đổi API
+## 15. Records, serialization, and API evolution
 
-Record là cấu trúc dữ liệu có **descriptor công khai**. Khi thêm, đổi tên hoặc đổi kiểu component, bạn đang thay đổi canonical constructor, accessor và ngữ nghĩa `equals`/`hashCode`/`toString`.
+A record is a data structure with a **public descriptor**. When you add, rename, or change the type of a component, you are changing the canonical constructor, accessors, and `equals`/`hashCode`/`toString` semantics.
 
-Vì vậy, một thay đổi tưởng nhỏ như:
+Therefore, a seemingly small change like:
 
 ~~~java
 record OrderSummary(String id, long totalCents) {}
-// Sau đó thêm component:
+// Later adding a component:
 // record OrderSummary(String id, long totalCents, String currency) {}
 ~~~
 
-có thể khiến caller cũ dùng constructor hai tham số không biên dịch. Nếu cần giữ source compatibility, có thể viết constructor overload chuyển tiếp đến canonical constructor mới:
+can cause old callers using the two-parameter constructor to fail compilation. If source compatibility needs to be preserved, you can write an overloaded constructor that delegates to the new canonical constructor:
 
 ~~~java
 record OrderSummary(String id, long totalCents, String currency) {
@@ -648,51 +648,51 @@ record OrderSummary(String id, long totalCents, String currency) {
 }
 ~~~
 
-Dù có overload, hợp đồng giá trị và cấu trúc serialized vẫn cần được xem xét khi đổi component.
+Even with an overload, the value contract and serialized structure still need to be reviewed when changing components.
 
-Record chỉ tham gia Java Object Serialization khi nó implement `Serializable`. Nếu dùng cơ chế này, Java xử lý record khác lớp thông thường và gọi canonical constructor khi deserialize. Với ứng dụng mới, hãy chọn định dạng giao tiếp có hợp đồng, schema và quản lý version phù hợp; không dùng chi tiết `toString()` như một định dạng lưu trữ.
+A record only participates in Java Object Serialization when it implements `Serializable`. When using this mechanism, Java treats records differently from ordinary classes and invokes the canonical constructor upon deserialization. For new applications, choose an interchange format with a proper contract, schema, and versioning strategy; do not use `toString()` details as a storage format.
 
-## 16. Những lỗi thường gặp
+## 16. Common pitfalls
 
-| Nhầm lẫn | Hậu quả | Cách xử lý |
+| Misconception | Consequence | Resolution |
 | --- | --- | --- |
-| Record tự tạo getter `getX()` | Gọi sai tên accessor | Dùng `x()` hoặc cấu hình mapper nếu framework cần |
-| Record tự động bất biến sâu | Component mảng/collection có thể bị sửa | Defensive copy và kiểm soát phần tử mutable |
-| `final` trên component nghĩa là nội dung object bất biến | Reference không đổi nhưng object con mutable | Chọn kiểu immutable hoặc sao chép phù hợp |
-| Record có thể khai báo field instance tùy ý | Lỗi biên dịch | Đặt trạng thái của record trong component; dùng class nếu cần state ẩn |
-| Compact constructor tự gán `this.x = x` | Lỗi biên dịch | Chỉ validate/normalize tham số; compiler sẽ gán field |
-| Accessor record là nơi biến đổi dữ liệu hiển thị | Vi phạm tính minh bạch/tái tạo | Giữ accessor phản ánh component, tạo phương thức riêng |
-| `equals` của record dùng `Arrays.equals` cho mảng | Hai mảng bằng nội dung vẫn không bằng nhau | Chọn kiểu component có value equality hoặc override đúng hợp đồng |
-| `toString` có định dạng cố định để parse | Phụ thuộc chi tiết không được cam kết | Dùng serialization/API có định dạng rõ |
-| Đổi tên/thứ tự component mà không kiểm tra caller | Phá vỡ constructor, accessor, equality | Review record descriptor như public API |
-| Dùng `hashCode` làm ID ổn định | Hash không được bảo đảm cố định | Dùng ID nghiệp vụ hoặc digest được định nghĩa riêng |
+| Records automatically generate `getX()` getters | Calling the wrong accessor name | Use `x()` or configure a mapper if a framework requires it |
+| Records are automatically deeply immutable | Array/collection components can be mutated | Use defensive copying and control mutable elements |
+| `final` on a component means object contents are immutable | The reference cannot change, but nested objects are mutable | Choose immutable types or copy appropriately |
+| Records can declare arbitrary instance fields | Compilation error | Put the record's state in components; use a class if hidden state is needed |
+| Compact constructor assigns `this.x = x` manually | Compilation error | Only validate/normalize parameters; the compiler assigns fields |
+| Record accessors are for transforming display data | Violates transparency/reconstruction | Keep accessors reflecting components; create a separate method |
+| Record `equals` uses `Arrays.equals` for arrays | Two arrays with equal contents are still unequal | Choose component types with value equality or override per the contract |
+| `toString` has a fixed format for parsing | Depends on unguaranteed implementation details | Use a serialization/API format with a well-defined schema |
+| Renaming/reordering components without checking callers | Breaks constructors, accessors, equality | Review the record descriptor as public API |
+| Using `hashCode` as a stable ID | Hash is not guaranteed to be fixed | Use a business ID or a separately defined digest |
 
-## 17. Checklist khi thiết kế và review record
+## 17. Checklist for designing and reviewing records
 
-- [ ] Record thực sự là carrier có các component mô tả đầy đủ trạng thái quan sát được.
-- [ ] Tên, kiểu và thứ tự component phản ánh đúng hợp đồng API.
-- [ ] Chọn `record` vì cần value semantics và tính minh bạch, không chỉ để giảm số dòng code.
-- [ ] Đã hiểu canonical constructor được sinh và khi nào cần viết compact constructor.
-- [ ] Đã validate null, miền giá trị và quan hệ giữa các component trong constructor.
-- [ ] Constructor bổ sung đều chuyển tiếp về canonical constructor.
-- [ ] Accessor được gọi bằng đúng tên component và không làm sai lệch dữ liệu.
-- [ ] Component mutable được bảo vệ; collection lồng nhau được đánh giá về shallow/deep copy.
-- [ ] `equals`/`hashCode` phản ánh đúng value semantics, đặc biệt với mảng và `float`/`double`.
-- [ ] Không dùng định dạng `toString` làm giao thức hoặc log thông tin nhạy cảm.
-- [ ] Nếu dùng annotation, đã kiểm tra `@Target` và cách framework đọc component.
-- [ ] Nếu dùng reflection, đã phân biệt record và non-record trước khi gọi `getRecordComponents()`.
-- [ ] Thay đổi component được review như thay đổi API/serialization schema.
-- [ ] Đã kiểm tra record phù hợp khi kết hợp sealed interface hoặc sealed hierarchy.
+- [ ] The record is genuinely a carrier whose components fully describe its observable state.
+- [ ] Component names, types, and order accurately reflect the API contract.
+- [ ] `record` is chosen because value semantics and transparency are needed, not merely to reduce lines of code.
+- [ ] The generated canonical constructor and when to write a compact constructor are clearly understood.
+- [ ] Null checks, value ranges, and relationships between components are validated in the constructor.
+- [ ] Every additional constructor delegates to the canonical constructor.
+- [ ] Accessors are called by exact component name and do not distort the data.
+- [ ] Mutable components are protected; nested collections are evaluated for shallow/deep copying.
+- [ ] `equals`/`hashCode` accurately reflect value semantics, especially with arrays and `float`/`double`.
+- [ ] `toString` format is not used as a protocol or to log sensitive information.
+- [ ] If annotations are used, `@Target` and how the framework reads components have been verified.
+- [ ] If reflection is used, records are distinguished from non-records before calling `getRecordComponents()`.
+- [ ] Component changes are reviewed like API/serialization schema changes.
+- [ ] Record suitability has been checked when combining with a sealed interface or sealed hierarchy.
 
-## 18. Nguồn tài liệu chính thức
+## 18. Official references
 
-- [JLS 27 — Record Classes, §8.10](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10) — định nghĩa record, component, field, accessor, constructor và các giới hạn.
-- [JLS 27 — Record Components, §8.10.1](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10.1) — cú pháp, kiểu, tên, varargs và annotation.
-- [JLS 27 — Record Members, §8.10.3](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10.3) — field, accessor, `equals`, `hashCode`, `toString`.
-- [JLS 27 — Record Constructor Declarations, §8.10.4](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10.4) — canonical constructor và compact constructor.
-- [Java SE 27 API — java.lang.Record](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html) — hợp đồng giá trị, thành viên bắt buộc và tính minh bạch.
-- [Java SE 27 API — java.lang.reflect.RecordComponent](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/RecordComponent.html) — reflection với component, kiểu, accessor và annotation.
-- [Java SE 27 API — Class](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html) — `isRecord()` và `getRecordComponents()`.
-- [JEP 395 — Records](https://openjdk.org/jeps/395) — cơ sở thiết kế và mốc records trở thành tính năng chính thức từ Java 16.
+- [JLS 27 — Record Classes, §8.10](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10) — record definition, components, fields, accessors, constructors, and restrictions.
+- [JLS 27 — Record Components, §8.10.1](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10.1) — syntax, types, names, varargs, and annotations.
+- [JLS 27 — Record Members, §8.10.3](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10.3) — fields, accessors, `equals`, `hashCode`, `toString`.
+- [JLS 27 — Record Constructor Declarations, §8.10.4](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10.4) — canonical constructors and compact constructors.
+- [Java SE 27 API — java.lang.Record](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html) — value contract, required members, and transparency.
+- [Java SE 27 API — java.lang.reflect.RecordComponent](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/RecordComponent.html) — reflection for components, types, accessors, and annotations.
+- [Java SE 27 API — Class](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html) — `isRecord()` and `getRecordComponents()`.
+- [JEP 395 — Records](https://openjdk.org/jeps/395) — design rationale and the milestone when records became a standard feature in Java 16.
 
-Record giúp Java mô hình hóa dữ liệu ngắn gọn mà vẫn giữ một hợp đồng giá trị có ý nghĩa. Lợi ích lớn nhất đến từ việc chọn component đúng, kiểm soát tính bất biến của dữ liệu được tham chiếu và để trình biên dịch cung cấp các thành viên nhất quán với descriptor của record.
+Records allow Java to model data concisely while preserving a meaningful value contract. The greatest benefit comes from choosing the right components, controlling the immutability of referenced data, and letting the compiler provide members consistent with the record descriptor.

@@ -1,46 +1,46 @@
-# Quan hệ giữa `var` và bytecode có kiểu tĩnh (Java 10+)
+# Relationship Between `var` and Statically Typed Bytecode (Java 10+)
 
-## 1. Câu trả lời cốt lõi
+## 1. The Core Answer
 
-Từ **Java 10 (JEP 286 — Local-Variable Type Inference)**, ta có thể viết:
+Starting in **Java 10 (JEP 286 — Local-Variable Type Inference)**, you can write:
 
 ~~~java
 var count = 40;
 ~~~
 
-thay cho:
+instead of:
 
 ~~~java
 int count = 40;
 ~~~
 
-Nhưng **`var` không tạo ra biến kiểu động**. Trình biên dịch `javac` xác định kiểu từ biểu thức khởi tạo ngay **lúc biên dịch**; trong ví dụ trên, kiểu của `count` chính xác là `int`. Khi sinh bytecode, compiler dùng các lệnh và tham chiếu kiểu bình thường của JVM, chẳng hạn `istore`, `iload`, `iadd` và kiểu `I` trong metadata gỡ lỗi. **Không tồn tại một kiểu dữ liệu JVM tên `var`** hay một opcode “`var`” dành riêng cho Local-Variable Type Inference.
+However, **`var` does not create a dynamically typed variable**. The `javac` compiler infers the type from the initializer expression **at compile time**; in the example above, `count`'s type is strictly `int`. When emitting bytecode, the compiler uses standard JVM instructions and type references, such as `istore`, `iload`, `iadd`, and type `I` in debug metadata. **There is no JVM data type named `var`** and no special "`var`" opcode dedicated to Local-Variable Type Inference.
 
-Bài thuộc nhóm **Biên dịch và kiểm chứng**, module **Java 10**. Nó tập trung vào mối liên hệ giữa:
-- Kiểu suy luận ở source code;
-- Kiểm tra kiểu tĩnh của compiler;
-- Các bytecode instructions và type descriptors trong file `.class`;
-- Thông tin gỡ lỗi **LocalVariableTable**, **LocalVariableTypeTable**;
-- **Bytecode verification** của JVM và giới hạn về generic erasure.
+This lesson belongs to **Compilation and Verification**, module **Java 10**. It focuses on the relationship between:
+- Inferred types in source code;
+- Compile-time static type checking;
+- Bytecode instructions and type descriptors inside `.class` files;
+- Debug info **`LocalVariableTable`** and **`LocalVariableTypeTable`**;
+- JVM **bytecode verification** and generic erasure boundaries.
 
-Nội dung được trình bày theo Java 10 và các JDK hiện đại (JDK 17, 21, 25). Ví dụ có thể biên dịch bằng JDK 17+ với `--release 10`, để quan sát bytecode tương thích với Java 10 mà không cần một JDK 10 đã cũ.
+Content is presented for Java 10 and modern JDKs (JDK 17, 21, 25). Examples can be compiled with JDK 17+ using `--release 10` to observe Java 10-compatible bytecode without needing an outdated JDK 10 installation.
 
-### Bạn sẽ hiểu được gì?
+### What Will You Understand?
 
-1. Tại sao `var` là **suy luận kiểu tại compile time**, không phải kiểu động như biến trong JavaScript.
-2. Tại sao sau khi suy luận, kiểu local variable **không tự thay đổi theo các lần gán**.
-3. Vì sao những lệnh bytecode như `istore`, `aload`, `invokevirtual` và method descriptors vẫn gắn với kiểu.
-4. Tại sao `javap` không cho thấy một “runtime type `var`”.
-5. Khi nào `var` và một khai báo tường minh cho ra bytecode tương đương về thao tác.
-6. Khi nào **kiểu suy luận cụ thể hơn một kiểu cha được ghi tường minh**, làm overload resolution và bytecode của lời gọi khác nhau.
-7. Generic type inference diễn ra trước **type erasure**, còn JVM sử dụng erased types để thực thi.
-8. Vai trò của compiler và bytecode verifier khác nhau ra sao.
-9. Cách quan sát bằng `javac -g`, `javap -c`, `javap -v`, `javap -s`.
-10. Những giới hạn của `var` và các lỗi biên dịch thường gặp.
+1. Why `var` is **compile-time type inference**, not dynamic typing like variables in JavaScript.
+2. Why, once inferred, a local variable's type **does not change across subsequent assignments**.
+3. Why bytecode instructions such as `istore`, `aload`, `invokevirtual`, and method descriptors remain statically typed.
+4. Why `javap` never reveals a "runtime type `var`".
+5. When `var` and an explicit declaration yield equivalent operational bytecode.
+6. When **an inferred type is more specific than an explicit supertype**, changing overload resolution and call-site bytecode.
+7. Generic type inference occurs before **type erasure**, while the JVM executes using erased types.
+8. How the roles of the compiler and the bytecode verifier differ.
+9. How to observe these details with `javac -g`, `javap -c`, `javap -v`, and `javap -s`.
+10. Limitations of `var` and common compile-time errors.
 
-**Kết luận ngay từ đầu:** `var` giúp viết source code ngắn hơn khi kiểu có thể được compiler suy ra. **Java vẫn là ngôn ngữ có kiểu tĩnh**. Bytecode và JVM không phải “đoán kiểu của `var` khi chương trình chạy”.
+**Upfront conclusion:** `var` shortens source code when the compiler can infer the type. **Java remains a statically typed language.** Neither bytecode nor the JVM has to "guess the type of `var` at runtime."
 
-## 2. Hình dung luồng từ source code tới JVM
+## 2. Visualizing the Flow from Source Code to JVM
 
 ~~~text
 Java source
@@ -50,7 +50,7 @@ Java source
     └── var total = count + 2;
     │
     ▼
-javac: Phân tích cú pháp và suy luận kiểu
+javac: Parsing and type inference
     │
     ├── count : int
     ├── name  : String
@@ -59,39 +59,39 @@ javac: Phân tích cú pháp và suy luận kiểu
     ▼
 javac: Type checking / overload resolution
     │
-    ├── Kiểm tra các phép gán, toán tử, method calls
-    ├── Từ chối kiểu không tương thích
-    └── Chọn đúng overload, thực hiện conversion cần thiết
+    ├── Checks assignments, operators, method calls
+    ├── Rejects incompatible types
+    └── Selects overloads, inserts necessary conversions
     │
     ▼
 Class file (.class)
     │
     ├── Bytecode instructions: iload, istore, iadd, aload, ...
     ├── Method/field descriptors: I, Ljava/lang/String;, ...
-    ├── Constant pool và các symbolic references
-    └── Metadata gỡ lỗi tùy chọn: local variable types/names
+    ├── Constant pool and symbolic references
+    └── Optional debug metadata: local variable types/names
     │
     ▼
 JVM: Load → Verify → Link → Execute / JIT
     │
-    ├── Verifier kiểm tra type safety của bytecode
-    ├── Interpreter/JIT thực thi các instructions
-    └── Object ở runtime vẫn có lớp thật của nó
+    ├── Verifier checks bytecode type safety
+    ├── Interpreter/JIT executes instructions
+    └── Runtime objects retain their actual runtime classes
 ~~~
 
-Quan sát quan trọng:
-- **Suy luận kiểu của `var` thuộc về Java compiler**, không phải trình bytecode verifier.
-- **Verifier kiểm tra bytecode có hợp lệ về kiểu hay không**, chứ không lặp lại cú pháp nguồn hay cố suy ra `var`.
-- Local variables được lưu trong **slots** của frame; bytecode có các lệnh tương ứng loại giá trị.
-- Runtime object có class identity thật; điều đó **không làm kiểu khai báo của biến local trở thành dynamic**.
+Key observations:
+- **`var` type inference belongs to the Java compiler**, not the bytecode verifier.
+- **The verifier checks whether bytecode is type-safe**, without re-reading source syntax or inferring `var`.
+- Local variables reside in frame **slots**; bytecode has instructions keyed to value categories.
+- A runtime object has an actual class identity; that **does not make the local variable's declared type dynamic**.
 
-**Hai nghĩa của từ “type inference” cần tách biệt:** JEP 286 là suy luận **kiểu Java ở cấp source**. JVM Specification đôi khi cũng nói về **type inference trong thuật toán verification cũ hoặc các quy tắc phân tích frame**; đó là hoạt động kiểm chứng file `.class`, **không phải tính năng `var` của Java 10**.
+**Two meanings of "type inference" must be kept separate:** JEP 286 is **Java source-level** type inference. The JVM Specification also refers to **type inference in legacy verification algorithms or frame analysis rules**; that refers to `.class` verification, **not Java 10's `var` feature**.
 
-## 3. `var` thực sự là gì trong ngôn ngữ Java?
+## 3. What Is `var` in the Java Language?
 
-`var` là một **reserved type name**, không phải keyword thông thường. Nó được dùng thay vị trí viết kiểu trong những khai báo local variable hợp lệ. Trình biên dịch dùng kiểu của **initializer** để xác định một kiểu tĩnh.
+`var` is a **reserved type name**, not a general keyword. It appears in place of a type name in valid local variable declarations. The compiler uses the type of the **initializer** to determine a static type.
 
-Ví dụ:
+Examples:
 
 ~~~java
 var number = 10;                         // int
@@ -103,60 +103,60 @@ var items = new java.util.ArrayList<String>();
                                         // ArrayList<String>
 ~~~
 
-Khi đã xác định được kiểu:
-- `number` là `int` trong suốt phạm vi sống của biến local.
-- `title` có kiểu tĩnh `String`, kể cả khi gán một `String` khác.
-- `value` có kiểu tĩnh `Integer`, không tự “nới” thành `Object` sau một phép gán.
-- `items` có kiểu tĩnh `ArrayList<String>`; compiler kiểm tra `add` và `get` theo generics.
+Once determined:
+- `number` is `int` throughout the local variable's scope.
+- `title` has static type `String`, even if assigned another `String`.
+- `value` has static type `Integer` and does not automatically widen to `Object` on reassignment.
+- `items` has static type `ArrayList<String>`; the compiler checks `add` and `get` via generics.
 
-Không được suy luận từ các lần gán về sau. Ví dụ:
+Inference does not inspect later assignments. Example:
 
 ~~~java
 var count = 5;    // int
-count = 6;        // hợp lệ
-// count = "six"; // lỗi biên dịch: String không thể gán cho int
+count = 6;        // valid
+// count = "six"; // compile error: String cannot be assigned to int
 ~~~
 
-Đây là đặc điểm **kiểu tĩnh**. Giá trị của biến có thể thay đổi, **kiểu tĩnh không đổi**.
+This is a hallmark of **static typing**. A variable's value can change, **its static type does not**.
 
-### `var` không tương đương với `Object`
+### `var` Is Not Equivalent to `Object`
 
 ~~~java
 var text = "hello";   // static type: String
 Object general = "hello";
 ~~~
 
-Với `text`, compiler cho phép gọi các phương thức của `String` (ví dụ `length()`). Với `general`, compiler chỉ nhìn thấy những members có sẵn ở `Object` trừ khi bạn thực hiện cast hoặc dùng cơ chế khác.
+With `text`, the compiler allows calling `String` methods (such as `length()`). With `general`, the compiler sees only members defined on `Object` unless you cast or use another mechanism.
 
 ~~~java
-System.out.println(text.length()); // hợp lệ
-// general.length();               // lỗi: Object không có length()
+System.out.println(text.length()); // valid
+// general.length();               // error: Object has no length()
 ~~~
 
-Một chương trình có thể chứa object `String` ở cả hai biến, nhưng **quy tắc truy cập members theo static type** khác nhau.
+Both variables may hold a `String` object at runtime, yet **member access rules depend on static type** and differ accordingly.
 
-## 4. Từ kiểu Java tới bytecode: primitive và reference
+## 4. From Java Types to Bytecode: Primitives and References
 
-JVM có hệ thống instruction set theo loại giá trị. Những lệnh thường thấy:
+The JVM instruction set distinguishes value categories. Common instructions:
 
-| Giá trị Java | Ví dụ source | Bytecode thường gặp | Diễn giải |
+| Java Value | Source Example | Common Bytecode | Interpretation |
 | --- | --- | --- | --- |
-| `int` | `var x = 1;` | `istore`, `iload`, `iadd` | Integer arithmetic/local slots |
+| `int` | `var x = 1;` | `istore`, `iload`, `iadd` | Integer arithmetic / local slots |
 | `long` | `var x = 1L;` | `lstore`, `lload`, `ladd` | 64-bit long |
 | `float` | `var x = 1.0f;` | `fstore`, `fload`, `fadd` | Float |
 | `double` | `var x = 1.0;` | `dstore`, `dload`, `dadd` | Double |
-| Reference | `var s = "hi";` | `astore`, `aload` | Lưu/tải tham chiếu |
-| `boolean` | `var ok = true;` | Thường có các lệnh nhóm `i` | Boolean dùng cơ chế int ở nhiều thao tác VM |
+| Reference | `var s = "hi";` | `astore`, `aload` | Store/load object reference |
+| `boolean` | `var ok = true;` | Usually `i`-group instructions | Booleans use int-category VM operations |
 
-Đây là **minh họa nhóm lệnh**, không có bảo đảm compiler luôn sinh đúng cùng một chuỗi instruction cho từng dòng Java: compiler có thể constant fold, tối ưu thứ tự, dùng opcode rút gọn và lựa chọn các instructions khác tùy biểu thức.
+This illustrates **instruction families**, with no guarantee that a compiler emits the exact same sequence for every Java line: compilers can perform constant folding, reorder evaluation, use compact opcodes, and select instructions depending on expressions.
 
-Với primitive `byte`, `short`, `char`, `boolean`, JVM không có bộ số học/local-variable instructions hoàn toàn tách biệt cho từng kiểu nguồn; nhiều thao tác sử dụng các instructions thuộc nhóm `int`. **“Có kiểu tĩnh” không có nghĩa luôn tồn tại đúng một opcode riêng cho từng kiểu Java source.**
+For primitives `byte`, `short`, `char`, and `boolean`, the JVM lacks separate arithmetic/local-variable instructions for every source type; many operations share `int`-category instructions. **"Statically typed" does not imply a distinct opcode for every Java source type.**
 
-### Type descriptors thông dụng
+### Common Type Descriptors
 
-Trong class file, **descriptors** là các chuỗi biểu diễn kiểu:
+Inside a class file, **descriptors** encode types as strings:
 
-| Java type | Descriptor |
+| Java Type | Descriptor |
 | --- | --- |
 | `int` | `I` |
 | `boolean` | `Z` |
@@ -172,16 +172,16 @@ Trong class file, **descriptors** là các chuỗi biểu diễn kiểu:
 | `String[]` | `[Ljava/lang/String;` |
 | `void` (return type) | `V` |
 
-Trong method descriptor:
-- `(I)I` là phương thức nhận `int`, trả `int`.
-- `(Ljava/lang/String;)V` nhận `String`, không trả giá trị.
-- `(Ljava/lang/Number;)V` và `(Ljava/lang/Integer;)V` là **hai descriptors khác nhau**.
+In method descriptors:
+- `(I)I` is a method taking `int` and returning `int`.
+- `(Ljava/lang/String;)V` takes `String` and returns no value.
+- `(Ljava/lang/Number;)V` and `(Ljava/lang/Integer;)V` are **two different descriptors**.
 
-Không có descriptor `var`. Nó đã được compiler xử lý **trước khi** file `.class` được tạo.
+There is no `var` descriptor. It is resolved by the compiler **before** the `.class` file is generated.
 
-## 5. Khi nào `var` và khai báo tường minh tương đương?
+## 5. When Are `var` and an Explicit Declaration Equivalent?
 
-Hai hàm:
+Two methods:
 
 ~~~java
 static int withVar() {
@@ -195,12 +195,12 @@ static int withExplicit() {
 }
 ~~~
 
-Trong cả hai:
-- `count` có kiểu `int`.
-- `return` có kiểu `int`.
-- Compiler có thể sinh chuỗi thao tác tương đương về ngữ nghĩa: đưa hằng `40` lên stack, lưu vào int local slot, tải lại, cộng `2`, trả `int`.
+In both:
+- `count` has type `int`.
+- `return` has type `int`.
+- The compiler can generate semantically equivalent operations: push constant `40` onto stack, store in an `int` local slot, load it back, add `2`, return `int`.
 
-Một kết quả `javap -c` **điển hình** cho phần thân một trong hai hàm:
+A **typical** `javap -c` output for either method body:
 
 ~~~text
 bipush        40
@@ -211,60 +211,60 @@ iadd
 ireturn
 ~~~
 
-**Các offsets có thể khác ở bản in đầy đủ, và ví dụ trên chỉ minh họa chuỗi lệnh, không phải một cam kết byte-for-byte của mọi compiler**. Các khác biệt như tên method, line numbers, metadata hoặc tối ưu có thể khiến **toàn bộ file class không giống hệt**, ngay cả khi thao tác runtime cho hai thân hàm tương đương.
+**Offsets may differ in full output, and this snippet illustrates instruction sequence rather than a byte-for-byte guarantee across all compilers.** Differences in method names, line numbers, metadata, or optimizations can prevent **entire class files from being identical**, even when runtime operations of the two bodies are equivalent.
 
-Nói chính xác hơn: **khi kiểu tĩnh suy luận trùng kiểu tường minh và các biểu thức/semantics khác giữ nguyên**, việc sử dụng `var` không cần một cơ chế “dynamic variable” mới ở JVM. Bytecode được tạo cho những giá trị và lời gọi đã được compiler kiểm tra kiểu.
+More precisely: **when the inferred static type matches the explicit type and other expressions/semantics remain identical**, using `var` introduces no "dynamic variable" mechanism in the JVM. Bytecode is emitted for values and calls already type-checked by the compiler.
 
-## 6. Khi nào `var` làm kiểu tĩnh cụ thể hơn một khai báo khác?
+## 6. When Does `var` Make the Static Type More Specific Than Another Declaration?
 
-Đừng hiểu “`var` có thể thay kiểu tường minh” là **mọi kiểu tường minh đều tương đương**.
+Do not interpret "`var` can replace an explicit type" as meaning **all explicit types behave identically**.
 
-Ví dụ:
+Example:
 
 ~~~java
 Number wide = Integer.valueOf(7);
 var precise = Integer.valueOf(7);
 ~~~
 
-Kiểu tĩnh:
-- `wide`: `Number` do lập trình viên ghi rõ.
-- `precise`: `Integer` do compiler suy ra từ `Integer.valueOf(7)`.
+Static types:
+- `wide`: `Number`, written explicitly by the programmer.
+- `precise`: `Integer`, inferred by the compiler from `Integer.valueOf(7)`.
 
-Giả sử có hai overload:
+Suppose two overloads exist:
 
 ~~~java
 static void choose(Number value)  { /* ... */ }
 static void choose(Integer value) { /* ... */ }
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
-choose(wide);    // compile-time chọn choose(Number)
-choose(precise); // compile-time chọn choose(Integer)
+choose(wide);    // compile-time picks choose(Number)
+choose(precise); // compile-time picks choose(Integer)
 ~~~
 
-**Tại sao?** Java giải quyết overload dựa trên **kiểu tĩnh của biểu thức tại call site**, không đợi đến runtime xem object là lớp gì rồi mới chọn overload.
+**Why?** Java resolves overloads using **the static type of expressions at the call site**, without waiting until runtime to inspect the object's class.
 
-Bytecode của lời gọi có thể tham chiếu các method descriptors khác nhau:
+Call-site bytecode can reference different method descriptors:
 
 ~~~text
 choose:(Ljava/lang/Number;)V
 choose:(Ljava/lang/Integer;)V
 ~~~
 
-Như vậy, **việc thay một kiểu tường minh là kiểu cha bằng `var` có thể làm bytecode của lời gọi khác đi** — vì **kiểu suy luận đã thay đổi overload resolution ở thời điểm biên dịch**, chứ không phải vì `var` gây dynamic dispatch.
+Thus, **replacing an explicit supertype declaration with `var` can change call-site bytecode** — because **the inferred type changed compile-time overload resolution**, not because `var` introduces dynamic dispatch.
 
-### Tách overload với override
+### Separating Overload from Override
 
-- **Overload:** compiler chọn method signature dựa trên static types, ví dụ `choose(Number)` và `choose(Integer)`.
-- **Override/virtual dispatch:** với instance methods có thể override, JVM có thể chọn implementation theo runtime class của receiver, nhưng **compile-time vẫn kiểm tra và cố định method signature được gọi**.
+- **Overload:** the compiler selects the method signature from static types, e.g., `choose(Number)` vs. `choose(Integer)`.
+- **Override / virtual dispatch:** for overridable instance methods, the JVM selects the implementation from the receiver's runtime class, yet **compile time still verifies and fixes the invoked method signature**.
 
-`var` **không thay đổi** quy tắc override. Khi gặp `invokevirtual` hoặc `invokeinterface`, runtime polymorphism vẫn hoạt động như trước Java 10.
+`var` **does not alter** overriding rules. With `invokevirtual` or `invokeinterface`, runtime polymorphism works just as it did before Java 10.
 
-## 7. Chương trình Java 17+ hoàn chỉnh để quan sát kết quả
+## 7. Complete Java 17+ Program to Observe Results
 
-Tạo file **VarStaticBytecodeDemo.java**:
+Create **`VarStaticBytecodeDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -316,14 +316,14 @@ public class VarStaticBytecodeDemo {
 }
 ~~~
 
-Tất cả cú pháp và API của chương trình đã có trong **Java 10**. Nếu đang có JDK 17+ và muốn sinh bytecode tương thích Java 10:
+All syntax and APIs in this program existed in **Java 10**. On JDK 17+ if you wish to emit Java 10-compatible bytecode:
 
 ~~~bash
 javac --release 10 -g VarStaticBytecodeDemo.java
 java VarStaticBytecodeDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 withVar=42
@@ -334,40 +334,40 @@ names=Lan, general=An
 flag=true
 ~~~
 
-**Giải thích:**
-1. `withVar` và `withExplicit` đều cộng `int`, cho `42`.
-2. `choose(wide)` gọi overload `Number`, dù object được giữ bên trong là `Integer`.
-3. `choose(precise)` gọi overload `Integer`, do compiler suy ra kiểu `Integer` từ initializer.
-4. `names` có kiểu tĩnh `ArrayList<String>`; `general` có kiểu tĩnh `List<String>`. Cả hai chứa `String`.
-5. `flag` có kiểu `boolean`, không phải kiểu runtime động.
+**Explanation:**
+1. `withVar` and `withExplicit` both add `int` values, returning `42`.
+2. `choose(wide)` calls the `Number` overload, even though the held object is an `Integer`.
+3. `choose(precise)` calls the `Integer` overload, because the compiler inferred `Integer` from the initializer.
+4. `names` has static type `ArrayList<String>`; `general` has static type `List<String>`. Both hold `String` elements.
+5. `flag` has static type `boolean`, not a dynamic runtime type.
 
-**Tại sao dùng `--release 10`?** Khi chạy trên compiler JDK 17+ có hỗ trợ target đó, `--release 10` giúp kiểm tra Java 10 language rules/API và sinh class file tương thích mức Java 10. File class Java 10 dùng **major version 54**. Cần nhớ: lệnh này không phải cách kiểm thử mọi hành vi runtime của JDK 10, chỉ là thiết lập compile target.
+**Why use `--release 10`?** When run on a JDK 17+ compiler supporting that target, `--release 10` checks Java 10 language rules/APIs and emits a Java 10-compatible class file. Java 10 class files use **major version 54**. Remember: this flag does not test all JDK 10 runtime behavior; it sets the compile target.
 
-Nếu chỉ quan tâm biên dịch/chạy trên JDK 17+, bạn cũng có thể dùng:
+If you only care about compiling and running on JDK 17+, you can also run:
 
 ~~~bash
 javac -g VarStaticBytecodeDemo.java
 java VarStaticBytecodeDemo
 ~~~
 
-Khi dùng lệnh thứ hai, **class-file version** theo target mặc định của compiler hiện tại, nhưng ý nghĩa `var` vẫn là suy luận kiểu tĩnh.
+With the second command, the **class-file version** follows the current compiler's default target, while `var` still means static type inference.
 
-## 8. Dùng `javap` để kiểm chứng bytecode
+## 8. Using `javap` to Verify Bytecode
 
-`javap` là công cụ đọc cấu trúc của file `.class`; nó **không chạy chương trình** để dò kiểu. Sau khi compile:
+`javap` reads the structure of `.class` files; it **does not execute the program** to probe types. After compilation:
 
 ~~~bash
 javap -c -p VarStaticBytecodeDemo
 ~~~
 
-Tùy chọn:
-- `-c`: disassemble `Code` attribute thành các instructions.
-- `-p`: hiển thị tất cả members, kể cả private (ở đây tiện cho tính nhất quán).
-- `-l`: hiển thị line và local variable tables nếu tồn tại.
-- `-s`: hiển thị internal type signatures/descriptors.
-- `-v`: hiển thị thông tin chi tiết class-file attributes và constant pool.
+Options:
+- `-c`: disassembles `Code` attributes into instructions.
+- `-p`: shows all members, including private ones (convenient for completeness here).
+- `-l`: displays line and local variable tables if present.
+- `-s`: displays internal type signatures/descriptors.
+- `-v`: displays detailed class-file attributes and constant pool.
 
-Thử thêm:
+Also try:
 
 ~~~bash
 javap -c -l -p VarStaticBytecodeDemo
@@ -375,16 +375,16 @@ javap -s -p VarStaticBytecodeDemo
 javap -v -p VarStaticBytecodeDemo
 ~~~
 
-### Kiểm tra hai phương thức `withVar` và `withExplicit`
+### Inspecting `withVar` and `withExplicit`
 
-Tìm các methods:
+Locate the methods:
 
 ~~~text
 static int withVar();
 static int withExplicit();
 ~~~
 
-Bạn có thể thấy những instructions thuộc nhóm sau:
+You will see instructions along the lines of:
 
 ~~~text
 bipush 40
@@ -395,44 +395,44 @@ iadd
 ireturn
 ~~~
 
-**Ý nghĩa:**
-- `bipush 40`: đưa số nguyên 40 lên operand stack.
-- `istore_0`: lưu giá trị int vào local slot số 0.
-- `iload_0`: tải từ slot 0.
-- `iconst_2`: đưa số 2 vào operand stack.
-- `iadd`: cộng hai int.
-- `ireturn`: trả một giá trị int.
+**Meaning:**
+- `bipush 40`: pushes integer 40 onto operand stack.
+- `istore_0`: stores `int` value into local slot 0.
+- `iload_0`: loads from slot 0.
+- `iconst_2`: pushes 2 onto operand stack.
+- `iadd`: adds two `int` values.
+- `ireturn`: returns an `int`.
 
-Trong bytecode thực, `istore_0` không mang chuỗi `count` hoặc `var`; **slot index** giúp định vị giá trị trong method frame. Nếu có debug info, `LocalVariableTable` mới có thể liên hệ slot, phạm vi bytecode, tên `count` và descriptor `I`.
+In actual bytecode, `istore_0` carries neither the string `count` nor `var`; the **slot index** locates the value in the method frame. Only when debug info is present can `LocalVariableTable` link the slot, bytecode range, name `count`, and descriptor `I`.
 
-### Kiểm tra hai overload
+### Inspecting Both Overloads
 
-Tìm những tham chiếu method:
+Locate the method references:
 
 ~~~text
 choose:(Ljava/lang/Number;)V
 choose:(Ljava/lang/Integer;)V
 ~~~
 
-Trong `main`, các lệnh gọi `invokestatic` cho overload `choose` có thể trỏ tới **hai method descriptors** này. Thông tin này chứng minh compiler đã **chọn signatures ở compile time**.
+Inside `main`, the `invokestatic` calls for `choose` point to **these two distinct method descriptors**. This proves the compiler **chose the signatures at compile time**.
 
-**Không có một opcode `var` trong class file.** Điều mà JVM biết là kiểu tham số/method descriptors, instruction constraints, operand stacks và local slots.
+**There is no `var` opcode in the class file.** What the JVM sees are parameter/method descriptors, instruction constraints, operand stacks, and local slots.
 
-### Một lệnh `javap` không phải bằng chứng benchmark
+### A `javap` Run Is Not a Benchmark
 
-Không thể từ việc hai hàm dùng các instruction gần giống nhau suy ra performance luôn bằng nhau trong mọi tình huống. JIT, constant folding, inlining, runtime profiling, CPU và workload có thể ảnh hưởng kết quả. Nhưng `var` tự nó **không thêm cơ chế dynamic typing bắt buộc tại runtime**.
+Do not infer from two methods having near-identical instructions that performance will always be equal in all scenarios. JIT, constant folding, inlining, runtime profiling, CPU, and workload all affect results. However, `var` itself **adds no mandatory runtime dynamic typing mechanism**.
 
-## 9. LocalVariableTable: kiểu ở bytecode có thể nhìn thấy thế nào?
+## 9. `LocalVariableTable`: How Can Bytecode Types Be Seen?
 
-Khi biên dịch với `-g`:
+When compiled with `-g`:
 
 ~~~bash
 javac --release 10 -g VarStaticBytecodeDemo.java
 ~~~
 
-compiler có thể phát ra các **thuộc tính debug tùy chọn**, trong đó có `LocalVariableTable`.
+the compiler can emit **optional debug attributes**, including `LocalVariableTable`.
 
-Một minh họa ý nghĩa của bảng (vị trí/length phụ thuộc output compiler):
+Illustration of table layout (exact offsets/lengths depend on compiler output):
 
 ~~~text
 LocalVariableTable:
@@ -440,17 +440,17 @@ LocalVariableTable:
       3       4     0 count  I
 ~~~
 
-Ở đây:
-- **Start/Length:** khoảng instruction offsets mà biến local được gắn với slot.
-- **Slot:** chỉ số local variable slot.
-- **Name:** tên biến nguồn `count`.
-- **Signature** trong cách hiển thị của `LocalVariableTable`: **JVM descriptor**, ở đây `I` = int.
+Here:
+- **Start/Length:** range of instruction offsets where the local variable maps to the slot.
+- **Slot:** local variable slot index.
+- **Name:** source variable name `count`.
+- **Signature** in `LocalVariableTable`'s display: the **JVM descriptor**, here `I` = `int`.
 
-**Bảng này không lưu một kiểu `var` cho JVM.** Nếu tên biến nguồn được giữ, đó là metadata gỡ lỗi; không phải thành phần quyết định dynamic type của local variable.
+**This table does not store a `var` type for the JVM.** Retaining source variable names is debug metadata, not something that determines a dynamic type for local variables.
 
-### Nếu không biên dịch với thông tin local variables?
+### What If Compiled Without Local Variable Info?
 
-Thử:
+Try:
 
 ~~~bash
 javac --release 10 -g:none VarStaticBytecodeDemo.java
@@ -458,73 +458,73 @@ javap -l -p VarStaticBytecodeDemo
 java VarStaticBytecodeDemo
 ~~~
 
-Với `-g:none`, các debug tables như `LocalVariableTable` có thể không được ghi, nhưng chương trình **vẫn chạy đúng như trước**.
+With `-g:none`, debug tables such as `LocalVariableTable` are omitted, yet the program **runs identically as before**.
 
-Đây là bằng chứng quan trọng:
-- `LocalVariableTable` là **optional debug information**.
-- JVM không cần phải đọc tên biến nguồn `count` để thực hiện các lệnh `iload/istore`.
-- Bytecode verifier có nguồn thông tin kiểu từ **instructions, descriptors và verification frames** theo JVMS, không phụ thuộc LocalVariableTable phải có.
+This is critical proof:
+- `LocalVariableTable` is **optional debug information**.
+- The JVM does not need to read the source name `count` to execute `iload`/`istore`.
+- The bytecode verifier obtains type information from **instructions, descriptors, and verification frames** per the JVMS, without relying on `LocalVariableTable` being present.
 
-**Cảnh báo khi thực hành:** Lệnh `javac -g:none` sẽ biên dịch lại file `.class` ở cùng vị trí. Nếu muốn xem cả hai variants đồng thời, hãy compile sang hai thư mục output riêng thay vì ghi đè vào cùng class file.
+**Practice warning:** `javac -g:none` overwrites the `.class` file in the same location. To examine both variants side by side, compile into two separate output directories instead of overwriting the same class file.
 
-## 10. LocalVariableTypeTable và generic erasure
+## 10. `LocalVariableTypeTable` and Generic Erasure
 
-Generic types là ví dụ dễ gây nhầm nhất. Với:
+Generic types are the easiest source of confusion. With:
 
 ~~~java
 var names = new java.util.ArrayList<String>();
 ~~~
 
-Compiler suy ra **`ArrayList<String>`**, không phải `ArrayList<Object>`. Nó kiểm tra:
+the compiler infers **`ArrayList<String>`**, not `ArrayList<Object>`. It checks:
 
 ~~~java
-names.add("Lan");   // hợp lệ
-// names.add(123);  // lỗi biên dịch: Integer không phù hợp String
+names.add("Lan");   // valid
+// names.add(123);  // compile error: Integer cannot match String
 ~~~
 
-Tại JVM class-file level, kiểu reference **erasure** thông thường là:
+At the JVM class-file level, the normal **erased** reference type is:
 
 ~~~text
 Ljava/util/ArrayList;
 ~~~
 
-Trong metadata gỡ lỗi, compiler có thể ghi thông tin generic của local variable trong **`LocalVariableTypeTable`**:
+In debug metadata, the compiler can record local generic information inside **`LocalVariableTypeTable`**:
 
 ~~~text
 Ljava/util/ArrayList<Ljava/lang/String;>;
 ~~~
 
-Hai thuộc tính cần phân biệt:
+Attributes to distinguish:
 
-| Thuộc tính | Nội dung | Có bắt buộc trong class file? |
+| Attribute | Contents | Mandatory in Class File? |
 | --- | --- | --- |
-| `LocalVariableTable` | Slot, scope, name và erased descriptor, ví dụ `Ljava/util/ArrayList;` | **Không** |
-| `LocalVariableTypeTable` | Generic signature của local dùng parameterized type hoặc type variables | **Không** |
-| `Signature` | Generic signature cho những cấu trúc class/member mà JVM spec định nghĩa | Không có nghĩa mọi generic local phải lưu ở đó |
-| `StackMapTable` | Verification types/frame states ở các điểm control-flow cần thiết theo phiên bản bytecode | Không phải bảng “tên var”; có thể vắng ở method tuyến tính |
+| `LocalVariableTable` | Slot, scope, name, and erased descriptor, e.g., `Ljava/util/ArrayList;` | **No** |
+| `LocalVariableTypeTable` | Generic signature of a local using a parameterized type or type variable | **No** |
+| `Signature` | Generic signature for class/member constructs defined by the JVM spec | Does not mean all generic locals are stored there |
+| `StackMapTable` | Verification types/frame states at control-flow merge points per bytecode version | Not a "`var` names" table; may be absent in linear methods |
 
-Để xem:
+To view them:
 
 ~~~bash
 javac --release 10 -g VarStaticBytecodeDemo.java
 javap -v -p VarStaticBytecodeDemo
 ~~~
 
-**Không khẳng định mọi compiler hoặc mọi local variable sẽ đều có một `LocalVariableTypeTable`.** Nó tùy thuộc debug information, kiểu generic và compiler. Khi dữ liệu generic không còn trong class file, chương trình vẫn có thể chạy; trình biên dịch đã thực hiện các kiểm tra source-level từ trước.
+**Do not claim every compiler or every local variable will always have a `LocalVariableTypeTable`.** It depends on debug settings, generic types, and compiler behavior. When generic metadata is absent from the class file, the program still runs; the compiler already performed source-level checks.
 
-### Tại sao Java generics vẫn có kiểu tĩnh dù bị xóa ở bytecode?
+### Why Are Java Generics Still Statically Typed Despite Erasure in Bytecode?
 
-- **Compiler:** kiểm tra `ArrayList<String>` chỉ thêm/đọc `String` đúng quy tắc Java.
-- **Class file/runtime:** nhiều thông tin generic được **erase** thành raw reference type và casts cần thiết.
-- **JVM:** kiểm tra tính an toàn của bytecode references và những type constraints còn được biểu diễn; nó không kiểm tra lại mọi tham số `<String>` như một generic runtime type parameter.
+- **Compiler:** enforces that `ArrayList<String>` only adds/reads `String` per Java rules.
+- **Class file / runtime:** most generic information is **erased** to raw reference types and inserted casts where needed.
+- **JVM:** enforces safety of bytecode references and remaining type constraints; it does not re-check every `<String>` type argument as a reified runtime type parameter.
 
-Ví dụ lời gọi `names.get(0)` có thể đi kèm **`checkcast java/lang/String`** trước khi dùng giá trị như `String` khi loại truy cập yêu cầu, bởi `List.get` sau erasure trả `Object`.
+For example, calling `names.get(0)` can emit **`checkcast java/lang/String`** before using the value as a `String` when needed by usage, because after erasure `List.get` returns `Object`.
 
-**Không suy ra generics là dynamic typing.** Generic constraints phần lớn được compiler đảm bảo ở source level; đó là một kiểu kiểm tra tĩnh, dù runtime generic arguments có thể bị xóa.
+**Do not conclude generics are dynamic typing.** Generic constraints are largely enforced by the compiler at source level; that is static checking even though runtime generic type arguments are erased.
 
-## 11. `var` với diamond `<>` ảnh hưởng suy luận kiểu như thế nào?
+## 11. How Does `var` with Diamond `<>` Affect Type Inference?
 
-So sánh:
+Compare:
 
 ~~~java
 java.util.List<String> strings =
@@ -533,43 +533,43 @@ java.util.List<String> strings =
 var objects = new java.util.ArrayList<>();
 ~~~
 
-Ở khai báo đầu, **target type** ở phía trái cung cấp ngữ cảnh giúp diamond `<>` suy ra `String`. Biến có kiểu tĩnh **`List<String>`**.
+In the first declaration, the **target type** on the left provides context allowing diamond `<>` to infer `String`. The variable has static type **`List<String>`**.
 
-Ở khai báo thứ hai, không có target type tường minh cho initializer theo cách tương tự. Biểu thức `new ArrayList<>()` thường được suy ra thành **`ArrayList<Object>`** và `objects` có static type ấy.
+In the second declaration, there is no explicit target type for the initializer in the same way. `new ArrayList<>()` typically infers **`ArrayList<Object>`**, and `objects` gets that static type.
 
-Do đó:
-
-~~~java
-objects.add("Lan"); // hợp lệ
-objects.add(123);   // hợp lệ vì element type là Object
-~~~
-
-Nhưng đối với `strings`:
+Consequently:
 
 ~~~java
-strings.add("Lan"); // hợp lệ
-// strings.add(123); // lỗi biên dịch
+objects.add("Lan"); // valid
+objects.add(123);   // valid because element type is Object
 ~~~
 
-**Kết luận:** `var` không “làm mất kiểu” một cách động. Nó khiến Java áp dụng quy tắc suy luận kiểu ở initializer **không có một khai báo kiểu tường minh làm target** trong tình huống này. Kiểu tĩnh cuối cùng có thể khác so với khai báo có target typing.
+Whereas for `strings`:
 
-Nếu muốn `var` nhưng vẫn giữ `String`, viết:
+~~~java
+strings.add("Lan"); // valid
+// strings.add(123); // compile error
+~~~
+
+**Conclusion:** `var` does not "lose types dynamically." It causes Java to apply type inference to the initializer **without an explicit declaration type acting as target** here. The final static type can differ from a declaration with target typing.
+
+If you want `var` while keeping `String`, write:
 
 ~~~java
 var strings2 = new java.util.ArrayList<String>();
 ~~~
 
-Lúc đó compiler suy ra **`ArrayList<String>`**.
+Then the compiler infers **`ArrayList<String>`**.
 
-### Bytecode có khác?
+### Does Bytecode Differ?
 
-Giữa `ArrayList<String>` và `ArrayList<Object>` thường vẫn dùng **reference descriptor `Ljava/util/ArrayList;`** cho local và cùng class `java.util.ArrayList` ở runtime. Sự khác biệt generic chủ yếu là **compile-time constraints** và có thể ảnh hưởng casts/method calls hoặc metadata debug khi mã nguồn sử dụng các giá trị.
+Between `ArrayList<String>` and `ArrayList<Object>`, both normally use **reference descriptor `Ljava/util/ArrayList;`** for the local and the same runtime class `java.util.ArrayList`. The generic difference mainly involves **compile-time constraints**, and can affect casts, method calls, or debug metadata where code uses those values.
 
-Không dùng một vài instruction giống nhau để kết luận rằng hai khai báo **có cùng static generic type**.
+Do not rely on a few identical instructions to conclude two declarations **have the same static generic type**.
 
-## 12. `var`, subtype, method dispatch và reflection
+## 12. `var`, Subtypes, Method Dispatch, and Reflection
 
-### 12.1. Static type quyết định members được gọi
+### 12.1. Static Type Determines Which Members Can Be Called
 
 ~~~java
 var list = new java.util.ArrayList<String>();
@@ -577,69 +577,69 @@ java.util.List<String> asInterface =
         new java.util.ArrayList<>();
 ~~~
 
-- `list` có static type `ArrayList<String>`.
-- `asInterface` có static type `List<String>`.
+- `list` has static type `ArrayList<String>`.
+- `asInterface` has static type `List<String>`.
 
-Vì vậy, compiler cho phép `list.ensureCapacity(20)` nhưng không cho `asInterface.ensureCapacity(20)` (vì `List` không khai báo method đó).
+Therefore, the compiler allows `list.ensureCapacity(20)` but rejects `asInterface.ensureCapacity(20)` (because `List` does not declare that method).
 
-Bytecode có thể sử dụng các **method references khác nhau** cho một số lời gọi, tùy loại receiver tĩnh/method đã chọn. **Không phải `var` tự sinh dynamic dispatch mới.**
+Bytecode may use different **method references** for certain calls depending on the chosen static receiver/method. **`var` does not introduce a new dynamic dispatch mechanism.**
 
-### 12.2. Runtime type không phải static type
+### 12.2. Runtime Type vs. Static Type
 
 ~~~java
 Number number = Integer.valueOf(7);
 ~~~
 
-- Static type của `number` là `Number`.
-- Runtime class của object có thể là `Integer`.
-- Java vẫn có virtual method dispatch theo quy tắc override thông thường.
-- Overload signatures được chọn ở compile time.
+- Static type of `number` is `Number`.
+- Runtime class of the object can be `Integer`.
+- Java still performs virtual method dispatch according to standard overriding rules.
+- Overload signatures are selected at compile time.
 
-`var` chỉ ảnh hưởng cách compiler xác định static type ban đầu, không thay đổi bản chất đa hình của Java.
+`var` affects only how the compiler infers the initial static type; it does not change Java's polymorphism rules.
 
-### 12.3. Java Reflection không liệt kê trực tiếp local variables như fields
+### 12.3. Java Reflection Does Not List Local Variables Like Fields
 
-`Class.getDeclaredFields()` trả về các **fields**, không phải local variables trong body của method. Local variable names và descriptors có thể nằm trong **optional debug attributes**, cần bytecode tools/debugger để xem.
+`Class.getDeclaredFields()` returns **fields**, not local variables inside method bodies. Local variable names and descriptors may exist in **optional debug attributes**, requiring bytecode tools or a debugger to read.
 
-Vì thế:
-- Không có một “`var` runtime object” để `Class` reflection đọc.
-- Không phải mọi thông tin source-level về locals vẫn được giữ lại.
-- Một debugger có thể hiển thị kiểu local nhờ debug metadata và JVM state, nhưng **điều này khác với ngôn ngữ có biến động kiểu**.
+Therefore:
+- There is no "`var` runtime object" for `Class` reflection to inspect.
+- Not all source-level info about locals is preserved.
+- A debugger can show local types using debug metadata and JVM state, which **is completely different from a dynamically typed language**.
 
-## 13. Bytecode verifier kiểm chứng điều gì?
+## 13. What Does the Bytecode Verifier Check?
 
-Khi load/link class, JVM thực hiện **verification** theo JVMS. Mục đích là xác nhận bytecode đáp ứng các ràng buộc loại giá trị, control flow, stack/local variable usage và những điều kiện an toàn khác.
+When loading/linking a class, the JVM performs **verification** per the JVMS. Its purpose is to verify that bytecode obeys value-type constraints, control flow, stack/local variable usage, and other safety requirements.
 
-Một số nội dung:
-- `iadd` nhận các giá trị thích hợp cho integer arithmetic.
-- `iload` và `istore` hoạt động với local slots có giá trị thuộc loại thích hợp.
-- `aload` và `astore` dùng reference values tương ứng.
-- Method invocation phải tuân thủ method descriptors và stack operands phù hợp.
-- Branches/exception handlers phải hợp lệ về stack/frame states.
-- Quy trình sử dụng **StackMapTable** và verification type states trong class-file versions hiện đại theo quy định JVMS.
+Examples of checks:
+- `iadd` receives values suitable for integer arithmetic.
+- `iload` and `istore` operate on local slots containing values of the appropriate kind.
+- `aload` and `astore` operate on reference values accordingly.
+- Method invocations match method descriptors and expected stack operands.
+- Branches and exception handlers maintain valid stack/frame states.
+- Modern class-file versions use **`StackMapTable`** and verification type states per JVMS rules.
 
-**Verifier không xem lại source code để hỏi “biến này dùng `var` hay `int`”.** Nếu class file hợp lệ, verifier phân tích những constraints được **thể hiện trong class file**.
+**The verifier does not re-read source code to ask "was this variable declared with `var` or `int`?"** If a class file is valid, the verifier analyzes the constraints **expressed in the class file**.
 
-### `StackMapTable` không giống `LocalVariableTable`
+### `StackMapTable` Is Not `LocalVariableTable`
 
-- **LocalVariableTable:** metadata gỡ lỗi; có thể chứa tên biến nguồn và descriptor. Có thể bỏ đi mà JVM vẫn chạy.
-- **LocalVariableTypeTable:** metadata về generic signatures của locals. Cũng tùy chọn.
-- **StackMapTable:** thông tin verification type frames cho những điểm trong bytecode theo JVMS; phục vụ kiểm chứng control flow và operand/local types, **không chứa từ khóa `var`**.
+- **LocalVariableTable:** debug metadata; may contain source variable names and descriptors. Can be stripped and the JVM still runs.
+- **LocalVariableTypeTable:** metadata for generic signatures of locals. Also optional.
+- **StackMapTable:** verification type-frame information at bytecode offsets per JVMS; used to verify control flow and operand/local types, and **contains no `var` keyword**.
 
-Một method thẳng không có branches có thể **không hiển thị StackMapTable rõ ràng** trong `javap -v`; điều đó không chứng minh JVM bỏ qua type checking. Đừng kết luận sai chỉ vì không thấy một attribute trong ví dụ rất đơn giản.
+A straight-line method with no branches may **not display an explicit `StackMapTable`** in `javap -v`; that does not mean the JVM skips type checking. Do not draw wrong conclusions from the absence of an attribute in a trivial method.
 
-### Runtime object vẫn có loại thật
+### Runtime Objects Still Have Real Types
 
-Verifier kiểm tra instruction-level type safety; khi Java thực hiện cast hoặc truy cập array, JVM cũng có những **runtime checks** phù hợp. Đây là đặc điểm Java từ lâu, **không phải cái giá phát sinh mới do `var`**.
+The verifier enforces instruction-level type safety; when Java performs casts or array accesses, the JVM also enforces appropriate **runtime checks**. That has long been part of Java, **not a new cost introduced by `var`**.
 
-## 14. Các giới hạn hợp lệ của `var` trong Java 10
+## 14. Valid Constraints of `var` in Java 10
 
-`var` chỉ dùng được nơi compiler có thể xác định kiểu local variable theo quy tắc ngôn ngữ.
+`var` can be used only where the compiler can infer the local variable type per language rules.
 
-### Những dạng hợp lệ
+### Valid Forms
 
 ~~~java
-var n = 10;  // local có initializer
+var n = 10;  // local with initializer
 
 for (var i = 0; i < 3; i++) {
     System.out.println(i);
@@ -654,110 +654,110 @@ try (var reader = new java.io.StringReader("abc")) {
 }
 ~~~
 
-Đây là các **đoạn minh họa cú pháp**, không phải một chương trình độc lập chứa đủ class/main/imports. Tất cả cấu trúc được nêu đều hợp lệ trên Java 10 trong ngữ cảnh phương thức cho phép.
+These are **syntax snippets**, not a standalone program with class/main/imports. All shown constructs are valid in Java 10 inside an allowed method context.
 
-### Những dạng không hợp lệ
+### Invalid Forms
 
 ~~~java
-// var x;              // không có initializer
-// var x = null;       // không suy ra được kiểu từ null literal
-// var x = () -> 1;    // lambda cần target type thích hợp
-// var x = String::new;// method reference cần target type
-// var x = {1, 2};     // array initializer trần không dùng kiểu này
-// var first = 1, second = 2; // không khai báo nhiều biến dạng này
+// var x;              // missing initializer
+// var x = null;       // cannot infer type from null literal
+// var x = () -> 1;    // lambda needs an appropriate target type
+// var x = String::new;// method reference needs a target type
+// var x = {1, 2};     // bare array initializer cannot be inferred this way
+// var first = 1, second = 2; // multiple variables cannot be declared this way
 ~~~
 
-Đối với lambda:
+For lambdas:
 
 ~~~java
 java.util.function.Supplier<Integer> supplier = () -> 1;
 ~~~
 
-**Supplier<Integer>** cung cấp target functional interface. Không có target type, biểu thức lambda không đủ để compiler suy ra kiểu `var` của local declaration.
+**`Supplier<Integer>`** provides the target functional interface. Without a target type, a lambda expression cannot tell the compiler what `var` type to infer for a local declaration.
 
-### Field và method parameter?
+### Fields and Method Parameters?
 
 ~~~java
 class Example {
-    // var field = 1; // không hợp lệ: var không dùng cho field
+    // var field = 1; // invalid: var cannot be used for fields
 
-    // void call(var x) {} // không hợp lệ: var không dùng
-                           // cho method parameter thông thường
+    // void call(var x) {} // invalid: var cannot be used
+                           // for ordinary method parameters
 }
 ~~~
 
-**Cập nhật còn áp dụng:** Java 11 mở rộng việc sử dụng `var` cho **lambda parameters** theo những điều kiện nhất định. Điều này **không làm `var` trở thành kiểu động** và **không cho phép** dùng `var` tùy ý cho fields/method parameters bình thường. Bài này tập trung hành vi local-variable inference của Java 10.
+**Still-applicable update:** Java 11 extended `var` to **lambda parameters** under specific rules. This **does not make `var` dynamically typed** and **does not allow** `var` arbitrarily on fields or normal method parameters. This lesson focuses on Java 10 local-variable inference behavior.
 
-### Không dùng `var` chỉ để ẩn kiểu cần thiết cho người đọc
+### Do Not Use `var` to Hide Types Needed by Readers
 
-Ví dụ:
+Example:
 
 ~~~java
 var result = process();
 ~~~
 
-Nếu tên `process()` không nói rõ trả kiểu gì, code có thể khó đọc hơn:
+If `process()` does not make the return type obvious, the code can be harder to read:
 
 ~~~java
 OrderSummary result = process();
 ~~~
 
-Quyết định sử dụng `var` nên dựa trên **khả năng hiểu kiểu và ý nghĩa từ initializer**, không phải cố lược bỏ kiểu trong mọi tình huống.
+Deciding whether to use `var` should be guided by **clarity of the type and intent from the initializer**, not trying to omit types everywhere.
 
-## 15. Java 10 với `var`: những điều không đổi ở runtime
+## 15. Java 10 `var`: What Does Not Change at Runtime
 
-| Đặc điểm | Với khai báo tường minh | Với `var` |
+| Characteristic | With Explicit Declaration | With `var` |
 | --- | --- | --- |
-| Suy luận/viết kiểu | Người lập trình nêu kiểu tĩnh | Compiler xác định kiểu tĩnh từ initializer |
-| Kiểm tra phép gán | Compile time | Compile time |
-| Overload resolution | Static types tại call site | Static types đã được suy ra tại call site |
-| Virtual dispatch khi override | Theo runtime receiver type | Không đổi |
-| Generic erasure | Có | Không đổi |
-| Bytecode verifier | Kiểm tra class file | Kiểm tra class file như bình thường |
-| Runtime reflection của locals | Không được Java Reflection cung cấp như fields | Không có cơ chế riêng |
-| Bytecode opcode `var` | Không tồn tại | Không tồn tại |
-| Runtime variable tự đổi Java static type | Không | Không |
-| Optional local debug metadata | Tùy compiler flags | Tương tự |
+| Type specification/inference | Programmer writes static type | Compiler infers static type from initializer |
+| Assignment checking | Compile time | Compile time |
+| Overload resolution | Static types at call site | Inferred static types at call site |
+| Virtual dispatch on override | Based on runtime receiver type | Unchanged |
+| Generic erasure | Yes | Unchanged |
+| Bytecode verifier | Checks class file | Checks class file normally |
+| Runtime reflection of locals | Not exposed like fields by Java Reflection | No special mechanism |
+| `var` bytecode opcode | Does not exist | Does not exist |
+| Variable changing Java static type at runtime | No | No |
+| Optional local debug metadata | Depends on compiler flags | Same |
 
-**Đính chính dễ bỏ sót:** Không thể khẳng định “đổi mọi khai báo thành `var` thì bytecode luôn giống hệt” vì **kiểu suy luận có thể khác kiểu khai báo tường minh trước đó**, từ đó method overload, target typing và inserted casts có thể khác. Chỉ khi **điều kiện type và biểu thức tương đương**, sự thay đổi chủ yếu là ở cách viết source code.
+**Often-overlooked clarification:** You cannot claim "changing every declaration to `var` always keeps bytecode identical" because **the inferred type can differ from a previously written explicit type**, altering overload resolution, target typing, and inserted casts. Only when **the types and expressions are equivalent** is the difference confined mainly to source syntax.
 
-## 16. Thử nghiệm kiểm chứng từng bước
+## 16. Step-by-Step Verification Experiments
 
-### Bước A — Kiểm tra chương trình chạy đúng
+### Step A — Verify the Program Runs Correctly
 
 ~~~bash
 javac --release 10 -g VarStaticBytecodeDemo.java
 java VarStaticBytecodeDemo
 ~~~
 
-So stdout với mẫu ở mục 7. Nếu có lỗi khi `--release 10`, kiểm tra **JDK compiler** đang dùng; một số bản JDK mới về sau có thể không còn hỗ trợ mọi `--release` rất cũ. Khi đó có thể dùng một build JDK phù hợp hoặc compile mặc định trên JDK hiện đại để vẫn kiểm chứng hành vi ngôn ngữ `var`.
+Compare stdout with section 7. If `--release 10` errors, check your **JDK compiler**; some newer JDKs may retire very old `--release` targets. In that case, use an appropriate JDK build or compile with the modern JDK default to still verify `var` language behavior.
 
-### Bước B — Kiểm tra lệnh primitive
+### Step B — Inspect Primitive Instructions
 
 ~~~bash
 javap -c -p VarStaticBytecodeDemo
 ~~~
 
-Tìm `withVar` và `withExplicit`: cả hai thao tác với `int`, không có `var` instruction.
+Locate `withVar` and `withExplicit`: both operate on `int`, with no `var` instruction.
 
-### Bước C — Kiểm tra method descriptor của overload
+### Step C — Inspect Overload Method Descriptors
 
 ~~~bash
 javap -s -p VarStaticBytecodeDemo
 javap -c -p VarStaticBytecodeDemo
 ~~~
 
-Tìm `choose:(Ljava/lang/Number;)V` và `choose:(Ljava/lang/Integer;)V`. Lời gọi được compiler quyết định dựa trên static type.
+Locate `choose:(Ljava/lang/Number;)V` and `choose:(Ljava/lang/Integer;)V`. The compiler resolved the call based on static type.
 
-### Bước D — Xem local debug types
+### Step D — View Local Debug Types
 
 ~~~bash
 javap -v -p VarStaticBytecodeDemo
 ~~~
 
-Tìm `LocalVariableTable` với tên như `count`, `wide`, `precise`, và những descriptors như `I`, `Ljava/lang/Number;`, `Ljava/lang/Integer;`. Với generic locals, tìm `LocalVariableTypeTable` nếu compiler đã phát ra thông tin cần thiết.
+Look for `LocalVariableTable` with names like `count`, `wide`, `precise`, and descriptors like `I`, `Ljava/lang/Number;`, `Ljava/lang/Integer;`. For generic locals, look for `LocalVariableTypeTable` if emitted by the compiler.
 
-### Bước E — Loại debug info nhưng giữ hành vi
+### Step E — Strip Debug Info While Keeping Behavior
 
 ~~~bash
 javac --release 10 -g:none VarStaticBytecodeDemo.java
@@ -765,11 +765,11 @@ javap -l -p VarStaticBytecodeDemo
 java VarStaticBytecodeDemo
 ~~~
 
-Chương trình vẫn có stdout như mục 7, dù không còn local-variable debug metadata. **Verifier không cần tên biến nguồn để kiểm tra bytecode**.
+The program still produces the stdout from section 7 even without local-variable debug metadata. **The verifier does not need source variable names to validate bytecode.**
 
-### Bước F — Tạo lỗi compile để chứng minh static type
+### Step F — Trigger a Compile Error to Prove Static Typing
 
-Trong một file thử nghiệm riêng:
+In a separate test file:
 
 ~~~java
 class IncompatibleVarAssignment {
@@ -780,154 +780,154 @@ class IncompatibleVarAssignment {
 }
 ~~~
 
-Với compiler hỗ trợ `var`:
+With a compiler supporting `var`:
 
 ~~~bash
 javac IncompatibleVarAssignment.java
 ~~~
 
-Lệnh này **dự kiến thất bại biên dịch**; thông điệp chính xác phụ thuộc JDK/compiler nhưng nguyên nhân là **không thể gán String cho int**. JVM chưa chạy chương trình, nên đây là bằng chứng trực tiếp rằng quy tắc static type áp dụng **trước runtime**.
+This command is **expected to fail compilation**; exact wording depends on the JDK/compiler, yet the cause is **inability to assign `String` to `int`**. The JVM never runs the program, giving direct evidence that static type rules apply **before runtime**.
 
-## 17. Một số bẫy khi đọc `javap`
+## 17. Pitfalls When Reading `javap`
 
-**Bẫy 1 — Không thấy `var` trong bytecode nên nghĩ compiler bỏ qua kiểu.**  
-Sai: compiler đã suy luận và kiểm tra kiểu rồi mã hóa thao tác/loại tham chiếu phù hợp.
+**Pitfall 1 — Not seeing `var` in bytecode and thinking the compiler ignored types.**  
+False: the compiler inferred and checked types, then emitted corresponding typed operations and references.
 
-**Bẫy 2 — Không thấy LocalVariableTable nên tưởng chương trình “mất kiểu”.**  
-Sai: đây là optional debug attribute, không phải bắt buộc cho execution hoặc verification.
+**Pitfall 2 — Not seeing `LocalVariableTable` and thinking the program "lost types."**  
+False: this is an optional debug attribute, not required for execution or verification.
 
-**Bẫy 3 — Có LocalVariableTypeTable thì JVM thực thi full generics.**  
-Sai: generic local signatures phục vụ metadata/debug; generic erasure vẫn áp dụng ở runtime.
+**Pitfall 3 — Thinking `LocalVariableTypeTable` means the JVM enforces full generics.**  
+False: generic local signatures serve debug metadata; generic erasure still applies at runtime.
 
-**Bẫy 4 — Hai thân hàm giống instructions nghĩa toàn bộ .class files giống byte-for-byte.**  
-Sai: method names, constant-pool entries, line tables hoặc metadata có thể khác.
+**Pitfall 4 — Thinking two bodies with similar instructions mean byte-for-byte identical `.class` files.**  
+False: method names, constant-pool entries, line tables, or metadata can differ.
 
-**Bẫy 5 — `Number x = Integer.valueOf(7)` giống hệt `var x = Integer.valueOf(7)` trong mọi lời gọi.**  
-Sai: static types khác; overload selection có thể khác.
+**Pitfall 5 — Thinking `Number x = Integer.valueOf(7)` behaves identically to `var x = Integer.valueOf(7)` at every call.**  
+False: static types differ; overload selection can differ.
 
-**Bẫy 6 — JVM dùng `var` để chọn overload theo runtime class.**  
-Sai: overload resolution là compile-time. Override dispatch là câu chuyện khác.
+**Pitfall 6 — Thinking the JVM uses `var` to pick overloads by runtime class.**  
+False: overload resolution is compile-time. Override dispatch is a separate mechanism.
 
-**Bẫy 7 — Biến `var` có thể đổi loại sau phép gán.**  
-Sai: kiểu tĩnh của local không thay đổi.
+**Pitfall 7 — Thinking a `var` variable can change type after assignment.**  
+False: a local's static type never changes.
 
-**Bẫy 8 — `var x = null` hợp lệ vì null là reference.**  
-Sai: null literal không cung cấp một kiểu suy luận phù hợp cho khai báo đó.
+**Pitfall 8 — Thinking `var x = null` is valid because `null` is a reference.**  
+False: the `null` literal provides no usable type for inference in that declaration.
 
-**Bẫy 9 — `var` tương đương `Object`.**  
-Sai: compiler thường suy ra một kiểu cụ thể hơn.
+**Pitfall 9 — Thinking `var` is equivalent to `Object`.**  
+False: the compiler normally infers a more specific type.
 
-**Bẫy 10 — `var x = new ArrayList<>()` chắc chắn có `String` vì dự định thêm String sau.**  
-Sai: suy luận không dùng các câu lệnh gán/thêm về sau để quyết định type của initializer; thường suy ra `ArrayList<Object>`.
+**Pitfall 10 — Thinking `var x = new ArrayList<>()` surely holds `String` because you add `String` later.**  
+False: inference does not inspect later assignments/adds to determine the initializer's type; it typically infers `ArrayList<Object>`.
 
-**Bẫy 11 — Cứ compile mặc định trên JDK 25 là class file Java 10.**  
-Sai: compile target mặc định thường theo JDK hiện tại; dùng `--release 10` nếu compiler hỗ trợ và cần target Java 10.
+**Pitfall 11 — Thinking default compilation on JDK 25 produces a Java 10 class file.**  
+False: the default compile target normally matches the current JDK; pass `--release 10` if supported when targeting Java 10.
 
-**Bẫy 12 — `StackMapTable` chứa tên biến và `var`.**  
-Sai: StackMapTable phục vụ verification type states, không phải local variable debug names.
+**Pitfall 12 — Thinking `StackMapTable` stores variable names and `var`.**  
+False: `StackMapTable` stores verification type states, not local variable debug names.
 
-**Bẫy 13 — Dựa vào một `javap -c` để benchmark tốc độ.**  
-Sai: cần đo runtime với JIT, workload và môi trường thực.
+**Pitfall 13 — Using a single `javap -c` output as a speed benchmark.**  
+False: benchmark at runtime with JIT, realistic workloads, and real environments.
 
-**Bẫy 14 — Khác kết quả `javap` giữa compiler versions nghĩa `var` không còn static.**  
-Sai: compiler có thể thay cách sinh bytecode; ngữ nghĩa static typing của Java không đổi.
+**Pitfall 14 — Thinking different `javap` output across compiler versions means `var` is no longer static.**  
+False: compilers can vary bytecode generation; Java's static typing semantics stay unchanged.
 
-## 18. Checklist kiểm tra một bài `var` và bytecode
+## 18. Checklist for Verifying a `var` and Bytecode Lesson
 
-1. Xác nhận source được compile với **Java 10+ language rules**.
-2. Kiểm tra initializer có đủ thông tin suy luận kiểu.
-3. Xác định **inferred static type** của từng local.
-4. So với khai báo tường minh: **có cùng static type hay là supertype/interface khác?**
-5. Kiểm tra compiler chọn overload nào.
-6. Xem `javap -c` để hiểu load/store, arithmetic và invocations.
-7. Xem `javap -s` để đối chiếu method descriptors.
-8. Dùng `javac -g` khi cần xem local-variable debug metadata.
-9. Phân biệt LocalVariableTable và LocalVariableTypeTable.
-10. Không nhầm generic signatures với runtime generic type enforcement.
-11. Không đồng nhất optional debug metadata với yêu cầu bytecode verification.
-12. Kiểm tra compile-time errors bằng một ví dụ cố ý sai.
-13. Đối chiếu stdout của chương trình runnable.
-14. Không khẳng định class files byte-identical chỉ từ tương đồng semantics.
-15. Tách overload resolution khỏi virtual method overriding.
-16. Dùng `--release` để xác định target level khi phiên bản compiler hỗ trợ.
-17. Không suy ra chi phí runtime mới chỉ vì source dùng `var`.
-18. Giữ code đọc được: dùng `var` khi kiểu thể hiện rõ qua initializer.
+1. Confirm source compiles under **Java 10+ language rules**.
+2. Verify the initializer supplies enough type information for inference.
+3. Determine the **inferred static type** of each local.
+4. Compare with an explicit declaration: **same static type, or a different supertype/interface?**
+5. Check which overload the compiler selects.
+6. Inspect `javap -c` to see load/store, arithmetic, and invocations.
+7. Inspect `javap -s` to verify method descriptors.
+8. Use `javac -g` when needing local-variable debug metadata.
+9. Distinguish `LocalVariableTable` from `LocalVariableTypeTable`.
+10. Do not confuse generic signatures with runtime generic type enforcement.
+11. Do not conflate optional debug metadata with bytecode verification requirements.
+12. Test compile-time errors using an intentionally invalid example.
+13. Verify stdout of the runnable program.
+14. Do not claim class files are byte-identical solely from semantic equivalence.
+15. Separate overload resolution from virtual method overriding.
+16. Use `--release` to lock the target level when supported by the compiler.
+17. Do not infer new runtime overhead merely because source uses `var`.
+18. Keep code readable: use `var` when the initializer clearly communicates the type.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. `var` có tạo dynamic typing trong Java không?**  
-Không. Inferred type được quyết định lúc compile và trở thành static type của local variable.
+**1. Does `var` introduce dynamic typing to Java?**  
+No. The inferred type is determined at compile time and becomes the local variable's static type.
 
-**2. `var n = 10;` tương đương static type nào?**  
+**2. What static type does `var n = 10;` have?**  
 `int`.
 
-**3. Sau `var n = 10;`, có thể gán `n = "ten";` không?**  
-Không. Compiler báo type mismatch, JVM chưa cần chạy.
+**3. After `var n = 10;`, can you assign `n = "ten";`?**  
+No. The compiler reports a type mismatch without needing the JVM to run it.
 
-**4. Có opcode `var` trong JVM không?**  
-Không. JVM thực hiện instructions thuộc các loại giá trị như `iload`, `istore`, `aload`, `astore`.
+**4. Is there a `var` opcode in the JVM?**  
+No. The JVM executes typed instructions such as `iload`, `istore`, `aload`, `astore`.
 
-**5. Vì sao `Number x = Integer.valueOf(7)` khác `var x = Integer.valueOf(7)`?**  
-Static type đầu là `Number`, kiểu suy luận sau là `Integer`; overload resolution có thể khác.
+**5. Why does `Number x = Integer.valueOf(7)` differ from `var x = Integer.valueOf(7)`?**  
+The first has static type `Number`, whereas the second infers `Integer`; overload resolution can differ.
 
-**6. `LocalVariableTable` có phải thành phần bắt buộc để JVM chạy không?**  
-Không. Nó là optional debug attribute.
+**6. Is `LocalVariableTable` mandatory for the JVM to run?**  
+No. It is an optional debug attribute.
 
-**7. `LocalVariableTypeTable` lưu loại thông tin gì?**  
-Generic signature của một số local variables có parameterized/type-variable types, khi compiler phát ra attribute đó.
+**7. What kind of information does `LocalVariableTypeTable` store?**  
+Generic signatures of local variables with parameterized/type-variable types, when emitted by the compiler.
 
-**8. `StackMapTable` dùng cho mục đích gì?**  
-Cung cấp verification type-frame information theo JVMS, không lưu từ khóa source `var`.
+**8. What is `StackMapTable` used for?**  
+Providing verification type-frame info per the JVMS; it does not store the source `var` keyword.
 
-**9. Vì sao Java generic type vẫn là static dù runtime có erasure?**  
-Compiler kiểm tra constraints ở source level; runtime chủ yếu dùng erased types và các casts/checks phù hợp.
+**9. Why are Java generic types still static despite runtime erasure?**  
+The compiler checks constraints at source level; runtime relies primarily on erased types and appropriate casts/checks.
 
-**10. `var list = new ArrayList<>()` luôn được suy ra `ArrayList<String>` không?**  
-Không. Nếu không có ngữ cảnh/constructor argument bổ sung, thường là `ArrayList<Object>`.
+**10. Does `var list = new ArrayList<>()` always infer `ArrayList<String>`?**  
+No. Without context or constructor arguments, it typically infers `ArrayList<Object>`.
 
-**11. `var` có dùng cho fields hoặc method parameters thông thường không?**  
-Không. Java 11 có một cơ chế riêng dùng `var` trong lambda parameters, không thay quy tắc này.
+**11. Can `var` be used for fields or ordinary method parameters?**  
+No. Java 11 has a separate mechanism for `var` in lambda parameters, which does not change this rule.
 
-**12. `javap -c` cho biết gì?**  
-Disassembly các bytecode instructions từ class file.
+**12. What does `javap -c` show?**  
+Disassembly of bytecode instructions from the class file.
 
-**13. `javap -s` hỗ trợ điều gì?**  
-Xem descriptors/signatures của members như method parameters/return types.
+**13. What does `javap -s` help inspect?**  
+Descriptors/signatures of members such as method parameters and return types.
 
-**14. `javac -g:none` có khiến `var` bị dynamic hóa không?**  
-Không. Nó bỏ debug metadata, không thay Java static typing.
+**14. Does `javac -g:none` make `var` dynamic?**  
+No. It strips debug metadata; it does not alter Java's static typing.
 
-**15. JVM verifier có suy luận `var` như javac không?**  
-Không. Nó kiểm tra class-file instructions, frame states và type constraints; không đọc lại cú pháp nguồn.
+**15. Does the JVM verifier infer `var` like `javac`?**  
+No. It checks class-file instructions, frame states, and type constraints; it does not re-read source syntax.
 
-**16. Hai phương thức dùng `var int` và `int` có luôn sinh class file giống hệt từng byte không?**  
-Không thể bảo đảm. Chỉ có thể nói thao tác runtime thường tương đương khi inferred type và biểu thức trùng nhau.
+**16. Do two methods using `var int` and `int` always produce byte-for-byte identical class files?**  
+Cannot be guaranteed. We can only say runtime operations are normally equivalent when inferred types and expressions match.
 
-**17. Có thể so sánh bytecode mục tiêu Java 10 bằng JDK mới không?**  
-Có, nếu `javac` hỗ trợ `--release 10`; sau đó kiểm tra file class và `major version` tương ứng.
+**17. Can you compare Java 10 target bytecode using a newer JDK?**  
+Yes, if `javac` supports `--release 10`; then inspect the class file and its `major version`.
 
-**18. Cách tốt nhất để chứng minh `var` không đổi kiểu khi gán là gì?**  
-Tạo một ví dụ gán sai static type và quan sát **lỗi biên dịch**, không cần đợi runtime.
+**18. What is the best way to prove `var` does not change type upon assignment?**  
+Create an example assigning an incompatible static type and observe the **compile error**, without waiting for runtime.
 
-## 20. Tổng kết
+## 20. Summary
 
-- **Java 10 / JEP 286** thêm `var` cho local-variable type inference, **không biến Java thành ngôn ngữ kiểu động**.
-- Kiểu local được **suy ra từ initializer ở compile time**, sau đó dùng để kiểm tra phép gán, member access và overload resolution.
-- Trong bytecode, JVM sử dụng **typed instructions, local slots và method/field descriptors**, không có `var` runtime instruction hay `var` class-file type.
-- `var` và kiểu tường minh **trùng static type** thường dẫn đến thao tác bytecode tương đương; nhưng thay một **supertype tường minh** bằng kiểu suy luận cụ thể hơn có thể thay overload/call descriptors.
-- **LocalVariableTable** và **LocalVariableTypeTable** là **optional debug metadata**; thiếu chúng không khiến bytecode mất type safety.
-- **Generics** được kiểm tra ở compile time; những kiểu như `ArrayList<String>` thường bị erasure thành `ArrayList` ở runtime, có thể kèm casts và metadata.
-- **Bytecode verifier** kiểm tra consistency của class file dựa trên instructions, descriptors và verification frames, **không suy luận lại source `var`**.
-- Dùng `javac --release 10 -g`, `javap -c/-s/-v`, stdout chương trình và một ví dụ compile-time error để tự kiểm chứng.
-- Khi viết code thật, chọn `var` nếu initializer làm kiểu rõ ràng; nếu static API type cần được cố định hay nâng mức trừu tượng, kiểu tường minh có thể thích hợp hơn.
+- **Java 10 / JEP 286** added `var` for local-variable type inference **without making Java dynamically typed**.
+- A local's type is **inferred from its initializer at compile time**, then used to check assignments, member access, and overload resolution.
+- In bytecode, the JVM uses **typed instructions, local slots, and method/field descriptors**; there is no runtime `var` instruction or `var` class-file type.
+- `var` and an explicit type with the **same static type** normally yield equivalent bytecode operations; however, replacing an **explicit supertype** with a more specific inferred type can change overload call descriptors.
+- **`LocalVariableTable`** and **`LocalVariableTypeTable`** are **optional debug metadata**; omitting them does not strip bytecode of type safety.
+- **Generics** are checked at compile time; types like `ArrayList<String>` are typically erased to `ArrayList` at runtime, accompanied by casts and metadata.
+- The **bytecode verifier** checks class-file consistency via instructions, descriptors, and verification frames, **without re-inferring source `var`**.
+- Use `javac --release 10 -g`, `javap -c/-s/-v`, program stdout, and a compile-error case to verify directly.
+- In production code, use `var` when the initializer makes the type obvious; when a static API type should stay fixed or abstract, an explicit type can be better.
 
-**Tài liệu chính thức và hiện hành:**
+**Official and Current Documentation:**
 - [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286).
 - [OpenJDK Project Amber — Local Variable Type Inference FAQ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md).
 - [Oracle Java SE 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html).
 - [Dev.java — Using the Var Type Identifier](https://dev.java/learn/language-basics/using-var/).
 - [Oracle Java Virtual Machine Specification, Java SE 25 — Chapter 2: Types, Frames, Operand Stacks](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-2.html).
-- [Oracle JVM Specification, Java SE 25 — Class File Descriptors, LocalVariableTable, LocalVariableTypeTable, StackMapTable và Bytecode Verification](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html).
+- [Oracle JVM Specification, Java SE 25 — Class File Descriptors, LocalVariableTable, LocalVariableTypeTable, StackMapTable, and Bytecode Verification](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html).
 - [Oracle JVM Specification, Java SE 25 — JVM Instruction Set](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html).
 - [Oracle Java SE 25 — javac command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
 - [Oracle Java SE 25 — javap command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html).

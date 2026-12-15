@@ -1,45 +1,45 @@
-# `Reader.of(CharSequence)` và lựa chọn nguồn đọc ký tự
+# `Reader.of(CharSequence)` and Choosing a Character Input Source
 
-## 1. Điểm mới trong Java 24: đưa `CharSequence` vào luồng đọc ký tự
+## 1. What's New in Java 24: Bringing `CharSequence` into Character Streams
 
-Các thư viện phân tích văn bản thường nhận một `java.io.Reader` để đọc từng phần dữ liệu: parser JSON/XML/CSV, bộ phân tích cú pháp, template engine, công cụ chuyển đổi, bộ lọc hoặc API đọc cấu hình. Trong khi đó, dữ liệu đã có sẵn trong bộ nhớ đôi khi là `String`, `StringBuilder`, `StringBuffer` hoặc `CharBuffer` — tất cả đều là các triển khai của `CharSequence`.
+Text-parsing libraries often accept a `java.io.Reader` to read data incrementally: JSON/XML/CSV parsers, syntax analyzers, template engines, converters, filters, or configuration-reading APIs. Meanwhile, data already in memory is sometimes a `String`, `StringBuilder`, `StringBuffer`, or `CharBuffer` — all of which are implementations of `CharSequence`.
 
-Từ **Java 24**, `java.io.Reader` bổ sung phương thức factory:
+Starting in **Java 24**, `java.io.Reader` adds the factory method:
 
 ```java
 public static Reader of(CharSequence cs)
 ```
 
-Nó tạo một `Reader` bắt đầu đọc từ ký tự đầu tiên của `CharSequence` đã cho. Thay vì phải chuyển một `StringBuilder` thành `String` rồi tạo `StringReader`, ứng dụng có thể dùng:
+It creates a `Reader` that starts reading from the first character of the given `CharSequence`. Instead of having to convert a `StringBuilder` to a `String` and then create a `StringReader`, an application can use:
 
 ```java
-StringBuilder text = new StringBuilder("Xin chào Java");
+StringBuilder text = new StringBuilder("Hello Java");
 try (Reader source = Reader.of(text)) {
-    // Chuyển source cho parser nhận java.io.Reader
+    // Pass source to a parser that accepts java.io.Reader
 }
 ```
 
-Đây là bài học **“Reader.of(CharSequence) và lựa chọn nguồn đọc ký tự”** thuộc chương **Bổ sung thư viện chuẩn** của module **JAVA_VERSION_JAVA24**. Trọng tâm không chỉ là cú pháp mới, mà là quyết định **nguồn dữ liệu đang là ký tự hay byte, có thể thay đổi hay không, ai đóng Reader và liệu cần buffer/giải mã hay không**.
+This is the lesson **"`Reader.of(CharSequence)` and Choosing a Character Input Source"** in the **Standard Library Additions** chapter of the **JAVA_VERSION_JAVA24** module. The focus is not only on the new syntax, but on deciding **whether the data source is currently characters or bytes, whether it is mutable or not, who closes the Reader, and whether buffering/decoding is needed**.
 
-> **Trạng thái hiện hành (29/11/2026):** `Reader.of(CharSequence)` là **API chuẩn từ Java 24**, theo thay đổi **JDK-8341566**; vẫn được hỗ trợ trong **JDK 25, 26 và 27**. Không cần `--enable-preview`, không cần `--add-modules` riêng vì `java.io` nằm trong `java.base`. Trên **JDK 25+**, `Reader` còn có `readAllAsString()` và `readAllLines()`; **hai phương thức đó không tồn tại trên Java 24**. Bài này dùng những thao tác tương thích Java 24 và chỉ nêu API mới hơn khi có lợi cho quyết định nâng cấp.
+> **Current Status (2026-11-29):** `Reader.of(CharSequence)` is a **standard API since Java 24**, under change **JDK-8341566**; it continues to be supported in **JDK 25, 26, and 27**. No `--enable-preview` or separate `--add-modules` is needed because `java.io` is in `java.base`. On **JDK 25+**, `Reader` also has `readAllAsString()` and `readAllLines()`; **those two methods do not exist on Java 24**. This lesson uses Java 24–compatible operations and only mentions newer APIs when helpful for upgrade decisions.
 
-**Kết quả mong đợi:** biết khi nào dùng `Reader.of`, `StringReader`, `CharArrayReader`, `Files.newBufferedReader`, `InputStreamReader` hoặc `Reader.nullReader`; nắm `mark/reset`, EOF, mã hóa ký tự, tính mutable của `CharSequence` và cách dùng `try-with-resources`.
+**Expected outcomes:** know when to use `Reader.of`, `StringReader`, `CharArrayReader`, `Files.newBufferedReader`, `InputStreamReader`, or `Reader.nullReader`; understand `mark/reset`, EOF, character encoding, `CharSequence` mutability, and how to use `try-with-resources`.
 
-Nguồn xác minh: [Oracle JDK 24 — Reader](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/Reader.html), [JDK 24 Release Notes — JDK-8341566](https://www.oracle.com/java/technologies/javase/24all-relnotes.html), [Oracle JDK 27 — Reader](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/Reader.html).
+Verification sources: [Oracle JDK 24 — Reader](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/Reader.html), [JDK 24 Release Notes — JDK-8341566](https://www.oracle.com/java/technologies/javase/24all-relnotes.html), [Oracle JDK 27 — Reader](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/Reader.html).
 
-## 2. Phân biệt nguồn **ký tự** với nguồn **byte**
+## 2. Distinguishing a **Character** Source from a **Byte** Source
 
-`CharSequence` định nghĩa một dãy các giá trị `char` (các **UTF-16 code units**) đã nằm trong bộ nhớ JVM. `Reader.of` **không** nhận `byte[]`, không mở file và **không giải mã UTF-8**.
+`CharSequence` defines a sequence of `char` values (**UTF-16 code units**) already residing in JVM memory. `Reader.of` does **not** accept `byte[]`, does not open files, and **does not decode UTF-8**.
 
 ```mermaid
 flowchart TD
-    A{Dữ liệu hiện ở dạng nào?}
+    A{What form is the data currently in?}
     A -->|CharSequence: String / StringBuilder / CharBuffer| B[Reader.of]
     A -->|char array| C[CharArrayReader]
-    A -->|File văn bản| D[Files.newBufferedReader UTF-8]
+    A -->|Text file| D[Files.newBufferedReader UTF-8]
     A -->|InputStream / socket / byte array| E[InputStreamReader + Charset]
-    A -->|String và API cũ yêu cầu StringReader| F[StringReader]
-    A -->|Cố ý nguồn ký tự rỗng| G[Reader.nullReader]
+    A -->|String and legacy API requiring StringReader| F[StringReader]
+    A -->|Intentionally empty character source| G[Reader.nullReader]
     B --> H[Reader consumer / parser]
     C --> H
     D --> H
@@ -48,53 +48,53 @@ flowchart TD
     G --> H
 ```
 
-**Một quy tắc quan trọng:** chuyển từ bytes thành characters phải qua **charset decoding**, ví dụ UTF-8. Chuyển từ một `CharSequence` sang `Reader` chỉ thay đổi **cách truy cập dữ liệu đã là characters**. Nếu nhận byte UTF-8 từ network hoặc file mà đi thẳng vào `Reader.of(new String(bytes))`, bạn đã giải mã bằng **charset mặc định**, có thể khác yêu cầu giao thức; nên chỉ định charset tường minh.
+**An important rule:** converting from bytes to characters requires **charset decoding**, such as UTF-8. Converting from a `CharSequence` to a `Reader` only changes **how data that is already characters is accessed**. If you receive UTF-8 bytes from the network or a file and pass them straight into `Reader.of(new String(bytes))`, you have decoded using the **default charset**, which may differ from the protocol requirement; you should specify the charset explicitly.
 
-| Nguồn dữ liệu thật | API khuyến nghị | Có giải mã bytes thành characters? |
+| Actual Data Source | Recommended API | Does it decode bytes to characters? |
 | --- | --- | --- |
-| `String` đã có sẵn | `Reader.of(string)` | **Không**, vì nguồn đã là ký tự |
-| `StringBuilder` / `StringBuffer` không thay đổi trong lúc đọc | `Reader.of(builder)` | Không; không cần gọi `toString()` tại điểm tạo reader |
-| `CharBuffer` được giữ ổn định | `Reader.of(charBuffer)` | Không; đọc phần `CharSequence` mà buffer biểu diễn |
-| Mảng `char[]` hoặc vùng con của mảng | `new CharArrayReader(array, offset, length)` | Không; đọc trực tiếp ký tự có sẵn |
-| File văn bản có charset rõ ràng | `Files.newBufferedReader(path, UTF_8)` | **Có**, giải mã dữ liệu file |
-| `InputStream` của socket/HTTP/file/`byte[]` | `new InputStreamReader(stream, UTF_8)` | **Có**, chuyển bytes thành ký tự |
-| Nguồn `String` cho code cũ hoặc phải tương thích JDK trước 24 | `new StringReader(string)` | Không |
-| Ý định kiểm thử với nguồn trống | `Reader.nullReader()` | Không; EOF ngay từ đầu |
+| Existing `String` | `Reader.of(string)` | **No**, because the source is already characters |
+| `StringBuilder` / `StringBuffer` not modified while reading | `Reader.of(builder)` | No; no need to call `toString()` at reader creation |
+| `CharBuffer` kept stable | `Reader.of(charBuffer)` | No; reads the `CharSequence` slice represented by the buffer |
+| `char[]` array or subarray slice | `new CharArrayReader(array, offset, length)` | No; reads existing characters directly |
+| Text file with a clear charset | `Files.newBufferedReader(path, UTF_8)` | **Yes**, decodes file data |
+| `InputStream` from socket/HTTP/file/`byte[]` | `new InputStreamReader(stream, UTF_8)` | **Yes**, converts bytes into characters |
+| `String` source for legacy code or JDK pre-24 compatibility | `new StringReader(string)` | No |
+| Intention to test with an empty source | `Reader.nullReader()` | No; immediate EOF from the start |
 
-## 3. Hợp đồng API của `Reader.of`: cần nhớ trước khi dùng
+## 3. API Contract of `Reader.of`: What to Remember Before Using It
 
-Oracle Javadoc của **Java 24** quy định rõ:
+The **Java 24** Oracle Javadoc clearly specifies:
 
-1. **Tham số:** `Reader.of(cs)` nhận `CharSequence` không `null`; nếu `cs == null` thì ném **`NullPointerException`**.
-2. **Vị trí ban đầu:** reader ở **đầu** dãy ký tự tương ứng với `cs` tại lúc bắt đầu đọc.
-3. **`mark` và `reset`:** reader được tạo **hỗ trợ cả hai thao tác**, nên `markSupported()` trả `true`.
-4. **Đọc tới cuối:** `read()`/`read(char[])` tuân theo hợp đồng của `Reader`, báo `-1` khi không còn ký tự (trừ trường hợp đọc mảng độ dài 0, kết quả là `0`).
-5. **Đóng reader:** `close()` kết thúc việc sử dụng; tiếp tục `read` sau khi đóng sẽ bị từ chối bằng **`IOException`** theo hợp đồng `Reader`.
-6. **Không thread-safe:** reader trả về **không an toàn khi nhiều luồng cùng thao tác**; nếu bắt buộc chia sẻ, bên gọi phải có cơ chế đồng bộ thích hợp.
-7. **Không được thay đổi nguồn khi reader còn mở:** nếu `CharSequence` thay đổi (chẳng hạn tăng/giảm `length()`), **hành vi không được xác định**. Không dựa vào việc reader “thấy” phần append mới.
+1. **Parameter:** `Reader.of(cs)` accepts a non-`null` `CharSequence`; if `cs == null`, it throws **`NullPointerException`**.
+2. **Initial position:** the reader is positioned at the **beginning** of the character sequence corresponding to `cs` when reading starts.
+3. **`mark` and `reset`:** the created reader **supports both operations**, so `markSupported()` returns `true`.
+4. **Reading to the end:** `read()`/`read(char[])` follows the `Reader` contract, reporting `-1` when no characters remain (except when reading into a zero-length array, which returns `0`).
+5. **Closing the reader:** `close()` ends usage; subsequent `read` calls after closing are rejected with **`IOException`** per the `Reader` contract.
+6. **Not thread-safe:** the returned reader is **not safe for concurrent operations by multiple threads**; if sharing is unavoidable, the caller must provide appropriate synchronization.
+7. **Do not mutate the source while the reader is open:** if the `CharSequence` changes (such as increasing/decreasing `length()`), **the behavior is undefined**. Do not rely on the reader "seeing" newly appended data.
 
-Điểm 6 và 7 là **hai vấn đề khác nhau**:
+Points 6 and 7 are **two distinct issues**:
 
-- **Cùng reader nhiều threads**: trạng thái vị trí đọc/mark/reset có thể tranh chấp, dù nguồn là `String` bất biến.
-- **Nguồn mutable bị sửa khi reader đang mở**: kết quả không được đặc tả **ngay cả chỉ có một thread**, nếu code của thread đó append/replace builder trước khi đọc xong.
+- **Same reader across multiple threads**: read position/mark/reset state can race, even if the source is an immutable `String`.
+- **Mutable source modified while the reader is open**: the result is unspecified **even with only a single thread**, if that thread's code appends to or replaces the builder before reading finishes.
 
-Vì vậy **mẫu an toàn nhất** là **một reader cho một lần đọc**, với một `CharSequence` không đổi trong toàn bộ vòng đời reader. Với dữ liệu bắt buộc phải được snapshot, tạo một `String` độc lập **trước** khi gọi `Reader.of`.
+Therefore, **the safest pattern** is **one reader for one read pass**, backed by an unchanged `CharSequence` throughout the reader's entire lifecycle. For data that must be snapshotted, create an independent `String` **before** calling `Reader.of`.
 
-### 3.1. `Reader.of` không phải alias cho `Reader.nullReader`
+### 3.1. `Reader.of` Is Not an Alias for `Reader.nullReader`
 
 ```java
-Reader.of("");                  // Reader đọc 0 ký tự, có hỗ trợ mark/reset
-Reader.nullReader();            // Reader rỗng, KHÔNG hỗ trợ mark/reset
-Reader.of(null);                // Ném NullPointerException
+Reader.of("");                  // Reader reading 0 characters, supports mark/reset
+Reader.nullReader();            // Empty reader, does NOT support mark/reset
+Reader.of(null);                // Throws NullPointerException
 ```
 
-Đừng thay `null` của request bằng `Reader.nullReader()` một cách tự động: `null` có thể biểu thị **thiếu dữ liệu bắt buộc**, còn chuỗi rỗng biểu thị **dữ liệu hợp lệ nhưng không có ký tự**. Hai trạng thái có ý nghĩa nghiệp vụ khác nhau.
+Do not automatically replace a `null` request field with `Reader.nullReader()`: `null` may represent **missing required data**, whereas an empty string represents **valid data with zero characters**. The two states have different business meanings.
 
-## 4. Thực hành Java 24: đọc `StringBuilder` với `mark/reset` và `transferTo`
+## 4. Java 24 Hands-On: Reading `StringBuilder` with `mark/reset` and `transferTo`
 
-Ví dụ này chạy bằng **JDK 24** mà không cần tính năng preview, chứng minh factory đọc trực tiếp một `StringBuilder`, có thể đánh dấu vị trí rồi quay lại, và sao chép **các ký tự còn lại** sang `Writer`.
+This example runs on **JDK 24** without needing preview features, demonstrating that the factory reads directly from a `StringBuilder`, can mark a position and reset back to it, and copies **the remaining characters** to a `Writer`.
 
-Tạo file `ReaderOfBasics24.java`:
+Create the file `ReaderOfBasics24.java`:
 
 ```java
 import java.io.IOException;
@@ -105,7 +105,7 @@ public class ReaderOfBasics24 {
     public static void main(String[] args) throws IOException {
         StringBuilder generated = new StringBuilder("Ada\nLinh\n");
 
-        // Không sửa generated khi reader còn mở.
+        // Do not modify generated while the reader is open.
         try (Reader source = Reader.of(generated)) {
             System.out.println("markSupported=" + source.markSupported());
             source.mark(100);
@@ -114,7 +114,7 @@ public class ReaderOfBasics24 {
             int count = source.read(first, 0, first.length);
             System.out.println("first=" + new String(first, 0, count));
 
-            source.reset(); // Quay lại vị trí đánh dấu lúc đầu.
+            source.reset(); // Return to the initially marked position.
             StringWriter sink = new StringWriter();
             long chars = source.transferTo(sink);
 
@@ -134,7 +134,7 @@ public class ReaderOfBasics24 {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 java --version
@@ -143,7 +143,7 @@ javac --release 24 ReaderOfBasics24.java
 java ReaderOfBasics24
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 markSupported=true
@@ -153,66 +153,66 @@ text=Ada|Linh|
 closed=IOException
 ```
 
-**Tại sao `chars == 9`?** Nguồn có 3 ký tự `Ada` + 1 newline + 4 ký tự `Linh` + 1 newline. `reset()` đưa reader về đầu trước khi gọi `transferTo`. Nếu bỏ `reset`, dữ liệu đã đọc qua 3 ký tự đầu sẽ không được `transferTo` sao chép lại, vì `transferTo` đọc từ **vị trí hiện tại** cho đến EOF.
+**Why is `chars == 9`?** The source has 3 characters `Ada` + 1 newline + 4 characters `Linh` + 1 newline. `reset()` moves the reader back to the beginning before calling `transferTo`. If `reset` were omitted, the first 3 characters already read would not be copied again by `transferTo`, because `transferTo` reads from the **current position** to EOF.
 
-**Quyền sở hữu tài nguyên:** `Reader.of` đọc từ bộ nhớ, không có file descriptor để giải phóng như `Files.newBufferedReader`. Nhưng `Reader` vẫn là `Closeable` và nên tuân thủ hợp đồng lifecycle; `try-with-resources` giúp code không phụ thuộc vào chuyện nguồn là memory hay file khi refactor.
+**Resource ownership:** `Reader.of` reads from memory and has no file descriptor to release like `Files.newBufferedReader`. However, `Reader` is still `Closeable` and should follow the lifecycle contract; `try-with-resources` keeps the code independent of whether the source is in-memory or file-backed when refactoring.
 
-## 5. Chọn `Reader.of` hay `StringReader`?
+## 5. Choosing `Reader.of` or `StringReader`?
 
-`StringReader` vẫn là một lớp API **hợp lệ và được hỗ trợ**. Java 24 **không deprecate** hay xóa nó. Khác biệt chính:
+`StringReader` remains a **valid and supported** API class. Java 24 **does not deprecate** or remove it. Key differences:
 
-| Khía cạnh | `Reader.of(CharSequence)` | `new StringReader(String)` |
+| Aspect | `Reader.of(CharSequence)` | `new StringReader(String)` |
 | --- | --- | --- |
-| Có từ JDK | **24** | **1.1**, vẫn dùng tốt trên JDK mới |
-| Đầu vào | Bất kỳ `CharSequence` phù hợp | Chỉ `String` |
-| Nếu nguồn là `StringBuilder` | Gọi trực tiếp `Reader.of(builder)` | Phải tạo `String` trước: `new StringReader(builder.toString())` |
-| Snapshot của mutable source | **Không được tự giả định**; phải cố định hoặc chụp trước | `String` được tạo từ `builder.toString()` là một snapshot về giá trị |
-| `mark/reset` | Có | Có |
-| Thread-safety | Javadoc **nói rõ không thread-safe** | Implementation có đồng bộ thao tác; việc chia một reader vẫn làm vị trí/mark dùng chung |
-| Hiệu suất | Có thể tránh conversion/synchronization trong **một số trường hợp** | Có thể có chi phí thêm khi đầu vào chưa là `String` |
-| Mã tương thích JDK 17/21 | **Không** | **Có** |
+| Available since JDK | **24** | **1.1**, still works fine on newer JDKs |
+| Input | Any suitable `CharSequence` | `String` only |
+| If the source is `StringBuilder` | Call `Reader.of(builder)` directly | Must create a `String` first: `new StringReader(builder.toString())` |
+| Snapshot of mutable source | **Must not be assumed**; must stay fixed or be snapshotted beforehand | The `String` created by `builder.toString()` is a value snapshot |
+| `mark/reset` | Yes | Yes |
+| Thread-safety | Javadoc **explicitly states not thread-safe** | Implementation synchronizes operations; sharing one reader still shares position/mark |
+| Performance | May avoid conversion/synchronization in **some cases** | May incur extra cost when the input is not yet a `String` |
+| JDK 17/21–compatible code | **No** | **Yes** |
 
-Oracle JDK 24 release notes ghi `Reader.of` **có thể hiệu quả hơn `StringReader` trong một số trường hợp**, do tránh việc chuyển thành `String` và overhead đồng bộ. Đó **không phải cam kết** nhanh hơn với mọi `CharSequence` hoặc mọi parser. Với nguồn đã là `String`, sự khác biệt có thể không đáng kể; muốn tối ưu cần benchmark trên workload và JDK thật.
+The Oracle JDK 24 release notes state that `Reader.of` **can be more efficient than `StringReader` in some cases**, by avoiding conversion to `String` and synchronization overhead. That is **not a guarantee** of being faster for every `CharSequence` or every parser. When the source is already a `String`, the difference may be negligible; to optimize, benchmark on a real workload and JDK.
 
-### 5.1. Một lựa chọn rõ ràng về mutable input
+### 5.1. A Clear Choice Regarding Mutable Input
 
 ```java
 StringBuilder builder = new StringBuilder("order:42");
 
-// Được: builder không thay đổi cho tới khi reader đóng.
+// Valid: builder does not change until the reader is closed.
 try (Reader reader = Reader.of(builder)) {
     // parser(reader)
 }
 
-// Được: chụp snapshot trước khi đưa cho thành phần có vòng đời riêng.
+// Valid: take a snapshot before passing to a component with its own lifecycle.
 String snapshot = builder.toString();
 try (Reader reader = Reader.of(snapshot)) {
     // parser(reader)
 }
 
-// Cũng được: giao diện cũ chỉ nhận String.
+// Also valid: legacy interface that only accepts String.
 try (Reader reader = new java.io.StringReader(snapshot)) {
     // parser(reader)
 }
 ```
 
-**Không nên**:
+**Do not do this**:
 
 ```java
 StringBuilder builder = new StringBuilder("abc");
 Reader reader = Reader.of(builder);
-builder.append("def"); // CharSequence thay đổi khi reader đang mở: undefined!
-// Đừng dựa vào reader để đọc "abcdef" theo bất cứ quy tắc nào.
+builder.append("def"); // CharSequence mutated while reader is open: undefined!
+// Do not rely on the reader reading "abcdef" under any rule.
 reader.close();
 ```
 
-Chữ **undefined** ở đây nghĩa là Java **không cam kết hành vi** cho trường hợp thay đổi nguồn, không phải “hệ thống nhất định ném exception”. Test tình cờ chạy đúng trên một bản JVM không biến nó thành một hợp đồng lâu dài.
+Here, **undefined** means Java **guarantees no behavior** when the source is mutated, not "the system will definitely throw an exception." A test that happens to pass on one JVM build does not turn it into a long-term contract.
 
-## 6. `CharBuffer`: lưu ý đặc biệt về `position` và `limit`
+## 6. `CharBuffer`: Special Notes on `position` and `limit`
 
-`CharBuffer` cũng triển khai `CharSequence`; tuy nhiên, cách `charAt(int)` và `length()` hoạt động **phụ thuộc vào vùng từ `position()` đến `limit()`**. Vì vậy, với `Reader.of(buffer)`, bạn cần hiểu **view hiện tại của buffer** trước khi đọc.
+`CharBuffer` also implements `CharSequence`; however, how `charAt(int)` and `length()` behave **depends on the range from `position()` to `limit()`**. Therefore, with `Reader.of(buffer)`, you must understand the **buffer's current view** before reading.
 
-Ví dụ có thể chạy ở Java 24:
+Runnable Java 24 example:
 
 ```java
 import java.io.Reader;
@@ -222,7 +222,7 @@ import java.nio.CharBuffer;
 public class CharBufferWindow24 {
     public static void main(String[] args) throws Exception {
         CharBuffer buffer = CharBuffer.wrap("prefix:payload");
-        buffer.position(7); // Sau "prefix:".
+        buffer.position(7); // After "prefix:".
 
         try (Reader source = Reader.of(buffer)) {
             StringWriter out = new StringWriter();
@@ -238,28 +238,28 @@ javac --release 24 CharBufferWindow24.java
 java CharBufferWindow24
 ```
 
-Không gọi `buffer.clear()`, `buffer.flip()`, `buffer.position(...)` hoặc `buffer.limit(...)` **trong thời gian reader còn mở**; những thay đổi này làm `CharSequence` được nhìn qua buffer thay đổi. Với `CharBuffer` có thể được thread khác thay đổi nội dung, hãy tạo snapshot `buffer.toString()` trước khi đưa vào `Reader.of`.
+Do not call `buffer.clear()`, `buffer.flip()`, `buffer.position(...)`, or `buffer.limit(...)` **while the reader is open**; those changes alter the `CharSequence` seen through the buffer. For a `CharBuffer` whose contents might be modified by another thread, take a `buffer.toString()` snapshot before passing it to `Reader.of`.
 
-**Một nuance:** `buffer.asReadOnlyBuffer()` ngăn viết dữ liệu qua view đó, nhưng vẫn có thể điều chỉnh `position/limit` của view và underlying shared storage có thể đổi qua đối tượng khác. Đừng nhầm **read-only view** với **immutable snapshot**.
+**One nuance:** `buffer.asReadOnlyBuffer()` prevents writing data through that view, but its `position/limit` can still be adjusted and the underlying shared storage can still be modified through another object. Do not confuse a **read-only view** with an **immutable snapshot**.
 
-## 7. `CharArrayReader`: nguồn đã là `char[]`
+## 7. `CharArrayReader`: When the Source Is Already `char[]`
 
-Khi parser đã có mảng các giá trị `char` hoặc cần đọc một **đoạn cụ thể** của mảng, `CharArrayReader` là cách biểu đạt trực tiếp:
+When a parser already has an array of `char` values or needs to read a **specific slice** of an array, `CharArrayReader` is the direct way to express it:
 
 ```java
-char[] chars = "prefix:đáp án".toCharArray();
+char[] chars = "prefix:answer".toCharArray();
 try (Reader source = new java.io.CharArrayReader(chars, 7, chars.length - 7)) {
-    // source chỉ đọc phần sau "prefix:".
+    // source only reads the part after "prefix:".
 }
 ```
 
-Theo [Javadoc CharArrayReader JDK 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/CharArrayReader.html), constructor nhận **mảng không copy**, có thể chỉ rõ `offset` và `length`. Nó cũng hỗ trợ `mark/reset`. Đừng dùng `Reader.of(new String(chars))` nếu chỉ cần wrap một mảng đã có, vì việc tạo `String` trung gian không cần thiết.
+According to the [JDK 24 CharArrayReader Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/CharArrayReader.html), the constructor accepts **the array without copying**, and can specify `offset` and `length`. It also supports `mark/reset`. Do not use `Reader.of(new String(chars))` if you only need to wrap an existing array, because creating an intermediate `String` is unnecessary.
 
-**Tránh chỉnh sửa mảng đang được reader dùng**, nhất là khi có nhiều threads. Nếu cần snapshot ổn định, tạo một bản sao trước; nếu cần đọc **bytes**, đừng dùng `CharArrayReader` vì byte và char không cùng loại dữ liệu.
+**Avoid modifying an array currently in use by a reader**, especially when multiple threads are involved. If a stable snapshot is needed, make a copy first; if you need to read **bytes**, do not use `CharArrayReader` because bytes and chars are not the same data type.
 
-## 8. Từ bytes và files thành ký tự: cần charset rõ ràng
+## 8. From Bytes and Files to Characters: Explicit Charset Required
 
-Một file UTF-8 chứa dữ liệu ở dạng **bytes**. `Reader.of` không tự mở file và không giải mã. Hai cách phổ biến trên Java 24 là:
+A UTF-8 file contains data in **bytes**. `Reader.of` does not open files and does not decode. Two common approaches on Java 24 are:
 
 ```java
 import java.io.InputStream;
@@ -269,22 +269,22 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// Trường hợp 1: file có đường dẫn; có buffer và giải mã UTF-8.
+// Case 1: file with a path; buffered and UTF-8 decoded.
 try (Reader source =
         Files.newBufferedReader(Path.of("config.txt"), StandardCharsets.UTF_8)) {
     // parser(source)
 }
 
-// Trường hợp 2: đã có InputStream (HTTP body, socket, resource…).
+// Case 2: already have an InputStream (HTTP body, socket, resource...).
 try (InputStream bytes = Files.newInputStream(Path.of("config.txt"));
      Reader source = new InputStreamReader(bytes, StandardCharsets.UTF_8)) {
     // parser(source)
 }
 ```
 
-**Hai ví dụ này cần có file `config.txt` thật**; đây là snippet minh họa lựa chọn API, không phải một chương trình sẽ chạy thành công nếu file chưa tồn tại. Trong trường hợp thứ hai, có thể bọc thêm `BufferedReader` nếu đọc nhiều lần hoặc theo dòng.
+**These two examples require a real `config.txt` file**; this is an illustrative snippet for API selection, not a program that will succeed if the file does not exist. In the second case, you can wrap it with `BufferedReader` if reading many times or line by line.
 
-Sự khác nhau giữa **characters** và **bytes** rất rõ trong văn bản tiếng Việt:
+The difference between **characters** and **bytes** is very clear in Vietnamese text:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -298,18 +298,18 @@ byte[] utf8 = value.getBytes(StandardCharsets.UTF_8);
 try (Reader fromChars = Reader.of(value);
      Reader fromBytes = new InputStreamReader(
              new ByteArrayInputStream(utf8), StandardCharsets.UTF_8)) {
-    // Hai reader tạo được nội dung ký tự tương đương,
-    // nhưng chỉ fromBytes thực hiện giải mã UTF-8.
+    // Both readers produce equivalent character content,
+    // but only fromBytes performs UTF-8 decoding.
 }
 ```
 
-Chọn `StandardCharsets.UTF_8` hoặc charset do giao thức/file format định nghĩa. **Không** dùng `new String(bytes)` mà không nói charset trong code xử lý dữ liệu trao đổi, rồi cho rằng `Reader.of` giải quyết được lỗi ký tự.
+Choose `StandardCharsets.UTF_8` or the charset defined by the protocol/file format. **Do not** use `new String(bytes)` without specifying a charset in data-interchange code and then assume `Reader.of` will fix character corruption.
 
-## 9. Ví dụ pipeline dùng chung một parser cho memory, bytes và file
+## 9. Example Pipeline Sharing One Parser Across Memory, Bytes, and File
 
-Một ích lợi kiến trúc của `Reader` là **parser không cần biết nguồn gốc dữ liệu**. Hàm dưới chỉ cần một `Reader` và đóng reader đó sau khi xử lý; các nguồn in-memory, byte stream và file đều dùng cùng hàm.
+An architectural benefit of `Reader` is that **the parser does not need to know the origin of the data**. The method below only needs a `Reader` and closes that reader after processing; in-memory sources, byte streams, and files all use the same method.
 
-Tạo file `ReaderSources24.java`:
+Create the file `ReaderSources24.java`:
 
 ```java
 import java.io.BufferedReader;
@@ -323,7 +323,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 public class ReaderSources24 {
-    // Hợp đồng ownership: hàm NHẬN quyền đóng Reader được truyền vào.
+    // Ownership contract: this method TAKES ownership to close the passed Reader.
     static long countNonBlankLines(Reader source) throws IOException {
         try (BufferedReader lines = new BufferedReader(source)) {
             long count = 0;
@@ -362,14 +362,14 @@ public class ReaderSources24 {
 }
 ```
 
-Trên Java 24:
+On Java 24:
 
 ```bash
 javac --release 24 ReaderSources24.java
 java ReaderSources24
 ```
 
-Kết quả khi **không truyền đường dẫn file**:
+Output when **no file path is passed**:
 
 ```text
 memory=2
@@ -377,44 +377,44 @@ bytes=2
 array=2
 ```
 
-Muốn kiểm tra file thực tế, chạy `java ReaderSources24 /path/to/config.txt`, với file UTF-8 có sẵn. Ví dụ không tự tạo hay sửa file để tránh side effects.
+To test with an actual file, run `java ReaderSources24 /path/to/config.txt` with an existing UTF-8 file. The example does not create or modify files on its own to avoid side effects.
 
-**Thiết kế API rõ ràng:** `countNonBlankLines` **đóng** reader do caller truyền vào; điều đó đúng nếu hợp đồng công khai nêu “ownership được chuyển cho hàm”. Một API khác có thể chọn **không đóng reader do caller sở hữu**; khi đó caller phải quản lý `try-with-resources` ở bên ngoài. Không tạo thư viện gây bất ngờ bằng cách đôi khi đóng, đôi khi không đóng tùy loại nguồn.
+**Clear API design:** `countNonBlankLines` **closes** the reader passed by the caller; that is fine if the public contract states "ownership is transferred to the method." Another API might choose **not to close a caller-owned reader**; in that case the caller must manage `try-with-resources` outside. Do not build a surprising library that sometimes closes and sometimes does not depending on the source type.
 
-**Bộ đệm:** `new BufferedReader(source)` giúp đọc theo dòng và giảm chi phí cho nguồn file/network. Với input nhỏ đã có sẵn trong `String`, thêm buffer chưa chắc cải thiện hiệu năng. Đo thực tế nếu đường đọc nằm trong hot path.
+**Buffering:** `new BufferedReader(source)` enables line-by-line reading and reduces overhead for file/network sources. For small inputs already in a `String`, adding a buffer may not improve performance. Measure in practice if the read path is on a hot path.
 
-## 10. Các thao tác `Reader` nên hiểu rõ
+## 10. `Reader` Operations Worth Understanding Well
 
-| API | Ý nghĩa | Lỗi thường gặp |
+| API | Meaning | Common Pitfall |
 | --- | --- | --- |
-| `read()` | Đọc một đơn vị `char`; trả giá trị `0..65535` hoặc `-1` khi EOF | Ép sang `char` trước khi kiểm tra `-1`, làm mất tín hiệu EOF |
-| `read(char[], off, len)` | Đọc tối đa `len` ký tự vào mảng | Giả định một lần gọi luôn điền đầy mảng; phải xử lý số ký tự thực tế đã đọc |
-| `mark(int)` / `reset()` | Đánh dấu rồi trở lại vị trí; `Reader.of` hỗ trợ | Gọi trên mọi loại reader mà không kiểm tra `markSupported()` |
-| `skip(n)` | Bỏ qua một số ký tự còn lại | Giả định lúc nào cũng bỏ qua chính xác `n`, không kiểm tra giá trị trả về |
-| `transferTo(Writer)` | Chép **các ký tự còn lại** từ vị trí hiện tại tới writer | Tưởng rằng phương thức tự đóng cả reader và writer |
-| `close()` | Kết thúc lifecycle reader | Tiếp tục đọc sau khi close, bỏ qua `IOException` |
-| `ready()` | Cho biết liệu lần đọc tiếp theo được bảo đảm không chờ input | Dùng `ready()==false` làm tín hiệu EOF; điều đó **không đúng** |
-| `BufferedReader.readLine()` | Đọc một dòng, không gồm line terminator | Quên mất ký tự xuống dòng nếu cần giữ nguyên nội dung |
+| `read()` | Reads one `char` unit; returns `0..65535` or `-1` on EOF | Casting to `char` before checking `-1`, losing the EOF signal |
+| `read(char[], off, len)` | Reads up to `len` characters into the array | Assuming a single call always fills the array; must handle the actual count read |
+| `mark(int)` / `reset()` | Marks a position and returns to it; supported by `Reader.of` | Calling on any reader type without checking `markSupported()` |
+| `skip(n)` | Skips a number of remaining characters | Assuming it always skips exactly `n` without checking the return value |
+| `transferTo(Writer)` | Copies **the remaining characters** from the current position to the writer | Assuming the method automatically closes both reader and writer |
+| `close()` | Ends the reader's lifecycle | Continuing to read after close, ignoring `IOException` |
+| `ready()` | Indicates whether the next read is guaranteed not to block for input | Using `ready()==false` as an EOF signal; that is **incorrect** |
+| `BufferedReader.readLine()` | Reads a line, excluding line terminators | Forgetting line endings when exact content must be preserved |
 
-Với `Reader.of`, `mark/reset` đặc biệt tiện nếu parser cần **nhìn trước một đoạn rồi đọc lại**. Nhưng trong parser streaming của dữ liệu lớn, việc hỗ trợ mark/reset **không đồng nghĩa** rằng nên đọc toàn bộ vào bộ nhớ hoặc gọi `reset` vô hạn. Nếu quấn nó bằng `BufferedReader`, cũng phải tuân theo **hợp đồng mark/read-ahead của wrapper**.
+With `Reader.of`, `mark/reset` is especially convenient if a parser needs to **look ahead at a segment and then re-read**. However, in a streaming parser for large data, supporting mark/reset **does not mean** you should read everything into memory or call `reset` with unbounded read-ahead. If you wrap it in a `BufferedReader`, you must also obey the **wrapper's mark/read-ahead contract**.
 
-### 10.1. EOF khác với ký tự NUL
+### 10.1. EOF Differs from the NUL Character
 
-`read()` trả **`int`**, không phải `char`, vì cần biểu thị `-1`:
+`read()` returns **`int`**, not `char`, because it needs to represent `-1`:
 
 ```java
 try (Reader source = Reader.of("A")) {
-    int first = source.read();  // 65, tương ứng 'A'
+    int first = source.read();  // 65, corresponding to 'A'
     int end = source.read();    // -1, EOF
     System.out.println(first + "," + end);
 }
 ```
 
-Một ký tự `'\u0000'` hợp lệ có giá trị **0**, **khác** `-1`. Đừng dùng điều kiện `while ((char) reader.read() != 0)` để đọc cho tới EOF.
+A valid `'\u0000'` character has the value **0**, which is **different** from `-1`. Do not use `while ((char) reader.read() != 0)` to read until EOF.
 
-### 10.2. Số `char` không luôn bằng số ký tự Unicode theo cảm nhận
+### 10.2. Number of `char`s Does Not Always Equal Perceived Unicode Characters
 
-`CharSequence` được đánh chỉ mục bằng **UTF-16 code units**. Một code point nằm ngoài Basic Multilingual Plane như một số emoji được biểu diễn bằng **hai `char` (surrogate pair)**.
+`CharSequence` is indexed by **UTF-16 code units**. A code point outside the Basic Multilingual Plane, such as certain emoji, is represented by **two `char`s (a surrogate pair)**.
 
 ```java
 String value = "A😀B";
@@ -422,51 +422,51 @@ System.out.println(value.length());  // 4 UTF-16 code units
 System.out.println(value.codePointCount(0, value.length())); // 3 code points
 ```
 
-Nếu dùng `Reader.of(value)` rồi đếm `read()`, kết quả sẽ là **4 đơn vị `char`**, không phải 3 Unicode code points hoặc 3 grapheme clusters. Với parser Unicode cần xử lý cặp surrogate và normalization/grapheme boundaries đúng yêu cầu. API `Reader.of` **không tự chuyển** UTF-16 thành UTF-8 bytes và không tự tách grapheme clusters.
+If you use `Reader.of(value)` and count `read()` calls, the result will be **4 `char` units**, not 3 Unicode code points or 3 grapheme clusters. Unicode parsers need to handle surrogate pairs and normalization/grapheme boundaries appropriately. The `Reader.of` API **does not convert** UTF-16 to UTF-8 bytes and does not segment grapheme clusters.
 
-## 11. Tính đồng thời, khả năng biến đổi dữ liệu và vòng đời
+## 11. Concurrency, Data Mutability, and Lifecycle
 
-### 11.1. Không chia sẻ một `Reader.of` giữa các request
+### 11.1. Do Not Share a `Reader.of` Instance Across Requests
 
-Một `Reader` có **trạng thái con trỏ đọc**. Cho hai requests cùng gọi `read`/`reset` trên cùng reader mà không đồng bộ có thể khiến chúng đọc xen kẽ, sai kết quả hoặc làm rối mark. Javadoc `Reader.of` nói rõ **không thread-safe**.
+A `Reader` holds **read-cursor state**. Allowing two requests to call `read`/`reset` on the same reader without synchronization can interleave reads, corrupt results, or scramble marks. The `Reader.of` Javadoc explicitly states it is **not thread-safe**.
 
-**Lựa chọn thông thường:** một request → một `Reader.of(immutableText)` → một parser. Nếu cần nhiều consumer cùng đọc một `String` bất biến, **tạo reader riêng cho từng consumer**:
+**Typical choice:** one request → one `Reader.of(immutableText)` → one parser. If multiple consumers need to read the same immutable `String`, **create a separate reader for each consumer**:
 
 ```java
 String text = "stable input";
 try (Reader first = Reader.of(text);
      Reader second = Reader.of(text)) {
-    // first và second có trạng thái đọc riêng;
-    // không share cùng một Reader.
+    // first and second have separate read state;
+    // do not share the same Reader.
 }
 ```
 
-**Đặc biệt với virtual threads:** việc một luồng là virtual thread không tự làm `Reader.of` thread-safe. Tránh giữ reader như một singleton trong dependency injection rồi sử dụng cho hàng nghìn request.
+**Especially with virtual threads:** a thread being a virtual thread does not make `Reader.of` thread-safe. Avoid holding a reader as a singleton in dependency injection and reusing it across thousands of requests.
 
-### 11.2. `StringBuffer` có synchronized methods nhưng nguồn vẫn mutable
+### 11.2. `StringBuffer` Has Synchronized Methods, Yet the Source Is Still Mutable
 
-Ngay cả khi phương thức của `StringBuffer` có đồng bộ nội bộ, **thay đổi giá trị hoặc độ dài của nó khi `Reader.of` đang mở** vẫn nằm ngoài hợp đồng được Javadoc bảo đảm. Sự hiện diện của một lock trong nguồn **không biến kết quả `Reader.of` thành snapshot nhất quán**. Hãy chụp `buffer.toString()` nếu dữ liệu còn được sửa trong luồng khác; việc chụp snapshot cần có đồng bộ thích hợp với bên viết để kết quả là một trạng thái đã hoàn tất.
+Even though `StringBuffer` methods are internally synchronized, **modifying its value or length while `Reader.of` is open** still falls outside the contract guaranteed by the Javadoc. The presence of a lock in the source **does not turn a `Reader.of` result into a consistent snapshot**. Take a `buffer.toString()` snapshot if the data is still being modified by another thread; capturing that snapshot requires proper synchronization with the writer so the result reflects a completed state.
 
-### 11.3. Reader trong bộ nhớ không có nghĩa được phép giữ vô hạn
+### 11.3. An In-Memory Reader Must Not Be Held Indefinitely
 
-`Reader.of(cs)` nhận `cs` và sử dụng nó trong suốt vòng đời reader; do đó reader có thể khiến một `StringBuilder`/`CharBuffer` hoặc backing storage lớn vẫn được giữ trong bộ nhớ. Không giữ reader lâu hơn thời gian parse, không lưu mọi reader đã dùng trong cache và không log toàn bộ nội dung nhạy cảm chỉ để debug.
+`Reader.of(cs)` accepts `cs` and uses it throughout the reader's lifecycle; therefore the reader can keep a large `StringBuilder`/`CharBuffer` or backing storage alive in memory. Do not keep a reader longer than parsing takes, do not cache every used reader, and do not log entire sensitive contents just for debugging.
 
-`Reader.of` cũng không áp đặt giới hạn độ dài đầu vào. Nếu parser xử lý dữ liệu do người dùng cung cấp, hãy **đặt giới hạn độ dài/bytes, số dòng, độ sâu nesting và thời gian xử lý** ở tầng giao thức/parser. Dữ liệu ở dạng `CharSequence` vẫn có thể gây DoS nếu quá lớn hoặc bị parser xử lý không có giới hạn.
+`Reader.of` also imposes no input length limit. If a parser processes user-supplied data, **enforce length/byte limits, line counts, nesting depth, and processing time limits** at the protocol/parser layer. Data in `CharSequence` form can still cause DoS if it is too large or processed unboundedly by a parser.
 
-## 12. Chọn API ở Java 24, Java 25 và JDK hiện nay
+## 12. Choosing APIs in Java 24, Java 25, and Current JDKs
 
-| Nhu cầu | Dùng ở Java 24 | Có thể dùng ở JDK 25–27 |
+| Need | Use in Java 24 | Available in JDK 25–27 |
 | --- | --- | --- |
-| Tạo reader từ `CharSequence` | **`Reader.of(cs)`** | **Giữ nguyên**, vẫn là lựa chọn chuẩn |
-| Đọc toàn bộ phần còn lại thành `String` | `StringWriter out = new StringWriter(); reader.transferTo(out); out.toString();` | `reader.readAllAsString()` (**có từ Java 25**) |
-| Đọc toàn bộ các dòng thành `List<String>` | `new BufferedReader(reader).lines().toList()`, lưu ý quản lý reader và exception streaming | `reader.readAllLines()` (**có từ Java 25**, trả danh sách không sửa được) |
-| Đọc lần lượt từng dòng mà không giữ tất cả | `new BufferedReader(reader).readLine()` trong vòng lặp | **Vẫn nên dùng** khi input lớn |
-| Đọc file thành dòng/chars | `Files.newBufferedReader(path, UTF_8)` | **Giữ nguyên** |
-| Dữ liệu là `byte[]` | `new InputStreamReader(new ByteArrayInputStream(bytes), UTF_8)` | **Giữ nguyên** |
+| Create a reader from a `CharSequence` | **`Reader.of(cs)`** | **Unchanged**, still the standard choice |
+| Read all remaining content as `String` | `StringWriter out = new StringWriter(); reader.transferTo(out); out.toString();` | `reader.readAllAsString()` (**since Java 25**) |
+| Read all lines as `List<String>` | `new BufferedReader(reader).lines().toList()`, minding reader management and exception streaming | `reader.readAllLines()` (**since Java 25**, returns an unmodifiable list) |
+| Read line by line without holding everything | `new BufferedReader(reader).readLine()` in a loop | **Still recommended** for large inputs |
+| Read a file as lines/chars | `Files.newBufferedReader(path, UTF_8)` | **Unchanged** |
+| Data is `byte[]` | `new InputStreamReader(new ByteArrayInputStream(bytes), UTF_8)` | **Unchanged** |
 
-**Cập nhật quan trọng theo `SPECIAL_NOTE`:** Các API Java 24 trong bảng **vẫn còn áp dụng**. Không nên trình bày `Reader.readAllAsString` và `readAllLines` như những API đã có trong Java 24, cũng không cần giữ cách workaround `transferTo` nếu dự án đã chuẩn hóa JDK 25+ và thực sự muốn đọc toàn bộ dữ liệu nhỏ. Tuy nhiên, đọc tất cả nội dung vào bộ nhớ **không thích hợp với nguồn lớn hoặc kích thước chưa tin cậy**, dù API mới có cú pháp ngắn hơn.
+**Important update per `SPECIAL_NOTE`:** The Java 24 APIs in the table **still apply**. You should not present `Reader.readAllAsString` and `readAllLines` as APIs already present in Java 24, nor do you need to keep the `transferTo` workaround if your project has standardized on JDK 25+ and genuinely wants to read small inputs completely. However, reading all content into memory **is unsuitable for large or untrusted-size sources**, even though the newer APIs have shorter syntax.
 
-Ví dụ trên **JDK 25+**:
+Example on **JDK 25+**:
 
 ```java
 try (Reader reader = Reader.of("red\ngreen\n")) {
@@ -478,68 +478,68 @@ try (Reader reader = Reader.of("Hello")) {
 }
 ```
 
-**Không** biên dịch đoạn trên bằng `javac --release 24`, vì `Reader.readAllLines` và `readAllAsString` được thêm **sau Java 24**. Code Java 24 trong các mục trước không cần những API này.
+**Do not** compile the snippet above with `javac --release 24`, because `Reader.readAllLines` and `readAllAsString` were added **after Java 24**. The Java 24 code in earlier sections does not need these APIs.
 
-## 13. Hiệu năng: nên benchmark điều gì?
+## 13. Performance: What Should Be Benchmarked?
 
-Mục tiêu của `Reader.of` không phải tối ưu mọi luồng ký tự, mà là **mở một con đường trực tiếp từ `CharSequence` sang `Reader`**. Oracle JDK 24 release notes lưu ý khả năng tránh hai chi phí của `StringReader` trong một số tình huống: **chuyển `StringBuilder` sang `String`** và overhead **synchronization** của lớp đọc cũ.
+The goal of `Reader.of` is not to optimize every character stream, but to **provide a direct path from `CharSequence` to `Reader`**. The Oracle JDK 24 release notes note the potential to avoid two costs of `StringReader` in some situations: **converting `StringBuilder` to `String`** and the **synchronization** overhead of the older reader class.
 
-Thí nghiệm benchmark có ý nghĩa nên phân biệt:
+A meaningful benchmark should distinguish:
 
-1. **Nguồn là `String`:** `Reader.of(str)` so với `new StringReader(str)` — không có conversion `StringBuilder.toString()` ở cả hai bên.
-2. **Nguồn là `StringBuilder`:** `Reader.of(builder)` so với `new StringReader(builder.toString())` — đo rõ **chi phí snapshot `String`** và quyền sở hữu mutable data.
-3. **Nguồn là `CharBuffer`:** so sánh sử dụng view trực tiếp với `buffer.toString()`; chú ý view có `position/limit`, còn snapshot giữ nội dung ổn định.
-4. **Kích thước input:** nhiều chuỗi rất nhỏ, chuỗi dài, parser phức tạp; microbenchmark của factory có thể không dự đoán tổng thời gian parser.
-5. **Concurrency:** mỗi request dùng reader riêng; **đừng benchmark bằng cách chia sẻ một reader giữa nhiều threads** nếu pattern đó không được API hỗ trợ.
+1. **Source is `String`:** `Reader.of(str)` vs `new StringReader(str)` — no `StringBuilder.toString()` conversion on either side.
+2. **Source is `StringBuilder`:** `Reader.of(builder)` vs `new StringReader(builder.toString())` — clearly measures the **`String` snapshot cost** and mutable data ownership.
+3. **Source is `CharBuffer`:** compare direct view usage against `buffer.toString()`; note that a view has `position/limit`, whereas a snapshot keeps contents stable.
+4. **Input size:** many very small strings, long strings, complex parsers; a microbenchmark of the factory alone may not predict total parser time.
+5. **Concurrency:** each request uses its own reader; **do not benchmark sharing one reader across multiple threads** if that pattern is unsupported by the API.
 
-Đo bằng **JMH** hoặc công cụ có warmup, kiểm soát JVM/GC, đo **throughput, allocation bytes/op, p95 nếu thích hợp**, và kiểm tra kết quả đọc thực sự giống nhau. Không cố kết luận `Reader.of` luôn nhanh hơn một tỷ lệ cố định; có thể lợi ích nhỏ hoặc bị che lấp hoàn toàn bởi parser/network.
+Measure with **JMH** or a tool with warmup, controlling JVM/GC, measuring **throughput, allocation bytes/op, and p95 if appropriate**, and verify that the read results are actually identical. Do not insist that `Reader.of` is always faster by a fixed percentage; the benefit may be small or completely overshadowed by the parser/network.
 
-**Một đánh đổi chính đáng:** Nếu dữ liệu có thể thay đổi sau khi được truyền cho parser async, việc gọi `toString()` để chụp snapshot có chi phí nhưng đem lại **tính đúng đắn**. Không loại bỏ snapshot chỉ để giảm allocation mà vi phạm hợp đồng `Reader.of`.
+**A legitimate trade-off:** If data might be modified after being passed to an async parser, calling `toString()` to take a snapshot has a cost but buys **correctness**. Do not remove the snapshot just to reduce allocations in violation of the `Reader.of` contract.
 
-## 14. Bảng chẩn đoán lỗi thường gặp
+## 14. Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| `cannot find symbol: Reader.of` | Biên dịch với `--release 21` hoặc JDK trước 24 | Dùng JDK/toolchain 24+ hoặc `StringReader` khi phải giữ compatibility |
-| `Reader.of(null)` ném `NullPointerException` | Factory không chấp nhận `null` | Kiểm tra input; quyết định rõ “thiếu” hay “rỗng” |
-| Đọc từ `StringBuilder` nhưng mất/thừa ký tự khó hiểu | `CharSequence` bị sửa khi reader còn mở | Không mutate, hoặc chụp `String` snapshot trước |
-| `Reader.of(CharBuffer)` đọc không đúng đoạn mong đợi | `CharBuffer.position/limit` khác suy nghĩ | Kiểm tra view trước khi mở; không thay đổi nó trong thời gian đọc |
-| Hai threads đọc cùng reader và kết quả xen kẽ | Reader trả về không thread-safe | Tạo reader riêng hoặc đồng bộ thích hợp |
-| `IOException: Stream closed` | Đã `close` reader nhưng vẫn gọi `read` | Quản lý ownership/try-with-resources |
-| Đọc mảng độ dài 0 trả `0` rồi vòng lặp bị treo | Nhầm `0` với EOF; `-1` mới là EOF | Sử dụng buffer có kích thước dương, kiểm tra return value |
-| `transferTo` chỉ sao chép phần đuôi | Đã đọc một đoạn trước đó | Gọi `reset` khi đúng hợp đồng, hoặc tạo reader mới |
-| File UTF-8 thành ký tự lỗi | Đọc bytes với charset sai | `Files.newBufferedReader(path, UTF_8)` hoặc `InputStreamReader(stream, UTF_8)` |
-| `Reader.of(byte[])` không compile | `byte[]` **không** triển khai `CharSequence` | Dùng `ByteArrayInputStream` + `InputStreamReader` với charset |
-| `readAllAsString()` hoặc `readAllLines()` không compile trên Java 24 | **Đó là API bổ sung từ JDK 25** | Với Java 24 dùng `transferTo(StringWriter)` hoặc `BufferedReader.readLine` |
-| `read()` cho emoji thành hai đơn vị | Reader đọc UTF-16 code units | Ghép surrogate pairs hoặc dùng code-point-aware xử lý phù hợp |
-| Parser dùng `ready()==false` để kết thúc | `ready` không phải EOF indicator | Đọc tới khi `read()==-1` |
-| Dữ liệu lớn gây OOM khi dùng `readAllAsString` | Đọc toàn bộ nguồn chưa giới hạn vào bộ nhớ | Streaming, đặt giới hạn kích thước và parser limits |
-| Đổi `StringReader` thành `Reader.of` nhưng performance không cải thiện | Nút thắt ở parser/GC/IO hoặc nguồn vốn là `String` | Benchmark đúng workload, không đổi code chỉ vì API mới hơn |
+| `cannot find symbol: Reader.of` | Compiling with `--release 21` or a JDK before 24 | Use JDK/toolchain 24+ or `StringReader` when compatibility must be preserved |
+| `Reader.of(null)` throws `NullPointerException` | The factory does not accept `null` | Validate input; clearly distinguish "missing" vs "empty" |
+| Reading from `StringBuilder` loses or adds strange characters | `CharSequence` was mutated while the reader was open | Do not mutate, or take a `String` snapshot beforehand |
+| `Reader.of(CharBuffer)` reads an unexpected slice | `CharBuffer.position/limit` differs from expectation | Check the view before opening; do not mutate it while reading |
+| Two threads read the same reader and get interleaved results | The returned reader is not thread-safe | Create separate readers or synchronize properly |
+| `IOException: Stream closed` | `read` was called after `close` | Manage ownership/`try-with-resources` |
+| Reading into a zero-length array returns `0` and hangs the loop | Confusing `0` with EOF; `-1` is EOF | Use a positive-sized buffer and check the return value |
+| `transferTo` copies only the tail | Part of the reader was already read | Call `reset` when valid per contract, or create a new reader |
+| UTF-8 file turns into garbled characters | Bytes were decoded with the wrong charset | `Files.newBufferedReader(path, UTF_8)` or `InputStreamReader(stream, UTF_8)` |
+| `Reader.of(byte[])` does not compile | `byte[]` does **not** implement `CharSequence` | Use `ByteArrayInputStream` + `InputStreamReader` with a charset |
+| `readAllAsString()` or `readAllLines()` does not compile on Java 24 | **Those APIs were added in JDK 25** | On Java 24 use `transferTo(StringWriter)` or `BufferedReader.readLine` |
+| `read()` returns two units for an emoji | The reader reads UTF-16 code units | Combine surrogate pairs or use code-point-aware processing |
+| Parser uses `ready()==false` to stop | `ready` is not an EOF indicator | Read until `read()==-1` |
+| Large data causes OOM when using `readAllAsString` | Reading an unbounded source completely into memory | Stream, set size limits and parser limits |
+| Switching `StringReader` to `Reader.of` yields no performance gain | The bottleneck is in the parser/GC/IO or the source was already a `String` | Benchmark the actual workload; do not change code just because an API is newer |
 
-## 15. Checklist quyết định trước khi đưa vào ứng dụng
+## 15. Decision Checklist Before Production Use
 
-1. **Xác nhận JDK:** `Reader.of` có từ **JDK 24**, ổn định đến JDK 27, không cần preview.
-2. **Phân loại nguồn:** `CharSequence` → `Reader.of`; `char[]` → `CharArrayReader`; file → `Files.newBufferedReader`; bytes → `InputStreamReader` với charset.
-3. **Giữ mutable source ổn định:** không sửa `StringBuilder/StringBuffer/CharBuffer` khi reader đang mở; snapshot thành `String` nếu producer còn ghi.
-4. **Không chia sẻ reader không an toàn:** một consumer/thread có reader riêng; hiểu lifecycle khi chạy virtual threads.
-5. **Kiểm soát ownership:** ai tạo, ai đóng; dùng `try-with-resources` hoặc hợp đồng rõ ràng trong parser.
-6. **Hiểu các hợp đồng:** `mark/reset` có, `-1` là EOF, `transferTo` từ vị trí hiện tại; không dùng `ready()` làm EOF.
-7. **Hiểu Unicode:** `read()` trả **UTF-16 code unit**, không tự biểu diễn trọn một Unicode code point hoặc grapheme cluster.
-8. **Không bỏ charset:** `Reader.of` không chuyển từ bytes; chọn UTF-8 hoặc charset của giao thức một cách tường minh.
-9. **Phân biệt API theo phiên bản:** `readAllAsString/readAllLines` có từ **Java 25**, không dùng trong ví dụ cần `--release 24`.
-10. **Bảo vệ tài nguyên:** giới hạn kích thước input khi đến từ người dùng, tránh giữ reader/reference tới buffer lớn quá lâu.
-11. **Chọn theo nhu cầu thay vì “mới nhất”:** `StringReader` không bị loại bỏ và vẫn phù hợp khi nguồn đã là `String` hoặc target là JDK cũ.
-12. **Benchmark trước khi đổi hot path:** so allocation/throughput của đúng workload, không cam kết `Reader.of` luôn thắng.
+1. **Verify JDK:** `Reader.of` is available since **JDK 24**, stable through JDK 27, no preview needed.
+2. **Classify the source:** `CharSequence` → `Reader.of`; `char[]` → `CharArrayReader`; file → `Files.newBufferedReader`; bytes → `InputStreamReader` with charset.
+3. **Keep mutable sources stable:** do not modify `StringBuilder/StringBuffer/CharBuffer` while the reader is open; snapshot to `String` if the producer keeps writing.
+4. **Do not share readers unsafely:** each consumer/thread gets its own reader; understand the lifecycle when running virtual threads.
+5. **Control ownership:** who creates, who closes; use `try-with-resources` or an explicit contract in the parser.
+6. **Understand the contracts:** `mark/reset` is supported, `-1` is EOF, `transferTo` reads from the current position; do not use `ready()` as EOF.
+7. **Understand Unicode:** `read()` returns a **UTF-16 code unit**, not necessarily a full Unicode code point or grapheme cluster.
+8. **Do not omit charset:** `Reader.of` does not convert from bytes; explicitly choose UTF-8 or the protocol's charset.
+9. **Distinguish APIs by version:** `readAllAsString/readAllLines` are from **Java 25**, do not use them in examples requiring `--release 24`.
+10. **Protect resources:** limit input size when coming from users, avoid holding readers/references to large buffers too long.
+11. **Choose by need rather than "newest":** `StringReader` has not been removed and remains suitable when the source is already a `String` or targeting older JDKs.
+12. **Benchmark before changing hot paths:** compare allocation/throughput of the actual workload; do not assume `Reader.of` always wins.
 
-## 16. Tài liệu chính thức và tham khảo cập nhật
+## 16. Official Documentation and Updated References
 
-1. [Oracle Java 24 — `java.io.Reader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/Reader.html): `of(CharSequence)` từ Java 24, `mark/reset`, null input, cảnh báo concurrent và mutable sequence.
-2. [Oracle JDK 24 Consolidated Release Notes — New Reader.of(CharSequence) Method, JDK-8341566](https://www.oracle.com/java/technologies/javase/24all-relnotes.html): bổ sung factory method và nhận định hiệu năng so với `StringReader` trong một số trường hợp.
-3. [Oracle Java 27 — `Reader` Javadoc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/Reader.html): xác minh `Reader.of` còn áp dụng, `readAllAsString/readAllLines` có `Since: 25`.
-4. [Oracle Java 24 — `StringReader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/StringReader.html): lớp `StringReader` tiếp tục được hỗ trợ và có ghi chú về `Reader.of`.
-5. [Oracle Java 24 — `CharArrayReader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/CharArrayReader.html): đọc mảng `char[]`, constructor có offset/length, không copy buffer.
-6. [Oracle Java 24 — `CharBuffer` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/CharBuffer.html): `CharSequence` view tính theo `position/limit`, khác snapshot `String`.
-7. [Oracle Java 24 — `InputStreamReader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/InputStreamReader.html): giải mã bytes thành ký tự với charset xác định.
-8. [Oracle Java 24 — `Files.newBufferedReader`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Files.html): đọc file bằng `BufferedReader` và charset, mặc định UTF-8 khi không chỉ định charset.
-9. [Oracle Java 24 — `BufferedReader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/BufferedReader.html): đọc theo dòng, mark/reset/read-ahead và giới hạn buffer.
-10. [Oracle Java 24 — `CharSequence` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/CharSequence.html): ngữ nghĩa chuỗi `char`/UTF-16 và các implementation.
+1. [Oracle Java 24 — `java.io.Reader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/Reader.html): `of(CharSequence)` since Java 24, `mark/reset`, null input, concurrent and mutable sequence warnings.
+2. [Oracle JDK 24 Consolidated Release Notes — New Reader.of(CharSequence) Method, JDK-8341566](https://www.oracle.com/java/technologies/javase/24all-relnotes.html): adds the factory method and notes performance compared to `StringReader` in some cases.
+3. [Oracle Java 27 — `Reader` Javadoc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/Reader.html): verifies `Reader.of` remains applicable, `readAllAsString/readAllLines` have `Since: 25`.
+4. [Oracle Java 24 — `StringReader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/StringReader.html): `StringReader` continues to be supported and includes a note about `Reader.of`.
+5. [Oracle Java 24 — `CharArrayReader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/CharArrayReader.html): reads `char[]` arrays, constructor with offset/length, does not copy the buffer.
+6. [Oracle Java 24 — `CharBuffer` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/CharBuffer.html): `CharSequence` view computed from `position/limit`, distinct from a `String` snapshot.
+7. [Oracle Java 24 — `InputStreamReader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/InputStreamReader.html): decodes bytes into characters with a specified charset.
+8. [Oracle Java 24 — `Files.newBufferedReader`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/nio/file/Files.html): reads a file using `BufferedReader` and a charset, defaulting to UTF-8 when no charset is specified.
+9. [Oracle Java 24 — `BufferedReader` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/BufferedReader.html): line-by-line reading, mark/reset/read-ahead, and buffer sizing.
+10. [Oracle Java 24 — `CharSequence` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/CharSequence.html): `char`/UTF-16 sequence semantics and implementations.

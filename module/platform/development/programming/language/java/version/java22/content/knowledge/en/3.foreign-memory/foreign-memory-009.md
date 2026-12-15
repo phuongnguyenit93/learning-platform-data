@@ -1,32 +1,32 @@
-# Cắt lát, sao chép, điền dữ liệu và chuyển đổi giữa MemorySegment, mảng và ByteBuffer
+# Slicing, Copying, Filling Data, and Converting Between MemorySegment, Arrays, and ByteBuffer
 
-Foreign Function & Memory API (FFM API) cung cấp cách làm việc có kiểm soát với vùng nhớ trong Java heap và ngoài heap. Thành phần trung tâm là @@BT@@MemorySegment@@BT@@: một đối tượng mô tả một vùng nhớ liên tục, có giới hạn kích thước, thời gian tồn tại và quyền truy cập.
+The Foreign Function & Memory API (FFM API) provides controlled ways to work with memory both inside and outside the Java heap. The central component is @@BT@@MemorySegment@@BT@@: an object describing a contiguous memory region with size bounds, lifetime, and access permissions.
 
-Trong Java 22, FFM API được hoàn thiện theo JEP 454 và nằm trong package @@BT@@java.lang.foreign@@BT@@. Bài này tập trung vào các thao tác thường gặp khi xử lý dữ liệu: tạo lát cắt, sao chép, điền giá trị, và trao đổi dữ liệu với mảng primitive hoặc @@BT@@ByteBuffer@@BT@@. Các ví dụ dùng API chuẩn đã ổn định từ Java 22.
+In Java 22, the FFM API was finalized under JEP 454 and resides in package @@BT@@java.lang.foreign@@BT@@. This article focuses on common data-processing operations: slicing, copying, filling values, and exchanging data with primitive arrays or @@BT@@ByteBuffer@@BT@@. The examples use the standard API stabilized since Java 22.
 
-## 1. Phân biệt view và copy
+## 1. Distinguishing Views and Copies
 
-Trước khi chọn phương thức, cần xác định thao tác có tạo vùng dữ liệu độc lập hay chỉ tạo một góc nhìn khác trên cùng vùng nhớ.
+Before choosing a method, determine whether the operation creates an independent data region or merely creates another view over the same memory.
 
-| Thao tác | Phương thức tiêu biểu | Vùng dữ liệu | Có sao chép byte không? |
+| Operation | Typical method | Memory region | Copies bytes? |
 |---|---|---|---|
-| Tạo lát cắt | @@BT@@asSlice(...)@@BT@@ | Chia sẻ vùng nhớ của segment gốc | Không |
-| Bọc mảng primitive | @@BT@@MemorySegment.ofArray(array)@@BT@@ | Chia sẻ vùng nhớ của mảng | Không |
-| Bọc @@BT@@ByteBuffer@@BT@@ | @@BT@@MemorySegment.ofBuffer(buffer)@@BT@@ | Chia sẻ vùng nhớ của buffer | Không |
-| Tạo @@BT@@ByteBuffer@@BT@@ từ segment | @@BT@@segment.asByteBuffer()@@BT@@ | Chia sẻ vùng nhớ của segment | Không |
-| Sao chép | @@BT@@MemorySegment.copy(...)@@BT@@, @@BT@@copyFrom(...)@@BT@@ | Ghi dữ liệu sang vùng đích | Có |
-| Tạo mảng mới | @@BT@@segment.toArray(layout)@@BT@@ | Mảng độc lập | Có |
-| Điền byte | @@BT@@segment.fill(value)@@BT@@ | Thay đổi chính segment hiện tại | Không tạo bản sao |
+| Create a slice | @@BT@@asSlice(...)@@BT@@ | Shares the original segment's memory | No |
+| Wrap a primitive array | @@BT@@MemorySegment.ofArray(array)@@BT@@ | Shares the array's memory | No |
+| Wrap a @@BT@@ByteBuffer@@BT@@ | @@BT@@MemorySegment.ofBuffer(buffer)@@BT@@ | Shares the buffer's memory | No |
+| Create a @@BT@@ByteBuffer@@BT@@ from a segment | @@BT@@segment.asByteBuffer()@@BT@@ | Shares the segment's memory | No |
+| Copy | @@BT@@MemorySegment.copy(...)@@BT@@, @@BT@@copyFrom(...)@@BT@@ | Writes data to destination region | Yes |
+| Create a new array | @@BT@@segment.toArray(layout)@@BT@@ | Independent array | Yes |
+| Fill bytes | @@BT@@segment.fill(value)@@BT@@ | Modifies the current segment itself | Does not create a copy |
 
-Một *view* cho phép nhiều đối tượng cùng truy cập một vùng dữ liệu. Vì vậy, ghi qua view có thể được nhìn thấy từ đối tượng gốc. Một thao tác *copy* tạo dữ liệu ở vùng đích; thay đổi vùng nguồn sau đó không tự cập nhật bản sao.
+A *view* allows multiple objects to access the same data region. Therefore, writing through a view is visible from the original object. A *copy* operation creates data in a destination region; modifying the source afterward does not automatically update the copy.
 
-Phân biệt hai loại thao tác này giúp tránh sao chép không cần thiết và tránh nhầm rằng một view là bản sao độc lập.
+Distinguishing these two types of operations helps avoid unnecessary copying and prevents mistaking a view for an independent copy.
 
-## 2. Cắt lát MemorySegment bằng asSlice
+## 2. Slicing a MemorySegment with asSlice
 
-@@BT@@asSlice(offset, size)@@BT@@ tạo một @@BT@@MemorySegment@@BT@@ mới mô tả một phần của vùng nhớ gốc. @@BT@@offset@@BT@@ và @@BT@@size@@BT@@ đều tính bằng byte.
+@@BT@@asSlice(offset, size)@@BT@@ creates a new @@BT@@MemorySegment@@BT@@ describing a portion of the original memory. Both @@BT@@offset@@BT@@ and @@BT@@size@@BT@@ are measured in bytes.
 
-Ví dụ, chia một vùng nhớ 64 byte thành phần header 16 byte và phần payload 48 byte:
+For example, splitting a 64-byte memory region into a 16-byte header and a 48-byte payload:
 
 @@BT@@@@BT@@@@BT@@java
 try (Arena arena = Arena.ofConfined()) {
@@ -40,19 +40,19 @@ try (Arena arena = Arena.ofConfined()) {
 }
 @@BT@@@@BT@@@@BT@@
 
-@@BT@@header@@BT@@ và @@BT@@payload@@BT@@ dùng chung vùng nhớ với @@BT@@packet@@BT@@. Ghi vào một lát cắt cũng thay đổi vùng nhớ tương ứng trong segment gốc. @@BT@@asSlice@@BT@@ không cấp phát một vùng nhớ dữ liệu mới và không sao chép nội dung.
+@@BT@@header@@BT@@ and @@BT@@payload@@BT@@ share memory with @@BT@@packet@@BT@@. Writing to a slice also modifies the corresponding memory in the original segment. @@BT@@asSlice@@BT@@ does not allocate a new data memory region and does not copy content.
 
-Lát cắt có các giới hạn chặt hơn segment gốc:
+A slice has tighter bounds than the original segment:
 
-- Chỉ truy cập được các byte nằm trong khoảng của lát cắt. Truy cập vượt giới hạn sẽ bị từ chối.
-- Lát cắt kế thừa scope và thời gian tồn tại của segment gốc. Khi @@BT@@Arena@@BT@@ quản lý vùng nhớ bị đóng, lát cắt cũng không còn truy cập được.
-- Nếu segment gốc là read-only, lát cắt cũng read-only.
-- Overload @@BT@@asSlice(offset, size)@@BT@@ tương đương với việc đặt alignment của lát cắt là 1 byte. Nếu cần đọc/ghi giá trị có alignment lớn hơn, hãy dùng @@BT@@asSlice(offset, size, byteAlignment)@@BT@@ hoặc @@BT@@asSlice(offset, layout)@@BT@@ và bảo đảm offset phù hợp.
-- Các thao tác đọc/ghi vẫn phải tuân thủ yêu cầu alignment của @@BT@@ValueLayout@@BT@@.
+- Only bytes within the slice's range can be accessed. Out-of-bounds accesses are rejected.
+- A slice inherits the scope and lifetime of the original segment. When the @@BT@@Arena@@BT@@ managing the memory is closed, the slice also becomes inaccessible.
+- If the original segment is read-only, the slice is also read-only.
+- The @@BT@@asSlice(offset, size)@@BT@@ overload is equivalent to setting the slice's alignment to 1 byte. When reading or writing values with larger alignment requirements, use @@BT@@asSlice(offset, size, byteAlignment)@@BT@@ or @@BT@@asSlice(offset, layout)@@BT@@ and ensure the offset is appropriate.
+- Read/write operations must still satisfy the alignment requirements of the @@BT@@ValueLayout@@BT@@.
 
-Ngoài dạng truyền offset và kích thước, có thể dùng @@BT@@asSlice(offset)@@BT@@ để lấy phần còn lại từ offset đến cuối segment, hoặc @@BT@@asSlice(offset, layout)@@BT@@ để tạo lát cắt có kích thước và alignment theo một @@BT@@MemoryLayout@@BT@@.
+In addition to passing offset and size, you can use @@BT@@asSlice(offset)@@BT@@ to get the remainder from the offset to the end of the segment, or @@BT@@asSlice(offset, layout)@@BT@@ to create a slice sized and aligned according to a @@BT@@MemoryLayout@@BT@@.
 
-Ví dụ khi làm việc với mảng phần tử @@BT@@int@@BT@@, offset phải đổi từ chỉ số phần tử sang byte:
+For example, when working with an array of @@BT@@int@@BT@@ elements, the offset must be converted from element index to bytes:
 
 @@BT@@@@BT@@@@BT@@java
 long intSize = ValueLayout.JAVA_INT.byteSize();
@@ -61,11 +61,11 @@ MemorySegment thirdAndFourth = segment.asSlice(
 );
 @@BT@@@@BT@@@@BT@@
 
-Ở đây lát cắt bắt đầu tại byte thứ 8 và dài 8 byte nếu @@BT@@JAVA_INT@@BT@@ có kích thước 4 byte. @@BT@@asSlice@@BT@@ nhận offset theo byte, không nhận chỉ số phần tử.
+Here the slice starts at byte 8 and is 8 bytes long if @@BT@@JAVA_INT@@BT@@ is 4 bytes in size. @@BT@@asSlice@@BT@@ takes an offset in bytes, not an element index.
 
-## 3. Sao chép dữ liệu giữa các MemorySegment
+## 3. Copying Data Between MemorySegments
 
-@@BT@@MemorySegment.copy(...)@@BT@@ là phương thức static dùng để sao chép dữ liệu giữa hai segment. Overload đơn giản nhất nhận offset và số byte:
+@@BT@@MemorySegment.copy(...)@@BT@@ is a static method used to copy data between two segments. The simplest overload accepts offsets and a byte count:
 
 @@BT@@@@BT@@@@BT@@java
 MemorySegment.copy(
@@ -75,13 +75,13 @@ MemorySegment.copy(
 );
 @@BT@@@@BT@@@@BT@@
 
-Phương thức sao chép chính xác các byte trong vùng nguồn sang vùng đích. Nó không diễn giải dữ liệu thành @@BT@@int@@BT@@, @@BT@@long@@BT@@ hay kiểu phần tử khác. Đây là lựa chọn phù hợp khi cần sao chép một khối byte nguyên trạng.
+The method copies the exact bytes from the source region to the destination region. It does not interpret the data as @@BT@@int@@BT@@, @@BT@@long@@BT@@, or another element type. This is the right choice when you need to copy a block of bytes verbatim.
 
-Nếu đích là segment cần nhận toàn bộ nội dung của segment nguồn từ offset 0, có thể dùng @@BT@@destination.copyFrom(source)@@BT@@. Segment đích phải đủ lớn; dữ liệu được ghi từ đầu segment đích.
+If the destination is a segment meant to receive the entire contents of the source segment starting at offset 0, you can use @@BT@@destination.copyFrom(source)@@BT@@. The destination segment must be large enough; data is written from the start of the destination segment.
 
-### Sao chép theo phần tử và byte order
+### Copying by Element and Byte Order
 
-Khi dữ liệu gồm các phần tử có kiểu, overload nhận @@BT@@ValueLayout@@BT@@ giúp mô tả cách diễn giải dữ liệu nguồn và đích:
+When data consists of typed elements, overloads taking @@BT@@ValueLayout@@BT@@ describe how to interpret the source and destination data:
 
 @@BT@@@@BT@@@@BT@@java
 MemorySegment.copy(
@@ -91,40 +91,40 @@ MemorySegment.copy(
 );
 @@BT@@@@BT@@@@BT@@
 
-Hai layout phải có cùng kích thước phần tử. Nếu byte order của chúng khác nhau, API hoán đổi byte tương ứng cho từng phần tử trong lúc sao chép. Đây là điểm khác với overload chỉ nhận số byte: overload raw-byte giữ nguyên chuỗi byte, không tự chuyển đổi cách biểu diễn số.
+Both layouts must have the same element size. If their byte orders differ, the API swaps bytes accordingly for each element during the copy. This differs from the overload taking only a byte count: the raw-byte overload preserves the byte sequence verbatim without converting numeric representations.
 
-Khi sao chép các segment có vùng nhớ chồng lấn, API xử lý như thể vùng nguồn được chép tạm trước rồi mới ghi vào đích. Tuy vậy, vẫn cần bảo đảm offset và số byte nằm trong giới hạn của cả hai segment, segment còn sống và có thể truy cập từ thread hiện tại, đồng thời segment đích không ở chế độ read-only.
+When copying between overlapping memory segments, the API behaves as if the source region were copied to a temporary area first before writing to the destination. Nevertheless, you must ensure the offsets and byte counts are within the bounds of both segments, both segments are alive and accessible from the current thread, and the destination segment is not read-only.
 
-## 4. Điền dữ liệu bằng fill
+## 4. Filling Data with fill
 
-@@BT@@fill(byte value)@@BT@@ ghi cùng một byte vào mọi vị trí trong segment:
+@@BT@@fill(byte value)@@BT@@ writes the same byte value to every position in the segment:
 
 @@BT@@@@BT@@@@BT@@java
 try (Arena arena = Arena.ofConfined()) {
     MemorySegment buffer = arena.allocate(32);
 
-    buffer.fill((byte) 0);       // Đặt toàn bộ byte về 0.
+    buffer.fill((byte) 0);       // Set all bytes to 0.
     buffer.asSlice(8, 8).fill((byte) 0x7F);
 }
 @@BT@@@@BT@@@@BT@@
 
-Sau thao tác trên:
+After the operations above:
 
-- 8 byte đầu tiên có giá trị 0.
-- 8 byte tiếp theo có giá trị @@BT@@0x7F@@BT@@.
-- 16 byte cuối cùng có giá trị 0.
+- The first 8 bytes have value 0.
+- The next 8 bytes have value @@BT@@0x7F@@BT@@.
+- The last 16 bytes have value 0.
 
-@@BT@@fill@@BT@@ lặp một mẫu byte trên toàn vùng nhớ, không điền một giá trị có kiểu vào từng phần tử. Ví dụ @@BT@@fill((byte) 1)@@BT@@ khiến mọi byte đều bằng 1; nó không có nghĩa là mọi @@BT@@int@@BT@@ trong vùng nhớ nhận giá trị số 1.
+@@BT@@fill@@BT@@ repeats a byte pattern across the entire memory region; it does not fill a typed value into each element. For example, @@BT@@fill((byte) 1)@@BT@@ sets every byte to 1; it does not mean every @@BT@@int@@BT@@ in the region takes the numeric value 1.
 
-Phương thức này hữu ích để khởi tạo vùng nhớ về 0, đặt một mẫu byte kiểm tra hoặc đưa vùng nhớ về trạng thái xác định trước khi tái sử dụng. Không thể gọi @@BT@@fill@@BT@@ trên segment read-only. Segment cũng phải còn sống và thread gọi phải có quyền truy cập.
+This method is useful for zero-initializing memory, setting a test byte pattern, or resetting memory to a deterministic state before reuse. You cannot call @@BT@@fill@@BT@@ on a read-only segment. The segment must also be alive and the calling thread must have access permission.
 
-## 5. Chuyển đổi giữa MemorySegment và mảng primitive
+## 5. Converting Between MemorySegment and Primitive Arrays
 
-FFM API hỗ trợ hai cách trao đổi dữ liệu với mảng: tạo view dùng chung bộ nhớ hoặc sao chép dữ liệu.
+The FFM API supports two ways to exchange data with arrays: creating a view that shares memory or copying data.
 
-### Tạo heap segment dùng chung mảng
+### Creating a Heap Segment Sharing an Array
 
-@@BT@@MemorySegment.ofArray(array)@@BT@@ tạo heap segment được hỗ trợ bởi chính mảng primitive truyền vào. Không có bản sao dữ liệu:
+@@BT@@MemorySegment.ofArray(array)@@BT@@ creates a heap segment backed by the exact primitive array passed in. No data copy occurs:
 
 @@BT@@@@BT@@@@BT@@java
 int[] values = {10, 20, 30, 40};
@@ -135,13 +135,13 @@ view.set(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT.byteSize(), 99);
 System.out.println(values[1]); // 99
 @@BT@@@@BT@@@@BT@@
 
-Thay đổi ở @@BT@@view@@BT@@ được nhìn thấy trong mảng @@BT@@values@@BT@@, vì cả hai cùng truy cập vùng dữ liệu. Ngược lại, nếu thay đổi @@BT@@values[1]@@BT@@, đọc qua segment cũng nhận được giá trị mới.
+Changes through @@BT@@view@@BT@@ are visible in the @@BT@@values@@BT@@ array because both access the same data region. Conversely, modifying @@BT@@values[1]@@BT@@ makes the new value visible when reading through the segment.
 
-Các overload @@BT@@ofArray@@BT@@ có sẵn cho @@BT@@byte[]@@BT@@, @@BT@@char[]@@BT@@, @@BT@@short[]@@BT@@, @@BT@@int[]@@BT@@, @@BT@@float[]@@BT@@, @@BT@@long[]@@BT@@ và @@BT@@double[]@@BT@@. Đây là heap segment; dữ liệu vẫn nằm trong Java heap và được quản lý theo vòng đời của mảng.
+@@BT@@ofArray@@BT@@ overloads are available for @@BT@@byte[]@@BT@@, @@BT@@char[]@@BT@@, @@BT@@short[]@@BT@@, @@BT@@int[]@@BT@@, @@BT@@float[]@@BT@@, @@BT@@long[]@@BT@@, and @@BT@@double[]@@BT@@. These are heap segments; the data remains in the Java heap and is managed by the array's lifetime.
 
-### Sao chép từ mảng vào segment và ngược lại
+### Copying from an Array to a Segment and Vice Versa
 
-Khi cần dữ liệu độc lập trong native memory, hãy cấp phát segment bằng @@BT@@Arena@@BT@@ rồi dùng @@BT@@MemorySegment.copy@@BT@@:
+When independent data in native memory is needed, allocate a segment with @@BT@@Arena@@BT@@ and use @@BT@@MemorySegment.copy@@BT@@:
 
 @@BT@@@@BT@@@@BT@@java
 int[] source = {10, 20, 30, 40};
@@ -154,36 +154,36 @@ try (Arena arena = Arena.ofConfined()) {
         ValueLayout.JAVA_INT.byteAlignment()
     );
 
-    // Sao chép toàn bộ mảng vào native segment.
+    // Copy the entire array into the native segment.
     MemorySegment.copy(
         source, 0,
         nativeData, ValueLayout.JAVA_INT, 0,
         source.length
     );
 
-    // Chỉnh sửa bản dữ liệu trong native memory.
+    // Modify the data copy in native memory.
     nativeData.set(ValueLayout.JAVA_INT, 0, 99);
 
-    // Tạo một mảng Java mới từ segment.
+    // Create a new Java array from the segment.
     int[] result = nativeData.toArray(ValueLayout.JAVA_INT);
     System.out.println(result[0]); // 99
     System.out.println(source[0]); // 10
 }
 @@BT@@@@BT@@@@BT@@
 
-@@BT@@MemorySegment.copy(array, ...)@@BT@@ nhận chỉ số bắt đầu trong mảng, layout phần tử ở đích, offset đích tính bằng byte và số lượng phần tử. Chiều ngược lại có overload @@BT@@MemorySegment.copy(segment, layout, offset, array, index, count)@@BT@@ để chép một vùng segment vào mảng đã có.
+@@BT@@MemorySegment.copy(array, ...)@@BT@@ accepts a starting array index, destination element layout, destination byte offset, and element count. In the reverse direction, there is an overload @@BT@@MemorySegment.copy(segment, layout, offset, array, index, count)@@BT@@ to copy a portion of a segment into an existing array.
 
-@@BT@@toArray(layout)@@BT@@ là cách tiện lợi để tạo mảng mới từ toàn bộ segment. Kích thước segment phải phù hợp với kích thước phần tử của layout; ví dụ segment dành cho @@BT@@int[]@@BT@@ phải có số byte chia hết cho kích thước @@BT@@JAVA_INT@@BT@@.
+@@BT@@toArray(layout)@@BT@@ is a convenient way to create a new array from an entire segment. The segment size must fit the layout's element size; for instance, a segment for @@BT@@int[]@@BT@@ must have a byte count divisible by the size of @@BT@@JAVA_INT@@BT@@.
 
-Các overload sao chép giữa mảng và segment hỗ trợ @@BT@@byte[]@@BT@@, @@BT@@char[]@@BT@@, @@BT@@short[]@@BT@@, @@BT@@int[]@@BT@@, @@BT@@float[]@@BT@@, @@BT@@long[]@@BT@@ và @@BT@@double[]@@BT@@. Kiểu phần tử của mảng phải tương ứng với carrier type của layout. Nếu byte order trong layout khác native order, API có thể hoán đổi byte theo từng phần tử khi chuyển đổi.
+The copy overloads between arrays and segments support @@BT@@byte[]@@BT@@, @@BT@@char[]@@BT@@, @@BT@@short[]@@BT@@, @@BT@@int[]@@BT@@, @@BT@@float[]@@BT@@, @@BT@@long[]@@BT@@, and @@BT@@double[]@@BT@@. The array element type must match the layout's carrier type. If the layout's byte order differs from native order, the API can swap bytes element by element during conversion.
 
-## 6. Chuyển đổi giữa MemorySegment và ByteBuffer
+## 6. Converting Between MemorySegment and ByteBuffer
 
-@@BT@@ByteBuffer@@BT@@ vẫn phổ biến trong Java NIO. FFM API cung cấp hai phương thức để kết nối hai mô hình bộ nhớ mà không phải sao chép dữ liệu.
+@@BT@@ByteBuffer@@BT@@ remains common in Java NIO. The FFM API provides two methods to bridge the two memory models without copying data.
 
-### Tạo ByteBuffer view từ MemorySegment
+### Creating a ByteBuffer View from a MemorySegment
 
-Gọi @@BT@@segment.asByteBuffer()@@BT@@ để nhận một @@BT@@ByteBuffer@@BT@@ view trên cùng vùng nhớ:
+Call @@BT@@segment.asByteBuffer()@@BT@@ to obtain a @@BT@@ByteBuffer@@BT@@ view over the same memory:
 
 @@BT@@@@BT@@@@BT@@java
 import java.lang.foreign.Arena;
@@ -209,20 +209,20 @@ try (Arena arena = Arena.ofConfined()) {
 }
 @@BT@@@@BT@@@@BT@@
 
-Ghi qua @@BT@@buffer@@BT@@ làm thay đổi vùng nhớ mà @@BT@@segment@@BT@@ mô tả. Không có bản sao byte trung gian.
+Writing through @@BT@@buffer@@BT@@ modifies the memory described by @@BT@@segment@@BT@@. There is no intermediate byte copy.
 
-Một số đặc điểm cần nhớ:
+Some characteristics to keep in mind:
 
-- @@BT@@ByteBuffer@@BT@@ mới có @@BT@@position@@BT@@ bằng 0, còn @@BT@@capacity@@BT@@ và @@BT@@limit@@BT@@ bằng kích thước segment.
-- Nếu segment là native segment, buffer trả về là direct buffer.
-- Nếu segment read-only, buffer cũng read-only.
-- Byte order mặc định của buffer là @@BT@@BIG_ENDIAN@@BT@@. Hãy đặt @@BT@@order(...)@@BT@@ rõ ràng nếu dữ liệu cần native order hoặc một byte order khác.
-- Vòng đời và giới hạn thread của buffer gắn với segment nguồn. Nếu segment thuộc một arena đã đóng, buffer view cũng không còn truy cập được.
-- @@BT@@ByteBuffer@@BT@@ có capacity kiểu @@BT@@int@@BT@@, vì vậy không thể tạo buffer từ segment lớn hơn @@BT@@Integer.MAX_VALUE@@BT@@ byte. Một số heap segment, chẳng hạn segment được hỗ trợ bởi @@BT@@int[]@@BT@@, cũng không thể chuyển trực tiếp thành @@BT@@ByteBuffer@@BT@@.
+- The new @@BT@@ByteBuffer@@BT@@ has @@BT@@position@@BT@@ equal to 0, while @@BT@@capacity@@BT@@ and @@BT@@limit@@BT@@ equal the segment size.
+- If the segment is a native segment, the returned buffer is a direct buffer.
+- If the segment is read-only, the buffer is also read-only.
+- The default byte order of the buffer is @@BT@@BIG_ENDIAN@@BT@@. Set @@BT@@order(...)@@BT@@ explicitly if the data requires native order or another byte order.
+- The buffer's lifetime and thread restrictions are tied to the source segment. If the segment belongs to a closed arena, the buffer view also becomes inaccessible.
+- @@BT@@ByteBuffer@@BT@@ has an @@BT@@int@@BT@@ capacity, so a buffer cannot be created from a segment larger than @@BT@@Integer.MAX_VALUE@@BT@@ bytes. Certain heap segments, such as segments backed by @@BT@@int[]@@BT@@, also cannot be converted directly into a @@BT@@ByteBuffer@@BT@@.
 
-### Tạo MemorySegment view từ ByteBuffer
+### Creating a MemorySegment View from a ByteBuffer
 
-Gọi @@BT@@MemorySegment.ofBuffer(buffer)@@BT@@ để tạo segment chia sẻ vùng nhớ của buffer:
+Call @@BT@@MemorySegment.ofBuffer(buffer)@@BT@@ to create a segment sharing the buffer's memory:
 
 @@BT@@@@BT@@@@BT@@java
 ByteBuffer buffer = ByteBuffer.allocateDirect(32);
@@ -234,15 +234,15 @@ MemorySegment remaining = MemorySegment.ofBuffer(buffer);
 System.out.println(remaining.byteSize()); // 16
 @@BT@@@@BT@@@@BT@@
 
-Segment chỉ bao phủ phần dữ liệu từ @@BT@@position@@BT@@ hiện tại (bao gồm vị trí đó) đến @@BT@@limit@@BT@@ (không bao gồm giới hạn). Vì vậy trong ví dụ, segment dài 16 byte. Buffer direct tạo native segment; buffer heap tạo heap segment. Nếu buffer read-only, segment nhận được cũng read-only.
+The segment covers only the data from the current @@BT@@position@@BT@@ (inclusive) to @@BT@@limit@@BT@@ (exclusive). Thus, in the example, the segment is 16 bytes long. A direct buffer yields a native segment; a heap buffer yields a heap segment. If the buffer is read-only, the resulting segment is also read-only.
 
-Nếu buffer được tạo từ @@BT@@MemorySegment.asByteBuffer()@@BT@@, segment chuyển ngược bằng @@BT@@ofBuffer@@BT@@ giữ cùng scope với segment ban đầu. Với buffer khác, scope tự động của segment giữ buffer còn reachable trong thời gian segment được sử dụng.
+If the buffer was created from @@BT@@MemorySegment.asByteBuffer()@@BT@@, the segment converted back via @@BT@@ofBuffer@@BT@@ retains the same scope as the original segment. For other buffers, the segment's automatic scope keeps the buffer reachable while the segment is in use.
 
-Hãy coi đây là hai view của cùng bộ nhớ. Cập nhật dữ liệu qua @@BT@@ByteBuffer@@BT@@ có thể được đọc qua @@BT@@MemorySegment@@BT@@ và ngược lại. Các thay đổi @@BT@@position@@BT@@, @@BT@@limit@@BT@@ của buffer xác định phạm vi khi tạo segment; chúng không biến thao tác này thành sao chép.
+Treat these as two views of the same memory. Data updates through @@BT@@ByteBuffer@@BT@@ can be read through @@BT@@MemorySegment@@BT@@ and vice versa. Changes to the buffer's @@BT@@position@@BT@@ and @@BT@@limit@@BT@@ define the range at segment creation time; they do not turn this operation into a copy.
 
-## 7. Kết hợp các thao tác trong một quy trình
+## 7. Combining Operations in a Workflow
 
-Ví dụ sau sao chép dữ liệu từ mảng vào native memory, tạo lát cắt để xử lý một vùng con, điền byte 0 cho vùng đó và chuyển kết quả về mảng Java:
+The following example copies data from an array into native memory, creates a slice to process a sub-region, fills that region with zero bytes, and transfers the result back to a Java array:
 
 @@BT@@@@BT@@@@BT@@java
 import java.lang.foreign.Arena;
@@ -273,10 +273,10 @@ public class SegmentTransform {
             );
 
             if (input.length >= 3) {
-                // Bỏ qua phần tử đầu và lấy phần còn lại.
+                // Skip the first element and take the rest.
                 MemorySegment tail = data.asSlice(intSize);
 
-                // Đặt 2 phần tử đầu của tail về 0.
+                // Set the first 2 elements of tail to 0.
                 long clearBytes = 2 * intSize;
                 tail.asSlice(0, clearBytes).fill((byte) 0);
             }
@@ -292,49 +292,49 @@ public class SegmentTransform {
 }
 @@BT@@@@BT@@@@BT@@
 
-Quy trình này minh họa các điểm sau:
+This workflow illustrates the following points:
 
-1. @@BT@@Arena@@BT@@ cấp phát native memory và xác định thời gian tồn tại của vùng nhớ.
-2. @@BT@@MemorySegment.copy@@BT@@ chuyển các phần tử từ mảng vào segment.
-3. @@BT@@asSlice@@BT@@ tạo view giới hạn trong một phần của segment.
-4. @@BT@@fill@@BT@@ thay đổi byte trong vùng con.
-5. @@BT@@MemorySegment.copy@@BT@@ chép kết quả về mảng Java trước khi arena đóng.
+1. @@BT@@Arena@@BT@@ allocates native memory and defines the memory's lifetime.
+2. @@BT@@MemorySegment.copy@@BT@@ transfers elements from the array into the segment.
+3. @@BT@@asSlice@@BT@@ creates a view restricted to a portion of the segment.
+4. @@BT@@fill@@BT@@ modifies bytes in the sub-region.
+5. @@BT@@MemorySegment.copy@@BT@@ copies the result back into a Java array before the arena closes.
 
-Nếu @@BT@@input@@BT@@ có ít nhất ba phần tử, hai phần tử ở vị trí 1 và 2 sẽ được đặt về 0. Các phần tử còn lại giữ nguyên. Bản thân mảng đầu vào không thay đổi vì dữ liệu đã được sao chép sang native segment.
+If @@BT@@input@@BT@@ has at least three elements, the two elements at indices 1 and 2 will be set to 0. The remaining elements stay unchanged. The input array itself is not modified because the data was copied into a native segment.
 
-## 8. Những giới hạn cần kiểm tra
+## 8. Constraints to Verify
 
-Các thao tác trên đều có kiểm tra an toàn, nhưng chương trình vẫn cần cung cấp đúng phạm vi và layout:
+All of the operations above perform safety checks, yet the program must still supply valid ranges and layouts:
 
-- **Bounds:** offset và kích thước lát cắt phải nằm trong @@BT@@byteSize()@@BT@@ của segment. Offset trong @@BT@@MemorySegment@@BT@@ tính bằng byte; chỉ số mảng tính bằng phần tử.
-- **Alignment:** truy cập bằng @@BT@@ValueLayout@@BT@@ phải thỏa mãn alignment của layout. Khi dữ liệu được đóng gói không thẳng hàng, cân nhắc layout tương ứng như @@BT@@ValueLayout.JAVA_INT_UNALIGNED@@BT@@.
-- **Byte order:** overload copy theo phần tử có thể chuyển đổi byte order khi layout nguồn và đích khác nhau. Overload copy raw bytes giữ nguyên byte. @@BT@@ByteBuffer@@BT@@ mặc định @@BT@@BIG_ENDIAN@@BT@@, trong khi @@BT@@ValueLayout.JAVA_INT@@BT@@ dùng native order.
-- **Read-only:** không thể ghi qua segment read-only, gọi @@BT@@fill@@BT@@ trên segment read-only hoặc dùng nó làm đích sao chép.
-- **Lifetime:** native segment và các view của nó chỉ được dùng khi scope còn sống. Không trả một slice hoặc buffer view ra khỏi phạm vi @@BT@@try (Arena ...)@@BT@@ nếu arena sẽ đóng trước khi bên nhận dùng xong.
-- **Thread access:** native segment dùng @@BT@@Arena.ofConfined()@@BT@@ bị giới hạn ở thread sở hữu arena. Nếu cần nhiều thread truy cập, có thể cân nhắc @@BT@@Arena.ofShared()@@BT@@ và vẫn phải đồng bộ hóa khi các thread cùng đọc/ghi vùng dữ liệu.
-- **ByteBuffer size:** @@BT@@asByteBuffer()@@BT@@ không hỗ trợ segment có kích thước vượt @@BT@@Integer.MAX_VALUE@@BT@@ hoặc segment không thể biểu diễn bằng @@BT@@ByteBuffer@@BT@@.
+- **Bounds:** slice offsets and sizes must fall within @@BT@@byteSize()@@BT@@ of the segment. Offsets in @@BT@@MemorySegment@@BT@@ are measured in bytes; array indices are measured in elements.
+- **Alignment:** accesses using @@BT@@ValueLayout@@BT@@ must satisfy the layout's alignment. When data is packed unaligned, consider corresponding layouts such as @@BT@@ValueLayout.JAVA_INT_UNALIGNED@@BT@@.
+- **Byte order:** element-based copy overloads can convert byte order when source and destination layouts differ. Raw-byte copy overloads preserve bytes verbatim. @@BT@@ByteBuffer@@BT@@ defaults to @@BT@@BIG_ENDIAN@@BT@@, whereas @@BT@@ValueLayout.JAVA_INT@@BT@@ uses native order.
+- **Read-only:** you cannot write through a read-only segment, call @@BT@@fill@@BT@@ on a read-only segment, or use it as a copy destination.
+- **Lifetime:** native segments and their views may be used only while the scope is alive. Do not return a slice or buffer view outside a @@BT@@try (Arena ...)@@BT@@ block if the arena will close before the recipient finishes using it.
+- **Thread access:** native segments using @@BT@@Arena.ofConfined()@@BT@@ are restricted to the thread owning the arena. If multi-threaded access is needed, consider @@BT@@Arena.ofShared()@@BT@@ and still synchronize when threads read/write the data region concurrently.
+- **ByteBuffer size:** @@BT@@asByteBuffer()@@BT@@ does not support segments larger than @@BT@@Integer.MAX_VALUE@@BT@@ or segments that cannot be represented as a @@BT@@ByteBuffer@@BT@@.
 
-## 9. Chọn thao tác phù hợp
+## 9. Choosing the Right Operation
 
-| Mục tiêu | API nên dùng | Lưu ý |
+| Goal | API to use | Notes |
 |---|---|---|
-| Truy cập một phần segment mà không sao chép | @@BT@@asSlice(offset, size)@@BT@@ | Offset và size tính bằng byte |
-| Sao chép khối byte | @@BT@@MemorySegment.copy(src, srcOffset, dst, dstOffset, bytes)@@BT@@ | Giữ nguyên byte |
-| Sao chép dữ liệu theo phần tử | @@BT@@MemorySegment.copy(...)@@BT@@ với hai @@BT@@ValueLayout@@BT@@ | Có thể hoán đổi byte theo byte order |
-| Đặt toàn bộ vùng nhớ về một mẫu byte | @@BT@@fill(byte)@@BT@@ | Lặp byte trên toàn segment |
-| Tạo view từ primitive array | @@BT@@MemorySegment.ofArray(array)@@BT@@ | Chia sẻ bộ nhớ với mảng |
-| Tạo mảng mới từ segment | @@BT@@toArray(layout)@@BT@@ | Sao chép toàn bộ dữ liệu |
-| Chép mảng vào segment hoặc segment vào mảng | Overload @@BT@@MemorySegment.copy(...)@@BT@@ nhận array | Phân biệt array index và byte offset |
-| Tạo ByteBuffer view từ segment | @@BT@@asByteBuffer()@@BT@@ | Chia sẻ bộ nhớ, giới hạn kích thước của ByteBuffer |
-| Tạo segment view từ ByteBuffer | @@BT@@MemorySegment.ofBuffer(buffer)@@BT@@ | Chỉ lấy vùng position đến limit |
+| Access part of a segment without copying | @@BT@@asSlice(offset, size)@@BT@@ | Offset and size are in bytes |
+| Copy a block of bytes | @@BT@@MemorySegment.copy(src, srcOffset, dst, dstOffset, bytes)@@BT@@ | Preserves bytes verbatim |
+| Copy data by element | @@BT@@MemorySegment.copy(...)@@BT@@ with two @@BT@@ValueLayout@@BT@@s | Can swap bytes according to byte order |
+| Set an entire memory region to a byte pattern | @@BT@@fill(byte)@@BT@@ | Repeats the byte across the entire segment |
+| Create a view from a primitive array | @@BT@@MemorySegment.ofArray(array)@@BT@@ | Shares memory with the array |
+| Create a new array from a segment | @@BT@@toArray(layout)@@BT@@ | Copies all data |
+| Copy array to segment or segment to array | @@BT@@MemorySegment.copy(...)@@BT@@ overloads taking an array | Distinguish array index from byte offset |
+| Create a ByteBuffer view from a segment | @@BT@@asByteBuffer()@@BT@@ | Shares memory, subject to ByteBuffer size limits |
+| Create a segment view from a ByteBuffer | @@BT@@MemorySegment.ofBuffer(buffer)@@BT@@ | Covers only the region from position to limit |
 
-## Kết luận
+## Conclusion
 
-@@BT@@MemorySegment@@BT@@ cung cấp các thao tác rõ ràng cho cả view lẫn copy. Dùng @@BT@@asSlice@@BT@@, @@BT@@ofArray@@BT@@ và các phương thức chuyển đổi @@BT@@ByteBuffer@@BT@@ khi cần chia sẻ cùng vùng nhớ. Dùng @@BT@@MemorySegment.copy@@BT@@ hoặc @@BT@@toArray@@BT@@ khi cần dữ liệu độc lập. Dùng @@BT@@fill@@BT@@ khi muốn ghi một mẫu byte lên toàn vùng hoặc một lát cắt.
+@@BT@@MemorySegment@@BT@@ provides clear operations for both views and copies. Use @@BT@@asSlice@@BT@@, @@BT@@ofArray@@BT@@, and @@BT@@ByteBuffer@@BT@@ conversion methods when you need to share the same memory region. Use @@BT@@MemorySegment.copy@@BT@@ or @@BT@@toArray@@BT@@ when you need independent data. Use @@BT@@fill@@BT@@ when you want to write a byte pattern over an entire region or slice.
 
-Khi làm việc với các API này, hãy luôn kiểm tra offset theo byte, kích thước, alignment, byte order, quyền ghi và thời gian tồn tại của segment. Những nguyên tắc đó giúp khai thác FFM API an toàn và hiệu quả trong các ứng dụng Java hiện đại.
+When working with these APIs, always verify byte offsets, sizes, alignment, byte order, write permissions, and segment lifetimes. Those principles help you use the FFM API safely and effectively in modern Java applications.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [Java SE 22 API — MemorySegment](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html)

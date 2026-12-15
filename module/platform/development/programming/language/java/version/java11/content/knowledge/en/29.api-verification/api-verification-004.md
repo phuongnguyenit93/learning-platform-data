@@ -1,71 +1,71 @@
-# Kiểm chứng API — Đóng gói tài nguyên, service provider và metadata cần thiết (Java 11)
+# API Verification — Packaging Required Resources, Service Providers, and Metadata (Java 11)
 
-## 1. Vì sao API biên dịch thành công vẫn có thể thất bại khi phát hành?
+## 1. Why can a successfully compiled API still fail upon release?
 
-Một thư viện có thể vượt qua `javac` nhưng vẫn lỗi khi triển khai thành `.jar` hoặc custom runtime image: class công khai không được `exports` khỏi module; file `.properties`/template bị bỏ quên; `ServiceLoader` không tìm được provider; file `META-INF/services` bị ghi đè khi build fat JAR; hoặc metadata module/version khác với bản đã kiểm thử.
+A library can pass `javac` yet still fail when deployed as a `.jar` or custom runtime image: a public class is not `exports`-ed from its module; a `.properties`/template file is left behind; `ServiceLoader` cannot find the provider; `META-INF/services` files get overwritten when building a fat JAR; or module/version metadata differs from what was tested.
 
-Vì vậy, **kiểm chứng API** phải kiểm cả **hợp đồng tĩnh** lẫn **bản phân phối thực tế**:
+Therefore, **API verification** must inspect both the **static contract** and the **actual distribution artifact**:
 
-- **API contract:** tên module, exported packages, interface/class public, method signatures, exception/behavioral contract và dependency modules.
-- **Service Provider Interface (SPI):** một interface được công bố, các implementation có thể thay thế, cơ chế đăng ký provider và cách `ServiceLoader` tìm provider.
-- **Resources:** config mặc định, template, schema, resource bundle, text hoặc binary files mà runtime phải đọc từ artifact.
-- **Metadata:** `module-info.class`, `META-INF/MANIFEST.MF`, service configuration files, phiên bản và các mục cần cho đóng gói/phân phối.
-- **Runtime resolution:** những module/provider có mặt trong layer và custom runtime; khả năng đọc resource không bị sai path/encapsulation.
-- **Integration smoke test:** consumer thực thi một API operation **từ đúng JAR đã phát hành**, không chỉ test class trên IDE classpath.
+- **API contract:** module name, exported packages, public interfaces/classes, method signatures, exception/behavioral contracts, and dependency modules.
+- **Service Provider Interface (SPI):** a published interface, swappable implementations, provider registration mechanism, and how `ServiceLoader` discovers providers.
+- **Resources:** default configs, templates, schemas, resource bundles, text, or binary files that the runtime must read from the artifact.
+- **Metadata:** `module-info.class`, `META-INF/MANIFEST.MF`, service configuration files, versions, and packaging/distribution entries.
+- **Runtime resolution:** which modules/providers are present in the layer and custom runtime; ability to read resources without wrong paths or encapsulation blocks.
+- **Integration smoke test:** a consumer executing an API operation **from the exact released JAR**, not only test classes on the IDE classpath.
 
-Bài này dùng **Java 11** và các công cụ **`javac`, `jar`, `java`, `jdeps`, `jlink`**. Các API JPMS và `ServiceLoader` vẫn được sử dụng trong JDK hiện đại; tránh hướng dẫn Applet/Java Web Start đã lỗi thời. `--release 11` xác nhận source/platform API của Java 11, nhưng **vẫn cần chạy trên runtime đích** nếu sản phẩm cam kết hỗ trợ một bản JDK/vendor cụ thể.
+This lesson uses **Java 11** and the tools **`javac`, `jar`, `java`, `jdeps`, `jlink`**. JPMS and `ServiceLoader` APIs remain used in modern JDKs; obsolete Applet/Java Web Start guidance is avoided. `--release 11` verifies Java 11 source/platform APIs, yet **running on the target runtime is still required** if the product commits to supporting a specific JDK/vendor release.
 
-**Kết quả học tập:** tự xây và kiểm chứng ứng dụng có ba named modules, hai resource files, một service provider; nhận diện classpath vs module path; chạy ứng dụng từ JAR và từ image `jlink`; đưa các phép kiểm tra phù hợp vào CI.
+**Learning outcome:** build and verify an application with three named modules, two resource files, and one service provider; distinguish classpath vs module path; run the app from JARs and from a `jlink` image; integrate appropriate checks into CI.
 
-## 2. Danh sách thành phần cần giữ khi đóng gói
+## 2. Checklist of components to preserve when packaging
 
-| Thành phần | File/vị trí điển hình | Cần kiểm chứng | Triệu chứng nếu thiếu |
+| Component | Typical file/location | What to verify | Symptom if missing |
 | --- | --- | --- | --- |
-| API interface/class | `com/example/contract/FormatService.class` | Signature, modifier, package đúng | `ClassNotFoundException`, lỗi compile/link |
-| Explicit module descriptor | `module-info.class` ở **gốc modular JAR** | `requires`, `exports`, `uses`, `provides` | Graph/module visibility không đúng |
-| Module dependencies | `requires com.example.contract` | Có module phù hợp tại runtime | `Module not found` |
-| Resource nội bộ | `META-INF/demo/prefix.txt` | Có đúng đường dẫn và nội dung | `getResourceAsStream` trả null |
-| Metadata resource | `META-INF/demo/api.properties` | Version key và encoding | Thiếu metadata lúc khởi động |
-| Provider declaration trên module path | `provides Service with Implementation` | Có trong `module-info.class` | `ServiceLoader` không thấy provider |
-| Provider descriptor trên classpath | `META-INF/services/<service-FQCN>` | File UTF-8, class names đúng | Provider không được đăng ký |
-| JAR manifest | `META-INF/MANIFEST.MF` | Main-Class/version/Automatic-Module-Name nếu dùng | Thiếu entry point hoặc metadata |
-| Resource bundles/schema | `*.properties`, `*.json`/`*.xml` | Parser, charset, locale, path | Runtime chỉ lỗi ở một locale/feature |
-| License/notice nếu cần | `LICENSE`, `NOTICE`, `META-INF/*` | Theo chính sách phân phối | Vi phạm điều kiện release |
-| Tùy chọn native libraries | `.so`, `.dll`, `.dylib` | Đúng OS/ABI/arch | `UnsatisfiedLinkError` |
+| API interface/class | `com/example/contract/FormatService.class` | Correct signature, modifiers, package | `ClassNotFoundException`, compile/link error |
+| Explicit module descriptor | `module-info.class` at **modular JAR root** | `requires`, `exports`, `uses`, `provides` | Incorrect graph/module visibility |
+| Module dependencies | `requires com.example.contract` | Matching module present at runtime | `Module not found` |
+| Internal resource | `META-INF/demo/prefix.txt` | Exact path and content present | `getResourceAsStream` returns null |
+| Metadata resource | `META-INF/demo/api.properties` | Version key and encoding | Missing metadata at startup |
+| Provider declaration on module path | `provides Service with Implementation` | Present in `module-info.class` | `ServiceLoader` does not see provider |
+| Provider descriptor on classpath | `META-INF/services/<service-FQCN>` | UTF-8 file, exact class names | Provider not registered |
+| JAR manifest | `META-INF/MANIFEST.MF` | Main-Class/version/Automatic-Module-Name if used | Missing entry point or metadata |
+| Resource bundles/schemas | `*.properties`, `*.json`/`*.xml` | Parser, charset, locale, path | Runtime fails only for one locale/feature |
+| License/notice if required | `LICENSE`, `NOTICE`, `META-INF/*` | Per distribution policy | Release compliance violation |
+| Optional native libraries | `.so`, `.dll`, `.dylib` | Matching OS/ABI/arch | `UnsatisfiedLinkError` |
 
-Không phải API nào cũng cần tất cả file. **Tránh thêm service descriptor hoặc metadata “cho đủ danh sách”** nếu thư viện không cung cấp SPI hoặc không phân phối theo mô hình đó. Mục tiêu là artifact chứa **đúng và đủ thứ runtime thực sự cần**.
+Not every API needs all these files. **Avoid adding service descriptors or metadata "just to complete a list"** if the library does not provide an SPI or distribute in that model. The goal is an artifact containing **exactly and sufficiently what the runtime genuinely requires**.
 
-Ba tầng kiểm chứng cần tách rời:
+Three verification tiers must be separated:
 
-1. **Source tree** có file là chưa đủ.
-2. **Compiled output** có `.class` là chưa đủ.
-3. **Final JAR / linked image** phải có file và chạy đúng như consumer sẽ dùng.
+1. Having files in the **source tree** is not enough.
+2. Having `.class` files in **compiled output** is not enough.
+3. The **final JAR / linked image** must contain the files and execute properly just as consumers will use it.
 
-Đặc biệt, `javac` không tự copy các resource `.properties`/`.txt` tùy ý. Build tool có thể copy từ `src/main/resources` hoặc `assets`, nhưng chỉ **mở JAR cuối và chạy thử** mới xác nhận chuỗi đóng gói hoàn chỉnh.
+In particular, `javac` does not automatically copy arbitrary `.properties`/`.txt` resources. Build tools can copy from `src/main/resources` or `assets`, yet only **opening the final JAR and running a test** confirms the full packaging chain.
 
-## 3. Kiểm chứng API theo JPMS: public không thay thế `exports`
+## 3. Verifying APIs under JPMS: `public` does not replace `exports`
 
-Java Platform Module System (JPMS, Java 9+) bổ sung ranh giới module:
+The Java Platform Module System (JPMS, Java 9+) adds module boundaries:
 
-| Directive | Chức năng | Ví dụ |
+| Directive | Function | Example |
 | --- | --- | --- |
-| `requires M` | Module này đọc M | `requires com.example.contract;` |
-| `requires transitive M` | Phụ thuộc được lan truyền theo graph readability | Khi signature API phơi bày type từ M |
-| `exports package` | Package trở thành API cho những module đọc module này | `exports com.example.contract;` |
-| `exports package to M` | Chỉ export tới module được chỉ định | API bạn bè, không phải public chung |
-| `opens package` | Cho phép deep reflection/resource lookup theo JPMS | Framework cần reflective access |
-| `uses Service` | Module có code gọi `ServiceLoader` cho service | `uses com.example.contract.FormatService;` |
-| `provides Service with Impl` | Module đăng ký implementation của service | `provides FormatService with PrefixFormatter;` |
+| `requires M` | This module reads M | `requires com.example.contract;` |
+| `requires transitive M` | Dependency propagates through readability graph | When API signatures expose types from M |
+| `exports package` | Package becomes API for modules reading this module | `exports com.example.contract;` |
+| `exports package to M` | Exports only to named modules | Friend API, not general public |
+| `opens package` | Allows deep reflection/resource lookup under JPMS | Frameworks needing reflective access |
+| `uses Service` | Module has code calling `ServiceLoader` for the service | `uses com.example.contract.FormatService;` |
+| `provides Service with Impl` | Module registers an implementation of the service | `provides FormatService with PrefixFormatter;` |
 
-Một interface dù mang `public` vẫn có thể **không truy cập được từ module khác** nếu package chứa nó không `exports`. Ngược lại, `opens` không phải cách thay thế `exports` khi consumer cần compile code gọi interface bình thường.
+Even an interface marked `public` can be **inaccessible from another module** if its containing package is not `exports`-ed. Conversely, `opens` is not a substitute for `exports` when consumers need to compile normal code calling the interface.
 
-**Phân biệt ABI với module visibility:** consumer có thể không đọc được một class do thiếu `exports` dù method signatures hoàn toàn đúng. Khi bỏ `exports`, bạn thay **hợp đồng public API**, không chỉ thay cấu hình runtime.
+**Distinguish ABI from module visibility:** a consumer can be blocked from reading a class due to missing `exports` even when method signatures are completely right. Removing `exports` changes the **public API contract**, not merely runtime configuration.
 
-**Phân biệt service consumer/provider:** consumer nên `requires` module chứa **service interface**, đồng thời `uses` interface. Nó **không cần phụ thuộc tĩnh vào module implementation** nếu mục tiêu là plugin có thể thay. Provider module mới `provides` implementation. Một provider có thể tồn tại trên disk mà **chưa được resolve vào module graph**, do đó cũng cần kiểm tra cách chạy/link image.
+**Distinguish service consumer/provider:** the consumer should `requires` the module containing the **service interface**, and also `uses` the interface. It **does not need a static dependency on the implementation module** if the goal is swappable plugins. The provider module is the one that `provides` the implementation. A provider can exist on disk yet **not be resolved into the module graph**, so you must also verify how the app runs or links an image.
 
-## 4. Bài thực hành: API contract, provider và consumer
+## 4. Hands-on lab: API contract, provider, and consumer
 
-Xây ứng dụng có ba module:
+Build an application with three modules:
 
 ```text
 com.example.contract
@@ -85,9 +85,9 @@ com.example.app
   file META-INF/demo/api.properties
 ```
 
-Service được gọi `FormatService.format(String)`. Provider đọc prefix **trong JAR của chính nó**; app đọc version metadata **trong app JAR**. Thành công khi cả bốn dòng output của app xuất hiện chính xác, nghĩa là API visibility, SPI discovery, resource packaging và runtime execution đều hoạt động.
+The service is `FormatService.format(String)`. The provider reads the prefix **inside its own JAR**; the app reads version metadata **inside the app JAR**. Success means all four output lines from the app appear accurately, confirming API visibility, SPI discovery, resource packaging, and runtime execution all work.
 
-Cấu trúc file:
+File structure:
 
 ```text
 project/
@@ -104,11 +104,11 @@ project/
 ├── assets/
 │   ├── impl/META-INF/demo/prefix.txt
 │   └── app/META-INF/demo/api.properties
-├── mods/      (được tạo khi biên dịch)
-└── mlib/      (chứa JAR sau đóng gói)
+├── mods/      (created during compilation)
+└── mlib/      (holds packaged JARs)
 ```
 
-### 4.1. Module contract
+### 4.1. Contract module
 
 **`src/com.example.contract/module-info.java`**
 
@@ -128,9 +128,9 @@ public interface FormatService {
 }
 ```
 
-Chỉ export **API package**. Một phương thức thêm/thay kiểu tham số có thể gây source/binary incompatibility cho consumer; module descriptor và Java API signature đều cần được kiểm tra khi nâng phiên bản.
+Export only the **API package**. Adding/changing a method's parameter type can cause source/binary incompatibility for consumers; both the module descriptor and Java API signatures must be checked when bumping versions.
 
-### 4.2. Module provider
+### 4.2. Provider module
 
 **`src/com.example.impl/module-info.java`**
 
@@ -181,12 +181,12 @@ public final class PrefixFormatter implements FormatService {
 Hello,
 ```
 
-Bốn điểm cần kiểm tra:
+Four points to check:
 
-1. `PrefixFormatter` là class public, implement `FormatService` và có **public no-arg constructor**, thuận tiện cho `ServiceLoader`.
-2. Descriptor `provides ... with ...` trỏ đúng tên class. **Không bắt buộc export implementation package `com.example.impl`** chỉ để `ServiceLoader` trong một named module tìm provider.
-3. Prefix được đọc qua `getResourceAsStream`, không phải `Files.readString("src/...")`. Trong production, thư mục `src` thường không tồn tại.
-4. Resource đặt trong `META-INF/demo`, không phải package Java bị JPMS encapsulation. Đây là lựa chọn có chủ đích cho bài test, **không** phải nơi chứa secrets.
+1. `PrefixFormatter` is a public class implementing `FormatService` with a **public no-arg constructor**, convenient for `ServiceLoader`.
+2. The `provides ... with ...` descriptor points to the exact class name. **Exporting the implementation package `com.example.impl` is not required** just for `ServiceLoader` in a named module to locate the provider.
+3. The prefix is read via `getResourceAsStream`, not `Files.readString("src/...")`. In production, the `src` directory usually does not exist.
+4. The resource is placed in `META-INF/demo`, not in a Java package subject to JPMS encapsulation. This is an intentional choice for the test, **not** a place to store secrets.
 
 ### 4.3. Consumer module
 
@@ -252,18 +252,18 @@ public final class App {
 api.version=1.0
 ```
 
-**Quan sát về consumer:**
+**Observations on the consumer:**
 
-- `requires com.example.contract` bảo đảm mã consumer sử dụng được API type.
-- `uses com.example.contract.FormatService` công bố nhu cầu dùng SPI theo JPMS.
-- `ServiceLoader.load(...)` phát hiện providers lazily. Lỗi provider có thể xuất hiện khi duyệt `hasNext()/next()`, không chỉ lúc `load()`.
-- Demo chủ động yêu cầu **đúng một provider** để kết quả xác định. Hệ plugin thật có thể có nhiều providers; thứ tự khám phá không được coi là hợp đồng ổn định.
-- `Properties.load(InputStream)` ở đây đọc ASCII. Với giá trị Unicode, hãy kiểm tra định dạng Java properties và chọn `Reader`/UTF-8 hay escapes phù hợp.
-- Có assertion lỗi rõ cho thiếu metadata, provider chưa resolve và lỗi tài nguyên provider. Một test chỉ thấy provider class có mặt nhưng không gọi `format(...)` sẽ bỏ sót lỗi thiếu resource.
+- `requires com.example.contract` ensures consumer code can access the API type.
+- `uses com.example.contract.FormatService` declares SPI usage under JPMS.
+- `ServiceLoader.load(...)` discovers providers lazily. Provider errors may surface while iterating `hasNext()/next()`, not only during `load()`.
+- The demo intentionally requires **exactly one provider** for deterministic output. Real plugin systems may have multiple providers; discovery order must not be treated as a stable contract.
+- `Properties.load(InputStream)` here reads ASCII. For Unicode values, check Java properties format rules and choose `Reader`/UTF-8 or proper escapes.
+- There are clear failure assertions for missing metadata, unresolved provider, and missing provider resources. A test that only checks a provider class exists without calling `format(...)` will miss resource-omission bugs.
 
-## 5. Biên dịch mã Java với `--release 11`
+## 5. Compiling Java code with `--release 11`
 
-Đặt terminal ở thư mục `project`. Trên POSIX shell:
+Open a terminal in the `project` directory. On a POSIX shell:
 
 ```bash
 mkdir -p mods mlib
@@ -274,26 +274,26 @@ javac --release 11 \
   -m com.example.contract,com.example.impl,com.example.app
 ```
 
-Trong Windows PowerShell, sau khi tạo hai thư mục `mods` và `mlib`, lệnh `javac` cũng có thể viết một dòng:
+In Windows PowerShell, after creating the `mods` and `mlib` directories, the `javac` command can also be written on one line:
 
 ```powershell
 javac --release 11 --module-source-path src -d mods -m com.example.contract,com.example.impl,com.example.app
 ```
 
-Các thành phần:
+Components:
 
-- `--release 11` yêu cầu compiler dùng public platform API của Java 11 và sinh classfile target 11.
-- `--module-source-path src` dùng thư mục con theo **tên module** như `src/com.example.impl`.
-- `-d mods` lưu classes thành `mods/com.example.*`.
-- `-m` liệt kê module cần compile.
+- `--release 11` tells the compiler to use Java 11 public platform APIs and emit target 11 classfiles.
+- `--module-source-path src` uses subdirectories named after **module names**, such as `src/com.example.impl`.
+- `-d mods` outputs classes to `mods/com.example.*`.
+- `-m` lists the modules to compile.
 
-**Cảnh báo:** compile thành công mới chứng minh `.java` và `module-info.java` hợp lệ. `javac` **không tự copy** `assets/.../prefix.txt` hay `api.properties` vào output. Bước packaging phải ghi rõ tài nguyên nào cần đi cùng artifact.
+**Warning:** successful compilation only proves `.java` and `module-info.java` are valid. `javac` **does not automatically copy** `assets/.../prefix.txt` or `api.properties` into the output. The packaging step must explicitly specify which resources travel with each artifact.
 
-**Một build tốt cần điều kiện sạch:** tránh `mods` cũ chứa class bị xóa khỏi source nhưng vẫn sót từ lần compile trước. Trong CI, tạo thư mục build mới cho mỗi job hoặc clean đúng thư mục build đích; không xóa tùy tiện filesystem khác.
+**A good build needs clean conditions:** avoid stale `mods` retaining classes deleted from source in an earlier compile. In CI, create a fresh build directory per job or clean only the target build directory; never delete arbitrary filesystem paths.
 
-## 6. Tạo modular JAR chứa cả classes và resources
+## 6. Creating modular JARs containing both classes and resources
 
-Tạo ba JAR (POSIX shell):
+Create the three JARs (POSIX shell):
 
 ```bash
 jar --create --file mlib/com.example.contract.jar \
@@ -308,7 +308,7 @@ jar --create --file mlib/com.example.app.jar \
   -C assets/app META-INF/demo/api.properties
 ```
 
-Trên PowerShell, dùng cú pháp **mỗi lệnh một dòng**, không sao chép dấu `\` nối dòng của POSIX:
+In PowerShell, write **each command on a single line**, without copying POSIX `\` line continuations:
 
 ```powershell
 jar --create --file mlib/com.example.contract.jar -C mods/com.example.contract .
@@ -316,11 +316,11 @@ jar --create --file mlib/com.example.impl.jar -C mods/com.example.impl . -C asse
 jar --create --file mlib/com.example.app.jar -C mods/com.example.app . -C assets/app META-INF/demo/api.properties
 ```
 
-**`-C DIR entry`** đổi directory gốc của những entry được thêm. Trong provider JAR, resource path cuối cùng phải là **`META-INF/demo/prefix.txt`**, không phải `assets/impl/META-INF/demo/prefix.txt`. Tương tự, `module-info.class` phải xuất hiện ở gốc JAR, không nằm trong `mods/com.example.impl/module-info.class` bên trong artifact.
+**`-C DIR entry`** changes the base directory for the added entries. Inside the provider JAR, the final resource path must be **`META-INF/demo/prefix.txt`**, not `assets/impl/META-INF/demo/prefix.txt`. Likewise, `module-info.class` must sit at the root of the JAR, not inside `mods/com.example.impl/module-info.class` inside the artifact.
 
-Vì các source modules được compile bằng javac, JAR chứa `module-info.class` sẽ trở thành **explicit modular JAR**. Đây là cơ chế Java 9+ còn dùng trên Java 11/17/21+.
+Because the source modules were compiled by `javac`, a JAR containing `module-info.class` becomes an **explicit modular JAR**. This is a Java 9+ mechanism still used in Java 11/17/21+.
 
-### 6.1. Kiểm tra nội dung của chính JAR
+### 6.1. Inspecting the contents of the JAR itself
 
 ```bash
 jar --list --file mlib/com.example.contract.jar
@@ -328,27 +328,27 @@ jar --list --file mlib/com.example.impl.jar
 jar --list --file mlib/com.example.app.jar
 ```
 
-Các entry cần hiện diện:
+Entries that must be present:
 
-| Artifact | Các entry quan trọng |
+| Artifact | Key entries |
 | --- | --- |
-| `com.example.contract.jar` | `module-info.class` và `com/example/contract/FormatService.class` |
-| `com.example.impl.jar` | `module-info.class`, `com/example/impl/PrefixFormatter.class` và `META-INF/demo/prefix.txt` |
-| `com.example.app.jar` | `module-info.class`, `com/example/app/App.class` và `META-INF/demo/api.properties` |
+| `com.example.contract.jar` | `module-info.class` and `com/example/contract/FormatService.class` |
+| `com.example.impl.jar` | `module-info.class`, `com/example/impl/PrefixFormatter.class`, and `META-INF/demo/prefix.txt` |
+| `com.example.app.jar` | `module-info.class`, `com/example/app/App.class`, and `META-INF/demo/api.properties` |
 
-`jar` thường thêm `META-INF/MANIFEST.MF`. Việc có manifest không bù được việc thiếu provider declaration trong module descriptor, và manifest **không tự nạp resource file**.
+`jar` normally adds `META-INF/MANIFEST.MF`. Having a manifest does not compensate for a missing provider declaration in the module descriptor, and the manifest **does not automatically load resource files**.
 
-Đừng assert byte-for-byte thứ tự ZIP entries: thứ tự có thể khác theo tool/build. Đúng hơn là kiểm tra **file có, đúng path, kích thước/nội dung/encoding phù hợp**, và không xuất hiện secrets. Một resource entry tồn tại nhưng chứa giá trị sai cũng vẫn gây lỗi runtime.
+Do not assert byte-for-byte ZIP entry ordering: ordering can vary by tool/build. Better checks verify **files exist, at exact paths, with expected sizes/contents/encodings**, and no secrets appear. A resource entry that exists with wrong content still causes runtime failure.
 
-### 6.2. Vì sao phải có smoke test sau packaging?
+### 6.2. Why is a post-packaging smoke test needed?
 
-Một JAR có thể chứa resource nhưng code gọi sai path; một provider module có class nhưng không có `provides`; hoặc implementation ném lỗi trong constructor. `jar --list` không thể chứng minh điều ấy. Bài test phải đi đến **`service.format("Java 11")`** và kiểm giá trị trả về.
+A JAR can contain a resource while code requests the wrong path; a provider module can contain the class without `provides`; or the implementation can throw in its constructor. `jar --list` cannot prove any of these work. The test must reach **`service.format("Java 11")`** and check the return value.
 
-Đây là lý do unit test trực tiếp `new PrefixFormatter()` chưa đủ: nó **bỏ qua ServiceLoader discovery và module resolution**. Tương tự, chạy từ IDE có thêm source resource folders có thể tạo cảm giác đúng, trong khi release JAR bị mất file.
+This is why a unit test directly calling `new PrefixFormatter()` is insufficient: it **bypasses ServiceLoader discovery and module resolution**. Similarly, running from an IDE with source resource folders on the path can look fine while the release JAR is missing files.
 
-## 7. Kiểm tra module descriptor và API exports
+## 7. Checking module descriptors and API exports
 
-Dùng `jar --describe-module`:
+Use `jar --describe-module`:
 
 ```bash
 jar --describe-module --file mlib/com.example.contract.jar
@@ -356,7 +356,7 @@ jar --describe-module --file mlib/com.example.impl.jar
 jar --describe-module --file mlib/com.example.app.jar
 ```
 
-Với provider module, các dòng quan trọng tương tự:
+For the provider module, key lines look like:
 
 ```text
 requires com.example.contract
@@ -365,22 +365,22 @@ provides com.example.contract.FormatService with com.example.impl.PrefixFormatte
 contains com.example.impl
 ```
 
-Tool có thể in thêm file URL, module version hoặc các field khác. **Không nên hardcode một đường dẫn tuyệt đối của máy build** vào assertion.
+The tool may also print the file URL, module version, or other fields. **Do not hardcode an absolute build-machine path** into assertions.
 
-Các câu hỏi code review:
+Code review questions:
 
-1. Contract module thực sự **`exports com.example.contract`**?
-2. Provider module **`requires` contract** và **`provides` service** với class implementation đúng?
-3. App module **`requires` contract** và **`uses` service**?
-4. Có export nhầm package implementation không?
-5. Có hai module định nghĩa cùng package hoặc một dependency không mong muốn không?
-6. Có module name không ổn định do JAR được đóng gói thành **automatic module** thay vì explicit module không?
+1. Does the contract module actually **`exports com.example.contract`**?
+2. Does the provider module **`requires` the contract** and **`provides` the service** with the exact implementation class?
+3. Does the app module **`requires` the contract** and **`uses` the service**?
+4. Was an implementation package accidentally exported?
+5. Do two modules define the same package or include an unwanted dependency?
+6. Is there an unstable module name because a JAR was packaged as an **automatic module** instead of an explicit module?
 
-**Module metadata là một phần API contract.** Thay đổi từ `exports com.example.contract` sang bỏ export khiến consumer bị lỗi, dù không đổi một byte source của `FormatService`.
+**Module metadata is part of the API contract.** Changing from `exports com.example.contract` to omitting the export breaks consumers even without changing a single byte of `FormatService` source.
 
-### 7.1. Nhãn version module không bảo đảm semantic compatibility
+### 7.1. A module version label does not guarantee semantic compatibility
 
-Có thể đặt module version khi tạo JAR:
+You can record a module version when creating the JAR:
 
 ```bash
 jar --create --file mlib/com.example.contract.jar \
@@ -388,23 +388,23 @@ jar --create --file mlib/com.example.contract.jar \
   -C mods/com.example.contract .
 ```
 
-Đây là **lựa chọn thay thế** lệnh tạo contract JAR trước đó, không phải bước bắt buộc phải chạy lại trên cùng file. `--module-version 1.0` ghi module version metadata, **không** tự động bảo đảm API/ABI tương thích, cũng không thay một Maven/Gradle dependency resolver.
+This is an **alternative** to the earlier contract JAR creation command, not a mandatory step to re-run on the same file. `--module-version 1.0` records module version metadata; it **does not** automatically guarantee API/ABI compatibility, nor does it replace a Maven/Gradle dependency resolver.
 
-Nếu `FormatService.format(String)` bị đổi thành `format(Object)`, consumer cũ có thể gặp lỗi biên dịch/link dù metadata vẫn ghi `1.0`. Cần test API diff/binary compatibility và chạy consumer cũ với artifact mới.
+If `FormatService.format(String)` is changed to `format(Object)`, old consumers can hit compile/link errors even if metadata still says `1.0`. Run API diff/binary compatibility checks and execute old consumers against the new artifact.
 
-### 7.2. Manifest khác module descriptor
+### 7.2. Manifest differs from module descriptor
 
-`META-INF/MANIFEST.MF` có thể chứa `Main-Class`, `Implementation-Version`, `Automatic-Module-Name`, `Multi-Release` và thông tin khác tùy build.
+`META-INF/MANIFEST.MF` can hold `Main-Class`, `Implementation-Version`, `Automatic-Module-Name`, `Multi-Release`, and other build-specific entries.
 
-- `Main-Class` phù hợp với executable JAR chạy `java -jar`. Demo đang chạy bằng `java -m module/main`, nên không cần `Main-Class`.
-- `Implementation-Version` hỗ trợ truy vết release, không phải enforcement của JPMS.
-- `Automatic-Module-Name` đặt tên ổn định cho JAR **chưa có `module-info.class`** khi dùng như automatic module. Nó không override tên explicit module.
-- `Multi-Release: true` chỉ phù hợp nếu thật sự đóng gói multi-release JAR, có `META-INF/versions/N` đúng cấu trúc. Không thêm chỉ để “có metadata”.
-- Metadata không được chứa password, token, connection string hoặc đường dẫn nội bộ nhạy cảm.
+- `Main-Class` suits executable JARs run with `java -jar`. The demo runs via `java -m module/main`, so `Main-Class` is unnecessary.
+- `Implementation-Version` aids release traceability, not JPMS enforcement.
+- `Automatic-Module-Name` gives a stable module name to a JAR **without `module-info.class`** when used as an automatic module. It does not override an explicit module's name.
+- `Multi-Release: true` is appropriate only when genuinely packaging a multi-release JAR with a properly structured `META-INF/versions/N`. Never add it just to "have metadata".
+- Metadata must never contain passwords, tokens, connection strings, or sensitive internal paths.
 
-## 8. Chạy ứng dụng từ JAR thật và xác minh provider
+## 8. Running the app from real JARs and verifying the provider
 
-Sau khi tạo ba JAR:
+After creating the three JARs:
 
 ```bash
 java --module-path mlib \
@@ -412,13 +412,13 @@ java --module-path mlib \
   --module com.example.app/com.example.app.App
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 java --module-path mlib --add-modules com.example.impl --module com.example.app/com.example.app.App
 ```
 
-**Output xác định với artifact đầy đủ:**
+**Deterministic output with complete artifacts:**
 
 ```text
 api.version=1.0
@@ -427,82 +427,82 @@ message=Hello, Java 11
 verified=true
 ```
 
-Đã kiểm chứng thực tế bằng `javac --release 11` và chạy bộ ba modular JAR trên OpenJDK hiện đại. Các giá trị ổn định vì demo yêu cầu chính xác một provider, resource cố định và không in timestamp/temporary path.
+Actually verified using `javac --release 11` and running the trio of modular JARs on modern OpenJDK. Values are deterministic because the demo requires exactly one provider, fixed resources, and prints no timestamps or temporary paths.
 
-**Tại sao `--add-modules com.example.impl`?** Nó bảo đảm module provider được **resolve vào graph**, thay vì chỉ nằm trong một thư mục trên disk. Với JPMS, file JAR nằm trên module path không nhất thiết đã thuộc một module layer được dùng. Dùng explicit provider root cho bài test làm kết quả dễ hiểu và tái hiện.
+**Why `--add-modules com.example.impl`?** It ensures the provider module is **resolved into the graph**, rather than merely sitting in a directory on disk. Under JPMS, a JAR residing on the module path is not necessarily included in an active module layer. Using an explicit provider root for the test makes the result clear and reproducible.
 
-Nếu thiếu provider, app báo **`provider not resolved`**. Nếu provider được tìm thấy nhưng resource của nó bị bỏ sót, app báo **`prefix resource missing`**. Hai thông báo thuộc **hai tầng vấn đề khác nhau**; không nên chữa cả hai bằng cách thêm một classpath tùy ý.
+If the provider is missing, the app reports **`provider not resolved`**. If the provider is found yet its resource was omitted, the app reports **`prefix resource missing`**. These two messages belong to **two distinct layers of failure**; do not fix either by throwing on an arbitrary classpath.
 
-### 8.1. Khi có nhiều providers
+### 8.1. When multiple providers exist
 
-`ServiceLoader` có thể trả nhiều implementation; thứ tự phát hiện providers **không phải một priority contract toàn cục**. Ứng dụng thật nên có lựa chọn dựa trên ID, capability, priority do policy định nghĩa, hoặc phát hiện ambiguity. Code demo yêu cầu đúng một provider **chỉ vì scope bài test**; với plugin ecosystem không được mặc định lấy implementation đầu tiên là “đúng”.
+`ServiceLoader` can return multiple implementations; provider discovery order **is not a global priority contract**. Real applications should select based on ID, capability, policy-defined priority, or detect ambiguity. The demo code enforces exactly one provider **purely for test scope**; in plugin ecosystems, never assume the first implementation returned is "the right one".
 
-### 8.2. ServiceConfigurationError không giống không có provider
+### 8.2. ServiceConfigurationError is not the same as no provider
 
-Khi provider descriptor sai, class không load được, constructor thiếu hoặc ném exception, `ServiceLoader` có thể ném `ServiceConfigurationError` trong lúc duyệt. Không nên chỉ đếm 0 và ghi “không có implementation”. Hãy ghi đủ cause/phase trong log **không lộ thông tin nhạy cảm**, rồi fail-fast khi provider là dependency bắt buộc.
+When a provider descriptor is malformed, a class cannot be loaded, a constructor is missing, or initialization throws, `ServiceLoader` can throw `ServiceConfigurationError` during iteration. Do not simply count 0 and log "no implementation found". Log the cause/phase sufficiently **without leaking sensitive info**, and fail fast when the provider is a required dependency.
 
-## 9. Phân biệt service registration trên module path và classpath
+## 9. Distinguishing service registration on module path vs classpath
 
-Một điểm nền tảng trong Java 11: **explicit named modules** và **classpath/unnamed module** dùng các cách đăng ký provider khác nhau.
+A foundational point in Java 11: **explicit named modules** and **classpath/unnamed modules** use different provider registration mechanisms.
 
-### 9.1. Named module: `uses`/`provides`
+### 9.1. Named modules: `uses`/`provides`
 
-Trong demo:
+In the demo:
 
 ```java
-// Trong module-info.java của consumer:
+// In the consumer's module-info.java:
 uses com.example.contract.FormatService;
 
-// Trong module-info.java của provider:
+// In the provider's module-info.java:
 provides com.example.contract.FormatService
         with com.example.impl.PrefixFormatter;
 ```
 
-Đây là **trích đoạn directive**, chỉ hợp lệ bên trong `module-info.java`. Với named modules, không bắt buộc thêm file `META-INF/services` để `ServiceLoader` thấy implementation đã được khai báo bằng `provides`. Provider package không cần `exports` chỉ cho mục đích service registration.
+These are **directive excerpts**, valid only inside `module-info.java`. For named modules, adding a `META-INF/services` file is not required for `ServiceLoader` to find an implementation declared via `provides`. The provider package does not need `exports` solely for service registration.
 
 ### 9.2. Classpath: `META-INF/services/<FQCN>`
 
-Khi triển khai provider như một JAR trên **classpath**, nó nằm trong unnamed module và phải được khai báo theo service configuration file:
+When deploying a provider as a JAR on the **classpath**, it sits in the unnamed module and must be declared via a service configuration file:
 
 ```text
 META-INF/services/com.example.contract.FormatService
 ```
 
-Nội dung file — từng provider FQCN một dòng:
+File contents — one provider FQCN per line:
 
 ```text
 com.example.impl.PrefixFormatter
 ```
 
-Quy tắc của `ServiceLoader` trên Java 11:
+`ServiceLoader` rules on Java 11:
 
-- Filename là **fully qualified binary name của service interface**, đúng chữ hoa/thường.
-- File được mã hóa **UTF-8**.
-- Có thể có comment với `#` và dòng trống; mỗi tên provider phải hợp lệ.
-- Implementation phải là class load được và có cách khởi tạo hợp lệ. Đối với classpath provider truyền thống, public no-arg constructor là yêu cầu phù hợp.
-- Với nhiều dependencies chứa service descriptor, fat/shaded JAR phải **merge entries**, không ghi đè một descriptor lên descriptor khác.
-- Không nhét các tên class không có thật; failure xảy ra **khi ServiceLoader duyệt provider**.
-- Không dùng **class name đơn** hay module name làm filename; FQCN của interface mới đúng.
+- Filename is the **fully qualified binary name of the service interface**, exact case.
+- File is **UTF-8** encoded.
+- May contain `#` comments and blank lines; each provider name must be valid.
+- Implementation must be a loadable class with a valid instantiation mechanism. For traditional classpath providers, a public no-arg constructor is expected.
+- With multiple dependencies containing service descriptors, fat/shaded JARs must **merge entries**, not overwrite one descriptor with another.
+- Do not include nonexistent class names; failure occurs **when ServiceLoader iterates the provider**.
+- Do not use a **simple class name** or module name as the filename; only the interface's FQCN is valid.
 
-**Khi cần cả hai deployment modes**, có thể phân phối một JAR có explicit `module-info.class` và service descriptor classpath tương ứng, nhưng phải **test cả module path lẫn classpath**. Trong named module, provider đã công bố bằng `provides`; service descriptor của unnamed module không thay thế directive đó. Tránh duplicate registrations và xác nhận count theo deployment policy.
+**When both deployment modes are needed**, a JAR can ship both an explicit `module-info.class` and the corresponding classpath service descriptor, provided you **test both module path and classpath**. In a named module, providers are advertised via `provides`; an unnamed-module service descriptor does not replace that directive. Avoid duplicate registrations and verify counts per deployment policy.
 
-### 9.3. So sánh nhanh
+### 9.3. Quick comparison
 
-| Môi trường | Đăng ký provider | Consumer cần | Test quan trọng |
+| Environment | Provider registration | Consumer requires | Key check |
 | --- | --- | --- | --- |
 | Explicit named modules | `module-info: provides ... with ...` | `requires` + `uses` | Provider module resolved |
-| Classpath/unnamed modules | `META-INF/services/<service-FQCN>` | API interface visible trên classpath | Descriptor UTF-8, classload/no-arg ctor |
-| Mixed deployment | Mỗi phần theo cơ chế của nó | Classloader/layer phù hợp | Không mất hoặc duplicate providers |
-| Custom `jlink` image | Named module providers trong image | Đầy đủ graph | Chạy `image/bin/java` |
-| Plugin-defined `ModuleLayer` | Named modules/services của layer | ServiceLoader dùng đúng layer | Khám phá và khởi tạo provider thật |
+| Classpath/unnamed modules | `META-INF/services/<service-FQCN>` | API interface visible on classpath | UTF-8 descriptor, classload/no-arg ctor |
+| Mixed deployment | Each part follows its own mechanism | Appropriate classloader/layer | No lost or duplicate providers |
+| Custom `jlink` image | Named module providers in image | Complete graph | Run `image/bin/java` |
+| Plugin-defined `ModuleLayer` | Layer's named modules/services | ServiceLoader uses the right layer | Real discovery and instantiation |
 
-**Không đánh đồng** “implementation implements interface” với “provider được `ServiceLoader` phát hiện”. `ServiceLoader` không tự quét mọi `.class` để suy ra providers.
+**Do not equate** "implementation implements interface" with "provider discovered by `ServiceLoader`". `ServiceLoader` does not automatically scan all `.class` files to infer providers.
 
-## 10. Resource lookup và JPMS encapsulation
+## 10. Resource lookup and JPMS encapsulation
 
 ### 10.1. Absolute vs relative resource path
 
-Code đã chạy:
+Executed code:
 
 ```java
 try (InputStream in = PrefixFormatter.class.getResourceAsStream(
@@ -510,31 +510,31 @@ try (InputStream in = PrefixFormatter.class.getResourceAsStream(
     if (in == null) {
         throw new IllegalStateException("prefix resource missing");
     }
-    // Đọc resource trong module của PrefixFormatter.
+    // Read resource inside PrefixFormatter's module.
 }
 ```
 
-- Dấu `/` đầu string là **absolute resource name**.
-- Không có `/` đầu, `Class.getResourceAsStream` diễn giải tên **tương đối theo package của class**.
-- Có resource trên filesystem trong lúc build không đảm bảo resource ở đúng đường dẫn trong JAR.
-- Không nên đọc file đóng gói bằng `Paths.get("src/...")`; source tree thường không có trên server hay trong `jlink` image.
-- Đóng `InputStream` với try-with-resources. Với text UTF-8, dùng `StandardCharsets.UTF_8`.
+- A leading `/` indicates an **absolute resource name**.
+- Without a leading `/`, `Class.getResourceAsStream` resolves the name **relative to the class's package**.
+- Having a resource on the filesystem at build time does not ensure it is at the right path inside the JAR.
+- Do not read packaged files via `Paths.get("src/...")`; the source tree usually does not exist on servers or inside `jlink` images.
+- Close `InputStream` with try-with-resources. For UTF-8 text, specify `StandardCharsets.UTF_8`.
 
-### 10.2. Resource encapsulation trong named module
+### 10.2. Resource encapsulation in named modules
 
-Với JPMS, non-`.class` resource có thể được **encapsulate** nếu nằm trong một package của module chưa `opens` cho module truy cập. Vì vậy:
+Under JPMS, non-`.class` resources can be **encapsulated** if placed inside a module package not `opens`-ed to the accessing module. Therefore:
 
-- `Class.getResourceAsStream`, `Module.getResourceAsStream` và `ClassLoader.getResourceAsStream` có thể có rule truy cập khác nhau tùy caller/module.
-- Không suy từ việc `jar --list` thấy `com/example/impl/config.properties` rằng một module bất kỳ đều đọc được file đó.
-- Nếu resource là **private implementation detail**, hãy để module sở hữu nó đọc nội bộ bằng class/module API thích hợp.
-- Nếu resource là **public API resource**, thiết kế path/access policy rõ ràng, xem xét `opens` khi thật sự cần, và test từ consumer module.
-- Resource trong `META-INF/demo` không thuộc một Java package của module nên đơn giản hóa demo, nhưng **không làm dữ liệu bên trong được bảo mật**.
+- `Class.getResourceAsStream`, `Module.getResourceAsStream`, and `ClassLoader.getResourceAsStream` can have different access rules depending on caller/module.
+- Do not infer from `jar --list` showing `com/example/impl/config.properties` that any arbitrary module can read that file.
+- If a resource is a **private implementation detail**, have its owning module read it internally via the appropriate class/module API.
+- If a resource is a **public API resource**, design a clear path/access policy, consider `opens` only when truly needed, and test from a consumer module.
+- Placing resources in `META-INF/demo` avoids belonging to a Java module package and simplifies the demo, yet **does not make the data inside secret/secure**.
 
-**Không thêm `opens ...` hàng loạt chỉ để chữa resource lookup**. Nó mở rộng surface reflective access. Hãy phân tích path, caller, ownership và nhu cầu trước.
+**Do not add blanket `opens ...` solely to fix resource lookup.** It widens the reflective access surface. Analyze path, caller, ownership, and actual requirements first.
 
-### 10.3. Properties và encoding
+### 10.3. Properties and encoding
 
-Trong demo, `api.version=1.0` là ASCII, nên `Properties.load(InputStream)` đọc chính xác. Nếu resource là text UTF-8 có tiếng Việt và không dùng cách escape truyền thống, có thể sử dụng `Reader` phù hợp:
+In the demo, `api.version=1.0` is ASCII, so `Properties.load(InputStream)` reads it accurately. If a resource is UTF-8 text containing Vietnamese without traditional escapes, use an appropriate `Reader`:
 
 ```java
 try (java.io.Reader reader = new java.io.InputStreamReader(
@@ -543,35 +543,35 @@ try (java.io.Reader reader = new java.io.InputStreamReader(
 }
 ```
 
-Đây là **trích đoạn**, cần biến `InputStream in` và `Properties properties` còn hợp lệ. Không giả định hai overload `Properties.load(InputStream)` và `load(Reader)` có semantics encoding giống hệt nhau.
+This is an **excerpt**, requiring valid `InputStream in` and `Properties properties` variables. Do not assume `Properties.load(InputStream)` and `load(Reader)` share identical encoding semantics.
 
-### 10.4. Resource path cũng có thể là một phần API contract
+### 10.4. Resource paths can also be part of the API contract
 
-Nếu plugin hoặc consumer bên ngoài được **công bố** là có thể đọc `/META-INF/demo/schema.json`, thay path đó có thể là breaking change ở runtime dù mọi Java method signature giữ nguyên. Mặt khác, resource chỉ dùng bên trong provider là implementation detail, **không bắt buộc hứa giữ path mãi mãi** cho bên ngoài.
+If external plugins or consumers are **documented** to read `/META-INF/demo/schema.json`, changing that path can be a runtime breaking change even when all Java method signatures stay intact. Conversely, a resource used solely inside a provider is an implementation detail, **with no obligation to preserve the path forever** externally.
 
-Một bản API spec nên nêu rõ những thứ nào được hỗ trợ công khai: Java types, SPI names, resource names, metadata keys, supported versions và error behavior.
+An API spec should clearly state what is publicly supported: Java types, SPI names, resource names, metadata keys, supported versions, and error behavior.
 
-## 11. Kiểm chứng với `jdeps`, `javap` và module validation
+## 11. Verifying with `jdeps`, `javap`, and module validation
 
-### 11.1. `jdeps` cho static dependencies
+### 11.1. `jdeps` for static dependencies
 
 ```bash
 jdeps --module-path mlib --check com.example.app
 ```
 
-Công cụ phân tích module/class dependencies. Trong ví dụ, app yêu cầu `com.example.contract` và `java.base`. Output có thể gồm “Module descriptor”, “Suggested module descriptor”, “Transitive reduced graph”; **không assert toàn bộ text** vì cách trình bày thay đổi theo JDK.
+The tool analyzes module/class dependencies. In the example, the app requires `com.example.contract` and `java.base`. Output may include "Module descriptor", "Suggested module descriptor", and "Transitive reduced graph"; **do not assert the exact full text**, as formatting varies across JDKs.
 
-**`jdeps` không xác minh:**
+**`jdeps` does not verify:**
 
-- File `prefix.txt` hoặc `api.properties` tồn tại.
-- Provider constructor chạy được.
-- `ServiceLoader` tìm thấy implementation runtime.
-- Reflection hoặc class names sinh động từ `String`.
-- Mọi tương thích API/ABI giữa hai bản release.
+- That `prefix.txt` or `api.properties` exists.
+- That the provider constructor runs cleanly.
+- That `ServiceLoader` finds the implementation at runtime.
+- Reflection or class names constructed dynamically from `String`.
+- Full API/ABI compatibility across two releases.
 
-Đó là lý do nó phải đi cùng **artifact inspection + runtime smoke test**.
+That is why it must pair with **artifact inspection + runtime smoke tests**.
 
-### 11.2. `javap` để nhìn public method signature
+### 11.2. `javap` to inspect public method signatures
 
 ```bash
 javap --module-path mlib \
@@ -579,19 +579,19 @@ javap --module-path mlib \
   -public com.example.contract.FormatService
 ```
 
-Bạn cần thấy interface với method `String format(String)`. Tuy nhiên, một lần in `javap` **chưa so với bản API cũ**, nên không thể tự tuyên bố binary compatibility. Với thư viện phát hành cho bên ngoài, dùng baseline API/ABI diff, compile consumer cũ khi phù hợp và chạy integration tests.
+You should see the interface with method `String format(String)`. However, a single `javap` printout **does not compare against an older API version**, so it cannot alone certify binary compatibility. For externally released libraries, use baseline API/ABI diffs, compile older consumers when appropriate, and run integration tests.
 
-### 11.3. Validate module graph
+### 11.3. Validate the module graph
 
 ```bash
 java --module-path mlib --validate-modules
 ```
 
-Giúp nhận diện một số module metadata/conflict problems, nhưng **không thử load resource** hay gọi API method. Một module graph “hợp lệ” có thể vẫn thiếu provider/module đã bị loại do root selection; cần phép thử hoạt động thật.
+Helps detect certain module metadata/conflict problems, yet **does not attempt to load resources** or invoke API methods. A "valid" module graph can still lack a provider/module omitted by root selection; real operational testing is required.
 
-## 12. Đóng gói custom runtime bằng `jlink`
+## 12. Packaging a custom runtime with `jlink`
 
-`jlink` cho phép tạo runtime image gồm những named modules được chọn và phụ thuộc transitively. Với ba JAR đã đóng gói:
+`jlink` builds a runtime image containing selected named modules and their transitive dependencies. Using the three packaged JARs:
 
 ```bash
 jlink --module-path mlib \
@@ -599,19 +599,19 @@ jlink --module-path mlib \
   --output image
 ```
 
-Chạy **Java trong image** chứ không dùng JDK hệ thống:
+Run **Java inside the image** rather than the system JDK:
 
 ```bash
 ./image/bin/java -m com.example.app/com.example.app.App
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\image\bin\java.exe -m com.example.app/com.example.app.App
 ```
 
-**Output phải giống lần chạy module path:**
+**Output must match the module-path run:**
 
 ```text
 api.version=1.0
@@ -620,11 +620,11 @@ message=Hello, Java 11
 verified=true
 ```
 
-Đã kiểm chứng toàn bộ bước `jlink` và chạy ứng dụng từ image thực tế với mã target Java 11 trên OpenJDK mới. **Việc chạy trong image là một check riêng**, vì image có thể bỏ một module, resource hoặc runtime facility mà full JDK của developer vốn có.
+All `jlink` steps and execution from the actual image were verified with Java 11-targeted code on modern OpenJDK. **Running inside the image is a separate check**, because the image might omit a module, resource, or runtime facility present in a developer's full JDK.
 
-### 12.1. `--bind-services` có cần không?
+### 12.1. Is `--bind-services` necessary?
 
-Java 11 `jlink --bind-services` liên kết các **service provider modules** và dependencies theo service binding:
+Java 11 `jlink --bind-services` links **service provider modules** and dependencies via service binding:
 
 ```bash
 jlink --module-path mlib \
@@ -633,101 +633,101 @@ jlink --module-path mlib \
   --output image-with-services
 ```
 
-Đây là **biến thể để kiểm tra**, không phải bắt buộc dùng cho demo. Nó có thể kéo vào nhiều JDK provider modules hơn dự kiến, làm image lớn. Với ứng dụng muốn đúng một provider, cách `--add-modules com.example.app,com.example.impl` như demo thể hiện lựa chọn rõ ràng.
+This is a **variant to test**, not mandatory for the demo. It can pull in more JDK provider modules than expected, enlarging the image. For an app wanting exactly one provider, `--add-modules com.example.app,com.example.impl` as in the demo expresses an explicit choice.
 
-Khi dùng `--bind-services`, hãy đo image size, liệt kê modules và thử đúng provider count. Đừng kết luận provider đã có trong image chỉ vì module JAR nằm trên build machine.
+When using `--bind-services`, measure image size, list modules, and test the exact provider count. Do not assume a provider is inside the image merely because its module JAR sat on the build machine.
 
-### 12.2. Các bước QA image
+### 12.2. Image QA steps
 
-- Chạy `image/bin/java --list-modules` để thấy contract, app, impl và required JDK modules.
-- Chạy `image/bin/java -m ...` xác minh output và resource.
-- Kiểm tra image được dựng bằng **đúng JDK vendor/version/architecture** muốn triển khai.
-- Không giả định image tối giản có `javac`, `jar`, `jdeps` — chúng có thể không được link vào.
-- Rebuild và redeploy image khi có **JDK security updates**; cập nhật full JDK trên host không tự cập nhật image đã được đóng gói cũ.
+- Run `image/bin/java --list-modules` to verify contract, app, impl, and required JDK modules.
+- Run `image/bin/java -m ...` to confirm output and resources.
+- Verify the image was built with the **exact JDK vendor/version/architecture** intended for deployment.
+- Do not assume a minimal image includes `javac`, `jar`, or `jdeps` — they may not be linked in.
+- Rebuild and redeploy the image upon **JDK security updates**; updating the host's full JDK does not update previously packaged images.
 
-## 13. Metadata khác cần cân nhắc ở thư viện thực tế
+## 13. Other metadata to consider in real libraries
 
 ### 13.1. `Automatic-Module-Name`
 
-Một JAR **không có `module-info.class`** có thể trở thành automatic module khi đưa lên module path. Khi cần tên module ổn định trước khi chuyển sang explicit JPMS, manifest `Automatic-Module-Name` có thể hữu ích. Nhưng:
+A JAR **without `module-info.class`** can become an automatic module when placed on the module path. When a stable module name is needed before migrating to explicit JPMS, manifest `Automatic-Module-Name` can help. However:
 
-- Nó **không** thay thế `requires`/`exports`/`uses`/`provides` được thiết kế trong explicit module.
-- Khi đã có `module-info.class`, tên module được khai báo trong descriptor.
-- Automatic modules có behavior rộng hơn về đọc/export packages; không tự đánh đồng với explicit module trong API review.
-- Khi migrate, cần test consumer/provider với module name và graph mới.
+- It does **not** replace `requires`/`exports`/`uses`/`provides` designed in an explicit module.
+- Once `module-info.class` exists, the module name is declared in the descriptor.
+- Automatic modules have broader read/export package behavior; do not equate them with explicit modules during API review.
+- When migrating, test consumers/providers with the new module name and graph.
 
-### 13.2. Multi-release JAR và `META-INF/versions`
+### 13.2. Multi-release JARs and `META-INF/versions`
 
-Multi-release JAR cho phép triển khai class/resource theo Java version khi cần. Nếu dùng:
+Multi-release JARs allow shipping per-Java-version classes/resources when necessary. If used:
 
-- Có manifest `Multi-Release: true` và entries trong `META-INF/versions/N`.
-- Root classes phải chạy với Java baseline đã công bố.
-- Version-specific classes và module metadata phải được kiểm tra với từng runtime mục tiêu.
-- Không thêm variant `/11` chỉ vì khóa học nhắm Java 11; demo chung đã đủ.
-- Dùng `jar --describe-module`/`jdeps` với lựa chọn version cần thiết và test cả Java 11 lẫn các JDK về sau.
+- Include `Multi-Release: true` in the manifest and entries under `META-INF/versions/N`.
+- Root classes must run on the published baseline Java version.
+- Version-specific classes and module metadata must be tested on each target runtime.
+- Do not add a `/11` variant just because the course targets Java 11; the shared demo is sufficient.
+- Use `jar --describe-module`/`jdeps` with the appropriate version flag and test on both Java 11 and newer JDKs.
 
-### 13.3. Traceability và supply chain
+### 13.3. Traceability and supply chain
 
-Metadata về version, artifact checksum, build commit, license/notice, SBOM hoặc provenance có thể bắt buộc tùy tổ chức. Đó là **quy trình release**, không phải yêu cầu tự động của `ServiceLoader`.
+Metadata for version, artifact checksum, build commit, license/notice, SBOM, or provenance may be required by your organization. That is a **release process** requirement, not an automatic requirement of `ServiceLoader`.
 
-Luôn kiểm tra artifact được **tải về từ repository phát hành**, không chỉ thư mục build local. Giữ nguồn gốc và phiên bản dependencies rõ để có thể tái tạo bản đang chạy và phát hành bản vá khi cần. Không lưu private key, token hay credential trong JAR chỉ để tiện deployment.
+Always verify the artifact **downloaded from the release repository**, not only the local build directory. Keep dependency origins and versions explicit so running builds can be reproduced and patched when needed. Never store private keys, tokens, or credentials inside a JAR for deployment convenience.
 
-## 14. Những lỗi phổ biến và cách tìm nguyên nhân
+## 14. Common failures and root-cause analysis
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/khắc phục |
+| Symptom | Possible cause | Check/fix |
 | --- | --- | --- |
-| `package ... is not visible` | Thiếu `exports` hoặc `requires` | So `module-info.java`/`jar --describe-module` |
-| `Module com.example.impl not found` | Provider JAR không có trên module path/image | Kiểm tra mlib, roots, tên module |
-| `provider not resolved` | Thiếu `provides` hoặc provider chưa resolve | `module-info.class`, `--add-modules`, `ServiceLoader` |
-| `ServiceConfigurationError` | Descriptor/class/constructor sai hoặc provider init fail | Xem cause và SPI declaration |
-| `prefix resource missing` | Resource bị bỏ hoặc sai path trong provider JAR | `jar --list` + `getResourceAsStream` |
-| `api metadata missing` | App JAR thiếu properties | Kiểm tra file bên trong app artifact |
-| `NoSuchMethodError` | Runtime binary API khác bản compile | API diff, dependency graph, consumer test |
-| `ClassNotFoundException` | Class/JAR thiếu hoặc classloader sai | Kiểm artifact và classpath/module path |
-| `InaccessibleObjectException` | Deep reflection bị JPMS giới hạn | Xem `opens`/framework contract, tránh mở tràn |
-| Multiple providers | Service descriptors bị duplicate hoặc nhiều modules | Áp chính sách chọn provider rõ |
-| IDE chạy, JAR lỗi | IDE có `src`/test resources trên path | Chạy artifact trong build sạch |
-| Fat JAR chỉ còn một SPI | `META-INF/services/*` bị overwrite | Cấu hình merge descriptors |
-| `jlink` chạy lỗi provider | Image không chứa provider hoặc resource | `--add-modules`/`--bind-services` và smoke test |
-| `jar -tf` thấy file nhưng code không thấy | Sai resource name/caller/module encapsulation | Xem `Class.getResourceAsStream` rules |
-| Run `java -jar` khác `java -m` | Khác entry point/module graph | Định nghĩa đúng deployment mode |
-| Resource bundle sai locale/encoding | File không được copy hoặc parser/charset khác | Test từng locale bằng artifact thật |
+| `package ... is not visible` | Missing `exports` or `requires` | Compare `module-info.java`/`jar --describe-module` |
+| `Module com.example.impl not found` | Provider JAR missing from module path/image | Check mlib, roots, module name |
+| `provider not resolved` | Missing `provides` or provider unresolved | `module-info.class`, `--add-modules`, `ServiceLoader` |
+| `ServiceConfigurationError` | Wrong descriptor/class/constructor or provider init failed | Check cause and SPI declaration |
+| `prefix resource missing` | Resource omitted or wrong path in provider JAR | `jar --list` + `getResourceAsStream` |
+| `api metadata missing` | App JAR missing properties | Inspect files inside app artifact |
+| `NoSuchMethodError` | Runtime binary API differs from compile time | API diff, dependency graph, consumer test |
+| `ClassNotFoundException` | Class/JAR missing or wrong classloader | Check artifact and classpath/module path |
+| `InaccessibleObjectException` | Deep reflection blocked by JPMS | Inspect `opens`/framework contract, avoid blanket opens |
+| Multiple providers | Duplicated service descriptors or multiple modules | Enforce explicit provider selection policy |
+| Runs in IDE, fails from JAR | IDE includes `src`/test resources on path | Run artifact in a clean build |
+| Fat JAR keeps only one SPI | `META-INF/services/*` overwritten | Configure descriptor merging |
+| `jlink` run fails on provider | Image omits provider or resource | `--add-modules`/`--bind-services` and smoke test |
+| `jar -tf` shows file, code misses it | Wrong resource name/caller/module encapsulation | Check `Class.getResourceAsStream` rules |
+| `java -jar` differs from `java -m` | Different entry point/module graph | Define the exact deployment mode |
+| Resource bundle wrong locale/encoding | File not copied or parser/charset mismatch | Test each locale with real artifact |
 
-### Đừng chữa mọi lỗi bằng `--add-opens`
+### Do not cure every error with `--add-opens`
 
-`--add-opens` có thể giải quyết một số deep-reflection restrictions nhưng **không** tạo ra resource bị thiếu, không tự sửa provider declaration và có thể mở rộng access surface. Với lỗi thiếu `prefix.txt`, phải sửa **packaging path**; với lỗi thiếu provider, phải sửa **service/module graph**.
+`--add-opens` can work around certain deep-reflection restrictions, yet it **does not** create missing resources, fix missing provider declarations, and widens the access surface. For missing `prefix.txt`, fix the **packaging path**; for a missing provider, fix the **service/module graph**.
 
-### Một provider đã tìm thấy vẫn có thể lỗi khi chạy
+### A discovered provider can still fail at runtime
 
-`ServiceLoader` trả được `PrefixFormatter` mới chỉ xác minh một phần. Nếu provider thực hiện `format(...)` và file `prefix.txt` không có, lỗi vẫn phát sinh. Vì vậy smoke test phải **thực thi operation thật với fixture an toàn**, chứ không dừng ở việc đếm providers.
+`ServiceLoader` returning `PrefixFormatter` only verifies part of the flow. If the provider calls `format(...)` and `prefix.txt` is missing, failure still occurs. Therefore, smoke tests must **execute real operations with safe fixtures**, not stop at counting providers.
 
-## 15. Đưa vào CI/CD: kiểm tĩnh rồi kiểm động
+## 15. Integrating into CI/CD: static checks then dynamic checks
 
-Một pipeline kiểm chứng API artifact nên có các cổng:
+An API artifact verification pipeline should include gates:
 
-| Gate | Kiểm tra | Không thay thế cho |
+| Gate | Checks | Does not replace |
 | --- | --- | --- |
-| Compile | `javac --release 11`, modules compile | Resource packaging |
-| JAR inventory | `jar --list`, assert file paths | Load/parse resource |
+| Compile | `javac --release 11`, module compilation | Resource packaging |
+| JAR inventory | `jar --list`, assert file paths | Loading/parsing resources |
 | Module metadata | `jar --describe-module` | Provider runtime instantiation |
 | Static dependencies | `jdeps --check`, `--validate-modules` | Reflection/service/resource checks |
-| API compatibility | Public API snapshot/diff và consumer tests | Module graph nếu không test riêng |
-| Service discovery | `ServiceLoader` tìm đúng providers | Provider operation/resource correctness |
-| Resource smoke | Provider/app mở file từ JAR, validate nội dung | Data/security review |
-| Custom runtime | `jlink` + chạy `image/bin/java` | Update policy cho image |
+| API compatibility | Public API snapshot/diff and consumer tests | Module graph if not tested separately |
+| Service discovery | `ServiceLoader` finds expected providers | Provider operation/resource correctness |
+| Resource smoke | Provider/app opens file from JAR, validates content | Data/security review |
+| Custom runtime | `jlink` + running `image/bin/java` | Image update policy |
 | Release security | Credential scanning, license/SBOM, checksums | Semantic compatibility |
 
-Quy trình thực hành POSIX:
+Illustrative POSIX workflow:
 
 ```bash
-# Giả định files src/ và assets/ đã tạo theo mục 4.
+# Assumes src/ and assets/ files created per section 4.
 mkdir -p mods mlib
 
-# API contract + provider + consumer compile.
+# Compile API contract + provider + consumer.
 javac --release 11 --module-source-path src -d mods \
   -m com.example.contract,com.example.impl,com.example.app
 
-# Đóng gói theo mục 6, bao gồm resource files.
+# Package per section 6, including resource files.
 jar --create --file mlib/com.example.contract.jar \
   -C mods/com.example.contract .
 jar --create --file mlib/com.example.impl.jar \
@@ -740,120 +740,120 @@ jar --list --file mlib/com.example.impl.jar
 jar --describe-module --file mlib/com.example.impl.jar
 jdeps --module-path mlib --check com.example.app
 
-# Chạy consumer từ release JARs.
+# Run consumer from release JARs.
 java --module-path mlib --add-modules com.example.impl \
   -m com.example.app/com.example.app.App
 
-# Kiểm chứng provider/resources cả sau jlink.
+# Verify provider/resources after jlink as well.
 jlink --module-path mlib \
   --add-modules com.example.app,com.example.impl --output image
 ./image/bin/java -m com.example.app/com.example.app.App
 ```
 
-Đây là **trình tự test minh họa**, chưa phải pipeline CI hoàn chỉnh: trong CI phải tạo thư mục build **sạch**, kiểm exit codes, assert presence/contents, kiểm stdout và không tái sử dụng output `image` đã tồn tại (jlink thường từ chối output path có sẵn).
+This is an **illustrative test sequence**, not a complete CI pipeline: in CI, create a **clean** build directory, check exit codes, assert presence/contents, verify stdout, and do not reuse an existing `image` output (`jlink` normally rejects an already-existing output path).
 
-### 15.1. Maven/Gradle có thay đổi nguyên tắc không?
+### 15.1. Do Maven/Gradle change the principles?
 
-Không. Dù Maven/Gradle tự copy `src/main/resources`, bài QA vẫn phải kiểm **artifact sau shading/minimization**:
+No. Even though Maven/Gradle automatically copy `src/main/resources`, QA must still check the **artifact after shading/minimization**:
 
-- Các provider class có thể bị optimizer xem là “không dùng” vì được load động bằng `ServiceLoader`.
-- Service descriptor ở fat JAR cần **merge**; nếu bị overwrite, một provider biến mất.
-- Resource filters có thể sửa encoding, path hoặc giá trị metadata.
-- Test compile/module graph không đồng nghĩa artifact cuối hoạt động trong custom image.
-- Nếu deploy theo classpath và JPMS cả hai, phải có hai đường integration test tương ứng.
+- Optimizers may consider provider classes "unused" because they are loaded dynamically by `ServiceLoader`.
+- Service descriptors in fat JARs must be **merged**; if overwritten, a provider disappears.
+- Resource filters may alter encoding, paths, or metadata values.
+- Compilation/module graph tests do not guarantee the final artifact works inside a custom image.
+- If deploying via both classpath and JPMS, include integration tests for both paths.
 
-### 15.2. API compatibility cần nhìn cả consumer cũ
+### 15.2. API compatibility must consider existing consumers
 
-Giả sử bản thư viện cũ export `FormatService.format(String)`, bản mới đổi thành `format(Object)`. Metadata `Implementation-Version` hoặc `--module-version 1.0` không tự ngăn lỗi runtime. Một release process nên giữ API baseline, so signatures và **chạy consumer thực** với bản artifact dự kiến phát hành.
+Suppose an older library version exported `FormatService.format(String)`, and a new version changes it to `format(Object)`. `Implementation-Version` or `--module-version 1.0` metadata does not prevent runtime errors. A release process should preserve an API baseline, compare signatures, and **run real consumers** against the candidate release artifact.
 
-Ngoài method signatures, nếu public API được mô tả có resource path cố định hoặc service type name cố định, thay chúng cũng có thể là **behavioral/runtime breaking change** dù `javap` không phát hiện.
+Beyond method signatures, if the public API documents a fixed resource path or fixed service type name, changing them can also be a **behavioral/runtime breaking change** even when `javap` reports nothing.
 
-## 16. Bài luyện tập kèm đáp án
+## 16. Practice exercises with answers
 
-**Bài 1.** `FormatService` là `public interface`, nhưng app module báo package không visible. Lỗi ở đâu?
+**Exercise 1.** `FormatService` is a `public interface`, yet the app module reports the package is not visible. Where is the error?
 
-**Đáp án:** Contract module cần `exports com.example.contract` và app cần `requires com.example.contract`. `public` không phá ranh giới JPMS.
+**Answer:** The contract module needs `exports com.example.contract` and the app needs `requires com.example.contract`. `public` does not cross JPMS boundaries.
 
-**Bài 2.** Provider JAR có `PrefixFormatter.class` nhưng `ServiceLoader` trả rỗng khi chạy trên module path. Đã đủ điều kiện chưa?
+**Exercise 2.** The provider JAR contains `PrefixFormatter.class`, yet `ServiceLoader` returns empty when run on the module path. Are all requirements met?
 
-**Đáp án:** Chưa. Named provider module cần `provides FormatService with PrefixFormatter`; module phải được **resolve** trong graph/layer. Chỉ có implementation class không đủ.
+**Answer:** No. A named provider module needs `provides FormatService with PrefixFormatter`; the module must be **resolved** in the graph/layer. Having only the implementation class is not enough.
 
-**Bài 3.** Có cần `exports com.example.impl` để `ServiceLoader` tạo provider từ named module?
+**Exercise 3.** Is `exports com.example.impl` required for `ServiceLoader` to instantiate the provider from a named module?
 
-**Đáp án:** Không, với service declaration và constructor/provider method hợp lệ. Export package implementation có thể mở rộng API surface không cần thiết.
+**Answer:** No, given a valid service declaration and constructor/provider method. Exporting an implementation package can expose unnecessary API surface.
 
-**Bài 4.** App chạy trên IDE nhưng bị `api metadata missing` khi chạy JAR. Cần sửa ở đâu?
+**Exercise 4.** The app runs in the IDE yet fails with `api metadata missing` when running the JAR. Where should you fix it?
 
-**Đáp án:** Kiểm tra `META-INF/demo/api.properties` thực sự có trong app JAR, đúng path/encoding; không chỉ nhìn thư mục `src`.
+**Answer:** Check that `META-INF/demo/api.properties` is actually inside the app JAR with the right path/encoding; do not look only at `src`.
 
-**Bài 5.** Khi provider có mặt, tại sao vẫn có thể thấy `prefix resource missing`?
+**Exercise 5.** When the provider is present, why can `prefix resource missing` still occur?
 
-**Đáp án:** `ServiceLoader` chỉ chứng minh provider được khám phá/khởi tạo. Resource riêng của implementation vẫn có thể bị bỏ quên lúc đóng gói. Phải gọi `format(...)` trong smoke test.
+**Answer:** `ServiceLoader` only proves the provider was discovered/instantiated. The implementation's own resource may still have been left out during packaging. Smoke tests must call `format(...)`.
 
-**Bài 6.** Một classpath JAR cần đăng ký `FormatService` bằng cách nào?
+**Exercise 6.** How must a classpath JAR register `FormatService`?
 
-**Đáp án:** File UTF-8 `META-INF/services/com.example.contract.FormatService`, nội dung gồm FQCN provider `com.example.impl.PrefixFormatter`. Trong named module sử dụng `provides`.
+**Answer:** A UTF-8 file `META-INF/services/com.example.contract.FormatService` containing the provider FQCN `com.example.impl.PrefixFormatter`. In named modules, use `provides`.
 
-**Bài 7.** Vì sao không dùng `jdeps --check` là phép kiểm duy nhất?
+**Exercise 7.** Why not use `jdeps --check` as the sole check?
 
-**Đáp án:** `jdeps` phân tích static dependencies; nó không xác minh resource, việc chạy provider constructor hoặc thay đổi hành vi động. Cần runtime test.
+**Answer:** `jdeps` analyzes static dependencies; it does not verify resources, provider constructor execution, or dynamic behavioral changes. Runtime tests are required.
 
-**Bài 8.** `jar --list` có đủ để kết luận file resource đọc được?
+**Exercise 8.** Is `jar --list` enough to conclude a resource file is readable?
 
-**Đáp án:** Không. Có thể sai resource lookup path, module encapsulation hoặc nội dung/encoding. Phải đọc bằng API từ artifact thật.
+**Answer:** No. Resource lookup path, module encapsulation, or content/encoding could still be wrong. Read it via the API from the real artifact.
 
-**Bài 9.** `jlink` build thành công nhưng app chạy trong image không thấy provider. Điều tra gì?
+**Exercise 9.** `jlink` builds successfully, yet running the app inside the image does not find the provider. What should you investigate?
 
-**Đáp án:** Kiểm tra provider module có trong image qua `--add-modules` hoặc service binding, kiểm `provides`/`uses`, và thực hiện smoke test từ `image/bin/java`.
+**Answer:** Verify the provider module is in the image via `--add-modules` or service binding, check `provides`/`uses`, and run a smoke test from `image/bin/java`.
 
-**Bài 10.** Khi nào nên dùng `Automatic-Module-Name`?
+**Exercise 10.** When should `Automatic-Module-Name` be used?
 
-**Đáp án:** Với JAR **chưa có explicit `module-info.class`** muốn làm automatic module có tên ổn định. Nó không thay module descriptor của explicit module.
+**Answer:** For a JAR **without an explicit `module-info.class`** intended to serve as an automatic module with a stable name. It does not replace an explicit module's descriptor.
 
-**Bài 11.** Có cần cấu hình `--bind-services` cho mọi custom image không?
+**Exercise 11.** Should `--bind-services` be configured for every custom image?
 
-**Đáp án:** Không. Nó có thể kéo nhiều providers/dependencies; nếu cần đúng một provider, roots explicit thường dễ kiểm soát. Dù chọn cách nào cũng phải test output image thực.
+**Answer:** No. It can pull in extra providers/dependencies; if exactly one provider is needed, explicit roots are usually easier to control. Either way, test the actual output image.
 
-**Bài 12.** Một API vẫn ghi `api.version=1.0` nhưng thay tên method. Metadata có bảo đảm consumer cũ tương thích không?
+**Exercise 12.** An API still declares `api.version=1.0` yet renamed a method. Does the metadata guarantee old consumers remain compatible?
 
-**Đáp án:** Không. Version metadata dùng truy vết; phải so public API signatures và chạy consumer cũ với artifact mới.
+**Answer:** No. Version metadata is for traceability; compare public API signatures and run old consumers against the new artifact.
 
-**Bài 13.** `META-INF/demo/prefix.txt` có cần xem là public API contract không?
+**Exercise 13.** Should `META-INF/demo/prefix.txt` be treated as a public API contract?
 
-**Đáp án:** Chỉ khi nhà phát triển **công bố** consumer khác được phép phụ thuộc path/format đó. Nếu chỉ provider dùng nội bộ thì là implementation detail.
+**Answer:** Only if the developer **publishes** that other consumers may depend on that path/format. If used solely internally by the provider, it is an implementation detail.
 
-**Bài 14.** Có nên đưa API key vào file `api.properties` được đóng trong JAR?
+**Exercise 14.** Should an API key be put into `api.properties` packaged inside the JAR?
 
-**Đáp án:** Không. Người có JAR có thể giải nén xem nội dung. Secrets phải nằm ở hệ thống cấu hình/bí mật bảo vệ phù hợp deployment policy.
+**Answer:** No. Anyone holding the JAR can unpack and inspect it. Secrets belong in proper secret/configuration management systems per deployment policy.
 
-## 17. Checklist kiểm chứng trước khi phát hành
+## 17. Pre-release verification checklist
 
-- [ ] Đã xác định **API contract**: module name, exported packages, public types và method signatures?
-- [ ] Đã biên dịch theo `--release 11` và chạy trên các runtime cam kết hỗ trợ?
-- [ ] `module-info.class` ở **gốc modular JAR** đúng module name?
-- [ ] Consumer có `requires`/`uses`, provider có `requires`/`provides` tương ứng?
-- [ ] Implementation provider có constructor/provider method hợp lệ và không cần export package nội bộ ngoài ý muốn?
-- [ ] Provider module đã được **resolve**, không chỉ có file JAR trên disk?
-- [ ] Non-class resources đã được **copy đúng path** vào artifact cuối?
-- [ ] `Properties`/text resources có charset và schema xác định?
-- [ ] `jar --list` và `jar --describe-module` đã kiểm đúng entries/directives?
-- [ ] Với classpath, `META-INF/services/<service-FQCN>` có file UTF-8 và provider class names hợp lệ?
-- [ ] Khi tạo fat JAR, service descriptors đã được merge và resource không bị strip?
-- [ ] `jdeps`/module validation đã chạy, nhưng **không dùng thay runtime smoke**?
-- [ ] Test chạy từ **JAR thực**, không lấy resource/implementation từ IDE test classpath?
-- [ ] Test gọi `ServiceLoader` và **thực thi API method**, không chỉ đếm providers?
-- [ ] Khi dùng `jlink`, đã chạy thử **image/bin/java** với đầy đủ providers/resources?
-- [ ] Manifest/module version/Automatic-Module-Name được dùng đúng mục đích, không mâu thuẫn?
-- [ ] Nếu có Multi-Release JAR, đã test đúng runtime version và resource variants?
-- [ ] Không đóng gói secrets, private keys, test credentials hoặc dữ liệu không được phép?
-- [ ] Release artifact có version/checksum và quy trình rebuild image khi cập nhật JDK?
-- [ ] CI so tương thích API/binary và thực thi consumer trên bản phân phối cuối?
+- [ ] Defined the **API contract**: module name, exported packages, public types, and method signatures?
+- [ ] Compiled with `--release 11` and run on all committed supported runtimes?
+- [ ] `module-info.class` at the **modular JAR root** with the right module name?
+- [ ] Consumer has `requires`/`uses`, provider has `requires`/`provides` correspondingly?
+- [ ] Provider implementation has a valid constructor/provider method and avoids unintentionally exporting internal packages?
+- [ ] Provider module is **resolved**, not merely present as a JAR file on disk?
+- [ ] Non-class resources are **copied at the exact paths** into the final artifact?
+- [ ] `Properties`/text resources have defined charsets and schemas?
+- [ ] `jar --list` and `jar --describe-module` verified expected entries/directives?
+- [ ] For classpath, `META-INF/services/<service-FQCN>` is UTF-8 with valid provider class names?
+- [ ] When building fat JARs, service descriptors were merged and resources were not stripped?
+- [ ] `jdeps`/module validation ran, without **replacing runtime smoke tests**?
+- [ ] Tests run from the **real JAR**, not reading resources/implementations from IDE test classpaths?
+- [ ] Tests invoke `ServiceLoader` and **execute API methods**, not merely counting providers?
+- [ ] When using `jlink`, tested **image/bin/java** with all providers/resources?
+- [ ] Manifest/module version/Automatic-Module-Name used properly without contradictions?
+- [ ] If using a Multi-Release JAR, tested the exact runtime versions and resource variants?
+- [ ] No secrets, private keys, test credentials, or unauthorized data packaged?
+- [ ] Release artifact has version/checksum and a process to rebuild images on JDK updates?
+- [ ] CI checks API/binary compatibility and runs consumers against the final distribution?
 
-## 18. Tổng kết và tài liệu tham khảo
+## 18. Summary and references
 
-**Ghi nhớ:** một API Java 11 usable ngoài source tree cần **đủ class + module visibility + resources + service registration + metadata + runtime graph**. Biên dịch thành công chỉ là điều kiện đầu tiên; lỗi nghiêm trọng thường chỉ xuất hiện ở bước chạy bản JAR đã phát hành hoặc image đã link.
+**Remember:** a Java 11 API usable outside the source tree needs **complete classes + module visibility + resources + service registration + metadata + runtime graph**. Successful compilation is only the first condition; severe failures often appear only when running the released JAR or linked image.
 
-Bốn dòng output:
+The four lines of output:
 
 ```text
 api.version=1.0
@@ -862,19 +862,19 @@ message=Hello, Java 11
 verified=true
 ```
 
-xác nhận cùng lúc rằng **app metadata được load**, **`ServiceLoader` phát hiện đúng provider**, **provider đọc được prefix resource** và **method API hoạt động**. Đây là kiểu smoke test có giá trị hơn việc chỉ nhìn một `.class` hiện diện trong archive.
+simultaneously confirm that **app metadata loaded**, **`ServiceLoader` discovered the right provider**, **the provider read the prefix resource**, and **the API method worked**. This is a far more valuable smoke test than merely checking that a `.class` file exists in an archive.
 
-**Nguồn Oracle/OpenJDK và hướng dẫn còn áp dụng:**
+**Applicable Oracle/OpenJDK sources and guides:**
 
-- [Oracle Java SE 11 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/ServiceLoader.html): provider trong named modules, `META-INF/services` trên classpath, cơ chế khởi tạo và lỗi.
-- [Oracle Java SE 11 — `Module`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Module.html): named module và resource encapsulation.
-- [Oracle Java SE 11 — `Class.getResourceAsStream`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html): resource lookup path và module constraints.
-- [Oracle Java SE 11 — `Properties`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Properties.html): `load(InputStream)`/`load(Reader)` và encoding.
-- [Oracle Java SE 11 — `javac`](https://docs.oracle.com/en/java/javase/11/tools/javac.html): `--release` và module compilation.
-- [Oracle Java SE 11 — `jar`](https://docs.oracle.com/en/java/javase/11/tools/jar.html): modular JAR, `-C`, `--list`, `--describe-module` và module metadata.
+- [Oracle Java SE 11 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/ServiceLoader.html): providers in named modules, `META-INF/services` on classpath, instantiation, and errors.
+- [Oracle Java SE 11 — `Module`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Module.html): named modules and resource encapsulation.
+- [Oracle Java SE 11 — `Class.getResourceAsStream`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html): resource lookup paths and module constraints.
+- [Oracle Java SE 11 — `Properties`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Properties.html): `load(InputStream)`/`load(Reader)` and encoding.
+- [Oracle Java SE 11 — `javac`](https://docs.oracle.com/en/java/javase/11/tools/javac.html): `--release` and module compilation.
+- [Oracle Java SE 11 — `jar`](https://docs.oracle.com/en/java/javase/11/tools/jar.html): modular JARs, `-C`, `--list`, `--describe-module`, and module metadata.
 - [Oracle Java SE 11 — `jdeps`](https://docs.oracle.com/en/java/javase/11/tools/jdeps.html): static dependencies/module graph.
-- [Oracle Java SE 11 — `jlink`](https://docs.oracle.com/en/java/javase/11/tools/jlink.html): custom runtime và `--bind-services`.
-- [OpenJDK JEP 261 — Module System](https://openjdk.org/jeps/261): nền tảng JPMS.
+- [Oracle Java SE 11 — `jlink`](https://docs.oracle.com/en/java/javase/11/tools/jlink.html): custom runtimes and `--bind-services`.
+- [OpenJDK JEP 261 — Module System](https://openjdk.org/jeps/261): JPMS foundation.
 - [OpenJDK JEP 238 — Multi-Release JAR Files](https://openjdk.org/jeps/238): versioned classes/resources.
-- [Dev.java — `jar`](https://dev.java/learn/jvm/core-tools/jar/): cách đóng gói JAR trên JDK mới.
-- [Dev.java — `jlink`](https://dev.java/learn/jvm/core-tools/jlink/): service binding và custom image.
+- [Dev.java — `jar`](https://dev.java/learn/jvm/core-tools/jar/): packaging JARs on modern JDKs.
+- [Dev.java — `jlink`](https://dev.java/learn/jvm/core-tools/jlink/): service binding and custom images.

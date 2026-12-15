@@ -1,33 +1,33 @@
-# Hoàn thiện báo cáo JFR, kiểm thử hồi quy và hướng dẫn vận hành
+# Finalizing JFR Reports, Regression Tests, and Operations Guides
 
-Lab này đưa các kỹ thuật quan sát hiệu năng Java 21 vào một quy trình có thể lặp lại: tạo workload đại diện, ghi Java Flight Recorder (JFR), phân tích sự kiện và stack trace, viết báo cáo có bằng chứng, chạy kiểm thử hồi quy rồi chuẩn bị hướng dẫn vận hành. Mục tiêu là biến một recording thành quyết định kỹ thuật có thể kiểm chứng, thay vì chỉ đính kèm file JFR mà không giải thích nguyên nhân.
+This lab brings Java 21 performance observability techniques into a repeatable workflow: generating a representative workload, capturing Java Flight Recorder (JFR) data, analyzing events and stack traces, writing an evidence-backed report, running regression tests, and preparing an operations guide. The goal is to turn a recording into a verifiable engineering decision rather than merely attaching a `.jfr` file without explaining root cause.
 
-Lab dùng một chương trình nhỏ tạo ba tình huống: virtual thread bị pin trong synchronized khi blocking, nhiều task tranh explicit lock và nhiều task chờ một số lượng resource slot giới hạn. Đây là workload mô phỏng để học cách đọc JFR. Khi áp dụng cho production, cần thay resource slot mô phỏng bằng metric từ connection pool hoặc dependency thật.
+The lab uses a small program that creates three scenarios: virtual threads pinned inside `synchronized` while blocking, multiple tasks contending on an explicit lock, and multiple tasks waiting on a bounded number of resource slots. This is a simulated workload for learning how to read JFR. When applying this to production, replace the simulated resource slots with real connection-pool or dependency metrics.
 
-## 1. Kết quả cần hoàn thành
+## 1. Deliverables to Complete
 
-Sau lab, cần có đủ các đầu ra sau:
+After the lab, all of the following deliverables must be present:
 
-| Đầu ra | Nội dung cần có |
+| Deliverable | Required Contents |
 |---|---|
-| JFR recording | File .jfr được ghi trong workload có thể tái hiện |
-| JFR analysis | Summary, event được lọc và stack trace liên quan |
-| Performance report | Môi trường, workload, số liệu, phát hiện, nguyên nhân và khuyến nghị |
-| Regression checks | Functional/integration tests và phép đo hiệu năng có thể so sánh |
-| Operations guide | Cách ghi recording, kiểm tra, lưu trữ, điều tra và xác nhận khắc phục |
+| JFR recording | `.jfr` file captured during a reproducible workload |
+| JFR analysis | Summary, filtered events, and relevant stack traces |
+| Performance report | Environment, workload, metrics, findings, root causes, and recommendations |
+| Regression checks | Functional/integration tests and comparable performance measurements |
+| Operations guide | How to capture recordings, inspect, store, investigate, and verify mitigations |
 
-Không coi một file recording hoặc một con số latency là kết luận. Báo cáo phải liên kết triệu chứng, dữ liệu đo, stack trace, giả thuyết và kết quả sau thay đổi.
+Do not treat a single recording file or a single latency number as a conclusion. The report must connect symptoms, measured data, stack traces, hypotheses, and post-change results.
 
-## 2. Chuẩn bị môi trường Java 21
+## 2. Preparing the Java 21 Environment
 
-Lab cần:
+The lab requires:
 
-- JDK 21 có các công cụ javac, java, jcmd và jfr.
-- Một thư mục làm việc riêng để lưu class file, recording và báo cáo.
-- Quyền attach vào JVM nếu dùng jcmd để bắt đầu recording của tiến trình đang chạy.
-- Đủ dung lượng đĩa để giữ recording và log.
+- JDK 21 with `javac`, `java`, `jcmd`, and `jfr` tools.
+- A dedicated working directory for class files, recordings, and reports.
+- Permission to attach to the JVM if using `jcmd` to start a recording on a running process.
+- Sufficient disk space to retain recordings and logs.
 
-Xác nhận công cụ:
+Verify the tools:
 
 ~~~bash
 java -version
@@ -36,23 +36,23 @@ jcmd -h
 jfr --version
 ~~~
 
-Ghi lại vendor và phiên bản đầy đủ của JDK trong báo cáo. Không trộn recording lấy từ JDK 21 với kết luận dựa trên cấu hình event của JDK khác mà không ghi rõ khác biệt.
+Record the full JDK vendor and version in the report. Do not mix recordings captured on JDK 21 with conclusions based on event configurations from another JDK without explicitly noting the difference.
 
-Tạo thư mục làm việc. Trên Linux/macOS:
+Create the working directory. On Linux/macOS:
 
 ~~~bash
 mkdir -p build/reports/jfr
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/reports/jfr
 ~~~
 
-## 3. Tạo workload có thể tái hiện
+## 3. Creating a Reproducible Workload
 
-Tạo file JfrLab.java với nội dung sau. Chương trình dùng virtual-thread-per-task executor của Java 21 và chạy tuần tự ba giai đoạn. Mỗi giai đoạn in thời điểm bắt đầu/kết thúc để đối chiếu với timeline trong JFR.
+Create `JfrLab.java` with the following code. The program uses Java 21's virtual-thread-per-task executor and runs three sequential phases. Each phase prints start/end timestamps to correlate against the JFR timeline.
 
 ~~~java
 import java.time.Instant;
@@ -113,8 +113,8 @@ public final class JfrLab {
 
     private static void pinnedTask() throws InterruptedException {
         synchronized (MONITOR) {
-            // Trên JDK 21, virtual thread có thể bị pin khi blocking
-            // trong synchronized region.
+            // On JDK 21, a virtual thread can be pinned when blocking
+            // inside a synchronized region.
             Thread.sleep(100);
         }
     }
@@ -122,8 +122,8 @@ public final class JfrLab {
     private static void explicitLockTask() throws InterruptedException {
         EXPLICIT_LOCK.lock();
         try {
-            // ReentrantLock có thể park virtual thread trong lúc chờ.
-            // Giữ lock trong lúc sleep để tạo contention có thể quan sát.
+            // ReentrantLock allows virtual threads to park while waiting.
+            // Hold the lock while sleeping to create observable contention.
             Thread.sleep(100);
         } finally {
             EXPLICIT_LOCK.unlock();
@@ -133,7 +133,7 @@ public final class JfrLab {
     private static void resourceSlotTask() throws InterruptedException {
         RESOURCE_SLOTS.acquire();
         try {
-            // Semaphore mô phỏng resource pool chỉ có bốn slot.
+            // Semaphore simulates a resource pool with only four slots.
             Thread.sleep(100);
         } finally {
             RESOURCE_SLOTS.release();
@@ -142,190 +142,190 @@ public final class JfrLab {
 }
 ~~~
 
-Ba giai đoạn mô phỏng ba loại chờ khác nhau:
+The three phases simulate three different types of waiting:
 
-1. PINNING: một virtual thread giữ intrinsic monitor trong lúc sleep. Trên Java 21, thao tác blocking này có thể giữ carrier và tạo event jdk.VirtualThreadPinned nếu vượt threshold.
-2. EXPLICIT_LOCK: các task tranh cùng ReentrantLock. Task chờ lock có thể park và unmount khỏi carrier; JFR có thể ghi jdk.ThreadPark.
-3. RESOURCE_SLOTS: Semaphore giới hạn bốn task được dùng resource đồng thời. Các task còn lại chờ permit. Đây chỉ là mô hình giới hạn concurrency, không phải JDBC connection pool.
+1. `PINNING`: a virtual thread holds an intrinsic monitor while sleeping. On Java 21, this blocking operation can pin the carrier and emit `jdk.VirtualThreadPinned` if it exceeds the threshold.
+2. `EXPLICIT_LOCK`: tasks contend on the same `ReentrantLock`. Waiting tasks can park and unmount from the carrier; JFR can record `jdk.ThreadPark`.
+3. `RESOURCE_SLOTS`: `Semaphore` limits concurrent resource usage to four tasks. Remaining tasks wait for permits. This is only a concurrency-limiting model, not a JDBC connection pool.
 
-Chương trình cố ý dùng sleep để tạo thời gian chờ đủ dài cho recording. Không dùng workload này làm benchmark hiệu năng thực tế hoặc làm tiêu chuẩn latency của production.
+The program intentionally uses `sleep` to produce wait durations long enough for the recording. Do not use this workload as a real performance benchmark or as a production latency baseline.
 
-Lab này tái hiện hành vi pinning của Java 21. Từ JDK 24, JEP 491 thay đổi cơ chế monitor để virtual thread có thể unmount khi chờ trong synchronized code thông thường; do đó không kỳ vọng cùng một event pinning từ giai đoạn PINNING khi chạy trên JDK mới hơn. Native method và foreign function vẫn có thể gây pinning. Ghi rõ runtime version khi so sánh recording giữa các môi trường.
+This lab reproduces Java 21 pinning behavior. Starting in JDK 24, JEP 491 changes monitor handling so virtual threads can unmount when waiting in ordinary `synchronized` code; therefore, do not expect the same pinning events from the `PINNING` phase on newer JDKs. Native methods and foreign functions can still cause pinning. Always record the runtime version when comparing recordings across environments.
 
 ### Compile
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 mkdir -p build/classes
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/classes
 ~~~
 
-Sau đó biên dịch:
+Then compile:
 
 ~~~bash
 javac --release 21 -d build/classes JfrLab.java
 ~~~
 
-Kiểm tra class file nếu cần:
+Inspect the class file if needed:
 
 ~~~bash
 javap -verbose build/classes/JfrLab.class
 ~~~
 
-Class file Java 21 có major version 65.
+Java 21 class files have major version 65.
 
-## 4. Ghi JFR khi khởi chạy chương trình
+## 4. Capturing JFR at Program Startup
 
-Cách đơn giản nhất cho lab là bật recording ngay khi khởi chạy:
+The simplest approach for this lab is enabling recording at launch:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=build/reports/jfr/lab.jfr,settings=profile,dumponexit=true -cp build/classes JfrLab
 ~~~
 
-JVM bắt đầu recording trước khi workload chạy và ghi file khi tiến trình kết thúc. Profile configuration thu thập nhiều chi tiết hơn cấu hình default, phù hợp cho một lần điều tra có giới hạn. Recording có overhead; không mặc định bật profile recording với mọi ứng dụng production trong thời gian dài.
+The JVM starts recording before the workload executes and writes the file when the process exits. The `profile` configuration gathers more detail than `default`, making it suitable for bounded investigations. Recording carries overhead; do not enable `profile` recordings indefinitely on every production application by default.
 
-Nếu muốn kiểm soát thời lượng hoặc cần lấy recording từ một service đang chạy, có thể attach bằng jcmd. Tìm PID từ log chương trình hoặc:
+If you want explicit duration control or need to capture from a running service, attach using `jcmd`. Find the PID from program logs or via:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Bắt đầu recording:
+Start the recording:
 
 ~~~bash
 jcmd <pid> JFR.start name=PracticalLab settings=profile disk=true maxage=10m maxsize=256m
 ~~~
 
-Kiểm tra recording:
+Check active recordings:
 
 ~~~bash
 jcmd <pid> JFR.check
 ~~~
 
-Dump dữ liệu ra file:
+Dump data to a file:
 
 ~~~bash
 jcmd <pid> JFR.dump name=PracticalLab filename=build/reports/jfr/practical-lab.jfr
 ~~~
 
-Sau khi lấy đủ dữ liệu, dừng recording:
+Once enough data is captured, stop the recording:
 
 ~~~bash
 jcmd <pid> JFR.stop name=PracticalLab
 ~~~
 
-Các lệnh jcmd cần được chạy với quyền phù hợp đối với tiến trình JVM đích, thường là cùng user và cùng môi trường/container. Nếu dùng tên recording khác, thay đúng tên ở các lệnh check, dump và stop.
+`jcmd` commands must run with appropriate permissions for the target JVM process, typically the same user and same environment/container. If you use a different recording name, pass that exact name to `check`, `dump`, and `stop`.
 
-## 5. Kiểm tra recording trước khi phân tích
+## 5. Inspecting the Recording Before Analysis
 
-Không mở ngay một file lớn trong công cụ GUI. Trước tiên kiểm tra file tồn tại, kích thước hợp lý và đọc được:
+Do not immediately open a large file in a GUI tool. First verify the file exists, has a reasonable size, and is readable:
 
 ~~~bash
 jfr summary build/reports/jfr/lab.jfr
 ~~~
 
-Summary cho biết khoảng thời gian recording, số lượng event theo loại và thông tin tổng quát. Kiểm tra:
+The summary shows the recording timespan, event counts by type, and general metadata. Check:
 
-- Recording có bao phủ cả ba giai đoạn không.
-- Các event mong đợi có được ghi không.
-- File có bị quá ngắn hoặc không có event do dừng recording quá sớm không.
-- Event count có hợp lý với workload và threshold không.
+- Does the recording cover all three phases?
+- Were the expected events recorded?
+- Is the file too short or empty because the recording stopped too early?
+- Do event counts make sense given the workload and thresholds?
 
-Nếu dùng jcmd, có thể kiểm tra file practical-lab.jfr thay cho lab.jfr.
+If you used `jcmd`, inspect `practical-lab.jfr` instead of `lab.jfr`.
 
-### Lưu ý về event threshold
+### Note on Event Thresholds
 
-Trong Java 21, jdk.VirtualThreadPinned được bật mặc định với threshold 20 ms. Event pinning ngắn hơn threshold có thể không xuất hiện. Nhiều event ứng dụng khác trong profile cũng có threshold; Oracle ghi nhận phần lớn event ứng dụng chỉ được ghi khi thời lượng vượt 20 ms theo cấu hình tương ứng.
+In Java 21, `jdk.VirtualThreadPinned` is enabled by default with a 20 ms threshold. Pinning events shorter than the threshold may not appear. Many other application/runtime events in `profile` also have thresholds; Oracle notes that many events are recorded only when their duration exceeds 20 ms under the corresponding configuration.
 
-Không thấy event không đồng nghĩa chắc chắn không có hiện tượng. Kiểm tra recording configuration, threshold, thời điểm ghi và stack trace trước khi kết luận. jdk.VirtualThreadStart và jdk.VirtualThreadEnd bị tắt mặc định; nếu báo cáo cần số lượng virtual thread bắt đầu/kết thúc, hãy bật chúng trong custom JFR configuration trước khi chạy.
+The absence of an event does not prove the phenomenon never occurred. Check recording configuration, thresholds, capture timing, and stack traces before concluding. `jdk.VirtualThreadStart` and `jdk.VirtualThreadEnd` are disabled by default; if your report needs counts of virtual threads started/ended, enable them in a custom JFR configuration before running.
 
-## 6. Lọc các event liên quan
+## 6. Filtering Relevant Events
 
-In các event chính để đọc nhanh:
+Print key events for quick inspection:
 
 ~~~bash
 jfr print --events jdk.VirtualThreadPinned,jdk.JavaMonitorEnter,jdk.JavaMonitorWait,jdk.ThreadPark,jdk.SocketRead,jdk.SocketWrite --stack-depth 20 build/reports/jfr/lab.jfr
 ~~~
 
-Nếu cần dữ liệu máy đọc được:
+If machine-readable output is needed:
 
 ~~~bash
 jfr print --json --events jdk.VirtualThreadPinned,jdk.JavaMonitorEnter,jdk.JavaMonitorWait,jdk.ThreadPark build/reports/jfr/lab.jfr
 ~~~
 
-Không nên in tất cả event ra terminal ngay từ đầu nếu recording lớn. Lọc theo event và tăng stack depth khi cần thêm ngữ cảnh.
+Avoid dumping every event to the terminal initially if a recording is large. Filter by event type and increase stack depth when more context is required.
 
-### Đọc event theo từng giai đoạn
+### Reading Events by Phase
 
-| Giai đoạn | Event/dấu hiệu cần tìm | Cách diễn giải |
+| Phase | Events/Signals to Look For | Interpretation |
 |---|---|---|
-| PINNING | jdk.VirtualThreadPinned, stack có Thread.sleep và synchronized caller | Virtual thread bị pin trong thời gian blocking trên JDK 21 |
-| EXPLICIT_LOCK | jdk.ThreadPark, stack có ReentrantLock/AbstractQueuedSynchronizer | Task đang park để chờ explicit lock |
-| RESOURCE_SLOTS | jdk.ThreadPark, stack có Semaphore/AbstractQueuedSynchronizer | Task đang chờ permit của resource slot mô phỏng |
+| `PINNING` | `jdk.VirtualThreadPinned`, stack showing `Thread.sleep` and `synchronized` caller | Virtual thread pinned during blocking operation on JDK 21 |
+| `EXPLICIT_LOCK` | `jdk.ThreadPark`, stack showing `ReentrantLock`/`AbstractQueuedSynchronizer` | Task parked waiting for explicit lock |
+| `RESOURCE_SLOTS` | `jdk.ThreadPark`, stack showing `Semaphore`/`AbstractQueuedSynchronizer` | Task waiting for simulated resource slot permit |
 
-JFR có thể ghi các event tương tự ở nhiều giai đoạn. Dùng timestamp BEGIN/END trong stdout để gắn event vào giai đoạn tương ứng. Trong ứng dụng thực tế, nên bổ sung request ID hoặc custom JFR event có metadata an toàn để liên kết workload với trace.
+JFR can record similar events across multiple phases. Use the `BEGIN`/`END` timestamps in stdout to map events to their corresponding phase. In real applications, add a request ID or custom JFR event with safe metadata to correlate workload operations with traces.
 
-### Phân biệt monitor enter và monitor wait
+### Distinguishing Monitor Enter and Monitor Wait
 
-- jdk.JavaMonitorEnter mô tả thời gian chờ để vào intrinsic monitor đang được giữ bởi thread khác.
-- jdk.JavaMonitorWait mô tả thời gian thread chờ qua Object.wait().
-- jdk.ThreadPark thường liên quan explicit lock và các cấu trúc concurrency dựa trên LockSupport.
-- jdk.VirtualThreadPinned chỉ ghi trường hợp virtual thread bị pin lâu hơn threshold; đây không phải event đo mọi loại lock contention.
+- `jdk.JavaMonitorEnter` describes time spent waiting to enter an intrinsic monitor held by another thread.
+- `jdk.JavaMonitorWait` describes time a thread waits via `Object.wait()`.
+- `jdk.ThreadPark` typically relates to explicit locks and `LockSupport`-based concurrency primitives.
+- `jdk.VirtualThreadPinned` records only cases where a virtual thread is pinned longer than the threshold; it is not a general metric for all lock contention.
 
-Không gộp các event này thành một chỉ số “lock time” duy nhất. Mỗi event mô tả một thao tác chờ khác nhau.
+Do not lump these events into a single "lock time" metric. Each event describes a different waiting mechanism.
 
-## 7. Phân tích bằng JDK Mission Control
+## 7. Analyzing with JDK Mission Control
 
-Mở file JFR trong JDK Mission Control (JMC) tương thích với recording. Bắt đầu từ các view tổng quan rồi đi sâu vào event:
+Open the JFR file in a version of JDK Mission Control (JMC) compatible with the recording. Start from overview pages and drill into events:
 
-1. Xác nhận khoảng thời gian và phiên bản runtime.
-2. Xem CPU load, execution samples và garbage collection.
-3. Lọc Virtual Thread Pinned để tìm stack trace và duration dài.
-4. Lọc Java Monitor Enter để xác định monitor contention.
-5. Lọc Thread Park để tìm explicit lock, semaphore hoặc queue wait.
-6. Xem Socket Read/Write khi nghi ngờ dependency mạng chậm.
-7. Đối chiếu timestamp với log ứng dụng và workload phase.
+1. Confirm the time range and runtime version.
+2. Review CPU load, execution samples, and garbage collection.
+3. Filter `Virtual Thread Pinned` to find long durations and stack traces.
+4. Filter `Java Monitor Enter` to identify monitor contention.
+5. Filter `Thread Park` to locate explicit locks, semaphores, or queue waits.
+6. Check `Socket Read`/`Write` when slow network dependencies are suspected.
+7. Correlate timestamps with application logs and workload phases.
 
-Khi phân tích, ưu tiên tổng thời gian chờ và tần suất lặp lại theo request path. Một event đơn lẻ kéo dài không nhất thiết là bottleneck chính; nhiều event ngắn nhưng lặp lại trên đường xử lý nóng cũng có thể ảnh hưởng throughput.
+During analysis, prioritize total wait time and repetition frequency along request paths. A single long event is not necessarily the main bottleneck; many short recurring events on a hot path can equally degrade throughput.
 
-## 8. Hoàn thiện báo cáo JFR
+## 8. Finalizing the JFR Report
 
-Báo cáo nên trả lời năm câu hỏi: điều gì xảy ra, xảy ra khi nào, bằng chứng nào hỗ trợ kết luận, thay đổi nào được đề xuất và kết quả sau thay đổi ra sao.
+A report should answer five questions: what happened, when it happened, what evidence supports the conclusion, what change is proposed, and what the post-change results look like.
 
-### Mẫu báo cáo
+### Report Template
 
 ~~~markdown
-# Báo cáo hiệu năng: <tên dịch vụ hoặc workload>
+# Performance Report: <service or workload name>
 
-## 1. Tóm tắt
-- Triệu chứng:
-- Ảnh hưởng đến người dùng:
-- Nguyên nhân đã xác nhận:
-- Hành động đề xuất:
+## 1. Summary
+- Symptoms:
+- User impact:
+- Confirmed root cause:
+- Recommended action:
 
-## 2. Môi trường
+## 2. Environment
 - JDK vendor/version:
-- OS/container và CPU limit:
+- OS/container and CPU limit:
 - Heap/JVM flags:
 - Build/commit:
 - Dependency versions:
 
 ## 3. Workload
-- Kịch bản:
-- Số request/task:
+- Scenario:
+- Request/task count:
 - Concurrency:
 - Warm-up:
-- Thời lượng đo:
-- Dữ liệu đầu vào:
+- Measurement duration:
+- Input data:
 
-## 4. Kết quả
-| Metric | Baseline | Candidate | Thay đổi |
+## 4. Results
+| Metric | Baseline | Candidate | Change |
 |---|---:|---:|---:|
 | Throughput | | | |
 | p50 latency | | | |
@@ -336,71 +336,71 @@ Báo cáo nên trả lời năm câu hỏi: điều gì xảy ra, xảy ra khi n
 | Allocation rate | | | |
 | GC pause | | | |
 
-## 5. Bằng chứng JFR
-| Event | Count | Tổng duration | Stack/request path |
+## 5. JFR Evidence
+| Event | Count | Total duration | Stack/request path |
 |---|---:|---:|---|
 | jdk.VirtualThreadPinned | | | |
 | jdk.JavaMonitorEnter | | | |
 | jdk.ThreadPark | | | |
 | jdk.SocketRead | | | |
 
-## 6. Phân tích
-- Quan sát:
-- Giả thuyết:
-- Bằng chứng xác nhận/bác bỏ:
-- Bottleneck chính:
-- Yếu tố chưa xác định:
+## 6. Analysis
+- Observations:
+- Hypotheses:
+- Confirming/refuting evidence:
+- Primary bottleneck:
+- Unknowns / open factors:
 
-## 7. Thay đổi
-- Code/config thay đổi:
-- Rủi ro:
-- Kế hoạch rollback:
+## 7. Changes
+- Code/config changes:
+- Risks:
+- Rollback plan:
 
-## 8. Kiểm thử hồi quy
+## 8. Regression Checks
 - Functional tests:
 - Integration tests:
 - Performance workload:
-- Kết quả baseline/candidate:
-- Kết luận:
+- Baseline/candidate results:
+- Conclusion:
 
-## 9. Vận hành
-- Dashboard/alert:
-- Lệnh lấy JFR:
-- Vị trí lưu recording:
+## 9. Operations
+- Dashboards/alerts:
+- JFR capture commands:
+- Recording storage location:
 - Owner:
-- Thời hạn lưu:
+- Retention period:
 ~~~
 
-Không điền số liệu giả định vào báo cáo. Nếu một metric không được ghi, ghi “không thu thập” và giải thích lý do; không suy ra số liệu từ stack trace.
+Never fill in fabricated numbers. If a metric was not recorded, write "not collected" and explain why; do not infer metrics from stack traces.
 
-### Viết kết luận có bằng chứng
+### Writing an Evidence-Backed Conclusion
 
-Một kết luận tốt có cấu trúc:
+A well-structured conclusion follows this pattern:
 
-> Trong workload X ở commit Y, p99 latency tăng từ A lên B. Recording cho thấy event Z xuất hiện N lần, tổng thời gian D; các stack trace tập trung tại phương thức M. Sau khi thay đổi C, chạy lại cùng workload cho kết quả E và event Z giảm còn F. Kết luận này được giới hạn trong cấu hình và tải đã đo.
+> In workload X at commit Y, p99 latency increased from A to B. The recording shows event Z occurred N times for a total duration D; stack traces concentrate at method M. After applying change C and re-running the identical workload, results reached E and event Z dropped to F. This conclusion is scoped to the measured configuration and load.
 
-Không viết “JFR chứng minh database chậm” nếu recording chỉ cho thấy thread chờ socket. Cần đối chiếu database metrics, query duration, connection pool và network để xác định phía gây chậm.
+Do not write "JFR proves the database is slow" if the recording only shows threads waiting on sockets. Correlate database metrics, query durations, connection pools, and network behavior to identify which side caused the delay.
 
-## 9. Thiết kế kiểm thử hồi quy
+## 9. Designing Regression Tests
 
-Kiểm thử hồi quy có hai mục tiêu khác nhau:
+Regression testing serves two distinct goals:
 
-- **Functional regression:** bảo đảm thay đổi tối ưu không làm sai kết quả, thứ tự, transaction, concurrency hoặc xử lý lỗi.
-- **Performance regression:** phát hiện throughput giảm, latency tăng, CPU/allocation tăng hoặc thời gian chờ tài nguyên dài hơn.
+- **Functional regression:** ensure optimization changes do not break correctness, ordering, transactions, concurrency, or error handling.
+- **Performance regression:** detect drops in throughput, increases in latency, higher CPU/allocation, or longer resource wait times.
 
-Không dùng JFR event count làm assertion chức năng. JFR hỗ trợ tìm nguyên nhân; test xác nhận hợp đồng và giới hạn hiệu năng ở cấp phù hợp.
+Do not use JFR event counts as functional test assertions. JFR helps diagnose causes; tests verify contracts and performance thresholds at the right layer.
 
-### Tầng 1: unit test
+### Layer 1: Unit Tests
 
-Kiểm tra logic không phụ thuộc thời gian máy:
+Verify logic independent of wall-clock timing:
 
-- Kết quả nghiệp vụ đúng với input đại diện và edge case.
-- Dữ liệu chia sẻ vẫn nhất quán khi nhiều task đồng thời.
-- Semaphore/lock luôn được release trong finally khi task thành công hoặc thất bại.
-- Exception và cancellation được truyền/quan sát đúng.
-- Không có connection hoặc resource bị giữ sau khi thao tác hoàn tất.
+- Business results are correct for representative inputs and edge cases.
+- Shared data remains consistent across concurrent tasks.
+- Semaphores/locks are always released in `finally` on both success and failure.
+- Exceptions and cancellations propagate and are observed properly.
+- No connections or resources remain held after operations finish.
 
-Ví dụ kiểm tra giới hạn concurrency và bảo đảm permit được trả lại. Đây là test cho semaphore gate; với connection pool thật, hãy kiểm tra thêm pool metrics và vòng đời JDBC connection:
+Example testing concurrency limits and guaranteeing every permit is returned. This tests a semaphore gate; for a real connection pool, also check pool metrics and JDBC connection lifecycles:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -451,48 +451,48 @@ class ResourceGateTest {
 }
 ~~~
 
-Test không khẳng định thời gian chạy phải nhỏ hơn một con số cố định. Nó kiểm tra hai bất biến có ý nghĩa: concurrency không vượt giới hạn và mọi permit được trả lại sau khi các task hoàn tất.
+This test does not assert that execution completes faster than a fixed wall-clock number. It verifies two meaningful invariants: concurrency never exceeds the limit, and every permit is returned once all tasks finish.
 
-### Tầng 2: integration test
+### Layer 2: Integration Tests
 
-Chạy với dependency thật hoặc môi trường tương đương:
+Run against real dependencies or equivalent environments:
 
-- Database, connection pool, transaction và query.
-- HTTP client với timeout và response body được đóng đúng cách.
-- Queue/broker và giới hạn concurrency.
-- Shutdown của executor và xử lý request đang chạy.
+- Databases, connection pools, transactions, and queries.
+- HTTP clients with timeouts and properly closed response bodies.
+- Queues/brokers and concurrency limits.
+- Executor shutdown and handling of in-flight requests.
 
-Test cần tự tạo dữ liệu, có timeout, dọn tài nguyên và không phụ thuộc thứ tự chạy. Nếu test chạy song song, cô lập schema, tenant hoặc namespace.
+Tests should create their own data, enforce timeouts, clean up resources, and not depend on execution order. If tests run in parallel, isolate schemas, tenants, or namespaces.
 
-### Tầng 3: performance regression workload
+### Layer 3: Performance Regression Workload
 
-Chọn workload đại diện với:
+Select a representative workload with:
 
-- Tải bình thường, tải đỉnh dự kiến và một mức vượt tải có kiểm soát.
-- Tỷ lệ request theo endpoint hoặc operation.
-- Payload và phân bố dữ liệu tương tự thực tế.
-- Warm-up đủ để JIT và connection pool ổn định.
-- Thời gian đo đủ dài để giảm ảnh hưởng của dao động ngắn.
-- Cùng cấu hình JDK, CPU, heap, container limit và dependency khi so sánh.
+- Normal load, expected peak load, and a controlled overload level.
+- Request ratios across endpoints or operations.
+- Payloads and data distributions resembling production.
+- Sufficient warm-up for JIT and connection pools to stabilize.
+- Measurement duration long enough to smooth short fluctuations.
+- Identical JDK, CPU, heap, container limits, and dependencies across comparisons.
 
-Đo throughput, p50/p95/p99 latency, error rate, CPU, allocation, GC, queue wait, connection acquisition time và các event JFR liên quan.
+Measure throughput, p50/p95/p99 latency, error rate, CPU, allocation, GC, queue wait, connection acquisition time, and relevant JFR events.
 
-## 10. So sánh baseline và candidate
+## 10. Comparing Baseline and Candidate
 
-Quy trình so sánh:
+Comparison workflow:
 
-1. Chọn commit baseline đang được xem là tốt và commit candidate có thay đổi.
-2. Dùng cùng JDK 21 vendor/version, JVM flags, heap, CPU limit và dependency.
-3. Dùng cùng dataset, workload profile, concurrency và thời lượng.
-4. Chạy warm-up trước khi bắt đầu đo.
-5. Chạy nhiều lượt độc lập và lưu kết quả từng lượt.
-6. Ghi JFR cho baseline và candidate theo cùng settings.
-7. So sánh phân vị latency, throughput, lỗi và tài nguyên; không chỉ so sánh average.
-8. Đọc JFR để giải thích khác biệt lớn, không dùng recording thay cho load-test metrics.
+1. Pick a known-good baseline commit and a candidate commit containing the changes.
+2. Use the same JDK 21 vendor/version, JVM flags, heap, CPU limits, and dependencies.
+3. Use the same dataset, workload profile, concurrency, and duration.
+4. Warm up before starting measurements.
+5. Execute multiple independent runs and record each run's results.
+6. Capture JFR for baseline and candidate with identical settings.
+7. Compare latency percentiles, throughput, errors, and resource usage; never compare averages alone.
+8. Inspect JFR to explain significant differences rather than substituting recordings for load-test metrics.
 
-Một bảng so sánh có thể dùng:
+A comparison table you can use:
 
-| Metric | Baseline | Candidate | Ngưỡng dự án | Kết quả |
+| Metric | Baseline | Candidate | Project Threshold | Outcome |
 |---|---:|---:|---:|---|
 | Throughput | | | | |
 | p95 latency | | | | |
@@ -503,115 +503,115 @@ Một bảng so sánh có thể dùng:
 | Pool acquisition p95 | | | | |
 | Pinning total duration | | | | |
 
-Ngưỡng chấp nhận phải dựa trên SLO, độ biến thiên đã đo và đặc điểm hệ thống. Không áp dụng một phần trăm regression chung cho mọi service. Trên CI runner dùng chung, latency có thể dao động do noisy neighbor; chạy performance gate nghiêm ngặt trên runner chuyên dụng hoặc môi trường tải được kiểm soát.
+Acceptance thresholds must be grounded in SLOs, measured variance, and system characteristics. Do not apply a single arbitrary regression percentage across every service. On shared CI runners, latency can fluctuate due to noisy neighbors; run strict performance gates on dedicated runners or controlled load environments.
 
-### Khi cần benchmark vi mô
+### When Microbenchmarks Are Needed
 
-Nếu thay đổi nằm trong một method hoặc thuật toán nhỏ, dùng Java Microbenchmark Harness (JMH) thay vì viết vòng lặp thời gian thủ công. JMH xử lý warm-up, fork, measurement iteration và tối ưu hóa của JIT tốt hơn một bài test thông thường.
+If a change targets a single method or small algorithm, use the Java Microbenchmark Harness (JMH) instead of writing manual timing loops. JMH handles warm-up, forking, measurement iterations, and JIT optimizations far better than ad-hoc tests.
 
-Benchmark vi mô không thay thế load test của service. Một method nhanh hơn chưa chắc làm request nhanh hơn nếu bottleneck nằm ở database, network hoặc connection pool.
+Microbenchmarks do not replace service load tests. A faster method will not necessarily speed up requests if the bottleneck sits in the database, network, or connection pool.
 
-## 11. Đưa kiểm thử hồi quy vào CI
+## 11. Integrating Regression Checks into CI
 
-Pipeline nên chia theo chi phí:
+Structure pipelines by cost:
 
-| Job | Khi chạy | Nội dung |
+| Job | When Run | Contents |
 |---|---|---|
-| Compile + unit test | Mỗi pull request | Compile Java 21 và test logic |
-| Integration test | Mỗi pull request hoặc theo chính sách | Database, HTTP, messaging, resource lifecycle |
-| Performance smoke | Pull request quan trọng hoặc nightly | Workload ngắn, phát hiện regression lớn |
-| Full performance comparison | Nightly/release candidate | Nhiều lượt, tải đại diện, JFR và báo cáo |
-| Production observation | Sau deploy | Theo dõi latency, error, saturation và JFR khi cần |
+| Compile + unit tests | Every pull request | Java 21 compilation and logic tests |
+| Integration tests | Every pull request or per policy | Database, HTTP, messaging, resource lifecycle |
+| Performance smoke | Critical pull requests or nightly | Short workload catching major regressions |
+| Full performance comparison | Nightly/release candidate | Multiple runs, representative load, JFR, and report |
+| Production observation | Post-deploy | Monitor latency, errors, saturation, and JFR as needed |
 
-CI nên lưu:
+CI should archive:
 
-- Test reports và log phiên bản JDK/build.
-- Baseline/candidate metrics ở định dạng có thể so sánh.
-- JFR recording khi cần điều tra.
-- Commit, build ID, workload config và checksum của artifact.
+- Test reports and JDK/build version logs.
+- Baseline/candidate metrics in a comparable format.
+- JFR recordings when needed for investigation.
+- Commit, build ID, workload config, and artifact checksum.
 
-Không làm job CI thông thường thất bại chỉ vì một JFR event đơn lẻ xuất hiện. Dùng metric ổn định và SLO làm gate; dùng JFR để tìm nguyên nhân của regression.
+Do not fail standard CI jobs merely because a single JFR event occurred. Use stable metrics and SLOs as gates; use JFR to diagnose the cause of regressions.
 
-## 12. Hướng dẫn vận hành khi có sự cố
+## 12. Incident Operations Guide
 
-### Khi latency tăng
+### When Latency Spikes
 
-1. Ghi nhận thời điểm bắt đầu, endpoint bị ảnh hưởng, p95/p99 và error rate.
-2. Kiểm tra traffic, CPU, heap/GC và dependency latency.
-3. Lấy JFR recording có giới hạn thời gian và dung lượng.
-4. Lấy thread dump có virtual thread nếu ứng dụng dùng virtual threads.
-5. Kiểm tra pinning, monitor wait, thread park và socket I/O.
-6. Kiểm tra pool metrics: active, idle, pending, acquisition time và timeout.
-7. Liên kết stack trace với request path và trace ID đã được làm sạch.
-8. Thử thay đổi có phạm vi nhỏ trong môi trường an toàn; so sánh lại với baseline.
+1. Record the start time, affected endpoints, p95/p99, and error rate.
+2. Check traffic, CPU, heap/GC, and dependency latencies.
+3. Capture a JFR recording bounded in duration and size.
+4. Capture a thread dump including virtual threads if the app uses virtual threads.
+5. Inspect pinning, monitor waits, thread parks, and socket I/O.
+6. Check pool metrics: active, idle, pending, acquisition time, and timeouts.
+7. Correlate stack traces with request paths and sanitized trace IDs.
+8. Test a small-scoped change in a safe environment and compare against baseline.
 
-### Lệnh vận hành cơ bản
+### Essential Operational Commands
 
-Liệt kê JVM:
+List JVMs:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Kiểm tra recording:
+Check recordings:
 
 ~~~bash
 jcmd <pid> JFR.check
 ~~~
 
-Tạo recording ngắn:
+Start a short recording:
 
 ~~~bash
 jcmd <pid> JFR.start name=Incident settings=profile duration=2m filename=incident.jfr
 ~~~
 
-Tóm tắt và lọc event:
+Summarize and filter events:
 
 ~~~bash
 jfr summary incident.jfr
 jfr print --events jdk.VirtualThreadPinned,jdk.JavaMonitorEnter,jdk.JavaMonitorWait,jdk.ThreadPark,jdk.SocketRead,jdk.SocketWrite incident.jfr
 ~~~
 
-Lấy thread dump có virtual thread trên JDK 21:
+Capture a thread dump including virtual threads on JDK 21:
 
 ~~~bash
 jcmd <pid> Thread.dump_to_file -format=text threads.txt
 ~~~
 
-Lệnh recording có thể chạy trong môi trường production nếu quyền attach, chính sách vận hành và giới hạn tài nguyên cho phép. Chọn thời lượng/dung lượng phù hợp; không chạy nhiều profile recording nặng cùng lúc khi hệ thống đang quá tải.
+Recording commands can run in production if attach permissions, operational policies, and resource headroom allow. Choose suitable durations and sizes; avoid running multiple heavy profile recordings concurrently while the system is already overloaded.
 
-## 13. Hướng dẫn ứng phó theo bằng chứng
+## 13. Evidence-Based Incident Response Guide
 
-| Bằng chứng | Điều cần xác minh | Hướng xử lý ban đầu |
+| Evidence | What to Verify | Initial Remediation Direction |
 |---|---|---|
-| VirtualThreadPinned kéo dài trên Java 21 | Stack có blocking trong synchronized hoặc native/foreign call? | Thu hẹp synchronized region; xem xét explicit lock hoặc API không blocking phù hợp |
-| JavaMonitorEnter tăng | Nhiều request tranh cùng monitor? | Giảm thời gian giữ khóa, chia vùng dữ liệu hoặc giảm shared mutable state |
-| ThreadPark tăng | Thread đang chờ lock, semaphore, queue hay pool? | Xác định owner và metric của resource tương ứng |
-| SocketRead/SocketWrite kéo dài | Dependency, network hay timeout? | Đối chiếu downstream latency, timeout, retry và connection reuse |
-| Pool active chạm max và pending tăng | Connection bị giữ lâu, leak hay DB quá tải? | Kiểm tra usage time, leak detection, query/transaction và database capacity |
-| CPU execution samples tập trung một method | Hot path tính toán hay vòng lặp không tiến triển? | Profile method, thuật toán, allocation và dữ liệu đầu vào |
+| Prolonged `VirtualThreadPinned` on Java 21 | Does the stack block inside `synchronized` or a native/foreign call? | Narrow the `synchronized` region; consider an explicit lock or appropriate non-blocking API |
+| Rising `JavaMonitorEnter` | Are multiple requests contending on the same monitor? | Reduce lock hold time, partition data, or reduce shared mutable state |
+| Rising `ThreadPark` | Are threads waiting on locks, semaphores, queues, or pools? | Identify the owner and metrics of the corresponding resource |
+| Prolonged `SocketRead`/`SocketWrite` | Is it the dependency, network, or timeout? | Cross-check downstream latency, timeouts, retries, and connection reuse |
+| Pool active at max with growing pending | Are connections held long, leaked, or is the DB overloaded? | Check usage duration, leak detection, queries/transactions, and DB capacity |
+| CPU execution samples concentrated in one method | Compute hot path or non-progressing loop? | Profile the method, algorithm, allocations, and input data |
 
-Không tăng số carrier, connection pool size hoặc timeout chỉ để làm triệu chứng biến mất. Trước tiên xác định tài nguyên đang bị giới hạn và hệ quả khi tăng giới hạn đó.
+Do not raise carrier counts, connection pool sizes, or timeouts merely to mask symptoms. First identify the constrained resource and evaluate the consequences of raising that limit.
 
-## 14. Vận hành recording an toàn
+## 14. Handling Recordings Safely
 
-JFR recording có thể chứa class/package nội bộ, thread name, stack trace, endpoint, đường dẫn file và metadata vận hành. Cần xem recording là dữ liệu chẩn đoán nội bộ:
+JFR recordings can contain internal class/package names, thread names, stack traces, endpoints, file paths, and operational metadata. Treat recordings as internal diagnostic data:
 
-- Lưu ở vị trí có quyền truy cập hạn chế.
-- Không commit recording vào repository hoặc đưa vào artifact ứng dụng.
-- Không gửi recording lên ticket hoặc dịch vụ công khai nếu chưa rà soát.
-- Đặt thời hạn lưu và xóa theo chính sách incident/data retention.
-- Ghi kèm build ID, thời gian, JDK và workload để giữ khả năng truy vết.
-- Trước khi chia sẻ, lọc event không cần thiết bằng công cụ phù hợp và kiểm tra lại file đầu ra.
+- Store them in locations with restricted access.
+- Never commit recordings to repositories or package them into application artifacts.
+- Never upload recordings to public tickets or external services without review.
+- Enforce retention and deletion periods per incident/data retention policies.
+- Attach build ID, timestamp, JDK, and workload metadata to maintain traceability.
+- Before sharing, strip unnecessary events with appropriate tools and inspect the output file.
 
-JDK có lệnh jfr scrub để lọc event, category hoặc thread trong recording. Việc lọc này giúp giảm dữ liệu cần chia sẻ nhưng không phải cam kết tự động xóa mọi thông tin nhạy cảm khỏi nội dung event còn lại.
+The JDK provides `jfr scrub` to filter events, categories, or threads in a recording. Scrubbing reduces the data shared, but it is not a guarantee that all sensitive information is automatically removed from remaining event contents.
 
-## 15. Mẫu operations guide cho service
+## 15. Service Operations Guide Template
 
-Mỗi service nên duy trì một trang hướng dẫn ngắn, có thể dùng mẫu sau:
+Each service should maintain a concise guide, using a template like:
 
 ~~~markdown
-# Operations guide: <service>
+# Operations Guide: <service>
 
 ## Runtime
 - JDK vendor/version:
@@ -619,7 +619,7 @@ Mỗi service nên duy trì một trang hướng dẫn ngắn, có thể dùng m
 - Container CPU/memory:
 - JFR policy:
 
-## SLO và dashboard
+## SLOs and Dashboards
 - Availability:
 - p95/p99 latency:
 - Throughput:
@@ -627,15 +627,15 @@ Mỗi service nên duy trì một trang hướng dẫn ngắn, có thể dùng m
 - CPU/GC:
 - Connection pool:
 
-## Khi có latency regression
-1. Xác nhận thời điểm và endpoint.
-2. Kiểm tra dashboard và dependency.
-3. Lấy JFR trong thời lượng đã quy định.
-4. Lấy thread dump nếu cần.
-5. Đối chiếu pool/DB/network metrics.
-6. Lưu report và quyết định mitigation.
+## During a Latency Regression
+1. Confirm start time and affected endpoints.
+2. Check dashboards and dependencies.
+3. Capture JFR for the prescribed duration.
+4. Capture a thread dump if necessary.
+5. Cross-check pool/DB/network metrics.
+6. Save the report and decide on mitigation.
 
-## Lệnh chẩn đoán
+## Diagnostic Commands
 - jcmd -l
 - jcmd <pid> JFR.check
 - jcmd <pid> JFR.start ...
@@ -643,46 +643,46 @@ Mỗi service nên duy trì một trang hướng dẫn ngắn, có thể dùng m
 - jfr print ...
 - jcmd <pid> Thread.dump_to_file ...
 
-## Mitigation và rollback
-- Thay đổi có thể bật/tắt:
-- Người phê duyệt:
-- Điều kiện rollback:
-- Cách xác nhận phục hồi:
+## Mitigation and Rollback
+- Toggleable changes / feature flags:
+- Approvers:
+- Rollback criteria:
+- Recovery verification steps:
 
-## Artifact và dữ liệu
-- Vị trí recording:
-- Quyền truy cập:
+## Artifacts and Data
+- Recording storage location:
+- Access permissions:
 - Retention:
 - Owner:
 ~~~
 
-Điền các giá trị thật của service, không để placeholder trong tài liệu vận hành đã phát hành. Lệnh phải được thử trong staging hoặc môi trường có quyền tương đương trước khi đưa vào runbook production.
+Fill in real service values—never leave placeholders in published operational documentation. Commands must be tested in staging or an environment with equivalent permissions before entering production runbooks.
 
-## 16. Tiêu chí hoàn thành lab
+## 16. Lab Completion Criteria
 
-- [ ] Chương trình lab compile bằng javac --release 21.
-- [ ] Recording bao phủ ba giai đoạn workload.
-- [ ] jfr summary đọc được file recording.
-- [ ] Đã lọc event pinning, monitor/park và đối chiếu timestamp.
-- [ ] Báo cáo ghi rõ JDK, workload, event, stack và giới hạn kết luận.
-- [ ] Functional/integration regression checks được xác định.
-- [ ] Baseline/candidate được đo trong điều kiện có thể so sánh.
-- [ ] Ngưỡng performance gate dựa trên SLO và độ biến thiên của môi trường.
-- [ ] Operations guide có lệnh capture, phân tích, bảo mật và rollback.
-- [ ] Recording và report được lưu đúng nơi, có owner và retention.
+- [ ] Lab program compiles with `javac --release 21`.
+- [ ] Recording covers all three workload phases.
+- [ ] `jfr summary` successfully reads the recording file.
+- [ ] Filtered pinning, monitor/park events and correlated timestamps.
+- [ ] Report states JDK, workload, events, stacks, and scope limitations.
+- [ ] Functional/integration regression checks are defined.
+- [ ] Baseline/candidate measured under comparable conditions.
+- [ ] Performance gate thresholds grounded in SLOs and environment variance.
+- [ ] Operations guide includes capture, analysis, security, and rollback procedures.
+- [ ] Recordings and reports are stored appropriately with owner and retention.
 
-## 17. Tổng kết
+## 17. Summary
 
-Quy trình hoàn thiện báo cáo JFR cần bắt đầu bằng workload có thể tái hiện, recording có thời lượng và cấu hình rõ ràng, sau đó lọc event và đọc stack trace trong đúng ngữ cảnh. Báo cáo phải nối dữ liệu JFR với latency, throughput, error rate và metric dependency; ghi rõ điều đã xác nhận và điều vẫn còn là giả thuyết.
+A complete JFR reporting workflow starts with a reproducible workload and a recording with explicit duration and settings, followed by filtering events and reading stack traces in context. The report must link JFR data with latency, throughput, error rates, and dependency metrics, clearly separating confirmed findings from hypotheses.
 
-Kiểm thử hồi quy cần giữ functional correctness, integration behavior và performance trend thành các lớp riêng. So sánh baseline với candidate trên cùng runtime và workload, dùng SLO làm tiêu chí chấp nhận, còn JFR dùng để giải thích nguyên nhân. Cuối cùng, operations guide phải cho người trực ca biết cách lấy recording, bảo vệ dữ liệu, tìm bottleneck, xác nhận mitigation và rollback.
+Regression testing should keep functional correctness, integration behavior, and performance trends as distinct layers. Compare baseline against candidate on identical runtimes and workloads, use SLOs as acceptance criteria, and rely on JFR to explain root causes. Finally, the operations guide must equip on-call engineers to capture recordings, protect sensitive data, locate bottlenecks, validate mitigations, and execute rollbacks.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java 21 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-performance-issues-using-jfr.html) — event duration, monitor wait, thread park, sleep và I/O.
-- [Oracle Java 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) — event JFR cho virtual thread, threshold pinning và công cụ chẩn đoán.
-- [Java SE 21 — jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html) — start, check, dump và stop JFR recording trong JVM đang chạy.
-- [Java SE 21 — jfr command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html) — summary, print, view, metadata và scrub recording.
-- [Java SE 21 — JFR API](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/module-summary.html) — API ghi và cấu hình event bằng Java.
-- [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — thay đổi monitor pinning bắt đầu từ JDK 24.
-- [OpenJDK JMH](https://openjdk.org/projects/code-tools/jmh/) — công cụ benchmark vi mô cho JVM.
+- [Oracle Java 21 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-performance-issues-using-jfr.html) — event durations, monitor wait, thread park, sleep, and I/O.
+- [Oracle Java 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) — JFR events for virtual threads, pinning threshold, and diagnostic tools.
+- [Java SE 21 — jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html) — starting, checking, dumping, and stopping JFR recordings in running JVMs.
+- [Java SE 21 — jfr command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html) — summarizing, printing, viewing, inspecting metadata, and scrubbing recordings.
+- [Java SE 21 — JFR API](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/module-summary.html) — Java API for recording and configuring events.
+- [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — monitor pinning changes starting in JDK 24.
+- [OpenJDK JMH](https://openjdk.org/projects/code-tools/jmh/) — microbenchmarking tool for the JVM.

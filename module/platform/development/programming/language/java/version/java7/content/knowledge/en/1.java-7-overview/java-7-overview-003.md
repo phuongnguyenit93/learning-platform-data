@@ -1,47 +1,47 @@
-# Kiến thức cần có về generics, ngoại lệ, I/O và đa luồng
+# Essential Knowledge on Generics, Exceptions, I/O, and Multithreading
 
-**Bối cảnh:** Java 7 và nền tảng vẫn được sử dụng trong Java hiện đại. Các ví dụ bên dưới chạy trên **JDK 17+**; những tính năng liên quan đến Java 7 được ghi rõ. Trọng tâm là hiểu đúng kiểu dữ liệu, kiểm soát lỗi, quản lý tài nguyên và phối hợp tác vụ an toàn, thay vì học những cách dùng đã lỗi thời.
+**Context:** Java 7 and foundations that are still used in modern Java. The examples below run on **JDK 17+**; features associated with Java 7 are explicitly noted. The focus is on understanding data types accurately, controlling errors, managing resources, and coordinating tasks safely, rather than learning obsolete idioms.
 
-## 1. Bốn nhóm kiến thức liên hệ với nhau như thế nào?
+## 1. How Do These Four Knowledge Areas Relate?
 
-Trong một ứng dụng thực tế, một hàm có thể nhận **danh sách đường dẫn tệp** bằng generics, đọc dữ liệu từ tệp bằng I/O, xử lý ngoại lệ khi tệp không tồn tại hoặc thiếu quyền truy cập, rồi dùng executor để xử lý nhiều tệp song song. Mỗi nhóm kiến thức giải quyết một vấn đề khác nhau:
+In a real application, a function might receive a **list of file paths** using generics, read data from files using I/O, handle exceptions when a file does not exist or lacks permissions, and then use an executor to process multiple files concurrently. Each knowledge area solves a distinct problem:
 
-| Nhóm | Câu hỏi cốt lõi | Kết quả mong đợi |
+| Area | Core question | Expected outcome |
 | --- | --- | --- |
-| **Generics** | Chương trình biết và kiểm tra kiểu dữ liệu từ lúc nào? | Hạn chế ép kiểu và lỗi kiểu dữ liệu tại runtime. |
-| **Ngoại lệ** | Khi một thao tác thất bại, ai chịu trách nhiệm xử lý? | Lỗi được mô tả, chuyển tiếp hoặc phục hồi đúng chỗ. |
-| **I/O** | Chương trình đọc/ghi byte và ký tự ở đâu, với encoding nào? | Dữ liệu chính xác, tài nguyên được đóng và lỗi I/O được quản lý. |
-| **Đa luồng** | Nhiều tác vụ chạy đồng thời có nhìn thấy và sửa dữ liệu chung an toàn không? | Kết quả đúng bất kể thứ tự chạy, có chính sách hủy và giải phóng tài nguyên. |
+| **Generics** | When does the program know and check data types? | Reduces casting and runtime type errors. |
+| **Exceptions** | When an operation fails, who is responsible for handling it? | Errors are described, propagated, or recovered at the right place. |
+| **I/O** | Where does the program read/write bytes and characters, and with what encoding? | Accurate data, closed resources, and managed I/O errors. |
+| **Multithreading** | Can concurrent tasks observe and modify shared data safely? | Correct results regardless of execution order, with clear cancellation and resource release policies. |
 
-**Các mốc Java 7 cần nhận diện:** toán tử diamond `<>` giúp suy luận tham số kiểu khi khởi tạo; **multi-catch** bắt nhiều loại ngoại lệ không có quan hệ kế thừa trong cùng một `catch`; **try-with-resources** tự đóng tài nguyên; **NIO.2** cung cấp `Path`, `Files` và các API hệ thống tệp. `ExecutorService`, `Future` và các lớp đồng bộ trong `java.util.concurrent` xuất hiện trước Java 7 nhưng vẫn là kiến thức cốt lõi. Lambda trong ví dụ đa luồng là cú pháp từ Java 8, được dùng rộng rãi với JDK hiện hành.
+**Java 7 milestones to recognize:** the diamond operator `<>` infers type arguments during instantiation; **multi-catch** catches multiple unrelated exception types in a single `catch`; **try-with-resources** closes resources automatically; **NIO.2** provides `Path`, `Files`, and filesystem APIs. `ExecutorService`, `Future`, and synchronization classes in `java.util.concurrent` predated Java 7 but remain core knowledge. Lambdas in the multithreading example are Java 8 syntax, widely used with current JDKs.
 
-## 2. Generics: an toàn kiểu ở thời điểm biên dịch
+## 2. Generics: Compile-Time Type Safety
 
-### 2.1. Khai báo và lý do sử dụng
+### 2.1. Declaration and Why They Are Used
 
-Generics cho phép lớp, interface và phương thức biểu diễn **kiểu dữ liệu như một tham số**. Ví dụ `List<String>` chỉ nhận các phần tử kiểu `String` theo kiểm tra biên dịch thông thường; trình biên dịch phát hiện lỗi khi cố thêm một `Integer`. Khi lấy phần tử ra, không cần ép kiểu thủ công. Cú pháp `new ArrayList<>()` dùng toán tử diamond, để trình biên dịch suy luận kiểu từ vế trái.
+Generics allow classes, interfaces, and methods to express **types as parameters**. For instance, `List<String>` only accepts `String` elements under normal compile-time checks; the compiler catches an error if you try to add an `Integer`. When retrieving elements, no manual cast is needed. The syntax `new ArrayList<>()` uses the diamond operator, letting the compiler infer the type from the left-hand side.
 
-- **Kiểu tham số hóa:** `List<String>`, `Map<String, Integer>`, `Optional<User>`.
-- **Lớp generic:** `class Box<T> { private T value; }`, trong đó `T` là tham số kiểu.
-- **Phương thức generic:** `static <T> T first(List<T> items)`; `<T>` nằm trước kiểu trả về và chỉ có hiệu lực trong phương thức đó.
-- **Giới hạn kiểu:** `<T extends Number>` chỉ chấp nhận `Number` hoặc lớp con, cho phép gọi các phương thức của `Number`.
-- **Raw type:** bỏ tham số kiểu của một lớp generic sẽ làm mất phần lớn kiểm tra kiểu, nên khai báo tham số kiểu đầy đủ.
+- **Parameterized types:** `List<String>`, `Map<String, Integer>`, `Optional<User>`.
+- **Generic classes:** `class Box<T> { private T value; }`, where `T` is a type parameter.
+- **Generic methods:** `static <T> T first(List<T> items)`; `<T>` appears before the return type and is scoped to that method.
+- **Type bounds:** `<T extends Number>` accepts only `Number` or its subclasses, allowing calls to `Number` methods.
+- **Raw types:** omitting the type argument of a generic class forfeits most type checking, so always declare full type arguments.
 
-### 2.2. Bất biến và wildcard
+### 2.2. Invariance and Wildcards
 
-`List<Integer>` **không phải** là một `List<Number>` dù `Integer extends Number`. Nếu cho phép gán trực tiếp, chương trình có thể thêm `Double` vào danh sách vốn chỉ chứa `Integer`. Quan hệ này gọi là **invariance**.
+`List<Integer>` is **not** a `List<Number>` even though `Integer extends Number`. If direct assignment were allowed, a program could add a `Double` to a list meant to hold only `Integer` values. This property is called **invariance**.
 
-Wildcard mô tả quyền dùng dữ liệu:
+Wildcards describe data access roles:
 
-- `? extends Number`: **đọc** các giá trị như `Number`; không được tự ý thêm một `Integer` hay `Double` vì kiểu phần tử cụ thể có thể khác. Đây là hướng *producer*.
-- `? super Integer`: có thể **thêm** `Integer`; khi lấy ra chỉ chắc chắn là `Object`. Đây là hướng *consumer*.
-- `<?>`: chấp nhận danh sách có kiểu phần tử chưa biết, hữu ích khi chỉ cần đếm, kiểm tra rỗng hoặc duyệt dưới dạng `Object`.
+- `? extends Number`: **read** values as `Number`; you cannot arbitrarily add an `Integer` or `Double` because the concrete element type could differ. This is the *producer* role.
+- `? super Integer`: you can **add** `Integer`; when reading elements out, they are only guaranteed to be `Object`. This is the *consumer* role.
+- `<?>`: accepts a list with an unknown element type, useful when you only need to count, check emptiness, or iterate as `Object`.
 
-Quy tắc nhớ là **PECS**: *Producer Extends, Consumer Super*. Hãy dùng `List<T>` khi cần vừa đọc vừa ghi đúng một kiểu xác định.
+The rule of thumb is **PECS**: *Producer Extends, Consumer Super*. Use `List<T>` when you need both to read and write a specific exact type.
 
-### 2.3. Ví dụ chạy được
+### 2.3. Runnable Example
 
-Lưu thành `GenericsDemo.java`:
+Save as `GenericsDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -75,14 +75,14 @@ public class GenericsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac GenericsDemo.java
 java GenericsDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 [10, 20]
@@ -90,33 +90,33 @@ Kết quả chính xác:
 [10, 20]
 ```
 
-`sum` chấp nhận `List<Integer>` và cả `List<Double>` vì danh sách là nguồn cung cấp giá trị `Number`. `addSamples` chấp nhận `List<Integer>` hoặc `List<Number>` vì danh sách là nơi tiếp nhận `Integer`.
+`sum` accepts both `List<Integer>` and `List<Double>` because the list acts as a source producing `Number` values. `addSamples` accepts `List<Integer>` or `List<Number>` because the list acts as a target receiving `Integer` values.
 
-### 2.4. Giới hạn quan trọng của generics
+### 2.4. Important Limitations of Generics
 
-Java dùng **type erasure**: phần lớn tham số kiểu không còn được biểu diễn như kiểu cụ thể tại runtime. Vì vậy, không thể kiểm tra `instanceof List<String>`, không thể trực tiếp `new T()` hoặc tạo mảng `new List<String>[10]`. Có thể dùng `instanceof List<?>` để kiểm tra hình dạng generic chưa biết; khi cần tạo đối tượng theo kiểu động, nên truyền constructor/factory hoặc `Class<T>` một cách tường minh.
+Java uses **type erasure**: most type parameters are not represented as concrete types at runtime. Therefore, you cannot check `instanceof List<String>`, directly call `new T()`, or create an array `new List<String>[10]`. You can use `instanceof List<?>` to test an unknown generic shape; when dynamic object creation is needed, pass a constructor/factory or `Class<T>` explicitly.
 
-Type erasure không làm generics trở nên vô ích: lợi ích chính là kiểm tra tại **compile time**. Khi đọc JSON, dữ liệu qua reflection hoặc API không bảo đảm kiểu, vẫn cần kiểm chứng kiểu và cấu trúc dữ liệu ở ranh giới ngoài. Tránh ép kiểu không kiểm soát và tránh trả về một `Object` khi hợp đồng API có thể diễn đạt bằng generics.
+Type erasure does not make generics useless: the primary benefit is **compile-time** verification. When reading JSON, data via reflection, or untyped APIs, you must still validate types and structure at external boundaries. Avoid unchecked casts and avoid returning `Object` when the API contract can be expressed with generics.
 
-## 3. Ngoại lệ: mô tả và xử lý thất bại có chủ đích
+## 3. Exceptions: Describing and Handling Failures Intentionally
 
-### 3.1. Checked, unchecked và Error
+### 3.1. Checked, Unchecked, and Error
 
-- **Checked exception:** ngoại lệ thuộc `Exception` nhưng không thuộc `RuntimeException`, ví dụ `IOException`. Phương thức phải bắt hoặc khai báo `throws`; điều này báo cho bên gọi biết có một tình huống thất bại cần cân nhắc.
-- **Unchecked exception:** `RuntimeException` và các lớp con, như `IllegalArgumentException`, `NumberFormatException`, `IllegalStateException`. Thường biểu thị đầu vào sai hợp đồng hoặc trạng thái không hợp lệ; trình biên dịch không bắt buộc khai báo.
-- **`Error`:** nhóm sự cố nghiêm trọng của JVM hoặc môi trường; mã ứng dụng thông thường không dùng `catch (Error)` để tiếp tục như không có gì xảy ra.
+- **Checked exceptions:** exceptions extending `Exception` but not `RuntimeException`, such as `IOException`. A method must catch them or declare `throws`; this signals to callers that a failure condition must be considered.
+- **Unchecked exceptions:** `RuntimeException` and its subclasses, such as `IllegalArgumentException`, `NumberFormatException`, and `IllegalStateException`. They typically indicate contract-violating input or invalid state; the compiler does not require declaring them.
+- **`Error`:** severe JVM or environment failures; ordinary application code should not `catch (Error)` and carry on as if nothing happened.
 
-**Không nên phân loại chỉ bằng “có thể phục hồi hay không”:** checked và unchecked là một phần của thiết kế API, còn khả năng phục hồi phụ thuộc ngữ cảnh. Ví dụ `IOException` có thể được báo lên tầng giao diện, thử lại với điều kiện phù hợp hoặc kết thúc thao tác; không phải mọi lỗi I/O đều nên thử lại.
+**Do not classify solely by "recoverable or not":** checked versus unchecked is part of API design, whereas recoverability depends on context. For example, an `IOException` might be surfaced to the UI, retried under suitable conditions, or abort an operation; not every I/O error should be retried.
 
-### 3.2. `try`, `catch`, `finally`, `throws` và try-with-resources
+### 3.2. `try`, `catch`, `finally`, `throws`, and try-with-resources
 
-- `throw new IllegalArgumentException("...")` chủ động ném một ngoại lệ; `throws IOException` khai báo checked exception có thể đi tới caller.
-- `catch` nên xử lý một lỗi **mà tầng hiện tại hiểu rõ**: báo thông tin có ích, dùng phương án dự phòng an toàn hoặc chuyển tiếp với ngữ cảnh. Không nên bắt `Exception` rộng để in log rồi trả về kết quả giả thành công.
-- `finally` phục vụ thao tác dọn dẹp cần chạy khi rời khối `try`. Với tài nguyên triển khai `AutoCloseable`, ưu tiên **try-with-resources** vì nó tự gọi `close()` cả lúc có ngoại lệ.
-- Khi phần thân `try` và lúc đóng tài nguyên đều ném ngoại lệ, ngoại lệ đóng thường được giữ trong `getSuppressed()` của ngoại lệ chính. Điều này giúp không đánh mất nguyên nhân ban đầu.
-- **Multi-catch:** `catch (IOException | SecurityException ex)` phù hợp khi cách xử lý là giống nhau. Không ghép hai ngoại lệ có quan hệ cha–con trong cùng multi-catch.
+- `throw new IllegalArgumentException("...")` actively throws an exception; `throws IOException` declares a checked exception that may propagate to the caller.
+- `catch` should handle an error **that the current layer clearly understands**: report useful information, apply a safe fallback, or propagate with added context. Do not catch broad `Exception` just to log it and return a fake successful result.
+- `finally` handles cleanup actions required when leaving a `try` block. For resources implementing `AutoCloseable`, prefer **try-with-resources** because it invokes `close()` automatically even when exceptions occur.
+- When both the `try` body and closing the resource throw exceptions, the close exception is typically preserved in `getSuppressed()` of the primary exception. This prevents losing the original cause.
+- **Multi-catch:** `catch (IOException | SecurityException ex)` is appropriate when handling is identical. Do not combine two exceptions that have a parent–child relationship in the same multi-catch.
 
-Ví dụ một hàm đọc dòng đầu, chuyển trách nhiệm xử lý checked exception cho caller:
+Example of a method reading the first line and delegating checked exception handling to the caller:
 
 ```java
 import java.io.BufferedReader;
@@ -135,11 +135,11 @@ public class FirstLineReader {
 }
 ```
 
-Đây là **một lớp minh họa API**, chưa có `main` để chạy độc lập. Nếu tệp rỗng, `readLine()` trả về `null`; caller cần định nghĩa hành vi tương ứng. Nếu không mở/đọc được, `IOException` được chuyển tiếp, còn reader được đóng tự động.
+This is an **API illustration class**, without a `main` method to run standalone. If the file is empty, `readLine()` returns `null`; the caller must define the corresponding behavior. If opening/reading fails, `IOException` propagates while the reader is closed automatically.
 
-### 3.3. Ví dụ đầy đủ về kiểm tra hợp đồng đầu vào
+### 3.3. Complete Example of Input Contract Validation
 
-Lưu `ExceptionDemo.java`:
+Save `ExceptionDemo.java`:
 
 ```java
 public class ExceptionDemo {
@@ -170,36 +170,36 @@ java ExceptionDemo
 value must be positive
 ```
 
-`NumberFormatException` cũng là một `IllegalArgumentException`, nên `catch` ở đây bao phủ cả chuỗi không phải số. Trong chương trình thực tế, hãy phân biệt thông báo “không phải số” và “không dương” nếu giao diện cần phản hồi cụ thể. Khi bọc ngoại lệ để bổ sung ngữ cảnh, truyền nguyên nhân vào constructor, chẳng hạn `new IllegalStateException("Cannot load config", cause)`, để giữ stack trace nguồn.
+`NumberFormatException` is also an `IllegalArgumentException`, so the `catch` here covers non-numeric strings as well. In real programs, distinguish "not a number" and "not positive" messages if the UI needs specific feedback. When wrapping an exception to add context, pass the cause into the constructor—such as `new IllegalStateException("Cannot load config", cause)`—to preserve the original stack trace.
 
-**Đặc biệt với đa luồng:** khi bắt `InterruptedException` mà không ném tiếp, thường phải gọi `Thread.currentThread().interrupt()` rồi kết thúc hoặc trả quyền điều khiển cho caller; nuốt tín hiệu ngắt có thể khiến hủy tác vụ không hoạt động đúng.
+**Special note for multithreading:** when catching `InterruptedException` without rethrowing it, you usually must call `Thread.currentThread().interrupt()` and then exit or return control to the caller; swallowing the interrupt signal can break task cancellation.
 
-## 4. I/O: đọc ghi dữ liệu và đóng tài nguyên
+## 4. I/O: Reading/Writing Data and Closing Resources
 
-### 4.1. Byte, ký tự và encoding
+### 4.1. Bytes, Characters, and Encoding
 
-- **Byte stream** như `InputStream`/`OutputStream` phù hợp dữ liệu nhị phân (ảnh, ZIP, giao thức byte). Không diễn giải byte thành ký tự nếu chưa biết encoding.
-- **Character stream** như `Reader`/`Writer` dùng cho văn bản. Một ký tự có thể chiếm nhiều byte; chọn encoding rõ ràng, ưu tiên `StandardCharsets.UTF_8` cho dữ liệu trao đổi.
-- **Buffered I/O** gom thao tác nhỏ để giảm lần gọi hệ điều hành. `BufferedReader` còn có `readLine()`; đọc từng dòng thích hợp cho tệp văn bản lớn.
-- **`Path`** biểu diễn đường dẫn; **`Files`** cung cấp thao tác tạo, đọc, ghi, sao chép, di chuyển, xóa và kiểm tra metadata. Đây là API NIO.2 từ Java 7 vẫn hữu ích hiện nay.
+- **Byte streams** such as `InputStream`/`OutputStream` suit binary data (images, ZIPs, byte protocols). Do not interpret bytes as characters without knowing the encoding.
+- **Character streams** such as `Reader`/`Writer` are for text. A single character may span multiple bytes; choose an explicit encoding, preferring `StandardCharsets.UTF_8` for data exchange.
+- **Buffered I/O** batches small operations to reduce OS calls. `BufferedReader` also offers `readLine()`; line-by-line reading fits large text files.
+- **`Path`** represents a path; **`Files`** provides operations to create, read, write, copy, move, delete, and inspect metadata. These NIO.2 APIs from Java 7 remain useful today.
 
-Không nhầm `String.length()` với số byte UTF-8. Khi giao tiếp hệ thống bên ngoài, encoding là một phần của hợp đồng. Với đầu vào không đáng tin cậy, cần kiểm tra đường dẫn được phép truy cập, kích thước dữ liệu và khả năng thiếu quyền/tệp biến mất giữa lúc kiểm tra và sử dụng.
+Do not confuse `String.length()` with UTF-8 byte count. When communicating with external systems, encoding is part of the contract. With untrusted input, check permitted paths, data sizes, and the possibility of missing permissions or files disappearing between checking and use.
 
-### 4.2. Chọn cách đọc phù hợp kích thước dữ liệu
+### 4.2. Choosing a Reading Approach Based on Data Size
 
-| Trường hợp | API phù hợp | Lưu ý |
+| Case | Suitable API | Notes |
 | --- | --- | --- |
-| Tệp văn bản nhỏ, có thể đưa vào RAM | `Files.readString(path, UTF_8)` (Java 11+) | Đơn giản nhưng đọc toàn bộ nội dung vào bộ nhớ. |
-| Tệp văn bản lớn hoặc cần xử lý từng dòng | `Files.newBufferedReader(path, UTF_8)` | Đọc dần; đóng reader bằng try-with-resources. |
-| Muốn kết hợp thao tác Stream trên từng dòng | `Files.lines(path, UTF_8)` (Java 8+) | Stream này giữ tài nguyên I/O; đặt trong try-with-resources. |
-| Tệp nhị phân | `Files.newInputStream(path)`, `Files.newOutputStream(path)` | Xử lý byte, nên có buffer hợp lý và đóng stream. |
-| Sao chép/di chuyển | `Files.copy`, `Files.move` với `StandardCopyOption` thích hợp | Xác định chính sách ghi đè và lỗi khi đích đã tồn tại. |
+| Small text file that fits in RAM | `Files.readString(path, UTF_8)` (Java 11+) | Simple, but loads the entire content into memory. |
+| Large text file or line-by-line processing | `Files.newBufferedReader(path, UTF_8)` | Reads incrementally; close the reader with try-with-resources. |
+| Combining Stream operations on each line | `Files.lines(path, UTF_8)` (Java 8+) | This Stream holds an I/O resource; place it inside try-with-resources. |
+| Binary file | `Files.newInputStream(path)`, `Files.newOutputStream(path)` | Processes bytes; use an appropriate buffer and close the stream. |
+| Copy/move | `Files.copy`, `Files.move` with appropriate `StandardCopyOption` | Specify overwrite policy and handling when the target exists. |
 
-`Files.exists(path)` chỉ cho biết trạng thái tại thời điểm kiểm tra; một tiến trình khác vẫn có thể sửa/xóa tệp ngay sau đó. Hãy xử lý ngoại lệ của **thao tác thực** thay vì coi kiểm tra trước là bảo đảm tuyệt đối.
+`Files.exists(path)` only reports the state at the moment of inspection; another process can modify or delete the file immediately afterward. Handle exceptions from the **actual operation** rather than treating pre-checks as an absolute guarantee.
 
-### 4.3. Ví dụ I/O có tạo, đọc và dọn tệp tạm
+### 4.3. I/O Example with Creation, Reading, and Temp File Cleanup
 
-Lưu `IoDemo.java`:
+Save `IoDemo.java`:
 
 ```java
 import java.io.BufferedReader;
@@ -246,33 +246,33 @@ alpha
 beta
 ```
 
-Đoạn mã dùng `Path`/`Files`, chỉ định UTF-8, đóng reader tự động và xóa dữ liệu tạm trong `finally`. Nếu thao tác dọn dẹp cũng thất bại, ngoại lệ dọn dẹp có thể thay thế ngoại lệ trước đó trong ví dụ tối giản này; hệ thống thực tế cần chính sách dọn dẹp và ghi nhận lỗi rõ ràng. Với dữ liệu lớn, tránh `readAllBytes`/`readString` không giới hạn; xử lý theo luồng và giới hạn khối lượng đầu vào.
+The code uses `Path`/`Files`, specifies UTF-8, closes the reader automatically, and deletes temporary data in `finally`. If cleanup also fails, the cleanup exception may mask an earlier exception in this minimal example; real systems need clear cleanup policies and error logging. For large data, avoid unbounded `readAllBytes`/`readString`; process via streams and bound input sizes.
 
-## 5. Đa luồng: phối hợp công việc và bảo vệ trạng thái chung
+## 5. Multithreading: Coordinating Work and Protecting Shared State
 
-### 5.1. Thread, executor, Future
+### 5.1. Threads, Executors, and `Future`
 
-**Concurrency** là tổ chức nhiều tác vụ có thời gian thực hiện chồng lấn; **parallelism** là thực thi thực sự đồng thời trên nhiều lõi. Thứ tự hoàn thành không bảo đảm giống thứ tự khởi chạy. Tác vụ **CPU-bound** chịu giới hạn lõi CPU; tác vụ **I/O-bound** thường chờ mạng/đĩa nên có đặc điểm điều phối khác.
+**Concurrency** is structuring multiple tasks whose lifetimes overlap; **parallelism** is executing truly simultaneously across multiple cores. Completion order is not guaranteed to match submission order. **CPU-bound** tasks are limited by CPU cores; **I/O-bound** tasks frequently wait on network/disk and have different scheduling characteristics.
 
-Không cần tự tạo một `Thread` cho từng công việc. `ExecutorService` nhận các `Runnable`/`Callable<T>` và quản lý worker. `submit(Callable<T>)` trả về `Future<T>`; `get()` chờ kết quả, có thể ném `InterruptedException` hoặc `ExecutionException` (nguyên nhân từ tác vụ nằm trong `getCause()`). Khi có thời hạn, dùng `get(timeout, unit)` và chính sách hủy `cancel(true)` thích hợp.
+There is no need to manually create a `Thread` per job. `ExecutorService` accepts `Runnable`/`Callable<T>` tasks and manages workers. `submit(Callable<T>)` returns a `Future<T>`; `get()` waits for the result and can throw `InterruptedException` or `ExecutionException` (the task's underlying cause is in `getCause()`). When deadlines apply, use `get(timeout, unit)` and an appropriate `cancel(true)` policy.
 
-**Executor phải có vòng đời rõ ràng:** ngừng nhận việc bằng `shutdown()`, chờ tối đa khi cần bằng `awaitTermination`, cân nhắc `shutdownNow()` khi quá hạn. `shutdownNow()` chỉ yêu cầu ngắt các tác vụ đang chạy; không thể bảo đảm tác vụ bỏ dở nếu nó không hợp tác với ngắt.
+**An executor must have a clear lifecycle:** stop accepting new tasks with `shutdown()`, wait up to a bound if needed with `awaitTermination`, and consider `shutdownNow()` on timeout. `shutdownNow()` only requests interruption of running tasks; it cannot force a task to abort if the task does not cooperate with interruption.
 
-### 5.2. Race condition, visibility và các công cụ đồng bộ
+### 5.2. Race Conditions, Visibility, and Synchronization Tools
 
-Giả sử hai thread cùng chạy `counter++`. Phép tăng gồm nhiều bước đọc–tính–ghi, nên có thể mất cập nhật (**race condition**). Một kết quả “đúng” ở vài lần thử không chứng minh chương trình an toàn.
+Suppose two threads simultaneously run `counter++`. Incrementing involves multiple read–modify–write steps, so updates can be lost (**race condition**). A "correct" result across a few runs does not prove the program is safe.
 
-- `synchronized` bảo vệ **critical section** và cung cấp quan hệ *happens-before* khi unlock/lock cùng monitor. Dùng khi một nhóm thao tác phải nhất quán cùng nhau.
-- `volatile` giúp các thread quan sát thay đổi của một biến theo ngữ nghĩa Java Memory Model; **không** biến `counter++` thành phép tăng nguyên tử.
-- `AtomicInteger`, `AtomicLong` hỗ trợ các thao tác nguyên tử riêng lẻ như `incrementAndGet()`; với quy tắc nhiều biến, có thể vẫn cần khóa hoặc thiết kế immutable.
-- `ConcurrentHashMap` và các cấu trúc trong `java.util.concurrent` phù hợp truy cập đồng thời theo hợp đồng của từng cấu trúc. Một chuỗi thao tác “kiểm tra rồi cập nhật” vẫn cần API nguyên tử như `compute` hoặc cơ chế đồng bộ phù hợp.
-- **Immutability** và hạn chế chia sẻ trạng thái thay đổi là cách giảm lỗi đa luồng rất hiệu quả. Không dựa vào `Thread.sleep` để “đợi” sự kiện hoặc sắp thứ tự cập nhật.
+- `synchronized` protects a **critical section** and establishes a *happens-before* relationship when unlocking/locking the same monitor. Use it when a group of operations must remain consistent together.
+- `volatile` makes changes to a single variable visible across threads under Java Memory Model semantics; it does **not** make `counter++` an atomic increment.
+- `AtomicInteger` and `AtomicLong` support individual atomic operations such as `incrementAndGet()`; for invariants spanning multiple variables, locks or immutable designs may still be needed.
+- `ConcurrentHashMap` and structures in `java.util.concurrent` support concurrent access according to each structure's contract. A "check-then-update" sequence still needs atomic APIs like `compute` or proper synchronization.
+- **Immutability** and minimizing shared mutable state are highly effective ways to reduce multithreading bugs. Do not rely on `Thread.sleep` to "wait" for events or order updates.
 
-Các lỗi cần nhận diện: **race condition** (kết quả phụ thuộc lịch chạy), **deadlock** (các thread chờ nhau), **starvation** (một tác vụ không được cấp cơ hội), rò rỉ thread/executor và tác vụ bị chặn không có timeout. Khi sử dụng nhiều khóa, cần một thứ tự lấy khóa thống nhất để giảm nguy cơ deadlock.
+Failure modes to recognize: **race condition** (results depend on scheduling), **deadlock** (threads waiting on one another), **starvation** (a task never gets a chance to run), thread/executor leaks, and unbounded blocking without timeouts. When acquiring multiple locks, enforce a consistent lock-acquisition order to reduce deadlock risk.
 
-### 5.3. Ví dụ chạy được: một bộ đếm an toàn với 100 tác vụ
+### 5.3. Runnable Example: A Safe Counter Across 100 Tasks
 
-Lưu `ConcurrentDemo.java`:
+Save `ConcurrentDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -317,44 +317,44 @@ java ConcurrentDemo
 100
 ```
 
-Kết quả là **100** dù thứ tự chạy của các tác vụ thay đổi: `AtomicInteger` chống mất cập nhật và vòng lặp `Future.get()` đợi từng tác vụ hoàn tất trước khi in. `shutdown()` bảo đảm executor không nhận tác vụ mới. Ví dụ cho phép `main` chuyển tiếp ngoại lệ để tập trung minh họa; mã ứng dụng cần xử lý ngắt, nguyên nhân thất bại của task, timeout và shutdown theo yêu cầu dịch vụ.
+The output is **100** even when task execution order varies: `AtomicInteger` prevents lost updates and the `Future.get()` loop waits for every task to finish before printing. `shutdown()` ensures the executor accepts no new tasks. The example lets `main` propagate exceptions to keep the demonstration focused; application code must handle interruption, task failure causes, timeouts, and shutdown according to service requirements.
 
-**Cập nhật Java hiện đại:** Java 21+ có **virtual threads**, hữu ích cho rất nhiều tác vụ blocking I/O khi thư viện tương thích. Chúng không làm tính toán CPU-bound tự động nhanh hơn, không loại bỏ race condition và không thay thế việc quản lý tài nguyên. Khi học riêng Java 7, hiểu `ExecutorService`, `Future` và đồng bộ cơ bản trước là đủ để đi tiếp.
+**Modern Java update:** Java 21+ provides **virtual threads**, useful for large numbers of blocking I/O tasks when libraries are compatible. They do not automatically speed up CPU-bound computation, do not eliminate race conditions, and do not replace resource management. When studying Java 7 specifically, understanding `ExecutorService`, `Future`, and basic synchronization first is sufficient to progress.
 
-## 6. Kết hợp bốn chủ đề trong cùng một bài toán
+## 6. Combining All Four Topics in One Problem
 
-Xét yêu cầu: nhận một `List<Path>`, đếm số dòng của từng tệp và trả kết quả cho người gọi.
+Consider a requirement: receive a `List<Path>`, count the number of lines in each file, and return the results to the caller.
 
-1. **Generics:** kiểu đầu vào `List<Path>` bảo đảm danh sách biểu diễn đường dẫn; có thể trả `Map<Path, Long>` nếu cần ghép đường dẫn với số dòng.
-2. **I/O:** mở từng tệp dưới dạng `Files.lines(path, UTF_8)` trong try-with-resources, sau đó `count()`; luôn đóng Stream giữ tài nguyên.
-3. **Ngoại lệ:** `IOException` của từng tệp phải có chính sách rõ ràng: thất bại cả lần xử lý, báo lỗi theo từng tệp hoặc thử lại có giới hạn. Không âm thầm trả về số dòng bằng 0 vì như vậy dễ biến lỗi thành dữ liệu hợp lệ.
-4. **Đa luồng:** nếu có nhiều tệp độc lập, tạo các `Callable<Long>` và nộp cho executor với số worker hợp lý. Mỗi tác vụ dùng tài nguyên I/O riêng, thu kết quả qua `Future<Long>`; caller xử lý `ExecutionException`, ngắt và timeout trước khi kết hợp kết quả.
+1. **Generics:** the input type `List<Path>` ensures the list represents paths; you can return `Map<Path, Long>` when mapping paths to line counts.
+2. **I/O:** open each file as `Files.lines(path, UTF_8)` inside try-with-resources, then call `count()`; always close the resource-holding Stream.
+3. **Exceptions:** each file's `IOException` needs an explicit policy: fail the whole batch, report errors per file, or perform bounded retries. Do not silently return a line count of 0, as that turns an error into seemingly valid data.
+4. **Multithreading:** if there are many independent files, create `Callable<Long>` tasks and submit them to an executor with an appropriate worker count. Each task owns its own I/O resource and delivers its result via `Future<Long>`; the caller handles `ExecutionException`, interruption, and timeouts before aggregating results.
 
-Cách phân chia trách nhiệm này giúp dễ kiểm thử: kiểm tra kiểu và hợp đồng đầu vào, kiểm tra tài nguyên được đóng, giả lập lỗi đọc tệp và chạy lặp nhiều lần để phát hiện vấn đề đồng bộ. Việc xử lý song song chỉ nên áp dụng sau khi phiên bản tuần tự đã đúng; số lượng worker tối ưu phụ thuộc loại ổ đĩa, tải hệ thống và đặc tính dữ liệu chứ không phải cứ nhiều thread là nhanh.
+This separation of responsibilities simplifies testing: verify types and input contracts, verify resources are closed, simulate file read failures, and run repeatedly to surface synchronization issues. Parallel processing should only be applied once the sequential version is correct; optimal worker counts depend on disk type, system load, and data characteristics rather than assuming more threads always means faster execution.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-| Nhầm lẫn | Hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| `List<Integer>` có thể gán cho `List<Number>`. | Generics bất biến; dùng wildcard khi cần quan hệ đọc/ghi linh hoạt. |
-| Generics bảo đảm luôn biết `T` cụ thể ở runtime. | Java chủ yếu dùng type erasure; có giới hạn với kiểm tra kiểu/khởi tạo động. |
-| Bắt mọi `Exception` là an toàn nhất. | Chỉ bắt lỗi tầng hiện tại xử lý được; chuyển tiếp lỗi không thể xử lý cùng ngữ cảnh. |
-| `finally` luôn đủ để đóng stream đúng cách. | Try-with-resources diễn đạt sở hữu tài nguyên trực tiếp và xử lý suppressed exception tốt hơn. |
-| Dữ liệu văn bản luôn là “một ký tự bằng một byte”. | Encoding quyết định byte; dùng UTF-8 rõ ràng ở ranh giới dữ liệu. |
-| `Files.exists` bảo đảm lần đọc tiếp theo sẽ thành công. | Hệ thống tệp có thể thay đổi; vẫn phải bắt/đẩy `IOException` của thao tác đọc. |
-| `volatile int count` làm `count++` an toàn. | Visibility khác atomicity; dùng `AtomicInteger` hoặc khóa cho phép tăng. |
-| Gọi `submit` xong là tác vụ đã hoàn tất. | Cần nhận/đợi `Future` hoặc cơ chế phối hợp phù hợp. |
-| `shutdown()` hủy ngay các tác vụ đang chạy. | Nó dừng tiếp nhận việc mới; tác vụ đã nhận có thể tiếp tục tới khi xong. |
-| Chạy đúng một lần chứng minh code thread-safe. | Lỗi đồng thời phụ thuộc lịch chạy; cần thiết kế đúng và kiểm thử áp lực có mục tiêu. |
+| `List<Integer>` can be assigned to `List<Number>`. | Generics are invariant; use wildcards when flexible read/write relationships are needed. |
+| Generics guarantee `T` is always known at runtime. | Java primarily uses type erasure; dynamic type checks and instantiation have limitations. |
+| Catching every `Exception` is safest. | Only catch errors the current layer can handle; propagate unhandleable errors with context. |
+| `finally` is always enough to close streams properly. | Try-with-resources expresses resource ownership directly and handles suppressed exceptions better. |
+| Text data is always "one character equals one byte." | Encoding determines bytes; specify UTF-8 explicitly at data boundaries. |
+| `Files.exists` guarantees the next read will succeed. | The filesystem can change; still catch/propagate `IOException` from the read operation. |
+| `volatile int count` makes `count++` safe. | Visibility differs from atomicity; use `AtomicInteger` or locks for increments. |
+| Calling `submit` means the task is already finished. | You must retrieve/await the `Future` or use another coordination mechanism. |
+| `shutdown()` immediately cancels running tasks. | It stops accepting new tasks; already-submitted tasks may continue until done. |
+| Running correctly once proves code is thread-safe. | Concurrency bugs depend on scheduling; proper design and targeted stress testing are required. |
 
-## 8. Thực hành kiểm chứng năng lực
+## 8. Competency Verification Exercises
 
-**Bài 1 — Generics:** viết `sum(List<? extends Number>)` nhận cả danh sách `Integer` lẫn `Double`. Giải thích vì sao không thể tùy tiện thêm `Integer` vào tham số wildcard này, rồi viết `addDefaults(List<? super Integer>)` để thấy sự khác biệt giữa producer và consumer.
+**Exercise 1 — Generics:** write `sum(List<? extends Number>)` accepting both `Integer` and `Double` lists. Explain why you cannot arbitrarily add an `Integer` to this wildcard parameter, then write `addDefaults(List<? super Integer>)` to see the difference between producer and consumer.
 
-**Bài 2 — Ngoại lệ và I/O:** đọc một tệp UTF-8 từng dòng bằng `BufferedReader` và try-with-resources. Kiểm tra ba tình huống: tệp có dữ liệu, tệp rỗng, đường dẫn không tồn tại. Với từng tình huống, chỉ rõ giá trị trả về, loại lỗi có thể phát sinh và tầng nào quyết định hiển thị thông báo.
+**Exercise 2 — Exceptions and I/O:** read a UTF-8 file line by line using `BufferedReader` and try-with-resources. Test three cases: a file with data, an empty file, and a nonexistent path. For each case, specify the return value, the exception types that may occur, and which layer decides how to display messages.
 
-**Bài 3 — Đa luồng:** nộp 1.000 tác vụ tăng bộ đếm thông qua `ExecutorService`. Dùng `AtomicInteger`, đợi các `Future` hoàn tất rồi kiểm tra kết quả 1.000. Giải thích vì sao thay bằng một biến `int` dùng `++` có thể không cho kết quả chính xác và vì sao chỉ thêm `volatile` chưa giải quyết lỗi.
+**Exercise 3 — Multithreading:** submit 1,000 counter-increment tasks through an `ExecutorService`. Use `AtomicInteger`, wait for all `Future`s to complete, and verify the result is 1,000. Explain why replacing it with an `int` using `++` can yield incorrect results and why merely adding `volatile` does not fix the bug.
 
-**Bài 4 — Tích hợp:** nhận danh sách đường dẫn qua `List<Path>`, đếm số dòng theo từng tệp và tổng hợp thành `Map<Path, Long>`. Bắt đầu từ xử lý tuần tự, sau đó dùng `Callable<Long>`/`Future<Long>` để chạy đồng thời. Giữ nguyên chính sách báo lỗi giữa hai phiên bản, đóng toàn bộ tài nguyên, kiểm tra kết quả bằng tệp nhỏ đã biết số dòng và giới hạn thời gian chờ khi cần.
+**Exercise 4 — Integration:** accept a list of paths via `List<Path>`, count lines per file, and aggregate them into a `Map<Path, Long>`. Start with sequential processing, then use `Callable<Long>`/`Future<Long>` to run concurrently. Keep the same error-reporting policy across both versions, close all resources, verify results using small files with known line counts, and bound wait times when needed.
 
-Sau phần này, người học nên **giải thích được hợp đồng kiểu của API**, nhận diện được **checked/unchecked exception**, chọn cách đọc/ghi phù hợp kích thước tệp, quản lý tài nguyên bằng try-with-resources, và biết khi nào phải dùng **đồng bộ hoặc dữ liệu bất biến** để kết quả không phụ thuộc lịch chạy. Đây là nền tảng còn giá trị trên Java hiện đại, đồng thời nối trực tiếp các tính năng hữu ích được hoàn thiện trong Java 7.
+After this section, learners should be able to **explain an API's type contract**, distinguish **checked/unchecked exceptions**, pick reading/writing strategies suited to file size, manage resources with try-with-resources, and know when to use **synchronization or immutable data** so results do not depend on scheduling. These foundations remain valuable in modern Java while connecting directly to the useful features finalized in Java 7.

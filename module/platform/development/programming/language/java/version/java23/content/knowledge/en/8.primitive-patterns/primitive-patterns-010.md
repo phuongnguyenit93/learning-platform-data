@@ -1,14 +1,14 @@
-# Boxing, unboxing và trường hợp `null`
+# Boxing, unboxing, and the `null` case
 
-Boxing và unboxing là các phép chuyển đổi giữa kiểu nguyên thủy và lớp wrapper tương ứng. Chúng vẫn là quy tắc Java ổn định và xuất hiện thường xuyên trong collections, API nhận tham chiếu, biểu thức số học và pattern matching với kiểu tham chiếu. Điểm cần chú ý là wrapper là một reference nên có thể mang giá trị `null`, còn kiểu nguyên thủy không có giá trị `null`. Khi Java tự unbox một wrapper `null`, chương trình ném `NullPointerException`.
+Boxing and unboxing are conversions between primitive types and their corresponding wrapper classes. They remain stable Java rules and appear frequently in collections, APIs accepting reference types, arithmetic expressions, and pattern matching with reference types. A key point to watch is that a wrapper is a reference and can hold `null`, whereas a primitive type has no `null` value. When Java automatically unboxes a `null` wrapper, the program throws `NullPointerException`.
 
-**Cần phân biệt wrapper patterns với Primitive Types in Patterns.** Pattern như `instanceof Integer i` kiểm tra một đối tượng `Integer`; nó không tự biến một `Long`, `Double` hay `null` thành `int`. Tính năng mở rộng pattern matching sang kiểu nguyên thủy từng ở trạng thái preview từ Java 23 đến Java 27, nhưng OpenJDK đã quyết định dừng phát triển và loại bỏ tính năng đó khỏi JDK 28. Vì vậy, nội dung áp dụng hiện nay tập trung vào boxing/unboxing chuẩn, reference patterns và xử lý `null` rõ ràng.
+**Distinguish wrapper patterns from Primitive Types in Patterns.** A pattern like `instanceof Integer i` checks an `Integer` object; it does not automatically turn a `Long`, `Double`, or `null` into an `int`. The feature extending pattern matching to primitive types was in preview from Java 23 to Java 27, but OpenJDK decided to stop development and remove that feature from JDK 28. Therefore, current practice focuses on standard boxing/unboxing, reference patterns, and explicit `null` handling.
 
-## 1. Tám cặp kiểu nguyên thủy và wrapper
+## 1. Eight pairs of primitive types and wrappers
 
-Java có tám kiểu nguyên thủy không phải kiểu tham chiếu. Mỗi kiểu có một lớp wrapper tương ứng trong `java.lang`:
+Java has eight primitive types that are not reference types. Each has a corresponding wrapper class in `java.lang`:
 
-| Kiểu nguyên thủy | Wrapper | Phương thức lấy giá trị nguyên thủy |
+| Primitive type | Wrapper | Method to extract primitive value |
 |---|---|---|
 | `boolean` | `Boolean` | `booleanValue()` |
 | `byte` | `Byte` | `byteValue()` |
@@ -19,44 +19,44 @@ Java có tám kiểu nguyên thủy không phải kiểu tham chiếu. Mỗi ki�
 | `float` | `Float` | `floatValue()` |
 | `double` | `Double` | `doubleValue()` |
 
-Kiểu nguyên thủy lưu một giá trị thuộc miền giá trị của kiểu. Wrapper là một object bất biến có thể được truyền như một reference, lưu trong collection và nhận `null`. Wrapper không phải một primitive có thêm trạng thái rỗng; đó là hai loại giá trị có quy tắc kiểu khác nhau.
+A primitive type stores a value within the type's value domain. A wrapper is an immutable object that can be passed as a reference, stored in a collection, and hold `null`. A wrapper is not a primitive with an extra empty state; they are two distinct value categories with different type rules.
 
-## 2. Boxing và unboxing
+## 2. Boxing and unboxing
 
-**Boxing** chuyển một giá trị nguyên thủy sang wrapper tương ứng. **Unboxing** lấy giá trị nguyên thủy từ wrapper tương ứng. Java thực hiện hai phép chuyển đổi này tường minh qua các phương thức như `Integer.valueOf` và `intValue`, hoặc tự động trong những ngữ cảnh được ngôn ngữ cho phép.
+**Boxing** converts a primitive value into its corresponding wrapper. **Unboxing** extracts the primitive value from its corresponding wrapper. Java performs these two conversions explicitly through methods such as `Integer.valueOf` and `intValue`, or automatically in language-permitted contexts.
 
 ```java
 final class BoxingExample {
     static void demonstrate() {
         int count = 42;
 
-        // Boxing tường minh
+        // Explicit boxing
         Integer boxedExplicitly = Integer.valueOf(count);
 
-        // Autoboxing: compiler chèn phép boxing
+        // Autoboxing: compiler inserts boxing conversion
         Integer boxedAutomatically = count;
 
-        // Unboxing tường minh
+        // Explicit unboxing
         int first = boxedExplicitly.intValue();
 
-        // Auto-unboxing: compiler chèn phép unboxing
+        // Auto-unboxing: compiler inserts unboxing conversion
         int second = boxedAutomatically;
     }
 }
 ```
 
-Các phép chuyển đổi thường xuất hiện ở những vị trí sau:
+These conversions commonly occur in the following places:
 
-| Ngữ cảnh | Ví dụ | Chuyển đổi |
+| Context | Example | Conversion |
 |---|---|---|
-| Gán primitive cho wrapper | `Integer n = 10;` | Boxing |
-| Gán wrapper cho primitive | `int n = boxed;` | Unboxing |
-| Truyền primitive vào tham số wrapper | `acceptInteger(10);` với `acceptInteger(Integer)` | Boxing |
-| Truyền wrapper vào tham số primitive | `acceptInt(boxed);` với `acceptInt(int)` | Unboxing |
-| Tính toán số học với wrapper | `Integer total = boxed + 1;` | Unboxing để tính toán, sau đó boxing kết quả nếu cần |
-| Dùng `Boolean` làm điều kiện | `if (enabled) { ... }` | Unboxing sang `boolean` |
+| Assigning primitive to wrapper | `Integer n = 10;` | Boxing |
+| Assigning wrapper to primitive | `int n = boxed;` | Unboxing |
+| Passing primitive to wrapper parameter | `acceptInteger(10);` with `acceptInteger(Integer)` | Boxing |
+| Passing wrapper to primitive parameter | `acceptInt(boxed);` with `acceptInt(int)` | Unboxing |
+| Arithmetic with wrappers | `Integer total = boxed + 1;` | Unboxing to compute, then boxing the result if needed |
+| Using `Boolean` as a condition | `if (enabled) { ... }` | Unboxing to `boolean` |
 
-Ví dụ collection cho thấy vì sao boxing vẫn xuất hiện dù cú pháp nhìn giống primitive:
+A collection example shows why boxing still occurs even when syntax looks primitive-like:
 
 ```java
 import java.util.ArrayList;
@@ -65,18 +65,18 @@ import java.util.List;
 final class CollectionBoxingExample {
     static void demonstrate() {
         List<Integer> scores = new ArrayList<>();
-        scores.add(95); // int 95 được boxing thành Integer
+        scores.add(95); // int 95 is boxed into Integer
 
-        int firstScore = scores.get(0); // Integer được unbox thành int
+        int firstScore = scores.get(0); // Integer is unboxed into int
     }
 }
 ```
 
-Generic type arguments phải là reference types, nên `List<int>` không hợp lệ; `List<Integer>` là cách biểu diễn chuẩn. Với xử lý số lượng lớn và thiên về số học, cân nhắc dùng `int[]`, `IntStream`, `LongStream` hoặc `DoubleStream` để giữ dữ liệu ở dạng primitive và tránh boxing không cần thiết. Nếu collection có thể chứa `null`, phép gán `int firstScore = scores.get(0)` cũng có thể ném `NullPointerException` khi unbox phần tử đó.
+Generic type arguments must be reference types, so `List<int>` is invalid; `List<Integer>` is the standard representation. For high-volume numeric processing, consider `int[]`, `IntStream`, `LongStream`, or `DoubleStream` to keep data in primitive form and avoid unnecessary boxing. If a collection can contain `null`, `int firstScore = scores.get(0)` can also throw `NullPointerException` when unboxing that element.
 
-### Boxing không đảm bảo tạo object mới
+### Boxing does not guarantee creating a new object
 
-Không nên dựa vào identity của wrapper sau boxing. Đặc tả đảm bảo một số kết quả boxing của constant expressions trong phạm vi quy định sẽ dùng reference có thể so sánh bằng `==`: `true`/`false`, ký tự có mã từ `0` đến `127`, và các giá trị nguyên từ `-128` đến `127`. Triển khai được phép cache thêm các giá trị khác. Do đó, cùng một giá trị số có thể dùng chung object trong một số trường hợp, nhưng chương trình không được giả định mọi phép boxing đều tạo object mới hoặc mọi wrapper có cùng giá trị đều có cùng identity.
+Do not rely on wrapper identity after boxing. The specification guarantees that certain boxing results of constant expressions within specified ranges use references comparable with `==`: `true`/`false`, characters with code values from `0` to `127`, and integer values from `-128` to `127`. Implementations are permitted to cache additional values. Consequently, the same numeric value may share an object in some cases, yet programs must not assume every boxing creates a new object or that every wrapper with the same value shares identity.
 
 ```java
 final class WrapperIdentityExample {
@@ -84,17 +84,17 @@ final class WrapperIdentityExample {
         Integer a = 1000;
         Integer b = 1000;
 
-        System.out.println(a.equals(b)); // true: so sánh giá trị
-        System.out.println(a == b);      // Không dùng để so sánh giá trị số
+        System.out.println(a.equals(b)); // true: compares values
+        System.out.println(a == b);      // Do not use to compare numeric values
     }
 }
 ```
 
-Hãy dùng `equals`, `Objects.equals` hoặc chuyển sang primitive sau khi đã bảo đảm reference không null. `==` giữa hai wrapper reference kiểm tra identity. Nếu một toán hạng của phép so sánh số học là primitive, Java có thể unbox wrapper; khi đó một wrapper `null` lại có thể gây `NullPointerException`.
+Use `equals`, `Objects.equals`, or convert to a primitive after ensuring the reference is non-null. `==` between two wrapper references checks identity. If one operand of a numeric comparison is primitive, Java can unbox the wrapper; in that case, a `null` wrapper can trigger `NullPointerException`.
 
-## 3. Vì sao unboxing `null` gây `NullPointerException`?
+## 3. Why does unboxing `null` throw `NullPointerException`?
 
-Một wrapper có thể chứa reference `null`. Unboxing cần đọc giá trị primitive từ object wrapper, nhưng không có object để gọi phương thức tương ứng khi reference là `null`. Theo JLS §5.1.8, unboxing một reference `null` ném `NullPointerException`.
+A wrapper can hold a `null` reference. Unboxing must read the primitive value from the wrapper object, but there is no object on which to invoke the corresponding method when the reference is `null`. Per JLS §5.1.8, unboxing a `null` reference throws `NullPointerException`.
 
 ```java
 final class UnboxingNullExample {
@@ -108,57 +108,57 @@ final class UnboxingNullExample {
 }
 ```
 
-Lỗi không nhất thiết xuất hiện ở dòng có phép gán. Nó có thể phát sinh gián tiếp trong:
+The error does not necessarily happen on an assignment line. It can arise indirectly in:
 
-- Biểu thức số học hoặc so sánh số (`+`, `-`, `*`, `<`, `>=`, ...).
-- Điều kiện `if`, `while` hoặc toán tử logic khi biểu thức có kiểu `Boolean`.
-- Tham số phương thức hoặc constructor có kiểu primitive nhưng đối số là wrapper.
-- Biểu thức điều kiện hoặc `switch` có quy tắc chuyển đổi khiến wrapper bị unbox.
-- Đọc phần tử collection hoặc kết quả `Map.get` rồi gán thẳng vào biến primitive.
+- Arithmetic or numeric comparison expressions (`+`, `-`, `*`, `<`, `>=`, ...).
+- `if`, `while` conditions, or logical operators when an expression has type `Boolean`.
+- Method or constructor parameters with primitive types when the argument is a wrapper.
+- Conditional expressions or `switch` statements with conversion rules that cause the wrapper to unbox.
+- Reading a collection element or `Map.get` result and assigning it directly to a primitive variable.
 
-Ví dụ với `Boolean`:
+Example with `Boolean`:
 
 ```java
 final class BooleanUnboxingExample {
     public static void main(String[] args) {
         Boolean enabled = null;
 
-        if (enabled) { // Auto-unboxing sang boolean; ném NullPointerException
+        if (enabled) { // Auto-unboxing to boolean; throws NullPointerException
             System.out.println("Enabled");
         }
     }
 }
 ```
 
-Đây là lỗi runtime, không phải lỗi biên dịch. Compiler biết `Boolean` có thể được unbox thành `boolean`, nhưng không thể luôn biết giá trị reference tại thời điểm chạy có phải `null` hay không.
+This is a runtime error, not a compile-time error. The compiler knows `Boolean` can be unboxed to `boolean`, but cannot always know at compile time whether the reference value at runtime will be `null`.
 
-## 4. Xử lý null trước khi unboxing
+## 4. Handling null before unboxing
 
-Khi `null` có ý nghĩa nghiệp vụ, hãy xử lý trạng thái đó trước khi chuyển sang primitive. Nếu `null` biểu thị dữ liệu không hợp lệ, từ chối sớm bằng một thông báo rõ ràng. Nếu `null` biểu thị “không có giá trị”, chọn một cách biểu diễn vắng mặt phù hợp.
+When `null` carries business meaning, handle that state before converting to primitive. If `null` represents invalid data, reject early with a clear message. If `null` represents "no value," choose an appropriate way to represent absence.
 
-### Kiểm tra null và chọn giá trị mặc định
+### Checking null and picking a default value
 
 ```java
 static int quantityOrZero(Integer quantity) {
     if (quantity == null) {
         return 0;
     }
-    return quantity; // Unboxing an toàn vì nhánh null đã được xử lý
+    return quantity; // Safe unboxing because the null branch is already handled
 }
 ```
 
-Toán tử ba ngôi cũng có thể dùng sau khi kiểm tra:
+The ternary operator can also be used after checking:
 
 ```java
 Integer supplied = null;
 int quantity = supplied == null ? 0 : supplied;
 ```
 
-Chỉ dùng giá trị mặc định khi nghiệp vụ thực sự xem “không có dữ liệu” tương đương với giá trị đó. Không tự động biến `null` thành `0`, `false` hoặc một giá trị sentinel nếu điều đó làm mất ý nghĩa khác biệt giữa “không biết”, “không được cung cấp” và “giá trị bằng không”.
+Use a default value only when business rules genuinely treat "no data" as equivalent to that value. Do not automatically turn `null` into `0`, `false`, or a sentinel value if doing so erases the distinction between "unknown," "not provided," and "zero."
 
-### Từ chối null ngay tại biên API
+### Rejecting null right at the API boundary
 
-Nếu phương thức yêu cầu bắt buộc một giá trị, hãy kiểm tra rõ ràng:
+If a method requires a value, check explicitly:
 
 ```java
 import java.util.Objects;
@@ -171,11 +171,11 @@ final class RequireNonNullExample {
 }
 ```
 
-`Objects.requireNonNull` trả về reference nếu khác null và ném `NullPointerException` với thông báo đã chọn nếu null. Sau phép kiểm tra, việc gán sang `int` thực hiện unboxing an toàn. Cách này làm hợp đồng phương thức dễ hiểu hơn so với để lỗi xuất hiện ở một phép tính xa phía dưới.
+`Objects.requireNonNull` returns the reference if non-null and throws `NullPointerException` with the chosen message if null. After the check, assigning to `int` performs safe unboxing. This makes the method contract easier to understand than letting an error surface in a calculation far below.
 
-### Dùng Boolean một cách tường minh
+### Using Boolean explicitly
 
-Nếu `Boolean` có ba trạng thái nghiệp vụ (`true`, `false`, `null`), hãy xử lý đủ cả ba:
+If a `Boolean` has three business states (`true`, `false`, `null`), handle all three:
 
 ```java
 static void process(Boolean approved) {
@@ -189,11 +189,11 @@ static void process(Boolean approved) {
 }
 ```
 
-`Boolean.TRUE.equals(approved)` và `Boolean.FALSE.equals(approved)` không unbox `approved`, nên an toàn với null. Nếu null có nghĩa giống false trong nghiệp vụ, có thể chỉ dùng `Boolean.TRUE.equals(approved)`; hãy ghi rõ ý nghĩa đó trong tên biến hoặc tài liệu API.
+`Boolean.TRUE.equals(approved)` and `Boolean.FALSE.equals(approved)` do not unbox `approved`, so they are null-safe. If null means the same as false in the business domain, you can use `Boolean.TRUE.equals(approved)` alone; document that meaning clearly in the variable name or API docs.
 
-### Dùng OptionalInt khi kết quả int có thể vắng mặt
+### Using OptionalInt when an int result may be absent
 
-Với một phương thức trả về một kết quả `int` có thể không tồn tại, `OptionalInt` là kiểu chuyên biệt đã ổn định từ Java 8:
+For a method returning an `int` result that might not exist, `OptionalInt` is a specialized type stable since Java 8:
 
 ```java
 import java.util.OptionalInt;
@@ -213,38 +213,38 @@ final class OptionalIntExample {
 }
 ```
 
-`OptionalInt` biểu diễn hai trạng thái có/không có một giá trị `int`, không cần dùng `Integer null` làm tín hiệu vắng mặt. Tương tự, Java cung cấp `OptionalLong` và `OptionalDouble`. `OptionalInt` chủ yếu phù hợp làm kiểu trả về khi thực sự cần biểu diễn “không có kết quả”; bản thân biến `OptionalInt` cũng không nên là `null`.
+`OptionalInt` represents the presence or absence of an `int` value without needing `Integer null` as an absence signal. Similarly, Java provides `OptionalLong` and `OptionalDouble`. `OptionalInt` is primarily suited as a return type when you genuinely need to express "no result"; the `OptionalInt` variable itself should also never be `null`.
 
-## 5. Boxing, unboxing và pattern matching ổn định
+## 5. Boxing, unboxing, and stable pattern matching
 
-Pattern matching với kiểu tham chiếu là cơ chế ổn định và hữu ích để kiểm tra wrapper mà không phải cast thủ công. Pattern `instanceof` được hoàn tất trong Java 16; pattern matching cho `switch` được hoàn tất trong Java 21.
+Pattern matching with reference types is a stable mechanism useful for inspecting wrappers without manual casting. Pattern `instanceof` was finalized in Java 16; pattern matching for `switch` was finalized in Java 21.
 
-### `instanceof` với wrapper pattern
+### `instanceof` with wrapper patterns
 
 ```java
 final class WrapperPatternExample {
     static int readInteger(Object value, int fallback) {
         if (value instanceof Integer number) {
-            return number; // number khác null; unboxing an toàn
+            return number; // number is non-null; safe unboxing
         }
         return fallback;
     }
 }
 ```
 
-Nếu `value` là `null`, biểu thức `value instanceof Integer number` trả về `false`; nó không ném `NullPointerException` và không khởi tạo biến pattern `number`. Nếu khớp, `number` là một reference `Integer` khác null. Khi `return number` chuyển sang kiểu trả về `int`, Java unbox reference đó an toàn.
+If `value` is `null`, the expression `value instanceof Integer number` evaluates to `false`; it does not throw `NullPointerException` and does not initialize the pattern variable `number`. When matched, `number` is a non-null `Integer` reference. When `return number` converts to the `int` return type, Java unboxes that reference safely.
 
-Wrapper pattern kiểm tra kiểu runtime của object. Ví dụ, một object chứa `Long` không khớp `Integer`, kể cả khi giá trị của nó nằm trong miền `int`. Không có chuyển đổi số ngầm từ `Long` sang `Integer` trong reference type pattern:
+A wrapper pattern checks the runtime type of the object. For example, an object holding `Long` does not match `Integer`, even if its value fits in the `int` range. There is no implicit numeric conversion from `Long` to `Integer` in a reference type pattern:
 
 ```java
 Object value = Long.valueOf(42L);
 
 if (value instanceof Integer number) {
-    // Không chạy: object thực tế là Long
+    // Does not run: actual object is Long
 }
 ```
 
-Nếu muốn chấp nhận nhiều kiểu số, hãy viết rõ từng trường hợp và chính sách chuyển đổi, bao gồm xử lý tràn số:
+If you want to accept multiple numeric types, explicitly write each case and conversion policy, including overflow handling:
 
 ```java
 final class ExplicitNumberConversionExample {
@@ -260,11 +260,11 @@ final class ExplicitNumberConversionExample {
 }
 ```
 
-`Math.toIntExact` ném `ArithmeticException` nếu `long` nằm ngoài miền `int`; điều này tránh âm thầm cắt mất bit như phép cast `(int) longValue`.
+`Math.toIntExact` throws `ArithmeticException` if `long` lies outside the `int` range; this avoids silently truncating bits like `(int) longValue`.
 
-### Pattern switch và nhãn `case null`
+### Pattern switch and the `case null` label
 
-Với pattern switch trên một selector kiểu tham chiếu, có thể xử lý null bằng nhãn `case null`:
+With a pattern switch on a reference-type selector, null can be handled with a `case null` label:
 
 ```java
 final class WrapperSwitchExample {
@@ -279,15 +279,15 @@ final class WrapperSwitchExample {
 }
 ```
 
-Đây là cách dùng pattern switch ổn định từ Java 21. Nhánh `case null` xử lý reference null trước khi các type patterns chạy. Pattern `case Integer number` chỉ khớp object `Integer` khác null; nếu cần primitive, có thể unbox biến `number` bên trong nhánh đó.
+This is stable pattern switch usage since Java 21. The `case null` branch handles a null reference before type patterns run. The pattern `case Integer number` matches only a non-null `Integer` object; if a primitive is needed, the variable `number` can be unboxed inside that branch.
 
-Một điểm dễ nhầm: `default` không tự động bắt `null`. Nếu selector là null và switch không có nhãn `case null`, switch ném `NullPointerException`, kể cả khi đã có `default` hoặc một type pattern rộng như `case Object obj`. Có thể viết `case null, default` để gộp null và mọi giá trị còn lại vào cùng một nhánh khi nghiệp vụ không cần phân biệt chúng.
+A common misconception: `default` does not automatically catch `null`. If the selector is null and the switch has no `case null` label, the switch throws `NullPointerException`, even when `default` or a broad type pattern like `case Object obj` is present. You can write `case null, default` to combine null and all remaining values into one branch when business logic does not need to distinguish them.
 
-Với selector kiểu `Byte`, `Short`, `Character` hoặc `Integer` trong cú pháp switch hằng số truyền thống, Java unbox selector để xét giá trị primitive. Nếu selector là `null`, switch ném `NullPointerException`. Khi cần phân biệt null, hãy dùng pattern switch có `case null` hoặc kiểm tra null trước switch.
+With a selector of type `Byte`, `Short`, `Character`, or `Integer` in traditional constant-switch syntax, Java unboxes the selector to inspect the primitive value. If the selector is `null`, the switch throws `NullPointerException`. When distinguishing null is required, use a pattern switch with `case null` or check for null before the switch.
 
-## 6. Các lỗi so sánh wrapper thường gặp
+## 6. Common wrapper comparison mistakes
 
-Hai biểu thức trông gần giống nhau nhưng có ngữ nghĩa khác nhau:
+Two expressions that look similar have different semantics:
 
 ```java
 final class WrapperComparisonExample {
@@ -295,14 +295,14 @@ final class WrapperComparisonExample {
         Integer left = 1000;
         Integer right = 1000;
 
-        boolean sameReference = left == right; // So sánh identity
-        boolean sameValue = left.equals(right); // So sánh giá trị wrapper
-        boolean equalsPrimitive = left == 1000; // Unboxing left rồi so sánh số
+        boolean sameReference = left == right; // Compares identity
+        boolean sameValue = left.equals(right); // Compares wrapper value
+        boolean equalsPrimitive = left == 1000; // Unboxes left then compares numbers
     }
 }
 ```
 
-`left == right` so sánh hai reference. Kết quả không phải phép so sánh giá trị số và không được dựa vào cache wrapper để làm cho nó đúng. `left.equals(right)` so sánh giá trị nhưng sẽ ném `NullPointerException` nếu `left` null. `Objects.equals(left, right)` là lựa chọn null-safe khi cần so sánh hai wrapper.
+`left == right` compares two references. The result is not a numeric value comparison and must not rely on wrapper caching to behave correctly. `left.equals(right)` compares values but throws `NullPointerException` if `left` is null. `Objects.equals(left, right)` is the null-safe option when comparing two wrappers.
 
 ```java
 import java.util.Objects;
@@ -314,51 +314,51 @@ final class NullSafeComparisonExample {
 }
 ```
 
-Ngược lại, `left == 0`, `left > 0` hoặc `left + 1` cần unbox `left` và ném `NullPointerException`. Hãy xem xét kiểu của cả hai toán hạng và ngữ cảnh chuyển đổi thay vì chỉ nhìn cú pháp `==`.
+Conversely, `left == 0`, `left > 0`, or `left + 1` requires unboxing `left` and throws `NullPointerException`. Examine the types of both operands and the conversion context rather than looking only at the `==` syntax.
 
-## 7. Primitive Patterns: trạng thái thực tế sau Java 27
+## 7. Primitive Patterns: actual status after Java 27
 
-Java 23 giới thiệu Primitive Types in Patterns, `instanceof`, and `switch` dưới dạng preview qua JEP 455. Mục tiêu là mở rộng pattern matching để làm việc với primitive types và các chuyển đổi giữa primitive với reference types. Tính năng tiếp tục được preview qua các JDK sau:
+Java 23 introduced Primitive Types in Patterns, `instanceof`, and `switch` as a preview via JEP 455. The goal was to extend pattern matching to work with primitive types and conversions between primitive and reference types. The feature continued in preview across subsequent JDKs:
 
-| JDK | JEP | Trạng thái tại bản phát hành |
+| JDK | JEP | Status in release |
 |---|---|---|
-| Java 23 | [JEP 455](https://openjdk.org/jeps/455) | Preview lần 1 |
-| Java 24 | [JEP 488](https://openjdk.org/jeps/488) | Preview lần 2 |
-| Java 25 | [JEP 507](https://openjdk.org/jeps/507) | Preview lần 3 |
-| Java 26 | [JEP 530](https://openjdk.org/jeps/530) | Preview lần 4 |
-| Java 27 | [JEP 532](https://openjdk.org/jeps/532) | Preview lần 5 |
+| Java 23 | [JEP 455](https://openjdk.org/jeps/455) | 1st preview |
+| Java 24 | [JEP 488](https://openjdk.org/jeps/488) | 2nd preview |
+| Java 25 | [JEP 507](https://openjdk.org/jeps/507) | 3rd preview |
+| Java 26 | [JEP 530](https://openjdk.org/jeps/530) | 4th preview |
+| Java 27 | [JEP 532](https://openjdk.org/jeps/532) | 5th preview |
 
-Ngày 09/11/2026, nhóm OpenJDK thông báo dừng phát triển Primitive Types in Patterns, `instanceof`, and `switch`; bản draft JEP 8393282 dự kiến làm preview lần 6 sẽ bị rút và tính năng sẽ bị loại khỏi JDK 28, kể cả khi bật `--enable-preview`. Vì vậy:
+On 09/11/2026, the OpenJDK team announced stopping development of Primitive Types in Patterns, `instanceof`, and `switch`; draft JEP 8393282 planned as the 6th preview will be withdrawn and the feature will be removed from JDK 28, even with `--enable-preview`. Therefore:
 
-- Không xem primitive patterns là tính năng Java ổn định.
-- Không đưa cú pháp primitive pattern từ các bản preview vào mã mới cần nâng cấp qua JDK 28.
-- Không giả định `--enable-preview` của JDK 28 sẽ giữ lại tính năng này.
-- Dùng wrapper reference patterns, `case null`, kiểm tra null và chuyển đổi số tường minh như các phần trước.
+- Do not treat primitive patterns as a stable Java feature.
+- Do not include primitive pattern syntax from preview releases in new code that needs to upgrade through JDK 28.
+- Do not assume `--enable-preview` in JDK 28 will keep this feature available.
+- Use wrapper reference patterns, `case null`, null checks, and explicit numeric conversions as shown in the preceding sections.
 
-JEP 455–532 vẫn có giá trị để hiểu lịch sử thiết kế và mã thử nghiệm cũ. Chúng không phải hướng dẫn triển khai hiện hành. Thông báo rút tính năng cũng đề cập một hướng thiết kế khác là Constant Patterns; đây là công việc thiết kế riêng, không phải một API ổn định thay thế mà ứng dụng có thể sử dụng ngay.
+JEP 455–532 remain valuable for understanding design history and legacy experimental code. They are not current implementation guidance. The withdrawal announcement also mentioned another design direction called Constant Patterns; this is separate design work, not a stable replacement API that applications can use right away.
 
-## 8. Hướng dẫn áp dụng
+## 8. Usage guidelines
 
-- Dùng primitive khi giá trị luôn hiện diện và không cần biểu diễn trạng thái thiếu.
-- Dùng wrapper khi API, collection hoặc mô hình dữ liệu cần reference type hay cần biểu diễn null có chủ đích.
-- Kiểm tra null trước mọi phép toán, điều kiện hoặc lời gọi có thể tự unbox wrapper.
-- Dùng `Objects.requireNonNull` nếu null vi phạm hợp đồng; dùng giá trị mặc định chỉ khi nghiệp vụ xác định rõ cách thay thế.
-- Dùng `Boolean.TRUE.equals(value)` khi chỉ cần biết trạng thái true và muốn null được xem là không true; kiểm tra đủ ba trạng thái nếu null có ý nghĩa riêng.
-- Dùng `OptionalInt`, `OptionalLong` hoặc `OptionalDouble` cho kết quả primitive có thể vắng mặt ở API trả về.
-- Dùng `instanceof Integer number` hoặc pattern switch trên wrapper để kiểm tra object; nhớ rằng pattern này không chuyển đổi mọi loại `Number` sang primitive.
-- Dùng `Objects.equals` hoặc `equals` để so sánh wrapper theo giá trị; không dùng `==` giữa hai wrapper để so sánh số.
-- Dùng `IntStream`, `LongStream`, `DoubleStream` hoặc mảng primitive trong pipeline tính toán chuyên về số để tránh boxing không cần thiết.
-- Xem Primitive Types in Patterns là preview đã bị rút khỏi lộ trình JDK 28, không phải nền tảng cho mã mới.
+- Use primitives when a value is always present and does not need to represent an absent state.
+- Use wrappers when APIs, collections, or data models require a reference type or need to represent null intentionally.
+- Check for null before any operation, condition, or call that could auto-unbox a wrapper.
+- Use `Objects.requireNonNull` if null violates the contract; use a default value only when business logic clearly specifies the substitution.
+- Use `Boolean.TRUE.equals(value)` when you only need to know the true state and want null treated as not true; check all three states if null has its own meaning.
+- Use `OptionalInt`, `OptionalLong`, or `OptionalDouble` for potentially absent primitive results in return APIs.
+- Use `instanceof Integer number` or a pattern switch on wrappers to check objects; remember this pattern does not convert arbitrary `Number` types to primitives.
+- Use `Objects.equals` or `equals` to compare wrappers by value; do not use `==` between two wrappers for numeric comparison.
+- Use `IntStream`, `LongStream`, `DoubleStream`, or primitive arrays in numerically intensive pipelines to avoid unnecessary boxing.
+- Treat Primitive Types in Patterns as a preview withdrawn from the JDK 28 roadmap, not as a foundation for new code.
 
-## Kết luận
+## Conclusion
 
-Boxing và unboxing tiếp tục là một phần ổn định của Java, nhưng wrapper có thể null và unboxing null luôn gây `NullPointerException`. Pattern matching ổn định với wrapper giúp kiểm tra kiểu và loại trừ null một cách rõ ràng; pattern switch còn cho phép xử lý null bằng `case null`. Primitive Patterns từng được preview từ Java 23 đến Java 27 nhưng đã bị OpenJDK dừng phát triển và lên kế hoạch loại khỏi JDK 28. Với mã hiện đại, hãy giữ ranh giới primitive/reference rõ ràng, xử lý null trước khi unboxing và dùng các pattern tham chiếu đã ổn định.
+Boxing and unboxing continue to be a stable part of Java, yet wrappers can be null and unboxing null always triggers `NullPointerException`. Stable pattern matching with wrappers helps check types and eliminate null cleanly; pattern switch also allows handling null via `case null`. Primitive Patterns was previewed from Java 23 to Java 27, but OpenJDK stopped development and scheduled its removal from JDK 28. For modern code, keep primitive/reference boundaries clear, handle null before unboxing, and use finalized reference patterns.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 27 — §5.1.7 Boxing Conversion và §5.1.8 Unboxing Conversion](https://docs.oracle.com/javase/specs/jls/se27/html/jls-5.html#jls-5.1.7)
+- [Java Language Specification, Java SE 27 — §5.1.7 Boxing Conversion and §5.1.8 Unboxing Conversion](https://docs.oracle.com/javase/specs/jls/se27/html/jls-5.html#jls-5.1.7)
 - [Java Language Specification, Java SE 27 — §15.20.2 The `instanceof` Operator](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html#jls-15.20.2)
-- [Oracle Java 27 — Pattern Matching with `switch`, mục Null case Labels](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html)
+- [Oracle Java 27 — Pattern Matching with `switch`, Null case Labels section](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html)
 - [Oracle Java 27 — Type Patterns](https://docs.oracle.com/en/java/javase/27/language/type-patterns.html)
 - [JEP 394 — Pattern Matching for `instanceof` (Final)](https://openjdk.org/jeps/394)
 - [JEP 441 — Pattern Matching for `switch` (Final)](https://openjdk.org/jeps/441)

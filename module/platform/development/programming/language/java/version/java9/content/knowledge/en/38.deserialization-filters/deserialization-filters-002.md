@@ -1,94 +1,94 @@
-# Xác định loại dữ liệu được phép trước khi nhận đầu vào
+# Defining Allowed Data Types Before Accepting Input
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao dữ liệu Java Serialization cần được lọc trước khi khôi phục object.
-- Dùng \`ObjectInputFilter\` để lập allow-list các class được phép deserialize.
-- Giới hạn độ sâu object graph, số reference, kích thước stream và độ dài array.
-- Phân biệt \`ALLOWED\`, \`REJECTED\` và \`UNDECIDED\`.
-- Gắn filter cho từng \`ObjectInputStream\` hoặc cấu hình filter toàn JVM.
-- Hiểu vai trò của filter factory trong ứng dụng có nhiều context.
-- Nhận biết những giới hạn của serialization filtering và kiểm tra dữ liệu sau khi deserialize.
+- Explain why Java Serialization data must be filtered before restoring objects.
+- Use `ObjectInputFilter` to build an allowlist of classes permitted for deserialization.
+- Limit object graph depth, reference count, stream size, and array length.
+- Distinguish between `ALLOWED`, `REJECTED`, and `UNDECIDED`.
+- Attach a filter to an individual `ObjectInputStream` or configure a JVM-wide filter.
+- Understand the role of a filter factory in applications with multiple contexts.
+- Recognize the limitations of serialization filtering and validate data after deserialization.
 
-## 1. Vì sao phải xác định kiểu dữ liệu được phép?
+## 1. Why Must Allowed Data Types Be Defined?
 
-Java Serialization có thể khôi phục một object graph từ byte stream bằng \`ObjectInputStream\`. Khi đọc stream, runtime có thể phải nạp class, cấp phát object và thực hiện các hook serialization do class định nghĩa, chẳng hạn \`readObject\`, \`readExternal\` hoặc \`readResolve\`.
+Java Serialization can restore an object graph from a byte stream using `ObjectInputStream`. When reading the stream, the runtime may have to load classes, allocate objects, and execute serialization hooks defined by classes, such as `readObject`, `readExternal`, or `readResolve`.
 
-Nếu ứng dụng nhận serialized data từ nguồn không đáng tin, việc cho phép stream tự quyết định class nào được khôi phục có thể mở đường cho gadget chain, thực thi hành vi ngoài dự kiến hoặc tiêu thụ quá nhiều tài nguyên.
+If an application receives serialized data from an untrusted source, letting the stream decide which classes are restored can open the door to gadget chains, unintended behavior execution, or excessive resource consumption.
 
-Một cách phòng vệ là xác định trước hợp đồng dữ liệu của từng điểm nhận: endpoint hoặc thành phần đó thực sự cần những class nào, những object graph có cấu trúc ra sao và giới hạn tài nguyên nào là hợp lý. Khi đọc stream, filter kiểm tra các class và chỉ số của object graph theo chính sách này.
+A defensive approach is to define the data contract of each receiving point up front: which classes that endpoint or component actually needs, what structure the object graphs have, and what resource limits are reasonable. While reading the stream, the filter checks classes and object graph metrics against this policy.
 
-Java 9 bổ sung \`ObjectInputFilter\` (JEP 290) để lọc dữ liệu trong quá trình deserialization. API này vẫn có trong JDK hiện hành. Java 17 bổ sung filter factory theo JEP 415 để chọn hoặc kết hợp filter theo context.
+Java 9 added `ObjectInputFilter` (JEP 290) to filter data during deserialization. This API remains present in current JDKs. Java 17 added filter factories per JEP 415 to select or combine filters by context.
 
-**Lưu ý:** filter được gọi khi \`ObjectInputStream\` đang đọc và khôi phục object graph. Nó không phải bộ lọc mạng chạy trước khi byte được nhận từ socket. Nếu cần giới hạn tổng kích thước request trước khi đọc stream, hãy đặt giới hạn ở tầng transport hoặc input stream riêng.
+**Note:** The filter is invoked while `ObjectInputStream` is reading and restoring the object graph. It is not a network filter running before bytes are received from a socket. If you need to limit total request size before reading the stream, enforce limits at the transport layer or with a dedicated input stream.
 
-## 2. ObjectInputFilter kiểm tra những gì?
+## 2. What Does ObjectInputFilter Check?
 
-\`ObjectInputFilter\` thuộc package \`java.io\` và là functional interface. Ứng dụng cung cấp một hàm \`checkInput(FilterInfo)\` để quyết định một class hoặc trạng thái object graph có được phép tiếp tục hay không.
+`ObjectInputFilter` belongs to package `java.io` and is a functional interface. An application provides a `checkInput(FilterInfo)` function to decide whether a class or object graph state is allowed to proceed.
 
-Thông tin filter nhận được qua \`ObjectInputFilter.FilterInfo\`:
+Information the filter receives through `ObjectInputFilter.FilterInfo`:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| \`serialClass()\` | Class đang được kiểm tra; có thể là \`null\` ở lần callback chỉ cung cấp metric |
-| \`arrayLength()\` | Độ dài array; giá trị âm nếu lần kiểm tra không dành cho array |
-| \`depth()\` | Độ sâu của object graph tại thời điểm kiểm tra |
-| \`references()\` | Số object/reference đã được đọc trong stream |
-| \`streamBytes()\` | Số byte stream đã được tiêu thụ tại thời điểm kiểm tra |
+| `serialClass()` | The class being checked; may be `null` on a metric-only callback |
+| `arrayLength()` | Array length; negative value if the check is not for an array |
+| `depth()` | Depth of the object graph at the time of the check |
+| `references()` | Number of objects/references already read from the stream |
+| `streamBytes()` | Number of stream bytes consumed at the time of the check |
 
-Nhờ đó, filter có thể kiểm tra cả **loại dữ liệu** lẫn **mức tiêu thụ tài nguyên**. Một class nằm trong allow-list vẫn có thể bị từ chối nếu graph quá sâu, có quá nhiều reference, array quá lớn hoặc stream vượt giới hạn.
+As a result, the filter can check both **data types** and **resource consumption**. A class on the allowlist can still be rejected if the graph is too deep, has too many references, has an oversized array, or exceeds the stream limit.
 
-Filter không kiểm tra mọi giá trị field theo nghiệp vụ. Ví dụ, nó không tự xác minh \`quantity > 0\`, định dạng mã đơn hàng hay chuỗi có hợp lệ với domain hay không. Các điều kiện đó phải được kiểm tra sau khi object đã được deserialize.
+The filter does not check all business field values. For instance, it does not automatically verify `quantity > 0`, order code format, or whether a string is domain-valid. Those conditions must be checked after the object has been deserialized.
 
-## 3. Ba trạng thái của filter
+## 3. The Three Filter Statuses
 
-\`checkInput\` trả về một trong ba giá trị:
+`checkInput` returns one of three values:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| \`ALLOWED\` | Filter này chấp thuận class hoặc metric đang xét |
-| \`REJECTED\` | Từ chối; thao tác đọc object sẽ thất bại |
-| \`UNDECIDED\` | Filter này không đưa ra quyết định |
+| `ALLOWED` | This filter approves the class or metric under evaluation |
+| `REJECTED` | Rejected; the object read operation will fail |
+| `UNDECIDED` | This filter makes no decision |
 
-Điểm dễ nhầm là \`UNDECIDED\` **không đồng nghĩa với từ chối**. Nếu filter duy nhất trả về \`UNDECIDED\` cho một class, quá trình deserialization có thể tiếp tục.
+A common point of confusion is that `UNDECIDED` **is not equivalent to rejection**. If the only active filter returns `UNDECIDED` for a class, deserialization can continue.
 
-Với một allow-list nghiêm ngặt:
+For a strict allowlist:
 
-- Trả \`ALLOWED\` cho class được liệt kê rõ ràng.
-- Trả \`REJECTED\` cho class khác.
-- Khi \`serialClass()\` là \`null\`, không có class để so sánh; có thể trả \`UNDECIDED\` sau khi đã kiểm tra các metric.
+- Return `ALLOWED` for explicitly listed classes.
+- Return `REJECTED` for other classes.
+- When `serialClass()` is `null`, there is no class to compare; you may return `UNDECIDED` after checking metrics.
 
-Nếu filter trả \`REJECTED\`, \`ObjectInputStream.readObject()\` ném \`InvalidClassException\`. Không bắt lỗi rồi tiếp tục đọc object từ cùng stream như thể graph vẫn đáng tin cậy.
+If the filter returns `REJECTED`, `ObjectInputStream.readObject()` throws `InvalidClassException`. Do not catch the error and continue reading objects from the same stream as if the graph were still trustworthy.
 
-## 4. Xây dựng allow-list theo hợp đồng dữ liệu
+## 4. Building an Allowlist From the Data Contract
 
-Allow-list nên liệt kê đúng những kiểu dữ liệu mà thành phần nhận thực sự cần. Ví dụ, một endpoint chỉ nhận \`InputRecord\` thì không nên cho phép toàn bộ package ứng dụng hoặc mọi class trong classpath.
+An allowlist should enumerate the exact data types the receiving component actually requires. For example, an endpoint that only accepts `InputRecord` should not allow an entire application package or every class on the classpath.
 
 ~~~java
 Set<Class<?>> allowed = new HashSet<>();
 allowed.add(InputRecord.class);
 ~~~
 
-Khi object có field tham chiếu đến một class khác, class đó cũng có thể xuất hiện trong object graph và cần được xem xét riêng. Với array, filter nhận được array class và độ dài; chỉ cho phép array có component type phù hợp với hợp đồng dữ liệu.
+When an object has fields referencing another class, that class may also appear in the object graph and must be evaluated separately. For arrays, the filter receives the array class and length; only allow arrays whose component type fits the data contract.
 
-Không nên thêm một package rộng vào allow-list chỉ để làm lỗi deserialize biến mất. Mỗi class được thêm vào làm tăng bề mặt hành vi có thể được kích hoạt khi khôi phục object. Đặc biệt thận trọng với class có custom serialization hook, collection phức tạp hoặc phụ thuộc thư viện.
+Do not add a broad package to the allowlist just to make deserialization errors go away. Every added class increases the surface area of behavior that can be triggered during object restoration. Exercise particular caution with classes that have custom serialization hooks, complex collections, or library dependencies.
 
-Primitive field không tạo object class riêng trong graph. Trong ObjectInputStream hiện hành, String được xử lý như primitive đối với filter và không kích hoạt callback checkInput. Vì vậy, allow-list không kiểm tra nội dung hoặc độ dài từng chuỗi; dùng streamBytes để giới hạn tổng bytes đã đọc và kiểm tra chuỗi theo nghiệp vụ sau deserialize.
+Primitive fields do not create separate object classes in the graph. In current `ObjectInputStream` implementations, `String` is handled like a primitive with respect to filtering and does not trigger a `checkInput` callback. Therefore, an allowlist does not inspect the contents or length of individual strings; use `streamBytes` to limit total bytes read and validate strings against business rules after deserialization.
 
-## 5. Kết hợp allow-list với giới hạn object graph
+## 5. Combining an Allowlist With Object Graph Limits
 
-Chỉ kiểm tra class là chưa đủ. Một graph có thể chỉ gồm class hợp lệ nhưng vẫn tiêu thụ quá nhiều bộ nhớ hoặc thời gian.
+Checking classes alone is not enough. A graph containing only valid classes can still consume excessive memory or time.
 
-Các giới hạn thường dùng:
+Commonly used limits:
 
-- **Depth:** giới hạn số tầng object lồng nhau.
-- **References:** giới hạn tổng số object/reference trong graph.
-- **Stream bytes:** giới hạn số byte đã đọc.
-- **Array length:** giới hạn số phần tử của mỗi array.
+- **Depth:** limits the number of nested object levels.
+- **References:** limits the total number of objects/references in the graph.
+- **Stream bytes:** limits the number of bytes read.
+- **Array length:** limits the number of elements in each array.
 
-Ví dụ chính sách:
+Policy example:
 
 ~~~java
 private static final long MAX_DEPTH = 8;
@@ -97,13 +97,13 @@ private static final long MAX_STREAM_BYTES = 64 * 1024;
 private static final long MAX_ARRAY_LENGTH = 256;
 ~~~
 
-Các con số chỉ là ví dụ. Hãy chọn theo schema, kích thước request hợp lệ và giới hạn tài nguyên của ứng dụng. Không có một bộ giới hạn chung phù hợp với mọi hệ thống.
+These numbers are examples only. Choose them based on your schema, valid request sizes, and the application's resource limits. There is no single set of limits suitable for every system.
 
-Nếu filter phát hiện metric vượt ngưỡng, trả \`REJECTED\` ngay cả khi class đang xét nằm trong allow-list.
+If the filter detects a metric exceeding its threshold, return `REJECTED` even when the class being checked is on the allowlist.
 
-## 6. Gắn filter cho một ObjectInputStream
+## 6. Attaching a Filter to an ObjectInputStream
 
-Với một điểm nhận có hợp đồng riêng, thường dễ kiểm soát nhất khi gắn filter ngay sau khi tạo \`ObjectInputStream\` và trước lần gọi \`readObject()\` đầu tiên:
+For a receiving point with its own contract, it is usually easiest to control by attaching the filter immediately after creating `ObjectInputStream` and before the first `readObject()` call:
 
 ~~~java
 try (ObjectInputStream input =
@@ -114,13 +114,13 @@ try (ObjectInputStream input =
 }
 ~~~
 
-\`setObjectInputFilter\` chỉ được gọi một lần cho stream và phải được gọi trước khi đọc object. Vì vậy, hãy thiết lập chính sách ngay khi tạo stream, trước khi chuyển stream cho code khác.
+`setObjectInputFilter` can only be called once per stream and must be called before reading objects. Therefore, establish the policy as soon as you create the stream, before passing the stream to other code.
 
-Có thể đọc lại filter hiện tại bằng \`getObjectInputFilter()\` để chẩn đoán. Nếu một filter factory được cấu hình cho JVM, filter thực tế của stream là kết quả mà factory trả về.
+You can read back the current filter using `getObjectInputFilter()` for diagnostics. If a filter factory is configured for the JVM, the effective filter of the stream is the result returned by the factory.
 
-## 7. Ví dụ hoàn chỉnh: chỉ nhận InputRecord và giới hạn graph
+## 7. Complete Example: Accepting Only InputRecord and Limiting the Graph
 
-Tạo file **SerializationAllowListDemo.java**:
+Create the file **SerializationAllowListDemo.java**:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -242,14 +242,14 @@ public class SerializationAllowListDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out SerializationAllowListDemo.java
 java -cp out SerializationAllowListDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 allowed type = InputRecord
@@ -257,22 +257,22 @@ unexpected type rejected = true
 excessive depth rejected = true
 ~~~
 
-Ví dụ cho thấy ba trường hợp:
+The example demonstrates three cases:
 
-1. \`InputRecord\` nằm trong allow-list và graph nằm trong giới hạn nên được chấp nhận.
-2. \`UnexpectedPayload\` không nằm trong allow-list nên bị từ chối.
-3. Chuỗi \`InputRecord\` lồng nhau vượt \`MAX_DEPTH\` nên bị từ chối dù từng node đều thuộc class được phép.
+1. `InputRecord` is on the allowlist and the graph is within limits, so it is accepted.
+2. `UnexpectedPayload` is not on the allowlist, so it is rejected.
+3. The nested `InputRecord` chain exceeds `MAX_DEPTH`, so it is rejected even though every node belongs to an allowed class.
 
-Cùng ví dụ tương thích Java 9 vì \`ObjectInputFilter\` và \`ObjectInputStream.setObjectInputFilter\` có từ Java 9:
+The same example is compatible with Java 9 because `ObjectInputFilter` and `ObjectInputStream.setObjectInputFilter` have existed since Java 9:
 
 ~~~bash
 javac --release 9 -Xlint:all -d out9 SerializationAllowListDemo.java
 java -cp out9 SerializationAllowListDemo
 ~~~
 
-## 8. Pattern filter và cấu hình toàn JVM
+## 8. Pattern Filters and JVM-Wide Configuration
 
-Với chính sách đơn giản, có thể tạo filter từ chuỗi pattern bằng:
+For simple policies, a filter can be created from a pattern string via:
 
 ~~~java
 ObjectInputFilter filter =
@@ -281,108 +281,107 @@ ObjectInputFilter filter =
                 + "maxbytes=65536;maxarray=256;!*");
 ~~~
 
-Một pattern filter có thể chỉ định:
+A pattern filter can specify:
 
-- Tên class hoặc package được phép.
-- Pattern từ chối class cụ thể.
-- \`maxdepth\`, \`maxrefs\`, \`maxbytes\` và \`maxarray\`.
-- \`!*\` để từ chối những class không khớp pattern cho phép trước đó.
+- Allowed class or package names.
+- Patterns rejecting specific classes.
+- `maxdepth`, `maxrefs`, `maxbytes`, and `maxarray`.
+- `!*` to reject classes not matched by preceding allow patterns.
 
-Cần thiết kế thứ tự pattern cẩn thận. Package pattern rộng có thể vô tình cho phép class không cần thiết. Với allow-list nhỏ và cần kiểm tra theo logic riêng, custom filter thường rõ ràng hơn.
+Pattern ordering must be designed carefully. Broad package patterns can inadvertently permit unnecessary classes. For small allowlists or custom logic checks, a custom filter is often clearer.
 
-Có thể cấu hình filter JVM-wide bằng system property khi khởi động:
+A JVM-wide filter can be configured via a system property at startup:
 
 ~~~bash
 java -Djdk.serialFilter="com.example.dto.*;maxdepth=8;maxrefs=100;maxbytes=65536;maxarray=256;!*" -jar app.jar
 ~~~
 
-Hoặc thiết lập trong code trước khi tạo các stream:
+Or set in code before streams are created:
 
 ~~~java
 ObjectInputFilter.Config.setSerialFilter(filter);
 ~~~
 
-Filter JVM-wide chỉ được cấu hình một lần. Việc filtering không tự bật nếu ứng dụng không cấu hình filter hoặc filter factory.
+The JVM-wide filter can only be configured once. Filtering is not enabled automatically if the application does not configure a filter or filter factory.
 
-## 9. Filter factory và chính sách theo context
+## 9. Filter Factory and Context-Specific Policies
 
-Một ứng dụng có thể có nhiều điểm deserialize với các hợp đồng khác nhau. Ví dụ, một module nhận \`OrderRequest\`, module khác nhận \`AuditEvent\`. Một allow-list toàn JVM có thể quá rộng cho từng context hoặc quá hẹp cho một số thư viện.
+An application may have multiple deserialization points with different contracts. For example, one module accepts `OrderRequest`, while another accepts `AuditEvent`. A single JVM-wide allowlist may be too broad for each individual context or too narrow for certain libraries.
 
-Java 17 bổ sung API filter factory qua \`ObjectInputFilter.Config.setSerialFilterFactory\` và property \`jdk.serialFilterFactory\` (JEP 415). Factory được gọi khi tạo \`ObjectInputStream\` và khi filter của stream được thiết lập. Nó nhận filter hiện tại cùng filter được yêu cầu, rồi quyết định filter cuối cùng cho stream.
+Java 17 added the filter factory API via `ObjectInputFilter.Config.setSerialFilterFactory` and the `jdk.serialFilterFactory` property (JEP 415). The factory is invoked when an `ObjectInputStream` is created and when the stream's filter is set. It receives the current filter and the requested filter, then decides the final filter for the stream.
 
-Factory có thể dùng context của ứng dụng — ví dụ thread-local, module, class loader hoặc caller — để chọn chính sách. Khi cần bảo đảm filter toàn JVM và filter riêng từng stream đều được áp dụng, hãy thiết kế factory để kết hợp chúng một cách tường minh.
+The factory can use application context—such as thread-local, module, class loader, or caller—to choose a policy. When you need to ensure both the JVM-wide filter and stream-specific filters are applied, design the factory to combine them explicitly.
 
-Không giả định filter JVM-wide và filter gắn bằng \`setObjectInputFilter\` luôn tự động được hợp nhất. Built-in factory mặc định cung cấp filter tĩnh khi tạo stream và có thể thay thế nó khi gắn filter stream-specific. Nếu hệ thống cần chính sách kết hợp, phải cấu hình factory phù hợp và kiểm thử đường đi đó.
+Do not assume the JVM-wide filter and a filter attached via `setObjectInputFilter` are always automatically merged. The default built-in factory supplies the static filter on stream creation and can replace it when a stream-specific filter is attached. If the system requires a combined policy, configure an appropriate factory and test that path.
 
-Java 17 cũng bổ sung các tiện ích như \`ObjectInputFilter.merge(...)\` và \`ObjectInputFilter.rejectUndecidedClass(...)\`. Chúng hỗ trợ xây dựng composite filter và chính sách từ chối class chưa được quyết định, nhưng không tự chọn allow-list thay cho ứng dụng.
+Java 17 also added utilities such as `ObjectInputFilter.merge(...)` and `ObjectInputFilter.rejectUndecidedClass(...)`. They assist in building composite filters and policies that reject undecided classes, but they do not select the allowlist on behalf of the application.
 
-## 10. Những gì serialization filter không bảo đảm
+## 10. What Serialization Filters Do Not Guarantee
 
-Serialization filtering là một lớp phòng vệ quan trọng, nhưng không phải sandbox và không biến việc deserialize dữ liệu không tin cậy thành an toàn tuyệt đối.
+Serialization filtering is an important defensive layer, but it is not a sandbox and does not make deserializing untrusted data completely safe.
 
-- Filter không xác thực nội dung nghiệp vụ của field. Hãy kiểm tra dữ liệu sau khi deserialize.
-- Filter không thay thế giới hạn byte ở tầng network hoặc file trước khi đọc.
-- Filter không ngăn hành vi nguy hiểm bên trong class mà bạn đã cho phép. Hãy chỉ allow class có serialization hook đã được kiểm tra.
-- Filter không bảo đảm mọi lỗ hổng trong thư viện hoặc ứng dụng đều được ngăn chặn.
-- Filter chỉ áp dụng cho Java Object Serialization qua \`ObjectInputStream\`; nó không tự lọc JSON, XML, YAML hay protocol khác.
-- Filter không thay thế xác thực nguồn gửi, integrity, authorization hoặc mã hóa transport.
+- Filters do not validate business contents of fields. Validate data after deserialization.
+- Filters do not replace byte limits at the network or file layer prior to reading.
+- Filters do not prevent dangerous behavior inside classes you have allowed. Only allow classes whose serialization hooks have been audited.
+- Filters do not guarantee that all vulnerabilities in libraries or the application are prevented.
+- Filters apply only to Java Object Serialization via `ObjectInputStream`; they do not automatically filter JSON, XML, YAML, or other protocols.
+- Filters do not replace sender authentication, integrity checks, authorization, or transport encryption.
 
-Nếu có thể thiết kế giao thức mới, ưu tiên định dạng dữ liệu rõ schema và parser có giới hạn. Tránh nhận Java serialized object từ người dùng hoặc hệ thống bên ngoài khi không có lý do tương thích thực sự.
+When designing new protocols, prefer data formats with an explicit schema and bounded parsers. Avoid accepting Java serialized objects from users or external systems when there is no genuine compatibility reason.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-### Nghĩ filtering tự bật mặc định
+### Assuming Filtering Is Enabled by Default
 
-Không có filter được cấu hình thì \`ObjectInputStream\` không tự có allow-list ứng dụng. Hãy cấu hình stream-specific hoặc JVM-wide policy.
+Without a configured filter, `ObjectInputStream` does not automatically have an application allowlist. Configure a stream-specific or JVM-wide policy.
 
-### Trả UNDECIDED cho class không nhận diện
+### Returning UNDECIDED for Unrecognized Classes
 
-\`UNDECIDED\` không phải từ chối. Với strict allow-list, class không nằm trong danh sách phải trả \`REJECTED\`.
+`UNDECIDED` is not rejection. For a strict allowlist, classes outside the list must return `REJECTED`.
 
-### Chỉ kiểm tra class mà bỏ qua kích thước graph
+### Checking Only Classes While Ignoring Graph Size
 
-Một graph chỉ chứa class hợp lệ vẫn có thể quá sâu, có quá nhiều reference hoặc array quá lớn. Luôn đặt resource limits phù hợp.
+A graph containing only valid classes can still be too deep, have too many references, or contain oversized arrays. Always set appropriate resource limits.
 
-### Cho phép toàn bộ package để sửa lỗi deserialize
+### Allowing an Entire Package to Fix Deserialization Errors
 
-Package có thể chứa class không cần thiết hoặc có serialization hook phức tạp. Hãy allow đúng các DTO cần thiết.
+A package may contain unnecessary classes or classes with complex serialization hooks. Allow only the specific DTOs required.
 
-### Gắn filter sau lần readObject đầu tiên
+### Attaching the Filter After the First readObject
 
-\`setObjectInputFilter\` phải được gọi trước khi đọc object và chỉ được gọi một lần cho stream. Hãy gắn ngay sau khi tạo stream.
+`setObjectInputFilter` must be called before reading objects and can only be called once per stream. Attach it immediately after creating the stream.
 
-### Nghĩ filter kiểm tra mọi field value
+### Assuming Filters Validate Every Field Value
 
-Filter kiểm tra class và metric graph, không thay thế validation của domain. Kiểm tra range, length, format và invariant sau khi deserialize.
+Filters check classes and graph metrics; they do not replace domain validation. Check ranges, lengths, formats, and invariants after deserialization.
 
-### Cho rằng filter stream luôn kết hợp với global filter
+### Assuming Stream Filters Always Combine With Global Filters
 
-Cách kết hợp phụ thuộc filter factory. Hãy cấu hình factory và kiểm thử rõ ràng nếu cần enforce cả hai chính sách.
+Combination behavior depends on the filter factory. Configure a factory and test explicitly if both policies must be enforced.
 
-### Coi allow-list là bảo đảm an toàn tuyệt đối
+### Treating an Allowlist as an Absolute Safety Guarantee
 
-Class được phép vẫn có thể chứa custom serialization logic. Giảm số class được phép, xem xét hook và tránh deserialize dữ liệu không tin cậy nếu có thể.
+Allowed classes may still contain custom serialization logic. Minimize the number of allowed classes, review hooks, and avoid deserializing untrusted data when possible.
 
 ## 12. Checklist
 
-- [ ] Đã xác định chính xác DTO và class cần khôi phục tại điểm nhận.
-- [ ] Đã tạo allow-list nhỏ theo hợp đồng dữ liệu.
-- [ ] Đã trả \`REJECTED\` cho class ngoài allow-list.
-- [ ] Đã xử lý \`serialClass() == null\` như callback metric, không nhầm với class được cho phép.
-- [ ] Đã đặt giới hạn depth, references, stream bytes và array length.
-- [ ] Đã gọi \`setObjectInputFilter\` trước lần đọc object đầu tiên.
-- [ ] Đã biết filter JVM-wide không tự được bật nếu chưa cấu hình.
-- [ ] Đã hiểu filter factory Java 17+ và chính sách kết hợp filter.
-- [ ] Đã validate field value và invariant sau khi deserialize.
-- [ ] Đã xem xét serialization hook của từng class được allow.
-- [ ] Đã tránh deserialize dữ liệu không tin cậy khi có định dạng thay thế phù hợp.
-- [ ] Đã biên dịch và chạy ví dụ bằng Java 9+.
+- [ ] Identified the exact DTOs and classes that need to be restored at the receiving point.
+- [ ] Created a small allowlist matching the data contract.
+- [ ] Returned `REJECTED` for classes outside the allowlist.
+- [ ] Handled `serialClass() == null` as a metric callback rather than mistaking it for an allowed class.
+- [ ] Set limits for depth, references, stream bytes, and array length.
+- [ ] Called `setObjectInputFilter` before the first object read.
+- [ ] Verified that a JVM-wide filter is not enabled automatically unless configured.
+- [ ] Understood the Java 17+ filter factory and filter combination policy.
+- [ ] Validated field values and invariants after deserialization.
+- [ ] Audited serialization hooks of every allowed class.
+- [ ] Avoided deserializing untrusted data when an appropriate alternative format is available.
+- [ ] Compiled and ran the example with Java 9+.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Java SE 25 API: ObjectInputFilter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectInputFilter.html)
 - [Java SE 25 API: ObjectInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectInputStream.html)
 - [Java SE 25 Guide: Java Serialization Filters](https://docs.oracle.com/en/java/javase/25/core/java-serialization-filters.html)
 - [JEP 290: Filter Incoming Serialization Data](https://openjdk.org/jeps/290)
 - [JEP 415: Context-Specific Deserialization Filters](https://openjdk.org/jeps/415)
-

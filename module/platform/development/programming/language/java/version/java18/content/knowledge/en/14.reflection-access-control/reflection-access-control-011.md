@@ -1,78 +1,78 @@
-# `--add-opens` theo đúng module và package khi cần cấu hình tích hợp được xác định rõ
+# `--add-opens` by Exact Module and Package for Well-Defined Integration Configurations
 
-## 1. Khi nào một tích hợp reflection cần `--add-opens`?
+## 1. When Does a Reflection Integration Need `--add-opens`?
 
-Khi ứng dụng Java dùng reflection để đọc field private, gọi method không public hoặc khởi tạo class qua constructor bị hạn chế truy cập, việc có đối tượng `Field`, `Method` hay `Constructor` **không đồng nghĩa** với việc được phép sử dụng member đó. Java Platform Module System (JPMS) kiểm soát khả năng truy cập xuyên ranh giới module.
+When a Java application uses reflection to read private fields, invoke non-public methods, or instantiate classes via access-restricted constructors, having a `Field`, `Method`, or `Constructor` object **does not mean** having permission to use that member. The Java Platform Module System (JPMS) governs accessibility across module boundaries.
 
-Trên JDK hiện đại, nếu một library hoặc framework cần *deep reflection* vào package của **named module** khác, package đó phải được mở phù hợp. Có hai cách chính:
+On modern JDKs, if a library or framework needs *deep reflection* into a package of another **named module**, that package must be appropriately opened. There are two main approaches:
 
-- Khi **sở hữu module nguồn**, khai báo `opens` hoặc `opens ... to ...` trong `module-info.java` nếu việc truy cập là một phần thiết kế tích hợp.
-- Khi **cấu hình tích hợp lúc chạy** và chưa thể sửa module nguồn, truyền tùy chọn launcher `--add-opens` cho **đúng module nguồn, đúng package, đúng module đích** cần reflection.
+- When **you own the source module**, declare `opens` or `opens ... to ...` in `module-info.java` if the access is part of the integration design.
+- When **configuring an integration at runtime** and you cannot yet modify the source module, pass the `--add-opens` launcher option for **the exact source module, exact package, and exact target module** needing reflection.
 
-Không nên đưa tùy chọn mở hàng loạt vào mọi JVM chỉ để tránh một lỗi ngẫu nhiên. Việc mở package làm tăng bề mặt truy cập vào chi tiết triển khai bên trong và có thể tạo phụ thuộc khó duy trì khi nâng JDK hoặc framework.
+Do not pass broad opening options into every JVM merely to avoid a random error. Opening packages widens the access surface to internal implementation details and can create fragile dependencies when upgrading the JDK or frameworks.
 
-Bài học thuộc chương **Quyền reflection**, mô-đun **JAVA_VERSION_JAVA18**, tập trung vào khả năng kiểm chứng hợp đồng API và hành vi reflection trên JDK đang dùng. JDK 18 đã thay đổi cách Core Reflection được triển khai thông qua JEP 416, nhưng các quy tắc module về truy cập reflective vẫn là hợp đồng quan trọng trên JDK hiện đại. Bài này chỉ dùng cú pháp và cơ chế còn được hỗ trợ; không dựa vào tùy chọn mở truy cập legacy đã lỗi thời.
+This lesson belongs to the **Reflection Access Control** chapter, module **JAVA_VERSION_JAVA18**, focusing on verifying API contracts and reflection behavior on the running JDK. JDK 18 changed how Core Reflection is implemented through JEP 416, yet module rules regarding reflective access remain an essential contract on modern JDKs. This lesson uses only supported syntax and mechanisms, without relying on legacy obsolete access-opening options.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `exports`, `opens`, `--add-exports` và `--add-opens`.
-2. Đọc đúng cấu trúc `--add-opens=<source-module>/<package>=<target-module>`.
-3. Xác định module/package nguồn và module gọi reflection từ metadata runtime.
-4. Phân biệt `trySetAccessible()` trả `false` với `setAccessible(true)` ném `InaccessibleObjectException`.
-5. Chạy một ví dụ hai named module trước và sau khi mở đúng một package.
-6. Dùng `ALL-UNNAMED` chỉ khi caller nằm trên classpath, không phải named module.
-7. Đặt tùy chọn trong **JVM thực sự chạy mã tích hợp hoặc test**, không nhầm với compiler hay build daemon.
-8. Giới hạn rủi ro, viết kiểm thử và lên kế hoạch loại bỏ tùy chọn khi thư viện có API công khai phù hợp.
+1. Distinguish `exports`, `opens`, `--add-exports`, and `--add-opens`.
+2. Read the exact structure `--add-opens=<source-module>/<package>=<target-module>`.
+3. Identify the source module/package and the module calling reflection from runtime metadata.
+4. Distinguish `trySetAccessible()` returning `false` from `setAccessible(true)` throwing `InaccessibleObjectException`.
+5. Run a two-named-module example before and after opening a single exact package.
+6. Use `ALL-UNNAMED` only when the caller resides on the classpath, not in a named module.
+7. Place the option on the **JVM actually running the integration or test code**, without confusing it with the compiler or build daemon.
+8. Limit risk, write tests, and plan to remove the option once libraries offer suitable public APIs.
 
-## 2. Bản đồ quyền truy cập của JPMS
+## 2. JPMS Access Map
 
-Hãy tưởng tượng module `com.example.model` chứa một class internal và module `com.example.inspector` cần dùng reflection.
+Imagine module `com.example.model` contains an internal class and module `com.example.inspector` needs to use reflection.
 
-| Cấu hình ở module chứa class | Truy cập thông thường từ bên ngoài | Deep reflection vào private member của package |
+| Configuration in Class-Containing Module | Normal External Access | Deep Reflection into Package's Private Members |
 | --- | --- | --- |
-| Không `exports`, không `opens` | Không truy cập trực tiếp vào class qua source code module khác | Không, trừ khi có cấu hình mở phù hợp |
-| `exports com.example.model.api;` | Client đọc module được dùng public API trong package xuất | Không tự động được truy cập private member |
-| `opens com.example.model.internal;` | Không biến package thành public API có thể import trực tiếp khi biên dịch | Có thể bật deep reflection từ các module khác |
-| `opens com.example.model.internal to com.example.inspector;` | Không xuất package cho mọi client | Chỉ mở cho named module được nêu |
-| `--add-opens=com.example.model/com.example.model.internal=com.example.inspector` | Không tự thay đổi quyền compile-time trong source client | Mở package đó lúc chạy cho module inspector |
+| Neither `exports` nor `opens` | No direct access to the class from another module's source code | No, unless an appropriate opening configuration exists |
+| `exports com.example.model.api;` | Clients reading the module can use public APIs in the exported package | Does not automatically grant access to private members |
+| `opens com.example.model.internal;` | Does not turn the package into a public API directly importable at compile time | Can enable deep reflection from other modules |
+| `opens com.example.model.internal to com.example.inspector;` | Does not export the package to all clients | Opened only to the stated named module |
+| `--add-opens=com.example.model/com.example.model.internal=com.example.inspector` | Does not alter compile-time permissions in client source | Opens that package at runtime to the inspector module |
 
-Điểm mấu chốt:
+Key points:
 
-- **Export** công bố quyền truy cập thông thường tới các public type và public/protected member đủ điều kiện.
-- **Open** cho phép reflective access sâu vào member không public của package, khi code gọi dùng API có thể vô hiệu hóa kiểm tra truy cập.
-- `--add-exports` là lựa chọn dành cho việc bổ sung quyền xuất package; **không thay thế** việc mở package khi framework cần private field.
-- `--add-opens` mở package tại runtime; không biến private field thành public trong Java source và không tự động gọi `setAccessible(true)`.
+- **Export** publishes normal access to eligible public types and public/protected members.
+- **Open** allows deep reflective access to non-public members of the package when calling code uses APIs capable of disabling access checks.
+- `--add-exports` is the option for adding package export permissions; it **does not substitute for** opening a package when a framework needs private fields.
+- `--add-opens` opens a package at runtime; it does not turn private fields into public in Java source and does not automatically call `setAccessible(true)`.
 
-Một package có thể vừa được `exports` vừa được `opens` nếu cả public API và deep reflection đều cần thiết. Ngược lại, mở package **không đồng nghĩa** với việc mọi class trong package được phép import từ source Java của module khác.
+A package can be both `exports`ed and `opens`ed if both public APIs and deep reflection are required. Conversely, opening a package **does not mean** every class in the package can be imported from Java source in another module.
 
-### Vì sao không dùng `--illegal-access`?
+### Why Not Use `--illegal-access`?
 
-Cơ chế nới lỏng encapsulation bằng `--illegal-access` đã trở thành tùy chọn obsolete từ JDK 17 và không phải lời giải phù hợp trên JDK hiện hành. Không dùng `--illegal-access=permit` hoặc `--illegal-access=warn` làm hướng dẫn sửa lỗi. Thay vào đó, xác định nhu cầu tích hợp cụ thể; nếu không có API thay thế, chỉ mở đúng package cần thiết với `--add-opens`.
+The encapsulation-relaxation mechanism via `--illegal-access` became an obsolete option starting in JDK 17 and is not a valid solution on current JDKs. Do not use `--illegal-access=permit` or `--illegal-access=warn` as troubleshooting advice. Instead, identify the specific integration need; if no alternative API exists, open only the exact required package with `--add-opens`.
 
-## 3. Cú pháp chính xác của `--add-opens`
+## 3. Exact Syntax of `--add-opens`
 
-Cú pháp launcher:
+Launcher syntax:
 
 ```text
 --add-opens=<source-module>/<package>=<target-module>
 ```
 
-Khi có nhiều module đích được phép:
+When multiple target modules are permitted:
 
 ```text
 --add-opens=<source-module>/<package>=<target-module-1>,<target-module-2>
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `source-module` | Module **sở hữu class/field/method** cần reflection | `com.example.model` |
-| `package` | Package khai báo class cần deep reflection, viết đúng tên đầy đủ | `com.example.model.internal` |
-| `target-module` | Module chứa mã thực sự gọi `trySetAccessible`/`setAccessible` hoặc sử dụng truy cập private | `com.example.inspector` |
-| `ALL-UNNAMED` | Đối tượng đích đặc biệt đại diện **mọi unnamed module**, điển hình là mã trên classpath | `ALL-UNNAMED` |
+| `source-module` | Module **owning the class/field/method** needing reflection | `com.example.model` |
+| `package` | Package declaring the class needing deep reflection, written in full | `com.example.model.internal` |
+| `target-module` | Module containing the code actually calling `trySetAccessible`/`setAccessible` or using private access | `com.example.inspector` |
+| `ALL-UNNAMED` | Special target representing **all unnamed modules**, typically code on the classpath | `ALL-UNNAMED` |
 
-Ví dụ:
+Example:
 
 ```bash
 java \
@@ -81,17 +81,17 @@ java \
   -m com.example.inspector/com.example.inspector.Main
 ```
 
-Phải phân biệt **module** với **package**. `com.example.model` là tên module được định nghĩa trong `module-info.java`; `com.example.model.internal` là tên package chứa class. Chúng có thể giống tiền tố, nhưng không phải hai giá trị có thể thay thế cho nhau.
+You must distinguish **module** from **package**. `com.example.model` is the module name defined in `module-info.java`; `com.example.model.internal` is the package name containing the class. They may share a prefix, yet are not interchangeable values.
 
-Trên dòng lệnh `java`, có thể viết tùy chọn và giá trị tách bằng một dấu cách hoặc viết liền bằng dấu `=`. Dạng viết liền `--add-opens=...` thường dễ truyền qua script, Docker và cấu hình JVM.
+On the `java` command line, you can separate the option and value with a space or join them with `=`. The joined `--add-opens=...` form is usually easier to pass through scripts, Docker, and JVM configs.
 
-**Vị trí quan trọng:** Đây là tùy chọn JVM launcher; đặt nó **trước** `-m`, `-jar` hoặc tên main class. Nếu đặt sau main class hoặc tên JAR, chuỗi đó thường sẽ là đối số ứng dụng, không còn là cấu hình của JVM.
+**Important placement:** This is a JVM launcher option; place it **before** `-m`, `-jar`, or the main class name. If placed after the main class or JAR name, that string normally becomes an application argument rather than a JVM configuration flag.
 
-## 4. Ví dụ có thể biên dịch: hai named module
+## 4. Compilable Example: Two Named Modules
 
-Chúng ta tạo một mô hình có API công khai và một class triển khai không được xuất. Module inspector chỉ biết API công khai nhưng muốn kiểm tra một private field để minh họa vì sao cần mở package.
+We create a model with a public API and an unexported implementation class. The inspector module knows only the public API yet wants to inspect a private field to illustrate why opening the package is necessary.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory Structure
 
 ```text
 reflection-opens-demo/
@@ -110,9 +110,9 @@ reflection-opens-demo/
             └── Main.java
 ```
 
-Tên thư mục ngay dưới `src` khớp với tên module để `javac --module-source-path src` có thể biên dịch nhiều module.
+Directory names directly under `src` match the module names so `javac --module-source-path src` can compile multiple modules.
 
-### 4.2. Module sở hữu dữ liệu
+### 4.2. Data-Owning Module
 
 File `src/com.example.model/module-info.java`:
 
@@ -122,7 +122,7 @@ module com.example.model {
 }
 ```
 
-Package `api` được xuất cho client. Package `internal` không được xuất và cũng chưa mở.
+Package `api` is exported to clients. Package `internal` is neither exported nor yet opened.
 
 File `src/com.example.model/com/example/model/api/ConfigView.java`:
 
@@ -172,9 +172,9 @@ public final class InternalConfig implements ConfigView {
 }
 ```
 
-`diagnosticCode` là dữ liệu giả để minh họa quyền truy cập, không phải credential thực. Trong ứng dụng thật, việc sử dụng reflection để đọc state private cần có lý do nghiệp vụ và chính sách bảo mật rõ ràng.
+`diagnosticCode` is dummy data to demonstrate access control, not a real credential. In real applications, using reflection to read private state requires a clear business justification and security policy.
 
-### 4.3. Module gọi reflection
+### 4.3. Reflection-Calling Module
 
 File `src/com.example.inspector/module-info.java`:
 
@@ -223,19 +223,19 @@ public final class Main {
 }
 ```
 
-Phân tích:
+Analysis:
 
-- `ConfigFactory.create()` cung cấp đối tượng thông qua interface công khai `ConfigView`; inspector không import class internal.
-- `getDeclaredField("diagnosticCode")` lấy metadata của member private trên class runtime.
-- `Field.canAccess(config)` hỏi liệu caller có thể dùng field ở thời điểm đó hay không.
-- `Field.trySetAccessible()` chỉ trả `true` khi JVM có thể bật quyền truy cập reflective; nếu thất bại vì package chưa mở, nó trả `false`.
-- `field.get(config)` chỉ chạy sau khi đã có quyền; không cần ép kiểu sang `InternalConfig`.
+- `ConfigFactory.create()` provides the object via the public `ConfigView` interface; the inspector does not import the internal class.
+- `getDeclaredField("diagnosticCode")` retrieves metadata of the private member on the runtime class.
+- `Field.canAccess(config)` asks whether the caller can use the field at that moment.
+- `Field.trySetAccessible()` only returns `true` when the JVM can enable reflective access permission; if it fails because the package is unopened, it returns `false`.
+- `field.get(config)` runs only after permission is obtained; casting to `InternalConfig` is unnecessary.
 
-**Lưu ý:** `getDeclaredField` tìm được metadata không có nghĩa là `get` sẽ được cho phép. Khâu khám phá member và khâu sử dụng private member là hai bước có quy tắc riêng.
+**Note:** `getDeclaredField` finding metadata does not mean `get` will be permitted. Member discovery and private member usage are two steps with separate rules.
 
-### 4.4. Biên dịch các module
+### 4.4. Compiling the Modules
 
-Từ thư mục dự án, trên Linux/macOS:
+From the project directory, on Linux/macOS:
 
 ```bash
 mkdir -p out
@@ -243,9 +243,9 @@ javac --release 18 --module-source-path src -d out \
   $(find src -name '*.java')
 ```
 
-Lệnh biên dịch ví dụ giữ source/API ở mức Java 18 để minh họa tính tương thích. Quy tắc mở package ở runtime vẫn áp dụng trên JDK hiện hành.
+The example compile command keeps source/API at Java 18 to illustrate compatibility. Runtime package-opening rules still apply on current JDKs.
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -257,20 +257,20 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Điều kiện ví dụ: có JDK hiện đại hỗ trợ `--release 18` và đang đứng ở thư mục chứa `src`. Nếu dự án đã chọn release tối thiểu khác, thay `18` bằng release thực sự được hỗ trợ.
+Example prerequisites: a modern JDK supporting `--release 18` and standing in the directory containing `src`. If your project sets a different minimum release, replace `18` with the actually supported release.
 
-## 5. Chạy không mở package, sau đó mở đúng một package
+## 5. Running Without Opening Any Package, Then Opening Exactly One Package
 
-### 5.1. Trường hợp mặc định: package internal vẫn đóng
+### 5.1. Default Case: The Internal Package Remains Closed
 
-Trên Bash hoặc PowerShell:
+On Bash or PowerShell:
 
 ```bash
 java --module-path out \
   -m com.example.inspector/com.example.inspector.Main
 ```
 
-Kết quả kỳ vọng (rút gọn):
+Expected output (abbreviated):
 
 ```text
 public=ready
@@ -283,9 +283,9 @@ trySetAccessible=false
 private=<blocked>
 ```
 
-Đây là trạng thái **đúng theo thiết kế**: inspector gọi API công khai được nhưng không có quyền deep reflection vào package `internal` của module khác.
+This is the **intended by-design** state: the inspector can call the public API yet has no deep reflection access into another module's `internal` package.
 
-### 5.2. Mở chính xác package cho named module inspector
+### 5.2. Opening the Exact Package to Named Module inspector
 
 ```bash
 java --module-path out \
@@ -293,7 +293,7 @@ java --module-path out \
   -m com.example.inspector/com.example.inspector.Main
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 public=ready
@@ -306,11 +306,11 @@ trySetAccessible=true
 private=D-42
 ```
 
-Tùy chọn chỉ mở `com.example.model.internal` thuộc `com.example.model` cho `com.example.inspector` trong lần khởi động JVM này. Nó không mở tất cả package của module nguồn và cũng không mở package ấy cho mọi module khác.
+The option opens only `com.example.model.internal` of `com.example.model` to `com.example.inspector` for this JVM launch. It does not open all packages of the source module and does not open that package to any other module.
 
-`canAccessBefore=false` vẫn đúng: field private chưa tự trở nên public. Khi `trySetAccessible()` thành công, reflected `Field` được đặt vào trạng thái bỏ qua kiểm tra truy cập ngôn ngữ cho việc sử dụng tương ứng.
+`canAccessBefore=false` remains true to reality: the private field has not become public on its own. When `trySetAccessible()` succeeds, the reflected `Field` is placed in a state that suppresses language access checks for corresponding usage.
 
-Để chạy trên PowerShell, dùng một dòng:
+To run on PowerShell, use a single line:
 
 ```powershell
 java --module-path out --add-opens=com.example.model/com.example.model.internal=com.example.inspector -m com.example.inspector/com.example.inspector.Main
@@ -319,9 +319,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-### 5.3. Một phép thử đối chứng quan trọng
+### 5.3. An Important Control Experiment
 
-Thử mở **sai package**:
+Try opening the **wrong package**:
 
 ```bash
 java --module-path out \
@@ -329,39 +329,39 @@ java --module-path out \
   -m com.example.inspector/com.example.inspector.Main
 ```
 
-Kết quả deep reflection vào `InternalConfig` vẫn bị từ chối: field nằm trong package `com.example.model.internal`, không phải `com.example.model.api`.
+Deep reflection into `InternalConfig` is still denied: the field resides in package `com.example.model.internal`, not `com.example.model.api`.
 
-Hoặc mở **đúng package nhưng sai target module** (module đích phải tồn tại và được giải quyết thì cấu hình mới có ý nghĩa):
+Or opening the **right package to the wrong target module** (the target module must exist and be resolved for the configuration to take effect):
 
 ```text
 --add-opens=com.example.model/com.example.model.internal=com.example.some.other.module
 ```
 
-Ngay cả khi một module khác được mở, điều đó không tự cấp quyền cho `com.example.inspector`. Đây là lý do phải xác định đúng module của code thực sự gọi `trySetAccessible`, thay vì đoán theo tên framework hoặc tên ứng dụng.
+Even if another module is granted opening, that does not automatically grant permission to `com.example.inspector`. This is why you must identify the exact module of the code actually calling `trySetAccessible`, rather than guessing from a framework name or application name.
 
-## 6. Phân biệt `trySetAccessible`, `setAccessible` và `canAccess`
+## 6. Distinguishing `trySetAccessible`, `setAccessible`, and `canAccess`
 
-Ba API trả lời những câu hỏi khác nhau:
+Three APIs answer different questions:
 
-| API | Câu hỏi | Hành vi đáng chú ý |
+| API | Question | Notable Behavior |
 | --- | --- | --- |
-| `field.canAccess(receiver)` | Caller hiện tại có dùng field được không? | Trả `boolean`; yêu cầu receiver hợp lệ cho instance field |
-| `field.trySetAccessible()` | Có thể bật bỏ qua kiểm tra truy cập không? | Trả `true` nếu bật thành công, `false` nếu không được phép |
-| `field.setAccessible(true)` | Yêu cầu bật bỏ qua kiểm tra truy cập | Có thể ném `InaccessibleObjectException` khi không thể bật |
+| `field.canAccess(receiver)` | Can the current caller use the field? | Returns `boolean`; requires a valid receiver for instance fields |
+| `field.trySetAccessible()` | Can access-check suppression be enabled? | Returns `true` if enabled successfully, `false` if unpermitted |
+| `field.setAccessible(true)` | Requests enabling access-check suppression | Can throw `InaccessibleObjectException` when unable to enable |
 
-`trySetAccessible` là lựa chọn thuận tiện cho tích hợp có cơ chế fallback:
+`trySetAccessible` is the convenient choice for integrations with a fallback mechanism:
 
 ```java
 Field field = target.getClass().getDeclaredField("diagnosticCode");
 if (field.trySetAccessible()) {
     Object value = field.get(target);
-    // Chỉ đọc field private nếu việc truy cập là hợp lệ và cần thiết.
+    // Only read the private field if access is valid and necessary.
 } else {
-    // Dùng public API, adapter khác hoặc báo cấu hình chưa đáp ứng.
+    // Use public API, another adapter, or report unmet configuration.
 }
 ```
 
-Nếu dùng `setAccessible(true)` mà package chưa mở, có thể nhận:
+If `setAccessible(true)` is used while the package is unopened, you may receive:
 
 ```text
 java.lang.reflect.InaccessibleObjectException:
@@ -370,19 +370,19 @@ module com.example.model does not "opens com.example.model.internal"
 to module com.example.inspector
 ```
 
-Thông báo minh họa trên biểu đạt nguyên nhân; câu chữ chính xác có thể khác giữa các bản JDK và loại member.
+The illustrative message above expresses the cause; exact wording may vary across JDK versions and member kinds.
 
-**Không dùng `AccessibleObject.isAccessible()` cho mã mới.** API này đã deprecated vì tên dễ gây hiểu nhầm: nó nói về cờ suppression, không trực tiếp cho biết caller có thể truy cập member hay không. `canAccess(receiver)` phản ánh trạng thái dùng member hiện tại; `trySetAccessible()` thử nâng khả năng truy cập theo hợp đồng module.
+**Do not use `AccessibleObject.isAccessible()` for new code.** This API is deprecated because its name is misleading: it speaks about the suppression flag, not directly whether the caller can access the member. `canAccess(receiver)` reflects current member usage status; `trySetAccessible()` attempts to elevate accessibility under the module contract.
 
-### Chú ý về `final`
+### Note About `final`
 
-Mở package không có nghĩa là được phép thay đổi mọi field `final`. Theo hợp đồng `AccessibleObject`, các field `static final`, field `final` trong record và field `final` của hidden class thuộc nhóm không thể sửa bằng `setAccessible`; việc bật accessible trên chúng chỉ cho phép đọc nếu được hỗ trợ.
+Opening a package does not mean permission to modify every `final` field. Per the `AccessibleObject` contract, `static final` fields, `final` fields in records, and `final` fields of hidden classes belong to the group that cannot be modified via `setAccessible`; enabling accessibility on them only allows reading if supported.
 
-Với những trường hợp khác, việc sửa state private/final bằng reflection vẫn là phụ thuộc mong manh vào chi tiết triển khai và có thể bị các quy tắc JDK hiện hành hạn chế thêm. Ví dụ của bài **chỉ đọc** field private, không khuyến nghị dùng `--add-opens` để sửa bất biến của đối tượng.
+For other cases, modifying private/final state via reflection remains a fragile dependency on implementation details and can be further restricted by current JDK rules. This lesson's example **only reads** a private field, and using `--add-opens` to mutate object invariants is not recommended.
 
-## 7. Khi sở hữu module: ưu tiên mở package có chủ đích trong `module-info.java`
+## 7. When You Own the Module: Prefer Purposeful Package Opening in `module-info.java`
 
-Nếu bạn sở hữu cả library và mã tích hợp, cấu hình module nguồn bằng khai báo tường minh có thể dễ quản lý hơn flag runtime. Chẳng hạn:
+If you own both the library and the integration code, configuring the source module with explicit declarations can be easier to manage than runtime flags. For example:
 
 ```java
 module com.example.model {
@@ -391,24 +391,24 @@ module com.example.model {
 }
 ```
 
-Sau khi biên dịch lại cả hai module, chạy như ở mục 5.1 **không cần** `--add-opens`; `trySetAccessible()` sẽ thành công cho inspector vì khai báo đã cho phép.
+After recompiling both modules, running as in Section 5.1 **no longer needs** `--add-opens`; `trySetAccessible()` will succeed for the inspector because the declaration permits it.
 
-So sánh phạm vi:
+Scope comparison:
 
-| Cách mở | Phạm vi | Khi phù hợp |
+| Opening Method | Scope | When Appropriate |
 | --- | --- | --- |
-| `opens p;` trong `module-info.java` | Mở package `p` cho mọi module tại runtime | Framework tích hợp cần nhiều module consumer và đã đánh giá rủi ro |
-| `opens p to m;` | Chỉ mở `p` cho named module `m` | Giao diện tích hợp đã xác định cụ thể |
-| `--add-opens=s/p=m` | Mở package `p` của module `s` cho `m` trong JVM được cấu hình | Tích hợp runtime khi chưa thể sửa module nguồn |
-| `--add-opens=s/p=ALL-UNNAMED` | Mở cho tất cả unnamed module | Framework/caller nằm trên classpath |
+| `opens p;` in `module-info.java` | Opens package `p` to every module at runtime | Integration framework needing many consumer modules and risks have been assessed |
+| `opens p to m;` | Opens `p` only to named module `m` | Specifically identified integration interface |
+| `--add-opens=s/p=m` | Opens package `p` of module `s` to `m` in the configured JVM | Runtime integration when source module cannot yet be edited |
+| `--add-opens=s/p=ALL-UNNAMED` | Opens to all unnamed modules | Framework/caller resides on classpath |
 
-Tránh khai báo `open module com.example.model { ... }` chỉ để phục vụ một field: từ khóa `open module` mở **mọi package** của module cho deep reflection. Với nhu cầu rõ ràng ở một package, `opens ... to ...` hoặc `--add-opens` có phạm vi nhỏ hơn.
+Avoid declaring `open module com.example.model { ... }` just to serve one field: the `open module` keyword opens **all packages** of the module for deep reflection. For a clear requirement in one package, `opens ... to ...` or `--add-opens` has a smaller scope.
 
-Điểm khác biệt quan trọng: `opens` trong `module-info.java` mô tả hợp đồng module thuộc sản phẩm; `--add-opens` là ngoại lệ cấu hình ở JVM khởi động. Khi quản trị một hệ thống lớn, hãy ghi lại lý do, module đích và thời điểm dự kiến loại bỏ ngoại lệ.
+Important distinction: `opens` in `module-info.java` describes a module contract belonging to the product; `--add-opens` is a startup JVM configuration exception. When managing a large system, document the reason, target module, and expected timeline to remove the exception.
 
-## 8. Khi caller nằm trên classpath: `ALL-UNNAMED`
+## 8. When the Caller Resides on the Classpath: `ALL-UNNAMED`
 
-Nếu thư viện thực hiện reflection được nạp trên **classpath**, nó thường thuộc một **unnamed module**, không có tên ổn định để ghi ở vế phải. Khi thật sự cần mở package từ named module nguồn cho caller classpath:
+If the library performing reflection is loaded on the **classpath**, it usually belongs to an **unnamed module**, lacking a stable name to put on the right-hand side. When you genuinely need to open a package from a source named module to classpath callers:
 
 ```bash
 java \
@@ -419,13 +419,13 @@ java \
   com.example.app.Main
 ```
 
-Đây là **mẫu cấu hình**: `lib-modules` phải chứa module `com.example.model`, `app.jar` phải chứa ứng dụng trên classpath và module nguồn phải được giải quyết lúc khởi động. Dùng `--add-modules` khi cần làm module nguồn được giải quyết trong cấu hình lai module-path/classpath; không cần thêm nó một cách máy móc nếu module đã được giải quyết qua graph.
+This is a **configuration pattern**: `lib-modules` must contain module `com.example.model`, `app.jar` must contain the application on the classpath, and the source module must be resolved at startup. Use `--add-modules` when the source module must be resolved in a mixed module-path/classpath setup; do not add it mechanically if the module is already resolved through the graph.
 
-`ALL-UNNAMED` mở package cho **mọi unnamed module**, không chỉ một JAR. Nó rộng hơn việc chỉ định một named module cụ thể. Nếu công cụ có thể chạy dưới named module, cân nhắc chuyển sang cấu hình đó để thu hẹp phạm vi mở.
+`ALL-UNNAMED` opens the package to **all unnamed modules**, not just one JAR. It is broader than targeting a specific named module. If the tool can run as a named module, consider switching to that configuration to narrow the opening scope.
 
-### Cách xác nhận caller thực sự unnamed
+### How to Confirm the Caller Is Actually Unnamed
 
-Trong code tích hợp:
+In integration code:
 
 ```java
 Module caller = IntegrationAdapter.class.getModule();
@@ -433,13 +433,13 @@ System.out.println("isNamed=" + caller.isNamed());
 System.out.println("name=" + caller.getName());
 ```
 
-Nếu `isNamed=false` thì `getName()` trả `null` và caller thuộc unnamed module. Nếu `isNamed=true`, hãy dùng **tên module thực tế** ở vế phải của `--add-opens`; dùng `ALL-UNNAMED` sẽ không giải quyết yêu cầu của named caller.
+If `isNamed=false`, then `getName()` returns `null` and the caller belongs to an unnamed module. If `isNamed=true`, use **the actual module name** on the right-hand side of `--add-opens`; using `ALL-UNNAMED` will not satisfy a named caller's request.
 
-Không nhầm `--add-modules=ALL-MODULE-PATH` với `ALL-UNNAMED`. Hai chuỗi là hai khái niệm khác nhau: một bên chỉ tập module được giải quyết, một bên chỉ các unnamed module đích của thao tác mở.
+Do not confuse `--add-modules=ALL-MODULE-PATH` with `ALL-UNNAMED`. The two strings are different concepts: one denotes the set of resolved modules, the other denotes target unnamed modules for opening operations.
 
-## 9. Xác định chính xác nguồn lỗi từ metadata và stack trace
+## 9. Identifying the Exact Error Source from Metadata and Stack Traces
 
-Khi gặp lỗi, **đừng đoán** flag từ tên dependency. Lấy metadata của class khai báo member và module thực sự gọi reflection:
+When an error occurs, **do not guess** flags from dependency names. Retrieve metadata for the class declaring the member and the module actually invoking reflection:
 
 ```java
 Class<?> declaringType = field.getDeclaringClass();
@@ -454,42 +454,42 @@ System.out.println("callerNamed=" + caller.isNamed());
 System.out.println("openToCaller=" + source.isOpen(packageName, caller));
 ```
 
-Ví dụ này giả định đoạn mã nằm trong lớp `IntegrationAdapter`, là chính lớp đang thực hiện reflection; thay tên lớp bằng class caller thực tế. Với field kế thừa, dùng `field.getDeclaringClass()`, không chỉ dùng `object.getClass()`, vì member có thể được khai báo trong class cha thuộc package/module khác.
+This example assumes the snippet sits inside `IntegrationAdapter`, which is the exact class performing reflection; replace the class name with the actual caller class. For inherited fields, use `field.getDeclaringClass()`, not just `object.getClass()`, because a member can be declared in a superclass in another package/module.
 
-Từ kết quả `sourceModule` và `sourcePackage`, có thể xây dựng một tùy chọn giới hạn theo caller:
+From the `sourceModule` and `sourcePackage` results, you can construct an option restricted to the caller:
 
 ```text
 --add-opens=<sourceModule>/<sourcePackage>=<callerModule>
 ```
 
-Nếu caller unnamed, thay vế phải bằng `ALL-UNNAMED`. Nếu source là unnamed module, nó vốn có chế độ mở cho reflective access; không dùng một tên module giả để tạo `--add-opens`.
+If the caller is unnamed, replace the right-hand side with `ALL-UNNAMED`. If the source is an unnamed module, it already has reflective access openness; do not invent a fake module name to build `--add-opens`.
 
-### Quy trình chẩn đoán nhanh
+### Quick Diagnostic Workflow
 
-1. Tìm lớp, field, method hoặc constructor đang bị từ chối.
-2. Xác nhận đó là nhu cầu **deep reflection** chứ không phải thiếu public API.
-3. Xác định named module nguồn bằng `getDeclaringClass().getModule().getName()`.
-4. Xác định package nguồn bằng `getDeclaringClass().getPackageName()`.
-5. Xác định module của **code gọi reflection**, có thể khác module ứng dụng chính.
-6. Kiểm tra `isOpen(package, callerModule)`; nếu false, cân nhắc giải pháp API hoặc mở đúng package.
-7. Đặt `--add-opens` ở JVM thực sự chạy code, rồi khởi động lại tiến trình.
-8. Chạy lại test; loại bỏ flag thử nghiệm không còn cần thiết.
+1. Locate the class, field, method, or constructor being denied.
+2. Confirm it is a **deep reflection** need rather than a missing public API.
+3. Identify the source named module via `getDeclaringClass().getModule().getName()`.
+4. Identify the source package via `getDeclaringClass().getPackageName()`.
+5. Identify the module of **the code invoking reflection**, which may differ from the main application module.
+6. Check `isOpen(package, callerModule)`; if false, consider an API solution or opening the exact package.
+7. Place `--add-opens` on the JVM actually running the code, then restart the process.
+8. Re-run tests; remove experimental flags that are no longer needed.
 
-### Xem mô tả module khi có module path
+### Inspecting Module Descriptions on the Module Path
 
-Ví dụ với các class đã biên dịch:
+Example with compiled classes:
 
 ```bash
 java --module-path out --describe-module com.example.model
 ```
 
-Lệnh cho phép xem phần thông tin module được công bố. Dùng thêm log runtime như `getModule()` để tìm đúng package và caller; kết quả mô tả module không thay thế được kiểm tra reflective access trên một member cụ thể.
+The command lets you inspect the published module information. Combine it with runtime logs like `getModule()` to find the exact package and caller; module description output cannot replace checking reflective access on a specific member.
 
-## 10. Đặt flag ở đúng JVM của test runner và ứng dụng
+## 10. Placing Flags on the Right JVM of Test Runners and Applications
 
-Một lỗi phổ biến: thêm `--add-opens` vào nơi chỉ chạy **compiler** hoặc JVM **build daemon**, trong khi reflection diễn ra bên trong **JVM test** hoặc tiến trình ứng dụng khác.
+A common mistake: adding `--add-opens` where only the **compiler** or **build daemon** JVM runs, while reflection actually happens inside the **test JVM** or another application process.
 
-### 10.1. Chạy trực tiếp bằng `java`
+### 10.1. Running Directly with `java`
 
 ```bash
 java \
@@ -498,11 +498,11 @@ java \
   -m com.example.inspector/com.example.inspector.Main
 ```
 
-Với deployment service, cung cấp cùng tùy chọn cho lệnh khởi động service, container entrypoint hoặc cấu hình launcher mà ứng dụng sử dụng. Không thêm nó sau main class.
+For service deployments, provide the same option to the service start command, container entrypoint, or launcher configuration used by the application. Never place it after the main class.
 
-### 10.2. Maven Surefire hoặc Failsafe
+### 10.2. Maven Surefire or Failsafe
 
-Nếu test thực sự được chạy trong một JVM có module nguồn `com.example.model` **ở dạng named module**, và code gọi reflection trong test runner ở classpath, cấu hình JVM fork của Surefire/Failsafe có thể cần:
+If tests genuinely run in a JVM where source module `com.example.model` is loaded **as a named module**, while the code invoking reflection in the test runner is on the classpath, the Surefire/Failsafe forked JVM configuration may need:
 
 ```xml
 <plugin>
@@ -516,13 +516,13 @@ Nếu test thực sự được chạy trong một JVM có module nguồn `com.e
 </plugin>
 ```
 
-**Điều kiện quan trọng:** ví dụ này chỉ đúng khi module nguồn thực sự được nạp dưới tên `com.example.model` còn caller thuộc unnamed module. Nếu test cũng là named module, thay `ALL-UNNAMED` bằng tên module của test/adapter. Nếu cả module nguồn được đặt trên classpath, flag mở named module ở trên có thể không cần thiết hoặc không đúng cấu hình.
+**Important condition:** this example is only valid when the source module is actually loaded under the name `com.example.model` and the caller belongs to an unnamed module. If tests are also a named module, replace `ALL-UNNAMED` with the test/adapter module name. If the source module itself is placed on the classpath, the named-module opening flag above may be unnecessary or misconfigured.
 
-Không dùng flag chỉ để che lỗi phân giải dependency hoặc sai cấu hình test. Khi plugin fork JVM riêng, lệnh JVM của tiến trình con mới là nơi cần cấu hình `argLine`; tham số của JVM chạy Maven không tự truyền vào mọi JVM fork.
+Do not use flags merely to hide dependency resolution errors or broken test setups. When a plugin forks a separate JVM, the child process's JVM command line is where `argLine` must be configured; JVM arguments for running Maven itself do not automatically propagate to every forked JVM.
 
-### 10.3. Gradle Test task
+### 10.3. Gradle Test Task
 
-Với Gradle, có thể cấu hình JVM của task chạy test:
+With Gradle, you can configure the test task's JVM:
 
 ```kotlin
 tasks.test {
@@ -532,106 +532,106 @@ tasks.test {
 }
 ```
 
-Điều kiện named/unnamed giống phần Maven: xác nhận cấu hình module-path/classpath của test trước khi chọn target. Nếu class caller là named module `com.example.inspector`, phải mở cho `com.example.inspector`.
+The named/unnamed conditions match Maven: verify the test's module-path/classpath layout before picking the target. If the caller class is in named module `com.example.inspector`, open to `com.example.inspector`.
 
-Đưa chính sách này vào task cụ thể, thay vì gắn một danh sách mở module toàn cục cho mọi test hoặc mọi ứng dụng. Nên ghi chú tại chỗ library nào cần deep reflection và lý do.
+Scope this policy to the specific task rather than attaching a global module-opening list to every test or application. Document inline which library needs deep reflection and why.
 
-### 10.4. CI, container và nhiều process
+### 10.4. CI, Containers, and Multiple Processes
 
-Mỗi JVM là một tiến trình với cấu hình riêng. Một job có thể có JVM Gradle daemon, JVM test, JVM ứng dụng, JVM chạy migration và JVM chạy công cụ code generation. Chỉ tiến trình nào thực hiện reflective access cần flag. Nếu CI chạy nhiều JDK/version, kiểm tra trên từng JVM mục tiêu.
+Each JVM is a separate process with its own configuration. A single job can involve a Gradle daemon JVM, test JVM, application JVM, migration JVM, and code-generation tool JVM. Only the process performing reflective access needs the flag. If CI runs multiple JDKs/versions, verify on each target JVM.
 
-Hạn chế dùng biến môi trường toàn cục để nhét `--add-opens` vào **mọi** Java process. Khi bắt buộc dùng launcher environment options, hãy scope theo job/process và có bước kiểm tra để tránh flag lan sang chương trình không liên quan.
+Avoid using global environment variables to inject `--add-opens` into **every** Java process. When launcher environment options are unavoidable, scope them per job/process and add a check so flags do not leak to unrelated programs.
 
-## 11. Không nhầm `--add-opens` với các loại lỗi khác
+## 11. Do Not Confuse `--add-opens` with Other Error Types
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `trySetAccessible()` trả `false` cho private field trong named module khác | Package chưa mở tới caller | Xác định source module/package/caller rồi cân nhắc `opens` hoặc `--add-opens` |
-| `setAccessible(true)` ném `InaccessibleObjectException` | Không thể vô hiệu hóa kiểm tra access theo module | Đọc thông báo `does not "opens"`, kiểm tra phạm vi cần mở |
-| `Field.get` ném `IllegalAccessException` | Chưa có quyền dùng member | Kiểm tra mức truy cập, `canAccess` và trạng thái `trySetAccessible` |
-| `NoSuchFieldException` hoặc `NoSuchMethodException` | Tên member hoặc chữ ký không khớp | Kiểm tra class, method signature, inherited/declared members |
-| `IllegalArgumentException` khi `Field.get` | Receiver không đúng hoặc tham số không phù hợp | Kiểm tra kiểu instance; không mặc định thêm `--add-opens` |
-| Compile lỗi vì import package không được export | Thiếu quyền truy cập compile-time, không phải deep reflection | Dùng public API; đánh giá `exports` hoặc `--add-exports` nếu thật sự cần |
-| Đã thêm `--add-opens` mà vẫn thất bại | Sai module nguồn, package, caller, vị trí flag hoặc JVM thực thi | Log metadata và kiểm tra câu lệnh khởi động tiến trình thực |
-| Warning về module đích không tồn tại | Target module chưa được giải quyết hoặc sai tên | Kiểm tra module path, module graph và tên chính xác |
-| Lỗi truy cập internal JDK class sau nâng JDK | Strong encapsulation và phụ thuộc API không công bố | Ưu tiên API hỗ trợ; chỉ mở package cụ thể nếu là tích hợp đã xác định |
+| `trySetAccessible()` returns `false` for a private field in another named module | Package not yet opened to caller | Identify source module/package/caller, then consider `opens` or `--add-opens` |
+| `setAccessible(true)` throws `InaccessibleObjectException` | Unable to disable access checks per module | Read the `does not "opens"` message, check scope needing opening |
+| `Field.get` throws `IllegalAccessException` | Lacks permission to use the member | Check access level, `canAccess`, and `trySetAccessible` state |
+| `NoSuchFieldException` or `NoSuchMethodException` | Member name or signature does not match | Check class, method signature, inherited/declared members |
+| `IllegalArgumentException` on `Field.get` | Wrong receiver or incompatible argument | Check instance type; do not add `--add-opens` by default |
+| Compile error importing an unexported package | Missing compile-time access, not deep reflection | Use public API; evaluate `exports` or `--add-exports` if genuinely needed |
+| Added `--add-opens` yet still fails | Wrong source module, package, caller, flag placement, or executing JVM | Log metadata and check the actual process launch command |
+| Warning that target module does not exist | Target module not resolved or wrong name | Check module path, module graph, and exact name |
+| Error accessing internal JDK class after JDK upgrade | Strong encapsulation and dependence on unpublished APIs | Prefer supported APIs; only open specific packages for verified integrations |
 
-Lưu ý: `--add-opens` không tự sửa lỗi thiếu dependency, sai tên class, sai method descriptor, exception nghiệp vụ hay giới hạn được thiết kế riêng bởi framework. Nó chỉ thay đổi một phần quyền mở package trong JPMS.
+Note: `--add-opens` does not fix missing dependencies, wrong class names, wrong method descriptors, business logic exceptions, or restrictions specifically designed by frameworks. It only alters part of package-opening permissions in JPMS.
 
-## 12. Rủi ro, phương án thay thế và nguyên tắc vận hành
+## 12. Risks, Alternatives, and Operational Principles
 
-### 12.1. Tôn trọng ranh giới API
+### 12.1. Respect API Boundaries
 
-Ưu tiên sử dụng API public hoặc cơ chế extension hợp lệ thay cho deep reflection. Nếu framework cần truy cập dữ liệu riêng, xem xét:
+Prefer public APIs or valid extension mechanisms over deep reflection. If a framework needs private data, consider:
 
-- Public interface, accessor hoặc DTO được thiết kế cho nhu cầu tích hợp.
-- SPI hoặc service provider được công bố bởi library.
-- Serialization/ORM extension đã được tác giả library hỗ trợ.
-- `opens ... to <framework-module>` trong module bạn sở hữu, thay vì flag toàn cục.
+- Public interfaces, accessors, or DTOs designed for integration needs.
+- SPIs or service providers published by the library.
+- Serialization/ORM extensions supported by the library author.
+- `opens ... to <framework-module>` in modules you own, instead of global flags.
 
-Không ép framework truy cập private field chỉ vì không muốn thiết kế một API chính thức. Member private không có cam kết tương thích mạnh như public API; nó có thể đổi tên, kiểu hoặc ý nghĩa giữa các phiên bản.
+Do not force a framework to access private fields simply to avoid designing a formal API. Private members carry no strong compatibility commitment like public APIs; they can change name, type, or meaning across versions.
 
-### 12.2. Dùng phạm vi nhỏ nhất
+### 12.2. Use the Smallest Scope
 
-Một quyết định cấu hình có thể được ghi thành:
+A configuration decision can be recorded as:
 
-| Câu hỏi cần ghi nhận | Ví dụ |
+| Question to Document | Example |
 | --- | --- |
-| Vì sao cần deep reflection? | Module inspector đọc một field phục vụ kiểm tra tích hợp |
-| Module nguồn? | `com.example.model` |
-| Package cần mở? | `com.example.model.internal` |
-| Caller named hay unnamed? | Named module `com.example.inspector` |
-| Cấu hình tối thiểu? | `--add-opens=com.example.model/com.example.model.internal=com.example.inspector` |
-| Kế hoạch loại bỏ? | Thay bằng public diagnostic API ở phiên bản kế tiếp |
+| Why is deep reflection needed? | Inspector module reads one field for integration checks |
+| Source module? | `com.example.model` |
+| Package needing opening? | `com.example.model.internal` |
+| Caller named or unnamed? | Named module `com.example.inspector` |
+| Minimal configuration? | `--add-opens=com.example.model/com.example.model.internal=com.example.inspector` |
+| Removal plan? | Replace with public diagnostic API in the next release |
 
-Nếu caller là một named module rõ ràng, không thay thành `ALL-UNNAMED` cho tiện. Không dùng một danh sách các package `java.base` hay `jdk.*` lấy từ mạng rồi áp dụng hàng loạt cho mọi JVM.
+If the caller is a clear named module, do not substitute `ALL-UNNAMED` for convenience. Do not grab a list of `java.base` or `jdk.*` packages off the internet and apply them wholesale to every JVM.
 
-### 12.3. Mở package không bảo đảm thay đổi private final state
+### 12.3. Opening a Package Does Not Guarantee Mutating Private Final State
 
-Việc bật `setAccessible` chỉ liên quan tới quyền truy cập reflective. Nó không hủy các giới hạn riêng của ngôn ngữ/JVM đối với member `final`, record hoặc các API có invariant khác. Một ứng dụng đọc state private vẫn cần cân nhắc độ ổn định; sửa state private đặc biệt dễ gây bất biến sai và lỗi khó chẩn đoán.
+Enabling `setAccessible` only relates to reflective access rights. It does not remove language/JVM-specific restrictions on `final` members, records, or other APIs with invariants. An application reading private state still needs to consider stability; mutating private state is especially prone to broken invariants and hard-to-diagnose bugs.
 
-### 12.4. Liên hệ đúng với Java 18 và JEP 416
+### 12.4. Proper Connection to Java 18 and JEP 416
 
-JEP 416 đưa Core Reflection lên nền tảng Method Handles trong Java 18. Đây là thay đổi triển khai, không phải chỉ thị mở thêm mọi package. Các tích hợp dựa vào chi tiết reflection nội bộ không được công bố có thể lỗi khi nâng JDK; giải pháp lâu dài là dùng API hỗ trợ và hợp đồng JPMS chính thức, không cố quay về một implementation legacy.
+JEP 416 placed Core Reflection on top of Method Handles in Java 18. That is an implementation change, not a directive opening all packages. Integrations relying on unpublished internal reflection details can break when upgrading JDKs; the long-term solution is using supported APIs and official JPMS contracts rather than trying to fall back to a legacy implementation.
 
-Tương tự, `MethodHandles.privateLookupIn` phải tuân theo quy tắc module và package openness thích hợp. Đổi API gọi reflection không có nghĩa là tự động vượt qua strong encapsulation.
+Similarly, `MethodHandles.privateLookupIn` must obey module rules and appropriate package openness. Switching reflection APIs does not automatically bypass strong encapsulation.
 
-## 13. Checklist kiểm chứng và bài tập
+## 13. Verification Checklist and Exercises
 
-Trước khi đưa `--add-opens` vào môi trường staging/production:
+Before putting `--add-opens` into staging/production:
 
-- [ ] Đã chứng minh đúng lỗi `trySetAccessible=false` hoặc `InaccessibleObjectException` do JPMS.
-- [ ] Đã xác định class **khai báo** member bị truy cập.
-- [ ] Đã ghi đúng tên named module nguồn và package nguồn.
-- [ ] Đã xác định module **thực sự gọi** deep reflection; không đoán theo tên ứng dụng.
-- [ ] Đã kiểm tra public API hoặc qualified `opens` là lựa chọn thay thế được hay không.
-- [ ] Đã chọn target named module cụ thể hoặc `ALL-UNNAMED` đúng với cách nạp caller.
-- [ ] Đã đặt flag lên **JVM thực thi**, không nhầm với JVM build/compile.
-- [ ] Đã thử chạy đối chứng khi không có flag và khi có flag.
-- [ ] Đã kiểm tra side effect, exception và hành vi truy cập trên JDK hỗ trợ.
-- [ ] Đã ghi lại lý do, chủ sở hữu cấu hình và điều kiện có thể loại bỏ flag.
+- [ ] Proved the exact `trySetAccessible=false` or `InaccessibleObjectException` error is caused by JPMS.
+- [ ] Identified the class **declaring** the accessed member.
+- [ ] Recorded the exact source named module name and source package.
+- [ ] Identified the module **actually calling** deep reflection; not guessed from the application name.
+- [ ] Checked whether a public API or qualified `opens` is a viable alternative.
+- [ ] Chose a specific target named module or `ALL-UNNAMED` matching how the caller is loaded.
+- [ ] Placed the flag on the **executing JVM**, not confused with build/compile JVMs.
+- [ ] Ran control comparisons without the flag and with the flag.
+- [ ] Verified side effects, exceptions, and access behavior on supported JDKs.
+- [ ] Documented the reason, configuration owner, and conditions under which the flag can be removed.
 
-### Bài tập tự thực hành
+### Practice Exercises
 
-1. Chạy ví dụ hai module ở phần 4 mà không thêm flag; ghi lại `openToCaller` và `trySetAccessible`.
-2. Thêm đúng một flag `--add-opens`; quan sát giá trị thay đổi và private field có thể được đọc.
-3. Thay package trong flag thành `com.example.model.api`; giải thích vì sao vẫn không truy cập được `InternalConfig`.
-4. Bỏ flag và thêm `opens com.example.model.internal to com.example.inspector;` vào module nguồn; chạy lại.
-5. Thay target bằng `ALL-UNNAMED` nhưng vẫn chạy inspector như named module; dự đoán kết quả.
-6. Thử gọi `field.setAccessible(true)` thay vì `trySetAccessible()` trước khi mở package và xem exception.
-7. Đặt flag **sau** tên main module/class rồi quan sát sự khác biệt so với vị trí trước `-m`.
-8. Thêm một field mới, xác định `getDeclaringClass()` và giải thích vì sao cần dùng package của class khai báo member.
-9. Thiết kế một API public thay cho nhu cầu đọc `diagnosticCode`; đánh giá khi nào có thể xóa flag.
+1. Run the two-module example in Section 4 without adding any flags; record `openToCaller` and `trySetAccessible`.
+2. Add the exact single `--add-opens` flag; observe the changed values and that the private field can be read.
+3. Change the package in the flag to `com.example.model.api`; explain why `InternalConfig` is still inaccessible.
+4. Remove the flag and add `opens com.example.model.internal to com.example.inspector;` to the source module; re-run.
+5. Replace the target with `ALL-UNNAMED` while still running the inspector as a named module; predict the output.
+6. Try calling `field.setAccessible(true)` instead of `trySetAccessible()` before opening the package and inspect the exception.
+7. Place the flag **after** the main module/class name and observe the difference compared to before `-m`.
+8. Add a new field, inspect `getDeclaringClass()`, and explain why the package of the member's declaring class must be used.
+9. Design a public API to replace the need to read `diagnosticCode`; evaluate when the flag can be deleted.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [The java Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cú pháp `--add-opens`, `--add-exports`, module path và module launcher.
-- [Migrating from JDK 8 to Later JDK Releases — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): strong encapsulation và cách sử dụng `--add-opens` trên JDK hiện hành.
-- [AccessibleObject — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `trySetAccessible`, `setAccessible`, `canAccess`, trường hợp mở package và giới hạn final field.
-- [InaccessibleObjectException — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/InaccessibleObjectException.html): exception khi không thể vô hiệu hóa kiểm tra truy cập.
-- [Module — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html): `getName`, `isNamed`, `isOpen` và quy tắc openness.
-- [JLS 25, mục 7.7 — Module Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html): ý nghĩa `exports`/`opens` và qualified opens.
-- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): nền tảng strong encapsulation và lý do không dùng lại giải pháp nới lỏng legacy.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi triển khai Core Reflection từ Java 18, không phải thay đổi quyền truy cập.
+- [The java Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): syntax for `--add-opens`, `--add-exports`, module path, and module launcher.
+- [Migrating from JDK 8 to Later JDK Releases — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): strong encapsulation and using `--add-opens` on current JDKs.
+- [AccessibleObject — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `trySetAccessible`, `setAccessible`, `canAccess`, package-opening cases, and `final` field limits.
+- [InaccessibleObjectException — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/InaccessibleObjectException.html): exception when access checks cannot be disabled.
+- [Module — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html): `getName`, `isNamed`, `isOpen`, and openness rules.
+- [JLS 25, Section 7.7 — Module Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html): semantics of `exports`/`opens` and qualified opens.
+- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): foundation of strong encapsulation and why legacy relaxation solutions are not reused.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Core Reflection implementation change from Java 18, not an access-permission change.
 
-**Ghi nhớ:** `--add-opens` có dạng `--add-opens=<module sở hữu class>/<package của class>=<module thực hiện reflection>`. Chỉ dùng khi đã xác định rõ nhu cầu tích hợp; với named caller hãy mở cho đúng tên module, còn `ALL-UNNAMED` chỉ dành cho caller classpath. Dùng `getDeclaringClass()`, `getModule()`, `getPackageName()` và `trySetAccessible()` để kiểm chứng trước và sau cấu hình. Ưu tiên public API hoặc qualified `opens` khi kiểm soát được thiết kế, và không mở hàng loạt package không liên quan.
+**Remember:** `--add-opens` has the form `--add-opens=<module owning class>/<class package>=<module performing reflection>`. Use it only when an integration need is clearly established; for named callers open to the exact module name, while `ALL-UNNAMED` is strictly for classpath callers. Use `getDeclaringClass()`, `getModule()`, `getPackageName()`, and `trySetAccessible()` to verify before and after configuration. Prefer public APIs or qualified `opens` when you control the design, and do not open unrelated packages wholesale.

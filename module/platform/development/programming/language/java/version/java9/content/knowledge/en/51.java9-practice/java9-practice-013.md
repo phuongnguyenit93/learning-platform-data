@@ -1,82 +1,82 @@
-# Đọc log JVM và đo tác động của thay đổi trên dữ liệu đại diện — Java 9+
+# Reading JVM Logs and Measuring the Impact of Changes on Representative Data — Java 9+
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau khi sửa thuật toán, cấu trúc dữ liệu, cấu hình JVM hoặc cách quản lý bộ nhớ, câu hỏi không phải chỉ là **“chương trình có chạy nhanh hơn không?”**. Cần kiểm tra đồng thời:
+After modifying an algorithm, data structure, JVM flag, or memory-management strategy, the question is never simply **"did the program run faster?"**. You must evaluate all five dimensions together:
 
-1. **Đúng chức năng:** baseline và phiên bản thay đổi cho cùng kết quả khi xử lý cùng dữ liệu.
-2. **Hiệu năng đầu cuối:** thời gian hoàn thành tác vụ, throughput và độ trễ phân vị có cải thiện không.
-3. **Chi phí tài nguyên:** CPU, cấp phát bộ nhớ, heap, GC và pause có thay đổi bất lợi không.
-4. **Điều kiện thử nghiệm:** kích cỡ, phân bố và dữ liệu có đại diện cho tình huống ứng dụng sẽ gặp không.
-5. **Khả năng giải thích:** các dòng **JVM log/JFR** có ủng hộ giả thuyết nguyên nhân chậm không, hay chỉ là hiện tượng trùng thời điểm.
+1. **Functional correctness:** baseline and candidate produce identical outputs for identical inputs.
+2. **End-to-end performance:** task completion time, throughput, and percentile latency actually improved.
+3. **Resource cost:** CPU, allocations, heap usage, GC activity, and pauses did not regress adversely.
+4. **Test conditions:** dataset size, distribution, and concurrency match what the application actually faces.
+5. **Explainability:** **JVM logs and JFR data** support your hypothesis for why performance shifted, rather than reflecting coincidental noise.
 
-Từ **Java 9**, JVM có **Unified Logging** với tùy chọn `-Xlog` để ghi các nhóm sự kiện như GC, safepoint, nạp lớp và môi trường runtime. Đây vẫn là công cụ chuẩn trong JDK hiện hành. **Java Flight Recorder (JFR)**, `jcmd` và bộ công cụ `jfr` cũng còn được duy trì trong JDK hiện đại. Bài ưu tiên **JDK 17+** để ví dụ biên dịch/chạy trực tiếp, tránh hướng dẫn các cờ logging cũ không nên dùng cho dự án mới.
+Starting in **Java 9**, the JVM introduced **Unified Logging** via `-Xlog` to record events across GC, safepoints, class loading, and runtime configuration—still the standard logging mechanism in modern JDKs. **Java Flight Recorder (JFR)**, `jcmd`, and the `jfr` CLI remain actively maintained in current JDKs as well. This lesson targets **JDK 17+** so examples compile and run cleanly while avoiding legacy GC logging flags unsuitable for new projects.
 
-> **Điểm cần nhớ:** log là bằng chứng kỹ thuật về hoạt động JVM; **không phải phép đo hiệu năng duy nhất**. Một biến thể có ít GC hơn chưa chắc nhanh hơn, và một kết quả thử nghiệm một lần trên dữ liệu nhân tạo chưa đủ để kết luận về hệ thống thực.
+> **Key takeaway:** logs provide technical evidence of JVM behavior, yet **are never the sole performance metric**. A variant with fewer GC cycles is not automatically faster, and a single synthetic run never proves production behavior.
 
-## 2. Lập giả thuyết và tiêu chí đánh giá trước khi chạy
+## 2. Forming a Hypothesis and Acceptance Criteria Before Running
 
-Tình huống minh họa: ứng dụng phải kiểm tra hàng nghìn mã định danh có thuộc một tập hợp đã biết hay không.
+Illustrative scenario: an application checks whether thousands of identifiers belong to a known set.
 
-- **Baseline A:** lưu dữ liệu trong `ArrayList<String>`, tìm mỗi truy vấn bằng `List.contains`. Trung bình phải so sánh nhiều phần tử; độ phức tạp tìm kiếm thường là O(n).
-- **Candidate B:** xây một `HashSet<String>` từ cùng danh sách, kiểm tra bằng `Set.contains`. Thường gần O(1) trung bình với hàm băm/phân phối phù hợp, nhưng tốn thêm bộ nhớ và thời gian xây index.
-- **Giả thuyết:** nếu tập khóa không đổi và được tra cứu rất nhiều lần, xây `HashSet` trước có thể giảm thời gian xử lý batch truy vấn.
-- **Ràng buộc:** hai cách phải trả **cùng số lần tìm thấy**, xử lý cùng tập input, không được bỏ qua bước tính toán hoặc trả kết quả giả.
-- **Trade-off:** ví dụ đo **chi phí tra cứu sau khi tập dữ liệu đã được xây xong**, chưa tính chi phí xây set. Với workload chỉ có một truy vấn, có nhiều cập nhật liên tục, hoặc thiếu bộ nhớ, chưa chắc nên chọn B.
+- **Baseline A:** store keys in an `ArrayList<String>` and check each query with `List.contains`. On average, many elements must be compared, giving O(n) lookup complexity.
+- **Candidate B:** build a `HashSet<String>` from the same list and check with `Set.contains`. Typically near O(1) average lookup given a sound hash distribution, at the cost of extra memory and index-construction time.
+- **Hypothesis:** when the key set is static and queried heavily, pre-building a `HashSet` reduces batch lookup time.
+- **Constraint:** both implementations must return **the exact same hit count** over identical inputs without skipping work or fabricating results.
+- **Trade-off:** our demo measures **lookup cost after the data structure is already built**, excluding set construction cost. For single-query workloads, frequent mutations, or tight memory budgets, Candidate B might not win.
 
-### Dữ liệu “đại diện” là gì?
+### What makes data "representative"?
 
-Dữ liệu đại diện phải tương thích về **quy mô, phân bố, hành vi và môi trường** với workload thực tế, không chỉ có thật nhiều phần tử. Cần xác định tối thiểu:
+Representative data matches your real workload in **scale, distribution, behavior, and runtime environment**, not merely "lots of elements". Document at minimum:
 
-| Thuộc tính | Cần ghi nhận | Bộ dữ liệu minh họa |
+| Attribute | What to Record | Demo Dataset |
 | --- | --- | --- |
-| Số phần tử trong tập tra cứu | Kích thước nhỏ/vừa/lớn, số phần tử duy nhất, tần suất cập nhật. | 4.000 mã duy nhất. |
-| Số truy vấn | Số truy vấn mỗi request/batch, tốc độ sinh truy vấn, số lần tái sử dụng index. | 12.000 truy vấn mỗi batch. |
-| Tỷ lệ tìm thấy | Truy vấn trúng/miss có thể có chi phí khác nhau. | Sinh gần 40% hit / 60% miss bằng seed cố định. |
-| Độ dài/kiểu khóa | Chuỗi ngắn/dài, Unicode, phân phối hash, khả năng đụng hash. | Chuỗi ASCII `id-N` ngắn. |
-| Phân bố lặp lại | Hot keys hay truy cập đều, tuần tự hay ngẫu nhiên. | Chọn ngẫu nhiên đều trong miền. |
-| Tính đồng thời | Số thread/request cùng lúc, khóa, contention, saturation. | **Một thread**, chưa mô phỏng production concurrency. |
-| Giới hạn runtime | JDK/vendor/version, CPU quota, memory limit, GC, OS/container. | Cùng JVM, `-Xms128m -Xmx128m` khi đối chiếu. |
-| Chỉ số chấp nhận | Kết quả đúng, median/p95 latency, throughput, memory, CPU, GC. | Batch time và GC đếm thời gian trong phép thử. |
+| Lookup set size | Small/medium/large count, uniqueness, mutation rate. | 4,000 unique keys. |
+| Query count | Queries per request/batch, generation rate, index reuse ratio. | 12,000 queries per batch. |
+| Hit rate | Hits and misses can exhibit different costs. | ~40% hit / 60% miss generated from a fixed seed. |
+| Key length/type | Short/long strings, Unicode, hash distribution, collision risk. | Short ASCII `id-N` strings. |
+| Access distribution | Hot keys vs. uniform, sequential vs. random. | Uniform random across domain. |
+| Concurrency | Concurrent threads/requests, locks, contention, saturation. | **Single thread**; does not model production concurrency. |
+| Runtime limits | JDK/vendor/version, CPU quota, memory limit, GC, OS/container. | Same JVM, `-Xms128m -Xmx128m` for comparison. |
+| Acceptance metrics | Correctness, median/p95 latency, throughput, memory, CPU, GC. | Batch time and GC counters during measurement. |
 
-Bộ input demo là **synthetic, có thể lặp lại**, **chưa mặc nhiên đại diện cho production**. Khi áp dụng thực tế hãy dùng dữ liệu đã được ẩn danh/khử thông tin cá nhân, tái tạo phân bố độ dài khóa, hit/miss, hot-key, kích thước và tính đồng thời từ telemetry thật.
+Our demo input is **synthetic and reproducible**, **not automatically representative of production**. In real evaluations, use anonymized/redacted snapshots reproducing real key lengths, hit/miss ratios, hot-key skew, data sizes, and concurrency from production telemetry.
 
-## 3. Unified JVM Logging: đọc `-Xlog` đúng cú pháp
+## 3. Unified JVM Logging: Mastering `-Xlog` Syntax
 
-Cú pháp khái quát trong JDK hiện hành:
+General syntax in modern JDKs:
 
 ```text
 -Xlog[:what[:output[:decorators[:output-options]]]]
 ```
 
-| Thành phần | Tác dụng | Ví dụ |
+| Part | Purpose | Examples |
 | --- | --- | --- |
-| `what` | Chọn tag và mức log. | `gc=info`, `gc*=info`, `safepoint=info`. |
-| `output` | Nơi ghi; mặc định stdout. | `stdout`, `stderr`, `file=baseline-gc.log`. |
-| `decorators` | Thời gian, cấp độ, tag, PID… hiển thị đầu mỗi dòng. | `time,uptime,level,tags`. |
-| `output-options` | Giới hạn kích thước/rotation, v.v. | `filecount=3,filesize=5M`. |
+| `what` | Selects tag sets and log levels. | `gc=info`, `gc*=info`, `safepoint=info`. |
+| `output` | Destination; defaults to stdout. | `stdout`, `stderr`, `file=baseline-gc.log`. |
+| `decorators` | Timestamps, level, tags, PID, etc. prefixed to each line. | `time,uptime,level,tags`. |
+| `output-options` | File rotation limits, etc. | `filecount=3,filesize=5M`. |
 
-Lệnh xem **tag và cấp độ được JVM đang dùng hỗ trợ**:
+List **all tags and levels supported by your active JVM**:
 
 ```bash
 java -Xlog:help
 ```
 
-Các level thường dùng: `error`, `warning`, `info`, `debug`, `trace`, `off`. Tag không phải API có định dạng sự kiện cố định bất biến: thông điệp chi tiết có thể khác tùy JDK, bộ thu gom GC và môi trường.
+Standard levels: `error`, `warning`, `info`, `debug`, `trace`, `off`. Tags are not a frozen formatting contract: exact event messages vary across JDK releases, collectors, and platforms.
 
-### 3.1. Tag chính xác và wildcard
+### 3.1. Exact tags vs. wildcards
 
-- `-Xlog:gc=info` chọn sự kiện với tag-set **đúng bằng `gc`** ở level info trở lên.
-- `-Xlog:gc*=info` chọn các tag-set **có chứa `gc`** (ví dụ `gc,heap`, `gc,init`), nhờ wildcard `*`.
-- `-Xlog:gc*,safepoint=info` là **hai selector cách nhau bằng dấu phẩy**: log các tag-set chứa `gc` và các tag-set có đúng tag `safepoint` ở mức info.
-- `-Xlog:gc+heap=debug` chọn sự kiện có **đồng thời** hai tag `gc` và `heap` (không phải hoặc).
-- `-Xlog:class+load=info` giúp xem các lớp được nạp; `-Xlog:os+container=info` hữu ích khi cần chẩn đoán cấu hình container theo khả năng hỗ trợ của platform/JDK.
+- `-Xlog:gc=info` selects events whose tag-set **is exactly `gc`** at level `info` or higher.
+- `-Xlog:gc*=info` selects tag-sets **containing `gc`** (such as `gc,heap` or `gc,init`), via the `*` wildcard.
+- `-Xlog:gc*,safepoint=info` specifies **two comma-separated selectors**: tag-sets containing `gc`, plus tag-sets matching exact `safepoint` at level `info`.
+- `-Xlog:gc+heap=debug` selects events carrying **both** `gc` and `heap` tags simultaneously (logical AND, not OR).
+- `-Xlog:class+load=info` logs loaded classes; `-Xlog:os+container=info` inspects container limits as supported by the OS and JDK.
 
-Không nhầm dấu `+` (cùng một tag-set), dấu `,` (nhiều lựa chọn), và `*` (match tag-set chứa các tag được chọn).
+Never confuse `+` (tags within one tag-set), `,` (multiple selectors), and `*` (wildcard matching any tag-set containing the selected tags).
 
-### 3.2. Ghi log tách khỏi kết quả chương trình
+### 3.2. Separating JVM logs from program output
 
-Lệnh chuẩn cho bài này:
+Standard command for this lab:
 
 ```bash
 java -Xms128m -Xmx128m \
@@ -84,66 +84,66 @@ java -Xms128m -Xmx128m \
   JvmImpactLab list 4000 12000 42
 ```
 
-- `-Xms128m -Xmx128m` cố định heap ban đầu/tối đa trong thử nghiệm, để A/B có điều kiện cùng phạm vi. **Không** khuyến nghị 128 MB cho mọi dịch vụ.
-- `file=...` đưa log JVM vào file, để stdout của chương trình không bị trộn với sự kiện GC.
-- `time` là thời gian theo đồng hồ, `uptime` là thời gian từ lúc JVM khởi động; `level,tags` giúp đọc ngữ cảnh.
-- `filecount=3,filesize=5M` giới hạn số file được rotation (kích cỡ xấp xỉ). **Chú ý**: file đã tồn tại có thể bị ghi đè khi cấu hình output trùng tên; đặt tên theo lần chạy nếu cần lưu lịch sử.
-- Với **Windows PowerShell**, đặt toàn bộ lệnh trên **một dòng** và giữ phần `-Xlog:...` trong dấu nháy đơn như ví dụ; trong Bash/Zsh dấu `\` cuối dòng mới là ký hiệu tiếp dòng.
+- `-Xms128m -Xmx128m` fixes initial/max heap so A and B run under matching heap bounds. **Do not** treat 128 MB as a blanket recommendation for production services.
+- `file=...` writes JVM logs to a file so program stdout stays unpolluted by GC events.
+- `time` logs wall-clock time, `uptime` logs time since JVM startup, and `level,tags` provide context.
+- `filecount=3,filesize=5M` enables approximate log rotation. **Note:** existing files with the same name may be overwritten; include run identifiers in filenames when preserving history.
+- On **Windows PowerShell**, keep the entire command on **one line** with `-Xlog:...` wrapped in single quotes as shown; trailing `\` line continuation applies to Bash/Zsh.
 
-Nếu chỉ muốn xem GC trên terminal:
+To preview GC logging quickly in the terminal:
 
 ```bash
 java -Xlog:gc=info -version
 ```
 
-Chương trình không cần thay đổi source để bật logging vì đây là **cấu hình lúc khởi động JVM**. Mức `trace` có thể sinh rất nhiều log và ảnh hưởng kết quả; không bật rộng trên production chỉ để đo tốc độ.
+No source-code edits are required to enable logging because `-Xlog` is configured at **JVM startup**. Setting level `trace` can emit massive output that skews measurements; never turn it on broadly in production while benchmarking speed.
 
-### 3.3. Đọc một dòng GC thật
+### 3.3. Reading a real GC log line
 
-Ví dụ đã quan sát khi kiểm thử trên OpenJDK 24.0.2 với G1:
+Observed during testing on OpenJDK 24.0.2 with G1:
 
 ```text
 [0.038s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 35M->1M(64M) 0.598ms
 ```
 
-Phân tích:
+Breakdown:
 
-| Đoạn | Diễn giải |
+| Segment | Interpretation |
 | --- | --- |
-| `[0.038s]` | Khoảng 38 ms từ lúc JVM khởi động (**uptime**, không phải thời gian xử lý request). |
-| `[info][gc]` | Level info và tag `gc`. |
-| `GC(0)` | Mã sự kiện GC giúp ghép các dòng liên quan đến cùng một đợt. |
-| `Pause Young ...` | Loại collection/pause do collector báo, **không** có nghĩa mọi GC trên JDK khác giống hệt. |
-| `35M->1M(64M)` | Heap used xấp xỉ trước/sau GC; 64 MB là **heap capacity được báo**, không phải RSS của toàn bộ tiến trình. |
-| `0.598ms` | Thời lượng pause của sự kiện đó theo định dạng collector/log, không phải latency đầu cuối của request. |
+| `[0.038s]` | Roughly 38 ms since JVM startup (**uptime**, not request duration). |
+| `[info][gc]` | Log level `info` and tag `gc`. |
+| `GC(0)` | GC cycle identifier tying related phase lines together. |
+| `Pause Young ...` | Collection/pause type reported by the collector; wording varies across collectors and JDKs. |
+| `35M->1M(64M)` | Approximate heap used before/after GC; `64M` is **reported heap capacity**, not total process RSS. |
+| `0.598ms` | Pause duration for that event per collector format, not end-to-end request latency. |
 
-**Không cộng bừa mọi dòng chứa `GC(0)`**: với `gc*`, các dòng `gc,phases`/`gc,heap`/`gc,cpu` có thể cùng mô tả các pha của **một** đợt GC. Cần biết loại event và định dạng bản JDK đang dùng trước khi đếm/đo pause. Nếu log không có GC pause trong đoạn đo thì không tự kết luận “không hề có allocation”; có thể các object được cấp phát trước đoạn đo hoặc chưa gây collection.
+**Never sum every line containing `GC(0)` blindly:** with `gc*`, lines tagged `gc,phases`, `gc,heap`, and `gc,cpu` can describe sub-phases of **one** GC cycle. Learn your active collector's event hierarchy before counting or summing pauses. Similarly, seeing zero GC pauses in a measurement window never proves zero allocation occurred—objects may have been allocated earlier or failed to trigger a collection yet.
 
-### 3.4. Những trường khác thường xuất hiện
+### 3.4. Other common log tags
 
-| Nhóm sự kiện | Có thể rút ra điều gì | Không được tự kết luận |
+| Event Group | What You Can Infer | What You Must Not Conclude |
 | --- | --- | --- |
-| `gc,init` | JVM dùng collector gì, thông số heap, CPU/memory mà JVM thấy. | Không đồng nghĩa OS/VM có tất cả tài nguyên đó sẵn cho ứng dụng. |
-| `gc` | Những collection/pause được ghi với thời lượng và biến động heap. | Không trực tiếp chỉ ra method nào cấp phát nhiều nhất. |
-| `gc,heap` | Thông tin heap/generation/region tùy collector. | Không phải tổng RSS/native memory của tiến trình. |
-| `gc,cpu` | CPU time mà collector ghi nhận theo pha. | Không thể thay thước đo CPU toàn ứng dụng. |
-| `safepoint` | Các sự kiện đưa thread đến safepoint, thời gian liên quan. | Không được đồng nhất mọi safepoint là GC. |
-| `class,load` | Những class được nạp và nguồn theo JDK. | Không suy ra đây là nguyên nhân chậm khi thiếu đối chiếu. |
-| `os,container` | Một phần thông tin giới hạn tài nguyên/container. | Không bảo đảm chính sách cgroup/OS tương tự trên mọi máy. |
+| `gc,init` | Active collector, heap settings, CPUs/memory detected by JVM. | Does not guarantee the OS/VM reserves all that capacity exclusively. |
+| `gc` | Recorded collections/pauses with duration and heap deltas. | Does not directly reveal which methods allocate most. |
+| `gc,heap` | Heap/generation/region details per collector. | Not total process RSS or native memory. |
+| `gc,cpu` | CPU time reported by the collector across phases. | Cannot substitute for total application CPU metrics. |
+| `safepoint` | Stop-the-world safepoint synchronization and duration. | Not every safepoint is a GC pause. |
+| `class,load` | Loaded classes and sources reported by the JDK. | Does not prove class loading is the bottleneck without profiling. |
+| `os,container` | Container/cgroup limits observed by the JVM. | Does not guarantee identical cgroup/OS behavior across hosts. |
 
-JVM log là **nguồn chẩn đoán**, không phải format JSON ổn định. Khi muốn phân tích tự động, dùng parser tương thích với chính kiểu GC/JDK và kiểm tra sample log; không viết regex bắt buộc mọi JVM phải có cùng wording.
+JVM logs are **diagnostic text**, not a stable JSON schema. When automating log parsing, match a parser to your exact collector and JDK version using sample logs rather than hardcoding fragile regexes across JDK releases.
 
-## 4. Chương trình đo A/B Java 17+: hai thuật toán, một bộ dữ liệu
+## 4. Java 17+ A/B Test Harness: Two Algorithms, One Dataset
 
-Lưu **`JvmImpactLab.java`**. Chương trình có ba yếu tố để giữ phép thử kiểm chứng được:
+Save **`JvmImpactLab.java`**. Three design elements keep measurements verifiable:
 
-- `SplittableRandom(seed)` sinh **cùng chuỗi query** cho mỗi process A và B.
-- `expectedHits` đối chiếu kết quả tìm kiếm, phát hiện biến thể trả sai.
-- Có warmup, 7 vòng đo nguyên batch và lưu giá trị vào `volatile sink`; dùng `System.nanoTime()` đo khoảng thời gian trong cùng process.
+- `SplittableRandom(seed)` generates the **identical query stream** for runs A and B.
+- `expectedHits` cross-checks lookup accuracy, catching broken implementations.
+- Includes warmup, 7 batch measurement rounds writing to `volatile sink`, and `System.nanoTime()` within the process.
 
-Đây là **bài thực hành đo cấp batch**, không phải JMH microbenchmark dùng để công bố hiệu năng. Nó không mô phỏng network, cơ sở dữ liệu, nhiều thread hoặc phân bố request thực tế.
+This is a **batch-level measurement exercise**, not a JMH microbenchmark for publishing formal numbers. It does not simulate networking, databases, multi-threading, or realistic request arrivals.
 
-### 4.1. Source hoàn chỉnh
+### 4.1. Complete source
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -259,25 +259,25 @@ public final class JvmImpactLab {
 }
 ```
 
-**Giải thích phép đo:**
+**Measurement notes:**
 
-1. Tạo 4.000 ID duy nhất từ `id-0` đến `id-3999`. Tập truy vấn có cả ID trúng và ID ngoài phạm vi; `seed=42` giữ input nhất quán.
-2. Tạo `ArrayList` và `HashSet` **trước** khi đo. Điều này cố tình đo phần **lookup-only**. Để đánh giá đầy đủ chi phí candidate B, phải đo riêng thời gian/heap xây set và vòng đời cập nhật.
-3. `WARMUP=3` để JVM có cơ hội JIT/khởi tạo lazy trước các vòng mẫu; **3 lần không bảo đảm JIT đã ổn định**.
-4. `ROUNDS=7` tạo 7 duration của **toàn batch 12.000 truy vấn**. Median và “p95 batch” được tính sau khi sort; với chỉ 7 mẫu, chỉ số p95 này chính là giá trị lớn nhất và **rất thiếu ổn định**. Nó **không** là p95 latency của từng request.
-5. `gcCount()/gcTime()` dùng `GarbageCollectorMXBean` đọc chênh lệch số lần/thời gian GC được implementation cung cấp. Những số này có thể bằng 0 ngay cả khi đã cấp phát đối tượng; chúng không thay CPU profiler và không bảo đảm cộng được thời gian của các collector concurrent thành tổng pause chính xác.
+1. Populates 4,000 unique IDs (`id-0` to `id-3999`). Queries include both hits and out-of-range misses, fixed by `seed=42`.
+2. Builds `ArrayList` and `HashSet` **before** timing, intentionally isolating **lookup-only** cost. To evaluate Candidate B completely, measure index build time/memory and mutation overhead too.
+3. `WARMUP=3` gives JIT/lazy initialization a few passes before sampling; **3 passes do not guarantee steady-state JIT compilation**.
+4. `ROUNDS=7` records 7 durations for **the full 12,000-query batch**. Median and "p95 batch" come from sorting those 7 numbers; with only 7 samples, p95 equals the maximum sample and is **statistically noisy**. It is **not** per-request p95 latency.
+5. `gcCount()`/`gcTime()` query `GarbageCollectorMXBean` for deltas reported by the collector. Zeros can appear despite active allocations, and summing across concurrent collector beans does not replace a profiler or yield exact pause totals.
 
-### 4.2. Biên dịch
+### 4.2. Compiling
 
-Trong thư mục có `JvmImpactLab.java`:
+In the directory containing `JvmImpactLab.java`:
 
 ```bash
 javac -encoding UTF-8 --release 17 JvmImpactLab.java
 ```
 
-### 4.3. Chạy baseline và candidate trong hai JVM riêng
+### 4.3. Running baseline and candidate in separate JVMs
 
-Dùng cùng JDK, seed, heap và cấu hình logging:
+Keep JDK, seed, heap, and logging flags identical:
 
 ```bash
 java -Xms128m -Xmx128m \
@@ -289,14 +289,14 @@ java -Xms128m -Xmx128m \
   JvmImpactLab set 4000 12000 42
 ```
 
-**Windows PowerShell (mỗi lệnh một dòng):**
+**Windows PowerShell (one command per line):**
 
 ```powershell
 java -Xms128m -Xmx128m '-Xlog:gc*,safepoint=info:file=baseline-gc.log:time,uptime,level,tags:filecount=3,filesize=5M' JvmImpactLab list 4000 12000 42
 java -Xms128m -Xmx128m '-Xlog:gc*,safepoint=info:file=candidate-gc.log:time,uptime,level,tags:filecount=3,filesize=5M' JvmImpactLab set 4000 12000 42
 ```
 
-**Kết quả kiểm thử thực tế trên một lượt chạy OpenJDK 24.0.2/Windows, biên dịch `--release 17`:**
+**Observed results on one OpenJDK 24.0.2/Windows run, compiled with `--release 17`:**
 
 ```text
 # Baseline (list)
@@ -312,17 +312,17 @@ gc_count_delta=0 gc_time_ms_delta=0
 checksum=4753
 ```
 
-Đây là **log kết quả quan sát được**, không phải stdout cố định trên mọi máy. Các giá trị **`keys/queries/seed/hits/misses/checksum`** là kết quả input cố định của demo; **time và GC delta thay đổi** theo JDK, CPU, scheduling, tập dữ liệu và tình trạng máy. Dấu comment trong khối kết quả chỉ để phân biệt hai lần chạy, chương trình thực không in hai dòng `# Baseline`/`# Candidate`.
+These are **observed sample outputs**, not fixed constants across machines. **`keys/queries/seed/hits/misses/checksum`** stay invariant for this fixed input, whereas **timings and GC deltas vary** by JDK, CPU, OS scheduling, dataset, and machine load. Comment lines `# Baseline`/`# Candidate` merely label the two runs here; the program does not print them.
 
-Trong một lượt chạy này, median batch của B nhỏ hơn rõ rệt. Điều đó **phù hợp với giả thuyết** về tra cứu khi set đã xây xong, **không chứng minh** phiên bản B luôn nhanh hơn 60 lần trong sản phẩm thật. So sánh này chưa tính chi phí xây index, memory footprint, mutation, concurrency hay dữ liệu phân bố khác. Chênh lệch quan sát được cần lặp lại trên workload thật và nhiều JVM process.
+In this single run, B's median batch time dropped substantially. That **supports the hypothesis** for lookup on a pre-built set, **without proving** Candidate B is universally 60× faster in production. This comparison omits index construction, memory footprint, updates, concurrency, and real data distributions; confirm across realistic workloads and multiple JVM forks.
 
-## 5. Hướng dẫn đọc log theo hai lần chạy A/B
+## 5. Reading Logs Across the A/B Runs
 
-Trong thư mục đã chạy chương trình, mở `baseline-gc.log` và `candidate-gc.log`. Nếu môi trường Unix:
+In the working directory, inspect `baseline-gc.log` and `candidate-gc.log`. On Unix:
 
 ```bash
-grep -E 'Using |GC\\(|safepoint' baseline-gc.log
-grep -E 'Using |GC\\(|safepoint' candidate-gc.log
+grep -E 'Using |GC\(|safepoint' baseline-gc.log
+grep -E 'Using |GC\(|safepoint' candidate-gc.log
 ```
 
 Windows PowerShell:
@@ -332,21 +332,21 @@ Select-String -Path baseline-gc.log -Pattern 'Using ','GC\(','safepoint'
 Select-String -Path candidate-gc.log -Pattern 'Using ','GC\(','safepoint'
 ```
 
-**Cẩn thận với cách diễn giải:**
+**Interpret carefully:**
 
-- Các dòng `[gc,init]` cho biết JVM nhận thấy bao nhiêu processor, heap khởi tạo thế nào và collector nào được chọn. Kiểm tra A/B có cùng cấu hình hoặc phân tích khác biệt có chủ đích.
-- Nếu không có `GC(n) Pause...` trong đoạn đo, điều đó chỉ cho biết **không thấy event collection tương ứng** ở ngưỡng đã chọn. Tác vụ vẫn có thể cấp phát object mà chưa gây GC.
-- Dòng GC ở `uptime=0.01s` là thời gian từ lúc start JVM, **không đồng nhất với cửa sổ đo `nanoTime` trong main**. Muốn đối chiếu chính xác phải thêm dấu mốc cho pha warmup/measurement, dùng JFR timestamps hoặc instrumentation.
-- Một thay đổi giảm pause nhưng làm CPU tăng/throughput giảm không tự động là cải thiện. Phải nhìn tiêu chí mục tiêu (SLO) của ứng dụng.
-- Tài liệu `-Xlog:help` trên chính JDK đang chạy là nguồn xác nhận tag và định dạng. Các collector/JDK có thể khác nhau về event.
+- `[gc,init]` lines report visible CPU count, initial/max heap, and selected collector. Verify A and B ran with identical environment settings or account for intentional differences.
+- Absence of `GC(n) Pause...` during measurement only means **no collection crossed the collector's threshold** in that window—allocations may still have occurred without triggering GC.
+- `uptime=0.01s` is relative to JVM startup, **not aligned with the `nanoTime` measurement loop in `main`**. To correlate phases cleanly, add warmup/measurement markers, JFR timestamps, or instrumentation.
+- A change that cuts GC pauses yet increases CPU or lowers throughput is not automatically a win; judge against application SLOs.
+- `-Xlog:help` on the exact JDK you are running is the authoritative reference for tags and syntax; events vary across collectors and JDK versions.
 
-**Kịch bản demo này** chủ yếu đo CPU lookup, ít cấp phát trong vòng đo. Vì vậy trên lần thử đã xuất hiện `gc_count_delta=0` ở cả hai biến thể; **đó là kết quả hợp lý**, không phải lỗi thiếu log.
+**In this demo**, the measurement loop performs pure CPU lookups with negligible allocation, so `gc_count_delta=0` in both variants is **expected**, not missing logging.
 
-## 6. Khi cần thấy GC thật: ví dụ cấp phát có kiểm soát
+## 6. Seeing Real GC Events: A Controlled Allocation Demo
 
-Để học cách nhận biết **pause và heap trước/sau GC** mà không phụ thuộc may rủi vào chương trình tra cứu ít allocation, chạy một ví dụ *riêng*. Đây là **tải nhân tạo chỉ nhằm quan sát log**, không phải workload đại diện cho production và không dùng nó để chứng minh cách nào nhanh hơn.
+To practice reading **GC pauses and heap before/after deltas** without relying on luck in a low-allocation lookup loop, run a *separate* allocation demo. This is **artificial load purely for reading logs**—never treat it as a realistic workload or speed benchmark.
 
-Lưu file **`GcLogDemo.java`**:
+Save **`GcLogDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -371,7 +371,7 @@ public class GcLogDemo {
 }
 ```
 
-Biên dịch/chạy với heap nhỏ **chỉ cho thí nghiệm**:
+Compile and run with a small heap **strictly for this experiment**:
 
 ```bash
 javac -encoding UTF-8 --release 17 GcLogDemo.java
@@ -380,13 +380,13 @@ java -Xms64m -Xmx64m \
   GcLogDemo
 ```
 
-**Stdout của mã đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 allocations=25000 checksum=168
 ```
 
-**Một vài dòng log quan sát được trên OpenJDK 24.0.2/G1 (minh họa, thời lượng không cố định):**
+**Sample lines observed on OpenJDK 24.0.2/G1 (illustrative; timings vary):**
 
 ```text
 [0.008s][info][gc] Using G1
@@ -395,15 +395,15 @@ allocations=25000 checksum=168
 [0.046s][info][gc] GC(2) Pause Young (Normal) (G1 Evacuation Pause) 37M->5M(64M) 1.408ms
 ```
 
-Phân tích kết quả: nhiều block byte[] mới được cấp phát, một nhóm nhỏ được giữ tạm rồi thả, làm GC có cơ hội xuất hiện khi heap 64 MB. Dòng `GC(0)` là một lần thu gom; `35M->1M` là thay đổi heap used, không phải “ứng dụng đã giải phóng 34 MB RAM vật lý”; `0.598ms` không phải thời gian trung bình của cả chương trình. Collector khác có tên event khác, và GC có thể xảy ra số lần khác tùy JDK/hardware. **Không dùng tăng áp lực GC kiểu này để “tối ưu” hệ thống thực**: chỉ nhằm học đọc log.
+Interpretation: batches of `byte[]` blocks are allocated, temporarily retained, and released, triggering GC inside the 64 MB heap. `GC(0)` identifies one cycle; `35M->1M` shows heap occupancy change rather than "34 MB of physical OS RAM freed back to the OS"; and `0.598ms` is that pause's duration, not average program latency. Other collectors emit different event names, and collection counts vary by JDK and hardware. **Never induce artificial GC pressure like this to "tune" real apps**—it exists solely for learning log interpretation.
 
-## 7. Java Flight Recorder (JFR): gắn quan sát với CPU, allocation, GC
+## 7. Java Flight Recorder (JFR): Linking Observations to CPU, Allocations, and GC
 
-Unified Logging hữu ích cho sự kiện JVM nhưng không cho đầy đủ **call stack của code gây allocation/hot method**. JFR là cơ chế ghi sự kiện profiling tích hợp trong JDK hiện đại. Dùng JFR để bổ sung: GC, allocation, CPU samples, locks, thread, I/O tùy settings và quyền truy cập. Vì sampling và threshold, **không phải mọi method/allocation đều xuất hiện**.
+Unified Logging captures JVM-level events yet lacks full **call stacks pinpointing allocating or CPU-hot methods**. JFR is the built-in low-overhead profiling recorder in modern JDKs, capturing GC, allocations, CPU samples, locks, threads, and I/O depending on settings and permissions. Because it uses sampling and thresholds, **not every individual call or allocation is recorded**.
 
-### 7.1. Ghi JFR ngay khi khởi động
+### 7.1. Recording from startup
 
-Ví dụ cho chương trình đã biên dịch:
+Example on the compiled program:
 
 ```bash
 java -Xms128m -Xmx128m \
@@ -411,20 +411,20 @@ java -Xms128m -Xmx128m \
   JvmImpactLab list 4000 12000 42
 ```
 
-Sau khi JVM thoát bình thường:
+After normal exit:
 
 ```bash
 jfr summary baseline.jfr
 jfr print --events jdk.GarbageCollection baseline.jfr
 ```
 
-**Ý nghĩa:** `profile` bật thêm một số sự kiện so với cấu hình mặc định, `filename` chọn file, `dumponexit=true` xuất recording khi JVM thoát; `jfr summary` liệt kê loại event và số lượng. Với một chương trình chỉ chạy vài trăm mili giây, **JFR có thể thu được rất ít CPU samples**, khiến so sánh tỷ lệ CPU không đáng tin. Tăng độ dài/độ đại diện của workload, áp dụng nhiều lượt đo, hoặc profile ứng dụng đang chạy lâu hơn.
+**Explanation:** `profile` enables richer events than `default`, `filename` sets output path, and `dumponexit=true` writes the recording on JVM exit; `jfr summary` lists recorded event types and counts. On a tiny program finishing in a few hundred milliseconds, **JFR may capture too few CPU samples** for reliable hot-method ratios. Extend the workload duration, run more iterations, or profile a longer-lived service.
 
-Nếu JFR ghi stack trace/đường dẫn/class name/SQL metadata, xem file như **dữ liệu vận hành có thể nhạy cảm**: lưu nơi được cấp quyền và có vòng đời xóa thích hợp. JFR có overhead, nên đo performance chính với chính sách instrumentation nhất quán giữa A và B; không chỉ bật JFR ở một phía.
+Because JFR files may capture stack traces, paths, class names, or SQL metadata, handle them as **potentially sensitive operational data** with strict access controls and retention policies. JFR also introduces small overhead, so run primary A/B performance timings with identical instrumentation settings on both sides—never profile only one side during speed comparisons.
 
-### 7.2. Bật khi ứng dụng đang chạy qua `jcmd`
+### 7.2. Attaching to a running process via `jcmd`
 
-Với ứng dụng Java thực chạy lâu:
+For long-lived Java services:
 
 ```bash
 jcmd -l
@@ -433,86 +433,86 @@ jcmd <PID> JFR.start name=impact settings=profile duration=60s filename=impact.j
 jcmd <PID> JFR.check
 ```
 
-`<PID>` là **ký hiệu phải thay bằng PID hợp lệ** từ `jcmd -l`; các dòng này là **cú pháp tích hợp vào môi trường có process đang chạy**, không phải lệnh độc lập có thể chạy nguyên văn. `jcmd` thường cần cùng máy/quyền user và JVM cho phép attach. Không thực hiện trên tiến trình production nếu chưa được cấp phép vì profiling/logging có chi phí và rủi ro lộ thông tin.
+Replace `<PID>` with an actual **process ID** from `jcmd -l`; these are **operational commands for an active JVM process**, not standalone lines to copy verbatim. `jcmd` generally requires same-host/same-user permissions and an attachable JVM. Never attach to production processes without authorization, as profiling incurs overhead and may expose sensitive data.
 
-Unified Logging cũng có thể điều chỉnh runtime qua lệnh **`jcmd <PID> VM.log`**. Trước khi thay đổi, dùng:
+Unified Logging can also be reconfigured dynamically via **`jcmd <PID> VM.log`**. Inspect current syntax and state first:
 
 ```bash
 jcmd <PID> help VM.log
 jcmd <PID> VM.log list
 ```
 
-Lưu ý tùy phiên bản JDK, cách đặt output/selector và quyền thao tác có thể thay đổi; dùng phần help thực tế của JVM để cấu hình. Nếu không cần phân tích production, ưu tiên bật `-Xlog` từ startup trong môi trường kiểm thử để A/B có cùng cấu hình.
+Exact flags and permissions vary by JDK release; consult the running JVM's `help` output. Outside production diagnostics, prefer configuring `-Xlog` at startup so A and B runs share identical configuration.
 
-### 7.3. JFR và GC log bổ sung cho nhau
+### 7.3. How JFR and GC logs complement each other
 
-| Câu hỏi | JVM Unified Logging | JFR / profiler |
+| Question | JVM Unified Logging | JFR / Profiler |
 | --- | --- | --- |
-| JVM đã khởi động với GC nào? | `-Xlog:gc*,gc+init=info` hoặc `-Xlog:gc*=info`. | Event cấu hình JVM/GC khi được bật. |
-| GC nào đã xảy ra và pause bao lâu? | Các dòng `GC(n) Pause...`, tag `gc`. | `jdk.GarbageCollection`, GC phases theo event settings. |
-| Method nào tiêu CPU? | Không phải chức năng chính của `-Xlog:gc`. | CPU sampling/profiling, cần workload đủ dài. |
-| Object nào gây allocation? | Heap/GC logs chủ yếu chỉ cho mức tổng hợp. | Allocation events/call stack có thể cung cấp manh mối. |
-| Lock contention/thread state? | Một số tag JVM có thể hỗ trợ chẩn đoán. | Các sự kiện lock/thread tùy configuration. |
-| Hệ thống có đạt latency SLO không? | Không đủ, cần metric end-to-end. | JFR bổ trợ, nhưng cần đo latency ở tầng ứng dụng. |
+| Which GC did the JVM start with? | `-Xlog:gc*,gc+init=info` or `-Xlog:gc*=info`. | JVM/GC configuration events when enabled. |
+| Which GCs ran and how long did pauses last? | `GC(n) Pause...` lines under `gc`. | `jdk.GarbageCollection` and GC phase events per settings. |
+| Which methods consume CPU? | Outside `-Xlog:gc`'s scope. | CPU sampling/profiling given adequate run duration. |
+| Which objects drive allocations? | Heap/GC logs show aggregate totals only. | Allocation events and call stacks point to allocation sites. |
+| Lock contention / thread states? | Selected diagnostic JVM tags may assist. | Lock and thread events depending on configuration. |
+| Does the system meet latency SLOs? | Insufficient alone; needs end-to-end metrics. | JFR helps diagnose internals; pair with app-level latency tracking. |
 
-**Không lấy việc có JFR event làm bằng chứng nhân quả**: cần gắn event với khoảng thời gian workload, tái lập kết quả và kiểm soát biến khác.
+**Never treat correlation in a JFR event as automatic causation:** align events against workload phases, reproduce results, and control confounding variables.
 
-## 8. Đo “tác động của thay đổi” đúng phương pháp
+## 8. Measuring the Impact of a Change Methodically
 
-Một workflow kỹ thuật thực dụng:
+A practical engineering workflow:
 
-### Bước 1 — Định nghĩa câu hỏi trước khi chạy
+### Step 1 — State the question before running
 
-Ví dụ: “Thay cách tra cứu ID từ `List.contains` sang `HashSet.contains` có giảm median thời gian xử lý batch trên 4.000 key và 12.000 query, trong khi kết quả đúng và chi phí xây index/memory chấp nhận được không?”
+Example: "Does switching ID lookup from `List.contains` to `HashSet.contains` reduce median batch time across 4,000 keys and 12,000 queries while preserving exact results and staying within index-build and memory budgets?"
 
-Viết trước **điều kiện chấp nhận**: số hit/miss và checksum khớp, median giảm rõ trong nhiều lượt, heap không vượt budget, không làm p95 request/SLO xấu đi.
+Define **acceptance criteria upfront**: identical hit/miss counts and checksums, consistent median reduction across multiple runs, memory within budget, and no regression in p95 request latency or SLOs.
 
-### Bước 2 — Chọn dataset đại diện
+### Step 2 — Choose a representative dataset
 
-- Dùng snapshot được ẩn danh, hoặc synthetic với **phân bố mô phỏng thực tế** (độ dài key, tỷ lệ hit, hot keys, skew, cập nhật).
-- Tạo **test matrix** cho dữ liệu nhỏ/vừa/lớn, nhiều/một thread, tỷ lệ miss 0%/50%/90% khi phù hợp.
-- Giữ input giống nhau giữa A và B: cùng seed/dataset version, số request, bước nghiệp vụ.
-- Tránh dữ liệu luôn là trường hợp thuận lợi nhất: `HashSet` thường thắng về lookup nhưng có chi phí index và RAM; cần đưa cả khởi tạo/lifecycle vào bài toán khi đáng kể.
+- Use anonymized snapshots or synthetic generators matching **realistic distributions** (key length, hit rate, hot keys, skew, mutation rate).
+- Build a **test matrix** spanning small/medium/large sets, single vs. multi-threaded runs, and 0%/50%/90% miss rates as needed.
+- Hold inputs identical between A and B: same seed/dataset version, query count, and business operations.
+- Avoid cherry-picking favorable cases: `HashSet` excels at pure lookup yet pays index-build and RAM costs—include construction and lifecycle costs whenever significant.
 
-### Bước 3 — Kiểm soát môi trường và chỉ thay một biến
+### Step 3 — Control the environment and vary one factor at a time
 
-Cùng máy/CPU quota/OS/JDK/GC/heap, không chạy tác vụ gây nhiễu, không so sánh JDK 17 vs JDK 26 cùng lúc với việc đổi thuật toán. Ghi rõ `java -version`, cấu hình startup, số worker thread, giới hạn container và dataset hash. Khi cần đánh giá tác động của **đổi GC**, giữ code/dữ liệu không đổi và thay đúng cấu hình GC.
+Match hardware, CPU quotas, OS, JDK, GC, and heap; avoid noisy background jobs; and never change JDK 17 vs. JDK 26 at the same time as an algorithm change. Record `java -version`, startup flags, worker thread counts, container limits, and dataset hashes. When evaluating a **GC change**, keep code and datasets fixed and change only GC flags.
 
-### Bước 4 — Warm-up và nhiều phép lặp độc lập
+### Step 4 — Warm up and run multiple independent forks
 
-JIT compilation, class loading, allocation, OS page cache và clock throttling có thể làm lần đầu khác nhiều so với steady-state. Demo có **3 warmup + 7 batch samples** để học phương pháp, **chưa đủ** để kết luận robust. Trong kiểm thử nghiêm túc:
+JIT compilation, class loading, allocations, OS page cache, and CPU frequency scaling make initial runs behave very differently from steady state. Our demo's **3 warmup + 7 batch samples** teaches the workflow yet is **too small** for rigorous claims. In serious evaluations:
 
-- Tăng thời gian warmup cho phù hợp; kiểm tra JIT/steady state nếu đo operation nhỏ.
-- Chạy nhiều **JVM process độc lập** (forks), không chỉ lặp rất nhiều vòng trong một process.
-- Cân bằng thứ tự chạy `A-B-B-A` hoặc thứ tự ngẫu nhiên để giảm bias do máy nóng/tải môi trường.
-- Lưu **cả phân bố**, ít nhất median/min/max và p95/p99 khi có đủ số request mẫu thật; so sánh variability, không chỉ một con số đẹp.
-- Với microbenchmark về throughput/latency per-op của Java code, ưu tiên **JMH** (Java Microbenchmark Harness) thay vì tự viết `for` loop; JMH quản lý warmup, measurement, forks, dead-code elimination và nhiều sai lệch phổ biến tốt hơn bài demo này.
+- Warm up sufficiently to verify steady-state JIT behavior on short operations.
+- Launch multiple **independent JVM processes (forks)** rather than only looping inside one process.
+- Alternate run order (`A-B-B-A` or randomized) to cancel thermal throttling or transient host noise.
+- Report **distributions**—at least median, min, max, and p95/p99 over realistic request counts—comparing variance rather than one cherry-picked minimum.
+- For per-operation microbenchmarks of Java code, use **JMH** (Java Microbenchmark Harness) instead of hand-rolled loops; JMH handles warmup, measurement, forks, dead-code elimination, and common pitfalls far more reliably.
 
-### Bước 5 — Quan sát nhiều trục đo
+### Step 5 — Observe across multiple measurement axes
 
-| Chỉ số | Nguồn quan sát | Cách hiểu đúng |
+| Metric | Source | Proper Interpretation |
 | --- | --- | --- |
-| Correctness/checksum | Test/đầu ra của workload | **Phải khớp** trước khi so sánh tốc độ. |
-| Batch wall time | `System.nanoTime()` đo cùng pha | Thời gian trôi qua cho toàn batch, không phải CPU time. |
-| Throughput | Số yêu cầu thành công / thời gian | Chỉ có ý nghĩa với tải và concurrency giống nhau. |
-| Request latency p50/p95/p99 | Application metrics (nhiều request thật) | Không thay bằng “p95” của 7 **batch durations**. |
-| GC pause | `-Xlog:gc`/JFR GC events | Thời gian pause từng event/pha; chú ý tag và collector. |
-| GC count/time delta | `GarbageCollectorMXBean` | Số liệu tổng hợp/ước lượng, có thể không báo hết GC concurrent/pause. |
-| CPU, allocation hotspots | JFR, profiler, OS metrics | Tương quan với pha thử nghiệm, có overhead và sampling. |
-| Heap used vs RSS | GC log, heap telemetry vs OS/process metrics | Heap chỉ là một phần bộ nhớ process. |
-| Khởi tạo index | `nanoTime` quanh xây set + heap metric | Quan trọng nếu tạo set thường xuyên; demo lookup-only chưa bao gồm. |
+| Correctness / checksum | Workload assertions/output | **Must match** before comparing speeds. |
+| Batch wall time | `System.nanoTime()` around the phase | Elapsed wall time for the batch, not CPU time. |
+| Throughput | Successful operations / time | Comparable only under matching concurrency and load. |
+| Request latency p50/p95/p99 | Application metrics (many real requests) | Never confuse with "p95" of 7 **batch durations**. |
+| GC pauses | `-Xlog:gc` / JFR GC events | Per-event/phase pause times; mind tags and collector semantics. |
+| GC count/time delta | `GarbageCollectorMXBean` | Aggregate estimates; may omit concurrent phase breakdowns. |
+| CPU & allocation hotspots | JFR, profiler, OS metrics | Correlate with measurement phases; note sampling and overhead. |
+| Heap used vs. RSS | GC logs/heap telemetry vs. OS process metrics | Java heap is only one portion of total process memory. |
+| Index build cost | `nanoTime` around set construction + heap metrics | Essential if rebuilt often; omitted in lookup-only demos. |
 
-### Bước 6 — Viết kết luận có điều kiện
+### Step 6 — Write qualified conclusions
 
-Mẫu kết luận tốt:
+Good conclusion template:
 
-> “Trên JDK X, CPU quota Y, heap Z, bộ dataset version D (N key, Q query, phân bố H/M), phiên bản B giữ nguyên kết quả, giảm median batch wall time trong R JVM forks. GC log không chỉ ra GC là nút thắt ở pha đo; vì build index và memory footprint chưa được tính, **chỉ kết luận cho tra cứu trên tập đã dựng**, chưa ngoại suy sang request/production.”
+> "On JDK X, CPU quota Y, heap Z, dataset version D (N keys, Q queries, H/M split), candidate B preserved exact outputs and lowered median batch wall time across R JVM forks. GC logs show GC was not a bottleneck during the measured phase; because index build time and memory footprint were excluded, **this conclusion applies solely to lookups on a pre-built set**, not extrapolations to production request SLAs."
 
-Khi hai đường đo chồng lấn mạnh, khác biệt nhỏ hơn nhiễu hoặc correctness không khớp, kết luận **chưa đủ bằng chứng**; không “chọn số tốt nhất” từ nhiều lượt để tạo cảm giác có cải thiện.
+When distributions overlap heavily, differences lie within noise, or correctness diverges, conclude **evidence is insufficient**—never cherry-pick the best run to claim an improvement.
 
-## 9. Tính mức cải thiện có đơn vị rõ ràng
+## 9. Quantifying Improvement with Clear Units
 
-Nếu đo thời gian cho **cùng lượng công việc** (cùng số truy vấn, cùng kết quả):
+When comparing **identical work** (same queries, identical outputs):
 
 ```text
 speedup = median_baseline_ms / median_candidate_ms
@@ -520,7 +520,7 @@ time_reduction_% = (median_baseline_ms - median_candidate_ms)
                    / median_baseline_ms * 100
 ```
 
-Từ **một lượt thử minh họa** ở mục 4:
+From **our single illustrative run** in Section 4:
 
 ```text
 baseline median batch = 40.159 ms
@@ -530,72 +530,72 @@ speedup ≈ 60.2×
 time reduction ≈ 98.3%
 ```
 
-Các phép tính này mô tả **lượt chạy cụ thể trên máy thử**, không phải kỳ vọng chung cho Java. Cần đối chiếu variance, nhiều process, chi phí xây index, memory và workload thật. Với latency end-to-end, cải thiện một phần lookup không đảm bảo thời gian request giảm cùng tỷ lệ (network, DB, serialization và các khâu khác có thể chi phối).
+These numbers describe **one specific test run on one test machine**, not a universal Java expectation. Factor in variance, multiple forks, index-build cost, memory overhead, and realistic workloads. In end-to-end systems, speeding up one lookup step rarely speeds up total request latency proportionally when network, database, and serialization dominate.
 
-**Không dùng phần trăm cải thiện nếu hai workload khác nhau**: 1000 request ở baseline và 1200 request ở candidate, hoặc khác tỷ lệ hit, không thể so trực tiếp thời gian batch rồi gán nguyên nhân cho code.
+**Never compute percentage speedups across mismatched workloads**: comparing 1,000 baseline requests against 1,200 candidate requests—or differing hit rates—invalidates direct timing comparisons.
 
-## 10. Bẫy thường gặp khi đọc log và đo hiệu năng
+## 10. Common Pitfalls When Reading Logs and Benchmarking
 
-| Dấu hiệu | Sai lầm phổ biến | Hướng xử lý |
+| Symptom | Common Misinterpretation | Better Practice |
 | --- | --- | --- |
-| Log chứa `Using G1` nhưng không có `GC(n) Pause` | Kết luận JVM không hề cấp phát. | Không có GC event không chứng minh không allocation; dùng JFR allocation/heap telemetry và workload lâu hơn. |
-| `gc_count_delta=0` trong chương trình | Tin rằng JVM “không có vấn đề memory”. | Chỉ là collector không báo collection trong cửa sổ đo; kiểm tra RAM, allocation rate và memory lifecycle riêng. |
-| Thấy `35M->1M(64M)` | Đồng nhất 64M với toàn bộ RSS. | Đó là heap capacity, chưa tính code cache, metaspace, thread stacks, direct/native memory. |
-| Thấy `0.598ms` trong log | Kết luận mỗi request có latency 0.598ms. | Đây là một pause event của GC, không phải request latency. |
-| Dùng `-Xlog:gc` mà thiếu dòng `[gc,heap]` | Cho rằng JVM không có heap metrics. | `gc` không tự match `gc,heap`; dùng `gc*` hoặc selector phù hợp khi cần. |
-| Mức log `trace` chậm hơn nhiều | Quy toàn bộ chênh lệch cho thuật toán. | Chi phí I/O/log có thể gây nhiễu; giữ logging A/B giống nhau, chọn mức vừa đủ. |
-| A nhanh hơn B ở lượt đầu nhưng ngược ở lượt sau | Dựa vào cold start/JIT/scheduling. | Warmup, nhiều forks, luân phiên thứ tự chạy và báo cáo phân bố. |
-| B nhanh hơn nhưng output/checksum khác A | So sánh hai công việc khác nhau. | Dừng kết luận hiệu năng; sửa sai chức năng trước. |
-| `HashSet.contains` nhanh trong demo | Kết luận luôn tốt hơn `List.contains`. | Đưa chi phí xây set, RAM, cập nhật, key distribution và dữ liệu thật vào mô hình. |
-| JFR trống CPU samples với chương trình rất ngắn | Cho rằng CPU không thực thi code. | Recording ngắn, sampling không đủ; kéo dài workload hoặc profile dịch vụ thực. |
-| Chỉ lấy p95 trên 7 phép đo batch | Tưởng là p95 latency của 12.000 request. | Thống kê batch khác thống kê per-request; thu đủ request measurements cho SLO. |
-| Khác số CPU/heap trong `gc,init` giữa hai lượt | Không kiểm soát container quota/hardware/JVM config. | Chuẩn hóa môi trường, ghi config hoặc nêu rõ biến khác biệt. |
-| Dùng `System.currentTimeMillis()` cho microbenchmark | Độ phân giải/đồng hồ có thể thay đổi. | Dùng `System.nanoTime()` cho khoảng thời gian; JMH cho phép đo vi mô chính xác hơn. |
-| So sánh GC log của hai JDK/collector bằng một regex cứng | Định dạng và loại event khác nhau. | Chọn parser phù hợp và giải thích sự kiện theo đúng bản JDK. |
+| Log shows `Using G1` with no `GC(n) Pause` | Concluding the JVM did zero allocations | Zero GC events never proves zero allocations; inspect JFR allocations and run longer workloads |
+| `gc_count_delta=0` in program output | Assuming "zero memory concerns" | Only means no collection fired inside the measurement window; monitor RAM, allocation rate, and lifetimes |
+| Seeing `35M->1M(64M)` | Equating 64M with total process RSS | That is heap capacity only, excluding code cache, metaspace, thread stacks, and direct/native memory |
+| Seeing `0.598ms` in GC log | Assuming every request has 0.598ms latency | That is a single GC pause duration, not request latency |
+| Passing `-Xlog:gc` and missing `[gc,heap]` lines | Thinking the JVM lacks heap metrics | `gc` only matches exact tag `gc`; pass `gc*` or explicit selectors |
+| `trace` logging slows runs down dramatically | Attributing the slowdown to the algorithm | Logging I/O adds noise; match logging levels across A/B and keep verbosity minimal |
+| A beats B on first run, reverses later | Relying on cold-start/JIT/scheduling noise | Use proper warmup, multiple forks, alternating order, and full distributions |
+| B runs faster while printing a different checksum | Comparing unequal computations | Halt speed comparisons immediately and fix correctness first |
+| `HashSet.contains` wins in demo | Declaring it always better than `List.contains` | Account for build cost, RAM, mutations, key distribution, and real data |
+| JFR shows empty CPU samples on tiny runs | Assuming CPU executed no code | Recording was too short for sampling; extend workload or profile long-lived services |
+| Taking p95 over 7 batch durations | Calling it p95 latency across 12,000 requests | Batch statistics differ from per-request latency; measure individual requests for SLOs |
+| `gc,init` shows differing CPU/heap across runs | Uncontrolled container quotas/hardware/JVM flags | Standardize environments, record configs, or document exact differences |
+| Using `System.currentTimeMillis()` in microbenchmarks | Coarse resolution and wall-clock jumps | Use `System.nanoTime()` for elapsed spans and JMH for microbenchmarks |
+| Parsing GC logs from two JDKs/GCs with one rigid regex | Event names and formats vary | Match parsers to exact JDK/collector versions and validate on sample logs |
 
-## 11. Checklist thực hành hoàn chỉnh
+## 11. Complete Practice Checklist
 
-1. **Biên dịch code demo:** `javac -encoding UTF-8 --release 17 JvmImpactLab.java`.
-2. **Chạy cùng dataset** ở A (`list`) và B (`set`), cùng `keys=4000, queries=12000, seed=42`.
-3. **Kiểm tra correctness:** hai kết quả phải cùng `hits=4753, misses=7247, checksum=4753`.
-4. **Ghi và đọc Unified Log:** `baseline-gc.log`, `candidate-gc.log`; phân biệt `gc`, `gc,init` và `safepoint`.
-5. **Đo đúng đơn vị:** median/p95 của **batch**, không đổi nhãn thành request p95.
-6. **Chạy `GcLogDemo`** với heap 64 MB để thấy pause GC thực tế; đừng coi dữ liệu thử này là production.
-7. **Thu JFR** khi cần tìm allocation/CPU hotspots; kéo dài workload đủ để profiler có mẫu.
-8. **Lặp nhiều JVM forks** và cân bằng thứ tự thử A/B để giảm nhiễu.
-9. **Đánh giá trade-off:** thời gian xây set, memory footprint, cập nhật và cạnh tranh nhiều thread; kiểm tra trên bộ dữ liệu có phân bố thực.
-10. **Viết kết luận có điều kiện** cùng JDK/GC, input, môi trường, số lần lặp, phạm vi đo và các giới hạn đã biết.
+1. **Compile the demo:** `javac -encoding UTF-8 --release 17 JvmImpactLab.java`.
+2. **Run identical datasets** on A (`list`) and B (`set`) with `keys=4000, queries=12000, seed=42`.
+3. **Verify correctness:** both runs must report `hits=4753, misses=7247, checksum=4753`.
+4. **Capture and inspect Unified Logs:** `baseline-gc.log` and `candidate-gc.log`; distinguish `gc`, `gc,init`, and `safepoint`.
+5. **Preserve units:** report **batch** median/p95 without mislabeling them as per-request p95.
+6. **Run `GcLogDemo`** with a 64 MB heap to observe real GC pauses; never treat that synthetic loop as production load.
+7. **Capture JFR** when hunting allocation or CPU hotspots, lengthening runs enough to gather meaningful samples.
+8. **Repeat across multiple JVM forks** and alternate A/B execution order to suppress environmental bias.
+9. **Evaluate trade-offs:** include set construction cost, memory footprint, updates, concurrency, and realistic key distributions.
+10. **Write qualified conclusions** recording JDK/GC, inputs, environment, fork counts, measured scope, and known limitations.
 
-## 12. Câu hỏi ôn tập
+## 12. Review Questions
 
-1. **Vì sao `-Xlog:gc` khác `-Xlog:gc*`?**  
-   `gc` chỉ khớp tag-set chính xác; `gc*` khớp các tag-set **chứa gc**, bao gồm những dòng mang tag phụ như `gc,init` hoặc `gc,heap`.
+1. **Why does `-Xlog:gc` differ from `-Xlog:gc*`?**  
+   `gc` matches only the exact `gc` tag-set; `gc*` matches any tag-set **containing `gc`**, including secondary tags like `gc,init` and `gc,heap`.
 
-2. **`GC(0) 35M->1M(64M) 0.598ms` nói được gì?**  
-   Một sự kiện GC được báo, heap used trước/sau và thời lượng event. Nó không đo RSS toàn process hay latency request.
+2. **What does `GC(0) 35M->1M(64M) 0.598ms` tell you?**  
+   One reported GC event, heap occupancy before/after, reported heap capacity, and event duration. It measures neither process RSS nor request latency.
 
-3. **Vì sao hai biến thể phải in cùng checksum?**  
-   Vì không thể kết luận hiệu năng khi hai phiên bản cho kết quả khác nhau hoặc không xử lý cùng công việc.
+3. **Why must both variants print the same checksum?**  
+   Because performance comparisons are meaningless if the two implementations compute different answers or perform unequal work.
 
-4. **Một lượt đo cho thấy B nhanh gấp 60 lần. Có nên công bố ngay không?**  
-   Không. Cần nhiều lượt và workload đại diện, kiểm soát JIT/forks/CPU, xem chi phí xây set/RAM, xác minh đúng chức năng và báo khoảng biến thiên.
+4. **One run shows B is 60× faster. Should you publish that result right away?**  
+   No. Run multiple forks on representative workloads, control JIT/CPU/environment, factor in index build and RAM costs, confirm correctness, and report variance.
 
-5. **`gc_count_delta=0` có nghĩa không cấp phát?**  
-   Không. JVM có thể đã cấp phát mà chưa cần chạy collection trong khoảng đo.
+5. **Does `gc_count_delta=0` mean zero allocations occurred?**  
+   No. The JVM may allocate objects without needing to trigger a collection within the measured window.
 
-6. **JFR dùng khi nào?**  
-   Khi cần tìm CPU/allocation/lock/GC event có chiều sâu hơn `-Xlog`, với recording đủ dài, quyền hợp lệ và đánh giá overhead.
+6. **When should you reach for JFR?**  
+   When you need method-level CPU, allocation, lock, or detailed GC call-stack insights beyond `-Xlog`, given sufficient run length, permissions, and controlled overhead.
 
-7. **Khi cần latency p95 của request, có thể dùng p95 của 7 vòng batch không?**  
-   Không. Phải đo nhiều request thực với phân bố latency tương ứng.
+7. **Can you use the p95 of 7 batch rounds as request p95 latency?**  
+   No. Request latency SLOs require measuring distributions across many individual requests.
 
-8. **Thay đổi nào có thể làm A/B không còn công bằng?**  
-   Khác JDK, GC, heap, quota CPU, seed, size, tỷ lệ hit/miss, concurrency, trạng thái máy, logging/profiling hoặc phần công việc được tính thời gian.
+8. **What changes can invalidate an A/B comparison?**  
+   Different JDKs, collectors, heap sizes, CPU quotas, seeds, dataset sizes, hit/miss ratios, concurrency, machine load, logging/profiling overhead, or mismatched measured work boundaries.
 
-## 13. Tài liệu chính thức và công cụ được duy trì
+## 13. Official Documentation and Maintained Tools
 
-- [Java SE 26 — `java` command, JVM Unified Logging](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): cú pháp `-Xlog`, tags, levels, decorators, rotation, log GC và cách cấu hình hiện hành.
-- [Java SE 26 — `jcmd`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `VM.log`, `JFR.start`, `JFR.dump`, `JFR.check` khi chẩn đoán JVM đang chạy.
-- [Java SE 26 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): `getCollectionCount()`, `getCollectionTime()`, giới hạn ý nghĩa của số liệu quản lý JVM.
-- [Java SE 26 — `System.nanoTime()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#nanoTime()): phép đo khoảng thời gian có độ phân giải cao, không phải mốc wall-clock.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): harness hiện hành cho phép đo microbenchmark nghiêm túc với warmup, forks và các cơ chế giảm sai lệch.
+- [Java SE 26 — `java` command, JVM Unified Logging](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): `-Xlog` syntax, tags, levels, decorators, rotation, GC logging, and current options.
+- [Java SE 26 — `jcmd`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `VM.log`, `JFR.start`, `JFR.dump`, and `JFR.check` for live JVM diagnostics.
+- [Java SE 26 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): `getCollectionCount()`, `getCollectionTime()`, and semantic limits of JVM management counters.
+- [Java SE 26 — `System.nanoTime()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#nanoTime()): high-resolution elapsed-time measurement, distinct from wall-clock timestamps.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): maintained microbenchmarking harness handling warmup, forks, and common measurement biases.

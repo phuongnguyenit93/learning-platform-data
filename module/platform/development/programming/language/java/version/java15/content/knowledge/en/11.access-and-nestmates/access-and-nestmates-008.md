@@ -1,8 +1,8 @@
-# Kiểm thử truy cập hợp lệ, sai package và thiếu quyền khi định nghĩa hidden class (Java 15+)
+# Testing Valid Access, Wrong Package, and Insufficient Privileges When Defining Hidden Classes (Java 15+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Từ Java 15, **hidden class (lớp ẩn)** là tính năng chính thức của JVM. Một trường hợp sử dụng thường gặp là framework tạo lớp triển khai tại thời điểm chạy mà không muốn lớp ấy có tên nhị phân để tìm lại bằng cơ chế nạp lớp thông thường. API trọng tâm là:
+Since Java 15, **hidden classes** have been an official JVM feature. A common use case is a framework generating an implementation class at runtime without wanting that class to have a binary name discoverable by ordinary class-loading mechanisms. The central API is:
 
 ~~~java
 MethodHandles.Lookup.defineHiddenClass(
@@ -11,23 +11,23 @@ MethodHandles.Lookup.defineHiddenClass(
         MethodHandles.Lookup.ClassOption... options)
 ~~~
 
-Phương thức trả về một **`MethodHandles.Lookup` mới** có `lookupClass()` chính là hidden class vừa được tạo. Nó **không** tùy tiện nhận một class file rồi định nghĩa ở bất kỳ package nào: Java kiểm tra **quyền của `Lookup`**, **package của tên lớp trong class file**, và các điều kiện xác minh/liên kết bytecode.
+The method returns a **new `MethodHandles.Lookup`** whose `lookupClass()` is the newly created hidden class. It does **not** arbitrarily take any class file and define it in any package: Java checks **`Lookup` privileges**, **the package of the class name inside the class file**, and bytecode verification/linkage rules.
 
-Đề bài này tập trung vào **ba nhánh kiểm thử riêng biệt**:
+This topic focuses on **three distinct test branches**:
 
-1. **Truy cập hợp lệ:** `Lookup` có *full privilege* và bytes thuộc **cùng package** với `lookupClass()`. Kết quả: tạo hidden class thành công, có thể tạo `MethodHandle` cho phương thức thích hợp.
-2. **Sai package:** `Lookup` đủ quyền nhưng class file chứa tên lớp thuộc package khác. Kết quả mong đợi: `IllegalArgumentException`.
-3. **Thiếu quyền:** bytes hợp lệ, đúng package, nhưng `Lookup` không có đủ đặc quyền. Kết quả mong đợi: `IllegalAccessException`.
+1. **Valid access:** `Lookup` has *full privilege* and the bytes belong to **the same package** as `lookupClass()`. Expected result: hidden class creation succeeds, and a `MethodHandle` can be obtained for an appropriate method.
+2. **Wrong package:** `Lookup` has sufficient privileges, yet the class file contains a class name from a different package. Expected result: `IllegalArgumentException`.
+3. **Insufficient privileges:** bytes are valid and in the right package, yet `Lookup` lacks full privileges. Expected result: `IllegalAccessException`.
 
-Vì nhóm cha là **Truy cập và nest**, bài còn kiểm thử một điều kiện khác rất dễ nhầm: **cùng package không có nghĩa cùng nest**. Muốn hidden class truy cập thành viên `private` của lớp chủ qua quyền nestmate, phải thiết lập `ClassOption.NESTMATE` khi phù hợp.
+Because the parent section is **Access and nests**, this lesson also tests another easily confused condition: **same package does not mean same nest**. For a hidden class to access `private` members of the host class via nestmate permissions, `ClassOption.NESTMATE` must be specified when appropriate.
 
-Mã thực hành dùng các API **còn được hỗ trợ trên Java hiện đại**, chạy với **JDK 17 trở lên**, không cần chế độ preview hoặc các API nội bộ.
+The practice code uses APIs **still supported in modern Java**, runs on **JDK 17 or later**, and requires neither preview mode nor internal APIs.
 
-## 2. Các khái niệm cần hiểu trước khi kiểm thử
+## 2. Concepts to understand before testing
 
-### Lookup là ngữ cảnh kiểm tra truy cập
+### Lookup is the access-checking context
 
-`MethodHandles.lookup()` trả về `Lookup` dựa trên **lớp thực sự gọi phương thức** (*caller-sensitive*). Đối tượng `Lookup` mang theo ngữ cảnh lớp, module và các **lookup mode** để kiểm tra quyền khi yêu cầu tạo `MethodHandle` hoặc định nghĩa lớp.
+`MethodHandles.lookup()` returns a `Lookup` based on **the class actually invoking the method** (*caller-sensitive*). The `Lookup` object carries the class context, module context, and **lookup modes** used to check permissions when creating a `MethodHandle` or defining a class.
 
 ~~~java
 MethodHandles.Lookup owner = MethodHandles.lookup();
@@ -36,71 +36,71 @@ Class<?> context = owner.lookupClass();
 boolean hasAllRights = owner.hasFullPrivilegeAccess();
 ~~~
 
-Trong thuật ngữ API hiện hành, **full privilege access** yêu cầu có cả mode **`PRIVATE` và `MODULE`**. Đó là điều kiện thiết yếu của `defineHiddenClass(...)`. Ngược lại, `publicLookup()` cố ý có năng lực hạn chế, và `dropLookupMode(...)` chỉ **giảm**, không phục hồi quyền.
+In current API terminology, **full privilege access** requires having both **`PRIVATE` and `MODULE`** modes. That is a prerequisite for `defineHiddenClass(...)`. Conversely, `publicLookup()` intentionally has limited capabilities, and `dropLookupMode(...)` only **reduces** privileges and never restores them.
 
-Một `Lookup` không phải “mật khẩu” dưới dạng chuỗi. Nó là **capability object**: trao cho code khác một `Lookup` hoặc `MethodHandle` có đặc quyền có thể mở ra các thao tác mà bên nhận không tự tạo được.
+A `Lookup` is not a "password" stored as a string. It is a **capability object**: passing a privileged `Lookup` or `MethodHandle` to other code can unlock operations the recipient could not perform on its own.
 
-### Package, runtime package, module và nest khác nhau
+### Package, runtime package, module, and nest are distinct
 
-| Khái niệm | Ý nghĩa khi kiểm tra hidden class |
+| Concept | Meaning when testing hidden classes |
 | --- | --- |
-| **Package ghi trong class file** | Tên nội bộ của class phải thuộc package trùng với `lookupClass()` của `Lookup` dùng để định nghĩa. Đây là điều kiện về class bytes, không phải chỉ về vị trí file trên đĩa. |
-| **Runtime package** | JVM xem package trong quan hệ với defining class loader; package có thể chi phối quyền `package-private`. |
-| **Module** | Hidden class được định nghĩa trong module của lookup class. Quyền truy cập giữa named modules còn chịu quy tắc `reads`, `exports` và `opens` của JPMS. |
-| **Nest** | Tập hợp các lớp được phép truy cập `private` của nhau theo cơ chế nestmate. **Cùng package/module không tự tạo quan hệ nest**. |
+| **Package recorded in the class file** | The internal name of the class must belong to the package matching `lookupClass()` of the `Lookup` used to define it. This is a condition on the class bytes, not merely the file's location on disk. |
+| **Runtime package** | The JVM views a package in relation to its defining class loader; runtime packages govern `package-private` access. |
+| **Module** | A hidden class is defined in the lookup class's module. Cross-module access between named modules is further governed by JPMS `reads`, `exports`, and `opens` rules. |
+| **Nest** | A group of classes allowed to access each other's `private` members via the nestmate mechanism. **Sharing a package or module does not automatically create a nest relationship.** |
 
-Theo Java Language Specification/JVM, một thành viên `private` thường chỉ khả dụng cho chính lớp và các nestmate hợp lệ. Vì vậy **định nghĩa hidden class thành công** và **truy cập private của lớp chủ thành công** là **hai phép thử khác nhau**.
+Under the Java Language Specification / JVM rules, a `private` member is generally available only to the class itself and valid nestmates. Therefore, **defining a hidden class successfully** and **accessing the host class's private members successfully** are **two separate checks**.
 
-## 3. Kết quả lỗi cần dự đoán trước
+## 3. Error outcomes to predict upfront
 
-| Tình huống độc lập | Dữ liệu bytes | `Lookup` | Kết quả mong đợi |
+| Isolated scenario | Byte data | `Lookup` | Expected outcome |
 | --- | --- | --- | --- |
-| Thành công | Class file `demo.access.HiddenAccessChecks$Template` | `MethodHandles.lookup()` gọi từ `demo.access.HiddenAccessChecks` | `defineHiddenClass` thành công, `isHidden()==true`. |
-| Sai package | Class file `demo.foreign.ForeignTemplate` | Cùng `owner` **có full privilege** | `IllegalArgumentException`. |
-| Thiếu quyền public-only | Bytes local **đúng package** | `MethodHandles.publicLookup()` | `IllegalAccessException`. |
-| Thiếu quyền sau khi drop mode | Bytes local **đúng package** | `owner.dropLookupMode(PRIVATE)` | `IllegalAccessException`. |
-| Không phải nestmate | Hidden class tạo thành công, **không** chỉ định `NESTMATE` | `Lookup` của hidden class | Tra cứu `private` của lớp chủ bị `IllegalAccessException`. |
-| Có nestmate | Hidden class tạo với `ClassOption.NESTMATE` | `Lookup` của hidden class vừa tạo | Có thể tạo handle cho `private` của lớp chủ khi các điều kiện truy cập khác thỏa mãn. |
+| Success | Class file `demo.access.HiddenAccessChecks$Template` | `MethodHandles.lookup()` called from `demo.access.HiddenAccessChecks` | `defineHiddenClass` succeeds, `isHidden()==true`. |
+| Wrong package | Class file `demo.foreign.ForeignTemplate` | Same `owner` **with full privilege** | `IllegalArgumentException`. |
+| Insufficient privilege (public-only) | Local bytes **in right package** | `MethodHandles.publicLookup()` | `IllegalAccessException`. |
+| Insufficient privilege after dropping mode | Local bytes **in right package** | `owner.dropLookupMode(PRIVATE)` | `IllegalAccessException`. |
+| Not a nestmate | Hidden class created successfully, **without** `NESTMATE` | Hidden class's `Lookup` | Looking up host's `private` fails with `IllegalAccessException`. |
+| Nestmate | Hidden class created with `ClassOption.NESTMATE` | Newly created hidden class's `Lookup` | Can create a handle to host's `private` when other access conditions hold. |
 
-**Quan trọng khi thiết kế test:** nên giữ **chỉ một điều kiện sai** trong mỗi ca âm tính. Nếu một thao tác vừa dùng bytes sai package vừa dùng `Lookup` thiếu quyền, không nên khẳng định Java bắt buộc báo ngoại lệ “sai package” trước: các bước kiểm tra có thứ tự, và một lỗi khác có thể che lỗi mà bạn đang định đo.
+**Important when designing tests:** keep **only one invalid condition** in each negative test case. If an operation uses both wrong-package bytes and an under-privileged `Lookup`, do not assert that Java must report the "wrong package" exception first: checks happen in a specific order, and one failure can mask the failure you meant to measure.
 
-Đừng suy đoán rằng chỉ cần khai báo source file ở thư mục bất kỳ sẽ tạo sai package. Package của class file được xác định từ khai báo `package ...;` trong mã và tên lớp ở class file. Trong bài thực hành, hai file có **hai package khác nhau thật sự**.
+Do not assume that putting a source file in an arbitrary directory creates a wrong package. A class file's package is determined by the `package ...;` declaration in code and the class name inside the class file. In the hands-on exercise, the two files genuinely have **two different packages**.
 
-## 4. Vì sao lỗi sai package là IllegalArgumentException?
+## 4. Why is a wrong-package error an IllegalArgumentException?
 
-Giả sử lớp chủ khai báo:
+Suppose the host class declares:
 
 ~~~java
 package demo.access;
 ~~~
 
-và nó gọi `MethodHandles.lookup()`. Bytecode của hidden class được đưa cho `owner.defineHiddenClass(...)` phải mô tả một class ở **`demo.access`**. Nếu bytes thực sự là của:
+and calls `MethodHandles.lookup()`. The bytecode of a hidden class passed to `owner.defineHiddenClass(...)` must describe a class in **`demo.access`**. If the bytes actually belong to:
 
 ~~~java
 package demo.foreign;
 public class ForeignTemplate { }
 ~~~
 
-thì điều kiện package không được đáp ứng. Dù `owner.hasFullPrivilegeAccess()` là `true`, cách định nghĩa đó vẫn bị từ chối bằng `IllegalArgumentException`.
+then the package requirement is not met. Even though `owner.hasFullPrivilegeAccess()` is `true`, that definition attempt is rejected with `IllegalArgumentException`.
 
-Đây là **ràng buộc đầu vào của API**, không phải một tình huống có thể khắc phục bằng cách đổi tên mảng bytes hoặc chuyển file `.class` sang thư mục khác. Java đọc **tên class trong class file**, không lấy package từ tên biến hoặc chuỗi resource path.
+This is an **API input constraint**, not something you can work around by renaming the byte array variable or moving the `.class` file to another folder. Java inspects **the class name inside the class file**, not the variable name or resource path string.
 
-Muốn tạo lớp ẩn thuộc `demo.foreign` một cách hợp lệ, phía gọi phải có **`Lookup` được cấp phép thật sự trong ngữ cảnh phù hợp của package đó**, cùng các điều kiện khác của API. Không thể lấy một `publicLookup()` rồi tự chọn target package để vượt kiểm tra.
+To validly create a hidden class in `demo.foreign`, the caller needs a **`Lookup` genuinely authorized in the proper context of that package**, along with the API's other conditions. You cannot take a `publicLookup()` and arbitrarily pick a target package to bypass checks.
 
-## 5. Vì sao thiếu quyền là IllegalAccessException?
+## 5. Why is insufficient privilege an IllegalAccessException?
 
-### 5.1. publicLookup không đủ để định nghĩa hidden class
+### 5.1. publicLookup is insufficient to define a hidden class
 
-`MethodHandles.publicLookup()` dành cho khả năng tra cứu công khai có giới hạn. Nó **không** có full privilege và không có quyền tự định nghĩa hidden class bằng `defineHiddenClass`.
+`MethodHandles.publicLookup()` is intended for limited public lookups. It **lacks** full privilege access and has no permission to define hidden classes via `defineHiddenClass`.
 
 ~~~java
 MethodHandles.publicLookup().defineHiddenClass(localBytes, false);
-// IllegalAccessException, kể cả khi localBytes hợp lệ và đúng package.
+// IllegalAccessException, even when localBytes is valid and in the right package.
 ~~~
 
-Đây chỉ là một **đoạn minh họa**, giả sử `localBytes` đã được nạp như trong chương trình đầy đủ ở mục 8.
+This is only an **illustrative snippet**, assuming `localBytes` has been loaded as in the complete program in Section 8.
 
-### 5.2. Giảm quyền của một Lookup hợp lệ
+### 5.2. Reducing the privileges of a valid Lookup
 
 ~~~java
 MethodHandles.Lookup owner = MethodHandles.lookup();
@@ -111,29 +111,29 @@ boolean full = reduced.hasFullPrivilegeAccess(); // false
 reduced.defineHiddenClass(localBytes, false);   // IllegalAccessException
 ~~~
 
-Việc xóa mode `PRIVATE` khiến lookup không còn **full privilege**. Dù bytes vẫn thuộc đúng package, `defineHiddenClass` bị từ chối. `dropLookupMode` có thể ảnh hưởng đến các mode còn lại theo quy tắc API; **không nên chỉ dựa vào số bit tự suy đoán**, hãy kiểm tra `lookupModes()`/`hasFullPrivilegeAccess()` và nguyên tắc của Javadoc.
+Removing the `PRIVATE` mode means the lookup no longer has **full privilege access**. Even though the bytes are still in the right package, `defineHiddenClass` is rejected. `dropLookupMode` can affect remaining modes according to API rules; **do not guess from raw bit values**—check `lookupModes()` / `hasFullPrivilegeAccess()` and follow the Javadoc rules.
 
-Không có lời gọi `in(Target.class)` hoặc `dropLookupMode(...)` nào có thể biến một lookup bị hạn chế thành lookup toàn quyền. `MethodHandles.privateLookupIn(...)` cũng có kiểm tra quyền/module riêng, **không phải cơ chế nâng quyền tùy ý**.
+No `in(Target.class)` or `dropLookupMode(...)` call can turn a restricted lookup into a full-privilege lookup. `MethodHandles.privateLookupIn(...)` also performs its own privilege/module checks and is **not an arbitrary privilege-escalation mechanism**.
 
-## 6. Cùng package không tự động có quyền private: kiểm thử nest
+## 6. Same package does not automatically grant private access: testing nests
 
-Sau khi định nghĩa:
+After defining:
 
 ~~~java
 MethodHandles.Lookup hidden = owner.defineHiddenClass(localBytes, true);
 ~~~
 
-ta nhận được `Lookup` có quyền đầy đủ **đối với hidden class mới**. Tuy nhiên, nếu không chọn `NESTMATE`, hidden class mặc định ở một nest của riêng nó. Ví dụ, tra cứu phương thức private `HiddenAccessChecks.secret()` thông qua `hidden.findStatic(...)` vẫn bị `IllegalAccessException`.
+we receive a `Lookup` with full privileges **for the new hidden class**. However, if `NESTMATE` is not selected, the hidden class defaults to a nest of its own. For instance, looking up the private method `HiddenAccessChecks.secret()` through `hidden.findStatic(...)` still throws `IllegalAccessException`.
 
 ~~~java
 hidden.findStatic(
         HiddenAccessChecks.class,
         "secret",
         MethodType.methodType(String.class));
-// Không cùng nest: IllegalAccessException.
+// Not in the same nest: IllegalAccessException.
 ~~~
 
-Nếu có nhu cầu hợp lệ để hidden class làm **nestmate** của lớp chủ:
+If there is a legitimate need for the hidden class to be a **nestmate** of the host class:
 
 ~~~java
 MethodHandles.Lookup nestmate = owner.defineHiddenClass(
@@ -142,24 +142,24 @@ MethodHandles.Lookup nestmate = owner.defineHiddenClass(
         MethodHandles.Lookup.ClassOption.NESTMATE);
 ~~~
 
-thì hidden class gia nhập nest chứa lookup class, và có thể tạo handle để truy cập `private` của các thành viên nest trong điều kiện thích hợp. Điều đó **không** cho phép truy cập `private` của mọi lớp trong module.
+then the hidden class joins the nest containing the lookup class, and can create handles to access `private` members of nest members under appropriate conditions. That still does **not** allow accessing `private` members of every class in the module.
 
-**Phân biệt hai option:**
+**Distinguishing the two options:**
 
-- `NESTMATE`: điều khiển quan hệ nest và quyền truy cập private theo nestmate.
-- `STRONG`: ảnh hưởng quan hệ sống còn giữa hidden class và defining class loader. Nó **không tự cấp quyền private** và không thay thế `NESTMATE`.
+- `NESTMATE`: controls nest membership and private access under nestmate rules.
+- `STRONG`: affects the lifetime relationship between the hidden class and the defining class loader. It **does not grant private access** and does not substitute for `NESTMATE`.
 
-Đây là lý do bộ kiểm thử cần có **hai tình huống**: hidden class không có `NESTMATE` phải bị từ chối khi truy cập private của lớp chủ; hidden class tạo có `NESTMATE` thì phép truy cập tương ứng thành công.
+That is why the test suite needs **both cases**: a hidden class without `NESTMATE` must be denied access to the host's private member; a hidden class created with `NESTMATE` succeeds on the corresponding access.
 
-## 7. Thiết kế kiểm thử có thể thất bại đúng nghĩa
+## 7. Designing tests that fail meaningfully
 
-Một phép thử âm tính tốt không chỉ in “UNEXPECTED” rồi tiếp tục. Nó cần **thất bại ngay** nếu:
+A good negative test does not merely print "UNEXPECTED" and keep running. It should **fail immediately** if:
 
-- Không có ngoại lệ nào xảy ra ở ca dự kiến phải ném ngoại lệ.
-- Ngoại lệ xảy ra **khác loại** được mong đợi (ví dụ một lỗi nạp resource hoặc lỗi class file bị nhầm thành lỗi quyền).
-- Một ca tích cực tạo lớp thành công nhưng không đáp ứng bất biến như `isHidden()` hoặc không gọi được phương thức.
+- No exception is thrown in a case expected to throw one.
+- The thrown exception is **a different type** than expected (e.g., a resource loading error or class file error mistaken for an access error).
+- A positive test creates a class successfully yet fails an invariant such as `isHidden()` or cannot invoke its method.
 
-Ví dụ sử dụng helper:
+Example using a helper:
 
 ~~~java
 @FunctionalInterface
@@ -168,13 +168,13 @@ interface CheckedAction {
 }
 ~~~
 
-và `expect(label, expected, action)` để kiểm tra **đúng loại ngoại lệ**. Helper sẽ ném `AssertionError` nếu không nhận được ngoại lệ hoặc nhận sai loại. Các ca tích cực dùng `verify(label, condition)` để ném `AssertionError` khi bất biến sai. Bởi vậy bộ kiểm thử **không phụ thuộc JVM flag `-ea`**, vốn chỉ áp dụng cho từ khóa Java `assert`.
+and `expect(label, expected, action)` to verify **the exact exception type**. The helper throws `AssertionError` if no exception is thrown or the wrong type is caught. Positive cases use `verify(label, condition)` to throw `AssertionError` if an invariant fails. Consequently, the test suite **does not depend on the JVM flag `-ea`**, which applies only to Java's `assert` keyword.
 
-Mỗi ca ghi nhận một lần thành công và dòng cuối sẽ in tổng số ca đã vượt qua. Trong chương trình đầy đủ bên dưới có **13 kiểm tra**.
+Each case records one pass, and the final line prints the total number of passed checks. The complete program below contains **13 checks**.
 
-## 8. Ví dụ đầy đủ: hai package, biên dịch và kiểm thử Java 17+
+## 8. Complete example: two packages, compilation, and testing on Java 17+
 
-Tạo đúng cấu trúc thư mục sau:
+Create this exact directory structure:
 
 ~~~text
 project/
@@ -186,7 +186,7 @@ project/
         ForeignTemplate.java
 ~~~
 
-### Tệp 1 — src/demo/access/HiddenAccessChecks.java
+### File 1 — src/demo/access/HiddenAccessChecks.java
 
 ~~~java
 package demo.access;
@@ -297,7 +297,7 @@ public class HiddenAccessChecks {
 }
 ~~~
 
-### Tệp 2 — src/demo/foreign/ForeignTemplate.java
+### File 2 — src/demo/foreign/ForeignTemplate.java
 
 ~~~java
 package demo.foreign;
@@ -309,7 +309,7 @@ public class ForeignTemplate {
 }
 ~~~
 
-Từ thư mục `project/`, tạo thư mục `out` rồi biên dịch **cả hai source file** cùng mức ngôn ngữ Java 17:
+From the `project/` directory, create the `out` folder and compile **both source files** at language level Java 17:
 
 ~~~bash
 mkdir out
@@ -317,9 +317,9 @@ javac --release 17 -encoding UTF-8 -d out src/demo/access/HiddenAccessChecks.jav
 java -cp out demo.access.HiddenAccessChecks
 ~~~
 
-Chạy các lệnh trên trong terminal từ đúng thư mục dự án; trong Windows, PowerShell và `cmd` đều nhận dạng đường dẫn tương ứng khi sử dụng dấu `/` trong lệnh Java. Không cần Maven, Gradle hay dependency bên ngoài.
+Run these commands in a terminal from the project directory; on Windows, PowerShell and `cmd` recognize these paths when using `/` in Java commands. No Maven, Gradle, or external dependencies are needed.
 
-**Stdout mong đợi chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 ownerFull=PASS
@@ -338,87 +338,87 @@ findHiddenByName=ClassNotFoundException
 ALL_TESTS_PASS=13
 ~~~
 
-Các phần chính của bài kiểm thử:
+Key parts of the test suite:
 
-1. **`ownerFull`:** `MethodHandles.lookup()` được gọi ngay trong `HiddenAccessChecks`, có full privilege trong ngữ cảnh lớp đó.
-2. **`validHidden`:** khi nhận bytes của `HiddenAccessChecks$Template.class`, `defineHiddenClass` tạo class mới và `isHidden()` trả `true`.
-3. **`validSamePackage` / `validSameModule`:** xác minh hidden class thuộc ngữ cảnh package/module của lookup class. Lần chạy này sử dụng classpath và unnamed module.
-4. **`validCall`:** `hidden.findStatic(...)` lấy phương thức `message()` từ lớp ẩn, `invokeExact()` trả `PUBLIC_OK`.
-5. **`wrongPackage`:** bytes thật của `demo.foreign.ForeignTemplate` bị từ chối dù `owner` có quyền đầy đủ. Ngoại lệ đúng là `IllegalArgumentException`.
-6. **`publicLookup`:** cùng local bytes nhưng lookup công khai thiếu full privilege, ném `IllegalAccessException`.
-7. **`reducedFull` / `reducedLookup`:** loại mode `PRIVATE`; không còn full privilege, `defineHiddenClass` ném `IllegalAccessException`.
-8. **`withoutNestmate`:** hidden class thành công nhưng không cùng nest với host, nên không tra cứu được `private static secret()`.
-9. **`nestHost` / `withNestmate`:** với `ClassOption.NESTMATE`, hidden class cùng nest với host, tạo handle đến `secret()` thành công.
-10. **`findHiddenByName`:** `Class.forName(hiddenClass.getName())` không tìm được hidden class vì tên của nó không phải tên nhị phân được bộ nạp lớp tìm kiếm theo cơ chế thông thường.
+1. **`ownerFull`:** `MethodHandles.lookup()` called directly inside `HiddenAccessChecks` has full privilege access in that class's context.
+2. **`validHidden`:** given the bytes of `HiddenAccessChecks$Template.class`, `defineHiddenClass` creates a new class and `isHidden()` returns `true`.
+3. **`validSamePackage` / `validSameModule`:** verifies the hidden class shares the lookup class's package/module context. This run uses the classpath and unnamed module.
+4. **`validCall`:** `hidden.findStatic(...)` retrieves `message()` from the hidden class, and `invokeExact()` returns `PUBLIC_OK`.
+5. **`wrongPackage`:** actual bytes of `demo.foreign.ForeignTemplate` are rejected even though `owner` holds full privileges. The exact exception is `IllegalArgumentException`.
+6. **`publicLookup`:** same local bytes, yet the public lookup lacks full privilege and throws `IllegalAccessException`.
+7. **`reducedFull` / `reducedLookup`:** drops `PRIVATE` mode; no longer having full privilege, `defineHiddenClass` throws `IllegalAccessException`.
+8. **`withoutNestmate`:** the hidden class succeeds, yet does not share a nest with the host, so `private static secret()` cannot be looked up.
+9. **`nestHost` / `withNestmate`:** with `ClassOption.NESTMATE`, the hidden class shares the host's nest, and creating a handle to `secret()` succeeds.
+10. **`findHiddenByName`:** `Class.forName(hiddenClass.getName())` cannot locate the hidden class because its name is not a binary name searchable by class loaders under normal loading.
 
-Tổng `13` là số lần `verify` hoặc `expect` ghi nhận đúng điều kiện. Nếu bất kỳ tình huống nào sai, chương trình ném `AssertionError` và không in dòng tổng kết thành công.
+The total `13` is the count of `verify` or `expect` checks recording valid conditions. If any check fails, the program throws `AssertionError` and does not print the final summary line.
 
-### Vì sao cần hai file .java?
+### Why are two .java files needed?
 
-`HiddenAccessChecks` và `ForeignTemplate` khai báo **hai package khác nhau**. Nếu chỉ dùng `String` tên resource như `"foreign/..."` mà bytecode vẫn nằm trong cùng package, bạn không thật sự kiểm tra điều kiện **sai package**.
+`HiddenAccessChecks` and `ForeignTemplate` declare **two different packages**. If you only used a resource path string like `"foreign/..."` while the bytecode remained in the same package, you would not truly be testing the **wrong package** condition.
 
-Lớp `Template` được viết là `public static class` để nó có một phương thức `public static` đơn giản, không bị xung đột với mục tiêu của ca kiểm thử hợp lệ. `javac` tạo `HiddenAccessChecks$Template.class` bên cạnh class host; `readBytes(...)` nạp đúng bytes này theo classpath. File `ForeignTemplate.class` nằm dưới `out/demo/foreign/` và được đọc qua resource path tuyệt đối `/demo/foreign/ForeignTemplate.class`.
+`Template` is written as a `public static class` so it provides a simple `public static` method without conflicting with the goal of the valid test case. `javac` generates `HiddenAccessChecks$Template.class` next to the host class; `readBytes(...)` loads those exact bytes from the classpath. `ForeignTemplate.class` resides under `out/demo/foreign/` and is read via the absolute resource path `/demo/foreign/ForeignTemplate.class`.
 
-Phương thức `readBytes` dùng `try-with-resources` và `Objects.requireNonNull` để **lỗi thiếu resource không bị hiểu nhầm thành lỗi quyền của Lookup**. Trong bài thực tế, cần kiểm tra nguồn class bytes là tin cậy trước khi định nghĩa và khởi tạo.
+`readBytes` uses `try-with-resources` and `Objects.requireNonNull` so **a missing-resource failure is not mistaken for a Lookup permission error**. In production code, always verify the class bytes come from a trusted source before defining and initializing them.
 
-## 9. Đọc kết quả đúng: lỗi quyền không giống lỗi class file
+## 9. Reading results accurately: privilege errors are not class-file errors
 
-Các lỗi dưới đây thuộc **các giai đoạn khác nhau**:
+The following errors belong to **different stages**:
 
-| Lỗi/biểu hiện | Vấn đề thường nằm ở đâu? |
+| Error / symptom | Where does the issue typically lie? |
 | --- | --- |
-| `IllegalAccessException` khi `defineHiddenClass` | `Lookup` thiếu full privilege (như public lookup hoặc đã drop quyền). |
-| `IllegalArgumentException` khi `defineHiddenClass` | Class file thuộc package khác lookup class; hoặc một điều kiện đầu vào `bytes` thuộc nhóm API báo `IllegalArgumentException`. |
-| `ClassFormatError` | `bytes` không mang cấu trúc class file hợp lệ. |
-| `UnsupportedClassVersionError` | Phiên bản class file trong bytes không được runtime hỗ trợ. |
-| `VerifyError` / `LinkageError` | JVM không xác minh/liên kết được lớp theo một quy tắc tương ứng. |
-| `IllegalAccessException` khi `findStatic` | Phương thức đích không truy cập được từ ngữ cảnh `Lookup`, kể cả trường hợp khác nest và thành viên `private`. |
-| `NoSuchMethodException` khi `findStatic` | Tên hoặc `MethodType` yêu cầu không khớp thành viên cần tìm. |
-| `WrongMethodTypeException` khi gọi handle | Kiểu lời gọi `invokeExact` không tương thích với `MethodHandle`. |
-| `ClassNotFoundException` khi `Class.forName` | Đang cố tìm hidden class bằng tên thay vì giữ `Class<?>`/`Lookup`. |
+| `IllegalAccessException` on `defineHiddenClass` | `Lookup` lacks full privilege (such as public lookup or after dropping privileges). |
+| `IllegalArgumentException` on `defineHiddenClass` | Class file belongs to a different package than the lookup class; or an input condition on `bytes` where the API specifies `IllegalArgumentException`. |
+| `ClassFormatError` | `bytes` does not have a valid class file structure. |
+| `UnsupportedClassVersionError` | Class file version in bytes is not supported by the runtime. |
+| `VerifyError` / `LinkageError` | JVM cannot verify/link the class under the applicable rule. |
+| `IllegalAccessException` on `findStatic` | Target method is inaccessible from the `Lookup`'s context, including different nests with `private` members. |
+| `NoSuchMethodException` on `findStatic` | Requested name or `MethodType` does not match the target member. |
+| `WrongMethodTypeException` when invoking handle | Call-site types in `invokeExact` are incompatible with the `MethodHandle`. |
+| `ClassNotFoundException` on `Class.forName` | Trying to look up a hidden class by name instead of retaining `Class<?>` / `Lookup`. |
 
-**Đừng bắt `Exception` rồi coi mọi trường hợp là “thiếu quyền”.** Trong chương trình, `expect` nhận **một loại ngoại lệ cụ thể** cho từng ca, và một ngoại lệ ngoài dự kiến bị đánh dấu thất bại. Điều này giúp các lần nâng JDK hoặc thay bytecode không che khuất lỗi.
+**Do not catch `Exception` and treat every case as "insufficient privileges."** In the program, `expect` checks for **one specific exception class** per case, and any unexpected exception is flagged as a failure. This ensures JDK upgrades or bytecode changes do not mask real bugs.
 
-## 10. Những điểm dễ hiểu nhầm về access và nest
+## 10. Common misunderstandings about access and nests
 
-### Cùng runtime package có phải được truy cập private?
+### Does sharing a runtime package allow private access?
 
-**Không.** Package-private và private là hai cấp truy cập khác nhau. Cùng runtime package có thể giúp truy cập thành viên *không khai báo modifier* trong các điều kiện hợp lệ, nhưng **không tự tạo quan hệ nest**. Ca `withoutNestmate` chứng minh điều này.
+**No.** Package-private and private are two distinct access levels. Sharing a runtime package can enable accessing members *with no access modifier* under valid conditions, yet **does not automatically establish a nest relationship**. The `withoutNestmate` case demonstrates this.
 
-### Nếu Lookup trả về từ defineHiddenClass có full privilege, tại sao vẫn không truy cập được private của host?
+### If the Lookup returned by defineHiddenClass has full privilege, why can't it access the host's private members?
 
-`Lookup` mới mang ngữ cảnh của **hidden class**. Full privilege của nó áp dụng theo lookup class và **các nestmate của lookup class**. Khi chưa chọn `NESTMATE`, host không nằm trong nest của hidden class; do đó tra cứu `private` của host vẫn bị từ chối.
+The new `Lookup` carries the context of **the hidden class**. Its full privilege applies to the lookup class and **nestmates of the lookup class**. When `NESTMATE` was not chosen, the host is not in the hidden class's nest; therefore, looking up the host's `private` members is still denied.
 
-### Một class file thuộc package khác có thể được “sửa” bằng cách đổi thư mục?
+### Can a class file from another package be "fixed" by moving directories?
 
-**Không.** Class file ghi tên nội bộ của class. Chuyển file `.class` từ `demo/foreign` sang `demo/access` trên đĩa không biến nó thành class `demo.access.*` hợp lệ. Cần class bytes có tên/package tương ứng, được sinh/biên dịch và xác minh hợp lệ.
+**No.** A class file records the class's internal name. Moving a `.class` file from `demo/foreign` to `demo/access` on disk does not turn it into a valid `demo.access.*` class. You need class bytes with the matching name/package, properly generated/compiled and verified.
 
-### Chỉ cần dùng privateLookupIn là có thể bỏ mọi hạn chế?
+### Can using privateLookupIn alone bypass all restrictions?
 
-**Không.** `MethodHandles.privateLookupIn(Target.class, callerLookup)` yêu cầu `callerLookup` có quyền thích hợp, và với target ở module khác còn phụ thuộc quan hệ **reads/opens**. Nó không tự cấp quyền vượt cơ chế module. Một lookup có quyền private đối với target không mặc nhiên được phép định nghĩa hidden class nếu nó không còn **full privilege**, nhất là sau các chuyển ngữ cảnh qua module.
+**No.** `MethodHandles.privateLookupIn(Target.class, callerLookup)` requires `callerLookup` to have appropriate privileges, and for targets in another module also depends on **`reads`/`opens`** relationships. It does not grant permission to bypass the module system. A lookup with private access to a target is not automatically permitted to define hidden classes if it no longer holds **full privilege**, especially after crossing a module boundary.
 
-### Có nên dựa vào `Class.forName` để lấy lại hidden class?
+### Should you rely on `Class.forName` to recover a hidden class?
 
-**Không.** Một hidden class không có binary name bình thường để nạp bằng tên. Giữ `Lookup` được trả về, `lookupClass()`, các `MethodHandle` đã tra cứu hoặc đối tượng liên quan theo vòng đời thiết kế. Không khẳng định suffix của tên hidden class vì JVM sinh định danh không ổn định.
+**No.** A hidden class has no normal binary name to load by name. Retain the returned `Lookup`, `lookupClass()`, looked-up `MethodHandle`s, or related objects according to your lifecycle design. Do not rely on the suffix of a hidden class's name because the JVM generates non-stable identifiers.
 
-## 11. Checklist viết kiểm thử hồi quy trong dự án
+## 11. Checklist for writing regression tests in a project
 
-- **Kiểm thử tích cực trước:** dùng bytes hợp lệ, đúng package và lookup có full privilege; xác nhận `isHidden()`, module/package và gọi được phương thức.
-- **Tách từng lỗi:** giữ lookup đầy đủ quyền khi kiểm thử sai package, giữ bytes hợp lệ khi kiểm thử thiếu quyền.
-- **Định danh ngoại lệ:** với `defineHiddenClass`, dự kiến `IllegalArgumentException` cho sai package, `IllegalAccessException` cho thiếu full privilege. Không dùng catch chung để che dấu sai khác.
-- **Kiểm tra nest riêng:** thử không `NESTMATE` rồi thử có `NESTMATE` đối với cùng một thành viên `private` của host.
-- **Đừng khởi tạo bytecode không tin cậy:** tham số `initialize=true` có thể kích hoạt class initializer; hidden class **không phải sandbox**.
-- **Kiểm soát vòng đời:** `ClassOption.STRONG` có ý nghĩa về khả năng tồn tại/lifetime, không phải quyền truy cập. Test quyền và test unloading không nên trộn làm một.
-- **Chạy trên JDK mục tiêu:** dùng `javac --release 17` hoặc mức ngôn ngữ được dự án hỗ trợ; chạy test trên runtime thực tế, vì không thể biên dịch class file phiên bản mới rồi kỳ vọng JVM cũ nạp được.
-- **Không phát tán `Lookup` đặc quyền:** cung cấp `Lookup` hoặc MethodHandle có đặc quyền cho mã không tin cậy có thể mở rộng khả năng truy cập.
-- **Dùng API chính thức:** `MethodHandles.Lookup.defineHiddenClass(...)` đã chính thức từ Java 15 và vẫn được hỗ trợ; không cần dùng các API định nghĩa lớp nội bộ đã lỗi thời.
+- **Test the positive case first:** use valid bytes, matching package, and a full-privilege lookup; verify `isHidden()`, module/package, and invoking a method.
+- **Isolate each failure:** keep a full-privilege lookup when testing wrong package; keep valid bytes when testing insufficient privilege.
+- **Assert exact exceptions:** for `defineHiddenClass`, expect `IllegalArgumentException` for wrong package and `IllegalAccessException` for lacking full privilege. Do not use a broad catch that hides differences.
+- **Test nests separately:** test without `NESTMATE` and then with `NESTMATE` against the same `private` member of the host.
+- **Do not initialize untrusted bytecode:** `initialize=true` can run static class initializers; hidden classes are **not a sandbox**.
+- **Control lifecycle:** `ClassOption.STRONG` governs lifetime/unloading, not access permissions. Do not mix access tests and unloading tests together.
+- **Run on the target JDK:** use `javac --release 17` or the project's supported language level; run tests on the actual runtime, because you cannot compile newer class file versions and expect an older JVM to load them.
+- **Do not leak privileged `Lookup`s:** handing a privileged `Lookup` or `MethodHandle` to untrusted code can expand its access capabilities.
+- **Use official APIs:** `MethodHandles.Lookup.defineHiddenClass(...)` has been official since Java 15 and remains supported; there is no need for obsolete internal class-definition APIs.
 
-## 12. Tài liệu tham khảo đang còn hiệu lực
+## 12. Currently valid references
 
-1. [Java SE 24 — `MethodHandles.Lookup` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): các điều kiện `defineHiddenClass`, full privilege, same package, kiểu ngoại lệ và truy cập phương thức.
-2. [Java SE 24 — `MethodHandles` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.html): `lookup()`, `publicLookup()` và `privateLookupIn(...)`.
-3. [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): thiết kế và phạm vi sử dụng tính năng hidden class chính thức từ Java 15.
-4. [Java Language Specification — Access Control](https://docs.oracle.com/javase/specs/jls/se24/html/jls-6.html#jls-6.6): phân biệt public, protected, package-private, private.
-5. [Java Virtual Machine Specification — Access Control (`5.4.4)](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-5.html#jvms-5.4.4): ràng buộc truy cập JVM, bao gồm kiểm tra nestmate.
+1. [Java SE 24 — `MethodHandles.Lookup` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass` requirements, full privilege, same package, exception types, and member access.
+2. [Java SE 24 — `MethodHandles` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.html): `lookup()`, `publicLookup()`, and `privateLookupIn(...)`.
+3. [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): design and usage scope of the hidden classes feature standardized since Java 15.
+4. [Java Language Specification — Access Control](https://docs.oracle.com/javase/specs/jls/se24/html/jls-6.html#jls-6.6): distinguishing public, protected, package-private, and private.
+5. [Java Virtual Machine Specification — Access Control (`5.4.4)](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-5.html#jvms-5.4.4): JVM access constraints, including nestmate checking.
 
-**Kết luận:** `Lookup` quyết định **bạn có quyền định nghĩa hidden class hay không**; package thực của bytes quyết định **bạn được định nghĩa nó trong ngữ cảnh đó hay không**; quan hệ nest quyết định **hidden class có thể truy cập `private` của host hay không**. Ba điều kiện cần được kiểm thử **riêng rẽ** để tránh chẩn đoán sai.
+**Conclusion:** `Lookup` determines **whether you have permission to define a hidden class**; the actual package in the bytes determines **whether you are allowed to define it in that context**; the nest relationship determines **whether the hidden class can access the host's `private` members**. All three conditions must be tested **separately** to avoid misdiagnosis.

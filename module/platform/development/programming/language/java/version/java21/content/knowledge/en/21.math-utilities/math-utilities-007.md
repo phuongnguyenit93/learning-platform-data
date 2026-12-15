@@ -1,27 +1,27 @@
-# Đọc since, exception contract và đặc tính API trước khi thay mã tiện ích riêng
+# Reading Since, Exception Contracts, and API Characteristics Before Replacing Custom Utilities
 
-Một phương thức trong thư viện chuẩn có tên giống hàm tiện ích nội bộ chưa chắc thay thế được nó. Trước khi xóa mã tự viết, cần kiểm tra API xuất hiện từ phiên bản Java nào, chữ ký và kiểu trả về, điều kiện đầu vào, exception có thể phát sinh, cùng các trường hợp biên như overflow, NaN và signed zero. Tài liệu Java SE mô tả các điểm này qua phần khai báo phương thức, nhãn **Since**, **Parameters**, **Returns**, **Throws** và phần mô tả chi tiết.
+A standard library method with the same name as an internal utility helper is not guaranteed to be a drop-in replacement. Before deleting custom code, check which Java version introduced the API, its signature and return type, input preconditions, possible exceptions, and edge cases such as overflow, NaN, and signed zero. Java SE documentation describes these details through the method declaration and the **Since**, **Parameters**, **Returns**, **Throws**, and detailed description sections.
 
-Trong Java 21, **Math.clamp()** và **StrictMath.clamp()** là ví dụ rõ ràng về API mới có thể thay một số hàm giới hạn giá trị tự viết. Tuy nhiên, chỉ thay khi hợp đồng của hàm cũ trùng với hợp đồng của API mới. Với phép cộng cần phát hiện overflow, **Math.addExact()** có hợp đồng khác toán tử cộng thông thường; với chuyển long sang int, **Math.toIntExact()** khác cách chuyển bão hòa bằng clamp.
+In Java 21, **Math.clamp()** and **StrictMath.clamp()** are clear examples of new APIs that can replace some custom value-clamping helpers. However, only replace them when the old helper's contract matches the new API's contract. For addition that must detect overflow, **Math.addExact()** has a different contract from the regular addition operator; for converting long to int, **Math.toIntExact()** differs from saturating conversion with clamp.
 
-## 1. Đọc tài liệu API theo một thứ tự cố định
+## 1. Read API Documentation in a Fixed Order
 
-Khi mở Javadoc của một phương thức, hãy đọc các phần sau trước khi quyết định thay mã:
+When opening a method's Javadoc, read the following sections before deciding to replace code:
 
-1. **Khai báo và overload**: xác định kiểu tham số, kiểu trả về, generic type nếu có và overload nào được chọn.
-2. **Since**: xác định phiên bản Java đầu tiên có API.
-3. **Parameters**: hiểu ý nghĩa và điều kiện của từng tham số.
-4. **Returns**: xác định chính xác kết quả, bao gồm trường hợp đặc biệt.
-5. **Throws**: kiểm tra exception, điều kiện phát sinh và việc caller hiện tại có xử lý được hay không.
-6. **Mô tả chi tiết**: đọc quy tắc số học, thứ tự, độ chính xác, overflow, NaN, signed zero và các bảo đảm khác.
+1. **Declaration and overloads**: identify parameter types, return type, generic types if any, and which overload will be selected.
+2. **Since**: determine the first Java version in which the API appeared.
+3. **Parameters**: understand the meaning and preconditions of each parameter.
+4. **Returns**: identify the exact result, including special cases.
+5. **Throws**: check the exceptions, the conditions under which they are thrown, and whether current callers can handle them.
+6. **Detailed description**: read arithmetic rules, ordering, precision, overflow, NaN, signed zero, and other guarantees.
 
-Không dừng ở tên phương thức hoặc một ví dụ đơn giản. Hai hàm cùng trả về một số trong trường hợp thông thường vẫn có thể khác nhau khi nhận giá trị biên hoặc dữ liệu không hợp lệ.
+Do not stop at the method name or a simple example. Two functions that return the same number in normal cases can still differ when given boundary values or invalid data.
 
-## 2. Ý nghĩa của Since trong Java API
+## 2. Meaning of Since in the Java API
 
-Trong Javadoc, **Since** cho biết phiên bản Java mà API được bổ sung. Ví dụ:
+In Javadoc, **Since** indicates the Java version in which the API was added. For example:
 
-| API | Phiên bản xuất hiện |
+| API | Version introduced |
 |---|---:|
 | **Math.addExact(int, int)** | Java 8 |
 | **Math.toIntExact(long)** | Java 8 |
@@ -32,38 +32,38 @@ Trong Javadoc, **Since** cho biết phiên bản Java mà API được bổ sung
 | **Math.clamp(float, float, float)** | Java 21 |
 | **Math.clamp(double, double, double)** | Java 21 |
 
-Khi dự án yêu cầu Java 21, có thể dùng các API có Since không lớn hơn 21. Nếu một thư viện cần chạy trên Java 17 hoặc thấp hơn, không thể gọi trực tiếp Math.clamp() chỉ vì mã nguồn được biên dịch trên máy có JDK 21; cần giữ cách triển khai tương thích hoặc nâng phiên bản runtime tối thiểu của ứng dụng.
+When a project requires Java 21, APIs with a Since version no greater than 21 can be used. If a library must run on Java 17 or earlier, you cannot call Math.clamp() directly merely because the source code is compiled on a machine with JDK 21; you must keep a compatible implementation or raise the application's minimum runtime version.
 
-Phân biệt ba mốc:
+Distinguish three milestones:
 
-- **JDK dùng để biên dịch**: bộ công cụ javac thực hiện compilation.
-- **Release/API target**: tập API và cú pháp mà mã được phép sử dụng khi biên dịch, ví dụ tùy chọn **--release 21**.
-- **Runtime tối thiểu**: phiên bản JVM thực tế phải có để chạy ứng dụng.
+- **JDK used for compiling**: the javac toolchain performing compilation.
+- **Release/API target**: the set of APIs and syntax the code is allowed to use during compilation, such as the **--release 21** option.
+- **Minimum runtime**: the actual JVM version required to run the application.
 
-Biên dịch thành công bằng JDK mới mà không đặt release phù hợp không chứng minh ứng dụng còn tương thích với runtime cũ. Khi thay một utility bằng API mới, hãy kiểm tra chính sách Java tối thiểu của sản phẩm.
+Compiling successfully with a newer JDK without setting an appropriate release flag does not prove the application remains compatible with older runtimes. When replacing a utility with a new API, verify the product's minimum Java policy.
 
-## 3. Đọc chữ ký và overload trước khi thay thế
+## 3. Read Signatures and Overloads Before Replacing
 
-Tên phương thức có thể giống nhau nhưng overload quyết định kiểu đầu vào và kiểu trả về. Trong Java 21, Math và StrictMath có bốn overload clamp:
+Method names may match, but overloads determine input and return types. In Java 21, Math and StrictMath have four clamp overloads:
 
-| Chữ ký | Kiểu trả về | Ý nghĩa |
+| Signature | Return type | Meaning |
 |---|---|---|
-| **clamp(long value, int min, int max)** | int | Giới hạn long vào khoảng có hai cận int |
-| **clamp(long value, long min, long max)** | long | Giới hạn long vào khoảng long |
-| **clamp(float value, float min, float max)** | float | Giới hạn float |
-| **clamp(double value, double min, double max)** | double | Giới hạn double |
+| **clamp(long value, int min, int max)** | int | Clamps a long within a range with two int bounds |
+| **clamp(long value, long min, long max)** | long | Clamps a long within a long range |
+| **clamp(float value, float min, float max)** | float | Clamps a float |
+| **clamp(double value, double min, double max)** | double | Clamps a double |
 
-Không có overload riêng **clamp(int, int, int)**. Khi truyền ba đối số int, compiler mở rộng đối số đầu sang long và chọn overload **clamp(long, int, int)**, trả về int.
+There is no separate **clamp(int, int, int)** overload. When passing three int arguments, the compiler widens the first argument to long and selects the **clamp(long, int, int)** overload, returning int.
 
 ~~~java
 class OverloadSelection {
     static int limitPage(int page) {
-        // Chọn clamp(long, int, int), kết quả vẫn là int.
+        // Selects clamp(long, int, int), result is still int.
         return Math.clamp(page, 1, 500);
     }
 
     static int limitImportedValue(long value) {
-        // Chọn overload long,int,int để giới hạn rồi trả về int.
+        // Selects the long,int,int overload to clamp and return int.
         return Math.clamp(value, 0, 10_000);
     }
 
@@ -73,25 +73,25 @@ class OverloadSelection {
 }
 ~~~
 
-Khi thay utility, kiểm tra cả kiểu trả về ở các caller. Một thay đổi overload có thể làm thay đổi kiểu biểu thức, phép overload resolution ở lời gọi tiếp theo hoặc việc gán vào biến.
+When replacing a utility, check the return type at all callers as well. An overload change can alter expression types, overload resolution at subsequent calls, or variable assignments.
 
-## 4. Đọc exception contract, không chỉ đọc kiểu trả về
+## 4. Read the Exception Contract, Not Just the Return Type
 
-Phần **Throws** trong Javadoc mô tả các điều kiện mà phương thức có thể ném exception. Nhiều API số học ném unchecked exception; chữ ký Java không bắt buộc caller phải khai báo hoặc bắt chúng, nhưng hành vi này vẫn là một phần hợp đồng.
+The **Throws** section in Javadoc describes the conditions under which a method can throw an exception. Many arithmetic APIs throw unchecked exceptions; Java signatures do not force callers to declare or catch them, yet this behavior is still part of the contract.
 
-| API | Điều kiện | Exception |
+| API | Condition | Exception |
 |---|---|---|
-| **Math.clamp(value, min, max)** với kiểu nguyên | min lớn hơn max | IllegalArgumentException |
-| **Math.clamp(value, min, max)** với float/double | Cận không hợp lệ, gồm NaN hoặc khoảng sai | IllegalArgumentException |
-| **Math.addExact(a, b)** | Kết quả vượt miền biểu diễn của kiểu | ArithmeticException |
-| **Math.toIntExact(value)** | long không biểu diễn được bằng int | ArithmeticException |
-| **Math.floorDiv(a, 0)** | Số chia bằng 0 | ArithmeticException |
+| **Math.clamp(value, min, max)** for integer types | min is greater than max | IllegalArgumentException |
+| **Math.clamp(value, min, max)** for float/double | Invalid bounds, including NaN or inverted range | IllegalArgumentException |
+| **Math.addExact(a, b)** | Result overflows the type's representable range | ArithmeticException |
+| **Math.toIntExact(value)** | long cannot be represented as int | ArithmeticException |
+| **Math.floorDiv(a, 0)** | Divisor is 0 | ArithmeticException |
 
-Khi thay hàm cũ bằng API chuẩn, kiểm tra caller có đang dựa vào hành vi khác không. Ví dụ, hàm cũ có thể trả về giá trị mặc định khi tham số sai, trong khi API chuẩn ném exception. Đây là thay đổi hành vi quan sát được và có thể ảnh hưởng tới giao thức hoặc xử lý lỗi của ứng dụng.
+When replacing an old function with a standard API, check whether callers rely on different behavior. For instance, the old function might return a default value on bad arguments, whereas the standard API throws an exception. That is an observable behavioral change and can affect application protocols or error handling.
 
-## 5. Ví dụ thay hàm clamp tự viết bằng Math.clamp
+## 5. Example: Replacing a Custom clamp Helper with Math.clamp
 
-Giả sử dự án có hàm giới hạn một giá trị int:
+Suppose a project has a helper that clamps an int value:
 
 ~~~java
 class LegacyRange {
@@ -104,7 +104,7 @@ class LegacyRange {
 }
 ~~~
 
-Với hợp đồng trên, Java 21 có thể dùng Math.clamp():
+With the contract above, Java 21 can use Math.clamp():
 
 ~~~java
 class PageRange {
@@ -114,26 +114,26 @@ class PageRange {
 }
 ~~~
 
-Trước khi xóa hàm cũ, xác nhận:
+Before deleting the old helper, confirm:
 
-- Khoảng có bao gồm cả min và max hay không.
-- min lớn hơn max có ném IllegalArgumentException giống nhau hay không.
-- Hàm cũ có đổi chỗ hai cận hoặc tự sửa cận không.
-- Có overload số thực không và chúng xử lý NaN, signed zero như thế nào.
-- Caller có phụ thuộc vào kiểu trả về hoặc exception cụ thể không.
+- Whether the range includes both min and max.
+- Whether min greater than max throws the same IllegalArgumentException.
+- Whether the old helper swaps the two bounds or auto-corrects them.
+- Whether there are floating-point overloads and how they handle NaN and signed zero.
+- Whether callers depend on a specific return type or exception.
 
-Nếu hàm cũ cố ý đổi chỗ cận khi min lớn hơn max, thay trực tiếp bằng Math.clamp sẽ thay đổi hợp đồng. Cần quyết định giữ quy tắc nghiệp vụ đó trong một lớp kiểm tra riêng hay sửa caller để cung cấp cận hợp lệ.
+If the old helper intentionally swaps bounds when min is greater than max, replacing it directly with Math.clamp changes the contract. You must decide whether to keep that business rule in a separate check layer or fix callers to supply valid bounds.
 
-## 6. Đặc tính số thực: NaN, vô cực và signed zero
+## 6. Floating-Point Characteristics: NaN, Infinity, and Signed Zero
 
-Với **Math.clamp(float/double)**, đọc phần mô tả chi tiết vì các giá trị đặc biệt có ảnh hưởng đến kết quả:
+For **Math.clamp(float/double)**, read the detailed description because special values affect the result:
 
-- Nếu value là NaN, kết quả là NaN.
-- Nếu min hoặc max là NaN, phương thức ném IllegalArgumentException.
-- Nếu min lớn hơn max, phương thức ném IllegalArgumentException.
-- Cặp min = +0.0 và max = -0.0 không hợp lệ.
-- Khi cận dưới là +0.0 và value là -0.0, kết quả là +0.0.
-- Với cận hữu hạn, âm vô cực bị giới hạn về min và dương vô cực bị giới hạn về max.
+- If value is NaN, the result is NaN.
+- If min or max is NaN, the method throws IllegalArgumentException.
+- If min is greater than max, the method throws IllegalArgumentException.
+- The pair `min = +0.0` and `max = -0.0` is invalid.
+- When the lower bound is +0.0 and value is -0.0, the result is +0.0.
+- With finite bounds, negative infinity is clamped to min and positive infinity is clamped to max.
 
 ~~~java
 class FloatingPointContract {
@@ -152,16 +152,16 @@ class FloatingPointContract {
 }
 ~~~
 
-Nếu utility cũ chuyển NaN thành 0 hoặc từ chối mọi giá trị không hữu hạn, không thể thay trực tiếp bằng clamp mà không giữ thêm validation. Dùng **Double.isNaN()** khi chỉ muốn từ chối NaN; dùng **Double.isFinite()** nếu cả NaN và hai giá trị vô cực đều không hợp lệ.
+If the old utility converts NaN to 0 or rejects all non-finite values, it cannot be replaced directly with clamp without keeping additional validation. Use **Double.isNaN()** when you only want to reject NaN; use **Double.isFinite()** if both NaN and the two infinity values are invalid.
 
-## 7. Phân biệt giới hạn bão hòa và kiểm tra overflow
+## 7. Distinguishing Saturating Clamping from Overflow Checking
 
-Hai mục tiêu thường bị nhầm:
+Two goals are often confused:
 
-- **Saturating conversion**: giá trị vượt cận được đưa về cận gần nhất.
-- **Checked arithmetic**: phép tính vượt miền biểu diễn thì báo lỗi.
+- **Saturating conversion**: out-of-range values are brought to the nearest bound.
+- **Checked arithmetic**: calculations exceeding the representable range report an error.
 
-Java 21 cung cấp các API cho cả hai kiểu hợp đồng:
+Java 21 provides APIs for both contracts:
 
 ~~~java
 class OverflowContracts {
@@ -183,13 +183,13 @@ class OverflowContracts {
 }
 ~~~
 
-Với saturateToInt, long quá lớn trả về Integer.MAX_VALUE và long quá nhỏ trả về Integer.MIN_VALUE. Với requireInt, giá trị nằm ngoài miền int ném ArithmeticException. Với addChecked, phép cộng int overflow cũng ném ArithmeticException thay vì âm thầm wrap quanh miền số nguyên.
+With saturateToInt, a long that is too large returns Integer.MAX_VALUE and a long that is too small returns Integer.MIN_VALUE. With requireInt, values outside the int range throw ArithmeticException. With addChecked, int addition overflow also throws ArithmeticException instead of silently wrapping around the integer range.
 
-Chọn API theo quy tắc nghiệp vụ. Không thay một hàm đang báo lỗi overflow bằng clamp nếu việc đưa kết quả về cận sẽ che giấu dữ liệu sai. Ngược lại, không dùng toIntExact nếu sản phẩm chủ ý cần chuyển đổi bão hòa.
+Choose the API according to business rules. Do not replace a function that reports overflow with clamp if bringing the result to a bound would mask invalid data. Conversely, do not use toIntExact if the product intentionally requires saturating conversion.
 
-## 8. Đọc đặc tính của phép chia và modulo
+## 8. Reading Characteristics of Division and Modulo
 
-Tên divide hoặc toán tử / không luôn tương đương với floor division. Phép chia số nguyên / của Java cắt phần thập phân về 0. **Math.floorDiv()** làm tròn thương về âm vô cực; **Math.floorMod()** trả về phần dư tương ứng với phép chia floor.
+The name divide or the `/` operator is not always equivalent to floor division. Java's integer division `/` truncates the fractional part toward 0. **Math.floorDiv()** rounds the quotient toward negative infinity; **Math.floorMod()** returns the remainder corresponding to floor division.
 
 ~~~java
 class DivisionContracts {
@@ -202,71 +202,71 @@ class DivisionContracts {
 }
 ~~~
 
-Nếu utility cũ dùng / và %, thay bằng floorDiv/floorMod sẽ làm thay đổi kết quả với số âm. Đây có thể là điều đúng khi tính bucket theo trục số, lịch hoặc khoảng thời gian, nhưng phải được xác nhận theo yêu cầu nghiệp vụ.
+If the old utility used `/` and `%`, replacing them with floorDiv/floorMod changes results for negative numbers. This may be desirable when computing buckets on a number line, calendars, or time intervals, but must be confirmed against business requirements.
 
-Các overload floorDiv/floorMod ném ArithmeticException khi số chia bằng 0. Với floorDiv(long, long), trường hợp Long.MIN_VALUE chia cho -1 bị overflow và kết quả là Long.MIN_VALUE; phương thức không ném ArithmeticException cho trường hợp overflow này. Nếu utility cũ yêu cầu báo lỗi khi thương không biểu diễn được, hãy xem **Math.floorDivExact(long, long)** (Since Java 18) thay vì thay trực tiếp bằng floorDiv.
+The floorDiv/floorMod overloads throw ArithmeticException when the divisor is 0. For `floorDiv(long, long)`, the case of `Long.MIN_VALUE` divided by `-1` overflows and yields `Long.MIN_VALUE`; the method does not throw ArithmeticException for this overflow case. If the old utility requires reporting an error when the quotient cannot be represented, inspect **Math.floorDivExact(long, long)** (Since Java 18) instead of replacing directly with floorDiv.
 
-## 9. Kiểm tra đặc tính API ngoài kết quả thông thường
+## 9. Checking API Characteristics Beyond Normal Results
 
-Ngoài Since và Throws, khi thay utility cần đọc những đặc tính sau:
+In addition to Since and Throws, check the following characteristics when replacing a utility:
 
-| Đặc tính | Câu hỏi cần trả lời |
+| Characteristic | Questions to answer |
 |---|---|
-| Kiểu số | API nhận int, long, float, double hay kiểu khác? |
-| Miền giá trị | Có hỗ trợ giá trị âm, cực trị, NaN và vô cực không? |
-| Overflow | Wrap quanh, bão hòa hay ném exception? |
-| Rounding | Cắt về 0, floor, ceiling hay round theo quy tắc khác? |
-| Độ chính xác | Có bảo đảm sai số hoặc kết quả bit-for-bit không? |
-| Side effect | Có thay đổi đối tượng đầu vào hay trạng thái dùng chung không? |
-| Nullability | Có tham số tham chiếu nào có thể null không? |
-| Mutability | Kết quả là object mới, view hay đối tượng có thể sửa? |
-| Compatibility | API có tồn tại trong Java release tối thiểu của sản phẩm không? |
+| Numeric types | Does the API accept int, long, float, double, or another type? |
+| Value domain | Does it support negative values, extremes, NaN, and infinity? |
+| Overflow | Does it wrap around, saturate, or throw an exception? |
+| Rounding | Does it truncate toward 0, floor, ceiling, or round by another rule? |
+| Precision | Does it guarantee error bounds or bit-for-bit results? |
+| Side effects | Does it mutate input objects or shared state? |
+| Nullability | Can any reference parameter be null? |
+| Mutability | Is the result a new object, a view, or a mutable object? |
+| Compatibility | Does the API exist in the product's minimum Java release? |
 
-Đối với Math và StrictMath, kiểm tra thêm yêu cầu về tính nhất quán kết quả. Không chuyển từ Math sang StrictMath hoặc ngược lại chỉ dựa vào tên; hãy xem hợp đồng của đúng phương thức và yêu cầu reproducibility của ứng dụng.
+For Math and StrictMath, also check requirements on result consistency. Do not switch from Math to StrictMath or vice versa based on name alone; examine the contract of the specific method and the application's reproducibility requirements.
 
-## 10. Quy trình thay utility riêng bằng API chuẩn
+## 10. Process for Replacing a Custom Utility with a Standard API
 
-Thực hiện theo trình tự sau để tránh thay tên phương thức nhưng vô tình đổi semantics:
+Follow this sequence to avoid changing method names while accidentally altering semantics:
 
-1. Tìm toàn bộ khai báo utility cũ và các caller.
-2. Viết lại hợp đồng hiện tại: miền đầu vào, kết quả, exception, overflow và trường hợp biên.
-3. Mở Javadoc của API chuẩn trong đúng phiên bản Java mục tiêu.
-4. Xác nhận Since không vượt quá runtime tối thiểu của sản phẩm.
-5. So sánh overload, kiểu trả về và exception contract.
-6. So sánh hành vi với NaN, signed zero, giá trị cực trị và số âm nếu áp dụng.
-7. Tạo test thể hiện hợp đồng cũ và các khác biệt có chủ đích.
-8. Thay caller, chạy kiểm tra tương thích và quan sát log/metric nếu thay đổi exception behavior.
-9. Xóa utility cũ chỉ khi không còn caller và hợp đồng mới đã được chấp nhận.
+1. Locate all declarations of the old utility and all its callers.
+2. Document the current contract: input domain, results, exceptions, overflow, and edge cases.
+3. Open the Javadoc of the standard API for the exact target Java version.
+4. Confirm that Since does not exceed the product's minimum runtime.
+5. Compare overloads, return types, and exception contracts.
+6. Compare behavior with NaN, signed zero, extreme values, and negative numbers if applicable.
+7. Write tests capturing the old contract and any intentional differences.
+8. Replace callers, run compatibility checks, and monitor logs/metrics if exception behavior changed.
+9. Delete the old utility only when no callers remain and the new contract is accepted.
 
-Nếu hai hợp đồng không giống nhau, có thể giữ một adapter nhỏ bao quanh API chuẩn để bảo toàn quy tắc của ứng dụng. Mục tiêu là giảm mã tự triển khai nhưng vẫn giữ hành vi đã được xác định.
+If the two contracts are not identical, you can keep a small adapter wrapping the standard API to preserve application rules. The goal is to reduce custom code while preserving defined behavior.
 
-## 11. Ví dụ bảng quyết định thay thế
+## 11. Example Replacement Decision Table
 
-| Utility tự viết đang làm gì? | API Java 21 có thể xem xét | Điều phải xác minh |
+| What is the custom utility doing? | Java 21 API to consider | What must be verified |
 |---|---|---|
-| Giới hạn giá trị trong khoảng đóng | **Math.clamp()** | Cận hợp lệ, NaN, signed zero và kiểu overload |
-| Chuyển long sang int theo kiểu bão hòa | **Math.clamp(long, int, int)** | Cận int và chính sách cho giá trị vượt miền |
-| Chuyển long sang int nhưng báo lỗi khi vượt miền | **Math.toIntExact()** | Caller xử lý ArithmeticException |
-| Cộng số nguyên và phát hiện overflow | **Math.addExact()** | Exception thay cho wraparound |
-| Chia số nguyên theo floor | **Math.floorDiv()** | Kết quả khi có số âm và số chia bằng 0 |
-| Tính modulo tương ứng với floor division | **Math.floorMod()** | Dấu của phần dư và trường hợp số chia bằng 0 |
+| Clamping a value within a closed interval | **Math.clamp()** | Valid bounds, NaN, signed zero, and overload types |
+| Converting long to int with saturation | **Math.clamp(long, int, int)** | int bounds and policy for out-of-range values |
+| Converting long to int while reporting error if out of range | **Math.toIntExact()** | Callers handle ArithmeticException |
+| Adding integers and detecting overflow | **Math.addExact()** | Exception instead of wraparound |
+| Dividing integers using floor | **Math.floorDiv()** | Behavior with negative numbers and divisor 0 |
+| Computing modulo matching floor division | **Math.floorMod()** | Remainder sign and divisor 0 case |
 
-Các API trong bảng không thay thế lẫn nhau. Chọn theo ý nghĩa phép toán mà utility cũ đang cung cấp.
+The APIs in the table are not interchangeable. Choose according to the mathematical meaning the old utility provides.
 
-## 12. Checklist đọc Javadoc trước khi refactor
+## 12. Checklist for Reading Javadoc Before Refactoring
 
-- [ ] Đọc đúng tài liệu của phiên bản Java mục tiêu.
-- [ ] Kiểm tra **Since** và runtime tối thiểu được hỗ trợ.
-- [ ] Chọn đúng overload và xác nhận kiểu trả về.
-- [ ] Đọc **Parameters**, **Returns** và **Throws**.
-- [ ] Kiểm tra overflow, rounding và miền giá trị.
-- [ ] Với số thực, kiểm tra NaN, vô cực và signed zero.
-- [ ] So sánh hành vi với utility cũ ở cả trường hợp thông thường và biên.
-- [ ] Xác định thay đổi exception có ảnh hưởng caller hay không.
-- [ ] Thêm test cho hợp đồng mới trước khi xóa mã cũ.
-- [ ] Chỉ loại bỏ utility khi không còn khác biệt nghiệp vụ cần giữ.
+- [ ] Read the documentation for the exact target Java version.
+- [ ] Check **Since** and the minimum supported runtime.
+- [ ] Select the right overload and confirm the return type.
+- [ ] Read **Parameters**, **Returns**, and **Throws**.
+- [ ] Check overflow, rounding, and value domain.
+- [ ] For floating-point numbers, check NaN, infinity, and signed zero.
+- [ ] Compare behavior with the old utility on both normal and edge cases.
+- [ ] Determine whether exception changes affect callers.
+- [ ] Add tests for the new contract before removing old code.
+- [ ] Only remove the utility when no business differences remain to preserve.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API: Math](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html)
 - [Java SE 21 API: StrictMath](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StrictMath.html)

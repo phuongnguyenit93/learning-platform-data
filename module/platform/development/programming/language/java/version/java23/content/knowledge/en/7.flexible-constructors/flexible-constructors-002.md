@@ -1,30 +1,30 @@
-# Thực hành Flexible Constructor Bodies với Java 25 trở lên
+# Practicing Flexible Constructor Bodies with Java 25 and Later
 
-Bài thực hành này giúp bạn áp dụng Flexible Constructor Bodies trong một chương trình Java hoàn chỉnh. Ta sẽ kiểm tra dữ liệu đầu vào trước khi gọi constructor lớp cha, chuẩn bị đối số cho `super(...)`, gán một field `final` trước khi constructor cha chạy, rồi dùng `this(...)` để ủy quyền giữa các constructor.
+This lab helps you apply Flexible Constructor Bodies in a complete Java program. We will validate input data before calling the superclass constructor, prepare arguments for `super(...)`, assign a `final` field before the superclass constructor runs, and then use `this(...)` to delegate between constructors.
 
-Từ Java 25, Flexible Constructor Bodies là tính năng chính thức theo JEP 513. Các ví dụ dưới đây dùng cú pháp Java 25 chuẩn, không cần `--enable-preview`.
+Starting with Java 25, Flexible Constructor Bodies is an official feature under JEP 513. The examples below use standard Java 25 syntax without needing `--enable-preview`.
 
-## 1. Chuẩn bị môi trường
+## 1. Environment Setup
 
-Cần JDK 25 trở lên. Kiểm tra phiên bản compiler và runtime:
+JDK 25 or later is required. Check the compiler and runtime versions:
 
 ```bash
 javac -version
 java -version
 ```
 
-Tạo file `FlexibleConstructorPractice.java`. Khi biên dịch bằng JDK 25 hoặc mới hơn, dùng:
+Create the file `FlexibleConstructorPractice.java`. When compiling with JDK 25 or newer, use:
 
 ```bash
 javac --release 25 FlexibleConstructorPractice.java
 java FlexibleConstructorPractice
 ```
 
-`--release 25` yêu cầu compiler biên dịch theo cú pháp và API của Java 25. Không bật preview cho JEP 513 khi dùng mức ngôn ngữ Java 25.
+`--release 25` instructs the compiler to compile according to the syntax and APIs of Java 25. Do not enable preview for JEP 513 when using the Java 25 language level.
 
-## 2. Bài thực hành chính: chuẩn bị field trước `super(...)`
+## 2. Main Exercise: Preparing a Field Before `super(...)`
 
-Giả sử hệ thống có một lớp cơ sở `EntityBase`. Constructor của lớp này nhận một mã định danh và gọi `displayName()` để ghi log. Lớp `Customer` kế thừa `EntityBase`, override `displayName()` và cần bảo đảm tên đã sẵn sàng ngay khi constructor lớp cha gọi phương thức đó.
+Suppose the system has a base class `EntityBase`. Its constructor receives an identifier and calls `displayName()` to log. The `Customer` class extends `EntityBase`, overrides `displayName()`, and needs to ensure the name is ready as soon as the superclass constructor calls that method.
 
 ```java
 import java.util.Locale;
@@ -41,29 +41,29 @@ class EntityBase {
 }
 
 final class Customer extends EntityBase {
-    // Field blank: khai báo nhưng không gán giá trị tại đây.
+    // Blank field: declared without assigning a value here.
     private final String displayName;
 
     Customer(String rawName) {
-        // Prologue: kiểm tra và chuẩn hóa tham số.
+        // Prologue: validate and normalize parameters.
         if (rawName == null || rawName.isBlank()) {
             throw new IllegalArgumentException("name must not be blank");
         }
 
         String normalizedName = rawName.strip();
 
-        // Java 25 cho phép gán trực tiếp field blank của lớp hiện tại.
+        // Java 25 allows directly assigning a blank field of the current class.
         this.displayName = normalizedName;
 
-        // Constructor lớp cha chạy sau các câu lệnh trên.
+        // The superclass constructor runs after the statements above.
         super(normalizedName.toUpperCase(Locale.ROOT));
 
-        // Epilogue: đối tượng đã qua constructor lớp cha.
+        // Epilogue: the object has passed the superclass constructor.
         System.out.println("Customer ready: " + displayName);
     }
 
     Customer(String firstName, String lastName) {
-        // Prologue của constructor ủy quyền: chỉ xử lý dữ liệu đầu vào.
+        // Prologue of the delegating constructor: processes only input data.
         if (firstName == null || firstName.isBlank()) {
             throw new IllegalArgumentException("first name must not be blank");
         }
@@ -100,7 +100,7 @@ public class FlexibleConstructorPractice {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Base key: ADA LOVELACE
@@ -114,36 +114,36 @@ Customer ready: Grace Hopper
 Rejected: name must not be blank
 ```
 
-### Đọc luồng khởi tạo
+### Reading the Initialization Flow
 
-Với `new Customer("  Ada Lovelace  ")`, Java thực hiện theo thứ tự:
+For `new Customer("  Ada Lovelace  ")`, Java executes in this order:
 
-1. Cấp phát đối tượng và gán giá trị mặc định cho các field.
-2. Chạy prologue của `Customer(String)`: kiểm tra `rawName`, tạo `normalizedName` và gán `this.displayName`.
-3. Đánh giá đối số rồi gọi `EntityBase(String)` qua `super(...)`.
-4. Constructor `EntityBase` gọi `displayName()`. Dynamic dispatch chọn phương thức override của `Customer`; field `displayName` đã được gán nên kết quả là `Ada Lovelace`.
-5. Sau khi constructor lớp cha hoàn tất, Java chạy các instance initializer và field initializer của `Customer`.
-6. Chạy epilogue của `Customer(String)`, in `Customer ready: Ada Lovelace`.
+1. Allocates the object and assigns default values to the fields.
+2. Runs the prologue of `Customer(String)`: checks `rawName`, creates `normalizedName`, and assigns `this.displayName`.
+3. Evaluates the argument and invokes `EntityBase(String)` via `super(...)`.
+4. The `EntityBase` constructor calls `displayName()`. Dynamic dispatch selects `Customer`'s overridden method; `displayName` has already been assigned, so the result is `Ada Lovelace`.
+5. After the superclass constructor finishes, Java runs the instance initializers and field initializers of `Customer`.
+6. Runs the epilogue of `Customer(String)`, printing `Customer ready: Ada Lovelace`.
 
-Lệnh gán `this.displayName = normalizedName` là điểm cốt lõi. Field được khai báo trong `Customer`, là field `final` chưa có initializer, và được gán bằng phép gán đơn giản trước `super(...)`.
+The assignment `this.displayName = normalizedName` is the key point. The field is declared in `Customer`, is a `final` field without an initializer, and is assigned via a simple assignment before `super(...)`.
 
-Ví dụ này dùng lời gọi phương thức override trong constructor lớp cha để làm rõ thứ tự khởi tạo. Trong thiết kế ứng dụng thực tế, nên tránh gọi phương thức có thể override từ constructor vì những trạng thái khác của lớp con và các initializer của lớp con vẫn chưa chạy.
+This example uses an overridden method call in the superclass constructor to illustrate initialization order. In real-world application design, avoid calling overridable methods from constructors because other subclass state and subclass initializers have not yet run.
 
-## 3. Thực hành ủy quyền bằng `this(...)`
+## 3. Practicing Delegation with `this(...)`
 
-Constructor `Customer(String firstName, String lastName)` kiểm tra hai tham số, ghép thành `fullName`, rồi gọi `this(fullName)`. Constructor nhận một chuỗi chịu trách nhiệm chuẩn hóa tên, gán field và gọi constructor lớp cha.
+The constructor `Customer(String firstName, String lastName)` validates both parameters, combines them into `fullName`, and then calls `this(fullName)`. The single-string constructor is responsible for normalizing the name, assigning the field, and calling the superclass constructor.
 
-Điều cần nhớ:
+Points to remember:
 
-- Một constructor chỉ có tối đa một lời gọi constructor tường minh: `this(...)` hoặc `super(...)`.
-- Khi constructor gọi `this(...)`, constructor được ủy quyền tiếp tục thực hiện chuỗi khởi tạo, bao gồm lời gọi `super(...)`.
-- Không thêm `super(...)` vào constructor đã gọi `this(...)`.
-- Prologue của constructor ủy quyền không được đọc field của đối tượng đang tạo. Hãy truyền dữ liệu qua tham số và biến cục bộ.
-- Với field `final`, để constructor được ủy quyền chịu trách nhiệm gán field; không gán field đó trước `this(...)` rồi yêu cầu constructor đích gán lại.
+- A constructor has at most one explicit constructor invocation: `this(...)` or `super(...)`.
+- When a constructor calls `this(...)`, the delegated constructor continues the initialization chain, including calling `super(...)`.
+- Do not add `super(...)` to a constructor that already calls `this(...)`.
+- The prologue of a delegating constructor cannot read fields of the object being created. Pass data through parameters and local variables.
+- For a `final` field, let the delegated constructor be responsible for assigning the field; do not assign that field before `this(...)` and have the target constructor assign it again.
 
-## 4. Thực hành với record constructor
+## 4. Practicing with Record Constructors
 
-Record không thể gọi trực tiếp một constructor lớp cha tùy ý. Constructor không canonical của record phải ủy quyền tới một constructor khác của cùng record bằng `this(...)`. Java 25 cho phép đặt bước phân tích và xác thực dữ liệu trước lời gọi này.
+A record cannot directly invoke an arbitrary superclass constructor. A non-canonical record constructor must delegate to another constructor of the same record using `this(...)`. Java 25 allows placing parsing and data validation steps before this invocation.
 
 ```java
 record RectangleSize(int width, int height) {
@@ -160,47 +160,47 @@ record RectangleSize(int width, int height) {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 RectangleSize size = new RectangleSize("800", "600");
 System.out.println(size.width() + " x " + size.height());
 ```
 
-Kết quả:
+Output:
 
 ```text
 800 x 600
 ```
 
-Hai chuỗi được chuyển thành số và kiểm tra trước khi constructor canonical nhận hai giá trị `int`. Nếu chuỗi không hợp lệ, `Integer.parseInt` ném `NumberFormatException`; nếu kích thước không dương, prologue ném `IllegalArgumentException`. Trong cả hai trường hợp, lời gọi `this(...)` không diễn ra.
+Both strings are converted to numbers and checked before the canonical constructor receives the two `int` values. If the strings are invalid, `Integer.parseInt` throws `NumberFormatException`; if the dimensions are non-positive, the prologue throws `IllegalArgumentException`. In both cases, the `this(...)` invocation does not occur.
 
-## 5. Phân biệt thao tác hợp lệ và không hợp lệ
+## 5. Distinguishing Valid and Invalid Operations
 
-Early construction context bao gồm prologue và các biểu thức đối số của lời gọi `super(...)` hoặc `this(...)`. Mục tiêu là không sử dụng đối tượng đang được khởi tạo trước khi constructor cha hoàn tất.
+The early construction context includes the prologue and the argument expressions of `super(...)` or `this(...)`. The goal is to avoid using the object being initialized before the superclass constructor finishes.
 
-| Thao tác trong prologue hoặc đối số constructor | Kết quả | Cách xử lý |
+| Operation in prologue or constructor arguments | Result | How to handle |
 | --- | --- | --- |
-| Kiểm tra tham số như `rawName == null` | Hợp lệ | Dùng trực tiếp tham số. |
-| Gọi `rawName.strip()` | Hợp lệ | Đây là lời gọi trên đối tượng tham số, không phải đối tượng đang tạo. |
-| Khai báo biến cục bộ để chuẩn hóa dữ liệu | Hợp lệ | Dùng biến cục bộ làm đầu vào cho `super(...)` hoặc `this(...)`. |
-| Gọi phương thức `static` để xác thực tham số | Hợp lệ | Bảo đảm phương thức không truy cập đối tượng đang tạo. |
-| Gán `this.displayName = normalizedName` | Hợp lệ trong trường hợp field blank của lớp hiện tại | Chỉ dùng phép gán trực tiếp cho field khai báo trong lớp này và không có initializer. |
-| Đọc `this.displayName` hoặc `displayName` | Không hợp lệ | Chỉ đọc field sau lời gọi constructor tường minh. |
-| Gọi `displayName()` hoặc `validate()` là instance method của đối tượng đang tạo | Không hợp lệ | Chuyển logic sang phương thức `static` nhận tham số, hoặc thực hiện sau `super(...)`. |
-| Dùng `this.displayName++` hoặc `this.count += 1` | Không hợp lệ | Đây là thao tác cần đọc giá trị hiện tại của field. |
-| Đọc field hoặc gọi phương thức của superclass bằng `super` | Không hợp lệ | Thực hiện sau lời gọi constructor tường minh. |
-| Truy cập field instance kế thừa bằng tên ngắn | Không hợp lệ | Không thể đọc trạng thái instance trước khi constructor cha hoàn tất. |
+| Checking a parameter such as `rawName == null` | Valid | Use the parameter directly. |
+| Calling `rawName.strip()` | Valid | This is a call on the parameter object, not the object being created. |
+| Declaring local variables to normalize data | Valid | Use local variables as input to `super(...)` or `this(...)`. |
+| Calling a `static` method to validate parameters | Valid | Ensure the method does not access the object being created. |
+| Assigning `this.displayName = normalizedName` | Valid for a blank field of the current class | Use only direct assignment for a field declared in this class without an initializer. |
+| Reading `this.displayName` or `displayName` | Invalid | Only read fields after the explicit constructor invocation. |
+| Calling `displayName()` or `validate()` as an instance method of the object being created | Invalid | Move the logic to a `static` method taking parameters, or execute it after `super(...)`. |
+| Using `this.displayName++` or `this.count += 1` | Invalid | These operations require reading the current value of the field. |
+| Reading a field or calling a superclass method via `super` | Invalid | Perform after the explicit constructor invocation. |
+| Accessing an inherited instance field by simple name | Invalid | Cannot read instance state before the superclass constructor completes. |
 
-Ví dụ dưới đây có lỗi biên dịch trong Java 25:
+The following example has compilation errors in Java 25:
 
 ```java
 class InvalidCustomer extends EntityBase {
     private final String displayName;
 
     InvalidCustomer(String rawName) {
-        System.out.println(displayName); // Đọc field quá sớm
-        validate();                      // Gọi instance method quá sớm
+        System.out.println(displayName); // Reading field too early
+        validate();                      // Calling instance method too early
         this.displayName = rawName;
         super(rawName);
     }
@@ -211,52 +211,52 @@ class InvalidCustomer extends EntityBase {
 }
 ```
 
-Sửa bằng cách kiểm tra tham số trực tiếp trong prologue hoặc gọi một phương thức `static` nhận dữ liệu đầu vào. Chỉ gán field blank theo dạng `this.displayName = ...`; chuyển các thao tác cần đọc trạng thái instance xuống epilogue.
+Fix it by checking parameters directly in the prologue or calling a `static` method taking the input data. Only assign blank fields in the form `this.displayName = ...`; move operations that need to read instance state down to the epilogue.
 
-## 6. Thứ tự initializer và lý do field phải là blank
+## 6. Initializer Order and Why the Field Must Be Blank
 
-Khi constructor gọi `super(...)`, trình tự khởi tạo của lớp hiện tại là:
+When a constructor calls `super(...)`, the initialization sequence for the current class is:
 
 1. Prologue.
-2. Constructor lớp cha và chuỗi constructor của các lớp tổ tiên.
-3. Field initializer và instance initializer của lớp hiện tại, theo thứ tự khai báo.
+2. Superclass constructor and the constructor chain of ancestor classes.
+3. Field initializers and instance initializers of the current class, in declaration order.
 4. Epilogue.
 
-Do đó, field muốn gán trong prologue phải được khai báo không có initializer. Java không cho phép dùng cơ chế này để gán trước field đã có initializer. Quy tắc này tránh tình huống initializer chạy sau `super(...)` ghi đè giá trị vừa gán.
+Therefore, a field to be assigned in the prologue must be declared without an initializer. Java does not allow using this mechanism to pre-assign a field that already has an initializer. This rule avoids the situation where an initializer running after `super(...)` overwrites the value just assigned.
 
-Ví dụ, field sau không phải field blank:
+For example, the following field is not a blank field:
 
 ```java
 private final String displayName = "Unknown";
 ```
 
-Muốn gán nó trong prologue, hãy khai báo không có giá trị khởi tạo tại chỗ:
+To assign it in the prologue, declare it without an inline initial value:
 
 ```java
 private final String displayName;
 ```
 
-Sau đó gán đúng một lần bằng phép gán đơn giản:
+Then assign it exactly once using a simple assignment:
 
 ```java
 this.displayName = normalizedName;
 ```
 
-Nếu constructor dùng `this(...)`, constructor được ủy quyền sẽ hoàn tất quá trình khởi tạo. Không thiết kế chuỗi constructor để cùng gán một blank `final` field nhiều lần.
+If a constructor uses `this(...)`, the delegated constructor will complete the initialization process. Do not design a constructor chain that assigns the same blank `final` field multiple times.
 
-## 7. Các bài tập tự kiểm tra
+## 7. Self-Check Exercises
 
-**Bài 1 – Xác thực trước `super(...)`**
+**Exercise 1 – Validation before `super(...)`**
 
-Thêm constructor `Customer(String rawName, String countryCode)`. Hãy kiểm tra cả hai tham số trước khi gọi `super(...)`, sau đó truyền mã quốc gia đã chuẩn hóa cho constructor lớp cha. Không đọc field instance trong prologue.
+Add a constructor `Customer(String rawName, String countryCode)`. Validate both parameters before calling `super(...)`, then pass the normalized country code to the superclass constructor. Do not read instance fields in the prologue.
 
-**Bài 2 – Phân tích một mã đầu vào**
+**Exercise 2 – Parsing an input code**
 
-Tạo constructor nhận chuỗi dạng `CODE-123`. Tách phần mã và số bằng biến cục bộ, kiểm tra định dạng, rồi truyền dữ liệu đã phân tích vào `super(...)`. Nếu chuỗi sai định dạng, ném `IllegalArgumentException` trước khi gọi constructor cha.
+Create a constructor receiving a string of the form `CODE-123`. Split the code and number parts using local variables, validate the format, and pass the parsed data to `super(...)`. If the string is malformed, throw `IllegalArgumentException` before calling the superclass constructor.
 
-**Bài 3 – Sửa lỗi truy cập sớm**
+**Exercise 3 – Fixing early access errors**
 
-Cho đoạn mã sau:
+Given the following code snippet:
 
 ```java
 class Product extends EntityBase {
@@ -272,26 +272,26 @@ class Product extends EntityBase {
 }
 ```
 
-Hãy giải thích vì sao việc đọc `this.name` trong điều kiện không hợp lệ. Sửa bằng cách kiểm tra tham số `name` trước, sau đó gán field blank và gọi `super(...)`.
+Explain why reading `this.name` in the condition is invalid. Fix it by validating the `name` parameter first, then assigning the blank field and calling `super(...)`.
 
-**Bài 4 – Dùng record**
+**Exercise 4 – Using a record**
 
-Mở rộng `RectangleSize` để nhận một chuỗi duy nhất dạng `800x600`. Phân tích hai số, xác thực chúng trong prologue, rồi gọi `this(width, height)`.
+Extend `RectangleSize` to accept a single string of the form `800x600`. Parse the two numbers, validate them in the prologue, and then call `this(width, height)`.
 
-## 8. Checklist khi áp dụng trong dự án
+## 8. Checklist When Applying in a Project
 
-- [ ] Dự án dùng JDK 25 trở lên hoặc compiler có hỗ trợ mức phát hành Java 25.
-- [ ] Constructor có lời gọi `super(...)` hoặc `this(...)` tường minh sau prologue.
-- [ ] Prologue chỉ xử lý tham số, biến cục bộ, dữ liệu ngoài và các thao tác hợp lệ với early construction context.
-- [ ] Field được gán trước `super(...)` thuộc chính lớp hiện tại và không có initializer.
-- [ ] Field blank `final` chỉ được gán một lần trên mọi đường thực thi hợp lệ.
-- [ ] Constructor dùng `this(...)` giao trách nhiệm khởi tạo cho constructor được ủy quyền.
-- [ ] Không dựa vào việc gọi phương thức override từ constructor lớp cha để thiết kế trạng thái phức tạp.
+- [ ] The project uses JDK 25 or later, or a compiler supporting the Java 25 release level.
+- [ ] The constructor has an explicit `super(...)` or `this(...)` invocation after the prologue.
+- [ ] The prologue only processes parameters, local variables, external data, and operations valid in an early construction context.
+- [ ] Fields assigned before `super(...)` belong to the current class itself and have no initializer.
+- [ ] A blank `final` field is assigned exactly once on every valid execution path.
+- [ ] Constructors using `this(...)` hand initialization responsibility to the delegated constructor.
+- [ ] Do not rely on calling overridden methods from a superclass constructor to design complex state.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 513 – Flexible Constructor Bodies](https://openjdk.org/jeps/513): tính năng chính thức trong Java 25.
-- [Oracle Java 25 Language Guide – Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html): ví dụ, early construction context, gán field trước `super(...)` và record constructor.
-- [Java Language Specification, Java SE 25 – §8.8.7 Constructor Body](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7): cấu trúc prologue, invocation, epilogue và early construction context.
-- [Java Language Specification, Java SE 25 – §8.10.4 Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4): quy tắc constructor canonical và non-canonical của record.
-- [Java Language Specification, Java SE 25 – Chapter 16 Definite Assignment](https://docs.oracle.com/javase/specs/jls/se25/html/jls-16.html): quy tắc gán biến và field `final`.
+- [JEP 513 – Flexible Constructor Bodies](https://openjdk.org/jeps/513): official feature in Java 25.
+- [Oracle Java 25 Language Guide – Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html): examples, early construction context, assigning fields before `super(...)`, and record constructors.
+- [Java Language Specification, Java SE 25 – §8.8.7 Constructor Body](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7): structure of prologue, invocation, epilogue, and early construction context.
+- [Java Language Specification, Java SE 25 – §8.10.4 Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4): canonical and non-canonical record constructor rules.
+- [Java Language Specification, Java SE 25 – Chapter 16 Definite Assignment](https://docs.oracle.com/javase/specs/jls/se25/html/jls-16.html): assignment rules for variables and `final` fields.

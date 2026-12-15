@@ -1,18 +1,18 @@
-# Tạo gói cài đặt từ application image đã kiểm chứng bằng jpackage
+# Creating an Installer Package from a Verified Application Image with jpackage
 
-> **Bối cảnh:** Java 14 → *Gói cài đặt* → **Tạo gói từ app image đã kiểm chứng**. `jpackage` từng ở trạng thái incubating trong JDK 14–15 nhưng đã là công cụ chính thức từ **JDK 16 (JEP 392)**. Bài áp dụng cho **JDK 17+ hiện đại**, dùng API và lệnh `jpackage` còn được hỗ trợ. Tập trung vào quy trình **build image → chạy thử và chốt image → tạo installer từ chính image**, không dùng cú pháp incubator cũ.
+> **Context:** Java 14 -> *Installation Packages* -> **Creating a package from a verified app image**. `jpackage` was in an incubating state in JDK 14–15, but became an official tool starting in **JDK 16 (JEP 392)**. This lesson applies to **modern JDK 17+**, using still-supported `jpackage` APIs and commands. It focuses on the workflow **build image -> test-run and lock down image -> create installer from that exact image**, without using legacy incubator syntax.
 
-## 1. Mục tiêu và lý do cần hai giai đoạn
+## 1. Goals and Why Two Stages Are Needed
 
-Khi đóng gói một ứng dụng Java để phân phối, hai công việc sau có mục đích **khác nhau**:
+When packaging a Java application for distribution, these two tasks have **different** purposes:
 
-1. **Tạo và kiểm chứng application image**: kiểm tra launcher, JAR/modules, cấu hình JVM, resource files, native libraries và Java runtime đi kèm có hoạt động đúng hay không.
-2. **Tạo native installer từ application image ấy**: đưa cây ứng dụng đã xác nhận vào định dạng cài đặt theo hệ điều hành (MSI/EXE, DEB/RPM, DMG/PKG), sau đó thử cài đặt, nâng cấp và gỡ cài đặt.
+1. **Create and verify the application image:** verify whether the launcher, JAR/modules, JVM configuration, resource files, native libraries, and bundled Java runtime work properly.
+2. **Create a native installer from that application image:** place the confirmed application tree into an OS-specific installation format (MSI/EXE, DEB/RPM, DMG/PKG), then test installation, upgrade, and uninstallation.
 
-`jpackage` có tùy chọn **`--type app-image`** cho giai đoạn 1 và **`--app-image <path>`** cho giai đoạn 2. Chúng **không phải cùng một tùy chọn**.
+`jpackage` provides **`--type app-image`** for stage 1 and **`--app-image <path>`** for stage 2. They are **not the same option**.
 
 ~~~text
-Mã Java / JAR / modules
+Java code / JAR / modules
           |
           v
 jpackage --type app-image
@@ -20,13 +20,13 @@ jpackage --type app-image
           v
 Application image (launcher + app + runtime)
           |
-          +--> Chạy launcher, smoke tests, cấu hình, modules, permissions
+          +--> Run launcher, smoke tests, config, modules, permissions
           |
-          +--> Chỉnh sửa có kiểm soát nếu cần
+          +--> Controlled edits if needed
           |         |
-          |         +--> chạy lại các kiểm tra sau khi chỉnh sửa
+          |         +--> re-run checks after edits
           v
-Image ĐÃ KIỂM CHỨNG, cố định nội dung
+VERIFIED image, frozen contents
           |
           v
 jpackage --type <native-installer> --app-image <image> --name <name>
@@ -35,82 +35,82 @@ jpackage --type <native-installer> --app-image <image> --name <name>
 Installer (MSI/EXE, DEB/RPM, DMG/PKG)
           |
           v
-Kiểm thử cài/chạy/nâng cấp/gỡ trên OS mục tiêu
+Test install/run/upgrade/uninstall on target OS
 ~~~
 
-**Điểm chính:** tạo lại installer từ image đã kiểm chứng giúp tránh việc một pipeline vô tình **build lại application image từ nguồn đầu vào khác** khi tạo installer. Tuy nhiên, việc **installer thành công** vẫn phải được kiểm chứng riêng; image chạy được không tự chứng minh quy trình cài/gỡ, shortcut, quyền hoặc ký số hoạt động.
+**Key point:** regenerating the installer from a verified image prevents a pipeline from accidentally **rebuilding the application image from different input sources** during installer creation. However, **installer success** must still be verified separately; a working image does not automatically prove that install/uninstall workflows, shortcuts, permissions, or code signing work.
 
-## 2. Phân biệt ba tùy chọn dễ nhầm
+## 2. Distinguishing Three Easily Confused Options
 
-| Tùy chọn | Mục đích | Dùng ở giai đoạn nào? |
+| Option | Purpose | Which stage is it used in? |
 | --- | --- | --- |
-| `--type app-image` | Yêu cầu `jpackage` **tạo cây application image** thay vì installer | Giai đoạn 1 |
-| `--app-image <directory>` | Chỉ định **application image có sẵn** để tạo installable package; trên macOS còn có chế độ ký image theo tài liệu | Giai đoạn 2 |
-| `--runtime-image <directory>` | Cung cấp **Java runtime image** đã tạo bằng `jlink` hoặc công cụ phù hợp | Khi tạo app-image ban đầu, **không đi kèm `--app-image`** |
+| `--type app-image` | Instructs `jpackage` to **create an application image tree** instead of an installer | Stage 1 |
+| `--app-image <directory>` | Specifies an **existing application image** to create an installable package; on macOS also supports signing mode per docs | Stage 2 |
+| `--runtime-image <directory>` | Supplies a **Java runtime image** created with `jlink` or a suitable tool | When creating the initial app-image, **never combined with `--app-image`** |
 
-### 2.1. `--name` là bắt buộc ở lượt tạo package từ image
+### 2.1. `--name` Is Required When Building a Package from an Image
 
-Theo hướng dẫn Oracle JDK 25, khi dùng `--app-image` để tạo installer từ application image đã có, phải truyền **`--name`**.
+According to Oracle JDK 25 guidance, when using `--app-image` to create an installer from an existing application image, **`--name`** must be passed.
 
-Ví dụ, từ một image tên `ImageCheck` trên Windows:
+For example, from an image named `ImageCheck` on Windows:
 
 ~~~powershell
 jpackage --type msi --name ImageCheck --app-image .\build\images\ImageCheck --dest .\build\installers
 ~~~
 
-Tên `ImageCheck` cần được chọn có chủ đích và nhất quán với image, launcher, versioning và chính sách nâng cấp. Đừng nghĩ `--app-image` tự loại bỏ yêu cầu xác định tên ứng dụng.
+The name `ImageCheck` should be chosen deliberately and remain consistent with the image, launcher, versioning, and upgrade policy. Do not assume `--app-image` eliminates the requirement to specify the application name.
 
-### 2.2. Không kết hợp `--app-image` với `--runtime-image`
+### 2.2. Do Not Combine `--app-image` with `--runtime-image`
 
-Hai tùy chọn **loại trừ nhau** theo hướng dẫn Oracle:
+The two options are **mutually exclusive** per Oracle guidance:
 
 ~~~text
 Error: Mutually exclusive options [--runtime-image] and [--app-image]
 ~~~
 
-Bởi `--app-image` trỏ tới **toàn bộ ứng dụng đã bao gồm runtime**. Nếu muốn thay runtime, hãy **tạo lại image ở giai đoạn 1 với runtime mới**, chạy lại smoke tests, rồi mới dùng image ấy để tạo installer. Không thể “tiêm” một runtime khác bằng cách thêm `--runtime-image` vào lệnh giai đoạn 2.
+Because `--app-image` points to **the entire application already including a runtime**. If you want to change the runtime, **recreate the image in stage 1 with the new runtime**, re-run smoke tests, and only then use that image to build the installer. You cannot "inject" another runtime by adding `--runtime-image` to the stage 2 command.
 
-### 2.3. Đừng nhầm với cách đóng gói trực tiếp từ JAR
+### 2.3. Do Not Confuse with Direct Packaging from a JAR
 
 ~~~bash
-# Đi thẳng từ JAR vào installer, bỏ qua bước image được kiểm chứng:
+# Go straight from JAR to installer, skipping the verified image step:
 jpackage --type deb --name SampleApp --input build/input --main-jar sample.jar
 
-# Dùng application image đã được build/test trước đó:
+# Use a previously built/tested application image:
 jpackage --type deb --name SampleApp --app-image build/images/SampleApp
 ~~~
 
-Hai dòng trên là **ví dụ cú pháp dành cho Linux**, không phải lệnh độc lập chạy được khi chưa chuẩn bị `sample.jar`/image và native DEB tools. Dòng đầu cho phép `jpackage` tạo image khi đóng gói. Dòng sau **tái sử dụng image có sẵn**.
+The two lines above are **syntax examples for Linux**, not standalone runnable commands without preparing `sample.jar`/image and native DEB tools. The first line lets `jpackage` create the image during packaging. The second **reuses an existing image**.
 
-**Quy tắc:** khi dùng `--app-image`, không tiếp tục giả định `--input`, `--main-jar`, `--main-class`, `--module` hoặc `--jlink-options` của lượt tạo image sẽ được chạy lại. Các nội dung launcher/runtime cần được xác lập và kiểm tra ở **giai đoạn 1**. Tránh trộn hai chế độ đóng gói.
+**Rule:** when using `--app-image`, do not continue assuming `--input`, `--main-jar`, `--main-class`, `--module`, or `--jlink-options` from the image-creation run will be re-executed. Launcher/runtime contents must be established and verified in **stage 1**. Avoid mixing the two packaging modes.
 
-## 3. App-image chứa gì và cần kiểm chứng gì?
+## 3. What Does an App-Image Contain and What Needs Verification?
 
-Một image do `jpackage --type app-image` tạo ra thường có:
+An image created by `jpackage --type app-image` typically contains:
 
-| Hệ điều hành | Đường dẫn image ví dụ | Thành phần chính |
+| Operating System | Example image path | Main components |
 | --- | --- | --- |
 | Windows | `build/images/ImageCheck/` | `ImageCheck.exe`, `app/`, `runtime/` |
 | Linux | `build/images/ImageCheck/` | `bin/ImageCheck`, `lib/app/`, `lib/runtime/` |
 | macOS | `build/images/ImageCheck.app/` | `Contents/MacOS/ImageCheck`, `Contents/app/`, `Contents/runtime/` |
 
-Cấu trúc chính xác và tên các file nội bộ có thể thay đổi theo JDK; đừng tự chỉnh sửa file do tool sinh nếu không hiểu hợp đồng launcher/runtime.
+Exact structure and internal file names may vary across JDK versions; do not manually edit tool-generated files without understanding the launcher/runtime contract.
 
-Các kiểm tra cần hoàn tất **trước khi gọi `--app-image` ở giai đoạn 2**:
+Checks to complete **before calling `--app-image` in stage 2**:
 
-1. **Launcher thực sự khởi chạy.** Chạy file thực thi trong image, kiểm tra exit code và tác vụ quan trọng; không chỉ kiểm tra thư mục có tồn tại.
-2. **Bundled runtime phù hợp.** Kiểm tra các Java modules, service providers, TLS/JDBC/desktop modules nếu có; không mặc định `javac --release 17` khiến image chứa Java 17 nếu builder là JDK mới hơn.
-3. **Tài nguyên và dependency đầy đủ.** File cấu hình mặc định, localization, icons, bản quyền, JNI/native libraries và file được load bằng đường dẫn tương đối.
-4. **Không cần JDK cài trên máy người dùng.** Thử trên môi trường sạch để xác nhận launcher thật sự dùng runtime đi kèm; môi trường developer có JDK không phải bằng chứng.
-5. **OS/architecture phù hợp.** Image Windows không phải Linux image, image macOS x64 không tự chạy trên mọi máy ARM64.
-6. **Bảo mật.** Không nhúng token, API keys, mật khẩu hoặc private signing keys vào image. Kiểm tra quyền thực thi và integrity của artifact.
-7. **Các thay đổi sau kiểm thử.** Nếu thêm file, sửa launcher config, thay JVM options, thay JAR hay runtime, trạng thái “đã kiểm chứng” không còn tự động đúng; **phải chạy lại test và chốt lại image mới**.
+1. **The launcher actually starts.** Run the executable inside the image, check the exit code and critical tasks; do not just check that the directory exists.
+2. **The bundled runtime is appropriate.** Check Java modules, service providers, and TLS/JDBC/desktop modules if applicable; do not assume `javac --release 17` makes the image contain Java 17 if the builder is a newer JDK.
+3. **Resources and dependencies are complete.** Default config files, localization, icons, licenses, JNI/native libraries, and files loaded via relative paths.
+4. **No JDK installation required on user machines.** Test on a clean environment to confirm the launcher truly uses the bundled runtime; a developer machine with a JDK installed is not proof.
+5. **OS/architecture matches.** A Windows image is not a Linux image; a macOS x64 image does not automatically run on every ARM64 machine.
+6. **Security.** Do not embed tokens, API keys, passwords, or private signing keys in the image. Verify executable permissions and artifact integrity.
+7. **Post-test changes.** If files are added, launcher config is modified, JVM options change, or the JAR/runtime is replaced, the "verified" status is no longer automatically valid; **re-run tests and freeze the new image**.
 
-**Không phân phối image chỉ vì lệnh `jpackage` kết thúc mã 0.** Cần chạy ít nhất một smoke test tiêu biểu, đặc biệt với ứng dụng có GUI, JNI hoặc sử dụng `ServiceLoader`.
+**Do not distribute an image solely because `jpackage` exited with code 0.** Run at least one representative smoke test, especially for applications with a GUI, JNI, or `ServiceLoader`.
 
-## 4. Ví dụ Java 17+ chạy được để tạo và xác nhận image
+## 4. Runnable Java 17+ Example to Create and Verify an Image
 
-Tạo một chương trình nhỏ để tách lỗi toolchain khỏi lỗi ứng dụng thật. Lưu file **`ImageCheck.java`**:
+Create a small program to isolate toolchain errors from real application bugs. Save the file **`ImageCheck.java`**:
 
 ~~~java
 public class ImageCheck {
@@ -120,7 +120,7 @@ public class ImageCheck {
 }
 ~~~
 
-Biên dịch và đóng JAR bằng JDK 17+:
+Compile and package into a JAR with JDK 17+:
 
 ~~~bash
 javac --release 17 ImageCheck.java
@@ -128,17 +128,17 @@ jar --create --file image-check.jar ImageCheck.class
 java ImageCheck
 ~~~
 
-**Kết quả từ chương trình Java trực tiếp:**
+**Output from running the Java program directly:**
 
 ~~~text
 VERIFIED_IMAGE_OK
 ~~~
 
-Đây là chương trình Java hoàn chỉnh, không có dependency ngoài JDK. Khi tạo `app-image` sau đó, phải đặt JAR vào `--input` và chọn `--main-class ImageCheck`; JAR này không cần có `Main-Class` trong manifest vì được truyền tường minh.
+This is a complete Java program with no dependencies outside the JDK. When creating the `app-image` afterward, place the JAR in `--input` and specify `--main-class ImageCheck`; this JAR does not need `Main-Class` in its manifest because it is passed explicitly.
 
-### 4.1. Windows PowerShell: tạo và kiểm chứng image
+### 4.1. Windows PowerShell: Create and Verify the Image
 
-Giả sử đang đứng trong thư mục chứa `ImageCheck.java`:
+Assuming you are in the directory containing `ImageCheck.java`:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path .\build\classes, .\build\input, .\build\images, .\build\installers | Out-Null
@@ -154,17 +154,17 @@ Test-Path .\build\images\ImageCheck\runtime
 $LASTEXITCODE
 ~~~
 
-**Stdout riêng của launcher Java**:
+**Stdout from the Java launcher alone**:
 
 ~~~text
 VERIFIED_IMAGE_OK
 ~~~
 
-Giá trị `$LASTEXITCODE` sau khi chạy launcher phải bằng `0` khi chương trình thành công. `--win-console` cho phép ứng dụng console in kết quả ra console; không cần dùng cho mọi ứng dụng GUI. `Test-Path` chỉ xác nhận sự tồn tại, **không thay việc chạy launcher**.
+The `$LASTEXITCODE` value after running the launcher must be `0` when the program succeeds. `--win-console` allows console applications to print output to the console; it is not needed for every GUI application. `Test-Path` only confirms existence and **does not replace running the launcher**.
 
-**Kiểm chứng thực tế:** chương trình và các lệnh tương đương đã chạy trên Windows với JDK 24; app-image có launcher, file cấu hình và runtime, launcher in `VERIFIED_IMAGE_OK` với exit code `0`. Điều đó xác nhận giai đoạn image, **chưa phải** native installer.
+**Actual verification:** this program and equivalent commands were run on Windows with JDK 24; the app-image contained the launcher, configuration files, and runtime, and the launcher printed `VERIFIED_IMAGE_OK` with exit code `0`. That verifies the image stage, **not** the native installer yet.
 
-### 4.2. Linux Bash: tạo image và chạy launcher
+### 4.2. Linux Bash: Create the Image and Run the Launcher
 
 ~~~bash
 mkdir -p build/classes build/input build/images build/installers
@@ -181,9 +181,9 @@ test -x build/images/ImageCheck/bin/ImageCheck
 echo $?
 ~~~
 
-Nếu thành công, launcher in `VERIFIED_IMAGE_OK` và `echo $?` cho `0`. Ví dụ cần **JDK, Linux và các thư viện hệ thống phù hợp**; không thể chạy trực tiếp câu lệnh Linux trên PowerShell.
+If successful, the launcher prints `VERIFIED_IMAGE_OK` and `echo $?` returns `0`. This example requires **JDK, Linux, and appropriate system libraries**; Linux commands cannot be run directly in PowerShell.
 
-### 4.3. macOS Terminal: tạo `.app` và chạy launcher
+### 4.3. macOS Terminal: Create `.app` and Run the Launcher
 
 ~~~bash
 mkdir -p build/classes build/input build/images build/installers
@@ -200,49 +200,49 @@ test -x build/images/ImageCheck.app/Contents/MacOS/ImageCheck
 echo $?
 ~~~
 
-Launcher từ Terminal in `VERIFIED_IMAGE_OK`; exit code bằng `0` khi thành công. Nếu bundle cần signing/notarization hoặc app resources đặc biệt, kiểm thử thêm các yêu cầu đó trước khi phát hành thực tế.
+The launcher from Terminal prints `VERIFIED_IMAGE_OK`; exit code is `0` on success. If the bundle needs signing/notarization or special app resources, test those requirements before actual release.
 
-### Lưu ý quan trọng về script mẫu
+### Important Notes About the Sample Scripts
 
-- Chạy **đúng phần lệnh của hệ điều hành bạn đang dùng**.
-- Dùng **output directory mới**. Nếu `build/images/ImageCheck` hoặc `ImageCheck.app` đã tồn tại, `jpackage` có thể từ chối tạo lại; không xóa artifact cũ tùy tiện.
-- Lệnh JAR được lấy từ `build/input` ở bước tạo image; **giai đoạn 2 không cần chỉ định JAR lại**.
-- `--app-version 1.0` được xác định khi tạo image; kiểm tra version và nâng cấp theo chính sách phát hành. Đừng tự thay version vào installer mà chưa thử tương thích nâng cấp.
-- Kiểm tra các cách khởi động thực tế, không chỉ `System.out.println`; ví dụ cố ý tối giản để chứng minh quy trình hai giai đoạn.
+- Run **only the commands for the operating system you are using**.
+- Use a **fresh output directory**. If `build/images/ImageCheck` or `ImageCheck.app` already exists, `jpackage` may refuse to recreate it; do not arbitrarily delete old artifacts.
+- The JAR is pulled from `build/input` during image creation; **stage 2 does not need the JAR specified again**.
+- `--app-version 1.0` is set when creating the image; verify versioning and upgrades per your release policy. Do not change the version on the installer without testing upgrade compatibility.
+- Test real launch methods, not just `System.out.println`; the example is intentionally minimal to demonstrate the two-stage workflow.
 
-## 5. Tạo installer từ **image đã kiểm chứng**
+## 5. Creating an Installer from the **Verified Image**
 
-Sau khi **đã chạy launcher thành công và chốt nội dung image**, hãy dùng **`--app-image`** cùng `--type` chọn đúng định dạng native. Chỉ dùng installer tools của **nền tảng đang build**.
+After **successfully running the launcher and locking down the image contents**, use **`--app-image`** along with `--type` for the proper native format. Only use installer tools for the **platform doing the build**.
 
-### 5.1. Windows: EXE hoặc MSI
+### 5.1. Windows: EXE or MSI
 
-Trên Windows, `--type msi` và `--type exe` cần **WiX Toolset** tương thích với JDK builder.
+On Windows, `--type msi` and `--type exe` require a **WiX Toolset** compatible with the builder JDK.
 
 ~~~powershell
-# Kiểm tra WiX CLI. WiX v3 thường có candle/light;
-# WiX v4/v5 có wix CLI.
+# Check WiX CLI. WiX v3 typically has candle/light;
+# WiX v4/v5 has the wix CLI.
 Get-Command wix, candle, light -ErrorAction SilentlyContinue |
     Select-Object Name, Source
 
-# Lệnh chỉ chạy khi đã có WiX và image được kiểm chứng:
+# Only run when WiX is available and the image is verified:
 jpackage --type msi --name ImageCheck --app-image .\build\images\ImageCheck --dest .\build\installers --win-menu --win-shortcut --verbose
 
-# Có thể tạo EXE installer ở một lần chạy riêng:
+# An EXE installer can be built in a separate run:
 # jpackage --type exe --name ImageCheck --app-image .\build\images\ImageCheck --dest .\build\installers --verbose
 ~~~
 
-**Đặc điểm:** installer dùng **toàn bộ image đã build**, không phải biên dịch lại class Java. `--win-menu` và `--win-shortcut` là các tùy chọn **installer** tạo mục Start Menu/shortcut; không thay thế test launcher trong image. `--verbose` giúp phân tích lỗi khi tạo gói.
+**Characteristics:** the installer uses the **entire pre-built image** and does not recompile Java classes. `--win-menu` and `--win-shortcut` are **installer** options that create Start Menu/shortcut entries; they do not replace testing the launcher in the image. `--verbose` helps analyze packaging errors.
 
-**Tình huống thử nghiệm thực tế:** trên Windows JDK 24, image ví dụ tạo và chạy thành công, nhưng lệnh `jpackage --type msi --app-image ...` **không tạo được MSI** vì **không tìm thấy WiX v3 `candle.exe`/`light.exe` hoặc WiX v4/v5 `wix.exe`**. Đây là lỗi thiếu công cụ native installer, **không phải lỗi mã Java hoặc app-image**. Không được đánh dấu “installer build PASS” trong môi trường ấy cho đến khi cài/cấu hình WiX phù hợp và chạy thành công.
+**Actual test scenario:** on Windows JDK 24, the example image built and ran successfully, but `jpackage --type msi --app-image ...` **could not create an MSI** because **neither WiX v3 `candle.exe`/`light.exe` nor WiX v4/v5 `wix.exe` was found**. This is a missing native installer tool error, **not a Java code or app-image error**. Do not mark "installer build PASS" in that environment until a compatible WiX is installed/configured and runs successfully.
 
-Tính tương thích WiX tùy bản JDK: **JDK 24+** hỗ trợ WiX 3/4/5; toolchain JDK cũ như 17/21 không nên mặc định chạy được với WiX 5. Kiểm tra đúng release notes của JDK bạn đang dùng. Không phân phối EXE/MSI mà chưa kiểm tra ký số và chính sách tin cậy của Windows nếu sản phẩm cần.
+WiX compatibility depends on the JDK version: **JDK 24+** supports WiX 3/4/5; older JDK toolchains like 17/21 should not be assumed to work with WiX 5. Check the exact release notes for the JDK you are using. Do not distribute EXE/MSI without checking code signing and Windows trust policies if required by the product.
 
-### 5.2. Linux: DEB hoặc RPM
+### 5.2. Linux: DEB or RPM
 
-Khi đang chạy `jpackage` trên Linux có `dpkg-deb`/`fakeroot` (DEB) hoặc `rpmbuild` (RPM), có thể dùng:
+When running `jpackage` on Linux with `dpkg-deb`/`fakeroot` (DEB) or `rpmbuild` (RPM), you can use:
 
 ~~~bash
-# Trên Linux tương thích Debian/Ubuntu:
+# On Debian/Ubuntu-compatible Linux:
 command -v dpkg-deb
 command -v fakeroot
 
@@ -251,20 +251,20 @@ jpackage --type deb --name ImageCheck \
   --linux-package-name imagecheck \
   --dest build/installers --verbose
 
-# Trên Linux/RPM toolchain phù hợp, chạy riêng:
+# On suitable Linux/RPM toolchain, run separately:
 # jpackage --type rpm --name ImageCheck \
 #   --app-image build/images/ImageCheck \
 #   --linux-package-name imagecheck --dest build/installers
 ~~~
 
-`--linux-package-name imagecheck` giúp xác định tên package theo quy tắc gói Linux; `--name ImageCheck` vẫn xác định ứng dụng theo metadata của image. Chỉ tạo định dạng mà distro và toolchain của bạn hỗ trợ. Installer DEB/RPM cần kiểm thử qua package manager trên distro mục tiêu, vì đường dẫn cài đặt, quyền và runtime dependencies có thể khác máy build.
+`--linux-package-name imagecheck` specifies the package name per Linux packaging conventions; `--name ImageCheck` still identifies the application per the image metadata. Only build formats supported by your distro and toolchain. DEB/RPM installers must be tested via the package manager on the target distro, since install paths, permissions, and runtime dependencies may differ from the build machine.
 
-### 5.3. macOS: DMG hoặc PKG
+### 5.3. macOS: DMG or PKG
 
-Với app-image đã kiểm chứng `build/images/ImageCheck.app`:
+With the verified app-image `build/images/ImageCheck.app`:
 
 ~~~bash
-# Trên macOS với các công cụ đóng gói phù hợp:
+# On macOS with appropriate packaging tools:
 command -v hdiutil
 command -v pkgbuild
 
@@ -272,103 +272,103 @@ jpackage --type dmg --name ImageCheck \
   --app-image build/images/ImageCheck.app \
   --dest build/installers --verbose
 
-# Hoặc tạo PKG trong một lần riêng:
+# Or create a PKG in a separate run:
 # jpackage --type pkg --name ImageCheck \
 #   --app-image build/images/ImageCheck.app \
 #   --dest build/installers
 ~~~
 
-Signing và notarization là **các bước bổ sung khi kênh phân phối yêu cầu**, không tự xảy ra chỉ vì có `.dmg` hoặc `.pkg`. Oracle có chế độ đặc biệt **ký app-image trên macOS** bằng `jpackage --type app-image --app-image ... --mac-sign`; đây không phải câu lệnh tạo installer, và có tập tùy chọn cho phép rất hạn chế. Nếu ký/chỉnh app-image, phải kiểm tra lại tính toàn vẹn và launcher sau thay đổi.
+Signing and notarization are **additional steps when required by the distribution channel**, and do not happen automatically just because you have a `.dmg` or `.pkg`. Oracle provides a special mode to **sign an app-image on macOS** with `jpackage --type app-image --app-image ... --mac-sign`; this is not an installer-creation command and has a very restricted set of allowed options. If you sign/modify an app-image, re-verify integrity and the launcher after the change.
 
-### 5.4. Không build chéo hệ điều hành
+### 5.4. No Cross-OS Building
 
-| Máy đang chạy `jpackage` | Có thể tạo định dạng native | Không tạo trực tiếp bằng `jpackage` |
+| Machine running `jpackage` | Can create native formats | Cannot create directly with `jpackage` |
 | --- | --- | --- |
 | Windows | `exe`, `msi` | Linux DEB/RPM, macOS DMG/PKG |
 | Linux | `deb`, `rpm` | Windows EXE/MSI, macOS DMG/PKG |
 | macOS | `dmg`, `pkg` | Windows EXE/MSI, Linux DEB/RPM |
 
-CI cần runners **đúng OS** (và kiểm tra architecture) cho từng artifact. Một Linux container trên host Windows vẫn là môi trường Linux với jpackage bên trong container.
+CI needs runners of the **matching OS** (and matching architecture) for each artifact. A Linux container on a Windows host is still a Linux environment for `jpackage` inside the container.
 
-## 6. Đảm bảo installer dùng **đúng** image đã kiểm chứng
+## 6. Ensuring the Installer Uses the **Exact** Verified Image
 
-### 6.1. Xác định artifact được phép phát hành
+### 6.1. Identifying Release-Approved Artifacts
 
-Để tránh tình huống “test image A nhưng package image B”, mỗi build nên chốt:
+To avoid the "tested image A, packaged image B" scenario, each build should pin:
 
-- **Tên ứng dụng / phiên bản / nền tảng / architecture**.
-- **Đường dẫn image được kiểm chứng** và đường dẫn output installer **riêng**.
-- **Commit, JDK version, build job ID** hoặc nhãn định danh phù hợp.
-- **Checksum hoặc manifest** của artifact (nếu cần kiểm soát chuỗi cung ứng) và kết quả test launcher.
-- Danh sách những sửa đổi đã chủ động thực hiện trên image (resources, cấu hình launcher, runtime) và kết quả test lại.
+- **Application name / version / platform / architecture**.
+- **Path to the verified image** and a **separate** installer output path.
+- **Commit, JDK version, build job ID**, or suitable identifying label.
+- **Checksum or manifest** of the artifact (if supply-chain control is needed) and launcher test results.
+- List of intentional edits made to the image (resources, launcher config, runtime) and re-test results.
 
-Không sửa các file của image **sau khi đã chốt kiểm thử** rồi vẫn gọi nó là image đã kiểm chứng. Nếu cần đổi cấu hình hoặc ký image khiến các bytes thay đổi, cập nhật artifact identity và xác thực lại.
+Do not modify image files **after freezing QA** and still call it a verified image. If configuration changes or signing alters the bytes, update the artifact identity and re-verify.
 
-### 6.2. Khác biệt giữa kiểm thử launcher và kiểm thử installer
+### 6.2. Difference Between Launcher Testing and Installer Testing
 
-| Loại kiểm tra | Image stage | Installer stage |
+| Check type | Image stage | Installer stage |
 | --- | --- | --- |
-| File launcher có tồn tại và khởi động | **Có** | Có, nhưng cần kiểm lại sau cài |
-| Java bundled runtime đủ modules | **Có** | Xác nhận không bị thay đổi/mất sau đóng gói |
-| File cấu hình/JAR/resources | **Có** | Xác nhận payload được cài đúng |
-| Cài đặt bằng UI hoặc package manager | Không, vì app-image không phải installer | **Có** |
-| Tạo shortcut, file association, menu | Không kết luận từ launcher | **Có** |
-| Quyền cài đặt và quyền chạy | Chỉ kiểm tra quyền của image hiện tại | **Có** trên máy sạch/standard user |
-| Nâng cấp từ phiên bản trước | Không được xác nhận bởi smoke test | **Có** |
-| Gỡ cài đặt và cleanup | Không thuộc app-image | **Có** |
-| Signing/notarization/trust | Có thể cần khi ký image | Kiểm tra lại trên artifact được phân phối |
+| Launcher file exists and starts | **Yes** | Yes, but re-verify after install |
+| Bundled Java runtime has needed modules | **Yes** | Confirm unchanged/intact after packaging |
+| Config files / JAR / resources | **Yes** | Confirm payload is installed properly |
+| Installation via UI or package manager | No, because app-image is not an installer | **Yes** |
+| Shortcut, file association, menu creation | Cannot conclude from launcher | **Yes** |
+| Install permissions and runtime permissions | Only checks current image permissions | **Yes** on clean machine / standard user |
+| Upgrade from previous version | Not verified by smoke test | **Yes** |
+| Uninstallation and cleanup | Not part of app-image | **Yes** |
+| Signing / notarization / trust | May be needed when signing image | Re-verify on the distributed artifact |
 
-**Bài học:** `jpackage --app-image` đưa một image đã chuẩn bị vào installer, nhưng **không cấp “giấy chứng nhận chất lượng” cho installer**. Test image và installer là hai tầng bằng chứng.
+**Lesson:** `jpackage --app-image` wraps a prepared image into an installer, but **does not issue a "quality certificate" for the installer**. Image testing and installer testing are two distinct layers of evidence.
 
-### 6.3. Phạm vi của việc tái sử dụng image
+### 6.3. Scope of Image Reuse
 
-Khi dùng `--app-image`, `jpackage` không cần build lại `--input` hoặc chạy lại compiler của chương trình. Đây là lợi ích cốt lõi nếu đã thử image tốt. Tuy nhiên, installer vẫn có thể tùy biến **metadata, đích cài, menu, license, signing và script cài đặt** thông qua tùy chọn packaging, khiến kết quả cài đặt khác một image copy đơn giản.
+When using `--app-image`, `jpackage` does not need to rebuild `--input` or re-run the program compiler. This is the core benefit once the image is well tested. However, the installer can still customize **metadata, install destination, menus, license, signing, and install scripts** via packaging options, making the installed result different from a simple image copy.
 
-Đừng coi `--app-image` là cơ chế đóng dấu chữ ký số, khóa nội dung không thể thay đổi, hay tự kiểm tra checksum. Những kiểm soát đó thuộc CI/release process.
+Do not treat `--app-image` as a digital signature seal, an immutable content lock, or automatic checksum verification. Those controls belong to the CI/release process.
 
-## 7. Xử lý thay đổi app-image giữa hai giai đoạn
+## 7. Handling App-Image Changes Between the Two Stages
 
-Oracle cho phép **chỉnh application image** trước khi dựng installer. Một số lý do chính đáng:
+Oracle allows **modifying the application image** before building the installer. Legitimate reasons include:
 
-- Bổ sung tài nguyên hoặc cấu hình đi kèm ứng dụng.
-- Đổi cấu hình launcher có kế hoạch (chỉ khi hiểu định dạng và version tương ứng).
-- Thay hoặc tùy biến runtime để ứng dụng có đủ modules/services.
-- Sắp xếp lại một số file payload theo yêu cầu triển khai.
+- Adding supplementary resources or configuration with the application.
+- Planned launcher configuration changes (only if you understand the corresponding format and version).
+- Replacing or customizing the runtime so the application has sufficient modules/services.
+- Rearranging certain payload files per deployment requirements.
 
-**Quy trình an toàn:**
+**Safe workflow:**
 
-1. Build image ban đầu từ nguồn và JDK đã chốt.
-2. Thực hiện thay đổi có ghi nhận; tránh chèn secrets hoặc file tạm.
-3. Kiểm tra lại launcher **sau thay đổi**, đặc biệt là các tính năng cần Java modules, reflection, ServiceLoader hoặc native library.
-4. Chốt phiên bản artifact; không cho giai đoạn installer tự lấy một image khác.
-5. Chạy `jpackage --app-image ... --name ...` để tạo native installer.
-6. Kiểm thử installer và payload sau cài.
+1. Build the initial image from pinned sources and JDK.
+2. Make documented changes; avoid injecting secrets or temporary files.
+3. Re-test the launcher **after changes**, especially features needing Java modules, reflection, `ServiceLoader`, or native libraries.
+4. Freeze the artifact version; do not let the installer stage pick up a different image.
+5. Run `jpackage --app-image ... --name ...` to create the native installer.
+6. Test the installer and installed payload.
 
-**Thay runtime:** tránh truyền `--runtime-image` cùng `--app-image` ở lượt dựng installer — **bị cấm**. Nếu cần runtime tùy chỉnh, tạo bằng `jlink`/JDK tương thích và dùng `--runtime-image` khi **tạo app-image ban đầu**, sau đó chạy kiểm tra lại. Với JDK 25+, runtime tự sinh bởi `jpackage` có thay đổi liên quan service bindings; phải xác nhận đủ providers thật trên image, không chỉ nhìn thông báo build thành công.
+**Replacing the runtime:** avoid passing `--runtime-image` together with `--app-image` during the installer build — **it is forbidden**. If a custom runtime is needed, create it with `jlink`/a compatible JDK and pass `--runtime-image` when **creating the initial app-image**, then re-run checks. Starting with JDK 25+, the runtime auto-generated by `jpackage` has changes regarding service bindings; you must verify sufficient real providers on the image, not just look at a build-success message.
 
-**Đừng sửa launcher nhị phân tùy ý**: các binary/metadata nội bộ do JDK tạo có thể thay đổi; một image “đã kiểm chứng” phải được giữ nguyên hoặc kiểm thử lại sau mọi thay đổi.
+**Do not arbitrarily modify binary launchers**: internal binaries/metadata generated by the JDK can change; a "verified" image must be kept intact or re-tested after any change.
 
-## 8. Chẩn đoán lỗi: hỏng image hay thiếu native packager?
+## 8. Troubleshooting: Broken Image or Missing Native Packager?
 
-| Triệu chứng | Giai đoạn/khả năng | Cách kiểm tra đúng |
+| Symptom | Stage / likelihood | Proper check |
 | --- | --- | --- |
-| `jpackage` không có trên PATH | Preflight JDK | `java --version`, `javac --version`, `jpackage --version`, JAVA_HOME |
-| `--type app-image` lỗi vì thiếu JAR/main class | Giai đoạn image | `--input`, `--main-jar`, `--main-class`, module paths |
-| Image có launcher nhưng launcher không chạy | Image chưa qua QA | Runtime/modules, config, OS/architecture, missing files |
-| `--app-image` báo sai đường dẫn | Giai đoạn installer | Trỏ **đúng thư mục image**; macOS cần trỏ đúng bundle `.app` |
-| Thêm `--runtime-image` cùng `--app-image` gây lỗi | Cấu hình installer sai | Không kết hợp hai option; build lại image với runtime đúng |
-| Không truyền `--name` khi dùng `--app-image` | Thiếu tham số bắt buộc | Đặt `--name` cùng tên ứng dụng của image |
-| Windows MSI/EXE lỗi “cannot find WiX tools” | Native installer toolchain | Cài/cấu hình WiX đúng bản/JDK; image có thể đã PASS |
-| Linux DEB/RPM lỗi tools | Native installer | Kiểm tra `dpkg-deb`/`fakeroot`/`rpmbuild` theo distro |
-| macOS DMG/PKG/signing lỗi | Native packager / signing | Kiểm tra `hdiutil`/`pkgbuild`/`xcode-select`/certificate |
-| MSI/PKG/DEB tạo thành công nhưng app cài không mở | Hậu kiểm installer | Test trên máy sạch, logs, runtime paths, permissions |
-| Tạo installer từ image sửa sau QA | Image “đã kiểm chứng” không còn đúng | Re-run smoke tests, chốt lại hash/version |
-| CI build image OS này, installer OS khác | Không hỗ trợ cross-packaging | Build image và installer trên OS đích |
-| Tạo image JDK24 với `--release 17`, nghĩ runtime là JDK17 | Nhầm compile target và bundled runtime | Xem runtime của image và test compatibility |
+| `jpackage` not on PATH | JDK preflight | `java --version`, `javac --version`, `jpackage --version`, `JAVA_HOME` |
+| `--type app-image` fails due to missing JAR/main class | Image stage | `--input`, `--main-jar`, `--main-class`, module paths |
+| Image has launcher but launcher does not run | Image failed QA | Runtime/modules, config, OS/architecture, missing files |
+| `--app-image` reports invalid path | Installer stage | Point to the **exact image directory**; macOS must point to the `.app` bundle |
+| Adding `--runtime-image` with `--app-image` causes error | Invalid installer config | Do not combine the two options; rebuild image with the right runtime |
+| `--name` omitted when using `--app-image` | Missing required parameter | Set `--name` to match the application name of the image |
+| Windows MSI/EXE error "cannot find WiX tools" | Native installer toolchain | Install/configure WiX matching JDK version; image may already PASS |
+| Linux DEB/RPM tools error | Native installer | Check `dpkg-deb`/`fakeroot`/`rpmbuild` per distro |
+| macOS DMG/PKG/signing error | Native packager / signing | Check `hdiutil`/`pkgbuild`/`xcode-select`/certificate |
+| MSI/PKG/DEB builds fine but installed app won't open | Post-install check | Test on clean machine, logs, runtime paths, permissions |
+| Installer built from image modified after QA | "Verified" image is no longer valid | Re-run smoke tests, lock hash/version again |
+| CI builds image on one OS, installer on another | Cross-packaging unsupported | Build image and installer on target OS |
+| Built image with JDK 24 and `--release 17`, assumed runtime is JDK 17 | Confused compile target with bundled runtime | Inspect image's runtime and test compatibility |
 
-Cách khoanh vùng hợp lý: nếu **launcher từ image chạy được** nhưng `--type msi` lỗi thiếu WiX, hãy sửa **toolchain WiX** trước, không thay code Java. Nếu **launcher không chạy**, đừng cố dựng installer để “sửa” vấn đề; kiểm tra image trước.
+Sensible isolation strategy: if the **launcher from the image runs** but `--type msi` fails due to missing WiX, fix the **WiX toolchain** first, not the Java code. If the **launcher does not run**, do not try building an installer to "fix" the problem; inspect the image first.
 
-### Lệnh chẩn đoán cơ bản
+### Basic Diagnostic Commands
 
 ~~~bash
 java --version
@@ -378,78 +378,78 @@ jlink --version
 jpackage --version
 jpackage --help
 
-# Khi đã có native tools và file image, thêm --verbose vào
-# lệnh jpackage tạo installer để nhận log chi tiết.
+# Once native tools and the image exist, add --verbose to the
+# installer-building jpackage command to get detailed logs.
 ~~~
 
-Các lệnh này dùng được trong shell hỗ trợ lệnh cơ bản của JDK, nhưng cú pháp `--app-image` và tool native vẫn phải theo **OS đang chạy**.
+These commands work in shells supporting basic JDK commands, though `--app-image` syntax and native tools still depend on the **running OS**.
 
-## 9. CI/CD: hai job hoặc hai stage có artifact identity rõ
+## 9. CI/CD: Two Jobs or Two Stages with Clear Artifact Identity
 
-Với ứng dụng thật, có thể tách pipeline thành các giai đoạn:
+For real applications, the pipeline can be split into stages:
 
-**Stage A – Build và Verify Image**
+**Stage A – Build and Verify Image**
 
-- Chọn JDK builder, build JAR/modules và chốt version.
-- Gọi `jpackage --type app-image`.
-- Chạy smoke tests launcher, dependency checks, kiểm tra bundled runtime.
-- Lưu kết quả test và artifact identity (hash/manifest + OS/architecture).
-- Chỉ khi PASS mới chuyển image sang giai đoạn installer.
+- Select the builder JDK, build JAR/modules, and lock the version.
+- Invoke `jpackage --type app-image`.
+- Run launcher smoke tests, dependency checks, and bundled runtime verification.
+- Save test results and artifact identity (hash/manifest + OS/architecture).
+- Only on PASS advance the image to the installer stage.
 
-**Stage B – Installer từ Image Đã Verify**
+**Stage B – Installer from Verified Image**
 
-- Nhận **chính image đã được Stage A chốt** trên **cùng OS/architecture thích hợp**.
-- Kiểm tra native packager (WiX, DEB/RPM builder, macOS tools/signing).
-- Gọi `jpackage --type <installer-type> --name <name> --app-image <verified-image> --dest <installer-output>`.
-- Chạy test cài đặt, chạy ứng dụng đã cài, upgrade/uninstall, signing/notarization khi cần.
-- Chỉ phát hành artifact khi **cả hai stage** đạt yêu cầu.
+- Receive the **exact image locked by Stage A** on the **matching OS/architecture**.
+- Verify native packager (WiX, DEB/RPM builder, macOS tools/signing).
+- Invoke `jpackage --type <installer-type> --name <name> --app-image <verified-image> --dest <installer-output>`.
+- Run install tests, launch installed app, upgrade/uninstall, and signing/notarization as needed.
+- Release the artifact only when **both stages** meet requirements.
 
-### Build matrix gợi ý
+### Suggested Build Matrix
 
-| Job | Image được kiểm tra | Installer từ image |
+| Job | Verified image | Installer from image |
 | --- | --- | --- |
-| Windows x64 | Windows app-image/EXE launcher | MSI và/hoặc EXE với WiX |
-| Linux x64 | Linux app-image/launcher | DEB với fakeroot/dpkg-deb hoặc RPM với rpmbuild |
-| macOS ARM64 | macOS `.app`/launcher | DMG và/hoặc PKG; signing/notarization nếu yêu cầu |
+| Windows x64 | Windows app-image / EXE launcher | MSI and/or EXE with WiX |
+| Linux x64 | Linux app-image / launcher | DEB with fakeroot/dpkg-deb or RPM with rpmbuild |
+| macOS ARM64 | macOS `.app` / launcher | DMG and/or PKG; signing/notarization if required |
 
-Không sao chép image Windows sang Linux rồi mong Linux `jpackage` “đóng lại” thành DEB. Image và runtime có mã native khác OS.
+Do not copy a Windows image to Linux expecting Linux `jpackage` to "repackage" it into a DEB. The image and runtime contain OS-specific native binaries.
 
-## 10. Checklist QA trước khi ký duyệt installer
+## 10. QA Checklist Before Signing Off an Installer
 
-- [ ] `jpackage` thuộc JDK phiên bản hiện hành đã chọn và hỗ trợ `--app-image`.
-- [ ] App-image đã build bằng `--type app-image` trên **đúng OS/architecture** của package.
-- [ ] Tên ứng dụng/version và các file payload đã được xác định rõ.
-- [ ] Launcher trong image chạy thành công; exit code, chức năng, tài nguyên và runtime đã được test.
-- [ ] Nếu image bị chỉnh sửa/ký lại, QA đã được chạy lại trên **artifact hiện tại**.
-- [ ] `--app-image` trỏ **đúng image đã kiểm chứng**, không phải output installer hoặc runtime riêng.
-- [ ] Lệnh installer có `--type` native và `--name` hợp lệ.
-- [ ] **Không** truyền `--runtime-image` cùng `--app-image`.
-- [ ] Native tools đã sẵn: WiX (Windows), DEB/RPM tools (Linux), macOS packagers; signing prerequisites nếu dùng.
-- [ ] Output installer nằm ở **thư mục riêng** và không vô tình thay đổi image đầu vào.
-- [ ] Installer tạo xong được test cài đặt, launcher từ install path, quyền user, shortcuts, resources.
-- [ ] Các kịch bản nâng cấp/gỡ cài đặt, package metadata và versioning được kiểm thử.
-- [ ] CI lưu log JDK/tool versions, checksum, OS/architecture, mã thoát; không xuất secrets.
-- [ ] Chỉ đánh dấu release PASS khi **cả image QA và installer QA** đều PASS.
+- [ ] `jpackage` belongs to the selected current JDK version and supports `--app-image`.
+- [ ] The app-image was built with `--type app-image` on the package's **exact OS/architecture**.
+- [ ] Application name/version and payload files are clearly defined.
+- [ ] Launcher in the image runs successfully; exit code, features, resources, and runtime have been tested.
+- [ ] If the image was modified/re-signed, QA was re-run on the **current artifact**.
+- [ ] `--app-image` points to the **exact verified image**, not an installer output or standalone runtime.
+- [ ] The installer command includes a valid native `--type` and `--name`.
+- [ ] `--runtime-image` is **not** passed together with `--app-image`.
+- [ ] Native tools are ready: WiX (Windows), DEB/RPM tools (Linux), macOS packagers; signing prerequisites if used.
+- [ ] Installer output goes to a **separate directory** and does not accidentally alter the input image.
+- [ ] Built installer is tested for installation, launching from the install path, user permissions, shortcuts, and resources.
+- [ ] Upgrade/uninstall scenarios, package metadata, and versioning are tested.
+- [ ] CI records JDK/tool version logs, checksums, OS/architecture, and exit codes without leaking secrets.
+- [ ] Release is marked PASS only when **both image QA and installer QA** PASS.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Tạo `ImageCheck.java` và app-image như mục 4. Chạy launcher để nhận `VERIFIED_IMAGE_OK`. Ghi đường dẫn image cùng version/JDK/OS.
-2. Đọc hai lệnh `--type app-image` và `--app-image` trong `jpackage --help`, giải thích vì sao chúng thuộc hai giai đoạn khác nhau.
-3. Trên Windows, giả sử app-image đã PASS nhưng `--type msi` báo thiếu WiX. Xác định bước cần sửa, nêu vì sao **không** nên sửa JAR.
-4. Trên Linux, từ cùng image đã kiểm chứng, lập hai lệnh tạo `--type deb` và `--type rpm`; kiểm tra tool prerequisites tương ứng trước khi chạy.
-5. Trên macOS, dùng `.app` đã smoke test để tạo `.dmg`; nêu điều kiện để ký gói/notarization khi phát hành thật.
-6. Thử thêm `--runtime-image` vào lệnh đã có `--app-image` và đọc lỗi. Hãy giải thích cách đúng để chọn custom runtime tại giai đoạn image.
-7. Tạo image version `1.0`, xác nhận launcher, sau đó thay một file cấu hình. Tại sao image này **cần QA lại** trước khi dựng installer?
-8. Thiết kế hai stage CI giữ checksum/identity của image, quy định không rebuild khi tạo native installer, và viết tiêu chí release.
-9. Đưa ra sự khác biệt giữa kiểm thử launcher từ image và kiểm thử sau cài: permissions, shortcuts, signing, upgrade và uninstall.
-10. Giải thích tại sao `javac --release 17` dùng cùng JDK 24 `jpackage` không làm runtime bundled tự chuyển thành Java 17.
+1. Create `ImageCheck.java` and the app-image as in Section 4. Run the launcher to get `VERIFIED_IMAGE_OK`. Record the image path along with version/JDK/OS.
+2. Read the two options `--type app-image` and `--app-image` in `jpackage --help`, and explain why they belong to two different stages.
+3. On Windows, suppose the app-image PASSES but `--type msi` reports missing WiX. Identify the step to fix and explain why you should **not** modify the JAR.
+4. On Linux, from the same verified image, construct two commands to create `--type deb` and `--type rpm`; check the corresponding tool prerequisites before running.
+5. On macOS, use a smoke-tested `.app` to create a `.dmg`; state the conditions for package signing/notarization in a real release.
+6. Try adding `--runtime-image` to a command that already has `--app-image` and read the error. Explain the proper way to choose a custom runtime at the image stage.
+7. Build an image for version `1.0`, verify the launcher, then modify a configuration file. Why does this image **require re-QA** before building the installer?
+8. Design a two-stage CI workflow that preserves image checksum/identity, enforces no rebuild when creating the native installer, and defines release criteria.
+9. Contrast testing the launcher from an image versus testing after installation: permissions, shortcuts, signing, upgrade, and uninstall.
+10. Explain why `javac --release 17` used alongside JDK 24 `jpackage` does not automatically turn the bundled runtime into Java 17.
 
-## 12. Tài liệu chuẩn
+## 12. Official Documentation
 
-- [Oracle JDK 25 – Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html): quy trình hai bước `--type app-image` → `--app-image`, yêu cầu `--name`, xung đột với `--runtime-image`.
-- [Oracle JDK 25 – jpackage command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): cú pháp tất cả tùy chọn, installer types và `--app-image`.
-- [Oracle JDK 25 – Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): cấu trúc generated image, prerequisites từng hệ điều hành và runtime.
-- [Oracle JDK 24 – Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/24/jpackage/image-and-runtime-modifications.html): xác nhận quy trình vẫn có trong JDK 24.
-- [OpenJDK JEP 392 – Packaging Tool](https://openjdk.org/jeps/392): `jpackage` trở thành công cụ chính thức từ JDK 16.
+- [Oracle JDK 25 – Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html): two-step workflow `--type app-image` -> `--app-image`, `--name` requirement, conflict with `--runtime-image`.
+- [Oracle JDK 25 – jpackage command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): syntax for all options, installer types, and `--app-image`.
+- [Oracle JDK 25 – Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): generated image structure, per-OS prerequisites, and runtime.
+- [Oracle JDK 24 – Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/24/jpackage/image-and-runtime-modifications.html): confirms the workflow remains present in JDK 24.
+- [OpenJDK JEP 392 – Packaging Tool](https://openjdk.org/jeps/392): `jpackage` became an official tool in JDK 16.
 
-**Ghi nhớ:** `--type app-image` tạo **ứng dụng có thể kiểm tra**; `--app-image` nạp **chính application image đã qua QA** để tạo installer. Dùng `--name`, chọn `--type` đúng hệ điều hành, không ghép `--runtime-image` vào lượt installer, và **kiểm thử cài đặt** riêng sau khi tạo gói. Một image hoạt động tốt là điều kiện tốt để đóng gói, **không phải bằng chứng cuối cùng rằng installer đã đạt chất lượng phát hành**.
+**Remember:** `--type app-image` creates a **testable application**; `--app-image` consumes **that exact QA-passed application image** to create an installer. Use `--name`, choose `--type` for the target OS, never combine `--runtime-image` on the installer pass, and **test installation** separately after packaging. A working image is a good prerequisite for packaging, **not final proof that the installer meets release quality**.

@@ -1,10 +1,10 @@
-# Triển khai CharSequence tùy biến và xung đột default method trong Java 15+
+# Custom CharSequence Implementations and Default Method Conflicts in Java 15+
 
-## 1. Vì sao chủ đề này quan trọng?
+## 1. Why Does This Topic Matter?
 
-`CharSequence` (gói `java.lang`) mô tả **một dãy ký tự có thể đọc được** thông qua `length()`, `charAt(int)`, `subSequence(int, int)` và `toString()`. Các API cần đọc văn bản có thể nhận `CharSequence` thay vì buộc đối số phải là `String`. Những lớp quen thuộc như `String` và `StringBuilder` đều triển khai giao diện này.
+`CharSequence` (package `java.lang`) describes **a readable sequence of characters** through `length()`, `charAt(int)`, `subSequence(int, int)`, and `toString()`. APIs that read text can accept `CharSequence` instead of forcing arguments to be `String`. Familiar classes such as `String` and `StringBuilder` implement this interface.
 
-**Điểm thay đổi được bổ sung trong Java 15:** `CharSequence` có một **default method**:
+**Change introduced in Java 15:** `CharSequence` gained a **default method**:
 
 ~~~java
 default boolean isEmpty() {
@@ -12,32 +12,32 @@ default boolean isEmpty() {
 }
 ~~~
 
-Đây là phương thức chính thức, vẫn có trong Java hiện hành. Một lớp triển khai `CharSequence` có thể sử dụng `isEmpty()` mà **không cần tự viết phương thức**. Tuy nhiên, nếu lớp đó đồng thời triển khai một interface khác cũng có `default boolean isEmpty()` không có quan hệ kế thừa phù hợp, Java không thể tự chọn một trong hai phương thức. Khi đó lập trình viên phải giải quyết xung đột một cách tường minh.
+This is an official method that remains present in current Java releases. A class implementing `CharSequence` can use `isEmpty()` **without writing the method itself**. However, if that class simultaneously implements another interface that also defines `default boolean isEmpty()` without an appropriate inheritance relationship, Java cannot automatically pick one of the two methods. In that case, the developer must resolve the conflict explicitly.
 
-Bài này tập trung vào cách viết triển khai `CharSequence` đúng hợp đồng, cách Java chọn default method, trường hợp xung đột khi nâng cấp lên Java 15+, và cách sửa được kiểm chứng trên Java 17.
+This lesson focuses on writing a contract-compliant `CharSequence` implementation, how Java resolves default methods, conflict scenarios when upgrading to Java 15+, and fixes verified on Java 17.
 
-## 2. Hợp đồng tối thiểu của CharSequence
+## 2. Minimum Contract of CharSequence
 
-Để tạo một lớp `TextSlice implements CharSequence`, cần triển khai các thành viên trừu tượng:
+To create a class `TextSlice implements CharSequence`, you must implement the abstract members:
 
-| Thành viên | Ý nghĩa và hợp đồng |
+| Member | Meaning and contract |
 | --- | --- |
-| `int length()` | Số **UTF-16 code unit** (`char`) của chuỗi, không nhất thiết là số Unicode code point. |
-| `char charAt(int index)` | Trả về `char` ở chỉ số bắt đầu từ 0; chỉ số ngoài `[0, length())` phải bị từ chối. |
-| `CharSequence subSequence(int start, int end)` | Trả về dãy ký tự từ `start` **bao gồm** đến `end` **không bao gồm**. Điều kiện: `0 <= start <= end <= length()`. |
-| `String toString()` | Trả về `String` có đúng các ký tự theo cùng thứ tự của dãy hiện tại. |
+| `int length()` | Number of **UTF-16 code units** (`char`) in the sequence, not necessarily the number of Unicode code points. |
+| `char charAt(int index)` | Returns the `char` at the 0-based index; indices outside `[0, length())` must be rejected. |
+| `CharSequence subSequence(int start, int end)` | Returns the character sequence from `start` **inclusive** to `end` **exclusive**. Condition: `0 <= start <= end <= length()`. |
+| `String toString()` | Returns a `String` containing the exact characters in the same order as the current sequence. |
 
-Từ Java 15, các phương thức **default** sẵn có bao gồm:
+Since Java 15, the available **default** methods include:
 
-- `isEmpty()` — mặc định trả về `length() == 0`.
-- `chars()` — trả `IntStream` của từng UTF-16 `char` (số phần tử thường bằng `length()`).
-- `codePoints()` — trả `IntStream` của Unicode code point; cặp surrogate hợp lệ được ghép thành một code point.
+- `isEmpty()` — defaults to returning `length() == 0`.
+- `chars()` — returns an `IntStream` of individual UTF-16 `char` values (the element count normally equals `length()`).
+- `codePoints()` — returns an `IntStream` of Unicode code points; valid surrogate pairs are combined into a single code point.
 
-`chars()` và `codePoints()` đã có từ trước Java 15 và vẫn được hỗ trợ. Điểm mới gắn với chủ đề Java 15 là **`isEmpty()` trên giao diện `CharSequence`**, cho phép gọi `someCharSequence.isEmpty()` qua kiểu giao diện.
+`chars()` and `codePoints()` existed prior to Java 15 and remain supported. The new addition tied to Java 15 is **`isEmpty()` on the `CharSequence` interface**, allowing `someCharSequence.isEmpty()` to be called through the interface type.
 
-### isEmpty khác isBlank
+### isEmpty Differs from isBlank
 
-`isEmpty()` chỉ kiểm tra độ dài bằng 0; nó **không kiểm tra chuỗi toàn khoảng trắng**:
+`isEmpty()` only checks whether length equals 0; it **does not check for whitespace-only sequences**:
 
 ~~~java
 CharSequence spaces = "   ";
@@ -45,13 +45,13 @@ System.out.println(spaces.isEmpty()); // false
 System.out.println("   ".isBlank());  // true
 ~~~
 
-`isBlank()` ở ví dụ sau là phương thức của `String`. Nếu biến có kiểu `CharSequence`, không mặc nhiên có `isBlank()`. Chỉ dùng `toString().isBlank()` khi điều đó phù hợp với đặc điểm của đối tượng và mục tiêu của chương trình.
+`isBlank()` in the second line is a method on `String`. If a variable has type `CharSequence`, `isBlank()` is not automatically available. Only use `toString().isBlank()` when it aligns with the characteristics of the object and the goals of the program.
 
-## 3. Ví dụ triển khai tùy biến và chủ động xử lý xung đột
+## 3. Custom Implementation Example and Proactively Resolving Conflicts
 
-Giả sử một thư viện khác có giao diện `OtherEmpty` cũng định nghĩa `default boolean isEmpty()`. Để làm rõ xung đột, ví dụ cho phương thức đó trả về `false`. Đó là một giá trị minh họa, không phải quy tắc dành cho mọi interface khác.
+Suppose another library has an interface `OtherEmpty` that also defines `default boolean isEmpty()`. To make the conflict clear, the example makes that method return `false`. That is an illustrative value, not a rule for every other interface.
 
-Một lớp muốn triển khai **cả `CharSequence` lẫn `OtherEmpty`** phải ghi đè `isEmpty()` để nói rõ hành vi nào được dùng. Ở đây ta chọn hợp đồng của `CharSequence`.
+A class that wants to implement **both `CharSequence` and `OtherEmpty`** must override `isEmpty()` to state explicitly which behavior is used. Here we choose the `CharSequence` contract.
 
 ~~~java
 import java.util.Objects;
@@ -116,14 +116,14 @@ public class CharSequenceConflictDemo {
 }
 ~~~
 
-Tên tệp bắt buộc là **`CharSequenceConflictDemo.java`** vì lớp `public` có cùng tên. Biên dịch/chạy với JDK 17 trở lên:
+The filename must be **`CharSequenceConflictDemo.java`** because the `public` class has the same name. Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 CharSequenceConflictDemo.java
 java CharSequenceConflictDemo
 ~~~
 
-**Kết quả stdout chính xác** (đã biên dịch và chạy thành công với mức ngôn ngữ Java 17):
+**Exact stdout output** (compiled and run successfully at Java 17 language level):
 
 ~~~text
 empty=true
@@ -138,19 +138,19 @@ contentEquals=true
 otherDefault=false
 ~~~
 
-Những điểm quan trọng:
+Key takeaways:
 
-- `TextSlice("")` trả `true` vì phương thức được chọn là `CharSequence.super.isEmpty()` và `length()` bằng 0.
-- `TextSlice("abc")` trả `false`. `subSequence(1, 3)` lấy `"bc"` và `charAt(0)` lấy ký tự `a`.
-- Chuỗi chứa ký tự `A` cộng một Unicode code point ngoài BMP có `length() == 3` (một `char` cho A và hai `char` cho cặp surrogate), nhưng `codePoints().count() == 2`.
-- `"abc".equals(letters)` trả `false` vì `String.equals` không đánh giá một đối tượng tùy biến là `String` tương đương. `"abc".contentEquals(letters)` trả `true` vì nó so sánh nội dung ký tự.
-- `OtherEmpty` tự nó trả `false`; khi kết hợp với `CharSequence` trong `TextSlice`, **phương thức override của lớp** quyết định kết quả.
+- `TextSlice("")` returns `true` because the selected method is `CharSequence.super.isEmpty()` and `length()` equals 0.
+- `TextSlice("abc")` returns `false`. `subSequence(1, 3)` extracts `"bc"` and `charAt(0)` extracts `'a'`.
+- A sequence containing `'A'` plus a non-BMP Unicode code point has `length() == 3` (one `char` for A and two `char` units for the surrogate pair), whereas `codePoints().count() == 2`.
+- `"abc".equals(letters)` returns `false` because `String.equals` does not evaluate a custom object as an equivalent `String`. `"abc".contentEquals(letters)` returns `true` because it compares character content.
+- `OtherEmpty` on its own returns `false`; when combined with `CharSequence` in `TextSlice`, **the class's override method** determines the result.
 
-Lớp triển khai dựa trên `String` bất biến, bảo vệ đối số không được `null` qua `Objects.requireNonNull`, và ủy quyền kiểm tra phạm vi cho `String.charAt` / `String.substring`. Đây là một mẫu đơn giản để giữ hợp đồng của `CharSequence` nhất quán.
+The implementation relies on an immutable `String`, guards against `null` arguments via `Objects.requireNonNull`, and delegates bounds checking to `String.charAt` / `String.substring`. This is a simple pattern for keeping the `CharSequence` contract consistent.
 
-## 4. Vì sao xảy ra xung đột default method?
+## 4. Why Do Default Method Conflicts Happen?
 
-Xét **ví dụ cố ý không biên dịch được** sau. Nó chỉ dùng để quan sát nguyên nhân; không đưa chung vào file chương trình chạy ở mục 3:
+Consider the following **intentionally non-compilable example**. It is solely for observing the cause; do not place it inside the runnable program file from Section 3:
 
 ~~~java
 interface OtherEmpty {
@@ -163,29 +163,29 @@ interface Conflicted extends CharSequence, OtherEmpty {
 }
 ~~~
 
-Kể từ Java 15, `CharSequence` và `OtherEmpty` đều có **default method cùng chữ ký `boolean isEmpty()`**. Hai giao diện này **không kế thừa nhau**, nên không có phương thức nào hiển nhiên cụ thể hơn. Theo Java Language Specification, một interface kế thừa hai default method với chữ ký tương đương như vậy là **lỗi biên dịch**.
+Since Java 15, both `CharSequence` and `OtherEmpty` have a **default method with the same signature `boolean isEmpty()`**. Neither interface **inherits from the other**, so neither method is obviously more specific. According to the Java Language Specification, an interface inheriting two default methods with override-equivalent signatures like this is a **compile-time error**.
 
-Với `javac --release 17`, phần chẩn đoán chính có nội dung tương đương:
+With `javac --release 17`, the main diagnostic message reads roughly:
 
 ~~~text
 interface Conflicted inherits unrelated defaults for isEmpty() from types CharSequence and OtherEmpty
 ~~~
 
-Tên dòng/file và vị trí dấu mũ trong thông báo phụ thuộc cách sắp xếp mã; bản chất lỗi là **unrelated defaults for isEmpty()**. Đây là quy tắc tại thời điểm biên dịch, không phải tình huống Java tự động chọn ngẫu nhiên một default lúc chạy.
+Line/file names and caret positions in the message depend on code layout; the core error is **unrelated defaults for isEmpty()**. This is a compile-time rule, not a case where Java randomly chooses a default at runtime.
 
-Tương tự, một **lớp** khai báo `implements CharSequence, OtherEmpty` mà không cung cấp cách giải quyết xung đột cũng không thể trở thành lớp cụ thể hợp lệ chỉ nhờ triển khai `length()`, `charAt()`, `subSequence()` và `toString()`.
+Similarly, a **class** declaring `implements CharSequence, OtherEmpty` without providing conflict resolution cannot become a valid concrete class merely by implementing `length()`, `charAt()`, `subSequence()`, and `toString()`.
 
-### Phạm vi ảnh hưởng khi chuyển sang Java 15+
+### Impact Scope When Moving to Java 15+
 
-Trước Java 15, `CharSequence` chưa khai báo `isEmpty()`. Một hệ thống có giao diện khác mang default `isEmpty()` có thể không gặp xung đột này. Khi **biên dịch lại mã nguồn** với nền tảng Java 15 trở lên, cùng khai báo kế thừa có thể trở nên xung đột vì giao diện chuẩn nay có thêm một default method.
+Before Java 15, `CharSequence` did not declare `isEmpty()`. A system with another interface providing a default `isEmpty()` would not encounter this conflict. When **recompiling source code** against Java 15 or newer, the exact same inheritance declaration can become conflicted because the standard interface now includes a new default method.
 
-Không phải mọi lớp `implements CharSequence` đều lỗi khi nâng cấp. Chỉ phát sinh vấn đề trong cấu trúc kế thừa có các phương thức trùng chữ ký nhưng không giải quyết được theo quy tắc của Java. Lớp có `public boolean isEmpty()` phù hợp và được chọn rõ ràng có thể tránh xung đột.
+Not every class that `implements CharSequence` breaks upon upgrading. Problems arise only in inheritance hierarchies where methods share the same signature and cannot be resolved by Java's rules. A class that already has an appropriate and clearly selected `public boolean isEmpty()` avoids the conflict.
 
-## 5. Ba cách giải quyết đúng
+## 5. Three Proper Ways to Resolve the Conflict
 
-### 5.1. Ghi đè isEmpty trong lớp triển khai
+### 5.1. Override `isEmpty` in the Implementing Class
 
-Trong lớp `TextSlice implements CharSequence, OtherEmpty`, chọn rõ ràng một trong hai cách:
+In `TextSlice implements CharSequence, OtherEmpty`, explicitly choose one of two approaches:
 
 ~~~java
 @Override
@@ -194,7 +194,7 @@ public boolean isEmpty() {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 @Override
@@ -203,13 +203,13 @@ public boolean isEmpty() {
 }
 ~~~
 
-Hai cách trên cho cùng ý nghĩa theo hợp đồng hiện hành của `CharSequence`. Với cú pháp `CharSequence.super.isEmpty()`, `CharSequence` phải là **superinterface trực tiếp phù hợp** tại vị trí gọi; nếu kiến trúc kế thừa không cho phép gọi kiểu đó, `return length() == 0` là cách đơn giản và rõ ràng. Không dùng `OtherEmpty.super.isEmpty()` trừ khi hợp đồng nghiệp vụ thực sự yêu cầu hành vi của interface đó.
+Both approaches express the same meaning under the current `CharSequence` contract. With `CharSequence.super.isEmpty()`, `CharSequence` must be an **appropriate direct superinterface** at the call site; if the inheritance structure does not allow that form, `return length() == 0` is simple and explicit. Do not use `OtherEmpty.super.isEmpty()` unless business requirements genuinely demand that interface's behavior.
 
-Đừng viết `return isEmpty();` ngay trong chính override: nó tự gọi lại phương thức hiện tại vô hạn, dẫn đến `StackOverflowError` khi chạy.
+Do not write `return isEmpty();` inside the override itself: it infinitely calls itself, causing a `StackOverflowError` at runtime.
 
-### 5.2. Giải quyết ngay tại subinterface
+### 5.2. Resolve Directly at a Subinterface
 
-Nếu một giao diện cần kết hợp hai nguồn hành vi, nó có thể định nghĩa lại `isEmpty()` để giải quyết xung đột cho tất cả lớp triển khai:
+If an interface needs to combine both sources of behavior, it can redefine `isEmpty()` to resolve the conflict for all implementing classes:
 
 ~~~java
 interface OtherEmpty {
@@ -226,90 +226,90 @@ interface ResolvedSequence extends CharSequence, OtherEmpty {
 }
 ~~~
 
-Đây là ví dụ **khai báo interface**, chưa phải chương trình độc lập có `main`. Các lớp cụ thể `implements ResolvedSequence` vẫn phải triển khai bốn phương thức trừu tượng của `CharSequence`. Giá trị mặc định `isEmpty()` đã được chỉ rõ ngay tại `ResolvedSequence`.
+This example is an **interface declaration**, not a standalone program with `main`. Concrete classes `implements ResolvedSequence` must still implement the four abstract methods of `CharSequence`. The default `isEmpty()` implementation is already resolved at `ResolvedSequence`.
 
-### 5.3. Thiết kế lại tên phương thức khi ý nghĩa khác nhau
+### 5.3. Rename the Method When Meanings Differ
 
-Nếu `OtherEmpty.isEmpty()` đang kiểm tra **trạng thái của một bộ nhớ đệm hoặc một nhóm phần tử**, còn `CharSequence.isEmpty()` kiểm tra **độ dài văn bản**, việc trùng tên che giấu hai khái niệm khác nhau. Nên đổi tên phương thức nghiệp vụ thành tên giàu ý nghĩa, ví dụ `isCacheEmpty()` hoặc `hasElements()`, nếu có quyền thay đổi API đó. Lúc ấy không còn tranh chấp cùng chữ ký và người đọc không phải đoán “empty” ám chỉ điều gì.
+If `OtherEmpty.isEmpty()` checks **the state of a cache or a collection of items**, while `CharSequence.isEmpty()` checks **text length**, the name collision obscures two distinct concepts. Rename the domain method to a richer name, such as `isCacheEmpty()` or `hasElements()`, if you have control over that API. Then there is no signature conflict and readers do not have to guess what "empty" refers to.
 
-Không nên sửa hợp đồng của `CharSequence.isEmpty()` để trả giá trị trái với `length() == 0` chỉ nhằm vượt qua lỗi biên dịch. Có thể máy biên dịch chấp nhận override, nhưng các lời gọi sử dụng đối tượng theo kiểu `CharSequence` sẽ nhận kết quả không nhất quán.
+Do not alter `CharSequence.isEmpty()`'s contract to return something contrary to `length() == 0` just to get past a compilation error. The compiler may accept the override, but callers using the object as a `CharSequence` will receive inconsistent results.
 
-## 6. Quy tắc chọn phương thức: không phải lúc nào cũng xung đột
+## 6. Method Resolution Rules: Not Every Case Conflicts
 
-Java áp dụng quy tắc kế thừa và override, không đơn thuần so số lượng phương thức cùng tên.
+Java applies inheritance and overriding rules rather than merely counting same-named methods.
 
-| Tình huống | Cách Java xác định phương thức |
+| Scenario | How Java determines the method |
 | --- | --- |
-| Chỉ triển khai `CharSequence`, không có override `isEmpty()` | Sử dụng default `CharSequence.isEmpty()`. |
-| Lớp tự khai báo `public boolean isEmpty()` | Phương thức của **lớp** được ưu tiên; phải giữ hợp đồng phù hợp. |
-| Một superclass có phương thức instance `public boolean isEmpty()` hợp lệ | Phương thức lớp cụ thể có ưu tiên cao hơn default của interface. |
-| Một subinterface ghi đè default `isEmpty()` từ `CharSequence` | Phương thức của interface **cụ thể hơn** có thể được chọn theo quan hệ kế thừa. |
-| Hai interface không liên quan cung cấp default `isEmpty()` cùng chữ ký | Phải khai báo override tường minh để giải quyết; nếu không là lỗi biên dịch. |
+| Implements only `CharSequence`, no `isEmpty()` override | Uses default `CharSequence.isEmpty()`. |
+| Class itself declares `public boolean isEmpty()` | The **class's** method takes precedence; must maintain a proper contract. |
+| A superclass has a valid instance method `public boolean isEmpty()` | Concrete class method takes precedence over interface defaults. |
+| A subinterface overrides the default `isEmpty()` from `CharSequence` | The **more specific** interface's method may be selected by inheritance hierarchy. |
+| Two unrelated interfaces provide default `isEmpty()` with the same signature | Must declare an explicit override to resolve; otherwise, compile-time error. |
 
-Hai nguyên tắc hay dùng khi đọc cấu trúc kế thừa:
+Two practical rules of thumb when reading inheritance hierarchies:
 
-1. **Class wins:** phương thức instance cụ thể của lớp có ưu tiên so với default method của interface.
-2. **More specific interface wins:** nếu một default method đã override một default khác theo quan hệ kế thừa, phương thức cụ thể hơn được ưu tiên.
+1. **Class wins:** a concrete instance method on a class takes precedence over an interface default method.
+2. **More specific interface wins:** if one default method overrides another default along an inheritance chain, the more specific method takes precedence.
 
-Nguyên tắc trên **không** cho phép một interface tùy ý “thắng” chỉ vì xuất hiện trước trong danh sách `implements`. Việc đảo thứ tự `implements OtherEmpty, CharSequence` không chữa được hai default method độc lập có cùng chữ ký.
+These rules do **not** allow an arbitrary interface to "win" just by appearing earlier in the `implements` list. Reordering `implements OtherEmpty, CharSequence` does not fix two independent default methods with the same signature.
 
-Khi hai interface độc lập trùng phương thức, nên viết override trực tiếp để thể hiện sự lựa chọn rõ ràng; đây cũng là vị trí thích hợp để kiểm tra hợp đồng nghiệp vụ và tránh thay đổi hành vi âm thầm.
+When two independent interfaces share a method signature, write an explicit override to state the choice clearly; this is also the right place to verify the business contract and avoid silent behavioral changes.
 
-## 7. Các bẫy khi triển khai CharSequence tùy biến
+## 7. Pitfalls When Implementing a Custom CharSequence
 
-### 7.1. length và charAt làm việc với UTF-16 code unit
+### 7.1. `length` and `charAt` Work on UTF-16 Code Units
 
-`CharSequence` không cam kết mỗi ký tự người dùng nhìn thấy tương ứng với đúng một `char`. Ký tự ngoài BMP có thể dùng hai code unit; tổ hợp ký tự Unicode còn có thể phức tạp hơn. Vì vậy:
+`CharSequence` does not guarantee that every character a user sees corresponds to a single `char`. Non-BMP characters can occupy two code units; Unicode character clusters can be even more complex. Therefore:
 
-- `length()` đếm đơn vị UTF-16.
-- `charAt()` trả từng `char`, có thể là một nửa cặp surrogate.
-- `chars()` đi qua các code unit.
-- `codePoints()` ghép các cặp surrogate hợp lệ, trả Unicode code point.
+- `length()` counts UTF-16 units.
+- `charAt()` returns individual `char` values, which may be half of a surrogate pair.
+- `chars()` iterates over code units.
+- `codePoints()` combines valid surrogate pairs and returns Unicode code points.
 
-Ví dụ Java ở mục 3 đưa ra `utf16=3`, `chars=3`, `codePoints=2` khi dữ liệu gồm `A` và code point `U+1F642`. Đừng dùng `length()` hoặc `chars().count()` như thể đó là phép đếm ký tự người dùng nhìn thấy.
+The Java example in Section 3 yields `utf16=3`, `chars=3`, `codePoints=2` for data containing `A` and code point `U+1F642`. Do not treat `length()` or `chars().count()` as a count of user-perceived characters.
 
-### 7.2. subSequence phải tuân thủ chỉ số và nội dung
+### 7.2. `subSequence` Must Honor Indices and Content
 
-Với `subSequence(start, end)`, `start` được tính vào kết quả còn `end` được loại ra. Điều kiện đầu vào hợp lệ là `0 <= start <= end <= length()`. Kết quả phải có độ dài `end - start` và chứa đúng các ký tự tương ứng.
+For `subSequence(start, end)`, `start` is inclusive and `end` is exclusive. Valid input satisfies `0 <= start <= end <= length()`. The result must have length `end - start` and contain the exact corresponding characters.
 
-Trong `TextSlice`, `value.substring(start, end)` xử lý điều kiện này, sau đó `new TextSlice(...)` bọc lại bằng kiểu tùy biến. Một lớp sử dụng bộ đệm hoặc chỉ số offset riêng phải tự bảo đảm hành vi tương đương.
+In `TextSlice`, `value.substring(start, end)` handles this check, and `new TextSlice(...)` wraps it in the custom type. A class backed by a buffer or custom offset indices must guarantee equivalent behavior.
 
-### 7.3. toString, equals và so sánh nội dung
+### 7.3. `toString`, `equals`, and Content Comparison
 
-Hợp đồng `toString()` yêu cầu tạo biểu diễn `String` chứa đúng dãy ký tự; không nên mặc định dùng cách `Object.toString()` dạng tên lớp và hash nếu nó không mang nội dung văn bản.
+The `toString()` contract requires returning a `String` representation containing the exact character sequence; do not fall back to `Object.toString()`'s class-name-and-hash format if it does not carry the text content.
 
-Tuy nhiên, `CharSequence` **không quy định một cơ chế `equals()/hashCode()` chung theo nội dung** cho mọi triển khai. Ví dụ `"abc".equals(new TextSlice("abc"))` là `false`, trong khi `"abc".contentEquals(new TextSlice("abc"))` là `true`. Khi cần so sánh nội dung với chuỗi, dùng API có hợp đồng phù hợp; nếu lớp tùy biến định nghĩa value equality thì phải định nghĩa `equals` và `hashCode` nhất quán.
+However, `CharSequence` **does not mandate a shared content-based `equals()/hashCode()`** across all implementations. For instance, `"abc".equals(new TextSlice("abc"))` is `false`, whereas `"abc".contentEquals(new TextSlice("abc"))` is `true`. When comparing content with a string, use an API with the appropriate contract; if a custom class defines value equality, it must define `equals` and `hashCode` consistently.
 
-### 7.4. Không mặc định rằng CharSequence bất biến
+### 7.4. Do Not Assume CharSequence Is Immutable
 
-`CharSequence` không bắt mọi triển khai phải bất biến hay thread-safe. `String` là bất biến, còn các dạng bộ đệm như `StringBuilder` có thể thay đổi. Vì thế một triển khai tùy biến cần quyết định rõ có lưu bản sao, lưu tham chiếu đến bộ đệm hay tính toán trên một view. Thay đổi dữ liệu nền trong lúc dùng `chars()` / `codePoints()` có thể khiến kết quả không ổn định; không nên giả định các stream là snapshot của nội dung trước đó.
+`CharSequence` does not require every implementation to be immutable or thread-safe. `String` is immutable, whereas buffer types such as `StringBuilder` can mutate. Therefore, a custom implementation must clearly decide whether to store a copy, hold a reference to a buffer, or compute over a view. Modifying underlying data while iterating with `chars()` / `codePoints()` can produce inconsistent results; do not assume those streams are snapshots of prior content.
 
-## 8. Lỗi thường gặp và cách sửa
+## 8. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `inherits unrelated defaults for isEmpty()` khi biên dịch | Hai default cùng chữ ký từ các interface độc lập | Thêm override `isEmpty()` ở lớp/subinterface, chọn hành vi phù hợp hợp đồng. |
-| `CharSequence.super.isEmpty()` báo lỗi | Interface không phải superinterface trực tiếp phù hợp, hoặc cách gọi nằm sai ngữ cảnh | Kiểm tra quan hệ `implements/extends`; có thể trả `length() == 0`. |
-| `isEmpty()` trả `true` cho chuỗi toàn dấu cách | Đang nhầm rỗng với trắng; có thể là override sai hợp đồng | Với `CharSequence`, rỗng là `length() == 0`; nếu cần kiểm tra trắng, dùng API thích hợp cho `String`. |
-| `subSequence(1, 3)` trả sai ký tự | Dùng chỉ số cuối bao gồm thay vì loại trừ | Thực hiện đoạn `[start, end)` và kiểm tra phạm vi. |
-| `charAt()` chia ký tự emoji thành hai phần | Một code point Unicode có thể chiếm hai `char` | Dùng `codePoints()` khi mục tiêu là Unicode code point. |
-| Gọi `equals` giữa `String` và lớp tùy biến trả `false` dù chữ giống nhau | `equals` không phải hợp đồng chung của `CharSequence` | Dùng `String.contentEquals(CharSequence)` khi cần so nội dung. |
-| Default method của interface mới làm mã nguồn cũ biên dịch lỗi | Tên/chữ ký trùng với default sẵn có từ một interface khác | Rà lại các interface đang kết hợp, override rõ ràng và biên dịch trên JDK mục tiêu. |
-| Thử đổi thứ tự `implements` để xử lý xung đột | Thứ tự khai báo không quyết định default thắng | Chọn phương thức bằng override; dùng `InterfaceName.super.method()` khi hợp lệ. |
+| `inherits unrelated defaults for isEmpty()` at compile time | Two defaults with the same signature from independent interfaces | Add an `isEmpty()` override on the class/subinterface, choosing behavior matching the contract. |
+| `CharSequence.super.isEmpty()` fails to compile | Interface is not a valid direct superinterface, or call is in the wrong context | Check `implements/extends` relationships; alternatively return `length() == 0`. |
+| `isEmpty()` returns `true` for a space-only string | Confusing empty with blank; possibly an override violating the contract | For `CharSequence`, empty is `length() == 0`; to check blankness, use an appropriate `String` API. |
+| `subSequence(1, 3)` returns wrong characters | Using an inclusive end index instead of exclusive | Implement the `[start, end)` range and validate bounds. |
+| `charAt()` splits an emoji character in two | A Unicode code point can take two `char` units | Use `codePoints()` when working with Unicode code points. |
+| Calling `equals` between a `String` and a custom class returns `false` despite identical text | `equals` is not a general contract on `CharSequence` | Use `String.contentEquals(CharSequence)` when comparing content. |
+| A new interface default method breaks compilation of old code | Name/signature collides with an existing default from another interface | Review combined interfaces, add explicit overrides, and compile on the target JDK. |
+| Trying to reorder `implements` to resolve a conflict | Declaration order does not decide which default wins | Choose the method via an override; use `InterfaceName.super.method()` when valid. |
 
-## 9. Bài tập kiểm tra hiểu biết
+## 9. Comprehension Check Exercises
 
-1. Một `CharSequence` có `length() == 0`. Nếu không override, `isEmpty()` trả gì? **`true`**.
-2. Nếu một interface khác định nghĩa `default boolean isEmpty()`, khai báo `class X implements CharSequence, OtherEmpty` nhưng không giải quyết xung đột có hợp lệ? **Không**, nếu cả hai default là độc lập và cùng chữ ký.
-3. Cần giữ hành vi rỗng của `CharSequence` trong lớp trực tiếp triển khai cả hai interface: viết gì? **`@Override public boolean isEmpty() { return CharSequence.super.isEmpty(); }`** hoặc `return length() == 0;`.
-4. `"abc".equals(custom)` và `"abc".contentEquals(custom)` có bắt buộc cùng kết quả không? **Không**. `contentEquals` so ký tự; `equals` phụ thuộc hợp đồng kiểu.
-5. Với `CharSequence` chứa một chữ ASCII và một code point ngoài BMP, `length()` thường bao nhiêu? **3 UTF-16 code unit**; `codePoints().count()` bằng **2**.
+1. A `CharSequence` has `length() == 0`. Without an override, what does `isEmpty()` return? **`true`**.
+2. If another interface defines `default boolean isEmpty()`, is `class X implements CharSequence, OtherEmpty` valid without conflict resolution? **No**, if both defaults are independent and share the same signature.
+3. To preserve `CharSequence`'s emptiness behavior in a class directly implementing both interfaces, what do you write? **`@Override public boolean isEmpty() { return CharSequence.super.isEmpty(); }`** or `return length() == 0;`.
+4. Do `"abc".equals(custom)` and `"abc".contentEquals(custom)` necessarily yield the same result? **No**. `contentEquals` compares characters; `equals` depends on the type's contract.
+5. For a `CharSequence` containing one ASCII letter and one non-BMP code point, what is `length()` typically? **3 UTF-16 code units**; `codePoints().count()` equals **2**.
 
-## 10. Tài liệu chuẩn hiện hành
+## 10. Current Standard Documentation
 
-- [Java SE 26 — CharSequence API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/CharSequence.html): `length`, `charAt`, `subSequence`, `toString`, các default `chars`, `codePoints`, `isEmpty` (`Since: 15`).
-- [Java Language Specification — `9.4.1.3, Inheriting Methods with Override-Equivalent Signatures](https://docs.oracle.com/javase/specs/jls/se26/html/jls-9.html#jls-9.4.1.3): trường hợp giao diện kế thừa phương thức trùng chữ ký.
-- [Java Language Specification — `8.4.8, Inheritance, Overriding, and Hiding](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.4.8): nguyên tắc ưu tiên phương thức của lớp và quy tắc override.
-- [dev.java — Overriding and Hiding Methods](https://dev.java/learn/inheritance/overriding/): diễn giải thực hành về interface default methods và xung đột.
+- [Java SE 26 — CharSequence API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/CharSequence.html): `length`, `charAt`, `subSequence`, `toString`, and defaults `chars`, `codePoints`, `isEmpty` (`Since: 15`).
+- [Java Language Specification — `9.4.1.3, Inheriting Methods with Override-Equivalent Signatures`](https://docs.oracle.com/javase/specs/jls/se26/html/jls-9.html#jls-9.4.1.3): cases where interfaces inherit methods with matching signatures.
+- [Java Language Specification — `8.4.8, Inheritance, Overriding, and Hiding`](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.4.8): class method precedence and overriding rules.
+- [dev.java — Overriding and Hiding Methods](https://dev.java/learn/inheritance/overriding/): practical explanation of interface default methods and conflicts.
 
-Các nội dung và ví dụ ở đây sử dụng **cú pháp, API và quy tắc kế thừa còn áp dụng trên Java hiện đại**, tập trung vào mốc Java 15 khi `CharSequence.isEmpty()` trở thành default method chính thức.
+All content and examples here use **syntax, APIs, and inheritance rules still applicable in modern Java**, focusing on the Java 15 milestone when `CharSequence.isEmpty()` became an official default method.

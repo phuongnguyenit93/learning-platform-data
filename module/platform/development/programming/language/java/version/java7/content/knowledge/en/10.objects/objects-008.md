@@ -1,27 +1,27 @@
-# Kiểm thử tính nhất quán của `equals`, `hashCode` và dữ liệu đầu vào với `java.util.Objects`
+# Testing the Consistency of `equals`, `hashCode`, and Input Data with `java.util.Objects`
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and learning objectives
 
-Khi một đối tượng đại diện cho **giá trị** như mã đơn hàng, khóa người dùng, tọa độ hay thông tin sản phẩm, câu hỏi “hai đối tượng có bằng nhau không?” thường không thể giải quyết chỉ bằng so sánh tham chiếu `==`. Java cung cấp hai phương thức của `Object` để định nghĩa quan hệ bằng nhau và mã băm:
+When an object represents a **value** such as an order code, user key, coordinates, or product details, the question "are two objects equal?" usually cannot be answered using reference comparison `==` alone. Java provides two `Object` methods to define equality and hash codes:
 
-- `boolean equals(Object other)`: xác định hai đối tượng có **bằng nhau theo hợp đồng của lớp** hay không.
-- `int hashCode()`: cung cấp mã băm tương thích với `equals`, đặc biệt quan trọng với `HashSet`, `HashMap` và các cấu trúc băm.
+- `boolean equals(Object other)`: determines whether two objects are **equal according to the class's contract**.
+- `int hashCode()`: provides a hash code compatible with `equals`, especially important for `HashSet`, `HashMap`, and hash-based structures.
 
-Từ **Java 7**, lớp tiện ích **`java.util.Objects`** giúp diễn đạt hợp đồng rõ ràng hơn qua `Objects.equals`, `Objects.hash`, `Objects.hashCode` và `Objects.requireNonNull`. Các API này vẫn hiện hành. Bài tập trung vào **cách kiểm thử tính đúng đắn**, không chỉ cách viết các phương thức.
+Since **Java 7**, the **`java.util.Objects`** utility class helps express contracts more clearly through `Objects.equals`, `Objects.hash`, `Objects.hashCode`, and `Objects.requireNonNull`. These APIs remain current. This lesson focuses on **how to test correctness**, not only how to write the methods.
 
-Một bộ kiểm thử đáng tin phải trả lời ít nhất năm câu hỏi:
+A reliable test suite should answer at least five questions:
 
-1. `equals` có thỏa **phản xạ, đối xứng, bắc cầu, nhất quán và khác `null`** không?
-2. Nếu hai đối tượng bằng nhau, `hashCode` của chúng có chắc chắn **bằng nhau** không?
-3. `HashSet` và `HashMap` có xử lý các đối tượng bằng nhau theo giá trị đúng như dự kiến không?
-4. Dữ liệu đầu vào như `null`, chuỗi rỗng, giá trị vi phạm quy tắc nghiệp vụ và giá trị hợp lệ có được xử lý theo **hợp đồng đã định nghĩa** không?
-5. Những trường dùng cho `equals`/`hashCode` có giữ tính ổn định khi đối tượng nằm trong một tập hợp băm không?
+1. Does `equals` satisfy **reflexivity, symmetry, transitivity, consistency, and non-`null`**?
+2. If two objects are equal, are their `hashCode` values guaranteed to be **equal**?
+3. Do `HashSet` and `HashMap` handle value-equal objects as expected?
+4. Are inputs such as `null`, empty strings, business-rule violations, and valid values handled according to the **defined contract**?
+5. Do fields used by `equals`/`hashCode` remain stable while the object resides in a hash-based collection?
 
-**Không có một phương thức `Objects` duy nhất tự động chứng minh cả hợp đồng.** Cần thiết kế dữ liệu thử đủ đa dạng, chạy phép kiểm tra, xem các tình huống lỗi, và cập nhật test khi thay đổi cách xác định danh tính đối tượng.
+**No single `Objects` method automatically proves the entire contract.** You must design diverse test data, run checks, inspect failure cases, and update tests whenever the definition of object identity changes.
 
-## 2. Hai mức bằng nhau: tham chiếu và giá trị
+## 2. Two levels of equality: reference and value
 
-`==` giữa hai biến tham chiếu kiểm tra chúng có trỏ tới **cùng đối tượng** hay không. `equals` có thể được lớp override để kiểm tra **cùng giá trị logic**:
+`==` between two reference variables checks whether they point to **the same object**. `equals` can be overridden by a class to check for **the same logical value**:
 
 ```java
 String a = new String("same");
@@ -32,62 +32,62 @@ System.out.println(a.equals(b));          // true
 System.out.println(Objects.equals(a, b)); // true
 ```
 
-Đây là đoạn **minh họa bên trong phương thức** có `import java.util.Objects;`. Hai lần `new String` được viết có chủ đích chỉ để chứng minh sự khác biệt, không phải cách tạo chuỗi thông thường nên áp dụng trong code thực tế.
+This is an **illustrative snippet inside a method** with `import java.util.Objects;`. Calling `new String` twice is done intentionally solely to demonstrate the difference, not as normal string construction to apply in real code.
 
-`Objects.equals(a, b)` xử lý trường hợp `null` theo cách: nếu hai tham chiếu giống nhau (bao gồm cùng `null`) thì kết quả `true`; nếu tham chiếu trái là `null` và phải không phải `null` thì `false`; còn lại nó sử dụng `a.equals(b)`.
+`Objects.equals(a, b)` handles `null` as follows: if both references are identical (including both `null`), the result is `true`; if the left reference is `null` and the right is non-`null`, it returns `false`; otherwise it uses `a.equals(b)`.
 
-**Khác biệt quan trọng khi viết test:**
+**Important distinction when writing tests:**
 
 ```java
 Objects.equals(null, null); // true
 ```
 
-không có nghĩa `null` là một đối tượng hay `x.equals(null)` được phép trả `true`. Hợp đồng `Object.equals` quy định với đối tượng `x` khác `null`, `x.equals(null)` phải trả `false`.
+does not mean `null` is an object or that `x.equals(null)` is allowed to return `true`. The `Object.equals` contract specifies that for any non-`null` object `x`, `x.equals(null)` must return `false`.
 
-Với đối tượng chưa override `equals`, implementation mặc định của `Object.equals` mang ngữ nghĩa danh tính tham chiếu. Chỉ dùng `Objects.equals` **không biến đối tượng đó thành đối tượng so sánh theo giá trị**.
+For an object that has not overridden `equals`, the default `Object.equals` implementation has reference-identity semantics. Merely using `Objects.equals` **does not turn that object into a value-compared object**.
 
-## 3. Năm tính chất phải kiểm thử đối với `equals`
+## 3. Five properties that must be tested for `equals`
 
-### 3.1. Phản xạ (*reflexive*)
+### 3.1. Reflexive
 
-Với một tham chiếu `x` khác `null`:
+For a non-`null` reference `x`:
 
 ```java
 x.equals(x) == true
 ```
 
-Một test thường viết:
+A typical test reads:
 
 ```java
 check(a.equals(a), "reflexive");
 ```
 
-Trong ví dụ này, `check` là hàm tự định nghĩa để ném `AssertionError` nếu biểu thức sai; định nghĩa đầy đủ có ở mục 9. Test phản xạ phải dùng **chính đối tượng** `a`, không thay bằng một đối tượng mới có giá trị tương đương.
+In this example, `check` is a custom helper that throws `AssertionError` if the expression is false; its full definition is in section 9. The reflexivity test must use **the object `a` itself**, not a newly created object with equivalent value.
 
-### 3.2. Đối xứng (*symmetric*)
+### 3.2. Symmetric
 
-Với hai tham chiếu khác `null`, kết quả của `x.equals(y)` và `y.equals(x)` phải giống nhau:
+For two non-`null` references, the results of `x.equals(y)` and `y.equals(x)` must be identical:
 
 ```java
 check(a.equals(b) == b.equals(a), "symmetric");
 ```
 
-Đặc biệt cần kiểm thử trường hợp **một lớp cha và một lớp con** hoặc hai kiểu có quan hệ đặc biệt, vì việc dùng `instanceof` thiếu nhất quán có thể khiến `a.equals(b)` là `true` nhưng `b.equals(a)` là `false`. Dùng lớp `final` cho một value object là một cách giảm rủi ro liên quan đến kế thừa khi nghiệp vụ không cần subtype.
+It is especially important to test cases involving **a superclass and a subclass** or two types with a special relationship, because inconsistent use of `instanceof` can make `a.equals(b)` return `true` while `b.equals(a)` returns `false`. Making a value object class `final` is one way to reduce inheritance-related risks when the domain does not require subtyping.
 
-### 3.3. Bắc cầu (*transitive*)
+### 3.3. Transitive
 
-Nếu `a.equals(b)` và `b.equals(c)` là `true` thì `a.equals(c)` phải là `true`:
+If `a.equals(b)` and `b.equals(c)` are `true`, then `a.equals(c)` must be `true`:
 
 ```java
 check(a.equals(b) && b.equals(c) && a.equals(c),
       "transitive");
 ```
 
-Cần tạo **ít nhất ba thể hiện tương đương theo giá trị**. Một lỗi thường gặp là kết hợp quan hệ “bằng nhau gần đúng” với sai số theo từng cặp trong `equals`, khiến ba giá trị sát nhau không thỏa bắc cầu. Nếu cần so sánh số gần đúng để tính toán, thường nên dùng hàm so sánh riêng thay vì biến `equals` của khóa băm thành phép so sánh phụ thuộc khoảng cách.
+You need to create **at least three value-equivalent instances**. A common mistake is putting "approximate equality" with pairwise tolerance inside `equals`, causing three close values to violate transitivity. When approximate numeric comparison is needed for calculations, it is usually better to use a separate comparison function rather than making a hash key's `equals` distance-dependent.
 
-### 3.4. Nhất quán (*consistent*)
+### 3.4. Consistent
 
-Nhiều lần gọi `x.equals(y)` với cùng trạng thái dữ liệu liên quan phải cho cùng kết quả. Test tối thiểu là gọi nhiều lần:
+Multiple calls to `x.equals(y)` with the same relevant data state must return the same result. A minimal test calls it multiple times:
 
 ```java
 for (int i = 0; i < 3; i++) {
@@ -95,60 +95,60 @@ for (int i = 0; i < 3; i++) {
 }
 ```
 
-Điều kiện ngầm: **không thay đổi các trường tham gia so sánh** trong thời gian thử. `equals` không nên phụ thuộc đồng hồ, số ngẫu nhiên, bộ đếm lời gọi hay dữ liệu môi trường thay đổi không được phản ánh trong hợp đồng.
+Implicit condition: **do not modify fields participating in comparison** during the test. `equals` should not depend on a clock, random numbers, call counters, or changing environmental data not reflected in the contract.
 
-Lặp lại ba lần chỉ là phép kiểm tra mẫu; **nó không chứng minh tính nhất quán cho mọi đường chạy**. Kết hợp test tình huống, review implementation và kiểm thử dựa trên thuộc tính (*property-based testing*) khi hệ thống có hạ tầng phù hợp.
+Repeating three times is only a sample check; **it does not prove consistency across every execution path**. Combine scenario tests, implementation reviews, and *property-based testing* when the system has suitable infrastructure.
 
-### 3.5. Khác `null`
+### 3.5. Non-`null`
 
-Với `a != null`:
+For `a != null`:
 
 ```java
 check(!a.equals(null), "not equal to null");
 ```
 
-Cũng nên có test **khác kiểu không liên quan**:
+You should also test **unrelated types**:
 
 ```java
 check(!a.equals("A-1"), "not equal to other type");
 ```
 
-Không viết `equals` sao cho nó ném `ClassCastException` khi gặp kiểu lạ; implementation thông thường nên kiểm tra kiểu và trả `false`. Dù `Objects.equals` giúp tránh việc gọi phương thức trên tham chiếu `null`, test này vẫn cần thiết cho **phần override của lớp**.
+Do not write `equals` so that it throws `ClassCastException` upon encountering an unfamiliar type; normal implementations should check the type and return `false`. Even though `Objects.equals` avoids invoking methods on a `null` reference, this test is still necessary for **the class's override**.
 
-## 4. Hợp đồng `hashCode`: kiểm thử điều bắt buộc và điều không bắt buộc
+## 4. The `hashCode` contract: testing what is required and what is not
 
-Hợp đồng trọng tâm:
+Core contract:
 
-> Nếu `a.equals(b)` trả `true` thì `a.hashCode() == b.hashCode()` **bắt buộc** trả `true`.
+> If `a.equals(b)` returns `true`, then `a.hashCode() == b.hashCode()` **must** return `true`.
 
-Một test thích hợp:
+An appropriate test:
 
 ```java
 check(a.equals(b), "equal values");
 check(a.hashCode() == b.hashCode(), "equal objects same hash");
 ```
 
-Hai đối tượng khác nhau theo `equals` **được phép** có cùng `hashCode`. Vì vậy test sau là **sai về mặt yêu cầu hợp đồng**:
+Two objects that are unequal under `equals` **are allowed** to have the same `hashCode`. Therefore, the following test is **wrong with respect to contract requirements**:
 
 ```java
-// Sai kỳ vọng: Java KHÔNG bắt buộc hash phải khác nhau.
+// Wrong expectation: Java does NOT require hashes to be distinct.
 // check(!a.equals(different)
 //       && a.hashCode() != different.hashCode(), "different hashes");
 ```
 
-Hash code là một số `int` hữu hạn; nhiều giá trị khác nhau có thể cùng mã băm (*collision*). Một thuật toán băm tốt mong muốn phân phối tương đối đều, nhưng hợp đồng Java **không bảo đảm không va chạm**.
+A hash code is a finite `int`; multiple distinct values can share a hash code (*collision*). A good hashing algorithm aims for reasonably even distribution, yet the Java contract **does not guarantee collision freedom**.
 
-Ngoài ra, `hashCode` phải nhất quán qua nhiều lần gọi **khi dữ liệu liên quan không thay đổi**. Test có thể kiểm tra:
+Additionally, `hashCode` must remain consistent across multiple invocations **when relevant data does not change**. A test can verify:
 
 ```java
 int initialHash = a.hashCode();
 check(initialHash == a.hashCode(), "stable hash");
 ```
 
-### `Objects.hash` và `Objects.hashCode` không đồng nghĩa
+### `Objects.hash` and `Objects.hashCode` are not synonymous
 
-- `Objects.hashCode(value)`: nếu `value` là `null`, trả `0`; nếu khác `null`, dùng `value.hashCode()`.
-- `Objects.hash(field1, field2, ...)`: tạo mã băm tổng hợp từ các giá trị, thường hữu ích cho việc override `hashCode` của value object.
+- `Objects.hashCode(value)`: if `value` is `null`, returns `0`; if non-`null`, uses `value.hashCode()`.
+- `Objects.hash(field1, field2, ...)`: generates a composite hash code from the values, often useful for overriding `hashCode` on value objects.
 
 ```java
 @Override
@@ -157,21 +157,21 @@ public int hashCode() {
 }
 ```
 
-**Điều kiện quan trọng:** các trường mà `equals` sử dụng phải được phản ánh **nhất quán** trong mã băm. `hashCode` **không nhất thiết** phải sử dụng mọi trường của `equals` (dùng ít trường hơn có thể tăng va chạm nhưng vẫn đúng nếu không vi phạm quy tắc), song tuyệt đối không được dựa vào một trường có thể khác nhau giữa các đối tượng mà `equals` lại xem là bằng nhau.
+**Important condition:** fields used by `equals` must be reflected **consistently** in the hash code. `hashCode` **does not necessarily** have to use every field of `equals` (using fewer fields can increase collisions yet remains valid if it does not break the rule), but it must never rely on a field that can differ between two objects that `equals` treats as equal.
 
-Với trường là mảng, không mặc định `Objects.hashCode(array)` sẽ băm theo nội dung mảng; cần `Arrays.hashCode` hoặc `Arrays.deepHashCode` tương ứng nếu `equals` so sánh nội dung mảng.
+For array fields, do not assume `Objects.hashCode(array)` hashes by array contents; you need `Arrays.hashCode` or `Arrays.deepHashCode` accordingly if `equals` compares array contents.
 
-## 5. Thiết kế một value object đơn giản để kiểm thử
+## 5. Designing a simple value object to test
 
-Giả sử `AccountKey` định danh một tài khoản bằng hai thành phần:
+Suppose `AccountKey` identifies an account using two components:
 
-- `id`: bắt buộc có giá trị, không được `null` và không được toàn dấu cách.
-- `region`: có thể `null` theo hợp đồng nghiệp vụ.
-- Hai `AccountKey` bằng nhau **chỉ khi cả `id` và `region` cùng bằng nhau**.
-- Khi hai khóa bằng nhau, mã băm phải bằng nhau.
-- Sau khi tạo, các trường tham gia so sánh **không bị gán lại**.
+- `id`: required value, must not be `null` and must not be all whitespace.
+- `region`: may be `null` per the business contract.
+- Two `AccountKey`s are equal **only when both `id` and `region` are equal**.
+- When two keys are equal, their hash codes must be equal.
+- After construction, fields participating in comparison **are never reassigned**.
 
-Thiết kế phù hợp:
+Suitable design:
 
 ```java
 private static final class AccountKey {
@@ -201,25 +201,25 @@ private static final class AccountKey {
 }
 ```
 
-Đoạn trên là **lớp lồng bên trong một lớp ngoài**; nó không phải một tệp độc lập. Chương trình hoàn chỉnh ở mục 9.
+The snippet above is a **nested class inside an outer class**; it is not a standalone file. The complete program is in section 9.
 
-Phân tích:
+Analysis:
 
-1. `Objects.requireNonNull(id,"id")` từ Java 7 từ chối `null` ngay tại constructor.
-2. `String.isBlank()` có từ **Java 11** và dùng được trên baseline **Java 17+**; nó từ chối chuỗi chỉ có ký tự khoảng trắng theo quy tắc của `isBlank`. Nếu ứng dụng còn chạy JDK cũ, cần validation tương thích phiên bản tương ứng.
-3. `region` cho phép `null` nên phải dùng `Objects.equals(region,key.region)` hoặc cách kiểm tra tương đương.
-4. Cú pháp `instanceof AccountKey key` là **pattern matching** chính thức ở Java 16+, nên ví dụ chạy trên Java 17+. Quy tắc cơ bản của `equals`/`hashCode` đã có từ lâu và vẫn đúng.
-5. Lớp `final` không cho kế thừa, tránh một nhóm vấn đề đối xứng do override `equals` giữa các subtype.
-6. Hai trường đều là `String` bất biến và tham chiếu `final`, vì vậy giá trị tham gia so sánh không đổi sau khi xây dựng.
-7. `hashCode` dùng đúng hai thành phần `equals` so sánh.
+1. `Objects.requireNonNull(id,"id")` from Java 7 rejects `null` directly in the constructor.
+2. `String.isBlank()` is from **Java 11** and works on the **Java 17+** baseline; it rejects strings consisting solely of whitespace characters per `isBlank` rules. If the application still runs on older JDKs, use version-compatible validation accordingly.
+3. `region` permits `null`, so `Objects.equals(region,key.region)` or an equivalent check must be used.
+4. The `instanceof AccountKey key` syntax is **pattern matching** finalized in Java 16+, so the example runs on Java 17+. The fundamental `equals`/`hashCode` rules have long existed and remain valid.
+5. Making the class `final` prevents inheritance, avoiding a class of symmetry issues caused by overriding `equals` across subtypes.
+6. Both fields are immutable `String`s with `final` references, so values participating in comparison cannot change after construction.
+7. `hashCode` uses the exact two components compared by `equals`.
 
-**Vì sao cần quy định trước hợp đồng dữ liệu đầu vào?** Nếu nghiệp vụ muốn `id` không phân biệt hoa/thường, hoặc `region` phải thuộc tập mã hợp lệ, ta phải xác định việc chuẩn hóa/validation **trước khi** tạo khóa và viết test tương ứng. Không tự suy ra rằng mọi `String` nên dùng `trim`/`toLowerCase` hay mọi `null` đều không hợp lệ.
+**Why specify the input data contract upfront?** If business rules want `id` to be case-insensitive, or `region` to belong to a valid set of codes, normalization/validation must be defined **before** creating the key and corresponding tests written. Do not assume every `String` should use `trim`/`toLowerCase` or that every `null` is invalid.
 
-## 6. Kiểm thử dữ liệu đầu vào: đúng loại lỗi, đúng thời điểm
+## 6. Testing input data: right error type, right time
 
-### 6.1. Test `null` cho trường bắt buộc
+### 6.1. Testing `null` for required fields
 
-Với `id` bắt buộc khác `null`:
+When `id` is required to be non-`null`:
 
 ```java
 expectFailure(NullPointerException.class,
@@ -227,9 +227,9 @@ expectFailure(NullPointerException.class,
         "null id");
 ```
 
-`expectFailure` là helper kiểm thử được định nghĩa trong chương trình ở mục 9. `Objects.requireNonNull(id,"id")` giúp phát hiện lỗi ngay ở constructor, thay vì tạo đối tượng ở trạng thái không hợp lệ và chỉ lỗi khi gọi `hashCode`/`equals` sau này.
+`expectFailure` is a test helper defined in the program in section 9. `Objects.requireNonNull(id,"id")` catches the error right in the constructor, rather than creating an object in an invalid state that only fails later when `hashCode`/`equals` is called.
 
-**Không phải mọi `null` đều sai.** Với trường `region` được phép `null`, test phù hợp lại là:
+**Not every `null` is wrong.** For the `region` field which is allowed to be `null`, the right test is instead:
 
 ```java
 AccountKey a = new AccountKey("B-2", null);
@@ -237,11 +237,11 @@ AccountKey b = new AccountKey("B-2", null);
 check(Objects.equals(a, b), "nullable region");
 ```
 
-Test cả trường hợp một phía `null` và một phía có giá trị để xác nhận quan hệ bằng nhau diễn đạt đúng hợp đồng.
+Test both the case where one side is `null` and the other has a value to verify the equality relation expresses the contract accurately.
 
-### 6.2. Test dữ liệu rỗng hoặc toàn khoảng trắng
+### 6.2. Testing empty or whitespace-only data
 
-Nếu `id` không được để trống:
+If `id` must not be blank:
 
 ```java
 expectFailure(IllegalArgumentException.class,
@@ -249,40 +249,40 @@ expectFailure(IllegalArgumentException.class,
         "blank id");
 ```
 
-Tại đây `NullPointerException` biểu đạt vi phạm điều kiện không `null`, còn `IllegalArgumentException` biểu đạt tham số có mặt nhưng **không đáp ứng quy tắc nghiệp vụ**. Hai loại lỗi có mục đích khác nhau. Đừng dùng `Objects.requireNonNull` để thay thế mọi loại validation.
+Here `NullPointerException` expresses a violation of the non-`null` constraint, whereas `IllegalArgumentException` expresses a present parameter that **fails a business rule**. The two exception types serve different purposes. Do not use `Objects.requireNonNull` to replace every kind of validation.
 
-Tùy nhu cầu, cần thêm test cho `""`, `"  "`, giá trị có tab/xuống dòng, chuỗi dài bất thường, ký tự Unicode, dữ liệu sai chuẩn và trường hợp hợp lệ ở biên. Không mặc định các giới hạn này nếu API chưa hề đặt ra.
+Depending on needs, add tests for `""`, `"  "`, values with tabs/newlines, unusually long strings, Unicode characters, malformed data, and valid boundary values. Do not assume these limits if the API has not defined them.
 
-### 6.3. Giá trị dự phòng và rủi ro che dữ liệu lỗi
+### 6.3. Fallback values and the risk of masking bad data
 
-`Objects.requireNonNullElse(value,fallback)` được bổ sung ở **Java 9**:
+`Objects.requireNonNullElse(value,fallback)` was added in **Java 9**:
 
 ```java
 String name = Objects.requireNonNullElse(null, "guest");
 ```
 
-Đây là cách chọn một giá trị **khác `null`** khi hợp đồng cho phép default. Nhưng **không nên tự dùng giá trị mặc định cho định danh bắt buộc**: thay mọi `id == null` thành `"unknown"` có thể khiến những đối tượng không có định danh bị coi là **bằng nhau** và xuất hiện trùng trong `HashSet` hoặc bị ghi đè trong `HashMap`.
+This is a way to pick a **non-`null`** value when the contract allows a default. However, **you should not automatically use a default value for a required identifier**: turning every `id == null` into `"unknown"` can cause objects lacking identifiers to be treated as **equal** and deduplicated in a `HashSet` or overwritten in a `HashMap`.
 
-`Objects.requireNonNullElseGet(value,supplier)` (Java 9+) dùng khi giá trị mặc định cần tính **chỉ lúc giá trị đầu vào là `null`**. Với dữ liệu có thể `null` theo thiết kế, cũng có thể giữ `null` và xử lý qua `Objects.equals`; không bắt buộc biến mọi null thành chuỗi giả.
+`Objects.requireNonNullElseGet(value,supplier)` (Java 9+) is used when the default value should be computed **only when the input value is `null`**. For data that is `null` by design, you can also keep `null` and handle it with `Objects.equals`; there is no requirement to turn every null into a synthetic string.
 
-### 6.4. Xác thực không nhất thiết thuộc `equals`
+### 6.4. Validation does not necessarily belong in `equals`
 
-Đặt validation quan trọng ở **constructor, factory hoặc ranh giới API**, thay vì chờ `equals` tự phát hiện trạng thái không hợp lệ. `equals` nên là phép kiểm tra quan hệ bằng nhau, không phải quy trình chuẩn hóa dữ liệu tạo side effect.
+Place key validation in **constructors, factories, or API boundaries**, rather than waiting for `equals` to detect invalid state. `equals` should be an equality check, not a data-normalization routine causing side effects.
 
-Một mẫu chuẩn hóa có chủ đích:
+An intentional normalization pattern:
 
 ```java
-// Minh họa đặt trong constructor khi hợp đồng quy định ID
-// không phân biệt chữ hoa/thường theo quy tắc độc lập locale.
+// Illustrative placement in a constructor when the contract specifies
+// case-insensitive IDs using locale-independent rules.
 String normalized = Objects.requireNonNull(id, "id")
         .toLowerCase(java.util.Locale.ROOT);
 ```
 
-Nếu áp dụng chuẩn hóa, cần test `"ABC"` và `"abc"` được xử lý đúng **cả `equals` lẫn `hashCode`**. Đồng thời, không dùng phép chuẩn hóa này cho mã phân biệt hoa/thường; business contract quyết định.
+If normalization is applied, test that `"ABC"` and `"abc"` are handled consistently in **both `equals` and `hashCode`**. At the same time, do not apply this normalization to case-sensitive codes; the business contract decides.
 
-## 7. Kiểm thử hành vi thực tế với `HashSet` và `HashMap`
+## 7. Testing real behavior with `HashSet` and `HashMap`
 
-Các phép kiểm tra trực tiếp `equals` và `hashCode` chưa đủ để phát hiện mọi vấn đề tích hợp. Cần test một chuỗi sử dụng thực tế:
+Direct checks on `equals` and `hashCode` are not enough to uncover every integration issue. Test an actual usage sequence:
 
 ```java
 AccountKey a = new AccountKey("A-1", "VN");
@@ -300,37 +300,37 @@ index.put(a, 42);
 check(Objects.equals(index.get(b), 42), "map lookup");
 ```
 
-Các câu lệnh trên đặt trong lớp kiểm thử của mục 9 với `import` tương ứng. Nếu `a.equals(b)` đúng và hash tương thích, `HashSet` không lưu hai phần tử tách biệt theo quan hệ bằng nhau; `HashMap` có thể tìm giá trị bằng **một khóa mới nhưng bằng nhau theo giá trị**.
+These statements sit in the test class in section 9 with matching `import`s. If `a.equals(b)` is true and hashes are compatible, `HashSet` does not retain two separate elements under the equality relation; `HashMap` can retrieve the value using **a new yet value-equal key**.
 
-Tại sao test này hữu ích?
+Why is this test useful?
 
-- Nó kiểm tra trực tiếp cách hợp đồng được dùng trong thực tế.
-- Nó phát hiện lớp quên override `hashCode` trong khi đã override `equals` (test cụ thể không bảo đảm phơi bày mọi lỗi nhưng rất có ích).
-- Nó cho thấy hai khóa khác tham chiếu có thể được dùng thay thế nhau khi hợp đồng cho phép.
+- It directly tests how the contract is used in practice.
+- It catches classes that forgot to override `hashCode` while overriding `equals` (a specific test is not guaranteed to expose every bug, yet is very helpful).
+- It demonstrates that two keys with different references can be used interchangeably when the contract permits.
 
-**Không nên** test `new HashSet<>(...)` rồi bắt buộc thứ tự phần tử giống thứ tự thêm. `HashSet` không có cam kết thứ tự lặp. Cũng không nên đòi hai khóa khác nhau phải có mã băm khác nhau.
+**Do not** test `new HashSet<>(...)` and assert that element order matches insertion order. `HashSet` makes no iteration-order guarantee. Nor should you require two distinct keys to have distinct hash codes.
 
-### Trường hợp khóa thay đổi trạng thái
+### Mutating key state
 
-Ví dụ **cố ý mang nguy cơ**:
+An **intentionally risky** example:
 
 ```java
-// Mã minh họa, các lớp/phương thức phụ trợ phải do ứng dụng định nghĩa.
+// Illustrative code; supporting classes/methods must be defined by the application.
 MutableKey key = new MutableKey("A");
 Map<MutableKey, Integer> map = new HashMap<>();
 
 map.put(key, 1);
-key.setId("B"); // Thay đổi dữ liệu được dùng trong equals/hashCode.
-// map.get(key) có thể không tìm thấy giá trị như mong đợi.
+key.setId("B"); // Mutates data used in equals/hashCode.
+// map.get(key) may fail to find the value as expected.
 ```
 
-Nếu mã băm của khóa thay đổi sau `put`, khóa có thể còn nằm trong vị trí được tính theo mã băm cũ. Khi đó `get`, `containsKey` hoặc `remove` có thể không hoạt động như mong muốn. Ví dụ không đưa ra stdout cố định vì hành vi phụ thuộc cách triển khai `MutableKey` và mã băm cụ thể.
+If a key's hash code changes after `put`, the key may still reside in the slot computed from its old hash code. Then `get`, `containsKey`, or `remove` may fail to work as intended. No fixed stdout is shown here because behavior depends on the specific `MutableKey` and hash implementation.
 
-**Thực hành tốt:** đối với khóa dùng trong cấu trúc băm, ưu tiên đối tượng mang giá trị **bất biến**. Nếu bắt buộc cho phép sửa nội dung, không thay đổi các trường tham gia `equals`/`hashCode` khi đối tượng đang làm khóa; hoặc tạo khóa mới và cập nhật map/set một cách có chủ đích.
+**Best practice:** for keys used in hash structures, prefer **immutable** value objects. If mutation must be permitted, do not modify fields participating in `equals`/`hashCode` while the object serves as a key; or construct a new key and intentionally update the map/set.
 
-## 8. Những lỗi hợp đồng nên thử bằng test âm
+## 8. Contract bugs worth verifying with negative tests
 
-### 8.1. Override `equals` nhưng không override `hashCode`
+### 8.1. Overriding `equals` without overriding `hashCode`
 
 ```java
 final class BadKey {
@@ -346,13 +346,13 @@ final class BadKey {
                 && Objects.equals(id, b.id);
     }
 
-    // Cố ý KHÔNG override hashCode().
+    // Intentionally does NOT override hashCode().
 }
 ```
 
-Đây là lớp **cố ý sai** về hợp đồng `equals`/`hashCode` khi có hai thể hiện bằng nhau theo giá trị nhưng khác danh tính. `Object.hashCode()` mặc định không được cam kết tương thích với quan hệ bằng nhau mới của `BadKey`. Không nên dựa vào khả năng tình cờ hai hash code giống nhau để coi class đúng.
+This class **intentionally violates** the `equals`/`hashCode` contract when two value-equal instances have different identities. Default `Object.hashCode()` is not guaranteed to be compatible with `BadKey`'s new equality relation. Do not rely on two hash codes matching by coincidence to consider the class correct.
 
-**Sửa:** override `hashCode` dựa vào `id`:
+**Fix:** override `hashCode` based on `id`:
 
 ```java
 @Override
@@ -361,33 +361,33 @@ public int hashCode() {
 }
 ```
 
-Đây là **phương thức sửa lỗi** cần thêm vào lớp `BadKey`. Khi `id` có thể là `null`, `Objects.hashCode(id)` trả `0` thay vì ném lỗi.
+This is the **fix method** to add to `BadKey`. When `id` can be `null`, `Objects.hashCode(id)` returns `0` instead of throwing an error.
 
-### 8.2. Dùng bộ trường khác nhau theo chiều nguy hiểm
+### 8.2. Using different field sets in the dangerous direction
 
-Giả sử `equals` so sánh **chỉ `id`**, nhưng `hashCode` băm `id` và `region`:
+Suppose `equals` compares **only `id`**, while `hashCode` hashes both `id` and `region`:
 
 ```java
-// Sai về nguyên tắc nếu equals chỉ xét id.
+// Violates contract if equals only checks id.
 @Override
 public int hashCode() {
     return Objects.hash(id, region);
 }
 ```
 
-Hai đối tượng có cùng `id` nhưng `region` khác nhau có thể được `equals` coi bằng nhau; mã băm của chúng lại có thể khác nhau. Đây là vi phạm trực tiếp. Một test phải tạo **hai đối tượng bằng nhau theo định nghĩa** nhưng với trường không thuộc `equals` khác nhau, rồi so sánh mã băm.
+Two objects with the same `id` and different `region`s are considered equal by `equals`; yet their hash codes can differ. This is a direct violation. A test should construct **two objects equal by definition** that differ in a field outside `equals`, then compare their hash codes.
 
-Ngược lại, nếu `equals` so sánh cả hai trường mà `hashCode` chỉ băm `id`, điều đó **chưa chắc** vi phạm: hai đối tượng bằng nhau vẫn có cùng `id` và cùng hash. Tuy vậy có thể gây nhiều va chạm hơn. Bài test không nên áp đặt quy tắc sai rằng hash phải liệt kê **chính xác mọi trường của `equals`**; quy tắc bắt buộc là **hai đối tượng bằng nhau phải cùng hash**.
+Conversely, if `equals` compares both fields while `hashCode` only hashes `id`, that does **not necessarily** violate the contract: two equal objects still have the same `id` and the same hash. However, it can cause more collisions. Tests should not enforce the wrong rule that hash must list **every exact field of `equals`**; the mandatory rule is **two equal objects must have the same hash**.
 
-### 8.3. Sai đối xứng do kế thừa
+### 8.3. Asymmetry caused by inheritance
 
-Một lớp cha coi hai đối tượng bằng nhau khi cùng `id`, nhưng lớp con đòi so thêm `department` có thể làm kết quả `parent.equals(child)` và `child.equals(parent)` khác nhau. Bài test phải thử **cả hai chiều**, không chỉ gọi một lần.
+A superclass that treats two objects as equal when they share `id`, paired with a subclass requiring `department` to match as well, can make `parent.equals(child)` and `child.equals(parent)` yield different results. Tests must check **both directions**, not just a single call.
 
-Khi lớp đại diện giá trị mà không cần kế thừa, khai báo `final` là cách giảm một nhóm rủi ro. Nếu cần kế thừa, hãy thiết kế quan hệ `equals` nghiêm túc và test trên **mọi loại đối tượng tương tác**.
+When a class represents a value and does not need inheritance, declaring it `final` eliminates one category of risk. If inheritance is required, carefully design the `equals` relation and test across **all interacting object types**.
 
-### 8.4. So sánh mảng bằng tham chiếu khi muốn theo nội dung
+### 8.4. Comparing arrays by reference when content equality is intended
 
-`Objects.equals(arrayA,arrayB)` đối với hai mảng khác nhau vẫn dựa trên `Object.equals` của mảng và thường là `false`, dù các phần tử giống nhau:
+`Objects.equals(arrayA,arrayB)` for two different arrays still relies on the array's `Object.equals` and typically returns `false`, even when elements are identical:
 
 ```java
 int[] a = {1, 2};
@@ -397,20 +397,20 @@ boolean shallow = Objects.equals(a, b);     // false
 boolean deep = Objects.deepEquals(a, b);    // true
 ```
 
-Nếu một value object chứa mảng và muốn so sánh **nội dung**, hãy kết hợp:
+If a value object holds an array and wants **content** comparison, pair:
 
 ```java
 java.util.Arrays.equals(data, other.data)
 java.util.Arrays.hashCode(data)
 ```
 
-Hai biểu thức này minh họa so sánh và băm cùng **nội dung mảng một chiều**. Với mảng đối tượng lồng nhau có thể dùng `Arrays.deepEquals` và `Arrays.deepHashCode` phù hợp. `Objects.deepEquals` là tiện ích hữu ích để so sánh hai đối tượng có thể là mảng, nhưng **không thể suy ra rằng `Objects.hash(array)` luôn băm sâu đúng theo `deepEquals`**.
+These two expressions illustrate comparing and hashing **1D array contents** together. For nested object arrays, appropriate `Arrays.deepEquals` and `Arrays.deepHashCode` can be used. `Objects.deepEquals` is a useful utility for comparing two objects that may be arrays, but **one cannot conclude that `Objects.hash(array)` always deep-hashes consistently with `deepEquals`**.
 
-## 9. Chương trình Java 17+ hoàn chỉnh: 18 phép kiểm tra hợp đồng
+## 9. Complete Java 17+ program: 18 contract checks
 
-Chương trình dưới đây tự chứa cả lớp đang kiểm thử, helper `check` và helper `expectFailure`. Nó không cần thư viện test ngoài. Khi một điều kiện thất bại, chương trình ném `AssertionError` và kết thúc với lỗi, thay vì chỉ in thông điệp “failed” rồi tiếp tục.
+The program below is self-contained with the class under test, `check` helper, and `expectFailure` helper. It requires no external test library. When a condition fails, the program throws `AssertionError` and exits with an error, rather than merely printing "failed" and continuing.
 
-Tạo tệp **`ObjectContractTests.java`**:
+Create the file **`ObjectContractTests.java`**:
 
 ```java
 import java.util.HashMap;
@@ -521,14 +521,14 @@ public final class ObjectContractTests {
 }
 ```
 
-Biên dịch với JDK 17 trở lên; `--release 17` giúp xác nhận mã không phụ thuộc API/cú pháp mới hơn Java 17:
+Compile with JDK 17 or higher; `--release 17` confirms the code does not depend on APIs/syntax newer than Java 17:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 ObjectContractTests.java
 java ObjectContractTests
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 equals contract: PASS
@@ -538,77 +538,77 @@ sample = AccountKey[id=A-1, region=VN]
 checks = 18
 ```
 
-Ý nghĩa kết quả:
+Meaning of the output:
 
-- Nhóm `equals contract` kiểm tra các tính chất quan trọng trên những thể hiện có giá trị tương đương, đối tượng khác giá trị, `null` và kiểu không liên quan.
-- Nhóm `hash collections` kiểm tra mã băm phù hợp và hành vi có ý nghĩa trong `HashSet`/`HashMap`; không phụ thuộc thứ tự lặp của tập hợp.
-- Nhóm `input validation` kiểm tra trường cho phép `null`, trường bắt buộc khác `null` và ID không được toàn dấu cách. `expectFailure` chỉ tăng số test nếu lỗi thuộc loại mong đợi.
-- `toString` của đối tượng in giá trị rõ ràng; ở đây nó được override riêng. Không phải mọi lớp Java sẽ tự có biểu diễn chuỗi như vậy.
-- Toàn bộ **18 phép kiểm tra** đạt; nếu bất kỳ kiểm tra nào thất bại, chương trình ném `AssertionError`, không in đầy đủ kết quả PASS ở cuối.
+- The `equals contract` group checks key properties across value-equivalent instances, differing-value objects, `null`, and unrelated types.
+- The `hash collections` group checks compatible hash codes and meaningful behavior in `HashSet`/`HashMap`, without relying on set iteration order.
+- The `input validation` group checks the nullable field, required non-`null` field, and non-blank ID. `expectFailure` only increments the check count if the failure matches the expected exception type.
+- The object's `toString` prints values clearly; here it was explicitly overridden. Not every Java class will automatically have such a string representation.
+- All **18 checks** pass; if any check fails, the program throws `AssertionError` instead of printing the final PASS summary.
 
-**Giới hạn của bộ test:** Một bộ dữ liệu hữu hạn không thể chứng minh mọi tính chất cho mọi trạng thái có thể có. Nó là **bộ kiểm thử minh họa độc lập**, phù hợp cho học và chạy nhanh; hệ thống thực tế nên kết hợp unit test chuyên dụng, test sinh dữ liệu và review hợp đồng.
+**Limitation of this suite:** A finite dataset cannot prove every property across every possible state. It is an **illustrative standalone test suite** suited for learning and fast execution; production systems should combine dedicated unit tests, generated-data tests, and contract reviews.
 
-## 10. Tổ chức test theo bảng dữ liệu thay vì viết riêng từng trường hợp
+## 10. Organizing tests as data tables instead of writing each case ad hoc
 
-Với nhiều trường `id` và `region`, nên xây dựng **bảng ca kiểm thử**:
+With multiple fields like `id` and `region`, build a **test case table**:
 
-| Dữ liệu 1 | Dữ liệu 2 | Mong đợi `equals` | Cần kiểm tra thêm |
+| Data 1 | Data 2 | Expected `equals` | Additional checks |
 | --- | --- | --- | --- |
-| `("A","VN")` | `("A","VN")` | `true` | Hai mã băm phải bằng |
-| `("A","VN")` | `("A","SG")` | `false` | Không đòi hai mã băm khác nhau |
-| `("A",null)` | `("A",null)` | `true` | `hashCode` không ném lỗi |
-| `("A",null)` | `("A","VN")` | `false` | So sánh được cả hai chiều |
-| `("A","VN")` | `("B","VN")` | `false` | Không phụ thuộc tham chiếu |
-| Cùng đối tượng | Chính nó | `true` | Phản xạ |
-| Một `AccountKey` | `null` | `false` khi gọi `key.equals(null)` | Không ném `NullPointerException` |
-| Một `AccountKey` | Một `String` | `false` | Không ném `ClassCastException` |
+| `("A","VN")` | `("A","VN")` | `true` | Both hash codes must match |
+| `("A","VN")` | `("A","SG")` | `false` | Do not require hash codes to differ |
+| `("A",null)` | `("A",null)` | `true` | `hashCode` does not throw |
+| `("A",null)` | `("A","VN")` | `false` | Comparable in both directions |
+| `("A","VN")` | `("B","VN")` | `false` | Independent of reference |
+| Same object | Itself | `true` | Reflexive |
+| An `AccountKey` | `null` | `false` when calling `key.equals(null)` | Does not throw `NullPointerException` |
+| An `AccountKey` | A `String` | `false` | Does not throw `ClassCastException` |
 
-Tổ chức theo bảng giúp phát hiện các trường hợp bị bỏ quên khi thêm trường mới. Nếu nghiệp vụ cho phép chuẩn hóa mã vùng, thêm ca chữ hoa/chữ thường, mã alias hoặc giá trị Unicode theo đúng quy tắc; đừng tự phát minh quy tắc trước khi hiểu mô hình dữ liệu.
+Organizing as a table helps catch forgotten cases when adding new fields. If business rules allow region code normalization, add uppercase/lowercase cases, alias codes, or Unicode values per exact rules; do not invent rules before understanding the data model.
 
-Đối với một lớp có nhiều trường, nên có ít nhất một test mà **chỉ một trường tham gia `equals` khác nhau**, để bảo đảm trường đó thực sự được xem xét. Nếu `equals` bỏ quên `region` nhưng `hashCode` vẫn dùng `region`, các ca hai region khác nhau sẽ giúp phát hiện thiếu nhất quán.
+For a multi-field class, include at least one test where **only a single field participating in `equals` differs**, ensuring that field is actually inspected. If `equals` omits `region` while `hashCode` still uses `region`, cases with differing regions will expose the inconsistency.
 
-## 11. Các hướng kiểm thử nâng cao còn có giá trị hiện nay
+## 11. Advanced testing techniques still valuable today
 
 ### 11.1. Property-based testing
 
-Thay vì chỉ dùng vài giá trị cố định, bộ test có thể **sinh nhiều đối tượng** và kiểm tra các bất biến:
+Instead of relying solely on a few fixed values, a test suite can **generate many objects** and verify invariants:
 
 ```text
-Với mọi x:
+For all x:
     x.equals(x) == true
 
-Với mọi x, y:
+For all x, y:
     x.equals(y) == y.equals(x)
 
-Với mọi x, y, z:
-    nếu x.equals(y) và y.equals(z)
-    thì x.equals(z)
+For all x, y, z:
+    if x.equals(y) and y.equals(z)
+    then x.equals(z)
 
-Với mọi x, y:
-    nếu x.equals(y)
-    thì x.hashCode() == y.hashCode()
+For all x, y:
+    if x.equals(y)
+    then x.hashCode() == y.hashCode()
 ```
 
-Đây là **đặc tả kiểm thử dạng mã giả**, không phải cú pháp Java thực thi. Property-based testing hữu ích để sinh các tổ hợp `null`, chuỗi Unicode, dữ liệu ở biên và nhiều đối tượng khác nhau. Cần generator **tuân thủ hợp đồng dữ liệu hợp lệ** và cả generator cho input sai để test validation. Chú ý tạo mẫu có **nhiều cặp bằng nhau**; nếu toàn bộ giá trị sinh ra đều khác nhau, phép kéo theo liên quan đến hai đối tượng bằng nhau có thể qua test mà không kiểm tra được tình huống quan trọng.
+This is a **pseudocode test specification**, not executable Java syntax. Property-based testing is useful for generating combinations of `null`, Unicode strings, boundary values, and diverse objects. You need generators that **respect valid data contracts** as well as generators for invalid inputs to test validation. Take care to generate samples containing **many equal pairs**; if every generated value is distinct, implications involving equal objects can pass without testing the critical scenario.
 
 ### 11.2. Mutation testing
 
-Một cách đánh giá sức mạnh test là **cố ý thay đổi implementation** trong môi trường kiểm thử:
+One way to evaluate test strength is to **intentionally alter the implementation** in a test environment:
 
-- Bỏ trường `region` khỏi `equals`.
-- Thay `Objects.equals(region,other.region)` bằng `region.equals(other.region)` để xem test `null` có bắt được lỗi không.
-- Đổi bộ trường của `hashCode`.
-- Bỏ một ràng buộc dữ liệu đầu vào.
-- Làm `equals` trả kết quả khác khi số lần gọi tăng.
+- Remove `region` from `equals`.
+- Replace `Objects.equals(region,other.region)` with `region.equals(other.region)` to see if `null` tests catch the bug.
+- Change the set of fields in `hashCode`.
+- Remove an input constraint.
+- Make `equals` return different results as call count increases.
 
-Bộ test có giá trị khi các thay đổi vi phạm hợp đồng khiến kiểm thử **thất bại**. Mutation testing không thay thế việc phân tích hợp đồng; nó giúp kiểm tra rằng bộ test thực sự có khả năng phát hiện lỗi, thay vì chỉ đi qua vài nhánh dễ.
+A test suite proves its value when contract-breaking changes cause tests to **fail**. Mutation testing does not replace contract analysis; it verifies that tests genuinely detect bugs rather than merely exercising easy branches.
 
-### 11.3. Dùng JUnit hoặc hệ thống unit test của dự án
+### 11.3. Using JUnit or the project's unit testing framework
 
-Chương trình mục 9 sử dụng `AssertionError` để không cần thư viện ngoài. Trong dự án, có thể chuyển mỗi nhóm thành test riêng trong framework hiện có. Các thao tác tương ứng thường là:
+The program in section 9 uses `AssertionError` to avoid external dependencies. In a project, each group can be moved into separate tests in the existing framework. The corresponding operations are typically:
 
 ```java
-// Minh họa cú pháp JUnit Jupiter, cần dependency test phù hợp.
+// Illustrates JUnit Jupiter syntax; requires appropriate test dependencies.
 org.junit.jupiter.api.Assertions.assertEquals(a, b);
 org.junit.jupiter.api.Assertions.assertEquals(
         a.hashCode(), b.hashCode());
@@ -617,24 +617,24 @@ org.junit.jupiter.api.Assertions.assertThrows(
         () -> new AccountKey(null, "VN"));
 ```
 
-Đây là **đoạn minh họa phụ thuộc thư viện test ngoài**, không chạy độc lập chỉ với JDK. `AccountKey` cần xuất hiện trong phạm vi test và có constructor phù hợp. Thực tế nên gom ca kiểm thử bằng test parameterized nếu dự án có hỗ trợ, nhưng không cần thêm một framework chỉ để làm ba phép kiểm tra đơn giản.
+This is an **illustrative snippet depending on an external test library**, not runnable standalone with only the JDK. `AccountKey` must be in scope for the test with a matching constructor. In practice, group test cases with parameterized tests if supported by your project, without adding a framework solely for three simple checks.
 
-### 11.4. Kiểm thử hợp đồng sau khi refactor
+### 11.4. Testing contracts after refactoring
 
-Khi thay đổi `equals` hoặc thêm trường mới, hãy xem lại toàn bộ:
+Whenever changing `equals` or adding a new field, review everything:
 
-1. Dữ liệu nào định nghĩa danh tính?
-2. Mã băm có còn tương thích?
-3. Khóa trong `HashMap`/`HashSet` có giữ trạng thái bất biến?
-4. Các ca input `null`/rỗng có đổi?
-5. Đối tượng cũ và mới trong hệ thống có kỳ vọng tương đương không?
-6. Có thêm subtype, serialization hay dữ liệu chuyển đổi nào ảnh hưởng hợp đồng?
+1. Which data defines identity?
+2. Are hash codes still compatible?
+3. Do keys in `HashMap`/`HashSet` remain immutable?
+4. Have `null`/empty input cases changed?
+5. Are old and new objects in the system expected to be equivalent?
+6. Do any new subtypes, serialization, or data migrations affect the contract?
 
-Test nên diễn đạt **hành vi mong đợi của nghiệp vụ**, không chỉ chụp một giá trị hash cố định từ phiên bản hiện tại rồi coi đó là API bắt buộc vĩnh viễn.
+Tests should express **expected business behavior**, rather than snapshotting a specific numeric hash code from the current version and treating it as a permanently mandated API.
 
-## 12. `record` có giúp giảm lỗi không?
+## 12. Does `record` help reduce mistakes?
 
-Với Java 16+, một `record` có thể tự sinh `equals`, `hashCode` và `toString` từ các record components:
+With Java 16+, a `record` automatically generates `equals`, `hashCode`, and `toString` from its record components:
 
 ```java
 record AccountKeyRecord(String id, String region) {
@@ -647,17 +647,17 @@ record AccountKeyRecord(String id, String region) {
 }
 ```
 
-Đây là **ví dụ Java 17+** (cần `import java.util.Objects;`) và phù hợp khi đối tượng chủ yếu lưu giá trị. Tuy nhiên:
+This is a **Java 17+ example** (requiring `import java.util.Objects;`) and fits when an object primarily stores values. However:
 
-- `record` không tự hiểu quy tắc nghiệp vụ: phải tự kiểm tra `id` và xác định `region` có thể `null` hay không.
-- `record` ngầm định các trường thành phần là `final` về tham chiếu, nhưng nếu component là **một list hoặc mảng mutable**, object vẫn có thể bị thay đổi gián tiếp.
-- Đặc biệt, với component là **mảng**, `equals` và `hashCode` được sinh theo hợp đồng của component, thường dựa trên tham chiếu của mảng, **không tự so sánh sâu nội dung mảng**. Muốn semantics theo nội dung, cần mô hình lại hoặc triển khai có chủ đích và test cả hai phương thức.
+- `record` does not infer business rules: you still must validate `id` and decide whether `region` can be `null`.
+- `record` implicitly makes component references `final`, yet if a component is **a mutable list or array**, the object can still be mutated indirectly.
+- In particular, for an **array** component, generated `equals` and `hashCode` follow the component's contract, typically based on array reference identity, **not automatically deep-comparing array contents**. If content semantics are desired, remodel or implement intentionally and test both methods.
 
-Vì vậy, record thường giảm lượng mã lặp và sai sót cơ bản, nhưng vẫn phải chạy test hợp đồng và test dữ liệu đầu vào. Nếu dự án dùng Java 7/8, record chưa có; không lấy cú pháp record làm ví dụ biên dịch cho những baseline đó.
+Thus, records reduce boilerplate and basic mistakes, yet you must still run contract tests and input validation tests. If a project targets Java 7/8, records do not exist; do not use record syntax as compilable examples for those baselines.
 
-## 13. Bảo vệ tính bất biến: đừng chỉ nhìn thấy `final`
+## 13. Protecting immutability: don't stop at seeing `final`
 
-Trường `final` ngăn **gán lại tham chiếu**, nhưng không ngăn đối tượng được trỏ tới bị sửa. Ví dụ:
+A `final` field prevents **reassigning the reference**, not mutating the referenced object. For example:
 
 ```java
 final class TagKey {
@@ -681,42 +681,42 @@ final class TagKey {
 }
 ```
 
-Đây là **lớp minh họa Java 17+** với `import java.util.Objects;`. `List.copyOf` (Java 10+) tạo collection không cho phép sửa cấu trúc thông qua tham chiếu trả về và giữ một bản sao thích hợp theo hợp đồng. Đối với `String` bất biến, cách này giảm nguy cơ caller sửa list gốc khiến hash của khóa thay đổi. `List.copyOf` **không deep-copy những phần tử mutable** trong một list tổng quát; ví dụ này dùng `List<String>` nên phần tử cũng bất biến.
+This is a **Java 17+ illustrative class** with `import java.util.Objects;`. `List.copyOf` (Java 10+) produces a collection that forbids structural modification via the returned reference and retains an appropriate copy per contract. For immutable `String` elements, this reduces the risk of callers mutating the original list and altering the key's hash. `List.copyOf` **does not deep-copy mutable elements** inside a general list; this example uses `List<String>`, whose elements are also immutable.
 
-Nếu hợp đồng cho phép phần tử `null` trong list, cần chọn chiến lược khác: `List.copyOf` không chấp nhận phần tử `null`. Đừng dùng nó mà không kiểm tra quy định dữ liệu.
+If the contract permits `null` elements inside the list, choose a different strategy: `List.copyOf` rejects `null` elements. Do not use it without checking data rules.
 
-Trường kiểu `int[]` cần được **clone/sao chép phòng vệ** khi nhận đầu vào nếu không muốn caller sửa mảng sau khi đưa vào khóa. Khi getter trả lại mảng, cũng phải cân nhắc sao chép đầu ra. Dữ liệu tham gia `equals`/`hashCode` cần một chính sách vòng đời rõ ràng.
+An `int[]` field should be **cloned/defensively copied** on input if callers must not mutate the array after passing it into the key. When a getter returns an array, consider copying the output as well. Data participating in `equals`/`hashCode` needs an explicit lifecycle policy.
 
-## 14. Những sai lầm khi kiểm thử
+## 14. Testing mistakes
 
-| Sai lầm | Hệ quả | Kiểm thử đúng hơn |
+| Mistake | Consequence | Better testing |
 | --- | --- | --- |
-| Chỉ test `a.equals(a)` | Không phát hiện sai đối xứng, bắc cầu, null | Dùng ít nhất hai, ba thể hiện và dữ liệu khác loại |
-| Chỉ test một chiều `a.equals(b)` | Có thể bỏ sót khác biệt do subclass | Test cả `a.equals(b)` và `b.equals(a)` |
-| Bỏ qua `hashCode` vì `equals` đã đúng | `HashSet`/`HashMap` có thể sai | So sánh hash của các cặp bằng nhau và test collections |
-| Ép hai đối tượng không bằng nhau phải có hash khác nhau | Tạo yêu cầu Java không hề bảo đảm | Chấp nhận hash collision |
-| Cố so khớp chính xác một số hash cụ thể trong mọi JDK | Có thể ràng buộc test vào chi tiết không cần thiết | Kiểm tra bất biến, không đoán hash |
-| Dùng `==` để test value object | Chỉ kiểm tra danh tính tham chiếu | Dùng `equals`/`Objects.equals` |
-| Gọi `Objects.equals` và cho rằng không cần test class override | Không tự sửa implementation sai | Test hợp đồng của lớp |
-| Bỏ dữ liệu `null` vì “không bao giờ có” | Rủi ro nhập liệu, tích hợp hoặc thay đổi API | Test input hợp lệ và không hợp lệ theo hợp đồng |
-| Chỉ kiểm tra exception nào đó, không kiểm tra loại | Có thể bỏ lọt lỗi ném sai kiểu | Dùng test kỳ vọng loại exception chính xác |
-| Bỏ kiểm tra chuỗi rỗng hoặc toàn dấu cách | Đối tượng được tạo ở trạng thái sai | Test giá trị biên và validation |
-| Thay `null` ID bằng default chung không có chủ đích | Nhiều khóa khác nhau có thể bị đồng nhất | Từ chối null khi ID bắt buộc |
-| Dùng đối tượng mutable làm hash key rồi sửa | Không thể tìm lại khóa đúng | Ưu tiên khóa bất biến, test không thay đổi |
-| Chỉ test hash trực tiếp, không thử `HashMap`/`HashSet` | Bỏ sót lỗi tích hợp | Thử thêm, tra cứu và khử trùng lặp |
-| Tin rằng `record` tự kiểm tra mọi dữ liệu | Record vẫn có thể chứa giá trị không hợp lệ | Thêm constructor validation và test |
-| Nghĩ `final List` là deep immutable | Caller có thể sửa list hoặc phần tử nếu không sao chép | Defensive copy theo hợp đồng |
-| Dùng bản chạy đơn lẻ để tuyên bố chứng minh tuyệt đối | Không bao phủ mọi đường đi | Kết hợp review, test nhiều ca, property-based |
+| Only testing `a.equals(a)` | Misses symmetry, transitivity, and null bugs | Use at least two or three instances and unrelated types |
+| Only testing one direction `a.equals(b)` | Can miss subclass discrepancies | Test both `a.equals(b)` and `b.equals(a)` |
+| Skipping `hashCode` because `equals` works | `HashSet`/`HashMap` can fail | Compare hashes of equal pairs and test collections |
+| Forcing unequal objects to have distinct hashes | Imposes a requirement Java never guarantees | Allow hash collisions |
+| Hardcoding an exact hash number across all JDKs | Couples tests to unnecessary implementation details | Check invariants, not hardcoded hashes |
+| Using `==` to test value objects | Only checks reference identity | Use `equals`/`Objects.equals` |
+| Calling `Objects.equals` and assuming the class override needs no tests | Does not fix a broken implementation | Test the class's contract |
+| Skipping `null` data because it "never happens" | Risk from input, integrations, or API changes | Test valid and invalid inputs per contract |
+| Checking only that some exception was thrown, not its type | Can miss errors thrown with the wrong exception type | Assert the exact expected exception type |
+| Skipping empty or whitespace-only string checks | Objects constructed in invalid states | Test boundary values and validation |
+| Replacing `null` ID with a shared default unintentionally | Distinct keys can become conflated | Reject null when ID is required |
+| Using a mutable object as a hash key and then mutating it | Key cannot be looked up properly | Prefer immutable keys, test immutability |
+| Only testing hash directly without `HashMap`/`HashSet` | Misses integration bugs | Test insertion, lookup, and deduplication |
+| Believing `record` validates all data automatically | Records can still hold invalid values | Add constructor validation and tests |
+| Thinking `final List` is deeply immutable | Callers can mutate list or elements if uncopied | Defensive copy per contract |
+| Using a single test run to claim absolute proof | Does not cover all paths | Combine reviews, multi-case tests, and property-based tests |
 
-## 15. Bài tập tự luyện và đáp án
+## 15. Self-practice exercises and answers
 
-### Bài 1 — Phân biệt số hash và tính bằng nhau
+### Exercise 1 — Distinguishing hash values from equality
 
-Hai đối tượng `a` và `b` **không bằng nhau theo `equals`** nhưng cùng `hashCode`. Có vi phạm hợp đồng không?
+Two objects `a` and `b` are **unequal under `equals`** yet share the same `hashCode`. Is the contract violated?
 
-**Đáp án:** Không. Va chạm mã băm là hợp lệ. Điều bắt buộc là **nếu `equals` là `true` thì hash phải bằng nhau**, không có yêu cầu đảo chiều.
+**Answer:** No. Hash collisions are valid. The mandatory rule is **if `equals` is `true`, hashes must match**, with no reverse requirement.
 
-### Bài 2 — Đánh giá một implementation sai
+### Exercise 2 — Evaluating a broken implementation
 
 ```java
 final class User {
@@ -736,61 +736,61 @@ final class User {
 }
 ```
 
-**Câu hỏi:** Hai `User` cùng `id` nhưng khác `group` tạo nguy cơ gì?
+**Question:** What risk do two `User` instances with the same `id` but different `group` values create?
 
-**Đáp án:** `equals` cho rằng bằng nhau vì chỉ xét `id`, nhưng `hashCode` lại xét thêm `group` có thể khác nhau. Khi các mã băm khác, hợp đồng bị vi phạm. Sửa `hashCode` chỉ dựa trên `id` hoặc đổi `equals` để xét `group` theo nghiệp vụ, rồi test hai trường hợp.
+**Answer:** `equals` considers them equal because it only checks `id`, yet `hashCode` also includes `group`, which can differ. When hash codes differ, the contract is violated. Fix `hashCode` to depend only on `id`, or update `equals` to also inspect `group` per business rules, then test both cases.
 
-### Bài 3 — Kiểm tra tính đối xứng
+### Exercise 3 — Checking symmetry
 
-Một lớp cha coi hai đối tượng cùng `id` là bằng nhau; lớp con so thêm một trường. Cần thử phép kiểm tra nào?
+A superclass considers two objects with the same `id` equal; a subclass compares an additional field. Which check must be tested?
 
-**Đáp án:** Tạo một đối tượng lớp cha và một đối tượng lớp con có dữ liệu liên quan, kiểm tra cả `parent.equals(child)` và `child.equals(parent)`; kết quả phải giống nhau. Nếu không thể giữ hợp đồng khi kế thừa, cân nhắc tách value type hoặc dùng lớp `final`.
+**Answer:** Create a superclass object and a subclass object with matching data, and verify both `parent.equals(child)` and `child.equals(parent)`; results must match. If the contract cannot be preserved with inheritance, consider separating value types or making the class `final`.
 
-### Bài 4 — Input `null` cho khóa bắt buộc
+### Exercise 4 — `null` input for a required key
 
-Constructor nhận `id` là `null` nhưng gán default `"unknown"` trước khi tạo khóa. Tại sao cần cẩn trọng?
+A constructor receives `null` for `id` and assigns the default `"unknown"` before constructing the key. Why must you be cautious?
 
-**Đáp án:** Mọi đầu vào thiếu `id` có thể biến thành cùng khóa `"unknown"`, dẫn đến bị khử trùng lặp hoặc ghi đè dữ liệu trong hash collections. Nếu `id` bắt buộc, phù hợp hơn là từ chối input bằng `Objects.requireNonNull` và test đúng loại exception.
+**Answer:** Every input missing an `id` can turn into the same `"unknown"` key, causing unintended deduplication or data overwrites in hash collections. If `id` is required, it is more appropriate to reject the input with `Objects.requireNonNull` and test the exact exception type.
 
-### Bài 5 — Một mảng tham gia hợp đồng
+### Exercise 5 — An array participating in the contract
 
-`int[] a = {1,2}; int[] b = {1,2};`. Khi muốn hai mảng này bằng nhau theo nội dung, nên dùng gì trong `equals` và `hashCode`?
+`int[] a = {1,2}; int[] b = {1,2};`. When these two arrays should be equal by contents, what should be used in `equals` and `hashCode`?
 
-**Đáp án:** Dùng `Arrays.equals(a,b)` và `Arrays.hashCode(a)`; không dùng hash dựa trên danh tính của chính mảng. Nếu mảng có thể bị caller sửa, hãy sao chép phòng vệ để hash không đổi khi đối tượng được dùng làm khóa.
+**Answer:** Use `Arrays.equals(a,b)` and `Arrays.hashCode(a)`; do not use a hash based on the array's own identity. If the array could be mutated by callers, defensively copy it so the hash never changes while the object is used as a key.
 
-### Bài 6 — Vì sao cần test `HashMap`?
+### Exercise 6 — Why test `HashMap`?
 
-Hai `AccountKey` khác tham chiếu có cùng `id` và `region`. Sau khi `map.put(a,42)`, `map.get(b)` nên làm gì?
+Two `AccountKey` instances with different references share the same `id` and `region`. After `map.put(a,42)`, what should `map.get(b)` do?
 
-**Đáp án:** Nếu `a.equals(b)` là `true` và `hashCode` tương thích, `map.get(b)` phải tìm được `42`. Test này kiểm tra ứng dụng thực tế của hợp đồng, không chỉ so sánh một con số hash.
+**Answer:** If `a.equals(b)` is `true` and `hashCode` is compatible, `map.get(b)` must find `42`. This test verifies real-world application of the contract, not just comparing a hash number.
 
-### Bài 7 — Test property-based có đủ khi dữ liệu sinh luôn khác nhau?
+### Exercise 7 — Is property-based testing sufficient when generated data is always distinct?
 
-Nếu generator sinh hàng nghìn khóa nhưng **không có bất kỳ cặp nào bằng nhau**, test `a.equals(b) ⇒ a.hashCode()==b.hashCode()` có đáng tin không?
+If a generator produces thousands of keys with **no equal pairs at all**, is testing `a.equals(b) ⇒ a.hashCode()==b.hashCode()` trustworthy?
 
-**Đáp án:** Chưa đủ. Điều kiện tiền đề hầu như luôn sai, nên test có thể qua mà không hề kiểm tra trường hợp quan trọng. Generator cần chủ động sinh các cặp khác tham chiếu nhưng bằng nhau theo giá trị, cũng như ca null, khác giá trị và các bộ ba để kiểm tra bắc cầu.
+**Answer:** Not enough. The premise is almost always false, so the test can pass without ever checking the crucial case. The generator must deliberately produce pairs with different references yet equal values, as well as null cases, distinct values, and triples for transitivity checks.
 
-### Bài 8 — `Objects.equals` và `equals(null)`
+### Exercise 8 — `Objects.equals` and `equals(null)`
 
-Vì sao `Objects.equals(null,null)` là `true` nhưng `new AccountKey("X",null).equals(null)` phải là `false`?
+Why is `Objects.equals(null,null)` `true`, whereas `new AccountKey("X",null).equals(null)` must be `false`?
 
-**Đáp án:** `Objects.equals` là hàm tiện ích so sánh **hai tham chiếu**, trong đó cả hai cùng `null` được xem là tương đương về tham chiếu. Còn `Object.equals` được gọi trên **một đối tượng có thật**; hợp đồng yêu cầu đối tượng đó không bằng `null`.
+**Answer:** `Objects.equals` is a utility comparing **two references**, where both being `null` is treated as referentially equivalent. In contrast, `Object.equals` is invoked on **an actual object**; the contract requires that object not to equal `null`.
 
-## 16. Checklist trước khi đưa value object vào ứng dụng
+## 16. Checklist before shipping a value object to production
 
-- [ ] Đã định nghĩa rõ **trường nào quyết định bằng nhau** theo nghiệp vụ và những trường nào được phép `null`.
-- [ ] `equals` đúng phản xạ, đối xứng, bắc cầu, nhất quán và `x.equals(null) == false`.
-- [ ] `hashCode` nhất quán với các trường/hợp đồng của `equals`; không yêu cầu hai đối tượng khác nhau phải có hash khác nhau.
-- [ ] Có test nhiều thể hiện **khác tham chiếu nhưng bằng nhau theo giá trị**.
-- [ ] Có test các trường hợp **khác một trường**, `null` và kiểu không liên quan.
-- [ ] Có test `HashSet`, `HashMap`, và việc khóa không đổi trong thời gian lưu.
-- [ ] Có test xác thực `null`, rỗng, biên và lỗi đúng loại tại constructor/factory.
-- [ ] Dữ liệu mutable tham gia hợp đồng được quản lý bằng defensive copy hoặc chính sách bất biến rõ ràng.
-- [ ] Mọi thay đổi mô hình dữ liệu, kế thừa hay normalization đều kéo theo rà soát `equals`, `hashCode` và test.
-- [ ] Các API/cú pháp thuộc Java 9/10/11/16/17 được dùng đúng với baseline của dự án.
+- [ ] Clearly defined **which fields determine equality** per business rules and which fields may be `null`.
+- [ ] `equals` satisfies reflexivity, symmetry, transitivity, consistency, and `x.equals(null) == false`.
+- [ ] `hashCode` is consistent with the fields/contract of `equals`; never require distinct objects to have distinct hashes.
+- [ ] Tested multiple instances with **different references yet equal values**.
+- [ ] Tested cases **differing by one field**, `null`, and unrelated types.
+- [ ] Tested `HashSet`, `HashMap`, and key immutability while stored.
+- [ ] Tested `null`, empty, boundary validation, and exact exception types in constructors/factories.
+- [ ] Managed mutable data participating in the contract via defensive copies or explicit immutability policies.
+- [ ] Reviewed `equals`, `hashCode`, and tests upon any change to data model, inheritance, or normalization.
+- [ ] Used Java 9/10/11/16/17 APIs/syntax matching the project's baseline.
 
-## 17. Tổng kết
+## 17. Summary
 
-Kiểm thử hợp đồng của đối tượng không dừng ở việc thấy `equals` trả đúng cho một cặp giá trị. Với Java hiện đại, nên kiểm tra **đủ năm tính chất của `equals`**, quy tắc **bằng nhau thì cùng hash**, hành vi thực tế trong `HashSet`/`HashMap`, và cách đối tượng phản ứng với **dữ liệu đầu vào hợp lệ hoặc không hợp lệ**. Các tiện ích `java.util.Objects` từ Java 7 như `Objects.equals`, `Objects.hash` và `Objects.requireNonNull` giúp implementation ngắn gọn, nhưng không thay thế việc thiết kế hợp đồng và kiểm thử.
+Testing object contracts does not stop at seeing `equals` return true for one pair of values. In modern Java, check **all five properties of `equals`**, the **equal implies same hash** rule, actual behavior in `HashSet`/`HashMap`, and how the object reacts to **valid and invalid inputs**. `java.util.Objects` utilities from Java 7 such as `Objects.equals`, `Objects.hash`, and `Objects.requireNonNull` keep implementations concise, but do not replace contract design and testing.
 
-Một value object đáng tin phải có **ngữ nghĩa so sánh rõ ràng, mã băm tương thích, dữ liệu đầu vào được xác thực sớm và trạng thái ổn định khi dùng làm khóa**. Chương trình Java 17+ ở mục 9 minh họa 18 phép kiểm tra có thể chạy trực tiếp; trong dự án lớn, có thể mở rộng thành unit test, parameterized test và property-based testing theo cùng các bất biến này.
+A trustworthy value object has **clear comparison semantics, compatible hash codes, early input validation, and stable state when used as a key**. The Java 17+ program in section 9 demonstrates 18 directly runnable checks; in larger projects, this can be expanded into unit tests, parameterized tests, and property-based testing following these exact invariants.

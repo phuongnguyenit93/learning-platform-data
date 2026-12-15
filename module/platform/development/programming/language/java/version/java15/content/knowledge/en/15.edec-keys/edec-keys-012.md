@@ -1,54 +1,54 @@
-# Khóa EdEC: kiểm thử khóa sai loại, dữ liệu cắt cụt và encoding sai trong Java 15+
+# EdEC Keys: Testing Wrong Key Types, Truncated Data, and Wrong Encodings in Java 15+
 
-## 1. Mục tiêu của bài
+## 1. Lesson Objectives
 
-Khi ứng dụng dùng **EdDSA** để ký và xác minh thông điệp, rất nhiều lỗi không nằm ở thuật toán ký mà nằm ở dữ liệu đầu vào: gửi nhầm khóa X25519 thay cho Ed25519, dùng khóa Ed448 cho bộ xác minh Ed25519, cắt mất một byte khi truyền chữ ký, lưu sai định dạng public/private key, hoặc đổi encoding của thông điệp giữa bên ký và bên xác minh.
+When an application uses **EdDSA** to sign and verify messages, many bugs stem not from the signing algorithm itself but from input data: sending an X25519 key instead of Ed25519 by mistake, passing an Ed448 key to an Ed25519 verifier, truncating a byte during signature transmission, storing public/private keys in the wrong format, or changing the message encoding between signer and verifier.
 
-Java 15 cung cấp các API EdDSA/EdEC chuẩn từ **JEP 339**; Ed25519/Ed448, `java.security.Signature`, `java.security.KeyFactory`, `java.security.interfaces.EdECPublicKey`, `EdECPrivateKey` và các key specification liên quan vẫn còn áp dụng trên JDK hiện đại. Bài tập trung vào **kiểm thử âm tính (negative testing)** và xử lý lỗi an toàn, không dùng API legacy hoặc mẹo sửa byte không có đặc tả.
+Java 15 provides standard EdDSA/EdEC APIs from **JEP 339**; Ed25519/Ed448, `java.security.Signature`, `java.security.KeyFactory`, `java.security.interfaces.EdECPublicKey`, `EdECPrivateKey`, and related key specifications remain applicable in modern JDKs. This article focuses on **negative testing** and safe error handling, without using legacy APIs or undocumented byte-patching tricks.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **khóa đúng thuật toán**, **khóa đúng đường cong nhưng sai cặp**, và **khóa sai mục đích**.
-- Kiểm thử trường hợp `Ed25519` so với `Ed448`, `Ed25519` so với `X25519`, và public key khác cặp.
-- Biết `X509EncodedKeySpec` phải nhận **SubjectPublicKeyInfo** của public key; `PKCS8EncodedKeySpec` phải nhận **PKCS#8** của private key, không nhận tùy tiện 32 byte thô.
-- Cố ý cắt cụt chữ ký, public/private key DER và xác nhận code **không bao giờ chấp nhận** dữ liệu lỗi.
-- Nhận ra sai encoding **Base64 thường/Base64 URL-safe**, **UTF-8/UTF-16LE**, ký tự xuống dòng, Unicode normalization và PEM framing.
-- Phân biệt trường hợp `Signature.verify(...)` trả `false` với trường hợp báo `SignatureException`, `InvalidKeyException`, `InvalidKeySpecException` hoặc `IllegalArgumentException`.
-- Chạy một chương trình Java 15 độc lập có **15 dòng kết quả đã kiểm chứng thực tế**, không phụ thuộc framework test.
+- Distinguish **keys with the right algorithm**, **keys with the right curve from the wrong pair**, and **keys for the wrong purpose**.
+- Test `Ed25519` vs. `Ed448`, `Ed25519` vs. `X25519`, and a public key from a different pair.
+- Know that `X509EncodedKeySpec` must receive a public key's **SubjectPublicKeyInfo**; `PKCS8EncodedKeySpec` must receive a private key's **PKCS#8**, never arbitrary 32 raw bytes.
+- Intentionally truncate signatures and public/private key DERs and verify that the code **never accepts** malformed data.
+- Recognize encoding mismatches across **standard Base64 / Base64 URL-safe**, **UTF-8 / UTF-16LE**, newline characters, Unicode normalization, and PEM framing.
+- Distinguish cases where `Signature.verify(...)` returns `false` from cases throwing `SignatureException`, `InvalidKeyException`, `InvalidKeySpecException`, or `IllegalArgumentException`.
+- Run a standalone Java 15 program producing **15 actually verified output lines**, with no test framework dependencies.
 
-**Phạm vi bảo mật:** Các ca kiểm thử giúp phát hiện lỗi sử dụng khóa/format, **không tự chứng minh public key thuộc đúng danh tính**. Chữ ký EdDSA cung cấp tính toàn vẹn và xác thực theo một public key *đã tin cậy*; cần cơ chế PKI, pinning hoặc phân phối khóa được xác thực để khẳng định danh tính thực.
+**Security scope:** These test cases help detect key/format misuse; they **do not by themselves prove a public key belongs to the right identity**. EdDSA signatures provide integrity and authentication under a *trusted* public key; PKI, pinning, or authenticated key distribution is required to establish real identity.
 
-## 2. Phân loại đúng trước khi kiểm thử
+## 2. Classifying Properly Before Testing
 
-### 2.1. EdDSA và XDH là hai mục đích khác nhau
+### 2.1. EdDSA and XDH Serve Two Different Purposes
 
-| Thuật toán | Loại primitive | Java API | Có dùng để xác minh Ed25519 trực tiếp? |
+| Algorithm | Primitive Type | Java API | Usable to verify Ed25519 directly? |
 | --- | --- | --- | --- |
-| **Ed25519** | Chữ ký EdDSA | `Signature.getInstance("Ed25519")` | **Có**, với đúng Ed25519 public key |
-| **Ed448** | Chữ ký EdDSA | `Signature.getInstance("Ed448")` | **Không**, tham số curve/loại khóa khác |
-| **X25519** | Thỏa thuận khóa XDH | `KeyAgreement.getInstance("X25519")` | **Không**, đây là key agreement, không phải EdDSA |
-| **X448** | Thỏa thuận khóa XDH | `KeyAgreement.getInstance("X448")` | **Không**, đây là key agreement |
+| **Ed25519** | EdDSA signature | `Signature.getInstance("Ed25519")` | **Yes**, with the matching Ed25519 public key |
+| **Ed448** | EdDSA signature | `Signature.getInstance("Ed448")` | **No**, different curve parameters/key type |
+| **X25519** | XDH key agreement | `KeyAgreement.getInstance("X25519")` | **No**, this is key agreement, not EdDSA |
+| **X448** | XDH key agreement | `KeyAgreement.getInstance("X448")` | **No**, this is key agreement |
 
-Dù cùng số “25519”, **Ed25519 không phải X25519**. Không thể chỉ đổi tên thuật toán rồi đưa `XECPublicKey` vào `Signature.initVerify(...)` của Ed25519. Cũng không thể lấy Ed25519 private signing key làm tham số trực tiếp cho `KeyAgreement` của X25519.
+Despite sharing the number "25519," **Ed25519 is not X25519**. You cannot simply rename the algorithm and pass an `XECPublicKey` into Ed25519's `Signature.initVerify(...)`. Nor can you use an Ed25519 private signing key directly as an X25519 `KeyAgreement` parameter.
 
-Các thuật toán EdDSA nhận **private key khi ký**, **public key khi xác minh**. Public key của **một cặp Ed25519 khác** vẫn đúng loại và đúng curve, nhưng không tương ứng với chữ ký của cặp gốc: phép xác minh phải thất bại. Đây là một ca kiểm thử khác bản chất với **khóa sai loại**.
+EdDSA algorithms take a **private key when signing** and a **public key when verifying**. A public key from **another Ed25519 pair** still has the right type and curve, yet does not match the original pair's signature: verification must fail. This is a fundamentally different test case from a **wrong key type**.
 
-### 2.2. EdEC trong Java là gì?
+### 2.2. What Is EdEC in Java?
 
-EdEC là các interface/spec cho khóa trên Edwards curves trong JCA:
+EdEC comprises the interfaces/specs for keys on Edwards curves in JCA:
 
-- `java.security.interfaces.EdECPublicKey`: biểu diễn public key EdDSA; cho phép xem `getParams()` và `getPoint()`.
-- `java.security.interfaces.EdECPrivateKey`: biểu diễn private key EdDSA; có `getParams()` và `getBytes()` trả về `Optional<byte[]>`. Không giả định provider hoặc HSM sẽ cho phép xuất seed bí mật.
-- `java.security.spec.NamedParameterSpec.ED25519` và `ED448`: định danh các bộ tham số EdDSA; các hằng này được thêm từ Java 15.
-- `EdECPublicKeySpec` / `EdECPrivateKeySpec`: mô tả khóa theo **tham số và thành phần toán học**. Không phải parser tổng quát của PKCS#8 hoặc X.509 DER.
+- `java.security.interfaces.EdECPublicKey`: represents an EdDSA public key; lets you inspect `getParams()` and `getPoint()`.
+- `java.security.interfaces.EdECPrivateKey`: represents an EdDSA private key; has `getParams()` and `getBytes()` returning `Optional<byte[]>`. Never assume the provider or HSM will allow exporting the secret seed.
+- `java.security.spec.NamedParameterSpec.ED25519` and `ED448`: identify EdDSA parameter sets; these constants were added in Java 15.
+- `EdECPublicKeySpec` / `EdECPrivateKeySpec`: describe keys by **parameters and mathematical components**. Not a general parser for PKCS#8 or X.509 DER.
 
-Để kiểm tra đúng curve trên một khóa hỗ trợ EdEC interface:
+To check the right curve on a key supporting EdEC interfaces:
 
 ```java
 import java.security.interfaces.EdECPublicKey;
 import java.security.spec.NamedParameterSpec;
 
-// Đoạn minh họa trong phương thức đã có PublicKey publicKey.
+// Illustrative snippet inside a method that already has PublicKey publicKey.
 if (!(publicKey instanceof EdECPublicKey)) {
     throw new IllegalArgumentException("Not an EdEC public key");
 }
@@ -59,16 +59,16 @@ if (!NamedParameterSpec.ED25519.getName().equals(curve)) {
 }
 ```
 
-**Đây là kiểm tra schema/loại khóa, không phải xác thực chữ ký.** Mọi xác minh vẫn phải thực hiện `Signature.verify(...)` trên dữ liệu thực. Nếu dùng provider có đối tượng khóa khác cách triển khai hoặc khóa không xuất được, hãy xem hợp đồng giao diện/provider trước khi ép kiểu; không đánh đồng `getAlgorithm()` dạng chữ với thông tin curve đã kiểm chứng.
+**This is a schema/key-type check, not signature authentication.** Every verification must still run `Signature.verify(...)` over the real data. If using a provider whose key objects implement things differently or non-exportable keys, check the interface/provider contract before casting; do not equate string `getAlgorithm()` with verified curve info.
 
-## 3. Chọn đúng các lớp JCA khi nhập khóa
+## 3. Choosing the Right JCA Classes When Importing Keys
 
-Có hai khái niệm dễ nhầm:
+Two concepts are easily confused:
 
-1. **Key material**: thành phần toán học/raw bytes của một khóa.
-2. **Encoded key**: cấu trúc chứa khóa **và thông tin thuật toán**, theo một encoding được định nghĩa (ví dụ ASN.1 DER).
+1. **Key material**: the mathematical components/raw bytes of a key.
+2. **Encoded key**: a structure containing the key **and algorithm information**, in a defined encoding (such as ASN.1 DER).
 
-Trong Java:
+In Java:
 
 ```java
 KeyPair keyPair = KeyPairGenerator.getInstance("Ed25519")
@@ -84,88 +84,88 @@ PrivateKey importedPrivate =
         factory.generatePrivate(new PKCS8EncodedKeySpec(privateDer));
 ```
 
-Đây là đoạn **minh họa**, cần các import `java.security.*`, `java.security.spec.*` và nằm trong phương thức xử lý exception. Ví dụ độc lập ở mục 8 kiểm tra kết quả import public/private key đúng format.
+This is an **illustrative** snippet, requiring `import java.security.*`, `java.security.spec.*` inside an exception-handling method. The standalone example in Section 8 verifies importing public/private keys in the proper format.
 
-| Đối tượng / cách ghi | Định dạng | Có phải chỉ 32 byte raw Ed25519? |
+| Object / Notation | Format | Is it just 32 raw Ed25519 bytes? |
 | --- | --- | --- |
-| `publicKey.getEncoded()` của JDK provider hỗ trợ xuất | Thường là **X.509 SubjectPublicKeyInfo** (SPKI) | **Không**; chứa phần mô tả thuật toán |
-| `privateKey.getEncoded()` của JDK provider hỗ trợ xuất | Thường là **PKCS#8** | **Không**; chứa ASN.1 bọc key |
-| `X509EncodedKeySpec(bytes)` | Yêu cầu **SPKI encoding** public key | Không lấy raw public bytes rồi gắn nhãn X.509 |
-| `PKCS8EncodedKeySpec(bytes)` | Yêu cầu **PKCS#8 encoding** private key | Không lấy 32-byte seed rồi gắn nhãn PKCS#8 |
-| `EdECPublicKeySpec(params, point)` | Thành phần point và curve | Không phải blob DER; phải xây đúng tọa độ/bit |
-| `EdECPrivateKeySpec(params, bytes)` | Thông số curve + private key bytes tương ứng | Không phải PKCS#8 ASN.1 container |
-| `Base64 string` / PEM | **Lớp chuyển tải/armoring** bên ngoài bytes | Không đồng nghĩa khóa đã hợp lệ |
+| `publicKey.getEncoded()` on export-supporting JDK provider | Typically **X.509 SubjectPublicKeyInfo** (SPKI) | **No**; contains algorithm descriptor |
+| `privateKey.getEncoded()` on export-supporting JDK provider | Typically **PKCS#8** | **No**; contains ASN.1 wrapping the key |
+| `X509EncodedKeySpec(bytes)` | Expects public key **SPKI encoding** | Do not take raw public bytes and label them X.509 |
+| `PKCS8EncodedKeySpec(bytes)` | Expects private key **PKCS#8 encoding** | Do not take 32-byte seed and label it PKCS#8 |
+| `EdECPublicKeySpec(params, point)` | Point and curve components | Not a DER blob; must construct proper coordinates/bits |
+| `EdECPrivateKeySpec(params, bytes)` | Curve parameters + matching private key bytes | Not a PKCS#8 ASN.1 container |
+| `Base64 string` / PEM | **Transport/armoring layer** around bytes | Does not imply the key is valid |
 
-Theo **RFC 8410**, Ed25519 có OID `1.3.101.112`, Ed448 có `1.3.101.113`; X25519/X448 dùng các OID khác. Thông tin nhận dạng này nằm trong cấu trúc ASN.1 phù hợp. Không tự cắt phần đầu DER theo một độ lệch cố định rồi dùng nó như public key “không cần header”.
+Per **RFC 8410**, Ed25519 has OID `1.3.101.112` and Ed448 has `1.3.101.113`; X25519/X448 use different OIDs. This identification resides in the proper ASN.1 structure. Never slice off the front of DER by a fixed offset and use it as a "headerless" public key.
 
-**Kết quả quan sát của JDK provider trong bài thử:** public key Ed25519 có `getFormat() == "X.509"`, private key có `getFormat() == "PKCS#8"`, và public/private encoded lần lượt có độ dài **44/48 byte**. Đây là kết quả kiểm chứng với **khóa do provider tạo trong bài**, không phải quy tắc “mọi public key luôn dài 44 byte”. Raw Ed25519 public key chuẩn dài 32 byte, nhưng SPKI **không chỉ** chứa 32 byte đó. Với HSM/non-exportable key, `getEncoded()` còn có thể là `null`.
+**Observed results on the JDK provider in this test:** the Ed25519 public key has `getFormat() == "X.509"`, the private key has `getFormat() == "PKCS#8"`, and encoded public/private keys have lengths **44/48 bytes**, respectively. This is an observed result for **keys generated by the provider in this test**, not a rule that "every public key is always 44 bytes." Standard raw Ed25519 public keys are 32 bytes, yet SPKI **does not contain only** those 32 bytes. With HSMs/non-exportable keys, `getEncoded()` may even be `null`.
 
-### Không nhầm X.509 public key với X.509 certificate
+### Do Not Confuse X.509 Public Keys with X.509 Certificates
 
-Một blob `SubjectPublicKeyInfo` (SPKI) thuộc hệ sinh thái X.509, **không** phải cả tệp chứng thư X.509. Tệp `-----BEGIN CERTIFICATE-----` là đối tượng chứng thư; nếu muốn trích public key từ certificate, phải parse và kiểm tra chứng thư/chain theo nhu cầu rồi gọi `certificate.getPublicKey()`. Không đưa toàn bộ DER của certificate trực tiếp vào `X509EncodedKeySpec` để “import public key”.
+A `SubjectPublicKeyInfo` (SPKI) blob belongs to the X.509 ecosystem, **not** an entire X.509 certificate file. A `-----BEGIN CERTIFICATE-----` file is a certificate object; to extract the public key from a certificate, parse and validate the certificate/chain as needed and then call `certificate.getPublicKey()`. Never pass an entire certificate DER directly into `X509EncodedKeySpec` to "import a public key."
 
-Nếu private key được lưu dưới dạng `-----BEGIN ENCRYPTED PRIVATE KEY-----`, dữ liệu bên trong được mã hóa; phải dùng quy trình giải mã được xác thực/cấu hình phù hợp trước khi tạo `PrivateKey`. `PKCS8EncodedKeySpec` **không phải bộ giải mã mật khẩu tự động**.
+If a private key is stored as `-----BEGIN ENCRYPTED PRIVATE KEY-----`, the inner data is encrypted; you must use a properly authenticated/configured decryption process before creating `PrivateKey`. `PKCS8EncodedKeySpec` is **not an automatic password decryptor**.
 
-## 4. Nhóm kiểm thử 1: khóa sai loại và sai cặp
+## 4. Test Group 1: Wrong Key Type and Wrong Pair
 
-### 4.1. Dùng Ed448 hoặc X25519 key để xác minh Ed25519
+### 4.1. Using an Ed448 or X25519 Key to Verify Ed25519
 
-`Signature.initVerify(PublicKey)` phải dùng public key tương thích với thuật toán `Signature`. Nếu yêu cầu Ed25519 nhưng truyền public key Ed448 hoặc X25519, provider thông thường ném **`InvalidKeyException`** vì khóa không phù hợp. Không bắt `InvalidKeyException` rồi **thử lại một thuật toán khác cho đến khi thành công**: việc tự đoán thuật toán theo input không tin cậy có thể tạo lỗi thương lượng hoặc sai policy.
+`Signature.initVerify(PublicKey)` must use a public key compatible with the `Signature` algorithm. If Ed25519 is requested yet an Ed448 or X25519 public key is passed, the provider normally throws **`InvalidKeyException`** because the key is unsuitable. Never catch `InvalidKeyException` and **retry other algorithms until one succeeds**: guessing algorithms from untrusted input can introduce negotiation bugs or policy violations.
 
-Ví dụ lý thuyết:
+Theoretical example:
 
 ```java
 Signature verifier = Signature.getInstance("Ed25519");
 verifier.initVerify(ed448KeyPair.getPublic()); // InvalidKeyException
 ```
 
-Đây là **mã minh họa một ca lỗi**, giả sử đã có `ed448KeyPair`; khi chạy thật phải tách test lỗi ra khỏi happy path.
+This is **code illustrating an error case**, assuming `ed448KeyPair` exists; in real tests, isolate error cases from the happy path.
 
-### 4.2. Đúng Ed25519 nhưng sai public key
+### 4.2. Valid Ed25519 but Wrong Public Key
 
-Giả sử Alice ký bằng `alice.getPrivate()`; Bob lại xác minh bằng `anotherEd25519.getPublic()` của cặp khóa khác. Cả hai public keys đều là Ed25519 hợp lệ. Quá trình `initVerify` vẫn có thể thành công, nhưng chữ ký không khớp thì `verify(signature)` trả về **`false`**.
+Suppose Alice signs with `alice.getPrivate()`; Bob verifies with `anotherEd25519.getPublic()` from a different key pair. Both public keys are valid Ed25519 keys. `initVerify` can still succeed, yet the signature does not match, so `verify(signature)` returns **`false`**.
 
-Đây là test quan trọng để phát hiện:
-- Nhầm tenant/user hoặc key-id trong kho khóa.
-- Sử dụng khóa từ phiên trước/sau khi xoay vòng khóa.
-- Gắn public key đúng thuật toán nhưng sai danh tính.
+This is a critical test to catch:
+- Mixing up tenants/users or key IDs in a keystore.
+- Using a key from before/after key rotation.
+- Binding a public key with the right algorithm yet wrong identity.
 
-**Thành công với đúng thuật toán chưa đồng nghĩa đúng người ký**: cần thêm mapping key-id → public key tin cậy, bảo vệ mapping và kiểm soát lifecycle, revocation và rotation.
+**Succeeding with the right algorithm does not mean the right signer**: you also need a key-id → trusted public key mapping, protection of that mapping, and lifecycle, revocation, and rotation controls.
 
-### 4.3. Nhầm chiều ký/xác minh
+### 4.3. Mixing Up Signing/Verifying Directions
 
-- `Signature.initSign(...)` cần `PrivateKey`; `initVerify(...)` cần `PublicKey`.
-- Không thể ký hợp lệ bằng public key hoặc xác minh bằng private key chỉ nhờ ép kiểu Java.
-- Không chuyển Ed25519 sang X25519 bằng cách cast hay đổi chuỗi `algorithm` trong Java.
-- Không xem `getAlgorithm()` là bộ kiểm tra bảo mật duy nhất; hãy kiểm tra loại key, tham số curve, nguồn tin cậy và thao tác ký/xác minh thực.
+- `Signature.initSign(...)` requires a `PrivateKey`; `initVerify(...)` requires a `PublicKey`.
+- You cannot validly sign with a public key or verify with a private key simply via Java casts.
+- Never convert Ed25519 to X25519 by casting or changing the `algorithm` string in Java.
+- Never rely on `getAlgorithm()` as the sole security check; verify key type, curve parameters, trust origin, and actual signing/verifying operations.
 
-## 5. Nhóm kiểm thử 2: dữ liệu cắt cụt hoặc sai cấu trúc
+## 5. Test Group 2: Truncated or Malformed Data
 
-Có ba lớp dữ liệu khác nhau có thể bị cắt cụt:
+Three distinct layers of data can be truncated:
 
-| Dữ liệu bị cắt | Dấu hiệu | Cơ chế kiểm tra đúng |
+| Truncated Data | Symptoms | Proper Checking Mechanism |
 | --- | --- | --- |
-| **Signature** Ed25519 | Mất byte cuối/giữa, chữ ký không đủ cấu trúc hoặc không xác minh được | `Signature.verify` trả `false` **hoặc ném `SignatureException`** với chữ ký malformed |
-| **Public key SPKI** | ASN.1 DER bị thiếu byte, length field không khớp, OID/bit string hỏng | `KeyFactory.generatePublic(new X509EncodedKeySpec(...))` thường ném `InvalidKeySpecException` |
-| **Private key PKCS#8** | Thiếu byte payload, cấu trúc ASN.1 bị hỏng | `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(...))` thường ném `InvalidKeySpecException` |
-| **Message bytes** | Thiếu phần thông điệp mà chữ ký đã bao phủ | Nếu bytes mới khác bytes đã ký, `verify` phải thất bại; về xác suất mật mã, không có lý do gì để chấp nhận chữ ký cũ |
+| Ed25519 **Signature** | Missing trailing/middle byte, incomplete structure or fails verification | `Signature.verify` returns `false` **or throws `SignatureException`** for malformed signatures |
+| **SPKI Public Key** | ASN.1 DER missing bytes, mismatched length field, broken OID/bit string | `KeyFactory.generatePublic(new X509EncodedKeySpec(...))` typically throws `InvalidKeySpecException` |
+| **PKCS#8 Private Key** | Missing payload bytes, corrupted ASN.1 structure | `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(...))` typically throws `InvalidKeySpecException` |
+| **Message bytes** | Missing portion of the message covered by the signature | When new bytes differ from signed bytes, `verify` must fail; cryptographically, there is no reason to accept the old signature |
 
-### 5.1. Trường hợp chữ ký dài sai
+### 5.1. Wrong Signature Length Cases
 
-Theo RFC 8032, chữ ký Ed25519 chuẩn có **64 byte**, chữ ký Ed448 chuẩn có **114 byte**. Tuy nhiên lỗi length không phải loại lỗi duy nhất: một chữ ký **đúng 64 byte** vẫn có thể sai, và một chuỗi dài 64 byte ngẫu nhiên không chứng minh đã được ký hợp lệ.
+Per RFC 8032, a standard Ed25519 signature is **64 bytes**, and a standard Ed448 signature is **114 bytes**. However, length errors are not the only failure mode: an **exact 64-byte** signature can still be invalid, and a random 64-byte string does not prove valid signing.
 
-Javadoc `Signature.verify(...)` cho phép:
-- Trả **`true`** khi chữ ký đúng.
-- Trả **`false`** khi dữ liệu và chữ ký không xác minh được.
-- Ném **`SignatureException`** nếu chữ ký không đúng encoding/loại hoặc provider không xử lý được dữ liệu.
+The `Signature.verify(...)` Javadoc permits:
+- Returning **`true`** when the signature is valid.
+- Returning **`false`** when the data and signature fail verification.
+- Throwing **`SignatureException`** if the signature has invalid encoding/type or the provider cannot process the data.
 
-Vì thế trong negative test “cắt một byte chữ ký”, **điều kiện pass là input bị từ chối**, không bắt buộc provider nào cũng phải ném đúng `SignatureException`. Bài demo dùng một hàm hỗ trợ coi cả kết quả `false` lẫn `SignatureException` là **không chấp nhận**.
+Therefore, in the negative test "truncate one byte of the signature," **the pass condition is that the input is rejected**, without requiring every provider to throw `SignatureException` specifically. The demo uses a helper that treats both `false` and `SignatureException` as **rejected**.
 
-Trong production, nếu input có format contract cố định, có thể kiểm tra size trước khi gọi provider để báo lỗi giao thức rõ ràng; **không được chỉ dựa vào size thay thế `verify`**.
+In production, if the input has a fixed format contract, you can check size before calling the provider to report clear protocol errors; **never rely on size alone in place of `verify`**.
 
-### 5.2. Trường hợp key DER bị cắt
+### 5.2. Truncated Key DER Cases
 
-Mã ví dụ để dựng dữ liệu bị hỏng:
+Sample code to construct corrupted data:
 
 ```java
 byte[] truncatedPublic =
@@ -174,44 +174,44 @@ byte[] truncatedPrivate =
         Arrays.copyOf(privateDer, privateDer.length - 1);
 ```
 
-Đây là đoạn trong phương thức có sẵn `publicDer`, `privateDer` và import `java.util.Arrays`. Các bytes sau khi cắt thiếu trường cuối/length ASN.1, không còn là khóa DER hợp lệ của ví dụ.
+This snippet belongs inside a method with `publicDer`, `privateDer`, and `import java.util.Arrays`. After truncation, the bytes lack the final field/ASN.1 length and are no longer valid DER keys in the example.
 
-Phải **thử import** bằng đúng định dạng:
+You must **attempt importing** in the proper format:
 - Public: `KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(truncatedPublic))`.
 - Private: `KeyFactory.getInstance("Ed25519").generatePrivate(new PKCS8EncodedKeySpec(truncatedPrivate))`.
 
-Các trường hợp cắt một byte của byte-array do provider trong demo phát ra đã được kiểm tra và bị từ chối bằng `InvalidKeySpecException`. Một parser/provider khác có thể báo chi tiết lỗi khác; giữ nguyên nguyên tắc **không sử dụng khóa lỗi** và **không tự bù những byte còn thiếu**.
+Truncating one byte from the provider-generated byte arrays in the demo was tested and rejected with `InvalidKeySpecException`. Another parser/provider may report different error details; uphold the rule of **never using a broken key** and **never padding missing bytes yourself**.
 
-### 5.3. Không lấy raw 32-byte Ed25519 public key làm SPKI
+### 5.3. Do Not Treat Raw 32-Byte Ed25519 Public Key as SPKI
 
-Trong demo, ta trích 32 byte cuối của public DER đã sinh rồi cố đưa vào `X509EncodedKeySpec`. Những bytes đó là phần raw public key của trường hợp mẫu, **không có ASN.1 SubjectPublicKeyInfo wrapper**, nên JDK provider từ chối.
+In the demo, we slice the last 32 bytes of the generated public DER and try passing them into `X509EncodedKeySpec`. Those bytes are the raw public key portion of the sample case, **without the ASN.1 SubjectPublicKeyInfo wrapper**, so the JDK provider rejects them.
 
-Cần tránh suy từ ví dụ rằng “cứ bỏ 12 byte đầu là có một raw key dùng được”. Trong môi trường thật, phải parse encoding ASN.1 đúng chuẩn hoặc dùng API EdEC chuyên biệt theo format nguồn; **không tự bóc DER bằng độ lệch giả định**.
+Avoid concluding from the example that "dropping the first 12 bytes gives a usable raw key." In real environments, parse ASN.1 encodings properly per standard or use dedicated EdEC APIs according to the source format; **never strip DER by an assumed offset**.
 
-### 5.4. Không tự sửa dữ liệu hỏng
+### 5.4. Do Not Auto-Repair Corrupted Data
 
-Khi nhận key/signature cắt cụt, không:
-- Nối thêm byte `0` cho đủ độ dài.
-- Bỏ bớt byte cuối “cho vừa 32/64 byte”.
-- Bỏ qua lỗi `KeyFactory` và thử thêm format khác không do protocol cho phép.
-- Chấp nhận chữ ký chỉ vì header, curve name hay size trông hợp lệ.
-- Cho phép xử lý tiếp một thông điệp chưa xác minh như dữ liệu đã tin cậy.
+When receiving a truncated key/signature, do not:
+- Append `0` bytes to reach the expected length.
+- Trim trailing bytes "to fit 32/64 bytes."
+- Ignore `KeyFactory` errors and try another format not allowed by the protocol.
+- Accept a signature just because the header, curve name, or size looks valid.
+- Allow an unverified message to proceed as trusted data.
 
-Từ chối rõ ràng và báo **lý do ở mức ứng dụng an toàn**; không công khai toàn bộ khóa bí mật, raw DER nhạy cảm, thông điệp cá nhân hoặc nội dung lỗi nội bộ ra log công cộng.
+Reject clearly and report a **safe application-level reason**; never expose full private keys, sensitive raw DERs, personal messages, or internal error details to public logs.
 
-## 6. Nhóm kiểm thử 3: encoding sai
+## 6. Test Group 3: Wrong Encodings
 
-Từ **encoding** có ít nhất ba nghĩa cần tách biệt:
+The word **encoding** has at least three meanings to keep separate:
 
-1. **Character encoding của thông điệp** (UTF-8, UTF-16LE...) quyết định **bytes được ký**.
-2. **Textual transport encoding** (Base64, Base64URL, hex, PEM armor) quyết định cách chuyển bytes thành chuỗi để lưu/truyền.
-3. **Key structure encoding** (X.509 SPKI, PKCS#8 DER, raw key material) quyết định **ý nghĩa của byte-array sau khi giải mã vận chuyển**.
+1. **Message character encoding** (UTF-8, UTF-16LE...) determines **the bytes being signed**.
+2. **Textual transport encoding** (Base64, Base64URL, hex, PEM armor) determines how bytes are turned into strings for storage/transit.
+3. **Key structure encoding** (X.509 SPKI, PKCS#8 DER, raw key material) determines **the meaning of the byte array after transport decoding**.
 
-Một đoạn mã có thể giải mã Base64 thành công nhưng vẫn đưa bytes **không phải SPKI** cho `X509EncodedKeySpec`. Ngược lại, một public key đúng SPKI có thể bị truyền sai Base64 alphabet hoặc cắt chuỗi khi lưu làm parser không nhận được dữ liệu ban đầu.
+Code can decode Base64 cleanly yet still pass bytes that are **not SPKI** to `X509EncodedKeySpec`. Conversely, a valid SPKI public key can be transmitted with the wrong Base64 alphabet or truncated as a string during storage, preventing the parser from recovering the original data.
 
-### 6.1. Sai charset của thông điệp
+### 6.1. Wrong Message Charset
 
-EdDSA ký **byte sequence**, không ký khái niệm “một String nhìn giống nhau”:
+EdDSA signs a **byte sequence**, not an abstract concept of "two Strings that look alike":
 
 ```java
 String message = "Xin chao, Viet Nam";
@@ -219,24 +219,24 @@ byte[] utf8 = message.getBytes(StandardCharsets.UTF_8);
 byte[] utf16le = message.getBytes(StandardCharsets.UTF_16LE);
 ```
 
-Vì `utf8` khác `utf16le`, chữ ký tạo từ `utf8` không thể được xác minh như thể ký `utf16le`. Ví dụ đầy đủ in:
+Because `utf8` differs from `utf16le`, a signature created from `utf8` cannot be verified as if `utf16le` were signed. The full example prints:
 
 ```text
 UTF-16LE reinterpretation accepted: false
 ```
 
-Không dùng `text.getBytes()` không chỉ định charset, hoặc `new String(bytes)` không chỉ định charset khi cần tính nhất quán giao thức. Hãy dùng encoding được hai bên thống nhất **tường minh**, thường là `StandardCharsets.UTF_8`.
+Do not use `text.getBytes()` without specifying a charset, or `new String(bytes)` without specifying a charset when protocol consistency is required. Use an **explicit** encoding agreed upon by both sides, typically `StandardCharsets.UTF_8`.
 
-Với Unicode, ngoài charset còn có các vấn đề:
-- Các chuỗi nhìn giống nhau có thể có **normalization khác nhau** (ví dụ ký tự dựng sẵn so với chữ + combining mark).
-- Line ending `\n` so với `\r\n`, BOM có/không có, khoảng trắng cuối dòng, thêm dấu xuống dòng khi serialize, JSON có cách escape khác nhau.
-- Nếu protocol ký dữ liệu văn bản đã chuẩn hóa, **phải đặc tả bước chuẩn hóa trước khi ký** và áp dụng cùng một quy tắc ở hai phía. Đừng âm thầm `trim()`, `strip()`, `replace(...)` trong luồng xác minh nếu bên ký không dùng cùng bước đó.
+With Unicode, beyond charset, there are also issues such as:
+- Visually identical strings can have **different normalization** (e.g., precomposed characters vs. base letter + combining mark).
+- Line endings `\n` vs. `\r\n`, presence/absence of BOM, trailing whitespace, added newlines during serialization, or JSON escaping differences.
+- If a protocol signs normalized text data, **the normalization step must be specified prior to signing** and the exact same rule applied on both sides. Never silently run `trim()`, `strip()`, or `replace(...)` during verification unless the signer applies that exact step.
 
-Tốt nhất là ký **chính xác bytes đã đóng gói theo định dạng canonical được protocol quy định**, không ký “String sau khi tự đoán lại”. Với dữ liệu JSON, XML, HTTP headers hoặc request body, cần quy tắc serialization/canonicalization chính xác; EdDSA không tự canonicalize chúng.
+Ideally, sign **the exact bytes packaged in the canonical format defined by the protocol**, not a "String reconstructed by guessing." For JSON, XML, HTTP headers, or request bodies, exact serialization/canonicalization rules are required; EdDSA does not canonicalize them itself.
 
-### 6.2. Base64 chuẩn và Base64URL
+### 6.2. Standard Base64 and Base64URL
 
-Java cung cấp các codec khác nhau:
+Java provides distinct codecs:
 
 ```java
 Base64.getEncoder();
@@ -246,9 +246,9 @@ Base64.getUrlEncoder();
 Base64.getUrlDecoder();
 ```
 
-Base64 chuẩn dùng các ký tự `+` và `/`. Dạng URL-safe thay bằng `-` và `_`. Không mặc định hai alphabet có thể dùng cùng một decoder.
+Standard Base64 uses `+` and `/`. The URL-safe variant replaces them with `-` and `_`. Never assume the two alphabets share the same decoder.
 
-Ví dụ có kết quả **xác định** vì chọn bytes cố ý tạo ký tự đặc biệt:
+An example with **deterministic** output because bytes were chosen specifically to produce distinguishing characters:
 
 ```java
 byte[] sample = {(byte) 0xfb, (byte) 0xff};
@@ -259,58 +259,58 @@ System.out.println(basic); // +/8=
 System.out.println(url);   // -_8=
 ```
 
-`Base64.getDecoder().decode("-_8=")` ném **`IllegalArgumentException`**. Nhưng với **những bytes ngẫu nhiên khác**, hai bảng chữ cái có thể vô tình tạo cùng một chuỗi nếu chuỗi đó không sử dụng `+ / - _`; do đó **test “nhầm decoder chắc chắn thất bại” phải chọn dữ liệu có ký tự phân biệt**, hoặc kiểm tra protocol chỉ chấp nhận alphabet được quy định.
+`Base64.getDecoder().decode("-_8=")` throws **`IllegalArgumentException`**. However, for **other random bytes**, the two alphabets may coincidentally produce the exact same string if it never uses `+ / - _`; therefore, **a test verifying "wrong decoder definitely fails" must pick input containing distinguishing characters**, or enforce protocol rules accepting only the prescribed alphabet.
 
-Một điểm khác: Base64 decoder chuẩn trong Java **có thể chấp nhận chuỗi thiếu padding `=`** ở một số dạng hợp lệ. Vì vậy không dùng cách “bỏ dấu `=` cuối để chắc chắn có exception” làm negative test. Chọn input lỗi một cách xác định, hoặc dùng validation về canonical form theo hợp đồng hệ thống.
+Another point: Java's standard Base64 decoder **can accept strings missing `=` padding** in certain valid forms. Therefore, do not use "stripping trailing `=` to guarantee an exception" as a negative test. Choose deterministically invalid input, or validate canonical form per the system contract.
 
-### 6.3. PEM và DER
+### 6.3. PEM and DER
 
-Các nhãn PEM phổ biến:
+Common PEM labels:
 
-| PEM label | Nội dung bên trong (sau Base64 decode) |
+| PEM Label | Inner Content (after Base64 decode) |
 | --- | --- |
-| `-----BEGIN PUBLIC KEY-----` | Thường là X.509 SPKI, có thuật toán và public key |
-| `-----BEGIN PRIVATE KEY-----` | Thường là PKCS#8 private key không mã hóa |
-| `-----BEGIN ENCRYPTED PRIVATE KEY-----` | PKCS#8/related private key container được mã hóa, cần giải mã đúng |
-| `-----BEGIN CERTIFICATE-----` | X.509 certificate, **không** phải chỉ SPKI |
+| `-----BEGIN PUBLIC KEY-----` | Typically X.509 SPKI, containing algorithm and public key |
+| `-----BEGIN PRIVATE KEY-----` | Typically unencrypted PKCS#8 private key |
+| `-----BEGIN ENCRYPTED PRIVATE KEY-----` | Encrypted PKCS#8/related private key container, requiring proper decryption |
+| `-----BEGIN CERTIFICATE-----` | X.509 certificate, **not** just SPKI |
 
-Không đưa nguyên văn dòng `-----BEGIN PUBLIC KEY-----` vào `KeyFactory.generatePublic(new X509EncodedKeySpec(...))`. Trước hết parser PEM cần kiểm tra header/footer, loại xuống dòng đúng chuẩn, Base64 decode thành DER rồi mới gọi `KeyFactory`. Không nên dùng `Base64.getMimeDecoder()` trên toàn bộ text PEM một cách mù quáng: MIME decoder có chính sách bỏ qua ký tự ngoài bảng chữ cái, dễ làm bạn bỏ qua dữ liệu/framing không hợp lệ. Ưu tiên một PEM parser đã được kiểm tra hoặc parser chặt chẽ có validation rõ ràng.
+Do not pass the literal `-----BEGIN PUBLIC KEY-----` lines into `KeyFactory.generatePublic(new X509EncodedKeySpec(...))`. First, a PEM parser must check headers/footers, strip newlines properly, Base64-decode to DER, and only then invoke `KeyFactory`. Do not blindly run `Base64.getMimeDecoder()` over entire PEM text: the MIME decoder ignores non-alphabet characters by policy, easily masking invalid data or framing. Prefer a vetted PEM parser or a strict parser with explicit validation.
 
-**Base64 không phải mã hóa bí mật (encryption)**; chuyển private key thành Base64 không bảo vệ nó. Không ghi private key, seed EdEC hoặc PKCS#8 bytes vào log, console, URL hoặc file không được bảo vệ.
+**Base64 is not encryption**; encoding a private key as Base64 does not protect it. Never write private keys, EdEC seeds, or PKCS#8 bytes to logs, consoles, URLs, or unprotected files.
 
-## 7. Bản đồ lỗi và chiến lược fail-closed
+## 7. Error Map and Fail-Closed Strategy
 
-| Đầu vào lỗi | Chỗ phát hiện phổ biến | Kết quả nên xử lý |
+| Invalid Input | Common Detection Point | Recommended Handling |
 | --- | --- | --- |
-| Ed448/X25519 public key đưa vào Ed25519 verifier | `Signature.initVerify` | Thường là `InvalidKeyException` → từ chối |
-| Public key Ed25519 khác cặp | `Signature.verify` | `false` → từ chối, không thử ký lại |
-| Signature bị sửa/cắt thiếu byte | `Signature.verify` | `false` **hoặc** `SignatureException` → từ chối |
-| X.509 DER không hợp lệ | `KeyFactory.generatePublic` | `InvalidKeySpecException` → từ chối |
-| PKCS#8 DER không hợp lệ | `KeyFactory.generatePrivate` | `InvalidKeySpecException` → từ chối |
-| Base64 alphabet sai / ký tự lỗi | `Base64.Decoder.decode` | `IllegalArgumentException` → từ chối |
-| Đã decode Base64, nhưng bên trong là raw bytes thay vì DER | `KeyFactory` | `InvalidKeySpecException` → từ chối |
-| Dữ liệu ký bằng UTF-8 nhưng kiểm chứng bằng UTF-16LE | `Signature.verify` | `false` nếu dữ liệu bytes khác |
-| Thuật toán không được cấu hình trong JCA provider | `KeyPairGenerator` / `Signature` / `KeyFactory` | `NoSuchAlgorithmException` → báo cấu hình, không downgrade tự động |
+| Ed448/X25519 public key passed to Ed25519 verifier | `Signature.initVerify` | Typically `InvalidKeyException` → reject |
+| Ed25519 public key from different pair | `Signature.verify` | `false` → reject, do not retry signing |
+| Modified/truncated signature missing bytes | `Signature.verify` | `false` **or** `SignatureException` → reject |
+| Invalid X.509 DER | `KeyFactory.generatePublic` | `InvalidKeySpecException` → reject |
+| Invalid PKCS#8 DER | `KeyFactory.generatePrivate` | `InvalidKeySpecException` → reject |
+| Wrong Base64 alphabet / invalid characters | `Base64.Decoder.decode` | `IllegalArgumentException` → reject |
+| Base64 decoded, yet inner bytes are raw instead of DER | `KeyFactory` | `InvalidKeySpecException` → reject |
+| Signed in UTF-8 yet verified in UTF-16LE | `Signature.verify` | `false` when byte sequences differ |
+| Algorithm not configured in JCA provider | `KeyPairGenerator` / `Signature` / `KeyFactory` | `NoSuchAlgorithmException` → report configuration error, never auto-downgrade |
 
-**Phân biệt lỗi hình thức và lỗi mật mã:** `InvalidKeySpecException` là vấn đề parse/import key, `InvalidKeyException` là vấn đề key dùng sai ở một thao tác, `SignatureException` có thể là lỗi ký/xác minh hoặc chữ ký malformed, còn `verify == false` nghĩa chữ ký không khớp. Không gom tất cả thành “public key không đúng” khi cần debug nội bộ; nhưng API ngoài có thể trả lỗi tổng quát để không lộ thông tin nhạy cảm.
+**Distinguish structural errors from cryptographic errors:** `InvalidKeySpecException` is a key parse/import issue, `InvalidKeyException` is using the wrong key for an operation, `SignatureException` may be a signing/verifying error or malformed signature, while `verify == false` means the signature does not match. Do not lump everything into "invalid public key" for internal debugging; however, external APIs can return a generic error to avoid leaking sensitive details.
 
-Một hàm kiểm chứng tốt trả về “không hợp lệ” **hoặc phát lỗi được xử lý an toàn** khi gặp dữ liệu sai; không có đường nào dùng dữ liệu đã bị từ chối như đã xác minh.
+A solid verification function returns "invalid" **or raises a safely handled error** upon bad data; there must be no path where rejected data proceeds as verified.
 
-**Không dùng `catch (Exception e) { return true; }`**, không thử fallback sang thuật toán yếu, và không bỏ qua signature verification chỉ vì parser đã đọc được public key.
+**Never write `catch (Exception e) { return true; }`**, never fall back to weak algorithms, and never skip signature verification merely because the parser read a public key cleanly.
 
-## 8. Chương trình kiểm thử đầy đủ, chạy được với Java 15
+## 8. Complete Test Program, Runnable on Java 15
 
-Chương trình tạo khóa Ed25519, Ed448 và X25519 **ở runtime**, không ghi private key ra stdout. Nó kiểm tra:
+The program generates Ed25519, Ed448, and X25519 keys **at runtime** without printing private keys to stdout. It checks:
 
-1. Chữ ký Ed25519 đúng.
-2. Khóa Ed25519 khác cặp và thông điệp bị sửa.
-3. UTF-8 so với UTF-16LE.
-4. Ed448/X25519 public keys đưa nhầm vào Ed25519 verifier.
-5. Chữ ký bị cắt một byte.
-6. Import lại SPKI/PKCS#8 đúng, rồi thử hai dạng DER bị cắt và raw public bytes bị gắn nhãn X.509.
-7. Base64 round-trip đúng; một ca cố ý dùng sai decoder.
+1. Valid Ed25519 signature.
+2. Different-pair Ed25519 key and modified message.
+3. UTF-8 vs. UTF-16LE.
+4. Ed448/X25519 public keys mistakenly passed to an Ed25519 verifier.
+5. Signature truncated by one byte.
+6. Valid SPKI/PKCS#8 re-import, then both truncated DERs and raw public bytes labeled as X.509.
+7. Valid Base64 round-trip; a case intentionally using the wrong decoder.
 
-Lưu tệp đúng tên **`EdEcNegativeTests.java`**:
+Save the file as **`EdEcNegativeTests.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -420,7 +420,7 @@ public final class EdEcNegativeTests {
         try {
             return verifier.verify(sig);
         } catch (SignatureException malformedSignature) {
-            // Dữ liệu chữ ký sai: từ chối, không coi là thành công.
+            // Invalid signature data: reject, do not treat as success.
             return false;
         }
     }
@@ -455,14 +455,14 @@ public final class EdEcNegativeTests {
 }
 ```
 
-**Biên dịch và chạy** (không cần thư viện ngoài, với JDK hỗ trợ Java 15):
+**Compile and run** (no external libraries required, with a JDK supporting Java 15):
 
 ```bash
 javac --release 15 EdEcNegativeTests.java
 java EdEcNegativeTests
 ```
 
-**Stdout chính xác của chương trình trên JDK đã kiểm thử:**
+**Exact stdout of the program on the tested JDK:**
 
 ```text
 Ed25519 valid: true
@@ -482,50 +482,50 @@ URL Base64 alphabet: -_8=
 URL Base64 with basic decoder rejected: true
 ```
 
-Chương trình đã được **biên dịch với `javac --release 15` và thực thi thực tế trên JDK hiện đại**; toàn bộ 15 dòng kết quả được kiểm tra. Public/private key, chữ ký và signature bytes được sinh ngẫu nhiên nhưng chương trình **không in chúng**, chỉ in các kết quả boolean và hai Base64 strings cố định, nên output ổn định.
+The program was **compiled with `javac --release 15` and actually executed on a modern JDK**; all 15 output lines were verified. Public/private keys and signature bytes are randomly generated yet the program **never prints them**, printing only boolean results and two fixed Base64 strings, keeping stdout deterministic.
 
-### 8.1. Vì sao các helper không nuốt lỗi theo hướng nguy hiểm?
+### 8.1. Why Don't the Helpers Swallow Errors Dangerously?
 
-- `verify(...)` chỉ biến **`SignatureException` liên quan xử lý signature** thành `false`. Nếu public key không hợp lệ ở `initVerify`, `InvalidKeyException` vẫn được truyền ra cho caller. Điều này giúp phân biệt sai chữ ký với sai key type trong bài kiểm thử.
-- `wrongKeyRejected(...)` bắt riêng `InvalidKeyException` và coi input sai loại **bị từ chối**. Với provider trả `false` thay vì ném một lỗi do key không thích hợp, phép kiểm cũng không đánh dấu nó là hợp lệ.
-- `badPublicKeyRejected(...)`/`badPrivateKeyRejected(...)` chỉ đánh dấu pass khi KeyFactory **thực sự từ chối bytes lỗi**. Nếu parser lại chấp nhận bytes bị sửa/cắt, bài test sẽ in `false` và cần điều tra.
-- `Arrays.copyOf(...)` dựng test data **không sửa mảng khóa/chữ ký gốc**. Điều đó giúp đối chiếu happy path và negative path độc lập.
-- `Base64.getDecoder()` được dùng đúng khi mã hóa bằng `Base64.getEncoder()`. Ca sai decoder dùng bytes cố tình sinh ký tự `+ / - _` để kết quả chắc chắn phân biệt.
+- `verify(...)` converts only **`SignatureException` related to signature processing** into `false`. If a public key is invalid at `initVerify`, `InvalidKeyException` still propagates to the caller. This separates bad signatures from wrong key types in tests.
+- `wrongKeyRejected(...)` specifically catches `InvalidKeyException` and treats wrong-type input as **rejected**. For providers returning `false` instead of throwing an error on an incompatible key, the check also does not mark it valid.
+- `badPublicKeyRejected(...)`/`badPrivateKeyRejected(...)` mark pass only when `KeyFactory` **actually rejects the malformed bytes**. If the parser accepts modified/truncated bytes, the test prints `false` and demands investigation.
+- `Arrays.copyOf(...)` builds test data **without mutating the original key/signature arrays**. That keeps happy-path and negative-path checks independent.
+- `Base64.getDecoder()` is properly matched with `Base64.getEncoder()`. The wrong-decoder case uses bytes chosen to emit `+ / - _` characters so results deterministically diverge.
 
-**Vì sao không in private key vào console để kiểm tra?** In khóa bí mật làm rò rỉ key material. Dù đây là chương trình demo, thay vì đối chiếu bytes khóa bí mật, ta dùng **hành vi ký/xác minh và key import** để kiểm tra tương thích.
+**Why not print the private key to the console to verify?** Printing secret keys leaks key material. Even in a demo program, instead of comparing secret key bytes, we use **signing/verifying behavior and key imports** to verify compatibility.
 
-### 8.2. Tại sao ca chữ ký cắt cụt không in loại ngoại lệ cụ thể?
+### 8.2. Why Doesn't the Truncated-Signature Case Print a Specific Exception Class?
 
-Theo hợp đồng JCA, provider được báo `SignatureException` với chữ ký sai encoding/type. Một số đường xác minh có thể trả `false`. Hàm `verify(...)` chấp nhận cả hai kết quả theo nguyên tắc **fail closed**: không bao giờ kết luận dữ liệu bị cắt là hợp lệ. Nếu hệ thống của bạn cần phân biệt phục vụ telemetry, hãy ghi lý do lỗi an toàn ở tầng riêng mà không tiết lộ dữ liệu nhạy cảm; **không viết test phụ thuộc vào một exception message hoặc class nội bộ của provider**.
+Under the JCA contract, a provider is allowed to report `SignatureException` for signatures with wrong encoding/type. Some verification paths may return `false`. The `verify(...)` helper accepts both outcomes per the **fail-closed** principle: never conclude truncated data is valid. If your system needs to distinguish them for telemetry, log safe error reasons in a separate layer without exposing sensitive data; **never write tests depending on a specific provider exception message or internal class**.
 
-### 8.3. Vì sao có cả wrong key type và wrong public key?
+### 8.3. Why Include Both Wrong Key Type and Wrong Public Key?
 
-- `wrongKeyRejected(ed448.getPublic(), ...)` / `wrongKeyRejected(x25519.getPublic(), ...)`: sai **loại/đường cong**.
-- `verify(other.getPublic(), ...)`: **đúng loại Ed25519**, nhưng public key **không khớp với private key ký**. Đây là hai lớp lỗi khác nhau, và cần cả hai loại test trong hệ thống đa người dùng hoặc xoay vòng khóa.
+- `wrongKeyRejected(ed448.getPublic(), ...)` / `wrongKeyRejected(x25519.getPublic(), ...)`: wrong **type/curve**.
+- `verify(other.getPublic(), ...)`: **valid Ed25519 type**, yet the public key **does not match the signing private key**. These are two separate failure classes, and both test types are needed in multi-user or key-rotating systems.
 
-Không được “chữa” lỗi loại 2 bằng cách thử lần lượt mọi public key trong hệ thống để tìm một key nhận chữ ký rồi tự động gắn danh tính: cần phân định key-id, ownership, trust và chính sách xử lý theo application protocol.
+Never "fix" class 2 failures by looping through every public key in the system to find one that accepts the signature and automatically assigning identity: you must enforce key-id, ownership, trust, and processing policies per the application protocol.
 
-## 9. Áp dụng trong API thật: pipeline tiếp nhận an toàn
+## 9. Applying in Real APIs: Safe Ingestion Pipeline
 
-Một pipeline import và verify có thể tổ chức:
+An import and verification pipeline can be organized as:
 
 ```text
-Nhận request (size limit, content type, version, key-id)
+Receive request (size limit, content type, version, key-id)
              |
              v
-Kiểm tra length / framing / định dạng truyền tải
+Check length / framing / transport format
              |
              v
-Base64 hoặc Base64URL decode đúng chuẩn giao thức
+Protocol-compliant Base64 or Base64URL decode
              |
              v
-Nếu có key bytes: parse bằng KeyFactory + đúng spec (SPKI/PKCS#8)
+If key bytes present: parse with KeyFactory + right spec (SPKI/PKCS#8)
              |
              v
-Xác minh thuật toán/curve và chọn trusted public key theo key-id
+Verify algorithm/curve and select trusted public key by key-id
              |
              v
-Canonical bytes của message theo protocol (UTF-8, serialization...)
+Canonical message bytes per protocol (UTF-8, serialization...)
              |
              v
 Signature.getInstance("Ed25519") -> initVerify -> update -> verify
@@ -534,126 +534,126 @@ Signature.getInstance("Ed25519") -> initVerify -> update -> verify
         |         |
       true       false / exception
         |         |
-   Chấp nhận      Từ chối
-   nếu đủ         không dùng dữ liệu
-   quyền          như đã xác thực
+    Accept       Reject
+  if authorized  do not treat data
+                 as authenticated
 ```
 
-**Khuyến nghị triển khai:**
+**Implementation recommendations:**
 
-- Đặt giới hạn kích thước cho **request, base64 string, DER blob và message** trước khi cấp phát bộ nhớ lớn; phát hiện chiều dài bất thường. Với Ed25519, signature chuẩn là 64 byte nhưng **key DER không bị ràng buộc bởi ngưỡng 32 byte**.
-- Tách **lỗi parse** khỏi **lỗi verify** để vận hành nội bộ, nhưng API ngoài có thể trả thông báo chung nhằm tránh lộ thông tin về danh tính/key registry.
-- Chọn thuật toán từ **policy đã cho phép** (ví dụ phiên bản giao thức cố định là Ed25519), không tin trường `"alg"` trong input mà tự động dùng thuật toán bất kỳ.
-- Dùng một **trusted public-key registry**; kiểm soát key-id, người sở hữu, vòng đời, expiration, rotation và revocation. Nếu đầu vào tự cung cấp cả message, chữ ký và “public key để kiểm tra”, `verify == true` **không chứng minh danh tính được mong đợi**.
-- Trong hệ thống có nhiều cách serialization, xác định canonical bytes rõ ràng trước khi ký hoặc xác minh. Không thay đổi bytes bằng thao tác “sửa cho giống” sau khi xác minh thất bại.
-- Không log private signing key, seed, PKCS#8, bí mật HSM, token hay thông điệp nhạy cảm. Với public key cũng cần cân nhắc chính sách dữ liệu và danh tính liên quan.
-- Luôn có **happy path** và **negative path** trong CI: kiểm tra key đúng, key sai curve, key khác cặp, chữ ký sai/truncated, key DER malformed, Base64 sai alphabet, nội dung sai charset.
-- Sử dụng test độc lập theo JDK/provider thực tế, nhất là khi tích hợp HSM hoặc provider bên thứ ba; cùng một input xấu có thể dẫn tới **các kiểu lỗi khác nhau**, nhưng không được đi qua nhánh xác minh thành công.
+- Set size limits on **requests, Base64 strings, DER blobs, and messages** before large memory allocations; detect abnormal lengths early. For Ed25519, standard signatures are 64 bytes, yet **key DER is not bounded by a 32-byte threshold**.
+- Separate **parse errors** from **verification failures** for internal operations, while external APIs can return generic messages to avoid leaking identity/key-registry information.
+- Select the algorithm from an **approved policy** (e.g., a protocol version pinned to Ed25519); never trust an `"alg"` field in input to dynamically pick an arbitrary algorithm.
+- Use a **trusted public-key registry**; manage key IDs, owners, lifecycle, expiration, rotation, and revocation. If input supplies the message, signature, and "public key to check," `verify == true` **does not prove the expected identity**.
+- In systems with multiple serializations, define exact canonical bytes before signing or verifying. Never mutate bytes by "fixing them to match" after verification fails.
+- Never log private signing keys, seeds, PKCS#8, HSM secrets, tokens, or sensitive messages. For public keys as well, consider data and identity policies.
+- Always include **happy path** and **negative path** tests in CI: valid key, wrong-curve key, different-pair key, invalid/truncated signature, malformed key DER, wrong Base64 alphabet, wrong content charset.
+- Run independent tests against the real target JDK/provider, especially when integrating HSMs or third-party providers; the same bad input may trigger **different error types**, yet must never take the successful verification branch.
 
-## 10. Đối chiếu các biến thể EdEC và encoding thường thấy
+## 10. Comparing Commonly Seen EdEC Variants and Encodings
 
-### Ed25519 và Ed448
+### Ed25519 and Ed448
 
-- Ed25519 và Ed448 đều thuộc EdDSA nhưng dùng **parameter sets khác nhau**, không hoán đổi public/private key.
-- Chữ ký chuẩn: **Ed25519 = 64 byte**, **Ed448 = 114 byte**. Kích thước này áp dụng cho **raw signature bytes**, không áp dụng cho mọi bản ghi PEM/ASN.1 bao quanh.
-- Để kiểm tra Ed448, dùng `KeyPairGenerator.getInstance("Ed448")`, `Signature.getInstance("Ed448")` và đúng public key Ed448. Không dùng `Signature.getInstance("Ed25519")` rồi cố tự rút/ngắt signature Ed448 thành 64 byte.
-- Các biến thể domain/context/prehash (nếu protocol có quy định) phải được xử lý đúng specification và cấu hình EdDSA tương ứng, không tự hash bằng SHA-256 rồi coi đó là Ed25519ph.
+- Ed25519 and Ed448 both belong to EdDSA yet use **different parameter sets**; public/private keys are not interchangeable.
+- Standard signatures: **Ed25519 = 64 bytes**, **Ed448 = 114 bytes**. These sizes apply to **raw signature bytes**, not arbitrary wrapping PEM/ASN.1 records.
+- To verify Ed448, use `KeyPairGenerator.getInstance("Ed448")`, `Signature.getInstance("Ed448")`, and the right Ed448 public key. Do not use `Signature.getInstance("Ed25519")` and try to truncate/slice an Ed448 signature down to 64 bytes.
+- Domain/context/prehash variants (if prescribed by the protocol) must be handled per the exact specification and matching EdDSA configuration; do not hash manually with SHA-256 and treat it as Ed25519ph.
 
-### EdEC so với XEC
+### EdEC vs. XEC
 
-- `EdECPublicKey` / `EdECPrivateKey` dành cho **EdDSA**.
-- `XECPublicKey` / `XECPrivateKey` dành cho họ **XDH/X25519/X448**, không phải verifier của Ed25519.
-- `NamedParameterSpec.ED25519`, `ED448` dùng cho EdEC; `X25519`, `X448` cho XDH. Các tên gần nhau không có nghĩa key exchange và signature là hai cách diễn giải cùng một public key object.
-- Không viết converter thủ công từ EdEC point sang XEC point rồi tin rằng key tương ứng hoặc mô hình an toàn không thay đổi. Nếu một giao thức đặc biệt yêu cầu chuyển đổi được chuẩn hóa, đó là một vấn đề độc lập cần đặc tả và test vector riêng.
+- `EdECPublicKey` / `EdECPrivateKey` are for **EdDSA**.
+- `XECPublicKey` / `XECPrivateKey` are for the **XDH/X25519/X448** family, not Ed25519 verifiers.
+- `NamedParameterSpec.ED25519`, `ED448` are for EdEC; `X25519`, `X448` are for XDH. Similar names do not mean key exchange and signatures are two interpretations of the same public key object.
+- Never write manual converters from EdEC points to XEC points and assume the keys correspond or the security model stays unchanged. If a specialized protocol mandates standardized conversion, that is an independent problem requiring its own specification and test vectors.
 
-### Kiểu lỗi Java thường nhìn thấy
+### Java Error Types Commonly Encountered
 
-| API/đối tượng | Lỗi thường gặp | Điểm cần kiểm tra |
+| API/Object | Common Error | What to Check |
 | --- | --- | --- |
-| `KeyPairGenerator.getInstance("Ed25519")` | `NoSuchAlgorithmException` | Provider/algorithm registry của runtime |
-| `Signature.initSign(privateKey)` | `InvalidKeyException` | Loại private key, curve, policy |
-| `Signature.initVerify(publicKey)` | `InvalidKeyException` | Loại public key, curve và provider |
-| `Signature.verify(signature)` | `false` hoặc `SignatureException` | Message bytes, signature bytes, encoding |
+| `KeyPairGenerator.getInstance("Ed25519")` | `NoSuchAlgorithmException` | Runtime provider/algorithm registry |
+| `Signature.initSign(privateKey)` | `InvalidKeyException` | Private key type, curve, policy |
+| `Signature.initVerify(publicKey)` | `InvalidKeyException` | Public key type, curve, and provider |
+| `Signature.verify(signature)` | `false` or `SignatureException` | Message bytes, signature bytes, encoding |
 | `KeyFactory.generatePublic(X509EncodedKeySpec)` | `InvalidKeySpecException` | SPKI DER, OID, length, key format |
-| `KeyFactory.generatePrivate(PKCS8EncodedKeySpec)` | `InvalidKeySpecException` | PKCS#8 DER, OID, length, quyền xuất khóa |
-| `Base64.Decoder.decode(...)` | `IllegalArgumentException` | Alphabet, ký tự, padding, delimiter |
-| `new String(bytes, charset)` / `String.getBytes(charset)` | Có thể không ném nhưng đổi bytes | Charset, normalization, BOM, newline |
-| `EdECPrivateKey.getBytes()` | `Optional.empty()` có thể xuất hiện | Provider không cho phép xuất key material |
+| `KeyFactory.generatePrivate(PKCS8EncodedKeySpec)` | `InvalidKeySpecException` | PKCS#8 DER, OID, length, key export permissions |
+| `Base64.Decoder.decode(...)` | `IllegalArgumentException` | Alphabet, characters, padding, delimiters |
+| `new String(bytes, charset)` / `String.getBytes(charset)` | May not throw yet alters bytes | Charset, normalization, BOM, newlines |
+| `EdECPrivateKey.getBytes()` | `Optional.empty()` may occur | Provider disallows exporting key material |
 
-Những ngoại lệ này là **hợp đồng API còn phù hợp**, không phải một bảng “mọi provider luôn ném chính xác lỗi đó cho mọi byte lỗi”. Khi viết test portable, ưu tiên kiểm tra **đầu vào không được chấp nhận** và tách lỗi người dùng khỏi lỗi cấu hình/hệ thống.
+These exceptions reflect **still-valid API contracts**, not a table claiming "every provider always throws that exact error for every malformed byte." When writing portable tests, prioritize checking that **bad input is rejected** and separating user input errors from configuration/system errors.
 
-## 11. Những hiểu nhầm phổ biến
+## 11. Common Misconceptions
 
-1. **“Ed25519 và X25519 cùng là 25519 nên dùng chung public key.”** Sai: một cái dành cho chữ ký, một cái dành cho key agreement; các interface và phép toán khác nhau.
-2. **“Ed448 có public key tương tự Ed25519 nên chỉ đổi tên cho verifier.”** Sai: bộ tham số/độ dài/thuật toán khác, phải dùng đúng cặp.
-3. **“Một public key Ed25519 hợp lệ thì xác minh mọi chữ ký Ed25519.”** Sai: phải là public key **tương ứng** với private key đã ký.
-4. **“Chữ ký sai độ dài chắc chắn ném đúng một exception cụ thể.”** Sai: `verify` có thể trả `false` hoặc ném `SignatureException` cho dữ liệu không đúng chuẩn.
-5. **“Chỉ cần đủ 64 byte là chữ ký hợp lệ.”** Sai: kích thước đúng chỉ là điều kiện hình thức, phải verify trên message và trusted public key.
-6. **“Raw Ed25519 public bytes chính là X.509 DER.”** Sai: `X509EncodedKeySpec` cần SubjectPublicKeyInfo.
-7. **“PKCS#8 private key có đúng 32 byte.”** Sai: phần seed có thể là 32 byte nhưng PKCS#8 là cấu trúc có thuật toán/ASN.1 bao quanh.
-8. **“Base64 decode xong là key chắc chắn đúng.”** Sai: Base64 chỉ khôi phục bytes, chưa kiểm tra DER/key validity.
-9. **“Base64 và Base64URL luôn thay thế được.”** Sai: bảng ký tự khác, có những input bị decoder kia từ chối.
-10. **“Bỏ một dấu `=` padding chắc chắn làm decode lỗi.”** Sai: một số chuỗi không cần padding vẫn được decoder Java chấp nhận.
-11. **“UTF-8 và UTF-16LE của cùng String cho cùng chữ ký.”** Sai: bytes khác, EdDSA xác minh trên bytes.
-12. **“Một String nhìn giống nhau sau Unicode normalization thì chữ ký vẫn giống.”** Không được bảo đảm: nếu bytes khác, verification không khớp. Phải chuẩn hóa theo contract hai phía.
-13. **“X.509 SPKI chính là X.509 certificate.”** Sai: SPKI là cấu trúc public key; certificate còn có nhiều trường và chữ ký CA.
-14. **“Dữ liệu cắt cụt có thể bù 0 để chữa rồi thử verify.”** Không: việc tự sửa không có hợp đồng làm thay đổi thông điệp/khóa và có thể mở đường chấp nhận sai.
-15. **“Bắt exception rồi trả true để không làm gián đoạn request.”** Tuyệt đối sai: lỗi chữ ký/key phải đóng luồng xác thực, không bật quyền truy cập.
-16. **“Signature.verify true xác nhận đúng người ký ngay cả khi lấy public key từ request.”** Chưa đủ: phải ràng buộc public key với danh tính đã được xác thực.
+1. **"Ed25519 and X25519 are both 25519, so they share public keys."** False: one is for signatures, one is for key agreement; their interfaces and math differ.
+2. **"Ed448 has a public key similar to Ed25519, so just change the verifier name."** False: parameter sets/lengths/algorithms differ; you must use the matching pair.
+3. **"Any valid Ed25519 public key verifies all Ed25519 signatures."** False: it must be the public key **corresponding** to the signing private key.
+4. **"A wrong-length signature always throws one specific exception."** False: `verify` may return `false` or throw `SignatureException` for non-compliant data.
+5. **"Having 64 bytes is enough for a valid signature."** False: exact length is only a structural precondition; you must verify against the message and trusted public key.
+6. **"Raw Ed25519 public bytes are X.509 DER."** False: `X509EncodedKeySpec` requires SubjectPublicKeyInfo.
+7. **"A PKCS#8 private key is exactly 32 bytes."** False: the seed portion may be 32 bytes, yet PKCS#8 is a structure wrapping it with algorithm/ASN.1 metadata.
+8. **"Once Base64 decoding succeeds, the key is definitely valid."** False: Base64 only recovers bytes; it has not validated DER or key validity.
+9. **"Base64 and Base64URL are always interchangeable."** False: their character tables differ, and certain inputs are rejected by the other decoder.
+10. **"Removing one `=` padding sign guarantees a decode error."** False: Java's decoder still accepts certain unpadded strings.
+11. **"UTF-8 and UTF-16LE of the same String produce the same signature."** False: the bytes differ, and EdDSA verifies over bytes.
+12. **"Two Strings that look identical after Unicode normalization yield identical signatures."** Not guaranteed: if the bytes differ, verification fails. Both sides must normalize per contract.
+13. **"X.509 SPKI is an X.509 certificate."** False: SPKI is a public key structure; a certificate also carries many fields and a CA signature.
+14. **"Truncated data can be fixed by zero-padding and retrying verification."** No: modifying bytes outside a contract alters the message/key and can open the door to false acceptance.
+15. **"Catch exceptions and return true so requests aren't interrupted."** Completely wrong: key/signature errors must close the authentication path, never grant access.
+16. **"`Signature.verify` returning true authenticates the right signer even when taking the public key from the request."** Insufficient: you must bind the public key to an authenticated identity.
 
-## 12. Bài tập tự kiểm tra (có đáp án)
+## 12. Self-Check Exercises (with Answers)
 
-**Câu 1.** Cặp `KeyPairGenerator.getInstance("X25519")` tạo ra key. Gọi `Signature.getInstance("Ed25519").initVerify(xPublic)` có đúng không?
+**Question 1.** `KeyPairGenerator.getInstance("X25519")` generates a key pair. Is calling `Signature.getInstance("Ed25519").initVerify(xPublic)` valid?
 
-**Đáp án:** **Không.** X25519 là khóa thỏa thuận XDH, không phải Ed25519 verifying key. Provider phải từ chối key sai mục đích, thường bằng `InvalidKeyException`.
+**Answer:** **No.** X25519 is an XDH key-agreement key, not an Ed25519 verifying key. The provider must reject a wrong-purpose key, typically with `InvalidKeyException`.
 
-**Câu 2.** Một chữ ký Ed25519 dài 63 byte. Có nên kết luận “không thể verify” mà không chạy provider không?
+**Question 2.** An Ed25519 signature is 63 bytes long. Can we conclude "cannot verify" without running the provider?
 
-**Đáp án:** Theo định dạng chuẩn, Ed25519 chữ ký hợp lệ dài **64 byte**, nên 63 byte là malformed. Ở tầng API, có thể từ chối sớm theo length contract, hoặc để provider từ chối. **Không dự đoán cứng** mọi provider sẽ ném loại exception nào; `verify` có thể trả `false` hoặc ném `SignatureException`.
+**Answer:** Per the standard format, a valid Ed25519 signature is **64 bytes** long, so 63 bytes is malformed. At the API layer, you may reject early per the length contract, or let the provider reject it. **Do not hardcode assumptions** about which exception type every provider throws; `verify` may return `false` or throw `SignatureException`.
 
-**Câu 3.** Key DER public Ed25519 có 44 byte trong môi trường thử. Có thể lấy 32 byte cuối và bọc trong `X509EncodedKeySpec`?
+**Question 3.** An Ed25519 public DER key is 44 bytes in the test environment. Can we take the last 32 bytes and wrap them in `X509EncodedKeySpec`?
 
-**Đáp án:** **Không.** X509EncodedKeySpec cần **toàn bộ SPKI** có AlgorithmIdentifier và BIT STRING. Truyền raw 32 bytes bị coi là sai format. Không giả định mọi DER có cấu trúc/độ dài đúng 44 byte; hãy dùng parser/spec phù hợp.
+**Answer:** **No.** `X509EncodedKeySpec` requires **the full SPKI** with AlgorithmIdentifier and BIT STRING. Passing raw 32 bytes is treated as a format error. Do not assume every DER has a fixed 44-byte structure/length; use proper parsers/specs.
 
-**Câu 4.** Chữ ký tạo trên bytes UTF-8 của `"Xin chao"`; bên nhận kiểm chứng trên UTF-16LE bytes của String giống nhau. Kết quả mong đợi?
+**Question 4.** A signature is created over the UTF-8 bytes of `"Xin chao"`; the receiver verifies over the UTF-16LE bytes of the same String. Expected result?
 
-**Đáp án:** **Không xác minh được** vì byte sequences khác nhau. Cần thống nhất canonical message encoding ở hai phía, thường dùng UTF-8 được chỉ định tường minh.
+**Answer:** **Fails to verify** because the byte sequences differ. Both sides must align on canonical message encoding, typically explicit UTF-8.
 
-**Câu 5.** Base64URL của hai byte `0xfb 0xff` là gì, và Base64 chuẩn của chúng là gì?
+**Question 5.** What is the Base64URL of the two bytes `0xfb 0xff`, and what is their standard Base64?
 
-**Đáp án:** URL-safe là `-_8=`; chuẩn là `+/8=`. Dùng `Base64.getDecoder()` để giải mã `-_8=` sẽ nhận `IllegalArgumentException`.
+**Answer:** URL-safe is `-_8=`; standard is `+/8=`. Calling `Base64.getDecoder()` to decode `-_8=` will raise `IllegalArgumentException`.
 
-**Câu 6.** `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(...))` từ chối bytes bị cắt cụt. Có nên đoán phần bytes còn thiếu từ chiều dài của khóa không?
+**Question 6.** `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(...))` rejects truncated bytes. Should we guess the missing bytes from the key length?
 
-**Đáp án:** **Không.** Khóa đã bị lỗi cấu trúc; từ chối, lấy lại dữ liệu từ nguồn đáng tin và kiểm tra bước truyền/serialization. Không tạo key giả bằng padding.
+**Answer:** **No.** The key is structurally corrupted; reject it, re-fetch data from a trusted source, and inspect transit/serialization steps. Never synthesize bogus keys via padding.
 
-**Câu 7.** Có hai public Ed25519 khác nhau A và B, cả hai parse hợp lệ. Một chữ ký được tạo bởi private A. Dùng public B xác minh phải như thế nào?
+**Question 7.** There are two distinct Ed25519 public keys A and B, both parsing validly. A signature was created by private A. What must happen when verifying with public B?
 
-**Đáp án:** **Thất bại**: đúng thuật toán không có nghĩa đúng cặp. Đây là ca khác với truyền public Ed448/X25519 vào Ed25519 verifier.
+**Answer:** **Fail**: right algorithm does not mean right pair. This is a distinct case from passing an Ed448/X25519 public key into an Ed25519 verifier.
 
-**Câu 8.** Nếu verify chữ ký thành công với public key được lấy trực tiếp từ chính request của người lạ, có thể gắn hành động vào danh tính một người dùng nội bộ không?
+**Question 8.** If a signature verifies cleanly against a public key taken directly from a stranger's request, can the action be attributed to an internal user's identity?
 
-**Đáp án:** **Không** nếu chưa có cơ chế tin cậy ràng buộc public key với danh tính đó. Verification chứng minh tính tương ứng của chữ ký và public key đã cung cấp, không tự kiểm tra trust/identity.
+**Answer:** **No**, unless there is a trust mechanism binding that public key to that identity. Verification proves correspondence between the signature and the supplied public key, without checking trust/identity itself.
 
-**Câu 9.** Bên ký và bên nhận đều UTF-8 nhưng bên nhận tự `trim()` body trước `Signature.update(...)`. An toàn không?
+**Question 9.** Both signer and receiver use UTF-8, yet the receiver calls `trim()` on the body before `Signature.update(...)`. Is this safe?
 
-**Đáp án:** Chỉ đúng nếu **protocol đã quy định chính xác** việc canonicalize như thế và bên ký cũng dùng đúng bytes sau cùng. Tự sửa whitespace ở một phía làm bytes khác, có thể gây verify fail hoặc sai nghĩa dữ liệu.
+**Answer:** Only valid if **the protocol explicitly specifies** such canonicalization and the signer also signs the exact resulting bytes. Modifying whitespace unilaterally on one side changes the bytes, risking verification failure or altering data meaning.
 
-**Tiêu chí đạt:** Bạn phân loại được sai **key type / key pair / key serialization / signature length / message bytes / transport encoding**, dùng JCA/EdEC đúng mục đích và **không bao giờ** coi exception hoặc key import thành công là chữ ký hợp lệ.
+**Passing criteria:** You can classify errors by **key type / key pair / key serialization / signature length / message bytes / transport encoding**, use JCA/EdEC for their intended purposes, and **never** treat an exception or successful key import as a valid signature.
 
-## 13. Nguồn chuẩn còn áp dụng với Java hiện đại
+## 13. Standards Applicable to Modern Java
 
-- [OpenJDK JEP 339 – Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): Ed25519/Ed448 được chuẩn hóa trong Java 15, các interface EdEC và tên thuật toán.
-- [Java SE 15 – `EdECPublicKey`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/interfaces/EdECPublicKey.html): `getParams()`, `getPoint()`, quan hệ với public key.
-- [Java SE 15 – `EdECPrivateKey`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html): `getParams()` và `getBytes()` dạng `Optional`.
-- [Java SE 15 – `NamedParameterSpec`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/spec/NamedParameterSpec.html): các hằng `ED25519`/`ED448` và `X25519`/`X448`.
-- [Java SE 25 – `Signature`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): `initSign`, `initVerify`, `update`, `sign`, `verify` và `SignatureException`.
-- [Java SE 25 – `KeyFactory`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyFactory.html): `generatePublic`/`generatePrivate` và lỗi `InvalidKeySpecException`.
-- [Java SE 25 – `X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html): yêu cầu `SubjectPublicKeyInfo` của public key.
-- [Java SE 25 – `PKCS8EncodedKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): encoded private key theo PKCS#8.
-- [Java SE 25 – `Base64.Decoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.Decoder.html): decoder variants, padding được chấp nhận và `IllegalArgumentException`.
-- [RFC 8032 – Ed25519 và Ed448](https://www.rfc-editor.org/rfc/rfc8032): cấu trúc và kích thước chữ ký, quy tắc EdDSA.
-- [RFC 8410 – Ed25519/Ed448/X25519/X448 Key Encodings](https://www.rfc-editor.org/rfc/rfc8410): OID, SubjectPublicKeyInfo, PKCS#8 và các lỗi format khi import.
-- [RFC 4648 – Base64/Base64URL](https://www.rfc-editor.org/rfc/rfc4648): hai bảng ký tự dùng để truyền binary qua text.
+- [OpenJDK JEP 339 – Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): Ed25519/Ed448 standardized in Java 15, EdEC interfaces, and algorithm names.
+- [Java SE 15 – `EdECPublicKey`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/interfaces/EdECPublicKey.html): `getParams()`, `getPoint()`, relationship to public keys.
+- [Java SE 15 – `EdECPrivateKey`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html): `getParams()` and `Optional` `getBytes()`.
+- [Java SE 15 – `NamedParameterSpec`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/spec/NamedParameterSpec.html): `ED25519`/`ED448` and `X25519`/`X448` constants.
+- [Java SE 25 – `Signature`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): `initSign`, `initVerify`, `update`, `sign`, `verify`, and `SignatureException`.
+- [Java SE 25 – `KeyFactory`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyFactory.html): `generatePublic`/`generatePrivate` and `InvalidKeySpecException`.
+- [Java SE 25 – `X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html): expects public key `SubjectPublicKeyInfo`.
+- [Java SE 25 – `PKCS8EncodedKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): PKCS#8-encoded private keys.
+- [Java SE 25 – `Base64.Decoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.Decoder.html): decoder variants, accepted padding, and `IllegalArgumentException`.
+- [RFC 8032 – Ed25519 and Ed448](https://www.rfc-editor.org/rfc/rfc8032): signature structure and sizes, EdDSA rules.
+- [RFC 8410 – Ed25519/Ed448/X25519/X448 Key Encodings](https://www.rfc-editor.org/rfc/rfc8410): OIDs, SubjectPublicKeyInfo, PKCS#8, and import format errors.
+- [RFC 4648 – Base64/Base64URL](https://www.rfc-editor.org/rfc/rfc4648): two character tables for transporting binary over text.
 
-**Ghi nhớ:** **Kiểm tra đúng loại EdEC, đúng public key, đúng message bytes và đúng encoding** là bốn yêu cầu độc lập. **Cắt cụt hoặc sai format phải bị từ chối**, cho dù lỗi hiện ra dưới dạng `false` hay exception. Bài kiểm thử tốt đánh giá hành vi **fail closed** và không bao giờ nâng dữ liệu chưa được xác minh thành thông tin đáng tin cậy.
+**Remember:** **Checking the right EdEC type, right public key, right message bytes, and right encoding** are four independent requirements. **Truncation or wrong formats must be rejected**, whether the failure surfaces as `false` or an exception. Good tests evaluate **fail-closed** behavior and never promote unverified data to trusted information.

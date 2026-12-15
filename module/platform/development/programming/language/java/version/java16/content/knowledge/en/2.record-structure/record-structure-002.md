@@ -1,38 +1,38 @@
-# Khai báo record header, component và kiểu dữ liệu của component
+# Declaring Record Headers, Components, and Component Data Types
 
-## 1. Bức tranh tổng quan
+## 1. The Big Picture
 
-Trong Java 16, `record` trở thành tính năng chính thức của ngôn ngữ (JEP 395). Đây là cách khai báo lớp dùng để biểu diễn một **tập giá trị có cấu trúc xác định và công khai**. Cú pháp này vẫn là một phần ổn định của Java hiện đại, không yêu cầu `--enable-preview`.
+In Java 16, `record` became an official language feature (JEP 395). It is a class declaration form used to represent a **set of values with a defined and public structure**. This syntax remains a stable part of modern Java and does not require `--enable-preview`.
 
-Ví dụ, khi một API cần trả về mã khóa học, tiêu đề và số bài học:
+For example, when an API needs to return a course code, title, and lesson count:
 
 ```java
 public record CourseSummary(String code, String title, int lessonCount) {}
 ```
 
-Danh sách `(String code, String title, int lessonCount)` được gọi là **record header**. Mỗi cặp kiểu và tên trong danh sách là một **record component**. Các component xác định cấu trúc dữ liệu và tham gia vào API của lớp, từ constructor đến accessor và hành vi so sánh theo giá trị.
+The list `(String code, String title, int lessonCount)` is called the **record header**. Each type-and-name pair in the list is a **record component**. Components define the data structure and participate in the class's API, from constructors to accessors and value-based comparison behavior.
 
-**Mục tiêu bài học:**
+**Lesson objectives:**
 
-- Đọc và viết đúng cú pháp record header, kể cả record không có component.
-- Phân biệt component, field được tạo tự động, tham số constructor và accessor.
-- Chọn kiểu dữ liệu phù hợp cho component: primitive, kiểu tham chiếu, generic, collection, array.
-- Hiểu thứ tự, tên component, varargs và annotation ảnh hưởng ra sao đến hợp đồng API.
-- Tránh các lỗi thường gặp liên quan đến kiểu dữ liệu mutable.
+- Read and write record header syntax accurately, including records with no components.
+- Distinguish components, automatically generated fields, constructor parameters, and accessors.
+- Choose appropriate data types for components: primitives, reference types, generics, collections, arrays.
+- Understand how component order, names, varargs, and annotations affect the API contract.
+- Avoid common mistakes related to mutable data types.
 
-## 2. Cấu trúc một khai báo record
+## 2. Structure of a Record Declaration
 
-Dạng cơ bản:
+Basic form:
 
 ```java
 [modifiers] record RecordName(Type1 component1, Type2 component2, ...) {
-    // Constructor, phương thức và các thành viên hợp lệ (nếu cần)
+    // Constructors, methods, and valid members (if needed)
 }
 ```
 
-Trong đó, `modifiers` là các bổ nghĩa cho lớp phù hợp với phạm vi khai báo, chẳng hạn `public`; `RecordName` là tên kiểu; mỗi component phải có **kiểu và tên**. Dấu ngoặc tròn luôn bắt buộc, kể cả khi không có component.
+Here, `modifiers` are class modifiers appropriate to the declaration scope, such as `public`; `RecordName` is the type name; each component must have a **type and name**. Parentheses are always required, even when there are no components.
 
-Ví dụ:
+Examples:
 
 ```java
 record Pixel(int red, int green, int blue) {}
@@ -42,35 +42,35 @@ record EmptySignal() {}
 record Event(String type, java.time.Instant occurredAt) {}
 ```
 
-| Phần cú pháp | Ý nghĩa | Trong `record Event(String type, Instant occurredAt)` |
+| Syntax Part | Meaning | In `record Event(String type, Instant occurredAt)` |
 | --- | --- | --- |
-| `record` | Khai báo một lớp record. | `record` |
-| Tên record | Định danh kiểu dữ liệu. | `Event` |
-| Record header | Danh sách component theo thứ tự cố định. | `(String type, Instant occurredAt)` |
-| Kiểu của component | Quy định loại giá trị được lưu/đọc. | `String`, `Instant` |
-| Tên component | Đặt tên dữ liệu và accessor. | `type`, `occurredAt` |
-| Record body | Nơi khai báo logic bổ sung khi cần. | `{}` |
+| `record` | Declares a record class. | `record` |
+| Record name | Identifier of the data type. | `Event` |
+| Record header | Component list in a fixed order. | `(String type, Instant occurredAt)` |
+| Component type | Specifies the kind of value stored/read. | `String`, `Instant` |
+| Component name | Names the data and accessor. | `type`, `occurredAt` |
+| Record body | Place to declare additional logic when needed. | `{}` |
 
-Nếu khai báo một record `public` ở mức top-level, đặt nó trong tệp `RecordName.java`. Có thể khai báo record ở mức package-private hoặc lồng trong lớp; ví dụ hoàn chỉnh ở cuối bài dùng record lồng để chạy tất cả trong một tệp.
+If declaring a top-level `public` record, place it in `RecordName.java`. Records can be declared package-private or nested inside a class; the complete example at the end of this lesson uses a nested record to run everything in a single file.
 
-### Record header là một phần của hợp đồng API
+### The Record Header Is Part of the API Contract
 
-Với:
+Given:
 
 ```java
 record Book(String isbn, String title, int pageCount) {}
 ```
 
-Java tạo ra các thành phần về mặt ngữ nghĩa tương đương với:
+Java generates members semantically equivalent to:
 
-| Khả năng | Được suy ra từ header |
+| Capability | Derived from Header |
 | --- | --- |
-| Field lưu dữ liệu | `private final String isbn`, `private final String title`, `private final int pageCount` |
+| Data storage fields | `private final String isbn`, `private final String title`, `private final int pageCount` |
 | Canonical constructor | `Book(String isbn, String title, int pageCount)` |
-| Accessor công khai | `isbn()`, `title()`, `pageCount()` |
-| So sánh và mô tả | `equals(Object)`, `hashCode()`, `toString()` dựa trên các component |
+| Public accessors | `isbn()`, `title()`, `pageCount()` |
+| Comparison and description | `equals(Object)`, `hashCode()`, `toString()` based on the components |
 
-Đây là bảng diễn giải, không phải mã nguồn Java được chép nguyên vào body. Trình biên dịch tự khai báo field và các thành viên cần thiết. Ta không cần tự viết lại chúng cho một record cơ bản.
+This table is an explanation, not Java source code to copy verbatim into the body. The compiler declares the fields and required members automatically. You do not need to write them manually for a basic record.
 
 ```java
 Book book = new Book("978-01", "Java Records", 240);
@@ -80,17 +80,17 @@ System.out.println(book.title());      // Java Records
 System.out.println(book.pageCount());  // 240
 ```
 
-Lưu ý rằng accessor mặc định có tên **trùng tên component**: `title()`, không phải `getTitle()`. Record vẫn là **reference type**; các instance được tạo bằng `new`.
+Note that the default accessor has the **same name as the component**: `title()`, not `getTitle()`. A record is still a **reference type**; instances are created with `new`.
 
-## 3. Component khác field và tham số constructor thế nào?
+## 3. How Do Components Differ from Fields and Constructor Parameters?
 
-Một *record component* là phần khai báo nằm trong header, không phải một field do người viết đặt trực tiếp trong body. Từ một component như `String email`, trình biên dịch cung cấp:
+A *record component* is a declaration in the header, not a field written directly by the developer in the body. From a component such as `String email`, the compiler provides:
 
-1. Một field `private final` dùng lưu giá trị.
-2. Một accessor `public String email()` trả về giá trị field.
-3. Một tham số tương ứng trong canonical constructor.
+1. A `private final` field to store the value.
+2. A `public String email()` accessor returning the field value.
+3. A corresponding parameter in the canonical constructor.
 
-Vì vậy, cùng một tên `email` xuất hiện trong nhiều vai trò có liên quan, nhưng nguồn gốc của chúng là **khai báo component**.
+Thus, the same name `email` appears in multiple related roles, but their origin is the **component declaration**.
 
 ```java
 record Contact(String email) {}
@@ -99,16 +99,16 @@ Contact contact = new Contact("student@example.com");
 String address = contact.email();
 ```
 
-Không được khai báo thêm instance field ngoài các component:
+Additional instance fields outside the components cannot be declared:
 
 ```java
-// Không hợp lệ: thêm trạng thái instance bên ngoài header
+// Invalid: adding instance state outside the header
 // record Contact(String email) {
 //     private String nickname;
 // }
 ```
 
-Ngược lại, `static` field hoặc phương thức tiện ích là hợp lệ vì không tạo trạng thái riêng của mỗi instance:
+Conversely, `static` fields or helper methods are valid because they do not create per-instance state:
 
 ```java
 record Temperature(double celsius) {
@@ -120,24 +120,24 @@ record Temperature(double celsius) {
 }
 ```
 
-Một record ngầm là `final`, có lớp cha trực tiếp là `java.lang.Record`, không thể `extends` một lớp tùy ý; nó vẫn có thể `implements` interface.
+A record is implicitly `final`, has `java.lang.Record` as its direct superclass, and cannot `extends` an arbitrary class; it can still `implements` interfaces.
 
-## 4. Chọn kiểu dữ liệu cho record component
+## 4. Choosing Data Types for Record Components
 
-Về nguyên tắc, kiểu component là một **kiểu Java hợp lệ có thể dùng làm kiểu giá trị**, không phải `void`. Những nhóm thông dụng:
+In principle, a component type is any **valid Java type usable as a value type**, except `void`. Common categories:
 
-| Nhóm kiểu | Ví dụ header | Khi nào phù hợp |
+| Type Category | Header Example | When Appropriate |
 | --- | --- | --- |
-| Primitive | `record Size(int width, int height) {}` | Giá trị nhỏ, rõ nghĩa; không thể `null`. |
-| `String` và wrapper | `record UserInfo(String name, Integer age) {}` | Text và số có thể vắng mặt theo hợp đồng (nếu `null` được cho phép). |
-| Kiểu giá trị chuẩn | `record Price(java.math.BigDecimal amount) {}` | Tiền hoặc số thập phân cần độ chính xác. |
-| Date/time API | `record Deadline(java.time.Instant at) {}` | Mốc thời gian. |
-| Enum | `record Ticket(Status status) {}` | Trạng thái giới hạn trong một tập giá trị đã định nghĩa. |
-| Record khác | `record Segment(Point start, Point end) {}` | Cấu trúc lồng nhau có ngữ nghĩa giá trị. |
-| Generic collection | `record Catalog(java.util.List<String> codes) {}` | Danh sách dữ liệu, cần kiểm soát khả năng sửa đổi. |
-| Array | `record RawPacket(byte[] bytes) {}` | Chấp nhận được khi đã chủ động xử lý mutable state và so sánh mảng. |
+| Primitive | `record Size(int width, int height) {}` | Small, clear values; cannot be `null`. |
+| `String` and wrappers | `record UserInfo(String name, Integer age) {}` | Text and numbers that may be absent by contract (if `null` is allowed). |
+| Standard value types | `record Price(java.math.BigDecimal amount) {}` | Money or decimals requiring exact precision. |
+| Date/time API | `record Deadline(java.time.Instant at) {}` | Points in time. |
+| Enum | `record Ticket(Status status) {}` | Status restricted to a defined set of values. |
+| Another record | `record Segment(Point start, Point end) {}` | Nested structures with value semantics. |
+| Generic collection | `record Catalog(java.util.List<String> codes) {}` | Lists of data, requiring control over mutability. |
+| Array | `record RawPacket(byte[] bytes) {}` | Acceptable when mutable state and array comparison are handled deliberately. |
 
-Ví dụ chọn kiểu cho dữ liệu nghiệp vụ:
+Examples of choosing types for business data:
 
 ```java
 import java.math.BigDecimal;
@@ -148,20 +148,20 @@ record InvoiceLine(String sku, int quantity, BigDecimal unitPrice) {}
 record Enrollment(String studentId, LocalDate enrolledOn) {}
 ```
 
-Các kiểu `BigDecimal`, `LocalDate` và `String` có đặc điểm hữu ích là bất biến; bản thân record không làm cho kiểu tham chiếu mutable trở thành bất biến.
+`BigDecimal`, `LocalDate`, and `String` have the helpful property of being immutable; a record itself does not make a mutable reference type immutable.
 
-### Primitive hay wrapper?
+### Primitive or Wrapper?
 
 ```java
 record Progress(int percent) {}
 record OptionalScore(Integer score) {}
 ```
 
-`int` luôn có giá trị số; `Integer` có thể chứa `null`. Chỉ dùng wrapper khi mô hình dữ liệu thực sự cần biểu diễn trạng thái vắng mặt, và quy định rõ nơi kiểm tra `null`. Không nên chọn wrapper chỉ vì nghĩ rằng record yêu cầu đối tượng: record hỗ trợ primitive trực tiếp.
+`int` always has a numeric value; `Integer` can hold `null`. Only use a wrapper when the data model genuinely needs to represent absence, and clearly specify where `null` is checked. Do not choose wrappers out of a mistaken belief that records require objects: records support primitives directly.
 
-### Generic type trong header
+### Generic Types in the Header
 
-Record có thể khai báo tham số kiểu giống class:
+A record can declare type parameters just like a class:
 
 ```java
 record Pair<L, R>(L left, R right) {}
@@ -172,7 +172,7 @@ System.out.println(result.left());   // completed
 System.out.println(result.right());  // 200
 ```
 
-Record generic cũng dùng được giới hạn kiểu:
+Generic records can also use type bounds:
 
 ```java
 record NumberBox<T extends Number>(T value) {}
@@ -181,7 +181,7 @@ NumberBox<Integer> one = new NumberBox<>(1);
 NumberBox<Double> pi = new NumberBox<>(3.14);
 ```
 
-Kiểu component có thể là `List<T>`, `Map<String, T>` hoặc một kiểu generic lồng nhau. Hãy chọn kiểu công khai đủ cụ thể để người gọi hiểu cấu trúc; hạn chế raw type như `List` vì đánh mất kiểm tra kiểu ở thời điểm biên dịch.
+Component types can be `List<T>`, `Map<String, T>`, or a nested generic type. Choose public types that are specific enough for callers to understand the structure; avoid raw types like `List`, which lose compile-time type checking.
 
 ```java
 import java.util.List;
@@ -191,11 +191,11 @@ record ResultPage<T>(List<T> items, int total) {}
 record Metrics(Map<String, Long> counts) {}
 ```
 
-Các ví dụ trên chỉ cho thấy cú pháp; nếu collection đầu vào có thể thay đổi, cần bổ sung bản sao phòng vệ như trình bày ở phần 7.
+The examples above only show syntax; if the input collection can be mutated, add a defensive copy as shown in Section 7.
 
-## 5. Thứ tự và tên component quan trọng thế nào?
+## 5. How Important Are Component Order and Names?
 
-Record header **có thứ tự**, không phải một tập các cặp tên–kiểu không phân biệt vị trí.
+A record header is **ordered**, not an unordered set of name–type pairs.
 
 ```java
 record Dimensions(int width, int height) {}
@@ -203,27 +203,27 @@ record Dimensions(int width, int height) {}
 Dimensions value = new Dimensions(1920, 1080);
 ```
 
-Lời gọi constructor theo đúng thứ tự `(width, height)`. Nếu đổi header thành `record Dimensions(int height, int width)`, đoạn mã gọi constructor với hai số nguyên vẫn biên dịch, nhưng ý nghĩa của dữ liệu bị đảo. Đây là loại lỗi có thể âm thầm vượt qua kiểm tra biên dịch.
+Constructor calls follow the exact `(width, height)` order. If the header is changed to `record Dimensions(int height, int width)`, code calling the constructor with two integers still compiles, but the meaning of the data is swapped. This is the kind of bug that can silently pass compile-time checks.
 
-Tên component cũng tạo ra accessor và xuất hiện trong thông tin cấu trúc có thể truy cập bằng reflection. Vì vậy, đổi tên, thứ tự, kiểu hoặc thêm/bớt component cần được xem là **thay đổi API**, đặc biệt với mã đã xuất bản cho module khác hoặc dùng làm DTO.
+Component names also generate accessors and appear in structural information accessible via reflection. Therefore, renaming, reordering, changing types, or adding/removing components must be treated as an **API change**, especially for code published to other modules or used as DTOs.
 
-Tên component tuân theo quy tắc định danh Java; không được trùng tên nhau. Java cũng cấm một số tên trùng phương thức không tham số của `Object`, chẳng hạn `toString`, `hashCode`, `getClass`, `wait`.
+Component names follow Java identifier rules and cannot be duplicated. Java also forbids certain names that clash with parameterless methods of `Object`, such as `toString`, `hashCode`, `getClass`, and `wait`.
 
 ```java
-// Không hợp lệ: lặp tên component
+// Invalid: duplicate component name
 // record Pair(int value, String value) {}
 
-// Không hợp lệ: tên component xung đột phương thức Object
+// Invalid: component name conflicts with an Object method
 // record DebugValue(String toString) {}
 
-// Không hợp lệ: component bắt buộc khai báo kiểu
+// Invalid: components require an explicit type declaration
 // record Invalid(var count) {}
 
-// Không hợp lệ: void không thể là kiểu component
+// Invalid: void cannot be a component type
 // record InvalidReturn(void result) {}
 ```
 
-Không có cú pháp để đặt **giá trị mặc định ngay trong header** như `record Options(int timeout = 30)`. Nếu muốn cung cấp một cách tạo đối tượng với giá trị mặc định, có thể bổ sung constructor phụ gọi `this(...)`:
+There is no syntax for placing **default values directly in the header**, such as `record Options(int timeout = 30)`. To provide a way to create objects with default values, add a secondary constructor calling `this(...)`:
 
 ```java
 record Options(int timeoutSeconds, boolean verbose) {
@@ -235,9 +235,9 @@ record Options(int timeoutSeconds, boolean verbose) {
 Options defaults = new Options();
 ```
 
-## 6. Component varargs và record rỗng
+## 6. Varargs Components and Empty Records
 
-Java cho phép tối đa một component dạng *variable arity* (varargs), và nếu có thì **phải nằm ở vị trí cuối cùng** trong header:
+Java allows at most one *variable arity* (varargs) component, and if present, it **must be in the last position** in the header:
 
 ```java
 record Tags(String category, String... values) {}
@@ -246,14 +246,14 @@ Tags tags = new Tags("java", "records", "generics");
 System.out.println(tags.values().length); // 2
 ```
 
-Tham số `String... values` cho phép truyền nhiều đối số ở vị trí cuối; **kiểu component thực chất là `String[]`**. Accessor `values()` trả về mảng, nên người gọi có thể sửa nội dung nếu không thiết kế sao chép phòng vệ.
+The `String... values` parameter allows passing multiple trailing arguments; **the actual component type is `String[]`**. The `values()` accessor returns an array, so callers can modify its contents unless defensive copying is designed.
 
 ```java
-// Không hợp lệ: varargs không đứng cuối
+// Invalid: varargs is not last
 // record Wrong(String... values, int version) {}
 ```
 
-Ngoài ra, record không có component vẫn hợp lệ:
+In addition, a record with no components is valid:
 
 ```java
 record RefreshRequested() {}
@@ -261,11 +261,11 @@ record RefreshRequested() {}
 RefreshRequested signal = new RefreshRequested();
 ```
 
-Record rỗng có thể biểu diễn một tín hiệu không mang dữ liệu, nhưng hãy dùng khi ý nghĩa miền nghiệp vụ thật sự rõ ràng; không phải mọi lớp đều cần chuyển thành record.
+An empty record can represent a signal carrying no data, but use it only when the domain meaning is genuinely clear; not every class needs to be turned into a record.
 
-## 7. Kiểu tham chiếu mutable: bẫy phổ biến nhất của component
+## 7. Mutable Reference Types: The Most Common Component Trap
 
-Các field của record là `private final`, nhưng đây chỉ là **bất biến nông** (*shallow immutability*). Điều đó có nghĩa là một component giữ tham chiếu đến `ArrayList` hoặc mảng vẫn có thể quan sát trạng thái thay đổi.
+Record fields are `private final`, but this is only **shallow immutability**. That means a component holding a reference to an `ArrayList` or an array can still observe state changes.
 
 ```java
 import java.util.ArrayList;
@@ -280,7 +280,7 @@ source.add("stream");
 System.out.println(topics.names()); // [record, stream]
 ```
 
-Để biểu diễn một snapshot đáng tin cậy khi component là danh sách các `String` bất biến, sao chép tại constructor:
+To represent a reliable snapshot when a component is a list of immutable `String`s, copy it in the constructor:
 
 ```java
 import java.util.List;
@@ -293,9 +293,9 @@ record CourseTopics(List<String> names) {
 }
 ```
 
-`List.copyOf()` tạo hoặc tái sử dụng danh sách không cho phép sửa cấu trúc, ngăn việc thay đổi danh sách nguồn. Nó **không sao chép sâu** các phần tử nếu chúng mutable; vì vậy bản thân kiểu component cần được lựa chọn với ý nghĩa nghiệp vụ rõ ràng.
+`List.copyOf()` creates or reuses a structurally unmodifiable list, preventing modifications to the source list. It **does not deep-copy** elements if they are mutable; therefore, the component types themselves should be chosen with clear business semantics.
 
-### Vì sao mảng cần đặc biệt cẩn thận?
+### Why Do Arrays Require Extra Care?
 
 ```java
 record Bytes(byte[] data) {}
@@ -306,13 +306,13 @@ Bytes b = new Bytes(new byte[] {1, 2});
 System.out.println(a.equals(b)); // false
 ```
 
-Hai mảng khác nhau dù chứa cùng phần tử vẫn không bằng nhau theo `Object.equals()`. Cách so sánh component mặc định của record không tự chuyển thành `Arrays.equals()`. Bên cạnh đó, mảng có thể sửa được qua accessor. Nếu ý nghĩa nghiệp vụ đòi hỏi so sánh theo nội dung, hãy cân nhắc thiết kế kiểu giá trị chuyên biệt hoặc một collection có ngữ nghĩa giá trị thích hợp, đồng thời bảo vệ dữ liệu khỏi bị sửa.
+Two distinct arrays containing the same elements are still not equal according to `Object.equals()`. A record's default component comparison does not automatically become `Arrays.equals()`. Moreover, arrays can be modified through the accessor. If domain semantics require content-based comparison, consider designing a dedicated value type or a collection with appropriate value semantics, while protecting data from mutation.
 
-## 8. Annotation và thông tin component qua reflection
+## 8. Annotations and Component Information via Reflection
 
-Record header có thể đặt **annotation** lên component. Khi xây dựng công cụ mô tả schema hoặc đọc metadata, Java 16 trở lên cung cấp `Class.isRecord()` và `Class.getRecordComponents()`.
+Record headers can place **annotations** on components. When building schema-inspection tools or reading metadata, Java 16 and later provide `Class.isRecord()` and `Class.getRecordComponents()`.
 
-Ví dụ annotation chỉ dành cho record component:
+Example of an annotation targeting only record components:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -326,10 +326,10 @@ import java.lang.annotation.Target;
     String value();
 }
 
-record Customer(@DisplayName("Mã khách hàng") String id, int points) {}
+record Customer(@DisplayName("Customer ID") String id, int points) {}
 ```
 
-Khi đọc:
+When reading it:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -343,13 +343,13 @@ for (RecordComponent component : Customer.class.getRecordComponents()) {
 }
 ```
 
-Ở ví dụ này, annotation xuất hiện khi runtime nhờ `@Retention(RUNTIME)` và áp dụng được cho `RECORD_COMPONENT`. Một annotation ở header cũng có thể được trình biên dịch gắn vào field, accessor hoặc tham số constructor tương ứng **nếu** `@Target` của annotation cho phép ngữ cảnh đó. Không nên mặc định rằng mọi annotation trên component đều có mặt ở tất cả những nơi trên.
+In this example, the annotation is available at runtime thanks to `@Retention(RUNTIME)` and applies to `RECORD_COMPONENT`. An annotation in the header can also be propagated by the compiler to the corresponding field, accessor, or constructor parameter **if** the annotation's `@Target` permits that context. Do not assume every annotation on a component is present in all of those locations.
 
-Với `getRecordComponents()`, mỗi `RecordComponent` còn cho phép lấy tên (`getName()`), kiểu (`getType()`), kiểu generic (`getGenericType()`) và phương thức accessor (`getAccessor()`). Đây là API reflection chính thức, phù hợp khi thật sự cần quan sát cấu trúc của record lúc chạy.
+With `getRecordComponents()`, each `RecordComponent` also lets you retrieve its name (`getName()`), type (`getType()`), generic type (`getGenericType()`), and accessor method (`getAccessor()`). This is the official reflection API, suitable when you genuinely need to inspect a record's structure at runtime.
 
-## 9. Ví dụ hoàn chỉnh: thiết kế header cho dữ liệu khóa học
+## 9. Complete Example: Designing a Header for Course Data
 
-Ví dụ sau kết hợp khai báo component có kiểu generic, kiểu ngày giờ chuẩn, collection bất biến và đọc header bằng reflection. Lưu toàn bộ vào tệp **`Demo.java`**:
+The following example combines declaring components with a generic type, a standard date/time type, an immutable collection, and reading the header with reflection. Save the whole code to **`Demo.java`**:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -386,7 +386,7 @@ public class Demo {
 
         CourseCard<String> first = new CourseCard<>(
             " JAVA-16 ",
-            "Các cải tiến Java 16",
+            "Java 16 improvements",
             source,
             LocalDate.of(2021, 3, 1)
         );
@@ -395,7 +395,7 @@ public class Demo {
 
         CourseCard<String> second = new CourseCard<>(
             "JAVA-16",
-            "Các cải tiến Java 16",
+            "Java 16 improvements",
             List.of("record", "stream"),
             LocalDate.of(2021, 3, 1)
         );
@@ -415,48 +415,48 @@ public class Demo {
 }
 ```
 
-Biên dịch và chạy trên **JDK 16 trở lên**:
+Compile and run on **JDK 16 or later**:
 
 ```bash
 javac --release 16 Demo.java
 java Demo
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Header chứa bốn component theo thứ tự `code`, `detail`, `topics`, `publishedAt`. Vì vậy canonical constructor nhận bốn đối số tương ứng.
-2. `T detail` là component generic; trong lần tạo đối tượng này `T` được chọn là `String`.
-3. `List<String> topics` cần bản sao phòng vệ để giữ snapshot ổn định.
-4. `LocalDate` là kiểu giá trị bất biến của Java Date/Time API.
-5. `getRecordComponents()` cho phép xem các component theo thứ tự khai báo và đọc thông tin kiểu, kể cả chữ ký generic.
+1. The header contains four components in the order `code`, `detail`, `topics`, `publishedAt`. Thus the canonical constructor accepts four corresponding arguments.
+2. `T detail` is a generic component; in this instantiation `T` is chosen as `String`.
+3. `List<String> topics` requires a defensive copy to keep a stable snapshot.
+4. `LocalDate` is an immutable value type from the Java Date/Time API.
+5. `getRecordComponents()` lets you inspect components in declaration order and read type information, including generic signatures.
 
-## 10. Lỗi thường gặp và cách kiểm tra
+## 10. Common Errors and How to Check Them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `new Person("Lan", 20)` bị từ chối | Header thật sự có thứ tự hoặc kiểu khác. | Đối chiếu danh sách component và constructor. |
-| Gọi `person.getName()` không biên dịch | Accessor mặc định là `name()`. | Dùng `person.name()` hoặc kiểm tra API thư viện tích hợp. |
-| Viết `record R(var value)` không biên dịch | Component cần kiểu khai báo tường minh. | Chọn `String`, `int`, `List<String>`, v.v. |
-| Dữ liệu trong record vẫn thay đổi | Component giữ collection/array mutable. | Bảo vệ bằng kiểu bất biến hoặc sao chép phòng vệ. |
-| Hai record giữ các mảng cùng nội dung không bằng nhau | `equals()` của mảng dựa trên tham chiếu. | Thiết kế lại kiểu component/ngữ nghĩa bình đẳng theo nhu cầu. |
-| Sau khi đổi thứ tự hai component cùng kiểu, kết quả sai | Constructor vẫn biên dịch nhưng ý nghĩa đối số bị đổi. | Xem header như hợp đồng API; sửa các điểm tạo record và kiểm thử tình huống thực. |
-| Annotation không hiện ở runtime | `@Retention` hoặc `@Target` không phù hợp. | Kiểm tra `RUNTIME` và `RECORD_COMPONENT` cho metadata component. |
+| `new Person("Lan", 20)` is rejected | The actual header has a different order or types. | Check the component list against the constructor call. |
+| Calling `person.getName()` fails to compile | The default accessor is `name()`. | Use `person.name()` or check integration library APIs. |
+| Writing `record R(var value)` fails to compile | Components require an explicit type declaration. | Choose `String`, `int`, `List<String>`, etc. |
+| Data inside the record still changes | Component holds a mutable collection/array. | Protect with immutable types or defensive copying. |
+| Two records holding arrays with identical contents are not equal | Array `equals()` is reference-based. | Redesign component types/equality semantics as needed. |
+| After swapping two components of the same type, results are wrong | Constructor still compiles but argument meanings are swapped. | Treat the header as an API contract; update call sites and test realistic scenarios. |
+| Annotation does not appear at runtime | `@Retention` or `@Target` is unsuitable. | Verify `RUNTIME` and `RECORD_COMPONENT` for component metadata. |
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercises
 
-1. Khai báo `record ApiResponse(int statusCode, String message)` và chỉ ra tên, kiểu, thứ tự từng component. Tạo hai instance có cùng giá trị và kiểm tra `equals()`.
-2. Viết `record Pair<A, B>(A first, B second)`. Tạo một `Pair<String, Long>` và giải thích kiểu trả về của `first()` và `second()`.
-3. Khai báo `record Lesson(String title, List<String> topics)`. Thêm constructor sao chép phòng vệ và chứng minh sửa danh sách nguồn không ảnh hưởng dữ liệu trong record.
-4. Viết `record Tags(String category, String... names)`. Giải thích vì sao `names()` có kiểu `String[]` và những nguy cơ khi truy cập trực tiếp mảng.
-5. Dùng `getRecordComponents()` in tên và kiểu của tất cả component trong một record do bạn tự chọn. Thử đổi thứ tự khai báo và quan sát kết quả.
+1. Declare `record ApiResponse(int statusCode, String message)` and identify the name, type, and order of each component. Create two instances with identical values and check `equals()`.
+2. Write `record Pair<A, B>(A first, B second)`. Create a `Pair<String, Long>` and explain the return types of `first()` and `second()`.
+3. Declare `record Lesson(String title, List<String> topics)`. Add a constructor with defensive copying and demonstrate that modifying the source list does not affect the data inside the record.
+4. Write `record Tags(String category, String... names)`. Explain why `names()` has type `String[]` and the risks of accessing the array directly.
+5. Use `getRecordComponents()` to print the names and types of all components in a record of your choice. Try changing the declaration order and observe the output.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Record header là bản mô tả dữ liệu của kiểu record**, chứ không đơn thuần là cách viết tắt cho danh sách field. Mỗi component có kiểu và tên rõ ràng; từ đó Java suy ra field `private final`, accessor và tham số của canonical constructor. Thứ tự và tên component góp phần định nghĩa API, nên phải được lựa chọn ổn định. Record hỗ trợ primitive, kiểu tham chiếu, generic và varargs, nhưng **không tự làm bất biến dữ liệu bên trong collection hoặc array**. Hãy ưu tiên những kiểu component phản ánh đúng ngữ nghĩa giá trị mà ứng dụng muốn truyền đi.
+**A record header is the data description of a record type**, not merely shorthand for a field list. Each component has an explicit type and name; from there Java derives `private final` fields, accessors, and canonical constructor parameters. Component order and names help define the API, so they must be chosen stably. Records support primitives, reference types, generics, and varargs, but **do not automatically make data inside collections or arrays immutable**. Prefer component types that accurately reflect the value semantics your application intends to convey.
 
-**Tham khảo chính thức (các tính năng ổn định vẫn còn áp dụng):**
+**Official references (stable features still applicable):**
 
 - [OpenJDK JEP 395 – Records (finalized in Java 16)](https://openjdk.org/jeps/395)
-- [Java Language Specification – Record Classes, mục 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
+- [Java Language Specification – Record Classes, Section 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
 - [Javadoc java.lang.Record](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html)
 - [Javadoc java.lang.reflect.RecordComponent](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/RecordComponent.html)

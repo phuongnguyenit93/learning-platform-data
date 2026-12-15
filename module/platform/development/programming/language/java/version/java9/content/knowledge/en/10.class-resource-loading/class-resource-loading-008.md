@@ -1,34 +1,34 @@
-# Duyệt nội dung mô-đun bằng `ModuleReader`
+# Browsing Module Contents with `ModuleReader`
 
-## Mục tiêu
+## Objective
 
-Java Platform Module System (JPMS) cung cấp `java.lang.module.ModuleReader` để đọc nội dung của một mô-đun đã được tìm thấy. API này cho phép ứng dụng liệt kê tài nguyên, tìm URI của tài nguyên, mở luồng đọc hoặc lấy nội dung dưới dạng `ByteBuffer` mà không cần tự giải nén JAR hay giả định mô-đun nằm trên hệ thống tệp.
+The Java Platform Module System (JPMS) provides `java.lang.module.ModuleReader` to read the contents of a located module. This API enables applications to list resources, find a resource's URI, open an input stream, or retrieve contents as a `ByteBuffer` without manually unpacking JARs or assuming the module resides on the filesystem.
 
-`ModuleReader` thường được dùng cùng `ModuleFinder` và `ModuleReference`: finder tìm mô-đun, reference đại diện cho mô-đun đó, rồi `ModuleReference.open()` mở reader để duyệt nội dung. Đây là API mức thấp để làm việc với nội dung mô-đun; nó không thay thế class loader và không tự nạp hay khởi tạo lớp.
+`ModuleReader` is typically used together with `ModuleFinder` and `ModuleReference`: the finder locates the module, the reference represents that module, and `ModuleReference.open()` opens a reader to inspect its contents. This is a low-level API for working with module contents; it does not replace a class loader and does not load or initialize classes itself.
 
-## 1. Vị trí của ModuleReader trong JPMS
+## 1. Role of ModuleReader in JPMS
 
-Luồng làm việc phổ biến:
+Common workflow:
 
 ```text
 ModuleFinder
-    │ tìm theo module path
+    │ finds on module path
     ▼
 ModuleReference
     │ open()
     ▼
 ModuleReader
-    ├── list()   → liệt kê tên tài nguyên
-    ├── find()   → tìm URI của tài nguyên
-    ├── open()   → mở InputStream
-    └── read()   → đọc ByteBuffer
+    ├── list()   → lists resource names
+    ├── find()   → finds resource URI
+    ├── open()   → opens InputStream
+    └── read()   → reads ByteBuffer
 ```
 
-- `ModuleFinder` tìm mô-đun trong các vị trí như thư mục module path, exploded module hoặc modular JAR.
-- `ModuleReference` giữ descriptor và thông tin tham chiếu đến mô-đun tìm được.
-- `ModuleReader` cung cấp thao tác đọc nội dung mô-đun và phải được đóng sau khi dùng.
+- `ModuleFinder` searches for modules in locations such as module path directories, exploded modules, or modular JARs.
+- `ModuleReference` holds the descriptor and reference metadata for a discovered module.
+- `ModuleReader` provides operations to read module contents and must be closed after use.
 
-Ví dụ lấy reader:
+Example of obtaining a reader:
 
 ```java
 ModuleReference reference = ModuleFinder.of(Path.of("mods"))
@@ -36,30 +36,30 @@ ModuleReference reference = ModuleFinder.of(Path.of("mods"))
         .orElseThrow();
 
 try (ModuleReader reader = reference.open()) {
-    // Duyệt nội dung mô-đun tại đây.
+    // Inspect module contents here.
 }
 ```
 
-`ModuleReference.open()` có thể ném `IOException`. Dùng try-with-resources để bảo đảm reader được đóng kể cả khi thao tác đọc phát sinh lỗi.
+`ModuleReference.open()` can throw `IOException`. Use try-with-resources to ensure the reader is closed even if reading encounters an error.
 
-## 2. Các phương thức chính
+## 2. Key Methods
 
-| Phương thức | Kết quả | Mục đích |
+| Method | Return type | Purpose |
 |---|---|---|
-| `list()` | `Stream<String>` | Liệt kê tên các tài nguyên trong mô-đun |
-| `find(String name)` | `Optional<URI>` | Tìm URI của một tài nguyên nếu có |
-| `open(String name)` | `Optional<InputStream>` | Mở luồng đọc tài nguyên |
-| `read(String name)` | `Optional<ByteBuffer>` | Đọc tài nguyên vào buffer |
-| `release(ByteBuffer buffer)` | `void` | Giải phóng buffer đã nhận từ `read()` |
-| `close()` | `void` | Đóng reader và giải phóng tài nguyên liên quan |
+| `list()` | `Stream<String>` | Lists resource names in the module |
+| `find(String name)` | `Optional<URI>` | Finds the URI of a resource if present |
+| `open(String name)` | `Optional<InputStream>` | Opens a stream to read a resource |
+| `read(String name)` | `Optional<ByteBuffer>` | Reads a resource into a buffer |
+| `release(ByteBuffer buffer)` | `void` | Releases a buffer obtained from `read()` |
+| `close()` | `void` | Closes the reader and releases associated resources |
 
-Tên tài nguyên thường là đường dẫn tương đối, dùng dấu `/` làm dấu phân cách, ví dụ `com/example/assets/config/message.txt`. Không thêm dấu `/` ở đầu tên. Tên tài nguyên không hợp lệ có thể khiến phương thức ném `IllegalArgumentException`.
+Resource names are typically relative paths using `/` as the separator, such as `com/example/assets/config/message.txt`. Do not prepend a leading `/`. Invalid resource names may cause methods to throw `IllegalArgumentException`.
 
-### `list()` — duyệt tên tài nguyên
+### `list()` — Listing Resource Names
 
-`list()` trả về một `Stream<String>` chứa tên các tài nguyên trong mô-đun. Kết quả có thể bao gồm file `.class`, file cấu hình, tài nguyên đóng gói và các mục thư mục tùy cách lưu trữ của module reader. Không giả định thứ tự kết quả; nếu cần thứ tự ổn định, hãy sắp xếp.
+`list()` returns a `Stream<String>` containing the resource names in the module. Results may include `.class` files, configuration files, packaged resources, and directory entries depending on the module reader's storage format. Do not assume any ordering of results; if deterministic ordering is needed, sort them.
 
-Stream có thể giữ tài nguyên của reader, vì vậy nên đóng stream bằng try-with-resources:
+The stream may hold resources of the reader, so close the stream with try-with-resources:
 
 ```java
 try (var names = reader.list()) {
@@ -69,22 +69,22 @@ try (var names = reader.list()) {
 }
 ```
 
-Không giữ stream để dùng sau khi reader đã đóng. Khi chỉ cần kiểm tra một tên cụ thể, có thể dùng `anyMatch` rồi đóng stream ngay.
+Do not retain the stream for use after the reader is closed. When only checking for a specific name, you can use `anyMatch` and close the stream immediately.
 
-### `find()` — lấy URI
+### `find()` — Obtaining a URI
 
-`find(name)` trả về `Optional<URI>` nếu reader có thể xác định vị trí của tài nguyên. URI có thể hữu ích để ghi log, chẩn đoán hoặc chuyển cho API phù hợp.
+`find(name)` returns an `Optional<URI>` if the reader can locate the resource. The URI can be useful for logging, diagnostics, or passing to suitable APIs.
 
 ```java
 Optional<URI> uri = reader.find("com/example/assets/config/message.txt");
 System.out.println("uriPresent=" + uri.isPresent());
 ```
 
-Không giả định URI luôn dùng scheme `file:` hoặc có thể chuyển trực tiếp thành `Path`. Với tài nguyên nằm trong modular JAR, URI có thể biểu diễn vị trí bên trong JAR. Nếu mục tiêu là đọc nội dung, ưu tiên `open()` hoặc `read()` của chính `ModuleReader`.
+Do not assume the URI always uses the `file:` scheme or can be converted directly into a `Path`. For resources inside a modular JAR, the URI may represent a location within the JAR. If the goal is to read content, prefer `open()` or `read()` on `ModuleReader` itself.
 
-### `open()` — đọc bằng InputStream
+### `open()` — Reading with InputStream
 
-`open(name)` trả về `Optional<InputStream>`. Cách này phù hợp khi muốn đọc tuần tự, xử lý dữ liệu dạng luồng hoặc giải mã văn bản bằng charset xác định.
+`open(name)` returns an `Optional<InputStream>`. This approach fits when you want sequential reading, stream processing, or decoding text with a specific charset.
 
 ```java
 try (InputStream input = reader.open(resourceName).orElseThrow()) {
@@ -93,11 +93,11 @@ try (InputStream input = reader.open(resourceName).orElseThrow()) {
 }
 ```
 
-Đóng `InputStream` sau khi đọc. Nếu tài nguyên không tồn tại, kết quả là `Optional.empty()`; xử lý trường hợp đó trước khi gọi `orElseThrow()` trong ứng dụng thực tế.
+Close the `InputStream` after reading. If the resource does not exist, the result is `Optional.empty()`; handle that case before calling `orElseThrow()` in production applications.
 
-### `read()` và `release()` — đọc bằng ByteBuffer
+### `read()` and `release()` — Reading with ByteBuffer
 
-`read(name)` trả về `Optional<ByteBuffer>`. Cách này hữu ích khi API tiếp theo nhận `ByteBuffer` hoặc khi cần thao tác byte trực tiếp.
+`read(name)` returns an `Optional<ByteBuffer>`. This approach is useful when downstream APIs accept a `ByteBuffer` or when direct byte manipulation is needed.
 
 ```java
 ByteBuffer buffer = reader.read(resourceName).orElseThrow();
@@ -110,15 +110,15 @@ try {
 }
 ```
 
-**Phải gọi `release(buffer)` cho buffer do `read()` trả về**, kể cả khi quá trình xử lý buffer gặp lỗi. Một implementation có thể dùng bộ nhớ hoặc tài nguyên đặc thù; không giữ buffer sau khi đã release. Nếu cần dữ liệu lâu hơn, hãy sao chép sang cấu trúc do ứng dụng sở hữu như `byte[]` hoặc một buffer riêng.
+**You must call `release(buffer)` for buffers returned by `read()`**, even when processing the buffer throws an error. An implementation may use dedicated memory or resources; do not retain the buffer after releasing it. If you need the data longer, copy it into an application-owned structure such as `byte[]` or a separate buffer.
 
-`open()` và `read()` đều trả `Optional` vì tài nguyên có thể không tồn tại. `read()` không có nghĩa là nội dung chắc chắn được lưu trong heap; hãy xử lý buffer theo hợp đồng của API và gọi `release()` đúng cách.
+Both `open()` and `read()` return `Optional` because the resource may not exist. `read()` does not mean the content is necessarily heap-backed; handle the buffer per the API contract and call `release()` properly.
 
-## 3. Ví dụ hoàn chỉnh: đọc tài nguyên trong modular JAR
+## 3. Complete Example: Reading a Resource in a Modular JAR
 
-Ví dụ tạo một mô-đun `com.example.assets` có file văn bản đi kèm, đóng gói mô-đun thành JAR rồi dùng mô-đun `com.example.reader` để tìm và đọc tài nguyên qua `ModuleReader`.
+This example creates a `com.example.assets` module containing a text file, packages the module into a JAR, and uses a `com.example.reader` module to locate and read the resource via `ModuleReader`.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 project/
@@ -135,7 +135,7 @@ project/
     └── com.example.assets.jar
 ```
 
-### Mô-đun chứa tài nguyên
+### Module Containing the Resource
 
 **`src/com.example.assets/module-info.java`**
 
@@ -162,7 +162,7 @@ ModuleReader resource sample
 Line two
 ```
 
-### Mô-đun đọc tài nguyên
+### Module Reading the Resource
 
 **`src/com.example.reader/module-info.java`**
 
@@ -171,7 +171,7 @@ module com.example.reader {
 }
 ```
 
-Ứng dụng reader không cần khai báo `requires com.example.assets` vì nó không gọi lớp Java của mô-đun assets. Nó khám phá mô-đun bằng `ModuleFinder`, sau đó đọc nội dung qua `ModuleReader`.
+The reader application does not need to declare `requires com.example.assets` because it does not invoke Java classes from the assets module. It discovers the module using `ModuleFinder`, then reads contents via `ModuleReader`.
 
 **`src/com.example.reader/com/example/reader/Main.java`**
 
@@ -229,9 +229,9 @@ public class Main {
 }
 ```
 
-### Biên dịch và đóng gói
+### Compiling and Packaging
 
-Chạy từ thư mục `project` trong Windows PowerShell:
+Run from the `project` directory in Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force out, mods
@@ -241,17 +241,17 @@ Copy-Item src/com.example.assets/com/example/assets/config/message.txt out/com.e
 jar --create --file mods/com.example.assets.jar -C out/com.example.assets .
 ```
 
-`javac` biên dịch mã Java nhưng không tự sao chép mọi file tài nguyên tùy ý từ source tree sang output. Vì vậy, ví dụ sao chép `message.txt` vào exploded module trước khi đóng gói JAR. Maven, Gradle hoặc quy trình build tương đương thường có bước xử lý resource riêng.
+`javac` compiles Java code but does not automatically copy arbitrary resource files from the source tree to the output. Therefore, the example copies `message.txt` into the exploded module before packaging the JAR. Maven, Gradle, or equivalent build processes usually have a dedicated resource-processing step.
 
-Trên Linux hoặc macOS, có thể tạo thư mục bằng `mkdir -p out mods out/com.example.assets/com/example/assets/config`; thay `Copy-Item` bằng `cp src/com.example.assets/com/example/assets/config/message.txt out/com.example.assets/com/example/assets/config/message.txt`. Các lệnh `javac` và `jar` giữ nguyên.
+On Linux or macOS, you can create directories with `mkdir -p out mods out/com.example.assets/com/example/assets/config`; replace `Copy-Item` with `cp src/com.example.assets/com/example/assets/config/message.txt out/com.example.assets/com/example/assets/config/message.txt`. The `javac` and `jar` commands stay the same.
 
-### Chạy với modular JAR
+### Running with the Modular JAR
 
 ```powershell
 java --module-path out -m com.example.reader/com.example.reader.Main mods
 ```
 
-Stdout trên JDK 24.0.2:
+Stdout on JDK 24.0.2:
 
 ```text
 listed=true
@@ -261,17 +261,17 @@ open=ModuleReader resource sample|Line two
 read=ModuleReader resource sample|Line two
 ```
 
-Để thử với exploded module thay cho JAR:
+To test with the exploded module instead of the JAR:
 
 ```powershell
 java --module-path out -m com.example.reader/com.example.reader.Main out/com.example.assets
 ```
 
-Reader vẫn tìm và đọc được cùng tài nguyên. Như vậy, cùng một API có thể làm việc với nội dung mô-đun đã đóng gói trong modular JAR hoặc thư mục exploded module.
+The reader still locates and reads the same resource. Thus, the same API can work with module contents packaged in a modular JAR or an exploded module directory.
 
-## 4. Xử lý tài nguyên không tồn tại và lỗi I/O
+## 4. Handling Missing Resources and I/O Errors
 
-Không nên mặc định mọi tên tài nguyên đều có mặt. Các phương thức `find`, `open` và `read` trả `Optional.empty()` khi không tìm được tài nguyên. Có thể kiểm tra trước:
+Do not assume every resource name exists. The `find`, `open`, and `read` methods return `Optional.empty()` when the resource cannot be found. You can check beforehand:
 
 ```java
 Optional<URI> location = reader.find(resourceName);
@@ -280,69 +280,69 @@ if (location.isEmpty()) {
 }
 ```
 
-Trong ứng dụng thực tế, hãy phân biệt:
+In real applications, distinguish:
 
-- **Không tìm thấy:** `Optional.empty()`; đây có thể là trường hợp bình thường nếu tài nguyên là tùy chọn.
-- **Không đọc được:** `IOException` có thể xảy ra khi mở reader, mở stream hoặc đọc nội dung.
-- **Tên không hợp lệ:** có thể phát sinh `IllegalArgumentException`.
-- **Reader đã đóng:** không tiếp tục dùng reader sau khi đóng; hoàn tất mọi thao tác trước khi thoát khỏi try-with-resources.
+- **Not found:** `Optional.empty()`; this may be normal if the resource is optional.
+- **Unreadable:** `IOException` may occur when opening the reader, opening a stream, or reading content.
+- **Invalid name:** `IllegalArgumentException` may be thrown.
+- **Closed reader:** do not continue using the reader after closing; finish all operations before exiting try-with-resources.
 
-Đừng bắt mọi exception rồi trả về chuỗi rỗng. Nếu tài nguyên bắt buộc, hãy báo lỗi có tên mô-đun và tên tài nguyên để chẩn đoán chính xác.
+Do not catch every exception and return an empty string. If a resource is required, report an error containing the module name and resource name for accurate diagnostics.
 
-## 5. ModuleReader và cách nạp tài nguyên thông thường
+## 5. ModuleReader and Standard Resource Loading
 
-`ModuleReader` không phải lựa chọn duy nhất để đọc resource. Nếu mã ứng dụng đã có một lớp thuộc mô-đun và chỉ cần resource liên quan đến lớp đó, các API quen thuộc như `Class.getResourceAsStream()` hoặc `ClassLoader.getResourceAsStream()` thường đơn giản hơn.
+`ModuleReader` is not the only option for reading resources. If application code already has a class in the module and only needs a resource associated with that class, familiar APIs like `Class.getResourceAsStream()` or `ClassLoader.getResourceAsStream()` are usually simpler.
 
-`ModuleReader` phù hợp hơn khi ứng dụng cần làm việc với **nội dung mô-đun được khám phá theo tên hoặc đường dẫn**, trước khi nạp lớp của mô-đun đó. Ví dụ:
+`ModuleReader` is a better fit when an application needs to work with **module contents discovered by name or path**, prior to loading classes of that module. For example:
 
-- trình kiểm tra hoặc công cụ phân tích modular JAR;
-- bộ cài đặt/plugin manager cần liệt kê metadata và tài nguyên trước khi kích hoạt plugin;
-- công cụ chẩn đoán nội dung module path;
-- hệ thống build hoặc triển khai cần kiểm tra resource đã được đóng gói.
+- modular JAR inspectors or analyzers;
+- installers/plugin managers that need to list metadata and resources before activating a plugin;
+- diagnostic tools for module path contents;
+- build or deployment systems that need to verify packaged resources.
 
-Không nên dùng `ModuleReader` chỉ để thay thế `Class.getResourceAsStream()` trong mã nghiệp vụ thông thường nếu ứng dụng đã biết lớp sở hữu tài nguyên.
+Do not use `ModuleReader` just to replace `Class.getResourceAsStream()` in normal business code if the application already knows the class owning the resource.
 
-## 6. Vòng đời và quản lý tài nguyên
+## 6. Lifecycle and Resource Management
 
-Quy tắc an toàn:
+Safety rules:
 
-1. Tìm `ModuleReference` bằng `ModuleFinder`.
-2. Mở `ModuleReader` bằng `reference.open()` trong try-with-resources.
-3. Đóng stream trả về từ `reader.open()` sau khi đọc.
-4. Đóng stream trả về từ `reader.list()` sau khi duyệt.
-5. Gọi `reader.release(buffer)` trong `finally` cho mọi buffer nhận từ `reader.read()`.
-6. Không dùng reader hoặc các stream/buffer liên quan sau khi đã đóng hoặc release.
+1. Locate `ModuleReference` using `ModuleFinder`.
+2. Open `ModuleReader` with `reference.open()` inside try-with-resources.
+3. Close streams returned by `reader.open()` after reading.
+4. Close streams returned by `reader.list()` after iterating.
+5. Call `reader.release(buffer)` in a `finally` block for every buffer obtained from `reader.read()`.
+6. Do not use the reader or associated streams/buffers after closing or releasing.
 
-`ModuleReader` là abstraction về nội dung mô-đun; không tự chuyển URI thành đường dẫn tệp và không yêu cầu ứng dụng giải nén modular JAR. Dùng các phương thức của reader giúp code không phụ thuộc vào cách module được lưu trữ.
+`ModuleReader` is an abstraction over module contents; it does not convert URIs into file paths on its own and does not require the application to unpack modular JARs. Using the reader's methods keeps code independent of how modules are stored.
 
-## 7. Những nhầm lẫn cần tránh
+## 7. Pitfalls to Avoid
 
-- **Nhầm `ModuleReader` với class loader:** reader đọc nội dung; class loader chịu trách nhiệm nạp lớp vào JVM.
-- **Cho rằng `find()` đã đọc nội dung:** `find()` chỉ trả URI nếu xác định được vị trí. Dùng `open()` hoặc `read()` để lấy byte.
-- **Giả định URI luôn là file URI:** tài nguyên có thể nằm bên trong modular JAR. Không luôn dùng `Path.of(uri)` hoặc `Files.readAllBytes`.
-- **Quên đóng `ModuleReader`:** có thể giữ file handle hoặc tài nguyên của provider.
-- **Quên đóng stream từ `list()`:** stream có thể giữ tài nguyên cho đến khi đóng.
-- **Quên `release()` sau `read()`:** implementation có thể quản lý buffer bằng tài nguyên cần được trả lại.
-- **Giả định `javac` sao chép file resource:** cần cấu hình bước resource của build tool hoặc sao chép vào exploded module trước khi đóng gói.
-- **Xem `Optional.empty()` là lỗi I/O:** không tìm thấy tài nguyên khác với việc đọc tài nguyên thất bại do `IOException`.
-- **Xem ModuleReader là cơ chế sandbox:** đọc nội dung mô-đun không tạo ranh giới bảo mật hay giới hạn quyền thực thi của mã.
+- **Confusing `ModuleReader` with a class loader:** the reader reads contents; the class loader is responsible for loading classes into the JVM.
+- **Assuming `find()` reads content:** `find()` only returns a URI if the location is found. Use `open()` or `read()` to obtain bytes.
+- **Assuming the URI is always a file URI:** resources may reside inside a modular JAR. Do not always use `Path.of(uri)` or `Files.readAllBytes`.
+- **Forgetting to close `ModuleReader`:** may hold open file handles or provider resources.
+- **Forgetting to close the stream from `list()`:** the stream may hold resources until closed.
+- **Forgetting `release()` after `read()`:** the implementation may manage buffers backed by resources that need to be returned.
+- **Assuming `javac` copies resource files:** configure the build tool's resource step or copy into the exploded module before packaging.
+- **Treating `Optional.empty()` as an I/O error:** a missing resource differs from a read failure causing `IOException`.
+- **Treating ModuleReader as a sandbox mechanism:** reading module contents does not establish a security boundary or restrict code execution privileges.
 
-## 8. Checklist khi duyệt nội dung mô-đun
+## 8. Checklist for Browsing Module Contents
 
-- [ ] Đã tìm đúng module bằng `ModuleFinder` và xác minh tên trong descriptor.
-- [ ] Đã mở reader bằng `ModuleReference.open()`.
-- [ ] Tên resource dùng đường dẫn tương đối với dấu `/` và không có dấu `/` đầu.
-- [ ] Đã đóng stream từ `list()` và `open()`.
-- [ ] Đã gọi `release()` cho mọi `ByteBuffer` trả về từ `read()`.
-- [ ] Đã xử lý `Optional.empty()` cho resource không tồn tại.
-- [ ] Đã xử lý `IOException` và tên tài nguyên không hợp lệ.
-- [ ] Không giả định URI là đường dẫn file thông thường.
-- [ ] Đã xác minh tài nguyên thực sự được đóng gói trong modular JAR hoặc exploded module.
+- [ ] Located the correct module using `ModuleFinder` and verified its name in the descriptor.
+- [ ] Opened the reader using `ModuleReference.open()`.
+- [ ] Resource names use relative paths with `/` and no leading `/`.
+- [ ] Closed streams from `list()` and `open()`.
+- [ ] Called `release()` for every `ByteBuffer` returned by `read()`.
+- [ ] Handled `Optional.empty()` for nonexistent resources.
+- [ ] Handled `IOException` and invalid resource names.
+- [ ] Did not assume URIs are ordinary file paths.
+- [ ] Verified that resources are actually packaged in the modular JAR or exploded module.
 
-## Tài liệu tham khảo
+## References
 
-1. [Java SE 25 API — ModuleReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleReader.html), `list`, `find`, `open`, `read`, `release` và `close`.
-2. [Java SE 25 API — ModuleReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleReference.html), cách mở `ModuleReader` từ module reference.
-3. [Java SE 25 API — ModuleFinder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleFinder.html), tìm mô-đun từ module path.
-4. [Java SE 25 API — ModuleDescriptor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.html), thông tin descriptor của mô-đun.
-5. [The javac Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) và [The jar Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html), biên dịch mô-đun và đóng gói modular JAR.
+1. [Java SE 25 API — ModuleReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleReader.html), `list`, `find`, `open`, `read`, `release`, and `close`.
+2. [Java SE 25 API — ModuleReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleReference.html), opening a `ModuleReader` from a module reference.
+3. [Java SE 25 API — ModuleFinder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleFinder.html), finding modules from the module path.
+4. [Java SE 25 API — ModuleDescriptor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.html), module descriptor metadata.
+5. [The javac Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) and [The jar Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html), compiling modules and packaging modular JARs.

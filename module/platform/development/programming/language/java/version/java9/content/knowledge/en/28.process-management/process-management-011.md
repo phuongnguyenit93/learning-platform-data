@@ -1,33 +1,33 @@
-# Tiêu thụ stdout, stderr và tránh bế tắc do bộ đệm
+# Consuming stdout, stderr, and Avoiding Buffer Deadlocks
 
-## Mục tiêu
+## Objectives
 
-Khi chạy một chương trình con bằng `ProcessBuilder`, Java cung cấp các luồng để chương trình cha gửi dữ liệu vào stdin và đọc dữ liệu từ stdout, stderr của tiến trình con. Nếu không tiêu thụ hai luồng đầu ra đúng cách, chương trình có thể bị treo dù cả hai tiến trình đều đang chạy.
+When running a child program with `ProcessBuilder`, Java provides streams for the parent program to send data to stdin and read data from stdout and stderr of the child process. If the two output streams are not consumed properly, the program can hang even while both processes are running.
 
-Nguyên nhân thường gặp là **pipe buffer có dung lượng hữu hạn**. Khi tiến trình con ghi nhiều dữ liệu hơn bộ đệm có thể chứa mà chương trình cha chưa đọc, thao tác ghi của tiến trình con bị chặn. Nếu chương trình cha lại đang chờ tiến trình con kết thúc, hai bên sẽ chờ nhau vô thời hạn.
+The common cause is that **pipe buffers have a finite capacity**. When the child process writes more data than the buffer can hold while the parent program has not read it, the child process's write operation blocks. If the parent program is meanwhile waiting for the child process to exit, both sides wait on each other indefinitely.
 
-Cách xử lý cốt lõi là bắt đầu đọc stdout và stderr đồng thời ngay sau khi tiến trình được tạo, trước khi chờ tiến trình kết thúc. Nếu không cần phân biệt hai luồng, có thể gộp chúng hoặc chuyển hướng thẳng ra file, terminal hay thiết bị discard.
+The core solution is to start reading stdout and stderr concurrently immediately after the process is created, before waiting for the process to exit. If distinguishing the two streams is not required, you can merge them or redirect them directly to a file, terminal, or discard device.
 
-## 1. Ba luồng của Process
+## 1. The Three Streams of Process
 
-Khi gọi `ProcessBuilder.start()`, đối tượng `Process` đại diện cho tiến trình con. Các phương thức stream có hướng nhìn từ chương trình cha:
+When calling `ProcessBuilder.start()`, the `Process` object represents the child process. Stream methods are named from the parent program's perspective:
 
-| Phương thức | Dữ liệu được truy cập | Hướng |
+| Method | Data Accessed | Direction |
 |---|---|---|
-| `process.getOutputStream()` | stdin của tiến trình con | Cha ghi, con đọc |
-| `process.getInputStream()` | stdout của tiến trình con | Con ghi, cha đọc |
-| `process.getErrorStream()` | stderr của tiến trình con | Con ghi, cha đọc |
+| `process.getOutputStream()` | Child process's stdin | Parent writes, child reads |
+| `process.getInputStream()` | Child process's stdout | Child writes, parent reads |
+| `process.getErrorStream()` | Child process's stderr | Child writes, parent reads |
 
-Tên `getInputStream()` dễ gây nhầm. Đây là luồng đầu vào của chương trình cha, nhưng dữ liệu đến từ stdout của chương trình con.
+The name `getInputStream()` is easy to misunderstand. It is an input stream for the parent program, yet the data comes from the child process's stdout.
 
-Với Java 17 trở lên, có thể lấy reader theo charset rõ ràng:
+With Java 17 or later, you can obtain readers with an explicit charset:
 
 ~~~java
 BufferedReader stdout = process.inputReader(StandardCharsets.UTF_8);
 BufferedReader stderr = process.errorReader(StandardCharsets.UTF_8);
 ~~~
 
-`inputReader(Charset)` và `errorReader(Charset)` là các tiện ích hiện hành từ Java 17. Nếu cần hỗ trợ source level Java 9 đến Java 16, có thể bọc các stream tương ứng bằng `InputStreamReader` và `BufferedReader`:
+`inputReader(Charset)` and `errorReader(Charset)` are the standard utilities available since Java 17. If you need to support Java 9 to Java 16 source levels, you can wrap the corresponding streams with `InputStreamReader` and `BufferedReader`:
 
 ~~~java
 BufferedReader stdout = new BufferedReader(
@@ -39,15 +39,15 @@ BufferedReader stderr = new BufferedReader(
 );
 ~~~
 
-Chọn charset phù hợp với giao thức của chương trình con. Không nên dựa vào charset mặc định của máy nếu dữ liệu có thể chứa ký tự ngoài ASCII. Nếu stdout hoặc stderr chứa dữ liệu nhị phân, hãy đọc bằng byte stream thay vì giải mã thành văn bản.
+Choose a charset matching the child program's protocol. Do not rely on the machine's default charset if data may contain non-ASCII characters. If stdout or stderr contains binary data, read using byte streams instead of decoding as text.
 
-Với mỗi channel, chọn một cách đọc: reader API hoặc byte stream. Không đọc đồng thời cùng một channel bằng cả `inputReader()` lẫn `getInputStream()`, vì hai cách này cùng tiêu thụ một nguồn dữ liệu.
+For each channel, choose one reading approach: the reader API or the byte stream. Do not read the same channel simultaneously via both `inputReader()` and `getInputStream()`, because both consume the same data source.
 
-## 2. Vì sao pipe buffer gây deadlock?
+## 2. Why Do Pipe Buffers Cause Deadlocks?
 
-Khi dùng chế độ pipe mặc định của ProcessBuilder, stdout và stderr thường là hai pipe riêng. Mỗi pipe có dung lượng hữu hạn do hệ điều hành quản lý.
+When using `ProcessBuilder`'s default pipe mode, stdout and stderr are typically two separate pipes. Each pipe has a finite capacity managed by the operating system.
 
-Giả sử chương trình cha thực hiện:
+Suppose the parent program executes:
 
 ~~~java
 Process process = new ProcessBuilder("some-command").start();
@@ -59,49 +59,49 @@ String stdout = new String(
 );
 ~~~
 
-Đoạn mã này có nguy cơ deadlock. Nếu tiến trình con ghi đủ dữ liệu làm đầy stdout hoặc stderr, nó phải chờ chương trình cha đọc bớt dữ liệu. Trong khi đó, chương trình cha đang chờ `waitFor()` trả về; tiến trình con không thể kết thúc cho đến khi ghi xong.
+This snippet risks deadlocking. If the child process writes enough data to fill stdout or stderr, it must wait for the parent program to read some data. Meanwhile, the parent program is waiting for `waitFor()` to return; the child process cannot exit until it finishes writing.
 
-### Deadlock khi đọc tuần tự hai luồng
+### Deadlock When Reading Two Streams Sequentially
 
-Một biến thể khác là đọc stdout đến EOF rồi mới đọc stderr:
+Another variant is reading stdout until EOF and only then reading stderr:
 
 ~~~java
 String stdout = readAll(process.getInputStream());
 String stderr = readAll(process.getErrorStream());
 ~~~
 
-Nếu tiến trình con ghi nhiều stderr trước khi đóng stdout, pipe stderr có thể đầy. Tiến trình con bị chặn khi ghi stderr nên không thể tiếp tục và đóng stdout; chương trình cha lại đang đợi stdout kết thúc nên không chuyển sang đọc stderr.
+If the child process writes substantial stderr before closing stdout, the stderr pipe can fill up. The child process blocks writing stderr so it cannot proceed and close stdout; meanwhile, the parent program is waiting for stdout to finish so it never moves on to reading stderr.
 
-### Trình tự đúng
+### Correct Sequence
 
 ~~~text
 ProcessBuilder.start()
         |
         v
-Tạo hai tác vụ đọc độc lập
+Create two independent reader tasks
         |
-        +------> Đọc stdout liên tục
+        +------> Read stdout continuously
         |
-        +------> Đọc stderr liên tục
+        +------> Read stderr continuously
         |
         v
-Đóng stdin nếu không gửi dữ liệu
+Close stdin if sending no data
         |
         v
 waitFor(timeout)
         |
         v
-Lấy kết quả hai tác vụ đọc
+Retrieve results of both reader tasks
         |
         v
-Kiểm tra exit code và xử lý kết quả
+Check exit code and process results
 ~~~
 
-Hai luồng phải được tiêu thụ đồng thời. Có thể dùng hai thread, hai tác vụ trong ExecutorService hoặc một cơ chế bất đồng bộ phù hợp. Với một tiến trình con, hai tác vụ đọc độc lập là cách triển khai dễ hiểu và dễ kiểm tra.
+Both streams must be consumed concurrently. You can use two threads, two tasks in an `ExecutorService`, or an appropriate asynchronous mechanism. For a single child process, two independent reader tasks are easy to implement and test.
 
-## 3. Đọc stdout và stderr đồng thời bằng ExecutorService
+## 3. Reading stdout and stderr Concurrently with ExecutorService
 
-Ví dụ cấu trúc:
+Structure example:
 
 ~~~java
 ExecutorService readers = Executors.newFixedThreadPool(2);
@@ -124,15 +124,15 @@ String stderr = stderrFuture.get();
 readers.shutdown();
 ~~~
 
-Hai tác vụ đọc được gửi đi trước khi gọi `waitFor()`. Trong lúc thread chính chờ tiến trình con, các thread đọc vẫn liên tục lấy dữ liệu ra khỏi pipe để tiến trình con không bị chặn vì bộ đệm đầy.
+Both reader tasks are submitted before calling `waitFor()`. While the main thread waits for the child process, the reader threads continuously drain data from the pipes so the child process does not block due to full buffers.
 
-Nếu chương trình con không cần nhận dữ liệu từ stdin, đóng `process.getOutputStream()` để gửi EOF. Một số chương trình con chờ đến khi stdin đóng mới xử lý xong hoặc thoát. Nếu cần gửi dữ liệu, hãy ghi và flush dữ liệu cần thiết, sau đó đóng stdin khi đã gửi hết.
+If the child program does not need input from stdin, close `process.getOutputStream()` to send EOF. Some child programs wait until stdin closes before finishing or exiting. If you need to send data, write and flush the required data, then close stdin once finished sending.
 
-Không gọi `get()` trên Future đọc stdout trước khi bắt đầu tác vụ đọc stderr. Cả hai tác vụ phải được khởi chạy độc lập trước khi chờ bất kỳ luồng nào hoàn tất.
+Do not call `get()` on the stdout `Future` before starting the stderr reader task. Both tasks must be launched independently before waiting for either stream to finish.
 
-## 4. Gộp stderr vào stdout khi không cần phân biệt
+## 4. Merging stderr into stdout When Distinction Is Unneeded
 
-Nếu log lỗi và log thông thường có thể được xử lý như một luồng chung, dùng:
+If error logs and standard logs can be handled as a single combined stream, use:
 
 ~~~java
 Process process = new ProcessBuilder(command)
@@ -150,15 +150,15 @@ try (BufferedReader output =
 int exitCode = process.waitFor();
 ~~~
 
-Khi `redirectErrorStream(true)` được bật, stderr được gộp vào stdout của tiến trình con. Chương trình cha chỉ cần tiêu thụ một luồng qua `getInputStream()` hoặc `inputReader(...)`; `getErrorStream()` không còn cung cấp stderr riêng.
+When `redirectErrorStream(true)` is enabled, stderr is merged into the child process's stdout. The parent program only needs to consume one stream via `getInputStream()` or `inputReader(...)`; `getErrorStream()` no longer provides separate stderr.
 
-Cách này giảm số tác vụ đọc và tránh tình huống quên tiêu thụ một trong hai pipe. Đổi lại, chương trình cha không còn phân loại được dòng nào đến từ stdout hay stderr. Thứ tự quan sát là thứ tự dữ liệu đến trên luồng gộp, không phải một nhật ký có timestamp chính xác của từng lần ghi.
+This reduces the number of reader tasks and avoids forgetting to consume one of the two pipes. In return, the parent program can no longer tell whether a line came from stdout or stderr. Observed ordering is the order data arrives on the merged stream, not an accurately timestamped log of each write call.
 
-## 5. Chuyển hướng output thay vì tự đọc pipe
+## 5. Redirecting Output Instead of Reading Pipes Manually
 
-Không phải lúc nào chương trình cha cũng cần giữ output trong bộ nhớ.
+The parent program does not always need to keep output in memory.
 
-### Ghi stdout và stderr vào file riêng
+### Writing stdout and stderr to Separate Files
 
 ~~~java
 Process process = new ProcessBuilder(command)
@@ -169,11 +169,11 @@ Process process = new ProcessBuilder(command)
 int exitCode = process.waitFor();
 ~~~
 
-Hệ điều hành ghi dữ liệu trực tiếp vào file được chỉ định. Chương trình cha không cần tự đọc hai pipe; có thể đọc file sau khi tiến trình hoàn tất.
+The operating system writes data directly to the specified files. The parent program does not need to read the two pipes manually; it can read the files after the process finishes.
 
-### Bỏ qua output không cần thiết
+### Discarding Unneeded Output
 
-Từ Java 9, có thể chuyển hướng một luồng đến `ProcessBuilder.Redirect.DISCARD`:
+Since Java 9, a stream can be redirected to `ProcessBuilder.Redirect.DISCARD`:
 
 ~~~java
 Process process = new ProcessBuilder(command)
@@ -184,11 +184,11 @@ Process process = new ProcessBuilder(command)
 int exitCode = process.waitFor();
 ~~~
 
-Chỉ dùng DISCARD khi chắc chắn không cần nội dung output để chẩn đoán hoặc xử lý nghiệp vụ.
+Only use `DISCARD` when you are certain the output content is not needed for diagnostics or business processing.
 
-### Cho tiến trình con dùng terminal của chương trình cha
+### Letting the Child Process Use the Parent Program's Terminal
 
-Nếu muốn chương trình con hiển thị trực tiếp trên terminal hiện tại, có thể dùng:
+If you want the child program to display directly on the current terminal, you can use:
 
 ~~~java
 Process process = new ProcessBuilder(command)
@@ -198,13 +198,13 @@ Process process = new ProcessBuilder(command)
 int exitCode = process.waitFor();
 ~~~
 
-`inheritIO()` kế thừa stdin, stdout và stderr của tiến trình cha. Khi các luồng được kế thừa thay vì nối vào pipe do chương trình cha đọc, không cần tạo tác vụ đọc riêng cho các luồng đó.
+`inheritIO()` inherits stdin, stdout, and stderr from the parent process. When streams are inherited instead of piped to the parent program for reading, no separate reader tasks are needed for those streams.
 
-## 6. Đóng stdin và xử lý dữ liệu đầu vào
+## 6. Closing stdin and Handling Input Data
 
-Deadlock không chỉ liên quan đến output. Tiến trình con có thể chờ dữ liệu ở stdin trong khi chương trình cha chờ tiến trình kết thúc.
+Deadlocks do not involve only output. A child process may wait for data on stdin while the parent program waits for the process to exit.
 
-Nếu chương trình con cần input:
+If the child program needs input:
 
 ~~~java
 try (OutputStream childInput = process.getOutputStream()) {
@@ -213,19 +213,19 @@ try (OutputStream childInput = process.getOutputStream()) {
 }
 ~~~
 
-Đóng stream sau khi gửi hết dữ liệu để tiến trình con nhận EOF. Nếu không có input, đóng ngay:
+Close the stream after sending all data so the child process receives EOF. If there is no input, close it immediately:
 
 ~~~java
 process.getOutputStream().close();
 ~~~
 
-Không đóng stdin trước khi gửi xong dữ liệu mà chương trình con cần. Nếu input lớn, cần có chiến lược ghi và đọc song song phù hợp để tránh tình huống hai bên cùng chờ.
+Do not close stdin before finishing sending the data the child program needs. If the input is large, an appropriate parallel writing and reading strategy is required to avoid both sides waiting on each other.
 
-## 7. Timeout, exit code và dọn dẹp
+## 7. Timeout, Exit Code, and Cleanup
 
-Không nên chờ tiến trình con vô thời hạn nếu lệnh được chạy từ dữ liệu bên ngoài hoặc có thể treo.
+Do not wait indefinitely for a child process if the command is driven by external data or might hang.
 
-Dùng overload timeout:
+Use the timeout overload:
 
 ~~~java
 boolean finished = process.waitFor(30, TimeUnit.SECONDS);
@@ -236,18 +236,18 @@ if (!finished) {
 }
 ~~~
 
-- `waitFor(timeout, unit)` trả về true nếu tiến trình kết thúc trong thời gian cho phép.
-- Nếu hết thời gian, `destroyForcibly()` yêu cầu chấm dứt tiến trình.
-- Gọi `waitFor()` sau đó để xác nhận tiến trình đã kết thúc.
-- Lấy exit code bằng `exitValue()` sau khi tiến trình đã kết thúc.
+- `waitFor(timeout, unit)` returns `true` if the process exits within the allowed time.
+- If time expires, `destroyForcibly()` requests termination of the process.
+- Call `waitFor()` afterward to confirm the process has exited.
+- Retrieve the exit code with `exitValue()` after the process has exited.
 
-Exit code thường bằng 0 khi chương trình con báo thành công; quy ước cụ thể vẫn phụ thuộc chương trình được chạy. Không được bỏ qua stderr hoặc coi mọi output trên stderr là lỗi thất bại: nhiều công cụ ghi tiến độ hoặc cảnh báo lên stderr nhưng vẫn trả exit code 0.
+The exit code is usually 0 when the child program reports success; exact conventions depend on the program being run. Do not ignore stderr or treat every stderr output as a failure: many tools write progress or warnings to stderr while still returning exit code 0.
 
-Trong mã thực tế, luôn dọn dẹp executor và stream trong `finally` hoặc try-with-resources. Nếu tác vụ đọc thất bại sớm, hãy xử lý lỗi và cân nhắc kết thúc tiến trình con để nó không tiếp tục ghi vào pipe không còn được tiêu thụ.
+In production code, always clean up executors and streams in `finally` or `try-with-resources`. If a reader task fails early, handle the error and consider terminating the child process so it does not keep writing to a pipe no longer being consumed.
 
-## 8. Ví dụ hoàn chỉnh: đọc đồng thời lượng output lớn
+## 8. Complete Example: Concurrently Reading Large Amounts of Output
 
-Tệp `ProcessOutputDemo.java`:
+File `ProcessOutputDemo.java`:
 
 ~~~java
 import java.io.BufferedReader;
@@ -293,7 +293,7 @@ public class ProcessOutputDemo {
                     () -> readAll(process.errorReader(StandardCharsets.UTF_8))
             );
 
-            // Child không cần input; gửi EOF để nó không chờ stdin.
+            // Child needs no input; send EOF so it does not wait on stdin.
             process.getOutputStream().close();
 
             if (!process.waitFor(30, TimeUnit.SECONDS)) {
@@ -340,14 +340,14 @@ public class ProcessOutputDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all ProcessOutputDemo.java
 java ProcessOutputDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 exit code: 0
@@ -357,37 +357,37 @@ stdout last: out-19999
 stderr last: err-19999
 ~~~
 
-Tiến trình con ghi 20.000 dòng vào mỗi pipe. Chương trình cha khởi chạy hai tác vụ đọc song song trước khi chờ tiến trình kết thúc, vì vậy cả hai pipe liên tục được tiêu thụ và tiến trình con không bị chặn do bộ đệm đầy.
+The child process writes 20,000 lines to each pipe. The parent program launches two parallel reader tasks before waiting for the process to exit, so both pipes are continuously consumed and the child process never blocks due to full buffers.
 
-Ví dụ thu toàn bộ output vào String để dễ kiểm tra. Với output không giới hạn hoặc rất lớn, không nên giữ tất cả trong bộ nhớ; hãy xử lý từng dòng, ghi ra file hoặc chuyển byte trực tiếp đến đích phù hợp.
+The example collects all output into `String`s for easy verification. For unbounded or very large output, do not keep everything in memory; process line by line, write to a file, or stream bytes directly to an appropriate destination.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 |---|---|---|
-| Gọi `waitFor()` trước khi đọc output | Pipe có thể đầy, tiến trình con không thể kết thúc | Bắt đầu drain stdout và stderr trước khi chờ |
-| Đọc hết stdout rồi mới đọc stderr | Pipe stderr có thể đầy trong lúc cha chờ EOF của stdout | Đọc hai luồng đồng thời hoặc gộp chúng |
-| Chỉ đọc stdout và bỏ stderr | stderr vẫn có thể đầy và chặn tiến trình con | Tiêu thụ cả hai hoặc redirect stderr |
-| Gọi `Future.get()` tuần tự trước khi khởi chạy reader còn lại | Một pipe có thể không được tiêu thụ | Submit cả hai tác vụ trước khi chờ |
-| Không đóng stdin khi không gửi input | Chương trình con có thể chờ EOF mãi | Đóng `process.getOutputStream()` |
-| Dùng charset mặc định | Nội dung tiếng Việt hoặc ký tự đa byte có thể bị giải mã sai | Chỉ định charset rõ ràng |
-| Đọc toàn bộ output không giới hạn vào String | Có thể gây áp lực bộ nhớ hoặc OutOfMemoryError | Xử lý streaming hoặc redirect ra file |
-| Dùng `redirectErrorStream(true)` nhưng vẫn chờ stderr riêng | Hai luồng đã được gộp | Đọc luồng input duy nhất |
-| Chờ vô thời hạn một tiến trình không tin cậy | Lệnh có thể treo hoặc chờ input | Dùng timeout và chính sách hủy tiến trình |
-| Xem mọi dòng stderr là thất bại | Nhiều chương trình dùng stderr cho cảnh báo hoặc tiến độ | Đánh giá cả exit code và hợp đồng của lệnh |
+| Calling `waitFor()` before reading output | Pipe can fill up; child process cannot exit | Start draining stdout and stderr before waiting |
+| Reading all of stdout before reading stderr | stderr pipe can fill while parent waits for stdout EOF | Read both streams concurrently or merge them |
+| Reading only stdout and ignoring stderr | stderr can still fill up and block the child process | Consume both or redirect stderr |
+| Calling `Future.get()` sequentially before launching the other reader | One pipe may go unconsumed | Submit both tasks before waiting |
+| Not closing stdin when sending no input | Child program may wait for EOF forever | Close `process.getOutputStream()` |
+| Using the default charset | Vietnamese text or multi-byte characters may be decoded incorrectly | Specify the charset explicitly |
+| Reading unbounded output entirely into a `String` | Can cause memory pressure or `OutOfMemoryError` | Process via streaming or redirect to a file |
+| Using `redirectErrorStream(true)` while still waiting on separate stderr | The two streams have been merged | Read the single input stream |
+| Waiting indefinitely on an untrusted process | Command may hang or wait for input | Use a timeout and process termination policy |
+| Treating every stderr line as a failure | Many programs use stderr for warnings or progress | Evaluate both exit code and command contract |
 
-## 10. Checklist khi chạy tiến trình con
+## 10. Checklist When Running Child Processes
 
-- Xác định rõ chương trình con có cần stdin hay không.
-- Bắt đầu đọc stdout và stderr ngay sau khi start nếu giữ hai pipe riêng.
-- Không gọi waitFor trước khi có tác vụ drain output.
-- Đóng stdin sau khi gửi xong dữ liệu hoặc ngay lập tức nếu không cần input.
-- Chọn giữa đọc riêng, gộp stderr, redirect ra file, DISCARD hoặc inheritIO theo yêu cầu.
-- Chỉ định charset nếu xử lý output dạng văn bản.
-- Dùng byte stream cho output nhị phân.
-- Đặt timeout cho tiến trình có thể treo.
-- Kiểm tra exit code và thu thập stderr phục vụ chẩn đoán.
-- Dọn dẹp reader, executor và tiến trình trong mọi đường chạy.
-- Với output lớn, xử lý từng phần thay vì tích lũy toàn bộ vào bộ nhớ.
+- Clearly determine whether the child program needs stdin.
+- Start reading stdout and stderr right after start if keeping two separate pipes.
+- Do not call `waitFor` before output-draining tasks are running.
+- Close stdin after sending all data, or immediately if no input is needed.
+- Choose among separate reading, merging stderr, redirecting to files, `DISCARD`, or `inheritIO` according to requirements.
+- Specify a charset when handling text output.
+- Use byte streams for binary output.
+- Set a timeout for processes that may hang.
+- Check the exit code and collect stderr for diagnostics.
+- Clean up readers, executors, and the process along all execution paths.
+- For large output, process incrementally instead of accumulating everything in memory.
 
-Để tránh deadlock khi dùng Process, chương trình cha phải tiếp tục tiêu thụ mọi pipe mà tiến trình con có thể ghi. Đọc stdout và stderr đồng thời, đóng stdin đúng lúc và đặt giới hạn thời gian chờ giúp việc chạy tiến trình con ổn định hơn trên các môi trường khác nhau.
+To avoid deadlocks when using `Process`, the parent program must keep consuming every pipe to which the child process can write. Reading stdout and stderr concurrently, closing stdin at the right time, and setting wait time limits help child process execution remain stable across different environments.

@@ -1,352 +1,352 @@
-# Dump, kết thúc và kiểm tra nội dung bản ghi bằng công cụ JFR
+# Dumping, Stopping, and Inspecting Recording Contents with JFR Tools
 
-Sau khi JFR đã ghi dữ liệu, cần đưa recording ra file, xác định khoảng thời gian cần phân tích và kiểm tra file trước khi mở bằng công cụ phân tích. Hai lệnh **JFR.dump** và **JFR.stop** có mục đích khác nhau: dump tạo một bản ghi từ dữ liệu hiện có nhưng giữ recording tiếp tục chạy; stop kết thúc recording và cần chỉ định file đầu ra nếu muốn giữ dữ liệu.
+Once JFR has recorded data, you need to write the recording to a file, identify the time window to analyze, and inspect the file before opening it in an analysis tool. The two commands **JFR.dump** and **JFR.stop** serve different purposes: dump creates a recording file from existing data while keeping the recording running; stop ends the recording and requires an output file if you want to keep the data.
 
-Sau khi có file **.jfr**, có thể dùng **jfr summary**, **jfr metadata**, **jfr print** hoặc JDK Mission Control (JMC) để kiểm tra event và phân tích hoạt động của JVM. Bài học này tập trung vào vòng đời dump, lưu file và xác minh nội dung, dựa trên các công cụ vẫn được hỗ trợ trong Java hiện đại.
+Once you have the **.jfr** file, you can use **jfr summary**, **jfr metadata**, **jfr print**, or JDK Mission Control (JMC) to inspect events and analyze JVM activity. This lesson focuses on the lifecycle of dumping, saving files, and verifying contents, based on tools still supported in modern Java.
 
-## 1. Phân biệt dump và stop
+## 1. Distinguishing Dump and Stop
 
-Một recording đang chạy có thể được xử lý theo hai cách:
+A running recording can be handled in two ways:
 
-- **JFR.dump:** sao chép dữ liệu đã thu thập tới file tại thời điểm gọi lệnh. Recording vẫn tiếp tục chạy.
-- **JFR.stop:** kết thúc recording. Nếu cần giữ dữ liệu, phải chỉ định **filename** để JVM ghi nội dung ra file.
+- **JFR.dump:** copies collected data to a file at the time the command is invoked. The recording keeps running.
+- **JFR.stop:** ends the recording. If you need to preserve the data, you must specify **filename** so the JVM writes the contents to a file.
 
-Ví dụ, ứng dụng đang ghi recording tên **ApiIncident**:
+For example, suppose an application is running a recording named **ApiIncident**:
 
 ~~~bash
 jcmd 12345 JFR.dump name=ApiIncident filename=recordings/api-incident-snapshot.jfr
 ~~~
 
-Sau lệnh này, file snapshot chứa dữ liệu được chọn tại thời điểm dump; recording **ApiIncident** vẫn hoạt động. Có thể tiếp tục quan sát ứng dụng rồi dump thêm một snapshot khác.
+After this command, the snapshot file contains the selected data up to the moment of the dump; the **ApiIncident** recording remains active. You can continue observing the application and dump another snapshot later.
 
-Khi đã thu thập đủ dữ liệu:
+When enough data has been collected:
 
 ~~~bash
 jcmd 12345 JFR.stop name=ApiIncident filename=recordings/api-incident-final.jfr
 ~~~
 
-Lệnh này dừng recording và ghi phần dữ liệu còn lại vào file cuối cùng. Hai file snapshot và final có thể chứa các khoảng thời gian chồng lấn, vì vậy cần xem timestamp bên trong khi tổng hợp kết quả.
+This command stops the recording and writes the remaining data to the final file. The snapshot and final files may contain overlapping time ranges, so check internal timestamps when aggregating results.
 
-| Lệnh | Mục đích | Recording sau lệnh |
+| Command | Purpose | Recording after command |
 | --- | --- | --- |
-| **JFR.dump** | Lưu một bản ghi từ dữ liệu hiện có | Tiếp tục chạy |
-| **JFR.stop** | Kết thúc recording và lưu dữ liệu nếu có filename | Đã dừng |
-| **JFR.check** | Xem trạng thái recording | Tiếp tục chạy |
+| **JFR.dump** | Save a recording file from existing data | Continues running |
+| **JFR.stop** | End the recording and save data if filename is provided | Stopped |
+| **JFR.check** | View recording status | Continues running |
 
-Đây là khác biệt quan trọng khi điều tra sự cố đang diễn ra: dump để lấy bằng chứng ngay mà không ngắt recording; stop khi không cần thu thập thêm.
+This is an important distinction when investigating an ongoing incident: dump to capture immediate evidence without interrupting the recording; stop when no further collection is needed.
 
-## 2. Dump toàn bộ hoặc chỉ một khoảng thời gian
+## 2. Dumping All Data or Only a Time Window
 
-Mặc định, **JFR.dump** ghi dữ liệu của recording được chọn vào file. Có thể chỉ định **begin** và **end** để giới hạn khoảng thời gian.
+By default, **JFR.dump** writes the selected recording's data to a file. You can specify **begin** and **end** to restrict the time range.
 
-Ví dụ, dump dữ liệu từ 15 phút trước tới hiện tại:
+For example, dump data from 15 minutes ago until now:
 
 ~~~bash
 jcmd 12345 JFR.dump name=ApiIncident begin=-15m filename=recordings/api-incident-last-15m.jfr
 ~~~
 
-Có thể chọn một khoảng cụ thể bằng timestamp:
+You can select a specific range using timestamps:
 
 ~~~bash
 jcmd 12345 JFR.dump name=ApiIncident begin=2026-11-27T09:00:00 end=2026-11-27T09:10:00 filename=recordings/api-incident-window.jfr
 ~~~
 
-Các giá trị **begin** và **end** được phân tích theo định dạng mà **LocalTime.parse()**, **LocalDateTime.parse()** hoặc **Instant.parse()** chấp nhận. Có thể dùng thời gian tương đối như **-30s**, **-15m** hoặc **-12h**. Timestamp phải tương ứng với thời gian của event trong recording.
+The **begin** and **end** values are parsed in formats accepted by **LocalTime.parse()**, **LocalDateTime.parse()**, or **Instant.parse()**. Relative durations such as **-30s**, **-15m**, or **-12h** can also be used. Timestamps must correspond to event times in the recording.
 
-Một số tùy chọn hữu ích:
+Several useful options:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| **name** | Chọn recording cần dump; nếu bỏ qua, dữ liệu từ tất cả recording đang chạy có thể được dump |
-| **filename** | File nhận dữ liệu; nếu bỏ qua, JFR tạo tên file dựa trên PID và ngày hiện tại |
-| **begin** | Thời điểm bắt đầu của khoảng dữ liệu cần dump |
-| **end** | Thời điểm kết thúc của khoảng dữ liệu cần dump |
-| **maxage** | Giới hạn độ dài thời gian dữ liệu được ghi ra file |
-| **maxsize** | Giới hạn kích thước dữ liệu được ghi ra file |
-| **path-to-gc-root** | Thu thập đường dẫn tới GC root tại thời điểm dump |
+| **name** | Selects the recording to dump; if omitted, data from all running recordings may be dumped |
+| **filename** | Output file; if omitted, JFR generates a filename based on PID and current date |
+| **begin** | Start time of the data range to dump |
+| **end** | End time of the data range to dump |
+| **maxage** | Limits the duration of data written to the file |
+| **maxsize** | Limits the size of data written to the file |
+| **path-to-gc-root** | Collects paths to GC roots at dump time |
 
-Để tránh dump nhầm recording hoặc khó tìm file, nên chỉ định rõ cả **name** và **filename** trong các lệnh vận hành.
+To avoid dumping the wrong recording or having trouble finding the file, explicitly specify both **name** and **filename** in operational commands.
 
-### Lưu ý về path-to-gc-root
+### Note on path-to-gc-root
 
-**path-to-gc-root=true** yêu cầu JFR thu thập đường dẫn tham chiếu từ object tới GC root. Thông tin này hữu ích khi điều tra object bị giữ lại và nghi ngờ memory leak. Tuy nhiên, việc thu thập có thể làm ứng dụng tạm dừng trong một khoảng ngắn và tốn thời gian hơn.
+**path-to-gc-root=true** instructs JFR to collect reference paths from objects to GC roots. This information is useful when investigating retained objects and suspected memory leaks. However, collecting it can pause the application briefly and take extra time.
 
-Chỉ bật tùy chọn này khi có giả thuyết cụ thể về memory leak. Với điều tra CPU, latency hoặc allocation thông thường, không cần thu thập đường dẫn GC root.
+Enable this option only when you have a specific hypothesis about a memory leak. For ordinary CPU, latency, or allocation investigations, collecting GC root paths is unnecessary.
 
-## 3. Dừng recording và tránh mất dữ liệu
+## 3. Stopping a Recording and Avoiding Data Loss
 
-Lệnh **JFR.stop** có tùy chọn **filename**:
+The **JFR.stop** command accepts the **filename** option:
 
 ~~~bash
 jcmd 12345 JFR.stop name=ApiIncident filename=recordings/api-incident-final.jfr
 ~~~
 
-Nếu không truyền **filename**, dữ liệu recording bị loại bỏ thay vì được ghi thành file. Đây là lỗi vận hành dễ gặp khi chỉ muốn dừng recording sau khi kiểm tra bằng **JFR.check**.
+If **filename** is not passed, the recording data is discarded rather than written to a file. This is a common operational mistake when trying to stop a recording after inspecting it with **JFR.check**.
 
-Ví dụ sau dừng recording nhưng không giữ dữ liệu:
+The following example stops the recording without keeping its data:
 
 ~~~bash
 jcmd 12345 JFR.stop name=ApiIncident
 ~~~
 
-Chỉ dùng cách này khi chủ động muốn bỏ recording. Nếu cần phân tích, luôn chỉ định file đầu ra.
+Use this only when intentionally discarding the recording. If analysis is needed, always specify an output file.
 
-Một số quy tắc để lưu an toàn:
+Rules for safe saving:
 
-1. Đặt đường dẫn file rõ ràng và bảo đảm thư mục đích đã tồn tại.
-2. Dùng tên recording nhất quán giữa **JFR.start**, **JFR.dump**, **JFR.check** và **JFR.stop**.
-3. Nếu dump snapshot, dùng tên file khác với file cuối để tránh ghi đè bằng chứng trước đó.
-4. Kiểm tra dung lượng đĩa trước khi ghi recording lớn.
-5. Xác minh file sau khi dump hoặc stop bằng công cụ **jfr**.
+1. Specify a clear file path and ensure the target directory already exists.
+2. Use a consistent recording name across **JFR.start**, **JFR.dump**, **JFR.check**, and **JFR.stop**.
+3. If dumping a snapshot, use a different filename than the final file to avoid overwriting earlier evidence.
+4. Check available disk space before writing large recordings.
+5. Verify the file after dumping or stopping using the **jfr** tool.
 
-Nếu recording được khởi động với **duration**, JVM tự kết thúc recording khi hết thời lượng và lưu theo **filename** đã cấu hình lúc bắt đầu. Nếu dùng recording chạy liên tục, có thể dump snapshot trong lúc điều tra và stop có chủ đích khi kết thúc.
+If the recording was started with **duration**, the JVM automatically ends it when the time expires and saves it using the **filename** configured at startup. If using a continuous recording, you can dump snapshots during investigation and intentionally stop it when finished.
 
-## 4. Kiểm tra trạng thái và xác nhận file đã được tạo
+## 4. Checking Status and Confirming File Creation
 
-Trước khi dump hoặc stop, kiểm tra recording đang chạy:
+Before dumping or stopping, check running recordings:
 
 ~~~bash
 jcmd 12345 JFR.check
 ~~~
 
-Có thể lọc theo tên:
+You can filter by name:
 
 ~~~bash
 jcmd 12345 JFR.check name=ApiIncident
 ~~~
 
-Nếu cần xem các event settings của recording:
+If you need to inspect the recording's event settings:
 
 ~~~bash
 jcmd 12345 JFR.check name=ApiIncident verbose=true
 ~~~
 
-Sau khi chạy **JFR.dump** hoặc **JFR.stop**, kiểm tra file có tồn tại và dung lượng lớn hơn 0. Ví dụ trên Linux:
+After running **JFR.dump** or **JFR.stop**, verify the file exists and has a size greater than 0. For example on Linux:
 
 ~~~bash
 ls -lh recordings/api-incident-final.jfr
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-Item .\recordings\api-incident-final.jfr | Select-Object Name, Length, LastWriteTime
 ~~~
 
-Việc file tồn tại và không rỗng mới chỉ là kiểm tra sơ bộ. Một file JFR cần được đọc thành công và có event phù hợp với mục tiêu điều tra. Dùng công cụ **jfr** để kiểm tra nội dung ở các bước tiếp theo.
+Confirming the file exists and is non-empty is only a preliminary check. A JFR file must be readable and contain events relevant to the investigation goal. Use the **jfr** tool to inspect its contents in the next steps.
 
-## 5. Xem tổng quan bằng jfr summary
+## 5. Viewing an Overview with jfr summary
 
-File **.jfr** được lưu ở định dạng nhị phân. Lệnh **jfr summary** cung cấp thống kê tổng quan:
+**.jfr** files are stored in a binary format. The **jfr summary** command provides overview statistics:
 
 ~~~bash
 jfr summary recordings/api-incident-final.jfr
 ~~~
 
-Kết quả thường cho biết:
+The output typically reports:
 
-- Phiên bản JFR và thời gian recording.
-- Thời điểm bắt đầu, thời lượng và kích thước file.
-- Số lượng event theo từng loại.
-- Các event nào có dữ liệu trong recording.
+- JFR version and recording time.
+- Start time, duration, and file size.
+- Event counts by type.
+- Which events have data in the recording.
 
-Đây là bước đầu tiên nên chạy sau khi tạo file. Nếu số event bằng không hoặc thời lượng không khớp với khoảng điều tra, hãy kiểm tra lại recording settings, thời điểm bắt đầu, khoảng **begin/end** và tên file.
+This is the first command you should run after creating a file. If the event count is zero or the duration does not match the investigation window, recheck recording settings, start time, **begin/end** range, and filename.
 
-Không phải event nào cũng xuất hiện trong mọi recording. Nếu một event không có trong summary, có thể event chưa được bật trong cấu hình, không phát sinh trong khoảng thời gian ghi hoặc không có dữ liệu phù hợp.
+Not every event appears in every recording. If an event is absent from the summary, it may not have been enabled in the configuration, may not have occurred during the recording window, or may have had no matching data.
 
-## 6. Kiểm tra event và field bằng jfr metadata
+## 6. Inspecting Events and Fields with jfr metadata
 
-**jfr metadata** hiển thị metadata về các event trong file: tên event, category và cấu trúc field.
+**jfr metadata** displays metadata about the events in a file: event names, categories, and field structures.
 
 ~~~bash
 jfr metadata recordings/api-incident-final.jfr
 ~~~
 
-Trong JDK 16, lệnh **jfr metadata** nhận file recording và in metadata của các event trong file. Một số JDK mới hơn bổ sung tùy chọn lọc metadata theo event hoặc category; hãy xem **jfr help metadata** của đúng JDK nếu muốn dùng các bộ lọc đó.
+In JDK 16, **jfr metadata** takes a recording file and prints the metadata of events in that file. Some newer JDKs add options to filter metadata by event or category; check **jfr help metadata** on your exact JDK if you want to use those filters.
 
-Metadata giúp trả lời các câu hỏi:
+Metadata helps answer:
 
-- Event có tên chính xác là gì?
-- Event thuộc category nào?
-- Event có những field nào?
-- Tên field và kiểu dữ liệu được ghi ra sao?
+- What is the exact name of an event?
+- Which category does the event belong to?
+- What fields does the event have?
+- How are field names and data types recorded?
 
-Cần phân biệt metadata với dữ liệu event thực tế. **jfr metadata** mô tả cấu trúc event; muốn xem giá trị đã được ghi, dùng **jfr print**.
+Distinguish metadata from actual event data. **jfr metadata** describes event structure; to see recorded values, use **jfr print**.
 
-Nếu file được tạo bằng JDK khác với JDK đang dùng để phân tích, hãy truyền file recording cho **jfr metadata** để xem metadata gắn với chính recording đó. Điều này hữu ích khi event tùy chỉnh hoặc schema thay đổi giữa các phiên bản.
+If a file was created by a different JDK than the one used for analysis, pass the recording file to **jfr metadata** to inspect the metadata embedded in that specific recording. This is helpful when custom events or schemas change between versions.
 
-## 7. Lọc nội dung bằng jfr print
+## 7. Filtering Contents with jfr print
 
-**jfr print** hiển thị event trong recording dưới dạng văn bản dễ đọc:
+**jfr print** displays events in a recording in human-readable text form:
 
 ~~~bash
 jfr print recordings/api-incident-final.jfr
 ~~~
 
-Một recording production có thể chứa rất nhiều event. Không nên in toàn bộ file ngay từ đầu; hãy lọc theo event hoặc category cần điều tra.
+A production recording can contain a very large number of events. Do not print the entire file from the start; filter by the events or categories under investigation.
 
-### Lọc theo tên event
+### Filtering by event name
 
-Ví dụ chỉ xem event garbage collection và allocation:
+For example, view only garbage collection and allocation events:
 
 ~~~bash
 jfr print --events jdk.GarbageCollection,jdk.ObjectAllocationSample recordings/api-incident-final.jfr
 ~~~
 
-Một số event thường được quan tâm:
+Some commonly examined events:
 
-| Event | Dữ liệu cần xem |
+| Event | Data to inspect |
 | --- | --- |
-| **jdk.GarbageCollection** | Các lần GC và thời lượng |
-| **jdk.ObjectAllocationSample** | Mẫu cấp phát object và stack trace |
-| **jdk.ExecutionSample** | Mẫu stack của thread đang thực thi |
-| **jdk.JavaMonitorEnter** | Thread chờ lấy monitor |
-| **jdk.ThreadPark** | Thread bị park hoặc chờ đồng bộ |
-| **jdk.SocketRead**, **jdk.SocketWrite** | Hoạt động đọc và ghi socket |
+| **jdk.GarbageCollection** | GC occurrences and durations |
+| **jdk.ObjectAllocationSample** | Object allocation samples and stack traces |
+| **jdk.ExecutionSample** | Stack samples of executing threads |
+| **jdk.JavaMonitorEnter** | Threads waiting to acquire a monitor |
+| **jdk.ThreadPark** | Threads parked or waiting on synchronization |
+| **jdk.SocketRead**, **jdk.SocketWrite** | Socket read and write activity |
 
-Tên event và mức độ có dữ liệu phụ thuộc cấu hình JFC. Có thể xem tên event có trong recording bằng **jfr summary** hoặc **jfr metadata**.
+Event names and data availability depend on the JFC configuration. You can see which event names exist in the recording using **jfr summary** or **jfr metadata**.
 
-### Lọc theo category
+### Filtering by category
 
-Có thể lọc event theo category:
+You can filter events by category:
 
 ~~~bash
 jfr print --categories GC recordings/api-incident-final.jfr
 ~~~
 
-Category giúp xem một nhóm event có cùng mục đích, ví dụ GC, Compiler, Java Application hoặc Thread.
+Categories allow viewing a group of events sharing a purpose, such as GC, Compiler, Java Application, or Thread.
 
-Nếu truyền đồng thời **--categories** và **--events**, kết quả là hợp của hai bộ lọc: event khớp category hoặc khớp tên event sẽ được in. Đây không phải phép giao giữa hai điều kiện.
+If both **--categories** and **--events** are passed simultaneously, the result is the union of the two filters: events matching the category or matching the event name will be printed. It is not the intersection of the two conditions.
 
-### Tăng độ sâu stack trace
+### Increasing stack trace depth
 
-Mặc định, **jfr print** hiển thị tối đa năm frame của stack trace. Khi cần truy ngược sâu hơn tới caller, có thể tăng **--stack-depth**:
+By default, **jfr print** displays up to five stack trace frames. When you need to trace further up to callers, you can increase **--stack-depth**:
 
 ~~~bash
 jfr print --events jdk.ExecutionSample --stack-depth 20 recordings/api-incident-final.jfr
 ~~~
 
-Tăng độ sâu làm output dài hơn. Hãy chọn mức vừa đủ để xác định call site và đường gọi liên quan.
+Increasing depth makes the output longer. Choose a level just sufficient to identify the relevant call sites and call paths.
 
-### Xuất JSON hoặc XML
+### Exporting JSON or XML
 
-Nếu muốn xử lý bằng script hoặc công cụ khác, có thể xuất dữ liệu dạng JSON:
+If you want to process data with scripts or other tools, you can export it as JSON:
 
 ~~~bash
 jfr print --json --events jdk.GarbageCollection recordings/api-incident-final.jfr
 ~~~
 
-Hoặc XML:
+Or XML:
 
 ~~~bash
 jfr print --xml --events jdk.GarbageCollection recordings/api-incident-final.jfr
 ~~~
 
-Dữ liệu dạng JSON/XML hữu ích cho tích hợp tự động, nhưng thường không thuận tiện bằng chế độ văn bản hoặc JMC khi đọc thủ công. Chỉ xuất event cần thiết để tránh output quá lớn.
+JSON/XML output is useful for automated integration, though usually less convenient than text mode or JMC for manual reading. Export only necessary events to avoid overly large output.
 
-## 8. Phân tích recording bằng JDK Mission Control
+## 8. Analyzing a Recording with JDK Mission Control
 
-JDK Mission Control (JMC) là công cụ phân tích recording bằng giao diện đồ họa. JMC được phân phối riêng, không phải thành phần luôn có sẵn trong cài đặt JDK tiêu chuẩn.
+JDK Mission Control (JMC) is a graphical tool for analyzing recordings. JMC is distributed separately and is not always included in a standard JDK installation.
 
-Mở file **.jfr** trong JMC bằng cách chọn **File > Open File** hoặc mở file từ trình quản lý file. Khi recording được tải, JMC cung cấp trang phân tích tự động và các nhóm dữ liệu theo chủ đề.
+Open a **.jfr** file in JMC by choosing **File > Open File** or opening the file from your file manager. Once the recording is loaded, JMC provides automated analysis pages and topic-based data views.
 
-Một số khu vực thường dùng:
+Commonly used sections:
 
-| Khu vực | Nội dung phân tích |
+| Section | Analysis content |
 | --- | --- |
-| **Automated Analysis** | Các quy tắc và dấu hiệu hiệu năng cần chú ý |
-| **Overview** | Thông tin chung, thời gian và hoạt động chính |
-| **Code** | CPU samples, hot methods và stack trace |
-| **Memory** | Heap, GC, allocation và object |
-| **Threads** | CPU theo thread, thread state, contention và latency |
-| **Locks** | Monitor contention và thời gian chờ khóa |
-| **I/O** | File, socket và hoạt động I/O |
-| **Events** | Danh sách event, bộ lọc và chi tiết từng event |
+| **Automated Analysis** | Rules and performance indicators needing attention |
+| **Overview** | General information, timing, and main activity |
+| **Code** | CPU samples, hot methods, and stack traces |
+| **Memory** | Heap, GC, allocations, and objects |
+| **Threads** | CPU by thread, thread states, contention, and latency |
+| **Locks** | Monitor contention and lock wait times |
+| **I/O** | File, socket, and I/O activity |
+| **Events** | Event list, filters, and per-event details |
 
-Có thể chọn một khoảng thời gian trên timeline để tập trung phân tích giai đoạn xảy ra sự cố. Ví dụ, nếu latency tăng từ 10:05 tới 10:07, hãy khoanh vùng khoảng đó rồi đối chiếu CPU, GC, thread contention và I/O.
+You can select a time range on the timeline to focus analysis on the period when the incident occurred. For example, if latency spiked from 10:05 to 10:07, isolate that window and correlate CPU, GC, thread contention, and I/O.
 
-JMC hỗ trợ xem stack trace và drill down từ bảng tổng hợp xuống từng event. Đây là cách hiệu quả để kết nối dấu hiệu hiệu năng với phương thức hoặc thread cụ thể.
+JMC supports viewing stack traces and drilling down from summary tables to individual events. This is an effective way to connect performance symptoms to specific methods or threads.
 
-## 9. Quy trình xác minh và phân tích một file JFR
+## 9. Workflow for Verifying and Analyzing a JFR File
 
-Sau khi dump hoặc stop recording, có thể thực hiện quy trình sau:
+After dumping or stopping a recording, you can follow this workflow:
 
-**Bước 1 — Xác nhận file**
+**Step 1 — Verify the file**
 
 ~~~bash
 jfr summary recordings/api-incident-final.jfr
 ~~~
 
-Kiểm tra file đọc được, có thời lượng và số event phù hợp.
+Check that the file is readable and has an appropriate duration and event count.
 
-**Bước 2 — Xem event metadata**
+**Step 2 — Inspect event metadata**
 
 ~~~bash
 jfr metadata recordings/api-incident-final.jfr
 ~~~
 
-Xác định tên event, category và field cần đọc.
+Identify the event names, categories, and fields to read.
 
-**Bước 3 — Lọc event liên quan**
+**Step 3 — Filter relevant events**
 
 ~~~bash
 jfr print --events jdk.GarbageCollection,jdk.ExecutionSample,jdk.JavaMonitorEnter recordings/api-incident-final.jfr
 ~~~
 
-Chỉ lấy nhóm event liên quan tới giả thuyết điều tra.
+Extract only the event groups relevant to the investigation hypothesis.
 
-**Bước 4 — Mở trong JMC**
+**Step 4 — Open in JMC**
 
-Mở file và dùng Automated Analysis cùng các khu vực Code, Memory, Threads, Locks hoặc I/O để xác định dấu hiệu nổi bật.
+Open the file and use Automated Analysis along with Code, Memory, Threads, Locks, or I/O sections to identify prominent signals.
 
-**Bước 5 — Đối chiếu với workload**
+**Step 5 — Correlate with the workload**
 
-So sánh timestamp trong recording với thời điểm request hoặc tác vụ có vấn đề. Kiểm tra thread, stack trace, GC pause, allocation và I/O ở cùng khoảng thời gian.
+Compare timestamps in the recording with the times of problematic requests or tasks. Inspect threads, stack traces, GC pauses, allocations, and I/O within the same time window.
 
-**Bước 6 — Ghi lại kết luận và giới hạn**
+**Step 6 — Document conclusions and limitations**
 
-Ghi rõ event nào hỗ trợ kết luận, khoảng thời gian quan sát, cấu hình JFR và những dữ liệu không được thu thập. Không kết luận rằng ứng dụng không có vấn đề chỉ vì một event không xuất hiện trong recording.
+Record clearly which events support the conclusion, the observed time range, the JFR configuration, and what data was not collected. Do not conclude the application has no issues simply because a particular event does not appear in the recording.
 
-## 10. Xử lý recording bị thiếu hoặc khó đọc
+## 10. Handling Missing or Hard-to-Read Recordings
 
-Một số tình huống thường gặp:
+Common situations:
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Không có file sau khi stop | **JFR.stop** không có **filename** | Chạy stop với file đầu ra; kiểm tra thư mục đích |
-| File tồn tại nhưng không có event cần tìm | Event chưa bật hoặc không phát sinh | Kiểm tra JFC settings, summary và metadata |
-| File chỉ chứa một phần khoảng thời gian | **begin/end**, **maxage** hoặc **maxsize** giới hạn dữ liệu | Kiểm tra tham số dump và recording repository |
-| Output quá dài | In toàn bộ event hoặc stack trace quá sâu | Lọc bằng **--events**, **--categories** và giới hạn **--stack-depth** |
-| Không hiểu field của event | Chưa xem metadata | Dùng **jfr metadata** trên chính file |
-| JMC không mở được file | File chưa hoàn chỉnh, hỏng hoặc JMC không tương thích | Kiểm tra bằng **jfr summary**, dùng JMC/JDK tương thích và xác minh file |
-| File quá lớn để chuyển đi | Recording dài hoặc nhiều event | Chỉ dump khoảng thời gian cần thiết; cân nhắc tách chunk khi phù hợp |
+| No file after stop | **JFR.stop** invoked without **filename** | Run stop with an output file; verify target directory |
+| File exists but lacks needed events | Event not enabled or did not occur | Check JFC settings, summary, and metadata |
+| File covers only part of the time window | **begin/end**, **maxage**, or **maxsize** limited the data | Check dump parameters and recording repository |
+| Output too long | Printing all events or stack trace too deep | Filter using **--events**, **--categories**, and limit **--stack-depth** |
+| Do not understand event fields | Have not checked metadata | Run **jfr metadata** on the file itself |
+| JMC cannot open the file | File incomplete, corrupted, or incompatible JMC | Check with **jfr summary**, use a compatible JMC/JDK, and verify file |
+| File too large to transfer | Long recording or many events | Dump only the needed time window; consider splitting chunks if appropriate |
 
-JFR lưu dữ liệu theo các chunk. Nếu JVM kết thúc bất thường và còn repository chunk có thể phục hồi, công cụ **jfr assemble** có thể ghép các chunk hoàn chỉnh thành recording:
+JFR stores data in chunks. If the JVM terminates abnormally and recoverable repository chunks remain, the **jfr assemble** tool can stitch complete chunks into a recording:
 
 ~~~bash
 jfr assemble /path/to/jfr-repository recordings/recovered.jfr
 ~~~
 
-Chỉ dùng khi có repository chunk phù hợp và cần phục hồi recording. Không phải mọi file hỏng đều có thể khôi phục. Lệnh **jfr disassemble** có thể tách recording thành các chunk khi cần thao tác hoặc chuyển file theo từng phần, nhưng không phải bước cần thiết trong quy trình phân tích thông thường.
+Use this only when suitable repository chunks exist and a recording needs recovery. Not every corrupted file can be recovered. The **jfr disassemble** command can split a recording into chunks when you need to manipulate or transfer a file in parts, though it is not needed in a standard analysis workflow.
 
-## 11. Bảo vệ dữ liệu trong recording
+## 11. Protecting Data in Recordings
 
-JFR recording có thể chứa tên thread, tên class, stack trace, đường dẫn file, tham số runtime và dữ liệu từ custom event do ứng dụng tự ghi. Vì vậy:
+JFR recordings may contain thread names, class names, stack traces, file paths, runtime arguments, and data from custom events logged by the application. Therefore:
 
-- Lưu file trong thư mục có quyền truy cập phù hợp.
-- Không đưa recording production lên nơi công khai khi chưa kiểm tra nội dung.
-- Chỉ chia sẻ event và khoảng thời gian cần thiết.
-- Khi cần trao đổi file, dùng kênh truyền được tổ chức cho phép và giới hạn người nhận.
+- Store files in directories with appropriate access permissions.
+- Do not upload production recordings to public places without inspecting their contents.
+- Share only the necessary events and time windows.
+- When transferring files, use organization-approved channels and restrict recipients.
 
-Nếu cần tạo bản chia sẻ đã lọc, hãy thực hiện trên một bản sao và kiểm tra lại file đầu ra. Đừng thay đổi hoặc loại bỏ dữ liệu gốc trước khi xác nhận bản phân tích đã hoàn tất.
+If you need to create a filtered shareable copy, work on a duplicate and re-check the output file. Do not modify or discard the original data before confirming the analysis is complete.
 
-## 12. Kết luận
+## 12. Conclusion
 
-**JFR.dump** tạo snapshot mà không dừng recording; **JFR.stop** kết thúc recording và cần có **filename** nếu muốn giữ dữ liệu. Có thể giới hạn khoảng dump bằng **begin/end**, thời lượng bằng **maxage** hoặc dung lượng bằng **maxsize**. Với dữ liệu nghi ngờ memory leak, **path-to-gc-root** có thể cung cấp thêm thông tin nhưng có thể gây pause ngắn.
+**JFR.dump** creates a snapshot without stopping the recording; **JFR.stop** ends the recording and requires **filename** if you want to keep the data. You can restrict the dump window using **begin/end**, retention duration using **maxage**, or size using **maxsize**. For suspected memory leaks, **path-to-gc-root** can provide extra information but may cause a brief pause.
 
-Sau khi tạo file, hãy kiểm tra theo thứ tự **jfr summary**, **jfr metadata**, **jfr print**, rồi mở bằng JDK Mission Control khi cần phân tích trực quan. Xác minh timestamp, event count, stack trace và khoảng workload trước khi kết luận. Quy trình này giúp recording trở thành bằng chứng có thể kiểm tra và sử dụng để tìm nguyên nhân sự cố trong Java hiện đại.
+After creating a file, inspect it in order using **jfr summary**, **jfr metadata**, **jfr print**, and then open it in JDK Mission Control when visual analysis is needed. Verify timestamps, event counts, stack traces, and workload windows before drawing conclusions. This workflow turns recordings into verifiable evidence that can be used to pinpoint root causes of issues in modern Java.
 
-## Tài liệu tham khảo
+## References
 
 - [The jcmd Command — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jcmd.html)
 - [The jfr Command — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jfr.html)
@@ -354,4 +354,3 @@ Sau khi tạo file, hãy kiểm tra theo thứ tự **jfr summary**, **jfr metad
 - [Diagnostic Tools — Java SE 27](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html)
 - [JDK Mission Control User Guide](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html)
 - [Using JDK Flight Recorder — JDK Mission Control 9](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/using-jdk-flight-recorder.html)
-

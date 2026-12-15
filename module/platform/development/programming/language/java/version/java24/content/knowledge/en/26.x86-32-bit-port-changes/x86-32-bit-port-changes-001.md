@@ -1,125 +1,125 @@
-# JEP 479: Loại bỏ Windows 32-bit x86 port
+# JEP 479: Remove the Windows 32-bit x86 Port
 
-> **Chương: Thay đổi nền tảng 32-bit — Java 24.** **JEP 479 — Remove the Windows 32-bit x86 Port** được triển khai trong **JDK 24 (03/2025)**. OpenJDK **xóa mã nguồn đặc thù và hỗ trợ build cho Windows x86 32-bit**, sau khi port này được **deprecated for removal ở JDK 21 bằng JEP 449**. Đây là **quyết định hỗ trợ nền tảng của JDK/HotSpot**, không phải thay đổi cú pháp Java, không phải preview feature và **không yêu cầu / không thể khôi phục bằng `--enable-preview`**. **Windows x64 vẫn có JDK 24+**; Java bytecode thuần không tự biến thành “32-bit only” hay “64-bit only”. Đến **29/11/2026**, định hướng triển khai phù hợp là **dùng OS, JDK và thư viện native 64-bit cùng kiến trúc tương thích**, ưu tiên bản JDK còn được cập nhật như **JDK 25 LTS**, và không giữ những cách build port Windows x86-32 đã bị loại bỏ.
+> **Chapter: 32-bit Platform Changes — Java 24.** **JEP 479 — Remove the Windows 32-bit x86 Port** was implemented in **JDK 24 (03/2025)**. OpenJDK **removes the platform-specific source code and build support for Windows x86 32-bit**, after this port was **deprecated for removal in JDK 21 by JEP 449**. This is a **JDK/HotSpot platform support decision**, not a Java syntax change, not a preview feature, and **does not require / cannot be restored using `--enable-preview`**. **Windows x64 still has JDK 24+**; pure Java bytecode does not automatically become "32-bit only" or "64-bit only". As of **29/11/2026**, the appropriate deployment direction is to **use a 64-bit OS, JDK, and native libraries with compatible architectures**, prioritizing a JDK release that still receives updates such as **JDK 25 LTS**, and not retaining build methods for the removed Windows x86-32 port.
 
-## 1. JEP 479 loại bỏ chính xác điều gì?
+## 1. What exactly does JEP 479 remove?
 
-**Port** trong thuật ngữ OpenJDK là **phần triển khai JVM/JDK cho một tổ hợp hệ điều hành và kiến trúc CPU**. Đối với JEP 479:
+A **port** in OpenJDK terminology is the **JVM/JDK implementation for a specific combination of operating system and CPU architecture**. For JEP 479:
 
 - **OS:** Windows.
-- **CPU/ABI:** x86 **32-bit**, còn gọi *x86-32*, *IA-32* hoặc *i386/i586* trong một số toolchain.
-- **Thành phần bị ảnh hưởng:** mã nguồn, các nhánh xử lý platform-specific trong HotSpot và **quy trình xây dựng JDK** nhằm tạo ra bản Windows x86-32.
-- **Thay đổi từ JDK 24:** dự án OpenJDK **không còn một Windows x86-32 port chính thức để build** từ source release hiện hành.
-- **Không phải phạm vi loại bỏ:** JDK cho Windows **x86-64/AMD64**, Java bytecode, các API Java SE phổ biến, các Windows 64-bit applications và phần lớn mã Java thuần kiến trúc.
+- **CPU/ABI:** x86 **32-bit**, also called *x86-32*, *IA-32*, or *i386/i586* in some toolchains.
+- **Affected components:** source code, platform-specific handling branches in HotSpot, and the **JDK build process** intended to produce a Windows x86-32 build.
+- **Change from JDK 24:** the OpenJDK project **no longer has an official Windows x86-32 port to build** from current source releases.
+- **Not in scope for removal:** JDK for Windows **x86-64/AMD64**, Java bytecode, standard Java SE APIs, Windows 64-bit applications, and most architecture-neutral Java code.
 
-**Không đồng nhất việc upstream xóa port với việc Windows chặn mọi chương trình x86 32-bit.** Một Windows 64-bit tương thích có thể chạy những ứng dụng Windows x86 32-bit qua cơ chế tương thích của OS. Tuy nhiên, điều đó **không tạo ra một JDK 24 x86-32**, cũng không cho phép x86 DLL chạy trong **JVM 64-bit**.
+**Do not equate upstream port removal with Windows blocking all x86 32-bit programs.** A compatible Windows 64-bit system can run Windows x86 32-bit applications through the OS compatibility mechanism. However, that **does not create a JDK 24 x86-32**, nor does it allow an x86 DLL to run inside a **64-bit JVM**.
 
-| Câu hỏi | Trả lời đúng |
+| Question | Correct Answer |
 | --- | --- |
-| JDK 24 còn build được Windows x86 32-bit theo OpenJDK upstream? | **Không**, JEP 479 đã bỏ source/build support |
-| JDK 24 có chạy trên Windows x64 được không? | **Có**, với JDK binary x64 tương ứng và OS được vendor hỗ trợ |
-| JDK 24 tự ngăn các chương trình Java từng chạy bằng JVM 32-bit? | **Không nhất thiết**; cần kiểm tra version bytecode, API, JNI/native dependencies và OS |
-| Có còn thể dùng bản JRE 32-bit cũ đang cài? | Về mặt kỹ thuật có thể trong môi trường phù hợp, nhưng **không phải JDK 24** và có rủi ro bảo trì/bảo mật |
-| Có thể tải bản Java 24 Windows x86-32 từ mọi vendor? | **Không nên kỳ vọng**; upstream đã bỏ port, vendor fork riêng nếu có không phải bằng chứng hỗ trợ OpenJDK chính thức |
-| Có cờ `-XX:...` hoặc `--enable-preview` để bật lại port không? | **Không**; port là một **binary/build target**, không phải runtime feature |
+| Can JDK 24 still build Windows x86 32-bit per OpenJDK upstream? | **No**, JEP 479 removed source/build support |
+| Can JDK 24 run on Windows x64? | **Yes**, with the corresponding x64 JDK binary and a vendor-supported OS |
+| Does JDK 24 automatically block Java programs that previously ran on a 32-bit JVM? | **Not necessarily**; you must check bytecode version, APIs, JNI/native dependencies, and OS |
+| Is it still possible to use an already installed old 32-bit JRE? | Technically possible in a suitable environment, but **it is not JDK 24** and carries maintenance/security risks |
+| Can you download a Java 24 Windows x86-32 build from every vendor? | **Do not expect it**; upstream removed the port, and a custom vendor fork, if any exists, is not evidence of official OpenJDK support |
+| Is there a `-XX:...` flag or `--enable-preview` to re-enable the port? | **No**; a port is a **binary/build target**, not a runtime feature |
 
-## 2. Từ deprecation đến removal: các mốc chính xác
+## 2. From deprecation to removal: exact milestones
 
-Lịch sử của Windows x86 32-bit và Linux x86 32-bit **không hoàn toàn giống nhau**. Đây là điểm quan trọng khi đọc release notes Java 24 và Java 25.
+The history of Windows x86 32-bit and Linux x86 32-bit is **not completely identical**. This is an important point when reading Java 24 and Java 25 release notes.
 
-| Phiên bản | JEP | Phạm vi | Trạng thái |
+| Version | JEP | Scope | Status |
 | --- | --- | --- | --- |
-| **JDK 21 (09/2023)** | **JEP 449** | **Windows x86-32** | **Deprecated for removal**; build cũ từng có cơ chế chấp nhận port deprecated |
-| **JDK 24 (03/2025)** | **JEP 479** | **Windows x86-32** | **Removed** source code và build support |
-| **JDK 24 (03/2025)** | **JEP 501** | **Cổng x86-32 còn lại, chủ yếu Linux x86-32** | **Deprecated for removal**, chưa xóa trong chính JDK 24 |
-| **JDK 25 (09/2025)** | **JEP 503** | **Linux x86-32/optimized x86-32 port còn lại** | **Removed** source code và build support |
-| **JDK 25–27** | Tiếp nối JEP 479/503 | Windows/Linux x86-32 tối ưu hóa trong OpenJDK upstream | **Không quay trở lại**; phải chọn kiến trúc/port còn được hỗ trợ |
+| **JDK 21 (09/2023)** | **JEP 449** | **Windows x86-32** | **Deprecated for removal**; older builds had a mechanism to accept the deprecated port |
+| **JDK 24 (03/2025)** | **JEP 479** | **Windows x86-32** | **Removed** source code and build support |
+| **JDK 24 (03/2025)** | **JEP 501** | **Remaining x86-32 port, primarily Linux x86-32** | **Deprecated for removal**, not yet removed in JDK 24 itself |
+| **JDK 25 (09/2025)** | **JEP 503** | **Remaining Linux x86-32/optimized x86-32 port** | **Removed** source code and build support |
+| **JDK 25–27** | Continuing JEP 479/503 | Optimized Windows/Linux x86-32 in OpenJDK upstream | **Does not return**; must choose a still-supported architecture/port |
 
-**Điểm cần nhớ khi đọc riêng Java 24:**
+**Key points to remember when reading Java 24 specifically:**
 
-- JEP 479 = **đã xóa Windows x86-32 port**.
-- JEP 501 = **mới deprecate cổng x86-32 còn lại**, liên quan Linux x86-32.
-- JEP 503 ở Java 25 = **bước xóa tiếp theo** đối với 32-bit x86 port còn lại.
+- JEP 479 = **removed the Windows x86-32 port**.
+- JEP 501 = **only deprecated the remaining x86-32 port**, concerning Linux x86-32.
+- JEP 503 in Java 25 = **the subsequent removal step** for the remaining 32-bit x86 port.
 
-Vì vậy phát biểu “**Java 24 xóa mọi cổng x86 32-bit trên mọi OS**” là **không chính xác**. Ngược lại, hướng dẫn “**Java 25 vẫn có Linux x86-32 optimized HotSpot port chính thức**” cũng không còn đúng.
+Therefore, the statement "**Java 24 removes all x86 32-bit ports on all OSes**" is **incorrect**. Conversely, the guidance "**Java 25 still has an official Linux x86-32 optimized HotSpot port**" is also no longer true.
 
-### Trạng thái của Zero port sau JDK 25
+### Status of the Zero port after JDK 25
 
-Sau JEP 503, OpenJDK mô tả **Zero port** — một đường thực thi **ít phụ thuộc kiến trúc, không có JIT compiler truyền thống như C1/C2** — là phương án còn lại để **có thể chạy Java trên CPU x86 32-bit** trong những bản build phù hợp.
+After JEP 503, OpenJDK describes the **Zero port** — an execution path with **low architecture dependency and without traditional JIT compilers like C1/C2** — as the remaining option to **be able to run Java on x86 32-bit CPUs** in suitable builds.
 
-**Không suy từ đó rằng:**
+**Do not infer from this that:**
 
-- Có sẵn gói JDK 25+/Windows x86 32-bit Zero được nhà cung cấp hỗ trợ.
-- Zero là **thay thế ngang hiệu năng** cho HotSpot optimized Server VM.
-- Zero đủ cho mọi ứng dụng cần JNI, JIT-dependent tooling hoặc low-latency throughput.
-- Một bản 32-bit JDK do cộng đồng tự xây đồng nghĩa có **SLA và cập nhật bảo mật**.
+- Vendor-supported JDK 25+/Windows x86 32-bit Zero packages are readily available.
+- Zero is a **performance-equivalent replacement** for the HotSpot optimized Server VM.
+- Zero suffices for every application needing JNI, JIT-dependent tooling, or low-latency throughput.
+- A community-built 32-bit JDK implies an **SLA and security updates**.
 
-**Ưu tiên thực tế:** chuyển workload sang **64-bit OS/JVM**; Zero chỉ là lựa chọn có điều kiện dành cho những nhu cầu kỹ thuật đặc biệt và cần tự xác minh vendor/platform/hiệu năng.
+**Practical priority:** migrate workloads to a **64-bit OS/JVM**; Zero is only a conditional option for special technical needs and requires self-verification of vendor, platform, and performance.
 
-## 3. Vì sao OpenJDK bỏ port Windows 32-bit?
+## 3. Why did OpenJDK drop the Windows 32-bit port?
 
-JEP 449 và JEP 479 phản ánh các chi phí duy trì một runtime ngày càng ít người dùng:
+JEP 449 and JEP 479 reflect the costs of maintaining a runtime with a dwindling user base:
 
-1. **Mã HotSpot phụ thuộc platform** cần được cập nhật mỗi khi JIT/compiler, GC, threading, stack, calling convention hoặc build chain thay đổi.
-2. **Mỗi target cần build, test và kiểm thử regression**, dù đường chạy có thể không được dùng trong production hiện đại.
-3. Một số tính năng mới yêu cầu hỗ trợ native/JVM đặc thù. Ví dụ ở giai đoạn deprecation, triển khai **virtual threads trên Windows x86-32** từng phải dùng đường thay thế dựa trên **kernel threads**, không đem lại lợi ích mong đợi của Loom.
-4. Việc bỏ nhánh code ít dùng giúp **đơn giản hóa maintenance và release engineering**, tránh kéo dài các fallbacks phức tạp.
-5. Hệ sinh thái **Windows OS và phần cứng 64-bit** đã trở thành lựa chọn chính cho JDK mới.
+1. **Platform-dependent HotSpot code** must be updated whenever the JIT/compiler, GC, threading, stack, calling convention, or build chain changes.
+2. **Each target requires building, testing, and regression testing**, even when the code path may not be used in modern production.
+3. Some new features require specialized native/JVM support. For example, during the deprecation phase, implementing **virtual threads on Windows x86-32** had to use an alternative path based on **kernel threads**, which did not deliver the expected benefits of Loom.
+4. Removing rarely used code branches helps **simplify maintenance and release engineering**, avoiding prolonging complex fallbacks.
+5. The **64-bit Windows OS and hardware** ecosystem has become the primary choice for new JDKs.
 
-**Không phải mục tiêu của JEP 479** là làm mọi chương trình Java chạy nhanh hơn một tỷ lệ xác định, thay đổi class-file format hay xóa các API Java. Một lượng code native và build test được giảm giúp bảo trì JDK dễ hơn; **không phải benchmark throughput cho ứng dụng**.
+**It is not a goal of JEP 479** to make every Java program run faster by a specific percentage, change the class-file format, or remove Java APIs. Reducing native code and build tests makes JDK maintenance easier; **it is not an application throughput benchmark**.
 
-## 4. Phân biệt CPU, hệ điều hành, JVM và thư viện native
+## 4. Distinguishing CPU, OS, JVM, and native libraries
 
-Một quyết định di trú đúng cần nhận diện **bốn tầng** chứ không chỉ nhìn chữ “Windows”:
+A sound migration decision requires identifying **four layers** rather than just looking at the word "Windows":
 
-| Tầng | Ví dụ 32-bit | Ví dụ 64-bit | Tại sao phải biết? |
+| Layer | 32-bit Example | 64-bit Example | Why must you know? |
 | --- | --- | --- | --- |
-| **CPU architecture/capability** | CPU chỉ hỗ trợ IA-32 | CPU x86-64 (AMD64), ARM64 | Quyết định instruction set có thể chạy |
-| **OS installation** | Windows x86 32-bit | Windows x64 hoặc ARM64 | Quyết định process architecture được hỗ trợ |
-| **Java runtime binary** | `java.exe` x86 32-bit từ JDK cũ | `java.exe` x64 hoặc ARM64 từ JDK được hỗ trợ | Quyết định JVM, address space, native ABI |
-| **JNI/JNA/FFM native binaries** | `native.dll` x86 32-bit | `native.dll` x64 hoặc ARM64 | Phải tương thích **process JVM thực sự load** |
+| **CPU architecture/capability** | IA-32-only CPU | x86-64 (AMD64), ARM64 CPU | Determines the instruction set that can execute |
+| **OS installation** | Windows x86 32-bit | Windows x64 or ARM64 | Determines supported process architectures |
+| **Java runtime binary** | `java.exe` x86 32-bit from an old JDK | `java.exe` x64 or ARM64 from a supported JDK | Determines JVM, address space, native ABI |
+| **JNI/JNA/FFM native binaries** | `native.dll` x86 32-bit | `native.dll` x64 or ARM64 | Must be compatible with the **JVM process that actually loads it** |
 
-### Trường hợp dễ nhầm
+### Easily confused cases
 
-- **CPU x86-64 + Windows 32-bit**: CPU có 64-bit **không đủ**; OS 32-bit **không chạy một JDK Windows x64** theo cách bình thường. Cần nâng OS lên bản 64-bit tương thích hoặc chuyển máy.
-- **Windows x64 + ứng dụng legacy EXE x86**: OS có thể chạy EXE 32-bit, nhưng nếu EXE muốn **load JVM 64-bit vào cùng process** thì không được. Nếu EXE chỉ **spawn `java.exe` thành process riêng**, có thể dùng JDK x64 rồi giao tiếp bằng IPC/network.
-- **Windows x64 + JDK x64 + JNI DLL x86**: tải DLL trong JVM sẽ **thất bại**. Phải tìm/built DLL 64-bit phù hợp.
-- **Windows ARM64 + JDK ARM64**: cần đúng runtime ARM64 và các native modules/installer tương ứng; không suy mọi binary x64 có thể thay thế ARM64 mà không kiểm thử vendor/OS.
-- **Mã Java không có native code**: thường dễ di trú vì Java bytecode không ràng buộc PE architecture, nhưng vẫn phải đáp ứng **JDK release compatibility, modules/APIs và behavior changes**.
+- **x86-64 CPU + Windows 32-bit**: Having a 64-bit CPU **is not enough**; a 32-bit OS **cannot run a Windows x64 JDK** normally. You must upgrade the OS to a compatible 64-bit version or move to another machine.
+- **Windows x64 + legacy x86 EXE app**: The OS can run a 32-bit EXE, but if the EXE wants to **load a 64-bit JVM into the same process**, that is not possible. If the EXE only **spawns `java.exe` as a separate process**, you can use an x64 JDK and communicate via IPC/network.
+- **Windows x64 + x64 JDK + x86 JNI DLL**: Loading the DLL in the JVM will **fail**. You must find/build a matching 64-bit DLL.
+- **Windows ARM64 + ARM64 JDK**: Requires the right ARM64 runtime and corresponding native modules/installers; do not assume every x64 binary can replace ARM64 without vendor/OS testing.
+- **Java code with no native code**: Usually easier to migrate because Java bytecode is not tied to PE architecture, though it still must satisfy **JDK release compatibility, modules/APIs, and behavior changes**.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java hiện chạy 32-bit?"] --> B{"OS đích hỗ trợ JVM 64-bit?"}
-    B -->|Không| C["Nâng OS/hardware hoặc chuyển workload"]
-    B -->|Có| D["Chọn đúng JDK Windows x64/ARM64"]
-    D --> E{"Có JNI/JNA/native libs hoặc launcher riêng?"}
-    E -->|Không| F["Chạy bytecode với runtime mới và test"]
-    E -->|Có| G["Kiểm kê và thay native binary đúng ABI"]
-    G --> H["Kiểm tra installer/jpackage/jlink"]
+    A["Java app currently running 32-bit?"] --> B{"Target OS supports 64-bit JVM?"}
+    B -->|No| C["Upgrade OS/hardware or migrate workload"]
+    B -->|Yes| D["Choose matching Windows x64/ARM64 JDK"]
+    D --> E{"Has JNI/JNA/native libs or custom launcher?"}
+    E -->|No| F["Run bytecode with new runtime and test"]
+    E -->|Yes| G["Inventory and replace native binaries with matching ABI"]
+    G --> H["Check installer/jpackage/jlink"]
     H --> F
     F --> I["CI, regression, performance, security"]
 ```
 
-## 5. Điều **không** bị JEP 479 loại bỏ
+## 5. What is **not** removed by JEP 479
 
-**Không loại bỏ:**
+**Not removed:**
 
-- **Java SE language**, các kiểu `int`/`long`, memory model hay JVM bytecode.
-- **Khả năng biên dịch ứng dụng Java cho Windows x64**, Linux x64, macOS và các target còn được vendor hỗ trợ.
-- Khả năng một số Windows 64-bit chạy **phần mềm x86 32-bit** dưới cơ chế tương thích OS.
-- Các **cổng 32-bit khác** chỉ vì cùng số “32” — ví dụ ARM 32-bit là kiến trúc khác, phải kiểm tra riêng.
-- Hệ thống đã có **Java 8/11/17/21 runtime cũ** tại chỗ, xét về khả năng vật lý file vẫn tồn tại. Tuy nhiên runtime cũ có thể đã quá hạn hỗ trợ/không có vá lỗi nếu dùng bản không còn bảo trì.
+- **Java SE language**, `int`/`long` types, memory model, or JVM bytecode.
+- **Ability to compile Java applications for Windows x64**, Linux x64, macOS, and other vendor-supported targets.
+- Ability of some Windows 64-bit systems to run **x86 32-bit software** under OS compatibility mechanisms.
+- Other **32-bit ports** simply because they share the number "32" — for instance, 32-bit ARM is a different architecture and must be checked separately.
+- Systems that already have an **older Java 8/11/17/21 runtime** on disk, insofar as the physical files still exist. However, an older runtime may be past end-of-support or lack patches if it is an unmaintained release.
 
-**Có loại bỏ/không còn được đảm bảo:**
+**Removed / no longer guaranteed:**
 
-- Build một **Windows x86 32-bit OpenJDK 24** bằng cách dùng code/upstream build system chính thức.
-- Áp dụng nguyên xi hướng dẫn build JDK **Windows x86 32-bit của JDK 21–23** cho JDK 24+.
-- Hy vọng `--enable-deprecated-ports=yes` hoặc `--with-target-bits=32` **tái tạo source port đã bị xóa**.
-- Xem một gói **community/vendor fork Windows 32-bit** nếu có như đường nâng cấp mặc định có cùng bảo hành với JDK 64-bit.
+- Building a **Windows x86 32-bit OpenJDK 24** using the official upstream code/build system.
+- Applying **JDK 21–23 Windows x86 32-bit** JDK build guides verbatim to JDK 24+.
+- Hoping `--enable-deprecated-ports=yes` or `--with-target-bits=32` **recreates the removed source port**.
+- Treating a **community/vendor Windows 32-bit fork**, if one exists, as the default upgrade path with the same guarantees as a 64-bit JDK.
 
-## 6. Java bytecode “write once” và giới hạn của binary compatibility
+## 6. "Write once" Java bytecode and the limits of binary compatibility
 
-Java source như:
+Java source such as:
 
 ```java
 public final class Greeting {
@@ -129,58 +129,58 @@ public final class Greeting {
 }
 ```
 
-có thể **biên dịch và chạy trên nhiều kiến trúc** nếu chọn đúng Java runtime. Nhưng hãy phân biệt:
+can be **compiled and run on multiple architectures** if a suitable Java runtime is chosen. However, distinguish between:
 
-- **Bytecode compatibility**: class file từ phiên bản Java mới hơn thường **không chạy trên runtime cũ** vì `class file major version` vượt mức hỗ trợ.
-- **Native binary compatibility**: DLL/EXE/JVM image được biên dịch theo **CPU architecture + OS ABI** cụ thể.
-- **API compatibility**: gọi API chỉ có từ JDK mới không thể khôi phục bằng `--release` hay copy DLL.
-- **Behavior compatibility**: charset, locale, security providers, container ergonomics và module policy có thể thay đổi qua các JDK.
+- **Bytecode compatibility**: class files from a newer Java version generally **do not run on an older runtime** because the `class file major version` exceeds the supported level.
+- **Native binary compatibility**: DLL/EXE/JVM images are compiled for a specific **CPU architecture + OS ABI**.
+- **API compatibility**: calls to APIs introduced only in a newer JDK cannot be restored via `--release` or by copying DLLs.
+- **Behavior compatibility**: charsets, locales, security providers, container ergonomics, and module policies can change across JDKs.
 
-Ví dụ, trên **JDK 25**:
+For example, on **JDK 25**:
 
 ```sh
-# Source không dùng API mới vẫn có thể target Java 17:
+# Source that does not use newer APIs can still target Java 17:
 javac --release 17 Greeting.java
 java Greeting
 ```
 
-`--release 17` kiểm soát **ngôn ngữ/API/class-file target** khi biên dịch. Nó **không tạo JVM Windows 32-bit** và **không biến DLL x86 thành x64**. Để chạy class Java 17 trên JDK mới vẫn cần JVM binary đúng platform.
+`--release 17` controls the **language/API/class-file target** at compile time. It **does not create a Windows 32-bit JVM** and **does not turn an x86 DLL into x64**. Running Java 17 classes on a newer JDK still requires a JVM binary for the right platform.
 
-### Tại sao phải test lại dù chỉ có Java thuần?
+### Why retest even if you only have pure Java?
 
-- Một số dependencies có mã native ẩn bên trong (compression, crypto provider, database drivers, GUI).
-- Runtime mới có thể bỏ APIs hoặc thay đổi defaults.
-- Deployment scripts có thể hardcode `Program Files (x86)`, tên `jre` cũ hoặc launcher path.
-- Kích thước pointer, memory footprint và GC ergonomics của JVM 64-bit **không đồng nhất** JVM 32-bit.
-- Mã Java tự dùng `sun.misc.Unsafe`/reflection tới native address/offset có thể đã mang giả định không tương thích.
+- Some dependencies contain hidden native code inside (compression, crypto providers, database drivers, GUI).
+- A newer runtime may remove APIs or change defaults.
+- Deployment scripts might hardcode `Program Files (x86)`, old `jre` names, or launcher paths.
+- Pointer sizes, memory footprint, and GC ergonomics of a 64-bit JVM are **not identical** to a 32-bit JVM.
+- Java code that uses `sun.misc.Unsafe`/reflection on native addresses/offsets may carry incompatible assumptions.
 
-## 7. Chẩn đoán Windows: kiểm tra OS, JVM, đường dẫn và DLL
+## 7. Windows diagnostics: checking OS, JVM, paths, and DLLs
 
-Khi di trú, **không kiểm tra chỉ bằng tên thiết bị**. Một máy có CPU 64-bit vẫn có thể đã cài OS 32-bit, hoặc `PATH` có thể đang trỏ sang một JVM cũ khác với JVM mà service thực sự dùng.
+During migration, **do not check solely by device name**. A machine with a 64-bit CPU may still have a 32-bit OS installed, or `PATH` might point to an older JVM different from the one the service actually uses.
 
-### 7.1. PowerShell trên Windows
+### 7.1. PowerShell on Windows
 
 ```powershell
-# Bản Windows đang chạy và OS architecture:
+# Running Windows edition and OS architecture:
 Get-CimInstance Win32_OperatingSystem |
     Select-Object Caption, Version, OSArchitecture
 
-# Bản java.exe mà shell sẽ tìm qua PATH:
+# The java.exe that the shell finds via PATH:
 Get-Command java | Select-Object Source
 
-# Nếu có nhiều java.exe trên PATH:
+# If multiple java.exe files exist on PATH:
 where.exe java
 
-# Version và VM architecture có trong output của JVM:
+# Version and VM architecture shown in JVM output:
 java --version
 java -XshowSettings:properties -version
 
-# Với đúng JDK mà dịch vụ đã cấu hình qua JAVA_HOME:
+# For the exact JDK configured for the service via JAVA_HOME:
 & "$env:JAVA_HOME\bin\java.exe" --version
 & "$env:JAVA_HOME\bin\java.exe" -XshowSettings:properties -version
 ```
 
-Trong phần properties có thể quan sát:
+In the properties section, you may observe:
 
 ```text
 os.name = Windows ...
@@ -189,9 +189,9 @@ java.home = ...
 java.vm.name = ... 64-Bit Server VM
 ```
 
-Đó là **kết quả minh họa** cho JVM x64, không phải output của mọi JDK. Trên các bản dựng khác, các tên như `x86_64`, `aarch64` hoặc `arm64` có thể xuất hiện. Luôn đọc thông báo của **binary JVM thực sự dùng**.
+This is an **illustrative output** for an x64 JVM, not the exact output of every JDK. On other builds, names like `x86_64`, `aarch64`, or `arm64` may appear. Always read the output of the **actual JVM binary being used**.
 
-**Không lấy riêng `$env:PROCESSOR_ARCHITECTURE` làm sự thật tuyệt đối.** Nếu PowerShell là tiến trình 32-bit đang chạy dưới WOW64, biến này có thể mô tả kiến trúc của **process shell**, không phải kiến trúc tối đa của OS/CPU hay của JVM khác.
+**Do not treat `$env:PROCESSOR_ARCHITECTURE` alone as absolute truth.** If PowerShell is a 32-bit process running under WOW64, this variable may describe the architecture of the **shell process**, not the maximum architecture of the OS/CPU or of another JVM.
 
 ### 7.2. Command Prompt
 
@@ -200,41 +200,41 @@ where java
 java --version
 java -XshowSettings:properties -version
 
-rem Nếu JAVA_HOME đã trỏ đến JDK đích:
+rem If JAVA_HOME already points to the target JDK:
 "%JAVA_HOME%\bin\java.exe" --version
 ```
 
-Những lệnh trên giúp phát hiện trường hợp máy cài cả **old 32-bit Java** và **new x64 JDK**, nhưng `PATH` hoặc service wrapper vẫn chọn JVM cũ.
+These commands help detect cases where a machine has both an **old 32-bit Java** and a **new x64 JDK** installed, yet `PATH` or a service wrapper still selects the old JVM.
 
-### 7.3. Kiểm tra file PE/DLL khi có Visual Studio Build Tools
+### 7.3. Inspecting PE/DLL files when Visual Studio Build Tools are available
 
-Trong **Developer Command Prompt** có lệnh `dumpbin`:
+In the **Developer Command Prompt**, the `dumpbin` command is available:
 
 ```bat
 dumpbin /headers "%JAVA_HOME%\bin\java.exe" | findstr /I "machine"
 dumpbin /headers "C:\app\native\bridge.dll" | findstr /I "machine"
 ```
 
-Một số giá trị machine thường gặp:
+Some common machine values:
 
-| PE machine | Ý nghĩa thường gặp |
+| PE machine | Common meaning |
 | --- | --- |
-| `14C` hoặc `x86` | Windows 32-bit x86 |
-| `8664` hoặc `x64` | Windows x86-64/AMD64 |
-| `AA64` hoặc `ARM64` | Windows ARM64 |
+| `14C` or `x86` | Windows 32-bit x86 |
+| `8664` or `x64` | Windows x86-64/AMD64 |
+| `AA64` or `ARM64` | Windows ARM64 |
 
-**Công cụ `dumpbin` không được cài cùng JDK**; nó thuộc Visual Studio/Build Tools. Không yêu cầu pipeline Java bất kỳ đều phải có sẵn công cụ này. Có thể dùng PE-inspection tool đáng tin cậy tương đương.
+**The `dumpbin` tool is not installed with the JDK**; it belongs to Visual Studio/Build Tools. Do not require every Java pipeline to have this tool preinstalled. An equivalent trustworthy PE-inspection tool can be used.
 
-**Cần kiểm tra toàn bộ chuỗi phụ thuộc native**: một DLL x64 có thể load thất bại nếu nó tiếp tục phụ thuộc một DLL chưa có đúng ABI, path hoặc version.
+**You must check the entire native dependency chain**: an x64 DLL can fail to load if it in turn depends on a DLL that lacks the right ABI, path, or version.
 
-## 8. Ví dụ Java 24: báo cáo platform từ đúng JVM đang chạy
+## 8. Java 24 example: reporting platform details from the running JVM
 
-Không cần dùng thư viện native để **khảo sát** các thuộc tính của JVM. Tạo file **`RuntimePlatformReport.java`**:
+You do not need native libraries to **inspect** JVM properties. Create the file **`RuntimePlatformReport.java`**:
 
 ```java
 public final class RuntimePlatformReport {
     private static void print(String label, String property) {
-        String value = System.getProperty(property, "(không công bố)");
+        String value = System.getProperty(property, "(not exposed)");
         System.out.printf("%-24s: %s%n", label, value);
     }
 
@@ -247,7 +247,7 @@ public final class RuntimePlatformReport {
         print("OS version", "os.version");
         print("JVM architecture", "os.arch");
 
-        // HotSpot thường có thuộc tính này; không thuộc Java SE API contract.
+        // HotSpot typically has this property; it is not part of the Java SE API contract.
         print("VM data model", "sun.arch.data.model");
 
         long pid = ProcessHandle.current().pid();
@@ -258,32 +258,32 @@ public final class RuntimePlatformReport {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 24**:
+Compile and run with **JDK 24**:
 
 ```powershell
 & "$env:JAVA_HOME\bin\javac.exe" --release 24 RuntimePlatformReport.java
 & "$env:JAVA_HOME\bin\java.exe" RuntimePlatformReport
 ```
 
-**Kết quả cần diễn giải:**
+**How to interpret the output:**
 
-- `os.arch` thường mô tả **kiến trúc mà JVM binary dùng**, không phải bằng chứng các JNI DLL đã đúng kiến trúc.
-- `sun.arch.data.model` có thể là `32` hoặc `64` với một số HotSpot builds, nhưng là **thuộc tính implementation-specific**, không được bảo đảm trên mọi VM.
-- `Integer.BYTES == 4` và `Long.BYTES == 8` **ở cả JVM 32-bit lẫn 64-bit**: đây là kích thước kiểu Java, **không phải** kích thước native pointer.
-- Nếu `java.home` và đường dẫn service không khớp kỳ vọng, sửa **launcher/JAVA_HOME/PATH** trước khi điều tra sâu.
-- Không dùng kết quả Java report để thay thế việc xác nhận **OS architecture**, **PE machine của JNI DLL** và hệ thống quản lý phiên bản JDK.
+- `os.arch` usually describes the **architecture used by the JVM binary**, not proof that JNI DLLs already match that architecture.
+- `sun.arch.data.model` may be `32` or `64` on some HotSpot builds, but it is an **implementation-specific property**, not guaranteed across all VMs.
+- `Integer.BYTES == 4` and `Long.BYTES == 8` **on both 32-bit and 64-bit JVMs**: these are Java type sizes, **not** native pointer sizes.
+- If `java.home` and the service path do not match expectations, fix the **launcher/`JAVA_HOME`/`PATH`** before investigating further.
+- Do not use the Java report output as a substitute for confirming **OS architecture**, **PE machine type of JNI DLLs**, and the JDK version management setup.
 
-### Tại sao code không ném lỗi ngay khi thấy `os.arch = x86`?
+### Why doesn't the code throw an error immediately upon seeing `os.arch = x86`?
 
-Một chương trình có thể chạy trên **runtime cũ** hoặc bản build riêng. Việc in report là **chẩn đoán**, không tuyên bố “mọi JVM x86 đang chạy đều đã bị JEP 479 chặn”. Bài chỉ khẳng định **OpenJDK 24 không có Windows x86-32 upstream port**, còn các tình huống legacy cần inventory.
+A program may be running on an **older runtime** or a custom build. Printing the report is **diagnostic**, not a claim that "every running x86 JVM has already been blocked by JEP 479". This lesson only asserts that **OpenJDK 24 has no upstream Windows x86-32 port**, while legacy situations require an inventory.
 
-## 9. Thách thức lớn nhất khi chuyển 32 → 64-bit: JNI, JNA, FFM và launcher native
+## 9. The biggest challenge in 32 → 64-bit migration: JNI, JNA, FFM, and native launchers
 
-Đối với mã Java thuần, phần lớn bytecode có thể độc lập với ISA của CPU. Nhưng khi JVM nạp mã máy qua **JNI**, **JNA**, một native agent, database client DLL hoặc thư viện khác, **kiến trúc binary phải tương thích với process JVM**.
+For pure Java code, most bytecode can be independent of CPU ISA. However, when the JVM loads machine code via **JNI**, **JNA**, a native agent, a database client DLL, or another library, **the binary architecture must be compatible with the JVM process**.
 
-### 9.1. Không thể nạp DLL x86 vào JVM x64
+### 9.1. An x86 DLL cannot be loaded into an x64 JVM
 
-Một chương trình Java:
+A Java program:
 
 ```java
 public final class LegacyBridge {
@@ -299,98 +299,98 @@ public final class LegacyBridge {
 }
 ```
 
-Khi chạy bằng **JDK x64**, JVM sẽ tìm và nạp **`legacybridge.dll` tương ứng x64**. Nếu thư viện chỉ tồn tại dưới dạng x86 32-bit, có thể gặp `UnsatisfiedLinkError`, thông báo từ Windows loader hoặc lỗi do DLL dependency chưa đủ. **Không thể sửa lỗi khác kiến trúc bằng `--enable-preview` hoặc tăng heap**.
+When run with an **x64 JDK**, the JVM will search for and load the **corresponding x64 `legacybridge.dll`**. If the library only exists as x86 32-bit, you may encounter `UnsatisfiedLinkError`, a message from the Windows loader, or an error due to missing DLL dependencies. **An architecture mismatch cannot be fixed with `--enable-preview` or by increasing the heap**.
 
-### 9.2. Quy trình xử lý DLL cũ
+### 9.2. Process for handling legacy DLLs
 
-1. Tìm tất cả DLL/JNI agents đang được nạp, bao gồm cả thư viện native nằm trong JAR.
-2. Xác định **source/build system** và license của DLL.
-3. Tạo **bản x64** (hoặc ARM64 nếu runtime đích là ARM64), đúng công cụ và calling convention.
-4. Kiểm tra mọi DLL phụ thuộc cũng có **architecture và runtime redistributables tương thích**.
-5. Nếu sử dụng `java.library.path` hoặc `System.load(...)`, cập nhật đúng thư mục/đường dẫn cho bản 64-bit.
-6. Thử load và gọi hàm qua **integration tests**, không chỉ thấy file tồn tại.
-7. Chạy **error paths**, multi-thread tests và memory-leak tests trên kiến trúc đích.
+1. Find all DLLs/JNI agents being loaded, including native libraries bundled inside JARs.
+2. Identify the **source/build system** and license of the DLL.
+3. Produce an **x64 build** (or ARM64 if the target runtime is ARM64), using the proper tools and calling convention.
+4. Check that all dependent DLLs also have **compatible architectures and runtime redistributables**.
+5. If using `java.library.path` or `System.load(...)`, update to the right directory/path for the 64-bit build.
+6. Test loading and calling functions via **integration tests**, not merely checking that the file exists.
+7. Run **error paths**, multi-thread tests, and memory-leak tests on the target architecture.
 
-### 9.3. Kiểm tra kiểu C/C++ khi tăng pointer width
+### 9.3. Checking C/C++ types when pointer width increases
 
-Mã native dùng `jint` để cất một địa chỉ, hoặc ép `void*` sang `int`, có thể hoạt động ngẫu nhiên ở 32-bit và bị **cắt mất bits** khi chuyển sang 64-bit.
+Native code that uses `jint` to store an address, or casts `void*` to `int`, can work accidentally on 32-bit and suffer **bit truncation** when moved to 64-bit.
 
-| Thành phần | Trên Java | Trên code native |
+| Element | In Java | In native code |
 | --- | --- | --- |
-| `int`/`jint` | **32-bit** | Giữ 32-bit, không là container cho pointer |
-| `long`/`jlong` | **64-bit** | Có thể lưu ID kiểu số, nhưng vẫn cần contract rõ |
-| `void*`, `uintptr_t` | Không phải Java primitive | Pointer-width phụ thuộc ABI |
-| `size_t`, `ptrdiff_t` | Không có bản tương ứng trực tiếp 1:1 | Độ rộng thay đổi theo process architecture |
-| C struct alignment/padding | Có thể ẩn sau JNI/FFM | Phải cập nhật layout đúng ABI x64/ARM64 |
-| C calling convention | Không nằm trong Java source | Phụ thuộc OS/CPU/compiler/ABI |
+| `int`/`jint` | **32-bit** | Remains 32-bit; not a container for pointers |
+| `long`/`jlong` | **64-bit** | Can store numeric IDs, though a clear contract is still required |
+| `void*`, `uintptr_t` | Not a Java primitive | ABI-dependent pointer width |
+| `size_t`, `ptrdiff_t` | No direct 1:1 equivalent | Width varies with process architecture |
+| C struct alignment/padding | May be hidden behind JNI/FFM | Layout must be updated to match the x64/ARM64 ABI |
+| C calling convention | Not present in Java source | Depends on OS/CPU/compiler/ABI |
 
-Ví dụ **sai** trong C:
+**Incorrect** example in C:
 
 ```c
-/* Ví dụ antipattern, không sử dụng. */
+/* Antipattern example, do not use. */
 int handle = (int)native_pointer;
 ```
 
-Nếu ứng dụng cần đại diện một native handle, hãy dùng **opaque handle abstraction** và cấu trúc quản lý lifetime; nếu chỉ cần FFM memory thì cân nhắc `MemorySegment` thay vì truyền địa chỉ raw qua Java. Không xem việc đổi mọi `int` thành `long` là đủ để sửa toàn bộ ABI — còn alignment, ownership, race và cấu trúc dữ liệu.
+If an application needs to represent a native handle, use an **opaque handle abstraction** and a lifetime-management structure; if only FFM memory is needed, consider `MemorySegment` instead of passing raw addresses through Java. Do not assume changing every `int` to `long` suffices to fix the entire ABI — alignment, ownership, races, and data structures also matter.
 
-### 9.4. FFM API và giới hạn native access
+### 9.4. FFM API and native access restrictions
 
-**Foreign Function & Memory API (JEP 454)** đã **final từ JDK 22**, cung cấp `MemorySegment`, `Arena` và các layout rõ ràng thay cho việc tự quản lý vùng nhớ qua địa chỉ raw. Khi thay JNI/Unsafe, FFM có thể hỗ trợ một số hướng di trú phù hợp.
+The **Foreign Function & Memory API (JEP 454)** has been **final since JDK 22**, providing `MemorySegment`, `Arena`, and explicit layouts instead of manually managing memory via raw addresses. When replacing JNI/Unsafe, FFM can support several suitable migration paths.
 
-Tuy nhiên:
+However:
 
-- FFM **không biến một thư viện native 32-bit thành 64-bit**.
-- Khi dùng **native function downcalls** hay các restricted operations, cần theo dõi **chính sách native access của JDK** (JEP 472 trong Java 24 và các bản sau).
-- Việc xử lý struct layouts, endianness, alignment, calling convention và resource lifetime **vẫn phải đúng**.
-- Không đưa một mã FFM chỉ biên dịch ở JDK mới vào hệ thống Java cũ mà không đổi runtime.
+- FFM **does not turn a 32-bit native library into 64-bit**.
+- When using **native function downcalls** or restricted operations, you must follow the **JDK native access policy** (JEP 472 in Java 24 and later releases).
+- Struct layouts, endianness, alignment, calling conventions, and resource lifetimes **must still be handled correctly**.
+- Do not deploy FFM code that only compiles on newer JDKs onto older Java systems without upgrading the runtime.
 
-### 9.5. Khi EXE x86 cũ bắt buộc được giữ lại
+### 9.5. When a legacy x86 EXE must be retained
 
-Nếu legacy EXE **phải chạy x86 32-bit** trên Windows x64, nhưng phần Java cần JDK 25 x64:
+If a legacy EXE **must run as x86 32-bit** on Windows x64, while the Java side requires JDK 25 x64:
 
-- **Không** nhúng JVM x64 vào **cùng process x86**.
-- Có thể tách thành **hai processes**: EXE x86 ↔ Java service/JVM x64.
-- Giao tiếp qua **HTTP/gRPC, named pipes, sockets, message queue hoặc IPC phù hợp**.
-- Tự thiết kế authentication, timeouts, retry, message schema, error handling và bảo mật trên kênh.
-- Nếu ứng dụng cũ đang chạy **Windows 32-bit OS**, trước tiên phải nâng OS/hardware hoặc chuyển service đến một máy Windows x64.
+- **Do not** embed an x64 JVM into the **same x86 process**.
+- Split them into **two processes**: x86 EXE ↔ x64 Java service/JVM.
+- Communicate over **HTTP/gRPC, named pipes, sockets, a message queue, or suitable IPC**.
+- Design authentication, timeouts, retries, message schemas, error handling, and channel security yourself.
+- If the legacy application is currently running on a **Windows 32-bit OS**, you must first upgrade the OS/hardware or move the service to a Windows x64 machine.
 
-**Đây là phương án kiến trúc**, không phải một JVM flag. Phù hợp khi vendor độc quyền không còn cung cấp DLL x64 nhưng chức năng có thể được cô lập thành service riêng.
+**This is an architectural approach**, not a JVM flag. It fits when a proprietary vendor no longer provides x64 DLLs but the functionality can be isolated into a separate service.
 
-## 10. Build OpenJDK: vì sao các tùy chọn “cứu port 32-bit” là hướng dẫn cũ
+## 10. Building OpenJDK: why options to "save the 32-bit port" are outdated instructions
 
-Ở **JDK 21** khi Windows x86-32 mới bị **deprecated for removal**, bộ công cụ cấu hình build đã có cơ chế báo lỗi cảnh báo và tùy chọn **`--enable-deprecated-ports=yes`** để tiếp tục build port đó **trong phạm vi JDK còn chứa mã nguồn của port**.
+In **JDK 21**, when Windows x86-32 was newly **deprecated for removal**, the build configuration tooling had a warning/error check and the **`--enable-deprecated-ports=yes`** option to continue building that port **as long as the JDK still contained the port's source code**.
 
-Các trang build xưa cũng có thể chứa:
+Older build pages may also show:
 
 ```sh
-# CHỈ LÀ VÍ DỤ LỊCH SỬ - KHÔNG DÙNG ĐỂ BUILD JDK 24 WINDOWS x86-32
+# HISTORICAL EXAMPLE ONLY - DO NOT USE TO BUILD JDK 24 WINDOWS x86-32
 bash configure --enable-deprecated-ports=yes
 bash configure --with-target-bits=32
 ```
 
-**Trên OpenJDK 24+**, JEP 479 **đã xóa mã và hỗ trợ build Windows x86-32**. Vì vậy:
+**On OpenJDK 24+**, JEP 479 **already removed the code and build support for Windows x86-32**. Therefore:
 
-- `--enable-deprecated-ports=yes` **không thể phục hồi mã nguồn đã bị xóa**.
-- `--with-target-bits=32` trong tài liệu build cũ **không tạo lại Windows x86-32 JDK** cho nhánh đã remove.
-- Biên dịch bằng Microsoft Visual C++ x86 tools **không tự làm được một JVM 32-bit** nếu các phần platform-specific của HotSpot không tồn tại.
-- Tự backport một port từ nhánh cũ là dự án fork có chi phí bảo trì/security testing rất lớn, **không phải cách nâng cấp đáng khuyến nghị**.
+- `--enable-deprecated-ports=yes` **cannot restore deleted source code**.
+- `--with-target-bits=32` in old build documentation **does not recreate a Windows x86-32 JDK** on branches where it was removed.
+- Compiling with Microsoft Visual C++ x86 tools **cannot produce a 32-bit JVM on its own** when the platform-specific HotSpot parts do not exist.
+- Backporting a port from an older branch yourself is a fork project with very high maintenance/security testing costs, **not a recommended upgrade path**.
 
-### Phân biệt tên macro `WIN32` với kiến trúc
+### Distinguishing the `WIN32` macro name from architecture
 
-Trong lập trình C/C++ trên Windows, `_WIN32` có thể được định nghĩa **cả khi biên dịch ứng dụng Windows 64-bit**. Tên macro này **không chứng minh output là 32-bit**.
+In C/C++ programming on Windows, `_WIN32` can be defined **even when compiling Windows 64-bit applications**. This macro name **does not prove the output is 32-bit**.
 
-Dùng thông tin target compiler/PE headers hoặc macro phù hợp như `_WIN64` khi thực sự cần phân biệt kiến trúc. Tránh logic di trú kiểu “cứ xóa mọi dòng có `WIN32` trong native code” — nhiều lời gọi Win32 API vẫn được Windows x64 hỗ trợ.
+Use compiler target info, PE headers, or an appropriate macro like `_WIN64` when you truly need to distinguish architecture. Avoid migration logic like "delete every line containing `WIN32` in native code" — many Win32 API calls are still supported on Windows x64.
 
-## 11. `jlink` và `jpackage`: runtime và installer phải đúng kiến trúc
+## 11. `jlink` and `jpackage`: runtimes and installers must match the architecture
 
-Các công cụ đóng gói Java chỉ tạo đầu ra theo **JDK/target modules tương thích**, không tự chuyển một JDK Windows x64 thành runtime Windows x86-32.
+Java packaging tools only produce outputs matching the **compatible JDK/target modules**; they do not automatically convert a Windows x64 JDK into a Windows x86-32 runtime.
 
-### `jlink` trên Windows x64
+### `jlink` on Windows x64
 
-Nếu dùng JDK x64 có `jlink`:
+If using an x64 JDK with `jlink`:
 
 ```powershell
-# Dùng đúng binary trong JAVA_HOME.
+# Use the exact binary in JAVA_HOME.
 & "$env:JAVA_HOME\bin\jlink.exe" `
     --add-modules java.base,java.logging `
     --output .\runtime-x64
@@ -399,13 +399,13 @@ Nếu dùng JDK x64 có `jlink`:
 & ".\runtime-x64\bin\java.exe" --list-modules
 ```
 
-Output là runtime image dựa trên **Windows x64 JDK đang sử dụng**, với module graph đã chọn. Nó **không phải Windows x86-32 image**, dù thư mục có thể đặt tên tùy ý.
+The output is a runtime image based on the **Windows x64 JDK in use**, with the selected module graph. It **is not a Windows x86-32 image**, regardless of how the directory is named.
 
-**Quan hệ với JEP 493:** Java 24 có **Linking Run-Time Images without JMODs (JEP 493)**, cho phép một số bản phân phối JDK được xây dựng theo chế độ linkable runtime. Nhưng JEP 493 **không phục hồi port Windows 32-bit** đã bị JEP 479 xóa. Có module sources hay không và CPU ABI được hỗ trợ là **hai vấn đề độc lập**.
+**Relation to JEP 493:** Java 24 includes **Linking Run-Time Images without JMODs (JEP 493)**, allowing some JDK distributions to be built in linkable runtime mode. However, JEP 493 **does not restore the Windows 32-bit port** removed by JEP 479. Whether module sources are present and which CPU ABIs are supported are **two independent matters**.
 
-### `jpackage` trên Windows x64
+### `jpackage` on Windows x64
 
-Với `app.jar` có entrypoint hợp lệ trong thư mục `dist`, và runtime image đã được tạo thành công:
+With a valid `app.jar` containing an entrypoint in the `dist` folder, and a runtime image already created successfully:
 
 ```powershell
 & "$env:JAVA_HOME\bin\jpackage.exe" `
@@ -417,282 +417,282 @@ Với `app.jar` có entrypoint hợp lệ trong thư mục `dist`, và runtime i
     --dest .\out
 ```
 
-Đây là **mẫu command**, không phải build đã chạy trong bài. Application image/launcher sẽ phụ thuộc kiến trúc của runtime đi kèm. Nếu tạo installer `--type exe` hoặc `--type msi` thì còn cần toolchain installer Windows tương ứng; kiểm tra tài liệu của JDK và WiX được hỗ trợ trước khi dùng.
+This is a **command template**, not a build executed in this lesson. The application image/launcher depends on the architecture of the bundled runtime. If creating `--type exe` or `--type msi` installers, the corresponding Windows installer toolchain is also needed; check the JDK documentation and supported WiX version before use.
 
-**Các bẫy thường gặp:**
+**Common pitfalls:**
 
-- Installer x86 cũ hardcode `C:\Program Files (x86)\Java\...`.
-- Service wrapper hoặc launcher tự tạo chỉ biết tìm JVM DLL 32-bit.
-- JNI DLL được chép vào installer mà không phân loại x64/x86.
-- Khởi động bằng `java.exe` trong `PATH` thay vì đúng runtime image đóng gói.
-- Trong CI, build thành công nhưng artifact được kiểm thử trên JVM khác với runtime thực sự phân phối.
-- `jpackage` đóng gói đúng 64-bit runtime nhưng ứng dụng gọi một `.exe` native phụ trợ chỉ hỗ trợ 32-bit hoặc có requirements riêng.
+- Old x86 installers hardcoding `C:\Program Files (x86)\Java\...`.
+- Service wrappers or custom launchers that only know how to locate a 32-bit JVM DLL.
+- JNI DLLs copied into the installer without separating x64/x86.
+- Launching via `java.exe` in `PATH` instead of the packaged runtime image.
+- In CI, the build succeeds, but the artifact is tested on a different JVM than the runtime actually distributed.
+- `jpackage` packages the right 64-bit runtime, yet the application invokes an auxiliary native `.exe` that only supports 32-bit or has separate requirements.
 
-**Kiểm tra đầu ra thật** bằng cách chạy `bin\java.exe --version`, kiểm tra PE machine và thực thi các đường nghiệp vụ có native calls.
+**Verify the actual output** by running `bin\java.exe --version`, inspecting PE machine types, and exercising business paths that make native calls.
 
-## 12. Tình huống quyết định di trú
+## 12. Migration decision scenarios
 
-| Tình huống hiện tại | Hướng xử lý ưu tiên | Giới hạn phải nêu rõ |
+| Current Situation | Priority Handling | Limits to State Clearly |
 | --- | --- | --- |
-| Ứng dụng Java thuần, máy Windows x64 | Chọn JDK x64 còn bảo trì; kiểm thử và đóng gói lại | Xem API/module changes giữa phiên bản Java |
-| Windows x64 nhưng service vô tình gọi JRE 32-bit cũ | Sửa `JAVA_HOME`, launcher, service config và `PATH` | Đảm bảo đúng JDK mỗi môi trường |
-| Windows 32-bit OS trên CPU x64 | Nâng OS thành 64-bit nếu hardware/license đáp ứng, hoặc chuyển service | Không thể chỉ cài x64 JDK lên OS x86 32-bit |
-| Máy CPU **chỉ** hỗ trợ 32-bit x86 | Di dời workload đến máy 64-bit hoặc thiết kế lại hệ thống | OpenJDK upstream 25+ không có optimized x86-32 port; Zero không phải drop-in |
-| JVM x64 nhưng DLL/JNI x86 | Xây/tải bản DLL x64 cùng phụ thuộc | Không thể nạp x86 DLL vào JVM x64 |
-| Ứng dụng launcher viết C++ x86 và nhúng JVM | Nâng/rebuild launcher x64 hoặc tách Java thành process/service riêng | Không trộn hai process architectures trong cùng address space |
-| Ứng dụng có JAR cùng native library tùy platform | Dùng artifact classifiers/packaging theo OS + arch; test cả load path | Không đóng gói nhầm DLL x86 |
-| Build JDK từ source để tạo Windows x86-32 | Chuyển mục tiêu build sang x64/ARM64 được hỗ trợ | Cờ deprecated port của JDK 21 không giúp với JDK 24+ |
-| Dùng JDK 21 x86-32 còn chạy | Lập kế hoạch di trú sớm tới target hỗ trợ | Không mặc định mọi binary JDK 21 x86-32 vẫn còn bản vá |
-| Chạy Linux x86-32 | Xem JEP 501 (deprecated ở JDK 24), JEP 503 (removed ở JDK 25); ưu tiên x86-64 | Chỉ dùng Zero trong trường hợp có bản build và chính sách hỗ trợ rõ |
+| Pure Java app, Windows x64 machine | Pick a maintained x64 JDK; test and repackage | Review API/module changes across Java versions |
+| Windows x64, but service accidentally calls old 32-bit JRE | Fix `JAVA_HOME`, launcher, service config, and `PATH` | Verify the right JDK in every environment |
+| Windows 32-bit OS on x64 CPU | Upgrade OS to 64-bit if hardware/licensing permit, or migrate the service | Cannot simply install an x64 JDK onto an x86 32-bit OS |
+| Machine with a CPU that **only** supports 32-bit x86 | Migrate workload to a 64-bit machine or redesign the system | Upstream OpenJDK 25+ has no optimized x86-32 port; Zero is not a drop-in |
+| x64 JVM, but x86 DLL/JNI | Build/download x64 DLL and dependencies | Cannot load an x86 DLL into an x64 JVM |
+| Launcher app written in x86 C++ embedding the JVM | Upgrade/rebuild launcher for x64 or split Java into a separate process/service | Cannot mix two process architectures in the same address space |
+| App has JAR plus platform-specific native libraries | Use artifact classifiers/packaging per OS + arch; test load paths too | Do not package x86 DLLs by mistake |
+| Building JDK from source to create Windows x86-32 | Switch build target to supported x64/ARM64 | JDK 21 deprecated-port flags do not help on JDK 24+ |
+| Running JDK 21 x86-32 that still works | Plan early migration to a supported target | Do not assume all JDK 21 x86-32 binaries still receive patches |
+| Running Linux x86-32 | See JEP 501 (deprecated in JDK 24), JEP 503 (removed in JDK 25); prefer x86-64 | Only use Zero when an explicit build and support policy exist |
 
-## 13. Lộ trình nâng cấp ứng dụng phụ thuộc Windows 32-bit
+## 13. Upgrade roadmap for Windows 32-bit dependent applications
 
 ```mermaid
 flowchart TD
-    A["Inventory: OS + CPU + JVM + native libs + launcher"] --> B["Phân loại Java thuần / có native"]
-    B --> C["Chọn OS và JDK 64-bit còn hỗ trợ"]
-    C --> D["Nâng/rebuild DLLs, drivers, launcher x64"]
-    D --> E["javac --release, jdeps, cập nhật dependencies"]
-    E --> F["jlink / jpackage theo kiến trúc đích"]
-    F --> G["Smoke test đúng runtime artifact"]
+    A["Inventory: OS + CPU + JVM + native libs + launcher"] --> B["Classify pure Java / with native"]
+    B --> C["Choose supported 64-bit OS and JDK"]
+    C --> D["Upgrade/rebuild DLLs, drivers, x64 launcher"]
+    D --> E["javac --release, jdeps, update dependencies"]
+    E --> F["jlink / jpackage for target architecture"]
+    F --> G["Smoke test exact runtime artifact"]
     G --> H["Functional + concurrency + load + security tests"]
-    H --> I{"Đạt yêu cầu?"}
-    I -->|Có| J["Canary rollout + provenance/SBOM + monitoring"]
-    I -->|Không| K["Sửa lỗi và chạy lại tests"]
+    H --> I{"Meets requirements?"}
+    I -->|Yes| J["Canary rollout + provenance/SBOM + monitoring"]
+    I -->|No| K["Fix bugs and re-run tests"]
     K --> D
 ```
 
-### Bước 1 — Inventory đầy đủ
+### Step 1 — Complete inventory
 
-Thu thập:
+Collect:
 
-- OS edition/version và **OSArchitecture**.
-- CPU hardware và **khả năng chạy 64-bit**.
-- `JAVA_HOME`, `PATH`, bản `java.exe`/`javac.exe`/service wrapper thực sự dùng.
-- Dependency JAR, class-file target, plugin builds, GUI/framework.
+- OS edition/version and **OSArchitecture**.
+- CPU hardware and **64-bit capability**.
+- `JAVA_HOME`, `PATH`, and the exact `java.exe`/`javac.exe`/service wrapper used.
+- Dependency JARs, class-file target, plugin builds, GUI/framework.
 - Native DLLs, JNI, JNA, FFM, database clients, hardware vendor SDKs, Java agents.
-- Môi trường CI/CD và công cụ tạo package `jlink`/`jpackage`.
-- Network protocol hoặc IPC giữa thành phần 32-bit và 64-bit (nếu cần tách process).
-- Chính sách cập nhật JDK/vendor và yêu cầu lưu giữ cấu hình legacy.
+- CI/CD environment and `jlink`/`jpackage` packaging tools.
+- Network protocol or IPC between 32-bit and 64-bit components (if process separation is needed).
+- JDK/vendor update policies and legacy configuration retention requirements.
 
-**Đừng kết luận ứng dụng “pure Java” chỉ vì mã nguồn chính không viết C**: nhiều thư viện JNI được ship kèm JAR và chỉ giải nén DLL khi code path được gọi.
+**Do not conclude an app is "pure Java" just because the main source contains no C**: many JNI libraries ship inside JARs and only extract the DLL when a code path is invoked.
 
-### Bước 2 — Chọn target kiến trúc và JDK
+### Step 2 — Choose target architecture and JDK
 
-Trên Windows x64, chọn một **JDK distribution x64 có hỗ trợ và nhận bản vá**; trên Windows ARM64, chọn một runtime phù hợp và có chứng nhận của vendor cho môi trường đó. Mục tiêu phải tương thích với CPU, OS, container và native dependencies.
+On Windows x64, choose an **x64 JDK distribution with active support and patches**; on Windows ARM64, choose an appropriate runtime certified by the vendor for that environment. The target must match the CPU, OS, containers, and native dependencies.
 
-**Không giữ JDK 24 non-LTS như lựa chọn production mặc định** chỉ vì đó là bản đầu tiên có JEP 479. JDK 25 LTS hoặc bản được vendor cập nhật sau đó đã mang cùng trạng thái loại bỏ port Windows x86-32.
+**Do not keep non-LTS JDK 24 as the default production choice** just because it was the first release with JEP 479. JDK 25 LTS or subsequent vendor-updated releases carry the same removal of the Windows x86-32 port.
 
-### Bước 3 — Kiểm tra Java code và dependency
+### Step 3 — Audit Java code and dependencies
 
-- Biên dịch source với target phù hợp (ví dụ `--release 17` nếu cần tương thích Java 17 runtime).
-- Chạy `jdeps` kiểm tra các module phụ thuộc.
-- Kiểm tra các thay đổi riêng của JDK đích như encapsulation, security defaults và APIs đã removed.
-- Dùng `jdeps --jdk-internals` tìm thư viện đang phụ thuộc internal APIs.
-- Với Unsafe/native offsets, xem hướng thay sang VarHandle hoặc FFM nếu phù hợp.
-- Rà JNI signatures và data structures có pointer width khác nhau.
+- Compile source with the appropriate target (for example `--release 17` if Java 17 runtime compatibility is needed).
+- Run `jdeps` to inspect module dependencies.
+- Review changes specific to the target JDK such as encapsulation, security defaults, and removed APIs.
+- Use `jdeps --jdk-internals` to find libraries depending on internal APIs.
+- For Unsafe/native offsets, evaluate moving to VarHandle or FFM where appropriate.
+- Audit JNI signatures and data structures with differing pointer widths.
 
-Ví dụ thăm dò dependency:
+Dependency probing example:
 
 ```powershell
 & "$env:JAVA_HOME\bin\jdeps.exe" --print-module-deps .\app.jar
 & "$env:JAVA_HOME\bin\jdeps.exe" --jdk-internals .\app.jar
 ```
 
-`jdeps` chỉ thấy phần có thể phân tích **tĩnh**; không tìm hết reflection, dynamic classloading hoặc các native dependencies do code lúc chạy mới nạp.
+`jdeps` only sees what can be analyzed **statically**; it does not find all reflection, dynamic classloading, or native dependencies loaded dynamically at runtime.
 
-### Bước 4 — Gói đúng runtime
+### Step 4 — Package the right runtime
 
-- `jlink`: chọn module graph đủ cho ứng dụng và runtime image đúng OS/arch.
-- `jpackage`: tạo application image/installer với runtime và launcher đúng.
-- Kiểm tra DLLs, JDK toolchain, service wrapper, environment variables và file paths.
-- Ghi lại **vendor/patch, checksum và module graph** để tạo artifact tái lập.
+- `jlink`: select a module graph sufficient for the app and a runtime image matching OS/arch.
+- `jpackage`: generate an application image/installer with the right runtime and launcher.
+- Verify DLLs, JDK toolchain, service wrappers, environment variables, and file paths.
+- Record **vendor/patch, checksums, and module graph** to produce reproducible artifacts.
 
-### Bước 5 — Chạy trên môi trường đích
+### Step 5 — Run on the target environment
 
-Kiểm thử bằng **đúng artifact cuối cùng**, không chỉ `java -cp app.jar` trên máy developer.
+Test using the **exact final artifact**, not just `java -cp app.jar` on a developer machine.
 
-- Startup/shutdown, logging, TLS, network và DB connections.
-- GUI/printing/USB/hardware integration nếu ứng dụng desktop.
-- JNI/JNA/FFM: tải library, gọi hàm, exception/cleanup paths.
-- Workload, memory, CPU, p95/p99 latency và GC behavior.
-- Restart/recovery, Windows service permissions và security policies.
-- Installer upgrade/rollback, native architecture và backward compatibility của dữ liệu.
+- Startup/shutdown, logging, TLS, network, and DB connections.
+- GUI/printing/USB/hardware integration for desktop apps.
+- JNI/JNA/FFM: library loading, function calls, exception/cleanup paths.
+- Workload, memory, CPU, p95/p99 latency, and GC behavior.
+- Restart/recovery, Windows service permissions, and security policies.
+- Installer upgrade/rollback, native architecture, and data backward compatibility.
 
-### Bước 6 — Chuyển tiếp an toàn và cập nhật
+### Step 6 — Safe rollout and updates
 
-- Canary hoặc staged deployment nếu đủ môi trường.
-- Duy trì rollback tới **artifact được hỗ trợ** với chính sách bảo mật rõ, không biến 32-bit runtime hết vòng đời thành fallback vĩnh viễn.
-- Theo dõi JDK security patches và **rebuild custom runtime image** khi dùng `jlink`.
-- Ghi lại quyết định ABI/architecture để tránh regression khi nâng lại dependencies.
+- Canary or staged deployment when environments permit.
+- Maintain rollback to a **supported artifact** with a clear security policy; do not turn an end-of-life 32-bit runtime into a permanent fallback.
+- Monitor JDK security patches and **rebuild custom runtime images** when using `jlink`.
+- Document ABI/architecture decisions to prevent regressions on future dependency upgrades.
 
-## 14. Lỗi thường gặp và nguyên nhân thật
+## 14. Common errors and real causes
 
-| Triệu chứng | Lớp vấn đề có thể xảy ra | Hành động |
+| Symptom | Likely Problem Class | Action |
 | --- | --- | --- |
-| Không tìm thấy JDK 24 cho Windows x86 32-bit | **JEP 479 đã xóa upstream port** | Chọn Windows/JDK 64-bit, không tìm flag để bật lại |
-| `bash configure` báo lỗi với target Windows x86-32 | Build target bị xóa từ JDK 24 | Đổi kiến trúc đích, không dùng `--enable-deprecated-ports=yes` |
-| JVM x64 không chạy trên Windows x86 OS | Hệ điều hành không chạy được chương trình x64 | Nâng OS/hardware hoặc di chuyển service |
-| `java --version` hiện JVM 32-bit dù máy có x64 | `PATH`, service wrapper hoặc `JAVA_HOME` còn trỏ tới runtime cũ | Kiểm tra đường dẫn và cấu hình cuối |
-| `UnsatisfiedLinkError` khi load `.dll` | DLL sai PE machine, thiếu transitive DLL hoặc sai search path | Kiểm tra kiến trúc và dependencies của native library |
-| EXE x86 không thể nhúng JVM x64 | Hai bitness không thể chia sẻ cùng process address space | Nâng/rebuild launcher hoặc tách service/IPC |
-| `UnsupportedClassVersionError` | Java class file được biên dịch cho runtime **mới hơn JVM hiện tại** | Dùng runtime đúng phiên bản hoặc biên dịch với `--release` phù hợp |
-| `NoSuchMethodError`/`NoClassDefFoundError` khi nâng JDK | API/bytecode/module/library không tương thích | Kiểm tra migration guide và dependencies; không đổ mặc định cho JEP 479 |
-| JNI xử lý sai dữ liệu khi chuyển x64 | Cắt native pointer, layout/padding, calling convention, race | Kiểm toán mã C/C++, test với x64 compiler và công cụ chẩn đoán native |
-| `jlink` chạy nhưng installer vẫn dùng JRE x86 cũ | Launcher hoặc installer không dùng runtime image vừa tạo | Kiểm tra artifact đầu ra, environment và cách khởi động |
-| Startup thành công nhưng API p99 tăng | GC/heap ergonomics, memory footprint, JIT và tải thay đổi | Benchmark trên cùng hardware và workload, thu thập CPU/heap/GC |
-| Package Windows x64 chạy trên dev nhưng thất bại ở server | OS version, DLL runtime, service permissions hoặc native dependencies | Chạy smoke/integration tests trên OS đích |
+| Cannot find JDK 24 for Windows x86 32-bit | **JEP 479 removed the upstream port** | Choose 64-bit Windows/JDK; do not look for a flag to re-enable it |
+| `bash configure` errors out on Windows x86-32 target | Build target removed since JDK 24 | Change target architecture; do not use `--enable-deprecated-ports=yes` |
+| x64 JVM won't run on Windows x86 OS | OS cannot execute x64 programs | Upgrade OS/hardware or migrate service |
+| `java --version` shows 32-bit JVM despite x64 machine | `PATH`, service wrapper, or `JAVA_HOME` still points to old runtime | Inspect paths and effective final configuration |
+| `UnsatisfiedLinkError` when loading `.dll` | Wrong PE machine, missing transitive DLL, or wrong search path | Check native library architecture and dependencies |
+| x86 EXE cannot embed x64 JVM | Two bitnesses cannot share the same process address space | Upgrade/rebuild launcher or split into service/IPC |
+| `UnsupportedClassVersionError` | Java class file was compiled for a **newer runtime than the current JVM** | Use the matching runtime version or compile with the right `--release` |
+| `NoSuchMethodError`/`NoClassDefFoundError` on JDK upgrade | API/bytecode/module/library incompatibility | Check migration guide and dependencies; do not blame JEP 479 by default |
+| JNI corrupts data when moving to x64 | Native pointer truncation, layout/padding, calling convention, race | Audit C/C++ code, test with x64 compiler and native diagnostics |
+| `jlink` runs, yet installer still uses old x86 JRE | Launcher or installer does not use the newly generated runtime image | Check output artifact, environment, and startup mechanism |
+| Startup succeeds, but API p99 increases | GC/heap ergonomics, memory footprint, JIT, and load changed | Benchmark on identical hardware and workload; collect CPU/heap/GC |
+| Windows x64 package runs on dev, fails on server | OS version, runtime DLLs, service permissions, or native dependencies | Run smoke/integration tests on the target OS |
 
-**Không coi `NoSuchMethodError` là bằng chứng “port bị xóa”.** JEP 479 là thay đổi **khả năng build/run trên một OS/CPU target**; còn `NoSuchMethodError` liên quan **binary/API linkage** trong runtime đã khởi động được.
+**Do not treat `NoSuchMethodError` as proof that "the port was removed".** JEP 479 changes the **ability to build/run on an OS/CPU target**; `NoSuchMethodError` relates to **binary/API linkage** inside an already-started runtime.
 
-### Native DLL 32-bit trên JVM 64-bit: vì sao flag không giúp?
+### 32-bit native DLL on a 64-bit JVM: why don't flags help?
 
-`java.library.path` chỉ hướng dẫn **đường tìm thư viện**; nó không chuyển đổi PE machine. `--add-opens` chỉ liên quan quyền deep reflection của Java modules. `--enable-native-access` liên quan phép truy cập native bị hạn chế. **Không flag nào thay thế được việc có đúng bản DLL x64 hoặc ARM64**.
+`java.library.path` only guides **where to search for libraries**; it does not convert PE machine types. `--add-opens` only concerns Java module deep-reflection permissions. `--enable-native-access` concerns restricted native access permissions. **No flag substitutes for having the proper x64 or ARM64 DLL**.
 
-## 15. Ma trận kiểm thử để đóng dự án di trú
+## 15. Test matrix for closing a migration project
 
-| Kiểm thử | Môi trường | Tiêu chí đạt |
+| Test | Environment | Pass Criteria |
 | --- | --- | --- |
-| Xác nhận OS architecture | Windows đích qua CIM/OS inventory | OS đủ khả năng chạy JDK 64-bit |
-| Xác nhận CPU/ISA | Hardware đích | Đúng CPU architecture cho JDK đã chọn |
-| Xác nhận JVM đang chạy | `java --version` + `os.arch` + đường dẫn | Đúng vendor/version/patch và x64/ARM64 |
-| Xác nhận PE machine | `java.exe`, launcher, JNI DLLs | Các binary nạp **trong cùng process** có ABI tương thích |
-| Compile source | `javac --release` cho bản target | Không dùng nhầm APIs chỉ có ở phiên bản mới |
-| Classpath/module graph | `jdeps` và runtime launch | Đủ module/dependency, không lỗi link |
-| Native library loading | Các test có gọi JNI/JNA/FFM | Không `UnsatisfiedLinkError`, không crash |
-| Native data contract | Truyền structs, pointers/handles, buffers | Không truncation/overflow, alignment đúng |
-| Native failure paths | Lỗi I/O, timeout, resource cleanup | Không memory leak hay use-after-free |
-| Multi-threaded access | Thử đồng thời trên ABI mới | Atomicity, visibility và lifecycle đúng |
-| Java heap & GC | Cùng input, heap policy | Footprint/throughput/p99 phù hợp SLO |
-| `jlink` runtime image | Chạy `bin\java.exe` từ output | Image đúng OS/arch, module graph đủ |
-| `jpackage` app image | Cài/chạy đúng artifact | Launcher dùng đúng runtime bundled |
-| Service startup | Windows Service/task scheduler nếu có | Không bị ảnh hưởng bởi PATH/permissions |
-| Windows x64 + legacy EXE x86 | Nếu giữ thành phần 32-bit riêng | Giao tiếp IPC hoạt động, không nạp JVM x64 in-process |
-| CI/CD release | Windows x64 runner, package checksum/SBOM | Artifact tái lập, có provenance |
-| OS/arch khác (nếu hỗ trợ) | Windows ARM64 hoặc Linux x64 | Build/test đúng vendor/runtime riêng |
-| Security update | Từ JDK đã vá | Rebuild và smoke/load tests đều đạt |
+| Confirm OS architecture | Target Windows via CIM/OS inventory | OS is capable of running a 64-bit JDK |
+| Confirm CPU/ISA | Target hardware | Correct CPU architecture for chosen JDK |
+| Confirm running JVM | `java --version` + `os.arch` + path | Correct vendor/version/patch and x64/ARM64 |
+| Confirm PE machine | `java.exe`, launcher, JNI DLLs | Binaries loaded **in the same process** have compatible ABI |
+| Compile source | `javac --release` for target version | No accidental use of APIs only in newer releases |
+| Classpath/module graph | `jdeps` and runtime launch | Complete modules/dependencies, no linkage errors |
+| Native library loading | Tests invoking JNI/JNA/FFM | No `UnsatisfiedLinkError`, no crashes |
+| Native data contract | Passing structs, pointers/handles, buffers | No truncation/overflow, correct alignment |
+| Native failure paths | I/O errors, timeouts, resource cleanup | No memory leaks or use-after-free |
+| Multi-threaded access | Concurrent execution on new ABI | Proper atomicity, visibility, and lifecycle |
+| Java heap & GC | Same input, heap policy | Footprint/throughput/p99 meet SLO |
+| `jlink` runtime image | Run `bin\java.exe` from output | Image matches OS/arch, complete module graph |
+| `jpackage` app image | Install/run exact artifact | Launcher uses the bundled runtime |
+| Service startup | Windows Service/task scheduler if any | Unaffected by PATH/permissions |
+| Windows x64 + legacy x86 EXE | If keeping a separate 32-bit component | IPC communication works, no in-process x64 JVM load |
+| CI/CD release | Windows x64 runner, package checksum/SBOM | Reproducible artifact with provenance |
+| Other OS/arch (if supported) | Windows ARM64 or Linux x64 | Built/tested with separate vendor/runtime |
+| Security update | From patched JDK | Rebuild and smoke/load tests pass |
 
-**Không chỉ chạy một unit test Java thuần rồi xác nhận thành công nếu ứng dụng có native code.** Các lỗi ABI thường chỉ xuất hiện ở hardware/OS thực hoặc ở đường code được kích hoạt hiếm.
+**Do not run only a pure Java unit test and declare success if the application contains native code.** ABI bugs often surface only on real hardware/OS or along rarely triggered code paths.
 
-### Các metric nên giữ làm baseline
+### Metrics to keep as a baseline
 
-- JVM version/vendor/patch, OS version và process architecture.
-- Startup time và thời gian phục hồi service.
-- Peak RSS, Java heap committed/used và native memory footprint.
-- CPU, throughput và p95/p99 latency với workload đại diện.
-- GC pauses và allocation stalls (nếu có).
-- Số native library load failures hoặc lỗi từ Windows loader.
-- Dung lượng runtime image, installer và các native dependencies.
+- JVM version/vendor/patch, OS version, and process architecture.
+- Startup time and service recovery time.
+- Peak RSS, Java heap committed/used, and native memory footprint.
+- CPU, throughput, and p95/p99 latency under representative workload.
+- GC pauses and allocation stalls (if any).
+- Count of native library load failures or Windows loader errors.
+- Size of runtime image, installer, and native dependencies.
 
-**Không mặc định JVM 64-bit nhanh hơn 32-bit ở mọi workload**: 64-bit có address space lớn hơn, có thể dùng ISA/registers khác, nhưng pointer width, compressed references và GC/JIT ergonomics cũng ảnh hưởng. Cần benchmark từng hệ thống.
+**Do not assume a 64-bit JVM is faster than 32-bit on every workload**: 64-bit has a larger address space and may use different ISA/registers, but pointer width, compressed references, and GC/JIT ergonomics also have an impact. Each system must be benchmarked.
 
-## 16. Phân biệt các thay đổi Java 24 có tên dễ nhầm
+## 16. Distinguishing Java 24 changes with easily confused names
 
-| Tính năng/JEP | Đối tượng | Có liên quan tới JEP 479 như thế nào? |
+| Feature/JEP | Subject | How does it relate to JEP 479? |
 | --- | --- | --- |
-| **JEP 479 — Remove Windows 32-bit x86 Port** | **Build/source/HotSpot port** cho Windows x86-32 | Chủ đề chính, đã removed từ JDK 24 |
-| **JEP 501 — Deprecate 32-bit x86 Port** | 32-bit x86 port còn lại (Linux) | JDK 24 **mới deprecated**, chưa xóa Linux port ở bản này |
-| **JEP 503 — Remove 32-bit x86 Port** | Linux x86-32 optimized port | Bước **removed từ JDK 25** |
-| **JEP 493 — Link Runtime Images without JMODs** | Thay cách `jlink` lấy module JDK từ runtime image | **Không tạo lại** target Windows x86-32 |
-| **JEP 484 — Class-File API** | Đọc/sinh/biến đổi class files | Final Java 24; bytecode không đồng nghĩa native DLL |
-| **JEP 491 — Synchronize Virtual Threads without Pinning** | Scheduler/carrier của virtual threads trên JVM | Cải tiến JVM khác; Windows x86-32 từng là gánh nặng triển khai Loom |
-| **JEP 475 — Late Barrier Expansion for G1** | C2 JIT/compiler và GC barriers | Không thể dùng để “cứu” port x86-32 đã bị xóa |
-| **JEP 454 — FFM API (JDK 22)** | API Java chuẩn cho native memory/function access | Hữu ích khi di trú mã native/Unsafe, **không chuyển DLL 32 → 64-bit** |
+| **JEP 479 — Remove Windows 32-bit x86 Port** | **Build/source/HotSpot port** for Windows x86-32 | Main topic, removed since JDK 24 |
+| **JEP 501 — Deprecate 32-bit x86 Port** | Remaining 32-bit x86 port (Linux) | **Only deprecated** in JDK 24; Linux port not yet removed in this release |
+| **JEP 503 — Remove 32-bit x86 Port** | Linux x86-32 optimized port | **Removed in JDK 25** |
+| **JEP 493 — Link Runtime Images without JMODs** | Changes how `jlink` obtains JDK modules from the runtime image | **Does not recreate** the Windows x86-32 target |
+| **JEP 484 — Class-File API** | Reading/generating/transforming class files | Final in Java 24; bytecode is not native DLLs |
+| **JEP 491 — Synchronize Virtual Threads without Pinning** | Virtual thread scheduler/carrier in the JVM | Separate JVM improvement; Windows x86-32 used to burden Loom implementation |
+| **JEP 475 — Late Barrier Expansion for G1** | C2 JIT/compiler and GC barriers | Cannot be used to "rescue" a removed x86-32 port |
+| **JEP 454 — FFM API (JDK 22)** | Standard Java API for native memory/function access | Useful when migrating native/Unsafe code; **does not convert 32 → 64-bit DLLs** |
 
-**Thông điệp cho module Java 24:** cần phân biệt một **API final** (ví dụ Class-File API), một **feature phụ thuộc JDK/runtime** (ví dụ AOT), một **thay đổi HotSpot** (G1/Loom) và một **port đã bị xóa khỏi source/build** (JEP 479). Không phải thay đổi Java nào cũng có một cờ để bật hay một câu lệnh `javac` có thể sửa.
+**Takeaway for the Java 24 module:** distinguish between a **final API** (e.g., Class-File API), a **JDK/runtime-dependent feature** (e.g., AOT), a **HotSpot change** (G1/Loom), and a **port removed from source/build** (JEP 479). Not every Java change has a flag to toggle or can be fixed by a `javac` command.
 
-## 17. Những nhận định sai thường gặp
+## 17. Common misconceptions
 
-| Nhận định | Kết luận chính xác |
+| Claim | Accurate Conclusion |
 | --- | --- |
-| “Java 24 không chạy trên Windows nữa.” | **Sai**: Windows **64-bit** vẫn là target chính |
-| “Java 24 xóa mọi kiểu `int` 32-bit.” | **Sai**: `int` trong Java vẫn là kiểu 32-bit |
-| “JEP 479 xóa Linux x86-32 cùng lúc trong JDK 24.” | **Sai**: JEP 501 mới deprecate; JEP 503 xóa trong JDK 25 |
-| “Java JAR luôn chạy ở mọi nơi mà không cần kiểm thử.” | **Sai**: còn Java version, APIs, JNI và target runtime |
-| “CPU 64-bit thì cài JDK x64 trên Windows 32-bit được.” | **Sai**: cần OS có khả năng chạy process 64-bit |
-| “Windows x64 có WOW64, vậy có JDK 24 x86-32.” | **Sai**: OS emulation không khôi phục JDK port đã removed |
-| “DLL x86 có thể nạp vào JVM x64 nhờ `java.library.path`.” | **Sai**: phải đúng PE machine/ABI |
-| “`javac --release 17` tạo Windows x86 32-bit Java binary.” | **Sai**: chỉ điều chỉnh class-file/API target |
-| “`--enable-deprecated-ports=yes` sửa được JDK 24 configure.” | **Sai**: chỉ là workaround cũ khi source port còn tồn tại |
-| “`--with-target-bits=32` đủ để tự build Windows 32-bit JDK mới.” | **Sai** với upstream JDK 24+ |
-| “Zero là optimized HotSpot x86-32 tương đương.” | **Sai**: Zero có đặc tính khác, không là drop-in production |
-| “Tên macro `_WIN32` có nghĩa binary chỉ là 32-bit.” | **Sai**: macro có thể tồn tại trong build Windows x64 |
-| “Ứng dụng Java thuần không bị ảnh hưởng gì khi nâng JDK.” | **Không luôn đúng**: cần kiểm tra API/version/dependencies |
-| “Đổi JDK là xong, không cần cập nhật service wrapper.” | **Sai** nếu launcher/DLL/installer còn phụ thuộc 32-bit |
-| “JEP 479 là preview phải bật `--enable-preview`.” | **Sai**: đây là removal của platform port |
+| "Java 24 no longer runs on Windows." | **False**: **64-bit** Windows remains a primary target |
+| "Java 24 removes all 32-bit `int` types." | **False**: `int` in Java remains a 32-bit type |
+| "JEP 479 removes Linux x86-32 at the same time in JDK 24." | **False**: JEP 501 only deprecates it; JEP 503 removes it in JDK 25 |
+| "A Java JAR always runs everywhere without testing." | **False**: Java version, APIs, JNI, and target runtime still matter |
+| "With a 64-bit CPU, you can install an x64 JDK on Windows 32-bit." | **False**: the OS must be capable of running 64-bit processes |
+| "Windows x64 has WOW64, so there is a JDK 24 x86-32." | **False**: OS emulation does not restore a removed JDK port |
+| "An x86 DLL can be loaded into an x64 JVM via `java.library.path`." | **False**: PE machine/ABI must match |
+| "`javac --release 17` creates a Windows x86 32-bit Java binary." | **False**: it only adjusts the class-file/API target |
+| "`--enable-deprecated-ports=yes` fixes JDK 24 configure." | **False**: that was only an old workaround while the source port still existed |
+| "`--with-target-bits=32` suffices to build a new Windows 32-bit JDK yourself." | **False** for upstream JDK 24+ |
+| "Zero is an equivalent optimized HotSpot x86-32." | **False**: Zero has different characteristics and is not a production drop-in |
+| "The `_WIN32` macro name means the binary is only 32-bit." | **False**: the macro can be defined in Windows x64 builds |
+| "Pure Java applications are completely unaffected when upgrading JDKs." | **Not always true**: API/version/dependencies must still be checked |
+| "Swapping the JDK is enough; no need to update the service wrapper." | **False** if the launcher/DLL/installer still relies on 32-bit |
+| "JEP 479 is a preview feature requiring `--enable-preview`." | **False**: it is the removal of a platform port |
 
-## 18. Câu hỏi ôn tập
+## 18. Review questions
 
-**Câu 1: JEP 479 đã remove cái gì ở JDK 24?**
+**Question 1: What did JEP 479 remove in JDK 24?**
 
-Nó **xóa mã nguồn và hỗ trợ build OpenJDK dành cho Windows 32-bit x86**. Không phải xóa Java language hoặc Windows x64 JDK.
+It **removed OpenJDK source code and build support for Windows 32-bit x86**. It did not remove the Java language or the Windows x64 JDK.
 
-**Câu 2: Windows x86 32-bit bị deprecate từ khi nào?**
+**Question 2: Since when was Windows x86 32-bit deprecated?**
 
-Từ **JDK 21 qua JEP 449**; sau đó removed trong JDK 24 qua **JEP 479**.
+Since **JDK 21 via JEP 449**; then removed in JDK 24 via **JEP 479**.
 
-**Câu 3: Linux x86 32-bit có bị JEP 479 xóa ngay trong JDK 24 không?**
+**Question 3: Did JEP 479 immediately remove Linux x86 32-bit in JDK 24?**
 
-Không. **JEP 501 deprecate trong JDK 24**, sau đó **JEP 503 remove trong JDK 25**.
+No. **JEP 501 deprecated it in JDK 24**, and then **JEP 503 removed it in JDK 25**.
 
-**Câu 4: Vì sao một Java JAR từng chạy ở Windows 32-bit có thể chạy lại trên JDK 25 Windows x64?**
+**Question 4: Why can a Java JAR that previously ran on Windows 32-bit run again on JDK 25 Windows x64?**
 
-Vì Java bytecode có tính độc lập kiến trúc, **nếu** version/API/dependencies phù hợp. Các phần native phải được chuyển sang x64 và OS phải chạy được JVM x64.
+Because Java bytecode is architecture-independent, **provided** the version/APIs/dependencies are compatible. Native components must be migrated to x64 and the OS must be able to run an x64 JVM.
 
-**Câu 5: Một DLL x86 còn dùng được trong JVM x64 không?**
+**Question 5: Can an x86 DLL still be used inside an x64 JVM?**
 
-Không thể **nạp trực tiếp trong cùng process**. Phải có DLL x64/ARM64 tương ứng hoặc tách chức năng thành process riêng với IPC.
+It cannot be **loaded directly in the same process**. You must have a corresponding x64/ARM64 DLL or isolate the functionality into a separate process over IPC.
 
-**Câu 6: `--enable-deprecated-ports=yes` có phục hồi Windows x86 32-bit port của JDK 24 không?**
+**Question 6: Does `--enable-deprecated-ports=yes` restore the Windows x86 32-bit port in JDK 24?**
 
-Không. Cờ này từng có ý nghĩa lúc **port chỉ deprecated**; **JEP 479 đã xóa implementation**.
+No. That flag was meaningful when **the port was only deprecated**; **JEP 479 deleted the implementation**.
 
-**Câu 7: `javac --release 17` có liên quan gì tới x86/x64?**
+**Question 7: How does `javac --release 17` relate to x86/x64?**
 
-Không trực tiếp. Nó kiểm soát **Java language/API/class-file target**, không biến JDK/JNI thành 32-bit.
+Not directly. It controls the **Java language/API/class-file target**; it does not turn the JDK/JNI into 32-bit.
 
-**Câu 8: Nên xác nhận kiến trúc JVM bằng gì?**
+**Question 8: What should be used to confirm JVM architecture?**
 
-Xem `java --version`, `java -XshowSettings:properties -version`, `os.arch`, đường dẫn JVM thực và kiểm tra PE machine của binary native khi cần.
+Inspect `java --version`, `java -XshowSettings:properties -version`, `os.arch`, the actual JVM path, and check the PE machine type of native binaries when needed.
 
-## 19. Checklist quyết định trước khi chuyển production
+## 19. Decision checklist before moving to production
 
-- [ ] Xác nhận JEP 479 **đã removed Windows x86-32 trong JDK 24**, không gọi đó là preview.
-- [ ] Phân biệt JEP 449 (deprecate Windows JDK 21), JEP 501 (deprecate Linux JDK 24) và JEP 503 (remove Linux JDK 25).
-- [ ] Không dựa vào các cờ build cũ như `--enable-deprecated-ports=yes` để tạo Windows x86-32 JDK 24+.
-- [ ] Xác nhận CPU, Windows OS **và JVM process** đều tương thích với target 64-bit.
-- [ ] Kiểm tra `JAVA_HOME`, `PATH`, service wrapper và runtime được bundle trong installer.
-- [ ] Biết rõ native libraries, Java agents, driver SDK và architecture của từng DLL.
-- [ ] Tất cả DLL nạp vào JVM x64 có **ABI tương thích**, bao gồm transitive dependencies.
-- [ ] Đã rà pointer width, `size_t`, struct layout và calling conventions trong JNI/C++.
-- [ ] Nếu EXE x86 bắt buộc tồn tại, đã xác định có thể tách process/IPC thay vì nhúng JVM x64.
-- [ ] Đã kiểm tra Java version/class-file target và API dependencies bằng `javac --release`/`jdeps` khi phù hợp.
-- [ ] Đã dựng runtime image/installer với `jlink`/`jpackage` từ đúng JDK và kiến trúc đích.
-- [ ] Đã chạy smoke tests **trên artifact thực tế**, bao gồm các native code paths.
-- [ ] Có số liệu throughput, p99, heap và memory footprint để so sánh 32→64-bit.
-- [ ] Không xem Zero port là thay thế ngang hiệu năng cho JVM tối ưu trên 32-bit x86.
-- [ ] Sử dụng JDK/vendor **còn nhận security patches** và lưu checksum/provenance.
-- [ ] Có kế hoạch staged deployment, rollback và re-test sau các lần cập nhật JDK.
+- [ ] Confirm JEP 479 **removed Windows x86-32 in JDK 24**; do not call it a preview feature.
+- [ ] Distinguish JEP 449 (deprecated Windows in JDK 21), JEP 501 (deprecated Linux in JDK 24), and JEP 503 (removed Linux in JDK 25).
+- [ ] Do not rely on old build flags like `--enable-deprecated-ports=yes` to produce a Windows x86-32 JDK 24+.
+- [ ] Confirm CPU, Windows OS, **and JVM process** are all compatible with the 64-bit target.
+- [ ] Check `JAVA_HOME`, `PATH`, service wrapper, and runtime bundled in the installer.
+- [ ] Know every native library, Java agent, driver SDK, and the architecture of each DLL.
+- [ ] Ensure all DLLs loaded into the x64 JVM have a **compatible ABI**, including transitive dependencies.
+- [ ] Audit pointer width, `size_t`, struct layout, and calling conventions in JNI/C++.
+- [ ] If an x86 EXE must remain, confirm process separation/IPC is feasible instead of embedding an x64 JVM.
+- [ ] Check Java version/class-file target and API dependencies with `javac --release`/`jdeps` where appropriate.
+- [ ] Build the runtime image/installer with `jlink`/`jpackage` from the right JDK and target architecture.
+- [ ] Run smoke tests **on the actual artifact**, including native code paths.
+- [ ] Collect throughput, p99, heap, and memory footprint metrics to compare 32→64-bit.
+- [ ] Do not treat the Zero port as a performance-equivalent replacement for an optimized JVM on 32-bit x86.
+- [ ] Use a JDK/vendor **still receiving security patches** and store checksums/provenance.
+- [ ] Have a staged deployment, rollback, and re-test plan after JDK updates.
 
-**Kết luận:** **JEP 479 loại bỏ một target platform cụ thể khỏi OpenJDK 24: Windows x86 32-bit**, không loại bỏ Java bytecode hay Windows 64-bit. Hướng nâng cấp còn phù hợp hiện nay là **chọn Windows/JDK 64-bit được hỗ trợ, kiểm toán những phụ thuộc native, kiểm thử đúng architecture và đóng gói lại artifact**. Không cố dùng cờ từ quy trình build JDK 21 hoặc giữ JVM 32-bit không còn được vá để né việc di trú.
+**Conclusion:** **JEP 479 removes a specific target platform from OpenJDK 24: Windows x86 32-bit**; it does not remove Java bytecode or Windows 64-bit. The appropriate upgrade path today is to **choose a supported 64-bit Windows/JDK, audit native dependencies, test on the right architecture, and repackage artifacts**. Do not try to use flags from the JDK 21 build process or keep an unpatched 32-bit JVM to avoid migrating.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [JEP 479 — Remove the Windows 32-bit x86 Port](https://openjdk.org/jeps/479) — phạm vi source/build removal ở JDK 24.
-- [JEP 449 — Deprecate the Windows 32-bit x86 Port for Removal](https://openjdk.org/jeps/449) — tình trạng deprecated từ JDK 21, những ràng buộc build lịch sử.
-- [JEP 501 — Deprecate the 32-bit x86 Port for Removal](https://openjdk.org/jeps/501) — Linux 32-bit x86 port được deprecate trong JDK 24.
-- [JEP 503 — Remove the 32-bit x86 Port](https://openjdk.org/jeps/503) — bước xóa 32-bit x86 port còn lại trong JDK 25.
-- [Oracle — The Arrival of Java 24](https://blogs.oracle.com/java/the-arrival-of-java-24) — giải thích JEP 479 và 501 trong cùng bản Java 24.
-- [Oracle — Java 24 Release Announcement](https://www.oracle.com/news/announcement/oracle-releases-java-24-2025-03-18/) — danh sách các JEP liên quan build/source changes.
-- [Oracle Java 24 — Windows Installation](https://docs.oracle.com/en/java/javase/24/install/installation-jdk-microsoft-windows-platforms.html) — hướng dẫn cài JDK cho Windows 64-bit, ví dụ installer x64.
-- [Red Hat — Release Notes for Eclipse Temurin 25](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_eclipse_temurin_25/openjdk-temurin25-deprecated-unsupported-features) — xác nhận cả Windows và Linux x86-32 source/build ports đã removed, tình trạng Zero port.
-- [OpenJDK — JEP 479 Implementation Changeset](https://git.openjdk.org/jdk/commit/79345bbbae2564f9f523859d1227a1784293b20f) — thay đổi code được tích hợp để bỏ port Windows x86-32.
-- [OpenJDK JDK 24u — Build Instructions](https://github.com/openjdk/jdk24u/blob/master/doc/building.md) — hướng dẫn build có một số nội dung 32-bit cũ; phải đọc theo trạng thái JEP mới.
-- [Oracle — Frequently Asked Questions About the Java HotSpot VM](https://www.oracle.com/java/technologies/hotspotfaq.html) — không thể nạp native code 32-bit trong VM 64-bit; một số câu hỏi có tính lịch sử.
-- [Oracle Java 24 — Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html) — nâng dependencies, chạy app, `jdeps` và kiểm thử.
-- [Oracle Java 24 — jdeps Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeps.html) — phân tích module references và internal APIs.
-- [Oracle Java 24 — jlink Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html) — xây custom runtime images.
-- [Oracle Java 24 — jpackage Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jpackage.html) — ứng dụng đóng gói với launcher/runtime.
-- [JEP 493 — Linking Run-Time Images without JMODs](https://openjdk.org/jeps/493) — khả năng build JDK khác, không phục hồi port x86-32.
-- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454) — API chuẩn hỗ trợ thay thế các thao tác native memory không an toàn.
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — đối chiếu các dòng JDK còn được cập nhật và hỗ trợ.
+- [JEP 479 — Remove the Windows 32-bit x86 Port](https://openjdk.org/jeps/479) — scope of source/build removal in JDK 24.
+- [JEP 449 — Deprecate the Windows 32-bit x86 Port for Removal](https://openjdk.org/jeps/449) — deprecation status since JDK 21, historical build constraints.
+- [JEP 501 — Deprecate the 32-bit x86 Port for Removal](https://openjdk.org/jeps/501) — Linux 32-bit x86 port deprecated in JDK 24.
+- [JEP 503 — Remove the 32-bit x86 Port](https://openjdk.org/jeps/503) — step removing the remaining 32-bit x86 port in JDK 25.
+- [Oracle — The Arrival of Java 24](https://blogs.oracle.com/java/the-arrival-of-java-24) — explains JEP 479 and 501 in the same Java 24 release.
+- [Oracle — Java 24 Release Announcement](https://www.oracle.com/news/announcement/oracle-releases-java-24-2025-03-18/) — list of JEPs related to build/source changes.
+- [Oracle Java 24 — Windows Installation](https://docs.oracle.com/en/java/javase/24/install/installation-jdk-microsoft-windows-platforms.html) — JDK installation guide for Windows 64-bit, e.g., x64 installer.
+- [Red Hat — Release Notes for Eclipse Temurin 25](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_eclipse_temurin_25/openjdk-temurin25-deprecated-unsupported-features) — confirms both Windows and Linux x86-32 source/build ports removed, Zero port status.
+- [OpenJDK — JEP 479 Implementation Changeset](https://git.openjdk.org/jdk/commit/79345bbbae2564f9f523859d1227a1784293b20f) — code changes integrated to remove the Windows x86-32 port.
+- [OpenJDK JDK 24u — Build Instructions](https://github.com/openjdk/jdk24u/blob/master/doc/building.md) — build guide with some legacy 32-bit content; must be read according to current JEP status.
+- [Oracle — Frequently Asked Questions About the Java HotSpot VM](https://www.oracle.com/java/technologies/hotspotfaq.html) — cannot load 32-bit native code in a 64-bit VM; some questions are historical.
+- [Oracle Java 24 — Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html) — upgrading dependencies, running apps, `jdeps`, and testing.
+- [Oracle Java 24 — jdeps Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeps.html) — analyzing module references and internal APIs.
+- [Oracle Java 24 — jlink Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html) — building custom runtime images.
+- [Oracle Java 24 — jpackage Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jpackage.html) — packaging applications with launcher/runtime.
+- [JEP 493 — Linking Run-Time Images without JMODs](https://openjdk.org/jeps/493) — another JDK build capability; does not restore the x86-32 port.
+- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454) — standard API helping replace unsafe native memory operations.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — reference for JDK lines still receiving updates and support.

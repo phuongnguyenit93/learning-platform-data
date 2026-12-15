@@ -1,237 +1,237 @@
-# Windows launcher console, shortcut và menu bằng tùy chọn jpackage
+# Windows Console Launcher, Shortcuts, and Menus Using jpackage Options
 
-Khi đóng gói ứng dụng Java cho Windows bằng **jpackage**, có thể cấu hình cách launcher tương tác với console và cách installer tạo lối tắt cho người dùng. Các tùy chọn chính gồm **--win-console**, **--win-shortcut**, **--win-shortcut-prompt**, **--win-menu** và **--win-menu-group**.
+When packaging a Java application for Windows with **jpackage**, you can configure how the launcher interacts with the console and how the installer creates user shortcuts. The primary options include **--win-console**, **--win-shortcut**, **--win-shortcut-prompt**, **--win-menu**, and **--win-menu-group**.
 
-Những tùy chọn này phục vụ hai phần khác nhau của trải nghiệm cài đặt. **--win-console** quyết định loại launcher được tạo để ứng dụng có thể tương tác với cửa sổ console. Các tùy chọn shortcut và menu điều khiển lối tắt được tạo trong quá trình cài đặt. Chọn đúng tùy chọn giúp ứng dụng CLI có console để nhập/xuất, ứng dụng GUI không mở cửa sổ console thừa và người dùng tìm thấy ứng dụng từ Desktop hoặc Start Menu.
+These options serve two different parts of the installation experience. **--win-console** determines the type of launcher generated so the application can interact with a console window. The shortcut and menu options control the shortcuts created during installation. Choosing the right options ensures CLI applications get a console for input/output, GUI applications avoid opening an unnecessary console window, and users can locate the application from the Desktop or Start Menu.
 
-Trong module Java 16, **jpackage** là công cụ đóng gói đã được hoàn thiện và các tùy chọn Windows này vẫn hữu ích trong quy trình phát hành Java hiện đại. Bài này tập trung vào loại launcher, shortcut Desktop, Start Menu, nhóm menu, phạm vi cài đặt và cách kiểm thử MSI/EXE sau khi cài. Không dùng các kỹ thuật đóng gói thử nghiệm hoặc đã lỗi thời.
+In the Java 16 module, **jpackage** is a finalized packaging tool and these Windows options remain useful in modern Java release workflows. This lesson focuses on launcher types, Desktop shortcuts, the Start Menu, menu groups, installation scope, and testing MSI/EXE installers after installation. No experimental or obsolete packaging techniques are used.
 
-## 1. Phân biệt launcher và shortcut
+## 1. Distinguishing Launchers from Shortcuts
 
-Launcher là chương trình native khởi chạy ứng dụng Java từ application image. Shortcut là lối tắt trỏ đến launcher đã cài đặt.
+A launcher is the native executable that starts the Java application from the application image. A shortcut is a link pointing to the installed launcher.
 
-| Thành phần | Vai trò | Tùy chọn liên quan |
+| Component | Role | Related Options |
 |---|---|---|
-| Windows launcher | Khởi chạy JVM và lớp main của ứng dụng | **--win-console** |
-| Desktop shortcut | Tạo lối tắt trên Desktop | **--win-shortcut** |
-| Shortcut trong Start Menu | Thêm ứng dụng vào Start Menu | **--win-menu** |
-| Nhóm trong Start Menu | Chọn thư mục nhóm chứa shortcut | **--win-menu-group** |
-| Hộp thoại chọn shortcut | Cho người dùng quyết định có tạo shortcut hay không trong installer | **--win-shortcut-prompt** |
+| Windows launcher | Starts the JVM and the application's main class | **--win-console** |
+| Desktop shortcut | Creates a shortcut on the Desktop | **--win-shortcut** |
+| Start Menu shortcut | Adds the application to the Start Menu | **--win-menu** |
+| Start Menu group | Chooses the group folder containing the shortcut | **--win-menu-group** |
+| Shortcut prompt dialog | Lets users decide whether to create shortcuts in the installer | **--win-shortcut-prompt** |
 
-Tạo shortcut không thay đổi loại launcher. Ví dụ, **--win-shortcut** không làm ứng dụng có console; nó chỉ tạo lối tắt đến launcher. Tương tự, **--win-console** không tự tạo Desktop shortcut hoặc Start Menu entry.
+Creating a shortcut does not change the launcher type. For example, **--win-shortcut** does not give an application a console; it only creates a shortcut to the launcher. Likewise, **--win-console** does not automatically create a Desktop shortcut or Start Menu entry.
 
-## 2. Chọn launcher có console hay không
+## 2. Choosing a Launcher With or Without a Console
 
-### Ứng dụng CLI cần console
+### CLI Applications Needing a Console
 
-Với ứng dụng dòng lệnh có đọc dữ liệu từ bàn phím, ghi kết quả ra console hoặc cần tương tác qua terminal, dùng **--win-console**:
+For command-line applications that read keyboard input, print output to the console, or require terminal interaction, use **--win-console**:
 
 ~~~powershell
 jpackage --type msi --name InventoryCLI --app-version 1.4.0 --input build\libs --main-jar inventory-cli.jar --main-class com.example.inventory.Main --win-console --dest dist
 ~~~
 
-Tùy chọn này yêu cầu jpackage tạo console launcher cho ứng dụng. Khi người dùng khởi chạy từ shortcut hoặc File Explorer, launcher có thể mở cửa sổ console để hiển thị output và nhận input.
+This option instructs jpackage to create a console launcher for the application. When the user launches it from a shortcut or File Explorer, the launcher can open a console window to display output and accept input.
 
-Ứng dụng phù hợp với console launcher thường có các đặc điểm:
+Applications suitable for a console launcher typically have these characteristics:
 
-- Dùng System.in để nhận lệnh hoặc dữ liệu.
-- Dùng System.out/System.err để hiển thị kết quả và thông báo lỗi.
-- Chạy tác vụ CLI cần hiển thị tiến trình hoặc trạng thái cho người dùng.
-- Có quy trình tương tác yêu cầu người dùng nhập thông tin trong cửa sổ console.
+- Use System.in to read commands or data.
+- Use System.out/System.err to display results and error messages.
+- Run CLI tasks that need to show progress or status to the user.
+- Have interactive flows requiring the user to enter information in a console window.
 
-### Ứng dụng GUI không cần console
+### GUI Applications Not Needing a Console
 
-Với ứng dụng Swing, JavaFX hoặc ứng dụng desktop có giao diện riêng, thông thường không thêm **--win-console**:
+For Swing, JavaFX, or desktop applications with their own graphical interface, usually omit **--win-console**:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.ui.Main --dest dist
 ~~~
 
-Launcher GUI không mở cửa sổ console phụ khi người dùng khởi chạy ứng dụng. Nếu ứng dụng cần ghi log để chẩn đoán, nên dùng logging framework và lưu log vào vùng dữ liệu phù hợp của người dùng hoặc hệ thống. Không phụ thuộc vào việc người dùng nhìn thấy System.out hoặc System.err từ ứng dụng GUI.
+A GUI launcher does not open an extra console window when the user starts the application. If the application needs diagnostic logging, use a logging framework and store logs in the appropriate user or system data area. Do not rely on users seeing System.out or System.err from a GUI application.
 
-### Vì sao chọn sai launcher gây bất tiện?
+### Why Choosing the Wrong Launcher Causes Friction
 
-- CLI không có console: người dùng không có cửa sổ phù hợp để nhập lệnh hoặc xem output tương tác; System.console() có thể trả về null khi không có console gắn với tiến trình.
-- GUI có console không cần thiết: mỗi lần mở ứng dụng có thể xuất hiện thêm cửa sổ console, gây rối trải nghiệm.
-- Chỉ tạo shortcut: shortcut vẫn mở launcher hiện có; nó không thay đổi cách launcher xử lý console.
+- CLI without a console: users lack an appropriate window to enter commands or view interactive output; System.console() may return null when no console is attached to the process.
+- GUI with an unnecessary console: each launch may pop up an extra console window, cluttering the experience.
+- Creating only a shortcut: a shortcut still opens the existing launcher; it does not change how the launcher handles the console.
 
-Hãy chọn loại launcher theo cách ứng dụng được thiết kế để tương tác với người dùng.
+Select the launcher type according to how the application is designed to interact with users.
 
-## 3. Tạo Desktop shortcut bằng --win-shortcut
+## 3. Creating a Desktop Shortcut with --win-shortcut
 
-Tùy chọn **--win-shortcut** yêu cầu installer tạo Desktop shortcut cho ứng dụng:
+The **--win-shortcut** option instructs the installer to create a Desktop shortcut for the application:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.ui.Main --win-shortcut --dest dist
 ~~~
 
-Sau khi cài đặt, người dùng có thể mở ứng dụng từ Desktop mà không cần tìm thư mục cài đặt. Shortcut trỏ đến launcher được tạo trong application image và được cài cùng ứng dụng.
+After installation, users can open the application from the Desktop without searching for the installation directory. The shortcut points to the launcher generated in the application image and installed with the application.
 
-Lưu ý:
+Notes:
 
-- **--win-shortcut** là yêu cầu tạo shortcut khi cài đặt package; không phải tùy chọn đổi vị trí cài ứng dụng.
-- Shortcut không chứa bản sao riêng của JAR hoặc runtime; nó trỏ đến launcher của ứng dụng đã cài.
-- Nếu cài đặt per-user, shortcut thường thuộc phạm vi người dùng đó; nếu cài đặt per-machine, phạm vi shortcut phụ thuộc cơ chế installer và cấu hình package.
-- Sau khi thay tên ứng dụng hoặc launcher, kiểm tra lại tên và đích shortcut trong bản cài mới.
+- **--win-shortcut** requests creating a shortcut during package installation; it is not an option to change the installation location.
+- The shortcut does not hold its own copy of the JAR or runtime; it points to the installed application's launcher.
+- For per-user installations, the shortcut typically belongs to that user; for per-machine installations, shortcut scope depends on the installer mechanism and package configuration.
+- After changing the application or launcher name, verify the shortcut name and target in the new installation.
 
-## 4. Cho phép người dùng chọn shortcut với --win-shortcut-prompt
+## 4. Letting Users Choose Shortcuts with --win-shortcut-prompt
 
-Nếu muốn installer hỏi người dùng có tạo shortcut hay không, kết hợp **--win-shortcut-prompt** với **--win-shortcut**:
+If you want the installer to ask users whether to create shortcuts, combine **--win-shortcut-prompt** with **--win-shortcut**:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.ui.Main --win-shortcut --win-shortcut-prompt --dest dist
 ~~~
 
-**--win-shortcut-prompt** thêm hộp thoại để người dùng chọn có tạo shortcut do installer cung cấp hay không. Đây là lựa chọn phù hợp khi muốn hỗ trợ shortcut nhưng vẫn để người dùng quyết định Desktop của họ có thêm biểu tượng hay không.
+**--win-shortcut-prompt** adds a dialog allowing users to choose whether to create the shortcuts provided by the installer. This is a good choice when you want to support shortcuts while still letting users decide whether to add an icon to their Desktop.
 
-Nếu không cần hỏi, chỉ dùng **--win-shortcut**. Nếu không muốn installer yêu cầu tạo shortcut Desktop, bỏ cả hai tùy chọn. Hãy kiểm tra giao diện installer thực tế vì trải nghiệm có thể phụ thuộc loại package và phiên bản JDK.
+If you do not need to prompt, use only **--win-shortcut**. If you do not want the installer to request creating a Desktop shortcut, omit both options. Test the actual installer UI because the experience can depend on package type and JDK version.
 
-## 5. Thêm ứng dụng vào Start Menu bằng --win-menu
+## 5. Adding the Application to the Start Menu with --win-menu
 
-Tùy chọn **--win-menu** yêu cầu tạo Start Menu shortcut:
+The **--win-menu** option requests creating a Start Menu shortcut:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.ui.Main --win-menu --dest dist
 ~~~
 
-Sau khi cài, người dùng có thể tìm ứng dụng trong Start Menu. Đây là lối mở ứng dụng quen thuộc trên Windows, đặc biệt với ứng dụng desktop được cài thường xuyên.
+After installation, users can find the application in the Start Menu. This is a familiar entry point on Windows, especially for regularly installed desktop applications.
 
-**--win-menu** chỉ yêu cầu tạo Start Menu shortcut. Nó không tạo Desktop shortcut; muốn có cả hai, dùng thêm **--win-shortcut**.
+**--win-menu** only requests creating a Start Menu shortcut. It does not create a Desktop shortcut; to have both, also specify **--win-shortcut**.
 
-## 6. Sắp xếp Start Menu bằng --win-menu-group
+## 6. Organizing the Start Menu with --win-menu-group
 
-Khi có nhiều ứng dụng cùng nhà phát hành, có thể đặt shortcut vào một nhóm Start Menu:
+When publishing multiple applications from the same vendor, you can place shortcuts into a Start Menu group:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.ui.Main --win-menu --win-menu-group "Example Tools" --dest dist
 ~~~
 
-**--win-menu-group** đặt tên nhóm Start Menu mà shortcut của ứng dụng được đưa vào. Ví dụ, nhóm Example Tools có thể chứa InventoryDesk, ReportViewer và các ứng dụng khác của cùng bộ sản phẩm.
+**--win-menu-group** sets the Start Menu group name into which the application's shortcut is placed. For example, the Example Tools group might contain InventoryDesk, ReportViewer, and other applications from the same product suite.
 
-Nên giữ tên nhóm ổn định giữa các bản phát hành để tránh tạo nhiều thư mục gần giống nhau trong Start Menu. Tùy chọn này có ý nghĩa khi tạo Start Menu entry; kết hợp nó với **--win-menu** để yêu cầu tạo entry.
+Keep the group name stable across releases to avoid creating multiple near-identical folders in the Start Menu. This option is meaningful when creating a Start Menu entry; combine it with **--win-menu** to request creating the entry.
 
-## 7. Kết hợp menu và shortcut trong một installer
+## 7. Combining Menus and Shortcuts in One Installer
 
-Một ứng dụng desktop thông thường có thể cung cấp cả Start Menu và Desktop shortcut:
+A typical desktop application can provide both Start Menu and Desktop shortcuts:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.ui.Main --win-menu --win-menu-group "Example Tools" --win-shortcut --win-shortcut-prompt --dest dist
 ~~~
 
-Ý nghĩa của các tùy chọn:
+Meaning of the options:
 
-- **--win-menu**: yêu cầu tạo shortcut trong Start Menu.
-- **--win-menu-group**: đặt shortcut vào nhóm Example Tools.
-- **--win-shortcut**: yêu cầu tạo Desktop shortcut.
-- **--win-shortcut-prompt**: cho phép người dùng chọn có tạo Desktop shortcut hay không trong installer.
+- **--win-menu**: requests creating a shortcut in the Start Menu.
+- **--win-menu-group**: places the shortcut into the Example Tools group.
+- **--win-shortcut**: requests creating a Desktop shortcut.
+- **--win-shortcut-prompt**: lets users choose whether to create a Desktop shortcut during installation.
 
-Nếu sản phẩm chỉ muốn xuất hiện trong Start Menu, bỏ **--win-shortcut** và **--win-shortcut-prompt**. Nếu chỉ muốn Desktop shortcut, bỏ **--win-menu** và **--win-menu-group**.
+If the product should appear only in the Start Menu, omit **--win-shortcut** and **--win-shortcut-prompt**. If you only want a Desktop shortcut, omit **--win-menu** and **--win-menu-group**.
 
-## 8. Cấu hình launcher ở giai đoạn tạo application image
+## 8. Configuring the Launcher at the Application Image Stage
 
-**--win-console** là tùy chọn tạo launcher. Khi dùng quy trình hai giai đoạn, cần đặt tùy chọn này lúc tạo application image:
+**--win-console** is a launcher-creation option. When using the two-stage workflow, set this option when building the application image:
 
 ~~~powershell
 jpackage --type app-image --name InventoryCLI --input build\libs --main-jar inventory-cli.jar --main-class com.example.inventory.Main --win-console --dest build\app-image
 ~~~
 
-Sau khi kiểm thử launcher trong image, tạo MSI từ image đó:
+After testing the launcher in the image, create the MSI from that image:
 
 ~~~powershell
 jpackage --type msi --name InventoryCLI --app-version 1.4.0 --app-image build\app-image\InventoryCLI --win-menu --win-menu-group "Example Tools" --win-shortcut --dest dist
 ~~~
 
-Ở giai đoạn thứ hai, **--app-image** đã chứa launcher được tạo ở giai đoạn đầu. Các tùy chọn menu và shortcut được áp dụng khi tạo installer. Không thể trông chờ thêm **--win-console** ở giai đoạn installer để thay đổi launcher đã có; nếu cần đổi kiểu console, hãy tạo lại application image với cấu hình launcher mong muốn rồi đóng gói lại.
+In the second stage, **--app-image** already contains the launcher built in the first stage. Menu and shortcut options are applied when building the installer. Do not expect adding **--win-console** at the installer stage to alter an existing launcher; if you need to change console mode, rebuild the application image with the desired launcher configuration and re-package.
 
-## 9. Tạo launcher GUI và CLI riêng cho cùng ứng dụng
+## 9. Creating Separate GUI and CLI Launchers for the Same Application
 
-Một sản phẩm có thể cung cấp giao diện desktop và một công cụ CLI. Khi đó, có thể tạo launcher chính và launcher bổ sung bằng **--add-launcher**. File properties của launcher bổ sung cho phép đặt main class và thuộc tính Windows riêng, trong đó có **win-console**.
+A product can provide both a desktop interface and a CLI tool. In that case, you can create a primary launcher and an additional launcher using **--add-launcher**. The additional launcher's properties file lets you set its own main class and Windows properties, including **win-console**.
 
-Ví dụ file properties cho launcher CLI, lưu tại cli-launcher.properties:
+Example properties file for the CLI launcher, saved at cli-launcher.properties:
 
 ~~~properties
 main-class=com.example.inventory.cli.Main
 win-console=true
 ~~~
 
-Tạo application image với launcher chính GUI và launcher bổ sung CLI:
+Create an application image with the GUI primary launcher and the CLI additional launcher:
 
 ~~~powershell
 jpackage --type app-image --name InventorySuite --input build\libs --main-jar inventory-suite.jar --main-class com.example.inventory.ui.Main --add-launcher InventoryCLI=cli-launcher.properties --dest build\app-image
 ~~~
 
-Launcher chính InventorySuite không dùng **--win-console**, nên phù hợp với GUI. Launcher InventoryCLI có **win-console=true** trong file properties, nên được tạo theo kiểu console launcher.
+The primary launcher InventorySuite does not use **--win-console**, making it suitable for a GUI. The InventoryCLI launcher has **win-console=true** in its properties file, so it is built as a console launcher.
 
-Sau khi kiểm thử cả hai launcher, có thể tạo installer:
+After testing both launchers, you can build the installer:
 
 ~~~powershell
 jpackage --type msi --name InventorySuite --app-version 1.4.0 --app-image build\app-image\InventorySuite --win-menu --win-menu-group "Example Tools" --win-shortcut --dest dist
 ~~~
 
-Tùy chọn và properties được hỗ trợ có thể khác giữa các major JDK. Kiểm tra danh sách khóa của **--add-launcher** trong **jpackage --help** của đúng JDK. Với launcher bổ sung, cần kiểm thử riêng cách tạo shortcut/menu và đích launcher trong installer cuối.
+Supported options and properties may vary across JDK majors. Check the list of keys for **--add-launcher** in **jpackage --help** for your exact JDK. With additional launchers, separately test shortcut/menu creation and launcher targets in the final installer.
 
-## 10. Kết hợp phạm vi cài đặt per-user
+## 10. Combining Per-User Installation Scope
 
-Tùy chọn **--win-per-user-install** yêu cầu installer cài ứng dụng cho người dùng hiện tại:
+The **--win-per-user-install** option instructs the installer to install the application for the current user:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.ui.Main --win-per-user-install --win-menu --win-menu-group "Example Tools" --win-shortcut --dest dist
 ~~~
 
-Phạm vi cài đặt ảnh hưởng đến vị trí cài chương trình và phạm vi shortcut được tạo. Dùng per-user khi ứng dụng dành cho tài khoản đang cài và không cần triển khai dùng chung toàn máy. Dùng cài đặt per-machine khi IT cần cài ứng dụng cho nhiều tài khoản và có quyền quản trị phù hợp.
+Installation scope affects the program installation location and the scope of created shortcuts. Use per-user when the application is intended for the installing account and does not need machine-wide shared deployment. Use per-machine installation when IT needs to install the application for multiple accounts and has appropriate administrative rights.
 
-Không nhầm **--win-per-user-install** với việc lưu dữ liệu cá nhân. Dữ liệu cấu hình và file người dùng vẫn cần đặt trong AppData hoặc vùng dữ liệu phù hợp của từng tài khoản, bất kể ứng dụng được cài theo user hay toàn máy.
+Do not confuse **--win-per-user-install** with personal data storage. Configuration data and user files still belong in AppData or the appropriate per-account data area regardless of whether the application is installed per-user or machine-wide.
 
-## 11. Chọn EXE hay MSI
+## 11. Choosing EXE or MSI
 
-Các tùy chọn launcher, menu và shortcut là cấu hình Windows của jpackage; loại package có thể là EXE hoặc MSI nếu JDK và toolchain hỗ trợ.
+The launcher, menu, and shortcut options are Windows configurations of jpackage; the package type can be EXE or MSI if supported by the JDK and toolchain.
 
-| Nhu cầu | Định dạng nên cân nhắc |
+| Requirement | Format to Consider |
 |---|---|
-| Phân phối cho người dùng tự tải và chạy trình cài đặt | EXE |
-| Triển khai bằng Windows Installer hoặc công cụ quản trị doanh nghiệp | MSI |
-| Tạo application image để chạy thử trước | app-image |
+| Distributing for users to download and run the installer themselves | EXE |
+| Deploying with Windows Installer or enterprise management tools | MSI |
+| Creating an application image to test run first | app-image |
 
-Các tùy chọn **--win-console**, **--win-menu**, **--win-menu-group**, **--win-shortcut** và **--win-shortcut-prompt** không thay thế việc chọn loại package. Hãy kiểm tra loại đầu ra được JDK hiện tại hỗ trợ bằng **jpackage --help**.
+The **--win-console**, **--win-menu**, **--win-menu-group**, **--win-shortcut**, and **--win-shortcut-prompt** options do not replace choosing the package type. Check output types supported by your current JDK with **jpackage --help**.
 
-## 12. Kiểm thử sau khi cài đặt
+## 12. Testing After Installation
 
-Sau khi tạo EXE hoặc MSI, cài trên máy Windows sạch hoặc máy ảo tương ứng với phạm vi cài đặt dự kiến. Kiểm tra:
+After building the EXE or MSI, install it on a clean Windows machine or VM matching the intended installation scope. Verify:
 
-1. Launcher chạy đúng ứng dụng và đúng main class.
-2. CLI mở cửa sổ console và có thể nhận input/hiển thị output khi cần.
-3. GUI mở cửa sổ giao diện mà không xuất hiện console thừa.
-4. Start Menu có shortcut khi dùng **--win-menu**.
-5. Shortcut nằm trong nhóm mong muốn khi dùng **--win-menu-group**.
-6. Desktop shortcut được tạo khi chọn tạo shortcut; nếu dùng **--win-shortcut-prompt**, xác nhận cả hai lựa chọn của người dùng.
-7. Shortcut trỏ đúng launcher sau khi cài hoặc nâng cấp.
-8. Phạm vi per-user/per-machine và quyền cài đặt đúng với thiết kế.
-9. Nâng cấp từ phiên bản trước không tạo shortcut trùng hoặc để lại nhóm menu cũ ngoài ý muốn.
-10. Gỡ cài đặt loại bỏ shortcut và entry do package tạo theo đúng chính sách.
+1. The launcher runs the right application and main class.
+2. CLI opens a console window and can accept input/display output when needed.
+3. GUI opens the interface window without popping up an extra console.
+4. Start Menu contains a shortcut when **--win-menu** is used.
+5. The shortcut is inside the expected group when **--win-menu-group** is used.
+6. Desktop shortcut is created when shortcut creation is enabled; if **--win-shortcut-prompt** is used, verify both user choices.
+7. Shortcuts point to the correct launcher after installation or upgrade.
+8. Per-user/per-machine scope and installation permissions match the design.
+9. Upgrading from a previous version does not create duplicate shortcuts or leave unwanted old menu groups behind.
+10. Uninstallation removes shortcuts and entries created by the package according to policy.
 
-Kiểm thử cả trường hợp người dùng chọn không tạo shortcut. Không kết luận tùy chọn hoạt động chỉ vì lệnh jpackage trả về thành công; cần xác nhận lối tắt trong Windows Start Menu và Desktop sau khi installer chạy.
+Test the case where the user chooses not to create a shortcut as well. Do not assume options work just because jpackage exits successfully; inspect shortcuts in the Windows Start Menu and Desktop after running the installer.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ứng dụng CLI không có console tương tác | Application image được tạo không có **--win-console** | Tạo lại launcher/application image với **--win-console**. |
-| Ứng dụng GUI mở thêm cửa sổ console | Đã bật **--win-console** cho launcher GUI | Tạo lại launcher GUI và bỏ tùy chọn đó. |
-| Không có Desktop shortcut | Thiếu **--win-shortcut** hoặc người dùng chọn không tạo trong prompt | Kiểm tra tùy chọn và lựa chọn trong installer. |
-| Không thấy ứng dụng trong Start Menu | Thiếu **--win-menu** | Thêm **--win-menu** khi tạo installer. |
-| Shortcut nằm sai nhóm | Tên **--win-menu-group** không đúng hoặc menu group không được yêu cầu | Kiểm tra tên nhóm và kết hợp với **--win-menu**. |
-| Thêm **--win-console** khi đóng gói từ image nhưng launcher không đổi | Launcher đã được tạo trước đó trong app-image | Tạo lại app-image với cấu hình launcher đúng. |
-| Có nhiều shortcut hoặc tên launcher khó phân biệt | Cấu hình nhiều launcher nhưng không kiểm tra riêng từng launcher | Đặt tên launcher rõ ràng và kiểm thử shortcut của từng launcher. |
+| CLI app lacks an interactive console | Application image was created without **--win-console** | Rebuild the launcher/application image with **--win-console**. |
+| GUI app opens an extra console window | **--win-console** was enabled for a GUI launcher | Rebuild the GUI launcher without that option. |
+| No Desktop shortcut | Missing **--win-shortcut** or user opted out in prompt | Check options and choices made in the installer. |
+| App not visible in Start Menu | Missing **--win-menu** | Add **--win-menu** when creating the installer. |
+| Shortcut in wrong group | Incorrect **--win-menu-group** name or menu group not requested | Check group name and combine with **--win-menu**. |
+| Added **--win-console** when packaging from image but launcher didn't change | Launcher was already created in app-image | Rebuild app-image with the right launcher configuration. |
+| Multiple shortcuts or hard-to-distinguish launcher names | Configured multiple launchers without checking each individually | Name launchers clearly and test each launcher's shortcuts. |
 
-## 14. Cách áp dụng trong quy trình phát hành Java hiện đại
+## 14. Applying This in Modern Java Release Workflows
 
-- Chọn **--win-console** cho launcher cần tương tác console; bỏ tùy chọn với GUI không cần console.
-- Dùng **--win-shortcut** khi muốn cung cấp Desktop shortcut.
-- Kết hợp **--win-shortcut-prompt** khi muốn người dùng chọn có tạo shortcut hay không.
-- Dùng **--win-menu** để tạo Start Menu entry và **--win-menu-group** để sắp xếp nhóm.
-- Khi dùng **--app-image**, tạo launcher đúng kiểu ở giai đoạn application image; áp dụng menu/shortcut ở giai đoạn installer.
-- Dùng **--win-per-user-install** khi cần cài theo tài khoản hiện tại; tách dữ liệu người dùng khỏi thư mục chương trình.
-- Kiểm thử launcher, shortcut, Start Menu, nâng cấp và gỡ cài đặt trên Windows sạch.
-- Xác nhận tùy chọn với **jpackage --help** của đúng JDK và lưu cấu hình đóng gói trong quy trình build có kiểm soát.
+- Choose **--win-console** for launchers needing console interaction; omit it for GUIs not needing a console.
+- Use **--win-shortcut** when you want to provide a Desktop shortcut.
+- Combine **--win-shortcut-prompt** when you want users to choose whether to create shortcuts.
+- Use **--win-menu** to create a Start Menu entry and **--win-menu-group** to organize groups.
+- When using **--app-image**, build the right launcher type at the application image stage; apply menu/shortcut options at the installer stage.
+- Use **--win-per-user-install** when installing for the current account is needed; separate user data from the program directory.
+- Test launchers, shortcuts, Start Menu, upgrades, and uninstallation on a clean Windows machine.
+- Verify options with **jpackage --help** for the exact JDK and store packaging configuration in a controlled build workflow.
 
-Các tùy chọn Windows của jpackage giúp định hình cách người dùng mở ứng dụng sau cài đặt. **--win-console** phù hợp với chương trình CLI cần tương tác, còn **--win-shortcut**, **--win-menu** và **--win-menu-group** tổ chức lối truy cập từ Desktop và Start Menu. Tách đúng cấu hình launcher khỏi cấu hình installer và kiểm thử trên máy Windows sạch giúp bộ cài có trải nghiệm nhất quán qua các lần phát hành.
+The Windows options of jpackage shape how users launch the application after installation. **--win-console** suits interactive CLI programs, while **--win-shortcut**, **--win-menu**, and **--win-menu-group** organize access points from the Desktop and Start Menu. Properly separating launcher configuration from installer configuration and testing on clean Windows machines keeps the installer experience consistent across releases.

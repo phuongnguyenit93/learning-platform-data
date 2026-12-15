@@ -1,10 +1,10 @@
-# Định nghĩa hidden class: IllegalAccessException, IllegalArgumentException và lỗi liên kết
+# Defining Hidden Classes: IllegalAccessException, IllegalArgumentException, and Linkage Errors
 
-> **Phạm vi:** Java 15 giới thiệu hidden classes qua JEP 371 và API `MethodHandles.Lookup.defineHiddenClass`. Đây vẫn là API chính thức trong Java 17+ và các bản Java hiện đại. Bài này tập trung vào **ba nhóm lỗi khi định nghĩa class ẩn**: thiếu quyền `IllegalAccessException`; đầu vào không hợp lệ về package/loại class `IllegalArgumentException`; và các lỗi ở tầng JVM như `ClassFormatError`, `VerifyError`, `LinkageError`. Cần phân biệt thêm **lỗi khởi tạo class**, vì tham số `initialize` có thể kích hoạt chúng ngay tại lời gọi.
+> **Scope:** Java 15 introduced hidden classes via JEP 371 and the `MethodHandles.Lookup.defineHiddenClass` API. This remains the official API in Java 17+ and modern Java releases. This lesson focuses on **three error groups when defining a hidden class**: insufficient privileges (`IllegalAccessException`); invalid package/class-kind inputs (`IllegalArgumentException`); and JVM-level errors such as `ClassFormatError`, `VerifyError`, and `LinkageError`. **Class initialization errors** must also be distinguished, because the `initialize` parameter can trigger them right at the call site.
 
-## 1. Định nghĩa hidden class thực chất làm gì?
+## 1. What Does Defining a Hidden Class Actually Do?
 
-API của Java:
+Java API:
 
 ~~~java
 MethodHandles.Lookup hiddenLookup =
@@ -16,221 +16,221 @@ MethodHandles.Lookup hiddenLookup =
 Class<?> hiddenClass = hiddenLookup.lookupClass();
 ~~~
 
-Đây là **mảnh mã minh họa**: giả định đã có `lookup` và `byte[] classFileBytes` hợp lệ; không phải chương trình độc lập.
+This is an **illustrative code snippet**: it assumes a valid `lookup` and `byte[] classFileBytes` already exist; it is not a standalone program.
 
-`defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)` nằm trong `java.lang.invoke.MethodHandles.Lookup`:
+`defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)` resides in `java.lang.invoke.MethodHandles.Lookup`:
 
-1. Nhận **bytes của một class file Java hợp lệ** (không phải chuỗi mã nguồn `.java`).
-2. Xác thực **quyền** của `Lookup`, **package** của class trong bytes và những yêu cầu của định dạng class file.
-3. JVM tạo một **hidden class** mới trong **cùng runtime package, module, defining loader và protection domain** theo hợp đồng API, rồi **link** class đó.
-4. Nếu `initialize == true`, JVM **khởi tạo** class (chạy `<clinit>` nếu có).
-5. Nếu thành công, API trả về `Lookup` mới có lookup class là hidden class; dùng `lookupClass()` để nhận `Class<?>`. `Class.isHidden()` sẽ là `true`.
+1. Accepts **bytes of a valid Java class file** (not a `.java` source string).
+2. Validates `Lookup`'s **privileges**, the **package** of the class in the bytes, and class file format requirements.
+3. The JVM creates a new **hidden class** in the **same runtime package, module, defining loader, and protection domain** per the API contract, and then **links** that class.
+4. If `initialize == true`, the JVM **initializes** the class (runs `<clinit>` if present).
+5. On success, the API returns a new `Lookup` whose lookup class is the hidden class; use `lookupClass()` to obtain the `Class<?>`. `Class.isHidden()` will be `true`.
 
-Hidden class không có **binary name** để các lớp khác định danh qua constant pool như named class, nhưng vẫn có class object, instance, method handles và các member được truy cập theo quyền hợp lệ. Đây là đặc tính khác với các nhóm lỗi trong bài.
+A hidden class has no **binary name** for other classes to identify via constant pools like named classes, yet still has a class object, instances, method handles, and members accessible under valid privileges. That property is distinct from the error categories in this lesson.
 
-**Quan trọng:** có thể xảy ra lỗi ở các giai đoạn khác nhau. Việc `defineHiddenClass` đã tạo xong một class **không bảo đảm** mọi symbolic reference trong mọi phương thức sẽ phân giải thành công về sau, bởi JVM có thể thực hiện **một phần resolution theo nhu cầu**. Ngược lại, các lỗi bắt buộc khi tạo/link class có thể xuất hiện ngay ở lời gọi.
+**Important:** errors can occur at different stages. Having `defineHiddenClass` finish creating a class **does not guarantee** that every symbolic reference in every method will resolve successfully later, because the JVM may perform **lazy resolution on demand**. Conversely, mandatory errors when creating/linking the class can surface right at the call site.
 
-## 2. Sơ đồ phân loại lỗi
+## 2. Error Classification Diagram
 
 ~~~text
 Lookup.defineHiddenClass(bytes, initialize, options)
   |
-  +-- Lookup không có full privilege access
+  +-- Lookup lacks full privilege access
   |     -> IllegalAccessException           [checked exception]
   |
-  +-- Class trong bytes khác package với lookup,
-  |   hoặc class file mang ACC_MODULE (module-info)
+  +-- Class in bytes is in a different package from lookup,
+  |   or class file carries ACC_MODULE (module-info)
   |     -> IllegalArgumentException         [runtime exception]
   |
-  +-- Bytes không có cấu trúc ClassFile hợp lệ
+  +-- Bytes lack a valid ClassFile structure
   |     -> ClassFormatError                 [LinkageError]
   |
-  +-- Class-file version không được JVM hỗ trợ
+  +-- Class-file version unsupported by JVM
   |     -> UnsupportedClassVersionError     [ClassFormatError]
   |
-  +-- Bytecode không vượt qua verification
+  +-- Bytecode fails verification
   |     -> VerifyError                      [LinkageError]
   |
-  +-- Superclass/interface sai quan hệ kiểu,
-  |   chu trình lớp hoặc không thể link vì nguyên nhân khác
+  +-- Superclass/interface has invalid type relationship,
+  |   inheritance cycle, or fails to link for another reason
   |     -> IncompatibleClassChangeError,
-  |        ClassCircularityError, hoặc LinkageError tương ứng
+  |        ClassCircularityError, or corresponding LinkageError
   |
-  +-- Tham số initialize=true
-  |     -> Chạy class initializer
-  |     -> Nếu <clinit> ném exception thông thường:
+  +-- initialize=true parameter
+  |     -> Runs class initializer
+  |     -> If <clinit> throws a non-Error exception:
   |        ExceptionInInitializerError
-  |        (một LinkageError, thường giữ exception gốc làm cause)
+  |        (a LinkageError, usually preserving the original exception as cause)
   |
-  +-- Thành công
-        -> Lookup mới trên hidden class
+  +-- Success
+        -> New Lookup on hidden class
         -> returnedLookup.lookupClass().isHidden() == true
 ~~~
 
-Đây là **sơ đồ chẩn đoán khái niệm**, không hàm ý mỗi lỗi xảy ra cố định theo trình tự hoặc một lỗi linker chỉ có thể xuất hiện tại đúng một thời điểm.
+This is a **conceptual diagnostic diagram**, not an implication that every error occurs in a fixed order or that a linker error can appear at only one exact moment.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Nhóm | Kiểu lỗi | Điều kiện điển hình | Hướng xử lý |
+| Category | Error type | Typical condition | Resolution |
 | --- | --- | --- | --- |
-| **Quyền** | `IllegalAccessException` | `Lookup` không có **full privilege access** | Cấp/nhận đúng lookup trong lớp có quyền; không cố vượt module boundary |
-| **Đầu vào, ngữ cảnh** | `IllegalArgumentException` | Class trong bytes thuộc package khác lookup; bytes mô tả module thay vì class/interface | Sửa package hoặc nguồn class file |
-| **Định dạng file** | `ClassFormatError` | Bytes không mô tả cấu trúc class file hợp lệ | Kiểm tra nguồn bytes, tệp, sinh bytecode và checksum |
-| **Phiên bản** | `UnsupportedClassVersionError` | Class file có major/minor version JDK hiện tại không hỗ trợ | Dùng runtime tương thích hoặc biên dịch đúng `--release` |
-| **Verification** | `VerifyError` | Bytecode vi phạm quy tắc an toàn/kiểu dữ liệu JVM | Sửa bytecode generator, stack map frames, descriptor, control flow |
-| **Linking** | `LinkageError` (và lớp con) | JVM không liên kết được class hoặc phụ thuộc | Xem classpath/module path, version nhị phân, superclass/interfaces và cause |
-| **Initialization** | `ExceptionInInitializerError` | `initialize=true`, static initializer ném ngoại lệ không phải `Error` | Sửa logic `static` và nguyên nhân gốc; không hiểu nhầm là thiếu quyền |
+| **Privileges** | `IllegalAccessException` | `Lookup` lacks **full privilege access** | Supply/obtain the right lookup inside a privileged class; do not attempt to cross module boundaries |
+| **Input, context** | `IllegalArgumentException` | Class in bytes belongs to a different package from lookup; bytes describe a module instead of a class/interface | Fix the package or class file source |
+| **File format** | `ClassFormatError` | Bytes do not describe a valid class file structure | Check byte source, file, bytecode generation, and checksum |
+| **Version** | `UnsupportedClassVersionError` | Class file has a major/minor version unsupported by the current JDK | Use a compatible runtime or compile with the proper `--release` |
+| **Verification** | `VerifyError` | Bytecode violates JVM safety/type rules | Fix the bytecode generator, stack map frames, descriptors, control flow |
+| **Linking** | `LinkageError` (and subclasses) | JVM cannot link the class or its dependencies | Inspect classpath/module path, binary versions, superclass/interfaces, and cause |
+| **Initialization** | `ExceptionInInitializerError` | `initialize=true`, static initializer throws a non-`Error` exception | Fix `static` logic and root cause; do not confuse with missing privileges |
 
-Ba kiểu đầu tiên trong đề bài **không đồng cấp**: `IllegalAccessException` là checked exception; `IllegalArgumentException` là unchecked runtime exception; còn `LinkageError` kế thừa `Error`, biểu diễn lỗi cấp VM/linking và thường không nên coi là sự kiện nghiệp vụ có thể khôi phục đơn giản.
+The first three types in the topic **are not at the same level**: `IllegalAccessException` is a checked exception; `IllegalArgumentException` is an unchecked runtime exception; and `LinkageError` extends `Error`, representing a VM/linking-level error that normally should not be treated as a trivially recoverable business event.
 
-## 3. `IllegalAccessException`: quyền của Lookup chưa đủ
+## 3. `IllegalAccessException`: Lookup Privileges Are Insufficient
 
-### Điều kiện chính xác
+### Exact Condition
 
-Theo hợp đồng `Lookup.defineHiddenClass`, lookup được dùng để gọi method phải có **full privilege access**. Việc đó cần thiết vì JVM đặt hidden class mới vào module của lookup class.
+Under the `Lookup.defineHiddenClass` contract, the lookup used to call the method must have **full privilege access**. That is necessary because the JVM places the new hidden class into the lookup class's module.
 
-Một lookup được lấy bằng:
+A lookup obtained via:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
 ~~~
 
-thông thường có full privilege access đối với **lớp gọi hợp lệ** tại nơi thực hiện lời gọi. Trong khi đó:
+normally has full privilege access for the **valid calling class** where the call is made. By contrast:
 
 ~~~java
 MethodHandles.Lookup publicOnly =
         MethodHandles.publicLookup();
 ~~~
 
-chỉ mang quyền truy cập công khai tối thiểu; **không đủ** để định nghĩa hidden class.
+only carries minimal public access; it is **insufficient** to define a hidden class.
 
-Ví dụ minh họa (giả sử `bytes` hợp lệ):
+Illustrative example (assuming `bytes` is valid):
 
 ~~~java
-// Đoạn mã trong phương thức khai báo throws IllegalAccessException:
+// Code snippet inside a method declaring throws IllegalAccessException:
 MethodHandles.publicLookup().defineHiddenClass(bytes, false);
 ~~~
 
-Kết quả là **`IllegalAccessException`**, vì quyền không đủ — **không** có nghĩa `bytes` sai và **không** nhất thiết do class trong bytes khai báo `private`.
+The result is **`IllegalAccessException`**, because privileges are insufficient — it does **not** mean `bytes` is malformed, nor does it necessarily mean the class in `bytes` is declared `private`.
 
-### Vì sao không chỉ gọi `publicLookup()` hoặc `lookup.in(...)`?
+### Why Not Just Call `publicLookup()` or `lookup.in(...)`?
 
-`Lookup` là một **capability** mang ngữ cảnh class/module cùng tập quyền. Những phương thức biến đổi như `in(...)` hay `dropLookupMode(...)` có thể **làm mất** quyền, không tự khôi phục full privilege. Đặc biệt:
+`Lookup` is a **capability** carrying class/module context alongside a privilege set. Transformation methods such as `in(...)` or `dropLookupMode(...)` can **lose** privileges and do not automatically restore full privilege. Specifically:
 
-- `MethodHandles.publicLookup()` không có full privilege.
-- `MethodHandles.lookup()` cần được gọi từ đúng **lớp có thẩm quyền** tạo hidden class.
-- `MethodHandles.privateLookupIn(target, callerLookup)` là API khác, có kiểm tra quyền truy cập module và package riêng. Không giả định **mọi** lookup mà nó trả về đều đủ full privilege để `defineHiddenClass`, đặc biệt khi liên quan module khác và lookup bị hạn chế.
-- Nếu muốn tạo class trong một package/module khác, cách đúng là thiết kế một **điểm định nghĩa đáng tin cậy** bên trong package/module đích hoặc dùng cơ chế được chủ thể đó cho phép, không cố tạo một “lookup toàn quyền” từ mã không được ủy quyền.
+- `MethodHandles.publicLookup()` lacks full privilege.
+- `MethodHandles.lookup()` must be called from the actual **class authorized** to create the hidden class.
+- `MethodHandles.privateLookupIn(target, callerLookup)` is a separate API with its own module and package access checks. Do not assume **every** lookup it returns retains enough full privilege for `defineHiddenClass`, especially across modules or when a lookup is restricted.
+- To create a class in another package/module, the right approach is designing a **trusted definition point** inside the target package/module or using a mechanism authorized by that owner, rather than trying to forge an "omnipotent lookup" from unauthorized code.
 
-Có thể kiểm tra:
+You can check:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative code snippet:
 System.out.println(MethodHandles.lookup().hasFullPrivilegeAccess());
 System.out.println(MethodHandles.publicLookup().hasFullPrivilegeAccess());
 ~~~
 
-Trong trường hợp gọi `MethodHandles.lookup()` từ mã ứng dụng thông thường hợp lệ, lần lượt nhận `true` và `false`. API `hasFullPrivilegeAccess()` phản ánh quyền của lookup; thay vì dựa vào tên lớp hay access modifier một cách phỏng đoán, hãy kiểm tra đối tượng lookup thật.
+When calling `MethodHandles.lookup()` from normal valid application code, these print `true` and `false`, respectively. The `hasFullPrivilegeAccess()` API reflects the lookup's actual privileges; check the real lookup object rather than guessing from class names or access modifiers.
 
-### Chẩn đoán khi gặp lỗi
+### Diagnosing When This Error Occurs
 
-1. Xác định **lệnh nào** thật sự ném `IllegalAccessException`. `defineHiddenClass`, `privateLookupIn` và `findConstructor` đều có thể ném cùng tên exception nhưng với điều kiện khác nhau.
-2. In thông tin ngữ cảnh của lookup như `lookup.lookupClass()`, `lookup.lookupModes()` và `lookup.hasFullPrivilegeAccess()` trong log nội bộ phù hợp, không log bí mật.
-3. Kiểm tra lookup đã đi qua `in(...)`, `dropLookupMode(...)` hoặc được truyền từ plugin khác chưa.
-4. Di chuyển bước định nghĩa class về thành phần đáng tin cậy có full privilege và package phù hợp; đừng khắc phục bằng việc tắt kiểm soát module.
+1. Identify **which call** actually threw `IllegalAccessException`. `defineHiddenClass`, `privateLookupIn`, and `findConstructor` can all throw the same exception type under different conditions.
+2. Log contextual lookup details such as `lookup.lookupClass()`, `lookup.lookupModes()`, and `lookup.hasFullPrivilegeAccess()` in appropriate internal logs without logging secrets.
+3. Check whether the lookup passed through `in(...)`, `dropLookupMode(...)`, or was handed over from another plugin.
+4. Move the class-definition step to a trusted component with full privilege and the right package; do not work around it by disabling module controls.
 
-**Không nhầm:** `IllegalAccessException` (checked) khác với `IllegalAccessError` (một dạng lỗi ở quá trình resolution/linking/runtime). Lỗi thứ hai có thể xuất hiện khi bytecode cố truy cập member không còn cho phép ở runtime; cách điều tra là symbolic access/module/ABI, không chỉ thay đối tượng `Lookup`.
+**Do not confuse:** `IllegalAccessException` (checked) differs from `IllegalAccessError` (an error during resolution/linking/runtime). The latter can occur when bytecode attempts to access a member no longer permitted at runtime; investigate symbolic access/modules/ABI rather than merely swapping `Lookup` objects.
 
-## 4. `IllegalArgumentException`: bytes và lookup không cùng package
+## 4. `IllegalArgumentException`: Bytes and Lookup Are Not in the Same Package
 
-### Điều kiện chính xác của API
+### Exact API Condition
 
-`Lookup.defineHiddenClass` yêu cầu **class được khai báo trong class-file bytes** thuộc **cùng package** với lookup class. Nếu không, method ném `IllegalArgumentException`. API còn nêu trường hợp bytes không mô tả class/interface thông thường, chẳng hạn `ACC_MODULE` (cấu trúc `module-info.class`).
+`Lookup.defineHiddenClass` requires the **class declared in the class-file bytes** to belong to the **same package** as the lookup class. Otherwise, the method throws `IllegalArgumentException`. The API also notes the case where bytes do not describe an ordinary class/interface, such as `ACC_MODULE` (`module-info.class` structure).
 
-Ví dụ:
+Example:
 
 ~~~text
 app.Host                    (lookup class; package app)
-other.GeneratedTask         (class được ghi trong bytes; package other)
+other.GeneratedTask         (class recorded in bytes; package other)
 
 Host.lookup().defineHiddenClass(bytesOfOtherGeneratedTask, false)
   -> IllegalArgumentException
 ~~~
 
-Không giải quyết vấn đề bằng cách **đổi đường dẫn file bytes** thành `app/GeneratedTask.class` trong khi class file vẫn mã hóa tên `other/GeneratedTask`. Package được quyết định bởi **tên class thực trong class file**, không phải nơi bạn đặt tệp trên filesystem.
+You cannot solve this by **changing the byte file path** to `app/GeneratedTask.class` while the class file still encodes the name `other/GeneratedTask`. The package is determined by the **actual class name inside the class file**, not where you place the file on the filesystem.
 
-### Phân biệt ba yếu tố hay bị nhầm
+### Distinguishing Three Often-Confused Factors
 
-- **Source package:** dòng `package app;` trong `.java`.
-- **Class-file internal name:** dạng `app/GeneratedTask` nằm trong `CONSTANT_Class_info` của `this_class` trong class file đã biên dịch.
-- **Runtime package:** chịu ảnh hưởng của package name và defining class loader/module; `defineHiddenClass` dùng ngữ cảnh của lookup class và định nghĩa hidden class cùng runtime package theo hợp đồng.
+- **Source package:** the `package app;` line in `.java`.
+- **Class-file internal name:** a form like `app/GeneratedTask` stored in the `CONSTANT_Class_info` of `this_class` in the compiled class file.
+- **Runtime package:** governed by the package name and defining class loader/module; `defineHiddenClass` uses the lookup class's context and defines the hidden class in the same runtime package per contract.
 
-Nếu bytecode generator sửa tên class, cần bảo đảm **tất cả thông tin class file liên quan đều hợp lệ**, không chỉ thay đoạn văn bản `this_class` một cách thủ công. Việc sai bytes có thể chuyển thành `ClassFormatError` hoặc `VerifyError` thay vì `IllegalArgumentException`.
+If a bytecode generator rewrites a class name, ensure **all related class file structures remain valid**, rather than manually patching the `this_class` text segment. Corrupting bytes can turn the error into `ClassFormatError` or `VerifyError` instead of `IllegalArgumentException`.
 
-### Vì sao `public` không giải quyết được?
+### Why Does `public` Not Solve It?
 
-Một class được biên dịch với modifier `public` trong package `other` vẫn **khác package** với `app.Host`. `public` không làm thay đổi điều kiện package của `defineHiddenClass`. Tương tự, option `NESTMATE`/`STRONG` không phải công tắc bỏ qua yêu cầu này.
+A class compiled with the `public` modifier in package `other` is still in a **different package** from `app.Host`. `public` does not alter `defineHiddenClass`'s package condition. Likewise, the `NESTMATE`/`STRONG` options are not switches to bypass this requirement.
 
-### Các trường hợp đầu vào khác
+### Other Input Cases
 
-- `bytes == null` hoặc `options == null`: API quy định `NullPointerException`.
-- Bytes bị hỏng không đúng định dạng class file: `ClassFormatError`, **không nên gom** vào `IllegalArgumentException`.
-- Bytes được biên dịch bằng class-file version mới hơn JVM hỗ trợ: `UnsupportedClassVersionError`, **không** phải lỗi package.
-- Lookup chưa đủ quyền: `IllegalAccessException` ngay cả khi class bytes có package đúng.
+- `bytes == null` or `options == null`: the API specifies `NullPointerException`.
+- Corrupted bytes not conforming to class file format: `ClassFormatError`, **do not lump** into `IllegalArgumentException`.
+- Bytes compiled with a class-file version newer than the JVM supports: `UnsupportedClassVersionError`, **not** a package error.
+- Under-privileged lookup: `IllegalAccessException` even when the class bytes have the right package.
 
-Không thay đổi package module hoặc bỏ qua quyền truy cập một cách tùy tiện chỉ để “chạy được”.
+Do not arbitrarily alter module packages or bypass access controls just to "make it run".
 
-## 5. Lỗi liên kết: phân biệt tạo class, verification, resolution và initialization
+## 5. Linkage Errors: Distinguishing Class Creation, Verification, Resolution, and Initialization
 
-### 5.1. `ClassFormatError` — class file sai cấu trúc
+### 5.1. `ClassFormatError` — Malformed Class File Structure
 
-JVM phải đọc một cấu trúc `ClassFile` hợp lệ: magic bytes, constant pool, field/method tables, attributes và các ràng buộc định dạng. Nếu nhận mảng byte bất kỳ không phải class file, `defineHiddenClass` có thể ném `ClassFormatError` theo hợp đồng API.
+The JVM must read a valid `ClassFile` structure: magic bytes, constant pool, field/method tables, attributes, and format constraints. If given an arbitrary byte array that is not a class file, `defineHiddenClass` can throw `ClassFormatError` per the API contract.
 
 ~~~java
 byte[] notAClass = {0x01, 0x02, 0x03};
 ~~~
 
-Đây không phải class file hợp lệ. **`ClassFormatError` là một lớp con của `LinkageError`**; không nên bắt `IllegalArgumentException` với kỳ vọng nó sẽ xử lý mọi bytes sai.
+This is not a valid class file. **`ClassFormatError` is a subclass of `LinkageError`**; do not catch `IllegalArgumentException` expecting it to handle all malformed bytes.
 
-Trong thực tế, kiểm tra lại công đoạn đọc bytes (không đọc nhầm source `.java`/text/JSON), việc sinh bytecode, độ dài tệp và checksum của class file.
+In practice, recheck how bytes are read (not accidentally reading `.java` source/text/JSON), bytecode generation, file length, and class file checksums.
 
-### 5.2. `UnsupportedClassVersionError` — phiên bản class file không được hỗ trợ
+### 5.2. `UnsupportedClassVersionError` — Unsupported Class File Version
 
-Class file có **major/minor version**. Nếu runtime không hỗ trợ phiên bản trong bytes, API có thể ném `UnsupportedClassVersionError`, một nhánh của `ClassFormatError`/`LinkageError`.
+A class file has a **major/minor version**. If the runtime does not support the version in the bytes, the API can throw `UnsupportedClassVersionError`, a branch of `ClassFormatError`/`LinkageError`.
 
-Ví dụ, Java 17 thường dùng class-file major version 61; Java 15 dùng major version 59. Đây chỉ là các **mốc giải thích**; trong môi trường thực tế, nên xác định bằng `javap -verbose` hoặc metadata của công cụ build.
+For example, Java 17 typically uses class-file major version 61; Java 15 uses major version 59. These are **illustrative milestones**; in real environments, check with `javap -verbose` or build tool metadata.
 
-Không sửa bằng cách đổi 2 byte version của một file mới thành version cũ một cách tùy tiện. **Giải pháp đúng** là dùng JDK hỗ trợ class file hoặc biên dịch lại với `javac --release <target>` và bộ API tương thích target.
+Do not fix this by arbitrarily editing the 2 version bytes of a newer file into an older version. The **proper solution** is to use a JDK supporting the class file or recompile with `javac --release <target>` and target-compatible APIs.
 
-### 5.3. `VerifyError` — bytecode không đáp ứng verification
+### 5.3. `VerifyError` — Bytecode Fails Verification
 
-Một class file có thể hợp lệ về **cấu trúc** nhưng không hợp lệ theo các quy tắc kiểm tra kiểu và luồng thực thi của JVM, ví dụ stack manipulation, method descriptor, access/type constraints hoặc stack map frames không khớp.
+A class file can be **structurally** valid yet invalid under JVM type and execution-flow rules, such as stack manipulation, method descriptors, access/type constraints, or mismatched stack map frames.
 
-Khi JVM verification thất bại, có thể xuất hiện `VerifyError`. Đây là **lỗi bytecode/runtime**, không phải một checked exception của `Lookup`. Công cụ sinh bytecode cần được sửa và kiểm tra bằng JDK mục tiêu.
+When JVM verification fails, `VerifyError` can occur. This is a **bytecode/runtime error**, not a checked exception of `Lookup`. The bytecode generator must be fixed and tested on the target JDK.
 
-### 5.4. `IncompatibleClassChangeError` và `ClassCircularityError`
+### 5.4. `IncompatibleClassChangeError` and `ClassCircularityError`
 
-Đặc tả `defineHiddenClass` nêu các tình huống điển hình:
+The `defineHiddenClass` specification mentions typical cases:
 
-- `IncompatibleClassChangeError` khi type được khai báo làm **superclass** lại thực sự là interface, hoặc type được khai báo làm **superinterface** lại không phải interface.
-- `ClassCircularityError` khi có quan hệ kế thừa/triển khai vòng bất hợp lệ trong quá trình xác định kiểu.
+- `IncompatibleClassChangeError` when a type declared as **superclass** is actually an interface, or a type declared as **superinterface** is not an interface.
+- `ClassCircularityError` when a circular inheritance/implementation cycle exists while resolving types.
 
-Đây là lỗi tính nhất quán của cấu trúc lớp và các dependency được link. Chúng không được sửa chỉ bằng cách cấp quyền full privilege cho lookup.
+These are consistency errors in class structure and linked dependencies. They cannot be fixed merely by granting full privilege to the lookup.
 
-### 5.5. Lỗi resolution/linkage do dependency
+### 5.5. Resolution/Linkage Errors Caused by Dependencies
 
-Một số symbolic reference trong class file có thể cần đến superclass, interface, field, method hoặc class khác. Khi thiếu dependency hoặc phiên bản nhị phân không tương thích, JVM có thể ném các lỗi thuộc họ `LinkageError`, chẳng hạn:
+Symbolic references in a class file may refer to superclasses, interfaces, fields, methods, or other classes. When a dependency is missing or binary versions are incompatible, the JVM can throw errors in the `LinkageError` family, such as:
 
-- `NoClassDefFoundError`: class được yêu cầu không thể được tìm/định nghĩa tại runtime hoặc đã bị đánh dấu khởi tạo lỗi.
-- `NoSuchMethodError` / `NoSuchFieldError`: bytecode viện dẫn thành viên không tồn tại trong định nghĩa runtime thực tế.
-- `IllegalAccessError`: symbolic access không được phép ở runtime.
-- `IncompatibleClassChangeError`: hợp đồng type/member thay đổi theo cách không tương thích.
+- `NoClassDefFoundError`: a required class cannot be found/defined at runtime or was previously marked with failed initialization.
+- `NoSuchMethodError` / `NoSuchFieldError`: bytecode references a member absent from the actual runtime definition.
+- `IllegalAccessError`: symbolic access is not permitted at runtime.
+- `IncompatibleClassChangeError`: a type/member contract changed incompatibly.
 
-**Lưu ý quan trọng:** một số symbolic reference được phân giải **muộn**. Vì thế, `defineHiddenClass(bytes, false)` trả về thành công **không chứng minh** rằng mọi method của hidden class sẽ thực thi thành công. Lỗi có thể nổ ở `find...`/khi invoke hoặc lúc class được dùng thực sự, tùy dependency và cơ chế resolution của JVM.
+**Important note:** some symbolic references are resolved **lazily**. Therefore, `defineHiddenClass(bytes, false)` returning successfully **does not prove** that every method of the hidden class will execute without error. Failures may trigger at `find...`, on invoke, or when the class is actually used, depending on dependencies and JVM resolution strategy.
 
-### 5.6. Khởi tạo class: `ExceptionInInitializerError` là lỗi khác verification
+### 5.6. Class Initialization: `ExceptionInInitializerError` Differs from Verification
 
-Nếu `initialize=true`, `defineHiddenClass` còn yêu cầu JVM **khởi tạo** hidden class mới. Code trong static field initializers hoặc khối `static { ... }` có thể ném exception.
+If `initialize=true`, `defineHiddenClass` also asks the JVM to **initialize** the new hidden class. Code in static field initializers or `static { ... }` blocks can throw exceptions.
 
 ~~~java
 public class BrokenInitializer {
@@ -242,15 +242,15 @@ public class BrokenInitializer {
 }
 ~~~
 
-Đây là **mã minh họa**, chưa phải chương trình chạy đầy đủ. Đoạn `if` bảo đảm compiler chấp nhận initializer có thể hoàn tất theo đường đi kiểm tra tĩnh; khi điều kiện đúng ở runtime, nó ném exception.
+This is **illustrative code**, not a full runnable program. The `if` ensures the compiler accepts that the initializer can complete normally along static analysis paths; when the condition holds at runtime, it throws the exception.
 
-Nếu static initializer ném một exception không phải `Error`, JVM thường bọc nó trong **`ExceptionInInitializerError`**. Đây là một lớp con của `LinkageError` và chứa nguyên nhân gốc qua `getCause()`. Nếu initializer ném một `Error`, quy tắc lan truyền khác; không hứa mọi lỗi initializer đều là `ExceptionInInitializerError`.
+If a static initializer throws a non-`Error` exception, the JVM normally wraps it in **`ExceptionInInitializerError`**. This is a subclass of `LinkageError` and holds the root cause via `getCause()`. If the initializer throws an `Error`, propagation rules differ; it is not guaranteed that every initializer failure is an `ExceptionInInitializerError`.
 
-Nếu `initialize=false`, JVM **không chủ động chạy `<clinit>` ngay tại lúc định nghĩa**. Tuy nhiên class vẫn được link, và lần sử dụng về sau có thể kích hoạt initialization lỗi. Sau khi initialization thất bại, những lần dùng lại class runtime cùng định danh có thể dẫn đến `NoClassDefFoundError`.
+If `initialize=false`, the JVM **does not proactively run `<clinit>` immediately at definition time**. However, the class is still linked, and later use can trigger the failing initialization. Once initialization fails, subsequent attempts to use that runtime class identity can result in `NoClassDefFoundError`.
 
-### 5.7. Không dùng `catch (Exception e)` để mong bắt mọi linkage error
+### 5.7. Do Not Use `catch (Exception e)` Expecting to Catch All Linkage Errors
 
-Cấu trúc phân cấp đơn giản:
+Simplified hierarchy:
 
 ~~~text
 Throwable
@@ -270,19 +270,19 @@ Throwable
         └── ExceptionInInitializerError
 ~~~
 
-Do đó:
+Hence:
 
-- `catch (IllegalAccessException e)` xử lý lỗi quyền được khai báo.
-- `catch (IllegalArgumentException e)` xử lý trường hợp đầu vào/package không hợp lệ.
-- `catch (LinkageError e)` có thể dùng tại **ranh giới sinh class** để log và chuyển lỗi lên tầng điều phối, nhưng không nên **nuốt lỗi** rồi tiếp tục như class đã được tạo thành công.
-- `catch (Exception e)` **không bắt** `LinkageError`, `VerifyError`, `ClassFormatError`, v.v.
-- `catch (Throwable e)` cũng bắt cả các tình trạng nghiêm trọng như `OutOfMemoryError`; tránh dùng bừa bãi để “tự phục hồi”.
+- `catch (IllegalAccessException e)` handles declared privilege errors.
+- `catch (IllegalArgumentException e)` handles invalid input/package cases.
+- `catch (LinkageError e)` can be used at a **class-generation boundary** to log and propagate the failure to an orchestrator, but should not **swallow the error** and continue as if the class had been created successfully.
+- `catch (Exception e)` **does not catch** `LinkageError`, `VerifyError`, `ClassFormatError`, etc.
+- `catch (Throwable e)` also catches severe conditions like `OutOfMemoryError`; avoid using it broadly to "self-recover".
 
-## 6. Demo chạy được: phân biệt quyền, package, class-file lỗi và initializer
+## 6. Runnable Demo: Distinguishing Privileges, Package, Malformed Class-Files, and Initializers
 
-Ví dụ sau được thiết kế để dùng **JDK 17+** và tạo những tình huống lỗi **chủ động, có kiểm soát**. Không yêu cầu thư viện sinh bytecode ngoài JDK.
+The following example is designed for **JDK 17+** and produces **intentional, controlled** error scenarios. No bytecode-generation library outside the JDK is required.
 
-Tạo cây file:
+Create the file tree:
 
 ~~~text
 project/
@@ -293,7 +293,7 @@ project/
     └── ForeignTemplate.java
 ~~~
 
-Chạy các lệnh biên dịch bên dưới trong thư mục `project/`.
+Run the compile commands below inside the `project/` directory.
 
 ### File 1 — `ValidTemplate.java`
 
@@ -305,7 +305,7 @@ public class ValidTemplate {
 }
 ~~~
 
-Đây là class file hợp lệ trong **unnamed package**. Demo đọc bytes của `ValidTemplate.class` để tạo một hidden class mới; nó không cần tạo instance của named class `ValidTemplate`.
+This is a valid class file in the **unnamed package**. The demo reads `ValidTemplate.class` bytes to create a new hidden class; it does not need to instantiate the named `ValidTemplate` class.
 
 ### File 2 — `FailingInitTemplate.java`
 
@@ -323,7 +323,7 @@ public class FailingInitTemplate {
 }
 ~~~
 
-Đây là class file hợp lệ trong unnamed package nhưng `<clinit>` ném `IllegalStateException` ở runtime. Compiler chấp nhận khối `static` vì điều kiện không phải biểu thức hằng tại compile time.
+This is a valid class file in the unnamed package, yet `<clinit>` throws `IllegalStateException` at runtime. The compiler accepts the `static` block because the condition is not a compile-time constant expression.
 
 ### File 3 — `foreign/ForeignTemplate.java`
 
@@ -336,7 +336,7 @@ public class ForeignTemplate {
 }
 ~~~
 
-Class này thuộc **package foreign**, khác package của `HiddenErrorsDemo`. Chỉ dùng bytes của nó để tái hiện `IllegalArgumentException`.
+This class belongs to **package `foreign`**, distinct from `HiddenErrorsDemo`'s package. Its bytes are used solely to reproduce `IllegalArgumentException`.
 
 ### File 4 — `HiddenErrorsDemo.java`
 
@@ -358,7 +358,7 @@ public class HiddenErrorsDemo {
 
         MethodHandles.Lookup trusted = MethodHandles.lookup();
 
-        // 1. Lookup công khai không có full privilege access.
+        // 1. Public lookup lacks full privilege access.
         try {
             MethodHandles.publicLookup()
                     .defineHiddenClass(valid, false);
@@ -366,14 +366,14 @@ public class HiddenErrorsDemo {
             System.out.println("ACCESS: IllegalAccessException");
         }
 
-        // 2. Class bytes thuộc package foreign, lookup ở unnamed package.
+        // 2. Class bytes belong to package foreign, lookup is in unnamed package.
         try {
             trusted.defineHiddenClass(foreign, false);
         } catch (IllegalArgumentException expected) {
             System.out.println("PACKAGE: IllegalArgumentException");
         }
 
-        // 3. Bytes không phải ClassFile hợp lệ.
+        // 3. Bytes are not a valid ClassFile.
         try {
             trusted.defineHiddenClass(
                     new byte[]{0x01, 0x02, 0x03}, false);
@@ -381,7 +381,7 @@ public class HiddenErrorsDemo {
             System.out.println("FORMAT: ClassFormatError");
         }
 
-        // 4. Major version 32767 vượt ngoài các JDK hiện hành.
+        // 4. Major version 32767 exceeds current JDKs.
         byte[] futureVersion = valid.clone();
         futureVersion[6] = (byte) 0x7f;
         futureVersion[7] = (byte) 0xff;
@@ -391,7 +391,7 @@ public class HiddenErrorsDemo {
             System.out.println("VERSION: UnsupportedClassVersionError");
         }
 
-        // 5. Lỗi khởi tạo khi initialize=true.
+        // 5. Initialization error when initialize=true.
         try {
             trusted.defineHiddenClass(failingInit, true);
         } catch (ExceptionInInitializerError expected) {
@@ -400,7 +400,7 @@ public class HiddenErrorsDemo {
                             .getClass().getSimpleName());
         }
 
-        // 6. Trường hợp thành công.
+        // 6. Success case.
         MethodHandles.Lookup hiddenLookup =
                 trusted.defineHiddenClass(valid, false);
         Class<?> hiddenType = hiddenLookup.lookupClass();
@@ -416,14 +416,14 @@ public class HiddenErrorsDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and Running
 
 ~~~bash
 javac ValidTemplate.java FailingInitTemplate.java foreign/ForeignTemplate.java HiddenErrorsDemo.java
 java HiddenErrorsDemo
 ~~~
 
-**Stdout dự kiến, theo đúng các điều kiện chủ động của chương trình:**
+**Expected stdout, matching the program's deliberate conditions:**
 
 ~~~text
 ACCESS: IllegalAccessException
@@ -435,53 +435,53 @@ HIDDEN: true
 CALL: ready
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `publicLookup()` không đủ full privilege, nên API trả `IllegalAccessException`.
-2. `ForeignTemplate` là một class file hợp lệ nhưng thuộc package `foreign`, nên điều kiện **same package** không thỏa, dẫn đến `IllegalArgumentException`.
-3. Mảng ba byte không phải một `ClassFile`, nên JVM báo `ClassFormatError`, một loại `LinkageError`.
-4. Class bytes ban đầu hợp lệ; ta chỉ đổi **major version** sang `0x7fff` (32767), không được các JDK hiện đại hỗ trợ, nên có `UnsupportedClassVersionError`. Chỉnh byte này chỉ để **minh họa lỗi**, tuyệt đối không phải cách tương thích hóa production bytecode.
-5. `FailingInitTemplate` có initializer ném `IllegalStateException`; với `initialize=true` JVM chạy initializer của **bản hidden class mới** và báo `ExceptionInInitializerError` có cause `IllegalStateException`. Code chỉ in tên cause.
-6. `trusted.defineHiddenClass(valid, false)` tạo một hidden class hợp lệ. API `findStatic` nhận `Class<?>` đã tạo thay vì dùng binary name từ class khác, và method handle gọi phương thức `message()` trả `ready`.
+1. `publicLookup()` lacks full privilege, so the API throws `IllegalAccessException`.
+2. `ForeignTemplate` is a valid class file yet belongs to package `foreign`, so the **same package** condition fails, causing `IllegalArgumentException`.
+3. A three-byte array is not a `ClassFile`, so the JVM reports `ClassFormatError`, a kind of `LinkageError`.
+4. The original class bytes are valid; we only changed **major version** to `0x7fff` (32767), unsupported by modern JDKs, yielding `UnsupportedClassVersionError`. Editing this byte is solely for **error illustration**, never a way to make production bytecode compatible.
+5. `FailingInitTemplate` has an initializer throwing `IllegalStateException`; with `initialize=true`, the JVM runs the initializer of the **new hidden class** and reports `ExceptionInInitializerError` whose cause is `IllegalStateException`. The code prints only the cause name.
+6. `trusted.defineHiddenClass(valid, false)` creates a valid hidden class. `findStatic` receives the created `Class<?>` rather than using a binary name from another class, and the method handle invokes `message()` returning `ready`.
 
-**Điều kiện chạy:** thư mục làm việc phải có các file `.class` như lệnh `javac` sinh ra. Nếu chạy từ thư mục khác, lỗi `NoSuchFileException` chỉ là lỗi đường dẫn file; không phải lỗi của `defineHiddenClass`. Bộ mã này không dùng preview feature. Không có giả định về hậu tố tên động của hidden class.
+**Execution requirement:** the working directory must contain the `.class` files generated by `javac`. If run from another directory, `NoSuchFileException` is simply a file-path error, not a `defineHiddenClass` error. This codebase uses no preview features. No assumptions are made about the dynamic suffix of the hidden class name.
 
-Một phép kiểm tra tương thích Java 15 (với JDK có hỗ trợ `--release 15`) là:
+A Java 15 compatibility check (with a JDK supporting `--release 15`) is:
 
 ~~~bash
 javac --release 15 ValidTemplate.java FailingInitTemplate.java foreign/ForeignTemplate.java HiddenErrorsDemo.java
 ~~~
 
-Ví dụ không yêu cầu runtime Java 15 cũ; hãy chạy với một JDK hiện đại được dự án bảo trì và cập nhật.
+The example does not require an old Java 15 runtime; run it on a modern JDK maintained and updated by your project.
 
-## 7. Đọc stack trace đúng giai đoạn
+## 7. Reading Stack Traces at the Right Stage
 
-### Trường hợp A — thiếu quyền
+### Case A — Insufficient Privileges
 
 ~~~text
 java.lang.IllegalAccessException: ...
     at java.base/java.lang.invoke.MethodHandles$Lookup.defineHiddenClass(...)
 ~~~
 
-Điểm cần kiểm tra là **nguồn `Lookup`**: ai tạo, có `hasFullPrivilegeAccess()` không, và đã bị hạn chế bởi `in`/`dropLookupMode` chưa. Đây không nhất thiết là lỗi class-file bytes.
+What to inspect is the **`Lookup` origin**: who created it, whether it has `hasFullPrivilegeAccess()`, and whether it was restricted by `in`/`dropLookupMode`. This is not necessarily a class-file bytes error.
 
-### Trường hợp B — class bytes khác package
+### Case B — Class Bytes in a Different Package
 
 ~~~text
 java.lang.IllegalArgumentException: ...
     at java.base/java.lang.invoke.MethodHandles$Lookup.defineHiddenClass(...)
 ~~~
 
-Kiểm tra internal class name trong bytes, package thực của lookup class và loader/module liên quan. Không sửa sai bằng việc đổi path tên file.
+Inspect the internal class name inside the bytes, the actual package of the lookup class, and the associated loader/module. Do not wrongly fix it by renaming the file path.
 
-### Trường hợp C — lỗi định dạng/verification/linking
+### Case C — Format/Verification/Linking Errors
 
 ~~~text
 java.lang.VerifyError: ...
     at ...
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 java.lang.NoClassDefFoundError: ...
@@ -489,9 +489,9 @@ java.lang.NoClassDefFoundError: ...
 Caused by: ...
 ~~~
 
-Cần đọc **loại error cụ thể** và chuỗi cause, không chỉ thấy có chữ `Error` rồi quy về `IllegalArgumentException`. Tùy giai đoạn, lỗi có thể xuất hiện lúc `defineHiddenClass` hoặc tại lời gọi method về sau.
+Read the **specific error type** and cause chain, rather than seeing the word `Error` and blaming `IllegalArgumentException`. Depending on the stage, errors can appear during `defineHiddenClass` or at a subsequent method invocation.
 
-### Trường hợp D — initializer
+### Case D — Initializer
 
 ~~~text
 java.lang.ExceptionInInitializerError
@@ -500,108 +500,108 @@ Caused by: java.lang.IllegalStateException: init failed
     at ...
 ~~~
 
-Đối với trường hợp này, phải tìm code của **static initializer**/static field initialization và cause gốc. `initialize=false` có thể dời thời điểm phát sinh lỗi, chứ **không làm cho code initializer lỗi trở nên hợp lệ**.
+In this case, inspect the code in the **static initializer**/static field initialization and the root cause. `initialize=false` may defer when the error occurs, yet **does not make broken initializer code valid**.
 
-**Cách trình bày stack trace trên là mẫu định hướng**, không phải dự đoán nguyên văn mọi dòng. Số dòng, tên module và thứ tự stack frames thay đổi theo JDK và cách class được sinh.
+**The stack traces above are illustrative patterns**, not verbatim predictions of every line. Line numbers, module names, and stack frame order vary with JDK versions and how classes are generated.
 
-## 8. Hướng điều tra trong dự án sử dụng generated class
+## 8. Investigation Workflow in Projects Using Generated Classes
 
-Một checklist có thể áp dụng:
+An applicable checklist:
 
-1. **Đóng khung thời điểm lỗi:** khi đọc file, gọi `defineHiddenClass`, gọi `find...`, invoke method handle, hay lần đầu dùng class?
-2. **Ghi exception chính xác:** `IllegalAccessException`, `IllegalArgumentException`, hay một **lớp con của `LinkageError`**? Đối với initializer, xem `getCause()`.
-3. **Kiểm tra Lookup:** `lookupClass()`, `lookupModes()`, `hasFullPrivilegeAccess()`; đừng ghi lại dữ liệu nhạy cảm. Nhớ quyền full privilege là yêu cầu riêng cho `defineHiddenClass`, nghiêm hơn một số thao tác lookup khác.
-4. **Kiểm tra bytes:** nguồn bytes phải là **class file**, không phải source/zip/file text; kiểm tra độ dài, magic `CAFEBABE`, class-file version và file bị cắt cụt.
-5. **Kiểm tra đúng package:** đọc `this_class` bằng `javap -v` hoặc công cụ bytecode có tin cậy; so package với lookup class.
-6. **Kiểm tra lớp phụ thuộc:** superclass/interface phải tồn tại và có type đúng; binary version và module graph không mâu thuẫn.
-7. **Kiểm tra verification:** nếu `VerifyError`, xem generator, stack frames, descriptor và control-flow.
-8. **Kiểm tra initialize flag:** `true` chạy static initialization ở giai đoạn định nghĩa; `false` trì hoãn cho tới khi cần. Không thay đổi flag chỉ để che lỗi.
-9. **Cô lập trong môi trường test:** tái hiện một class file tối thiểu như demo, không tải và chạy bytes không tin cậy trong production.
-10. **Đối chiếu công cụ/build:** đảm bảo compiler/bytecode generator phát class-file version phù hợp JDK đang chạy.
+1. **Pinpoint when the error occurs:** while reading the file, calling `defineHiddenClass`, calling `find...`, invoking a method handle, or on first class use?
+2. **Record the exact exception:** `IllegalAccessException`, `IllegalArgumentException`, or a **subclass of `LinkageError`**? For initializers, inspect `getCause()`.
+3. **Inspect the Lookup:** `lookupClass()`, `lookupModes()`, `hasFullPrivilegeAccess()`; do not log sensitive data. Remember full privilege is a distinct requirement for `defineHiddenClass`, stricter than some other lookup operations.
+4. **Inspect the bytes:** the byte source must be a **class file**, not source/zip/text; check length, `CAFEBABE` magic, class-file version, and truncated files.
+5. **Verify the package:** read `this_class` using `javap -v` or a reliable bytecode tool; compare package with the lookup class.
+6. **Verify dependent classes:** superclasses/interfaces must exist and have proper types; binary versions and module graphs must not conflict.
+7. **Verify bytecode verification:** if `VerifyError`, check the generator, stack frames, descriptors, and control flow.
+8. **Check the initialize flag:** `true` runs static initialization during definition; `false` defers until needed. Do not flip the flag just to mask bugs.
+9. **Isolate in a test environment:** reproduce with a minimal class file like the demo; do not load and execute untrusted bytes in production.
+10. **Cross-check tools/builds:** ensure the compiler/bytecode generator emits a class-file version matching the running JDK.
 
-Có thể kiểm tra file class trước khi thực thi:
+You can inspect class files before execution:
 
 ~~~bash
 javap -v ValidTemplate.class
 javap -v foreign/ForeignTemplate.class
 ~~~
 
-Trong output, chú ý `major version`, `this_class`, tên internal class, superclass và interfaces. Đây là bước kiểm tra class file **ngoài môi trường runtime**; nó không thay thế kiểm tra `Lookup` hoặc việc JVM resolution khi chạy thật.
+In the output, pay attention to `major version`, `this_class`, internal class name, superclass, and interfaces. This is an **offline** class file inspection step; it does not replace checking `Lookup` or runtime JVM resolution.
 
-### Xử lý lỗi trong framework
+### Error Handling in Frameworks
 
-Tại ranh giới **plugin/code generation** được giám sát, có thể phân loại:
+At a supervised **plugin/code-generation** boundary, errors can be classified as:
 
 ~~~java
-// Minh họa bên trong một phương thức, giả định có lookup và bytes.
+// Illustrative inside a method, assuming lookup and bytes exist.
 try {
     MethodHandles.Lookup created =
             lookup.defineHiddenClass(bytes, false);
-    // Lưu created hoặc created.lookupClass() để sử dụng.
+    // Store created or created.lookupClass() for use.
 } catch (IllegalAccessException e) {
-    // Sai capability/lookup; báo lỗi cấu hình quyền.
+    // Wrong capability/lookup; report privilege configuration error.
     throw new IllegalStateException("Lookup lacks full privilege", e);
 } catch (IllegalArgumentException e) {
-    // Sai package/type class-file; báo lỗi đầu vào/generator.
+    // Wrong class-file package/type; report input/generator error.
     throw new IllegalStateException("Invalid hidden-class context", e);
 } catch (LinkageError e) {
-    // Lỗi class file, VM verification hoặc binary dependencies.
-    // Ghi thông tin chẩn đoán rồi để lỗi lan truyền.
+    // Class file, VM verification, or binary dependency error.
+    // Log diagnostic info and let the error propagate.
     throw e;
 }
 ~~~
 
-Chú ý đoạn trên **không phải một ứng dụng chạy độc lập**; nó cho thấy cách phân loại ở ranh giới đã tin cậy. Với lỗi `Error`, khuyến nghị **báo cáo và dừng operation liên quan** thay vì nuốt lỗi để chạy tiếp với trạng thái class chưa chắc hợp lệ.
+Note that the snippet above **is not a standalone runnable application**; it demonstrates classification at a trusted boundary. For `Error`s, it is recommended to **report and abort the related operation** rather than swallowing the error and continuing with a potentially invalid class state.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách khắc phục |
+| Misconception | Why it is wrong | Resolution |
 | --- | --- | --- |
-| “`IllegalAccessException` là do class bytes khai báo `private`” | Thường là lookup thiếu **full privilege** | Kiểm tra `hasFullPrivilegeAccess()` và nguồn lookup |
-| “`publicLookup()` là đủ để tạo class public” | `defineHiddenClass` không dùng điều kiện public-only | Dùng lookup toàn quyền được cấp hợp lệ |
-| “`IllegalArgumentException` có nghĩa mọi bytes đều sai định dạng” | Sai package/type khác `ClassFormatError` | Tách lỗi validation package và cấu trúc bytecode |
-| “Đặt file vào cùng thư mục là cùng package” | Package được ghi trong bytes và ngữ cảnh lookup | Kiểm tra package khai báo/internal name |
-| “`UnsupportedClassVersionError` chỉ cần sửa số version trên class file” | Bytecode/API mới có thể không tương thích | Biên dịch lại đúng target hoặc nâng JDK |
-| “`VerifyError` là lỗi Java source thông thường” | Có thể do generator phát bytecode sai dù source ứng dụng biên dịch | Kiểm tra classfile/stack maps/descriptor |
-| “`catch (Exception)` bắt mọi LinkageError” | `LinkageError` thuộc nhánh `Error` | Có thể bắt `LinkageError` tại ranh giới để log, nhưng không nuốt |
-| “`initialize=false` bảo đảm class không bao giờ khởi tạo lỗi” | Initialization vẫn xảy ra khi class được sử dụng | Sửa static initializer và dependency |
-| “`NESTMATE` tự cấp full privilege” | Option không khắc phục lookup thiếu quyền | Nhận lookup full privilege trước khi gọi |
-| “Thành công ở `defineHiddenClass` nghĩa là mọi reference đã resolve” | Resolution có thể bị trì hoãn | Kiểm tra lời gọi runtime và dependency |
-| “Dùng tên hidden class để tự giải quyết lỗi liên kết” | Hidden class không có binary name tìm bằng loader thông thường | Dùng runtime `Lookup`/`Class<?>`/method handles theo hợp đồng |
+| "`IllegalAccessException` happens because the class bytes declare `private`" | Usually the lookup lacks **full privilege** | Check `hasFullPrivilegeAccess()` and lookup source |
+| "`publicLookup()` is enough to create a public class" | `defineHiddenClass` does not use a public-only condition | Use a properly granted full-privilege lookup |
+| "`IllegalArgumentException` means all bytes are malformed" | Wrong package/type differs from `ClassFormatError` | Separate package validation errors from bytecode structure errors |
+| "Putting files in the same directory makes them the same package" | Package is recorded inside the bytes and lookup context | Inspect declared package / internal name |
+| "`UnsupportedClassVersionError` only requires editing the version number on the class file" | Newer bytecode/APIs may be incompatible | Recompile for the right target or upgrade the JDK |
+| "`VerifyError` is an ordinary Java source error" | Can result from a generator emitting invalid bytecode even if application source compiles | Inspect classfile/stack maps/descriptors |
+| "`catch (Exception)` catches all LinkageErrors" | `LinkageError` belongs to the `Error` branch | You may catch `LinkageError` at boundaries to log, but do not swallow it |
+| "`initialize=false` guarantees the class never fails initialization" | Initialization still runs when the class is used | Fix the static initializer and dependencies |
+| "`NESTMATE` automatically grants full privilege" | The option does not fix an under-privileged lookup | Obtain a full-privilege lookup before calling |
+| "Success at `defineHiddenClass` means all references resolved" | Resolution may be deferred | Test runtime calls and dependencies |
+| "Use the hidden class name to resolve linkage errors manually" | Hidden classes have no binary name lookupable by ordinary loaders | Use runtime `Lookup`/`Class<?>`/method handles per contract |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1.** Cùng `byte[]` class file hợp lệ, tại sao `MethodHandles.publicLookup().defineHiddenClass(bytes, false)` có thể thất bại dù class file khai báo `public`?
+**Exercise 1.** Given valid class file `byte[]`, why can `MethodHandles.publicLookup().defineHiddenClass(bytes, false)` fail even when the class file is declared `public`?
 
-**Đáp án:** `defineHiddenClass` cần **full privilege access** của `Lookup`. `publicLookup()` không có đặc quyền này, nên ném checked `IllegalAccessException`.
+**Answer:** `defineHiddenClass` requires **full privilege access** on `Lookup`. `publicLookup()` lacks this privilege, so it throws checked `IllegalAccessException`.
 
-**Bài 2.** `Host` nằm trong package `com.app`. Bytecode generator tạo class `com.runtime.Task`. Đâu là nhóm lỗi trực tiếp do package khác?
+**Exercise 2.** `Host` resides in package `com.app`. A bytecode generator produces class `com.runtime.Task`. Which error group is directly caused by the different package?
 
-**Đáp án:** `IllegalArgumentException` nếu lookup của `com.app.Host` có quyền hợp lệ nhưng class bytes mô tả class ở package khác. Cần tạo bytes cùng package với lookup hoặc dùng điểm định nghĩa đáng tin cậy ở package đúng, không chỉ di chuyển tệp.
+**Answer:** `IllegalArgumentException` if `com.app.Host`'s lookup has valid privileges yet the class bytes describe a class in another package. Generate bytes in the same package as the lookup or use a trusted definition point in the target package, rather than merely moving the file.
 
-**Bài 3.** Một class file bắt đầu bằng bytes bất kỳ thay vì cấu trúc `ClassFile`, nên bắt `IllegalArgumentException` hay `ClassFormatError`?
+**Exercise 3.** A class file begins with arbitrary bytes instead of a `ClassFile` structure; should you expect `IllegalArgumentException` or `ClassFormatError`?
 
-**Đáp án:** `ClassFormatError` là lỗi đặc tả cho bytes không phải class file; nó thuộc `LinkageError`.
+**Answer:** `ClassFormatError` is the specified error for bytes that are not a class file; it belongs to `LinkageError`.
 
-**Bài 4.** Hai phiên bản của một thư viện khác nhau khiến runtime không tìm được method mà bytecode viện dẫn. Đây có phải `IllegalAccessException` của `defineHiddenClass` không?
+**Exercise 4.** Two library versions differ such that the runtime cannot find a method referenced by the bytecode. Is this `IllegalAccessException` from `defineHiddenClass`?
 
-**Đáp án:** Không. Đây thường là **lỗi liên kết/resolution**, ví dụ `NoSuchMethodError` khi resolution xảy ra. Cần kiểm tra binary compatibility/classpath/module path, không chỉ quyền lookup.
+**Answer:** No. This is typically a **linking/resolution error**, such as `NoSuchMethodError` when resolution occurs. Check binary compatibility/classpath/module path, not just lookup privileges.
 
-**Bài 5.** Một hidden class có static initializer ném `IllegalStateException`. Sự khác nhau giữa `initialize=true` và `initialize=false` là gì?
+**Exercise 5.** A hidden class has a static initializer that throws `IllegalStateException`. What is the difference between `initialize=true` and `initialize=false`?
 
-**Đáp án:** `true` kích hoạt initialization ngay ở `defineHiddenClass`, có thể ném `ExceptionInInitializerError`; `false` không chủ động chạy initializer ngay, nhưng lỗi vẫn có thể xảy ra khi class được sử dụng lần đầu.
+**Answer:** `true` triggers initialization immediately in `defineHiddenClass`, which can throw `ExceptionInInitializerError`; `false` does not proactively run the initializer immediately, yet the error can still occur when the class is first used.
 
-**Bài 6.** Vì sao không nên khắc phục mọi lỗi bằng `catch (Throwable) { }`?
+**Exercise 6.** Why should you not fix every error with `catch (Throwable) { }`?
 
-**Đáp án:** Vì sẽ che lỗi VM/LinkageError/OutOfMemoryError và để hệ thống tiếp tục trong trạng thái không hợp lệ. Nên phân loại cụ thể, ghi log có nguyên nhân và để lỗi nghiêm trọng được xử lý ở ranh giới thích hợp.
+**Answer:** Because it hides VM/LinkageError/OutOfMemoryError conditions and leaves the system running in an invalid state. Classify specifically, log with root causes, and let severe errors be handled at an appropriate boundary.
 
-## 11. Nguồn chính thức và kiến thức còn sử dụng
+## 11. Official Sources and Knowledge Still in Use
 
 - **JEP 371 — Hidden Classes (Java 15):** https://openjdk.org/jeps/371
 - **Oracle Java SE 17 — MethodHandles.Lookup.defineHiddenClass():** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)
 - **Oracle Java SE 17 — Class.isHidden():** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#isHidden()
-- **Oracle Java SE 17 — LinkageError và lớp con:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/LinkageError.html
+- **Oracle Java SE 17 — LinkageError and subclasses:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/LinkageError.html
 - **JVM Specification — Linking:** https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html
 - **JVM Specification — Class file format:** https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html
 
-**Kết luận:** hãy phân biệt **lỗi quyền của `Lookup`** (`IllegalAccessException`), **class bytes không thuộc ngữ cảnh hợp lệ để định nghĩa** (`IllegalArgumentException`), và **lỗi class file/JVM linking hoặc initialization** (`ClassFormatError`, `VerifyError`, `LinkageError`, `ExceptionInInitializerError`). Xác định chính xác giai đoạn và loại lỗi sẽ đưa bạn đến giải pháp đúng: cấp capability hợp lệ, tạo bytes đúng package, sửa bytecode/dependency hoặc sửa static initializer.
+**Conclusion:** distinguish **`Lookup` privilege errors** (`IllegalAccessException`), **class bytes outside a valid definition context** (`IllegalArgumentException`), and **class file / JVM linking or initialization errors** (`ClassFormatError`, `VerifyError`, `LinkageError`, `ExceptionInInitializerError`). Pinpointing the exact stage and error type leads to the right solution: providing valid capabilities, generating bytes in the right package, fixing bytecode/dependencies, or fixing static initializers.

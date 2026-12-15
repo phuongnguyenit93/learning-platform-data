@@ -1,12 +1,12 @@
-# Tạo pipeline qua ProcessBuilder.startPipeline
+# Creating Pipelines with ProcessBuilder.startPipeline
 
-Từ Java 9, `ProcessBuilder.startPipeline(List<ProcessBuilder>)` cho phép khởi chạy nhiều tiến trình hệ điều hành và nối đầu ra chuẩn (stdout) của tiến trình trước vào đầu vào chuẩn (stdin) của tiến trình kế tiếp. Cách này tạo thành một pipeline mà không cần tự tạo thread để sao chép dữ liệu giữa từng cặp tiến trình.
+Since Java 9, `ProcessBuilder.startPipeline(List<ProcessBuilder>)` allows launching multiple operating system processes and connecting the standard output (stdout) of the preceding process to the standard input (stdin) of the next process. This forms a pipeline without having to manually create threads to copy data between each pair of processes.
 
-Pipeline hữu ích khi một tác vụ có thể chia thành các chương trình độc lập: chương trình đầu tạo dữ liệu, chương trình giữa lọc hoặc chuyển đổi, chương trình cuối tổng hợp hoặc lưu kết quả. Java quản lý các pipe nối giữa tiến trình; ứng dụng vẫn phải quản lý lỗi khởi chạy, luồng stderr, exit code và vòng đời từng tiến trình.
+A pipeline is useful when a task can be divided into independent programs: the first program produces data, middle programs filter or transform it, and the final program aggregates or stores results. Java manages the pipes connecting the processes; the application must still manage launch errors, stderr streams, exit codes, and the lifecycle of each process.
 
-## 1. Pipeline tiến trình là gì?
+## 1. What Is a Process Pipeline?
 
-Một pipeline là chuỗi tiến trình có kết nối dữ liệu theo hướng:
+A pipeline is a chain of processes with directional data connections:
 
 ```text
 Process A stdout  ──pipe──>  Process B stdin
@@ -14,20 +14,20 @@ Process B stdout  ──pipe──>  Process C stdin
 Process C stdout  ─────────>  Java application
 ```
 
-Mỗi tiến trình vẫn là một chương trình độc lập. Pipeline chỉ kết nối các luồng chuẩn để đầu ra của tiến trình trước trở thành dữ liệu đầu vào của tiến trình sau.
+Each process remains an independent program. The pipeline only connects standard streams so that the output of the previous process becomes the input data for the next process.
 
-Ví dụ trong shell thường được viết dưới dạng `producer | filter | consumer`. Với Java, `ProcessBuilder.startPipeline` tạo kết nối tương tự nhưng không chạy lệnh qua shell. Mỗi `ProcessBuilder` mô tả một tiến trình riêng, gồm executable và các đối số của nó.
+For example, in a shell this is often written as `producer | filter | consumer`. In Java, `ProcessBuilder.startPipeline` establishes a similar connection without running commands through a shell. Each `ProcessBuilder` describes an individual process, including its executable and arguments.
 
-Cần phân biệt hai loại stream:
+Two types of streams must be distinguished:
 
-- `java.util.stream.Stream` là API xử lý dữ liệu trong JVM.
-- `Process.getInputStream()`, `getOutputStream()` và `getErrorStream()` là các luồng byte giao tiếp giữa JVM và tiến trình con.
+- `java.util.stream.Stream` is an in-JVM data processing API.
+- `Process.getInputStream()`, `getOutputStream()`, and `getErrorStream()` are byte streams communicating between the JVM and a child process.
 
-`startPipeline` thuộc API quản lý tiến trình và I/O hệ điều hành, không phải Stream API.
+`startPipeline` belongs to the process management and OS I/O API, not the Stream API.
 
-## 2. Cách gọi startPipeline
+## 2. How to Call startPipeline
 
-Chữ ký API:
+API signature:
 
 ```java
 public static List<Process> startPipeline(
@@ -35,9 +35,9 @@ public static List<Process> startPipeline(
 ) throws IOException
 ```
 
-Danh sách `builders` mô tả các tiến trình theo đúng thứ tự pipeline. Phương thức khởi chạy chúng và nối stdout của mỗi tiến trình (trừ tiến trình cuối) vào stdin của tiến trình kế tiếp.
+The `builders` list describes the processes in exact pipeline order. The method starts them and connects the stdout of each process (except the last) to the stdin of the following process.
 
-Ví dụ cấu trúc:
+Structure example:
 
 ```java
 ProcessBuilder first = new ProcessBuilder("program-a", "--export");
@@ -49,42 +49,42 @@ List<Process> processes = ProcessBuilder.startPipeline(
 );
 ```
 
-Danh sách `Process` trả về có thứ tự tương ứng với danh sách `ProcessBuilder` đầu vào. Phần tử đầu là tiến trình đầu pipeline; phần tử cuối là tiến trình cuối pipeline. Dùng các đối tượng `Process` này để đọc output cuối, theo dõi trạng thái, chờ hoàn tất và dừng tiến trình khi cần.
+The returned `List<Process>` corresponds in order to the input `List<ProcessBuilder>`. The first element is the first process in the pipeline; the last element is the final process in the pipeline. Use these `Process` objects to read the final output, monitor status, wait for completion, and stop processes when necessary.
 
-`List.of` có từ Java 9, cùng phiên bản với `startPipeline`. Nếu cần tương thích Java 8, API này không có sẵn; phải tự khởi chạy các tiến trình và nối luồng bằng cơ chế khác.
+`List.of` has been available since Java 9, the same version as `startPipeline`. If Java 8 compatibility is required, this API is unavailable; you must start processes manually and connect streams using another mechanism.
 
-## 3. Quy tắc kết nối stdin, stdout và stderr
+## 3. Connection Rules for stdin, stdout, and stderr
 
-`startPipeline` tự thiết lập các pipe nội bộ:
+`startPipeline` sets up internal pipes automatically:
 
-- stdin của tiến trình đầu tiên là đầu vào của toàn pipeline. Ứng dụng có thể cấp dữ liệu cho nó qua `processes.get(0).getOutputStream()` hoặc cấu hình redirect phù hợp.
-- stdout của tiến trình cuối cùng là đầu ra của toàn pipeline. Ứng dụng có thể đọc qua `processes.get(last).getInputStream()` hoặc redirect đến file/đích khác.
-- stdout của các tiến trình ở giữa được nối trực tiếp tới stdin của tiến trình kế tiếp.
-- stdin của các tiến trình ở giữa được nối từ stdout của tiến trình đứng trước.
-- stderr của từng tiến trình là luồng riêng. Nó không tự động đi vào pipeline stdout.
+- The stdin of the first process is the input to the entire pipeline. The application can feed data to it via `processes.get(0).getOutputStream()` or configure an appropriate redirect.
+- The stdout of the last process is the output of the entire pipeline. The application can read it via `processes.get(last).getInputStream()` or redirect it to a file/other destination.
+- The stdout of intermediate processes is connected directly to the stdin of the next process.
+- The stdin of intermediate processes is connected from the stdout of the preceding process.
+- The stderr of each process is a separate stream. It does not automatically enter the stdout pipeline.
 
-Với pipeline nhiều hơn hai tiến trình, Java quản lý các kết nối nội bộ. Ứng dụng không đọc stdout của tiến trình giữa như một output độc lập vì stdout đó đang được nối sang stdin của tiến trình sau. Tương tự, stdin của tiến trình giữa nhận dữ liệu từ pipe trước đó.
+For a pipeline with more than two processes, Java manages the internal connections. The application does not read the stdout of an intermediate process as an independent output because that stdout is connected to the next process's stdin. Likewise, an intermediate process's stdin receives data from the preceding pipe.
 
-### Redirect hợp lệ
+### Valid Redirects
 
-Trong pipeline, stdin của tiến trình đầu và stdout của tiến trình cuối là hai đầu ngoài. Có thể cấu hình redirect ở hai đầu này. Các stdin/stdout nằm giữa pipeline phải dùng pipe nội bộ; cấu hình redirect xung đột với kết nối pipeline sẽ bị từ chối bằng `IllegalArgumentException`.
+In a pipeline, the first process's stdin and the last process's stdout are the two outer ends. Redirects can be configured at these two ends. Internal stdin/stdout ends inside the pipeline must use internal pipes; configuring redirects that conflict with pipeline connections will be rejected with `IllegalArgumentException`.
 
-stderr của mỗi tiến trình có thể được redirect độc lập, ví dụ kế thừa stderr của JVM:
+Each process's stderr can be redirected independently, such as inheriting the JVM's stderr:
 
 ```java
 ProcessBuilder builder = new ProcessBuilder(command)
         .redirectError(ProcessBuilder.Redirect.INHERIT);
 ```
 
-Nếu dùng `redirectErrorStream(true)`, stderr được gộp vào stdout của chính tiến trình đó. Với một tiến trình nằm giữa pipeline, dữ liệu lỗi sau khi gộp cũng sẽ đi sang stdin của tiến trình kế tiếp. Chỉ bật tùy chọn này khi chương trình sau có thể xử lý cả dữ liệu thường lẫn thông báo lỗi.
+If `redirectErrorStream(true)` is used, stderr is merged into that process's stdout. For an intermediate process in the pipeline, the merged error data will also flow into the next process's stdin. Only enable this option when the downstream program can process both normal data and error messages.
 
-Nếu cần tách stderr để ghi log, redirect stderr ra file hoặc để pipe và đọc `getErrorStream()` của từng tiến trình. Khi để stderr ở chế độ pipe, phải đọc nó đủ thường xuyên; nếu buffer đầy, tiến trình con có thể bị chặn khi ghi lỗi.
+If you need to keep stderr separate for logging, redirect stderr to a file or leave it as a pipe and read `getErrorStream()` of each process. When leaving stderr in pipe mode, it must be read frequently enough; if the buffer fills up, the child process may block when writing errors.
 
-## 4. Ví dụ Java chạy được: producer nối với consumer
+## 4. Runnable Java Example: Producer Connected to Consumer
 
-Ví dụ sau khởi chạy hai JVM con. Tiến trình `producer` ghi ba dòng UTF-8 ra stdout. Tiến trình `consumer` đọc stdin của nó, đếm các dòng bắt đầu bằng `ERROR` và ghi kết quả ra stdout. `startPipeline` nối hai tiến trình mà không cần ứng dụng tự sao chép byte giữa chúng.
+The following example launches two child JVMs. The `producer` process writes three UTF-8 lines to stdout. The `consumer` process reads its stdin, counts lines starting with `ERROR`, and writes the result to stdout. `startPipeline` connects the two processes without the application manually copying bytes between them.
 
-Mã dùng chính lớp `Main` làm chương trình con với hai chế độ chạy. Vì vậy chỉ cần biên dịch một tệp.
+The code uses the `Main` class itself as the child program with two run modes. Thus, only one file needs to be compiled.
 
 ```java
 import java.io.BufferedReader;
@@ -175,34 +175,34 @@ public class Main {
 }
 ```
 
-Lưu mã thành `Main.java`, biên dịch và chạy bằng JDK 17 trở lên:
+Save the code as `Main.java`, compile, and run with JDK 17 or later:
 
 ```bash
 javac --release 17 Main.java
 java Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Pipeline output: Error lines: 1
 Processes completed: 2
 ```
 
-Diễn giải:
+Explanation:
 
-1. Khi JVM chạy `Main` với đối số `producer`, chương trình chỉ ghi dữ liệu ra stdout rồi kết thúc. Stdout của tiến trình này được nối vào stdin của `consumer`.
-2. Chế độ `consumer` đọc stdin đến EOF. Khi producer kết thúc và đóng đầu ghi của pipe, consumer nhận EOF và hoàn tất việc đếm.
-3. JVM cha chỉ đọc stdout của tiến trình cuối trong danh sách `processes`. Output trung gian đã được chuyển trực tiếp qua pipe.
-4. Ví dụ redirect stderr của cả hai tiến trình sang stderr của JVM cha, nên log lỗi không lẫn vào dữ liệu mà consumer đang lọc.
-5. Chương trình kiểm tra exit code của từng tiến trình. Pipeline chỉ được xem là thành công khi mọi tiến trình kết thúc với mã 0.
-6. Nếu bước đọc output, chờ tiến trình hoặc xử lý kết quả gặp lỗi, khối `catch` yêu cầu dừng các tiến trình còn lại. Khi bị interrupt, chương trình khôi phục interrupt flag trước khi truyền lỗi lên trên.
+1. When the JVM runs `Main` with the `producer` argument, the program simply writes data to stdout and exits. This process's stdout is connected to `consumer`'s stdin.
+2. `consumer` mode reads stdin until EOF. When the producer exits and closes the write end of the pipe, the consumer receives EOF and finishes counting.
+3. The parent JVM only reads stdout of the last process in the `processes` list. Intermediate output has been transferred directly through the pipe.
+4. The example redirects both processes' stderr to the parent JVM's stderr, so error logs do not mix into the data the consumer is filtering.
+5. The program checks the exit code of every process. The pipeline is considered successful only when every process exits with code 0.
+6. If reading output, waiting for processes, or processing results fails, the `catch` block requests stopping the remaining processes. When interrupted, the program restores the interrupt flag before propagating the error upward.
 
-Ví dụ này cố ý dùng executable Java hiện tại và đối số riêng biệt để chạy trên Windows, Linux hoặc macOS mà không phụ thuộc lệnh shell như `grep`, `findstr` hay cú pháp pipe của terminal.
+This example intentionally uses the current Java executable and separate arguments so it runs on Windows, Linux, or macOS without depending on shell commands like `grep`, `findstr`, or terminal pipe syntax.
 
-## 5. Xây dựng ProcessBuilder an toàn
+## 5. Building ProcessBuilder Safely
 
-Mỗi `ProcessBuilder` mô tả một lệnh độc lập. Nên truyền executable và từng đối số thành các phần tử riêng:
+Each `ProcessBuilder` describes an independent command. Pass the executable and each argument as separate elements:
 
 ```java
 ProcessBuilder builder = new ProcessBuilder(
@@ -214,17 +214,17 @@ ProcessBuilder builder = new ProcessBuilder(
 );
 ```
 
-Không ghép toàn bộ lệnh thành một chuỗi rồi giả định Java tự phân tích dấu cách, dấu nháy hoặc ký tự pipe. `ProcessBuilder` không tự chạy shell; shell chỉ được chạy nếu chính bạn chọn shell làm executable và truyền script cho nó.
+Do not concatenate the entire command into a single string and assume Java will parse spaces, quotes, or pipe characters automatically. `ProcessBuilder` does not run a shell automatically; a shell is only run if you explicitly choose a shell as the executable and pass a script to it.
 
-Các thuộc tính hữu ích:
+Useful properties:
 
-- `directory(File)` đặt thư mục làm việc của tiến trình con. Nếu không cấu hình, tiến trình thường kế thừa thư mục làm việc hiện tại của JVM.
-- `environment()` trả về map môi trường có thể chỉnh sửa trước khi start. Chỉ đặt biến môi trường cần thiết và tránh ghi đè cấu hình hệ thống ngoài ý muốn.
-- `redirectInput`, `redirectOutput` và `redirectError` chọn nguồn/đích cho các luồng chuẩn khi redirect được phép.
-- `redirectErrorStream(true)` gộp stderr vào stdout của cùng tiến trình.
-- `command()` cho phép xem hoặc thay đổi danh sách executable và đối số trước khi khởi chạy.
+- `directory(File)` sets the child process's working directory. If unconfigured, the process normally inherits the JVM's current working directory.
+- `environment()` returns an environment map editable before starting. Set only necessary environment variables and avoid unintentionally overriding system configuration.
+- `redirectInput`, `redirectOutput`, and `redirectError` choose the source/destination for standard streams where redirects are permitted.
+- `redirectErrorStream(true)` merges stderr into the same process's stdout.
+- `command()` allows viewing or modifying the executable and argument list before launching.
 
-Ví dụ đặt thư mục và biến môi trường:
+Example of setting working directory and environment variables:
 
 ```java
 ProcessBuilder builder = new ProcessBuilder(
@@ -237,93 +237,93 @@ builder.directory(workingDirectory.toFile());
 builder.environment().put("APP_MODE", "batch");
 ```
 
-Hãy kiểm tra executable có tồn tại và có quyền chạy trong môi trường triển khai. Đường dẫn tuyệt đối giúp giảm phụ thuộc vào PATH; nếu dùng tên executable ngắn, kết quả tìm kiếm phụ thuộc môi trường hệ điều hành.
+Verify that the executable exists and has execution permission in the deployment environment. Absolute paths reduce dependence on `PATH`; if using short executable names, lookup results depend on the operating system environment.
 
-## 6. Theo dõi tiến trình và exit code
+## 6. Tracking Processes and Exit Codes
 
-`startPipeline` trả về một `Process` cho mỗi builder. Không có một exit code tổng hợp đại diện cho cả pipeline. Mỗi tiến trình có thể kết thúc thành công hoặc thất bại độc lập.
+`startPipeline` returns one `Process` per builder. There is no composite exit code representing the entire pipeline. Each process can succeed or fail independently.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `waitFor()` | Chờ tiến trình kết thúc và trả exit code |
-| `waitFor(timeout, unit)` | Chờ tối đa thời gian chỉ định; trả `false` nếu hết thời gian mà tiến trình chưa kết thúc |
-| `exitValue()` | Lấy exit code nếu tiến trình đã kết thúc; nếu chưa, ném `IllegalThreadStateException` |
-| `isAlive()` | Kiểm tra tiến trình còn chạy hay không |
-| `destroy()` | Yêu cầu kết thúc tiến trình |
-| `destroyForcibly()` | Yêu cầu kết thúc cưỡng bức |
-| `onExit()` | Trả `CompletableFuture<Process>` hoàn tất khi tiến trình kết thúc |
+| `waitFor()` | Waits for the process to exit and returns the exit code |
+| `waitFor(timeout, unit)` | Waits up to the specified time; returns `false` if time expires before the process exits |
+| `exitValue()` | Gets the exit code if the process has exited; otherwise throws `IllegalThreadStateException` |
+| `isAlive()` | Checks whether the process is still running |
+| `destroy()` | Requests process termination |
+| `destroyForcibly()` | Requests forcible termination |
+| `onExit()` | Returns `CompletableFuture<Process>` that completes when the process exits |
 
-Luôn kiểm tra tất cả tiến trình, không chỉ tiến trình cuối. Consumer có thể trả mã 0 dù producer đã lỗi sau khi gửi một phần dữ liệu; hoặc producer có thể thành công nhưng consumer thất bại khi lưu kết quả.
+Always check every process, not only the last process. The consumer can return code 0 even if the producer failed after sending partial data; or the producer can succeed while the consumer fails when saving results.
 
-Một quy tắc nghiệp vụ thường dùng là:
+A commonly used business rule is:
 
 ```java
 boolean success = processes.stream()
         .allMatch(process -> !process.isAlive() && process.exitValue() == 0);
 ```
 
-Đoạn mã này chỉ kiểm tra trạng thái sau khi đã chờ các tiến trình hoàn tất. Không gọi `exitValue()` trên tiến trình còn chạy.
+This snippet checks status only after waiting for all processes to finish. Do not call `exitValue()` on a process that is still running.
 
-## 7. Tránh deadlock khi đọc output và error
+## 7. Avoiding Deadlocks When Reading Output and Error
 
-Mỗi pipe có buffer hữu hạn. Nếu tiến trình con ghi nhiều dữ liệu hơn buffer mà JVM cha không đọc, tiến trình con có thể bị chặn khi ghi. Nếu tiến trình đó đang chặn pipeline phía sau, toàn bộ pipeline có thể đứng chờ.
+Each pipe has a finite buffer. If a child process writes more data than the buffer while the parent JVM does not read, the child process can block on write. If that process blocks the downstream pipeline, the entire pipeline can stall.
 
-Một số nguyên tắc:
+Some principles:
 
-- Đọc stdout của tiến trình cuối trong khi pipeline đang chạy hoặc redirect nó ra file nếu output lớn.
-- Nếu stderr đang là pipe, đọc stderr của từng tiến trình song song với việc đọc stdout. Không đợi pipeline kết thúc rồi mới đọc một luồng stderr có thể đã đầy buffer.
-- Nếu không cần phân tích stderr, có thể redirect sang file hoặc `Redirect.INHERIT`.
-- Không gom stderr vào stdout trừ khi tiến trình kế tiếp có thể chấp nhận dữ liệu log như dữ liệu đầu vào.
-- Tránh gọi `waitFor()` trên mọi tiến trình trước khi đọc các output có thể đầy buffer.
+- Read stdout of the final process while the pipeline is running, or redirect it to a file if the output is large.
+- If stderr is a pipe, read each process's stderr in parallel with reading stdout. Do not wait for the pipeline to finish before reading a stderr stream whose buffer may already be full.
+- If stderr analysis is not needed, redirect it to a file or `Redirect.INHERIT`.
+- Do not merge stderr into stdout unless the next process can accept log data as input data.
+- Avoid calling `waitFor()` on every process before reading outputs that can fill buffers.
 
-Ví dụ trên dùng stderr kế thừa và output cuối chỉ có một dòng nên việc đọc `readAllBytes()` là phù hợp. Với output lớn hoặc không giới hạn, nên xử lý theo buffer trong một thread/virtual thread hoặc redirect ra file, thay vì giữ toàn bộ nội dung trong heap.
+The example above uses inherited stderr and the final output is only one line, so `readAllBytes()` is appropriate. For large or unbounded output, process via streaming buffers in a thread/virtual thread or redirect to a file instead of keeping all content in heap memory.
 
-## 8. EOF, đóng pipe và luồng dữ liệu
+## 8. EOF, Closing Pipes, and Data Streams
 
-Một tiến trình đọc stdin thường tiếp tục chờ cho đến khi nhận EOF hoặc gặp lỗi. EOF trên pipe xuất hiện khi tất cả đầu ghi tương ứng đã đóng. Khi tiến trình trước kết thúc bình thường, hệ điều hành đóng stdout của nó và tiến trình sau có thể đọc đến EOF.
+A process reading stdin usually keeps waiting until it receives EOF or encounters an error. EOF on a pipe occurs when all corresponding writers have closed. When the preceding process exits normally, the operating system closes its stdout and the following process can read through to EOF.
 
-Nếu JVM cha ghi dữ liệu vào stdin của tiến trình đầu tiên thông qua `processes.get(0).getOutputStream()`, phải đóng stream đó khi đã gửi xong dữ liệu để tiến trình đầu nhận EOF:
+If the parent JVM writes data to the first process's stdin via `processes.get(0).getOutputStream()`, close that stream once all data has been sent so the first process receives EOF:
 
 ```java
 try (OutputStream input = processes.get(0).getOutputStream()) {
     input.write(payload);
 }
-// close() báo rằng JVM cha không gửi thêm dữ liệu cho stdin của tiến trình đầu.
+// close() signals that the parent JVM is sending no more data to the first process's stdin.
 ```
 
-Không đóng nhầm stream trung gian: các kết nối stdout/stdin giữa tiến trình được `startPipeline` quản lý. Đóng đầu vào của tiến trình đầu hoặc đầu ra của tiến trình cuối là quyết định của ứng dụng; các đầu nối nội bộ thuộc pipeline.
+Do not accidentally close intermediate streams: stdout/stdin connections between processes are managed by `startPipeline`. Closing the first process's input or the last process's output is the application's decision; internal connectors belong to the pipeline.
 
-Nếu chương trình sau cần xử lý dữ liệu theo từng dòng, giao thức hai bên phải thống nhất encoding, delimiter, framing và quy tắc kết thúc. Pipe truyền byte; nó không tự hiểu chuỗi UTF-8, dòng văn bản hay cấu trúc JSON.
+If the downstream program needs to process data line by line, both sides' protocol must agree on encoding, delimiters, framing, and termination rules. A pipe transmits bytes; it does not inherently understand UTF-8 strings, text lines, or JSON structures.
 
-## 9. Lỗi khi khởi chạy và lỗi khi pipeline đang chạy
+## 9. Errors at Launch and Errors While the Pipeline Is Running
 
-Có hai giai đoạn lỗi khác nhau.
+There are two distinct error phases.
 
-**Lỗi khi khởi chạy**
+**Errors at launch**
 
-`startPipeline` có thể ném `IOException` nếu một tiến trình không thể được tạo, chẳng hạn executable không tồn tại hoặc hệ điều hành từ chối khởi chạy. Nếu lỗi xảy ra sau khi một số tiến trình đã được khởi chạy, các tiến trình đã tạo sẽ bị hủy cưỡng bức để tránh để lại một phần pipeline chạy nền.
+`startPipeline` can throw `IOException` if a process cannot be created, for example if an executable does not exist or the operating system refuses to launch it. If an error occurs after some processes have already started, the already-created processes are forcibly destroyed to avoid leaving a partial pipeline running in the background.
 
-Cấu hình redirect không hợp lệ có thể dẫn đến `IllegalArgumentException`; danh sách hoặc phần tử null có thể dẫn đến `NullPointerException`. Kiểm tra cấu hình builder trước khi khởi chạy để lỗi dễ chẩn đoán.
+Invalid redirect configurations can result in `IllegalArgumentException`; a null list or null element can result in `NullPointerException`. Validate builder configurations before starting so errors are easy to diagnose.
 
-**Lỗi sau khi pipeline đã chạy**
+**Errors after the pipeline is running**
 
-Khi phương thức đã trả về danh sách `Process`, lỗi runtime của một chương trình thường được thể hiện qua exit code khác 0, stderr hoặc việc pipeline bị đóng. `startPipeline` không tự biến exit code khác 0 thành ngoại lệ Java và cũng không tự rollback dữ liệu mà các chương trình đã xử lý.
+Once the method has returned the `List<Process>`, runtime errors in a program are typically indicated through a non-zero exit code, stderr, or the pipe closing. `startPipeline` does not automatically convert non-zero exit codes into Java exceptions, nor does it automatically roll back data already processed by the programs.
 
-Ứng dụng cần:
+The application needs to:
 
-1. Đọc stderr hoặc log của từng tiến trình để có thông tin chẩn đoán.
-2. Chờ và kiểm tra exit code của từng tiến trình.
-3. Khi một bước thất bại, quyết định dừng các tiến trình còn lại hay để chúng kết thúc tự nhiên.
-4. Đóng các stream do ứng dụng sở hữu.
-5. Xác định output có phải dữ liệu hoàn chỉnh không trước khi công bố cho bước tiếp theo của nghiệp vụ.
+1. Read stderr or logs of each process for diagnostic information.
+2. Wait for and check the exit code of every process.
+3. When one step fails, decide whether to stop the remaining processes or let them finish naturally.
+4. Close streams owned by the application.
+5. Determine whether the output is complete data before publishing it to the next business step.
 
-Không mặc định rằng tiến trình cuối trả mã 0 nghĩa là mọi tiến trình trước đó đều thành công. Cũng không giả định dữ liệu chưa được chuyển chỉ vì một tiến trình trả mã lỗi; tiến trình có thể đã ghi một phần trước khi thất bại.
+Do not assume that the last process returning code 0 means all preceding processes succeeded. Also do not assume no data was transferred just because a process returned an error code; the process may have written partial output before failing.
 
-## 10. Timeout và dừng pipeline
+## 10. Timeouts and Stopping a Pipeline
 
-Một tiến trình có thể treo do chờ input, deadlock nội bộ hoặc chương trình con không phản hồi. Dùng `waitFor(timeout, unit)` để đặt giới hạn chờ:
+A process can hang due to waiting for input, internal deadlock, or an unresponsive child program. Use `waitFor(timeout, unit)` to set a waiting limit:
 
 ```java
 if (!process.waitFor(30, TimeUnit.SECONDS)) {
@@ -335,50 +335,50 @@ if (!process.waitFor(30, TimeUnit.SECONDS)) {
 }
 ```
 
-Với pipeline, phải áp dụng chính sách timeout cho toàn bộ nhóm tiến trình. Khi một tiến trình thất bại hoặc hết hạn, các tiến trình còn lại có thể đang chờ dữ liệu từ nó. Dừng chúng theo thứ tự và chính sách phù hợp; sau đó chờ chúng kết thúc để thu hồi tài nguyên.
+With a pipeline, a timeout policy must apply across the entire group of processes. When one process fails or times out, the remaining processes may be waiting for data from it. Stop them in an appropriate order and policy; then wait for them to exit to reclaim resources.
 
-Nếu thread đang chờ bằng `waitFor()` bị interrupt, `InterruptedException` được ném. Nên khôi phục interrupt flag khi truyền lỗi lên tầng gọi và thực hiện cleanup các tiến trình mà ứng dụng sở hữu.
+If a thread waiting in `waitFor()` is interrupted, `InterruptedException` is thrown. Restore the interrupt flag when propagating the error to the caller and perform cleanup of processes owned by the application.
 
-`destroy()` là yêu cầu kết thúc thông thường; tiến trình có thể không dừng ngay. `destroyForcibly()` yêu cầu kết thúc cưỡng bức, nhưng không phải rollback những file hoặc dữ liệu đã được ghi trước đó.
+`destroy()` is a normal termination request; the process may not stop immediately. `destroyForcibly()` requests forcible termination, yet it does not roll back files or data already written beforehand.
 
-## 11. Khi nào nên dùng startPipeline?
+## 11. When Should You Use startPipeline?
 
-Dùng `startPipeline` khi:
+Use `startPipeline` when:
 
-- Có nhiều executable độc lập đã được thiết kế để trao đổi dữ liệu qua stdin/stdout.
-- Dữ liệu có thể truyền tuần tự qua pipe, không cần ứng dụng giữ toàn bộ kết quả trung gian trong bộ nhớ.
-- Cần kết hợp công cụ hệ điều hành với ứng dụng Java.
-- Mỗi bước có thể được theo dõi riêng qua `Process`, stderr và exit code.
+- Multiple independent executables are already designed to exchange data via stdin/stdout.
+- Data can flow sequentially through pipes without the application needing to hold all intermediate results in memory.
+- Operating system tools need to be combined with a Java application.
+- Each step can be monitored individually via `Process`, stderr, and exit code.
 
-Cân nhắc cách khác khi:
+Consider alternatives when:
 
-- Các bước chỉ là xử lý dữ liệu trong JVM: Java collection, Stream API hoặc một pipeline xử lý nội bộ thường đơn giản hơn.
-- Cần giao thức trao đổi phức tạp hai chiều giữa nhiều tiến trình: socket hoặc IPC chuyên dụng có thể dễ kiểm soát hơn.
-- Cần lưu checkpoint, retry từng bản ghi hoặc đảm bảo exactly-once: pipe đơn thuần không cung cấp các đảm bảo đó.
-- Các tiến trình cần truyền dữ liệu nhị phân có cấu trúc: hãy định nghĩa framing, length prefix, version và encoding rõ ràng.
+- The steps are purely in-JVM data processing: Java collections, the Stream API, or an internal processing pipeline is usually simpler.
+- Complex bidirectional exchange protocols between multiple processes are needed: sockets or dedicated IPC may be easier to control.
+- Checkpointing, per-record retries, or exactly-once guarantees are required: plain pipes do not provide those guarantees.
+- Processes need to transfer structured binary data: define explicit framing, length prefixes, versioning, and encoding.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-- **Cho rằng startPipeline chạy shell command:** phương thức khởi chạy executable theo từng builder; ký tự `|` không tự tạo pipe nếu không có shell.
-- **Chỉ kiểm tra tiến trình cuối:** cần kiểm tra exit code của mọi tiến trình trong pipeline.
-- **Không đọc stdout cuối hoặc stderr:** buffer đầy có thể làm tiến trình con bị chặn.
-- **Gộp stderr vào stdout tùy tiện:** log lỗi có thể bị chuyển thành dữ liệu đầu vào của tiến trình sau.
-- **Redirect stdin/stdout ở tiến trình giữa:** các đầu nối giữa pipeline phải được giữ cho pipe nội bộ.
-- **Chờ tiến trình trước khi đọc output lớn:** có thể deadlock khi pipe buffer đầy.
-- **Không đóng stdin của tiến trình đầu:** tiến trình đọc stdin có thể chờ EOF vô thời hạn.
-- **Retry toàn bộ pipeline sau lỗi:** một phần dữ liệu có thể đã được xử lý; cần thiết kế idempotency hoặc checkpoint ở tầng ứng dụng.
-- **Bỏ qua timeout và cleanup:** tiến trình còn sống có thể giữ tài nguyên hoặc tiếp tục thay đổi dữ liệu sau khi JVM cha đã báo lỗi.
+- **Assuming `startPipeline` runs shell commands:** the method launches an executable per builder; the `|` character does not create a pipe without a shell.
+- **Checking only the last process:** you must check the exit code of every process in the pipeline.
+- **Not reading the final stdout or stderr:** full buffers can cause child processes to block.
+- **Merging stderr into stdout indiscriminately:** error logs can be passed as input data to the next process.
+- **Redirecting stdin/stdout on intermediate processes:** intermediate pipeline connectors must be reserved for internal pipes.
+- **Waiting on processes before reading large outputs:** can deadlock when pipe buffers fill up.
+- **Not closing the first process's stdin:** a process reading stdin may wait for EOF indefinitely.
+- **Retrying the entire pipeline after an error:** partial data may already have been processed; design idempotency or checkpointing at the application layer.
+- **Ignoring timeouts and cleanup:** live processes can retain resources or continue mutating data after the parent JVM has reported an error.
 
-## 13. Checklist trước khi chạy pipeline
+## 13. Pre-Run Pipeline Checklist
 
-- Danh sách builder có đúng thứ tự producer → transformer → consumer không?
-- Mỗi executable, đối số, thư mục làm việc và biến môi trường đã được xác định rõ chưa?
-- Redirect stdin/stdout chỉ được đặt ở các đầu ngoài của pipeline chưa?
-- stderr được tách, kế thừa hay gộp vào stdout theo đúng nhu cầu chưa?
-- JVM cha có đọc output và error đủ nhanh để tránh pipe buffer bị đầy không?
-- Có kiểm tra exit code của tất cả tiến trình không?
-- Có timeout và chiến lược dừng/cleanup khi một bước thất bại không?
-- Giao thức dữ liệu có quy định encoding, framing, EOF và cách xử lý dữ liệu một phần không?
-- Có cơ chế tránh xử lý trùng khi cần retry sau lỗi không?
+- Is the builder list in the correct producer → transformer → consumer order?
+- Are each executable, its arguments, working directory, and environment variables clearly specified?
+- Are stdin/stdout redirects placed only at the outer ends of the pipeline?
+- Is stderr separated, inherited, or merged into stdout as needed?
+- Does the parent JVM read output and error fast enough to prevent pipe buffers from filling?
+- Are the exit codes of all processes checked?
+- Is there a timeout and a stop/cleanup strategy when a step fails?
+- Does the data protocol specify encoding, framing, EOF, and partial-data handling?
+- Is there a mechanism to avoid duplicate processing when retrying after an error?
 
-`ProcessBuilder.startPipeline` từ Java 9 giúp kết nối nhiều tiến trình qua stdin/stdout bằng pipe do Java thiết lập. API trả về từng `Process` để ứng dụng kiểm soát vòng đời và kết quả của từng bước. Pipeline đáng tin cậy cần quản lý cả stdout, stderr, EOF, timeout, exit code và dữ liệu đã chuyển một phần; bản thân việc nối pipe không thay thế các chính sách lỗi và tính toàn vẹn dữ liệu của ứng dụng.
+`ProcessBuilder.startPipeline` from Java 9 helps connect multiple processes via stdin/stdout using pipes established by Java. The API returns each `Process` so the application controls the lifecycle and outcome of every step. A reliable pipeline must manage stdout, stderr, EOF, timeouts, exit codes, and partially transferred data; pipe connection itself does not replace application-level error policies and data integrity.

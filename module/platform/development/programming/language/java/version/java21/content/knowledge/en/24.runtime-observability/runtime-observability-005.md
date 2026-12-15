@@ -1,48 +1,48 @@
-# Phân biệt số virtual thread với số platform thread trong metrics
+# Distinguishing Virtual Thread Counts from Platform Thread Counts in Metrics
 
-## Mục tiêu
+## Objectives
 
-Từ Java 21, ứng dụng có thể tạo rất nhiều virtual thread để xử lý các tác vụ blocking I/O. Khi quan sát runtime, số virtual thread có thể lớn hơn nhiều so với số platform thread. Hai con số này mô tả những đối tượng và tài nguyên khác nhau, vì vậy không thể dùng metric platform thread để suy ra số virtual thread đang hoạt động.
+Starting in Java 21, applications can create very large numbers of virtual threads to handle blocking I/O tasks. When observing runtime behavior, the virtual thread count can be far higher than the platform thread count. These two numbers describe different entities and resources, so platform thread metrics cannot be used to deduce the number of active virtual threads.
 
-Java Management API `ThreadMXBean` cung cấp các số liệu về **platform thread**. Virtual thread cần được quan sát bằng các cách khác, chẳng hạn instrument task do ứng dụng sở hữu, Java Flight Recorder (JFR) và thread dump hỗ trợ virtual thread. Bài học này giải thích phạm vi của từng nguồn dữ liệu, cách tạo metric có ý nghĩa và cách tránh diễn giải sai số liệu trong production.
+The Java Management API `ThreadMXBean` provides figures for **platform threads**. Virtual threads must be observed through other means, such as instrumenting application-owned tasks, Java Flight Recorder (JFR), and thread dumps that support virtual threads. This lesson explains the scope of each data source, how to create meaningful metrics, and how to avoid misinterpreting numbers in production.
 
-## 1. Platform thread và virtual thread là hai lớp khác nhau
+## 1. Platform threads and virtual threads are two different layers
 
-Platform thread là thread được JVM ánh xạ trực tiếp với thread của hệ điều hành. Virtual thread là thread được JVM quản lý và được lập lịch chạy trên platform thread, thường gọi là *carrier thread*.
+A platform thread is a thread mapped directly by the JVM to an operating system thread. A virtual thread is a thread managed by the JVM and scheduled to run on a platform thread, often called a *carrier thread*.
 
-Khi virtual thread thực hiện thao tác blocking được hỗ trợ, JVM có thể tạm tháo virtual thread khỏi carrier. Carrier thread sau đó có thể chạy virtual thread khác. Khi thao tác chờ hoàn tất, virtual thread được lập lịch tiếp tục thực thi.
+When a virtual thread performs a supported blocking operation, the JVM can temporarily unmount the virtual thread from its carrier. The carrier thread can then run another virtual thread. When the wait operation completes, the virtual thread is scheduled to resume execution.
 
-Vì vậy, tại một thời điểm:
+Therefore, at a given point in time:
 
-- Một ứng dụng có thể có hàng chục nghìn virtual thread đang sống hoặc chờ I/O.
-- Chỉ một số lượng nhỏ hơn platform thread/carrier thread được dùng để thực thi chúng.
-- Nhiều virtual thread có thể lần lượt sử dụng cùng một carrier thread.
-- Số platform thread không cho biết có bao nhiêu virtual thread đang chờ, đang chạy hoặc đã hoàn tất.
+- An application can have tens of thousands of virtual threads alive or waiting on I/O.
+- Only a smaller number of platform threads/carrier threads are used to execute them.
+- Many virtual threads can take turns using the same carrier thread.
+- The platform thread count does not tell how many virtual threads are waiting, running, or completed.
 
-Ví dụ, một service có 12.000 virtual thread đang xử lý request không có nghĩa JVM phải tạo 12.000 OS thread. Ngược lại, thấy 80 platform thread cũng không có nghĩa ứng dụng chỉ có 80 tác vụ đồng thời.
+For example, a service with 12,000 virtual threads processing requests does not mean the JVM had to create 12,000 OS threads. Conversely, seeing 80 platform threads does not mean the application only has 80 concurrent tasks.
 
-Khi đọc metrics, cũng cần phân biệt ba trạng thái:
+When reading metrics, also distinguish three states:
 
-- **Live virtual thread:** đã được start và chưa kết thúc; bao gồm cả thread đang chờ I/O hoặc đang chờ đồng bộ.
-- **Mounted virtual thread:** hiện đang chạy trên một carrier platform thread.
-- **Unmounted virtual thread:** vẫn còn sống nhưng tạm thời không chiếm carrier, chẳng hạn đang chờ một thao tác blocking được hỗ trợ.
+- **Live virtual thread:** has been started and has not terminated; includes threads waiting on I/O or synchronization.
+- **Mounted virtual thread:** currently running on a carrier platform thread.
+- **Unmounted virtual thread:** still alive but temporarily not occupying a carrier, such as while waiting on a supported blocking operation.
 
-Vì vậy, số live virtual thread không phải số thread đang dùng CPU. Số mounted virtual thread tại một thời điểm cũng không phải tổng số virtual thread đang sống.
+Thus, the live virtual thread count is not the number of threads using CPU. The mounted virtual thread count at a single point in time is also not the total number of live virtual threads.
 
-## 2. `ThreadMXBean` đo platform thread
+## 2. `ThreadMXBean` measures platform threads
 
-`java.lang.management.ThreadMXBean` là nguồn metric tiêu chuẩn cho thread trong JVM. Các phương thức đếm thread của bean này đo **platform thread**, không đếm virtual thread như từng thread độc lập.
+`java.lang.management.ThreadMXBean` is the standard metric source for threads in the JVM. This bean's thread-counting methods measure **platform threads** and do not count virtual threads as individual threads.
 
-Các số liệu thường dùng:
+Commonly used metrics:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getThreadCount()` | Số platform thread đang sống |
-| `getPeakThreadCount()` | Số platform thread sống cao nhất kể từ khi JVM khởi động hoặc lần reset peak gần nhất |
-| `getTotalStartedThreadCount()` | Tổng số platform thread đã được tạo và khởi chạy kể từ khi JVM khởi động |
-| `getDaemonThreadCount()` | Số platform thread daemon đang sống |
+| `getThreadCount()` | Number of live platform threads |
+| `getPeakThreadCount()` | Peak number of live platform threads since JVM startup or the last peak reset |
+| `getTotalStartedThreadCount()` | Total number of platform threads created and started since JVM startup |
+| `getDaemonThreadCount()` | Number of live daemon platform threads |
 
-Có thể đọc các số liệu này bằng `ManagementFactory`:
+You can read these figures using `ManagementFactory`:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -62,44 +62,44 @@ class PlatformThreadMetrics {
 }
 ```
 
-Các giá trị trên hữu ích để theo dõi worker pool, carrier và các thread hệ thống của JVM. Tuy nhiên, `getThreadCount()` không phải số lượng virtual thread đang sống và `getTotalStartedThreadCount()` không phải tổng số virtual thread đã được tạo.
+The values above are useful for monitoring worker pools, carriers, and JVM system threads. However, `getThreadCount()` is not the number of live virtual threads, and `getTotalStartedThreadCount()` is not the total number of virtual threads created.
 
-## 3. Carrier thread cũng là platform thread
+## 3. Carrier threads are also platform threads
 
-Virtual thread chạy trên carrier platform thread. Vì carrier là platform thread, chúng thuộc phạm vi đếm platform thread của `ThreadMXBean` khi đang sống. Nhưng `ThreadMXBean` không cung cấp một bộ đếm riêng cho biết trong tổng platform thread có bao nhiêu thread là carrier của virtual-thread scheduler.
+Virtual threads run on carrier platform threads. Because carriers are platform threads, they fall within `ThreadMXBean`'s platform thread count while alive. However, `ThreadMXBean` does not provide a separate counter indicating how many of the total platform threads are carriers of the virtual-thread scheduler.
 
-Tổng platform thread của JVM còn có thể bao gồm:
+The JVM's total platform thread count may also include:
 
-- Platform thread do ứng dụng tự tạo.
-- Worker thread của executor dùng platform thread.
-- Carrier thread của virtual-thread scheduler.
-- Thread phục vụ GC, JIT compiler, service và các hoạt động nội bộ khác của JVM.
+- Platform threads created directly by the application.
+- Worker threads of executors using platform threads.
+- Carrier threads of the virtual-thread scheduler.
+- Threads serving GC, the JIT compiler, service tasks, and other internal JVM activities.
 
-Vì vậy, không lấy `getThreadCount()` làm số carrier thread. Nếu cần hiểu scheduler, phải kết hợp cấu hình scheduler, thread dump, JFR và dữ liệu runtime tương ứng.
+Therefore, do not take `getThreadCount()` as the carrier thread count. If you need to understand the scheduler, combine scheduler configuration, thread dumps, JFR, and corresponding runtime data.
 
-Hai system property thường liên quan đến virtual-thread scheduler là:
+Two system properties commonly associated with the virtual-thread scheduler are:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `jdk.virtualThreadScheduler.parallelism` | Mức parallelism mục tiêu của scheduler, tức số carrier thread được duy trì để thực thi virtual thread |
-| `jdk.virtualThreadScheduler.maxPoolSize` | Giới hạn trên của số platform thread mà scheduler có thể dùng |
+| `jdk.virtualThreadScheduler.parallelism` | Target parallelism level of the scheduler, i.e., the number of carrier threads maintained to execute virtual threads |
+| `jdk.virtualThreadScheduler.maxPoolSize` | Upper limit on the number of platform threads the scheduler can use |
 
-Các property này điều chỉnh scheduler, không đặt giới hạn tổng số virtual thread hoặc số task ứng dụng được phép submit. Không suy ra số virtual thread đang sống từ giá trị `parallelism`.
+These properties tune the scheduler; they do not set a limit on total virtual threads or the number of tasks the application is allowed to submit. Do not deduce the number of live virtual threads from the `parallelism` value.
 
-## 4. Không dùng API đếm platform thread để đếm virtual thread
+## 4. Do not use platform-thread counting APIs to count virtual threads
 
-Một số API thread quen thuộc có phạm vi platform thread. Khi đọc metric hoặc viết công cụ quan sát, cần hiểu chính xác phạm vi của API:
+Several familiar thread APIs are scoped to platform threads. When reading metrics or writing observability tooling, understand the exact scope of each API:
 
-| API | Phạm vi quan sát trong Java 21 |
+| API | Observation scope in Java 21 |
 |---|---|
-| `ThreadMXBean.getThreadCount()` | Platform thread đang sống |
-| `ThreadMXBean.getPeakThreadCount()` | Peak platform thread |
-| `ThreadMXBean.getTotalStartedThreadCount()` | Tổng platform thread đã start |
-| `Thread.getAllStackTraces()` | Stack trace của các platform thread đang sống; không phải danh sách toàn bộ virtual thread |
-| `Thread.activeCount()` | Thread trong thread group hiện tại và các group con; không phải bộ đếm virtual thread toàn JVM |
-| `Thread.currentThread().isVirtual()` | Kiểm tra thread hiện tại có phải virtual thread hay không |
+| `ThreadMXBean.getThreadCount()` | Live platform threads |
+| `ThreadMXBean.getPeakThreadCount()` | Peak platform threads |
+| `ThreadMXBean.getTotalStartedThreadCount()` | Total started platform threads |
+| `Thread.getAllStackTraces()` | Stack traces of live platform threads; not a list of all virtual threads |
+| `Thread.activeCount()` | Threads in the current thread group and subgroups; not a JVM-wide virtual thread counter |
+| `Thread.currentThread().isVirtual()` | Checks whether the current thread is a virtual thread |
 
-Ví dụ sau chỉ kiểm tra loại thread đang chạy đoạn code:
+The following example only checks the kind of thread running the code:
 
 ```java
 class CurrentThreadKind {
@@ -111,27 +111,27 @@ class CurrentThreadKind {
 }
 ```
 
-`isVirtual()` hữu ích khi log hoặc instrument một task cụ thể. Nó không cung cấp phép đếm toàn cục. Không nên gọi `Thread.getAllStackTraces()` hoặc duyệt thread group rồi coi kết quả là tổng virtual thread.
+`isVirtual()` is useful when logging or instrumenting a specific task. It does not provide a global count. Do not call `Thread.getAllStackTraces()` or iterate over thread groups and treat the result as total virtual threads.
 
-## 5. Metric platform thread từ JMX và thư viện metrics
+## 5. Platform thread metrics from JMX and metrics libraries
 
-Các hệ thống monitoring thường lấy metric thread từ `ThreadMXBean` thông qua JMX hoặc thư viện như Micrometer. Những metric có tên gần giống `jvm.threads.live`, `jvm.threads.peak` hoặc `jvm.threads.started.total` thường phản ánh số liệu platform thread nếu nguồn là `ThreadMXBean`.
+Monitoring systems typically obtain thread metrics from `ThreadMXBean` via JMX or libraries such as Micrometer. Metrics with names like `jvm.threads.live`, `jvm.threads.peak`, or `jvm.threads.started.total` generally reflect platform thread figures if their source is `ThreadMXBean`.
 
-Không chỉ dựa vào tên metric. Hãy kiểm tra tài liệu hoặc implementation của exporter để xác định:
+Do not rely solely on metric names. Check the exporter's documentation or implementation to determine:
 
-- Metric lấy từ `ThreadMXBean` hay được instrument từ application task.
-- Giá trị là gauge (số hiện tại), counter (tổng tích lũy) hay peak.
-- Có bao gồm virtual thread hay không.
-- Có bao gồm daemon thread và JVM internal thread hay không.
-- Metric được lấy theo chu kỳ nào và có thể bỏ qua biến động ngắn hạn không.
+- Whether the metric comes from `ThreadMXBean` or is instrumented from application tasks.
+- Whether the value is a gauge (current count), counter (cumulative total), or peak.
+- Whether virtual threads are included.
+- Whether daemon threads and JVM internal threads are included.
+- At what interval the metric is scraped and whether short-term fluctuations might be missed.
 
-Trong dashboard, nên ghi rõ scope, ví dụ `platform_threads_live` thay vì một tên mơ hồ như `threads`. Nếu metric framework chỉ xuất metric platform thread, đừng đổi nhãn của nó thành `virtual_threads` bằng cấu hình dashboard.
+In dashboards, specify the scope clearly, such as `platform_threads_live` instead of an ambiguous name like `threads`. If the metrics framework only exports platform thread metrics, do not relabel them as `virtual_threads` in dashboard configuration.
 
-## 6. Instrument số task chạy trên virtual thread ở tầng ứng dụng
+## 6. Instrumenting task counts running on virtual threads at the application layer
 
-Java 21 không cung cấp một `ThreadMXBean` tương đương để lấy trực tiếp gauge toàn JVM về số virtual thread đang sống. Với workload do ứng dụng tạo bằng executor, có thể instrument vòng đời task để đo số task đang thực thi.
+Java 21 does not provide an equivalent to `ThreadMXBean` for obtaining a JVM-wide gauge of live virtual threads directly. For workloads created by the application using an executor, you can instrument the task lifecycle to measure executing tasks.
 
-Ví dụ dùng `LongAdder` và `AtomicLong`:
+Example using `LongAdder` and `AtomicLong`:
 
 ```java
 import java.util.concurrent.Callable;
@@ -185,15 +185,15 @@ class VirtualTaskMetrics {
 }
 ```
 
-Wrapper trên đo các task đã bắt đầu chạy qua `instrument()`, không đo mọi virtual thread trong JVM. Nếu ứng dụng có nhiều nguồn tạo virtual thread, cần instrument ở các ranh giới tương ứng hoặc dùng JFR để quan sát rộng hơn.
+The wrapper above measures tasks that have started executing via `instrument()`, not every virtual thread in the JVM. If the application has multiple sources creating virtual threads, instrument at the corresponding boundaries or use JFR for broader observation.
 
-`active` là gauge của task đang nằm trong thân callable. `started`, `completed` và `failed` là counter tích lũy. `peakActive` giữ giá trị đồng thời cao nhất kể từ khi ứng dụng khởi động. Trong ví dụ, `failed` đếm exception thoát khỏi callable; một task bị đánh dấu cancelled trước khi bắt đầu sẽ không chạy wrapper và không làm tăng `started` hoặc `completed`.
+`active` is a gauge of tasks currently inside the callable body. `started`, `completed`, and `failed` are cumulative counters. `peakActive` holds the highest concurrency since application startup. In this example, `failed` counts exceptions escaping the callable; a task marked cancelled before starting will not run the wrapper and will not increment `started` or `completed`.
 
-Nếu cần phân biệt cancellation, timeout và lỗi nghiệp vụ, hãy instrument các trạng thái đó ở tầng quản lý `Future` hoặc request. Không suy ra số task đã thực sự dừng chỉ từ việc `Future.cancel(true)` trả về thành công; task có thể chưa phản ứng với interrupt.
+If you need to distinguish cancellation, timeout, and business errors, instrument those states at the `Future` or request management layer. Do not deduce the number of tasks that have actually stopped solely from `Future.cancel(true)` returning true; a task may not have responded to interruption yet.
 
-## 7. Kết hợp instrument với virtual-thread-per-task executor
+## 7. Combining instrumentation with a virtual-thread-per-task executor
 
-Một executor tạo virtual thread cho mỗi task có thể bọc công việc trước khi submit:
+An executor that creates a virtual thread per task can wrap work before submission:
 
 ```java
 import java.util.concurrent.Executors;
@@ -222,37 +222,37 @@ class InstrumentedVirtualExecutor {
 }
 ```
 
-Ví dụ minh họa metric của các task do executor này sở hữu. `activeTasks()` có thể được export định kỳ dưới dạng gauge trong lúc tải đang chạy; sau khi executor đóng và toàn bộ task kết thúc, giá trị thường trở về 0.
+This example illustrates metrics for tasks owned by this executor. `activeTasks()` can be exported periodically as a gauge while load is running; after the executor closes and all tasks finish, the value normally returns to 0.
 
-Lưu ý rằng executor đóng trong try-with-resources sẽ chờ task hoàn tất. Nếu muốn dashboard quan sát trong lúc chạy, hãy export metric qua registry hoặc endpoint metrics của ứng dụng thay vì chỉ in số liệu sau khi executor đóng.
+Note that closing the executor in try-with-resources waits for tasks to complete. If you want a dashboard to observe values while running, export metrics via the application's metrics registry or endpoint instead of only printing numbers after the executor closes.
 
-## 8. Những giới hạn của application-level task metrics
+## 8. Limitations of application-level task metrics
 
-Metric do ứng dụng instrument có ý nghĩa rõ ràng nhưng không đồng nhất với tổng virtual thread toàn JVM:
+Application-instrumented metrics have clear meaning, but are not identical to total JVM-wide virtual threads:
 
-- Chỉ đếm task được bọc bởi instrumentation.
-- Không tự đếm virtual thread do framework, thư viện hoặc thành phần khác tạo.
-- Task đã submit nhưng chưa bắt đầu cần metric riêng nếu muốn đo số công việc chờ.
-- Task bị cancel trước khi wrapper chạy sẽ không xuất hiện trong `started`/`completed`.
-- Task đã nhận cancellation nhưng bỏ qua interrupt vẫn có thể còn hoạt động.
-- Một virtual thread có thể chạy nhiều đoạn code trong cùng task; số task active không phải số thread đang mounted trên carrier.
+- Only counts tasks wrapped by instrumentation.
+- Does not automatically count virtual threads created by frameworks, libraries, or other components.
+- Tasks submitted but not yet started require a separate metric if you want to measure queued work.
+- Tasks cancelled before the wrapper runs will not appear in `started`/`completed`.
+- Tasks that received cancellation but ignore interrupts may still remain active.
+- One virtual thread may execute multiple code segments within the same task; active task count is not the number of threads currently mounted on carriers.
 
-Vì thế, nên đặt tên metric theo đúng đối tượng đo, chẳng hạn `application_virtual_tasks_active`, thay vì khẳng định đó là tổng `jvm_virtual_threads_live`.
+Therefore, name metrics according to what they actually measure, such as `application_virtual_tasks_active`, rather than claiming it is the JVM-wide `jvm_virtual_threads_live`.
 
-## 9. Dùng JFR để quan sát vòng đời virtual thread
+## 9. Using JFR to observe virtual thread lifecycles
 
-Java Flight Recorder có các event phục vụ quan sát virtual thread, trong đó:
+Java Flight Recorder has events for observing virtual threads, including:
 
-| JFR event | Ý nghĩa |
+| JFR event | Meaning |
 |---|---|
-| `jdk.VirtualThreadStart` | Virtual thread bắt đầu |
-| `jdk.VirtualThreadEnd` | Virtual thread kết thúc |
-| `jdk.VirtualThreadPinned` | Virtual thread bị pin vào carrier trong một khoảng thời gian |
-| `jdk.VirtualThreadSubmitFailed` | Scheduler không thể submit virtual thread để thực thi |
+| `jdk.VirtualThreadStart` | Virtual thread starts |
+| `jdk.VirtualThreadEnd` | Virtual thread ends |
+| `jdk.VirtualThreadPinned` | Virtual thread is pinned to a carrier for a period of time |
+| `jdk.VirtualThreadSubmitFailed` | Scheduler could not submit the virtual thread for execution |
 
-Event start/end hữu ích để phân tích số lượng thread được tạo và kết thúc trong recording. Event pinned giúp điều tra trường hợp virtual thread không thể nhường carrier theo cơ chế bình thường. Event submit failed là tín hiệu cần điều tra scheduler hoặc áp lực tài nguyên.
+Start/end events are useful for analyzing the number of threads created and terminated within a recording. Pinned events help investigate cases where a virtual thread could not yield its carrier normally. Submit failed events signal the need to investigate the scheduler or resource pressure.
 
-Có thể bật các event bằng API JFR:
+These events can be enabled via the JFR API:
 
 ```java
 import java.nio.file.Path;
@@ -289,84 +289,84 @@ class VirtualThreadRecording {
 }
 ```
 
-Các event start/end cho phép phân tích vòng đời trong khoảng recording. Tuy nhiên, chênh lệch giữa số start và end trong một recording bất kỳ không tự động bằng số virtual thread đang sống tại thời điểm kết thúc: có thể có thread được tạo trước khi recording bắt đầu hoặc kết thúc sau khi recording dừng.
+Start/end events enable lifecycle analysis during the recording window. However, the difference between start and end counts in an arbitrary recording does not automatically equal the number of live virtual threads at the end time: threads may have been created before the recording started or finish after the recording stopped.
 
-Để tính live count từ event, cần một cửa sổ quan sát có baseline hợp lệ hoặc theo dõi đầy đủ vòng đời từ lúc bắt đầu. Với dashboard liên tục, application-level gauge thường phù hợp hơn cho task do ứng dụng quản lý; JFR phù hợp hơn cho điều tra chi tiết và đối chiếu hành vi runtime.
+To compute live counts from events, you need an observation window with a valid baseline or full lifecycle tracking from startup. For continuous dashboards, application-level gauges are generally more suitable for application-managed tasks; JFR is better suited for detailed investigation and runtime behavior correlation.
 
-## 10. Kiểm tra thread dump có virtual thread
+## 10. Inspecting thread dumps with virtual threads
 
-Thread dump truyền thống và các API đếm thread không phải lúc nào cũng thể hiện virtual thread. Trên JDK 21, dùng lệnh `jcmd` `Thread.dump_to_file` để tạo thread dump hỗ trợ virtual thread:
+Traditional thread dumps and thread-counting APIs do not always show virtual threads. On JDK 21, use the `jcmd` `Thread.dump_to_file` command to generate a thread dump with virtual thread support:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=json virtual-threads.json
 ```
 
-Thay `<pid>` bằng process ID của JVM cần kiểm tra. Định dạng JSON hữu ích khi cần phân tích bằng công cụ hoặc script. Thread dump là snapshot phục vụ chẩn đoán, không phải metric liên tục; tạo dump quá thường xuyên hoặc dump rất lớn cũng có chi phí I/O và xử lý.
+Replace `<pid>` with the process ID of the JVM to inspect. The JSON format is useful when analysis via tools or scripts is needed. A thread dump is a diagnostic snapshot, not a continuous metric; taking dumps too frequently or taking very large dumps also incurs I/O and processing costs.
 
-Khi điều tra, kết hợp thread dump với JFR và application metrics để trả lời:
+During an investigation, combine thread dumps with JFR and application metrics to answer:
 
-- Có bao nhiêu virtual thread đang chờ hoặc đang thực thi tại thời điểm snapshot?
-- Chúng đang chờ I/O, monitor, semaphore hay một dependency nào?
-- Carrier/platform thread có đang bận, bị pin hoặc thiếu khả năng lập lịch không?
-- Số task active có tương ứng với số request đang được xử lý không?
+- How many virtual threads are waiting or executing at the snapshot time?
+- Are they waiting on I/O, a monitor, a semaphore, or a dependency?
+- Are carrier/platform threads busy, pinned, or unable to schedule?
+- Does the active task count match the number of requests being processed?
 
-Không dùng một thread dump đơn lẻ để kết luận xu hướng dài hạn. Hãy lấy snapshot tại các thời điểm có tải bình thường và khi latency tăng để so sánh.
+Do not use a single thread dump to conclude long-term trends. Capture snapshots during normal load and when latency increases to compare.
 
-## 11. Quan sát pinning và scheduler pressure trên Java 21
+## 11. Observing pinning and scheduler pressure on Java 21
 
-Trên Java 21, một virtual thread có thể bị pin vào carrier trong một số tình huống, chẳng hạn blocking khi đang giữ monitor của `synchronized` hoặc khi thực hiện một số native/foreign call. Khi bị pin, virtual thread không thể nhường carrier như trường hợp blocking I/O thông thường.
+On Java 21, a virtual thread can be pinned to its carrier in certain situations, such as blocking while holding a `synchronized` monitor or executing certain native/foreign calls. When pinned, the virtual thread cannot yield its carrier as in normal blocking I/O.
 
-JFR event `jdk.VirtualThreadPinned` giúp tìm các khoảng pin đủ dài theo threshold đã cấu hình. Khi điều tra, xem stack trace và call path để xác định đoạn code gây pinning; sau đó đánh giá có thể thu hẹp vùng `synchronized`, tránh blocking khi giữ monitor hoặc thay đổi cách gọi native hay không.
+The JFR event `jdk.VirtualThreadPinned` helps locate pinning intervals long enough to meet the configured threshold. During investigation, inspect the stack trace and call path to identify the code causing pinning; then evaluate whether the `synchronized` region can be narrowed, blocking while holding the monitor can be avoided, or the native call pattern can be changed.
 
-Đây là lưu ý theo phiên bản: JDK 24 đã thay đổi hành vi monitor để virtual thread không còn bị pin chỉ vì blocking trong `synchronized` như ở Java 21. Vì bài học thuộc runtime Java 21, cần giữ phân biệt này khi đọc dữ liệu; không áp dụng kết luận pinning của Java 21 cho mọi JDK mới hơn. Native/foreign code và các nguyên nhân pinning khác vẫn cần được đánh giá theo đúng phiên bản.
+Note the version-specific detail: JDK 24 changed monitor behavior so that virtual threads are no longer pinned solely by blocking inside `synchronized` as in Java 21. Because this lesson targets the Java 21 runtime, preserve this distinction when reading data; do not apply Java 21 pinning conclusions to all newer JDKs. Native/foreign code and other pinning causes still need to be evaluated for the exact version.
 
-Không kết luận scheduler bị thiếu carrier chỉ vì số virtual thread lớn. Hãy kiểm tra event pinning, submit failure, CPU saturation, blocking call path và thời gian chờ thực tế. Số virtual thread đang sống cao có thể là trạng thái bình thường của một ứng dụng I/O-bound.
+Do not conclude the scheduler lacks carriers simply because the virtual thread count is large. Inspect pinning events, submit failures, CPU saturation, blocking call paths, and actual wait times. A high live virtual thread count can be a normal state for an I/O-bound application.
 
-## 12. Thiết kế dashboard với metric có phạm vi rõ ràng
+## 12. Designing dashboards with clearly scoped metrics
 
-Một dashboard hữu ích nên tách metric platform thread khỏi metric task/virtual thread. Ví dụ:
+A useful dashboard should separate platform thread metrics from task/virtual thread metrics. For example:
 
-| Metric gợi ý | Loại | Nguồn | Diễn giải |
+| Suggested metric | Type | Source | Interpretation |
 |---|---|---|---|
-| `jvm_platform_threads_live` | Gauge | `ThreadMXBean.getThreadCount()` | Platform thread đang sống |
-| `jvm_platform_threads_peak` | Gauge | `ThreadMXBean.getPeakThreadCount()` | Peak platform thread |
-| `jvm_platform_threads_started_total` | Counter | `ThreadMXBean.getTotalStartedThreadCount()` | Tổng platform thread đã start |
-| `app_virtual_tasks_active` | Gauge | Application instrumentation | Task đã bắt đầu và chưa kết thúc trong phạm vi được instrument |
-| `app_virtual_tasks_started_total` | Counter | Application instrumentation | Task được instrument đã bắt đầu |
-| `app_virtual_tasks_completed_total` | Counter | Application instrumentation | Task được instrument đã thoát wrapper |
-| `app_virtual_tasks_failed_total` | Counter | Application instrumentation | Task kết thúc bằng exception trong wrapper |
-| `jfr_virtual_thread_pinned_events` | Counter/analysis | JFR | Số event pinning được ghi nhận trong cửa sổ quan sát |
+| `jvm_platform_threads_live` | Gauge | `ThreadMXBean.getThreadCount()` | Live platform threads |
+| `jvm_platform_threads_peak` | Gauge | `ThreadMXBean.getPeakThreadCount()` | Peak platform threads |
+| `jvm_platform_threads_started_total` | Counter | `ThreadMXBean.getTotalStartedThreadCount()` | Total started platform threads |
+| `app_virtual_tasks_active` | Gauge | Application instrumentation | Tasks started and not yet finished within the instrumented scope |
+| `app_virtual_tasks_started_total` | Counter | Application instrumentation | Instrumented tasks started |
+| `app_virtual_tasks_completed_total` | Counter | Application instrumentation | Instrumented tasks exited wrapper |
+| `app_virtual_tasks_failed_total` | Counter | Application instrumentation | Tasks ended with an exception inside wrapper |
+| `jfr_virtual_thread_pinned_events` | Counter/analysis | JFR | Number of pinning events recorded in the observation window |
 
-Tên metric ở bảng là tên gợi ý, không phải tên bắt buộc của JDK. Khi tích hợp Micrometer, OpenTelemetry hoặc hệ thống monitoring khác, hãy giữ metadata mô tả scope và nguồn dữ liệu.
+The metric names in the table are suggested names, not mandatory JDK names. When integrating with Micrometer, OpenTelemetry, or another monitoring system, preserve metadata describing the scope and data source.
 
-Không gắn thread ID, thread name, request ID hoặc user ID làm label metric. Các label có cardinality cao có thể làm hệ thống metrics tốn bộ nhớ và khó truy vấn. Dùng trace/log để điều tra từng request; dùng metric tổng hợp để quan sát xu hướng.
+Do not attach thread ID, thread name, request ID, or user ID as metric labels. High-cardinality labels can cause the metrics system to consume excessive memory and become hard to query. Use traces/logs to investigate individual requests; use aggregated metrics to observe trends.
 
-## 13. Cách đọc các tổ hợp metric thường gặp
+## 13. Reading common metric combinations
 
-| Quan sát | Diễn giải có thể | Cần kiểm tra thêm |
+| Observation | Possible interpretation | What to check further |
 |---|---|---|
-| Virtual task active tăng, platform thread gần ổn định | Nhiều task đang chờ I/O hoặc được multiplex trên carrier | Dependency latency, số task chờ, heap và timeout |
-| Platform thread tăng mạnh, virtual task không tăng tương ứng | Có thể tạo nhiều platform thread, executor riêng hoặc thread hệ thống tăng | Thread dump, thread factory và pool configuration |
-| Virtual task active cao, throughput không tăng | Dependency bão hòa, admission quá rộng hoặc task chờ lâu | Semaphore/connection pool wait, queue time, request p99 |
-| Platform thread gần scheduler parallelism, pinning events tăng | Carrier có thể bị giữ bởi đoạn code pinning | JFR stack trace, synchronized/native call path trên Java 21 |
-| Started tăng nhanh nhưng completed tăng chậm | Task đang tích tụ, bị block hoặc xử lý lâu | Active gauge, task duration, timeout và cancellation |
-| JFR start/end nhiều nhưng application gauge thấp | Có thể có virtual thread do framework/thư viện tạo ngoài vùng instrument | JFR stack trace và ranh giới instrument |
+| Active virtual tasks increase, platform threads stay nearly steady | Many tasks waiting on I/O or multiplexed onto carriers | Dependency latency, waiting task count, heap, and timeouts |
+| Platform threads increase sharply, virtual tasks do not increase correspondingly | May be creating many platform threads, separate executors, or system threads growing | Thread dump, thread factory, and pool configuration |
+| Active virtual tasks high, throughput does not increase | Dependency saturated, admission too wide, or tasks waiting long | Semaphore/connection pool waits, queue time, request p99 |
+| Platform threads near scheduler parallelism, pinning events increase | Carriers may be held by pinning code | JFR stack traces, synchronized/native call paths on Java 21 |
+| Started increases rapidly, completed increases slowly | Tasks are accumulating, blocked, or processing slowly | Active gauge, task duration, timeouts, and cancellation |
+| JFR start/end high, application gauge low | There may be virtual threads created by frameworks/libraries outside the instrumented region | JFR stack traces and instrumentation boundaries |
 
-Các tổ hợp này là tín hiệu điều tra, không phải kết luận tự động. Hãy đối chiếu cùng thời điểm với latency, throughput, CPU, heap và dependency metrics.
+These combinations are investigation signals, not automatic conclusions. Correlate them at the same timestamps with latency, throughput, CPU, heap, and dependency metrics.
 
-## 14. Checklist trước khi đưa metrics vào production
+## 14. Production metrics checklist
 
-1. Metric thread hiện tại có ghi rõ platform thread hay virtual thread không?
-2. Các metric `ThreadMXBean` có được đặt tên và mô tả đúng là platform thread không?
-3. Có phân biệt carrier platform thread với toàn bộ platform thread của JVM không?
-4. Virtual task metrics có định nghĩa rõ phạm vi task được instrument không?
-5. Có tách submitted, started, active, completed, failed và cancellation request khi nghiệp vụ cần không?
-6. JFR có bật đúng virtual-thread events cần quan sát không?
-7. Thread dump có được tạo bằng công cụ hỗ trợ virtual thread khi cần snapshot không?
-8. Pinning được diễn giải theo đúng phiên bản JDK đang chạy không?
-9. Dashboard có tránh label cardinality cao như thread ID và request ID không?
-10. Các metric thread có được đối chiếu với CPU, latency, throughput và dependency saturation không?
+1. Do current thread metrics clearly state platform threads vs. virtual threads?
+2. Are `ThreadMXBean` metrics named and described accurately as platform threads?
+3. Are carrier platform threads distinguished from total JVM platform threads?
+4. Do virtual task metrics clearly define the scope of instrumented tasks?
+5. Are submitted, started, active, completed, failed, and cancellation requests separated when business needs require?
+6. Does JFR enable the right virtual-thread events to observe?
+7. Are thread dumps generated using a virtual-thread-aware tool when snapshots are needed?
+8. Is pinning interpreted according to the exact JDK version running?
+9. Does the dashboard avoid high-cardinality labels such as thread ID and request ID?
+10. Are thread metrics correlated with CPU, latency, throughput, and dependency saturation?
 
-## Kết luận
+## Conclusion
 
-`ThreadMXBean` trong Java 21 đo platform thread, bao gồm carrier thread khi chúng đang sống, nhưng không đếm virtual thread như các thread độc lập. Số platform thread vì thế không thể đại diện cho số virtual thread hoặc số task đồng thời. Hãy dùng application instrumentation để đo task thuộc quyền quản lý của ứng dụng, JFR để quan sát vòng đời và pinning của virtual thread, cùng `jcmd Thread.dump_to_file -format=json` để lấy snapshot khi điều tra. Luôn đặt tên metric theo đúng phạm vi, phân biệt scheduler carrier với tổng platform thread và diễn giải pinning theo phiên bản JDK thực tế.
+`ThreadMXBean` in Java 21 measures platform threads, including carrier threads while they are alive, but does not count virtual threads as independent threads. Platform thread count therefore cannot represent the number of virtual threads or concurrent tasks. Use application instrumentation to measure tasks managed by the application, JFR to observe virtual thread lifecycles and pinning, and `jcmd Thread.dump_to_file -format=json` to take snapshots during investigations. Always name metrics according to their true scope, distinguish scheduler carriers from total platform threads, and interpret pinning according to the actual JDK version.

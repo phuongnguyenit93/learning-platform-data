@@ -1,53 +1,53 @@
-# Đánh giá ZGC, build sạch và nghiệm thu theo ma trận phiên bản
+# Evaluating ZGC, Clean Builds, and Version-Matrix Acceptance
 
-> Capstone cập nhật ngày 29-11-2026, dùng Oracle JDK 27 làm JDK đích. JDK 27 là GA; hãy ghi lại chính xác vendor, version và build của bộ JDK đang chạy. G1 vẫn là garbage collector mặc định của HotSpot. Muốn dùng ZGC phải chọn rõ bằng **-XX:+UseZGC**. Từ JDK 24, ZGC chỉ còn chế độ generational; không dùng cờ cũ **-XX:+ZGenerational**.
+> Capstone updated 29-11-2026, using Oracle JDK 27 as the target JDK. JDK 27 is GA; record the exact vendor, version, and build of the JDK being run. G1 remains HotSpot's default garbage collector. To use ZGC, select it explicitly with **-XX:+UseZGC**. Since JDK 24, ZGC operates solely in generational mode; do not use the removed flag **-XX:+ZGenerational**.
 
-Bài thực hành mô phỏng một lần nâng cấp ứng dụng Java lên JDK 27 và đánh giá việc chuyển từ G1 sang Generational ZGC. Bạn sẽ tạo build sạch, xác minh API và class-file target, kiểm tra preview/incubator dependency, xác nhận runtime flags, chạy regression suite, đo latency/throughput, thu GC log và JFR, sau đó đưa ra quyết định go/no-go có bằng chứng.
+This exercise simulates upgrading a Java application to JDK 27 and evaluating a switch from G1 to Generational ZGC. You will produce a clean build, verify API and class-file targets, check preview/incubator dependencies, confirm runtime flags, run a regression suite, measure latency/throughput, collect GC logs and JFR, and make an evidence-based go/no-go decision.
 
-Không kết luận nâng cấp thành công chỉ vì build xanh hoặc JVM khởi động được. Artifact phải đúng release mục tiêu, runtime phải đúng JDK/flags đã nghiệm thu, regression suite phải đạt, và workload đại diện phải đáp ứng SLO trong ngân sách CPU/bộ nhớ.
+Never conclude an upgrade succeeded merely because the build is green or the JVM starts. The artifact must match the target release, the runtime must use the approved JDK and flags, the regression suite must pass, and representative workloads must meet SLOs within CPU and memory budgets.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-- Xác nhận compiler, build tool, test runtime và production runtime dùng đúng JDK.
-- Tạo build sạch, tái lập được bằng Maven Wrapper hoặc Gradle Wrapper.
-- Dùng **--release** để kiểm soát source rules, API được phép gọi và class-file target.
-- Phát hiện class file dùng preview feature hoặc phụ thuộc incubator module.
-- Kiểm tra dependency tới JDK internal API và module không được đóng gói đúng.
-- Xác minh collector thực sự chạy bằng runtime flags và GC log.
-- So sánh baseline, JDK 27 + G1 và JDK 27 + ZGC trên cùng workload.
-- Thu thập JFR và diagnostic data mà không làm sai lệch phép benchmark chính.
-- Lập hồ sơ provenance của source, build, artifact, JDK và runtime.
-- Áp dụng tiêu chí go/no-go, canary và rollback có thể thực hiện được.
+- Verify that compiler, build tool, test runtime, and production runtime use the right JDK.
+- Create a clean, reproducible build using the Maven Wrapper or Gradle Wrapper.
+- Use **--release** to enforce source rules, permitted APIs, and class-file targets.
+- Detect class files using preview features or depending on incubator modules.
+- Check dependencies against JDK internal APIs and improperly packaged modules.
+- Verify the active garbage collector using runtime flags and GC logs.
+- Compare baseline, JDK 27 + G1, and JDK 27 + ZGC on the same workload.
+- Collect JFR and diagnostic data without skewing primary benchmarks.
+- Document provenance across source, build, artifact, JDK, and runtime.
+- Apply go/no-go criteria, canary rollout, and executable rollback plans.
 
-## 2. Kịch bản và ma trận phiên bản
+## 2. Scenario and Version Matrix
 
-Giả sử dịch vụ đang chạy trên JDK cũ với G1 và cần nâng lên JDK 27. Sau khi nâng JDK, đội vận hành muốn biết liệu Generational ZGC có cải thiện tail latency đủ để chấp nhận chi phí CPU/throughput hay không.
+Suppose a service currently runs on an older JDK with G1 and needs to upgrade to JDK 27. After upgrading the JDK, operations wants to know whether Generational ZGC improves tail latency enough to justify any CPU or throughput trade-off.
 
-Chạy ba cấu hình để tách ảnh hưởng của JDK và collector:
+Run three configurations to isolate the impact of the JDK upgrade from the collector change:
 
-| Lượt | Artifact | Runtime | Collector | Mục tiêu |
+| Run | Artifact | Runtime | Collector | Purpose |
 | --- | --- | --- | --- | --- |
-| A — Baseline | Artifact production hiện tại | JDK production hiện tại | Collector hiện tại | Ghi nhận hành vi trước nâng cấp |
-| B — JDK candidate | Artifact build sạch trên JDK 27 | JDK 27 | G1 | Đo ảnh hưởng của nâng JDK trong khi giữ collector |
-| C — ZGC candidate | Cùng artifact với lượt B | JDK 27 | Generational ZGC | Đo ảnh hưởng khi chuyển collector |
+| A — Baseline | Current production artifact | Current production JDK | Current collector | Capture pre-upgrade behavior |
+| B — JDK candidate | Clean build on JDK 27 | JDK 27 | G1 | Measure JDK upgrade impact while keeping the collector |
+| C — ZGC candidate | Same artifact as Run B | JDK 27 | Generational ZGC | Measure collector switch impact |
 
-Nếu không thể chạy lượt A, phải ghi rõ giới hạn này và dùng số liệu production gần nhất làm baseline. Không so sánh hai lượt có workload, CPU quota, memory limit, dataset hoặc cấu hình ứng dụng khác nhau rồi quy toàn bộ chênh lệch cho GC.
+If Run A cannot be executed, document that limitation explicitly and use the latest production metrics as the baseline. Never compare two runs with different workloads, CPU quotas, memory limits, datasets, or application configs and attribute the entire difference to GC.
 
-### Chốt target release của artifact
+### Locking the Artifact's Target Release
 
-Trong ví dụ, ứng dụng vẫn phải hỗ trợ Java 23 nên build bằng JDK 27 với release target 23. Nếu sản phẩm chỉ hỗ trợ JDK 27 trở lên, đổi target thành 27. Hãy lấy giá trị từ chính sách hỗ trợ runtime của sản phẩm:
+In this example, the application must still support Java 23, so we build on JDK 27 with release target 23. If the product supports only JDK 27 and later, change the target to 27. Derive this value from your product's runtime support policy:
 
-- JDK dùng để chạy compiler/build tool: 27.
-- Release tối thiểu mà artifact phải chạy: 23 trong ví dụ.
-- JDK runtime dùng để nghiệm thu candidate: 27.
+- JDK running the compiler/build tool: 27.
+- Minimum release the artifact must run on: 23 in this example.
+- Runtime JDK used to qualify the candidate: 27.
 
-**--release 23** không biến toàn bộ dependency thành bytecode Java 23. Nó chỉ giới hạn source/API và class file do lần compile đó tạo ra. Dependency JAR, generated class, plugin và agent vẫn phải được kiểm tra riêng.
+**--release 23** does not convert all dependencies into Java 23 bytecode. It constrains only the source/API and class files produced by that compilation step. Dependency JARs, generated classes, plugins, and agents must still be checked separately.
 
-## 3. Kiểm tra JDK và build tool trước khi build
+## 3. Verifying JDK and Build Tool Before Building
 
-Mở PowerShell tại thư mục gốc repository. Đặt JAVA_HOME tới bản JDK 27 được phê duyệt; thay đường dẫn ví dụ bằng nơi cài đặt thực tế:
+Open PowerShell at the repository root. Point JAVA_HOME to the approved JDK 27 installation; replace the example path with the actual installation location:
 
 ~~~powershell
 $env:JAVA_HOME = 'C:\Java\jdk-27'
@@ -59,40 +59,40 @@ where.exe java
 where.exe javac
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- **java -version** báo Java 27 và vendor/build dự kiến.
-- **javac -version** báo cùng major release 27.
-- Đường dẫn đầu tiên của **where.exe java** và **where.exe javac** nằm dưới JAVA_HOME đã chọn.
+- **java -version** reports Java 27 and the expected vendor/build.
+- **javac -version** reports the same major release 27.
+- The first paths printed by **where.exe java** and **where.exe javac** reside under the chosen JAVA_HOME.
 
-Nếu ứng dụng dùng Maven Wrapper:
+If the application uses the Maven Wrapper:
 
 ~~~powershell
 .\mvnw.cmd -version
 ~~~
 
-Nếu dùng Gradle Wrapper:
+If using the Gradle Wrapper:
 
 ~~~powershell
 .\gradlew.bat --version
 ~~~
 
-Phần output về JVM của build tool phải xác nhận JDK 27. Việc **java -version** đúng nhưng Maven/Gradle chạy bằng JDK khác vẫn là lỗi cấu hình. Với Gradle, phân biệt JVM chạy Gradle daemon, Java toolchain dùng để compile và Java launcher dùng để chạy test.
+The build tool's JVM output must confirm JDK 27. Having **java -version** look right while Maven or Gradle runs on a different JDK is still a configuration error. With Gradle, distinguish the JVM running the Gradle daemon, the Java toolchain used for compilation, and the Java launcher used for running tests.
 
-Ghi lại các thông tin môi trường:
+Record the environment details:
 
 ~~~powershell
 java -XshowSettings:properties -version 2>&1 |
     Select-String 'java.home|java.vendor|java.version|os.arch|file.encoding|user.timezone'
 ~~~
 
-Lưu vendor, full version/build, java.home, kiến trúc, encoding và timezone vào biên bản. JDK 27 có nhiều update build; không chỉ ghi “Java 27”.
+Save the vendor, full version/build, java.home, architecture, encoding, and timezone in the report. JDK 27 has multiple update builds; do not record only "Java 27".
 
-## 4. Cấu hình release/API target và chạy build sạch
+## 4. Configuring Release/API Target and Running a Clean Build
 
 ### Maven
 
-Trong Maven project, khai báo release target rõ ràng trong properties:
+In a Maven project, declare the release target explicitly in properties:
 
 ~~~xml
 <properties>
@@ -101,23 +101,23 @@ Trong Maven project, khai báo release target rõ ràng trong properties:
 </properties>
 ~~~
 
-Với JDK 27, chạy clean verify:
+With JDK 27, run clean verify:
 
 ~~~powershell
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-Để thử một target khác mà không sửa POM, có thể truyền property tương ứng:
+To test another target without editing the POM, pass the corresponding property:
 
 ~~~powershell
 .\mvnw.cmd -B -ntp clean verify -Dmaven.compiler.release=27
 ~~~
 
-Chỉ dùng target 27 nếu runtime tối thiểu của sản phẩm thực sự là JDK 27. Không nâng release target chỉ để làm build qua; việc đó có thể khiến artifact không còn chạy trên JDK tối thiểu cũ.
+Use target 27 only if the product's minimum supported runtime is genuinely JDK 27. Never raise the release target merely to make a build pass; doing so can prevent the artifact from running on older supported JDKs.
 
 ### Gradle
 
-Với Gradle, cố định toolchain cho compiler/test và release cho bytecode:
+With Gradle, pin the toolchain for compiling/testing and release for bytecode:
 
 ~~~groovy
 java {
@@ -131,83 +131,83 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~powershell
 .\gradlew.bat clean check --no-build-cache
 ~~~
 
-**clean** xóa output build cũ; **--no-build-cache** tránh lấy kết quả task từ build cache. Dependency vẫn cần được pin version và quản lý bằng lockfile hoặc cơ chế dependency management của dự án.
+**clean** removes stale build outputs; **--no-build-cache** avoids reusing cached task results. Dependencies must still be version-pinned and managed via lockfiles or the project's dependency management mechanism.
 
-### Ý nghĩa của --release
+### Meaning of --release
 
-**javac --release N** kết hợp ba việc:
+**javac --release N** combines three things:
 
-1. Kiểm tra source theo quy tắc ngôn ngữ của release N.
-2. Giới hạn code được biên dịch vào API Java SE/JDK được công bố ở release N.
-3. Sinh class file target cho release N.
+1. Checks source against language rules of release N.
+2. Restricts compiled code to public Java SE/JDK APIs exposed in release N.
+3. Emits class files targeting release N.
 
-Không ghép **--release** với **--source** hoặc **--target**; các tùy chọn này loại trừ lẫn nhau. Chỉ đặt **-source** và **-target** riêng lẻ không giới hạn API mới hơn mà code có thể gọi. Với JDK hiện đại, **--release** là lựa chọn phù hợp để kiểm tra target API.
+Do not combine **--release** with **--source** or **--target**; these options are mutually exclusive. Setting **-source** and **-target** alone does not restrict calling newer APIs. On modern JDKs, **--release** is the right option for enforcing target APIs.
 
-**Kết quả mong đợi:** build sạch hoàn tất, test pass, không có source nào vô tình gọi API mới hơn target release. Nếu compile thất bại vì API không tồn tại ở release 23, phải quyết định nâng minimum runtime hoặc thay API; không xóa lỗi bằng cách bỏ **--release**.
+**Expected result:** clean build finishes, tests pass, and no source accidentally calls APIs newer than the target release. If compilation fails because an API does not exist in release 23, decide whether to raise the minimum runtime or replace the API; do not silence the error by removing **--release**.
 
-## 5. Kiểm tra preview feature và incubator module
+## 5. Checking Preview Features and Incubator Modules
 
-Preview và incubator có vòng đời khác API Java SE ổn định. Trước khi nghiệm thu, kiểm tra cấu hình compiler, runtime flags, dependency và class file.
+Preview and incubator features follow a different lifecycle from stable Java SE APIs. Before sign-off, inspect compiler settings, runtime flags, dependencies, and class files.
 
-### Preview feature
+### Preview Features
 
-Nếu không chủ đích dùng preview feature, build và runtime không được bật **--enable-preview**. Tìm cấu hình trong file build:
+Unless intentionally using preview features, builds and runtimes must not enable **--enable-preview**. Search build files for flags:
 
 ~~~powershell
 rg -n --glob "*.xml" --glob "*.gradle" --glob "*.gradle.kts" --glob "*.properties" "enable-preview|jdk.incubator|--add-modules" .
 ~~~
 
-Nếu lệnh không tìm thấy chuỗi nào, ripgrep trả exit code 1; đây là kết quả bình thường cho một project không khai báo các tùy chọn đó. Nếu có kết quả, xác định module/source set nào cần nó và ai phê duyệt. Preview feature của JDK 27 chỉ được compile bằng **--enable-preview --release 27** và chạy trên đúng JDK 27 với **--enable-preview**. Không thể dùng preview của JDK 27 rồi xem artifact như binary portable sang JDK 23, 25 hoặc 26.
+If no matches are found, ripgrep exits with code 1; this is normal for a project that does not declare those options. If matches appear, identify which module/source set needs them and who approved them. JDK 27 preview features can only be compiled with **--enable-preview --release 27** and run on that exact JDK 27 with **--enable-preview**. You cannot use a JDK 27 preview feature and treat the artifact as a portable binary for JDK 23, 25, or 26.
 
-Class file dùng preview feature có minor version **65535**. Trên JDK 27, major version là **71**; class file preview có cặp version **71.65535**. Với artifact target Java 23, class file thông thường có major version **67** và minor version **0**.
+Class files using preview features have minor version **65535**. On JDK 27, major version is **71**; a preview class file has version **71.65535**. For an artifact targeting Java 23, regular class files have major version **67** and minor version **0**.
 
-Kiểm tra class chính của ứng dụng:
+Inspect the application's main class:
 
 ~~~powershell
 javap -verbose -classpath target\classes com.example.Main |
     Select-String 'minor version|major version'
 ~~~
 
-Thay **com.example.Main** bằng tên class thực tế. Với Gradle, thư mục class thường nằm dưới **build\classes\java\main**.
+Replace **com.example.Main** with your actual class name. With Gradle, compiled classes usually reside under **build\classes\java\main**.
 
-Nếu artifact là JAR, giải nén vào thư mục kiểm tra riêng và kiểm tra các class quan trọng, đặc biệt class do plugin, enhancer, proxy generator hoặc annotation processor tạo. Một class preview nằm sâu trong dependency cũng có thể làm runtime cũ từ chối load.
+If the artifact is a JAR, extract it into a separate inspection directory and check key classes, especially classes generated by plugins, enhancers, proxy generators, or annotation processors. A single preview class buried inside a dependency can cause older runtimes to refuse loading it.
 
-### Incubator module
+### Incubator Modules
 
-Trên JDK 27, Vector API vẫn là incubator API. Nếu ứng dụng chủ đích dùng module **jdk.incubator.vector**, compile và runtime phải cấu hình module tương ứng, ví dụ **--add-modules jdk.incubator.vector**. API incubator có thể thay đổi giữa các JDK; cần compile/test lại theo đúng JDK đích và không xem nó là hợp đồng Java SE ổn định.
+On JDK 27, the Vector API remains an incubator API. If the application intentionally uses module **jdk.incubator.vector**, compilation and runtime must configure the corresponding module, e.g., **--add-modules jdk.incubator.vector**. Incubator APIs can change between JDKs; recompile and retest on the target JDK and do not treat them as stable Java SE contracts.
 
-Kiểm tra dependency module:
+Check module dependencies:
 
 ~~~powershell
 jdeps --print-module-deps target\app.jar
 ~~~
 
-Nếu output chứa module **jdk.incubator.***, ghi rõ module, phiên bản JDK cung cấp module và cờ runtime cần thiết. Nếu sản phẩm không chủ đích dùng incubator API, sự xuất hiện của module là điều cần điều tra trước khi go.
+If the output contains a **jdk.incubator.*** module, document the module name, the JDK release providing it, and required runtime flags. If the product does not intend to use incubator APIs, any appearance of an incubator module must be investigated before approving go.
 
-### Kiểm tra JDK internal API và dependency thiếu
+### Checking JDK Internal APIs and Missing Dependencies
 
 ~~~powershell
 jdeps --jdk-internals --recursive target\app.jar
 jdeps --missing-deps target\app.jar
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Không có dependency tới JDK internal API chưa được chấp thuận.
-- Không có dependency bị thiếu trong classpath/module path dùng để phân tích.
-- Mọi module incubator được ghi nhận và có quyết định rõ ràng.
+- No unapproved dependencies on JDK internal APIs.
+- No missing dependencies on the analyzed classpath/module path.
+- Every incubator module is documented with an explicit decision.
 
-**jdeps** là phân tích tĩnh; nó không phát hiện mọi class được nạp bằng tên chuỗi, resource lookup hoặc plugin path. Vì vậy vẫn cần integration test cho reflection, service loading và plugin.
+**jdeps** performs static analysis; it does not detect every class loaded dynamically by string name, resource lookup, or plugin path. Integration tests are still required for reflection, service loading, and plugins.
 
-## 6. Kiểm tra class-file target và artifact
+## 6. Checking Class-File Targets and Artifacts
 
-JDK 27 dùng class-file major version **71**. Một số mốc thường gặp:
+JDK 27 uses class-file major version **71**. Common milestones:
 
 | Java release | Major version |
 | --- | ---: |
@@ -219,31 +219,31 @@ JDK 27 dùng class-file major version **71**. Một số mốc thường gặp:
 | Java 26 | 70 |
 | Java 27 | 71 |
 
-Nếu project đặt **--release 23**, class do project compile phải có major version 67. Nếu đặt **--release 27**, major version phải là 71. Kiểm tra cả class trong dependency vì **--release** không hạ version của JAR bên thứ ba.
+If the project sets **--release 23**, project-compiled classes must have major version 67. If it sets **--release 27**, major version must be 71. Also inspect classes in dependencies because **--release** does not downgrade third-party JARs.
 
-Liệt kê nội dung artifact:
+List artifact contents:
 
 ~~~powershell
 jar tf target\app.jar
 ~~~
 
-Với modular JAR, xem module descriptor:
+For modular JARs, inspect the module descriptor:
 
 ~~~powershell
 jar --describe-module --file target\app.jar
 ~~~
 
-Lưu hash của artifact:
+Record the artifact's hash:
 
 ~~~powershell
 Get-FileHash target\app.jar -Algorithm SHA256
 ~~~
 
-Hash giúp xác nhận file được đưa sang staging/canary đúng là artifact đã qua kiểm thử. Nếu build tạo nhiều JAR, hãy ghi hash của từng artifact và phân biệt application JAR với dependency JAR.
+Hashes verify that the file promoted to staging/canary is the exact artifact tested. If the build produces multiple JARs, record the hash of each artifact and distinguish application JARs from dependency JARs.
 
-## 7. Ghi nhận provenance của build và runtime
+## 7. Recording Build and Runtime Provenance
 
-Trước khi chạy benchmark, tạo một bản ghi provenance tối thiểu:
+Before running benchmarks, create a minimal provenance record:
 
 ~~~powershell
 git rev-parse HEAD
@@ -254,118 +254,118 @@ javac -version
 Get-FileHash target\app.jar -Algorithm SHA256
 ~~~
 
-Nếu dùng Gradle, thay lệnh Maven bằng **.\gradlew.bat --version**. Ghi lại:
+If using Gradle, replace the Maven command with **.\gradlew.bat --version**. Record:
 
-| Thành phần | Bằng chứng cần lưu |
+| Component | Evidence to record |
 | --- | --- |
-| Source | Git commit, branch/tag, trạng thái working tree |
-| Build tool | Maven/Gradle Wrapper version và JVM chạy build |
-| Compiler | Vendor, full JDK version/build và release target |
-| Dependencies | Lockfile hoặc dependency tree, phiên bản plugin/agent |
-| Artifact | Đường dẫn, kích thước, SHA-256, build timestamp |
+| Source | Git commit, branch/tag, working tree status |
+| Build tool | Maven/Gradle Wrapper version and JVM running the build |
+| Compiler | Vendor, full JDK version/build, and release target |
+| Dependencies | Lockfile or dependency tree, plugin/agent versions |
+| Artifact | Path, size, SHA-256, build timestamp |
 | Runtime | JDK vendor/build, OS, CPU architecture, container image digest |
 | JVM config | Full command line, heap flags, collector, module/preview flags |
-| Test | Test report, dataset/workload version, thời điểm chạy |
+| Test | Test reports, dataset/workload version, execution timestamp |
 
-Với container, ghi image digest thay vì chỉ ghi tag có thể thay đổi. Với deployment thật, dùng **jcmd** để xác minh JVM đang chạy, không chỉ dựa vào Dockerfile hoặc manifest.
+For containers, record the image digest rather than only a mutable tag. For live deployments, use **jcmd** to verify the running JVM instead of relying solely on Dockerfiles or manifests.
 
 ~~~powershell
 jcmd -l
-$javaPid = 12345 # Thay bằng PID của tiến trình ứng dụng cần kiểm tra.
+$javaPid = 12345 # Replace with the PID of the target application process.
 jcmd $javaPid VM.version
 jcmd $javaPid VM.flags
 ~~~
 
-**jcmd** phải chạy trên cùng máy và cùng user/group hiệu lực với JVM mục tiêu. Lệnh **VM.flags** giúp xác nhận collector và các flag thực tế sau khi launcher, service wrapper hoặc biến môi trường đã ghép cấu hình.
+**jcmd** must run on the same machine and under the same effective user/group as the target JVM. **VM.flags** confirms the actual collector and effective flags after launchers, service wrappers, or environment variables assemble the configuration.
 
-## 8. Chuẩn bị baseline và workload
+## 8. Preparing the Baseline and Workload
 
-Trước khi chạy G1/ZGC, cố định:
+Before running G1/ZGC, keep constant:
 
-- Cùng artifact và cùng commit cho lượt JDK 27 + G1 và JDK 27 + ZGC.
-- Cùng dataset, seed, tỷ lệ request và thời gian warm-up.
-- Cùng CPU quota, memory limit, số instance và giới hạn thread.
-- Cùng dependency service, database, broker và cache policy.
-- Cùng JVM heap budget; ghi rõ mọi khác biệt về Xms/Xmx.
-- Cùng công cụ tạo tải và cùng cấu hình instrumentation.
+- Same artifact and same commit for JDK 27 + G1 and JDK 27 + ZGC runs.
+- Same dataset, seed, request mix, and warm-up duration.
+- Same CPU quota, memory limit, instance count, and thread limits.
+- Same dependent services, databases, brokers, and cache policies.
+- Same JVM heap budget; document any Xms/Xmx differences.
+- Same load-generation tool and instrumentation configuration.
 
-Kịch bản tối thiểu:
+Minimum test phases:
 
-| Giai đoạn | Cách chạy | Mục đích |
+| Phase | How to run | Purpose |
 | --- | --- | --- |
-| Warm-up | Tải thấp đến khi JIT/cache ổn định | Loại ảnh hưởng khởi động khỏi cửa sổ đo |
-| Ramp-up | Tăng tải từng nấc, ví dụ 25%, 50%, 75%, 100% | Tìm điểm bắt đầu suy giảm |
-| Peak steady-state | Giữ tải đỉnh dự kiến 30–60 phút hoặc theo chu kỳ dịch vụ | Đo khả năng duy trì SLO |
-| Spike | Tăng nhanh tới mức burst đã xác định rồi hạ tải | Kiểm tra allocation burst và khả năng phục hồi |
-| Soak | Giữ tải đại diện nhiều giờ | Phát hiện xu hướng heap/CPU tăng theo thời gian |
-| Recovery | Trở lại tải bình thường | Xác nhận queue, latency và heap ổn định trở lại |
+| Warm-up | Moderate load until JIT/caches stabilize | Exclude startup effects from measurement window |
+| Ramp-up | Stepwise load increases, e.g., 25%, 50%, 75%, 100% | Identify degradation inflection point |
+| Peak steady-state | Hold expected peak load for 30–60 minutes or service cycle | Measure ability to sustain SLOs |
+| Spike | Rapidly burst to target peak then drop load | Test allocation bursts and recovery |
+| Soak | Hold representative load for several hours | Detect upward trends in heap/CPU over time |
+| Recovery | Return to normal load | Confirm queues, latency, and heap return to steady state |
 
-Thời lượng trên là gợi ý để lập kế hoạch, không phải quy định của ZGC. Dịch vụ có batch theo giờ hoặc cache warm-up dài cần thời lượng đủ bao phủ các chu kỳ đó. Không để load generator hoặc database thành bottleneck trước JVM; nếu điều đó xảy ra, bài test không đo được giới hạn GC của ứng dụng.
+These durations are planning guidelines, not ZGC mandates. Services with hourly batch jobs or long cache warm-ups need durations covering those cycles. Do not let the load generator or database become the bottleneck ahead of the JVM; otherwise the test will not measure the application's GC limits.
 
-## 9. Khởi chạy G1 và Generational ZGC với GC logging
+## 9. Launching G1 and Generational ZGC with GC Logging
 
-Tạo thư mục log trước:
+Create the log directory first:
 
 ~~~powershell
 New-Item -ItemType Directory -Force logs | Out-Null
 ~~~
 
-### Lượt B — JDK 27 + G1
+### Run B — JDK 27 + G1
 
-G1 là default collector của HotSpot JDK 27. Trong capstone, bật tường minh để ma trận so sánh dễ đọc:
+G1 is HotSpot JDK 27's default collector. In the capstone, specify it explicitly so the comparison matrix stays unambiguous:
 
 ~~~powershell
 java -XX:+UseG1GC -Xms2g -Xmx6g -Xlog:gc*,safepoint:file=logs/g1-gc.log:time,uptime,level,tags:filecount=5,filesize=20M -jar target\app.jar
 ~~~
 
-### Lượt C — JDK 27 + ZGC
+### Run C — JDK 27 + ZGC
 
 ~~~powershell
 java -XX:+UseZGC -Xms2g -Xmx6g -Xlog:gc*,safepoint:file=logs/zgc-gc.log:time,uptime,level,tags:filecount=5,filesize=20M -jar target\app.jar
 ~~~
 
-Heap 2–6 GB chỉ là giá trị minh họa. Chọn Xms/Xmx theo live set, allocation rate, headroom cần thiết và memory limit của container. Tổng RAM process còn có metaspace, code cache, thread stack, direct buffer và native memory; không cấp toàn bộ memory limit cho Java heap.
+A 2–6 GB heap is purely illustrative. Size Xms/Xmx based on live set, allocation rate, required headroom, and container memory limits. Total process RAM also includes metaspace, code cache, thread stacks, direct buffers, and native memory; never allocate the entire container memory limit to the Java heap.
 
-ZGC là collector concurrent. Heap phải chứa được live set và còn đủ headroom để phục vụ allocation trong lúc GC chạy. Headroom cần thiết phụ thuộc mạnh vào allocation rate và live set. **-XX:SoftMaxHeapSize** là soft limit cho heuristic, không phải hard cap; ZGC vẫn có thể tăng tới Xmx nếu cần tránh ứng dụng bị stall.
+ZGC is a concurrent collector. The heap must fit the live set plus enough headroom to satisfy allocations while GC runs concurrently. Required headroom depends heavily on allocation rate and live set. **-XX:SoftMaxHeapSize** acts as a soft limit for heuristics, not a hard cap; ZGC can still grow up to Xmx when needed to avoid stalling the application.
 
-JDK 27 ZGC đã generational. Không truyền **-XX:+ZGenerational** hoặc **-XX:-ZGenerational**; cờ này đã bị loại bỏ từ JDK 24. G1 vẫn là GC mặc định, nên chỉ thấy JDK 27 trong version output không có nghĩa ứng dụng đang chạy ZGC.
+JDK 27 ZGC is already generational. Do not pass **-XX:+ZGenerational** or **-XX:-ZGenerational**; these flags were removed in JDK 24. G1 remains the default GC, so seeing JDK 27 in version output alone does not mean the application is running ZGC.
 
-### Diễn giải GC log
+### Interpreting GC Logs
 
-Đọc GC log để kiểm tra:
+Inspect GC logs to verify:
 
-- Collector nào được khởi tạo.
-- Số lượng và phân phối pause time.
-- Tần suất chu kỳ GC và khoảng cách giữa các chu kỳ.
-- Heap occupancy trước/sau GC và xu hướng live set.
-- Có allocation stall hoặc chu kỳ GC không theo kịp allocation hay không.
-- Có safepoint hoặc pause bất thường trùng với p99 latency hay không.
+- Which collector was initialized.
+- Pause counts and pause-time distributions.
+- GC cycle frequency and intervals between cycles.
+- Heap occupancy before/after GC and live-set trends.
+- Whether allocation stalls or GC cycles falling behind allocation occur.
+- Whether safepoints or unusual pauses correlate with p99 latency spikes.
 
-ZGC được thiết kế cho pause rất thấp; tài liệu JDK 27 mô tả maximum pause dưới một millisecond. Đây là đặc tính thiết kế của collector, không phải bảo đảm p99 request hoặc toàn bộ ứng dụng luôn dưới một millisecond. CPU, scheduling, lock, network và database vẫn ảnh hưởng latency.
+ZGC is designed for very low pauses; JDK 27 documentation describes maximum pause times under one millisecond. That is a design characteristic of the collector, not a guarantee that request p99 or end-to-end application latency stays under one millisecond. CPU, scheduling, locks, network, and databases still affect latency.
 
-## 10. Thu thập JFR và diagnostic data
+## 10. Collecting JFR and Diagnostic Data
 
-JFR là framework ghi event tích hợp trong JDK. Template **default.jfc** có overhead thấp nhưng không thu heap statistics hoặc allocation profiling; **profile.jfc** ghi nhiều dữ liệu hơn và có thể tác động hiệu năng. Vì vậy:
+JFR is the event-recording framework built into the JDK. The **default.jfc** template has low overhead but does not capture heap statistics or allocation profiling; **profile.jfc** records more data and can impact performance. Therefore:
 
-- Dùng lượt benchmark chính với mức instrumentation giống nhau giữa G1 và ZGC.
-- Chạy profiling riêng trong cửa sổ ngắn nếu cần phân tích allocation hoặc bottleneck.
-- Không so sánh trực tiếp hai lượt có một bên bật profile và bên kia không bật.
+- Run primary benchmark comparisons with identical instrumentation across G1 and ZGC.
+- Run profiling separately in a short window when investigating allocations or bottlenecks.
+- Never compare two runs directly where profiling was enabled on one and disabled on the other.
 
-### Ghi JFR khi khởi động
+### Recording JFR at Startup
 
 ~~~powershell
 java -XX:+UseZGC -Xms2g -Xmx6g -Xlog:gc*,safepoint:file=logs/zgc-jfr-gc.log:time,uptime,level,tags:filecount=5,filesize=20M -XX:StartFlightRecording=filename=logs/zgc-profile.jfr,settings=profile,duration=15m -jar target\app.jar
 ~~~
 
-### Ghi JFR cho JVM đang chạy
+### Recording JFR on a Running JVM
 
 ~~~powershell
-$javaPid = 12345 # Thay bằng PID của tiến trình ứng dụng cần ghi JFR.
+$javaPid = 12345 # Replace with the PID of the target application process.
 jcmd $javaPid JFR.start name=Capstone settings=profile duration=15m filename=logs/capstone.jfr
 jcmd $javaPid JFR.check
 ~~~
 
-Sau khi recording kết thúc:
+After the recording completes:
 
 ~~~powershell
 jfr summary logs\capstone.jfr
@@ -373,161 +373,161 @@ jfr print --categories GC logs\capstone.jfr
 jfr print --events jdk.ObjectAllocationSample logs\capstone.jfr
 ~~~
 
-Nếu một event không có trong recording, kiểm tra template và event settings trước khi kết luận ứng dụng không phát sinh hoạt động đó. Recording profile có thể có overhead; giữ thời lượng và template nhất quán khi so sánh.
+If an event is absent from a recording, check the template and event settings before concluding the application did not perform that activity. Profile recordings can incur overhead; keep duration and templates consistent when comparing.
 
-### Kiểm tra runtime trong cửa sổ đo
+### Inspecting Runtime State During the Measurement Window
 
 ~~~powershell
-$javaPid = 12345 # Dùng PID của tiến trình đang chạy lượt benchmark.
+$javaPid = 12345 # Use the PID of the process running the benchmark.
 jcmd $javaPid VM.version
 jcmd $javaPid VM.flags
 jcmd $javaPid GC.heap_info
 jcmd $javaPid JFR.check
 ~~~
 
-**GC.heap_info** có impact mức Medium theo tài liệu JDK 27; chỉ lấy snapshot ở các mốc cần thiết, không gọi liên tục trong vòng đo. Không dùng heap dump hoặc class histogram trong benchmark latency chính nếu chưa đánh giá tác động.
+**GC.heap_info** has Medium impact according to JDK 27 documentation; take snapshots only at needed checkpoints rather than polling continuously during measurement. Do not trigger heap dumps or class histograms during primary latency benchmarks without assessing their impact.
 
-## 11. Đo latency, throughput và tài nguyên
+## 11. Measuring Latency, Throughput, and Resources
 
-Ghi kết quả theo cùng cửa sổ thời gian và cùng tải. Không chỉ ghi giá trị trung bình:
+Record metrics over identical time windows and loads. Never report averages alone:
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Group | Metrics | Significance |
 | --- | --- | --- |
-| Latency | p50, p95, p99, maximum | Nhìn tail latency và outlier |
-| Throughput | Request/second, message/second hoặc transaction/second | Đo lượng công việc hoàn tất |
-| Correctness | Error rate, timeout, retry, dữ liệu sai | Bảo đảm tốc độ không đổi bằng cách bỏ lỗi |
-| CPU | JVM CPU, host/container CPU, throttling | Đánh giá chi phí concurrent GC và headroom CPU |
-| Heap | Used, committed, live set ước lượng, Xmx | Đánh giá heap headroom |
-| Allocation | MB/s, burst, object allocation hot spots | Đánh giá tốc độ cấp phát so với khả năng reclaim |
-| GC | Pause distribution, cycle frequency, allocation stall | Hiểu hoạt động collector |
-| Process memory | RSS, native memory, container memory | Tránh OOM dù heap chưa chạm Xmx |
+| Latency | p50, p95, p99, maximum | Reveals tail latency and outliers |
+| Throughput | Requests/second, messages/second, or transactions/second | Measures completed work rate |
+| Correctness | Error rate, timeouts, retries, corrupted data | Ensures speed was not achieved by dropping work or failing |
+| CPU | JVM CPU, host/container CPU, throttling | Evaluates concurrent GC cost and CPU headroom |
+| Heap | Used, committed, estimated live set, Xmx | Evaluates heap headroom |
+| Allocation | MB/s, bursts, object allocation hot spots | Evaluates allocation rate against reclamation capacity |
+| GC | Pause distribution, cycle frequency, allocation stalls | Explains collector behavior |
+| Process memory | RSS, native memory, container memory | Prevents OOM even when heap has not hit Xmx |
 
-### Bảng so sánh
+### Comparison Table
 
-| Chỉ số | A — Baseline | B — JDK 27 + G1 | C — JDK 27 + ZGC | SLO/Ngưỡng |
+| Metric | A — Baseline | B — JDK 27 + G1 | C — JDK 27 + ZGC | SLO / Threshold |
 | --- | --- | --- | --- | --- |
-| Throughput | Ghi số đo | Ghi số đo | Ghi số đo | Đạt tải yêu cầu |
-| Latency p95 | Ghi số đo | Ghi số đo | Ghi số đo | Theo SLO |
-| Latency p99 | Ghi số đo | Ghi số đo | Ghi số đo | Theo SLO |
-| Error/timeout | Ghi số đo | Ghi số đo | Ghi số đo | Trong error budget |
-| GC pause p99/max | Ghi số đo | Ghi số đo | Ghi số đo | Ngân sách pause nội bộ |
-| CPU p95/peak | Ghi số đo | Ghi số đo | Ghi số đo | Còn headroom |
-| Allocation rate | Ghi số đo | Ghi số đo | Ghi số đo | Không vượt khả năng reclaim |
-| Heap headroom | Ghi số đo | Ghi số đo | Ghi số đo | Đủ ở peak/spike |
-| RSS/container memory | Ghi số đo | Ghi số đo | Ghi số đo | Dưới giới hạn an toàn |
+| Throughput | Record value | Record value | Record value | Meets required load |
+| Latency p95 | Record value | Record value | Record value | Within SLO |
+| Latency p99 | Record value | Record value | Record value | Within SLO |
+| Errors / timeouts | Record value | Record value | Record value | Within error budget |
+| GC pause p99 / max | Record value | Record value | Record value | Internal pause budget |
+| CPU p95 / peak | Record value | Record value | Record value | Retains headroom |
+| Allocation rate | Record value | Record value | Record value | Within reclamation capacity |
+| Heap headroom | Record value | Record value | Record value | Sufficient at peak/spike |
+| RSS / container memory | Record value | Record value | Record value | Below safe ceiling |
 
-Có thể tính thay đổi tương đối:
+Relative deltas can be computed as:
 
 ~~~text
 latency_delta_percent = (candidate - baseline) / baseline * 100
 throughput_delta_percent = (candidate - baseline) / baseline * 100
 ~~~
 
-Với latency, số âm thường là cải thiện; với throughput, số dương thường là cải thiện. Luôn đọc cùng error rate và CPU: throughput tăng nhưng lỗi tăng cũng không phải cải thiện hợp lệ.
+For latency, negative values usually indicate improvement; for throughput, positive values usually indicate improvement. Always read alongside error rate and CPU: higher throughput accompanied by higher error rates is not a valid improvement.
 
-ZGC có thể giảm pause nhưng tiêu thụ thêm CPU và đánh đổi một phần throughput. Nếu CPU bị throttling, GC có thể không có đủ thời gian CPU để thu gom kịp allocation. Nếu heap gần Xmx, pause thấp vẫn không đủ để kết luận cấu hình an toàn. Đánh giá toàn bộ metric trong peak, spike, soak và recovery.
+ZGC can reduce pauses while consuming extra CPU and trading off some throughput. If CPU is throttled, GC may lack enough CPU time to keep pace with allocations. If the heap stays near Xmx, low pause times alone do not make the configuration safe. Evaluate all metrics across peak, spike, soak, and recovery phases.
 
-## 12. Chạy regression suite sau build
+## 12. Running the Regression Suite After Build
 
-Chạy đầy đủ các test của dự án trên JDK 27:
+Run the project's full test suite on JDK 27:
 
-- Unit test cho domain logic và edge cases.
-- Integration test cho database, broker, HTTP client và file system.
-- Contract test cho API, serialization và persisted data.
-- Reflection/DI/ORM/proxy test nếu framework truy cập member hoặc constructor bằng reflection.
-- ServiceLoader/plugin test trên classpath và module path theo deployment thật.
-- Test locale, timezone, charset và định dạng dữ liệu nếu ứng dụng phụ thuộc môi trường.
-- End-to-end test cho luồng nghiệp vụ quan trọng.
+- Unit tests for domain logic and edge cases.
+- Integration tests for databases, brokers, HTTP clients, and file systems.
+- Contract tests for APIs, serialization, and persisted data.
+- Reflection/DI/ORM/proxy tests if frameworks access members or constructors reflectively.
+- ServiceLoader/plugin tests on both classpath and module path matching real deployment.
+- Locale, timezone, charset, and formatting tests if the application depends on environment settings.
+- End-to-end tests for critical business flows.
 
-Với Maven, **clean verify** phải chạy test lifecycle đã cấu hình. Với Gradle, **clean check** phải bao gồm unit test, integration test và các verification task của dự án. Kiểm tra test report, không chỉ exit code của build.
+With Maven, **clean verify** must execute the configured test lifecycle. With Gradle, **clean check** must include unit tests, integration tests, and verification tasks. Inspect actual test reports, not just the build exit code.
 
-Kết quả mong đợi:
+Expected results:
 
-- Tất cả test bắt buộc pass trên JDK 27.
-- Không có **UnsupportedClassVersionError**, **NoSuchMethodError**, **NoSuchFieldError**, **IllegalAccessError**, **IncompatibleClassChangeError** hoặc **ServiceConfigurationError**.
-- Dữ liệu lịch sử được đọc đúng; nếu có migration thì kết quả sau migration khớp expected business state.
-- Không có lỗi nghiệp vụ mới, mất message, xử lý trùng hoặc thay đổi transaction boundary ngoài chủ đích.
-- Test chạy trong đúng module path/classpath và container config như deployment.
+- All required tests pass on JDK 27.
+- No **UnsupportedClassVersionError**, **NoSuchMethodError**, **NoSuchFieldError**, **IllegalAccessError**, **IncompatibleClassChangeError**, or **ServiceConfigurationError**.
+- Historical data reads cleanly; if migrations exist, post-migration state matches expected business state.
+- No new business-logic errors, lost messages, duplicate processing, or unintended transaction-boundary changes.
+- Tests execute under the same module path/classpath and container config as deployment.
 
-Không bỏ qua test thất bại chỉ vì ứng dụng vẫn khởi động. Nhiều lỗi linkage, reflection, service loading và serialization chỉ xuất hiện khi một nhánh code cụ thể được gọi.
+Never ignore failing tests merely because the application boots. Many linkage, reflection, service-loading, and serialization failures surface only when specific code paths execute.
 
-## 13. Kiểm tra artifact và runtime provenance sau test
+## 13. Verifying Artifact and Runtime Provenance After Testing
 
-Sau khi build và regression pass, tạo evidence package gồm:
+Once the build and regression tests pass, assemble an evidence package containing:
 
-1. Git commit và trạng thái working tree.
-2. Output version của java, javac và Maven/Gradle Wrapper.
-3. Release target và compiler arguments thực tế.
-4. Kết quả preview/incubator scan, class-file version và jdeps.
-5. Dependency tree/lockfile và phiên bản plugin/agent.
-6. SHA-256 của artifact đã kiểm thử.
-7. Runtime **VM.version**, **VM.flags**, heap info và full JVM launch configuration.
-8. GC log, JFR recording, test reports và benchmark results.
-9. Container image digest, OS/CPU, memory/CPU quota và workload dataset version.
+1. Git commit and working tree status.
+2. Version output of java, javac, and Maven/Gradle Wrapper.
+3. Actual release target and compiler arguments.
+4. Preview/incubator scan, class-file version checks, and jdeps output.
+5. Dependency tree/lockfile and plugin/agent versions.
+6. SHA-256 of the tested artifact.
+7. Runtime **VM.version**, **VM.flags**, heap info, and full JVM launch configuration.
+8. GC logs, JFR recordings, test reports, and benchmark results.
+9. Container image digest, OS/CPU, memory/CPU quotas, and workload dataset version.
 
-Trước canary, tính lại SHA-256 của artifact được triển khai và so sánh với hash trong evidence package. Nếu hash khác, artifact chưa được nghiệm thu và phải chạy lại kiểm tra trên đúng file được deploy.
+Before canary rollout, recompute the SHA-256 of the deployed artifact and compare it against the evidence package. If the hashes differ, the artifact is unqualified and checks must be re-run on the exact deployed file.
 
-## 14. Go/no-go và rollback
+## 14. Go/No-Go and Rollback
 
-Ngưỡng cụ thể phải lấy từ SLO và error budget của dịch vụ. Bảng dưới đây là khung nghiệm thu; thay cột ngưỡng bằng số đã được đội vận hành phê duyệt trước khi test.
+Specific thresholds must come from the service's SLOs and error budgets. The table below is a qualification template; replace the threshold column with numbers approved by operations prior to testing.
 
-| Gate | GO khi | NO-GO khi |
+| Gate | GO when | NO-GO when |
 | --- | --- | --- |
-| Clean build | Build sạch trên JDK 27 hoàn tất | Build chỉ pass nhờ output cũ hoặc toolchain sai |
-| Release/API | Release target đúng chính sách; API compile phù hợp | Gọi API mới hơn runtime tối thiểu hoặc dependency không hỗ trợ |
-| Preview/incubator | Không có, hoặc có exception được phê duyệt và test đúng JDK | Preview/incubator xuất hiện ngoài chủ đích hoặc không có deployment plan |
-| Class file | Major/minor phù hợp runtime; không có preview marker ngoài chủ đích | Class version vượt runtime hoặc preview minor không được hỗ trợ |
-| Regression | Toàn bộ test bắt buộc pass | Có lỗi nghiệp vụ, linkage, serialization hoặc service loading |
-| Latency | p95/p99 đạt SLO ở peak và sau spike | Vượt SLO theo cửa sổ dừng đã định |
-| Throughput | Đạt tải mục tiêu và mức giảm/tăng nằm trong ngưỡng cho phép | Không đạt peak hoặc suy giảm vượt ngân sách |
-| CPU | Còn headroom, không throttling kéo dài | CPU/throttling làm mất khả năng phục vụ |
-| Heap | Live set và allocation burst còn headroom dưới Xmx | Heap sát Xmx, allocation stall hoặc GC không theo kịp |
-| Memory | RSS/container còn trong memory budget | OOM kill hoặc memory pressure vượt ngưỡng |
-| Provenance | Artifact/hash/runtime/flags truy vết được | Không xác định được file hoặc JDK thực sự đã test/deploy |
+| Clean build | Clean build on JDK 27 succeeds | Build passes only due to stale outputs or wrong toolchain |
+| Release/API | Release target matches policy; APIs compile cleanly | Calls APIs newer than minimum runtime or unsupported by dependencies |
+| Preview/incubator | None present, or approved exception tested on exact JDK | Unintended preview/incubator usage or missing deployment plan |
+| Class file | Major/minor match runtime; no unintended preview markers | Class version exceeds runtime or unsupported preview minor version |
+| Regression | All required tests pass | Business, linkage, serialization, or service-loading failures exist |
+| Latency | p95/p99 meet SLO at peak and after spikes | Exceeds SLO beyond allowed stop window |
+| Throughput | Meets target load and delta stays within budget | Fails peak load or degrades beyond budget |
+| CPU | Headroom remains, no sustained throttling | CPU exhaustion or throttling degrades service |
+| Heap | Live set and allocation bursts retain headroom below Xmx | Heap hugs Xmx, allocation stalls occur, or GC falls behind |
+| Memory | RSS/container stays within memory budget | OOM kill or memory pressure exceeds threshold |
+| Provenance | Artifact/hash/runtime/flags are traceable | Cannot verify which file or JDK was actually tested/deployed |
 
-### Ví dụ ngưỡng vận hành
+### Example Operational Thresholds
 
-Nếu chưa có policy cụ thể, nhóm có thể đề xuất ngưỡng ban đầu để SRE/product phê duyệt, ví dụ:
+If no formal policy exists yet, the team can propose initial thresholds for SRE/product approval, for example:
 
-- p99 không vượt SLO đã công bố và không tăng quá 10% so với baseline ở cùng tải.
-- Throughput không giảm quá 5% so với baseline khi tải và tài nguyên giữ nguyên.
-- Error rate không vượt error budget.
-- CPU không bị throttling kéo dài; còn headroom cho traffic burst.
-- Heap không tiến sát Xmx kéo dài; không xuất hiện allocation stall hoặc OOM.
-- Không có regression test thất bại hoặc lỗi correctness.
+- p99 stays within the published SLO and increases by no more than 10% over baseline at identical load.
+- Throughput decreases by no more than 5% compared to baseline under identical load and resources.
+- Error rate remains within error budget.
+- CPU suffers no sustained throttling; headroom remains for traffic bursts.
+- Heap does not linger near Xmx; no allocation stalls or OOMs appear.
+- Zero regression test failures or correctness errors.
 
-Đây là ví dụ để tạo policy, không phải tiêu chuẩn bắt buộc của JDK hoặc ZGC. Một hệ thống latency-sensitive có thể đặt ngưỡng chặt hơn; batch service có thể ưu tiên throughput.
+These are example thresholds for drafting policy, not mandatory JDK or ZGC standards. A latency-sensitive system may enforce stricter latency bounds; a batch service may prioritize throughput.
 
-### Kế hoạch rollback
+### Rollback Plan
 
-1. Triển khai candidate theo canary hoặc nhóm instance nhỏ.
-2. Giữ sẵn artifact, JDK image và JVM flags của phiên bản đang chạy ổn định.
-3. Nếu chỉ ZGC không đạt, chuyển instance về G1 trên cùng JDK 27 bằng **-XX:+UseG1GC** hoặc bỏ **-XX:+UseZGC**, sau đó restart JVM.
-4. Nếu JDK 27 hoặc artifact mới không đạt, quay lại artifact và JDK image đã nghiệm thu trước đó.
-5. Kiểm tra lại health check, error rate, queue backlog, retry và dữ liệu sau rollback.
-6. Giữ log/JFR/metrics của candidate để điều tra trước lần thử tiếp theo.
+1. Deploy the candidate via canary or a small instance group.
+2. Keep the stable version's artifact, JDK image, and JVM flags ready.
+3. If only ZGC underperforms, switch instances back to G1 on the same JDK 27 using **-XX:+UseG1GC** or by removing **-XX:+UseZGC**, then restart the JVM.
+4. If JDK 27 or the new artifact fails, revert to the previously qualified artifact and JDK image.
+5. Re-verify health checks, error rates, queue backlogs, retries, and data integrity after rollback.
+6. Preserve the candidate's logs, JFR files, and metrics for investigation before the next attempt.
 
-Không thể đổi collector đang chạy bằng cách sửa command line sau khi JVM đã khởi động; cần restart process hoặc thay instance. Nếu rollback về JDK cũ hơn, artifact phải được build với **--release** phù hợp và toàn bộ dependency cũng phải chạy được trên runtime đó. Class file major 71 hoặc API chỉ có trong JDK 27 sẽ không chạy trên JDK cũ hơn chỉ nhờ đổi image.
+You cannot switch the active collector by editing command-line flags after the JVM has started; you must restart the process or replace instances. If rolling back to an older JDK, the artifact must have been built with the corresponding **--release** and all dependencies must also run on that runtime. Class files with major version 71 or JDK 27-only APIs will not run on an older JDK merely by swapping the container image.
 
-## 15. Runbook capstone và kết quả mong đợi
+## 15. Capstone Runbook and Expected Outputs
 
-Thực hiện theo thứ tự sau và lưu bằng chứng sau mỗi bước:
+Execute in the following order and save evidence after each step:
 
-| Bước | Hành động | Bằng chứng | Kết quả mong đợi |
+| Step | Action | Evidence | Expected result |
 | --- | --- | --- | --- |
-| 1 | Xác nhận JDK/build tool | Version output | Compiler và build JVM là JDK 27 |
-| 2 | Clean build | Maven/Gradle log, test report | Build sạch pass |
-| 3 | Kiểm tra release/API | Build config, javap | API và bytecode khớp target |
-| 4 | Kiểm tra preview/incubator | rg, javap, jdeps | Không có dependency ngoài policy |
-| 5 | Kiểm tra artifact | jar listing, SHA-256 | Artifact được định danh duy nhất |
-| 6 | Chạy G1 baseline | GC log, JFR, metrics | Có số liệu B |
-| 7 | Chạy ZGC candidate | GC log, JFR, metrics | Có số liệu C |
-| 8 | Regression test | Test reports | Tất cả test bắt buộc pass |
-| 9 | Runtime provenance | jcmd VM.version/VM.flags | Runtime đúng JDK và collector |
-| 10 | Go/no-go | Ma trận nghiệm thu | Có quyết định và người phê duyệt |
-| 11 | Canary/rollback rehearsal | Deployment log | Có thể quay lại bản ổn định |
+| 1 | Verify JDK/build tool | Version outputs | Compiler and build JVM are JDK 27 |
+| 2 | Clean build | Maven/Gradle logs, test reports | Clean build passes |
+| 3 | Check release/API | Build config, javap | APIs and bytecode match target |
+| 4 | Check preview/incubator | rg, javap, jdeps | No out-of-policy dependencies |
+| 5 | Inspect artifact | jar listing, SHA-256 | Artifact uniquely identified |
+| 6 | Run G1 baseline | GC log, JFR, metrics | Run B measurements collected |
+| 7 | Run ZGC candidate | GC log, JFR, metrics | Run C measurements collected |
+| 8 | Regression tests | Test reports | All required tests pass |
+| 9 | Runtime provenance | jcmd VM.version/VM.flags | Runtime uses expected JDK and collector |
+| 10 | Go/no-go | Qualification matrix | Decision and approver recorded |
+| 11 | Canary/rollback rehearsal | Deployment log | Proven ability to revert to stable release |
 
-### Mẫu biên bản nghiệm thu
+### Acceptance Record Template
 
 ~~~text
 SERVICE:
@@ -559,36 +559,36 @@ ROLLBACK_JDK_IMAGE:
 APPROVER:
 ~~~
 
-**GO** chỉ khi mọi gate bắt buộc đều đạt, artifact và runtime provenance khớp, SLO được duy trì ở tải đại diện và rollback đã sẵn sàng. Nếu một gate quan trọng chưa có bằng chứng, kết quả là **NO-GO/PENDING**, không tự suy ra pass từ các gate khác.
+**GO** applies only when all mandatory gates pass, artifact and runtime provenance match, SLOs hold under representative load, and rollback is ready. If any critical gate lacks evidence, the status is **NO-GO/PENDING**; never infer a pass from other gates.
 
-## 16. Giới hạn khi diễn giải kết quả
+## 16. Limitations When Interpreting Results
 
-- JDK 27 là JDK đích trong bài tập; patch update và vendor phải được ghi lại vì các build có thể khác nhau.
-- G1 là collector mặc định của HotSpot JDK 27. Kết quả so sánh phải xác nhận collector thực tế bằng log/flags.
-- Generational ZGC từ JDK 24 không cần **ZGenerational**; flag này đã bị loại bỏ.
-- Pause GC không đồng nghĩa với request latency. Lock, scheduling, I/O và dependency có thể chi phối p99.
-- JFR profile có overhead cao hơn default; giữ instrumentation nhất quán hoặc tách profiling khỏi benchmark chính.
-- **--release** giới hạn compile của source hiện tại, không hạ bytecode/API của dependency JAR.
-- **jdeps** không phát hiện mọi dynamic loading hoặc reflection path.
-- Một lượt benchmark không đại diện mọi production traffic; cần lặp lại và canary.
-- **Xmx - live set** chỉ là ước lượng headroom ban đầu; allocation rate, thời gian reclaim và burst quyết định nhu cầu thực tế.
+- JDK 27 is the target JDK in this exercise; patch updates and vendors must be recorded because builds can differ.
+- G1 is HotSpot JDK 27's default collector. Comparisons must confirm the actual active collector from logs/flags.
+- Generational ZGC since JDK 24 does not need **ZGenerational**; that flag has been removed.
+- GC pause time is not synonymous with request latency. Locks, scheduling, I/O, and dependencies can dominate p99.
+- JFR profile has higher overhead than default; keep instrumentation consistent or separate profiling from primary benchmarks.
+- **--release** constrains compilation of current sources; it does not downgrade bytecode or APIs inside dependency JARs.
+- **jdeps** does not detect all dynamic class loading or reflection paths.
+- A single benchmark run does not represent all production traffic; repeat runs and validate via canary.
+- **Xmx - live set** is only an initial headroom estimate; allocation rate, reclamation duration, and bursts determine actual needs.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Build sạch trên JDK 27 | Wrapper version và clean build log |
-| Release/API đúng | Compiler release config và javap output |
-| Preview/incubator được kiểm soát | Không có flag ngoài chủ đích; module dependency đã được phê duyệt |
-| Artifact có provenance | Commit, dependency lock/tree, SHA-256 |
-| Runtime đúng | jcmd VM.version và VM.flags |
-| GC được xác nhận | GC log cho G1 và ZGC |
-| Diagnostics đầy đủ | JFR summary/print và heap snapshot |
-| Regression pass | Test report và integration evidence |
-| Performance pass | Bảng p95/p99, throughput, CPU, allocation và heap headroom |
-| Go/no-go có căn cứ | Ma trận gate, người phê duyệt và rollback plan |
+| Clean build on JDK 27 | Wrapper version and clean build log |
+| Correct release/API | Compiler release configuration and javap output |
+| Preview/incubator controlled | No unintended flags; any module dependencies approved |
+| Artifact provenance established | Commit, dependency lock/tree, SHA-256 |
+| Runtime verified | jcmd VM.version and VM.flags |
+| GC verified | GC logs for G1 and ZGC |
+| Complete diagnostics | JFR summary/print and heap snapshots |
+| Regression passing | Test reports and integration evidence |
+| Performance passing | Table of p95/p99, throughput, CPU, allocation, and heap headroom |
+| Justified go/no-go | Gate matrix, approver, and rollback plan |
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 27 — Available Garbage Collectors](https://docs.oracle.com/en/java/javase/27/gctuning/available-collectors.html)
 - [Oracle JDK 27 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html)

@@ -1,16 +1,16 @@
-# Phép giảm và chuyển đổi kiểu dữ liệu
+# Reductions and Data Type Conversions
 
-Vector API biểu diễn nhiều giá trị cùng kiểu trong một vector gồm các *lane*. Các phép toán theo lane (*lane-wise*) xử lý các vị trí tương ứng của vector, còn phép giảm (*reduction*) kết hợp nhiều lane thành một giá trị scalar. Khi dữ liệu cần chuyển từ kiểu lane này sang kiểu khác, API cung cấp các phép chuyển đổi có quy tắc rõ ràng về kiểu đầu vào, kiểu đầu ra và cách chọn phần kết quả.
+The Vector API represents multiple values of the same type inside a vector composed of *lanes*. Lane-wise operations process corresponding positions of vectors, whereas reductions combine multiple lanes into a single scalar value. When data must be converted from one lane type to another, the API provides conversion operations with explicit rules for input type, output type, and selecting parts of the result.
 
-Hai nhóm thao tác này thường xuất hiện cùng nhau trong xử lý số liệu: đọc một khối `int`, chuyển các lane sang `long` để tránh tràn số, sau đó giảm các lane thành tổng; hoặc chuyển `int` sang `double` trước khi thực hiện phép tính dấu phẩy động. Hiểu đúng sự khác nhau giữa chuyển đổi giá trị và diễn giải lại bit giúp tránh mất dữ liệu hoặc lấy nhầm một phần lane.
+These two operation groups often appear together in numeric processing: reading a block of `int`s, converting lanes to `long` to avoid overflow, and then reducing lanes into a sum; or converting `int` to `double` before performing floating-point calculations. Understanding the exact distinction between value conversion and bit reinterpretation prevents data loss or extracting the wrong subset of lanes.
 
-**Trạng thái hiện tại:** Vector API vẫn là API *incubator* trong JDK 27 theo JEP 537 (lần incubator thứ mười hai). API nằm trong module `jdk.incubator.vector`, phải được thêm bằng `--add-modules jdk.incubator.vector` khi biên dịch và chạy. Đây không phải Preview feature nên không cần `--enable-preview`. API chưa final và có thể thay đổi trong các JDK tương lai.
+**Current status:** the Vector API remains an *incubator* API in JDK 27 under JEP 537 (twelfth incubator). The API resides in the `jdk.incubator.vector` module, which must be added via `--add-modules jdk.incubator.vector` when compiling and running. This is not a Preview feature, so `--enable-preview` is not needed. The API is not final and may change in future JDKs.
 
-## 1. Lane-wise operation và cross-lane reduction
+## 1. Lane-wise operations and cross-lane reductions
 
-Một vector chứa số lượng lane cố định. Kiểu lane được quyết định bởi vector subtype:
+A vector holds a fixed number of lanes. The lane type is determined by the vector subtype:
 
-| Vector | Kiểu dữ liệu của lane |
+| Vector | Lane data type |
 | --- | --- |
 | `ByteVector` | `byte` |
 | `ShortVector` | `short` |
@@ -19,9 +19,9 @@ Một vector chứa số lượng lane cố định. Kiểu lane được quyế
 | `FloatVector` | `float` |
 | `DoubleVector` | `double` |
 
-Phép toán lane-wise như `add()`, `mul()` hoặc `compare()` xử lý từng lane tương ứng và thường trả về một vector hoặc mask có cùng species. Ví dụ, `a.add(b)` cộng lane 0 với lane 0, lane 1 với lane 1, v.v.
+Lane-wise operations such as `add()`, `mul()`, or `compare()` process corresponding lanes and generally return a vector or mask of the same species. For instance, `a.add(b)` adds lane 0 to lane 0, lane 1 to lane 1, and so on.
 
-Phép giảm là phép toán *cross-lane*: nó kết hợp nhiều lane trong cùng một vector thành một giá trị scalar. API cung cấp `reduceLanes()`:
+A reduction is a *cross-lane* operation: it combines multiple lanes within the same vector into a single scalar value. The API provides `reduceLanes()`:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -37,15 +37,15 @@ System.out.println(total);   // 22
 System.out.println(largest); // 9
 ```
 
-`reduceLanes(ADD)` cộng các lane của một vector; `reduceLanes(MAX)` tìm giá trị lớn nhất. Các toán tử giảm được truyền dưới dạng `VectorOperators.Associative`, ví dụ `ADD`, `MUL`, `MIN`, `MAX`, `AND`, `OR`, `XOR` và `FIRST_NONZERO`, tùy kiểu vector hỗ trợ.
+`reduceLanes(ADD)` sums the lanes of a vector; `reduceLanes(MAX)` finds the largest value. Reduction operators are passed as `VectorOperators.Associative`, such as `ADD`, `MUL`, `MIN`, `MAX`, `AND`, `OR`, `XOR`, and `FIRST_NONZERO`, depending on what the vector type supports.
 
-`FIRST_NONZERO` là trường hợp đặc biệt: kết quả là lane khác zero có chỉ số thấp nhất. Không nên suy luận rằng mọi toán tử thuộc nhóm `Associative` đều cho phép đổi thứ tự lane tùy ý; hãy đọc hợp đồng của toán tử cụ thể.
+`FIRST_NONZERO` is a special case: the result is the non-zero lane with the lowest index. Do not infer that every operator in the `Associative` group permits arbitrary lane reordering; read the contract of the specific operator.
 
-`reduceLanes()` chỉ giảm các lane trong một vector. Nếu dữ liệu nằm trong một mảng dài hơn số lane, chương trình phải lặp qua từng khối vector, cộng các kết quả từng khối vào accumulator, rồi xử lý phần tử còn dư ở cuối mảng.
+`reduceLanes()` reduces only the lanes within a single vector. If data spans an array longer than the lane count, the program must loop over vector blocks, accumulate block results into an accumulator, and then process trailing elements at the end of the array.
 
-## 2. Phép giảm có mask
+## 2. Masked reductions
 
-Có thể giảm chỉ những lane được chọn bằng `VectorMask`. Điều này hữu ích khi một điều kiện chỉ đúng với một số phần tử, chẳng hạn chỉ cộng số dương hoặc chỉ tìm giá trị lớn nhất trong các lane hợp lệ.
+You can reduce only selected lanes using a `VectorMask`. This is useful when a condition holds only for some elements, such as summing only positive numbers or finding the maximum among valid lanes.
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -61,25 +61,25 @@ int positiveTotal = values.reduceLanes(VectorOperators.ADD, positive);
 System.out.println(positiveTotal); // 13
 ```
 
-Mask không thay đổi vector gốc. Nó chỉ xác định lane nào tham gia phép giảm. Với lane bị mask tắt, giá trị không được đưa vào phép giảm.
+The mask does not modify the original vector. It only determines which lanes participate in the reduction. For lanes disabled by the mask, their values are excluded from the reduction.
 
-Nếu không có lane nào được chọn, API trả về giá trị đồng nhất (*identity value*) của toán tử đang dùng:
+If no lanes are selected, the API returns the *identity value* of the operator being used:
 
-| Toán tử | Identity với `int` |
+| Operator | Identity for `int` |
 | --- | ---: |
 | `ADD`, `XOR`, `OR`, `FIRST_NONZERO` | `0` |
 | `MUL` | `1` |
-| `AND` | `-1` (tất cả bit bằng 1) |
+| `AND` | `-1` (all bits equal to 1) |
 | `MAX` | `Integer.MIN_VALUE` |
 | `MIN` | `Integer.MAX_VALUE` |
 
-Với `double`, identity tương ứng của `MAX` là `Double.NEGATIVE_INFINITY`, còn `MIN` là `Double.POSITIVE_INFINITY`. Nếu dùng mask, cần hiểu identity này vì kết quả không nhất thiết là một phần tử thực sự có trong dữ liệu.
+For `double`, the corresponding identity of `MAX` is `Double.NEGATIVE_INFINITY`, and `MIN` is `Double.POSITIVE_INFINITY`. When using masks, be aware of these identity values because the result is not necessarily an element actually present in the data.
 
-## 3. Phép giảm và tính kết hợp của số dấu phẩy động
+## 3. Reductions and floating-point associativity
 
-`reduceLanes()` nhận một toán tử có tính kết hợp để runtime có thể gom các lane theo thứ tự phù hợp. Với số nguyên và các toán tử như `ADD`, `MIN`, `MAX`, kết quả giảm thường không phụ thuộc thứ tự kết hợp, miễn là không xảy ra tràn số làm thay đổi ý nghĩa nghiệp vụ.
+`reduceLanes()` takes an associative operator so the runtime can combine lanes in an appropriate order. For integers and operators like `ADD`, `MIN`, and `MAX`, the reduction result generally does not depend on association order, provided no overflow occurs that alters business semantics.
 
-Với `float` và `double`, phép cộng và phép nhân dấu phẩy động không có tính kết hợp tuyệt đối do làm tròn. Vì vậy, `reduceLanes(ADD)` hoặc `reduceLanes(MUL)` có thể cộng các lane theo thứ tự khác nhau; kết quả có thể thay đổi đôi chút giữa các lần chạy hoặc kiến trúc.
+For `float` and `double`, floating-point addition and multiplication are not strictly associative due to rounding. Consequently, `reduceLanes(ADD)` or `reduceLanes(MUL)` may combine lanes in different orders; results can vary slightly across runs or architectures.
 
 ```java
 import jdk.incubator.vector.DoubleVector;
@@ -92,26 +92,26 @@ double sum = samples.reduceLanes(VectorOperators.ADD);
 System.out.println(sum);
 ```
 
-Không nên yêu cầu kết quả `double` của phép giảm SIMD phải giống từng bit với một vòng lặp scalar cộng tuần tự. Nếu nghiệp vụ yêu cầu khả năng tái lập tuyệt đối, cần chọn thuật toán cộng có kiểm soát thứ tự hoặc kỹ thuật số học phù hợp, sau đó kiểm thử trên dữ liệu và nền tảng mục tiêu.
+Do not require the `double` result of a SIMD reduction to match a sequential scalar loop bit for bit. If business requirements demand absolute reproducibility, pick a summation algorithm with controlled ordering or suitable numerical techniques, then test on target data and platforms.
 
-Các phép giảm có mask cũng tuân theo quy tắc này. Với `double`, `ADD` trả `+0.0` khi không có lane được chọn; `MUL` trả `1.0`; `MAX` trả `NEGATIVE_INFINITY`; `MIN` trả `POSITIVE_INFINITY`.
+Masked reductions follow this same rule. For `double`, `ADD` returns `+0.0` when no lane is selected; `MUL` returns `1.0`; `MAX` returns `NEGATIVE_INFINITY`; `MIN` returns `POSITIVE_INFINITY`.
 
-## 4. Tránh tràn số khi giảm dữ liệu `int`
+## 4. Avoiding overflow when reducing `int` data
 
-Một lỗi dễ gặp là giảm trực tiếp các lane `int` rồi gán kết quả vào `long`:
+A common mistake is reducing `int` lanes directly and assigning the result to a `long`:
 
 ```java
 IntVector values = ...;
 long total = values.reduceLanes(VectorOperators.ADD);
 ```
 
-Phép cộng vẫn được thực hiện theo kiểu `int`; nếu tổng các lane vượt giới hạn `int`, kết quả đã tràn trước khi được mở rộng sang `long`.
+Addition is still performed in `int`; if the lane sum exceeds `int` bounds, the result overflows before being widened to `long`.
 
-`reduceLanesToLong()` cũng không giải quyết được vấn đề này. Theo hợp đồng API, kết quả của nó tương đương với việc gọi `reduceLanes(op)` trước rồi cast kết quả scalar sang `long`. Muốn giảm với miền giá trị rộng hơn, cần chuyển các lane sang `long` trước khi thực hiện phép giảm.
+`reduceLanesToLong()` does not solve this problem either. By API contract, its result is equivalent to calling `reduceLanes(op)` first and then casting the scalar result to `long`. To reduce with a wider value range, convert the lanes to `long` before performing the reduction.
 
-Phương thức `reduceLanesToLong()` hữu ích khi kiểu lane đã phù hợp với phép giảm nhưng cần kết quả scalar kiểu `long`. Tuy nhiên, nếu vector có lane `float` hoặc `double`, việc cast kết quả sang `long` có thể mất độ chính xác hoặc phạm vi như một phép cast thông thường.
+`reduceLanesToLong()` is useful when the lane type already fits the reduction yet a scalar `long` result is desired. However, if the vector has `float` or `double` lanes, casting the result to `long` can lose precision or range just like an ordinary cast.
 
-Ví dụ dưới đây tính tổng một mảng `int` thành `long`. Mỗi vector `int` được mở rộng thành hai vector `long`; cả hai phần đều được giảm riêng để không bỏ sót lane:
+The example below sums an `int` array into a `long`. Each `int` vector is widened into two `long` vectors; both parts are reduced separately so no lanes are missed:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -136,7 +136,7 @@ public class VectorLongSum {
             total += upper.reduceLanes(VectorOperators.ADD);
         }
 
-        // Xử lý phần đuôi không đủ một vector.
+        // Process the trailing elements that do not fill a whole vector.
         for (; i < values.length; i++) {
             total += values[i];
         }
@@ -154,27 +154,27 @@ public class VectorLongSum {
 }
 ```
 
-`IntVector.SPECIES_PREFERRED` chọn species phù hợp với nền tảng hiện tại. `loopBound()` trả về độ dài lớn nhất có thể xử lý bằng các khối đầy đủ; vòng lặp scalar cuối cùng xử lý phần tử còn lại. Cách này không giả định CPU luôn có vector 128, 256 hoặc 512 bit.
+`IntVector.SPECIES_PREFERRED` selects a species suited to the current platform. `loopBound()` returns the largest length processable by full blocks; the final scalar loop handles the remaining elements. This approach does not assume the CPU always has 128-, 256-, or 512-bit vectors.
 
-Vì `int` có 32 bit còn `long` có 64 bit, phép `I2L` mở rộng số lane logic thành kiểu có kích thước gấp đôi. Một vector `int` có 16 lane sẽ tạo ra 16 giá trị `long` về mặt logic, nhưng mỗi vector `long` cùng shape chỉ chứa 8 lane. Do đó cần `part = 0` để lấy 8 giá trị đầu và `part = 1` để lấy 8 giá trị tiếp theo. Cộng cả hai kết quả mới bao phủ toàn bộ vector đầu vào.
+Because `int` is 32 bits and `long` is 64 bits, `I2L` logically expands the lanes into a double-width type. A 16-lane `int` vector produces 16 logical `long` values, yet each `long` vector of the same shape holds only 8 lanes. Therefore, `part = 0` is needed for the first 8 values and `part = 1` for the next 8 values. Adding both results covers the entire input vector.
 
-## 5. Chuyển đổi giá trị theo từng lane
+## 5. Lane-wise value conversions
 
-`Vector.convert()` thực hiện chuyển đổi giá trị theo từng lane bằng một `VectorOperators.Conversion<E,F>`. `E` là kiểu lane đầu vào (*domain*), `F` là kiểu lane đầu ra (*range*). Conversion operator phải có domain trùng với kiểu lane của vector đầu vào.
+`Vector.convert()` performs lane-wise value conversion using a `VectorOperators.Conversion<E,F>`. `E` is the input lane type (*domain*) and `F` is the output lane type (*range*). The conversion operator's domain must match the input vector's lane type.
 
-Một số conversion operator thường dùng:
+Several commonly used conversion operators:
 
-| Operator | Chuyển đổi |
+| Operator | Conversion |
 | --- | --- |
-| `I2L` | `int` sang `long` |
-| `I2F` | `int` sang `float` |
-| `I2D` | `int` sang `double` |
-| `L2D` | `long` sang `double` |
-| `F2I` | `float` sang `int` |
-| `D2F` | `double` sang `float` |
-| `D2L` | `double` sang `long` |
+| `I2L` | `int` to `long` |
+| `I2F` | `int` to `float` |
+| `I2D` | `int` to `double` |
+| `L2D` | `long` to `double` |
+| `F2I` | `float` to `int` |
+| `D2F` | `double` to `float` |
+| `D2L` | `double` to `long` |
 
-Ví dụ chuyển `int` sang `double`:
+Example converting `int` to `double`:
 
 ```java
 import jdk.incubator.vector.DoubleVector;
@@ -193,45 +193,45 @@ System.out.println(firstPart);  // [10.0, 20.0, 30.0, 40.0]
 System.out.println(secondPart); // [50.0, 60.0, 70.0, 80.0]
 ```
 
-Chuyển từ `int` sang `double` là chính xác vì mọi giá trị `int` đều có thể biểu diễn chính xác trong `double`. Nhưng không phải conversion nào cũng không mất dữ liệu. Ví dụ `long` sang `double` có thể mất độ chính xác vì `double` không biểu diễn chính xác mọi số nguyên 64 bit; `double` sang `float` có thể mất độ chính xác và phạm vi; `float` sang `int` tuân theo quy tắc cast của Java.
+Converting from `int` to `double` is exact because every `int` value can be represented accurately in `double`. However, not every conversion is lossless. For example, `long` to `double` can lose precision because `double` cannot represent every 64-bit integer accurately; `double` to `float` can lose precision and range; `float` to `int` follows Java casting rules.
 
-## 6. Ý nghĩa của `part` khi lane thay đổi kích thước
+## 6. Meaning of `part` when lane size changes
 
-Vector có shape cố định, vì vậy việc chuyển lane từ kiểu nhỏ sang kiểu lớn hoặc ngược lại cần quy tắc chọn hoặc chèn một phần kết quả. Tham số `part` điều khiển việc này trong các phép conversion giữ nguyên shape.
+Vectors have a fixed shape, so converting lanes from a narrower type to a wider type or vice versa requires rules for selecting or placing a portion of the result. The `part` parameter controls this in shape-preserving conversions.
 
-### Mở rộng lane: chọn một phần kết quả
+### Widening lanes: selecting part of the result
 
-Ví dụ `I2L` chuyển lane 32 bit thành 64 bit. Số lane đầu ra trong một vector cùng shape giảm một nửa. `part` chọn phần nào của kết quả logic được giữ lại:
+For example, `I2L` converts 32-bit lanes to 64-bit lanes. The number of output lanes in a vector of the same shape is halved. `part` selects which slice of the logical result is kept:
 
-- `part = 0`: chọn nhóm lane đầu.
-- `part = 1`: chọn nhóm lane tiếp theo.
+- `part = 0`: selects the first group of lanes.
+- `part = 1`: selects the next group of lanes.
 
-Nếu conversion mở rộng theo tỷ lệ lớn hơn, có thể có nhiều giá trị `part` hợp lệ. Các phần còn lại không nằm trong vector đầu ra hiện tại; muốn giữ toàn bộ dữ liệu phải thực hiện đủ các phần và kết hợp chúng theo logic ứng dụng.
+If a conversion widens by a larger ratio, there may be more valid `part` values. Remaining slices are absent from the current output vector; to retain all data, execute all parts and combine them according to application logic.
 
-### Thu hẹp lane: chèn kết quả vào một phần vector
+### Narrowing lanes: inserting results into part of a vector
 
-Khi chuyển `long` sang `int`, số lane đầu ra có thể gấp đôi số lane logic đã chuyển đổi. `part` chọn vị trí chèn các lane kết quả trong vector đầu ra; các lane còn lại được đệm bằng zero theo hợp đồng conversion.
+When converting `long` to `int`, the output lane capacity can be twice the number of converted logical lanes. `part` selects the insertion position for the resulting lanes within the output vector; remaining lanes are zero-padded per the conversion contract.
 
-Với phép thu hẹp theo tỷ lệ 2, các phần thường là `part = 0` hoặc `part = -1`. Quy tắc dùng giá trị âm để xác định phần chèn, khác với lựa chọn phần khi mở rộng.
+For a 2:1 narrowing conversion, parts are typically `part = 0` or `part = -1`. The convention uses negative values to specify insertion placement, differing from part selection when widening.
 
-Không nên đoán `part` từ số lane của một CPU cụ thể. Có thể dùng `VectorSpecies.partLimit()` để xác định giới hạn phần hợp lệ cho một cặp species và loại thao tác.
+Do not guess `part` from a specific CPU's lane count. You can use `VectorSpecies.partLimit()` to determine the valid part range for a species pair and operation kind.
 
-## 7. Phân biệt `convert()`, `convertShape()`, `castShape()` và `reinterpretShape()`
+## 7. Distinguishing `convert()`, `convertShape()`, `castShape()`, and `reinterpretShape()`
 
-Các phương thức này đều có thể tạo vector với kiểu lane hoặc shape khác, nhưng ý nghĩa không giống nhau:
+All of these methods can produce a vector with a different lane type or shape, but their semantics differ:
 
-| Phương thức | Ý nghĩa | Khi nên dùng |
+| Method | Meaning | When to use |
 | --- | --- | --- |
-| `convert(conversion, part)` | Chuyển đổi giá trị từng lane, giữ nguyên shape của vector | Chuyển kiểu lane và chọn/chèn phần kết quả trong cùng shape |
-| `convertShape(conversion, species, part)` | Chuyển đổi giá trị từng lane sang species đích, có thể đổi shape | Khi cần chủ động chọn kiểu lane và shape đầu ra |
-| `castShape(species, part)` | Tiện ích dùng quy tắc cast của Java kết hợp thay đổi shape cần thiết | Khi muốn chuyển kiểu theo Java cast semantics và chọn species đích |
-| `reinterpretShape(species, part)` | Diễn giải lại các bit theo species đích, không chuyển đổi giá trị số | Khi xử lý biểu diễn bit, định dạng dữ liệu hoặc đóng gói byte |
+| `convert(conversion, part)` | Converts each lane's value while keeping the vector's shape | Converting lane types and selecting/inserting result parts within the same shape |
+| `convertShape(conversion, species, part)` | Converts each lane's value to a target species, potentially changing shape | When you need to explicitly choose both output lane type and shape |
+| `castShape(species, part)` | Convenience method applying Java cast rules combined with any needed shape change | When converting using Java cast semantics and selecting a target species |
+| `reinterpretShape(species, part)` | Reinterprets the raw bits under the target species without numeric value conversion | When working with bit representations, data formats, or byte packing |
 
-Nếu đầu vào và đầu ra cùng shape, tài liệu API khuyến nghị dùng `convert()` vì dễ suy luận hơn `convertShape()`. `convertShape()` hữu ích khi shape đích phải được chỉ định rõ, nhưng thay đổi shape có thể phát sinh chi phí di chuyển dữ liệu tùy nền tảng.
+If input and output have the same shape, the API documentation recommends `convert()` because it is easier to reason about than `convertShape()`. `convertShape()` is useful when the target shape must be explicitly specified, though changing shape may incur data-movement overhead depending on the platform.
 
-### Chuyển đổi giá trị khác với diễn giải lại bit
+### Value conversion differs from bit reinterpretation
 
-Giả sử một lane `int` có giá trị số `1065353216`. Chuyển đổi `I2F` tạo ra giá trị `float` tương ứng theo quy tắc cast của Java; diễn giải lại cùng 32 bit đó thành `float` lại tạo ra một giá trị dấu phẩy động khác, vì bit được hiểu như biểu diễn IEEE 754.
+Suppose an `int` lane has numeric value `1065353216`. Applying `I2F` produces the corresponding `float` value per Java cast rules; reinterpreting those same 32 bits as `float` yields a different floating-point value, because the bits are interpreted as an IEEE 754 representation.
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -248,13 +248,13 @@ System.out.println(numericConversion);
 System.out.println(bitReinterpretation);
 ```
 
-`convert(I2F, 0)` chuyển giá trị nguyên thành số thực. `viewAsFloatingLanes()` giữ nguyên bit và chỉ đổi cách diễn giải lane. Trong ví dụ này, 1065353216 được diễn giải lại thành `1.0f` theo biểu diễn IEEE 754.
+`convert(I2F, 0)` converts the integer value into a floating-point number. `viewAsFloatingLanes()` keeps the bits unchanged and only changes how the lanes are interpreted. In this example, `1065353216` is reinterpreted as `1.0f` under IEEE 754 representation.
 
-Khi dùng `reinterpretShape()`, cần chú ý quy tắc ghép byte theo little-endian được API quy định và kích thước lane. Phương thức này xử lý nội dung bit, không tương đương với ép kiểu số trong Java. Dùng nhầm reinterpretation thay cho conversion có thể tạo ra giá trị hoàn toàn khác dù kích thước bit giống nhau.
+When using `reinterpretShape()`, pay attention to the API-defined little-endian byte ordering rules and lane sizes. This method operates on bit contents, not numeric Java type casting. Mistakenly using reinterpretation instead of conversion can yield completely different values even when bit widths match.
 
-## 8. Chuyển đổi với shape đích cụ thể
+## 8. Converting to a specific target shape
 
-Khi cần đổi cả lane type và shape, tạo species đầu ra bằng `VectorSpecies.withLanes()` hoặc chọn species phù hợp:
+When both lane type and shape need changing, build the output species with `VectorSpecies.withLanes()` or select a suitable species:
 
 ```java
 import jdk.incubator.vector.DoubleVector;
@@ -277,20 +277,20 @@ DoubleVector second = (DoubleVector) source.convertShape(
         VectorOperators.I2D, targetSpecies, 1);
 ```
 
-Trong ví dụ, shape đầu ra vẫn là 512 bit nhưng lane có kiểu `double`, vì vậy mỗi vector đích chứa một nửa số lane so với vector `int` nguồn. Nếu chọn species có shape khác, `part` còn phụ thuộc tỷ lệ số byte của species nguồn và đích. Hãy kiểm tra `partLimit()` hoặc tài liệu của phương thức thay vì giả định chỉ có hai phần.
+In this example, the output shape remains 512 bits while the lanes have type `double`, so each target vector holds half as many lanes as the source `int` vector. If you select a species with a different shape, `part` also depends on the byte-size ratio between source and target species. Check `partLimit()` or the method Javadoc rather than assuming there are always two parts.
 
-## 9. Kết hợp chuyển đổi và giảm trong pipeline
+## 9. Combining conversions and reductions in a pipeline
 
-Một pipeline SIMD thường gồm các bước:
+A SIMD pipeline typically consists of these steps:
 
-1. Chọn species phù hợp với nền tảng.
-2. Nạp một khối dữ liệu vào vector.
-3. Chuyển đổi lane nếu cần mở rộng miền giá trị hoặc thay đổi độ chính xác.
-4. Thực hiện phép toán lane-wise.
-5. Giảm các lane thành một hoặc nhiều giá trị scalar.
-6. Cộng kết quả của từng vector vào accumulator và xử lý phần đuôi.
+1. Select a species suited to the platform.
+2. Load a block of data into a vector.
+3. Convert lanes if widening the value range or changing precision is needed.
+4. Perform lane-wise operations.
+5. Reduce lanes into one or more scalar values.
+6. Add each vector's result into an accumulator and process the tail.
 
-Ví dụ tính tổng bình phương của các giá trị `int` nhưng dùng `long` để giảm nguy cơ tràn trong phép nhân và phép cộng:
+Example summing the squares of `int` values while using `long` to reduce overflow risk during multiplication and addition:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -326,51 +326,51 @@ static long sumSquares(int[] values) {
 }
 ```
 
-Mở rộng sang `long` trước khi nhân giúp tránh tràn `int` trong từng lane. Tuy nhiên, `long` vẫn có giới hạn; nếu tổng bình phương có thể vượt `Long.MAX_VALUE`, cần một chiến lược số học khác. Vector API không tự phát hiện hoặc ngăn tràn số nguyên.
+Widening to `long` before multiplying prevents `int` overflow within each lane. However, `long` still has limits; if the sum of squares can exceed `Long.MAX_VALUE`, a different numerical strategy is required. The Vector API does not automatically detect or prevent integer overflow.
 
-## 10. Chọn phép giảm và chuyển đổi phù hợp
+## 10. Choosing the right reduction and conversion
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 | --- | --- |
-| Cộng các lane trong một vector | `reduceLanes(VectorOperators.ADD)` |
-| Chỉ giảm lane thỏa điều kiện | `reduceLanes(op, mask)` |
-| Tìm min/max của một vector | `reduceLanes(MIN)` / `reduceLanes(MAX)` |
-| Giảm mảng dài hơn một vector | Lặp theo `SPECIES_PREFERRED`, giảm từng khối, xử lý phần đuôi |
-| Tránh tràn `int` trước phép giảm | Chuyển lane sang `long` trước rồi giảm các phần |
-| Chuyển `int` sang `double` | `convert(VectorOperators.I2D, part)` |
-| Chuyển lane và giữ shape đích tùy chọn | `convertShape(conversion, species, part)` |
-| Cast theo quy tắc Java và đổi shape | `castShape(species, part)` |
-| Giữ nguyên bit nhưng đổi kiểu diễn giải | `reinterpretShape()` hoặc `viewAsFloatingLanes()` / `viewAsIntegralLanes()` |
+| Sum lanes in a vector | `reduceLanes(VectorOperators.ADD)` |
+| Reduce only lanes matching a condition | `reduceLanes(op, mask)` |
+| Find min/max of a vector | `reduceLanes(MIN)` / `reduceLanes(MAX)` |
+| Reduce an array longer than one vector | Loop with `SPECIES_PREFERRED`, reduce per block, handle tail |
+| Avoid `int` overflow before reduction | Convert lanes to `long` first, then reduce parts |
+| Convert `int` to `double` | `convert(VectorOperators.I2D, part)` |
+| Convert lanes with a custom target shape | `convertShape(conversion, species, part)` |
+| Cast per Java rules and change shape | `castShape(species, part)` |
+| Keep bits intact and change interpretation | `reinterpretShape()` or `viewAsFloatingLanes()` / `viewAsIntegralLanes()` |
 
-Trước khi chọn phép toán, hãy xác định kiểu scalar cuối cùng mà nghiệp vụ cần, phạm vi giá trị có thể xuất hiện, số lane hợp lệ và mức độ chính xác cần giữ. Với số nguyên, kiểm tra nguy cơ tràn trước khi giảm. Với số dấu phẩy động, chấp nhận rằng thứ tự giảm có thể làm thay đổi kết quả làm tròn. Với chuyển đổi, phân biệt rõ value conversion và bit reinterpretation.
+Before choosing an operation, determine the final scalar type required by the business logic, the possible range of values, valid lane counts, and the precision to preserve. For integers, check overflow risks prior to reduction. For floating-point numbers, accept that reduction order may alter rounding results. For conversions, clearly distinguish value conversion from bit reinterpretation.
 
-## 11. Trạng thái theo phiên bản Java
+## 11. Status across Java versions
 
-Vector API được phát triển qua nhiều lần incubator:
+The Vector API has evolved across multiple incubator rounds:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
-| Java 16 | JEP 338 | Incubator lần đầu |
-| Java 17 | JEP 414 | Incubator lần thứ hai |
-| Java 18 | JEP 417 | Incubator lần thứ ba |
-| Java 19 | JEP 426 | Incubator lần thứ tư |
-| Java 20 | JEP 438 | Incubator lần thứ năm |
-| Java 21 | JEP 448 | Incubator lần thứ sáu |
-| Java 22 | JEP 460 | Incubator lần thứ bảy |
-| Java 23 | JEP 469 | Incubator lần thứ tám |
-| Java 24 | JEP 489 | Incubator lần thứ chín |
-| Java 25 | JEP 508 | Incubator lần thứ mười |
-| Java 26 | JEP 529 | Incubator lần thứ mười một |
-| Java 27 | JEP 537 | Incubator lần thứ mười hai |
+| Java 16 | JEP 338 | First Incubator |
+| Java 17 | JEP 414 | Second Incubator |
+| Java 18 | JEP 417 | Third Incubator |
+| Java 19 | JEP 426 | Fourth Incubator |
+| Java 20 | JEP 438 | Fifth Incubator |
+| Java 21 | JEP 448 | Sixth Incubator |
+| Java 22 | JEP 460 | Seventh Incubator |
+| Java 23 | JEP 469 | Eighth Incubator |
+| Java 24 | JEP 489 | Ninth Incubator |
+| Java 25 | JEP 508 | Tenth Incubator |
+| Java 26 | JEP 529 | Eleventh Incubator |
+| Java 27 | JEP 537 | Twelfth Incubator |
 
-JDK 27 tiếp tục incubate Vector API theo JEP 537. API vẫn ở module `jdk.incubator.vector`, chưa phải API Java SE final. Khi dùng, cần thêm module lúc biên dịch và chạy:
+JDK 27 continues incubating the Vector API under JEP 537. The API remains in the `jdk.incubator.vector` module, not yet a final Java SE API. When using it, add the module at compile time and runtime:
 
 ```shell
 javac --add-modules jdk.incubator.vector VectorLongSum.java
 java --add-modules jdk.incubator.vector VectorLongSum
 ```
 
-Nếu dự án dùng module system, khai báo dependency module:
+If the project uses the module system, declare the module dependency:
 
 ```java
 module com.example.vectorapp {
@@ -378,15 +378,15 @@ module com.example.vectorapp {
 }
 ```
 
-Không cần `--enable-preview` cho Vector API vì đây là incubator module, không phải Preview language feature. Do API chưa final, cần kiểm tra lại tài liệu của JDK đích khi nâng cấp và tránh để API incubator trở thành hợp đồng công khai khó thay đổi của thư viện dùng rộng rãi.
+`--enable-preview` is not needed for the Vector API because it is an incubator module, not a Preview language feature. Because the API is not final, review the target JDK's documentation when upgrading and avoid turning an incubator API into a hard-to-change public contract of a widely used library.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — trạng thái incubator của Vector API trong Java 27.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — xác nhận Vector API tiếp tục là incubator module.
-- [Package `jdk.incubator.vector` (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — tổng quan Vector API, species và các vector subtype.
-- [Vector (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) — reduction, conversion, shape, lane và reinterpretation.
-- [IntVector (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) và [LongVector (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/LongVector.html) — các phép giảm và thao tác theo kiểu lane.
-- [DoubleVector (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/DoubleVector.html) — hành vi giảm dấu phẩy động và các giá trị identity.
-- [VectorOperators.Conversion (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.Conversion.html) — domain/range type, cast conversion và bit reinterpretation.
-- [VectorSpecies (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) — species, `SPECIES_PREFERRED`, `loopBound()`, `partLimit()` và `withLanes()`.
+- [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — incubator status of the Vector API in Java 27.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — confirms the Vector API remains an incubator module.
+- [Package `jdk.incubator.vector` (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — overview of the Vector API, species, and vector subtypes.
+- [Vector (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) — reductions, conversions, shapes, lanes, and reinterpretation.
+- [IntVector (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) and [LongVector (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/LongVector.html) — reductions and lane-type operations.
+- [DoubleVector (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/DoubleVector.html) — floating-point reduction behavior and identity values.
+- [VectorOperators.Conversion (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.Conversion.html) — domain/range types, cast conversion, and bit reinterpretation.
+- [VectorSpecies (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) — species, `SPECIES_PREFERRED`, `loopBound()`, `partLimit()`, and `withLanes()`.

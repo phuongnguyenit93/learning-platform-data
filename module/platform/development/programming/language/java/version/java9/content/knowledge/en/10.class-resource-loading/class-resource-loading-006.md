@@ -1,29 +1,29 @@
-# Ảnh hưởng của đóng gói package tới việc tìm tài nguyên
+# Impact of Package Encapsulation on Resource Lookup
 
-## 1. Tổng quan
+## 1. Overview
 
-Trong Java Platform Module System (JPMS), package vừa là đơn vị tổ chức kiểu Java, vừa là ranh giới đóng gói của named module. Ranh giới này ảnh hưởng đến việc mã ở module khác tìm và đọc tài nguyên (resource) nằm bên trong module.
+In the Java Platform Module System (JPMS), a package is both an organizational unit for Java types and an encapsulation boundary for a named module. This boundary affects how code in other modules finds and reads resources located inside the module.
 
-Tài nguyên thường gặp gồm:
+Common resources include:
 
-- File cấu hình như `config.properties`, `application.yml`.
-- File văn bản, mẫu email, template hoặc dữ liệu JSON/XML.
-- Hình ảnh, font, file ngôn ngữ và dữ liệu nhúng trong JAR.
-- File tài nguyên đặt cùng package với class để class đó tải theo đường dẫn tương đối.
+- Configuration files such as `config.properties`, `application.yml`.
+- Text files, email templates, templates, or JSON/XML data.
+- Images, fonts, localization files, and data embedded in a JAR.
+- Resource files placed in the same package as a class so that class can load them via a relative path.
 
-Trên class path truyền thống, ứng dụng thường tìm tài nguyên bằng `Class.getResource`, `ClassLoader.getResource` hoặc các phương thức đọc stream tương ứng. Khi tài nguyên nằm trong named module, JPMS áp dụng quy tắc đóng gói package. Vì vậy, một resource có thể tồn tại trong JAR nhưng vẫn không được mã ở module khác tìm thấy.
+On the traditional classpath, applications commonly locate resources using `Class.getResource`, `ClassLoader.getResource`, or their corresponding stream-reading methods. When a resource resides in a named module, JPMS applies package encapsulation rules. Therefore, a resource can exist inside the JAR yet still not be found by code in another module.
 
-Điểm cần nhớ:
+Points to remember:
 
-- `exports` công khai các kiểu public trong package cho module khác.
-- `opens` cho phép module khác truy cập package bằng reflection sâu và cho phép các API resource tương ứng đọc tài nguyên trong package.
-- Một package được export nhưng không open vẫn có thể che giấu các resource bên trong.
-- Resource nằm ở gốc module, không thuộc package, không chịu cùng quy tắc đóng gói package.
-- `ClassLoader.getResource` có quy tắc riêng: resource thông thường trong package của named module chỉ được trả về khi package được mở vô điều kiện. Resource kết thúc bằng `.class` có ngoại lệ.
+- `exports` exposes public types in a package to other modules.
+- `opens` allows other modules to access a package via deep reflection and allows the corresponding resource APIs to read resources inside the package.
+- A package that is exported but not opened can still hide the resources inside it.
+- Resources at the module root, not belonging to any package, are not subject to the same package encapsulation rules.
+- `ClassLoader.getResource` has its own rule: ordinary resources in a named module's package are returned only when the package is opened unconditionally. Resources ending with `.class` have an exception.
 
-## 2. Resource được tổ chức theo package như thế nào?
+## 2. How Are Resources Organized by Package?
 
-Trong một named module, đường dẫn resource thường phản chiếu tên package:
+In a named module, resource paths typically mirror package names:
 
 ~~~text
 com.example.assets/
@@ -41,27 +41,27 @@ com.example.assets/
 └── config.properties
 ~~~
 
-Ví dụ:
+Examples:
 
-- `com/example/assets/api/api-info.txt` nằm trong package `com.example.assets.api`.
-- `com/example/assets/internal/secret.properties` nằm trong package `com.example.assets.internal`.
-- `config.properties` nằm ở gốc module, không thuộc package Java nào.
+- `com/example/assets/api/api-info.txt` resides in package `com.example.assets.api`.
+- `com/example/assets/internal/secret.properties` resides in package `com.example.assets.internal`.
+- `config.properties` resides at the module root, belonging to no Java package.
 
-Đối với resource nằm trong package, quyền tìm và đọc từ module khác phụ thuộc vào trạng thái mở của package. Resource ở gốc module có thể được đọc mà không cần mở một package cụ thể.
+For resources inside a package, permission to find and read from another module depends on the package's open state. Resources at the module root can be read without opening a specific package.
 
-Khi đóng gói thành modular JAR, cấu trúc resource phải được giữ nguyên. File `module-info.class` nằm ở gốc JAR, còn resource giữ đường dẫn tương ứng với vị trí trong module.
+When packaging as a modular JAR, the resource structure must be preserved. `module-info.class` resides at the JAR root, while resources keep paths matching their locations in the module.
 
-## 3. Ba API tìm resource thường dùng
+## 3. Three Commonly Used Resource Lookup APIs
 
 ### 3.1. Class.getResource
 
-`Class.getResource(String name)` tìm resource theo class được gọi:
+`Class.getResource(String name)` looks up a resource relative to the target class:
 
-- Nếu tên không bắt đầu bằng dấu `/`, đường dẫn được xem là tương đối với package của class.
-- Nếu tên bắt đầu bằng dấu `/`, dấu `/` đầu tiên được bỏ và đường dẫn được xem là tuyệt đối từ gốc resource.
-- Trả về `URL` nếu tìm thấy, hoặc `null` nếu không tìm thấy hay không được phép truy cập.
+- If the name does not start with `/`, the path is treated as relative to the class's package.
+- If the name starts with `/`, the leading `/` is stripped and the path is treated as absolute from the resource root.
+- Returns a `URL` if found, or `null` if not found or not accessible.
 
-Ví dụ:
+Example:
 
 ~~~java
 URL relative = AssetApi.class.getResource("api-info.txt");
@@ -70,19 +70,19 @@ URL absolute = AssetApi.class.getResource(
 );
 ~~~
 
-Nếu `AssetApi` nằm trong package `com.example.assets.api`, lời gọi tương đối tìm:
+If `AssetApi` is in package `com.example.assets.api`, the relative call looks up:
 
 ~~~text
 com/example/assets/api/api-info.txt
 ~~~
 
-Lời gọi tuyệt đối tìm đúng đường dẫn đã chỉ định từ gốc module/class path.
+The absolute call looks up the exact specified path from the module/classpath root.
 
-Với resource trong named module, package chứa resource phải được mở cho module gọi. Việc package chỉ được export là chưa đủ.
+For resources in a named module, the package containing the resource must be opened to the calling module. Simply exporting the package is not enough.
 
 ### 3.2. ClassLoader.getResource
 
-`ClassLoader.getResource(String name)` tìm resource theo đường dẫn từ gốc class loader:
+`ClassLoader.getResource(String name)` looks up a resource by path from the class loader's root:
 
 ~~~java
 URL resource = AssetApi.class
@@ -90,15 +90,15 @@ URL resource = AssetApi.class
     .getResource("com/example/assets/api/api-info.txt");
 ~~~
 
-Khác với `Class.getResource`, tên resource truyền cho `ClassLoader.getResource` không có dấu `/` ở đầu. Nếu thêm dấu này, nó trở thành một phần của tên resource và thường không tìm thấy.
+Unlike `Class.getResource`, the resource name passed to `ClassLoader.getResource` has no leading `/`. Adding it makes it part of the resource name and usually causes lookup to fail.
 
-Với resource thông thường nằm trong package của named module, package phải được **mở vô điều kiện** để API này trả về resource. Một directive `opens package to com.example.app;` hoặc một `--add-opens` chỉ nhắm đến một module cụ thể không tương đương với mở vô điều kiện cho mục đích của `ClassLoader.getResource`.
+For ordinary resources located in a named module's package, the package must be **opened unconditionally** for this API to return the resource. A directive `opens package to com.example.app;` or an `--add-opens` targeting only a specific module is not equivalent to an unconditional open for the purpose of `ClassLoader.getResource`.
 
-Có một ngoại lệ quan trọng: tên resource kết thúc bằng `.class` không bị đóng gói theo quy tắc resource này. Vì vậy, `ClassLoader.getResource(".../SomeType.class")` có thể trả về resource ngay cả khi package tương ứng không được mở. Điều này không có nghĩa package đã được export hoặc mã khác được phép sử dụng kiểu Java trong package đó.
+There is an important exception: resource names ending with `.class` are not encapsulated by this resource rule. Thus, `ClassLoader.getResource(".../SomeType.class")` can return the resource even when the corresponding package is not opened. This does not mean the package is exported or that other code is permitted to use the Java types in that package.
 
 ### 3.3. Module.getResourceAsStream
 
-Từ Java 9, `Module.getResourceAsStream(String name)` cung cấp cách đọc resource trực tiếp từ một module:
+Since Java 9, `Module.getResourceAsStream(String name)` provides a way to read a resource directly from a module:
 
 ~~~java
 Module module = AssetApi.class.getModule();
@@ -107,20 +107,20 @@ try (InputStream input =
          module.getResourceAsStream(
              "com/example/assets/internal/secret.properties")) {
     if (input != null) {
-        // Đọc nội dung resource.
+        // Read resource content.
     }
 }
 ~~~
 
-Tên resource là đường dẫn phân tách bằng dấu `/`. Dấu `/` đầu tiên, nếu có, được bỏ qua.
+The resource name is a `/`-separated path. A leading `/`, if present, is ignored.
 
-Với resource nằm trong package, package đó phải được mở cho module của mã đang gọi phương thức. Nếu package không mở cho caller, phương thức trả về `null`. Resource không nằm trong package, ví dụ `config.properties` ở gốc module, có thể được đọc mà không cần mở package.
+For resources inside a package, that package must be opened to the module of the code calling the method. If the package is not opened to the caller, the method returns `null`. Resources not in any package, such as `config.properties` at the module root, can be read without opening a package.
 
-Phương thức này trả về `InputStream`, không trả về `URL`. Cần đóng stream sau khi đọc, tốt nhất bằng try-with-resources.
+This method returns an `InputStream`, not a `URL`. Close the stream after reading, preferably with try-with-resources.
 
-## 4. exports và opens ảnh hưởng khác nhau tới resource
+## 4. `exports` and `opens` Affect Resources Differently
 
-Giả sử module tài nguyên khai báo:
+Suppose the asset module declares:
 
 ~~~java
 module com.example.assets {
@@ -128,9 +128,9 @@ module com.example.assets {
 }
 ~~~
 
-Directive `exports` cho phép module khác truy cập các kiểu public trong package API. Nó không mở package cho deep reflection và cũng không làm các resource trong package trở nên công khai.
+The `exports` directive allows other modules to access public types in the API package. It does not open the package for deep reflection and does not make resources in the package public.
 
-Nếu module ứng dụng cần đọc `api-info.txt` nằm trong package `com.example.assets.api`, chỉ khai báo `exports` vẫn chưa đủ. Cần mở package:
+If the application module needs to read `api-info.txt` located in package `com.example.assets.api`, declaring only `exports` is insufficient. You must open the package:
 
 ~~~java
 module com.example.assets {
@@ -139,7 +139,7 @@ module com.example.assets {
 }
 ~~~
 
-Có thể chỉ mở cho một module cụ thể:
+You can open it only to a specific module:
 
 ~~~java
 module com.example.assets {
@@ -148,14 +148,14 @@ module com.example.assets {
 }
 ~~~
 
-Hai hình thức `opens`:
+Two forms of `opens`:
 
-| Directive | Phạm vi |
+| Directive | Scope |
 |---|---|
-| `opens package.name;` | Mở package vô điều kiện cho các module khác |
-| `opens package.name to module.one, module.two;` | Chỉ mở package cho các module được liệt kê |
+| `opens package.name;` | Opens the package unconditionally to other modules |
+| `opens package.name to module.one, module.two;` | Opens the package only to the listed modules |
 
-Một module cũng có thể được khai báo là open module:
+A module can also be declared as an open module:
 
 ~~~java
 open module com.example.assets {
@@ -163,36 +163,36 @@ open module com.example.assets {
 }
 ~~~
 
-Open module ngầm mở tất cả package cho truy cập runtime/reflection. Trong open module không khai báo thêm directive `opens` riêng. Cách này rộng hơn và thường không cần thiết nếu chỉ một vài package chứa resource cần chia sẻ.
+An open module implicitly opens all packages for runtime/reflection access. Separate `opens` directives are not declared inside an open module. This approach is broader and usually unnecessary if only a few packages containing resources need to be shared.
 
-**Không dùng exports để thay thế opens.** Nếu mục tiêu là công khai kiểu Java cho mã nguồn khác, dùng `exports`. Nếu mục tiêu là cho phép reflection sâu hoặc đọc resource trong package từ module khác, dùng `opens` đúng phạm vi.
+**Do not use `exports` as a substitute for `opens`.** If the goal is to expose Java types to other source code, use `exports`. If the goal is to allow deep reflection or reading resources inside a package from another module, use `opens` with the appropriate scope.
 
-## 5. Quy tắc truy cập theo API
+## 5. Access Rules by API
 
-| Vị trí resource | Class.getResource / Module.getResourceAsStream | ClassLoader.getResource |
+| Resource location | Class.getResource / Module.getResourceAsStream | ClassLoader.getResource |
 |---|---|---|
-| Resource ở gốc named module, không thuộc package | Có thể đọc | Có thể đọc |
-| Resource trong package không open | Bị chặn khi caller ở module khác | Bị chặn |
-| Resource trong package open vô điều kiện bằng `opens p;` | Có thể đọc | Có thể đọc |
-| Resource trong package chỉ open cho caller bằng `opens p to m;` | Module `m` có thể đọc | Không đủ điều kiện mở vô điều kiện |
-| File `.class` trong package không open | Tuân theo API/module lookup và quyền caller | `ClassLoader.getResource` có ngoại lệ, có thể trả về |
+| Resource at named module root, not in a package | Readable | Readable |
+| Resource in a non-open package | Blocked when caller is in another module | Blocked |
+| Resource in a package opened unconditionally with `opens p;` | Readable | Readable |
+| Resource in a package opened only to caller with `opens p to m;` | Module `m` can read | Insufficient for unconditional open |
+| `.class` file in a non-open package | Follows API/module lookup and caller permissions | `ClassLoader.getResource` has an exception and can return it |
 
-Bảng trên mô tả resource trong named module khi được truy cập từ module khác. Với code đọc resource từ chính module của nó, quy tắc caller và module cần được xét theo ngữ cảnh gọi cụ thể.
+The table above describes resources in a named module when accessed from another module. For code reading a resource from its own module, caller and module rules apply according to the specific calling context.
 
-Một cách ghi nhớ hữu ích:
+A helpful rule of thumb:
 
-- `Class.getResource` và `Module.getResourceAsStream` kiểm tra package có open cho caller hay không.
-- `ClassLoader.getResource` yêu cầu package chứa resource được mở vô điều kiện, ngoại trừ resource `.class`.
-- Resource không thuộc package không bị giới hạn bởi directive opens của package.
+- `Class.getResource` and `Module.getResourceAsStream` check whether the package is open to the caller.
+- `ClassLoader.getResource` requires the package containing the resource to be opened unconditionally, except for `.class` resources.
+- Resources not belonging to a package are not restricted by package `opens` directives.
 
-## 6. Ví dụ hoàn chỉnh: resource trong package đóng và package mở
+## 6. Complete Example: Resources in Closed and Open Packages
 
-Ví dụ sau có hai named module:
+The following example has two named modules:
 
-- `com.example.assets` chứa API và resource.
-- `com.example.app` đọc resource từ module tài nguyên.
+- `com.example.assets` contains APIs and resources.
+- `com.example.app` reads resources from the asset module.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ~~~text
 src/
@@ -214,7 +214,7 @@ src/
     └── com/example/app/Main.java
 ~~~
 
-### 6.2. Module tài nguyên
+### 6.2. Asset Module
 
 File `src/com.example.assets/module-info.java`:
 
@@ -225,12 +225,12 @@ module com.example.assets {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Package `com.example.assets.api` được export nhưng không open.
-- Package `com.example.assets.closed` không export và không open.
-- Package `com.example.assets.opened` được open vô điều kiện.
-- `config.properties` nằm ở gốc module.
+- Package `com.example.assets.api` is exported but not opened.
+- Package `com.example.assets.closed` is neither exported nor opened.
+- Package `com.example.assets.opened` is opened unconditionally.
+- `config.properties` resides at the module root.
 
 File `src/com.example.assets/com/example/assets/api/AssetApi.java`:
 
@@ -261,16 +261,16 @@ public final class OpenMarker {
 }
 ~~~
 
-Tạo các file resource với nội dung:
+Create the resource files with the following contents:
 
-| Đường dẫn | Nội dung |
+| Path | Content |
 |---|---|
 | `com/example/assets/api/api-info.txt` | `api-only-exported` |
 | `com/example/assets/closed/secret.txt` | `closed-secret` |
 | `com/example/assets/opened/public.txt` | `opened-public` |
 | `config.properties` | `root-config` |
 
-### 6.3. Module ứng dụng
+### 6.3. Application Module
 
 File `src/com.example.app/module-info.java`:
 
@@ -373,61 +373,61 @@ public final class Main {
 }
 ~~~
 
-### 6.4. Biên dịch và đóng gói modular JAR
+### 6.4. Compiling and Packaging the Modular JAR
 
-Biên dịch hai module:
+Compile both modules:
 
 ~~~bash
 javac --release 17 --module-source-path src -d out -m com.example.assets,com.example.app
 ~~~
 
-Javac biên dịch các file Java và tạo class file. Nó không tự sao chép các file resource thông thường từ source tree vào thư mục output. Cần bảo đảm resource được copy vào đúng vị trí trước khi đóng gói.
+Javac compiles Java files and produces class files. It does not automatically copy ordinary resource files from the source tree into the output directory. Make sure resources are copied to the proper locations before packaging.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Copy-Item -Recurse src/com.example.assets/com out/com.example.assets/
 Copy-Item src/com.example.assets/config.properties out/com.example.assets/
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 cp -R src/com.example.assets/com out/com.example.assets/
 cp src/com.example.assets/config.properties out/com.example.assets/
 ~~~
 
-Trong dự án Maven hoặc Gradle, đặt resource ở thư mục resource chuẩn của build, ví dụ `src/main/resources`, để build tool copy chúng vào output module và JAR.
+In Maven or Gradle projects, place resources in the standard build resource directory, such as `src/main/resources`, so the build tool copies them into the module output and JAR.
 
-Đóng gói module tài nguyên:
+Package the asset module:
 
 ~~~bash
 jar --create --file assets.jar -C out/com.example.assets .
 ~~~
 
-Kiểm tra resource có trong JAR:
+Verify that the resources are in the JAR:
 
 ~~~bash
 jar --list --file assets.jar
 ~~~
 
-Kết quả cần có `module-info.class`, các class file và các resource như `config.properties`, `secret.txt`, `public.txt`.
+The output should contain `module-info.class`, the class files, and resources such as `config.properties`, `secret.txt`, and `public.txt`.
 
-### 6.5. Chạy ứng dụng
+### 6.5. Running the Application
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java --module-path "assets.jar;out/com.example.app" -m com.example.app/com.example.app.Main
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 java --module-path assets.jar:out/com.example.app -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Module.api.txt=<null>
@@ -445,110 +445,110 @@ Loader.opened.txt=opened-public
 Loader.closed.class=true
 ~~~
 
-Giải thích:
+Explanation:
 
-- `api-info.txt` nằm trong package đã export nhưng chưa open, nên resource vẫn bị chặn.
-- `secret.txt` nằm trong package không open, nên các API resource thông thường từ module ứng dụng không đọc được.
-- `public.txt` nằm trong package được mở vô điều kiện, nên cả Module, Class và ClassLoader API đều đọc được.
-- `config.properties` nằm ở gốc module, nên không cần mở package.
-- `Hidden.class` vẫn có thể được lấy qua `ClassLoader.getResource` do ngoại lệ dành cho resource `.class`.
+- `api-info.txt` is in a package that is exported but not opened, so the resource is still blocked.
+- `secret.txt` is in a non-open package, so ordinary resource APIs from the application module cannot read it.
+- `public.txt` is in an unconditionally opened package, so Module, Class, and ClassLoader APIs can all read it.
+- `config.properties` resides at the module root, so no package needs to be opened.
+- `Hidden.class` can still be retrieved via `ClassLoader.getResource` due to the exception for `.class` resources.
 
-## 7. Mở package có chọn lọc khi chạy
+## 7. Selectively Opening Packages at Runtime
 
-Nếu không muốn mở package vô điều kiện trong module descriptor, có thể mở package cho một module cụ thể bằng `--add-opens` khi khởi chạy.
+If you do not want to open a package unconditionally in the module descriptor, you can open it to a specific module using `--add-opens` at launch time.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java --module-path assets.jar:out/com.example.app --add-opens com.example.assets/com.example.assets.closed=com.example.app -m com.example.app/com.example.app.Main
 ~~~
 
-Trên Windows PowerShell, dùng dấu chấm phẩy trong module path:
+On Windows PowerShell, use a semicolon in the module path:
 
 ~~~powershell
 java --module-path "assets.jar;out/com.example.app" --add-opens com.example.assets/com.example.assets.closed=com.example.app -m com.example.app/com.example.app.Main
 ~~~
 
-Sau khi mở package cho `com.example.app`, hai kết quả thay đổi:
+After opening the package to `com.example.app`, two results change:
 
 ~~~text
 Module.closed.txt=closed-secret
 Class.closed.txt=closed-secret
 ~~~
 
-Nhưng:
+However:
 
 ~~~text
 Loader.closed.txt=<null>
 ~~~
 
-Đây là khác biệt cần lưu ý: `--add-opens` có đích cụ thể cho phép Module/Class resource lookup từ module đó, nhưng không làm package trở thành mở vô điều kiện cho `ClassLoader.getResource`.
+This is an important distinction: a targeted `--add-opens` allows Module/Class resource lookups from that module, but does not make the package unconditionally open for `ClassLoader.getResource`.
 
-Nếu ứng dụng cần `ClassLoader.getResource` đọc resource thông thường trong package, dùng directive mở vô điều kiện:
+If the application needs `ClassLoader.getResource` to read ordinary resources in a package, use an unconditional open directive:
 
 ~~~java
 opens com.example.assets.closed;
 ~~~
 
-Chỉ mở package cần thiết để giảm phạm vi truy cập. `--add-opens` là tùy chọn runtime; nó không thay đổi module descriptor được đóng gói trong JAR.
+Only open the packages that are needed to minimize access scope. `--add-opens` is a runtime option; it does not alter the module descriptor packaged in the JAR.
 
-## 8. Lựa chọn API theo nhu cầu
+## 8. Choosing an API Based on Needs
 
-| Nhu cầu | API phù hợp |
+| Need | Appropriate API |
 |---|---|
-| Tải resource tương đối với package của một class | `SomeClass.class.getResource("file.txt")` |
-| Tải resource theo đường dẫn tuyệt đối | `SomeClass.class.getResource("/path/file.txt")` |
-| Tìm resource theo class loader | `classLoader.getResource("path/file.txt")` |
-| Đọc resource trực tiếp từ một named module | `module.getResourceAsStream("path/file.txt")` |
-| Đọc resource dạng stream tương đối với class | `SomeClass.class.getResourceAsStream("file.txt")` |
-| Liệt kê nhiều resource cùng tên | `ClassLoader.getResources("path/file.txt")` |
+| Load a resource relative to a class's package | `SomeClass.class.getResource("file.txt")` |
+| Load a resource by absolute path | `SomeClass.class.getResource("/path/file.txt")` |
+| Find a resource via class loader | `classLoader.getResource("path/file.txt")` |
+| Read a resource directly from a named module | `module.getResourceAsStream("path/file.txt")` |
+| Read a resource as a stream relative to a class | `SomeClass.class.getResourceAsStream("file.txt")` |
+| List multiple resources with the same name | `ClassLoader.getResources("path/file.txt")` |
 
-Các API trả về `null` hoặc không có kết quả khi resource không tồn tại, sai đường dẫn hoặc bị quy tắc đóng gói module chặn. Nên phân biệt lỗi đường dẫn với lỗi quyền truy cập package.
+These APIs return `null` or empty results when a resource does not exist, the path is wrong, or module encapsulation rules block access. Distinguish path errors from package access-permission errors.
 
-## 9. Lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Resource có trong JAR nhưng trả về `null` | Package chứa resource không open cho caller | Thêm `opens` đúng package và đúng phạm vi |
-| Đã khai báo `exports` nhưng vẫn không đọc được resource | Export package chỉ công khai kiểu public, không mở resource | Dùng `opens` cho package chứa resource |
-| `Class.getResource` không tìm thấy file | Dùng sai đường dẫn tương đối hoặc tuyệt đối | Kiểm tra package của class và dấu `/` đầu tên resource |
-| `ClassLoader.getResource` không tìm thấy resource | Có dấu `/` ở đầu hoặc package chỉ được mở có chọn lọc | Bỏ dấu `/`; mở package vô điều kiện nếu cần API ClassLoader |
-| Module API trả về `null` | Resource nằm trong package không open cho module gọi | Mở package cho caller bằng `opens p to caller;` hoặc `--add-opens` |
-| Resource chạy được trong IDE nhưng mất khi đóng JAR | Build chỉ biên dịch class mà không copy resource vào output | Đặt resource trong source resource directory hoặc cấu hình copy resource của build |
-| Dùng `--add-exports` để mở resource | Nhầm export với open | Dùng `opens` hoặc `--add-opens` |
-| Dùng `--add-opens` ở javac | `--add-opens` là tùy chọn runtime | Cấu hình ở lệnh `java`; compile-time access tới kiểu dùng exports/readability |
-| Resource `.class` vẫn tìm thấy khi package đóng | ClassLoader có ngoại lệ cho resource kết thúc bằng `.class` | Không suy ra package đã export/open từ kết quả này |
+| Resource exists in JAR but returns `null` | The package containing the resource is not open to the caller | Add `opens` for the right package and scope |
+| `exports` is declared yet resource still cannot be read | Exporting a package exposes public types, not resources | Use `opens` for the package containing the resource |
+| `Class.getResource` cannot find the file | Incorrect relative or absolute path | Check the class's package and leading `/` on the resource name |
+| `ClassLoader.getResource` cannot find the resource | Leading `/` included or package is only selectively opened | Remove the leading `/`; open the package unconditionally if the ClassLoader API is required |
+| Module API returns `null` | Resource resides in a package not open to the calling module | Open the package to the caller with `opens p to caller;` or `--add-opens` |
+| Resource works in IDE but disappears when packaged as JAR | Build compiles classes without copying resources into output | Place resources in the source resource directory or configure the build's resource-copying step |
+| Using `--add-exports` to open resources | Confusing export with open | Use `opens` or `--add-opens` |
+| Using `--add-opens` with javac | `--add-opens` is a runtime option | Configure it on the `java` command; compile-time type access uses exports/readability |
+| `.class` resource still found when package is closed | ClassLoader has an exception for resources ending in `.class` | Do not infer from this result that the package is exported/opened |
 
-## 10. Nguyên tắc thiết kế
+## 10. Design Principles
 
-- Đặt resource gần package hoặc module sở hữu chúng để đường dẫn dễ quản lý.
-- Dùng resource ở gốc module cho dữ liệu thực sự không thuộc package cụ thể.
-- Export package chứa API public; không export package chỉ để chia sẻ resource.
-- Mở package resource có chọn lọc bằng `opens p to consumer;` khi dùng Module/Class API.
-- Nếu cần `ClassLoader.getResource`, xác định rõ yêu cầu mở vô điều kiện của API này.
-- Tránh dùng `open module` nếu chỉ một hoặc hai package cần truy cập.
-- Giữ nguyên cấu trúc resource khi đóng modular JAR.
-- Dùng Maven/Gradle hoặc bước copy rõ ràng để bảo đảm resource được đưa vào output.
-- Luôn kiểm thử resource sau khi đóng gói JAR, không chỉ chạy từ thư mục IDE.
-- Dùng API lookup phù hợp với mục đích và cách mở package của module.
+- Place resources near the package or module that owns them so paths remain easy to manage.
+- Use module-root resources for data that truly does not belong to a specific package.
+- Export packages containing public APIs; do not export packages solely to share resources.
+- Open resource packages selectively using `opens p to consumer;` when using Module/Class APIs.
+- If `ClassLoader.getResource` is required, clearly account for its unconditional-open requirement.
+- Avoid using `open module` if only one or two packages need access.
+- Preserve the resource structure when packaging a modular JAR.
+- Use Maven/Gradle or an explicit copy step to ensure resources are included in the output.
+- Always test resource loading after packaging the JAR, not only when running from an IDE directory.
+- Choose the lookup API that matches your purpose and how the module opens its packages.
 
-## 11. Checklist kiểm tra resource
+## 11. Resource Verification Checklist
 
-- Xác định resource nằm trong package nào hay ở gốc module.
-- Kiểm tra đường dẫn trong JAR có đúng chữ hoa/thường và dấu phân cách `/` hay không.
-- Xác định API đang dùng: Class, ClassLoader hay Module.
-- Với `Class.getResource`, kiểm tra đường dẫn tương đối/absolute.
-- Với `ClassLoader.getResource`, không thêm dấu `/` đầu đường dẫn.
-- Kiểm tra package chứa resource đã được open đúng phạm vi chưa.
-- Không nhầm `exports` với `opens`.
-- Xác nhận resource thực sự được copy vào output và modular JAR.
-- Kiểm thử cả trường hợp package mở và package đóng.
-- Kiểm tra lại JAR cuối cùng bằng `jar --list --file`.
+- Identify which package the resource belongs to, or whether it is at the module root.
+- Verify that the path inside the JAR has exact casing and `/` separators.
+- Identify the API in use: Class, ClassLoader, or Module.
+- For `Class.getResource`, check relative vs. absolute paths.
+- For `ClassLoader.getResource`, do not prepend a leading `/`.
+- Verify that the package containing the resource is opened with the proper scope.
+- Do not confuse `exports` with `opens`.
+- Confirm that resources are actually copied into the output and modular JAR.
+- Test both open-package and closed-package scenarios.
+- Inspect the final JAR again using `jar --list --file`.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Class.getResource — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Class.html#getResource(java.lang.String)) — quy tắc đường dẫn tương đối và tuyệt đối.
-- [ClassLoader.getResource — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ClassLoader.html#getResource(java.lang.String)) — tìm resource qua class loader và quy tắc đóng gói resource của named module.
-- [Module.getResourceAsStream — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Module.html#getResourceAsStream(java.lang.String)) — đọc resource trực tiếp từ module.
-- [Java Language Specification — Module Declarations](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.7) — cú pháp exports, opens và open module.
-- [Java Archive Tool — jar](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html) — đóng gói và kiểm tra nội dung modular JAR.
+- [Class.getResource — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Class.html#getResource(java.lang.String)) — relative and absolute path rules.
+- [ClassLoader.getResource — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ClassLoader.html#getResource(java.lang.String)) — finding resources via class loader and named-module resource encapsulation rules.
+- [Module.getResourceAsStream — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Module.html#getResourceAsStream(java.lang.String)) — reading resources directly from a module.
+- [Java Language Specification — Module Declarations](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.7) — syntax for exports, opens, and open modules.
+- [Java Archive Tool — jar](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html) — packaging and inspecting modular JAR contents.

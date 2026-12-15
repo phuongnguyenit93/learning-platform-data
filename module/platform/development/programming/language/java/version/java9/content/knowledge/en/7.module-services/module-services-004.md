@@ -1,49 +1,49 @@
-# Nhà cung cấp qua constructor hoặc phương thức provider
+# Providers via Constructor or Provider Method
 
-## 1. Nhà cung cấp dịch vụ trong JPMS
+## 1. Service Providers in JPMS
 
-Java Platform Module System (JPMS) hỗ trợ mô hình dịch vụ thông qua hai directive trong module descriptor:
+The Java Platform Module System (JPMS) supports the service model through two directives in a module descriptor:
 
-- **uses**: module tiêu thụ khai báo service type mà nó cần.
-- **provides ... with ...**: module cung cấp khai báo service type và các provider type tương ứng.
+- **uses**: the consuming module declares the service type it requires.
+- **provides ... with ...**: the providing module declares the service type and the corresponding provider types.
 
-Ở thời điểm chạy, ứng dụng thường dùng **java.util.ServiceLoader** để tìm và lấy các implementation của service. Cách này giúp module ứng dụng phụ thuộc vào hợp đồng API, còn module triển khai có thể được bổ sung hoặc thay thế độc lập.
+At runtime, an application typically uses **java.util.ServiceLoader** to discover and obtain service implementations. This allows application modules to depend on an API contract while implementation modules can be added or replaced independently.
 
-Một provider trong named module có thể được tạo theo một trong hai cách:
+A provider in a named module can be instantiated in one of two ways:
 
-1. **Public no-argument constructor**: provider class trực tiếp triển khai service và có constructor public không tham số.
-2. **Public static provider method**: provider class khai báo phương thức public static tên chính xác là `provider`, không có tham số và trả về một đối tượng có kiểu là service type hoặc subtype của service type.
+1. **Public no-argument constructor**: the provider class directly implements the service and has a public no-argument constructor.
+2. **Public static provider method**: the provider class declares a public static method named exactly `provider` with no parameters that returns an object whose type is the service type or a subtype of the service type.
 
-Hai cơ chế này đều được JPMS hỗ trợ hiện nay. Provider method đặc biệt hữu ích khi việc tạo implementation cần một factory, cần ẩn lớp triển khai hoặc không muốn provider class phải có constructor public.
+Both mechanisms are supported in JPMS today. A provider method is especially useful when creating the implementation requires a factory, needs to hide the implementation class, or when the provider class should not have a public constructor.
 
-## 2. Các thành phần của mô hình dịch vụ
+## 2. Components of the Service Model
 
-Một ứng dụng dùng JPMS service thường có bốn thành phần:
+An application using JPMS services typically has four components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Service API | Khai báo interface hoặc abstract class mà ứng dụng cần |
-| Consumer module | Khai báo `uses` và gọi `ServiceLoader` |
-| Provider module | Khai báo `provides ... with ...` trong `module-info.java` |
-| Provider type | Tạo implementation qua constructor hoặc phương thức `provider()` |
+| Service API | Declares the interface or abstract class needed by the application |
+| Consumer module | Declares `uses` and calls `ServiceLoader` |
+| Provider module | Declares `provides ... with ...` in `module-info.java` |
+| Provider type | Creates an implementation via a constructor or a `provider()` method |
 
-Luồng hoạt động:
+Workflow:
 
-1. Consumer khai báo service type bằng `uses`.
-2. Provider module khai báo service type và provider type bằng `provides`.
-3. Khi module graph được phân giải với service binding, các provider phù hợp có thể được đưa vào configuration.
-4. Consumer gọi `ServiceLoader.load(ServiceType.class)`.
-5. ServiceLoader tìm các provider trong module layer phù hợp và tạo provider instance khi ứng dụng duyệt kết quả.
+1. The consumer declares the service type with `uses`.
+2. The provider module declares the service type and provider type with `provides`.
+3. When the module graph is resolved with service binding, matching providers can be included in the configuration.
+4. The consumer calls `ServiceLoader.load(ServiceType.class)`.
+5. ServiceLoader locates providers in the appropriate module layer and creates provider instances as the application iterates through the results.
 
-Consumer chỉ cần biết service API. Nó không cần import provider class hoặc khai báo `requires` trực tiếp tới từng provider module.
+The consumer only needs to know the service API. It does not need to import provider classes or declare `requires` directly on each provider module.
 
-## 3. Cách 1 — Provider class dùng public no-argument constructor
+## 3. Approach 1 — Provider Class Using a Public No-Argument Constructor
 
-Đây là cách đơn giản khi implementation là một class thông thường và có thể tạo bằng constructor không tham số.
+This is the straightforward approach when the implementation is a regular class and can be instantiated via a no-argument constructor.
 
 ### 3.1. Service API
 
-Giả sử service có interface:
+Suppose the service has the interface:
 
 ~~~java
 package com.example.greeting.api;
@@ -53,7 +53,7 @@ public interface GreetingService {
 }
 ~~~
 
-Module API export package chứa service type:
+The API module exports the package containing the service type:
 
 ~~~java
 module com.example.greeting.api {
@@ -61,18 +61,18 @@ module com.example.greeting.api {
 }
 ~~~
 
-Consumer và provider đều cần đọc module API này.
+Both the consumer and the provider must read this API module.
 
-### 3.2. Provider implementation
+### 3.2. Provider Implementation
 
-Provider class phải:
+The provider class must:
 
-- Là class public.
-- Triển khai service interface hoặc kế thừa service type.
-- Có constructor public không tham số.
-- Có thể được khai báo trong module descriptor của provider.
+- Be a public class.
+- Implement the service interface or extend the service type.
+- Have a public no-argument constructor.
+- Be declared in the provider's module descriptor.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.greeting.constructor;
@@ -92,11 +92,11 @@ public final class ConstructorGreetingProvider
 }
 ~~~
 
-Constructor public không tham số là điểm quan trọng. ServiceLoader dùng constructor này để tạo instance khi provider được yêu cầu.
+The public no-argument constructor is essential. ServiceLoader uses this constructor to create an instance when the provider is requested.
 
-### 3.3. Khai báo provides
+### 3.3. Declaring `provides`
 
-File `module-info.java` của module triển khai:
+The `module-info.java` file of the implementation module:
 
 ~~~java
 module com.example.greeting.constructor {
@@ -107,35 +107,35 @@ module com.example.greeting.constructor {
 }
 ~~~
 
-Cấu trúc directive:
+Directive structure:
 
 ~~~java
 provides <service-type>
     with <provider-type>;
 ~~~
 
-Trong đó:
+Where:
 
-- `service-type` là interface hoặc abstract class được consumer sử dụng.
-- `provider-type` là class triển khai service và có public no-argument constructor.
+- `service-type` is the interface or abstract class used by the consumer.
+- `provider-type` is the class that implements the service and has a public no-argument constructor.
 
-Module provider cần `requires` module chứa service type để biên dịch implementation.
+The provider module must `requires` the module containing the service type in order to compile the implementation.
 
-## 4. Cách 2 — Provider class dùng phương thức public static provider()
+## 4. Approach 2 — Provider Class Using a `public static provider()` Method
 
-JPMS cũng cho phép provider class có phương thức factory thay cho constructor public không tham số.
+JPMS also allows a provider class to supply a factory method instead of a public no-argument constructor.
 
-Phương thức này phải đáp ứng các điều kiện:
+This method must satisfy the following conditions:
 
-- Tên phương thức chính xác là **provider**.
-- Phương thức có modifier **public static**.
-- Không nhận tham số.
-- Kiểu trả về là service type hoặc một subtype có thể gán cho service type.
-- Provider class phải là class public để được khai báo trong `provides`.
+- The method name is exactly **provider**.
+- The method has **public static** modifiers.
+- It accepts no parameters.
+- The return type is the service type or a subtype assignable to the service type.
+- The provider class must be public in order to be declared in `provides`.
 
-Provider class không bắt buộc phải triển khai service interface. Nó cũng không cần public no-argument constructor khi có provider method hợp lệ.
+The provider class is not required to implement the service interface. Nor does it need a public no-argument constructor when it has a valid provider method.
 
-### 4.1. Ví dụ provider method
+### 4.1. Provider Method Example
 
 ~~~java
 package com.example.greeting.factory;
@@ -153,16 +153,16 @@ public final class FactoryGreetingProvider {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `FactoryGreetingProvider` không implements `GreetingService`.
-- Constructor của class là private.
-- Phương thức `provider()` là public static và không có tham số.
-- Phương thức trả về một đối tượng `GreetingService`, ở đây là lambda.
+- `FactoryGreetingProvider` does not implement `GreetingService`.
+- The class constructor is private.
+- The `provider()` method is public static and takes no parameters.
+- The method returns a `GreetingService` object, here a lambda.
 
-Vì interface chỉ có một abstract method nên có thể dùng lambda để tạo implementation. Nếu service có nhiều abstract method, provider method có thể trả về một class triển khai đầy đủ service đó.
+Because the interface has only one abstract method, a lambda can be used to create the implementation. If the service has multiple abstract methods, the provider method can return a class that fully implements that service.
 
-### 4.2. Khai báo provides cho provider method
+### 4.2. Declaring `provides` for a Provider Method
 
 File `module-info.java`:
 
@@ -175,29 +175,29 @@ module com.example.greeting.factory {
 }
 ~~~
 
-Trong directive `provides`, vẫn khai báo tên provider class. ServiceLoader sẽ gọi phương thức `provider()` để lấy đối tượng service.
+In the `provides` directive, you still declare the provider class name. ServiceLoader will invoke the `provider()` method to obtain the service object.
 
-Điểm cần phân biệt: `with` luôn chỉ tới provider type được đăng ký. Với cách dùng constructor, provider type chính là implementation. Với provider method, provider type có thể chỉ đóng vai trò factory và đối tượng được trả về mới là implementation thực tế.
+A key distinction: `with` always points to the registered provider type. With the constructor approach, the provider type itself is the implementation. With a provider method, the provider type can simply serve as a factory, and the returned object is the actual implementation.
 
-## 5. So sánh hai cách tạo provider
+## 5. Comparing the Two Provider Creation Approaches
 
-| Tiêu chí | Constructor | Provider method |
+| Criterion | Constructor | Provider method |
 |---|---|---|
-| Provider class implements service | Có | Không bắt buộc |
-| Cách tạo instance | Public no-argument constructor | Public static `provider()` |
-| Tham số tạo instance | Không có | Không có |
-| Return type | Không áp dụng | Service type hoặc subtype |
-| Constructor public không tham số | Bắt buộc | Không bắt buộc nếu có provider method hợp lệ |
-| Có thể ẩn implementation class | Hạn chế hơn | Có thể trả về implementation khác |
-| Phù hợp | Implementation đơn giản, khởi tạo trực tiếp | Cần factory, chọn implementation hoặc đóng gói cách tạo đối tượng |
+| Provider class implements service | Yes | Not required |
+| How instance is created | Public no-argument constructor | Public static `provider()` |
+| Instance creation parameters | None | None |
+| Return type | Not applicable | Service type or subtype |
+| Public no-argument constructor | Required | Not required if a valid provider method exists |
+| Can hide implementation class | More limited | Can return a different implementation |
+| Best suited for | Simple implementations with direct instantiation | Needing a factory, selecting an implementation, or encapsulating object creation |
 
-Nếu provider class khai báo provider method hợp lệ, ServiceLoader sử dụng phương thức này để lấy service instance. Nếu không có provider method, cơ chế tạo provider dựa trên public no-argument constructor.
+If a provider class declares a valid provider method, ServiceLoader uses that method to obtain the service instance. If there is no provider method, provider instantiation relies on the public no-argument constructor.
 
-Nên dùng constructor khi implementation đơn giản và không cần logic tạo đối tượng. Nên dùng provider method khi cần kiểm soát quá trình tạo service hoặc muốn tách provider type khỏi implementation type.
+Use a constructor when the implementation is simple and needs no creation logic. Use a provider method when you need control over service creation or want to separate the provider type from the implementation type.
 
-## 6. Ví dụ hoàn chỉnh với hai provider
+## 6. Complete Example with Two Providers
 
-Ví dụ gồm bốn module:
+The example consists of four modules:
 
 ~~~text
 src/
@@ -215,7 +215,7 @@ src/
     └── com/example/app/Main.java
 ~~~
 
-### 6.1. Module API
+### 6.1. API Module
 
 File `src/com.example.greeting.api/module-info.java`:
 
@@ -235,7 +235,7 @@ public interface GreetingService {
 }
 ~~~
 
-### 6.2. Module provider dùng constructor
+### 6.2. Constructor-Based Provider Module
 
 File `src/com.example.greeting.constructor/module-info.java`:
 
@@ -268,7 +268,7 @@ public final class ConstructorGreetingProvider
 }
 ~~~
 
-### 6.3. Module provider dùng provider method
+### 6.3. Provider-Method-Based Provider Module
 
 File `src/com.example.greeting.factory/module-info.java`:
 
@@ -299,7 +299,7 @@ public final class FactoryGreetingProvider {
 }
 ~~~
 
-### 6.4. Module consumer
+### 6.4. Consumer Module
 
 File `src/com.example.app/module-info.java`:
 
@@ -311,16 +311,16 @@ module com.example.app {
 }
 ~~~
 
-Consumer khai báo `uses` vì nó gọi ServiceLoader để tìm các implementation của GreetingService.
+The consumer declares `uses` because it calls ServiceLoader to find implementations of GreetingService.
 
-Consumer không cần khai báo:
+The consumer does not need to declare:
 
 ~~~java
 requires com.example.greeting.constructor;
 requires com.example.greeting.factory;
 ~~~
 
-Việc tìm provider được thực hiện qua cơ chế service binding khi các module provider có mặt trên module path và module graph được phân giải phù hợp.
+Provider discovery happens through service binding when the provider modules are present on the module path and the module graph is resolved appropriately.
 
 File `src/com.example.app/com/example/app/Main.java`:
 
@@ -341,24 +341,24 @@ public final class Main {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `ServiceLoader.load(GreetingService.class)` yêu cầu tìm provider của service.
-- `stream()` trả về các đối tượng `ServiceLoader.Provider`.
-- `provider.get()` tạo hoặc lấy service instance tương ứng.
-- `sorted()` giúp kết quả ví dụ có thứ tự ổn định, không phụ thuộc thứ tự phát hiện provider.
+- `ServiceLoader.load(GreetingService.class)` requests discovery of providers for the service.
+- `stream()` returns `ServiceLoader.Provider` objects.
+- `provider.get()` creates or retrieves the corresponding service instance.
+- `sorted()` keeps the example output in a deterministic order, independent of provider discovery order.
 
-## 7. Biên dịch và chạy ví dụ
+## 7. Compiling and Running the Example
 
-Mở terminal tại thư mục chứa `src`.
+Open a terminal in the directory containing `src`.
 
-Biên dịch cả bốn module bằng JDK hiện hành, đồng thời giới hạn API đích ở Java 17:
+Compile all four modules with the current JDK while targeting Java 17 APIs:
 
 ~~~bash
 javac --release 17 --module-source-path src -d out -m com.example.greeting.api,com.example.greeting.constructor,com.example.greeting.factory,com.example.app
 ~~~
 
-Cấu trúc output:
+Output structure:
 
 ~~~text
 out/
@@ -376,111 +376,111 @@ out/
     └── com/example/app/Main.class
 ~~~
 
-Chạy ứng dụng:
+Run the application:
 
 ~~~bash
 java --module-path out -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello, Linh
 Welcome, Linh
 ~~~
 
-Ví dụ đã được biên dịch với `javac --release 17` và chạy thành công trên JDK 24.0.2. Kết quả xác nhận ServiceLoader tìm được cả provider dùng constructor lẫn provider dùng phương thức provider().
+The example was compiled with `javac --release 17` and ran successfully on JDK 24.0.2. The output confirms that ServiceLoader finds both the constructor-based provider and the provider using the provider() method.
 
-## 8. Service binding và module graph
+## 8. Service Binding and the Module Graph
 
-Khi chạy ứng dụng modular, các module provider cần có mặt trên module path hoặc trong module layer phù hợp.
+When running a modular application, provider modules must be present on the module path or in an appropriate module layer.
 
-Với launcher Java, quá trình phân giải module có service binding. Nếu module gốc khai báo `uses` một service, các module observable khai báo `provides` service tương ứng có thể được bổ sung vào configuration.
+With the Java launcher, module resolution includes service binding. If a root module declares `uses` for a service, observable modules that declare `provides` for the corresponding service can be added to the configuration.
 
-Có thể quan sát quá trình này bằng:
+You can observe this process with:
 
 ~~~bash
 java --show-module-resolution --module-path out -m com.example.app/com.example.app.Main
 ~~~
 
-Trong output, tìm các dòng tương tự:
+In the output, look for lines similar to:
 
 ~~~text
 com.example.app binds com.example.greeting.factory
 com.example.app binds com.example.greeting.constructor
 ~~~
 
-Tên module và thứ tự các dòng phụ thuộc môi trường JDK và các module đang có trên module path.
+The module names and line ordering depend on the JDK environment and the modules present on the module path.
 
-Nếu tự tạo module layer bằng Java API, dùng `Configuration.resolveAndBind(...)` khi muốn phân giải kèm service binding. `Configuration.resolve(...)` chỉ xử lý quan hệ phân giải thông thường và không thực hiện bước service binding tương tự.
+If you create a module layer manually via the Java API, use `Configuration.resolveAndBind(...)` when you want resolution with service binding. `Configuration.resolve(...)` only handles regular resolution relationships and does not perform the same service binding step.
 
-## 9. Package provider có cần exports không?
+## 9. Does the Provider Package Need `exports`?
 
-Module service provider không cần export package chứa provider type chỉ để ServiceLoader tìm và tạo provider.
+A service provider module does not need to export the package containing the provider type solely for ServiceLoader to locate and instantiate the provider.
 
-Trong ví dụ:
+In the example:
 
-- Module API export package `com.example.greeting.api`, vì consumer phải đọc interface GreetingService.
-- Module constructor không export package `com.example.greeting.constructor`.
-- Module factory không export package `com.example.greeting.factory`.
+- The API module exports the `com.example.greeting.api` package because the consumer must read the GreetingService interface.
+- The constructor module does not export the `com.example.greeting.constructor` package.
+- The factory module does not export the `com.example.greeting.factory` package.
 
-Các provider vẫn được tìm thấy thông qua directive `provides`. Nhờ đó implementation có thể được giữ kín bên trong module, còn consumer chỉ nhìn thấy hợp đồng service đã export.
+Providers are still discovered via the `provides` directive. As a result, implementations can be kept hidden inside modules while consumers only see the exported service contract.
 
-Không nên export package triển khai nếu module khác không cần sử dụng trực tiếp các class trong package đó.
+Do not export implementation packages unless other modules genuinely need to use classes in those packages directly.
 
-## 10. Provider method và provider constructor trong classpath
+## 10. Provider Methods and Provider Constructors on the Classpath
 
-Khi ứng dụng chưa dùng named module và đặt thư viện trên classpath, ServiceLoader vẫn hỗ trợ provider configuration file:
+When an application does not yet use named modules and places libraries on the classpath, ServiceLoader still supports provider configuration files:
 
 ~~~text
 META-INF/services/com.example.greeting.api.GreetingService
 ~~~
 
-File này chứa tên đầy đủ của từng provider class, mỗi provider trên một dòng. Cơ chế classpath provider sử dụng public no-argument constructor.
+This file contains the fully qualified name of each provider class, one provider per line. The classpath provider mechanism uses a public no-argument constructor.
 
-Provider method `public static provider()` là cơ chế được khai báo thông qua `provides ... with ...` trong named module descriptor. Vì vậy, nếu muốn dùng provider method, hãy đóng gói module với `module-info.class` và chạy trên module path.
+The `public static provider()` provider method is a mechanism declared via `provides ... with ...` in a named module descriptor. Therefore, if you want to use a provider method, package the module with `module-info.class` and run it on the module path.
 
-Hai cách đều được Java hỗ trợ; chọn cách phù hợp với mô hình triển khai của ứng dụng.
+Both approaches are supported by Java; choose the one that matches your application's deployment model.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không tìm thấy provider | Thiếu directive `provides`, provider module không có trên module path hoặc service binding không đưa module vào layer | Kiểm tra descriptor, module path và module layer |
-| Consumer không dùng được ServiceLoader trong named module | Thiếu directive `uses` trong module consumer | Khai báo `uses service.type;` |
-| Provider constructor không được gọi thành công | Provider class không public hoặc thiếu public no-argument constructor | Kiểm tra visibility và constructor |
-| Provider method không được nhận diện | Tên method sai, method không public/static, có tham số hoặc return type không tương thích | Dùng đúng chữ ký `public static ServiceType provider()` |
-| Provider method trả về null | Factory method không tạo được service instance hợp lệ | Trả về implementation hợp lệ; xử lý cấu hình lỗi rõ ràng |
-| Provider class không implements service nhưng bị khai báo constructor style | Provider không có provider method nên không đáp ứng dạng constructor | Implement service và cung cấp public no-arg constructor, hoặc viết provider method |
-| Không truy cập được service type | Module API chưa export package chứa service | Export package API cần cho consumer |
-| Consumer phải requires từng provider module | Nhầm quan hệ API với quan hệ service | Consumer dùng `requires` API và `uses` service; provider tự khai báo `provides` |
-| ServiceLoader báo lỗi cấu hình | Provider type hoặc provider method không hợp lệ, hoặc quá trình tạo provider thất bại | Đọc nguyên nhân gốc trong `ServiceConfigurationError` và kiểm tra descriptor/provider |
+| No provider found | Missing `provides` directive, provider module missing from module path, or service binding did not add the module to the layer | Check descriptor, module path, and module layer |
+| Consumer cannot use ServiceLoader in a named module | Missing `uses` directive in the consumer module | Declare `uses service.type;` |
+| Provider constructor invocation fails | Provider class is not public or lacks a public no-argument constructor | Check visibility and constructor |
+| Provider method not recognized | Wrong method name, method is not public/static, has parameters, or incompatible return type | Use the exact signature `public static ServiceType provider()` |
+| Provider method returns null | Factory method failed to create a valid service instance | Return a valid implementation; handle configuration errors clearly |
+| Provider class does not implement service while configured for constructor style | Provider has no provider method and does not satisfy the constructor form | Implement the service and provide a public no-arg constructor, or write a provider method |
+| Cannot access service type | API module has not exported the package containing the service | Export the API package needed by consumers |
+| Consumer has to `requires` every provider module | Confusing API dependency with service dependency | Consumer uses `requires` on API and `uses` on service; provider declares `provides` |
+| ServiceLoader reports configuration error | Invalid provider type or provider method, or provider instantiation failed | Inspect the root cause in `ServiceConfigurationError` and check the descriptor/provider |
 
-Nếu provider không có mặt, ServiceLoader có thể trả về tập provider rỗng. Nếu descriptor hoặc provider implementation không hợp lệ, quá trình duyệt provider có thể ném `ServiceConfigurationError`. Cần phân biệt tình huống không có provider với tình huống provider tồn tại nhưng không thể khởi tạo.
+If no provider is present, ServiceLoader may return an empty set of providers. If the descriptor or provider implementation is invalid, iterating over providers may throw `ServiceConfigurationError`. Distinguish between the absence of a provider and a provider that exists but cannot be instantiated.
 
-## 12. Nguyên tắc thiết kế
+## 12. Design Principles
 
-- Đặt service interface trong module API riêng và export đúng package API.
-- Consumer khai báo `uses`; không phụ thuộc trực tiếp vào class triển khai.
-- Provider module khai báo `requires` service API và `provides` provider type.
-- Dùng public no-argument constructor khi provider là implementation trực tiếp, đơn giản.
-- Dùng public static `provider()` khi cần factory hoặc muốn tách provider type khỏi implementation type.
-- Giữ package triển khai ở trạng thái đóng; chỉ export khi có nhu cầu API thực sự.
-- Đưa các provider module vào module path hoặc module layer mà ứng dụng phân giải.
-- Kiểm thử trường hợp có nhiều provider, không giả định thứ tự phát hiện provider.
-- Kiểm tra cả descriptor, service binding và kết quả ServiceLoader khi triển khai.
+- Place the service interface in a separate API module and export only the API package.
+- Have the consumer declare `uses`; do not depend directly on implementation classes.
+- Have the provider module declare `requires` on the service API and `provides` for the provider type.
+- Use a public no-argument constructor when the provider is a direct, simple implementation.
+- Use `public static provider()` when a factory is needed or when you want to separate the provider type from the implementation type.
+- Keep implementation packages closed; export them only when there is a genuine API need.
+- Place provider modules on the module path or in the module layer resolved by the application.
+- Test cases with multiple providers without assuming provider discovery order.
+- Verify descriptors, service binding, and ServiceLoader results during deployment.
 
-## 13. Tóm tắt
+## 13. Summary
 
-Một named module cung cấp service có thể đăng ký provider theo hai cách:
+A named module providing a service can register a provider in two ways:
 
-- **Constructor:** provider class public, implements service và có public no-argument constructor.
-- **Provider method:** provider class public, có public static `provider()` không tham số, trả về service type hoặc subtype. Provider class không bắt buộc implements service và không cần public no-argument constructor.
+- **Constructor:** public provider class, implements the service, and has a public no-argument constructor.
+- **Provider method:** public provider class with a parameterless `public static provider()` method returning the service type or a subtype. The provider class is not required to implement the service and does not need a public no-argument constructor.
 
-Trong cả hai trường hợp, module provider khai báo `provides`, còn module consumer khai báo `uses`. ServiceLoader chịu trách nhiệm tìm và lấy các implementation trong module layer thích hợp.
+In both cases, the provider module declares `provides`, while the consumer module declares `uses`. ServiceLoader is responsible for locating and obtaining implementations in the appropriate module layer.
 
-## Tài liệu tham khảo
+## References
 
-- [ServiceLoader — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/ServiceLoader.html) — quy tắc provider constructor, provider method và cách tải service.
-- [Module Declaration — Java Language Specification](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.7) — cú pháp `uses` và `provides` trong module descriptor.
-- [Java Compiler — javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — biên dịch các named module bằng module source path và module path.
+- [ServiceLoader — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/ServiceLoader.html) — rules for provider constructors, provider methods, and service loading.
+- [Module Declaration — Java Language Specification](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.7) — syntax of `uses` and `provides` in module descriptors.
+- [Java Compiler — javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — compiling named modules using module source path and module path.

@@ -1,46 +1,46 @@
-# Đối tượng sống ngắn, sống lâu và lợi ích của phân thế hệ
+# Short-Lived Objects, Long-Lived Objects, and the Benefits of Generations
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao phần lớn đối tượng trong nhiều ứng dụng Java thường chỉ tồn tại trong thời gian ngắn.
-- Phân biệt đối tượng sống ngắn, đối tượng sống lâu và đối tượng có vòng đời trung gian dựa trên khả năng còn được tham chiếu.
-- Mô tả cách young generation và old generation giúp bộ thu gom tập trung công việc vào vùng có nhiều rác hơn.
-- Giải thích các lợi ích mà Generational ZGC hướng tới: giảm allocation stalls, giảm heap headroom cần thiết và giảm CPU dành cho GC.
-- Phân biệt cơ chế phân thế hệ của ZGC với cách tổ chức của các collector khác.
-- Cấu hình, quan sát và đánh giá Generational ZGC bằng các công cụ còn áp dụng trên JDK hiện hành.
+- Explain why most objects in many Java applications exist only for a short time.
+- Distinguish short-lived objects, long-lived objects, and medium-lived objects based on reachability.
+- Describe how the young generation and old generation help the collector focus work on areas with more garbage.
+- Explain the benefits Generational ZGC aims for: reducing allocation stalls, reducing required heap headroom, and reducing CPU spent on GC.
+- Distinguish ZGC's generational mechanism from the organization of other collectors.
+- Configure, observe, and evaluate Generational ZGC using tools applicable on current JDKs.
 
-## Trạng thái Generational ZGC trong Java hiện đại
+## Status of Generational ZGC in Modern Java
 
-ZGC là bộ thu gom rác độ trễ thấp của HotSpot. Phần lớn công việc tốn kém của ZGC chạy đồng thời với ứng dụng, nhờ đó các khoảng dừng do GC được giữ rất ngắn và ít phụ thuộc vào kích thước heap. ZGC phù hợp với ứng dụng nhạy với thời gian phản hồi, nhưng hoạt động đồng thời vẫn sử dụng CPU và cần đủ bộ nhớ dự phòng để phục vụ cấp phát trong khi GC đang chạy.
+ZGC is HotSpot's low-latency garbage collector. Most of ZGC's expensive work runs concurrently with the application, keeping GC-induced pauses very short and largely independent of heap size. ZGC is suitable for applications sensitive to response time, though concurrent activity still consumes CPU and requires enough reserve memory to serve allocations while GC is running.
 
-Generational ZGC duy trì hai thế hệ logic: **young generation** cho các đối tượng mới và **old generation** cho các đối tượng đã tồn tại lâu hơn. Thiết kế này dựa trên nhận định rằng phần lớn đối tượng được cấp phát sẽ trở thành rác sau một thời gian ngắn, trong khi một phần nhỏ tiếp tục được ứng dụng sử dụng lâu dài.
+Generational ZGC maintains two logical generations: the **young generation** for new objects and the **old generation** for objects that have persisted longer. This design is based on the observation that most allocated objects become garbage after a short time, while a smaller portion continues to be used by the application long term.
 
-Lịch sử tính năng cần được phân biệt rõ:
+The feature history should be clearly distinguished:
 
-| Phiên bản | Thay đổi | Ý nghĩa hiện nay |
+| Version | Change | Current Implication |
 |---|---|---|
-| JDK 21 | JEP 439 giới thiệu Generational ZGC. | Đây là mốc xuất hiện của thiết kế phân thế hệ. |
-| JDK 23 | JEP 474 chuyển ZGC sang chế độ phân thế hệ mặc định và đánh dấu chế độ không phân thế hệ là deprecated for removal. | Khi chọn ZGC, JVM dùng chế độ phân thế hệ mặc định. |
-| JDK 24 trở đi | JEP 490 loại bỏ chế độ không phân thế hệ và tùy chọn `ZGenerational`. | ZGC chỉ còn chế độ phân thế hệ. |
-| JDK 27 | Generational ZGC tiếp tục là chế độ ZGC hiện hành. | Dùng `-XX:+UseZGC`; không cần cờ bật thế hệ. |
+| JDK 21 | JEP 439 introduced Generational ZGC. | This marks the introduction of the generational design. |
+| JDK 23 | JEP 474 switched ZGC to generational mode by default and marked non-generational mode as deprecated for removal. | When ZGC is selected, the JVM uses generational mode by default. |
+| JDK 24 and later | JEP 490 removed non-generational mode and the `ZGenerational` option. | ZGC only has generational mode. |
+| JDK 27 | Generational ZGC remains the current ZGC mode. | Use `-XX:+UseZGC`; no generational flag is needed. |
 
-Trên JDK hiện hành, không thêm `-XX:+ZGenerational` hoặc `-XX:-ZGenerational` vào lệnh chạy. Các cờ đó thuộc giai đoạn chuyển tiếp và tùy chọn `ZGenerational` đã bị loại bỏ từ JDK 24. Cấu hình ZGC hiện tại được trình bày ở phần sau.
+On current JDKs, do not add `-XX:+ZGenerational` or `-XX:-ZGenerational` to launch commands. Those flags belonged to the transition period, and the `ZGenerational` option was removed in JDK 24. Current ZGC configuration is covered later in this lesson.
 
-## Vòng đời đối tượng trong một ứng dụng Java
+## Object Lifetimes in a Java Application
 
-Một đối tượng được tạo bằng `new` không tự động trở thành rác khi một phương thức kết thúc. JVM có thể thu hồi vùng nhớ khi đối tượng không còn khả năng được truy cập từ các tham chiếu đang sống, chẳng hạn từ biến cục bộ còn dùng được, field của đối tượng còn sống, biến static hoặc các GC root khác.
+An object created with `new` does not automatically become garbage when a method ends. The JVM can reclaim memory when the object is no longer reachable from live references, such as active local variables, fields of live objects, static variables, or other GC roots.
 
-Vòng đời thường gặp có thể chia thành ba nhóm:
+Common lifetimes can be grouped into three categories:
 
-- **Đối tượng sống ngắn:** được tạo để phục vụ một thao tác nhỏ rồi không còn được tham chiếu. Ví dụ: iterator dùng trong một vòng lặp, object tạm để chuẩn hóa dữ liệu, buffer trung gian, DTO chỉ dùng trong một bước xử lý hoặc đối tượng request sau khi request hoàn tất.
-- **Đối tượng sống trung gian:** tồn tại trong suốt một công việc hoặc phiên xử lý dài hơn. Ví dụ: cấu trúc kết quả của một báo cáo, dữ liệu được giữ trong khi chạy một batch hoặc object phục vụ một giao dịch.
-- **Đối tượng sống lâu:** được giữ lại qua nhiều lần thu gom vì ứng dụng vẫn cần dùng. Ví dụ: cache, cấu hình đã nạp, bảng tra cứu, dữ liệu dùng chung hoặc thành phần quản lý kết nối.
+- **Short-lived objects:** created to serve a small operation and then no longer referenced. Examples: iterators used in a loop, temporary objects for normalizing data, intermediate buffers, DTOs used only in a single processing step, or request objects after a request completes.
+- **Medium-lived objects:** exist throughout a longer task or processing session. Examples: result structures of a report, data held while running a batch, or objects serving a transaction.
+- **Long-lived objects:** retained across many collections because the application still needs them. Examples: caches, loaded configurations, lookup tables, shared data, or connection management components.
 
-Đây là cách phân loại theo vòng đời thực tế, không phải theo tên lớp hay cách lập trình viên tạo object. Một `String` có thể sống vài micro giây nếu chỉ dùng tạm, nhưng cũng có thể sống suốt thời gian tiến trình nếu được giữ trong cache. Tương tự, một object lớn không nhất thiết sống lâu; kích thước và tuổi thọ là hai thuộc tính khác nhau.
+This classification is based on actual lifetime, not on class names or how developers create objects. A `String` might live a few microseconds if used temporarily, yet could live for the entire lifetime of the process if held in a cache. Likewise, a large object is not necessarily long-lived; size and lifetime are distinct properties.
 
-### Ví dụ về đối tượng chết trẻ
+### Example of Objects That Die Young
 
 ```java
 void handleRequest(Request request) {
@@ -56,9 +56,9 @@ void handleRequest(Request request) {
 }
 ```
 
-`normalizedPath`, `pathParts`, `iterator` và các object trung gian có thể trở thành rác sau khi request được xử lý, nếu không có tham chiếu nào khác giữ chúng lại. Nhiều request lặp lại có thể tạo ra lượng lớn object tạm như vậy.
+`normalizedPath`, `pathParts`, `iterator`, and intermediate objects can become garbage once the request is processed, provided no other references retain them. Many repeated requests can generate a large volume of such temporary objects.
 
-### Ví dụ về đối tượng sống lâu
+### Example of Long-Lived Objects
 
 ```java
 final class ApplicationServices {
@@ -72,179 +72,179 @@ final class ApplicationServices {
 }
 ```
 
-Nếu `ApplicationServices` còn được ứng dụng giữ tham chiếu, `productCache` và `config` có thể tiếp tục sống qua rất nhiều request. Những object này là dữ liệu còn sống thật sự và GC phải bảo toàn chúng khi thu gom.
+If `ApplicationServices` remains referenced by the application, `productCache` and `config` can survive across very many requests. These objects are genuinely live data, and GC must preserve them during collection.
 
-## Giả thuyết phân thế hệ yếu
+## Weak Generational Hypothesis
 
-Generational GC dựa trên *weak generational hypothesis* — giả thuyết phân thế hệ yếu: **phần lớn đối tượng chỉ sống trong thời gian ngắn**. Quan sát này không đúng tuyệt đối cho mọi ứng dụng, nhưng xuất hiện ở nhiều workload thực tế.
+Generational GC is based on the *weak generational hypothesis*: **most objects live for only a short time**. This observation is not universally true for every application, but it appears in many real-world workloads.
 
-Một phân bố tuổi thọ điển hình có đỉnh lớn ở nhóm đối tượng vừa được cấp phát và nhanh chóng trở thành rác. Phía sau đỉnh đó là số lượng nhỏ hơn các đối tượng sống qua nhiều giai đoạn xử lý, chẳng hạn cache hoặc cấu hình tồn tại lâu.
+A typical lifetime distribution has a large peak for objects that were recently allocated and quickly become garbage. Behind that peak is a smaller number of objects that survive across many processing stages, such as long-lived caches or configurations.
 
 ```mermaid
 flowchart LR
-    A[Đối tượng mới được cấp phát] --> B[Young generation]
-    B --> C{Còn được tham chiếu khi thu gom?}
-    C -->|Không| D[Thu hồi vùng nhớ]
-    C -->|Có| E[Giữ lại và theo dõi tuổi]
-    E --> F[Đủ điều kiện thăng cấp]
+    A[Newly allocated object] --> B[Young generation]
+    B --> C{Still referenced at collection?}
+    C -->|No| D[Reclaim memory]
+    C -->|Yes| E[Retain and track age]
+    E --> F[Eligible for promotion]
     F --> G[Old generation]
-    G --> H[Thu gom old generation khi cần]
+    G --> H[Collect old generation when needed]
 ```
 
-JVM không hỏi lập trình viên object nào là ngắn hạn hay dài hạn. Nó quan sát trạng thái sống sót qua các chu kỳ thu gom và tự quản lý việc giữ lại hoặc thăng cấp. Một object còn được tham chiếu sẽ được giữ; object không còn reachable có thể được thu hồi.
+The JVM does not ask developers which objects are short-lived or long-lived. It observes survival across collection cycles and automatically manages retention and promotion. An object that is still referenced is kept; an unreachable object can be reclaimed.
 
-Giả thuyết này có thể không phù hợp với một số workload. Nếu phần lớn object đều sống qua nhiều chu kỳ, young generation có thể chứa nhiều dữ liệu còn sống và lợi ích của việc thu gom vùng này thường xuyên sẽ giảm. Vì vậy, cần đo trên workload thực tế thay vì cho rằng mọi ứng dụng đều có cùng phân bố tuổi thọ.
+This hypothesis may not fit some workloads. If most objects survive across many cycles, the young generation may contain a high proportion of live data, reducing the benefit of collecting it frequently. Therefore, measure on your actual workload rather than assuming every application shares the same lifetime distribution.
 
-## Young generation và old generation làm việc ra sao?
+## How Young Generation and Old Generation Work
 
-### Young generation
+### Young Generation
 
-Đây là nơi quản lý các đối tượng mới. Trong nhiều ứng dụng, vùng này chứa nhiều object tạm nên tỷ lệ rác có thể cao. Khi young generation được thu gom, GC có thể thu hồi các object đã không còn được tham chiếu mà không phải xử lý toàn bộ tập object sống lâu trong heap ở mỗi lần.
+This is where new objects are managed. In many applications, this area holds many temporary objects, so the garbage ratio can be high. When the young generation is collected, GC can reclaim unreferenced objects without having to process the entire set of long-lived objects in the heap every time.
 
-Các object còn sống sau một hoặc nhiều lần thu gom young có thể tiếp tục được giữ lại. Khi đạt ngưỡng tuổi do JVM quản lý, chúng được chuyển sang old generation. Ngưỡng thăng cấp không phải một con số cố định mà ứng dụng nên tự đặt; JDK 27 ghi nhận ZGC tự điều chỉnh tenuring thresholds theo workload.
+Objects surviving one or more young collections can continue to be kept. When they reach an age threshold managed by the JVM, they are promoted to the old generation. The promotion threshold is not a fixed number that the application should set manually; JDK 27 documents that ZGC automatically tunes tenuring thresholds according to the workload.
 
-### Old generation
+### Old Generation
 
-Old generation giữ các object đã tồn tại đủ lâu và vẫn còn được ứng dụng tham chiếu. Những object này thường ít thay đổi về tập hợp hơn so với object mới, dù chúng vẫn có thể trở thành rác khi ứng dụng bỏ tham chiếu.
+The old generation holds objects that have existed long enough and remain referenced by the application. These objects typically change less in membership than new objects, though they can still become garbage when the application drops references to them.
 
-ZGC không cần thu gom old generation với tần suất giống young generation. Nó có thể dành công việc thu gom old cho thời điểm phù hợp, trong khi young generation được xử lý thường xuyên hơn để thu hồi object chết trẻ.
+ZGC does not need to collect the old generation at the same frequency as the young generation. It can schedule old collection work for appropriate times, while the young generation is processed more frequently to reclaim objects that die young.
 
-### Không nên nhầm mô hình ZGC với các collector khác
+### Do Not Confuse ZGC's Model with Other Collectors
 
-Khái niệm young/old là nền tảng chung của GC phân thế hệ, nhưng cách tổ chức vùng nhớ và cách thực hiện chu kỳ thu gom tùy collector. Không nên bê nguyên sơ đồ Eden/Survivor hoặc quy trình stop-the-world minor/major collection của một collector khác để mô tả nội bộ Generational ZGC.
+The young/old concept is a general foundation of generational GC, but memory layout and collection cycle execution depend on the collector. You should not copy Eden/Survivor diagrams or stop-the-world minor/major collection procedures from another collector verbatim to describe Generational ZGC's internals.
 
-Với ZGC, điểm quan trọng là hai thế hệ được quản lý theo hướng thích ứng và phần lớn công việc nặng chạy đồng thời. JDK 27 nêu rõ ZGC tự điều chỉnh kích thước các thế hệ, số luồng GC và ngưỡng thăng cấp. Ứng dụng không tự di chuyển object giữa hai thế hệ và không cần tự quyết định khi nào thu gom old generation.
+For ZGC, the key point is that the two generations are managed adaptively and most heavy work runs concurrently. JDK 27 specifies that ZGC automatically tunes generation sizes, the number of GC threads, and promotion thresholds. Applications do not manually move objects between the two generations and do not need to decide when to collect the old generation.
 
-## Vì sao phân thế hệ giúp giảm chi phí GC?
+## Why Do Generations Reduce GC Costs?
 
-### 1. Thu gom tập trung vào vùng có nhiều rác
+### 1. Collecting Focused on Areas with More Garbage
 
-Nếu phần lớn object mới chết sớm, việc thu gom young generation thường xuyên có thể giải phóng nhiều bộ nhớ với lượng object còn sống cần xử lý tương đối nhỏ. GC không phải xử lý toàn bộ tập object sống lâu trong mỗi lần thu gom object trẻ.
+If most new objects die early, collecting the young generation frequently can free significant memory with a relatively small amount of live objects to process. GC does not have to process the entire set of long-lived objects on every young object collection.
 
-Old generation vẫn cần được thu gom vì object sống lâu cuối cùng cũng có thể trở thành rác. Tuy nhiên, việc tách thế hệ cho phép GC điều phối công việc đó theo nhu cầu và tần suất phù hợp hơn.
+The old generation still needs to be collected because long-lived objects can eventually become garbage too. However, separating generations allows GC to schedule that work on demand and at a more appropriate frequency.
 
-### 2. Giảm nguy cơ allocation stalls
+### 2. Reducing the Risk of Allocation Stalls
 
-Ứng dụng có thể cấp phát object mới rất nhanh. Nếu GC không theo kịp tốc độ cấp phát, vùng nhớ có thể cạn trước khi GC thu hồi đủ bộ nhớ và luồng ứng dụng phải chờ cấp phát. Đây là allocation stall.
+Applications can allocate new objects very rapidly. If GC cannot keep pace with the allocation rate, memory can run out before GC reclaims enough space, forcing application threads to wait for allocation. This is an allocation stall.
 
-Generational ZGC hướng tới giảm nguy cơ này bằng cách thu gom các object chết trẻ thường xuyên hơn. Khi young generation có nhiều object không còn được tham chiếu, GC có thể thu hồi vùng nhớ đó nhanh hơn so với việc phải xử lý cả tập object sống lâu trong mỗi chu kỳ.
+Generational ZGC aims to reduce this risk by collecting short-lived objects more frequently. When the young generation contains many unreferenced objects, GC can reclaim that memory faster than if it had to process the entire set of long-lived objects in every cycle.
 
-### 3. Giảm heap headroom cần thiết
+### 3. Reducing Required Heap Headroom
 
-ZGC chạy đồng thời với ứng dụng, vì vậy heap phải có chỗ cho object mới trong lúc GC đang làm việc. Nếu tỷ lệ cấp phát cao, khoảng dự phòng này có thể phải lớn để tránh ứng dụng chờ GC.
+ZGC runs concurrently with the application, so the heap must have room for new objects while GC is working. If the allocation rate is high, this reserve space may need to be large to prevent the application from waiting on GC.
 
-Việc thu hồi object trẻ hiệu quả hơn có thể giúp giảm lượng heap dự phòng cần thiết để hấp thụ tốc độ cấp phát. Đây là mục tiêu thiết kế của Generational ZGC, không phải cam kết rằng mọi ứng dụng có thể giảm `-Xmx` theo cùng một tỷ lệ.
+Reclaiming young objects more efficiently can help reduce the heap headroom required to absorb the allocation rate. This is a design goal of Generational ZGC, not a guarantee that every application can reduce `-Xmx` by the same percentage.
 
-### 4. Giảm CPU dành cho hoạt động thu gom
+### 4. Reducing CPU Dedicated to Collection
 
-Nếu GC thường xuyên phải xử lý nhiều object còn sống, nó phải thực hiện nhiều công việc đánh dấu và duy trì thông tin tham chiếu hơn. Phân thế hệ cho phép ưu tiên vùng có nhiều object chết trẻ và giảm tần suất xử lý tập object cũ còn sống.
+If GC frequently has to process many live objects, it must perform more marking work and reference maintenance. Generations allow prioritizing the area with many objects that die young and reducing how often the old live set is processed.
 
-JEP 439 đặt mục tiêu giảm CPU overhead dành cho GC. Kết quả thực tế phụ thuộc tỷ lệ object sống sót, tốc độ cấp phát, live set và tài nguyên CPU của ứng dụng.
+JEP 439 aims to reduce CPU overhead spent on GC. Actual results depend on object survival rates, allocation rate, live set, and the application's CPU resources.
 
-### 5. Giữ mục tiêu độ trễ thấp của ZGC
+### 5. Preserving ZGC's Low-Latency Goal
 
-ZGC được thiết kế để giữ pause ngắn và thực hiện phần lớn công việc nặng đồng thời. Phân thế hệ bổ sung cách tập trung công việc vào object trẻ, nhằm cải thiện hiệu quả thu gom trong khi giữ mục tiêu độ trễ thấp. Dù vậy, GC đồng thời vẫn sử dụng CPU và vẫn có các điểm phối hợp cần tạm dừng ứng dụng; không nên hiểu là ứng dụng hoàn toàn không có pause.
+ZGC is designed to keep pauses short and perform most heavy work concurrently. Generations add a way to focus work on young objects, improving collection efficiency while preserving the low-latency objective. Even so, concurrent GC still consumes CPU and still has coordination points that pause the application; it should not be understood as having zero pauses at all.
 
-## Ví dụ workload và lợi ích có thể kỳ vọng
+## Example Workloads and Expected Benefits
 
-| Loại workload | Phân bố vòng đời thường gặp | Tác động có thể có từ phân thế hệ |
+| Workload Type | Typical Lifetime Distribution | Potential Impact from Generations |
 |---|---|---|
-| API server xử lý nhiều request ngắn | Nhiều DTO, chuỗi, iterator và object trung gian chết sau mỗi request; một số cache sống lâu. | Young collection có thể thu hồi nhiều object tạm, giảm công việc GC trên tập cache còn sống. |
-| Pipeline xử lý dữ liệu theo batch | Tạo nhiều object trung gian trong một batch; kết quả hoặc cấu hình có thể sống lâu hơn. | Có thể thu hồi object tạm sau từng giai đoạn xử lý hiệu quả hơn. |
-| Dịch vụ giữ cache lớn | Một tập object được giữ tham chiếu trong thời gian dài. | Object trẻ vẫn được xử lý riêng, nhưng old generation có live set lớn vẫn cần CPU và bộ nhớ để thu gom. |
-| Ứng dụng tạo object chủ yếu để giữ lâu | Nhiều object sống sót qua nhiều chu kỳ. | Lợi ích có thể thấp hơn workload có nhiều object chết trẻ; cần benchmark. |
+| API server handling many short requests | Many DTOs, strings, iterators, and intermediate objects die after each request; some caches live long. | Young collections can reclaim many temporary objects, reducing GC work on the live cache set. |
+| Batch data processing pipeline | Creates many intermediate objects during a batch; results or configs may live longer. | Can reclaim temporary objects after each processing stage more efficiently. |
+| Service holding a large cache | A set of objects remains referenced for a long time. | Young objects are still handled separately, but an old generation with a large live set still needs CPU and memory to collect. |
+| Application allocating objects mainly to keep long term | Many objects survive across multiple cycles. | Benefits may be lower than workloads with many short-lived objects; benchmarking is needed. |
 
-Phân thế hệ không làm cho object sống lâu tự động biến thành rác. Nếu cache giữ tham chiếu đến hàng triệu object, chúng vẫn là live set và cần bộ nhớ. Cần xử lý nguyên nhân giữ tham chiếu không cần thiết ở cấp ứng dụng nếu live set tăng ngoài dự kiến.
+Generations do not automatically turn long-lived objects into garbage. If a cache retains references to millions of objects, they remain part of the live set and require memory. Unnecessary reference retention must be addressed at the application level if the live set grows unexpectedly.
 
-## Cấu hình Generational ZGC trên JDK hiện hành
+## Configuring Generational ZGC on Current JDKs
 
-Trên JDK 27, bật ZGC bằng `-XX:+UseZGC`. Generational mode đã là chế độ duy nhất của ZGC từ JDK 24, vì vậy không cần thêm cờ `ZGenerational`.
+On JDK 27, enable ZGC with `-XX:+UseZGC`. Generational mode has been the sole mode of ZGC since JDK 24, so no `ZGenerational` flag is needed.
 
 ```bash
 java -XX:+UseZGC -Xms2g -Xmx6g -Xlog:gc -jar application.jar
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `-XX:+UseZGC`: chọn ZGC.
-- `-Xms2g`: đặt heap ban đầu là 2 GB.
-- `-Xmx6g`: giới hạn heap tối đa là 6 GB.
-- `-Xlog:gc`: bật log GC cơ bản để quan sát hoạt động thu gom.
+- `-XX:+UseZGC`: selects ZGC.
+- `-Xms2g`: sets the initial heap to 2 GB.
+- `-Xmx6g`: sets the maximum heap limit to 6 GB.
+- `-Xlog:gc`: enables basic GC logging to observe collection activity.
 
-Các giá trị heap chỉ là ví dụ. Chọn `-Xmx` đủ cho live set và đủ headroom để ứng dụng tiếp tục cấp phát trong khi ZGC chạy. Nếu đặt heap tối đa quá thấp, ứng dụng có thể chờ GC thu hồi bộ nhớ; nếu cấp quá nhiều, tiến trình có thể chiếm bộ nhớ không cần thiết.
+Heap values are only examples. Choose `-Xmx` large enough for the live set and enough headroom for the application to continue allocating while ZGC runs. If the maximum heap is set too low, the application may stall waiting for GC to reclaim memory; if too much is allocated, the process may occupy unnecessary memory.
 
-Có thể đặt thêm soft limit bằng `-XX:SoftMaxHeapSize`, nhưng đây là mục tiêu mềm cho heuristic của ZGC. JVM vẫn được phép vượt soft limit đến `-Xmx` nếu cần để tránh ứng dụng bị stall do thiếu bộ nhớ. Chỉ thêm tùy chọn này sau khi đã đo workload và hiểu rõ giới hạn bộ nhớ của môi trường triển khai.
+A soft limit can also be set with `-XX:SoftMaxHeapSize`, though this is a soft target for ZGC's heuristics. The JVM is still permitted to exceed the soft limit up to `-Xmx` if necessary to avoid stalling the application due to memory shortage. Only add this option after measuring the workload and understanding deployment memory limits.
 
-Không sao chép các cờ cũ để bật/tắt riêng generational mode. Không dùng `-XX:-ZGenerational` trên JDK hiện hành vì tùy chọn đó đã bị loại bỏ. Cũng không nên áp dụng tùy chọn chỉnh young generation dành cho G1 cho ZGC nếu tài liệu ZGC của đúng phiên bản không hỗ trợ chúng.
+Do not copy old flags to separately enable or disable generational mode. Do not use `-XX:-ZGenerational` on current JDKs because that option has been removed. Also do not apply G1 young-generation tuning options to ZGC if the ZGC documentation for that exact version does not support them.
 
-## Quan sát và đánh giá lợi ích
+## Observing and Evaluating Benefits
 
-Không thể kết luận Generational ZGC tốt hơn chỉ vì số lần thu gom young nhiều hoặc pause ngắn. Hãy quan sát cả hành vi bộ nhớ và hiệu năng ứng dụng.
+You cannot conclude that Generational ZGC is better merely because young collections happen frequently or pauses are short. Observe both memory behavior and application performance.
 
-### Bật log GC
+### Enabling GC Logs
 
 ```bash
 java -XX:+UseZGC -Xmx6g -Xlog:gc* -jar application.jar
 ```
 
-`-Xlog:gc*` cung cấp thông tin chi tiết hơn `-Xlog:gc`, hữu ích khi điều tra chu kỳ thu gom, mức sử dụng heap và các pha GC. Log chi tiết có thể tạo lượng dữ liệu lớn; trong production nên cấu hình rotation và dung lượng lưu trữ phù hợp.
+`-Xlog:gc*` provides more detailed information than `-Xlog:gc`, which is useful when investigating collection cycles, heap usage, and GC phases. Detailed logs can produce large volumes of data; in production, configure appropriate log rotation and storage capacity.
 
-### Các chỉ số cần theo dõi
+### Metrics to Monitor
 
-- **Allocation rate:** lượng bộ nhớ ứng dụng cấp phát theo thời gian. Tốc độ cao thường làm GC phải hoạt động thường xuyên hơn.
-- **Live set:** lượng object còn được tham chiếu sau khi GC xử lý. Live set lớn tạo nhu cầu heap nền lớn hơn.
-- **Young/old collection activity:** tần suất và thời gian của các hoạt động thu gom từng thế hệ.
-- **Allocation stalls:** dấu hiệu luồng ứng dụng phải chờ GC thu hồi vùng nhớ để tiếp tục cấp phát.
-- **GC CPU:** CPU dành cho GC và CPU còn lại cho ứng dụng.
-- **Latency:** thời gian phản hồi, đặc biệt các phân vị p95 và p99.
-- **Throughput:** số request hoặc công việc hoàn tất trong một đơn vị thời gian.
-- **Heap committed và footprint:** bộ nhớ heap JVM đã commit và tổng bộ nhớ tiến trình sử dụng.
+- **Allocation rate:** amount of memory allocated by the application over time. High rates usually cause GC to run more frequently.
+- **Live set:** amount of objects still referenced after GC processing. A large live set creates a higher baseline heap demand.
+- **Young/old collection activity:** frequency and duration of collection activities for each generation.
+- **Allocation stalls:** signs that application threads must wait for GC to reclaim memory to continue allocating.
+- **GC CPU:** CPU dedicated to GC and remaining CPU for the application.
+- **Latency:** response time, especially p95 and p99 percentiles.
+- **Throughput:** number of requests or tasks completed per unit of time.
+- **Heap committed and footprint:** heap memory committed by the JVM and total memory used by the process.
 
-### Quy trình benchmark
+### Benchmarking Process
 
-1. Chọn workload đại diện cho tải bình thường và tải cao điểm; giữ nguyên dữ liệu đầu vào giữa các lần thử.
-2. Ghi lại tốc độ cấp phát, live set, CPU, throughput và p95/p99 latency của cấu hình hiện tại.
-3. Chạy cùng workload với `-XX:+UseZGC`, cấp đủ heap và bật log GC.
-4. Chạy đủ lâu để vượt qua giai đoạn khởi động và thu được nhiều chu kỳ GC ổn định.
-5. So sánh cả độ trễ, throughput, CPU và bộ nhớ; không chỉ nhìn vào pause time.
-6. Lặp lại khi thay đổi JDK, giới hạn CPU, giới hạn bộ nhớ hoặc đặc điểm tải.
+1. Choose a workload representative of normal and peak load; keep input data identical across runs.
+2. Record allocation rate, live set, CPU, throughput, and p95/p99 latency of the current configuration.
+3. Run the same workload with `-XX:+UseZGC`, allocate sufficient heap, and enable GC logging.
+4. Run long enough to pass warm-up and capture many steady-state GC cycles.
+5. Compare latency, throughput, CPU, and memory together; do not look only at pause time.
+6. Repeat when changing the JDK, CPU limits, memory limits, or load characteristics.
 
-Nếu mục tiêu là giảm độ trễ, cần kiểm tra p95/p99 và các spike. Nếu mục tiêu là giảm chi phí hạ tầng, cần xem CPU, heap committed và footprint. Một cấu hình có pause ngắn nhưng chiếm CPU hoặc bộ nhớ quá lớn chưa chắc là lựa chọn phù hợp.
+If the goal is to reduce latency, check p95/p99 and spikes. If the goal is to reduce infrastructure cost, inspect CPU, committed heap, and footprint. A configuration with short pauses that consumes excessive CPU or memory may not be the right choice.
 
-## Khi nào lợi ích phân thế hệ có thể thấp?
+## When Can Generational Benefits Be Low?
 
-Generational ZGC không đảm bảo cải thiện giống nhau cho mọi workload. Lợi ích có thể thấp hơn khi:
+Generational ZGC does not guarantee equal improvement for every workload. Benefits may be lower when:
 
-- Phần lớn object sống qua nhiều chu kỳ vì ứng dụng giữ tham chiếu lâu.
-- Live set chiếm phần lớn heap và old generation cần nhiều công việc để xử lý.
-- Ứng dụng bị giới hạn CPU đến mức GC đồng thời cạnh tranh mạnh với luồng nghiệp vụ.
-- Heap quá nhỏ so với live set và tốc độ cấp phát, khiến GC không có đủ headroom.
-- Nút thắt hiệu năng nằm ở I/O, lock contention, thuật toán hoặc truy cập cơ sở dữ liệu thay vì GC.
+- Most objects survive across multiple cycles because the application holds references for a long time.
+- The live set occupies most of the heap and the old generation requires significant work to process.
+- The application is CPU-constrained to the point where concurrent GC competes heavily with business threads.
+- The heap is too small relative to the live set and allocation rate, leaving GC with insufficient headroom.
+- The performance bottleneck lies in I/O, lock contention, algorithms, or database access rather than GC.
 
-Trong các trường hợp này, cần xem lại cấu trúc dữ liệu, vòng đời cache, tốc độ cấp phát, heap và tài nguyên CPU. Đổi collector không thể thay thế việc sửa một live set không cần thiết hoặc một thuật toán tạo quá nhiều object.
+In these cases, review data structures, cache lifetimes, allocation rate, heap, and CPU resources. Changing collectors cannot replace fixing an unnecessarily large live set or an algorithm that allocates too many objects.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-- **Nghĩ mọi object có tuổi thọ giống nhau:** vòng đời phụ thuộc khả năng còn được tham chiếu, không phụ thuộc tên lớp hoặc kích thước object.
-- **Cho rằng lập trình viên phải chỉ định object vào young/old:** JVM theo dõi tuổi và tự quản lý việc thăng cấp.
-- **Nhầm Generational ZGC với G1:** cả hai có thế hệ, nhưng thuật toán, cách tổ chức vùng nhớ và pause behavior khác nhau.
-- **Dùng thuật ngữ Eden/Survivor hoặc minor/major như thể là chi tiết nội bộ ZGC:** hãy dùng khái niệm young/old collection khi nói về Generational ZGC và đối chiếu tài liệu đúng collector.
-- **Nghĩ object sống lâu không bao giờ được thu gom:** khi không còn reachable, object thuộc old generation vẫn có thể trở thành rác.
-- **Nghĩ ZGC không có pause hoặc không dùng CPU:** phần lớn công việc chạy đồng thời nhưng vẫn có các điểm phối hợp và chi phí CPU.
-- **Dùng cờ `ZGenerational` trên JDK mới:** tùy chọn đã bị loại bỏ từ JDK 24; chỉ cần `-XX:+UseZGC`.
-- **Giảm heap chỉ vì young collection hiệu quả:** vẫn phải cấp đủ bộ nhớ cho live set và headroom trong lúc GC chạy.
-- **Đánh giá chỉ bằng thời gian pause:** phải đo cả throughput, CPU, allocation rate, live set và footprint.
+- **Thinking all objects have the same lifetime:** lifetime depends on reachability, not class name or object size.
+- **Assuming developers must assign objects to young/old:** the JVM tracks age and manages promotion automatically.
+- **Confusing Generational ZGC with G1:** both have generations, but their algorithms, memory layouts, and pause behaviors differ.
+- **Using Eden/Survivor or minor/major terminology as if they were ZGC internals:** use young/old collection concepts when discussing Generational ZGC and check documentation for the exact collector.
+- **Thinking long-lived objects are never collected:** once unreachable, objects in the old generation can still become garbage.
+- **Thinking ZGC has no pauses or uses no CPU:** most work runs concurrently, but coordination points and CPU costs still exist.
+- **Using the `ZGenerational` flag on new JDKs:** the option was removed in JDK 24; only `-XX:+UseZGC` is needed.
+- **Shrinking the heap simply because young collection is efficient:** you still must provide enough memory for the live set and headroom while GC runs.
+- **Evaluating solely by pause time:** you must also measure throughput, CPU, allocation rate, live set, and footprint.
 
-## Kết luận
+## Conclusion
 
-Phân thế hệ tận dụng thực tế rằng nhiều object trong ứng dụng chỉ sống trong thời gian ngắn, trong khi một tập nhỏ hơn tồn tại lâu. Generational ZGC thu gom young generation thường xuyên hơn và điều phối việc thu gom old generation theo nhu cầu, nhờ đó hướng tới giảm allocation stalls, heap headroom cần thiết và CPU overhead cho GC. ZGC tự điều chỉnh kích thước thế hệ, số luồng GC và ngưỡng thăng cấp; ứng dụng chủ yếu cần cấp đủ heap và đo workload thực tế. Trên JDK 27, Generational ZGC là chế độ ZGC hiện hành; từ JDK 24, chế độ không phân thế hệ và cờ `ZGenerational` đã bị loại bỏ.
+Generations leverage the fact that many objects in an application live for only a short time, while a smaller set persists longer. Generational ZGC collects the young generation more frequently and schedules old generation collection on demand, aiming to reduce allocation stalls, required heap headroom, and GC CPU overhead. ZGC automatically tunes generation sizes, GC thread counts, and promotion thresholds; applications mainly need to provide sufficient heap and measure actual workloads. On JDK 27, Generational ZGC is the current ZGC mode; since JDK 24, non-generational mode and the `ZGenerational` flag have been removed.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — giới thiệu young/old generation và các mục tiêu giảm allocation stalls, heap overhead và CPU overhead.
-- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — chuyển chế độ mặc định của ZGC sang phân thế hệ trong JDK 23.
-- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — loại bỏ chế độ không phân thế hệ trong JDK 24.
-- [Oracle Java SE 27 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html) — hành vi ZGC hiện hành, điều chỉnh tự động, heap sizing và các tùy chọn liên quan.
-- [Oracle Java SE 27 — Garbage Collector Implementation](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-collector-implementation.html) — giả thuyết phân thế hệ yếu, phân bố tuổi thọ đối tượng và các khái niệm generation.
-- [Oracle JDK 23 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-23.html) — ghi nhận Generational ZGC trở thành chế độ mặc định trong JDK 23.
-- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — ghi nhận chế độ không phân thế hệ của ZGC bị loại bỏ.
+- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — introduces young/old generations and goals to reduce allocation stalls, heap overhead, and CPU overhead.
+- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — switches ZGC's default mode to generational in JDK 23.
+- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — removes non-generational mode in JDK 24.
+- [Oracle Java SE 27 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html) — current ZGC behavior, automatic tuning, heap sizing, and related options.
+- [Oracle Java SE 27 — Garbage Collector Implementation](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-collector-implementation.html) — weak generational hypothesis, object lifetime distribution, and generation concepts.
+- [Oracle JDK 23 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-23.html) — notes that Generational ZGC became the default mode in JDK 23.
+- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — notes that non-generational ZGC mode was removed.

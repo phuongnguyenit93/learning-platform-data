@@ -1,70 +1,70 @@
-# Kích hoạt mô-đun jdk.incubator.vector bằng --add-modules
+# Enabling the jdk.incubator.vector Module with --add-modules
 
-Với một chương trình dùng Vector API và chạy trên classpath, cần thêm mô-đun ở cả bước biên dịch lẫn bước chạy:
+For a program using the Vector API and running on the classpath, the module must be added at both compile time and runtime:
 
 ```shell
 javac --add-modules jdk.incubator.vector -d out VectorModuleDemo.java
 java --add-modules jdk.incubator.vector -cp out VectorModuleDemo
 ```
 
-Hai cờ có cùng nội dung nhưng tác động đến hai lần xử lý độc lập: `javac` cần thấy API để biên dịch; JVM cần giải quyết mô-đun để nạp và chạy các lớp liên quan. Việc biên dịch thành công không tự lưu tùy chọn khởi chạy vào tệp `.class`.
+Both flags have the same text, yet they affect two independent steps: `javac` needs to see the API to compile; the JVM needs to resolve the module to load and run the related classes. Successful compilation does not embed launcher options into `.class` files.
 
-## 1. Vì sao cần thêm mô-đun?
+## 1. Why Does the Module Need to Be Added?
 
-Vector API thuộc mô-đun **`jdk.incubator.vector`**. Mô-đun này cung cấp API diễn đạt phép tính vector để runtime có thể ánh xạ sang lệnh SIMD phù hợp. Tài liệu [JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html) và [JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html) đều ghi nhận mô-đun này ở trạng thái incubating.
+The Vector API belongs to the **`jdk.incubator.vector`** module. This module provides the API for expressing vector computations so the runtime can map them to appropriate SIMD instructions. Both [JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html) and [JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html) documentation record this module as incubating.
 
-Bài học giữ lại cách sử dụng từ Java 22 còn áp dụng trong Java hiện đại: chỉ định rõ dependency mô-đun, đồng bộ môi trường biên dịch và chạy, phân biệt incubator với preview. Phần API của ví dụ được đối chiếu với JDK 27; không nên suy ra rằng mọi API hoặc tệp đã biên dịch đều tương thích giữa các bản JDK.
+This lesson retains the Java 22 usage practices that remain applicable in modern Java: explicitly specifying module dependencies, keeping compile and run environments aligned, and distinguishing incubator from preview. The API portions of the examples are cross-checked against JDK 27; do not infer that all APIs or compiled class files are compatible across JDK releases.
 
-Khi chương trình không khai báo `module-info.java`, mã chạy trên classpath thuộc unnamed module. Để sử dụng Vector API trong trường hợp này, thêm `jdk.incubator.vector` vào tập mô-đun gốc cần giải quyết bằng:
+When a program does not declare a `module-info.java`, code running on the classpath belongs to the unnamed module. To use the Vector API in this scenario, add `jdk.incubator.vector` to the set of root modules to resolve with:
 
 ```text
 --add-modules jdk.incubator.vector
 ```
 
-Dạng dùng dấu bằng cũng hợp lệ:
+The equals-sign syntax is also valid:
 
 ```text
 --add-modules=jdk.incubator.vector
 ```
 
-Đây là tùy chọn của hệ thống mô-đun. Nó không tải một thư viện qua mạng và không cài thêm thành phần vào JDK. Ý nghĩa thêm root module được mô tả trong [tài liệu javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
+This is a module-system option. It does not download a library over the network and does not install additional components into the JDK. Adding root modules is described in the [`javac` documentation](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
 
-## 2. Kiểm tra JDK trước khi sửa mã
+## 2. Check the JDK Before Editing Code
 
-Trước tiên, xác định phiên bản công cụ đang dùng:
+First, determine the version of the tools you are using:
 
 ```shell
 java --version
 javac --version
 ```
 
-Trên PowerShell, có thể kiểm tra đường dẫn hai lệnh:
+In PowerShell, you can check the paths of both commands:
 
 ```powershell
 Get-Command java, javac | Select-Object Name, Source
 ```
 
-Nếu `javac` thuộc một JDK còn `java` thuộc JDK khác, cấu hình tưởng đúng vẫn có thể thất bại. Trong IDE hoặc CI, JDK của project, compiler và tiến trình chạy cũng có thể được chọn riêng.
+If `javac` belongs to one JDK while `java` belongs to another, a seemingly correct configuration can still fail. In an IDE or CI environment, the project JDK, compiler, and runtime process may also be selected independently.
 
-Tiếp theo, kiểm tra mô-đun có trong runtime đang gọi không:
+Next, check whether the module exists in the runtime you are invoking:
 
 ```shell
 java --describe-module jdk.incubator.vector
 ```
 
-Hoặc lọc danh sách mô-đun trong PowerShell:
+Or filter the module list in PowerShell:
 
 ```powershell
 java --list-modules | Select-String -SimpleMatch 'jdk.incubator.vector'
 ```
 
-Tìm tên `jdk.incubator.vector`; phần phiên bản đi kèm phụ thuộc bản JDK cài đặt. Các tùy chọn liệt kê và mô tả mô-đun được giải thích trong [tài liệu lệnh java](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+Look for `jdk.incubator.vector`; the accompanying version string depends on the installed JDK build. Module listing and description options are explained in the [`java` command documentation](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-Nếu runtime rút gọn hoặc bản phân phối đang dùng không có mô-đun đó, `--add-modules` không tạo ra nó. Hãy chọn một JDK/runtime có thành phần cần thiết. Không chép các lớp nội bộ từ một JDK khác vào classpath để thay cho việc chọn đúng runtime.
+If a stripped-down runtime or the distribution in use does not contain that module, `--add-modules` will not create it. Choose a JDK/runtime that includes the required component. Do not copy internal classes from another JDK onto the classpath as a substitute for selecting the proper runtime.
 
-## 3. Ví dụ nhỏ để xác nhận biên dịch và chạy
+## 3. Minimal Example to Verify Compilation and Execution
 
-Tạo `VectorModuleDemo.java` với nội dung:
+Create `VectorModuleDemo.java` with the following contents:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -80,142 +80,142 @@ public class VectorModuleDemo {
 }
 ```
 
-Ví dụ tạo vector có giá trị 7 ở mỗi lane, cộng 5 vào mỗi lane rồi lấy lane đầu tiên. Các thao tác `broadcast`, `add` và `lane` thuộc [IntVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html).
+The example creates a vector with value 7 in every lane, adds 5 to each lane, and reads the first lane. The `broadcast`, `add`, and `lane` operations belong to [`IntVector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html).
 
-Từ thư mục chứa tệp nguồn, biên dịch:
+From the directory containing the source file, compile:
 
 ```shell
 javac --add-modules jdk.incubator.vector -d out VectorModuleDemo.java
 ```
 
-Sau đó chạy:
+Then run:
 
 ```shell
 java --add-modules jdk.incubator.vector -cp out VectorModuleDemo
 ```
 
-Kết quả ứng dụng mong đợi:
+Expected application output:
 
 ```text
 module=jdk.incubator.vector
 ketQua=12
 ```
 
-Hai dòng xác nhận chương trình tham chiếu được lớp trong đúng mô-đun và thực hiện được phép tính. Đây là ví dụ xác nhận cấu hình; thời gian chạy của nó không chứng minh lợi ích hiệu năng SIMD.
+These two lines confirm that the program references a class from the correct module and can execute the computation. This is a configuration verification example; its runtime does not demonstrate SIMD performance gains.
 
-`SPECIES_PREFERRED` giúp tránh việc cố định độ rộng vector không phù hợp máy đang chạy. Khả năng sinh mã vector phụ thuộc runtime, phần cứng và phép toán; xem [ghi chú hiệu năng của Vector API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
+`SPECIES_PREFERRED` helps avoid hardcoding a vector width unsuitable for the current machine. Vector code generation depends on the runtime, hardware, and operation; see [Vector API performance notes](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
 
-### Cảnh báo incubator không đồng nghĩa biên dịch thất bại
+### An Incubator Warning Does Not Mean Compilation Failed
 
-Khi biên dịch hoặc chạy, có thể thấy cảnh báo về incubating module. Chẳng hạn, một thông báo chạy thường có dạng:
+When compiling or running, you may see a warning about using an incubating module. For instance, a runtime message often looks like:
 
 ```text
 WARNING: Using incubator modules: jdk.incubator.vector
 ```
 
-Nội dung hoặc cách trình bày có thể khác giữa phiên bản công cụ. Thông báo này nhắc trạng thái API chưa chính thức ổn định, không tự chứng minh phép tính sai hoặc mô-đun chưa được thêm.
+The wording or formatting may vary across tool versions. This message reminds you that the API status is not yet officially finalized; it does not mean the computation is wrong or the module was not added.
 
-Nếu build dùng chính sách coi warning là lỗi, cần xem cấu hình đó riêng với vấn đề module resolution. `javac` có nhóm cảnh báo `incubating`, được mô tả trong [các tùy chọn compiler](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
+If your build uses a policy treating warnings as errors, address that configuration separately from module resolution. `javac` has an `incubating` warning category, described in the [compiler options](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
 
-## 4. Import, classpath và add-modules có vai trò khác nhau
+## 4. Import, Classpath, and add-modules Have Different Roles
 
-Dòng mã:
+The line of code:
 
 ```java
 import jdk.incubator.vector.IntVector;
 ```
 
-cho phép viết tên ngắn `IntVector` trong tệp nguồn. Nó không phải chỉ thị yêu cầu launcher thêm mô-đun.
+allows writing the short name `IntVector` in the source file. It is not a directive instructing the launcher to add the module.
 
-Trong lệnh chạy:
+In the run command:
 
 ```shell
 java --add-modules jdk.incubator.vector -cp out VectorModuleDemo
 ```
 
-các thành phần phối hợp như sau:
+the parts work together as follows:
 
-| Thành phần | Vai trò trong ví dụ |
+| Part | Role in the example |
 | --- | --- |
-| `--add-modules jdk.incubator.vector` | Thêm mô-đun Vector API vào tập cần giải quyết |
-| `-cp out` | Tìm lớp ứng dụng đã biên dịch trong `out` |
-| `VectorModuleDemo` | Chọn lớp chứa điểm khởi chạy |
-| `import ...IntVector` | Cho phép dùng tên lớp ngắn trong mã nguồn |
+| `--add-modules jdk.incubator.vector` | Adds the Vector API module to the set to resolve |
+| `-cp out` | Locates compiled application classes in `out` |
+| `VectorModuleDemo` | Selects the class containing the entry point |
+| `import ...IntVector` | Allows using the short class name in source code |
 
-Viết tên đầy đủ `jdk.incubator.vector.IntVector` thay cho import vẫn cần cấu hình mô-đun. Tên lớp đầy đủ không làm thay nhiệm vụ của `--add-modules`.
+Writing the fully qualified name `jdk.incubator.vector.IntVector` instead of an import still requires module configuration. A fully qualified class name does not perform the job of `--add-modules`.
 
-Cũng không đặt tên lớp sau cờ này:
+Also, do not pass a class name after this flag:
 
 ```text
 --add-modules jdk.incubator.vector.IntVector
 ```
 
-Giá trị đúng là **tên mô-đun** `jdk.incubator.vector`, không phải tên lớp hoặc đường dẫn tệp.
+The valid value is the **module name** `jdk.incubator.vector`, not a class name or file path.
 
-### Đặt cờ trước tên lớp hoặc tệp nguồn
+### Place the Flag Before the Class Name or Source File
 
-Cách đúng:
+Correct:
 
 ```shell
 java --add-modules jdk.incubator.vector -cp out VectorModuleDemo
 ```
 
-Cách dễ gây nhầm:
+Common mistake:
 
 ```shell
 java -cp out VectorModuleDemo --add-modules jdk.incubator.vector
 ```
 
-Ở lệnh thứ hai, phần sau tên lớp là đối số của `main(String[] args)`. Nó không cấu hình mô-đun cho JVM. Trong IDE, tương tự, hãy đặt tùy chọn vào **VM options**, không đặt vào **program arguments**.
+In the second command, everything after the class name is passed as arguments to `main(String[] args)`. It does not configure modules for the JVM. In an IDE, likewise, place the option in **VM options**, not in **program arguments**.
 
-## 5. Incubator không phải preview
+## 5. Incubator Is Not Preview
 
-`jdk.incubator.vector` là incubator module. Riêng ví dụ trong bài chỉ cần `--add-modules`; không cần thêm `--enable-preview` để dùng các thao tác Vector API này.
+`jdk.incubator.vector` is an incubator module. The example in this lesson only needs `--add-modules`; `--enable-preview` is not required to use these Vector API operations.
 
-| Cơ chế | Cách tham gia điển hình | Điều cần nhớ |
+| Mechanism | Typical opt-in method | Key point |
 | --- | --- | --- |
-| Incubator module | Giải quyết mô-đun bằng `--add-modules` hoặc dependency mô-đun phù hợp | API vẫn có thể thay đổi trước khi ổn định |
-| Preview feature | Bật `--enable-preview` và cấu hình phiên bản tương ứng | Một cờ riêng, không thay việc giải quyết mô-đun Vector API |
+| Incubator module | Resolve the module with `--add-modules` or an appropriate module dependency | API can still change before stabilization |
+| Preview feature | Enable `--enable-preview` and configure the matching release | A separate flag; does not replace resolving the Vector API module |
 
-Ví dụ chỉ thêm `--enable-preview` mà không thêm `jdk.incubator.vector` trong trường hợp classpath không giải quyết nguyên nhân thiếu mô-đun.
+For instance, adding only `--enable-preview` without adding `jdk.incubator.vector` on the classpath will not fix a missing-module error.
 
-Nếu cùng chương trình thực sự dùng thêm một preview feature khác, cấu hình hai cơ chế độc lập theo JDK đã chọn. Không mặc định thêm mọi cờ preview cho mọi tính năng chưa chính thức. Sự phân biệt này cũng được nêu trong [hướng dẫn Java 27 của JetBrains](https://blog.jetbrains.com/idea/2026/09/java-27-in-intellij-idea/).
+If the same program actually uses another preview feature, configure the two mechanisms independently according to the chosen JDK. Do not blindly pass preview flags for every non-final feature. This distinction is also noted in [JetBrains' Java 27 guide](https://blog.jetbrains.com/idea/2026/09/java-27-in-intellij-idea/).
 
-## 6. Chạy trực tiếp tệp nguồn hoặc đóng gói JAR
+## 6. Running Source Files Directly or Packaging as a JAR
 
-### Chạy tệp nguồn
+### Running a Single Source File
 
-Với cùng `VectorModuleDemo.java` chưa có module descriptor, có thể dùng source-file mode:
+With the same `VectorModuleDemo.java` without a module descriptor, you can use source-file mode:
 
 ```shell
 java --add-modules jdk.incubator.vector VectorModuleDemo.java
 ```
 
-Launcher xét cờ mô-đun cho quá trình biên dịch tệp nguồn và cho việc thực thi. Không cần một lệnh `javac` riêng trong cách chạy này. Cơ chế xử lý tùy chọn source-file mode được mô tả tại [tài liệu java](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+The launcher applies the module flag to both source compilation and execution. A separate `javac` command is not needed in this mode. How source-file mode handles options is described in the [`java` documentation](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-Đặt tệp nguồn trong một thư mục thực hành riêng sẽ giúp phân biệt ví dụ này với các dự án có `module-info.java`. Khi đã chọn cách biên dịch ra `out`, tiếp tục dùng lệnh `java -cp out` của phần trước để tránh nhầm hai chế độ chạy.
+Keeping the source file in a separate practice directory helps distinguish this example from projects with `module-info.java`. Once you choose to compile into `out`, continue using the `java -cp out` command from the previous section to avoid mixing up the two execution modes.
 
-### Chạy JAR trên classpath
+### Running a JAR on the Classpath
 
-Sau khi biên dịch ví dụ vào `out`, tạo một JAR có main class:
+After compiling the example into `out`, create a JAR with a main class:
 
 ```shell
 jar --create --file vector-demo.jar --main-class VectorModuleDemo -C out .
 ```
 
-Chạy:
+Run:
 
 ```shell
 java --add-modules jdk.incubator.vector -jar vector-demo.jar
 ```
 
-`jar` đóng gói lớp ứng dụng và ghi điểm khởi chạy theo tùy chọn `--main-class`; xem [tài liệu lệnh jar](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html). Trong ví dụ này, JAR không chứa bản sao của Vector API và không tự ghi nhớ cờ `--add-modules` từ lần biên dịch.
+`jar` packages the application classes and records the entry point via `--main-class`; see the [`jar` command documentation](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html). In this example, the JAR does not contain a copy of the Vector API and does not remember the `--add-modules` flag from compilation.
 
-Tùy chọn JVM tiếp tục đứng trước `-jar`. Các đối số sau tên JAR được truyền cho chương trình, nên đặt `--add-modules` ở cuối lệnh cũng không kích hoạt mô-đun cho lần chạy đó.
+JVM options continue to go before `-jar`. Arguments after the JAR name are passed to the program, so putting `--add-modules` at the end of the command will not enable the module for that run.
 
-## 7. Nếu dự án có module-info.java
+## 7. If the Project Has a module-info.java
 
-Với ứng dụng JPMS có tên, khai báo dependency tường minh bằng `requires`. Cấu trúc thực hành:
+For a named JPMS application, declare the dependency explicitly using `requires`. Practice directory layout:
 
 ```text
 src/
@@ -227,7 +227,7 @@ src/
                 └── VectorModuleDemo.java
 ```
 
-Nội dung `src/learning.vector.demo/module-info.java`:
+Contents of `src/learning.vector.demo/module-info.java`:
 
 ```java
 module learning.vector.demo {
@@ -235,7 +235,7 @@ module learning.vector.demo {
 }
 ```
 
-Nội dung `src/learning.vector.demo/com/example/vector/VectorModuleDemo.java`:
+Contents of `src/learning.vector.demo/com/example/vector/VectorModuleDemo.java`:
 
 ```java
 package com.example.vector;
@@ -250,63 +250,63 @@ public class VectorModuleDemo {
 }
 ```
 
-Tại thư mục chứa `src`, biên dịch và chạy:
+From the directory containing `src`, compile and run:
 
 ```shell
 javac -d mods --module-source-path src -m learning.vector.demo
 java --module-path mods -m learning.vector.demo/com.example.vector.VectorModuleDemo
 ```
 
-Kết quả ứng dụng mong đợi là `12`, ngoài cảnh báo incubator nếu có.
+Expected application output is `12`, aside from any incubator warning.
 
-Ở cách tổ chức này, module descriptor yêu cầu `jdk.incubator.vector`, nên module resolution đi theo dependency đó. Không cần lặp lại `--add-modules jdk.incubator.vector` chỉ để đưa dependency đã được khai báo bằng `requires` vào đồ thị mô-đun. Quan hệ phụ thuộc và readability được quy định tại [JLS §7.7.1](https://docs.oracle.com/javase/specs/jls/se27/html/jls-7.html#jls-7.7.1).
+With this structure, the module descriptor requires `jdk.incubator.vector`, so module resolution follows that dependency. You do not need to repeat `--add-modules jdk.incubator.vector` just to bring a dependency already declared via `requires` into the module graph. Dependency and readability rules are specified in [JLS §7.7.1](https://docs.oracle.com/javase/specs/jls/se27/html/jls-7.html#jls-7.7.1).
 
-Ngược lại, chỉ thêm `--add-modules` không tự cấp quan hệ đọc cho mọi named module trong ứng dụng. Với module dùng Vector API trực tiếp, giữ khai báo `requires jdk.incubator.vector;` để dependency thể hiện ngay trong mã.
+Conversely, adding `--add-modules` alone does not automatically grant readability to every named module in an application. For modules using the Vector API directly, keep the `requires jdk.incubator.vector;` declaration so the dependency is explicit in code.
 
-Không đưa tên `jdk.incubator.vector` vào `--module-path` như thể đó là một đường dẫn. Trong ví dụ, `--module-path mods` chỉ vị trí module ứng dụng; mô-đun Vector API được tìm trong JDK đang dùng.
+Do not place the name `jdk.incubator.vector` into `--module-path` as though it were a directory path. In the example, `--module-path mods` points to the location of the application module; the Vector API module is found within the JDK being used.
 
-## 8. Đồng bộ cấu hình IDE, build và kiểm thử
+## 8. Aligning IDE, Build, and Test Configurations
 
-Cấu hình compiler và cấu hình tiến trình chạy là hai nơi cần kiểm tra riêng:
+Compiler configuration and runtime process configuration are two separate places to check:
 
-| Nơi thực thi | Với ứng dụng classpath cần cấu hình gì? |
+| Execution point | What to configure for a classpath application? |
 | --- | --- |
-| Compiler của project | Truyền `--add-modules jdk.incubator.vector` tới `javac` |
-| Lệnh chạy ứng dụng | Truyền cờ tương ứng vào tùy chọn JVM |
-| JVM chạy test hoặc benchmark | Thêm mô-đun cho chính tiến trình đó |
-| Tiến trình Java do công cụ build tạo thêm | Kiểm tra đối số JVM mà công cụ truyền thực tế |
+| Project compiler | Pass `--add-modules jdk.incubator.vector` to `javac` |
+| Application launch command | Pass the corresponding flag in JVM options |
+| JVM running tests or benchmarks | Add the module for that specific process |
+| Additional Java processes spawned by build tools | Check the actual JVM arguments passed by the tool |
 
-Với Maven hoặc Gradle, không xem việc compiler đã có cờ là bằng chứng JVM chạy test cũng có cờ. Cần cấu hình đúng tác vụ/plugin tạo ra từng tiến trình. Với IDE, chọn đúng JDK rồi tách compiler options khỏi VM options.
+With Maven or Gradle, do not treat the presence of the flag on the compiler as proof that the test-running JVM also has it. You must configure the specific tasks/plugins that spawn each process. In an IDE, select the right JDK and separate compiler options from VM options.
 
-Nếu dự án là named module có `requires`, ưu tiên giữ dependency đó trong module descriptor. Sau đó kiểm tra ứng dụng hoặc test thực sự chạy theo module path hay đã chuyển về classpath, vì cách chạy thay đổi cơ chế giải quyết mô-đun.
+If the project is a named module with `requires`, prefer keeping that dependency in the module descriptor. Then check whether the application or tests actually run on the module path or fall back to the classpath, as execution mode changes module resolution.
 
-Một ví dụ trong terminal chạy được nhưng IDE báo thiếu `IntVector` thường cần kiểm tra JDK và compiler arguments của IDE trước khi sửa import. Một bài test chạy được trên máy cá nhân nhưng lỗi trong CI cần kiểm tra cả toolchain lẫn câu lệnh khởi chạy trên CI.
+If an example runs in the terminal but the IDE reports `IntVector` as missing, check the IDE's JDK and compiler arguments before editing imports. If a test passes locally but fails in CI, check both the toolchain and the launch command in CI.
 
-## 9. Chẩn đoán theo thông báo và giai đoạn
+## 9. Diagnosing by Message and Phase
 
-Thông báo cụ thể thay đổi theo phiên bản, nhưng có thể phân nhóm:
+Exact messages vary across versions, but they can be grouped:
 
-| Biểu hiện | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Likely item to inspect | Resolution |
 | --- | --- | --- |
-| Compiler báo package không tồn tại hoặc không nhìn thấy | Chưa thêm mô-đun hoặc compiler dùng JDK không có mô-đun | Kiểm tra `javac --version` và cờ compiler |
-| `NoClassDefFoundError` liên quan `jdk/incubator/vector/IntVector` | Lần chạy không có mô-đun trong đồ thị phù hợp | Kiểm tra tùy chọn JVM và runtime thực tế |
-| `Module jdk.incubator.vector not found` | Runtime không có mô-đun hoặc tên bị viết sai | Kiểm tra `--describe-module` trên đúng runtime |
-| Named module báo không đọc được mô-đun Vector API | Thiếu khai báo dependency phù hợp | Thêm `requires` trong module descriptor của thành phần sử dụng |
-| Cảnh báo sử dụng incubator module | Mô-đun đang ở trạng thái incubating | Phân biệt warning với lỗi và xem chính sách build |
-| IDE chạy được, test runner lỗi | Hai tiến trình có cấu hình khác nhau | So sánh JDK và JVM arguments của từng tiến trình |
+| Compiler reports package does not exist or is not visible | Module not added or compiler uses a JDK without the module | Check `javac --version` and compiler flags |
+| `NoClassDefFoundError` related to `jdk/incubator/vector/IntVector` | Runtime lacks the module in the resolved graph | Check JVM options and actual runtime |
+| `Module jdk.incubator.vector not found` | Runtime lacks the module or name is misspelled | Run `--describe-module` on the exact runtime |
+| Named module reports it cannot read the Vector API module | Missing dependency declaration | Add `requires` in the consuming component's module descriptor |
+| Warning about using an incubator module | Module is in incubating status | Distinguish warnings from errors and review build policies |
+| Runs in IDE, fails in test runner | Two processes have different configurations | Compare JDK and JVM arguments of each process |
 
-Để quan sát module resolution khi chạy ví dụ classpath, dùng:
+To inspect module resolution when running the classpath example, use:
 
 ```shell
 java --show-module-resolution --add-modules jdk.incubator.vector -cp out VectorModuleDemo
 ```
 
-Tìm tên `jdk.incubator.vector` trong phần mô-đun đã giải quyết. Phần ứng dụng vẫn phải chạy ra kết quả mong đợi. Đây là công cụ xem cấu hình, không phải phép đo hiệu năng của các phép toán vector.
+Look for `jdk.incubator.vector` among the resolved modules. The application itself should still run and produce the expected output. This is a configuration inspection tool, not a performance benchmark of vector operations.
 
-Khi kiểm tra tương thích phiên bản, không coi `--release 22` là thao tác nạp Vector API của JDK 22 vào một JDK mới. Với API incubator, hãy chọn toolchain mục tiêu rõ ràng và đối chiếu tài liệu đúng phiên bản thay vì giả định cờ giới hạn phiên bản nguồn cung cấp toàn bộ API incubator lịch sử.
+When checking version compatibility, do not treat `--release 22` as loading JDK 22's Vector API into a newer JDK. For incubator APIs, choose an explicit target toolchain and consult the documentation for that exact version rather than assuming a source-version flag provides historical incubator APIs.
 
-## 10. Cách áp dụng vào bài thực hành tiếp theo
+## 10. Applying This to Upcoming Practice Lessons
 
-Với một lớp thực hành độc lập, bắt đầu bằng hai lệnh ở đầu bài và giữ compiler/runtime cùng toolchain. Khi chuyển sang JAR, giữ cờ ở bước khởi chạy. Khi chuyển sang named module, đưa dependency vào `module-info.java` bằng `requires` và chạy theo module path.
+For a standalone practice class, start with the two commands at the beginning of this lesson and keep the compiler and runtime on the same toolchain. When switching to a JAR, keep the flag on the launch step. When switching to a named module, put the dependency into `module-info.java` using `requires` and run on the module path.
 
-Sau khi ví dụ nhỏ in đúng tên mô-đun và kết quả, môi trường đã sẵn sàng để học các thao tác như tải dữ liệu, tính toán theo lane và xử lý phần tử cuối mảng. Việc cấu hình mô-đun đúng giúp những bài thực hành đó bắt đầu từ cùng một điều kiện rõ ràng; khả năng tối ưu SIMD cần được đánh giá riêng theo thuật toán và môi trường chạy.
+Once this small example prints the right module name and result, the environment is ready for learning operations like loading data, lane-wise computation, and handling trailing array elements. Getting module configuration right ensures those exercises start from a clear baseline; SIMD optimization capability must still be evaluated per algorithm and execution environment.

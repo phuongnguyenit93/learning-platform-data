@@ -1,37 +1,37 @@
-# Đọc dữ liệu còn lại bằng InputStream.readAllBytes()
+# Reading Remaining Data with InputStream.readAllBytes()
 
-Từ Java 9, **InputStream.readAllBytes()** cho phép đọc toàn bộ byte còn lại của một luồng vào một mảng byte duy nhất. Phương thức này hữu ích khi dữ liệu có kích thước vừa phải và chương trình cần xử lý toàn bộ nội dung trong bộ nhớ, chẳng hạn giải mã một nội dung UTF-8 hoặc phân tích một tệp nhỏ.
+Since Java 9, **InputStream.readAllBytes()** allows reading all remaining bytes of a stream into a single byte array. This method is useful when the data is of moderate size and the program needs to process the entire content in memory, such as decoding a UTF-8 payload or parsing a small file.
 
-Điểm quan trọng là phương thức đọc **từ vị trí hiện tại đến khi gặp EOF (end of stream)**. Nó không quay lại đầu luồng và cũng không tự đóng luồng sau khi đọc.
+The key point is that the method reads **from the current position until EOF (end of stream)**. It does not rewind to the beginning of the stream and does not automatically close the stream after reading.
 
-## 1. Chữ ký và kết quả của readAllBytes()
+## 1. Signature and Result of readAllBytes()
 
-Chữ ký phương thức:
+Method signature:
 
 ~~~java
 public byte[] readAllBytes() throws IOException
 ~~~
 
-- Kiểu trả về là **byte[]**, chứa tất cả byte còn lại mà phương thức đọc được cho đến EOF.
-- Phương thức có thể ném **IOException** nếu xảy ra lỗi I/O trong khi đọc.
-- Nếu luồng đã ở EOF khi gọi, phương thức trả về một mảng byte rỗng (**new byte[0]**), không trả về null.
-- Phương thức chặn (blocking) cho đến khi đọc hết dữ liệu còn lại và xác định được EOF, hoặc một ngoại lệ xảy ra.
-- Phương thức không gọi close() và không đóng InputStream. Vòng đời của luồng vẫn thuộc trách nhiệm của bên gọi.
+- The return type is **byte[]**, containing all remaining bytes read by the method up to EOF.
+- The method can throw **IOException** if an I/O error occurs while reading.
+- If the stream is already at EOF when called, the method returns an empty byte array (**new byte[0]**), not null.
+- The method blocks until all remaining data has been read and EOF is reached, or an exception occurs.
+- The method does not call close() and does not close the InputStream. The lifecycle of the stream remains the caller's responsibility.
 
-Ví dụ ngắn:
+Short example:
 
 ~~~java
 InputStream input = ...;
 byte[] data = input.readAllBytes();
 ~~~
 
-Sau khi đọc thành công đến EOF, data chứa phần dữ liệu còn lại của luồng tại thời điểm bắt đầu đọc. Những byte đã được đọc trước đó bằng read() không xuất hiện lại trong mảng kết quả.
+After reading successfully to EOF, data contains the remaining data of the stream at the time reading began. Bytes that were already read earlier with read() do not appear again in the resulting array.
 
-## 2. Đọc từ vị trí hiện tại, không phải luôn từ đầu
+## 2. Reading from the Current Position, Not Always from the Beginning
 
-InputStream duy trì vị trí đọc hiện tại. Mỗi lần gọi read() thành công sẽ tiêu thụ một hoặc nhiều byte. readAllBytes() tiếp tục từ vị trí đó.
+An InputStream maintains its current read position. Each successful read() call consumes one or more bytes. readAllBytes() continues from that position.
 
-Ví dụ:
+Example:
 
 ~~~java
 byte[] prefix = new byte[4];
@@ -40,13 +40,13 @@ int count = input.read(prefix);
 byte[] remaining = input.readAllBytes();
 ~~~
 
-Nếu lần read() đầu đã lấy được bốn byte, remaining chỉ chứa các byte sau bốn byte đó. Không nên giả định read(byte[]) luôn lấp đầy toàn bộ buffer; phương thức trả về số byte thực tế đã đọc. Khi chuyển buffer thành String hoặc xử lý dữ liệu, phải dùng count để bỏ qua phần buffer chưa được ghi.
+If the first read() retrieved four bytes, remaining contains only the bytes after those four bytes. You should not assume read(byte[]) always fills the entire buffer; the method returns the actual number of bytes read. When converting the buffer to a String or processing the data, you must use count to ignore the unwritten portion of the buffer.
 
-Nếu cần đọc lại từ đầu, phải dùng một nguồn có khả năng mở hoặc reset lại luồng. readAllBytes() không tự reset stream.
+If you need to read again from the beginning, you must use a source capable of reopening or resetting the stream. readAllBytes() does not reset the stream itself.
 
-## 3. Ví dụ hoàn chỉnh: đọc phần còn lại và kiểm tra trạng thái đóng
+## 3. Complete Example: Reading the Remainder and Checking Close State
 
-Lưu chương trình dưới tên **ReadAllBytesDemo.java**. Ví dụ dùng Java 9 trở lên, đọc một phần trước bằng read(), sau đó dùng readAllBytes() để lấy phần còn lại. Một lớp nhỏ theo dõi close() giúp quan sát rằng readAllBytes() không tự đóng luồng.
+Save the program as **ReadAllBytesDemo.java**. The example uses Java 9 or later, reads a portion first with read(), and then uses readAllBytes() to retrieve the remainder. A small class that tracks close() helps observe that readAllBytes() does not close the stream itself.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -94,14 +94,14 @@ public class ReadAllBytesDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 9 ReadAllBytesDemo.java
 java ReadAllBytesDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 prefix: Java9
@@ -112,19 +112,19 @@ at EOF length: 0
 closed after explicit close: true
 ~~~
 
-Giải thích:
+Explanation:
 
-- read() lấy năm byte đầu tiên, tương ứng với chuỗi Java9.
-- readAllBytes() đọc phần còn lại là readAllBytes, gồm 12 byte ASCII.
-- Luồng chưa bị đóng sau readAllBytes(); cờ closed vẫn là false.
-- Lần gọi readAllBytes() tiếp theo diễn ra khi stream đã ở EOF, vì vậy trả về mảng rỗng có độ dài 0.
-- Chỉ khi gọi close() tường minh thì ví dụ mới đánh dấu luồng đã đóng.
+- read() retrieves the first five bytes, corresponding to the string Java9.
+- readAllBytes() reads the remainder, readAllBytes, consisting of 12 ASCII bytes.
+- The stream is not closed after readAllBytes(); the closed flag remains false.
+- The next call to readAllBytes() occurs when the stream is already at EOF, so it returns an empty array of length 0.
+- Only when close() is called explicitly does the example mark the stream as closed.
 
-TrackingInputStream chỉ là công cụ minh họa để quan sát vòng đời. Với luồng tệp thực tế, nên dùng try-with-resources để đảm bảo đóng tài nguyên.
+TrackingInputStream is only an illustrative tool for observing the lifecycle. For real file streams, use try-with-resources to ensure resources are closed.
 
-## 4. Đọc toàn bộ nội dung từ một tệp
+## 4. Reading the Entire Content from a File
 
-Có thể dùng Files.newInputStream() để mở tệp và readAllBytes() để đọc phần byte của tệp:
+You can use Files.newInputStream() to open a file and readAllBytes() to read the file's bytes:
 
 ~~~java
 import java.io.IOException;
@@ -145,56 +145,56 @@ public class ReadFileDemo {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. Files.newInputStream() mở tệp và trả về InputStream.
-2. readAllBytes() đọc các byte còn lại của tệp.
-3. String được tạo với StandardCharsets.UTF_8 để giải mã theo đúng bảng mã đã chọn.
-4. Khi thoát khỏi khối try, try-with-resources gọi close() để giải phóng luồng tệp.
+1. Files.newInputStream() opens the file and returns an InputStream.
+2. readAllBytes() reads the remaining bytes of the file.
+3. String is created with StandardCharsets.UTF_8 to decode according to the chosen charset.
+4. When exiting the try block, try-with-resources calls close() to release the file stream.
 
-**Nên chỉ rõ charset khi chuyển byte[] thành String.** new String(bytes) dùng charset mặc định của môi trường, vì vậy cùng một byte array có thể được diễn giải khác nhau giữa các máy. Với dữ liệu UTF-8, dùng StandardCharsets.UTF_8.
+**Always specify the charset explicitly when converting byte[] to String.** new String(bytes) uses the environment's default charset, so the same byte array can be interpreted differently across machines. For UTF-8 data, use StandardCharsets.UTF_8.
 
-## 5. readAllBytes() có blocking và tiêu thụ bộ nhớ
+## 5. Blocking Behavior and Memory Consumption of readAllBytes()
 
-readAllBytes() phải xác định EOF trước khi hoàn tất. Vì vậy, thời gian hoàn thành phụ thuộc vào nguồn dữ liệu:
+readAllBytes() must detect EOF before completing. Therefore, completion time depends on the data source:
 
-- Với ByteArrayInputStream hoặc một tệp hữu hạn, phương thức thường kết thúc khi đã đọc hết dữ liệu.
-- Với stream từ mạng hoặc nguồn có thể tiếp tục gửi dữ liệu, phương thức có thể tiếp tục chờ cho đến khi phía gửi kết thúc luồng hoặc EOF được báo.
-- Nếu nguồn không bao giờ kết thúc, lời gọi có thể chờ rất lâu hoặc không hoàn tất.
+- For a ByteArrayInputStream or a finite file, the method normally finishes once all data has been read.
+- For a network stream or a source that may continue sending data, the method may keep waiting until the sender ends the stream or EOF is signaled.
+- If the source never ends, the call may wait indefinitely or never complete.
 
-Phương thức lưu toàn bộ dữ liệu còn lại trong một byte array. Bộ nhớ cần thiết tăng theo kích thước dữ liệu. Nếu luồng quá lớn, việc tạo mảng có thể gây áp lực bộ nhớ hoặc dẫn đến OutOfMemoryError.
+The method stores all remaining data in a single byte array. Required memory grows with the data size. If the stream is too large, allocating the array can cause memory pressure or lead to OutOfMemoryError.
 
-Do đó, readAllBytes() phù hợp với dữ liệu có kích thước vừa phải và đã biết hoặc được kiểm soát. Không nên dùng nó để gom toàn bộ một luồng lớn hoặc một kết nối dài hạn vào RAM.
+Therefore, readAllBytes() is suitable for data of moderate, known, or bounded size. It should not be used to buffer an entire large stream or a long-lived connection into RAM.
 
-## 6. Khi nào nên dùng readNBytes() hoặc transferTo()?
+## 6. When to Use readNBytes() or transferTo()?
 
-Java 9 cũng bổ sung các phương thức khác cho InputStream để xử lý các nhu cầu đọc khác nhau.
+Java 9 also added other methods to InputStream to handle different reading needs.
 
-| Phương thức | Phiên bản | Mục đích | Khi phù hợp |
+| Method | Version | Purpose | When suitable |
 |---|---|---|---|
-| readAllBytes() | Java 9 | Đọc toàn bộ byte còn lại vào một byte[] | Dữ liệu vừa phải, cần toàn bộ nội dung trong bộ nhớ |
-| readNBytes(byte[], int, int) | Java 9 | Đọc tối đa len byte vào buffer có sẵn và trả về số byte thực tế | Chỉ cần một lượng byte giới hạn, muốn tái sử dụng buffer |
-| readNBytes(int) | Java 11 | Đọc tối đa len byte và trả về byte[] mới | Cần lượng byte giới hạn với cú pháp ngắn |
-| transferTo(OutputStream) | Java 9 | Chuyển toàn bộ byte còn lại trực tiếp sang OutputStream | Muốn sao chép hoặc chuyển tiếp dữ liệu mà không gom toàn bộ vào một byte[] |
+| readAllBytes() | Java 9 | Reads all remaining bytes into a byte[] | Moderate data, entire content needed in memory |
+| readNBytes(byte[], int, int) | Java 9 | Reads up to len bytes into an existing buffer and returns the actual byte count | Only a bounded number of bytes is needed, want to reuse a buffer |
+| readNBytes(int) | Java 11 | Reads up to len bytes and returns a new byte[] | Need a bounded number of bytes with concise syntax |
+| transferTo(OutputStream) | Java 9 | Transfers all remaining bytes directly to an OutputStream | Want to copy or forward data without collecting it all into a byte[] |
 
-Ví dụ dùng overload readNBytes() có từ Java 9:
+Example using the readNBytes() overload available since Java 9:
 
 ~~~java
 byte[] header = new byte[16];
 int count = input.readNBytes(header, 0, header.length);
 ~~~
 
-count là số byte thực tế được ghi vào buffer và có thể nhỏ hơn 16 nếu nguồn đạt EOF trước khi đủ số lượng yêu cầu. Chỉ xử lý các byte trong phạm vi từ 0 đến count - 1.
+count is the actual number of bytes written into the buffer and may be less than 16 if the source reaches EOF before supplying the requested amount. Only process bytes in the range from 0 to count - 1.
 
-Từ Java 11 có thêm overload trả về byte[]:
+Since Java 11, an overload returning byte[] was added:
 
 ~~~java
 byte[] header = input.readNBytes(16);
 ~~~
 
-Cả hai overload đều đọc tối đa số byte được yêu cầu; chúng không cố đọc thêm dữ liệu ngoài giới hạn đó.
+Both overloads read at most the requested number of bytes; they do not attempt to read additional data beyond that limit.
 
-Ví dụ chuyển dữ liệu sang một OutputStream:
+Example transferring data to an OutputStream:
 
 ~~~java
 try (InputStream input = Files.newInputStream(Paths.get("source.bin"));
@@ -204,30 +204,30 @@ try (InputStream input = Files.newInputStream(Paths.get("source.bin"));
 }
 ~~~
 
-transferTo() ghi dữ liệu theo luồng sang đích, phù hợp hơn khi không cần giữ toàn bộ nội dung trong một byte array. Phương thức này cũng đọc đến EOF; nó không tự đóng input hoặc output. Các tài nguyên trong ví dụ được try-with-resources quản lý.
+transferTo() writes data in a streaming fashion to the destination, which is more suitable when you do not need to hold the entire content in a byte array. This method also reads until EOF; it does not close either input or output. The resources in the example are managed by try-with-resources.
 
-Nếu cần xử lý luồng rất lớn theo từng phần, có thể dùng vòng lặp với buffer để xử lý hoặc ghi từng đoạn, thay vì tích lũy toàn bộ dữ liệu trong bộ nhớ.
+If you need to process a very large stream in chunks, you can use a loop with a buffer to process or write one chunk at a time, instead of accumulating all data in memory.
 
-## 7. Lỗi thường gặp và cách tránh
+## 7. Common Mistakes and How to Avoid Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Nghĩ readAllBytes() đọc lại từ đầu stream | Bỏ sót việc các byte trước đó đã bị tiêu thụ | Nhớ rằng phương thức đọc từ vị trí hiện tại |
-| Nghĩ phương thức tự đóng InputStream | Rò rỉ tài nguyên nếu không có nơi khác đóng stream | Dùng try-with-resources hoặc gọi close() theo quyền sở hữu tài nguyên |
-| Dùng readAllBytes() cho dữ liệu rất lớn | Tốn nhiều bộ nhớ, có nguy cơ OutOfMemoryError | Dùng transferTo(), readNBytes() hoặc xử lý theo buffer |
-| Gọi readAllBytes() trên stream không có điểm EOF rõ ràng | Lời gọi có thể block trong thời gian dài | Dùng giao thức có giới hạn, readNBytes() hoặc cơ chế timeout phù hợp |
-| Giả định read(byte[]) luôn đọc đủ buffer | Có thể xử lý nhầm các byte chưa được ghi | Dùng số byte thực tế mà read() trả về |
-| Dùng charset mặc định để giải mã dữ liệu văn bản | Nội dung có thể sai giữa các môi trường | Chỉ rõ StandardCharsets.UTF_8 hoặc charset của dữ liệu |
-| Nhầm mảng rỗng với null khi đã EOF | Kiểm tra trạng thái sai | Mảng trả về có độ dài 0 khi không còn byte |
-| Dùng readNBytes(int) khi biên dịch với Java 9 | Overload này chưa có ở Java 9 | Dùng readNBytes(byte[], int, int) trong Java 9; overload nhận int có từ Java 11 |
+| Thinking readAllBytes() reads from the start of the stream again | Overlooking that earlier bytes have already been consumed | Remember that the method reads from the current position |
+| Thinking the method automatically closes the InputStream | Resource leak if nothing else closes the stream | Use try-with-resources or call close() according to resource ownership |
+| Using readAllBytes() for very large data | High memory usage, risk of OutOfMemoryError | Use transferTo(), readNBytes(), or buffer-based processing |
+| Calling readAllBytes() on a stream without a clear EOF | The call may block for a long time | Use a bounded protocol, readNBytes(), or an appropriate timeout mechanism |
+| Assuming read(byte[]) always fills the buffer | May mistakenly process unwritten bytes | Use the actual number of bytes returned by read() |
+| Using the default charset to decode text data | Content may be corrupted across environments | Explicitly specify StandardCharsets.UTF_8 or the data's charset |
+| Confusing an empty array with null at EOF | Incorrect state checks | The returned array has length 0 when no bytes remain |
+| Using readNBytes(int) when compiling against Java 9 | This overload does not exist in Java 9 | Use readNBytes(byte[], int, int) in Java 9; the int overload was added in Java 11 |
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-- InputStream.readAllBytes() được bổ sung từ Java 9 và trả về byte[] chứa tất cả byte còn lại.
-- Phương thức đọc từ vị trí hiện tại đến EOF; không reset stream.
-- Phương thức chặn cho đến khi đọc hết dữ liệu và xác định EOF hoặc phát sinh IOException.
-- Nếu đã ở EOF, kết quả là byte array rỗng; không phải null.
-- readAllBytes() không tự gọi close(); bên gọi chịu trách nhiệm quản lý vòng đời InputStream.
-- Vì giữ toàn bộ dữ liệu trong bộ nhớ, chỉ dùng cho lượng dữ liệu phù hợp; với dữ liệu lớn, ưu tiên chuyển tiếp hoặc xử lý theo buffer.
-- Java 9 có readNBytes(byte[], int, int); overload readNBytes(int) được bổ sung từ Java 11.
-- Khi giải mã byte[] thành văn bản, hãy chỉ rõ charset.
+- InputStream.readAllBytes() was added in Java 9 and returns a byte[] containing all remaining bytes.
+- The method reads from the current position to EOF; it does not reset the stream.
+- The method blocks until all data is read and EOF is reached or an IOException is thrown.
+- If already at EOF, the result is an empty byte array; not null.
+- readAllBytes() does not call close() itself; the caller is responsible for managing the InputStream's lifecycle.
+- Because it holds all data in memory, use it only for appropriately sized data; for large data, prefer streaming transfer or buffered processing.
+- Java 9 provides readNBytes(byte[], int, int); the readNBytes(int) overload was added in Java 11.
+- When decoding byte[] into text, always specify the charset explicitly.

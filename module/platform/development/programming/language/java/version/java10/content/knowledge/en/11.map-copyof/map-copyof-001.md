@@ -1,49 +1,49 @@
-# `Map.copyOf`: Chữ ký generic của khóa, giá trị và bản đồ nguồn (Java 10+)
+# `Map.copyOf`: Generic Signature of Keys, Values, and the Source Map (Java 10+)
 
-## 1. Tổng quan
+## 1. Overview
 
-`Map.copyOf` là phương thức static được bổ sung từ **Java 10**, nằm trong giao diện `java.util.Map`. Nó nhận một bản đồ nguồn và trả về một bản đồ **không thể sửa qua API Map** (*unmodifiable map*) chứa các ánh xạ khóa–giá trị ở thời điểm sao chép.
+`Map.copyOf` is a static method added in **Java 10**, located in the `java.util.Map` interface. It takes a source map and returns a map that is **unmodifiable through the Map API** (*unmodifiable map*) containing the key–value mappings at the time of copying.
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Integer> source = Map.of("A", 10, "B", 20);
 var copied = Map.copyOf(source);
 ```
 
-Hai câu lệnh trên giả định có `import java.util.Map;` và được đặt trong phương thức. `copied` có **kiểu tĩnh `Map<String, Integer>`**. Trình biên dịch vẫn kiểm tra đúng kiểu khóa `String` và giá trị `Integer`, dù sử dụng `var`.
+The two statements above assume `import java.util.Map;` and are placed inside a method. `copied` has the **static type `Map<String, Integer>`**. The compiler still checks the exact `String` key type and `Integer` value type, even when `var` is used.
 
-Điểm quan trọng nhất của bài không phải cách gọi `copyOf`, mà là **chữ ký generic với hai tham số kiểu `K`, `V` và hai wildcard ở đối số nguồn**. Nhờ đó, Java có thể cho một kết quả có kiểu khóa/giá trị rộng hơn nguồn mà không cần ép kiểu không an toàn.
+The most important point of this lesson is not how to call `copyOf`, but its **generic signature with two type parameters `K`, `V` and two wildcards on the source argument**. Because of this, Java can produce a result with wider key/value types than the source without requiring an unsafe cast.
 
-## 2. Chữ ký chính thức của `Map.copyOf`
+## 2. Official Signature of `Map.copyOf`
 
 ```java
 static <K, V> Map<K, V> copyOf(Map<? extends K, ? extends V> map)
 ```
 
-Đây là chữ ký API, không phải đoạn định nghĩa cần tự viết lại.
+This is an API signature, not a definition you need to rewrite yourself.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `static` | Gọi bằng `Map.copyOf(...)`, không cần có một đối tượng `Map` để gọi. |
-| `<K, V>` | Hai tham số kiểu của chính **phương thức generic**. `K` là kiểu khóa và `V` là kiểu giá trị được chọn cho lời gọi. |
-| `Map<K, V>` | Kiểu tĩnh trả về: Map có khóa thuộc `K`, giá trị thuộc `V`. |
-| `Map<? extends K, ? extends V>` | Map nguồn có kiểu khóa là một subtype nào đó của `K` và kiểu giá trị là một subtype nào đó của `V`. |
-| `map` | Đối số nguồn chứa các ánh xạ cần sao chép. |
+| `static` | Called via `Map.copyOf(...)`, without needing a `Map` instance to invoke it on. |
+| `<K, V>` | Two type parameters of the **generic method** itself. `K` is the key type and `V` is the value type chosen for the call. |
+| `Map<K, V>` | Return static type: a Map with keys of type `K` and values of type `V`. |
+| `Map<? extends K, ? extends V>` | Source Map whose key type is some subtype of `K` and whose value type is some subtype of `V`. |
+| `map` | Source argument containing the mappings to copy. |
 
-Một vài cách diễn đạt tương đương:
+A few equivalent ways to express this:
 
-- `? extends K`: khóa nguồn đọc ra có thể sử dụng dưới kiểu `K`.
-- `? extends V`: giá trị nguồn đọc ra có thể sử dụng dưới kiểu `V`.
-- Hai tham số kiểu được **suy luận độc lập**. Nếu khóa là `String`, giá trị là `Integer`, có thể chọn `K=String, V=Integer` hoặc một cặp supertype phù hợp như `K=CharSequence, V=Number`, tùy **ngữ cảnh của lời gọi**.
-- `K` và `V` phải là kiểu tham chiếu trong Java generics, ví dụ `Integer`, không phải primitive `int`.
+- `? extends K`: source keys read out can be used as type `K`.
+- `? extends V`: source values read out can be used as type `V`.
+- The two type parameters are **inferred independently**. If keys are `String` and values are `Integer`, you can choose `K=String, V=Integer` or a suitable supertype pair such as `K=CharSequence, V=Number`, depending on **the context of the call**.
+- `K` and `V` must be reference types in Java generics, such as `Integer`, not the primitive `int`.
 
-Đừng nhầm `Map<? extends K, ? extends V>` là một kiểu “Map có thể tự đổi khóa và giá trị”. Đây là **ràng buộc lúc biên dịch** trên những đối tượng đã có.
+Do not mistake `Map<? extends K, ? extends V>` for a type of "Map that can change keys and values on its own". This is a **compile-time constraint** on existing objects.
 
-### Minh họa luồng suy luận
+### Illustration of the inference flow
 
 ```text
-Map nguồn: Map<String, Integer>
+Source Map: Map<String, Integer>
                   |
                   v
 copyOf(Map<? extends K, ? extends V>)
@@ -51,31 +51,31 @@ copyOf(Map<? extends K, ? extends V>)
             Integer <: V
                   |
                   v
-Chọn K và V theo kiểu nguồn và kiểu đích (nếu có)
+Choose K and V based on source type and target type (if present)
                   |
                   v
-Kết quả: Map<K, V>
+Result: Map<K, V>
                   |
                   v
-Biến var nhận kiểu kết quả đã được suy luận
+The var variable receives the inferred result type
 ```
 
-Ký hiệu `<:` có nghĩa “là subtype của”. Trong ví dụ, `String` là subtype của `CharSequence` và `Integer` là subtype của `Number`.
+The notation `<:` means "is a subtype of". In the example, `String` is a subtype of `CharSequence` and `Integer` is a subtype of `Number`.
 
-## 3. Tại sao hai wildcard `extends` lại cần thiết?
+## 3. Why are two `extends` wildcards needed?
 
-### 3.1. Generic Java là invariant
+### 3.1. Java generics are invariant
 
-`String` triển khai `CharSequence`, còn `Integer` kế thừa `Number`. Tuy nhiên, điều đó **không** làm `Map<String, Integer>` trở thành subtype của `Map<CharSequence, Number>`:
+`String` implements `CharSequence`, and `Integer` extends `Number`. However, that does **not** make `Map<String, Integer>` a subtype of `Map<CharSequence, Number>`:
 
 ```java
 Map<String, Integer> scores = Map.of("An", 10);
-// Map<CharSequence, Number> direct = scores; // Lỗi biên dịch.
+// Map<CharSequence, Number> direct = scores; // Compile error.
 ```
 
-Lý do: nếu phép gán trực tiếp như vậy được phép trên một map có thể sửa, biến `direct` có thể chấp nhận một khóa `StringBuilder` và một giá trị `Double`, làm sai ràng buộc mà biến `scores` đang công bố. Vì thế Java không cho phép cách mở rộng type argument trực tiếp đó.
+Reason: if such a direct assignment were allowed on a modifiable map, the variable `direct` could accept a `StringBuilder` key and a `Double` value, breaking the constraint that `scores` declares. Therefore, Java does not allow that direct type argument widening.
 
-### 3.2. `Map.copyOf` chấp nhận nguồn hẹp nhờ wildcard
+### 3.2. `Map.copyOf` accepts a narrower source thanks to wildcards
 
 ```java
 Map<String, Integer> scores = Map.of("An", 10);
@@ -83,11 +83,11 @@ Map<String, Integer> scores = Map.of("An", 10);
 Map<CharSequence, Number> widened = Map.copyOf(scores);
 ```
 
-Đây là **Java hợp lệ**. Khi gọi phương thức, trình biên dịch chọn `K=CharSequence` và `V=Number` theo kiểu đích. Nguồn `Map<String,Integer>` phù hợp với tham số `Map<? extends CharSequence, ? extends Number>`.
+This is **valid Java**. When calling the method, the compiler chooses `K=CharSequence` and `V=Number` from the target type. The source `Map<String,Integer>` matches the parameter `Map<? extends CharSequence, ? extends Number>`.
 
-Kết quả trả về có kiểu tĩnh `Map<CharSequence,Number>`, trong khi khóa `"An"` vẫn là object `String` và giá trị `10` vẫn là `Integer`. **Không có bước biến đổi object sang lớp khác** khi “mở rộng” type argument.
+The returned result has static type `Map<CharSequence,Number>`, while the key `"An"` is still a `String` object and the value `10` is still an `Integer`. **There is no step that converts objects to another class** when "widening" type arguments.
 
-### 3.3. Có thể mở rộng từng phía độc lập
+### 3.3. Each side can be widened independently
 
 ```java
 Map<String, Integer> scores = Map.of("An", 10);
@@ -97,92 +97,92 @@ Map<String, Number> widerValue = Map.copyOf(scores);
 Map<Object, Object> widerBoth = Map.copyOf(scores);
 ```
 
-Cả ba cách đều biên dịch được. Ràng buộc đối số nguồn yêu cầu **khóa nguồn phù hợp `K`** và **giá trị nguồn phù hợp `V`**; không bắt buộc mở rộng cả hai phía cùng lúc.
+All three compile. The source argument constraint requires **source keys compatible with `K`** and **source values compatible with `V`**; it is not required to widen both sides at the same time.
 
-Vì sao không dùng `? super K`, `? super V`? Vì `Map.copyOf` **đọc dữ liệu từ nguồn để tạo kết quả**. Một Map chứa khóa/giá trị thuộc supertype không cho phép kết luận rằng tất cả khóa/giá trị đó đều là subtype `K`/`V`. Nguyên tắc PECS (*Producer Extends, Consumer Super*) giúp nhớ chiều wildcard thích hợp: nguồn đang cung cấp dữ liệu, do đó `extends`.
+Why not use `? super K`, `? super V`? Because `Map.copyOf` **reads data from the source to build the result**. A Map containing supertype keys/values does not allow concluding that all of those keys/values are subtypes `K`/`V`. The PECS (*Producer Extends, Consumer Super*) principle helps remember the appropriate wildcard direction: the source is producing data, hence `extends`.
 
-## 4. `var` và kiểu đích tường minh có thể dẫn đến kết quả khác nhau
+## 4. `var` and an explicit target type can lead to different results
 
-### 4.1. `var` lấy kiểu từ biểu thức bên phải
+### 4.1. `var` takes its type from the right-hand expression
 
 ```java
 Map<String, Integer> scores = Map.of("An", 10);
 var inferred = Map.copyOf(scores); // Map<String, Integer>
 ```
 
-Khi không có yêu cầu kiểu đích rộng hơn, `K` và `V` được suy ra từ tham số kiểu đã biết của nguồn; `var` nhận kiểu tĩnh của biểu thức trả về. `var` không có nghĩa “không biết kiểu” và không làm Map dùng raw type.
+When there is no wider target type requirement, `K` and `V` are inferred from the known type arguments of the source; `var` receives the static type of the returned expression. `var` does not mean "untyped" and does not make the Map use a raw type.
 
-### 4.2. Kiểu ở vế trái cung cấp *target type*
+### 4.2. The type on the left-hand side provides a *target type*
 
 ```java
 Map<CharSequence, Number> widened = Map.copyOf(scores);
 ```
 
-Ở đây vế trái cung cấp ngữ cảnh kiểu cho việc suy luận lời gọi `copyOf`. Điều này **khác** với tạo `var inferred` rồi thử gán sau:
+Here the left-hand side supplies type context for inferring the `copyOf` call. This is **different** from creating `var inferred` and then trying to assign it later:
 
 ```java
 var inferred = Map.copyOf(scores);  // Map<String, Integer>
-// Map<CharSequence, Number> invalid = inferred; // Lỗi invariance.
+// Map<CharSequence, Number> invalid = inferred; // Invariance error.
 ```
 
-Tính hợp lệ của `Map<CharSequence,Number> widened = Map.copyOf(scores)` xuất phát từ **suy luận tham số kiểu của lời gọi phương thức**, không xuất phát từ việc `Map<String,Integer>` có thể gán trực tiếp sang Map rộng hơn.
+The validity of `Map<CharSequence,Number> widened = Map.copyOf(scores)` comes from **type argument inference of the method call**, not from `Map<String,Integer>` being directly assignable to a wider Map.
 
-### 4.3. Muốn dùng `var` mà chọn kiểu rộng: *explicit type witness*
+### 4.3. Wanting to use `var` while choosing a wider type: *explicit type witness*
 
 ```java
 var widened = Map.<CharSequence, Number>copyOf(scores);
-// Kiểu tĩnh: Map<CharSequence, Number>
+// Static type: Map<CharSequence, Number>
 ```
 
-Phần `<CharSequence, Number>` ngay sau `Map.` chỉ định tường minh `K` và `V` của **lời gọi phương thức generic**. Đây không phải cast và không làm thay đổi object khóa/giá trị.
+The `<CharSequence, Number>` part right after `Map.` explicitly specifies `K` and `V` of the **generic method call**. This is not a cast and does not alter the key/value objects.
 
-Trong mã thực tế, có thể chọn một trong hai cách:
+In real code, you can choose either approach:
 
 ```java
 Map<CharSequence, Number> a = Map.copyOf(scores);
 var b = Map.<CharSequence, Number>copyOf(scores);
 ```
 
-Cả hai có cùng **kiểu tĩnh** và hợp đồng unmodifiable. Cách đầu thường dễ đọc khi kiểu kết quả là phần quan trọng của API; cách thứ hai hữu ích khi muốn giữ `var` nhưng vẫn quyết định rõ type arguments.
+Both have the same **static type** and unmodifiable contract. The first approach is often more readable when the result type is an important part of the API; the second is useful when you want to keep `var` while still explicitly deciding the type arguments.
 
-## 5. Nguồn có wildcard: chú ý capture conversion
+## 5. Sources with wildcards: watch out for capture conversion
 
-Một trường hợp nâng cao thường bị viết sai là:
+An advanced case that is often written incorrectly is:
 
 ```java
 Map<String, ? extends Number> source = Map.of("A", 10);
 var copy = Map.copyOf(source);
 ```
 
-Giá trị của nguồn được khai báo là “một subtype chưa biết của `Number`”, không nhất thiết đúng kiểu `Number`. Khi suy luận kiểu từ nguồn như vậy, Java có thể sử dụng một **capture type**; trong thông báo của compiler nó được mô tả dạng `CAP#1 extends Number`.
+The source's value is declared as "an unknown subtype of `Number`", not necessarily `Number` itself. When inferring types from such a source, Java may use a **capture type**; in compiler messages it is described in the form `CAP#1 extends Number`.
 
-Vì generic invariant, **không nên khẳng định** biến `copy` trong câu lệnh `var` đã trở thành `Map<String,Number>`:
+Because of generic invariance, **you should not claim** that the `copy` variable in the `var` statement has become `Map<String,Number>`:
 
 ```java
 Map<String, ? extends Number> source = Map.of("A", 10);
 var copy = Map.copyOf(source);
 
 // Map<String, Number> bad = copy;
-// Lỗi: kiểu giá trị capture không tự động trở thành Number.
+// Error: the captured value type does not automatically become Number.
 ```
 
-Lỗi này đã được kiểm chứng bằng `javac --release 17`: compiler thông báo `Map<String,CAP#1>` không thể gán cho `Map<String,Number>`.
+This error was verified with `javac --release 17`: the compiler reports that `Map<String,CAP#1>` cannot be assigned to `Map<String,Number>`.
 
-**Cách sửa đúng: cung cấp kiểu đích tại chính lời gọi:**
+**Correct fix: provide the target type at the call site itself:**
 
 ```java
 Map<String, Number> widened = Map.copyOf(source);
 ```
 
-hoặc chỉ định type witness:
+or specify a type witness:
 
 ```java
 var widened = Map.<String, Number>copyOf(source);
 ```
 
-Hai cách này đều biên dịch vì kiểu của mỗi giá trị nguồn vẫn là subtype của `Number`. Không được nhầm chúng với phép gán sau khi `var copy` đã chốt kiểu capture.
+Both compile because the type of each source value is still a subtype of `Number`. Do not confuse them with an assignment after `var copy` has already locked in the capture type.
 
-Wildcard cũng có thể xuất hiện ở cả hai phía:
+Wildcards can also appear on both sides:
 
 ```java
 Map<? extends CharSequence, ? extends Number> source =
@@ -191,45 +191,45 @@ Map<? extends CharSequence, ? extends Number> source =
 Map<CharSequence, Number> result = Map.copyOf(source);
 ```
 
-Đây là lời gọi hợp lệ, miễn các ràng buộc subtype của khóa và giá trị phù hợp.
+This is a valid call, as long as the subtype constraints for keys and values are satisfied.
 
-**Lưu ý:** wildcard `extends` không tự biến nguồn thành một map bất biến. Dù bạn không thể tùy ý gọi `put` qua một reference có wildcard, object nguồn vẫn có thể bị sửa qua một reference khác nếu nó là map mutable.
+**Note:** an `extends` wildcard does not by itself turn the source into an immutable map. Although you cannot arbitrarily call `put` through a wildcard reference, the source object can still be modified through another reference if it is a mutable map.
 
-## 6. Suy luận khóa–giá trị của `Map.of` kết hợp `Map.copyOf`
+## 6. Key–value inference of `Map.of` combined with `Map.copyOf`
 
-Với factory `Map.of`:
+With the `Map.of` factory:
 
 ```java
 var source = Map.of("count", 10); // Map<String, Integer>
 var copied = Map.copyOf(source);  // Map<String, Integer>
 ```
 
-- `"count"` là `String` nên `K` thường được suy ra `String`.
-- Literal `10` là `int`, được boxing thành `Integer` để làm generic value, nên `V` là `Integer`.
-- `Map.copyOf` nhận đầu vào `Map<String,Integer>` và tiếp tục suy luận kiểu cho Map kết quả.
+- `"count"` is a `String`, so `K` is normally inferred as `String`.
+- The literal `10` is an `int`, boxed into `Integer` to serve as a generic value, so `V` is `Integer`.
+- `Map.copyOf` receives a `Map<String,Integer>` input and continues inferring types for the result Map.
 
-### Trường hợp map trống
+### The empty map case
 
 ```java
 var empty = Map.copyOf(Map.of());
 ```
 
-Ở ngữ cảnh độc lập này không có khóa/giá trị hoặc kiểu đích cụ thể; kiểu tĩnh của `empty` là `Map<Object,Object>`.
+In this standalone context there are no keys/values or specific target type; the static type of `empty` is `Map<Object,Object>`.
 
-Nếu cần map trống có generic cụ thể:
+If you need an empty map with specific generics:
 
 ```java
 Map<String, Integer> empty1 = Map.copyOf(Map.of());
 var empty2 = Map.<String, Integer>copyOf(Map.of());
 ```
 
-Cả hai là `Map<String,Integer>`. Nếu không có map nguồn thật sự, `Map.<String,Integer>of()` cũng là lựa chọn ngắn gọn để tạo map trống unmodifiable.
+Both are `Map<String,Integer>`. If there is no real source map, `Map.<String,Integer>of()` is also a concise option for creating an empty unmodifiable map.
 
-Nhớ rằng `Map<String,int>` **không hợp lệ**: generic Java nhận type argument là **kiểu tham chiếu**, chẳng hạn `Integer`, không phải primitive `int`.
+Remember that `Map<String,int>` is **invalid**: Java generics accept **reference types** as type arguments, such as `Integer`, not primitive `int`.
 
-## 7. Chữ ký generic của một helper tự định nghĩa
+## 7. Generic signature of a custom helper
 
-Chữ ký hai wildcard có thể sử dụng lại cho một phương thức API của ứng dụng:
+The two-wildcard signature can be reused for an application API method:
 
 ```java
 static <K, V> Map<K, V> snapshot(
@@ -238,9 +238,9 @@ static <K, V> Map<K, V> snapshot(
 }
 ```
 
-Đây là đoạn **phương thức đặt trong một lớp có import `java.util.Map`**, không phải chương trình độc lập.
+This is a **method placed inside a class with `import java.util.Map`**, not a standalone program.
 
-Sử dụng:
+Usage:
 
 ```java
 Map<String, Integer> scores = Map.of("A", 10);
@@ -249,25 +249,25 @@ var exact = snapshot(scores); // Map<String, Integer>
 Map<CharSequence, Number> broad = snapshot(scores);
 ```
 
-Điều này giúp thiết kế một API tổng quát: phương thức nhận map nguồn với cặp type arguments **có thể hẹp hơn** cặp kiểu đầu ra. Nếu cần giữ kiểu khóa/giá trị chính xác, chọn target type hẹp; nếu một API bên ngoài cần `Map<CharSequence,Number>` thì có thể suy luận kiểu rộng hơn theo target type.
+This helps design a general API: the method accepts a source map with a pair of type arguments that **may be narrower** than the output type pair. If exact key/value types need to be preserved, choose a narrow target type; if an external API needs `Map<CharSequence,Number>`, wider types can be inferred from the target type.
 
-Cần tách rõ hai mục tiêu: **loại dữ liệu mà API công bố** và **đối tượng thực tế mà Map lưu trữ**. Nâng kiểu generic qua helper không clone, cast hay biến đổi các object bên trong.
+Keep two goals separate: **the type of data the API exposes** and **the actual objects stored by the Map**. Widening generic types through a helper does not clone, cast, or transform the objects inside.
 
-## 8. Bản sao không sửa được khác bản đồ nguồn như thế nào?
+## 8. How does an unmodifiable copy differ from the source map?
 
-### 8.1. Kết quả không cho `put` hoặc `remove`
+### 8.1. The result disallows `put` or `remove`
 
 ```java
 Map<String, Integer> source = Map.of("A", 10);
 Map<String, Integer> copied = Map.copyOf(source);
 
-// copied.put("B", 20); // Biên dịch được, ném
-                         // UnsupportedOperationException khi chạy.
+// copied.put("B", 20); // Compiles, throws
+                         // UnsupportedOperationException at runtime.
 ```
 
-Chữ ký `Map<K,V>` **không chứa một dấu hiệu generic nói rằng Map bất biến**. Việc phương thức mutator bị từ chối là **hợp đồng runtime của `copyOf`**, khác với kiểm tra kiểu generic lúc biên dịch.
+The `Map<K,V>` signature **does not contain a generic marker saying the Map is immutable**. Rejecting mutator methods is the **runtime contract of `copyOf`**, distinct from compile-time generic type checking.
 
-### 8.2. Sao chép cấu trúc khác với unmodifiable view
+### 8.2. Structural copy vs. unmodifiable view
 
 ```java
 var source = new java.util.HashMap<String, Integer>();
@@ -282,28 +282,28 @@ System.out.println(copy.size()); // 1
 System.out.println(view.size()); // 2
 ```
 
-`Map.copyOf` không phản ánh thao tác thêm ánh xạ vào nguồn **sau khi tạo kết quả**. Ngược lại, `Collections.unmodifiableMap` là **view được backing bởi map gốc**: không thể `put` thông qua view nhưng vẫn quan sát được sửa đổi thực hiện từ `source`.
+`Map.copyOf` does not reflect adding mappings to the source **after the result is created**. By contrast, `Collections.unmodifiableMap` is a **view backed by the original map**: you cannot call `put` through the view, yet modifications made through `source` are still observed.
 
-### 8.3. Không deep-copy khóa hoặc giá trị
+### 8.3. Does not deep-copy keys or values
 
-`Map.copyOf` **không tạo clone** cho mỗi object khóa/giá trị. Nếu một giá trị mutable đổi trạng thái qua reference khác, thay đổi đó vẫn có thể nhìn thấy từ kết quả. Với khóa mutable, việc sửa thuộc tính tham gia `equals`/`hashCode` có thể phá vỡ khả năng tìm kiếm theo khóa. Ưu tiên kiểu khóa có trạng thái ổn định.
+`Map.copyOf` **does not clone** each key/value object. If a mutable value changes state through another reference, that change can still be seen through the result. For mutable keys, modifying properties involved in `equals`/`hashCode` can break key lookup. Prefer key types with stable state.
 
-Đây là vấn đề **tham chiếu object và mô hình dữ liệu**, độc lập với generic `K`/`V` và hai wildcard `extends`.
+This is a matter of **object references and data modeling**, independent of generics `K`/`V` and the two `extends` wildcards.
 
-### 8.4. Giới hạn khác của hợp đồng
+### 8.4. Other contract limitations
 
-- `Map.copyOf(null)` hoặc nguồn chứa khóa/giá trị `null` sẽ ném `NullPointerException`.
-- Kết quả không bảo đảm **thứ tự duyệt** entry, key hoặc value. Không in toàn bộ map để dùng làm đầu ra kiểm thử cố định giữa các JDK.
-- Kết quả là **value-based instance**: có thể tái sử dụng map nguồn đã là unmodifiable phù hợp; không dựa vào `copy == source` hay `copy != source`.
-- Dùng `Map.equals` hoặc `hashCode` cho so sánh nội dung, không dùng identity như hợp đồng nghiệp vụ hoặc khóa đồng bộ.
-- `copyOf` không tạo **atomic snapshot** khi một nguồn mutable thiếu đồng bộ đang bị sửa đồng thời; đồng bộ hóa hoặc quản lý tính nhất quán của nguồn là trách nhiệm của người gọi.
-- Không suy luận rằng kết quả có lớp runtime `HashMap` hoặc một class nội bộ cố định từ chữ ký trả về `Map<K,V>`.
+- `Map.copyOf(null)` or a source containing `null` keys/values will throw `NullPointerException`.
+- The result does not guarantee the **iteration order** of entries, keys, or values. Do not print the whole map to use as fixed test output across JDKs.
+- The result is a **value-based instance**: it may reuse a source map that is already suitably unmodifiable; do not rely on `copy == source` or `copy != source`.
+- Use `Map.equals` or `hashCode` for content comparison, not identity as a business contract or synchronization lock.
+- `copyOf` does not create an **atomic snapshot** when an unsynchronized mutable source is being modified concurrently; synchronizing or managing source consistency is the caller's responsibility.
+- Do not infer that the result has runtime class `HashMap` or a fixed internal class from the `Map<K,V>` return signature.
 
-Các giới hạn trên không làm thay đổi chữ ký generic; chúng mô tả **hành vi runtime thực sự** của đối tượng mà phương thức trả về.
+These limitations do not change the generic signature; they describe the **actual runtime behavior** of the object returned by the method.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Lưu nội dung dưới đây vào tệp **`MapCopyGenericDemo.java`**:
+Save the contents below into the file **`MapCopyGenericDemo.java`**:
 
 ```java
 import java.util.Collections;
@@ -363,14 +363,14 @@ public class MapCopyGenericDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 MapCopyGenericDemo.java
 java MapCopyGenericDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 inferredA=10
@@ -384,85 +384,85 @@ nullRejected=true
 emptySize=0
 ```
 
-Giải thích từng điểm:
+Point-by-point explanation:
 
-1. Các dòng gán `inferredProof`, `explicitProof`, `methodProof` và `emptyProof` giúp **kiểm chứng kiểu tĩnh ngay khi biên dịch**. Nếu kết quả suy luận không tương thích, `javac` sẽ báo lỗi trước khi chương trình chạy.
-2. `inferred` có kiểu `Map<String,Integer>`; `widened` và `explicit` là `Map<CharSequence,Number>`; nhưng dữ liệu được tra bằng khóa `"A"`, `"B"` giống nhau.
-3. `throughMethod` được suy luận thông qua helper generic và bằng nội dung với `inferred`, nên `methodEquals=true`.
-4. `copySize=2` và `viewSize=3` cho thấy `Map.copyOf` bảo toàn snapshot cấu trúc, trong khi `Collections.unmodifiableMap` vẫn theo dõi nguồn.
-5. `putRejected=true` chứng minh unmodifiable; `nullRejected=true` chứng minh từ chối giá trị `null`.
-6. `emptySize=0` có thể kiểm tra khi chạy; dòng `Map<Object,Object> emptyProof = empty;` chỉ tồn tại để **kiểm tra generic lúc biên dịch**.
+1. The assignment lines `inferredProof`, `explicitProof`, `methodProof`, and `emptyProof` **verify static types at compile time**. If the inferred result were incompatible, `javac` would report an error before the program runs.
+2. `inferred` has type `Map<String,Integer>`; `widened` and `explicit` are `Map<CharSequence,Number>`; yet data is looked up using the same keys `"A"`, `"B"`.
+3. `throughMethod` is inferred through the generic helper and has equal content to `inferred`, so `methodEquals=true`.
+4. `copySize=2` and `viewSize=3` show that `Map.copyOf` preserves a structural snapshot, whereas `Collections.unmodifiableMap` still tracks the source.
+5. `putRejected=true` proves unmodifiability; `nullRejected=true` proves rejection of `null` values.
+6. `emptySize=0` can be verified at runtime; the line `Map<Object,Object> emptyProof = empty;` exists only to **check generics at compile time**.
 
-Đoạn mã đã được biên dịch bằng `javac --release 17` và chạy bằng JDK hiện hành. Không cần preview feature.
+The code was compiled with `javac --release 17` and run on a current JDK. No preview features are needed.
 
-## 10. Các lỗi dễ mắc
+## 10. Common Mistakes
 
-**Lỗi A — Nhầm quan hệ subtype của phần tử với subtype của Map.**
+**Mistake A — Confusing element subtype relationships with Map subtyping.**
 
 ```java
 Map<String, Integer> source = Map.of("A", 10);
-// Map<CharSequence, Number> bad = source; // Sai.
-Map<CharSequence, Number> good = Map.copyOf(source); // Đúng.
+// Map<CharSequence, Number> bad = source; // Wrong.
+Map<CharSequence, Number> good = Map.copyOf(source); // Right.
 ```
 
-**Lỗi B — Để `var` suy luận xong rồi muốn gán sang generic rộng.**
+**Mistake B — Letting `var` infer first and then trying to assign to wider generics.**
 
 ```java
 var copy = Map.copyOf(source); // Map<String,Integer>
-// Map<CharSequence,Number> bad = copy; // Sai.
-var good = Map.<CharSequence,Number>copyOf(source); // Đúng.
+// Map<CharSequence,Number> bad = copy; // Wrong.
+var good = Map.<CharSequence,Number>copyOf(source); // Right.
 ```
 
-**Lỗi C — Bỏ qua wildcard capture của nguồn.**
+**Mistake C — Ignoring wildcard capture on the source.**
 
 ```java
 Map<String, ? extends Number> source = Map.of("A", 10);
 var copy = Map.copyOf(source);
-// Map<String,Number> bad = copy; // Sai: capture type.
-Map<String,Number> good = Map.copyOf(source); // Đúng.
+// Map<String,Number> bad = copy; // Wrong: capture type.
+Map<String,Number> good = Map.copyOf(source); // Right.
 ```
 
-Các đoạn trên là những **tình huống riêng biệt**, giả định có import và đặt bên trong phương thức. Không ghép nguyên xi các khai báo trùng tên `source`, `copy` vào một khối duy nhất.
+The snippets above are **separate scenarios**, assuming imports are present and placed inside a method. Do not paste declarations with duplicate names `source`, `copy` verbatim into a single block.
 
-**Lỗi D — Dùng raw type hoặc unchecked cast để cưỡng ép kiểu trả về.** Tránh `Map raw = ...` và cast không kiểm tra; chữ ký wildcard cho phép diễn đạt đa số trường hợp nguồn hẹp hơn đích mà vẫn kiểm tra được lúc biên dịch.
+**Mistake D — Using raw types or unchecked casts to force the return type.** Avoid `Map raw = ...` and unchecked casts; the wildcard signature lets you express most cases where the source is narrower than the target while still being compile-time checked.
 
-**Lỗi E — Nghĩ `Map.copyOf` trả một Map có thể sửa.** `put`/`remove` bị từ chối ở runtime dù các đối số đúng generic type.
+**Mistake E — Thinking `Map.copyOf` returns a modifiable Map.** `put`/`remove` are rejected at runtime even if the arguments have the right generic types.
 
-**Lỗi F — Nghĩ wildcard làm clone hoặc tự bảo đảm an toàn luồng.** `? extends` chỉ phục vụ tương thích kiểu; kết quả không deep-copy khóa/giá trị và không tự đồng bộ hóa việc duyệt một nguồn bị sửa đồng thời.
+**Mistake F — Thinking wildcards clone objects or automatically ensure thread safety.** `? extends` only serves type compatibility; the result does not deep-copy keys/values and does not automatically synchronize iteration over a concurrently modified source.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Câu 1:** Vì sao chữ ký nhận `Map<? extends K, ? extends V>` mà trả về `Map<K,V>`?  
-**Đáp án:** Để nhận một map có khóa/giá trị thuộc subtype của các kiểu kết quả `K,V`, cho phép phương thức sao chép dữ liệu mà không yêu cầu hai cặp type arguments khớp hoàn toàn.
+**Question 1:** Why does the signature accept `Map<? extends K, ? extends V>` while returning `Map<K,V>`?  
+**Answer:** To accept a map whose keys/values are subtypes of the result types `K,V`, allowing the method to copy data without requiring both pairs of type arguments to match identically.
 
-**Câu 2:** `Map<String,Integer> s = Map.of("A",1); Map<CharSequence,Number> x = Map.copyOf(s);` có hợp lệ không?  
-**Đáp án:** Có. Kiểu đích cho phép suy luận `K=CharSequence` và `V=Number`; khóa nguồn `String` và giá trị `Integer` thỏa các wildcard.
+**Question 2:** Is `Map<String,Integer> s = Map.of("A",1); Map<CharSequence,Number> x = Map.copyOf(s);` valid?  
+**Answer:** Yes. The target type allows inferring `K=CharSequence` and `V=Number`; the source keys `String` and values `Integer` satisfy the wildcards.
 
-**Câu 3:** `var x = Map.copyOf(Map.of());` có kiểu gì?  
-**Đáp án:** Trong ngữ cảnh này là `Map<Object,Object>` vì không có đối số hoặc target type cụ thể cho khóa và giá trị.
+**Question 3:** What type does `var x = Map.copyOf(Map.of());` have?  
+**Answer:** In this context it is `Map<Object,Object>` because there are no specific arguments or target type for keys and values.
 
-**Câu 4:** Sau `var x = Map.copyOf(source)` với nguồn `Map<String, ? extends Number>`, tại sao `Map<String,Number> y=x;` có thể sai?  
-**Đáp án:** `var` có thể suy luận kiểu giá trị capture của wildcard; generic invariant không cho gán Map có capture subtype trực tiếp thành `Map<String,Number>`. Sử dụng `Map<String,Number> y = Map.copyOf(source);` để có target typing ngay tại lời gọi.
+**Question 4:** After `var x = Map.copyOf(source)` with a source `Map<String, ? extends Number>`, why can `Map<String,Number> y=x;` be invalid?  
+**Answer:** `var` can infer the wildcard's capture value type; generic invariance disallows assigning a Map with a capture subtype directly to `Map<String,Number>`. Use `Map<String,Number> y = Map.copyOf(source);` to get target typing directly at the call site.
 
-**Câu 5:** `Map.copyOf` có chuyển `Integer` thành một đối tượng `Number` mới khi trả về `Map<String,Number>` không?  
-**Đáp án:** Không. Type widening là quan hệ tĩnh, không tự biến đổi hay deep-copy object.
+**Question 5:** Does `Map.copyOf` convert an `Integer` into a new `Number` object when returning `Map<String,Number>`?  
+**Answer:** No. Type widening is a static relationship, not an automatic conversion or deep copy of objects.
 
-**Câu 6:** Có thể thay đổi kết quả bằng `put` nếu `K,V` hợp lệ không?  
-**Đáp án:** Không. Generic kiểm tra loại khóa/giá trị, còn `Map.copyOf` bảo đảm kết quả không sửa được; `put` sẽ ném `UnsupportedOperationException`.
+**Question 6:** Can the result be modified via `put` if `K,V` are valid?  
+**Answer:** No. Generics check key/value types, while `Map.copyOf` guarantees an unmodifiable result; `put` will throw `UnsupportedOperationException`.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-1. Chữ ký chính xác là **`static <K,V> Map<K,V> copyOf(Map<? extends K,? extends V> map)`**.
-2. `K` và `V` là **kiểu khóa/giá trị của kết quả**; các wildcard `extends` cho phép **nguồn có kiểu hẹp hơn**.
-3. Generic Java invariant: không gán trực tiếp `Map<String,Integer>` sang `Map<CharSequence,Number>`, nhưng có thể dùng **`Map.copyOf` cùng target typing**.
-4. `var` suy ra kiểu cuối của biểu thức; muốn điều khiển kiểu trả về có thể dùng khai báo đích tường minh hoặc **type witness** `Map.<K,V>copyOf(...)`.
-5. Nguồn có wildcard có thể làm kết quả dùng **capture type**; không tự đồng nhất capture với upper bound.
-6. `Map.copyOf` trả unmodifiable Map, không nhận `null`, không bảo đảm thứ tự/identity, không deep-copy các object và không tự bảo đảm atomic snapshot khi nguồn đang bị sửa đồng thời.
+1. The exact signature is **`static <K,V> Map<K,V> copyOf(Map<? extends K,? extends V> map)`**.
+2. `K` and `V` are the **key/value types of the result**; the `extends` wildcards allow the **source to have narrower types**.
+3. Java generics are invariant: you cannot directly assign `Map<String,Integer>` to `Map<CharSequence,Number>`, but you can use **`Map.copyOf` with target typing**.
+4. `var` infers the final type of the expression; to control the return type, use an explicit target declaration or a **type witness** `Map.<K,V>copyOf(...)`.
+5. A source with wildcards can cause the result to use a **capture type**; do not equate a capture with its upper bound.
+6. `Map.copyOf` returns an unmodifiable Map, does not accept `null`, does not guarantee iteration order or identity, does not deep-copy objects, and does not automatically ensure an atomic snapshot when the source is modified concurrently.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- Java SE 26 API — `Map.copyOf`: chữ ký, tham số generic và bảo đảm của unmodifiable maps: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)
-- Java SE 26 API — `Map.of`, `Map.ofEntries` và các quy tắc về khóa/giá trị: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
+- Java SE 26 API — `Map.copyOf`: signature, generic parameters, and guarantees of unmodifiable maps: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)
+- Java SE 26 API — `Map.of`, `Map.ofEntries`, and rules on keys/values: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
 - Java Language Specification — Parameterized Types, Subtyping, Capture Conversion, Type Inference: https://docs.oracle.com/javase/specs/jls/se25/html/index.html
-- Dev.java — Generics, Wildcards và Type Inference: https://dev.java/learn/generics/
-- Java SE 26 API — `Collections.unmodifiableMap`: view được backing bởi nguồn: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map)
+- Dev.java — Generics, Wildcards, and Type Inference: https://dev.java/learn/generics/
+- Java SE 26 API — `Collections.unmodifiableMap`: source-backed view: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map)

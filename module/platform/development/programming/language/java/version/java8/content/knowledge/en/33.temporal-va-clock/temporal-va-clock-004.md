@@ -1,28 +1,28 @@
-# Tìm đầu tháng, cuối tháng và ngày trong tuần kế tiếp với TemporalAdjusters (Java 8+)
+# Finding Start of Month, End of Month, and Next Weekday with TemporalAdjusters (Java 8+)
 
-Trong ứng dụng quản lý lịch, kế toán và báo cáo, câu hỏi “ngày đầu tháng là ngày nào?”, “tháng này kết thúc ngày nào?” hoặc “thứ Hai tiếp theo rơi vào ngày nào?” xuất hiện thường xuyên. Thay vì tự tính số ngày trong tháng, viết phép cộng ngày thủ công hay dùng múi giờ mặc định của máy, Java cung cấp bộ API `java.time` rõ nghĩa, bất biến và tiếp tục được hỗ trợ ở các JDK hiện đại.
+In scheduling, accounting, and reporting applications, questions like "what is the first day of the month?", "what day does this month end?", or "what date does next Monday fall on?" arise constantly. Rather than manually calculating days per month, writing manual day additions, or relying on the machine's default time zone, Java provides the `java.time` APIs, which are expressive, immutable, and actively supported in modern JDKs.
 
-Bài này tập trung vào `TemporalAdjusters.firstDayOfMonth()`, `lastDayOfMonth()`, `firstDayOfNextMonth()`, `next(DayOfWeek)`, `nextOrSame(DayOfWeek)`, `firstInMonth`, `lastInMonth`, `dayOfWeekInMonth` cùng `YearMonth` và `Clock`. Điểm cốt lõi là phân biệt **ngày lịch**, **giờ địa phương** và **thời điểm thực (Instant)**, đồng thời xác định chính xác “kế tiếp” có bao gồm hôm nay hay không.
+This lesson focuses on `TemporalAdjusters.firstDayOfMonth()`, `lastDayOfMonth()`, `firstDayOfNextMonth()`, `next(DayOfWeek)`, `nextOrSame(DayOfWeek)`, `firstInMonth`, `lastInMonth`, and `dayOfWeekInMonth`, alongside `YearMonth` and `Clock`. The core point is distinguishing **calendar date**, **local time**, and **actual instant (Instant)**, while precisely determining whether "next" includes today or not.
 
-## 1. Chọn loại dữ liệu theo hợp đồng
+## 1. Choosing Data Types by Contract
 
-| Nhu cầu | Kiểu Java | Lý do |
+| Need | Java Type | Reason |
 | --- | --- | --- |
-| Một ngày trên lịch, không có giờ/zone | `LocalDate` | Thích hợp nhất để tìm đầu, cuối tháng và thứ trong tuần |
-| Một kỳ tháng, ví dụ `2024-02` | `YearMonth` | Không cần đặt một ngày giả trong tháng |
-| Thứ trong tuần | `DayOfWeek` | Enum `MONDAY` đến `SUNDAY` |
-| Chiến lược điều chỉnh ngày | `TemporalAdjuster` | Được dùng qua `date.with(adjuster)` |
-| Factory của các quy tắc điều chỉnh chuẩn | `TemporalAdjusters` | Có `firstDayOfMonth`, `next`, `lastInMonth`... |
-| Hôm nay theo vùng và đồng hồ kiểm thử được | `Clock` + `LocalDate.now(clock)` | Không phụ thuộc timezone/ngày của máy CI |
-| Ngày giờ chưa biết múi giờ | `LocalDateTime` | Chứa local date và local clock |
-| Ngày giờ có vùng cụ thể | `ZonedDateTime` | Dùng quy tắc IANA/DST khi cần |
-| Sự kiện đã xảy ra | `Instant` | Có một vị trí xác định trên timeline |
+| A calendar date without time/zone | `LocalDate` | Best suited for finding start/end of month and weekdays |
+| A monthly period, e.g., `2024-02` | `YearMonth` | Avoids picking a dummy day in the month |
+| Day of the week | `DayOfWeek` | Enum `MONDAY` through `SUNDAY` |
+| Date adjustment strategy | `TemporalAdjuster` | Applied via `date.with(adjuster)` |
+| Factory for standard adjustment rules | `TemporalAdjusters` | Provides `firstDayOfMonth`, `next`, `lastInMonth`, etc. |
+| Today in a region with a testable clock | `Clock` + `LocalDate.now(clock)` | Independent of CI machine time zone/date |
+| Date-time without a known time zone | `LocalDateTime` | Holds local date and local clock time |
+| Date-time with a specific region | `ZonedDateTime` | Applies IANA/DST rules when needed |
+| An event that has occurred | `Instant` | Has a definite position on the timeline |
 
-**`LocalDate` không phải một timestamp UTC.** Ngày 01/03 có thể bắt đầu tại các instant khác nhau giữa Việt Nam và Mỹ. Mọi phép “đầu tháng” và “thứ Hai” nên được xác định trước trên ngày lịch đúng vùng nghiệp vụ, chỉ chuyển sang `Instant` khi biết `ZoneId` và giờ cần dùng.
+**`LocalDate` is not a UTC timestamp.** March 1 can begin at different instants between Vietnam and the US. All "start of month" and "Monday" calculations should be determined first on a calendar date in the business region, converting to `Instant` only when a `ZoneId` and time of day are known.
 
-## 2. `TemporalAdjuster`, `TemporalAdjusters` và `with(...)`
+## 2. `TemporalAdjuster`, `TemporalAdjusters`, and `with(...)`
 
-`TemporalAdjuster` là interface đại diện cho một quy tắc điều chỉnh giá trị `Temporal`. Lớp `TemporalAdjusters` cung cấp các factory method `static` tạo những quy tắc ngày phổ biến. Cách áp dụng rõ ràng được API khuyến nghị là gọi `with(adjuster)` trên đối tượng cần điều chỉnh.
+`TemporalAdjuster` is an interface representing a rule for adjusting a `Temporal` value. The `TemporalAdjusters` class provides `static` factory methods creating common date rules. The clear, API-recommended way to apply one is calling `with(adjuster)` on the target object.
 
 ~~~java
 import java.time.*;
@@ -36,9 +36,9 @@ LocalDate nextMonday =
         date.with(TemporalAdjusters.next(DayOfWeek.MONDAY));
 ~~~
 
-Kết quả lần lượt là `2024-02-01`, `2024-02-29` và `2024-02-19`. Vì `LocalDate` bất biến, `with(...)` **trả giá trị mới**, không sửa `date`. Nếu gọi `date.with(adjuster);` mà không gán kết quả, biến `date` vẫn giữ ngày cũ.
+The results are `2024-02-01`, `2024-02-29`, and `2024-02-19`, respectively. Because `LocalDate` is immutable, `with(...)` **returns a new value** without modifying `date`. Calling `date.with(adjuster);` without assigning the result leaves `date` unchanged.
 
-Một adjuster có thể tái sử dụng:
+An adjuster can be reused:
 
 ~~~java
 TemporalAdjuster monthEnd = TemporalAdjusters.lastDayOfMonth();
@@ -48,11 +48,11 @@ LocalDate normal = LocalDate.of(2025, 2, 15).with(monthEnd);
 // leap = 2024-02-29; normal = 2025-02-28.
 ~~~
 
-`TemporalAdjusters` chuẩn có triển khai bất biến. Không dùng adjuster dựa trên trường `DAY_OF_MONTH` trực tiếp trên một `Instant` (không có trường ngày lịch): muốn lấy tháng từ một instant, phải chuyển nó sang `LocalDate` theo vùng múi giờ phù hợp.
+Standard `TemporalAdjusters` have immutable implementations. Do not apply an adjuster based on `DAY_OF_MONTH` directly to an `Instant` (which lacks calendar date fields): to get a month from an instant, first convert it to a `LocalDate` in the appropriate time zone.
 
-## 3. Lấy ngày đầu tháng
+## 3. Getting the First Day of the Month
 
-Với một `LocalDate` bất kỳ:
+For any `LocalDate`:
 
 ~~~java
 LocalDate base = LocalDate.of(2024, 2, 15);
@@ -60,20 +60,20 @@ LocalDate first = base.with(TemporalAdjusters.firstDayOfMonth());
 // 2024-02-01.
 ~~~
 
-Những cách diễn đạt khác vẫn đang được hỗ trợ:
+Other supported ways to express this:
 
 ~~~java
 LocalDate byMethod = base.withDayOfMonth(1);
 LocalDate byYearMonth = YearMonth.from(base).atDay(1);
 ~~~
 
-Chúng đều mô tả ngày 1 của **tháng đang chứa ngày nguồn**, không phải tháng sau. Nếu ngày nguồn đã là ngày 1, kết quả có cùng giá trị; không cần nhảy sang tháng khác.
+They all refer to day 1 of the **month containing the source date**, not next month. If the source date is already day 1, the result has the same value; it does not jump to another month.
 
-**Không dùng `base.plusMonths(1)` để tìm đầu tháng sau**: từ 15/02/2024 phép đó trả 15/03/2024; cần `firstDayOfNextMonth()` hoặc dịch `YearMonth` rồi `atDay(1)`.
+**Do not use `base.plusMonths(1)` to find the start of next month**: from `2024-02-15` that returns `2024-03-15`; use `firstDayOfNextMonth()` or advance `YearMonth` and call `atDay(1)`.
 
-## 4. Tìm ngày cuối tháng đúng cả năm nhuận
+## 4. Finding the Last Day of the Month Correctly Including Leap Years
 
-`TemporalAdjusters.lastDayOfMonth()` đặt ngày trong tháng thành ngày cuối hợp lệ. API dùng tháng/năm thật, nên tự xử lý 28, 29, 30 hoặc 31 ngày:
+`TemporalAdjusters.lastDayOfMonth()` sets the day-of-month to the last valid day. The API uses the real month and year, automatically handling 28, 29, 30, or 31 days:
 
 ~~~java
 LocalDate leap = LocalDate.of(2024, 2, 15)
@@ -85,28 +85,28 @@ LocalDate common = LocalDate.of(2025, 2, 15)
 // 2025-02-28.
 ~~~
 
-| Tháng | Ngày cuối |
+| Month | Last Day |
 | --- | --- |
 | `2024-01` | `2024-01-31` |
-| `2024-02` (nhuận) | `2024-02-29` |
-| `2025-02` (thường) | `2025-02-28` |
+| `2024-02` (leap) | `2024-02-29` |
+| `2025-02` (common) | `2025-02-28` |
 | `2024-04` | `2024-04-30` |
 | `2024-12` | `2024-12-31` |
 
-Cách khác:
+Alternative approaches:
 
 ~~~java
 LocalDate lastViaLength = base.withDayOfMonth(base.lengthOfMonth());
 LocalDate lastViaMonth = YearMonth.from(base).atEndOfMonth();
 ~~~
 
-Cả hai đều đúng khi đầu vào là `LocalDate` hợp lệ. `YearMonth.atEndOfMonth()` thường phù hợp nhất nếu nghiệp vụ là “ngày chốt kỳ tháng”, không gắn với một ngày cụ thể đầu vào.
+Both are accurate when the input is a valid `LocalDate`. `YearMonth.atEndOfMonth()` is often clearest when the business concept is "monthly period closing date" without tying it to a specific input day.
 
-Không tự tạo ngày `31` của mọi tháng: `LocalDate.of(2025,2,31)` ném `DateTimeException`. Nếu ngày dự kiến là một input chưa xác minh, có thể dùng `YearMonth.isValidDay(day)`.
+Do not construct day `31` for every month: `LocalDate.of(2025,2,31)` throws `DateTimeException`. If the candidate day is unverified input, you can check with `YearMonth.isValidDay(day)`.
 
-## 5. Ngày đầu tháng tiếp theo
+## 5. First Day of Next Month
 
-`firstDayOfNextMonth()` xử lý cả đổi năm:
+`firstDayOfNextMonth()` handles year rollovers as well:
 
 ~~~java
 LocalDate base = LocalDate.of(2024, 2, 15);
@@ -120,7 +120,7 @@ LocalDate january = december.with(
 // 2025-01-01.
 ~~~
 
-Tương đương:
+Equivalents:
 
 ~~~java
 YearMonth month = YearMonth.from(base);
@@ -128,11 +128,11 @@ LocalDate nextStart2 = month.plusMonths(1).atDay(1);
 LocalDate nextStart3 = base.withDayOfMonth(1).plusMonths(1);
 ~~~
 
-**Phân biệt:** `date.plusMonths(1)` thường giữ số ngày, còn `firstDayOfNextMonth()` luôn tìm ngày `1`. `LocalDate.of(2024,1,31).plusMonths(1)` cho `2024-02-29` vì ngày 31 không tồn tại trong tháng 2; `firstDayOfNextMonth()` từ cùng ngày là `2024-02-01`.
+**Distinction:** `date.plusMonths(1)` generally preserves the day number, whereas `firstDayOfNextMonth()` always yields day `1`. `LocalDate.of(2024,1,31).plusMonths(1)` gives `2024-02-29` because day 31 does not exist in February; `firstDayOfNextMonth()` from the same date gives `2024-02-01`.
 
-## 6. `YearMonth` giúp mô hình hóa kỳ tháng
+## 6. `YearMonth` Helps Model Monthly Periods
 
-`YearMonth` chứa năm và tháng, không chứa ngày, giờ hoặc zone. Khi record của bạn là kỳ báo cáo `2024-02`, dùng `YearMonth` thay vì `LocalDate` với ngày giả:
+`YearMonth` stores a year and month without a day, time, or zone. When a record represents a reporting period like `2024-02`, use `YearMonth` instead of a `LocalDate` with a dummy day:
 
 ~~~java
 YearMonth period = YearMonth.of(2024, 2);
@@ -143,26 +143,26 @@ YearMonth next = period.plusMonths(1);
 // 2024-02-01, 2024-02-29, 29, 2024-03.
 ~~~
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `YearMonth.of(year,month)` | Tạo kỳ tháng |
-| `YearMonth.from(localDate)` | Lấy năm/tháng từ ngày |
-| `atDay(1)` | Ngày đầu tháng |
-| `atEndOfMonth()` | Ngày cuối tháng |
-| `lengthOfMonth()` | Số ngày thực của tháng |
-| `isLeapYear()` | Kiểm tra năm nhuận ISO |
-| `isValidDay(day)` | Xác thực ngày trong tháng |
-| `plusMonths(n)` / `minusMonths(n)` | Dịch kỳ nguyên tháng |
-| `YearMonth.now(clock)` | Lấy kỳ tháng từ đồng hồ chỉ định |
+| `YearMonth.of(year,month)` | Create a monthly period |
+| `YearMonth.from(localDate)` | Extract year/month from a date |
+| `atDay(1)` | First day of the month |
+| `atEndOfMonth()` | Last day of the month |
+| `lengthOfMonth()` | Actual number of days in the month |
+| `isLeapYear()` | Check ISO leap year |
+| `isValidDay(day)` | Validate a day within the month |
+| `plusMonths(n)` / `minusMonths(n)` | Shift period by whole months |
+| `YearMonth.now(clock)` | Get monthly period from specified clock |
 
-Quy tắc năm nhuận ISO/Gregorian: năm chia hết cho 4 thường là năm nhuận; năm tròn thế kỷ không chia hết cho 400 là ngoại lệ. Năm 2000 nhuận, 1900 không nhuận, 2024 nhuận, 2025 không nhuận. API có sẵn tính toán đúng mà không cần viết thuật toán năm nhuận riêng.
+ISO/Gregorian leap-year rule: years divisible by 4 are normally leap years; century years not divisible by 400 are exceptions. Year 2000 is leap, 1900 is not, 2024 is leap, 2025 is not. The built-in API computes this accurately without writing a custom leap-year algorithm.
 
-## 7. Thứ trong tuần **tiếp theo**: `next` so với `nextOrSame`
+## 7. **Next** Day of Week: `next` vs. `nextOrSame`
 
-Giả sử đầu vào là **thứ Năm 15/02/2024**. Hai hợp đồng đều hợp lý nhưng khác nhau:
+Suppose the input is **Thursday 2024-02-15**. Both contracts are valid, yet different:
 
-- `next(DayOfWeek.X)`: tìm lần xuất hiện đầu tiên của thứ X **sau ngày hiện tại**, không bao gồm hôm nay.
-- `nextOrSame(DayOfWeek.X)`: nếu hôm nay chính là thứ X thì **giữ hôm nay**; nếu không, tìm lần xuất hiện kế tiếp.
+- `next(DayOfWeek.X)`: finds the first occurrence of weekday X **after the current date**, excluding today.
+- `nextOrSame(DayOfWeek.X)`: if today is already weekday X, **keeps today**; otherwise, finds the next occurrence.
 
 ~~~java
 LocalDate base = LocalDate.of(2024, 2, 15); // THURSDAY.
@@ -180,7 +180,7 @@ LocalDate nextOrSameThu = base.with(
 // 2024-02-15.
 ~~~
 
-| Ngày nguồn | Adjuster | Kết quả |
+| Source Date | Adjuster | Result |
 | --- | --- | --- |
 | `2024-02-15` (THURSDAY) | `next(MONDAY)` | `2024-02-19` |
 | `2024-02-15` | `next(FRIDAY)` | `2024-02-16` |
@@ -188,7 +188,7 @@ LocalDate nextOrSameThu = base.with(
 | `2024-02-15` | `nextOrSame(THURSDAY)` | `2024-02-15` |
 | `2024-02-15` | `next(SUNDAY)` | `2024-02-18` |
 
-Khi trùng ngày mục tiêu, `next` nhảy đúng **bảy ngày**. Kiểm chứng với thứ Sáu 06/11/2026:
+When matching the target weekday, `next` jumps exactly **seven days**. Verify with Friday `2026-11-06`:
 
 ~~~java
 LocalDate friday = LocalDate.of(2026, 11, 6);
@@ -202,13 +202,13 @@ LocalDate inclusive = friday.with(
 // 2026-11-06.
 ~~~
 
-"Cuộc hẹn thứ Sáu **tuần sau**" và "cuộc hẹn thứ Sáu **gần nhất, kể cả hôm nay**" không cùng một hợp đồng. Đừng dùng `nextOrSame` chỉ vì muốn code ngắn hơn; phải biết ngày hiện tại có hợp lệ cho nghiệp vụ hay không.
+"Friday **next week**" and "**the nearest Friday, including today**" are not the same contract. Do not use `nextOrSame` merely for brevity; know whether today is valid for the business rule.
 
-`DayOfWeek` dùng giá trị enum `MONDAY` đến `SUNDAY` theo ISO (thứ Hai = 1, Chủ nhật = 7). Không trộn với các hằng số số học của các thư viện lịch khác; dùng `DayOfWeek.MONDAY` để tự mô tả ý nghĩa.
+`DayOfWeek` uses ISO enum values `MONDAY` through `SUNDAY` (Monday = 1, Sunday = 7). Do not mix these with numeric constants from other calendar libraries; use `DayOfWeek.MONDAY` for self-documenting intent.
 
-## 8. Tìm thứ trước: `previous` và `previousOrSame`
+## 8. Finding Previous Weekdays: `previous` and `previousOrSame`
 
-Có hai quy tắc đối xứng:
+Two symmetric rules exist:
 
 ~~~java
 LocalDate base = LocalDate.of(2024, 2, 15); // THURSDAY.
@@ -222,18 +222,18 @@ LocalDate previousOrSame = base.with(
 // 2024-02-15.
 ~~~
 
-| API | Trường hợp ngày nguồn đã trùng thứ mục tiêu |
+| API | When source date already matches target weekday |
 | --- | --- |
-| `next(DOW)` | Tìm ngày sau, +7 ngày |
-| `nextOrSame(DOW)` | Giữ ngày hiện tại |
-| `previous(DOW)` | Tìm ngày trước, -7 ngày |
-| `previousOrSame(DOW)` | Giữ ngày hiện tại |
+| `next(DOW)` | Finds later date, +7 days |
+| `nextOrSame(DOW)` | Keeps current date |
+| `previous(DOW)` | Finds earlier date, -7 days |
+| `previousOrSame(DOW)` | Keeps current date |
 
-Để tìm **ngày thứ Hai bắt đầu tuần ISO** chứa một ngày, `date.with(previousOrSame(MONDAY))` thường đúng. Nhưng nếu hệ thống có tuần bắt đầu Chủ nhật hoặc quy tắc tính tuần theo địa phương, phải chọn chính sách qua `WeekFields` thay vì áp đặt mọi trường hợp luôn bắt đầu thứ Hai.
+To find the **Monday starting the ISO week** containing a date, `date.with(previousOrSame(MONDAY))` is typically right. However, if a system defines weeks starting on Sunday or follows locale-based week rules, choose the policy via `WeekFields` instead of forcing every case to start on Monday.
 
-## 9. Thứ đầu, cuối và lần xuất hiện thứ n **trong tháng**
+## 9. First, Last, and N-th Weekday **Within the Month**
 
-`TemporalAdjusters` cho các quy tắc tính theo tháng:
+`TemporalAdjusters` provides month-scoped weekday rules:
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 15);
@@ -251,7 +251,7 @@ LocalDate secondFriday = date.with(
 // 2024-02-09.
 ~~~
 
-| Quy tắc | Kết quả trong tháng 02/2024 |
+| Rule | Result in February 2024 |
 | --- | --- |
 | `firstInMonth(MONDAY)` | `2024-02-05` |
 | `lastInMonth(FRIDAY)` | `2024-02-23` |
@@ -259,20 +259,20 @@ LocalDate secondFriday = date.with(
 | `dayOfWeekInMonth(-1,FRIDAY)` | `2024-02-23` |
 | `dayOfWeekInMonth(-2,FRIDAY)` | `2024-02-16` |
 
-**Thứ Sáu xuất hiện lần thứ hai** trong tháng khác với **thứ Sáu thuộc tuần lịch số hai**. Số tuần có thể phụ thuộc cách định nghĩa tuần bắt đầu thứ Hai hay Chủ nhật, còn `dayOfWeekInMonth(2,FRIDAY)` luôn đếm occurrence của FRIDAY từ đầu tháng.
+**The second occurrence of Friday** in a month differs from **the Friday in calendar week number 2**. Week numbering can depend on whether weeks start on Monday or Sunday, whereas `dayOfWeekInMonth(2,FRIDAY)` always counts `FRIDAY` occurrences from the start of the month.
 
-### Ordinal có thể vượt ranh giới tháng
+### Ordinals Can Cross Month Boundaries
 
-`TemporalAdjusters.dayOfWeekInMonth` xử lý ordinal một cách **linh hoạt (lenient)**. Nó không bảo đảm kết quả luôn thuộc tháng gốc nếu truyền occurrence không tồn tại:
+`TemporalAdjusters.dayOfWeekInMonth` handles ordinals **leniently**. It does not guarantee the result stays within the original month if a nonexistent occurrence is passed:
 
 ~~~java
 LocalDate feb = LocalDate.of(2024, 2, 15);
 LocalDate fifthFriday = feb.with(
         TemporalAdjusters.dayOfWeekInMonth(5, DayOfWeek.FRIDAY));
-// 2024-03-01, không còn trong tháng 2.
+// 2024-03-01, no longer in February.
 ~~~
 
-Tháng 02/2024 chỉ có các thứ Sáu 02/02, 09/02, 16/02, 23/02. Lần thứ năm rơi vào 01/03. API không ném exception để bảo vệ yêu cầu "phải nằm trong tháng"; bạn phải kiểm tra:
+February 2024 only has Fridays on 02/02, 02/09, 02/16, and 02/23. The fifth occurrence falls on March 1. The API does not throw an exception to enforce "must remain in the month"; you must check:
 
 ~~~java
 YearMonth period = YearMonth.from(feb);
@@ -280,11 +280,11 @@ boolean validOccurrence = YearMonth.from(fifthFriday).equals(period);
 // false.
 ~~~
 
-Ordinal `0` còn có thể chọn lần cuối của tháng trước theo định nghĩa lenient; ordinal âm đếm ngược từ cuối tháng. Nếu domain chỉ cho phép lần 1–4/5 thuộc tháng, validate trước và kiểm tra `YearMonth` của kết quả.
+Ordinal `0` can also select the last occurrence of the previous month under lenient behavior; negative ordinals count backward from the end of the month. If the domain only allows occurrences 1–4/5 within the month, validate upfront and verify the result's `YearMonth`.
 
-## 10. Ghép các adjuster có thứ tự rõ ràng
+## 10. Chaining Adjusters in Clear Order
 
-Yêu cầu "thứ Hai **đầu tiên của tháng sau**" khác "thứ Hai **kế tiếp sau hôm nay**":
+"The **first Monday of next month**" differs from "the **next Monday after today**":
 
 ~~~java
 LocalDate base = LocalDate.of(2024, 2, 15);
@@ -299,7 +299,7 @@ LocalDate firstMondayNextMonth = base
 // 2024-03-04.
 ~~~
 
-Có thể bắt đầu từ `YearMonth`:
+You can also start from `YearMonth`:
 
 ~~~java
 YearMonth month = YearMonth.of(2024, 2).plusMonths(1);
@@ -313,11 +313,11 @@ LocalDate lastFriday = month.atEndOfMonth().with(
 // 2024-03-29.
 ~~~
 
-Tại đây `previousOrSame(FRIDAY)` được áp dụng trên **ngày cuối tháng**, nên tìm thứ Sáu cuối cùng cùng tháng. Việc ghép quy tắc theo từng bước có tên rõ giúp code review tránh hiểu nhầm giữa kỳ hiện tại/kỳ sau.
+Here `previousOrSame(FRIDAY)` is applied to the **last day of the month**, finding the last Friday of that same month. Chaining clearly named steps helps code reviewers avoid mixing up current and next periods.
 
-### Lịch "cuối tháng" lặp lại qua tháng 2
+### Repeating "End of Month" Schedules Across February
 
-Nếu hợp đồng nói "hạn là ngày cuối của từng tháng", lấy mỗi kỳ từ `YearMonth`:
+If a contract states "due on the last day of each month", derive each period from `YearMonth`:
 
 ~~~java
 YearMonth anchor = YearMonth.of(2024, 1);
@@ -327,20 +327,20 @@ LocalDate feb = anchor.plusMonths(1).atEndOfMonth(); // 2024-02-29.
 LocalDate mar = anchor.plusMonths(2).atEndOfMonth(); // 2024-03-31.
 ~~~
 
-Không tính kỳ kế bằng cách lấy **ngày hạn trước** và cộng `plusMonths(1)` lặp lại:
+Do not compute the next period by taking the **previous due date** and repeatedly adding `plusMonths(1)`:
 
 ~~~java
 LocalDate drift = LocalDate.of(2024, 1, 31)
         .plusMonths(1)
         .plusMonths(1);
-// 2024-03-29, không phải cuối tháng 3.
+// 2024-03-29, not the end of March.
 ~~~
 
-Ngày 31/01 được điều chỉnh thành 29/02 (tháng 2 nhuận), sau đó ngày 29 tiếp tục sang 29/03. Đây là hành vi hợp lệ của `plusMonths` nhưng không phù hợp hợp đồng **luôn cuối tháng**. Nên giữ quy tắc neo vào kỳ năm–tháng gốc.
+January 31 is clamped to February 29 (leap February), and then day 29 carries forward to March 29. This is valid behavior for `plusMonths`, yet unsuitable for an **always-end-of-month** contract. Anchor the rule to the original year-month period.
 
-## 11. `Clock`: "hôm nay" của vùng nào?
+## 11. `Clock`: "Today" in Which Region?
 
-Một `TemporalAdjuster` không tự đọc đồng hồ. Nếu yêu cầu là **thứ Hai tiếp theo kể từ hôm nay**, trước hết tính hôm nay theo zone của người dùng/chi nhánh:
+A `TemporalAdjuster` does not read the clock by itself. If the requirement is **next Monday starting from today**, first compute today in the user's or branch's zone:
 
 ~~~java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -352,9 +352,9 @@ LocalDate nextMonday = today.with(
 YearMonth currentMonth = YearMonth.from(today);
 ~~~
 
-`Clock.systemUTC()` lấy instant từ đồng hồ hệ thống. `clock.withZone(zone)` cung cấp góc nhìn ngày/giờ theo zone cụ thể; `LocalDate.now(clock)` tính ngày lịch theo zone của clock. Không mặc định `LocalDate.now()` dùng timezone đúng của người dùng: overload không tham số phụ thuộc timezone JVM.
+`Clock.systemUTC()` obtains instants from the system clock. `clock.withZone(zone)` gives a date/time view in the specific zone; `LocalDate.now(clock)` computes the calendar date using the clock's zone. Do not assume `LocalDate.now()` uses the user's time zone: the zero-argument overload depends on the JVM time zone.
 
-### Test bằng `Clock.fixed`
+### Testing with `Clock.fixed`
 
 ~~~java
 Clock fixed = Clock.fixed(
@@ -370,13 +370,13 @@ LocalDate inNewYork = LocalDate.now(
 // 2026-11-05.
 ~~~
 
-Cùng một `Instant` nhưng hai vùng có thể là **hai ngày khác nhau**. Với kỳ báo cáo gần ranh giới ngày/tháng, nếu backend và frontend chọn zone khác nhau thì logic "tháng này" có thể lệch kỳ. Truyền `Clock` qua constructor/dependency injection giúp kiểm thử tất định; ở production dùng clock hệ thống, còn test dùng `Clock.fixed(...)`.
+At the same `Instant`, two regions can be on **two different dates**. For reporting periods near a day/month boundary, if backend and frontend pick different zones, "this month" logic can fall out of sync. Passing `Clock` via constructor/dependency injection makes tests deterministic; use the system clock in production and `Clock.fixed(...)` in tests.
 
-## 12. "Ngày làm việc kế tiếp" khác "thứ Hai kế tiếp"
+## 12. "Next Working Day" Differs from "Next Monday"
 
-`next(MONDAY)` chỉ tìm **thứ Hai** tiếp theo. Nó không tìm **ngày làm việc kế tiếp** từ một ngày bất kỳ. Ví dụ nếu hôm nay thứ Ba, ngày làm việc kế tiếp theo lịch nghỉ thứ Bảy/Chủ nhật là thứ Tư, còn `next(MONDAY)` nhảy sang tuần sau.
+`next(MONDAY)` only finds the next **Monday**. It does not find the **next working day** from an arbitrary date. For instance, if today is Tuesday, the next working day under a Saturday/Sunday weekend schedule is Wednesday, whereas `next(MONDAY)` jumps to next week.
 
-Một hàm đơn giản khi **chỉ nghỉ cuối tuần**:
+A simple function when **only weekends are off**:
 
 ~~~java
 static LocalDate nextBusinessWeekday(LocalDate date) {
@@ -389,9 +389,9 @@ static LocalDate nextBusinessWeekday(LocalDate date) {
 }
 ~~~
 
-Với thứ Sáu `2026-11-06`, kết quả là thứ Hai `2026-11-09`. Với Chủ nhật `2026-11-08` cũng ra `2026-11-09`.
+For Friday `2026-11-06`, the result is Monday `2026-11-09`. For Sunday `2026-11-08`, it is also `2026-11-09`.
 
-Nếu muốn tái sử dụng như một `TemporalAdjuster`, Java có `TemporalAdjusters.ofDateAdjuster(...)`:
+To reuse this as a `TemporalAdjuster`, Java provides `TemporalAdjusters.ofDateAdjuster(...)`:
 
 ~~~java
 TemporalAdjuster nextBusinessDay = TemporalAdjusters.ofDateAdjuster(
@@ -408,11 +408,11 @@ LocalDate next = LocalDate.of(2026, 11, 6).with(nextBusinessDay);
 // 2026-11-09.
 ~~~
 
-**Đây chưa phải business-calendar đầy đủ.** Ngày lễ quốc gia, ngày nghỉ bù, lịch ngân hàng, giờ cắt lệnh hoặc chế độ làm việc từng cơ sở là dữ liệu nghiệp vụ riêng. Nếu có các yêu cầu đó, hãy đưa lịch nghỉ vào một service hoặc tập dữ liệu được quản lý, không coi mọi thứ Hai–Sáu đều làm việc.
+**This is not yet a full business calendar.** National holidays, observed holidays, banking calendars, cutoff times, or facility-specific work schedules are separate business data. When those requirements apply, supply holiday calendars via a managed service or dataset rather than treating every Monday–Friday as a working day.
 
-## 13. Đầu tháng/đầu ngày và truy vấn khoảng thời gian nửa mở
+## 13. Start of Month / Start of Day and Half-Open Range Queries
 
-Một `LocalDate` là **ngày lịch** chứ không phải mốc thời gian thực. Đối với một bảng lưu `Instant` hoặc timestamp của event, trước khi lọc dữ liệu theo kỳ tháng của chi nhánh cần chọn `ZoneId`, rồi chuyển **hai ranh giới** sang `Instant`.
+A `LocalDate` is a **calendar date**, not a real timestamp. For a table storing event `Instant` or timestamps, before filtering by a branch's monthly period you must select a `ZoneId`, and then convert **both boundaries** to `Instant`.
 
 ~~~java
 YearMonth reportMonth = YearMonth.of(2024, 2);
@@ -422,9 +422,9 @@ LocalDate toDateExclusive = reportMonth.plusMonths(1).atDay(1);
 // toDateExclusive = 2024-03-01.
 ~~~
 
-Khoảng ngày nửa mở `[fromDate, toDateExclusive)` lấy trọn tháng 2, kể cả 29/02, nhưng không lấy 01/03. Khác với việc dựng mốc 23:59:59 cuối tháng, nửa mở không phụ thuộc độ phân giải nano/micro/millisecond của database.
+The half-open date range `[fromDate, toDateExclusive)` covers all of February, including Feb 29, while excluding Mar 01. Unlike constructing `23:59:59` at month-end, a half-open range does not depend on the database's nano/micro/millisecond precision.
 
-Với event đã được lưu dưới dạng instant:
+For events stored as instants:
 
 ~~~java
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -433,7 +433,7 @@ Instant from = fromDate.atStartOfDay(businessZone).toInstant();
 Instant to = toDateExclusive.atStartOfDay(businessZone).toInstant();
 ~~~
 
-Bộ lọc SQL tương ứng:
+Corresponding SQL filter:
 
 ~~~sql
 SELECT event_id, occurred_at
@@ -443,9 +443,9 @@ WHERE occurred_at >= :from_inclusive
 ORDER BY occurred_at, event_id;
 ~~~
 
-Hãy bind `from` và `to` vào kiểu timestamp phù hợp với **driver/database thực tế**. Nếu cột là SQL `DATE` mang đúng nghĩa ngày lịch thì dùng hai ngày typed, không cần ép sang UTC.
+Bind `from` and `to` to the timestamp type appropriate for the **actual driver/database**. If the column is SQL `DATE` carrying pure calendar-date semantics, use typed dates without forcing UTC conversion.
 
-**Vì sao không cộng số ngày × 24 giờ để suy đầu tháng sau?** Ở vùng có DST, một ngày địa phương có thể chỉ chứa 23 giờ hoặc dài 25 giờ. Ví dụ tại New York:
+**Why not add days × 24 hours to derive the start of next month?** In a DST zone, a local day can contain 23 hours or 25 hours. For example, in New York:
 
 ~~~java
 ZoneId ny = ZoneId.of("America/New_York");
@@ -457,16 +457,16 @@ ZonedDateTime end = LocalDate.of(2024, 3, 11)
 
 long hours = Duration.between(
         start.toInstant(), end.toInstant()).toHours();
-// 23 giờ thực.
+// 23 elapsed hours.
 ~~~
 
-Một kỳ tháng tại New York đi qua bước đổi DST cũng có tổng số giờ thực khác phép cộng `daysInMonth * 24`. Tính ranh giới từ hai `LocalDate.atStartOfDay(zone)` để phản ánh đúng lịch địa phương.
+A monthly period in New York crossing a DST transition also has a total elapsed hour count different from `daysInMonth * 24`. Compute boundaries from two `LocalDate.atStartOfDay(zone)` calls to match the local calendar accurately.
 
-**`atStartOfDay(zone)` không luôn biểu thị 00:00 trên đồng hồ.** Với một số vùng/ngày lịch sử có transition ngay gần nửa đêm, API chọn **thời điểm hợp lệ sớm nhất** của ngày. Điều này hữu ích để xây dựng khoảng dữ liệu theo local date mà không tự đoán offset.
+**`atStartOfDay(zone)` does not always mean 00:00 on the clock.** For certain regions/historical dates with a transition right at midnight, the API selects the **earliest valid time** of that day. This is helpful for building local-date intervals without guessing offsets.
 
-## 14. Dùng adjuster trên `LocalDateTime` và `ZonedDateTime`
+## 14. Using Adjusters on `LocalDateTime` and `ZonedDateTime`
 
-Các thao tác điều chỉnh ngày không nhất thiết làm mất giờ đang có:
+Date adjustments do not necessarily discard existing time-of-day:
 
 ~~~java
 LocalDateTime meeting = LocalDateTime.of(2024, 2, 15, 9, 30);
@@ -480,36 +480,36 @@ LocalDateTime nextMonday = meeting.with(
 // 2024-02-19T09:30.
 ~~~
 
-`LocalDateTime` không mang offset và cũng không phải `Instant`. Các kết quả này mới là **ngày/giờ theo đồng hồ địa phương**, chưa xác định được sự kiện toàn cầu. Với lịch hẹn thực, cần kết hợp một `ZoneId` và kiểm tra giờ DST.
+`LocalDateTime` carries no offset and is not an `Instant`. These results are only **local clock dates/times**, not yet globally identified events. For real appointments, combine with a `ZoneId` and check DST times.
 
-`ZonedDateTime.with(adjuster)` có thể điều chỉnh trên local timeline, sau đó áp quy tắc múi giờ vùng. Đừng giả định mọi ngày/giờ địa phương đều có đúng một offset.
+`ZonedDateTime.with(adjuster)` adjusts on the local timeline and then applies regional time zone rules. Never assume every local date/time has exactly one offset.
 
-### Gap của DST: giờ không tồn tại
+### DST Gap: Nonexistent Hour
 
-New York ngày 10/03/2024 nhảy từ khoảng 02:00 lên 03:00. Do đó **02:30 không tồn tại**:
+New York on 2024-03-10 jumps from roughly 02:00 to 03:00. Hence **02:30 does not exist**:
 
 ~~~java
 ZoneId ny = ZoneId.of("America/New_York");
 LocalDateTime local = LocalDate.of(2024, 3, 10).atTime(2, 30);
 
 List<ZoneOffset> choices = ny.getRules().getValidOffsets(local);
-// [] — không có offset hợp lệ.
+// [] — no valid offset.
 
 ZonedDateTime adjusted = local.atZone(ny);
 // 2024-03-10T03:30-04:00[America/New_York].
 ~~~
 
-`atZone` có chính sách mặc định **dịch giờ tiến lên** qua gap. Trong ứng dụng đặt lịch cần đúng giờ khách chọn, điều này có thể không phù hợp: nên kiểm tra `getValidOffsets`, từ chối giờ không tồn tại hoặc yêu cầu lựa chọn rõ.
+`atZone` has a default policy of **pushing the time forward** across a gap. In booking apps requiring the exact hour chosen by a customer, this may be undesirable: check `getValidOffsets`, reject nonexistent times, or ask for explicit confirmation.
 
-Trong **overlap** mùa thu, local time có thể có **hai offset hợp lệ**; phải có chính sách chọn lượt trước/lượt sau nếu cần một instant duy nhất. Không dùng riêng `LocalDateTime` làm khóa duy nhất cho sự kiện khi vùng có DST overlap.
+During a fall **overlap**, a local time can have **two valid offsets**; you need a policy for choosing the earlier or later occurrence if a unique instant is required. Never use `LocalDateTime` alone as a unique event key when the region has DST overlaps.
 
-Với bài toán chỉ cần **ngày trong tuần**, nên tính trước bằng `LocalDate` rồi kết hợp `LocalTime`/`ZoneId` theo quy định nghiệp vụ; điều này dễ test hơn việc điều chỉnh instant không biết vùng.
+When the task only concerns **days of the week**, compute the `LocalDate` first and combine it with `LocalTime`/`ZoneId` per business policy; this is easier to test than adjusting zone-unaware instants.
 
-## 15. Đầu tuần theo ISO và theo locale
+## 15. Start of Week: ISO vs. Locale
 
-`DayOfWeek.MONDAY`, `TUESDAY`... là các thứ trong tuần theo ISO. Tuy vậy, cụm "đầu tuần" là một **quy tắc hiển thị và nghiệp vụ**, không cố định giống nhau ở mọi địa phương.
+`DayOfWeek.MONDAY`, `TUESDAY`, etc. are ISO weekdays. However, the phrase "start of the week" is a **display and business rule**, not uniform across all locales.
 
-Với lịch tuần ISO bắt đầu thứ Hai:
+For an ISO week starting on Monday:
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 15);
@@ -518,37 +518,37 @@ LocalDate isoWeekStart = date.with(
 // 2024-02-12.
 ~~~
 
-`WeekFields.ISO` xác định tuần bắt đầu vào MONDAY và quy tắc số ngày tối thiểu của tuần đầu tiên. Với sản phẩm theo địa phương, có `WeekFields.of(locale)` để lấy `getFirstDayOfWeek()`; không lấy locale mặc định của server nếu hợp đồng của người dùng đã có một locale cụ thể.
+`WeekFields.ISO` defines weeks starting on `MONDAY` and the minimum number of days in the first week. For localized products, `WeekFields.of(locale)` provides `getFirstDayOfWeek()`; do not use the server's default locale when a user contract specifies a particular locale.
 
-Không nhầm:
+Do not confuse:
 
-- **`dayOfWeekInMonth(2,FRIDAY)`:** thứ Sáu **xuất hiện lần thứ 2** tính từ đầu tháng.
-- **Week of month** theo `WeekFields`: một số tuần theo quy tắc tuần bắt đầu và số ngày tối thiểu. Thứ Sáu xuất hiện lần thứ 2 không nhất thiết thuộc tuần được đánh số 2 ở mọi locale.
+- **`dayOfWeekInMonth(2,FRIDAY)`:** the **2nd occurrence** of Friday counted from the start of the month.
+- **Week of month** via `WeekFields`: a week number determined by start-of-week and minimum-days rules. The 2nd Friday occurrence does not necessarily belong to week number 2 in every locale.
 
-Nếu bài toán là lịch theo tuần ISO, dùng quy tắc ISO có chủ đích. Nếu bài toán là tuần bắt đầu Chủ nhật, phải nêu rõ và thay `previousOrSame` bằng thứ phù hợp.
+If the problem specifies an ISO week calendar, use ISO rules intentionally. If it specifies a Sunday-start week, state it explicitly and change `previousOrSame` to the matching weekday.
 
-## 16. Chọn API ngắn gọn theo bài toán
+## 16. Concise API Selection by Task
 
-| Ý định chính | API nên chọn | Lưu ý |
+| Primary Intent | Recommended API | Notes |
 | --- | --- | --- |
-| Đầu tháng từ một ngày | `date.with(firstDayOfMonth())` hoặc `withDayOfMonth(1)` | Giữ tháng hiện tại |
-| Cuối tháng từ một ngày | `date.with(lastDayOfMonth())` | Tự xử lý năm nhuận |
-| Đầu và cuối kỳ `YearMonth` | `atDay(1)` / `atEndOfMonth()` | Không cần ngày giả |
-| Đầu tháng sau | `firstDayOfNextMonth()` | Không dùng `date.plusMonths(1)` |
-| Thứ sau hôm nay | `next(DOW)` | Bắt buộc sau, không bao gồm hôm nay |
-| Thứ hôm nay hoặc sau | `nextOrSame(DOW)` | Có thể trả hôm nay |
-| Thứ trước hôm nay | `previous(DOW)` | Không bao gồm hôm nay |
-| Thứ trước hoặc hôm nay | `previousOrSame(DOW)` | Có thể trả hôm nay |
-| Thứ Hai đầu tháng | `firstInMonth(MONDAY)` | Một occurrence trong tháng |
-| Thứ Sáu cuối tháng | `lastInMonth(FRIDAY)` | Khác thứ Sáu kế tiếp |
-| Thứ Sáu xuất hiện lần thứ n | `dayOfWeekInMonth(n,FRIDAY)` | Kiểm tra có vượt tháng không |
-| Ngày làm việc kế tiếp | Lịch ngày nghỉ + custom adjuster | `next(MONDAY)` không đủ |
-| Hôm nay của chi nhánh | `LocalDate.now(clock.withZone(zone))` | Không dùng timezone máy chủ |
-| Lọc event cả tháng | Hai `LocalDate` đầu kỳ và đầu kỳ sau | Khoảng nửa mở, chuyển qua `Instant` với ZoneId |
+| Start of month from a date | `date.with(firstDayOfMonth())` or `withDayOfMonth(1)` | Stays in current month |
+| End of month from a date | `date.with(lastDayOfMonth())` | Handles leap years automatically |
+| Start and end of `YearMonth` period | `atDay(1)` / `atEndOfMonth()` | Avoids dummy days |
+| Start of next month | `firstDayOfNextMonth()` | Do not use `date.plusMonths(1)` |
+| Weekday strictly after today | `next(DOW)` | Must be after, excludes today |
+| Weekday today or after | `nextOrSame(DOW)` | Can return today |
+| Weekday strictly before today | `previous(DOW)` | Excludes today |
+| Weekday before or today | `previousOrSame(DOW)` | Can return today |
+| First Monday of month | `firstInMonth(MONDAY)` | Occurrence within the month |
+| Last Friday of month | `lastInMonth(FRIDAY)` | Different from next Friday |
+| N-th occurrence of Friday | `dayOfWeekInMonth(n,FRIDAY)` | Check if it crossed out of the month |
+| Next working day | Holiday calendar + custom adjuster | `next(MONDAY)` is insufficient |
+| Today at a branch office | `LocalDate.now(clock.withZone(zone))` | Do not use server time zone |
+| Filter events for a full month | Two `LocalDate`s: period start and next period start | Half-open interval, converted to `Instant` via `ZoneId` |
 
-## 17. Chương trình Java hoàn chỉnh, đã biên dịch và chạy
+## 17. Complete, Compiled, and Tested Java Program
 
-Tạo file **`MonthWeekAdjustersDemo.java`**. Chương trình dùng toàn API có từ Java 8, biên dịch trên JDK 17+ và không cần thư viện ngoài. Mọi ngày và đồng hồ đều được cố định, không phụ thuộc timezone hoặc ngày hiện tại của máy. Mã trình bày đầu/cuối tháng, năm nhuận, các biến thể `next`/`previous`, thứ trong tháng, `Clock.fixed`, ngày làm việc kế tiếp và giới hạn DST; phần cuối có **9 phép kiểm tra bất biến**.
+Create file **`MonthWeekAdjustersDemo.java`**. The program uses only APIs available since Java 8, compiles on JDK 17+, and needs no external libraries. All dates and clocks are fixed, independent of the machine's time zone or current date. The code demonstrates start/end of month, leap years, `next`/`previous` variants, weekdays in month, `Clock.fixed`, next working weekday, and DST boundaries; the end includes **9 invariant checks**.
 
 ~~~java
 import java.time.*;
@@ -661,14 +661,14 @@ public class MonthWeekAdjustersDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 MonthWeekAdjustersDemo.java
 java MonthWeekAdjustersDemo
 ~~~
 
-**Stdout chính xác đã kiểm thử:**
+**Verified exact stdout:**
 
 ~~~text
 source: 2024-02-15 (THURSDAY)
@@ -704,52 +704,52 @@ NY default meeting resolution: 2024-03-10T03:30-04:00[America/New_York]
 all checks passed
 ~~~
 
-Giải thích các ý quan trọng trong output:
+Explanation of key points in the output:
 
-1. `firstDayOfMonth()` và `YearMonth.atDay(1)` đều cho 01/02; `lastDayOfMonth()` và `YearMonth.atEndOfMonth()` đều cho 29/02 vì năm 2024 nhuận.
-2. `next(THURSDAY)` trả 22/02, trong khi `nextOrSame(THURSDAY)` trả 15/02 do được phép chọn hôm nay.
-3. `lastInMonth(FRIDAY)` trả 23/02 và `dayOfWeekInMonth(2, FRIDAY)` trả 09/02, là **hai yêu cầu khác nhau**.
-4. `LocalDateTime.with(adjuster)` điều chỉnh ngày nhưng giữ `09:30` vì không có zone ở bước đó.
-5. Thứ Sáu 06/11/2026: `next(FRIDAY)` là 13/11, còn "ngày làm việc kế tiếp" theo quy tắc cuối tuần là 09/11.
-6. Cùng `Clock.fixed` nhưng một ngày ở Việt Nam và New York có thể khác nhau, minh họa vì sao không phụ thuộc timezone máy chủ.
-7. Ngày 10/03/2024 ở New York có **23 giờ thực** giữa hai ranh giới đầu ngày.
-8. Local time `02:30` trong DST gap có danh sách offset rỗng; resolver mặc định đưa nó sang `03:30`.
-9. Dòng `all checks passed` chỉ được in sau khi cả **9 assertion** đã thành công.
+1. `firstDayOfMonth()` and `YearMonth.atDay(1)` both return Feb 1; `lastDayOfMonth()` and `YearMonth.atEndOfMonth()` both return Feb 29 because 2024 is a leap year.
+2. `next(THURSDAY)` returns Feb 22, while `nextOrSame(THURSDAY)` returns Feb 15 because today is allowed.
+3. `lastInMonth(FRIDAY)` returns Feb 23 and `dayOfWeekInMonth(2, FRIDAY)` returns Feb 09—they are **two different requirements**.
+4. `LocalDateTime.with(adjuster)` adjusts the date while keeping `09:30` because there is no zone at that step.
+5. Friday 2026-11-06: `next(FRIDAY)` is Nov 13, whereas the "next working day" under weekend rules is Nov 09.
+6. The same `Clock.fixed` can produce different dates in Vietnam and New York, illustrating why you must not depend on the server's time zone.
+7. 2024-03-10 in New York has **23 elapsed hours** between the two start-of-day boundaries.
+8. Local time `02:30` inside the DST gap has an empty list of valid offsets; the default resolver shifts it to `03:30`.
+9. The line `all checks passed` is printed only after all **9 assertions** succeed.
 
-## 18. Lỗi phổ biến khi tìm ranh giới tháng và ngày trong tuần
+## 18. Common Mistakes When Finding Month Boundaries and Weekdays
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Giả định tháng nào cũng 30 hoặc 31 ngày | Sai tháng 2 và các tháng có 30 ngày | `YearMonth.lengthOfMonth()` / `atEndOfMonth()` |
-| Mặc định tháng 2 luôn kết thúc ngày 28 | Sai năm nhuận | `lastDayOfMonth()` |
-| Tự tạo ngày 31/02 để "lấy cuối tháng" | `DateTimeException` | `YearMonth.atEndOfMonth()` |
-| Dùng `date.plusMonths(1)` để tìm ngày 1 tháng sau | Thường vẫn giữ ngày giữa tháng | `firstDayOfNextMonth()` |
-| Dùng `next(MONDAY)` khi muốn chấp nhận thứ Hai hôm nay | Nhảy sang tuần sau | `nextOrSame(MONDAY)` |
-| Dùng `nextOrSame` khi yêu cầu bắt buộc sau hôm nay | Có thể chọn chính hôm nay | `next` |
-| Gọi `previous(MONDAY)` để lấy đầu tuần khi ngày là thứ Hai | Lùi bảy ngày ngoài ý muốn | `previousOrSame(MONDAY)` nếu tuần bắt đầu thứ Hai |
-| Nhầm `next(FRIDAY)` và `lastInMonth(FRIDAY)` | Tìm thứ Sáu gần nhất, không phải cuối tháng | `lastInMonth` |
-| Cho rằng `dayOfWeekInMonth(5,FRIDAY)` chắc trong tháng | Có thể rơi sang tháng sau | Kiểm tra `YearMonth.from(result)` |
-| Nhầm "thứ Sáu thứ 2" với "thứ Sáu trong tuần lịch số 2" | Sai theo locale/định nghĩa tuần | Phân biệt occurrence và `WeekFields` |
-| Gọi `date.with(adjuster)` rồi bỏ kết quả | Đối tượng ban đầu không đổi | Lưu giá trị trả về |
-| Dùng `LocalDate.now()` cho lịch của mọi người dùng | Phụ thuộc default timezone JVM | `LocalDate.now(clock.withZone(userZone))` |
-| Đưa trực tiếp `Instant` vào adjuster theo ngày | `Instant` thiếu trường lịch | Xác định zone rồi tạo `LocalDate` |
-| Sử dụng ngày cuối tháng lúc `23:59:59` để lọc log | Có thể mất event cuối ngày hoặc sai precision | Khoảng nửa mở `[start,nextStart)` |
-| Cộng `daysInMonth*24` giờ để suy đầu tháng tiếp | Sai qua DST | Tính hai ngày đầu tháng theo `ZoneId` |
-| Nhầm `LocalDateTime` với instant toàn cầu | Thiếu offset/zone | Resolve với vùng cụ thể và policy DST |
-| Áp dụng adjuster lên lịch có DST rồi bỏ qua gap | Một local time có thể bị dịch sang giờ khác | `getValidOffsets` và validation |
-| Coi thứ Hai kế tiếp là ngày làm việc kế tiếp | Bỏ qua các ngày làm việc xen giữa | Business calendar riêng |
-| Chỉ loại thứ Bảy/Chủ nhật trong lịch tài chính | Không xử lý ngày lễ/ngày bù | Nguồn holiday calendar có thẩm quyền |
-| Cộng `plusMonths(1)` lặp từ ngày hạn cuối tháng trước | Có thể trôi ngày 31 → 29 | `YearMonth.plusMonths(n).atEndOfMonth()` |
-| Dùng chuỗi display `dd/MM/yyyy` để so thứ tự ngày | Dễ sai do locale/format | Parse `LocalDate` ISO, so bằng API typed |
-| Test phụ thuộc ngày thật trên máy CI | Flaky ở ranh giới ngày/tháng | `Clock.fixed` và zone explicit |
+| Assuming every month has 30 or 31 days | Wrong for February and 30-day months | `YearMonth.lengthOfMonth()` / `atEndOfMonth()` |
+| Assuming February always ends on day 28 | Wrong in leap years | `lastDayOfMonth()` |
+| Constructing Feb 31 to "get month-end" | `DateTimeException` | `YearMonth.atEndOfMonth()` |
+| Using `date.plusMonths(1)` to find day 1 of next month | Usually keeps mid-month day | `firstDayOfNextMonth()` |
+| Using `next(MONDAY)` when accepting Monday today | Jumps to next week | `nextOrSame(MONDAY)` |
+| Using `nextOrSame` when strictly after today is required | Can return today itself | `next` |
+| Calling `previous(MONDAY)` for start of week when date is Monday | Unintentionally steps back 7 days | `previousOrSame(MONDAY)` if week starts Monday |
+| Confusing `next(FRIDAY)` and `lastInMonth(FRIDAY)` | Finds nearest Friday, not month-end | `lastInMonth` |
+| Assuming `dayOfWeekInMonth(5,FRIDAY)` stays inside the month | May fall into next month | Verify `YearMonth.from(result)` |
+| Confusing "2nd Friday" with "Friday in calendar week 2" | Wrong depending on locale/week definition | Distinguish occurrence vs. `WeekFields` |
+| Calling `date.with(adjuster)` and ignoring return value | Original object does not change | Save the returned value |
+| Using `LocalDate.now()` for all users' calendars | Depends on JVM default time zone | `LocalDate.now(clock.withZone(userZone))` |
+| Passing `Instant` directly to a date adjuster | `Instant` lacks calendar fields | Determine zone first, then create `LocalDate` |
+| Using end of month at `23:59:59` to filter logs | Can drop end-of-day events or lose precision | Half-open interval `[start,nextStart)` |
+| Adding `daysInMonth*24` hours to derive next month start | Wrong across DST | Compute both month starts via `ZoneId` |
+| Confusing `LocalDateTime` with a global instant | Missing offset/zone | Resolve with specific zone and DST policy |
+| Applying an adjuster to DST schedules and ignoring gaps | A local time may shift to another hour | `getValidOffsets` and validation |
+| Treating next Monday as next working day | Skips intervening working days | Dedicated business calendar |
+| Skipping only Saturday/Sunday in financial calendars | Misses holidays/observed holidays | Authoritative holiday calendar source |
+| Repeatedly calling `plusMonths(1)` from previous clamped month-end | Can drift day 31 → 29 | `YearMonth.plusMonths(n).atEndOfMonth()` |
+| Using display strings `dd/MM/yyyy` to compare dates | Breaks by locale/format | Parse ISO `LocalDate`, compare with typed APIs |
+| Tests depending on real date of CI machine | Flaky at day/month boundaries | `Clock.fixed` and explicit zone |
 
-## 19. Bài tập có lời giải
+## 19. Exercises with Solutions
 
-### Bài 1 — Tháng 2 của năm thường và năm nhuận
+### Exercise 1 — February in Common and Leap Years
 
-Từ `2024-02-15` và `2025-02-15`, tìm hai ngày cuối tháng.
+From `2024-02-15` and `2025-02-15`, find both month-end dates.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 LocalDate end2024 = LocalDate.of(2024, 2, 15)
@@ -759,23 +759,23 @@ LocalDate end2025 = LocalDate.of(2025, 2, 15)
 // 2024-02-29; 2025-02-28.
 ~~~
 
-### Bài 2 — Đầu tháng sau khác cộng một tháng
+### Exercise 2 — First Day of Next Month vs. Adding One Month
 
-Từ `2024-12-20`, `firstDayOfNextMonth()` trả gì?
+From `2024-12-20`, what does `firstDayOfNextMonth()` return?
 
-**Đáp án:** `2025-01-01`. Còn `plusMonths(1)` trả `2025-01-20`, không phải đầu kỳ.
+**Answer:** `2025-01-01`. Meanwhile, `plusMonths(1)` returns `2025-01-20`, which is not the start of the period.
 
-### Bài 3 — "Thứ Năm tiếp theo" khi hôm nay là thứ Năm
+### Exercise 3 — "Next Thursday" When Today Is Thursday
 
-Ngày nguồn là `2024-02-15`. Dùng `next(THURSDAY)` và `nextOrSame(THURSDAY)` có gì khác?
+Source date is `2024-02-15`. How do `next(THURSDAY)` and `nextOrSame(THURSDAY)` differ?
 
-**Đáp án:** `2024-02-22` so với `2024-02-15`. Một hàm loại hôm nay, một hàm bao gồm hôm nay.
+**Answer:** `2024-02-22` vs. `2024-02-15`. One excludes today; the other includes today.
 
-### Bài 4 — Thứ Hai đầu tháng 3
+### Exercise 4 — First Monday of March
 
-Từ `2024-02-15`, tìm thứ Hai đầu tiên **của tháng sau**.
+From `2024-02-15`, find the first Monday **of the next month**.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 LocalDate answer = LocalDate.of(2024, 2, 15)
@@ -784,82 +784,82 @@ LocalDate answer = LocalDate.of(2024, 2, 15)
 // 2024-03-04.
 ~~~
 
-Không dùng riêng `next(MONDAY)` vì nó trả 19/02, vẫn thuộc tháng 2.
+Do not use `next(MONDAY)` alone because it returns Feb 19, still in February.
 
-### Bài 5 — Thứ Sáu cuối tháng
+### Exercise 5 — Last Friday of the Month
 
-Từ một ngày bất kỳ trong tháng 02/2024, tìm thứ Sáu cuối cùng.
+From any date in February 2024, find the last Friday.
 
-**Đáp án:** `with(TemporalAdjusters.lastInMonth(FRIDAY))` → `2024-02-23`. Có thể lấy `YearMonth.of(2024,2).atEndOfMonth()` rồi `previousOrSame(FRIDAY)`.
+**Answer:** `with(TemporalAdjusters.lastInMonth(FRIDAY))` → `2024-02-23`. Alternatively, take `YearMonth.of(2024,2).atEndOfMonth()` and then `previousOrSame(FRIDAY)`.
 
-### Bài 6 — Thứ Sáu thứ năm không tồn tại trong tháng 2
+### Exercise 6 — Nonexistent Fifth Friday in February
 
-`dayOfWeekInMonth(5,FRIDAY)` trên tháng 02/2024 cho gì?
+What does `dayOfWeekInMonth(5,FRIDAY)` give on February 2024?
 
-**Đáp án:** `2024-03-01`, vì tháng 2 chỉ có bốn thứ Sáu. Kết quả có thể vượt tháng do cách xử lý lenient. Kiểm tra `YearMonth.from(result)` trước khi ghi lịch của kỳ.
+**Answer:** `2024-03-01`, because February only has four Fridays. The result can spill into the next month due to lenient handling. Check `YearMonth.from(result)` before saving the period's schedule.
 
-### Bài 7 — Ngày làm việc sau thứ Sáu
+### Exercise 7 — Working Day After Friday
 
-Thứ Sáu `2026-11-06`, lịch đơn giản nghỉ thứ Bảy/Chủ nhật. Ngày làm việc tiếp theo?
+Friday `2026-11-06`, simple Saturday/Sunday weekend schedule. What is the next working day?
 
-**Đáp án:** Thứ Hai `2026-11-09`. Với ngân hàng hoặc lịch có ngày lễ, cần kiểm tra holiday calendar; `next(MONDAY)` không thay thế logic next business day cho mọi ngày nguồn.
+**Answer:** Monday `2026-11-09`. For banking or holiday-aware schedules, check the holiday calendar; `next(MONDAY)` does not replace next-business-day logic for all source dates.
 
-### Bài 8 — Hai ngày khác nhau từ một clock
+### Exercise 8 — Two Different Dates from One Clock
 
-Với `Clock.fixed(2026-11-06T00:30Z)`, vì sao Việt Nam là ngày 06/11 còn New York là 05/11?
+With `Clock.fixed(2026-11-06T00:30Z)`, why is it Nov 06 in Vietnam yet Nov 05 in New York?
 
-**Đáp án:** Hai vùng có offset khác nhau tại cùng instant; `LocalDate.now(clock.withZone(zone))` tính ngày lịch theo vùng tương ứng. Dùng zone nghiệp vụ khi tìm "tháng này" để tránh sai ranh giới.
+**Answer:** The two zones have different offsets at the same instant; `LocalDate.now(clock.withZone(zone))` computes the calendar date in each respective zone. Use the business zone when determining "this month" to avoid boundary errors.
 
-### Bài 9 — Lọc toàn bộ tháng 2 không mất ngày 29
+### Exercise 9 — Filtering All of February Without Missing Day 29
 
-Dữ liệu event lưu theo `Instant`. Cần lọc tháng 02/2024 theo giờ Việt Nam. Tạo ranh giới thế nào?
+Event data is stored as `Instant`. Need to filter February 2024 in Vietnam time. How do you construct the boundaries?
 
-**Đáp án:** Dùng `YearMonth.of(2024,2).atDay(1)` và `YearMonth.of(2024,2).plusMonths(1).atDay(1)`, rồi chuyển cả hai bằng `atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant()`. Truy vấn `>= from AND < to`.
+**Answer:** Use `YearMonth.of(2024,2).atDay(1)` and `YearMonth.of(2024,2).plusMonths(1).atDay(1)`, then convert both via `atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant()`. Query `>= from AND < to`.
 
-### Bài 10 — Lịch cuối tháng không bị trôi ngày
+### Exercise 10 — End-of-Month Schedule Without Date Drift
 
-Từ tháng 1/2024, cần ngày cuối ba tháng 1, 2 và 3. Có nên lấy kết quả tháng trước rồi cộng tháng không?
+From January 2024, need the last day of January, February, and March. Should you take the previous month's result and add a month?
 
-**Đáp án:** Nên lấy `YearMonth.of(2024,1).plusMonths(n).atEndOfMonth()` để lần lượt được 31/01, 29/02, 31/03. Cộng trực tiếp từ ngày 31/01 qua 29/02 rồi sang 29/03 sẽ không còn là ngày cuối tháng 3.
+**Answer:** Use `YearMonth.of(2024,1).plusMonths(n).atEndOfMonth()` to get Jan 31, Feb 29, and Mar 31 respectively. Adding directly from Jan 31 to Feb 29 and then to Mar 29 would no longer be the last day of March.
 
-### Bài 11 — DST và lịch hẹn
+### Exercise 11 — DST and Appointment Booking
 
-Người dùng chọn ngày `2024-03-10`, giờ `02:30` tại New York. Có thể tự chốt instant mà không hỏi gì thêm không?
+A user chooses `2024-03-10` at `02:30` in New York. Can you lock in an instant without asking further?
 
-**Đáp án:** Giờ này nằm trong DST gap, `getValidOffsets(local)` rỗng. `atZone` mặc định có thể điều chỉnh thành 03:30; nếu nghiệp vụ yêu cầu giờ chính xác, cần từ chối hoặc áp dụng chính sách đã công bố.
+**Answer:** This time falls in a DST gap, so `getValidOffsets(local)` is empty. `atZone` defaults to adjusting to `03:30`; if the business requires the exact chosen time, reject it or apply a published policy.
 
-## 20. Checklist khi đưa vào production
+## 20. Pre-Production Checklist
 
-- [ ] Đã phân biệt `LocalDate`, `YearMonth` và `Instant` đúng ý nghĩa?
-- [ ] Đầu tháng dùng `firstDayOfMonth` hoặc `atDay(1)`?
-- [ ] Cuối tháng dùng `lastDayOfMonth` hoặc `atEndOfMonth`, không hardcode ngày 28/30/31?
-- [ ] Đã test năm nhuận, tháng 2 và tháng 12 sang tháng 1?
-- [ ] `firstDayOfNextMonth` có được dùng thay vì `date.plusMonths(1)` khi muốn đầu kỳ?
-- [ ] `next` hay `nextOrSame` phù hợp việc bao gồm hôm nay?
-- [ ] `previous` và `previousOrSame` có xử lý đúng khi ngày đầu vào trùng thứ mục tiêu?
-- [ ] Khi tính thứ Sáu cuối tháng, đã dùng `lastInMonth` thay vì `next`?
-- [ ] Khi yêu cầu occurrence thứ n, đã xác nhận kết quả vẫn nằm trong tháng?
-- [ ] Có phân biệt occurrence thứ n và tuần số n theo `WeekFields`?
-- [ ] `with(adjuster)` có được gán kết quả đúng vì kiểu ngày bất biến?
-- [ ] "Hôm nay" và "tháng này" có dùng `Clock` với vùng người dùng/chi nhánh?
-- [ ] Tests có `Clock.fixed` và ngày nguồn cố định, không phụ thuộc máy chạy?
-- [ ] Truy vấn tháng dùng `[startInclusive,endExclusive)`?
-- [ ] Khi lọc timestamp `Instant`, đã chuyển cả hai ranh giới qua cùng `ZoneId`?
-- [ ] Nếu lịch có giờ địa phương, đã xử lý DST gap/overlap khi tạo instant?
-- [ ] Ngày làm việc có lịch nghỉ/ngày lễ thật khi ứng dụng yêu cầu?
-- [ ] Kỳ cuối tháng được neo vào `YearMonth` thay vì cộng tháng lặp từ ngày đã bị clamp?
-- [ ] Không tự biến ngày lịch thành UTC midnight khi chưa có zone?
-- [ ] Dữ liệu API/DB được parse/format bằng kiểu ngày giờ có ngữ nghĩa rõ?
+- [ ] Distinguished `LocalDate`, `YearMonth`, and `Instant` by semantics?
+- [ ] Start of month uses `firstDayOfMonth` or `atDay(1)`?
+- [ ] End of month uses `lastDayOfMonth` or `atEndOfMonth`, never hardcoding 28/30/31?
+- [ ] Tested leap years, February, and December-to-January transitions?
+- [ ] Used `firstDayOfNextMonth` instead of `date.plusMonths(1)` when wanting the start of the next period?
+- [ ] Checked whether `next` or `nextOrSame` fits the requirement for including today?
+- [ ] Verified `previous` and `previousOrSame` when the input date matches the target weekday?
+- [ ] When finding the last Friday of the month, used `lastInMonth` instead of `next`?
+- [ ] When requesting the n-th occurrence, verified the result remains inside the month?
+- [ ] Distinguished the n-th occurrence from week number n under `WeekFields`?
+- [ ] Assigned the return value of `with(adjuster)` because date types are immutable?
+- [ ] Computed "today" and "this month" using `Clock` with the user/branch zone?
+- [ ] Tests use `Clock.fixed` and fixed source dates, independent of the runner machine?
+- [ ] Monthly queries use `[startInclusive,endExclusive)`?
+- [ ] When filtering `Instant` timestamps, converted both boundaries through the same `ZoneId`?
+- [ ] If schedules use local time, handled DST gap/overlap when creating instants?
+- [ ] Working-day logic incorporates real holidays/vacations when required by the app?
+- [ ] End-of-month recurrences are anchored to `YearMonth` instead of repeated month additions on clamped dates?
+- [ ] Avoided turning calendar dates into UTC midnight without a zone?
+- [ ] API/DB data is parsed/formatted with clearly typed date-time representations?
 
-**Ghi nhớ:** `firstDayOfMonth()` và `lastDayOfMonth()` tìm ranh giới **ngày lịch**, `YearMonth` biểu diễn **kỳ tháng**, còn `next(DOW)` tìm ngày đúng thứ **sau ngày hiện tại**; `nextOrSame(DOW)` có thể nhận chính hôm nay. Kết hợp `Clock`, `ZoneId` và ranh giới tháng nửa mở sẽ giúp các phép tính không bị phụ thuộc timezone máy chủ hoặc sai qua DST.
+**Remember:** `firstDayOfMonth()` and `lastDayOfMonth()` find **calendar date** boundaries, `YearMonth` models a **monthly period**, `next(DOW)` finds the matching weekday **after the current date**, and `nextOrSame(DOW)` can return today itself. Combining `Clock`, `ZoneId`, and half-open month boundaries keeps calculations free from server time zone dependencies and DST errors.
 
-### Tài liệu Oracle chính thức đang được duy trì
+### Actively Maintained Official Oracle Documentation
 
-- [`TemporalAdjusters` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAdjusters.html): `firstDayOfMonth`, `lastDayOfMonth`, `firstDayOfNextMonth`, `next`, `nextOrSame`, `firstInMonth`, `lastInMonth` và `dayOfWeekInMonth`.
-- [`TemporalAdjuster` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAdjuster.html): chiến lược chỉnh ngày, `adjustInto`.
+- [`TemporalAdjusters` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAdjusters.html): `firstDayOfMonth`, `lastDayOfMonth`, `firstDayOfNextMonth`, `next`, `nextOrSame`, `firstInMonth`, `lastInMonth`, and `dayOfWeekInMonth`.
+- [`TemporalAdjuster` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAdjuster.html): date-adjustment strategy, `adjustInto`.
 - [`LocalDate` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html): `with`, `lengthOfMonth`, `atStartOfDay(ZoneId)`.
-- [`YearMonth` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/YearMonth.html): `atDay`, `atEndOfMonth`, `lengthOfMonth` và `plusMonths`.
-- [`DayOfWeek` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/DayOfWeek.html): thứ ISO và giá trị enum.
-- [`Clock` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html): `fixed`, `withZone`, dependency injection đồng hồ.
+- [`YearMonth` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/YearMonth.html): `atDay`, `atEndOfMonth`, `lengthOfMonth`, and `plusMonths`.
+- [`DayOfWeek` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/DayOfWeek.html): ISO weekdays and enum values.
+- [`Clock` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html): `fixed`, `withZone`, clock dependency injection.
 - [`ZonedDateTime` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html): local timeline, DST gap/overlap.
-- [`WeekFields` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/WeekFields.html): quy tắc tuần theo ISO hoặc locale.
+- [`WeekFields` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/WeekFields.html): week rules by ISO or locale.

@@ -1,10 +1,10 @@
-# Tham chiếu tới Class, instance và MethodHandle trong vòng đời hidden class (Java 15)
+# References to Class, Instances, and MethodHandle in Hidden Class Lifecycle (Java 15)
 
-> **Mục tiêu:** Nắm vững cách các tham chiếu tới `Class<?>`, instance, `MethodHandles.Lookup` và `MethodHandle` ảnh hưởng đến **vòng đời (liveness)** của hidden class; phân biệt hidden class mặc định có thể unload độc lập với class loader và hidden class dùng `ClassOption.STRONG`; thiết kế cache không vô tình giữ class quá lâu. Kiến thức dựa trên **JEP 371 và API ổn định từ Java 15 vẫn còn được dùng trong Java hiện đại**, ví dụ chạy với **Java 17+**, không dùng preview hay cơ chế legacy.
+> **Goal:** Understand how references to `Class<?>`, instances, `MethodHandles.Lookup`, and `MethodHandle` affect the **lifecycle (liveness)** of a hidden class; distinguish between a default hidden class that can be unloaded independently of its class loader and a hidden class using `ClassOption.STRONG`; and design caches that do not unintentionally retain classes for too long. This knowledge is based on **JEP 371 and stable APIs from Java 15 that are still used in modern Java**, for example running with **Java 17+**, without using preview or legacy mechanisms.
 
-## 1. Vì sao hidden class có vòng đời khác class thông thường?
+## 1. Why does a hidden class have a different lifecycle from an ordinary class?
 
-Hidden class được chuẩn hóa trong **JDK 15** qua [JEP 371](https://openjdk.org/jeps/371). Framework có thể dùng `MethodHandles.Lookup.defineHiddenClass(...)` để định nghĩa một implementation từ bytecode mà không tạo ra một class mang tên nhị phân thông thường để tìm bằng `Class.forName`.
+Hidden classes were standardized in **JDK 15** via [JEP 371](https://openjdk.org/jeps/371). Frameworks can use `MethodHandles.Lookup.defineHiddenClass(...)` to define an implementation from bytecode without creating a class with an ordinary binary name that can be looked up by `Class.forName`.
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -14,18 +14,18 @@ MethodHandles.Lookup hiddenLookup =
 Class<?> hiddenType = hiddenLookup.lookupClass();
 ~~~
 
-Đây là **đoạn mã đặt trong một phương thức**; `classBytes` phải là một class file hợp lệ có package phù hợp với lookup class, và lookup cần **full privilege access**. Chương trình hoàn chỉnh nằm ở mục 6.
+This is a **code snippet placed inside a method**; `classBytes` must be a valid class file whose package matches the lookup class, and the lookup needs **full privilege access**. The complete program is in section 6.
 
-Một class có tên bình thường thường gắn chặt vòng đời với **defining class loader**: theo mô hình class unloading của JVM, class đó có thể unload khi defining loader trở nên không còn reachable. Hidden class có lựa chọn khác:
+An ordinary named class normally has its lifecycle tightly bound to its **defining class loader**: under the JVM class unloading model, that class can be unloaded when the defining loader becomes unreachable. A hidden class has another option:
 
-- **Mặc định (không truyền `STRONG`):** hidden class **có thể được unload** ngay cả khi defining class loader của nó **vẫn reachable**, miễn các ràng buộc về khả năng truy cập/liveness không còn giữ class lại. Điều này có ích khi sinh nhiều lớp ngắn hạn.
-- **Có `ClassOption.STRONG`:** hidden class có **strong relationship với defining class loader** tương tự class thường. Nó có thể được unload **khi và chỉ khi** defining loader không còn reachable và có thể được GC thu hồi. Nếu loader sống suốt vòng đời ứng dụng, rất nhiều hidden classes `STRONG` cũng có thể tồn tại rất lâu.
+- **Default (without passing `STRONG`):** the hidden class **can be unloaded** even when its defining class loader **is still reachable**, provided accessibility/liveness constraints no longer keep the class alive. This is useful when generating many short-lived classes.
+- **With `ClassOption.STRONG`:** the hidden class has a **strong relationship with the defining class loader**, similar to an ordinary class. It can be unloaded **if and only if** the defining loader becomes unreachable and can be reclaimed by GC. If the loader lives for the entire lifetime of the application, a large number of `STRONG` hidden classes may also remain alive for a very long time.
 
-**“Có thể unload” không có nghĩa “sẽ unload ngay”.** Quyết định và thời điểm thực tế thuộc JVM và garbage collector, không phải lời gọi `System.gc()` hay việc gán một biến thành `null`. API Java không cung cấp lệnh bảo đảm unload một hidden class ngay lập tức.
+**"Can be unloaded" does not mean "will be unloaded immediately."** The actual decision and timing belong to the JVM and garbage collector, not to a `System.gc()` call or assigning a variable to `null`. The Java API does not provide a command guaranteeing immediate unloading of a hidden class.
 
-## 2. Hai trục cần phân biệt: class identity và liveness
+## 2. Two axes to distinguish: class identity and liveness
 
-Khi định nghĩa hidden class, nhận được một `Class<?>` thực sự và có thể tạo instance, phản chiếu thông tin class hoặc method handles:
+When defining a hidden class, you obtain a real `Class<?>` and can instantiate it, reflect on class information, or obtain method handles:
 
 ~~~java
 MethodHandles.Lookup hiddenLookup =
@@ -35,49 +35,49 @@ Class<?> type = hiddenLookup.lookupClass();
 System.out.println(type.isHidden()); // true
 ~~~
 
-**Class identity:** Mỗi lần `defineHiddenClass` thành công với cùng `byte[]` có thể tạo **một hidden class khác nhau**. Giống nhau về nội dung class file không có nghĩa là cùng `Class<?>`. Hai class có thể do cùng class loader định nghĩa nhưng vẫn khác danh tính.
+**Class identity:** Each successful call to `defineHiddenClass` with the same `byte[]` can create **a different hidden class**. Having identical class file contents does not mean having the same `Class<?>`. Two classes may be defined by the same class loader and still have distinct identities.
 
-**Liveness:** Một hidden class **đang reachable từ các tham chiếu mạnh có liên quan** không thể bị thu hồi như thể nó đã hoàn toàn không còn được sử dụng. Bạn cần phân biệt việc code còn *biết tới* nó qua object/handle/cache với việc còn *dùng* đường dẫn tìm tên class.
+**Liveness:** A hidden class that **is reachable from relevant strong references** cannot be reclaimed as if it were completely unused. You need to distinguish between code still *knowing about* it through an object/handle/cache and still *using* a class-name lookup path.
 
-Thí dụ:
+Example:
 
 ~~~java
 Class<?> first = firstLookup.lookupClass();
 Class<?> second = secondLookup.lookupClass();
 
-System.out.println(first == second); // thường là false nếu định nghĩa 2 lần
+System.out.println(first == second); // typically false if defined twice
 ~~~
 
-Đây là mã **minh họa trong phương thức**, giả định `firstLookup` và `secondLookup` là kết quả của **hai lần gọi `defineHiddenClass` độc lập**. Không được suy diễn rằng chỉ cần cùng class file bytes thì hai class tương đương về type identity: instance của hidden class lần thứ nhất **không** phải instance của hidden class lần thứ hai.
+This is **illustrative code inside a method**, assuming `firstLookup` and `secondLookup` are the results of **two independent calls to `defineHiddenClass`**. Do not infer that merely having the same class file bytes makes two classes equivalent in type identity: an instance of the first hidden class is **not** an instance of the second hidden class.
 
-## 3. Những tham chiếu giữ hidden class reachable
+## 3. References that keep a hidden class reachable
 
-| Tham chiếu mà ứng dụng giữ | Quan hệ tới hidden class | Hệ quả khi còn reachable |
+| Reference held by the application | Relationship to the hidden class | Consequence while still reachable |
 | --- | --- | --- |
-| `Class<?> hiddenType` | `Class` object đại diện trực tiếp cho hidden class | Là **strong reference trực tiếp**; có thể ngăn class unload |
-| Instance `Object obj` của hidden class | Instance có runtime class tương ứng | Giữ instance còn sống đồng nghĩa JVM phải bảo toàn class cần thiết để thao tác với nó |
-| `MethodHandles.Lookup hiddenLookup` | Lookup trả về bởi `defineHiddenClass` lưu ngữ cảnh **lookup class** | Giữ lookup trong cache có thể giữ hidden class reachable |
-| `MethodHandle` tới constructor/method/field của hidden class | Handle trực tiếp và `MethodType` có thể chứa tham chiếu tới class thành viên và kiểu receiver/return | Cache handle có thể giữ class sống; không nên mặc định nó “chỉ là con trỏ code yếu” |
-| `MethodHandle` đã `bindTo(instance)` | Handle gắn sẵn receiver là **instance** | Giữ bound handle thường giữ **instance**, qua đó giữ class |
-| `WeakReference<Class<?>>` | Chỉ là tham chiếu **yếu** tới `Class` | **Không tự ngăn** đối tượng `Class` bị GC thu hồi |
-| `WeakReference<Object>` tới instance | Tham chiếu yếu tới instance | Không tự giữ instance còn sống |
-| `byte[]` chứa class file đầu vào | Dữ liệu bytecode trước khi JVM định nghĩa class | **Không phải** tham chiếu tới một hidden class đã được định nghĩa; có thể dùng bytes để định nghĩa lớp mới |
+| `Class<?> hiddenType` | `Class` object directly representing the hidden class | Acts as a **direct strong reference**; can prevent class unloading |
+| Instance `Object obj` of the hidden class | Instance whose runtime class is the hidden class | Keeping the instance alive means the JVM must preserve the class needed to operate on it |
+| `MethodHandles.Lookup hiddenLookup` | Lookup returned by `defineHiddenClass` stores the **lookup class** context | Keeping the lookup in a cache can keep the hidden class reachable |
+| `MethodHandle` to a constructor/method/field of the hidden class | Direct handle and `MethodType` may hold references to the member's class and receiver/return types | Caching handles can keep the class alive; do not assume it is "only a weak code pointer" |
+| `MethodHandle` bound via `bindTo(instance)` | Handle with a bound receiver **instance** | Keeping a bound handle typically keeps the **instance**, thereby keeping the class |
+| `WeakReference<Class<?>>` | Only a **weak** reference to `Class` | **Does not by itself prevent** the `Class` object from being reclaimed by GC |
+| `WeakReference<Object>` to an instance | Weak reference to an instance | Does not by itself keep the instance alive |
+| `byte[]` containing the input class file | Bytecode data before the JVM defines the class | **Not** a reference to an already-defined hidden class; the bytes can be used to define a new class |
 
-Chú ý rằng Java GC xét **toàn bộ đồ thị reachable**, không phải chỉ một biến mà lập trình viên nhìn thấy. Bạn xóa `Class<?>` trong một collection nhưng vẫn giữ `MethodHandle`, `Lookup`, instance hoặc wrapper phản chiếu ở collection khác thì class vẫn có thể được giữ lại.
+Note that Java GC examines the **entire reachability graph**, not just a single variable visible to the programmer. If you remove `Class<?>` from one collection but still retain a `MethodHandle`, `Lookup`, instance, or reflection wrapper in another collection, the class can still be retained.
 
-**Không phải mọi MethodHandle được bảo đảm có cùng cấu trúc nội bộ.** Điều có ý nghĩa với thiết kế là: handle tới hidden method/constructor có liên hệ với class và `MethodType`; **không dựa vào chi tiết GC nội bộ để coi cache handle là weak reference**. Nếu ứng dụng giữ một handle để gọi hành vi của hidden class trong tương lai, class phải còn đủ khả năng sử dụng tại thời điểm đó.
+**Not every `MethodHandle` is guaranteed to have the same internal structure.** What matters for design is that a handle to a hidden method/constructor is associated with the class and `MethodType`; **do not rely on internal GC details to treat a handle cache as weak references**. If an application retains a handle to invoke the hidden class's behavior in the future, the class must remain usable at that point in time.
 
-## 4. Tham chiếu mạnh và yếu không đồng nghĩa với option `STRONG`
+## 4. Strong and weak references are not synonymous with the `STRONG` option
 
-Tên gọi có thể gây nhầm:
+The naming can be misleading:
 
-- **Strong reference (GC):** quan hệ từ một object đang reachable đến object khác, ví dụ trường `Map<String, Class<?>>` lưu value là `Class`.
-- **WeakReference:** wrapper `java.lang.ref.WeakReference<T>`; nếu đối tượng đích không còn strongly reachable, referent có thể được GC thu hồi.
-- **`Lookup.ClassOption.STRONG`:** **chính sách vòng đời hidden class đối với defining class loader**, được quyết định **lúc định nghĩa class**. Nó **không** biến mọi field hoặc mọi local reference thành strong reference, cũng không có phương thức tắt `STRONG` sau đó.
+- **Strong reference (GC):** a relationship from a reachable object to another object, for example a `Map<String, Class<?>>` field storing `Class` values.
+- **WeakReference:** the `java.lang.ref.WeakReference<T>` wrapper; if the target object is no longer strongly reachable, the referent can be reclaimed by GC.
+- **`Lookup.ClassOption.STRONG`:** **a hidden class lifecycle policy with respect to the defining class loader**, decided **at class definition time**. It does **not** turn every field or local reference into a strong reference, nor is there a method to turn `STRONG` off afterward.
 
-Một hidden class **không `STRONG`** vẫn có thể sống rất lâu nếu một static cache giữ `Class`, instance, lookup hoặc handle của nó. Ngược lại, bỏ toàn bộ các tham chiếu ứng dụng tới hidden class **`STRONG`** không cho phép JVM thu hồi nó độc lập khi defining loader còn sống.
+A **non-`STRONG`** hidden class can still live for a very long time if a static cache retains its `Class`, instance, lookup, or handle. Conversely, dropping all application references to a **`STRONG`** hidden class does not allow the JVM to reclaim it independently while its defining loader remains alive.
 
-Ví dụ chọn policy:
+Example of choosing the policy:
 
 ~~~java
 MethodHandles.Lookup shortLived =
@@ -90,13 +90,13 @@ MethodHandles.Lookup loaderBound =
                 MethodHandles.Lookup.ClassOption.STRONG);
 ~~~
 
-Hai lệnh đều định nghĩa hidden classes. Chúng khác **chính sách unloading**, không khác quy tắc package hay quyền lookup. `STRONG` không làm class có tên nhị phân thường, không khiến `Class.forName` tìm ra nó và không tự cấp quyền truy cập private.
+Both calls define hidden classes. They differ in **unloading policy**, not in package rules or lookup privileges. `STRONG` does not give the class an ordinary binary name, does not make `Class.forName` find it, and does not automatically grant private access.
 
-**Thiết kế thực tế:** Nếu framework tạo vô số implementation tạm thời, chế độ mặc định thường phù hợp với mục đích đó. Nếu hidden class phải sống cùng một class/loader ổn định vì cấu trúc liên kết hoặc thiết kế runtime, cân nhắc `STRONG` **sau khi** hiểu tác động tới footprint Metaspace. Không chọn chỉ vì “STRONG chắc nhanh hơn”.
+**Practical design:** If a framework creates numerous temporary implementations, the default mode usually aligns with that goal. If a hidden class must live alongside a stable class/loader due to linkage structure or runtime design, consider `STRONG` **after** understanding the impact on Metaspace footprint. Do not choose it merely thinking "`STRONG` is probably faster."
 
-## 5. Cách MethodHandle liên quan đến Class và instance
+## 5. How `MethodHandle` relates to `Class` and instances
 
-`java.lang.invoke.MethodHandle` là object biểu diễn thao tác có thể gọi; từ một lookup trên hidden class, ta có thể tạo handles cho:
+`java.lang.invoke.MethodHandle` is an object representing an invocable operation; from a lookup on a hidden class, we can create handles for:
 
 ~~~java
 Class<?> type = hiddenLookup.lookupClass();
@@ -112,14 +112,14 @@ MethodHandle twice = hiddenLookup.findStatic(
         type, "twice", MethodType.methodType(int.class, int.class));
 ~~~
 
-Giả sử class file đầu vào khai báo constructor nhận `String`, instance method `String greet(String)` và static method `int twice(int)`. Khi đó:
+Suppose the input class file declares a constructor taking `String`, an instance method `String greet(String)`, and a static method `int twice(int)`. Then:
 
-- `ctor.type().returnType() == type`: method handle constructor có **return type là hidden class**.
-- `greet.type().parameterType(0) == type`: handle cho virtual method có **receiver type là hidden class** ở tham số đầu.
-- `twice.type()` chứa tham số và kết quả kiểu `int`, không có receiver; dù chữ ký hiển thị không chứa hidden type, handle vẫn gắn với **member** thuộc hidden class.
-- `greet.bindTo(instance)` tạo handle **gắn sẵn receiver**, vì vậy handle này có thể giữ instance. Sau bind, số tham số của handle giảm đi một.
+- `ctor.type().returnType() == type`: the constructor method handle has the **hidden class as its return type**.
+- `greet.type().parameterType(0) == type`: the handle for the virtual method has the **hidden class as its receiver type** in the first parameter.
+- `twice.type()` contains `int` parameter and return types, with no receiver; even though the visible signature does not contain the hidden type, the handle is still bound to a **member** belonging to the hidden class.
+- `greet.bindTo(instance)` creates a handle with a **pre-bound receiver**, so this handle can retain the instance. After binding, the handle's parameter count decreases by one.
 
-Phân biệt hai cách gọi:
+Distinguish two ways of invoking:
 
 ~~~java
 String a = (String) greet.invoke(instance, "Java");
@@ -128,15 +128,15 @@ MethodHandle bound = greet.bindTo(instance);
 String b = (String) bound.invoke("Java");
 ~~~
 
-Cả hai có thể trả cùng kết quả. Với **`invoke`**, JVM được phép thực hiện một số chuyển đổi kiểu `MethodHandle` hợp lệ; `invokeExact` yêu cầu descriptor ở call site khớp chính xác. Vì hidden type không có tên source thông thường để đặt vào một biểu thức Java rõ kiểu, ví dụ bài học dùng `invoke` cho dễ chạy và giải thích.
+Both can return the same result. With **`invoke`**, the JVM is allowed to perform certain valid `MethodHandle` type conversions; `invokeExact` requires the call-site descriptor to match exactly. Because a hidden type has no ordinary source-level name to write in a strongly typed Java expression, the lesson examples use `invoke` for ease of execution and explanation.
 
-**Đừng nghĩ `bindTo` làm copy dữ liệu của receiver.** Nó gắn **tham chiếu receiver**, nên nếu giữ bound handle trong cache lâu dài, instance có thể còn sống lâu theo cache.
+**Do not think `bindTo` copies the receiver's data.** It binds the **receiver reference**, so if a bound handle is kept in a long-lived cache, the instance may remain alive as long as the cache.
 
-## 6. Ví dụ đầy đủ: hai hidden classes và những đường tham chiếu
+## 6. Complete example: two hidden classes and their reference paths
 
-Mục này sử dụng **hai source files** cùng package `demo.hiddenlife`. `javac` tạo class file bình thường từ `Payload`; chương trình `HiddenLifeDemo` đọc bytes và định nghĩa thành hai **hidden class độc lập** — một theo chế độ mặc định, một với `STRONG`.
+This section uses **two source files** in the same package `demo.hiddenlife`. `javac` compiles a normal class file from `Payload`; the `HiddenLifeDemo` program reads the bytes and defines them as two **independent hidden classes** — one in default mode, one with `STRONG`.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 demo/
@@ -252,20 +252,20 @@ public class HiddenLifeDemo {
 }
 ~~~
 
-**Vì sao cần `record Handles`?** Nó gom các tham chiếu để quan sát được cùng lúc. `record` đã chính thức từ Java 16, nên chương trình sử dụng `--release 17`. Khi object `Handles` vẫn reachable, các field của nó là **strong references** đến `Class`, instance, lookup và handles; thí nghiệm này **cố ý không làm hidden class unload**.
+**Why is `record Handles` needed?** It groups the references together so they can be observed simultaneously. `record` has been standard since Java 16, so the program uses `--release 17`. While the `Handles` object remains reachable, its fields are **strong references** to the `Class`, instance, lookup, and handles; this experiment **intentionally does not trigger hidden class unloading**.
 
-### 6.3. Lệnh biên dịch và chạy
+### 6.3. Compile and run commands
 
-Đứng tại thư mục chứa `demo`:
+From the directory containing `demo`:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out demo/hiddenlife/Payload.java demo/hiddenlife/HiddenLifeDemo.java
 java -cp out demo.hiddenlife.HiddenLifeDemo
 ~~~
 
-Phần `-d out` tạo `out/demo/hiddenlife/Payload.class`; chương trình đọc file này bằng đường dẫn tương đối. Không cần `--enable-preview`, `--add-opens` hoặc API `jdk.internal`.
+`-d out` generates `out/demo/hiddenlife/Payload.class`; the program reads this file using a relative path. No `--enable-preview`, `--add-opens`, or `jdk.internal` APIs are required.
 
-**Stdout chính xác đã được chạy kiểm chứng:**
+**Exact verified stdout:**
 
 ~~~text
 defaultHidden=true
@@ -286,55 +286,55 @@ instanceWhileHeld=true
 byName=ClassNotFoundException
 ~~~
 
-### 6.4. Diễn giải kết quả theo vòng đời
+### 6.4. Interpreting the output in terms of lifecycle
 
-1. `defaultHidden=true` và `strongHidden=true`: cả hai đều là hidden classes; `STRONG` chỉ thay đổi quan hệ tới defining loader.
-2. `distinctIdentity=true`: hai lần định nghĩa từ **cùng bytes** tạo ra **hai `Class<?>` khác nhau**.
-3. `sameLoader=true`: dùng cùng loader không làm hai class trở thành cùng danh tính.
-4. `crossInstance=false`: instance của hidden class thứ nhất không phải instance của hidden class thứ hai.
-5. `instanceClassMatches=true`: instance có runtime class chính là `Class<?>` nhận từ lookup lần thứ nhất.
-6. `constructorReturnsHidden=true`: return type của constructor method handle chứa hidden class.
-7. `virtualReceiverHidden=true`: receiver của virtual method handle cũng là hidden class. `boundArity=1` vì receiver đã được gắn vào handle.
-8. `lookupTargetsHidden=true`: lookup trả về hướng tới chính hidden class.
-9. `directCall=Hi, Java`, `boundCall=Hi, team`, `staticCall=42`: method handles còn có thể sử dụng class khi các tham chiếu vẫn sống.
-10. `classWhileHeld=true` và `instanceWhileHeld=true`: weak references **quan sát thấy** hai object hiện vẫn có strong references trong `standard`. **Không có test GC**, và không nên xem hai dòng này là bằng chứng về thời điểm unload.
-11. `byName=ClassNotFoundException`: hidden class không thể được tìm lại theo tên runtime bằng cơ chế `Class.forName` thông thường.
+1. `defaultHidden=true` and `strongHidden=true`: both are hidden classes; `STRONG` only changes the relationship with the defining loader.
+2. `distinctIdentity=true`: two definitions from the **same bytes** create **two different `Class<?>` objects**.
+3. `sameLoader=true`: using the same loader does not give two classes the same identity.
+4. `crossInstance=false`: an instance of the first hidden class is not an instance of the second hidden class.
+5. `instanceClassMatches=true`: the instance's runtime class is indeed the `Class<?>` obtained from the first lookup.
+6. `constructorReturnsHidden=true`: the return type of the constructor method handle contains the hidden class.
+7. `virtualReceiverHidden=true`: the receiver of the virtual method handle is also the hidden class. `boundArity=1` because the receiver has already been bound into the handle.
+8. `lookupTargetsHidden=true`: the returned lookup targets the hidden class itself.
+9. `directCall=Hi, Java`, `boundCall=Hi, team`, `staticCall=42`: method handles can still use the class while the references remain alive.
+10. `classWhileHeld=true` and `instanceWhileHeld=true`: the weak references **observe** that both objects currently still have strong references in `standard`. **There is no GC test here**, and these two lines must not be treated as evidence of unloading timing.
+11. `byName=ClassNotFoundException`: a hidden class cannot be looked up by its runtime name using the ordinary `Class.forName` mechanism.
 
-**Điều chương trình không kiểm chứng:** Nó **không** khẳng định class mặc định đã unload, không chứng minh `STRONG` luôn tồn tại vô hạn và không đo tốc độ GC. Các điều đó là quy tắc/lifecycle có điều kiện, không phải stdout ổn định có thể lấy từ một lần chạy.
+**What the program does not verify:** It does **not** assert that the default class was unloaded, does not prove that `STRONG` always persists indefinitely, and does not measure GC speed. Those are conditional rules/lifecycle behaviors, not deterministic stdout obtainable from a single run.
 
-## 7. Sơ đồ reachability để hiểu vì sao cache có thể giữ class
+## 7. Reachability diagram to understand why a cache can retain a class
 
-Giả sử ứng dụng giữ một `MethodHandle` đã `bindTo(instance)` trong cache:
+Suppose an application holds a `MethodHandle` bound via `bindTo(instance)` in a cache:
 
 ~~~text
-GC root (static field, cache hoặc stack frame còn sống)
+GC root (static field, cache, or live stack frame)
     |
     v
-Map / object giữ MethodHandle
+Map / object holding MethodHandle
     |
     v
 Bound MethodHandle
     |
     v
-Instance của hidden class
+Instance of the hidden class
     |
     v
-Runtime Class / metadata cần cho instance
+Runtime Class / metadata needed for the instance
 ~~~
 
-Nếu cache giữ trực tiếp `Class<?>` thì đường đi ngắn hơn:
+If the cache holds `Class<?>` directly, the path is shorter:
 
 ~~~text
-GC root -> Cache -> Class<?> của hidden class
+GC root -> Cache -> Class<?> of the hidden class
 ~~~
 
-Một cache lưu `Lookup` hoặc unbound method handle cũng có thể giữ class/member liên quan; **không được suy luận** rằng đổi `Class<?>` thành `MethodHandle` sẽ tự giải phóng hidden class.
+A cache storing a `Lookup` or an unbound method handle can also retain the associated class/member; **do not infer** that replacing `Class<?>` with `MethodHandle` will automatically release the hidden class.
 
-Khi **không còn strong references** từ các GC roots theo những đường này, một hidden class mặc định **có thể** trở thành ứng viên unloading ngay cả khi loader của nó còn sống. Tuy nhiên, các tham chiếu khác như callback, task đang chạy, static cache, reflection object, method type hoặc dữ liệu của framework vẫn có thể giữ class lại.
+When **no strong references remain** from GC roots along these paths, a default hidden class **can** become a candidate for unloading even while its loader remains alive. However, other references such as callbacks, running tasks, static caches, reflection objects, method types, or framework data can still retain the class.
 
-**Đừng chỉ gán một biến thành `null` rồi cho rằng class đã được giải phóng.** Biến local không phải hình ảnh đầy đủ của đồ thị tham chiếu, và JVM không có nghĩa vụ thu hồi ngay.
+**Do not simply set one variable to `null` and assume the class has been freed.** A local variable is not the full picture of the reference graph, and the JVM has no obligation to reclaim it immediately.
 
-### Ví dụ cache cần giới hạn vòng đời
+### Example of a cache that needs lifecycle bounds
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -355,29 +355,29 @@ final class GeneratedCodeCache {
 }
 ~~~
 
-Đây là **một class minh họa**, không phải chương trình độc lập; nó có thể nằm trong hệ thống không chỉ dùng hidden classes. Khi cache lưu method handles tới các lớp sinh động, entry còn giữ handle có thể làm class/instance liên quan tiếp tục reachable. `evict` chỉ **gỡ một nguồn tham chiếu**; nếu nơi khác còn giữ handle, instance hay lookup, class vẫn có thể sống.
+This is an **illustrative class**, not a standalone program; it may reside in a system that does not only use hidden classes. When a cache stores method handles to dynamically generated classes, entries still holding handles can keep the associated classes/instances reachable. `evict` only **removes one reference source**; if another place still holds a handle, instance, or lookup, the class may still stay alive.
 
-Nếu cache phải có vòng đời ngắn, cân nhắc giới hạn số entries, thời hạn sống, eviction có chủ đích và ranh giới ownership. Đừng chỉ thêm `WeakReference` vào một vị trí rồi giả định mọi đường tham chiếu khác biến mất.
+If the cache must be short-lived, consider limiting the entry count, time-to-live, deliberate eviction, and ownership boundaries. Do not merely add a `WeakReference` in one place and assume every other reference path disappears.
 
-## 8. `WeakReference` để quan sát, không phải “lệnh unload”
+## 8. `WeakReference` is for observation, not an "unload command"
 
-Java có `java.lang.ref.WeakReference<T>`. Ví dụ:
+Java provides `java.lang.ref.WeakReference<T>`. For example:
 
 ~~~java
 WeakReference<Class<?>> observer =
         new WeakReference<>(hiddenType);
 ~~~
 
-`observer` **không phải strong reference** tới `hiddenType`. Nếu không còn strong roots khác và JVM thu hồi referent, `observer.get()` có thể trả `null`. Nhưng điều này **không** xảy ra theo deadline cố định.
+`observer` is **not a strong reference** to `hiddenType`. If no other strong roots remain and the JVM reclaims the referent, `observer.get()` can return `null`. However, this does **not** happen on a fixed deadline.
 
-Một đoạn diagnostic (đặt trong phương thức) có thể dùng:
+A diagnostic snippet (placed inside a method) might use:
 
 ~~~java
 WeakReference<Class<?>> ref = new WeakReference<>(type);
 
-// Ở các bước khác của hệ thống: bỏ mọi strong reference liên quan,
-// bao gồm Class, instance, Lookup, MethodHandle, cache và tác vụ đang chạy.
-// Không thể chứng minh việc đã bỏ mọi root chỉ bằng một dòng type = null.
+// In other steps of the system: drop all related strong references,
+// including Class, instance, Lookup, MethodHandle, caches, and running tasks.
+// Dropping all roots cannot be proven by a single line `type = null`.
 
 Class<?> observed = ref.get();
 if (observed == null) {
@@ -387,20 +387,20 @@ if (observed == null) {
 }
 ~~~
 
-Đây là **mã minh họa**, không phải script kiểm thử có stdout cố định; `type` được giả định là `Class<?>` đã có. Đặc biệt trong một method đang còn sử dụng `type`, việc gọi `ref.get()` có thể thấy class vẫn reachable. Không nên nhúng đoạn này vào unit test với assert rằng sau một vòng `System.gc()` chắc chắn phải trả `null`.
+This is **illustrative code**, not a test script with fixed stdout; `type` is assumed to be an existing `Class<?>`. In particular, inside a method that is still using `type`, calling `ref.get()` may observe the class as still reachable. Do not embed this snippet into a unit test asserting that after one round of `System.gc()`, it must deterministically return `null`.
 
-**Vì sao không nên test `System.gc()`?**
+**Why should you not test with `System.gc()`?**
 
-- Đây chỉ là **yêu cầu gợi ý** GC; JVM có thể không thu gom ngay hoặc có thể bỏ qua.
-- Điều kiện unload của một class có thể chưa thỏa do các references ẩn/khác vẫn reachable.
-- Runtime có thể cần nhiều pha GC/class unloading; thời gian không ổn định theo JDK, GC và workload.
-- Nếu test dùng `WeakReference.get() == null` với timeout ngắn, test dễ flaky mà không phản ánh lỗi logic.
+- It is only a **GC hint/request**; the JVM may not collect immediately or may ignore it.
+- Unloading conditions for a class may not yet be satisfied because hidden/other references remain reachable.
+- The runtime may require multiple GC/class-unloading phases; timing is unstable across JDKs, GCs, and workloads.
+- If a test uses `WeakReference.get() == null` with a short timeout, it becomes flaky without reflecting a logic bug.
 
-Với kiểm thử unit, hãy kiểm tra **identity, behavior và ownership cleanup** một cách xác định. Để đánh giá khả năng unload ngoài môi trường chạy thật, dùng profiler/JFR/JVM diagnostics thích hợp và quan sát trong tải thực tế, thay vì phụ thuộc một lần gọi GC.
+For unit tests, test **identity, behavior, and ownership cleanup** deterministically. To evaluate unloading outside a production environment, use an appropriate profiler/JFR/JVM diagnostics and observe under realistic load rather than relying on a single GC call.
 
-## 9. `STRONG` thay đổi điều gì và không thay đổi điều gì?
+## 9. What does `STRONG` change and what does it not change?
 
-Tùy chọn:
+The option:
 
 ~~~java
 MethodHandles.Lookup strongLookup = lookup.defineHiddenClass(
@@ -409,154 +409,154 @@ MethodHandles.Lookup strongLookup = lookup.defineHiddenClass(
         MethodHandles.Lookup.ClassOption.STRONG);
 ~~~
 
-Theo Javadoc, một hidden class có `STRONG` có **strong relationship với class loader được đánh dấu là defining loader** tương tự class bình thường. Điều này có nghĩa:
+According to the Javadoc, a hidden class with `STRONG` has a **strong relationship with the class loader marked as its defining loader**, similar to an ordinary class. This means:
 
-- Nếu loader còn reachable, hidden class `STRONG` không được unload độc lập như hidden class mặc định.
-- Nếu loader không còn reachable và GC có thể thu hồi nó, class mới có thể unload theo các điều kiện của JVM.
-- Lựa chọn này được đặt **lúc class được định nghĩa**; không có thao tác chuyển một hidden class mặc định sang `STRONG` sau đó.
-- Dùng `STRONG` cho hàng nghìn/hàng triệu class sinh động có thể khiến metadata/class footprint tăng giống việc tạo nhiều class thường với một loader sống lâu.
+- If the loader remains reachable, a `STRONG` hidden class is not unloaded independently like a default hidden class.
+- Only when the loader becomes unreachable and GC can reclaim it can the class be unloaded according to JVM conditions.
+- This choice is set **at class definition time**; there is no operation to switch a default hidden class to `STRONG` later.
+- Using `STRONG` for thousands or millions of dynamically generated classes can cause metadata/class footprint to grow just like creating many ordinary classes with a long-lived loader.
 
-`STRONG` **không**:
+`STRONG` does **not**:
 
-- Biến hidden class thành class tra cứu được qua `Class.forName`.
-- Tự giữ một **instance** nào còn sống nếu không có reference tới instance đó.
-- Đồng nghĩa với `NESTMATE`; `NESTMATE` là quan hệ quyền truy cập **nest/private members**, không phải chính sách unloading.
-- Bỏ quy tắc **bytes cùng package**, **full privilege lookup** hoặc bytecode hợp lệ.
-- Chứng minh class luôn ở trong bộ nhớ đến hết tiến trình khi class loader có vòng đời ngắn và không còn reachable.
+- Turn a hidden class into a class lookable via `Class.forName`.
+- Automatically keep any **instance** alive if there is no reference to that instance.
+- Mean `NESTMATE`; `NESTMATE` is an access-privilege relationship for **nest/private members**, not an unloading policy.
+- Bypass the rules for **bytes in the same package**, **full privilege lookup**, or valid bytecode.
+- Guarantee that the class stays in memory until process exit when the class loader is short-lived and becomes unreachable.
 
-**Chọn `STRONG` có chủ đích**, không theo tên gọi hấp dẫn. Nếu framework muốn hidden class độc lập với việc loader ứng dụng sống lâu, default behavior chính là một trong các lý do hidden classes được thiết kế.
+**Choose `STRONG` deliberately**, not because of its appealing name. If a framework wants hidden classes to be independent of a long-lived application loader, the default behavior is one of the primary reasons hidden classes were designed.
 
-## 10. Giữ `Class<?>` và `MethodHandle` để gọi lại sau này
+## 10. Retaining `Class<?>` and `MethodHandle` for later invocation
 
-Hidden class không có tên nhị phân thông thường; đoạn sau sẽ không làm cách lookup lại lâu dài hoạt động:
+A hidden class has no ordinary binary name; the following will not make long-term re-lookup work:
 
 ~~~java
 String runtimeName = hiddenType.getName();
 
-// Với hidden class, đây không phải binary name nạp bình thường.
+// For a hidden class, this is not an ordinary loadable binary name.
 Class.forName(runtimeName); // ClassNotFoundException
 ~~~
 
-Vì thế ứng dụng muốn gọi code về sau phải giữ một **capability tham chiếu thực tế**: `Class<?>`, `Lookup`, instance, MethodHandle hoặc wrapper cấu hình phù hợp.
+Therefore, an application that wants to invoke the code later must retain an **actual reference capability**: `Class<?>`, `Lookup`, instance, `MethodHandle`, or an appropriate configuration wrapper.
 
-| Nhu cầu | Nên giữ | Điều cần quản lý |
+| Need | What to retain | What to manage |
 | --- | --- | --- |
-| Tạo nhiều instances trong một khoảng thời gian | Constructor `MethodHandle` hoặc `Class<?>` + quyền tạo thích hợp | Retention của hidden class qua handle/class; đóng cache khi hết nhu cầu |
-| Gọi một phương thức trên instances khác nhau | Unbound instance `MethodHandle` | Handle có liên kết với method và receiver type |
-| Tạo callback gắn với một instance cụ thể | Bound `MethodHandle` | Bound receiver được giữ sống cùng handle |
-| Khám phá và tạo handles mới | `MethodHandles.Lookup` trả về | Lookup là capability có quyền; chỉ trao cho code đáng tin |
-| Kiểm tra kiểu ở runtime | `Class<?>` trả về | `Class.isInstance()` đúng cho **class identity cụ thể** |
-| Không còn dùng code được sinh | Gỡ các cache/listener/callback tham chiếu | Không thể bảo đảm GC tức thì; chỉ tạo điều kiện unload |
+| Create many instances over a period of time | Constructor `MethodHandle` or `Class<?>` + appropriate creation rights | Retention of the hidden class via the handle/class; close/clear the cache when no longer needed |
+| Invoke a method on different instances | Unbound instance `MethodHandle` | The handle is associated with the method and receiver type |
+| Create a callback bound to a specific instance | Bound `MethodHandle` | The bound receiver is kept alive together with the handle |
+| Discover and create new handles | Returned `MethodHandles.Lookup` | The lookup is a privileged capability; only pass it to trusted code |
+| Check type at runtime | Returned `Class<?>` | `Class.isInstance()` is true for that **specific class identity** |
+| No longer using the generated code | Remove references from caches/listeners/callbacks | Immediate GC cannot be guaranteed; this only makes unloading possible |
 
-**Không dùng tên runtime hidden class làm khóa tái dựng**. Tên có thể chứa hậu tố đặc biệt của JVM, không phải tên nạp bình thường. Nếu framework cần cache lookup logic, dùng ID nghiệp vụ riêng cho metadata và giữ trực tiếp capability trong thời gian thực sự cần; khi phát hành/evict, tránh giữ thêm references không cần thiết.
+**Do not use a hidden class's runtime name as a reconstruction key.** The name may contain a JVM-specific suffix and is not a normal loadable name. If a framework needs to cache lookup logic, use a separate business ID for metadata and retain the capability directly only for as long as genuinely needed; upon release/eviction, avoid retaining extra unnecessary references.
 
-Cũng cần nhớ rằng **hai hidden classes từ cùng bytes không cùng kiểu**: `someOtherHiddenClass.isInstance(instanceOfFirst)` có thể `false`, ngay cả khi interfaces/methods có vẻ giống nhau. Khi cần đa hình, cân nhắc interface có tên bình thường làm kiểu chung được thiết kế từ trước.
+Also remember that **two hidden classes from the same bytes do not have the same type**: `someOtherHiddenClass.isInstance(instanceOfFirst)` can be `false`, even when interfaces/methods appear identical. When polymorphism is needed, consider an ordinary named interface as a pre-designed common type.
 
-## 11. Ví dụ vòng đời framework: tránh giữ vô hạn các callbacks
+## 11. Framework lifecycle example: avoiding retaining callbacks indefinitely
 
-Một hệ thống sinh class cho callback hoặc adapter có thể đi qua các bước:
+A system generating classes for callbacks or adapters might go through these steps:
 
 ~~~text
-1. Sinh bytecode trong package được ủy quyền
+1. Generate bytecode in an authorized package
 2. defineHiddenClass(bytes, initialize, options)
-3. Tạo MethodHandle / instance cần dùng
-4. Gắn vào task, listener hoặc cache có vòng đời cụ thể
-5. Thực thi; trả kết quả theo contract
-6. Gỡ đăng ký listener, hủy cache entry, ngắt tham chiếu task
-7. Để JVM tự quyết định khi nào GC/unload thực sự xảy ra
+3. Create the needed MethodHandle / instance
+4. Attach to a task, listener, or cache with a specific lifecycle
+5. Execute; return results according to contract
+6. Unregister listener, cancel cache entry, clear task references
+7. Let the JVM decide when GC/unloading actually occurs
 ~~~
 
-Trong bước 4, không nên giữ một `MethodHandle` bound tới instance trong static field mãi mãi nếu callback chỉ phục vụ một request. Ngược lại, nếu một callback phải sống trong suốt vòng đời subsystem, **đừng** sử dụng weak reference không kiểm soát khiến callback biến mất trước khi hoàn thành nghĩa vụ.
+In step 4, you should not hold a `MethodHandle` bound to an instance in a static field forever if the callback only serves a single request. Conversely, if a callback must live for the entire lifetime of a subsystem, **do not** use an uncontrolled weak reference that allows the callback to disappear before fulfilling its duty.
 
-**Ownership rõ ràng quan trọng hơn “ép GC”:** Hãy ghi rõ ai được giữ lookup, ai sở hữu cache, ai được phép evict, và thời điểm nào một job đang chạy phải kết thúc. Dùng thực thể quản lý tài nguyên của ứng dụng (scope/request/session/plugin lifecycle) để điều khiển các strong references; JVM xử lý GC còn lại.
+**Clear ownership matters more than "forcing GC":** Document who may hold the lookup, who owns the cache, who is permitted to evict, and when a running job must finish. Use application resource-management entities (scope/request/session/plugin lifecycle) to control strong references; the JVM handles GC for the rest.
 
-**Không coi class unloading là cơ chế đóng tài nguyên nghiệp vụ.** Nếu class/instance mở file, socket, native memory hoặc tài nguyên khác, hãy đóng chúng theo `AutoCloseable`/try-with-resources hoặc lifecycle có chủ đích. Không chờ hidden class unload để đảm bảo file descriptor hay connection được giải phóng.
+**Do not treat class unloading as a mechanism for closing business resources.** If a class/instance opens files, sockets, native memory, or other resources, close them via `AutoCloseable`/try-with-resources or an explicit lifecycle. Do not wait for hidden class unloading to ensure file descriptors or connections are released.
 
-## 12. Vấn đề bảo mật và khả năng truy cập
+## 12. Security and accessibility considerations
 
-Đối tượng `Lookup` không chỉ là tham chiếu ảnh hưởng tới liveness mà còn là **capability kiểm soát quyền method handles**. `defineHiddenClass` yêu cầu full privilege lookup và class bytes cùng package. Lưu lookup trong một object mà plugin bên ngoài có thể truy cập không chỉ kéo dài vòng đời class, mà còn có thể làm lộ quyền truy cập mà framework không định trao.
+A `Lookup` object is not only a reference affecting liveness, but also a **capability controlling method handle access rights**. `defineHiddenClass` requires a full-privilege lookup and class bytes in the same package. Storing the lookup in an object accessible to external plugins not only prolongs the class's lifecycle, but can also leak access rights that the framework did not intend to grant.
 
-Cách xử lý:
+How to handle this:
 
-- Giữ lookup trong thành phần đáng tin cậy; chỉ công khai **MethodHandle đã chọn** hoặc interface nghiệp vụ khi thật sự cần.
-- Không nhận bytecode không đáng tin rồi định nghĩa nó dưới quyền của ứng dụng với kỳ vọng hidden class tự sandbox. Hidden class **không phải security boundary**.
-- Không dùng `ClassOption.NESTMATE` nếu không cần quyền truy cập private qua nest. Tùy chọn này **không liên quan** đến việc có unload nhanh hơn.
-- Không đổi `ClassLoader` hoặc module chỉ để ép lifetime; thiết kế loading/unloading phải phục vụ đúng nhu cầu và tôn trọng quy tắc package/module.
+- Keep the lookup inside trusted components; only expose **selected `MethodHandle`s** or business interfaces when genuinely needed.
+- Do not accept untrusted bytecode and define it under application privileges expecting a hidden class to sandbox itself. A hidden class is **not a security boundary**.
+- Do not use `ClassOption.NESTMATE` unless private access across a nest is needed. This option is **unrelated** to faster unloading.
+- Do not change `ClassLoader` or modules solely to force lifetime; loading/unloading design must serve actual requirements and respect package/module rules.
 
-**Một điểm ít thấy:** `MethodHandle` có thể được gọi về sau mà không lặp lại quá trình access checking giống reflection mỗi lần. Do đó nếu ứng dụng chia sẻ handle tới member nhạy cảm, nó đang trao một capability gọi hành vi; cần bảo vệ handle theo kiến trúc như bảo vệ lookup.
+**A subtle point:** a `MethodHandle` can be invoked later without repeating reflection-style access checks on every call. Therefore, if an application shares a handle to a sensitive member, it is granting a capability to invoke that behavior; protect handles architecturally just as you protect lookups.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-1. **“Hidden class sẽ biến mất ngay khi hàm tạo class kết thúc.”** Sai: nếu còn `Class`, instance, lookup, handle hoặc reference từ cache, class vẫn có thể reachable.
-2. **“Class loader còn sống thì hidden class mặc định luôn sống.”** Sai: mặc định hidden class **có thể unload độc lập** với loader.
-3. **“`STRONG` nghĩa là object instance không bao giờ được GC.”** Sai: `STRONG` ràng buộc **class với loader**, không tự giữ mọi instance.
-4. **“Bỏ `Class<?>` là đủ.”** Sai: method handles, instance, `Lookup` hoặc reflection wrapper vẫn có thể giữ class.
-5. **“Chỉ lưu bound MethodHandle thì instance chắc chắn được giải phóng.”** Sai: `bindTo(instance)` giữ receiver trong handle.
-6. **“Unbound handle không có tham chiếu tới class nếu descriptor chỉ có primitive.”** Không nên suy đoán nội bộ: handle vẫn đại diện member của class. Cache handle có thể duy trì reachability.
-7. **“`WeakReference<Class<?>>` sẽ xóa class ngay.”** Sai: weak ref không quyết định GC; nó chỉ không giữ referent theo strong reference.
-8. **“`System.gc()` luôn làm class unload ngay và test có thể assert điều đó.”** Sai: nondeterministic; unit test như vậy dễ flaky.
-9. **“Hai lần định nghĩa cùng bytes sinh cùng `Class<?>`.”** Sai: identity là của lần định nghĩa mới; chúng là hai hidden classes khác nhau.
-10. **“Đã có `Class.getName()` thì `Class.forName` tìm được.”** Sai: hidden class không có binary name bình thường để tra cứu.
-11. **“`STRONG` giúp `Class.forName` hoặc `NESTMATE` tự hoạt động.”** Sai: loading policy, naming và nest access là cơ chế độc lập.
-12. **“Dựa vào class unloading để đóng file/socket.”** Sai: tài nguyên ứng dụng phải được đóng chủ động.
-13. **“Giữ hết mọi generated handles trong static map để tăng tốc, không có giá phải trả.”** Sai: có thể giữ class metadata, objects và bytecode/runtime structures lâu hơn cần thiết.
-14. **“Unloading được thấy trong một GC run chứng minh mọi JDK/GC đều cùng hành vi.”** Sai: quy tắc có điều kiện, phụ thuộc reachability và cấu hình runtime.
+1. **"The hidden class will disappear as soon as the class-defining method returns."** False: if a `Class`, instance, lookup, handle, or cache reference remains, the class can stay reachable.
+2. **"While the class loader is alive, a default hidden class always stays alive."** False: by default, a hidden class **can be unloaded independently** of its loader.
+3. **"`STRONG` means object instances are never GC'd."** False: `STRONG` binds **the class to the loader**, not automatically keeping every instance alive.
+4. **"Dropping `Class<?>` is enough."** False: method handles, instances, `Lookup`, or reflection wrappers can still retain the class.
+5. **"Only storing a bound `MethodHandle` guarantees the instance will be freed."** False: `bindTo(instance)` retains the receiver inside the handle.
+6. **"An unbound handle holds no reference to the class if the descriptor only has primitives."** Do not speculate about internals: the handle still represents a member of the class. Caching handles can maintain reachability.
+7. **"`WeakReference<Class<?>>` will delete the class immediately."** False: a weak ref does not dictate GC; it simply does not hold the referent via a strong reference.
+8. **"`System.gc()` always triggers immediate class unloading and tests can assert on it."** False: it is nondeterministic; such unit tests are prone to flakiness.
+9. **"Two definitions of the same bytes produce the same `Class<?>`."** False: identity belongs to the new definition; they are two distinct hidden classes.
+10. **"Once you have `Class.getName()`, `Class.forName` can find it."** False: a hidden class has no ordinary binary name for lookup.
+11. **"`STRONG` makes `Class.forName` or `NESTMATE` work automatically."** False: loading policy, naming, and nest access are independent mechanisms.
+12. **"Rely on class unloading to close files/sockets."** False: application resources must be closed explicitly.
+13. **"Keep all generated handles in a static map for speed at zero cost."** False: it can retain class metadata, objects, and bytecode/runtime structures longer than necessary.
+14. **"Unloading observed in one GC run proves every JDK/GC behaves identically."** False: the rules are conditional and depend on reachability and runtime configuration.
 
-## 14. Kiểm thử và theo dõi phù hợp
+## 14. Appropriate testing and monitoring
 
-**Unit test xác định được** nên kiểm tra:
+**Deterministic unit tests** should verify:
 
-- Hai class được định nghĩa từ cùng bytes có `Class<?>` identity khác nhau.
-- `isHidden()` là `true` với cả default và `STRONG`.
-- Instance được tạo bằng constructor handle có `getClass() == hiddenType`.
-- `findVirtual` và `findStatic` gọi được hành vi với input/output mong đợi.
-- `constructor.type().returnType()`, receiver type của unbound method handle và `lookup.lookupClass()` tham chiếu đúng hidden class.
-- Bound method handle có ít tham số hơn và vẫn gọi được instance.
-- `Class.forName(hiddenType.getName())` thất bại theo đặc tính hidden class.
-- Mã cleanup thực sự **gỡ các cache/listener/registry entries** mà hệ thống tự tạo.
+- Two classes defined from the same bytes have distinct `Class<?>` identities.
+- `isHidden()` is `true` for both default and `STRONG`.
+- An instance created via the constructor handle has `getClass() == hiddenType`.
+- `findVirtual` and `findStatic` invoke behavior with expected inputs/outputs.
+- `constructor.type().returnType()`, the receiver type of an unbound method handle, and `lookup.lookupClass()` refer to the exact hidden class.
+- A bound method handle has one fewer parameter and still invokes the instance.
+- `Class.forName(hiddenType.getName())` fails as expected for a hidden class.
+- Cleanup code actually **removes the cache/listener/registry entries** created by the system itself.
 
-**Integration/performance test**, nếu tính năng unload là yêu cầu quan trọng, có thể quan sát JFR/profiler hỗ trợ sự kiện class unloading và xu hướng Metaspace sau nhiều vòng tạo/dùng/bỏ generated classes. Chạy với workload đại diện và định nghĩa ngưỡng phù hợp, không yêu cầu “GC trong 1 giây” như một điều kiện bắt buộc của API.
+**Integration/performance tests**, if unloading is an important requirement, can observe JFR/profilers supporting class-unloading events and Metaspace trends across many cycles of creating/using/discarding generated classes. Run under a representative workload and define appropriate thresholds, rather than requiring "GC within 1 second" as a mandatory API contract.
 
-Ví dụ bài kiểm thử **không nên** viết:
+Example of a test you **should not** write:
 
 ~~~java
-// Không dùng đây làm unit test quyết định đúng/sai:
+// Do not use this as a pass/fail unit test:
 Class<?> oldType = hiddenLookup.lookupClass();
 WeakReference<Class<?>> ref = new WeakReference<>(oldType);
 oldType = null;
 hiddenLookup = null;
 System.gc();
-// assert ref.get() == null;  // Sai: GC/unload không được đảm bảo.
+// assert ref.get() == null;  // Wrong: GC/unloading is not guaranteed.
 ~~~
 
-Đây là **mã minh họa chống mẫu kiểm thử**. Nếu code xung quanh vẫn giữ `MethodHandle` hoặc instance, việc đặt `oldType = null` lại càng không chứng minh class đã đủ điều kiện unload.
+This is an **example of a testing anti-pattern**. If surrounding code still holds a `MethodHandle` or instance, setting `oldType = null` is even further from proving the class is eligible for unloading.
 
-## 15. Bài tập và tiêu chí đánh giá
+## 15. Exercises and grading criteria
 
-**Bài 1 — Sơ đồ tham chiếu.** Vẽ đồ thị GC root → static cache → bound MethodHandle → instance → hidden class. **Đạt** khi giải thích được vì sao chỉ bỏ biến `Class<?>` có thể chưa cho phép unload.
+**Exercise 1 — Reference graph.** Draw the graph GC root → static cache → bound MethodHandle → instance → hidden class. **Pass** when you can explain why merely dropping the `Class<?>` variable may still not allow unloading.
 
-**Bài 2 — Hai class từ cùng bytes.** Chạy thí nghiệm, dự đoán `distinctIdentity` và `crossInstance`. **Đạt** khi được `true` và `false`; nêu rõ class identity độc lập với bytes và cùng loader.
+**Exercise 2 — Two classes from the same bytes.** Run the experiment and predict `distinctIdentity` and `crossInstance`. **Pass** when you get `true` and `false`, and clearly state that class identity is independent of identical bytes and sharing a loader.
 
-**Bài 3 — MethodType và receiver.** Xác định return type của constructor handle, receiver type của virtual method handle và số tham số sau `bindTo`. **Đạt** khi chúng lần lượt tham chiếu hidden class, hidden class và một tham số còn lại.
+**Exercise 3 — `MethodType` and receiver.** Identify the return type of the constructor handle, the receiver type of the virtual method handle, and the parameter count after `bindTo`. **Pass** when they respectively refer to the hidden class, the hidden class, and one remaining parameter.
 
-**Bài 4 — Mặc định và `STRONG`.** Giả sử một loader sống suốt ứng dụng nhưng mọi references trực tiếp đến generated classes được giải phóng. **Đạt** khi giải thích default hidden class **có thể unload** độc lập với loader, còn `STRONG` thì gắn vòng đời với loader, nhưng không khẳng định thời điểm GC.
+**Exercise 4 — Default vs. `STRONG`.** Suppose a loader lives for the entire application lifetime, while all direct references to generated classes are released. **Pass** when you explain that a default hidden class **can be unloaded** independently of the loader, whereas `STRONG` ties its lifecycle to the loader, without asserting exact GC timing.
 
-**Bài 5 — WeakReference không phải phép unload.** Tạo `WeakReference<Class<?>>` và xóa các references do mình kiểm soát. **Đạt** khi chỉ ra tại sao `get()` có thể khác nhau giữa các lần chạy và không dùng `System.gc()` để tạo assertion cứng về thời gian.
+**Exercise 5 — `WeakReference` is not an unload command.** Create a `WeakReference<Class<?>>` and remove the references you control. **Pass** when you point out why `get()` can differ across runs and do not use `System.gc()` to make hard timing assertions.
 
-**Bài 6 — Kiểm tra cache.** Thiết kế một bounded cache cho generated method handles, có thao tác eviction và lý giải lifetime của bound receivers. **Đạt** khi mô tả cách gỡ tất cả các nguồn giữ mạnh mà ứng dụng sở hữu, không hứa class unload tức thì.
+**Exercise 6 — Cache inspection.** Design a bounded cache for generated method handles with an eviction operation, and explain the lifetime of bound receivers. **Pass** when you describe how to remove all strong retention sources owned by the application without promising immediate class unloading.
 
-**Bài 7 — Dùng lại hidden class.** Nêu cách tạo instance/gọi method ở thời điểm sau khi `defineHiddenClass` đã trả về. **Đạt** khi giữ `Class` hoặc handles/capabilities cần thiết thay vì dựa vào `Class.forName`.
+**Exercise 7 — Reusing a hidden class.** Explain how to instantiate or call methods at a point in time after `defineHiddenClass` has returned. **Pass** when you retain the `Class` or needed handles/capabilities instead of relying on `Class.forName`.
 
-**Bài 8 — Tài nguyên ngoài heap.** Một generated instance giữ socket, sau khi xong request thì làm gì? **Đạt** khi yêu cầu đóng tài nguyên chủ động, gỡ callback/cache và để JVM tự quản lý unloading sau đó.
+**Exercise 8 — Off-heap/external resources.** A generated instance holds a socket; what should happen after the request completes? **Pass** when you require actively closing the resource, removing callbacks/caches, and letting the JVM manage unloading afterward.
 
-## 16. Tài liệu chính thức
+## 16. Official documentation
 
-- [JEP 371 — Hidden Classes, JDK 15](https://openjdk.org/jeps/371): mục đích, mô hình hidden class và vòng đời.
-- [Oracle Java SE 25 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): hợp đồng `defineHiddenClass`, hidden class có thể unload độc lập loader mặc định, full privilege access, option `STRONG`.
-- [Oracle Java SE 25 — Lookup.ClassOption](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): ý nghĩa chính thức của `NESTMATE` và `STRONG`.
-- [Oracle Java SE 25 — MethodHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invoke`, `invokeExact`, `bindTo`, `type` và member invocation.
-- [Oracle Java SE 25 — MethodType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): `returnType()`, `parameterType()` và mô tả chữ ký của method handles.
-- [Oracle Java SE 25 — WeakReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/WeakReference.html): hành vi tham chiếu yếu và GC.
-- [Java Language Specification `12.7 — Unloading of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.7): nguyên tắc class unloading trong JVM.
+- [JEP 371 — Hidden Classes, JDK 15](https://openjdk.org/jeps/371): motivation, hidden class model, and lifecycle.
+- [Oracle Java SE 25 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass` contract, default loader-independent unloading of hidden classes, full privilege access, `STRONG` option.
+- [Oracle Java SE 25 — Lookup.ClassOption](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): official meaning of `NESTMATE` and `STRONG`.
+- [Oracle Java SE 25 — MethodHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invoke`, `invokeExact`, `bindTo`, `type`, and member invocation.
+- [Oracle Java SE 25 — MethodType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): `returnType()`, `parameterType()`, and describing method handle signatures.
+- [Oracle Java SE 25 — WeakReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/WeakReference.html): weak reference behavior and GC.
+- [Java Language Specification §12.7 — Unloading of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.7): class unloading principles in the JVM.
 
-**Ghi nhớ:** Hidden class **không tự biến mất** chỉ vì phương thức định nghĩa đã kết thúc. `Class<?>`, instance, `Lookup` và `MethodHandle` đều là những **đường tham chiếu cần xét** khi quản lý liveness. Mặc định hidden class **có thể unload khi loader vẫn sống**, còn `ClassOption.STRONG` gắn class với vòng đời loader như class thường. Hãy quản lý ownership và eviction của code sinh động; đừng dùng `System.gc()` hay tên hidden class để giả lập lifecycle có thể dự đoán chính xác.
+**Key takeaway:** A hidden class **does not automatically vanish** simply because the defining method has finished. `Class<?>`, instances, `Lookup`, and `MethodHandle` are all **reference paths to inspect** when managing liveness. By default, a hidden class **can be unloaded while its loader remains alive**, whereas `ClassOption.STRONG` ties the class to the loader's lifecycle like an ordinary class. Manage ownership and eviction of dynamically generated code; do not use `System.gc()` or hidden class names to simulate a strictly predictable lifecycle.

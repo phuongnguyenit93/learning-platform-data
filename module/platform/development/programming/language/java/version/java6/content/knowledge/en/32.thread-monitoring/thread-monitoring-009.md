@@ -1,38 +1,38 @@
-# Chẩn đoán trạng thái bị chặn thay vì suy luận từ một ảnh chụp
+# Diagnosing Blocked States Instead of Inferring from a Single Snapshot
 
-## 1. Vấn đề thực tế: một dòng BLOCKED chưa đủ kết luận deadlock
+## 1. The Practical Problem: One `BLOCKED` Line Is Not Enough to Conclude Deadlock
 
-Khi ứng dụng Java bị chậm, nhiều công cụ có thể cho thấy một luồng ở trạng thái `BLOCKED`, `WAITING` hoặc `TIMED_WAITING`. Phản ứng vội vàng thường là kết luận “luồng bị treo”, “có deadlock” hoặc “JVM ngừng hoạt động”. Thực tế, **trạng thái của một thread tại một thời điểm chỉ là một lát cắt**. Một luồng `BLOCKED` có thể đang đợi một monitor được giữ hợp lệ vài mili giây; một luồng `WAITING` có thể đang đợi job đến từ queue hoặc latch theo thiết kế; một luồng khác ở `RUNNABLE` có thể không xử lý công việc hữu ích dù chưa bị block bởi Java monitor.
+When a Java application slows down, many tools can show a thread in `BLOCKED`, `WAITING`, or `TIMED_WAITING`. A hasty reaction is to conclude "the thread is hung", "there is a deadlock", or "the JVM froze". In reality, **a thread's state at a single point in time is only one slice**. A `BLOCKED` thread may be waiting on a monitor legitimately held for a few milliseconds; a `WAITING` thread may be waiting for a job from a queue or a latch by design; another thread in `RUNNABLE` may be accomplishing no useful work even without being blocked on a Java monitor.
 
-Java cung cấp `java.lang.management.ThreadMXBean` và `java.lang.management.ThreadInfo` để quan sát **platform threads**: thread state, stack trace, khóa đang chờ, owner, counters và thời gian contention khi được JVM hỗ trợ. Những API nền tảng có từ Java 5, còn những overload `getThreadInfo(ids, lockedMonitors, lockedSynchronizers)` và `dumpAllThreads(lockedMonitors, lockedSynchronizers)` dùng để lấy thông tin monitor/ownable synchronizer được bổ sung từ **Java 6**. Chúng **vẫn còn trong Java SE 26**, nhưng giới hạn phạm vi **platform threads** cần được hiểu đúng trong ứng dụng Java 21+ có **virtual threads**.
+Java provides `java.lang.management.ThreadMXBean` and `java.lang.management.ThreadInfo` to observe **platform threads**: thread state, stack trace, waited-on lock, owner, counters, and contention durations when supported by the JVM. These core APIs date back to Java 5, while the `getThreadInfo(ids, lockedMonitors, lockedSynchronizers)` and `dumpAllThreads(lockedMonitors, lockedSynchronizers)` overloads for retrieving monitor/ownable synchronizer details were added in **Java 6**. They **remain present in Java SE 26**, though their **platform-thread-only** scope must be properly understood in Java 21+ applications using **virtual threads**.
 
-**Quy tắc cốt lõi của bài:**
+**Core rule of this lesson:**
 
-> Trạng thái thread là **tín hiệu mở đầu**. Muốn chẩn đoán đúng cần ghép nhiều ảnh chụp có timestamp, lock owner, stack traces, thời gian chờ, tiến độ ứng dụng, phụ thuộc bên ngoài và phép kiểm tra deadlock trong phạm vi API hỗ trợ.
+> Thread state is an **opening signal**. Accurate diagnosis requires combining multiple timestamped snapshots, lock owners, stack traces, wait durations, application progress, external dependencies, and deadlock checks within the API's supported scope.
 
-Không phải mọi BLOCKED đều là deadlock, không phải mọi WAITING đều là lỗi, và một thread dump không chứng minh hệ thống đang khỏe hay đang treo vĩnh viễn.
+Not every `BLOCKED` is a deadlock, not every `WAITING` is an error, and a single thread dump proves neither that the system is healthy nor that it is permanently hung.
 
-### Mục tiêu sau bài
+### Lesson Objectives
 
-1. Phân biệt `Thread.State.BLOCKED`, `WAITING`, `TIMED_WAITING`, `RUNNABLE`, `TERMINATED` theo đúng Java contracts.
-2. Dùng `ManagementFactory.getThreadMXBean()`, `ThreadMXBean.getThreadInfo(...)` và `dumpAllThreads(...)` để quan sát platform threads.
-3. So sánh nhiều snapshots có timestamp, giữ đúng thread IDs và diễn giải sự thay đổi thay vì suy đoán từ một ảnh.
-4. Đọc `getLockInfo()`, `getLockOwnerId()`, `getLockedMonitors()` và `getLockedSynchronizers()` để hình thành bằng chứng về lock contention.
-5. Phân biệt monitor `synchronized` với ownable synchronizer như `ReentrantLock`, latch/queue waiting và các chờ I/O.
-6. Hiểu `getBlockedCount()`, `getBlockedTime()`, `getWaitedCount()`, `getWaitedTime()` và cách kiểm tra/bật **contention monitoring** có kiểm soát.
-7. Dùng `findMonitorDeadlockedThreads()` và `findDeadlockedThreads()` để tìm **chu trình deadlock**, không coi `null` là bảo đảm ứng dụng khỏe.
-8. Kết hợp metrics tiến độ, latency, traces, lock wait graph và điều kiện phát triển theo thời gian.
-9. Hiểu vì sao `ThreadMXBean` **không bao gồm virtual threads**; dùng `jcmd Thread.dump_to_file` và JFR khi phù hợp.
-10. Chạy hai chương trình Java 17+ đã biên dịch/chạy thật để thấy sự khác biệt giữa **BLOCKED tạm thời** và **deadlock**, cũng như giữa **counter** và **duration monitoring**.
-11. Thiết kế quy trình thu thập diagnostics an toàn, có phân quyền, quota và bảo vệ dữ liệu nhạy cảm.
+1. Distinguish `Thread.State.BLOCKED`, `WAITING`, `TIMED_WAITING`, `RUNNABLE`, and `TERMINATED` according to exact Java contracts.
+2. Use `ManagementFactory.getThreadMXBean()`, `ThreadMXBean.getThreadInfo(...)`, and `dumpAllThreads(...)` to observe platform threads.
+3. Compare multiple timestamped snapshots, preserve thread IDs, and interpret changes rather than guessing from one image.
+4. Read `getLockInfo()`, `getLockOwnerId()`, `getLockedMonitors()`, and `getLockedSynchronizers()` to build evidence of lock contention.
+5. Distinguish `synchronized` monitors from ownable synchronizers like `ReentrantLock`, latch/queue waits, and I/O waits.
+6. Understand `getBlockedCount()`, `getBlockedTime()`, `getWaitedCount()`, `getWaitedTime()`, and how to check/toggle **contention monitoring** safely.
+7. Use `findMonitorDeadlockedThreads()` and `findDeadlockedThreads()` to search for **deadlock cycles**, without treating `null` as proof of application health.
+8. Combine progress metrics, latency, traces, lock wait graphs, and changes over time.
+9. Understand why `ThreadMXBean` **excludes virtual threads**; use `jcmd Thread.dump_to_file` and JFR when appropriate.
+10. Run two verified Java 17+ programs demonstrating the difference between **temporary `BLOCKED`** and **deadlock**, as well as **counter** vs. **duration monitoring**.
+11. Design a safe diagnostic collection workflow with authorization, quotas, and protection of sensitive data.
 
 ~~~text
-        Cảnh báo request latency tăng / timeout
+        Alert: request latency spike / timeout
                        |
                        v
          Snapshot #1: thread state = BLOCKED
                        |
-              KHÔNG kết luận ngay
+              DO NOT conclude immediately
                        |
          +-------------+---------------+
          |                             |
@@ -44,37 +44,37 @@ Không phải mọi BLOCKED đều là deadlock, không phải mọi WAITING đ�
          +-------------+---------------+
                        |
                        v
-         Snapshot #2, #3 có timestamp
+         Snapshots #2, #3 with timestamps
                        |
         +--------------+----------------+
         |              |                |
         v              v                v
-   Owner đã nhả   Owner vẫn giữ    Cycle owner/wait
-   và task tiến   nhưng app vẫn    được xác nhận?
-   triển?         có progress?
+   Owner released  Owner still holds  Owner/wait cycle
+   and task        yet app still      confirmed?
+   progresses?     makes progress?
         |              |                |
         v              v                v
-   Contention     Slow lock /        Deadlock nghiêm túc
-   tạm thời       convoy           theo phạm vi phát hiện
+   Temporary       Slow lock /        Serious deadlock
+   contention      convoy             within detector scope
                        |
                        v
-       Xác minh root cause bằng traces/JFR/metrics
+       Confirm root cause via traces/JFR/metrics
 ~~~
 
-## 2. Thread.State: trạng thái Java, không phải chẩn đoán cuối cùng
+## 2. `Thread.State`: A Java-Level State, Not a Final Diagnosis
 
-`java.lang.Thread.State` chứa sáu trạng thái: `NEW`, `RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING` và `TERMINATED`. Chúng mô tả góc nhìn ở tầng Java, **không đồng nghĩa hoàn toàn với trạng thái kernel scheduler hoặc mức sử dụng CPU**.
+`java.lang.Thread.State` defines six states: `NEW`, `RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING`, and `TERMINATED`. They describe the Java-layer view and **are not strictly synonymous with kernel scheduler state or CPU utilization**.
 
-| Java state | Ý nghĩa chính | Ngộ nhận dễ gặp |
+| Java state | Primary meaning | Common misconception |
 | --- | --- | --- |
-| `NEW` | Thread object chưa được start | “Không có lỗi” — có thể app quên start |
-| `RUNNABLE` | Thread đang thực thi hoặc sẵn sàng thực thi theo JVM | “Đang sử dụng CPU 100%” — có thể đang chờ I/O/native |
-| `BLOCKED` | Chờ lấy/re-enter **intrinsic monitor** của `synchronized` | “Chắc chắn deadlock” — có thể chờ vài ms |
-| `WAITING` | Chờ vô thời hạn đến khi được đánh thức/điều kiện xảy ra | “Chắc chắn treo” — queue, latch, park, join hợp lệ |
-| `TIMED_WAITING` | Chờ có giới hạn thời gian, ví dụ sleep/timed wait/park | “Timeout đang lỗi” — có thể là backoff bình thường |
-| `TERMINATED` | Thread đã kết thúc thực thi | “Luồng bị terminate bất thường” — có thể hoàn thành bình thường |
+| `NEW` | Thread object has not been started yet | "No error" — the app might have forgotten to call `start` |
+| `RUNNABLE` | Executing or ready to execute per the JVM | "Burning 100% CPU" — may be blocked in I/O or native code |
+| `BLOCKED` | Waiting to acquire or re-enter a `synchronized` **intrinsic monitor** | "Definitely deadlocked" — may only wait a few ms |
+| `WAITING` | Waiting indefinitely until notified or a condition occurs | "Definitely hung" — legitimate queue, latch, park, or join |
+| `TIMED_WAITING` | Bounded wait such as `sleep`, timed wait, or park | "Timeout failing" — may be normal backoff |
+| `TERMINATED` | Thread has finished executing | "Thread killed abnormally" — may have completed normally |
 
-### 2.1. Vì sao BLOCKED gắn với synchronized?
+### 2.1. Why Does `BLOCKED` Correspond to `synchronized`?
 
 ~~~java
 private final Object monitor = new Object();
@@ -86,9 +86,9 @@ void update() {
 }
 ~~~
 
-Đây là **đoạn trích minh họa**; `performCriticalWork()` do ứng dụng định nghĩa. Nếu A đang giữ monitor, B cố vào cùng `synchronized` thì B có thể được JVM báo `BLOCKED`. Nhưng B có thể được chạy ngay sau khi A thoát khối. **Chỉ một snapshot khi B BLOCKED không chứng minh deadlock.**
+This is an **illustrative snippet**; `performCriticalWork()` is application-defined. If A holds the monitor and B tries to enter the same `synchronized` block, the JVM may report B as `BLOCKED`. Yet B can run right after A exits the block. **A single snapshot showing B `BLOCKED` does not prove deadlock.**
 
-### 2.2. Vì sao ReentrantLock thường hiện WAITING?
+### 2.2. Why Does `ReentrantLock` Usually Show `WAITING`?
 
 ~~~java
 ReentrantLock lock = new ReentrantLock();
@@ -100,24 +100,24 @@ try {
 }
 ~~~
 
-Đây là đoạn trích, cần import `java.util.concurrent.locks.ReentrantLock`. Khi B cố gọi `lock.lock()` mà A đang giữ, B có thể được park qua `LockSupport.park` và xuất hiện ở `WAITING`, dù đó vẫn là **lock contention thực sự**. Vì vậy “không có thread BLOCKED” **không** đồng nghĩa “không có vấn đề khóa”.
+This is a snippet requiring `import java.util.concurrent.locks.ReentrantLock`. When B calls `lock.lock()` while A holds the lock, B typically parks via `LockSupport.park` and appears in `WAITING`, even though it is **genuine lock contention**. Hence "no `BLOCKED` threads" **does not** mean "no locking issues".
 
-### 2.3. Một WAITING hợp lệ
+### 2.3. A Valid `WAITING` State
 
 ~~~java
 CountDownLatch ready = new CountDownLatch(1);
-ready.await(); // Chờ một thread khác gọi ready.countDown().
+ready.await(); // Waits for another thread to call ready.countDown().
 ~~~
 
-Đoạn trích, cần import `java.util.concurrent.CountDownLatch`. Một thread đợi latch theo thiết kế có thể ở WAITING mà không có owner theo nghĩa monitor/ownable synchronizer. Không thể từ `WAITING + lockOwnerId=-1` suy rằng có deadlock; cũng không thể từ `lockOwnerId=-1` kết luận không có phụ thuộc.
+Snippet requiring `import java.util.concurrent.CountDownLatch`. A thread awaiting a latch by design can be in `WAITING` with no owner in the monitor/ownable synchronizer sense. You cannot infer a deadlock from `WAITING + lockOwnerId=-1`, nor can you infer there are no dependencies from `lockOwnerId=-1`.
 
-### 2.4. RUNNABLE vẫn cần bằng chứng tiến độ
+### 2.4. `RUNNABLE` Still Requires Proof of Progress
 
-Một thread có thể RUNNABLE trong busy loop, trong native blocking I/O hoặc đang được scheduler chờ CPU. Theo tài liệu `Thread.State`, state không phản ánh chi tiết OS thread scheduling. Để biết task thực sự tiến triển, dùng request completion counters, queue depth, log timestamps, tracing span durations, Java Flight Recorder hoặc CPU profiling phù hợp; tránh coi `RUNNABLE` là “đang chạy tốt”.
+A thread can be `RUNNABLE` in a busy loop, in blocking native I/O, or waiting in the OS scheduler for CPU. Per `Thread.State` documentation, state does not reflect OS thread scheduling details. To tell whether work is actually progressing, use request completion counters, queue depth, log timestamps, tracing span durations, Java Flight Recorder, or appropriate CPU profiling; never treat `RUNNABLE` as "running fine".
 
-## 3. Lý do một ảnh chụp đơn lẻ dễ đánh lừa
+## 3. Why a Single Snapshot Easily Misleads
 
-Giả sử tại 10:00:00.100 hệ thống có:
+Suppose at 10:00:00.100 the system shows:
 
 ~~~text
 thread=checkout-worker-7
@@ -127,52 +127,52 @@ owner=pricing-worker-2
 stack=CheckoutService.applyDiscount(...)
 ~~~
 
-Đây là **minh họa dữ liệu**, không phải stdout chương trình. Thông tin này **chưa cho biết**:
-- Owner bắt đầu giữ monitor khi nào?
-- Owner đang thực hiện công việc có ích hay đang đợi tài nguyên khác?
-- Thread BLOCKED sẽ tiến triển sau 1 ms hay sau 30 s?
-- Có bao nhiêu requests cùng gặp contention?
-- Owner có nằm trong một chu trình deadlock không?
-- Có vấn đề ở database/network, hoặc chỉ critical section quá lớn?
-- Một snapshot thứ hai có cùng lock/owner hay khác?
-- Có bao nhiêu tasks hoàn thành trong cùng khoảng thời gian?
+This is a **data illustration**, not program stdout. This information **does not yet tell you**:
+- When did the owner start holding the monitor?
+- Is the owner doing useful work or waiting on another resource?
+- Will the `BLOCKED` thread proceed after 1 ms or after 30 s?
+- How many requests are experiencing contention simultaneously?
+- Is the owner part of a deadlock cycle?
+- Is there a database/network issue, or simply an oversized critical section?
+- Does a second snapshot show the same lock/owner or a different one?
+- How many tasks completed during that same window?
 
-### 3.1. Ba tình huống đều có thể tạo một ảnh BLOCKED
+### 3.1. Three Scenarios That Can All Produce One `BLOCKED` Snapshot
 
-| Tình huống | Một snapshot nhìn thấy | Bằng chứng bổ sung để phân biệt |
+| Scenario | What one snapshot sees | Additional evidence to distinguish |
 | --- | --- | --- |
-| Contention ngắn | B đang chờ A giữ monitor | Snapshot sau B đã chạy xong; throughput vẫn tăng |
-| Lock convoy / long critical section | Nhiều threads BLOCKED cùng một owner | Nhiều snapshots cùng owner, wait durations dài, owner trong I/O/long work |
-| Deadlock | A và B chờ các locks do nhau nắm giữ | Owner-wait **cycle** hoặc `findDeadlockedThreads`, không có tiến độ đến khi có can thiệp |
+| Brief contention | B waiting on A holding monitor | Later snapshot shows B finished; throughput keeps rising |
+| Lock convoy / long critical section | Many threads `BLOCKED` on the same owner | Multiple snapshots show same owner, long wait durations, owner in I/O or long work |
+| Deadlock | A and B waiting on locks held by each other | Owner-wait **cycle** or `findDeadlockedThreads`, zero progress until intervention |
 
-Từ một trạng thái quan sát giống nhau, không thể suy ra ba nguyên nhân này. Quy trình hợp lý là **thu thập evidence rồi lập giả thuyết**.
+You cannot distinguish these three causes from a single identical observed state. The sound process is **gather evidence, then form hypotheses**.
 
-### 3.2. Chụp nhiều lần có timestamp
+### 3.2. Taking Multiple Timestamped Snapshots
 
 ~~~java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
 for (int i = 0; i < 3; i++) {
     long captureNano = System.nanoTime();
     ThreadInfo[] infos = bean.dumpAllThreads(false, false, 12);
-    // Chỉ phân tích threads cần thiết; không in toàn bộ dump định kỳ.
+    // Analyze only needed threads; do not print full dumps periodically.
     inspect(captureNano, infos);
     Thread.sleep(100);
 }
 ~~~
 
-**Đoạn trích**, `inspect` do ứng dụng định nghĩa. `System.nanoTime()` hữu ích cho đo **khoảng thời gian tương đối** trong một process, không thay UTC timestamp khi tương quan với nhiều services. Ba snapshots không phải “quy tắc 100 ms” cố định: chọn frequency theo SLA, latency, incident severity và overhead. Đừng lấy thread dumps hàng chục lần/giây ở production.
+**Snippet**, where `inspect` is application-defined. `System.nanoTime()` is useful for measuring **relative intervals** within one process, not as a substitute for UTC timestamps when correlating across services. Three snapshots at 100 ms is not a fixed "rule": choose frequency according to SLA, latency, incident severity, and overhead. Never take dozens of thread dumps per second in production.
 
-### 3.3. Chụp nhiều lần vẫn không đủ chứng minh deadlock
+### 3.3. Even Multiple Snapshots Do Not Automatically Prove Deadlock
 
-Nếu A giữ monitor 2 giây do query chậm, B có thể BLOCKED ở cả ba snapshots cách nhau 100 ms. Nhưng sau khi query xong, A nhả monitor và B tiếp tục. **Ngay cả “BLOCKED lặp lại” chỉ chứng minh contention đang kéo dài trong quan sát**, chưa chứng minh bế tắc vĩnh viễn. Cần kiểm tra cycle, tiến độ owner và dependencies.
+If A holds a monitor for 2 seconds because of a slow query, B may appear `BLOCKED` in all three snapshots spaced 100 ms apart. Yet once the query finishes, A releases the monitor and B proceeds. **Even "repeated `BLOCKED`" only proves contention persisted across observations**, not a permanent deadlock. Check for cycles, owner progress, and dependencies.
 
-### 3.4. Các snapshots không phải transaction toàn JVM
+### 3.4. Snapshots Are Not JVM-Wide Transactions
 
-Các threads có thể đổi trạng thái **trong lúc JVM lấy dump**. Không coi `ThreadInfo[]` là một ảnh chụp atomic trên tất cả threads tại cùng một nanosecond; các snapshots khác nhau là những bằng chứng gần thời điểm, chịu ảnh hưởng scheduling. Một owner ID hoặc stack frame biến mất giữa hai lần gọi có thể do thread kết thúc hoặc race chứ không phải do diagnostic API sai.
+Threads can change state **while the JVM is capturing the dump**. Do not treat `ThreadInfo[]` as an atomic snapshot of every thread at one exact nanosecond; consecutive snapshots are near-point-in-time evidence subject to scheduling. An owner ID or stack frame disappearing between two calls may result from thread termination or races rather than a buggy diagnostic API.
 
-## 4. Thu thập có căn cứ với ThreadMXBean
+## 4. Evidence-Based Collection with `ThreadMXBean`
 
-### 4.1. Lấy platform ThreadMXBean
+### 4.1. Obtaining the Platform `ThreadMXBean`
 
 ~~~java
 import java.lang.management.*;
@@ -180,21 +180,21 @@ import java.lang.management.*;
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
 ~~~
 
-Đây là **đoạn trích**. `ThreadMXBean` là MXBean của JVM có thể truy vấn qua platform MBeanServer nếu ứng dụng có JMX infrastructure. Không cần bật remote JMX để chẩn đoán local process.
+This is a **snippet**. `ThreadMXBean` is the JVM's MXBean queryable via the platform `MBeanServer` if the application uses JMX infrastructure. Remote JMX does not need to be enabled to diagnose a local process.
 
-### 4.2. getThreadInfo theo ID để quan sát đối tượng cụ thể
+### 4.2. `getThreadInfo` by ID for Specific Threads
 
 ~~~java
 long threadId = worker.getId();
 ThreadInfo thread = bean.getThreadInfo(threadId, 20);
 if (thread == null) {
-    // Worker đã kết thúc, không tồn tại, hoặc là virtual thread.
+    // Worker has terminated, does not exist, or is a virtual thread.
 }
 ~~~
 
-Đoạn trích, `worker` là platform Thread object cần theo dõi. Overload `getThreadInfo(long, int)` giới hạn stack depth, nhưng **không tự lấy owned-monitor và synchronizer arrays**. Để lấy ownership, dùng overload với flags.
+Snippet where `worker` is a platform `Thread` object to inspect. The `getThreadInfo(long, int)` overload bounds stack depth, but **does not retrieve owned-monitor and synchronizer arrays**. To get ownership, use an overload accepting boolean flags.
 
-### 4.3. Lấy stack + monitors + ownable synchronizers
+### 4.3. Fetching Stack + Monitors + Ownable Synchronizers
 
 ~~~java
 boolean monitors = bean.isObjectMonitorUsageSupported();
@@ -204,66 +204,66 @@ ThreadInfo[] selected = bean.getThreadInfo(
         new long[]{threadId}, monitors, synchronizers, 20);
 ~~~
 
-Đây là **đoạn trích Java 17+**. Kiểm tra hai capability flags trước khi yêu cầu. Nếu cần quan sát toàn bộ live platform threads:
+This is a **Java 17+ snippet**. Check both capability flags before requesting. If you need to observe all live platform threads:
 
 ~~~java
 ThreadInfo[] all = bean.dumpAllThreads(
         monitors, synchronizers, 20);
 ~~~
 
-**Phân biệt:** `getThreadInfo(ids,flags,maxDepth)` chỉ truy vấn IDs yêu cầu, `dumpAllThreads(flags,maxDepth)` lấy live platform threads mà JVM quản lý. Các overload ba/bốn tham số có `maxDepth` được bổ sung sau Java 6, hiện dùng được trên Java 17/26. `maxDepth` là số stack frames tối đa **cho mỗi thread**, không giới hạn số threads.
+**Distinction:** `getThreadInfo(ids, flags, maxDepth)` queries only the requested IDs, whereas `dumpAllThreads(flags, maxDepth)` captures all JVM-managed live platform threads. The three- and four-parameter overloads with `maxDepth` were added after Java 6 and work on Java 17/26. `maxDepth` is the maximum stack frames **per thread**, not a limit on thread count.
 
-### 4.4. Tại sao phải hỏi khả năng JVM?
+### 4.4. Why Query JVM Capabilities?
 
-Nếu `isObjectMonitorUsageSupported()==false` mà gọi `dumpAllThreads(true,false)`, hoặc `isSynchronizerUsageSupported()==false` mà gọi `dumpAllThreads(false,true)`, API có thể ném `UnsupportedOperationException`. Ghi capability trong báo cáo:
+If `isObjectMonitorUsageSupported() == false` and you call `dumpAllThreads(true, false)`, or `isSynchronizerUsageSupported() == false` and you call `dumpAllThreads(false, true)`, the API may throw `UnsupportedOperationException`. Record capabilities in your report:
 - `monitorsCollected=true/false`;
 - `synchronizersCollected=true/false`;
-- `unsupported` **khác** `zero locks`.
+- `unsupported` **differs from** `zero locks`.
 
-Khi flags false, mảng `getLockedMonitors()`/`getLockedSynchronizers()` rỗng theo yêu cầu dù thread có thể vẫn đang giữ khóa.
+When flags are `false`, `getLockedMonitors()`/`getLockedSynchronizers()` return empty arrays as requested even if threads still hold locks.
 
-### 4.5. Không dùng getAllThreadIds để suy toàn bộ app threads
+### 4.5. Never Use `getAllThreadIds` to Infer All App Threads
 
-`getAllThreadIds()` chỉ trả IDs của live **platform threads**, không bao gồm virtual threads Java 21+. Khi bạn lấy IDs rồi gọi `getThreadInfo(ids, ...)`, thread có thể kết thúc giữa hai thao tác, làm một số entries null. Do đó cần xử lý null thay vì cho rằng API lỗi.
+`getAllThreadIds()` returns IDs of live **platform threads** only, excluding Java 21+ virtual threads. When you fetch IDs and then call `getThreadInfo(ids, ...)`, threads can finish between the two steps, leaving some entries `null`. Handle `null` instead of assuming the API failed.
 
-## 5. ThreadInfo: ghép owner, lock và stack
+## 5. `ThreadInfo`: Combining Owner, Lock, and Stack
 
-`ThreadInfo` cung cấp nhiều tín hiệu hơn mỗi state:
+`ThreadInfo` offers far more signals than just state:
 
-| Method | Diễn giải | Giới hạn |
+| Method | Interpretation | Limitation |
 | --- | --- | --- |
-| `getThreadId()` | ID của platform thread | Chỉ trong process/lifecycle, không phải business ID |
-| `getThreadName()` | Tên thread | Có thể chứa dữ liệu nhạy cảm |
-| `getThreadState()` | Java state ở snapshot | Không phải verdict |
-| `getStackTrace()` | Đoạn stack tại thời điểm đọc | Có thể truncated |
-| `getLockInfo()` | Object lock mà thread đang chờ/park liên quan | Có thể null/owner không xác định |
-| `getLockOwnerId()` | ID owner theo JVM | `-1` nếu không xác định |
-| `getLockOwnerName()` | Tên owner nếu biết | Có thể null |
-| `getLockedMonitors()` | Monitors **thread đang giữ** | Yêu cầu flag & capability |
-| `getLockedSynchronizers()` | Ownable synchronizers **thread đang giữ** | Yêu cầu flag & capability |
-| `getBlockedCount()` | Tổng số lần thread bị BLOCKED để vào monitor | Không đo tổng thời gian |
-| `getBlockedTime()` | Thời gian BLOCKED tích lũy gần đúng (ms) khi enabled | `-1` khi monitoring disabled |
-| `getWaitedCount()` | Tổng số lần vào WAITING/TIMED_WAITING theo JVM | Không phải số lỗi |
-| `getWaitedTime()` | Thời gian WAITING/TIMED_WAITING tích lũy gần đúng (ms) | `-1` khi monitoring disabled |
+| `getThreadId()` | Platform thread ID | Process/lifecycle-scoped only; not a business ID |
+| `getThreadName()` | Thread name | May contain sensitive data |
+| `getThreadState()` | Java state at snapshot | Not a final verdict |
+| `getStackTrace()` | Stack slice at read time | May be truncated |
+| `getLockInfo()` | Lock object the thread is waiting/parked on | May be `null` or have unknown owner |
+| `getLockOwnerId()` | Owner ID per JVM | `-1` if unknown |
+| `getLockOwnerName()` | Owner name if known | May be `null` |
+| `getLockedMonitors()` | Monitors **held by the thread** | Requires flag & capability |
+| `getLockedSynchronizers()` | Ownable synchronizers **held by the thread** | Requires flag & capability |
+| `getBlockedCount()` | Total times thread became `BLOCKED` entering a monitor | Does not measure duration |
+| `getBlockedTime()` | Approximate cumulative `BLOCKED` time (ms) when enabled | `-1` when monitoring is disabled |
+| `getWaitedCount()` | Total times entered `WAITING`/`TIMED_WAITING` per JVM | Not an error count |
+| `getWaitedTime()` | Approximate cumulative `WAITING`/`TIMED_WAITING` time (ms) | `-1` when monitoring is disabled |
 
-### 5.1. Waiting lock khác locks đã giữ
+### 5.1. Waiting Lock vs. Held Locks
 
-Một thread B có thể chờ monitor M:
-- `B.getLockInfo()` nói **B đang chờ M**;
-- `B.getLockOwnerId()` là thread A nếu JVM xác định;
-- `A.getLockedMonitors()` có thể chứa **M** khi JVM hỗ trợ và đã yêu cầu.
-- `B.getLockedMonitors()` không cần chứa M, vì B chưa có lock đó.
+Thread B may wait on monitor M:
+- `B.getLockInfo()` says **B is waiting on M**;
+- `B.getLockOwnerId()` gives thread A if known to the JVM;
+- `A.getLockedMonitors()` can contain **M** when supported and requested;
+- `B.getLockedMonitors()` does not contain M because B has not acquired it yet.
 
-Ngược lại, một thread giữ `ReentrantLock` có thể có `LockInfo` trong `getLockedSynchronizers()`, còn thread chờ lock đó có thể đang `WAITING` do AQS/`LockSupport.park`. Không tìm mọi lock chỉ bằng `Thread.State.BLOCKED`.
+Conversely, a thread holding a `ReentrantLock` can have a `LockInfo` in `getLockedSynchronizers()`, while the thread waiting on that lock may be `WAITING` via AQS/`LockSupport.park`. Never search for locks solely by looking for `Thread.State.BLOCKED`.
 
-### 5.2. MonitorInfo vs LockInfo
+### 5.2. `MonitorInfo` vs. `LockInfo`
 
-- `MonitorInfo` cung cấp class, identityHashCode, `getLockedStackDepth()` và `getLockedStackFrame()`; nó mô tả nơi monitor đang được giữ, khi có thông tin.
-- `LockInfo` cung cấp class/identityHashCode cho locks; một ownable synchronizer như `ReentrantLock` có thể xuất hiện dưới **implementation class nội bộ** chứ không phải đúng tên `ReentrantLock`.
-- `identityHashCode` không phải địa chỉ memory, không đảm bảo unique toàn JVM, không phải ID bền vững giữa các snapshots/restarts. Kết hợp class name, thread owner và stack.
-- Không phải mọi java.util.concurrent primitive là ownable synchronizer: `Semaphore`, `CountDownLatch`, read lock và external DB locks không có cùng owner-model.
+- `MonitorInfo` provides class, `identityHashCode`, `getLockedStackDepth()`, and `getLockedStackFrame()`; it describes where a monitor is held, when available.
+- `LockInfo` provides class/`identityHashCode` for locks; an ownable synchronizer such as `ReentrantLock` may appear under an **internal implementation class** rather than literally `ReentrantLock`.
+- `identityHashCode` is not a memory address, not guaranteed JVM-wide unique, and not a persistent ID across snapshots/restarts. Combine class name, thread owner, and stack.
+- Not every `java.util.concurrent` primitive is an ownable synchronizer: `Semaphore`, `CountDownLatch`, read locks, and external DB locks do not share the same owner model.
 
-### 5.3. Đừng tự đảo ngược owner direction
+### 5.3. Never Invert Owner Direction
 
 ~~~text
 Thread B: state=BLOCKED, awaiting M, ownerId=A
@@ -272,78 +272,78 @@ Thread A: holds monitor M
 B ---> waits for M ---> held by A
 ~~~
 
-Đây là quan hệ đợi đơn hướng, **chưa là deadlock**. Deadlock cần một **chu trình** (ví dụ A đợi M2 do B giữ và B đợi M1 do A giữ), hoặc phép phát hiện chuyên dụng xác nhận cycle. Một owner đang chờ external I/O 30 giây có thể tạo lock convoy nghiêm trọng dù không có cycle nội JVM.
+This is a one-way waiting relationship, **not yet a deadlock**. A deadlock requires a **cycle** (e.g., A waits on M2 held by B and B waits on M1 held by A), or a dedicated detector confirming a cycle. An owner waiting 30 seconds on external I/O can cause a severe lock convoy without any in-JVM cycle.
 
-## 6. Đánh giá thời gian và tiến độ, không chỉ đếm trạng thái
+## 6. Evaluating Time and Progress, Not Just Counting States
 
-### 6.1. BlockedCount vs BlockedTime
+### 6.1. `BlockedCount` vs. `BlockedTime`
 
-`getBlockedCount()` là tổng **số lần vào trạng thái BLOCKED để lấy/re-enter monitor**. Nó không đo thời gian. Một thread có 1.000 lần blocked nhanh có thể tác động khác với 1 lần blocked 30 giây. Để xem thời gian, JVM có thể cung cấp `getBlockedTime()` khi **thread contention monitoring** được bật.
+`getBlockedCount()` is the total **number of times the thread entered `BLOCKED` to acquire/re-enter a monitor**. It does not measure duration. A thread with 1,000 brief blocks behaves very differently from 1 block lasting 30 seconds. To inspect duration, the JVM can provide `getBlockedTime()` when **thread contention monitoring** is enabled.
 
-Quan trọng: `getBlockedTime()` nói về **BLOCKED intrinsic monitor**, không phải một bộ đo **mọi** thời gian của `ReentrantLock`, network, DB, latch. `getWaitedTime()` đo thời gian WAITING/TIMED_WAITING theo Java definitions, không thể suy trực tiếp “nhiều waitedTime = bug”.
+Important: `getBlockedTime()` applies to **intrinsic monitor `BLOCKED`**, not a universal timer for **`ReentrantLock`, network, DB, or latches**. `getWaitedTime()` measures `WAITING`/`TIMED_WAITING` per Java definitions, and you cannot directly conclude "high `waitedTime` = bug".
 
-### 6.2. Contention monitoring là optional
+### 6.2. Contention Monitoring Is Optional
 
 ~~~java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
 boolean supported = bean.isThreadContentionMonitoringSupported();
 if (supported) {
     boolean enabled = bean.isThreadContentionMonitoringEnabled();
-    // Chỉ thay đổi enabled sau khi cân nhắc overhead/ownership.
+    // Only change enabled after assessing overhead and ownership.
 }
 ~~~
 
-Đây là đoạn trích. Contention monitoring có thể **disabled mặc định**, và bật có overhead tùy JVM. Không bật/tắt global JVM setting trong một API request chỉ để trả dashboard: đó là **shared state** có thể ảnh hưởng tools khác. Ví dụ runnable mục 9 bật/tắt trong **một tiến trình test riêng** và khôi phục cấu hình ban đầu ở finally.
+This is a snippet. Contention monitoring may be **disabled by default**, and enabling it carries JVM-dependent overhead. Never toggle a global JVM setting inside an API request just to populate a dashboard: it is **shared state** that affects other tools. The runnable example in Section 9 toggles it inside **an isolated test process** and restores the original configuration in `finally`.
 
-### 6.3. Khi disabled, -1 nghĩa là unavailable
+### 6.3. When Disabled, `-1` Means Unavailable
 
 ~~~java
 ThreadInfo info = bean.getThreadInfo(workerId);
 long blockedMs = info == null ? -1 : info.getBlockedTime();
 ~~~
 
-Đây là đoạn trích. Nếu `blockedMs==-1`, nó có thể do contention monitoring disabled; **không phải “thread bị block âm một mili giây”**. Khi có số `>=0`, đó là **số đo tích lũy gần đúng** kể từ lúc monitoring enabled/re-enabled, không phải khoảng chờ của **một lần** `BLOCKED` chắc chắn. Không trừ hai giá trị qua một lần reset/enable state mà coi là chính xác.
+This is a snippet. If `blockedMs == -1`, contention monitoring may be disabled; **it does not mean "blocked for negative one millisecond"**. When `>= 0`, it is an **approximate cumulative measurement** since monitoring was enabled/re-enabled, not necessarily the exact duration of **a single `BLOCKED` occurrence**. Never subtract two readings across a reset/enablement change and treat the result as exact.
 
-### 6.4. Muốn đo duration của một event, ưu tiên instrumentation rõ ràng
+### 6.4. To Measure One Event's Duration, Prefer Explicit Instrumentation
 
-Khi muốn biết thời gian một business operation chờ lock, có thể đo `System.nanoTime()` trước/sau acquisition (không log secrets) hoặc dùng JFR lock contention events. Đối với high throughput, lấy histogram/percentiles và sampling thích hợp. `ThreadInfo.getBlockedTime` hữu ích cho **thread-level aggregate evidence**, không thay transaction-level tracing.
+When you need to know how long a business operation waited for a lock, measure `System.nanoTime()` before/after acquisition (without logging secrets) or use JFR lock contention events. At high throughput, collect histograms/percentiles and appropriate sampling. `ThreadInfo.getBlockedTime` is helpful for **thread-level aggregate evidence**, not a replacement for transaction-level tracing.
 
-### 6.5. Quan sát task progress song song
+### 6.5. Observe Task Progress in Parallel
 
-Một thread BLOCKED trong hai snapshots nhưng các threads khác vẫn xử lý requests có thể chỉ phản ánh localized contention. Ngược lại, mọi requests không tiến triển, queue depth tăng, owner chờ I/O lâu và error rate tăng là tín hiệu incident nặng hơn.
+A thread `BLOCKED` across two snapshots while other threads keep processing requests may only reflect localized contention. Conversely, all requests stalling, growing queue depths, owners stuck in slow I/O, and rising error rates signal a more severe incident.
 
-Các metrics thường cần đối chiếu:
+Metrics commonly cross-checked:
 
-| Tín hiệu | Cách đọc |
+| Signal | How to interpret |
 | --- | --- |
-| Completed requests/second | Tăng hay giảm trong khoảng quan sát |
-| Queue depth và oldest task age | Có backlog tăng bền vững không |
-| Request latency p95/p99 | Khách hàng có bị ảnh hưởng không |
-| Lock wait/hold durations | Critical section có bất thường không |
-| Thread state distribution | Bao nhiêu threads đang BLOCKED/WAITING và thời gian |
-| Owner stack & external dependency | Owner đang xử lý logic hay đang đợi DB/I/O |
-| CPU, GC, safepoints, thread pool saturation | Có nguyên nhân khác ngoài lock không |
-| Retries và timeouts | Có tạo thêm thắt cổ chai không |
+| Completed requests/second | Rising or falling during the observation window |
+| Queue depth and oldest task age | Is the backlog growing steadily? |
+| Request latency p95/p99 | Are clients being impacted? |
+| Lock wait/hold durations | Are critical sections abnormally slow? |
+| Thread state distribution | How many threads are `BLOCKED`/`WAITING` and for how long? |
+| Owner stack & external dependency | Is the owner running logic or waiting on DB/I/O? |
+| CPU, GC, safepoints, thread pool saturation | Are there non-lock root causes? |
+| Retries and timeouts | Are they amplifying bottlenecks? |
 
-Mục tiêu không phải thu thập tất cả metrics bất kể chi phí, mà là **kiểm chứng giả thuyết**.
+The goal is not to collect every metric regardless of cost, but to **test hypotheses**.
 
-## 7. Java 17+ runnable: hai ảnh BLOCKED, nhưng không có deadlock
+## 7. Runnable Java 17+: Two `BLOCKED` Snapshots, Yet No Deadlock
 
-Chương trình `BlockedTimelineDemo.java` cố ý tạo một tình huống có thể **chẩn đoán sai từ một ảnh chụp**:
+`BlockedTimelineDemo.java` intentionally sets up a scenario that **could be misdiagnosed from a single snapshot**:
 
-- `owner-holding-monitor` giữ một object monitor bằng `synchronized` và đợi latch.
-- `waiting-to-enter-monitor` cố vào cùng monitor nên vào `BLOCKED`.
-- `waiting-for-latch` đợi một latch **không liên quan**, thường ở `WAITING` nhưng **không có lock owner**.
-- `independent-progress` vẫn tăng một counter để chứng minh JVM có việc khác tiếp tục tiến triển.
-- Main đợi trạng thái ổn định, lấy **hai `dumpAllThreads(...)` snapshots** cách nhau ~90 ms.
-- Hai snapshots cùng xác nhận monitor bị chặn và owner ID nhất quán; có tiến độ của independent worker.
-- `findDeadlockedThreads()`/`findMonitorDeadlockedThreads()` được dùng tùy capability, kiểm tra **các test threads này không thuộc chu trình deadlock**.
-- Finally nhả latches và join tất cả workers; blocked thread thực sự **kết thúc**.
-- Sau khi worker đã kết thúc, `getThreadInfo(id)` là `null`.
+- `owner-holding-monitor` holds an object monitor with `synchronized` and awaits a latch.
+- `waiting-to-enter-monitor` tries to enter the same monitor and becomes `BLOCKED`.
+- `waiting-for-latch` awaits an **unrelated** latch, staying in `WAITING` with **no lock owner**.
+- `independent-progress` keeps incrementing a counter to prove other JVM work is progressing.
+- `main` waits for stable states and captures **two `dumpAllThreads(...)` snapshots** spaced ~90 ms apart.
+- Both snapshots confirm the blocked monitor and consistent owner ID, alongside progress from the independent worker.
+- `findDeadlockedThreads()`/`findMonitorDeadlockedThreads()` run per capability, verifying **these test threads are not in a deadlock cycle**.
+- `finally` releases the latches and joins all workers; the blocked thread genuinely **terminates**.
+- After the worker finishes, `getThreadInfo(id)` returns `null`.
 
-**Bài học:** Dù thấy `BLOCKED` ở hai snapshots, kết quả thật là **contention có thời hạn**. Một snapshot đơn lẻ thậm chí không phân biệt được tình huống này với khóa bị giữ quá lâu.
+**Lesson:** Even seeing `BLOCKED` in two snapshots, the real truth is **time-bounded contention**. A single snapshot cannot even distinguish this from a permanently held lock.
 
-### 7.1. File BlockedTimelineDemo.java
+### 7.1. `BlockedTimelineDemo.java` File
 
 ~~~java
 import java.lang.management.*;
@@ -507,14 +507,14 @@ public final class BlockedTimelineDemo {
 }
 ~~~
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compiling and Running
 
 ~~~bash
 javac -encoding UTF-8 --release 17 BlockedTimelineDemo.java
 java BlockedTimelineDemo
 ~~~
 
-**Stdout chính xác** đã kiểm thử trên OpenJDK 24 với source/target Java 17:
+**Exact stdout** verified on OpenJDK 24 with Java 17 source/target:
 
 ~~~text
 blocked-samples=2
@@ -529,73 +529,73 @@ workers-finished=true
 tests=PASS
 ~~~
 
-### 7.3. Giải thích từng kết luận
+### 7.3. Explaining Each Conclusion
 
-`blocked-samples=2` cho biết cả hai lần thu thập đều bắt gặp B trong BLOCKED. `blocked-owner-consistent=true` và `blocked-monitor-consistent=true` chứng minh cùng đối tượng monitor và cùng owner tại hai thời điểm — **chưa chứng minh bế tắc**.
+`blocked-samples=2` indicates both captures caught B in `BLOCKED`. `blocked-owner-consistent=true` and `blocked-monitor-consistent=true` confirm the same monitor object and the same owner at two timestamps—**still not proving deadlock**.
 
-`independent-work-progress=true` cho thấy một worker khác vẫn tiến triển: ứng dụng không “đóng băng tất cả”. `unrelated-latch-waiting=true` chứng minh một WAITING không có lock owner không phải lỗi tự động. `scenario-deadlock-detected=false` chỉ áp dụng cho **những IDs của fixture**, không có nghĩa các threads khác trên JVM không thể deadlock.
+`independent-work-progress=true` shows another worker continued progressing: the application is not "completely frozen". `unrelated-latch-waiting=true` proves a `WAITING` thread without a lock owner is not automatically an error. `scenario-deadlock-detected=false` applies only to **the fixture's IDs** and does not mean other threads on the JVM cannot deadlock.
 
-Cuối cùng `blocked-after-release=TERMINATED` và `threadinfo-after-join-null=true` là bằng chứng quan trọng: khi owner nhả khóa, contender hoàn thành và thread không còn trong management registry. Nếu chỉ giữ snapshot đầu, bạn sẽ không thấy đoạn kết và có thể gắn nhãn incident sai.
+Finally, `blocked-after-release=TERMINATED` and `threadinfo-after-join-null=true` provide critical proof: once the owner released the lock, the contender finished and left the management registry. Keeping only the initial snapshot would miss the resolution and mislabel the incident.
 
-### 7.4. Vì sao dùng latches thay Thread.sleep cố định để giữ owner?
+### 7.4. Why Use Latches Instead of Fixed `Thread.sleep` to Hold the Owner?
 
-Một test dùng `Thread.sleep(1000)` trong synchronized có thể bị nhiễu vì scheduling, máy chạy chậm, GC hoặc flaky CI. Ở đây owner đợi `RELEASE`; main chủ động nhả trong finally nên **không tạo deadlock vĩnh viễn**. Các asserts `awaitState` và timeouts giúp xác nhận trạng thái trước khi thu thập. Đây là **fixture kiểm thử**, không phải cách thiết kế critical section cho production code.
+A test using `Thread.sleep(1000)` inside `synchronized` can suffer noise from scheduling, slow machines, GC, or flaky CI. Here the owner waits on `RELEASE`; `main` actively releases it in `finally`, so **no permanent deadlock is created**. The `awaitState` assertions and timeouts verify states before sampling. This is a **test fixture**, not how to design critical sections in production code.
 
-### 7.5. Những điều không thể kết luận từ demo
+### 7.5. What Cannot Be Concluded from the Demo
 
-- Không chứng minh ứng dụng production không có deadlock.
-- Không suy tất cả Java locks từ một `getLockInfo()`.
-- Không khẳng định hai snapshots đồng bộ tuyệt đối.
-- Không suy một owner giữ monitor 90ms là performance bug khi SLA khác nhau.
-- Không dùng progress của một independent worker để khẳng định mọi request đều healthy.
-- Không tự động terminate/interrupt owner khi thấy B BLOCKED.
+- Does not prove a production application is deadlock-free.
+- Does not infer all Java locks from a single `getLockInfo()`.
+- Does not claim two snapshots are strictly synchronized.
+- Does not treat an owner holding a monitor for 90 ms as a performance bug when SLAs differ.
+- Does not use one independent worker's progress to declare all requests healthy.
+- Does not automatically terminate/interrupt an owner when B is seen `BLOCKED`.
 
-## 8. So sánh kiểm thử: thiếu tiến độ, chờ hợp lệ và deadlock thật
+## 8. Diagnostic Comparison: Lack of Progress, Valid Waiting, and Real Deadlock
 
-Một hệ thống production cần phân biệt **tình huống trông tương tự nhưng có nguyên nhân khác**.
+A production system must distinguish **scenarios that look alike yet have different causes**.
 
-### 8.1. Cùng WAITING nhưng nguồn gốc khác
+### 8.1. Same `WAITING`, Different Origins
 
-| Thread stack/state | Khả năng giải thích | Bằng chứng tiếp theo |
+| Thread stack/state | Likely explanation | Follow-up evidence |
 | --- | --- | --- |
-| WAITING ở `CountDownLatch.await` | Đợi event/signal hợp lệ hoặc thiếu signal | Producer task đã chạy? deadline? |
-| WAITING ở `Thread.join` | Đợi thread khác kết thúc | Target thread còn làm việc hay đang bị chặn? |
-| WAITING ở `LockSupport.park` | AQS lock/condition/queue wait | `getLockInfo`, owner, queue length, progress |
-| TIMED_WAITING ở `Thread.sleep` | Retry backoff hoặc timer | Deadline, error rate, retry count |
-| BLOCKED tại `synchronized` | Chờ intrinsic monitor | Owner stack, hold time, lock ordering |
-| RUNNABLE trong loop | Busy work hoặc starvation | CPU/JFR sampling, throughput |
-| RUNNABLE trong native I/O | Có thể blocked tại OS/syscall | Socket timeouts, network traces |
+| `WAITING` at `CountDownLatch.await` | Validly awaiting event/signal or missing signal | Did producer task run? Deadline? |
+| `WAITING` at `Thread.join` | Waiting for another thread to finish | Is target thread still working or blocked? |
+| `WAITING` at `LockSupport.park` | AQS lock/condition/queue wait | `getLockInfo`, owner, queue length, progress |
+| `TIMED_WAITING` at `Thread.sleep` | Retry backoff or timer | Deadline, error rate, retry count |
+| `BLOCKED` at `synchronized` | Waiting on intrinsic monitor | Owner stack, hold time, lock ordering |
+| `RUNNABLE` in loop | Busy work or starvation | CPU/JFR sampling, throughput |
+| `RUNNABLE` in native I/O | May be blocked at OS/syscall | Socket timeouts, network traces |
 
-### 8.2. Một owner đang xử lý I/O không phải là monitor deadlock cycle
+### 8.2. An Owner Performing I/O Is Not a Monitor Deadlock Cycle
 
-Ví dụ A giữ monitor trong khi gọi remote service chậm; B chờ monitor do A giữ. `findDeadlockedThreads()` có thể trả null vì **không có cycle giữa Java locks**, nhưng B vẫn bị ảnh hưởng nhiều giây. Root cause là **critical section chứa blocking I/O**. Cách sửa là rút ngắn critical section, bỏ network I/O ra ngoài monitor nếu consistency cho phép, dùng concurrency design phù hợp hoặc timeouts/bulkheads/circuit breakers. Không coi “deadlock detector trả null” là trạng thái OK.
+For instance, A holds a monitor while calling a slow remote service; B waits on the monitor held by A. `findDeadlockedThreads()` may return `null` because **there is no cycle among Java locks**, yet B is still impacted for seconds. The root cause is **blocking I/O inside a critical section**. The fix is shrinking the critical section, moving network I/O outside the monitor when consistency permits, using proper concurrency design, or adding timeouts/bulkheads/circuit breakers. Never treat "deadlock detector returned `null`" as "all OK".
 
-### 8.3. Thread pool starvation
+### 8.3. Thread Pool Starvation
 
-Nếu mọi worker threads đều đợi futures mà không còn worker chạy tasks cần thiết để hoàn tất futures, hệ thống có thể đứng dù **không có Java monitor owner-cycle**. Điều tra executor queue length, active counts, task dependencies, thread pool size và work-stealing scheduling; không suy ra hết từ một Thread.State.
+If every worker thread waits on futures with no workers left to run the tasks required to complete those futures, the system can stall even **without any Java monitor owner-cycle**. Investigate executor queue length, active counts, task dependencies, thread pool size, and work-stealing scheduling; never rely on a single `Thread.State`.
 
-### 8.4. Application-level queues và database locks
+### 8.4. Application-Level Queues and Database Locks
 
-Java `ThreadMXBean` không biết owner của database row lock, distributed mutex, Redis lock, external API rate limiter hoặc network infrastructure. Nếu các threads WAITING/BLOCKED liên quan tài nguyên ngoài JVM, phải sử dụng database diagnostics, traces và service logs tương ứng. `getLockOwnerId()==-1` **không phủ định** các phụ thuộc này.
+Java `ThreadMXBean` knows nothing about the owner of a database row lock, distributed mutex, Redis lock, external API rate limiter, or network infrastructure. If `WAITING`/`BLOCKED` threads involve out-of-JVM resources, consult database diagnostics, traces, and service logs. `getLockOwnerId() == -1` **does not rule out** these dependencies.
 
-## 9. Java 17+ runnable: blocked count khác blocked time
+## 9. Runnable Java 17+: `blockedCount` vs. `blockedTime`
 
-Chương trình `ContentionMetricsDemo.java` minh họa sự khác biệt giữa:
-- **`getBlockedCount()`**: số lần thread bị BLOCKED để vào monitor;
-- **`getBlockedTime()`**: thời gian blocked tích lũy gần đúng **chỉ khi contention monitoring enabled**.
+`ContentionMetricsDemo.java` illustrates the difference between:
+- **`getBlockedCount()`**: number of times a thread became `BLOCKED` trying to enter a monitor;
+- **`getBlockedTime()`**: approximate cumulative blocked duration **only when contention monitoring is enabled**.
 
-Trong một JVM test độc lập, chương trình:
-1. Kiểm tra `isThreadContentionMonitoringSupported()`.
-2. Ghi trạng thái ban đầu `isThreadContentionMonitoringEnabled()`.
-3. Nếu hỗ trợ, **tạm tắt** monitoring, tạo owner giữ monitor và contender bị BLOCKED.
-4. `getBlockedCount()` của contender phải dương. Với monitoring disabled, `getBlockedTime()==-1`.
-5. Nếu hỗ trợ, **bật** monitoring và giữ blocked thread thêm thời gian ngắn.
-6. Xác minh `getBlockedTime()>=0` khi enabled, owner ID vẫn đúng.
-7. Trong finally, nhả owner, join workers và **khôi phục trạng thái monitoring ban đầu**.
+Inside an isolated test JVM, the program:
+1. Checks `isThreadContentionMonitoringSupported()`.
+2. Saves the initial `isThreadContentionMonitoringEnabled()` state.
+3. If supported, **temporarily disables** monitoring, spawns an owner holding the monitor and a `BLOCKED` contender.
+4. Contender's `getBlockedCount()` must be positive. With monitoring disabled, `getBlockedTime() == -1`.
+5. If supported, **enables** monitoring and holds the blocked thread slightly longer.
+6. Verifies `getBlockedTime() >= 0` when enabled, with the owner ID still matching.
+7. In `finally`, releases the owner, joins workers, and **restores the original monitoring state**.
 
-**Chỉ dùng thao tác bật/tắt contention monitoring trong chương trình độc lập này.** Trong production/shared JVM, việc đổi global management setting có thể có overhead và làm nhiễu metrics của tools khác.
+**Only toggle contention monitoring inside this standalone program.** In production or shared JVMs, mutating global management settings adds overhead and skews metrics for other tools.
 
-### 9.1. File ContentionMetricsDemo.java
+### 9.1. `ContentionMetricsDemo.java` File
 
 ~~~java
 import java.lang.management.*;
@@ -692,14 +692,14 @@ public final class ContentionMetricsDemo {
 }
 ~~~
 
-### 9.2. Biên dịch và chạy
+### 9.2. Compiling and Running
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ContentionMetricsDemo.java
 java ContentionMetricsDemo
 ~~~
 
-**Stdout chính xác** trên OpenJDK 24 (trên đó contention monitoring supported):
+**Exact stdout** on OpenJDK 24 (where contention monitoring is supported):
 
 ~~~text
 contention-supported=true
@@ -712,29 +712,29 @@ workers-finished=true
 tests=PASS
 ~~~
 
-### 9.3. Vì sao blockedTime không phải một đồng hồ chính xác cho mỗi lần block?
+### 9.3. Why Is `blockedTime` Not a Precise Stopwatch for Each Block?
 
-`getBlockedTime()` là số **approximate accumulated milliseconds** mà thread ở BLOCKED **từ khi contention monitoring được bật**. JVM có thể dùng timer với độ phân giải khác nhau và reset accumulated metrics khi monitoring re-enabled. Vì vậy:
-- `-1` là unavailable, không phải số thời gian âm hợp lệ;
-- `0` khi enabled không nhất thiết nghĩa “không có contention”, có thể làm tròn;
-- Không so sánh số trước và sau một lần disable/re-enable như một delta liên tục;
-- Không hứa timing chính xác nano giây;
-- Không coi blockedTime là thời gian `ReentrantLock.lock()` hoặc DB/network wait;
-- Để điều tra một request, dùng event-level instrumentation/JFR/trace spans khi phù hợp.
+`getBlockedTime()` is the **approximate accumulated milliseconds** the thread spent in `BLOCKED` **since contention monitoring was enabled**. The JVM may use timers of varying granularity and resets accumulated metrics when monitoring is re-enabled. Therefore:
+- `-1` means unavailable, not a valid negative duration;
+- `0` when enabled does not strictly mean "zero contention"—it may be rounded;
+- Do not compare numbers before and after a disable/re-enable cycle as a continuous delta;
+- Do not expect nanosecond timing accuracy;
+- Do not treat `blockedTime` as `ReentrantLock.lock()` or DB/network wait duration;
+- To investigate an individual request, use event-level instrumentation, JFR, or trace spans where appropriate.
 
-### 9.4. Chương trình là fixture, không phải agent production
+### 9.4. The Program Is a Fixture, Not a Production Agent
 
-Contender chỉ chờ một monitor test, không đo business throughput. Chương trình thay đổi global contention monitoring nhưng khôi phục trong finally; trong hệ thống thực, việc bật/tắt cần ownership rõ, permission, rollout và observability cost assessment.
+The contender waits solely on a test monitor and does not measure business throughput. The program mutates global contention monitoring and restores it in `finally`; in real systems, enabling/disabling requires clear ownership, permissions, rollout controls, and observability cost assessments.
 
-## 10. Kiểm tra deadlock có cơ sở
+## 10. Grounded Deadlock Checks
 
-### 10.1. Deadlock đòi chu trình phụ thuộc
+### 10.1. Deadlock Requires a Dependency Cycle
 
-Một deadlock kiểu monitor điển hình:
+A typical monitor deadlock:
 
 ~~~text
-Thread A: giữ monitor X -> chờ monitor Y
-Thread B: giữ monitor Y -> chờ monitor X
+Thread A: holds monitor X -> waits for monitor Y
+Thread B: holds monitor Y -> waits for monitor X
 
        A waits on Y (owned by B)
        B waits on X (owned by A)
@@ -742,9 +742,9 @@ Thread B: giữ monitor Y -> chờ monitor X
        A ---> B ---> A  (cycle)
 ~~~
 
-Hai threads `BLOCKED` tự nó chưa tạo cycle; cần xác nhận **ai đợi khóa nào và owner là ai**. Một owner đợi DB 30 giây có thể không tạo cycle nội JVM mà vẫn gây incident lớn.
+Two `BLOCKED` threads alone do not form a cycle; verify **who waits on which lock and who owns it**. An owner waiting 30 seconds on a DB creates no in-JVM cycle yet can still trigger a major incident.
 
-### 10.2. Hai API deadlock detection hiện hành
+### 10.2. Two Current Deadlock Detection APIs
 
 ~~~java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
@@ -756,148 +756,148 @@ long[] allSupportedCycles = syncUsageSupported
         : null;
 ~~~
 
-**Đoạn trích**. `findMonitorDeadlockedThreads` tìm **monitor-only cycles**. `findDeadlockedThreads` tìm **monitor + ownable synchronizer cycles** nếu JVM hỗ trợ synchronizer usage; nó có thể ném UnsupportedOperationException nếu không hỗ trợ. Nếu bạn dùng nhánh null vì unsupported, phải ghi trạng thái **"not supported"**, không coi đó là “không tìm thấy deadlock”.
+**Snippet**. `findMonitorDeadlockedThreads` finds **monitor-only cycles**. `findDeadlockedThreads` finds **monitor + ownable synchronizer cycles** if the JVM supports synchronizer usage; it can throw `UnsupportedOperationException` when unsupported. If your fallback sets `null` when unsupported, record the status as **"not supported"**, never "no deadlock found".
 
-### 10.3. Giới hạn của phương pháp
+### 10.3. Limitations of the Approach
 
-Cả hai methods chỉ hỗ trợ **platform threads** và các loại lock theo API. Chúng không phát hiện:
-- chu trình có virtual threads;
-- deadlock ở database/distributed locks;
-- thread pool starvation không có monitor owner cycle;
-- chờ `CountDownLatch` không ai countDown;
-- network I/O treo;
-- application-level state-machine/livelock.
+Both methods support **platform threads** and the API-covered lock types only. They do not detect:
+- cycles involving virtual threads;
+- deadlocks in database or distributed locks;
+- thread pool starvation lacking a monitor owner cycle;
+- waiting on a `CountDownLatch` nobody counts down;
+- hung network I/O;
+- application-level state-machine livelocks.
 
-Vì vậy `findDeadlockedThreads()==null` chỉ có nghĩa **không tìm thấy deadlock theo phạm vi detector tại thời điểm đó**, không phải “mọi thứ OK”.
+Hence `findDeadlockedThreads() == null` only means **no deadlock within the detector's scope was found at that instant**, not "everything is OK".
 
-### 10.4. Không thử tạo permanent deadlock trong unit test chính
+### 10.4. Do Not Create Permanent Deadlocks in Main Unit Tests
 
-Hai non-daemon threads deadlock vĩnh viễn có thể khiến CI/JVM không kết thúc. Ví dụ `BlockedTimelineDemo` đã dùng latches + finally để **mô phỏng contention rồi dọn sạch**. Nếu cần kiểm thử detector thật, chạy trong tiến trình cô lập với timeout và cơ chế tự terminate tiến trình sau kiểm thử; không tạo permanent deadlock trong service/shared test runner.
+Two permanently deadlocked non-daemon threads can keep CI or the JVM from exiting. `BlockedTimelineDemo` used latches + `finally` to **simulate contention and clean up cleanly**. If you need to test the real detector, run it in an isolated process with a timeout and automatic process termination after the test; never create permanent deadlocks in a service or shared test runner.
 
-## 11. Virtual threads Java 21+: cái không có trong ThreadMXBean
+## 11. Java 21+ Virtual Threads: What Is Missing from `ThreadMXBean`
 
-Java 21 đưa **virtual threads** vào Java chính thức. Theo Javadoc Java SE 26, `ThreadMXBean` chỉ quản lý **platform threads**:
+Java 21 introduced **virtual threads** as a standard feature. Per Java SE 26 Javadoc, `ThreadMXBean` manages **platform threads** only:
 
-- `dumpAllThreads(...)` không liệt kê virtual threads đang sống;
-- `getAllThreadIds()` không bao gồm virtual-thread IDs;
-- `getThreadInfo(virtualId)` trả `null` ngay cả khi virtual thread đang sống;
-- `getThreadCount()` không phải tổng số mọi platform+virtual threads;
-- deadlock detection của ThreadMXBean không phát hiện cycles chứa virtual threads.
+- `dumpAllThreads(...)` does not list live virtual threads;
+- `getAllThreadIds()` excludes virtual-thread IDs;
+- `getThreadInfo(virtualId)` returns `null` even while the virtual thread is alive;
+- `getThreadCount()` is not the total of all platform + virtual threads;
+- `ThreadMXBean` deadlock detection does not detect cycles containing virtual threads.
 
-**Không dùng ThreadMXBean như duy nhất nguồn quan sát** cho application có virtual threads. Một sự cố treo do các virtual tasks có thể **vắng mặt** trong dump của ThreadMXBean.
+**Never use `ThreadMXBean` as the sole observation source** for an application with virtual threads. A hang involving virtual tasks can be **completely absent** from a `ThreadMXBean` dump.
 
-### 11.1. jcmd Thread.dump_to_file cho cả platform và virtual threads
+### 11.1. `jcmd Thread.dump_to_file` for Both Platform and Virtual Threads
 
-JDK hiện đại cung cấp:
+Modern JDKs provide:
 
 ~~~bash
 jcmd <pid> Thread.dump_to_file -format=text threads.txt
 jcmd <pid> Thread.dump_to_file -format=json threads.json
 ~~~
 
-Đây là **lệnh minh họa**, thay `<pid>` bằng PID process được cấp quyền, file path phù hợp và chú ý output có thể lớn. Tài liệu Oracle Java SE 26 nói `Thread.dump_to_file` chứa cả platform và virtual threads, timestamps và khóa liên quan, nhưng **không tạo ảnh chụp stop-the-world nhất quán**, và **không tự chạy deadlock detection**. Điều đó khác `ThreadMXBean` về scope và semantics.
+These are **illustrative commands**—replace `<pid>` with an authorized process PID, use an appropriate file path, and note the output can be large. Oracle Java SE 26 documentation states `Thread.dump_to_file` contains both platform and virtual threads, timestamps, and related locks, yet **does not create a consistent stop-the-world snapshot** and **does not run deadlock detection**. That differs from `ThreadMXBean` in both scope and semantics.
 
-**Tránh dùng `-format=plain` nếu JDK target yêu cầu `text` theo cú pháp docs hiện hành**; theo Oracle Java SE 26 lệnh hỗ trợ `-format=text` và `-format=json`.
+**Avoid using `-format=plain` if your target JDK syntax requires `text` per current docs**; per Oracle Java SE 26, the command supports `-format=text` and `-format=json`.
 
-### 11.2. JFR: xem điều gì xảy ra qua thời gian
+### 11.2. JFR: Seeing What Happens Over Time
 
-**Java Flight Recorder** cung cấp các events liên quan lock contention, monitor enter, thread park, CPU scheduling, virtual-thread events và nhiều yếu tố khác tùy JDK/configuration. Nó hữu ích khi muốn trả lời:
-- Có bao nhiêu lần chờ monitor kéo dài quá ngưỡng?
-- Những stacks nào lặp lại?
-- Owner mất bao lâu, có I/O/GC liên quan?
-- Vấn đề tái diễn theo traffic/time window nào?
-- Trạng thái chung khác nhau giữa platform và virtual tasks ra sao?
+**Java Flight Recorder** provides events for lock contention, monitor enter, thread park, CPU scheduling, virtual-thread events, and more depending on JDK/configuration. It helps answer:
+- How many monitor waits exceeded a threshold?
+- Which stacks repeat?
+- How long did the owner hold the lock, and were I/O or GC involved?
+- During which traffic/time windows did the issue recur?
+- How did general behavior differ between platform and virtual tasks?
 
-Không bật mọi high-volume events vô giới hạn: đặt thresholds, recording duration, max age/size, access control và redaction policy.
+Never enable all high-volume events unboundedly: configure thresholds, recording duration, max age/size, access controls, and redaction policies.
 
-### 11.3. Thread.print không tương đương dump_to_file
+### 11.3. `Thread.print` Is Not Equivalent to `dump_to_file`
 
-`jcmd <pid> Thread.print -l` trên HotSpot có behavior khác với `Thread.dump_to_file` về phần virtual threads (có thể hiển thị mounted virtual threads). Khi yêu cầu toàn bộ virtual threads, dùng đúng công cụ/command theo JDK đang chạy; không suy rằng mọi lệnh “thread dump” giống nhau. Cũng không tự dựa vào JVM thread count từ một exporter nếu exporter chỉ truy cập ThreadMXBean.
+`jcmd <pid> Thread.print -l` on HotSpot differs from `Thread.dump_to_file` regarding virtual threads (it can show mounted virtual threads). When all virtual threads are needed, choose the right tool/command for your JDK; never assume all "thread dump" commands behave identically. Likewise, never rely on a JVM thread count from an exporter if that exporter only queries `ThreadMXBean`.
 
-## 12. Quy trình chẩn đoán theo nhiều bằng chứng
+## 12. Multi-Evidence Diagnostic Workflow
 
-Đây là workflow thực tế, không yêu cầu dừng toàn JVM hoặc thay đổi đồng bộ runtime:
+This is a practical workflow that requires no whole-JVM pause or runtime synchronization edits:
 
-### Bước 1. Xác định triệu chứng theo người dùng
+### Step 1. Identify User-Facing Symptoms
 
-Ghi nhận:
-- thời điểm, service/instance/JDK version;
-- endpoint/operation đang bị chậm hoặc timeout;
-- mức độ ảnh hưởng: tỉ lệ requests chậm, queue depth, throughput, error rate;
-- có deploy/config/GC/traffic change gần đó không.
+Record:
+- timestamp, service/instance/JDK version;
+- endpoint/operation experiencing slowdowns or timeouts;
+- blast radius: fraction of slow requests, queue depth, throughput, error rate;
+- any recent deployments, config changes, GC activity, or traffic shifts.
 
-Nếu không có ảnh hưởng thực tế, một thread đang WAITING trong idle worker pool có thể là bình thường.
+Without real impact, a thread `WAITING` in an idle worker pool may be completely normal.
 
-### Bước 2. Lấy snapshot có kiểm soát
+### Step 2. Capture Bounded Snapshots
 
-Dùng ThreadMXBean đối với platform threads, giới hạn `maxDepth` và output. Kiểm tra monitor/synchronizer capabilities trước. Với Java 21+ có virtual threads, nếu phải quan sát chúng thì dùng `jcmd Thread.dump_to_file`/JFR phù hợp.
+Use `ThreadMXBean` for platform threads, bounding `maxDepth` and output size. Check monitor/synchronizer capabilities first. On Java 21+ with virtual threads, use `jcmd Thread.dump_to_file`/JFR appropriately if virtual threads must be observed.
 
-### Bước 3. Lập bản đồ waiting chain
+### Step 3. Map the Waiting Chain
 
-Với mỗi thread đáng ngờ:
-- state tại snapshot;
+For each suspicious thread:
+- state at snapshot time;
 - stack trace;
 - lock object class/identity;
-- owner ID/name nếu có;
-- ownable locks và object monitors owner đang giữ;
-- blocked/wait counters/time nếu hỗ trợ;
-- link với business task/trace nếu an toàn.
+- owner ID/name if available;
+- ownable locks and object monitors held by the owner;
+- blocked/waited counters/times if supported;
+- correlation with business task/trace when safe.
 
-### Bước 4. Lặp lại khi sự cố vẫn xảy ra
+### Step 4. Repeat While the Issue Persists
 
-Thu snapshot tiếp theo có timestamp, so **cùng thread ID và lock identity/owner**. Ghi tiến độ task/owner và changes, không chỉ so số BLOCKED. Thời gian giữa snapshots phải phù hợp service latency budget và quota.
+Capture a follow-up snapshot with a timestamp, matching **the same thread ID and lock identity/owner**. Record task/owner progress and changes rather than merely counting `BLOCKED`. Spacing between snapshots must respect service latency budgets and quotas.
 
-### Bước 5. Kiểm tra cycle riêng biệt
+### Step 5. Check Cycles Separately
 
-Gọi deadlock detector theo đúng capability. Nếu có cycles, đối chiếu lock ownership/stack để xác định root cause. Nếu không có, vẫn đánh giá long critical section, I/O chậm, starvation, application dependencies và virtual threads.
+Invoke the deadlock detector according to capabilities. If cycles appear, cross-check lock ownership/stacks to find the root cause. If none appear, still evaluate long critical sections, slow I/O, starvation, application dependencies, and virtual threads.
 
-### Bước 6. Đánh giá nguyên nhân và sửa thiết kế
+### Step 6. Evaluate Root Cause and Fix the Design
 
-Các hướng sửa có thể là:
-- rút ngắn synchronized blocks;
-- không giữ Java lock qua network/database blocking I/O nếu business consistency cho phép;
-- thống nhất lock acquisition ordering;
-- dùng lock timeouts/cancellation và đúng finally;
-- giảm shared mutable state;
-- sửa thread pool starvation/Future dependencies;
-- tune queue/backpressure và external service timeouts;
-- quan sát bằng JFR/tracing thay vì aggressive polling.
+Possible fixes include:
+- shortening `synchronized` blocks;
+- avoiding holding Java locks across blocking network/database I/O if business consistency permits;
+- standardizing lock acquisition order;
+- using lock timeouts/cancellation and proper `finally` blocks;
+- reducing shared mutable state;
+- resolving thread pool starvation / `Future` dependencies;
+- tuning queues/backpressure and external service timeouts;
+- observing via JFR/tracing rather than aggressive polling.
 
-### Bước 7. Kiểm chứng sau sửa
+### Step 7. Verify After Fixing
 
-Không chỉ xác nhận “không có BLOCKED ở một snapshot”; cần chứng minh:
-- requests hoàn tất đúng;
-- throughput/latency/error rate hồi phục;
-- không còn waiting chain kéo dài bất thường;
-- deadlock detector không báo chu trình thuộc phạm vi đã kiểm tra;
-- áp lực CPU/GC/queue/locks không tạo regression;
-- logic business/concurrency vẫn đúng qua integration/stress tests.
+Do not stop at "no `BLOCKED` in one snapshot"; verify:
+- requests complete properly;
+- throughput, latency, and error rates recover;
+- no abnormally prolonged waiting chains remain;
+- the deadlock detector reports no cycles within its checked scope;
+- CPU/GC/queue/lock pressures show no regressions;
+- business and concurrency logic hold under integration/stress tests.
 
-## 13. Security và hiệu năng của diagnostic tooling
+## 13. Security and Performance of Diagnostic Tooling
 
-### 13.1. Thread dumps có thể tiết lộ dữ liệu nội bộ
+### 13.1. Thread Dumps Can Expose Internal Data
 
-Stack traces, thread names và lock class names có thể chứa internal package names, tenant/user IDs do app tự đặt trong thread names, stack traces, infrastructure paths. Không trả raw dumps qua public HTTP endpoint hoặc lưu vào tickets/logs không kiểm soát.
+Stack traces, thread names, and lock class names can reveal internal package names, app-injected tenant/user IDs in thread names, and infrastructure paths. Never return raw dumps over public HTTP endpoints or paste them into uncontrolled tickets/logs.
 
-Nên có:
-- authentication, admin-only authorization;
-- audit trail cho diagnostic operation;
-- quotas về tần suất, size, stack depth, thời hạn lưu;
-- redaction/handling nhạy cảm;
-- retention và xóa tệp đúng policy;
-- giới hạn quyền chạy `jcmd`/JFR trên host/container.
+Implement:
+- authentication and admin-only authorization;
+- audit trails for diagnostic actions;
+- quotas on frequency, size, stack depth, and retention;
+- redaction/handling of sensitive data;
+- retention and deletion per policy;
+- host/container permission controls on running `jcmd`/JFR.
 
-### 13.2. Chi phí snapshot không bằng 0
+### 13.2. Snapshot Cost Is Not Zero
 
-Các calls `dumpAllThreads` và `findDeadlockedThreads` dành cho troubleshooting, có thể tốn tài nguyên khi process có nhiều platform threads. Một JVM chạy hàng nghìn platform threads với stack deep và lock info có thể sinh lượng dữ liệu lớn. Không bật “dump every second” chỉ vì metric hiển thị đẹp.
+`dumpAllThreads` and `findDeadlockedThreads` are meant for troubleshooting and can consume notable resources when processes have many platform threads. A JVM running thousands of platform threads with deep stacks and lock info can generate massive payloads. Never enable "dump every second" just to make a dashboard chart look pretty.
 
-### 13.3. Không điều khiển synchronization từ snapshot
+### 13.3. Never Drive Synchronization from Snapshots
 
-`ThreadInfo` có thể đã lỗi thời ngay khi trả về. Đừng dùng owner ID để gọi `Thread.stop()`/`Thread.suspend()`, tự unlock object của thread khác hay can thiệp dữ liệu theo một dự đoán từ dump. Những kỹ thuật điều khiển luồng nguy hiểm/legacy không phải giải pháp. Sửa root cause concurrency, cancellation và timeouts đúng contract.
+`ThreadInfo` may be stale the moment it returns. Never use an owner ID to call `Thread.stop()`/`Thread.suspend()`, attempt to unlock another thread's object, or mutate state based on an assumption from a dump. Dangerous/legacy thread manipulation is not a solution. Fix the concurrency root cause, cancellation, and timeouts properly.
 
-### 13.4. Đánh dấu scope của báo cáo
+### 13.4. Mark the Report's Scope Clearly
 
-Một báo cáo chuyên nghiệp nên ghi rõ:
+A professional report should state:
 
 ~~~text
 timestampUtc=...
@@ -917,209 +917,209 @@ virtualThreadsIncluded=false
 dataSensitivity=admin-only
 ~~~
 
-Đây là **mẫu schema**, không phải stdout Java demo. `true/false` phải được đọc từ JVM thực tế; không invent dữ liệu production. Với `jcmd Thread.dump_to_file`, đổi `captureSource/threadScope/deadlockDetectionScope` theo công cụ đó thay vì dùng metadata của ThreadMXBean.
+This is a **schema template**, not Java demo stdout. `true/false` values must be read from the live JVM; never fabricate production metadata. With `jcmd Thread.dump_to_file`, adjust `captureSource`/`threadScope`/`deadlockDetectionScope` to reflect that tool instead of `ThreadMXBean` metadata.
 
-## 14. Những lỗi chẩn đoán phổ biến
+## 14. Common Diagnostic Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm tốt hơn |
+| Mistake | Why it is dangerous | Better approach |
 | --- | --- | --- |
-| Thấy một BLOCKED rồi kết luận deadlock | Contention ngắn cũng tạo BLOCKED | Nhiều snapshots, owner cycle, progress |
-| Thấy WAITING rồi kết luận app treo | Idle worker/latch/queue là chờ bình thường | Traces, backlog, deadlines |
-| Thấy RUNNABLE rồi kết luận có tiến độ | Có thể busy loop/native I/O | CPU/JFR và request completion |
-| Chụp mỗi snapshot không timestamp | Không biết có kéo dài không | Timestamp và spacing |
-| Chụp ba snapshots rồi tự kết luận deadlock | Lock hold dài không nhất thiết cycle | findDeadlockedThreads và owner chain |
-| Chỉ xem blocked thread, bỏ qua owner | Không thấy nguyên nhân giữ khóa | Xem owner stack/lock set |
-| Lấy getLockedMonitors của blocked thread để tìm lock đang chờ | Đó là locks thread đang giữ | Dùng getLockInfo của waiter |
-| Chỉ nhìn state BLOCKED để tìm ReentrantLock contention | AQS waiter thường WAITING | Dùng LockInfo/owners + stack |
-| Dựa identityHashCode như global unique ID | Không bảo đảm unique/stable | Correlate process+class+time |
-| Dùng getBlockedCount như duration | Count là số lần, không phải ms | getBlockedTime nếu enabled, traces |
-| Hiểu blockedTime=-1 là -1 ms | Đó là unavailable khi disabled | Đánh dấu N/A |
-| Đọc getBlockedTime như ReentrantLock wait time | Chỉ monitor BLOCKED time | JFR/instrumentation cho AQS |
-| Bật/tắt contention monitoring ở mỗi request | Global state, overhead, reset | Ownership/config change rõ |
-| Dùng findDeadlockedThreads()==null để tuyên bố healthy | Detector không thấy DB/latch/starvation | Kết hợp nhiều nguồn |
-| Gọi findDeadlockedThreads khi synchronizer unsupported | Có thể UnsupportedOperationException | Check capability và report N/A |
-| Coi ThreadMXBean là tất cả threads Java 21+ | Không có virtual threads | jcmd/JFR |
-| getThreadInfo(vtId)==null nên kết luận thread đã chết | Virtual thread bị loại khỏi API | Virtual-aware diagnostics |
-| Dùng jcmd dump như atomic snapshot tuyệt đối | Dump mới không nhất quán stop-the-world | Timestamps + correlation |
-| Bật public endpoint trả full stack | Tiết lộ cấu trúc/sensitive names | Admin-only, redaction |
-| Dump liên tục không quota | Allocation/latency overhead | Triggered/rate-limited capture |
-| Dùng Thread.stop để “giải deadlock” | Không an toàn/legacy | Sửa lock ordering và cancellation |
-| Giữ DB/network calls bên trong synchronized | Gây lock convoy | Giảm critical section |
-| Không phân biệt test fixture và production code | Latches fixture cố giữ monitor | Chỉ dùng trong test riêng |
-| Thấy ownerId=-1 rồi khẳng định không có dependency | Latch/DB/owner unknown | App traces và external diagnostics |
-| Trộn uptime/system clock với nanoTime | Sai elapsed-time computation | Wall timestamp + monotonic duration riêng |
-| Query global platform thread count để tính virtual tasks | Virtual excluded | Tool/counters virtual-aware |
+| Seeing one `BLOCKED` and concluding deadlock | Brief contention also causes `BLOCKED` | Multiple snapshots, owner cycle, progress |
+| Seeing `WAITING` and concluding app hung | Idle workers/latches/queues wait normally | Traces, backlog, deadlines |
+| Seeing `RUNNABLE` and concluding progress | Could be a busy loop or native I/O | CPU/JFR and request completion |
+| Capturing snapshots without timestamps | Cannot tell whether it is prolonged | Record timestamps and spacing |
+| Seeing three snapshots and assuming deadlock | Long lock holds need not involve a cycle | `findDeadlockedThreads` and owner chain |
+| Looking only at the blocked thread, ignoring the owner | Misses why the lock is held | Inspect owner stack and held locks |
+| Reading `getLockedMonitors` of blocked thread to find waited lock | Those are locks currently held | Use waiter's `getLockInfo` |
+| Looking only for `BLOCKED` to spot `ReentrantLock` contention | AQS waiters are usually `WAITING` | Check `LockInfo`/owners + stack |
+| Treating `identityHashCode` as a globally unique ID | Not guaranteed unique/stable | Correlate process + class + time |
+| Treating `getBlockedCount` as duration | Count is event count, not ms | Use `getBlockedTime` if enabled, and traces |
+| Reading `blockedTime = -1` as `-1 ms` | Sentinel for unavailable when disabled | Display N/A |
+| Reading `getBlockedTime` as `ReentrantLock` wait time | Covers monitor `BLOCKED` time only | JFR/instrumentation for AQS |
+| Toggling contention monitoring per request | Global state, overhead, resets stats | Explicit ownership/config change |
+| Using `findDeadlockedThreads() == null` to declare healthy | Misses DB/latch/starvation hangs | Combine multiple sources |
+| Calling `findDeadlockedThreads` when synchronizers unsupported | May throw `UnsupportedOperationException` | Check capability and report N/A |
+| Treating `ThreadMXBean` as all Java 21+ threads | Excludes virtual threads | `jcmd`/JFR |
+| Seeing `getThreadInfo(vtId) == null` and assuming thread died | Virtual threads are excluded by API | Virtual-aware diagnostics |
+| Treating `jcmd` dump as a strictly atomic snapshot | Modern dump is not stop-the-world | Timestamps + correlation |
+| Exposing public endpoint returning full stacks | Leaks structure and sensitive names | Admin-only, redaction |
+| Dumping continuously with no quota | Allocation/latency overhead | Triggered/rate-limited capture |
+| Using `Thread.stop` to "fix deadlock" | Unsafe/legacy | Fix lock ordering and cancellation |
+| Holding DB/network calls inside `synchronized` | Causes lock convoys | Shrink critical sections |
+| Mixing up test fixtures and production code | Fixture latches intentionally hold monitors | Keep strictly in isolated tests |
+| Seeing `ownerId = -1` and asserting no dependencies | Latch/DB/unknown owner | App traces and external diagnostics |
+| Mixing uptime/system clock with `nanoTime` | Broken elapsed-time math | Keep wall timestamps and monotonic durations separate |
+| Querying global platform thread count to count virtual tasks | Virtual threads excluded | Virtual-aware tools/counters |
 
-## 15. Checklist kiểm thử và điều tra
+## 15. Testing and Investigation Checklist
 
-| Tình huống | Bằng chứng/kết quả kỳ vọng |
+| Scenario | Expected evidence/outcome |
 | --- | --- |
-| Một monitor giữ ngắn | BLOCKED snapshot sau đó thread hoàn tất |
-| Hai snapshots cùng BLOCKED | Chưa đủ kết luận deadlock |
-| Owner ID ổn định | Lock relationship được correlate |
-| Owner thay đổi | Re-evaluate hypothesis, không dùng dữ liệu cũ |
-| Independent task progress | JVM không bị dừng hoàn toàn |
-| Latch waiter WAITING | Không có monitor owner bắt buộc |
-| ReentrantLock waiter WAITING | Có thể là AQS contention |
-| Blocking DB I/O trong owner | Không nhất thiết JVM deadlock |
-| Queue depth tăng + throughput giảm | Dấu hiệu tác động tới app |
-| Monitor-only cycle | findMonitorDeadlockedThreads phát hiện nếu có |
-| Monitor + ownable cycle | findDeadlockedThreads nếu support |
-| Thread pool starvation | Có thể không có monitor deadlock |
-| External/distributed locks | Cần DB/distributed diagnostics |
-| Thread finish giữa samples | getThreadInfo(id) có thể null |
-| getBlockedCount | Số lần blocked, không phải duration |
-| Contention monitoring disabled | getBlockedTime==-1 |
-| Contention monitoring enabled | getBlockedTime>=0 (approximate) |
-| Contention monitoring unsupported | Báo unsupported, không bật |
-| isObjectMonitorUsageSupported false | Không request lockedMonitors=true |
-| isSynchronizerUsageSupported false | Không request lockedSynchronizers=true |
-| maxDepth=20 | ≤20 frames/thread, không giới hạn số threads |
-| Java 21+ virtual thread live | Không nằm trong ThreadMXBean dump |
-| Virtual-aware dump | jcmd Thread.dump_to_file hỗ trợ |
-| JFR recording | Thresholds/retention/permissions phù hợp |
-| Redaction/authorization | Không lộ stack/thread names nhạy cảm |
-| Rate limit | Không làm diagnostics gây incident mới |
-| Sau khi sửa code | Request latency/throughput hồi phục |
-| Cleanup tests | Latches release, threads joined, settings restored |
-| JDK upgrade | Revalidate semantics và tool formats |
+| Short monitor hold | `BLOCKED` snapshot, then thread completes |
+| Two snapshots both `BLOCKED` | Still insufficient to conclude deadlock |
+| Stable owner ID | Lock relationship correlated |
+| Owner changes | Re-evaluate hypothesis; discard stale assumptions |
+| Independent task progress | JVM is not completely halted |
+| Latch waiter `WAITING` | No mandatory monitor owner |
+| `ReentrantLock` waiter `WAITING` | May be AQS contention |
+| Blocking DB I/O inside owner | Not necessarily a JVM deadlock |
+| Rising queue depth + falling throughput | Sign of user-visible app impact |
+| Monitor-only cycle | `findMonitorDeadlockedThreads` detects if present |
+| Monitor + ownable cycle | `findDeadlockedThreads` if supported |
+| Thread pool starvation | May have no monitor deadlock |
+| External/distributed locks | Requires DB/distributed diagnostics |
+| Thread finishes between samples | `getThreadInfo(id)` may return `null` |
+| `getBlockedCount` | Block count, not duration |
+| Contention monitoring disabled | `getBlockedTime == -1` |
+| Contention monitoring enabled | `getBlockedTime >= 0` (approximate) |
+| Contention monitoring unsupported | Report unsupported; do not enable |
+| `isObjectMonitorUsageSupported` false | Do not request `lockedMonitors=true` |
+| `isSynchronizerUsageSupported` false | Do not request `lockedSynchronizers=true` |
+| `maxDepth=20` | ≤ 20 frames/thread; does not cap thread count |
+| Live Java 21+ virtual thread | Absent from `ThreadMXBean` dump |
+| Virtual-aware dump | `jcmd Thread.dump_to_file` supports it |
+| JFR recording | Appropriate thresholds, retention, permissions |
+| Redaction/authorization | No sensitive stacks or thread names leaked |
+| Rate limit | Diagnostics do not cause a new incident |
+| After code fix | Request latency/throughput recover |
+| Test cleanup | Latches released, threads joined, settings restored |
+| JDK upgrade | Revalidate semantics and tool formats |
 
-### 15.1. Test không có deadlock cũng cần hoàn tất
+### 15.1. Even Deadlock-Free Tests Must Complete Cleanly
 
-Trong `BlockedTimelineDemo`, việc **chủ động release lock và join** là bằng chứng điều kiện test kết thúc, khác với assert `findDeadlockedThreads()==null` ở một thời điểm. Không thể lấy bài test demo này làm bằng chứng business app sẽ không deadlock; nhưng nó là ví dụ thực nghiệm cho thấy state snapshot không đủ.
+In `BlockedTimelineDemo`, **actively releasing locks and joining** proves the test termination condition, distinct from asserting `findDeadlockedThreads() == null` at one instant. You cannot use this demo test as proof a business app will never deadlock, yet it empirically shows why state snapshots alone are insufficient.
 
-### 15.2. Tần suất thu thập phải phù hợp sự cố
+### 15.2. Collection Frequency Must Fit the Incident
 
-Một request bình thường cần milliseconds có thể dùng vài observations cách nhau 50–100 ms trong bài lab, nhưng production có SLA, JVM size và chi phí khác. **Không mặc định chụp 3 lần × 100ms cho mọi request**; thay vào đó dùng incident trigger, cooldown/rate limit và metrics có chi phí thấp. Nếu vấn đề xảy ra rất nhanh, ưu tiên event-based profiling/JFR hơn dump polling liên tục.
+A normal request taking milliseconds might use a few observations spaced 50–100 ms apart in a lab, whereas production has different SLAs, JVM sizes, and costs. **Never default to capturing 3 snapshots × 100 ms on every request**; instead use incident triggers, cooldowns/rate limits, and low-cost metrics. For very short-lived issues, prefer event-based profiling/JFR over continuous dump polling.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-**1.** Một thread `BLOCKED` có chắc là deadlock không?
+**1.** Is a `BLOCKED` thread definitely deadlocked?
 
-**Đáp án:** Không. Nó đang chờ intrinsic monitor; có thể được giải phóng ngay sau đó.
+**Answer:** No. It is waiting on an intrinsic monitor and may be released immediately afterward.
 
-**2.** Hai snapshots đều `BLOCKED` có chứng minh deadlock không?
+**2.** Do two `BLOCKED` snapshots prove deadlock?
 
-**Đáp án:** Không. Chúng cho thấy contention kéo dài qua khoảng quan sát, nhưng vẫn cần owner cycle/progress/root cause.
+**Answer:** No. They show contention persisted over the observation window, but you still need owner cycles, progress, and root cause.
 
-**3.** Một thread `WAITING` có chắc là lỗi không?
+**3.** Is a `WAITING` thread definitely an error?
 
-**Đáp án:** Không. Chờ latch, queue, join hoặc `LockSupport.park` có thể đúng thiết kế.
+**Answer:** No. Waiting on a latch, queue, join, or `LockSupport.park` can be by design.
 
-**4.** `RUNNABLE` có nghĩa thread đang tiêu thụ CPU 100% không?
+**4.** Does `RUNNABLE` mean the thread is using 100% CPU?
 
-**Đáp án:** Không. Java state không tương đương OS CPU sampling.
+**Answer:** No. Java state is not equivalent to OS CPU sampling.
 
-**5.** `getLockInfo()` khác `getLockedMonitors()`?
+**5.** How do `getLockInfo()` and `getLockedMonitors()` differ?
 
-**Đáp án:** getLockInfo mô tả lock thread đang chờ; getLockedMonitors mô tả monitors thread đang giữ.
+**Answer:** `getLockInfo` describes the lock the thread is waiting on; `getLockedMonitors` describes monitors the thread is holding.
 
-**6.** `getLockOwnerId()==-1` nghĩa gì?
+**6.** What does `getLockOwnerId() == -1` mean?
 
-**Đáp án:** Owner không được xác định/không có owner theo API ở snapshot; không khẳng định mọi dependency đều vắng mặt.
+**Answer:** The owner is unknown or nonexistent per the API at snapshot time; it does not rule out all dependencies.
 
-**7.** `getBlockedCount()` có đo thời gian chờ không?
+**7.** Does `getBlockedCount()` measure wait duration?
 
-**Đáp án:** Không, đó là số lần BLOCKED khi lấy monitor.
+**Answer:** No, it counts the number of times `BLOCKED` occurred when acquiring a monitor.
 
-**8.** `getBlockedTime()==-1` có phải một giá trị thời gian hợp lệ không?
+**8.** Is `getBlockedTime() == -1` a valid duration?
 
-**Đáp án:** Không, đó là unavailable khi contention monitoring disabled.
+**Answer:** No, it means unavailable when contention monitoring is disabled.
 
-**9.** `getBlockedTime()` có đo thời gian `ReentrantLock.lock()` không?
+**9.** Does `getBlockedTime()` measure `ReentrantLock.lock()` waiting time?
 
-**Đáp án:** Không trực tiếp; nó đo monitor BLOCKED time. Dùng JFR/tracing cho AQS/other waits.
+**Answer:** Not directly; it measures monitor `BLOCKED` time. Use JFR/tracing for AQS and other waits.
 
-**10.** Vì sao cần timestamp ở mỗi snapshot?
+**10.** Why does each snapshot need a timestamp?
 
-**Đáp án:** Để có thể so khoảng thời gian, sự thay đổi, không trộn owner/state của những thời điểm khác nhau.
+**Answer:** To compare intervals and state transitions without mixing owners/states from different moments.
 
-**11.** `findMonitorDeadlockedThreads` và `findDeadlockedThreads` khác thế nào?
+**11.** How do `findMonitorDeadlockedThreads` and `findDeadlockedThreads` differ?
 
-**Đáp án:** Phương thức đầu tìm monitor-only cycles; phương thức sau mở rộng monitor+ownable synchronizer cycles nếu JVM hỗ trợ.
+**Answer:** The first finds monitor-only cycles; the second expands to monitor + ownable synchronizer cycles if supported by the JVM.
 
-**12.** Nếu detector không tìm thấy deadlock, application có chắc khỏe không?
+**12.** If the detector finds no deadlock, is the application guaranteed healthy?
 
-**Đáp án:** Không. Có thể có starvation, database waits, virtual-thread issues và long critical sections.
+**Answer:** No. There can still be starvation, database waits, virtual-thread issues, and long critical sections.
 
-**13.** ThreadMXBean có liệt kê virtual threads Java 21+ không?
+**13.** Does `ThreadMXBean` list Java 21+ virtual threads?
 
-**Đáp án:** Không; nó chỉ quản lý platform threads.
+**Answer:** No; it manages platform threads only.
 
-**14.** Công cụ nào có thể dump cả virtual threads?
+**14.** Which tool can dump both virtual threads and platform threads?
 
-**Đáp án:** `jcmd <pid> Thread.dump_to_file -format=json <file>` hoặc `-format=text` trên JDK hỗ trợ.
+**Answer:** `jcmd <pid> Thread.dump_to_file -format=json <file>` or `-format=text` on supporting JDKs.
 
-**15.** jcmd Thread.dump_to_file là snapshot atomic tuyệt đối không?
+**15.** Is `jcmd Thread.dump_to_file` a strictly atomic snapshot?
 
-**Đáp án:** Không. Tài liệu nêu không dừng toàn VM, có timestamps và không tự deadlock detection.
+**Answer:** No. Documentation states it does not stop the entire VM, uses per-thread timestamps, and performs no deadlock detection.
 
-**16.** Có nên chụp toàn bộ stack mỗi 10ms trên production không?
+**16.** Should you capture full stacks every 10 ms in production?
 
-**Đáp án:** Không. Đó có thể là overhead lớn và rủi ro lộ dữ liệu; dùng triggered captures/rate limits.
+**Answer:** No. That adds heavy overhead and data-exposure risk; use triggered captures and rate limits.
 
-**17.** Vì sao bài demo có independent progress thread?
+**17.** Why does the demo include an independent progress thread?
 
-**Đáp án:** Để chứng minh có work vẫn tiến triển trong khi một contender BLOCKED; không suy từ một thread rằng cả JVM đã freeze.
+**Answer:** To prove work keeps advancing while one contender is `BLOCKED`; never infer the whole JVM froze from one thread.
 
-**18.** Vì sao bài demo có separate latch waiter?
+**18.** Why does the demo include a separate latch waiter?
 
-**Đáp án:** Để thấy `WAITING` là một trạng thái hợp lệ và owner-independent, không tự đồng nghĩa deadlock.
+**Answer:** To show `WAITING` is a valid, owner-independent state that does not imply deadlock.
 
-**19.** Vì sao metrics contention monitoring không nên bật/tắt trong mỗi request?
+**19.** Why shouldn't contention monitoring metrics be toggled on every request?
 
-**Đáp án:** Đây là JVM-global state, có overhead và reset counters/time semantics; cần kiểm soát ở mức ops/config.
+**Answer:** It is JVM-global state with overhead and counter/time reset semantics; control it at the ops/config level.
 
-**20.** Sau sửa lỗi, xác minh điều gì ngoài thread states?
+**20.** After a fix, what should you verify besides thread states?
 
-**Đáp án:** Throughput, latency, error rate, queue progress, owner dependencies, regression/stress tests và diagnostics phù hợp.
+**Answer:** Throughput, latency, error rates, queue progress, owner dependencies, regression/stress tests, and appropriate diagnostics.
 
-### Bài tập thực hành
+### Practice Exercises
 
-1. Biên dịch/chạy `BlockedTimelineDemo.java`; giải thích hai snapshots đều BLOCKED nhưng sau release thread TERMINATED.
-2. Đổi khoảng cách giữa hai snapshots từ 90ms thành 200ms, thảo luận vì sao thời gian không tự chứng minh deadlock.
-3. In `getLockOwnerName()`, `getLockInfo()` và `getStackTrace()` của blocked thread trong lab, phân biệt owner và waiter.
-4. Thử `dumpAllThreads(false,false,5)`, xác nhận không có owned-monitor arrays dù lock đang được giữ.
-5. Dùng `getThreadInfo(new long[]{ownerId,blockedId}, flags, 20)` thay dump toàn JVM khi chỉ quan tâm hai IDs.
-6. Bỏ `RELEASE.countDown()` trong **một process test cô lập có timeout**, quan sát vì sao test có thể không kết thúc; không chạy trên shared build process.
-7. Thêm một task độc lập tăng business counter và so với `TICKS` heartbeat.
-8. Thử `ReentrantLock` waiter và quan sát WAITING/LockInfo, so sánh intrinsic monitor BLOCKED.
-9. Thử `CountDownLatch.await` cùng một timed wait, giải thích state/timeouts.
-10. Chạy `ContentionMetricsDemo`, xác nhận disabled blocked time -1 và enabled nonnegative trên JVM hỗ trợ.
-11. Đổi code để khôi phục contention monitoring trong finally ngay cả khi assertion fail; xác minh ownership.
-12. Ghi rõ blockedCount là số lần, không phải duration, trong một dashboard mock.
-13. Thiết kế app tracing để đo owner giữ monitor bao lâu, không dùng thread snapshots làm timer.
-14. Test `findMonitorDeadlockedThreads`/`findDeadlockedThreads` trong process cô lập với timeout.
-15. Trên Java 21+, tạo một virtual thread rồi xem `getThreadInfo(virtualId)==null` dù nó đang sống.
-16. Dùng `jcmd <pid> Thread.dump_to_file -format=json <file>` (đúng permission) và so với ThreadMXBean platform-only.
-17. Dùng JFR để lấy contention events qua một khoảng thời gian trong local benchmark.
-18. So sánh tiến độ requests/queue depth khi owner giữ lock 50ms và 500ms.
-19. Tạo runbook điều tra service treo: symptom → samples → owner chain → progress → deadlock check → fix → regression tests.
-20. Thiết kế admin-only diagnostic endpoint có maxDepth, rate limit, redaction, TTL và audit.
-21. Viết test khi `getThreadInfo` trả null giữa hai snapshots vì thread đã terminate.
-22. Viết thử phân biệt một task WAITING trên latch và một request waiting database query bằng application traces.
-23. Kiểm tra một giá trị `getBlockedTime()==0` khi monitoring enabled, giải thích rounding/measurement semantics.
-24. Đảm bảo tool dùng virtual-aware diagnostics khi service chuyển sang virtual-thread-per-task executor.
+1. Compile and run `BlockedTimelineDemo.java`; explain why both snapshots show `BLOCKED` yet after release the thread reaches `TERMINATED`.
+2. Change the spacing between the two snapshots from 90 ms to 200 ms, and discuss why elapsed time alone does not prove deadlock.
+3. Print `getLockOwnerName()`, `getLockInfo()`, and `getStackTrace()` of the blocked thread in the lab, distinguishing owner from waiter.
+4. Try `dumpAllThreads(false, false, 5)` and confirm owned-monitor arrays are empty even while the lock is held.
+5. Use `getThreadInfo(new long[]{ownerId, blockedId}, flags, 20)` instead of a whole-JVM dump when only two IDs matter.
+6. Remove `RELEASE.countDown()` in **an isolated test process with a timeout** to observe why the test fails to exit; never run this in a shared build process.
+7. Add an independent task incrementing a business counter and compare it with the `TICKS` heartbeat.
+8. Try a `ReentrantLock` waiter and observe `WAITING`/`LockInfo`, comparing against intrinsic monitor `BLOCKED`.
+9. Try `CountDownLatch.await` with a timed wait and explain states/timeouts.
+10. Run `ContentionMetricsDemo` and confirm disabled blocked time is `-1` while enabled is non-negative on a supporting JVM.
+11. Update code to restore contention monitoring in `finally` even if an assertion fails; verify ownership.
+12. Explicitly note that `blockedCount` is a count rather than a duration in a mock dashboard.
+13. Design app tracing to measure how long an owner holds a monitor instead of using thread snapshots as a timer.
+14. Test `findMonitorDeadlockedThreads`/`findDeadlockedThreads` inside an isolated process with a timeout.
+15. On Java 21+, create a virtual thread and observe `getThreadInfo(virtualId) == null` even while it is alive.
+16. Use `jcmd <pid> Thread.dump_to_file -format=json <file>` (with proper permissions) and compare against platform-only `ThreadMXBean`.
+17. Use JFR to capture contention events over an interval in a local benchmark.
+18. Compare request progress and queue depth when the owner holds the lock for 50 ms vs. 500 ms.
+19. Write an investigation runbook for a hung service: symptom → samples → owner chain → progress → deadlock check → fix → regression tests.
+20. Design an admin-only diagnostic endpoint with `maxDepth`, rate limit, redaction, TTL, and auditing.
+21. Write a test handling `getThreadInfo` returning `null` between two snapshots because a thread terminated.
+22. Distinguish a task `WAITING` on a latch from a request awaiting a database query using application traces.
+23. Inspect a `getBlockedTime() == 0` value while monitoring is enabled and explain rounding/measurement semantics.
+24. Ensure tooling uses virtual-aware diagnostics when a service migrates to a virtual-thread-per-task executor.
 
-## 17. Tài liệu chính thức vẫn áp dụng
+## 17. Still-Applicable Official Documentation
 
-- [Oracle Java SE 26 — ThreadMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html): platform-thread scope, getThreadInfo/dumpAllThreads, capability flags, contention monitoring và deadlock detection.
-- [Oracle Java SE 26 — ThreadInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadInfo.html): state, lock owner, blocked/wait counters/time semantics.
-- [Oracle Java SE 26 — Thread.State](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.State.html): NEW, RUNNABLE, BLOCKED, WAITING, TIMED_WAITING, TERMINATED.
-- [Oracle Java SE 26 — Thread](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html): platform/virtual threads, IDs và lifecycle.
-- [Oracle Java SE 26 — ManagementFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): lấy ThreadMXBean hiện tại.
+- [Oracle Java SE 26 — ThreadMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html): platform-thread scope, `getThreadInfo`/`dumpAllThreads`, capability flags, contention monitoring, and deadlock detection.
+- [Oracle Java SE 26 — ThreadInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadInfo.html): state, lock owner, blocked/wait counters and time semantics.
+- [Oracle Java SE 26 — Thread.State](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.State.html): `NEW`, `RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING`, `TERMINATED`.
+- [Oracle Java SE 26 — Thread](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html): platform/virtual threads, IDs, and lifecycle.
+- [Oracle Java SE 26 — ManagementFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): obtaining the current `ThreadMXBean`.
 - [Oracle Java SE 26 — LockInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/LockInfo.html): locked/waiting object identity.
-- [Oracle Java SE 26 — MonitorInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MonitorInfo.html): monitor ownership và locked stack frame.
+- [Oracle Java SE 26 — MonitorInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MonitorInfo.html): monitor ownership and locked stack frame.
 - [Oracle Java SE 26 — ReentrantLock](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): ownable synchronizer behavior.
 - [Oracle Java SE 26 — CountDownLatch](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html): waiting fixtures.
-- [Oracle Java SE 26 — LockSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): park/unpark và WAITING.
+- [Oracle Java SE 26 — LockSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): `park`/`unpark` and `WAITING`.
 - [Oracle Java SE 26 — ThreadMXBean deadlock contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html#findDeadlockedThreads()): cycle detection limits.
-- [Oracle Java SE 26 — jcmd](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): Thread.dump_to_file, Thread.print.
+- [Oracle Java SE 26 — jcmd](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `Thread.dump_to_file`, `Thread.print`.
 - [Oracle Java SE 26 — Virtual Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): virtual-thread scope, virtual-aware dumps.
 - [Oracle Java SE 26 — Java Flight Recorder API](https://docs.oracle.com/en/java/javase/26/jfapi/): event-based diagnostics.
 - [Oracle Java SE 26 — Monitoring and Management Using JMX](https://docs.oracle.com/en/java/javase/26/management/): management/diagnostics infrastructure.
-- [Oracle Java SE 21 — ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html): platform-only MXBean in virtual-thread era.
-- [Oracle Java SE 17 — ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): API available cho Java17 runnable examples.
-- [Oracle Java SE 17 — ThreadInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadInfo.html): getter semantics và lock-owner information.
+- [Oracle Java SE 21 — ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html): platform-only MXBean in the virtual-thread era.
+- [Oracle Java SE 17 — ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): API available for Java 17 runnable examples.
+- [Oracle Java SE 17 — ThreadInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadInfo.html): getter semantics and lock-owner information.
 
-**Ghi nhớ:** Một `BLOCKED` chỉ là dữ liệu trạng thái tại thời điểm lấy snapshot, **không đủ kết luận deadlock**. Hãy thu nhiều observations, so lock owner/identity/stacks, đo latency/progress và dùng deadlock detector đúng phạm vi; hiểu `getBlockedCount` khác `getBlockedTime` và time `-1` là unavailable. Java ThreadMXBean chỉ quản lý **platform threads**; ứng dụng có virtual threads phải dùng thêm **jcmd/JFR**. Bằng chứng mạnh nhất là **điều gì thay đổi theo thời gian và root cause nào khiến công việc không tiến triển**, không phải một nhãn Thread.State đứng riêng.
+**Key takeaway:** A single `BLOCKED` is just point-in-time state data, **insufficient to conclude deadlock**. Gather multiple observations, compare lock owners/identities/stacks, measure latency and progress, and use appropriately scoped deadlock detectors; understand that `getBlockedCount` differs from `getBlockedTime` and `-1` time means unavailable. Java `ThreadMXBean` manages **platform threads** only; applications with virtual threads must also use **jcmd/JFR**. The strongest evidence is **what changes over time and which root cause blocks forward progress**, never an isolated `Thread.State` label.

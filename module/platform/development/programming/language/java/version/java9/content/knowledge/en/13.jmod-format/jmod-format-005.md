@@ -1,16 +1,16 @@
-# Giới hạn sử dụng JMOD trực tiếp lúc chạy
+# Limitations of Using JMOD Directly at Runtime
 
-## 1. Mục tiêu
+## 1. Objectives
 
-JMOD là định dạng archive dành cho module của JDK. Nó được dùng trong quy trình đóng gói và liên kết runtime, đặc biệt khi tạo custom runtime image bằng jlink. JMOD có thể chứa class, module descriptor và các thành phần phụ trợ như native library, header, command, configuration, man page hoặc legal notice.
+JMOD is the JDK's module archive format. It is used in packaging and runtime linking workflows, especially when creating custom runtime images with `jlink`. A JMOD can contain classes, a module descriptor, and auxiliary components such as native libraries, headers, commands, configuration, man pages, or legal notices.
 
-Điểm cần nhớ khi triển khai ứng dụng: **JMOD không phải định dạng module mà Java launcher nạp trực tiếp lúc chạy**. Đưa file .jmod vào tùy chọn --module-path của lệnh java sẽ bị từ chối. JMOD được dùng làm đầu vào cho công cụ liên kết như jlink; runtime image được tạo ra mới là thứ người dùng chạy.
+Key takeaway when deploying applications: **JMOD is not a module format that the Java launcher loads directly at runtime**. Passing a `.jmod` file to the `--module-path` option of the `java` command will be rejected. JMOD serves as an input for linking tools like `jlink`; the resulting runtime image is what users actually run.
 
-Với ứng dụng cần chạy trực tiếp trên một JDK/JRE đã cài, hãy phân phối modular JAR hoặc exploded module trên runtime module path. Nếu muốn đóng gói runtime riêng, dùng jlink để tạo runtime image từ các module, có thể lấy module đầu vào từ JMOD.
+For applications that need to run directly on an installed JDK/JRE, distribute modular JARs or exploded modules on the runtime module path. If you want to package a dedicated runtime, use `jlink` to create a runtime image from modules, which can take input modules from JMODs.
 
-## 2. JMOD là gì?
+## 2. What is JMOD?
 
-JMOD là định dạng đóng gói module được giới thiệu cùng Java Platform Module System. Công cụ jmod trong JDK có thể tạo, liệt kê, mô tả và giải nén archive:
+JMOD is a module packaging format introduced alongside the Java Platform Module System. The `jmod` tool in the JDK can create, list, describe, and extract archives:
 
 ~~~bash
 jmod create ...
@@ -19,69 +19,69 @@ jmod describe ...
 jmod extract ...
 ~~~
 
-Một JMOD có thể chứa nhiều nhóm nội dung:
+A JMOD can contain multiple content groups:
 
-| Thành phần | Ví dụ nội dung |
+| Component | Example Contents |
 |---|---|
-| classes | class file, resource và module-info.class |
-| libs | native library |
-| cmds | native command |
-| config | file cấu hình |
-| header-files | header dùng khi tích hợp native |
-| man-pages | tài liệu lệnh |
-| legal-notices | thông tin giấy phép |
+| classes | class files, resources, and `module-info.class` |
+| libs | native libraries |
+| cmds | native commands |
+| config | configuration files |
+| header-files | headers used for native integration |
+| man-pages | command documentation |
+| legal-notices | license information |
 
-JMOD được thiết kế để phục vụ quá trình xây dựng JDK và liên kết runtime. Ví dụ, các JDK thường có thư mục $JAVA_HOME/jmods chứa các JMOD của module nền tảng. jlink dùng những archive này để chọn và kết hợp các module cần thiết.
+JMOD is designed to support building the JDK and linking runtimes. For example, JDKs typically have a `$JAVA_HOME/jmods` directory containing the JMODs for platform modules. `jlink` uses these archives to select and combine the necessary modules.
 
-JMOD không phải JAR có thêm phần mở rộng khác. Dù cả hai đều là archive chứa class, định dạng và mục đích sử dụng của chúng khác nhau.
+JMOD is not a JAR with a different file extension. Although both are archives containing classes, their formats and intended uses are different.
 
-## 3. Vì sao không thể dùng JMOD trực tiếp với Java launcher?
+## 3. Why Can't JMOD Be Used Directly with the Java Launcher?
 
-Java launcher hỗ trợ module path chứa modular JAR, exploded module và các module phù hợp với định dạng runtime. JMOD không thuộc nhóm định dạng được nạp trực tiếp khi khởi chạy ứng dụng.
+The Java launcher supports a module path containing modular JARs, exploded modules, and modules suitable for runtime formats. JMOD does not belong to the group of formats loaded directly at application startup.
 
-Ví dụ lệnh sau không hợp lệ:
+For example, the following command is invalid:
 
 ~~~bash
 java --module-path dist/hello.jmod --module com.acme.hello
 ~~~
 
-Trên OpenJDK 24.0.2, lỗi thực tế có dạng:
+On OpenJDK 24.0.2, the actual error looks like:
 
 ~~~text
 Error occurred during initialization of boot layer
 java.lang.module.FindException: JMOD format not supported at execution time: dist\hello.jmod
 ~~~
 
-Thông báo chỉ rõ giới hạn: JMOD format không được hỗ trợ tại thời điểm thực thi. Đây là giới hạn của Java launcher, không có nghĩa archive bị hỏng hoặc module descriptor sai.
+The message clearly states the limitation: the JMOD format is not supported at execution time. This is a limitation of the Java launcher, not an indication that the archive is corrupted or the module descriptor is invalid.
 
-Không dùng JMOD trực tiếp trong các cách sau:
+Do not use JMOD directly in the following ways:
 
-- Không đặt file .jmod trên runtime --module-path rồi gọi java -m.
-- Không dùng file .jmod làm classpath như một JAR thông thường.
-- Không dùng java -jar để chạy JMOD.
-- Không đổi phần mở rộng .jmod thành .jar; đổi tên không chuyển đổi định dạng archive.
+- Do not place a `.jmod` file on the runtime `--module-path` and call `java -m`.
+- Do not use a `.jmod` file as a classpath like an ordinary JAR.
+- Do not use `java -jar` to run a JMOD.
+- Do not rename the `.jmod` extension to `.jar`; renaming does not convert the archive format.
 
-Nếu muốn kiểm tra JMOD, dùng jmod list, jmod describe hoặc jmod extract. Nếu muốn chạy module, dùng modular JAR/exploded module hoặc tạo runtime image bằng jlink.
+If you want to inspect a JMOD, use `jmod list`, `jmod describe`, or `jmod extract`. If you want to run a module, use a modular JAR/exploded module or create a runtime image with `jlink`.
 
-## 4. Phân biệt module path của java và jlink
+## 4. Distinguishing the Module Path of java and jlink
 
-Cả java và jlink đều có tùy chọn --module-path, nhưng tập định dạng đầu vào được hỗ trợ khác nhau.
+Both `java` and `jlink` have a `--module-path` option, but the set of supported input formats differs.
 
-| Công cụ | JMOD trên module path | Mục đích |
+| Tool | JMOD on Module Path | Purpose |
 |---|---|---|
-| java | Không hỗ trợ | Nạp module để thực thi ứng dụng |
-| jlink | Hỗ trợ | Liên kết module thành custom runtime image |
-| jmod | Nhận JMOD làm archive đầu vào cho list/describe/extract/hash | Quản lý nội dung JMOD |
+| java | Not supported | Loads modules to execute an application |
+| jlink | Supported | Links modules into a custom runtime image |
+| jmod | Accepts JMOD as input archive for list/describe/extract/hash | Manages JMOD contents |
 
-Vì vậy, đừng suy luận rằng một file được chấp nhận bởi jlink --module-path cũng sẽ được chấp nhận bởi java --module-path.
+Therefore, do not assume that a file accepted by `jlink --module-path` will also be accepted by `java --module-path`.
 
-Thư mục $JAVA_HOME/jmods là ví dụ điển hình. Nó chứa các JMOD mà jlink có thể dùng để tạo runtime image. Java launcher chạy ứng dụng trên runtime đã được cài đặt; nó không đọc trực tiếp thư mục JMOD này để dựng boot layer.
+The `$JAVA_HOME/jmods` directory is a classic example. It holds JMODs that `jlink` can use to build a runtime image. The Java launcher runs applications on the already-installed runtime; it does not read this JMOD directory directly to construct the boot layer.
 
-## 5. Tạo một modular JAR để chạy trực tiếp
+## 5. Creating a Modular JAR to Run Directly
 
-Nếu ứng dụng cần chạy như một named module trên JDK có sẵn, modular JAR là lựa chọn thông dụng.
+If an application needs to run as a named module on an existing JDK, a modular JAR is the standard choice.
 
-Cấu trúc ví dụ:
+Example structure:
 
 ~~~text
 hello-app/
@@ -93,7 +93,7 @@ hello-app/
 └── dist/
 ~~~
 
-File src/com.acme.hello/module-info.java:
+File `src/com.acme.hello/module-info.java`:
 
 ~~~java
 module com.acme.hello {
@@ -101,7 +101,7 @@ module com.acme.hello {
 }
 ~~~
 
-File src/com.acme.hello/com/acme/hello/Main.java:
+File `src/com.acme.hello/com/acme/hello/Main.java`:
 
 ~~~java
 package com.acme.hello;
@@ -114,7 +114,7 @@ public final class Main {
 }
 ~~~
 
-Biên dịch bằng JDK 17 trở lên:
+Compile with JDK 17 or later:
 
 ~~~bash
 mkdir -p mods dist
@@ -125,7 +125,7 @@ javac --release 17 \
   -m com.acme.hello
 ~~~
 
-Đóng gói module thành JAR:
+Package the module into a JAR:
 
 ~~~bash
 jar --create \
@@ -134,7 +134,7 @@ jar --create \
   -C mods/com.acme.hello .
 ~~~
 
-Chạy JAR trên module path:
+Run the JAR on the module path:
 
 ~~~bash
 java --module-path dist/hello.jar --module com.acme.hello
@@ -147,11 +147,11 @@ module=com.acme.hello
 hello=JMOD linked runtime
 ~~~
 
-Khi cần giữ JPMS semantics, hãy chạy modular JAR qua --module-path và --module. Không nhầm cách này với java -jar: -jar khởi chạy JAR trên classpath/unnamed module, nên module-info.class không tạo ranh giới named module cho lần chạy đó.
+When you need to preserve JPMS semantics, run the modular JAR via `--module-path` and `--module`. Do not confuse this with `java -jar`: `-jar` launches the JAR on the classpath/unnamed module, so `module-info.class` does not establish a named module boundary for that execution.
 
-## 6. Tạo JMOD từ module đã biên dịch
+## 6. Creating a JMOD from a Compiled Module
 
-Khi cần đưa module vào quy trình jlink, tạo JMOD bằng công cụ jmod:
+When you need to feed a module into the `jlink` workflow, create a JMOD with the `jmod` tool:
 
 ~~~bash
 jmod create \
@@ -160,33 +160,33 @@ jmod create \
   dist/hello.jmod
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- create yêu cầu tạo archive JMOD.
-- --class-path chỉ định thư mục chứa class và module-info.class của module đã biên dịch.
-- --main-class ghi main class của module để công cụ liên kết có thể tạo launcher phù hợp.
-- dist/hello.jmod là file JMOD đầu ra.
+- `create` requests creation of a JMOD archive.
+- `--class-path` specifies the directory containing the classes and `module-info.class` of the compiled module.
+- `--main-class` records the module's main class so the linking tool can generate an appropriate launcher.
+- `dist/hello.jmod` is the output JMOD file.
 
-JMOD là artifact phục vụ bước đóng gói/liên kết. Lệnh trên không tạo một file mà Java launcher có thể chạy trực tiếp.
+A JMOD is an artifact for the packaging/linking step. The command above does not produce a file that the Java launcher can run directly.
 
-Nếu module có native library, command, configuration hoặc header cần thiết, có thể cung cấp các thư mục tương ứng bằng tùy chọn của jmod create như --libs, --cmds, --config và --header-files. Chỉ thêm thành phần mà module thực sự cần; kiểm tra target platform nếu archive chứa native component.
+If the module requires native libraries, commands, configuration, or headers, you can supply the corresponding directories via `jmod create` options such as `--libs`, `--cmds`, `--config`, and `--header-files`. Only add components the module actually needs; verify the target platform if the archive contains native components.
 
-## 7. Kiểm tra JMOD
+## 7. Inspecting a JMOD
 
-Liệt kê entry:
+List entries:
 
 ~~~bash
 jmod list dist/hello.jmod
 ~~~
 
-Output của ví dụ:
+Output for the example:
 
 ~~~text
 classes/module-info.class
 classes/com/acme/hello/Main.class
 ~~~
 
-Xem descriptor:
+View the descriptor:
 
 ~~~bash
 jmod describe dist/hello.jmod
@@ -201,22 +201,22 @@ requires java.base mandated
 main-class com.acme.hello.Main
 ~~~
 
-Các lệnh này giúp xác nhận module name, package được export, dependency và main class đã được ghi vào JMOD.
+These commands help verify that the module name, exported packages, dependencies, and main class were written into the JMOD.
 
-Có thể giải nén archive để kiểm tra nội dung:
+You can extract the archive to inspect its contents:
 
 ~~~bash
 mkdir extracted
 jmod extract --dir extracted dist/hello.jmod
 ~~~
 
-Sau khi extract, nội dung được phân loại theo các section của JMOD. Việc extract chỉ phục vụ kiểm tra hoặc xử lý artifact; nó không biến archive thành một module runtime hoàn chỉnh nếu chưa đặt nội dung vào cấu trúc module phù hợp.
+After extraction, the contents are organized according to the JMOD sections. Extraction is only for inspecting or processing the artifact; it does not turn the archive into a complete runtime module unless the contents are placed into an appropriate module layout.
 
-## 8. Tạo custom runtime image bằng jlink
+## 8. Creating a Custom Runtime Image with jlink
 
-Đây là cách sử dụng JMOD đúng mục đích. jlink đọc module từ JDK jmods và JMOD của ứng dụng, resolve dependency rồi tạo runtime image chỉ chứa các module cần thiết.
+This is the intended use of JMOD. `jlink` reads modules from JDK `jmods` and the application's JMOD, resolves dependencies, and creates a runtime image containing only the necessary modules.
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ~~~bash
 jlink \
@@ -226,22 +226,22 @@ jlink \
   --launcher hello=com.acme.hello
 ~~~
 
-Trên Windows PowerShell, dấu phân cách module path là dấu chấm phẩy:
+On Windows PowerShell, the module path separator is a semicolon:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;dist\hello.jmod" --add-modules com.acme.hello --output runtime --launcher hello=com.acme.hello
 ~~~
 
---add-modules chọn module gốc cần liên kết. jlink tự resolve các dependency module cần thiết. --output chỉ định thư mục runtime image. --launcher tạo lệnh khởi chạy có tên hello trỏ tới module.
+`--add-modules` selects the root modules to link. `jlink` automatically resolves the required dependency modules. `--output` specifies the runtime image directory. `--launcher` creates a launch command named `hello` pointing to the module.
 
-Sau khi link, có thể chạy bằng runtime riêng:
+After linking, you can run using the dedicated runtime:
 
 ~~~bash
 runtime/bin/java --module com.acme.hello
 runtime/bin/hello
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\runtime\bin\java.exe --module com.acme.hello
@@ -255,84 +255,84 @@ module=com.acme.hello
 hello=JMOD linked runtime
 ~~~
 
-Runtime image chứa JVM và các module được liên kết. Người dùng chạy chương trình từ runtime image này; họ không cần đưa file .jmod vào runtime module path nữa.
+The runtime image contains the JVM and the linked modules. Users run the program from this runtime image; they no longer need to put `.jmod` files on the runtime module path.
 
-## 9. Những gì jlink làm và không làm
+## 9. What jlink Does and Does Not Do
 
-jlink tạo runtime image từ các module đã resolve được. Nó không đơn thuần đổi đuôi JMOD thành JAR và cũng không tạo một fat JAR.
+`jlink` builds a runtime image from resolved modules. It does not merely rename a JMOD to a JAR, nor does it create a fat JAR.
 
-jlink có thể:
+`jlink` can:
 
-- Chọn các module JDK và application module cần thiết.
-- Resolve dependency của module graph.
-- Kết hợp module vào runtime image.
-- Loại bỏ thành phần không cần thiết như debug information, header files hoặc man pages theo tùy chọn.
-- Tạo launcher cho module và main class.
+- Select required JDK and application modules.
+- Resolve dependencies of the module graph.
+- Combine modules into a runtime image.
+- Strip unnecessary components such as debug information, header files, or man pages via options.
+- Generate launchers for modules and main classes.
 
-jlink không tự:
+`jlink` does not automatically:
 
-- Biến mọi thư viện classpath truyền thống thành named module.
-- Tìm đầy đủ dependency được nạp bằng reflection hoặc tên class trong file cấu hình.
-- Đóng gói dữ liệu ngoài module graph mà ứng dụng cần, trừ khi chúng được tổ chức và cung cấp phù hợp.
-- Bảo đảm runtime image chạy trên mọi hệ điều hành hoặc kiến trúc.
-- Thay thế việc kiểm thử artifact và runtime image trên môi trường triển khai.
+- Convert arbitrary traditional classpath libraries into named modules.
+- Discover all dependencies loaded via reflection or class names in configuration files.
+- Package data outside the module graph needed by the application, unless organized and supplied appropriately.
+- Guarantee that the runtime image runs on every operating system or architecture.
+- Replace testing the artifact and runtime image in the deployment environment.
 
-Nếu ứng dụng có dependency ngoài JDK, cần bảo đảm chúng có module descriptor hoặc được chuyển đổi/đóng gói phù hợp để jlink resolve. Nếu còn thư viện không modular, cân nhắc giữ ứng dụng trên classpath hoặc modular hóa dependency trước khi chọn quy trình jlink.
+If an application has dependencies outside the JDK, ensure they have module descriptors or are converted/packaged appropriately for `jlink` to resolve. If non-modular libraries remain, consider keeping the application on the classpath or modularizing dependencies before choosing a `jlink` workflow.
 
-## 10. Native library và target platform
+## 10. Native Libraries and Target Platform
 
-Một điểm khác biệt quan trọng của JMOD là nó có thể chứa native library, native command và header files. Đây là lý do JMOD hữu ích trong quá trình xây dựng runtime image và phân phối module gắn với nền tảng.
+A key distinction of JMOD is that it can contain native libraries, native commands, and header files. This is why JMOD is useful when building runtime images and distributing platform-bound modules.
 
-Nếu JMOD chứa native component, artifact thường gắn với hệ điều hành và kiến trúc mục tiêu. Không dùng một JMOD có native library của Windows để giả định nó sẽ hoạt động trong runtime image Linux. Tùy chọn --target-platform của jmod create cho phép ghi nhận nền tảng mục tiêu khi cần.
+If a JMOD contains native components, the artifact is typically tied to the target OS and architecture. Do not use a JMOD with Windows native libraries assuming it will work in a Linux runtime image. The `--target-platform` option of `jmod create` allows recording the target platform when needed.
 
-Hãy kiểm tra:
+Check that:
 
-- JDK/JMOD được dùng để build có phù hợp với target platform không.
-- Native library có đúng kiến trúc và ABI không.
-- jlink có resolve được module và native dependency không.
-- Runtime image có chạy được trên môi trường đích không.
+- The JDK/JMODs used to build match the target platform.
+- Native libraries have the right architecture and ABI.
+- `jlink` can resolve modules and native dependencies.
+- The runtime image runs on the target environment.
 
-Với module chỉ chứa Java class và resource thuần Java, vấn đề platform có thể ít phức tạp hơn, nhưng vẫn nên dùng toolchain tương thích và kiểm thử trên runtime đích.
+For modules containing only pure Java classes and resources, platform issues may be less complex, though you should still use a compatible toolchain and test on the target runtime.
 
-## 11. Chọn artifact phù hợp khi triển khai
+## 11. Choosing the Right Artifact for Deployment
 
-| Nhu cầu | Artifact/cách làm |
+| Need | Artifact / Approach |
 |---|---|
-| Chạy ứng dụng trên JDK đã cài | Modular JAR hoặc exploded module trên java --module-path |
-| Chạy ứng dụng classpath truyền thống | JAR và classpath theo cấu hình ứng dụng |
-| Tạo runtime riêng, giảm module không cần thiết | JMOD/module đầu vào + jlink |
-| Đóng gói native library, header, command cho quy trình link | JMOD |
-| Kiểm tra module descriptor trong JMOD | jmod describe |
-| Xem hoặc giải nén nội dung JMOD | jmod list hoặc jmod extract |
+| Run application on an installed JDK | Modular JAR or exploded module on `java --module-path` |
+| Run traditional classpath application | JAR and classpath per application configuration |
+| Create a dedicated runtime, trimming unneeded modules | JMOD/input modules + `jlink` |
+| Package native libraries, headers, commands for a linking workflow | JMOD |
+| Inspect module descriptor in a JMOD | `jmod describe` |
+| View or extract JMOD contents | `jmod list` or `jmod extract` |
 
-Không phát hành file JMOD như thể đó là file thực thi độc lập cho người dùng cuối. Nếu muốn phân phối một runtime riêng, phát hành thư mục runtime image được jlink tạo ra cùng ứng dụng và resource cần thiết.
+Do not ship a JMOD file as if it were a standalone executable for end users. If you want to distribute a dedicated runtime, ship the runtime image directory produced by `jlink` along with the application and required resources.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| JMOD format not supported at execution time | Đưa JMOD vào java --module-path | Dùng modular JAR/exploded module hoặc đưa JMOD vào jlink |
-| Module not found khi chạy | Module path thiếu modular JAR hoặc module directory | Kiểm tra tên module và runtime module path |
-| jlink không tìm thấy dependency | Thiếu module trên jlink module path | Bổ sung JMOD/modular JAR/exploded module chứa dependency |
-| JMOD thiếu module-info.class | Đầu vào đóng gói không phải module đã biên dịch đúng | Kiểm tra output của javac và jmod list |
-| Launcher trong runtime image không chạy | Thiếu main class hoặc khai báo launcher sai | Kiểm tra jmod describe và tùy chọn --launcher |
-| Runtime image lỗi native library | Native artifact sai OS/architecture hoặc thiếu dependency | Build lại cho target platform và kiểm thử trên máy đích |
-| JAR chạy nhưng JMOD không chạy trực tiếp | Hai artifact có vai trò và định dạng khác nhau | Dùng JAR cho runtime module path, JMOD cho link time |
+| `JMOD format not supported at execution time` | Passing JMOD to `java --module-path` | Use modular JAR/exploded module or pass JMOD to `jlink` |
+| `Module not found` when running | Module path missing modular JAR or module directory | Check module name and runtime module path |
+| `jlink` cannot find dependency | Missing module on `jlink` module path | Add JMOD/modular JAR/exploded module containing the dependency |
+| JMOD missing `module-info.class` | Packaged input is not a properly compiled module | Check `javac` output and `jmod list` |
+| Launcher in runtime image fails to run | Missing main class or incorrect launcher declaration | Check `jmod describe` and `--launcher` option |
+| Runtime image native library error | Native artifact has wrong OS/architecture or missing dependency | Rebuild for target platform and test on target machine |
+| JAR runs but JMOD does not run directly | The two artifacts have different roles and formats | Use JAR for runtime module path, JMOD for link time |
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-Release Checklist
 
-- [ ] Xác định mục tiêu là chạy trên JDK có sẵn hay phân phối custom runtime.
-- [ ] Dùng modular JAR/exploded module khi Java launcher cần nạp module trực tiếp.
-- [ ] Chỉ dùng JMOD như đầu vào cho jmod/jlink và công cụ build tương ứng.
-- [ ] Kiểm tra module descriptor và main class bằng jmod describe.
-- [ ] Kiểm tra archive bằng jmod list hoặc jmod extract.
-- [ ] Resolve đủ dependency trước khi chạy jlink.
-- [ ] Nếu có native component, kiểm tra target platform và ABI.
-- [ ] Chạy thử runtime image được tạo ra trên môi trường triển khai thực tế.
-- [ ] Không đưa .jmod vào runtime --module-path hoặc classpath.
-- [ ] Giữ đúng JDK/toolchain được hỗ trợ cho quy trình build và link.
+- [ ] Determine whether the goal is running on an existing JDK or distributing a custom runtime.
+- [ ] Use modular JAR/exploded module when the Java launcher must load the module directly.
+- [ ] Use JMOD only as input for `jmod`/`jlink` and corresponding build tools.
+- [ ] Inspect module descriptor and main class with `jmod describe`.
+- [ ] Inspect the archive with `jmod list` or `jmod extract`.
+- [ ] Resolve all dependencies before running `jlink`.
+- [ ] If native components exist, verify target platform and ABI.
+- [ ] Test running the generated runtime image in the actual deployment environment.
+- [ ] Do not place `.jmod` on the runtime `--module-path` or classpath.
+- [ ] Maintain the supported JDK/toolchain for the build and linking workflow.
 
-## Tài liệu tham khảo
+## References
 
 - [jmod Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jmod.html)
 - [jlink Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html)

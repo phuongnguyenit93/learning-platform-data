@@ -1,83 +1,83 @@
-# Rà soát thay đổi charset, locale, múi giờ và dữ liệu môi trường có ảnh hưởng kiểm thử
+# Auditing Charset, Locale, Time-Zone, and Environment Data Changes Affecting Testing
 
-> **Chương:** Tác động nâng cấp  
-> **Phạm vi:** Nâng cấp JDK 25 và đối chiếu dữ liệu quốc tế hóa trên các JDK mới hơn.  
-> **Mục tiêu:** Phát hiện thay đổi về charset mặc định, locale data, múi giờ và môi trường chạy có thể làm thay đổi kết quả kiểm thử; xây dựng cách kiểm tra và cố định đầu vào để test có thể lặp lại.
+> **Chapter:** Upgrade Impact  
+> **Scope:** JDK 25 upgrades and cross-checking internationalization data across newer JDKs.  
+> **Objective:** Detect changes in default charset, locale data, time zones, and execution environment that can alter test outcomes; establish verification practices and pin inputs so tests are reproducible.
 
-## 1. Vì sao nâng JDK có thể làm test thay đổi dù code không đổi?
+## 1. Why Can a JDK Upgrade Alter Test Outcomes Even When Code Is Unchanged?
 
-Một ứng dụng Java có thể đọc cùng một file, định dạng cùng một số tiền hoặc chuyển cùng một thời điểm sang giờ địa phương nhưng nhận kết quả khác sau khi đổi JDK. Nguyên nhân có thể nằm trong dữ liệu và mặc định của runtime:
+A Java application can read the exact same file, format the exact same monetary amount, or convert the exact same instant to local time yet obtain a different result after changing JDKs. The cause may lie in runtime data and defaults:
 
-- Charset mặc định dùng khi đọc/ghi text.
-- Locale mặc định được suy ra từ hệ điều hành hoặc system properties.
-- Dữ liệu định dạng ngày, số, tiền tệ và tên vùng được lấy từ CLDR.
-- Quy tắc múi giờ được cập nhật theo IANA Time Zone Database (TZDB).
-- Múi giờ và locale mặc định trong container/CI khác máy phát triển.
-- Custom runtime được tạo bằng jlink thiếu module locale data cần thiết.
+- Default charset used when reading/writing text.
+- Default locale inferred from the operating system or system properties.
+- Date, number, currency, and region-name formatting data sourced from CLDR.
+- Time-zone rules updated according to the IANA Time Zone Database (TZDB).
+- Default time zone and locale in containers/CI differing from developer machines.
+- Custom runtimes built with `jlink` missing required locale data modules.
 
-Các khác biệt này thường là **behavioral changes**: mã nguồn và binary vẫn chạy, nhưng output, parsing, thứ tự sắp xếp hoặc thời điểm địa phương thay đổi. Chỉ kiểm tra compile thành công không đủ để xác nhận tương thích.
+These differences are typically **behavioral changes**: source and binaries still run, yet output, parsing, sort order, or local timestamps change. Passing compilation alone is not enough to confirm compatibility.
 
-Bài này tập trung vào bốn nhóm dữ liệu ảnh hưởng trực tiếp đến kiểm thử:
+This lesson focuses on four data groups directly affecting testing:
 
-1. Charset và cách chuyển bytes thành text.
-2. Locale và dữ liệu CLDR.
-3. Time zone ID, TZDB rules và default zone.
-4. Environment data trong máy phát triển, CI, container và production.
+1. Charset and converting bytes to text.
+2. Locale and CLDR data.
+3. Time zone IDs, TZDB rules, and default zone.
+4. Environment data across developer machines, CI, containers, and production.
 
-## 2. Bản đồ thay đổi theo JDK
+## 2. Change Map Across JDK Releases
 
-Khi nâng cấp, hãy ghi lại cả **major release** lẫn **update release**. Một bản JDK 25.0.5 có thể chứa dữ liệu múi giờ mới hơn JDK 25 GA; không nên suy luận dữ liệu chỉ từ số major.
+When upgrading, record both the **major release** and the **update release**. A JDK 25.0.5 build can contain newer time-zone data than JDK 25 GA; do not infer data versions solely from the major number.
 
-### Locale data
+### Locale Data
 
-Oracle JDK dùng CLDR làm nguồn locale data mặc định. Các bản JDK gần đây có các phiên bản CLDR sau:
+Oracle JDK uses CLDR as its default locale data source. Recent JDK releases bundle these CLDR versions:
 
-| JDK | CLDR | Điểm cần chú ý |
+| JDK | CLDR | Key Points |
 |---|---:|---|
-| Java 25 | 47 | Mốc của bài học; CLDR là provider mặc định |
-| Java 26 | 48 | Có thể thay đổi định dạng ngày, số, tiền tệ và tên locale |
-| Java 27 | 48.2 | Tiếp tục cập nhật dữ liệu locale và một số quy tắc định dạng |
+| Java 25 | 47 | Lesson baseline; CLDR is the default provider |
+| Java 26 | 48 | May alter date, number, currency formatting, and locale names |
+| Java 27 | 48.2 | Continues updating locale data and certain formatting rules |
 
-Dữ liệu CLDR có thể thay đổi giữa các release. Oracle lưu ý ứng dụng không nên giả định dữ liệu locale giữ nguyên; thay đổi có thể làm khác kết quả format hoặc khiến một chuỗi ngày cũ không còn parse được như trước.
+CLDR data can change between releases. Oracle notes that applications should not assume locale data remains static; updates can alter formatted output or cause legacy date strings to stop parsing as before.
 
-Từ JDK 23, dữ liệu locale legacy của provider `JRE`/`COMPAT` đã bị loại bỏ. Trong JDK 25, provider mặc định tương đương `CLDR`; `HOST` và `SPI` có thể được dùng theo cấu hình và nền tảng. Nếu dự án còn cấu hình `java.locale.providers=COMPAT` hoặc `JRE`, hãy rà soát và chuyển sang CLDR hoặc provider SPI phù hợp.
+Since JDK 23, legacy `JRE`/`COMPAT` locale provider data has been removed. In JDK 25, the default provider corresponds to `CLDR`; `HOST` and `SPI` may be used depending on configuration and platform. If a project still configures `java.locale.providers=COMPAT` or `JRE`, audit it and migrate to `CLDR` or an appropriate `SPI` provider.
 
-### Time-zone database
+### Time-Zone Database
 
-TZDB được cập nhật theo thay đổi luật giờ địa phương của từng quốc gia. Ví dụ các bản Oracle JDK mới nhất tại thời điểm biên soạn:
+TZDB is updated according to local time law changes across countries. Examples of the latest Oracle JDK releases at the time of writing:
 
-| Runtime | Bản cập nhật | IANA TZ data |
+| Runtime | Update Release | IANA TZ Data |
 |---|---|---|
-| JDK 25 | 25.0.5.1, phát hành 17-11-2026 | 2026e |
-| JDK 27 | 27.0.1.1, phát hành 17-11-2026 | 2026e |
+| JDK 25 | `25.0.5.1`, released 17-11-2026 | `2026e` |
+| JDK 27 | `27.0.1.1`, released 17-11-2026 | `2026e` |
 
-Các con số trên mô tả bản Oracle JDK được nêu; vendor khác có thể đóng gói dữ liệu khác hoặc phát hành lịch cập nhật khác. Khi điều tra sự cố, hãy kiểm tra release notes của đúng JDK vendor/build.
+These figures describe the cited Oracle JDK builds; other vendors may package different data or follow different release schedules. When investigating incidents, check the release notes of the exact JDK vendor/build.
 
-### Charset mặc định
+### Default Charset
 
-Từ JDK 18, JEP 400 quy định UTF-8 là charset mặc định cho Java SE APIs trên mọi hệ điều hành. Đây vẫn là hành vi trong JDK 25, 26 và 27. Ứng dụng nâng từ JDK 17 hoặc cũ hơn có thể thay đổi kết quả khi đọc/ghi file mà không truyền charset tường minh.
+Since JDK 18, JEP 400 establishes UTF-8 as the default charset for Java SE APIs on all operating systems. This remains the behavior in JDK 25, 26, and 27. Applications upgrading from JDK 17 or earlier may change behavior when reading/writing files without passing an explicit charset.
 
-## 3. Charset: UTF-8 mặc định từ JDK 18
+## 3. Charset: UTF-8 by Default Since JDK 18
 
-Trước JDK 18, charset mặc định thường phụ thuộc môi trường. Ví dụ trên Windows, nó có thể là code page như Windows-1252 hoặc Windows-31J; trên Linux/macOS thường là UTF-8 nhưng vẫn phụ thuộc locale và cấu hình.
+Before JDK 18, the default charset typically depended on the environment. On Windows, for instance, it could be a code page such as Windows-1252 or Windows-31J; on Linux/macOS, it was usually UTF-8 yet still depended on locale and configuration.
 
-Từ JDK 18 theo JEP 400:
+Since JDK 18 under JEP 400:
 
-- `Charset.defaultCharset()` trả về UTF-8 mặc định.
-- Các Java SE APIs dựa trên default charset hoạt động nhất quán hơn giữa hệ điều hành.
-- `file.encoding` mặc định là UTF-8.
-- `native.encoding` mô tả encoding suy ra từ host environment; đây không phải giá trị để ứng dụng tự ghi đè.
-- Giá trị `file.encoding=COMPAT` vẫn có thể dùng để chẩn đoán tương thích trong runtime hỗ trợ nó, nhằm tái hiện cách chọn charset trước JDK 18. Không dùng nó làm cấu hình chuẩn cho ứng dụng mới.
+- `Charset.defaultCharset()` returns UTF-8 by default.
+- Java SE APIs relying on the default charset behave more consistently across operating systems.
+- `file.encoding` defaults to UTF-8.
+- `native.encoding` describes the encoding inferred from the host environment; it is not meant for applications to override.
+- `file.encoding=COMPAT` may still be used for compatibility diagnostics on runtimes that support it, to reproduce pre-JDK 18 charset selection. Do not use it as standard configuration for new applications.
 
-### Ví dụ lỗi khi nâng cấp
+### Upgrade Failure Example
 
-Giả sử file CSV cũ được xuất từ hệ thống Windows dùng Windows-1252:
+Suppose a legacy CSV file was exported from a Windows system using Windows-1252:
 
 ~~~java
 String text = Files.readString(Path.of("legacy.csv"));
 ~~~
 
-Trên JDK mới, API dùng UTF-8 mặc định. Nếu file thực tế không phải UTF-8, một số ký tự có thể bị thay bằng ký tự lỗi hoặc giải mã sai. Cách sửa là xác định encoding thực của file và truyền rõ charset:
+On newer JDKs, the API uses UTF-8 by default. If the file is not actually UTF-8, some characters may be replaced by replacement characters or decoded incorrectly. The fix is to identify the file's real encoding and pass the charset explicitly:
 
 ~~~java
 String text = Files.readString(
@@ -85,7 +85,7 @@ String text = Files.readString(
         Charset.forName("windows-1252"));
 ~~~
 
-Với file do ứng dụng mới tạo theo UTF-8:
+For UTF-8 files created by modern applications:
 
 ~~~java
 String text = Files.readString(
@@ -98,37 +98,37 @@ Files.writeString(
         StandardCharsets.UTF_8);
 ~~~
 
-**Không đoán charset từ máy chạy.** Encoding phải là một phần của hợp đồng file hoặc giao thức trao đổi dữ liệu.
+**Do not guess charsets from the host machine.** Encoding must be part of the file or data exchange protocol contract.
 
-### API nào cần rà soát?
+### Which APIs Need Auditing?
 
-| Cách dùng | Hành vi cần kiểm tra |
+| Usage | Behavior to Check |
 |---|---|
-| `new String(bytes)` | Dùng default charset; có thể đổi khi nâng từ JDK 17 trở về trước |
-| `text.getBytes()` | Dùng default charset |
-| `FileReader(file)` / `FileWriter(file)` | Dùng default charset nếu không truyền charset |
-| `Scanner` hoặc `Formatter` không chỉ định charset | Có thể phụ thuộc default charset |
-| `Files.readString(path)` / `Files.writeString(path, text)` | UTF-8 theo hợp đồng API |
-| `Files.newBufferedReader(path)` / `newBufferedWriter(path)` không truyền charset | UTF-8 theo hợp đồng API |
-| `InputStreamReader(stream, charset)` | Dùng charset được chỉ định; rõ ràng và dễ kiểm soát |
+| `new String(bytes)` | Uses default charset; may change when upgrading from JDK 17 or earlier |
+| `text.getBytes()` | Uses default charset |
+| `FileReader(file)` / `FileWriter(file)` | Uses default charset when no charset is passed |
+| `Scanner` or `Formatter` without explicit charset | May depend on default charset |
+| `Files.readString(path)` / `Files.writeString(path, text)` | UTF-8 by API contract |
+| `Files.newBufferedReader(path)` / `newBufferedWriter(path)` without charset | UTF-8 by API contract |
+| `InputStreamReader(stream, charset)` | Uses the specified charset; explicit and easy to control |
 
-Một ngoại lệ dễ bỏ sót: `Properties.load(InputStream)` có quy tắc encoding riêng theo đặc tả properties (ISO-8859-1), không tự động biến thành UTF-8 chỉ vì default charset của JVM là UTF-8. Nếu cần đọc properties bằng charset khác, dùng `Properties.load(Reader)` với Reader đã tạo bằng charset mong muốn.
+An easily missed exception: `Properties.load(InputStream)` has its own encoding rule per the properties specification (ISO-8859-1) and does not automatically switch to UTF-8 just because the JVM default charset is UTF-8. If you need to read properties in another charset, use `Properties.load(Reader)` with a `Reader` created using the desired charset.
 
-## 4. Phân biệt file.encoding, native.encoding và encoding của standard streams
+## 4. Distinguishing `file.encoding`, `native.encoding`, and Standard Stream Encodings
 
-Ba nhóm này có mục đích khác nhau:
+These three groups serve different purposes:
 
-| Property | Ý nghĩa | Cách dùng |
+| Property | Meaning | Usage |
 |---|---|---|
-| `file.encoding` | Charset mặc định cho nhiều Java SE APIs | JDK 18+ mặc định UTF-8 |
-| `native.encoding` | Encoding được suy ra từ host environment | Dùng để chẩn đoán môi trường; không coi là cấu hình ứng dụng |
-| `stdin.encoding` | Encoding của `System.in` | Có thể phụ thuộc terminal/host |
-| `stdout.encoding` | Encoding của `System.out` và console | Có thể khác `file.encoding` |
-| `stderr.encoding` | Encoding của `System.err` | Có thể khác `file.encoding` |
+| `file.encoding` | Default charset for many Java SE APIs | Defaults to UTF-8 on JDK 18+ |
+| `native.encoding` | Encoding inferred from the host environment | For environment diagnostics; do not treat as app config |
+| `stdin.encoding` | Encoding of `System.in` | May depend on terminal/host |
+| `stdout.encoding` | Encoding of `System.out` and console | May differ from `file.encoding` |
+| `stderr.encoding` | Encoding of `System.err` | May differ from `file.encoding` |
 
-JEP 400 không có nghĩa mọi byte stream bên ngoài đều UTF-8. Encoding của standard input/output/error được cấu hình theo hệ thống và môi trường. Nếu test kiểm tra output console, log hoặc pipe từ process khác, hãy xác minh encoding của chính stream đó.
+JEP 400 does not mean every external byte stream is UTF-8. Standard input/output/error encodings are configured based on the OS and environment. If tests inspect console output, logs, or pipes from other processes, verify the encoding of that specific stream.
 
-### Kiểm tra trên máy chạy
+### Checking on the Execution Host
 
 Linux/macOS:
 
@@ -144,7 +144,7 @@ java -XshowSettings:properties -version 2>&1 |
   Select-String 'file.encoding|native.encoding|stdin.encoding|stdout.encoding|stderr.encoding|user.language|user.country|user.timezone'
 ~~~
 
-Có thể in trực tiếp trong ứng dụng:
+You can also print directly from the application:
 
 ~~~java
 System.out.println("defaultCharset=" + Charset.defaultCharset());
@@ -153,27 +153,27 @@ System.out.println("native.encoding=" + System.getProperty("native.encoding"));
 System.out.println("stdout.encoding=" + System.getProperty("stdout.encoding"));
 ~~~
 
-Không sửa system properties này sau khi JVM đã khởi động để kỳ vọng mọi API tự đổi hành vi. Hãy đặt cấu hình cần thiết trên command line khi tạo process, hoặc truyền charset tường minh tại API đọc/ghi.
+Do not mutate these system properties after the JVM has started and expect all APIs to dynamically change behavior. Set needed properties on the command line at process launch, or pass explicit charsets to read/write APIs.
 
-## 5. Locale mặc định được lấy từ đâu?
+## 5. Where Does the Default Locale Come From?
 
-Locale mặc định được thiết lập khi JVM khởi động, dựa trên host environment và các system properties như:
+The default locale is initialized at JVM startup based on the host environment and system properties such as:
 
-- `user.language` — mã ngôn ngữ, ví dụ `vi` hoặc `en`.
-- `user.script` — hệ chữ viết, ví dụ `Latn`.
-- `user.country` — mã vùng/quốc gia, ví dụ `VN` hoặc `US`.
-- `user.variant` và `user.extensions` — thông tin bổ sung.
+- `user.language` — language code, e.g., `vi` or `en`.
+- `user.script` — script subtag, e.g., `Latn`.
+- `user.country` — region/country code, e.g., `VN` or `US`.
+- `user.variant` and `user.extensions` — supplementary tags.
 
-Locale có hai category quan trọng:
+`Locale` has two important categories:
 
-| Category | Mục đích | API truy vấn |
+| Category | Purpose | Query API |
 |---|---|---|
-| `Locale.Category.FORMAT` | Định dạng ngày, giờ, số và tiền tệ | `Locale.getDefault(Locale.Category.FORMAT)` |
-| `Locale.Category.DISPLAY` | Tên ngôn ngữ, quốc gia và nội dung giao diện | `Locale.getDefault(Locale.Category.DISPLAY)` |
+| `Locale.Category.FORMAT` | Formatting dates, times, numbers, and currency | `Locale.getDefault(Locale.Category.FORMAT)` |
+| `Locale.Category.DISPLAY` | Language names, country names, and UI text | `Locale.getDefault(Locale.Category.DISPLAY)` |
 
-Các factory không nhận Locale tường minh thường dùng default locale tương ứng. Ví dụ `NumberFormat.getCurrencyInstance()` dùng default FORMAT locale; các API lấy display name thường dùng DISPLAY locale.
+Factories that do not accept an explicit `Locale` typically use the matching default locale. For example, `NumberFormat.getCurrencyInstance()` uses the default `FORMAT` locale; APIs retrieving display names typically use the `DISPLAY` locale.
 
-Có thể đặt locale mặc định cho một tiến trình kiểm thử:
+You can set the default locale for a test process:
 
 ~~~bash
 java \
@@ -183,25 +183,25 @@ java \
   -jar app.jar
 ~~~
 
-Đây là cấu hình của JVM process. Nếu thay `System.setProperty("user.language", ...)` sau khi locale đã được khởi tạo, default Locale không tự thay đổi. `Locale.setDefault(...)` có thể thay đổi default locale của cả JVM, nên tránh dùng như cách thiết lập từng test khi test chạy song song.
+This is a JVM process setting. Changing `System.setProperty("user.language", ...)` after the locale has been initialized does not automatically update the default `Locale`. `Locale.setDefault(...)` mutates the default locale for the entire JVM, so avoid using it as per-test setup when tests run in parallel.
 
-### HOST provider và CLDR provider
+### `HOST` Provider and `CLDR` Provider
 
-Oracle JDK 25 hỗ trợ các locale data providers:
+Oracle JDK 25 supports these locale data providers:
 
-- `CLDR`: dữ liệu từ Unicode Common Locale Data Repository; là mặc định.
-- `HOST`: phản ánh custom locale settings của hệ điều hành; trong Oracle JDK 25 provider này khả dụng trên Windows và macOS.
-- `SPI`: provider do ứng dụng hoặc thư viện triển khai qua locale-sensitive SPI.
+- `CLDR`: data from the Unicode Common Locale Data Repository; this is the default.
+- `HOST`: reflects custom OS locale settings; in Oracle JDK 25 this provider is available on Windows and macOS.
+- `SPI`: providers implemented by applications or libraries via locale-sensitive SPIs.
 
-Nếu cấu hình `java.locale.providers`, thứ tự provider được đọc và cache khi locale service được khởi tạo; hãy đặt property lúc launch JVM, không đổi giữa một test suite đang chạy.
+If configuring `java.locale.providers`, provider order is read and cached when locale services initialize; set the property at JVM launch, not mid-way through a running test suite.
 
-Không tiếp tục dùng `JRE`/`COMPAT` để mong lấy lại dữ liệu locale cũ trên JDK 25. Legacy locale provider đã bị loại bỏ; cần kiểm thử và chấp nhận dữ liệu CLDR hiện hành hoặc triển khai provider SPI theo yêu cầu.
+Do not continue using `JRE`/`COMPAT` hoping to retrieve old locale data on JDK 25. The legacy locale provider has been removed; test against and accept current `CLDR` data or implement an `SPI` provider as required.
 
-## 6. CLDR thay đổi có thể làm output locale-sensitive khác nhau
+## 6. CLDR Changes Can Alter Locale-Sensitive Output
 
-CLDR chứa dữ liệu cho định dạng ngày, số, tiền tệ, tên tháng/ngày, tên quốc gia và nhiều quy tắc locale. Khi JDK cập nhật CLDR, cùng một API và cùng một Locale có thể trả về chuỗi khác.
+CLDR holds data for date, number, and currency formatting, month/day names, country names, and many locale rules. When the JDK updates CLDR, the same API with the same `Locale` can return a different string.
 
-Ví dụ:
+Example:
 
 ~~~java
 Locale locale = Locale.forLanguageTag("vi-VN");
@@ -217,36 +217,36 @@ System.out.println(currency.format(1250000));
 System.out.println(dateFormatter.format(LocalDate.of(2026, 11, 27)));
 ~~~
 
-Không nên chép một output cụ thể rồi khẳng định nó sẽ giống hệt trên mọi JDK update. Ký hiệu tiền tệ, khoảng trắng, dấu phân nhóm, cách viết tháng hoặc tên vùng có thể thay đổi theo CLDR.
+Do not hard-copy one specific output string and assert it will stay identical across every JDK update. Currency symbols, whitespace, grouping separators, month spelling, or region names can change across CLDR releases.
 
-### Các test dễ bị ảnh hưởng
+### Tests Most Easily Affected
 
-| Test | Khác biệt có thể xuất hiện |
+| Test | Potential Differences |
 |---|---|
-| Snapshot chuỗi ngày | Tên tháng, thứ tự ngày/tháng, dấu câu hoặc chữ viết |
-| Format tiền tệ | Ký hiệu, vị trí ký hiệu, khoảng trắng, số chữ số thập phân |
-| Format số | Dấu thập phân, dấu nhóm, chữ số |
-| Parse ngày | Chuỗi cũ có thể không còn khớp parser sau cập nhật locale data |
-| Collation/sorting | Thứ tự so sánh chuỗi có thể thay đổi |
-| Tên quốc gia/ngôn ngữ | Bản dịch hoặc cách hiển thị có thể đổi |
+| Date string snapshots | Month names, day/month order, punctuation, or script |
+| Currency formatting | Symbol, symbol placement, whitespace, decimal digits |
+| Number formatting | Decimal separator, grouping separator, digits |
+| Date parsing | Old strings may fail to match parsers after locale data updates |
+| Collation/sorting | String comparison order may change |
+| Country/language names | Translations or display text may change |
 
-### Cách viết test bền vững
+### Writing Resilient Tests
 
-- Truyền Locale tường minh thay vì dùng default.
-- Với format máy đọc, dùng định dạng chuẩn như ISO-8601, không dùng chuỗi hiển thị theo ngôn ngữ.
-- Với test kiểm tra phép tính, parse thành giá trị số/ngày rồi so sánh giá trị, không chỉ so sánh chuỗi hiển thị.
-- Nếu output là hợp đồng giao tiếp hoặc snapshot sản phẩm, pin JDK build và cập nhật expected output có kiểm soát sau khi review thay đổi CLDR.
-- Nếu cần output locale cố định lâu dài qua nhiều JDK, cân nhắc đóng gói/version hóa dữ liệu format riêng thay vì dựa vào dữ liệu locale mặc định của JDK.
+- Pass an explicit `Locale` rather than relying on the default.
+- For machine-readable formats, use standard formats such as ISO-8601 rather than localized display strings.
+- For tests checking calculations, parse into numeric/date values and compare values instead of comparing only formatted display strings.
+- If output is a product contract or snapshot, pin the JDK build and update expected outputs under controlled review after inspecting CLDR changes.
+- If locale output must remain invariant over long spans across multiple JDKs, consider bundling/versioning custom format data rather than relying on default JDK locale data.
 
-Không dùng `Locale.ROOT` thay cho mọi locale. `ROOT` hữu ích cho quy tắc trung lập ngôn ngữ hoặc machine-oriented formatting; giao diện người dùng cần Locale cụ thể.
+Do not use `Locale.ROOT` as a substitute for every locale. `ROOT` is useful for language-neutral rules or machine-oriented formatting; user interfaces require specific `Locale` values.
 
-## 7. Custom runtime và module jdk.localedata
+## 7. Custom Runtimes and the `jdk.localedata` Module
 
-Trong Oracle JDK 25, locale data của US English và các parent locale nằm trong `java.base`. Phần lớn locale data khác nằm trong module `jdk.localedata`.
+In Oracle JDK 25, US English and parent locale data reside in `java.base`. Most other locale data resides in the `jdk.localedata` module.
 
-Một custom runtime tạo bằng `jlink` có thể bỏ module này nếu không thêm rõ ràng. Khi đó, ứng dụng có thể chạy được nhưng thiếu dữ liệu cho locale mà test hoặc production cần.
+A custom runtime created with `jlink` can omit this module unless explicitly added. In that case, the application can still run while lacking data for locales needed by tests or production.
 
-Ví dụ tạo runtime image có locale data:
+Example creating a runtime image with locale data:
 
 ~~~bash
 jlink \
@@ -255,30 +255,30 @@ jlink \
   --output runtime-image
 ~~~
 
-Danh sách module thực tế phải bao gồm tất cả module ứng dụng cần. Ví dụ chỉ minh họa cách giữ locale data; hãy kiểm tra locale tag được hỗ trợ bởi JDK/vendor và kiểm tra runtime image sau khi tạo.
+The actual module list must include every module required by the application. This example only illustrates keeping locale data; check which locale tags your JDK/vendor supports and test the runtime image after creation.
 
-### Kiểm tra runtime image
+### Verifying the Runtime Image
 
-- Chạy cùng bộ test locale trên JDK đầy đủ và image jlink.
-- Gọi các API format ngày/số/tiền tệ cho từng locale bắt buộc.
-- Xác minh locale cần thiết xuất hiện trong `Locale.getAvailableLocales()`.
-- Kiểm tra log và exception nếu locale data bị thiếu.
-- Không giả định runtime image tối giản tương đương đầy đủ JDK về dữ liệu locale.
+- Run the same locale test suite on both the full JDK and the `jlink` image.
+- Invoke date/number/currency formatting APIs for every required locale.
+- Verify required locales appear in `Locale.getAvailableLocales()`.
+- Check logs and exceptions for missing locale data.
+- Do not assume a minimal runtime image is equivalent to a full JDK for locale data.
 
-## 8. Múi giờ mặc định và cách JVM xác định
+## 8. Default Time Zone and How the JVM Determines It
 
-Múi giờ mặc định của JVM thường được lấy từ host environment. `TimeZone.getDefault()` dùng `user.timezone` nếu property có giá trị; nếu không, JVM phát hiện platform time-zone ID; nếu không xác định được, GMT là phương án cuối.
+The JVM's default time zone is typically obtained from the host environment. `TimeZone.getDefault()` uses `user.timezone` if that property is set; otherwise, the JVM detects the platform time-zone ID; if it cannot be determined, `GMT` is the fallback.
 
-`ZoneId.systemDefault()` truy vấn default TimeZone rồi chuyển thành ZoneId. Vì vậy, hai môi trường có thể chạy cùng JAR nhưng có default zone khác nhau.
+`ZoneId.systemDefault()` queries the default `TimeZone` and converts it into a `ZoneId`. Therefore, two environments running the same JAR can have different default zones.
 
-Các nguồn cần kiểm tra:
+Sources to check:
 
-- Linux: `TZ`, cấu hình locale/time zone của hệ điều hành và file `/etc/localtime`.
-- Container: environment variables được khai báo trong image/deployment, mount dữ liệu zone và cấu hình của container host.
-- Windows: time-zone setting của hệ điều hành và cách JDK ánh xạ ID.
-- Java process: `-Duser.timezone` hoặc property `user.timezone` nếu được đặt.
+- Linux: `TZ`, OS locale/time-zone configuration, and `/etc/localtime`.
+- Containers: environment variables in the image/deployment, mounted zoneinfo data, and container host settings.
+- Windows: OS time-zone setting and how the JDK maps the ID.
+- Java process: `-Duser.timezone` or `user.timezone` property if set.
 
-### Kiểm tra runtime
+### Checking at Runtime
 
 ~~~java
 System.out.println("zoneId=" + ZoneId.systemDefault());
@@ -287,7 +287,7 @@ System.out.println("user.timezone=" + System.getProperty("user.timezone"));
 System.out.println("now=" + ZonedDateTime.now());
 ~~~
 
-Lệnh Linux:
+Linux commands:
 
 ~~~bash
 date
@@ -297,46 +297,46 @@ printenv TZ
 readlink -f /etc/localtime
 ~~~
 
-Không phải môi trường nào cũng có `timedatectl` hoặc `readlink`. Trong container tối giản, kiểm tra các biến môi trường và file zone hiện có thay vì giả định tiện ích hệ điều hành được cài.
+Not every environment has `timedatectl` or `readlink`. In minimal containers, check environment variables and existing zone files instead of assuming OS utilities are installed.
 
-## 9. Region-based ZoneId khác fixed offset
+## 9. Region-Based `ZoneId` Differs from Fixed Offset
 
-Hai dạng này không tương đương:
+These two forms are not equivalent:
 
 ~~~java
 ZoneId region = ZoneId.of("America/New_York");
 ZoneOffset fixed = ZoneOffset.ofHours(-5);
 ~~~
 
-- Region ID như `America/New_York` đại diện cho quy tắc của một vùng địa lý. Offset có thể thay đổi theo mùa hoặc theo quyết định của chính phủ.
-- Fixed offset như `-05:00` luôn giữ cùng offset, không có quy tắc DST.
+- Region IDs like `America/New_York` represent rules for a geographical region. Offsets can vary seasonally or due to government legislation.
+- Fixed offsets like `-05:00` keep the same offset permanently and carry no DST rules.
 
-Không lưu lịch hẹn tương lai theo offset cố định nếu nghiệp vụ thực sự gắn với giờ địa phương của một vùng. Ví dụ cuộc họp định kỳ lúc 09:00 tại New York nên lưu local date/time cùng region ID; khi luật DST thay đổi, runtime dùng TZDB mới để xác định offset phù hợp.
+Do not store future appointments using a fixed offset if the business rule is tied to local wall-clock time in a region. For example, a recurring meeting at 09:00 in New York should store the local date/time plus the region ID; when DST laws change, the runtime uses the updated TZDB to compute the right offset.
 
-Với sự kiện đã xảy ra, lưu `Instant` là cách thể hiện thời điểm tuyệt đối. Có thể lưu thêm ZoneId gốc để hiển thị lại theo ngữ cảnh nghiệp vụ.
+For events that already happened, storing an `Instant` represents the exact point in time. You can also store the originating `ZoneId` to re-render in business context.
 
-### Tránh timezone abbreviations
+### Avoid Time-Zone Abbreviations
 
-Các ID ba chữ như `PST`, `CST`, `IST` hoặc `VST` có thể mơ hồ. Java vẫn hỗ trợ một số abbreviation vì tương thích lịch sử, nhưng tài liệu khuyến cáo không dùng chúng cho hệ thống mới.
+Three-letter IDs such as `PST`, `CST`, `IST`, or `VST` can be ambiguous. Java still supports some abbreviations for historical compatibility, yet documentation advises against using them in new systems.
 
-Dùng region ID rõ nghĩa, ví dụ:
+Use unambiguous region IDs, such as:
 
 - `Asia/Ho_Chi_Minh`
 - `Asia/Tokyo`
 - `Europe/Paris`
 - `America/New_York`
 
-Không giả định alias lịch sử sẽ luôn là ID mặc định được trả về. JDK 27 đã sửa một trường hợp trên Windows: `TimeZone.getDefault()` trước đây có thể trả ID cũ `Asia/Calcutta`, nay trả ID hiện hành `Asia/Kolkata`. Test so sánh chuỗi ID tuyệt đối có thể cần cập nhật nếu nó dựa vào alias cũ.
+Do not assume a historical alias will always be returned as the default ID. JDK 27 fixed one case on Windows: `TimeZone.getDefault()` previously could return the old ID `Asia/Calcutta`, and now returns the current ID `Asia/Kolkata`. Tests performing exact string equality on the ID may need updating if they relied on the old alias.
 
-## 10. TZDB cập nhật có thể làm đổi kết quả ngày giờ
+## 10. TZDB Updates Can Change Date/Time Results
 
-Quy tắc múi giờ do chính phủ quyết định và có thể đổi sau khi một ứng dụng đã được phát hành. JDK đóng gói dữ liệu TZDB; update JDK có thể cập nhật bộ dữ liệu đó.
+Time-zone rules are decided by governments and can change after an application has shipped. The JDK bundles TZDB data; JDK updates can update that dataset.
 
-Ví dụ trong JDK 25.0.5.1 và JDK 27.0.1.1 của Oracle, dữ liệu IANA được cập nhật lên 2026e. Bản cập nhật này có các thay đổi cho một số vùng tại Canada, nhưng tác động của TZDB không chỉ giới hạn ở các vùng đó: mọi ứng dụng dùng zone rules được cập nhật cần được kiểm tra lại ở những ngày chuyển đổi có liên quan.
+For example, in Oracle's JDK `25.0.5.1` and JDK `27.0.1.1`, IANA data was updated to `2026e`. That update includes changes for certain regions in Canada, yet TZDB impact is not limited to those regions: any application using updated zone rules must be re-tested across relevant transition dates.
 
-### Xem phiên bản zone rules
+### Inspecting Zone Rules Version
 
-Có thể truy vấn version mà provider đang cung cấp:
+You can query the version supplied by the provider:
 
 ~~~java
 NavigableMap<String, ZoneRules> versions =
@@ -345,22 +345,22 @@ NavigableMap<String, ZoneRules> versions =
 System.out.println("tzdbVersion=" + versions.lastKey());
 ~~~
 
-Phiên bản trả về phụ thuộc provider/JDK đang chạy. Ghi nó vào báo cáo kiểm thử để so sánh giữa các build. Với custom ZoneRulesProvider, version string có thể theo quy ước của provider đó.
+The returned version depends on the running provider/JDK. Record it in test reports to compare across builds. With custom `ZoneRulesProvider`s, the version string follows that provider's convention.
 
-### Tìm vùng và ngày nhạy cảm
+### Identifying Sensitive Regions and Dates
 
-- Các vùng có DST: kiểm tra ngày chuyển sang giờ mùa hè và quay lại giờ chuẩn.
-- Các vùng vừa thay đổi luật: kiểm tra ngày hiệu lực và lịch hẹn sau ngày đó.
-- Các vùng có thay đổi offset lịch sử: kiểm tra dữ liệu báo cáo quá khứ nếu ứng dụng tính lại thời gian địa phương.
-- Các lịch hẹn tương lai: xác nhận chính sách nghiệp vụ khi luật địa phương thay đổi.
+- DST regions: test spring-forward and fall-back transition dates.
+- Regions with recent law changes: test effective dates and schedules past those dates.
+- Regions with historical offset changes: check historical report data if the application recomputes local times.
+- Future schedules: confirm business policy when local rules change.
 
-Khi tạo local date-time nằm trong DST gap hoặc overlap, cần xác định nghiệp vụ muốn tự điều chỉnh, chọn offset sớm/muộn hay từ chối dữ liệu. Không mặc định mọi LocalDateTime đều ánh xạ duy nhất sang một Instant.
+When constructing a local date-time inside a DST gap or overlap, determine whether business logic should adjust automatically, choose the earlier/later offset, or reject the input. Do not assume every `LocalDateTime` maps uniquely to a single `Instant`.
 
-## 11. Làm cho test thời gian có thể lặp lại bằng Clock
+## 11. Making Time-Based Tests Reproducible with `Clock`
 
-Không gọi trực tiếp `LocalDate.now()` hoặc `ZonedDateTime.now()` trong logic cần kiểm thử nếu kết quả phụ thuộc thời gian hiện tại. Các lời gọi đó lấy system clock và thường dùng system default zone.
+Do not call `LocalDate.now()` or `ZonedDateTime.now()` directly inside testable business logic if outcomes depend on the current time. Those calls read the system clock and typically use the system default zone.
 
-Inject `Clock` để kiểm soát thời điểm và múi giờ:
+Inject `Clock` to control instant and time zone:
 
 ~~~java
 import java.time.Clock;
@@ -383,34 +383,34 @@ final class BillingPeriod {
 }
 ~~~
 
-Kết quả không phụ thuộc ngày chạy test hay timezone của CI.
+The output does not depend on the date tests run or the CI server's time zone.
 
-Trong test:
+In tests:
 
-- Dùng `Clock.fixed` cho một thời điểm cố định.
-- Dùng `Clock.offset` để kiểm tra thời gian trước/sau một khoảng.
-- Truyền `ZoneId` rõ ràng cho nghiệp vụ theo vùng.
-- Kiểm tra các biên ngày, nửa đêm, tháng/năm mới và DST gap/overlap.
-- Không thay đổi system default timezone của JVM trong test chạy song song.
+- Use `Clock.fixed` for a pinned instant.
+- Use `Clock.offset` to test intervals before/after a reference point.
+- Pass explicit `ZoneId` for region-dependent logic.
+- Test day boundaries, midnight, month/year rollovers, and DST gaps/overlaps.
+- Never mutate the JVM's system default time zone in parallel tests.
 
-### Mô hình lưu trữ thời gian
+### Time Storage Model
 
-| Nhu cầu nghiệp vụ | Kiểu dữ liệu nên cân nhắc |
+| Business Need | Data Type to Consider |
 |---|---|
-| Thời điểm sự kiện đã xảy ra | `Instant` |
-| Ngày lịch không có giờ | `LocalDate` |
-| Giờ địa phương không có ngày | `LocalTime` |
-| Ngày/giờ địa phương cần gắn với một vùng | `LocalDateTime` + `ZoneId` |
-| Thời điểm đã quy đổi theo zone | `ZonedDateTime` |
-| Offset cố định trong giao thức | `OffsetDateTime` hoặc `ZoneOffset` theo hợp đồng |
+| Instant of a past event | `Instant` |
+| Calendar date without time | `LocalDate` |
+| Local time without date | `LocalTime` |
+| Local date/time tied to a region | `LocalDateTime` + `ZoneId` |
+| Instant resolved to a zone | `ZonedDateTime` |
+| Fixed offset in a protocol | `OffsetDateTime` or `ZoneOffset` per contract |
 
-Không dùng `LocalDateTime` đơn lẻ làm timestamp toàn cầu. Nó không chứa offset hoặc zone nên không xác định được duy nhất một Instant.
+Do not use a bare `LocalDateTime` as a global timestamp. It carries no offset or zone and therefore cannot uniquely identify an `Instant`.
 
-## 12. Kiểm thử locale và charset mà không phụ thuộc host
+## 12. Testing Locale and Charset Without Depending on the Host
 
-Một test tốt nên cố định đầu vào thay vì giả định máy chạy có locale hoặc encoding giống máy lập trình viên.
+A good test pins its inputs rather than assuming the runner shares the developer's locale or encoding.
 
-### Test charset
+### Charset Test
 
 ~~~java
 @Test
@@ -426,9 +426,9 @@ void utf8FileRoundTrip() throws Exception {
 }
 ~~~
 
-Test này xác nhận hợp đồng UTF-8 của ứng dụng. Nếu cần kiểm tra tương thích với file legacy, tạo fixture bytes đúng encoding legacy và đọc bằng charset được khai báo rõ.
+This test verifies the application's UTF-8 contract. If compatibility with legacy files is needed, create byte fixtures in the exact legacy encoding and read them using the explicitly declared charset.
 
-### Test locale
+### Locale Test
 
 ~~~java
 @Test
@@ -443,35 +443,35 @@ void currencyUsesExplicitLocale() {
 }
 ~~~
 
-Nếu test cần xác nhận chuỗi hiển thị chính xác, pin JDK build và CLDR data version trong test environment; cập nhật expected string có review khi JDK/CLDR thay đổi. Nếu mục tiêu là logic nghiệp vụ, hãy kiểm tra giá trị số sau parse thay vì khóa cứng dấu phân nhóm hoặc ký hiệu tiền tệ.
+If a test must verify an exact display string, pin the JDK build and CLDR data version in the test environment; update expected strings under review when JDK/CLDR changes. If the goal is business logic, verify parsed numeric values rather than hard-coding grouping separators or currency symbols.
 
-### Test locale mặc định trong process riêng
+### Testing Default Locales in Separate Processes
 
-Để xác nhận ứng dụng không vô tình phụ thuộc host, chạy một JVM test riêng với các giá trị khác nhau:
+To verify the application does not accidentally depend on host settings, launch separate test JVMs with differing values:
 
 ~~~bash
 java -Duser.language=en -Duser.country=US -Duser.timezone=UTC -cp test-classes TestDefaults
 java -Duser.language=vi -Duser.country=VN -Duser.timezone=Asia/Ho_Chi_Minh -cp test-classes TestDefaults
 ~~~
 
-Hai process giúp phát hiện code dùng default locale/zone ngầm định. Không đổi global defaults giữa các test method đang chạy song song.
+Two processes catch code implicitly relying on default locale/zone. Do not alter global defaults across parallel test methods.
 
-## 13. Kiểm tra environment data trong CI và container
+## 13. Auditing Environment Data in CI and Containers
 
-Máy phát triển, CI runner và production container có thể khác nhau ở:
+Developer machines, CI runners, and production containers can differ in:
 
-| Dữ liệu | Cần ghi nhận | Rủi ro |
+| Data | What to Record | Risk |
 |---|---|---|
-| JDK | Vendor, full version, build | Locale/TZDB data và behavior khác |
-| OS/architecture | Linux distribution, Windows/macOS, CPU arch | Default locale/timezone và native encoding |
-| Charset | file.encoding, native.encoding, stream encodings | Đọc file hoặc kiểm tra console khác |
-| Locale | LANG, LC_ALL, user.language, user.country | Format/parsing khác |
-| Time zone | TZ, user.timezone, ZoneId.systemDefault() | Local date/time khác |
-| Locale data | CLDR version, java.locale.providers | Currency/date/sort output khác |
-| TZDB | Version từ ZoneRulesProvider | DST và offset lịch sử/tương lai khác |
-| Runtime image | Có jdk.localedata hay không | Thiếu locale data trong custom image |
+| JDK | Vendor, full version, build | Different locale/TZDB data and behavior |
+| OS/architecture | Linux distro, Windows/macOS, CPU arch | Different default locale/timezone and native encoding |
+| Charset | `file.encoding`, `native.encoding`, stream encodings | File reading or console assertions differ |
+| Locale | `LANG`, `LC_ALL`, `user.language`, `user.country` | Formatting/parsing differs |
+| Time zone | `TZ`, `user.timezone`, `ZoneId.systemDefault()` | Local date/time differs |
+| Locale data | CLDR version, `java.locale.providers` | Currency/date/sort output differs |
+| TZDB | Version from `ZoneRulesProvider` | DST and historical/future offsets differ |
+| Runtime image | Presence of `jdk.localedata` | Missing locale data in custom images |
 
-### Ví dụ Docker environment có chủ đích
+### Intentional Docker Environment Example
 
 ~~~dockerfile
 ENV LANG=C.UTF-8
@@ -486,162 +486,162 @@ ENTRYPOINT ["java",
   "/app/app.jar"]
 ~~~
 
-Đây là ví dụ cấu hình môi trường test trung lập. Nếu ứng dụng cần hiển thị cho người dùng Việt Nam, hãy truyền Locale `vi-VN` ở tầng format nghiệp vụ/giao diện thay vì phụ thuộc default locale của container.
+This is an example of a neutral test environment configuration. If the application needs to display output for Vietnamese users, pass `vi-VN` `Locale` in the business/UI formatting layer rather than relying on the container's default locale.
 
-Không phải mọi image đều có sẵn dữ liệu zone hoặc tiện ích hệ điều hành. Xác nhận image có dữ liệu timezone cần thiết và dùng đúng đường dẫn/configuration của base image.
+Not every image ships full zone data or OS utilities. Verify the image contains required time-zone data and uses the base image's proper paths/configuration.
 
-### Ghi environment fingerprint vào log test
+### Logging an Environment Fingerprint in Tests
 
-Một bước setup test có thể in:
+A test setup step can print:
 
-- `Runtime.version()` và `java.vendor`.
-- `Charset.defaultCharset()`, `file.encoding` và `native.encoding`.
-- `Locale.getDefault(FORMAT)` và `Locale.getDefault(DISPLAY)`.
-- `ZoneId.systemDefault()` và TZDB version.
-- `java.locale.providers` nếu được đặt.
+- `Runtime.version()` and `java.vendor`.
+- `Charset.defaultCharset()`, `file.encoding`, and `native.encoding`.
+- `Locale.getDefault(FORMAT)` and `Locale.getDefault(DISPLAY)`.
+- `ZoneId.systemDefault()` and TZDB version.
+- `java.locale.providers` if set.
 
-Khi một snapshot thay đổi, fingerprint giúp xác định thay đổi đến từ JDK, locale data, timezone data hay environment.
+When a snapshot changes, the fingerprint reveals whether the shift came from the JDK, locale data, time-zone data, or environment.
 
-## 14. Quy trình rà soát khi nâng từ JDK 25 lên JDK mới hơn
+## 14. Review Workflow When Upgrading from JDK 25 to Newer JDKs
 
-### Bước 1 — Lập baseline
+### Step 1 — Establish Baseline
 
-Ghi lại full JDK build, vendor, OS, charset properties, default locales, default zone, CLDR version và TZDB version của môi trường hiện tại.
+Record full JDK build, vendor, OS, charset properties, default locales, default zone, CLDR version, and TZDB version of the current environment.
 
-### Bước 2 — Tìm API phụ thuộc default
+### Step 2 — Find Default-Dependent APIs
 
-Rà soát code và test có dùng:
+Audit code and tests using:
 
-- `Charset.defaultCharset()` hoặc API đọc/ghi không truyền charset.
+- `Charset.defaultCharset()` or read/write APIs without charset arguments.
 - `new String(bytes)`, `getBytes()`.
-- `NumberFormat`, `DateFormat`, `Collator` không truyền Locale.
-- `LocalDate.now()`, `ZonedDateTime.now()` hoặc `ZoneId.systemDefault()`.
+- `NumberFormat`, `DateFormat`, `Collator` without passing `Locale`.
+- `LocalDate.now()`, `ZonedDateTime.now()`, or `ZoneId.systemDefault()`.
 - `TimeZone.getDefault()`, `Locale.getDefault()`.
 - `java.locale.providers`, `file.encoding`, `user.timezone`.
 
-### Bước 3 — Chạy test matrix
+### Step 3 — Run the Test Matrix
 
-Chạy cùng bộ test trên JDK 25 hiện hành và JDK đích. Giữ nguyên application artifact, dữ liệu, OS image, locale, timezone và cấu hình load; sau đó chạy thêm một lượt cố ý thay đổi locale/timezone để phát hiện phụ thuộc ngầm.
+Run the same test suite on current JDK 25 and the target JDK. Keep application artifacts, datasets, OS images, locales, time zones, and load configurations constant; then run an extra pass deliberately varying locale/timezone to expose hidden assumptions.
 
-### Bước 4 — Rà soát snapshot và dữ liệu
+### Step 4 — Review Snapshots and Data
 
-Phân loại thay đổi thành:
+Classify changes into:
 
-- Thay đổi hợp lệ do CLDR/TZDB cập nhật.
-- Lỗi do code phụ thuộc default charset/locale/timezone.
-- Thiếu locale data trong jlink image.
-- Khác biệt environment giữa CI và production.
-- Thay đổi không mong muốn cần báo lỗi hoặc rollback.
+- Legitimate changes due to CLDR/TZDB updates.
+- Bugs caused by code depending on default charset/locale/timezone.
+- Missing locale data in `jlink` images.
+- Environment differences between CI and production.
+- Unintended regressions requiring a bug report or rollback.
 
-### Bước 5 — Cập nhật test và hợp đồng
+### Step 5 — Update Tests and Contracts
 
-Dùng explicit charset/locale/zone/clock ở nơi có hợp đồng xác định. Cập nhật snapshot chỉ sau khi xác minh output mới đúng với nghiệp vụ. Không tự động chấp nhận toàn bộ golden files thay đổi.
+Use explicit charset/locale/zone/clock wherever contracts are defined. Update snapshots only after verifying the new output matches business requirements. Do not blindly accept all changed golden files.
 
-### Bước 6 — Đưa fingerprint vào CI
+### Step 6 — Record Fingerprints in CI
 
-Lưu JDK build, CLDR/TZDB version và các default properties trong artifact test report. Khi test thất bại sau một lần JDK update, nhóm có thể tái hiện đúng môi trường.
+Store JDK build, CLDR/TZDB versions, and default properties in test report artifacts. When a test fails after a JDK update, the team can reproduce the exact environment.
 
 ~~~mermaid
 flowchart TD
-    A["Chốt JDK 25 baseline"] --> B["Thu charset / locale / zone / data versions"]
-    B --> C["Rà soát API phụ thuộc default"]
-    C --> D["Chạy test trên JDK đích"]
-    D --> E["So sánh output và environment fingerprint"]
-    E --> F{"Khác biệt có đúng nghiệp vụ?"}
-    F -->|Có| G["Cập nhật expected data có review"]
-    F -->|Không| H["Sửa code hoặc environment"]
-    G --> I["Chạy lại regression và container tests"]
+    A["Lock JDK 25 baseline"] --> B["Capture charset / locale / zone / data versions"]
+    B --> C["Audit default-dependent APIs"]
+    C --> D["Run tests on target JDK"]
+    D --> E["Compare output and environment fingerprint"]
+    E --> F{"Difference matches business rules?"}
+    F -->|Yes| G["Update expected data under review"]
+    F -->|No| H["Fix code or environment"]
+    G --> I["Re-run regression and container tests"]
     H --> I
-    I --> J["Lưu baseline mới"]
+    I --> J["Save new baseline"]
 ~~~
 
-## 15. Các lỗi thường gặp khi nâng cấp
+## 15. Common Upgrade Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| File CSV lỗi dấu sau khi nâng JDK | File legacy không phải UTF-8 nhưng code dùng default charset | Xác định encoding thật và truyền charset tường minh |
-| Console hiển thị sai dù file UTF-8 đúng | stdout/stderr encoding khác file.encoding | Kiểm tra stdout.encoding/stderr.encoding và terminal |
-| Snapshot tiền tệ đổi | CLDR version hoặc Locale mặc định đổi | Truyền Locale rõ ràng; review expected output |
-| Parse ngày cũ bị lỗi | CLDR date pattern/text thay đổi hoặc parser phụ thuộc locale | Dùng format giao thức cố định hoặc parser locale được chỉ định |
-| Sort tên khác thứ tự | Collation data/provider thay đổi | Xác định quy tắc sort nghiệp vụ; pin provider/data nếu cần |
-| Ngày nghiệp vụ lệch một ngày | Default timezone của CI/container khác | Inject ZoneId/Clock; cố định user.timezone trong test |
-| Lịch hẹn tương lai đổi giờ | TZDB cập nhật quy tắc vùng | Kiểm tra region ID và quy tắc mới; xác nhận chính sách lịch hẹn |
-| ID zone đổi tên trên Windows | JDK cập nhật mapping ID nền tảng | So sánh ZoneId/ZoneRules theo ý nghĩa; không khóa cứng alias cũ |
-| Locale hoạt động trên JDK đầy đủ nhưng lỗi trong image | jlink thiếu jdk.localedata | Thêm module và include locale cần thiết |
-| Cấu hình COMPAT không còn tác dụng | Legacy JRE/COMPAT locale provider đã bị loại bỏ | Chuyển sang CLDR hoặc SPI phù hợp |
-| Test pass local nhưng fail CI | LANG, LC_ALL, TZ hoặc system properties khác nhau | Ghi fingerprint và cố định môi trường test |
-| Test phụ thuộc ngày hiện tại chập chờn | Gọi now() trực tiếp | Inject Clock.fixed hoặc Clock có zone tường minh |
+| Garbled CSV accents after JDK upgrade | Legacy file is not UTF-8 while code uses default charset | Identify actual encoding and pass charset explicitly |
+| Console renders wrong even with valid UTF-8 files | `stdout`/`stderr` encoding differs from `file.encoding` | Inspect `stdout.encoding`/`stderr.encoding` and terminal |
+| Currency snapshot changes | CLDR version or default `Locale` changed | Pass explicit `Locale`; review expected output |
+| Parsing legacy dates fails | CLDR date pattern/text changed or parser relies on locale | Use fixed protocol format or explicitly specified locale parser |
+| Name sorting changes order | Collation data/provider changed | Define business sort rules; pin provider/data if required |
+| Business date off by one day | CI/container default time zone differs | Inject `ZoneId`/`Clock`; pin `user.timezone` in tests |
+| Future appointments shift time | TZDB updated regional rules | Inspect region ID and new rules; confirm scheduling policy |
+| Zone ID renamed on Windows | JDK updated platform ID mapping | Compare `ZoneId`/`ZoneRules` semantically; do not hard-code old aliases |
+| Locale works on full JDK yet fails in image | `jlink` omitted `jdk.localedata` | Add module and include required locales |
+| `COMPAT` setting has no effect | Legacy `JRE`/`COMPAT` locale provider removed | Migrate to `CLDR` or an appropriate `SPI` |
+| Tests pass locally yet fail in CI | `LANG`, `LC_ALL`, `TZ`, or system properties differ | Log fingerprint and pin test environment |
+| Tests depending on current date flake | Direct `now()` calls | Inject `Clock.fixed` or `Clock` with explicit zone |
 
-## 16. Checklist nghiệm thu và bài tập thực hành
+## 16. Acceptance Checklists and Practical Exercise
 
-### Checklist charset
+### Charset Checklist
 
-- [ ] Đã xác nhận JDK 18+ dùng UTF-8 làm default charset.
-- [ ] Đã rà soát API đọc/ghi không truyền charset.
-- [ ] File legacy có encoding được xác định bằng hợp đồng hoặc metadata.
-- [ ] Không dùng `native.encoding` làm default file charset.
-- [ ] Đã kiểm tra riêng encoding của standard input/output/error.
-- [ ] Đã kiểm tra cách đọc properties theo đúng quy tắc của `Properties`.
+- [ ] Confirmed JDK 18+ uses UTF-8 as the default charset.
+- [ ] Audited read/write APIs omitting explicit charsets.
+- [ ] Legacy files have encodings documented by contract or metadata.
+- [ ] Avoided using `native.encoding` as a default file charset.
+- [ ] Checked standard input/output/error stream encodings separately.
+- [ ] Verified properties reading follows `Properties` encoding rules.
 
-### Checklist locale
+### Locale Checklist
 
-- [ ] Đã ghi CLDR version của JDK hiện tại và JDK đích.
-- [ ] Đã kiểm tra `Locale.Category.FORMAT` và `DISPLAY`.
-- [ ] Các API format/parse quan trọng truyền Locale tường minh.
-- [ ] Không còn cấu hình `JRE`/`COMPAT` cũ.
-- [ ] Đã kiểm tra jdk.localedata nếu dùng custom runtime.
-- [ ] Snapshot locale được cập nhật có review.
+- [ ] Recorded CLDR versions of current and target JDKs.
+- [ ] Checked `Locale.Category.FORMAT` and `DISPLAY`.
+- [ ] Key format/parse APIs receive an explicit `Locale`.
+- [ ] Removed obsolete `JRE`/`COMPAT` configurations.
+- [ ] Checked `jdk.localedata` when using custom runtimes.
+- [ ] Reviewed and approved any updated locale snapshots.
 
-### Checklist time zone
+### Time Zone Checklist
 
-- [ ] Đã ghi `ZoneId.systemDefault()` và `user.timezone`.
-- [ ] Lịch nghiệp vụ dùng region ID thay vì abbreviation mơ hồ.
-- [ ] Đã phân biệt Instant, LocalDateTime, ZoneId và fixed offset.
-- [ ] Đã ghi TZDB version của runtime.
-- [ ] Đã kiểm tra DST gap/overlap và ngày có thay đổi luật.
-- [ ] Test thời gian dùng Clock cố định hoặc Clock được inject.
+- [ ] Recorded `ZoneId.systemDefault()` and `user.timezone`.
+- [ ] Business schedules use region IDs instead of ambiguous abbreviations.
+- [ ] Distinguished `Instant`, `LocalDateTime`, `ZoneId`, and fixed offsets.
+- [ ] Recorded the runtime TZDB version.
+- [ ] Tested DST gaps/overlaps and rule transition dates.
+- [ ] Time-sensitive tests use fixed or injected `Clock`.
 
-### Bài tập thực hành
+### Practical Exercise
 
-Một dịch vụ báo cáo chạy trên JDK 17 ở Windows và chuẩn bị nâng lên JDK 25 trong container Linux.
+A reporting service runs on JDK 17 on Windows and is preparing to upgrade to JDK 25 inside a Linux container.
 
-1. Xác định charset mặc định của JDK cũ và JDK mới; kiểm tra encoding thật của CSV.
-2. Thay các API file I/O phụ thuộc default charset bằng API có charset rõ ràng.
-3. Ghi lại default FORMAT/DISPLAY locale và CLDR version.
-4. Chạy format tiền tệ với Locale `vi-VN` và `en-US`; xác định snapshot nào là hợp đồng sản phẩm, snapshot nào chỉ là dữ liệu hiển thị.
-5. Ghi default timezone và TZDB version trong Windows, container và JDK 25.
-6. Thay các lời gọi `now()` bằng Clock được inject.
-7. Chạy regression trên JDK 25.0.5.1 và JDK 27.0.1.1, so sánh environment fingerprint.
-8. Báo cáo từng khác biệt, giải thích nguồn dữ liệu và đề xuất cách sửa.
+1. Identify the default charset of the old and new JDKs; inspect the actual encoding of CSV files.
+2. Replace file I/O APIs relying on the default charset with explicit charset APIs.
+3. Record default `FORMAT`/`DISPLAY` locales and the CLDR version.
+4. Format currency with `Locale` `vi-VN` and `en-US`; decide which snapshots are product contracts and which are display-only.
+5. Record default time zone and TZDB version in Windows, the container, and JDK 25.
+6. Replace `now()` calls with injected `Clock`.
+7. Run regressions on JDK `25.0.5.1` and JDK `27.0.1.1` and compare environment fingerprints.
+8. Report each difference, explain its data source, and propose a fix.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. JEP 400 thay đổi default charset từ JDK nào?
-2. Vì sao `native.encoding` không thay thế `file.encoding`?
-3. Tại sao `System.out` có thể có encoding khác default charset?
-4. CLDR data có thể làm thay đổi những loại output nào?
-5. Vì sao cấu hình `java.locale.providers=COMPAT` không còn là giải pháp nâng cấp?
-6. Khác biệt giữa `ZoneId.of("Asia/Ho_Chi_Minh")` và `ZoneOffset.ofHours(7)` là gì?
-7. Vì sao cùng một JAR có thể tạo ngày địa phương khác nhau trong hai container?
-8. Khi nào cần dùng `Clock.fixed()` thay vì gọi `LocalDate.now()`?
-9. Vì sao phải kiểm tra cả JDK update release chứ không chỉ major version?
-10. Custom runtime cần module nào để cung cấp locale data ngoài US English?
+1. From which JDK did JEP 400 change the default charset?
+2. Why does `native.encoding` not replace `file.encoding`?
+3. Why can `System.out` have a different encoding than the default charset?
+4. Which types of output can CLDR data alter?
+5. Why is `java.locale.providers=COMPAT` no longer an upgrade solution?
+6. What is the difference between `ZoneId.of("Asia/Ho_Chi_Minh")` and `ZoneOffset.ofHours(7)`?
+7. Why can the exact same JAR produce different local dates in two containers?
+8. When should `Clock.fixed()` be used instead of `LocalDate.now()`?
+9. Why must JDK update releases be checked alongside major versions?
+10. Which module does a custom runtime need to supply locale data beyond US English?
 
-## 17. Tài liệu chính thức
+## 17. Official Documentation
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi charset mặc định từ JDK 18.
-- [Oracle JDK 25 — Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): rà soát ảnh hưởng khi nâng từ JDK cũ, bao gồm default charset.
-- [Oracle JDK 25 — Supported Locales](https://www.oracle.com/java/technologies/javase/jdk25-supported-locales.html): CLDR 47, provider CLDR/HOST/SPI và module locale data.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change since JDK 18.
+- [Oracle JDK 25 — Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): reviewing impact when upgrading from older JDKs, including default charset.
+- [Oracle JDK 25 — Supported Locales](https://www.oracle.com/java/technologies/javase/jdk25-supported-locales.html): CLDR 47, `CLDR`/`HOST`/`SPI` providers, and locale data module.
 - [Oracle JDK 26 — Supported Locales](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html): CLDR 48.
-- [Oracle JDK 27 — Supported Locales](https://www.oracle.com/java/technologies/javase/jdk27-suported-locales.html): CLDR 48.2 và các provider hiện hành.
-- [JEP 252 — Use CLDR Locale Data by Default](https://openjdk.org/jeps/252): lịch sử và cơ sở sử dụng CLDR.
-- [Oracle JDK 25 — Charset API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): default charset và hành vi của Charset.
-- [Oracle JDK 25 — Locale API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): default locale, category FORMAT/DISPLAY và locale construction.
-- [Oracle JDK 25 — ZoneId API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html): region IDs, fixed offsets và zone rules.
-- [Oracle JDK 25 — ZoneRulesProvider API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRulesProvider.html): truy vấn các version zone rules.
-- [Oracle JDK 25 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html): phiên bản JDK update và IANA TZ data.
-- [Oracle JDK 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): thay đổi locale/timezone và mapping ID trên Windows.
-- [Oracle JDK 25 — Internationalization Guide](https://docs.oracle.com/en/java/javase/25/intl/internationalization-guide.pdf): hướng dẫn quốc tế hóa, locale provider và date/time.
-- [Oracle JDK 25 — Supported Encodings](https://docs.oracle.com/en/java/javase/25/intl/supported-encodings.html): default charset và encoding của standard streams.
+- [Oracle JDK 27 — Supported Locales](https://www.oracle.com/java/technologies/javase/jdk27-suported-locales.html): CLDR 48.2 and current providers.
+- [JEP 252 — Use CLDR Locale Data by Default](https://openjdk.org/jeps/252): history and rationale for CLDR.
+- [Oracle JDK 25 — Charset API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): default charset and `Charset` behavior.
+- [Oracle JDK 25 — Locale API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): default locale, `FORMAT`/`DISPLAY` categories, and locale construction.
+- [Oracle JDK 25 — ZoneId API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html): region IDs, fixed offsets, and zone rules.
+- [Oracle JDK 25 — ZoneRulesProvider API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRulesProvider.html): querying zone rules versions.
+- [Oracle JDK 25 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html): JDK update versions and IANA TZ data.
+- [Oracle JDK 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): locale/timezone changes and Windows ID mapping.
+- [Oracle JDK 25 — Internationalization Guide](https://docs.oracle.com/en/java/javase/25/intl/internationalization-guide.pdf): internationalization guide, locale providers, and date/time.
+- [Oracle JDK 25 — Supported Encodings](https://docs.oracle.com/en/java/javase/25/intl/supported-encodings.html): default charset and standard stream encodings.
 
-> **Ghi nhớ:** Khi nâng JDK, hãy so sánh cả charset, CLDR, TZDB và environment fingerprint. Từ JDK 18, default charset là UTF-8; JDK 25 dùng CLDR 47; các bản JDK 25/27 mới nhất của Oracle tại thời điểm biên soạn dùng TZDB 2026e. Trong test, truyền charset, Locale, ZoneId và Clock tường minh để kết quả có thể tái hiện.
+> **Remember:** When upgrading JDKs, compare charset, CLDR, TZDB, and the environment fingerprint together. Since JDK 18, the default charset is UTF-8; JDK 25 uses CLDR 47; the latest Oracle JDK 25/27 builds at the time of writing use TZDB `2026e`. In tests, pass explicit charset, `Locale`, `ZoneId`, and `Clock` so results are reproducible.

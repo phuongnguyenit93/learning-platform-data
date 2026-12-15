@@ -1,48 +1,48 @@
-# Xử lý dữ liệu bằng collection gọn, Stream và Optional (Java 9+)
+# Processing Data with Compact Collections, Streams, and Optional (Java 9+)
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một tác vụ xử lý dữ liệu thường phải kết hợp ba việc: **lưu tập dữ liệu có cấu trúc**, **lọc/biến đổi/tổng hợp dữ liệu**, và **xử lý trường hợp một giá trị có thể không tồn tại**. Từ Java 9, bạn có các công cụ ngắn gọn và vẫn được hỗ trợ trong JDK hiện đại:
+A typical data-processing task combines three steps: **storing structured collections**, **filtering/transforming/aggregating data**, and **handling values that may be absent**. Starting in Java 9, you gain concise tools still fully supported in modern JDKs:
 
-- `List.of(...)`, `Set.of(...)`, `Map.of(...)`, `Map.ofEntries(...)`: tạo collection **không cho sửa** trực tiếp, phù hợp dữ liệu đầu vào và cấu hình cố định.
-- `Stream.takeWhile(...)`, `dropWhile(...)`, `ofNullable(...)` và `iterate(seed, predicate, next)`: mở rộng cách tạo và xử lý luồng dữ liệu.
-- `Optional.stream()`, `Optional.or(...)` và `Optional.ifPresentOrElse(...)`: kết hợp kết quả tùy chọn với pipeline và xử lý nhánh có/không có dữ liệu.
+- `List.of(...)`, `Set.of(...)`, `Map.of(...)`, `Map.ofEntries(...)`: create **unmodifiable** collections suited for fixed inputs and lookup tables.
+- `Stream.takeWhile(...)`, `dropWhile(...)`, `ofNullable(...)`, and `iterate(seed, predicate, next)`: expand how streams are constructed and sliced.
+- `Optional.stream()`, `Optional.or(...)`, and `Optional.ifPresentOrElse(...)`: bridge optional results into stream pipelines and handle present/absent branches cleanly.
 
-Các API cơ bản như `filter`, `map`, `flatMap`, `collect`, `groupingBy`, `findFirst` và `Optional.ofNullable` có từ trước Java 9 nhưng vẫn là thành phần thiết yếu để phối hợp các tính năng trên. Bài này dùng một ví dụ báo cáo đơn hàng trọn vẹn, **biên dịch được với `javac --release 9`** và chạy tốt trên JDK mới, sau đó chỉ ra các tiện ích xuất hiện ở Java 10/16 để bạn không nhầm phiên bản.
+Core Java 8 APIs like `filter`, `map`, `flatMap`, `collect`, `groupingBy`, `findFirst`, and `Optional.ofNullable` remain essential building blocks alongside these additions. This lesson builds a complete order-reporting example that **compiles cleanly with `javac --release 9`** and runs on modern JDKs, then points out conveniences added in Java 10/16 so you never mix up API versions.
 
-## 1. Từ yêu cầu nghiệp vụ đến pipeline dữ liệu
+## 1. From Business Requirements to a Data Pipeline
 
-Giả sử hệ thống nhận danh sách đơn hàng. Mỗi đơn có mã, nhóm sản phẩm, số lượng, đơn giá tính bằng **đơn vị nhỏ nhất của tiền** và mã giảm giá có thể thiếu. Yêu cầu là:
+Suppose a system receives a list of orders. Each order has an ID, product category, quantity, unit price in **the smallest currency unit (cents)**, and an optional coupon code. Requirements:
 
-1. Lưu danh sách đơn theo thứ tự nhập, các nhóm hợp lệ, tên hiển thị nhóm và bảng tỷ lệ giảm giá.
-2. Tính tổng doanh thu trước và sau giảm giá; tổng hợp doanh thu theo nhóm.
-3. Tìm đơn giá trị cao, lọc những mã giảm giá thật sự có mặt.
-4. Tìm đơn theo mã; nếu không có thì thử mã dự phòng mà không phải trả về `null`.
-5. Phân biệt lọc toàn bộ phần tử phù hợp với lấy/bỏ **đoạn đầu liên tiếp** của một luồng có thứ tự.
+1. Store orders in insertion order, valid categories, category display names, and a discount rate lookup table.
+2. Compute total gross revenue and net revenue after discounts; aggregate gross revenue by category.
+3. Identify high-value order IDs and extract all non-null coupon codes actually used.
+4. Look up an order by ID; if missing, try a fallback ID without returning `null`.
+5. Distinguish filtering all matching elements from taking or dropping a **contiguous leading prefix** of an ordered stream.
 
 ```text
 List<Order>             Set<String> / Map<...>
     |                           |
-    |                      Cấu hình bất biến
+    |                      Immutable config
     v                           |
    stream() ---------------------+
     |
     +-- filter -> map -> sorted -> collect -> List
     |
-    +-- mapToLong -> sum -> tổng số
+    +-- mapToLong -> sum -> total amount
     |
-    +-- groupingBy -> TreeMap -> báo cáo theo nhóm
+    +-- groupingBy -> TreeMap -> report by category
     |
     +-- Optional<Order> -> map/flatMap/or/ifPresentOrElse
     |
-    +-- Optional<String>.stream() / Stream.ofNullable -> mã tùy chọn
+    +-- Optional<String>.stream() / Stream.ofNullable -> optional codes
 ```
 
-Với tập dữ liệu nhỏ, danh sách nguồn đọc nhiều lần là bình thường: **mỗi lần gọi `orders.stream()` tạo một luồng mới**. Không thể chạy nhiều terminal operation trên cùng một đối tượng `Stream` đã được tiêu thụ.
+For small datasets, streaming the source list multiple times is normal: **each `orders.stream()` call opens a fresh stream**. You cannot run multiple terminal operations on a single already-consumed `Stream`.
 
-## 2. Tạo collection gọn bằng factory methods từ Java 9
+## 2. Creating Compact Collections with Java 9 Factory Methods
 
-### 2.1. List.of, Set.of, Map.of và Map.ofEntries
+### 2.1. List.of, Set.of, Map.of, and Map.ofEntries
 
 ```java
 List<String> teams = List.of("backend", "frontend", "qa");
@@ -58,17 +58,17 @@ Map<String, String> labels = Map.ofEntries(
         Map.entry("stationery", "Stationery"));
 ```
 
-Đây là các mảnh Java hợp lệ trong method/class có import `java.util.*`. Từ Java 9, `List.of`, `Set.of`, `Map.of`, `Map.entry` và `Map.ofEntries` đều có mặt trong API chuẩn.
+These are valid Java fragments inside a method/class importing `java.util.*`. From Java 9 onward, `List.of`, `Set.of`, `Map.of`, `Map.entry`, and `Map.ofEntries` are part of the standard API.
 
-| Factory | Đặc tính | Điều cần kiểm tra |
+| Factory | Characteristics | Constraints to Check |
 | --- | --- | --- |
-| `List.of(...)` | Có thứ tự theo tham số, cho phép phần tử trùng | Không chấp nhận `null`; không được `add`/`remove`/`set` |
-| `Set.of(...)` | Không có phần tử trùng, không cho sửa | Phần tử `null` gây `NullPointerException`; trùng gây `IllegalArgumentException`; thứ tự duyệt không xác định |
-| `Map.of(k,v,...)` | Map nhỏ không cho sửa | Tối đa **10 cặp** cho overload `of`; cấm `null`, trùng key gây lỗi |
-| `Map.ofEntries(entry...)` | Map không cho sửa với số lượng entry tùy ý | Cấm `null`, trùng key; thứ tự key không xác định |
-| `Map.entry(k,v)` | Tạo entry tiện lợi để truyền cho `Map.ofEntries` | Cả key/value đều không được `null` |
+| `List.of(...)` | Ordered by arguments, permits duplicates | Disallows `null`; rejects `add`/`remove`/`set` |
+| `Set.of(...)` | No duplicates, unmodifiable | `null` throws `NullPointerException`; duplicates throw `IllegalArgumentException`; iteration order unspecified |
+| `Map.of(k,v,...)` | Small unmodifiable map | Up to **10 pairs** for `of` overloads; forbids `null` and duplicate keys |
+| `Map.ofEntries(entry...)` | Unmodifiable map with arbitrary entry count | Forbids `null` and duplicate keys; iteration order unspecified |
+| `Map.entry(k,v)` | Creates an entry for `Map.ofEntries` | Both key and value must be non-null |
 
-Ví dụ về lỗi cần xử lý ở điểm tạo dữ liệu:
+Examples of invalid inputs to catch at construction time:
 
 ```java
 List.of("a", (String) null); // NullPointerException
@@ -76,11 +76,11 @@ Set.of("a", "a");            // IllegalArgumentException
 Map.of("x", 1, "x", 2);     // IllegalArgumentException
 ```
 
-Ba dòng này là **minh họa từng lỗi**, không phải chương trình có thể chạy liên tiếp mà không xử lý ngoại lệ. Thay vì tìm cách ép factory chấp nhận dữ liệu sai, hãy lọc/chuẩn hóa hoặc báo lỗi đầu vào trước.
+These three lines **illustrate each individual error**, not a sequential program that runs without catching exceptions. Rather than forcing factories to accept bad data, normalize/filter inputs or fail early.
 
-### 2.2. Unmodifiable khác deep immutable
+### 2.2. Unmodifiable vs. deeply immutable
 
-Không thể `add`/`remove`/`set` vào collection do `List.of`/`Set.of`/`Map.of` tạo. Nhưng nếu bản thân phần tử là **đối tượng có thể thay đổi**, nội dung quan sát vẫn có thể đổi:
+You cannot call `add`, `remove`, or `set` on collections returned by `List.of`/`Set.of`/`Map.of`. However, if an element itself is a **mutable object**, its observable state can still change:
 
 ```java
 StringBuilder name = new StringBuilder("A");
@@ -90,29 +90,29 @@ name.append("B");
 System.out.println(list.get(0)); // AB
 ```
 
-Đây là khác biệt giữa collection **unmodifiable** và toàn bộ đồ thị đối tượng **deeply immutable**. Trong ví dụ đơn hàng bên dưới, các trường của `Order` đều `final`, kiểu nguyên thủy hoặc `String`; đây là cách hợp lý để dữ liệu nguồn không bị thay đổi bất ngờ.
+This is the distinction between an **unmodifiable** collection and a **deeply immutable** object graph. In our order example below, every field on `Order` is `final` and holds primitives or `String`s, preventing unexpected mutation of source data.
 
-`Collections.unmodifiableList(existingList)` tạo một **view** không cho sửa qua reference đó, nhưng khi `existingList` vẫn được chỉnh bằng reference gốc, view phản ánh thay đổi. `List.of(...)` không phải unmodifiable view của một `ArrayList` bên ngoài.
+`Collections.unmodifiableList(existingList)` creates an **unmodifiable view** over an existing list, so mutating `existingList` through its original reference still shows through the view. `List.of(...)` is not a view backed by an external `ArrayList`.
 
-### 2.3. Thứ tự của List và Map/Set
+### 2.3. Ordering in List vs. Map/Set
 
-`List.of` giữ thứ tự đối số, thuận tiện cho `findFirst`, `takeWhile` và `dropWhile`. `Set.of` và `Map.of` **không cam kết thứ tự duyệt**; không dựa vào `toString()` hay `forEach()` của chúng để tạo báo cáo có thứ tự ổn định.
+`List.of` preserves argument order, making it suitable for `findFirst`, `takeWhile`, and `dropWhile`. `Set.of` and `Map.of` **make no iteration-order guarantees**; never rely on their `toString()` or `forEach()` order to produce deterministic reports.
 
-Nếu cần một kết quả sắp xếp theo khóa để in, dùng `TreeMap` hoặc một bước `sorted` có comparator rõ ràng:
+When a report requires key-sorted output, wrap in a `TreeMap` or add a `sorted` step with an explicit comparator:
 
 ```java
 Map<String, Integer> rates =
         Map.of("WELCOME", 10, "STUDENT", 5);
 
 Map<String, Integer> sortedRates = new TreeMap<>(rates);
-// sortedRates in theo thứ tự khóa: STUDENT trước WELCOME
+// sortedRates prints in key order: STUDENT before WELCOME
 ```
 
-Điều quan trọng là tạo **thứ tự hiển thị ở nơi sử dụng**, không dự đoán thứ tự cài đặt của factory.
+Establish **presentation order at the point of use** rather than guessing factory iteration order.
 
-## 3. Stream là pipeline xử lý, không phải một collection mới
+## 3. A Stream Is a Processing Pipeline, Not a New Collection
 
-`Collection.stream()` tạo một `Stream`. Các intermediate operation như `filter`, `map`, `flatMap`, `distinct` và `sorted` thường thực hiện **lười (lazy)**: pipeline được thực thi khi có terminal operation như `collect`, `sum`, `count`, `forEach` hoặc `findFirst`.
+`Collection.stream()` creates a `Stream`. Intermediate operations like `filter`, `map`, `flatMap`, `distinct`, and `sorted` are typically **lazy**: the pipeline runs only when a terminal operation like `collect`, `sum`, `count`, `forEach`, or `findFirst` executes.
 
 ```java
 List<String> ids = orders.stream()
@@ -122,18 +122,18 @@ List<String> ids = orders.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là mảnh mã dùng lớp `Order` và biến `orders` ở chương trình hoàn chỉnh. Các bước:
+This snippet uses the `Order` class and `orders` list from the complete program. Steps:
 
-- `filter` loại đơn không thỏa điều kiện.
-- `map` chuyển mỗi `Order` thành chuỗi mã đơn.
-- `sorted` đưa mã về thứ tự từ điển.
-- `collect(Collectors.toList())` lấy kết quả thành `List`.
+- `filter` discards orders below threshold.
+- `map` converts each `Order` to its order ID string.
+- `sorted` puts IDs in lexicographical order.
+- `collect(Collectors.toList())` materializes the result into a `List`.
 
-Lưu ý `Collectors.toList()` **không cam kết** loại implementation hay khả năng sửa danh sách kết quả. Nếu thực sự cần mutable `ArrayList`, dùng `Collectors.toCollection(ArrayList::new)`. Nếu cần danh sách không cho sửa trong JDK hiện đại, xem mục 9 để chọn API đúng phiên bản.
+Note that `Collectors.toList()` **makes no guarantees** about the concrete `List` implementation or mutability. When you specifically need a mutable `ArrayList`, use `Collectors.toCollection(ArrayList::new)`. To collect an unmodifiable list in newer JDKs, see Section 8 to pick the right API for your target version.
 
-### 3.1. Stream chuyên biệt cho số
+### 3.1. Primitive numeric streams
 
-Thay vì chuyển từng `long` thành `Long` rồi tự cộng, dùng `mapToLong`:
+Instead of boxing every `long` into `Long` before summing, use `mapToLong`:
 
 ```java
 long revenue = orders.stream()
@@ -141,9 +141,9 @@ long revenue = orders.stream()
         .sum();
 ```
 
-`mapToLong` tạo `LongStream` để tránh boxing không cần thiết trong pipeline tính tổng. Khi tính tiền, ví dụ dùng **số nguyên đơn vị nhỏ nhất** thay vì `double` để tránh lỗi biểu diễn nhị phân của số thập phân. Trong ứng dụng thực, quy tắc làm tròn/thuế/chiết khấu phải được định nghĩa rõ; `Math.multiplyExact` có thể giúp phát hiện overflow ở phép nhân.
+`mapToLong` produces a `LongStream` to avoid unnecessary boxing during summation. For money, the example uses **integer cents** rather than `double` to avoid binary floating-point rounding inaccuracies. In production systems, specify rounding, tax, and discount rules explicitly; `Math.multiplyExact` helps catch integer overflow on multiplications.
 
-### 3.2. Nhóm và tổng hợp
+### 3.2. Grouping and aggregation
 
 ```java
 Map<String, Long> byCategory = orders.stream()
@@ -152,13 +152,13 @@ Map<String, Long> byCategory = orders.stream()
                 Collectors.summingLong(Order::grossCents)));
 ```
 
-`groupingBy` gom theo giá trị khóa mà bạn trích ra, còn `summingLong` cộng trong từng nhóm. **Không giả định thứ tự key** của kết quả collector. Nếu cần thứ tự, có thể chuyển sang `new TreeMap<>(byCategory)` hoặc dùng overload `groupingBy(classifier, TreeMap::new, downstream)`.
+`groupingBy` groups by the extracted key while `summingLong` totals each bucket. **Do not assume key iteration order** on the resulting map. When ordering matters, wrap with `new TreeMap<>(byCategory)` or pass `groupingBy(classifier, TreeMap::new, downstream)`.
 
-Với collection đã chứa tất cả dữ liệu và cần nhiều báo cáo, tạo một Stream mới cho mỗi phép tính thường rõ ràng và dễ kiểm thử hơn việc giữ một Stream dùng lại. Với dữ liệu lớn, hãy đo hiệu năng rồi cân nhắc gom các phép tính trong một lượt phù hợp.
+When source data already resides in a collection and multiple reports are required, opening a fresh `Stream` per calculation is usually clearer and easier to test than cramming everything into one pass. For huge datasets, benchmark first before combining passes.
 
-## 4. Bốn bổ sung quan trọng cho Stream từ Java 9
+## 4. Four Key Java 9 Stream Additions
 
-### 4.1. takeWhile: giữ đoạn đầu liên tiếp thỏa điều kiện
+### 4.1. takeWhile: keep the leading matching prefix
 
 ```java
 List<Integer> data = List.of(2, 4, 6, 1, 8);
@@ -169,9 +169,9 @@ List<Integer> prefix = data.stream()
 // [2, 4, 6]
 ```
 
-Trên **ordered stream**, `takeWhile` lấy đoạn liên tiếp dài nhất **từ đầu** còn thỏa predicate, dừng ở phần tử đầu tiên không thỏa. Vì vậy nó không lấy số `8` cuối danh sách.
+On an **ordered stream**, `takeWhile` takes the longest contiguous prefix **from the start** matching the predicate, stopping at the first non-matching element. Consequently, `8` at the end is excluded.
 
-Khác với:
+Contrast with:
 
 ```java
 List<Integer> allEven = data.stream()
@@ -180,9 +180,9 @@ List<Integer> allEven = data.stream()
 // [2, 4, 6, 8]
 ```
 
-`filter` xét mọi phần tử, còn `takeWhile` quan tâm **ranh giới đoạn đầu** của một luồng có thứ tự.
+`filter` inspects every element, whereas `takeWhile` stops at the **prefix boundary** of an ordered stream.
 
-### 4.2. dropWhile: bỏ đoạn đầu liên tiếp thỏa điều kiện
+### 4.2. dropWhile: discard the leading matching prefix
 
 ```java
 List<Integer> suffix = data.stream()
@@ -191,11 +191,11 @@ List<Integer> suffix = data.stream()
 // [1, 8]
 ```
 
-`dropWhile` bỏ `2, 4, 6` và giữ lại `1, 8`. Nó **không** tiếp tục loại `8` chỉ vì `8` thỏa predicate.
+`dropWhile` skips `2, 4, 6` and keeps `1, 8`. It does **not** filter out `8` later just because `8` satisfies the predicate.
 
-Với **unordered stream** (ví dụ nguồn `Set.of(...)` hoặc stream bị `unordered()`), các thao tác `takeWhile`/`dropWhile` không nhất thiết có khái niệm đoạn đầu ổn định; Java cho phép chọn/bỏ một tập con phù hợp theo quy tắc unordered. Vì vậy **không dùng chúng thay `filter`** khi bài toán yêu cầu chọn mọi phần tử phù hợp không phụ thuộc thứ tự. Trên ordered parallel stream, chúng cũng có thể tốn chi phí đồng bộ do ràng buộc prefix.
+On an **unordered stream** (such as `Set.of(...)` or after calling `unordered()`), `takeWhile`/`dropWhile` have no stable notion of a leading prefix; Java may keep or drop an arbitrary matching subset under unordered rules. **Never substitute them for `filter`** when you want all matching items regardless of order. On ordered parallel streams, prefix constraints can also add synchronization overhead.
 
-### 4.3. Stream.ofNullable: 0 hoặc 1 phần tử
+### 4.3. Stream.ofNullable: zero or one element
 
 ```java
 String coupon = null;
@@ -205,7 +205,7 @@ List<String> nonNull = Stream.ofNullable(coupon)
 // []
 ```
 
-`Stream.ofNullable(value)` tạo stream chứa **một phần tử** khi `value` khác `null`, hoặc stream **rỗng** khi bằng `null`. Rất hữu ích khi một thuộc tính tùy chọn từ nguồn cũ có thể null:
+`Stream.ofNullable(value)` produces a **single-element stream** when `value` is non-null, or an **empty stream** when `null`. It simplifies handling nullable fields from legacy objects:
 
 ```java
 List<String> coupons = orders.stream()
@@ -215,11 +215,11 @@ List<String> coupons = orders.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là mảnh code dùng lớp `Order` ở ví dụ hoàn chỉnh. `flatMap` biến mỗi coupon thành 0 hoặc 1 phần tử và nối kết quả; `distinct` bỏ trùng, `sorted` bảo đảm thứ tự hiển thị.
+This snippet uses `Order` from the complete example. `flatMap` turns each coupon into 0 or 1 element and flattens the stream; `distinct` removes duplicates and `sorted` ensures deterministic output.
 
-**Đừng nhầm `Stream.ofNullable(null)` với `Stream.of((String) null)`**: lời gọi thứ hai tạo stream chứa đúng **một phần tử null**. Các collector hoặc factory vốn không chấp nhận null sẽ gặp lỗi khi nhận dữ liệu đó.
+**Do not confuse `Stream.ofNullable(null)` with `Stream.of((String) null)`**: the latter yields a stream containing **one `null` element**, which breaks null-rejecting collectors or factories downstream.
 
-### 4.4. Stream.iterate(seed, hasNext, next): tạo dãy hữu hạn
+### 4.4. Stream.iterate(seed, hasNext, next): finite sequences
 
 ```java
 List<Integer> oneToFive = Stream.iterate(
@@ -228,29 +228,29 @@ List<Integer> oneToFive = Stream.iterate(
 // [1, 2, 3, 4, 5]
 ```
 
-Overload ba đối số có từ Java 9, tương tự vòng lặp `for (int n = 1; n <= 5; n++)`. Khác với overload hai đối số `iterate(seed, next)`, phương thức mới có điều kiện kết thúc rõ ràng. Không sử dụng stream vô hạn với terminal operation yêu cầu duyệt hết khi không có `limit` hoặc điểm dừng hợp lệ.
+This three-argument overload arrived in Java 9, mirroring `for (int n = 1; n <= 5; n++)`. Unlike the two-argument `iterate(seed, next)`, it includes an explicit termination condition. Never feed an infinite stream into a terminal operation that consumes all elements without `limit` or a stopping predicate.
 
-## 5. Optional giúp biểu diễn giá trị có thể vắng mặt
+## 5. Modeling Potentially Absent Values with Optional
 
-`Optional<T>` đại diện cho **có một giá trị T** hoặc **không có giá trị**. Thường nên dùng làm kiểu trả về của thao tác tìm kiếm hay phân giải tùy chọn, ví dụ `Optional<Order> findById(...)`. Không tạo `Optional` bằng `null`; khi đầu vào có thể null, dùng `Optional.ofNullable(value)`.
+`Optional<T>` represents either **a present value of type `T`** or **absence**. It fits return types of search or lookup methods such as `Optional<Order> findById(...)`. Never assign `null` to an `Optional` reference; wrap nullable inputs with `Optional.ofNullable(value)`.
 
-| API | Nghĩa | Phiên bản |
+| API | Meaning | Version |
 | --- | --- | --- |
-| `Optional.of(value)` | Có giá trị, `null` gây `NullPointerException` | Java 8 |
-| `Optional.ofNullable(value)` | Có giá trị nếu khác `null`, không thì empty | Java 8 |
-| `map(mapper)` | Chuyển một giá trị nếu hiện diện; mapper trả `null` thành empty | Java 8 |
-| `flatMap(mapper)` | Mapper đã trả `Optional<U>`, tránh `Optional<Optional<U>>` | Java 8 |
-| `orElse(value)` / `orElseGet(supplier)` | Nhận giá trị hoặc mặc định | Java 8 |
-| `orElseThrow(supplier)` | Ném exception có chủ đích nếu empty | Java 8 |
-| `stream()` | Chuyển Optional thành stream 0/1 phần tử | **Java 9** |
-| `or(supplier)` | Nếu empty, thử một `Optional` dự phòng bằng supplier | **Java 9** |
-| `ifPresentOrElse(consumer, runnable)` | Có giá trị thì xử lý, không có thì chạy nhánh else | **Java 9** |
+| `Optional.of(value)` | Present value; `null` throws `NullPointerException` | Java 8 |
+| `Optional.ofNullable(value)` | Present if non-null, otherwise empty | Java 8 |
+| `map(mapper)` | Transforms present value; mapper returning `null` yields empty | Java 8 |
+| `flatMap(mapper)` | Mapper already returns `Optional<U>`, avoiding `Optional<Optional<U>>` | Java 8 |
+| `orElse(value)` / `orElseGet(supplier)` | Unwraps value or supplies default | Java 8 |
+| `orElseThrow(supplier)` | Throws an intentional exception if empty | Java 8 |
+| `stream()` | Converts `Optional` into a 0- or 1-element `Stream` | **Java 9** |
+| `or(supplier)` | If empty, tries a fallback `Optional` via supplier | **Java 9** |
+| `ifPresentOrElse(consumer, runnable)` | Runs consumer when present, runnable when empty | **Java 9** |
 
-Các phương thức trên đều còn hiện hành. Một số tiện ích như `Optional.isEmpty()` chỉ xuất hiện từ Java 11, nên **không đặt chúng vào code phải biên dịch với `--release 9`**.
+All methods above remain active in modern Java. Additions like `Optional.isEmpty()` arrived in Java 11, so **omit them from code targeting `--release 9`**.
 
-### 5.1. map và flatMap
+### 5.1. map and flatMap
 
-Giả sử tìm được đơn hàng, nhưng trường coupon có thể null:
+Suppose an order exists, yet its `coupon` field may be `null`:
 
 ```java
 Optional<String> coupon = findById(orders, "A02")
@@ -260,11 +260,11 @@ Optional<Integer> percent = coupon.map(discountRates::get);
 int value = percent.orElse(0);
 ```
 
-Đây là đoạn dùng phương thức `findById` và biến `discountRates` trong ví dụ hoàn chỉnh. `flatMap` được dùng ở đây vì mapper trả về `Optional<String>`; nếu dùng `map` thay cho `flatMap`, kết quả sẽ là `Optional<Optional<String>>`, khó thao tác không cần thiết.
+This snippet references `findById` and `discountRates` from the complete program. `flatMap` is required because the mapper returns `Optional<String>`; using `map` would produce `Optional<Optional<String>>`, adding needless nesting.
 
-Trường hợp `discountRates.get(code)` trả null (coupon không nằm trong map), `Optional.map` sẽ chuyển thành empty. **Quy tắc nghiệp vụ** phải quyết định việc thiếu mã là “không giảm giá” hay “lỗi dữ liệu”; trong ví dụ học tập, mã giảm giá đã được định nghĩa và missing code cho tỷ lệ 0. Trong sản phẩm thật nên kiểm tra đầu vào, ghi nhận mã không hợp lệ hoặc từ chối đơn theo chính sách.
+If `discountRates.get(code)` returns `null` (an unknown coupon code), `Optional.map` yields empty. **Business rules** must decide whether an unknown code means "0% discount" or "invalid data"; in this learning example, coupons are vetted and missing codes default to 0. In production, validate inputs and either log or reject unknown codes per policy.
 
-### 5.2. Optional.stream kết hợp với Stream.flatMap
+### 5.2. Optional.stream paired with Stream.flatMap
 
 ```java
 List<String> couponCodes = orders.stream()
@@ -275,11 +275,11 @@ List<String> couponCodes = orders.stream()
         .collect(Collectors.toList());
 ```
 
-Mỗi `Optional<String>` thành stream chứa **0 hoặc 1** chuỗi; `flatMap` nối các stream và loại được các trường thiếu dữ liệu mà không cần `get()`. Đây là cách biểu đạt đặc biệt rõ khi pipeline thật sự làm việc với nhiều `Optional`.
+Each `Optional<String>` becomes a stream of **0 or 1** strings; `flatMap` flattens them and drops absent values without calling `get()`. This pattern reads cleanly whenever a pipeline already deals with `Optional` objects.
 
-Với nguồn ban đầu là trường có thể `null`, `flatMap(o -> Stream.ofNullable(o.coupon))` là lựa chọn trực tiếp và đơn giản hơn; hai cách cho cùng tập coupon trong ví dụ. Không cần tạo Optional trung gian nếu bài toán chỉ muốn loại null.
+When starting directly from a nullable field, `flatMap(o -> Stream.ofNullable(o.coupon))` is shorter and more direct; both yield the exact same coupon list here. Avoid creating intermediate `Optional` wrappers just to filter out nulls.
 
-### 5.3. Optional.or và ifPresentOrElse
+### 5.3. Optional.or and ifPresentOrElse
 
 ```java
 Optional<Order> selected = findById(orders, "MISSING")
@@ -290,17 +290,17 @@ selected.ifPresentOrElse(
         () -> System.out.println("No order"));
 ```
 
-`or` được thêm ở Java 9. Nó chỉ gọi supplier khi Optional đầu rỗng và **trả về một Optional**. Điều này tiện khi cần **thử nguồn tìm kiếm tiếp theo** nhưng vẫn muốn xử lý kết quả theo Optional. `orElseGet` lại trả một `Order` thực tế, không phải `Optional<Order>`.
+`or` arrived in Java 9. It invokes its supplier only when the initial `Optional` is empty and **returns an `Optional`**. That makes it ideal for **trying a secondary lookup** while staying inside the `Optional` pipeline, whereas `orElseGet` unwraps a concrete `Order` instead of an `Optional<Order>`.
 
-`ifPresentOrElse` cũng có từ Java 9, giúp ghi cả hai nhánh có/không có giá trị. Không dùng `Optional.get()` mà chưa kiểm tra trạng thái; ưu tiên `map`, `orElse`, `orElseGet`, `or`, `ifPresentOrElse` hoặc `orElseThrow`.
+`ifPresentOrElse` (also Java 9) handles both present and absent branches cleanly. Avoid calling `Optional.get()` unchecked; prefer `map`, `orElse`, `orElseGet`, `or`, `ifPresentOrElse`, or `orElseThrow`.
 
-**Phân biệt eager/lazy:** `orElse(expensiveMethod())` luôn đánh giá tham số trước khi gọi, kể cả khi Optional có giá trị. `orElseGet(() -> expensiveMethod())` chỉ gọi supplier khi rỗng. Dùng `orElseGet` khi việc tạo fallback tốn chi phí hoặc có side effect.
+**Eager vs. lazy evaluation:** `orElse(expensiveMethod())` always evaluates its argument before `orElse` runs, even when the `Optional` holds a value. `orElseGet(() -> expensiveMethod())` invokes the supplier only when empty. Choose `orElseGet` whenever computing the fallback is costly or has side effects.
 
-## 6. Chương trình tổng hợp hoàn chỉnh: báo cáo đơn hàng
+## 6. Complete Integrated Program: Order Report
 
-Chương trình sau dùng **chỉ các API có trong Java 9** (ngoài một số API cũ vẫn hiện hành), để có thể biên dịch bằng `--release 9`. Không dùng `record`, `var`, `Stream.toList()` hay các API ra đời sau Java 9.
+The program below uses **only APIs available in Java 9** (plus older still-supported APIs) so it compiles with `--release 9`. It avoids `record`, `var`, `Stream.toList()`, and later additions.
 
-### 6.1. File OrderReport.java
+### 6.1. OrderReport.java
 
 ```java
 import java.util.*;
@@ -427,16 +427,16 @@ public final class OrderReport {
 }
 ```
 
-### 6.2. Biên dịch và chạy
+### 6.2. Compiling and running
 
-Mở terminal tại thư mục chứa `OrderReport.java`, đã cài JDK 17 hoặc mới hơn. Để kiểm chứng ví dụ **không phụ thuộc API ra sau Java 9**, dùng:
+Open a terminal in the folder containing `OrderReport.java` on JDK 17 or newer. To confirm the sample **uses no APIs introduced after Java 9**, run:
 
 ```sh
 javac --release 9 -encoding UTF-8 OrderReport.java
 java OrderReport
 ```
 
-Chương trình đã được kiểm tra bằng `javac --release 9` và chạy trên OpenJDK 24. **Stdout chính xác:**
+Compiled with `javac --release 9` and verified on OpenJDK 24. **Exact stdout:**
 
 ```text
 orders=6
@@ -454,45 +454,45 @@ dropWhile=[1, 8]
 iterate=[1, 2, 3, 4, 5]
 ```
 
-### 6.3. Kiểm chứng dữ liệu và kết quả
+### 6.3. Verifying the numbers and output
 
-| Mã | Nhóm | Số lượng | Đơn giá (đơn vị nhỏ nhất) | Coupon | Thành tiền trước giảm |
+| ID | Category | Quantity | Unit Price (smallest unit) | Coupon | Gross Amount |
 | --- | --- | ---: | ---: | --- | ---: |
-| A01 | books | 2 | 5.000 | không có | 10.000 |
+| A01 | books | 2 | 5.000 | none | 10.000 |
 | A02 | tools | 1 | 12.000 | WELCOME (10%) | 12.000 |
-| A03 | books | 1 | 7.000 | không có | 7.000 |
+| A03 | books | 1 | 7.000 | none | 7.000 |
 | A04 | stationery | 3 | 2.000 | STUDENT (5%) | 6.000 |
-| A05 | tools | 2 | 8.000 | không có | 16.000 |
+| A05 | tools | 2 | 8.000 | none | 16.000 |
 | A06 | books | 1 | 3.000 | WELCOME (10%) | 3.000 |
 
-Tổng trước giảm là **54.000**. Giảm giá A02 = 1.200; A04 = 300; A06 = 300; tổng giảm **1.800**, nên sau giảm còn **52.200**. Tổng theo nhóm trước giảm là Books = 20.000, Tools = 28.000, Stationery = 6.000. `new TreeMap<>(...)` làm thứ tự báo cáo rõ ràng theo khóa: Books, Stationery, Tools.
+Gross total is **54,000**. Discounts: A02 = 1,200; A04 = 300; A06 = 300; total discount **1,800**, leaving net revenue **52,200**. Category gross totals: Books = 20,000, Tools = 28,000, Stationery = 6,000. `new TreeMap<>(...)` yields sorted report keys: Books, Stationery, Tools.
 
-Chương trình cố ý không in mã của những collection `Set.of`/`Map.of` theo thứ tự chèn. Các mã coupon được `sorted()` rồi mới in. Điều này khiến output ổn định khi đổi phiên bản JVM hoặc nhà cung cấp JDK.
+The program intentionally never prints `Set.of`/`Map.of` entries in insertion order; coupon codes are `sorted()` before printing. That keeps output deterministic across JVM versions and JDK vendors.
 
-### 6.4. Tại sao ví dụ phối hợp các API như vậy?
+### 6.4. Why the example combines these APIs this way
 
-- `orders` là `List.of`: không đổi danh sách input bằng `add`/`remove`. Mỗi `Order` có trường `final` để tránh thay đổi dữ liệu trong pipeline.
-- `allowedCategories` là `Set.of`: kiểm tra membership bằng `contains`, không cần thứ tự duyệt.
-- `discountRates` là `Map.of`: bảng tra cứu nhỏ, cố định, không cho cập nhật trực tiếp.
-- `labels` là `Map.ofEntries`: tập các cặp khóa/giá trị, dễ mở rộng.
-- `mapToLong(...).sum()` tổng hợp số nguyên; `groupingBy` ghép với `summingLong` cho tổng theo nhóm.
-- `findById` trả `Optional<Order>`; `or` tìm fallback một cách lazy; `ifPresentOrElse` xử lý cả hai trường hợp.
-- `Optional::stream` loại các coupon thiếu thông qua `flatMap`; `Stream.ofNullable` cho một cách trực tiếp khi nguồn ban đầu là chuỗi có thể null.
-- `takeWhile` và `dropWhile` minh họa hai phía của **ranh giới đoạn đầu**, hoàn toàn khác `filter`.
+- `orders` uses `List.of` so input cannot be mutated via `add`/`remove`. Each `Order` keeps fields `final` to avoid mutation inside pipelines.
+- `allowedCategories` uses `Set.of` for membership checks via `contains`, needing no iteration order.
+- `discountRates` uses `Map.of` as a small, fixed, unmodifiable lookup table.
+- `labels` uses `Map.ofEntries` for an easily extensible key-value table.
+- `mapToLong(...).sum()` aggregates integer totals; `groupingBy` with `summingLong` computes per-category sums.
+- `findById` returns `Optional<Order>`; `or` performs lazy fallback lookup; `ifPresentOrElse` handles both outcomes.
+- `Optional::stream` filters out absent coupons via `flatMap`, while `Stream.ofNullable` offers a more direct option starting from a nullable string.
+- `takeWhile` and `dropWhile` illustrate opposite sides of the **prefix boundary**, distinct from `filter`.
 
-**Giới hạn nghiệp vụ của ví dụ:** giả định dữ liệu đã được kiểm tra và tỷ lệ phần trăm hợp lệ, các mã coupon đều được khai báo. Việc làm tròn chiết khấu đang dùng **chia nguyên** theo đơn vị tiền nhỏ nhất. Một hệ thống tính tiền thật phải xác định quy tắc làm tròn, thuế, tiền tệ và hành vi với mã không hợp lệ; không dùng ví dụ này làm chuẩn hóa đơn tài chính khi chưa định nghĩa những quy tắc đó.
+**Business scope limitation:** this example assumes inputs are pre-validated, discount percentages are valid, and all coupons are known. Discount rounding uses **integer division** in cents. Real billing systems must define rounding modes, taxes, currencies, and invalid-coupon policies; do not copy this example verbatim as financial invoicing logic without defining those rules.
 
-## 7. Thực hành xử lý duplicate, null và dữ liệu không hợp lệ
+## 7. Handling Duplicates, Nulls, and Invalid Data in Practice
 
-### 7.1. Duplicate có ý nghĩa khác nhau ở List, Set, Map
+### 7.1. Duplicates mean different things in List, Set, and Map
 
-- `List.of("A", "A")` hợp lệ: danh sách giữ hai phần tử.
-- `Set.of("A", "A")` ném `IllegalArgumentException`: factory không nhận duplicate.
-- `Map.of("A", 1, "A", 2)` ném `IllegalArgumentException`: key trùng.
-- Trong `Stream`, `distinct()` loại phần tử trùng theo `equals`, **không** phải yêu cầu đầu vào không được trùng.
-- Với `Collectors.toMap(keyFn, valueFn)`, duplicate key sẽ gây `IllegalStateException` nếu không có merge function; có thể chỉ định merge function hoặc dùng `groupingBy` nếu nghiệp vụ cần một-nhiều.
+- `List.of("A", "A")` is valid: the list retains both elements.
+- `Set.of("A", "A")` throws `IllegalArgumentException`: the factory rejects duplicates.
+- `Map.of("A", 1, "A", 2)` throws `IllegalArgumentException`: duplicate keys are disallowed.
+- Inside a `Stream`, `distinct()` removes duplicates by `equals`, rather than requiring duplicate-free input.
+- With `Collectors.toMap(keyFn, valueFn)`, duplicate keys throw `IllegalStateException` unless a merge function is supplied; provide a merge function or use `groupingBy` for one-to-many grouping.
 
-Ví dụ chọn chính sách cộng dồn khi key bị trùng:
+Example choosing an additive merge policy on key collisions:
 
 ```java
 Map<String, Long> totals = orders.stream()
@@ -502,11 +502,11 @@ Map<String, Long> totals = orders.stream()
                 Long::sum));
 ```
 
-Đây là mảnh code sử dụng `Order`/`orders` trong ví dụ chính. Nó tạo map tổng theo nhóm với merge function `Long::sum`; vẫn cần sắp xếp khi hiển thị nếu muốn thứ tự ổn định. Trong ứng dụng production có thể dùng `Math.addExact` khi cần phát hiện overflow, vì `Long::sum` tự nó không kiểm tra overflow.
+This snippet uses `Order`/`orders` from the main program. It aggregates category totals using `Long::sum`; still sort keys on display when deterministic ordering is needed. In production code, pass `Math::addExact` if overflow detection is required, as `Long::sum` wraps silently on overflow.
 
-### 7.2. Dữ liệu có null: chọn đúng biên xử lý
+### 7.2. Nullable data: picking the right boundary
 
-`List.of`/`Set.of`/`Map.of` đều không nhận `null` như một phần tử trực tiếp (Map cũng không nhận null key/value), nhưng các đối tượng trong `List` có thể chứa **field** null. Khi field như `coupon` được phép thiếu:
+`List.of`/`Set.of`/`Map.of` all reject `null` elements (and `Map` rejects `null` keys/values), yet objects inside a `List` may hold nullable **fields**. When a field like `coupon` is legitimately optional:
 
 ```java
 List<String> knownCoupons = orders.stream()
@@ -514,35 +514,35 @@ List<String> knownCoupons = orders.stream()
         .collect(Collectors.toList());
 ```
 
-Nếu phần tử của input collection có thể chính là `null`, không nên tạo `List.of` từ dữ liệu đó. Hãy xác định chính sách **loại bỏ null** hoặc **từ chối** ở bước chuẩn hóa dữ liệu. Không che một lỗi nghiệp vụ bằng `Optional.ofNullable` khắp mọi nơi.
+If elements of an input collection themselves may be `null`, avoid passing that input straight to `List.of`. Decide at normalization time whether to **strip nulls** or **reject them**, rather than scattering `Optional.ofNullable` across downstream business logic to mask bad data.
 
-### 7.3. Optional không phải cơ chế xử lý mọi lỗi
+### 7.3. Optional is not a catch-all error handler
 
-`Optional.empty()` rất phù hợp với “không tìm thấy mã đơn”, nhưng không nên tự động biến lỗi đọc file, lỗi mạng, truy vấn SQL thất bại hay dữ liệu bị hỏng thành empty. Những tình huống đó cần exception hoặc trạng thái lỗi riêng. `Optional` mô hình hóa **sự vắng mặt được chấp nhận**, không thay thế error handling.
+`Optional.empty()` models "order ID not found", yet should not silently swallow file read errors, network failures, failed SQL queries, or corrupted data. Those failures require exceptions or explicit error states. `Optional` expresses **expected absence**, not error handling.
 
-Tránh khai báo các field/call parameter `Optional` nếu API không thật sự yêu cầu: nó chủ yếu hữu ích ở **kiểu trả về**. Đừng dùng `Optional.get()` để quay về kiểu kiểm tra `null` hoặc ném `NoSuchElementException` ngoài ý muốn. Nếu thiếu giá trị là lỗi, dùng `orElseThrow(() -> new IllegalArgumentException(...))`.
+Avoid using `Optional` for fields or method parameters unless clearly warranted: it belongs primarily on **return types**. Avoid reverting to `null`-style checks via `Optional.get()` or triggering unexpected `NoSuchElementException`. When absence is an error, call `orElseThrow(() -> new IllegalArgumentException(...))`.
 
-## 8. Collection và Stream trong các JDK mới hơn
+## 8. Collections and Streams in Newer JDKs
 
-Bài tập chính dùng API Java 9 để phản ánh đúng nguồn gốc tính năng. Các tiện ích sau **còn hiện hành nhưng không phải Java 9**:
+The primary lab uses Java 9 APIs to reflect when those features arrived. The utilities below **are current yet postdate Java 9**:
 
-| API | Xuất hiện từ | Điểm khác biệt |
+| API | Added In | Difference |
 | --- | --- | --- |
-| `List.copyOf(collection)`, `Set.copyOf`, `Map.copyOf` | Java 10 | Tạo collection không cho sửa từ collection/map có sẵn; từ chối null, có thể tái sử dụng instance phù hợp |
-| `Collectors.toUnmodifiableList()` / `toUnmodifiableSet()` / `toUnmodifiableMap()` | Java 10 | Thu từ stream thành kết quả không cho sửa, có các quy tắc từ chối null/duplicate tương ứng |
-| `Stream.toList()` | Java 16 | Thu trực tiếp thành danh sách **unmodifiable**, giữ encounter order nếu có |
-| `Optional.isEmpty()` | Java 11 | Kiểm tra Optional rỗng một cách trực tiếp |
-| `Stream.mapMulti(...)` | Java 16 | Có thể biểu diễn quan hệ một-nhiều hiệu quả trong một số pipeline |
+| `List.copyOf(collection)`, `Set.copyOf`, `Map.copyOf` | Java 10 | Creates an unmodifiable copy of an existing collection/map; rejects nulls, may reuse compatible instances |
+| `Collectors.toUnmodifiableList()` / `toUnmodifiableSet()` / `toUnmodifiableMap()` | Java 10 | Collects stream results into unmodifiable collections, rejecting nulls/duplicates accordingly |
+| `Stream.toList()` | Java 16 | Collects directly into an **unmodifiable** list preserving encounter order if present |
+| `Optional.isEmpty()` | Java 11 | Directly checks whether an `Optional` is empty |
+| `Stream.mapMulti(...)` | Java 16 | Expresses one-to-many expansions efficiently in certain pipelines |
 
-Ví dụ khi dự án đã đặt baseline Java 17:
+Example when targeting a Java 17 baseline:
 
 ```java
 List<String> ids = orders.stream()
         .map(o -> o.id)
-        .toList();  // Java 16+, không sửa được kết quả
+        .toList();  // Java 16+, unmodifiable result
 ```
 
-Đây là mảnh code chỉ dùng được trong ngữ cảnh có `orders` ở ví dụ chính. Nếu build bắt buộc `--release 9`, hãy dùng `collect(Collectors.toList())` như chương trình hoàn chỉnh. **Không ngầm giả định** danh sách do `Collectors.toList()` tạo được phép sửa; JavaDoc không cam kết tính mutable hay implementation. Cần một `ArrayList` thực sự? Dùng:
+This snippet assumes `orders` from the main example. When building with `--release 9`, use `collect(Collectors.toList())` as in the full program. **Never assume** a list returned by `Collectors.toList()` is mutable; Javadoc makes no mutability or concrete-type guarantee. Need a guaranteed `ArrayList`? Write:
 
 ```java
 List<String> editable = orders.stream()
@@ -550,53 +550,53 @@ List<String> editable = orders.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Còn nếu đầu vào là danh sách hiện có và muốn một snapshot không cho sửa trên Java 10+, `List.copyOf(input)` phù hợp (với điều kiện không có null). Không sử dụng `Collections.unmodifiableList(input)` như một snapshot độc lập nếu `input` vẫn tiếp tục bị chỉnh.
+If you already hold a collection and want an unmodifiable snapshot on Java 10+, `List.copyOf(input)` works nicely (assuming no nulls). Never treat `Collections.unmodifiableList(input)` as an independent snapshot if `input` continues to be mutated.
 
-## 9. Những sai lầm cần tránh khi phối hợp Stream và Optional
+## 9. Pitfalls to Avoid When Combining Stream and Optional
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi `List.of` là mutable | `UnsupportedOperationException` khi gọi `add` hoặc `set` | Dùng `new ArrayList<>(source)` khi cần cập nhật |
-| Truyền null vào factory | `NullPointerException` | Kiểm tra hoặc làm sạch input trước |
-| Truyền key trùng vào `Map.of` | `IllegalArgumentException` | Xác định chính sách duplicate hoặc dùng collector có merge |
-| Dựa vào thứ tự `Map.of`/`Set.of` | Output thay đổi theo runtime | Dùng `sorted`, `TreeMap` hoặc cấu trúc có thứ tự được đảm bảo |
-| Dùng `takeWhile` thay `filter` | Bỏ sót các phần tử phù hợp nằm sau phần tử đầu tiên không khớp | Chọn theo semantics “prefix” hay “mọi phần tử” |
-| Dùng `takeWhile` trên unordered stream rồi kỳ vọng prefix | Kết quả không có ý nghĩa prefix ổn định | Giữ nguồn có encounter order hoặc dùng thuật toán khác |
-| Cố dùng lại một `Stream` đã gọi terminal | Có thể gặp `IllegalStateException` | Tạo `orders.stream()` mới |
-| Dùng `Optional.get()` khi giá trị vắng mặt | `NoSuchElementException` | `map`, `orElse`, `orElseGet`, `or` hoặc `orElseThrow` |
-| Dùng `map` khi mapper đã trả Optional | Tạo `Optional<Optional<T>>` | Dùng `flatMap` |
-| Quên `sorted` trước khi in `groupingBy` map | Thứ tự hiển thị không ổn định | Bao bằng `TreeMap` hoặc collector có map factory |
-| Biến state bên ngoài trong `map`/`filter` | Side effect khó đoán, lỗi khi chạy song song | Dùng phép biến đổi không can thiệp (non-interfering), collector phù hợp |
-| Gọi `parallelStream()` chỉ để “tăng tốc” | Chi phí chia việc có thể tăng, output/side effect khó kiểm soát | Đo hiệu năng trước; giữ sequential cho pipeline nhỏ, có thứ tự |
-| Sao chép code `Stream.toList()` vào dự án Java 9 | Lỗi biên dịch vì API ra đời từ Java 16 | Chọn API theo baseline và dùng `javac --release ...` để kiểm tra |
+| Treating `List.of` as mutable | `UnsupportedOperationException` on `add` or `set` | Wrap in `new ArrayList<>(source)` when mutation is needed |
+| Passing `null` to collection factories | `NullPointerException` | Validate or sanitize inputs beforehand |
+| Passing duplicate keys to `Map.of` | `IllegalArgumentException` | Define duplicate policy or use a merging collector |
+| Relying on `Map.of`/`Set.of` order | Output varies across runs | Use `sorted`, `TreeMap`, or guaranteed ordered collections |
+| Using `takeWhile` instead of `filter` | Drops matching items appearing after the first mismatch | Pick based on "prefix" vs. "all matching elements" semantics |
+| Using `takeWhile` on unordered streams expecting a prefix | No stable prefix semantics | Keep encounter order or pick a different algorithm |
+| Reusing a consumed `Stream` | `IllegalStateException` | Obtain a fresh `orders.stream()` |
+| Calling `Optional.get()` when absent | `NoSuchElementException` | Use `map`, `orElse`, `orElseGet`, `or`, or `orElseThrow` |
+| Using `map` when mapper returns `Optional` | Creates `Optional<Optional<T>>` | Use `flatMap` |
+| Printing `groupingBy` map without sorting | Unstable output order | Use `TreeMap` or pass a `TreeMap::new` map factory |
+| Mutating external state in `map`/`filter` | Unpredictable side effects and parallel bugs | Keep operations non-interfering and use proper collectors |
+| Calling `parallelStream()` just "for speed" | Split overhead and side-effect hazards | Benchmark first; keep sequential for small ordered pipelines |
+| Copying `Stream.toList()` into a Java 9 project | Compile failure because the API came in Java 16 | Stick to baseline APIs and verify with `javac --release ...` |
 
-Thêm lưu ý: `Stream` không phải một cơ chế cache kết quả; nó mô tả một phép tính. `peek` chủ yếu phục vụ quan sát/debug chứ không nên chứa logic nghiệp vụ cần chắc chắn chạy. Với stream có thứ tự, `findFirst` có ý nghĩa phần tử đầu; với unordered stream và `findAny` thì không thể dự đoán phần tử nào được chọn.
+Additional notes: a `Stream` is not a result cache; it describes a computation. `peek` is meant primarily for debugging/observation rather than critical business side effects. On ordered streams, `findFirst` selects the first element; on unordered streams, `findAny` makes no predictability guarantee.
 
-## 10. Thử nghiệm nhỏ để tự luyện tập
+## 10. Small Experiments for Self-Practice
 
-1. **Không có đơn cần tìm:** đổi fallback `"A02"` thành `"MISSING2"`. Dự đoán kết quả: `fallback=NONE`. Giải thích vì sao supplier của `or` được gọi.
-2. **Tăng số lượng đơn A03 từ 1 lên 2:** tính lại `grossCents` và `netCents` rồi chạy để kiểm tra. Các pipeline tự tạo từ `List` sẽ dùng dữ liệu mới được khởi tạo ở mỗi lần chạy.
-3. **Thêm một mã coupon vào đơn A05:** kiểm tra kết quả `couponCodes` và `couponCodesNullable`. Tại sao mỗi code chỉ được in một lần?
-4. **Đổi dãy đọc thành `List.of(1, 2, 4)`:** dự đoán `takeWhile(n -> n % 2 == 0)` trả danh sách rỗng, `dropWhile(...)` giữ nguyên toàn bộ danh sách. So sánh với `filter`.
-5. **Thêm phần tử `null` vào `List.of`:** xử lý exception và đề xuất chính sách chuẩn hóa input.
-6. **Dùng `Collectors.toMap` theo category mà bỏ merge function:** dự đoán lỗi khi có nhiều đơn cùng nhóm; sửa lại bằng `Long::sum` hoặc `groupingBy`.
-7. **Tạo nhóm có thứ tự:** thay `new TreeMap<>(...)` bằng overload `groupingBy(classifier, TreeMap::new, downstream)`, so sánh output.
-8. **Đổi baseline:** nếu tổ chức dùng Java 17, hãy cân nhắc `Stream.toList()` và giải thích sự khác biệt với `Collectors.toList()`; xác minh cả hai bằng `--release 17`.
+1. **No matching order:** change the fallback `"A02"` to `"MISSING2"`. Predict output: `fallback=NONE`. Explain why `or`'s supplier gets invoked.
+2. **Increase A03 quantity from 1 to 2:** recalculate `grossCents` and `netCents`, then run to verify. Fresh streams built from `List` reflect updated initial data on each run.
+3. **Add a coupon code to order A05:** inspect `couponCodes` and `couponCodesNullable`. Why is each code printed only once?
+4. **Change `readings` to `List.of(1, 2, 4)`:** predict `takeWhile(n -> n % 2 == 0)` returns `[]`, while `dropWhile(...)` keeps the whole list. Compare with `filter`.
+5. **Add a `null` element to `List.of`:** catch or observe the exception and propose an input-normalization rule.
+6. **Use `Collectors.toMap` by category without a merge function:** predict the error when multiple orders share a category, then fix with `Long::sum` or `groupingBy`.
+7. **Build an ordered group map:** replace `new TreeMap<>(...)` with `groupingBy(classifier, TreeMap::new, downstream)` and compare outputs.
+8. **Switch baseline:** if your team uses Java 17, evaluate `Stream.toList()` and contrast it with `Collectors.toList()`; verify both with `--release 17`.
 
-## 11. Checklist triển khai trong dự án
+## 11. Project Implementation Checklist
 
-- [ ] Phân biệt dữ liệu cấu hình cố định với collection sẽ cập nhật; chọn `List.of/Set.of/Map.of` chỉ khi cần unmodifiable.
-- [ ] Kiểm tra null và duplicate ngay khi chuyển dữ liệu từ API/DB/file sang collection.
-- [ ] Có encounter order nếu dùng `findFirst`, `takeWhile`, `dropWhile` hoặc muốn kết quả có thứ tự; sắp xếp map khi in.
-- [ ] Chọn `filter` cho mọi phần tử phù hợp, chọn `takeWhile/dropWhile` chỉ cho logic prefix.
-- [ ] Dùng `mapToInt/mapToLong` và collector thay vì cộng dồn qua biến mutable ngoài pipeline.
-- [ ] Chỉ dùng `Optional` cho trường hợp thiếu giá trị có chủ ý; không nuốt lỗi thành `Optional.empty`.
-- [ ] Với dữ liệu tùy chọn, cân nhắc `Optional.stream` hoặc `Stream.ofNullable` cho pipeline.
-- [ ] Tránh stateful side effect trong pipeline; đo hiệu năng trước khi dùng parallel stream.
-- [ ] Xác định rõ collection kết quả có cần sửa hay không; chọn collector phù hợp.
-- [ ] Biên dịch với `--release` đúng baseline của sản phẩm để phát hiện API xuất hiện ở các bản Java mới hơn.
+- [ ] Separate fixed configuration data from mutable collections; pick `List.of`/`Set.of`/`Map.of` only when unmodifiable collections are desired.
+- [ ] Validate nulls and duplicates right when ingesting data from APIs, databases, or files.
+- [ ] Ensure encounter order when using `findFirst`, `takeWhile`, `dropWhile`, or ordered output; sort maps before printing.
+- [ ] Use `filter` for all matching items and `takeWhile`/`dropWhile` exclusively for prefix logic.
+- [ ] Use `mapToInt`/`mapToLong` and collectors instead of mutating external accumulator variables.
+- [ ] Reserve `Optional` for intentional absence; never convert technical errors into `Optional.empty`.
+- [ ] For optional fields inside streams, consider `Optional.stream` or `Stream.ofNullable`.
+- [ ] Avoid stateful side effects inside pipelines; benchmark before introducing parallel streams.
+- [ ] Decide explicitly whether collected results need mutability and choose collectors accordingly.
+- [ ] Compile with `--release` matching your product baseline to catch post-baseline API usage early.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Java SE 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html)
 - [Java SE 25 — List API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html)
@@ -606,4 +606,4 @@ Thêm lưu ý: `Stream` không phải một cơ chế cache kết quả; nó mô
 - [Java SE 25 — Collectors API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html)
 - [Java SE 25 — Optional API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html)
 
-**Gợi ý tự kiểm tra:** JavaDoc ghi `Since: 9` cho các API Java 9 đã nêu; khi sử dụng JDK mới, tránh suy luận rằng mọi phương thức mới hiện trên trang JavaDoc đều đã có ở Java 9. Ví dụ tổng hợp được biên dịch với `--release 9` để xác nhận đúng giới hạn phiên bản.
+**Self-check tip:** Javadoc marks the Java 9 additions noted here with `Since: 9`; when browsing modern Javadocs, avoid assuming every method listed on the page existed in Java 9. Our integrated example compiles under `--release 9` specifically to verify that version boundary.

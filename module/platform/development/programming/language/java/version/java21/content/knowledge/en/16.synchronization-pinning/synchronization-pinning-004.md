@@ -1,37 +1,37 @@
-# Pinning liên quan đến native call và giới hạn chẩn đoán
+# Pinning Related to Native Calls and Diagnostic Limitations
 
-Virtual thread có thể tạm dừng khi gặp thao tác blocking để nhường carrier thread cho virtual thread khác. Tuy nhiên, khi virtual thread đang thực thi một **native method** hoặc **foreign function**, JVM không thể unmount nó khỏi carrier một cách an toàn. Trạng thái này gọi là **pinning**.
+Virtual threads can pause when encountering a blocking operation to yield their carrier thread to another virtual thread. However, when a virtual thread is executing a **native method** or **foreign function**, the JVM cannot safely unmount it from its carrier. This state is called **pinning**.
 
-Pinning không làm chương trình sai về mặt chức năng, nhưng native call kéo dài hoặc xảy ra thường xuyên có thể giữ các carrier thread trong thời gian dài, làm giảm khả năng phục vụ nhiều tác vụ đồng thời. Khi điều tra, cần kết hợp JDK Flight Recorder (JFR), thread dump và công cụ quan sát native code; không một công cụ đơn lẻ nào cho thấy toàn bộ nguyên nhân ở cả Java lẫn C/C++.
+Pinning does not make a program functionally incorrect, but prolonged or frequent native calls can hold carrier threads for extended periods, reducing the capacity to serve many concurrent tasks. During investigation, combine JDK Flight Recorder (JFR), thread dumps, and native code observability tools; no single tool shows the complete picture across both Java and C/C++.
 
-## 1. Carrier thread và cơ chế pinning
+## 1. Carrier Threads and the Pinning Mechanism
 
-JVM lập lịch virtual thread bằng cách mount nó lên một platform thread, còn gọi là *carrier thread*. Khi virtual thread thực hiện một thao tác blocking mà JVM hỗ trợ suspend, virtual thread có thể unmount; carrier được giải phóng để chạy virtual thread khác.
+The JVM schedules a virtual thread by mounting it onto a platform thread, also called a *carrier thread*. When the virtual thread performs a blocking operation for which the JVM supports suspension, the virtual thread can unmount; the carrier is released to run another virtual thread.
 
-Khi virtual thread đang chạy trong native code, JVM không thể tách virtual thread khỏi carrier trong lúc native frame còn trên stack. Nếu native method chờ I/O, khóa của thư viện native hoặc một tài nguyên bên ngoài, carrier thread vẫn bị giữ trong thời gian chờ đó.
+When a virtual thread is running in native code, the JVM cannot detach the virtual thread from the carrier while a native frame remains on the stack. If the native method waits on I/O, a native library lock, or an external resource, the carrier thread remains held for that duration.
 
 ```text
-Virtual thread thực hiện I/O được JVM hỗ trợ:
+Virtual thread performing JVM-supported I/O:
 
-Virtual thread:  [Java code] [chờ I/O ----------------] [tiếp tục]
-Carrier:         [chạy VT]   [được giải phóng cho VT khác] [chạy VT]
+Virtual thread:  [Java code] [waiting for I/O --------] [resume]
+Carrier:         [run VT]    [freed for another VT    ] [run VT]
 
-Virtual thread gọi native method:
+Virtual thread calling a native method:
 
-Virtual thread:  [Java code] [native call đang chạy/chờ --------] [tiếp tục]
-Carrier:         [chạy VT]   [bị giữ bởi native frame ---------] [được rảnh]
+Virtual thread:  [Java code] [native call running/waiting --------] [resume]
+Carrier:         [run VT]    [held by native frame ---------------] [freed]
 ```
 
-Pinning là ràng buộc về khả năng unmount, không phải một loại exception. Chương trình vẫn có thể trả kết quả đúng, nhưng khả năng mở rộng có thể giảm nếu nhiều virtual thread cùng giữ carrier trong các native call lâu.
+Pinning is a constraint on unmount capability, not an exception. The program can still return correct results, but scalability may drop if multiple virtual threads hold carriers during long native calls.
 
-## 2. Những lời gọi có thể gây pinning
+## 2. Calls That Can Cause Pinning
 
-Các trường hợp quan trọng:
+Important cases:
 
-- **JNI native method:** phương thức Java được khai báo bằng từ khóa `native` và được cài đặt trong thư viện native, thường viết bằng C hoặc C++.
-- **Foreign function:** lời gọi hàm native thông qua Foreign Function and Memory API. Các lời gọi này cũng giữ virtual thread trên carrier trong lúc thực thi native function.
+- **JNI native method:** a Java method declared with the `native` keyword and implemented in a native library, typically written in C or C++.
+- **Foreign function:** a native function call via the Foreign Function and Memory API. These calls also keep the virtual thread on its carrier while executing the native function.
 
-Ví dụ khai báo một JNI method:
+Example of declaring a JNI method:
 
 ```java
 public final class NativeBridge {
@@ -43,28 +43,28 @@ public final class NativeBridge {
 }
 ```
 
-Khi virtual thread gọi `calculate(...)`, nó đi vào native implementation. Nếu implementation thực hiện một lời gọi blocking kéo dài, carrier chạy virtual thread đó không thể được tái sử dụng cho virtual thread khác cho đến khi native call trả quyền điều khiển về JVM.
+When a virtual thread calls `calculate(...)`, it enters the native implementation. If the implementation performs a long-running blocking call, the carrier running that virtual thread cannot be reused for another virtual thread until the native call returns control to the JVM.
 
-Java 21 cũng có thể dùng Foreign Function and Memory API, nhưng API này ở trạng thái preview trong JDK 21. Không nên lấy ví dụ preview làm cấu hình mặc định cho project Java 21 không bật preview. Dù dùng JNI hay foreign function, nguyên tắc cần nhớ vẫn là native frame có thể giữ carrier.
+Java 21 can also use the Foreign Function and Memory API, but this API is in preview state in JDK 21. Preview examples should not be used as default configuration for Java 21 projects without preview enabled. Whether using JNI or foreign functions, the rule to remember remains that native frames can hold carriers.
 
-## 3. Khi nào native pinning trở thành vấn đề?
+## 3. When Does Native Pinning Become a Problem?
 
-Một native call ngắn, có thời gian thực thi ổn định và không giữ carrier lâu thường không gây vấn đề đáng kể. Rủi ro xuất hiện khi native call vừa **kéo dài** vừa **xảy ra thường xuyên** hoặc đồng thời trên nhiều request.
+A short native call with stable execution time that does not hold the carrier long typically poses no significant issue. Risk arises when native calls are both **long-running** and **frequent** or concurrent across many requests.
 
-Ví dụ, ứng dụng có hàng nghìn virtual threads nhưng thư viện native chỉ có thể hoàn tất một số ít lời gọi cùng lúc. Nếu nhiều virtual threads đi vào thư viện và bị chặn trong native code, nhiều carrier bị giữ. Các virtual threads khác phải chờ scheduler có carrier phù hợp để tiếp tục.
+For example, an application has thousands of virtual threads, but the native library can only complete a few calls simultaneously. If many virtual threads enter the library and block in native code, many carriers are held. Other virtual threads must wait for the scheduler to have an eligible carrier to continue.
 
-Tác động có thể gồm:
+Impacts can include:
 
-- Throughput giảm khi carrier bị giữ lâu và số tác vụ có thể tiến triển giảm.
-- Latency và thời gian chờ trong queue tăng khi tải cao.
-- Các request không trực tiếp dùng native library vẫn có thể bị ảnh hưởng nếu dùng chung scheduler và carrier pool.
-- Việc tạo thêm virtual threads không giải phóng carrier đang bị native code giữ.
+- Decreased throughput when carriers are held for long periods and fewer tasks can make progress.
+- Increased latency and queuing time under high load.
+- Requests not directly using the native library can still be affected if they share the same scheduler and carrier pool.
+- Creating more virtual threads does not free carriers held by native code.
 
-JVM không thể tùy ý unmount virtual thread giữa một native call, vì native code có thể đang giữ con trỏ hoặc trạng thái phụ thuộc vào stack/thread hiện tại. Đây là ràng buộc an toàn của tương tác Java-native, không phải lỗi có thể sửa chỉ bằng cách tăng số virtual threads.
+The JVM cannot arbitrarily unmount a virtual thread in the middle of a native call because native code may hold pointers or state tied to the current stack/thread. This is a safety constraint of Java-native interoperability, not a bug fixable merely by increasing the number of virtual threads.
 
-## 4. Ví dụ: gọi native code từ virtual thread
+## 4. Example: Calling Native Code from a Virtual Thread
 
-Đoạn code sau minh họa một tác vụ virtual thread gọi JNI method:
+The following snippet illustrates a virtual thread task calling a JNI method:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -79,22 +79,22 @@ public class NativeCallDemo {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             Future<Long> result = executor.submit(() -> bridge.calculate(input));
 
-            // Luồng main chờ kết quả; virtual thread thực thi JNI call.
+            // Main thread waits for the result; the virtual thread executes the JNI call.
             System.out.println(result.get());
         }
     }
 }
 ```
 
-`NativeBridge` cần có thư viện `nativebridge` tương ứng và native implementation đã được nạp thành công. Code Java minh họa cách gọi; bản thân nó không cung cấp thư viện C/C++ để chạy độc lập.
+`NativeBridge` requires the corresponding `nativebridge` library and native implementation to be loaded successfully. The Java code illustrates the call pattern; by itself it does not provide a C/C++ library to run standalone.
 
-Nếu `calculate(...)` chỉ thực hiện tính toán native ngắn, pinning có thể chỉ tồn tại trong thời gian ngắn. Nếu nó gọi API hệ điều hành blocking, chờ thiết bị hoặc chờ khóa nội bộ lâu, carrier sẽ bị giữ lâu hơn. Đặc tính thực tế phụ thuộc vào native implementation và thư viện mà ứng dụng sử dụng.
+If `calculate(...)` only performs short native computation, pinning may only exist briefly. If it calls a blocking OS API, waits for a device, or waits on an internal lock for a long time, the carrier will be held longer. Actual characteristics depend on the native implementation and library used by the application.
 
-## 5. Cách cô lập native call blocking
+## 5. How to Isolate Blocking Native Calls
 
-Nếu thư viện native có các lời gọi blocking kéo dài và không thể sửa để hỗ trợ suspend, có thể cô lập chúng trên một nhóm platform threads chuyên biệt, có giới hạn số luồng và hàng đợi. Virtual thread của request gửi tác vụ sang nhóm này rồi chờ Future; trong lúc chờ Future, virtual thread có thể unmount khỏi carrier.
+If a native library has long-running blocking calls and cannot be modified to support suspension, you can isolate them on a dedicated pool of platform threads with a bounded thread count and queue. The request's virtual thread submits the task to this pool and waits on the `Future`; while waiting on the `Future`, the virtual thread can unmount from its carrier.
 
-Ví dụ về một executor riêng cho native work:
+Example of a dedicated executor for native work:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -115,129 +115,129 @@ ThreadPoolExecutor nativeExecutor = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ```
 
-Sau đó submit native call vào `nativeExecutor`:
+Then submit the native call to `nativeExecutor`:
 
 ```java
 Future<Long> result = nativeExecutor.submit(() -> bridge.calculate(input));
 long value = result.get();
 ```
 
-Nhóm platform thread chuyên biệt giới hạn số native calls đang chạy cùng lúc; hàng đợi hữu hạn giúp ứng dụng có hành vi từ chối tải khi quá tải thay vì giữ một lượng task chờ không giới hạn. Các con số `4` và `64` chỉ là ví dụ, cần chọn theo khả năng của thư viện native, CPU, tài nguyên hệ điều hành và mức tải.
+A dedicated platform thread pool limits how many native calls run simultaneously; a bounded queue gives the application load-shedding behavior under overload rather than holding an unbounded number of waiting tasks. The numbers `4` and `64` are only examples and should be chosen based on the native library's capabilities, CPU, OS resources, and load levels.
 
-Đây là ranh giới cô lập tài nguyên native, không phải khuyến nghị đưa mọi virtual-thread task vào platform-thread pool. Chỉ chuyển phần native blocking thực sự cần cô lập. Cần đóng executor khi ứng dụng dừng và có chính sách xử lý `RejectedExecutionException`, timeout, cancellation và lỗi native.
+This is an isolation boundary for native resources, not a recommendation to put all virtual-thread tasks into platform-thread pools. Only offload native blocking work that truly needs isolation. Ensure the executor is shut down when the application stops and have a policy to handle `RejectedExecutionException`, timeouts, cancellation, and native errors.
 
-`Future.cancel(true)` chỉ gửi yêu cầu interrupt cho thread đang chạy tác vụ. Native library có thể không phản hồi interrupt; vì vậy timeout của Future không đảm bảo native call dừng. Hãy dùng timeout hoặc cơ chế hủy do chính thư viện native cung cấp nếu có, và thiết kế thời gian chờ của ứng dụng phù hợp với giới hạn của native API.
+`Future.cancel(true)` only sends an interrupt request to the thread running the task. A native library might not respond to interrupts; therefore, a `Future` timeout does not guarantee the native call stops. Use timeouts or cancellation mechanisms provided by the native library itself if available, and design application timeouts to fit the native API's limitations.
 
-## 6. Chẩn đoán pinning bằng JDK Flight Recorder
+## 6. Diagnosing Pinning with JDK Flight Recorder
 
-JDK Flight Recorder có event `jdk.VirtualThreadPinned` để ghi nhận trường hợp virtual thread bị pin và carrier không được giải phóng vượt quá ngưỡng thời gian. Trong cấu hình mặc định của JDK 21, event này được bật với threshold 20 ms.
+JDK Flight Recorder provides the `jdk.VirtualThreadPinned` event to record cases where a virtual thread is pinned and the carrier is not released beyond a duration threshold. In JDK 21's default configuration, this event is enabled with a 20 ms threshold.
 
-Có thể bắt đầu ghi JFR khi chạy ứng dụng:
+You can start JFR recording when running the application:
 
 ```shell
 java -XX:StartFlightRecording:dumponexit=true,filename=pinning.jfr com.example.NativeCallDemo
 ```
 
-Sau khi recording được tạo, in các event pinning:
+After the recording is created, print the pinning events:
 
 ```shell
 jfr print --events jdk.VirtualThreadPinned pinning.jfr
 ```
 
-Trong JDK 21, event có thể giúp xác định stack trace của virtual thread bị pin trong lúc có blocking operation. Khi đọc kết quả, hãy tìm các dấu hiệu như:
+In JDK 21, the event helps identify the stack trace of a virtual thread pinned during a blocking operation. When reading the output, look for clues such as:
 
-- Stack trace có native method hoặc frame đi qua JNI.
-- Thời lượng pinning và tần suất event.
-- Virtual thread và carrier liên quan nếu event cung cấp thông tin đó.
-- Blocking operation dẫn đến việc virtual thread không thể nhường carrier.
+- Stack traces containing native methods or frames passing through JNI.
+- Pinning duration and event frequency.
+- Associated virtual thread and carrier if the event provides that information.
+- The blocking operation causing the virtual thread to be unable to yield the carrier.
 
-Một event đơn lẻ không chứng minh native library là nút thắt của toàn hệ thống. Hãy đối chiếu với throughput, latency, CPU, số carrier đang bận và thời gian thực thi của native API.
+A single event does not prove the native library is the bottleneck of the entire system. Correlate with throughput, latency, CPU, busy carrier count, and execution time of the native API.
 
-## 7. Giới hạn của JFR và các công cụ chẩn đoán
+## 7. Limitations of JFR and Diagnostic Tools
 
-JFR hữu ích nhưng không phải bản ghi đầy đủ mọi nanosecond mà virtual thread nằm trong native code:
+JFR is useful, but it is not a complete log of every nanosecond a virtual thread spends in native code:
 
-- Event `jdk.VirtualThreadPinned` có threshold mặc định 20 ms trong JDK 21. Pinning ngắn hơn ngưỡng có thể không xuất hiện trong recording mặc định.
-- Event tập trung vào tình huống pinning kéo dài gắn với blocking; không nên coi số event là tổng số lần gọi native hoặc tổng thời gian CPU chạy trong native code.
-- Không có event trong recording không chứng minh rằng ứng dụng không gọi native method hoặc không có pinning ngắn.
-- Stack trace Java có thể chỉ ra ranh giới native method, nhưng không nhất thiết cho thấy hàm C/C++ cụ thể, mutex native, system call hoặc lý do thư viện native đang chờ.
-- Kết quả phụ thuộc cấu hình JFR, thời gian recording, workload và ngưỡng event.
+- The `jdk.VirtualThreadPinned` event has a default 20 ms threshold in JDK 21. Pinning shorter than the threshold may not appear in the default recording.
+- The event focuses on prolonged pinning tied to blocking; the event count should not be treated as the total number of native calls or total CPU time spent in native code.
+- The absence of events in a recording does not prove the application makes no native calls or has no short pinning.
+- Java stack traces can indicate native method boundaries, but do not necessarily show the specific C/C++ function, native mutex, system call, or why the native library is waiting.
+- Results depend on JFR configuration, recording duration, workload, and event thresholds.
 
-Vì vậy, dùng JFR để tìm thời điểm và Java call path đáng chú ý, sau đó dùng profiler native hoặc công cụ hệ điều hành phù hợp để phân tích sâu phần C/C++ khi cần.
+Therefore, use JFR to find notable timestamps and Java call paths, then use native profilers or appropriate OS tools to analyze C/C++ internals in depth when needed.
 
-## 8. Thread dump và giới hạn quan sát native internals
+## 8. Thread Dumps and Limitations on Observing Native Internals
 
-Trong JDK 21, có thể tạo thread dump chứa thông tin platform threads và virtual threads bằng `jcmd`:
+In JDK 21, you can generate thread dumps containing platform threads and virtual threads using `jcmd`:
 
 ```shell
 jcmd <PID> Thread.dump_to_file -format=text threads.txt
 jcmd <PID> Thread.dump_to_file -format=json threads.json
 ```
 
-Thread dump giúp quan sát virtual threads, trạng thái và stack trace Java tại thời điểm chụp. Tuy nhiên, định dạng dump này của JDK 21 không chứa object addresses, lock details, JNI statistics hoặc heap statistics như một số thông tin có trong thread dump truyền thống. Nó cũng không thay thế native stack profiler và không giải thích đầy đủ trạng thái bên trong thư viện C/C++.
+Thread dumps help observe virtual threads, states, and Java stack traces at capture time. However, this JDK 21 dump format does not include object addresses, lock details, JNI statistics, or heap statistics like some information in traditional thread dumps. It also does not replace a native stack profiler and does not fully explain internal state within C/C++ libraries.
 
-Thread dump là ảnh chụp tại một thời điểm. Nếu vấn đề chỉ xảy ra trong thời gian ngắn, một lần chụp có thể bỏ lỡ sự kiện. Hãy chụp trong lúc tải tái hiện được vấn đề và kết hợp nhiều mẫu với JFR recording.
+A thread dump is a point-in-time snapshot. If an issue only occurs briefly, a single capture may miss the event. Capture under load that reproduces the issue and combine multiple samples with JFR recordings.
 
-## 9. jdk.tracePinnedThreads trong JDK 21
+## 9. jdk.tracePinnedThreads in JDK 21
 
-JDK 21 có thể dùng system property `jdk.tracePinnedThreads` để in stack trace khi virtual thread block trong lúc đang pinned:
+JDK 21 can use the `jdk.tracePinnedThreads` system property to print a stack trace when a virtual thread blocks while pinned:
 
 ```shell
 java -Djdk.tracePinnedThreads=full com.example.NativeCallDemo
 ```
 
-Hai chế độ được cung cấp:
+Two modes are provided:
 
-- `full`: in stack trace đầy đủ và làm nổi bật native frames cùng các frame giữ monitor.
-- `short`: giới hạn output vào những frame có liên quan trực tiếp đến tình huống pinning.
+- `full`: prints the full stack trace and highlights native frames as well as frames holding monitors.
+- `short`: limits output to frames directly relevant to the pinning situation.
 
-Đây là công cụ hỗ trợ chẩn đoán theo thời điểm xảy ra blocking, không phải profiler liên tục, không đo tổng thời gian native call và có thể tạo nhiều log nếu tình huống xảy ra thường xuyên. Chỉ bật có chủ đích trong môi trường điều tra; JFR phù hợp hơn để thu thập và phân tích sự kiện trong một khoảng thời gian.
+This is a diagnostic aid triggered when blocking occurs, not a continuous profiler; it does not measure total native call duration and can generate large amounts of logs if the situation occurs frequently. Enable it purposefully only in an investigation environment; JFR is better suited for collecting and analyzing events over a period of time.
 
-Khi triển khai trên JDK mới hơn, không nên mặc định dựa vào property này. JDK 24 đã thay đổi cơ chế monitor pinning và loại bỏ cơ chế trace cũ; dùng JFR `jdk.VirtualThreadPinned` và các công cụ quan sát được hỗ trợ bởi đúng phiên bản JDK đang chạy.
+When deploying on newer JDKs, do not rely on this property by default. JDK 24 changed the monitor pinning mechanism and removed the old trace mechanism; use JFR `jdk.VirtualThreadPinned` and observability tools supported by the actual running JDK version.
 
-## 10. Phân biệt hành vi Java 21 và JDK mới hơn
+## 10. Distinguishing Java 21 Behavior from Newer JDKs
 
-Đây là điểm quan trọng khi đọc tài liệu pinning cũ hoặc vận hành ứng dụng đã nâng cấp JDK:
+This is an important point when reading older pinning documentation or operating applications that have upgraded JDKs:
 
-| Trường hợp | Java 21 | JDK 24 trở lên |
+| Case | Java 21 | JDK 24 and Later |
 |---|---|---|
-| Virtual thread chạy native method hoặc foreign function | Bị pin vào carrier | Vẫn bị pin vào carrier |
-| Virtual thread blocking trong `synchronized` block/method, không có native frame | Có thể pin carrier | JEP 491 cho phép unmount trong trường hợp monitor này; không còn pin theo cơ chế cũ |
-| Gọi native method trong khi đang giữ monitor | Bị pin do native frame và có thể đồng thời giữ monitor | Vẫn bị pin do native frame; JEP 491 không loại bỏ native pinning |
-| JFR `jdk.VirtualThreadPinned` | Có, threshold mặc định 20 ms | Vẫn là công cụ chẩn đoán pinning |
-| `jdk.tracePinnedThreads` | Có trong JDK 21 | Không còn là lựa chọn chẩn đoán được hỗ trợ sau thay đổi ở JDK 24 |
+| Virtual thread runs a native method or foreign function | Pinned to carrier | Still pinned to carrier |
+| Virtual thread blocks in a `synchronized` block/method with no native frame | Can pin carrier | JEP 491 allows unmounting in this monitor case; no longer pins under the old mechanism |
+| Calls a native method while holding a monitor | Pinned due to native frame and may simultaneously hold monitor | Still pinned due to native frame; JEP 491 does not eliminate native pinning |
+| JFR `jdk.VirtualThreadPinned` | Available, default 20 ms threshold | Still the pinning diagnostic tool |
+| `jdk.tracePinnedThreads` | Available in JDK 21 | No longer a supported diagnostic option after changes in JDK 24 |
 
-Vì vậy, không áp dụng máy móc lời khuyên cũ “thay mọi `synchronized` bằng `ReentrantLock`” cho JDK mới. Với native call, pinning vẫn là vấn đề cần đánh giá ở cả Java 21 và các JDK mới hơn. JEP 491 thay đổi monitor pinning, không loại bỏ ràng buộc an toàn khi virtual thread đang ở trong native code.
+Therefore, do not mechanically apply the old advice "replace every `synchronized` with `ReentrantLock`" to newer JDKs. For native calls, pinning remains an issue to evaluate in both Java 21 and newer JDKs. JEP 491 changes monitor pinning; it does not remove the safety constraint when a virtual thread is inside native code.
 
-## 11. Quy trình điều tra native pinning
+## 11. Native Pinning Investigation Workflow
 
-Khi nghi ngờ native call giữ carrier quá lâu, có thể thực hiện theo trình tự:
+When suspecting a native call holds carriers for too long, proceed in sequence:
 
-1. **Xác định ranh giới native:** tìm các JNI method, thư viện native hoặc foreign function được gọi trên đường xử lý request.
-2. **Tái hiện dưới tải đại diện:** dùng workload gần với production để xem pinning có xảy ra thường xuyên và kéo dài không.
-3. **Ghi JFR:** thu thập `jdk.VirtualThreadPinned`, rồi lọc theo thời lượng, stack trace và thời điểm latency tăng.
-4. **Chụp thread dump:** dùng `jcmd` trong lúc vấn đề xảy ra để xem virtual threads và call path Java.
-5. **Đo phần native:** dùng profiler hoặc công cụ của hệ điều hành để xác định native function đang chạy CPU, chờ khóa hay chờ I/O.
-6. **Chọn cách xử lý:** tối ưu native implementation, dùng API native có timeout/cancellation, hoặc cô lập native blocking trên nhóm platform threads có giới hạn.
-7. **Đo lại:** so sánh throughput, p95/p99 latency, số carrier bị giữ và error rate trước/sau thay đổi.
+1. **Identify native boundaries:** locate JNI methods, native libraries, or foreign functions called on request processing paths.
+2. **Reproduce under representative load:** use a production-like workload to see whether pinning happens frequently and lasts long.
+3. **Record JFR:** collect `jdk.VirtualThreadPinned`, then filter by duration, stack trace, and timestamps of latency spikes.
+4. **Capture thread dumps:** use `jcmd` while the issue occurs to inspect virtual threads and Java call paths.
+5. **Measure the native part:** use a profiler or OS tools to identify whether the native function is burning CPU, waiting on a lock, or waiting on I/O.
+6. **Choose a mitigation:** optimize the native implementation, use native APIs with timeout/cancellation, or isolate native blocking on a bounded pool of platform threads.
+7. **Re-measure:** compare throughput, p95/p99 latency, held carrier count, and error rate before and after the change.
 
-Không kết luận chỉ từ một thread dump hoặc một event JFR. Cần liên hệ bằng chứng pinning với tác động quan sát được ở hệ thống và kiểm tra trên đúng JDK mà ứng dụng đang sử dụng.
+Do not conclude solely from one thread dump or one JFR event. Correlate pinning evidence with observed system impact and verify on the exact JDK the application is using.
 
-## 12. Checklist khi dùng virtual threads với native library
+## 12. Checklist When Using Virtual Threads with Native Libraries
 
-- Xác định các JNI native methods và foreign function trên đường xử lý request.
-- Biết native call có thể chờ I/O, khóa native hoặc tài nguyên bên ngoài trong bao lâu.
-- Tránh để native call blocking kéo dài chạy đồng thời không giới hạn trên carrier của virtual threads.
-- Cân nhắc cô lập native blocking bằng executor platform-thread chuyên biệt, có giới hạn worker và queue.
-- Dùng timeout/cancellation do native API hỗ trợ khi có; không giả định `interrupt` có thể dừng native code.
-- Ghi JFR và theo dõi `jdk.VirtualThreadPinned`, đồng thời hiểu threshold và giới hạn của event.
-- Dùng thread dump để tìm Java call path; dùng native profiler khi cần xem sâu C/C++ stack và system call.
-- Phân biệt hành vi pinning của JDK 21 với monitor pinning đã thay đổi từ JDK 24.
-- Đánh giá bằng workload thực tế, throughput, latency và tài nguyên carrier thay vì chỉ đếm số virtual threads.
+- Identify JNI native methods and foreign functions on request processing paths.
+- Know how long native calls can wait on I/O, native locks, or external resources.
+- Avoid letting long-running blocking native calls execute concurrently without bounds on virtual thread carriers.
+- Consider isolating native blocking using a dedicated platform-thread executor with bounded workers and queue.
+- Use timeouts/cancellation supported by the native API when available; do not assume `interrupt` can stop native code.
+- Record JFR and monitor `jdk.VirtualThreadPinned`, while understanding event thresholds and limitations.
+- Use thread dumps to locate Java call paths; use native profilers when deeper inspection of C/C++ stacks and system calls is needed.
+- Distinguish JDK 21 pinning behavior from monitor pinning changed in JDK 24.
+- Evaluate using realistic workloads, throughput, latency, and carrier resources rather than merely counting virtual threads.
 
-Native call có thể giữ virtual thread gắn với carrier cho đến khi native code trả quyền điều khiển về JVM. JFR và thread dump giúp tìm dấu hiệu và call path, nhưng không thay thế công cụ phân tích native internals. Khi hiểu rõ giới hạn chẩn đoán và phiên bản JDK, có thể quyết định nên tối ưu thư viện, giới hạn native concurrency hay cô lập blocking work mà không áp dụng nhầm các hướng dẫn pinning đã thay đổi ở JDK mới.
+Native calls can keep a virtual thread attached to its carrier until the native code returns control to the JVM. JFR and thread dumps help locate symptoms and call paths, but do not replace tools for analyzing native internals. Understanding diagnostic limitations and JDK versions lets you decide whether to optimize the library, bound native concurrency, or isolate blocking work without misapplying pinning guidance that changed in newer JDKs.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java 21: Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [Oracle Java 24: Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html)

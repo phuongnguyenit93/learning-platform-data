@@ -1,8 +1,8 @@
-# InvalidKeyException và lỗi không hỗ trợ thuật toán khi ký, xác minh trong Java 15+
+# InvalidKeyException and Unsupported Algorithm Errors When Signing and Verifying in Java 15+
 
-## 1. Tổng quan: thuật toán không tồn tại khác với khóa không hợp lệ
+## 1. Overview: Non-Existent Algorithm vs. Invalid Key
 
-Trong nhóm **Ký và xác minh**, ứng dụng Java cần phân biệt lỗi chọn thuật toán với lỗi chọn khóa. API chuẩn `java.security.Signature` (JCA) yêu cầu chương trình chọn **thuật toán chữ ký** rồi cung cấp **khóa riêng** để ký hoặc **khóa công khai** để xác minh:
+In the **Signing and Verification** section, Java applications must distinguish algorithm-selection errors from key-selection errors. The standard `java.security.Signature` (JCA) API requires the program to choose a **signature algorithm** and then supply a **private key** to sign or a **public key** to verify:
 
 ~~~java
 Signature signer = Signature.getInstance("Ed25519");
@@ -12,58 +12,58 @@ Signature verifier = Signature.getInstance("Ed25519");
 verifier.initVerify(publicKey);
 ~~~
 
-Đây là hai đoạn minh họa, giả sử các biến khóa đã được khai báo. Với JDK Java 15 trở lên, **Ed25519/EdDSA** là thuật toán được hỗ trợ chính thức (JEP 339), vẫn là lựa chọn hợp lệ trong Java hiện đại.
+These are two illustrative snippets assuming the key variables are already declared. On Java 15 and later JDKs, **Ed25519/EdDSA** is an officially supported algorithm (JEP 339) and remains a valid choice in modern Java.
 
-**Khác biệt quan trọng nhất:**
+**The most important distinction:**
 
-- **`NoSuchAlgorithmException`**: `getInstance(...)` không tìm được triển khai thuật toán trong tập provider sẵn có cho loại dịch vụ được yêu cầu. Vấn đề xảy ra ở bước **lựa chọn thuật toán**.
-- **`InvalidKeyException`**: thuật toán đã được chọn, nhưng một khóa đưa vào `initSign(...)` hoặc `initVerify(...)` **không thể được sử dụng** với thuật toán và provider đó. Vấn đề xảy ra ở bước **khởi tạo bằng khóa**.
+- **`NoSuchAlgorithmException`**: `getInstance(...)` could not find an implementation of the algorithm among the available providers for the requested service type. The problem occurs at the **algorithm selection** step.
+- **`InvalidKeyException`**: the algorithm was selected, but a key passed to `initSign(...)` or `initVerify(...)` **cannot be used** with that algorithm and provider. The problem occurs at the **key initialization** step.
 
-Không thể chữa `NoSuchAlgorithmException` chỉ bằng cách đưa vào khóa khác. Ngược lại, dùng khóa RSA cho `Signature.getInstance("Ed25519")` **không có nghĩa Java thiếu Ed25519**: đó là khóa sai họ thuật toán và bị `InvalidKeyException`.
+You cannot fix `NoSuchAlgorithmException` simply by passing a different key. Conversely, passing an RSA key into `Signature.getInstance("Ed25519")` **does not mean Java lacks Ed25519**: that is a key from the wrong algorithm family and triggers `InvalidKeyException`.
 
-Trong bài này, mọi ví dụ dùng API Java SE hiện hành và chương trình chạy độc lập ở Java 17+, không sử dụng thuật toán hoặc API đã bị coi là lỗi thời.
+In this lesson, all examples use current Java SE APIs and a standalone runnable program on Java 17+, without using algorithms or APIs considered deprecated.
 
-## 2. Quy trình ký và xác minh chuẩn
+## 2. Standard Signing and Verification Workflow
 
 ~~~text
                      KeyPairGenerator("Ed25519")
                                  |
-                          KeyPair tạo mới
+                          Generated KeyPair
                             /           \
                      PrivateKey        PublicKey
                          |                 |
-Bên ký: Signature("Ed25519")       Bên nhận: Signature("Ed25519")
+Signer: Signature("Ed25519")       Verifier: Signature("Ed25519")
          initSign(privateKey)                initVerify(publicKey)
          update(messageBytes)                update(messageBytes)
-         sign() -> byte[] chữ ký             verify(signatureBytes) -> boolean
+         sign() -> signature byte[]          verify(signatureBytes) -> boolean
 ~~~
 
-Mỗi phương thức chịu trách nhiệm riêng:
+Each method has a distinct responsibility:
 
-| API | Chức năng | Lỗi cần phân biệt |
+| API | Function | Error to Distinguish |
 | --- | --- | --- |
-| `KeyPairGenerator.getInstance("Ed25519")` | Tìm dịch vụ sinh khóa theo thuật toán | `NoSuchAlgorithmException` nếu không có triển khai |
-| `KeyPairGenerator.generateKeyPair()` | Sinh `PrivateKey` và `PublicKey` cùng một cặp | Lỗi triển khai/provider cụ thể nếu sinh khóa thất bại |
-| `Signature.getInstance("Ed25519")` | Tìm dịch vụ chữ ký | `NoSuchAlgorithmException` nếu không có triển khai |
-| `Signature.initSign(privateKey)` | Chọn chế độ ký và kiểm tra private key | `InvalidKeyException` với khóa không dùng được |
-| `Signature.initVerify(publicKey)` | Chọn chế độ xác minh và kiểm tra public key | `InvalidKeyException` với khóa không dùng được |
-| `Signature.update(byte[])` | Cấp dữ liệu byte của thông điệp | `SignatureException` nếu trạng thái thao tác không hợp lệ |
-| `Signature.sign()` | Xuất chữ ký nhị phân | `SignatureException` khi ký không thể hoàn tất |
-| `Signature.verify(byte[])` | Kiểm tra chữ ký trên dữ liệu đã cấp | `true`, `false` hoặc `SignatureException` theo tình huống |
+| `KeyPairGenerator.getInstance("Ed25519")` | Finds key-generation service by algorithm | `NoSuchAlgorithmException` if no implementation exists |
+| `KeyPairGenerator.generateKeyPair()` | Generates `PrivateKey` and `PublicKey` as a pair | Specific implementation/provider error if key generation fails |
+| `Signature.getInstance("Ed25519")` | Finds signature service | `NoSuchAlgorithmException` if no implementation exists |
+| `Signature.initSign(privateKey)` | Selects signing mode and validates private key | `InvalidKeyException` for an unusable key |
+| `Signature.initVerify(publicKey)` | Selects verification mode and validates public key | `InvalidKeyException` for an unusable key |
+| `Signature.update(byte[])` | Supplies message bytes | `SignatureException` if operation state is invalid |
+| `Signature.sign()` | Outputs binary signature | `SignatureException` when signing cannot complete |
+| `Signature.verify(byte[])` | Checks signature over supplied data | `true`, `false`, or `SignatureException` depending on scenario |
 
-**`Signature` là đối tượng có trạng thái.** Không dùng instance chưa khởi tạo để gọi `update`; không coi `initSign` là tương đương `initVerify`. Mỗi lần ký/xác minh nên dùng instance được khởi tạo phù hợp và không chia sẻ trạng thái tùy tiện giữa các thread.
+**`Signature` is a stateful object.** Do not use an uninitialized instance to call `update`; do not treat `initSign` as equivalent to `initVerify`. Each signing/verification operation should use a properly initialized instance and never share state arbitrarily across threads.
 
-### Dữ liệu được ký là byte[], không phải khái niệm chuỗi
+### Signed Data Is `byte[]`, Not an Abstract String Concept
 
 ~~~java
 byte[] data = "Đơn hàng 42".getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Phía xác minh phải dùng **chính xác các byte được ký**. Thay `42` bằng `43` làm chữ ký không hợp lệ dù khóa vẫn đúng. Tương tự, CRLF khác LF, Unicode NFC khác NFD hoặc JSON được serialize khác nhau có thể tạo chuỗi byte khác nhau. Không gộp lỗi xác minh dữ liệu vào nhóm lỗi khóa.
+The verifying side must use **the exact bytes that were signed**. Changing `42` to `43` invalidates the signature even when the key is right. Likewise, CRLF differs from LF, Unicode NFC differs from NFD, and differently serialized JSON can yield different byte sequences. Do not lump data verification errors into key errors.
 
-## 3. Khi nào gặp InvalidKeyException?
+## 3. When Does `InvalidKeyException` Occur?
 
-### 3.1. Khóa RSA không dùng với thuật toán Ed25519
+### 3.1. An RSA Key Cannot Be Used with the Ed25519 Algorithm
 
 ~~~java
 KeyPairGenerator rsaGen = KeyPairGenerator.getInstance("RSA");
@@ -74,84 +74,84 @@ Signature edSigner = Signature.getInstance("Ed25519");
 edSigner.initSign(rsa.getPrivate()); // InvalidKeyException
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 Signature edVerifier = Signature.getInstance("Ed25519");
 edVerifier.initVerify(rsa.getPublic()); // InvalidKeyException
 ~~~
 
-Ở cả hai ví dụ, **Ed25519 có sẵn**, nhưng khóa RSA không phù hợp với cách ký và xác minh Ed25519. Trong chương trình đầy đủ, hai tình huống tương ứng được kiểm thử là `rsaPrivateRejected` và `rsaPublicRejected`.
+In both examples, **Ed25519 is available**, yet an RSA key does not match Ed25519 signing and verification. In the complete program below, the corresponding tested scenarios are `rsaPrivateRejected` and `rsaPublicRejected`.
 
-Các nguyên nhân khác khiến provider từ chối khóa có thể gồm định dạng không được hỗ trợ, thông số khóa hoặc chính sách provider không tương thích. Mỗi provider có thể đưa ra `getMessage()` khác nhau; không nên khẳng định mọi `InvalidKeyException` đều có cùng thông điệp hay cùng nguyên nhân kỹ thuật.
+Other reasons a provider may reject a key include unsupported formats, key parameters, or incompatible provider policies. Different providers may produce different `getMessage()` text; do not assert that every `InvalidKeyException` shares the exact same message or underlying technical cause.
 
-**Phân biệt lỗi biên dịch và lỗi runtime:** `initSign` có tham số kiểu `PrivateKey`; khi truyền một biến chỉ có kiểu `PublicKey` vào `initSign(...)`, mã thường **không biên dịch được** vì sai kiểu tham số. Đó không phải trường hợp Java tự chạy rồi ném `InvalidKeyException`. Muốn kiểm thử `InvalidKeyException`, hãy truyền **đúng loại Java về mặt chữ ký phương thức** nhưng không tương thích về mật mã, ví dụ RSA `PrivateKey` vào bộ ký Ed25519.
+**Distinguishing compile-time errors from runtime errors:** `initSign` takes a `PrivateKey` parameter; passing a variable statically typed only as `PublicKey` to `initSign(...)` usually **fails to compile** due to parameter type mismatch. That is not a case where Java runs and throws `InvalidKeyException`. To test `InvalidKeyException`, pass **the right Java type per the method signature** that is cryptographically incompatible, such as an RSA `PrivateKey` to an Ed25519 signer.
 
-### 3.2. Public key cùng thuật toán nhưng khác cặp: thường không ném InvalidKeyException
+### 3.2. A Public Key of the Same Algorithm from a Different Pair: Usually Does Not Throw `InvalidKeyException`
 
-Giả sử thông điệp được ký bằng Ed25519 private key A, còn bên nhận dùng một **Ed25519 public key B hợp lệ**. `initVerify(publicKeyB)` có thể thành công vì khóa có định dạng và thuật toán hợp lệ. Tuy nhiên, `verify(signatureBytes)` trên thông điệp gốc vẫn trả `false` vì khóa B không thuộc cùng cặp với khóa đã ký.
+Suppose a message is signed with Ed25519 private key A, while the recipient uses a **valid Ed25519 public key B**. `initVerify(publicKeyB)` can succeed because the key has a valid format and algorithm. However, `verify(signatureBytes)` over the original message still returns `false` because key B does not belong to the same pair as the signing key.
 
-| Trường hợp | Kết quả cần mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Khóa RSA trong `Signature("Ed25519")` | Bị từ chối ngay khi `initSign`/`initVerify` bằng `InvalidKeyException` |
-| Ed25519 public key đúng cặp khóa ký | `initVerify` thành công, `verify` trả `true` |
-| Ed25519 public key hợp lệ nhưng từ cặp khác | `initVerify` thường thành công, `verify` trả `false` |
-| Ed25519 private key hợp lệ ký một message, xác minh trên message đã đổi một byte | `initVerify` thành công với public key đúng, `verify` trả `false` |
+| RSA key in `Signature("Ed25519")` | Rejected immediately during `initSign`/`initVerify` with `InvalidKeyException` |
+| Matching Ed25519 public key from the signing pair | `initVerify` succeeds, `verify` returns `true` |
+| Valid Ed25519 public key from a different pair | `initVerify` usually succeeds, `verify` returns `false` |
+| Valid Ed25519 private key signs a message, verified against message modified by one byte | `initVerify` succeeds with the right public key, `verify` returns `false` |
 
-Vì vậy, **`false` từ `verify` không tự chứng minh khóa sai định dạng**. Nó có thể do sai public key tương ứng, thông điệp đã thay đổi, signature không đúng hoặc sự không khớp thuật toán/giao thức.
+Therefore, **`false` from `verify` does not automatically prove a malformed key**. It may come from the wrong paired public key, modified message, invalid signature, or algorithm/protocol mismatch.
 
-### 3.3. Kiểm tra khóa ở đâu?
+### 3.3. Where to Check Keys?
 
-- `key.getAlgorithm()` cho một dấu hiệu về thuật toán khóa, nhưng **không đủ xác nhận provider sẽ chấp nhận khóa**.
-- `KeyFactory` và `KeyStore` giúp quản lý hoặc tái tạo khóa theo kiểu được hỗ trợ. Một khóa được khôi phục thành công chưa đảm bảo ứng dụng đã **tin cậy danh tính** gắn với khóa ấy.
-- Khi dùng HSM/KMS hoặc provider chuyên biệt, khóa có thể không xuất được và có giới hạn sử dụng. Chú ý cấu hình provider, loại khóa và chính sách của hệ thống.
-- Không in private key trong log để gỡ lỗi. Ghi tên thuật toán, key identifier không nhạy cảm, bước API phát sinh lỗi và loại ngoại lệ là phương án an toàn hơn.
+- `key.getAlgorithm()` gives an indication of the key's algorithm, yet **is not enough to confirm a provider will accept the key**.
+- `KeyFactory` and `KeyStore` help manage or reconstruct keys in supported formats. A successfully reconstructed key does not yet guarantee the application **trusts the identity** bound to that key.
+- When using an HSM/KMS or specialized provider, keys may be non-exportable and carry usage restrictions. Pay attention to provider configuration, key type, and system policy.
+- Never print private keys in logs for debugging. Logging the algorithm name, a non-sensitive key identifier, the failing API step, and the exception type is a safer approach.
 
-## 4. Khi nào gặp NoSuchAlgorithmException?
+## 4. When Does `NoSuchAlgorithmException` Occur?
 
-### 4.1. Không tìm thấy thuật toán chữ ký
+### 4.1. Signature Algorithm Not Found
 
 ~~~java
 Signature.getInstance("NOT_A_REAL_SIGNATURE_2026");
 // NoSuchAlgorithmException
 ~~~
 
-`Signature.getInstance(...)` tìm nhà cung cấp có triển khai **dịch vụ Signature** với tên thuật toán được yêu cầu. Tên trong ví dụ trên cố ý không phải thuật toán chuẩn.
+`Signature.getInstance(...)` searches for a provider offering a **Signature service** with the requested algorithm name. The name in the example above is intentionally not a standard algorithm.
 
-Nếu `Signature.getInstance("Ed25519")` không thành công trong môi trường triển khai, cần kiểm tra JDK, các provider đã cài và được bật, tên thuật toán và chính sách cấu hình. **Đừng tự động hạ cấp sang một thuật toán yếu** chỉ để chương trình không ném ngoại lệ; điều đó tạo nguy cơ *algorithm downgrade* hoặc không tương thích với giao thức.
+If `Signature.getInstance("Ed25519")` fails in a deployment environment, inspect the JDK, installed and enabled providers, algorithm name, and configuration policy. **Never automatically downgrade to a weak algorithm** just to stop throwing the exception; doing so creates an *algorithm downgrade* risk or breaks protocol compatibility.
 
-### 4.2. Tên thuật toán còn gắn với loại dịch vụ JCA
+### 4.2. Algorithm Names Are Also Bound to the JCA Service Type
 
 ~~~java
 KeyPairGenerator.getInstance("NOT_A_REAL_KEYGEN_2026");
 // NoSuchAlgorithmException
 ~~~
 
-Không nên suy luận rằng một tên thuật toán có sẵn trong một service thì cũng có sẵn ở mọi service JCA. Chữ ký, sinh khóa, `KeyFactory`, `Cipher` và các service khác có đăng ký provider riêng. Tương tự, `Signature.getInstance("Ed25519")` không kiểm tra tính hợp lệ của **một khóa cụ thể** cho tới khi gọi `initSign`/`initVerify`.
+Do not infer that an algorithm name available in one service is available in every JCA service. Signatures, key generation, `KeyFactory`, `Cipher`, and other services have separate provider registrations. Likewise, `Signature.getInstance("Ed25519")` does not check the validity of **a specific key** until `initSign`/`initVerify` is called.
 
-### 4.3. NoSuchProviderException khác NoSuchAlgorithmException
+### 4.3. `NoSuchProviderException` vs. `NoSuchAlgorithmException`
 
 ~~~java
 Signature.getInstance("Ed25519", "NOT_A_REAL_PROVIDER_2026");
 // NoSuchProviderException
 ~~~
 
-Với overload nhận **tên provider**, nếu provider đó không tồn tại, Java ném `NoSuchProviderException`. Nếu provider **có tồn tại** nhưng không cung cấp thuật toán chữ ký được yêu cầu, kết quả là `NoSuchAlgorithmException`.
+With the overload taking a **provider name**, if that provider does not exist, Java throws `NoSuchProviderException`. If the provider **does exist** yet does not supply the requested signature algorithm, the result is `NoSuchAlgorithmException`.
 
-| Yêu cầu | Trạng thái JCA | Lỗi |
+| Request | JCA State | Error |
 | --- | --- | --- |
-| `getInstance("Ed25519")` | Không có provider cài đặt dịch vụ Ed25519 Signature | `NoSuchAlgorithmException` |
-| `getInstance("Ed25519", "MissingProvider")` | Không có provider mang tên được yêu cầu | `NoSuchProviderException` |
-| `getInstance("Ed25519", "InstalledProvider")` | Provider tồn tại nhưng thiếu dịch vụ Ed25519 Signature | `NoSuchAlgorithmException` |
-| `getInstance("Ed25519")` | Có provider hỗ trợ | Thành công, **chưa kiểm tra khóa** |
+| `getInstance("Ed25519")` | No provider implements the Ed25519 Signature service | `NoSuchAlgorithmException` |
+| `getInstance("Ed25519", "MissingProvider")` | No provider exists with the requested name | `NoSuchProviderException` |
+| `getInstance("Ed25519", "InstalledProvider")` | Provider exists yet lacks the Ed25519 Signature service | `NoSuchAlgorithmException` |
+| `getInstance("Ed25519")` | A supporting provider exists | Succeeds; **key has not been checked yet** |
 
-Không hard-code provider name nếu không có lý do yêu cầu triển khai cụ thể. Trường hợp cần cố định provider, phải xác minh cấu hình đó có sẵn trong môi trường chạy thật.
+Do not hard-code provider names without a concrete deployment requirement. When pinning a provider is necessary, verify that configuration is present in the real runtime environment.
 
-## 5. Đừng nhầm lỗi khóa với key specification, tham số hay chữ ký
+## 5. Do Not Confuse Key Errors with Key Specifications, Parameters, or Signatures
 
-### InvalidKeySpecException ở bước tái tạo khóa
+### `InvalidKeySpecException` During Key Reconstruction
 
-`KeyFactory.getInstance("Ed25519").generatePublic(...)` nhận một `KeySpec` tương thích. Với public key được xuất qua `getEncoded()`, lựa chọn chuẩn thường là `X509EncodedKeySpec` tương ứng **SubjectPublicKeyInfo (SPKI)**:
+`KeyFactory.getInstance("Ed25519").generatePublic(...)` accepts a compatible `KeySpec`. For public keys exported via `getEncoded()`, the standard choice is usually `X509EncodedKeySpec` corresponding to **SubjectPublicKeyInfo (SPKI)**:
 
 ~~~java
 String encoded = Base64.getEncoder()
@@ -162,34 +162,34 @@ PublicKey decoded = KeyFactory.getInstance("Ed25519")
         .generatePublic(new X509EncodedKeySpec(transmittedBytes));
 ~~~
 
-Đây là ví dụ minh họa; `publicKey` giả định là Ed25519 public key có thể xuất. `X509EncodedKeySpec` yêu cầu bytes SPKI đầy đủ, **không phải chỉ 32 raw bytes public key Ed25519**. Nếu truyền bytes không đúng cấu trúc, `generatePublic` ném **`InvalidKeySpecException`**. Sau khi đã có một `PublicKey`, `Signature.initVerify` lại có thể ném **`InvalidKeyException`** nếu khóa không dùng được với phép xác minh.
+This is an illustrative example; `publicKey` is assumed to be an exportable Ed25519 public key. `X509EncodedKeySpec` requires full SPKI bytes, **not just the 32 raw bytes of an Ed25519 public key**. If structurally invalid bytes are supplied, `generatePublic` throws **`InvalidKeySpecException`**. Once you have a `PublicKey`, `Signature.initVerify` can still throw **`InvalidKeyException`** if the key cannot be used for verification.
 
-Bảng chuỗi xử lý:
+Processing chain table:
 
-| Bước | Dữ liệu đầu vào | Lỗi thường gặp |
+| Step | Input Data | Common Error |
 | --- | --- | --- |
-| `Base64.getDecoder().decode(text)` | Văn bản Base64 | `IllegalArgumentException` nếu Base64 sai cú pháp |
-| `KeyFactory.generatePublic(X509EncodedKeySpec)` | Bytes biểu diễn SPKI | `InvalidKeySpecException` nếu spec/encoding không hợp lệ |
-| `Signature.initVerify(publicKey)` | Đối tượng khóa | `InvalidKeyException` nếu khóa không được provider chấp nhận |
-| `Signature.verify(signatureBytes)` | Bytes chữ ký trên dữ liệu đã cấp | `false` hoặc `SignatureException` tùy kết quả/xử lý |
+| `Base64.getDecoder().decode(text)` | Base64 text | `IllegalArgumentException` if Base64 syntax is invalid |
+| `KeyFactory.generatePublic(X509EncodedKeySpec)` | Bytes representing SPKI | `InvalidKeySpecException` if spec/encoding is invalid |
+| `Signature.initVerify(publicKey)` | Key object | `InvalidKeyException` if key is rejected by provider |
+| `Signature.verify(signatureBytes)` | Signature bytes over supplied data | `false` or `SignatureException` depending on outcome/processing |
 
-**Bảo mật:** Base64 **không xác thực nguồn khóa**. Nếu attacker có thể gửi cả thông điệp, chữ ký và public key giả rồi ứng dụng tự tin dùng public key đó, việc `verify` trả `true` không có ý nghĩa xác nhận danh tính. Cần cơ chế cung cấp và kiểm soát public key đáng tin cậy (chứng chỉ, pinned key, kho cấu hình khóa xác thực, v.v.).
+**Security:** Base64 **does not authenticate key origin**. If an attacker can send a forged message, signature, and public key and the application blindly trusts that public key, `verify` returning `true` does not establish identity. A mechanism to supply and verify trusted public keys is required (certificates, pinned keys, authenticated key stores, etc.).
 
-### InvalidAlgorithmParameterException không đồng nghĩa thiếu thuật toán
+### `InvalidAlgorithmParameterException` Does Not Mean a Missing Algorithm
 
-Một số API nhận tham số thuật toán như `AlgorithmParameterSpec`. Khi thuật toán có nhưng **tham số không hợp lệ**, các API tương ứng có thể ném `InvalidAlgorithmParameterException`. Đừng đổi hướng chẩn đoán thành `NoSuchAlgorithmException` chỉ vì lỗi có chữ “Algorithm”.
+Some APIs accept algorithm parameters such as `AlgorithmParameterSpec`. When the algorithm exists yet the **parameters are invalid**, those APIs can throw `InvalidAlgorithmParameterException`. Do not misdiagnose this as `NoSuchAlgorithmException` simply because the name contains "Algorithm."
 
-### SignatureException khi gọi sai trạng thái hoặc chữ ký hỏng
+### `SignatureException` on Wrong State or Corrupted Signature
 
-`Signature` cần `initSign` hay `initVerify` trước `update` và `sign`/`verify`. Nếu dùng sai trình tự, `SignatureException` có thể xảy ra. Tương tự, chữ ký có độ dài/encoding không hợp lệ có thể dẫn đến `SignatureException` thay vì `false`.
+`Signature` requires `initSign` or `initVerify` before `update` and `sign`/`verify`. Calling in the wrong order can raise `SignatureException`. Likewise, a signature with invalid length/encoding can lead to `SignatureException` instead of `false`.
 
-Trong kiểm thử với provider Ed25519 của JDK 24, một chữ ký chỉ có **ba byte** đã bị `Signature.verify` từ chối bằng `SignatureException`. Provider khác có thể báo khác ở một số dữ liệu lỗi; nghiệp vụ phải **từ chối cả kết quả `false` và chữ ký không thể xử lý**, không coi lỗi là thành công.
+In tests with the JDK 24 Ed25519 provider, a signature of **only three bytes** was rejected by `Signature.verify` with `SignatureException`. Another provider may report differently on certain malformed inputs; business logic must **reject both `false` results and unprocessable signatures**, never treating an error as success.
 
-## 6. Chương trình Java 17+ có kiểm tra ngoại lệ đúng loại
+## 6. Java 17+ Program Checking Exact Exception Types
 
-Chương trình sau dùng một Ed25519 key pair hợp lệ và một RSA key pair (RSA chỉ phục vụ kiểm thử khóa sai thuật toán). Hàm `expect` xác nhận **đúng loại ngoại lệ**; nếu không có ngoại lệ hoặc nhận sai loại, nó ném `AssertionError`.
+The following program uses one valid Ed25519 key pair and one RSA key pair (RSA is only for testing wrong-algorithm keys). The `expect` helper asserts the **exact exception type**; if no exception or the wrong type occurs, it throws `AssertionError`.
 
-Tạo file **`SigningErrorDemo.java`**:
+Create the file **`SigningErrorDemo.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -300,14 +300,14 @@ public class SigningErrorDemo {
 }
 ~~~
 
-Chạy bằng JDK 17 hoặc mới hơn:
+Run with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SigningErrorDemo.java
 java SigningErrorDemo
 ~~~
 
-**Stdout chính xác** (đã kiểm tra trên JDK 24 sau khi biên dịch `--release 17`):
+**Exact stdout** (tested on JDK 24 after compiling with `--release 17`):
 
 ~~~text
 validSignature=PASS
@@ -325,37 +325,37 @@ malformedSignatureLength=SignatureException
 TOTAL_PASS=12
 ~~~
 
-### Ý nghĩa từng phép thử
+### Meaning of Each Test Case
 
-1. **`validSignature`:** khóa riêng và khóa công khai đúng cặp; Ed25519 ký và xác minh thành công.
-2. **`changedMessageRejected`:** chỉ đổi dữ liệu từ `42` sang `43` mà giữ chữ ký thì xác minh bị từ chối.
-3. **`otherEdKeyRejected`:** public key Ed25519 hợp lệ từ một cặp khóa khác không xác minh được chữ ký.
-4. **`decodedPublicKeyWorks`:** mảng byte SPKI của public key, sau truyền bằng Base64 và tái tạo bằng `KeyFactory`, vẫn xác minh được.
-5. **`rsaPrivateRejected`:** Ed25519 `initSign` từ chối RSA private key với `InvalidKeyException`.
-6. **`rsaPublicRejected`:** Ed25519 `initVerify` từ chối RSA public key với `InvalidKeyException`.
-7. **`missingSignatureAlgorithm`:** `Signature.getInstance` với thuật toán giả ném `NoSuchAlgorithmException`.
-8. **`missingKeyGeneratorAlgorithm`:** `KeyPairGenerator.getInstance` với thuật toán giả cũng ném `NoSuchAlgorithmException`.
-9. **`missingProvider`:** chỉ định provider không tồn tại ném `NoSuchProviderException`.
-10. **`badPublicKeyEncoding`:** bytes không phải SPKI Ed25519 hợp lệ ném `InvalidKeySpecException` ở bước tái tạo khóa.
-11. **`updateBeforeInit`:** gọi `Signature.update` trước `initSign`/`initVerify` ném `SignatureException`.
-12. **`malformedSignatureLength`:** chữ ký Ed25519 có độ dài không hợp lệ bị provider từ chối bằng `SignatureException`.
+1. **`validSignature`:** matching private and public keys; Ed25519 signs and verifies successfully.
+2. **`changedMessageRejected`:** changing only the data from `42` to `43` while keeping the signature causes verification to be rejected.
+3. **`otherEdKeyRejected`:** a valid Ed25519 public key from another key pair cannot verify the signature.
+4. **`decodedPublicKeyWorks`:** the public key's SPKI byte array, after Base64 transport and reconstruction via `KeyFactory`, still verifies properly.
+5. **`rsaPrivateRejected`:** Ed25519 `initSign` rejects an RSA private key with `InvalidKeyException`.
+6. **`rsaPublicRejected`:** Ed25519 `initVerify` rejects an RSA public key with `InvalidKeyException`.
+7. **`missingSignatureAlgorithm`:** `Signature.getInstance` with a fake algorithm throws `NoSuchAlgorithmException`.
+8. **`missingKeyGeneratorAlgorithm`:** `KeyPairGenerator.getInstance` with a fake algorithm also throws `NoSuchAlgorithmException`.
+9. **`missingProvider`:** specifying a non-existent provider throws `NoSuchProviderException`.
+10. **`badPublicKeyEncoding`:** bytes that are not valid Ed25519 SPKI throw `InvalidKeySpecException` during key reconstruction.
+11. **`updateBeforeInit`:** calling `Signature.update` before `initSign`/`initVerify` throws `SignatureException`.
+12. **`malformedSignatureLength`:** an Ed25519 signature of invalid length is rejected by the provider with `SignatureException`.
 
-Chương trình cố ý **không in private key hoặc signature ngẫu nhiên**, và không phụ thuộc `-ea`, nên kết quả mong đợi có thể đọc bằng mắt. Với provider khác, một số thông điệp/chi tiết lỗi khi dữ liệu nhị phân sai có thể khác; hãy chạy bài trên **JDK/provider của dự án**.
+The program intentionally **does not print private keys or random signatures**, and does not depend on `-ea`, so expected results can be inspected visually. With a different provider, some error messages/details on invalid binary inputs may vary; run the exercise on **the project's target JDK/provider**.
 
-## 7. Chẩn đoán theo vị trí API, không theo phỏng đoán
+## 7. Diagnose by API Step, Not by Guessing
 
-Khi lỗi mật mã xuất hiện, nên tra theo thứ tự:
+When a cryptographic error occurs, trace in order:
 
-| Bước | Câu hỏi | Hành động |
+| Step | Question | Action |
 | --- | --- | --- |
-| **1. Chọn thuật toán** | `Signature.getInstance(algorithm)` có `NoSuchAlgorithmException`? | Kiểm tra service type, tên thuật toán chuẩn, provider đã đăng ký, JDK và chính sách bảo mật. |
-| **2. Chọn provider** | Overload có provider ném `NoSuchProviderException`? | Kiểm tra tên provider và cách cài/đăng ký; không tự tin rằng provider luôn tồn tại. |
-| **3. Đọc/giải mã khóa** | `KeyFactory.generatePublic` ném `InvalidKeySpecException`? | Kiểm tra Base64, SPKI và định dạng bytes trước khi xây khóa. |
-| **4. Khởi tạo bằng khóa** | `initSign`/`initVerify` ném `InvalidKeyException`? | Kiểm tra loại khóa, thuật toán, provider và điều kiện sử dụng khóa. |
-| **5. Xử lý dữ liệu** | `update`/`verify` ném `SignatureException`? | Kiểm tra chế độ đã init, cấu trúc chữ ký, trình tự cập nhật và provider. |
-| **6. Chữ ký không khớp** | `verify` trả `false`? | So sánh byte[] được ký/xác minh, public key tin cậy, phiên bản khóa và giao thức; **từ chối** thông điệp. |
+| **1. Algorithm selection** | Did `Signature.getInstance(algorithm)` throw `NoSuchAlgorithmException`? | Check service type, standard algorithm name, registered providers, JDK, and security policy. |
+| **2. Provider selection** | Did the provider overload throw `NoSuchProviderException`? | Check provider name and installation/registration; never assume a provider always exists. |
+| **3. Key decoding** | Did `KeyFactory.generatePublic` throw `InvalidKeySpecException`? | Check Base64, SPKI, and byte formatting before constructing the key. |
+| **4. Key initialization** | Did `initSign`/`initVerify` throw `InvalidKeyException`? | Check key type, algorithm, provider, and key usage conditions. |
+| **5. Data processing** | Did `update`/`verify` throw `SignatureException`? | Check initialized mode, signature structure, update sequence, and provider. |
+| **6. Signature mismatch** | Did `verify` return `false`? | Compare signed/verified `byte[]`, trusted public key, key version, and protocol; **reject** the message. |
 
-Một nhánh xử lý lỗi (chỉ là đoạn minh họa, không phải file độc lập):
+An error-handling branch (illustrative snippet only, not a standalone file):
 
 ~~~java
 try {
@@ -363,64 +363,64 @@ try {
     verifier.initVerify(trustedPublicKey);
     verifier.update(payloadBytes);
     boolean accepted = verifier.verify(signatureBytes);
-    // accepted=false: từ chối thông điệp.
+    // accepted=false: reject the message.
 } catch (NoSuchAlgorithmException ex) {
-    // Runtime không cung cấp thuật toán chữ ký được yêu cầu.
+    // Runtime does not provide the requested signature algorithm.
 } catch (InvalidKeyException ex) {
-    // Public key không dùng được cho thuật toán và provider.
+    // Public key cannot be used for the algorithm and provider.
 } catch (SignatureException ex) {
-    // Sai trạng thái/định dạng chữ ký hoặc lỗi xử lý chữ ký.
+    // Invalid state/signature format or signature processing error.
 }
 ~~~
 
-Đoạn này giả sử `trustedPublicKey`, `payloadBytes` và `signatureBytes` đã có. Trong ứng dụng thật, cần xử lý rõ ràng theo chính sách lỗi (từ chối, log an toàn, cảnh báo vận hành); **không được mặc định chấp nhận yêu cầu ở bất kỳ nhánh catch nào**.
+This snippet assumes `trustedPublicKey`, `payloadBytes`, and `signatureBytes` already exist. In real applications, handle errors explicitly per error policy (reject, log safely, raise operational alerts); **never default to accepting the request in any catch branch**.
 
-## 8. Quy tắc bảo mật và lỗi phổ biến
+## 8. Security Rules and Common Mistakes
 
-- **Không fallback sang thuật toán yếu hơn vì `NoSuchAlgorithmException`.** Thuật toán phải được thỏa thuận trong giao thức và được cho phép theo chính sách; việc “thử cho tới khi chạy được” có thể gây lỗi downgrade.
-- **Không dùng `InvalidKeyException` như dấu hiệu chữ ký đã bị giả mạo.** Lỗi này thuộc giai đoạn khởi tạo bằng khóa. Chữ ký giả mạo thường bị `verify` từ chối trên payload/public key đã được cấu hình đúng.
-- **Không dùng public key người gửi tự khai báo nếu chưa xác thực nguồn.** Xác minh chữ ký thành công bằng public key do attacker cung cấp không ràng buộc chữ ký với danh tính tin cậy.
-- **Không nhầm SPKI với raw key bytes.** `X509EncodedKeySpec` cần định dạng được tài liệu API quy định; Base64 chỉ là chuyển dữ liệu bytes sang văn bản.
-- **Không dùng `String.getBytes()` mơ hồ khi ký văn bản.** Quy định UTF-8 hoặc chuẩn byte của giao thức. Unicode normalization, JSON serialization, xuống dòng đều có thể ảnh hưởng đến bytes được ký.
-- **Không chia sẻ một `Signature` instance tùy tiện giữa các thread.** Instance có trạng thái; mỗi tác vụ ký/xác minh cần quản lý vòng đời riêng.
-- **Không log khóa bí mật để điều tra.** Đủ thông tin thường là algorithm, provider, key identifier không nhạy cảm, tên thao tác và loại exception; tránh tiết lộ private key hoặc dữ liệu nhạy cảm.
-- **Không coi một `SignatureException` giống hệt `false` trong mọi hệ thống.** Cả hai dẫn đến từ chối xác minh, nhưng nguyên nhân vận hành khác nhau; phân loại để điều tra đúng.
-- **Không tự động sửa thuật toán theo tên `key.getAlgorithm()` mà client gửi.** Giao thức phải xác định thuật toán được phép và quản lý tương ứng public key/algorithm từ nguồn tin cậy.
+- **Never fall back to a weaker algorithm because of `NoSuchAlgorithmException`.** Algorithms must be negotiated in the protocol and permitted by policy; "trying alternatives until something runs" causes downgrade vulnerabilities.
+- **Do not treat `InvalidKeyException` as a sign of signature forgery.** That error belongs to the key-initialization phase. Forged signatures are normally rejected by `verify` against properly configured payload/public keys.
+- **Never trust a sender-declared public key without authenticating its origin.** Successfully verifying a signature with an attacker-supplied public key does not bind the signature to a trusted identity.
+- **Do not confuse SPKI with raw key bytes.** `X509EncodedKeySpec` requires the format specified by the API documentation; Base64 only converts bytes to text.
+- **Do not use ambiguous `String.getBytes()` when signing text.** Specify UTF-8 or the protocol's byte standard. Unicode normalization, JSON serialization, and line endings can all alter the signed bytes.
+- **Never share a single `Signature` instance arbitrarily across threads.** Instances are stateful; each signing/verification task needs its own lifecycle management.
+- **Never log secret keys for investigation.** Algorithm, provider, a non-sensitive key identifier, operation name, and exception type are usually sufficient; avoid exposing private keys or sensitive data.
+- **Do not treat `SignatureException` as identical to `false` across every system.** Both lead to rejecting verification, yet their operational root causes differ; classify them to investigate accurately.
+- **Never automatically switch algorithms based on `key.getAlgorithm()` sent by a client.** The protocol must define allowed algorithms and manage matching public keys/algorithms from trusted sources.
 
-### Lỗi thường gặp và cách sửa ngắn
+### Common Misconceptions and Short Fixes
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| `NoSuchAlgorithmException` là do khóa RSA không được Ed25519 chấp nhận | Khóa sai họ dẫn đến `InvalidKeyException` ở `initSign`/`initVerify`, **không phải thiếu thuật toán**. |
-| Public key Ed25519 khác cặp phải gây `InvalidKeyException` | Nó vẫn có thể là khóa hợp lệ; `verify` sẽ không khớp chữ ký. |
-| Provider không tồn tại và thuật toán không tồn tại là một lỗi | `NoSuchProviderException` và `NoSuchAlgorithmException` khác nhau. |
-| Bytes X509EncodedKeySpec lỗi phải gây InvalidKeyException ngay | `KeyFactory.generatePublic` thường ném `InvalidKeySpecException` ở bước xây khóa. |
-| `Signature.getInstance` thành công nghĩa là toàn bộ thao tác ký đã hợp lệ | Khóa chỉ được kiểm tra khi `initSign`/`initVerify`, dữ liệu/chữ ký còn được xử lý sau đó. |
-| Gọi `verify` khi chưa init không có vấn đề | Có thể ném `SignatureException` do sai trạng thái. |
-| Khi thuật toán mới thiếu thì chọn MD5/SHA-1 tùy tiện để thay | Không; cần khắc phục provider hoặc thay đổi giao thức một cách được kiểm soát. |
-| Base64 là lớp bảo mật đủ để truyền chữ ký và public key | Base64 chỉ mã hóa biểu diễn; cần xác thực public key và bảo vệ kênh/payload theo yêu cầu. |
+| `NoSuchAlgorithmException` occurs because Ed25519 rejects an RSA key | A wrong-family key causes `InvalidKeyException` in `initSign`/`initVerify`, **not a missing algorithm**. |
+| An Ed25519 public key from another pair must throw `InvalidKeyException` | It can still be a valid key; `verify` will simply fail to match the signature. |
+| Missing provider and missing algorithm are the same error | `NoSuchProviderException` and `NoSuchAlgorithmException` are distinct. |
+| Bad `X509EncodedKeySpec` bytes must immediately throw `InvalidKeyException` | `KeyFactory.generatePublic` normally throws `InvalidKeySpecException` at the key-building step. |
+| `Signature.getInstance` succeeding means the entire signing operation is valid | Keys are only checked during `initSign`/`initVerify`, and data/signatures are processed afterward. |
+| Calling `verify` when uninitialized causes no issue | May throw `SignatureException` due to invalid state. |
+| When a modern algorithm is missing, arbitrarily pick MD5/SHA-1 instead | No; fix the provider or update the protocol in a controlled way. |
+| Base64 is enough security for transmitting signatures and public keys | Base64 only encodes representation; you still need public-key authentication and channel/payload protection as required. |
 
-## 9. Checklist thực hành và tài liệu chuẩn
+## 9. Practical Checklist and Official Documentation
 
-Trước khi chốt một luồng ký/xác minh:
+Before finalizing a signing/verification flow:
 
-1. Xác định chính xác **algorithm/service** phải được hỗ trợ.
-2. Kiểm tra runtime/provider, không tự hạ cấp thuật toán.
-3. Nạp khóa theo **đúng định dạng và loại** (public/private).
-4. Dùng `initSign` hoặc `initVerify` đúng mục đích; xử lý `InvalidKeyException` tách biệt lỗi tìm thuật toán.
-5. Chuẩn hóa **bytes được ký** theo giao thức, không thay đổi payload khi xác minh.
-6. Xác minh bằng public key **đã tin cậy**, không chỉ cùng tên thuật toán.
-7. Từ chối chữ ký sai và malformed; ghi lại loại lỗi phù hợp để điều tra.
-8. Kiểm thử ca **khóa RSA trong Ed25519, khóa Ed25519 khác cặp, thuật toán giả, provider giả, SPKI sai, thao tác sai trạng thái**, ngoài ca thành công.
+1. Specify the exact **algorithm/service** that must be supported.
+2. Check the runtime/provider; never silently downgrade algorithms.
+3. Load keys in the **right format and kind** (public/private).
+4. Use `initSign` or `initVerify` for its intended purpose; handle `InvalidKeyException` separately from algorithm-lookup errors.
+5. Canonicalize/format **signed bytes** per protocol without modifying payload bytes during verification.
+6. Verify with a **trusted** public key, not merely one sharing the algorithm name.
+7. Reject wrong and malformed signatures; log the appropriate error type for investigation.
+8. Test cases for **RSA key in Ed25519, wrong-pair Ed25519 key, fake algorithm, fake provider, bad SPKI, invalid state calls**, in addition to the happy path.
 
-**Tài liệu còn hiệu lực:**
+**Currently applicable documentation:**
 
-- [Java SE 26 — `Signature` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html) — `getInstance`, `initSign`, `initVerify`, `update`, `sign` và `verify`.
-- [Java SE 26 — `InvalidKeyException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/InvalidKeyException.html) — khóa không phù hợp với thao tác mật mã.
-- [Java SE 26 — `NoSuchAlgorithmException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/NoSuchAlgorithmException.html) — thuật toán/service không khả dụng.
-- [Java SE 26 — `NoSuchProviderException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/NoSuchProviderException.html) — provider được yêu cầu không có.
-- [Java SE 26 — `KeyFactory` và `X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyFactory.html) — tái tạo đối tượng khóa và phân biệt `InvalidKeySpecException`.
-- [Java SE 26 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html) — tên chuẩn `Ed25519` của các service tương ứng.
-- [JEP 339 — EdDSA](https://openjdk.org/jeps/339) — hỗ trợ Ed25519 chính thức từ Java 15.
+- [Java SE 26 — `Signature` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html) — `getInstance`, `initSign`, `initVerify`, `update`, `sign`, and `verify`.
+- [Java SE 26 — `InvalidKeyException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/InvalidKeyException.html) — key unsuitable for the cryptographic operation.
+- [Java SE 26 — `NoSuchAlgorithmException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/NoSuchAlgorithmException.html) — algorithm/service unavailable.
+- [Java SE 26 — `NoSuchProviderException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/NoSuchProviderException.html) — requested provider missing.
+- [Java SE 26 — `KeyFactory` and `X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyFactory.html) — reconstructing key objects and distinguishing `InvalidKeySpecException`.
+- [Java SE 26 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html) — standard `Ed25519` name for the corresponding services.
+- [JEP 339 — EdDSA](https://openjdk.org/jeps/339) — official Ed25519 support since Java 15.
 
-**Kết luận:** `NoSuchAlgorithmException` giúp nhận biết **thiếu triển khai thuật toán**, `InvalidKeyException` cho biết **khóa không thể dùng cho thao tác đã chọn**. `NoSuchProviderException`, `InvalidKeySpecException`, `SignatureException` và `verify(false)` phản ánh những tầng lỗi khác, cần được xử lý riêng để giữ tính chính xác và an toàn cho hệ thống.
+**Conclusion:** `NoSuchAlgorithmException` identifies a **missing algorithm implementation**, while `InvalidKeyException` indicates the **key cannot be used for the chosen operation**. `NoSuchProviderException`, `InvalidKeySpecException`, `SignatureException`, and `verify(false)` reflect other failure layers that must be handled separately to keep the system accurate and secure.

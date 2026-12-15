@@ -1,90 +1,90 @@
-# Thiết kế phép đo tác vụ I/O có khóa để đối chiếu hành vi
+# Designing Locked I/O Measurements to Compare Behavior
 
-## 1. Mục tiêu: đo đúng tác động của `synchronized` trên virtual threads
+## 1. Objective: accurately measuring the impact of `synchronized` on virtual threads
 
-**Virtual threads** là các thread nhẹ do JVM quản lý, hữu ích khi ứng dụng có nhiều tác vụ chờ I/O. Khi một virtual thread chờ socket, nó thường được **unmount** khỏi *carrier* (platform thread đang thực thi nó), giải phóng carrier cho virtual thread khác. Virtual threads **không làm một yêu cầu I/O riêng lẻ nhanh hơn**; lợi ích chủ yếu là khả năng xử lý nhiều yêu cầu đồng thời mà không cần một platform thread cho mỗi yêu cầu.
+**Virtual threads** are lightweight JVM-managed threads, useful when an application has many I/O-waiting tasks. When a virtual thread waits on a socket, it is typically **unmounted** from its *carrier* (the platform thread executing it), freeing the carrier for another virtual thread. Virtual threads **do not make an individual I/O request faster**; the primary benefit is the ability to handle many concurrent requests without needing one platform thread per request.
 
-**JEP 491 — Synchronize Virtual Threads without Pinning** là cải tiến chính thức của **JDK 24**. Trên **JDK 21–23**, khi virtual thread chờ I/O bên trong `synchronized`, nó có thể bị **pin** vào carrier; carrier không được giải phóng trong lúc chờ. Từ **JDK 24**, việc giữ Java monitor thông thường khi chờ I/O **không còn là nguyên nhân pinning**; virtual thread có thể unmount. Chờ để vào monitor và `Object.wait()` cũng được cải thiện. Đây là thay đổi triển khai JVM, không yêu cầu cú pháp Java mới hay cờ `--enable-preview`.
+**JEP 491 — Synchronize Virtual Threads without Pinning** is an official improvement in **JDK 24**. On **JDK 21–23**, when a virtual thread waited on I/O inside `synchronized`, it could be **pinned** to its carrier; the carrier was not released during the wait. Starting in **JDK 24**, holding an ordinary Java monitor while waiting on I/O **is no longer a cause of pinning**; the virtual thread can unmount. Waiting to enter a monitor and `Object.wait()` were also improved. This is a JVM implementation change requiring neither new Java syntax nor `--enable-preview`.
 
-Đề bài của chương **Virtual thread và synchronized** là thiết kế phép đo có thể tái lập cho ba trường hợp:
+The problem statement for the **Virtual threads and synchronized** chapter is to design a reproducible measurement across three cases:
 
-1. **I/O không có khóa**: đường cơ sở để biết giới hạn của socket, máy chủ và scheduler.
-2. **I/O trong `synchronized`**: quan sát mức độ ảnh hưởng của monitor đến carrier trên JDK 21 và JDK 24.
-3. **I/O trong `ReentrantLock`**: đối chứng cơ chế khóa không dựa trên Java monitor, vẫn bảo đảm loại trừ lẫn nhau.
+1. **Unlocked I/O**: a baseline to understand socket, server, and scheduler limits.
+2. **I/O inside `synchronized`**: observing the extent of monitor impact on carriers on JDK 21 and JDK 24.
+3. **I/O inside `ReentrantLock`**: a control locking mechanism not based on Java monitors, still guaranteeing mutual exclusion.
 
-Phép đo phải phân biệt **pinning của carrier** với **lock contention** (nhiều tác vụ tranh cùng khóa), bởi JEP 491 chỉ giải quyết cơ chế pinning do monitor; **không** loại bỏ giới hạn tuần tự hóa do chính khóa đặt ra.
+The measurement must separate **carrier pinning** from **lock contention** (many tasks competing for the same lock), because JEP 491 only resolves monitor-related pinning mechanics; it **does not** eliminate the serialization limit imposed by the lock itself.
 
-> **Phạm vi phiên bản, cập nhật 11/2026:** Virtual threads là tính năng chuẩn từ Java 21 (JEP 444); cải tiến monitor của JEP 491 là tính năng chuẩn từ Java 24, tiếp tục có trong JDK mới hơn như Java 25 LTS. JDK 24 đã qua vòng cập nhật thông thường của Oracle và là bản non-LTS: sử dụng để đối chiếu hành vi lịch sử, sau đó ưu tiên triển khai trên một JDK đang được hỗ trợ (chẳng hạn 25 LTS) và đo lại với workload thật. Không áp dụng lời khuyên cũ “phải thay tất cả `synchronized` bằng `ReentrantLock` để tránh pinning” cho JDK 24+.
+> **Version scope, updated 11/2026:** Virtual threads have been a standard feature since Java 21 (JEP 444); JEP 491's monitor improvement has been standard since Java 24 and continues in newer JDKs such as Java 25 LTS. JDK 24 has passed Oracle's regular update cycle and is a non-LTS release: use it to compare historical behavior, then prioritize deploying on a supported JDK (such as 25 LTS) and re-measure with real workloads. Do not apply the old advice “must replace all `synchronized` with `ReentrantLock` to avoid pinning” to JDK 24+.
 
-## 2. Hai loại chờ có thể khiến một phép đo gây hiểu nhầm
+## 2. Two kinds of waiting that can make a measurement misleading
 
-Giả sử 20 yêu cầu cùng truy cập mã sau:
+Suppose 20 requests concurrently reach the following code:
 
 ```java
 synchronized (sharedLock) {
-    fetchFromRemoteService(); // I/O chặn
+    fetchFromRemoteService(); // Blocking I/O
 }
 ```
 
-Cho dù JDK 24 giải phóng được carrier trong lúc chờ, **mỗi lần chỉ một yêu cầu giữ `sharedLock`**. Nếu I/O tốn 50 ms thì tổng thời gian hoàn thành 20 yêu cầu có thể gần 20 × 50 ms chỉ vì lock giữ suốt thời gian chờ. Không nên dùng ví dụ **một khóa toàn cục** để kết luận hiệu năng của JEP 491.
+Even though JDK 24 can free the carrier while waiting, **only one request holds `sharedLock` at a time**. If the I/O takes 50 ms, total completion time for 20 requests can approach 20 × 50 ms simply because the lock is held across the entire wait. Do not use a **single global lock** example to judge JEP 491's performance.
 
-Để phân biệt hai tác động, hãy dùng **nhiều khóa độc lập** (ví dụ theo mã khách hàng hoặc các *stripe*) và giữ nguyên chính sách khóa giữa các lần chạy:
+To separate the two effects, use **multiple independent locks** (e.g., by customer ID or *stripes*) and keep the locking policy identical across runs:
 
 ```text
-                       96 tác vụ virtual thread
+                       96 virtual thread tasks
                                 |
-                      phân luồng theo key
+                       partitioned by key
                                 |
                 +---------------+---------------+
                 |               |               |
-             khóa #0         khóa #1         khóa #23
+             lock #0         lock #1        lock #23
                 |               |               |
            Socket.read()   Socket.read()   Socket.read()
                 |               |               |
                I/O             I/O             I/O
                 +---------------+---------------+
-                         máy chủ loopback
+                         loopback server
 ```
 
-Mỗi khóa vẫn bảo vệ tuần tự các tác vụ thuộc **cùng key**, nhưng các key khác có thể xử lý I/O song song. Trên JDK 21, nhiều virtual thread đang chờ I/O trong các `synchronized` độc lập có thể đồng thời **chiếm carrier**. Trên JDK 24, các tác vụ đang chờ có thể **nhường carrier**, cho phép tác vụ khác bắt đầu.
+Each lock still sequentially protects tasks belonging to the **same key**, while different keys can process I/O in parallel. On JDK 21, many virtual threads waiting on I/O inside independent `synchronized` blocks can simultaneously **occupy carriers**. On JDK 24, waiting tasks can **yield carriers**, allowing other tasks to start.
 
-| Khái niệm | Triệu chứng | JDK 24 có tự khắc phục? |
+| Concept | Symptom | Does JDK 24 fix it automatically? |
 | --- | --- | --- |
-| **Pinning do `synchronized`** | Carrier bị giữ dù virtual thread đang chờ một phép I/O có thể unmount | **Có**, nhờ JEP 491 |
-| **Lock contention** | Nhiều tác vụ phải đợi cùng một lock, chỉ một tác vụ vào critical section mỗi lần | **Không**; vẫn là quy tắc loại trừ lẫn nhau |
-| **Máy chủ/DB quá tải** | Đầu vào nhiều hơn năng lực máy chủ, pool connection, rate limit hoặc DB | **Không**; cần giới hạn tải, backpressure |
-| **Pinning trong native/FFM code** | JVM không thể unmount trong một số call native/foreign | **Chưa loại bỏ hoàn toàn**; cần kiểm tra bằng JFR |
-| **CPU-bound** | Thread thực sự tính toán, ít chờ | Virtual thread không tăng tốc CPU |
+| **Pinning due to `synchronized`** | Carrier is held even though the virtual thread is waiting on an unmount-capable I/O operation | **Yes**, thanks to JEP 491 |
+| **Lock contention** | Many tasks must wait on the same lock; only one task enters the critical section at a time | **No**; still the mutual exclusion rule |
+| **Server/DB overload** | Incoming work exceeds server capacity, connection pools, rate limits, or DB capacity | **No**; requires load limiting, backpressure |
+| **Pinning in native/FFM code** | JVM cannot unmount inside certain native/foreign calls | **Not completely eliminated**; must verify with JFR |
+| **CPU-bound** | Threads are genuinely computing with little waiting | Virtual threads do not accelerate CPU |
 
-## 3. Thiết kế thí nghiệm có đối chứng
+## 3. Controlled experiment design
 
-Để kết quả có ý nghĩa, **giữ nguyên workload, code, cấu hình khóa và máy chủ**, chỉ thay đổi **JDK chạy phía client**. Các tham số khởi đầu:
+For results to be meaningful, **keep workload, code, lock configuration, and server identical**, varying only the **client-side JDK**. Initial parameters:
 
-| Tham số | Giá trị mẫu | Vai trò |
+| Parameter | Sample value | Role |
 | --- | ---: | --- |
-| Tổng yêu cầu mỗi lượt đo | 480 | Đủ nhiều để áp lực scheduler xuất hiện |
-| Số yêu cầu tối đa đồng thời | 96 | Giới hạn socket, bộ nhớ và tải máy chủ |
-| Số nhóm khóa (*stripes*) | 24 | Có nhiều vùng loại trừ nhau thay vì một khóa toàn cục |
-| Độ trễ máy chủ giả lập | 40 ms | Tạo thời gian chờ I/O đủ dài để quan sát |
-| Scheduler parallelism phía client | 4 carriers | Làm khác biệt carrier dễ thấy hơn trong thí nghiệm |
-| Warm-up | 64 yêu cầu / chế độ | Giảm phần sai lệch do khởi tạo đầu tiên |
-| Số lần đo mỗi chế độ | 3 | Báo cáo **trung vị**, tránh kết luận từ một lần |
+| Total requests per measurement round | 480 | Enough for scheduler pressure to appear |
+| Max concurrent requests | 96 | Bounds sockets, memory, and server load |
+| Number of lock groups (*stripes*) | 24 | Provides multiple mutual-exclusion zones instead of one global lock |
+| Simulated server latency | 40 ms | Creates I/O wait long enough to observe |
+| Client-side scheduler parallelism | 4 carriers | Makes carrier differences easier to see in the experiment |
+| Warm-up | 64 requests / mode | Reduces skew from initial startup |
+| Measurement runs per mode | 3 | Reports the **median**, avoiding single-run conclusions |
 
-**Ba chế độ đo chính** được chạy trên đúng một nguồn Java:
+**Three main measurement modes** run on the exact same Java source:
 
-| Chế độ | Mô tả | Điều kiện bất biến |
+| Mode | Description | Invariant condition |
 | --- | --- | --- |
-| `NO_LOCK` | Yêu cầu socket trực tiếp | Không có critical section |
-| `SYNC_STRIPED` | `synchronized(monitors[key]) { socketRequest(); }` | 24 object monitors; cùng key vẫn tuần tự |
-| `REENTRANT_STRIPED` | `lock[key].lock(); try { socketRequest(); } finally { unlock(); }` | Cùng key và phạm vi khóa như `SYNC_STRIPED` |
+| `NO_LOCK` | Direct socket request | No critical section |
+| `SYNC_STRIPED` | `synchronized(monitors[key]) { socketRequest(); }` | 24 object monitors; same key remains sequential |
+| `REENTRANT_STRIPED` | `lock[key].lock(); try { socketRequest(); } finally { unlock(); }` | Same key and lock scope as `SYNC_STRIPED` |
 
-**Máy chủ và client ở hai JVM riêng biệt** để việc client bị pin trên Java 21 **không làm nghẽn luôn các thread phục vụ phản hồi của máy chủ**. Máy chủ chỉ nhận một byte, chờ 40 ms (mô phỏng dịch vụ ở xa) rồi trả một byte. Phía client **thật sự chờ bằng `Socket.getInputStream().read()`**. Không gọi `Thread.sleep()` trong client thay cho “I/O”: sleep là phép chờ thời gian, chỉ là phép thử bổ sung để cô lập cơ chế scheduling chứ không đo socket I/O.
+**Server and client run in two separate JVMs** so that client pinning on Java 21 **does not also starve the server's response-serving threads**. The server simply reads one byte, waits 40 ms (simulating a remote service), and writes back one byte. The client **actually blocks on `Socket.getInputStream().read()`**. Do not call `Thread.sleep()` in the client as a substitute for “I/O”: sleep is a timed wait, only useful as a supplemental test to isolate scheduling mechanics rather than measuring socket I/O.
 
-**Lưu ý:** `Thread.sleep(40)` ở máy chủ là cách **mô phỏng thời gian xử lý từ xa**, trong khi client dùng **blocking network I/O thật qua TCP loopback**. Thí nghiệm này giúp quan sát cơ chế JVM nhưng không thay thế load test HTTP/JDBC thật với mạng, cơ sở dữ liệu và connection pool thật.
+**Note:** `Thread.sleep(40)` on the server is a way to **simulate remote processing time**, while the client performs **real blocking network I/O over TCP loopback**. This experiment helps observe JVM mechanics, though it does not replace real HTTP/JDBC load tests with actual networks, databases, and connection pools.
 
-## 4. Chương trình Java dùng chung trên JDK 21 và JDK 24
+## 4. Shared Java program for JDK 21 and JDK 24
 
-Tạo tệp **`LockedIoBenchmark.java`**. Mã chỉ dùng API chuẩn có từ **Java 21**, nên có thể biên dịch một lần với `--release 21` rồi chạy cùng bytecode trên cả hai JVM. Nó không phụ thuộc JEP preview.
+Create **`LockedIoBenchmark.java`**. The code uses only standard APIs available since **Java 21**, so it can be compiled once with `--release 21` and run with the same bytecode on both JVMs. It does not depend on any preview JEP.
 
 ```java
 import java.io.IOException;
@@ -157,7 +157,7 @@ public class LockedIoBenchmark {
         }
     }
 
-    // Chạy trong JVM RIÊNG, có scheduler virtual thread của máy chủ.
+    // Runs in a SEPARATE JVM with the server's own virtual-thread scheduler.
     private static void runServer(int port) throws IOException {
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
         try (ServerSocket listener = new ServerSocket(port, 256, loopback);
@@ -176,7 +176,7 @@ public class LockedIoBenchmark {
             if (socket.getInputStream().read() < 0) {
                 return;
             }
-            Thread.sleep(DELAY_MS); // Giả lập độ trễ xử lý bên server
+            Thread.sleep(DELAY_MS); // Simulate server-side processing latency
             socket.getOutputStream().write(7);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -205,14 +205,14 @@ public class LockedIoBenchmark {
             case NO_LOCK -> request(address);
             case SYNC_STRIPED -> {
                 synchronized (MONITORS[key]) {
-                    request(address); // I/O trong Java monitor
+                    request(address); // I/O inside Java monitor
                 }
             }
             case REENTRANT_STRIPED -> {
                 ReentrantLock lock = LOCKS[key];
                 lock.lock();
                 try {
-                    request(address); // I/O trong lock tương đương
+                    request(address); // I/O inside equivalent lock
                 } finally {
                     lock.unlock();
                 }
@@ -244,8 +244,8 @@ public class LockedIoBenchmark {
                     return null;
                 }));
             }
-            // Future.get() ném lỗi nếu có request thất bại;
-            // không in throughput như thể các request đều thành công.
+            // Future.get() throws if any request failed;
+            // do not print throughput as if all requests succeeded.
             for (Future<?> future : futures) {
                 future.get();
             }
@@ -292,47 +292,47 @@ public class LockedIoBenchmark {
 }
 ```
 
-### Vì sao mã này tạo được phép đo tương đối công bằng?
+### Why does this code produce a reasonably fair measurement?
 
-- Cùng **`LockedIoBenchmark.class`** chạy ở mọi client JDK, không thay thuật toán theo phiên bản.
-- Mỗi request có cùng giao thức TCP: kết nối loopback, gửi 1 byte, chờ phản hồi 1 byte; server dùng virtual thread độc lập và chờ 40 ms **ngoài khóa**.
-- Với hai chế độ khóa, **cùng phép ánh xạ `requestId % STRIPES`** và cùng thời gian giữ khóa; khác biệt chính là monitor với `ReentrantLock`.
-- `Semaphore(CONCURRENCY)` giới hạn số request đang được phục vụ; `ExecutorService` vẫn tạo virtual thread theo tác vụ, không xây một pool virtual thread tái sử dụng.
-- `Future.get()` buộc mọi request kết thúc thành công. Nếu socket timeout, kết nối bị từ chối hoặc task lỗi, **phép đo thất bại** thay vì xuất số đẹp sai.
-- Sử dụng `System.nanoTime()` cho khoảng thời gian, không dùng `currentTimeMillis()` để đo duration.
-- `p50` và `p95` đo **thời gian từ sau khi giành permit tới lúc I/O hoàn thành**, nên bao gồm **thời gian đợi lock và chờ socket**, nhưng **không bao gồm** thời gian xếp hàng chờ `Semaphore`. `wall` và `rps` bao gồm toàn bộ lượt đo. Nếu cần *end-to-end response latency* tại hệ thống thật, phải bắt đầu thời gian trước hàng chờ admission.
+- The exact same **`LockedIoBenchmark.class`** runs on every client JDK, without changing algorithms per version.
+- Every request uses the same TCP protocol: loopback connect, send 1 byte, wait for 1-byte reply; the server uses independent virtual threads and waits 40 ms **outside any lock**.
+- For both locked modes, the **same `requestId % STRIPES` mapping** and lock hold scope are used; the primary difference is monitor vs. `ReentrantLock`.
+- `Semaphore(CONCURRENCY)` bounds the number of in-flight requests; `ExecutorService` still creates one virtual thread per task rather than building a reusable pool of virtual threads.
+- `Future.get()` enforces that all requests finish successfully. If a socket times out, connection is refused, or a task fails, **the measurement fails** instead of printing misleadingly good numbers.
+- Uses `System.nanoTime()` for elapsed intervals rather than `currentTimeMillis()` for duration measurements.
+- `p50` and `p95` measure **time from after acquiring a permit until I/O finishes**, so they include **lock wait and socket wait time**, but **exclude** queuing time waiting for `Semaphore`. `wall` and `rps` cover the entire measurement round. For *end-to-end response latency* in a real system, timing must start before the admission queue.
 
-## 5. Cách chạy và so sánh Java 21 với Java 24/25
+## 5. How to run and compare Java 21 with Java 24/25
 
-### Bước 1 – Biên dịch một lần cho Java 21
+### Step 1 – Compile once for Java 21
 
-Chọn compiler JDK 21 trở lên; dùng `--release 21` để sinh class tương thích với cả JDK 21 và JDK 24:
+Choose a JDK 21+ compiler; use `--release 21` to generate classes compatible with both JDK 21 and JDK 24:
 
 ```bash
 javac --release 21 LockedIoBenchmark.java
 ```
 
-Java 21 đã hỗ trợ `Executors.newVirtualThreadPerTaskExecutor()`, `Thread.ofVirtual()` và try-with-resources đối với `ExecutorService`. **Không cần `--enable-preview`** cho chương trình đo. Có thể dùng `javap -verbose LockedIoBenchmark` để xem bytecode major version **65** (Java 21); chạy đúng cùng class file giúp tránh khác biệt compiler.
+Java 21 already supports `Executors.newVirtualThreadPerTaskExecutor()`, `Thread.ofVirtual()`, and try-with-resources on `ExecutorService`. **No `--enable-preview` is needed** for the benchmark program. You can run `javap -verbose LockedIoBenchmark` to see bytecode major version **65** (Java 21); running the exact same class file avoids compiler differences.
 
-### Bước 2 – Khởi chạy server trong terminal riêng
+### Step 2 – Start the server in a separate terminal
 
-Dùng **JDK 24 hoặc 25** cho máy chủ, để scheduler của máy chủ không cùng tiến trình với client bị pin của JDK 21:
+Use **JDK 24 or 25** for the server, so the server's scheduler is not in the same process as a pinning JDK 21 client:
 
 ```bash
 java LockedIoBenchmark server 9090
 ```
 
-Đợi thông báo:
+Wait for the message:
 
 ```text
 Server ready on 127.0.0.1:9090
 ```
 
-Giữ terminal server hoạt động trong suốt các lượt đo. Server chỉ bind `127.0.0.1`, **không mở cổng ra mạng bên ngoài**. Nếu cổng 9090 bận, chọn một cổng loopback trống rồi dùng **cùng cổng** ở lệnh client.
+Keep the server terminal running across all measurement rounds. The server binds only to `127.0.0.1`, **not exposing a port to external networks**. If port 9090 is busy, choose a free loopback port and pass the **same port** to the client command.
 
-### Bước 3 – Chạy client với JDK 21 (đối chứng pinning cũ)
+### Step 3 – Run the client on JDK 21 (legacy pinning control)
 
-Trong terminal khác, chọn `java` của **JDK 21**; xác thực bằng `java -version` trước khi chạy:
+In another terminal, select `java` from **JDK 21**; verify with `java -version` before running:
 
 ```bash
 java -Djdk.virtualThreadScheduler.parallelism=4 \
@@ -340,67 +340,67 @@ java -Djdk.virtualThreadScheduler.parallelism=4 \
      LockedIoBenchmark client 9090
 ```
 
-Trên **Windows PowerShell**, dùng **một dòng**, không dùng dấu `\` để tiếp tục dòng:
+On **Windows PowerShell**, put it on **one line**, without using `\` for line continuation:
 
 ```powershell
 java -Djdk.virtualThreadScheduler.parallelism=4 -Dbench.stripes=24 LockedIoBenchmark client 9090
 ```
 
-### Bước 4 – Chạy cùng client bằng JDK 24, rồi JDK 25
+### Step 4 – Run the same client on JDK 24, then JDK 25
 
-Đổi **`java` trỏ tới JDK 24**, xác nhận `java -version`, rồi chạy **y nguyên** lệnh client (giữ số tasks, scheduler parallelism, stripes và server):
+Switch **`java` to point to JDK 24**, confirm `java -version`, then run the **exact same** client command (keeping task count, scheduler parallelism, stripes, and server unchanged):
 
 ```bash
 java -Djdk.virtualThreadScheduler.parallelism=4 -Dbench.stripes=24 LockedIoBenchmark client 9090
 ```
 
-Có thể lặp lại với JDK 25 LTS hoặc JDK đang được hỗ trợ ở môi trường triển khai. Không nên giả định JDK 24 thắng mọi phiên bản/việc dùng JDK mới luôn nhanh hơn: JIT, GC, OS, driver và tài nguyên có thể thay đổi.
+You can repeat with JDK 25 LTS or the supported JDK in your deployment environment. Do not assume JDK 24 beats every version or that newer JDKs are always faster: JIT, GC, OS, drivers, and resources can vary.
 
-### Bước 5 – Thử tình huống khóa toàn cục
+### Step 5 – Test the global-lock scenario
 
-Đổi **chỉ số stripe** từ 24 xuống **1**, giữ nguyên mọi cấu hình khác:
+Change **only the stripe count** from 24 down to **1**, keeping all other settings identical:
 
 ```bash
 java -Djdk.virtualThreadScheduler.parallelism=4 -Dbench.stripes=1 LockedIoBenchmark client 9090
 ```
 
-Với một stripe, mọi yêu cầu trong `SYNC_STRIPED` hoặc `REENTRANT_STRIPED` phải **đi qua cùng một critical section**. Nếu I/O mỗi yêu cầu cần khoảng 40 ms, chỉ riêng tuần tự hóa có thể làm tổng wall-time tăng mạnh **trên cả hai JDK**. Đây là mẫu đối chứng quan trọng chứng minh **đã hết pinning không đồng nghĩa hết bottleneck do khóa**.
+With one stripe, every request in `SYNC_STRIPED` or `REENTRANT_STRIPED` must **pass through the same critical section**. If each request's I/O takes about 40 ms, serialization alone can sharply increase total wall-time **on both JDKs**. This is an important control case proving that **eliminating pinning does not mean eliminating lock bottlenecks**.
 
-**Lưu ý khi chạy:** Lệnh shell dùng tên `java` đang có trên `PATH`. Nếu cài nhiều JDK, có thể chỉ rõ đường dẫn tới `bin/java` của từng bản để tránh chạy nhầm; luôn ghi lại kết quả `java -version` và giá trị `JDK = ...` mà chương trình in ra.
+**Running note:** The shell command uses whichever `java` is on `PATH`. If multiple JDKs are installed, specify the full path to each version's `bin/java` to avoid running the wrong one; always record `java -version` output and the `JDK = ...` line printed by the program.
 
-## 6. Cách lập bảng kết quả và đọc dữ liệu
+## 6. Tabulating results and interpreting data
 
-Chương trình in số **được đo trên máy thực**, không có thời gian/throughput cố định được bảo đảm. Dùng bảng sau để điền kết quả từ mỗi lần chạy:
+The program prints numbers **measured on a real machine**, with no fixed guaranteed timings/throughput. Use the following table to fill in results from each run:
 
-| JDK client | Stripes | Chế độ | Wall (s) | Requests/s | p50 (ms) | p95 (ms) |
+| Client JDK | Stripes | Mode | Wall (s) | Requests/s | p50 (ms) | p95 (ms) |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
-| JDK 21 | 24 | `NO_LOCK` | (đo) | (đo) | (đo) | (đo) |
-| JDK 21 | 24 | `SYNC_STRIPED` | (đo) | (đo) | (đo) | (đo) |
-| JDK 21 | 24 | `REENTRANT_STRIPED` | (đo) | (đo) | (đo) | (đo) |
-| JDK 24 | 24 | `NO_LOCK` | (đo) | (đo) | (đo) | (đo) |
-| JDK 24 | 24 | `SYNC_STRIPED` | (đo) | (đo) | (đo) | (đo) |
-| JDK 24 | 24 | `REENTRANT_STRIPED` | (đo) | (đo) | (đo) | (đo) |
-| JDK 24 | 1 | `SYNC_STRIPED` | (đo) | (đo) | (đo) | (đo) |
+| JDK 21 | 24 | `NO_LOCK` | (measured) | (measured) | (measured) | (measured) |
+| JDK 21 | 24 | `SYNC_STRIPED` | (measured) | (measured) | (measured) | (measured) |
+| JDK 21 | 24 | `REENTRANT_STRIPED` | (measured) | (measured) | (measured) | (measured) |
+| JDK 24 | 24 | `NO_LOCK` | (measured) | (measured) | (measured) | (measured) |
+| JDK 24 | 24 | `SYNC_STRIPED` | (measured) | (measured) | (measured) | (measured) |
+| JDK 24 | 24 | `REENTRANT_STRIPED` | (measured) | (measured) | (measured) | (measured) |
+| JDK 24 | 1 | `SYNC_STRIPED` | (measured) | (measured) | (measured) | (measured) |
 
-**Diễn giải kết quả thường kỳ vọng**, chưa phải số liệu đo:
+**Commonly expected interpretation**, not measured numbers:
 
-- `NO_LOCK`: cho biết throughput mà workload và server có thể đạt khi không có critical section. Đây là **đường cơ sở** cho cả hai JDK.
-- `SYNC_STRIPED` trên JDK 21: nhiều I/O đang chờ **giữ carrier**; khi scheduler parallelism nhỏ, wall-time và độ trễ có thể tăng rõ.
-- `REENTRANT_STRIPED` trên JDK 21: khóa vẫn tuần tự theo key nhưng **không pin carrier theo cơ chế monitor cũ**; thường thể hiện tốt hơn `SYNC_STRIPED` khi thời gian chờ I/O dài.
-- `SYNC_STRIPED` trên JDK 24+: sự khác biệt do **pinning của monitor** về cơ bản biến mất; thông lượng thường tiến gần đối chứng `REENTRANT_STRIPED`, nhưng có thể còn khác biệt về chi phí lock và contention.
-- `SYNC_STRIPED` khi `stripes=1`: chậm do **một khóa toàn cục**, không thể quy mọi khác biệt cho pinning.
+- `NO_LOCK`: shows the throughput the workload and server can reach without critical sections. This is the **baseline** for both JDKs.
+- `SYNC_STRIPED` on JDK 21: many waiting I/Os **hold carriers**; when scheduler parallelism is small, wall-time and latency can rise noticeably.
+- `REENTRANT_STRIPED` on JDK 21: locking still serializes per key, yet **does not pin carriers under the old monitor mechanism**; typically performs better than `SYNC_STRIPED` when I/O wait times are long.
+- `SYNC_STRIPED` on JDK 24+: the difference caused by **monitor pinning** essentially disappears; throughput generally approaches the `REENTRANT_STRIPED` control, though lock overhead and contention differences may remain.
+- `SYNC_STRIPED` when `stripes=1`: slow due to **one global lock**; differences cannot be attributed to pinning.
 
-**Không kết luận từ một con số rps.** Kiểm tra cả p95, tỷ lệ request thành công, số lỗi timeout, CPU của cả hai tiến trình, thời gian GC, số kết nối đang mở và mức tải của server. Nên lặp lại với thứ tự chạy chế độ được **đảo/luân phiên** để giảm thiên lệch do JIT, CPU turbo, cache hoặc máy nóng dần. Thí nghiệm trên dùng 3 lần theo cùng thứ tự để dễ hiểu; khi báo cáo kết quả chuyên nghiệp cần tăng số lượt/đổi thứ tự và dùng công cụ benchmark/load testing phù hợp.
+**Do not conclude from a single rps number.** Check p95, request success rate, timeout errors, CPU of both processes, GC times, open connection counts, and server load. Repeat with mode execution order **shuffled/alternated** to reduce bias from JIT, CPU turbo, caches, or thermal throttling. The experiment above uses 3 rounds in the same order for clarity; when reporting professional results, increase round counts/alternate orders and use proper benchmarking/load-testing tools.
 
-### Giới hạn lý thuyết hữu ích để tự kiểm tra
+### Useful theoretical upper bound for self-checking
 
-Với `stripes = 24` và mỗi request giữ khóa khoảng 40 ms, **giới hạn lý tưởng do lock** ở hai chế độ có khóa là xấp xỉ `24 / 0,040 = 600 requests/s`; trên thực tế thấp hơn do tạo kết nối, scheduler, lệch tải theo key và máy chủ. `NO_LOCK` có thể cao hơn vì không bị 24 khóa giới hạn. Khi `stripes = 1`, giới hạn do critical section khoảng `1 / 0,040 = 25 requests/s`. Các con số này **chỉ minh họa giới hạn lý thuyết, không phải kết quả benchmark hay cam kết hiệu năng**.
+With `stripes = 24` and each request holding a lock for roughly 40 ms, the **ideal lock-imposed ceiling** in the two locked modes is approximately `24 / 0.040 = 600 requests/s`; in practice it is lower due to connection setup, scheduling, per-key skew, and server overhead. `NO_LOCK` can be higher because it is not bounded by 24 locks. When `stripes = 1`, the critical-section ceiling is around `1 / 0.040 = 25 requests/s`. These numbers **only illustrate theoretical bounds, not benchmark results or performance guarantees**.
 
-## 7. Dùng Java Flight Recorder (JFR) để kiểm chứng pinning
+## 7. Using Java Flight Recorder (JFR) to verify pinning
 
-Chỉ nhìn rps không chứng minh được pinning. **JFR** cung cấp sự kiện `jdk.VirtualThreadPinned` khi virtual thread bị giữ trên carrier quá ngưỡng. Tài liệu Java 24/25 nêu ngưỡng mặc định **20 ms**; sự kiện vẫn tồn tại để phát hiện các trường hợp pinning **còn lại**, đặc biệt liên quan native/foreign code.
+Looking at rps alone does not prove pinning. **JFR** emits `jdk.VirtualThreadPinned` events when a virtual thread is held on a carrier past the threshold. Java 24/25 docs note a default **20 ms** threshold; the event remains present to detect **remaining** pinning cases, especially related to native/foreign code.
 
-Trên **client JDK 21**, có thể ghi một lượt đo:
+On the **JDK 21 client**, record a run:
 
 ```bash
 java -Djdk.virtualThreadScheduler.parallelism=4 \
@@ -411,7 +411,7 @@ java -Djdk.virtualThreadScheduler.parallelism=4 \
 jfr print --events jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed client21.jfr
 ```
 
-Trên **client JDK 24** cùng thông số:
+On the **JDK 24 client** with the same parameters:
 
 ```bash
 java -Djdk.virtualThreadScheduler.parallelism=4 \
@@ -422,88 +422,88 @@ java -Djdk.virtualThreadScheduler.parallelism=4 \
 jfr print --events jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed client24.jfr
 ```
 
-Khi dùng Windows PowerShell, viết mỗi lệnh `java ...` trên **một dòng**. Nếu muốn giảm nhiễu, ghi các bản JFR riêng cho từng chế độ bằng cách tách chế độ chạy trong chương trình trước khi đo chuyên sâu; file JFR ở đây chứa **cả ba chế độ**.
+When using Windows PowerShell, put each `java ...` command on **a single line**. To reduce noise, record separate JFR files per mode by isolating modes in the program before deep measurement; the JFR file here contains **all three modes**.
 
-**Cách đọc đúng:**
+**Proper interpretation:**
 
-- JDK 21 có thể ghi nhiều `jdk.VirtualThreadPinned` trong thời gian `SYNC_STRIPED` nếu việc chờ đủ lâu; stack trace gợi ý vị trí gây pinning. JDK 24 không còn pin chỉ vì Java monitor trong cùng tình huống.
-- **Không có event** không chứng minh chắc chắn “không có pinning” vì còn ngưỡng thời gian, cấu hình JFR và phạm vi phát hiện sự kiện. Kết hợp stack trace, throughput, độ trễ và thread dump.
-- `jdk.VirtualThreadSubmitFailed` cho biết vấn đề scheduler/submit, không phải tên gọi khác của pinning.
-- Cờ lịch sử `-Djdk.tracePinnedThreads=full` từng hữu ích trên **JDK 21–23** nhưng **đã bị loại bỏ từ JDK 24**. **Không áp dụng nó như hướng dẫn chẩn đoán hiện tại**; dùng JFR hoặc JDK Mission Control trên JDK mới.
+- JDK 21 may record many `jdk.VirtualThreadPinned` events during `SYNC_STRIPED` if the wait is long enough; stack traces indicate the pinning location. JDK 24 no longer pins solely because of Java monitors in the same situation.
+- **Having no events** does not prove with certainty “zero pinning” due to duration thresholds, JFR configuration, and event detection scope. Combine stack traces, throughput, latency, and thread dumps.
+- `jdk.VirtualThreadSubmitFailed` indicates scheduler/submit issues, not another name for pinning.
+- The historical flag `-Djdk.tracePinnedThreads=full` was useful on **JDK 21–23** yet **was removed in JDK 24**. **Do not apply it as current diagnostic guidance**; use JFR or JDK Mission Control on newer JDKs.
 
-Để kiểm tra số virtual thread đang chờ socket và trạng thái scheduler, có thể lấy thread dump:
+To check how many virtual threads are waiting on sockets and scheduler state, take a thread dump:
 
 ```bash
 jcmd <PID> Thread.dump_to_file -format=text threads.txt
 ```
 
-Thay `<PID>` bằng PID của **client đang chạy**. Thread dump là ảnh chụp tại thời điểm lấy, không thay thế kết quả thống kê của nhiều lượt benchmark.
+Replace `<PID>` with the PID of the **running client**. Thread dumps are point-in-time snapshots, not replacements for multi-run benchmark statistics.
 
-## 8. Các sai lầm trong thiết kế benchmark và cách sửa
+## 8. Benchmark design mistakes and how to fix them
 
-| Sai lầm | Vì sao sai | Sửa như thế nào |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Dùng một `static synchronized` bao toàn bộ request | Tất cả request tuần tự; che mất khác biệt do pinning | Thử nhiều monitor độc lập để quan sát carrier, sau đó thêm thí nghiệm một monitor để đo contention |
-| Chỉ dùng `Thread.sleep` và gọi đó là benchmark I/O | Sleep không thực hiện network/disk I/O | Dùng `Socket.read`, HTTP hoặc JDBC thật; có thể dùng sleep bổ sung để cô lập scheduler |
-| Chạy server và client cùng JVM trên Java 21 | Carrier bị pin ở client có thể làm server không có thread phản hồi, dẫn tới kết quả khó diễn giải | Chạy server trên JVM riêng; nếu có thể tách cả host máy chủ |
-| So sánh với pool platform thread 4 thread rồi kết luận “virtual luôn nhanh hơn” | Đã đồng thời thay loại thread và giới hạn concurrency | Giữ nguyên loại thread trong benchmark pinning; tạo bài đo riêng nếu cần so platform vs virtual |
-| Không giới hạn concurrency | Cạn file descriptor/socket, server quá tải, timeout nhiều | Dùng `Semaphore`, đo tỷ lệ lỗi và nâng concurrency có kiểm soát |
-| Không chờ `Future.get()` | Có thể in xong trong lúc request vẫn đang chạy hoặc exception bị bỏ qua | Chờ toàn bộ Future; coi bất kỳ lỗi request nào là kết quả không hợp lệ |
-| Đo bằng `currentTimeMillis` hoặc thời gian mỗi request đã xếp hàng nhưng không ghi chú | Đồng hồ hệ thống và ngữ nghĩa latency không rõ | Dùng `nanoTime`; công bố latency có/không có thời gian chờ admission |
-| Dùng các JDK khác nhau và biên dịch nguồn bằng mỗi JDK ở mức release khác | Khác classfile/API/cú pháp có thể làm đối chứng thay đổi | Biên dịch một lần với `--release 21`, chạy cùng class trên JDK 21 và 24 |
-| Báo cáo một lần đo và bỏ qua JIT/GC | Noise dễ lớn hơn khác biệt muốn quan sát | Warm-up, chạy nhiều lần, dùng median/p95 và quan sát GC/CPU |
-| Thấy JDK 24 không còn pin do monitor rồi giữ lock xuyên I/O ở mọi nơi | Lock contention và giữ tài nguyên vẫn có thể gây bottleneck | Chỉ khóa phần cập nhật trạng thái thật sự cần thiết; xem xét tách I/O ra ngoài critical section khi bảo toàn đúng tính nhất quán |
-| Áp dụng `-Djdk.tracePinnedThreads` cho JDK 24+ | Cờ chẩn đoán đã được bỏ khỏi JDK 24 | Dùng JFR `jdk.VirtualThreadPinned` và thread dumps trên JDK hiện tại |
+| Using one `static synchronized` around the whole request | All requests serialize; hides pinning differences | Test multiple independent monitors to observe carriers, then add a single-monitor experiment to measure contention |
+| Using only `Thread.sleep` and calling it an I/O benchmark | Sleep performs no network/disk I/O | Use real `Socket.read`, HTTP, or JDBC; sleep can supplement to isolate the scheduler |
+| Running server and client in the same JVM on Java 21 | Pinned carriers on the client can starve server response threads, yielding hard-to-interpret results | Run the server on a separate JVM; separate server host as well if possible |
+| Comparing against a 4-thread platform pool and concluding “virtual is always faster” | Simultaneously changed both thread type and concurrency limit | Keep thread type constant in pinning benchmarks; build a separate benchmark if comparing platform vs. virtual |
+| Leaving concurrency unbounded | Exhausts file descriptors/sockets, overloads server, causes many timeouts | Use `Semaphore`, track error rates, and raise concurrency in controlled steps |
+| Not awaiting `Future.get()` | May finish printing while requests are still running or silently drop exceptions | Await all Futures; treat any request failure as an invalid run |
+| Measuring with `currentTimeMillis` or omitting queued time without noting it | System clock issues and unclear latency semantics | Use `nanoTime`; state explicitly whether latency includes/excludes admission wait time |
+| Using different JDKs and compiling source with each JDK at different release levels | Different classfiles/APIs/syntax can alter the control | Compile once with `--release 21`; run identical classes on JDK 21 and 24 |
+| Reporting a single measurement and ignoring JIT/GC | Noise easily exceeds the difference under observation | Warm up, run multiple times, use median/p95, and monitor GC/CPU |
+| Seeing JDK 24 no longer pins monitors and holding locks across I/O everywhere | Lock contention and resource holding can still bottleneck | Only lock state updates that truly need it; consider moving I/O outside critical sections when preserving consistency |
+| Applying `-Djdk.tracePinnedThreads` to JDK 24+ | Diagnostic flag was removed from JDK 24 | Use JFR `jdk.VirtualThreadPinned` and thread dumps on current JDKs |
 
-## 9. Đưa kết quả vào quyết định thiết kế hệ thống
+## 9. Translating results into system design decisions
 
-### 9.1. Sau Java 24, có cần thay `synchronized` bằng `ReentrantLock`?
+### 9.1. After Java 24, do you need to replace `synchronized` with `ReentrantLock`?
 
-**Không bắt buộc.** Chọn dựa trên **ngữ nghĩa khóa**:
+**Not mandatory.** Choose based on **lock semantics**:
 
-- `synchronized` ngắn và rõ ràng, tự nhả monitor khi thoát block, phù hợp với nhiều đoạn bảo vệ trạng thái bộ nhớ.
-- `ReentrantLock` hữu ích khi cần `tryLock`, timeout khi lấy khóa, `lockInterruptibly`, nhiều `Condition` hoặc chính sách fairness. Phải `unlock` trong `finally`.
-- Nếu cả hai loại đều giữ khóa qua I/O chậm, **cả hai vẫn serialize request cùng key**. Cách cải thiện hiệu quả hơn có thể là giảm phạm vi critical section, chia nhỏ khóa theo key thực hoặc thay đổi mô hình phối hợp, nhưng phải bảo vệ đúng invariant.
-- Dù JEP 491 giải quyết pinning của **Java monitor**, JNI, native code, foreign function và một số đường đi JVM đặc thù vẫn có thể làm virtual thread pin carrier. Kiểm tra bằng JFR thay vì khẳng định mọi đường gọi đều có thể unmount.
+- `synchronized` is concise and clear, automatically releasing the monitor on block exit, fitting many in-memory state-protection regions.
+- `ReentrantLock` is useful when needing `tryLock`, timed lock acquisition, `lockInterruptibly`, multiple `Condition`s, or fairness policies. Must `unlock` in `finally`.
+- If either type holds the lock across slow I/O, **both still serialize requests for the same key**. More effective improvements may be shrinking critical section scope, sharding locks by real keys, or changing the coordination model while preserving invariants.
+- Even though JEP 491 solves **Java monitor** pinning, JNI, native code, foreign functions, and certain specialized JVM paths can still pin virtual threads to carriers. Verify with JFR instead of claiming every call path can unmount.
 
-### 9.2. Hiệu năng tốt không có nghĩa hệ thống chịu tải vô hạn
+### 9.2. Good performance does not mean infinite load capacity
 
-Virtual threads làm việc chờ I/O trở nên rẻ hơn về phía JVM, nhưng **downstream connection pool, max connections, rate limit, số file descriptor, băng thông và thời gian phản hồi dịch vụ** vẫn tạo giới hạn thực. Dùng `Semaphore` hoặc cơ chế admission/backpressure ở **ranh giới tài nguyên khan hiếm**, không cố “pool virtual threads” vì virtual threads được thiết kế để tạo theo tác vụ và kết thúc sau tác vụ.
+Virtual threads make I/O waiting cheaper on the JVM side, yet **downstream connection pools, max connections, rate limits, file descriptor counts, bandwidth, and service response times** still impose real limits. Use `Semaphore` or admission/backpressure mechanisms at **scarce resource boundaries**; do not attempt to “pool virtual threads” since virtual threads are designed to be created per task and terminate after the task.
 
-### 9.3. Mở rộng benchmark khi chuyển sang ứng dụng thật
+### 9.3. Extending benchmarks when moving to real applications
 
-Trong ứng dụng HTTP/JDBC, tạo các kịch bản:
+In HTTP/JDBC applications, build scenarios:
 
-1. **Một khóa toàn cục** bảo vệ cache/connection pool; đo lock contention và tail latency.
-2. **Khóa theo key** cho dữ liệu độc lập; đo mức tăng throughput khi tăng số key/stripes.
-3. **Không giữ khóa trong I/O**, chỉ giữ lock khi đọc/sửa trạng thái chia sẻ nếu thiết kế cho phép; đo lại tỷ lệ lỗi/invariant đúng.
-4. **JDBC/HTTP thực** với connection pool giới hạn và timeout; ghi p50/p95/p99, tỷ lệ lỗi, GC, CPU và JFR.
+1. **One global lock** protecting a cache/connection pool; measure lock contention and tail latency.
+2. **Per-key locking** for independent data; measure throughput scaling as key/stripe counts increase.
+3. **No locks held during I/O**, holding locks only while reading/modifying shared state if design permits; re-measure error rates and invariant correctness.
+4. **Real JDBC/HTTP** with bounded connection pools and timeouts; record p50/p95/p99, error rates, GC, CPU, and JFR.
 
-Một cải tiến throughput chỉ có ý nghĩa khi **nghiệp vụ đúng**, số request hoàn thành không thiếu và mức sử dụng tài nguyên nằm trong giới hạn. Không suy luận về production dựa trên server loopback giả lập 40 ms.
+A throughput improvement is only meaningful when **business logic is correct**, completed request counts match without drops, and resource usage stays within bounds. Do not extrapolate production behavior from a simulated 40 ms loopback server.
 
-## 10. Checklist và bài tự kiểm tra
+## 10. Checklist and self-check questions
 
-- [ ] Phân biệt **carrier pinning**, **monitor contention**, **network I/O latency** và **downstream saturation**.
-- [ ] Chạy cùng bytecode Java 21 trên client JDK 21, 24 hoặc JDK LTS hiện tại; xác nhận `java -version`.
-- [ ] Đặt server trong JVM riêng; giữ cùng server, request count, concurrency, stripes và delay giữa các lượt.
-- [ ] Thử `NO_LOCK`, `SYNC_STRIPED` và `REENTRANT_STRIPED` với nhiều khóa độc lập.
-- [ ] Đo wall-time, requests/s, p50/p95; thu lỗi/timeouts, ghi JFR khi cần kiểm chứng nguyên nhân.
-- [ ] Đổi số stripe thành **1** để chứng minh bottleneck do một lock vẫn tồn tại ở JDK 24.
-- [ ] Không phụ thuộc vào `-Djdk.tracePinnedThreads` trên JDK 24+; dùng `jdk.VirtualThreadPinned` của JFR.
-- [ ] Khi đề xuất chỉnh sửa `synchronized`, cân nhắc giữ tính đúng đắn của dữ liệu và giảm critical section trước khi chọn loại khóa mới.
+- [ ] Distinguish **carrier pinning**, **monitor contention**, **network I/O latency**, and **downstream saturation**.
+- [ ] Run identical Java 21 bytecode on JDK 21, 24, or current LTS clients; confirm `java -version`.
+- [ ] Place the server in a separate JVM; keep server, request count, concurrency, stripes, and delay constant across runs.
+- [ ] Test `NO_LOCK`, `SYNC_STRIPED`, and `REENTRANT_STRIPED` with multiple independent locks.
+- [ ] Measure wall-time, requests/s, p50/p95; collect errors/timeouts and record JFR when verifying causes.
+- [ ] Change stripe count to **1** to prove single-lock bottlenecks still exist on JDK 24.
+- [ ] Do not rely on `-Djdk.tracePinnedThreads` on JDK 24+; use JFR's `jdk.VirtualThreadPinned`.
+- [ ] Before refactoring `synchronized`, consider preserving data correctness and shrinking critical sections before switching lock types.
 
-**Câu hỏi:** Nếu JDK 24 cho phép virtual thread unmount ngay trong `synchronized`, tại sao 100 request dùng cùng một khóa vẫn chậm? **Vì khóa chỉ cho phép một request vào critical section tại một thời điểm**, bất kể carrier có bị pin hay không.
+**Question:** If JDK 24 allows virtual threads to unmount right inside `synchronized`, why are 100 requests using the same lock still slow? **Because the lock only allows one request inside the critical section at a time**, regardless of whether carriers are pinned.
 
-**Câu hỏi:** Nếu trên JDK 21, `REENTRANT_STRIPED` tốt hơn `SYNC_STRIPED` nhưng trên JDK 24 gần tương đương, điều đó gợi ý gì? **Phù hợp với giả thuyết pinning do Java monitor đã được khắc phục**, nhưng cần xác nhận bằng JFR và loại trừ sự khác biệt tài nguyên/máy chủ.
+**Question:** If on JDK 21, `REENTRANT_STRIPED` outperforms `SYNC_STRIPED` yet on JDK 24 they are nearly equivalent, what does that suggest? **It is consistent with the hypothesis that Java monitor pinning was resolved**, though you should confirm with JFR and rule out resource/server differences.
 
-**Câu hỏi:** Dùng một `Thread.sleep(40)` trong client có đo được hiệu năng socket read của JDK 24 không? **Không.** Nó chỉ đo sự chờ scheduler; thí nghiệm chính phải thực hiện I/O chặn thật như `Socket.read`.
+**Question:** Does using `Thread.sleep(40)` in the client measure JDK 24 socket read performance? **No.** It only measures scheduler waiting; the main experiment must perform real blocking I/O such as `Socket.read`.
 
-## Tài liệu tham khảo chính thức và cập nhật
+## Official and updated references
 
-- [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): thay đổi chính thức từ Java 24 đối với monitor, chờ monitor và `Object.wait()`.
-- [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): virtual threads trở thành tính năng chính thức từ Java 21.
-- [Oracle Java 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): mô tả giới hạn pinning do `synchronized` trong Java 21; dùng làm **đối chứng phiên bản cũ**, không phải hướng dẫn áp dụng lại workaround cũ trên JDK 24.
-- [Oracle Java 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): virtual threads, carrier, residual pinning, JFR, thread dump và nguyên tắc vận hành trên Java 24.
-- [Oracle Java 25 — Virtual Threads](https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html): đối chiếu tài liệu của JDK LTS mới hơn.
-- [Oracle Java SE 24 — `Executors.newVirtualThreadPerTaskExecutor()`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/Executors.html#newVirtualThreadPerTaskExecutor()): executor tạo virtual thread mới cho mỗi tác vụ.
-- [Oracle Java SE 24 — `Semaphore`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/Semaphore.html) và [`ReentrantLock`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): giới hạn concurrency, tính chất khóa và xử lý `unlock`.
+- [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): official changes from Java 24 for monitors, waiting on monitors, and `Object.wait()`.
+- [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): virtual threads becoming an official feature in Java 21.
+- [Oracle Java 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): describes `synchronized` pinning limitations in Java 21; use as a **legacy version reference**, not instructions to re-apply old workarounds on JDK 24.
+- [Oracle Java 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): virtual threads, carriers, residual pinning, JFR, thread dumps, and operational principles on Java 24.
+- [Oracle Java 25 — Virtual Threads](https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html): cross-reference documentation for the newer LTS JDK.
+- [Oracle Java SE 24 — `Executors.newVirtualThreadPerTaskExecutor()`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/Executors.html#newVirtualThreadPerTaskExecutor()): executor creating a new virtual thread for each task.
+- [Oracle Java SE 24 — `Semaphore`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/Semaphore.html) and [`ReentrantLock`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): concurrency limits, lock properties, and `unlock` handling.

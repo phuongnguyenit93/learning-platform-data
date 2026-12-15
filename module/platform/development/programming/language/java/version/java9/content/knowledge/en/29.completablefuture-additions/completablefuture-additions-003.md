@@ -1,12 +1,12 @@
-# delayedExecutor và việc lên lịch bắt đầu công việc
+# delayedExecutor and Scheduling the Start of Work
 
-Từ Java 9, `CompletableFuture` cung cấp `delayedExecutor` để trì hoãn thời điểm một tác vụ được chuyển đến Executor thực thi. API này hữu ích khi muốn bắt đầu một bước xử lý sau một khoảng chờ, chẳng hạn trì hoãn một lần thử lại hoặc một continuation bất đồng bộ.
+Since Java 9, `CompletableFuture` provides `delayedExecutor` to delay the moment a task is forwarded to an executing Executor. This API is useful when you want to start a processing step after a waiting period, such as delaying a retry attempt or an asynchronous continuation.
 
-Điểm quan trọng là `delayedExecutor` trì hoãn **việc submit tác vụ đến executor đích**. Nó không bảo đảm tác vụ bắt đầu chính xác tại thời điểm hết delay, không tự lặp tác vụ theo chu kỳ và không cung cấp handle lịch để hủy như `ScheduledExecutorService`.
+The key point is that `delayedExecutor` delays **the submission of the task to the target executor**. It does not guarantee that the task starts at the exact moment the delay expires, does not repeat tasks periodically, and does not provide a schedule handle for cancellation like `ScheduledExecutorService`.
 
-## 1. Hai overload của delayedExecutor
+## 1. The Two Overloads of delayedExecutor
 
-Java 9 bổ sung hai phương thức static:
+Java 9 adds two static methods:
 
 ~~~java
 static Executor delayedExecutor(long delay, TimeUnit unit)
@@ -17,17 +17,17 @@ static Executor delayedExecutor(
 )
 ~~~
 
-- Overload hai tham số sử dụng default asynchronous execution facility của `CompletableFuture`.
-- Overload ba tham số chuyển command đến executor do ứng dụng cung cấp sau khi hết delay.
-- `delay` là khoảng thời gian trì hoãn; `unit` xác định đơn vị như `MILLISECONDS`, `SECONDS` hoặc `MINUTES`.
+- The two-parameter overload uses the default asynchronous execution facility of `CompletableFuture`.
+- The three-parameter overload forwards the command to the application-provided executor after the delay elapses.
+- `delay` is the delay duration; `unit` specifies the unit such as `MILLISECONDS`, `SECONDS`, or `MINUTES`.
 
-Phương thức trả về một `Executor`. Mỗi lần gọi `execute(command)`, command được giữ lại trong khoảng delay rồi mới được submit đến executor đích. Nếu delay bằng 0 hoặc âm, không có khoảng chờ dương; command vẫn được chuyển theo cơ chế thực thi của executor đích.
+The method returns an `Executor`. Each time `execute(command)` is called, the command is held for the delay period and then submitted to the target executor. If the delay is zero or negative, there is no positive waiting interval; the command is still forwarded according to the target executor's execution mechanism.
 
-Với overload mặc định, CompletableFuture sử dụng default asynchronous execution facility. Trong cấu hình thông thường, facility này là `ForkJoinPool.commonPool()`. Nếu cần kiểm soát thread pool, hãy dùng overload nhận executor.
+With the default overload, CompletableFuture uses the default asynchronous execution facility. In typical configurations, this facility is `ForkJoinPool.commonPool()`. If you need control over the thread pool, use the overload that accepts an executor.
 
-## 2. Delay không phải thời điểm bắt đầu chính xác
+## 2. A Delay Is Not an Exact Start Time
 
-Ví dụ:
+Example:
 
 ~~~java
 Executor delayed = CompletableFuture.delayedExecutor(
@@ -36,20 +36,20 @@ Executor delayed = CompletableFuture.delayedExecutor(
 );
 ~~~
 
-Delay được áp dụng cho mỗi command khi executor nhận nó. Sau khoảng thời gian đó, command được chuyển đến executor đích. Tác vụ có thể bắt đầu muộn hơn nếu executor đích đang bận hoặc hệ thống thiếu tài nguyên.
+The delay is applied to each command when the executor receives it. After that duration, the command is forwarded to the target executor. The task may start later if the target executor is busy or the system lacks resources.
 
-Cần phân biệt:
+Distinguish between:
 
-- Delay là khoảng chờ trước khi submit command.
-- Thời gian thực thi của command bắt đầu sau khi executor đích nhận và chạy nó.
-- Không có cam kết real-time rằng code bắt đầu chính xác sau 500 ms.
-- Nhiều command cùng delay không có cam kết thứ tự bắt đầu chỉ vì chúng dùng chung một executor trì hoãn.
+- The delay is the waiting period before submitting the command.
+- The command's execution time begins after the target executor receives and runs it.
+- There is no real-time guarantee that code starts running after exactly 500 ms.
+- Multiple commands with the same delay have no guaranteed start order simply because they share a delayed executor.
 
-Không dùng API này để đo thời gian chính xác, đồng bộ hóa thread hoặc thực hiện deadline nghiêm ngặt.
+Do not use this API for precise timing measurements, thread synchronization, or strict deadlines.
 
-## 3. Kết hợp với CompletableFuture
+## 3. Combining with CompletableFuture
 
-Dùng `supplyAsync` khi tác vụ trả về kết quả:
+Use `supplyAsync` when the task returns a result:
 
 ~~~java
 Executor delayed = CompletableFuture.delayedExecutor(
@@ -64,7 +64,7 @@ CompletableFuture<String> future =
         );
 ~~~
 
-Dùng `runAsync` khi tác vụ không trả về kết quả:
+Use `runAsync` when the task does not return a result:
 
 ~~~java
 CompletableFuture<Void> future =
@@ -77,9 +77,9 @@ CompletableFuture<Void> future =
         );
 ~~~
 
-Lời gọi tạo CompletableFuture trả về ngay; command được submit sau khoảng delay. Thread gọi không cần ngủ bằng `Thread.sleep`.
+The call creating the CompletableFuture returns immediately; the command is submitted after the delay. The calling thread does not need to sleep via `Thread.sleep`.
 
-Có thể dùng delayed executor cho continuation bất đồng bộ:
+You can use a delayed executor for an asynchronous continuation:
 
 ~~~java
 CompletableFuture<String> result = loadData()
@@ -92,11 +92,11 @@ CompletableFuture<String> result = loadData()
         );
 ~~~
 
-Continuation chỉ được submit sau khi stage trước hoàn tất và delay đã trôi qua. Nếu stage trước hoàn tất bất thường, hành vi tiếp tục tuân theo hợp đồng của loại continuation được chọn.
+The continuation is only submitted after the previous stage completes and the delay has elapsed. If the previous stage completes abnormally, continuation behavior follows the contract of the chosen continuation type.
 
-## 4. Chỉ định executor đích
+## 4. Specifying the Target Executor
 
-Overload ba tham số cho phép kiểm soát nơi command thực sự chạy:
+The three-parameter overload lets you control where the command actually runs:
 
 ~~~java
 ExecutorService workers = Executors.newFixedThreadPool(2);
@@ -108,21 +108,21 @@ Executor delayed = CompletableFuture.delayedExecutor(
 );
 ~~~
 
-Sau delay, command được submit đến `workers`. Cách này hữu ích khi cần giới hạn số thread, tách nhóm tác vụ hoặc áp dụng chính sách thực thi riêng.
+After the delay, the command is submitted to `workers`. This is useful when you need to bound the number of threads, isolate task groups, or apply a custom execution policy.
 
-Ứng dụng vẫn sở hữu executor tùy chỉnh. `delayedExecutor` không tự shutdown executor được truyền vào. Chỉ shutdown sau khi các tác vụ cần thiết đã hoàn tất hoặc đã được xử lý theo chính sách dừng.
+The application still owns the custom executor. `delayedExecutor` does not automatically shut down the passed executor. Shut it down only after the required tasks have completed or been handled according to the shutdown policy.
 
-## 5. So sánh với ScheduledExecutorService
+## 5. Comparing with ScheduledExecutorService
 
-| Nhu cầu | delayedExecutor | ScheduledExecutorService |
+| Need | delayedExecutor | ScheduledExecutorService |
 |---|---|---|
-| Trì hoãn một lần submit | Có | Có, qua `schedule` |
-| Dùng trực tiếp làm Executor cho CompletableFuture | Có | Có thể dùng executor của scheduler |
-| Nhận handle để hủy lịch | Không trực tiếp | Có, `ScheduledFuture` |
-| Lập lịch lặp theo chu kỳ | Không | Có, `scheduleAtFixedRate` hoặc `scheduleWithFixedDelay` |
-| Chọn executor đích riêng | Có overload nhận Executor | Scheduler thực thi task của nó |
+| Delay a one-time submission | Yes | Yes, via `schedule` |
+| Use directly as an Executor for CompletableFuture | Yes | The scheduler's executor can be used |
+| Obtain a handle to cancel the schedule | Not directly | Yes, `ScheduledFuture` |
+| Periodic recurring scheduling | No | Yes, `scheduleAtFixedRate` or `scheduleWithFixedDelay` |
+| Choose a separate target executor | Has an overload taking Executor | The scheduler executes its own tasks |
 
-Nếu chỉ cần một Executor trì hoãn cho CompletableFuture, `delayedExecutor` thường gọn hơn. Nếu cần hủy lịch, lấy trạng thái lịch hoặc chạy định kỳ, dùng `ScheduledExecutorService`.
+If you only need a delayed Executor for CompletableFuture, `delayedExecutor` is usually more concise. If you need to cancel the schedule, inspect schedule status, or run periodically, use `ScheduledExecutorService`.
 
 ~~~java
 ScheduledExecutorService scheduler =
@@ -134,15 +134,15 @@ ScheduledFuture<?> scheduled = scheduler.schedule(
         TimeUnit.MILLISECONDS
 );
 
-// Có thể yêu cầu hủy lịch trước khi task bắt đầu:
+// Can request cancelling the schedule before the task starts:
 scheduled.cancel(false);
 ~~~
 
-Scheduler còn cung cấp các phương thức lập lịch lặp mà delayedExecutor không có.
+A scheduler also provides recurring scheduling methods that delayedExecutor does not have.
 
-## 6. Retry và các bước xử lý có độ trễ
+## 6. Retries and Delayed Processing Steps
 
-Một lần retry có thể được submit sau khoảng chờ:
+A retry attempt can be submitted after a waiting interval:
 
 ~~~java
 Executor retryExecutor = CompletableFuture.delayedExecutor(
@@ -157,29 +157,29 @@ CompletableFuture<String> retry =
         );
 ~~~
 
-Đây chỉ là một lần submit có trì hoãn. Nếu cần nhiều lần retry, ứng dụng phải tự xác định số lần thử, điều kiện retry, backoff, jitter, timeout và điều kiện dừng. Không tạo vòng lặp retry vô hạn chỉ bằng cách gọi lại delayedExecutor.
+This is only a single delayed submission. If multiple retries are needed, the application must explicitly define the attempt count, retry condition, backoff, jitter, timeout, and termination condition. Do not create an infinite retry loop just by repeatedly calling delayedExecutor.
 
-Với dịch vụ từ xa, cũng cần xem xét giới hạn tốc độ, idempotency và khả năng một yêu cầu trước vẫn đang chạy khi yêu cầu retry bắt đầu.
+For remote services, also consider rate limits, idempotency, and the possibility that an earlier request is still running when the retry starts.
 
-## 7. Hủy tác vụ và giới hạn của CompletableFuture
+## 7. Task Cancellation and CompletableFuture Limitations
 
-`delayedExecutor` trả về Executor, không trả về `ScheduledFuture`. Caller không có handle lịch riêng để hủy command đang chờ.
+`delayedExecutor` returns an Executor, not a `ScheduledFuture`. The caller has no separate schedule handle to cancel a pending command.
 
-Có thể gọi `cancel` trên CompletableFuture:
+You can call `cancel` on the CompletableFuture:
 
 ~~~java
 future.cancel(false);
 ~~~
 
-Lệnh này làm future chuyển sang trạng thái bị hủy nếu nó chưa hoàn tất. Tuy nhiên, cancellation của CompletableFuture không phải cam kết chung rằng một tác vụ đã bắt đầu sẽ bị interrupt hoặc dừng ngay. Nó cũng không thay thế việc đóng socket, stream hoặc tài nguyên mà tác vụ đang sử dụng.
+This transitions the future to the cancelled state if it has not yet completed. However, CompletableFuture cancellation is not a general guarantee that a task that has already started will be interrupted or stopped immediately. Nor does it replace closing sockets, streams, or resources that the task is using.
 
-Nếu cần hủy lịch trước khi command được submit, dùng `ScheduledExecutorService.schedule` và giữ lại `ScheduledFuture`. Nếu cần dừng một tác vụ đang chạy, thiết kế cơ chế hủy hợp tác như kiểm tra interrupt flag, token hủy hoặc đóng tài nguyên phù hợp.
+If you need to cancel the schedule before the command is submitted, use `ScheduledExecutorService.schedule` and keep the `ScheduledFuture`. If you need to stop a running task, design a cooperative cancellation mechanism such as checking an interrupt flag, using a cancellation token, or closing the appropriate resources.
 
-## 8. Exception trong tác vụ bất đồng bộ
+## 8. Exceptions in Asynchronous Tasks
 
-Exception phát sinh trong supplier hoặc runnable được lưu trong trạng thái hoàn tất bất thường của CompletableFuture. Khi gọi `join()`, lỗi thường được ném dưới dạng `CompletionException`, với nguyên nhân gốc có thể lấy qua `getCause()`.
+An exception thrown inside a supplier or runnable is stored in the abnormal completion state of the CompletableFuture. When calling `join()`, the error is typically thrown as a `CompletionException`, whose root cause can be retrieved via `getCause()`.
 
-Có thể xử lý bằng `exceptionally`, `handle` hoặc `whenComplete`:
+You can handle it with `exceptionally`, `handle`, or `whenComplete`:
 
 ~~~java
 CompletableFuture<String> result =
@@ -192,11 +192,11 @@ CompletableFuture<String> result =
         ).exceptionally(exception -> "fallback");
 ~~~
 
-Delay không thay đổi hợp đồng xử lý exception của CompletableFuture. Hãy quan sát future hoặc gắn callback xử lý lỗi thay vì bỏ quên lỗi của tác vụ bất đồng bộ.
+The delay does not change CompletableFuture's exception-handling contract. Observe the future or attach an error-handling callback instead of dropping asynchronous task errors.
 
-## 9. Ví dụ hoàn chỉnh với Java 17+
+## 9. Complete Example with Java 17+
 
-Tạo file **DelayedExecutorDemo.java**:
+Create the file **DelayedExecutorDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -242,48 +242,48 @@ public class DelayedExecutorDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac DelayedExecutorDemo.java
 java DelayedExecutorDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 default executor
 custom executor
 ~~~
 
-Ví dụ minh họa hai overload. Tác vụ thứ nhất dùng default asynchronous execution facility; tác vụ thứ hai được submit đến thread pool do ứng dụng tạo. `join()` chờ kết quả, còn `shutdown()` giải phóng thread pool tùy chỉnh sau khi tác vụ hoàn tất.
+The example illustrates both overloads. The first task uses the default asynchronous execution facility; the second task is submitted to a thread pool created by the application. `join()` waits for the result, while `shutdown()` releases the custom thread pool after the tasks complete.
 
-Output không phụ thuộc thread nào chạy trước vì chương trình in theo thứ tự gọi `join()`, không giả định thời điểm bắt đầu chính xác.
+The output does not depend on which thread runs first because the program prints in the order of the `join()` calls, without assuming exact start times.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-**Nhầm delayedExecutor với một thread ngủ:** executor trì hoãn việc submit command; nó không làm thread gọi `execute` ngủ trong suốt khoảng delay.
+**Confusing delayedExecutor with a sleeping thread:** the executor delays submitting the command; it does not put the thread calling `execute` to sleep for the duration of the delay.
 
-**Cho rằng tác vụ bắt đầu chính xác khi hết delay:** command chỉ được chuyển đến executor đích sau delay; hàng đợi và tải hệ thống có thể khiến nó bắt đầu muộn hơn.
+**Assuming the task starts at the exact moment the delay ends:** the command is only forwarded to the target executor after the delay; queuing and system load may cause it to start later.
 
-**Dùng delayedExecutor để chạy lặp:** mỗi lần submit là một lần trì hoãn. Muốn chạy định kỳ, dùng ScheduledExecutorService.
+**Using delayedExecutor for recurring execution:** each submission is a single delay. To run periodically, use ScheduledExecutorService.
 
-**Cho rằng có thể hủy lịch bằng Executor:** Executor không cung cấp ScheduledFuture. Dùng scheduler nếu cần hủy lịch.
+**Assuming you can cancel a schedule via Executor:** Executor does not provide a ScheduledFuture. Use a scheduler if schedule cancellation is needed.
 
-**Quên shutdown executor tùy chỉnh:** executor truyền vào vẫn do ứng dụng quản lý.
+**Forgetting to shut down a custom executor:** the passed executor remains managed by the application.
 
-**Cho rằng cancel luôn interrupt tác vụ:** CompletableFuture cancellation không bảo đảm dừng computation đang chạy. Dùng cơ chế hủy hợp tác và quản lý tài nguyên riêng.
+**Assuming cancel always interrupts the task:** CompletableFuture cancellation does not guarantee stopping a running computation. Use cooperative cancellation and separate resource management.
 
-**Bỏ qua exception của future:** tác vụ bất đồng bộ có thể hoàn tất bất thường; quan sát kết quả bằng join/get hoặc callback xử lý lỗi.
+**Ignoring future exceptions:** asynchronous tasks may complete abnormally; observe the result with join/get or an error-handling callback.
 
-## 11. Checklist lựa chọn
+## 11. Selection Checklist
 
-- Cần trì hoãn việc submit một tác vụ CompletableFuture: dùng `CompletableFuture.delayedExecutor`.
-- Dùng overload hai tham số khi chấp nhận default async facility.
-- Dùng overload ba tham số khi cần chỉ định executor đích.
-- Không giả định tác vụ bắt đầu chính xác khi delay kết thúc.
-- Cần hủy lịch, lấy ScheduledFuture hoặc chạy định kỳ: dùng ScheduledExecutorService.
-- Quản lý executor tùy chỉnh và tài nguyên theo đúng quyền sở hữu.
-- Xử lý cancellation và exception của CompletableFuture tường minh.
+- Need to delay submitting a CompletableFuture task: use `CompletableFuture.delayedExecutor`.
+- Use the two-parameter overload when the default async facility is acceptable.
+- Use the three-parameter overload when you need to specify the target executor.
+- Do not assume the task starts at the exact moment the delay ends.
+- Need schedule cancellation, a ScheduledFuture, or periodic execution: use ScheduledExecutorService.
+- Manage custom executors and resources according to proper ownership.
+- Handle CompletableFuture cancellation and exceptions explicitly.
 
-`CompletableFuture.delayedExecutor` là API hiện hành từ Java 9 để trì hoãn việc chuyển command đến executor thực thi. Chọn nó khi cần một Executor có delay cho tác vụ bất đồng bộ; chọn ScheduledExecutorService khi cần quản lý lịch, hủy lịch hoặc thực thi định kỳ.
+`CompletableFuture.delayedExecutor` is the standard API since Java 9 for delaying the forwarding of a command to an executing executor. Choose it when you need a delayed Executor for asynchronous tasks; choose ScheduledExecutorService when you need schedule management, schedule cancellation, or periodic execution.

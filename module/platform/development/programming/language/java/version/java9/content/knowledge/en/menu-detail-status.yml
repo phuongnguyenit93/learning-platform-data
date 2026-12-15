@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: orientation-001
     title: Những nền tảng Java 9 còn được dùng trong Java hiện đại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: orientation-002
     title: Quan hệ giữa cải tiến ngôn ngữ, thư viện, công cụ và JVM
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: orientation-003
     title: Phân biệt mô-đun JPMS với package và đơn vị xây dựng dự án
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: orientation-004
     title: Kiến thức cần có về generic, Stream, ngoại lệ và đa luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: orientation-005
     title: Thử nghiệm trên JDK được hỗ trợ và kiểm tra mức ngôn ngữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: orientation-006
     title: Tra cứu hợp đồng API, mốc xuất hiện và tình trạng hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: orientation-007
     title: Lựa chọn tính năng theo nhu cầu thay vì áp dụng đồng loạt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -70,7 +70,7 @@ menu:
   childs:
   - slug: jpms-foundations-001
     title: Động cơ tách hệ thống thành các mô-đun có ranh giới rõ ràng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
     summary: ''
   - slug: jpms-foundations-002
     title: Mã nguồn, package và tài nguyên bên trong một mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: jpms-foundations-003
     title: Mô-đun có tên, mô-đun tự động và mô-đun không tên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: jpms-foundations-004
     title: Khả năng đọc mô-đun và khả năng truy cập kiểu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: jpms-foundations-005
     title: Vai trò nền tảng của java.base
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: jpms-foundations-006
     title: Đồ thị phụ thuộc tại lúc biên dịch, liên kết và chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: jpms-foundations-007
     title: Phân biệt đóng gói mạnh với cơ chế cô lập mã không đáng tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: jpms-foundations-008
     title: Chọn ranh giới mô-đun theo trách nhiệm và hợp đồng công khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -145,7 +145,7 @@ menu:
   childs:
   - slug: module-declarations-001
     title: Cấu trúc module-info.java và module-info.class
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -154,7 +154,7 @@ menu:
     summary: ''
   - slug: module-declarations-002
     title: Quy tắc đặt tên mô-đun và tổ chức thư mục
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
     summary: ''
   - slug: module-declarations-003
     title: Khai báo requires, exports, opens, uses và provides
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: module-declarations-004
     title: Khai báo open module và phạm vi mở phản chiếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: module-declarations-005
     title: Annotation áp dụng cho khai báo mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: module-declarations-006
     title: Phân biệt mô tả mô-đun với metadata của công cụ xây dựng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: module-declarations-007
     title: ModuleDescriptor và việc đọc thông tin khai báo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: module-declarations-008
     title: Kiểm tra nội dung mô-đun bằng jar --describe-module
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -220,7 +220,7 @@ menu:
   childs:
   - slug: module-dependencies-001
     title: Quan hệ requires và khả năng đọc trực tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -229,7 +229,7 @@ menu:
     summary: ''
   - slug: module-dependencies-002
     title: requires transitive khi API công khai làm lộ kiểu của mô-đun khác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
     summary: ''
   - slug: module-dependencies-003
     title: requires static cho phụ thuộc cần lúc biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -247,7 +247,7 @@ menu:
     summary: ''
   - slug: module-dependencies-004
     title: Kết hợp static với transitive đúng mục đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
     summary: ''
   - slug: module-dependencies-005
     title: Mô-đun gốc và quá trình phân giải đồ thị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: module-dependencies-006
     title: Phát hiện phụ thuộc thiếu hoặc có chu kỳ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: module-dependencies-007
     title: Phân biệt mô-đun quan sát được với mô-đun được phân giải
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: module-dependencies-008
     title: Giới hạn tập mô-đun và bổ sung mô-đun gốc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: module-dependencies-009
     title: Kiểm tra phụ thuộc thật của giao diện công khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -304,7 +304,7 @@ menu:
   childs:
   - slug: module-access-boundaries-001
     title: exports và các kiểu public được truy cập từ bên ngoài
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -313,7 +313,7 @@ menu:
     summary: ''
   - slug: module-access-boundaries-002
     title: Xuất package có chọn lọc bằng exports ... to
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -322,7 +322,7 @@ menu:
     summary: ''
   - slug: module-access-boundaries-003
     title: Package nội bộ và quan hệ giữa các package con
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -331,7 +331,7 @@ menu:
     summary: ''
   - slug: module-access-boundaries-004
     title: opens và quyền phản chiếu sâu vào thành viên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -340,7 +340,7 @@ menu:
     summary: ''
   - slug: module-access-boundaries-005
     title: Mở package có chọn lọc bằng opens ... to
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
     summary: ''
   - slug: module-access-boundaries-006
     title: So sánh xuất API với mở phản chiếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: module-access-boundaries-007
     title: canAccess và trySetAccessible trong mã phản chiếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: module-access-boundaries-008
     title: Chẩn đoán IllegalAccessException và InaccessibleObjectException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: module-access-boundaries-009
     title: Giới hạn phạm vi --add-exports hoặc --add-opens khi tích hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: module-access-boundaries-010
     title: Thay phụ thuộc vào chi tiết nội bộ bằng hợp đồng được hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -397,7 +397,7 @@ menu:
   childs:
   - slug: module-compilation-001
     title: Thiết lập --module-path và --module-source-path
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -406,7 +406,7 @@ menu:
     summary: ''
   - slug: module-compilation-002
     title: Biên dịch một mô-đun hoặc nhiều mô-đun liên quan
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -415,7 +415,7 @@ menu:
     summary: ''
   - slug: module-compilation-003
     title: Tổ chức đầu ra dạng thư mục mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -424,7 +424,7 @@ menu:
     summary: ''
   - slug: module-compilation-004
     title: Đóng gói modular JAR và chọn lớp main
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -433,7 +433,7 @@ menu:
     summary: ''
   - slug: module-compilation-005
     title: Chạy bằng java --module hoặc -m
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -442,7 +442,7 @@ menu:
     summary: ''
   - slug: module-compilation-006
     title: Kiểm tra tập mô-đun bằng --list-modules và --describe-module
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
     summary: ''
   - slug: module-compilation-007
     title: Theo dõi quá trình phân giải bằng --show-module-resolution
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: module-compilation-008
     title: Phát hiện split package và xung đột tên mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: module-compilation-009
     title: Dùng --patch-module trong tình huống kiểm thử phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: module-compilation-010
     title: Đồng bộ cấu hình biên dịch, kiểm thử và chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -490,7 +490,7 @@ menu:
   childs:
   - slug: module-services-001
     title: Tách giao diện dịch vụ khỏi phần triển khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -499,7 +499,7 @@ menu:
     summary: ''
   - slug: module-services-002
     title: Khai báo phía dùng bằng uses
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -508,7 +508,7 @@ menu:
     summary: ''
   - slug: module-services-003
     title: Khai báo phía cung cấp bằng provides ... with
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -517,7 +517,7 @@ menu:
     summary: ''
   - slug: module-services-004
     title: Nhà cung cấp qua constructor hoặc phương thức provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -526,7 +526,7 @@ menu:
     summary: ''
   - slug: module-services-005
     title: Khám phá bằng ServiceLoader trong hệ mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -535,7 +535,7 @@ menu:
     summary: ''
   - slug: module-services-006
     title: ServiceLoader.Provider, stream và thời điểm khởi tạo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
     summary: ''
   - slug: module-services-007
     title: Chọn nhà cung cấp khi có nhiều phần triển khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
     summary: ''
   - slug: module-services-008
     title: Xử lý không có dịch vụ hoặc ServiceConfigurationError
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: module-services-009
     title: Khám phá dịch vụ theo ModuleLayer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: module-services-010
     title: Giữ mô-đun triển khai độc lập với mã sử dụng dịch vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -583,7 +583,7 @@ menu:
   childs:
   - slug: automatic-modules-001
     title: JAR trên class path và mô-đun không tên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -592,7 +592,7 @@ menu:
     summary: ''
   - slug: automatic-modules-002
     title: JAR không có descriptor trên module path
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
     summary: ''
   - slug: automatic-modules-003
     title: Tên suy ra và thuộc tính Automatic-Module-Name
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -610,7 +610,7 @@ menu:
     summary: ''
   - slug: automatic-modules-004
     title: Khả năng đọc và xuất package của mô-đun tự động
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -619,7 +619,7 @@ menu:
     summary: ''
   - slug: automatic-modules-005
     title: Quan hệ giữa mô-đun có tên với mã trên class path
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -628,7 +628,7 @@ menu:
     summary: ''
   - slug: automatic-modules-006
     title: Giới hạn --add-reads và ý nghĩa ALL-UNNAMED
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
     summary: ''
   - slug: automatic-modules-007
     title: Tránh phụ thuộc vào tên suy ra từ tên tệp JAR
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: automatic-modules-008
     title: Chuyển dần một thư viện sang descriptor tường minh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: automatic-modules-009
     title: Kiểm tra hành vi trên cả class path và module path
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -667,7 +667,7 @@ menu:
   childs:
   - slug: module-runtime-layers-001
     title: Class.getModule và thông tin java.lang.Module
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -676,7 +676,7 @@ menu:
     summary: ''
   - slug: module-runtime-layers-002
     title: Kiểm tra canRead, isExported và isOpen
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -685,7 +685,7 @@ menu:
     summary: ''
   - slug: module-runtime-layers-003
     title: Tìm mô-đun bằng ModuleFinder
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -694,7 +694,7 @@ menu:
     summary: ''
   - slug: module-runtime-layers-004
     title: ModuleReference, ModuleDescriptor và ModuleReader
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
     summary: ''
   - slug: module-runtime-layers-005
     title: Phân giải bằng Configuration và lựa chọn mô-đun gốc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: module-runtime-layers-006
     title: ModuleLayer.boot và tạo lớp mô-đun con
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -721,7 +721,7 @@ menu:
     summary: ''
   - slug: module-runtime-layers-007
     title: Ánh xạ mô-đun tới một hoặc nhiều class loader
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
     summary: ''
   - slug: module-runtime-layers-008
     title: Tổ chức khám phá plugin qua dịch vụ trong lớp mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
     summary: ''
   - slug: module-runtime-layers-009
     title: Quyền điều chỉnh quan hệ mô-đun qua ModuleLayer.Controller
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: module-runtime-layers-010
     title: Quản lý vòng đời plugin và tránh giữ tham chiếu không cần thiết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -760,7 +760,7 @@ menu:
   childs:
   - slug: class-resource-loading-001
     title: Vai trò bootstrap, platform và application class loader
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -769,7 +769,7 @@ menu:
     summary: ''
   - slug: class-resource-loading-002
     title: Lấy platform class loader bằng API được hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -778,7 +778,7 @@ menu:
     summary: ''
   - slug: class-resource-loading-003
     title: Không giả định system class loader là URLClassLoader
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
     summary: ''
   - slug: class-resource-loading-004
     title: Định danh lớp trong môi trường nhiều loader và mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: class-resource-loading-005
     title: Truy cập tài nguyên qua Class, ClassLoader hoặc Module
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: class-resource-loading-006
     title: Ảnh hưởng của đóng gói package tới việc tìm tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: class-resource-loading-007
     title: Tài nguyên trong runtime image và URI jrt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: class-resource-loading-008
     title: Duyệt nội dung mô-đun bằng ModuleReader
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
     summary: ''
   - slug: class-resource-loading-009
     title: Phân biệt không tìm thấy tài nguyên với bị giới hạn truy cập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -844,7 +844,7 @@ menu:
   childs:
   - slug: dependency-analysis-001
     title: Phân tích JAR, package và lớp bằng jdeps
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -853,7 +853,7 @@ menu:
     summary: ''
   - slug: dependency-analysis-002
     title: Liệt kê phụ thuộc mô-đun của ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -862,7 +862,7 @@ menu:
     summary: ''
   - slug: dependency-analysis-003
     title: Phát hiện sử dụng API nội bộ bằng --jdk-internals
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: dependency-analysis-004
     title: Kiểm tra descriptor và phụ thuộc thừa bằng --check
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
     summary: ''
   - slug: dependency-analysis-005
     title: Gợi ý descriptor qua --generate-module-info
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: dependency-analysis-006
     title: Chọn phiên bản khi phân tích JAR đa phiên bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -898,7 +898,7 @@ menu:
     summary: ''
   - slug: dependency-analysis-007
     title: Bổ sung phụ thuộc được nạp qua dịch vụ hoặc phản chiếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -907,7 +907,7 @@ menu:
     summary: ''
   - slug: dependency-analysis-008
     title: Đối chiếu kết quả phân tích tĩnh với kiểm thử lúc chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -919,7 +919,7 @@ menu:
   childs:
   - slug: custom-runtime-images-001
     title: Vai trò của jlink trong giai đoạn liên kết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -928,7 +928,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-002
     title: Chọn mô-đun gốc và tính phụ thuộc bắc cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -937,7 +937,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-003
     title: Tạo runtime image bằng --module-path, --add-modules và --output
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-004
     title: Giới hạn mô-đun tự động khi liên kết image
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-005
     title: Đưa nhà cung cấp dịch vụ vào image với --bind-services
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -964,7 +964,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-006
     title: Tạo launcher cho ứng dụng mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-007
     title: Chọn plugin tối ưu theo JDK đang dùng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -982,7 +982,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-008
     title: Giữ tài nguyên và dữ liệu locale mà ứng dụng cần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -991,7 +991,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-009
     title: Ràng buộc theo hệ điều hành, kiến trúc và bộ JDK đầu vào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1000,7 +1000,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-010
     title: Cập nhật bản vá và tái tạo image khi JDK thay đổi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1009,7 +1009,7 @@ menu:
     summary: ''
   - slug: custom-runtime-images-011
     title: Kiểm thử image trong môi trường không cài JDK đầy đủ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1021,7 +1021,7 @@ menu:
   childs:
   - slug: jmod-format-001
     title: Phân biệt JMOD với modular JAR
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1030,7 +1030,7 @@ menu:
     summary: ''
   - slug: jmod-format-002
     title: Lớp, cấu hình, thư viện native và lệnh trong JMOD
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1039,7 +1039,7 @@ menu:
     summary: ''
   - slug: jmod-format-003
     title: Tạo, mô tả, liệt kê và giải nén bằng jmod
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
     summary: ''
   - slug: jmod-format-004
     title: Đầu vào JMOD cho công cụ jlink
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1057,7 +1057,7 @@ menu:
     summary: ''
   - slug: jmod-format-005
     title: Giới hạn sử dụng JMOD trực tiếp lúc chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1066,7 +1066,7 @@ menu:
     summary: ''
   - slug: jmod-format-006
     title: Thông tin nền tảng và tính tương thích của gói
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1075,7 +1075,7 @@ menu:
     summary: ''
   - slug: jmod-format-007
     title: Quản lý hiện vật đầu vào có thể tái tạo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1087,7 +1087,7 @@ menu:
   childs:
   - slug: multi-release-jars-001
     title: Một JAR với lớp nền và các phần triển khai theo phiên bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1096,7 +1096,7 @@ menu:
     summary: ''
   - slug: multi-release-jars-002
     title: Manifest Multi-Release và META-INF/versions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1105,7 +1105,7 @@ menu:
     summary: ''
   - slug: multi-release-jars-003
     title: Quy tắc lựa chọn lớp theo phiên bản runtime
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1114,7 +1114,7 @@ menu:
     summary: ''
   - slug: multi-release-jars-004
     title: Giữ hợp đồng API nhất quán giữa các phần triển khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1123,7 +1123,7 @@ menu:
     summary: ''
   - slug: multi-release-jars-005
     title: Quy tắc cho lớp, tài nguyên và thư mục META-INF
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1132,7 +1132,7 @@ menu:
     summary: ''
   - slug: multi-release-jars-006
     title: Đóng gói bằng tùy chọn --release của jar
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1141,7 +1141,7 @@ menu:
     summary: ''
   - slug: multi-release-jars-007
     title: Kiểm tra nội dung bằng jar --validate
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1150,7 +1150,7 @@ menu:
     summary: ''
   - slug: multi-release-jars-008
     title: Đọc thông tin phiên bản qua JarFile và JarEntry
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1159,7 +1159,7 @@ menu:
     summary: ''
   - slug: multi-release-jars-009
     title: Descriptor mô-đun trong JAR đa phiên bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1168,7 +1168,7 @@ menu:
     summary: ''
   - slug: multi-release-jars-010
     title: Kiểm thử từng JDK đích và phát hiện sai khác hành vi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1180,7 +1180,7 @@ menu:
   childs:
   - slug: cross-version-compilation-001
     title: Phân biệt mức cú pháp, định dạng class và API nền tảng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1189,7 +1189,7 @@ menu:
     summary: ''
   - slug: cross-version-compilation-002
     title: Mục đích của javac --release
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1198,7 +1198,7 @@ menu:
     summary: ''
   - slug: cross-version-compilation-003
     title: Chọn phiên bản đích trong tập được compiler hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1207,7 +1207,7 @@ menu:
     summary: ''
   - slug: cross-version-compilation-004
     title: Ngăn gọi API mới ngoài nền tảng đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1216,7 +1216,7 @@ menu:
     summary: ''
   - slug: cross-version-compilation-005
     title: Giới hạn kiểm tra thư viện bên thứ ba
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1225,7 +1225,7 @@ menu:
     summary: ''
   - slug: cross-version-compilation-006
     title: Phối hợp --release với module-info và JAR đa phiên bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1234,7 +1234,7 @@ menu:
     summary: ''
   - slug: cross-version-compilation-007
     title: Rà soát annotation processor cùng công cụ xây dựng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1243,7 +1243,7 @@ menu:
     summary: ''
   - slug: cross-version-compilation-008
     title: Kiểm thử bằng runtime đích sau khi biên dịch thành công
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1255,7 +1255,7 @@ menu:
   childs:
   - slug: jshell-001
     title: Mô hình thử nghiệm biểu thức, câu lệnh và khai báo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1264,7 +1264,7 @@ menu:
     summary: ''
   - slug: jshell-002
     title: Snippet, biến kết quả tạm và trạng thái phiên làm việc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1273,7 +1273,7 @@ menu:
     summary: ''
   - slug: jshell-003
     title: Khai báo lại và ảnh hưởng tới đoạn mã phụ thuộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1282,7 +1282,7 @@ menu:
     summary: ''
   - slug: jshell-004
     title: Hoàn thành mã và tra cứu tài liệu ngay trong phiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1291,7 +1291,7 @@ menu:
     summary: ''
   - slug: jshell-005
     title: Xem /list, /vars, /methods, /types và /imports
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1300,7 +1300,7 @@ menu:
     summary: ''
   - slug: jshell-006
     title: Sửa, loại bỏ và thực thi lại snippet
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1309,7 +1309,7 @@ menu:
     summary: ''
   - slug: jshell-007
     title: Lưu, mở và phát lại nội dung phiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1318,7 +1318,7 @@ menu:
     summary: ''
   - slug: jshell-008
     title: Cấu hình class path, module path và mô-đun bổ sung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1327,7 +1327,7 @@ menu:
     summary: ''
   - slug: jshell-009
     title: Xử lý lỗi biên dịch, ngoại lệ và trạng thái chưa giải quyết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1336,7 +1336,7 @@ menu:
     summary: ''
   - slug: jshell-010
     title: Tách thử nghiệm ngắn khỏi mã ứng dụng cần kiểm thử đầy đủ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1345,7 +1345,7 @@ menu:
     summary: ''
   - slug: jshell-011
     title: Nhúng JShell API, đọc SnippetEvent và diagnostics
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1354,7 +1354,7 @@ menu:
     summary: ''
   - slug: jshell-012
     title: Quản lý nguồn đầu vào tin cậy và đóng JShell khi hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1366,7 +1366,7 @@ menu:
   childs:
   - slug: private-interface-methods-001
     title: Vấn đề lặp logic giữa các phương thức default
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1375,7 +1375,7 @@ menu:
     summary: ''
   - slug: private-interface-methods-002
     title: Phương thức private có phần thân trong interface
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1384,7 +1384,7 @@ menu:
     summary: ''
   - slug: private-interface-methods-003
     title: Phương thức private static và ngữ cảnh gọi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1393,7 +1393,7 @@ menu:
     summary: ''
   - slug: private-interface-methods-004
     title: Tái sử dụng logic trong phạm vi interface
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1402,7 +1402,7 @@ menu:
     summary: ''
   - slug: private-interface-methods-005
     title: Quy tắc không kế thừa và không ghi đè
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1411,7 +1411,7 @@ menu:
     summary: ''
   - slug: private-interface-methods-006
     title: Giới hạn kết hợp private với các modifier khác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1420,7 +1420,7 @@ menu:
     summary: ''
   - slug: private-interface-methods-007
     title: Giữ hợp đồng public nhỏ và dễ tiến hóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1432,7 +1432,7 @@ menu:
   childs:
   - slug: try-with-existing-resources-001
     title: Dùng biến final hoặc effectively final trong try-with-resources
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1441,7 +1441,7 @@ menu:
     summary: ''
   - slug: try-with-existing-resources-002
     title: Phân biệt khai báo tài nguyên mới với tham chiếu tài nguyên có sẵn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1450,7 +1450,7 @@ menu:
     summary: ''
   - slug: try-with-existing-resources-003
     title: Phạm vi biến và quyền sở hữu tài nguyên được đóng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1459,7 +1459,7 @@ menu:
     summary: ''
   - slug: try-with-existing-resources-004
     title: Nhiều tài nguyên và thứ tự đóng ngược
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1468,7 +1468,7 @@ menu:
     summary: ''
   - slug: try-with-existing-resources-005
     title: Giá trị null cùng ngoại lệ khi khởi tạo hoặc đóng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1477,7 +1477,7 @@ menu:
     summary: ''
   - slug: try-with-existing-resources-006
     title: Giữ nguyên cơ chế suppressed exception
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1486,7 +1486,7 @@ menu:
     summary: ''
   - slug: try-with-existing-resources-007
     title: Tránh sử dụng tài nguyên đã đóng qua tham chiếu bên ngoài
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1495,7 +1495,7 @@ menu:
     summary: ''
   - slug: try-with-existing-resources-008
     title: Tái cấu trúc khối xử lý tài nguyên và kiểm chứng đường lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1507,7 +1507,7 @@ menu:
   childs:
   - slug: diamond-safevarargs-additions-001
     title: Diamond với lớp ẩn danh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1516,7 +1516,7 @@ menu:
     summary: ''
   - slug: diamond-safevarargs-additions-002
     title: Giới hạn kiểu suy luận có thể biểu diễn trong mã nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1525,7 +1525,7 @@ menu:
     summary: ''
   - slug: diamond-safevarargs-additions-003
     title: Quy tắc phương thức bổ sung của lớp ẩn danh dùng diamond
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1534,7 +1534,7 @@ menu:
     summary: ''
   - slug: diamond-safevarargs-additions-004
     title: '@SafeVarargs trên phương thức private của đối tượng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1543,7 +1543,7 @@ menu:
     summary: ''
   - slug: diamond-safevarargs-additions-005
     title: Cam kết an toàn varargs và nguy cơ heap pollution
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1552,7 +1552,7 @@ menu:
     summary: ''
   - slug: diamond-safevarargs-additions-006
     title: Phân biệt an toàn thực tế với việc bỏ cảnh báo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1561,7 +1561,7 @@ menu:
     summary: ''
   - slug: diamond-safevarargs-additions-007
     title: Dấu _ đơn lẻ không dùng làm tên định danh thông thường
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1570,7 +1570,7 @@ menu:
     summary: ''
   - slug: diamond-safevarargs-additions-008
     title: Kiểm tra mức ngôn ngữ để tránh nhầm với cú pháp mới hơn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1582,7 +1582,7 @@ menu:
   childs:
   - slug: collection-factories-001
     title: Tạo List bằng List.of
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1591,7 +1591,7 @@ menu:
     summary: ''
   - slug: collection-factories-002
     title: Tạo Set bằng Set.of
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1600,7 +1600,7 @@ menu:
     summary: ''
   - slug: collection-factories-003
     title: Tạo Map bằng Map.of, Map.entry và Map.ofEntries
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1609,7 +1609,7 @@ menu:
     summary: ''
   - slug: collection-factories-004
     title: Tập hợp không sửa được và phần tử vẫn có thể thay đổi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1618,7 +1618,7 @@ menu:
     summary: ''
   - slug: collection-factories-005
     title: Quy tắc không chấp nhận null
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1627,7 +1627,7 @@ menu:
     summary: ''
   - slug: collection-factories-006
     title: Xử lý phần tử Set trùng hoặc khóa Map trùng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1636,7 +1636,7 @@ menu:
     summary: ''
   - slug: collection-factories-007
     title: Thứ tự List và giới hạn bảo đảm thứ tự của Set, Map
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1645,7 +1645,7 @@ menu:
     summary: ''
   - slug: collection-factories-008
     title: Đặc tính dựa trên giá trị và tránh phụ thuộc định danh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1654,7 +1654,7 @@ menu:
     summary: ''
   - slug: collection-factories-009
     title: Chọn cấu trúc có thể sửa khi cần cập nhật dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1663,7 +1663,7 @@ menu:
     summary: ''
   - slug: collection-factories-010
     title: Kiểm tra tính bất biến của cả đồ thị dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1675,7 +1675,7 @@ menu:
   childs:
   - slug: stream-api-additions-001
     title: takeWhile và tiền tố thỏa điều kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1684,7 +1684,7 @@ menu:
     summary: ''
   - slug: stream-api-additions-002
     title: dropWhile và phần còn lại sau tiền tố
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1693,7 +1693,7 @@ menu:
     summary: ''
   - slug: stream-api-additions-003
     title: Khác biệt với filter, limit và skip
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1702,7 +1702,7 @@ menu:
     summary: ''
   - slug: stream-api-additions-004
     title: Ảnh hưởng của thứ tự duyệt và chế độ song song
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1711,7 +1711,7 @@ menu:
     summary: ''
   - slug: stream-api-additions-005
     title: Stream.iterate với điều kiện kết thúc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1720,7 +1720,7 @@ menu:
     summary: ''
   - slug: stream-api-additions-006
     title: Thời điểm kiểm tra điều kiện và tạo phần tử kế tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1729,7 +1729,7 @@ menu:
     summary: ''
   - slug: stream-api-additions-007
     title: Tạo luồng có thể rỗng bằng Stream.ofNullable
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1738,7 +1738,7 @@ menu:
     summary: ''
   - slug: stream-api-additions-008
     title: Áp dụng các cải tiến cho luồng kiểu nguyên thủy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1747,7 +1747,7 @@ menu:
     summary: ''
   - slug: stream-api-additions-009
     title: Tránh trạng thái dùng chung và tác dụng phụ trong pipeline
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1756,7 +1756,7 @@ menu:
     summary: ''
   - slug: stream-api-additions-010
     title: Kiểm chứng kết quả khi nguồn rỗng, vô hạn hoặc không có thứ tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1768,7 +1768,7 @@ menu:
   childs:
   - slug: collectors-001
     title: Collectors.filtering trong phép thu theo nhóm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1777,7 +1777,7 @@ menu:
     summary: ''
   - slug: collectors-002
     title: Phân biệt lọc trước groupingBy với lọc bên trong nhóm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1786,7 +1786,7 @@ menu:
     summary: ''
   - slug: collectors-003
     title: Collectors.flatMapping và trải phẳng dữ liệu của từng phần tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1795,7 +1795,7 @@ menu:
     summary: ''
   - slug: collectors-004
     title: Vòng đời luồng con khi flatMapping
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1804,7 +1804,7 @@ menu:
     summary: ''
   - slug: collectors-005
     title: Kết hợp với groupingBy, partitioningBy và bộ thu lồng nhau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1813,7 +1813,7 @@ menu:
     summary: ''
   - slug: collectors-006
     title: Giữ nhóm có kết quả rỗng khi yêu cầu nghiệp vụ cần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1822,7 +1822,7 @@ menu:
     summary: ''
   - slug: collectors-007
     title: Kiểm tra kiểu kết quả và khả năng thu song song
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1834,7 +1834,7 @@ menu:
   childs:
   - slug: optional-additions-001
     title: Thực hiện hai nhánh bằng ifPresentOrElse
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1843,7 +1843,7 @@ menu:
     summary: ''
   - slug: optional-additions-002
     title: Tạo Optional thay thế bằng or và Supplier
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1852,7 +1852,7 @@ menu:
     summary: ''
   - slug: optional-additions-003
     title: Thời điểm gọi Supplier và giới hạn trả về null
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1861,7 +1861,7 @@ menu:
     summary: ''
   - slug: optional-additions-004
     title: Chuyển Optional thành luồng bằng stream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1870,7 +1870,7 @@ menu:
     summary: ''
   - slug: optional-additions-005
     title: Trải phẳng tập các Optional trong Stream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1879,7 +1879,7 @@ menu:
     summary: ''
   - slug: optional-additions-006
     title: stream và ifPresentOrElse trên OptionalInt, OptionalLong, OptionalDouble
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1888,7 +1888,7 @@ menu:
     summary: ''
   - slug: optional-additions-007
     title: Phân biệt Optional.or với giá trị mặc định trực tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1897,7 +1897,7 @@ menu:
     summary: ''
   - slug: optional-additions-008
     title: Kiểm thử trường hợp có giá trị và trường hợp rỗng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1909,7 +1909,7 @@ menu:
   childs:
   - slug: objects-utilities-001
     title: Giá trị thay thế không null bằng requireNonNullElse
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1918,7 +1918,7 @@ menu:
     summary: ''
   - slug: objects-utilities-002
     title: Tạo giá trị thay thế trì hoãn bằng requireNonNullElseGet
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1927,7 +1927,7 @@ menu:
     summary: ''
   - slug: objects-utilities-003
     title: Quy tắc null đối với giá trị mặc định và Supplier
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1936,7 +1936,7 @@ menu:
     summary: ''
   - slug: objects-utilities-004
     title: Kiểm tra chỉ số bằng checkIndex
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1945,7 +1945,7 @@ menu:
     summary: ''
   - slug: objects-utilities-005
     title: Kiểm tra đoạn bằng checkFromToIndex
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1954,7 +1954,7 @@ menu:
     summary: ''
   - slug: objects-utilities-006
     title: Kiểm tra điểm đầu và độ dài bằng checkFromIndexSize
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1963,7 +1963,7 @@ menu:
     summary: ''
   - slug: objects-utilities-007
     title: Biên đoạn rỗng, số âm và nguy cơ tràn khi tính chỉ số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1972,7 +1972,7 @@ menu:
     summary: ''
   - slug: objects-utilities-008
     title: Áp dụng các overload int của Java 9 trong hợp đồng phương thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
   childs:
   - slug: array-comparisons-001
     title: So sánh từ điển bằng Arrays.compare
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1993,7 +1993,7 @@ menu:
     summary: ''
   - slug: array-comparisons-002
     title: So sánh mảng số nguyên không dấu bằng compareUnsigned
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2002,7 +2002,7 @@ menu:
     summary: ''
   - slug: array-comparisons-003
     title: Tìm vị trí khác đầu tiên bằng mismatch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2011,7 +2011,7 @@ menu:
     summary: ''
   - slug: array-comparisons-004
     title: Quy tắc khi một mảng là tiền tố của mảng kia
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2020,7 +2020,7 @@ menu:
     summary: ''
   - slug: array-comparisons-005
     title: So sánh toàn mảng hoặc hai đoạn chỉ định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2029,7 +2029,7 @@ menu:
     summary: ''
   - slug: array-comparisons-006
     title: Comparator cho mảng đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2038,7 +2038,7 @@ menu:
     summary: ''
   - slug: array-comparisons-007
     title: Quy tắc null, NaN, +0.0 và -0.0
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2047,7 +2047,7 @@ menu:
     summary: ''
   - slug: array-comparisons-008
     title: Kết hợp equals, compare và mismatch đúng mục đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2059,7 +2059,7 @@ menu:
   childs:
   - slug: math-additions-001
     title: Nhân cộng hợp nhất bằng Math.fma
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2068,7 +2068,7 @@ menu:
     summary: ''
   - slug: math-additions-002
     title: Khác biệt làm tròn giữa fma và hai phép toán tách rời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2077,7 +2077,7 @@ menu:
     summary: ''
   - slug: math-additions-003
     title: Tích đầy đủ của hai int bằng multiplyFull
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2086,7 +2086,7 @@ menu:
     summary: ''
   - slug: math-additions-004
     title: Phần cao của tích hai long bằng multiplyHigh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2095,7 +2095,7 @@ menu:
     summary: ''
   - slug: math-additions-005
     title: floorDiv và floorMod với toán hạng long, int
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2104,7 +2104,7 @@ menu:
     summary: ''
   - slug: math-additions-006
     title: Phân biệt chia làm tròn xuống với chia cắt về không
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2113,7 +2113,7 @@ menu:
     summary: ''
   - slug: math-additions-007
     title: Kiểm tra số âm, biên kiểu, NaN và vô cực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2122,7 +2122,7 @@ menu:
     summary: ''
   - slug: math-additions-008
     title: Đối chiếu kết quả Math với hợp đồng StrictMath khi cần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2134,7 +2134,7 @@ menu:
   childs:
   - slug: io-additions-001
     title: Đọc dữ liệu còn lại bằng InputStream.readAllBytes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2143,7 +2143,7 @@ menu:
     summary: ''
   - slug: io-additions-002
     title: Đọc tối đa số byte vào bộ đệm bằng readNBytes(byte[], int, int)
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2152,7 +2152,7 @@ menu:
     summary: ''
   - slug: io-additions-003
     title: Chuyển dữ liệu sang OutputStream bằng transferTo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2161,7 +2161,7 @@ menu:
     summary: ''
   - slug: io-additions-004
     title: Giới hạn bộ nhớ khi đọc toàn bộ luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2170,7 +2170,7 @@ menu:
     summary: ''
   - slug: io-additions-005
     title: Kết thúc luồng và trường hợp đọc ít hơn yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2179,7 +2179,7 @@ menu:
     summary: ''
   - slug: io-additions-006
     title: Lỗi I/O, trạng thái luồng và dữ liệu đã chuyển một phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2188,7 +2188,7 @@ menu:
     summary: ''
   - slug: io-additions-007
     title: Quyền đóng luồng vào và luồng ra
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2197,7 +2197,7 @@ menu:
     summary: ''
   - slug: io-additions-008
     title: Bảng mã tường minh khi chuyển byte sang văn bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2206,7 +2206,7 @@ menu:
     summary: ''
   - slug: io-additions-009
     title: Kiểu trả về cụ thể hơn trong chuỗi lời gọi ByteBuffer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2215,7 +2215,7 @@ menu:
     summary: ''
   - slug: io-additions-010
     title: Kiểm thử dữ liệu rỗng, dữ liệu lớn và lỗi giữa chừng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2227,7 +2227,7 @@ menu:
   childs:
   - slug: process-management-001
     title: ProcessHandle và mã tiến trình pid
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2236,7 +2236,7 @@ menu:
     summary: ''
   - slug: process-management-002
     title: Tiến trình hiện tại, tìm theo pid và liệt kê tiến trình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2245,7 +2245,7 @@ menu:
     summary: ''
   - slug: process-management-003
     title: Quan hệ cha, con và cây tiến trình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2254,7 +2254,7 @@ menu:
     summary: ''
   - slug: process-management-004
     title: ProcessHandle.Info và thông tin có thể không có sẵn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2263,7 +2263,7 @@ menu:
     summary: ''
   - slug: process-management-005
     title: Snapshot, tiến trình kết thúc và khả năng tái sử dụng pid
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2272,7 +2272,7 @@ menu:
     summary: ''
   - slug: process-management-006
     title: Theo dõi kết thúc qua onExit và CompletableFuture
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2281,7 +2281,7 @@ menu:
     summary: ''
   - slug: process-management-007
     title: Phân biệt hoàn tất theo dõi với mã thoát thành công
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2290,7 +2290,7 @@ menu:
     summary: ''
   - slug: process-management-008
     title: Yêu cầu kết thúc bằng destroy hoặc destroyForcibly
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2299,7 +2299,7 @@ menu:
     summary: ''
   - slug: process-management-009
     title: Giới hạn quyền và khác biệt hệ điều hành
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2308,7 +2308,7 @@ menu:
     summary: ''
   - slug: process-management-010
     title: Tạo pipeline qua ProcessBuilder.startPipeline
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2317,7 +2317,7 @@ menu:
     summary: ''
   - slug: process-management-011
     title: Tiêu thụ stdout, stderr và tránh bế tắc do bộ đệm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2326,7 +2326,7 @@ menu:
     summary: ''
   - slug: process-management-012
     title: Quản lý thời hạn chờ cùng vòng đời tiến trình con
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2338,7 +2338,7 @@ menu:
   childs:
   - slug: completablefuture-additions-001
     title: Giá trị hoặc lỗi đã hoàn tất qua các factory bổ sung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2347,7 +2347,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-002
     title: completeAsync và lựa chọn Executor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2356,7 +2356,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-003
     title: delayedExecutor và việc lên lịch bắt đầu công việc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2365,7 +2365,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-004
     title: orTimeout và hoàn tất bằng TimeoutException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-005
     title: completeOnTimeout và giá trị dự phòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2383,7 +2383,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-006
     title: Phân biệt hết thời hạn với dừng công việc nền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2392,7 +2392,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-007
     title: Ảnh hưởng của các phương thức trả lại cùng future
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2401,7 +2401,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-008
     title: Bản sao qua copy và giới hạn thay đổi qua minimalCompletionStage
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2410,7 +2410,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-009
     title: newIncompleteFuture và defaultExecutor khi mở rộng lớp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2419,7 +2419,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-010
     title: Kết hợp kết quả, lỗi, thời hạn và hủy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2428,7 +2428,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-011
     title: Tránh chặn tác vụ trong executor không phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2437,7 +2437,7 @@ menu:
     summary: ''
   - slug: completablefuture-additions-012
     title: Kiểm thử các cuộc đua giữa hoàn tất thường và hết hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2449,7 +2449,7 @@ menu:
   childs:
   - slug: flow-api-001
     title: Mô hình phát hành và đăng ký luồng dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2458,7 +2458,7 @@ menu:
     summary: ''
   - slug: flow-api-002
     title: Vai trò Publisher, Subscriber, Subscription và Processor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2467,7 +2467,7 @@ menu:
     summary: ''
   - slug: flow-api-003
     title: Trình tự onSubscribe, onNext, onError và onComplete
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2476,7 +2476,7 @@ menu:
     summary: ''
   - slug: flow-api-004
     title: Nhu cầu tiêu thụ qua request
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2485,7 +2485,7 @@ menu:
     summary: ''
   - slug: flow-api-005
     title: Điều tiết theo nhu cầu và kiểm soát áp lực ngược
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2494,7 +2494,7 @@ menu:
     summary: ''
   - slug: flow-api-006
     title: Quy tắc request dương và cộng dồn nhu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2503,7 +2503,7 @@ menu:
     summary: ''
   - slug: flow-api-007
     title: Hủy đăng ký và sự kiện đã được lên lịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2512,7 +2512,7 @@ menu:
     summary: ''
   - slug: flow-api-008
     title: Tuần tự hóa tín hiệu cho từng Subscriber
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2521,7 +2521,7 @@ menu:
     summary: ''
   - slug: flow-api-009
     title: Quan hệ giữa việc đăng ký và bộ máy thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2530,7 +2530,7 @@ menu:
     summary: ''
   - slug: flow-api-010
     title: Phân biệt hợp đồng Flow với thư viện xử lý phản ứng hoàn chỉnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2539,7 +2539,7 @@ menu:
     summary: ''
   - slug: flow-api-011
     title: Kiểm chứng giao thức khi lỗi, hủy hoặc bên nhận chậm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2551,7 +2551,7 @@ menu:
   childs:
   - slug: submission-publisher-001
     title: Triển khai Publisher có bộ đệm cho từng Subscriber
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2560,7 +2560,7 @@ menu:
     summary: ''
   - slug: submission-publisher-002
     title: Chọn Executor và dung lượng bộ đệm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2569,7 +2569,7 @@ menu:
     summary: ''
   - slug: submission-publisher-003
     title: submit, thời điểm chặn và ảnh hưởng của bên nhận chậm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2578,7 +2578,7 @@ menu:
     summary: ''
   - slug: submission-publisher-004
     title: offer, thời hạn chờ và chính sách bỏ phần tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: submission-publisher-005
     title: Quan sát độ trễ và nhu cầu ước lượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2596,7 +2596,7 @@ menu:
     summary: ''
   - slug: submission-publisher-006
     title: Đóng bình thường hoặc đóng với lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2605,7 +2605,7 @@ menu:
     summary: ''
   - slug: submission-publisher-007
     title: Xử lý ngoại lệ do Subscriber
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2614,7 +2614,7 @@ menu:
     summary: ''
   - slug: submission-publisher-008
     title: Xây Processor chuyển đổi dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2623,7 +2623,7 @@ menu:
     summary: ''
   - slug: submission-publisher-009
     title: Tránh giữ khóa trong khi phát dữ liệu có thể chặn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2632,7 +2632,7 @@ menu:
     summary: ''
   - slug: submission-publisher-010
     title: Đóng publisher và executor theo quyền sở hữu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2644,7 +2644,7 @@ menu:
   childs:
   - slug: stackwalker-001
     title: Duyệt ngăn xếp hiện tại theo nhu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2653,7 +2653,7 @@ menu:
     summary: ''
   - slug: stackwalker-002
     title: StackFrame và thứ tự từ khung hiện tại trở xuống
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2662,7 +2662,7 @@ menu:
     summary: ''
   - slug: stackwalker-003
     title: Dừng sớm bằng lọc và giới hạn luồng khung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2671,7 +2671,7 @@ menu:
     summary: ''
   - slug: stackwalker-004
     title: Phạm vi sống của Stream trong walk
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2680,7 +2680,7 @@ menu:
     summary: ''
   - slug: stackwalker-005
     title: Giữ Class bằng RETAIN_CLASS_REFERENCE
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2689,7 +2689,7 @@ menu:
     summary: ''
   - slug: stackwalker-006
     title: getCallerClass và lựa chọn khung gọi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2698,7 +2698,7 @@ menu:
     summary: ''
   - slug: stackwalker-007
     title: Khung phản chiếu, khung ẩn và tùy chọn quan sát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2707,7 +2707,7 @@ menu:
     summary: ''
   - slug: stackwalker-008
     title: Chia sẻ StackWalker giữa các luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2716,7 +2716,7 @@ menu:
     summary: ''
   - slug: stackwalker-009
     title: Giới hạn dùng ngăn xếp làm hợp đồng nghiệp vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2725,7 +2725,7 @@ menu:
     summary: ''
   - slug: stackwalker-010
     title: Đánh giá chi phí so với việc tạo toàn bộ stack trace
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2737,7 +2737,7 @@ menu:
   childs:
   - slug: varhandle-001
     title: Truy cập có kiểu tới trường và phần tử mảng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2746,7 +2746,7 @@ menu:
     summary: ''
   - slug: varhandle-002
     title: Tạo handle bằng Lookup và arrayElementVarHandle
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2755,7 +2755,7 @@ menu:
     summary: ''
   - slug: varhandle-003
     title: Kiểu biến, kiểu tọa độ và chữ ký của chế độ truy cập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2764,7 +2764,7 @@ menu:
     summary: ''
   - slug: varhandle-004
     title: Kiểm tra quyền khi tạo handle
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2773,7 +2773,7 @@ menu:
     summary: ''
   - slug: varhandle-005
     title: Trường static, trường đối tượng và phần tử mảng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2782,7 +2782,7 @@ menu:
     summary: ''
   - slug: varhandle-006
     title: Đọc ghi thường và đọc ghi volatile
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2791,7 +2791,7 @@ menu:
     summary: ''
   - slug: varhandle-007
     title: compareAndSet, compareAndExchange và giá trị quan sát được
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2800,7 +2800,7 @@ menu:
     summary: ''
   - slug: varhandle-008
     title: getAndSet, getAndAdd và phép cập nhật bit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2809,7 +2809,7 @@ menu:
     summary: ''
   - slug: varhandle-009
     title: Chế độ truy cập được hỗ trợ theo kiểu và tính chất biến
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2818,7 +2818,7 @@ menu:
     summary: ''
   - slug: varhandle-010
     title: Lỗi sai kiểu, sai tọa độ hoặc chế độ không hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2827,7 +2827,7 @@ menu:
     summary: ''
   - slug: varhandle-011
     title: Chọn VarHandle khi lớp atomic có sẵn chưa phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2839,7 +2839,7 @@ menu:
   childs:
   - slug: memory-ordering-001
     title: Quan hệ happens-before và vấn đề công bố dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2848,7 +2848,7 @@ menu:
     summary: ''
   - slug: memory-ordering-002
     title: So sánh plain, opaque, acquire, release và volatile
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2857,7 +2857,7 @@ menu:
     summary: ''
   - slug: memory-ordering-003
     title: Ghép cặp đọc acquire với ghi release
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2866,7 +2866,7 @@ menu:
     summary: ''
   - slug: memory-ordering-004
     title: CAS mạnh, CAS yếu và thất bại giả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2875,7 +2875,7 @@ menu:
     summary: ''
   - slug: memory-ordering-005
     title: Thiết kế vòng lặp cập nhật nguyên tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2884,7 +2884,7 @@ menu:
     summary: ''
   - slug: memory-ordering-006
     title: Các biến thể acquire, release của thao tác cập nhật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2893,7 +2893,7 @@ menu:
     summary: ''
   - slug: memory-ordering-007
     title: Vai trò acquireFence, releaseFence và fullFence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2902,7 +2902,7 @@ menu:
     summary: ''
   - slug: memory-ordering-008
     title: Phân biệt hàng rào bộ nhớ với tính nguyên tử của thuật toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2911,7 +2911,7 @@ menu:
     summary: ''
   - slug: memory-ordering-009
     title: Giới hạn đúng đắn khi trộn nhiều chế độ truy cập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2920,7 +2920,7 @@ menu:
     summary: ''
   - slug: memory-ordering-010
     title: Thread.onSpinWait chỉ là gợi ý cho vòng chờ bận
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2929,7 +2929,7 @@ menu:
     summary: ''
   - slug: memory-ordering-011
     title: Chọn chờ chặn hoặc chờ bận theo kiểu tải thực tế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2938,7 +2938,7 @@ menu:
     summary: ''
   - slug: memory-ordering-012
     title: Kiểm thử tranh chấp và tránh kết luận từ một lần chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2950,7 +2950,7 @@ menu:
   childs:
   - slug: methodhandle-additions-001
     title: privateLookupIn và điều kiện truy cập qua mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2959,7 +2959,7 @@ menu:
     summary: ''
   - slug: methodhandle-additions-002
     title: Lookup.defineClass và ranh giới package
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2968,7 +2968,7 @@ menu:
     summary: ''
   - slug: methodhandle-additions-003
     title: Điều chỉnh quyền Lookup bằng dropLookupMode
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2977,7 +2977,7 @@ menu:
     summary: ''
   - slug: methodhandle-additions-004
     title: Kết hợp vòng lặp qua loop, whileLoop và doWhileLoop
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2986,7 +2986,7 @@ menu:
     summary: ''
   - slug: methodhandle-additions-005
     title: countedLoop và iteratedLoop
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2995,7 +2995,7 @@ menu:
     summary: ''
   - slug: methodhandle-additions-006
     title: Bao hành vi bằng tryFinally
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3004,7 +3004,7 @@ menu:
     summary: ''
   - slug: methodhandle-additions-007
     title: Các bộ biến đổi zero, empty và dropArgumentsToMatch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3013,7 +3013,7 @@ menu:
     summary: ''
   - slug: methodhandle-additions-008
     title: Trải và gom đối số tại vị trí chỉ định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3022,7 +3022,7 @@ menu:
     summary: ''
   - slug: methodhandle-additions-009
     title: Kiểm tra MethodType của từng bước kết hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3031,7 +3031,7 @@ menu:
     summary: ''
   - slug: methodhandle-additions-010
     title: Giữ Lookup có quyền cao trong phạm vi tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3043,7 +3043,7 @@ menu:
   childs:
   - slug: dynamic-linking-001
     title: Vai trò jdk.dynalink trong ngôn ngữ có kiểu động
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3052,7 +3052,7 @@ menu:
     summary: ''
   - slug: dynamic-linking-002
     title: DynamicLinkerFactory và cấu hình bộ liên kết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3061,7 +3061,7 @@ menu:
     summary: ''
   - slug: dynamic-linking-003
     title: CallSiteDescriptor, Operation và CallSite
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3070,7 +3070,7 @@ menu:
     summary: ''
   - slug: dynamic-linking-004
     title: GuardedInvocation cùng điều kiện bảo vệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3079,7 +3079,7 @@ menu:
     summary: ''
   - slug: dynamic-linking-005
     title: Liên kết lại khi kiểu hoặc giả định thay đổi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3088,7 +3088,7 @@ menu:
     summary: ''
   - slug: dynamic-linking-006
     title: Kết nối mô hình đối tượng với MethodHandle
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3097,7 +3097,7 @@ menu:
     summary: ''
   - slug: dynamic-linking-007
     title: Phân biệt API liên kết động với một bộ thực thi ngôn ngữ cụ thể
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3109,7 +3109,7 @@ menu:
   childs:
   - slug: cleaner-api-001
     title: Phân biệt vòng đời đối tượng với vòng đời tài nguyên ngoài heap
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3118,7 +3118,7 @@ menu:
     summary: ''
   - slug: cleaner-api-002
     title: Cleaner, Cleanable và hành động dọn dẹp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3127,7 +3127,7 @@ menu:
     summary: ''
   - slug: cleaner-api-003
     title: Đăng ký trạng thái dọn dẹp không giữ tham chiếu tới đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3136,7 +3136,7 @@ menu:
     summary: ''
   - slug: cleaner-api-004
     title: Gọi clean chủ động từ close
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3145,7 +3145,7 @@ menu:
     summary: ''
   - slug: cleaner-api-005
     title: Thực thi nhiều nhất một lần và tính an toàn khi gọi đồng thời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3154,7 +3154,7 @@ menu:
     summary: ''
   - slug: cleaner-api-006
     title: Giới hạn bảo đảm thời điểm chạy và khi JVM kết thúc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3163,7 +3163,7 @@ menu:
     summary: ''
   - slug: cleaner-api-007
     title: Tránh chặn luồng dọn dẹp hoặc làm mất lỗi quan trọng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3172,7 +3172,7 @@ menu:
     summary: ''
   - slug: cleaner-api-008
     title: Ưu tiên đóng tài nguyên tường minh trong luồng xử lý chính
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3181,7 +3181,7 @@ menu:
     summary: ''
   - slug: cleaner-api-009
     title: Reference.reachabilityFence để giữ đối tượng sống đủ lâu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3190,7 +3190,7 @@ menu:
     summary: ''
   - slug: cleaner-api-010
     title: Kiểm thử đóng chủ động mà không phụ thuộc thời điểm GC
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3202,7 +3202,7 @@ menu:
   childs:
   - slug: deserialization-filters-001
     title: Vai trò phòng vệ hiện hành của ObjectInputFilter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3211,7 +3211,7 @@ menu:
     summary: ''
   - slug: deserialization-filters-002
     title: Xác định loại dữ liệu được phép trước khi nhận đầu vào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3220,7 +3220,7 @@ menu:
     summary: ''
   - slug: deserialization-filters-003
     title: Lọc lớp, độ dài mảng, độ sâu và số tham chiếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3229,7 +3229,7 @@ menu:
     summary: ''
   - slug: deserialization-filters-004
     title: Giới hạn tổng byte qua FilterInfo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3238,7 +3238,7 @@ menu:
     summary: ''
   - slug: deserialization-filters-005
     title: Ba trạng thái ALLOWED, REJECTED và UNDECIDED
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3247,7 +3247,7 @@ menu:
     summary: ''
   - slug: deserialization-filters-006
     title: Bộ lọc theo luồng và cấu hình jdk.serialFilter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3256,7 +3256,7 @@ menu:
     summary: ''
   - slug: deserialization-filters-007
     title: Mẫu cho tên lớp, package, mô-đun và giới hạn tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3265,7 +3265,7 @@ menu:
     summary: ''
   - slug: deserialization-filters-008
     title: Từ chối dữ liệu ngoài hợp đồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3274,7 +3274,7 @@ menu:
     summary: ''
   - slug: deserialization-filters-009
     title: Giới hạn bảo vệ và việc tránh giải tuần tự dữ liệu không đáng tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3283,7 +3283,7 @@ menu:
     summary: ''
   - slug: deserialization-filters-010
     title: Kiểm thử dữ liệu bị từ chối và dừng xử lý an toàn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3295,7 +3295,7 @@ menu:
   childs:
   - slug: application-logging-001
     title: Lấy bộ ghi qua System.getLogger
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3304,7 +3304,7 @@ menu:
     summary: ''
   - slug: application-logging-002
     title: System.Logger.Level và ánh xạ mức nhật ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3313,7 +3313,7 @@ menu:
     summary: ''
   - slug: application-logging-003
     title: isLoggable và thông điệp qua Supplier
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3322,7 +3322,7 @@ menu:
     summary: ''
   - slug: application-logging-004
     title: Ghi kèm Throwable và tham số định dạng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3331,7 +3331,7 @@ menu:
     summary: ''
   - slug: application-logging-005
     title: Thông điệp bản địa hóa qua ResourceBundle
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3340,7 +3340,7 @@ menu:
     summary: ''
   - slug: application-logging-006
     title: System.LoggerFinder và dịch vụ chuyển tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3349,7 +3349,7 @@ menu:
     summary: ''
   - slug: application-logging-007
     title: Nhà cung cấp mặc định cùng java.util.logging
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3358,7 +3358,7 @@ menu:
     summary: ''
   - slug: application-logging-008
     title: Phân biệt API ghi nhật ký với nơi lưu và chính sách vận hành
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3367,7 +3367,7 @@ menu:
     summary: ''
   - slug: application-logging-009
     title: Tránh dựng thông điệp tốn kém hoặc ghi dữ liệu nhạy cảm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3379,7 +3379,7 @@ menu:
   childs:
   - slug: jvm-logging-001
     title: Cú pháp -Xlog của hệ thống ghi nhật ký thống nhất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3388,7 +3388,7 @@ menu:
     summary: ''
   - slug: jvm-logging-002
     title: Tag, tập tag và mức chi tiết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3397,7 +3397,7 @@ menu:
     summary: ''
   - slug: jvm-logging-003
     title: Chọn đầu ra stdout, stderr hoặc tệp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3406,7 +3406,7 @@ menu:
     summary: ''
   - slug: jvm-logging-004
     title: Thông tin bổ sung về thời gian, luồng và tiến trình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3415,7 +3415,7 @@ menu:
     summary: ''
   - slug: jvm-logging-005
     title: Xoay tệp và giới hạn dung lượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3424,7 +3424,7 @@ menu:
     summary: ''
   - slug: jvm-logging-006
     title: Theo dõi GC và nạp lớp bằng tag phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3433,7 +3433,7 @@ menu:
     summary: ''
   - slug: jvm-logging-007
     title: Kiểm tra tag cùng tùy chọn trên JVM đang dùng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3442,7 +3442,7 @@ menu:
     summary: ''
   - slug: jvm-logging-008
     title: Điều chỉnh cấu hình lúc chạy bằng lệnh chẩn đoán được hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3451,7 +3451,7 @@ menu:
     summary: ''
   - slug: jvm-logging-009
     title: Đọc thời gian dừng và phân biệt sự kiện đồng thời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3460,7 +3460,7 @@ menu:
     summary: ''
   - slug: jvm-logging-010
     title: Đo chi phí ghi nhật ký trước khi bật mức rất chi tiết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3472,7 +3472,7 @@ menu:
   childs:
   - slug: jvm-performance-001
     title: Compact Strings và biểu diễn Latin-1 hoặc UTF-16 bên trong HotSpot
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3481,7 +3481,7 @@ menu:
     summary: ''
   - slug: jvm-performance-002
     title: Giữ nguyên hợp đồng String, char và code point
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3490,7 +3490,7 @@ menu:
     summary: ''
   - slug: jvm-performance-003
     title: Nối chuỗi qua invokedynamic và StringConcatFactory
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3499,7 +3499,7 @@ menu:
     summary: ''
   - slug: jvm-performance-004
     title: Code cache phân đoạn theo loại mã biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3508,7 +3508,7 @@ menu:
     summary: ''
   - slug: jvm-performance-005
     title: Compiler Control và chỉ thị biên dịch theo phương thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3517,7 +3517,7 @@ menu:
     summary: ''
   - slug: jvm-performance-006
     title: 'G1: vùng heap, thu hồi ưu tiên và mục tiêu thời gian dừng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3526,7 +3526,7 @@ menu:
     summary: ''
   - slug: jvm-performance-007
     title: Phân biệt hành vi triển khai JVM với bảo đảm ngôn ngữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3535,7 +3535,7 @@ menu:
     summary: ''
   - slug: jvm-performance-008
     title: Đo bộ nhớ, thời gian làm nóng, thông lượng và độ trễ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3544,7 +3544,7 @@ menu:
     summary: ''
   - slug: jvm-performance-009
     title: Kiểm tra tác động trên đúng JDK, dữ liệu và môi trường triển khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3556,7 +3556,7 @@ menu:
   childs:
   - slug: locales-internationalization-001
     title: CLDR làm nguồn dữ liệu locale mặc định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3565,7 +3565,7 @@ menu:
     summary: ''
   - slug: locales-internationalization-002
     title: Dữ liệu locale có thể thay đổi khi cập nhật JDK
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3574,7 +3574,7 @@ menu:
     summary: ''
   - slug: locales-internationalization-003
     title: Kiểm thử định dạng ngày, số và tiền tệ theo locale
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3583,7 +3583,7 @@ menu:
     summary: ''
   - slug: locales-internationalization-004
     title: PropertyResourceBundle đọc dữ liệu UTF-8
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3592,7 +3592,7 @@ menu:
     summary: ''
   - slug: locales-internationalization-005
     title: Cơ chế quay về ISO-8859-1 và lựa chọn bảng mã tường minh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3601,7 +3601,7 @@ menu:
     summary: ''
   - slug: locales-internationalization-006
     title: Phân biệt PropertyResourceBundle với Properties.load
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3610,7 +3610,7 @@ menu:
     summary: ''
   - slug: locales-internationalization-007
     title: Bundle trong mô-đun có tên và quyền truy cập tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3619,7 +3619,7 @@ menu:
     summary: ''
   - slug: locales-internationalization-008
     title: ResourceBundleProvider cho dịch vụ bản dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3628,7 +3628,7 @@ menu:
     summary: ''
   - slug: locales-internationalization-009
     title: Kiểm thử tiếng Việt và tránh phụ thuộc chuỗi định dạng của máy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3640,7 +3640,7 @@ menu:
   childs:
   - slug: xml-catalog-001
     title: Ánh xạ định danh XML tới tài nguyên do ứng dụng kiểm soát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3649,7 +3649,7 @@ menu:
     summary: ''
   - slug: xml-catalog-002
     title: Catalog, CatalogManager và CatalogResolver
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3658,7 +3658,7 @@ menu:
     summary: ''
   - slug: xml-catalog-003
     title: CatalogFeatures cùng chính sách khi không tìm thấy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3667,7 +3667,7 @@ menu:
     summary: ''
   - slug: xml-catalog-004
     title: Ánh xạ public identifier, system identifier và URI
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3676,7 +3676,7 @@ menu:
     summary: ''
   - slug: xml-catalog-005
     title: Tích hợp bộ phân giải với SAX, DOM, StAX, XSLT hoặc schema
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3685,7 +3685,7 @@ menu:
     summary: ''
   - slug: xml-catalog-006
     title: Tài nguyên cục bộ và khả năng xử lý khi không có mạng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3694,7 +3694,7 @@ menu:
     summary: ''
   - slug: xml-catalog-007
     title: Quan hệ giữa catalog với giới hạn truy cập tài nguyên ngoài
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3703,7 +3703,7 @@ menu:
     summary: ''
   - slug: xml-catalog-008
     title: Kiểm thử ánh xạ, tài nguyên thiếu và đầu vào ngoài hợp đồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3715,7 +3715,7 @@ menu:
   childs:
   - slug: jdbc43-001
     title: Ranh giới yêu cầu qua beginRequest và endRequest
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3724,7 +3724,7 @@ menu:
     summary: ''
   - slug: jdbc43-002
     title: Vai trò của connection pool trong việc báo ranh giới
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3733,7 +3733,7 @@ menu:
     summary: ''
   - slug: jdbc43-003
     title: Phân biệt ranh giới yêu cầu với transaction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3742,7 +3742,7 @@ menu:
     summary: ''
   - slug: jdbc43-004
     title: ConnectionBuilder và cấu hình tạo kết nối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3751,7 +3751,7 @@ menu:
     summary: ''
   - slug: jdbc43-005
     title: ShardingKey, ShardingKeyBuilder và super sharding key
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3760,7 +3760,7 @@ menu:
     summary: ''
   - slug: jdbc43-006
     title: Đặt hoặc kiểm tra khóa phân mảnh trên Connection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3769,7 +3769,7 @@ menu:
     summary: ''
   - slug: jdbc43-007
     title: Kiểm tra khả năng hỗ trợ của driver và DatabaseMetaData
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3778,7 +3778,7 @@ menu:
     summary: ''
   - slug: jdbc43-008
     title: Trích dẫn literal, identifier và NCHAR qua Statement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3787,7 +3787,7 @@ menu:
     summary: ''
   - slug: jdbc43-009
     title: Phân biệt tiện ích trích dẫn với tham số hóa PreparedStatement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3796,7 +3796,7 @@ menu:
     summary: ''
   - slug: jdbc43-010
     title: Xử lý SQLFeatureNotSupportedException và hành vi riêng của driver
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3808,7 +3808,7 @@ menu:
   childs:
   - slug: cryptographic-apis-001
     title: Chọn thuật toán và provider qua API JCA được hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3817,7 +3817,7 @@ menu:
     summary: ''
   - slug: cryptographic-apis-002
     title: Các hàm băm SHA3-224, SHA3-256, SHA3-384 và SHA3-512
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3826,7 +3826,7 @@ menu:
     summary: ''
   - slug: cryptographic-apis-003
     title: MessageDigest, dữ liệu đầu vào và biểu diễn kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3835,7 +3835,7 @@ menu:
     summary: ''
   - slug: cryptographic-apis-004
     title: Phân biệt hàm băm dữ liệu với lưu mật khẩu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3844,7 +3844,7 @@ menu:
     summary: ''
   - slug: cryptographic-apis-005
     title: SecureRandom với cơ chế DRBG
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3853,7 +3853,7 @@ menu:
     summary: ''
   - slug: cryptographic-apis-006
     title: 'DrbgParameters: độ mạnh, khả năng dự báo và tái cấp seed'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3862,7 +3862,7 @@ menu:
     summary: ''
   - slug: cryptographic-apis-007
     title: Quản lý nguồn entropy và tránh seed có thể đoán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3871,7 +3871,7 @@ menu:
     summary: ''
   - slug: cryptographic-apis-008
     title: PKCS12 cho kho khóa và chứng thư
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3880,7 +3880,7 @@ menu:
     summary: ''
   - slug: cryptographic-apis-009
     title: Dùng KeyStore cùng keytool theo định dạng tường minh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3889,7 +3889,7 @@ menu:
     summary: ''
   - slug: cryptographic-apis-010
     title: Kiểm tra cấu hình thuật toán hiện hành thay vì sao chép mặc định cũ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3901,7 +3901,7 @@ menu:
   childs:
   - slug: tls-alpn-001
     title: Đàm phán giao thức ứng dụng trong TLS bằng ALPN
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3910,7 +3910,7 @@ menu:
     summary: ''
   - slug: tls-alpn-002
     title: Cấu hình danh sách giao thức qua SSLParameters
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3919,7 +3919,7 @@ menu:
     summary: ''
   - slug: tls-alpn-003
     title: Đọc giao thức đã chọn trên SSLSocket hoặc SSLEngine
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3928,7 +3928,7 @@ menu:
     summary: ''
   - slug: tls-alpn-004
     title: Bộ chọn giao thức phía máy chủ và trường hợp không tương thích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3937,7 +3937,7 @@ menu:
     summary: ''
   - slug: tls-alpn-005
     title: Phân biệt ALPN với lựa chọn phiên bản TLS
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3946,7 +3946,7 @@ menu:
     summary: ''
   - slug: tls-alpn-006
     title: OCSP stapling và thông tin thu hồi chứng thư
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3955,7 +3955,7 @@ menu:
     summary: ''
   - slug: tls-alpn-007
     title: DTLS với SSLEngine cho giao tiếp datagram
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3964,7 +3964,7 @@ menu:
     summary: ''
   - slug: tls-alpn-008
     title: Khác biệt thứ tự, mất gói và trạng thái bắt tay DTLS
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3973,7 +3973,7 @@ menu:
     summary: ''
   - slug: tls-alpn-009
     title: Chọn phiên bản, thuật toán và chính sách chứng thư còn được hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3982,7 +3982,7 @@ menu:
     summary: ''
   - slug: tls-alpn-010
     title: Kiểm thử lỗi bắt tay và xác minh danh tính đầu xa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3994,7 +3994,7 @@ menu:
   childs:
   - slug: desktop-imaging-001
     title: Ảnh nhiều độ phân giải qua MultiResolutionImage
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4003,7 +4003,7 @@ menu:
     summary: ''
   - slug: desktop-imaging-002
     title: Tạo các biến thể bằng BaseMultiResolutionImage
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4012,7 +4012,7 @@ menu:
     summary: ''
   - slug: desktop-imaging-003
     title: HiDPI và khác biệt giữa tọa độ logic với pixel vật lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4021,7 +4021,7 @@ menu:
     summary: ''
   - slug: desktop-imaging-004
     title: Đọc ghi TIFF bằng Image I/O chuẩn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4030,7 +4030,7 @@ menu:
     summary: ''
   - slug: desktop-imaging-005
     title: Metadata TIFF và kiểm tra bộ đọc, bộ ghi hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4039,7 +4039,7 @@ menu:
     summary: ''
   - slug: desktop-imaging-006
     title: 'Desktop: sự kiện mở tệp, URI và yêu cầu thoát'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4048,7 +4048,7 @@ menu:
     summary: ''
   - slug: desktop-imaging-007
     title: 'Taskbar: biểu tượng, tiến trình và yêu cầu chú ý'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4057,7 +4057,7 @@ menu:
     summary: ''
   - slug: desktop-imaging-008
     title: Kiểm tra hỗ trợ theo hệ điều hành trước khi gọi API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4066,7 +4066,7 @@ menu:
     summary: ''
   - slug: desktop-imaging-009
     title: BeanProperty, JavaBean và SwingContainer cho metadata giao diện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4075,7 +4075,7 @@ menu:
     summary: ''
   - slug: desktop-imaging-010
     title: Giữ cập nhật AWT, Swing trên luồng sự kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4087,7 +4087,7 @@ menu:
   childs:
   - slug: javadoc-module-001
     title: Tài liệu cho module-info và package được công khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4096,7 +4096,7 @@ menu:
     summary: ''
   - slug: javadoc-module-002
     title: Lựa chọn mô-đun, package và kiểu cần xuất tài liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4105,7 +4105,7 @@ menu:
     summary: ''
   - slug: javadoc-module-003
     title: Trang tổng quan mô-đun và quan hệ phụ thuộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4114,7 +4114,7 @@ menu:
     summary: ''
   - slug: javadoc-module-004
     title: Tra cứu qua hộp tìm kiếm và thẻ @index
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4123,7 +4123,7 @@ menu:
     summary: ''
   - slug: javadoc-module-005
     title: Nội dung HTML hợp lệ trong phần chú thích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4132,7 +4132,7 @@ menu:
     summary: ''
   - slug: javadoc-module-006
     title: Liên kết tài liệu ngoài và kiểm tra liên kết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4141,7 +4141,7 @@ menu:
     summary: ''
   - slug: javadoc-module-007
     title: Doclet API trong jdk.javadoc.doclet
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4150,7 +4150,7 @@ menu:
     summary: ''
   - slug: javadoc-module-008
     title: DocletEnvironment, phần tử ngôn ngữ và nội dung chú thích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4159,7 +4159,7 @@ menu:
     summary: ''
   - slug: javadoc-module-009
     title: Phân biệt công cụ tạo tài liệu với hợp đồng API được công bố
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4171,7 +4171,7 @@ menu:
   childs:
   - slug: embedded-tools-001
     title: Tìm và gọi công cụ bằng java.util.spi.ToolProvider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4180,7 +4180,7 @@ menu:
     summary: ''
   - slug: embedded-tools-002
     title: Phân biệt với javax.tools.ToolProvider của compiler API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4189,7 +4189,7 @@ menu:
     summary: ''
   - slug: embedded-tools-003
     title: JavaCompiler và StandardJavaFileManager trong dự án mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4198,7 +4198,7 @@ menu:
     summary: ''
   - slug: embedded-tools-004
     title: Vị trí mô-đun qua getLocationForModule và listLocationsForModules
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4207,7 +4207,7 @@ menu:
     summary: ''
   - slug: embedded-tools-005
     title: ModuleElement trong mô hình phần tử ngôn ngữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4216,7 +4216,7 @@ menu:
     summary: ''
   - slug: embedded-tools-006
     title: ModuleTree cùng các chỉ thị trong cây cú pháp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4225,7 +4225,7 @@ menu:
     summary: ''
   - slug: embedded-tools-007
     title: Annotation processor và phần tử thuộc mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4234,7 +4234,7 @@ menu:
     summary: ''
   - slug: embedded-tools-008
     title: Thu thập chẩn đoán và đóng tài nguyên của công cụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4246,7 +4246,7 @@ menu:
   childs:
   - slug: api-evolution-001
     title: Metadata since và forRemoval của @Deprecated
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4255,7 +4255,7 @@ menu:
     summary: ''
   - slug: api-evolution-002
     title: Phân biệt cảnh báo deprecated với cảnh báo removal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4264,7 +4264,7 @@ menu:
     summary: ''
   - slug: api-evolution-003
     title: Thông tin thay thế trong tài liệu @deprecated
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4273,7 +4273,7 @@ menu:
     summary: ''
   - slug: api-evolution-004
     title: Quét phụ thuộc bằng jdeprscan
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4282,7 +4282,7 @@ menu:
     summary: ''
   - slug: api-evolution-005
     title: Giới hạn quét tĩnh và kiểm tra phụ thuộc lúc chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4291,7 +4291,7 @@ menu:
     summary: ''
   - slug: api-evolution-006
     title: Runtime.version và đối tượng Runtime.Version
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4300,7 +4300,7 @@ menu:
     summary: ''
   - slug: api-evolution-007
     title: Phân tích, so sánh phiên bản bằng API thay vì cắt chuỗi tùy ý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4309,7 +4309,7 @@ menu:
     summary: ''
   - slug: api-evolution-008
     title: Kiểm tra tính năng và khả năng hỗ trợ thay cho suy đoán từ tên bản phát hành
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4321,7 +4321,7 @@ menu:
   childs:
   - slug: java9-practice-001
     title: Tách ứng dụng thành mô-đun API, triển khai và khởi chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4330,7 +4330,7 @@ menu:
     summary: ''
   - slug: java9-practice-002
     title: Khám phá nhiều nhà cung cấp qua ServiceLoader
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4339,7 +4339,7 @@ menu:
     summary: ''
   - slug: java9-practice-003
     title: Đọc tài nguyên trong mô-đun và kiểm thử quyền phản chiếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4348,7 +4348,7 @@ menu:
     summary: ''
   - slug: java9-practice-004
     title: Phân tích phụ thuộc rồi tạo runtime image bằng jlink
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4357,7 +4357,7 @@ menu:
     summary: ''
   - slug: java9-practice-005
     title: Đóng gói JAR đa phiên bản và kiểm thử trên các JDK đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4366,7 +4366,7 @@ menu:
     summary: ''
   - slug: java9-practice-006
     title: Thử nghiệm nhanh API trong JShell rồi đưa vào chương trình kiểm chứng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4375,7 +4375,7 @@ menu:
     summary: ''
   - slug: java9-practice-007
     title: Tái cấu trúc interface, generic và khối đóng tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4384,7 +4384,7 @@ menu:
     summary: ''
   - slug: java9-practice-008
     title: Xử lý dữ liệu bằng collection gọn, Stream và Optional
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4393,7 +4393,7 @@ menu:
     summary: ''
   - slug: java9-practice-009
     title: Theo dõi tiến trình con với thời hạn và xử lý đầu ra
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4402,7 +4402,7 @@ menu:
     summary: ''
   - slug: java9-practice-010
     title: Xây luồng phát dữ liệu có điều tiết cùng hoàn tất bất đồng bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4411,7 +4411,7 @@ menu:
     summary: ''
   - slug: java9-practice-011
     title: Kiểm chứng cập nhật VarHandle và vòng đời Cleaner
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4420,7 +4420,7 @@ menu:
     summary: ''
   - slug: java9-practice-012
     title: Kiểm thử locale, XML, JDBC cùng dữ liệu ngoài hợp đồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4429,7 +4429,7 @@ menu:
     summary: ''
   - slug: java9-practice-013
     title: Đọc log JVM và đo tác động của thay đổi trên dữ liệu đại diện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

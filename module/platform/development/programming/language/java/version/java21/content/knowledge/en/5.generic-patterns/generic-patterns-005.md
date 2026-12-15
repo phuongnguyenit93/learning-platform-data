@@ -1,56 +1,56 @@
-# Giới hạn type erasure và matching đòi hỏi unchecked conversion
+# Type erasure limits and matching requiring unchecked conversion
 
-Trong Java 21, pattern matching có thể kiểm tra kiểu và ràng buộc biến ngay trong `instanceof` hoặc nhãn `case` của `switch`. Tuy nhiên, generics được triển khai bằng **type erasure**: thông tin tham số kiểu như `String` hoặc `Integer` không được giữ lại đầy đủ để JVM kiểm tra ở runtime. Vì vậy, không phải mọi kiểu generic đều có thể dùng trực tiếp làm kiểu đích của pattern.
+In Java 21, pattern matching can test types and bind variables directly inside `instanceof` or `switch` `case` labels. However, generics are implemented with **type erasure**: type argument information such as `String` or `Integer` is not fully retained for the JVM to check at runtime. Therefore, not every generic type can be used directly as the target type of a pattern.
 
-Quy tắc thực hành là: pattern phải có thể được kiểm tra an toàn dựa trên kiểu tĩnh của biểu thức và thông tin runtime còn tồn tại. Nếu muốn khớp một kiểu tham số hóa mà việc kiểm tra sẽ cần unchecked narrowing conversion, trình biên dịch từ chối pattern đó. Ta thường dùng wildcard pattern để xác định kiểu tổng quát, rồi kiểm tra từng phần tử trước khi xử lý như kiểu cụ thể.
+The practical rule is: a pattern must be safely checkable based on the expression's static type and the runtime information that still exists. If you try to match a parameterized type whose check would require an unchecked narrowing conversion, the compiler rejects that pattern. Typically, you use a wildcard pattern to establish the general type, and then inspect each element before treating it as a concrete type.
 
-Các quy tắc này áp dụng cho Java 21 hiện hành; ví dụ trong bài không cần bật preview.
+These rules apply to standard Java 21; the examples in this article do not require enabling preview.
 
-## 1. Vì sao type erasure giới hạn generic pattern?
+## 1. Why does type erasure limit generic patterns?
 
-Xét hai biến:
+Consider two variables:
 
 ```java
 List<String> names = new ArrayList<>();
 List<Integer> scores = new ArrayList<>();
 ```
 
-Ở mức kiểu nguồn, `List<String>` và `List<Integer>` khác nhau. Nhưng sau khi biên dịch, cả hai đều dùng cùng kiểu runtime `List`. JVM không thể hỏi một đối tượng bất kỳ rằng nó được tạo từ `List<String>` hay `List<Integer>` chỉ bằng cách kiểm tra lớp của đối tượng.
+At the source-type level, `List<String>` and `List<Integer>` are distinct. After compilation, however, both use the same runtime type `List`. The JVM cannot ask an arbitrary object whether it was created as a `List<String>` or a `List<Integer>` simply by inspecting the object's class.
 
-Ví dụ sau không hợp lệ:
+The following example is invalid:
 
 ```java
 static void inspect(Object value) {
-    // LỖI BIÊN DỊCH: không thể kiểm tra tham số kiểu String ở runtime.
+    // COMPILE-TIME ERROR: cannot check the String type argument at runtime.
     if (value instanceof List<String> strings) {
         System.out.println(strings.size());
     }
 }
 ```
 
-`instanceof` có thể kiểm tra đối tượng có phải một `List` hay không, nhưng không thể xác nhận tất cả phần tử của danh sách đều là `String`. Việc chấp nhận pattern này sẽ tạo cảm giác an toàn giả: một danh sách chứa `Integer` vẫn vượt qua kiểm tra lớp `List`, rồi có thể gây `ClassCastException` khi chương trình đọc phần tử và dùng nó như `String`.
+`instanceof` can check whether the object is a `List`, but it cannot verify that all elements in the list are `String`. Accepting this pattern would create a false sense of safety: a list containing `Integer` values would still pass the `List` class check, and could later throw a `ClassCastException` when the program reads an element and uses it as a `String`.
 
-Type erasure không có nghĩa là trình biên dịch quên mọi tham số kiểu. Trình biên dịch vẫn dùng chúng để kiểm tra tương thích, suy luận kiểu và ngăn nhiều lỗi ngay lúc biên dịch. Giới hạn nằm ở khả năng kiểm tra trực tiếp tham số kiểu của một đối tượng đã tồn tại tại runtime.
+Type erasure does not mean the compiler forgets all type arguments. The compiler still uses them to verify compatibility, infer types, and prevent many bugs at compile time. The limitation lies in directly inspecting the type arguments of an existing object at runtime.
 
-## 2. Reifiable type và kiểu không thể kiểm tra đầy đủ ở runtime
+## 2. Reifiable types and types that cannot be fully checked at runtime
 
-Một kiểu *reifiable* là kiểu mà thông tin cần thiết để kiểm tra kiểu vẫn có thể biểu diễn đầy đủ ở runtime. Một số dạng thường gặp:
+A *reifiable* type is a type whose necessary type-checking information can still be fully represented at runtime. Common forms include:
 
-| Kiểu | Reifiable? | Có thể kiểm tra từ `Object` bằng pattern? |
+| Type | Reifiable? | Can be checked from `Object` with a pattern? |
 |---|---|---|
-| `String` | Có | Có |
-| `List<?>` | Có | Có |
-| `Map<?, ?>` | Có | Có |
-| `List<String>` | Không | Không, cần kiểm tra tham số kiểu đã bị xóa |
-| `List<? extends Number>` | Không | Không, wildcard có giới hạn không làm kiểu trở thành reifiable |
-| `List` (raw type) | Có | Có về mặt cú pháp, nhưng mất an toàn kiểu và không nên dùng trong mã mới |
+| `String` | Yes | Yes |
+| `List<?>` | Yes | Yes |
+| `Map<?, ?>` | Yes | Yes |
+| `List<String>` | No | No, requires checking an erased type argument |
+| `List<? extends Number>` | No | No, bounded wildcards do not make a type reifiable |
+| `List` (raw type) | Yes | Syntactically yes, but loses type safety and should be avoided in new code |
 
-Wildcard không giới hạn `?` nói rằng chương trình chấp nhận một danh sách có kiểu phần tử chưa biết. JVM chỉ cần kiểm tra đối tượng có phải `List`; không cần xác định kiểu phần tử. Vì vậy, `List<?>` là lựa chọn phù hợp để nhận diện một danh sách bất kỳ một cách an toàn.
+The unbounded wildcard `?` states that the program accepts a list with an unknown element type. The JVM only needs to check whether the object is a `List`; it does not need to determine the element type. Thus, `List<?>` is the appropriate choice to safely identify any list.
 
 ```java
 static void inspect(Object value) {
     if (value instanceof List<?> elements) {
-        System.out.println("Số phần tử: " + elements.size());
+        System.out.println("Element count: " + elements.size());
 
         for (Object element : elements) {
             System.out.println(element);
@@ -59,19 +59,19 @@ static void inspect(Object value) {
 }
 ```
 
-Trong thân `if`, `elements` có kiểu `List<?>`. Khi đọc một phần tử, kiểu an toàn chung nhất là `Object`, vì kiểu thực tế của phần tử chưa được biết. Ta không thể thêm một `String` tùy ý vào `List<?>`, bởi danh sách thực tế có thể là `List<Integer>` hoặc một kiểu khác.
+Inside the `if` body, `elements` has type `List<?>`. When reading an element, the most general safe type is `Object`, because the actual element type is unknown. You cannot add an arbitrary `String` to a `List<?>`, since the actual list could be a `List<Integer>` or another type.
 
-## 3. Pattern được phép khi kiểu tĩnh chứng minh phép thu hẹp an toàn
+## 3. Patterns are allowed when the static type proves the narrowing is safe
 
-Không phải mọi pattern có tham số kiểu đều bị cấm. Java cho phép pattern với kiểu tham số hóa không reifiable nếu kiểu tĩnh của biểu thức đủ thông tin để phép thu hẹp không cần unchecked conversion.
+Not every pattern with type arguments is forbidden. Java allows patterns with non-reifiable parameterized types if the expression's static type provides enough information that the narrowing does not require an unchecked conversion.
 
-Ví dụ:
+For example:
 
 ```java
 static void inspect(Collection<String> source) {
     if (source instanceof ArrayList<String> names) {
-        // names có kiểu ArrayList<String>.
-        // Có thể dùng các phần tử như String theo kiểu tĩnh đã biết.
+        // names has type ArrayList<String>.
+        // Elements can be used as String based on the known static type.
         for (String name : names) {
             System.out.println(name.toUpperCase());
         }
@@ -79,58 +79,58 @@ static void inspect(Collection<String> source) {
 }
 ```
 
-Biểu thức `source` đã có kiểu tĩnh `Collection<String>`. Nếu nó là một `ArrayList`, tham số kiểu `String` của kiểu đích tương thích với thông tin generic đã có ở kiểu nguồn. Runtime vẫn kiểm tra lớp thực tế là `ArrayList`; tính đúng đắn của tham số kiểu dựa trên hệ thống kiểu của Java và giả định mã không tạo heap pollution.
+The expression `source` already has static type `Collection<String>`. If it is an `ArrayList`, the target type's `String` type argument is compatible with the generic information already present on the source type. At runtime, the actual class is still checked to be `ArrayList`; the soundness of the type argument relies on Java's type system and the assumption that the code has not introduced heap pollution.
 
-Ngược lại, với `Collection<?>`, trình biên dịch không biết phần tử là `String`:
+Conversely, with `Collection<?>`, the compiler does not know that the elements are `String`:
 
 ```java
 static void inspect(Collection<?> source) {
-    // LỖI BIÊN DỊCH: cần unchecked narrowing conversion.
+    // COMPILE-TIME ERROR: requires an unchecked narrowing conversion.
     if (source instanceof ArrayList<String> names) {
         System.out.println(names.get(0).toUpperCase());
     }
 }
 ```
 
-Kiểu nguồn chỉ cam kết rằng đây là một `Collection` có phần tử chưa biết. Chuyển sang `ArrayList<String>` sẽ giả định thêm rằng phần tử là `String`, điều mà runtime không thể xác minh và kiểu tĩnh không chứng minh được.
+The source type only guarantees that this is a `Collection` with unknown elements. Narrowing to `ArrayList<String>` would additionally assume the elements are `String`, which the runtime cannot verify and the static type does not prove.
 
-Có thể ghi nhớ hai trường hợp:
+You can remember two cases:
 
-- `Collection<String>` sang `ArrayList<String>`: có thể kiểm tra an toàn nếu phép thu hẹp lớp phù hợp.
-- `Collection<?>` sang `ArrayList<String>`: cần giả định về tham số kiểu, nên pattern bị từ chối.
+- `Collection<String>` to `ArrayList<String>`: can be safely checked if the class narrowing is appropriate.
+- `Collection<?>` to `ArrayList<String>`: requires an assumption about the type argument, so the pattern is rejected.
 
-Một pattern còn phải thỏa các quy tắc tương thích kiểu khác của Java. Việc không cần unchecked conversion là điều kiện cần, không có nghĩa mọi kiểu nguồn và kiểu pattern đều tương thích.
+A pattern must also satisfy Java's other type compatibility rules. Not needing an unchecked conversion is a necessary condition, not a guarantee that every source type and pattern type are compatible.
 
-## 4. Dùng wildcard pattern để kiểm tra an toàn
+## 4. Using wildcard patterns for safe inspection
 
-Khi đầu vào có kiểu `Object` hoặc một kiểu generic chưa biết, hãy kiểm tra phần cấu trúc có thể kiểm tra được trước:
+When the input has type `Object` or an unknown generic type, check the verifiable structural part first:
 
 ```java
 static void inspect(Object value) {
     if (value instanceof List<?> elements) {
         for (Object element : elements) {
             if (element instanceof String text) {
-                System.out.println("Tên: " + text.toUpperCase());
+                System.out.println("Name: " + text.toUpperCase());
             } else {
-                System.out.println("Phần tử không phải String: " + element);
+                System.out.println("Non-String element: " + element);
             }
         }
     } else {
-        System.out.println("Giá trị không phải List");
+        System.out.println("Value is not a List");
     }
 }
 ```
 
-Ở đây, Java thực hiện hai kiểm tra độc lập:
+Here, Java performs two independent checks:
 
-1. `value instanceof List<?> elements` kiểm tra đối tượng là một danh sách.
-2. `element instanceof String text` kiểm tra từng phần tử có phải `String` hay không.
+1. `value instanceof List<?> elements` checks that the object is a list.
+2. `element instanceof String text` checks whether each element is a `String`.
 
-Kiểm tra phần tử có thể thực hiện vì mỗi phần tử được lấy ra dưới dạng `Object`, và `String` là kiểu có thể kiểm tra trực tiếp ở runtime. Không cần ép toàn bộ danh sách thành `List<String>`.
+Element checking works because each element is retrieved as `Object`, and `String` is a type that can be checked directly at runtime. There is no need to cast the entire list to `List<String>`.
 
-### Tạo một `List<String>` mới sau khi xác thực
+### Creating a new `List<String>` after validation
 
-Nếu phương thức cần trả về danh sách có kiểu phần tử chắc chắn là `String`, hãy kiểm tra từng phần tử và tạo danh sách kết quả:
+If a method needs to return a list whose element type is guaranteed to be `String`, check each element and build the result list:
 
 ```java
 static List<String> copyStrings(Object value) {
@@ -152,13 +152,13 @@ static List<String> copyStrings(Object value) {
 }
 ```
 
-Phương thức này chấp nhận một `List` bất kỳ, nhưng chỉ trả về khi mọi phần tử đều là `String`. Phần tử `null` cũng bị từ chối vì `null instanceof String` trả về `false`; `List.copyOf` cũng không chấp nhận phần tử null. Nếu nghiệp vụ cho phép null, cần định nghĩa rõ cách giữ hoặc xử lý null và chọn cách tạo danh sách phù hợp.
+This method accepts any `List`, but returns only when every element is a `String`. `null` elements are also rejected because `null instanceof String` evaluates to `false`; `List.copyOf` also does not accept null elements. If the business logic allows null, define clearly how null should be kept or handled and choose an appropriate list construction method.
 
-Danh sách kết quả là một bản sao. Điều này tạo ranh giới rõ ràng giữa dữ liệu đầu vào chưa được xác thực và dữ liệu đầu ra đã có kiểu `List<String>`.
+The returned list is a copy. This establishes a clear boundary between unvalidated input data and output data typed as `List<String>`.
 
-## 5. Generic record pattern cũng chịu giới hạn tương tự
+## 5. Generic record patterns face the same limitation
 
-Record pattern phân rã component của record, nhưng không loại bỏ giới hạn type erasure của kiểu record tổng thể.
+Record patterns deconstruct a record's components, but they do not remove the type erasure limitation of the overall record type.
 
 ```java
 interface Payload<T> {}
@@ -171,31 +171,31 @@ static void inspect(Payload<String> payload) {
 }
 ```
 
-Trong ví dụ này, kiểu tĩnh `Payload<String>` cung cấp thông tin tham số kiểu. Pattern thu hẹp sang `Box<String>` và phân rã component `value`. Phép thu hẹp lớp có thể được kiểm tra mà không cần giả định một tham số kiểu chưa được biết.
+In this example, the static type `Payload<String>` provides the type argument information. The pattern narrows to `Box<String>` and deconstructs the `value` component. The class narrowing can be checked without assuming an unknown type argument.
 
-Nếu đầu vào chỉ có kiểu `Object`, không thể dùng pattern `Box<String>` để xác minh tham số `String`:
+If the input only has type `Object`, you cannot use the `Box<String>` pattern to verify the `String` argument:
 
 ```java
 static void inspect(Object value) {
-    // LỖI BIÊN DỊCH: runtime không thể xác minh tham số kiểu String.
+    // COMPILE-TIME ERROR: runtime cannot verify the String type argument.
     if (value instanceof Box<String>(var text)) {
         System.out.println(text.toUpperCase());
     }
 }
 ```
 
-Với đầu vào không rõ tham số kiểu, dùng wildcard:
+For an input with an unknown type argument, use a wildcard:
 
 ```java
 static void inspect(Object value) {
     if (value instanceof Box<?>(var item)) {
-        // item có kiểu chưa xác định phù hợp với Box<?>.
+        // item has an unknown type matching Box<?>.
         System.out.println(item);
     }
 }
 ```
 
-Nếu cần xác nhận component là `String`, kiểm tra component sau khi phân rã:
+If you need to confirm that the component is a `String`, check the component after deconstructing:
 
 ```java
 static void inspectTextBox(Object value) {
@@ -206,55 +206,55 @@ static void inspectTextBox(Object value) {
 }
 ```
 
-Đây là cách phân biệt giữa hai câu hỏi: đối tượng có phải một `Box` không, và giá trị bên trong có phải `String` không. Câu hỏi thứ hai được trả lời bằng kiểm tra component có thể xác minh ở runtime.
+This separates two questions: whether the object is a `Box`, and whether the inner value is a `String`. The second question is answered by a component check that can be verified at runtime.
 
-## 6. Quy tắc tương tự áp dụng cho pattern trong `switch`
+## 6. The same rules apply to patterns in `switch`
 
-Pattern matching trong `switch` của Java 21 cũng phải tuân theo giới hạn generic. Ví dụ sau dùng wildcard nên có thể kiểm tra an toàn:
+Pattern matching in Java 21's `switch` must also obey generic limits. The following example uses a wildcard so it can be checked safely:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case List<?> elements -> "List có " + elements.size() + " phần tử";
+        case List<?> elements -> "List with " + elements.size() + " elements";
         case String text -> "String: " + text;
         case null -> "null";
-        default -> "Kiểu khác";
+        default -> "Other type";
     };
 }
 ```
 
-Không thể đổi `List<?>` thành `List<String>` trong ví dụ trên để yêu cầu `switch` phân biệt danh sách chứa chuỗi. Selector có kiểu `Object` và runtime chỉ giữ được lớp `List`, không giữ tham số kiểu `String`.
+You cannot change `List<?>` to `List<String>` in the example above to ask `switch` to distinguish lists containing strings. The selector has type `Object`, and runtime only preserves the `List` class, not the `String` type argument.
 
-Nếu selector đã có kiểu generic cụ thể, một pattern thu hẹp an toàn có thể sử dụng thông tin đó, tương tự ví dụ `Collection<String>` ở phần trước. Các quy tắc về khả năng tương thích kiểu, dominance và exhaustiveness của `switch` vẫn được áp dụng riêng.
+If the selector already has a concrete generic type, a safe narrowing pattern can use that information, similar to the `Collection<String>` example in an earlier section. Separate `switch` rules for type compatibility, dominance, and exhaustiveness still apply.
 
-## 7. Unchecked conversion, unchecked cast và raw type
+## 7. Unchecked conversion, unchecked cast, and raw types
 
-Các khái niệm liên quan nhưng không nên đánh đồng:
+These concepts are related but should not be conflated:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Type erasure | Cách triển khai generics loại bỏ phần lớn thông tin tham số kiểu khỏi kiểu runtime |
-| Reifiable type | Kiểu có thể được biểu diễn và kiểm tra đầy đủ ở runtime |
-| Unchecked conversion | Chuyển đổi mà trình biên dịch không thể xác minh đầy đủ tính an toàn kiểu, thường gặp khi chuyển từ raw type sang kiểu tham số hóa |
-| Unchecked cast / unchecked narrowing conversion | Phép ép kiểu thu hẹp sang kiểu tham số hóa mà runtime không thể kiểm tra đầy đủ các tham số kiểu |
-| Raw type | Dùng tên generic mà bỏ các tham số kiểu, ví dụ `List` thay cho `List<String>` |
+| Type erasure | The generics implementation mechanism that removes most type argument information from runtime types |
+| Reifiable type | A type that can be fully represented and checked at runtime |
+| Unchecked conversion | A conversion where the compiler cannot fully verify type safety, commonly encountered when converting from a raw type to a parameterized type |
+| Unchecked cast / unchecked narrowing conversion | A narrowing cast to a parameterized type whose type arguments cannot be fully verified at runtime |
+| Raw type | Using a generic name without its type arguments, such as `List` instead of `List<String>` |
 
-Pattern matching không phải cách để hợp thức hóa một phép ép kiểu unchecked. Nếu một pattern cần giả định rằng `Object` thực ra là `List<String>`, trình biên dịch không thể xác nhận giả định đó và sẽ từ chối.
+Pattern matching is not a way to legitimize an unchecked cast. If a pattern requires assuming that an `Object` is actually a `List<String>`, the compiler cannot verify that assumption and rejects it.
 
-Tránh dùng raw type để né lỗi:
+Avoid using raw types to bypass errors:
 
 ```java
 List raw = new ArrayList();
 raw.add(42);
 
-// Kiểu raw bỏ qua kiểm tra tham số kiểu ở compile time.
+// Raw types bypass compile-time type parameter checks.
 ```
 
-Raw type vẫn tồn tại chủ yếu vì tương thích với mã Java cũ. Khi viết mã mới, hãy dùng `List<?>` nếu chưa biết kiểu phần tử, hoặc `List<String>` khi kiểu phần tử đã được xác định. Dùng raw type có thể tạo heap pollution và làm lỗi chỉ xuất hiện khi đọc phần tử.
+Raw types exist mainly for compatibility with legacy Java code. When writing new code, use `List<?>` if the element type is unknown, or `List<String>` when the element type is known. Using raw types can cause heap pollution and delay errors until elements are read.
 
-## 8. Vì sao không nên ép kiểu unchecked sau khi pattern khớp?
+## 8. Why should you avoid an unchecked cast after a pattern match?
 
-Một cách viết nguy hiểm là kiểm tra `List<?>` rồi ép kiểu trực tiếp:
+A risky style is checking `List<?>` and then casting directly:
 
 ```java
 if (value instanceof List<?> elements) {
@@ -265,31 +265,31 @@ if (value instanceof List<?> elements) {
 }
 ```
 
-Pattern chỉ chứng minh `value` là một `List`. Nó không chứng minh phần tử là `String`. Annotation `@SuppressWarnings("unchecked")` chỉ ẩn cảnh báo của compiler, không thêm kiểm tra runtime và không làm phép ép kiểu trở nên an toàn. Nếu danh sách chứa số nguyên, lỗi có thể xuất hiện khi đọc phần tử như `String`.
+The pattern only proves that `value` is a `List`. It does not prove that the elements are `String`. The `@SuppressWarnings("unchecked")` annotation only hides the compiler warning; it adds no runtime check and does not make the cast safe. If the list contains integers, an error can occur when an element is read as a `String`.
 
-Chỉ cân nhắc một phép ép kiểu unchecked khi có một bảo đảm bên ngoài đáng tin cậy mà compiler không thể biểu diễn, chẳng hạn một API nội bộ có hợp đồng kiểu rõ ràng. Khi đó cần giới hạn phạm vi ép kiểu, ghi rõ cơ sở của bảo đảm và giữ kiểm thử phù hợp. Với dữ liệu đầu vào không tin cậy, hãy xác thực từng phần tử như ví dụ ở phần 4.
+Consider an unchecked cast only when there is a trustworthy external guarantee that the compiler cannot express, such as an internal API with a clear type contract. In that case, minimize the scope of the cast, document the basis for the guarantee, and maintain appropriate tests. For untrusted input data, validate each element as shown in section 4.
 
-## 9. Cách đọc lỗi biên dịch
+## 9. How to read compilation errors
 
-| Thông báo hoặc tình huống | Nguyên nhân | Hướng xử lý |
+| Message or scenario | Cause | Resolution |
 |---|---|---|
-| `Object cannot be safely cast to List<String>` | Kiểu đích không reifiable và kiểu nguồn không chứng minh được tham số `String` | Dùng `List<?>`, sau đó kiểm tra từng phần tử |
-| Pattern `ArrayList<String>` không hợp lệ với `Collection<?>` | Phép thu hẹp cần unchecked narrowing conversion | Giữ wildcard hoặc xác thực phần tử trước khi tạo danh sách có kiểu cụ thể |
-| Không thể gọi phương thức riêng của `String` trên phần tử | Phần tử của `List<?>` chỉ được biết là `Object` hoặc kiểu capture chưa xác định | Dùng `instanceof String text` trước khi gọi phương thức của `String` |
-| Có cảnh báo unchecked khi ép kiểu sau pattern | Pattern chỉ xác nhận kiểu container, không xác nhận tham số kiểu | Tránh ép kiểu trực tiếp; sao chép và xác thực từng phần tử |
-| Mã biên dịch được nhưng phát sinh `ClassCastException` khi đọc phần tử | Dữ liệu đã bị heap pollution hoặc có phép ép kiểu unchecked không an toàn | Truy tìm raw type, unchecked cast và ranh giới dữ liệu đã bỏ qua kiểm tra |
+| `Object cannot be safely cast to List<String>` | Target type is not reifiable and source type does not prove the `String` argument | Use `List<?>`, then check each element |
+| Pattern `ArrayList<String>` is invalid for `Collection<?>` | Narrowing requires an unchecked narrowing conversion | Keep the wildcard or validate elements before building a concretely typed list |
+| Cannot call `String`-specific methods on an element | Elements of `List<?>` are only known as `Object` or an unknown capture type | Use `instanceof String text` before calling `String` methods |
+| Unchecked warning when casting after a pattern | Pattern only confirms the container type, not its type arguments | Avoid direct casts; copy and validate each element |
+| Code compiles but throws `ClassCastException` when reading elements | Data suffered from heap pollution or an unsafe unchecked cast | Trace raw types, unchecked casts, and data boundaries that skipped validation |
 
-Khi gặp lỗi, hãy tự hỏi hai điều: JVM có thể kiểm tra lớp đích ở runtime không, và kiểu tĩnh của biểu thức có đủ thông tin để chứng minh tham số generic không? Nếu câu trả lời thứ hai là không và pattern cần một tham số cụ thể, hãy đổi sang wildcard pattern và kiểm tra dữ liệu thành phần.
+When encountering an error, ask two questions: can the JVM check the target class at runtime, and does the expression's static type contain enough information to prove the generic argument? If the second answer is no and the pattern needs a concrete argument, switch to a wildcard pattern and validate the component data.
 
-## 10. Checklist khi viết generic pattern
+## 10. Checklist when writing generic patterns
 
-- Xác định kiểu tĩnh của biểu thức trước khi chọn kiểu pattern.
-- Dùng kiểu reifiable như `List<?>` khi cần kiểm tra một generic object từ `Object`.
-- Chỉ dùng pattern tham số hóa cụ thể khi phép thu hẹp được chứng minh an toàn từ kiểu tĩnh và không cần unchecked conversion.
-- Không kỳ vọng `instanceof` hoặc `switch` phân biệt `List<String>` với `List<Integer>` ở runtime.
-- Với dữ liệu generic chưa rõ kiểu, đọc phần tử dưới dạng `Object` và xác thực bằng pattern cụ thể như `instanceof String text`.
-- Tạo bản sao có kiểu cụ thể sau khi xác thực nếu API cần trả về `List<String>`.
-- Tránh raw type và unchecked cast; không xem `@SuppressWarnings` là biện pháp kiểm tra dữ liệu.
-- Với generic record, phân biệt việc kiểm tra lớp record và kiểm tra kiểu của component.
+- Determine the expression's static type before choosing the pattern type.
+- Use reifiable types such as `List<?>` when checking a generic object from `Object`.
+- Use concrete parameterized patterns only when the narrowing is proven safe by the static type and requires no unchecked conversion.
+- Do not expect `instanceof` or `switch` to distinguish `List<String>` from `List<Integer>` at runtime.
+- For generic data of unknown type, read elements as `Object` and validate with a concrete pattern such as `instanceof String text`.
+- Create a concretely typed copy after validation if the API needs to return `List<String>`.
+- Avoid raw types and unchecked casts; do not treat `@SuppressWarnings` as data validation.
+- For generic records, distinguish between checking the record class and checking component types.
 
-Type erasure giới hạn những gì pattern có thể xác nhận ở runtime. Java 21 vẫn cho phép pattern với kiểu generic cụ thể khi kiểu tĩnh chứng minh phép thu hẹp an toàn; khi thông tin tham số kiểu không đủ, wildcard pattern kết hợp kiểm tra từng component là cách xử lý rõ ràng và an toàn.
+Type erasure limits what patterns can verify at runtime. Java 21 still permits patterns with concrete generic types when the static type proves the narrowing is safe; when type argument information is insufficient, combining wildcard patterns with per-component checks provides a clear and safe approach.

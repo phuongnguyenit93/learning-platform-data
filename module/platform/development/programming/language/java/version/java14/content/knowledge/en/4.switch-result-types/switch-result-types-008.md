@@ -1,20 +1,20 @@
-# Phép gán chắc chắn và biến được khởi tạo trong các nhánh `switch` expression (Java 14+)
+# Definite Assignment and Variables Initialized in `switch` Expression Branches (Java 14+)
 
-> Trọng tâm: hiểu quy tắc **definite assignment** (phép gán chắc chắn) để biết khi nào một biến cục bộ được phép đọc, khi nào có thể khai báo `final`, và cách các nhánh `case`, `yield`, `throw` bảo đảm tính hợp lệ của kết quả `switch` expression. Cú pháp sử dụng là cú pháp chuẩn từ Java 14, vẫn áp dụng với JDK 17+.
+> Focus: understand **definite assignment** rules to know when a local variable may be read, when it can be declared `final`, and how `case`, `yield`, and `throw` branches ensure the validity of a `switch` expression result. The syntax used is standard from Java 14 onward and remains applicable on JDK 17+.
 
-## 1. Definite assignment là gì?
+## 1. What is definite assignment?
 
-Java không cho phép **đọc giá trị của biến cục bộ** khi trình biên dịch chưa thể xác định biến ấy đã được gán trên mọi đường thực thi có thể đi đến điểm đọc. Quy tắc này gọi là **definite assignment (DA)**. Trình biên dịch phân tích **luồng điều khiển tĩnh**, không đoán dựa trên các dữ liệu “thường xuất hiện” lúc chạy.
+Java does not allow **reading a local variable's value** unless the compiler can prove the variable has been assigned on every possible execution path reaching the read point. This rule is called **definite assignment (DA)**. The compiler analyzes **static control flow**, rather than guessing based on values that "typically appear" at runtime.
 
 ```java
 int amount;
 if (isMember) {
     amount = 100;
 }
-System.out.println(amount); // Lỗi biên dịch: isMember có thể là false.
+System.out.println(amount); // Compile error: isMember might be false.
 ```
 
-Để sửa, bảo đảm cả hai đường đi đều gán trước khi đọc:
+To fix it, ensure both paths assign before the read:
 
 ```java
 int amount;
@@ -23,10 +23,10 @@ if (isMember) {
 } else {
     amount = 150;
 }
-System.out.println(amount); // Hợp lệ.
+System.out.println(amount); // Valid.
 ```
 
-Với biến cục bộ `final` **chưa được gán** (blank `final`), Java còn yêu cầu biến được gán không quá một lần trên mỗi đường thực thi hợp lệ. Khi đến phép gán, nó phải ở trạng thái **definitely unassigned (DU)**: chắc chắn chưa được gán trước đó.
+For an **uninitialized `final` local variable** (blank `final`), Java additionally requires that the variable be assigned at most once on every valid execution path. At the assignment point, it must be **definitely unassigned (DU)**: guaranteed not to have been assigned earlier.
 
 ```java
 final int tax;
@@ -35,14 +35,14 @@ if (isPremium) {
 } else {
     tax = 10;
 }
-System.out.println(tax); // Hợp lệ: mỗi đường đi gán đúng một lần.
+System.out.println(tax); // Valid: each path assigns exactly once.
 ```
 
-**Phạm vi:** quy tắc đọc-trước-khi-gán ở đây nói về **biến cục bộ**. Field của đối tượng hoặc static field có giá trị mặc định theo Java khi không khởi tạo tường minh, nhưng dựa vào giá trị mặc định đó có thể vẫn là lỗi thiết kế. Gán `null` cho biến cục bộ kiểu tham chiếu cũng đáp ứng DA về mặt cú pháp; nó **không** tự bảo đảm an toàn null.
+**Scope:** the assign-before-read rule discussed here applies to **local variables**. Instance fields or static fields receive default values in Java when not explicitly initialized, though relying on defaults can still be a design flaw. Assigning `null` to a reference-type local variable also satisfies DA syntactically; it does **not** by itself guarantee null safety.
 
-## 2. Với `switch` expression, biến kết quả thường được khởi tạo một lần
+## 2. With a `switch` expression, the result variable is usually initialized once
 
-`switch` **expression** là một biểu thức tạo ra **một kết quả**, nên cú pháp thông dụng, rõ ràng nhất là khai báo và khởi tạo ngay:
+A `switch` **expression** is an expression that produces **one result**, so the clearest, most idiomatic pattern is to declare and initialize immediately:
 
 ```java
 final int fee = switch (service) {
@@ -54,20 +54,20 @@ final int fee = switch (service) {
     }
     default -> throw new IllegalArgumentException("Unknown service: " + service);
 };
-System.out.println(fee); // Được phép đọc nếu switch kết thúc bình thường.
+System.out.println(fee); // Allowed to read if switch completes normally.
 ```
 
-- Nhánh `STANDARD` cung cấp `20`, nhánh `EXPRESS` cung cấp `55` qua `yield`.
-- Nhánh `default` từ chối giá trị lạ bằng `throw`: khi nhánh này chạy, câu lệnh gán không hoàn thành bình thường và lệnh in phía sau cũng không chạy.
-- Khi chương trình đến được `System.out.println(fee)`, biểu thức `switch` đã tạo kết quả và phép khởi tạo `fee` đã hoàn thành; không có trạng thái “chỉ một số nhánh mới gán `fee`”.
-- Kết quả các nhánh phải tương thích với kiểu đích; đây là **kiểm tra kiểu**, khác với kiểm tra DA. Ví dụ `yield "hello";` không tương thích với biến `int fee`.
-- `switch` expression phải **exhaustive** (bao phủ mọi trường hợp có thể). Với `String` thường cần `default`; một `enum` đã liệt kê tất cả hằng có thể không cần `default`.
+- The `STANDARD` branch supplies `20`; the `EXPRESS` branch supplies `55` via `yield`.
+- The `default` branch rejects unknown values with `throw`: when this branch runs, the assignment does not complete normally and the print statement afterward does not execute.
+- By the time execution reaches `System.out.println(fee)`, the `switch` expression has produced a result and initialization of `fee` has finished; there is no state where "only some branches assigned `fee`."
+- Branch results must match the target type; that is **type checking**, separate from DA checking. For example, `yield "hello";` is incompatible with `int fee`.
+- A `switch` expression must be **exhaustive** (covering all possible cases). For `String`, `default` is typically needed; an `enum` listing every possible constant does not require `default`.
 
-Trong mã mới, biểu thức `final int fee = switch (...) { ... };` thường dễ đọc và dễ kiểm tra hơn việc khai báo một biến rồi sửa nó ở các nhánh của `switch` statement.
+In new code, `final int fee = switch (...) { ... };` is generally easier to read and verify than declaring a variable before a `switch` statement and mutating it inside branches.
 
-## 3. Biến cục bộ khai báo bên trong nhánh: phải được gán trước `yield`
+## 3. Local variables declared inside a branch: must be assigned before `yield`
 
-Một nhánh `case ... -> { ... }` có thể có nhiều câu lệnh và các biến tạm; `yield` trả giá trị cho toàn bộ `switch` expression bao ngoài. Nếu `yield` đọc một biến tạm, biến đó phải được gán chắc chắn trên mọi đường đi dẫn tới `yield`.
+A `case ... -> { ... }` branch can contain multiple statements and temporary variables; `yield` returns a value to the enclosing `switch` expression. If `yield` reads a temporary variable, that variable must be definitely assigned on every path reaching `yield`.
 
 ```java
 int points = switch (level) {
@@ -79,13 +79,13 @@ int points = switch (level) {
         } else {
             base = 40;
         }
-        yield base + 5; // Hợp lệ: base được gán ở cả hai nhánh if/else.
+        yield base + 5; // Valid: base is assigned in both if/else branches.
     }
     default -> 0;
 };
 ```
 
-Trái lại, đoạn **cố ý sai, không biên dịch được**:
+By contrast, this snippet is **intentionally invalid and does not compile**:
 
 ```java
 int points = switch (level) {
@@ -94,15 +94,15 @@ int points = switch (level) {
         if (promotionActive) {
             base = 50;
         }
-        yield base + 5; // Lỗi: base chưa chắc đã được khởi tạo.
+        yield base + 5; // Error: base might not have been initialized.
     }
     default -> 0;
 };
 ```
 
-Ngay cả khi chạy thực tế `promotionActive` thường là `true`, trình biên dịch vẫn xét đường đi `false`. Có thể sửa bằng `else { base = 40; }`, khởi tạo biến ngay khi khai báo (`int base = 40;`) hoặc đặt `yield` trong mỗi đường đi đã gán giá trị.
+Even if at runtime `promotionActive` is usually `true`, the compiler inspects the `false` path. You can fix it with `else { base = 40; }`, initialize the variable at declaration (`int base = 40;`), or place `yield` inside each path that assigns a value.
 
-**Phạm vi biến:** biến khai báo trong `{ ... }` của một nhánh chỉ dùng được trong khối đó; không thể sử dụng từ nhánh khác hay bên ngoài `switch`. Mỗi khối độc lập có thể đặt tên biến tạm giống nhau mà không đụng độ.
+**Variable scope:** a variable declared inside a branch's `{ ... }` is usable only within that block; it cannot be accessed from another branch or outside the `switch`. Separate blocks can reuse the same temporary variable name without conflict.
 
 ```java
 int score = switch (group) {
@@ -110,14 +110,14 @@ int score = switch (group) {
     case "B" -> { int local = 20; yield local; }
     default -> 0;
 };
-// Không thể dùng 'local' tại đây: biến nằm ngoài phạm vi.
+// Cannot use 'local' here: variable is out of scope.
 ```
 
-## 4. Biến khai báo **trước** `switch`: gán trên các đường đi hoàn thành bình thường
+## 4. Variables declared **before** `switch`: assigned on normally completing paths
 
-Đôi khi một biến bên ngoài phải được xác lập ngay trong các nhánh, chẳng hạn cần sử dụng đồng thời **kết quả của switch** và một thuộc tính bổ sung. Để đọc biến ấy sau `switch`, tất cả đường đi có thể đến điểm đọc phải gán nó.
+Sometimes an outer variable must be set inside the branches—for example, when both the **`switch` result** and an additional attribute are needed together. To read that variable after the `switch`, all paths that can reach the read point must assign it.
 
-Ví dụ hợp lệ với blank `final`:
+Valid example with a blank `final`:
 
 ```java
 final int surcharge;
@@ -135,41 +135,41 @@ final String label = switch (shipping) {
 System.out.println(label + ":" + surcharge);
 ```
 
-Ở đây `surcharge` được gán trên cả hai đường đi **có thể hoàn thành bình thường**. Nhánh `throw` không dẫn đến câu lệnh in nên không bắt buộc phải gán `surcharge`; điều đó khác với một nhánh chỉ `yield` giá trị mà bỏ quên gán biến.
+Here `surcharge` is assigned on both paths **that can complete normally**. The `throw` branch never reaches the print statement, so it is not required to assign `surcharge`; that differs from a branch that yields a value while forgetting to assign the variable.
 
-Đoạn sau **cố ý không biên dịch**:
+The snippet below **intentionally fails to compile**:
 
 ```java
 int surcharge;
 String label = switch (shipping) {
     case "STANDARD" -> { surcharge = 0; yield "standard"; }
-    case "EXPRESS" -> "express"; // Hoàn thành nhưng chưa gán surcharge.
+    case "EXPRESS" -> "express"; // Completes without assigning surcharge.
     default -> throw new IllegalArgumentException("Unsupported shipping");
 };
-System.out.println(surcharge); // Lỗi: surcharge có thể chưa được khởi tạo.
+System.out.println(surcharge); // Error: surcharge might not have been initialized.
 ```
 
-Sửa bằng cách gán `surcharge` ở nhánh `EXPRESS` trước khi `yield`, hoặc thiết kế lại để một `switch` expression tạo hẳn kết quả có cấu trúc (record chứa `label` và `surcharge`), tránh sửa nhiều biến ngoài phạm vi biểu thức.
+Fix it by assigning `surcharge` in the `EXPRESS` branch before `yield`, or redesign so a `switch` expression returns a structured result directly (a record holding `label` and `surcharge`), avoiding mutating multiple outer variables.
 
-**Trường hợp `final`:** mỗi đường thực thi phải gán đúng một lần trước khi đọc. Hai nhánh loại trừ nhau cùng gán một `final` là hợp lệ; gán lại lần thứ hai trên **cùng một đường đi** là lỗi:
+**The `final` case:** every execution path must assign exactly once before reading. Two mutually exclusive branches assigning the same `final` variable is valid; assigning a second time along **the same path** is an error:
 
 ```java
 final int surcharge;
 String label = switch (shipping) {
     case "EXPRESS" -> {
         surcharge = 25;
-        surcharge = 30; // Lỗi biên dịch: biến final đã được gán.
+        surcharge = 30; // Compile error: final variable already assigned.
         yield "express";
     }
     default -> { surcharge = 0; yield "other"; }
 };
 ```
 
-**Giới hạn quan trọng:** không phải chỉ cần mỗi nhánh `case` có một phép gán ở đâu đó. Phải xét **đúng các đường đi thực tế tới chỗ đọc**, kể cả các `if`, `else`, `yield` sớm, `throw`, các lời gọi có thể hoàn thành bình thường và phạm vi biến.
+**Important boundary:** it is not enough for each `case` branch to contain an assignment somewhere. You must trace **every actual path reaching the read**, including `if`, `else`, early `yield`, `throw`, calls that can complete normally, and variable scope.
 
-## 5. Phân biệt `switch` expression với `switch` statement
+## 5. Distinguishing `switch` expressions from `switch` statements
 
-Với switch expression, biến nhận kết quả được khởi tạo bởi **toàn bộ biểu thức** khi biểu thức hoàn thành bình thường:
+With a switch expression, the receiving variable is initialized by **the entire expression** when the expression completes normally:
 
 ```java
 int fee = switch (method) {
@@ -179,7 +179,7 @@ int fee = switch (method) {
 };
 ```
 
-Với switch **statement**, mỗi nhánh thực thi lệnh; nó không tự tạo giá trị. Nếu khai báo `int fee;` ngoài statement, các đường đi có thể đi tiếp phải gán `fee` trước khi đọc:
+With a switch **statement**, each branch executes statements; it does not itself produce a value. If `int fee;` is declared outside the statement, all paths that can fall through afterward must assign `fee` before reading it:
 
 ```java
 int fee;
@@ -188,16 +188,16 @@ switch (method) {
     case "EXPRESS" -> fee = 25;
     default -> throw new IllegalArgumentException("Unsupported method");
 }
-System.out.println(fee); // Hợp lệ: mọi đường đi tiếp đều đã gán.
+System.out.println(fee); // Valid: all continuing paths have assigned fee.
 ```
 
-Nếu bỏ nhánh `default` trong **switch statement thường** trên `String`, trường hợp `method` không khớp `case` nào có thể đi thẳng đến `System.out.println(fee)` mà không gán; Java sẽ báo lỗi DA. Một `default -> { }` rỗng cũng **không** giúp DA. Những switch statement kiểu pattern trong các JDK mới hơn có các quy tắc exhaustive riêng; không suy rộng nhận xét này cho mọi dạng statement.
+If you omit `default` in a **regular switch statement** on `String`, a value of `method` matching no `case` can proceed directly to `System.out.println(fee)` unassigned; Java reports a DA error. An empty `default -> { }` also **does not** satisfy DA. Pattern-based switch statements in newer JDKs have their own exhaustiveness rules; do not generalize this remark to every statement form.
 
-Khác biệt còn ở ký hiệu: nhánh `case ... -> { ... }` của **switch expression** cần `yield` giá trị hoặc kết thúc bằng `throw`; khối của **switch statement** có thể kết thúc bình thường. `yield` không dùng để tạo giá trị cho một switch statement thông thường.
+Syntax also differs: a `case ... -> { ... }` branch in a **switch expression** must `yield` a value or end with `throw`; a **switch statement** block can complete normally. `yield` cannot be used to return a value from a regular switch statement.
 
-## 6. Chương trình Java hoàn chỉnh, kiểm tra được
+## 6. Complete, verifiable Java program
 
-Tạo file `SwitchAssignmentDemo.java` (đúng tên lớp `public`) bằng nội dung sau. Tất cả ví dụ dùng cú pháp có từ Java 14, chạy với JDK 17 trở lên:
+Create `SwitchAssignmentDemo.java` (matching the `public` class name) with the following content. All examples use syntax available since Java 14 and run on JDK 17 or newer:
 
 ```java
 public class SwitchAssignmentDemo {
@@ -268,14 +268,14 @@ public class SwitchAssignmentDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa file:
+Compile and run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 SwitchAssignmentDemo.java
 java SwitchAssignmentDemo
 ```
 
-**Đầu ra chuẩn (stdout):**
+**Standard output (stdout):**
 
 ```text
 standard:30
@@ -286,57 +286,57 @@ express:55
 Unsupported shipping: OVERNIGHT
 ```
 
-Diễn giải: `summary` dùng `final int surcharge` chưa gán, nhưng mỗi nhánh hoàn thành bình thường đều gán trước `yield`; `default` ném ngoại lệ. `classify` cho thấy biến `offset` trong nhánh `case 8` được gán bởi cả hai nhánh `if/else` trước khi đọc. `statementVersion` minh họa biến `fee` ngoài switch statement vẫn DA sau switch. Các số lần lượt là `10 * 3 + 0 = 30`, `10 * 3 + 25 = 55`, `offset = 2`, `offset = 1`, và `fee = 25`.
+Explanation: `summary` uses an unassigned `final int surcharge`, yet every normally completing branch assigns it before `yield`; `default` throws an exception. `classify` shows local variable `offset` inside `case 8` assigned by both `if/else` branches before being read. `statementVersion` illustrates that `fee` outside a switch statement is still definitely assigned after the switch. The values are respectively `10 * 3 + 0 = 30`, `10 * 3 + 25 = 55`, `offset = 2`, `offset = 1`, and `fee = 25`.
 
-## 7. Các lỗi hay gặp và cách xử lý
+## 7. Common errors and how to fix them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `variable x might not have been initialized` tại `yield x;` | Có đường đi trong nhánh chưa gán `x` | Gán trong mọi nhánh `if/else`, hoặc khai báo có giá trị khởi tạo hợp lệ |
-| Cùng lỗi khi đọc biến **sau** switch | Một nhánh vẫn có thể hoàn thành bình thường mà không gán biến | Gán ở mọi đường đi tiếp, hoặc chuyển sang `var value = switch (...) { ... };` |
-| `variable x might already have been assigned` đối với `final` | Có đường đi gán `final` hai lần | Bảo đảm đúng một lần trên mỗi đường đi; không dùng phép gán lặp |
-| `cannot find symbol` với biến tạm | Biến khai báo trong khối một nhánh nhưng sử dụng ngoài phạm vi | Chỉ dùng trong khối, hoặc đưa giá trị ra ngoài thông qua `yield` |
-| `switch expression does not cover all possible input values` | Thiếu nhánh bao phủ selector | Bổ sung `default` khi cần; `enum` có thể liệt kê hết hằng |
-| Nhánh expression không tạo được giá trị | Một đường đi kết thúc khối mà chưa `yield` hoặc `throw` | Cung cấp giá trị/ngoại lệ trên mọi đường đi của khối |
+| `variable x might not have been initialized` at `yield x;` | Some path inside the branch does not assign `x` | Assign in every `if/else` branch, or initialize at declaration |
+| Same error when reading a variable **after** switch | A branch can complete normally without assigning the variable | Assign on every continuing path, or refactor to `var value = switch (...) { ... };` |
+| `variable x might already have been assigned` for `final` | A path assigns the `final` variable twice | Guarantee exactly one assignment per path; avoid repeated assignment |
+| `cannot find symbol` for temporary variable | Variable declared inside one branch block and used out of scope | Use only within the block, or pass the value out via `yield` |
+| `switch expression does not cover all possible input values` | Missing selector coverage | Add `default` as needed; `enum` can enumerate all constants |
+| Expression branch fails to produce a value | A path reaches the end of the block without `yield` or `throw` | Supply a value or throw on every path in the block |
 
-### Ví dụ lỗi không trực tiếp liên quan đến DA nhưng thường bị nhầm
+### Example error not directly caused by DA, though often confused with it
 
 ```java
 int result = switch (mode) {
     case "A" -> {
         int temp = 10;
-        // Có temp, nhưng thiếu yield: switch expression không có kết quả.
+        // temp exists, but yield is missing: the switch expression has no result.
     }
     default -> 20;
 };
 ```
 
-Việc biến `temp` đã được gán **không thay thế** nghĩa vụ tạo ra giá trị cho switch expression. Cần `yield temp;` ở cuối khối. Ngược lại, có `yield` **không đảm bảo** rằng tất cả biến được đọc trong biểu thức `yield` đều DA.
+The fact that `temp` has been assigned **does not replace** the requirement to produce a value for the switch expression. `yield temp;` is needed at the end of the block. Conversely, having `yield` **does not guarantee** that every variable read inside the `yield` expression is definitely assigned.
 
-## 8. Lưu ý về tính đúng đắn và thiết kế
+## 8. Notes on correctness and design
 
-- **Phân biệt biên dịch với kiểm thử runtime.** Trình biên dịch chứng minh DA theo đường đi cú pháp; chạy thành công một bộ dữ liệu không đủ chứng minh mọi biến đã được gán. Dùng test để kiểm tra thêm giá trị tính toán và ngoại lệ.
-- **Kiểu trả về và DA là hai câu hỏi độc lập.** `yield` phải tạo giá trị tương thích với ngữ cảnh kiểu; mọi biến được đọc trong công thức đó vẫn cần DA.
-- **Không dựa vào dữ liệu “không thể xảy ra” để lờ đường đi khác.** Nếu một trạng thái không hợp lệ, `throw` ngoại lệ có nghĩa nghiệp vụ phù hợp. Không gán giá trị ngầm `0` hoặc `null` chỉ để vượt qua kiểm tra DA nếu nó che giấu lỗi.
-- **`throw` làm dừng đường đi hiện tại.** Khi nhánh ném ngoại lệ trước khi gán biến, đoạn mã chỉ chạy sau khi switch hoàn thành bình thường không được thực thi theo đường đi đó. Tuy nhiên vẫn phải xem liệu phần còn lại có đường đi nào đọc biến chưa khởi tạo hay không.
-- **`null` là quy tắc khác với DA.** Trong cú pháp switch của Java 14/JDK 17, selector tham chiếu bằng `null` thường dẫn đến `NullPointerException`; `default` không tự “bắt null”. Với JDK 21+ có thể chủ động xử lý `case null` trong cú pháp hỗ trợ, hoặc kiểm tra `null` trước `switch` như ví dụ.
-- **`enum` mở rộng và exhaustive.** Nếu mọi hằng enum đã được bao phủ, switch expression có thể không cần `default`; việc thêm hằng rồi biên dịch lại buộc xem xét nhánh mới. Mã đã biên dịch riêng cũng phải được kiểm tra tương thích khi enum thay đổi.
-- **Biến không nhất thiết phải nằm ngoài switch.** Nếu một nhánh cần nhiều thuộc tính đi cùng nhau, cân nhắc trả về một đối tượng/record bất biến qua `yield` thay vì đồng thời gán nhiều biến bên ngoài; cách này giảm sự ràng buộc giữa các đường đi.
-- **Tránh gán với tác dụng phụ khó theo dõi.** Một phép gán trong biểu thức `case X -> (outer = value)` có thể hợp lệ, nhưng thường khó đọc hơn một khối `{ outer = value; yield result; }` rõ ràng.
+- **Distinguish compilation from runtime testing.** The compiler proves DA over syntactic control-flow paths; passing a test dataset does not prove every variable is assigned. Use tests in addition to verify computed values and exceptions.
+- **Return type and DA are independent questions.** `yield` must produce a value compatible with the type context; every variable read in that expression must still be DA.
+- **Do not rely on "impossible" runtime data to ignore other paths.** If a state is invalid, `throw` an appropriate domain exception. Do not assign dummy `0` or `null` just to pass DA if it hides bugs.
+- **`throw` terminates the current path.** When a branch throws before assigning a variable, code that runs only after normal completion of the switch is not reached on that path. Still verify whether remaining paths could read an uninitialized variable.
+- **`null` is a separate rule from DA.** In Java 14/JDK 17 switch syntax, a `null` reference selector typically causes `NullPointerException`; `default` does not automatically "catch null." On JDK 21+, `case null` can be handled explicitly where supported, or check `null` before `switch` as shown in the example.
+- **Extended `enum` and exhaustiveness.** If all enum constants are covered, a switch expression may omit `default`; adding a constant and recompiling forces reviewing the new branch. Separately compiled code must also be checked for compatibility when an enum changes.
+- **Variables do not have to live outside the switch.** When a branch produces multiple coupled values, consider returning an immutable object or record via `yield` instead of assigning multiple outer variables; this reduces coupling across paths.
+- **Avoid side-effect assignments that are hard to follow.** An inline assignment such as `case X -> (outer = value)` may compile, yet an explicit block `{ outer = value; yield result; }` is far easier to read.
 
-## 9. Checklist để tự kiểm tra
+## 9. Self-check checklist
 
-1. Biến cục bộ được **đọc** ở vị trí nào? Có nhánh `if/else`, `case`, `yield` sớm nào dẫn đến đó mà không gán?
-2. Biến `final` chưa khởi tạo có được gán **đúng một lần** trên mọi đường đi dẫn đến chỗ đọc?
-3. `switch` expression có bao phủ mọi selector và mỗi nhánh hợp lệ có trả giá trị (`-> expression`/`yield`) hoặc ném ngoại lệ?
-4. Giá trị của các nhánh có đúng kiểu đích không? Đừng nhầm lỗi kiểu với lỗi DA.
-5. Biến khai báo **trong** khối nhánh có bị dùng ngoài phạm vi của nó?
-6. Biến được sử dụng sau switch statement có được gán trên tất cả đường đi hoàn thành bình thường?
-7. Có test cho nhánh thường, nhánh điều kiện, nhánh `default`/`throw`, đầu vào `null` (nếu thuộc miền đầu vào) và dữ liệu ranh giới không?
+1. Where is the local variable **read**? Could any `if/else`, `case`, or early `yield` path reach that read without assigning it?
+2. Is every blank `final` variable assigned **exactly once** on every path reaching a read?
+3. Does the `switch` expression cover all selectors, and does every valid branch return a value (`-> expression`/`yield`) or throw an exception?
+4. Do branch values match the target type? Do not confuse a type error with a DA error.
+5. Is any variable declared **inside** a branch block used outside its scope?
+6. Is any variable read after a switch statement assigned on all normally completing paths?
+7. Are there tests for normal branches, conditional branches, `default`/`throw`, `null` inputs (if in the input domain), and boundary values?
 
-## Tài liệu chính thức
+## Official documentation
 
 - Oracle, *Switch Expressions* (Java 14): https://docs.oracle.com/en/java/javase/14/language/switch-expressions.html
 - Oracle Dev.java, *Branching with Switch Expressions*: https://dev.java/learn/branching-with-switch-expressions/
-- Java Language Specification, chương 16 *Definite Assignment* (bao gồm quy tắc dành cho switch expression): https://docs.oracle.com/javase/specs/jls/se25/html/jls-16.html
-- Java Language Specification, chương 15 về switch expression: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28
+- Java Language Specification, Chapter 16 *Definite Assignment* (including rules for switch expressions): https://docs.oracle.com/javase/specs/jls/se25/html/jls-16.html
+- Java Language Specification, Chapter 15 on switch expressions: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28

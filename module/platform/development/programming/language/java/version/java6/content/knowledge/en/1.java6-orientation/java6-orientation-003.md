@@ -1,99 +1,99 @@
-# Phân biệt hợp đồng API với chi tiết triển khai của từng JDK
+# Distinguishing API Contracts from JDK-Specific Implementation Details
 
-## 1. Chương trình dựa vào điều được bảo đảm hay điều tình cờ quan sát được?
+## 1. Does the Program Rely on Guaranteed Behavior or Accidental Observation?
 
-Khi học một API Java, ta có thể tìm thấy ba loại thông tin:
+When learning a Java API, we can encounter three kinds of information:
 
-1. Tài liệu nói thao tác **phải có hành vi gì**.
-2. Mã nguồn JDK cho thấy một bản triển khai **đang làm bằng cách nào**.
-3. Một lần chạy cho thấy **trên môi trường này đã xảy ra điều gì**.
+1. Documentation stating what behavior the operation **must have**.
+2. JDK source code showing **how** one implementation currently does it.
+3. A single run showing **what happened on this environment**.
 
-Ba loại thông tin đều có ích, nhưng không có cùng phạm vi bảo đảm.
+All three kinds of information are useful, but they do not carry the same scope of guarantee.
 
-Ví dụ, một danh sách được tài liệu hứa giữ thứ tự phần tử là một hợp đồng ta có thể dùng để viết chương trình. Tên lớp private mà một factory chọn để tạo danh sách thường không phải hợp đồng mà ứng dụng được phép phụ thuộc.
+For example, a list promised by documentation to preserve element order is a contract we can rely on when writing a program. The private class name a factory chooses when creating a list is usually not a contract an application is allowed to depend on.
 
-Câu hỏi thực dụng khi đọc tài liệu hoặc source là:
+The practical question when reading docs or source is:
 
-> Nếu đổi bản cập nhật JDK, nhà cung cấp hoặc cấu hình runtime, điều nào chương trình vẫn có quyền yêu cầu phải đúng?
+> If we change the JDK update, vendor, or runtime configuration, what does the program still have the right to require to remain true?
 
-Bài này dùng ví dụ trên Java hiện đại để minh họa nguyên tắc vẫn áp dụng hiện nay. Tên module Java 6 không có nghĩa phải chạy runtime cũ hay dựa vào tài liệu lịch sử khi hợp đồng hiện tại đã khác.
+This lesson uses examples on modern Java to illustrate principles that still apply today. The module name Java 6 does not mean running an old runtime or relying on historical docs when the current contract differs.
 
-## 2. Hợp đồng API bao gồm những gì?
+## 2. What Does an API Contract Include?
 
-Hợp đồng API không chỉ là tên phương thức và kiểu trả về. Nó có thể quy định:
+An API contract is more than method names and return types. It can specify:
 
-- Điều kiện đầu vào và trách nhiệm của nơi gọi.
-- Kết quả, thứ tự và tác động lên đối tượng.
-- Ngoại lệ khi vi phạm điều kiện.
-- Khả năng sửa đổi hoặc quan hệ giữa view và dữ liệu gốc.
-- Quy tắc null, identity, equality.
-- Yêu cầu đồng thời và khả kiến bộ nhớ.
-- Đặc tính hiệu năng khi tài liệu có nêu rõ.
-- Hành vi của phương thức mặc định hoặc điểm mở rộng cho lớp con.
+- Input conditions and caller responsibilities.
+- Results, ordering, and effects on objects.
+- Exceptions when conditions are violated.
+- Mutability or the relationship between a view and backing data.
+- Null, identity, and equality rules.
+- Concurrency and memory visibility requirements.
+- Performance characteristics when explicitly stated in docs.
+- Behavior of default methods or extension points for subclasses.
 
-Hợp đồng cũng có thể cố ý để mở một phần: “không bảo đảm thứ tự”, “thao tác tùy chọn”, “best effort” hoặc “có thể dùng lại đối tượng”. Những chỗ để mở là một phần quan trọng của điều cần học.
+Contracts can also deliberately leave parts open: "no ordering guarantee," "optional operation," "best effort," or "may reuse objects." Those open parts are an important part of what to learn.
 
-Không được biến việc “chưa bị lỗi trong vài lần chạy” thành một điều kiện được bảo đảm mà tài liệu chưa hứa.
+Do not turn "hasn't failed in a few runs" into a guaranteed condition that the documentation never promised.
 
-## 3. Chi tiết triển khai thường là những thông tin nào?
+## 3. What Information Is Typically an Implementation Detail?
 
-| Thông tin | Cách phân loại |
+| Information | Classification |
 | --- | --- |
-| Kết quả và ngoại lệ được tài liệu quy định | Hợp đồng API |
-| Một thuật toán bắt buộc ổn định theo tài liệu | Thuộc tính được bảo đảm |
-| Mảng nội bộ tăng theo đúng một tỉ lệ cụ thể | Chi tiết triển khai nếu không được API quy định |
-| Tên lớp private được một factory trả về | Thường là chi tiết nội bộ |
-| Kích thước đối tượng trong một cấu hình JVM | Kết quả phụ thuộc triển khai/cấu hình |
-| Tác vụ được thread nào thực hiện khi API không hứa | Không được tự suy thành hợp đồng |
-| Thứ tự HashMap tình cờ in ra trên một bộ dữ liệu | Quan sát, không phải thứ tự được bảo đảm |
-| Thời gian một phép gọi trong một lần benchmark | Số đo của môi trường và phương pháp đó |
+| Results and exceptions specified by docs | API contract |
+| An algorithm required to be stable by docs | Guaranteed property |
+| Internal array growing by an exact specific ratio | Implementation detail unless specified by API |
+| Private class name returned by a factory | Usually internal detail |
+| Object size under a specific JVM configuration | Implementation/configuration-dependent result |
+| Which thread runs a task when API makes no promise | Must not be assumed as a contract |
+| HashMap order observed on one dataset | Observation, not a guaranteed order |
+| Duration of one call in a single benchmark run | Measurement of that environment and methodology |
 
-Một điểm dễ sai: **hiệu năng không phải lúc nào cũng chỉ là chi tiết triển khai**. Nếu Javadoc quy định độ phức tạp, đó là thông tin công khai cần xét. Phần để mở có thể là hệ số, cách cấp phát hoặc thuật toán cụ thể, không phải toàn bộ đặc tính.
+An easy trap: **performance is not always just an implementation detail**. If Javadoc specifies complexity, that is public information to consider. What remains open may be constant factors, allocation strategy, or the specific algorithm, rather than the entire characteristic.
 
-Tương tự, một tài liệu dành cho một provider cụ thể có thể cam kết hành vi bổ sung của provider ấy. Đó là hợp đồng có phạm vi hẹp hơn, không tự trở thành bảo đảm cho mọi JDK/provider.
+Similarly, documentation for a specific provider may commit to additional behavior of that provider. That is a narrower-scoped contract, not automatically a guarantee across all JDKs/providers.
 
-## 4. Ví dụ ArrayList: biết đặc tính, không đóng đinh chính sách tăng mảng
+## 4. ArrayList Example: Know the Guarantees, Do Not Hardcode Array Growth Policy
 
-Tài liệu `ArrayList` mô tả các thao tác như `get()`, `set()` có thời gian hằng và `add()` có chi phí thời gian hằng khấu hao. Nó cũng nói chi tiết chính sách tăng capacity không được quy định vượt quá yêu cầu chi phí khấu hao đó. Xem [ArrayList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayList.html).
+`ArrayList` documentation describes operations like `get()` and `set()` as constant time and `add()` as amortized constant time. It also states that the details of the capacity growth policy are not specified beyond the amortized constant time requirement. See [ArrayList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayList.html).
 
-Vì vậy:
+Therefore:
 
-- Có thể dùng đặc tính công khai đó khi phân tích lựa chọn cấu trúc dữ liệu.
-- Không coi mọi lần add đều có cùng độ trễ.
-- Không viết logic ứng dụng dựa vào một công thức tăng mảng đọc được trong source của một bản JDK.
-- Nếu muốn chuẩn bị dung lượng, dùng API công khai như constructor có capacity hoặc `ensureCapacity()`.
+- You can use that public characteristic when analyzing data structure choices.
+- Do not assume every `add` call has the exact same latency.
+- Do not write application logic relying on an array growth formula read from one JDK's source.
+- If you want to preallocate capacity, use public APIs such as the capacity constructor or `ensureCapacity()`.
 
-Quan sát một lần resize lớn không mâu thuẫn với thời gian hằng **khấu hao**. Khái niệm khấu hao nói về tổng chi phí trên một chuỗi thao tác, không hứa độ trễ giống nhau cho từng lần.
+Observing one large resize does not contradict **amortized** constant time. Amortization refers to total cost over a sequence of operations, not identical latency per individual call.
 
-Một test kiểm tra đúng hệ số tăng mảng private có thể hỏng khi JDK thay đổi cách tối ưu dù hành vi công khai vẫn đúng. Test như vậy chỉ phù hợp nếu mục tiêu là kiểm chứng chính bản triển khai đó, không phải kiểm chứng nghiệp vụ của ứng dụng.
+A test checking an exact private array growth factor may break when the JDK changes its optimization even though public behavior remains correct. Such a test is only appropriate if the goal is verifying that specific implementation, not application business logic.
 
-## 5. Ví dụ sắp xếp: ổn định có thể là hợp đồng, thuật toán có thể thay đổi
+## 5. Sorting Example: Stability Can Be a Contract While the Algorithm Changes
 
-Với các thuật toán đa hình trong `Collections`, tài liệu phân biệt mô tả triển khai với điều kiện hành vi. Ví dụ, `sort` phải giữ tính ổn định, nhưng không bắt buộc mọi bản triển khai dùng cùng một thuật toán nội bộ. Xem [Collections](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html).
+For polymorphic algorithms in `Collections`, documentation separates implementation description from behavioral requirements. For example, `sort` must be stable, yet does not require every implementation to use the same internal algorithm. See [Collections](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html).
 
-“Tính ổn định” ở đây nghĩa là những phần tử được comparator coi là bằng nhau giữ thứ tự tương đối ban đầu sau khi sắp xếp.
+"Stability" here means elements considered equal by the comparator retain their original relative order after sorting.
 
-Ví dụ:
+Example:
 
 ```text
-Đầu vào:
+Input:
 first  : priority 1
 second : priority 1
 third  : priority 0
 
-Sắp theo priority tăng dần:
+Sorted by ascending priority:
 third, first, second
 ```
 
-Việc `first` vẫn đứng trước `second` dựa vào hợp đồng ổn định. Tên thuật toán, cách chia đoạn hay ngưỡng xử lý nội bộ không cần được ứng dụng biết để đạt mục tiêu đó.
+That `first` remains before `second` relies on the stability contract. The algorithm name, run-splitting approach, or internal thresholds do not need to be known by the application to achieve that goal.
 
-Đừng mở rộng bảo đảm này sang mọi hàm sắp xếp, mọi kiểu dữ liệu hoặc một thuật toán khác chỉ vì tên đều có chữ “sort”. Phải đọc đúng phương thức và overload đang dùng.
+Do not extend this guarantee to every sorting method, every data type, or a different algorithm just because the name contains "sort". Read the exact method and overload being used.
 
-## 6. Chương trình chạy được: view, bản sao và hành vi được bảo đảm
+## 6. Runnable Program: Views, Copies, and Guaranteed Behavior
 
-Ví dụ dưới đây dùng public API, không truy cập trường private hay ép kết quả factory về một lớp nội bộ.
+The example below uses public APIs without accessing private fields or casting factory results to an internal class.
 
-Lưu thành `ApiContractDemo.java`:
+Save as `ApiContractDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -149,7 +149,7 @@ public class ApiContractDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```shell
 javac --release 17 -encoding UTF-8 ApiContractDemo.java
@@ -167,154 +167,154 @@ stableSort=[third, first, second]
 sortedKeys=[a, m, z]
 ```
 
-Các dòng output cố định ở đây dựa vào hợp đồng API đã chọn, không phụ thuộc thứ tự nội bộ của HashMap.
+The fixed output lines here rely on the chosen API contracts, not HashMap's internal ordering.
 
-### View không cho sửa khác bản sao không cho sửa
+### Unmodifiable Views Differ from Unmodifiable Copies
 
-`Collections.unmodifiableList(backing)` tạo một view không cho sửa qua view nhưng vẫn đọc từ danh sách gốc. Vì vậy đổi phần tử trong `backing` được phản ánh khi đọc view.
+`Collections.unmodifiableList(backing)` creates a view that disallows modification through the view while still reading from the backing list. Thus changing an element in `backing` is reflected when reading the view.
 
-`List.copyOf(backing)` tạo một danh sách không cho sửa, với các phần tử theo thứ tự nguồn; thay đổi cấu trúc/thay phần tử của nguồn về sau không phản ánh vào bản sao đó. Tài liệu cũng quy định những đặc điểm như không chấp nhận phần tử null và không cho giả định identity của đối tượng trả về. Xem [List.copyOf và Unmodifiable Lists](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
+`List.copyOf(backing)` creates an unmodifiable list with elements in the source order; subsequent structural or element changes to the source are not reflected in that copy. Documentation also specifies characteristics such as disallowing null elements and making no identity guarantees for the returned object. See [List.copyOf and Unmodifiable Lists](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
 
-Đây đều là sao chép/giữ tham chiếu phần tử theo hợp đồng của collection, không phải deep copy mọi object. Ví dụ dùng String là phần tử bất biến nên dễ thấy ranh giới. Nếu phần tử là đối tượng mutable, sửa chính đối tượng đó có thể được nhìn thấy từ nhiều danh sách chứa cùng tham chiếu.
+Both copy/hold element references according to the collection contract rather than deep-copying every object. The example uses immutable `String` elements so the boundary is easy to see. If elements are mutable objects, mutating such an object itself can be observed from multiple lists holding the same reference.
 
-### Muốn danh sách có thể sửa thì tạo theo API phù hợp
+### When You Want a Mutable List, Create One via the Right API
 
-`new ArrayList<>(copy)` tạo một danh sách mới có thể thêm phần tử. Không cần biết lớp mà `List.copyOf()` đang dùng.
+`new ArrayList<>(copy)` creates a new list that can have elements added. There is no need to know which class `List.copyOf()` uses.
 
-Điều nên viết là “tôi cần một ArrayList có nội dung này”, không phải ép một kết quả chỉ được hứa là List thành ArrayList và hy vọng bản JDK hiện tại trả đúng lớp đó.
+What you should write is "I need an ArrayList with these contents," not cast a result only promised to be a List to ArrayList and hope the current JDK returns that exact class.
 
-### Chủ động xác định thứ tự key
+### Explicitly Determine Key Order
 
-HashMap không hứa một thứ tự duyệt ổn định; tài liệu nói rõ không bảo đảm thứ tự không đổi theo thời gian. Xem [HashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/HashMap.html).
+HashMap does not promise a stable iteration order; documentation states it makes no guarantee that order will remain constant over time. See [HashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/HashMap.html).
 
-Mẫu sao chép key ra list rồi sắp xếp, nên `sortedKeys=[a, m, z]` được giải thích bởi phép sort. Nó không lấy thứ tự tình cờ của HashMap làm định dạng báo cáo.
+The snippet copies keys into a list and sorts them, so `sortedKeys=[a, m, z]` is explained by the sort operation. It does not treat HashMap's incidental order as a report format.
 
-Nếu nghiệp vụ cần thứ tự chèn hoặc thứ tự key ngay trong cấu trúc map, phải chọn cấu trúc có hợp đồng thứ tự tương ứng.
+If business logic requires insertion order or key order directly in the map structure, choose a structure with the corresponding ordering contract.
 
-## 7. Quan sát tên lớp để chẩn đoán, không dùng làm nhánh nghiệp vụ
+## 7. Observe Class Names for Diagnosis, Not for Business Branching
 
-Chạy thêm:
+Run additionally:
 
 ```shell
 java ApiContractDemo --observe
 ```
 
-Sau các dòng trên, một lần chạy trên JDK 24 còn in:
+After the lines above, a run on JDK 24 also prints:
 
 ```text
 observedCopyClass=java.util.ImmutableCollections$List12
 ```
 
-Đây là quan sát về đối tượng được bản runtime đó chọn cho dữ liệu mẫu. Không yêu cầu máy khác hoặc bản cập nhật khác phải in cùng tên.
+This is an observation about the object selected by that runtime for the sample data. Do not require another machine or update to print the same name.
 
-Sai lầm về ý tưởng:
+Conceptual mistake:
 
 ```java
 if (result.getClass().getName().equals("some.internal.ListClass")) {
-    // Suy ra mot hanh vi nghiep vu tu ten lop noi bo.
+    // Infer business behavior from an internal class name.
 }
 ```
 
-Đoạn trên minh họa cách không nên phụ thuộc, không phải một kiểm tra khả năng tương thích. Một lớp nội bộ khác vẫn có thể đáp ứng toàn bộ hợp đồng List.
+The snippet illustrates a dependency you should avoid, not a compatibility check. Another internal class can still satisfy the entire List contract.
 
-Tên lớp, source và bytecode có ích khi điều tra một lỗi hoặc hiệu năng. Nếu bài toán phải phụ thuộc một đặc điểm riêng của runtime, cần ghi rõ điều kiện triển khai, cô lập phần phụ thuộc và kiểm tra nó trong môi trường mục tiêu. Không quảng bá kết quả đó như một quy tắc của Java nói chung.
+Class names, source code, and bytecode are useful when investigating a bug or performance issue. If a problem must rely on a runtime-specific characteristic, document the deployment condition, isolate the dependency, and test it in the target environment. Do not promote that finding as a general Java rule.
 
-## 8. Cách đọc Javadoc để không trộn các loại thông tin
+## 8. How to Read Javadoc Without Mixing Information Types
 
-Khi mở một API, nên xem theo thứ tự:
+When opening an API page, read in order:
 
-1. Mô tả lớp/interface và các điều kiện chung.
-2. Mô tả đúng phương thức/overload.
-3. Tham số, giá trị trả về, ngoại lệ và điều kiện trước/sau.
-4. Hợp đồng được kế thừa từ interface hoặc lớp cha.
-5. Các phần ghi chú và yêu cầu triển khai, chú ý phạm vi.
-6. Mới xem source của đúng bản JDK để giải thích cách nó thực hiện.
+1. Class/interface description and general conditions.
+2. Exact method/overload description.
+3. Parameters, return values, exceptions, and preconditions/postconditions.
+4. Contracts inherited from interfaces or superclasses.
+5. Notes and implementation requirements sections, paying attention to scope.
+6. Only then check the source of the exact JDK version to explain how it executes.
 
-Các tiêu đề thường gặp:
+Common section headings:
 
-| Tiêu đề | Cách đọc |
+| Heading | How to Read |
 | --- | --- |
-| API Note | Giải thích cách dùng, ví dụ hoặc bối cảnh; không tự biến mọi gợi ý thành một bảo đảm mới |
-| Implementation Requirements | Yêu cầu/cách hoạt động được tài liệu nêu cho phần triển khai tương ứng; phải đọc đúng phạm vi, nhất là default method và kế thừa |
-| Implementation Note | Thông tin về cách triển khai; không mặc định là ràng buộc cho mọi triển khai thay thế |
-| Since | Phiên bản API xuất hiện; không chứng minh mọi chi tiết triển khai đã bất biến từ đó |
-| Deprecated | Cần đọc lý do và hướng thay thế; không đồng nghĩa phương thức đã bị xóa ngay |
+| API Note | Explains usage, examples, or context; does not turn every suggestion into a new guarantee |
+| Implementation Requirements | Documented requirements/behavior for the corresponding implementation; read exact scope, especially default methods and inheritance |
+| Implementation Note | Information about the implementation; not implicitly binding on alternative implementations |
+| Since | API version of introduction; does not prove all implementation details stayed unchanged since then |
+| Deprecated | Read the reason and replacement guidance; does not mean the method was removed immediately |
 
-Không gộp “Implementation Requirements” vào loại có thể bỏ qua. Ví dụ, `Collection.removeIf()` có mô tả công khai cho cách default implementation duyệt và xóa qua iterator; một lớp override có thể thực hiện theo cách phù hợp với lớp đó nhưng vẫn phải giữ hợp đồng cần có. Xem [Collection.removeIf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collection.html#removeIf(java.util.function.Predicate)).
+Do not lump "Implementation Requirements" into things that can be skipped. For example, `Collection.removeIf()` has a public description for how the default implementation traverses and removes via iterator; an overriding class may implement it in a way suited to that class while still upholding the required contract. See [Collection.removeIf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collection.html#removeIf(java.util.function.Predicate)).
 
-Nếu method chỉ được khai báo lại với mô tả ngắn, cần xem phần `Specified by`, `Overrides` và hợp đồng ở type cha. Không tìm một câu riêng lẻ rồi bỏ các điều kiện chung ở đầu trang.
+If a method is only redeclared with a brief summary, check `Specified by`, `Overrides`, and parent-type contracts. Do not pick out an isolated sentence while ignoring general conditions at the top of the page.
 
-## 9. Không có bảo đảm cũng là một thông tin cần sử dụng đúng
+## 9. Lack of Guarantee Is Also Information to Use Properly
 
-Một số API nói rõ giới hạn:
+Some APIs state limitations explicitly:
 
-- Thao tác có thể là tùy chọn và có thể ném UnsupportedOperationException.
-- Một triển khai không chấp nhận null.
-- Hành vi phát hiện sửa đồng thời chỉ là best effort.
-- Không bảo đảm thứ tự hoặc identity.
-- Một giá trị tổng hợp không phải snapshot nguyên tử.
+- Operations may be optional and throw UnsupportedOperationException.
+- An implementation does not allow null.
+- Concurrent modification detection is best effort only.
+- No guarantee of ordering or identity.
+- An aggregate value is not an atomic snapshot.
 
-Ví dụ, tài liệu ArrayList nói cơ chế fail-fast không thể được bảo đảm trong mọi sửa đổi đồng thời không được đồng bộ. Không dùng việc “chắc chắn sẽ ném ConcurrentModificationException” như cơ chế bảo đảm tính đúng đắn cho chương trình nhiều luồng.
+For example, ArrayList documentation states that fail-fast behavior cannot be guaranteed in the presence of unsynchronized concurrent modification. Do not use "it will definitely throw ConcurrentModificationException" as a correctness guarantee for multithreaded programs.
 
-Một thuật toán gọi vào API ngoài miền được bảo đảm không được cứu chỉ vì source hiện tại tình cờ xử lý trường hợp đó theo ý muốn.
+An algorithm calling an API outside its guaranteed domain is not redeemed just because current source happens to handle that case as desired.
 
-Mặt khác, cũng không cần né mọi chi tiết được tài liệu công khai. Nếu một lớp cụ thể như ArrayList cam kết đặc tính riêng, ứng dụng có thể dựa vào đặc tính đó khi đã chọn lớp ấy; chỉ không suy rộng nó thành hợp đồng của mọi List.
+On the other hand, there is no need to avoid every publicly documented detail. If a concrete class such as ArrayList commits to specific properties, an application may rely on them once it chooses that class; just do not generalize them into a contract for every List.
 
-## 10. Đổi JDK cần kiểm tra những lớp tương thích nào?
+## 10. Which Compatibility Layers Need Checking When Changing JDKs?
 
-Khi chuyển bản/runtime, có thể tách câu hỏi:
+When switching versions/runtimes, break down the questions:
 
-| Khía cạnh | Điều cần xác minh |
+| Aspect | What to Verify |
 | --- | --- |
-| Mã nguồn | API/ngôn ngữ đang dùng có trong mức hỗ trợ mục tiêu không? |
-| Class file | Runtime mục tiêu có chạy được output đã biên dịch không? |
-| Hành vi API | Các tiền điều kiện và bảo đảm mà ứng dụng dựa vào có đúng không? |
-| Cấu hình/provider | Đặc điểm nào được chọn hoặc thay đổi bởi cấu hình triển khai? |
-| Hiệu năng | Thông lượng, độ trễ, bộ nhớ và khởi động thay đổi ra sao? |
-| Phụ thuộc nội bộ | Có ép lớp, reflection hoặc tên lớp private nào bị đóng đinh không? |
+| Source code | Are used APIs/language features within target support level? |
+| Class files | Can the target runtime execute the compiled output? |
+| API behavior | Do the preconditions and guarantees the app relies on hold? |
+| Config/providers | Which properties are selected or altered by deployment configuration? |
+| Performance | How do throughput, latency, memory, and startup change? |
+| Internal dependencies | Are any casts, reflection, or private class names hardcoded? |
 
-Tương thích hành vi không tự đồng nghĩa hiệu năng không đổi. Hai triển khai có thể cùng trả kết quả đúng nhưng khác phân bổ bộ nhớ hoặc thời gian chạy.
+Behavioral compatibility does not automatically mean unchanged performance. Two implementations can return identical results while differing in memory allocation or execution time.
 
-Ngược lại, một thay đổi số đo không tự chứng minh runtime vi phạm API. Cần kiểm tra liệu đặc tính đó có được hứa hay chỉ là một quan sát của lần triển khai trước.
+Conversely, a change in metrics does not prove the runtime violated the API. Check whether that characteristic was promised or was merely an observation of the prior deployment.
 
-Dùng đúng tài liệu cho baseline cần hỗ trợ. Ví dụ chương trình trong bài biên dịch với `--release 17`; việc nó nằm trong nội dung định hướng Java 6 không làm `List.copyOf()`, record hay Stream.toList() xuất hiện trên JDK 6.
+Use the right documentation for the supported baseline. For example, the program in this lesson compiles with `--release 17`; being in Java 6 orientation material does not make `List.copyOf()`, records, or `Stream.toList()` exist on JDK 6.
 
-## 11. Viết kiểm tra dựa vào hợp đồng
+## 11. Writing Contract-Based Checks
 
-Các kiểm tra phù hợp cho ví dụ:
+Appropriate checks for the example:
 
-- View phản ánh sự thay đổi nguồn theo hợp đồng backing view.
-- Bản sao giữ thứ tự và phần tử nguồn tại lúc copy, không đổi vì nguồn bị thay phần tử về sau.
-- Thao tác thêm qua danh sách không cho sửa bị từ chối.
-- Thứ tự tương đối của hai Entry cùng priority được giữ sau sort ổn định.
-- Báo cáo key có thứ tự vì chương trình chủ động sort.
+- The view reflects source changes per the backing-view contract.
+- The copy preserves source order and elements at copy time, unaffected by subsequent element changes to the source.
+- Adding through an unmodifiable list is rejected.
+- Relative order of two Entries with equal priority is preserved after stable sort.
+- Key reporting is ordered because the program explicitly sorts.
 
-Các điều không nên cố định như yêu cầu nghiệp vụ:
+Things you should not fix as business requirements:
 
-- Tên lớp nội bộ của copy.
-- Số lượng cấp phát chính xác.
-- Dung lượng mảng private sau mỗi lần add.
-- Thứ tự HashMap khi chưa có bảo đảm tương ứng.
-- Thời gian một lời gọi trên máy phát triển.
+- Internal class name of the copy.
+- Exact allocation counts.
+- Private array capacity after each add.
+- HashMap order when no guarantee applies.
+- Latency of a single call on a developer machine.
 
-Chạy qua nhiều JDK/vendor giúp phát hiện phụ thuộc vô tình, nhưng không biến một loạt quan sát giống nhau thành lời hứa của đặc tả. Bằng chứng thực thi và đọc hợp đồng bổ sung cho nhau.
+Running across multiple JDKs/vendors helps uncover accidental dependencies, but does not turn a series of similar observations into a specification promise. Execution evidence and reading contracts complement each other.
 
-Khi cần ghi một nhận định trong tài liệu kỹ thuật, có thể dùng cách viết rõ phạm vi:
+When recording a finding in technical documentation, you can write with clear scope:
 
 ```text
-Bảo đảm API: ...
-Điều kiện áp dụng: ...
-Quan sát trên runtime/version/cấu hình cụ thể: ...
-Ứng dụng có phụ thuộc quan sát đó không: ...
+API guarantee: ...
+Applicable conditions: ...
+Observed on specific runtime/version/config: ...
+Does the application depend on that observation: ...
 ```
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Một phương thức trả List không cho sửa. Vì sao không được ép nó về ArrayList để thêm phần tử? Hãy tạo một bản có thể sửa bằng public API.
-2. HashMap hiện in key theo thứ tự tăng dần với vài số nguyên. Hãy giải thích vì sao test yêu cầu thứ tự đó vẫn sai hợp đồng.
-3. Một tài liệu nói “sort phải ổn định”, source hiện tại dùng thuật toán X. Phần nào cần giữ khi implementation thay thuật toán?
-4. Một lớp override default method có Implementation Requirements. Cần đọc những hợp đồng nào trước khi cho rằng có thể thay tùy ý?
-5. Với view và copy trong chương trình, hãy thay phần tử String bằng một object mutable. Tại sao không thể gọi copy nông là deep immutable?
-6. Ghi lại tên lớp trả về ở hai môi trường khác nhau nếu có. Chúng khác nhau có đủ để kết luận một bên lỗi không?
+1. A method returns an unmodifiable List. Why shouldn't you cast it to ArrayList to add elements? Create a mutable version using public APIs.
+2. HashMap currently prints keys in ascending order for a few integers. Explain why a test asserting that order still violates the contract.
+3. Documentation states "sort must be stable," while current source uses algorithm X. What must be preserved if the implementation changes algorithms?
+4. A class overrides a default method that has Implementation Requirements. Which contracts must be read before assuming it can be replaced arbitrarily?
+5. With view and copy in the program, replace `String` elements with a mutable object. Why can't a shallow copy be called deeply immutable?
+6. Record the returned class name on two different environments if available. Are differing names enough to conclude one side is buggy?
 
-Thói quen cần hình thành là tách **điều API hứa**, **điều triển khai chọn** và **điều phép thử quan sát**. Nhờ vậy, mã dựa vào phần đúng để có khả năng chuyển môi trường, còn source và công cụ chẩn đoán được dùng để giải thích từng JDK cụ thể.
+The habit to build is separating **what the API promises**, **what an implementation chooses**, and **what a test observes**. That way, code depends on the right layer for portability across environments, while source code and diagnostics serve to explain specific JDKs.

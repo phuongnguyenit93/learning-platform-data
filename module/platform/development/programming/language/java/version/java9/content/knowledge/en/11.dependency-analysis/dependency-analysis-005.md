@@ -1,53 +1,53 @@
-# Gợi ý descriptor qua --generate-module-info
+# Suggesting Descriptors via --generate-module-info
 
-## 1. Mục tiêu
+## 1. Goal
 
-Khi chuyển một thư viện JAR truyền thống sang Java Platform Module System (JPMS), việc viết module-info.java thủ công có thể mất thời gian vì cần xác định dependency và package API. Công cụ jdeps trong JDK có tùy chọn --generate-module-info để phân tích JAR và tạo một module descriptor gợi ý.
+When migrating a traditional JAR library to the Java Platform Module System (JPMS), writing `module-info.java` manually can take time because you need to identify dependencies and API packages. The `jdeps` tool in the JDK provides the `--generate-module-info` option to analyze a JAR and generate a suggested module descriptor.
 
-Lệnh này hữu ích trong giai đoạn khảo sát và chuyển đổi thư viện:
+This command is useful during the exploration and library migration phase:
 
-- Phân tích bytecode để tìm phụ thuộc tới package và module khác.
-- Xác định các module JDK mà thư viện cần.
-- Đề xuất các chỉ thị requires và exports trong module-info.java.
-- Tạo file descriptor trong thư mục đầu ra để lập trình viên kiểm tra, chỉnh sửa và biên dịch.
+- Analyzes bytecode to find dependencies on other packages and modules.
+- Identifies the JDK modules required by the library.
+- Proposes `requires` and `exports` directives in `module-info.java`.
+- Creates the descriptor file in an output directory for developers to inspect, edit, and compile.
 
-Kết quả là một bản nháp module-info.java. jdeps không tự biến JAR đầu vào thành modular JAR và không thể suy ra đầy đủ mọi yêu cầu runtime của thư viện. Descriptor được sinh ra phải được review, kiểm thử và điều chỉnh trước khi phát hành.
+The output is a draft `module-info.java`. `jdeps` does not automatically turn the input JAR into a modular JAR and cannot infer every runtime requirement of the library. The generated descriptor must be reviewed, tested, and adjusted before release.
 
-## 2. jdeps và vai trò trong quá trình modular hóa
+## 2. jdeps and Its Role in Modularization
 
-jdeps là công cụ phân tích dependency đi kèm JDK. Nó đọc class file, thư mục class và JAR để xác định quan hệ phụ thuộc ở mức package, class hoặc module.
+`jdeps` is the dependency analysis tool included with the JDK. It reads class files, class directories, and JARs to determine dependency relationships at the package, class, or module level.
 
-Một số tùy chọn thường dùng:
+Commonly used options:
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 |---|---|
-| -s hoặc -summary | In dependency summary theo archive |
-| --list-deps | Liệt kê các module phụ thuộc |
-| --list-reduced-deps | Liệt kê dependency graph đã rút gọn |
-| --print-module-deps | In danh sách module phân tách bằng dấu phẩy, hữu ích với jlink |
-| --generate-module-info DIR | Sinh module-info.java cho các JAR đầu vào |
-| --generate-open-module DIR | Sinh descriptor dạng open module |
-| --check MODULE | Kiểm tra descriptor và dependency của module |
-| --jdk-internals | Tìm tham chiếu tới API nội bộ của JDK |
-| --missing-deps | Tìm dependency không resolve được |
+| `-s` or `-summary` | Prints dependency summary by archive |
+| `--list-deps` | Lists dependent modules |
+| `--list-reduced-deps` | Lists the reduced dependency graph |
+| `--print-module-deps` | Prints a comma-separated list of modules, useful with `jlink` |
+| `--generate-module-info DIR` | Generates `module-info.java` for input JARs |
+| `--generate-open-module DIR` | Generates an `open module` descriptor |
+| `--check MODULE` | Checks a module's descriptor and dependencies |
+| `--jdk-internals` | Finds references to JDK internal APIs |
+| `--missing-deps` | Finds unresolved dependencies |
 
-Không nên bắt đầu bằng cách chạy --generate-module-info rồi đưa ngay kết quả vào production. Trước tiên hãy hiểu dependency của thư viện, kiểm tra JDK nội bộ, xác định package nào thực sự là API công khai và kiểm tra những dependency không thể phát hiện chỉ từ bytecode.
+Do not start by running `--generate-module-info` and shipping the output straight to production. First understand the library's dependencies, check for JDK internals, identify which packages are genuinely public APIs, and check dependencies that cannot be detected from bytecode alone.
 
-## 3. Cú pháp --generate-module-info
+## 3. --generate-module-info Syntax
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~bash
 jdeps --generate-module-info <output-directory> <jar-file>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 jdeps --generate-module-info generated dist/legacy-lib.jar
 ~~~
 
-jdeps phân tích JAR và tạo file module-info.java trong thư mục con có tên module được suy ra cho JAR:
+`jdeps` analyzes the JAR and generates `module-info.java` in a subdirectory named after the module derived for the JAR:
 
 ~~~text
 generated/
@@ -55,20 +55,20 @@ generated/
     └── module-info.java
 ~~~
 
-Tên module được xác định từ metadata của JAR nếu có Automatic-Module-Name trong manifest; nếu không, tên được suy ra từ tên file theo quy tắc đặt tên automatic module. Ví dụ legacy-lib.jar được suy ra thành legacy.lib.
+The module name is determined from the JAR's metadata if `Automatic-Module-Name` is present in the manifest; otherwise, the name is derived from the filename following automatic module naming rules. For example, `legacy-lib.jar` becomes `legacy.lib`.
 
-Tùy chọn này tạo source file ở thư mục đầu ra. JAR đầu vào không bị thay đổi. Bạn cần xem lại descriptor, biên dịch module-info.java và đóng gói module-info.class vào JAR nếu muốn tạo explicit modular JAR.
+This option creates a source file in the output directory. The input JAR is not modified. You need to review the descriptor, compile `module-info.java`, and package `module-info.class` into the JAR if you want to produce an explicit modular JAR.
 
-Một số giới hạn của lệnh:
+Some limitations of the command:
 
-- --generate-module-info không dùng cùng --class-path hoặc --dot-output.
-- Nếu thư viện phụ thuộc vào JAR khác, đặt dependency phù hợp trên module path để jdeps có thể resolve.
-- Với multi-release JAR, chọn phiên bản cần phân tích bằng --multi-release.
-- Nếu muốn tạo descriptor mở toàn bộ package cho reflection, jdeps có --generate-open-module. Đây là lựa chọn rộng quyền; chỉ dùng khi thiết kế thư viện thật sự cần open module.
+- `--generate-module-info` cannot be used together with `--class-path` or `--dot-output`.
+- If the library depends on other JARs, place the appropriate dependencies on the module path so `jdeps` can resolve them.
+- For multi-release JARs, select the version to analyze with `--multi-release`.
+- If you want to generate a descriptor that opens all packages for reflection, `jdeps` provides `--generate-open-module`. This is a broad-permission option; use it only when the library design truly requires an open module.
 
-## 4. Ví dụ thư viện JAR chưa có module descriptor
+## 4. Example JAR Library Without a Module Descriptor
 
-Giả sử có một thư viện cũ với hai package:
+Suppose there is a legacy library with two packages:
 
 ~~~text
 legacy-lib/
@@ -82,7 +82,7 @@ legacy-lib/
                     └── InternalHelper.java
 ~~~
 
-File src/com/acme/legacy/api/LegacyApi.java:
+File `src/com/acme/legacy/api/LegacyApi.java`:
 
 ~~~java
 package com.acme.legacy.api;
@@ -99,9 +99,9 @@ public final class LegacyApi {
 }
 ~~~
 
-Public API nhận java.sql.Connection làm tham số. Vì vậy, module descriptor cần thể hiện dependency tới module java.sql; dependency này còn xuất hiện trong public signature.
+The public API takes `java.sql.Connection` as a parameter. Therefore, the module descriptor needs to express the dependency on the `java.sql` module; this dependency also appears in the public signature.
 
-File src/com/acme/legacy/impl/InternalHelper.java:
+File `src/com/acme/legacy/impl/InternalHelper.java`:
 
 ~~~java
 package com.acme.legacy.impl;
@@ -116,7 +116,7 @@ public final class InternalHelper {
 }
 ~~~
 
-Biên dịch và đóng gói thư viện thông thường:
+Compile and package the library in the standard way:
 
 ~~~bash
 mkdir -p classes dist generated
@@ -128,24 +128,24 @@ javac --release 17 -d classes \
 jar --create --file dist/legacy-lib.jar -C classes .
 ~~~
 
-JAR này chưa có module-info.class. Khi đặt trên module path, JVM có thể coi nó là automatic module; tên tự suy ra trong ví dụ là legacy.lib.
+This JAR does not yet have `module-info.class`. When placed on the module path, the JVM can treat it as an automatic module; the derived name in this example is `legacy.lib`.
 
-## 5. Phân tích dependency trước khi sinh descriptor
+## 5. Analyzing Dependencies Before Generating the Descriptor
 
-Chạy summary:
+Run summary:
 
 ~~~bash
 jdeps -s dist/legacy-lib.jar
 ~~~
 
-Kết quả trên OpenJDK 24.0.2:
+Output on OpenJDK 24.0.2:
 
 ~~~text
 legacy-lib.jar -> java.base
 legacy-lib.jar -> java.sql
 ~~~
 
-Có thể lấy danh sách module cần thiết:
+You can obtain the required module list:
 
 ~~~bash
 jdeps --print-module-deps dist/legacy-lib.jar
@@ -157,27 +157,27 @@ Output:
 java.base,java.sql
 ~~~
 
-java.base là module nền tảng được mọi module Java thông thường đọc ngầm định. java.sql xuất hiện vì thư viện sử dụng Connection trong public API.
+`java.base` is the foundational module implicitly read by every ordinary Java module. `java.sql` appears because the library uses `Connection` in its public API.
 
---print-module-deps trả danh sách module JDK cần thiết, có thể dùng làm đầu vào cho jlink --add-modules. Kết quả này không thay thế việc kiểm tra dependency của ứng dụng đầy đủ, đặc biệt khi ứng dụng còn có thư viện ngoài JDK hoặc dependency được nạp qua reflection.
+`--print-module-deps` returns the required JDK module list, which can be used as input to `jlink --add-modules`. This result does not replace checking dependencies of the full application, especially when the application also includes non-JDK libraries or dependencies loaded via reflection.
 
-Nếu thư viện có dependency chưa resolve được, hãy xử lý module path và chạy lại phân tích. Không dùng --ignore-missing-deps để che lỗi rồi coi kết quả là đầy đủ.
+If the library has unresolved dependencies, fix the module path and re-run the analysis. Do not use `--ignore-missing-deps` to mask errors and treat the result as complete.
 
-## 6. Sinh module-info.java
+## 6. Generating module-info.java
 
-Chạy:
+Run:
 
 ~~~bash
 jdeps --generate-module-info generated dist/legacy-lib.jar
 ~~~
 
-jdeps thông báo:
+`jdeps` prints:
 
 ~~~text
 writing to generated\legacy.lib\module-info.java
 ~~~
 
-Nội dung descriptor được sinh trong ví dụ:
+Contents of the generated descriptor in the example:
 
 ~~~java
 module legacy.lib {
@@ -188,37 +188,37 @@ module legacy.lib {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- module legacy.lib là tên module được suy ra từ tên JAR.
-- requires transitive java.sql thể hiện dependency tới java.sql được truyền tiếp cho module đọc legacy.lib. Trong ví dụ, public API dùng Connection, nên kiểu của module java.sql xuất hiện trong chữ ký API.
-- exports com.acme.legacy.api công khai package API.
-- exports com.acme.legacy.impl công khai cả package implementation vì jdeps phát hiện package trong JAR. Đây là gợi ý cần review, không nhất thiết là quyết định thiết kế đúng.
+- `module legacy.lib` is the module name derived from the JAR name.
+- `requires transitive java.sql` expresses that the dependency on `java.sql` is propagated to modules reading `legacy.lib`. In the example, the public API uses `Connection`, so a type from the `java.sql` module appears in the API signature.
+- `exports com.acme.legacy.api` exposes the API package.
+- `exports com.acme.legacy.impl` also exposes the implementation package because `jdeps` detected that package in the JAR. This is a suggestion requiring review, not necessarily the right design decision.
 
-Điểm quan trọng: jdeps có thể export tất cả package mà nó phát hiện trong JAR. Package nội bộ thường không nên trở thành API công khai. Trước khi sử dụng descriptor, hãy xóa các exports không cần thiết và kiểm tra các dependency transitive có thực sự cần được truyền tới module consumer hay không.
+Important point: `jdeps` may export every package it detects in the JAR. Internal packages generally should not become public APIs. Before using the descriptor, remove unnecessary `exports` and check whether transitive dependencies truly need to be propagated to consumer modules.
 
-## 7. Vì sao descriptor sinh ra cần được review?
+## 7. Why Must the Generated Descriptor Be Reviewed?
 
-Phân tích dependency dựa trên bytecode có thể xác định nhiều quan hệ tĩnh, nhưng không hiểu đầy đủ ý định thiết kế hoặc mọi hành vi runtime.
+Bytecode-based dependency analysis can identify many static relationships, but it does not fully understand design intent or all runtime behaviors.
 
-Những điều cần kiểm tra thủ công:
+Items to verify manually:
 
-1. **Exports:** chỉ công khai package API mà người dùng thư viện cần truy cập. Package implementation có thể giữ kín.
-2. **Requires transitive:** chỉ dùng khi kiểu từ dependency xuất hiện trong API được export và consumer cần đọc dependency đó thông qua module này.
-3. **Requires static:** xem dependency có chỉ cần lúc biên dịch hay không; không tự chuyển requires thành requires static nếu chưa hiểu runtime.
-4. **Opens:** jdeps không thể suy ra đầy đủ package cần mở cho reflection của ORM, serializer hoặc dependency injection. Khai báo opens có giới hạn khi framework thực sự cần.
-5. **Uses/provides:** kiểm tra SPI và service provider. Đăng ký provider trong META-INF/services hoặc module-info.java có thể cần được bổ sung riêng.
-6. **Reflection và tên class:** dependency được nạp bằng Class.forName, reflection, cấu hình XML/JSON hoặc resource có thể không xuất hiện như dependency bytecode thông thường.
-7. **Native code và resource:** kiểm tra JNI, file cấu hình, service file, resource và dữ liệu được tải theo tên.
-8. **JDK internal API:** dùng jdeps --jdk-internals để tìm tham chiếu tới package nội bộ. Không nên phát hành module phụ thuộc vào API nội bộ của JDK.
-9. **Split package:** bảo đảm cùng một package không bị chia giữa nhiều named module.
-10. **Tên module:** xác nhận Automatic-Module-Name hoặc tên được suy ra ổn định, phù hợp quy ước phân phối.
+1. **Exports:** expose only API packages that library consumers need to access. Implementation packages can stay encapsulated.
+2. **Requires transitive:** use only when types from the dependency appear in exported APIs and consumers need to read that dependency through this module.
+3. **Requires static:** check whether a dependency is only needed at compile time; do not turn `requires` into `requires static` without understanding runtime behavior.
+4. **Opens:** `jdeps` cannot fully infer packages that need to be opened for reflection by ORMs, serializers, or dependency injection. Declare targeted `opens` where frameworks truly need it.
+5. **Uses/provides:** check SPI and service providers. Provider registrations in `META-INF/services` or `module-info.java` may need to be added separately.
+6. **Reflection and class names:** dependencies loaded via `Class.forName`, reflection, XML/JSON configuration, or resources may not appear as ordinary bytecode dependencies.
+7. **Native code and resources:** check JNI, configuration files, service files, resources, and data loaded by name.
+8. **JDK internal APIs:** use `jdeps --jdk-internals` to find references to internal packages. Do not release a module that depends on JDK internal APIs.
+9. **Split packages:** ensure the same package is not split across multiple named modules.
+10. **Module name:** verify that `Automatic-Module-Name` or the derived name is stable and conforms to distribution conventions.
 
-Không nên coi descriptor sinh ra là bằng chứng thư viện đã modular hóa hoàn chỉnh. Nó là cơ sở để bắt đầu thiết kế module boundary.
+Do not treat the generated descriptor as proof that a library is fully modularized. It is a starting point for designing module boundaries.
 
-## 8. Biên dịch descriptor và cập nhật modular JAR
+## 8. Compiling the Descriptor and Updating the Modular JAR
 
-Sau khi review file generated/legacy.lib/module-info.java, hãy chỉnh descriptor và loại bỏ package implementation khỏi exports:
+After reviewing `generated/legacy.lib/module-info.java`, edit the descriptor and remove the implementation package from `exports`:
 
 ~~~java
 module legacy.lib {
@@ -228,7 +228,7 @@ module legacy.lib {
 }
 ~~~
 
-Sau đó biên dịch descriptor với JAR hiện tại được đưa vào patch-module:
+Then compile the descriptor with the existing JAR passed to `patch-module`:
 
 ~~~bash
 mkdir -p descriptor-classes
@@ -238,22 +238,22 @@ javac --patch-module legacy.lib=dist/legacy-lib.jar \
   generated/legacy.lib/module-info.java
 ~~~
 
---patch-module cho compiler biết các class hiện có thuộc module legacy.lib trong lúc biên dịch descriptor. Lệnh này tạo module-info.class trong descriptor-classes.
+`--patch-module` tells the compiler that the existing classes belong to module `legacy.lib` while compiling the descriptor. This command produces `module-info.class` inside `descriptor-classes`.
 
-Thêm descriptor đã biên dịch vào bản JAR đầu ra:
+Add the compiled descriptor to the output JAR:
 
 ~~~bash
 jar --update --file dist/legacy-lib.jar \
   -C descriptor-classes module-info.class
 ~~~
 
-Kiểm tra JAR sau khi cập nhật:
+Inspect the JAR after updating:
 
 ~~~bash
 jar --describe-module --file dist/legacy-lib.jar
 ~~~
 
-Descriptor đã review phải chỉ công khai package API:
+The reviewed descriptor should expose only the API package:
 
 ~~~text
 legacy.lib
@@ -262,107 +262,107 @@ requires java.base mandated
 requires java.sql transitive
 ~~~
 
-Việc thêm module-info.class biến JAR thành explicit modular JAR. Hãy thực hiện trên bản build hoặc bản sao phát hành, giữ lại artifact gốc và chạy test trên module path trước khi phân phối.
+Adding `module-info.class` turns the JAR into an explicit modular JAR. Perform this on a build output or release copy, preserve the original artifact, and run tests on the module path before distributing.
 
-## 9. Kiểm tra module sau khi chuyển đổi
+## 9. Verifying the Module After Migration
 
-Dùng jdeps --check để kiểm tra dependency graph và descriptor:
+Use `jdeps --check` to inspect the dependency graph and descriptor:
 
 ~~~bash
 jdeps --check legacy.lib --module-path dist/legacy-lib.jar
 ~~~
 
-Lệnh này hiển thị descriptor hiện tại, dependency sau phân tích và module graph rút gọn. Nó giúp phát hiện dependency khai báo thừa hoặc quan hệ module cần xem lại.
+This command displays the current descriptor, analyzed dependencies, and the transitive reduced module graph. It helps spot redundantly declared dependencies or module relationships that need review.
 
-Có thể kiểm tra module descriptor:
+You can inspect the module descriptor:
 
 ~~~bash
 jar --describe-module --file dist/legacy-lib.jar
 ~~~
 
-Kiểm tra JDK internal API:
+Check JDK internal APIs:
 
 ~~~bash
 jdeps --jdk-internals dist/legacy-lib.jar
 ~~~
 
-Nếu kết quả chỉ ra package nội bộ của JDK, hãy thay bằng API công khai được hỗ trợ. Việc một thư viện biên dịch được trên một JDK cụ thể không bảo đảm internal API sẽ tiếp tục tồn tại ở các bản JDK khác.
+If the output points to a JDK internal package, replace it with a supported public API. Just because a library compiles on one specific JDK does not guarantee the internal API will continue to exist in other JDK versions.
 
-Kiểm tra dependency bị thiếu:
+Check missing dependencies:
 
 ~~~bash
 jdeps --missing-deps dist/legacy-lib.jar
 ~~~
 
-Nếu JAR là multi-release, chọn đúng phiên bản runtime cần phân tích:
+If the JAR is multi-release, select the exact runtime version to analyze:
 
 ~~~bash
 jdeps --multi-release 17 --generate-module-info generated dist/legacy-lib.jar
 ~~~
 
-Chỉ dùng --multi-release với phiên bản từ 9 trở lên hoặc base. Chọn đúng release tương ứng với artifact và runtime mà dự án hỗ trợ.
+Only use `--multi-release` with versions 9 or higher, or `base`. Choose the release matching the artifact and the runtimes the project supports.
 
-## 10. Khi nào dùng --generate-open-module?
+## 10. When to Use --generate-open-module?
 
-jdeps có tùy chọn:
+`jdeps` provides the option:
 
 ~~~bash
 jdeps --generate-open-module generated-open dist/legacy-lib.jar
 ~~~
 
-Nó tạo descriptor dạng open module, nghĩa là tất cả package của module được mở cho deep reflection ở runtime. Điều này có thể giúp chuyển đổi nhanh thư viện cũ phụ thuộc reflection rộng.
+It generates an `open module` descriptor, meaning all packages of the module are opened for deep reflection at runtime. This can help quickly migrate legacy libraries that rely heavily on reflection.
 
-Tuy nhiên, open module làm giảm mức encapsulation. Khi có thể, nên dùng module thông thường và khai báo opens cho đúng package, đúng framework cần truy cập. Không dùng open module chỉ để tránh tìm hiểu package nào thực sự cần reflection.
+However, an open module weakens encapsulation. Whenever possible, use a normal module and declare `opens` for only the exact packages and exact frameworks that require access. Do not use an open module merely to avoid investigating which packages truly need reflection.
 
-open module vẫn cần requires và dependency phù hợp. Tùy chọn này không tự giải quyết class loader, resource, service registration hoặc dependency được nạp động.
+An `open module` still needs appropriate `requires` and dependencies. This option does not automatically resolve class loaders, resources, service registration, or dynamically loaded dependencies.
 
-## 11. Quy trình chuyển đổi thư viện thực tế
+## 11. Real-World Library Migration Workflow
 
-Một quy trình an toàn thường gồm:
+A safe workflow typically includes:
 
-1. Chọn bản JAR đầu vào và ghi nhận checksum/version.
-2. Dùng jdeps -s, --list-deps và --jdk-internals để hiểu dependency.
-3. Resolve dependency bên ngoài trên module path khi phân tích.
-4. Chạy --generate-module-info để lấy descriptor ban đầu.
-5. Review module name, requires, requires transitive, exports, opens, uses và provides.
-6. Biên dịch module-info.java với --patch-module.
-7. Thêm module-info.class vào bản JAR đầu ra.
-8. Kiểm tra bằng jar --describe-module và jdeps --check.
-9. Chạy unit test, integration test và kiểm tra service/reflection trên module path.
-10. Kiểm thử với các JDK runtime mà thư viện cam kết hỗ trợ.
-11. Phát hành artifact mới cùng module name ổn định và tài liệu migration.
+1. Select the input JAR and record its checksum/version.
+2. Use `jdeps -s`, `--list-deps`, and `--jdk-internals` to understand dependencies.
+3. Resolve external dependencies on the module path during analysis.
+4. Run `--generate-module-info` to obtain an initial descriptor.
+5. Review the module name, `requires`, `requires transitive`, `exports`, `opens`, `uses`, and `provides`.
+6. Compile `module-info.java` with `--patch-module`.
+7. Add `module-info.class` into the output JAR.
+8. Verify with `jar --describe-module` and `jdeps --check`.
+9. Run unit tests, integration tests, and service/reflection checks on the module path.
+10. Test against the JDK runtimes the library commits to supporting.
+11. Release the new artifact with a stable module name and migration notes.
 
-Nếu thư viện có nhiều phiên bản JDK hoặc multi-release JAR, hãy kiểm tra từng biến thể class. Descriptor cần phù hợp với toàn bộ API và dependency mà artifact thực sự cung cấp.
+If the library targets multiple JDK versions or is a multi-release JAR, inspect each class variant. The descriptor must match the full set of APIs and dependencies that the artifact actually provides.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| jdeps không resolve được dependency | Thiếu JAR hoặc module trên module path | Bổ sung dependency đúng phiên bản và chạy lại |
-| Module name không như mong đợi | Tên JAR được suy ra khác hoặc manifest có Automatic-Module-Name | Kiểm tra manifest và jar --describe-module |
-| Descriptor export package nội bộ | jdeps tạo exports dựa trên package trong archive | Review và xóa exports không cần thiết |
-| Consumer không truy cập được kiểu trong dependency | Thiếu requires transitive hoặc API boundary chưa đúng | Kiểm tra public signature và module graph |
-| Reflection lỗi sau khi modular hóa | Package chưa được mở cho framework | Thêm opens có giới hạn hoặc cấu hình framework |
-| ServiceLoader không tìm thấy provider | Thiếu uses/provides hoặc META-INF/services | Kiểm tra service registration và module layer |
-| JAR vẫn là automatic module | module-info.class chưa được thêm vào artifact | Kiểm tra jar --list và jar --describe-module |
-| Lỗi với JDK khác | Dùng API nội bộ hoặc descriptor không tương thích | Kiểm tra --release, jdeps --jdk-internals và CI matrix |
+| `jdeps` cannot resolve dependencies | Missing JAR or module on the module path | Add the dependencies with the matching versions and re-run |
+| Module name is not as expected | Derived differently from the JAR name, or manifest has `Automatic-Module-Name` | Inspect the manifest and `jar --describe-module` |
+| Descriptor exports internal packages | `jdeps` generates `exports` based on packages in the archive | Review and remove unnecessary `exports` |
+| Consumer cannot access types in a dependency | Missing `requires transitive` or incorrect API boundary | Check public signatures and the module graph |
+| Reflection fails after modularization | Package is not opened to the framework | Add targeted `opens` or adjust framework configuration |
+| `ServiceLoader` cannot find providers | Missing `uses`/`provides` or `META-INF/services` | Check service registration and module layers |
+| JAR remains an automatic module | `module-info.class` has not been added to the artifact | Check `jar --list` and `jar --describe-module` |
+| Failures on another JDK | Uses internal APIs or incompatible descriptor | Check `--release`, `jdeps --jdk-internals`, and the CI matrix |
 
-## 13. Checklist nghiệm thu
+## 13. Acceptance Checklist
 
-- [ ] Đã xác định JDK release và dependency dùng để phân tích.
-- [ ] Đã xem dependency summary và danh sách module phụ thuộc.
-- [ ] Đã sinh module-info.java từ đúng JAR đầu vào.
-- [ ] Module name ổn định và không bị trùng.
-- [ ] Requires và requires transitive phản ánh đúng API.
-- [ ] Chỉ export package API cần công khai.
-- [ ] Opens, uses và provides được review theo hành vi runtime.
-- [ ] Không còn dependency ngoài ý muốn tới JDK internal API.
-- [ ] Descriptor được biên dịch và module-info.class có trong JAR đầu ra.
-- [ ] jar --describe-module và jdeps --check cho kết quả hợp lệ.
-- [ ] Test chạy thành công trên module path và các JDK được hỗ trợ.
-- [ ] Artifact gốc được giữ nguyên; artifact modular mới được kiểm tra trước khi phát hành.
+- [ ] Identified the JDK release and dependencies used for analysis.
+- [ ] Reviewed the dependency summary and dependent module list.
+- [ ] Generated `module-info.java` from the exact input JAR.
+- [ ] Module name is stable and free of collisions.
+- [ ] `requires` and `requires transitive` accurately reflect the API.
+- [ ] Only API packages meant to be public are exported.
+- [ ] `opens`, `uses`, and `provides` are reviewed against runtime behavior.
+- [ ] No unintended dependencies on JDK internal APIs remain.
+- [ ] Descriptor compiles and `module-info.class` is present in the output JAR.
+- [ ] `jar --describe-module` and `jdeps --check` produce valid results.
+- [ ] Tests pass on the module path and across supported JDKs.
+- [ ] Original artifact is preserved; the new modular artifact is verified before release.
 
-## Tài liệu tham khảo
+## References
 
 - [jdeps Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeps.html)
 - [jar Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html)

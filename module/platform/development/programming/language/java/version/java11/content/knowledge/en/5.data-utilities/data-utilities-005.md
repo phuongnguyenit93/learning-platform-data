@@ -1,16 +1,16 @@
-# `Collection.toArray(IntFunction)` với constructor reference — Java 11+
+# `Collection.toArray(IntFunction)` with Constructor References — Java 11+
 
-## 1. Mục tiêu: chuyển Collection thành mảng có kiểu xác định
+## 1. Goal: Converting a Collection into a Typed Array
 
-Khi sử dụng `List`, `Set` hoặc một `Collection` khác, đôi khi ta cần chuyển các phần tử sang mảng để truyền cho API nhận `String[]`, `Integer[]`, `Person[]`, v.v.
+When using a `List`, `Set`, or another `Collection`, we sometimes need to convert its elements into an array to pass to an API expecting `String[]`, `Integer[]`, `Person[]`, and so on.
 
-Từ **Java 11**, interface `java.util.Collection` có thêm overload:
+Since **Java 11**, the `java.util.Collection` interface includes the overload:
 
 ```java
 <T> T[] toArray(java.util.function.IntFunction<T[]> generator)
 ```
 
-Cách dùng tiêu biểu:
+Typical usage:
 
 ```java
 import java.util.List;
@@ -19,23 +19,23 @@ List<String> names = List.of("An", "Binh", "Chi");
 String[] namesArray = names.toArray(String[]::new);
 ```
 
-Ở đây, `String[]::new` là **array constructor reference** (tham chiếu đến bộ tạo mảng), dùng để cung cấp hàm tạo mảng `String[]` với độ dài do API yêu cầu. Kết quả là mảng `String[]` thực sự ở runtime, chứa các phần tử của `names`.
+Here, `String[]::new` is an **array constructor reference**, used to provide a function that creates a `String[]` array of the length requested by the API. The result is an actual `String[]` array at runtime containing the elements of `names`.
 
-Phương thức này **vẫn được hỗ trợ trong Java hiện đại**, không phải API đã bị loại bỏ. Đây là một cách viết ngắn và rõ ý cho việc chuyển `Collection` thành mảng có kiểu cụ thể.
+This method **remains supported in modern Java** and is not a deprecated API. It is a concise, expressive way to convert a `Collection` into an array of a specific type.
 
-## 2. Hiểu đúng `IntFunction<T[]>` và `String[]::new`
+## 2. Understanding `IntFunction<T[]>` and `String[]::new`
 
-### 2.1. `IntFunction<R>` là gì?
+### 2.1. What Is `IntFunction<R>`?
 
-`IntFunction<R>` là functional interface trong `java.util.function`. Phương thức trừu tượng của nó nhận một giá trị `int` và trả về giá trị kiểu `R`:
+`IntFunction<R>` is a functional interface in `java.util.function`. Its abstract method accepts an `int` value and returns a value of type `R`:
 
 ```java
 R apply(int value);
 ```
 
-Trong `Collection.toArray`, kiểu `R` là **mảng `T[]`**. Vì vậy generator có vai trò cung cấp mảng đúng kiểu thành phần (component type).
+In `Collection.toArray`, the type `R` is **an array `T[]`**. Thus the generator's role is to provide an array with the proper component type.
 
-Ba cách biểu diễn sau cùng thể hiện ý tưởng “nhận độ dài rồi tạo mảng `String[]`”:
+The following three expressions all represent the idea "accept a length and create a `String[]` array":
 
 ```java
 import java.util.function.IntFunction;
@@ -44,7 +44,7 @@ IntFunction<String[]> byLambda = size -> new String[size];
 IntFunction<String[]> byReference = String[]::new;
 IntFunction<String[]> byMethod = StringArrayFactory::create;
 
-// Đoạn này minh họa cú pháp và dùng cùng class sau.
+// This snippet illustrates syntax and works with the class below.
 class StringArrayFactory {
     static String[] create(int size) {
         return new String[size];
@@ -52,41 +52,41 @@ class StringArrayFactory {
 }
 ```
 
-Hai cách đầu thường đủ dùng. `String[]::new` ngắn hơn và thể hiện rõ kiểu mảng cần tạo; nó **không phải** `String::new` (tham chiếu constructor tạo đối tượng `String` riêng lẻ).
+The first two forms are usually sufficient. `String[]::new` is shorter and clearly states the array type to create; it is **not** `String::new` (which is a constructor reference creating individual `String` objects).
 
-### 2.2. Dùng trực tiếp với `Collection`
+### 2.2. Using Directly with `Collection`
 
-Hai dòng sau tương đương về ý định và kiểu kết quả:
+The following two lines are equivalent in intent and result type:
 
 ```java
 String[] a = names.toArray(String[]::new);
 String[] b = names.toArray(length -> new String[length]);
 ```
 
-Compiler dựa vào overload `toArray(IntFunction<T[]>)` để nhận biết `String[]::new` cần cung cấp một `IntFunction<String[]>`.
+The compiler uses the `toArray(IntFunction<T[]>)` overload to recognize that `String[]::new` needs to supply an `IntFunction<String[]>`.
 
-- **`T[]` trong kết quả:** kiểu mảng được tạo, chẳng hạn `String[]`.
-- **`generator`:** hàm nhận `int` và tạo mảng đúng kiểu đó.
-- **`T`:** tham số kiểu của *phương thức* `toArray`; không bắt buộc trùng hoàn toàn với `E` trong `Collection<E>`. Chính vì vậy cần hiểu rủi ro `ArrayStoreException` ở mục 7.
+- **`T[]` in the result:** the type of array created, such as `String[]`.
+- **`generator`:** a function that takes an `int` and creates an array of that type.
+- **`T`:** the type parameter of the `toArray` *method*; it does not have to match `E` in `Collection<E>` identically. That is why you need to understand the `ArrayStoreException` risk in section 7.
 
-### 2.3. Không suy đoán độ dài truyền vào generator
+### 2.3. Do Not Assume the Length Passed to the Generator
 
-Một điểm quan trọng trong **hợp đồng API**: triển khai mặc định của `Collection.toArray(IntFunction)` gọi generator bằng **`0`**, sau đó chuyển mảng nhận được cho overload `toArray(T[])`. Đối với một collection có nhiều phần tử, generator **không nhất thiết** được gọi với `collection.size()`.
+An important point in the **API contract**: the default implementation of `Collection.toArray(IntFunction)` calls the generator with **`0`**, and then passes the resulting array to the `toArray(T[])` overload. For a collection with multiple elements, the generator is **not necessarily** invoked with `collection.size()`.
 
-Ví dụ tư duy:
+Mental model example:
 
 ```java
 Collection<String> words = List.of("A", "B", "C");
 String[] array = words.toArray(String[]::new);
 ```
 
-Mảng kết quả chứa **3 phần tử**, mặc dù triển khai mặc định có thể dùng `String[]::new` để tạo mảng ban đầu độ dài **0** rồi nhờ `toArray(T[])` cấp phát mảng cuối phù hợp. Một triển khai cụ thể có thể override phương thức này. Vì vậy, **đừng gắn side effect hoặc logic kiểm đếm vào generator**, cũng đừng khẳng định generator luôn được gọi một lần với kích thước collection.
+The resulting array contains **3 elements**, even though the default implementation may use `String[]::new` to create an initial array of length **0** and let `toArray(T[])` allocate the appropriately sized final array. A concrete implementation may override this method. Therefore, **do not attach side effects or counting logic to the generator**, and do not assert that the generator is always called once with the collection size.
 
-Đây là khác biệt cần nhớ so với `Stream.toArray(IntFunction)`: Stream có cơ chế thu thập và phân vùng phần tử riêng; generator có thể được gọi với các độ dài khác, nhất là khi xử lý song song. Cả hai đều nhận array constructor reference, nhưng không nên suy luận từ cơ chế của Stream sang Collection.
+This is an important distinction from `Stream.toArray(IntFunction)`: Streams have their own element collection and partitioning mechanisms; the generator may be invoked with different lengths, especially during parallel processing. Both accept array constructor references, but you should not infer Collection behavior from Stream internals.
 
-## 3. Ví dụ Java 11 hoàn chỉnh, chạy được
+## 3. Complete, Runnable Java 11 Example
 
-Tạo tệp **`CollectionToArrayDemo.java`**:
+Create the file **`CollectionToArrayDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -137,14 +137,14 @@ public class CollectionToArrayDemo {
 }
 ```
 
-Biên dịch bằng JDK 11 trở lên (với JDK mới, `--release 11` bảo đảm chỉ dùng API/ngôn ngữ Java 11):
+Compile with JDK 11 or later (on newer JDKs, `--release 11` ensures only Java 11 language/API features are used):
 
 ```bash
 javac --release 11 -encoding UTF-8 CollectionToArrayDemo.java
 java CollectionToArrayDemo
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 names = [An, Binh, Chi]
@@ -159,27 +159,27 @@ wrong array type = ArrayStoreException
 nullable = [null, ok]
 ```
 
-Giải thích từng nhóm:
+Explanation by group:
 
-1. `names.toArray(String[]::new)` trả về `String[]`, vì vậy `getComponentType().getSimpleName()` là `String`.
-2. Lambda tạo mảng và constructor reference trả về **cùng nội dung**, dù đây là các lần chuyển đổi độc lập. `toArray(new String[0])` là overload khác nhưng cũng cho mảng `String[]` chứa cùng phần tử.
-3. `names.toArray()` không có đối số tạo mảng `Object[]`. Chỉ việc `Collection<String>` có generic `String` **không** biến kết quả của overload không đối số thành `String[]`.
-4. Collection rỗng cho mảng đúng kiểu với độ dài `0`.
-5. `LinkedHashSet` loại phần tử `10` trùng và giữ **thứ tự chèn**, nên mảng là `[30, 10, 20]`. Không áp dụng khẳng định thứ tự này cho mọi `Set`.
-6. Việc sửa `nameArray[0]` không làm đổi phần tử trong `names`; chuyển đổi này tạo mảng chứa các **tham chiếu tới phần tử**, không phải deep copy các đối tượng bên trong.
-7. `Collection<Number>` chứa `Double 2.5` không thể lưu hết vào `Integer[]` nên gây `ArrayStoreException` khi chạy.
-8. Nếu loại Collection cho phép phần tử `null` (như `ArrayList`), mảng kết quả vẫn có thể chứa `null`. Lưu ý `List.of(...)` không cho phép tạo list chứa `null`.
+1. `names.toArray(String[]::new)` returns `String[]`, so `getComponentType().getSimpleName()` is `String`.
+2. The array-creating lambda and the constructor reference return **the same contents**, even though they are independent conversions. `toArray(new String[0])` is a different overload that also yields a `String[]` with the same elements.
+3. `names.toArray()` with no arguments creates an `Object[]`. Merely having `Collection<String>` parameterized with `String` **does not** turn the zero-argument overload's result into `String[]`.
+4. An empty Collection produces an array of the proper type with length `0`.
+5. `LinkedHashSet` removes the duplicate `10` and preserves **insertion order**, so the array is `[30, 10, 20]`. Do not apply this ordering claim to all `Set` implementations.
+6. Modifying `nameArray[0]` does not alter the element in `names`; this conversion creates an array holding **references to the elements**, not a deep copy of the underlying objects.
+7. `Collection<Number>` containing `Double 2.5` cannot all be stored in `Integer[]`, causing `ArrayStoreException` at runtime.
+8. If the Collection implementation allows `null` elements (such as `ArrayList`), the resulting array can still contain `null`. Note that `List.of(...)` does not allow creating a list containing `null`.
 
-## 4. Phân biệt ba overload `toArray`
+## 4. Distinguishing the Three `toArray` Overloads
 
-| Cách gọi | Kiểu kết quả / ý nghĩa | Điểm cần nhớ |
+| Call | Result Type / Meaning | Key Point |
 | --- | --- | --- |
-| `collection.toArray()` | `Object[]` | Không ép trực tiếp thành `String[]` được chỉ vì collection chứa `String` |
-| `collection.toArray(new String[0])` | `String[]` | Cách dùng `toArray(T[])`; **vẫn hợp lệ và được hỗ trợ hiện nay** |
-| `collection.toArray(String[]::new)` | `String[]` | Cách dùng `toArray(IntFunction<T[]>)`, có từ Java 11; gọn khi muốn nêu kiểu mảng |
-| `collection.toArray(String[]::new)` với Collection rỗng | `String[]` dài 0 | Vẫn có kiểu mảng runtime chính xác |
+| `collection.toArray()` | `Object[]` | Cannot be cast directly to `String[]` just because the collection holds `String` |
+| `collection.toArray(new String[0])` | `String[]` | Uses `toArray(T[])`; **still valid and supported today** |
+| `collection.toArray(String[]::new)` | `String[]` | Uses `toArray(IntFunction<T[]>)`, available since Java 11; concise when specifying the array type |
+| `collection.toArray(String[]::new)` on empty Collection | `String[]` of length 0 | Still has the exact runtime array type |
 
-Ví dụ rút gọn:
+Short example:
 
 ```java
 List<String> items = List.of("a", "b");
@@ -188,18 +188,18 @@ String[] oldStyle = items.toArray(new String[0]);
 String[] java11Style = items.toArray(String[]::new);
 ```
 
-Hai overload nhận mảng/nhận generator đều hiện hành. **Không khẳng định `String[]::new` luôn nhanh hơn `new String[0]`**: thời gian và số lượng cấp phát tùy JDK, kiểu collection, tối ưu JVM và bối cảnh sử dụng; nếu hiệu năng là mục tiêu, đo trên workload cụ thể.
+Both the array-accepting and generator-accepting overloads are current. **Do not claim `String[]::new` is always faster than `new String[0]`**: timing and allocation counts depend on the JDK, collection type, JVM optimizations, and usage context; if performance is a goal, measure on the specific workload.
 
-### Khi nào chọn cách nào?
+### When to Choose Which?
 
-- Khi cần **mảng có kiểu phần tử rõ ràng** trong Java 11+, cách `toArray(String[]::new)` ngắn và dễ đọc.
-- Khi đã có mảng đích để có thể dùng lại (`T[] a`), overload `toArray(T[])` là lựa chọn có ý nghĩa: nó có thể điền vào mảng truyền vào nếu đủ chỗ; nếu mảng quá nhỏ, phương thức tạo mảng khác có cùng kiểu phần tử.
-- Khi API yêu cầu `Object[]` và không quan tâm kiểu runtime cụ thể hơn, `toArray()` có thể đủ.
-- Khi cần chuyển các phần tử thành kiểu khác trước khi tạo mảng (ví dụ từ `Person` sang `String` tên), hãy **map giá trị** bằng Stream hoặc vòng lặp trước. `toArray(generator)` **không biến đổi kiểu từng phần tử**.
+- When you need an **array with an explicit element type** in Java 11+, `toArray(String[]::new)` is short and readable.
+- When you already have a destination array to reuse (`T[] a`), the `toArray(T[])` overload makes sense: it can populate the passed-in array if it fits; if the array is too small, the method creates a new array with the same element type.
+- When an API expects `Object[]` and does not care about a more specific runtime type, `toArray()` can suffice.
+- When elements must be converted to a different type before creating the array (for example, from `Person` to `String` names), **map the values** using a Stream or loop first. `toArray(generator)` **does not transform individual element types**.
 
-## 5. Các Collection và quy tắc thứ tự
+## 5. Collections and Ordering Rules
 
-`Collection.toArray(IntFunction)` áp dụng được cho các triển khai `Collection` như `ArrayList`, `LinkedList`, `HashSet`, `LinkedHashSet` và nhiều loại Collection khác. **Kiểu mảng** được xác định bởi generator; **thứ tự phần tử** do Collection cung cấp.
+`Collection.toArray(IntFunction)` works on `Collection` implementations such as `ArrayList`, `LinkedList`, `HashSet`, `LinkedHashSet`, and many others. The **array type** is determined by the generator; the **element order** is supplied by the Collection.
 
 ```java
 List<String> list = List.of("B", "A", "B");
@@ -211,28 +211,28 @@ String[] setArray = ordered.toArray(String[]::new);
 // setArray: ["B", "A"]
 ```
 
-- `List` giữ thứ tự phần tử của list, có thể có phần tử trùng.
-- `LinkedHashSet` giữ thứ tự chèn và loại phần tử trùng.
-- `HashSet` không cam kết thứ tự iteration cố định; đừng viết kiểm thử dựa vào một thứ tự vô tình quan sát được.
+- `List` preserves list order and may contain duplicates.
+- `LinkedHashSet` preserves insertion order and removes duplicates.
+- `HashSet` makes no guarantee about fixed iteration order; do not write tests relying on an incidentally observed order.
 
-Ngoài ra, mảng có thể chứa cùng các **đối tượng** mà Collection chứa. Nếu phần tử là mutable object, sửa trạng thái của đối tượng qua tham chiếu trong mảng cũng thấy thay đổi qua tham chiếu trong Collection; chỉ việc gán lại phần tử mảng (ví dụ `array[0] = otherObject`) không tự thay thế phần tử tương ứng của Collection.
+Additionally, the array holds the same **objects** contained in the Collection. If an element is a mutable object, mutating its state via the array reference is also visible via the Collection reference; merely reassigning an array slot (for example, `array[0] = otherObject`) does not replace the corresponding element in the Collection.
 
-## 6. Sử dụng constructor reference với các kiểu mảng khác
+## 6. Using Constructor References with Other Array Types
 
-### 6.1. Mảng Integer, đối tượng tự định nghĩa
+### 6.1. Arrays of Integer and Custom Objects
 
 ```java
 Collection<Integer> counts = List.of(2, 4, 6);
 Integer[] countArray = counts.toArray(Integer[]::new);
 
-// Nếu có class Person do dự án định nghĩa:
-Collection<Person> people = /* Collection<Person> có dữ liệu */;
+// Given a project-defined Person class:
+Collection<Person> people = /* populated Collection<Person> */;
 Person[] peopleArray = people.toArray(Person[]::new);
 ```
 
-Dòng `Person` là **mã minh họa không độc lập**: cần class `Person` và biến `people` thực tế trong dự án mới biên dịch.
+The `Person` lines are **non-standalone illustrative code**: an actual `Person` class and `people` variable in the project are required to compile.
 
-### 6.2. Mảng kiểu cha hoặc interface
+### 6.2. Supertype or Interface Arrays
 
 ```java
 Collection<Integer> numbers = List.of(10, 20);
@@ -240,13 +240,13 @@ Number[] boxedNumbers = numbers.toArray(Number[]::new);
 Object[] objects = numbers.toArray(Object[]::new);
 ```
 
-Với các phần tử `Integer`, việc lưu vào mảng `Number[]` hoặc `Object[]` hợp lệ do quan hệ kế thừa. Ngược lại, không được suy rằng mọi `Collection<Number>` đều có thể lưu an toàn vào `Integer[]`.
+With `Integer` elements, storing into `Number[]` or `Object[]` is valid due to inheritance. Conversely, never infer that every `Collection<Number>` can safely be stored into `Integer[]`.
 
-### 6.3. Mảng primitive không phải `T[]`
+### 6.3. Primitive Arrays Are Not `T[]`
 
-Không dùng `int[]::new` để thay thế `Integer[]::new` trong lời gọi `Collection<Integer>.toArray(IntFunction<T[]>)`. `T` là kiểu tham chiếu generic và chữ ký yêu cầu mảng `T[]`, còn `int[]` là mảng primitive.
+You cannot use `int[]::new` in place of `Integer[]::new` in a `Collection<Integer>.toArray(IntFunction<T[]>)` call. `T` is a generic reference type and the signature requires a `T[]` array, whereas `int[]` is a primitive array.
 
-Nếu mục tiêu thực sự là `int[]` (không boxing), dùng primitive stream:
+If the actual target is `int[]` (unboxed), use a primitive stream:
 
 ```java
 List<Integer> values = List.of(1, 2, 3);
@@ -255,74 +255,74 @@ int[] primitive = values.stream()
         .toArray();
 ```
 
-Đoạn mã này giả định các phần tử không `null`; gọi `intValue()` trên `null` gây `NullPointerException`.
+This snippet assumes elements are non-`null`; calling `intValue()` on `null` causes `NullPointerException`.
 
-## 7. Các lỗi thường gặp và ngoại lệ
+## 7. Common Errors and Exceptions
 
-### 7.1. Ép kiểu từ `Object[]` sang `String[]`
+### 7.1. Casting from `Object[]` to `String[]`
 
 ```java
 Collection<String> names = List.of("A", "B");
 
-// SAI khi chạy: Object[] thực tế không thể ép thành String[].
+// WRONG at runtime: an actual Object[] cannot be cast to String[].
 // String[] wrong = (String[]) names.toArray();
 
-// ĐÚNG:
+// RIGHT:
 String[] result = names.toArray(String[]::new);
 ```
 
-Dù phần tử bên trong là `String`, đối tượng mảng do `toArray()` không đối số trả về có runtime type là `Object[]`. Phép cast trực tiếp sẽ ném `ClassCastException`.
+Even though the elements inside are `String`, the array object returned by the zero-argument `toArray()` has runtime type `Object[]`. A direct cast throws `ClassCastException`.
 
-### 7.2. Mảng được tạo không chứa được phần tử thực tế
+### 7.2. Created Array Cannot Hold Actual Elements
 
 ```java
 Collection<Number> values = List.of(1, 2.5);
 
-// Biên dịch được nhưng khi chạy ném ArrayStoreException:
+// Compiles, but throws ArrayStoreException at runtime:
 // Integer[] wrong = values.toArray(Integer[]::new);
 
-// ĐÚNG với dữ liệu hiện có:
+// RIGHT for the current data:
 Number[] correct = values.toArray(Number[]::new);
 ```
 
-Generic type `<T>` của phương thức không phải giấy phép chuyển đổi từng giá trị. Mảng Java kiểm tra kiểu thành phần thực tế khi lưu phần tử. `toArray` **sao chép phần tử**, không ép `Double` thành `Integer`.
+The method's generic type `<T>` is not a license to convert individual values. Java arrays check the actual component type when storing elements. `toArray` **copies elements**; it does not coerce `Double` into `Integer`.
 
-### 7.3. Dùng sai constructor reference
+### 7.3. Using the Wrong Constructor Reference
 
 ```java
 List<String> values = List.of("a", "b");
 
-// SAI: String::new tạo String, không tạo String[].
+// WRONG: String::new constructs a String, not a String[].
 // String[] invalid = values.toArray(String::new);
 
-// ĐÚNG:
+// RIGHT:
 String[] valid = values.toArray(String[]::new);
 ```
 
-`String[]::new` có cặp ngoặc vuông `[]` để thể hiện rõ constructor của **mảng**.
+`String[]::new` includes square brackets `[]` to specify an **array** constructor.
 
-### 7.4. Generator `null` và overload mơ hồ
+### 7.4. `null` Generator and Overload Ambiguity
 
-Nếu truyền generator `null` một cách có kiểu rõ ràng, API ném `NullPointerException`. Điểm đặc biệt từ Java 11: vì `toArray` có **hai overload nhận tham số kiểu tham chiếu** (`T[]` và `IntFunction<T[]>`), lời gọi trực tiếp sau là **lỗi biên dịch do mơ hồ**:
+If you pass a typed `null` generator, the API throws `NullPointerException`. A notable subtlety since Java 11: because `toArray` has **two overloads taking a reference-type parameter** (`T[]` and `IntFunction<T[]>`), the following direct call is a **compile-time ambiguity error**:
 
 ```java
 Collection<String> words = List.of("a");
 
-// SAI: trình biên dịch không biết muốn gọi toArray(T[])
-// hay toArray(IntFunction<T[]>).
+// WRONG: compiler cannot tell whether to call toArray(T[])
+// or toArray(IntFunction<T[]>).
 // words.toArray(null);
 
-// ĐÚNG: chọn overload cụ thể bằng giá trị hợp lệ.
+// RIGHT: select a specific overload with a valid argument.
 String[] result = words.toArray(String[]::new);
 ```
 
-Đừng dùng `toArray(null)` để thử null handling. Nếu muốn tạo mảng, cung cấp generator hợp lệ hoặc mảng đích phù hợp.
+Do not use `toArray(null)` to test null handling. When you want to build an array, provide a valid generator or an appropriate destination array.
 
-### 7.5. Nhầm kích thước đầu vào của generator
+### 7.5. Misunderstanding the Generator's Input Size
 
-**Sai giả định:** "Collection có 100 phần tử thì `String[]::new` nhất định được gọi với `100`." Triển khai mặc định theo đặc tả `Collection` gọi generator với `0`. Độ dài cuối cùng vẫn được tạo đúng theo số phần tử. Đừng dựa vào số lần/kích thước gọi generator để thiết kế side effect.
+**False assumption:** "If a Collection has 100 elements, `String[]::new` is definitely called with `100`." The default implementation per the `Collection` specification calls the generator with `0`. The final length is still created accurately according to the element count. Do not design side effects around the generator's call count or size argument.
 
-### 7.6. Nhầm với `Stream.toArray(IntFunction)`
+### 7.6. Confusing with `Stream.toArray(IntFunction)`
 
 ```java
 List<String> names = List.of("An", "Binh");
@@ -330,61 +330,61 @@ String[] fromCollection = names.toArray(String[]::new);
 String[] fromStream = names.stream().toArray(String[]::new);
 ```
 
-Hai kết quả đều có thể bằng `["An", "Binh"]` nhưng đường xử lý khác nhau. Nếu chỉ cần chuyển Collection thành mảng, gọi trực tiếp `names.toArray(String[]::new)`; không cần tạo Stream chỉ để làm cùng việc. Chỉ dùng Stream khi thực sự cần các thao tác `map`, `filter` hoặc xử lý pipeline khác.
+Both results can equal `["An", "Binh"]`, but their execution paths differ. When you already have a Collection and just want an array, call `names.toArray(String[]::new)` directly; there is no need to create a Stream just to do the same thing. Use a Stream only when you actually need `map`, `filter`, or other pipeline operations.
 
-## 8. Tình huống áp dụng trong dự án
+## 8. Project Usage Scenarios
 
-### 8.1. Gọi API yêu cầu mảng
+### 8.1. Calling an API That Requires an Array
 
-Một API có chữ ký `void sendBatch(String[] keys)` có thể nhận dữ liệu từ list:
+An API with signature `void sendBatch(String[] keys)` can receive data from a list:
 
 ```java
 List<String> keys = List.of("java", "spring", "sql");
 String[] batch = keys.toArray(String[]::new);
-// sendBatch(batch); // Minh họa: phải có phương thức sendBatch trong ứng dụng.
+// sendBatch(batch); // Illustrative: requires a sendBatch method in the application.
 ```
 
-Mảng `batch` có runtime type `String[]`; không cần cast và không phải chỉ là `Object[]`.
+The `batch` array has runtime type `String[]`; no cast is needed and it is not merely an `Object[]`.
 
-### 8.2. Dữ liệu không được phép sửa cấu trúc Collection
+### 8.2. Data Where the Collection Structure Must Not Be Modified
 
-Chuyển từ `List.of(...)` (list không cho phép thêm/xóa/thay phần tử) sang mảng tạo một cấu trúc chứa mới có thể chỉnh sửa các ô mảng:
+Converting from `List.of(...)` (which disallows add/remove/replace) to an array creates a new container whose array slots can be modified:
 
 ```java
 List<String> original = List.of("A", "B");
 String[] copy = original.toArray(String[]::new);
 copy[0] = "C";
-// original vẫn là ["A", "B"]; copy là ["C", "B"].
+// original is still ["A", "B"]; copy is ["C", "B"].
 ```
 
-Đây là **sao chép nông** (shallow copy): các phần tử là tham chiếu của cùng đối tượng nếu chúng là đối tượng mutable; đừng xem việc đổi sang mảng như cơ chế clone sâu hay tăng tính bất biến.
+This is a **shallow copy**: elements are references to the same objects if those objects are mutable; do not view converting to an array as deep cloning or increasing immutability.
 
-### 8.3. Thao tác với tập hợp có sắp xếp
+### 8.3. Working with a Sorted Collection
 
 ```java
 Set<String> sorted = new java.util.TreeSet<>(List.of("B", "A", "C"));
 String[] orderedArray = sorted.toArray(String[]::new);
-// ["A", "B", "C"] theo thứ tự tự nhiên của String.
+// ["A", "B", "C"] in String's natural order.
 ```
 
-Đây là tính chất của `TreeSet`, không phải do `toArray` tự sort dữ liệu.
+This is a property of `TreeSet`, not because `toArray` sorts the data itself.
 
-## 9. Kiểm tra nhanh
+## 9. Quick Check
 
-1. **`String[]::new` thực hiện gì?** Nhận một `int` và tạo mảng `String[]` có độ dài đó.
-2. **Vì sao `Collection<String>.toArray()` không trả về `String[]`?** Overload không đối số trả về `Object[]`; generic type của phần tử không thay đổi runtime type của mảng.
-3. **`toArray(String[]::new)` và `toArray(new String[0])` có còn được dùng hiện nay không?** Có. Chúng là hai overload khác nhau đều hợp lệ.
-4. **Collection rỗng cho kết quả gì?** Mảng đúng runtime component type và độ dài 0.
-5. **Dùng `Collection<Number>` với `Integer[]::new` có chắc an toàn không?** Không. Phần tử không phải `Integer` có thể gây `ArrayStoreException`.
-6. **Vì sao `Collection.toArray(IntFunction)` không được coi là cách tự chuyển `Integer` sang `int[]`?** Chữ ký yêu cầu generic reference array `T[]`; với primitive array hãy dùng primitive stream hoặc chuyển đổi rõ ràng.
-7. **Nếu cần thứ tự ổn định, nên kiểm tra gì?** Hợp đồng thứ tự iteration của Collection nguồn; ví dụ `List` hoặc `LinkedHashSet` phù hợp hơn `HashSet` khi cần thứ tự xác định.
+1. **What does `String[]::new` do?** Takes an `int` and creates a `String[]` array of that length.
+2. **Why doesn't `Collection<String>.toArray()` return `String[]`?** The no-arg overload returns `Object[]`; the element's generic type does not change the array's runtime type.
+3. **Are `toArray(String[]::new)` and `toArray(new String[0])` both still used today?** Yes. They are two different valid overloads.
+4. **What does an empty Collection produce?** An array of the proper runtime component type and length 0.
+5. **Is using `Collection<Number>` with `Integer[]::new` guaranteed safe?** No. Any element that is not an `Integer` can trigger `ArrayStoreException`.
+6. **Why is `Collection.toArray(IntFunction)` not an automatic way to convert `Integer` to `int[]`?** The signature requires a generic reference array `T[]`; for primitive arrays use a primitive stream or explicit conversion.
+7. **If stable order is needed, what should you check?** The iteration order contract of the source Collection; for instance, `List` or `LinkedHashSet` is more suitable than `HashSet` when deterministic order is required.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- `Collection.toArray(IntFunction<T[]>)` được bổ sung từ **Java 11** và vẫn là API có ích trong Java hiện đại.
-- `collection.toArray(String[]::new)` chuyển phần tử sang **mảng `String[]` có kiểu runtime đúng** nhờ **array constructor reference**.
-- `String[]::new` tương đương generator dạng `length -> new String[length]`. Với **triển khai mặc định** của Collection, generator nhận `0` rồi kết quả được đưa cho `toArray(T[])`.
-- Đừng nhầm với `toArray()` không đối số (`Object[]`), `toArray(new String[0])` hoặc `Stream.toArray(IntFunction)`.
-- Giữ nguyên hiểu biết về **kiểu runtime của mảng**, **thứ tự iteration**, **sao chép nông** và các lỗi `ArrayStoreException` / `ClassCastException` khi áp dụng vào dự án.
+- `Collection.toArray(IntFunction<T[]>)` was added in **Java 11** and remains a useful API in modern Java.
+- `collection.toArray(String[]::new)` converts elements into a **`String[]` array with the proper runtime type** via an **array constructor reference**.
+- `String[]::new` is equivalent to a generator like `length -> new String[length]`. With Collection's **default implementation**, the generator receives `0` and the result is passed to `toArray(T[])`.
+- Do not confuse it with the no-arg `toArray()` (`Object[]`), `toArray(new String[0])`, or `Stream.toArray(IntFunction)`.
+- Keep in mind **array runtime types**, **iteration order**, **shallow copying**, and `ArrayStoreException` / `ClassCastException` risks when applying this in projects.
 
-**Tài liệu chính thức:** [Oracle Java 11 — Collection.toArray(IntFunction)](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Collection.html#toArray(java.util.function.IntFunction)), [Oracle Java 26 — Collection API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collection.html), [Oracle Java 11 — IntFunction](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/function/IntFunction.html), [JDK 11 Release Notes — New Collection.toArray(IntFunction)](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html).
+**Official documentation:** [Oracle Java 11 — Collection.toArray(IntFunction)](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Collection.html#toArray(java.util.function.IntFunction)), [Oracle Java 26 — Collection API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collection.html), [Oracle Java 11 — IntFunction](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/function/IntFunction.html), [JDK 11 Release Notes — New Collection.toArray(IntFunction)](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html).

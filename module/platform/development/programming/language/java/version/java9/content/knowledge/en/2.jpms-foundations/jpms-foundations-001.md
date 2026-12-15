@@ -1,122 +1,122 @@
-# Động cơ tách hệ thống thành các mô-đun có ranh giới rõ ràng
+# Motivation for Splitting a System into Modules with Clear Boundaries
 
-Java Platform Module System (JPMS), được giới thiệu trong Java 9, cung cấp cơ chế để chia ứng dụng hoặc thư viện Java thành các mô-đun có tên, có phụ thuộc được khai báo và có phạm vi truy cập được kiểm soát. Động cơ cốt lõi là làm cho cấu trúc của hệ thống thể hiện rõ trong mã và trong quá trình chạy: thành phần nào cung cấp chức năng, thành phần nào được phép phụ thuộc vào nó, và phần triển khai nào cần được giữ kín.
+The Java Platform Module System (JPMS), introduced in Java 9, provides a mechanism to divide a Java application or library into named modules with declared dependencies and controlled access scopes. The core motivation is to make the system's structure explicit in code and at runtime: which component provides functionality, which component is allowed to depend on it, and which implementation parts need to remain encapsulated.
 
-JPMS vẫn là nền tảng hiện hành của Java. Các ứng dụng nhỏ có thể tiếp tục chạy trên classpath; việc dùng module descriptor có giá trị nhất khi hệ thống có nhiều package, nhiều nhóm chức năng hoặc cần một hợp đồng API ổn định giữa các phần.
+JPMS remains the current foundation of Java. Small applications can continue to run on the classpath; using module descriptors is most valuable when a system has many packages, multiple functional groups, or requires a stable API contract between parts.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích những khó khăn xuất hiện khi hệ thống lớn lên nhưng các package và dependency không có ranh giới rõ.
-- Nêu được các mục tiêu kiến trúc của JPMS: phụ thuộc tường minh, đóng gói mạnh, cấu hình đáng tin cậy và khả năng bảo trì.
-- Phân biệt lợi ích của mô-đun với việc chỉ chia mã thành package hoặc thư mục.
-- Nhận diện trường hợp nên và chưa nên mô-đun hóa.
-- Đọc ví dụ ba mô-đun có thể biên dịch và chạy bằng Java 17 trở lên.
+- Explain the difficulties that arise when a system grows without clear boundaries between packages and dependencies.
+- State the architectural goals of JPMS: explicit dependencies, strong encapsulation, reliable configuration, and maintainability.
+- Distinguish the benefits of modules from merely splitting code into packages or directories.
+- Identify cases where modularization is and is not yet appropriate.
+- Read a three-module example that can be compiled and run with Java 17 or later.
 
-## 1. Vì sao hệ thống cần ranh giới mô-đun?
+## 1. Why Does a System Need Module Boundaries?
 
-### 1.1. Khi ứng dụng còn nhỏ
+### 1.1. When an Application Is Still Small
 
-Một chương trình ban đầu có thể chỉ gồm vài class. Các class gọi trực tiếp nhau, số dependency ít và người phát triển dễ nắm toàn bộ cấu trúc. Khi hệ thống lớn dần, các chức năng như quản lý người dùng, đơn hàng, thanh toán, báo cáo và tích hợp bên ngoài có thể phát triển thành nhiều package và nhiều nhóm class.
+An initial program may consist of only a few classes. Classes call each other directly, dependencies are few, and developers can easily grasp the entire structure. As the system grows, features such as user management, orders, payments, reporting, and external integrations can expand into many packages and groups of classes.
 
-Nếu mọi thành phần đều có thể phụ thuộc tùy ý vào nhau, một thay đổi nhỏ có thể lan sang nhiều nơi. Một class ở tầng giao diện có thể gọi thẳng vào chi tiết lưu trữ; một module nghiệp vụ có thể sử dụng class nội bộ của module khác; dependency mới có thể xuất hiện mà kiến trúc không thể hiện rõ. Khi đó, cấu trúc thư mục trông có vẻ được chia nhỏ nhưng ranh giới thực tế vẫn lỏng lẻo.
+If every component can arbitrarily depend on every other component, a small change can ripple across many places. A class in the UI layer might call directly into storage details; a business module might use an internal class of another module; new dependencies might appear without being clearly reflected in the architecture. At that point, the directory structure may look subdivided, but the actual boundaries remain loose.
 
-### 1.2. Các vấn đề khi thiếu ranh giới
+### 1.2. Problems When Boundaries Are Missing
 
-- **Phụ thuộc ngầm:** nhìn vào một class khó biết nó cần những thành phần nào. Dependency có thể được kéo vào qua classpath hoặc qua các thư viện khác.
-- **Rò rỉ chi tiết triển khai:** class được khai báo public có thể bị thành phần khác sử dụng dù nó chỉ được tạo ra để phục vụ nội bộ.
-- **Thay đổi lan rộng:** một phần triển khai bị sửa có thể buộc nhiều phần không liên quan phải sửa theo.
-- **Khó hiểu kiến trúc:** tên package hoặc cách sắp xếp thư mục không đủ để trình biên dịch biết package nào được phép truy cập từ thành phần nào.
-- **Khó kiểm soát dependency:** phiên bản thư viện, dependency bắc cầu và thành phần không còn được sử dụng có thể làm cấu hình ngày càng phức tạp.
-- **Khó chia việc giữa các nhóm:** nếu hợp đồng giữa các phần không rõ, các nhóm dễ phụ thuộc vào class nội bộ của nhau và phát sinh xung đột khi thay đổi.
+- **Implicit dependencies:** Looking at a class makes it hard to tell which components it needs. Dependencies can be pulled in via the classpath or through other libraries.
+- **Leaked implementation details:** A class declared `public` can be used by another component even though it was only created for internal use.
+- **Cascading changes:** Modifying one implementation part may force many unrelated parts to change as well.
+- **Hard-to-understand architecture:** Package names or directory layouts are not enough for the compiler to know which packages may be accessed from which components.
+- **Hard-to-control dependencies:** Library versions, transitive dependencies, and unused components can make configuration increasingly complex.
+- **Hard to divide work across teams:** If contracts between parts are unclear, teams easily depend on each other's internal classes and run into conflicts when making changes.
 
-Classpath vẫn cần thiết và vẫn được hỗ trợ trong Java hiện nay, nhưng classpath truyền thống không tự mô tả đầy đủ ranh giới truy cập giữa các nhóm package. JPMS bổ sung một lớp cấu trúc ở cấp mô-đun để giải quyết vấn đề này.
+The classpath is still necessary and still supported in modern Java, but the traditional classpath does not fully self-describe access boundaries between groups of packages. JPMS adds a structural layer at the module level to address this problem.
 
-## 2. Những động cơ chính của JPMS
+## 2. Key Motivations for JPMS
 
-### 2.1. Khai báo phụ thuộc tường minh
+### 2.1. Explicit Dependency Declarations
 
-Mỗi named module có thể khai báo các mô-đun mà nó cần thông qua module descriptor. Người đọc và công cụ build có thể xác định module nào đọc được module nào. Điều này giúp dependency trở thành một phần của thiết kế, thay vì chỉ là kết quả gián tiếp của classpath.
+Each named module can declare the modules it needs through a module descriptor. Readers and build tools can determine which module reads which module. This makes dependencies part of the design, rather than just an indirect result of the classpath.
 
-Khi một dependency bắt buộc bị thiếu hoặc không thể giải quyết, hệ thống module có thể phát hiện vấn đề trong quá trình biên dịch hoặc khởi chạy. Nhờ đó, lỗi cấu hình được phát hiện sớm hơn so với việc để một đường gọi hiếm gặp mới bộc lộ lỗi ở thời điểm chạy.
+When a required dependency is missing or cannot be resolved, the module system can detect the problem during compilation or startup. As a result, configuration errors are caught earlier than waiting for a rarely executed call path to expose an error at runtime.
 
-### 2.2. Đóng gói mạnh, giới hạn API công khai
+### 2.2. Strong Encapsulation, Limiting the Public API
 
-Trong Java, từ khóa public chỉ nói rằng một kiểu hoặc thành viên có thể được truy cập theo quy tắc ngôn ngữ. Với named module, một package còn phải được module export thì module khác mới có thể truy cập API công khai trong package đó.
+In Java, the `public` keyword only states that a type or member can be accessed according to language rules. With a named module, a package must also be exported by the module before other modules can access the public API in that package.
 
-Điều này cho phép module công bố một bề mặt API nhỏ, trong khi giữ package triển khai ở bên trong. Các class nội bộ có thể được đổi tên, tách hoặc tổ chức lại mà ít ảnh hưởng đến bên sử dụng, miễn là hợp đồng công khai được giữ ổn định.
+This allows a module to expose a small API surface while keeping implementation packages internal. Internal classes can be renamed, split, or reorganized with minimal impact on consumers, as long as the public contract stays stable.
 
-Đóng gói mạnh cũng giảm khả năng thành phần bên ngoài vô tình dựa vào chi tiết triển khai. Với truy cập phản chiếu, module có thể kiểm soát riêng package nào được mở cho mục đích đó; việc mở package cần được cân nhắc theo nhu cầu thực tế.
+Strong encapsulation also reduces the chance that external components accidentally rely on implementation details. For reflective access, a module can separately control which packages are opened for that purpose; opening a package should be considered based on actual need.
 
-### 2.3. Cấu hình đáng tin cậy và đồ thị module rõ ràng
+### 2.3. Reliable Configuration and Clear Module Graphs
 
-Một hệ thống module tạo thành đồ thị phụ thuộc. JPMS và JVM giải quyết đồ thị này để xác định các module cần có và các quan hệ đọc giữa chúng. Module descriptor cho biết dependency nào là chủ ý của module.
+A modular system forms a dependency graph. JPMS and the JVM resolve this graph to determine the required modules and the readability relationships among them. The module descriptor states which dependencies are intentional for the module.
 
-Đồ thị rõ ràng giúp:
+A clear graph helps:
 
-- Phát hiện module bắt buộc không có trong cấu hình chạy.
-- Hiểu thành phần nào cần module nào.
-- Tránh phụ thuộc tùy tiện vào các package nội bộ.
-- Hỗ trợ công cụ build, kiểm tra và đóng gói runtime theo tập module cần thiết.
+- Detect required modules that are missing from the runtime configuration.
+- Understand which component needs which module.
+- Avoid arbitrary dependencies on internal packages.
+- Support build tools, verification, and packaging a runtime with the required set of modules.
 
-Đây là một phần của mục tiêu cấu hình đáng tin cậy: các thành phần được nạp theo cấu trúc dependency đã khai báo, thay vì phụ thuộc vào một classpath lớn khó kiểm soát.
+This is part of the goal of reliable configuration: components are loaded according to declared dependency structures, rather than relying on a large, hard-to-control classpath.
 
-### 2.4. Giảm ảnh hưởng khi thay đổi
+### 2.4. Reducing the Impact of Changes
 
-Khi ranh giới được thiết kế tốt, module cung cấp một hợp đồng ổn định và giữ phần triển khai bên trong. Một thay đổi nội bộ không cần lan sang các module khác nếu API công khai không đổi.
+When boundaries are well designed, a module provides a stable contract and keeps its implementation internal. An internal change does not need to spread to other modules if the public API remains unchanged.
 
-Ví dụ, module báo cáo chỉ cần biết cách gọi API lấy dữ liệu. Nó không cần biết module dữ liệu dùng cấu trúc collection nội bộ nào, truy vấn ra sao hoặc tổ chức class repository thế nào. Module dữ liệu có thể tối ưu triển khai mà không buộc module báo cáo sửa theo.
+For example, a reporting module only needs to know how to call the data retrieval API. It does not need to know which internal collection structure the data module uses, how queries are executed, or how repository classes are organized. The data module can optimize its implementation without forcing the reporting module to change.
 
-Điều này không có nghĩa là mọi thay đổi đều được cô lập tự động. Nếu API công khai thay đổi, các module phụ thuộc vẫn cần được cập nhật. Lợi ích nằm ở việc giới hạn phần được phép phụ thuộc và làm rõ nơi thay đổi có thể ảnh hưởng.
+This does not mean every change is automatically isolated. If the public API changes, dependent modules still need to be updated. The benefit lies in limiting what can be depended upon and clarifying where changes can have an impact.
 
-### 2.5. Hỗ trợ phát triển theo nhóm và tái sử dụng
+### 2.5. Supporting Team Development and Reuse
 
-Một module có API và dependency rõ ràng giúp các nhóm làm việc song song trên các phần khác nhau. Nhóm cung cấp module chịu trách nhiệm về hợp đồng; nhóm sử dụng module chỉ phụ thuộc vào API được công bố.
+A module with a clear API and dependencies enables teams to work in parallel on different parts. The team providing the module is responsible for the contract; the team using the module only depends on the published API.
 
-Một module thư viện có thể được tái sử dụng bởi nhiều ứng dụng nếu hợp đồng của nó ổn định. Ranh giới module giúp người dùng thư viện biết phần nào được hỗ trợ để gọi và phần nào là chi tiết nội bộ không nên phụ thuộc.
+A library module can be reused by multiple applications if its contract is stable. Module boundaries help library users know which parts are supported to call and which parts are internal details that should not be depended upon.
 
-### 2.6. Hỗ trợ runtime gọn hơn khi cần
+### 2.6. Supporting Smaller Runtimes When Needed
 
-JPMS cũng cho phép công cụ như jlink tạo runtime image chứa tập module cần thiết cho ứng dụng. Đây là lợi ích hữu ích khi xây dựng bản phân phối có kiểm soát thành phần runtime.
+JPMS also enables tools such as `jlink` to create a runtime image containing the set of modules needed by an application. This is a useful benefit when building distributions with controlled runtime components.
 
-Tuy vậy, không phải mọi ứng dụng module đều cần tự tạo runtime image. Đây là lựa chọn triển khai khi kích thước, môi trường chạy hoặc khả năng phân phối yêu cầu; lợi ích kiến trúc của ranh giới module vẫn có giá trị độc lập với jlink.
+However, not every modular application needs to build a custom runtime image. This is a deployment option when size, runtime environment, or distributability requires it; the architectural benefits of module boundaries remain valuable independently of `jlink`.
 
-## 3. Một ranh giới mô-đun tốt trông như thế nào?
+## 3. What Does a Good Module Boundary Look Like?
 
-### 3.1. Ranh giới dựa trên trách nhiệm và hợp đồng
+### 3.1. Boundaries Based on Responsibilities and Contracts
 
-Hãy chia hệ thống theo năng lực hoặc miền nghiệp vụ có trách nhiệm tương đối độc lập, ví dụ catalog, identity, billing hoặc reporting. Mỗi module nên có mục đích dễ giải thích và API phục vụ mục đích đó.
+Divide the system by capabilities or business domains that have relatively independent responsibilities, such as catalog, identity, billing, or reporting. Each module should have an easily explainable purpose and an API serving that purpose.
 
-Không nên tạo một module cho mỗi class hoặc mỗi package chỉ để tăng số lượng module. Module quá nhỏ làm tăng chi phí khai báo, dependency và phối hợp mà không đem lại ranh giới có ý nghĩa.
+Do not create a module per class or per package just to increase the module count. Overly small modules increase the overhead of declarations, dependencies, and coordination without providing meaningful boundaries.
 
-### 3.2. Giữ API nhỏ, giữ triển khai ở bên trong
+### 3.2. Keep the API Small, Keep Implementation Internal
 
-Một module nên chỉ công bố các kiểu mà người sử dụng thực sự cần. Những package chứa adapter, helper, repository nội bộ hoặc chi tiết triển khai nên được giữ kín nếu không có lý do để công khai.
+A module should only expose the types that consumers actually need. Packages containing adapters, helpers, internal repositories, or implementation details should be kept private if there is no reason to expose them.
 
-Nếu mọi package đều được export, hệ thống vẫn có module descriptor nhưng lợi ích đóng gói giảm đáng kể. API công khai càng lớn thì càng nhiều chi tiết trở thành cam kết tương thích dài hạn.
+If every package is exported, the system still has module descriptors, but the encapsulation benefit drops significantly. The larger the public API, the more details become long-term compatibility commitments.
 
-### 3.3. Dependency đi theo hướng kiến trúc
+### 3.3. Dependencies Follow the Architectural Direction
 
-Ví dụ, module ứng dụng có thể phụ thuộc vào module dịch vụ; module dịch vụ phụ thuộc vào module API hoặc domain. Hạn chế việc module thấp tầng phụ thuộc ngược vào module ứng dụng. Dependency vòng khiến ranh giới khó hiểu và làm giảm khả năng thay đổi độc lập.
+For example, an application module can depend on a service module; a service module depends on an API or domain module. Avoid having low-level modules depend back on the application module. Circular dependencies make boundaries hard to understand and reduce the ability to change independently.
 
-Một cách kiểm tra hữu ích là hỏi: "Nếu thay đổi phần triển khai của module này, module nào thực sự cần biết?" Nếu câu trả lời là quá nhiều module, có thể API đang quá rộng hoặc trách nhiệm chưa được tách hợp lý.
+A useful test is to ask: "If the implementation of this module changes, which modules actually need to know?" If the answer is too many modules, the API may be too broad or responsibilities may not be separated properly.
 
-### 3.4. Không nhầm module với microservice
+### 3.4. Do Not Confuse Modules with Microservices
 
-JPMS tổ chức mã và quyền truy cập trong hệ sinh thái module của Java. Các module thường chạy trong cùng một tiến trình JVM, có thể gọi nhau trực tiếp và chia sẻ bộ nhớ theo các quy tắc của Java.
+JPMS organizes code and access rights within Java's module ecosystem. Modules typically run in the same JVM process, can call each other directly, and share memory according to Java's rules.
 
-Tách module không tự tạo ra dịch vụ độc lập qua mạng, không tự có database riêng, không tự triển khai riêng và không tạo ra ranh giới lỗi như một tiến trình riêng. Microservice là quyết định kiến trúc phân tán với giao tiếp, vận hành và triển khai riêng. Một ứng dụng có thể là modular monolith: một đơn vị triển khai nhưng bên trong có các module rõ ràng.
+Splitting into modules does not automatically create independent services over a network, give each its own database, enable independent deployment, or create process-level fault isolation. Microservices are a distributed architecture decision with separate communication, operations, and deployment. An application can be a modular monolith: a single deployment unit with clear internal modules.
 
-## 4. Ví dụ: tách ứng dụng catalog thành ba module
+## 4. Example: Splitting a Catalog Application into Three Modules
 
-Ví dụ này có ba module:
+This example has three modules:
 
-- catalog.api: cung cấp kiểu dữ liệu Product dùng chung.
-- catalog.service: chứa nghiệp vụ lấy danh sách sản phẩm và công bố ProductService.
-- catalog.app: là ứng dụng khởi chạy, sử dụng API và service.
+- `catalog.api`: provides the shared `Product` data type.
+- `catalog.service`: contains the business logic to retrieve the product list and exposes `ProductService`.
+- `catalog.app`: is the entry-point application, using the API and service.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -133,7 +133,7 @@ src/
 
 ### 4.1. Module catalog.api
 
-File src/catalog.api/module-info.java:
+File `src/catalog.api/module-info.java`:
 
 ~~~java
 module catalog.api {
@@ -141,7 +141,7 @@ module catalog.api {
 }
 ~~~
 
-File src/catalog.api/com/acme/catalog/api/Product.java:
+File `src/catalog.api/com/acme/catalog/api/Product.java`:
 
 ~~~java
 package com.acme.catalog.api;
@@ -149,11 +149,11 @@ package com.acme.catalog.api;
 public record Product(String name, int price) { }
 ~~~
 
-Module API chỉ công bố package chứa Product. Các module khác có thể dùng kiểu Product thông qua hợp đồng này.
+The API module only exposes the package containing `Product`. Other modules can use the `Product` type through this contract.
 
 ### 4.2. Module catalog.service
 
-File src/catalog.service/module-info.java:
+File `src/catalog.service/module-info.java`:
 
 ~~~java
 module catalog.service {
@@ -162,7 +162,7 @@ module catalog.service {
 }
 ~~~
 
-File src/catalog.service/com/acme/catalog/service/ProductService.java:
+File `src/catalog.service/com/acme/catalog/service/ProductService.java`:
 
 ~~~java
 package com.acme.catalog.service;
@@ -180,11 +180,11 @@ public final class ProductService {
 }
 ~~~
 
-Service khai báo rõ dependency vào catalog.api. Package service được công bố để ứng dụng có thể gọi ProductService. Trong một hệ thống lớn hơn, các chi tiết repository hoặc adapter có thể nằm trong package không export.
+The service explicitly declares its dependency on `catalog.api`. The service package is exported so the application can call `ProductService`. In a larger system, repository or adapter details could reside in unexported packages.
 
 ### 4.3. Module catalog.app
 
-File src/catalog.app/module-info.java:
+File `src/catalog.app/module-info.java`:
 
 ~~~java
 module catalog.app {
@@ -193,7 +193,7 @@ module catalog.app {
 }
 ~~~
 
-File src/catalog.app/com/acme/catalog/app/Main.java:
+File `src/catalog.app/com/acme/catalog/app/Main.java`:
 
 ~~~java
 package com.acme.catalog.app;
@@ -215,16 +215,16 @@ public final class Main {
 }
 ~~~
 
-### 4.4. Biên dịch và chạy
+### 4.4. Compiling and Running
 
-Từ thư mục chứa thư mục src, dùng JDK 17 trở lên:
+From the directory containing the `src` directory, using JDK 17 or later:
 
 ~~~bash
 javac --release 17 --module-source-path src -d out -m catalog.api,catalog.service,catalog.app
 java --module-path out -m catalog.app/com.acme.catalog.app.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 module boundary=app -> service -> api
@@ -232,61 +232,61 @@ product count=2
 product names=[Keyboard, Mouse]
 ~~~
 
-Ví dụ cho thấy ba điều:
+The example demonstrates three things:
 
-1. Dependency được khai báo trong module descriptor thay vì chỉ dựa vào việc đặt JAR trên classpath.
-2. catalog.service đọc được catalog.api vì có requires, và catalog.app đọc được API mà hai module đã export.
-3. Mỗi module có thể giữ package triển khai riêng. Module sử dụng chỉ nhìn thấy phần được công bố.
+1. Dependencies are declared in module descriptors rather than relying solely on placing JARs on the classpath.
+2. `catalog.service` reads `catalog.api` because it has `requires`, and `catalog.app` reads the APIs exported by the two modules.
+3. Each module can keep its own implementation packages. Consuming modules only see what is exported.
 
-Trong ví dụ nhỏ, các module nằm trong cùng một ứng dụng và cùng runtime. Việc tách module tạo ranh giới cấu trúc và truy cập; nó không biến chúng thành ba dịch vụ độc lập.
+In this small example, the modules reside in the same application and the same runtime. Splitting into modules creates structural and access boundaries; it does not turn them into three independent services.
 
-## 5. Khi nào nên và chưa nên mô-đun hóa?
+## 5. When Should and Shouldn't You Modularize?
 
-### Nên cân nhắc JPMS khi
+### Consider JPMS When
 
-- Ứng dụng có nhiều nhóm chức năng và dependency bắt đầu khó theo dõi.
-- Thư viện cần công bố một API ổn định, đồng thời giữ package nội bộ.
-- Nhiều nhóm cùng phát triển và cần hợp đồng rõ giữa các phần.
-- Cần kiểm soát module nào được phép đọc module nào.
-- Cần đóng gói runtime image với tập module xác định.
+- The application has many functional groups and dependencies are becoming hard to track.
+- A library needs to expose a stable API while keeping internal packages private.
+- Multiple teams develop together and need clear contracts between parts.
+- You need to control which module is allowed to read which module.
+- You need to package a runtime image with a defined set of modules.
 
-### Chưa cần vội mô-đun hóa khi
+### No Rush to Modularize When
 
-- Ứng dụng nhỏ, số package và dependency ít, ranh giới đã rõ bằng cấu trúc đơn giản.
-- Module dự kiến quá nhỏ hoặc không có API có ý nghĩa.
-- Các package chưa có trách nhiệm ổn định và dependency vẫn thay đổi liên tục.
-- Dự án chưa sẵn sàng xử lý các vấn đề tương thích của thư viện hoặc framework khi chuyển sang module path.
+- The application is small, with few packages and dependencies, and boundaries are already clear through a simple structure.
+- Proposed modules would be too small or lack meaningful APIs.
+- Packages do not yet have stable responsibilities and dependencies are still changing constantly.
+- The project is not yet ready to handle library or framework compatibility issues when moving to the module path.
 
-Classpath vẫn là lựa chọn hợp lệ trong Java hiện nay. Có thể tiếp tục dùng classpath nếu dự án chưa cần các đảm bảo của JPMS. Khi cần chuyển đổi, hãy lập kế hoạch theo dependency thực tế của ứng dụng và các thư viện đang dùng; không nên thêm module descriptor chỉ để làm cho dự án trông hiện đại hơn.
+The classpath remains a valid choice in modern Java. You can continue using the classpath if the project does not yet need the guarantees of JPMS. When migration is needed, plan according to the actual dependencies of the application and libraries in use; do not add module descriptors just to make the project look more modern.
 
-## 6. Các sai lầm kiến trúc thường gặp
+## 6. Common Architectural Mistakes
 
-- **Chia module theo số lượng class:** module không phải một cách đặt tên thư mục mới. Mỗi module cần có trách nhiệm và hợp đồng có ý nghĩa.
-- **Export mọi package:** làm lộ chi tiết triển khai và khiến việc refactor khó hơn.
-- **Tạo dependency vòng:** làm mờ hướng phụ thuộc và khiến module khó phát triển độc lập.
-- **Gom mọi thứ vào một module khổng lồ:** module descriptor tồn tại nhưng không tạo được ranh giới kiến trúc thực chất.
-- **Cho rằng module là microservice:** module không cung cấp giao tiếp mạng, triển khai riêng hay cô lập tiến trình.
-- **Dùng module như giải pháp thay thế cho thiết kế tốt:** JPMS hỗ trợ thực thi ranh giới đã thiết kế; nó không tự quyết định domain, trách nhiệm hoặc API đúng.
-- **Chuyển đổi toàn bộ hệ thống cùng lúc:** việc chuyển đổi có thể ảnh hưởng đến dependency và framework. Nên kiểm kê dependency, xác định API và chuyển theo từng phần có thể kiểm chứng.
+- **Splitting modules by class count:** A module is not a new way to name directories. Each module needs a meaningful responsibility and contract.
+- **Exporting every package:** Exposes implementation details and makes refactoring harder.
+- **Creating circular dependencies:** Blurs dependency direction and makes modules hard to evolve independently.
+- **Dumping everything into one giant module:** Module descriptors exist, but they do not create real architectural boundaries.
+- **Assuming modules are microservices:** Modules do not provide network communication, independent deployment, or process isolation.
+- **Using modules as a substitute for good design:** JPMS helps enforce designed boundaries; it does not decide the right domain, responsibilities, or APIs on its own.
+- **Migrating the entire system at once:** Migration can affect dependencies and frameworks. Inventory dependencies, define APIs, and migrate in verifiable increments.
 
-## 7. Quy trình suy nghĩ khi tách một hệ thống
+## 7. Thought Process When Splitting a System
 
-1. Xác định các năng lực hoặc miền nghiệp vụ chính và trách nhiệm của từng phần.
-2. Xác định API tối thiểu mà phần khác cần sử dụng.
-3. Liệt kê dependency theo hướng từ thành phần sử dụng đến thành phần cung cấp.
-4. Đưa chi tiết triển khai vào package nội bộ và chỉ công bố package cần thiết.
-5. Kiểm tra dependency vòng, dependency không cần thiết và các API đang bị sử dụng ngoài dự kiến.
-6. Biên dịch, chạy và kiểm tra module graph trong cấu hình thật của dự án.
-7. Chỉ bổ sung module mới khi nó tạo ra một ranh giới dễ hiểu và có thể duy trì.
+1. Identify the main capabilities or business domains and the responsibilities of each part.
+2. Define the minimal API that other parts need to use.
+3. List dependencies in the direction from consumer to provider.
+4. Place implementation details into internal packages and export only the necessary packages.
+5. Check for circular dependencies, unnecessary dependencies, and APIs being used unexpectedly.
+6. Compile, run, and inspect the module graph in the project's real configuration.
+7. Only add a new module when it creates an understandable and maintainable boundary.
 
-## 8. Checklist tự đánh giá
+## 8. Self-Assessment Checklist
 
-- [ ] Giải thích được vì sao classpath lớn và dependency ngầm gây khó khăn khi hệ thống phát triển.
-- [ ] Nêu được bốn mục tiêu: dependency tường minh, đóng gói mạnh, cấu hình đáng tin cậy và bảo trì dễ hơn.
-- [ ] Hiểu rằng public trong Java chưa đồng nghĩa với package được module khác truy cập.
-- [ ] Biết rằng named module chỉ công bố package cần thiết.
-- [ ] Phân biệt module trong JVM với microservice chạy trong tiến trình độc lập.
-- [ ] Biết khi nào modular monolith là lựa chọn phù hợp.
-- [ ] Đọc được đồ thị app -> service -> api trong ví dụ.
-- [ ] Biết kiểm tra dependency và API trước khi tách module.
-- [ ] Không mô-đun hóa chỉ để tăng số lượng module.
+- [ ] Can explain why a large classpath and implicit dependencies cause difficulties as a system grows.
+- [ ] Can state the four goals: explicit dependencies, strong encapsulation, reliable configuration, and easier maintenance.
+- [ ] Understand that `public` in Java does not automatically mean a package is accessible to other modules.
+- [ ] Know that a named module only exports necessary packages.
+- [ ] Distinguish modules inside a JVM from microservices running in independent processes.
+- [ ] Know when a modular monolith is an appropriate choice.
+- [ ] Can read the `app -> service -> api` graph in the example.
+- [ ] Know to check dependencies and APIs before splitting modules.
+- [ ] Do not modularize merely to increase the number of modules.

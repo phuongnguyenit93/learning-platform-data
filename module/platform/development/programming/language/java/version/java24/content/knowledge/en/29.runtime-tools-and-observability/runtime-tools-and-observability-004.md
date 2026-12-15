@@ -1,62 +1,62 @@
-# Phối hợp thread dump, JFR và unified logging để tìm nút thắt
+# Combining Thread Dumps, JFR, and Unified Logging to Find Bottlenecks
 
-> **Chương:** Công cụ và quan sát runtime · **Module:** `JAVA_VERSION_JAVA24` · **Cập nhật:** 29/11/2026.  
-> Bài học xây dựng một **quy trình điều tra sự cố hiệu năng trên JVM đang chạy** bằng ba nguồn dữ liệu bổ trợ nhau: **thread dump** để thấy thread đang ở đâu, **Java Flight Recorder (JFR)** để xem các sự kiện diễn ra trong một khoảng thời gian, và **JVM Unified Logging (`-Xlog`)** để xác định GC, safepoint, class loading hoặc hoạt động nội bộ. Cách làm áp dụng trên **JDK 24–27** và đặc biệt lưu ý virtual threads, do **JEP 491** thay đổi cách `synchronized` tương tác với carrier threads từ JDK 24. Nội dung ưu tiên các công cụ còn được duy trì và cách tránh kết luận sai từ một lần chụp.
+> **Chapter:** Runtime Tools and Observability · **Module:** `JAVA_VERSION_JAVA24` · **Updated:** 29/11/2026.  
+> This lesson builds a **workflow for investigating performance incidents on a running JVM** using three complementary data sources: **thread dumps** to see where threads are, **Java Flight Recorder (JFR)** to view events occurring over a time interval, and **JVM Unified Logging (`-Xlog`)** to identify GC, safepoints, class loading, or internal runtime activity. The approach applies across **JDK 24–27** and pays special attention to virtual threads, since **JEP 491** changed how `synchronized` interacts with carrier threads starting in JDK 24. The content prioritizes actively maintained tools and avoiding false conclusions from a single snapshot.
 
-## 1. Vì sao phải phối hợp ba nguồn dữ liệu?
+## 1. Why Must Three Data Sources Be Combined?
 
-Khi API p99 latency tăng, CPU đạt 100% hoặc hàng nghìn request không hoàn thành, ba câu hỏi cần bằng chứng **khác nhau**:
+When API p99 latency spikes, CPU hits 100%, or thousands of requests fail to complete, three questions require **different** kinds of evidence:
 
-1. **Đang mắc ở đâu?** Thread dump hiển thị stack traces, thread state, lock/monitor và tên thread **tại thời điểm thu thập**. Đó là ảnh chụp, chưa phải lịch sử.
-2. **Đã mất bao lâu và thường xuyên ra sao?** JFR ghi các **sự kiện có timestamp/duration**, mẫu CPU và các hoạt động như monitor contention, I/O, GC, thread parking — tùy cấu hình ghi.
-3. **JVM đang làm gì trong khoảng đó?** `-Xlog` ghi các pha GC, safepoint, hoạt động class/threads/compilation và các quyết định runtime theo **tags và levels**.
+1. **Where is it stuck?** Thread dumps show stack traces, thread states, locks/monitors, and thread names **at the instant of collection**. That is a snapshot, not history.
+2. **How long did it take and how often?** JFR records **timestamped/duration events**, CPU samples, and activities such as monitor contention, I/O, GC, and thread parking—depending on recording settings.
+3. **What was the JVM doing during that interval?** `-Xlog` logs GC phases, safepoints, class/thread/compilation activity, and runtime decisions by **tags and levels**.
 
-| Nguồn | Thế mạnh | Không thể tự kết luận | Chi phí chính |
+| Source | Strengths | Cannot conclude alone | Main overhead |
 | --- | --- | --- | --- |
-| **`jcmd Thread.print`** | Nhìn platform threads, mounted virtual threads, stack/locks nhanh | Không cho biết **mọi** virtual threads đã unmount; một stack `RUNNABLE` không chứng minh đang dùng CPU | Phụ thuộc số threads/lock info; có thể ảnh hưởng ứng dụng |
-| **`jcmd Thread.dump_to_file`** | Danh sách platform **và virtual threads**, JSON để phân tích, phù hợp hệ thống nhiều virtual threads | **Không phải snapshot đồng nhất/stop-the-world**, không tự deadlock detection, thiếu một số thông tin VM truyền thống | Dump lớn theo thread count, I/O/metadata |
-| **JFR** | Phân phối sự kiện theo thời gian, CPU samples, monitor/park/I/O/GC và virtual-thread events | Events bị tắt/threshold cao **không có nghĩa hoạt động không xảy ra**; sample không phải phép đo CPU tuyệt đối | Buffer/disk/CPU overhead tùy settings |
-| **Unified Logging** | JVM lifecycle, GC/safepoint, tags, timestamps, GC IDs, nguyên nhân VM | Không có business request context hoặc mọi Java stack | I/O, log volume, CPU; `debug/trace` có thể đắt |
-| **Ứng dụng/OS metrics** | Request throughput/error/p99, process CPU, cgroup memory, I/O, DB waits | Không tự chỉ ra stack Java/VM phase gây chậm | Phụ thuộc instrumentation và hệ thống đo |
+| **`jcmd Thread.print`** | Quick view of platform threads, mounted virtual threads, stacks/locks | Does not show **all** unmounted virtual threads; a `RUNNABLE` stack does not prove CPU usage | Depends on thread count/lock info; may impact the app |
+| **`jcmd Thread.dump_to_file`** | Lists platform **and virtual threads**, JSON for analysis, suitable for systems with many virtual threads | **Not a consistent/stop-the-world snapshot**, no automatic deadlock detection, omits some traditional VM info | Large dumps with thread count, I/O/metadata |
+| **JFR** | Event distribution over time, CPU samples, monitor/park/I/O/GC and virtual-thread events | Disabled/high-threshold events **do not mean the activity never happened**; samples are not exact CPU measurements | Buffer/disk/CPU overhead depends on settings |
+| **Unified Logging** | JVM lifecycle, GC/safepoints, tags, timestamps, GC IDs, VM causes | Lacks business request context or all Java stacks | I/O, log volume, CPU; `debug/trace` can be expensive |
+| **App/OS metrics** | Request throughput/errors/p99, process CPU, cgroup memory, I/O, DB waits | Does not directly pinpoint Java stack/VM phase causing slowness | Depends on instrumentation and telemetry stack |
 
-**Mô hình chẩn đoán:** **triệu chứng ứng dụng** → **khoảng thời gian cụ thể** → **thread state/stack** → **JFR event liên quan** → **JVM log/OS metrics xác nhận hoặc bác bỏ giả thuyết**.
+**Diagnostic model:** **application symptom** → **specific time window** → **thread state/stack** → **related JFR events** → **JVM logs/OS metrics confirm or refute hypothesis**.
 
 ```mermaid
 flowchart TD
-    A["p99 cao / CPU cao / throughput giảm"] --> B["Chọn PID, JDK build và cửa sổ sự cố"]
-    B --> C["Thread dump: thread nào, stack nào, trạng thái nào?"]
-    B --> D["JFR: CPU sample, monitor, park, I/O, GC timeline"]
+    A["High p99 / high CPU / throughput drop"] --> B["Identify PID, JDK build, and incident window"]
+    B --> C["Thread dump: which threads, which stacks, which states?"]
+    B --> D["JFR: CPU samples, monitor, park, I/O, GC timeline"]
     B --> E["Unified log: GC, safepoint, runtime events"]
-    C --> F["Ghép timestamp, thread ID, GC ID, stack và ứng dụng"]
+    C --> F["Correlate timestamps, thread IDs, GC IDs, stacks, and app data"]
     D --> F
     E --> F
-    F --> G{"Giả thuyết được nhiều nguồn hỗ trợ?"}
-    G -- "Có" --> H["Sửa nguyên nhân, A/B và xác nhận SLO"]
-    G -- "Chưa" --> I["Mở rộng cửa sổ / bật thêm events đúng mục tiêu"]
+    F --> G{"Hypothesis supported by multiple sources?"}
+    G -- "Yes" --> H["Fix root cause, A/B test, and verify SLOs"]
+    G -- "No" --> I["Widen window / enable targeted events"]
 ```
 
-**Tránh** tối ưu dựa trên một dòng `BLOCKED`, một ảnh flame graph hoặc một `Pause Young`. Ba nguồn cùng kể một câu chuyện thống nhất mới đủ căn cứ triển khai thay đổi.
+**Avoid** tuning based on a single `BLOCKED` line, a single flame graph image, or a single `Pause Young`. Only when all three sources tell a consistent story is there sufficient basis to roll out a change.
 
-Nguồn: [Oracle JDK 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html), [Oracle JDK 27 — jcmd](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html), [Oracle JDK 27 — java/-Xlog](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+Sources: [Oracle JDK 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html), [Oracle JDK 27 — jcmd](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html), [Oracle JDK 27 — java/-Xlog](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-## 2. Điều kiện trước khi thu thập: đúng PID, JDK, clock và quyền
+## 2. Prerequisites Before Collection: Correct PID, JDK, Clocks, and Permissions
 
-### 2.1. Xác định tiến trình JVM thật
+### 2.1. Identifying the Real JVM Process
 
 ```bash
 java -version
 jcmd -l
 
-# Sau khi chọn PID của service thật (thay <PID> bằng số):
+# After selecting the real service PID (replace <PID> with the number):
 jcmd <PID> VM.version
 jcmd <PID> VM.command_line
 jcmd <PID> VM.flags -all
 jcmd <PID> GC.heap_info
 ```
 
-`jcmd` phải kết nối tới JVM **trên cùng máy**, với **effective user/group thích hợp**; attach có thể bị hạn chế bởi container namespaces, OS ACL hoặc cấu hình JVM. Nếu JVM đích là container, `jcmd -l` chạy từ host **không chắc** thấy nó; thực hiện chẩn đoán **trong đúng container/namespace** hoặc theo công cụ được phê duyệt.
+`jcmd` must connect to the JVM **on the same machine**, with the **appropriate effective user/group**; attaching may be restricted by container namespaces, OS ACLs, or JVM flags. If the target JVM runs in a container, `jcmd -l` on the host **is not guaranteed** to see it; run diagnostics **inside the right container/namespace** or via approved tooling.
 
-Lưu tối thiểu: **PID, process start time, JDK version/vendor/build, `java.home`, OS/arch, GC, heap limits, CPU quota, JVM flags, ứng dụng commit và deployment ID**. PID có thể được **tái sử dụng** sau restart; không dùng PID làm định danh duy nhất trên dashboard lịch sử.
+Record at a minimum: **PID, process start time, JDK version/vendor/build, `java.home`, OS/arch, GC, heap limits, CPU quota, JVM flags, application commit, and deployment ID**. PIDs can be **reused** after restarts; do not use PID as a unique identifier on historical dashboards.
 
 ```text
 Investigation ID: case-2026-11-29-001
@@ -64,28 +64,28 @@ JVM:              JDK 25.0.x / vendor / linux-amd64
 Process:          PID 12345 / started at 2026-11-29T09:00:00+07:00
 Service:          orders-api / deployment sha-...
 Window:           2026-11-29T09:25:00+07:00 -> 09:30:00+07:00
-Symptom:          HTTP p99 tăng 40ms -> 900ms (số minh họa)
+Symptom:          HTTP p99 rose 40ms -> 900ms (illustrative numbers)
 Workload:         1000 rps target; actual completed rps + error rate
 Evidence:         three dumps, JFR window, VM logs, CPU/cgroup/DB metrics
 ```
 
-Thông tin trên **hoàn toàn là mẫu**, không phải kết quả điều tra một hệ thống cụ thể.
+The information above is **entirely an example**, not the investigation results of a specific system.
 
-### 2.2. Đồng bộ thời gian để ghép nhiều nguồn
+### 2.2. Synchronizing Clocks to Correlate Multiple Sources
 
-- **JFR**: events có timestamp và duration; có thể export JSON qua `jfr print --json`.
-- **Unified Logging**: nên bật cả `time` (wall clock) và `uptime` (khoảng thời gian sau khởi động JVM), cùng `pid`/`level`/`tags`.
-- **Thread dump**: ghi rõ **wall time của mỗi lần lấy dump**. Trên JDK 27, `Thread.dump_to_file` còn ghi timestamp của từng thread.
-- **Application logs/traces**: dùng timestamp có timezone rõ, UTC hoặc offset, cộng request/trace IDs.
-- **CPU, container, DB, network**: xác nhận các metrics dùng cùng timezone và window/bucket.
+- **JFR**: events include timestamp and duration; can be exported as JSON via `jfr print --json`.
+- **Unified Logging**: enable both `time` (wall clock) and `uptime` (elapsed time since JVM start), along with `pid`/`level`/`tags`.
+- **Thread dumps**: record the exact **wall time of each dump capture**. On JDK 27, `Thread.dump_to_file` also records each thread's timestamp.
+- **Application logs/traces**: use timestamps with explicit timezones, UTC or offset, plus request/trace IDs.
+- **CPU, container, DB, network**: ensure metrics use the same timezone and window/bucket boundaries.
 
-Không so dòng `[45.200s]` trong GC log với `14:25:32.741` trong JFR mà chưa chuyển chúng về **một timeline của cùng process**. Trên JVM đã restart, `uptime` đặt lại 0, nên phải phân tách theo process start time.
+Do not compare `[45.200s]` in a GC log with `14:25:32.741` in JFR without first aligning them onto **a single timeline of the same process**. After a JVM restart, `uptime` resets to 0, so separate data by process start time.
 
-**Lưu ý riêng JDK 24:** virtual threads đã có từ Java 21 (JEP 444), nhưng **JDK 24 (JEP 491)** đã thay đổi cơ chế pinning dưới `synchronized`; các quy tắc debug cũ trước JDK 24 không được tái sử dụng nguyên trạng.
+**JDK 24-specific note:** virtual threads have existed since Java 21 (JEP 444), but **JDK 24 (JEP 491)** changed pinning behavior under `synchronized`; pre-JDK 24 debugging rules must not be reused verbatim.
 
-## 3. Thread dump: chọn đúng hai loại công cụ
+## 3. Thread Dumps: Choosing Between the Two Tool Types
 
-### 3.1. HotSpot dump truyền thống: `Thread.print`
+### 3.1. Traditional HotSpot Dump: `Thread.print`
 
 ```text
 jcmd <PID> Thread.print
@@ -93,73 +93,73 @@ jcmd <PID> Thread.print -l
 jcmd <PID> Thread.print -e -l
 ```
 
-`Thread.print` giúp xem **platform threads** và các **virtual threads đang mounted**. Tùy tùy chọn, nó hiển thị:
+`Thread.print` shows **platform threads** and **mounted virtual threads**. Depending on options, it displays:
 
-- Tên thread, Java thread ID, OS/native ID, priority và trạng thái.
-- Java stack traces, native/VM stack annotations trong một số trường hợp.
-- `-l`: thông tin các `java.util.concurrent` locks được hỗ trợ.
-- `-e`: thêm extended thread information.
-- Một số dấu `locked` / `waiting to lock`, monitor owner hoặc trình tự stack để tìm contention.
+- Thread names, Java thread IDs, OS/native IDs, priority, and state.
+- Java stack traces, and native/VM stack annotations in some cases.
+- `-l`: information on supported `java.util.concurrent` locks.
+- `-e`: additional extended thread information.
+- `locked` / `waiting to lock` markers, monitor owners, or stack order to locate contention.
 
-**Hạn chế quan trọng:** `Thread.print` **không liệt kê toàn bộ virtual threads unmounted/parked**. Nó là HotSpot dump mang chi phí và semantics khác loại dump dưới đây. Nếu thread pool logic có hàng trăm nghìn virtual threads đang chờ socket, **không thể lấy `Thread.print` làm danh sách đầy đủ**.
+**Important limitation:** `Thread.print` **does not list all unmounted/parked virtual threads**. It is a HotSpot dump with different overhead and semantics than the dump below. If a logical thread pool has hundreds of thousands of virtual threads waiting on sockets, **you cannot use `Thread.print` as a complete inventory**.
 
-### 3.2. Dump hiện đại gồm virtual threads: `Thread.dump_to_file`
+### 3.2. Modern Dump Including Virtual Threads: `Thread.dump_to_file`
 
-Tài liệu lệnh **JDK 27**:
+**JDK 27** command documentation:
 
 ```text
 jcmd <PID> Thread.dump_to_file -format=json /var/tmp/threads-01.json
 jcmd <PID> Thread.dump_to_file -format=plain /var/tmp/threads-02.txt
 
-# Nếu cần ghi đè file đã có, phải cho phép rõ ràng:
+# To overwrite an existing file, you must allow it explicitly:
 jcmd <PID> Thread.dump_to_file -overwrite -format=json /var/tmp/threads-current.json
 ```
 
-**Hai giá trị hợp lệ theo `jcmd` JDK 27 là `plain` hoặc `json`**; mặc định `plain`. Một số trang hướng dẫn virtual threads viết `-format=text`, nhưng khi tự động hóa nên ưu tiên **`jcmd <PID> help Thread.dump_to_file` của JVM đích** và dùng **`json`** để tránh khác biệt về nhãn format giữa tài liệu; không cố áp `text` nếu CLI cụ thể chỉ nhận `plain`.
+**The two valid values per JDK 27 `jcmd` are `plain` or `json`**; the default is `plain`. Some virtual threads guides mention `-format=text`, so when automating prefer **`jcmd <PID> help Thread.dump_to_file` on the target JVM** and use **`json`** to avoid format-label discrepancies across docs; do not force `text` if the specific CLI only accepts `plain`.
 
-Điểm khác biệt mà [Oracle JDK 27 Virtual Threads Guide](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) nhấn mạnh:
+Key differences highlighted by the [Oracle JDK 27 Virtual Threads Guide](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html):
 
-- Dump **không dừng toàn JVM**, **không phải một snapshot nhất quán của tất cả thread cùng một thời điểm**.
-- Có **timestamp của mỗi thread**, Java stack, state và một số thông tin `java.util.concurrent` locks.
-- **Không tự phát hiện deadlock** và không chứa object addresses, JNI stats, heap stats như HotSpot traditional dump.
-- Ghi ra file trên **filesystem của tiến trình JVM đích**, nơi JVM có quyền ghi. Đường dẫn phải được quản lý theo chính sách của hệ thống.
+- The dump **does not stop the entire JVM**, and **is not a consistent snapshot of all threads at a single instant**.
+- Includes **per-thread timestamps**, Java stacks, states, and some `java.util.concurrent` lock info.
+- **Does not automatically detect deadlocks** and lacks object addresses, JNI stats, or heap stats found in traditional HotSpot dumps.
+- Writes to a file on the **target JVM process's filesystem**, where the JVM has write permission. Paths must follow system policies.
 
-**Trường hợp cần JSON:** dùng công cụ thống kê số lượng virtual threads theo top Java stack, state hoặc request labels; JSON lý tưởng hơn parse các định dạng text bằng regex cố định. Cần kiểm tra schema JSON theo JDK thực dùng, không tự giả định các keys/độ sâu stack bất biến giữa release.
+**When JSON is needed:** use tools to aggregate virtual thread counts by top Java frame, state, or request labels; JSON is far better than parsing text formats with brittle regexes. Verify the JSON schema on the actual JDK in use rather than assuming keys/stack depths never change across releases.
 
-### 3.3. Lấy nhiều dump thay vì một
+### 3.3. Capture Multiple Dumps Instead of One
 
-Với lỗi “ứng dụng đứng”, lấy **3–5 thread dumps cách nhau vài giây** trong cùng cửa sổ sự cố (tùy số threads và overhead), kèm **JFR** và **VM logs**.
+For "application freeze" issues, capture **3–5 thread dumps a few seconds apart** within the same incident window (depending on thread count and overhead), alongside **JFR** and **VM logs**.
 
 ```text
 T1: 09:25:01 — threads-01.json
 T2: 09:25:06 — threads-02.json
 T3: 09:25:11 — threads-03.json
 JFR: 09:23:00 -> 09:28:00
-VM log: cùng cửa sổ 09:23 -> 09:28
+VM log: same window 09:23 -> 09:28
 ```
 
-Với một thread `RUNNABLE` ở cùng Java method trong cả 3 dumps, đó là dấu hiệu **đáng điều tra CPU loop**, chưa phải chứng minh. Xem tiếp JFR `ExecutionSample`/`ThreadCPULoad` hoặc OS CPU counters. Một thread ở `WAITING` trong 3 lần có thể đang hoạt động hoàn toàn bình thường nếu đang chờ queue không có công việc.
+A `RUNNABLE` thread at the same Java method across all 3 dumps is a **clue worth investigating for a CPU loop**, not proof by itself. Follow up with JFR `ExecutionSample`/`ThreadCPULoad` or OS CPU counters. A thread in `WAITING` across 3 dumps might be completely healthy if waiting on an empty work queue.
 
-### 3.4. Không coi thread state là nguyên nhân
+### 3.4. Do Not Treat Thread State as Root Cause
 
-| State hoặc stack | Giả thuyết có thể | Cần dữ liệu gì để xác minh? |
+| State or stack | Possible hypothesis | Data needed to verify? |
 | --- | --- | --- |
-| `RUNNABLE` + cùng Java frame | CPU hot loop, spin, JIT work; cũng có thể native I/O | JFR CPU samples, OS per-thread CPU, profiler |
-| `BLOCKED` tại monitor | Lock contention | Lock owner/duration, JFR `JavaMonitorEnter`, số request đồng thời |
-| `WAITING` tại `LockSupport.park` | Đợi queue/condition; có thể bình thường | JFR `ThreadPark`, producer/consumer counters, queue depth |
-| `TIMED_WAITING` tại `Thread.sleep` | Backoff/idle/timer, không nhất thiết lỗi | Business latency, frequency và stack context |
-| `SocketInputStream` hoặc network read | Chờ DB/HTTP downstream | JFR `SocketRead`, connection pool, network/DB metrics |
-| Nhiều virtual threads unmounted | Có thể đang chờ I/O đúng thiết kế | Scheduler/pollers + request traces, carrier CPU |
-| Một thread giữ monitor lâu | Lock owner có CPU loop hoặc blocking I/O | JFR monitor duration + stack của **owner** và waiters |
-| Nhiều `ForkJoinPool` carriers bận | Có thể scheduler quá tải hoặc Java code CPU-bound | JFR samples + `Thread.vthread_scheduler` + CPU quota |
+| `RUNNABLE` + same Java frame | CPU hot loop, spin, JIT work; could also be native I/O | JFR CPU samples, OS per-thread CPU, profiler |
+| `BLOCKED` on monitor | Lock contention | Lock owner/duration, JFR `JavaMonitorEnter`, concurrent request count |
+| `WAITING` at `LockSupport.park` | Waiting on queue/condition; may be normal | JFR `ThreadPark`, producer/consumer counters, queue depth |
+| `TIMED_WAITING` at `Thread.sleep` | Backoff/idle/timer, not necessarily a bug | Business latency, frequency, and stack context |
+| `SocketInputStream` or network read | Waiting on downstream DB/HTTP | JFR `SocketRead`, connection pool, network/DB metrics |
+| Many unmounted virtual threads | Likely waiting on I/O as designed | Scheduler/pollers + request traces, carrier CPU |
+| One thread holding a monitor long | Lock owner is in a CPU loop or blocking I/O | JFR monitor duration + **owner** and waiter stacks |
+| Many `ForkJoinPool` carriers busy | Scheduler overloaded or CPU-bound Java code | JFR samples + `Thread.vthread_scheduler` + CPU quota |
 
-**Không xóa `synchronized` hàng loạt** chỉ vì thấy `BLOCKED`. Cần biết liệu lock contention có thực sự gây vượt SLO, object lock nào đang nóng và liệu thay đổi concurrency có làm sai tính đúng.
+**Do not strip `synchronized` everywhere** merely because you see `BLOCKED`. You must determine whether lock contention actually violates SLOs, which lock object is hot, and whether concurrency changes would break correctness.
 
-## 4. JFR: dữ liệu diễn biến theo thời gian
+## 4. JFR: Data Across Time
 
-JFR được tích hợp vào JDK, hỗ trợ thu thập **CPU samples, GC, monitor contention, thread parking, socket/file I/O, allocation** và nhiều runtime events. Không cần bật `-XX:+FlightRecorder` cũ; flag này đã không còn cần thiết từ lâu. Dùng **cấu hình `default.jfc`** cho recording dài, có overhead thấp; **`profile.jfc`** khi cần điều tra ngắn với nhiều events hơn và chi phí cao hơn.
+JFR is built into the JDK and collects **CPU samples, GC, monitor contention, thread parking, socket/file I/O, allocations**, and many runtime events. You no longer need the old `-XX:+FlightRecorder` flag; it has been unnecessary for a long time. Use **`default.jfc`** for continuous low-overhead recordings, and **`profile.jfc`** for short investigations needing more events at higher cost.
 
-### 4.1. Khởi động JFR ngay cùng ứng dụng
+### 4.1. Starting JFR with the Application
 
 ```bash
 java \
@@ -168,111 +168,111 @@ java \
   -jar app.jar
 ```
 
-Đây là **mẫu startup JDK 24–27**, thay `app.jar` và đường dẫn theo deployment thật. `settings=default` phù hợp quan sát dài hơn; khi gặp vấn đề trong test/staging, chuyển `settings=profile` có thể tăng dữ liệu CPU/allocations/I/O.
+This is a **JDK 24–27 startup template**; replace `app.jar` and paths for your real deployment. `settings=default` suits longer observation; when diagnosing issues in test/staging, switching to `settings=profile` increases CPU/allocation/I/O data.
 
-**Ghi nhớ:** `dumponexit=true` chỉ ghi file khi ứng dụng **thoát theo cơ chế JVM có thể thực hiện**, không bảo đảm thu được file nếu process bị `SIGKILL`, host crash hoặc container bị OOMKilled. Với service chạy lâu, dùng `JFR.dump` **khi sự cố đang xảy ra**, không phụ thuộc duy nhất vào shutdown.
+**Keep in mind:** `dumponexit=true` only writes the file when the application **exits cleanly enough for the JVM to execute shutdown hooks**, and is not guaranteed if the process receives `SIGKILL`, the host crashes, or the container is OOMKilled. For long-running services, use `JFR.dump` **while the incident is happening**, rather than relying solely on shutdown.
 
-### 4.2. Bật JFR trên JVM đang chạy
+### 4.2. Enabling JFR on a Running JVM
 
 ```text
 jcmd <PID> JFR.check
 
-# Bắt đầu một recording 2 phút, mức profile:
+# Start a 2-minute recording at profile level:
 jcmd <PID> JFR.start name=incident settings=profile duration=2m filename=/var/tmp/incident.jfr
 
-# Xem tên/ID và settings của recording:
+# Inspect recording name/ID and settings:
 jcmd <PID> JFR.check verbose=true
 
-# Nếu đã có một recording chạy liên tục:
+# If a continuous recording is already running:
 jcmd <PID> JFR.dump name=incident filename=/var/tmp/incident-snapshot.jfr
 
-# Nếu cần kết thúc một recording còn chạy:
+# To stop an active recording manually:
 jcmd <PID> JFR.stop name=incident
 ```
 
-**Không chạy `JFR.stop` sau một recording đã tự hết `duration`** rồi coi lỗi “không thấy recording” là mất dữ liệu. Với một recording đã được đặt `filename`, JFR ghi file khi recording kết thúc bình thường. `JFR.dump` **không kết thúc** recording và đặc biệt hữu ích khi cần cứu dữ liệu sự cố đang diễn ra.
+**Do not run `JFR.stop` after a recording has already finished its `duration`** and mistake the "recording not found" error for lost data. For a recording configured with `filename`, JFR writes the file when it ends normally. `JFR.dump` **does not stop** the recording and is especially useful to capture live incident data.
 
-Nếu muốn để sẵn buffer lịch sử, có thể chọn `JFR.start name=continuous settings=default maxage=1h maxsize=256M`, sau đó dump khi có cảnh báo, với điều kiện đã đánh giá I/O/disk quota. Đặt `maxage/maxsize` giúp **giới hạn retention**, không phải cơ chế bảo vệ dữ liệu nhạy cảm.
+To maintain a rolling history buffer, you can run `JFR.start name=continuous settings=default maxage=1h maxsize=256M`, then dump on alerts, provided I/O/disk quotas have been evaluated. Setting `maxage/maxsize` **bounds retention**, not sensitive data protection.
 
-### 4.3. Đọc file `.jfr` bằng công cụ đi kèm JDK
+### 4.3. Reading `.jfr` Files with JDK Tools
 
 ```text
 jfr summary incident.jfr
 
-# Chỉ hiện một số nhóm event liên quan đến giả thuyết:
+# Print only event groups relevant to a hypothesis:
 jfr print --events jdk.ExecutionSample,jdk.ThreadCPULoad incident.jfr
 jfr print --events jdk.JavaMonitorEnter,jdk.ThreadPark incident.jfr
 jfr print --events jdk.SocketRead,jdk.FileRead incident.jfr
 jfr print --events jdk.GarbageCollection,jdk.GCPhasePause incident.jfr
 
-# Tăng số stack frames hiển thị và xuất JSON:
+# Increase stack frames shown and export JSON:
 jfr print --json --stack-depth 64 --events jdk.JavaMonitorEnter incident.jfr
 
-# Các "views" thống kê đã được hỗ trợ trên JDK mới:
+# Statistical "views" supported on newer JDKs:
 jfr view types incident.jfr
 jfr view all-views incident.jfr
 
-# Tra metadata để biết event names và fields có trong recording:
+# Inspect metadata for event names and fields in the recording:
 jfr metadata incident.jfr
 ```
 
-Các event chỉ xuất hiện khi **được bật theo `.jfc`, đạt threshold, workload thực sự tạo ra và recording còn giữ dữ liệu**. Việc không thấy `SocketRead` không có nghĩa service chưa từng thực hiện I/O; recording có thể đặt threshold cao, event bị tắt, buffer quá ngắn hoặc request không chạy vào nhánh đó.
+Events appear only when **enabled in `.jfc`, meeting the threshold, actually triggered by the workload, and retained in the recording**. Not seeing `SocketRead` does not mean the service never performed I/O; the recording threshold might be too high, the event disabled, the buffer too short, or requests might not have hit that code path.
 
-Để duyệt sâu hơn, dùng **JDK Mission Control (JMC)** hoặc các viewer hỗ trợ đúng JFR version. `jfr print` phù hợp kiểm tra nhanh/raw evidence, còn JMC hữu ích xem event distribution, flame graphs, threads và timeline.
+For deeper exploration, use **JDK Mission Control (JMC)** or viewers supporting the matching JFR version. `jfr print` suits quick checks/raw evidence, while JMC helps visualize event distributions, flame graphs, threads, and timelines.
 
-Nguồn: [Oracle JDK 27 — jcmd JFR commands](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html), [Oracle JDK 27 — jfr command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html), [Oracle JDK 27 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html).
+Sources: [Oracle JDK 27 — jcmd JFR commands](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html), [Oracle JDK 27 — jfr command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html), [Oracle JDK 27 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html).
 
-## 5. JFR event nào trả lời câu hỏi gì?
+## 5. Which JFR Event Answers Which Question?
 
-| Nhóm nút thắt | Events nên kiểm tra | Cách đọc đúng |
+| Bottleneck category | Events to inspect | How to read properly |
 | --- | --- | --- |
-| **CPU hotspot** | `jdk.ExecutionSample`, `jdk.NativeMethodSample` (nếu bật), `jdk.ThreadCPULoad`, `jdk.CPULoad` | Stack samples nhiều chỉ là **tín hiệu thống kê**, đối chiếu OS CPU và tốc độ công việc |
-| **Monitor contention** | `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait` | Duration và stack của contender, thông tin monitor; không suy từ count đơn thuần |
-| **Thread parking** | `jdk.ThreadPark`, `jdk.ThreadSleep` | Chờ queue, futures, semaphores hoặc timer; thời gian chờ không nhất thiết “CPU wasted” |
-| **Socket/file I/O** | `jdk.SocketRead`, `jdk.SocketWrite`, `jdk.FileRead`, `jdk.FileWrite` | Duration + peer/path nếu có; kiểm tra connection pool/downstream |
-| **GC pauses** | `jdk.GarbageCollection`, `jdk.GCPhasePause`, `jdk.GCHeapSummary` | `GarbageCollection` là cycle event, **không đồng nghĩa một STW pause** |
-| **Allocation pressure** | `jdk.ObjectAllocationSample`, `jdk.AllocationRequiringGC`, TLAB allocation events khi bật | Sampling/truncation không phải số byte cấp phát tuyệt đối của mọi object |
-| **Virtual thread pinning** | `jdk.VirtualThreadPinned` | Carrier không được giải phóng trong blocking operation; xác định `pinnedReason`/stack |
-| **Virtual thread scheduling** | `jdk.VirtualThreadSubmitFailed`; `VirtualThreadStart/End` khi bật tường minh | Failures gợi ý thiếu tài nguyên; Start/End có overhead nếu nhiều triệu VT |
-| **JVM safepoints** | `jdk.SafepointBegin/End` (tùy config), `jdk.GCPhasePause` | Đối chiếu VM `-Xlog:safepoint` để tách nguyên nhân dừng JVM |
-| **Container throttling** | JFR container/CPU metrics **nếu có trên build**, OS/cgroup telemetry | CPU quota có thể là nút thắt dù thread đang RUNNABLE |
+| **CPU hotspot** | `jdk.ExecutionSample`, `jdk.NativeMethodSample` (if enabled), `jdk.ThreadCPULoad`, `jdk.CPULoad` | High stack sample count is only a **statistical signal**; cross-check OS CPU and work rate |
+| **Monitor contention** | `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait` | Contender duration and stack, monitor details; do not infer from count alone |
+| **Thread parking** | `jdk.ThreadPark`, `jdk.ThreadSleep` | Waiting on queues, futures, semaphores, or timers; wait time is not necessarily "CPU wasted" |
+| **Socket/file I/O** | `jdk.SocketRead`, `jdk.SocketWrite`, `jdk.FileRead`, `jdk.FileWrite` | Duration + peer/path if present; inspect connection pool/downstream |
+| **GC pauses** | `jdk.GarbageCollection`, `jdk.GCPhasePause`, `jdk.GCHeapSummary` | `GarbageCollection` is a cycle event, **not synonymous with a single STW pause** |
+| **Allocation pressure** | `jdk.ObjectAllocationSample`, `jdk.AllocationRequiringGC`, TLAB allocation events when enabled | Sampling/truncation is not exact total allocated bytes of every object |
+| **Virtual thread pinning** | `jdk.VirtualThreadPinned` | Carrier not released during a blocking operation; check `pinnedReason`/stack |
+| **Virtual thread scheduling** | `jdk.VirtualThreadSubmitFailed`; `VirtualThreadStart/End` when explicitly enabled | Failures suggest resource exhaustion; Start/End adds overhead with millions of VTs |
+| **JVM safepoints** | `jdk.SafepointBegin/End` (config-dependent), `jdk.GCPhasePause` | Cross-check VM `-Xlog:safepoint` to isolate causes of JVM pauses |
+| **Container throttling** | JFR container/CPU metrics **if present in build**, OS/cgroup telemetry | CPU quota can bottleneck even when threads appear RUNNABLE |
 
-**Không mặc định mọi event đều có trong `default.jfc` hoặc `profile.jfc`**. Kiểm tra `jcmd <PID> JFR.check verbose=true`, `jfr metadata` và settings trên JDK đích. Với môi trường cần stack sâu hoặc tần suất đo cao, tạo **custom `.jfc` bằng JMC hoặc `jfr configure`** (từ mẫu cung cấp), thay vì bật toàn bộ events indiscriminately.
+**Do not assume every event is enabled in `default.jfc` or `profile.jfc`.** Check `jcmd <PID> JFR.check verbose=true`, `jfr metadata`, and settings on the target JDK. For deep stacks or higher sampling rates, create a **custom `.jfc` with JMC or `jfr configure`** (from bundled templates) rather than enabling all events indiscriminately.
 
-### 5.1. CPU sample không phải CPU usage của request
+### 5.1. CPU Samples Are Not Request CPU Usage
 
-Một Java method thường xuyên xuất hiện trong `ExecutionSample` có thể là:
+A Java method frequently appearing in `ExecutionSample` could be:
 
-- Hotspot CPU thật cần profiling sâu.
-- Hàm được gọi ở nhiều request nhưng đang chạy rất ngắn.
-- Bị lấy mẫu trong pha warmup/JIT, khác steady-state.
-- Một phần stack gây chi phí native không hiện đầy đủ trong Java stack.
+- A real CPU hotspot needing deep profiling.
+- A method called by many requests but executing very briefly.
+- Sampled during warmup/JIT, differing from steady state.
+- Part of a stack incurring native cost not fully visible in Java frames.
 
-Do đó cần ghép **event thread**, khoảng thời gian, `ThreadCPULoad`, process/system CPU, actual throughput và OS-native profiling nếu cần. Không cộng “thời lượng các stack samples” như thể mỗi sample là một operation duration đo chính xác.
+Therefore, correlate **event thread**, time window, `ThreadCPULoad`, process/system CPU, actual throughput, and OS-native profiling if needed. Do not sum "durations of stack samples" as if every sample were an exact measured operation duration.
 
-### 5.2. Monitor contention có thể nằm ở ứng dụng khác lời gọi blocking
+### 5.2. Monitor Contention Can Originate Outside the Contending Call
 
-`JavaMonitorEnter` mô tả thời gian thread phải chờ lock. Nếu stack top tại `synchronized(cache)`, nguyên nhân thật có thể là **lock owner** đang thực hiện I/O hoặc CPU work trong critical section. Dùng thread dump lặp để tìm owner, JFR sự kiện lock duration và request traces; sửa bằng **rút ngắn critical section**, không đơn thuần tăng số threads.
+`JavaMonitorEnter` describes the time a thread waited for a lock. If the stack tops at `synchronized(cache)`, the real culprit may be the **lock owner** performing I/O or CPU work inside the critical section. Use repeated thread dumps to locate the owner, JFR lock duration events, and request traces; fix by **shortening the critical section**, not simply adding threads.
 
-### 5.3. GC và safepoint phải đọc theo semantics collector
+### 5.3. GC and Safepoints Must Be Read Using Collector Semantics
 
-- **`jdk.GCPhasePause`** hoặc VM log có **Pause ...** đại diện STW phase tương ứng.
-- **Concurrent phases** của ZGC/Shenandoah có thể kéo dài và dùng CPU **nhưng không phải STW pause toàn bộ**.
-- `GarbageCollection` / `GC(n)` có thể gom nhiều subphase; không cộng cycle duration và các subphase để tính tổng pause.
-- `safepoint` log có thể ghi **thời gian đến safepoint và thời gian ở safepoint**; không quy toàn bộ số đó cho GC nếu lý do là thread dump, deoptimization, class redefinition, v.v.
-- Request p99 có thể tăng do **GC CPU cạnh tranh**, OS throttling, locks hoặc downstream I/O ngay cả khi GC STW p99 thấp.
+- **`jdk.GCPhasePause`** or VM log lines with **Pause ...** represent corresponding STW phases.
+- **Concurrent phases** of ZGC/Shenandoah can last long and consume CPU **without being full STW pauses**.
+- `GarbageCollection` / `GC(n)` may encompass multiple subphases; do not add cycle duration and subphase durations together as total pause time.
+- `safepoint` logs can report **time to reach safepoint and time at safepoint**; do not blame GC for all of it if the cause was thread dumps, deoptimization, class redefinition, etc.
+- Request p99 can spike due to **GC CPU contention**, OS throttling, locks, or downstream I/O even when GC STW p99 is low.
 
-## 6. Unified Logging: đối chiếu GC, safepoint và JVM internals
+## 6. Unified Logging: Correlating GC, Safepoints, and JVM Internals
 
-### 6.1. Cú pháp và cách chọn tags
+### 6.1. Syntax and Tag Selection
 
-`-Xlog` là cơ chế logging JVM tiêu chuẩn trên các JDK hiện hành:
+`-Xlog` is the standard JVM logging mechanism on modern JDKs:
 
 ```text
 -Xlog:[tag-selection]:[output]:[decorators]:[output-options]
 ```
 
-Ví dụ khi khởi chạy service:
+Example when starting a service:
 
 ```bash
 java \
@@ -280,60 +280,60 @@ java \
   -jar app.jar
 ```
 
-- `gc*=info` lấy các tag sets chứa `gc`; dấu `*` quan trọng vì chỉ `gc` không nhất thiết lấy các tag combinations như `gc,heap`.
-- `safepoint=info` lấy các thông điệp mang **đúng** tag `safepoint` ở mức info (không có `*`). Nếu cần cả sub-tags, kiểm tra `safepoint*=info` theo tài liệu `-Xlog:help`.
-- `file=...` hướng tới log file, `time,uptime,pid,level,tags` cho biết wall clock, uptime, PID, log level và tag list.
-- `filecount=5,filesize=20M` là **rotation**; phải thu đủ các file để không mất đầu/cuối sự cố.
-- Các mức `info/debug/trace` có mức dữ liệu/overhead khác nhau. Không để `trace` toàn JVM lâu dài.
+- `gc*=info` selects tag sets containing `gc`; the `*` is important because `gc` alone may exclude combinations such as `gc,heap`.
+- `safepoint=info` selects messages carrying **exact** tag `safepoint` at info level (no `*`). If sub-tags are needed, check `safepoint*=info` per `-Xlog:help`.
+- `file=...` writes to a log file; `time,uptime,pid,level,tags` includes wall clock, uptime, PID, log level, and tag list.
+- `filecount=5,filesize=20M` configures **rotation**; collect all rotated files so you do not lose the start or end of an incident.
+- `info/debug/trace` levels vary in data volume and overhead. Do not leave `trace` enabled JVM-wide long term.
 
 ```text
 java -Xlog:help
 ```
 
-Dùng lệnh này để biết **available tags/levels** trên đúng JDK vendor/build. Các tags trong một bản Java không được giả định giống hệt ở mọi release.
+Run this command to inspect **available tags/levels** on the exact JDK vendor/build. Tags in one Java release must not be assumed identical in every other release.
 
-### 6.2. Chọn mức log theo câu hỏi
+### 6.2. Choosing Log Levels Based on the Question
 
-| Triệu chứng | Gợi ý tags | Điều cần xem |
+| Symptom | Suggested tags | What to inspect |
 | --- | --- | --- |
-| **Pause GC tăng** | `gc*=info`; điều tra sâu với `gc+phases=debug` nếu hỗ trợ | GC IDs, pause times, allocation/heap occupancy |
-| **Safepoint đột biến** | `safepoint=info`; `safepoint*=debug` khi cần | Operation/cause, time to reach, time at safepoint |
-| **Class-loading/startup chậm** | `class+load=info`, `class+init=info` nếu hỗ trợ | Class load/init bursts, classloader paths, thời điểm startup |
-| **JIT/code cache** | `compilation=info`, `codecache=debug` nếu build hỗ trợ | Compilation backlog, code cache pressure, JIT events |
-| **Monitor inflation** | `monitorinflation=debug` khi điều tra | Hot monitors/lock inflation; không tự bằng lock contention duration |
-| **OS threads** | `os+thread=info` nếu hỗ trợ | Thread creation/failure context |
-| **JFR infrastructure** | `jfr*=info` (cẩn trọng log volume) | Recording/repository/write warnings |
-| **Native/FFM diagnostics** | Tags theo `java -Xlog:help` và JFR; native crashes riêng | Không tự coi native logs là Java thread blocking |
+| **Rising GC pauses** | `gc*=info`; deeper investigation with `gc+phases=debug` if supported | GC IDs, pause times, allocation/heap occupancy |
+| **Safepoint spikes** | `safepoint=info`; `safepoint*=debug` when needed | Operation/cause, time to reach, time at safepoint |
+| **Slow class-loading/startup** | `class+load=info`, `class+init=info` if supported | Class load/init bursts, classloader paths, startup timing |
+| **JIT/code cache** | `compilation=info`, `codecache=debug` if build supports | Compilation backlog, code cache pressure, JIT events |
+| **Monitor inflation** | `monitorinflation=debug` during investigation | Hot monitors/lock inflation; not equal to lock contention duration |
+| **OS threads** | `os+thread=info` if supported | Thread creation/failure context |
+| **JFR infrastructure** | `jfr*=info` (watch log volume) | Recording/repository/write warnings |
+| **Native/FFM diagnostics** | Tags per `java -Xlog:help` and JFR; separate native crash logs | Do not treat native logs as Java thread blocking |
 
-Các ví dụ **tag bổ sung** phải được xác nhận bằng `java -Xlog:help`. Nếu JVM từ chối tag/combination, bỏ nó hoặc dùng tag được hỗ trợ trên build, **không** bật `all=trace` làm workaround.
+**Additional tag** examples must be confirmed with `java -Xlog:help`. If the JVM rejects a tag or combination, omit it or use a supported tag on that build—**do not** turn on `all=trace` as a workaround.
 
-**Tránh cờ legacy** `-XX:+PrintGCDetails`, `-XX:+PrintGCApplicationStoppedTime`, `-Xloggc` như lựa chọn mặc định mới. Chúng đã được thay/ánh xạ bởi `-Xlog` và nhiều cờ bị xóa hoặc deprecated trên các bản JDK gần đây.
+**Avoid legacy flags** `-XX:+PrintGCDetails`, `-XX:+PrintGCApplicationStoppedTime`, and `-Xloggc` as new defaults. They have been replaced/mapped by `-Xlog`, and many flags have been removed or deprecated in recent JDKs.
 
-### 6.3. Bật logging trong lúc JVM đang chạy
+### 6.3. Enabling Logging While the JVM Is Running
 
-Khi không có quyền restart để thêm `-Xlog`, dùng `jcmd VM.log` **nếu build và quyền attach cho phép**:
+When you cannot restart to add `-Xlog`, use `jcmd VM.log` **if the build and attach permissions allow**:
 
 ```text
 jcmd <PID> help VM.log
 jcmd <PID> VM.log list
 
-# Ví dụ thay đổi logging tạm trong môi trường test:
+# Example temporary logging change in a test environment:
 jcmd <PID> VM.log output=/var/tmp/diagnostic-vm.log what=gc*=info,safepoint=info decorators=time,uptime,level,tags
 ```
 
-Cú pháp `VM.log` khác `-Xlog` startup và mỗi output có cấu hình riêng. **Luôn lấy `jcmd <PID> help VM.log`** của JVM đích trước, ghi lại cấu hình cũ và **khôi phục sau điều tra**. Không dùng `VM.log disable` bừa bãi vì có thể vô hiệu logging cảnh báo/lỗi quan trọng của JVM.
+`VM.log` syntax differs from startup `-Xlog`, and each output has its own configuration. **Always run `jcmd <PID> help VM.log`** on the target JVM first, record the prior configuration, and **restore it after the investigation**. Do not run `VM.log disable` indiscriminately, as it can silence critical JVM warnings/errors.
 
-Nguồn: [Oracle JDK 27 — java command, Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), [Oracle JDK 27 — jcmd VM.log](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html).
+Sources: [Oracle JDK 27 — java command, Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), [Oracle JDK 27 — jcmd VM.log](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html).
 
-## 7. Timeline: cách ghép thread dump + JFR + unified log
+## 7. Timeline: Combining Thread Dumps + JFR + Unified Logs
 
-### 7.1. Một ví dụ giả định có ba bằng chứng
+### 7.1. A Hypothetical Example with Three Pieces of Evidence
 
-Một service xử lý request đột nhiên có p99 tăng trong 20 giây. Dữ liệu dưới đây là **minh họa**, **không phải log đo trên JVM ở bài này**:
+A request-handling service suddenly experiences a 20-second p99 spike. The data below is **illustrative**, **not logs measured on a JVM in this lesson**:
 
 ```text
 APP metrics:
-09:25:00.000 +07:00 — p99 850ms, actual rps giảm
+09:25:00.000 +07:00 — p99 850ms, actual rps dropped
 
 THREAD DUMP #1 (09:25:02.000):
 "payment-worker-17" WAITING at java.util.concurrent.locks.LockSupport.park
@@ -352,27 +352,27 @@ UNIFIED LOG:
 [2026-11-29T09:25:02.080+0700][...][info][safepoint] ... Total: 2.8ms
 ```
 
-**Phân tích:** GC pause 2,1 ms **không giải thích trực tiếp** p99 850 ms; JFR monitor enter 420 ms và thread dump đang đợi lock tạo giả thuyết tốt hơn rằng `PaymentCache.refresh` giữ monitor quá lâu. JFR CPU sample tại refresh **bổ sung** khả năng owner đang chạy CPU; tiếp theo cần đo critical section và kiểm tra stack owner lặp lại. **Chưa đủ chứng cứ** để khẳng định chính xác 100% request đều chậm vì cache lock.
+**Analysis:** A 2.1 ms GC pause **does not directly explain** an 850 ms p99; a 420 ms JFR monitor enter and threads waiting on the lock form a much stronger hypothesis that `PaymentCache.refresh` holds the monitor too long. The JFR CPU sample in `refresh` **adds** the possibility that the owner is running CPU work; next, measure the critical section and check repeated owner stacks. There is **not yet enough evidence** to claim 100% of requests were slowed solely by the cache lock.
 
-### 7.2. Quy trình ghép dữ liệu có thể tái hiện
+### 7.2. Reproducible Data Correlation Workflow
 
-1. **Đánh dấu cửa sổ incident**: wall start/end, timezone, request IDs, deployment và process start time.
-2. **Lấy 3 thread dumps** trong cửa sổ; đánh dấu wall timestamp của từng dump.
-3. **Dump JFR** bao gồm cả trước và sau sự cố (để thấy cause/effect), không chỉ đúng giây p99 peak.
-4. **Tìm GC/safepoint/other VM events** trong log với wall timestamp gần đó.
-5. **Nhóm theo Java thread ID và event thread** khi có; mapping virtual-to-carrier **có thể thay đổi** theo thời gian, không cố gán một carrier cố định.
-6. **So stack/monitor/park/CPU** giữa các dumps và JFR; đối chiếu với throughput, queue depth, DB pool, cgroup throttling.
-7. **Phân biệt correlation với causation**: GC xuất hiện gần spike không chứng minh GC là nguyên nhân nếu pause nhỏ và lock wait lớn.
-8. **Viết giả thuyết có thể bác bỏ**: “nếu giảm thời gian refresh bên trong lock, `JavaMonitorEnter` p95 và request p99 phải giảm”.
-9. **Sửa trên staging/branch**, so A/B cùng JDK/workload, rồi canary có rollback.
+1. **Mark the incident window**: wall start/end, timezone, request IDs, deployment, and process start time.
+2. **Capture 3 thread dumps** within the window; mark each dump's wall timestamp.
+3. **Dump JFR** covering both before and after the incident (to see cause/effect), not just the exact second of the p99 peak.
+4. **Find GC/safepoint/other VM events** in logs with nearby wall timestamps.
+5. **Group by Java thread ID and event thread** where available; virtual-to-carrier mappings **can change** over time, so do not pin an investigation to a single carrier name.
+6. **Compare stacks/monitors/parks/CPU** across dumps and JFR; correlate with throughput, queue depth, DB pool, and cgroup throttling.
+7. **Distinguish correlation from causation**: a GC occurring near a spike does not prove GC is the cause if pauses are tiny and lock waits are huge.
+8. **Formulate a falsifiable hypothesis**: "if we reduce refresh work inside the lock, `JavaMonitorEnter` p95 and request p99 must drop."
+9. **Fix on staging/branch**, A/B test with the same JDK/workload, then canary with rollback.
 
-**Lưu ý:** Khi một event có `startTime + duration`, cần xem **khoảng thời gian nó phủ** thay vì chỉ so các `startTime` đúng tới mili-giây. JFR timestamp, GC log timestamp và các request metrics thường có độ phân giải và phương pháp tổng hợp khác nhau.
+**Note:** When an event has `startTime + duration`, inspect **the time span it covers** rather than comparing only `startTime` to the millisecond. JFR timestamps, GC log timestamps, and request metrics often differ in resolution and aggregation method.
 
-## 8. Demo tự chứa: tạo CPU hotspot, monitor contention và allocation
+## 8. Self-Contained Demo: Generating CPU Hotspots, Monitor Contention, and Allocation
 
-Ví dụ sau tạo **một CPU worker**, **một platform thread giữ monitor**, nhiều **virtual threads chờ monitor**, một thread park và allocation churn. Mục tiêu là có **ba loại bằng chứng** để người học luyện điều tra; đây **không phải benchmark throughput** và không phải khuyến nghị tạo nghẽn trên production.
+The following example creates **a CPU worker**, **a platform thread holding a monitor**, many **virtual threads waiting on that monitor**, a parking thread, and allocation churn. The goal is to produce **three types of evidence** for practicing investigation; this is **not a throughput benchmark** and not a recommendation to induce bottlenecks in production.
 
-Tạo `ObservabilityLab.java` (Java 24 trở lên):
+Create `ObservabilityLab.java` (Java 24 or newer):
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -401,7 +401,7 @@ public final class ObservabilityLab {
     public static void main(String[] args) throws Exception {
         int seconds = args.length == 0 ? 90 : Integer.parseInt(args[0]);
         if (seconds < 30) {
-            throw new IllegalArgumentException("Chạy ít nhất 30 giây");
+            throw new IllegalArgumentException("Run for at least 30 seconds");
         }
         AtomicBoolean running = new AtomicBoolean(true);
 
@@ -434,7 +434,7 @@ public final class ObservabilityLab {
                     batch[i] = new byte[2048];
                     batch[i][0] = (byte) i;
                 }
-                // Một root mạnh để allocation không hoàn toàn bị JIT loại bỏ.
+                // A strong root so allocation is not completely eliminated by JIT.
                 retainedBatch = batch;
                 try {
                     Thread.sleep(10);
@@ -451,7 +451,7 @@ public final class ObservabilityLab {
             }
         });
 
-        // VThreads sẽ tranh monitor do platform thread giữ khoảng 12 giây.
+        // VThreads will contend for the monitor held by the platform thread for ~12 seconds.
         try (ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<?>> futures = new ArrayList<>();
             for (int i = 0; i < 200; i++) {
@@ -481,11 +481,11 @@ public final class ObservabilityLab {
 }
 ```
 
-**Ý nghĩa của ví dụ:** `lab-cpu-hotspot` được thiết kế tạo CPU samples, `lab-lock-owner` giữ `MONITOR` khi các virtual threads tranh chấp và `lab-allocator` gây GC activity. Vì JDK 24 đã cải thiện pinning dưới `synchronized`, việc thấy virtual threads **chờ monitor không đồng nghĩa chúng pin carrier threads**. Cần đọc JFR `VirtualThreadPinned` thực sự trước khi quy lỗi cho pinning.
+**Meaning of the example:** `lab-cpu-hotspot` is designed to generate CPU samples, `lab-lock-owner` holds `MONITOR` while virtual threads contend for it, and `lab-allocator` induces GC activity. Because JDK 24 improved pinning under `synchronized`, seeing virtual threads **waiting on a monitor does not mean they are pinning carrier threads**. Read actual JFR `VirtualThreadPinned` events before blaming pinning.
 
-### 8.1. Chạy demo có JFR và VM logs
+### 8.1. Running the Demo with JFR and VM Logs
 
-Trong terminal A trên Linux/macOS:
+In terminal A on Linux/macOS:
 
 ```bash
 javac ObservabilityLab.java
@@ -497,17 +497,17 @@ java \
   ObservabilityLab 90
 ```
 
-Trong **Windows PowerShell**, gom các JVM flags vào **một dòng** hoặc dùng backtick PowerShell để nối dòng, **không** dùng dấu `\` cuối dòng của bash.
+In **Windows PowerShell**, put all JVM flags on **one line** or use PowerShell backticks for line continuation, **not** bash trailing `\`.
 
-### 8.2. Lấy bằng chứng khi chương trình đang chạy
+### 8.2. Capturing Evidence While the Program Runs
 
-Trong terminal B, thay `<PID>` bằng PID do demo in:
+In terminal B, replace `<PID>` with the PID printed by the demo:
 
 ```text
 jcmd <PID> Thread.print -l
 jcmd <PID> Thread.dump_to_file -format=json lab-threads-01.json
 
-# Sau vài giây, chụp lại để xem trạng thái có lặp lại không:
+# After a few seconds, capture again to see if states repeat:
 jcmd <PID> Thread.dump_to_file -format=json lab-threads-02.json
 
 jcmd <PID> Thread.vthread_scheduler
@@ -516,262 +516,262 @@ jcmd <PID> JFR.dump filename=lab-snapshot.jfr
 jcmd <PID> VM.log list
 ```
 
-**Đảm bảo JVM đích có quyền ghi vào directory chứa các dump** và chưa có file trùng tên. Nếu không thấy các virtual threads tranh monitor, có thể đã qua giai đoạn 12 giây; chạy lại demo trong môi trường test và thu dump ngay khi marker `monitor-held` xuất hiện.
+**Ensure the target JVM has write permission to the dump directory** and no colliding filenames already exist. If you do not see virtual threads contending on the monitor, the 12-second window may already have passed; re-run the demo in the test environment and capture dumps as soon as the `monitor-held` marker appears.
 
-### 8.3. Sau khi demo kết thúc: đọc ba bằng chứng
+### 8.3. After the Demo Ends: Reading All Three Sources
 
 ```text
 jfr summary lab.jfr
 jfr print --events jdk.ExecutionSample,jdk.JavaMonitorEnter,jdk.ThreadPark lab.jfr
 jfr print --events jdk.GCPhasePause,jdk.GarbageCollection lab.jfr
 
-# Dùng jfr view types để biết views nào có thể phân tích.
+# Use jfr view types to see which views can be analyzed.
 jfr view types lab.jfr
 ```
 
-Quan sát kỳ vọng **không phải kết quả được đo ở đây**:
+Expected observations (**not measurements taken here**):
 
-- `Thread.print` có thể thấy `lab-cpu-hotspot` đang RUNNABLE, `lab-lock-owner` ngủ trong synchronized, virtual threads bị chờ monitor hoặc đã hoàn thành.
-- JSON thread dump có thể chứa cả các virtual threads không mounted, nhưng **thứ tự và số lượng phụ thuộc thời điểm**.
-- JFR có thể ghi `JavaMonitorEnter` lâu hơn ngưỡng profile, samples của `lab-cpu-hotspot`, các `ThreadPark` của `lab-parker` và GC events do allocator.
-- Unified logging có thể ghi GC/safepoint xảy ra trong cửa sổ đang đo.
+- `Thread.print` may show `lab-cpu-hotspot` as RUNNABLE, `lab-lock-owner` sleeping in synchronized, and virtual threads waiting on the monitor or already finished.
+- JSON thread dumps may also contain unmounted virtual threads, though **order and counts depend on timing**.
+- JFR may record `JavaMonitorEnter` longer than the profile threshold, samples from `lab-cpu-hotspot`, `ThreadPark` events from `lab-parker`, and GC events from the allocator.
+- Unified logging may record GC/safepoint events occurring during the measurement window.
 
-**Không kỳ vọng** tất cả event chắc chắn xuất hiện: sampling, thresholds, JIT optimizations, CPU load và thời điểm thu sẽ làm dữ liệu thay đổi. Demo để học cách **ghép bằng chứng**, không đo benchmark hay SLO sản xuất.
+**Do not expect** every event to appear with certainty: sampling, thresholds, JIT optimizations, CPU load, and capture timing will vary the data. The demo teaches **evidence correlation**, not production benchmarking or SLOs.
 
-## 9. Virtual threads: những sai lầm đặc biệt sau JEP 491
+## 9. Virtual Threads: Specific Pitfalls After JEP 491
 
-JDK 24 đưa **JEP 491 — Synchronize Virtual Threads without Pinning**, loại bỏ một nguyên nhân phổ biến của carrier pinning khi virtual threads chạy `synchronized` và gặp blocking operations. Đây là thay đổi **đã chuẩn hóa trong JVM**, không cần flag preview.
+JDK 24 introduced **JEP 491 — Synchronize Virtual Threads without Pinning**, eliminating a common cause of carrier pinning when virtual threads execute `synchronized` and hit blocking operations. This change is **standard in the JVM**, requiring no preview flag.
 
-**Nhưng không được suy “pinning biến mất hoàn toàn”.** Trên JDK 25–27, pinning vẫn có thể xảy ra khi virtual thread bị chặn với **native/foreign/VM frames** trên stack, hoặc những điều kiện VM khác. JFR `jdk.VirtualThreadPinned` có event khi carrier không được giải phóng lâu hơn ngưỡng (thường **20 ms**, theo hướng dẫn Oracle). Event có thể cho biết `blockingOperation`, `pinnedReason`, carrier và event thread.
+**However, do not infer that "pinning has disappeared completely."** On JDK 25–27, pinning can still happen when a virtual thread blocks with **native/foreign/VM frames** on its stack, or under other VM conditions. JFR `jdk.VirtualThreadPinned` fires when a carrier is not released longer than a threshold (typically **20 ms**, per Oracle documentation). The event can report `blockingOperation`, `pinnedReason`, carrier, and event thread.
 
 ```text
 jfr print --events jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed recording.jfr
 ```
 
-Các events `VirtualThreadStart` và `VirtualThreadEnd` thường **tắt theo mặc định** vì có thể tạo lượng dữ liệu rất lớn khi workload tạo nhiều virtual threads. Nếu cần đo lifecycle, bật có chủ đích trong `.jfc`, giới hạn thời gian và theo dõi overhead.
+`VirtualThreadStart` and `VirtualThreadEnd` events are usually **disabled by default** because they can generate huge data volumes when workloads spawn many virtual threads. If lifecycle measurement is needed, enable them deliberately in `.jfc`, limit duration, and monitor overhead.
 
-### 9.1. Đừng gán một virtual thread vào một carrier cố định
+### 9.1. Never Bind a Virtual Thread to a Fixed Carrier
 
-Virtual thread có thể **mount/unmount** nhiều lần và sau đó chạy trên **carrier thread khác**. Một thread dump truyền thống có thể thấy virtual thread mounted vào `ForkJoinPool` carrier lúc T1; JFR I/O event của cùng virtual thread tại T2 không nhất thiết gắn cùng carrier. **Ghép theo virtual thread ID/event thread** và timeline, không theo một tên carrier duy nhất.
+A virtual thread can **mount/unmount** repeatedly and later resume on a **different carrier thread**. A traditional thread dump might show the virtual thread mounted on a `ForkJoinPool` carrier at T1; a JFR I/O event for the same virtual thread at T2 need not belong to the same carrier. **Correlate by virtual thread ID/event thread** and timeline, not by a single carrier name.
 
-### 9.2. Bộ công cụ bổ trợ scheduler
+### 9.2. Complementary Scheduler Tooling
 
-Trên **JDK 27**, `jcmd` cung cấp:
+On **JDK 27**, `jcmd` provides:
 
 ```text
 jcmd <PID> Thread.vthread_scheduler
 jcmd <PID> Thread.vthread_pollers
 ```
 
-`Thread.vthread_scheduler` giúp xem thông tin scheduler, parallelism và task queues; `Thread.vthread_pollers` phản ánh pollers và tình trạng virtual threads bị chặn ở network I/O. JMX `jdk.management.VirtualThreadSchedulerMXBean` là lựa chọn khác khi cần quan sát liên tục qua hệ thống monitoring.
+`Thread.vthread_scheduler` shows scheduler info, parallelism, and task queues; `Thread.vthread_pollers` reflects pollers and virtual threads blocked on network I/O. JMX `jdk.management.VirtualThreadSchedulerMXBean` is another option for continuous monitoring systems.
 
-Số virtual threads đang chờ I/O lớn **chưa phải lỗi**; chúng được thiết kế để park/unmount và không giữ OS thread riêng. Khi throughput thấp, kiểm tra **tắc nghẽn ở scheduler queue, carrier CPU saturation, native pinning, DB connection pool, downstream latency và request backlog** trước khi tăng số virtual threads.
+A large number of virtual threads waiting on I/O **is not a bug by itself**; they are designed to park/unmount without holding dedicated OS threads. When throughput drops, inspect **scheduler queue bottlenecks, carrier CPU saturation, native pinning, DB connection pools, downstream latency, and request backlogs** before increasing virtual thread counts.
 
-### 9.3. Không dùng giả định pinning cũ từ JDK 21–23
+### 9.3. Do Not Use Old JDK 21–23 Pinning Assumptions
 
-Trên JDK trước 24, virtual thread block trong `synchronized` có thể pin carrier. Sau JEP 491, **không nên khuyên thay mọi `synchronized` bằng `ReentrantLock` chỉ để tránh pinning**. Vẫn cần phân tích contention/performance và tính đúng của khóa; nếu có JFR `VirtualThreadPinned`, đọc **`pinnedReason` và stack thực** để xác định nguồn.
+On JDKs prior to 24, a virtual thread blocking inside `synchronized` could pin its carrier. After JEP 491, **do not recommend replacing every `synchronized` with `ReentrantLock` just to avoid pinning**. You still need to analyze lock contention/performance and correctness; if JFR `VirtualThreadPinned` occurs, read **`pinnedReason` and the actual stack** to identify the source.
 
-Nguồn: [JEP 491](https://openjdk.org/jeps/491), [Oracle JDK 27 — Virtual Threads, Debugging and JFR](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html).
+Sources: [JEP 491](https://openjdk.org/jeps/491), [Oracle JDK 27 — Virtual Threads, Debugging and JFR](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html).
 
-## 10. Ma trận chẩn đoán: từ triệu chứng đến bằng chứng cần thu
+## 10. Diagnostic Matrix: From Symptom to Evidence to Collect
 
-| Triệu chứng | Thread dump | JFR cần xem | Unified log / metrics | Quyết định tiếp |
+| Symptom | Thread dump | JFR to inspect | Unified log / metrics | Next decision |
 | --- | --- | --- | --- | --- |
-| **CPU cao, throughput giảm** | Nhiều `RUNNABLE` cùng hot stack | `ExecutionSample`, `ThreadCPULoad` | `compilation`/`codecache` nếu nghi JIT, OS CPU/throttling | Xác nhận CPU hotspot trước khi tối ưu |
-| **Request treo vì lock** | `BLOCKED`, owner monitor, stack giữ lock | `JavaMonitorEnter` duration/stack | Safepoint ít nhưng p99 cao | Rút ngắn critical section, so trước/sau |
-| **Hàng nghìn WAITING** | `LockSupport.park`/queue | `ThreadPark`, vthread scheduler | Queue depth, actual rps | Xác định đang idle hay backlog thật |
-| **DB/HTTP chậm** | Socket read / futures waiting | `SocketRead/Write`, `ThreadPark` | DB p95/p99, pool connections, network errors | Điều tra downstream/pool trước JVM tuning |
-| **GC pauses tăng** | Threads tạm đứng, không rõ tại một dump | `GCPhasePause`, `GCHeapSummary` | `gc*=info,safepoint=info` | Đánh giá occupancy/GC causes, allocation |
-| **GC concurrent chiếm CPU** | Carriers/GC workers RUNNABLE | `CPULoad`, execution samples, GC cycles | GC logs, OS CPU | Không nhầm concurrent duration với STW |
-| **Startup chậm** | Stack trong class initialization/reflection | JFR ClassLoading/ExecutionSample | `class+load`, `class+init`, `compilation` | Kiểm tra class-init/JIT/CDS/AOT |
-| **Virtual threads thiếu tiến triển** | JSON dump, VT parked, carriers | `VirtualThreadPinned` / `SubmitFailed` | Scheduler/pollers, CPU quota | Tách pinning/native khỏi I/O bình thường |
-| **Native memory / RSS tăng** | Thread count/stack native | `NativeMemoryUsage` nếu bật NMT, allocation events | NMT, RSS/cgroup, `GC.heap_info` | Không kết luận heap leak từ RSS |
-| **OOMKilled container** | Có thể không lấy kịp dump | JFR liên tục nếu còn data | cgroup memory/GC logs/kernel events | Phân biệt OS OOM kill và Java OOME |
-| **Deadlock** | Lặp dump, monitor owner/wait cycle | Contention/park events | SLO và thread count | Xác minh cycle/owners; JSON dump không tự phát hiện |
-| **Latency p99 cao nhưng GC pause thấp** | I/O/locks/park | Monitor, I/O, CPU samples | GC pause nhỏ, DB/cgroup metrics | Không đổ lỗi GC khi bằng chứng không khớp |
+| **High CPU, lower throughput** | Many `RUNNABLE` on same hot stack | `ExecutionSample`, `ThreadCPULoad` | `compilation`/`codecache` if suspecting JIT, OS CPU/throttling | Confirm CPU hotspot before optimizing |
+| **Requests stuck on lock** | `BLOCKED`, monitor owner, lock-holding stack | `JavaMonitorEnter` duration/stack | Few safepoints yet high p99 | Shorten critical section, compare before/after |
+| **Thousands in WAITING** | `LockSupport.park`/queue | `ThreadPark`, vthread scheduler | Queue depth, actual rps | Distinguish idle state from real backlog |
+| **Slow DB/HTTP** | Socket read / waiting futures | `SocketRead/Write`, `ThreadPark` | DB p95/p99, pool connections, network errors | Investigate downstream/pool before JVM tuning |
+| **Rising GC pauses** | Threads paused, unclear from one dump | `GCPhasePause`, `GCHeapSummary` | `gc*=info,safepoint=info` | Evaluate occupancy/GC causes, allocation |
+| **Concurrent GC using CPU** | Carriers/GC workers RUNNABLE | `CPULoad`, execution samples, GC cycles | GC logs, OS CPU | Do not confuse concurrent duration with STW |
+| **Slow startup** | Stacks in class initialization/reflection | JFR ClassLoading/ExecutionSample | `class+load`, `class+init`, `compilation` | Inspect class-init/JIT/CDS/AOT |
+| **Virtual threads lack progress** | JSON dump, parked VTs, carriers | `VirtualThreadPinned` / `SubmitFailed` | Scheduler/pollers, CPU quota | Separate pinning/native from normal I/O |
+| **Native memory / RSS growing** | Thread counts/native stacks | `NativeMemoryUsage` if NMT enabled, allocation events | NMT, RSS/cgroup, `GC.heap_info` | Do not conclude heap leak from RSS |
+| **Container OOMKilled** | May not capture dump in time | Continuous JFR if data remains | cgroup memory/GC logs/kernel events | Distinguish OS OOM kill from Java OOME |
+| **Deadlock** | Repeated dumps, monitor owner/wait cycle | Contention/park events | SLO and thread counts | Verify cycle/owners; JSON dump does not auto-detect |
+| **High p99 latency with low GC pause** | I/O/locks/park | Monitor, I/O, CPU samples | Small GC pauses, DB/cgroup metrics | Do not blame GC when evidence disagrees |
 
-### 10.1. Một ví dụ giả thuyết có thể kiểm chứng
+### 10.1. Example of a Verifiable Hypothesis
 
-> “Trong khoảng 09:25–09:30, hơn 60% request chậm ở `PaymentCache` vì monitor contention, không phải GC. Nếu chuyển tác vụ nạp dữ liệu ra ngoài synchronized, JFR `JavaMonitorEnter` p95 phải giảm và HTTP p99 thấp hơn khi tải giữ nguyên.”
+> "Between 09:25 and 09:30, over 60% of slow requests stalled at `PaymentCache` due to monitor contention, not GC. If we move data loading outside synchronized, JFR `JavaMonitorEnter` p95 should drop and HTTP p99 should be lower at the same load."
 
-**Bước xác minh:** so 3 thread dumps + JFR monitor durations + GC log + HTTP traces; thử thay đổi ở staging **cùng JDK/vendor/CPU quota/workload**, đo nhiều lượt thay vì chọn một phép đo thuận lợi. Nếu JFR cho thấy lock wait đã hết nhưng p99 vẫn cao, điều chỉnh giả thuyết sang DB/CPU/scheduler, không tiếp tục tuyên bố fix đã giải quyết.
+**Verification steps:** compare 3 thread dumps + JFR monitor durations + GC logs + HTTP traces; test the change in staging with the **same JDK/vendor/CPU quota/workload**, measuring multiple runs rather than cherry-picking a favorable measurement. If JFR shows lock waits are gone yet p99 stays high, revise the hypothesis toward DB/CPU/scheduler instead of claiming the fix solved the problem.
 
-## 11. Nguyên tắc đo lường: tương quan không phải nguyên nhân
+## 11. Measurement Principles: Correlation Is Not Causation
 
-### 11.1. Ba loại thời gian khác nhau
+### 11.1. Three Different Kinds of Time
 
-| Đại lượng | Đọc từ đâu | Không nên đồng nhất với |
+| Quantity | Where to read | Must not be equated with |
 | --- | --- | --- |
-| **GC STW pause** | `GCPhasePause`/`Pause` trong VM log | Tổng thời lượng concurrent GC |
-| **Thread waiting/blocking duration** | JFR `ThreadPark`/`JavaMonitorEnter`/I/O | CPU tiêu thụ bởi thread |
-| **Application request latency** | Tracing/load tester | Một event JFR hoặc một Java stack frame |
+| **GC STW pause** | `GCPhasePause`/`Pause` in VM log | Total concurrent GC duration |
+| **Thread waiting/blocking duration** | JFR `ThreadPark`/`JavaMonitorEnter`/I/O | CPU consumed by the thread |
+| **Application request latency** | Tracing/load tester | A single JFR event or Java stack frame |
 
-Một thread đang `WAITING` 100 ms không có nghĩa nó **đốt 100 ms CPU**. Một concurrent GC phase kéo dài 100 ms không có nghĩa JVM **dừng 100 ms**. Một GC pause 5 ms gần request p99 400 ms chưa đủ để kết luận GC là thủ phạm.
+A thread in `WAITING` for 100 ms does not mean it **burned 100 ms of CPU**. A concurrent GC phase lasting 100 ms does not mean the JVM **paused for 100 ms**. A 5 ms GC pause near a 400 ms request p99 is insufficient to conclude GC is the culprit.
 
-### 11.2. Cửa sổ và mẫu thống kê
+### 11.2. Statistical Windows and Sampling
 
-- Không lấy **1–2 dumps** để suy biến động trong nhiều giờ; lấy nhiều điểm khi có sự cố.
-- JFR `ExecutionSample` là sampling; đừng tính “method được lấy 20 mẫu = 20 ms” nếu không xét sampling period/missing events.
-- JFR event thresholds khiến short waits **không được ghi**; “0 events” chỉ là **0 events đạt điều kiện recording**.
-- Percentile của vài chục GC/lock events **không ổn định**; báo **count, window, min/max, p50/p95/p99** và threshold.
-- Khi làm A/B, giữ **cùng JDK build, GC, `-Xmx`, virtual-thread scheduling config, CPU/cgroup quota, load level và JFR/Xlog settings**.
-- Tách **warmup/JIT compilation/CDS startup** khỏi steady state nếu tối ưu service throughput.
-- Theo dõi **actual completed rps, error rate, request p95/p99, CPU và memory**; không lấy dấu hiệu kỹ thuật làm mục tiêu cuối thay người dùng.
+- Do not take **1–2 dumps** to extrapolate across hours; capture multiple points during an incident.
+- JFR `ExecutionSample` is sampling; do not calculate "method sampled 20 times = 20 ms" without considering sampling period and missing events.
+- JFR event thresholds cause short waits **not to be recorded**; "0 events" only means **0 events met the recording criteria**.
+- Percentiles of a few dozen GC/lock events are **unstable**; report **count, window, min/max, p50/p95/p99**, and thresholds.
+- During A/B tests, hold **JDK build, GC, `-Xmx`, virtual-thread scheduling config, CPU/cgroup quota, load level, and JFR/Xlog settings** constant.
+- Separate **warmup/JIT compilation/CDS startup** from steady state when tuning service throughput.
+- Track **actual completed rps, error rate, request p95/p99, CPU, and memory**; never optimize technical counters as the end goal instead of user-facing metrics.
 
-### 11.3. Cẩn trọng với sự khác biệt giữa JDK 24 và JDK 27
+### 11.3. Watch Out for Differences Between JDK 24 and JDK 27
 
-| Mảng | Điểm cần nhớ |
+| Area | Key point to remember |
 | --- | --- |
-| **Virtual threads** | JDK 24 đưa JEP 491; hiểu pinning khác JDK 21–23 |
-| **Thread dump** | `Thread.dump_to_file` hỗ trợ JSON/vthreads; schema/option phải kiểm tra `jcmd help` đúng release |
-| **JFR events** | Tên event, settings, thresholds có thể thay theo JDK/vendor; xác minh `jfr metadata`/`JFR.check verbose` |
-| **JDK 24 → 25 → 27** | GC/JIT/runtime image/AOT/compact object headers có thể thay đổi hành vi; không quy mọi chênh lệch cho một API |
-| **Unified logging** | `-Xlog` là cơ chế đang hỗ trợ; các tag sets/levels phải xem `java -Xlog:help` |
-| **Production choice** | JDK 24 non-LTS không còn phù hợp production mới; JDK 25 LTS/JDK được hỗ trợ thích hợp hơn |
+| **Virtual threads** | JDK 24 introduced JEP 491; pinning interpretation differs from JDK 21–23 |
+| **Thread dumps** | `Thread.dump_to_file` supports JSON/vthreads; check schema/options via `jcmd help` for the exact release |
+| **JFR events** | Event names, settings, and thresholds may vary by JDK/vendor; verify with `jfr metadata`/`JFR.check verbose` |
+| **JDK 24 → 25 → 27** | GC/JIT/runtime image/AOT/compact object headers can alter behavior; do not attribute every delta to one API |
+| **Unified logging** | `-Xlog` is the supported mechanism; check `java -Xlog:help` for tag sets/levels |
+| **Production choice** | Non-LTS JDK 24 is no longer suitable for new production; JDK 25 LTS/supported JDKs are better suited |
 
-Không sử dụng `-XX:+PrintGCDetails` hay parser GC cũ như nền tảng; không dùng `Thread.getAllStackTraces()` để kết luận rằng JVM có “ít virtual threads”, vì API truyền thống không bao quát mọi vthreads unmounted.
+Do not rely on `-XX:+PrintGCDetails` or legacy GC parsers as a foundation; do not use `Thread.getAllStackTraces()` to conclude the JVM has "few virtual threads," since the legacy API does not cover unmounted vthreads.
 
-## 12. An toàn và overhead khi chụp bằng chứng production
+## 12. Safety and Overhead When Capturing Production Evidence
 
-Chẩn đoán runtime có thể tác động đến hiệu năng hoặc rò rỉ dữ liệu nhạy cảm.
+Runtime diagnostics can affect performance or expose sensitive data.
 
-### 12.1. Phân cấp can thiệp
+### 12.1. Intervention Impact Tiers
 
-| Thao tác | Mức tác động điển hình | Cảnh báo |
+| Operation | Typical impact level | Warning |
 | --- | --- | --- |
-| `jcmd VM.version`, `JFR.check`, `VM.log list` | Thấp | Vẫn cần quyền attach và audit |
-| `jcmd Thread.print` | Phụ thuộc thread count, lock flags | Có thể tạm dừng/ảnh hưởng ứng dụng |
-| `Thread.dump_to_file` | Trung bình; tỉ lệ với số threads | JSON rất lớn trên JVM có nhiều virtual threads |
-| `JFR.start settings=default` | Thường thấp với cấu hình mặc định | Disk retention, stack/metadata có thể nhạy cảm |
-| `JFR.start settings=profile` | Cao hơn `default`, nên có thời hạn | Số events/sampling có thể ảnh hưởng workload |
-| `-Xlog:gc*,safepoint` | Thường phù hợp kiểm thử/quan sát có rotation | Log volume và parse overhead |
-| `-Xlog:all=trace` | Có thể rất cao | Không dùng làm lựa chọn đầu tiên trên production |
-| `GC.class_histogram` / `GC.heap_dump` | **Có thể rất cao**, kể cả GC và pause | Chỉ dùng khi điều tra heap và đã đánh giá rủi ro |
-| `JFR.dump path-to-gc-roots=true` | Có thể gây pause | Không bật mặc định trong incident latency nhạy cảm |
+| `jcmd VM.version`, `JFR.check`, `VM.log list` | Low | Still requires attach permissions and auditing |
+| `jcmd Thread.print` | Depends on thread count, lock flags | May briefly pause/impact the application |
+| `Thread.dump_to_file` | Medium; scales with thread count | Very large JSON on JVMs with many virtual threads |
+| `JFR.start settings=default` | Generally low with default settings | Disk retention; stacks/metadata may be sensitive |
+| `JFR.start settings=profile` | Higher than `default`, should be time-bounded | Event/sampling volume may impact workload |
+| `-Xlog:gc*,safepoint` | Usually fine for testing/observability with rotation | Log volume and parsing overhead |
+| `-Xlog:all=trace` | Can be very high | Never use as first choice in production |
+| `GC.class_histogram` / `GC.heap_dump` | **Can be very high**, including GC and pauses | Use only for heap investigations after risk assessment |
+| `JFR.dump path-to-gc-roots=true` | May cause pauses | Do not enable by default during latency-sensitive incidents |
 
-**Không liên tục chạy heap dump** cho sự cố p99 khi chưa có bằng chứng về memory leak. Heap dumps có thể chứa dữ liệu khách hàng, tokens, PII và secrets.
+**Do not repeatedly run heap dumps** for p99 incidents without evidence of a memory leak. Heap dumps can contain customer data, tokens, PII, and secrets.
 
-### 12.2. Quyền và dữ liệu nhạy cảm
+### 12.2. Permissions and Sensitive Data
 
-Thread stack traces, JFR events và JVM logs có thể tiết lộ **tên endpoint, đường dẫn file, class names, hostnames, JDBC URLs, cấu hình, thread names hoặc arguments chứa dữ liệu nhạy cảm**. Cần:
+Thread stack traces, JFR events, and JVM logs can expose **endpoint names, file paths, class names, hostnames, JDBC URLs, configs, thread names, or arguments containing sensitive data**. You should:
 
-- Chỉ thu thập ở hệ thống/process có quyền vận hành; không cố bypass attach security.
-- Ghi file trên volume có quyền chỉ cho nhóm chẩn đoán, giới hạn retention và mã hóa phù hợp.
-- Dùng artifact names có PID/time/deployment ID nhưng không chứa access tokens.
-- Không chuyển thẳng `.jfr`, stack dumps hoặc VM logs lên public tracker/CI artifacts.
-- Có quy trình **redaction** trước khi chia sẻ và xóa dữ liệu đúng thời hạn.
-- Khi container disk gần đầy, ưu tiên **rotation + maxsize**, tránh ghi log liên tục tới hết volume.
-- Xác nhận clocks/IDs nhất quán để tránh tạo sai liên hệ giữa dữ liệu của các pod khác nhau.
+- Collect only on systems/processes where you have operational authorization; never bypass attach security.
+- Write files to volumes restricted to the diagnostics group, with bounded retention and appropriate encryption.
+- Use artifact names with PID/time/deployment ID, without access tokens.
+- Never upload `.jfr`, stack dumps, or VM logs directly to public trackers/CI artifacts.
+- Follow a **redaction** procedure before sharing and delete data on schedule.
+- When container disk is tight, use **rotation + maxsize** to avoid filling the volume.
+- Verify clocks/IDs are consistent to avoid miscorrelating data across different pods.
 
-## 13. Runbook 10 phút khi p99 đột ngột tăng
+## 13. 10-Minute Runbook When p99 Spikes Suddenly
 
-**Mục tiêu:** thu đủ bằng chứng **trước khi restart hoặc thay JVM flags**, nhưng không làm sự cố nặng thêm.
+**Goal:** gather enough evidence **before restarting or changing JVM flags**, without making the incident worse.
 
-| Mốc tương đối | Việc thực hiện | Bằng chứng |
+| Relative mark | Action | Evidence |
 | --- | --- | --- |
-| **T0** | Xác nhận lỗi thật: p95/p99, rps, errors, CPU, RSS/cgroup, DB/network | Incident window + deployment |
-| **T0+1m** | Xác định PID/JDK/GC/flags và đồng bộ thời gian | `VM.version`, `VM.command_line` |
-| **T0+2m** | `Thread.print -l` + JSON dump lần 1 | Snapshot #1 |
-| **T0+3m** | JSON dump thêm 1–2 lần, ưu tiên khi peak | Snapshot #2/#3 |
-| **T0+4m** | `JFR.check` rồi `JFR.dump`, hoặc `JFR.start` 2 phút nếu chưa có | `incident.jfr` |
-| **T0+5m** | Thu `-Xlog` GC/safepoint và JVM logs (cả file rotated) | VM timeline |
-| **T0+7m** | Kiểm tra JFR monitor/park/CPU/I/O/GC, ghép app spans | Bảng giả thuyết |
-| **T0+9m** | Chọn can thiệp ít rủi ro, lưu artifact/decision | Kế hoạch và rollback |
+| **T0** | Confirm real failure: p95/p99, rps, errors, CPU, RSS/cgroup, DB/network | Incident window + deployment |
+| **T0+1m** | Identify PID/JDK/GC/flags and align clocks | `VM.version`, `VM.command_line` |
+| **T0+2m** | `Thread.print -l` + JSON dump #1 | Snapshot #1 |
+| **T0+3m** | 1–2 more JSON dumps, prioritizing peak | Snapshot #2/#3 |
+| **T0+4m** | `JFR.check` then `JFR.dump`, or 2-minute `JFR.start` if none active | `incident.jfr` |
+| **T0+5m** | Collect `-Xlog` GC/safepoint and JVM logs (including rotated files) | VM timeline |
+| **T0+7m** | Inspect JFR monitor/park/CPU/I/O/GC, correlate app spans | Hypothesis table |
+| **T0+9m** | Choose lowest-risk intervention, archive artifacts/decisions | Action plan and rollback |
 
-Đây là **lịch minh họa**, không phải yêu cầu cứng hoặc cam kết thu thập đủ trong chính xác 10 phút. Nếu hệ thống đang có nguy cơ mất dữ liệu hoặc OOM, ưu tiên bảo vệ dịch vụ và lưu các bằng chứng có chi phí thấp.
+This is an **illustrative schedule**, not a rigid mandate or guarantee that everything completes in exactly 10 minutes. If the system risks data loss or OOM, prioritize protecting the service and capturing low-cost evidence.
 
-### Câu hỏi để kết thúc một incident có căn cứ
+### Questions to Close an Incident with Evidence
 
-1. **Trong khoảng thời gian cụ thể** nào, metric nào vượt SLO?
-2. Thread stacks nào lặp lại và có **owner/waiter** tương ứng không?
-3. JFR ghi event có **duration và thread** trùng stack nào?
-4. GC/safepoint log có pause **đủ lớn** để giải thích spike không?
-5. Có **CPU throttling, DB/network latency hoặc queue backlog** hỗ trợ giả thuyết khác không?
-6. Biện pháp sửa có được A/B trên **cùng JDK và workload** và cải thiện SLO hay không?
-7. Từ nay cần luôn bật low-overhead evidence nào để không bỏ lỡ incident tái diễn?
+1. **In which specific time window** did which metric breach its SLO?
+2. Which thread stacks repeated, and are there corresponding **owners/waiters**?
+3. Which JFR events recorded **durations and threads** matching those stacks?
+4. Did GC/safepoint logs show pauses **large enough** to explain the spike?
+5. Are there **CPU throttling, DB/network latency, or queue backlogs** supporting another hypothesis?
+6. Was the fix A/B tested on the **same JDK and workload** and verified to improve SLOs?
+7. Going forward, what low-overhead evidence should stay enabled so recurring incidents are not missed?
 
-## 14. Các lỗi thao tác và cách khắc phục
+## 14. Operational Errors and How to Fix Them
 
-| Lỗi quan sát | Nguyên nhân hợp lý | Cách xử lý |
+| Observed error | Reasonable cause | Resolution |
 | --- | --- | --- |
-| `jcmd -l` không thấy JVM | Container PID namespace, quyền, service user hoặc JVM đã thoát | Kiểm tra trong đúng namespace/user, xem `ps`/orchestrator |
-| `jcmd <PID> ...` báo attach failed | JVM không cho attach, thiếu quyền, process chết | Không bypass; xác định policy và phương án startup recording |
-| `Thread.print` “thiếu” virtual threads | Chỉ thấy platform và mounted virtual threads | Dùng `Thread.dump_to_file -format=json` |
-| `Thread.dump_to_file -format=text` bị từ chối | JDK27 `jcmd` manual ghi `plain/json` | Dùng `plain` hoặc `json` theo `jcmd help` |
-| JSON dump không phát hiện deadlock | Dump này **không tự làm deadlock detection** | Phân tích owner/wait cycles và thêm bằng chứng |
-| File dump không được tạo | Path trong container khác host, quyền, file đã có | Chọn target JVM writable path, dùng tên khác hoặc `-overwrite` được kiểm soát |
-| `JFR.check` không thấy recording | Chưa bật hoặc recording đã kết thúc | Start recording nếu được phép; kiểm tra file đã lưu |
-| `jfr print --events ...` rỗng | Event disabled, threshold, window, không có hoạt động | `JFR.check verbose`, `jfr metadata`, custom `.jfc` |
-| `jfr view` không nhận tên view | View availability thay theo JDK | Dùng `jfr view types <file>` hoặc `jfr --help view` |
-| `-Xlog` không nhận tag | Tag không có trên JVM đích hoặc sai tổ hợp | `java -Xlog:help`, chọn tags hợp lệ |
-| GC log chỉ hiện một số GC phases | Dùng `gc=info` không có wildcard | Chọn `gc*=info` và kiểm tra level |
-| Không thấy JFR `VirtualThreadPinned` | Không có pin trên threshold hoặc event chưa bật | Không suy mọi synchronized đều pin; xem JEP 491 và event settings |
-| JFR ghi toàn bộ GC cycle 300ms, log pause 3ms | Concurrent GC chiếm phần lớn cycle | Không coi 300ms là STW; xem GCPhasePause và CPU |
-| CPU cao nhưng thread dumps chủ yếu WAITING | Sampling thiếu hot threads, native/JIT/GC workers, cgroup | Thu nhiều dumps, JFR CPU samples và OS counters |
-| Dashboard p99 JFR khác HTTP p99 | Đang đo GC/lock events, không phải request latency | Dùng traces/load test đúng request distribution |
-| Log/JFR file quá lớn | `debug/trace` hoặc virtual-thread lifecycle events quá nhiều | Giới hạn `maxsize/rotation/threshold`, chỉ bật đúng sự kiện |
+| `jcmd -l` does not list JVM | Container PID namespace, permissions, service user, or JVM exited | Check in matching namespace/user, inspect `ps`/orchestrator |
+| `jcmd <PID> ...` reports attach failed | JVM disallows attach, missing permissions, dead process | Do not bypass; verify policy and startup recording options |
+| `Thread.print` "misses" virtual threads | Shows only platform and mounted virtual threads | Use `Thread.dump_to_file -format=json` |
+| `Thread.dump_to_file -format=text` rejected | JDK 27 `jcmd` manual specifies `plain/json` | Use `plain` or `json` per `jcmd help` |
+| JSON dump does not detect deadlock | This dump **does not perform automatic deadlock detection** | Analyze owner/wait cycles and gather additional evidence |
+| Dump file not created | Container path differs from host, permissions, file exists | Choose target-JVM-writable path, new name, or controlled `-overwrite` |
+| `JFR.check` shows no recording | Not started or recording already ended | Start recording if allowed; check saved file |
+| `jfr print --events ...` empty | Event disabled, threshold, window, or no activity | `JFR.check verbose`, `jfr metadata`, custom `.jfc` |
+| `jfr view` rejects view name | View availability varies by JDK | Use `jfr view types <file>` or `jfr --help view` |
+| `-Xlog` rejects tag | Tag unavailable on target JVM or invalid combination | `java -Xlog:help`, choose valid tags |
+| GC log shows only some GC phases | Used `gc=info` without wildcard | Use `gc*=info` and check level |
+| No JFR `VirtualThreadPinned` seen | No pin above threshold or event disabled | Do not assume all synchronized blocks pin; check JEP 491 and event settings |
+| JFR records full GC cycle 300ms, log pause 3ms | Concurrent GC accounts for most of the cycle | Do not treat 300ms as STW; inspect GCPhasePause and CPU |
+| High CPU yet thread dumps mostly WAITING | Sampling missed hot threads, native/JIT/GC workers, cgroup | Take more dumps, JFR CPU samples, and OS counters |
+| JFR dashboard p99 differs from HTTP p99 | Measuring GC/lock events, not request latency | Use traces/load tests matching request distribution |
+| Log/JFR files too large | `debug/trace` or excessive virtual-thread lifecycle events | Bound `maxsize/rotation/threshold`, enable only needed events |
 
-## 15. Checklist đưa vào quy trình vận hành
+## 15. Checklist for Operational Procedures
 
-- [ ] Chọn **JDK/vendor/build còn được duy trì**, lưu cùng app version, GC, JVM flags, OS/container limits.
-- [ ] Xác định **PID thực, process start time, time zone và cửa sổ sự cố**.
-- [ ] Thu ít nhất vài **thread dumps** tại các thời điểm có triệu chứng (cân nhắc overhead).
-- [ ] Dùng `Thread.dump_to_file -format=json` khi cần bao quát virtual threads; không coi nó là atomic/STW snapshot.
-- [ ] Dùng `Thread.print -l` bổ trợ khi cần stack/lock của platform và mounted virtual threads.
-- [ ] Có **JFR `default` recording** phù hợp khả năng lưu trữ; dùng `profile` có thời hạn khi cần nhiều events.
-- [ ] `JFR.dump` khi đang có incident; hiểu `dumponexit` có thể không chạy nếu process bị kill.
-- [ ] Kiểm tra `JFR.check verbose` / `jfr metadata` trước khi kết luận vắng event.
-- [ ] Lọc JFR theo CPU/monitor/park/I/O/GC và **chỉ tính duration đúng semantics**.
-- [ ] Bật `-Xlog:gc*=info,safepoint=info` với timestamps, PID, rotation; không dùng legacy GC flags làm hướng dẫn chính.
-- [ ] Dùng `java -Xlog:help` để xác nhận tags; `VM.log` cho điều tra runtime khi phù hợp.
-- [ ] Tránh nhầm **GC concurrent wall time** với **STW pause** hoặc thread waiting time với CPU time.
-- [ ] Không đổ lỗi GC/lock/virtual-thread pinning từ **một** dòng log hay dump.
-- [ ] Trên **JDK 24+**, hiểu `synchronized` không còn gây pinning theo mô hình cũ của JDK 21–23; điều tra native/VM frames nếu thấy `VirtualThreadPinned`.
-- [ ] Ghép với request trace/p99, actual rps/errors, OS CPU, DB/network, RSS/cgroup và queue metrics.
-- [ ] Trên hệ nhiều virtual threads, quan sát scheduler/pollers, không lấy số thread lớn tự nó làm lỗi.
-- [ ] Kiểm soát **quyền thu thập, dữ liệu nhạy cảm, log rotation, JFR retention và xóa artifacts**.
-- [ ] A/B cùng JDK, workload, heap, CPU quota, JFR/Xlog settings và lặp đủ lần trước khi rollout sửa đổi.
-- [ ] Ghi kết luận có **bằng chứng và giả thuyết đã bác bỏ**, không chỉ một screenshot flame graph.
+- [ ] Select an **actively maintained JDK/vendor/build**; record alongside app version, GC, JVM flags, and OS/container limits.
+- [ ] Identify **actual PID, process start time, timezone, and incident window**.
+- [ ] Capture at least a few **thread dumps** while symptoms occur (considering overhead).
+- [ ] Use `Thread.dump_to_file -format=json` when virtual thread coverage is needed; do not treat it as an atomic/STW snapshot.
+- [ ] Supplement with `Thread.print -l` when platform and mounted virtual thread stacks/locks are needed.
+- [ ] Maintain a **`default` JFR recording** fitting storage limits; use time-bounded `profile` when more events are needed.
+- [ ] Run `JFR.dump` during incidents; know `dumponexit` may not run if the process is killed.
+- [ ] Check `JFR.check verbose` / `jfr metadata` before concluding an event is absent.
+- [ ] Filter JFR by CPU/monitor/park/I/O/GC and **calculate durations only with proper semantics**.
+- [ ] Enable `-Xlog:gc*=info,safepoint=info` with timestamps, PID, and rotation; avoid legacy GC flags as primary guidance.
+- [ ] Use `java -Xlog:help` to confirm tags; use `VM.log` for runtime investigation when appropriate.
+- [ ] Avoid confusing **concurrent GC wall time** with **STW pauses** or thread waiting time with CPU time.
+- [ ] Do not blame GC/locks/virtual-thread pinning from **a single** log line or dump.
+- [ ] On **JDK 24+**, understand `synchronized` no longer pins under the old JDK 21–23 model; inspect native/VM frames if `VirtualThreadPinned` appears.
+- [ ] Correlate with request traces/p99, actual rps/errors, OS CPU, DB/network, RSS/cgroup, and queue metrics.
+- [ ] In systems with many virtual threads, watch scheduler/pollers without treating large thread counts as errors.
+- [ ] Control **collection permissions, sensitive data, log rotation, JFR retention, and artifact deletion**.
+- [ ] A/B test with the same JDK, workload, heap, CPU quota, and JFR/Xlog settings across enough runs before rolling out fixes.
+- [ ] Document conclusions with **corroborating evidence and falsified hypotheses**, not a single flame graph screenshot.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-**1. Vì sao phải lấy nhiều thread dumps?** Một dump chỉ là thời điểm. Nếu cùng stack/lock wait lặp lại và JFR ghi duration tương ứng, giả thuyết nút thắt mạnh hơn.
+**1. Why take multiple thread dumps?** A single dump is only an instant. If the same stack/lock wait repeats and JFR records corresponding durations, the bottleneck hypothesis is much stronger.
 
-**2. `Thread.print` và `Thread.dump_to_file` có giống nhau không?** Không. `Thread.print` là HotSpot dump chủ yếu cho platform và mounted vthreads; `dump_to_file` có thể ghi toàn bộ virtual threads, nhưng là non-STW snapshot và không tự deadlock detection.
+**2. Are `Thread.print` and `Thread.dump_to_file` the same?** No. `Thread.print` is a HotSpot dump mainly for platform and mounted vthreads; `dump_to_file` can record all virtual threads, but is a non-STW snapshot and performs no automatic deadlock detection.
 
-**3. Thấy 10.000 virtual threads `WAITING`, có chắc JVM treo?** Không. Nhiều virtual threads chờ I/O/queue đúng thiết kế; kiểm tra request backlog, scheduler, downstream và throughput.
+**3. Seeing 10,000 virtual threads `WAITING`, is the JVM definitely hung?** No. Many virtual threads wait on I/O/queues by design; check request backlog, scheduler, downstream, and throughput.
 
-**4. Vì sao JFR `GarbageCollection duration=200ms` không có nghĩa JVM đã dừng 200ms?** Collector có thể có concurrent phases; chỉ những STW `GCPhasePause` tương ứng mới góp vào thời gian dừng ứng dụng.
+**4. Why does JFR `GarbageCollection duration=200ms` not mean the JVM paused for 200ms?** The collector may have concurrent phases; only corresponding STW `GCPhasePause` events contribute to application pause time.
 
-**5. `ExecutionSample` xuất hiện ở cùng method 100 lần có chứng minh method dùng 100ms CPU?** Không. Sample là dữ liệu thống kê, phụ thuộc tần suất/điều kiện sampling; cần đối chiếu CPU counters.
+**5. Does `ExecutionSample` appearing in the same method 100 times prove it used 100ms of CPU?** No. Samples are statistical data depending on sampling rate/conditions; correlate with CPU counters.
 
-**6. Vì sao Java 24 thay đổi cách điều tra virtual-thread pinning?** JEP 491 loại nguyên nhân pinning thông thường khi block trong `synchronized`; native/VM frames vẫn có thể pin, nên phải xem `pinnedReason` thực tế.
+**6. Why did Java 24 change how virtual-thread pinning is investigated?** JEP 491 eliminated ordinary pinning when blocking inside `synchronized`; native/VM frames can still pin, so inspect the actual `pinnedReason`.
 
-**7. Không thấy `JavaMonitorEnter` trong JFR nghĩa là không có monitor contention?** Không chắc. Event có thể disabled hoặc duration thấp hơn threshold; kiểm tra settings và thread dumps.
+**7. Does seeing no `JavaMonitorEnter` in JFR mean there is no monitor contention?** Not necessarily. The event could be disabled or durations below threshold; check settings and thread dumps.
 
-**8. Khi `jcmd Thread.dump_to_file -format=text` không được nhận trên JDK 27, nên làm gì?** Dùng `-format=plain` hoặc `-format=json` theo `jcmd <PID> help Thread.dump_to_file` của JVM đích.
+**8. When `jcmd Thread.dump_to_file -format=text` is rejected on JDK 27, what should you do?** Use `-format=plain` or `-format=json` according to `jcmd <PID> help Thread.dump_to_file` on the target JVM.
 
-**9. Vì sao `-Xlog:gc` khác `-Xlog:gc*`?** `gc*` bao gồm các tag combinations chứa `gc`, trong khi không có wildcard có thể chỉ lấy tag set khớp chính xác.
+**9. Why does `-Xlog:gc` differ from `-Xlog:gc*`?** `gc*` matches tag combinations containing `gc`, whereas without the wildcard it may match only the exact `gc` tag set.
 
-**10. Có nên bật `-Xlog:all=trace` liên tục trên production không?** Không. Lượng dữ liệu/overhead rất lớn; thu hẹp theo tags/levels và dùng rotation.
+**10. Should `-Xlog:all=trace` be left enabled continuously in production?** No. Data volume and overhead are very high; narrow tags/levels and configure rotation.
 
-**11. Vì sao một GC pause 3ms ngay trước request mất 600ms không đủ kết luận GC là nguyên nhân?** Chênh lệch duration lớn và có thể còn lock/DB/CPU thắt cổ chai; cần JFR/traces/dumps để tìm nguyên nhân phù hợp.
+**11. Why is a 3ms GC pause right before a 600ms request insufficient to blame GC?** There is a huge duration mismatch and lock/DB/CPU bottlenecks may exist; inspect JFR/traces/dumps for the true cause.
 
-**12. Bằng chứng nào cần bảo vệ như dữ liệu nhạy cảm?** Thread dump, JFR, VM logs và heap dumps: có thể chứa hostnames, đường dẫn, request context, argument values hoặc secrets; giới hạn quyền và retention.
+**12. Which evidence must be protected as sensitive data?** Thread dumps, JFR, VM logs, and heap dumps: they can contain hostnames, paths, request contexts, argument values, or secrets; restrict permissions and retention.
 
-## 17. Tài liệu tham khảo đang áp dụng
+## 17. Applicable Official Documentation
 
-1. [Oracle JDK 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): JFR, thread analysis, JDK Mission Control và chẩn đoán runtime.
+1. [Oracle JDK 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): JFR, thread analysis, JDK Mission Control, and runtime diagnostics.
 2. [Oracle JDK 27 — The jcmd Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `Thread.print`, `Thread.dump_to_file`, `Thread.vthread_scheduler/pollers`, `JFR.start/check/dump/stop`, `VM.log`.
-3. [Oracle JDK 27 — The jfr Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html): `summary`, `print`, `view`, `metadata` và JSON export.
+3. [Oracle JDK 27 — The jfr Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html): `summary`, `print`, `view`, `metadata`, and JSON export.
 4. [Oracle JDK 27 — Virtual Threads, Debugging](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): non-STW virtual-thread dumps, JFR pinned/submission events, scheduler/pollers.
-5. [Oracle JDK 24 — Virtual Threads, Debugging](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): hành vi nguồn gốc và công cụ từ Java 24.
-6. [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): thay đổi pinning `synchronized` từ JDK 24.
-7. [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): nền tảng virtual threads chính thức từ JDK 21.
-8. [Oracle JDK 27 — The java Command, Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xlog` syntax, tags/levels, decorators, rotation và legacy flag mapping.
-9. [Oracle JDK 27 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): `default.jfc`/`profile.jfc` và tác động overhead.
-10. [Oracle JDK 27 — JFR API Programmer's Guide](https://docs.oracle.com/en/java/javase/27/jfapi/): JFR settings/event recording, streaming và cách tạo custom recording configurations.
-11. [Oracle JDK 27 — Troubleshoot Process Hangs and Loops](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshoot-process-hangs-and-loops.html): phân tích process/thread dump và vòng lặp.
-12. [Oracle JDK 27 — JFR Events Documentation](https://docs.oracle.com/en/java/javase/27/troubleshoot/flight-recorder.html): event profiling/GC/I/O và kiểm tra cấu hình ghi.
+5. [Oracle JDK 24 — Virtual Threads, Debugging](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): baseline behavior and tools introduced in Java 24.
+6. [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): `synchronized` pinning changes since JDK 24.
+7. [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): official virtual threads foundation since JDK 21.
+8. [Oracle JDK 27 — The java Command, Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xlog` syntax, tags/levels, decorators, rotation, and legacy flag mapping.
+9. [Oracle JDK 27 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): `default.jfc`/`profile.jfc` and overhead impact.
+10. [Oracle JDK 27 — JFR API Programmer's Guide](https://docs.oracle.com/en/java/javase/27/jfapi/): JFR settings/event recording, streaming, and creating custom recording configurations.
+11. [Oracle JDK 27 — Troubleshoot Process Hangs and Loops](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshoot-process-hangs-and-loops.html): process/thread dump and loop analysis.
+12. [Oracle JDK 27 — JFR Events Documentation](https://docs.oracle.com/en/java/javase/27/troubleshoot/flight-recorder.html): profiling/GC/I/O events and checking recording settings.
 
-> **Ghi nhớ:** **Thread dump trả lời “đang ở đâu?”, JFR trả lời “đã diễn ra điều gì, khi nào và bao lâu?”, unified logging trả lời “JVM đang làm gì?”.** Ghép ba nguồn bằng process identity và timestamp với request metrics, rồi dùng **nhiều bằng chứng đồng hướng** để tìm nút thắt CPU, lock, I/O, GC hoặc virtual-thread scheduling. Trên **JDK 24–27**, hãy dùng `jcmd`, JFR và `-Xlog` hiện hành; không áp nguyên xi kết luận pinning trước JEP 491, không nhầm concurrent GC với STW và không biến một ảnh chụp thành kết luận nhân quả.
+> **Remember:** **Thread dumps answer "where is it?", JFR answers "what happened, when, and for how long?", and unified logging answers "what was the JVM doing?".** Correlate all three via process identity and timestamps alongside request metrics, then use **converging evidence** to locate CPU, lock, I/O, GC, or virtual-thread scheduling bottlenecks. On **JDK 24–27**, use modern `jcmd`, JFR, and `-Xlog`; do not copy pre-JEP 491 pinning conclusions unchanged, do not mistake concurrent GC for STW pauses, and do not turn a single snapshot into a causal conclusion.

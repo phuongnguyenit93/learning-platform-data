@@ -1,107 +1,107 @@
-# Vùng ghi đè `rg` và các quy ước theo vùng trong ứng dụng Java
+# Region override `rg` and regional conventions in Java applications
 
-## 1. Vì sao cần “region override”?
+## 1. Why do we need a "region override"?
 
-Một ứng dụng có thể cần **ngôn ngữ hiển thị** khác với **những quy ước thường dùng ở khu vực**. Ví dụ, người dùng muốn giao diện bằng tiếng Anh kiểu Hoa Kỳ, nhưng lại muốn một số mặc định theo vùng áp dụng như ở Vương quốc Anh: tiền tệ mặc định bảng Anh hoặc quy ước tuần bắt đầu vào thứ Hai.
+An application may need a **display language** that differs from **conventions commonly used in a region**. For example, a user wants a US English interface, yet wants certain regional defaults as used in the United Kingdom: default currency in pounds sterling or weeks starting on Monday.
 
-Nếu chỉ dùng `Locale.forLanguageTag("en-US")`, dữ liệu địa phương hóa thường được lấy theo tiếng Anh, vùng Hoa Kỳ. Nếu đổi hoàn toàn sang `Locale.forLanguageTag("en-GB")`, bạn cũng đổi thành phần vùng cơ sở của Locale. Nhưng có một lựa chọn thứ ba: **giữ Locale gốc và thêm vùng ghi đè**.
+If you only use `Locale.forLanguageTag("en-US")`, localization data is typically drawn from English, United States. If you switch completely to `Locale.forLanguageTag("en-GB")`, you also change the base region component of the Locale. However, there is a third option: **keep the original Locale and add a region override**.
 
 ~~~java
 Locale regional = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
 ~~~
 
-Locale này vẫn có:
+This Locale still has:
 
-- Ngôn ngữ cơ sở: `en` — tiếng Anh.
-- Region cơ sở: `US` — Hoa Kỳ.
-- Unicode locale extension: `rg=gbzzzz` — yêu cầu **dùng các mặc định thuộc phạm vi vùng GB** ở những dịch vụ hỗ trợ `rg`.
+- Base language: `en` — English.
+- Base region: `US` — United States.
+- Unicode locale extension: `rg=gbzzzz` — requests **using defaults belonging to the GB region** in services that support `rg`.
 
-`rg` là viết tắt của **Region Override**, một key thuộc **Unicode locale extension** trong thẻ ngôn ngữ BCP 47. Java **10** bổ sung hỗ trợ cho key `rg` trong những API địa phương hóa liên quan; hỗ trợ này vẫn tồn tại trong Java hiện đại.
+`rg` stands for **Region Override**, a key belonging to the **Unicode locale extension** in BCP 47 language tags. Java **10** added support for the `rg` key in relevant localization APIs; this support continues in modern Java.
 
-**Điểm cần nhớ nhất:** `rg` **không đổi `Locale.getCountry()` từ `US` thành `GB`**. Nó chỉ điều chỉnh **cách tra cứu một số giá trị mặc định theo vùng**. Đây không phải cách khai báo người dùng đang ở nước nào hay cách xác định quốc tịch, thuế, pháp luật, địa chỉ giao hàng, múi giờ thực tế.
+**Most important point:** `rg` **does not change `Locale.getCountry()` from `US` to `GB`**. It only adjusts **how certain region-based default values are looked up**. It is not a way to declare which country a user is located in, nor a way to determine nationality, taxes, legal jurisdiction, shipping address, or actual time zone.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này bạn có thể:
+After this lesson you can:
 
-1. Đọc và tạo đúng tag `en-US-u-rg-gbzzzz` hoặc xây bằng `Locale.Builder`.
-2. Giải thích sự khác biệt giữa **region cơ sở** và **region override**.
-3. Biết API nào hỗ trợ `rg`: `Currency`, `NumberFormat`, `DecimalFormatSymbols`, `WeekFields`, các định dạng ngày/giờ tương ứng.
-4. Phân biệt quy tắc **mặc định suy ra từ `rg`** với lựa chọn **tường minh** như `cu` cho tiền tệ hay `fw` cho ngày đầu tuần.
-5. Hiểu vì sao không phải mọi chi tiết định dạng đều đổi: ngôn ngữ, cách hiển thị ký hiệu, dấu phân cách có thể còn phụ thuộc locale cơ sở và nguồn dữ liệu.
-6. Dùng `rg` mà không sửa `Locale` mặc định toàn JVM, không gán nhầm giá trị nghiệp vụ.
-7. Chạy ví dụ Java 17+ và viết kiểm thử không phụ thuộc hoàn toàn vào mẫu định dạng CLDR của một bản JDK.
+1. Read and construct tags such as `en-US-u-rg-gbzzzz` properly, or build them with `Locale.Builder`.
+2. Explain the difference between a **base region** and a **region override**.
+3. Know which APIs support `rg`: `Currency`, `NumberFormat`, `DecimalFormatSymbols`, `WeekFields`, and the corresponding date/time formatters.
+4. Distinguish **defaults inferred from `rg`** from **explicit** selections such as `cu` for currency or `fw` for first day of the week.
+5. Understand why not every formatting detail changes: language, symbol rendering, and separators can still depend on the base locale and data source.
+6. Use `rg` without mutating the JVM-wide default `Locale` and without assigning business-critical values by mistake.
+7. Run Java 17+ examples and write tests that do not depend entirely on a single JDK's CLDR formatting patterns.
 
-## 2. Bối cảnh phiên bản: Java 10 bổ sung những gì?
+## 2. Version context: what did Java 10 add?
 
-`java.util.Locale` đã hỗ trợ language tag theo **IETF BCP 47** từ trước Java 10. Điều mới của **Java 10** không phải là tạo ra BCP 47 hay phương thức `Locale.forLanguageTag`, mà là mở rộng khả năng **các dịch vụ JDK hiểu và áp dụng các Unicode locale key** được quy định trong Unicode LDML/CLDR.
+`java.util.Locale` already supported **IETF BCP 47** language tags before Java 10. What was new in **Java 10** was not creating BCP 47 or `Locale.forLanguageTag`, but expanding **JDK services to understand and apply Unicode locale keys** defined in Unicode LDML/CLDR.
 
-Những key được tài liệu Internationalization của JDK 10 nêu rõ:
+The keys highlighted in the JDK 10 Internationalization documentation:
 
-| Key | Tên | Vai trò |
+| Key | Name | Role |
 | --- | --- | --- |
-| `cu` | Currency type | Chọn loại tiền tệ rõ ràng, ví dụ `jpy`. |
-| `fw` | First day of week | Chỉ định ngày đầu tuần, ví dụ `sun` hoặc `mon`. |
-| **`rg`** | **Region override** | Dùng vùng thay thế cho **một số giá trị mặc định theo vùng**. |
-| `tz` | Time zone | Chỉ định múi giờ bằng Unicode locale extension được API hỗ trợ. |
+| `cu` | Currency type | Explicitly selects a currency, e.g., `jpy`. |
+| `fw` | First day of week | Specifies the first day of the week, e.g., `sun` or `mon`. |
+| **`rg`** | **Region override** | Uses a substitute region for **certain region-based defaults**. |
+| `tz` | Time zone | Specifies a time zone using a Unicode locale extension supported by APIs. |
 
-Những key khác như `ca` (calendar) và `nu` (numbering system) đã được hỗ trợ trước đó trong các API tương ứng. Java hiện đại vẫn dùng `rg`; không cần tìm một API “mới thay thế `rg`” để làm chức năng này.
+Other keys such as `ca` (calendar) and `nu` (numbering system) were already supported earlier in their corresponding APIs. Modern Java still uses `rg`; you do not need to look for a "new replacement for `rg`" to achieve this behavior.
 
-**Không nhầm ngày ra đời của API:**
+**Do not confuse API introduction dates:**
 
-- `Locale.forLanguageTag` và `Locale.Builder` có trước Java 10.
-- `Currency.getInstance(Locale)` có trước Java 10, nhưng JDK 10 mở rộng cách xử lý `rg`/`cu`.
-- `WeekFields.of(Locale)` có trước Java 10, nhưng các extension như `rg`/`fw` có ý nghĩa trong Java 10+.
-- `DateTimeFormatter.localizedBy(Locale)` là phương thức **từ Java 10**, áp dụng localized values từ các extension của Locale.
-- `Locale.of(...)` xuất hiện ở các phiên bản mới hơn Java 17; ví dụ trong bài dùng `forLanguageTag`/`Builder` để chạy trên **Java 17+**.
+- `Locale.forLanguageTag` and `Locale.Builder` existed before Java 10.
+- `Currency.getInstance(Locale)` existed before Java 10, but JDK 10 expanded `rg`/`cu` handling.
+- `WeekFields.of(Locale)` existed before Java 10, but extensions such as `rg`/`fw` took effect in Java 10+.
+- `DateTimeFormatter.localizedBy(Locale)` was introduced **in Java 10**, applying localized values from Locale extensions.
+- `Locale.of(...)` appeared in versions newer than Java 17; the examples in this lesson use `forLanguageTag`/`Builder` to run on **Java 17+**.
 
-## 3. Giải mã tag `en-US-u-rg-gbzzzz`
+## 3. Decoding the tag `en-US-u-rg-gbzzzz`
 
 ~~~text
 en-US-u-rg-gbzzzz
-│  │  │ │  └────── gbzzzz: vùng GB với hậu tố zzzz
+│  │  │ │  └────── gbzzzz: region GB with suffix zzzz
 │  │  │ └───────── rg: Unicode key "region override"
 │  │  └─────────── u: Unicode locale extension
-│  └────────────── US: vùng cơ sở
-└───────────────── en: ngôn ngữ cơ sở
+│  └────────────── US: base region
+└───────────────── en: base language
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `en-US` định danh phần Locale cơ sở là tiếng Anh, vùng Hoa Kỳ.
-- `-u-` mở đầu **Unicode extension** trong BCP 47.
-- `-rg-` là key **region override**.
-- `gbzzzz` chỉ định **GB** làm vùng dùng để lấy một số region defaults; `zzzz` là hậu tố tiêu chuẩn dùng cho **toàn bộ vùng**.
+- `en-US` identifies the base Locale as English, United States region.
+- `-u-` begins the **Unicode extension** in BCP 47.
+- `-rg-` is the **region override** key.
+- `gbzzzz` specifies **GB** as the region used to obtain certain region defaults; `zzzz` is the standard suffix representing the **entire region**.
 
-Cú pháp phổ biến cho toàn bộ vùng:
+Common syntax for a full region:
 
 ~~~text
 language[-Script][-REGION]-u-rg-<region-code>zzzz
 ~~~
 
-Trong đó `<region-code>` thường là mã vùng **hai chữ cái** hợp lệ, ví dụ `us`, `gb`, `jp`, `vn`. UTS #35 còn có những quy tắc khác cho các mã vùng phù hợp và subdivision; ứng dụng không nên tự suy đoán rằng mọi chuỗi trông giống mã vùng đều được tất cả provider hỗ trợ.
+Where `<region-code>` is usually a valid **two-letter** region code, such as `us`, `gb`, `jp`, `vn`. UTS #35 defines additional rules for valid region codes and subdivisions; applications should not assume every string resembling a region code is supported by all providers.
 
-Một số ví dụ:
+Some examples:
 
-| Language tag | Cách đọc |
+| Language tag | Interpretation |
 | --- | --- |
-| `en-US` | English, vùng cơ sở US, không có `rg`. |
-| `en-GB` | English, vùng cơ sở GB. |
-| `en-US-u-rg-gbzzzz` | English/US cơ sở; dùng một số mặc định theo vùng GB. |
-| `en-GB-u-rg-uszzzz` | English/GB cơ sở; dùng một số mặc định theo vùng US. |
-| `fr-FR-u-rg-uszzzz` | French/FR cơ sở; dùng một số region defaults của US. |
-| `vi-VN-u-rg-jpzzzz` | Vietnamese/VN cơ sở; yêu cầu một số mặc định theo vùng JP. |
+| `en-US` | English, base region US, no `rg`. |
+| `en-GB` | English, base region GB. |
+| `en-US-u-rg-gbzzzz` | Base English/US; use certain GB regional defaults. |
+| `en-GB-u-rg-uszzzz` | Base English/GB; use certain US regional defaults. |
+| `fr-FR-u-rg-uszzzz` | Base French/FR; use certain US region defaults. |
+| `vi-VN-u-rg-jpzzzz` | Base Vietnamese/VN; request certain JP regional defaults. |
 
-**Chữ hoa/chữ thường:** Thẻ BCP 47 không phân biệt case ở những thành phần này. Java chuẩn hóa dạng language tag theo các quy tắc của `Locale`. Khi đọc bằng `getUnicodeLocaleType("rg")`, ví dụ thường nhận chuỗi `"gbzzzz"`.
+**Letter case:** BCP 47 tags are case-insensitive in these components. Java normalizes language tags according to `Locale` rules. When reading via `getUnicodeLocaleType("rg")`, you typically receive lowercase `"gbzzzz"`.
 
-**Không viết `en-US-rg-GB`:** thiếu `u` và hậu tố vùng đúng nghĩa. `rg` là Unicode **extension key**, không phải một region subtag thứ hai đặt tùy ý trong BCP 47.
+**Do not write `en-US-rg-GB`:** it omits `u` and the proper region suffix. `rg` is a Unicode **extension key**, not an arbitrary second region subtag in BCP 47.
 
-## 4. `rg` không thay `getCountry()` — khác biệt quan trọng nhất
+## 4. `rg` does not change `getCountry()` — the most important distinction
 
 ~~~java
 import java.util.Locale;
 
-// Trong một phương thức:
+// Inside a method:
 Locale regional = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
 
 System.out.println(regional.getLanguage());             // en
@@ -109,38 +109,38 @@ System.out.println(regional.getCountry());              // US
 System.out.println(regional.getUnicodeLocaleType("rg"));// gbzzzz
 ~~~
 
-Ba lời gọi hỏi **ba thông tin khác nhau**:
+The three calls query **three different pieces of information**:
 
-1. `getLanguage()`: ngôn ngữ trong Locale cơ sở.
-2. `getCountry()`: mã vùng **cơ sở**, không tự đổi khi đặt `rg`.
-3. `getUnicodeLocaleType("rg")`: giá trị yêu cầu ghi đè vùng, nếu có.
+1. `getLanguage()`: the language in the base Locale.
+2. `getCountry()`: the **base** region code, which does not automatically change when `rg` is set.
+3. `getUnicodeLocaleType("rg")`: the requested region override value, if present.
 
-Nhờ vậy, một ứng dụng có thể giữ metadata định danh locale **en-US** và chỉ đề xuất các mặc định theo vùng **GB** cho những hoạt động hỗ trợ extension.
+Thus, an application can retain the identifying locale metadata **en-US** while proposing **GB** regional defaults for operations that support the extension.
 
-**Không được suy luận:**
+**Never infer:**
 
 ~~~java
-// SAI VỀ Ý NGHĨA:
+// SEMANTICALLY WRONG:
 String actualResidence = regional.getUnicodeLocaleType("rg");
 ~~~
 
-`rg` là **tùy chọn trình bày/địa phương hóa** chứ không phải bằng chứng vị trí địa lý thực, quốc tịch, quyền cư trú, IP, quốc gia thanh toán hoặc địa chỉ nhận hàng.
+`rg` is a **presentation/localization preference**, not evidence of physical location, citizenship, residency, IP geolocation, billing country, or shipping address.
 
-Nếu cần country cho logic thuế, pháp lý, KYC hoặc shipping, hãy dùng **trường dữ liệu nghiệp vụ được xác minh**. Không dùng locale preference để quyết định các thuộc tính đó.
+If you need a country for tax, legal, KYC, or shipping logic, use a **verified business data field**. Never use a locale preference to determine those attributes.
 
-## 5. Hai cách tạo Locale có `rg`
+## 5. Two ways to construct a Locale with `rg`
 
-### 5.1. Cách 1 — `Locale.forLanguageTag`
+### 5.1. Approach 1 — `Locale.forLanguageTag`
 
 ~~~java
 Locale regional = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
 ~~~
 
-Phù hợp khi nhận thẻ BCP 47 đã được chuẩn hóa hoặc lưu một cấu hình dạng text. Giải pháp này ngắn, dễ truyền qua API và có thể kết hợp nhiều Unicode extension.
+Suitable when receiving an already standardized BCP 47 tag or storing a text configuration. This form is concise, easy to pass across APIs, and can combine multiple Unicode extensions.
 
-Lưu ý `Locale.forLanguageTag` **không phải công cụ xác thực đầy đủ các preference nghiệp vụ**. Một language tag có thể đúng cú pháp nhưng chứa vùng/giá trị không được một provider hỗ trợ, hoặc có phần sai bị parser xử lý theo quy tắc của mình. Với đầu vào bên ngoài, cần kiểm tra các key/value được phép và khả năng hỗ trợ thực tế.
+Note that `Locale.forLanguageTag` **is not a complete validator for business preferences**. A language tag may be syntactically valid yet contain a region/value unsupported by a provider, or contain malformed parts handled per the parser's recovery rules. For external input, validate allowed keys/values and actual runtime support.
 
-### 5.2. Cách 2 — `Locale.Builder`
+### 5.2. Approach 2 — `Locale.Builder`
 
 ~~~java
 Locale regional = new Locale.Builder()
@@ -150,9 +150,9 @@ Locale regional = new Locale.Builder()
         .build();
 ~~~
 
-Cách này thích hợp khi các thành phần ngôn ngữ, vùng cơ sở và vùng preference đến từ các trường dữ liệu khác nhau.
+This approach works well when language, base region, and region preference come from separate fields.
 
-Cũng có thể bắt đầu từ Locale có sẵn:
+You can also start from an existing Locale:
 
 ~~~java
 Locale base = Locale.forLanguageTag("en-US");
@@ -163,9 +163,9 @@ Locale regional = new Locale.Builder()
         .build();
 ~~~
 
-`Builder` giúp phát hiện **một số lỗi cú pháp** sớm bằng `IllformedLocaleException` khi input không hợp lệ về cấu trúc. Tuy nhiên, đúng cú pháp **không đồng nghĩa** vùng ghi đè được mọi dịch vụ địa phương hóa chấp nhận hoặc có đầy đủ dữ liệu CLDR.
+`Builder` catches **certain syntax errors** early via `IllformedLocaleException` when input is structurally invalid. However, valid syntax **does not mean** the overridden region is accepted by every localization service or has full CLDR data.
 
-### 5.3. Kiểm tra kết quả sau khi tạo
+### 5.3. Checking the result after creation
 
 ~~~java
 Locale fromTag = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
@@ -178,35 +178,35 @@ Locale fromBuilder = new Locale.Builder()
 System.out.println(fromTag.equals(fromBuilder)); // true
 ~~~
 
-`Locale` là đối tượng giá trị bất biến: Builder tạo ra một Locale mới, **không sửa Locale cơ sở** và cũng không tự thay `Locale.getDefault()`.
+`Locale` is an immutable value object: the Builder returns a new Locale, **does not modify the base Locale**, and does not alter `Locale.getDefault()`.
 
-Có thể đọc `toLanguageTag()` để truyền thẻ chuẩn hóa, nhưng đừng suy luận từ việc tag chứa `rg` rằng mọi API đã áp dụng extension. Muốn biết tính năng có hiệu lực, phải kiểm tra **hợp đồng của từng API tiêu thụ Locale**.
+You can read `toLanguageTag()` to pass a normalized tag, but do not assume merely because a tag contains `rg` that every API applies the extension. To know whether it takes effect, check the **contract of each API consuming the Locale**.
 
-## 6. Hỗ trợ thực tế: những API nào phản ứng với `rg`?
+## 6. Practical support: which APIs react to `rg`?
 
-Trong Java 10+ và các JDK hiện đại, `rg` được một số dịch vụ dùng để lựa chọn những mặc định theo vùng:
+In Java 10+ and modern JDKs, `rg` is used by several services to choose region-based defaults:
 
-| API | Điều `rg` có thể ảnh hưởng | Điều không được mặc nhiên kết luận |
+| API | What `rg` can affect | What must not be assumed |
 | --- | --- | --- |
-| `Currency.getInstance(locale)` | Đồng tiền mặc định cho vùng ghi đè. | Không chứng minh giao dịch phải thanh toán bằng đồng tiền đó. |
-| `NumberFormat.getCurrencyInstance(locale)` | Đồng tiền mặc định/các quy tắc định dạng liên quan theo provider. | Không quyết định giá trị tiền hoặc thuế; không bảo đảm cùng chuỗi trên mọi JDK. |
-| `NumberFormat.getInstance(locale)` | Dữ liệu locale theo vùng mà provider hỗ trợ. | Không thay toàn bộ ký hiệu/syntax của ngôn ngữ cơ sở. |
-| `DecimalFormatSymbols.getInstance(locale)` | Những giá trị symbols thuộc phạm vi region override. | Không mặc nhiên đổi mọi dấu phân cách thập phân theo country ghi đè. |
-| `WeekFields.of(locale)` | Ngày đầu tuần và các quy ước tuần áp dụng theo vùng. | Không thay múi giờ hoặc LocalDate gốc. |
-| `Calendar.getInstance(locale)` | Quy ước tuần trong một API vẫn hỗ trợ. | Không nên dùng Calendar làm API ngày giờ ưu tiên cho code mới. |
-| `DateTimeFormatter.localizedBy(locale)` | Localized settings gồm region/calendar/decimal style/timezone **trong phạm vi các extension tương ứng**. | Không tự thay đổi `ZoneId` của ứng dụng chỉ vì có `rg`. |
-| `java.text.DateFormat` | Một số mặc định calendar/date formatting theo vùng. | Không cam kết mọi pattern locale giống nhau ở các bản dữ liệu CLDR. |
-| `DecimalStyle.of(locale)` | Các ký hiệu số được dịch vụ hỗ trợ lấy từ locale. | Không thay đổi đơn vị của số hoặc chuyển đổi đơn vị đo. |
+| `Currency.getInstance(locale)` | Default currency for the override region. | Does not prove a transaction must be settled in that currency. |
+| `NumberFormat.getCurrencyInstance(locale)` | Default currency/relevant formatting rules per provider. | Does not determine monetary amounts or taxes; exact string output is not guaranteed across all JDKs. |
+| `NumberFormat.getInstance(locale)` | Regional locale data supported by the provider. | Does not replace all symbols/syntax of the base language. |
+| `DecimalFormatSymbols.getInstance(locale)` | Symbol values within the scope of region override. | Does not automatically change every decimal separator to match the override country. |
+| `WeekFields.of(locale)` | First day of the week and week rules per region. | Does not change time zones or underlying `LocalDate` values. |
+| `Calendar.getInstance(locale)` | Week conventions in a legacy API that still supports it. | `Calendar` should not be preferred as the date-time API for new code. |
+| `DateTimeFormatter.localizedBy(locale)` | Localized settings including region/calendar/decimal style/timezone **within the scope of respective extensions**. | Does not automatically alter the application's `ZoneId` solely because `rg` is present. |
+| `java.text.DateFormat` | Certain regional calendar/date formatting defaults. | Does not guarantee identical locale patterns across CLDR data versions. |
+| `DecimalStyle.of(locale)` | Numeric symbols retrieved from the locale by supporting services. | Does not change numeric units or convert measurement units. |
 
-**Phân biệt tiêu chuẩn và triển khai:** JavaDoc nhiều lớp nêu hỗ trợ `rg`, nhưng không hứa mọi **key/type**, provider, cặp ngôn ngữ–vùng hay mọi giá trị locale data được xử lý theo một cách giống nhau. Ứng dụng có thể chạy trên JDK/CLDR/provider khác với môi trường phát triển; hãy kiểm thử các trường hợp quan trọng.
+**Distinguish standard from implementation:** Javadoc across several classes mentions `rg` support, but does not promise that every **key/type**, provider, language–region pair, or locale data value behaves identically. Applications may run on a JDK/CLDR/provider different from your development environment; test critical cases.
 
-### 6.1. Không có một “công tắc đổi vùng cho toàn bộ Java”
+### 6.1. There is no single "switch region for all of Java" toggle
 
-`rg` chỉ có hiệu lực khi **API cụ thể hiểu extension**. Nó không làm các API thuần túy như `String.length()`, `Math.max()`, `Path.of()` hay API mạng tự thay hành vi theo vùng.
+`rg` takes effect only when **a specific API understands the extension**. It does not cause general APIs such as `String.length()`, `Math.max()`, `Path.of()`, or networking APIs to alter behavior by region.
 
-Ngay cả trong nhóm địa phương hóa, một phần ký hiệu đến từ **ngôn ngữ** còn các mặc định khác đến từ **region**. Vì vậy một locale `fr-FR-u-rg-uszzzz` có thể vẫn hiển thị dấu thập phân theo tiếng Pháp trong một JDK/provider cụ thể; không được coi điều đó là “rg không hoạt động”.
+Even among localization APIs, some symbols come from the **language** while other defaults come from the **region**. Thus a locale `fr-FR-u-rg-uszzzz` may still display a French decimal comma on a particular JDK/provider; do not treat that as "`rg` is broken."
 
-## 7. Ví dụ 1 — tiền tệ mặc định từ vùng ghi đè
+## 7. Example 1 — default currency from region override
 
 ~~~java
 import java.util.Currency;
@@ -219,15 +219,15 @@ System.out.println(Currency.getInstance(base).getCurrencyCode());     // USD
 System.out.println(Currency.getInstance(regional).getCurrencyCode());// GBP
 ~~~
 
-Trong dữ liệu JDK hiện hành:
+In current JDK data:
 
-- `en-US` mặc định gắn với US dollar (**USD**).
-- `en-US-u-rg-gbzzzz` yêu cầu region defaults của GB, nên `Currency.getInstance` trả đồng **GBP**.
-- `regional.getCountry()` vẫn trả **US**.
+- `en-US` defaults to US dollar (**USD**).
+- `en-US-u-rg-gbzzzz` requests GB region defaults, so `Currency.getInstance` returns **GBP**.
+- `regional.getCountry()` still returns **US**.
 
-Ví dụ trực tiếp chứng minh **region override là preference lookup**, không phải thao tác đổi quốc gia cơ sở.
+This example directly demonstrates that **region override is a preference lookup**, not an operation that changes the base country.
 
-### 7.1. Định dạng giá trị tiền
+### 7.1. Formatting monetary values
 
 ~~~java
 import java.math.BigDecimal;
@@ -237,11 +237,11 @@ var currencyFormat = NumberFormat.getCurrencyInstance(regional);
 String display = currencyFormat.format(new BigDecimal("1234.50"));
 ~~~
 
-Trên JDK 24 thử nghiệm với dữ liệu CLDR mặc định, `display` là `£1,234.50`. Tuy nhiên, **chữ tiền tệ, vị trí ký hiệu, khoảng trắng, pattern số và quy tắc hiển thị** có thể thay đổi theo locale data/provider/JDK. Không lưu chuỗi `display` làm giá trị tiền gốc, không coi nó là định dạng trao đổi dữ liệu bất biến.
+On JDK 24 tested with default CLDR data, `display` is `£1,234.50`. However, **currency text, symbol placement, spacing, number patterns, and display rules** can vary across locale data/providers/JDKs. Never store the `display` string as the source monetary value, and never treat it as an invariant data-interchange format.
 
-### 7.2. Giao dịch phải dùng Currency tường minh
+### 7.2. Transactions must use an explicit `Currency`
 
-Nếu người dùng **trả tiền thật bằng USD**, không được chỉ vì preference `rg=GB` mà tự chuyển giao dịch sang GBP. Cần giữ **currency code** của chính giao dịch trong domain model, ví dụ `Currency.getInstance("USD")`.
+If a user **actually pays in USD**, you must not automatically switch the transaction to GBP just because of `rg=GB`. Keep the **currency code** of the transaction itself in your domain model, e.g., `Currency.getInstance("USD")`.
 
 ~~~java
 var format = NumberFormat.getCurrencyInstance(regional);
@@ -250,13 +250,13 @@ format.setCurrency(Currency.getInstance("USD"));
 String shownUsd = format.format(new BigDecimal("1234.50"));
 ~~~
 
-`setCurrency` điều chỉnh đối tượng formatter để dùng currency được chọn; nếu yêu cầu chính xác số chữ số thập phân hoặc quy tắc nghiệp vụ, cần kiểm tra thêm fraction digits và cấu hình tương ứng, không suy luận chỉ từ `Locale`.
+`setCurrency` adjusts the formatter object to use the selected currency; if exact fraction digits or business rules are required, explicitly verify fraction digits and related settings rather than inferring from `Locale` alone.
 
-**Quy tắc:** `rg` hữu ích để chọn **mặc định hiển thị**; currency của giao dịch, phép đổi tỷ giá và quy định tài chính là dữ liệu/chính sách **riêng**.
+**Rule:** `rg` is useful for choosing **display defaults**; transaction currency, exchange-rate conversions, and financial regulations are **separate** data and policies.
 
-## 8. Ví dụ 2 — ngày đầu tuần và quy ước tuần
+## 8. Example 2 — first day of week and week rules
 
-Quy ước lịch khác nhau giữa các vùng. `WeekFields.of(Locale)` là API hiện đại trong `java.time.temporal` dùng để tra ngày đầu tuần và số ngày tối thiểu trong tuần đầu tiên của năm.
+Calendar conventions vary by region. `WeekFields.of(Locale)` is the modern API in `java.time.temporal` for looking up the first day of the week and the minimal days in the first week of the year.
 
 ~~~java
 import java.time.temporal.WeekFields;
@@ -269,15 +269,15 @@ System.out.println(WeekFields.of(us).getFirstDayOfWeek());      // SUNDAY
 System.out.println(WeekFields.of(ukRules).getFirstDayOfWeek()); // MONDAY
 ~~~
 
-Trên JDK 24 thử nghiệm:
+On JDK 24 tested:
 
-- US có tuần bắt đầu vào **Sunday**, minimal days of first week là **1**.
-- GB có tuần bắt đầu vào **Monday**, minimal days of first week là **4**.
-- `rg=gbzzzz` đưa quy ước tuần theo GB vào một locale cơ sở `en-US`.
+- US has weeks starting on **Sunday**, with minimal days in the first week equal to **1**.
+- GB has weeks starting on **Monday**, with minimal days in the first week equal to **4**.
+- `rg=gbzzzz` brings GB week conventions into a base `en-US` locale.
 
-`WeekFields.of(ukRules).getMinimalDaysInFirstWeek()` trong ví dụ trả **4**. Đây là quy tắc định nghĩa tuần; nó có thể ảnh hưởng **week-of-year** và **week-based-year** gần ranh giới năm, nên rất quan trọng trong báo cáo tuần.
+`WeekFields.of(ukRules).getMinimalDaysInFirstWeek()` returns **4** in the example. This is a week-definition rule; it can affect **week-of-year** and **week-based-year** near year boundaries, making it critical in weekly reports.
 
-### 8.1. `fw` ghi đè ngày đầu tuần do `rg` suy ra
+### 8.1. `fw` overrides the first day of the week implied by `rg`
 
 ~~~java
 Locale chosenWeek = Locale.forLanguageTag(
@@ -289,21 +289,21 @@ System.out.println(
 ); // SUNDAY
 ~~~
 
-Vì `fw=sun` là chỉ định ngày đầu tuần **tường minh**, nó được ưu tiên hơn mặc định ngày đầu tuần suy ra từ `rg=GB`.
+Because `fw=sun` is an **explicit** first-day-of-week specification, it takes precedence over the default first day implied by `rg=GB`.
 
-Điều này **không có nghĩa** các quy tắc tuần còn lại như số ngày tối thiểu trong tuần đầu năm đều đổi về US. `fw` tập trung vào **first day of week**, còn các thông số khác vẫn được tra theo phạm vi locale/region tương ứng.
+This **does not mean** all remaining week rules such as minimal days in the first week revert to US. `fw` targets **first day of week**, while other properties continue to be resolved within the applicable locale/region scope.
 
-### 8.2. Tính tuần theo dữ liệu nghiệp vụ phải nhất quán
+### 8.2. Week calculations for business data must be consistent
 
-Nếu UI dùng `rg` để hiển thị lịch nhưng backend đang dùng một quy tắc tuần cố định (ví dụ ISO week), bạn có thể có hai số tuần khác nhau gần đầu/cuối năm.
+If the UI uses `rg` to display a calendar while the backend uses a fixed week rule (such as ISO weeks), you may end up with two different week numbers near the start or end of the year.
 
-Khi **định nghĩa báo cáo** đã quy định cụ thể: “một tuần luôn bắt đầu thứ Hai và dùng quy tắc ISO”, nên khai báo logic đó tường minh qua `WeekFields.ISO` hoặc `WeekFields.of(DayOfWeek.MONDAY, 4)` thay vì suy ra từ preference hiển thị thay đổi theo từng người dùng.
+When a **report definition** explicitly mandates "a week always starts on Monday and uses ISO rules," declare that logic explicitly via `WeekFields.ISO` or `WeekFields.of(DayOfWeek.MONDAY, 4)` rather than deriving it from per-user display preferences.
 
-Khi mục tiêu là lịch **phù hợp quy ước của người dùng**, `WeekFields.of(userLocale)` với `rg` lại là cách diễn đạt đúng.
+When the goal is a calendar **matching the user's regional convention**, `WeekFields.of(userLocale)` with `rg` is the right expression.
 
-## 9. Ví dụ 3 — định dạng ngày theo vùng, nhưng giữ ngôn ngữ
+## 9. Example 3 — formatting dates by region while keeping the language
 
-`java.time.format.DateTimeFormatter` hỗ trợ formatter được địa phương hóa:
+`java.time.format.DateTimeFormatter` supports localized formatters:
 
 ~~~java
 import java.time.LocalDate;
@@ -321,28 +321,28 @@ System.out.println(shortDate.localizedBy(base).format(date));
 System.out.println(shortDate.localizedBy(regional).format(date));
 ~~~
 
-**Kết quả đã quan sát trên JDK 24, CLDR mặc định:**
+**Observed output on JDK 24, default CLDR:**
 
 ~~~text
 12/31/24
 31/12/2024
 ~~~
 
-Cùng một `LocalDate` được hiển thị theo hai quy ước ngày khác nhau. Với `rg=GB`, ngày-tháng-năm được trình bày theo pattern phù hợp hơn với dữ liệu vùng GB, trong khi **ngôn ngữ cơ sở của Locale vẫn là `en`**.
+The same `LocalDate` is rendered using two different date conventions. With `rg=GB`, day-month-year is formatted with a pattern matching GB region data, while **the Locale's base language remains `en`**.
 
-**Không đóng đinh** rằng mọi JDK sẽ in đúng hai pattern này. CLDR và provider có thể cập nhật pattern, cách dùng zero-padding hoặc độ dài năm. Trong kiểm thử nghiệp vụ, chú trọng **ý nghĩa dữ liệu** và định dạng có hợp đồng ổn định nếu phải trao đổi giữa hệ thống.
+**Do not hardcode** that every JDK prints these exact two patterns. CLDR and providers can update patterns, zero-padding, or year length. In business tests, focus on **data semantics** and use a stable contract format when exchanging data between systems.
 
-### 9.1. `localizedBy(Locale)` khác `withLocale(Locale)`
+### 9.1. `localizedBy(Locale)` differs from `withLocale(Locale)`
 
-`DateTimeFormatter.localizedBy(locale)` (từ Java 10) có hợp đồng áp dụng các giá trị được địa phương hóa từ các Unicode extension như `ca`, `nu`, `rg`, `tz` vào formatter. `withLocale(locale)` chủ yếu đặt Locale dùng cho tra cứu text/pattern về sau.
+`DateTimeFormatter.localizedBy(locale)` (since Java 10) has a contract to apply localized values from Unicode extensions such as `ca`, `nu`, `rg`, and `tz` to the formatter. `withLocale(locale)` primarily sets the Locale used for subsequent text/pattern lookups.
 
-Theo JavaDoc, `withLocale` lưu Locale được truyền mà **không tự xử lý tất cả localized settings ngay tại thời điểm gọi**; nếu Locale có extension, một số phần có thể được dùng về sau. `localizedBy` còn có thể làm thay đổi **chronology, decimal style hoặc timezone** của formatter theo extension phù hợp.
+Per Javadoc, `withLocale` stores the passed Locale **without processing all localized settings at call time**; if the Locale has extensions, parts of them may be used later. `localizedBy` can also change the formatter's **chronology, decimal style, or timezone** according to relevant extensions.
 
-Vì vậy **không xem hai phương thức là hoàn toàn đồng nghĩa**; với mục tiêu rõ ràng là áp dụng `rg` cùng các thiết lập theo vùng vào một formatter, hãy kiểm tra `localizedBy` và đặc tả của formatter cụ thể.
+Therefore **do not treat the two methods as completely synonymous**; when the explicit goal is applying `rg` and regional settings to a formatter, check `localizedBy` and the specific formatter's specification.
 
-### 9.2. `rg` không phải timezone
+### 9.2. `rg` is not a time zone
 
-Một locale **không tự xác định chính xác múi giờ của người dùng**. Hoa Kỳ, Vương quốc Anh hoặc nhiều quốc gia khác có lịch sử/định nghĩa múi giờ và daylight saving riêng; mã quốc gia không thay cho `ZoneId`.
+A locale **does not determine a user's exact time zone**. The United States, the United Kingdom, and many other countries have their own time-zone histories and daylight saving rules; a country code is no substitute for `ZoneId`.
 
 ~~~java
 import java.time.ZoneId;
@@ -350,15 +350,15 @@ import java.time.ZoneId;
 ZoneId displayZone = ZoneId.of("Europe/London");
 ~~~
 
-Nếu cần chuyển một `Instant` sang ngày/giờ địa phương, hãy dùng **ZoneId tường minh** hoặc chính sách timezone đã được xác định, thay vì suy ra nó từ `rg`.
+If you need to convert an `Instant` into a local date/time, use an **explicit `ZoneId`** or a defined timezone policy instead of inferring it from `rg`.
 
-Unicode locale key `tz` là một key **riêng** có thể được những API hỗ trợ hiểu; không nhầm nó với `rg`. `rg` chỉ cung cấp region defaults trong phạm vi được hỗ trợ, không có quyền tự di chuyển đồng hồ hệ thống hoặc tự sửa `ZoneId.systemDefault()`.
+The Unicode locale key `tz` is a **separate** key understood by supporting APIs; do not confuse it with `rg`. `rg` provides only region defaults within supported scopes; it has no authority to shift the system clock or modify `ZoneId.systemDefault()`.
 
-## 10. Ví dụ 4 — vì sao dấu thập phân có thể không đổi?
+## 10. Example 4 — why might the decimal separator not change?
 
-Một sai lầm là hiểu “region override” như câu lệnh **biến tất cả dữ liệu locale thành dữ liệu của nước khác**.
+A common mistake is interpreting "region override" as a command to **turn all locale data into another country's data**.
 
-Xét:
+Consider:
 
 ~~~java
 import java.text.DecimalFormatSymbols;
@@ -376,34 +376,34 @@ System.out.println(
 );
 ~~~
 
-**Trên JDK 24, cả hai dòng đều in dấu phẩy `,`.**
+**On JDK 24, both lines print a comma `,`.**
 
-Lý do: chỉ những thông tin thuộc phạm vi **region-specific defaults** mà dịch vụ thực sự tra theo `rg` mới bị điều chỉnh. Nhiều quy ước số/ký hiệu vẫn có thể đến từ dữ liệu của ngôn ngữ cơ sở hoặc kết quả fallback. Ở đây tiếng Pháp vẫn có ảnh hưởng tới dấu thập phân.
+Reason: only information falling within **region-specific defaults** that a service actually looks up via `rg` is adjusted. Many numeric/symbol conventions can still come from the base language's data or fallback resolution. Here French still influences the decimal separator.
 
-**Kết luận:** `rg=uszzzz` không có nghĩa `fr-FR-u-rg-uszzzz` trở thành `en-US` về mọi thứ. Vùng ghi đè **không thay thế language**, không bắt buộc mọi separator trở thành dấu chấm.
+**Conclusion:** `rg=uszzzz` does not mean `fr-FR-u-rg-uszzzz` becomes `en-US` in every respect. A region override **does not replace language** and does not force every separator to become a period.
 
-Nếu yêu cầu nghiệp vụ nói rõ “dấu thập phân phải là dấu chấm” hoặc “số trao đổi phải dùng ASCII và dấu chấm”, hãy định nghĩa **định dạng máy** tường minh, không dùng `rg` như một phương pháp ép tất cả ký hiệu.
+If business requirements specify "the decimal separator must be a period" or "exchanged numbers must use ASCII and a period," define an explicit **machine format** instead of using `rg` as a way to force all symbols.
 
-### 10.1. Định dạng dữ liệu để máy đọc phải ổn định
+### 10.1. Data formats for machine reading must be stable
 
-Khi truyền số qua API, JSON hoặc dữ liệu cần parse chặt chẽ, không lấy output của một `NumberFormat` phụ thuộc locale làm chuỗi trao đổi mặc định. Sử dụng định dạng đã được quy định trong giao thức/chuẩn dữ liệu.
+When transmitting numbers over APIs, JSON, or strictly parsed payloads, never use the output of a locale-dependent `NumberFormat` as the default interchange string. Use the format specified by the protocol or data standard.
 
-Đối với UI, `NumberFormat` rất hữu ích; đối với lưu trữ tiền, tính toán hay giao thức, dùng kiểu số và trường currency code rõ ràng. **Localize presentation**, không nhập nhằng locale presentation với serialization.
+For UIs, `NumberFormat` is very helpful; for storing money, calculations, or protocols, use numeric types and explicit currency code fields. **Localize presentation**, do not conflate localized presentation with serialization.
 
-## 11. Thứ tự ưu tiên giữa `rg` và các Unicode locale key khác
+## 11. Precedence order between `rg` and other Unicode locale keys
 
-`rg` thường cung cấp **mặc định ngầm** cho vùng thay thế. Nếu Locale đồng thời có một lựa chọn **tường minh cho cùng thuộc tính**, API tương ứng có thể cho lựa chọn tường minh đó ưu tiên.
+`rg` typically supplies **implicit defaults** for a substitute region. If a Locale simultaneously carries an **explicit choice for the same property**, the corresponding API may give precedence to that explicit choice.
 
-| Tình huống | Ví dụ BCP 47 | Thứ tự ưu tiên khi API hỗ trợ |
+| Scenario | BCP 47 example | Precedence when supported by API |
 | --- | --- | --- |
-| Chỉ có `rg` | `en-US-u-rg-gbzzzz` | Region defaults của GB thay cho US ở các mục được hỗ trợ. |
-| `cu` + `rg` | `en-US-u-cu-jpy-rg-gbzzzz` | **JPY** được chọn tường minh, không phải GBP ngầm từ GB. |
-| `fw` + `rg` | `en-US-u-fw-sun-rg-gbzzzz` | **Sunday** được chọn làm first day, thay cho Monday suy từ GB. |
-| `nu` + `rg` | Ví dụ locale có `nu` và `rg` | Numbering system tường minh ưu tiên hơn hệ đếm ngầm suy từ vùng. |
-| `ca` + `rg` | Ví dụ locale có `ca` và `rg` | Calendar type tường minh ưu tiên hơn mặc định theo vùng trong API hỗ trợ. |
-| `tz` + `rg` | Key timezone được chỉ định riêng | Không dùng `rg` để thay một timezone được xác định rõ. |
+| `rg` only | `en-US-u-rg-gbzzzz` | GB region defaults instead of US where supported. |
+| `cu` + `rg` | `en-US-u-cu-jpy-rg-gbzzzz` | **JPY** is selected explicitly, rather than implicit GBP from GB. |
+| `fw` + `rg` | `en-US-u-fw-sun-rg-gbzzzz` | **Sunday** is selected as first day, replacing Monday inferred from GB. |
+| `nu` + `rg` | Locale with `nu` and `rg` | Explicit numbering system takes precedence over implicit numbering from region. |
+| `ca` + `rg` | Locale with `ca` and `rg` | Explicit calendar type takes precedence over regional default in supporting APIs. |
+| `tz` + `rg` | Separate timezone key specified | `rg` is not used to replace an explicitly specified timezone. |
 
-### 11.1. Kiểm chứng precedence của `cu`
+### 11.1. Verifying precedence of `cu`
 
 ~~~java
 Locale currencyOverride = Locale.forLanguageTag(
@@ -415,11 +415,11 @@ System.out.println(
 ); // JPY
 ~~~
 
-Mặc dù `rg=GB` thường dẫn tới GBP, `cu=JPY` thể hiện lựa chọn tiền tệ cụ thể nên được ưu tiên.
+Even though `rg=GB` normally leads to GBP, `cu=JPY` expresses a specific currency choice and therefore takes precedence.
 
-**Không đánh đồng** “người dùng chọn JPY để hiển thị” với “một khoản tiền được chuyển đổi tự động từ GBP sang JPY”. `Currency`/`NumberFormat` điều chỉnh loại tiền/ký hiệu sử dụng; quy đổi giá trị tiền đòi một phép tính tỷ giá riêng.
+**Do not equate** "the user chose JPY for display" with "an amount was automatically converted from GBP to JPY." `Currency`/`NumberFormat` adjusts the unit/symbol used; converting monetary values requires a separate FX calculation.
 
-### 11.2. Kiểm chứng precedence của `fw`
+### 11.2. Verifying precedence of `fw`
 
 ~~~java
 Locale weekOverride = Locale.forLanguageTag(
@@ -432,13 +432,13 @@ System.out.println(
 ); // SUNDAY
 ~~~
 
-`fw=sun` thắng ngày đầu tuần ngầm từ GB. Nguyên tắc tổng quát: **đừng sử dụng `rg` để phủ định một preference tường minh cụ thể mà user đã chọn**.
+`fw=sun` beats the implicit first day from GB. General rule: **never use `rg` to override a specific explicit preference selected by the user**.
 
-## 12. Chương trình Java 17+ đầy đủ, biên dịch và chạy được
+## 12. Complete Java 17+ program, compilable and runnable
 
-Ví dụ này cố ý so sánh cả **mặc định theo vùng** và **điều không đổi**. Nó không thay `Locale` mặc định toàn JVM. Những con số ở phần định dạng được gắn với bộ dữ liệu của JDK kiểm thử thay vì coi là luật chung không đổi.
+This example intentionally compares both **regional defaults** and **what stays unchanged**. It does not alter the JVM-wide default `Locale`. Formatting values are tied to the tested JDK's dataset rather than treated as immutable universal laws.
 
-Tạo file **`RegionOverrideDemo.java`**:
+Create file **`RegionOverrideDemo.java`**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -512,14 +512,14 @@ public class RegionOverrideDemo {
 }
 ~~~
 
-Lệnh chạy:
+Run commands:
 
 ~~~bash
 javac -encoding UTF-8 RegionOverrideDemo.java
 java RegionOverrideDemo
 ~~~
 
-**Stdout đã kiểm chứng bằng JDK 24 với locale data/provider mặc định:**
+**Stdout verified on JDK 24 with default locale data/provider:**
 
 ~~~text
 language=en
@@ -542,36 +542,36 @@ fr rg decimal=,
 fr base country=FR
 ~~~
 
-### 12.1. Đọc từng phần của stdout
+### 12.1. Reading each part of stdout
 
-- **`language=en`**: extension không đổi ngôn ngữ cơ sở.
-- **`base country=US`**: `getCountry()` không trả vùng ghi đè GB.
-- **`rg=gbzzzz`**: `Locale` giữ metadata override dưới Unicode locale keyword `rg`.
-- **`builder equivalent=true`**: tạo bằng language tag hay bằng Builder cho Locale có cùng nội dung.
-- **`currency base=USD` / `currency rg=GBP`**: API Currency áp dụng giá trị region default.
-- **`currency cu wins=JPY`**: key `cu` ghi đè tiền tệ ngầm từ `rg`.
-- **`week base=SUNDAY` / `week rg=MONDAY`**: dữ liệu quy ước tuần thay theo vùng.
-- **`week fw wins=SUNDAY`**: `fw` ghi đè first-day mặc định từ `rg`.
-- **`week rg minimal days=4`**: mô tả một phần quy tắc tuần GB trên dữ liệu kiểm thử.
-- **`date base` / `date rg`**: pattern ngày từ dữ liệu locale khác nhau, cùng `LocalDate`.
-- **`formatter currency=GBP` / `money rg=£1,234.50`**: format tiền theo locale áp dụng region override.
-- **`fr decimal=,` và **`fr rg decimal=,`**: ghi đè vùng không bắt mọi dấu thập phân sang dấu chấm.
-- **`fr base country=FR`**: region cơ sở không đổi dù `rg=US`.
+- **`language=en`**: the extension does not change the base language.
+- **`base country=US`**: `getCountry()` does not return the override region GB.
+- **`rg=gbzzzz`**: `Locale` retains override metadata under Unicode locale keyword `rg`.
+- **`builder equivalent=true`**: constructing via language tag or via Builder yields equivalent Locales.
+- **`currency base=USD` / `currency rg=GBP`**: the Currency API applies the region default.
+- **`currency cu wins=JPY`**: the `cu` key overrides the currency implied by `rg`.
+- **`week base=SUNDAY` / `week rg=MONDAY`**: week convention data varies by region.
+- **`week fw wins=SUNDAY`**: `fw` overrides the default first day from `rg`.
+- **`week rg minimal days=4`**: reflects part of the GB week rules on the tested data.
+- **`date base` / `date rg`**: date patterns come from different locale data for the same `LocalDate`.
+- **`formatter currency=GBP` / `money rg=£1,234.50`**: formats money per a locale with region override applied.
+- **`fr decimal=,` and `fr rg decimal=,`**: region override does not force every decimal separator to a period.
+- **`fr base country=FR`**: base region stays unchanged despite `rg=US`.
 
-**Phạm vi ổn định:** `getCountry()`, `getUnicodeLocaleType("rg")` và việc Builder tạo Locale tương đương dựa trên metadata rõ ràng. Các quy tắc currency/week dựa trên dữ liệu và chính sách được JavaDoc hỗ trợ. **Mẫu ngày, chữ tiền tệ, ký hiệu số, grouping và thậm chí dữ liệu vùng có thể cập nhật theo CLDR và JDK**. Đây là stdout đúng trên môi trường đã thử, không phải lời hứa byte-for-byte cho mọi phiên bản JDK.
+**Stability scope:** `getCountry()`, `getUnicodeLocaleType("rg")`, and Builder equivalence rely on explicit metadata. Currency/week rules rely on data and Javadoc-supported behavior. **Date patterns, currency text, numeric symbols, grouping, and even regional data can update across CLDR and JDK versions.** This is observed stdout in the tested environment, not a byte-for-byte guarantee for every JDK version.
 
-## 13. Tình huống ứng dụng thực tế
+## 13. Practical application scenarios
 
-### 13.1. Người dùng nói tiếng Anh US nhưng muốn lịch và hiển thị theo UK
+### 13.1. User speaks US English but wants UK calendar and display conventions
 
-Yêu cầu:
+Requirements:
 
-- Language UI: English (US).
-- First day of week: quy tắc GB.
+- UI Language: English (US).
+- First day of week: GB rules.
 - Default currency display: GBP.
-- Country of residence/shipping: **không tự suy luận** từ các lựa chọn này.
+- Country of residence/shipping: **do not infer** from these selections.
 
-Có thể lưu cấu hình:
+You can store the configuration:
 
 ~~~text
 languageTag = en-US
@@ -580,7 +580,7 @@ currencyPreference = not explicitly set
 firstDayPreference = not explicitly set
 ~~~
 
-Tại tầng presentation, xây:
+At the presentation layer, construct:
 
 ~~~java
 Locale uiLocale = new Locale.Builder()
@@ -589,13 +589,13 @@ Locale uiLocale = new Locale.Builder()
         .build();
 ~~~
 
-Sau đó truyền `uiLocale` rõ ràng cho `Currency.getInstance`, `NumberFormat`, `WeekFields`, `DateTimeFormatter.localizedBy` theo mục đích.
+Then pass `uiLocale` explicitly to `Currency.getInstance`, `NumberFormat`, `WeekFields`, and `DateTimeFormatter.localizedBy` as needed.
 
-Nếu người dùng chọn **JPY** và **Sunday** rõ ràng, cấu hình có thể thêm `cu-jpy` và `fw-sun`; khi ấy các lựa chọn tường minh được ưu tiên trong API tương ứng.
+If the user explicitly picks **JPY** and **Sunday**, the configuration can add `cu-jpy` and `fw-sun`; then those explicit choices take precedence in the respective APIs.
 
-### 13.2. Tách ngôn ngữ hiển thị và dữ liệu địa chỉ
+### 13.2. Separating display language from address data
 
-Một API backend có thể nhận cả:
+A backend API may receive all of:
 
 ~~~text
 displayLocale = en-US-u-rg-gbzzzz
@@ -604,65 +604,65 @@ paymentCurrency = USD
 timeZoneId = Asia/Ho_Chi_Minh
 ~~~
 
-Đây là các trường **khác ý nghĩa**:
+These fields have **different semantics**:
 
-- `displayLocale`: phục vụ cách trình bày dữ liệu.
-- `shippingCountry`: country nghiệp vụ phải lấy từ thông tin địa chỉ chính thức.
-- `paymentCurrency`: đồng tiền cụ thể của giao dịch.
-- `timeZoneId`: múi giờ cụ thể dùng để chuyển thời điểm.
+- `displayLocale`: controls data presentation.
+- `shippingCountry`: business country that must come from verified address data.
+- `paymentCurrency`: specific currency of the transaction.
+- `timeZoneId`: specific time zone used to convert instants.
 
-Cấu trúc này tránh bug “UI đang chọn GBP thì hệ thống đổi luôn đồng tiền thanh toán” hoặc “region override GB thì backend tự cho rằng khách ở GB”.
+This structure prevents bugs like "the UI chose GBP so the system switched the payment currency" or "region override is GB so the backend assumes the customer is located in GB."
 
-### 13.3. Không thay `Locale.setDefault` trong từng HTTP request
+### 13.3. Do not mutate `Locale.setDefault` per HTTP request
 
-Trong một ứng dụng server phục vụ nhiều người dùng, làm như sau dễ tạo lỗi do chia sẻ trạng thái toàn JVM:
+In a server serving multiple users, doing the following easily causes bugs due to shared JVM-wide state:
 
 ~~~java
-// PHẢN MẪU trong ứng dụng nhiều request:
+// ANTI-PATTERN in multi-request applications:
 Locale.setDefault(userLocale);
 var formatter = NumberFormat.getCurrencyInstance();
 ~~~
 
-`Locale.setDefault` thay trạng thái mặc định của JVM, có thể làm những request khác ảnh hưởng lẫn nhau. **Thực hành nên dùng:** truyền Locale theo từng thao tác:
+`Locale.setDefault` mutates JVM-wide state and can cause concurrent requests to interfere with one another. **Recommended practice:** pass Locale per operation:
 
 ~~~java
 var formatter = NumberFormat.getCurrencyInstance(userLocale);
 ~~~
 
-`Locale` bất biến nên có thể chia sẻ như giá trị. Nhưng `NumberFormat` và các formatter kiểu `java.text` là đối tượng mutable, không nên dùng cùng một instance chưa được bảo vệ từ nhiều luồng. `DateTimeFormatter` của `java.time` là immutable/thread-safe, phù hợp hơn cho mã ngày giờ mới.
+`Locale` is immutable, so it can be shared as a value. However, `NumberFormat` and `java.text` formatters are mutable objects and must not be accessed concurrently without protection. `DateTimeFormatter` in `java.time` is immutable/thread-safe and better suited for new date-time code.
 
-### 13.4. Không bắt người dùng phải chọn region khi không cần
+### 13.4. Do not force users to choose a region when unnecessary
 
-Nếu sản phẩm không cần quy ước vùng khác với locale cơ sở, có thể dùng `en-US`, `vi-VN` hoặc locale phù hợp mà **không thêm `rg`**. `rg` là một **khả năng tùy chỉnh** chứ không phải trường bắt buộc của mọi Locale.
+If a product does not need regional conventions different from the base locale, use `en-US`, `vi-VN`, or another suitable locale **without adding `rg`**. `rg` is a **customization capability**, not a required field on every Locale.
 
-Thêm `rg` tùy tiện làm cấu hình phức tạp, khiến người đọc khó hiểu tại sao country không khớp currency và week rules. Dùng khi có yêu cầu rõ ràng “language/base locale giữ nguyên, region defaults cần khác”.
+Adding `rg` unnecessarily complicates configuration and makes it harder for readers to understand why country disagrees with currency and week rules. Use it when there is a clear requirement: "keep base language/locale, use different regional defaults."
 
-## 14. Dữ liệu CLDR, provider và tính khác nhau giữa các JDK
+## 14. CLDR data, providers, and differences across JDKs
 
-Các quy tắc theo vùng không phải toàn bộ được hard-code trong `java.util.Locale`. Dữ liệu địa phương hóa của JDK và các `LocaleServiceProvider` liên quan cung cấp những tài nguyên mà các formatter tra cứu.
+Regional rules are not completely hardcoded inside `java.util.Locale`. The JDK's localization data and associated `LocaleServiceProvider`s supply the resources that formatters consult.
 
-Những yếu tố cần lưu ý:
+Factors to keep in mind:
 
-1. **Phiên bản JDK/CLDR**: định dạng ngày/giờ, tên vùng, ký hiệu tiền, cách nhóm số và một số quy ước có thể thay đổi khi dữ liệu cập nhật.
-2. **Locale data có trong runtime image**: các runtime được đóng gói tùy chỉnh bằng `jlink` có thể lược bỏ những locale data không dùng. Không giả định mọi image đều có cùng phạm vi dữ liệu.
-3. **Locale provider**: các provider khác nhau có thể dùng nguồn dữ liệu và hành vi hỗ trợ extension khác nhau.
-4. **Lựa chọn vùng**: việc tồn tại `rg` trên Locale không chứng minh một region code lạ có dữ liệu hợp lệ ở mọi API.
-5. **Fallback**: nếu thiếu dữ liệu locale chi tiết, JDK/provider có thể fallback đến parent locale hoặc vùng khác theo quy tắc của dịch vụ.
+1. **JDK/CLDR version**: date/time formats, region names, currency symbols, number grouping, and some conventions can change when data updates.
+2. **Locale data present in the runtime image**: custom runtimes packaged with `jlink` may strip unused locale data. Do not assume every image contains the same data scope.
+3. **Locale providers**: different providers may use different data sources and extension-support behavior.
+4. **Region selection**: the presence of `rg` on a Locale does not prove an obscure region code has valid data across all APIs.
+5. **Fallback**: when granular locale data is missing, the JDK/provider may fall back to a parent locale or another region per service rules.
 
-**Hệ quả kiểm thử:** Không viết unit test yêu cầu toàn bộ chuỗi `"31/12/2024"` hoặc `"£1,234.50"` ở mọi JVM trừ khi bạn **cố định JDK, provider, dữ liệu locale** hoặc chủ động áp đặt pattern của ứng dụng.
+**Testing consequence:** Do not write unit tests requiring exact strings like `"31/12/2024"` or `"£1,234.50"` across all JVMs unless you **pin the JDK, provider, and locale data** or explicitly enforce the application's own pattern.
 
-Với bài toán cần hợp đồng string ổn định để trao đổi hệ thống, dùng `DateTimeFormatter.ISO_LOCAL_DATE` hoặc một format do giao thức quy định, thay vì bản địa hóa theo CLDR.
+For problems requiring a stable string contract for inter-system exchange, use `DateTimeFormatter.ISO_LOCAL_DATE` or a protocol-specified format rather than CLDR localization.
 
-### 14.1. Chọn vùng hợp lệ và hỗ trợ
+### 14.1. Choosing valid and supported regions
 
-BCP 47/Unicode định nghĩa cú pháp và các tập giá trị hợp lệ. Tuy nhiên, **`Locale.forLanguageTag` nhận được tag** không có nghĩa:
+BCP 47/Unicode define syntax and valid value sets. However, **just because `Locale.forLanguageTag` accepts a tag** does not mean:
 
-- Mã vùng là quốc gia/thị trường đang có thật theo nghiệp vụ.
-- Vùng có đầy đủ dữ liệu CLDR được JDK dùng.
-- Mọi Java API đều tôn trọng `rg`.
-- Người dùng có quyền đổi region preference tùy ý trong một chức năng cần kiểm soát pháp lý.
+- The region code is an active business country/market.
+- The region has complete CLDR data used by the JDK.
+- Every Java API honors `rg`.
+- A user is authorized to change a region preference arbitrarily in a legally regulated flow.
 
-Nếu input đến từ HTTP query/header hoặc hồ sơ user, nên kiểm tra allowlist phù hợp với sản phẩm:
+If input arrives from an HTTP query/header or user profile, validate against an allowlist suited to the product:
 
 ~~~java
 static Locale withSupportedRegion(
@@ -683,50 +683,50 @@ static Locale withSupportedRegion(
 }
 ~~~
 
-Đây là **minh họa quy tắc allowlist của một ứng dụng**, không phải danh sách vùng mà Java chỉ hỗ trợ bấy nhiêu. Phương thức cần nằm trong class Java thích hợp. Với sản phẩm khác, bộ mã vùng phải được xác định theo danh sách thị trường và nhu cầu thực tế.
+This **illustrates an application allowlist rule**, not the set of regions supported by Java. The method should reside in an appropriate Java class. For another product, the allowed region set should match actual market and business needs.
 
-**Không chỉ dùng regex để khẳng định “vùng hợp lệ”**: regex kiểm tra cấu trúc, không xác nhận region được đăng ký, tính sẵn có của dữ liệu CLDR hoặc quyền dùng chức năng.
+**Do not rely solely on regex to declare a "valid region"**: regex validates syntax, not whether the region is registered, whether CLDR data is available, or whether the feature is permitted.
 
-## 15. `rg`, `sd` và mã vùng cơ sở: không nên đánh đồng
+## 15. `rg`, `sd`, and base region codes: do not equate them
 
-Trong Unicode locale identifier, có những khái niệm liên quan vùng:
+In Unicode locale identifiers, there are several region-related concepts:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Region subtag cơ sở | Định danh vùng chính của Locale | `US` trong `en-US`. |
-| `rg` | Yêu cầu vùng thay thế cho các mặc định theo vùng của dịch vụ hỗ trợ | `gbzzzz` trong `en-US-u-rg-gbzzzz`. |
-| `sd` | Unicode subdivision (phân vùng dưới cấp quốc gia), phục vụ phạm vi dữ liệu khác | Một số giá trị dạng `usca`. |
-| `tz` | Lựa chọn timezone thông qua Unicode extension mà một số API hiểu | Key riêng, không đồng nhất `rg`. |
+| Base region subtag | Primary region identifier of the Locale | `US` in `en-US`. |
+| `rg` | Requests an alternate region for regional defaults in supporting services | `gbzzzz` in `en-US-u-rg-gbzzzz`. |
+| `sd` | Unicode subdivision (sub-national division), serving other data scopes | Values such as `usca`. |
+| `tz` | Time zone choice via Unicode extension recognized by certain APIs | Separate key, not identical to `rg`. |
 
-Không tự biến một code subdivision thành `rg` hoặc từ `rg` suy ra một thành phố, tỉnh, bang cụ thể. UTS #35 có quy định chi tiết về các mã vùng và subdivision; mức độ hỗ trợ trong Java SE của từng API không nhất thiết giống nhau.
+Do not automatically turn a subdivision code into `rg` or infer a specific city, province, or state from `rg`. UTS #35 specifies detailed rules for region and subdivision codes; support levels in Java SE vary by API.
 
-Đối với ứng dụng Java đa nền tảng, mẫu dễ đọc và dễ kiểm chứng nhất để ghi đè **toàn vùng** là mã region phù hợp kèm `zzzz`, ví dụ `gbzzzz`, `uszzzz`.
+For cross-platform Java applications, the clearest and most testable pattern for overriding a **whole region** is the appropriate region code with `zzzz`, such as `gbzzzz` or `uszzzz`.
 
-## 16. Giới hạn về quy ước đo lường và quy tắc địa phương
+## 16. Limits regarding measurement units and local rules
 
-Theo CLDR/Unicode, một vùng có thể ảnh hưởng đến mặc định như:
+Per CLDR/Unicode, a region can influence defaults such as:
 
-- Tiền tệ.
-- Quy ước tuần, ngày đầu tuần.
-- Kiểu hiển thị ngày/giờ và một số pattern liên quan.
-- Hệ đo lường, khổ giấy hoặc gợi ý đơn vị trong hệ thống địa phương hóa có hỗ trợ.
+- Currency.
+- Week rules and first day of the week.
+- Date/time display styles and related patterns.
+- Measurement systems, paper sizes, or unit hints in localization systems that support them.
 
-Nhưng **không được suy ra rằng Java SE cung cấp API chuẩn tự chuyển đổi mọi đơn vị đo lường chỉ từ `rg`**. Ví dụ, một số lượng được lưu là `5 miles` không tự chuyển thành km vì người dùng đổi region preference. Conversion cần giá trị, đơn vị nguồn/đích và quy tắc nghiệp vụ phù hợp.
+However, **never infer that Java SE provides a standard API that automatically converts every measurement unit from `rg` alone**. For instance, a quantity stored as `5 miles` does not convert itself to kilometers simply because a user switches region preferences. Conversion requires a value, source/target units, and explicit conversion logic.
 
-Tương tự, một UI dùng `rg=GB` không thể tự động quyết định:
+Similarly, a UI using `rg=GB` cannot automatically determine:
 
-- Thuế VAT.
-- Ngày nghỉ pháp định của nước đó.
-- Ngưỡng chiết khấu hoặc giá hàng hóa.
-- Định dạng số chứng minh thư/giấy tờ.
-- Địa chỉ/điện thoại hợp lệ của người dùng.
-- Quy tắc lịch hoạt động một doanh nghiệp.
+- VAT rates.
+- Statutory public holidays of that country.
+- Discount thresholds or product pricing.
+- National ID / document number formats.
+- Valid user addresses or phone numbers.
+- Business operating schedules.
 
-Những nghiệp vụ này cần **nguồn dữ liệu và mô hình riêng**, không phải chỉ từ `Locale`.
+These domains require **dedicated data sources and models**, not just `Locale`.
 
-## 17. Cách kiểm thử `rg` mà không tạo test mong manh
+## 17. How to test `rg` without writing brittle tests
 
-### 17.1. Kiểm thử metadata của Locale
+### 17.1. Testing Locale metadata
 
 ~~~java
 Locale locale = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
@@ -736,9 +736,9 @@ assert "US".equals(locale.getCountry());
 assert "gbzzzz".equals(locale.getUnicodeLocaleType("rg"));
 ~~~
 
-Đây là các điều kiện liên quan trực tiếp đến cấu trúc Locale. Bật assertions bằng `java -ea YourClass` nếu dùng `assert` trong một chương trình Java.
+These assertions directly check Locale structure. Enable assertions with `java -ea YourClass` if using `assert` in a Java program.
 
-### 17.2. Kiểm thử tác động hỗ trợ `rg`
+### 17.2. Testing supported `rg` effects
 
 ~~~java
 var region = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
@@ -749,145 +749,145 @@ System.out.println(currency.getCurrencyCode());
 System.out.println(firstDay);
 ~~~
 
-Trong môi trường đã được cấu hình/kiểm thử JDK 24 với dữ liệu CLDR mặc định, kết quả là:
+In the configured/tested JDK 24 environment with default CLDR data, the output is:
 
 ~~~text
 GBP
 MONDAY
 ~~~
 
-Đây là những hành vi hợp với ví dụ và JavaDoc. Nhưng **không gộp mọi locale-sensitive API vào cùng một giả định** và đừng suy rộng sang vùng không hỗ trợ.
+This behavior aligns with the examples and Javadoc. Still, **do not lump all locale-sensitive APIs into one assumption** and do not extrapolate to unsupported regions.
 
-### 17.3. Không hard-code toàn bộ mẫu định dạng vào unit test đa JDK
+### 17.3. Do not hardcode full formatted patterns in cross-JDK unit tests
 
-Nếu phải kiểm thử chuỗi ngày hoặc tiền được format, có thể:
+If you must test formatted date or currency strings, you can:
 
-- Dùng integration test trên **runtime đã cố định** (JDK, CLDR/provider nếu môi trường cho phép).
-- Đối chiếu những thuộc tính nghiệp vụ như currency code, hoặc kiểm tra round-trip format/parse khi API cho phép.
-- Tránh dùng kết quả `toString` của đối tượng locale/formatter làm hợp đồng API để giao tiếp máy.
-- Với output cố định theo giao thức, dùng định dạng ISO/pattern tường minh thay cho localize mặc định.
+- Run integration tests on a **pinned runtime** (JDK, CLDR/provider if controlled by your environment).
+- Assert business-level attributes such as currency code, or test format/parse round-trips when supported by the API.
+- Avoid using `toString` of locale/formatter objects as an inter-system API contract.
+- For protocol-fixed outputs, use ISO formats or explicit patterns instead of default localization.
 
-Một test chạy trên JDK 17 không nhất thiết phải có **chuỗi hiển thị** y hệt JDK 24, mặc dù cả hai đều áp dụng `rg` đúng theo dữ liệu riêng.
+A test running on JDK 17 does not necessarily produce the **exact same display string** as JDK 24, even though both apply `rg` properly against their own data.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-| Ngộ nhận | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| “`rg` làm `Locale.getCountry()` thành country ghi đè.” | Country cơ sở là field riêng. | Đọc region override bằng `getUnicodeLocaleType("rg")`. |
-| “`rg=GB` chứng minh user đang ở GB.” | Đây là preference trình bày. | Dùng thông tin vị trí/địa chỉ được xác minh riêng. |
-| “`en-US-u-rg-gbzzzz` giống hệt `en-GB`.” | Base locale vẫn `en-US`, fallback/text có thể khác. | Phân biệt language/region cơ sở với region defaults. |
-| “Mọi API Java đều hiểu `rg`.” | Chỉ những API locale-sensitive hỗ trợ extension mới áp dụng. | Kiểm tra JavaDoc của từng API. |
-| “Có `rg` thì DecimalFormatSymbols luôn đổi tất cả separator.” | Nhiều ký hiệu còn phụ thuộc language/locale data. | Không coi `rg` như phép thay thế toàn bộ Locale. |
-| “Muốn GBP thì phải chuyển country cơ sở thành GB.” | `rg` có thể chọn region defaults mà vẫn giữ country US. | Tạo `en-US-u-rg-gbzzzz`. |
-| “Nếu có `rg`, `cu` không còn hiệu lực.” | `cu` tường minh được ưu tiên hơn tiền tệ ngầm. | Dùng `cu` khi người dùng đã chọn currency. |
-| “`fw` bị `rg` ghi đè.” | `fw` tường minh ưu tiên first day. | Giữ `fw` nếu có user preference riêng. |
-| “`rg` tự đổi múi giờ.” | Region không phải một `ZoneId` cụ thể. | Tách `ZoneId`/`tz` theo API và business policy. |
-| “`Locale.forLanguageTag` xác nhận region code đúng nghiệp vụ.” | Parse tag không kiểm chứng policy/support đầy đủ. | Validate syntax, allowlist, locale data. |
-| “Dùng `Locale.setDefault` trong mỗi request là tiện.” | Trạng thái JVM global ảnh hưởng request khác. | Truyền Locale rõ ràng vào formatter. |
-| “Định dạng số/tiền từ CLDR dùng được làm serialization cố định.” | Pattern/ký hiệu thay theo JDK/provider. | Dùng định dạng trao đổi có contract riêng. |
-| “Đặt `rg` là đã chuyển đổi tỷ giá, đơn vị đo hoặc thuế.” | `rg` chỉ là preference lookup theo vùng. | Tính toán/conversion và luật riêng. |
-| “`NumberFormat` shared không cần đồng bộ vì Locale immutable.” | Formatter `java.text` mutable. | Tạo formatter riêng hoặc quản lý thread safety. |
-| “Ngày giờ locale theo GB = giờ hiện tại ở London.” | Locale và timezone khác nhau. | Dùng `ZoneId.of("Europe/London")` khi đó là nhu cầu thật. |
-| “Mọi JDK hiện đại in cùng pattern ngày.” | CLDR/provider cập nhật. | Kiểm thử tại môi trường mục tiêu, không khóa pattern ngầm. |
+| "`rg` makes `Locale.getCountry()` return the override country." | Base country is a separate field. | Read the region override with `getUnicodeLocaleType("rg")`. |
+| "`rg=GB` proves the user is located in GB." | It is a presentation preference. | Use verified location/address information separately. |
+| "`en-US-u-rg-gbzzzz` is identical to `en-GB`." | Base locale remains `en-US`; fallback/text can differ. | Distinguish base language/region from region defaults. |
+| "Every Java API understands `rg`." | Only locale-sensitive APIs supporting the extension apply it. | Check each API's Javadoc. |
+| "With `rg`, `DecimalFormatSymbols` always switches every separator." | Many symbols still depend on language/locale data. | Do not treat `rg` as replacing the entire Locale. |
+| "To get GBP, you must switch the base country to GB." | `rg` can select region defaults while keeping US as base country. | Construct `en-US-u-rg-gbzzzz`. |
+| "If `rg` is present, `cu` has no effect." | Explicit `cu` takes precedence over implicit currency. | Use `cu` when the user explicitly selects a currency. |
+| "`fw` is overridden by `rg`." | Explicit `fw` takes precedence for first day. | Keep `fw` if the user has a dedicated preference. |
+| "`rg` automatically changes the time zone." | Region is not a specific `ZoneId`. | Separate `ZoneId`/`tz` per API and business policy. |
+| "`Locale.forLanguageTag` validates business correctness of region codes." | Parsing tags does not verify policy or full data support. | Validate syntax, allowlist, and locale data. |
+| "Calling `Locale.setDefault` per request is convenient." | Global JVM state affects other requests. | Pass Locale explicitly to formatters. |
+| "CLDR number/currency formats work as fixed serialization." | Patterns/symbols change across JDKs/providers. | Use interchange formats with an explicit contract. |
+| "Setting `rg` converts exchange rates, units, or taxes." | `rg` is only a regional preference lookup. | Implement dedicated calculations/conversions and rules. |
+| "Shared `NumberFormat` needs no synchronization because Locale is immutable." | `java.text` formatters are mutable. | Create per-operation formatters or manage thread safety. |
+| "GB locale date-time = current London time." | Locale and time zone are distinct. | Use `ZoneId.of("Europe/London")` when that is the real requirement. |
+| "All modern JDKs print identical date patterns." | CLDR/providers update over time. | Test in the target environment rather than locking implicit patterns. |
 
-## 19. Bài tập thực hành có đáp án
+## 19. Practice exercises with answers
 
-**Câu 1.** Với:
+**Question 1.** Given:
 
 ~~~java
 Locale x = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
 ~~~
 
-`x.getCountry()` trả gì? `x.getUnicodeLocaleType("rg")` trả gì?
+What does `x.getCountry()` return? What does `x.getUnicodeLocaleType("rg")` return?
 
-**Đáp án:** `getCountry()` trả `"US"`; `getUnicodeLocaleType("rg")` trả `"gbzzzz"`. Đó là hai thuộc tính khác nhau.
+**Answer:** `getCountry()` returns `"US"`; `getUnicodeLocaleType("rg")` returns `"gbzzzz"`. They are two distinct properties.
 
-**Câu 2.** `Currency.getInstance(x)` dùng đồng tiền nào theo dữ liệu region defaults của ví dụ?
+**Question 2.** Which currency does `Currency.getInstance(x)` select using the example's region defaults?
 
-**Đáp án:** **GBP** (bảng Anh), vì `rg` yêu cầu lấy mặc định theo vùng GB. Điều này không nói số tiền trong cơ sở dữ liệu đã được quy đổi từ USD sang GBP.
+**Answer:** **GBP** (British pound), because `rg` requests GB regional defaults. This does not mean amounts in the database were converted from USD to GBP.
 
-**Câu 3.** Nếu đổi `x` thành `Locale.forLanguageTag("en-GB")`, có hoàn toàn tương đương không?
+**Question 3.** If you replace `x` with `Locale.forLanguageTag("en-GB")`, is it completely equivalent?
 
-**Đáp án:** Không. `en-GB` có region **cơ sở** GB; `en-US-u-rg-gbzzzz` vẫn là `en-US` với một số region defaults lấy theo GB. Một số kết quả locale-sensitive có thể giống nhưng không được khẳng định hai Locale là cùng giá trị.
+**Answer:** No. `en-GB` has **base** region GB; `en-US-u-rg-gbzzzz` remains `en-US` with certain region defaults drawn from GB. Some locale-sensitive outputs may match, but the two Locales must not be considered identical values.
 
-**Câu 4.** Đoán:
+**Question 4.** Predict:
 
 ~~~java
 Locale x = Locale.forLanguageTag("en-US-u-cu-jpy-rg-gbzzzz");
 String code = Currency.getInstance(x).getCurrencyCode();
 ~~~
 
-**Đáp án:** `"JPY"`. `cu=jpy` là chỉ định tiền tệ tường minh, được ưu tiên hơn mặc định GBP do `rg=GB`.
+**Answer:** `"JPY"`. `cu=jpy` is an explicit currency specification, taking precedence over the GBP default from `rg=GB`.
 
-**Câu 5.** Đoán ngày đầu tuần:
+**Question 5.** Predict the first day of the week:
 
 ~~~java
 Locale x = Locale.forLanguageTag("en-US-u-fw-sun-rg-gbzzzz");
 var day = WeekFields.of(x).getFirstDayOfWeek();
 ~~~
 
-**Đáp án:** `SUNDAY` vì `fw=sun` tường minh. `rg=GB` vẫn có thể ảnh hưởng những region defaults khác.
+**Answer:** `SUNDAY` because `fw=sun` is explicit. `rg=GB` can still influence other region defaults.
 
-**Câu 6.** Tại sao trên JDK 24, `fr-FR-u-rg-uszzzz` vẫn cho dấu thập phân `,` trong ví dụ?
+**Question 6.** Why does `fr-FR-u-rg-uszzzz` still produce a decimal comma `,` on JDK 24 in the example?
 
-**Đáp án:** `rg` không thay toàn bộ locale data thành `en-US`. Một số quy ước còn phụ thuộc tiếng Pháp và fallback của provider. Điều này không phủ định ý nghĩa region override.
+**Answer:** `rg` does not replace all locale data with `en-US`. Some conventions still depend on French and provider fallback. This does not invalidate region overrides.
 
-**Câu 7.** Nếu cần hiển thị ngày của `LocalDate.of(2024,12,31)` theo region defaults GB nhưng giữ `en-US`, có thể làm gì?
+**Question 7.** If you need to display `LocalDate.of(2024,12,31)` using GB region defaults while keeping `en-US`, what can you do?
 
-**Đáp án:** Tạo `Locale.forLanguageTag("en-US-u-rg-gbzzzz")`, dùng `DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).localizedBy(locale)`. Trên môi trường JDK 24 đã kiểm chứng, kết quả là `31/12/2024`; pattern cụ thể phụ thuộc dữ liệu locale JDK.
+**Answer:** Create `Locale.forLanguageTag("en-US-u-rg-gbzzzz")` and use `DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).localizedBy(locale)`. On the verified JDK 24 environment, the output is `31/12/2024`; the exact pattern depends on JDK locale data.
 
-**Câu 8.** `rg=GB` có đủ để xác định timezone hiện tại của user không?
+**Question 8.** Is `rg=GB` sufficient to determine the user's current time zone?
 
-**Đáp án:** Không. Múi giờ là một thuộc tính riêng; phải có `ZoneId` hợp lệ hoặc chính sách xác định timezone. Không coi region override là tọa độ địa lý hay location permission.
+**Answer:** No. Time zone is a separate attribute; you need a valid `ZoneId` or a timezone-determination policy. Never treat a region override as geographic coordinates or location permission.
 
-**Câu 9.** Có nên dùng `Locale.setDefault(userLocale)` trong mỗi HTTP request để áp dụng `rg` không?
+**Question 9.** Should you call `Locale.setDefault(userLocale)` in every HTTP request to apply `rg`?
 
-**Đáp án:** Không nên. Default Locale là trạng thái chia sẻ toàn JVM, dễ gây ảnh hưởng giữa các request. Truyền Locale riêng vào API formatting.
+**Answer:** No. The default Locale is JVM-wide shared state, which easily causes cross-request interference. Pass Locale explicitly into formatting APIs.
 
-**Câu 10.** Nếu thanh toán ghi `paymentCurrency="USD"` nhưng UI preference `rg=GB`, giao dịch có tự chuyển thành GBP không?
+**Question 10.** If a payment specifies `paymentCurrency="USD"` while the UI preference is `rg=GB`, does the transaction automatically convert to GBP?
 
-**Đáp án:** Không. Tiền tệ giao dịch và tỷ giá là domain data; `rg` chỉ chọn mặc định/định dạng ở các API hỗ trợ. Phải giữ code và phép tính giao dịch riêng.
+**Answer:** No. Transaction currency and exchange rates are domain data; `rg` only selects defaults/formatting in supporting APIs. Keep transaction codes and calculations separate.
 
-**Câu 11.** Một user gửi region preference `"ZZ"`. `new Locale.Builder().setUnicodeLocaleKeyword("rg","zzzzzz")` có chứng minh đây là vùng hợp lệ không?
+**Question 11.** A user sends region preference `"ZZ"`. Does `new Locale.Builder().setUnicodeLocaleKeyword("rg","zzzzzz")` prove it is a valid region?
 
-**Đáp án:** Không. Parser/Builder chủ yếu xử lý cú pháp BCP 47, không chứng minh giá trị có dữ liệu CLDR hợp lệ hoặc được business hỗ trợ. Phải kiểm tra tập mã vùng và các quy tắc chấp nhận của ứng dụng.
+**Answer:** No. The parser/Builder mainly handles BCP 47 syntax, without proving the value has valid CLDR data or is supported by the business. Validate the region code set and application acceptance rules.
 
-**Câu 12.** Vì sao test so sánh string ngày `"12/31/24"` hoặc `"31/12/2024"` trên mọi JDK có thể mong manh?
+**Question 12.** Why can tests asserting exact date strings `"12/31/24"` or `"31/12/2024"` across all JDKs be fragile?
 
-**Đáp án:** Các pattern định dạng phụ thuộc JDK/CLDR/provider, có thể thay đổi mà API vẫn hoạt động đúng. Unit/integration tests nên kiểm tra hợp đồng và cố định runtime nếu phải khẳng định toàn bộ chuỗi.
+**Answer:** Formatting patterns depend on JDK/CLDR/providers and can change while the API still works properly. Unit/integration tests should verify contracts and pin the runtime if asserting full strings.
 
-## 20. Checklist khi dùng `rg` trong ứng dụng
+## 20. Checklist for using `rg` in applications
 
-- [ ] Tôi hiểu **`rg` là region override**, một Unicode locale extension được Java 10+ hỗ trợ.
-- [ ] Tôi dùng thẻ đúng kiểu `en-US-u-rg-gbzzzz` hoặc `Locale.Builder`.
-- [ ] Tôi phân biệt **`getCountry()`** với **`getUnicodeLocaleType("rg")`**.
-- [ ] Tôi không dùng `rg` làm bằng chứng nơi cư trú, quốc tịch, thuế, shipping hoặc địa chỉ.
-- [ ] Tôi biết API nào thực sự hỗ trợ `rg` và đã đọc JavaDoc liên quan.
-- [ ] Tôi cho **`cu`, `fw`, `nu`, `ca`** ưu tiên khi API hỗ trợ và người dùng đã chọn tường minh.
-- [ ] Tôi không dùng `rg` để suy diễn timezone; `ZoneId` được quản lý riêng.
-- [ ] Tôi không tin rằng `rg` thay toàn bộ ngôn ngữ/dấu phân cách/pattern dữ liệu.
-- [ ] Tôi dùng `WeekFields` cho quy ước tuần và `java.time` cho date/time mới.
-- [ ] Tôi dùng `DateTimeFormatter.localizedBy` khi cần áp dụng localized settings từ extension.
-- [ ] Tôi không làm thay `Locale.setDefault` trong mỗi request.
-- [ ] Tôi quản lý thread safety của `NumberFormat`, không suy từ tính immutable của Locale.
-- [ ] Tôi dùng currency code thật của giao dịch, không lấy mặc định từ locale để tính toán tiền.
-- [ ] Tôi kiểm tra region preferences đầu vào và tập locale data có sẵn trong runtime.
-- [ ] Tôi biết kết quả format chịu tác động CLDR/provider/JDK; không hard-code string hiển thị làm hợp đồng trao đổi.
-- [ ] Tôi đã kiểm thử ít nhất base locale, region override và các explicit overrides như `cu`/`fw`.
+- [ ] I understand **`rg` is a region override**, a Unicode locale extension supported in Java 10+.
+- [ ] I construct proper tags like `en-US-u-rg-gbzzzz` or use `Locale.Builder`.
+- [ ] I distinguish **`getCountry()`** from **`getUnicodeLocaleType("rg")`**.
+- [ ] I do not use `rg` as proof of residency, citizenship, tax jurisdiction, shipping, or address.
+- [ ] I know which APIs actually support `rg` and have checked their Javadocs.
+- [ ] I let **`cu`, `fw`, `nu`, `ca`** take precedence when supported by the API and explicitly chosen by the user.
+- [ ] I do not use `rg` to infer a time zone; `ZoneId` is managed separately.
+- [ ] I do not assume `rg` replaces all language, separators, or data patterns.
+- [ ] I use `WeekFields` for week conventions and `java.time` for new date/time code.
+- [ ] I use `DateTimeFormatter.localizedBy` when applying localized settings from extensions.
+- [ ] I do not mutate `Locale.setDefault` per request.
+- [ ] I manage `NumberFormat` thread safety rather than assuming it from `Locale`'s immutability.
+- [ ] I use the transaction's real currency code rather than taking a locale default for monetary math.
+- [ ] I validate incoming region preferences and check available locale data in the runtime.
+- [ ] I know formatting output depends on CLDR/provider/JDK and do not hardcode display strings as interchange contracts.
+- [ ] I test at least base locale, region override, and explicit overrides like `cu`/`fw`.
 
-## 21. Nguồn tham khảo chính thức (còn áp dụng)
+## 21. Official references (still applicable)
 
-1. [Oracle — Internationalization Enhancements in JDK 10](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm): từ Java 10 hỗ trợ thêm `cu`, `fw`, **`rg`** và `tz` cho các dịch vụ liên quan.
-2. [OpenJDK — JEP 314: Additional Unicode Language-Tag Extensions](https://openjdk.org/jeps/314): mục tiêu hỗ trợ các Unicode locale extension theo CLDR.
-3. [Java SE 25 — `Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): BCP 47, `forLanguageTag`, Unicode locale key/type, cấu trúc language/region và `Locale.Builder`.
-4. [Java SE 25 — `Currency.getInstance(Locale)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html#getInstance(java.util.Locale)): hỗ trợ `rg` và `cu`, thứ tự ưu tiên currency type.
-5. [Java SE 25 — `NumberFormat`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): tiền tệ, các Unicode extension liên quan và tính locale-sensitive.
-6. [Java SE 25 — `DecimalFormatSymbols`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/DecimalFormatSymbols.html): ký hiệu số, region override và dữ liệu locale.
-7. [Java SE 25 — `WeekFields.of(Locale)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html#of(java.util.Locale)): hành vi `rg` và `fw` cho tuần.
-8. [Java SE 25 — `DateTimeFormatter.localizedBy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html#localizedBy(java.util.Locale)): localized values từ `ca`, `nu`, `rg`, `tz`; phương thức từ Java 10.
-9. [Java SE 25 — `DecimalStyle.of(Locale)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DecimalStyle.html#of(java.util.Locale)): numbering system và region override theo dữ liệu hỗ trợ.
-10. [Unicode UTS #35 — Region Override](https://unicode.org/reports/tr35/): định nghĩa `rg` và hậu tố `zzzz` trong Unicode locale identifier; phạm vi những mặc định theo vùng.
-11. [Unicode UTS #35 — Territory-Based Preferences](https://unicode.org/reports/tr35/tr35-info.html): vùng ảnh hưởng tới tiền tệ, quy ước tuần, lịch, chu kỳ giờ và một số lựa chọn vùng khác.
-12. [Oracle — Supported Locales in JDK 26](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html): danh sách Unicode extension vẫn được JDK hỗ trợ và sự phụ thuộc dữ liệu CLDR.
+1. [Oracle — Internationalization Enhancements in JDK 10](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm): starting in Java 10, added support for `cu`, `fw`, **`rg`**, and `tz` in relevant services.
+2. [OpenJDK — JEP 314: Additional Unicode Language-Tag Extensions](https://openjdk.org/jeps/314): goals for supporting Unicode locale extensions per CLDR.
+3. [Java SE 25 — `Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): BCP 47, `forLanguageTag`, Unicode locale key/type, language/region structure, and `Locale.Builder`.
+4. [Java SE 25 — `Currency.getInstance(Locale)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html#getInstance(java.util.Locale)): support for `rg` and `cu`, currency-type precedence.
+5. [Java SE 25 — `NumberFormat`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): currency formatting, relevant Unicode extensions, and locale sensitivity.
+6. [Java SE 25 — `DecimalFormatSymbols`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/DecimalFormatSymbols.html): numeric symbols, region overrides, and locale data.
+7. [Java SE 25 — `WeekFields.of(Locale)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html#of(java.util.Locale)): `rg` and `fw` behavior for weeks.
+8. [Java SE 25 — `DateTimeFormatter.localizedBy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html#localizedBy(java.util.Locale)): localized values from `ca`, `nu`, `rg`, `tz`; method added in Java 10.
+9. [Java SE 25 — `DecimalStyle.of(Locale)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DecimalStyle.html#of(java.util.Locale)): numbering system and region override per supported data.
+10. [Unicode UTS #35 — Region Override](https://unicode.org/reports/tr35/): definition of `rg` and the `zzzz` suffix in Unicode locale identifiers; scope of regional defaults.
+11. [Unicode UTS #35 — Territory-Based Preferences](https://unicode.org/reports/tr35/tr35-info.html): territory influence on currency, week rules, calendars, hour cycles, and other regional choices.
+12. [Oracle — Supported Locales in JDK 26](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html): list of Unicode extensions still supported by the JDK and dependency on CLDR data.
 
-**Tóm tắt:** `rg` cho phép một Locale giữ **ngôn ngữ và region cơ sở** trong khi yêu cầu **một số giá trị mặc định theo vùng khác** ở các API hỗ trợ. Trong Java 10+, `en-US-u-rg-gbzzzz` vẫn có `getCountry() == "US"`, nhưng có thể dùng **GBP** và quy ước tuần GB; lựa chọn tường minh như `cu` và `fw` được ưu tiên trong phạm vi tương ứng. **Không** biến region override thành thông tin vị trí thực, múi giờ, loại tiền giao dịch hoặc một quy tắc thay thế toàn bộ dữ liệu locale.
+**Summary:** `rg` allows a Locale to retain its **base language and region** while requesting **certain defaults from another region** in supporting APIs. In Java 10+, `en-US-u-rg-gbzzzz` still has `getCountry() == "US"`, yet can use **GBP** and GB week rules; explicit selections like `cu` and `fw` take precedence within their respective scopes. **Never** turn a region override into physical location data, time zone, transaction currency, or a rule that replaces all locale data.

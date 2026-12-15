@@ -1,16 +1,16 @@
-# `toString` được sinh tự động và nguy cơ lộ dữ liệu nhạy cảm
+# Auto-Generated `toString` and the Risk of Exposing Sensitive Data
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record trở thành tính năng chính thức từ Java 16. Khi không tự khai báo `toString()`, record được compiler cung cấp một phương thức biểu diễn đối tượng dựa trên tên record, tên các component và biểu diễn chuỗi của giá trị component. Cơ chế này rất tiện khi gỡ lỗi, nhưng cũng tạo ra một rủi ro bảo mật: **mọi component có thể xuất hiện trong chuỗi được ghi vào log hoặc thông báo lỗi**, kể cả mật khẩu, token, số tài khoản hay dữ liệu cá nhân.
+Records became a permanent feature in Java 16. When `toString()` is not explicitly declared, a record is given a compiler-generated method representing the object based on the record name, component names, and string representations of component values. This mechanism is very convenient for debugging, yet it also creates a security risk: **every component can appear in strings written to logs or error messages**, including passwords, tokens, account numbers, or personal data.
 
-`toString()` chỉ là biểu diễn phục vụ con người đọc. Không nên xem chuỗi mặc định là dữ liệu đã được lọc, định dạng trao đổi ổn định hay ranh giới bảo vệ bí mật.
+`toString()` is solely a human-readable representation. The default string should not be treated as sanitized data, a stable interchange format, or a boundary protecting secrets.
 
-## 1. `toString()` mặc định của record hoạt động như thế nào?
+## 1. How Does a Record's Default `toString()` Work?
 
-Ví dụ:
+Example:
 
 ```java
 record UserProfile(String username, int age) {}
@@ -19,15 +19,15 @@ UserProfile user = new UserProfile("minh", 28);
 System.out.println(user);
 ```
 
-Một biểu diễn thường thấy có dạng:
+A commonly observed representation looks like:
 
 ```text
 UserProfile[username=minh, age=28]
 ```
 
-Đây là ví dụ minh họa định dạng quen thuộc. Đặc tả bảo đảm chuỗi biểu diễn chứa tên lớp record, tên các component và biểu diễn chuỗi của các component, nhưng **không quy định chính xác định dạng văn bản**. Không dựa vào dấu ngoặc, dấu phẩy, khoảng trắng hoặc thứ tự trình bày cụ thể để phân tích chuỗi.
+This illustrates a familiar format. The specification guarantees that the string representation contains the record class name, the component names, and string representations of the components, but **does not prescribe the exact text format**. Do not rely on brackets, commas, spaces, or specific presentation order to parse the string.
 
-Nếu record có nhiều component, phương thức mặc định đưa thông tin của các component vào biểu diễn:
+If a record has multiple components, the default method includes information from all components in the representation:
 
 ```java
 record PaymentRequest(
@@ -43,17 +43,17 @@ PaymentRequest request =
 System.out.println(request);
 ```
 
-Chuỗi thường có dạng tương tự:
+The string usually looks similar to:
 
 ```text
 PaymentRequest[requestId=req-42, customerId=customer-7, amountInCents=12500, currency=VND]
 ```
 
-Ngay cả khi chương trình chỉ muốn in một thông tin ngắn để chẩn đoán, `toString()` mặc định vẫn có thể đưa tất cả component vào chuỗi.
+Even if the program only intends to print a brief diagnostic message, the default `toString()` can still include all components in the string.
 
-## 2. Vì sao việc in toàn bộ component có thể gây rò rỉ dữ liệu?
+## 2. Why Can Printing All Components Cause Data Leaks?
 
-Xét một record đại diện cho yêu cầu đăng nhập:
+Consider a record representing a login request:
 
 ```java
 record LoginRequest(
@@ -68,45 +68,45 @@ LoginRequest request =
 System.out.println(request);
 ```
 
-Với `toString()` mặc định, biểu diễn có thể chứa cả `username`, `password` và `accessToken`. Trong ví dụ thực tế, hai component cuối có thể là thông tin xác thực còn hiệu lực. Nếu chuỗi này được ghi vào log, người có quyền đọc log có thể tiếp cận dữ liệu mà họ không được phép sử dụng.
+With the default `toString()`, the representation may contain `username`, `password`, and `accessToken`. In a real-world scenario, the last two components may be active credentials. If this string is written to logs, anyone with log read access can obtain data they are not authorized to use.
 
-Những nhóm dữ liệu cần đặc biệt chú ý gồm:
+Categories of data requiring special attention include:
 
-| Nhóm dữ liệu | Ví dụ component | Rủi ro khi xuất hiện trong log |
+| Data category | Example components | Risk when appearing in logs |
 | --- | --- | --- |
-| Thông tin xác thực | `password`, `accessToken`, `refreshToken`, API key | Có thể cho phép đăng nhập hoặc gọi API dưới danh nghĩa người dùng/hệ thống. |
-| Dữ liệu cá nhân | Email, số điện thoại, địa chỉ, ngày sinh | Làm lộ thông tin riêng tư và tăng phạm vi dữ liệu phải bảo vệ. |
-| Dữ liệu tài chính | Số tài khoản, mã thẻ, mã xác minh | Có thể bị lạm dụng nếu log bị truy cập hoặc lưu trữ sai cách. |
-| Dữ liệu nội bộ | Secret cấu hình, khóa mã hóa, chuỗi kết nối | Có thể tiết lộ cách triển khai và quyền truy cập hạ tầng. |
-| Dữ liệu nghiệp vụ nhạy cảm | Hồ sơ khách hàng, nội dung giao dịch, dữ liệu nhân sự | Có thể vượt quá mục đích chẩn đoán của log. |
+| Credentials | `password`, `accessToken`, `refreshToken`, API key | May allow logging in or calling APIs on behalf of the user/system. |
+| Personal data | Email, phone number, address, date of birth | Exposes private information and expands the scope of data that must be protected. |
+| Financial data | Account number, card number, verification code | May be abused if logs are accessed or stored improperly. |
+| Internal data | Config secrets, encryption keys, connection strings | May reveal implementation details and infrastructure access. |
+| Sensitive business data | Customer profiles, transaction details, HR data | May exceed the diagnostic purpose of logs. |
 
-Rủi ro không chỉ xuất hiện khi lập trình viên chủ động gọi `System.out.println`. Một chuỗi do `toString()` tạo ra có thể đi vào:
+The risk does not arise only when a developer explicitly calls `System.out.println`. A string produced by `toString()` can enter:
 
-- Log ứng dụng khi truyền cả đối tượng vào logger.
-- Nội dung exception khi nối đối tượng vào thông báo lỗi.
-- Log của collection khi in danh sách hoặc map chứa record.
-- Công cụ giám sát, hệ thống thu thập log, báo cáo lỗi hoặc trace nếu ứng dụng đưa đối tượng vào các trường hiển thị.
-- Giao diện gỡ lỗi hoặc công cụ phát triển khi chúng chọn hiển thị đối tượng qua `toString()`.
+- Application logs when passing the entire object to a logger.
+- Exception messages when concatenating the object into an error message.
+- Collection logs when printing lists or maps containing the record.
+- Monitoring tools, log collectors, error reports, or traces if the application puts the object into displayed fields.
+- Debuggers or developer tools when they choose to display the object via `toString()`.
 
-Ví dụ với logger:
+Example with a logger:
 
 ```java
 logger.debug("Received login request: {}", request);
 ```
 
-Thông điệp có placeholder vẫn có thể gọi `request.toString()` khi logger cần tạo thông điệp. Cách viết tham số hóa giúp tránh nối chuỗi sớm khi cấp log bị tắt, nhưng **không tự động che dữ liệu nhạy cảm**.
+A parameterized message with placeholders can still invoke `request.toString()` when the logger formats the message. Parameterized logging avoids premature string concatenation when a log level is disabled, but **does not automatically redact sensitive data**.
 
-Tương tự:
+Similarly:
 
 ```java
 throw new IllegalArgumentException("Invalid request: " + request);
 ```
 
-Thông báo exception có thể được ghi vào log hoặc trả về hệ thống theo dõi lỗi. Vì vậy, cần kiểm soát biểu diễn của đối tượng ngay từ thiết kế.
+Exception messages may be written to logs or sent to error-tracking systems. Therefore, the object's representation should be controlled by design.
 
-## 3. Ghi đè `toString()` để tạo biểu diễn an toàn
+## 3. Overriding `toString()` to Produce a Safe Representation
 
-Record cho phép khai báo tường minh `toString()`. Khi phương thức này đã được khai báo, compiler không sinh phiên bản mặc định thay thế nó. Hãy chủ động chọn những thông tin có ích cho việc chẩn đoán và loại bỏ hoặc che các giá trị bí mật.
+Records allow explicitly declaring `toString()`. When this method is declared, the compiler does not generate a default version to replace it. Proactively select information useful for diagnostics and omit or mask secret values.
 
 ```java
 record LoginRequest(
@@ -134,9 +134,9 @@ LoginRequest request = new LoginRequest(
 System.out.println(request);
 ```
 
-Biểu diễn giờ chỉ chứa mã yêu cầu và các dấu `<redacted>`. Trong hệ thống thực tế, cần đánh giá cả `requestId`: chỉ giữ nó nếu đây là mã tương quan an toàn, không phải token hoặc thông tin có thể dùng để truy cập dữ liệu.
+The representation now contains only the request ID and `<redacted>` markers. In a real system, evaluate `requestId` as well: keep it only if it is a safe correlation ID, not a token or information that can be used to access data.
 
-Có thể bỏ hẳn component nhạy cảm khỏi chuỗi:
+Sensitive components can also be omitted entirely from the string:
 
 ```java
 record PaymentCommand(
@@ -154,27 +154,27 @@ record PaymentCommand(
 }
 ```
 
-Việc ghi đè này chỉ thay đổi biểu diễn của `toString()`. Nó không xóa component khỏi đối tượng, không ngăn truy cập qua accessor và không mã hóa dữ liệu trong bộ nhớ. Nếu một record công khai có component `password`, accessor `password()` vẫn là một phương thức công khai. **Không xem `toString()` đã che dữ liệu là đủ để bảo vệ bí mật được lưu trong record.**
+This override only changes the `toString()` representation. It does not remove components from the object, does not block access through accessors, and does not encrypt data in memory. If a public record has a `password` component, the `password()` accessor remains a public method. **Do not treat a redacted `toString()` as sufficient to protect secrets stored in a record.**
 
-## 4. Tránh đưa lại đối tượng hiện tại vào `toString()` đã ghi đè
+## 4. Avoid Including the Current Object Again in an Overridden `toString()`
 
-Một lỗi dễ gặp là ghi đè `toString()` nhưng vẫn nối chính đối tượng hiện tại vào chuỗi. Không có một phiên bản `toString()` mặc định riêng để gọi lại sau khi bạn đã thay thế nó.
+A common mistake is overriding `toString()` while still concatenating the current object into the string. There is no separate default `toString()` to call back into once you have replaced it.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 record Credentials(String username, String password) {
     @Override
     public String toString() {
-        // Không làm như vậy: gọi lại biểu diễn có thể chứa password.
+        // Do not do this: recurses into the representation that may expose password.
         return "Credentials[details=" + this + "]";
     }
 }
 ```
 
-Đoạn mã trên gây đệ quy vì `this` khi nối chuỗi lại gọi `toString()` của chính record. Một biến thể khác là tự ghép tất cả component rồi chỉ che một phần, dễ bỏ sót khi record được bổ sung component mới hoặc khi một component lồng nhau tự hiển thị dữ liệu nhạy cảm.
+The snippet above causes infinite recursion because `this` in string concatenation calls the record's own `toString()`. Another variant is manually assembling all components and masking only a few, which easily misses fields added to the record later or nested components that themselves render sensitive data.
 
-Hãy tạo chuỗi an toàn từ danh sách cho phép (*allowlist*) các trường cần hiển thị:
+Build safe strings from an *allowlist* of fields to display:
 
 ```java
 record Credentials(String username, String password) {
@@ -185,11 +185,11 @@ record Credentials(String username, String password) {
 }
 ```
 
-Khi cần hiển thị một phần username, hãy dùng hàm che dữ liệu có quy tắc rõ ràng và kiểm thử với giá trị ngắn, `null`, Unicode cũng như các định dạng khác nhau. Đừng tự viết thao tác cắt chuỗi đơn giản rồi giả định nó phù hợp với mọi loại định danh.
+When partial display of a username is needed, use a masking function with clear rules and test it against short strings, `null`, Unicode, and various formats. Do not write ad-hoc substring slicing and assume it fits every identifier format.
 
-## 5. Component lồng nhau và collection cũng có thể làm lộ dữ liệu
+## 5. Nested Components and Collections Can Also Leak Data
 
-Việc record không chứa trực tiếp một component tên `password` không có nghĩa chuỗi được tạo ra an toàn. Component có thể là một object khác, collection hoặc record lồng nhau. Biểu diễn của đối tượng bên trong có thể tiếp tục đưa thông tin nhạy cảm ra ngoài.
+A record not having a component literally named `password` does not mean its generated string is safe. A component can be another object, a collection, or a nested record. The representation of the inner object can still expose sensitive information.
 
 ```java
 record Credentials(String username, String password) {}
@@ -203,9 +203,9 @@ LoginEnvelope envelope = new LoginEnvelope(
 System.out.println(envelope);
 ```
 
-Biểu diễn của `LoginEnvelope` có thể gọi `toString()` trên `Credentials`. Nếu `Credentials` dùng phiên bản mặc định, mật khẩu có thể xuất hiện trong chuỗi của record bên ngoài.
+`LoginEnvelope`'s representation can call `toString()` on `Credentials`. If `Credentials` uses the default version, the password can appear in the outer record's string.
 
-Collection cũng có hành vi tương tự:
+Collections behave similarly:
 
 ```java
 record BatchRequest(java.util.List<Credentials> entries) {}
@@ -217,24 +217,24 @@ BatchRequest batch = new BatchRequest(java.util.List.of(
 System.out.println(batch);
 ```
 
-`List.toString()` trình bày các phần tử của danh sách; nếu phần tử là record, biểu diễn của phần tử có thể tiếp tục hiển thị component của nó. Vì vậy cần xem xét toàn bộ đường đi của `toString()`, không chỉ tên component ở record ngoài cùng.
+`List.toString()` renders the elements of the list; if an element is a record, the element's representation can continue rendering its components. Therefore, examine the entire `toString()` path, not only component names on the outermost record.
 
-Có thể giảm rủi ro ở nhiều lớp:
+Risk can be mitigated at multiple layers:
 
-- Record giữ dữ liệu nhạy cảm nên có `toString()` an toàn.
-- Record bao ngoài không in component nhạy cảm hoặc object chứa bí mật.
-- Log chỉ chọn các trường cần thiết thay vì truyền toàn bộ object/collection.
-- Những class tham gia biểu diễn lồng nhau cũng phải có chính sách hiển thị phù hợp.
+- Records holding sensitive data should have a safe `toString()`.
+- Enclosing records should not print sensitive components or secret-holding objects.
+- Logs should pick only needed fields instead of passing whole objects/collections.
+- Classes participating in nested representations must also follow appropriate display policies.
 
-## 6. Thiết kế logging theo allowlist
+## 6. Designing Allowlist-Based Logging
 
-Thay vì ghi toàn bộ request:
+Instead of logging the entire request:
 
 ```java
 logger.info("Login request: {}", request);
 ```
 
-Hãy chỉ ghi các thuộc tính cần cho mục đích vận hành:
+Log only the attributes needed for operations:
 
 ```java
 logger.info(
@@ -244,13 +244,13 @@ logger.info(
 );
 ```
 
-Ngay cả các trường được chọn cũng cần đánh giá mức độ nhạy cảm. Username hoặc request ID có thể liên kết tới một cá nhân hay phiên làm việc; trong một số hệ thống, cần dùng ID giả danh, mã tương quan ngẫu nhiên hoặc che bớt giá trị.
+Even selected fields must be evaluated for sensitivity. A username or request ID can link to an individual or session; in some systems, pseudonymous IDs, random correlation IDs, or masked values are required.
 
-Với structured logging, hãy tạo các trường log riêng theo allowlist thay vì đưa nguyên record vào một trường object. Cần kiểm soát nơi lưu log, quyền truy cập, thời gian lưu giữ và việc truyền log sang hệ thống bên ngoài theo chính sách của ứng dụng.
+With structured logging, emit separate log fields according to an allowlist instead of placing an entire record into an object field. Control log storage locations, access permissions, retention periods, and forwarding to external systems according to application policy.
 
-## 7. Nên tách dữ liệu bí mật khỏi dữ liệu dùng để hiển thị
+## 7. Separate Secret Data from Display Data
 
-Nếu một record được dùng làm dữ liệu trao đổi giữa nhiều lớp, hãy cân nhắc xem nó có thực sự cần mang theo bí mật hay không. Có thể tách phần thông tin phục vụ log/quan sát thành một kiểu riêng chỉ chứa dữ liệu đã được phê duyệt:
+If a record is passed across multiple layers, consider whether it actually needs to carry secrets. Information intended for logging/observability can be separated into a distinct type containing only approved data:
 
 ```java
 record LoginRequest(
@@ -272,48 +272,48 @@ class LoginLogging {
 }
 ```
 
-`LoginRequestLogView` chỉ mang những trường được chọn để ghi log. Vì record này cũng có `toString()` mặc định, hãy tiếp tục bảo đảm mọi component của nó đều an toàn để hiển thị.
+`LoginRequestLogView` carries only the fields selected for logging. Because this record also gets a default `toString()`, continue ensuring all of its components are safe to display.
 
-Đối với thông tin xác thực, thường tốt hơn là giới hạn nơi lưu trữ, phạm vi truy cập và thời gian tồn tại; không sao chép bí mật sang các DTO, event hoặc log chỉ để tiện chẩn đoán. Nếu một record cần giữ dữ liệu bí mật trong thời gian ngắn, hãy cân nhắc một kiểu chuyên biệt có chính sách hiển thị an toàn và quyền truy cập được kiểm soát.
+For credentials, it is generally better to limit storage locations, access scope, and lifetime; do not copy secrets into DTOs, events, or logs merely for diagnostic convenience. If a record must hold secret data briefly, consider a dedicated type with a safe display policy and controlled access.
 
-## 8. `toString()` không phải định dạng tuần tự hóa
+## 8. `toString()` Is Not a Serialization Format
 
-Không dùng chuỗi do `toString()` sinh ra để:
+Do not use strings produced by `toString()` to:
 
-- Lưu dữ liệu lâu dài rồi đọc lại như một định dạng file.
-- Gửi qua HTTP, message broker hoặc giao thức giữa các dịch vụ.
-- Tạo chữ ký số, hash nghiệp vụ hoặc khóa cache ổn định.
-- Phân tích bằng cách tách chuỗi theo dấu phẩy, dấu ngoặc hoặc dấu bằng.
-- So sánh phiên bản dữ liệu giữa các lần chạy hoặc các phiên bản JDK.
+- Persist data long-term and parse it back like a file format.
+- Send over HTTP, message brokers, or inter-service protocols.
+- Generate digital signatures, business hashes, or stable cache keys.
+- Parse by splitting strings on commas, brackets, or equals signs.
+- Compare data versions across runs or JDK versions.
 
-Định dạng `toString()` mặc định không được đặc tả cố định; nó phục vụ biểu diễn dễ đọc. Khi cần trao đổi dữ liệu, hãy dùng định dạng có schema và hợp đồng rõ ràng như JSON/Protocol Buffers hoặc một định dạng được hệ thống quy định. Khi cần log, hãy tạo thông điệp có cấu trúc và danh sách trường cho phép.
+The default `toString()` format is not fixed by the specification; it serves human-readable display. When exchanging data, use a format with an explicit schema and contract such as JSON/Protocol Buffers or a system-defined format. When logging, build structured messages with an allowlist of fields.
 
-## 9. Những nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| `toString()` mặc định của record chỉ in tên lớp. | **Sai** | Biểu diễn bao gồm tên lớp, tên component và biểu diễn chuỗi của component. |
-| Định dạng mặc định luôn giống nhau giữa các phiên bản JDK. | **Sai** | Đặc tả không cố định định dạng văn bản chính xác. |
-| Record có `toString()` nên có thể ghi log toàn bộ object an toàn. | **Sai** | Component nhạy cảm có thể xuất hiện trong chuỗi. |
-| Logger dùng placeholder `{}` sẽ tự che password. | **Sai** | Placeholder không phải cơ chế redaction. |
-| Ghi đè `toString()` làm component bí mật không thể truy cập. | **Sai** | Accessor của record vẫn cung cấp giá trị component. |
-| Record lồng nhau hoặc collection có thể kéo dữ liệu nhạy cảm vào chuỗi ngoài. | **Đúng** | `toString()` của component/element có thể được gọi tiếp. |
-| Có thể dùng `toString()` mặc định làm JSON hoặc giao thức ổn định. | **Sai** | Đây không phải định dạng tuần tự hóa có schema. |
+| A record's default `toString()` prints only the class name. | **False** | The representation includes the class name, component names, and string representations of components. |
+| The default format is always identical across JDK versions. | **False** | The specification does not fix the exact textual format. |
+| Because records have `toString()`, logging the whole object is safe. | **False** | Sensitive components can appear in the string. |
+| Loggers using `{}` placeholders automatically mask passwords. | **False** | Placeholders are not a redaction mechanism. |
+| Overriding `toString()` makes secret components inaccessible. | **False** | Record accessors still expose component values. |
+| Nested records or collections can pull sensitive data into an outer string. | **True** | Component/element `toString()` methods may be called transitively. |
+| Default `toString()` can be used as JSON or a stable protocol. | **False** | It is not a schema-backed serialization format. |
 
-## 10. Checklist trước khi ghi log một record
+## 10. Checklist Before Logging a Record
 
-1. Record có component nào là password, token, API key, khóa, dữ liệu tài chính hoặc thông tin cá nhân không?
-2. `toString()` mặc định có thể đưa những component nào vào log?
-3. Component lồng nhau hoặc collection có `toString()` hiển thị dữ liệu nhạy cảm không?
-4. Có thể thay việc log cả object bằng một allowlist trường an toàn không?
-5. Nếu ghi đè `toString()`, mọi component mới được thêm sau này có được mặc định loại khỏi biểu diễn an toàn không?
-6. Có đang nhầm `toString()` với serialization hoặc một định dạng log ổn định không?
-7. Các accessor và nơi lưu trữ khác của record đã được bảo vệ phù hợp chưa?
+1. Does the record have any component that is a password, token, API key, cryptographic key, financial data, or personal information?
+2. Which components could the default `toString()` include in logs?
+3. Do nested components or collections have `toString()` methods that expose sensitive data?
+4. Can logging the entire object be replaced by an allowlist of safe fields?
+5. If `toString()` is overridden, are newly added components excluded by default from the safe representation?
+6. Is `toString()` being mistaken for serialization or a stable log format?
+7. Are accessors and other storage sites of the record appropriately protected?
 
-**Ghi nhớ:** `toString()` mặc định giúp record dễ đọc khi gỡ lỗi, nhưng nó có thể làm lộ giá trị của các component trong log và thông báo lỗi. Hãy ghi đè bằng biểu diễn allowlist/redacted khi cần, kiểm soát log ở nơi sử dụng, và nhớ rằng redaction trong `toString()` không bảo vệ dữ liệu khỏi accessor hoặc các đường truy cập khác.
+**Key Takeaway:** Default `toString()` makes records readable when debugging, yet can expose component values in logs and error messages. Override it with an allowlist/redacted representation when needed, control logging at call sites, and remember that redaction in `toString()` does not protect data from accessors or other access paths.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — `java.lang.Record`, hợp đồng của `toString()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
+- [Java SE 26 API — `java.lang.Record`, `toString()` contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
 - [Java Language Specification, §8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).

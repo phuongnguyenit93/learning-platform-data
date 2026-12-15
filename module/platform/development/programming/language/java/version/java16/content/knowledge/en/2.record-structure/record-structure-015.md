@@ -1,10 +1,10 @@
-# Static member trong inner class và khả năng khai báo nested record
+# Static Members in Inner Classes and the Ability to Declare Nested Records
 
-## 1. Thay đổi quan trọng từ Java 16
+## 1. An Important Change Since Java 16
 
-Một inner class là class lồng bên trong class khác và không được khai báo `static`. Từ Java 16, inner class được phép khai báo các thành viên `static`, bao gồm static field, static method, static initializer và member type.
+An inner class is a class nested inside another class and not declared `static`. Starting in Java 16, inner classes are allowed to declare `static` members, including static fields, static methods, static initializers, and member types.
 
-Thay đổi này được đưa vào cùng việc hoàn thiện record trong JEP 395. Nó đặc biệt hữu ích vì một member record vốn **ngầm định là static**. Từ Java 16, ta có thể khai báo record bên trong một inner class:
+This change was introduced alongside finalizing records in JEP 395. It is especially useful because a member record is **implicitly static**. Since Java 16, you can declare a record inside an inner class:
 
 ~~~java
 class Outer {
@@ -14,30 +14,30 @@ class Outer {
 }
 ~~~
 
-`Snapshot` là member record của `Inner`, không gắn với một instance `Inner` hay `Outer` cụ thể. Có thể tạo nó qua tên kiểu lồng:
+`Snapshot` is a member record of `Inner`, not tied to a specific `Inner` or `Outer` instance. You can create it via the nested type name:
 
 ~~~java
 Outer.Inner.Snapshot snapshot =
     new Outer.Inner.Snapshot("Java 16");
 ~~~
 
-Không cần tạo `Outer` hoặc `Inner` trước khi tạo `Snapshot`.
+You do not need to create `Outer` or `Inner` before creating `Snapshot`.
 
-Điểm cần phân biệt: thay đổi này cho phép inner class có static members; nó **không biến chính inner class thành static**. Một object `Inner` vẫn cần enclosing instance của `Outer`, còn nested record `Snapshot` thì không.
+Key distinction: this change allows inner classes to have static members; it **does not turn the inner class itself into a static class**. An `Inner` object still requires an enclosing instance of `Outer`, whereas the nested record `Snapshot` does not.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Hiểu inner class và static member type.
-- Nhận biết các static member được phép khai báo trong inner class từ Java 16.
-- Khai báo nested record bên trong inner class.
-- Tạo nested record mà không cần enclosing instance.
-- Phân biệt static context với instance context.
-- Hiểu giới hạn truy cập outer instance member và type parameter.
-- Áp dụng nested record để tổ chức kiểu dữ liệu liên quan.
+- Understand inner classes and static member types.
+- Recognize the static members allowed in inner classes since Java 16.
+- Declare nested records inside inner classes.
+- Instantiate nested records without an enclosing instance.
+- Distinguish static context from instance context.
+- Understand restrictions on accessing outer instance members and type parameters.
+- Apply nested records to organize related data types.
 
-## 2. Inner class vẫn là class không static
+## 2. Inner Classes Are Still Non-Static Classes
 
-Xét class lồng thông thường:
+Consider a regular nested class:
 
 ~~~java
 class Outer {
@@ -55,7 +55,7 @@ class Outer {
 }
 ~~~
 
-`Inner` không khai báo `static`, nên mỗi object `Inner` gắn với một object `Outer`. Muốn tạo `Inner`, phải có enclosing instance:
+`Inner` is not declared `static`, so each `Inner` object is tied to an `Outer` object. To create `Inner`, an enclosing instance is required:
 
 ~~~java
 Outer outer = new Outer("OUT-01");
@@ -64,13 +64,13 @@ Outer.Inner inner = outer.new Inner();
 System.out.println(inner.describe());
 ~~~
 
-`Inner` có thể truy cập trực tiếp trạng thái instance của `Outer` thông qua enclosing instance, ví dụ `Outer.this.outerId`.
+`Inner` can directly access `Outer`'s instance state through the enclosing instance, such as `Outer.this.outerId`.
 
-Java 16 không thay đổi quan hệ này. `Inner` vẫn là inner class và vẫn cần một object `Outer` khi tạo instance.
+Java 16 did not change this relationship. `Inner` remains an inner class and still requires an `Outer` object when instantiating it.
 
-## 3. Từ Java 16, inner class có thể khai báo static members
+## 3. Since Java 16, Inner Classes Can Declare Static Members
 
-Từ Java 16, inner class có thể khai báo các thành viên static hợp lệ. Ví dụ:
+Since Java 16, inner classes can declare valid static members. Example:
 
 ~~~java
 class Outer {
@@ -89,42 +89,42 @@ class Outer {
 }
 ~~~
 
-Các thành viên trên thuộc về kiểu `Inner`, không thuộc một instance `Inner` cụ thể:
+The members above belong to the `Inner` type, not to a specific `Inner` instance:
 
-- `KIND` là static field.
-- `createdCount` là static field có thể thay đổi.
-- `describeKind()` là static method.
-- `static { ... }` là static initializer.
+- `KIND` is a static field.
+- `createdCount` is a mutable static field.
+- `describeKind()` is a static method.
+- `static { ... }` is a static initializer.
 
-Có thể truy cập thành viên static qua tên kiểu:
+Static members can be accessed through the type name:
 
 ~~~java
 String kind = Outer.Inner.describeKind();
 int count = Outer.Inner.createdCount;
 ~~~
 
-Không cần tạo `Outer` hoặc `Inner` để truy cập các thành viên static này.
+You do not need to create `Outer` or `Inner` to access these static members.
 
-### Không nhầm static member với việc biến Inner thành static
+### Do Not Confuse Static Members with Making `Inner` Static
 
-Đoạn sau vẫn yêu cầu một `Outer` instance:
+The following still requires an `Outer` instance:
 
 ~~~java
 Outer outer = new Outer("OUT-01");
 Outer.Inner inner = outer.new Inner();
 ~~~
 
-Còn việc truy cập static member không yêu cầu object:
+Meanwhile, accessing static members requires no object:
 
 ~~~java
 String kind = Outer.Inner.KIND;
 ~~~
 
-Hai quy tắc cùng tồn tại: `Inner` vẫn là inner class, nhưng bản thân nó có thể sở hữu static members.
+Both rules coexist: `Inner` remains an inner class, yet it can own static members itself.
 
-### Static field không chỉ giới hạn ở compile-time constant
+### Static Fields Are Not Limited to Compile-Time Constants
 
-Inner class có thể khai báo static field không phải constant variable:
+An inner class can declare static fields that are not constant variables:
 
 ~~~java
 class Outer {
@@ -134,11 +134,11 @@ class Outer {
 }
 ~~~
 
-`instanceCount` là trạng thái dùng chung ở cấp class. Nếu nhiều luồng cùng cập nhật field này, cần cơ chế đồng bộ phù hợp. Việc Java cho phép khai báo không có nghĩa mọi static mutable state đều là lựa chọn thiết kế tốt.
+`instanceCount` is class-level shared state. If multiple threads update this field concurrently, appropriate synchronization is needed. Just because Java permits the declaration does not mean all mutable static state is good design.
 
-## 4. Nested record trong inner class
+## 4. Nested Records Inside Inner Classes
 
-Record declaration là member type và member record ngầm định `static`. Vì Java 16 cho phép inner class khai báo static member type, nested record có thể xuất hiện bên trong inner class:
+A record declaration is a member type, and member records are implicitly `static`. Because Java 16 allows inner classes to declare static member types, nested records can appear inside inner classes:
 
 ~~~java
 class Outer {
@@ -148,15 +148,15 @@ class Outer {
 }
 ~~~
 
-`Snapshot` có các đặc điểm:
+`Snapshot` has the following characteristics:
 
-- Là member record của `Inner`.
-- Ngầm định static, không cần viết modifier `static`.
-- Không giữ tham chiếu ẩn đến object `Inner`.
-- Không giữ tham chiếu ẩn đến object `Outer`.
-- Có thể được tạo độc lập qua tên `Outer.Inner.Snapshot`.
+- Is a member record of `Inner`.
+- Is implicitly static, without needing the `static` modifier.
+- Holds no hidden reference to an `Inner` object.
+- Holds no hidden reference to an `Outer` object.
+- Can be created independently via the name `Outer.Inner.Snapshot`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Outer.Inner.Snapshot snapshot =
@@ -166,20 +166,20 @@ System.out.println(snapshot.id());
 System.out.println(snapshot.version());
 ~~~
 
-Không dùng cú pháp tạo inner class `outer.new Inner()` cho record:
+Do not use the inner-class instantiation syntax `outer.new Inner()` for the record:
 
 ~~~java
 Outer outer = new Outer("OUT-01");
 
-// Không hợp lệ: Snapshot là static member type.
+// Invalid: Snapshot is a static member type.
 // Outer.Inner.Snapshot snapshot = outer.new Inner().new Snapshot("DOC-01", 3);
 ~~~
 
-Cú pháp tạo `Snapshot` là `new Outer.Inner.Snapshot(...)`, không cần một `Inner` object.
+The syntax for creating `Snapshot` is `new Outer.Inner.Snapshot(...)`, requiring no `Inner` object.
 
-## 5. Nested record không truy cập trực tiếp outer instance
+## 5. Nested Records Cannot Directly Access Outer Instances
 
-Do `Snapshot` là static member type, nó không có enclosing instance. Vì vậy, nó không thể dùng `Inner.this` hoặc `Outer.this` để đọc field instance:
+Because `Snapshot` is a static member type, it has no enclosing instance. Therefore, it cannot use `Inner.this` or `Outer.this` to read instance fields:
 
 ~~~java
 class Outer {
@@ -190,7 +190,7 @@ class Outer {
 
         record Snapshot(String id) {
             String label() {
-                // Không hợp lệ: record không có Inner.this hoặc Outer.this.
+                // Invalid: record has no Inner.this or Outer.this.
                 // return Outer.this.outerId + ":" + Inner.this.revision + ":" + id;
                 return id;
             }
@@ -199,11 +199,11 @@ class Outer {
 }
 ~~~
 
-Ngay cả khi nested record được khai báo bên trong inner class, nó không tự kế thừa enclosing instance của `Inner`.
+Even when a nested record is declared inside an inner class, it does not automatically inherit `Inner`'s enclosing instance.
 
-### Truyền dữ liệu cần thiết thành component
+### Pass Needed Data as Components
 
-Nếu record cần lưu giá trị lấy từ outer object, hãy truyền giá trị đó tường minh:
+If the record needs to store values taken from outer objects, pass those values explicitly:
 
 ~~~java
 class Outer {
@@ -229,13 +229,13 @@ class Outer {
 }
 ~~~
 
-Method `createSnapshot()` thuộc instance `Inner`, nên nó có thể đọc `Outer.this.outerId` và `revision`. Sau đó nó truyền các giá trị vào constructor của `Snapshot`.
+The `createSnapshot()` method belongs to the `Inner` instance, so it can read `Outer.this.outerId` and `revision`. It then passes those values to `Snapshot`'s constructor.
 
-Bản thân `Snapshot` chỉ giữ ba component đã khai báo. Không có quan hệ enclosing instance ngầm định.
+`Snapshot` itself holds only its three declared components. There is no implicit enclosing instance relationship.
 
-### Truyền outer object trực tiếp khi thật sự cần
+### Passing the Outer Object Directly When Truly Needed
 
-Có thể khai báo outer object thành một component:
+You can declare the outer object as a component:
 
 ~~~java
 class Outer {
@@ -255,11 +255,11 @@ class Outer {
 }
 ~~~
 
-Đây là một tham chiếu dữ liệu tường minh. Tuy nhiên, record sẽ giữ object `Outer` như một component; nếu `Outer` có trạng thái mutable hoặc vòng đời dài, việc giữ tham chiếu có thể làm snapshot phụ thuộc vào object đó. Nếu chỉ cần một vài giá trị, truyền các giá trị cần thiết thành component thường dễ hiểu và ít liên kết hơn.
+This is an explicit data reference. However, the record will hold the `Outer` object as a component; if `Outer` has mutable state or a long lifecycle, holding the reference can make the snapshot depend on that object. When only a few values are needed, passing those needed values as components is usually easier to understand and less coupled.
 
-## 6. Nested record có thể truy cập static member của inner class
+## 6. Nested Records Can Access Static Members of the Inner Class
 
-Nested record không truy cập được instance field của `Inner`, nhưng có thể dùng static member của kiểu khai báo nó:
+A nested record cannot access instance fields of `Inner`, yet it can use static members of its declaring type:
 
 ~~~java
 class Outer {
@@ -275,7 +275,7 @@ class Outer {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Outer.Inner.Snapshot snapshot =
@@ -284,9 +284,9 @@ Outer.Inner.Snapshot snapshot =
 System.out.println(snapshot.displayId()); // SNAP-100-v2
 ~~~
 
-`PREFIX` thuộc kiểu `Inner`, nên nested record có thể truy cập mà không cần instance `Inner`.
+`PREFIX` belongs to the `Inner` type, so the nested record can access it without an `Inner` instance.
 
-Điều này cũng áp dụng cho static member của outer class:
+This also applies to static members of the outer class:
 
 ~~~java
 class Outer {
@@ -302,24 +302,24 @@ class Outer {
 }
 ~~~
 
-Nested record có thể dùng static member có thể truy cập theo quy tắc visibility của Java. Nó không thể dùng field instance của `Outer` hoặc `Inner` nếu không nhận object đó qua component hay tham số.
+A nested record can use static members that are accessible under Java visibility rules. It cannot use instance fields of `Outer` or `Inner` unless it receives that object via a component or parameter.
 
-## 7. Static context và giới hạn type parameter
+## 7. Static Context and Type Parameter Restrictions
 
-Static member không gắn với một lần tham số hóa cụ thể của outer generic class. Vì nested record là static member type, nó không thể sử dụng trực tiếp type parameter của outer class.
+Static members are not tied to a specific parameterization of an outer generic class. Because a nested record is a static member type, it cannot directly use type parameters of an outer class.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ~~~java
 class Container<T> {
     class Inner {
-        // Không hợp lệ: T thuộc Container<T>, còn Snapshot là static member type.
+        // Invalid: T belongs to Container<T>, while Snapshot is a static member type.
         // record Snapshot(T value) {}
     }
 }
 ~~~
 
-Nếu nested record cần kiểu dữ liệu tổng quát, hãy khai báo type parameter riêng:
+If the nested record needs a generic data type, declare its own type parameter:
 
 ~~~java
 class Container<T> {
@@ -329,9 +329,9 @@ class Container<T> {
 }
 ~~~
 
-`U` thuộc `Snapshot`, không phải type parameter được capture từ `Container<T>`.
+`U` belongs to `Snapshot`, not a type parameter captured from `Container<T>`.
 
-Nếu cần mang một giá trị có kiểu tương ứng với `T`, có thể khai báo type parameter tường minh cho record:
+If it needs to carry a value whose type corresponds to `T`, declare an explicit type parameter on the record:
 
 ~~~java
 class Container<T> {
@@ -341,11 +341,11 @@ class Container<T> {
 }
 ~~~
 
-Khi tạo record từ ngữ cảnh biết `T`, truyền giá trị kiểu `T` vào tham số `V`. Quan hệ kiểu trở nên rõ ràng qua header thay vì phụ thuộc vào outer generic instance.
+When creating the record from a context where `T` is known, pass a value of type `T` to parameter `V`. The type relationship becomes explicit in the header instead of depending on an outer generic instance.
 
-## 8. Kết hợp nested record với inner instance method
+## 8. Combining Nested Records with Inner Instance Methods
 
-Inner class vẫn có instance method truy cập cả trạng thái của chính nó và outer object. Method đó có thể tạo nested record rồi truyền dữ liệu cần thiết vào:
+An inner class still has instance methods accessing both its own state and the outer object. That method can create a nested record and pass the needed data into it:
 
 ~~~java
 class OrderService {
@@ -379,7 +379,7 @@ class OrderService {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 OrderService service = new OrderService("ORDER-SVC");
@@ -391,18 +391,18 @@ OrderService.Processor.ProcessingResult result =
 System.out.println(result);
 ~~~
 
-Ở đây:
+Here:
 
-- `Processor` là inner class, nên phải tạo qua `service.new Processor(2)`.
-- `ProcessingResult` là nested record, nên có thể tạo độc lập nếu đã biết các component.
-- `complete()` có quyền đọc `OrderService.this.serviceId` và `attempt`, sau đó truyền giá trị vào record.
-- `ProcessingResult` không tự giữ `OrderService` hoặc `Processor`.
+- `Processor` is an inner class, so it must be created via `service.new Processor(2)`.
+- `ProcessingResult` is a nested record, so it can be created independently once its components are known.
+- `complete()` has access to `OrderService.this.serviceId` and `attempt`, then passes the values into the record.
+- `ProcessingResult` does not itself retain `OrderService` or `Processor`.
 
-Đây là cách kết hợp inner object có trạng thái với record kết quả có semantics giá trị.
+This is a way to combine stateful inner objects with result records having value semantics.
 
-## 9. Ví dụ hoàn chỉnh: inner class quản lý snapshot
+## 9. Complete Example: An Inner Class Managing Snapshots
 
-Ví dụ sau thể hiện static field, static method và nested record bên trong inner class:
+The following example demonstrates static fields, static methods, and a nested record inside an inner class:
 
 ~~~java
 public class Document {
@@ -452,7 +452,7 @@ public class Document {
 
         Document.Editor.Snapshot fromEditor = editor.snapshot();
 
-        // Có thể tạo Snapshot mà không tạo Document hoặc Editor instance.
+        // Snapshot can be created without creating a Document or Editor instance.
         Document.Editor.Snapshot independent =
             new Document.Editor.Snapshot("D-200", 1, "MANUAL");
 
@@ -464,66 +464,66 @@ public class Document {
 }
 ~~~
 
-Biên dịch bằng JDK 16 trở lên:
+Compile with JDK 16 or later:
 
 ~~~bash
 javac --release 16 Document.java
 java Document
 ~~~
 
-Điểm cần quan sát:
+Points to observe:
 
-1. `Editor` vẫn là inner class và cần `document.new Editor(4)` để tạo instance.
-2. `Editor` có static field và static method từ Java 16.
-3. `Snapshot` là member record ngầm định static bên trong `Editor`.
-4. `Snapshot` không truy cập `Document.this` hoặc `Editor.this`.
-5. Method `snapshot()` của `Editor` đọc outer instance và truyền giá trị vào component.
-6. `Snapshot` có thể được tạo độc lập bằng `new Document.Editor.Snapshot(...)`.
-7. `snapshotsCreated` là trạng thái static dùng chung, không phải trạng thái của từng editor.
+1. `Editor` remains an inner class and needs `document.new Editor(4)` to create an instance.
+2. `Editor` has static fields and static methods starting in Java 16.
+3. `Snapshot` is an implicitly static member record inside `Editor`.
+4. `Snapshot` does not access `Document.this` or `Editor.this`.
+5. `Editor`'s `snapshot()` method reads the outer instance and passes values into components.
+6. `Snapshot` can be created independently via `new Document.Editor.Snapshot(...)`.
+7. `snapshotsCreated` is shared static state, not per-editor state.
 
-## 10. Phân biệt các loại thành viên và instance
+## 10. Distinguishing Member Kinds and Instances
 
-| Thành phần | Có enclosing instance? | Cách tạo/truy cập |
+| Member | Has Enclosing Instance? | How to Create / Access |
 | --- | --- | --- |
-| Inner class `Outer.Inner` | Có | `outer.new Inner()` |
-| Static member của inner class | Không gắn với instance cụ thể | `Outer.Inner.member` |
-| Nested record trong inner class | Không; member record ngầm định static | `new Outer.Inner.Snapshot(...)` |
-| Instance method của inner class | Chạy trên một `Inner` object | `inner.method()` |
-| Static method của inner class | Thuộc kiểu `Inner` | `Outer.Inner.method()` |
-| Static field của inner class | Thuộc kiểu `Inner` | `Outer.Inner.FIELD` |
+| Inner class `Outer.Inner` | Yes | `outer.new Inner()` |
+| Static member of inner class | Not tied to a specific instance | `Outer.Inner.member` |
+| Nested record in inner class | No; member record is implicitly static | `new Outer.Inner.Snapshot(...)` |
+| Instance method of inner class | Runs on an `Inner` object | `inner.method()` |
+| Static method of inner class | Belongs to the `Inner` type | `Outer.Inner.method()` |
+| Static field of inner class | Belongs to the `Inner` type | `Outer.Inner.FIELD` |
 
-Cần nhớ nested record là một kiểu member static. Nó không biến toàn bộ `Inner` thành static và không làm thay đổi cách tạo object `Inner`.
+Remember that a nested record is a static member type. It does not turn all of `Inner` into a static class and does not change how `Inner` objects are instantiated.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Mistakes and Fixes
 
-1. **Nghĩ inner class vẫn bị cấm khai báo static member:** từ Java 16, inner class được phép khai báo static member theo JEP 395.
-2. **Nghĩ nested record cần outer instance:** member record ngầm định static; tạo qua `Outer.Inner.Snapshot`.
-3. **Dùng `outer.new Snapshot(...)`:** sai vì nested record không phải inner class; dùng `new Outer.Inner.Snapshot(...)`.
-4. **Nghĩ inner class tự trở thành static:** chỉ các static member được khai báo là static; `Inner` vẫn cần `Outer` instance.
-5. **Truy cập `Outer.this` trong nested record:** record không có enclosing instance; truyền dữ liệu thành component hoặc tham số.
-6. **Dùng type parameter của outer generic class trong nested record:** nested record là static member type; khai báo type parameter riêng.
-7. **Cho rằng static field trong inner class luôn là compile-time constant:** từ Java 16, các static field khác cũng được phép; cần phân biệt constant variable với mutable static state.
-8. **Dùng static mutable state thiếu kiểm soát:** field static được chia sẻ giữa các instance và có thể cần đồng bộ khi nhiều luồng truy cập.
-9. **Nhầm nested record với component của outer record:** khai báo kiểu lồng không tự lưu object; chỉ component trong header mới tạo trạng thái instance.
+1. **Thinking inner classes are still forbidden from declaring static members:** since Java 16, inner classes are allowed to declare static members under JEP 395.
+2. **Thinking nested records require an outer instance:** member records are implicitly static; create via `Outer.Inner.Snapshot`.
+3. **Using `outer.new Snapshot(...)`:** wrong because a nested record is not an inner class; use `new Outer.Inner.Snapshot(...)`.
+4. **Thinking the inner class itself becomes static:** only members declared static are static; `Inner` still needs an `Outer` instance.
+5. **Accessing `Outer.this` inside a nested record:** records have no enclosing instance; pass data as components or parameters.
+6. **Using an outer generic class's type parameter in a nested record:** a nested record is a static member type; declare its own type parameter.
+7. **Assuming static fields in inner classes are always compile-time constants:** since Java 16, other static fields are also allowed; distinguish constant variables from mutable static state.
+8. **Using uncontrolled mutable static state:** static fields are shared across instances and may need synchronization when accessed by multiple threads.
+9. **Confusing a nested record with a component of the outer record:** declaring a nested type does not store an object; only components in the header create instance state.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Khai báo `class Library` có inner class `Catalog`. Đặt nested record `Book(String isbn, String title)` trong `Catalog` và tạo `Library.Catalog.Book` mà không cần tạo `Library` hoặc `Catalog`.
-2. Khai báo static field và static method trong inner class từ Java 16. Gọi chúng qua tên kiểu và giải thích vì sao không cần instance.
-3. Tạo nested record trong inner class với một phương thức instance. Thử truy cập `Outer.this` và giải thích lỗi.
-4. Viết instance method của inner class đọc dữ liệu từ outer object rồi truyền các giá trị đó vào nested record.
-5. Khai báo generic outer class có inner class chứa nested record. Giải thích vì sao nested record phải khai báo type parameter riêng.
-6. Tạo một nested record trong inner class và một instance `Inner`. So sánh cách tạo hai object.
-7. Dùng nested record làm snapshot của trạng thái inner object. Xác định những component nào nên được sao chép vào snapshot.
-8. Giải thích vì sao Java 16 cho phép static member trong inner class nhưng inner class vẫn không trở thành static nested class.
+1. Declare `class Library` with inner class `Catalog`. Place nested record `Book(String isbn, String title)` inside `Catalog` and create `Library.Catalog.Book` without creating `Library` or `Catalog`.
+2. Declare a static field and static method inside an inner class as of Java 16. Call them through the type name and explain why no instance is required.
+3. Create a nested record inside an inner class with an instance method. Try accessing `Outer.this` and explain the error.
+4. Write an inner class instance method that reads data from the outer object and passes those values into a nested record.
+5. Declare a generic outer class with an inner class containing a nested record. Explain why the nested record must declare its own type parameter.
+6. Create a nested record inside an inner class and an `Inner` instance. Compare how the two objects are created.
+7. Use a nested record as a snapshot of an inner object's state. Identify which components should be copied into the snapshot.
+8. Explain why Java 16 allows static members in inner classes yet inner classes still do not become static nested classes.
 
-## Ghi nhớ
+## Key Takeaways
 
-Từ Java 16, inner class được phép khai báo static field, static method, static initializer và member type. Điều này cho phép khai báo nested record bên trong inner class, vì member record ngầm định static. Nested record không giữ enclosing instance, không dùng `Outer.this` hoặc `Inner.this`, và không truy cập trực tiếp instance field của outer object. Muốn tạo snapshot từ dữ liệu outer object, hãy đọc dữ liệu trong instance method của inner class rồi truyền vào component. Nested record có thể dùng static member của kiểu bao ngoài và phải khai báo type parameter riêng thay vì dùng type parameter của outer generic class. Quan trọng nhất, thay đổi Java 16 không biến inner class thành static: tạo instance `Inner` vẫn cần outer instance, trong khi tạo nested record thì không. Đây là khả năng ngôn ngữ ổn định được hoàn thiện trong Java 16 và tiếp tục áp dụng trong Java hiện đại.
+Since Java 16, inner classes are permitted to declare static fields, static methods, static initializers, and member types. This allows declaring nested records inside inner classes, because member records are implicitly static. Nested records hold no enclosing instance, cannot use `Outer.this` or `Inner.this`, and cannot directly access instance fields of outer objects. To create a snapshot from outer object data, read the data in an instance method of the inner class and pass it into components. Nested records can use static members of enclosing types and must declare their own type parameters instead of using an outer generic class's type parameters. Most importantly, the Java 16 change does not turn inner classes into static classes: instantiating `Inner` still requires an outer instance, whereas instantiating a nested record does not. This is a stable language capability finalized in Java 16 and continuing to apply in modern Java.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395)
-- [Java Language Specification – Inner Classes and Static Members, mục 8.1.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.3)
-- [Java Language Specification – Record Classes, mục 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
-- [Java Language Specification – Static Contexts, mục 8.1.3 và 8.4.3.2](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html)
+- [Java Language Specification – Inner Classes and Static Members, Section 8.1.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.3)
+- [Java Language Specification – Record Classes, Section 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
+- [Java Language Specification – Static Contexts, Sections 8.1.3 and 8.4.3.2](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html)

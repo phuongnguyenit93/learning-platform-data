@@ -1,28 +1,28 @@
-# Nhánh `default` và chính sách đối với giá trị ngoài dự kiến trong `switch` expression (Java 14+)
+# The `default` Branch and Policy for Unexpected Values in `switch` Expressions (Java 14+)
 
-> Mục tiêu: hiểu khi nào phải có `default`, chọn hành vi phù hợp nếu xuất hiện giá trị chưa được dự kiến, và tránh che giấu lỗi nghiệp vụ. `switch` expression được chuẩn hóa từ Java 14 và vẫn là cú pháp được dùng trong các phiên bản Java hiện đại.
+> Goal: understand when `default` is required, choose appropriate behavior when unexpected values appear, and avoid hiding business logic bugs. `switch` expressions were standardized in Java 14 and remain standard syntax in modern Java releases.
 
-## 1. `default` có ý nghĩa gì?
+## 1. What Does `default` Mean?
 
-`switch` **expression** tạo ra một giá trị (hoặc kết thúc bằng ngoại lệ). Vì vậy các nhánh phải **exhaustive**: trình biên dịch phải chứng minh mọi giá trị có thể có của biểu thức lựa chọn đều được xử lý.
+A `switch` **expression** produces a value (or terminates with an exception). Therefore, its branches must be **exhaustive**: the compiler must be able to prove that every possible value of the selector expression is handled.
 
-- Với `int`, `String` và những tập giá trị không thể liệt kê đầy đủ bằng các nhãn `case` thông thường, cần một nhánh bao phủ phần còn lại, thường là `default`.
-- `default` chỉ được chọn khi không có nhánh `case` phù hợp; nó **không** tự động có nghĩa là “bỏ qua lỗi” hay “giá trị hợp lệ”.
-- Đối với `enum`, nếu đã liệt kê **tất cả hằng enum hiện có**, `switch` expression có thể đầy đủ mà không cần `default`.
-- Cú pháp `case ... ->` không rơi xuyên sang nhánh tiếp theo (không có fall-through); nếu phải thực hiện nhiều câu lệnh rồi trả kết quả, dùng khối `{ ... yield value; }`.
-- `default -> throw new ...` là hợp lệ: nhánh này kết thúc bằng ngoại lệ, nên không cần trả một giá trị giả.
+- For `int`, `String`, and value domains that cannot be exhaustively enumerated with ordinary `case` labels, a catch-all branch—typically `default`—is required.
+- `default` is selected only when no `case` branch matches; it does **not** automatically mean "ignore error" or "valid value."
+- For an `enum`, if **all existing enum constants** are listed, a `switch` expression can be exhaustive without `default`.
+- The `case ... ->` syntax does not fall through to the next branch (no fall-through); if multiple statements must execute before returning a result, use a `{ ... yield value; }` block.
+- `default -> throw new ...` is valid: this branch terminates with an exception, so no dummy value needs to be returned.
 
-Ví dụ thiếu nhánh cuối với chuỗi, **không biên dịch được**:
+Example missing the final branch on a string, which **does not compile**:
 
 ```java
 String action = switch (command) {
     case "CREATE" -> "create";
     case "CANCEL" -> "cancel";
-    // Lỗi biên dịch: switch expression không bao phủ mọi String.
+    // Compile error: switch expression does not cover all String values.
 };
 ```
 
-Bổ sung một chính sách rõ ràng thì biểu thức mới đầy đủ:
+Adding an explicit policy makes the expression exhaustive:
 
 ```java
 String action = switch (command) {
@@ -32,35 +32,35 @@ String action = switch (command) {
 };
 ```
 
-Các đoạn trên minh họa biểu thức bên trong phương thức có biến `command`; chương trình chạy độc lập ở phần 3.
+The snippets above illustrate expressions inside a method that has a `command` variable; a standalone runnable program is in section 3.
 
-## 2. Chọn chính sách dựa trên nguồn dữ liệu và tác động nghiệp vụ
+## 2. Choosing a Policy Based on Data Source and Business Impact
 
-| Tình huống | Chính sách `default` gợi ý | Lý do |
+| Situation | Suggested `default` policy | Reason |
 |---|---|---|
-| Dữ liệu ngoài hệ thống chỉ dùng để **hiển thị** (ví dụ trạng thái mới từ đối tác) | Trả nhãn trung tính `UNKNOWN`/`OTHER`, có thể ghi nhận sự kiện để theo dõi | Giao diện vẫn hoạt động, không gán nhầm ý nghĩa cho trạng thái chưa biết |
-| Lệnh đầu vào có tập hành động được hỗ trợ cố định (`CREATE`, `CANCEL`) | `throw new IllegalArgumentException(...)` hoặc trả kết quả lỗi hợp lệ của API | Không thực thi nhầm hành động; lỗi thể hiện đúng dữ liệu không được hỗ trợ |
-| Một trạng thái nội bộ được xem là không thể xảy ra | `throw new IllegalStateException(...)` hoặc ngoại lệ miền tương ứng | Bộc lộ sự vi phạm bất biến để sửa nguyên nhân |
-| Quyết định cấp quyền hoặc hoạt động nhạy cảm | **Từ chối theo mặc định** (`default -> false` / `DENY`) | Giá trị mới, không xác định không được cấp quyền vô tình |
-| `enum` đóng với mọi hằng đều có hành vi riêng | Thường **liệt kê hết các `case` và bỏ `default`** | Khi thêm hằng enum rồi biên dịch lại, trình biên dịch nhắc cập nhật xử lý |
+| External data used only for **display** (e.g., a new status from a partner) | Return a neutral label `UNKNOWN`/`OTHER`, optionally recording an event for monitoring | UI continues working without misinterpreting an unknown status |
+| Input command with a fixed set of supported actions (`CREATE`, `CANCEL`) | `throw new IllegalArgumentException(...)` or return a valid API error result | Prevents executing unintended actions; errors accurately reflect unsupported input |
+| An internal state considered impossible | `throw new IllegalStateException(...)` or an appropriate domain exception | Exposes invariant violations so the root cause can be fixed |
+| Authorization decision or sensitive operation | **Deny by default** (`default -> false` / `DENY`) | New, unrecognized values must never accidentally grant access |
+| Closed `enum` where every constant has distinct behavior | Typically **list all `case` labels and omit `default`** | Adding a new enum constant and recompiling prompts the compiler to flag missing handling |
 
-Các nguyên tắc thực dụng:
+Practical principles:
 
-1. **Không cho giá trị mặc định tạo thành một đường đi thành công giả.** `default -> 0`, `default -> null` hoặc `default -> ""` thường khiến dữ liệu sai trông giống dữ liệu hợp lệ. Chỉ dùng nếu các giá trị đó được đặc tả là kết quả hợp lệ.
-2. **Phân biệt dữ liệu sai với dữ liệu chưa biết nhưng chấp nhận được.** Ví dụ trạng thái từ đối tác có thể hiển thị “khác”; còn lệnh thanh toán hay thay đổi trạng thái đơn hàng phải tuân thủ danh sách hành động cho phép.
-3. **Lỗi cần có ngữ cảnh.** Khi ném ngoại lệ, nêu tên miền/giá trị bị từ chối (sau khi loại bỏ dữ liệu nhạy cảm). Tại ranh giới HTTP/API, ánh xạ lỗi đầu vào thành phản hồi thích hợp thay vì để nguyên ngoại lệ làm kết quả nghiệp vụ.
-4. **Quan sát giá trị mới.** Với fallback chủ đích, có thể đếm hoặc log mã chưa biết theo mức phù hợp, tránh lộ thông tin cá nhân, tránh log lặp quá nhiều. Nếu không, chính sách “khác” có thể che mất việc giao thức đối tác đã thay đổi.
-5. **Chuẩn hóa có chủ đích.** `switch` với `String` so khớp chính xác và phân biệt hoa/thường; đừng tự `trim()` hoặc đổi chữ nếu hợp đồng dữ liệu không cho phép, vì thao tác đó có thể chấp nhận nhầm dữ liệu lỗi.
+1. **Do not let a default value create a fake success path.** `default -> 0`, `default -> null`, or `default -> ""` often makes invalid data look like valid data. Use them only when those values are specified as valid outcomes.
+2. **Distinguish invalid data from unknown-but-acceptable data.** For example, a partner status might display as "other", whereas payment or order-state transition commands must adhere strictly to an allowlist of actions.
+3. **Errors need context.** When throwing an exception, include the domain/rejected value (after redacting sensitive data). At HTTP/API boundaries, map input errors to an appropriate response rather than letting raw exceptions act as business outcomes.
+4. **Observe new values.** With an intentional fallback, count or log unknown codes at an appropriate level without exposing PII and without flooding logs. Otherwise, an "other" policy can mask silent protocol changes from partners.
+5. **Normalize intentionally.** `switch` on `String` performs exact, case-sensitive matching; do not blindly `trim()` or change case unless the data contract allows it, as doing so may silently accept malformed input.
 
-## 3. Ví dụ Java 17+ hoàn chỉnh, chạy được
+## 3. Complete, Runnable Java 17+ Example
 
-Tạo tệp `DefaultPolicyDemo.java` với nội dung sau (cũng tương thích cú pháp `switch` expression của Java 14):
+Create the file `DefaultPolicyDemo.java` with the following content (also compatible with Java 14 `switch` expression syntax):
 
 ```java
 public class DefaultPolicyDemo {
     enum Priority { LOW, MEDIUM, HIGH }
 
-    // Miền enum đã bao phủ hết: không cần default.
+    // Enum domain fully covered: no default needed.
     static String priorityLabel(Priority priority) {
         return switch (priority) {
             case LOW -> "low";
@@ -69,7 +69,7 @@ public class DefaultPolicyDemo {
         };
     }
 
-    // Dữ liệu chỉ phục vụ hiển thị: fallback trung tính được cho phép.
+    // Display-only data: neutral fallback is acceptable.
     static String statusColor(String status) {
         if (status == null) return "gray";
         return switch (status) {
@@ -79,7 +79,7 @@ public class DefaultPolicyDemo {
         };
     }
 
-    // Lệnh có tác động: từ chối mã chưa được cho phép.
+    // Actionable command: reject unrecognized codes.
     static String commandRoute(String command) {
         if (command == null) {
             throw new IllegalArgumentException("command is required");
@@ -107,14 +107,14 @@ public class DefaultPolicyDemo {
 }
 ```
 
-Biên dịch và chạy (JDK 17 trở lên):
+Compile and run (JDK 17 or newer):
 
 ```bash
 javac -encoding UTF-8 DefaultPolicyDemo.java
 java DefaultPolicyDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 high
@@ -124,21 +124,21 @@ gray
 Unsupported command: REFUND
 ```
 
-Ba lựa chọn trong cùng chương trình có chủ ý khác nhau: `Priority` là miền đóng cần xử lý tường minh; màu hiển thị có fallback an toàn; tuyến lệnh từ chối giá trị lạ. Không có một chính sách `default` phù hợp cho tất cả trường hợp.
+The three choices in the same program are intentionally different: `Priority` is a closed domain requiring explicit handling; display color has a safe fallback; command routing rejects unknown values. There is no single `default` policy suitable for all situations.
 
-## 4. `enum`: vì sao đôi khi nên bỏ `default`?
+## 4. `enum`: Why Should `default` Sometimes Be Omitted?
 
-Trong `priorityLabel`, `LOW`, `MEDIUM`, `HIGH` bao phủ toàn bộ `Priority`, nên trình biên dịch chấp nhận không có `default`. Giả sử sau này thêm `URGENT` vào `Priority` rồi **biên dịch lại** phương thức `priorityLabel`: switch thiếu xử lý `URGENT` và sẽ có lỗi biên dịch, giúp phát hiện công việc cần cập nhật.
+In `priorityLabel`, `LOW`, `MEDIUM`, and `HIGH` cover all of `Priority`, so the compiler accepts it without `default`. Suppose `URGENT` is later added to `Priority` and `priorityLabel` is **recompiled**: the switch lacks handling for `URGENT` and fails to compile, immediately highlighting the update needed.
 
-Nếu viết `default -> "unknown"` từ đầu, lỗi này bị che đi và `URGENT` có thể lặng lẽ nhận nhãn sai. Nếu yêu cầu nghiệp vụ là mọi hằng enum phải được đối xử riêng, hãy ưu tiên sự kiểm tra này.
+If `default -> "unknown"` had been written from the start, this omission would be hidden and `URGENT` could silently receive the wrong label. When business requirements state that every enum constant must be handled individually, prefer this compiler check.
 
-Lưu ý: khi các module được biên dịch riêng, mã switch đã biên dịch có thể gặp lỗi ở **thời gian chạy** nếu enum thay đổi mà module tiêu thụ chưa được biên dịch lại. Đừng dựa vào nhánh tổng hợp của trình biên dịch như chính sách xử lý phiên bản; cần đồng bộ và kiểm thử khi thay đổi enum.
+Note: when modules are compiled separately, previously compiled switch code can fail at **runtime** if an enum changes and the consuming module has not been recompiled. Do not rely on compiler-synthesized branches as a versioning strategy; synchronize and test whenever modifying an enum.
 
-Ngược lại, nếu `enum` có chủ ý quy định “mọi giá trị khác thuộc nhóm OTHER” thì `default` rõ ràng vẫn phù hợp. Điều quyết định là **hợp đồng nghiệp vụ**, không phải thói quen luôn thêm hoặc luôn bỏ `default`.
+Conversely, if an `enum` intentionally defines "all other values belong to OTHER," then an explicit `default` remains appropriate. The deciding factor is the **business contract**, not a habit of always adding or always omitting `default`.
 
-## 5. `default` trả giá trị qua `yield` hay ném ngoại lệ
+## 5. `default` Returning via `yield` or Throwing an Exception
 
-Khi nhánh có nhiều câu lệnh nhưng vẫn trả một giá trị, dùng `yield` trong khối `-> { ... }`. Đoạn sau là **phương thức minh họa** có thể đặt bên trong một class:
+When a branch contains multiple statements yet still returns a value, use `yield` inside a `-> { ... }` block. The following is an **illustrative method** that can be placed inside a class:
 
 ```java
 static String externalState(String status) {
@@ -153,45 +153,45 @@ static String externalState(String status) {
 }
 ```
 
-Khi lựa chọn đúng là từ chối, dùng `default -> throw new ...`; không đặt `yield` sau `throw` và không dùng `break value` để trả kết quả của switch expression. Cách `case ... ->` có lợi vì không thể vô tình rơi sang case tiếp theo.
+When rejection is the right choice, use `default -> throw new ...`; do not place `yield` after `throw` and do not use `break value` to return a switch expression result. The `case ... ->` style has the advantage of preventing accidental fall-through to the next case.
 
-## 6. Các trường hợp dễ hiểu sai
+## 6. Commonly Misunderstood Cases
 
-**`null` không phải trường hợp mà `default` tự động bắt.** Với `switch` expression theo cú pháp Java 14/JDK 17, truyền `null` làm selector kiểu tham chiếu như `String` hoặc `enum` dẫn tới `NullPointerException` trước khi có một nhánh `default` áp dụng. Hãy quyết định rõ: từ chối bằng `Objects.requireNonNull`/kiểm tra `if`, hoặc xử lý riêng `null` nếu miền dữ liệu cho phép. Từ Java 21, `case null` có thể dùng với các dạng `switch` hỗ trợ tương ứng, nhưng cú pháp này **không chạy ở Java 14 hoặc 17**.
+**`null` is not automatically caught by `default`.** In Java 14/JDK 17 `switch` expression syntax, passing `null` as a reference-type selector such as `String` or an `enum` causes `NullPointerException` before any `default` branch applies. Decide explicitly: reject with `Objects.requireNonNull` / an `if` check, or handle `null` separately if the data domain allows it. Since Java 21, `case null` can be used in supported `switch` forms, but that syntax **does not run on Java 14 or 17**.
 
-**`default` không bắt ngoại lệ của case khác.** Nếu một nhánh gọi hàm và hàm đó ném lỗi, `default` không được chạy như `catch`. Phần xử lý ngoại lệ thuộc cơ chế `try`/`catch` và chính sách lỗi của ứng dụng.
+**`default` does not catch exceptions from other cases.** If a branch calls a method and that method throws an error, `default` does not act like a `catch` block. Exception handling belongs to `try`/`catch` and the application's error policy.
 
-**Đầy đủ về cú pháp khác với hợp lệ về nghiệp vụ.** Có `default` giúp `switch` expression đầy đủ theo luật biên dịch, nhưng một `default -> "SUCCESS"` cho mã giao dịch lạ vẫn là lỗi logic nghiêm trọng.
+**Syntactic exhaustiveness differs from business validity.** Having `default` makes a `switch` expression exhaustive under compiler rules, yet `default -> "SUCCESS"` for an unrecognized transaction code is still a serious logic bug.
 
-**Chọn exception đúng ngữ cảnh.** `IllegalArgumentException` thường hợp lý với tham số đầu vào không hợp lệ; `IllegalStateException` phù hợp khi nội bộ vi phạm trạng thái mong đợi. Với ứng dụng có kiểu kết quả lỗi miền riêng, sử dụng kiểu đó theo hợp đồng API.
+**Choose the right exception for the context.** `IllegalArgumentException` is generally appropriate for invalid input parameters; `IllegalStateException` fits internal violations of expected state. In applications with custom domain error result types, use those types per the API contract.
 
-**Tránh nhầm với `switch` statement.** Với dạng `switch` statement truyền thống không dùng pattern, Java vẫn cho phép bỏ `default` và có thể bỏ qua đầu vào không khớp. `switch` expression thì phải exhaustive. Những dạng `switch` statement có pattern của các Java mới hơn còn có luật exhaustive riêng; không suy rộng luật statement truyền thống cho mọi cú pháp mới.
+**Avoid confusing with a `switch` statement.** In a traditional non-pattern `switch` statement, Java allows omitting `default` and silently skipping unmatched inputs. A `switch` expression must be exhaustive. Pattern-based `switch` statements in newer Java versions have their own exhaustiveness rules; do not extrapolate traditional statement rules to all new syntax.
 
-## 7. Kịch bản kiểm thử tối thiểu
+## 7. Minimal Test Scenarios
 
-| Đầu vào / thay đổi | Kết quả mong đợi |
+| Input / change | Expected outcome |
 |---|---|
 | `commandRoute("CREATE")` | `"/create"` |
-| `commandRoute("REFUND")` | `IllegalArgumentException`, có thông tin mã không hỗ trợ |
-| `commandRoute(null)` | Lỗi đầu vào với thông điệp `command is required`, không phụ thuộc NPE ngẫu nhiên |
+| `commandRoute("REFUND")` | `IllegalArgumentException`, indicating the unsupported code |
+| `commandRoute(null)` | Input error with message `command is required`, not relying on an accidental NPE |
 | `statusColor("READY")` | `"green"` |
-| `statusColor("UNRECOGNIZED")` và `statusColor(null)` | `"gray"` vì **chính sách hiển thị** cho phép fallback |
-| Thêm `URGENT` vào enum `Priority`, rồi biên dịch lại | Trình biên dịch buộc cập nhật `priorityLabel` nếu chưa xử lý hằng mới |
-| Thay đổi format/hoa-thường của mã từ hệ thống ngoài | Test đúng hợp đồng chuẩn hóa, không âm thầm quy đổi sai |
+| `statusColor("UNRECOGNIZED")` and `statusColor(null)` | `"gray"` because the **display policy** permits fallback |
+| Add `URGENT` to enum `Priority`, then recompile | Compiler requires updating `priorityLabel` if the new constant is unhandled |
+| Change format/casing of codes from an external system | Tests enforce the normalization contract rather than silently misconverting |
 
-Khi kiểm thử API thực tế, bổ sung kiểm tra phản hồi lỗi cho client, ghi nhận giá trị lạ, không cấp quyền trái phép và không thực hiện tác vụ có tác động ngoài ý muốn.
+When testing real APIs, also verify client error responses, telemetry/logging of unknown values, no unauthorized privilege grants, and no unintended side-effect operations.
 
-## 8. Checklist khi viết `default`
+## 8. Checklist When Writing `default`
 
-- Giá trị mới thực sự là **không được hỗ trợ**, **sai trạng thái**, hay **có thể hiển thị theo fallback**?
-- Nếu là lệnh hoặc phân quyền, nhánh chưa biết có **từ chối** một cách an toàn không?
-- `null` được xử lý theo hợp đồng đầu vào chưa?
-- Nếu là `enum` phải xử lý mọi hằng riêng, có nên bỏ `default` để nhận lỗi biên dịch khi enum mở rộng?
-- Đã thử giá trị hợp lệ, giá trị lạ, `null` và việc thêm giá trị enum hay chưa?
-- Có đang dùng giá trị mặc định khiến lỗi biến thành dữ liệu thành công giả không?
+- Is a new value truly **unsupported**, an **invalid state**, or **displayable via fallback**?
+- For commands or authorization, does the unknown branch **fail closed / reject safely**?
+- Is `null` handled according to the input contract?
+- For an `enum` where every constant requires dedicated handling, should `default` be omitted so the compiler flags enum extensions?
+- Have valid values, unknown values, `null`, and adding a new enum value all been tested?
+- Is any default value turning an error into fake success data?
 
-## Tài liệu chính thức
+## Official References
 
 - Oracle, *Switch Expressions* (Java 14): https://docs.oracle.com/en/java/javase/14/language/switch-expressions.html
 - Dev.java, *Branching with Switch Expressions*: https://dev.java/learn/branching-with-switch-expressions/
-- Java Language Specification, các quy tắc switch và exhaustive trong Java hiện đại: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html
+- Java Language Specification, switch and exhaustiveness rules in modern Java: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html

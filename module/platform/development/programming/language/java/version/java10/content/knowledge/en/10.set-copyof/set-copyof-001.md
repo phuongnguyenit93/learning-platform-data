@@ -1,52 +1,52 @@
-# Chữ ký generic và nguồn `Collection` của `Set.copyOf` trong Java
+# Generic Signature and `Collection` Source of `Set.copyOf` in Java
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`Set.copyOf` được bổ sung từ **Java 10** và vẫn là một API chuẩn của Java hiện đại. Phương thức này tạo một `Set` **không cho sửa** từ các phần tử của một `Collection` hiện có. Điểm cần hiểu sâu là chữ ký generic `Collection<? extends E>`: nó quyết định loại nguồn có thể truyền vào, cách suy luận kiểu `E`, và kiểu `Set<E>` nhận về.
+`Set.copyOf` was added in **Java 10** and remains a standard API in modern Java. This method creates an **unmodifiable** `Set` from the elements of an existing `Collection`. What requires deep understanding is its generic signature `Collection<? extends E>`: it determines the kinds of sources that can be passed in, how type `E` is inferred, and the `Set<E>` type returned.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc chính xác chữ ký `static <E> Set<E> copyOf(Collection<? extends E> coll)`.
-- Phân biệt **`Collection`**, **`Iterable`**, **`Iterator`**, `Map`, mảng và `Stream` khi truyền nguồn cho `copyOf`.
-- Giải thích wildcard `? extends E`, tính bất biến của generic và cách mở rộng kiểu từ `Integer` lên `Number`.
-- Dùng khai báo tường minh, `var` hoặc type witness `Set.<Number>copyOf(...)` đúng mục đích.
-- Hiểu cách xử lý phần tử trùng, `null`, snapshot, thứ tự duyệt và phần tử mutable.
+- Read the signature `static <E> Set<E> copyOf(Collection<? extends E> coll)` accurately.
+- Distinguish **`Collection`**, **`Iterable`**, **`Iterator`**, `Map`, arrays, and `Stream` when passing a source to `copyOf`.
+- Explain the `? extends E` wildcard, generic invariance, and widening a type from `Integer` to `Number`.
+- Use explicit declarations, `var`, or a type witness `Set.<Number>copyOf(...)` appropriately.
+- Understand how duplicate elements, `null`, snapshots, iteration order, and mutable elements are handled.
 
-Các ví dụ dùng cú pháp Java 17+, không dùng API đã lỗi thời.
+The examples use Java 17+ syntax and do not use deprecated APIs.
 
-## 1. Đọc từng phần của chữ ký
+## 1. Reading Each Part of the Signature
 
-Chữ ký trong `java.util.Set`:
+Signature in `java.util.Set`:
 
 ~~~java
 static <E> Set<E> copyOf(Collection<? extends E> coll)
 ~~~
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `static` | Gọi trực tiếp trên interface `Set`: `Set.copyOf(source)` |
-| `<E>` trước `Set<E>` | **Khai báo tham số kiểu của phương thức**; `E` được suy luận hoặc chỉ định tại lời gọi |
-| `Set<E>` | Kiểu trả về: tập hợp có kiểu phần tử `E` |
-| `Collection<? extends E>` | Nguồn là một `Collection` mà mỗi phần tử có kiểu phù hợp với `E` hoặc kiểu con của `E` |
-| `coll` | Đối số là nguồn phần tử; phải khác `null` và không chứa phần tử `null` |
+| `static` | Called directly on the `Set` interface: `Set.copyOf(source)` |
+| `<E>` before `Set<E>` | **Method type parameter declaration**; `E` is inferred or explicitly specified at the call site |
+| `Set<E>` | Return type: a set with element type `E` |
+| `Collection<? extends E>` | The source is a `Collection` whose elements each have a type compatible with `E` or a subtype of `E` |
+| `coll` | The argument supplying elements; must be non-`null` and must not contain `null` elements |
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> names = List.of("An", "Binh", "An");
 Set<String> uniqueNames = Set.copyOf(names);
 ~~~
 
-- `List<String>` triển khai `Collection<String>` nên là nguồn hợp lệ.
-- Trình biên dịch suy luận `E = String`.
-- Kết quả có kiểu `Set<String>`, chỉ chứa mỗi giá trị duy nhất một lần; ở đây `uniqueNames.size()` là **2**.
-- `Set.copyOf` không giữ một con trỏ tới `List` để phản ánh các lần thêm/xóa về sau.
+- `List<String>` implements `Collection<String>`, so it is a valid source.
+- The compiler infers `E = String`.
+- The result has type `Set<String>` and contains each distinct value only once; here `uniqueNames.size()` is **2**.
+- `Set.copyOf` does not keep a pointer to the `List` to reflect subsequent additions or removals.
 
-`copyOf` không phải phương thức thành viên của đối tượng `List`, cũng không yêu cầu nguồn phải có sẵn kiểu `Set`: bạn gọi `Set.copyOf(collection)` để nhận **một Set từ bất kỳ nguồn Collection tương thích nào**.
+`copyOf` is not a member method on a `List` object, nor does it require the source to already be a `Set`: you call `Set.copyOf(collection)` to obtain **a Set from any compatible Collection source**.
 
-## 2. Vì sao tham số là `Collection<? extends E>`?
+## 2. Why Is the Parameter `Collection<? extends E>`?
 
-Đây là kiểu tham số có **upper-bounded wildcard**. Nếu chọn `E = Number`, tham số `Collection<? extends Number>` chấp nhận nguồn chứa `Number` hoặc các lớp con như `Integer`, `Double`.
+This is a parameter type with an **upper-bounded wildcard**. If `E = Number` is chosen, the parameter `Collection<? extends Number>` accepts a source containing `Number` or subclasses such as `Integer` and `Double`.
 
 ~~~java
 List<Integer> integers = List.of(1, 2, 3);
@@ -55,62 +55,62 @@ Set<Integer> integersOnly = Set.copyOf(integers);
 Set<Number> numbers = Set.copyOf(integers);
 ~~~
 
-Dòng thứ hai dùng **kiểu đích `Set<Number>`** để suy luận `E = Number`. Lời gọi hợp lệ vì nguồn `List<Integer>` phù hợp với `Collection<? extends Number>`.
+The second line uses the **target type `Set<Number>`** to infer `E = Number`. The call is valid because the source `List<Integer>` matches `Collection<? extends Number>`.
 
-Nếu chữ ký yêu cầu đúng `Collection<E>` mà không dùng wildcard, với `E = Number` thì `Collection<Integer>` sẽ không phù hợp, vì Java generics **bất biến (invariant)**:
+If the signature required exact `Collection<E>` without a wildcard, then with `E = Number`, `Collection<Integer>` would not match, because Java generics are **invariant**:
 
 ~~~java
 List<Integer> integers = List.of(1, 2);
 
-// List<Number> wrong = integers; // Lỗi biên dịch
+// List<Number> wrong = integers; // Compile-time error
 ~~~
 
-`Integer` là lớp con của `Number`, nhưng `List<Integer>` không phải kiểu con của `List<Number>`. Wildcard `? extends E` cho phép phương thức **đọc phần tử dưới góc nhìn kiểu `E`** mà không đòi hỏi collection nguồn phải có đúng cùng tham số kiểu.
+`Integer` is a subtype of `Number`, but `List<Integer>` is not a subtype of `List<Number>`. The wildcard `? extends E` allows the method to **read elements from the perspective of type `E`** without requiring the source collection to have the exact same type argument.
 
-Đây là trường hợp của nguyên tắc **Producer Extends**: nguồn `coll` cung cấp phần tử cho `copyOf`, vì vậy `? extends E` phù hợp. Điều này không có nghĩa bạn được phép tùy ý thêm `Number` vào `List<Integer>`.
+This is an instance of the **Producer Extends** principle: the source `coll` supplies elements to `copyOf`, so `? extends E` is appropriate. This does not mean you are allowed to arbitrarily add `Number` instances into `List<Integer>`.
 
-## 3. Loại nguồn `Collection` nào được chấp nhận?
+## 3. Which `Collection` Sources Are Accepted?
 
-`Collection<E>` là interface cha của nhiều loại collection trong Java Collections Framework. `Set.copyOf` nhận một đối số có kiểu tương thích với `Collection<? extends E>`, trong đó có các trường hợp sau:
+`Collection<E>` is the superinterface of many collection types in the Java Collections Framework. `Set.copyOf` accepts an argument whose type is compatible with `Collection<? extends E>`, including the following cases:
 
-| Loại nguồn | Ví dụ | Hợp lệ? | Ghi chú |
+| Source Type | Example | Valid? | Notes |
 | --- | --- | --- | --- |
-| `List<String>` | `Set.copyOf(List.of("A", "B"))` | Có | Loại phần tử trùng |
-| `ArrayList<Integer>` | `Set.copyOf(arrayList)` | Có | Kế thừa giao diện `Collection` qua `List` |
-| `HashSet<String>` | `Set.copyOf(hashSet)` | Có | Nguồn đã có phần tử duy nhất |
-| `LinkedHashSet<String>` | `Set.copyOf(linkedSet)` | Có | Kết quả **không bảo đảm giữ thứ tự duyệt** của nguồn |
-| `Queue<String>` | `Set.copyOf(queue)` | Có | `Queue` kế thừa `Collection` |
-| `ArrayDeque<String>` | `Set.copyOf(deque)` | Có | Deque là một Collection |
-| `Collection<String>` | `Set.copyOf(collection)` | Có | Không cần biết implementation cụ thể |
-| `Iterable<String>` (chỉ biết là Iterable) | `Set.copyOf(iterable)` | Không biên dịch trực tiếp | `Iterable` không nhất thiết là `Collection` |
-| `Iterator<String>` | `Set.copyOf(iterator)` | Không biên dịch trực tiếp | `Iterator` không phải `Collection` |
-| `String[]` | `Set.copyOf(array)` | Không biên dịch trực tiếp | Mảng không triển khai `Collection` |
-| `Stream<String>` | `Set.copyOf(stream)` | Không biên dịch trực tiếp | `Stream` không phải `Collection` |
-| `Map<K,V>` | `Set.copyOf(map)` | Không biên dịch trực tiếp | `Map` không kế thừa `Collection` |
+| `List<String>` | `Set.copyOf(List.of("A", "B"))` | Yes | Removes duplicate elements |
+| `ArrayList<Integer>` | `Set.copyOf(arrayList)` | Yes | Inherits the `Collection` interface via `List` |
+| `HashSet<String>` | `Set.copyOf(hashSet)` | Yes | Source already has unique elements |
+| `LinkedHashSet<String>` | `Set.copyOf(linkedSet)` | Yes | Result **does not guarantee preserving the source's iteration order** |
+| `Queue<String>` | `Set.copyOf(queue)` | Yes | `Queue` extends `Collection` |
+| `ArrayDeque<String>` | `Set.copyOf(deque)` | Yes | A Deque is a Collection |
+| `Collection<String>` | `Set.copyOf(collection)` | Yes | No need to know the concrete implementation |
+| `Iterable<String>` (known only as Iterable) | `Set.copyOf(iterable)` | Does not compile directly | `Iterable` is not necessarily a `Collection` |
+| `Iterator<String>` | `Set.copyOf(iterator)` | Does not compile directly | `Iterator` is not a `Collection` |
+| `String[]` | `Set.copyOf(array)` | Does not compile directly | Arrays do not implement `Collection` |
+| `Stream<String>` | `Set.copyOf(stream)` | Does not compile directly | `Stream` is not a `Collection` |
+| `Map<K,V>` | `Set.copyOf(map)` | Does not compile directly | `Map` does not extend `Collection` |
 
-**Lưu ý kiểu khai báo:** nếu một đối tượng ở runtime là `ArrayList<String>` nhưng biến được khai báo là `Iterable<String>`, lời gọi `Set.copyOf(variable)` vẫn không biên dịch chỉ dựa vào thông tin `Iterable`. Trình biên dịch kiểm tra **kiểu tĩnh** của đối số.
+**Note on declared type:** if an object is an `ArrayList<String>` at runtime but the variable is declared as `Iterable<String>`, calling `Set.copyOf(variable)` still will not compile based solely on `Iterable`. The compiler checks the **static type** of the argument.
 
-### Chuyển nguồn khác về một `Collection` hợp lệ
+### Converting Other Sources into a Valid `Collection`
 
-Với mảng đối tượng:
+For an object array:
 
 ~~~java
 String[] names = {"An", "Binh", "An"};
 var uniqueNames = Set.copyOf(Arrays.asList(names)); // Set<String>
 ~~~
 
-`Arrays.asList(names)` tạo một `List<String>`, nên truyền được cho `Set.copyOf`.
+`Arrays.asList(names)` creates a `List<String>`, so it can be passed to `Set.copyOf`.
 
-Với `Stream<String>` trên Java 17+:
+For a `Stream<String>` on Java 17+:
 
 ~~~java
 Stream<String> stream = Stream.of("A", "B", "A");
 var unique = Set.copyOf(stream.toList()); // Set<String>
 ~~~
 
-`Stream.toList()` trả về `List<String>`. Một `Stream` thường chỉ dùng cho một pipeline; nếu đã tiêu thụ stream thì không thể tái sử dụng nó tùy ý.
+`Stream.toList()` returns a `List<String>`. A `Stream` is typically used for a single pipeline; once consumed, it cannot be reused arbitrarily.
 
-Với `Map<String, Integer>`:
+For a `Map<String, Integer>`:
 
 ~~~java
 Map<String, Integer> scores = Map.of("An", 8, "Binh", 9);
@@ -120,9 +120,9 @@ var points = Set.copyOf(scores.values());  // Set<Integer>
 var entries = Set.copyOf(scores.entrySet()); // Set<Map.Entry<String, Integer>>
 ~~~
 
-`Map` không tự là `Collection`, nhưng các view `keySet()`, `values()`, `entrySet()` đều là những collection có kiểu phần tử phù hợp. `Set.copyOf` tạo kết quả không cho sửa từ **nội dung của view tại lúc gọi**, thay vì giữ một view theo dõi các thay đổi map nguồn.
+`Map` itself is not a `Collection`, but its `keySet()`, `values()`, and `entrySet()` views are all collections with suitable element types. `Set.copyOf` creates an unmodifiable result from **the contents of the view at the time of the call**, rather than keeping a view that tracks changes to the source map.
 
-Đối với mảng nguyên thủy `int[]`, không dùng `Arrays.asList(intArray)` để kỳ vọng nhận `List<Integer>`: nó coi toàn bộ mảng `int[]` là một phần tử. Có thể chuyển thành các đối tượng wrapper trước:
+For a primitive array `int[]`, do not use `Arrays.asList(intArray)` expecting a `List<Integer>`: it treats the entire `int[]` array as a single element. Convert to wrapper objects first:
 
 ~~~java
 int[] numbers = {1, 2, 2, 3};
@@ -131,41 +131,41 @@ var uniqueNumbers = Set.copyOf(
 ); // Set<Integer>
 ~~~
 
-## 4. Suy luận `E`: kiểu đích, `var` và type witness
+## 4. Inferring `E`: Target Type, `var`, and Type Witness
 
-**Trường hợp 1 — suy luận từ kiểu generic của nguồn:**
+**Case 1 — Inferring from the source's generic type:**
 
 ~~~java
 List<Integer> source = List.of(1, 2, 2);
 var result = Set.copyOf(source); // Set<Integer>
 ~~~
 
-Vì `source` biểu lộ phần tử `Integer`, trình biên dịch có đủ thông tin để suy luận `E = Integer`. `var` nhận kiểu của biểu thức khởi tạo, không làm biến đổi Set thành raw type hay một kiểu động.
+Because `source` exposes `Integer` elements, the compiler has enough information to infer `E = Integer`. `var` takes the type of the initializer expression; it does not turn the Set into a raw type or a dynamic type.
 
-**Trường hợp 2 — mong muốn kiểu kết quả rộng hơn:**
+**Case 2 — Wanting a wider result type:**
 
 ~~~java
 List<Integer> source = List.of(1, 2, 2);
 Set<Number> numbers = Set.copyOf(source);
 ~~~
 
-Kiểu đích `Set<Number>` giúp chọn `E = Number`; nguồn `List<Integer>` đáp ứng `Collection<? extends Number>`. Điều này không có nghĩa rằng `Set<Integer>` có thể được gán trực tiếp cho `Set<Number>`:
+The target type `Set<Number>` causes `E = Number` to be selected; the source `List<Integer>` satisfies `Collection<? extends Number>`. This does not mean that a `Set<Integer>` can be assigned directly to `Set<Number>`:
 
 ~~~java
 Set<Integer> integers = Set.copyOf(List.of(1, 2));
-// Set<Number> invalid = integers; // Lỗi biên dịch: generic invariant
+// Set<Number> invalid = integers; // Compile-time error: generic invariance
 ~~~
 
-**Trường hợp 3 — muốn giữ `var` nhưng chọn `E` rõ ràng:**
+**Case 3 — Keeping `var` while explicitly choosing `E`:**
 
 ~~~java
 List<Integer> source = List.of(1, 2);
 var widened = Set.<Number>copyOf(source); // Set<Number>
 ~~~
 
-Cú pháp `Set.<Number>copyOf(...)` là một **type witness** chỉ định đối số kiểu của phương thức generic. Dấu `<Number>` nằm **sau `Set.` và trước `copyOf`**, không nằm sau tên phương thức.
+The syntax `Set.<Number>copyOf(...)` is a **type witness** specifying the type argument of the generic method. The `<Number>` sits **after `Set.` and before `copyOf`**, not after the method name.
 
-**Trường hợp 4 — nguồn chỉ biểu lộ kiểu quá rộng:**
+**Case 4 — Source exposes a type that is too broad:**
 
 ~~~java
 Collection<Object> source = List.of("A", "B");
@@ -173,22 +173,22 @@ var broad = Set.copyOf(source);           // Set<Object>
 Set<Object> stillBroad = Set.copyOf(source);
 ~~~
 
-Đừng giả định compiler quan sát giá trị cụ thể lúc chạy rồi tự suy ra `String`: kiểu tĩnh của `source` là `Collection<Object>`. Nếu muốn `Set<String>`, cần biểu diễn nguồn là collection có kiểu phần tử thích hợp hoặc thực hiện bước chuyển đổi/kiểm tra kiểu được thiết kế rõ ràng.
+Do not assume the compiler inspects concrete runtime values and automatically infers `String`: the static type of `source` is `Collection<Object>`. If you want `Set<String>`, represent the source as a collection with the appropriate element type or perform an explicitly designed conversion/type-checking step.
 
-**Trường hợp 5 — cần kiểu rộng hơn nhưng không có type witness:**
+**Case 5 — Needing a wider type without a type witness:**
 
 ~~~java
 Collection<? extends Number> numbers = List.of(1, 2, 3);
 Set<Number> copy = Set.copyOf(numbers);
 ~~~
 
-Wildcard cũng được phép xuất hiện ở biến nguồn. Dòng cuối hợp lệ vì mọi phần tử mà nguồn cung cấp đều tương thích với `Number`.
+Wildcards are also allowed on the source variable. The last line is valid because every element supplied by the source is compatible with `Number`.
 
-**Không thể** dùng kiểu nguyên thủy làm type argument như `Set<int>`; Java generics cần kiểu tham chiếu, nên dùng `Integer`, `Long`, v.v.
+You **cannot** use a primitive type as a type argument such as `Set<int>`; Java generics require reference types, so use `Integer`, `Long`, etc.
 
-## 5. Duplicate, `null` và thứ tự duyệt: kết quả phải hiểu đúng
+## 5. Duplicates, `null`, and Iteration Order: Understanding the Result Correctly
 
-### 5.1. Phần tử trùng bị loại bỏ
+### 5.1. Duplicate Elements Are Removed
 
 ~~~java
 var input = List.of("A", "A", "B");
@@ -196,38 +196,38 @@ var unique = Set.copyOf(input);
 System.out.println(unique.size()); // 2
 ~~~
 
-Nếu nguồn chứa các phần tử bằng nhau theo `equals`, `Set.copyOf` chỉ giữ **một đại diện tùy ý** trong số đó. Với hai đối tượng khác tham chiếu nhưng được xem là bằng nhau, không được dựa vào việc đại diện đầu tiên hay cuối cùng được chọn.
+If the source contains elements that are equal according to `equals`, `Set.copyOf` keeps only **an arbitrary representative** among them. With two distinct object references that are considered equal, do not rely on whether the first or last representative is chosen.
 
-Đây là khác biệt quan trọng với `Set.of`:
-
-~~~java
-// Set.of("A", "A"); // Ném IllegalArgumentException
-Set<String> unique = Set.copyOf(List.of("A", "A")); // Hợp lệ, size = 1
-~~~
-
-### 5.2. Không chấp nhận nguồn hoặc phần tử `null`
+This is an important difference from `Set.of`:
 
 ~~~java
-// Set.copyOf(null); // Ném NullPointerException
-// Set.copyOf(Arrays.asList("A", null)); // Ném NullPointerException
+// Set.of("A", "A"); // Throws IllegalArgumentException
+Set<String> unique = Set.copyOf(List.of("A", "A")); // Valid, size = 1
 ~~~
 
-Nguồn `ArrayList` có thể chứa `null`, nhưng `Set.copyOf` vẫn phải từ chối. Hãy kiểm tra/làm sạch đầu vào theo quy tắc nghiệp vụ; **không dùng `copyOf` để tự động bỏ qua null**.
+### 5.2. Neither a `null` Source Nor `null` Elements Are Accepted
 
-### 5.3. Không có thứ tự duyệt được cam kết
+~~~java
+// Set.copyOf(null); // Throws NullPointerException
+// Set.copyOf(Arrays.asList("A", null)); // Throws NullPointerException
+~~~
 
-Ngay cả khi nguồn là `LinkedHashSet` hoặc `ArrayDeque` có thứ tự duyệt xác định, `Set.copyOf` không hứa giữ thứ tự ấy:
+An `ArrayList` source can contain `null`, yet `Set.copyOf` must still reject it. Validate or sanitize input according to business rules; **do not rely on `copyOf` to drop nulls automatically**.
+
+### 5.3. No Guaranteed Iteration Order
+
+Even when the source is a `LinkedHashSet` or `ArrayDeque` with a deterministic iteration order, `Set.copyOf` does not promise to preserve that order:
 
 ~~~java
 var ordered = new LinkedHashSet<>(List.of("B", "A", "C"));
-var result = Set.copyOf(ordered); // Không hứa duyệt theo "B", "A", "C"
+var result = Set.copyOf(ordered); // Does not promise iteration in "B", "A", "C" order
 ~~~
 
-Tránh viết test so sánh `result.toString()` với một thứ tự cố định. Kiểm tra `size()`, `contains()`, `equals()`, hoặc sắp xếp kết quả khi cần hiển thị theo thứ tự nghiệp vụ.
+Avoid writing tests that compare `result.toString()` against a fixed order. Check `size()`, `contains()`, `equals()`, or sort the result when displaying in a business-defined order.
 
-## 6. Chương trình Java 17+ hoàn chỉnh
+## 6. Complete Java 17+ Program
 
-Lưu toàn bộ mã sau vào file **SetCopyOfGenericDemo.java**:
+Save the following code in **SetCopyOfGenericDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -292,14 +292,14 @@ public class SetCopyOfGenericDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac SetCopyOfGenericDemo.java
 java SetCopyOfGenericDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 distinct count: 3
@@ -315,20 +315,20 @@ copyOf duplicates: 1
 of duplicate: IllegalArgumentException
 ~~~
 
-Giải thích kết quả:
+Output explanation:
 
-1. `integers` chứa bốn phần tử nhưng chỉ có ba giá trị duy nhất `1, 2, 3`. `inferred` có kiểu `Set<Integer>` và kích thước 3.
-2. Cả `Set<Number> widened` và `Set.<Number>copyOf(integers)` đều hợp lệ nhờ `? extends Number`; cả hai có ba giá trị duy nhất.
-3. `queue` được khai báo là `Collection<String>`, dù đối tượng là `ArrayDeque<String>`. Chữ ký `copyOf` chấp nhận nó; ba giá trị đầu vào chỉ còn hai giá trị duy nhất.
-4. Thêm `"C"` vào `source` sau khi tạo `snapshot` không thay đổi nội dung `snapshot`.
-5. `null` bị từ chối bằng `NullPointerException`, còn thao tác `add` lên kết quả bị từ chối bằng `UnsupportedOperationException`.
-6. `Set.copyOf` loại trùng, trong khi `Set.of` từ chối đối số trùng bằng `IllegalArgumentException`.
+1. `integers` contains four elements, but only three distinct values `1, 2, 3`. `inferred` has type `Set<Integer>` and size 3.
+2. Both `Set<Number> widened` and `Set.<Number>copyOf(integers)` are valid thanks to `? extends Number`; both have three distinct values.
+3. `queue` is declared as `Collection<String>`, even though the object is an `ArrayDeque<String>`. The `copyOf` signature accepts it; the three input values leave only two distinct values.
+4. Adding `"C"` to `source` after creating `snapshot` does not change the contents of `snapshot`.
+5. `null` is rejected with `NullPointerException`, and calling `add` on the result is rejected with `UnsupportedOperationException`.
+6. `Set.copyOf` removes duplicates, whereas `Set.of` rejects duplicate arguments with `IllegalArgumentException`.
 
-Chương trình chỉ in kích thước và truy vấn `contains`, không in thứ tự duyệt nên kết quả ổn định, không phụ thuộc vào cách triển khai nội bộ của Set.
+The program only prints sizes and `contains` queries rather than iteration order, so the output is stable and independent of the Set's internal implementation.
 
-## 7. Snapshot của Set và tính bất biến của phần tử
+## 7. Set Snapshot and Element Immutability
 
-`Set.copyOf` trả về kết quả **không cho sửa**. Sau khi copy, thay đổi cấu trúc collection nguồn sẽ không được phản ánh vào Set kết quả:
+`Set.copyOf` returns an **unmodifiable** result. After copying, structural changes to the source collection are not reflected in the resulting Set:
 
 ~~~java
 var original = new ArrayList<>(List.of("A", "B"));
@@ -338,43 +338,43 @@ original.add("C");
 System.out.println(unique.contains("C")); // false
 ~~~
 
-Tuy nhiên, `copyOf` **không sao chép sâu** các đối tượng phần tử. Nếu phần tử là một đối tượng mutable, những tham chiếu ngoài vẫn có thể thay đổi trạng thái của nó. Với phần tử dùng trong Set, điều này còn đặc biệt nguy hiểm: nếu sửa các thuộc tính quyết định `equals` hoặc `hashCode`, hành vi của Set có thể không còn được bảo đảm theo hợp đồng Java.
+However, `copyOf` **does not deep-copy** element objects. If an element is a mutable object, external references can still mutate its state. For elements used in a Set, this is especially dangerous: modifying fields that determine `equals` or `hashCode` can leave the Set's behavior no longer guaranteed under the Java contract.
 
-Vì vậy, nếu muốn an toàn khi truyền dữ liệu qua ranh giới API, hãy ưu tiên các phần tử được thiết kế bất biến như `String`, wrapper số hoặc các value object bất biến.
+Therefore, for safety when passing data across API boundaries, prefer elements designed to be immutable such as `String`, numeric wrappers, or immutable value objects.
 
-**Một điểm nữa:** `copyOf` không bảo đảm luôn cấp phát instance mới. Nếu nguồn đã là unmodifiable Set phù hợp, implementation có thể tái sử dụng instance. Không dùng `==` để kiểm tra copy thành công; hãy dựa vào nội dung, tính không cho sửa và hợp đồng của API.
+**One more point:** `copyOf` does not guarantee allocating a new instance every time. If the source is already a suitable unmodifiable Set, the implementation may reuse the instance. Do not use `==` to test whether a copy succeeded; rely on contents, unmodifiability, and the API contract.
 
-## 8. Các lỗi thường gặp khi đọc chữ ký generic
+## 8. Common Mistakes When Reading the Generic Signature
 
-| Lỗi hoặc hiểu nhầm | Vì sao không đúng | Cách viết đúng |
+| Mistake or Misconception | Why It Is Wrong | Correct Way |
 | --- | --- | --- |
-| `Set.copyOf(array)` với `String[]` | Mảng không phải `Collection` | `Set.copyOf(Arrays.asList(array))` |
-| `Set.copyOf(stream)` | `Stream` không phải `Collection` | `Set.copyOf(stream.toList())` trên Java 17+ |
-| `Set.copyOf(map)` | `Map` không phải `Collection` | `Set.copyOf(map.keySet())`, `values()` hoặc `entrySet()` |
-| `Set.copyOf(iterable)` khi biến chỉ có kiểu `Iterable<T>` | `Iterable` không nhất thiết triển khai `Collection` | Tạo một `Collection<T>` thực sự từ phần tử nguồn |
-| `Set<Number> values = setOfIntegers;` | Generics bất biến | Chọn `E=Number` khi gọi `Set.copyOf` |
-| `var values = Set.copyOf(source)` và cho rằng luôn là `Set<Object>` | Kiểu phụ thuộc vào generic của nguồn | Xem kiểu phần tử của `source` |
-| `Set.<int>copyOf(source)` | Primitive không hợp lệ làm type argument | Dùng `Integer` |
-| Giả định `Set.copyOf` giữ thứ tự `List` | Set không bảo đảm thứ tự duyệt | Sắp xếp riêng nếu cần |
-| Giả định source có duplicate sẽ báo lỗi | `copyOf` chỉ giữ một đại diện tùy ý | Kiểm tra trùng trước nếu trùng là lỗi nghiệp vụ |
-| Giả định có thể truyền phần tử `null` | `copyOf` từ chối `null` | Kiểm tra dữ liệu đầu vào |
-| Giả định Set kết quả có thể `add` | Kết quả là unmodifiable | Dùng `new HashSet<>(source)` nếu cần Set mutable |
+| `Set.copyOf(array)` with `String[]` | Arrays are not a `Collection` | `Set.copyOf(Arrays.asList(array))` |
+| `Set.copyOf(stream)` | `Stream` is not a `Collection` | `Set.copyOf(stream.toList())` on Java 17+ |
+| `Set.copyOf(map)` | `Map` is not a `Collection` | `Set.copyOf(map.keySet())`, `values()`, or `entrySet()` |
+| `Set.copyOf(iterable)` when the variable only has type `Iterable<T>` | `Iterable` does not necessarily implement `Collection` | Create an actual `Collection<T>` from the source elements |
+| `Set<Number> values = setOfIntegers;` | Generics are invariant | Choose `E=Number` when calling `Set.copyOf` |
+| `var values = Set.copyOf(source)` and assuming it is always `Set<Object>` | The type depends on the source's generic type | Inspect the element type of `source` |
+| `Set.<int>copyOf(source)` | Primitives are invalid as type arguments | Use `Integer` |
+| Assuming `Set.copyOf` preserves `List` order | Set does not guarantee iteration order | Sort separately if needed |
+| Assuming a source with duplicates throws an error | `copyOf` keeps an arbitrary representative | Check for duplicates beforehand if duplicates are a business error |
+| Assuming `null` elements can be passed | `copyOf` rejects `null` | Validate input data |
+| Assuming the resulting Set supports `add` | The result is unmodifiable | Use `new HashSet<>(source)` if a mutable Set is needed |
 
-Đặc biệt, **đừng ép kiểu raw hoặc dùng unchecked cast** để vượt qua lỗi generic chỉ vì `copyOf` không nhận đối số đang có. Trước hết hãy xác nhận nguồn thực sự là `Collection` và các phần tử có kiểu tương thích; sau đó dùng kiểu đích rõ ràng hoặc type witness nếu cần.
+In particular, **do not cast to a raw type or use an unchecked cast** to bypass a generic error just because `copyOf` does not accept the argument you currently have. First confirm that the source is truly a `Collection` with compatible element types; then use an explicit target type or a type witness if needed.
 
-## 9. Chọn `Set.copyOf` hay cách khác?
+## 9. Choosing `Set.copyOf` or an Alternative?
 
-- **`Set.copyOf(collection)`**: đã có `Collection`, cần loại trùng và trả kết quả không cho sửa; không cần duy trì thứ tự duyệt.
-- **`Set.of(values...)`**: biết trực tiếp các phần tử tại nơi gọi; muốn factory báo lỗi khi các đối số trùng.
-- **`new HashSet<>(collection)`**: cần một Set có thể thay đổi tiếp, không phải unmodifiable.
-- **`new LinkedHashSet<>(collection)`**: cần Set có thể sửa và giữ thứ tự xuất hiện ban đầu của các phần tử duy nhất.
-- **`Collections.unmodifiableSet(existingSet)`**: cần một view không cho sửa trên một Set hiện có, có chủ đích theo dõi những thay đổi thông qua tham chiếu gốc.
+- **`Set.copyOf(collection)`**: you already have a `Collection`, need to deduplicate, and want an unmodifiable result without needing to preserve iteration order.
+- **`Set.of(values...)`**: you know the elements directly at the call site and want the factory to fail when arguments are duplicated.
+- **`new HashSet<>(collection)`**: you need a Set that can still be modified later, not an unmodifiable one.
+- **`new LinkedHashSet<>(collection)`**: you need a mutable Set that preserves the original encounter order of unique elements.
+- **`Collections.unmodifiableSet(existingSet)`**: you need an unmodifiable view over an existing Set that intentionally tracks changes made through the original reference.
 
-Nếu chỉ cần loại trùng rồi tiếp tục xử lý, chọn loại Set theo yêu cầu về sửa đổi và thứ tự. Nếu cần trao ra kết quả với cấu trúc không đổi, `Set.copyOf` là lựa chọn phù hợp, với lưu ý rằng phần tử mutable vẫn phải được kiểm soát.
+If you only need to deduplicate and continue processing, pick the Set type according to mutability and ordering requirements. If you need to hand out a result with an unchanging structure, `Set.copyOf` is the right choice, keeping in mind that mutable elements still need to be controlled.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-Dự đoán những dòng nào hợp lệ và kiểu của biến kết quả:
+Predict which lines are valid and the types of the resulting variables:
 
 ~~~java
 List<Integer> ints = List.of(1, 1, 2);
@@ -384,35 +384,35 @@ Set<Number> b = Set.copyOf(ints);
 var c = Set.<Number>copyOf(ints);
 
 Iterable<Integer> iterable = ints;
-// var d = Set.copyOf(iterable); // Có biên dịch không?
+// var d = Set.copyOf(iterable); // Does this compile?
 
 var e = Set.copyOf(Arrays.asList("A", "A", "B"));
-// Set.of("A", "A"); // Có ném lỗi không?
+// Set.of("A", "A"); // Does this throw an error?
 ~~~
 
-**Đáp án:**
+**Answers:**
 
-1. `a` có kiểu `Set<Integer>`, kích thước 2.
-2. `b` có kiểu `Set<Number>`, kích thước 2; `Integer` là kiểu con của `Number`.
-3. `c` có kiểu `Set<Number>`, kích thước 2; đây là type witness của generic method.
-4. `d` không biên dịch vì biến `iterable` chỉ có kiểu tĩnh `Iterable<Integer>`, không phù hợp với tham số `Collection<? extends E>`, dù đối tượng thực tế là một List.
-5. `e` có kiểu `Set<String>` và kích thước 2 vì `copyOf` loại trùng. `Set.of("A", "A")` ném `IllegalArgumentException`.
+1. `a` has type `Set<Integer>`, size 2.
+2. `b` has type `Set<Number>`, size 2; `Integer` is a subtype of `Number`.
+3. `c` has type `Set<Number>`, size 2; this uses a type witness on the generic method.
+4. `d` does not compile because the variable `iterable` only has static type `Iterable<Integer>`, which does not match the `Collection<? extends E>` parameter, even though the runtime object is a List.
+5. `e` has type `Set<String>` and size 2 because `copyOf` removes duplicates. `Set.of("A", "A")` throws `IllegalArgumentException`.
 
-Tự hỏi thêm: nếu bạn muốn kiểu `Set<Number>` ngay khi dùng `var`, không có kiểu đích cho lời gọi `copyOf`, nên cần cách nào? **Đáp án:** `var result = Set.<Number>copyOf(ints);` hoặc khai báo biến bằng `Set<Number>` ngay từ đầu.
+Additional self-question: if you want type `Set<Number>` while using `var`, without a target type on the `copyOf` call, which approach is needed? **Answer:** `var result = Set.<Number>copyOf(ints);` or declare the variable as `Set<Number>` from the start.
 
-## 11. Tài liệu chuẩn và ghi nhớ
+## 11. Official Documentation and Takeaways
 
-- Chữ ký chính thức: **`static <E> Set<E> copyOf(Collection<? extends E> coll)`**.
-- Nguồn phải là `Collection` phù hợp (List, Set, Queue/Deque, hoặc các triển khai khác); `Iterable` đơn thuần, Map, Stream, Iterator và mảng không truyền trực tiếp được.
-- `? extends E` cho phép nhận collection có phần tử là kiểu con của `E`, hữu ích khi suy luận trả về `Set<Number>` từ `Collection<Integer>`.
-- `copyOf` bỏ phần tử trùng, từ chối `null`, trả unmodifiable Set, không cam kết thứ tự duyệt và không phản ánh thay đổi cấu trúc nguồn về sau.
-- Kết quả không deep copy phần tử, và không cam kết instance mới khi nguồn đã là unmodifiable Set.
+- Official signature: **`static <E> Set<E> copyOf(Collection<? extends E> coll)`**.
+- The source must be a suitable `Collection` (List, Set, Queue/Deque, or another implementation); plain `Iterable`, Map, Stream, Iterator, and arrays cannot be passed directly.
+- `? extends E` allows accepting a collection whose elements are subtypes of `E`, useful when inferring a return type of `Set<Number>` from `Collection<Integer>`.
+- `copyOf` removes duplicates, rejects `null`, returns an unmodifiable Set, does not guarantee iteration order, and does not reflect subsequent structural changes to the source.
+- The result does not deep-copy elements, and does not guarantee a new instance when the source is already an unmodifiable Set.
 
-Tài liệu chính thức:
+Official documentation:
 
-- [Java SE 17 — `Set.copyOf` và hợp đồng unmodifiable Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection))
+- [Java SE 17 — `Set.copyOf` and Unmodifiable Set Contract](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection))
 - [Java SE 17 — `Collection<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
 - [Java Language Specification §4.5.1 — Type Arguments and Wildcards](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.5.1)
 - [Java Language Specification §18 — Type Inference](https://docs.oracle.com/javase/specs/jls/se17/html/jls-18.html)
 
-**Kết luận:** Để sử dụng `Set.copyOf` đúng, hãy xác định **kiểu phần tử `E`** và **kiểu nguồn `Collection<? extends E>`** trước. Từ đó bạn kiểm soát được tính an toàn kiểu generic, loại nguồn hợp lệ và các đặc tính của Set kết quả.
+**Conclusion:** To use `Set.copyOf` properly, determine the **element type `E`** and the **source type `Collection<? extends E>`** first. From there, you control generic type safety, valid source types, and the properties of the resulting Set.

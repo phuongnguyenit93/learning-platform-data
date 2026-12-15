@@ -1,32 +1,32 @@
-# SequencedCollection, SequencedSet và SequencedMap
+# SequencedCollection, SequencedSet, and SequencedMap
 
-> **Phạm vi:** Java 27 — chương **Collections hiện đại**. Bài học trình bày ba interface `java.util.SequencedCollection`, `SequencedSet` và `SequencedMap`, cách quản lý **encounter order**, các phép toán ở hai đầu, reverse-ordered view và cách chọn implementation phù hợp. Đây là API chính thức được đưa vào Java từ **JDK 21 theo JEP 431** và vẫn áp dụng trong Java 27, không cần preview feature.
+> **Scope:** Java 27 — **Modern Collections** chapter. This lesson covers the three interfaces `java.util.SequencedCollection`, `SequencedSet`, and `SequencedMap`, how **encounter order** is managed, head/tail operations, reverse-ordered views, and choosing suitable implementations. These are official APIs introduced in **JDK 21 via JEP 431** and continue to apply in Java 27 without requiring any preview features.
 
-## 1. Vấn đề mà Sequenced Collections giải quyết
+## 1. The problem Sequenced Collections solve
 
-Java Collections Framework đã có nhiều cấu trúc giữ thứ tự:
+The Java Collections Framework already had multiple structures that preserve order:
 
-- `List` có vị trí phần tử, truy cập bằng chỉ số.
-- `Deque` hỗ trợ thao tác tại hai đầu.
-- `LinkedHashSet` giữ thứ tự chèn của các phần tử không trùng lặp.
-- `SortedSet`/`NavigableSet` duyệt phần tử theo comparator hoặc thứ tự tự nhiên.
-- `LinkedHashMap` giữ thứ tự của các mapping; `SortedMap` giữ thứ tự khóa.
+- `List` has element positions, accessed by index.
+- `Deque` supports operations at both ends.
+- `LinkedHashSet` preserves insertion order of unique elements.
+- `SortedSet`/`NavigableSet` iterate elements by comparator or natural ordering.
+- `LinkedHashMap` preserves the order of mappings; `SortedMap` maintains key order.
 
-Nhưng trước JDK 21, không có **giao diện chung** thể hiện yêu cầu “collection này có thứ tự duyệt xác định, có phần tử đầu/cuối và có thể duyệt đảo chiều”. Tìm phần tử đầu trên `List` thường dùng `get(0)`, trên `Deque` dùng `getFirst()`, trên `SortedSet` dùng `first()`. Điều này gây phân mảnh API và khiến phương thức nhận `Collection<E>` không thể nói rõ rằng thứ tự là một phần của hợp đồng.
+Before JDK 21, however, there was no **common interface** expressing "this collection has a defined traversal order, a first/last element, and can be traversed in reverse". Accessing the first element used `get(0)` on `List`, `getFirst()` on `Deque`, and `first()` on `SortedSet`. This caused API fragmentation and prevented a method accepting `Collection<E>` from explicitly stating that ordering is part of its contract.
 
-**Sequenced Collections** thống nhất các thao tác này thông qua ba interface:
+**Sequenced Collections** unify these operations through three interfaces:
 
-| Interface | Bản chất | Đơn vị giữ thứ tự |
+| Interface | Nature | Ordered Unit |
 | --- | --- | --- |
-| `SequencedCollection<E>` | Collection có encounter order xác định | Phần tử `E` |
-| `SequencedSet<E>` | Set không trùng phần tử và có encounter order | Phần tử duy nhất `E` |
-| `SequencedMap<K, V>` | Map có encounter order xác định | Mapping `K → V` |
+| `SequencedCollection<E>` | Collection with a defined encounter order | Element `E` |
+| `SequencedSet<E>` | Set with unique elements and an encounter order | Unique element `E` |
+| `SequencedMap<K, V>` | Map with a defined encounter order | Mapping `K → V` |
 
-**Encounter order** là thứ tự phần tử/mapping mà các thao tác có thứ tự của collection quan sát được — đặc biệt là iterator, stream có thứ tự và thao tác ở hai đầu. Thứ tự này **không đồng nghĩa** với vị trí vật lý trong bộ nhớ.
+**Encounter order** is the order of elements/mappings observed by ordered operations on the collection—particularly iterators, ordered streams, and operations at both ends. This order is **not synonymous** with physical layout in memory.
 
-## 2. Vị trí của ba interface trong Java Collections Framework
+## 2. Position of the three interfaces in the Java Collections Framework
 
-Sơ đồ khái niệm (chỉ thể hiện một số interface và implementation tiêu biểu):
+Conceptual hierarchy (showing only representative interfaces and implementations):
 
 ~~~text
 Iterable<E>
@@ -37,34 +37,34 @@ Iterable<E>
     │   └── SequencedSet<E>  → LinkedHashSet, TreeSet, ...
     │       └── SortedSet<E> → NavigableSet<E>
     └── Set<E>               → HashSet, ...
-        └── SequencedSet<E>  (cũng kế thừa Set<E>)
+        └── SequencedSet<E>  (also extends Set<E>)
 
 Map<K,V>
 └── SequencedMap<K,V>
     ├── SortedMap<K,V>       → NavigableMap<K,V> → TreeMap
-    └── LinkedHashMap<K,V>   (implements trực tiếp)
+    └── LinkedHashMap<K,V>   (implements directly)
 ~~~
 
-`SequencedSet` kế thừa **đồng thời** `Set` và `SequencedCollection`. `SequencedMap` kế thừa `Map`, **không** kế thừa `SequencedCollection` vì map chứa các mapping, không phải một collection phần tử độc lập.
+`SequencedSet` extends **both** `Set` and `SequencedCollection`. `SequencedMap` extends `Map`; it does **not** extend `SequencedCollection` because a map holds mappings, not an independent collection of elements.
 
-Những implementation thường gặp:
+Common implementations:
 
-| Kiểu cụ thể | Sequenced interface | Quy tắc thứ tự |
+| Concrete Type | Sequenced Interface | Ordering Rule |
 | --- | --- | --- |
-| `ArrayList` | `List` → `SequencedCollection` | Vị trí trong danh sách |
-| `ArrayDeque` | `Deque` → `SequencedCollection` | Thứ tự deque |
-| `LinkedHashSet` | `SequencedSet` | Thường theo thứ tự chèn |
-| `TreeSet` | `SortedSet` → `SequencedSet` | Thứ tự comparator |
-| `LinkedHashMap` | `SequencedMap` | Thường theo thứ tự chèn; có thể cấu hình access-order |
-| `TreeMap` | `SortedMap` → `SequencedMap` | Thứ tự comparator |
-| `HashSet` | Không có `SequencedSet` | Không cam kết encounter order |
-| `HashMap` | Không có `SequencedMap` | Không cam kết encounter order |
+| `ArrayList` | `List` → `SequencedCollection` | Position in list |
+| `ArrayDeque` | `Deque` → `SequencedCollection` | Deque order |
+| `LinkedHashSet` | `SequencedSet` | Typically insertion order |
+| `TreeSet` | `SortedSet` → `SequencedSet` | Comparator order |
+| `LinkedHashMap` | `SequencedMap` | Typically insertion order; configurable to access-order |
+| `TreeMap` | `SortedMap` → `SequencedMap` | Comparator order |
+| `HashSet` | No `SequencedSet` | No encounter order guaranteed |
+| `HashMap` | No `SequencedMap` | No encounter order guaranteed |
 
-**Không suy ra thứ tự từ kết quả chạy thử.** Một `HashMap` có thể tình cờ in ra một thứ tự ổn định ở vài lần chạy nhưng không có hợp đồng thứ tự để dựa vào. Khi thứ tự là yêu cầu nghiệp vụ, hãy chọn kiểu và giao diện công bố rõ điều đó.
+**Do not infer ordering guarantees from test runs.** A `HashMap` may happen to print a consistent order across a few runs yet offers no ordering contract to rely upon. When order is a business requirement, choose types and interfaces that explicitly declare it.
 
-## 3. SequencedCollection<E>: giao diện chung của collection có thứ tự
+## 3. SequencedCollection<E>: the common interface for ordered collections
 
-`SequencedCollection<E>` kế thừa `Collection<E>` và bổ sung các thao tác chung:
+`SequencedCollection<E>` extends `Collection<E>` and adds common operations:
 
 ~~~java
 interface SequencedCollection<E> extends Collection<E> {
@@ -78,9 +78,9 @@ interface SequencedCollection<E> extends Collection<E> {
 }
 ~~~
 
-Đây là bản phác họa **các chữ ký chính**, không phải đoạn khai báo cần tạo lại trong dự án. Các phương thức bổ sung là các API đang có sẵn trong `java.util`.
+This is an outline of **the primary signatures**, not a declaration to recreate in a project. These added methods are standard APIs built into `java.util`.
 
-### 3.1. Đọc hai đầu bằng getFirst/getLast
+### 3.1. Reading both ends with getFirst/getLast
 
 ~~~java
 import java.util.ArrayList;
@@ -93,9 +93,9 @@ System.out.println(stages.getFirst()); // receive
 System.out.println(stages.getLast());  // publish
 ~~~
 
-Nếu collection **rỗng**, `getFirst()` và `getLast()` ném `NoSuchElementException`. Đừng nhầm với `SequencedMap.firstEntry()`, phương thức trả `null` nếu map rỗng.
+If the collection is **empty**, `getFirst()` and `getLast()` throw `NoSuchElementException`. Do not confuse this with `SequencedMap.firstEntry()`, which returns `null` when the map is empty.
 
-### 3.2. Thêm và xóa ở hai đầu
+### 3.2. Adding and removing at both ends
 
 ~~~java
 import java.util.ArrayList;
@@ -112,7 +112,7 @@ System.out.println(numbers.removeLast());  // 4
 System.out.println(numbers);              // [2, 3]
 ~~~
 
-**Các phép thay đổi là optional operations.** Việc một class triển khai `SequencedCollection` không có nghĩa là nó luôn cho phép `addFirst`, `addLast`, `removeFirst` hay `removeLast`.
+**Modification operations are optional operations.** Just because a class implements `SequencedCollection` does not mean it always permits `addFirst`, `addLast`, `removeFirst`, or `removeLast`.
 
 ~~~java
 import java.util.List;
@@ -125,24 +125,24 @@ System.out.println(fixed.getLast());  // B
 // fixed.removeLast();  // UnsupportedOperationException
 ~~~
 
-Chú thích trên biểu diễn lời gọi sẽ ném ngoại lệ **khi chạy**, không phải lời gọi không thể biên dịch.
+The comments above denote calls that throw exceptions **at runtime**, not calls that fail to compile.
 
-### 3.3. getFirst và removeFirst khác nhau
+### 3.3. Differences between getFirst and removeFirst
 
-| Phương thức | Có đổi dữ liệu không? | Collection rỗng |
+| Method | Modifies Data? | Empty Collection |
 | --- | --- | --- |
-| `getFirst()` | Không | `NoSuchElementException` |
-| `getLast()` | Không | `NoSuchElementException` |
-| `removeFirst()` | Có, nếu được hỗ trợ | `NoSuchElementException` (hoặc UOE nếu thao tác không được hỗ trợ) |
-| `removeLast()` | Có, nếu được hỗ trợ | `NoSuchElementException` (hoặc UOE nếu thao tác không được hỗ trợ) |
-| `addFirst(e)` | Có, nếu được hỗ trợ | Không liên quan đến rỗng; có thể UOE |
-| `addLast(e)` | Có, nếu được hỗ trợ | Không liên quan đến rỗng; có thể UOE |
+| `getFirst()` | No | `NoSuchElementException` |
+| `getLast()` | No | `NoSuchElementException` |
+| `removeFirst()` | Yes, if supported | `NoSuchElementException` (or UOE if unsupported) |
+| `removeLast()` | Yes, if supported | `NoSuchElementException` (or UOE if unsupported) |
+| `addFirst(e)` | Yes, if supported | Unrelated to emptiness; may throw UOE |
+| `addLast(e)` | Yes, if supported | Unrelated to emptiness; may throw UOE |
 
-`UnsupportedOperationException` (UOE) là tín hiệu thao tác tùy chọn không được implementation cho phép. Một collection có thể hỗ trợ đọc phần tử ở hai đầu mà vẫn cấm thêm/xóa.
+`UnsupportedOperationException` (UOE) signals that an optional operation is not permitted by the implementation. A collection may support reading head/tail elements while forbidding insertions/removals.
 
-## 4. reversed(): view đảo thứ tự, không phải snapshot
+## 4. reversed(): a reverse-ordered view, not a snapshot
 
-`reversed()` trả về **reverse-ordered view**: thứ tự nhìn thấy là đảo ngược của collection nguồn. Phương thức này không yêu cầu copy toàn bộ phần tử thành collection mới.
+`reversed()` returns a **reverse-ordered view**: the observed order is the reverse of the source collection. This method does not require copying all elements into a new collection.
 
 ~~~java
 import java.util.ArrayList;
@@ -157,22 +157,22 @@ System.out.println(reverse); // [C, B, A]
 source.add("D");
 System.out.println(reverse); // [D, C, B, A]
 
-reverse.removeFirst();       // Xóa D trong source
+reverse.removeFirst();       // Removes D from source
 System.out.println(source);  // [A, B, C]
 ~~~
 
-Ví dụ dùng `ArrayList` nên thay đổi được phản ánh hai chiều. **Đừng suy diễn** rằng tất cả implementation phải cho phép sửa view hoặc có cùng quy tắc quan sát thay đổi: API chung quy định nếu view cho phép sửa thì thao tác ghi xuyên về backing collection, còn khả năng nhìn thấy thay đổi từ backing collection tùy implementation.
+Because the example uses `ArrayList`, modifications are reflected bidirectionally. **Do not assume** every implementation allows modifying the view or shares identical rules for observing changes: the general API states that if a view allows modification, writes pass through to the backing collection, while visibility of changes from the backing collection depends on the implementation.
 
-### 4.1. Hai đầu được đảo nghĩa
+### 4.1. Reversed endpoints
 
-Với một reverse view:
+For a reverse view:
 
-- `reverse.getFirst()` tương ứng `original.getLast()`.
-- `reverse.getLast()` tương ứng `original.getFirst()`.
-- Nếu cho phép, `reverse.addFirst(x)` thêm vào **cuối** encounter order của collection gốc.
-- Nếu cho phép, `reverse.removeLast()` xóa **đầu** collection gốc.
+- `reverse.getFirst()` corresponds to `original.getLast()`.
+- `reverse.getLast()` corresponds to `original.getFirst()`.
+- If supported, `reverse.addFirst(x)` appends to the **end** of the original collection's encounter order.
+- If supported, `reverse.removeLast()` removes from the **front** of the original collection.
 
-Các thao tác có thứ tự như iterator, `forEach`, `stream` và `toArray` của view đều quan sát thứ tự đảo.
+Ordered operations on the view—such as iterator, `forEach`, `stream`, and `toArray`—all observe the reversed order.
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -188,11 +188,11 @@ tags.reversed().forEach(System.out::println);
 // urgent
 ~~~
 
-### 4.2. View không tự bảo đảm thread safety
+### 4.2. A view does not automatically guarantee thread safety
 
-Một reverse view sống cùng dữ liệu nguồn. Không được dùng `reversed()` như một “snapshot an toàn đa luồng”. Với collection mutable, sửa trong lúc duyệt có thể gây `ConcurrentModificationException` ở một số implementation, hoặc có hành vi phụ thuộc hợp đồng iterator. Fail-fast không phải một cơ chế đồng bộ.
+A reverse view lives directly over the source data. Do not treat `reversed()` as a "thread-safe snapshot". With mutable collections, modifying during iteration can trigger `ConcurrentModificationException` in some implementations or depend on iterator contracts. Fail-fast is not a synchronization mechanism.
 
-Nếu cần **snapshot độc lập có thứ tự đảo**:
+When you need an **independent reverse-ordered snapshot**:
 
 ~~~java
 import java.util.ArrayList;
@@ -205,11 +205,11 @@ source.add("D");
 System.out.println(snapshot); // [C, B, A]
 ~~~
 
-`List.copyOf` tạo collection không cho phép cập nhật cấu trúc, nhưng sao chép **nông**: nếu phần tử là object mutable thì việc sửa object đó vẫn có thể được quan sát từ cả hai nơi.
+`List.copyOf` creates a collection that disallows structural updates, yet performs a **shallow** copy: if elements are mutable objects, mutations to those objects remain observable from both places.
 
-### 4.3. Stream song song và encounter order
+### 4.3. Parallel streams and encounter order
 
-Nguồn `SequencedCollection` có encounter order. Với stream tuần tự, việc duyệt thường tôn trọng thứ tự đó; với stream song song, `forEach` không bảo đảm thứ tự thực thi của từng phần tử, dù nguồn có order.
+A `SequencedCollection` source has an encounter order. With sequential streams, traversal generally respects that order; with parallel streams, `forEach` does not guarantee execution order per element, even if the source is ordered.
 
 ~~~java
 import java.util.List;
@@ -224,11 +224,11 @@ values.reversed()
 // A
 ~~~
 
-Nếu thật sự cần thứ tự đầu ra trong parallel stream, dùng `forEachOrdered` hoặc thao tác terminal có hợp đồng giữ thứ tự phù hợp. Việc giữ thứ tự có thể hạn chế hiệu năng song song.
+If output order is genuinely required in a parallel stream, use `forEachOrdered` or a terminal operation with an appropriate order-preserving contract. Enforcing order can reduce parallel throughput.
 
-## 5. SequencedSet<E>: duy nhất và có encounter order
+## 5. SequencedSet<E>: unique and encounter-ordered
 
-`SequencedSet<E>` kết hợp hợp đồng của `Set<E>` và `SequencedCollection<E>`:
+`SequencedSet<E>` combines the contracts of `Set<E>` and `SequencedCollection<E>`:
 
 ~~~java
 interface SequencedSet<E> extends Set<E>, SequencedCollection<E> {
@@ -236,9 +236,9 @@ interface SequencedSet<E> extends Set<E>, SequencedCollection<E> {
 }
 ~~~
 
-Phương thức `reversed()` được override với kiểu trả về chuyên biệt `SequencedSet<E>` để không mất thông tin “đây vẫn là một set”. Các phần tử **không trùng** theo ngữ nghĩa set.
+`reversed()` is overridden with a specialized return type `SequencedSet<E>` so callers do not lose the fact that "this is still a set". Elements remain **unique** under set semantics.
 
-### 5.1. LinkedHashSet: insertion order và di chuyển phần tử
+### 5.1. LinkedHashSet: insertion order and repositioning elements
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -250,21 +250,21 @@ workflow.add("publish");
 
 System.out.println(workflow); // [draft, review, publish]
 
-workflow.add("review");       // Đã tồn tại: không đổi vị trí
+workflow.add("review");       // Already exists: position unchanged
 System.out.println(workflow); // [draft, review, publish]
 
-workflow.addFirst("publish"); // Chuyển phần tử hiện có lên đầu
+workflow.addFirst("publish"); // Moves existing element to the front
 System.out.println(workflow); // [publish, draft, review]
 
-workflow.addLast("draft");    // Chuyển phần tử hiện có xuống cuối
+workflow.addLast("draft");    // Moves existing element to the end
 System.out.println(workflow); // [publish, review, draft]
 ~~~
 
-Đây là điểm đáng chú ý trong Java hiện đại: `LinkedHashSet.addFirst` và `addLast` **không chỉ áp dụng cho phần tử mới**. Khi phần tử đã tồn tại, chúng thay đổi vị trí của chính phần tử đó trong encounter order, vẫn bảo đảm set không trùng.
+This is a notable feature in modern Java: `LinkedHashSet.addFirst` and `addLast` **apply not only to new elements**. When an element already exists, they reposition that element within the encounter order while keeping the set duplicate-free.
 
-`LinkedHashSet.add(e)` thông thường không chuyển vị trí của phần tử đã có.
+Regular `LinkedHashSet.add(e)` does not reposition an existing element.
 
-### 5.2. TreeSet: thứ tự do comparator quyết định
+### 5.2. TreeSet: order determined by comparator
 
 ~~~java
 import java.util.TreeSet;
@@ -280,7 +280,7 @@ System.out.println(scores.getLast());         // 30
 System.out.println(scores.reversed());        // [30, 20, 10]
 ~~~
 
-`TreeSet` là `SequencedSet` vì nó có thứ tự xác định. Nhưng thứ tự này được quyết định bởi `Comparable` hoặc `Comparator`, **không phải vị trí do caller tự chọn**:
+`TreeSet` is a `SequencedSet` because it has a defined order. However, that order is determined by `Comparable` or a `Comparator`, **not caller-chosen positions**:
 
 ~~~java
 import java.util.TreeSet;
@@ -293,11 +293,11 @@ scores.add(20);
 // scores.addLast(30); // UnsupportedOperationException
 ~~~
 
-Các method `addFirst`/`addLast` vẫn tồn tại trong interface, nhưng sorted set không cho phép ép phần tử vào đầu/cuối trái với comparator. Để thêm phần tử vào sorted set, dùng `add` và để comparator quyết định vị trí.
+The `addFirst`/`addLast` methods still exist on the interface, but a sorted set refuses to force an element to the front/back contrary to its comparator. To insert into a sorted set, use `add` and let the comparator decide placement.
 
-### 5.3. equals/hashCode của SequencedSet không xét thứ tự
+### 5.3. SequencedSet equals/hashCode ignores order
 
-`SequencedSet` tuân theo hợp đồng `Set.equals`/`Set.hashCode`:
+`SequencedSet` follows the `Set.equals`/`Set.hashCode` contract:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -310,11 +310,11 @@ System.out.println(a.equals(b)); // true
 System.out.println(a.reversed().equals(b.reversed())); // true
 ~~~
 
-Hai set có encounter order khác nhau vẫn được coi là bằng nhau nếu cùng tập phần tử. Vì vậy, **thứ tự không thuộc hợp đồng equality của set**. Nếu nghiệp vụ cần tính cả thứ tự trong equality, hãy lưu dữ liệu bằng một kiểu có equality dựa trên thứ tự (chẳng hạn `List`) hoặc định nghĩa domain value object riêng.
+Two sets with different encounter orders are still considered equal if they have the same set of elements. Therefore, **ordering is not part of a set's equality contract**. If business logic needs order included in equality, store the data in an order-sensitive type (such as `List`) or define a dedicated domain value object.
 
-## 6. SequencedMap<K,V>: map có mapping đầu và cuối
+## 6. SequencedMap<K,V>: map with first and last mappings
 
-`SequencedMap<K,V>` kế thừa `Map<K,V>` và bổ sung các phương thức:
+`SequencedMap<K,V>` extends `Map<K,V>` and adds these methods:
 
 ~~~java
 interface SequencedMap<K,V> extends Map<K,V> {
@@ -334,9 +334,9 @@ interface SequencedMap<K,V> extends Map<K,V> {
 }
 ~~~
 
-Các chữ ký trên là **sơ đồ rút gọn**; dùng interface đã có trong JDK, không khai báo lại.
+These signatures are an **abbreviated overview**; use the interfaces built into the JDK rather than redeclaring them.
 
-### 6.1. Đọc mapping đầu/cuối
+### 6.1. Reading first/last mappings
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -354,9 +354,9 @@ System.out.println(first); // A=10
 System.out.println(last);  // C=30
 ~~~
 
-Khác với `SequencedCollection.getFirst()`, `SequencedMap.firstEntry()` và `lastEntry()` **trả `null` khi map rỗng**. Giá trị `Map.Entry` trả về là **snapshot của mapping tại thời điểm gọi** và không hỗ trợ `setValue()` để đổi map. Snapshot ở đây chỉ là cặp key/value, không tự deep-copy object key/value bên trong.
+Unlike `SequencedCollection.getFirst()`, `SequencedMap.firstEntry()` and `lastEntry()` **return `null` when the map is empty**. The returned `Map.Entry` is a **snapshot of the mapping at the time of the call** and does not support `setValue()` to mutate the map. This snapshot covers only the key/value pair; it does not deep-copy nested key/value objects.
 
-### 6.2. pollFirstEntry/pollLastEntry xóa mapping
+### 6.2. pollFirstEntry/pollLastEntry remove mappings
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -372,9 +372,9 @@ System.out.println(removed);        // job-A=1
 System.out.println(queue.keySet()); // [job-B, job-C]
 ~~~
 
-`pollFirstEntry()` và `pollLastEntry()` là optional mutation; nếu map hỗ trợ chúng, chúng trả snapshot entry đã xóa, hoặc `null` nếu rỗng. Đừng dùng `firstEntry()` nếu mong muốn xóa phần tử.
+`pollFirstEntry()` and `pollLastEntry()` are optional mutations; when supported by the map, they return a snapshot entry for the removed mapping, or `null` if empty. Do not call `firstEntry()` if you intend to remove the element.
 
-### 6.3. putFirst/putLast: thêm hoặc chuyển vị trí mapping
+### 6.3. putFirst/putLast: inserting or repositioning mappings
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -384,18 +384,18 @@ tasks.put("a", "open");
 tasks.put("b", "pending");
 tasks.put("c", "done");
 
-tasks.putFirst("c", "review"); // Đổi value và chuyển c lên đầu
+tasks.putFirst("c", "review"); // Updates value and moves c to front
 System.out.println(tasks.keySet()); // [c, a, b]
 
-tasks.putLast("a", "ready");  // Đổi value và chuyển a xuống cuối
+tasks.putLast("a", "ready");  // Updates value and moves a to end
 System.out.println(tasks.keySet()); // [c, b, a]
 ~~~
 
-Khi key đã tồn tại, `putFirst`/`putLast` thay value và **đổi vị trí** mapping. Chúng trả về **giá trị cũ** tương ứng key, hoặc `null` nếu trước đó key chưa có mapping (hoặc có mapping sang `null` — phải kiểm tra `containsKey` nếu cần phân biệt).
+When the key already exists, `putFirst`/`putLast` replaces the value and **repositions** the mapping. They return the **previous value** associated with the key, or `null` if there was no prior mapping (or if mapped to `null`—check `containsKey` if distinction is needed).
 
-Trong `LinkedHashMap` dạng insertion-order mặc định, `put` với key đã tồn tại **không đổi vị trí**, trái với `putFirst`/`putLast`.
+In a default insertion-order `LinkedHashMap`, calling `put` with an existing key **does not reposition** it, unlike `putFirst`/`putLast`.
 
-### 6.4. TreeMap: putFirst/putLast không được hỗ trợ
+### 6.4. TreeMap: putFirst/putLast are unsupported
 
 ~~~java
 import java.util.TreeMap;
@@ -412,19 +412,19 @@ System.out.println(ranks.lastEntry());  // 30=third
 // ranks.putLast(40, "new"); // UnsupportedOperationException
 ~~~
 
-`TreeMap` sắp xếp theo khóa; không thể đặt mapping vào vị trí tùy ý. Đây là cùng nguyên tắc với `TreeSet.addFirst`/`addLast`. Nếu thứ tự do comparator quyết định, hãy dùng `put` thông thường.
+`TreeMap` sorts by key; mappings cannot be placed at arbitrary positions. This follows the same rule as `TreeSet.addFirst`/`addLast`. When ordering is determined by a comparator, use regular `put`.
 
-## 7. Những sequenced view của map
+## 7. Sequenced views of a map
 
-`SequencedMap` có ba API trả view với kiểu thể hiện thứ tự:
+`SequencedMap` provides three view-returning APIs whose types express ordering:
 
-| API | Kiểu trả về | Ý nghĩa |
+| API | Return Type | Meaning |
 | --- | --- | --- |
-| `sequencedKeySet()` | `SequencedSet<K>` | Các khóa theo encounter order |
-| `sequencedValues()` | `SequencedCollection<V>` | Các giá trị theo encounter order của mapping |
-| `sequencedEntrySet()` | `SequencedSet<Map.Entry<K,V>>` | Các cặp key/value theo encounter order |
+| `sequencedKeySet()` | `SequencedSet<K>` | Keys in encounter order |
+| `sequencedValues()` | `SequencedCollection<V>` | Values in mapping encounter order |
+| `sequencedEntrySet()` | `SequencedSet<Map.Entry<K,V>>` | Key/value pairs in encounter order |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -443,9 +443,9 @@ System.out.println(map.reversed().sequencedKeySet());
 // [third, second, first]
 ~~~
 
-### 7.1. View có liên kết với map, không phải copy
+### 7.1. Views are backed by the map, not copies
 
-Với `LinkedHashMap`, các view bám theo mapping nguồn. Nếu map bị thay đổi, các view phản ánh thay đổi theo hợp đồng của implementation; nếu view cho phép xóa, xóa qua view sẽ ảnh hưởng map.
+With `LinkedHashMap`, these views track the source mappings. If the map changes, views reflect changes according to the implementation's contract; if a view supports removal, removing through the view affects the map.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -460,15 +460,15 @@ keys.removeFirst();
 System.out.println(map); // {beta=2}
 ~~~
 
-**Không dùng** `sequencedKeySet().addFirst(...)` để thêm key mới, `sequencedValues().addLast(...)` để thêm value hoặc `sequencedEntrySet().addFirst(...)` để thêm entry: các phép **add** trên những view này không được hỗ trợ. Thêm/reposition mapping phải thực hiện qua `map.put`, `putFirst` hoặc `putLast` khi implementation cho phép.
+**Do not use** `sequencedKeySet().addFirst(...)` to insert a new key, `sequencedValues().addLast(...)` to add a value, or `sequencedEntrySet().addFirst(...)` to add an entry: **add** operations on these views are unsupported. Adding/repositioning mappings must go through `map.put`, `putFirst`, or `putLast` where supported by the implementation.
 
-### 7.2. firstEntry khác với sequencedEntrySet().getFirst()
+### 7.2. firstEntry vs. sequencedEntrySet().getFirst()
 
-`map.firstEntry()` được quy định trả **snapshot entry**, nên gọi `entry.setValue(...)` không được phép. Trong khi đó, `map.sequencedEntrySet().getFirst()` trả một entry lấy từ view; việc nó có kết nối ghi xuyên về map hay không **phụ thuộc implementation** và không được cam kết chỉ từ interface `SequencedMap`.
+`map.firstEntry()` is specified to return a **snapshot entry**, so calling `entry.setValue(...)` is disallowed. By contrast, `map.sequencedEntrySet().getFirst()` returns an entry obtained from the view; whether it writes through to the map **depends on the implementation** and is not guaranteed solely by `SequencedMap`.
 
-Do đó, cách cập nhật rõ ràng là `map.put(key, newValue)` hoặc `map.replace(key, newValue)`. Không dựa vào `Map.Entry.setValue` từ một entry mà hợp đồng kết nối không chắc chắn.
+Therefore, the explicit way to update a value is `map.put(key, newValue)` or `map.replace(key, newValue)`. Do not rely on `Map.Entry.setValue` from an entry whose backing connection is uncertain.
 
-### 7.3. reversed map đảo cả view key/value/entry
+### 7.3. Reversing the map also reverses key/value/entry views
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -483,23 +483,23 @@ SequencedMap<String,Integer> reverse = original.reversed();
 System.out.println(reverse.firstEntry()); // B=2
 System.out.println(reverse.sequencedKeySet()); // [B, A]
 
-reverse.putFirst("C", 3); // Với LinkedHashMap: thêm C ở cuối original
+reverse.putFirst("C", 3); // With LinkedHashMap: adds C at the end of original
 System.out.println(original.sequencedKeySet()); // [A, B, C]
 ~~~
 
-Đảo thứ tự không đổi key-value association; nó chỉ thay đổi cách quan sát và các phép toán liên quan thứ tự. Khi `reversed()` được dùng trên map hỗ trợ chỉnh sửa, thay đổi trên view có thể ghi về backing map.
+Reversing order does not alter key-value associations; it only changes the view direction and order-related operations. When `reversed()` is used on a modifiable map, changes through the view can write back to the backing map.
 
-## 8. Thứ tự chèn, thứ tự truy cập và thứ tự sắp xếp
+## 8. Insertion order, access order, and sorted order
 
-Ba loại thứ tự nên được phân biệt ngay từ thiết kế:
+Distinguish three kinds of ordering from the outset:
 
-| Loại thứ tự | Ví dụ | Khi nào thay đổi? |
+| Order Type | Example | When Does It Change? |
 | --- | --- | --- |
-| Insertion-order | `LinkedHashSet`, `LinkedHashMap` mặc định | Khi thêm phần tử mới; hoặc đặt lại vị trí bằng `addFirst/addLast`, `putFirst/putLast` |
-| Access-order | `LinkedHashMap` tạo bằng constructor có `accessOrder=true` | Một số thao tác truy cập như `get` có thể đổi vị trí |
-| Sorted-order | `TreeSet`, `TreeMap` | Do `Comparator`/`Comparable` quyết định |
+| Insertion-order | Default `LinkedHashSet`, `LinkedHashMap` | On adding new elements; or repositioning via `addFirst/addLast`, `putFirst/putLast` |
+| Access-order | `LinkedHashMap` created with `accessOrder=true` | Certain access operations such as `get` can change position |
+| Sorted-order | `TreeSet`, `TreeMap` | Determined by `Comparator`/`Comparable` |
 
-### 8.1. LinkedHashMap với access-order
+### 8.1. LinkedHashMap with access-order
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -512,32 +512,32 @@ lastAccess.put("A", 1);
 lastAccess.put("B", 2);
 lastAccess.put("C", 3);
 
-lastAccess.get("A"); // A chuyển về cuối (recently accessed)
+lastAccess.get("A"); // A moves to the end (most recently accessed)
 
 System.out.println(lastAccess.sequencedKeySet());
 // [B, C, A]
 ~~~
 
-Trong access-order map, `get` có thể thay đổi encounter order; việc đó quan trọng với LRU cache, nhưng cũng có thể ảnh hưởng iterator đang hoạt động. Đọc một entry không còn luôn là “quan sát không làm thay đổi cấu trúc” theo ý nghĩa iterator.
+In an access-order map, `get` can alter encounter order; this is key for LRU caches, yet can also affect active iterators. Reading an entry is no longer always a "non-structural observation" in iterator terms.
 
-**Không suy ra từ tên interface rằng mọi SequencedMap là LRU map.** `SequencedMap` chỉ yêu cầu encounter order xác định; bản thân nó không định nghĩa chính sách cache, đồng bộ, eviction hay cách xử lý TTL.
+**Do not infer from the interface name that every SequencedMap is an LRU map.** `SequencedMap` only requires a defined encounter order; it does not define caching, synchronization, eviction, or TTL policies.
 
-### 8.2. Sorted-order và tính nhất quán comparator
+### 8.2. Sorted-order and comparator consistency
 
-`TreeSet`/`TreeMap` dùng comparator để tìm vị trí và xác định key/element nào được coi là trùng về mặt sắp xếp. Nếu comparator không nhất quán với `equals`, collection có thể không tuân hợp đồng tổng quát của `Set`/`Map`.
+`TreeSet`/`TreeMap` use the comparator to place elements and determine which keys/elements count as duplicates in sort order. If the comparator is inconsistent with `equals`, the collection may not satisfy the general `Set`/`Map` contract.
 
-Một quy tắc thực hành: với domain key, lựa chọn `Comparable`/`Comparator` sao cho `compare(a,b)==0` phản ánh đúng khái niệm trùng khóa dự kiến. Không dùng comparator chỉ để ép thứ tự hiển thị nếu điều đó làm mất key khác nhau về nghiệp vụ.
+A practical rule: for domain keys, pick `Comparable`/`Comparator` so that `compare(a,b)==0` reflects the expected key-uniqueness concept. Do not use a comparator purely to force display sorting if doing so collapses distinct business keys.
 
-## 9. Thứ tự và phép bằng nhau
+## 9. Ordering and equality
 
-Đừng nhầm **encounter order** với **hợp đồng equals**.
+Do not confuse **encounter order** with the **`equals` contract**.
 
-| Kiểu | equals() có xét vị trí? | Ví dụ |
+| Type | Does `equals()` Consider Position? | Example |
 | --- | --- | --- |
-| `List` | Có, so sánh phần tử theo từng vị trí | `[A,B]` khác `[B,A]` |
-| `Set`/`SequencedSet` | Không, so sánh tập phần tử | `{A,B}` bằng `{B,A}` |
-| `Map`/`SequencedMap` | Không, so sánh mapping | Hai map cùng key/value có thể equals dù order khác nhau |
-| `SequencedCollection` nói chung | Không tự quy định equals/hashCode | Phụ thuộc hợp đồng subtype/implementation |
+| `List` | Yes, compares element by position | `[A,B]` differs from `[B,A]` |
+| `Set`/`SequencedSet` | No, compares element membership | `{A,B}` equals `{B,A}` |
+| `Map`/`SequencedMap` | No, compares mappings | Two maps with identical key/value pairs are equal even with different order |
+| `SequencedCollection` in general | Does not specify `equals`/`hashCode` itself | Depends on subtype/implementation contract |
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -557,18 +557,18 @@ second.put("A", 1);
 System.out.println(first.equals(second)); // true
 ~~~
 
-Nếu thứ tự là một phần của giá trị nghiệp vụ (ví dụ lịch trình hoặc thứ tự bước quy trình), dùng cấu trúc và `equals` xét thứ tự — thường là `List` hoặc value object chứa list bất biến.
+If order is part of the business value (such as a schedule or workflow step sequence), use a structure and `equals` that respects order—typically a `List` or a value object wrapping an immutable list.
 
-## 10. API nào nên nhận SequencedCollection thay vì List?
+## 10. When should an API accept SequencedCollection instead of List?
 
-Nếu một phương thức chỉ cần:
+If a method only needs:
 
-- Thứ tự duyệt xác định.
-- Truy cập đầu/cuối.
-- Duyệt xuôi hoặc ngược.
-- Không yêu cầu chỉ số, chèn vào giữa hay thuật toán chỉ dành cho list.
+- A defined traversal order.
+- Head/tail access.
+- Forward or reverse traversal.
+- No indexing, middle insertions, or list-specific algorithms.
 
-Thì nhận `SequencedCollection<E>` giúp API tổng quát hơn:
+Then accepting `SequencedCollection<E>` makes the API more general:
 
 ~~~java
 import java.util.SequencedCollection;
@@ -585,18 +585,18 @@ public final class EventPrinter {
 }
 ~~~
 
-Phương thức này nhận được `ArrayList`, `ArrayDeque`, `LinkedHashSet` và `TreeSet`, miễn là đầu vào đáp ứng `SequencedCollection<E>`. Nếu chỉ dùng `List<E>`, nhiều collection có thứ tự khác sẽ bị loại bỏ không cần thiết.
+This method accepts `ArrayList`, `ArrayDeque`, `LinkedHashSet`, and `TreeSet`, provided the input satisfies `SequencedCollection<E>`. Requiring `List<E>` would unnecessarily exclude other ordered collections.
 
-**Đừng thay List bằng SequencedCollection cho mọi API.** Nếu logic cần `get(index)`, `subList`, thao tác ngẫu nhiên theo vị trí hay hợp đồng equality của list, `List` diễn đạt yêu cầu chính xác hơn.
+**Do not replace List with SequencedCollection in every API.** If logic requires `get(index)`, `subList`, positional random access, or list equality semantics, `List` expresses the requirement accurately.
 
-Tương tự:
+Similarly:
 
-- Nhận `SequencedSet<E>` khi cần **duy nhất và có thứ tự**.
-- Nhận `SequencedMap<K,V>` khi cần **mapping có thứ tự**.
-- Nhận `SortedSet<E>`/`SortedMap<K,V>` khi yêu cầu **thứ tự sắp xếp do comparator**.
-- Nhận `Deque<E>` khi cần hợp đồng thao tác queue/deque (peek/poll/offer), không chỉ “có thứ tự”.
+- Accept `SequencedSet<E>` when you need **uniqueness and ordering**.
+- Accept `SequencedMap<K,V>` when you need **ordered mappings**.
+- Accept `SortedSet<E>`/`SortedMap<K,V>` when you require **comparator-sorted order**.
+- Accept `Deque<E>` when you need queue/deque operation contracts (`peek`/`poll`/`offer`), not just "being ordered".
 
-### 10.1. Đừng ép kiểu tùy tiện
+### 10.1. Do not cast arbitrarily
 
 ~~~java
 import java.util.HashSet;
@@ -606,12 +606,12 @@ import java.util.Set;
 Set<String> unknownOrder = new HashSet<>();
 unknownOrder.add("A");
 
-// Không làm điều này:
+// Do not do this:
 // SequencedSet<String> ordered = (SequencedSet<String>) unknownOrder;
-// Runtime sẽ ném ClassCastException.
+// Throws ClassCastException at runtime.
 ~~~
 
-Muốn **tạo một collection có thứ tự chèn từ input**, hãy chọn implementation rõ ràng:
+To **create an insertion-ordered collection from input**, pick an explicit implementation:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -622,19 +622,19 @@ Set<String> input = Set.of("A", "B", "C");
 SequencedSet<String> ordered = new LinkedHashSet<>(input);
 ~~~
 
-Ở ví dụ này, `ordered` duyệt theo encounter order **đã được iterator của input cung cấp**, nhưng `Set.of` không cam kết thứ tự đầu vào nên không nên mong luôn ra `A,B,C`. Nếu cần thứ tự `A,B,C`, truyền dữ liệu gốc qua `List.of("A", "B", "C")`.
+In this example, `ordered` iterates in whatever encounter order `input`'s iterator provided, yet `Set.of` promises no input order, so do not expect `A,B,C` reliably. If `A,B,C` order is needed, supply the source data via `List.of("A", "B", "C")`.
 
-## 11. Unmodifiable sequenced view và snapshot
+## 11. Unmodifiable sequenced views and snapshots
 
-Từ JDK 21, `Collections` có các wrapper bảo toàn interface có thứ tự:
+Since JDK 21, `Collections` provides wrappers that preserve sequenced interfaces:
 
 - `Collections.unmodifiableSequencedCollection(...)`.
 - `Collections.unmodifiableSequencedSet(...)`.
 - `Collections.unmodifiableSequencedMap(...)`.
 
-Chúng tạo **unmodifiable view**, không tự tạo bản sao dữ liệu.
+They create **unmodifiable views**, not automatic data copies.
 
-### 11.1. Unmodifiable view vẫn phản ánh thay đổi backing data
+### 11.1. Unmodifiable views still reflect backing data changes
 
 ~~~java
 import java.util.Collections;
@@ -653,11 +653,11 @@ System.out.println(readOnly); // [A, B]
 // readOnly.addFirst("C"); // UnsupportedOperationException
 ~~~
 
-Wrapper chặn sửa qua chính nó, nhưng caller giữ `source` vẫn có thể sửa backing collection. Vì vậy, **unmodifiable không đồng nghĩa immutable snapshot**.
+The wrapper blocks mutations through itself, yet callers holding `source` can still modify the backing collection. Therefore, **unmodifiable is not synonymous with an immutable snapshot**.
 
-### 11.2. Tạo snapshot giữ thứ tự cho SequencedSet
+### 11.2. Creating an order-preserving snapshot for SequencedSet
 
-Nếu cần snapshot không cho thay đổi qua interface set và muốn giữ encounter order ở thời điểm copy:
+When you need a snapshot disallowing modification via the set interface while preserving encounter order at copy time:
 
 ~~~java
 import java.util.Collections;
@@ -676,9 +676,9 @@ original.add("C");
 System.out.println(snapshot); // [A, B]
 ~~~
 
-`snapshot` ở đây có một **backing copy riêng**; code ngoài không giữ tham chiếu mutable đến backing copy. Nhưng các phần tử bên trong vẫn là shallow references: `SequencedSet<MutableObject>` cần đánh giá việc sao chép sâu hoặc dùng value object bất biến.
+Here `snapshot` has its own **private backing copy**; external code holds no mutable reference to that backing copy. Still, the inner elements remain shallow references: `SequencedSet<MutableObject>` requires evaluating deep copies or using immutable value objects.
 
-### 11.3. Snapshot có thứ tự cho map
+### 11.3. Ordered snapshot for maps
 
 ~~~java
 import java.util.Collections;
@@ -697,31 +697,31 @@ original.put("C", 3);
 System.out.println(snapshot.sequencedKeySet()); // [A, B]
 ~~~
 
-`Map.copyOf(original)` là một immutable map phù hợp khi thứ tự **không** quan trọng, nhưng API `Map.copyOf` không hứa bảo toàn encounter order và không trả `SequencedMap`. Nếu thứ tự là hợp đồng, mô hình snapshot bằng `LinkedHashMap` + unmodifiable sequenced wrapper là cách diễn đạt rõ hơn.
+`Map.copyOf(original)` is an appropriate immutable map when order **does not** matter, but `Map.copyOf` makes no promise to preserve encounter order and does not return `SequencedMap`. If order is part of the contract, snapshotting with `LinkedHashMap` + an unmodifiable sequenced wrapper expresses that clearly.
 
-### 11.4. List.of, Set.of, Map.of khác nhau về thứ tự
+### 11.4. Differences in ordering between List.of, Set.of, and Map.of
 
-- `List.of(...)` trả `List` unmodifiable; `List` có encounter order nên các phép `getFirst/getLast/reversed` được hỗ trợ đọc.
-- `Set.of(...)` trả `Set` không cam kết encounter order và **không** được công bố như `SequencedSet`.
-- `Map.of(...)` trả `Map` không cam kết encounter order và **không** được công bố như `SequencedMap`.
+- `List.of(...)` returns an unmodifiable `List`; `List` has encounter order, so `getFirst`/`getLast`/`reversed` reads are supported.
+- `Set.of(...)` returns a `Set` with no guaranteed encounter order and is **not** exposed as `SequencedSet`.
+- `Map.of(...)` returns a `Map` with no guaranteed encounter order and is **not** exposed as `SequencedMap`.
 
-**Không** đặt giả định thứ tự vào dữ liệu cấu hình chỉ vì một map/set factory tình cờ duyệt theo thứ tự bạn thấy trong một lần chạy.
+**Do not** build ordering assumptions into config data just because a map/set factory happened to iterate in a particular order on one run.
 
-## 12. Trường hợp rỗng và các ngoại lệ cần ghi nhớ
+## 12. Empty cases and exceptions to remember
 
-| Lời gọi | Khi collection/map rỗng | Nếu thao tác không được hỗ trợ |
+| Call | When Collection/Map is Empty | If Operation is Unsupported |
 | --- | --- | --- |
-| `SequencedCollection.getFirst()` | `NoSuchElementException` | Không áp dụng |
-| `SequencedCollection.getLast()` | `NoSuchElementException` | Không áp dụng |
-| `SequencedCollection.removeFirst/Last()` | `NoSuchElementException` theo thao tác được hỗ trợ | `UnsupportedOperationException` |
-| `SequencedMap.firstEntry()/lastEntry()` | `null` | Không áp dụng |
-| `SequencedMap.pollFirstEntry()/pollLastEntry()` | `null` nếu được hỗ trợ | `UnsupportedOperationException` |
-| `SequencedCollection.addFirst/addLast(e)` | Thêm nếu được hỗ trợ | `UnsupportedOperationException` |
-| `SequencedMap.putFirst/putLast(k,v)` | Thêm nếu được hỗ trợ | `UnsupportedOperationException` |
+| `SequencedCollection.getFirst()` | `NoSuchElementException` | Not applicable |
+| `SequencedCollection.getLast()` | `NoSuchElementException` | Not applicable |
+| `SequencedCollection.removeFirst/Last()` | `NoSuchElementException` if operation is supported | `UnsupportedOperationException` |
+| `SequencedMap.firstEntry()/lastEntry()` | `null` | Not applicable |
+| `SequencedMap.pollFirstEntry()/pollLastEntry()` | `null` if supported | `UnsupportedOperationException` |
+| `SequencedCollection.addFirst/addLast(e)` | Inserts if supported | `UnsupportedOperationException` |
+| `SequencedMap.putFirst/putLast(k,v)` | Inserts if supported | `UnsupportedOperationException` |
 
-Ngoài các ngoại lệ trên, những điều kiện như null không được phép, kiểu phần tử không tương thích hoặc comparator lỗi vẫn có thể dẫn đến ngoại lệ tương ứng theo từng implementation.
+Beyond these exceptions, conditions such as disallowed nulls, incompatible element types, or faulty comparators can still throw implementation-specific exceptions.
 
-### 12.1. Kiểm tra rỗng trước khi đọc
+### 12.1. Checking emptiness before reading
 
 ~~~java
 import java.util.NoSuchElementException;
@@ -737,11 +737,11 @@ public final class FirstElement {
 }
 ~~~
 
-Đây là ví dụ minh họa cho collection được sử dụng trong một luồng điều khiển không bị sửa đồng thời. Với mutable concurrent collection, trạng thái có thể thay đổi giữa `isEmpty()` và `getFirst()`; cần thiết kế thao tác nguyên tử hoặc xử lý ngoại lệ phù hợp với API của collection đó.
+This example illustrates a collection used within a single control flow without concurrent modification. For mutable concurrent collections, state can change between `isEmpty()` and `getFirst()`; design atomic operations or exception handling matching that collection's API.
 
-## 13. Ví dụ thực tế: hàng đợi tác vụ không trùng ID
+## 13. Practical example: deduplicated task queue
 
-Mục tiêu: lưu các task ID không trùng, cho phép ưu tiên một task bằng cách chuyển lên đầu, xử lý theo thứ tự và xem danh sách đảo:
+Goal: store unique task IDs, allow prioritizing a task by moving it to the front, process in order, and inspect a reversed view:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -774,7 +774,7 @@ public final class TaskQueue {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 TaskQueue queue = new TaskQueue();
@@ -787,13 +787,13 @@ System.out.println(queue.takeNext()); // C
 System.out.println(queue.newestFirstView()); // [B, A]
 ~~~
 
-Đây là mô hình đơn luồng nhằm minh họa contract của `SequencedSet`. `newestFirstView()` là **view chỉ đọc**, **không phải snapshot**; tên method nên được lựa chọn theo ý nghĩa thực tế của hệ thống. Nếu cần xử lý concurrent, phải chọn cấu trúc/thao tác phù hợp và quản lý đồng bộ. `LinkedHashSet` tự nó không thread-safe.
+This is a single-threaded model illustrating the `SequencedSet` contract. `newestFirstView()` is a **read-only view**, **not a snapshot**; method names should reflect actual system semantics. If concurrent processing is required, select suitable structures/operations and manage synchronization. `LinkedHashSet` itself is not thread-safe.
 
-Nếu cần một queue cho phép ID trùng nhau, `SequencedSet` sẽ không đúng vì `Set` loại trùng; hãy cân nhắc `Deque`. Nếu cần FIFO tuyệt đối không cho reposition, đừng cung cấp `prioritize`.
+If you need a queue allowing duplicate IDs, `SequencedSet` would be wrong because `Set` deduplicates; consider `Deque`. If strict FIFO without repositioning is needed, do not expose `prioritize`.
 
-## 14. Ví dụ thực tế: cấu hình có thứ tự và xem trước đảo chiều
+## 14. Practical example: ordered configuration and reversed preview
 
-Giả sử hệ thống hiển thị các bước cấu hình theo encounter order, cho phép di chuyển mục lên trước/cuối, nhưng API đọc cần chống caller sửa trực tiếp:
+Suppose a system displays configuration steps in encounter order, allows moving items to the front/end, yet read APIs must prevent callers from mutating directly:
 
 ~~~java
 import java.util.Collections;
@@ -829,7 +829,7 @@ public final class OrderedSettings {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 OrderedSettings config = new OrderedSettings();
@@ -844,72 +844,72 @@ System.out.println(config.first());
 // theme=light
 ~~~
 
-Ở đây `snapshot()` copy cấu trúc map trước khi bọc; caller không thể sửa map nội bộ qua kết quả. Vì value là `String` bất biến, bản sao nông cũng đủ với mô hình này.
+Here `snapshot()` copies the map structure before wrapping; callers cannot mutate the internal map through the return value. Because values are immutable `String`s, a shallow copy suffices for this model.
 
-## 15. So sánh nhanh với những API đã có
+## 15. Quick comparison with existing APIs
 
-| Nhu cầu | API hiện đại nên cân nhắc | Lưu ý |
+| Requirement | Modern API to Consider | Notes |
 | --- | --- | --- |
-| Đọc phần tử đầu/cuối danh sách | `list.getFirst()/getLast()` | Thống nhất với sequenced APIs |
-| Duyệt List từ cuối | `list.reversed()` | Reverse view, không copy |
-| Duyệt Set có thứ tự từ cuối | `sequencedSet.reversed()` | Không yêu cầu chuyển sang List |
-| Đưa phần tử `LinkedHashSet` lên đầu | `set.addFirst(element)` | Có thể reposition phần tử hiện có |
-| Đưa mapping `LinkedHashMap` xuống cuối | `map.putLast(key,value)` | Có thể reposition key hiện có |
-| Lấy key cuối của map có thứ tự | `map.lastEntry()` | Trả entry snapshot hoặc null |
-| Xem các key có thứ tự và reversible | `map.sequencedKeySet()` | View, không tự copy |
-| Tạo giao diện chỉ đọc giữ order | `Collections.unmodifiableSequencedMap(...)` | View; copy backing trước nếu muốn snapshot |
-| Cần sorted-order | `TreeSet`/`TreeMap` | Không ép vị trí bằng addFirst/putFirst |
-| Cần random access qua chỉ số | `List` | SequencedCollection không có index |
+| Read first/last element of a list | `list.getFirst()/getLast()` | Consistent with sequenced APIs |
+| Traverse a List from the end | `list.reversed()` | Reverse view, does not copy |
+| Traverse an ordered Set from the end | `sequencedSet.reversed()` | No need to convert to List |
+| Move a `LinkedHashSet` element to the front | `set.addFirst(element)` | Can reposition an existing element |
+| Move a `LinkedHashMap` mapping to the end | `map.putLast(key,value)` | Can reposition an existing key |
+| Get the last key of an ordered map | `map.lastEntry()` | Returns entry snapshot or null |
+| View ordered and reversible keys | `map.sequencedKeySet()` | View, does not copy automatically |
+| Create a read-only view preserving order | `Collections.unmodifiableSequencedMap(...)` | View; copy backing first if a snapshot is needed |
+| Need sorted-order | `TreeSet`/`TreeMap` | Do not force position with addFirst/putFirst |
+| Need random access by index | `List` | SequencedCollection has no index |
 
-Không cần viết thuật toán đảo mảng hay đẩy dữ liệu vào `ArrayList` chỉ để duyệt `LinkedHashSet` theo thứ tự ngược khi `reversed()` đã đáp ứng hợp đồng. Tuy nhiên, các API lâu đời như `Collections.reverse` hoặc `NavigableSet.descendingSet` **vẫn hợp lệ** trong ngữ cảnh thích hợp; mục tiêu là chọn API diễn đạt đúng ý định, không coi mọi API cũ là “legacy”.
+There is no need to write array-reversal algorithms or dump elements into an `ArrayList` just to traverse a `LinkedHashSet` in reverse when `reversed()` satisfies the contract. However, longstanding APIs like `Collections.reverse` or `NavigableSet.descendingSet` **remain valid** in appropriate contexts; the goal is picking the API that clearly expresses intent, not dismissing older APIs as "legacy".
 
-## 16. Những lỗi phổ biến
+## 16. Common mistakes
 
-| Nhầm lẫn | Hệ quả | Cách sửa |
+| Misconception | Consequence | Fix |
 | --- | --- | --- |
-| `SequencedCollection` nghĩa là luôn sửa được | `UnsupportedOperationException` | Xem mutation là optional; chọn implementation/wrapper đúng |
-| `reversed()` tạo copy | View vẫn liên kết backing collection | Dùng copy khi cần snapshot |
-| Dùng `HashSet`/`HashMap` khi cần encounter order | Thứ tự không được bảo đảm | Dùng `LinkedHashSet`/`LinkedHashMap` hoặc sorted types |
-| Coi `TreeSet.addFirst`/`TreeMap.putFirst` sẽ đổi thứ tự | Ném UOE | Sorted order do comparator quyết định |
-| Dùng `getFirst()` trên collection rỗng | `NoSuchElementException` | Kiểm tra rỗng hoặc xử lý ngoại lệ theo contract |
-| Nghĩ `firstEntry()` ném như `getFirst()` | Không nhận ra null | Xử lý `null` với map rỗng |
-| Dùng `firstEntry().setValue(...)` | Entry snapshot không sửa map | Dùng `put`/`replace` |
-| Thêm key qua `sequencedKeySet().addFirst` | Unsupported operation | Thêm qua map |
-| Cho rằng `Set.equals` xét encounter order | So sánh không phát hiện đổi thứ tự | Dùng list/value object nếu order là một phần equality |
-| Dùng `Map.copyOf` rồi chờ vẫn là SequencedMap | Order không có hợp đồng | Copy vào `LinkedHashMap` rồi bọc sequenced view |
-| Sửa collection trong khi đang duyệt reverse view | Có thể gặp ConcurrentModificationException | Không sửa đồng thời không được đồng bộ |
-| Xem `SequencedMap` như concurrent LRU cache | Race conditions và thiếu eviction policy | Thiết kế riêng cache/đồng bộ |
+| `SequencedCollection` means always mutable | `UnsupportedOperationException` | Treat mutation as optional; pick the right implementation/wrapper |
+| `reversed()` creates a copy | View remains linked to backing collection | Copy explicitly when a snapshot is needed |
+| Using `HashSet`/`HashMap` when encounter order matters | Order is not guaranteed | Use `LinkedHashSet`/`LinkedHashMap` or sorted types |
+| Expecting `TreeSet.addFirst`/`TreeMap.putFirst` to reorder | Throws UOE | Sorted order is determined by comparator |
+| Calling `getFirst()` on an empty collection | `NoSuchElementException` | Check emptiness or handle exception per contract |
+| Expecting `firstEntry()` to throw like `getFirst()` | Fails to handle `null` | Handle `null` for empty maps |
+| Calling `firstEntry().setValue(...)` | Snapshot entry does not modify map | Use `put`/`replace` |
+| Adding keys via `sequencedKeySet().addFirst` | Unsupported operation | Insert via the map |
+| Assuming `Set.equals` checks encounter order | Equality ignores order changes | Use a list/value object if order is part of equality |
+| Using `Map.copyOf` expecting a SequencedMap | Order has no contract | Copy into `LinkedHashMap` and wrap in sequenced view |
+| Modifying collection while iterating reverse view | May hit ConcurrentModificationException | Avoid unsynchronized concurrent edits |
+| Treating `SequencedMap` as a concurrent LRU cache | Race conditions and missing eviction policy | Design dedicated caching/synchronization |
 
-## 17. Checklist thiết kế và review
+## 17. Design and review checklist
 
-- [ ] Xác định thứ tự nghiệp vụ: insertion-order, access-order hay sorted-order.
-- [ ] Chọn `SequencedCollection` khi cần encounter order nhưng không cần index.
-- [ ] Chọn `SequencedSet` nếu cần tập hợp phần tử duy nhất có thứ tự.
-- [ ] Chọn `SequencedMap` nếu cần key-value mapping có thứ tự.
-- [ ] Không giả định `HashSet`/`HashMap` hay `Set.of`/`Map.of` có encounter order cố định.
-- [ ] Phân biệt `addFirst/addLast` và `putFirst/putLast` là optional mutation.
-- [ ] Không đặt vị trí tường minh cho sorted collections trái với comparator.
-- [ ] Xác định `reversed()` là view, không phải snapshot và không tự thread-safe.
-- [ ] Kiểm tra trường hợp collection/map rỗng và sự khác nhau giữa `NoSuchElementException` với `null`.
-- [ ] Dùng `sequencedKeySet/Values/EntrySet` khi API đọc cần thể hiện encounter order.
-- [ ] Chỉ cập nhật map qua API map, không dựa vào khả năng ghi `Map.Entry` snapshot.
-- [ ] Nếu trả dữ liệu cho caller, quyết định rõ cần live view, unmodifiable view hay snapshot.
-- [ ] Không quên shallow-copy caveat khi phần tử hoặc value object có thể mutable.
-- [ ] Nếu dùng parallel stream, lựa chọn terminal operation phù hợp yêu cầu thứ tự.
-- [ ] Test các kịch bản phần tử/key tồn tại trước khi gọi `addFirst/putLast`.
-- [ ] Khi có nhiều luồng, áp dụng thread-safety và memory-visibility theo contract implementation, không dựa vào interface sequenced.
+- [ ] Identify the business ordering: insertion-order, access-order, or sorted-order.
+- [ ] Choose `SequencedCollection` when encounter order is needed without indexing.
+- [ ] Choose `SequencedSet` when an ordered set of unique elements is needed.
+- [ ] Choose `SequencedMap` when ordered key-value mappings are needed.
+- [ ] Never assume `HashSet`/`HashMap` or `Set.of`/`Map.of` have a fixed encounter order.
+- [ ] Treat `addFirst/addLast` and `putFirst/putLast` as optional mutations.
+- [ ] Never force explicit positions on sorted collections against their comparator.
+- [ ] Treat `reversed()` as a view, not a snapshot and not inherently thread-safe.
+- [ ] Account for empty collections/maps and the difference between `NoSuchElementException` and `null`.
+- [ ] Use `sequencedKeySet/Values/EntrySet` when read APIs need to express encounter order.
+- [ ] Update maps only through map APIs, not by relying on writable `Map.Entry` snapshots.
+- [ ] When returning data to callers, decide explicitly between live view, unmodifiable view, and snapshot.
+- [ ] Remember the shallow-copy caveat when elements or value objects are mutable.
+- [ ] When using parallel streams, choose terminal operations matching ordering requirements.
+- [ ] Test scenarios where elements/keys already exist before calling `addFirst/putLast`.
+- [ ] With multiple threads, enforce thread safety and memory visibility per the implementation contract, not by relying on sequenced interfaces.
 
-## 18. Nguồn tài liệu chính thức
+## 18. Official documentation sources
 
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431) — mục tiêu, thiết kế và mốc đưa ba interface vào JDK 21.
-- [Java SE 27 API — SequencedCollection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedCollection.html) — encounter order, get/add/remove ở hai đầu, reversed view.
-- [Java SE 27 API — SequencedSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedSet.html) — giao diện kết hợp Set và SequencedCollection; equality theo Set.
-- [Java SE 27 API — SequencedMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedMap.html) — entry đầu/cuối, putFirst/putLast và ordered views.
-- [Java SE 27 API — LinkedHashSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashSet.html) — insertion-order, addFirst/addLast và phép reposition.
-- [Java SE 27 API — LinkedHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashMap.html) — insertion-order/access-order và putFirst/putLast.
-- [Java SE 27 API — TreeSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeSet.html) — sorted-order, sequenced operations và các giới hạn.
-- [Java SE 27 API — TreeMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeMap.html) — sorted-order và putFirst/putLast không hỗ trợ.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431) — motivation, design, and introduction of the three interfaces in JDK 21.
+- [Java SE 27 API — SequencedCollection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedCollection.html) — encounter order, head/tail get/add/remove, reversed views.
+- [Java SE 27 API — SequencedSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedSet.html) — interface combining Set and SequencedCollection; Set equality.
+- [Java SE 27 API — SequencedMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedMap.html) — first/last entries, putFirst/putLast, and ordered views.
+- [Java SE 27 API — LinkedHashSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashSet.html) — insertion-order, addFirst/addLast, and repositioning.
+- [Java SE 27 API — LinkedHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashMap.html) — insertion-order/access-order and putFirst/putLast.
+- [Java SE 27 API — TreeSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeSet.html) — sorted-order, sequenced operations, and limitations.
+- [Java SE 27 API — TreeMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeMap.html) — sorted-order and unsupported putFirst/putLast.
 - [Java SE 27 API — Collections](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collections.html) — unmodifiableSequencedCollection/Set/Map wrappers.
-- [Java SE — Creating Sequenced Collections, Sets, and Maps](https://docs.oracle.com/en/java/javase/27/core/creating-sequenced-collections-sets-and-maps.html) — hướng dẫn chính thức về API sequenced.
+- [Java SE — Creating Sequenced Collections, Sets, and Maps](https://docs.oracle.com/en/java/javase/27/core/creating-sequenced-collections-sets-and-maps.html) — official guide to sequenced APIs.
 
-**Kết luận:** Sequenced interfaces giúp Java diễn đạt encounter order trực tiếp trong kiểu API và cung cấp thao tác thống nhất ở hai đầu cùng reverse-ordered view. Chọn đúng implementation theo **cách xác định thứ tự**, phân biệt **view với snapshot**, và xem mutation là **tùy chọn** là ba nguyên tắc quan trọng nhất khi dùng API này trong Java 27.
+**Conclusion:** Sequenced interfaces let Java express encounter order directly in API types and provide unified head/tail operations alongside reverse-ordered views. Choosing the right implementation based on **how order is determined**, distinguishing **views from snapshots**, and treating mutation as **optional** are the three most important principles when using these APIs in Java 27.

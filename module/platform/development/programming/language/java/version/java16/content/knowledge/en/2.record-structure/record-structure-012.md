@@ -1,10 +1,10 @@
-# Các giới hạn về field instance bổ sung và instance initializer
+# Restrictions on Additional Instance Fields and Instance Initializers
 
-## 1. Trạng thái instance của record được mô tả trong header
+## 1. A Record's Instance State Is Described in the Header
 
-Record dùng record header để công bố đầy đủ các component tạo nên trạng thái instance. Mỗi component tương ứng với một field instance `private final` do Java khai báo ngầm. Vì vậy, record không cho phép khai báo thêm field instance riêng trong body và cũng không cho phép khai báo instance initializer block.
+A record uses the record header to publicly declare all components that make up its instance state. Each component corresponds to a `private final` instance field implicitly declared by Java. Therefore, a record does not allow declaring additional instance fields in the body and also does not allow declaring instance initializer blocks.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~java
 record Product(String code, int quantity) {
@@ -14,22 +14,22 @@ record Product(String code, int quantity) {
 }
 ~~~
 
-`code` và `quantity` là hai component duy nhất tạo nên trạng thái instance của `Product`. Phương thức `totalUnits()` có thể tính toán từ component, nhưng không thể bổ sung một field instance như `cachedTotal` để lưu trạng thái ẩn.
+`code` and `quantity` are the only two components forming the instance state of `Product`. The `totalUnits()` method can compute from components, but cannot add an instance field like `cachedTotal` to store hidden state.
 
-Các giới hạn này là quy tắc ngôn ngữ chính thức của record từ Java 16, vẫn áp dụng trong Java hiện đại. Chúng giúp cấu trúc dữ liệu, constructor, accessor và các phương thức giá trị của record cùng dựa trên một danh sách component rõ ràng.
+These restrictions are official language rules for records since Java 16, continuing to apply in modern Java. They ensure a record's data structure, constructor, accessors, and value methods are all grounded in one explicit list of components.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Hiểu vì sao record không thể khai báo field instance bổ sung.
-- Nhận diện instance initializer block không hợp lệ trong record.
-- Phân biệt field instance với local variable, phương thức và thành viên static.
-- Đặt logic xác thực, chuẩn hóa component vào canonical constructor.
-- Chọn cách xử lý khi cần giá trị dẫn xuất, cache hoặc trạng thái thay đổi.
-- Tránh nhầm lẫn giữa giới hạn trạng thái của record và bất biến sâu của object.
+- Understand why records cannot declare additional instance fields.
+- Recognize that instance initializer blocks are invalid in records.
+- Distinguish instance fields from local variables, methods, and static members.
+- Place validation and normalization logic in the canonical constructor.
+- Choose approaches when derived values, caching, or mutable state are needed.
+- Avoid confusing a record's state restriction with deep object immutability.
 
-## 2. Không được khai báo field instance ngoài component
+## 2. No Instance Fields Outside Components May Be Declared
 
-Trong class thông thường, lập trình viên có thể khai báo nhiều field instance:
+In a regular class, developers can declare many instance fields:
 
 ~~~java
 class ProductClass {
@@ -39,45 +39,45 @@ class ProductClass {
 }
 ~~~
 
-Record có quy tắc khác. Các component trong header đã xác định các field instance mà record sở hữu. Không được thêm một field instance khác, kể cả field đó là `private`, `final`, `transient` hoặc chỉ dùng để cache.
+Records follow a different rule. Components in the header already define the instance fields the record owns. No other instance field may be added, even if that field is `private`, `final`, `transient`, or only used for caching.
 
-Khai báo sau không hợp lệ:
+The following declaration is invalid:
 
 ~~~java
 record Product(String code, int quantity) {
-    // Không hợp lệ: field instance bổ sung.
+    // Invalid: additional instance field.
     // private long cachedTotal;
 }
 ~~~
 
-Cũng không thể khai báo một field trùng tên component để tự viết lại field do record sinh:
+Nor can you declare a field with the same name as a component to manually rewrite the record-generated field:
 
 ~~~java
 record User(String name) {
-    // Không hợp lệ: field name đã được khai báo ngầm từ component.
+    // Invalid: field name is already implicitly declared from the component.
     // private final String name;
 }
 ~~~
 
-Java tự khai báo field component tương ứng với header. Không cần và không được khai báo lại field đó trong body.
+Java declares component fields corresponding to the header automatically. You neither need to nor are allowed to redeclare those fields in the body.
 
-### Vì sao record giới hạn field instance?
+### Why Do Records Restrict Instance Fields?
 
-Record được thiết kế để trạng thái instance có thể được hiểu trực tiếp từ header:
+Records are designed so that instance state can be understood directly from the header:
 
-1. Header liệt kê component.
-2. Java khai báo field component tương ứng.
-3. Canonical constructor khởi tạo các field đó.
-4. Accessor cung cấp cách đọc component.
-5. `equals()`, `hashCode()` và `toString()` mặc định dựa trên các component.
+1. The header lists components.
+2. Java declares the corresponding component fields.
+3. The canonical constructor initializes those fields.
+4. Accessors provide ways to read components.
+5. Default `equals()`, `hashCode()`, and `toString()` are based on the components.
 
-Nếu record được phép có field instance ẩn, hai object có thể có cùng component nhưng khác trạng thái bổ sung mà API record không thể hiện. Điều đó làm ý nghĩa của bình đẳng theo giá trị và cấu trúc công khai trở nên khó dự đoán.
+If records were allowed hidden instance fields, two objects could have the same components yet differ in extra state not reflected by the record API. That would make value-based equality and public structure unpredictable.
 
-Quy tắc này không cấm record có hành vi. Record vẫn có thể có nhiều phương thức instance, phương thức static, constructor, kiểu lồng và thành viên static hợp lệ.
+This rule does not forbid records from having behavior. Records can still have many instance methods, static methods, constructors, nested types, and valid static members.
 
-## 3. Instance initializer block cũng bị cấm
+## 3. Instance Initializer Blocks Are Also Forbidden
 
-Class thông thường có thể khai báo instance initializer block. Block này chạy khi mỗi instance được tạo, trước phần thân constructor:
+Regular classes can declare instance initializer blocks. These blocks run whenever an instance is created, before the constructor body:
 
 ~~~java
 class UserClass {
@@ -93,22 +93,22 @@ class UserClass {
 }
 ~~~
 
-Record không được khai báo instance initializer block:
+Records cannot declare instance initializer blocks:
 
 ~~~java
 record User(String name) {
-    // Không hợp lệ: instance initializer block.
+    // Invalid: instance initializer block.
     // {
     //     System.out.println("Initializing an instance");
     // }
 }
 ~~~
 
-Lý do phù hợp với cùng nguyên tắc: record không có trạng thái instance ẩn cần được khởi tạo ngoài các component. Logic gắn với việc nhận và thiết lập component phải được đặt trong canonical constructor.
+The reason follows the same principle: records have no hidden instance state needing initialization outside components. Logic tied to receiving and setting up components must be placed in the canonical constructor.
 
-### Phân biệt instance initializer và static initializer
+### Distinguishing Instance Initializers from Static Initializers
 
-Record được phép có static initializer block vì block đó khởi tạo trạng thái thuộc về class, không phải từng instance:
+Records are permitted to have static initializer blocks because those blocks initialize state belonging to the class, not each instance:
 
 ~~~java
 record StatusCode(int value) {
@@ -120,20 +120,20 @@ record StatusCode(int value) {
 }
 ~~~
 
-`static initializer` chạy khi class được khởi tạo theo quy tắc khởi tạo class của Java. Nó không chạy một lần cho mỗi object và không thể dùng `this` hoặc đọc component của một instance chưa được truyền vào.
+A `static initializer` runs when the class is initialized according to Java class initialization rules. It does not run once per object and cannot use `this` or read components of an instance that has not been passed in.
 
-| Khối khởi tạo | Record có cho phép? | Phạm vi |
+| Initializer Block | Allowed in Records? | Scope |
 | --- | --- | --- |
-| Instance initializer `{ ... }` | Không | Gắn với từng instance. |
-| Static initializer `static { ... }` | Có | Gắn với quá trình khởi tạo class. |
-| Compact canonical constructor | Có | Xác thực và chuẩn hóa component khi tạo instance. |
-| Canonical constructor đầy đủ | Có | Tự gán các field component theo quy tắc record. |
+| Instance initializer `{ ... }` | No | Tied to each instance. |
+| Static initializer `static { ... }` | Yes | Tied to class initialization. |
+| Compact canonical constructor | Yes | Validates and normalizes components at instance creation. |
+| Full canonical constructor | Yes | Manually assigns component fields under record rules. |
 
-## 4. Đặt logic khởi tạo component trong canonical constructor
+## 4. Place Component Initialization Logic in the Canonical Constructor
 
-Nếu cần xác thực hoặc chuẩn hóa dữ liệu đầu vào, hãy dùng compact canonical constructor hoặc canonical constructor đầy đủ.
+If input data needs validation or normalization, use a compact canonical constructor or a full canonical constructor.
 
-Compact canonical constructor thường gọn hơn vì không phải khai báo lại danh sách tham số và không phải tự gán field component:
+A compact canonical constructor is usually more concise because it avoids repeating the parameter list and manually assigning component fields:
 
 ~~~java
 import java.util.Objects;
@@ -149,25 +149,25 @@ record UserName(String value) {
 }
 ~~~
 
-Trong compact constructor:
+In a compact constructor:
 
-- `value` là tham số tương ứng với component `value`.
-- Có thể xác thực hoặc gán lại tham số để chuẩn hóa dữ liệu.
-- Khi constructor kết thúc bình thường, Java tự gán giá trị cuối cùng của tham số vào field component.
-- Không viết `this.value = value` trong compact constructor.
+- `value` is the parameter corresponding to the `value` component.
+- You can validate or reassign the parameter to normalize data.
+- When the constructor completes normally, Java automatically assigns the parameter's final value to the component field.
+- Do not write `this.value = value` inside a compact constructor.
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 UserName user = new UserName("  Nguyen An  ");
 System.out.println(user.value()); // Nguyen An
 ~~~
 
-Mọi cách tạo `UserName` đều đi qua canonical constructor, nên quy tắc loại bỏ khoảng trắng và từ chối chuỗi rỗng được áp dụng nhất quán.
+Every creation of `UserName` goes through the canonical constructor, so whitespace trimming and blank-string rejection apply consistently.
 
-### Canonical constructor đầy đủ
+### Full Canonical Constructor
 
-Khi cần kiểm soát trực tiếp phép gán, có thể khai báo canonical constructor đầy đủ:
+When direct control over assignments is needed, you can declare a full canonical constructor:
 
 ~~~java
 import java.util.Objects;
@@ -185,13 +185,13 @@ record ProductCode(String value) {
 }
 ~~~
 
-Với dạng đầy đủ, lập trình viên phải tự gán mọi field component đúng một lần. Khác với compact constructor, không có bước gán field tự động ở cuối phần thân.
+With the full form, the developer must assign every component field exactly once. Unlike a compact constructor, there is no automatic field assignment step at the end of the body.
 
-Không chuyển logic khởi tạo sang một instance initializer block. Hãy giữ việc xác thực và thiết lập component ở canonical constructor để mọi đường khởi tạo có cùng invariant.
+Do not move initialization logic into an instance initializer block. Keep component validation and setup in the canonical constructor so all instantiation paths share the same invariants.
 
-## 5. Phương thức instance được phép và có thể dùng local variable
+## 5. Instance Methods Are Allowed and Can Use Local Variables
 
-Không có field instance bổ sung không có nghĩa record không thể khai báo biến trong quá trình xử lý. Phương thức instance có thể dùng local variable, tham số phương thức và các biểu thức tính toán bình thường.
+Having no extra instance fields does not mean a record cannot declare variables during computation. Instance methods can use local variables, method parameters, and expressions normally.
 
 ~~~java
 record Rectangle(double width, double height) {
@@ -207,9 +207,9 @@ record Rectangle(double width, double height) {
 }
 ~~~
 
-`result` và `currentArea` là local variable. Chúng chỉ tồn tại trong lần gọi phương thức và không trở thành trạng thái instance của record.
+`result` and `currentArea` are local variables. They exist only during the method invocation and do not become instance state of the record.
 
-Có thể dùng helper method để chia nhỏ logic:
+You can use helper methods to break down logic:
 
 ~~~java
 record PersonName(String firstName, String lastName) {
@@ -223,11 +223,11 @@ record PersonName(String firstName, String lastName) {
 }
 ~~~
 
-Các phương thức không bổ sung field instance. Chúng chỉ tính toán từ component hoặc tham số được truyền vào.
+Methods do not add instance fields. They only compute from components or passed-in parameters.
 
-### Giá trị dẫn xuất nên được tính từ component
+### Derived Values Should Be Computed from Components
 
-Nếu một giá trị có thể được tính trực tiếp từ component, hãy cân nhắc cung cấp một phương thức:
+If a value can be computed directly from components, consider providing a method:
 
 ~~~java
 record OrderLine(int quantity, long unitPrice) {
@@ -237,11 +237,11 @@ record OrderLine(int quantity, long unitPrice) {
 }
 ~~~
 
-`totalPrice()` không cần field `cachedTotal`. Mỗi lần gọi, nó tính kết quả từ dữ liệu component hiện tại. `Math.multiplyExact` phát hiện tràn số nguyên và ném `ArithmeticException` thay vì trả về kết quả đã tràn.
+`totalPrice()` does not need a `cachedTotal` field. On each call, it computes the result from current component data. `Math.multiplyExact` detects integer overflow and throws `ArithmeticException` instead of returning a wrapped-around value.
 
-## 6. Thành viên static vẫn được phép
+## 6. Static Members Are Still Allowed
 
-Record không được bổ sung trạng thái instance, nhưng vẫn có thể khai báo thành viên static:
+A record cannot add instance state, yet it can still declare static members:
 
 ```java
 record RetryPolicy(int maxAttempts) {
@@ -253,9 +253,9 @@ record RetryPolicy(int maxAttempts) {
 }
 ```
 
-`DEFAULT_MAX_ATTEMPTS` là field static final thuộc class. `defaultPolicy()` là static factory method tạo một instance mới.
+`DEFAULT_MAX_ATTEMPTS` is a `static final` field belonging to the class. `defaultPolicy()` is a static factory method creating a new instance.
 
-Record cũng có thể khai báo static initializer:
+A record can also declare a static initializer:
 
 ```java
 record Region(String code) {
@@ -267,30 +267,30 @@ record Region(String code) {
 }
 ```
 
-Những thành viên static này không phải field instance ẩn. Chúng dùng chung ở cấp class và không thay đổi danh sách component của mỗi object.
+These static members are not hidden instance fields. They are shared at the class level and do not alter each object's component list.
 
-### Static state không phải instance state
+### Static State Is Not Instance State
 
-Java cho phép khai báo static field mutable trong record, nhưng điều đó không có nghĩa đây luôn là thiết kế tốt:
+Java permits declaring mutable static fields in a record, though that does not mean it is always good design:
 
 ```java
 record Request(String id) {
-    // Hợp lệ về mặt ngôn ngữ, nhưng đây là trạng thái dùng chung.
+    // Valid at the language level, but this is shared state.
     static int createdCount = 0;
 }
 ```
 
-Nếu cập nhật `createdCount` từ nhiều luồng, cần xử lý đồng bộ hoặc dùng cấu trúc phù hợp như `AtomicInteger`. Một static field mutable có thể tạo trạng thái dùng chung, phụ thuộc thứ tự chạy và gây khó kiểm thử. Chỉ dùng khi nhu cầu ở cấp class thực sự tồn tại; không dùng static field để giả lập một field cache riêng cho từng instance.
+If `createdCount` is updated from multiple threads, synchronization or a suitable construct like `AtomicInteger` is required. A mutable static field creates shared state, execution-order dependencies, and testing difficulties. Use it only when a genuine class-level requirement exists; do not use a static field to simulate a per-instance cache field.
 
-## 7. Cần cache kết quả thì nên làm gì?
+## 7. What Should You Do When Results Need Caching?
 
-Một số phép tính có chi phí cao và có thể được gọi nhiều lần. Với class thông thường, có thể cân nhắc cache trong field instance. Record không cho phép cách đó vì không thể thêm field instance.
+Some computations are expensive and may be called repeatedly. In a regular class, you might consider caching in an instance field. Records forbid that approach because extra instance fields cannot be added.
 
-Có một số hướng thiết kế:
+There are several design directions:
 
-### Tính khi cần
+### Compute on Demand
 
-Nếu phép tính đủ rẻ, hãy tính từ component trong phương thức:
+If the computation is cheap enough, compute it from components in a method:
 
 ```java
 record Circle(double radius) {
@@ -300,21 +300,21 @@ record Circle(double radius) {
 }
 ```
 
-Cách này đơn giản, không có trạng thái cache cần đồng bộ và không có nguy cơ cache lệch với component.
+This is simple, has no cache state to synchronize, and carries no risk of the cache falling out of sync with components.
 
-### Đưa dữ liệu đã tính thành component khi nó là một phần giá trị
+### Make Precomputed Data a Component When It Is Part of the Value
 
-Nếu giá trị tính trước thực sự là một phần của dữ liệu được trao đổi hoặc lưu trữ, có thể khai báo nó thành component:
+If the precomputed value is genuinely part of the data being exchanged or stored, you can declare it as a component:
 
 ```java
 record ReportSummary(String title, long rowCount, long totalAmount) {}
 ```
 
-Tuy nhiên, cần cân nhắc nguy cơ dữ liệu lặp lại không nhất quán. Nếu `totalAmount` luôn được tính từ các dòng chi tiết, có thể phù hợp hơn khi tính từ nguồn dữ liệu hoặc tạo snapshot qua factory có kiểm soát.
+However, weigh the risk of inconsistent duplicate data. If `totalAmount` is always derived from detail rows, it may be more appropriate to compute it from the data source or construct a snapshot via a controlled factory.
 
-### Dùng cache bên ngoài với chính sách rõ ràng
+### Use an External Cache with an Explicit Policy
 
-Nếu phép tính đắt và cần cache, có thể đặt cache trong một dịch vụ hoặc thành phần riêng, bên ngoài record:
+If computation is expensive and caching is needed, place the cache in a separate service or component outside the record:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -336,19 +336,19 @@ class DocumentPreviewCache {
 }
 ```
 
-Trong ví dụ, `DocumentKey` vẫn là record giá trị không có cache instance ẩn. `DocumentPreviewCache` là class thông thường chịu trách nhiệm vòng đời cache, chính sách xóa và truy cập đồng thời.
+In this example, `DocumentKey` remains a value record without a hidden instance cache. `DocumentPreviewCache` is a regular class responsible for cache lifecycle, eviction policies, and concurrent access.
 
-`ConcurrentHashMap` chỉ giải quyết một phần yêu cầu đồng thời; ứng dụng vẫn cần cân nhắc giới hạn dung lượng, invalidation và thời gian sống của entry.
+`ConcurrentHashMap` only addresses part of concurrency requirements; the application must still consider capacity limits, invalidation, and entry lifetimes.
 
-### Khi object thực sự cần trạng thái riêng thay đổi theo thời gian
+### When an Object Truly Needs Independent Mutable State
 
-Nếu một object cần lưu cache nội bộ, bộ đếm mutable, trạng thái vòng đời hoặc các field instance không thể mô tả hợp lý bằng component, class thông thường thường là lựa chọn phù hợp hơn.
+If an object needs internal caches, mutable counters, lifecycle state, or instance fields that cannot reasonably be described as components, a regular class is usually the better choice.
 
-Đừng cố lách quy tắc record bằng static map toàn cục hoặc component là một holder mutable chỉ để giữ cache ẩn. Hãy chọn kiểu dữ liệu phù hợp với semantics và vòng đời của object.
+Do not try to work around record rules with a global static map or a mutable holder component just to store a hidden cache. Choose the data type that matches the object's semantics and lifecycle.
 
-## 8. Phân biệt không có field bổ sung với bất biến sâu
+## 8. Distinguish Having No Extra Fields from Deep Immutability
 
-Record chỉ bảo đảm field component không thể gán lại sau khởi tạo. Nó không tự bảo đảm object được component tham chiếu đến là bất biến.
+A record only guarantees that component fields cannot be reassigned after initialization. It does not automatically guarantee that objects referenced by components are immutable.
 
 ```java
 import java.util.ArrayList;
@@ -363,9 +363,9 @@ source.add("Binh");
 System.out.println(team.members()); // [An, Binh]
 ```
 
-Record không có field instance bổ sung, nhưng component `members` đang tham chiếu đến một `ArrayList` mutable. Nội dung danh sách vẫn có thể thay đổi qua tham chiếu bên ngoài hoặc qua accessor mặc định.
+The record has no extra instance fields, yet the `members` component references a mutable `ArrayList`. List contents can still change via the external reference or the default accessor.
 
-Nếu muốn snapshot cấu trúc danh sách, hãy sao chép phòng vệ trong constructor:
+If you want a structural list snapshot, defensively copy in the constructor:
 
 ```java
 import java.util.List;
@@ -378,60 +378,60 @@ record TeamSnapshot(List<String> members) {
 }
 ```
 
-`List.copyOf` bảo vệ cấu trúc collection nhưng không sao chép sâu các object phần tử. Nếu phần tử cũng mutable, cần thiết kế sao chép sâu hoặc dùng kiểu bất biến phù hợp.
+`List.copyOf` protects collection structure without deep-copying element objects. If elements are also mutable, design deep copying or use suitable immutable types.
 
-Đây là hai vấn đề khác nhau:
+These are two separate issues:
 
-- **Giới hạn field record:** không được khai báo trạng thái instance bổ sung ngoài component.
-- **Bất biến của object graph:** cần kiểm soát các object mutable mà component tham chiếu đến.
+- **Record field restriction:** no additional instance state outside components may be declared.
+- **Object graph immutability:** mutable objects referenced by components must be controlled explicitly.
 
-## 9. Bảng tổng hợp thành viên được phép và không được phép
+## 9. Summary Table of Allowed and Disallowed Members
 
-| Thành viên trong record body | Có được khai báo? | Vai trò |
+| Member in Record Body | Allowed? | Role |
 | --- | --- | --- |
-| Field component từ header | Có, do Java khai báo ngầm | Trạng thái instance chính thức của record. |
-| Field instance bổ sung | Không | Không được thêm trạng thái instance ẩn. |
-| Instance initializer block | Không | Không được thêm bước khởi tạo instance ngoài constructor. |
-| Compact canonical constructor | Có | Xác thực và chuẩn hóa tham số component. |
-| Canonical constructor đầy đủ | Có | Tự gán tất cả field component. |
-| Constructor phụ | Có | Phải ủy quyền bằng `this(...)` đến constructor khác của record. |
-| Instance method | Có | Tính toán và cung cấp hành vi dựa trên component. |
-| Local variable trong method | Có | Dữ liệu tạm thời trong lần gọi phương thức. |
-| Static method | Có | Factory hoặc tiện ích ở cấp class. |
-| Static field | Có | Dữ liệu dùng chung ở cấp class. |
-| Static initializer block | Có | Khởi tạo thành viên static của class. |
-| Nested type | Có | Khai báo kiểu lồng theo quy tắc Java. |
+| Component fields from header | Yes, implicitly declared by Java | Official instance state of the record. |
+| Additional instance fields | No | Hidden instance state cannot be added. |
+| Instance initializer blocks | No | Per-instance initialization steps outside constructors cannot be added. |
+| Compact canonical constructor | Yes | Validates and normalizes component parameters. |
+| Full canonical constructor | Yes | Assigns all component fields manually. |
+| Secondary constructor | Yes | Must delegate via `this(...)` to another constructor of the record. |
+| Instance method | Yes | Computes and provides behavior based on components. |
+| Local variable in method | Yes | Temporary data during method execution. |
+| Static method | Yes | Class-level factory or utility. |
+| Static field | Yes | Class-level shared data. |
+| Static initializer block | Yes | Initializes static members of the class. |
+| Nested type | Yes | Declares nested types under Java rules. |
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Thêm field `private final` để cache:** field vẫn là instance field bổ sung nên không hợp lệ. Hãy tính từ component hoặc đặt cache bên ngoài.
-2. **Dùng instance initializer block để chuẩn hóa dữ liệu:** record không cho phép block này. Hãy dùng compact canonical constructor.
-3. **Nghĩ record không có phương thức instance:** record có thể khai báo nhiều phương thức và helper.
-4. **Nhầm local variable với field instance:** local variable trong method được phép vì không trở thành trạng thái lâu dài của object.
-5. **Dùng static field mutable để giả lập cache riêng:** static field được chia sẻ giữa các instance, không có vòng đời riêng cho từng object.
-6. **Nghĩ không có field bổ sung đồng nghĩa bất biến sâu:** component vẫn có thể tham chiếu đến collection hoặc object mutable.
-7. **Gán lại `this.component` trong compact constructor:** hãy chuẩn hóa tham số; Java tự gán field sau khi compact constructor kết thúc bình thường.
-8. **Đưa dữ liệu dẫn xuất vào component mà không kiểm soát:** có thể tạo trạng thái lặp lại không nhất quán; chỉ làm vậy khi giá trị đó thực sự thuộc hợp đồng dữ liệu.
+1. **Adding a `private final` field for caching:** the field is still an extra instance field and therefore invalid. Compute from components or place the cache externally.
+2. **Using an instance initializer block to normalize data:** records forbid this block. Use a compact canonical constructor.
+3. **Thinking records cannot have instance methods:** records can declare many methods and helpers.
+4. **Confusing local variables with instance fields:** local variables inside methods are allowed because they do not become persistent object state.
+5. **Using a mutable static field to simulate a per-instance cache:** static fields are shared across instances and do not have per-object lifecycles.
+6. **Thinking no extra fields means deep immutability:** components can still reference mutable collections or objects.
+7. **Assigning `this.component` inside a compact constructor:** normalize the parameter; Java assigns fields automatically after the compact constructor completes normally.
+8. **Putting derived data into components without control:** this can create inconsistent duplicate state; only do so when that value genuinely belongs to the data contract.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Khai báo `record Rectangle(double width, double height)`. Viết phương thức `area()` mà không dùng field cache.
-2. Thử khai báo field instance `private double cachedArea` trong record và giải thích lỗi biên dịch.
-3. Thử thêm instance initializer block vào record. Chuyển logic cần thiết sang compact canonical constructor.
-4. Khai báo một static final constant và một static initializer block trong record. Giải thích vì sao chúng không phải trạng thái riêng của từng instance.
-5. Viết `record UserName(String value)` để chuẩn hóa chuỗi trong compact canonical constructor.
-6. Xây dựng một class cache bên ngoài dùng record làm key. Giải thích vì sao cache thuộc class dịch vụ thay vì field instance của record.
-7. So sánh record chứa `List<String>` trực tiếp với record dùng `List.copyOf()` trong constructor. Thử sửa collection nguồn và quan sát kết quả.
-8. Đề xuất khi nào nên chuyển record thành class thông thường vì object cần trạng thái mutable hoặc cache nội bộ.
+1. Declare `record Rectangle(double width, double height)`. Write an `area()` method without using a cache field.
+2. Try declaring an instance field `private double cachedArea` in a record and explain the compile error.
+3. Try adding an instance initializer block to a record. Move the necessary logic into a compact canonical constructor.
+4. Declare a `static final` constant and a static initializer block in a record. Explain why they are not per-instance state.
+5. Write `record UserName(String value)` to normalize the string in a compact canonical constructor.
+6. Build an external cache class using a record as key. Explain why the cache belongs to the service class rather than an instance field of the record.
+7. Compare a record holding a `List<String>` directly with a record using `List.copyOf()` in its constructor. Try mutating the source collection and observe the results.
+8. Propose when a record should be converted into a regular class because the object needs mutable state or internal caching.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trạng thái instance của record được mô tả đầy đủ bằng component trong header. Java khai báo field component `private final` từ header, vì vậy record không được thêm field instance khác và không được khai báo instance initializer block. Logic xác thực hoặc chuẩn hóa dữ liệu thuộc canonical constructor; hành vi tính toán thuộc instance method; biến tạm thuộc phạm vi method; dữ liệu dùng chung thuộc thành viên static. Khi cần giá trị dẫn xuất, hãy tính từ component; khi cần cache, cân nhắc một dịch vụ bên ngoài có chính sách vòng đời và đồng bộ; khi object cần trạng thái instance thay đổi độc lập, class thông thường có thể phù hợp hơn. Cuối cùng, không nhầm giới hạn field của record với bất biến sâu: component vẫn có thể tham chiếu đến object mutable và cần được bảo vệ riêng. Đây là các quy tắc ổn định của Java record từ Java 16, vẫn áp dụng trong Java hiện đại.
+A record's instance state is completely described by the components in its header. Java declares `private final` component fields from the header, so records cannot add other instance fields and cannot declare instance initializer blocks. Validation or normalization logic belongs in the canonical constructor; computational behavior belongs in instance methods; temporary variables belong in method scope; shared data belongs in static members. When derived values are needed, compute them from components; when caching is needed, consider an external service with lifecycle and concurrency policies; when an object needs independently changing instance state, a regular class may be more suitable. Finally, do not confuse record field restrictions with deep immutability: components can still reference mutable objects and require separate protection. These are stable Java record rules since Java 16, continuing to apply in modern Java.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395)
-- [Java Language Specification – Record Classes, mục 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
-- [Java Language Specification – Class Members, mục 8.2](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.2)
-- [Java Language Specification – Instance Initializers, mục 8.6](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.6)
+- [Java Language Specification – Record Classes, Section 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
+- [Java Language Specification – Class Members, Section 8.2](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.2)
+- [Java Language Specification – Instance Initializers, Section 8.6](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.6)
 - [Java API – List.copyOf](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection))

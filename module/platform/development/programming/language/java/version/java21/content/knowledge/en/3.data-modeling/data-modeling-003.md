@@ -1,25 +1,25 @@
-# Thiết kế record có validation và giữ invariant của dữ liệu
+# Designing records with validation and preserving data invariants
 
-## 1. Record dùng để biểu diễn dữ liệu có giá trị rõ ràng
+## 1. Using records to represent data with well-defined values
 
-Trong Java 21, `record` là một dạng khai báo kiểu dành cho những đối tượng mà trạng thái dữ liệu được xác định bởi một tập component cố định. Record phù hợp với value object, kết quả truy vấn, thông điệp trao đổi và DTO có cấu trúc rõ ràng.
+In Java 21, `record` is a type declaration form for objects whose data state is determined by a fixed set of components. Records fit value objects, query results, exchange messages, and clearly structured DTOs.
 
-Khi khai báo một record, compiler cung cấp các thành phần mặc định dựa trên danh sách component nếu bạn không tự khai báo: field `private final`, accessor cùng tên component, canonical constructor, và các triển khai `equals`, `hashCode`, `toString`. Record là `final`, kế thừa trực tiếp `java.lang.Record` và không thể khai báo thêm instance field ngoài các component. Bạn vẫn có thể khai báo method, constructor bổ sung, static field, static method và triển khai interface.
+When you declare a record, the compiler provides default members based on the component list if you do not declare them yourself: `private final` fields, accessors with the same names as the components, a canonical constructor, and implementations of `equals`, `hashCode`, and `toString`. A record is `final`, extends `java.lang.Record` directly, and cannot declare additional instance fields beyond its components. You can still declare methods, additional constructors, static fields, static methods, and implement interfaces.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 public record CustomerId(String value) {
 }
 ```
 
-Record trên có component `value`, accessor `value()` và canonical constructor nhận một `String`. Tuy nhiên, khai báo record đơn thuần chưa đảm bảo dữ liệu hợp lệ. `new CustomerId(null)` vẫn có thể được gọi nếu constructor không kiểm tra. Để giữ invariant, mọi đường tạo đối tượng cần đi qua constructor có validation phù hợp.
+The record above has component `value`, accessor `value()`, and a canonical constructor taking a `String`. However, a bare record declaration does not guarantee valid data. `new CustomerId(null)` can still be called if the constructor performs no checks. To preserve invariants, every object creation path needs to go through a constructor with appropriate validation.
 
-Một invariant là điều kiện phải luôn đúng đối với mọi instance hợp lệ. Ví dụ: mã khách hàng không rỗng, số lượng đặt hàng lớn hơn 0, ngày kết thúc không trước ngày bắt đầu, hoặc danh sách nhãn không thể bị thay đổi từ bên ngoài.
+An invariant is a condition that must always hold true for every valid instance. For example: a customer ID is not empty, an order quantity is greater than 0, an end date is not before a start date, or a list of tags cannot be modified from outside.
 
-## 2. Dùng compact constructor để kiểm tra và chuẩn hóa dữ liệu
+## 2. Using a compact constructor to validate and normalize data
 
-Với record, cách thường dùng để kiểm tra dữ liệu là khai báo **compact canonical constructor**. Cú pháp này không cần lặp lại danh sách tham số và không cần tự gán từng field:
+With records, the common way to validate data is to declare a **compact canonical constructor**. This syntax avoids repeating the parameter list and manually assigning each field:
 
 ```java
 import java.util.Objects;
@@ -35,18 +35,18 @@ public record CustomerId(String value) {
 }
 ```
 
-Trong compact constructor, các tên component được dùng như tham số constructor. Compiler tự gán giá trị tham số vào field tương ứng sau khi phần thân constructor hoàn tất. Vì vậy, có thể gán lại tham số để chuẩn hóa dữ liệu, nhưng không viết `this.value = value` trong compact constructor.
+In a compact constructor, the component names act as constructor parameters. The compiler automatically assigns parameter values to the corresponding fields after the constructor body finishes. Therefore, you can reassign parameters to normalize data, but do not write `this.value = value` inside a compact constructor.
 
-Đoạn mã trên thực hiện hai loại kiểm tra:
+The code above performs two kinds of checks:
 
-- `Objects.requireNonNull` từ chối `null` và nêu rõ component vi phạm.
-- `strip()` loại bỏ khoảng trắng ở hai đầu; sau đó kiểm tra chuỗi rỗng và ném `IllegalArgumentException` nếu dữ liệu không hợp lệ.
+- `Objects.requireNonNull` rejects `null` and identifies the offending component.
+- `strip()` removes leading and trailing whitespace; then it checks for an empty string and throws `IllegalArgumentException` if the data is invalid.
 
-Chuẩn hóa trước khi kiểm tra các điều kiện phụ thuộc vào giá trị đã chuẩn hóa. Ví dụ, nếu mã định danh không phân biệt chữ hoa chữ thường, có thể chuẩn hóa bằng `toUpperCase(Locale.ROOT)` để kết quả không phụ thuộc locale mặc định của máy chạy.
+Normalize before checking conditions that depend on the normalized value. For example, if an identifier is case-insensitive, you can normalize using `toUpperCase(Locale.ROOT)` so the result does not depend on the runtime machine's default locale.
 
-## 3. Ví dụ record có nhiều invariant
+## 3. Example of a record with multiple invariants
 
-Một dòng hàng trong đơn hàng có thể cần giữ các quy tắc: mã hàng không được để trống, số lượng phải dương, đơn giá không âm và danh sách nhãn phải ổn định sau khi tạo đối tượng.
+An order line item might need to enforce these rules: the SKU must not be blank, quantity must be positive, unit price must be non-negative, and the list of tags must remain stable after object creation.
 
 ```java
 import java.math.BigDecimal;
@@ -86,9 +86,9 @@ public record OrderLine(
 }
 ```
 
-Mọi lời gọi canonical constructor đều chạy qua validation này, kể cả khi code gọi trực tiếp `new OrderLine(...)`. Sau khi constructor kết thúc, instance có mã hàng đã chuẩn hóa, số lượng hợp lệ, đơn giá không âm và danh sách nhãn không thể bị sửa đổi qua accessor.
+Every call to the canonical constructor runs through this validation, even when code calls `new OrderLine(...)` directly. Once the constructor finishes, the instance has a normalized SKU, a valid quantity, a non-negative unit price, and a tag list that cannot be modified via its accessor.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 var line = new OrderLine(
@@ -102,11 +102,11 @@ System.out.println(line.sku());       // AB-120
 System.out.println(line.quantity());  // 2
 ```
 
-Nếu truyền số lượng bằng `0`, đơn giá âm, danh sách `null` hoặc nhãn rỗng, constructor từ chối tạo instance. `List.copyOf` cũng từ chối phần tử `null` và trả về một list không thể sửa đổi.
+If a quantity of `0`, a negative unit price, a `null` list, or a blank tag is passed, the constructor rejects instance creation. `List.copyOf` also rejects `null` elements and returns an unmodifiable list.
 
-## 4. Giữ invariant liên quan đến nhiều component
+## 4. Preserving invariants involving multiple components
 
-Không phải quy tắc nào cũng kiểm tra được trên từng field riêng lẻ. Một số invariant phụ thuộc vào quan hệ giữa nhiều component. Ví dụ, khoảng ngày phải có ngày kết thúc bằng hoặc sau ngày bắt đầu:
+Not every rule can be checked on a single field in isolation. Some invariants depend on the relationship between multiple components. For instance, a date range must have an end date equal to or after the start date:
 
 ```java
 import java.time.LocalDate;
@@ -124,22 +124,22 @@ public record DateRange(LocalDate start, LocalDate end) {
 }
 ```
 
-Khi kiểm tra invariant liên trường, hãy kiểm tra null trước khi gọi method trên component. Nếu cho phép hai đầu mút bằng nhau, ví dụ trên chấp nhận khoảng ngày chỉ có một ngày. Nếu nghiệp vụ yêu cầu ngày kết thúc phải sau ngày bắt đầu, đổi điều kiện thành `!end.isAfter(start)`.
+When checking cross-field invariants, check for `null` before invoking methods on components. If equal endpoints are allowed, the example above accepts a single-day date range. If the business rule requires the end date to be strictly after the start date, change the condition to `!end.isAfter(start)`.
 
-Các invariant thường gặp khác:
+Other common invariants:
 
-- `minimum <= maximum` đối với một khoảng giá trị.
-- `currency` và `amount` phải cùng tuân theo chính sách tiền tệ đã chọn.
-- Trạng thái và thời điểm hoàn tất phải nhất quán, chẳng hạn trạng thái hoàn tất cần có `completedAt`.
-- Một tập component phải cùng thuộc một loại hoặc một phiên bản dữ liệu.
+- `minimum <= maximum` for a value range.
+- `currency` and `amount` must conform to the chosen currency policy together.
+- Status and completion timestamp must be consistent, such as a completed status requiring `completedAt`.
+- A set of components must belong to the same data type or version.
 
-Hãy mô tả rõ chính sách cho từng trường hợp biên. Tránh để điều kiện nghiệp vụ chỉ tồn tại trong comment hoặc ở một màn hình nhập liệu, vì code khác vẫn có thể gọi constructor trực tiếp.
+Document the policy clearly for each boundary case. Avoid leaving business rules only in comments or in a UI input screen, because other code can still invoke the constructor directly.
 
-## 5. Defensive copy để ngăn thay đổi từ bên ngoài
+## 5. Defensive copies to prevent external modification
 
-Field của record là `final`, nhưng điều đó chỉ ngăn gán lại tham chiếu. Nó không làm cho đối tượng được tham chiếu trở nên bất biến. Ví dụ, nếu một record giữ `List<String>`, một list có thể thay đổi vẫn có thể bị sửa thông qua tham chiếu khác nếu record lưu trực tiếp list ban đầu.
+A record's fields are `final`, but that only prevents reassigning the reference. It does not make the referenced object immutable. For example, if a record holds a `List<String>`, a mutable list can still be modified through another reference if the record stores the original list directly.
 
-Hãy tạo bản sao không thể sửa đổi khi nhận collection:
+Create an unmodifiable copy when accepting a collection:
 
 ```java
 import java.util.List;
@@ -152,11 +152,11 @@ public record SearchResult(List<String> items) {
 }
 ```
 
-Với collection chuẩn, các phương thức `List.copyOf`, `Set.copyOf` và `Map.copyOf` tạo collection không thể sửa đổi. Chúng cũng từ chối collection đầu vào `null`; các phần tử `null` (hoặc key/value `null` với map) không được chấp nhận. Chọn chính sách này khi dữ liệu của bạn không cần chứa `null`.
+For standard collections, `List.copyOf`, `Set.copyOf`, and `Map.copyOf` create unmodifiable collections. They also reject a `null` input collection; `null` elements (or `null` keys/values for maps) are not accepted. Choose this policy when your data does not need to contain `null`.
 
-Đây là **bản sao nông (shallow copy)**. Nếu collection chứa object có thể thay đổi, collection mới vẫn giữ tham chiếu đến các object đó. Để đảm bảo trạng thái không bị thay đổi gián tiếp, hãy dùng phần tử bất biến hoặc tạo bản sao phù hợp cho từng phần tử.
+This is a **shallow copy**. If a collection contains mutable objects, the new collection still holds references to those objects. To guarantee state cannot be mutated indirectly, use immutable elements or create an appropriate copy of each element.
 
-Với mảng, cần cẩn thận hơn vì accessor được sinh tự động trả về chính tham chiếu mảng bên trong. Nếu bắt buộc phải dùng mảng, hãy sao chép cả lúc nhận và lúc trả về:
+With arrays, extra care is needed because the auto-generated accessor returns the internal array reference directly. If you must use an array, copy both when receiving and when returning it:
 
 ```java
 import java.util.Objects;
@@ -173,23 +173,23 @@ public record Digest(byte[] bytes) {
 }
 ```
 
-Ví dụ này bảo vệ nội dung mảng khỏi bị thay đổi qua tham chiếu đầu vào hoặc accessor. Tuy nhiên, `equals` và `hashCode` được sinh cho record vẫn áp dụng ngữ nghĩa của component; với mảng, điều đó không tạo ra so sánh nội dung như `Arrays.equals`. Nếu cần value equality theo nội dung mảng, phải tự định nghĩa `equals` và `hashCode` tương ứng hoặc chọn kiểu dữ liệu khác phù hợp hơn.
+This example protects the array contents from being modified through the input reference or the accessor. However, the `equals` and `hashCode` generated for the record still apply component-level semantics; for arrays, that does not perform content comparison like `Arrays.equals`. If value equality by array contents is needed, you must define `equals` and `hashCode` accordingly or choose a more suitable data type.
 
-## 6. Chọn nơi đặt validation
+## 6. Choosing where to place validation
 
-Validation nên được đặt tại nơi có thể bảo vệ invariant một cách nhất quán:
+Validation should be placed where it can protect invariants consistently:
 
-| Loại quy tắc | Nơi phù hợp | Ví dụ |
+| Rule type | Appropriate location | Example |
 |---|---|---|
-| Không null, không rỗng, giới hạn số học | Compact constructor | `quantity > 0` |
-| Quan hệ giữa các component | Compact constructor | `end` không trước `start` |
-| Chuẩn hóa biểu diễn dữ liệu | Compact constructor hoặc static factory | `strip()`, chuẩn hóa mã |
-| Phân tích đầu vào bên ngoài có nhiều định dạng | Static factory hoặc lớp mapper | Chuyển chuỗi ngày thành `LocalDate` |
-| Kiểm tra phụ thuộc cơ sở dữ liệu, quyền truy cập hoặc trạng thái hệ thống | Service/domain logic phù hợp | Mã khách hàng có tồn tại hay người dùng có quyền đặt hàng |
+| Non-null, non-empty, numeric bounds | Compact constructor | `quantity > 0` |
+| Relationships between components | Compact constructor | `end` not before `start` |
+| Data representation normalization | Compact constructor or static factory | `strip()`, code normalization |
+| Parsing external input with multiple formats | Static factory or mapper class | Converting a date string into `LocalDate` |
+| Checks depending on database, permissions, or system state | Appropriate service/domain logic | Whether customer ID exists or user is authorized to place an order |
 
-Constructor nên thực hiện kiểm tra nhanh, xác định và không có side effect. Không gọi database, gửi request mạng, ghi file hoặc phụ thuộc vào trạng thái thay đổi bên ngoài trong constructor. Những điều kiện đó có thể thay đổi theo thời gian và khiến việc tạo một value object trở nên khó dự đoán.
+Constructors should perform fast, deterministic checks with no side effects. Do not query a database, send network requests, write files, or depend on mutable external state inside a constructor. Those conditions can change over time and make creating a value object unpredictable.
 
-Nếu đầu vào cần parsing hoặc quy trình tạo phức tạp, có thể cung cấp static factory:
+If input requires parsing or a complex creation workflow, you can provide a static factory:
 
 ```java
 import java.util.Objects;
@@ -208,23 +208,23 @@ public record CustomerId(String value) {
 }
 ```
 
-Static factory giúp đặt tên cho ý định tạo đối tượng hoặc gom parsing, nhưng vẫn nên để canonical constructor bảo vệ invariant. Nếu chỉ kiểm tra trong factory, caller vẫn có thể bỏ qua factory và gọi constructor trực tiếp.
+A static factory helps name the creation intent or group parsing logic, yet the canonical constructor should still enforce the invariants. If checks exist only in the factory, callers can still bypass the factory and call the constructor directly.
 
-## 7. Lựa chọn exception và tránh các cách kiểm tra không phù hợp
+## 7. Choosing exceptions and avoiding inappropriate checks
 
-- Dùng `Objects.requireNonNull(value, "value")` khi component bắt buộc có giá trị. Nó ném `NullPointerException` với thông tin component.
-- Dùng `IllegalArgumentException` khi giá trị có mặt nhưng không thỏa điều kiện, chẳng hạn số lượng âm hoặc khoảng ngày không hợp lệ.
-- Không dùng `assert` để bảo vệ dữ liệu đầu vào. Assertion có thể bị tắt khi chạy JVM, vì vậy không phù hợp làm cơ chế validation bắt buộc.
-- Không chỉ validate trong setter, controller hoặc giao diện nhập liệu. Record không có setter mặc định và mọi constructor công khai phải giữ được invariant.
-- Tránh validation có side effect hoặc kết quả phụ thuộc thời điểm, vì nó làm cho việc tạo cùng một giá trị trở nên không nhất quán.
+- Use `Objects.requireNonNull(value, "value")` when a component must have a value. It throws `NullPointerException` with the component name.
+- Use `IllegalArgumentException` when a value is present but violates a condition, such as a negative quantity or an invalid date range.
+- Do not use `assert` to guard input data. Assertions can be disabled when running the JVM, so they are unsuitable as a mandatory validation mechanism.
+- Do not validate only in setters, controllers, or UI input forms. Records have no default setters, and every public constructor must preserve invariants.
+- Avoid validation with side effects or time-dependent outcomes, as it makes constructing the same value inconsistent.
 
-Nếu dự án dùng Jakarta Bean Validation hoặc framework tương tự, annotation constraint có thể bổ sung metadata cho tầng tích hợp. Tuy nhiên, annotation chỉ được thực thi khi có validator được gọi. Với invariant cốt lõi của record, constructor vẫn là điểm bảo vệ trực tiếp và độc lập với việc framework có được cấu hình hay không.
+If the project uses Jakarta Bean Validation or a similar framework, constraint annotations can supply metadata for integration layers. However, annotations are enforced only when a validator is invoked. For a record's core invariants, the constructor remains the direct safeguard, independent of whether a framework is configured.
 
-## 8. Hiểu đúng value equality của record
+## 8. Understanding value equality in records properly
 
-Compiler sinh `equals` và `hashCode` dựa trên các component. Do đó, danh sách component chính là một phần của định nghĩa giá trị và hợp đồng API của record.
+The compiler generates `equals` and `hashCode` based on the components. Therefore, the component list is itself part of the value definition and API contract of the record.
 
-Ví dụ, hai `CustomerId` có cùng chuỗi sau chuẩn hóa sẽ có giá trị bằng nhau:
+For example, two `CustomerId` instances with the same string after normalization are equal by value:
 
 ```java
 var first = new CustomerId(" cust-01 ");
@@ -233,55 +233,55 @@ var second = new CustomerId("CUST-01");
 System.out.println(first.equals(second)); // true
 ```
 
-Khi thiết kế component, hãy xem xét:
+When designing components, consider:
 
-- Mỗi component có thực sự tham gia định nghĩa giá trị của object không?
-- Giá trị có được chuẩn hóa trước khi lưu để equality nhất quán không?
-- Kiểu component có `equals` phù hợp với ý nghĩa nghiệp vụ không?
-- `toString()` tự sinh có vô tình hiển thị dữ liệu nhạy cảm không?
+- Does each component truly participate in defining the object's value?
+- Are values normalized before storage so equality is consistent?
+- Does the component type have an `equals` implementation matching the business meaning?
+- Could the auto-generated `toString()` inadvertently expose sensitive data?
 
-Ví dụ, `BigDecimal.equals` phân biệt scale: `new BigDecimal("1.0")` không bằng `new BigDecimal("1.00")`, dù hai giá trị so sánh số học bằng nhau qua `compareTo`. Nếu scale không thuộc ý nghĩa nghiệp vụ, hãy chuẩn hóa theo chính sách rõ ràng trước khi lưu. Không nên tự động đặt scale hoặc làm tròn nếu nghiệp vụ chưa quy định cách xử lý.
+For example, `BigDecimal.equals` distinguishes scale: `new BigDecimal("1.0")` is not equal to `new BigDecimal("1.00")`, even though the two values compare numerically equal via `compareTo`. If scale is not part of the business meaning, normalize according to a clear policy before storing. Do not arbitrarily set scale or round unless the business rules specify how to handle it.
 
-Mọi component cũng xuất hiện trong accessor và thường được đưa vào `toString()` sinh tự động. Không đưa mật khẩu, token bí mật hoặc dữ liệu nhạy cảm vào record công khai mà không cân nhắc cách hiển thị và logging; nếu cần, hãy kiểm soát `toString()` hoặc thiết kế kiểu lưu trữ phù hợp hơn.
+Every component also appears in an accessor and is typically included in the auto-generated `toString()`. Do not put passwords, secret tokens, or sensitive data into a public record without considering how it is displayed and logged; if needed, override `toString()` or design a more suitable storage type.
 
-## 9. Khi nào nên và không nên dùng record?
+## 9. When should and shouldn't you use a record?
 
-Record phù hợp khi:
+Records are appropriate when:
 
-- Đối tượng chủ yếu biểu diễn một tập giá trị cố định.
-- Các component là dữ liệu công khai và cùng xác định equality.
-- Có thể bảo vệ invariant tại thời điểm tạo.
-- Không cần thay đổi trạng thái sau khi tạo instance.
+- The object primarily represents a fixed set of values.
+- The components are public data and together define equality.
+- Invariants can be enforced at creation time.
+- State does not need to change after instance creation.
 
-Hãy cân nhắc một class thông thường khi:
+Consider a regular class when:
 
-- Đối tượng có vòng đời mutable với nhiều thao tác thay đổi trạng thái.
-- Danh tính đối tượng độc lập với toàn bộ giá trị component.
-- Cần kế thừa từ một class khác hoặc cần thiết kế hệ phân cấp class.
-- Cần instance field bổ sung không phải component, hoặc cần che giấu cấu trúc dữ liệu nội bộ khỏi API công khai.
-- Các giá trị được giữ bên trong không thể được bảo vệ khỏi thay đổi ngoài ý muốn.
+- The object has a mutable lifecycle with multiple state-changing operations.
+- Object identity is independent of all component values.
+- Inheritance from another class or a class hierarchy is needed.
+- Additional instance fields that are not components are needed, or internal data structures need to be hidden from the public API.
+- Internally held values cannot be protected from unintended mutation.
 
-Không nên thêm một component chỉ để chứa cache hoặc trạng thái kỹ thuật nếu nó không thuộc giá trị của record. Vì component tham gia constructor, accessor, equality, hash code và chuỗi biểu diễn, thêm hoặc đổi component là thay đổi hợp đồng mà caller có thể phụ thuộc vào.
+Do not add a component solely to hold a cache or technical state if it does not belong to the record's value. Because components participate in the constructor, accessors, equality, hash code, and string representation, adding or changing a component alters a contract that callers may rely on.
 
-## 10. Checklist thiết kế record an toàn
+## 10. Checklist for designing safe records
 
-Trước khi đưa record vào sử dụng, hãy kiểm tra:
+Before putting a record into use, verify:
 
-1. Danh sách component có thể hiện đúng dữ liệu cấu thành giá trị của object không?
-2. Đã xác định rõ component nào bắt buộc khác `null` chưa?
-3. Đã kiểm tra miền giá trị và invariant liên trường chưa?
-4. Dữ liệu có cần chuẩn hóa trước khi gán vào component không?
-5. Collection hoặc mảng đầu vào đã được defensive copy chưa?
-6. Các object nằm bên trong collection có bất biến hoặc được bảo vệ phù hợp không?
-7. `equals`, `hashCode` và `toString` sinh tự động có phù hợp với ý nghĩa dữ liệu và yêu cầu bảo mật không?
-8. Validation có thuần túy, nhanh và không phụ thuộc dịch vụ bên ngoài không?
-9. Mọi constructor có bảo đảm cùng một invariant không?
+1. Does the component list accurately represent the data that makes up the object's value?
+2. Is it clearly defined which components must be non-`null`?
+3. Are value ranges and cross-field invariants validated?
+4. Does data need to be normalized before being assigned to components?
+5. Are input collections or arrays defensively copied?
+6. Are objects inside collections immutable or appropriately protected?
+7. Do the auto-generated `equals`, `hashCode`, and `toString` match the data semantics and security requirements?
+8. Is validation pure, fast, and independent of external services?
+9. Do all constructors uphold the same invariants?
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official references
 
-- [Java Language Specification, Java SE 21 — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10): quy tắc khai báo record, component và constructor.
-- [Java SE 21 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html): lớp nền của record và hợp đồng về các method được sinh.
-- [Java SE 21 API — `java.util.Objects`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html): các tiện ích kiểm tra null và thao tác object.
-- [Java SE 21 API — `List.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): tạo list không thể sửa đổi từ collection đầu vào.
+- [Java Language Specification, Java SE 21 — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10): rules for declaring records, components, and constructors.
+- [Java SE 21 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html): base class of records and contracts for generated methods.
+- [Java SE 21 API — `java.util.Objects`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html): utilities for null checks and object operations.
+- [Java SE 21 API — `List.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): creates an unmodifiable list from an input collection.
 
-Điểm cốt lõi là coi canonical constructor như ranh giới tạo dữ liệu hợp lệ. Kết hợp validation, chuẩn hóa và defensive copy tại đó giúp mọi instance record tuân thủ invariant ngay từ khi được tạo, miễn là các component bên trong cũng được thiết kế để không làm thay đổi giá trị ngoài dự kiến.
+The key takeaway is to treat the canonical constructor as the boundary for creating valid data. Combining validation, normalization, and defensive copying there ensures every record instance satisfies its invariants from the moment it is created, provided that inner components are also designed not to mutate values unexpectedly.

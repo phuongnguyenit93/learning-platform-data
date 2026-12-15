@@ -1,78 +1,78 @@
-# Theo dõi sự kiện trong phạm vi lớp trang trí với Swing `JLayer` và `LayerUI`
+# Tracking Events Within a Decoration Layer Using Swing `JLayer` and `LayerUI`
 
-**Chủ đề:** Swing chuẩn  
-**Bài:** Theo dõi sự kiện trong phạm vi lớp trang trí  
-**Môi trường:** Java 17+ (API `java.desktop` vẫn có trong các bản JDK hiện đại).
+**Topic:** Standard Swing  
+**Lesson:** Tracking events within a decoration layer  
+**Environment:** Java 17+ (the `java.desktop` API remains present in modern JDK releases).
 
-Khi muốn vẽ hiệu ứng hoặc quan sát thao tác chuột trên **một nhóm thành phần Swing** (ví dụ một biểu mẫu có nút, ô nhập và danh sách), ta có thể bọc nhóm đó bằng `javax.swing.JLayer`. `JLayer` dùng một đối tượng `javax.swing.plaf.LayerUI` để quản lý phần trang trí và nhận thông báo sự kiện từ **chính layer cùng các thành phần con**. Nhờ vậy có thể theo dõi sự kiện trong phạm vi giao diện cần quan sát mà không phải gắn `MouseListener` riêng vào từng nút/ô nhập.
+When you want to paint effects or observe mouse actions across **a group of Swing components** (for example, a form with buttons, text fields, and lists), you can wrap that group with `javax.swing.JLayer`. `JLayer` uses a `javax.swing.plaf.LayerUI` object to manage decoration and receive event notifications from **the layer itself and its child components**. This allows tracking events within the observed UI region without attaching a separate `MouseListener` to each button or input field.
 
-Đây là cơ chế Swing vẫn được hỗ trợ, hữu ích cho overlay hướng dẫn, hiệu ứng theo vị trí con trỏ, đánh dấu vùng tương tác, đo lường tương tác ở phạm vi cục bộ và một số hành vi UI phụ trợ. `JLayer` **không phải hệ thống log toàn ứng dụng** và mặc định **không được đăng ký nhận loại sự kiện nào**.
+This is a still-supported Swing mechanism useful for instructional overlays, cursor-tracking effects, highlighting interactive regions, local interaction telemetry, and auxiliary UI behaviors. `JLayer` **is not an application-wide logging system** and by default **is not registered to receive any event types**.
 
-## 1. Cấu trúc và luồng xử lý sự kiện
+## 1. Structure and Event Processing Flow
 
-`JLayer<V>` bao lấy một thành phần `view` kiểu `V extends Component`; `LayerUI<V>` là đối tượng delegate chịu trách nhiệm vẽ và xử lý thông báo. `JLayer` còn có một `glassPane` riêng, nhưng không cần tạo glass pane tùy chỉnh nếu mục tiêu chỉ là quan sát sự kiện và vẽ overlay.
+`JLayer<V>` wraps a `view` component of type `V extends Component`; `LayerUI<V>` is the delegate responsible for painting and handling notifications. `JLayer` also has its own `glassPane`, though you do not need a custom glass pane if the goal is simply observing events and painting an overlay.
 
-Luồng điển hình:
+Typical flow:
 
-1. Tạo `view` gồm các thành phần thật, chẳng hạn `JPanel` chứa `JButton`, `JTextField`.
-2. Tạo `LayerUI` và bọc bằng `new JLayer<>(view, layerUI)`.
-3. Trong `LayerUI.installUI(JComponent)`, bật **đúng nhóm sự kiện** cần nhận bằng `layer.setLayerEventMask(mask)`.
-4. Khi `JLayer` đang **displayable**, các sự kiện AWT phù hợp phát sinh trong phạm vi layer và các thành phần con được chuyển đến `LayerUI.eventDispatched(AWTEvent, JLayer)`.
-5. Cách triển khai `LayerUI.eventDispatched` mặc định phân phối tiếp theo loại sự kiện đến các phương thức `processMouseEvent`, `processMouseMotionEvent`, `processMouseWheelEvent`, `processKeyEvent`, v.v. Ta thường ghi đè phương thức chuyên biệt tương ứng.
-6. Khi trạng thái overlay thay đổi, gọi `layer.repaint()`; Swing sẽ vẽ lại qua `LayerUI.paint(Graphics, JComponent)`.
-7. Trong `uninstallUI`, tắt mask bằng `setLayerEventMask(0)` và gọi `super.uninstallUI(c)`.
+1. Create a `view` containing real components, such as a `JPanel` holding `JButton` and `JTextField`.
+2. Create a `LayerUI` and wrap it with `new JLayer<>(view, layerUI)`.
+3. In `LayerUI.installUI(JComponent)`, enable **only the required event group** via `layer.setLayerEventMask(mask)`.
+4. While `JLayer` is **displayable**, matching AWT events originating within the layer and its child components are forwarded to `LayerUI.eventDispatched(AWTEvent, JLayer)`.
+5. The default `LayerUI.eventDispatched` implementation dispatches further by event type to `processMouseEvent`, `processMouseMotionEvent`, `processMouseWheelEvent`, `processKeyEvent`, etc. You typically override the corresponding specialized method.
+6. When overlay state changes, call `layer.repaint()`; Swing repaints via `LayerUI.paint(Graphics, JComponent)`.
+7. In `uninstallUI`, clear the mask with `setLayerEventMask(0)` and call `super.uninstallUI(c)`.
 
-`JLayer` chỉ theo dõi sự kiện khớp **mask đã đăng ký**. Nó không thay thế cơ chế xử lý sự kiện của thành phần con: nút vẫn có thể nhận click và chạy `ActionListener` bình thường nếu layer chỉ quan sát. Tuy nhiên, code trong `LayerUI` có thể thay đổi sự kiện nếu tự `consume()` hoặc can thiệp glass pane; điều này phải là quyết định có chủ đích.
+`JLayer` only observes events matching the **registered mask**. It does not replace child components' event handling: buttons still receive clicks and run their `ActionListener`s normally when the layer only observes. However, code in `LayerUI` can alter events if it explicitly calls `consume()` or intervenes via the glass pane; that must be an intentional decision.
 
-## 2. Chọn đúng event mask
+## 2. Choosing the Right Event Mask
 
-`JLayer.setLayerEventMask(long)` nhận các bit mask khai báo trong `java.awt.AWTEvent`. Kết hợp nhiều mask bằng toán tử OR bit `|`.
+`JLayer.setLayerEventMask(long)` accepts the bit masks declared in `java.awt.AWTEvent`. Combine multiple masks using the bitwise OR operator `|`.
 
-| Mục đích theo dõi | Mask cần bật | Callback thường ghi đè |
+| Observation Goal | Mask to Enable | Callback Typically Overridden |
 |---|---|---|
-| Nhấn, thả, click, vào/ra một thành phần | `AWTEvent.MOUSE_EVENT_MASK` | `processMouseEvent` |
-| Di chuyển hoặc kéo chuột | `AWTEvent.MOUSE_MOTION_EVENT_MASK` | `processMouseMotionEvent` |
-| Cuộn bánh xe | `AWTEvent.MOUSE_WHEEL_EVENT_MASK` | `processMouseWheelEvent` |
-| Phím khi thành phần có focus | `AWTEvent.KEY_EVENT_MASK` | `processKeyEvent` |
-| Focus nhận/mất | `AWTEvent.FOCUS_EVENT_MASK` | `processFocusEvent` |
-| Trạng thái hiển thị, kích thước, vị trí thành phần | `AWTEvent.COMPONENT_EVENT_MASK` | `processComponentEvent` |
-| Thay đổi hierarchy | `AWTEvent.HIERARCHY_EVENT_MASK` | `processHierarchyEvent` |
-| Input method (nhập ngôn ngữ phức tạp) | `AWTEvent.INPUT_METHOD_EVENT_MASK` | `processInputMethodEvent` |
+| Press, release, click, enter/exit a component | `AWTEvent.MOUSE_EVENT_MASK` | `processMouseEvent` |
+| Mouse movement or dragging | `AWTEvent.MOUSE_MOTION_EVENT_MASK` | `processMouseMotionEvent` |
+| Mouse wheel scrolling | `AWTEvent.MOUSE_WHEEL_EVENT_MASK` | `processMouseWheelEvent` |
+| Keys while a component has focus | `AWTEvent.KEY_EVENT_MASK` | `processKeyEvent` |
+| Focus gained/lost | `AWTEvent.FOCUS_EVENT_MASK` | `processFocusEvent` |
+| Component visibility, size, position state | `AWTEvent.COMPONENT_EVENT_MASK` | `processComponentEvent` |
+| Hierarchy changes | `AWTEvent.HIERARCHY_EVENT_MASK` | `processHierarchyEvent` |
+| Input method (complex language input) | `AWTEvent.INPUT_METHOD_EVENT_MASK` | `processInputMethodEvent` |
 
-**Lưu ý về phạm vi:**
+**Scope notes:**
 
-- `MOUSE_EVENT_MASK` **không bao gồm** `MOUSE_MOTION_EVENT_MASK` hoặc `MOUSE_WHEEL_EVENT_MASK`; muốn quan sát cả ba loại phải bật đủ.
-- `KEY_EVENT_MASK` chỉ cho phép nhận sự kiện bàn phím **thực sự được phát sinh** trong vùng layer; không bảo đảm layer nhận mọi phím. Sự kiện còn phụ thuộc focus, thành phần đích và cơ chế input của Swing. Đối với phím tắt/nút điều khiển, ưu tiên `InputMap`/`ActionMap` và key bindings phù hợp thay vì dựa vào bắt `KeyEvent` ở layer.
-- Các callback được kích hoạt từ sự kiện phát sinh ở **thành phần con** cũng như ở bản thân `JLayer`. Ví dụ nhấn chuột trên một `JButton` có thể tạo sự kiện với `e.getComponent()` là `JButton` đó.
-- Không ghi đè `eventDispatched` cùng các `process...Event` rồi bỏ qua `super.eventDispatched(e, layer)`: nếu thay hoàn toàn cách phân phối mặc định, các callback chuyên biệt sẽ không còn được gọi tự động.
-- `JLayer` cần có `LayerUI` và phải `displayable` thì cơ chế phân phối AWT thực tế mới hoạt động. Khởi tạo đối tượng trong môi trường headless chỉ có thể kiểm tra cấu hình/lifecycle, **không xác nhận được luồng sự kiện GUI thực**.
+- `MOUSE_EVENT_MASK` **does not include** `MOUSE_MOTION_EVENT_MASK` or `MOUSE_WHEEL_EVENT_MASK`; to observe all three types, all of them must be enabled.
+- `KEY_EVENT_MASK` only receives keyboard events **actually generated** inside the layer's region; it does not guarantee the layer sees every key. Events also depend on focus, the target component, and Swing's input mechanism. For shortcuts and control keys, prefer `InputMap`/`ActionMap` and proper key bindings instead of relying on capturing `KeyEvent` at the layer.
+- Callbacks are triggered by events originating on **child components** as well as on `JLayer` itself. For example, pressing the mouse on a `JButton` produces an event whose `e.getComponent()` is that `JButton`.
+- Do not override `eventDispatched` alongside `process...Event` methods and skip calling `super.eventDispatched(e, layer)`: if you completely replace default dispatching, the specialized callbacks will no longer be invoked automatically.
+- `JLayer` must have a `LayerUI` and be `displayable` for actual AWT dispatch to work. Instantiating objects in a headless environment can only test configuration/lifecycle and **cannot verify real GUI event flow**.
 
-## 3. Điểm dễ sai: tọa độ sự kiện và vòng đời UI
+## 3. Common Pitfalls: Event Coordinates and UI Lifecycle
 
-`MouseEvent.getPoint()` luôn được hiểu theo **hệ tọa độ của thành phần nguồn**. Nếu overlay vẽ trên layer, tọa độ phải được đổi sang hệ tọa độ `JLayer`:
+`MouseEvent.getPoint()` is always interpreted in the **source component's coordinate system**. If the overlay paints onto the layer, coordinates must be converted to `JLayer`'s coordinate system:
 
 ```java
 Point p = SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), layer);
 ```
 
-Đây là **đoạn mã minh họa bên trong callback**: `e` là `MouseEvent`; `layer` là tham số `JLayer<? extends JPanel>` mà callback nhận. Không lấy trực tiếp `e.getX()`/`e.getY()` để vẽ lên layer khi nguồn sự kiện có thể là nút nằm ở vị trí khác trong panel.
+This is an **illustrative snippet inside a callback**: `e` is a `MouseEvent`; `layer` is the `JLayer<? extends JPanel>` parameter passed to the callback. Do not use `e.getX()`/`e.getY()` directly to paint on the layer when the event source may be a button positioned elsewhere inside the panel.
 
-**Vòng đời:** trong `installUI` bật các mask, trong `uninstallUI` đưa mask về `0`. Khi đổi `LayerUI` hoặc giải phóng view, việc dọn mask giúp tránh giữ cấu hình theo dõi không còn mong muốn. Không tự gọi `addMouseListener` lên mọi thành phần con nếu đã dùng `LayerUI` cho đúng phạm vi. Không cố `layer.add(button)`; `JLayer` quản lý nội dung qua `setView(...)` hoặc constructor.
+**Lifecycle:** enable masks in `installUI`, and reset the mask to `0` in `uninstallUI`. When replacing `LayerUI` or releasing a view, clearing the mask avoids keeping unwanted tracking active. Do not also call `addMouseListener` on every child component if `LayerUI` is already used for that scope. Do not attempt `layer.add(button)`; `JLayer` manages its content through `setView(...)` or the constructor.
 
-**Vẽ trang trí:** ghi đè `paint`, gọi `super.paint(g, c)` để thành phần gốc vẫn hiện, rồi dùng `Graphics2D copy = (Graphics2D) g.create()` để vẽ overlay. Đảm bảo `copy.dispose()` trong `finally`; không giữ `Graphics` giữa các lần repaint. Chỉ đổi trạng thái trong callback; không dựng UI mới hoặc thực hiện I/O nặng bên trong `paint`.
+**Decoration painting:** override `paint`, call `super.paint(g, c)` so the original components remain visible, then use `Graphics2D copy = (Graphics2D) g.create()` to draw the overlay. Ensure `copy.dispose()` in `finally`; do not retain `Graphics` across repaints. Only update state in callbacks; do not build new UI or perform heavy I/O inside `paint`.
 
-## 4. Ví dụ hoàn chỉnh: theo dõi nhấn/di chuyển chuột trong cả panel
+## 4. Complete Example: Tracking Mouse Presses and Movement Across a Panel
 
-Chương trình dưới đây:
+The program below:
 
-- Bọc `JPanel` chứa hai nút bằng `JLayer<JPanel>`.
-- `MonitorUI` chỉ đăng ký **mouse** và **mouse motion**.
-- Khi người dùng **nhấn** chuột ở bất kỳ thành phần nào trong layer, tăng bộ đếm và hiển thị tên lớp nguồn sự kiện trên overlay.
-- Khi di chuột/kéo chuột, vẽ một vòng tròn ở tọa độ đã chuyển sang hệ tọa độ layer.
-- Nút `Lưu` vẫn có `ActionListener` riêng để minh họa theo dõi mà không chặn hành vi gốc.
-- Có chế độ `--self-test` để kiểm tra việc bật và gỡ mask mà không mở cửa sổ.
+- Wraps a `JPanel` containing two buttons with `JLayer<JPanel>`.
+- `MonitorUI` registers only **mouse** and **mouse motion**.
+- When the user **presses** the mouse on any component inside the layer, increments a counter and displays the event source class name on the overlay.
+- When moving or dragging the mouse, draws a circle at the coordinates converted to the layer's coordinate system.
+- The `Save` button still has its own `ActionListener` to demonstrate observation without blocking original behavior.
+- Includes a `--self-test` mode to verify enabling and clearing masks without opening a window.
 
-Tạo tệp **`LayerEventMonitorDemo.java`** và lưu ở UTF-8:
+Create **`LayerEventMonitorDemo.java`** and save as UTF-8:
 
 ```java
 import java.awt.AWTEvent;
@@ -96,7 +96,7 @@ public class LayerEventMonitorDemo {
     static final class MonitorUI extends LayerUI<JPanel> {
         private int presses;
         private Point pointer;
-        private String message = "Chưa có sự kiện nhấn chuột";
+        private String message = "No mouse press events yet";
 
         @Override
         public void installUI(JComponent c) {
@@ -120,7 +120,7 @@ public class LayerEventMonitorDemo {
                 pointer = SwingUtilities.convertPoint(
                     e.getComponent(), e.getPoint(), layer
                 );
-                message = "Nhấn #" + presses + " tại " +
+                message = "Press #" + presses + " on " +
                           e.getComponent().getClass().getSimpleName();
                 layer.repaint();
             }
@@ -160,10 +160,10 @@ public class LayerEventMonitorDemo {
 
     private static JFrame createFrame() {
         JPanel view = new JPanel(new FlowLayout(FlowLayout.CENTER, 20, 68));
-        JButton save = new JButton("Lưu");
-        save.addActionListener(e -> System.out.println("Action: Lưu"));
+        JButton save = new JButton("Save");
+        save.addActionListener(e -> System.out.println("Action: Save"));
         view.add(save);
-        view.add(new JButton("Hủy"));
+        view.add(new JButton("Cancel"));
         view.setPreferredSize(new Dimension(440, 200));
 
         JLayer<JPanel> layer = new JLayer<>(view, new MonitorUI());
@@ -183,7 +183,7 @@ public class LayerEventMonitorDemo {
         if (layer.getLayerEventMask() != expected) {
             throw new AssertionError("missing mouse event masks");
         }
-        layer.setUI(null); // gọi uninstallUI, gỡ mask
+        layer.setUI(null); // invokes uninstallUI, clears mask
         if (layer.getLayerEventMask() != 0) {
             throw new AssertionError("mask was not removed");
         }
@@ -200,7 +200,7 @@ public class LayerEventMonitorDemo {
 }
 ```
 
-Biên dịch bằng **JDK 17 trở lên** (dòng `--release 17` bảo đảm mã dùng API Java 17):
+Compile with **JDK 17 or later** (`--release 17` ensures the code targets Java 17 APIs):
 
 ```bash
 javac --release 17 -encoding UTF-8 LayerEventMonitorDemo.java
@@ -208,87 +208,87 @@ java LayerEventMonitorDemo --self-test
 java LayerEventMonitorDemo
 ```
 
-Lệnh `--self-test` in chính xác:
+The `--self-test` command prints exactly:
 
 ```text
 SELF_TEST_OK
 ```
 
-Lệnh cuối mở cửa sổ Swing trong môi trường đồ họa. Di chuyển chuột trong panel sẽ thấy vòng tròn di chuyển; nhấn chuột trên nút hoặc nền panel sẽ cập nhật dòng trạng thái có bộ đếm; bấm **Lưu** còn in `Action: Lưu` ở console khi nút được kích hoạt. **Đó là quan sát thủ công**, không phải stdout cố định từ chế độ GUI.
+The final command opens a Swing window in a graphical environment. Moving the mouse inside the panel moves the circle; pressing the mouse on a button or the panel background updates the status bar with the counter; clicking **Save** also prints `Action: Save` to the console when the button is triggered. **That is manual observation**, not fixed stdout from GUI mode.
 
-**Phân tích các vị trí quan trọng trong mã:**
+**Analysis of key parts of the code:**
 
-- `installUI`/`uninstallUI` xử lý lifecycle mask theo đúng `JLayer`, không sửa trực tiếp các nút bên trong.
-- `processMouseEvent` chỉ đếm `MOUSE_PRESSED`; một cú click thường tạo các sự kiện khác như `MOUSE_RELEASED` và `MOUSE_CLICKED`, nhưng sẽ không bị đếm ba lần.
-- `processMouseMotionEvent` nhận `MOUSE_MOVED`/`MOUSE_DRAGGED` vì đã bật `MOUSE_MOTION_EVENT_MASK`.
-- `SwingUtilities.convertPoint` giúp vị trí overlay chính xác dù sự kiện đến từ một nút con.
-- `super.paint(g, c)` vẽ phần view, sau đó phần đồ họa trên layer được phủ lên. Không gọi `e.consume()`, nên `ActionListener` của nút vẫn hoạt động.
-- `SwingUtilities.invokeLater` và `invokeAndWait` đưa thao tác Swing vào **Event Dispatch Thread (EDT)**. GUI cần màn hình; kiểm thử mask có thể chạy khi không mở cửa sổ.
+- `installUI`/`uninstallUI` handle the mask lifecycle properly on `JLayer` without modifying the inner buttons directly.
+- `processMouseEvent` counts only `MOUSE_PRESSED`; a typical click generates other events such as `MOUSE_RELEASED` and `MOUSE_CLICKED`, so it will not be counted three times.
+- `processMouseMotionEvent` receives `MOUSE_MOVED`/`MOUSE_DRAGGED` because `MOUSE_MOTION_EVENT_MASK` is enabled.
+- `SwingUtilities.convertPoint` keeps the overlay position accurate even when the event comes from a child button.
+- `super.paint(g, c)` draws the view, and the layer's graphics are painted on top. Because `e.consume()` is not called, the button's `ActionListener` still works.
+- `SwingUtilities.invokeLater` and `invokeAndWait` schedule Swing operations on the **Event Dispatch Thread (EDT)**. GUI mode requires a display; mask verification can run without opening a window.
 
-## 5. Quan sát sự kiện mà không phá hành vi của thành phần con
+## 5. Observing Events Without Breaking Child Component Behavior
 
-Trường hợp thông thường là **quan sát** (observation), không phải chặn sự kiện. Nên dùng quy tắc sau:
+The common case is **observation**, not intercepting events. Follow these rules:
 
-1. **Chỉ bật mask cần dùng.** Theo dõi con trỏ có thể phát sinh rất nhiều sự kiện; nếu chỉ cần nhấn chuột, bỏ `MOUSE_MOTION_EVENT_MASK`.
-2. **Không `consume()` theo thói quen.** Nếu chặn thao tác của nút là yêu cầu nghiệp vụ thực sự, hãy thiết kế rõ trạng thái khóa UI; đừng coi việc nghe sự kiện đồng nghĩa với chặn toàn bộ giao diện.
-3. **Không xử lý nặng trên EDT.** Callback chỉ ghi nhận trạng thái, cập nhật hiển thị và lên lịch công việc. Nếu cần I/O hoặc tính toán nặng, dùng `SwingWorker` hoặc cơ chế bất đồng bộ thích hợp; chỉ cập nhật Swing từ EDT.
-4. **Không ghi log dữ liệu nhạy cảm.** Nếu thêm `KEY_EVENT_MASK`, không log nguyên nội dung phím từ ô mật khẩu, mã xác thực hoặc biểu mẫu chứa dữ liệu riêng tư. Đo lường tương tác thường chỉ cần loại sự kiện, thành phần và số đếm tổng hợp.
-5. **Tách trạng thái từng layer.** `LayerUI` có thể được dùng chung theo thiết kế, nhưng nếu lớp chứa các trường `presses`, `pointer`, `message` như ví dụ, hãy tạo một instance cho mỗi `JLayer` hoặc lưu trạng thái theo từng layer; không chia sẻ nhầm trạng thái giữa nhiều panel.
-6. **Cẩn thận với glass pane tùy chỉnh.** `JLayer` có `glassPane` riêng; một glass pane có bật nhận sự kiện chuột có thể tác động hit-testing và tương tác của view. Ví dụ này chỉ vẽ bằng `LayerUI.paint` nên không phải thay glass pane.
-7. **Giữ ý nghĩa của focus.** Đối với phím tắt, hãy dùng key bindings của Swing; để đo sự kiện phím phải xác định đúng focus owner. Layer mask không tự cấp focus cho `JLayer`.
+1. **Enable only the masks you need.** Pointer tracking can generate a high volume of events; if you only need mouse presses, omit `MOUSE_MOTION_EVENT_MASK`.
+2. **Do not call `consume()` out of habit.** If blocking button interaction is a real business requirement, design an explicit UI lock state; do not treat listening to events as equivalent to locking the whole interface.
+3. **Do not perform heavy work on the EDT.** Callbacks should only record state, update display, and schedule work. If I/O or heavy computation is required, use `SwingWorker` or an appropriate asynchronous mechanism; update Swing only from the EDT.
+4. **Do not log sensitive data.** If you add `KEY_EVENT_MASK`, do not log raw keystrokes from password fields, verification codes, or forms containing private data. Interaction telemetry usually needs only event types, component identifiers, and aggregate counts.
+5. **Isolate state per layer.** `LayerUI` can be shared by design, but if the class holds fields like `presses`, `pointer`, and `message` as in the example, create one instance per `JLayer` or store state per layer; do not accidentally share state across multiple panels.
+6. **Be careful with custom glass panes.** `JLayer` has its own `glassPane`; a glass pane with mouse event handling enabled can affect hit-testing and view interaction. This example paints only via `LayerUI.paint` and therefore does not replace the glass pane.
+7. **Respect focus semantics.** For keyboard shortcuts, use Swing key bindings; to measure key events, identify the proper focus owner. A layer mask does not automatically grant focus to `JLayer`.
 
-## 6. Cách kiểm thử đúng cơ chế theo dõi sự kiện
+## 6. How to Test Event Tracking Properly
 
-Bộ kiểm thử nên tách **cấu hình lifecycle** và **tương tác GUI thực tế**, vì không thể chứng minh đường phân phối AWT chỉ bằng cách tạo đối tượng `JLayer` chưa displayable.
+A test suite should separate **lifecycle configuration** from **actual GUI interaction**, because you cannot prove the AWT dispatch path merely by instantiating a non-displayable `JLayer`.
 
-| Nhóm test | Thao tác | Kỳ vọng |
+| Test Group | Action | Expectation |
 |---|---|---|
-| Mask ban đầu | Tạo `JLayer` với `MonitorUI` | `getLayerEventMask()` bằng OR của hai mask chuột |
-| Gỡ UI | Gọi `layer.setUI(null)` trong `--self-test` | Mask trở về `0` |
-| Nhấn nền panel | Nhấn vào vùng trống trong panel đang hiện | Bộ đếm tăng một lần cho `MOUSE_PRESSED` |
-| Nhấn nút con | Nhấn `Lưu` | Overlay vẫn ghi nhận; `ActionListener` của nút vẫn hoạt động |
-| Di chuyển chuột | Di chuyển giữa nền panel và nút | Vòng tròn theo con trỏ trong hệ tọa độ layer |
-| Sự kiện khác loại | Chỉ bật mask chuột/motion | Không kỳ vọng callback chuyên biệt cho wheel/key/focus được gọi từ mask đang dùng |
-| Không displayable | Chỉ dựng đối tượng trong unit test headless | Kiểm tra được cấu hình nhưng **không** kết luận về dispatch thật |
-| Nhiều layer | Hai `JLayer` với hai instance `MonitorUI` | Bộ đếm/overlay không chia sẻ trạng thái |
-| Kiểm tra EDT | Trong callback GUI dùng `SwingUtilities.isEventDispatchThread()` khi cần chẩn đoán | Các cập nhật state/paint của ví dụ diễn ra theo Swing EDT |
-| Nâng JDK | Biên dịch và chạy lại test trên JDK mục tiêu | Xác nhận không đổi hành vi mà ứng dụng phụ thuộc |
+| Initial mask | Create `JLayer` with `MonitorUI` | `getLayerEventMask()` equals OR of both mouse masks |
+| Uninstall UI | Call `layer.setUI(null)` in `--self-test` | Mask returns to `0` |
+| Panel background press | Press in an empty area of the visible panel | Counter increments once for `MOUSE_PRESSED` |
+| Child button press | Press `Save` | Overlay still records it; button's `ActionListener` still fires |
+| Mouse movement | Move between panel background and button | Circle follows pointer in layer coordinates |
+| Other event types | Only mouse/motion masks enabled | Do not expect wheel/key/focus callbacks to fire under current masks |
+| Not displayable | Only construct objects in a headless unit test | Can verify configuration, **cannot** conclude anything about real dispatch |
+| Multiple layers | Two `JLayer`s with two `MonitorUI` instances | Counters/overlays do not share state |
+| EDT check | Use `SwingUtilities.isEventDispatchThread()` in GUI callbacks when diagnosing | Example's state/paint updates occur on the Swing EDT |
+| JDK upgrade | Recompile and rerun tests on target JDK | Confirm no behavioral changes that the application depends on |
 
-Muốn kiểm thử tự động tương tác con trỏ/nhấn chuột, chạy trên môi trường GUI thật với công cụ điều khiển UI thích hợp. `java.awt.Robot` là API sẵn có, nhưng hành vi thực tế phụ thuộc hệ điều hành, focus, timing, scaling và quyền truy cập desktop; không sử dụng nó như một test headless thông thường. Với logic có nhiều điều kiện, tách xử lý dữ liệu sự kiện thành hàm thuần có thể unit test riêng.
+To automate testing of pointer movement or mouse clicks, run in a real GUI environment with an appropriate UI testing tool. `java.awt.Robot` is a built-in API, but actual behavior depends on the OS, focus, timing, scaling, and desktop permissions; do not treat it like an ordinary headless unit test. For logic with complex conditions, extract event-data processing into pure functions that can be unit tested separately.
 
-## 7. So sánh với những cách theo dõi khác
+## 7. Comparison with Other Tracking Approaches
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Appropriate Mechanism |
 |---|---|
-| Chỉ một nút cần bắt click để thực hiện lệnh | `ActionListener` trên nút |
-| Một component cần tương tác chuột cụ thể | `MouseListener`/`MouseMotionListener` hoặc adapter tương ứng |
-| Theo dõi sự kiện từ **cả một nhóm component** và vẽ overlay thống nhất | `JLayer` + `LayerUI` |
-| Phím tắt trong cửa sổ/biểu mẫu | Swing key bindings (`InputMap`/`ActionMap`) |
-| Hiển thị overlay che cả cửa sổ root | Glass pane của `JRootPane` khi phạm vi là toàn root pane |
+| Only one button needs to handle clicks to execute a command | `ActionListener` on the button |
+| One component needs specific mouse interaction | `MouseListener`/`MouseMotionListener` or corresponding adapter |
+| Observe events across **an entire group of components** and draw a unified overlay | `JLayer` + `LayerUI` |
+| Keyboard shortcuts in a window or form | Swing key bindings (`InputMap`/`ActionMap`) |
+| Show an overlay covering the entire root window | `JRootPane` glass pane when scope is the whole root pane |
 
-Không nên dùng `JLayer` cho mọi sự kiện chỉ vì có thể làm được. Lợi thế của nó là phạm vi theo **cây thành phần đã bọc** cùng phần trang trí; sự kiện nghiệp vụ của nút vẫn nên đặt trong handler tương ứng.
+Do not use `JLayer` for every event simply because you can. Its strength is scoping to a **wrapped component tree** together with decoration; business-action events on buttons still belong in their respective handlers.
 
-## 8. Lỗi phổ biến và cách khắc phục
+## 8. Common Errors and Fixes
 
-- **Không nhận event:** quên `setLayerEventMask`; layer chưa displayable; bật nhầm `MOUSE_EVENT_MASK` trong khi cần `MOUSE_MOTION_EVENT_MASK`.
-- **Vẽ overlay lệch khỏi vị trí chuột:** dùng `e.getX()/getY()` trực tiếp từ nút con; cần `SwingUtilities.convertPoint(...)`.
-- **View biến mất:** ghi đè `paint` nhưng không gọi `super.paint(g, c)`.
-- **Đếm click nhiều lần:** đếm `PRESSED`, `RELEASED` và `CLICKED` như ba thao tác riêng; chọn một sự kiện đại diện theo nghiệp vụ.
-- **Không có callback chuyên biệt:** đã override `eventDispatched` nhưng không gọi `super.eventDispatched(...)` và không tự phân phối.
-- **Sự kiện dừng hoạt động sau thay UI:** mask chưa được thiết lập trong `installUI` mới; nếu quan sát thêm kiểu khác phải cấu hình lại mask.
-- **Rò rỉ/hành vi khó đoán:** không dọn mask ở `uninstallUI`, giữ tham chiếu ngoài lifecycle, hoặc dùng chung `LayerUI` có trạng thái mutable.
-- **UI giật khi rê chuột:** ghi log/đọc file/thực hiện tác vụ nặng cho mỗi `MOUSE_MOVED`; chỉ giữ trạng thái gần nhất, giới hạn tần suất hoặc repaint vùng cần thiết khi cần tối ưu.
-- **Nhầm vùng theo dõi:** tưởng layer bắt mọi event trong toàn ứng dụng; thực tế chỉ phạm vi `JLayer` và các thành phần con tương ứng.
-- **Nhầm xử lý focus/keyboard:** bật key mask nhưng focus đang ở thành phần ngoài layer hoặc thao tác cần key bindings thay vì bắt raw key.
+- **Not receiving events:** forgot `setLayerEventMask`; layer is not displayable; accidentally enabled `MOUSE_EVENT_MASK` when `MOUSE_MOTION_EVENT_MASK` was needed.
+- **Overlay painted offset from mouse position:** used `e.getX()/getY()` directly from a child button; need `SwingUtilities.convertPoint(...)`.
+- **View disappears:** overrode `paint` without calling `super.paint(g, c)`.
+- **Click counted multiple times:** counted `PRESSED`, `RELEASED`, and `CLICKED` as three separate actions; choose one representative event according to business semantics.
+- **Specialized callbacks never run:** overrode `eventDispatched` without calling `super.eventDispatched(...)` and without dispatching manually.
+- **Events stop working after replacing UI:** mask was not configured in the new `installUI`; if observing additional types, reconfigure the mask.
+- **Leaks or unpredictable behavior:** forgot to clear mask in `uninstallUI`, retained references outside the lifecycle, or shared a mutable `LayerUI`.
+- **UI lags when moving mouse:** logging, file reads, or heavy work on every `MOUSE_MOVED`; keep only the latest state, throttle frequency, or repaint only the dirty region when optimizing.
+- **Wrong observation scope:** assumed the layer captures all events across the entire application; in reality it only covers `JLayer` and its child components.
+- **Focus/keyboard confusion:** enabled key mask while focus is outside the layer, or the interaction calls for key bindings rather than raw key capture.
 
-## 9. Tự kiểm tra sau bài học
+## 9. Self-Check Questions After the Lesson
 
-1. Vì sao dùng `JLayer` để quan sát một `JPanel` chứa nhiều nút thay vì gắn `MouseListener` cho từng nút? Khi nào gắn listener trực tiếp đơn giản hơn?
-2. Nếu muốn quan sát **wheel** ngoài click và di chuyển, cần thêm mask nào, và ghi đè callback nào?
-3. Vì sao `SwingUtilities.convertPoint` là bước cần thiết khi vẽ hiệu ứng theo con trỏ?
-4. Nếu `eventDispatched` đã ghi đè, cần làm gì để `processMouseEvent` vẫn được gọi?
-5. Vì sao unit test trong môi trường headless có thể chứng minh mask được đặt đúng mà không chứng minh event sẽ đến từ nút con?
-6. Hệ quả của việc chia sẻ một `LayerUI` có bộ đếm mutable cho hai `JLayer` là gì? Bạn sẽ sửa thiết kế ra sao?
-7. Bạn sẽ giảm chi phí khi có hàng trăm `MOUSE_MOVED` mỗi giây và giữ EDT phản hồi bằng cách nào?
+1. Why use `JLayer` to observe a `JPanel` containing multiple buttons instead of attaching a `MouseListener` to each button? When is attaching listeners directly simpler?
+2. If you want to observe **mouse wheel** events in addition to clicks and movement, which mask must be added, and which callback overridden?
+3. Why is `SwingUtilities.convertPoint` necessary when drawing an effect following the cursor?
+4. If `eventDispatched` is overridden, what must be done so `processMouseEvent` is still invoked?
+5. Why can a unit test in a headless environment prove that the mask was set correctly without proving events will arrive from a child button?
+6. What is the consequence of sharing one `LayerUI` with a mutable counter across two `JLayer`s? How would you fix the design?
+7. How can you reduce overhead when hundreds of `MOUSE_MOVED` events occur per second and keep the EDT responsive?
 
-**Tài liệu API chính thức (còn được hỗ trợ):** [JLayer — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/JLayer.html), [LayerUI — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/plaf/LayerUI.html), [SwingUtilities — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/SwingUtilities.html), [AWTEvent — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/AWTEvent.html).
+**Official API documentation (still supported):** [JLayer — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/JLayer.html), [LayerUI — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/plaf/LayerUI.html), [SwingUtilities — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/SwingUtilities.html), [AWTEvent — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/AWTEvent.html).

@@ -1,96 +1,96 @@
-# `Set.copyOf`: `NullPointerException` khi nguồn hoặc phần tử tập hợp là `null`
+# `Set.copyOf`: `NullPointerException` When the Source or Any Set Element Is `null`
 
-## 1. Quy tắc cần nhớ
+## 1. Rules to Remember
 
-`Set.copyOf(Collection<? extends E> source)` được bổ sung từ **Java 10** và vẫn là API tiêu chuẩn trong Java hiện đại. Nó nhận một `Collection`, trả về một **`Set` không sửa được** (*unmodifiable set*) chứa các phần tử khác nhau của nguồn tại thời điểm gọi.
+`Set.copyOf(Collection<? extends E> source)` was added in **Java 10** and remains a standard API in modern Java. It accepts a `Collection` and returns an **unmodifiable `Set`** containing the distinct elements of the source at the time of the call.
 
-**Hai trường hợp bắt buộc ném `NullPointerException`:**
+**Two cases guaranteed to throw `NullPointerException`:**
 
-1. **Chính đối tượng nguồn là `null`**: ví dụ `Set.copyOf(source)` khi `source == null`.
-2. **Nguồn có ít nhất một phần tử `null`**: ví dụ `Set.copyOf(Arrays.asList("A", null, "B"))`.
+1. **The source object itself is `null`**: e.g., `Set.copyOf(source)` when `source == null`.
+2. **The source contains at least one `null` element**: e.g., `Set.copyOf(Arrays.asList("A", null, "B"))`.
 
-Không có ngoại lệ cho `HashSet`, `ArrayList`, `LinkedHashSet` hay một `Collection` khác được phép lưu `null`. **Khả năng chấp nhận `null` của nguồn không được kế thừa sang `Set.copyOf`**.
+There are no exceptions for `HashSet`, `ArrayList`, `LinkedHashSet`, or any other `Collection` that permits storing `null`. **The source's `null`-tolerance is not inherited by `Set.copyOf`**.
 
-Mặt khác, **phần tử trùng nhau nhưng khác `null` không gây lỗi**: `Set.copyOf(List.of("A", "A", "B"))` hợp lệ và chỉ giữ một giá trị tương đương `"A"`. Phân biệt nguyên nhân để không chẩn đoán nhầm `NullPointerException` với lỗi về trùng lặp.
+On the other hand, **non-`null` duplicate elements do not cause an error**: `Set.copyOf(List.of("A", "A", "B"))` is valid and retains only one value equal to `"A"`. Distinguish the causes so you do not misdiagnose a `NullPointerException` as a duplicate error.
 
-> **Phạm vi:** Bài này tập trung vào `Set.copyOf` và quy tắc `null`. Các ví dụ chỉ dùng kiến thức/API Java vẫn còn áp dụng; chương trình chạy đầy đủ tương thích Java 10 trở lên và có thể chạy bằng JDK 17+.
+> **Scope:** This lesson focuses on `Set.copyOf` and `null` rules. Examples use only still-applicable Java knowledge/APIs; the complete runnable program is compatible with Java 10+ and runs on JDK 17+.
 
-## 2. Chữ ký, đầu vào và đầu ra
+## 2. Signature, Input, and Output
 
-Chữ ký phương thức trong `java.util.Set`:
+Method signature in `java.util.Set`:
 
 ~~~java
 static <E> Set<E> copyOf(Collection<? extends E> coll)
 ~~~
 
-Đây là **chữ ký API rút gọn**, không phải khai báo cần tự viết vào chương trình. `coll` phải là một `Collection` **khác `null`** và mọi phần tử trong nó cũng phải **khác `null`**.
+This is an **abbreviated API signature**, not a declaration you write yourself. `coll` must be a **non-`null`** `Collection` and every element in it must also be **non-`null`**.
 
 ~~~java
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 
-// Các dòng sau đặt bên trong một phương thức:
+// The following lines are placed inside a method:
 Collection<String> source = List.of("A", "B");
 Set<String> result = Set.copyOf(source);
 
-// Hoặc dùng suy luận kiểu biến cục bộ:
+// Or using local variable type inference:
 var result2 = Set.copyOf(source); // Set<String>
 ~~~
 
-`Set.copyOf` nhận `Collection` chứ không chỉ `Set`. Ví dụ, một `List<String>` hợp lệ có thể được chuyển thành `Set<String>` không sửa được. `Iterable<String>` thuần túy **chưa đủ** để truyền trực tiếp nếu nó không đồng thời là `Collection`.
+`Set.copyOf` accepts a `Collection`, not just a `Set`. For example, a valid `List<String>` can be converted into an unmodifiable `Set<String>`. A plain `Iterable<String>` is **not enough** to pass directly unless it is also a `Collection`.
 
-Đầu ra có những tính chất cần biết:
+The output has these properties to know:
 
-- **Không sửa được:** các thao tác thay đổi tập hợp như `add` hay `remove` bị từ chối bằng `UnsupportedOperationException`.
-- **Không chứa `null`:** mọi phần tử được chấp nhận lúc tạo đều khác `null`.
-- **Không có phần tử trùng theo `equals`:** nếu nguồn chứa các phần tử bằng nhau, chỉ một phần tử đại diện được giữ lại.
-- **Không cam kết thứ tự duyệt:** không dựa vào `toString()` hoặc iterator để suy đoán thứ tự.
-- **Không phản ánh thay đổi cấu trúc nguồn về sau:** với nguồn có thể sửa, một phép `add`/`remove` trên nguồn sau khi tạo bản sao không cập nhật tập kết quả.
+- **Unmodifiable:** operations that modify the set such as `add` or `remove` are rejected with `UnsupportedOperationException`.
+- **Contains no `null`:** every element accepted at creation time is non-`null`.
+- **No duplicates under `equals`:** if the source contains equal elements, only one representative element is retained.
+- **No guaranteed iteration order:** do not rely on `toString()` or an iterator to assume an order.
+- **Does not reflect subsequent structural changes to the source:** with a mutable source, an `add`/`remove` on the source after copying does not update the resulting set.
 
-## 3. Trường hợp 1 — cả nguồn là `null`
+## 3. Case 1 — The Entire Source Is `null`
 
 ~~~java
 import java.util.Collection;
 import java.util.Set;
 
-// Ví dụ trong phương thức:
+// Example inside a method:
 Collection<String> source = null;
 
 // Set<String> snapshot = Set.copyOf(source);
-// Nếu thực thi: ném NullPointerException
+// If executed: throws NullPointerException
 ~~~
 
-Biến `source` có **kiểu khai báo hợp lệ `Collection<String>`**, nhưng giá trị tham chiếu là `null`. `Set.copyOf` cần một đối tượng `Collection` để lấy các phần tử, vì thế phép gọi bị từ chối.
+The variable `source` has a **valid declared type `Collection<String>`**, but its reference value is `null`. `Set.copyOf` needs a `Collection` object to read elements from, so the call is rejected.
 
-Dù một `Set` rỗng có thể được tạo bằng `Set.of()`, `Set.copyOf(null)` **không tự xem nguồn thiếu là rỗng**. `null` và collection rỗng là hai trạng thái khác nhau:
+Even though an empty `Set` can be created via `Set.of()`, `Set.copyOf(null)` **does not treat a missing source as empty**. `null` and an empty collection are two different states:
 
 ~~~java
 Collection<String> empty = java.util.List.of();
-var safe = Set.copyOf(empty); // Hợp lệ: Set rỗng
+var safe = Set.copyOf(empty); // Valid: empty Set
 
 Collection<String> missing = null;
-// var unsafe = Set.copyOf(missing); // Ném NullPointerException
+// var unsafe = Set.copyOf(missing); // Throws NullPointerException
 ~~~
 
-**Một tình huống phổ biến:** phương thức tìm dữ liệu trả về `null` để biểu thị “chưa có dữ liệu”, sau đó kết quả được truyền ngay vào `Set.copyOf`:
+**A common scenario:** a lookup method returns `null` to indicate "no data yet", and that result is passed straight to `Set.copyOf`:
 
 ~~~java
 Collection<String> loadTags() {
-    return null; // Ví dụ về nguồn thiếu; không phải thiết kế khuyến nghị.
+    return null; // Example of a missing source; not a recommended design.
 }
 
-// Trong phương thức gọi:
-// var tags = Set.copyOf(loadTags()); // Ném NullPointerException
+// In the calling method:
+// var tags = Set.copyOf(loadTags()); // Throws NullPointerException
 ~~~
 
-*`loadTags` là phương thức minh họa đặt trong lớp. Không nên dùng cách trả về `null` này nếu API thực sự có thể trả về một collection rỗng thay thế.* Khi có quyền thiết kế API, ưu tiên trả về collection rỗng thay vì `null` nếu ý nghĩa nghiệp vụ là “không có phần tử”.
+*`loadTags` is an illustrative method placed in a class. Avoid returning `null` like this when the API can return an empty collection instead.* When you control API design, prefer returning an empty collection over `null` if the business meaning is "no elements".
 
-## 4. Trường hợp 2 — nguồn tồn tại nhưng có phần tử `null`
+## 4. Case 2 — The Source Exists, but Contains a `null` Element
 
-Một collection khác có thể **cho phép** `null`. Chẳng hạn, `ArrayList` và `HashSet` có thể chứa `null`. Tuy nhiên, `Set.copyOf` kiểm tra quy tắc riêng của nó.
+Another collection may **permit** `null`. For example, `ArrayList` and `HashSet` can hold `null`. However, `Set.copyOf` enforces its own rules.
 
-### `ArrayList` hoặc danh sách có `null`
+### `ArrayList` or a List Containing `null`
 
 ~~~java
 import java.util.ArrayList;
@@ -99,58 +99,58 @@ import java.util.Set;
 
 var source = new ArrayList<String>();
 source.add("A");
-source.add(null); // ArrayList cho phép
+source.add(null); // ArrayList allows this
 source.add("B");
 
 // var copied = Set.copyOf(source);
-// Nếu thực thi: NullPointerException
+// If executed: NullPointerException
 ~~~
 
-Điểm quan trọng: **lỗi xuất hiện lúc gọi `Set.copyOf`**, không phải ở dòng `source.add(null)` trong ví dụ này.
+Key point: **the error occurs when calling `Set.copyOf`**, not at `source.add(null)` in this example.
 
-Tương tự, `Arrays.asList` có thể tạo một danh sách chứa `null`:
+Similarly, `Arrays.asList` can create a list containing `null`:
 
 ~~~java
 var source = java.util.Arrays.asList("A", null, "B");
 // var copied = java.util.Set.copyOf(source); // NullPointerException
 ~~~
 
-Kiểu generic `List<String>` **không đảm bảo các phần tử khác `null`**. Tham số kiểu `String` mô tả loại đối tượng, nhưng hệ thống kiểu Java không tự loại bỏ `null` khỏi mọi `List<String>`.
+The generic type `List<String>` **does not guarantee non-`null` elements**. The type argument `String` describes the kind of object, yet Java's type system does not eliminate `null` from `List<String>`.
 
-### `HashSet` có `null`
+### `HashSet` Containing `null`
 
 ~~~java
 var source = new java.util.HashSet<String>();
 source.add("A");
-source.add(null); // HashSet cho phép một phần tử null
+source.add(null); // HashSet permits one null element
 
 // var copied = java.util.Set.copyOf(source);
-// Ném NullPointerException dù đầu vào đã là Set.
+// Throws NullPointerException even though the input is already a Set.
 ~~~
 
-Đây là ví dụ điển hình vì tên `Set.copyOf` có thể làm người đọc tưởng chỉ cần nguồn là một `Set` thì luôn an toàn. **Không đúng:** loại collection không quyết định việc `null` được phép đi vào tập không sửa được.
+This is a classic example because the name `Set.copyOf` can mislead readers into thinking any `Set` source is automatically safe. **Incorrect:** the source collection type does not determine whether `null` is allowed in the unmodifiable set.
 
-`Set.copyOf` không tự lọc bỏ `null`, không thay `null` bằng chuỗi rỗng và không diễn giải `null` như giá trị thiếu hợp lệ.
+`Set.copyOf` does not filter out `null`, does not replace `null` with an empty string, and does not interpret `null` as a valid missing value.
 
-## 5. Phân biệt nơi phát sinh lỗi khi dùng `Set.of` hoặc `List.of`
+## 5. Distinguishing Where the Error Occurs When Using `Set.of` or `List.of`
 
-Ba thao tác dưới đây không giống nhau:
+The three expressions below are not the same:
 
-| Biểu thức | Kết quả | Vì sao |
+| Expression | Outcome | Why |
 | --- | --- | --- |
-| `List.of("A", null)` | `NullPointerException` **ngay tại `List.of`** | Factory `List.of` không chấp nhận `null` |
-| `Set.of("A", null)` | `NullPointerException` **ngay tại `Set.of`** | Factory `Set.of` không chấp nhận `null` |
-| `Set.copyOf(Arrays.asList("A", null))` | `NullPointerException` **tại `Set.copyOf`** | `Arrays.asList` cho phép danh sách chứa `null`, nhưng `copyOf` không cho |
+| `List.of("A", null)` | `NullPointerException` **right at `List.of`** | The `List.of` factory does not accept `null` |
+| `Set.of("A", null)` | `NullPointerException` **right at `Set.of`** | The `Set.of` factory does not accept `null` |
+| `Set.copyOf(Arrays.asList("A", null))` | `NullPointerException` **at `Set.copyOf`** | `Arrays.asList` allows a list containing `null`, while `copyOf` does not |
 
-Nếu mã là:
+If the code is:
 
 ~~~java
 // Set.copyOf(List.of("A", null));
 ~~~
 
-thì biểu thức `List.of("A", null)` sẽ thất bại **trước khi** phương thức `Set.copyOf` thực sự được gọi, do Java cần đánh giá đối số trước. Do đó khi đọc stack trace, cần xác định chính xác thao tác nào ném ngoại lệ.
+then `List.of("A", null)` fails **before** `Set.copyOf` is actually invoked, because Java evaluates the argument first. Therefore, when reading a stack trace, pinpoint exactly which operation threw the exception.
 
-Còn với **phần tử trùng nhau nhưng không null**:
+As for **duplicate non-null elements**:
 
 ~~~java
 var source = java.util.List.of("A", "A", "B");
@@ -160,24 +160,24 @@ System.out.println(copied.size());      // 2
 System.out.println(copied.contains("A")); // true
 ~~~
 
-`Set.copyOf` xử lý các phần tử trùng nhau bằng cách giữ một đại diện bất kỳ của nhóm phần tử tương đương. Nó **không ném `IllegalArgumentException` chỉ vì đầu vào `Collection` có duplicate**.
+`Set.copyOf` handles duplicates by keeping an arbitrary representative from each group of equivalent elements. It **does not throw `IllegalArgumentException` merely because the input `Collection` has duplicates**.
 
-Ngược lại, `Set.of("A", "A")` ném **`IllegalArgumentException`** do đối số trùng. Đừng dùng quy tắc kiểm tra duplicate của `Set.of` để suy luận sai cho `Set.copyOf`.
+By contrast, `Set.of("A", "A")` throws **`IllegalArgumentException`** due to duplicate arguments. Do not apply `Set.of`'s duplicate-checking rule to `Set.copyOf`.
 
-## 6. Nên xử lý `null` như thế nào?
+## 6. How Should `null` Be Handled?
 
-Tùy hợp đồng nghiệp vụ, có **ba chiến lược khác nhau**. Không nên tự chọn “lọc bỏ” nếu `null` mang ý nghĩa cần bảo toàn.
+Depending on the business contract, there are **three distinct strategies**. Do not choose "filter out" automatically if `null` carries meaning that must be preserved.
 
-### A. Từ chối dữ liệu thiếu (fail fast)
+### A. Reject Missing Data (Fail Fast)
 
-Khi nguồn buộc phải có và mọi phần tử buộc phải có, hãy xác thực rõ:
+When the source must be present and every element must be present, validate explicitly:
 
 ~~~java
 import java.util.Collection;
 import java.util.Objects;
 import java.util.Set;
 
-// Đoạn minh họa trong phương thức:
+// Illustrative snippet inside a method:
 Collection<String> input = loadFromService();
 
 Objects.requireNonNull(input, "tags collection must not be null");
@@ -189,13 +189,13 @@ for (var tag : input) {
 Set<String> tags = Set.copyOf(input);
 ~~~
 
-`loadFromService()` là tên phương thức giả định trong đoạn minh họa, không phải API có sẵn. Các lệnh `Objects.requireNonNull` **chủ động kiểm tra** và có thể cung cấp thông báo dễ chẩn đoán hơn thông báo mặc định của `Set.copyOf`.
+`loadFromService()` is a hypothetical method name in the illustrative snippet, not a built-in API. The `Objects.requireNonNull` calls **check proactively** and can provide messages easier to diagnose than `Set.copyOf`'s default message.
 
-Nếu collection có thể bị thay đổi từ luồng khác trong khi xác thực/sao chép, việc kiểm tra trước **không bảo đảm** nguồn sẽ không đổi trước `copyOf`. Cần quản lý truy cập đồng thời phù hợp, không xem việc gọi `Objects.requireNonNull` là giải pháp đồng bộ.
+If the collection can be modified from another thread during validation/copying, checking beforehand **does not guarantee** the source stays unchanged before `copyOf`. Proper concurrent access management is required; do not treat `Objects.requireNonNull` calls as a synchronization mechanism.
 
-Nếu muốn thông báo có chỉ số lỗi trong `List`, có thể duyệt bằng chỉ số và ném một ngoại lệ có ngữ cảnh. Tuy nhiên `Collection` nói chung không có chỉ số, nên với nguồn bất kỳ, có thể dùng bộ đếm khi duyệt.
+If you want a message reporting the failing index in a `List`, you can loop by index and throw a contextual exception. However, a general `Collection` has no index, so for an arbitrary source a counter during iteration can be used.
 
-### B. Loại phần tử `null`, nhưng **chỉ nếu quy tắc dữ liệu cho phép**
+### B. Remove `null` Elements, **Only If Data Rules Allow It**
 
 ~~~java
 import java.util.ArrayList;
@@ -213,18 +213,18 @@ var filtered = source.stream()
         .filter(Objects::nonNull)
         .collect(Collectors.toList());
 
-var tags = Set.copyOf(filtered); // Set<String> chứa A và B
+var tags = Set.copyOf(filtered); // Set<String> containing A and B
 ~~~
 
-Đây là cách làm tương thích **Java 10+**. `filter(Objects::nonNull)` chủ động bỏ qua phần tử null; `Set.copyOf` chỉ nhận đầu vào đã được chuẩn hóa.
+This approach is **Java 10+ compatible**. `filter(Objects::nonNull)` explicitly skips `null` elements; `Set.copyOf` receives already normalized input.
 
-Nếu dùng JDK 16+ và thích cú pháp ngắn, có thể thay `collect(Collectors.toList())` bằng `toList()`. Tính năng `Stream.toList()` xuất hiện muộn hơn Java 10, nên **đừng dùng nó khi dự án thật sự phải biên dịch trên Java 10**.
+If using JDK 16+ and preferring shorter syntax, `collect(Collectors.toList())` can be replaced with `toList()`. Note that `Stream.toList()` arrived later than Java 10, so **do not use it when a project genuinely must compile on Java 10**.
 
-**Cảnh báo nghiệp vụ:** việc lọc null âm thầm làm mất dữ liệu. Nó chỉ đúng khi yêu cầu xác định rằng `null` biểu thị một phần tử rỗng cần bỏ, không phải lỗi cần báo hoặc giá trị có nghĩa.
+**Business warning:** silently filtering `null` discards data. It is only right when requirements specify that `null` denotes an empty entry to ignore rather than an error to report or a meaningful value.
 
-### C. Nếu cần giữ `null` như một phần tử, **không dùng `Set.copyOf`**
+### C. If `null` Must Be Kept as an Element, **Do Not Use `Set.copyOf`**
 
-Một số mô hình dữ liệu cũ hoặc tích hợp bên ngoài coi `null` là một phần tử hợp lệ. Trong trường hợp đó, dùng collection cho phép `null`, sau đó tạo bản sao cấu trúc và bọc để ngăn sửa trực tiếp:
+Some legacy data models or external integrations treat `null` as a valid element. In that case, use a collection that permits `null`, then create a structural copy and wrap it to prevent direct modification:
 
 ~~~java
 var source = new java.util.ArrayList<String>();
@@ -237,16 +237,16 @@ var snapshotWithNull = java.util.Collections.unmodifiableSet(
 System.out.println(snapshotWithNull.contains(null)); // true
 ~~~
 
-- `HashSet` hỗ trợ phần tử `null`.
-- `new HashSet<>(source)` tạo tập hợp mới từ nguồn, loại phần tử trùng nhau và giữ tối đa một `null`.
-- `Collections.unmodifiableSet(...)` trả về một **view không sửa được trên tập hợp mới tạo**. Vì tập hợp mới không được chia sẻ riêng ra bên ngoài trong ví dụ, thay đổi cấu trúc của danh sách `source` sau đó không cập nhật tập hợp kết quả.
-- `snapshotWithNull` **không** phải kết quả `Set.copyOf`. Hai API có hợp đồng khác nhau về `null`.
+- `HashSet` supports a `null` element.
+- `new HashSet<>(source)` builds a new set from the source, removing duplicates and keeping at most one `null`.
+- `Collections.unmodifiableSet(...)` returns an **unmodifiable view over the newly created set**. Because the new set is not shared externally in this example, subsequent structural changes to `source` do not update the resulting set.
+- `snapshotWithNull` is **not** a `Set.copyOf` result. The two APIs have different contracts regarding `null`.
 
-Nếu có thể, thiết kế dữ liệu bằng giá trị đại diện rõ ràng hoặc dùng một kiểu dữ liệu biểu thị “thiếu” thay cho việc để `null` làm phần tử tập hợp. Nhưng khi cần giữ đúng hợp đồng cho phép null, cách nêu trên vẫn là API hợp lệ hiện hành, không phải mẹo dựa vào hành vi không xác định.
+When possible, design data with explicit sentinel values or a type representing "missing" instead of letting `null` be a set element. Still, when a `null`-permitting contract must be preserved, the approach above remains a valid modern API rather than a hack relying on undefined behavior.
 
-## 7. Ví dụ đầy đủ: từng nguyên nhân NPE và cách xử lý
+## 7. Complete Example: Each Cause of NPE and How to Handle It
 
-Lưu chương trình vào tệp **`SetCopyOfNullDemo.java`**:
+Save the program to **`SetCopyOfNullDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -260,7 +260,7 @@ import java.util.stream.Collectors;
 
 public class SetCopyOfNullDemo {
     public static void main(String[] args) {
-        // 1. Nguồn chính là null.
+        // 1. The source itself is null.
         Collection<String> absent = null;
         try {
             Set.copyOf(absent);
@@ -268,7 +268,7 @@ public class SetCopyOfNullDemo {
             System.out.println("nullSource=blocked");
         }
 
-        // 2. Nguồn ArrayList có phần tử null.
+        // 2. ArrayList source with a null element.
         var source = new ArrayList<String>();
         source.add("A");
         source.add(null);
@@ -280,7 +280,7 @@ public class SetCopyOfNullDemo {
             System.out.println("nullListElement=blocked");
         }
 
-        // 3. Ngay cả HashSet chứa null cũng không được.
+        // 3. Even a HashSet containing null is rejected.
         var withNull = new HashSet<String>();
         withNull.add("C");
         withNull.add(null);
@@ -291,7 +291,7 @@ public class SetCopyOfNullDemo {
             System.out.println("nullSetElement=blocked");
         }
 
-        // 4. Chỉ lọc null nếu nghiệp vụ cho phép bỏ giá trị thiếu.
+        // 4. Filter null only when business rules allow dropping missing values.
         var cleaned = source.stream()
                 .filter(Objects::nonNull)
                 .collect(Collectors.toList());
@@ -302,18 +302,18 @@ public class SetCopyOfNullDemo {
         System.out.println("safeHasA=" + safe.contains("A"));
         System.out.println("safeHasB=" + safe.contains("B"));
 
-        // 5. Phần tử trùng không làm Set.copyOf ném lỗi.
+        // 5. Duplicate elements do not cause Set.copyOf to throw.
         var duplicates = Set.copyOf(Arrays.asList("A", "A", "B"));
         System.out.println("duplicateSize=" + duplicates.size());
 
-        // 6. Set trả về không hỗ trợ sửa cấu trúc.
+        // 6. The returned Set does not support structural modification.
         try {
             safe.add("D");
         } catch (UnsupportedOperationException ex) {
             System.out.println("modifyCopy=blocked");
         }
 
-        // 7. Cách khác khi hợp đồng thật sự cần giữ null.
+        // 7. Alternative when the contract genuinely requires keeping null.
         var nullableSnapshot = Collections.unmodifiableSet(
                 new HashSet<>(source));
         source.remove(null);
@@ -325,14 +325,14 @@ public class SetCopyOfNullDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+**; cú pháp và các API trong chương trình đều tương thích **Java 10 trở lên**:
+Compile and run with **JDK 17+**; the syntax and APIs in the program are compatible with **Java 10 and later**:
 
 ~~~bash
 javac SetCopyOfNullDemo.java
 java SetCopyOfNullDemo
 ~~~
 
-Kết quả `stdout` xác định, không phụ thuộc thứ tự duyệt của `Set`:
+Deterministic `stdout`, independent of `Set` iteration order:
 
 ~~~text
 nullSource=blocked
@@ -347,29 +347,29 @@ nullableSnapshotHasNull=true
 sourceHasNull=false
 ~~~
 
-**Giải thích kết quả:**
+**Result explanation:**
 
-1. `absent` là một tham chiếu `null` nên `Set.copyOf(absent)` ném `NullPointerException`.
-2. `source` tồn tại, nhưng một phần tử của nó là `null` nên bản sao không được tạo.
-3. `withNull` là `HashSet` có phần tử `null`, vẫn không được `Set.copyOf` chấp nhận.
-4. Sau khi lọc null, tập hợp `safe` có đúng hai giá trị phân biệt `"A"` và `"B"`.
-5. `Set.copyOf` gộp phần tử `"A"` trùng nhau, vì vậy `duplicateSize` bằng `2` chứ không ném `IllegalArgumentException`.
-6. Lệnh `safe.add("D")` bị từ chối bằng `UnsupportedOperationException`.
-7. `nullableSnapshot` không phải `Set.copyOf`; nó là tập bọc quanh một `HashSet` mới và **có thể chứa null**. Việc xóa null khỏi `source` không xóa null khỏi tập sao chép đó.
+1. `absent` is a `null` reference, so `Set.copyOf(absent)` throws `NullPointerException`.
+2. `source` exists, but one of its elements is `null`, so the copy is not created.
+3. `withNull` is a `HashSet` containing a `null` element, which is still not accepted by `Set.copyOf`.
+4. After filtering `null`, `safe` holds the two distinct values `"A"` and `"B"`.
+5. `Set.copyOf` merges the duplicate `"A"` elements, so `duplicateSize` is `2` instead of throwing `IllegalArgumentException`.
+6. Calling `safe.add("D")` is rejected with `UnsupportedOperationException`.
+7. `nullableSnapshot` is not `Set.copyOf`; it wraps a new `HashSet` and **can contain `null`**. Removing `null` from `source` does not remove `null` from that copied set.
 
-Mã cố ý **không in trực tiếp `safe` hay `duplicates`** vì `Set.copyOf` không cam kết thứ tự duyệt. Kiểm tra kích thước và tư cách thành viên cho kết quả ổn định.
+The code intentionally **does not print `safe` or `duplicates` directly** because `Set.copyOf` does not guarantee iteration order. Checking size and membership yields stable results.
 
-## 8. Cách xác định lỗi trong ứng dụng thực tế
+## 8. How to Diagnose Issues in Real Applications
 
-Khi nhận stack trace dạng `NullPointerException` quanh thao tác tạo tập hợp, hãy lần lượt kiểm tra:
+When receiving a `NullPointerException` stack trace around set creation, check in order:
 
-1. **Đối số truyền vào có là `null` không?** Nguồn có thể đến từ API, cơ sở dữ liệu, cache hoặc một phương thức có nhánh trả về null.
-2. **Nếu có đối tượng nguồn, nó có phần tử `null` không?** Đừng chỉ kiểm tra `source != null` rồi kết luận an toàn.
-3. **Lỗi xảy ra ở `Set.copyOf` hay khi tạo nguồn trước đó?** Với `List.of("A", null)` hoặc `Set.of("A", null)`, ngoại lệ phát sinh ngay ở factory tạo nguồn.
-4. **Dữ liệu có bị thay đổi đồng thời không?** Nếu có thể, cần cơ chế đồng bộ hoặc snapshot đầu vào ổn định, thay vì chỉ kiểm tra trước rồi sao chép khi luồng khác vẫn sửa dữ liệu.
-5. **`null` mang nghĩa gì trong nghiệp vụ?** Cần từ chối, lọc bỏ, thay bằng giá trị có nghĩa, hay giữ nguyên trong cấu trúc cho phép null?
+1. **Is the passed-in argument `null`?** The source might come from an API, database, cache, or a method with a branch returning `null`.
+2. **If a source object exists, does it contain a `null` element?** Do not just check `source != null` and conclude it is safe.
+3. **Did the error occur inside `Set.copyOf` or while building the source beforehand?** With `List.of("A", null)` or `Set.of("A", null)`, the exception occurs right in the source factory.
+4. **Is the data being modified concurrently?** If possible, proper synchronization or a stable input snapshot is needed, rather than checking beforehand and copying while another thread still mutates the data.
+5. **What does `null` mean in business logic?** Should it be rejected, filtered out, replaced with a meaningful value, or preserved in a structure that permits `null`?
 
-Có thể kiểm tra có null bằng một phép duyệt khi dữ liệu ổn định:
+You can check for `null` in a single pass when the data is stable:
 
 ~~~java
 Collection<String> source = java.util.Arrays.asList("A", null, "B");
@@ -378,15 +378,15 @@ boolean hasNull = source.stream().anyMatch(java.util.Objects::isNull);
 System.out.println(hasNull); // true
 ~~~
 
-*Đây là ví dụ trong phương thức.* `hasNull` chỉ cho biết trạng thái dữ liệu đã quan sát tại lần duyệt; nó không tự khóa collection khỏi chỉnh sửa đồng thời.
+*This is an in-method example.* `hasNull` only reports the data state observed during that pass; it does not lock the collection against concurrent edits.
 
-**Không dựa vào thông điệp ngoại lệ cụ thể.** `NullPointerException` là loại ngoại lệ được API cam kết, nhưng thông điệp, vị trí trong stack trace và chi tiết triển khai có thể khác giữa phiên bản JDK. Trong kiểm thử, hãy xác nhận **loại ngoại lệ và ngữ nghĩa dữ liệu**, không so sánh văn bản thông điệp của NPE.
+**Do not rely on specific exception messages.** `NullPointerException` is the exception type guaranteed by the API, but the message text, stack trace location, and implementation details can vary across JDK versions. In tests, assert **the exception type and data semantics**, not the NPE message text.
 
-**Không bắt NPE rồi mặc định trả về tập rỗng** nếu hệ thống chưa định nghĩa rõ việc thiếu nguồn hoặc chứa null tương đương “không có dữ liệu”. Cách đó có thể che giấu sai sót từ phía nguồn và khiến dữ liệu biến mất âm thầm.
+**Do not catch NPE and default to returning an empty set** unless the system explicitly defines a missing source or `null` element as equivalent to "no data". Doing so can mask upstream defects and cause data to vanish silently.
 
-## 9. Thay đổi nguồn sau khi copy thành công
+## 9. Modifying the Source After Copying Succeeds
 
-Khi `Set.copyOf(source)` đã **tạo thành công**, bản sao không phản ánh thay đổi cấu trúc nguồn về sau:
+Once `Set.copyOf(source)` has **succeeded**, the copy does not reflect subsequent structural changes to the source:
 
 ~~~java
 var source = new java.util.HashSet<String>();
@@ -395,39 +395,39 @@ source.add("B");
 
 var copied = java.util.Set.copyOf(source);
 
-source.add(null); // HashSet cho phép, sau khi bản sao đã được tạo
+source.add(null); // HashSet allows this, after the copy was already made
 source.remove("A");
 
 System.out.println(copied.size());       // 2
 System.out.println(copied.contains("A")); // true
 
-// java.util.Set.copyOf(source); // Lần sao chép MỚI sẽ ném NPE vì có null
+// java.util.Set.copyOf(source); // A NEW copy would throw NPE because of null
 ~~~
 
-Điều kiện **không chứa null** được xét **tại lần gọi `copyOf`**. `source.add(null)` sau đó **không thể chèn null vào bản sao cũ**. Tuy vậy, nếu gọi `copyOf` một lần nữa với nguồn lúc này có null, lần mới bị từ chối.
+The **no `null`** requirement is checked **at the time `copyOf` is called**. `source.add(null)` afterward **cannot insert `null` into the old copy**. However, calling `copyOf` again when the source now contains `null` will be rejected on the new call.
 
-Snapshot ở đây là **sao chép nông**, không sao chép sâu trạng thái đối tượng phần tử. Nếu phần tử là đối tượng mutable, việc sửa trạng thái của đối tượng có thể ảnh hưởng đến cách nhìn thấy phần tử qua tập đã sao chép, và đặc biệt nguy hiểm nếu sửa các trường tham gia `equals`/`hashCode`. Quy tắc không nhận null của `Set.copyOf` không khiến các đối tượng phần tử trở nên bất biến.
+The snapshot here is a **shallow copy**, not a deep copy of element object state. If an element is a mutable object, mutating its state can affect what is observed through the copied set, and is especially dangerous if fields participating in `equals`/`hashCode` are modified. `Set.copyOf`'s rejection of `null` does not make element objects immutable.
 
-## 10. So sánh nhanh các tình huống
+## 10. Quick Comparison of Scenarios
 
-| Nguồn / lời gọi | `Set.copyOf` hoạt động? | Lý do |
+| Source / Call | Does `Set.copyOf` Succeed? | Reason |
 | --- | --- | --- |
-| `List.of()` | Có | Nguồn hợp lệ, rỗng |
-| `List.of("A", "B")` | Có | Không có phần tử null |
-| `Arrays.asList("A", null)` | **Không** | Nguồn có phần tử null → NPE |
-| `HashSet` chứa null | **Không** | `Set.copyOf` không chấp nhận null dù nguồn có |
-| Biến `Collection<String> coll = null` | **Không** | Bản thân nguồn null → NPE |
-| `List.of("A", "A")` | Có | Trùng lặp được gộp trong `Set.copyOf` |
-| `Set.of("A", "A")` | Không tạo được nguồn | `Set.of` ném `IllegalArgumentException` vì trùng |
-| `List.of("A", null)` | Không tạo được nguồn | `List.of` tự ném NPE trước |
-| `Collections.emptyList()` | Có | Nguồn rỗng hợp lệ |
-| `Collections.unmodifiableSet(new HashSet<>(...))` có null | **Không** | Chỉ đọc không đồng nghĩa không có null |
+| `List.of()` | Yes | Valid empty source |
+| `List.of("A", "B")` | Yes | No `null` elements |
+| `Arrays.asList("A", null)` | **No** | Source has a `null` element → NPE |
+| `HashSet` containing `null` | **No** | `Set.copyOf` does not accept `null` even if the source does |
+| Variable `Collection<String> coll = null` | **No** | The source itself is `null` → NPE |
+| `List.of("A", "A")` | Yes | Duplicates are collapsed in `Set.copyOf` |
+| `Set.of("A", "A")` | Fails to build source | `Set.of` throws `IllegalArgumentException` on duplicates |
+| `List.of("A", null)` | Fails to build source | `List.of` itself throws NPE beforehand |
+| `Collections.emptyList()` | Yes | Valid empty source |
+| `Collections.unmodifiableSet(new HashSet<>(...))` with `null` | **No** | Read-only does not mean `null`-free |
 
-**Không dùng bảng để suy ra rằng `Set.copyOf` chỉ ném NPE.** Phương thức được định nghĩa cụ thể ném `NullPointerException` cho nguồn hoặc phần tử null; ứng dụng vẫn có thể gặp ngoại lệ khác từ mã nguồn dữ liệu, các phương thức `equals/hashCode` lỗi, hoặc do vi phạm quy tắc về truy cập đồng thời. Nhưng với câu hỏi “nguồn hoặc phần tử là null”, NPE là kết quả đúng theo hợp đồng.
+**Do not read the table as claiming `Set.copyOf` can only throw NPE.** The method is specifically specified to throw `NullPointerException` for a `null` source or `null` element; an application can still encounter other exceptions from data source code, buggy `equals`/`hashCode` methods, or concurrent access violations. Still, for the question "when the source or an element is `null`", NPE is the exact contracted outcome.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** Với mã sau, dòng nào gây ngoại lệ?
+**Exercise 1.** In the following code, which line throws an exception?
 
 ~~~java
 var names = new java.util.ArrayList<String>();
@@ -437,18 +437,18 @@ names.add(null);
 // var set = java.util.Set.copyOf(names);
 ~~~
 
-**Đáp án:** Nếu bỏ chú thích, `Set.copyOf(names)` ném `NullPointerException`; `ArrayList.add(null)` trước đó hợp lệ. Không phải lỗi do tên `"An"` hoặc do kiểu generic.
+**Answer:** If uncommented, `Set.copyOf(names)` throws `NullPointerException`; the earlier `ArrayList.add(null)` is valid. It is not caused by `"An"` or by generics.
 
-**Bài 2.** Phân biệt hai câu lệnh:
+**Exercise 2.** Distinguish the two statements:
 
 ~~~java
 // A: Set.copyOf(java.util.List.of("A", null))
 // B: Set.copyOf(java.util.Arrays.asList("A", null))
 ~~~
 
-**Đáp án:** A ném NPE từ `List.of` khi tạo đối số; B tạo được danh sách chứa null, sau đó NPE từ `Set.copyOf`. Cả hai thất bại, nhưng **vị trí lỗi khác nhau**.
+**Answer:** A throws NPE from `List.of` when constructing the argument; B constructs a list containing `null`, and then `Set.copyOf` throws NPE. Both fail, yet **the failure location differs**.
 
-**Bài 3.** Kết quả có bao nhiêu phần tử?
+**Exercise 3.** How many elements are in the result?
 
 ~~~java
 var result = java.util.Set.copyOf(
@@ -456,23 +456,23 @@ var result = java.util.Set.copyOf(
 System.out.println(result.size());
 ~~~
 
-**Đáp án:** In `2`. Các phần tử trùng không gây NPE, và `Set.copyOf` chỉ giữ các giá trị phân biệt.
+**Answer:** Prints `2`. Duplicate elements do not cause NPE, and `Set.copyOf` keeps only distinct values.
 
-**Bài 4.** Nếu nghiệp vụ **bắt buộc giữ null** như một giá trị phần tử, có nên viết `Set.copyOf(collection)`?
+**Exercise 4.** If business logic **requires preserving `null`** as an element value, should you write `Set.copyOf(collection)`?
 
-**Đáp án:** Không. Cần một cấu trúc cho phép null và cơ chế bảo vệ khỏi chỉnh sửa phù hợp, ví dụ `Collections.unmodifiableSet(new HashSet<>(collection))` khi chỉ cần một bản sao cấu trúc không sửa được. Nếu nghiệp vụ xem null là dữ liệu không hợp lệ, hãy chủ động từ chối và nêu lý do, thay vì âm thầm bỏ nó.
+**Answer:** No. You need a structure that allows `null` and an appropriate modification guard, such as `Collections.unmodifiableSet(new HashSet<>(collection))` when only a structurally unmodifiable copy is needed. If business logic considers `null` invalid data, reject it actively with a reason rather than silently dropping it.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
 - **`Set.copyOf(null)` → `NullPointerException`.**
-- **`Set.copyOf(collection)` khi bất kỳ phần tử nào là `null` → `NullPointerException`.**
-- Một nguồn là `List`, `HashSet` hay `Collection` có thể chứa null; **không có nghĩa bản sao cho phép null**.
-- **`Set.copyOf` không tự bỏ phần tử null**; nếu muốn lọc, phải làm rõ quy tắc dữ liệu và lọc trước.
-- **Duplicate không phải nguyên nhân NPE:** `Set.copyOf` gộp phần tử trùng, còn `Set.of` với đối số trùng ném `IllegalArgumentException`.
-- **Nguồn đã sửa sau khi sao chép thành công** không làm tập kết quả bị thêm null hoặc đổi thành phần.
-- **`Set.copyOf` trả về tập không sửa được**, nhưng không tự làm phần tử mutable trở thành bất biến sâu.
+- **`Set.copyOf(collection)` when any element is `null` → `NullPointerException`.**
+- A `List`, `HashSet`, or `Collection` source may allow `null`; **that does not mean the copy allows `null`**.
+- **`Set.copyOf` does not silently drop `null` elements**; if filtering is desired, clarify the data rule and filter beforehand.
+- **Duplicates do not cause NPE:** `Set.copyOf` collapses duplicate elements, whereas `Set.of` with duplicate arguments throws `IllegalArgumentException`.
+- **Mutating the source after copying succeeds** does not insert `null` into or change the membership of the resulting set.
+- **`Set.copyOf` returns an unmodifiable set**, though it does not automatically make mutable elements deeply immutable.
 
-### Tham khảo chính thức
+### Official References
 
-- [Java SE 26 API — `Set.copyOf(Collection)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): quy tắc đầu vào không được null hoặc chứa null, hành vi duplicate, kết quả không sửa được.
-- [dev.java — Creating and Processing Data with Collections Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): hướng dẫn `copyOf` và cách xử lý dữ liệu từ Java 10.
+- [Java SE 26 API — `Set.copyOf(Collection)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): rules on non-null source and elements, duplicate behavior, and unmodifiable result.
+- [dev.java — Creating and Processing Data with Collections Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): guide to `copyOf` and data handling since Java 10.

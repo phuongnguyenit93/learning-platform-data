@@ -1,25 +1,25 @@
-# Collectors.flatMapping và trải phẳng dữ liệu của từng phần tử
+# Collectors.flatMapping and Flattening Each Element's Data
 
-## Mục tiêu
+## Objectives
 
-Khi mỗi phần tử đầu vào chứa một tập hợp con, ta thường cần gom tất cả phần tử con vào một kết quả chung hoặc gom chúng theo một nhóm. Ví dụ, mỗi nhân viên có nhiều kỹ năng, mỗi đơn hàng có nhiều sản phẩm, hoặc mỗi phòng ban có nhiều nhân viên và mỗi nhân viên lại có nhiều chứng chỉ.
+When each input element contains a sub-collection, we often need to gather all child elements into a single result or group them by some category. For example, each employee has multiple skills, each order has multiple items, or each department has multiple employees and each employee has multiple certifications.
 
-Java 9 bổ sung **Collectors.flatMapping** để giải quyết trường hợp này ngay trong một Collector. Nó nhận một phần tử đầu vào, chuyển phần tử đó thành một Stream gồm không, một hoặc nhiều phần tử con, rồi đưa các phần tử con vào Collector downstream.
+Java 9 introduced **Collectors.flatMapping** to solve this case directly inside a Collector. It takes an input element, transforms it into a Stream of zero, one, or more child elements, and passes those child elements into a downstream Collector.
 
-Điểm hữu ích nhất là có thể kết hợp flatMapping với groupingBy hoặc partitioningBy để trải phẳng dữ liệu riêng bên trong từng nhóm, thay vì phải tự tạo các cấu trúc trung gian.
+Its most useful feature is that you can combine flatMapping with groupingBy or partitioningBy to flatten data individually within each group, instead of manually building intermediate structures.
 
-## 1. Collectors.flatMapping là gì?
+## 1. What Is Collectors.flatMapping?
 
-Collectors.flatMapping là một factory method trong lớp java.util.stream.Collectors. Phương thức này tạo ra một Collector trung gian có nhiệm vụ:
+Collectors.flatMapping is a factory method in the java.util.stream.Collectors class. This method creates an intermediate Collector responsible for:
 
-1. Nhận một phần tử kiểu T từ Stream nguồn.
-2. Dùng mapper để chuyển phần tử đó thành một Stream chứa các phần tử kiểu U.
-3. Lấy lần lượt từng phần tử U trong Stream con và chuyển cho Collector downstream.
-4. Lặp lại quá trình với các phần tử đầu vào tiếp theo.
+1. Receiving an element of type T from the source Stream.
+2. Using the mapper to transform that element into a Stream containing elements of type U.
+3. Taking each element U from the inner Stream in turn and passing it to the downstream Collector.
+4. Repeating the process for subsequent input elements.
 
-Chữ “flat” thể hiện việc trải phẳng nhiều Stream con thành một luồng giá trị được thu thập bởi downstream.
+The word "flat" reflects flattening multiple inner Streams into a single sequence of values collected by the downstream collector.
 
-Dạng khai báo tổng quát:
+General signature:
 
 ~~~java
 public static <T, U, A, R> Collector<T, ?, R> flatMapping(
@@ -27,29 +27,29 @@ public static <T, U, A, R> Collector<T, ?, R> flatMapping(
         Collector<? super U, A, R> downstream)
 ~~~
 
-Trong đó:
+Where:
 
-- T: kiểu của phần tử trong Stream nguồn.
-- U: kiểu của từng phần tử được tạo ra từ Stream con.
-- mapper: hàm chuyển một phần tử T thành Stream các phần tử U.
-- downstream: Collector nhận từng phần tử U để tích lũy kết quả.
-- R: kiểu kết quả cuối cùng do downstream tạo ra.
+- T: type of elements in the source Stream.
+- U: type of each element produced from the inner Stream.
+- mapper: function converting an element T into a Stream of elements U.
+- downstream: Collector receiving each element U to accumulate the result.
+- R: final result type produced by the downstream collector.
 
-Một phần tử T có thể tạo ra:
+An element T can produce:
 
-- Stream rỗng: không đóng góp phần tử nào.
-- Stream có một phần tử: đóng góp đúng một giá trị.
-- Stream có nhiều phần tử: đóng góp toàn bộ các giá trị đó.
+- An empty Stream: contributes no elements.
+- A Stream with one element: contributes exactly one value.
+- A Stream with multiple elements: contributes all of those values.
 
-Vì vậy flatMapping biểu diễn quan hệ một-nhiều hoặc một-không giữa dữ liệu nguồn và dữ liệu đích.
+Thus, flatMapping represents a one-to-many or one-to-zero relationship between source data and target data.
 
-## 2. Phân biệt Stream.flatMap và Collectors.flatMapping
+## 2. Distinguishing Stream.flatMap and Collectors.flatMapping
 
-Hai API có ý tưởng trải phẳng giống nhau nhưng hoạt động ở hai vị trí khác nhau.
+Both APIs share the same flattening idea, but they operate in two different positions.
 
 ### Stream.flatMap
 
-flatMap là thao tác trung gian trên Stream. Nó chuyển từng phần tử nguồn thành một Stream con rồi tạo ra một Stream phẳng để các thao tác tiếp theo xử lý:
+flatMap is an intermediate operation on a Stream. It turns each source element into an inner Stream and produces a single flattened Stream for subsequent operations to process:
 
 ~~~java
 List<String> allSkills = employees.stream()
@@ -57,11 +57,11 @@ List<String> allSkills = employees.stream()
         .collect(Collectors.toList());
 ~~~
 
-Sau flatMap, Stream chỉ còn các kỹ năng. Thông tin nhóm của nhân viên không còn được giữ tự động trong kết quả.
+After flatMap, the Stream contains only skills. The employee's group information is no longer automatically preserved in the result.
 
 ### Collectors.flatMapping
 
-flatMapping là một Collector downstream. Nó trải phẳng các giá trị con ngay trong quá trình tích lũy kết quả của một Collector khác:
+flatMapping is a downstream Collector. It flattens child values directly during the accumulation process of another Collector:
 
 ~~~java
 Map<String, Set<String>> skillsByDepartment =
@@ -76,23 +76,23 @@ Map<String, Set<String>> skillsByDepartment =
         );
 ~~~
 
-Ở đây groupingBy vẫn phân nhóm theo phòng ban. flatMapping chỉ trải phẳng danh sách kỹ năng của các nhân viên thuộc từng phòng ban, sau đó downstream thu thập kỹ năng vào Set tương ứng.
+Here groupingBy still groups by department. flatMapping only flattens the skill lists of the employees belonging to each department, and then the downstream collector gathers the skills into the corresponding Set.
 
-| Tiêu chí | Stream.flatMap | Collectors.flatMapping |
+| Criterion | Stream.flatMap | Collectors.flatMapping |
 |---|---|---|
-| Loại API | Thao tác trung gian của Stream | Factory method tạo Collector |
-| Vị trí sử dụng | Trong pipeline trước terminal operation | Bên trong collect hoặc downstream collector |
-| Kết quả trực tiếp | Một Stream phẳng | Kết quả do downstream Collector tạo ra |
-| Dùng với groupingBy | Có thể, nhưng cần giữ thông tin khóa trong phần tử trung gian | Trải phẳng trực tiếp bên trong từng nhóm |
-| Mục đích điển hình | Biến Stream nhiều tầng thành một Stream | Gom các phần tử con trong một cấu trúc Collector |
+| API type | Intermediate Stream operation | Factory method creating a Collector |
+| Usage position | In the pipeline before the terminal operation | Inside collect or a downstream collector |
+| Direct result | A flattened Stream | The result produced by the downstream Collector |
+| Use with groupingBy | Possible, but requires keeping the key in an intermediate element | Flattens directly inside each group |
+| Typical purpose | Turns a nested Stream into a single Stream | Gathers child elements within a Collector structure |
 
-Nếu chỉ cần một Stream phẳng để xử lý tiếp, dùng Stream.flatMap. Nếu cần trải phẳng dữ liệu bên trong một phép tổng hợp như groupingBy, dùng Collectors.flatMapping.
+If you just need a flat Stream for further processing, use Stream.flatMap. If you need to flatten data inside an aggregation such as groupingBy, use Collectors.flatMapping.
 
-## 3. Dùng flatMapping với groupingBy
+## 3. Using flatMapping with groupingBy
 
-Đây là trường hợp phổ biến nhất: một phần tử nguồn có nhiều phần tử con và kết quả cần được chia nhóm theo thuộc tính của phần tử nguồn.
+This is the most common case: a source element has multiple child elements, and the result needs to be grouped by an attribute of the source element.
 
-Giả sử mỗi nhân viên có tên, phòng ban và danh sách kỹ năng:
+Suppose each employee has a name, a department, and a list of skills:
 
 ~~~java
 record Employee(
@@ -103,13 +103,13 @@ record Employee(
 }
 ~~~
 
-Mục tiêu là tạo Map trong đó:
+The goal is to create a Map where:
 
-- Key là tên phòng ban.
-- Value là tập hợp các kỹ năng của tất cả nhân viên trong phòng ban đó.
-- Kỹ năng trùng lặp chỉ xuất hiện một lần.
+- The key is the department name.
+- The value is the set of skills of all employees in that department.
+- Duplicate skills appear only once.
 
-Cấu trúc Collector:
+Collector structure:
 
 ~~~java
 Map<String, Set<String>> skillsByDepartment =
@@ -124,35 +124,35 @@ Map<String, Set<String>> skillsByDepartment =
         );
 ~~~
 
-Có thể đọc cấu trúc từ trong ra ngoài:
+You can read the structure from the inside out:
 
-1. employee -> employee.skills().stream() tạo Stream kỹ năng của một nhân viên.
-2. Collectors.flatMapping trải phẳng các Stream kỹ năng của các nhân viên cùng nhóm.
-3. Collectors.toSet() gom kỹ năng vào một Set.
-4. Collectors.groupingBy phân nhóm nhân viên theo department và áp dụng Collector downstream cho từng nhóm.
+1. employee -> employee.skills().stream() creates the Stream of skills for one employee.
+2. Collectors.flatMapping flattens the skill Streams of employees in the same group.
+3. Collectors.toSet() collects skills into a Set.
+4. Collectors.groupingBy groups employees by department and applies the downstream Collector to each group.
 
-Mỗi nhóm có Collector downstream riêng. Vì vậy các kỹ năng của phòng ban này không bị trộn với phòng ban khác.
+Each group gets its own downstream Collector. Therefore, skills from one department are not mixed with another department.
 
-### Nhóm vẫn tồn tại khi không có phần tử con
+### Groups Still Exist When There Are No Child Elements
 
-Giả sử phòng ban Support có một nhân viên nhưng danh sách kỹ năng rỗng. Nhân viên đó vẫn được đưa vào groupingBy, vì vậy nhóm Support vẫn được tạo. flatMapping nhận Stream rỗng và downstream tạo một tập hợp rỗng.
+Suppose the Support department has one employee, but their skill list is empty. That employee is still passed into groupingBy, so the Support group is still created. flatMapping receives an empty Stream, and the downstream collector creates an empty collection.
 
-Đây là điểm quan trọng khi so sánh với việc filter nhân viên trước khi groupingBy. Nếu loại bỏ nhân viên có danh sách kỹ năng rỗng trước khi phân nhóm, phòng ban chỉ có những nhân viên như vậy có thể biến mất khỏi kết quả.
+This is an important point compared to filtering employees before groupingBy. If you drop employees with empty skill lists before grouping, a department that only has such employees could disappear from the result.
 
-## 4. Chọn downstream Collector phù hợp
+## 4. Choosing an Appropriate Downstream Collector
 
-flatMapping không quyết định cách lưu kết quả. Nó chỉ chuyển các phần tử con đến downstream. Collector downstream quyết định cách tích lũy.
+flatMapping does not decide how the result is stored. It only forwards child elements to the downstream collector. The downstream Collector decides how they are accumulated.
 
-| Downstream | Kết quả | Hành vi |
+| Downstream | Result | Behavior |
 |---|---|---|
-| Collectors.toList() | List | Giữ các phần tử được thu thập, kể cả giá trị trùng |
-| Collectors.toSet() | Set | Loại bỏ giá trị trùng theo equals/hashCode |
-| Collectors.toCollection(TreeSet::new) | TreeSet | Loại bỏ trùng và sắp xếp theo thứ tự tự nhiên |
-| Collectors.counting() | Long | Đếm số phần tử con |
-| Collectors.summingInt(mapper) | Integer | Tự áp dụng mapper cho từng phần tử U sang int rồi tính tổng; không cần Collectors.mapping bổ sung |
-| Collectors.mapping(...) | Kết quả downstream | Chuyển đổi mỗi phần tử con trước khi tích lũy |
+| Collectors.toList() | List | Keeps collected elements, including duplicate values |
+| Collectors.toSet() | Set | Removes duplicate values according to equals/hashCode |
+| Collectors.toCollection(TreeSet::new) | TreeSet | Removes duplicates and sorts in natural order |
+| Collectors.counting() | Long | Counts child elements |
+| Collectors.summingInt(mapper) | Integer | Applies the mapper directly to each element U to produce an int and sums them; no extra Collectors.mapping needed |
+| Collectors.mapping(...) | Downstream result | Transforms each child element before accumulating |
 
-Ví dụ thu thập danh sách kỹ năng và giữ phần tử trùng:
+Example collecting a list of skills while keeping duplicates:
 
 ~~~java
 List<String> allSkills = employees.stream().collect(
@@ -163,7 +163,7 @@ List<String> allSkills = employees.stream().collect(
 );
 ~~~
 
-Ví dụ thu thập kỹ năng duy nhất theo thứ tự sắp xếp:
+Example collecting unique skills in sorted order:
 
 ~~~java
 Set<String> sortedSkills = employees.stream().collect(
@@ -174,7 +174,7 @@ Set<String> sortedSkills = employees.stream().collect(
 );
 ~~~
 
-Nếu cần đếm tổng số kỹ năng, có thể dùng downstream counting:
+If you need to count the total number of skills, you can use downstream counting:
 
 ~~~java
 long skillCount = employees.stream().collect(
@@ -185,15 +185,15 @@ long skillCount = employees.stream().collect(
 );
 ~~~
 
-Kết quả của flatMapping phụ thuộc vào downstream. Hãy chọn downstream theo yêu cầu về thứ tự, trùng lặp, kiểu dữ liệu và phép tổng hợp.
+The result of flatMapping depends on the downstream collector. Choose the downstream collector according to requirements for ordering, duplicates, data types, and aggregation.
 
-## 5. Kết hợp với các Collector khác
+## 5. Combining with Other Collectors
 
-flatMapping có thể lồng với các Collector downstream khác để tạo phép tổng hợp nhiều cấp.
+flatMapping can be nested with other downstream Collectors to build multi-level aggregations.
 
-### Kết hợp với partitioningBy
+### Combining with partitioningBy
 
-partitioningBy chia dữ liệu thành hai nhóm theo điều kiện boolean. Mỗi nhóm có thể dùng flatMapping để trải phẳng các giá trị con:
+partitioningBy splits data into two groups based on a boolean condition. Each group can use flatMapping to flatten child values:
 
 ~~~java
 Map<Boolean, Set<String>> skillsByActive =
@@ -208,11 +208,11 @@ Map<Boolean, Set<String>> skillsByActive =
         );
 ~~~
 
-Ví dụ này giả định Employee có phương thức active() trả về boolean. Kết quả có hai khóa true và false; mỗi giá trị là tập kỹ năng của nhân viên tương ứng.
+This example assumes Employee has an active() method returning a boolean. The result has two keys, true and false; each value is the set of skills of the corresponding employees.
 
-### Kết hợp với filtering
+### Combining with filtering
 
-Có thể lọc từng phần tử con trước khi chuyển vào downstream:
+You can filter each child element before passing it to the downstream collector:
 
 ~~~java
 Map<String, Set<String>> nonBlankSkillsByDepartment =
@@ -230,11 +230,11 @@ Map<String, Set<String>> nonBlankSkillsByDepartment =
         );
 ~~~
 
-Ở đây filtering lọc các kỹ năng sau khi flatMapping đã trải phẳng chúng. Nhờ vậy có thể loại bỏ chuỗi rỗng hoặc chỉ chứa khoảng trắng mà vẫn giữ cấu trúc nhóm.
+Here filtering filters the skills after flatMapping has flattened them. This lets you remove empty or whitespace-only strings while preserving the group structure.
 
-### Kết hợp với mapping
+### Combining with mapping
 
-mapping chuyển đổi từng phần tử mà không làm thay đổi số lượng phần tử. Có thể dùng mapping làm downstream của flatMapping khi cần biến đổi các phần tử con trước khi lưu:
+mapping transforms each element without changing the number of elements. You can use mapping as the downstream collector of flatMapping when you need to transform child elements before storing them:
 
 ~~~java
 Collectors.flatMapping(
@@ -246,13 +246,13 @@ Collectors.flatMapping(
 )
 ~~~
 
-Với mỗi nhân viên, các kỹ năng được trải phẳng, chuyển thành chữ hoa rồi gom vào Set.
+For each employee, skills are flattened, converted to uppercase, and collected into a Set.
 
-## 6. Xử lý Stream rỗng, null và đóng tài nguyên
+## 6. Handling Empty Streams, Nulls, and Resource Closing
 
-### Stream rỗng
+### Empty Streams
 
-Nếu mapper trả về Stream.empty(), phần tử nguồn đó không đóng góp giá trị nào cho downstream:
+If the mapper returns Stream.empty(), that source element contributes no values to the downstream collector:
 
 ~~~java
 Collectors.flatMapping(
@@ -263,13 +263,13 @@ Collectors.flatMapping(
 )
 ~~~
 
-Kết quả của nhóm vẫn được tạo nếu phần tử nguồn đã đi vào groupingBy; chỉ có tập giá trị downstream là rỗng nếu mọi Stream con đều rỗng.
+The group's entry is still created if the source element entered groupingBy; only the downstream value collection is empty if all inner Streams are empty.
 
-### Mapper trả về null
+### Mapper Returning null
 
-Theo hợp đồng API, nếu mapper trả về null thay vì một Stream, flatMapping xem đó như Stream rỗng. Tuy nhiên, trong mã ứng dụng, nên trả về Stream.empty() để thể hiện rõ ý định và tránh dùng null như một giá trị điều khiển.
+By API contract, if the mapper returns null instead of a Stream, flatMapping treats it as an empty Stream. However, in application code, you should return Stream.empty() to clearly express intent and avoid using null as a control value.
 
-Lưu ý rằng nếu employee.skills() là null, biểu thức employee.skills().stream() sẽ phát sinh NullPointerException trước khi mapper trả về Stream. Nếu dữ liệu có thể chứa danh sách null, hãy xử lý ngay trong mapper:
+Note that if employee.skills() is null, the expression employee.skills().stream() will throw a NullPointerException before the mapper returns a Stream. If the data may contain null lists, handle it directly inside the mapper:
 
 ~~~java
 employee -> employee.skills() == null
@@ -277,15 +277,15 @@ employee -> employee.skills() == null
         : employee.skills().stream()
 ~~~
 
-### Stream con được đóng tự động
+### Inner Streams Are Closed Automatically
 
-Mỗi Stream được mapper tạo ra sẽ được đóng sau khi các phần tử của nó đã được chuyển đến downstream. Vì vậy, nếu Stream con có close handler, handler đó được thực thi sau khi xử lý xong Stream con tương ứng.
+Each Stream created by the mapper is closed after its elements have been passed to the downstream collector. Therefore, if the inner Stream has a close handler, that handler runs after processing that inner Stream finishes.
 
-Không nên tái sử dụng cùng một Stream con cho nhiều phần tử nguồn. Stream chỉ được tiêu thụ một lần; hãy tạo một Stream mới trong mapper cho mỗi phần tử.
+You should not reuse the same inner Stream for multiple source elements. A Stream can only be consumed once; create a new Stream in the mapper for each element.
 
-## 7. Parallel Stream và tính đúng đắn
+## 7. Parallel Streams and Correctness
 
-flatMapping có thể được dùng trong pipeline parallel:
+flatMapping can be used in parallel pipelines:
 
 ~~~java
 Map<String, Set<String>> skillsByDepartment =
@@ -300,21 +300,21 @@ Map<String, Set<String>> skillsByDepartment =
         );
 ~~~
 
-Collector downstream xử lý các phần tử con được tạo ra từ từng phần tử nguồn. Khi dùng parallel Stream, việc tích lũy có thể diễn ra trên nhiều nhánh rồi được kết hợp theo cơ chế của Collector.
+The downstream Collector processes the child elements produced from each source element. When using a parallel Stream, accumulation may happen across multiple branches and then be combined according to the Collector's mechanism.
 
-Để giữ tính đúng đắn:
+To preserve correctness:
 
-- Mapper nên không có side effect và không sửa đổi dữ liệu nguồn.
-- Không dùng một Collection mutable dùng chung để tự thêm phần tử từ mapper.
-- Chọn downstream Collector có hành vi phù hợp với yêu cầu.
-- Không giả định thứ tự phần tử nếu downstream hoặc nguồn không bảo đảm thứ tự.
-- Chỉ dùng parallel khi khối lượng công việc đủ lớn để bù chi phí chia việc và kết hợp kết quả.
+- The mapper should be side-effect-free and must not mutate the source data.
+- Do not use a shared mutable Collection to manually add elements from the mapper.
+- Choose a downstream Collector whose behavior matches the requirements.
+- Do not assume element ordering if the downstream collector or source does not guarantee order.
+- Only use parallel when the workload is large enough to offset the cost of splitting work and combining results.
 
-Collectors.toSet() không cam kết thứ tự duyệt. Nếu cần thứ tự sắp xếp, dùng TreeSet. Nếu cần giữ encounter order trong một List, chọn downstream toList() và bảo đảm nguồn Stream có thứ tự.
+Collectors.toSet() makes no guarantee on iteration order. If you need sorted order, use TreeSet. If you need to preserve encounter order in a List, choose downstream toList() and ensure the source Stream is ordered.
 
-## 8. Ví dụ hoàn chỉnh có thể chạy
+## 8. Complete Runnable Example
 
-Tệp FlatMappingCollectorDemo.java:
+File FlatMappingCollectorDemo.java:
 
 ~~~java
 import java.util.List;
@@ -359,14 +359,14 @@ public class FlatMappingCollectorDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 FlatMappingCollectorDemo.java
 java FlatMappingCollectorDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 Data: [Python, SQL]
@@ -374,36 +374,36 @@ Platform: [Java, Kubernetes]
 Support size: 0
 ~~~
 
-Giải thích kết quả:
+Output explanation:
 
-- Hai nhân viên Data có các kỹ năng SQL và Python. TreeSet gộp giá trị trùng và sắp xếp chúng.
-- Nhóm Platform chứa Java và Kubernetes.
-- Nhóm Support vẫn tồn tại vì có nhân viên Dung, nhưng danh sách kỹ năng rỗng nên downstream tạo TreeSet rỗng.
-- TreeSet giúp kết quả in ra có thứ tự ổn định, thuận tiện cho việc kiểm tra output.
+- The two Data employees have SQL and Python skills. TreeSet merges duplicate values and sorts them.
+- The Platform group contains Java and Kubernetes.
+- The Support group still exists because of employee Dung, but the skill list is empty so the downstream collector produces an empty TreeSet.
+- TreeSet ensures the printed output has a deterministic order, making output verification convenient.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to Fix |
 |---|---|---|
-| Dùng flatMapping như một thao tác trực tiếp trên Stream | Nhầm với Stream.flatMap | Gọi Collectors.flatMapping bên trong collect hoặc downstream Collector |
-| Truyền mapper trả về một Collection | Mapper yêu cầu Stream | Dùng collection.stream() hoặc Stream.of(...) |
-| Quên downstream Collector | flatMapping cần biết cách tích lũy phần tử con | Truyền toList(), toSet(), counting() hoặc Collector phù hợp |
-| Dùng toSet() nhưng mong muốn thứ tự ổn định | Set không cam kết encounter order | Dùng TreeSet nếu cần sắp xếp hoặc List nếu cần giữ thứ tự |
-| Cho rằng nhóm không có phần tử con sẽ biến mất | Nhầm với filter trước groupingBy | flatMapping tạo kết quả rỗng cho downstream; nhóm vẫn tồn tại nếu có phần tử nguồn |
-| Truyền Stream con đã sử dụng | Stream không thể tiêu thụ lại | Tạo Stream mới trong mapper cho từng phần tử nguồn |
-| Gọi stream() trên Collection null | NullPointerException xảy ra trước khi mapper trả về | Kiểm tra null và trả về Stream.empty() |
-| Thêm phần tử vào Collection dùng chung trong mapper | Side effect và nguy cơ race condition | Để downstream Collector quản lý việc tích lũy |
+| Using flatMapping as a direct operation on Stream | Confused with Stream.flatMap | Call Collectors.flatMapping inside collect or a downstream Collector |
+| Passing a mapper that returns a Collection | Mapper requires a Stream | Use collection.stream() or Stream.of(...) |
+| Forgetting the downstream Collector | flatMapping needs to know how to accumulate child elements | Pass toList(), toSet(), counting(), or an appropriate Collector |
+| Using toSet() while expecting deterministic order | Set does not guarantee encounter order | Use TreeSet if sorting is needed, or List if preserving order is needed |
+| Assuming groups without child elements disappear | Confused with filtering before groupingBy | flatMapping produces an empty result for downstream; the group still exists if it has source elements |
+| Returning an already-used inner Stream | Streams cannot be consumed twice | Create a fresh Stream in the mapper for each source element |
+| Calling stream() on a null Collection | NullPointerException occurs before mapper returns | Check for null and return Stream.empty() |
+| Adding elements to a shared Collection in mapper | Side effects and race condition risk | Let the downstream Collector manage accumulation |
 
-## 10. Checklist khi sử dụng
+## 10. Usage Checklist
 
-- Xác định kiểu phần tử nguồn T và kiểu phần tử con U.
-- Mapper phải trả về Stream của các phần tử con.
-- Chọn downstream Collector theo yêu cầu về List, Set, thứ tự, đếm hoặc tổng hợp.
-- Dùng flatMapping bên trong groupingBy hoặc partitioningBy khi cần trải phẳng theo nhóm.
-- Xử lý rõ trường hợp danh sách con rỗng hoặc null.
-- Không tái sử dụng Stream con đã tiêu thụ.
-- Không sửa trạng thái dùng chung trong mapper.
-- Kiểm tra thứ tự, phần tử trùng và các nhóm rỗng bằng ví dụ có output xác định.
-- Nhớ rằng Collectors.flatMapping có từ Java 9 và vẫn là API hiện hành.
+- Identify the source element type T and the child element type U.
+- The mapper must return a Stream of child elements.
+- Choose the downstream Collector based on requirements for List, Set, ordering, counting, or aggregation.
+- Use flatMapping inside groupingBy or partitioningBy when you need to flatten per group.
+- Explicitly handle empty or null child lists.
+- Never reuse a consumed inner Stream.
+- Do not mutate shared state inside the mapper.
+- Verify ordering, duplicates, and empty groups with an example that has deterministic output.
+- Remember that Collectors.flatMapping was added in Java 9 and remains a current API.
 
-Collectors.flatMapping giúp kết hợp quan hệ một-nhiều với cơ chế tích lũy của Collector. Khi lồng nó vào groupingBy hoặc partitioningBy, chương trình có thể trải phẳng dữ liệu con theo từng nhóm một cách trực tiếp, rõ ràng và dễ kiểm thử.
+Collectors.flatMapping lets you combine one-to-many relationships with Collector accumulation mechanisms. When nested inside groupingBy or partitioningBy, a program can flatten child data per group directly, clearly, and in a testable way.

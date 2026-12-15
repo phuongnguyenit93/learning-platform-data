@@ -1,92 +1,92 @@
-# Quy tắc phần tử null và ý nghĩa của giá trị trả về
+# Null Element Rules and Return Value Semantics
 
-## 1. Vì sao Deque dùng null làm tín hiệu?
+## 1. Why Does Deque Use null as a Signal?
 
-Khi lấy phần tử ở đầu hàng đợi, chương trình cần biết hai việc: có phần tử nào để lấy không, và nếu có thì phần tử đó là gì.
+When taking an element from the front of a queue, a program needs to know two things: whether there is an element to take, and if so, what that element is.
 
-Với `Deque<E>`, `pollFirst()` lấy và loại bỏ phần tử đầu; nếu rỗng, phương thức trả `null`. `peekFirst()` xem phần tử đầu mà không loại bỏ; nếu rỗng, nó cũng trả `null`.
+With `Deque<E>`, `pollFirst()` retrieves and removes the first element; if empty, the method returns `null`. `peekFirst()` inspects the first element without removing it; if empty, it also returns `null`.
 
-Thiết kế này rõ ràng khi phần tử trong cấu trúc luôn khác null:
+This design is unambiguous when elements in the structure are always non-`null`:
 
 ```text
-có dữ liệu: pollFirst() → một đối tượng E
-rỗng:       pollFirst() → null
+has data: pollFirst() → an object of type E
+empty:    pollFirst() → null
 ```
 
-Nếu cho phép lưu null, hai trường hợp có thể cùng trả null: “không có phần tử” và “phần tử vừa lấy chính là null”. Vì vậy, hiểu **quy tắc phần tử của lớp triển khai** là điều kiện để diễn giải đúng giá trị trả về. Hợp đồng Deque khuyến khích tránh thêm null ngay cả khi lớp triển khai cho phép. [Tài liệu Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).
+If storing `null` is allowed, two cases can both return `null`: "no element available" and "the retrieved element itself is `null`". Therefore, knowing the **element rules of the implementation class** is necessary to interpret return values accurately. The `Deque` contract discourages inserting `null` even when an implementation allows it. [Deque Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).
 
-Bài này dùng các API còn áp dụng trên Java 17+, tập trung vào đọc đúng kết quả và chọn cách xử lý rỗng. Không cần chạy JDK 6.
+This article uses APIs still applicable on Java 17+, focusing on reading return values accurately and choosing how to handle empty state. JDK 6 is not required.
 
-## 2. Deque là giao diện; quy tắc chấp nhận null phụ thuộc triển khai
+## 2. Deque Is an Interface; Null Acceptance Depends on the Implementation
 
-| Triển khai | Có lưu phần tử null không? | Hệ quả khi dùng poll/peek |
+| Implementation | Stores `null` elements? | Consequence when using `poll`/`peek` |
 |---|---|---|
-| ArrayDeque | Không | null là tín hiệu không có phần tử ở đầu được hỏi |
-| LinkedList khi dùng như Deque | Có | null có thể là dữ liệu hoặc tín hiệu rỗng |
-| LinkedBlockingDeque | Không | null là tín hiệu không có phần tử với các phép poll/peek không chờ |
+| `ArrayDeque` | No | `null` signals no element at the queried end |
+| `LinkedList` when used as `Deque` | Yes | `null` can be data or an empty signal |
+| `LinkedBlockingDeque` | No | `null` signals no element for non-blocking `poll`/`peek` |
 
-`ArrayDeque` từ chối phần tử null; thêm null bằng `addFirst`, `addLast`, `offerFirst`, `offerLast` hoặc `push` gây `NullPointerException`. `offer` không đổi dữ liệu đầu vào không hợp lệ thành `false`. [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
+`ArrayDeque` rejects `null` elements; inserting `null` via `addFirst`, `addLast`, `offerFirst`, `offerLast`, or `push` throws `NullPointerException`. `offer` does not convert invalid input into `false`. [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
 
-`LinkedList` cho phép null theo hợp đồng hiện hành. Việc khai báo biến là `Deque<String>` không tự cấm null khi đối tượng bên trong là `LinkedList`. [LinkedList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedList.html).
+`LinkedList` permits `null` under its current contract. Declaring a variable as `Deque<String>` does not forbid `null` when the underlying object is a `LinkedList`. [LinkedList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedList.html).
 
-`LinkedBlockingDeque` cũng từ chối null; tham số dung lượng trong ví dụ bên dưới là giới hạn thật của số phần tử. [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
+`LinkedBlockingDeque` also rejects `null`; the capacity parameter in the example below is a real upper bound on the number of elements. [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
 
-Các đoạn mã ngắn trong phần giải thích là trích đoạn minh họa. Chương trình độc lập với import, hàm main, lệnh chạy và stdout nằm ở phần 6.
+Short code snippets in the explanations are illustrative excerpts. The standalone program with imports, `main` method, run commands, and stdout is in Section 6.
 
-## 3. Đọc kết quả theo từng nhóm thao tác
+## 3. Reading Results by Operation Group
 
-### 3.1. Lấy và xem: E hoặc null
+### 3.1. Removing and Examining: E or null
 
-| Phương thức | Khi có phần tử | Khi rỗng | Có loại bỏ phần tử không? |
+| Method | When an element exists | When empty | Removes the element? |
 |---|---|---|---|
-| pollFirst() | Trả phần tử đầu | null | Có |
-| pollLast() | Trả phần tử cuối | null | Có |
-| peekFirst() | Trả phần tử đầu | null | Không |
-| peekLast() | Trả phần tử cuối | null | Không |
+| `pollFirst()` | Returns front element | `null` | Yes |
+| `pollLast()` | Returns back element | `null` | Yes |
+| `peekFirst()` | Returns front element | `null` | No |
+| `peekLast()` | Returns back element | `null` | No |
 
-`poll()` tương đương `pollFirst()`; `peek()` tương đương `peekFirst()`. Giá trị được trả về là **phần tử**, không phải cờ thành công.
+`poll()` is equivalent to `pollFirst()`; `peek()` is equivalent to `peekFirst()`. The returned value is **the element**, not a success flag.
 
-Với một Deque không lưu null, giá trị khác null của `pollFirst` cho biết thao tác đã lấy được một phần tử. Với `peekFirst`, giá trị khác null chỉ cho biết đã xem thấy một phần tử tại thời điểm thao tác; nó không nói phần tử đã được tiêu thụ.
+With a `Deque` that does not store `null`, a non-`null` return from `pollFirst` indicates the operation removed an element. With `peekFirst`, a non-`null` value only indicates an element was observed at the time of the call; it does not mean the element was consumed.
 
-### 3.2. Lấy và xem bằng biến thể ném ngoại lệ
+### 3.2. Removing and Examining via Exception-Throwing Variants
 
-| Phương thức | Khi có phần tử | Khi rỗng |
+| Method | When an element exists | When empty |
 |---|---|---|
-| removeFirst(), removeLast() | Trả và loại bỏ phần tử | NoSuchElementException |
-| getFirst(), getLast() | Trả phần tử, không loại bỏ | NoSuchElementException |
-| pop() | Trả và loại bỏ phần tử đầu | NoSuchElementException |
+| `removeFirst()`, `removeLast()` | Returns and removes element | `NoSuchElementException` |
+| `getFirst()`, `getLast()` | Returns element without removing | `NoSuchElementException` |
+| `pop()` | Returns and removes front element | `NoSuchElementException` |
 
-`remove()` không đối số tương đương `removeFirst()`; `element()` tương đương `getFirst()`.
+No-argument `remove()` is equivalent to `removeFirst()`; `element()` is equivalent to `getFirst()`.
 
-**“Ném ngoại lệ khi rỗng” không đồng nghĩa “giá trị trả về luôn khác null”.** Nếu một `LinkedList` thực sự đang lưu null ở đầu, `removeFirst()` lấy phần tử đó thành công và trả null. Ngoại lệ chỉ phát sinh khi không có phần tử để lấy. Ví dụ này được kiểm chứng trong chương trình đầy đủ.
+**"Throws when empty" does not mean "the return value is always non-null".** If a `LinkedList` actually holds `null` at the front, `removeFirst()` removes that element successfully and returns `null`. The exception occurs only when there is no element to remove. This case is verified in the full program.
 
-Các quan hệ tên gọi và cách xử lý rỗng được quy định trong [hợp đồng Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).
+Naming relationships and empty-state handling are specified in the [Deque contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).
 
-### 3.3. Thêm: true, false, void và ngoại lệ
+### 3.3. Inserting: true, false, void, and Exceptions
 
-Với cấu trúc có giới hạn dung lượng:
+For capacity-bounded structures:
 
-- `offerFirst(e)`/`offerLast(e)`: trả `true` nếu thêm thành công, `false` nếu không còn chỗ.
-- `addFirst(e)`/`addLast(e)`/`push(e)`: trả `void`; nếu đầy thì ném `IllegalStateException`.
-- `add(e)`: trả `boolean`, nhưng khi không thể thêm vì đầy thì ném ngoại lệ thay vì trả false.
+- `offerFirst(e)`/`offerLast(e)`: returns `true` if insertion succeeds, `false` if no room remains.
+- `addFirst(e)`/`addLast(e)`/`push(e)`: returns `void`; throws `IllegalStateException` if full.
+- `add(e)`: returns `boolean`, yet throws an exception instead of returning `false` when unable to insert due to being full.
 
-“Không còn chỗ” là trạng thái dung lượng. “Đưa null vào cấu trúc cấm null” là vi phạm đầu vào. Không nên nhập hai tình huống này vào cùng một nhánh xử lý.
+"No room left" is a capacity state. "Passing `null` to a structure that forbids `null`" is an input violation. Do not fold these two situations into the same handling branch.
 
-`false` của `offerLast` cũng không có nghĩa cấu trúc rỗng. Trong ví dụ dung lượng 1, sau khi chứa A, thêm B thất bại trả false; A vẫn nằm trong cấu trúc. [LinkedBlockingDeque.offerLast](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#offerLast(E)), [LinkedBlockingDeque.addLast](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#addLast(E)).
+`false` from `offerLast` also does not mean the structure is empty. In the capacity-1 example, after holding A, inserting B fails and returns `false`; A remains in the structure. [LinkedBlockingDeque.offerLast](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#offerLast(E)), [LinkedBlockingDeque.addLast](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#addLast(E)).
 
-## 4. Trường hợp null làm mất thông tin
+## 4. When null Causes Information Loss
 
-Xét Deque được triển khai bởi LinkedList:
+Consider a `Deque` implemented by `LinkedList`:
 
 ```text
-trạng thái ban đầu: [null, "tail"]
-peekFirst() → null; trạng thái vẫn [null, "tail"]
-pollFirst() → null; trạng thái còn ["tail"]
+initial state: [null, "tail"]
+peekFirst() → null; state is still [null, "tail"]
+pollFirst() → null; state has ["tail"] left
 ```
 
-Nếu chỉ nhìn giá trị null mà kết luận “hàng đợi không có công việc”, chương trình sẽ diễn giải sai.
+If you look only at `null` and conclude "the queue has no work", the program misinterprets the state.
 
-Một vòng lặp dễ mắc lỗi:
+An error-prone loop:
 
 ```java
 Deque<String> messages = new LinkedList<>();
@@ -99,37 +99,37 @@ while ((message = messages.pollFirst()) != null) {
 }
 ```
 
-Vòng lặp dừng ngay ở phần tử null đầu tiên. Nó đã loại bỏ phần tử null, nhưng chưa xử lý `"tail"`. Vấn đề không nằm ở cú pháp vòng lặp; điều kiện dừng không phù hợp với miền giá trị được lưu.
+The loop stops right at the first `null` element. It removed the `null` element, yet never processed `"tail"`. The issue is not the loop syntax; the stopping condition does not match the domain of stored values.
 
-Ba hướng thiết kế có ý nghĩa khác nhau:
+Three design directions have distinct meanings:
 
-1. **Cấm null ngay tại nơi nhận dữ liệu.** Chọn ArrayDeque hoặc xác thực đầu vào để null chỉ còn mang nghĩa “không có phần tử”.
-2. **Biểu diễn trạng thái nghiệp vụ bằng một đối tượng rõ ràng.** Ví dụ công việc loại “dừng”, “bỏ qua” hoặc “chưa có nội dung”; chúng vẫn là đối tượng khác null.
-3. **Nếu buộc phải xử lý cấu trúc có null trong một luồng,** có thể kiểm tra rỗng rồi lấy bằng `removeFirst`, xử lý null như một phần tử hợp lệ. Quy trình hai bước này cần giả định không có nơi khác thay đổi cấu trúc xen vào.
+1. **Forbid `null` at the point data enters.** Choose `ArrayDeque` or validate inputs so `null` unambiguously means "no element".
+2. **Represent domain states with explicit objects.** For example, a task of type "stop", "skip", or "empty content"; these remain non-`null` objects.
+3. **If you must process a structure containing `null` on one thread,** you can check emptiness and then remove with `removeFirst`, handling `null` as a valid element. This two-step flow assumes nothing else mutates the structure in between.
 
-Bọc `Optional.ofNullable(messages.pollFirst())` sau khi lấy không khôi phục thông tin đã mất: cả phần tử null và trạng thái rỗng đều thành `Optional.empty()`. Cần sửa mô hình dữ liệu hoặc giao thức lấy phần tử.
+Wrapping `Optional.ofNullable(messages.pollFirst())` after removal does not recover the lost information: both a `null` element and an empty state become `Optional.empty()`. Fix the data model or the retrieval protocol instead.
 
-## 5. null phần tử, null tham chiếu và null thuộc tính là ba việc khác nhau
+## 5. Null Element, Null Reference, and Null Field Are Three Different Things
 
-### Tham chiếu Deque là null
+### The Deque Reference Is null
 
 ```java
 Deque<String> messages = null;
 messages.pollFirst();
 ```
 
-Lời gọi gây `NullPointerException` vì không có đối tượng Deque để thực hiện thao tác. Nó chưa đi tới logic “nếu rỗng trả null”. Một Deque rỗng vẫn là một đối tượng hợp lệ, được tạo bằng `new ArrayDeque<>()`.
+The call throws `NullPointerException` because there is no `Deque` object to execute the operation. It never reaches any "if empty return null" logic. An empty `Deque` is still a valid object, created with `new ArrayDeque<>()`.
 
-### Phần tử được đưa vào là null
+### The Inserted Element Is null
 
 ```java
 Deque<String> messages = new ArrayDeque<>();
 messages.offerLast(null);
 ```
 
-Ở đây có đối tượng Deque; lỗi là phần tử vi phạm quy tắc cấm null của ArrayDeque.
+Here a `Deque` object exists; the error is that the element violates `ArrayDeque`'s prohibition of `null`.
 
-### Đối tượng phần tử có một thuộc tính null
+### An Element Object Has a null Field
 
 ```java
 record Message(String id, String note) {
@@ -139,13 +139,13 @@ Deque<Message> messages = new ArrayDeque<>();
 messages.addLast(new Message("m1", null));
 ```
 
-Tham chiếu tới `Message` khác null, nên ArrayDeque chấp nhận. Nó không tự kiểm tra mọi thuộc tính bên trong phần tử. Nếu `note` bắt buộc có giá trị, ứng dụng phải xác thực theo hợp đồng của `Message`.
+The reference to `Message` is non-`null`, so `ArrayDeque` accepts it. It does not inspect every field inside the element. If `note` must be present, the application must validate it according to `Message`'s contract.
 
-Tương tự, phần tử `""`, `0` hoặc `false` không đồng nghĩa null. Một chuỗi rỗng hay số zero vẫn có thể là dữ liệu hợp lệ; cách xử lý do miền nghiệp vụ quyết định.
+Similarly, elements `""`, `0`, or `false` do not mean `null`. An empty string or zero can still be valid data; how they are handled is decided by the business domain.
 
-## 6. Chương trình Java 17+ chạy đầy đủ
+## 6. Complete Runnable Java 17+ Program
 
-Lưu thành `DequeResultLab.java`:
+Save as `DequeResultLab.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -211,7 +211,7 @@ public final class DequeResultLab {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -Xlint:all -Werror DequeResultLab.java
@@ -246,25 +246,25 @@ bounded poll=A
 remove missing=false
 ```
 
-### Vì sao các kết quả có ý nghĩa khác nhau?
+### Why Do These Results Mean Different Things?
 
-**ArrayDeque rỗng:** `peek`/`poll` trả null; `remove`/`get` ném ngoại lệ. Với dữ liệu `"ready"`, peek không đổi kích thước, còn poll làm kích thước giảm từ 1 xuống 0.
+**Empty ArrayDeque:** `peek`/`poll` return `null`; `remove`/`get` throw exceptions. With data `"ready"`, `peek` leaves size unchanged, while `poll` reduces size from 1 to 0.
 
-**Thêm null vào ArrayDeque:** `offerLast(null)` ném ngoại lệ. Kích thước sau lời gọi thất bại vẫn là 0; không có phần tử null được thêm vào.
+**Inserting null into ArrayDeque:** `offerLast(null)` throws an exception. Size after the failed call remains 0; no `null` element was inserted.
 
-**LinkedList có null:** `nullable peek=null` đi kèm kích thước 2. Sau poll, phần tử `"tail"` vẫn còn. Sau khi thêm lại null ở đầu, `removeFirst` trả null thành công và vẫn để lại tail. Dòng này phân biệt “phần tử trả về là null” với “không tồn tại phần tử”.
+**LinkedList containing null:** `nullable peek=null` appears alongside size 2. After `poll`, `"tail"` remains. After re-inserting `null` at the front, `removeFirst` returns `null` successfully and still leaves `tail`. This line distinguishes "the returned element is `null`" from "no element exists".
 
-**Deque giới hạn:** lần thêm A thành công, thêm B bằng offer trả false, thêm B bằng addLast ném ngoại lệ. Các lần thêm thất bại không làm mất A.
+**Bounded Deque:** inserting A succeeds, inserting B with `offer` returns `false`, and inserting B with `addLast` throws an exception. Failed insertions do not evict A.
 
-**remove có đối số:** `remove("missing")` trả false vì không tìm thấy phần tử khớp để xóa. Đây không phải `remove()` không đối số. Đọc cả chữ ký phương thức trước khi diễn giải giá trị boolean. [LinkedBlockingDeque.remove(Object)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#remove(java.lang.Object)).
+**remove with an argument:** `remove("missing")` returns `false` because no matching element was found to delete. This is not no-argument `remove()`. Read the full method signature before interpreting a boolean result. [LinkedBlockingDeque.remove(Object)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#remove(java.lang.Object)).
 
-Các khối catch trong ví dụ giúp quan sát hợp đồng API. Trong mã ứng dụng, rỗng hoặc đầy thường xuyên xảy ra có thể được xử lý bằng poll/offer và nhánh điều kiện rõ ràng, thay vì cố tình gây ngoại lệ để điều khiển luồng.
+The `catch` blocks in the example help observe the API contracts. In application code, frequent empty or full states can be handled with `poll`/`offer` and explicit conditional branches, rather than intentionally triggering exceptions for control flow.
 
-## 7. Viết mã xử lý kết quả đúng hợp đồng
+## 7. Writing Code That Handles Results Per Contract
 
-### Lấy phần tử có thể không tồn tại
+### Taking an Element That Might Not Exist
 
-Nếu đã bảo đảm cấu trúc không chứa null:
+Assuming the structure is guaranteed not to hold `null`:
 
 ```java
 String next = messages.pollFirst();
@@ -275,18 +275,18 @@ if (next == null) {
 }
 ```
 
-Điều kiện dựa trên **kết quả của chính thao tác lấy**. Nó không cần kiểm tra kích thước trước rồi mới lấy.
+The branch relies on **the result of the removal operation itself**. It does not need to check size beforehand before taking.
 
-### Cẩn thận với tự tháo hộp
+### Watch Out for Auto-Unboxing
 
 ```java
 Deque<Integer> counts = new ArrayDeque<>();
 int next = counts.pollFirst();
 ```
 
-Mã biên dịch được nhưng gây `NullPointerException` lúc chạy: poll trả null vì rỗng, rồi Java cố chuyển tham chiếu `Integer` đó thành `int`. Ngoại lệ này phát sinh ở việc tự tháo hộp (unboxing), không phải vì poll ném ngoại lệ khi rỗng. [JLS §5.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8).
+The code compiles yet throws `NullPointerException` at runtime: `poll` returns `null` because the deque is empty, and Java attempts to convert that `Integer` reference to `int`. This exception arises from unboxing, not because `poll` throws when empty. [JLS §5.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8).
 
-Cách xử lý có nhánh rõ ràng:
+Explicit branching approach:
 
 ```java
 Integer next = counts.pollFirst();
@@ -296,35 +296,35 @@ if (next != null) {
 }
 ```
 
-Nếu nghiệp vụ có giá trị mặc định khi rỗng, chỉ áp dụng giá trị đó sau khi đã phân biệt trạng thái rỗng với dữ liệu thật. Không mặc định số zero là “không có dữ liệu”.
+If the domain has a default value when empty, apply that default only after distinguishing the empty state from real data. Do not assume zero means "no data".
 
-### Khi luôn phải có phần tử
+### When an Element Must Always Exist
 
-Nếu chương trình đã thiết lập một bất biến yêu cầu Deque không rỗng, `removeFirst` có thể phù hợp: ngoại lệ làm lộ lỗi vi phạm bất biến. Điều kiện đó phải được chứng minh từ logic chương trình, không chỉ dựa trên một kiểm tra cũ có thể hết hiệu lực.
+If the program has established an invariant requiring the `Deque` to be non-empty, `removeFirst` can be appropriate: the exception exposes invariant violations. That condition must be justified by program logic, not merely an earlier check that could become stale.
 
-Đừng bắt mọi `NullPointerException` rồi coi là “rỗng”. Cùng loại ngoại lệ có thể đến từ tham chiếu Deque null, thêm phần tử null, tháo hộp hoặc lỗi trong xử lý phần tử. Bắt quá rộng che lấp nguyên nhân thực tế.
+Do not catch every `NullPointerException` and treat it as "empty". The same exception type can come from a `null` `Deque` reference, inserting a `null` element, unboxing, or a bug while processing the element. Catching too broadly hides the real cause.
 
-## 8. Giới hạn của các tín hiệu trong xử lý đồng thời
+## 8. Limits of Signals in Concurrent Processing
 
-null từ một phép poll không chờ chỉ phản ánh không lấy được phần tử ở thao tác đó. Nó không tự cho biết:
+A `null` from a non-blocking `poll` only reflects that no element could be taken in that call. It does not by itself tell you:
 
-- Nhà sản xuất đã kết thúc hay chưa.
-- Trong tương lai còn công việc mới hay không.
-- Một luồng khác có vừa lấy mất công việc hay không.
-- Toàn bộ hệ thống đã hoàn tất xử lý hay chưa.
+- Whether the producer has finished.
+- Whether new work will arrive in the future.
+- Whether another thread just took the task.
+- Whether the entire system has finished processing.
 
-ArrayDeque và LinkedList không tự cung cấp đồng bộ để chia sẻ cấu trúc đang thay đổi giữa nhiều luồng. Việc kiểm tra `isEmpty()` rồi lấy là hai thao tác; cần một hợp đồng đồng bộ phù hợp nếu muốn kết quả kiểm tra bảo vệ bước lấy sau đó.
+`ArrayDeque` and `LinkedList` do not automatically provide synchronization to share a mutating structure across multiple threads. Checking `isEmpty()` and then removing is two operations; an appropriate concurrency contract is needed if the check result is meant to guard the subsequent removal.
 
-Nếu cần chờ phần tử, `LinkedBlockingDeque` có `takeFirst()`; nếu cần chờ chỗ trống, có `putLast(e)`. Các biến thể có thời gian chờ có thể báo không lấy/thêm được khi hết thời gian. Đây là hợp đồng khác với poll/offer không chờ trong chương trình mẫu. [LinkedBlockingDeque.takeFirst](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#takeFirst()), [LinkedBlockingDeque.putLast](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#putLast(E)).
+If you need to wait for an element, `LinkedBlockingDeque` has `takeFirst()`; if you need to wait for space, it has `putLast(e)`. Timed variants can report inability to remove/insert when the timeout expires. Those are different contracts from the non-blocking `poll`/`offer` in the sample program. [LinkedBlockingDeque.takeFirst](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#takeFirst()), [LinkedBlockingDeque.putLast](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html#putLast(E)).
 
-Tín hiệu kết thúc một quy trình phải được thiết kế riêng. Với cấu trúc cấm null, không thể chèn null để làm “dấu kết thúc”; có thể dùng một thông điệp khác null có loại rõ ràng, với quy tắc dừng được thống nhất giữa các bên.
+A workflow termination signal must be designed explicitly. With structures that forbid `null`, you cannot insert `null` as a "poison pill"; use an explicit non-`null` message of a clear type, with shutdown rules agreed upon by all participants.
 
-## 9. Bài tập tự kiểm chứng
+## 9. Self-Verification Exercises
 
-1. Với `LinkedList` đang chứa `[null, "A"]`, dự đoán giá trị và kích thước sau mỗi lần `peekFirst`, `pollFirst`, `removeFirst`. Tách rõ xem và lấy.
-2. Sửa ví dụ nullable thành vòng lặp dừng khi poll trả null. Xác định phần tử nào còn lại và viết điều kiện đầu vào cần có để vòng lặp ấy đúng.
-3. Chạy đoạn tự tháo hộp với Deque<Integer> rỗng; sau đó thêm phần tử 0. Giải thích vì sao 0 là dữ liệu còn null là không có phần tử trong ArrayDeque.
-4. Với dung lượng 1 đang chứa A, gọi `offerLast("B")`, `peekFirst()` và `pollFirst()`. Dự đoán lần lượt boolean, phần tử được xem và phần tử được lấy.
-5. Thiết kế một hợp đồng hàm nhận Deque để tiêu thụ toàn bộ dữ liệu: ghi rõ có cho phép null không, có thay đổi đầu vào không và có nơi nào sửa cấu trúc đồng thời không.
+1. With a `LinkedList` currently containing `[null, "A"]`, predict the value and size after each of `peekFirst`, `pollFirst`, `removeFirst`. Keep examining and removing separate.
+2. Modify the nullable example into a loop that stops when `poll` returns `null`. Identify which elements remain and write down the input precondition needed for that loop to be correct.
+3. Run the auto-unboxing snippet with an empty `Deque<Integer>`; then insert element `0`. Explain why `0` is data whereas `null` is no element in `ArrayDeque`.
+4. With capacity 1 currently holding A, call `offerLast("B")`, `peekFirst()`, and `pollFirst()`. Predict in turn the boolean, the examined element, and the removed element.
+5. Design a contract for a function accepting a `Deque` to consume all data: specify whether `null` is allowed, whether the input is mutated, and whether anything mutates the structure concurrently.
 
-Một giá trị trả về chỉ có nghĩa khi đi cùng **chữ ký phương thức, trạng thái cấu trúc và chính sách phần tử**. Xác định đủ ba yếu tố đó giúp xử lý null/false đúng mục đích và giữ lỗi lập trình khác biệt với trạng thái rỗng hoặc đầy bình thường.
+A return value is meaningful only alongside **the method signature, the structure's state, and the element policy**. Specifying all three keeps `null`/`false` handling purposeful and keeps programming bugs distinct from normal empty or full states.

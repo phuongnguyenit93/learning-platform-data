@@ -1,38 +1,38 @@
-# Quản lý thời hạn chờ cùng vòng đời tiến trình con
+# Managing Wait Deadlines Along with Child Process Lifecycles
 
-Khi ứng dụng Java khởi chạy một tiến trình con bằng `ProcessBuilder`, tiến trình đó có vòng đời độc lập với luồng Java đang quản lý nó. Tiến trình có thể chạy lâu hơn dự kiến, chờ input, bị treo khi ghi output hoặc tiếp tục tồn tại sau khi ứng dụng cha đã hết kiên nhẫn chờ.
+When a Java application launches a child process with `ProcessBuilder`, that process has a lifecycle independent of the Java thread managing it. The process may run longer than expected, wait for input, hang while writing output, or persist after the parent application's patience for waiting runs out.
 
-Quản lý tiến trình an toàn cần phối hợp ba việc: **đặt thời hạn chờ**, **quyết định cách yêu cầu dừng**, và **xác nhận tiến trình thực sự kết thúc**. Java cung cấp `Process.waitFor(timeout, unit)`, `destroy()`, `destroyForcibly()`, `isAlive()` và từ Java 9 có `Process.onExit()` cùng `ProcessHandle` để thực hiện các bước đó.
+Safe process management requires coordinating three things: **setting wait deadlines**, **deciding how to request termination**, and **confirming the process actually terminated**. Java provides `Process.waitFor(timeout, unit)`, `destroy()`, `destroyForcibly()`, `isAlive()`, and since Java 9 `Process.onExit()` and `ProcessHandle` to carry out those steps.
 
-Timeout chỉ cho biết thời gian chờ đã hết. Nó không tự động dừng tiến trình. Sau khi hết hạn, ứng dụng phải quyết định có tiếp tục chờ, yêu cầu dừng nhẹ, dừng cưỡng bức hay để tiến trình chạy nền theo chính sách của hệ thống.
+A timeout only indicates that the wait duration has elapsed. It does not automatically stop the process. After expiration, the application must decide whether to continue waiting, request graceful termination, force termination, or let the process run in the background according to system policy.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu các trạng thái chính trong vòng đời một tiến trình con.
-- Dùng `waitFor(timeout, unit)` để giới hạn thời gian chờ.
-- Kết hợp `Process.onExit()` với `CompletableFuture` để nhận thông báo kết thúc bất đồng bộ.
-- Phân biệt timeout của thao tác chờ với việc chấm dứt tiến trình.
-- Thực hiện quy trình dừng nhẹ, chờ grace period và dừng cưỡng bức khi cần.
-- Quản lý stdout, stderr, stdin và tài nguyên liên quan để tránh deadlock.
-- Xử lý tiến trình con cháu bằng `ProcessHandle` khi ứng dụng tạo process tree.
-- Bảo đảm cleanup khi có lỗi hoặc luồng quản lý bị interrupt.
+- Understand the main states in a child process's lifecycle.
+- Use `waitFor(timeout, unit)` to bound wait times.
+- Combine `Process.onExit()` with `CompletableFuture` to receive asynchronous termination notifications.
+- Distinguish a wait operation timeout from process termination.
+- Perform a workflow of gentle stop, grace period wait, and forcible stop when necessary.
+- Manage stdout, stderr, stdin, and related resources to avoid deadlocks.
+- Handle descendant processes with `ProcessHandle` when the application creates a process tree.
+- Guarantee cleanup when errors occur or the managing thread is interrupted.
 
-## 1. Vòng đời cơ bản của Process
+## 1. Basic Lifecycle of Process
 
-`ProcessBuilder.start()` tạo tiến trình hệ điều hành và trả về một đối tượng `Process`. Từ thời điểm đó, tiến trình có thể đang chạy độc lập với luồng gọi.
+`ProcessBuilder.start()` creates an operating system process and returns a `Process` object. From that moment, the process may run independently of the calling thread.
 
-| Trạng thái | Ý nghĩa | API hữu ích |
+| State | Meaning | Useful API |
 | --- | --- | --- |
-| Đã khởi chạy | `start()` thành công và hệ điều hành đã tạo tiến trình | `ProcessBuilder.start()` |
-| Đang chạy | Tiến trình chưa kết thúc | `isAlive()` trả `true` |
-| Đã được yêu cầu dừng | Ứng dụng gọi `destroy()` hoặc `destroyForcibly()` | Kiểm tra tiếp bằng `isAlive()` hoặc `waitFor()` |
-| Đã kết thúc | Tiến trình không còn chạy; mã thoát có thể được đọc | `waitFor()`, `exitValue()`, `onExit()` |
+| Launched | `start()` succeeded and the OS created the process | `ProcessBuilder.start()` |
+| Running | Process has not terminated | `isAlive()` returns `true` |
+| Termination requested | Application called `destroy()` or `destroyForcibly()` | Check further with `isAlive()` or `waitFor()` |
+| Terminated | Process is no longer running; exit code can be read | `waitFor()`, `exitValue()`, `onExit()` |
 
-`Process` là handle để điều khiển và quan sát tiến trình. Đóng một stream của `Process` không đồng nghĩa với việc chấm dứt tiến trình; ngược lại, tiến trình kết thúc cũng không thay thế trách nhiệm đóng các stream mà ứng dụng đang giữ.
+`Process` is the handle for controlling and observing the process. Closing a `Process` stream is not synonymous with terminating the process; conversely, the process terminating does not replace the responsibility of closing streams held by the application.
 
-### 1.1. Mã thoát chỉ có sau khi kết thúc
+### 1.1. Exit Code Exists Only After Termination
 
-`exitValue()` trả mã thoát của tiến trình. Nếu tiến trình vẫn đang chạy, phương thức ném `IllegalThreadStateException`.
+`exitValue()` returns the process's exit code. If the process is still running, the method throws `IllegalThreadStateException`.
 
 ~~~java
 if (!process.isAlive()) {
@@ -41,11 +41,11 @@ if (!process.isAlive()) {
 }
 ~~~
 
-Mã `0` thường được quy ước là thành công và mã khác `0` là trạng thái khác hoặc lỗi, nhưng ý nghĩa chính xác phụ thuộc vào chương trình con. Không nên gán ý nghĩa nghiệp vụ chung cho mọi mã thoát nếu lệnh con có quy ước riêng.
+Code `0` is conventionally success and non-zero codes indicate another state or error, though the exact meaning depends on the child program. Do not assign a universal business meaning to every exit code when a child command has its own convention.
 
-## 2. Đặt giới hạn thời gian với waitFor
+## 2. Setting Time Limits with waitFor
 
-`Process.waitFor()` không tham số chặn luồng gọi cho đến khi tiến trình kết thúc. Overload có timeout cho phép giới hạn thời gian chờ:
+The parameterless `Process.waitFor()` blocks the calling thread until the process terminates. The timeout overload allows bounding the wait time:
 
 ~~~java
 boolean finished = process.waitFor(5, TimeUnit.SECONDS);
@@ -56,18 +56,18 @@ if (finished) {
 }
 ~~~
 
-Kết quả:
+Result:
 
-- `true`: tiến trình đã kết thúc trước khi thời hạn chờ hết.
-- `false`: thời hạn chờ hết mà tiến trình vẫn chưa kết thúc.
+- `true`: the process terminated before the wait deadline elapsed.
+- `false`: the wait deadline elapsed while the process had still not terminated.
 
-**Khi trả về `false`, tiến trình vẫn đang chạy.** `waitFor(timeout, unit)` chỉ dừng việc chờ của luồng gọi; nó không gọi `destroy()` và không gửi tín hiệu chấm dứt tới hệ điều hành.
+**When `false` is returned, the process is still running.** `waitFor(timeout, unit)` only stops the calling thread's wait; it does not call `destroy()` and does not send a termination signal to the operating system.
 
-### 2.1. Timeout cho một thao tác và deadline cho toàn bộ công việc
+### 2.1. Per-Operation Timeout vs. Overall Work Deadline
 
-Nếu một quy trình có nhiều bước, đặt timeout đầy đủ cho từng bước có thể khiến tổng thời gian vượt xa giới hạn mong muốn. Ví dụ, ba bước mỗi bước chờ tối đa 10 giây có thể tiêu tốn gần 30 giây.
+If a workflow has multiple steps, setting a full timeout on each step can push total duration far beyond the desired limit. For example, three steps each waiting up to 10 seconds can consume nearly 30 seconds.
 
-Để giữ một ngân sách thời gian chung, có thể tính deadline bằng `System.nanoTime()` và truyền thời gian còn lại cho từng thao tác:
+To maintain a shared time budget, you can compute a deadline with `System.nanoTime()` and pass the remaining time to each operation:
 
 ~~~java
 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
@@ -75,25 +75,25 @@ long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
 long remaining = deadline - System.nanoTime();
 if (remaining > 0) {
     boolean finished = process.waitFor(remaining, TimeUnit.NANOSECONDS);
-    // Xử lý finished theo chính sách của ứng dụng.
+    // Handle finished according to application policy.
 }
 ~~~
 
-`System.nanoTime()` phù hợp để đo khoảng thời gian vì không phụ thuộc đồng hồ ngày giờ của hệ thống. Khi có nhiều bước chờ, hãy tính lại thời gian còn lại thay vì đặt lại toàn bộ timeout ở mỗi bước.
+`System.nanoTime()` is suitable for measuring elapsed intervals because it does not depend on the system's wall-clock time. When there are multiple wait steps, recompute remaining time rather than resetting the full timeout at every step.
 
-### 2.2. Chọn đơn vị thời gian rõ ràng
+### 2.2. Choosing Explicit Time Units
 
-`TimeUnit` giúp biểu đạt ý định mà không phải tự đổi mili giây hoặc nano giây:
+`TimeUnit` expresses intent without manually converting milliseconds or nanoseconds:
 
-- `TimeUnit.MILLISECONDS` cho timeout ngắn ở mức mili giây.
-- `TimeUnit.SECONDS` hoặc `MINUTES` cho giới hạn dễ đọc.
-- `TimeUnit.NANOSECONDS` khi dùng deadline được tính bằng `System.nanoTime()`.
+- `TimeUnit.MILLISECONDS` for short millisecond-level timeouts.
+- `TimeUnit.SECONDS` or `MINUTES` for readable limits.
+- `TimeUnit.NANOSECONDS` when using a deadline computed via `System.nanoTime()`.
 
-Tránh nhân/chia số nguyên tùy tiện khi đổi đơn vị vì phép tính có thể tràn hoặc mất độ chính xác.
+Avoid arbitrary integer multiplication/division when converting units, as arithmetic can overflow or lose precision.
 
-## 3. Theo dõi bất đồng bộ với Process.onExit
+## 3. Asynchronous Tracking with Process.onExit
 
-Java 9 bổ sung `Process.onExit()`, trả về `CompletableFuture<Process>`. Future hoàn tất khi tiến trình kết thúc và cung cấp đối tượng `Process` tương ứng.
+Java 9 added `Process.onExit()`, which returns a `CompletableFuture<Process>`. The future completes when the process terminates and supplies the corresponding `Process` object.
 
 ~~~java
 CompletableFuture<Process> exited = process.onExit();
@@ -103,11 +103,11 @@ exited.thenAccept(finished ->
 );
 ~~~
 
-Việc gọi `onExit()` không bắt buộc luồng hiện tại phải chờ tại chỗ. Ứng dụng có thể đăng ký callback để cập nhật trạng thái, giải phóng slot chạy hoặc lên lịch bước tiếp theo khi tiến trình hoàn tất.
+Calling `onExit()` does not force the current thread to wait in place. The application can register callbacks to update status, release execution slots, or schedule the next step when the process finishes.
 
-### 3.1. Chuyển future thành mã thoát
+### 3.1. Converting the Future to an Exit Code
 
-`thenApply()` biến kết quả `Process` thành mã thoát:
+`thenApply()` transforms the `Process` result into an exit code:
 
 ~~~java
 CompletableFuture<Integer> exitCode = process.onExit()
@@ -116,31 +116,31 @@ CompletableFuture<Integer> exitCode = process.onExit()
 exitCode.thenAccept(code -> recordExitCode(code));
 ~~~
 
-Vì stage được thực thi sau khi `onExit()` hoàn tất, `exitValue()` được gọi khi tiến trình đã kết thúc.
+Because the stage runs after `onExit()` completes, `exitValue()` is called once the process has already terminated.
 
-### 3.2. Nối các bước xử lý
+### 3.2. Chaining Processing Steps
 
-Các phương thức của `CompletableFuture` cho phép tạo pipeline xử lý kết quả:
+`CompletableFuture` methods enable building a result processing pipeline:
 
-| Phương thức | Vai trò |
+| Method | Role |
 | --- | --- |
-| `thenApply()` | Chuyển đổi giá trị kết quả |
-| `thenAccept()` | Thực hiện hành động với kết quả |
-| `thenRun()` | Thực hiện hành động không cần giá trị kết quả |
-| `thenCompose()` | Nối một thao tác bất đồng bộ khác trả về future |
-| `whenComplete()` | Quan sát kết quả hoặc lỗi khi hoàn tất |
-| `handle()` | Xử lý cả kết quả thành công lẫn lỗi |
-| `exceptionally()` | Phục hồi hoặc ánh xạ lỗi thành kết quả khác |
+| `thenApply()` | Transforms the result value |
+| `thenAccept()` | Performs an action with the result |
+| `thenRun()` | Performs an action without needing the result value |
+| `thenCompose()` | Chains another asynchronous operation returning a future |
+| `whenComplete()` | Observes the result or error upon completion |
+| `handle()` | Handles both successful results and errors |
+| `exceptionally()` | Recovers from or maps an error to another result |
 
-Nếu callback tốn thời gian hoặc thực hiện I/O blocking, cân nhắc dùng biến thể `thenAcceptAsync()`/`thenApplyAsync()` với executor phù hợp. Callback không có hậu tố `Async` có thể chạy trên thread hoàn tất stage hoặc thread đăng ký callback nếu future đã hoàn tất.
+If a callback is time-consuming or performs blocking I/O, consider using `thenAcceptAsync()`/`thenApplyAsync()` variants with an appropriate executor. Callbacks without the `Async` suffix may run on the thread completing the stage or the registering thread if the future has already completed.
 
-## 4. Timeout của CompletableFuture không dừng tiến trình
+## 4. CompletableFuture Timeouts Do Not Stop the Process
 
-Java 9 bổ sung `CompletableFuture.orTimeout(timeout, unit)` và `completeOnTimeout(value, timeout, unit)`. Đây là các API hữu ích để giới hạn thời gian chờ kết quả future, nhưng chúng **không gửi lệnh dừng tới tiến trình hệ điều hành**.
+Java 9 added `CompletableFuture.orTimeout(timeout, unit)` and `completeOnTimeout(value, timeout, unit)`. These are useful APIs for bounding how long to wait for a future's result, yet they **do not send a stop command to the operating system process**.
 
 ### 4.1. orTimeout
 
-`orTimeout()` làm future được gọi hoàn tất exceptional bằng `TimeoutException` nếu future chưa hoàn tất trong thời hạn. Phương thức trả về chính future đó.
+`orTimeout()` completes the invoked future exceptionally with `TimeoutException` if the future does not complete within the time limit. The method returns that same future.
 
 ~~~java
 CompletableFuture<Process> observation = process.onExit()
@@ -156,31 +156,31 @@ observation.whenComplete((exited, error) -> {
 });
 ~~~
 
-Ở đây, `thenApply(exited -> exited)` tạo một future phụ thuộc riêng trước khi áp dụng `orTimeout()`. Future gốc từ `process.onExit()` vẫn có thể hoàn tất sau đó. Nếu gọi `orTimeout()` trực tiếp trên future gốc, chính future đó sẽ bị hoàn tất exceptional khi timeout.
+Here, `thenApply(exited -> exited)` creates a separate dependent future before applying `orTimeout()`. The original future from `process.onExit()` can still complete later. If `orTimeout()` is called directly on the original future, that original future itself will be completed exceptionally on timeout.
 
 ### 4.2. completeOnTimeout
 
-`completeOnTimeout(value, timeout, unit)` hoàn tất future bình thường bằng giá trị dự phòng nếu thời hạn hết trước khi có kết quả. Nó cũng không dừng tiến trình.
+`completeOnTimeout(value, timeout, unit)` completes the future normally with a fallback value if the deadline elapses before a result arrives. It likewise does not stop the process.
 
-Giá trị dự phòng cần được thiết kế rõ ràng để không nhầm với kết quả thật. Ví dụ, nếu dùng `null`, caller phải phân biệt được `null` do timeout với một kết quả nghiệp vụ hợp lệ.
+The fallback value must be clearly designed so it is not confused with a real result. For example, if `null` is used, callers must distinguish `null` from a timeout from a valid business outcome.
 
-### 4.3. Phân biệt ba loại thời hạn
+### 4.3. Distinguishing Three Types of Deadlines
 
-| Cơ chế | Điều gì hết hạn? | Tiến trình có tự dừng không? |
+| Mechanism | What Expires? | Does the Process Stop Automatically? |
 | --- | --- | --- |
-| `process.waitFor(timeout, unit)` | Thời gian luồng hiện tại chờ | Không |
-| `future.get(timeout, unit)` | Thời gian caller chờ future | Không |
-| `future.orTimeout(timeout, unit)` | Thời gian future được phép chờ trước khi hoàn tất exceptional | Không |
+| `process.waitFor(timeout, unit)` | Time the current thread waits | No |
+| `future.get(timeout, unit)` | Time the caller waits on the future | No |
+| `future.orTimeout(timeout, unit)` | Time the future is allowed to wait before completing exceptionally | No |
 
-Muốn dừng process khi hết deadline, ứng dụng phải chủ động gọi `destroy()` hoặc `destroyForcibly()` theo chính sách đã chọn, rồi xác nhận process kết thúc.
+To stop the process when the deadline expires, the application must proactively call `destroy()` or `destroyForcibly()` according to the chosen policy, then confirm the process terminated.
 
-## 5. Quy trình dừng nhẹ và dừng cưỡng bức
+## 5. Graceful Stop and Forcible Stop Workflow
 
-Một chính sách phổ biến gồm ba giai đoạn:
+A common policy consists of three phases:
 
-1. Chờ công việc hoàn tất trong deadline.
-2. Khi hết hạn, gọi `destroy()` để yêu cầu tiến trình dừng và dành một khoảng grace period để nó kết thúc.
-3. Nếu vẫn chạy, gọi `destroyForcibly()` rồi tiếp tục chờ xác nhận kết thúc trong một giới hạn thời gian.
+1. Wait for work to finish within the deadline.
+2. Upon expiration, call `destroy()` to request the process to stop and grant a grace period for it to exit.
+3. If still running, call `destroyForcibly()` and continue waiting within a time bound to confirm termination.
 
 ~~~java
 if (!process.waitFor(5, TimeUnit.SECONDS)) {
@@ -198,17 +198,17 @@ if (!process.waitFor(5, TimeUnit.SECONDS)) {
 Process exited = process.onExit().join();
 ~~~
 
-`destroy()` yêu cầu tiến trình kết thúc. Cách hệ điều hành thực hiện việc này có thể khác nhau; không giả định nó luôn là một shutdown nhẹ có thể chạy cleanup hook, hoặc luôn kết thúc ngay.
+`destroy()` requests process termination. How the operating system executes this can vary; do not assume it is always a gentle shutdown capable of running cleanup hooks, or that it always exits immediately.
 
-`destroyForcibly()` yêu cầu chấm dứt cưỡng bức. Ngay cả khi API trả về thành công, tiến trình có thể cần thêm thời gian mới thực sự kết thúc. Vì vậy, vẫn cần kiểm tra bằng `waitFor()` hoặc `onExit()`.
+`destroyForcibly()` requests forcible termination. Even when the API returns successfully, the process may need additional time before actually exiting. Therefore, still verify with `waitFor()` or `onExit()`.
 
-### 5.1. Exit code sau khi bị dừng
+### 5.1. Exit Code After Being Stopped
 
-Mã thoát của tiến trình bị dừng phụ thuộc nền tảng và cách chương trình bị chấm dứt. Không dùng một con số cố định làm điều kiện portable cho mọi hệ điều hành. Nếu ứng dụng cần phân biệt timeout với lỗi nghiệp vụ, hãy lưu trạng thái timeout riêng bên cạnh mã thoát.
+The exit code of a stopped process depends on the platform and how the program was terminated. Do not use a fixed number as a portable condition across all operating systems. If the application needs to distinguish timeouts from business errors, store timeout state separately alongside the exit code.
 
-### 5.2. Cleanup trong finally
+### 5.2. Cleanup in finally
 
-Nếu lỗi xảy ra sau khi process đã được khởi chạy, ứng dụng vẫn cần quyết định cách cleanup. Một khối `finally` có thể kiểm tra `isAlive()`, yêu cầu dừng và chờ có giới hạn:
+If an error occurs after the process has already launched, the application still needs to decide how to clean up. A `finally` block can check `isAlive()`, request termination, and wait with a bound:
 
 ~~~java
 try {
@@ -223,23 +223,23 @@ try {
 }
 ~~~
 
-Trong hệ thống thực tế, hãy cân nhắc cách báo lỗi cleanup mà không làm mất exception gốc từ công việc chính. Có thể ghi nhận lỗi dừng như suppressed exception hoặc kết hợp chúng trong kết quả vận hành.
+In production systems, consider how to report cleanup errors without masking the original exception from the main work. Stop failures can be recorded as suppressed exceptions or combined in the operational result.
 
-## 6. Tiến trình con cháu và ProcessHandle
+## 6. Descendant Processes and ProcessHandle
 
-Một process có thể tạo thêm process khác. Dừng process cha không phải lúc nào cũng bảo đảm mọi tiến trình con cháu đều dừng theo.
+A process can spawn additional processes. Stopping the parent process does not always guarantee all descendant processes stop as well.
 
-Java 9 cung cấp `ProcessHandle` để quan sát và điều khiển tiến trình theo PID:
+Java 9 provides `ProcessHandle` to observe and control processes by PID:
 
-- `process.toHandle()` lấy handle tương ứng với `Process`.
-- `handle.pid()` trả PID.
-- `handle.isAlive()` kiểm tra trạng thái.
-- `handle.children()` liệt kê các tiến trình con trực tiếp.
-- `handle.descendants()` trả stream các tiến trình con và hậu duệ.
-- `handle.destroy()` và `handle.destroyForcibly()` yêu cầu dừng tiến trình.
-- `handle.onExit()` trả `CompletableFuture<ProcessHandle>` khi tiến trình kết thúc.
+- `process.toHandle()` gets the handle corresponding to `Process`.
+- `handle.pid()` returns the PID.
+- `handle.isAlive()` checks status.
+- `handle.children()` lists direct child processes.
+- `handle.descendants()` returns a stream of child and descendant processes.
+- `handle.destroy()` and `handle.destroyForcibly()` request process termination.
+- `handle.onExit()` returns a `CompletableFuture<ProcessHandle>` when the process terminates.
 
-Ví dụ lấy danh sách hậu duệ hiện được quan sát rồi yêu cầu dừng:
+Example of capturing currently observed descendants and requesting termination:
 
 ~~~java
 List<ProcessHandle> descendants = process.toHandle()
@@ -255,40 +255,40 @@ for (ProcessHandle descendant : descendants) {
 process.destroy();
 ~~~
 
-`descendants()` cung cấp một góc nhìn tại thời điểm truy vấn, không phải khóa đồng bộ toàn bộ process tree. Tiến trình có thể tạo thêm con sau khi snapshot được lấy hoặc kết thúc trong lúc ứng dụng đang duyệt danh sách. Nếu cần dừng cây tiến trình đáng tin cậy, cần phối hợp với cơ chế quản lý process group, job object, container hoặc API đặc thù nền tảng.
+`descendants()` provides a point-in-time view, not a synchronized lock over the entire process tree. Processes may spawn more children after the snapshot is taken or exit while the application is iterating the list. If reliable process-tree termination is required, coordinate with process groups, job objects, containers, or platform-specific APIs.
 
-Không coi PID là định danh bền vững: hệ điều hành có thể tái sử dụng PID sau khi tiến trình kết thúc. Giữ `ProcessHandle` trong phạm vi vòng đời cần quản lý và kiểm tra `isAlive()` trước khi thao tác.
+Do not treat a PID as a durable identifier: the operating system can reuse a PID after a process exits. Keep `ProcessHandle` within the lifecycle scope being managed and check `isAlive()` before operating on it.
 
-## 7. Quản lý stdin, stdout và stderr
+## 7. Managing stdin, stdout, and stderr
 
-Quản lý stream là một phần của vòng đời tiến trình. Theo mặc định, `ProcessBuilder` có thể tạo pipe để kết nối stdin, stdout và stderr của tiến trình con với ứng dụng Java.
+Stream management is part of the process lifecycle. By default, `ProcessBuilder` can create pipes connecting the child process's stdin, stdout, and stderr to the Java application.
 
-### 7.1. Pipe đầy có thể làm process không kết thúc
+### 7.1. Full Pipes Can Prevent a Process from Terminating
 
-Nếu tiến trình con ghi nhiều dữ liệu vào stdout hoặc stderr mà ứng dụng cha không đọc, pipe có thể đầy. Khi đó, tiến trình con bị block trong thao tác ghi và không thể đi đến điểm kết thúc. `waitFor()` hoặc `onExit()` vì vậy có thể chờ rất lâu dù logic của chương trình con đã gần hoàn tất.
+If the child process writes substantial data to stdout or stderr while the parent application does not read, the pipe can fill up. Then the child process blocks in the write operation and cannot reach its exit point. `waitFor()` or `onExit()` can therefore wait for a very long time even though the child program's logic is nearly finished.
 
-Các lựa chọn:
+Options:
 
-- Đọc stdout và stderr đồng thời trong khi tiến trình chạy.
-- Dùng `redirectErrorStream(true)` để gộp stderr vào stdout rồi đọc một pipe.
-- Redirect output/error ra file nếu cần lưu log.
-- Dùng `ProcessBuilder.Redirect.INHERIT` nếu muốn output đi thẳng tới console hoặc nơi kế thừa phù hợp.
+- Read stdout and stderr concurrently while the process is running.
+- Use `redirectErrorStream(true)` to merge stderr into stdout and read one pipe.
+- Redirect output/error to files if logs need to be saved.
+- Use `ProcessBuilder.Redirect.INHERIT` if output should go directly to the console or an appropriate inherited destination.
 
-Không nên đọc hết stdout rồi mới đọc stderr nếu cả hai pipe có thể cùng đầy. Hãy drain đồng thời hoặc redirect để tránh deadlock.
+Do not read all of stdout before reading stderr if both pipes can fill up simultaneously. Drain concurrently or redirect to avoid deadlocks.
 
-### 7.2. Đóng stdin khi không gửi dữ liệu
+### 7.2. Closing stdin When Sending No Data
 
-Nếu tiến trình con chờ input nhưng ứng dụng cha không định gửi dữ liệu, đóng `process.getOutputStream()` để gửi EOF. Nếu không, chương trình con có thể tiếp tục chờ dữ liệu và không bao giờ kết thúc.
+If the child process waits for input while the parent application intends to send no data, close `process.getOutputStream()` to send EOF. Otherwise, the child program may keep waiting for data and never exit.
 
-### 7.3. Đóng stream phía cha
+### 7.3. Closing Streams on the Parent Side
 
-Dùng try-with-resources cho reader/writer mà ứng dụng mở. Khi process đã kết thúc, đọc output đến EOF nếu cần thu thập đầy đủ kết quả rồi đóng stream. Đóng stream không thay thế việc dừng process; dừng process cũng không thay thế việc đóng stream.
+Use `try-with-resources` for readers/writers opened by the application. Once the process has exited, read output until EOF if full results need to be collected, then close streams. Closing streams does not replace stopping the process; stopping the process also does not replace closing streams.
 
-## 8. Xử lý interruption
+## 8. Handling Interruption
 
-`waitFor()` và `waitFor(timeout, unit)` có thể ném `InterruptedException`. Đây là tín hiệu cho biết luồng quản lý bị yêu cầu dừng chờ.
+`waitFor()` and `waitFor(timeout, unit)` can throw `InterruptedException`. This signals that the managing thread has been requested to stop waiting.
 
-Nếu ứng dụng không thể tiếp tục chờ, hãy khôi phục interrupt flag trước khi truyền lỗi lên hoặc thực hiện cleanup:
+If the application cannot continue waiting, restore the interrupt flag before propagating the error or performing cleanup:
 
 ~~~java
 try {
@@ -300,15 +300,15 @@ try {
 }
 ~~~
 
-Đoạn mã minh họa chính sách dừng process khi luồng quản lý bị interrupt. Tùy ứng dụng, có thể cần chờ grace period hoặc dừng cưỡng bức trước khi khôi phục interrupt flag. Không nuốt `InterruptedException` rồi tiếp tục chờ như thể không có yêu cầu dừng.
+The snippet illustrates a policy of stopping the process when the managing thread is interrupted. Depending on the application, you may need to wait for a grace period or force termination before restoring the interrupt flag. Do not swallow `InterruptedException` and keep waiting as if no stop request occurred.
 
-Với `CompletableFuture.join()`, lỗi của stage được bọc trong `CompletionException`; nếu dùng `get()`, caller cần xử lý `InterruptedException` và `ExecutionException` riêng.
+With `CompletableFuture.join()`, stage errors are wrapped in `CompletionException`; if using `get()`, callers must handle `InterruptedException` and `ExecutionException` separately.
 
-## 9. Ví dụ hoàn chỉnh chạy trên Java 9
+## 9. Complete Runnable Example on Java 9
 
-Ví dụ này chạy chính class Java hiện tại ở chế độ child. Child in thông báo sẵn sàng rồi ngủ 10 giây. Parent chỉ chờ 300 mili giây; khi deadline hết, parent yêu cầu dừng nhẹ, có fallback dừng cưỡng bức, sau đó dùng `Process.onExit()` và `CompletableFuture` để lấy mã thoát.
+This example runs the current Java class in child mode. The child prints a ready message and sleeps for 10 seconds. The parent waits only 300 milliseconds; when the deadline expires, the parent requests a gentle stop with a forcible stop fallback, then uses `Process.onExit()` and `CompletableFuture` to retrieve the exit code.
 
-**Tệp:** `ProcessDeadlineDemo.java`
+**File:** `ProcessDeadlineDemo.java`
 
 ~~~java
 import java.io.BufferedReader;
@@ -385,14 +385,14 @@ public class ProcessDeadlineDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 ProcessDeadlineDemo.java
 java ProcessDeadlineDemo
 ~~~
 
-Output trên runtime dùng để kiểm thử ví dụ:
+Output on the runtime used to test the example:
 
 ~~~text
 child says: child ready
@@ -401,48 +401,48 @@ exit code category: non-zero
 child alive: false
 ~~~
 
-Tiến trình bị dừng trước khi hoàn thành `Thread.sleep(10_000L)`, nên mã thoát được phân loại là khác `0` trên runtime kiểm thử. Mã thoát số cụ thể và hành vi của `destroy()` có thể khác giữa các nền tảng; chương trình chỉ in nhóm mã thoát để tránh phụ thuộc vào một con số.
+The process was stopped before completing `Thread.sleep(10_000L)`, so the exit code is categorized as non-zero on the test runtime. The exact numeric exit code and `destroy()` behavior can differ across platforms; the program only prints the exit code category to avoid depending on a single number.
 
-Nhánh `grace period expired; forcing stop` là fallback nếu process chưa kết thúc sau một giây. Nó không xuất hiện trong lần chạy kiểm thử này vì process kết thúc sau yêu cầu `destroy()`.
+The `grace period expired; forcing stop` branch is a fallback if the process has not exited after one second. It did not appear in this test run because the process exited after the `destroy()` request.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 | --- | --- | --- |
-| Hết timeout nhưng process vẫn chạy | Timeout chỉ giới hạn việc chờ | Gọi `destroy()` hoặc chính sách dừng khác rồi xác nhận kết thúc |
-| Gọi `exitValue()` khi process còn sống | Mã thoát chưa sẵn sàng | Chờ `waitFor()` hoặc `onExit()` hoàn tất |
-| Nghĩ `orTimeout()` tự kill process | Future timeout không điều khiển process OS | Dùng timeout để phát hiện quá hạn, sau đó gọi API dừng process |
-| Dùng `orTimeout()` trực tiếp trên future gốc rồi mong nó hoàn tất sau | Future gốc đã bị hoàn tất exceptional | Dùng future phụ thuộc riêng nếu cần deadline view và vẫn giữ future kết thúc thật |
-| Chỉ gọi `destroy()` rồi giả định process đã dừng | Yêu cầu dừng không đồng nghĩa đã kết thúc | Chờ grace period, kiểm tra và dùng `destroyForcibly()` khi cần |
-| Không kiểm tra tiến trình con cháu | Process cha có thể tạo process khác còn sống | Dùng `ProcessHandle.descendants()` và cơ chế process group phù hợp |
-| Không đọc stdout/stderr | Pipe đầy khiến child block khi ghi | Drain đồng thời hoặc redirect output/error |
-| Để stdin mở dù child chờ EOF | Child tiếp tục chờ input | Đóng `process.getOutputStream()` khi không gửi dữ liệu |
-| Hủy CompletableFuture để dừng process | Future và process là hai đối tượng riêng | Gọi `destroy()`/`destroyForcibly()` trên Process hoặc ProcessHandle |
-| Nuốt `InterruptedException` | Mất tín hiệu dừng từ luồng quản lý | Cleanup theo chính sách và khôi phục interrupt flag |
+| Timeout expired yet the process keeps running | Timeout only bounds waiting | Call `destroy()` or another stop policy, then confirm termination |
+| Calling `exitValue()` while the process is still alive | Exit code is not yet ready | Wait for `waitFor()` or `onExit()` to complete |
+| Thinking `orTimeout()` automatically kills the process | Future timeout does not control the OS process | Use timeout to detect expiration, then call process stop APIs |
+| Calling `orTimeout()` directly on the original future and expecting it to complete later | The original future has been completed exceptionally | Use a separate dependent future if you need a deadline view while keeping the real exit future |
+| Only calling `destroy()` and assuming the process has stopped | A stop request does not mean already terminated | Wait a grace period, check, and use `destroyForcibly()` when needed |
+| Not checking descendant processes | Parent process may spawn other still-living processes | Use `ProcessHandle.descendants()` and an appropriate process-group mechanism |
+| Not reading stdout/stderr | Full pipes cause child to block on write | Drain concurrently or redirect output/error |
+| Leaving stdin open when the child expects EOF | Child keeps waiting for input | Close `process.getOutputStream()` when sending no data |
+| Cancelling `CompletableFuture` to stop the process | Future and process are two separate objects | Call `destroy()`/`destroyForcibly()` on `Process` or `ProcessHandle` |
+| Swallowing `InterruptedException` | Loses stop signal from the managing thread | Clean up per policy and restore the interrupt flag |
 
-## 11. Quy tắc thực hành
+## 11. Practice Rules
 
-1. Đặt deadline rõ ràng cho tiến trình và cho toàn bộ quy trình quản lý nó.
-2. Dùng `waitFor(timeout, unit)` khi luồng hiện tại có thể chờ trong một khoảng giới hạn.
-3. Dùng `Process.onExit()` khi cần nhận thông báo kết thúc bất đồng bộ và nối các bước bằng `CompletableFuture`.
-4. Phân biệt timeout của thao tác chờ với việc process thực sự bị dừng.
-5. Khi hết hạn, thực hiện chính sách dừng nhẹ, grace period, rồi dừng cưỡng bức nếu cần.
-6. Xác nhận kết thúc bằng `waitFor()`, `isAlive()` hoặc `onExit()`; không suy luận từ việc đã gọi `destroy()`.
-7. Giữ future gốc từ `onExit()` nếu cần quan sát kết thúc thật; áp dụng timeout trên stage phụ thuộc riêng khi cần timeout cho một góc nhìn.
-8. Drain hoặc redirect stdout/stderr và đóng stdin khi child không cần input.
-9. Quản lý process descendants nếu ứng dụng tạo process tree; hiểu giới hạn snapshot và race condition.
-10. Xử lý interruption và cleanup trong mọi đường thoát sau khi process đã khởi chạy.
+1. Set explicit deadlines for the process and for the overall workflow managing it.
+2. Use `waitFor(timeout, unit)` when the current thread can wait for a bounded duration.
+3. Use `Process.onExit()` when you need asynchronous exit notifications and want to compose steps with `CompletableFuture`.
+4. Distinguish a wait operation timeout from the process actually being stopped.
+5. Upon expiration, carry out a gentle stop policy, grace period, and forcible stop if needed.
+6. Confirm termination with `waitFor()`, `isAlive()`, or `onExit()`; do not infer it merely from having called `destroy()`.
+7. Retain the original future from `onExit()` if you need to observe true termination; apply timeouts on a separate dependent stage when a timeout is needed for one view.
+8. Drain or redirect stdout/stderr and close stdin when the child needs no input.
+9. Manage process descendants if the application creates a process tree; understand snapshot limits and race conditions.
+10. Handle interruption and cleanup on every exit path after the process has launched.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-- `waitFor(5, SECONDS)` trả `false` nghĩa là gì? Hết thời gian chờ nhưng tiến trình vẫn chưa kết thúc.
-- Khi `waitFor(timeout)` trả `false`, process có tự dừng không? Không.
-- `Process.onExit()` trả kiểu gì? `CompletableFuture<Process>`.
-- `orTimeout()` có gửi tín hiệu dừng tới process không? Không; nó chỉ hoàn tất future exceptional khi timeout.
-- Vì sao nên dùng `destroy()` trước `destroyForcibly()`? Để cho tiến trình một khoảng thời gian kết thúc theo chính sách dừng nhẹ trước khi cưỡng bức.
-- Vì sao cần xác nhận sau `destroyForcibly()`? Vì yêu cầu dừng không đồng nghĩa process đã kết thúc ngay lập tức.
-- Vì sao `onExit()` có thể chờ mãi nếu stdout không được đọc? Pipe có thể đầy làm tiến trình con bị block khi ghi.
-- `ProcessHandle.descendants()` có phải snapshot bất biến của toàn bộ process tree không? Không; process tree có thể thay đổi đồng thời khi truy vấn.
-- Khi luồng quản lý bị interrupt trong `waitFor()`, cần làm gì? Cleanup theo chính sách và khôi phục interrupt flag nếu truyền lỗi lên.
+- What does `waitFor(5, SECONDS)` returning `false` mean? The wait time expired, yet the process still has not terminated.
+- When `waitFor(timeout)` returns `false`, does the process stop automatically? No.
+- What type does `Process.onExit()` return? `CompletableFuture<Process>`.
+- Does `orTimeout()` send a stop signal to the process? No; it only completes the future exceptionally on timeout.
+- Why should `destroy()` be used before `destroyForcibly()`? To give the process a window to terminate under a gentle stop policy before forcing termination.
+- Why is confirmation needed after `destroyForcibly()`? Because a stop request does not mean the process has terminated immediately.
+- Why can `onExit()` wait forever if stdout is not read? Pipes can fill up, causing the child process to block while writing.
+- Is `ProcessHandle.descendants()` an immutable snapshot of the entire process tree? No; the process tree can change concurrently during querying.
+- When the managing thread is interrupted in `waitFor()`, what should be done? Clean up according to policy and restore the interrupt flag if propagating the error upward.
 
-Điểm cốt lõi: **deadline xác định thời gian chờ; destroy xác định yêu cầu dừng; onExit/waitFor xác nhận tiến trình đã kết thúc.** Quản lý cả ba phần cùng với stream và process descendants để tránh tiến trình con bị treo hoặc sống ngoài vòng đời mà ứng dụng dự kiến.
+Key takeaway: **a deadline defines how long to wait; destroy defines the stop request; onExit/waitFor confirms the process has terminated.** Manage all three together with streams and process descendants to prevent child processes from hanging or outliving the lifecycle expected by the application.

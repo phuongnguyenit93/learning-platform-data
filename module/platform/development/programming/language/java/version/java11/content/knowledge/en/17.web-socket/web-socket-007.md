@@ -1,60 +1,60 @@
-# Ping, pong và theo dõi kết nối WebSocket (Java 11)
+# Ping, Pong, and Monitoring WebSocket Connections (Java 11)
 
-Trong một ứng dụng dùng WebSocket, việc tạo kết nối thành công chưa bảo đảm kết nối đó còn hoạt động mãi. Máy chủ có thể khởi động lại, mạng di động có thể đổi tuyến, bộ định tuyến/NAT có thể loại một kết nối nhàn rỗi, hoặc đường truyền có thể bị đứt mà client chưa nhận được sự kiện đóng. Để **kiểm tra đầu bên kia còn phản hồi**, giao thức WebSocket cung cấp hai **control frame**: **Ping** và **Pong**.
+In an application using WebSocket, successfully establishing a connection does not guarantee it will stay alive forever. A server can restart, a mobile network can change routes, a router/NAT can drop an idle connection, or the link can break without the client receiving a close event. To **check whether the peer is still responsive**, the WebSocket protocol provides two **control frames**: **Ping** and **Pong**.
 
-Từ **Java 11**, `java.net.http.WebSocket` là API client WebSocket chuẩn trong Java SE, có:
+Since **Java 11**, `java.net.http.WebSocket` is the standard WebSocket client API in Java SE, offering:
 
 ```java
 CompletableFuture<WebSocket> sendPing(ByteBuffer message);
 CompletableFuture<WebSocket> sendPong(ByteBuffer message);
 ```
 
-và listener:
+and on the listener:
 
 ```java
 CompletionStage<?> onPing(WebSocket webSocket, ByteBuffer message);
 CompletionStage<?> onPong(WebSocket webSocket, ByteBuffer message);
 ```
 
-**Phân biệt quan trọng:** `sendPing(...).get()` chỉ chứng minh thao tác **gửi Ping** đã hoàn thành; nó **không chứng minh** đầu bên kia đã nhận và trả lời. Muốn theo dõi kết nối bằng heartbeat, cần quan sát **`onPong`**, đối chiếu payload/nonce và áp thời hạn phản hồi riêng.
+**Critical distinction:** `sendPing(...).get()` proves only that **sending the Ping** completed; it **does not prove** the peer received it and replied. To monitor connection health with a heartbeat, you must observe **`onPong`**, match the payload/nonce, and enforce a dedicated response deadline.
 
-Bài thuộc nhóm **WebSocket** của Java 11, tập trung vào kiến thức còn dùng được với các JDK đang được bảo trì. Các ví dụ dùng API có từ Java 11, chạy trên JDK hiện hành hỗ trợ biên dịch `javac --release 11`. Không cần sử dụng các API HTTP/WebSocket incubator cũ.
+This lesson belongs to the **WebSocket** topic for Java 11, focusing on knowledge still applicable to maintained JDK releases. Examples use APIs available since Java 11 and run on current JDKs supporting `javac --release 11`. Never use deprecated incubator HTTP/WebSocket APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Ping/Pong ở cấp WebSocket protocol** với heartbeat JSON/text của ứng dụng.
-2. Gọi `WebSocket.sendPing(ByteBuffer)`, hiểu kiểu trả về `CompletableFuture<WebSocket>`.
-3. Viết `WebSocket.Listener.onPing`/`onPong` và quản lý `WebSocket.request(long n)` đúng.
-4. Biết Java HTTP Client **tự phản hồi bằng Pong** khi nhận Ping; không gửi Pong thủ công lần nữa nếu không có lý do đặc biệt.
-5. Hiểu giới hạn **125 byte** cho payload Ping/Pong, giới hạn từ `position` đến `limit` và vòng đời `ByteBuffer`.
-6. Thiết kế heartbeat có nonce, thời điểm gửi, deadline, phát hiện Pong không khớp, RTT và một probe đang chờ.
-7. Phân biệt send completion, receipt of Pong, timeout, `onError`, `onClose` và trạng thái hai chiều `isInputClosed`/`isOutputClosed`.
-8. Biết cách đóng kết nối, hủy, kết nối lại với backoff và tránh false-positive khi mạng chậm.
-9. Chạy ví dụ loopback xác minh cả **Pong tự động từ Java** và **Pong do server gửi**, không cần Internet.
-10. Kiểm thử logic heartbeat bằng đồng hồ mô phỏng, không phụ thuộc thời gian thực.
+1. Distinguish **WebSocket protocol-level Ping/Pong** from application-level JSON/text heartbeats.
+2. Call `WebSocket.sendPing(ByteBuffer)` and understand its `CompletableFuture<WebSocket>` return type.
+3. Implement `WebSocket.Listener.onPing`/`onPong` and manage `WebSocket.request(long n)` properly.
+4. Know that Java HTTP Client **automatically replies with Pong** upon receiving Ping; do not manually send a second Pong without a specific reason.
+5. Understand the **125-byte** limit on Ping/Pong payloads, the `position`-to-`limit` range, and `ByteBuffer` lifetimes.
+6. Design a heartbeat with a nonce, send timestamp, deadline, mismatched Pong detection, RTT measurement, and one in-flight probe.
+7. Distinguish send completion, Pong receipt, timeout, `onError`, `onClose`, and bidirectional `isInputClosed`/`isOutputClosed` states.
+8. Know how to close, abort, reconnect with backoff, and avoid false positives on slow networks.
+9. Run a loopback example verifying both **automatic Pong from Java** and **server-sent Pong**, without Internet access.
+10. Unit-test heartbeat logic using a simulated clock, independent of wall-clock real time.
 
-## 2. Ping và Pong là control frame, không phải text message
+## 2. Ping and Pong Are Control Frames, Not Text Messages
 
-Theo **RFC 6455**, WebSocket dùng những opcode:
+Per **RFC 6455**, WebSocket uses these opcodes:
 
-| Control frame | Opcode | Ý nghĩa |
+| Control Frame | Opcode | Meaning |
 | --- | ---: | --- |
-| `Close` | `0x8` | Bắt đầu/kết thúc quá trình đóng kết nối |
-| **Ping** | **`0x9`** | Hỏi xem peer còn phản hồi; có thể mang dữ liệu nhận diện |
-| **Pong** | **`0xA`** | Trả lời Ping hoặc gửi một heartbeat một chiều không được yêu cầu |
+| `Close` | `0x8` | Initiates/completes connection closure |
+| **Ping** | **`0x9`** | Probes whether peer is responsive; may carry identifying data |
+| **Pong** | **`0xA`** | Replies to Ping or sends an unsolicited one-way heartbeat |
 
-Các control frame:
+Control frames:
 
-- **Không được phân mảnh** thành nhiều frame.
-- Có **payload tối đa 125 byte**, kể cả Ping và Pong.
-- Có thể xuất hiện xen giữa các frame của một message dữ liệu đang phân mảnh.
-- Không được nhầm với application-level message như chuỗi `"ping"` trong `sendText`.
+- **Must not be fragmented** across multiple frames.
+- Have a **maximum payload of 125 bytes**, for both Ping and Pong.
+- May appear interleaved between frames of a fragmented data message.
+- Must not be confused with application-level messages like a `"ping"` string in `sendText`.
 
-Một Ping có thể mang payload, chẳng hạn 8 byte ID hoặc nonce. Khi phản hồi Ping, **Pong tương ứng phải chứa cùng payload bytes**. Theo chuẩn, cũng có thể có **Pong không được yêu cầu (unsolicited Pong)**; không tự động coi mọi Pong nhận được là phản hồi của probe hiện tại.
+A Ping can carry a payload, such as an 8-byte ID or nonce. When replying to a Ping, **the matching Pong must echo the exact same payload bytes**. Per the standard, **unsolicited Pongs** may also arrive; never automatically assume every received Pong is the reply to the current probe.
 
-### Ví dụ thứ tự trao đổi
+### Example Exchange Sequence
 
 ```text
 Client                                 Server
@@ -62,21 +62,21 @@ Client                                 Server
    |                                      |
    | <------- Pong(nonce = 41) --------- |
    |                                      |
-   |  onPong kiểm tra nonce == 41         |
-   |  cập nhật liveness và RTT            |
+   |  onPong checks nonce == 41           |
+   |  updates liveness and RTT            |
    |                                      |
    | <-- Ping("server-check") ----------- |
    |                                      |
    | -- Pong("server-check") [auto] ----> |
 ```
 
-Đây là **sơ đồ giao thức**, không phải các lời gọi trực tiếp giữa hai đối tượng Java. `sendPing` tạo Ping phía client. Một server tuân thủ RFC sẽ gửi Pong tương ứng. Ngược lại, khi server gửi Ping tới client Java, implementation `java.net.http.WebSocket` **tự gửi Pong**, đồng thời listener có thể nhận `onPing` để quan sát sự kiện.
+This is a **protocol diagram**, not direct calls between two Java objects. `sendPing` emits a Ping from the client. An RFC-compliant server replies with the matching Pong. Conversely, when the server sends a Ping to the Java client, the `java.net.http.WebSocket` implementation **automatically sends a Pong**, while the listener can still receive `onPing` to observe the event.
 
-**Không tự dùng `sendPong` để trả lời lần hai** trong `onPing` theo mặc định. Tài liệu Java SE 11 nêu rõ WebSocket tự phản hồi Ping bằng Pong, nên việc gửi Pong thủ công cho cùng Ping là không cần thiết và có thể gây thêm traffic.
+**Do not manually call `sendPong` to reply a second time** inside `onPing` by default. Java SE 11 documentation explicitly states WebSocket automatically replies to Ping with Pong, so sending a manual Pong for the same Ping is redundant and creates extra traffic.
 
-## 3. Tạo WebSocket client trong Java 11
+## 3. Creating a WebSocket Client in Java 11
 
-API chuẩn:
+Standard API:
 
 ```java
 HttpClient client = HttpClient.newHttpClient();
@@ -89,22 +89,22 @@ WebSocket socket = client.newWebSocketBuilder()
         .join();
 ```
 
-Đây là **đoạn mã bên trong một phương thức**, cần `HttpClient`, `WebSocket`, `Duration`, `URI` và đối tượng `WebSocket.Listener listener` đã được khởi tạo. URI là tên miền minh họa, **không phải endpoint có thể kết nối thực tế**. `buildAsync` trả một `CompletableFuture<WebSocket>`; `join()` có thể ném `CompletionException` nếu handshake không thành công.
+This is a **code snippet inside a method**, requiring `HttpClient`, `WebSocket`, `Duration`, `URI`, and an initialized `WebSocket.Listener listener`. The URI uses an illustrative domain, **not a live connectable endpoint**. `buildAsync` returns a `CompletableFuture<WebSocket>`; `join()` may throw `CompletionException` if the handshake fails.
 
-Một số ý chính:
+Key points:
 
-- Dùng **`wss://`** (TLS) cho kết nối có dữ liệu thực/nhạy cảm trong production; `ws://` có thể phù hợp cho test loopback.
-- `connectTimeout` giới hạn quá trình thiết lập WebSocket, **không phải heartbeat interval** hay Pong timeout.
-- Khi handshake thành công, listener được gọi `onOpen` trước các callback nhận dữ liệu khác.
-- Có thể gửi frame với `sendText`, `sendBinary`, `sendPing`, `sendPong`, `sendClose`.
-- WebSocket có **hai phía input/output độc lập**; việc phía output đóng không phải lúc nào cũng đồng nghĩa input đã đóng.
-- `isInputClosed()` và `isOutputClosed()` cho biết trạng thái từng phía; chúng **không phải phép đo liveness tức thời**.
+- Use **`wss://`** (TLS) for connections carrying real/sensitive data in production; `ws://` can be used for loopback tests.
+- `connectTimeout` limits WebSocket establishment, **not the heartbeat interval** or Pong timeout.
+- When the handshake succeeds, the listener receives `onOpen` before any other data-receiving callbacks.
+- Frames can be sent using `sendText`, `sendBinary`, `sendPing`, `sendPong`, `sendClose`.
+- WebSocket has **two independent input/output sides**; output closing does not always mean input has closed.
+- `isInputClosed()` and `isOutputClosed()` report each side's status; they **are not an instantaneous liveness check**.
 
-Đây là WebSocket client chuẩn Java SE 11. Không nhầm với API `javax.websocket`/`jakarta.websocket` của các framework WebSocket server hoặc client khác: các thư viện đó có cách cấu hình Ping/Pong khác nhau.
+This is the standard Java SE 11 WebSocket client. Do not confuse it with `javax.websocket`/`jakarta.websocket` from server or other client frameworks: those libraries configure Ping/Pong differently.
 
-## 4. Gửi Ping: payload, Future và trạng thái pending
+## 4. Sending Ping: Payload, Future, and Pending State
 
-Đoạn mã trong một phương thức có `WebSocket socket`:
+Snippet inside a method with `WebSocket socket`:
 
 ```java
 byte[] nonce = "probe-42".getBytes(StandardCharsets.US_ASCII);
@@ -115,27 +115,27 @@ CompletableFuture<WebSocket> sendFuture =
 
 sendFuture.whenComplete((webSocket, failure) -> {
     if (failure != null) {
-        // Không gửi Ping thành công; phân loại lỗi và dừng probe.
+        // Sending Ping failed; classify error and stop probe.
     } else {
-        // Ping ĐÃ ĐƯỢC GỬI, nhưng CHƯA bảo đảm nhận Pong.
+        // Ping WAS SENT, but Pong receipt is NOT guaranteed yet.
     }
 });
 ```
 
-Cần imports `ByteBuffer`, `StandardCharsets`, `CompletableFuture`. Đây là snippet; không tự tạo kết nối, không có `main`.
+Requires importing `ByteBuffer`, `StandardCharsets`, `CompletableFuture`. This is a snippet; it creates no connection and has no `main`.
 
-### Các điều kiện quan trọng
+### Important Conditions
 
-1. **Giới hạn `message.remaining() <= 125`**. Tính từ `position` đến `limit`, không phải bằng `capacity()`. Payload hơn 125 byte sẽ khiến `CompletableFuture` hoàn tất lỗi với `IllegalArgumentException`.
-2. **Không sửa hoặc đọc `ByteBuffer` đang gửi** cho tới khi future hoàn tất. Sau khi gửi thành công, buffer không còn bytes trong phạm vi `remaining()`; tạo một buffer mới hoặc view mới nếu cần gửi lần khác.
-3. **Không có đồng thời một thao tác gửi Ping/Pong đang pending** trên cùng WebSocket. Nếu có pending Ping/Pong send operation, `sendPing`/`sendPong` có thể hoàn tất exceptional với `IllegalStateException`. Đây là **giới hạn pending send**, không phải chính sách “một probe chưa được Pong” của ứng dụng — hai việc khác nhau.
-4. Nếu I/O thất bại hoặc output đã đóng, future có thể thất bại với `IOException`.
-5. `sendPing(...)` trả `CompletableFuture<WebSocket>` của **send operation**, không phải `CompletableFuture<Pong>`. Java không tự gắn một `onPong` cụ thể vào future này để ứng dụng tính RTT.
-6. Không phát Ping sau khi ứng dụng đã bắt đầu đóng hoặc hủy kết nối; kiểm tra vòng đời qua trạng thái riêng của session và xử lý race.
+1. **Limit `message.remaining() <= 125`**. Measured from `position` to `limit`, not by `capacity()`. Payloads over 125 bytes cause the `CompletableFuture` to complete exceptionally with `IllegalArgumentException`.
+2. **Do not modify or read the outbound `ByteBuffer`** until the future completes. After a successful send, the buffer has no bytes left in `remaining()`; create a new buffer or view if sending again.
+3. **No concurrent pending Ping/Pong send operation** on the same WebSocket. If a Ping/Pong send operation is already pending, `sendPing`/`sendPong` may complete exceptionally with `IllegalStateException`. This is a **pending-send restriction**, distinct from an application's "one unacknowledged probe" policy—two different things.
+4. If I/O fails or output is closed, the future may fail with `IOException`.
+5. `sendPing(...)` returns `CompletableFuture<WebSocket>` for the **send operation**, not `CompletableFuture<Pong>`. Java does not automatically correlate a specific `onPong` onto this future for RTT calculation.
+6. Do not send Pings after the application has started closing or aborting the connection; check lifecycle via dedicated session state and handle races.
 
-### Vì sao `ByteBuffer` cần được xử lý cẩn thận?
+### Why Must `ByteBuffer` Be Handled Carefully?
 
-Giả sử:
+Suppose:
 
 ```java
 ByteBuffer payload = ByteBuffer.allocate(130);
@@ -143,20 +143,20 @@ payload.position(10);
 payload.limit(120);
 ```
 
-Đây là snippet tạo buffer: `remaining() == 110`, nên **không** vượt 125 byte mặc dù `capacity() == 130`. Ngược lại, buffer có `capacity() == 200` và `remaining() == 126` là quá dài cho một Ping.
+This snippet creates a buffer where `remaining() == 110`, so it does **not** exceed 125 bytes even though `capacity() == 130`. Conversely, a buffer with `capacity() == 200` and `remaining() == 126` is too long for a Ping.
 
-Với payload do `onPing` hoặc `onPong` cung cấp, hãy đọc bytes từ **`position` tới `limit`**, tránh gọi `array()` vì buffer có thể là read-only/direct. Dùng `duplicate()` nếu muốn đọc mà không đổi con trỏ của buffer gốc. Đặc biệt, listener phải **không truy cập buffer nhận sau khi CompletionStage callback trả về đã hoàn tất**, bởi Java WebSocket được phép thu hồi nó.
+For payloads provided to `onPing` or `onPong`, read bytes from **`position` to `limit`**, avoiding `array()` because the buffer may be read-only or direct. Use `duplicate()` if you want to read without advancing the original buffer's cursor. In particular, the listener must **never access the received buffer after the returned `CompletionStage` completes**, as Java WebSocket may reclaim it.
 
-## 5. Nhận Ping và Pong qua `WebSocket.Listener`
+## 5. Receiving Ping and Pong via `WebSocket.Listener`
 
-Java 11 có hai callback:
+Java 11 provides two callbacks:
 
 ```java
 @Override
 public CompletionStage<?> onPing(
         WebSocket socket, ByteBuffer payload) {
-    // HTTP Client tự gửi Pong tương ứng.
-    // Có thể đọc payload để thống kê, nhưng không cần sendPong().
+    // HTTP Client automatically sends matching Pong.
+    // Can read payload for metrics, no need for sendPong().
     socket.request(1);
     return CompletableFuture.completedFuture(null);
 }
@@ -164,75 +164,75 @@ public CompletionStage<?> onPing(
 @Override
 public CompletionStage<?> onPong(
         WebSocket socket, ByteBuffer payload) {
-    // Đọc nonce và đối chiếu với probe đang đợi.
+    // Read nonce and match against awaiting probe.
     socket.request(1);
     return CompletableFuture.completedFuture(null);
 }
 ```
 
-Đây là các **phương thức minh họa đặt bên trong một class `implements WebSocket.Listener`**, với imports `CompletionStage`, `CompletableFuture`, `ByteBuffer`, `WebSocket`; không phải chương trình độc lập.
+These are **illustrative methods placed inside a class implementing `WebSocket.Listener`**, with imports `CompletionStage`, `CompletableFuture`, `ByteBuffer`, `WebSocket`; not a standalone program.
 
-### Vì sao phải `request(1)`?
+### Why Is `request(1)` Required?
 
-`WebSocket` của Java 11 dùng cơ chế **receive demand**. Mỗi lời gọi `request(n)` tăng số lần Java được phép gọi các receive callbacks (`onText`, `onBinary`, `onPing`, `onPong`, `onClose`). Khi nhu cầu bằng 0, Java sẽ không gọi các receive callbacks thêm.
+Java 11's `WebSocket` uses **receive demand**. Each `request(n)` call increases the number of times Java is permitted to invoke receive callbacks (`onText`, `onBinary`, `onPing`, `onPong`, `onClose`). When demand reaches 0, Java stops invoking receive callbacks.
 
-- `request(1)` cho phép **một lời gọi callback nhận tiếp theo**, **không** phải một byte hoặc một Ping.
-- `onOpen` và `onError` **không** tính vào số lần nhận.
-- Listener mặc định của Java 11 có `onOpen` tương đương `socket.request(1)`, và `onPing`/`onPong` mặc định cũng `request(1)`.
-- Khi **override `onOpen` hoặc `onPong`**, bạn phải quản lý demand theo thiết kế của mình. Nếu quên `request(1)`, ứng dụng có thể không thấy callback tiếp theo dù mạng đang có dữ liệu.
-- Không gọi `request(n)` với `n <= 0`; đó là đầu vào không hợp lệ.
-- Một `CompletionStage` được trả về từ callback là tín hiệu về **vòng đời dữ liệu của callback**, không thay thế việc `request` thêm demand.
+- `request(1)` permits **one more receive callback invocation**, **not** one byte or one Ping.
+- `onOpen` and `onError` do **not** count toward receive demand.
+- Java 11's default listener `onOpen` is equivalent to `socket.request(1)`, and default `onPing`/`onPong` also call `request(1)`.
+- When **overriding `onOpen` or `onPong`**, you must manage demand according to your design. Forgetting `request(1)` can prevent subsequent callbacks from appearing even when network data arrives.
+- Never call `request(n)` with `n <= 0`; that is invalid input.
+- A `CompletionStage` returned from a callback signals the **callback data's lifetime**, not a replacement for requesting more demand.
 
-### `CompletionStage` và quyền sở hữu dữ liệu
+### `CompletionStage` and Data Ownership
 
-Listener nhận `ByteBuffer` và có thể trả một `CompletionStage<?>`. Java WebSocket dùng thời điểm stage hoàn tất để biết khi nào được phép **thu hồi buffer**. Vì vậy:
+The listener receives a `ByteBuffer` and may return a `CompletionStage<?>`. Java WebSocket uses stage completion to know when it may **reclaim the buffer**. Therefore:
 
 ```java
 ByteBuffer view = message.duplicate();
 byte[] owned = new byte[view.remaining()];
 view.get(owned);
-// Lưu owned vào state/future nếu cần dùng sau callback.
+// Store owned in state/future if needed after the callback.
 ```
 
-Đây là snippet trong callback, với `message` là `ByteBuffer` được nhận. `owned` là bản sao bytes độc lập; `duplicate()` chỉ sao chép **con trỏ/view**, không sao chép bytes. Không giữ `message` rồi giải mã nó tùy ý sau khi callback đã hoàn tất.
+This is a snippet inside a callback, where `message` is the delivered `ByteBuffer`. `owned` is an independent byte copy; `duplicate()` copies only the **cursor/view**, not the underlying bytes. Never keep `message` and decode it arbitrarily after the callback has completed.
 
-### `onError` và `onClose`
+### `onError` and `onClose`
 
-- `onError(WebSocket socket, Throwable error)` được gọi khi WebSocket gặp lỗi. Hãy ghi trạng thái session lỗi, ngừng heartbeat, hoàn tất/cancel các pending probe và lập kế hoạch reconnect nếu chính sách cho phép.
-- `onClose(WebSocket socket, int code, String reason)` nhận Close frame; đây là callback cuối theo hợp đồng listener. Ngừng timer và giải phóng state. Không tiếp tục `request`/gửi Ping trong trạng thái đóng.
-- Khi chủ động đóng, có thể gọi `socket.sendClose(WebSocket.NORMAL_CLOSURE, "done")` và đợi quá trình close handshake theo chính sách; `socket.abort()` là đóng đột ngột khi cần kết thúc ngay.
+- `onError(WebSocket socket, Throwable error)` is called when WebSocket encounters an error. Record the failed session state, stop heartbeats, fail/cancel pending probes, and schedule a reconnect if policy permits.
+- `onClose(WebSocket socket, int code, String reason)` receives a Close frame; it is the final callback per the listener contract. Stop timers and release state. Do not continue calling `request` or sending Pings in the closed state.
+- When closing proactively, call `socket.sendClose(WebSocket.NORMAL_CLOSURE, "done")` and wait for the close handshake per policy; `socket.abort()` closes abruptly when immediate termination is required.
 
-**Không nhầm close frame với sự cố mạng âm thầm.** Nếu TCP bị cắt mà không có Close frame, có thể chỉ xuất hiện `onError` hoặc heartbeat timeout, không có `onClose` bình thường.
+**Do not confuse a close frame with a silent network failure.** If TCP drops without a Close frame, you may only see `onError` or a heartbeat timeout, with no normal `onClose`.
 
-## 6. Pong tự động và `sendPong` thủ công
+## 6. Automatic Pong vs. Manual `sendPong`
 
-Theo đặc tả Java 11:
+Per the Java 11 specification:
 
-- Khi nhận một Ping, `java.net.http.WebSocket` **tự gửi Pong** đúng payload, trừ trường hợp giao thức đã trong quá trình đóng mà việc phản hồi không còn phù hợp.
-- `onPing` là nơi để quan sát, thống kê hoặc chuyển thông tin lên application; **không phải bắt buộc gọi `sendPong`**.
-- `WebSocket.sendPong(ByteBuffer)` vẫn tồn tại để gửi **Pong theo chủ đích riêng** (chẳng hạn unsolicited Pong nếu giao thức ứng dụng yêu cầu).
-- **Unsolicited Pong không yêu cầu bên nhận phản hồi bằng một Pong khác.** Không tạo vòng lặp Pong ↔ Pong.
+- When receiving a Ping, `java.net.http.WebSocket` **automatically sends a Pong** with the matching payload, unless the protocol is already closing where replying is no longer appropriate.
+- `onPing` is for observing, collecting metrics, or notifying the application; **calling `sendPong` is not required**.
+- `WebSocket.sendPong(ByteBuffer)` still exists for sending an **intentional Pong** (such as an unsolicited Pong if required by an application protocol).
+- **An unsolicited Pong does not require the peer to reply with another Pong.** Never create a Pong ↔ Pong loop.
 
-So sánh:
+Comparison:
 
-| Hành động | Ai chịu trách nhiệm? | Có cần do application viết? |
+| Action | Who Is Responsible? | Does Application Need to Write It? |
 | --- | --- | --- |
-| Client gửi một Ping kiểm tra peer | `WebSocket.sendPing(payload)` | Có, khi chính sách heartbeat quyết định |
-| Server gửi Ping tới client | Server | Không cần client khởi phát |
-| Client trả Pong cho Ping của server | Java WebSocket implementation | **Không cần `sendPong` thủ công** |
-| Client nhận Pong trả lời Ping của mình | `Listener.onPong` | Có, nếu muốn theo dõi heartbeat/RTT |
-| Client gửi unsolicited Pong | `WebSocket.sendPong(payload)` | Chỉ khi có hợp đồng yêu cầu |
-| Client phát hiện không có Pong đúng hạn | Heartbeat state/timer của ứng dụng | **Có** |
+| Client sends a Ping to probe peer | `WebSocket.sendPing(payload)` | Yes, when heartbeat policy decides |
+| Server sends Ping to client | Server | Client does not initiate |
+| Client replies Pong to server's Ping | Java WebSocket implementation | **No manual `sendPong` needed** |
+| Client receives Pong replying to its Ping | `Listener.onPong` | Yes, if tracking heartbeat/RTT |
+| Client sends unsolicited Pong | `WebSocket.sendPong(payload)` | Only when required by a protocol contract |
+| Client detects missing Pong by deadline | Application's heartbeat state/timer | **Yes** |
 
-**Đừng nhầm hai loại “auto”:** Java tự **trả lời Ping đến**, nhưng không có nghĩa ứng dụng được tự động thiết lập **chu kỳ gửi Ping** và **Pong timeout** theo các con số mong muốn. Heartbeat policy là trách nhiệm của ứng dụng hoặc framework bạn dùng.
+**Do not confuse two kinds of "auto":** Java automatically **replies to incoming Pings**, which does not mean the application automatically gets a configured **Ping interval** and **Pong timeout**. Heartbeat policy is the responsibility of your application or framework.
 
-## 7. Ví dụ 1 — WebSocket loopback kiểm chứng cả hai chiều
+## 7. Example 1 — Loopback WebSocket Verifying Both Directions
 
-Ví dụ hoàn chỉnh sau mở một WebSocket server **tối giản** ngay trên `127.0.0.1`, để không phụ thuộc dịch vụ hoặc tài khoản bên ngoài. Server thực hiện HTTP Upgrade handshake rồi gửi Ping có payload `"server-probe"`. Java WebSocket client tự trả Pong; server kiểm tra **payload giống nhau**. Sau đó client gửi Ping `"client-probe"`, server trả Pong với payload tương ứng; listener nhận `onPong`.
+The following complete program starts a **minimal** WebSocket server right on `127.0.0.1`, requiring no external services or accounts. The server completes the HTTP Upgrade handshake and then sends a Ping with payload `"server-probe"`. The Java WebSocket client automatically replies with Pong; the server verifies the **matching payload**. Afterward, the client sends Ping `"client-probe"`, the server replies with Pong carrying the matching payload, and the listener receives `onPong`.
 
-**Lưu ý phạm vi:** server trong bài chỉ nhận một kết nối và xử lý các control frame nhỏ. Nó không phải WebSocket server production, không triển khai toàn bộ validation, TLS, data frames, extension, fragmentation, concurrency hoặc security.
+**Scope note:** the server in this lesson accepts only one connection and handles small control frames. It is not a production WebSocket server and omits full validation, TLS, data frames, extensions, fragmentation, concurrency, and security.
 
-Tạo tệp **`WebSocketPingLoopbackDemo.java`**:
+Create **`WebSocketPingLoopbackDemo.java`**:
 
 ```java
 import java.io.BufferedReader;
@@ -467,16 +467,16 @@ public class WebSocketPingLoopbackDemo {
 }
 ```
 
-### Biên dịch, chạy và stdout
+### Compiling, Running, and Stdout
 
-Dùng compiler hỗ trợ Java 11:
+Use a compiler supporting Java 11:
 
 ```sh
 javac --release 11 -encoding UTF-8 WebSocketPingLoopbackDemo.java
 java WebSocketPingLoopbackDemo
 ```
 
-**Stdout chính xác trong môi trường cho phép loopback:**
+**Exact stdout in environments allowing loopback:**
 
 ```text
 Automatic pong matched: true
@@ -485,76 +485,76 @@ Client saw pong: client-probe
 Pong payload matched: true
 ```
 
-### Phân tích điều gì đã được kiểm chứng
+### Analysis of What Was Verified
 
-1. Server nội bộ thực hiện `101 Switching Protocols` với `Sec-WebSocket-Accept` đúng handshake WebSocket; không kết nối ra Internet.
-2. Server gửi Ping có opcode `0x9` với payload `server-probe`.
-3. Java HTTP Client **tự** gửi Pong có opcode `0xA` và payload trùng nhau. Server đọc frame client (được mask theo giao thức) và so sánh; kết quả đầu tiên là `true`.
-4. Listener `onPing` nhận payload `server-probe`. Nó **không gọi `sendPong`**, nhưng vẫn thấy Pong tự động đi ra; đây chính là hành vi cần học.
-5. Client gửi `sendPing` với payload `client-probe`. Server nhận Ping và gửi lại Pong với đúng payload. Listener `onPong` nhận `client-probe`; dòng cuối so khớp `true`.
-6. `onOpen`, `onPing` và `onPong` có `request(1)` để không làm cạn receive demand.
-7. Tệp dùng `try-with-resources` và `ExecutorService.shutdownNow` để kết thúc socket/server; client gửi `sendClose` rồi server phản hồi Close frame.
+1. The internal server performed `101 Switching Protocols` with `Sec-WebSocket-Accept` matching the WebSocket handshake; no Internet connection made.
+2. The server sent a Ping with opcode `0x9` and payload `server-probe`.
+3. Java HTTP Client **automatically** sent a Pong with opcode `0xA` and matching payload. The server read the client frame (masked per protocol) and compared; the first result is `true`.
+4. Listener `onPing` received payload `server-probe`. It **did not call `sendPong`**, yet the automatic Pong still went out; that is the key behavior to learn.
+5. The client called `sendPing` with payload `client-probe`. The server received the Ping and returned a Pong with the exact payload. Listener `onPong` received `client-probe`; the final line checks `true`.
+6. `onOpen`, `onPing`, and `onPong` call `request(1)` so receive demand is never starved.
+7. The file uses `try-with-resources` and `ExecutorService.shutdownNow` to shut down the socket/server; the client calls `sendClose` and the server replies with a Close frame.
 
-**Không có khẳng định về độ trễ cố định.** Các timeout 2–5 giây chỉ là hạn chờ trong bài thực hành. Nếu môi trường chặn socket loopback hoặc máy quá tải, ví dụ có thể ném ngoại lệ thay vì in bốn dòng thành công; đó không phải bằng chứng API Ping/Pong sai.
+**No claims about fixed latency.** The 2–5 second timeouts are simply wait limits for the exercise. If the environment blocks loopback sockets or the machine is overloaded, the example may throw an exception instead of printing four passing lines; that is not evidence that the Ping/Pong API is broken.
 
-**Không triển khai server production theo đoạn code này.** Parser chỉ đủ cho handshake/control frame của demo. Server thật cần thư viện WebSocket được bảo trì, kiểm tra protocol extensions, limits, masking, origins, TLS, authentication, fragmentation, control frame invariants, bảo mật và quản lý nhiều client.
+**Do not build a production server following this code.** The parser handles only the demo's handshake and control frames. A real server needs a maintained WebSocket library handling protocol extensions, limits, masking, origins, TLS, authentication, fragmentation, control frame invariants, security, and multi-client management.
 
-## 8. Heartbeat khác với chỉ gọi `sendPing` theo lịch
+## 8. A Heartbeat Is More Than Scheduled `sendPing` Calls
 
-Một **heartbeat đúng nghĩa** cần tối thiểu state:
+A **proper heartbeat** needs minimal state:
 
 ```text
-CONNECTED (không có probe đang chờ)
+CONNECTED (no pending probe)
       |
-      | đủ khoảng idle/heartbeat interval
+      | idle/heartbeat interval elapsed
       v
 SENDING_PING(nonce, sentAt)
       |
-      | sendPing future hoàn tất thành công
+      | sendPing future completes normally
       v
 AWAITING_PONG(nonce, deadline)
       |
-      +--> onPong có cùng nonce
-      |        -> tính RTT, ghi nhận alive, clear pending
+      +--> onPong with matching nonce
+      |        -> compute RTT, record alive, clear pending
       |
-      +--> onPong không khớp/unsolicited
-      |        -> không clear pending, có thể ghi metric
+      +--> mismatched/unsolicited onPong
+      |        -> do not clear pending, optionally record metric
       |
-      +--> lỗi sendPing/onError/onClose
-      |        -> fail/closed, dừng timer
+      +--> sendPing error / onError / onClose
+      |        -> failed/closed, stop timer
       |
-      +--> quá deadline
-               -> đánh dấu suspect/unhealthy,
-                  đóng/hủy kết nối theo chính sách,
-                  reconnect có backoff nếu cần
+      +--> deadline exceeded
+               -> mark suspect/unhealthy,
+                  close/abort connection per policy,
+                  reconnect with backoff if needed
 ```
 
-**Chính sách một probe đang chờ** là lựa chọn đơn giản, tránh nhầm Pong của lần cũ với lần mới. Đừng tự đánh đồng nó với giới hạn Java về **pending send Ping/Pong operations**: một send có thể hoàn tất trong khi vẫn chưa có Pong; ứng dụng vẫn chờ response.
+A **single-outstanding-probe policy** is a simple choice that avoids confusing an older probe's Pong with a newer one. Do not confuse it with Java's limit on **pending Ping/Pong send operations**: a send operation can complete while the Pong has not yet arrived; the application is still awaiting the response.
 
-### Những trường cần theo dõi
+### Fields to Track
 
-| Trường heartbeat | Vai trò |
+| Heartbeat Field | Role |
 | --- | --- |
-| `connectionId` / generation | Phân biệt WebSocket cũ với kết nối mới sau reconnect |
-| `nonce` hoặc sequence ID | Đối chiếu Pong với Ping đã gửi; nên duy nhất trong phiên |
-| `sentAtNanos` | Đo RTT và xác định timeout bằng đồng hồ đơn điệu |
-| `deadlineNanos` | Hạn nhận Pong |
-| `awaitingPong` | Không phát thêm probe trùng khi một probe chưa hoàn tất |
-| `lastPongAtNanos` | Mốc heartbeat thành công gần nhất |
-| `lastActivityAtNanos` | Có thể dùng để tránh ping khi đã có dữ liệu đáng tin cậy |
-| `closed` hoặc `stopping` | Không schedule Ping/reconnect sau khi người dùng chủ động đóng |
+| `connectionId` / generation | Distinguishes an old WebSocket from a new connection after reconnect |
+| `nonce` or sequence ID | Matches Pong with the sent Ping; should be unique within a session |
+| `sentAtNanos` | Measures RTT and determines timeouts using a monotonic clock |
+| `deadlineNanos` | Deadline for receiving Pong |
+| `awaitingPong` | Prevents issuing overlapping probes while one probe is outstanding |
+| `lastPongAtNanos` | Timestamp of the most recent successful heartbeat |
+| `lastActivityAtNanos` | Can be used to skip pinging when recent trusted data traffic occurred |
+| `closed` or `stopping` | Prevents scheduling new Pings/reconnects after explicit user closure |
 
-**Không dùng `System.currentTimeMillis()` để đo RTT** khi cần độ bền trước thay đổi đồng hồ máy. Dùng `System.nanoTime()` cho **khoảng thời gian tương đối**, với thời điểm bắt đầu/kết thúc của cùng tiến trình. Đây không phải Unix timestamp để lưu trữ hoặc đồng bộ giữa máy.
+**Do not use `System.currentTimeMillis()` to measure RTT** when resilience to system clock adjustments is required. Use `System.nanoTime()` for **relative elapsed durations**, comparing start and end timestamps within the same process. It is not a Unix timestamp for storage or cross-machine synchronization.
 
-### RTT không phải độ trễ mạng thuần
+### RTT Is Not Pure Network Latency
 
-`RTT = pongReceivedAt - pingSentAt` bao gồm thời gian chờ thread, queue, proxy, server scheduling và đường truyền. Đây là một tín hiệu vận hành, **không phải cam kết về ping IP/ICMP** hay hiệu năng end-to-end của toàn bộ nghiệp vụ.
+`RTT = pongReceivedAt - pingSentAt` includes thread wait time, queuing, proxy overhead, server scheduling, and network transit. It is an operational signal, **not a guarantee of raw IP/ICMP ping** or end-to-end business performance.
 
-## 9. Ví dụ 2 — tracker có nonce và timeout, kiểm thử bằng đồng hồ mô phỏng
+## 9. Example 2 — Tracker with Nonce and Timeout, Tested Using a Simulated Clock
 
-Để test liveness mà không chờ vài giây thật hoặc mở socket, chúng ta tách logic quản lý probe thành lớp thuần Java. Phần này mô phỏng việc **gửi Ping thành công và nhận Pong tương ứng**; nó **không gửi WebSocket thật**, nên cần kết hợp với listener và scheduler ở production.
+To test liveness without sleeping real seconds or opening sockets, we extract probe-tracking logic into a plain Java class. This simulates **sending a Ping successfully and receiving the matching Pong**; it **does not send real WebSocket frames**, so in production it must be paired with a listener and scheduler.
 
-Tạo tệp **`HeartbeatLogicDemo.java`**:
+Create **`HeartbeatLogicDemo.java`**:
 
 ```java
 import java.nio.ByteBuffer;
@@ -629,14 +629,14 @@ public class HeartbeatLogicDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 javac --release 11 -encoding UTF-8 HeartbeatLogicDemo.java
 java HeartbeatLogicDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Probe #1 bytes: 8
@@ -647,44 +647,44 @@ Probe #2 expired at 2s: false
 Probe #2 expired at 4s: true
 ```
 
-### Giải thích
+### Explanation
 
-1. `issueProbe(0)` tạo một nonce kiểu `long` dài **8 byte**, đúng dưới mức 125 byte.
-2. Pong giả có nonce `999` không khớp probe hiện hành, nên `false` và **không** xóa `awaiting`.
-3. Pong đúng được gửi lại ở mốc thời gian giả lập `25 ms`, nên `true`, clear pending và lưu RTT `25 ms`.
-4. `issueProbe(5 * second)` mở probe thứ hai. Khi chỉ trôi qua 2 giây với timeout 3 giây, `expired == false`; sau 4 giây, `true`.
-5. `ByteBuffer.duplicate()` giúp đọc nonce mà không thay đổi position của buffer gốc; với callback thật, phải đọc/copy trước khi callback stage hoàn tất.
-6. `TimeUnit.NANOSECONDS.toMillis` dùng để hiển thị RTT dạng mili giây; giá trị nội bộ vẫn dùng nano giây cho so sánh.
+1. `issueProbe(0)` creates an **8-byte** `long` nonce, well under the 125-byte limit.
+2. A fake Pong with nonce `999` does not match the active probe, so it returns `false` and does **not** clear `awaiting`.
+3. The matching Pong arrives at simulated timestamp `25 ms`, returning `true`, clearing pending, and recording RTT `25 ms`.
+4. `issueProbe(5 * second)` opens the second probe. After 2 seconds with a 3-second timeout, `expired == false`; after 4 seconds, `true`.
+5. `ByteBuffer.duplicate()` reads the nonce without mutating the original buffer's position; in a real callback, read/copy before the callback stage completes.
+6. `TimeUnit.NANOSECONDS.toMillis` displays RTT in milliseconds; internal values stay in nanoseconds for comparison.
 
-**Giới hạn có chủ đích của tracker:** code mô phỏng thời gian được truyền từ ngoài nên dễ unit test; chưa tích hợp thread scheduling, lỗi `sendPing`, connection generation, close/reconnect hay nguồn nonce ngẫu nhiên. Với hệ thống có callback và timer ở các thread khác nhau, phải **đồng bộ truy cập state** hoặc tập trung các chuyển trạng thái vào một event loop. Không dùng nguyên bản lớp không đồng bộ hóa này cho nhiều thread tùy tiện.
+**Intentional limitations of the tracker:** simulated time is passed from outside for easy unit testing; it does not yet integrate thread scheduling, `sendPing` failures, connection generations, close/reconnect, or random nonce sources. In systems with callbacks and timers on different threads, you must **synchronize state access** or serialize state transitions onto a single event loop. Never use this unsynchronized class directly from multiple threads.
 
-## 10. Ghép tracker với `WebSocket.Listener` và scheduler
+## 10. Combining the Tracker with `WebSocket.Listener` and a Scheduler
 
-Sau khi hiểu hai ví dụ, một thiết kế production thường gồm:
+After understanding both examples, a production design typically comprises:
 
-1. **Listener** nhận `onPong`, copy payload, chuyển sự kiện tới heartbeat controller.
-2. **Heartbeat controller** giữ `pendingNonce`, `sentAt`, `deadline`, `connectionGeneration` và trạng thái.
-3. **Scheduler** định kỳ đánh giá connection idle và quyết định có gửi Ping hoặc đánh dấu timeout.
-4. **WebSocket transport** thực hiện `sendPing`, nhận completion, `sendClose`/`abort`.
-5. **Reconnect manager** chỉ hoạt động nếu use case còn cần kết nối; áp backoff, giới hạn attempts và xác thực lại khi cần.
+1. **Listener** receiving `onPong`, copying payload, and forwarding events to a heartbeat controller.
+2. **Heartbeat controller** tracking `pendingNonce`, `sentAt`, `deadline`, `connectionGeneration`, and state.
+3. **Scheduler** periodically evaluating connection idleness and deciding whether to send Ping or signal timeout.
+4. **WebSocket transport** executing `sendPing`, observing completion, and calling `sendClose`/`abort`.
+5. **Reconnect manager** active only when the use case still wants a connection; applying backoff, attempt limits, and re-authentication as needed.
 
-Minh họa việc gửi một probe trong một service đã có `WebSocket socket` và `HeartbeatTracker tracker`:
+Illustrating sending a probe in a service with `WebSocket socket` and `HeartbeatTracker tracker`:
 
 ```java
 ByteBuffer pingPayload = tracker.createProbe(System.nanoTime());
 
 socket.sendPing(pingPayload).whenComplete((ws, failure) -> {
     if (failure != null) {
-        // Hủy probe hiện tại và đánh dấu lỗi gửi;
-        // không coi đó là một Pong timeout thông thường.
+        // Cancel current probe and record send failure;
+        // do not treat it as an ordinary Pong timeout.
         tracker.onSendFailure(failure);
     }
 });
 ```
 
-**Đây chỉ là pseudocode định hướng tích hợp**, vì `HeartbeatTracker`, `createProbe` và `onSendFailure` là các phương thức **do ứng dụng tự định nghĩa**, không phải API có sẵn của Java SE. Tên lớp này khác với `Tracker` trong demo để tránh nhầm rằng có thể copy snippet mà không viết controller. Production cần đồng bộ state và xử lý callback lỗi.
+**This is solely integration-oriented pseudocode**, because `HeartbeatTracker`, `createProbe`, and `onSendFailure` are **application-defined** methods, not built-in Java SE APIs. The class is named differently from `Tracker` in the demo to avoid implying you can copy the snippet without writing a controller. Production code requires state synchronization and error callback handling.
 
-Listener tương ứng nhận Pong:
+Corresponding listener receiving Pong:
 
 ```java
 @Override
@@ -694,8 +694,8 @@ public CompletionStage<?> onPong(
     byte[] payload = new byte[view.remaining()];
     view.get(payload);
 
-    // Chuyển payload độc lập tới controller có thread-safety;
-    // controller đối chiếu nonce và cập nhật thời gian nhận.
+    // Hand independent payload to a thread-safe controller;
+    // the controller verifies nonce and updates receipt timestamp.
     heartbeatEvents.offer(payload);
 
     socket.request(1);
@@ -703,20 +703,20 @@ public CompletionStage<?> onPong(
 }
 ```
 
-**Đây là các phương thức trong class listener có `heartbeatEvents` do ứng dụng khai báo**, không phải chương trình độc lập; khi dùng queue, nó phải **hữu hạn và có chính sách khi đầy**. Với callback thực tế, nếu `offer` thất bại, không được âm thầm bỏ mất Pong liên tục mà vẫn coi kết nối khỏe. Có thể xử lý trực tiếp rất nhanh trong callback nếu state được đồng bộ phù hợp.
+**These are methods inside a listener class with an application-declared `heartbeatEvents`**, not a standalone program; when using a queue, it must be **bounded with a full-queue policy**. In real callbacks, if `offer` fails, never silently drop Pongs repeatedly while still treating the connection as healthy. Very fast processing can alternatively run directly inside the callback if state is properly synchronized.
 
-### Một lịch Ping hợp lý phải cân nhắc môi trường
+### A Sensible Ping Schedule Must Account for the Environment
 
-Không có chu kỳ **30 giây** hay **5 giây** nào “đúng” cho mọi WebSocket. Lựa chọn dựa trên:
+There is no **30-second** or **5-second** interval that is universally "right" for every WebSocket. Choose based on:
 
-- Idle timeout của server, reverse proxy, load balancer, NAT và mạng di động.
-- Độ trễ RTT bình thường, jitter và hiện tượng tạm dừng hệ thống/GC.
-- Tần suất message ứng dụng: nếu đã trao đổi dữ liệu thường xuyên, có thể không cần Ping quá dày.
-- Năng lượng/băng thông trên mobile hoặc thiết bị IoT.
-- Số lượng kết nối đồng thời: mỗi client Ping một lần mỗi giây có thể tạo tải lớn.
-- Hạn mức reconnect, hậu quả khi một liveness check báo sai và SLA nghiệp vụ.
+- Idle timeouts of servers, reverse proxies, load balancers, NATs, and cellular networks.
+- Typical RTT latency, jitter, and system/GC pauses.
+- Application message frequency: if data is already flowing regularly, frequent Pings may be unnecessary.
+- Power/bandwidth budgets on mobile or IoT devices.
+- Concurrent connection count: every client pinging once per second can create substantial load.
+- Reconnect quotas, cost of false-positive liveness failures, and business SLAs.
 
-Ví dụ **policy minh họa**, không phải mặc định Java:
+Example **illustrative policy**, not a Java default:
 
 ```text
 heartbeatInterval = 30s
@@ -726,60 +726,60 @@ onTimeout         = mark suspect, close/abort, reconnect with jitter
 reconnectDelay    = exponential backoff, bounded attempts
 ```
 
-Nếu timer thức dậy muộn do OS suspend hoặc GC pause, hãy dùng **đồng hồ đơn điệu** và cân nhắc một khoảng đệm/grace period để giảm false-positive. Đừng liên tục đóng và kết nối lại chỉ vì một lần lịch chạy chậm.
+If a timer wakes late due to OS suspend or a GC pause, use a **monotonic clock** and consider a buffer/grace period to reduce false positives. Never continuously close and reconnect solely because a timer fired slightly late once.
 
-## 11. Liveness, trạng thái socket và trạng thái nghiệp vụ khác nhau
+## 11. Liveness, Socket State, and Business Readiness Differ
 
-| Tín hiệu | Có thể kết luận gì? | Không thể kết luận gì? |
+| Signal | What Can You Conclude? | What Can You NOT Conclude? |
 | --- | --- | --- |
-| `buildAsync` hoàn thành | WebSocket handshake đã thành công lúc đó | Kết nối sẽ còn sống sau nhiều phút |
-| `socket.isInputClosed() == false` | Phía input chưa được đánh dấu đã đóng | Peer vẫn đang online ngay lúc này |
-| `socket.isOutputClosed() == false` | Phía output chưa được đánh dấu đã đóng | Mạng chắc chắn gửi được bytes |
-| `sendPing` future hoàn tất bình thường | Thao tác gửi Ping đã hoàn thành theo API | Pong đã được nhận |
-| `onPong` có nonce khớp | Đã thấy phản hồi của peer cho probe đó | Peer sẽ tiếp tục sống, business service khỏe |
-| `onPong` payload không khớp | Có một Pong khác/không tương ứng | Probe hiện tại đã hoàn thành |
-| `onClose` | Đã nhận Close frame | Mọi tiến trình nghiệp vụ đã được hoàn tất |
-| `onError` | Có lỗi trong WebSocket | Lỗi đó có thể được khôi phục mà không reconnect |
-| Heartbeat timeout | Không nhận được Pong đúng deadline | Peer chắc chắn đã tắt; có thể mạng chậm hoặc lịch xử lý trễ |
-| Một message ứng dụng mới | Luồng dữ liệu gần đây hoạt động | Mọi phụ thuộc backend đều khỏe |
+| `buildAsync` completes | WebSocket handshake succeeded at that time | That the connection will remain alive minutes later |
+| `socket.isInputClosed() == false` | Input side has not been marked closed | That the peer is currently online right now |
+| `socket.isOutputClosed() == false` | Output side has not been marked closed | That the network can definitely deliver bytes |
+| `sendPing` future completes normally | Send Ping operation finished per API | That Pong was received |
+| `onPong` with matching nonce | Peer response observed for that probe | That peer will stay alive or business services are healthy |
+| `onPong` with non-matching payload | A different/unrelated Pong arrived | That the current probe succeeded |
+| `onClose` | Close frame was received | That all business processes completed |
+| `onError` | An error occurred in WebSocket | That the error can recover without reconnecting |
+| Heartbeat timeout | No Pong arrived by deadline | That peer definitely crashed; network could be slow or scheduling delayed |
+| New application message | Data stream was recently active | That all backend dependencies are healthy |
 
-**Tách ba lớp sức khỏe:**
+**Separate three health layers:**
 
-1. **TCP/network connectivity:** đường kết nối vẫn chuyển được byte.
-2. **WebSocket liveness:** đầu bên kia trả lời control frame.
-3. **Application/business readiness:** service phía sau có thể nhận/xử lý command, đồng bộ dữ liệu và thực hiện hợp đồng.
+1. **TCP/network connectivity:** the path can still carry bytes.
+2. **WebSocket liveness:** the peer replies to control frames.
+3. **Application/business readiness:** the backend service can accept/process commands, sync data, and fulfill contracts.
 
-Một Pong thành công **không đủ** để khẳng định database, message queue hay permission của một operation nghiệp vụ đang tốt. Nếu cần readiness theo domain, thiết kế application-level heartbeat/health message riêng, có xác thực và schema phù hợp.
+A successful Pong is **insufficient** to confirm a database, message queue, or business operation permissions are healthy. When domain readiness is needed, design dedicated application-level heartbeat/health messages with proper authentication and schemas.
 
-## 12. Ping/Pong ở server, browser và client Java khác nhau
+## 12. Ping/Pong Differs Across Servers, Browsers, and Java Clients
 
-- **Java 11 WebSocket client:** có `sendPing`, `sendPong` và listener `onPing`/`onPong`.
-- **Server framework:** tùy thư viện, có thể tự phản hồi Ping hoặc yêu cầu callback để giám sát; đọc tài liệu implementation thực tế.
-- **WebSocket JavaScript trong trình duyệt:** API trình duyệt tiêu chuẩn **không cung cấp trực tiếp `sendPing` hoặc `onPong` ở tầng WebSocket protocol** cho JavaScript ứng dụng. Browser thường tự xử lý control frames ở nền. Nếu ứng dụng browser cần chủ động đo heartbeat, thường thiết kế message cấp ứng dụng như JSON `{"type":"ping","id":"..."}` và response `{"type":"pong","id":"..."}`; server phải hiểu schema đó.
+- **Java 11 WebSocket client:** provides `sendPing`, `sendPong`, and listener `onPing`/`onPong`.
+- **Server frameworks:** depending on the library, may auto-reply to Ping or require callbacks for monitoring; consult actual implementation docs.
+- **JavaScript WebSocket in browsers:** standard browser APIs **do not directly expose `sendPing` or `onPong` at the WebSocket protocol level** to application JavaScript. Browsers typically handle control frames in the background. If a browser app needs active heartbeat measurement, it commonly defines application-level messages such as JSON `{"type":"ping","id":"..."}` and response `{"type":"pong","id":"..."}`; the server must understand that schema.
 
-**Không nhầm application ping với control Ping.** Một chuỗi JSON `{"type":"ping"}` gửi qua `sendText` là **data frame**, không phải opcode `0x9`. Java `Listener.onPing` sẽ **không tự nhận** loại message ứng dụng này; nó được xử lý qua `onText` nếu server gửi dạng text.
+**Do not confuse application ping with control Ping.** A JSON string `{"type":"ping"}` sent via `sendText` is a **data frame**, not opcode `0x9`. Java `Listener.onPing` will **not automatically receive** this application message; it arrives via `onText` if sent as text by the server.
 
-Cả hai tầng heartbeat có thể cùng tồn tại nếu cần theo dõi khác nhau, nhưng phải tránh chi phí/hành vi trùng lặp.
+Both heartbeat layers can coexist if distinct monitoring is needed, but avoid redundant cost or duplicate behaviors.
 
-## 13. Xử lý Ping/Pong khi đóng và khi có lỗi
+## 13. Handling Ping/Pong During Closure and Errors
 
-### Đóng bình thường
+### Normal Closure
 
-Khi user rời màn hình hoặc ứng dụng không cần kết nối nữa:
+When the user navigates away or the app no longer needs the connection:
 
-1. Đánh dấu state `stopping` để scheduler không tạo Ping mới.
-2. Hủy những timeout task còn chờ và dọn pending nonce.
-3. Gọi `socket.sendClose(WebSocket.NORMAL_CLOSURE, "done")` để bắt đầu orderly close nếu đường truyền còn khả dụng.
-4. Quan sát future gửi Close và `onClose` theo thời hạn phù hợp; không chờ vô hạn.
-5. Dọn tài nguyên ứng dụng và không tự reconnect nếu đó là hành động đóng có chủ đích.
+1. Mark state `stopping` so the scheduler stops issuing new Pings.
+2. Cancel pending timeout tasks and clear pending nonces.
+3. Call `socket.sendClose(WebSocket.NORMAL_CLOSURE, "done")` to initiate an orderly close if the connection is still usable.
+4. Observe the Close send future and `onClose` within an appropriate deadline; never wait infinitely.
+5. Release application resources and do not auto-reconnect when closure was intentional.
 
-### Hủy đột ngột sau heartbeat timeout
+### Abrupt Abort After Heartbeat Timeout
 
-`WebSocket.abort()` đóng input/output đột ngột. Nó có thể cần thiết khi kết nối không phản hồi, nhưng **không bảo đảm server biết chính xác vì sao** hoặc đã rollback tác vụ đang làm. Sau abort, mọi request nghiệp vụ “đã gửi nhưng chưa nhận kết quả” có thể ở trạng thái **không xác định**.
+`WebSocket.abort()` abruptly closes input and output. It may be necessary when a connection is unresponsive, yet it **does not guarantee the server knows exactly why** or rolled back in-flight work. After abort, any business requests "sent without an observed result" may be in an **indeterminate** state.
 
-### Tránh lỗi xử lý close liên tục
+### Avoiding Repeated-Close Races
 
-Một connection controller nên có **state machine** hoặc atomic transition:
+A connection controller should use a **state machine** or atomic transitions:
 
 ```text
 NEW -> CONNECTING -> OPEN -> SUSPECT -> CLOSING -> CLOSED
@@ -789,124 +789,124 @@ NEW -> CONNECTING -> OPEN -> SUSPECT -> CLOSING -> CLOSED
                               reconnect?
 ```
 
-Điều này ngăn race giữa `onPong` đến đúng lúc timeout, `onError` và người dùng chủ động close. Nếu đã đóng một generation cũ, event `onPong` muộn của generation đó **không** được cập nhật trạng thái của WebSocket mới vừa reconnect.
+This prevents races between `onPong` arriving right at timeout, `onError`, and user-initiated close. Once an old generation is closed, a late `onPong` event from that generation must **never** mutate the state of a newly reconnected WebSocket.
 
-## 14. Thiết kế xử lý đồng thời và callback an toàn
+## 14. Concurrency Design and Safe Callbacks
 
-WebSocket.Listener Java 11 bảo đảm callback cho **cùng một WebSocket** được gọi tuần tự theo thiết kế, nhưng điều đó **không bảo đảm timer thread, UI thread hoặc controller thread của bạn** truy cập state một cách tuần tự. Một listener dùng cho nhiều WebSocket cũng có thể nhận callback từ các WebSocket khác nhau theo những thread khác nhau.
+Java 11 `WebSocket.Listener` guarantees callbacks for the **same WebSocket** run sequentially by design, yet that **does not guarantee your timer threads, UI threads, or controller threads** access state sequentially. A listener shared across multiple WebSockets can also receive callbacks from different sockets on different threads.
 
-Có hai chiến lược hợp lệ:
+Two valid strategies:
 
-- **Một event loop/thread sở hữu state:** listener và scheduler gửi event vào queue hữu hạn; state machine xử lý tuần tự, không cần nhiều lock trong logic cốt lõi.
-- **State được đồng bộ hóa rõ ràng:** dùng `synchronized`, `AtomicReference`, concurrent collections hoặc các kỹ thuật phù hợp để bảo vệ `awaitingPong`, nonce và close state. Mọi transition cần được thiết kế để không có lost update.
+- **Single event loop/thread owning state:** listener and scheduler push events into a bounded queue; the state machine processes them sequentially without needing heavy locking in core logic.
+- **Explicitly synchronized state:** use `synchronized`, `AtomicReference`, concurrent collections, or suitable primitives to guard `awaitingPong`, nonce, and close state. All transitions must prevent lost updates.
 
-**Không giữ lock ứng dụng trong khi block đợi future WebSocket hoàn tất.** Điều đó có thể gây deadlock hoặc starvation khi callback cần cập nhật state dưới cùng lock. Dùng completion callbacks và dispatch ngắn gọn, hoặc xử lý asynchronously trên executor đã quản lý.
+**Never hold an application lock while blocking on a WebSocket future.** That can cause deadlock or starvation when a callback needs to update state under the same lock. Use completion callbacks and concise dispatch, or process asynchronously on a managed executor.
 
-**Không tạo scheduler mới cho mỗi Ping.** Thay vì mỗi connection tự tạo quá nhiều thread, có thể dùng một `ScheduledExecutorService` chia sẻ và giới hạn số tác vụ, với lịch hủy rõ ràng. Khi ứng dụng dừng, shutdown executor theo vòng đời.
+**Do not spawn a new scheduler per Ping.** Instead of each connection creating too many threads, share a bounded `ScheduledExecutorService` with clear task cancellation. When the application shuts down, shut down the executor cleanly with its lifecycle.
 
-### Timeout không phải “cứ chưa có Pong sau X giây thì lỗi Java”
+### Timeout Is Not "Java Errors Automatically After X Seconds Without Pong"
 
-Java `sendPing` không tự cung cấp một `Pong timeout` cho nghiệp vụ. `CompletableFuture.orTimeout(...)` trên future của `sendPing` chỉ giới hạn **send operation**, không kiểm soát tương ứng `onPong`. Pong deadline phải được đo ở **heartbeat tracker** và đối chiếu đúng nonce.
+Java's `sendPing` does not provide a built-in business `Pong timeout`. `CompletableFuture.orTimeout(...)` on `sendPing`'s future bounds only the **send operation**, not the corresponding `onPong`. The Pong deadline must be tracked by the **heartbeat tracker** and matched against the proper nonce.
 
-## 15. Giám sát và metric có ích
+## 15. Useful Monitoring and Metrics
 
-Một hệ thống WebSocket có thể ghi các chỉ số sau:
+A WebSocket system can record the following metrics:
 
-| Metric | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 | --- | --- | --- |
-| `websocket_connections_open` | count | Số kết nối hiện được coi là đang mở |
-| `websocket_ping_sent_total` | count | Tổng Ping đã được khởi phát |
-| `websocket_pong_matched_total` | count | Pong có nonce khớp probe |
-| `websocket_pong_unmatched_total` | count | Pong không khớp hoặc unsolicited |
-| `websocket_heartbeat_timeout_total` | count | Số probe quá deadline |
-| `websocket_rtt_ms` | histogram | Phân phối RTT đã đo |
-| `websocket_close_total{reason}` | count | Số lần đóng theo nhóm nguyên nhân |
-| `websocket_reconnect_attempt_total` | count | Số lần thử kết nối lại |
-| `websocket_send_failure_total` | count | Các future gửi Ping/text/binary hoàn tất lỗi |
+| `websocket_connections_open` | count | Number of connections currently considered open |
+| `websocket_ping_sent_total` | count | Total Pings initiated |
+| `websocket_pong_matched_total` | count | Pongs whose nonce matched a probe |
+| `websocket_pong_unmatched_total` | count | Mismatched or unsolicited Pongs |
+| `websocket_heartbeat_timeout_total` | count | Probes that exceeded their deadline |
+| `websocket_rtt_ms` | histogram | Distribution of measured RTT |
+| `websocket_close_total{reason}` | count | Closure count grouped by reason |
+| `websocket_reconnect_attempt_total` | count | Number of reconnect attempts |
+| `websocket_send_failure_total` | count | Ping/text/binary send futures completing with failure |
 
-Đây là **tên metric minh họa**, không phải tên bắt buộc của Java API. Nếu có nhãn `reason` hoặc `endpoint`, dùng tập giá trị hữu hạn để tránh quá nhiều time series. Không ghi nguyên ping payload nếu nó mang định danh nhạy cảm; tốt nhất nonce là số vô nghĩa về nghiệp vụ.
+These are **illustrative metric names**, not mandatory Java API names. If using labels like `reason` or `endpoint`, keep label cardinality bounded to avoid time-series explosion. Never log raw ping payloads if they carry sensitive identifiers; ideally the nonce is a business-meaningless number.
 
-Để vận hành tốt, cần quan sát cùng lúc **RTT, timeout ratio, reconnect rate và business error rate**. Ping vẫn thành công nhưng tỉ lệ lỗi business tăng có thể do backend phía sau, không phải kết nối WebSocket.
+For solid operations, monitor **RTT, timeout ratio, reconnect rate, and business error rate** together. Pings succeeding while business errors spike may point to downstream backend issues rather than the WebSocket connection itself.
 
-## 16. Bảng tình huống lỗi phổ biến
+## 16. Common Failure Scenarios Table
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Gọi `sendPing` và coi kết nối khỏe ngay | Send future không chờ Pong | Chờ `onPong` có nonce đúng |
-| Gọi `sendPong` trong mọi `onPing` | Không biết Java WebSocket tự Pong | Để implementation tự phản hồi; tránh gửi dư |
-| Listener chỉ nhận Pong đầu tiên rồi im lặng | Quên `request(1)` sau khi override callback | Quản lý receive demand đúng |
-| Pong có nonce khác vẫn xóa timeout | Không đối chiếu payload | Chỉ clear pending khi nonce khớp |
-| Gửi Ping liên tục dù một probe chưa được trả lời | Không có state awaiting | Cho tối đa một probe outstanding theo policy |
-| `sendPing` thất bại `IllegalStateException` | Một Ping/Pong send operation còn pending | Chờ future gửi trước kết thúc; không gửi trùng |
-| Payload 126+ byte | Control frame giới hạn 125 byte | Dùng 8–16 byte nonce hoặc payload nhỏ |
-| Đếm `capacity()` thay `remaining()` | Buffer có position/limit khác | Kiểm tra `remaining()` |
-| Sửa ByteBuffer ngay sau `sendPing` | Send chưa hoàn tất | Không truy cập/sửa buffer trước khi future hoàn tất |
-| Giữ buffer `onPong` sau khi callback complete | Java có thể reclaim buffer | Copy bytes trong callback |
-| Dùng wall clock cho RTT | Đồng hồ hệ thống có thể đổi | Dùng `System.nanoTime()` |
-| Kiểm tra `isInputClosed()==false` rồi khẳng định peer sống | Trạng thái local không phát hiện mọi silent disconnect | Dùng heartbeat hoặc application traffic |
-| Timeout quá thấp | Mạng chậm, GC pause, scheduler trễ | Chọn interval/grace từ dữ liệu thực tế |
-| Cancel WebSocket nhưng tự reconnect vô hạn | Không có cờ user-requested close | Phân biệt stop có chủ đích và lỗi kết nối |
-| Heartbeat của kết nối cũ cập nhật kết nối mới | Không có generation ID | Gắn state theo connection instance/generation |
-| Ping khi output đóng | WebSocket không thể gửi | Kiểm tra lifecycle, xử lý future lỗi |
-| Chỉ có Pong thì coi backend sẵn sàng | Pong đo protocol liveness | Nếu cần, thêm health signal cấp ứng dụng |
-| Browser JS gọi `sendPing` rồi lỗi | Browser WebSocket API không có method đó | Dùng heartbeat text/application-level |
-| Unit test dựa vào số ms thực tế | Scheduler và OS không quyết định | Dùng fake clock; test loopback cho protocol |
+| Calling `sendPing` and immediately assuming connection is healthy | Send future does not wait for Pong | Wait for `onPong` with matching nonce |
+| Calling `sendPong` in every `onPing` | Unaware Java WebSocket replies Pong automatically | Let the implementation auto-reply; avoid redundant traffic |
+| Listener receives only first Pong then goes silent | Forgot `request(1)` after overriding callback | Manage receive demand properly |
+| Pong with different nonce still clears timeout | Did not match payload | Clear pending only when nonce matches |
+| Sending Pings continuously while one probe awaits reply | Missing awaiting state | Allow at most one outstanding probe per policy |
+| `sendPing` fails with `IllegalStateException` | Another Ping/Pong send operation is pending | Wait for prior send future to finish; avoid overlapping sends |
+| 126+ byte payload | Control frames are capped at 125 bytes | Use an 8–16 byte nonce or small payload |
+| Checking `capacity()` instead of `remaining()` | Buffer has non-default `position`/`limit` | Check `remaining()` |
+| Modifying `ByteBuffer` right after `sendPing` | Send not finished yet | Do not access/modify buffer before future completes |
+| Retaining `onPong` buffer after callback completes | Java may reclaim buffer | Copy bytes inside the callback |
+| Using wall clock for RTT | System clock can jump | Use `System.nanoTime()` |
+| Checking `isInputClosed()==false` and concluding peer is alive | Local state does not detect every silent disconnect | Use heartbeat or application traffic |
+| Timeout set too low | Slow network, GC pause, scheduler delay | Tune intervals/grace periods from real metrics |
+| Canceling WebSocket yet reconnecting infinitely | Missing user-requested close flag | Distinguish intentional stop from connection failure |
+| Heartbeat of old connection updates new connection | Missing generation ID | Scope state per connection instance/generation |
+| Sending Ping when output is closed | WebSocket cannot send | Check lifecycle and handle future failure |
+| Seeing Pong and assuming backend is ready | Pong measures protocol liveness | Add application-level health signals if needed |
+| Browser JS calls `sendPing` and errors | Browser WebSocket API has no such method | Use text/application-level heartbeats |
+| Unit tests depend on real elapsed ms | Scheduler and OS timing are non-deterministic | Use a fake clock; use loopback tests for protocol behavior |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Hiểu hai hướng Ping/Pong
+### Exercise 1 — Understanding Both Ping/Pong Directions
 
-Chạy `WebSocketPingLoopbackDemo.java`. Nêu rõ:
-- Server gửi Ping nào, client tự gửi Pong nào?
-- Client gửi Ping nào, server trả Pong nào?
-- Vì sao trong `Seen.onPing` không có `socket.sendPong` mà server vẫn nhận `Pong`?
+Run `WebSocketPingLoopbackDemo.java`. State clearly:
+- Which Ping does the server send, and which Pong does the client send automatically?
+- Which Ping does the client send, and which Pong does the server return?
+- Why does the server still receive `Pong` even though `Seen.onPing` does not call `socket.sendPong`?
 
-### Bài 2 — Kiểm tra payload giới hạn
+### Exercise 2 — Testing Payload Limits
 
-Tạo `ByteBuffer` chứa 125 byte và 126 byte; thử `sendPing` trong một kết nối loopback. Quan sát future thành công/thất bại. Giải thích vì sao phải tính từ `position` tới `limit` và vì sao `sendPing` có thể thất bại với `IllegalArgumentException`.
+Create `ByteBuffer`s containing 125 bytes and 126 bytes; call `sendPing` over a loopback connection. Observe future success/failure. Explain why length is measured from `position` to `limit` and why `sendPing` can fail with `IllegalArgumentException`.
 
-### Bài 3 — Quên `request(1)`
+### Exercise 3 — Forgetting `request(1)`
 
-Trong listener của ví dụ loopback, thử bỏ `socket.request(1)` tại `onPong`. Dự đoán vấn đề nếu server tiếp tục gửi nhiều Pong/Ping; vì sao kết quả callback không nhất thiết được gọi dù dữ liệu mạng đã đến? Khôi phục demand để code hoạt động liên tục.
+In the loopback example's listener, try removing `socket.request(1)` in `onPong`. Predict what breaks if the server sends multiple Pongs/Pings; why are callbacks not necessarily invoked even when network data arrives? Restore demand so the code keeps running continuously.
 
-### Bài 4 — Heartbeat có nonce
+### Exercise 4 — Heartbeat with Nonce
 
-Chạy `HeartbeatLogicDemo.java`. Đổi nonce Pong sai thành nonce đúng, kiểm tra `onPong`. Thử issue hai probe liên tiếp trước khi Pong về: tracker phải ném `IllegalStateException` vì policy chỉ một probe đang chờ.
+Run `HeartbeatLogicDemo.java`. Change the wrong Pong nonce to the matching nonce and check `onPong`. Try issuing two consecutive probes before Pong returns: the tracker should throw `IllegalStateException` under the single-outstanding-probe policy.
 
-### Bài 5 — Đồng hồ và timeout
+### Exercise 5 — Clock and Timeout
 
-Cho heartbeat interval 30 giây, Pong timeout 10 giây. Viết unit test với fake clock cho ba kịch bản: Pong đúng sau 5 giây, Pong sai sau 5 giây, không có Pong tới 11 giây. Không dùng `Thread.sleep` trong unit test.
+Given a 30-second heartbeat interval and 10-second Pong timeout, write unit tests using a fake clock for three scenarios: matching Pong after 5 seconds, mismatched Pong after 5 seconds, and no Pong by 11 seconds. Do not use `Thread.sleep` in the unit tests.
 
-### Bài 6 — User đóng lúc scheduler đang chuẩn bị Ping
+### Exercise 6 — User Closes While Scheduler Prepares a Ping
 
-Thiết kế một transition atomic từ `OPEN` sang `CLOSING`; scheduler đang chờ phải bỏ qua lần gửi mới. Giải thích cách bạn ngăn `onPong` muộn của connection cũ cập nhật connection vừa tạo lại.
+Design an atomic transition from `OPEN` to `CLOSING`; a waiting scheduler task must skip issuing a new Ping. Explain how you prevent a late `onPong` from an old connection from updating a newly recreated connection.
 
-### Bài 7 — Khi nào cần application heartbeat?
+### Exercise 7 — When Is an Application Heartbeat Needed?
 
-Một WebSocket nhận Pong đúng nhưng backend của ứng dụng không xử lý được lệnh. Đề xuất một message cấp ứng dụng có request ID và status, thời hạn riêng, tránh nhầm nó với frame Ping `0x9`. Giải thích browser JavaScript theo dõi liveness ở cấp ứng dụng ra sao.
+A WebSocket receives Pongs properly, yet the application backend cannot process commands. Propose an application-level message with a request ID, status, and dedicated deadline, avoiding confusion with Ping frame `0x9`. Explain how browser JavaScript monitors application-level liveness.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Phân biệt WebSocket control Ping (`0x9`), Pong (`0xA`), Close (`0x8`).
-- [ ] Biết payload control tối đa 125 byte và Pong phản hồi phải mang cùng bytes.
-- [ ] Biết Java 11 tự trả Pong khi nhận Ping; `sendPong` thủ công thường không cần.
-- [ ] Phân biệt future `sendPing` hoàn tất với `onPong` nhận phản hồi.
-- [ ] Hiểu `request(1)` duy trì receive demand.
-- [ ] Biết xử lý `ByteBuffer` đúng `remaining()` và vòng đời callback.
-- [ ] Thiết kế heartbeat với nonce, một probe chờ, RTT và deadline dùng `System.nanoTime()`.
-- [ ] Phân loại `onError`, `onClose`, timeout và hành động đóng/hủy có chủ đích.
-- [ ] Không suy ra nghiệp vụ khỏe chỉ từ Pong hoặc `isInputClosed() == false`.
-- [ ] Đã chạy hai chương trình Java 11 và đối chiếu stdout.
+- [ ] Distinguish WebSocket control Ping (`0x9`), Pong (`0xA`), and Close (`0x8`).
+- [ ] Know control payloads are capped at 125 bytes and replying Pongs must echo identical bytes.
+- [ ] Know Java 11 automatically replies with Pong on receiving Ping; manual `sendPong` is normally unnecessary.
+- [ ] Distinguish `sendPing` future completion from `onPong` response receipt.
+- [ ] Understand `request(1)` maintains receive demand.
+- [ ] Know how to handle `ByteBuffer` with `remaining()` and callback lifetimes.
+- [ ] Design a heartbeat with nonce, one pending probe, RTT, and deadline using `System.nanoTime()`.
+- [ ] Classify `onError`, `onClose`, timeout, and intentional close/abort actions.
+- [ ] Never infer business health solely from Pong or `isInputClosed() == false`.
+- [ ] Have run both Java 11 programs and verified stdout.
 
-## 18. Tài liệu chính thức còn áp dụng
+## 18. Official Documentation Still Applicable
 
-1. [Java SE 11 — WebSocket](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html): `sendPing`, `sendPong`, `sendClose`, `abort`, `request`, trạng thái input/output và phản hồi Ping tự động.
-2. [Java SE 11 — WebSocket.Listener](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html): `onOpen`, `onPing`, `onPong`, `onError`, `onClose` và quyền sử dụng `ByteBuffer`.
-3. [Java SE 11 — WebSocket.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html): kết nối qua `buildAsync`, `connectTimeout` và cấu hình handshake.
+1. [Java SE 11 — WebSocket](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html): `sendPing`, `sendPong`, `sendClose`, `abort`, `request`, input/output states, and automatic Ping reply.
+2. [Java SE 11 — WebSocket.Listener](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html): `onOpen`, `onPing`, `onPong`, `onError`, `onClose`, and `ByteBuffer` usage rules.
+3. [Java SE 11 — WebSocket.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html): connecting via `buildAsync`, `connectTimeout`, and handshake configuration.
 4. [Java SE 11 — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): `remaining`, `position`, `limit`, `duplicate`.
-5. [Java SE 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html): theo dõi send completion, timeout, lỗi bất đồng bộ.
-6. [Java SE 11 — ScheduledExecutorService](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html): chạy heartbeat theo chu kỳ, hủy timer và quản lý executor.
-7. [RFC 6455 — WebSocket Protocol, Section 5.5](https://www.rfc-editor.org/rfc/rfc6455#section-5.5): Ping/Pong/Close control frame, độ dài 125 byte, payload phản hồi, unsolicited Pong.
-8. [Java SE 25 — WebSocket](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/WebSocket.html): xác nhận Java WebSocket client chuẩn vẫn có trên JDK LTS hiện đại.
+5. [Java SE 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html): tracking send completion, timeouts, and async errors.
+6. [Java SE 11 — ScheduledExecutorService](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html): running periodic heartbeats, canceling timers, and managing executors.
+7. [RFC 6455 — WebSocket Protocol, Section 5.5](https://www.rfc-editor.org/rfc/rfc6455#section-5.5): Ping/Pong/Close control frames, 125-byte length limit, echoed payloads, unsolicited Pongs.
+8. [Java SE 25 — WebSocket](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/WebSocket.html): confirming the standard Java WebSocket client remains available on modern LTS JDKs.
 
-**Nguyên tắc áp dụng:** dùng `sendPing` để **gửi một probe**, nhưng chỉ xác nhận probe thành công khi **`onPong` trả đúng nonce trong thời hạn**. Java 11 tự gửi Pong khi nhận Ping; ứng dụng cần quản lý receive demand, buffer, timer, lỗi và vòng đời kết nối. Một Pong thành công là tín hiệu WebSocket liveness tại thời điểm kiểm tra — **không** phải bảo đảm ứng dụng phía sau hoạt động đúng hoặc kết nối sẽ sống mãi.
+**Practical rule:** use `sendPing` to **send a probe**, but confirm probe success only when **`onPong` returns the matching nonce within the deadline**. Java 11 sends Pong automatically upon receiving Ping; the application must manage receive demand, buffers, timers, errors, and connection lifecycles. A successful Pong signals WebSocket liveness at the time of the check — it does **not** guarantee the backend application is working properly or that the connection will stay alive forever.

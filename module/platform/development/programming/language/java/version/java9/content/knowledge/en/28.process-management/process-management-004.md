@@ -1,88 +1,88 @@
-# ProcessHandle.Info và thông tin tiến trình có thể không có sẵn trong Java
+# ProcessHandle.Info and Potentially Unavailable Process Information in Java
 
-## Mục tiêu
+## Objectives
 
-Trong nhóm kiến thức **quản lý tiến trình**, Java 9 bổ sung Process API để quan sát và quản lý tiến trình của hệ điều hành. **ProcessHandle** đại diện cho một tiến trình; **ProcessHandle.Info** cung cấp snapshot các thuộc tính mô tả tiến trình đó.
+In the **process management** knowledge area, Java 9 added the Process API to observe and manage operating system processes. **ProcessHandle** represents a process; **ProcessHandle.Info** provides a snapshot of properties describing that process.
 
-Các thuộc tính trong **ProcessHandle.Info** được trả về bằng **Optional**. Một trường có thể không có sẵn vì hệ điều hành, runtime, quyền truy cập hoặc trạng thái tiến trình không cung cấp dữ liệu. Vì vậy, mã ứng dụng phải xử lý từng thuộc tính độc lập, kể cả khi một số trường khác vẫn có giá trị.
+Properties in **ProcessHandle.Info** are returned via **Optional**. A field may be unavailable because the operating system, runtime, access permissions, or process state does not provide the data. Therefore, application code must handle each property independently, even when other fields still have values.
 
-Bài này trình bày API còn dùng trong Java 17+, cách đọc các thuộc tính, phân biệt thông tin thiếu với dữ liệu rỗng và cách dùng Optional an toàn.
+This lesson presents the API still used in Java 17+, how to read properties, how to distinguish missing information from empty data, and how to use `Optional` safely.
 
-## 1. ProcessHandle và ProcessHandle.Info
+## 1. ProcessHandle and ProcessHandle.Info
 
-**ProcessHandle** đại diện cho một tiến trình của hệ điều hành. Các phương thức thường dùng:
+**ProcessHandle** represents an operating system process. Commonly used methods:
 
-- **ProcessHandle.current()** lấy handle của tiến trình Java hiện tại.
-- **ProcessHandle.of(pid)** tìm handle theo PID và trả về **Optional<ProcessHandle>**.
-- **pid()** trả về PID; **isAlive()** kiểm tra tiến trình còn hoạt động.
-- **info()** lấy snapshot thông tin dạng **ProcessHandle.Info**.
-- **parent()**, **children()** và **descendants()** truy vấn quan hệ giữa các tiến trình.
-- **onExit()** trả về **CompletableFuture<ProcessHandle>** hoàn tất khi tiến trình kết thúc.
+- **ProcessHandle.current()** gets the handle of the current Java process.
+- **ProcessHandle.of(pid)** looks up a handle by PID and returns **Optional<ProcessHandle>**.
+- **pid()** returns the PID; **isAlive()** checks whether the process is still active.
+- **info()** gets an information snapshot of type **ProcessHandle.Info**.
+- **parent()**, **children()**, and **descendants()** query relationships among processes.
+- **onExit()** returns a **CompletableFuture<ProcessHandle>** that completes when the process exits.
 
-**ProcessHandle.Info** là interface lồng trong **ProcessHandle**, chứa các thuộc tính như lệnh khởi chạy, tham số, thời điểm bắt đầu, thời lượng CPU và người dùng.
+**ProcessHandle.Info** is a nested interface inside **ProcessHandle**, containing properties such as launch command, arguments, start time, CPU duration, and user.
 
-Cần phân biệt hai lớp Optional:
+Two layers of `Optional` must be distinguished:
 
-1. **ProcessHandle.of(pid)** trả **Optional<ProcessHandle>** vì runtime có thể không tìm được handle cho PID đó.
-2. Khi đã có handle, **handle.info()** trả một đối tượng **ProcessHandle.Info**; từng thuộc tính trong đối tượng này lại có Optional riêng.
+1. **ProcessHandle.of(pid)** returns **Optional<ProcessHandle>** because the runtime may not find a handle for that PID.
+2. Once a handle is obtained, **handle.info()** returns a **ProcessHandle.Info** object; each property in this object in turn has its own `Optional`.
 
-Có handle không có nghĩa mọi trường thông tin đều có sẵn.
+Having a handle does not mean every information field is available.
 
-## 2. Các thuộc tính của ProcessHandle.Info
+## 2. Properties of ProcessHandle.Info
 
-| Phương thức | Kiểu trả về | Nội dung |
+| Method | Return Type | Content |
 |---|---|---|
-| **command()** | **Optional<String>** | Đường dẫn hoặc tên lệnh thực thi |
-| **commandLine()** | **Optional<String>** | Dòng lệnh khởi chạy tiến trình |
-| **arguments()** | **Optional<String[]>** | Mảng đối số truyền cho lệnh |
-| **startInstant()** | **Optional<Instant>** | Thời điểm tiến trình bắt đầu |
-| **totalCpuDuration()** | **Optional<Duration>** | Tổng thời gian CPU đã sử dụng |
-| **user()** | **Optional<String>** | Người dùng sở hữu tiến trình |
+| **command()** | **Optional<String>** | Path or name of the executable command |
+| **commandLine()** | **Optional<String>** | Command line that launched the process |
+| **arguments()** | **Optional<String[]>** | Array of arguments passed to the command |
+| **startInstant()** | **Optional<Instant>** | Time the process started |
+| **totalCpuDuration()** | **Optional<Duration>** | Total CPU time used |
+| **user()** | **Optional<String>** | User owning the process |
 
-Các phương thức có thể trả về **Optional.empty()**. Đây là một phần hợp đồng API, không nhất thiết là lỗi.
+These methods can return **Optional.empty()**. This is part of the API contract, not necessarily an error.
 
-- **command()** cung cấp tên hoặc đường dẫn executable. Định dạng có thể khác nhau giữa Windows, Linux và macOS; không nên giả định luôn có đường dẫn tuyệt đối.
-- **commandLine()** cung cấp dòng lệnh nếu runtime lấy được. Trường này có thể vắng mặt ngay cả khi **command()** có giá trị.
-- **arguments()** trả mảng chuỗi. **Optional.empty()** nghĩa là không lấy được thông tin đối số; Optional có mặt với mảng độ dài 0 nghĩa là mảng có sẵn nhưng không có phần tử.
-- **startInstant()** là thời điểm bắt đầu dạng **Instant**. Có thể dùng để tính thời gian tồn tại gần đúng khi kết hợp với thời gian hiện tại.
-- **totalCpuDuration()** là tổng thời gian CPU dạng **Duration**, không phải thời gian thực từ lúc tiến trình bắt đầu. Tiến trình chờ I/O lâu có thể có thời gian CPU thấp hơn nhiều so với thời gian tồn tại.
-- **user()** là tên người dùng liên quan đến tiến trình nếu runtime truy xuất được. Không nên giả định đây luôn là tên tài khoản của ứng dụng đang gọi API.
+- **command()** provides the executable name or path. The format can differ across Windows, Linux, and macOS; do not assume an absolute path is always present.
+- **commandLine()** provides the command line if the runtime can retrieve it. This field may be absent even when **command()** has a value.
+- **arguments()** returns a string array. **Optional.empty()** means argument information could not be retrieved; a present `Optional` with a length-0 array means the array is available but has no elements.
+- **startInstant()** is the start time as an **Instant**. It can be used to calculate approximate uptime when combined with the current time.
+- **totalCpuDuration()** is the total CPU time as a **Duration**, not wall-clock elapsed time since the process started. A process waiting long on I/O may have CPU time much lower than its lifetime.
+- **user()** is the username associated with the process if the runtime can retrieve it. Do not assume this is always the account name of the application calling the API.
 
-## 3. Vì sao thông tin có thể không có sẵn?
+## 3. Why Might Information Be Unavailable?
 
-Process API dựa trên dữ liệu mà hệ điều hành và runtime có thể truy xuất. Mức hỗ trợ khác nhau giữa nền tảng và cấu hình chạy.
+The Process API relies on data that the operating system and runtime can retrieve. Support levels vary across platforms and runtime configurations.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. **Khác biệt hệ điều hành**: không phải nền tảng nào cũng cung cấp cùng một tập thuộc tính.
-2. **Quyền truy cập**: người dùng hoặc tiến trình hiện tại có thể không được phép xem một số dữ liệu của tiến trình khác.
-3. **Giới hạn runtime**: implementation có thể không lấy được một trường dù handle vẫn tồn tại.
-4. **Vòng đời tiến trình**: tiến trình có thể kết thúc trong khi ứng dụng đang truy vấn hoặc đang sử dụng dữ liệu đã lấy.
-5. **Dữ liệu hệ điều hành không đầy đủ**: hệ điều hành có thể không ghi nhận hoặc không cung cấp trường cần thiết.
+1. **Operating system differences**: not every platform provides the same set of properties.
+2. **Access permissions**: the current user or process may not be allowed to view certain data of another process.
+3. **Runtime limitations**: the implementation may be unable to obtain a field even though the handle exists.
+4. **Process lifecycle**: the process may exit while the application is querying or using retrieved data.
+5. **Incomplete OS data**: the operating system may not record or provide the required field.
 
-Vì vậy, không viết logic giả định **command()**, **arguments()**, **user()** hay các trường khác luôn có giá trị.
+Therefore, do not write logic assuming **command()**, **arguments()**, **user()**, or other fields always have a value.
 
-### Snapshot không phải dữ liệu cập nhật liên tục
+### A Snapshot Is Not Continuously Updated Data
 
-**ProcessHandle.info()** trả snapshot tại thời điểm truy vấn, không phải đối tượng theo dõi liên tục mọi thay đổi của tiến trình.
+**ProcessHandle.info()** returns a snapshot at query time, not an object continuously tracking every change to the process.
 
-Nếu cần thông tin mới, hãy truy vấn lại tại thời điểm cần thiết và kiểm tra **isAlive()** khi phù hợp. Không dùng snapshot cũ làm bằng chứng rằng tiến trình vẫn chạy hoặc mọi thuộc tính vẫn còn đúng.
+If you need fresh information, query again when needed and check **isAlive()** where appropriate. Do not use an old snapshot as proof that a process is still running or that all properties remain valid.
 
-Giữa lúc lấy handle và lúc truy vấn thuộc tính, tiến trình có thể đã kết thúc. Mã cần chấp nhận tình huống đó thay vì giả định tiến trình tồn tại suốt thao tác.
+Between obtaining the handle and querying a property, the process may have already exited. Code must accommodate that situation instead of assuming the process persists throughout the operation.
 
-## 4. Kiểm tra Optional đúng cách
+## 4. Checking Optional Properly
 
-Có thể dùng các phương thức Optional tiêu chuẩn:
+You can use standard `Optional` methods:
 
-- **isPresent()** kiểm tra có giá trị.
-- **ifPresent(action)** chỉ chạy action khi có giá trị.
-- **ifPresentOrElse(action, emptyAction)** xử lý riêng hai trường hợp.
-- **orElse(defaultValue)** cung cấp giá trị thay thế.
-- **orElseGet(supplier)** chỉ gọi supplier khi cần giá trị thay thế.
-- **orElseThrow()** ném exception nếu thiếu giá trị.
-- **map()** biến đổi giá trị khi có mặt và giữ kết quả ở dạng Optional.
+- **isPresent()** checks whether a value exists.
+- **ifPresent(action)** runs the action only when a value is present.
+- **ifPresentOrElse(action, emptyAction)** handles both cases separately.
+- **orElse(defaultValue)** provides a fallback value.
+- **orElseGet(supplier)** calls the supplier only when a fallback value is needed.
+- **orElseThrow()** throws an exception if the value is missing.
+- **map()** transforms the value when present and keeps the result as an `Optional`.
 
-Ví dụ:
+Example:
 
 ```java
 ProcessHandle.Info info = ProcessHandle.current().info();
@@ -92,28 +92,28 @@ info.command().ifPresentOrElse(
         () -> System.out.println("Command is unavailable"));
 ```
 
-Nếu chỉ cần hiển thị trạng thái, không cần gọi **get()** hoặc giả định thuộc tính luôn có mặt.
+If you only need to display availability status, you do not need to call **get()** or assume the property is always present.
 
-Đoạn mã sau có thể ném **NoSuchElementException**:
+The following code can throw **NoSuchElementException**:
 
 ```java
 String command = info.command().get();
 ```
 
-Cách an toàn hơn:
+Safer approach:
 
 ```java
 String command = info.command()
         .orElse("Command information unavailable");
 ```
 
-Chỉ dùng giá trị thay thế khi ứng dụng thật sự chấp nhận dữ liệu thiếu. Nếu thiếu thuộc tính khiến thao tác không thể tiếp tục, dùng **orElseThrow()** với thông báo rõ ràng hoặc trả kết quả lỗi theo hợp đồng ứng dụng.
+Use a fallback value only when the application genuinely accepts missing data. If a missing property prevents continuing the operation, use **orElseThrow()** with a clear message or return an error result per the application contract.
 
-Không tự đặt 0, chuỗi rỗng hoặc một thời điểm mặc định rồi coi đó là dữ liệu tiến trình thật. Ví dụ, thay **totalCpuDuration()** rỗng bằng **Duration.ZERO** có thể khiến báo cáo hiểu nhầm rằng tiến trình chưa dùng CPU. Nếu hiển thị giá trị mặc định, cần nói rõ đó là giá trị thay thế.
+Do not substitute `0`, an empty string, or a default timestamp and treat it as real process data. For example, replacing an empty **totalCpuDuration()** with **Duration.ZERO** can mislead reports into showing that the process used no CPU. If displaying a default value, explicitly indicate that it is a fallback.
 
-## 5. Xử lý từng trường thông tin
+## 5. Handling Individual Information Fields
 
-Có thể viết helper tổng quát để hiển thị trạng thái:
+You can write a generic helper to display status:
 
 ```java
 private static void report(String label, Optional<?> value) {
@@ -122,7 +122,7 @@ private static void report(String label, Optional<?> value) {
 }
 ```
 
-Sau đó gọi cho các thuộc tính:
+Then invoke it for the properties:
 
 ```java
 ProcessHandle.Info info = ProcessHandle.current().info();
@@ -135,9 +135,9 @@ report("start instant", info.startInstant());
 report("total CPU duration", info.totalCpuDuration());
 ```
 
-Helper chỉ báo sự hiện diện. Khi cần dùng giá trị, hãy xử lý bên trong **ifPresent**, **map**, **orElse** hoặc một thao tác Optional phù hợp.
+The helper only reports presence. When you need to use the value, handle it inside **ifPresent**, **map**, **orElse**, or another appropriate `Optional` operation.
 
-Nếu chỉ cần số lượng đối số:
+If you only need the argument count:
 
 ```java
 info.arguments().ifPresentOrElse(
@@ -146,16 +146,16 @@ info.arguments().ifPresentOrElse(
         () -> System.out.println("Arguments unavailable"));
 ```
 
-Không in toàn bộ tham số một cách mặc định. Dòng lệnh có thể chứa token, mật khẩu, đường dẫn riêng tư hoặc dữ liệu nhạy cảm được truyền qua đối số. Chỉ ghi log các trường đã được kiểm soát và thực sự cần cho chẩn đoán.
+Do not print all arguments by default. The command line can contain tokens, passwords, private paths, or sensitive data passed via arguments. Only log fields that are controlled and genuinely needed for diagnostics.
 
-## 6. Phân biệt tiến trình không tồn tại và thông tin không có sẵn
+## 6. Distinguishing a Non-Existent Process from Unavailable Information
 
-Hai tình huống này khác nhau:
+These two situations are different:
 
-- **ProcessHandle.of(pid)** trả Optional rỗng: runtime không tìm được handle cho PID đó tại thời điểm truy vấn.
-- **ProcessHandle.of(pid)** có giá trị nhưng một thuộc tính của **handle.info()** rỗng: handle có sẵn, nhưng trường thông tin cụ thể không được cung cấp.
+- **ProcessHandle.of(pid)** returns an empty `Optional`: the runtime could not find a handle for that PID at the time of the query.
+- **ProcessHandle.of(pid)** has a value, but a property of **handle.info()** is empty: the handle is available, yet the specific information field was not provided.
 
-Ví dụ:
+Example:
 
 ```java
 long pid = ProcessHandle.current().pid();
@@ -169,13 +169,13 @@ process.ifPresentOrElse(
         () -> System.out.println("Process handle unavailable"));
 ```
 
-Ngay cả khi **ProcessHandle.of(pid)** trả handle, tiến trình vẫn có thể kết thúc sau đó. PID cũng có thể được hệ điều hành tái sử dụng; không lưu PID lâu dài rồi coi nó là định danh duy nhất vĩnh viễn.
+Even when **ProcessHandle.of(pid)** returns a handle, the process can still exit afterward. PIDs can also be reused by the operating system; do not store a PID long-term and treat it as a permanently unique identifier.
 
-## 7. Ví dụ Java hoàn chỉnh
+## 7. Complete Java Example
 
-Ví dụ lấy thông tin của tiến trình Java hiện tại. Chương trình chỉ in trạng thái có sẵn/không có sẵn và số lượng đối số; không in đường dẫn executable, tên người dùng hoặc nội dung đối số.
+The example retrieves information for the current Java process. The program only prints availability status and the argument count; it does not print the executable path, username, or argument contents.
 
-Tạo tệp **ProcessInfoAvailabilityDemo.java**:
+Create file **ProcessInfoAvailabilityDemo.java**:
 
 ```java
 import java.util.Optional;
@@ -211,14 +211,14 @@ public class ProcessInfoAvailabilityDemo {
 }
 ```
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ```bash
 javac --release 17 ProcessInfoAvailabilityDemo.java
 java ProcessInfoAvailabilityDemo
 ```
 
-Một lần chạy mẫu trên môi trường OpenJDK 24.0.2:
+A sample run on an OpenJDK 24.0.2 environment:
 
 ```text
 current process alive: true
@@ -231,35 +231,35 @@ start instant: available
 total CPU duration: available
 ```
 
-Các dòng về khả năng có sẵn có thể khác trên hệ điều hành, runtime và quyền truy cập khác. Trong lần chạy mẫu này, **command()** có giá trị nhưng **commandLine()** và **arguments()** không có sẵn. Ứng dụng cần xử lý từng Optional độc lập thay vì giả định các trường luôn xuất hiện cùng nhau.
+Availability lines may differ on other operating systems, runtimes, and access permissions. In this sample run, **command()** has a value whereas **commandLine()** and **arguments()** are unavailable. Applications must handle each `Optional` independently instead of assuming fields always appear together.
 
-## 8. Lưu ý về bảo mật và logging
+## 8. Security and Logging Notes
 
-Thông tin tiến trình có thể tiết lộ dữ liệu của hệ thống:
+Process information can reveal system data:
 
-- **commandLine()** và **arguments()** có thể chứa token truy cập, thông tin xác thực, tham số nội bộ hoặc đường dẫn nhạy cảm.
-- **user()** có thể tiết lộ tên tài khoản hệ điều hành.
-- **command()** có thể tiết lộ cấu trúc thư mục hoặc vị trí cài đặt ứng dụng.
-- PID và thời điểm bắt đầu hữu ích cho vận hành, nhưng vẫn cần được ghi log theo chính sách của hệ thống.
+- **commandLine()** and **arguments()** can contain access tokens, credentials, internal parameters, or sensitive paths.
+- **user()** can reveal operating system account names.
+- **command()** can reveal directory structures or application installation locations.
+- PID and start time are useful for operations, yet still need to be logged according to system policy.
 
-Khi ghi log, ưu tiên trạng thái có sẵn/không có sẵn, PID và số liệu thật sự cần thiết. Nếu cần ghi nội dung command hoặc arguments, hãy lọc hoặc che dữ liệu nhạy cảm trước khi ghi.
+When logging, prefer availability status, PID, and strictly necessary metrics. If you need to log command or argument contents, filter or mask sensitive data before writing.
 
-Không dùng **ProcessHandle.Info** làm cơ chế xác thực hoặc cấp quyền. Thông tin mô tả tiến trình phục vụ quan sát và chẩn đoán; quyền truy cập tài nguyên phải dựa trên cơ chế bảo mật phù hợp của hệ điều hành và ứng dụng.
+Do not use **ProcessHandle.Info** as an authentication or authorization mechanism. Process descriptive information is for observation and diagnostics; resource access rights must rely on proper operating system and application security mechanisms.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-1. **Gọi get() trên Optional mà không kiểm tra**: nếu thuộc tính không có sẵn, chương trình ném NoSuchElementException. Dùng ifPresent, orElse hoặc orElseThrow phù hợp.
-2. **Cho rằng có ProcessHandle nghĩa là mọi trường Info đều có**: mỗi thuộc tính là Optional riêng và có thể vắng mặt độc lập.
-3. **Nhầm Optional rỗng với chuỗi rỗng hoặc mảng rỗng**: Optional.empty() biểu thị không có dữ liệu; Optional chứa chuỗi rỗng hoặc mảng 0 phần tử là giá trị đã có nhưng rỗng.
-4. **Cho rằng command có mặt thì commandLine cũng có mặt**: các thuộc tính có thể được cung cấp độc lập; kiểm tra từng Optional.
-5. **Coi snapshot là trạng thái hiện tại mãi mãi**: thông tin được lấy tại thời điểm truy vấn và có thể cũ khi tiến trình thay đổi hoặc kết thúc.
-6. **Giả định mọi hệ điều hành cung cấp cùng một trường**: hỗ trợ và quyền truy cập khác nhau; luôn chuẩn bị cho Optional rỗng.
-7. **Dùng giá trị mặc định như thể đó là số đo thật**: thay totalCpuDuration() rỗng bằng Duration.ZERO có thể làm sai báo cáo.
-8. **Ghi toàn bộ command line và arguments vào log**: đối số có thể chứa bí mật. Chỉ ghi trường cần thiết và lọc dữ liệu nhạy cảm.
-9. **Coi PID là định danh vĩnh viễn**: PID có thể được tái sử dụng sau khi tiến trình kết thúc. Kiểm tra trạng thái và thời điểm khi cần đối chiếu.
+1. **Calling `get()` on `Optional` without checking**: if the property is unavailable, the program throws `NoSuchElementException`. Use `ifPresent`, `orElse`, or `orElseThrow` appropriately.
+2. **Thinking having `ProcessHandle` means every `Info` field is present**: each property is a separate `Optional` and can be absent independently.
+3. **Confusing an empty `Optional` with an empty string or empty array**: `Optional.empty()` indicates no data; an `Optional` containing an empty string or a 0-element array is a present value that is empty.
+4. **Assuming `commandLine` is present whenever `command` is present**: properties may be provided independently; check each `Optional`.
+5. **Treating a snapshot as forever current**: information is captured at query time and can become stale when the process changes or exits.
+6. **Assuming every OS provides the same fields**: support and access permissions differ; always prepare for empty `Optional`s.
+7. **Using default values as if they were real measurements**: replacing an empty `totalCpuDuration()` with `Duration.ZERO` can skew reports.
+8. **Logging entire command lines and arguments**: arguments may contain secrets. Log only needed fields and filter sensitive data.
+9. **Treating PID as a permanent identifier**: PIDs can be reused after a process exits. Check state and timestamps when correlating.
 
-## Kết luận
+## Conclusion
 
-**ProcessHandle.Info** cung cấp snapshot thông tin mô tả tiến trình, gồm command, command line, arguments, user, thời điểm bắt đầu và thời lượng CPU. Mỗi thuộc tính được trả về bằng Optional vì khả năng truy xuất phụ thuộc nền tảng, runtime, quyền truy cập và trạng thái tiến trình.
+**ProcessHandle.Info** provides a snapshot of descriptive process information, including command, command line, arguments, user, start time, and CPU duration. Each property is returned as an `Optional` because retrievability depends on the platform, runtime, access permissions, and process state.
 
-Hãy kiểm tra từng Optional độc lập, phân biệt dữ liệu không có với dữ liệu rỗng, không gọi get() khi chưa xử lý trường hợp vắng mặt và tránh ghi thông tin nhạy cảm vào log. Cách tiếp cận này giúp chương trình hoạt động ổn định ngay cả khi hệ điều hành chỉ cung cấp một phần thông tin tiến trình.
+Check each `Optional` independently, distinguish unavailable data from empty data, never call `get()` without handling the absent case, and avoid writing sensitive information to logs. This approach keeps programs resilient even when the operating system provides only partial process information.

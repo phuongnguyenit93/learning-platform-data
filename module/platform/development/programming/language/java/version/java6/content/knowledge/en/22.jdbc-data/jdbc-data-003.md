@@ -1,61 +1,61 @@
-# National character stream và truyền dữ liệu văn bản lớn trong JDBC (Java 17+)
+# National Character Streams and Large Text Transfer in JDBC (Java 17+)
 
-## 1. Bài toán: lưu và đọc văn bản Unicode lớn từ cơ sở dữ liệu
+## 1. The problem: storing and reading large Unicode text from a database
 
-Trong ứng dụng Java, cột dữ liệu có thể chứa mô tả sản phẩm nhiều ngôn ngữ, tài liệu pháp lý, nội dung bài viết, phụ đề, bản thảo hoặc log văn bản dài. Nếu mọi lần ghi đều đọc toàn bộ file bằng `Files.readString(...)` rồi đưa vào `PreparedStatement.setString(...)`, ứng dụng phải giữ một `String` rất lớn trong bộ nhớ. Khi truy vấn, `ResultSet.getString(...)` cũng tạo một đối tượng `String` chứa toàn bộ nội dung.
+In Java applications, a data column may store multilingual product descriptions, legal documents, article contents, subtitles, drafts, or long text logs. If every write reads the entire file via `Files.readString(...)` and passes it to `PreparedStatement.setString(...)`, the application has to keep a very large `String` in memory. When querying, `ResultSet.getString(...)` also creates a `String` object containing the entire content.
 
-JDBC có nhóm API **national character streams** dựa trên `java.io.Reader`, cho phép truyền dữ liệu ký tự từ nguồn vào database và đọc ra theo từng phần. Hai phương thức trọng tâm:
+JDBC provides the **national character streams** API group based on `java.io.Reader`, allowing character data to be transferred from a source into the database and read back incrementally. Two central methods:
 
 ```java
 preparedStatement.setNCharacterStream(2, reader);
 Reader content = resultSet.getNCharacterStream("body");
 ```
 
-Đây là **snippet**: `preparedStatement` và `resultSet` phải là các đối tượng JDBC còn mở, `reader` phải là `Reader` hợp lệ; thứ tự bind parameter và tên cột tùy câu SQL thực tế.
+This is a **snippet**: `preparedStatement` and `resultSet` must be open JDBC objects, and `reader` must be a valid `Reader`; parameter bind order and column names depend on the actual SQL statement.
 
-**Chữ N trong national character** liên quan các SQL/JDBC data types như `NCHAR`, `NVARCHAR`, `LONGNVARCHAR` và `NCLOB`. Driver thực hiện chuyển đổi từ định dạng ký tự Java sang **national character set** của cơ sở dữ liệu (hoặc ngược lại) nếu hỗ trợ. Không nên suy từ chữ “national” rằng mọi database đều có một bảng mã N riêng hay rằng VARCHAR không lưu được Unicode. Nhiều hệ DB hiện đại đã hỗ trợ Unicode ngay trong VARCHAR/TEXT với encoding phù hợp, và một số driver **không** hỗ trợ những JDBC N-methods.
+**The letter N in national character** relates to SQL/JDBC data types such as `NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, and `NCLOB`. The driver converts from Java's character representation to the database's **national character set** (or vice versa) if supported. Do not infer from the word "national" that every database has a separate N encoding or that VARCHAR cannot store Unicode. Many modern DBs already support Unicode directly in VARCHAR/TEXT with a suitable encoding, and some drivers **do not** support these JDBC N-methods.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn sẽ biết:
-1. Khi nào nên dùng `setNCharacterStream`/`getNCharacterStream` thay vì `setNString`/`getNString`.
-2. Phân biệt `NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, `NCLOB` và LOB APIs.
-3. Chuyển dữ liệu từ UTF-8 file sang `Reader`, giữ stream mở suốt `executeUpdate()` và đóng đúng thứ tự.
-4. Hiểu lengthless overload với overload `long length`, phân biệt bytes, UTF-16 code units, Unicode code points và ký tự hiển thị.
-5. Áp dụng `ResultSet` streaming, xử lý SQL NULL, transaction, driver không hỗ trợ và kiểm thử round-trip tiếng Việt/emoji.
-6. Biên dịch và chạy chương trình Java 17+ độc lập, rồi xem chương trình JDBC thực tế cần driver và database.
+After this lesson, you will know how to:
+1. Decide when to use `setNCharacterStream`/`getNCharacterStream` instead of `setNString`/`getNString`.
+2. Distinguish `NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, `NCLOB`, and LOB APIs.
+3. Transfer data from a UTF-8 file to a `Reader`, keep the stream open throughout `executeUpdate()`, and close in the right order.
+4. Understand the lengthless overload versus the `long length` overload, and distinguish bytes, UTF-16 code units, Unicode code points, and visible characters.
+5. Apply `ResultSet` streaming, handle SQL NULL, transactions, unsupported drivers, and test Vietnamese/emoji round-trips.
+6. Compile and run a standalone Java 17+ program, then review a real JDBC program requiring a driver and database.
 
-## 2. National SQL types và API Java tương ứng
+## 2. National SQL types and corresponding Java APIs
 
-Bốn JDBC type codes được khai báo trong `java.sql.Types`:
+Four JDBC type codes are declared in `java.sql.Types`:
 
-| JDBC type | Ý nghĩa khái quát | API liên quan | Lưu ý |
+| JDBC type | General meaning | Related APIs | Notes |
 | --- | --- | --- | --- |
-| `Types.NCHAR` | Ký tự national có độ dài cố định. | `setNString`, `getNString`, `getNCharacterStream`. | Cột fixed-length có thể chịu padding/trailing spaces theo DB. |
-| `Types.NVARCHAR` | Chuỗi national độ dài biến đổi. | `setNString`, `getNString`, `setNCharacterStream`. | Có giới hạn độ dài theo schema/driver. |
-| `Types.LONGNVARCHAR` | Văn bản national dài. | `setNCharacterStream`, `getNCharacterStream`. | Data type cụ thể trong SQL DDL thay đổi theo vendor. |
-| `Types.NCLOB` | National character large object. | `setNClob`, `getNClob`, `java.sql.NClob`. | Có vòng đời LOB/transaction riêng, hỗ trợ theo driver. |
+| `Types.NCHAR` | Fixed-length national characters. | `setNString`, `getNString`, `getNCharacterStream`. | Fixed-length columns may incur padding/trailing spaces depending on the DB. |
+| `Types.NVARCHAR` | Variable-length national string. | `setNString`, `getNString`, `setNCharacterStream`. | Has length limits per schema/driver. |
+| `Types.LONGNVARCHAR` | Long national text. | `setNCharacterStream`, `getNCharacterStream`. | The specific data type in SQL DDL varies by vendor. |
+| `Types.NCLOB` | National character large object. | `setNClob`, `getNClob`, `java.sql.NClob`. | Has its own LOB/transaction lifecycle; support varies by driver. |
 
-`Types.NCHAR` và các hằng còn lại là **JDBC type codes**, không nhất thiết là tên SQL DDL có thể copy nguyên cho mọi hệ quản trị. PostgreSQL, MySQL, Oracle, SQL Server và các database khác có loại cột, giới hạn và cơ chế Unicode riêng. Việc dùng `NCHAR/NVARCHAR/LONGNVARCHAR/NCLOB` phải dựa vào **schema, metadata và driver vendor** chứ không phải giả định một SQL DDL phổ dụng.
+`Types.NCHAR` and the remaining constants are **JDBC type codes**, not necessarily SQL DDL names you can copy verbatim for every DBMS. PostgreSQL, MySQL, Oracle, SQL Server, and other databases have their own column types, limits, and Unicode mechanisms. Using `NCHAR/NVARCHAR/LONGNVARCHAR/NCLOB` must be based on **schema, metadata, and driver vendor**, rather than assuming a universal SQL DDL.
 
-### 2.1. So sánh các nhóm API
+### 2.1. Comparing the API groups
 
-| Nhu cầu | API nên cân nhắc | Đặc điểm |
+| Need | API to consider | Characteristics |
 | --- | --- | --- |
-| Ghi một chuỗi national ngắn/đã có trong RAM | `PreparedStatement.setNString(index, value)` | Nhận `String`; đơn giản, nhưng dữ liệu phải có sẵn. |
-| Ghi national character data từ nguồn text dài | `setNCharacterStream(index, Reader)` | Nhận `Reader`, không yêu cầu materialize toàn bộ vào `String`. |
-| Ghi với length đã được xác định chính xác | `setNCharacterStream(index, Reader, long length)` | Thông báo số ký tự dự kiến; driver có thể tối ưu hơn. |
-| Đọc national character data theo stream | `ResultSet.getNCharacterStream(index/label)` | Trả `Reader`, có thể là `null` nếu SQL NULL. |
-| Đọc nội dung không quá lớn thành `String` | `ResultSet.getNString(index/label)` | Materialize chuỗi, không phù hợp tải cực lớn. |
-| Ghi cột NCLOB trực tiếp từ text stream | `PreparedStatement.setNClob(index, Reader)` | Định hướng driver truyền dữ liệu như SQL `NCLOB`. |
-| Đọc cột NCLOB | `ResultSet.getNClob(index/label)` | Trả `NClob`, có thể đọc qua `getCharacterStream()` và `free()`. |
-| Ghi kiểu character thông thường, không phải N | `setCharacterStream` / `setClob` | Cũng có thể lưu Unicode nếu DB/driver encoding hỗ trợ. |
+| Write a short/in-RAM national string | `PreparedStatement.setNString(index, value)` | Accepts `String`; simple, but data must already be in memory. |
+| Write national character data from a long text source | `setNCharacterStream(index, Reader)` | Accepts `Reader`, does not require materializing everything into a `String`. |
+| Write with a precisely determined length | `setNCharacterStream(index, Reader, long length)` | Informs the driver of expected character count; driver may optimize better. |
+| Read national character data as a stream | `ResultSet.getNCharacterStream(index/label)` | Returns `Reader`, may be `null` for SQL NULL. |
+| Read moderately sized content into a `String` | `ResultSet.getNString(index/label)` | Materializes string, unsuitable for extremely large payloads. |
+| Write an NCLOB column directly from a text stream | `PreparedStatement.setNClob(index, Reader)` | Instructs the driver to transmit data as SQL `NCLOB`. |
+| Read an NCLOB column | `ResultSet.getNClob(index/label)` | Returns `NClob`, readable via `getCharacterStream()` and `free()`. |
+| Write regular character types, non-N | `setCharacterStream` / `setClob` | Can also store Unicode if DB/driver encoding supports it. |
 
-**Không tự chuyển `setNCharacterStream` thành “Unicode bắt buộc”:** Java `Reader` luôn làm việc với dữ liệu ký tự; `setCharacterStream` cũng nhận `Reader` và có thể truyền Unicode đúng nếu column encoding tương thích. `N` là một hợp đồng **SQL national character types**, không phải một kiểu mã hóa UTF-8 trực tiếp của Java.
+**Do not equate `setNCharacterStream` with "mandatory Unicode":** Java `Reader` always operates on character data; `setCharacterStream` also takes a `Reader` and can pass Unicode accurately if the column encoding is compatible. `N` is a **SQL national character types** contract, not a direct Java UTF-8 encoding mode.
 
-## 3. setNCharacterStream: cách truyền Reader vào PreparedStatement
+## 3. setNCharacterStream: passing a Reader into PreparedStatement
 
-JDBC cung cấp hai overload chính:
+JDBC provides two primary overloads:
 
 ```java
 void setNCharacterStream(int parameterIndex, Reader value)
@@ -65,9 +65,9 @@ void setNCharacterStream(int parameterIndex, Reader value, long length)
         throws SQLException;
 ```
 
-Đây là **chữ ký API rút gọn**, không phải source hoàn chỉnh. Với Java 17+, cả hai overload được hỗ trợ ở mức JDBC interface; một JDBC driver cụ thể có thể báo `SQLFeatureNotSupportedException` hoặc `SQLException`.
+These are **abbreviated API signatures**, not complete source code. With Java 17+, both overloads are supported at the JDBC interface level; a specific JDBC driver may throw `SQLFeatureNotSupportedException` or `SQLException`.
 
-### 3.1. Overload không cần length
+### 3.1. Lengthless overload
 
 ```java
 try (Reader reader =
@@ -81,57 +81,57 @@ try (Reader reader =
 }
 ```
 
-Đây là **snippet** trong method có `Path inputPath`, `long docId`, `Connection connection`, cần import `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, `java.io.Reader`, `java.sql.PreparedStatement`. Không phải chương trình standalone.
+This is a **snippet** inside a method with `Path inputPath`, `long docId`, `Connection connection`, requiring imports `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, `java.io.Reader`, `java.sql.PreparedStatement`. It is not a standalone program.
 
-**Cách hoạt động:**
-1. `Files.newBufferedReader(..., UTF_8)` giải mã file text UTF-8 thành dữ liệu `char` cho `Reader`.
-2. `ps.setNCharacterStream(2, reader)` bind reader vào parameter thứ **hai**, vì JDBC parameter indexes bắt đầu từ **1**.
-3. `ps.executeUpdate()` thực hiện câu SQL; driver có thể đọc reader **khi thực thi**, không nhất thiết ngay lúc bind.
-4. `try-with-resources` giữ reader và statement mở trong suốt execute rồi đóng cả hai khi rời block, kể cả có exception.
+**How it works:**
+1. `Files.newBufferedReader(..., UTF_8)` decodes the UTF-8 text file into `char` data for `Reader`.
+2. `ps.setNCharacterStream(2, reader)` binds the reader to the **second** parameter, as JDBC parameter indices start at **1**.
+3. `ps.executeUpdate()` runs the SQL statement; the driver may read the reader **at execution time**, not necessarily during binding.
+4. `try-with-resources` keeps the reader and statement open throughout execution and closes both upon leaving the block, even if an exception occurs.
 
-**Không đóng `reader` ngay sau `setNCharacterStream(...)` rồi mới gọi `executeUpdate()`.** Nhiều driver đọc dữ liệu vào lúc execute và sẽ gặp stream đã đóng.
+**Do not close `reader` immediately after `setNCharacterStream(...)` before calling `executeUpdate()`.** Many drivers read data during execution and will encounter a closed stream.
 
-### 3.2. Overload có length
+### 3.2. Overload with length
 
 ```java
-long declaredLength = ...; // Số ký tự thật Reader sẽ cung cấp.
+long declaredLength = ...; // Actual number of characters the Reader will provide.
 ps.setNCharacterStream(2, reader, declaredLength);
 ```
 
-Đây là snippet minh họa; cần xác định `declaredLength` thật chính xác từ source. **`length` đếm ký tự của stream, không phải số byte UTF-8 của file.** Đừng truyền `Files.size(path)` làm length cho file UTF-8 có dấu tiếng Việt hoặc emoji, vì `Files.size` trả **bytes**.
+This is an illustrative snippet; `declaredLength` must be accurately determined from the source. **`length` counts stream characters, not UTF-8 file bytes.** Do not pass `Files.size(path)` as length for a UTF-8 file with Vietnamese diacritics or emoji, because `Files.size` returns **bytes**.
 
-Các chi tiết cần nhớ:
-- `Reader.read(char[])` cung cấp các đơn vị `char` (UTF-16) của Java. Một Unicode code point ngoài BMP thường sử dụng **hai `char`** (surrogate pair).
-- `String.length()` đếm UTF-16 code units; `String.codePointCount(...)` đếm Unicode code points; đó là hai đại lượng khác nhau.
-- `Reader.transferTo(Writer)` trả số **ký tự Java `char` đã chuyển** theo hợp đồng API, không phải UTF-8 bytes.
-- Theo Javadoc, `length` của `setNCharacterStream` là **number of characters** trong parameter data. Nếu chưa thể xác định đáng tin, dùng overload **không length**; đừng dựa vào số bytes hoặc tự đoán.
-- Với overload có length, driver có thể kiểm tra stream ngắn/dài khác số khai báo, gây lỗi hoặc cắt theo hợp đồng của nó. Cần test với JDBC driver thật, nhất là khi nội dung có surrogate pairs/combining marks.
+Key details to remember:
+- `Reader.read(char[])` delivers Java `char` (UTF-16) units. A Unicode code point outside the BMP typically uses **two `char` values** (a surrogate pair).
+- `String.length()` counts UTF-16 code units; `String.codePointCount(...)` counts Unicode code points; these are two different quantities.
+- `Reader.transferTo(Writer)` returns the number of **Java `char` characters transferred** per the API contract, not UTF-8 bytes.
+- According to Javadoc, the `length` of `setNCharacterStream` is the **number of characters** in the parameter data. If it cannot be reliably determined, use the **lengthless** overload; do not rely on byte counts or guess.
+- With the length overload, the driver may check if the stream is shorter/longer than declared, throwing an error or truncating per its contract. Test with the real JDBC driver, especially when content contains surrogate pairs/combining marks.
 
-Đối với nguồn file lớn, việc quét một lượt chỉ để đếm có thể tốn I/O và làm mất lợi ích streaming. Hãy xem driver docs; một số driver tối ưu tốt hơn khi biết length, nhưng không nên đặt length sai để đổi lấy hiệu năng.
+For large file sources, scanning once just to count can cost extra I/O and negate streaming benefits. Check driver docs; some drivers optimize better when length is known, but you should never supply an inaccurate length in exchange for performance.
 
-### 3.3. Reader khác InputStream
+### 3.3. Reader vs. InputStream
 
 | `Reader` | `InputStream` |
 | --- | --- |
-| Đọc **ký tự** (`char`). | Đọc **bytes**. |
-| `Files.newBufferedReader(path, UTF_8)` giải mã từ bytes. | `Files.newInputStream(path)` đưa bytes thô. |
-| Phù hợp `setNCharacterStream`, `setNClob`. | Phù hợp binary APIs như `setBinaryStream`, `setBlob`. |
-| Độ dài API là số ký tự. | Độ dài binary API là số bytes. |
+| Reads **characters** (`char`). | Reads **bytes**. |
+| `Files.newBufferedReader(path, UTF_8)` decodes from bytes. | `Files.newInputStream(path)` supplies raw bytes. |
+| Suitable for `setNCharacterStream`, `setNClob`. | Suitable for binary APIs like `setBinaryStream`, `setBlob`. |
+| API length is in characters. | Binary API length is in bytes. |
 
-Không truyền một `InputStream` chưa được decode cho `setNCharacterStream`: chữ ký đòi `Reader`. Cũng không dùng `new String(bytes)` mà không khai báo charset khi dữ liệu đến từ file/network.
+Do not pass an undecoded `InputStream` to `setNCharacterStream`: the signature requires a `Reader`. Likewise, do not use `new String(bytes)` without specifying a charset when data comes from files/network.
 
-## 4. getNCharacterStream: đọc chuỗi national theo từng phần
+## 4. getNCharacterStream: reading national strings incrementally
 
-`ResultSet` cung cấp:
+`ResultSet` provides:
 
 ```java
 Reader getNCharacterStream(int columnIndex) throws SQLException;
 Reader getNCharacterStream(String columnLabel) throws SQLException;
 ```
 
-Đây là chữ ký API rút gọn. Method được thiết kế cho `NCHAR`, `NVARCHAR` và `LONGNVARCHAR`. Với SQL `NULL`, nó trả **`null`**, không phải một `Reader` rỗng.
+These are abbreviated API signatures. The method is designed for `NCHAR`, `NVARCHAR`, and `LONGNVARCHAR`. For SQL `NULL`, it returns **`null`**, not an empty `Reader`.
 
-Cách đọc đúng:
+Proper reading pattern:
 
 ```java
 try (ResultSet rs = ps.executeQuery()) {
@@ -148,39 +148,39 @@ try (ResultSet rs = ps.executeQuery()) {
 }
 ```
 
-Đây là **snippet**, cần `PreparedStatement ps` đã cấu hình, `Path outputPath` và imports `ResultSet`, `Reader`, `Writer`, `Files`, `StandardCharsets`. Nếu bạn muốn phân biệt rõ “không có hàng” và “SQL NULL”, cần xử lý chúng thành hai nhánh khác nhau theo policy ứng dụng.
+This is a **snippet**, requiring a configured `PreparedStatement ps`, `Path outputPath`, and imports `ResultSet`, `Reader`, `Writer`, `Files`, `StandardCharsets`. If you want to clearly distinguish "no row" from "SQL NULL", handle them in separate branches according to application policy.
 
-**Ranh giới vòng đời:** reader nhận từ `ResultSet` gắn với current row/statement/connection. Hãy **đọc xong và đóng stream trước khi gọi `rs.next()`, gọi getter khác có thể làm stream bị đóng, hoặc đóng `ResultSet`/`Statement`**. Các driver có thể stream từ server cursor; cố giữ reader sau khi connection đã trả về pool rất dễ gây lỗi.
+**Lifecycle boundary:** a reader obtained from `ResultSet` is tied to the current row/statement/connection. **Finish reading and close the stream before calling `rs.next()`, calling another getter that might close the stream, or closing `ResultSet`/`Statement`.** Drivers may stream from a server cursor; attempting to retain the reader after returning the connection to the pool easily causes errors.
 
-`Reader.transferTo(writer)` có từ Java 10 và dùng được trên Java 17+. Nó chuyển ký tự theo từng phần mà không cần tự code vòng `read`/`write`; không tự đóng input/output, vì vậy phải dùng `try-with-resources` cho cả hai.
+`Reader.transferTo(writer)` was introduced in Java 10 and works on Java 17+. It transfers characters incrementally without writing a manual `read`/`write` loop; it does not close input or output, so both must use `try-with-resources`.
 
-### 4.1. Khi nào dùng getNString?
+### 4.1. When to use getNString?
 
-`getNString("body")` tiện với một value vừa và nhỏ đã phù hợp giới hạn bộ nhớ. Nhưng với hàng trăm MB hoặc GB văn bản, nó materialize toàn bộ nội dung thành một `String` lớn và có thể làm tăng heap usage/OOM. `getNCharacterStream` thường phù hợp hơn cho export, migration hay xử lý luồng.
+`getNString("body")` is convenient for small-to-medium values that fit well within memory limits. However, with hundreds of MB or GB of text, it materializes the entire content into a large `String` and can increase heap usage/OOM risk. `getNCharacterStream` is generally more appropriate for exports, migrations, or stream processing.
 
-**Không khẳng định việc dùng stream bảo đảm O(1) memory trên mọi JDBC driver.** Ứng dụng có thể đọc với buffer cố định, nhưng driver/server đôi khi đã buffer dữ liệu, hoặc phải materialize/truyền lại theo cách riêng. Chỉ kiểm tra memory behavior bằng benchmark/heap profiling trên driver thực tế.
+**Do not claim that using streams guarantees O(1) memory across every JDBC driver.** The application may read with a fixed buffer, yet the driver/server sometimes buffers the data or has to materialize/retransmit it in its own way. Only verify memory behavior via benchmarking/heap profiling on the real driver.
 
-## 5. Java Unicode: char, code point, UTF-8 bytes và ký tự người dùng nhìn thấy
+## 5. Java Unicode: char, code point, UTF-8 bytes, and user-perceived characters
 
-Đối với text nhiều ngôn ngữ, bốn khái niệm khác nhau:
+For multilingual text, four concepts differ:
 
-1. **UTF-8 bytes:** số bytes trên đĩa/mạng, tùy ký tự. `Files.size(...)` cho file UTF-8 trả số bytes (còn tính BOM/newlines nếu có).
-2. **Java UTF-16 code units:** `String.length()` và `char[]` đếm đơn vị `char`.
-3. **Unicode code points:** `String.codePoints()` hoặc `codePointCount(...)` đếm các code points, có thể khác `length()` khi có ký tự ngoài BMP.
-4. **Grapheme clusters:** cụm ký tự cảm nhận bởi người dùng, có thể gồm nhiều code points (chữ và dấu, emoji sequences); `length()` hoặc code point count không thay thế grapheme segmentation.
+1. **UTF-8 bytes:** number of bytes on disk/network, depending on characters. `Files.size(...)` for a UTF-8 file returns byte count (also including BOM/newlines if present).
+2. **Java UTF-16 code units:** `String.length()` and `char[]` count `char` units.
+3. **Unicode code points:** `String.codePoints()` or `codePointCount(...)` count code points, which can differ from `length()` when characters outside the BMP are present.
+4. **Grapheme clusters:** user-perceived character clusters, which can consist of multiple code points (base letter + diacritics, emoji sequences); `length()` or code point count does not replace grapheme segmentation.
 
-Ví dụ chuỗi `"Việt Nam 🌏"` có:
+For example, the string `"Việt Nam 🌏"` has:
 - 11 Java UTF-16 `char` units.
 - 10 Unicode code points.
-- 15 bytes khi mã hóa UTF-8.
+- 15 bytes when encoded as UTF-8.
 
-Vì vậy, đừng dùng `getBytes(UTF_8).length` thay cho `length` khi gọi `setNCharacterStream(..., long length)`. Ngay cả cách đếm code points cũng không tự bằng số `char` mà một `Reader` trả. Unicode normalization (NFC/NFD/NFKC/NFKD) là quyết định thiết kế **khác** với JDBC streaming; không nên tự chuyển đổi hoặc bỏ dấu trong pipeline chỉ vì dùng national character stream.
+Therefore, do not use `getBytes(UTF_8).length` as `length` when calling `setNCharacterStream(..., long length)`. Even counting code points does not automatically equal the number of `char` values a `Reader` returns. Unicode normalization (NFC/NFD/NFKC/NFKD) is a **separate** design decision from JDBC streaming; do not automatically convert or strip accents in the pipeline just because you are using a national character stream.
 
-## 6. Ví dụ Java 17+ độc lập: copy một Reader theo chunks
+## 6. Standalone Java 17+ example: copying a Reader in chunks
 
-Để thấy sự khác biệt về đơn vị đo và xác minh cơ chế `Reader`/`Writer` trước khi tích hợp JDBC, chạy chương trình sau **không cần cơ sở dữ liệu hoặc driver ngoài JDK**.
+To see the difference in units and verify the `Reader`/`Writer` mechanism before integrating JDBC, run the following program **without needing a database or any driver outside the JDK**.
 
-Tạo file **`ReaderChunkDemo.java`**:
+Create the file **`ReaderChunkDemo.java`**:
 
 ```java
 import java.io.Reader;
@@ -220,14 +220,14 @@ public final class ReaderChunkDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 ReaderChunkDemo.java
 java ReaderChunkDemo
 ```
 
-**Stdout chính xác**, đã kiểm thử trên một JDK hiện đại:
+**Exact stdout**, tested on a modern JDK:
 
 ```text
 text=Việt Nam 🌏
@@ -238,22 +238,22 @@ streamedUnits=11
 same=true
 ```
 
-Giải thích:
-- Text có dấu tiếng Việt và emoji vẫn được copy **nguyên vẹn**.
-- Buffer chỉ có bốn `char`, nhiều lần `read` được nối vào `StringWriter`.
-- `streamedUnits=11` là số đơn vị `char` đọc/ghi, không phải số bytes UTF-8 hoặc số code points.
-- `same=true` cho thấy ghép lại tất cả `char` đã khôi phục đúng chuỗi gốc, kể cả surrogate pair của emoji.
-- `StringWriter` dùng cho demo nhỏ nên giữ dữ liệu trong RAM; **đừng dùng nó như bộ đệm xuất dữ liệu hàng GB**. Trong ứng dụng thực tế, xuất thẳng ra `BufferedWriter`/file/network target có kiểm soát.
+Explanation:
+- Text with Vietnamese diacritics and emoji is copied **intact**.
+- The buffer holds only four `char` values; multiple `read` calls are appended into `StringWriter`.
+- `streamedUnits=11` is the number of `char` units read/written, not UTF-8 bytes or code points.
+- `same=true` shows that reassembling all `char` values accurately restores the original string, including the emoji surrogate pair.
+- `StringWriter` is used for a small demo and holds data in RAM; **do not use it as an export buffer for gigabytes of data**. In real applications, output directly to a controlled `BufferedWriter`/file/network target.
 
-**Với JDBC:** chúng ta sẽ dùng nguyên tắc `Reader` này để bind parameter hoặc chuyển từ `ResultSet` sang file, nhưng kết quả thật còn phụ thuộc schema và driver.
+**With JDBC:** we will apply this `Reader` principle to bind parameters or transfer from `ResultSet` to a file, though actual results also depend on the schema and driver.
 
-## 7. Chương trình JDBC Java 17+ hoàn chỉnh: ghi và xuất text national
+## 7. Complete Java 17+ JDBC program: writing and exporting national text
 
-Chương trình tiếp theo **biên dịch chỉ với JDK**, nhưng để **thực thi** cần một JDBC driver và database thật có hỗ trợ `setNCharacterStream`/`getNCharacterStream`.
+The next program **compiles with just the JDK**, but to **execute** it requires a real JDBC driver and database supporting `setNCharacterStream`/`getNCharacterStream`.
 
-### 7.1. Điều kiện schema
+### 7.1. Schema prerequisite
 
-Giả sử database đã có bảng logic:
+Assume the database has the logical table:
 
 ```sql
 CREATE TABLE localized_docs (
@@ -262,9 +262,9 @@ CREATE TABLE localized_docs (
 );
 ```
 
-**Đây là DDL minh họa, không bảo đảm chạy nguyên văn trên mọi DBMS.** Cột `body` phải là một kiểu text/large national-character tương thích với driver và JDBC N APIs; có hệ thống dùng `NVARCHAR(MAX)`, `NCLOB` hoặc kiểu Unicode text theo vendor, và mỗi kiểu lại có API khuyến nghị khác nhau. Đừng đổi `LONGNVARCHAR` thành SQL type tùy tiện mà không kiểm tra database manual.
+**This is illustrative DDL and is not guaranteed to run verbatim on every DBMS.** The `body` column must be a text/large national-character type compatible with the driver and JDBC N APIs; some systems use `NVARCHAR(MAX)`, `NCLOB`, or vendor-specific Unicode text types, each with its own recommended APIs. Do not arbitrarily change `LONGNVARCHAR` to another SQL type without checking the database manual.
 
-Nếu schema dùng **`NCLOB`**, cân nhắc `setNClob(..., Reader)` và `getNClob(...)` (trình bày ở mục 9) thay cho bản `LONGNVARCHAR` demo.
+If the schema uses **`NCLOB`**, consider `setNClob(..., Reader)` and `getNClob(...)` (covered in section 9) instead of the `LONGNVARCHAR` demo.
 
 ### 7.2. File JdbcNationalStreamExample.java
 
@@ -371,59 +371,59 @@ public final class JdbcNationalStreamExample {
 }
 ```
 
-### 7.3. Cách chạy với driver phù hợp
+### 7.3. Running with a suitable driver
 
-Biên dịch Java:
+Compile Java:
 
 ```bash
 javac -encoding UTF-8 JdbcNationalStreamExample.java
 ```
 
-Giả sử bạn đã có JDBC driver tương thích là `driver.jar` trong cùng thư mục, đã chuẩn bị bảng và đặt `JDBC_URL` (chỉ chứa địa chỉ DB, không chứa password), ví dụ trên Linux/macOS:
+Assuming you have a compatible JDBC driver named `driver.jar` in the same directory, have prepared the table, and set `JDBC_URL` (containing only the DB address, no password), for example on Linux/macOS:
 
 ```bash
 java -cp ".:driver.jar" JdbcNationalStreamExample \
   "$JDBC_URL" 42 input.txt exported.txt
 ```
 
-Trong Windows PowerShell, dùng dấu phân cách classpath `;` và biến môi trường PowerShell:
+In Windows PowerShell, use the `;` classpath separator and PowerShell environment variables:
 
 ```powershell
 java -cp '.;driver.jar' JdbcNationalStreamExample $env:JDBC_URL 42 input.txt exported.txt
 ```
 
-`driver.jar` là **placeholder tên JAR tùy vendor**, bạn phải thay bằng JAR thật. Cách run qua Maven/Gradle có thể dùng runtime classpath do build tool quản lý. Nếu DB yêu cầu login, sample đọc `DB_USER` và `DB_PASSWORD` từ environment; với production ưu tiên secret manager/credential provider thay cho hard-coded password hoặc URL chứa secret.
+`driver.jar` is a **vendor-dependent JAR placeholder name** that you must replace with the real JAR. Running via Maven/Gradle can use the runtime classpath managed by the build tool. If the DB requires login, the sample reads `DB_USER` and `DB_PASSWORD` from the environment; for production, prefer a secret manager/credential provider over hard-coded passwords or URLs containing secrets.
 
-**Ý nghĩa chương trình:**
-1. Tham số `<jdbc-url>`: URL của database test. `<id>` là primary key mới, chưa tồn tại; chạy lại cùng ID có thể bị lỗi duplicate key.
-2. `input.txt` phải là text UTF-8, có thể có nội dung tiếng Việt/emoji; code dùng `Files.newBufferedReader(..., UTF_8)`.
-3. Reader input còn mở cho đến **sau** `ps.executeUpdate()`; driver có thể đọc theo nhu cầu trong lúc execute.
-4. Sau khi INSERT, code SELECT cùng ID; `rs.getNCharacterStream("body")` cho Reader và `reader.transferTo(writer)` xuất ra `exported.txt`.
-5. Output writer được mở bằng `Files.newBufferedWriter` và theo cấu hình mặc định của phương thức này có thể **tạo hoặc ghi đè/truncate file đích**; chỉ dùng đường dẫn output an toàn khi test, đừng dùng file quan trọng.
-6. Chương trình tự dùng auto-commit mặc định của connection. Trong service thật, hãy thiết kế transaction/rollback và xử lý lỗi file I/O cùng DB transaction cho nhất quán.
-7. Đây không phải benchmark streaming. App dùng Reader, nhưng driver có thể buffer toàn bộ text; cần đo thực tế khi dữ liệu rất lớn.
+**Program meaning:**
+1. Parameter `<jdbc-url>`: URL of the test database. `<id>` is a new, non-existent primary key; re-running with the same ID may cause a duplicate key error.
+2. `input.txt` must be UTF-8 text and may contain Vietnamese/emoji content; the code uses `Files.newBufferedReader(..., UTF_8)`.
+3. The input Reader stays open until **after** `ps.executeUpdate()`; the driver may read on demand during execution.
+4. After INSERT, the code SELECTs the same ID; `rs.getNCharacterStream("body")` provides the Reader and `reader.transferTo(writer)` exports to `exported.txt`.
+5. The output writer is opened via `Files.newBufferedWriter`, which under its default configuration may **create or overwrite/truncate the target file**; only use a safe output path when testing, not important files.
+6. The program uses the connection's default auto-commit. In a real service, design transaction/rollback handling and coordinate file I/O errors with DB transactions consistently.
+7. This is not a streaming benchmark. The app uses a Reader, but the driver may buffer the entire text; measure in practice for very large data.
 
-**Không có một stdout cố định cho ví dụ JDBC thực:** lỗi hay thành công phụ thuộc driver, DB connection, loại cột, quyền SQL, khóa đã tồn tại, encoding và kích thước dữ liệu. Nếu tất cả phù hợp, chương trình in `inserted=true` và `exportedUtf16Units=<số ký tự Java đã chuyển>`. Không được tuyên bố một số units cụ thể khi chưa biết nội dung file.
+**There is no fixed stdout for the real JDBC example:** failure or success depends on the driver, DB connection, column type, SQL permissions, existing keys, encoding, and data size. If everything aligns, the program prints `inserted=true` and `exportedUtf16Units=<number of Java characters transferred>`. Do not state a specific unit count without knowing the file contents.
 
-### 7.4. Lưu ý transaction và khôi phục khi lỗi
+### 7.4. Notes on transactions and error recovery
 
-Nếu kết nối dùng `autoCommit=true`, `INSERT` có thể commit trước khi chương trình bắt đầu export. Nếu export gặp lỗi I/O, DB row đã ghi có thể vẫn còn, trong khi file chưa hoàn chỉnh. Với workflow production cần all-or-nothing:
-- Cân nhắc transaction DB rõ ràng và `rollback` khi SQL/IO failure.
-- Viết file ra đường dẫn temporary, `fsync` hoặc chuyển tên file có kiểm soát khi cần; DB và filesystem **không tự có distributed transaction** chỉ vì dùng một Java try-block.
-- Không tin `Files.newBufferedWriter` là atomic write.
-- Có idempotency key và xử lý rerun để không gặp duplicate key hoặc ghi đè file ngoài ý muốn.
-- Đóng toàn bộ JDBC resources/Readers trước khi commit khi driver có LOB streams gắn với transaction.
+If the connection uses `autoCommit=true`, the `INSERT` may commit before the program begins exporting. If the export encounters an I/O error, the written DB row may remain while the file is incomplete. For production workflows needing all-or-nothing behavior:
+- Consider an explicit DB transaction and `rollback` on SQL/IO failure.
+- Write to a temporary file path, `fsync`, or perform a controlled rename when needed; the DB and filesystem **do not automatically share a distributed transaction** just by being in one Java try-block.
+- Do not assume `Files.newBufferedWriter` is an atomic write.
+- Use an idempotency key and rerun handling to avoid duplicate keys or unintended file overwrites.
+- Close all JDBC resources/Readers before committing when the driver ties LOB streams to the transaction.
 
-## 8. Null, NCHAR/NVARCHAR và các giới hạn của driver
+## 8. Null, NCHAR/NVARCHAR, and driver limitations
 
-### 8.1. SQL NULL khác chuỗi rỗng
+### 8.1. SQL NULL differs from an empty string
 
-`getNCharacterStream(...)` trả **null** khi cột là SQL NULL. `""` lại là một giá trị chuỗi rỗng hợp lệ. Phải phân biệt:
+`getNCharacterStream(...)` returns **null** when the column is SQL NULL. `""` is a valid empty string value. You must distinguish them:
 
 ```java
 Reader reader = rs.getNCharacterStream("body");
 if (reader == null) {
-    // Cột có giá trị SQL NULL; chọn policy riêng.
+    // Column has SQL NULL; choose an explicit policy.
 } else {
     try (reader) {
         reader.transferTo(writer);
@@ -431,35 +431,35 @@ if (reader == null) {
 }
 ```
 
-Đây là snippet trong method có `ResultSet rs` và `Writer writer`; không phải chương trình độc lập. Nếu ứng dụng không cho phép NULL, báo lỗi có ý nghĩa; đừng tự ghi file rỗng và mất thông tin.
+This is a snippet inside a method with `ResultSet rs` and `Writer writer`; it is not a standalone program. If the application disallows NULL, raise a meaningful error; do not silently write an empty file and lose that information.
 
-Để **đặt SQL NULL** với parameter national, có thể dùng:
+To **set SQL NULL** for a national parameter, you can use:
 
 ```java
 ps.setNull(2, java.sql.Types.NVARCHAR);
 ```
 
-Đây là snippet khi cột phù hợp SQL `NVARCHAR`. Với NCLOB dùng `Types.NCLOB` và kiểm tra driver. `setNCharacterStream(index, null)` có thể có behavior riêng theo driver; `setNull` thể hiện ý định SQL NULL rõ ràng.
+This is a snippet when the column matches SQL `NVARCHAR`. For NCLOB, use `Types.NCLOB` and check the driver. `setNCharacterStream(index, null)` may have driver-specific behavior; `setNull` makes SQL NULL intent explicit.
 
-### 8.2. Không phải mọi DB có national character set riêng
+### 8.2. Not every DB has a separate national character set
 
-Một database UTF-8 có thể lưu chuỗi tiếng Việt rất tốt trong `VARCHAR` hoặc `TEXT`. Nhưng JDBC `NCHAR` methods vẫn có thể không được hỗ trợ hoặc chuyển đổi không phù hợp. Driver có thể báo:
-- `SQLFeatureNotSupportedException`: overload không được driver triển khai.
-- `SQLException`: DB không hỗ trợ national character set, lỗi chuyển đổi, lỗi cột, statement/connection đã đóng.
-- Lỗi về maximum length/truncation khi dữ liệu vượt giới hạn SQL column.
-- Lỗi encoding/IO nguồn trước hoặc trong lúc driver đọc stream.
+A UTF-8 database can store Vietnamese strings very well in `VARCHAR` or `TEXT`. Yet JDBC `NCHAR` methods might still be unsupported or perform unsuitable conversions. The driver may report:
+- `SQLFeatureNotSupportedException`: the overload is not implemented by the driver.
+- `SQLException`: DB does not support national character sets, conversion error, column error, or closed statement/connection.
+- Maximum length/truncation errors when data exceeds the SQL column limit.
+- Source encoding/IO errors before or while the driver reads the stream.
 
-Không coi `SQLFeatureNotSupportedException` là dấu hiệu “DB không hỗ trợ Unicode”. Trường hợp driver không hỗ trợ `N` methods nhưng cột UTF-8/Unicode text hỗ trợ `VARCHAR/TEXT`, có thể dùng `setCharacterStream`/`getCharacterStream` theo driver docs, schema và test. **Đừng tự fallback sang API khác trong catch nếu chưa biết nó lưu dữ liệu đúng**, vì có nguy cơ sai encoding hoặc mất dữ liệu.
+Do not treat `SQLFeatureNotSupportedException` as a sign that "the DB does not support Unicode". When the driver does not support `N` methods while UTF-8/Unicode text columns support `VARCHAR/TEXT`, you can use `setCharacterStream`/`getCharacterStream` according to driver docs, schema, and tests. **Do not automatically fall back to another API inside a catch block without knowing it stores data properly**, as you risk wrong encoding or data loss.
 
-### 8.3. Kiểm tra JDBC metadata
+### 8.3. Inspecting JDBC metadata
 
-Trong những tình huống cần quyết định mapping tự động, có thể đọc:
-- `ResultSetMetaData.getColumnType(i)` cho JDBC type code của cột SELECT.
-- `ResultSetMetaData.getColumnTypeName(i)` cho tên kiểu DB-specific.
-- `DatabaseMetaData.getColumns(...)` cho thông tin cột, độ dài, NULLability.
-- `DatabaseMetaData.getTypeInfo()` cho các SQL types được driver quảng bá.
+In situations where mapping decisions must be made dynamically, you can read:
+- `ResultSetMetaData.getColumnType(i)` for the JDBC type code of a SELECT column.
+- `ResultSetMetaData.getColumnTypeName(i)` for the DB-specific type name.
+- `DatabaseMetaData.getColumns(...)` for column info, length, and nullability.
+- `DatabaseMetaData.getTypeInfo()` for SQL types advertised by the driver.
 
-Ví dụ:
+Example:
 
 ```java
 ResultSetMetaData meta = rs.getMetaData();
@@ -467,13 +467,13 @@ int typeCode = meta.getColumnType(1);
 String vendorType = meta.getColumnTypeName(1);
 ```
 
-Đây là snippet với `rs` là ResultSet có cột đầu tương ứng. Metadata giúp hướng dẫn mapping, **không đủ chứng minh mọi overload N-stream thực sự chạy đúng**. Test integration là bắt buộc cho driver/version cụ thể.
+This is a snippet with `rs` being a ResultSet having the corresponding first column. Metadata helps guide mapping, **but is not enough to prove every N-stream overload actually runs correctly**. Integration testing is mandatory for a specific driver/version.
 
-## 9. NCLOB: LOB dành cho national characters
+## 9. NCLOB: LOB for national characters
 
-`java.sql.NClob` extends `java.sql.Clob` và đại diện SQL `NCLOB`. Với cột được triển khai là **NCLOB**, nên cân nhắc API LOB chuyên biệt:
+`java.sql.NClob` extends `java.sql.Clob` and represents SQL `NCLOB`. For columns implemented as **NCLOB**, consider the specialized LOB API:
 
-### 9.1. Ghi NCLOB từ Reader
+### 9.1. Writing NCLOB from a Reader
 
 ```java
 try (Reader source = Files.newBufferedReader(
@@ -487,9 +487,9 @@ try (Reader source = Files.newBufferedReader(
 }
 ```
 
-Đây là snippet khi schema `body` thực sự là NCLOB và driver hỗ trợ overload `setNClob(int, Reader)`. Khác `setNCharacterStream`, `setNClob` **báo cho driver rằng parameter cần truyền dưới dạng NCLOB**. Các driver có thể tối ưu upload LOB khác nhau.
+This is a snippet when the schema's `body` is genuinely an NCLOB and the driver supports `setNClob(int, Reader)`. Unlike `setNCharacterStream`, `setNClob` **tells the driver that the parameter must be transmitted as NCLOB**. Drivers can optimize LOB uploads differently.
 
-### 9.2. Đọc NCLOB rồi free
+### 9.2. Reading NCLOB and then freeing
 
 ```java
 NClob lob = rs.getNClob("body");
@@ -505,79 +505,79 @@ if (lob != null) {
 }
 ```
 
-Đây là snippet có `ResultSet rs`, `Writer outputWriter` và import `java.sql.NClob`, `java.io.Reader`. `NClob` là đối tượng liên quan tới SQL LOB; nó hợp lệ trong transaction tương ứng và có method `free()` từ `Clob` để giải phóng resources. Không giữ `NClob` sau khi transaction/connection đã kết thúc với kỳ vọng server vẫn cho đọc.
+This is a snippet with `ResultSet rs`, `Writer outputWriter`, and imports `java.sql.NClob`, `java.io.Reader`. `NClob` is an object tied to a SQL LOB; it is valid within the corresponding transaction and has the `free()` method from `Clob` to release resources. Do not retain an `NClob` after the transaction/connection has ended expecting the server to still allow reads.
 
-**Đừng nhầm `getNCharacterStream` và `getNClob`:** `getNCharacterStream` được Javadoc mô tả chủ yếu cho `NCHAR/NVARCHAR/LONGNVARCHAR`; `getNClob` trả đối tượng SQL `NCLOB`. Chọn method theo schema và driver. Một số driver cho phép đọc NCLOB qua stream khác nhưng cần kiểm tra vendor docs; không tự giả định mọi driver đồng nhất.
+**Do not confuse `getNCharacterStream` and `getNClob`:** `getNCharacterStream` is described by Javadoc mainly for `NCHAR/NVARCHAR/LONGNVARCHAR`; `getNClob` returns a SQL `NCLOB` object. Choose the method based on schema and driver. Some drivers allow reading NCLOB via another stream, but you must check vendor docs; do not assume all drivers behave identically.
 
-### 9.3. setNClob với length và createNClob
+### 9.3. setNClob with length and createNClob
 
-JDBC còn có `setNClob(int, Reader, long length)` và `setNClob(int, NClob)`. `Connection.createNClob()` tạo một `NClob` rỗng khi driver hỗ trợ; một số driver không có implementation và có thể ném `SQLFeatureNotSupportedException`. Với dữ liệu file đã ở dạng Reader, `setNClob(index, reader)` thường đơn giản hơn việc tạo NClob trong RAM rồi ghi toàn bộ dữ liệu vào đó.
+JDBC also provides `setNClob(int, Reader, long length)` and `setNClob(int, NClob)`. `Connection.createNClob()` creates an empty `NClob` when supported by the driver; some drivers lack an implementation and may throw `SQLFeatureNotSupportedException`. With file data already available as a Reader, `setNClob(index, reader)` is usually simpler than creating an NClob in RAM and writing all data into it.
 
-**Không quên `free()`** cho NClob do ứng dụng nhận/tạo nếu driver cung cấp resources gắn với nó; xử lý ngoại lệ ở khâu cleanup theo chính sách và giữ lỗi gốc nếu có.
+**Do not forget `free()`** for an NClob received or created by the application if the driver attaches resources to it; handle cleanup exceptions per policy while preserving the original error if present.
 
-## 10. Cập nhật qua ResultSet.updateNCharacterStream
+## 10. Updating via ResultSet.updateNCharacterStream
 
-Ngoài `PreparedStatement`, một số JDBC drivers hỗ trợ **updatable ResultSet**:
+Besides `PreparedStatement`, some JDBC drivers support **updatable ResultSets**:
 
 ```java
 rs.updateNCharacterStream("body", reader);
 rs.updateRow();
 ```
 
-Đây là snippet với `ResultSet rs` kiểu **updatable** (ví dụ `CONCUR_UPDATABLE`), `Reader reader` phải còn mở đến khi `updateRow()` chạy; đồng thời statement/driver phải thực sự hỗ trợ cập nhật cột national type.
+This is a snippet with an **updatable** `ResultSet rs` (e.g., `CONCUR_UPDATABLE`); `Reader reader` must stay open until `updateRow()` runs, and the statement/driver must actually support updating national-type columns.
 
-**Quan trọng:** `updateNCharacterStream` **chỉ cập nhật row buffer của ResultSet**; thao tác cần `rs.updateRow()` (hoặc `insertRow()` nếu làm việc trên insert row) để đẩy thay đổi xuống database. Không thể dựa vào việc gọi updater method để kết luận DB đã commit. Với `ResultSet.CONCUR_READ_ONLY`, các thao tác update có thể bị từ chối; nhiều driver cũng không hỗ trợ updatable cursor cho LOB. Trong các hệ thống backend thông thường, `PreparedStatement UPDATE ... SET body=? WHERE id=?` thường đơn giản, dễ portable và rõ transaction hơn.
+**Important:** `updateNCharacterStream` **only updates the ResultSet's row buffer**; the operation needs `rs.updateRow()` (or `insertRow()` when working on the insert row) to push changes to the database. You cannot rely on calling the updater method alone to assume the DB has committed. With `ResultSet.CONCUR_READ_ONLY`, update operations may be rejected; many drivers also do not support updatable cursors for LOBs. In typical backend systems, `PreparedStatement UPDATE ... SET body=? WHERE id=?` is usually simpler, more portable, and clearer regarding transactions.
 
-Nếu cần overload có length, `ResultSet.updateNCharacterStream(label/index, Reader, long)` cũng có, nhưng phải bảo đảm length thật sự khớp source theo driver contract.
+If a length overload is needed, `ResultSet.updateNCharacterStream(label/index, Reader, long)` also exists, but you must ensure the length truly matches the source per the driver contract.
 
-## 11. Vòng đời stream và thứ tự đóng tài nguyên
+## 11. Stream lifecycle and resource closing order
 
-`Reader` lấy từ database thường **không phải một bản copy độc lập** của toàn bộ dữ liệu. Nó có thể kéo dữ liệu theo cursor hoặc giao thức driver. Quy tắc an toàn:
+A `Reader` obtained from the database is usually **not an independent copy** of all data. It may pull data via a cursor or driver protocol. Safe rules:
 
-1. **Lúc ghi:** mở Reader từ file, bind vào PreparedStatement, thực hiện `executeUpdate`/`execute` khi Reader vẫn mở, rồi mới close.
-2. **Lúc đọc:** sau `rs.next()`, gọi getter stream và **đọc hết trước** khi chuyển cursor, gọi getter khác có thể ảnh hưởng stream, đóng ResultSet/Statement, commit transaction hoặc trả connection về pool.
-3. Dùng `try-with-resources` cho `PreparedStatement`, `ResultSet`, `Reader`, `Writer`; đóng resource theo thứ tự đảo của lúc mở.
-4. Với LOB, tuân thủ transaction validity; gọi `NClob.free()` khi kết thúc xử lý.
-5. Không giữ `Reader` làm field hoặc trả ra khỏi method sau khi đã đóng `ResultSet`/`Connection`.
-6. Không tái sử dụng **cùng một Reader đã đọc đến EOF** cho nhiều lần `executeUpdate` hoặc batch executions. Nếu cần chạy lại, **mở Reader mới** hoặc có source rewind đáng tin cậy.
-7. Với download/export dài, cân nhắc timeout, cancellation và backpressure theo ứng dụng; đừng để connection bị chiếm vô hạn.
+1. **On write:** open the Reader from the file, bind to PreparedStatement, execute `executeUpdate`/`execute` while the Reader is still open, and only then close it.
+2. **On read:** after `rs.next()`, call the stream getter and **finish reading completely before** advancing the cursor, calling another getter that could affect the stream, closing the ResultSet/Statement, committing the transaction, or returning the connection to the pool.
+3. Use `try-with-resources` for `PreparedStatement`, `ResultSet`, `Reader`, and `Writer`; close resources in reverse order of opening.
+4. For LOBs, respect transaction validity; call `NClob.free()` when processing finishes.
+5. Do not store a `Reader` as a field or return it from a method after closing `ResultSet`/`Connection`.
+6. Do not reuse **the same Reader already read to EOF** across multiple `executeUpdate` calls or batch executions. If re-execution is needed, **open a new Reader** or have a reliable rewindable source.
+7. For long downloads/exports, consider timeouts, cancellation, and application backpressure; do not let a connection be held indefinitely.
 
-**Streams không tự giúp bạn quản lý connection pool.** Nếu export hàng GB, physical connection có thể bị giữ rất lâu, gây thiếu connection cho request khác. Kiến trúc batch/offline export cần pool quota, timeout, giới hạn concurrency và theo dõi resource sử dụng.
+**Streams do not manage your connection pool for you.** If exporting gigabytes, a physical connection may be held for a very long time, starving other requests. Batch/offline export architectures require pool quotas, timeouts, concurrency limits, and resource usage monitoring.
 
-## 12. Performance: streaming thật hay chỉ streaming ở giao diện API?
+## 12. Performance: real streaming or only API-level streaming?
 
-### 12.1. Lợi ích ở phía ứng dụng
+### 12.1. Benefits on the application side
 
-Nếu bạn chuyển từ `Files.readString(path)` sang `Files.newBufferedReader(path, UTF_8)`, ứng dụng không cần tạo một `String` chứa toàn bộ file chỉ để bind vào statement.
+If you switch from `Files.readString(path)` to `Files.newBufferedReader(path, UTF_8)`, the application does not need to create a `String` holding the whole file just to bind it to a statement.
 
-Khi đọc, `rs.getNCharacterStream(...)` kết hợp `reader.transferTo(writer)` không yêu cầu tạo một `String` lớn trong business layer. Memory cần cho **buffer ứng dụng** có thể nhỏ và ổn định theo cách code của bạn.
+When reading, `rs.getNCharacterStream(...)` combined with `reader.transferTo(writer)` does not require creating a large `String` in the business layer. The memory needed for the **application buffer** can remain small and steady depending on your code.
 
-### 12.2. Driver/server có thể buffer
+### 12.2. Driver/server may buffer
 
-Điều này **không đảm bảo** driver sẽ stream dữ liệu qua mạng theo các chunk nhỏ. Một số driver:
-- Đọc và giữ dữ liệu tạm trước khi gửi.
-- Yêu cầu length để tối ưu đường truyền.
-- Materialize toàn bộ LOB dù API trả Reader.
-- Dùng network packet buffers, server-side cursors hoặc temporary storage riêng.
+This **does not guarantee** the driver streams data over the network in small chunks. Some drivers:
+- Read and temporarily hold the data before sending.
+- Require length to optimize transmission.
+- Materialize the entire LOB even though the API returns a Reader.
+- Use dedicated network packet buffers, server-side cursors, or temporary storage.
 
-Hãy kiểm tra docs và benchmark với đúng JDK, driver, DBMS, column type và data size. Quan sát **peak heap, GC, DB I/O, latency, throughput, kích cỡ result set và thời gian chiếm connection**. Không kết luận “stream O(1) RAM” chỉ dựa trên tên API.
+Check docs and benchmark with the exact JDK, driver, DBMS, column type, and data size. Observe **peak heap, GC, DB I/O, latency, throughput, result set size, and connection hold duration**. Do not conclude "O(1) RAM streaming" solely from the API name.
 
-### 12.3. Khi nào dùng known-length?
+### 12.3. When to use known-length?
 
-Nếu đã có nguồn ký tự với số đơn vị được tính chính xác (ví dụ một nguồn text được pre-count), overload length có thể giúp driver lên kế hoạch đọc. Nhưng nếu nguồn là UTF-8 file lớn, phải decode để đếm ký tự theo quy tắc Reader, không truyền `Files.size()`.
+If you already have a character source with an accurately pre-computed unit count (e.g., a pre-counted text source), the length overload can help the driver plan reading. However, if the source is a large UTF-8 file, you would have to decode it to count characters per Reader rules—do not pass `Files.size()`.
 
-Nếu driver hỗ trợ lengthless tốt, **overload không length** tránh vòng đọc phụ và tránh lỗi length mismatch. Hãy cân nhắc trade-off theo JDBC driver documentation.
+If the driver supports the lengthless overload well, **the overload without length** avoids an extra read pass and avoids length mismatch errors. Weigh the trade-offs per the JDBC driver documentation.
 
-### 12.4. Batch, transaction và retry
+### 12.4. Batching, transactions, and retries
 
-- Với rất nhiều hàng, hãy giới hạn batch size và concurrency. Batch chứa nhiều stream parameters có thể có lifecycle đặc biệt, cần test driver.
-- Đừng reuse một Reader giữa batch items hoặc lần retry sau khi đã bị consume.
-- Khi transaction thất bại, DB có thể rollback dữ liệu nhưng nguồn text (file/network) không tự được “rewind”.
-- Đối với upload lớn, cân nhắc retry/idempotency theo primary key và transaction boundary; tránh ghi trùng dữ liệu hoặc tạo file xuất nửa chừng.
+- With many rows, limit batch size and concurrency. Batches containing multiple stream parameters may have special lifecycles that require driver testing.
+- Do not reuse a Reader across batch items or retry attempts once consumed.
+- When a transaction fails, the DB may roll back data, but the text source (file/network) does not automatically "rewind".
+- For large uploads, design retries/idempotency around primary keys and transaction boundaries; avoid duplicate writes or half-written export files.
 
-## 13. Encoding, dữ liệu quốc tế và tính toàn vẹn
+## 13. Encoding, international data, and integrity
 
-### 13.1. File UTF-8 → Reader → JDBC N stream → SQL column
+### 13.1. UTF-8 File → Reader → JDBC N stream → SQL column
 
 ```text
 File bytes (UTF-8)
@@ -588,9 +588,9 @@ Java Reader (UTF-16 char units)
         |
 PreparedStatement.setNCharacterStream(...)
         |
-JDBC driver chuyển đổi ký tự theo national charset
+JDBC driver converts characters per national charset
         |
-SQL NCHAR / NVARCHAR / LONGNVARCHAR (nếu hỗ trợ)
+SQL NCHAR / NVARCHAR / LONGNVARCHAR (if supported)
         |
 ResultSet.getNCharacterStream(...)
         |
@@ -599,164 +599,164 @@ Reader.transferTo(Writer UTF-8)
 File bytes (UTF-8)
 ```
 
-Sơ đồ chỉ minh họa pipeline khi driver/schema tương thích, không phải bảo đảm mọi database có national charset tách biệt. `Reader` không phải file UTF-8 bytes; nó cung cấp Unicode text đã được giải mã.
+The diagram only illustrates the pipeline when the driver/schema are compatible; it does not guarantee every database has a separate national charset. `Reader` is not UTF-8 file bytes; it supplies decoded Unicode text.
 
-### 13.2. BOM, malformed input và normalization
+### 13.2. BOM, malformed input, and normalization
 
-- Một file có UTF-8 BOM, newline style hoặc encoding không khớp có thể gây khác biệt dữ liệu. Hãy quyết định chính sách decode/normalize rõ.
-- `Files.newBufferedReader(..., UTF_8)` có thể ném `MalformedInputException` khi bytes không hợp lệ theo charset. Không âm thầm decode bằng charset mặc định rồi bỏ qua lỗi.
-- JDBC national stream **không tự chuẩn hóa Unicode NFC/NFD**, không tự bỏ dấu tiếng Việt và không đảm bảo các chuỗi canonical-equivalent trở thành cùng bytes.
-- Khi kiểm tra round-trip, so sánh text/các code points hoặc hash trên **bytes ở cùng encoding** có chủ đích; không chỉ so sánh hình ảnh trên màn hình.
-- Với emoji hoặc ký tự ngoài BMP, phải test chính sách surrogate pairs, Unicode conversions và khả năng cột/driver chứa dữ liệu nguyên vẹn.
-- Nếu schema/driver có giới hạn theo bytes hoặc kí tự, kiểm tra đúng unit của **database**; đừng lấy giới hạn `NVARCHAR(100)` của một DB suy ra giới hạn mọi DB khác.
+- A file with a UTF-8 BOM, newline style, or mismatched encoding can cause data differences. Decide on an explicit decode/normalize policy.
+- `Files.newBufferedReader(..., UTF_8)` may throw `MalformedInputException` when bytes are invalid for the charset. Do not silently decode with the default charset and ignore errors.
+- JDBC national streams **do not automatically normalize Unicode NFC/NFD**, do not strip Vietnamese diacritics, and do not guarantee canonically equivalent strings become identical bytes.
+- When checking round-trips, compare text/code points or hash **bytes in the same deliberate encoding**; do not merely compare visuals on screen.
+- With emoji or characters outside the BMP, test surrogate pair policies, Unicode conversions, and whether the column/driver preserves data intact.
+- If the schema/driver enforces limits in bytes or characters, verify the **database's** exact unit; do not extrapolate the `NVARCHAR(100)` limit of one DB to every other DB.
 
-### 13.3. Readback trước khi kết luận
+### 13.3. Read back before drawing conclusions
 
-Một lần `executeUpdate()` thành công chưa chứng minh text đa ngôn ngữ đã bảo toàn chính xác trong mọi cấu hình. Tốt nhất test insert → select → export và so sánh original/export, bao gồm tiếng Việt kết hợp dấu, CJK và emoji.
+A single successful `executeUpdate()` does not prove multilingual text is preserved accurately in every configuration. Ideally test insert → select → export and compare original vs. export, including accented Vietnamese, CJK, and emoji.
 
-Với file lớn, có thể tính hash trên byte streams **sau khi đã đảm bảo encoding, newline và normalization policy giống nhau**. Nếu pipeline chủ ý chuyển charset/normalization, không dùng byte hash nguyên gốc để đòi trùng tuyệt đối mà hãy định nghĩa điều kiện tương đương.
+For large files, you can compute hashes on byte streams **after ensuring identical encoding, newline, and normalization policies**. If the pipeline intentionally alters charset or normalization, do not use raw original byte hashes to demand exact matches; instead define equivalence criteria.
 
-## 14. Xử lý lỗi an toàn
+## 14. Safe error handling
 
-| Lỗi/sự cố | Nguyên nhân khả dĩ | Hướng xử lý |
+| Error/incident | Possible cause | Resolution |
 | --- | --- | --- |
-| `SQLFeatureNotSupportedException` ở `setNCharacterStream` | Driver chưa hỗ trợ method hoặc national types. | Kiểm tra driver/version và mapping; cân nhắc `setCharacterStream` nếu schema Unicode phù hợp. |
-| `SQLException` chuyển đổi ký tự | DB national charset không biểu diễn được dữ liệu hoặc driver phát hiện lỗi chuyển đổi. | Kiểm tra encoding/schema/data, không tự bỏ emoji/dấu. |
-| Truncation/column length lỗi | Văn bản dài hơn column limit. | Dùng loại cột có sức chứa phù hợp; test kích cỡ thật. |
-| Stream closed/IO error khi execute | Reader bị đóng trước khi driver đọc xong hoặc source không đọc được. | Giữ Reader mở xuyên suốt execute; bắt/quan sát cause. |
-| Mismatch length overload | Truyền bytes làm số ký tự hoặc đếm sai surrogate pairs. | Dùng lengthless overload hoặc đo đúng Reader chars. |
-| `getNCharacterStream` trả null | Cột SQL NULL. | Xử lý null khác text rỗng. |
-| Reader lỗi khi di chuyển cursor | Đọc sau `rs.next()`/close hoặc driver chỉ cho một stream. | Đọc hết stream trước getter khác/chuyển row. |
-| OOM dù đã dùng stream | Driver materialize hoặc ứng dụng gom text vào `StringWriter`/String. | Profile driver, dùng file Writer/buffer, đổi chiến lược LOB. |
-| Unicode mất dấu/sai emoji | Charset mismatch, DB collation/type/driver conversion. | Kiểm tra round-trip với code points và UTF-8. |
-| `NClob` không hợp lệ | Giữ LOB sau transaction hoặc không `free()` đúng lúc. | Đọc trong transaction, đóng Reader và free LOB. |
-| Export file thiếu cuối | Exception giữa transfer, writer flush/close không hoàn tất. | Dùng temp file + atomic rename có kiểm soát khi cần. |
-| Query SQL injection | Xây SQL từ chuỗi người dùng. | Dùng `PreparedStatement` bind parameters, allowlist identifier động. |
+| `SQLFeatureNotSupportedException` on `setNCharacterStream` | Driver does not support method or national types. | Check driver/version and mapping; consider `setCharacterStream` if Unicode schema fits. |
+| Character conversion `SQLException` | DB national charset cannot represent data or driver detects conversion error. | Inspect encoding/schema/data; do not strip emoji/diacritics. |
+| Truncation/column length error | Text exceeds column limit. | Use a column type with adequate capacity; test real sizes. |
+| Stream closed/IO error on execute | Reader closed before driver finished reading or unreadable source. | Keep Reader open throughout execute; catch/inspect cause. |
+| Length overload mismatch | Passing bytes as character count or miscounting surrogate pairs. | Use lengthless overload or measure Reader chars accurately. |
+| `getNCharacterStream` returns null | SQL NULL column. | Handle null separately from empty text. |
+| Reader error when moving cursor | Reading after `rs.next()`/close or driver allows only one stream. | Finish reading stream before other getters/advancing row. |
+| OOM despite using stream | Driver materializes or app collects text into `StringWriter`/String. | Profile driver, use file Writer/buffer, change LOB strategy. |
+| Lost Vietnamese accents / corrupted emoji | Charset mismatch, DB collation/type/driver conversion. | Test round-trip with code points and UTF-8. |
+| Invalid `NClob` | Holding LOB past transaction or failing to `free()` timely. | Read within transaction, close Reader, and free LOB. |
+| Export file truncated at end | Exception mid-transfer, writer flush/close incomplete. | Use temp file + controlled atomic rename when needed. |
+| Query SQL injection | Building SQL from user strings. | Use `PreparedStatement` bound parameters, allowlist dynamic identifiers. |
 
-**Không tự động retry bất kỳ lỗi stream nào.** Reader có thể đã bị consume và DB transaction có thể đã thay đổi. Mở nguồn mới, xác minh trạng thái DB, thiết kế idempotency/rollback trước khi retry.
+**Do not automatically retry any stream error.** The Reader may already be consumed and the DB transaction state may have changed. Open a fresh source, verify DB state, and design idempotency/rollback before retrying.
 
-### 14.1. Catch SQLFeatureNotSupportedException trước SQLException
+### 14.1. Catch SQLFeatureNotSupportedException before SQLException
 
-`SQLFeatureNotSupportedException` là subclass của `SQLException`:
+`SQLFeatureNotSupportedException` is a subclass of `SQLException`:
 
 ```java
 try {
     ps.setNCharacterStream(2, reader);
     ps.executeUpdate();
 } catch (SQLFeatureNotSupportedException e) {
-    // Driver không hỗ trợ: chọn phương án thay thế đã kiểm chứng.
+    // Driver unsupported: choose a verified alternative.
 } catch (SQLException e) {
-    // Lỗi JDBC khác: connection, SQL, conversion, truncation...
+    // Other JDBC error: connection, SQL, conversion, truncation...
 }
 ```
 
-Đây là snippet trong method đã có `PreparedStatement ps` và `Reader reader`, cần import hai exception classes. Với IO khi `Reader` bị đọc, driver có thể bọc lỗi và ném `SQLException`; nên xem cause/nextException chain theo policy diagnostics, không log nội dung nhạy cảm.
+This is a snippet inside a method that already has `PreparedStatement ps` and `Reader reader`, requiring imports for both exception classes. For IO errors while `Reader` is being read, the driver may wrap the error and throw `SQLException`; inspect the cause/nextException chain per diagnostic policy without logging sensitive contents.
 
-## 15. Dữ liệu nhạy cảm và an toàn khi upload/download lớn
+## 15. Sensitive data and safety during large uploads/downloads
 
-- **Không dùng filenames/paths trực tiếp từ user input** nếu chưa validate/authorize. Chặn path traversal; đặt file trong thư mục được cấp phép và kiểm soát overwrite.
-- **Không in nội dung cột ra logs** chỉ để debug driver: tài liệu có thể chứa PII, hợp đồng, token hoặc dữ liệu riêng tư.
-- **Dùng `PreparedStatement` với bind params** thay nối chuỗi SQL có input người dùng; tên cột/table động phải dùng allowlist.
-- **Giới hạn dung lượng, timeout và concurrency** để tránh một request chiếm tất cả connection pool/đĩa/heap. Check max document size theo nghiệp vụ trước khi nạp.
-- **Không lưu secrets trong JVM arguments/JDBC URL** nếu có cách quản lý credentials tốt hơn; ví dụ dùng environment chỉ mang tính minh họa. Với production dùng secret manager và cấu hình kết nối an toàn.
-- **Không ngầm coi stream là kiểm tra virus/data policy.** Nếu nhận file từ người dùng, còn cần các lớp validation/inspection của ứng dụng.
-- **Thống nhất encoding** ở byte boundary và kiểm tra round-trip; quốc tế hóa không đồng nghĩa cho phép mọi ký tự control.
-- **Phân tách upload transaction và export** trong thiết kế thực tế; xử lý file output đang tạo dở khi thất bại.
+- **Do not use filenames/paths directly from user input** without validation/authorization. Block path traversal; place files in authorized directories and control overwrites.
+- **Do not print column contents to logs** just to debug the driver: documents may contain PII, contracts, tokens, or private data.
+- **Use `PreparedStatement` with bound params** instead of concatenating SQL with user input; dynamic column/table names must use an allowlist.
+- **Limit size, timeouts, and concurrency** to prevent a single request from exhausting the connection pool/disk/heap. Check business max document size before loading.
+- **Do not store secrets in JVM arguments/JDBC URLs** if better credential management is available; environment examples are purely illustrative. In production, use a secret manager and secure connection configuration.
+- **Do not implicitly treat a stream as virus/data-policy scanning.** If accepting user files, additional application validation/inspection layers are needed.
+- **Standardize encoding** at byte boundaries and verify round-trips; internationalization does not mean allowing arbitrary control characters.
+- **Separate upload transactions and exports** in real designs; handle partially written output files on failure.
 
-## 16. Kiểm thử tích hợp theo driver
+## 16. Driver-based integration testing
 
-Các ca nên có trước khi dùng national streams trong production:
+Cases to include before using national streams in production:
 
-**Test 1 — API support:** Kiểm tra `setNCharacterStream`, `getNCharacterStream`, `setNClob`, `getNClob` với driver và column type thật. Bắt `SQLFeatureNotSupportedException` và kiểm tra dữ liệu không bị ghi sai.
+**Test 1 — API support:** Test `setNCharacterStream`, `getNCharacterStream`, `setNClob`, and `getNClob` with the real driver and column type. Catch `SQLFeatureNotSupportedException` and verify data is not written incorrectly.
 
-**Test 2 — Unicode cơ bản:** Ghi/đọc tiếng Việt có dấu, CJK và emoji; so sánh code points trước/sau.
+**Test 2 — Basic Unicode:** Write/read accented Vietnamese, CJK, and emoji; compare code points before/after.
 
-**Test 3 — NULL vs empty:** Kiểm tra `getNCharacterStream` trả null cho SQL NULL, nhưng trả Reader có EOF ngay với empty string; đừng trộn hai trạng thái.
+**Test 3 — NULL vs empty:** Verify `getNCharacterStream` returns null for SQL NULL, while returning a Reader at immediate EOF for an empty string; do not conflate the two states.
 
-**Test 4 — length và no-length:** Với source thực, so sánh overload không length và có length đúng. Thử length sai trong môi trường test; xem driver báo lỗi thế nào, không đoán tự động truncation.
+**Test 4 — length and no-length:** With a real source, compare the lengthless overload against the exact-length overload. Test wrong lengths in a test environment; observe how the driver reports errors rather than assuming silent truncation.
 
-**Test 5 — Large file:** Vài MB → hàng trăm MB theo SLA; đo peak heap, GC, network, thời gian giữ connection và throughput; kiểm tra driver có buffer không.
+**Test 5 — Large file:** A few MB → hundreds of MB per SLA; measure peak heap, GC, network, connection hold time, and throughput; check whether the driver buffers.
 
-**Test 6 — Reader lifetime:** Cố tình đóng Reader trước execute trong test để biết lỗi, rồi sửa bằng try-with-resources đúng phạm vi.
+**Test 6 — Reader lifetime:** Intentionally close the Reader before execute in a test to observe the failure, then fix with properly scoped try-with-resources.
 
-**Test 7 — Cursor lifetime:** Đọc từng dòng hoàn chỉnh trước `rs.next()`; xác nhận không giữ Reader sau khi ResultSet đóng.
+**Test 7 — Cursor lifetime:** Read each row completely before `rs.next()`; verify the Reader is not retained after closing ResultSet.
 
-**Test 8 — Driver-specific type mapping:** So sánh national types với regular Unicode text types theo schema của vendor; không suy từ SQL DDL của database A cho database B.
+**Test 8 — Driver-specific type mapping:** Compare national types with regular Unicode text types per vendor schema; do not extrapolate SQL DDL from database A to database B.
 
-**Test 9 — Transaction rollback:** Khi lỗi giữa upload/export, bảo đảm row state và file state theo chính sách. Không giả định rollback tự xóa output file.
+**Test 9 — Transaction rollback:** When an error occurs mid-upload/export, ensure row state and file state match policy. Do not assume rollback automatically deletes output files.
 
-**Test 10 — Connection pool và concurrency:** Không chia sẻ `ResultSet`/`Reader` giữa threads; limit simultaneous long exports, kiểm tra pool starvation.
+**Test 10 — Connection pool and concurrency:** Do not share `ResultSet`/`Reader` across threads; limit simultaneous long exports and test for pool starvation.
 
-**Test 11 — Round-trip file:** Đọc input/output với UTF-8 và so sánh codepoints/hash theo policy newline/normalization.
+**Test 11 — File round-trip:** Read input/output as UTF-8 and compare code points/hashes per newline/normalization policy.
 
-**Test 12 — NClob lifetime:** Với driver hỗ trợ NCLOB, đọc qua `NClob.getCharacterStream()` trong transaction và gọi `free()`; không giữ LOB sau commit.
+**Test 12 — NClob lifetime:** With drivers supporting NCLOB, read via `NClob.getCharacterStream()` inside the transaction and call `free()`; do not hold LOBs past commit.
 
-## 17. Câu hỏi ôn tập
+## 17. Review questions
 
-**Câu 1.** `setNCharacterStream` dùng kiểu dữ liệu Java gì?
+**Question 1.** Which Java data type does `setNCharacterStream` use?
 
-**Đáp án:** `java.io.Reader`, vì mục tiêu là dữ liệu ký tự Unicode. Không truyền trực tiếp `InputStream` bytes vào overload này.
+**Answer:** `java.io.Reader`, because the target is Unicode character data. Do not pass an `InputStream` of bytes directly to this overload.
 
-**Câu 2.** `setNCharacterStream(2, reader, length)`: length là số bytes trong file UTF-8 phải không?
+**Question 2.** `setNCharacterStream(2, reader, length)`: is `length` the number of bytes in a UTF-8 file?
 
-**Đáp án:** Không. Javadoc nói length là số **ký tự** của parameter data. Với `Reader`, đếm dữ liệu ký tự được đọc, không phải `Files.size` (bytes).
+**Answer:** No. Javadoc states `length` is the number of **characters** in the parameter data. With `Reader`, count character data read, not `Files.size` (bytes).
 
-**Câu 3.** Vì sao `reader.close()` trước `ps.executeUpdate()` nguy hiểm?
+**Question 3.** Why is `reader.close()` before `ps.executeUpdate()` dangerous?
 
-**Đáp án:** Driver có thể đọc Reader khi execute; lúc đó nguồn đã đóng và câu SQL thất bại hoặc bị thiếu dữ liệu.
+**Answer:** The driver may read the Reader during execution; at that point the source is already closed and the SQL statement fails or loses data.
 
-**Câu 4.** `getNCharacterStream` trả gì nếu SQL column là NULL?
+**Question 4.** What does `getNCharacterStream` return if the SQL column is NULL?
 
-**Đáp án:** `null`, cần phân biệt với Reader chứa chuỗi rỗng.
+**Answer:** `null`, which must be distinguished from a Reader containing an empty string.
 
-**Câu 5.** `getNCharacterStream` có dùng cho NCLOB giống hệt `getNClob` không?
+**Question 5.** Is `getNCharacterStream` completely identical to `getNClob` for NCLOB?
 
-**Đáp án:** Không nên coi là tương đương toàn diện. `getNCharacterStream` dành cho `NCHAR/NVARCHAR/LONGNVARCHAR`; `getNClob` trả object `NClob` với vòng đời LOB riêng.
+**Answer:** They should not be treated as wholly equivalent. `getNCharacterStream` is intended for `NCHAR/NVARCHAR/LONGNVARCHAR`; `getNClob` returns an `NClob` object with its own LOB lifecycle.
 
-**Câu 6.** Vì sao đã dùng `Reader` mà app vẫn có thể OOM?
+**Question 6.** Why can an app still OOM even when using `Reader`?
 
-**Đáp án:** Driver có thể buffer dữ liệu, hoặc code tự gom toàn bộ vào `StringWriter`/`String`. Streaming API không bảo đảm memory cố định của mọi tầng.
+**Answer:** The driver may buffer data, or the code itself might collect everything into a `StringWriter`/`String`. A streaming API does not guarantee constant memory at every layer.
 
-**Câu 7.** Với file `"Việt Nam 🌏"`, số UTF-8 bytes, UTF-16 units, code points có bằng nhau không?
+**Question 7.** For the file `"Việt Nam 🌏"`, are the counts of UTF-8 bytes, UTF-16 units, and code points equal?
 
-**Đáp án:** Không. Ví dụ đã chạy chứng minh lần lượt **15 bytes**, **11 UTF-16 units**, **10 code points**.
+**Answer:** No. The executed example proved them to be **15 bytes**, **11 UTF-16 units**, and **10 code points** respectively.
 
-**Câu 8.** Khi dùng `ResultSet.updateNCharacterStream` có cần gọi `updateRow`?
+**Question 8.** When using `ResultSet.updateNCharacterStream`, do you need to call `updateRow`?
 
-**Đáp án:** Có, với updatable ResultSet update method chỉ sửa row buffer; `updateRow` đẩy thay đổi xuống DB (và transaction commit còn tùy connection).
+**Answer:** Yes, for an updatable ResultSet, the update method only modifies the row buffer; `updateRow` pushes changes to the DB (and transaction commit still depends on the connection).
 
-**Câu 9.** Nếu driver không hỗ trợ N API, có đồng nghĩa database không lưu được tiếng Việt?
+**Question 9.** If a driver does not support N APIs, does that mean the database cannot store Vietnamese?
 
-**Đáp án:** Không. Có DB dùng UTF-8 trong `VARCHAR/TEXT`; có thể chọn regular character stream APIs theo vendor docs và kiểm thử.
+**Answer:** No. Some DBs use UTF-8 in `VARCHAR/TEXT`; you can choose regular character stream APIs per vendor docs and testing.
 
-**Câu 10.** Vì sao file output sau SELECT không tự được rollback khi DB transaction lỗi?
+**Question 10.** Why isn't an output file written after SELECT automatically rolled back when a DB transaction fails?
 
-**Đáp án:** DB transaction không quản lý filesystem. Phải thiết kế temp file, cleanup và idempotency riêng.
+**Answer:** DB transactions do not manage the filesystem. You must design temp files, cleanup, and idempotency separately.
 
-## 18. Checklist triển khai
+## 18. Implementation checklist
 
-1. **Xác định column type thực sự** và việc driver hỗ trợ JDBC national-character APIs.
-2. **Chọn đúng setter/getter**: `setNCharacterStream/getNCharacterStream` cho national string/long string, `setNClob/getNClob` cho NCLOB nếu hỗ trợ.
-3. **Dùng `Reader` với encoding rõ ở byte boundary**, thường `Files.newBufferedReader(path, UTF_8)`.
-4. **Giữ Reader mở tới khi execute xong** và reader từ ResultSet còn mở tới khi đã đọc hết, trước khi chuyển row/đóng cursor.
-5. **Không dùng byte size làm character length**; ưu tiên no-length overload nếu không biết chính xác.
-6. **Phân biệt UTF-8 bytes, UTF-16 chars, Unicode codepoints và grapheme clusters**.
-7. **Dùng try-with-resources**, `NClob.free()` và connection/statement lifecycle rõ.
-8. **Không materialize toàn bộ text vào String** nếu đang xử lý dữ liệu rất lớn; đo driver buffering thực tế.
-9. **Bảo vệ schema và SQL parameters**, không ghép SQL từ input chưa tin cậy.
-10. **Không ghi đè output file quan trọng** và có cơ chế cleanup khi exception.
-11. **Có transaction/idempotency policy** khi phối hợp DB và filesystem.
-12. **Test round-trip Unicode** và ca SQL NULL/empty với driver/version thật.
-13. **Giới hạn concurrency, size, timeout** để bảo vệ connection pool và ổ đĩa.
-14. **Không sử dụng API cũ/lỗi thời**; các APIs `Reader`, `PreparedStatement`, `ResultSet`, `NClob` và `Types` trong bài vẫn được hỗ trợ ở Java 17+.
+1. **Identify the actual column type** and whether the driver supports JDBC national-character APIs.
+2. **Choose the right setter/getter**: `setNCharacterStream/getNCharacterStream` for national strings/long strings, `setNClob/getNClob` for NCLOB if supported.
+3. **Use `Reader` with explicit encoding at byte boundaries**, typically `Files.newBufferedReader(path, UTF_8)`.
+4. **Keep the Reader open until execution finishes**, and keep the reader from ResultSet open until fully read, before advancing rows/closing the cursor.
+5. **Do not use byte size as character length**; prefer the lengthless overload if exact character length is unknown.
+6. **Distinguish UTF-8 bytes, UTF-16 chars, Unicode code points, and grapheme clusters**.
+7. **Use try-with-resources**, `NClob.free()`, and clear connection/statement lifecycles.
+8. **Do not materialize all text into a String** when handling very large data; measure real driver buffering.
+9. **Protect schemas and SQL parameters**, never concatenating SQL from untrusted input.
+10. **Do not overwrite important output files** and provide cleanup mechanisms on exceptions.
+11. **Establish a transaction/idempotency policy** when coordinating DB and filesystem.
+12. **Test Unicode round-trips** and SQL NULL/empty cases with the real driver/version.
+13. **Limit concurrency, size, and timeouts** to protect the connection pool and disk.
+14. **Do not use legacy/obsolete APIs**; the `Reader`, `PreparedStatement`, `ResultSet`, `NClob`, and `Types` APIs in this lesson remain supported in Java 17+.
 
-## 19. Tài liệu API chính thức
+## 19. Official API documentation
 
 - [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html) — `setNCharacterStream`, `setNClob`, `setNString`, JDBC parameter binding.
 - [Java SE 17 — ResultSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html) — `getNCharacterStream`, `getNString`, `getNClob`, `updateNCharacterStream`.
-- [Java SE 17 — NClob](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/NClob.html) — contract national CLOB và vòng đời.
+- [Java SE 17 — NClob](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/NClob.html) — national CLOB contract and lifecycle.
 - [Java SE 17 — Types](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Types.html) — `NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, `NCLOB`.
 - [Java SE 17 — Reader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Reader.html) — `read`, `close`, `transferTo`.
 - [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html) — `newBufferedReader`/`newBufferedWriter` with explicit charset.
 - [Java SE 17 — SQLFeatureNotSupportedException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html) — driver functionality unavailable.
-- [Java SE 25 — PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html) — đối chiếu API vẫn còn được hỗ trợ trong JDK hiện đại.
+- [Java SE 25 — PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html) — verifying the API remains supported in modern JDKs.

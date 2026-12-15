@@ -1,31 +1,31 @@
-# Chuẩn bị thư mục input sạch chỉ chứa JAR, dependency và tài nguyên cần thiết
+# Preparing a Clean Input Directory Containing Only Required JARs, Dependencies, and Resources
 
-Với ứng dụng Java non-modular, `jpackage` nhận thư mục đầu vào qua `--input`. Công cụ đưa nội dung của thư mục này vào application image và dùng JAR trong input để xây dựng class path cho launcher. Vì vậy, thư mục input nên là một **staging directory riêng**, chỉ chứa JAR ứng dụng, dependency cần ở runtime và tài nguyên mà ứng dụng thực sự cần khi chạy.
+For non-modular Java applications, `jpackage` receives its input directory via `--input`. The tool copies the contents of this directory into the application image and uses the JARs in input to construct the launcher's classpath. Therefore, the input directory should be a **dedicated staging directory** containing only the application JARs, dependencies needed at runtime, and resources the application truly needs when running.
 
-Không nên trỏ `--input` vào toàn bộ repository, thư mục `target` hoặc `build` dùng chung. Những thư mục đó có thể chứa mã nguồn, file test, log, báo cáo, artifact cũ, secret và các file tạm. Một staging directory sạch giúp package nhỏ hơn, tránh lộ dữ liệu và làm cho kết quả đóng gói có thể tái lập.
+Do not point `--input` to the entire repository or a shared `target` or `build` directory. Those directories may contain source code, test files, logs, reports, old artifacts, secrets, and temporary files. A clean staging directory keeps packages smaller, avoids leaking data, and makes packaging results reproducible.
 
-Bài học thuộc chương **jpackage cơ bản** của module **JAVA_VERSION_JAVA16**. Nội dung tập trung vào cách chuẩn bị input cho ứng dụng non-modular theo hành vi đóng gói chính thức từ Java 16 và vẫn áp dụng trên JDK hiện đại. Với ứng dụng modular, cần chuẩn bị module path và điểm vào bằng `--module-path`/`--module`; `--input` trong bài này dành cho quy trình class path.
+This lesson belongs to the **jpackage Basics** chapter of the **JAVA_VERSION_JAVA16** module. The content focuses on preparing inputs for non-modular applications according to the official packaging behavior from Java 16 and still applies on modern JDKs. For modular applications, prepare the module path and entry point using `--module-path`/`--module`; `--input` in this lesson applies to the classpath workflow.
 
-## 1. Thư mục input có vai trò gì?
+## 1. What Role Does the Input Directory Play?
 
-`--input` nhận đường dẫn tới một thư mục chứa các file cần đóng gói cho ứng dụng. Các file trong thư mục này được đưa vào payload của application image. Với quy trình non-modular:
+`--input` accepts the path to a directory containing the files to be packaged for the application. Files in this directory are placed into the application image payload. In the non-modular workflow:
 
-- `--main-jar` chỉ định JAR chính, với đường dẫn tương đối từ thư mục input.
-- Các JAR runtime dependency đặt trực tiếp trong input được đưa vào class path mặc định của launcher.
-- Các file khác như cấu hình mặc định, template hoặc dữ liệu tĩnh được đóng gói cùng ứng dụng, nhưng không tự động trở thành class path.
-- `--main-class` chỉ định lớp có phương thức `main` nếu manifest của JAR chính chưa khai báo hoặc muốn xác định rõ điểm vào.
+- `--main-jar` specifies the main JAR, as a relative path from the input directory.
+- Runtime dependency JARs placed directly inside input are added to the launcher's default classpath.
+- Other files such as default configuration, templates, or static data are packaged with the application, but do not automatically become part of the classpath.
+- `--main-class` specifies the class with the `main` method if the main JAR's manifest does not declare it or if you want to make the entry point explicit.
 
-Ví dụ:
+Example:
 
 ```powershell
 jpackage --type app-image --name Inventory --input build\jpackage-input --main-jar inventory.jar --main-class com.example.inventory.Main --dest build\packages
 ```
 
-Trong lệnh này, `build\jpackage-input` là thư mục staging. JAR chính và dependency phải có mặt ở đó trước khi chạy `jpackage`.
+In this command, `build\jpackage-input` is the staging directory. The main JAR and dependencies must be present there before running `jpackage`.
 
-## 2. Cấu trúc staging directory nên như thế nào?
+## 2. How Should the Staging Directory Be Structured?
 
-Một cấu trúc gọn cho ứng dụng non-modular có thể là:
+A clean structure for a non-modular application might look like:
 
 ```text
 build/
@@ -41,39 +41,39 @@ build/
   packages/
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Được đưa vào vì |
+| Component | Included Because |
 | --- | --- |
-| `inventory.jar` | Chứa class và điểm vào ứng dụng |
-| `jackson-core.jar`, `jackson-databind.jar`, `slf4j-api.jar` | Là dependency cần khi chạy |
-| `config/application-defaults.properties` | Cấu hình mặc định không nhạy cảm, nếu ứng dụng đọc file ngoài JAR |
-| `templates/invoice.html` | Template được ứng dụng đọc như file bên ngoài JAR |
+| `inventory.jar` | Contains application classes and entry point |
+| `jackson-core.jar`, `jackson-databind.jar`, `slf4j-api.jar` | Dependencies needed at runtime |
+| `config/application-defaults.properties` | Non-sensitive default configuration, if the app reads files outside the JAR |
+| `templates/invoice.html` | Template read by the app as a file outside the JAR |
 
-Các JAR dependency được đặt trực tiếp ở thư mục gốc của input để phù hợp với class path mặc định của launcher. Các thư mục con có thể dùng để chứa tài nguyên bên ngoài JAR; ứng dụng phải định vị và đọc các file đó bằng đường dẫn thích hợp.
+Dependency JARs are placed directly in the root of input so they match the launcher's default classpath. Subdirectories can be used to hold resources outside the JAR; the application must locate and read those files using appropriate paths.
 
-Không bắt buộc mọi ứng dụng phải có đủ các thư mục trên. Chỉ tạo những thành phần mà ứng dụng thực sự dùng. Nếu template và properties đã được đóng gói trong JAR, không cần sao chép thêm bản ngoài JAR.
+Not every application must have all of the directories above. Only create the components the application actually uses. If templates and properties are already packaged inside the JAR, there is no need to copy extra copies outside the JAR.
 
-## 3. Chỉ đưa dependency cần ở runtime
+## 3. Include Only Dependencies Needed at Runtime
 
-Không phải mọi dependency xuất hiện trong quá trình build đều cần được phân phối cho người dùng. Staging directory nên chứa dependency cần khi ứng dụng chạy:
+Not every dependency present during the build needs to be distributed to users. The staging directory should contain dependencies required when the application runs:
 
-| Loại dependency | Có đưa vào input không? | Lý do |
+| Dependency Type | Include in Input? | Reason |
 | --- | :---: | --- |
-| Runtime dependency | Có | Ứng dụng cần khi thực thi |
-| Compile-only dependency | Thường không | Chỉ cần để biên dịch, không có mặt ở runtime |
-| Test dependency | Không | Chỉ phục vụ kiểm thử |
-| Annotation processor | Không | Chỉ chạy trong quá trình biên dịch |
-| Công cụ build, plugin Maven/Gradle | Không | Không phải dependency của ứng dụng |
-| JAR chính của ứng dụng | Có | Chứa mã ứng dụng và điểm vào |
+| Runtime dependency | Yes | Needed by the application during execution |
+| Compile-only dependency | Usually no | Needed only to compile, not present at runtime |
+| Test dependency | No | Only serves testing |
+| Annotation processor | No | Only runs during compilation |
+| Build tools, Maven/Gradle plugins | No | Not an application dependency |
+| Main application JAR | Yes | Contains application code and entry point |
 
-Ví dụ, nếu ứng dụng dùng JUnit để kiểm thử, JUnit không nên xuất hiện trong package runtime chỉ vì nó có trong dependency cache của dự án. Hãy dùng cấu hình dependency scope của build tool để thu thập runtime dependencies.
+For example, if the application uses JUnit for testing, JUnit should not appear in the runtime package just because it exists in the project's dependency cache. Use the build tool's dependency scope configuration to collect runtime dependencies.
 
-Với Maven, `dependency:copy-dependencies` cùng `includeScope=runtime` có thể sao chép dependency compile và runtime vào staging. Với Gradle, lấy dependency từ `runtimeClasspath`. Không sao chép toàn bộ thư mục cache Maven hoặc Gradle vì cache chứa nhiều phiên bản và thư viện không liên quan.
+With Maven, `dependency:copy-dependencies` with `includeScope=runtime` can copy compile and runtime dependencies into staging. With Gradle, collect dependencies from `runtimeClasspath`. Do not copy the entire Maven or Gradle cache directory because caches contain many versions and unrelated libraries.
 
-## 4. Tránh JAR trùng lặp và dependency sai phiên bản
+## 4. Avoiding Duplicate JARs and Wrong Dependency Versions
 
-Một lỗi phổ biến là staging chứa nhiều phiên bản của cùng một thư viện:
+A common mistake is having multiple versions of the same library in staging:
 
 ```text
 jpackage-input/
@@ -82,40 +82,40 @@ jpackage-input/
   inventory.jar
 ```
 
-Nếu nhiều JAR chứa cùng class, kết quả nạp class có thể phụ thuộc thứ tự class path và gây lỗi khó tái hiện. Trước khi đóng gói:
+If multiple JARs contain the same classes, class loading results can depend on classpath ordering and cause hard-to-reproduce errors. Before packaging:
 
-- Chọn một phiên bản dependency theo dependency graph đã được build tool giải quyết.
-- Không copy đồng thời JAR cũ và JAR mới của cùng artifact.
-- Không đưa cả JAR thường, JAR shaded và JAR dependency đã nằm trong shaded JAR nếu việc đó làm trùng class.
-- Không copy file source JAR, Javadoc JAR hoặc test JAR.
-- Kiểm tra tên file và checksum nếu pipeline lấy artifact từ nhiều nguồn.
+- Choose a single dependency version according to the dependency graph resolved by the build tool.
+- Do not copy both old and new JARs of the same artifact.
+- Do not include regular JARs, a shaded JAR, and dependency JARs already inside the shaded JAR if doing so causes duplicate classes.
+- Do not copy source JARs, Javadoc JARs, or test JARs.
+- Check filenames and checksums if the pipeline gathers artifacts from multiple sources.
 
-Staging directory nên phản ánh đúng dependency graph của một lần build cụ thể. Không giữ lại file từ lần đóng gói trước.
+The staging directory should reflect the exact dependency graph of one specific build. Do not leave files from previous packaging runs behind.
 
-## 5. Phân biệt resource trong JAR và resource bên ngoài
+## 5. Distinguishing Resources Inside the JAR and External Resources
 
-Có hai cách phổ biến để phân phối resource:
+There are two common ways to distribute resources:
 
-### Resource nằm trong JAR
+### Resources Inside the JAR
 
-Template, ảnh mặc định hoặc file properties không cần chỉnh sửa sau khi cài đặt có thể được đặt trong resource directory của dự án và đóng gói vào JAR.
+Templates, default images, or properties files that do not need editing after installation can be placed in the project's resources directory and packaged into the JAR.
 
-Đọc resource bằng class loader:
+Reading a resource via the class loader:
 
 ```java
 try (var input = Main.class.getResourceAsStream("/templates/invoice.html")) {
     if (input == null) {
         throw new IllegalStateException("Missing invoice template");
     }
-    // Đọc và xử lý nội dung template.
+    // Read and process the template content.
 }
 ```
 
-Cách này ít phụ thuộc vào cấu trúc thư mục cài đặt. Resource được đọc từ class path hoặc module tương ứng, không cần sao chép riêng vào input directory.
+This approach depends minimally on the installation directory structure. Resources are read from the classpath or corresponding module without needing separate copies in the input directory.
 
-### Resource nằm ngoài JAR
+### Resources Outside the JAR
 
-File cấu hình mặc định, template có thể thay thế hoặc dữ liệu tĩnh có thể được đặt riêng trong staging:
+Default configuration files, replaceable templates, or static data can be placed separately in staging:
 
 ```text
 jpackage-input/
@@ -127,27 +127,27 @@ jpackage-input/
     invoice.html
 ```
 
-Các file ngoài JAR được đóng gói thành payload nhưng không tự động nằm trong class path. Ứng dụng cần biết đường dẫn để đọc chúng. Có thể cấu hình đường dẫn dựa trên thư mục ứng dụng bằng token `$APPDIR` trong tùy chọn launcher được `jpackage` hỗ trợ; cú pháp escape cần phù hợp với shell và hệ điều hành.
+Files outside the JAR are packaged into the payload but are not automatically placed on the classpath. The application needs to know the path to read them. You can configure paths relative to the application directory using the `$APPDIR` token in `jpackage`-supported launcher options; escaping syntax must match the shell and operating system in use.
 
-Không giả định working directory khi người dùng mở launcher là thư mục cài đặt. Hãy dùng đường dẫn được xác định rõ ràng hoặc API resource phù hợp.
+Do not assume the working directory when a user opens the launcher is the installation directory. Use explicitly resolved paths or appropriate resource APIs.
 
-## 6. Không đưa secret vào staging directory
+## 6. Do Not Put Secrets in the Staging Directory
 
-Thư mục input và package cuối cùng có thể được giải nén, sao chép và kiểm tra. Vì vậy, không đặt các dữ liệu sau vào staging:
+The input directory and final package can be unpacked, copied, and inspected. Therefore, do not place the following data into staging:
 
-- Password hoặc API token.
-- Private key và credential production.
-- File `.env` chứa thông tin xác thực.
-- File cấu hình môi trường thật có endpoint nội bộ hoặc thông tin nhạy cảm.
-- Log, dump hoặc dữ liệu người dùng từ máy build.
+- Passwords or API tokens.
+- Private keys and production credentials.
+- `.env` files containing authentication details.
+- Real environment configuration files containing internal endpoints or sensitive details.
+- Logs, dumps, or user data from the build machine.
 
-Có thể đóng gói cấu hình mặc định không nhạy cảm, ví dụ locale mặc định hoặc tên theme. Cấu hình theo môi trường nên được cấp khi triển khai hoặc lưu tại vị trí dữ liệu của người dùng. Secret nên được lấy từ secret manager hoặc cơ chế bảo mật của môi trường chạy.
+You can package non-sensitive default configuration, such as a default locale or theme name. Environment-specific configuration should be supplied at deployment time or stored in a user data location. Secrets should be obtained from a secret manager or the runtime environment's security mechanism.
 
-Tách dữ liệu ghi trong quá trình chạy khỏi thư mục cài đặt ứng dụng. Thư mục cài đặt có thể chỉ đọc đối với người dùng thông thường; log, cache và dữ liệu thay đổi nên được ghi vào vị trí dữ liệu ứng dụng phù hợp với hệ điều hành.
+Separate data written at runtime from the application installation directory. The installation directory may be read-only for normal users; logs, caches, and mutable data should be written to an application data location appropriate for the operating system.
 
-## 7. Tạo staging directory sạch trên Windows
+## 7. Creating a Clean Staging Directory on Windows
 
-Ví dụ sau dùng PowerShell. Giả sử Maven đã tạo JAR chính tại `target\inventory.jar`:
+The following example uses PowerShell. Suppose Maven has created the main JAR at `target\inventory.jar`:
 
 ```powershell
 $stage = "target\jpackage-input"
@@ -166,7 +166,7 @@ Copy-Item -LiteralPath "src\packaging\config\application-defaults.properties" -D
 Copy-Item -LiteralPath "src\packaging\templates\invoice.html" -Destination "$stage\templates\invoice.html"
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 ```text
 target/
@@ -179,131 +179,131 @@ target/
       invoice.html
 ```
 
-Tên dependency do Maven quyết định theo phiên bản đã resolve. Kiểm tra thư mục sau lệnh copy để xác nhận JAR chính và dependency đều có mặt. Nếu resource đã nằm trong JAR, bỏ các lệnh copy resource tương ứng.
+Dependency names are determined by Maven based on resolved versions. Inspect the directory after the copy commands to confirm both the main JAR and dependencies are present. If resources are already inside the JAR, omit the corresponding resource copy commands.
 
-Sau khi staging sẵn sàng, tạo application image:
+Once staging is ready, create the application image:
 
 ```powershell
 jpackage --type app-image --name Inventory --input target\jpackage-input --main-jar inventory.jar --main-class com.example.inventory.Main --dest target\packages
 ```
 
-Không chạy lệnh xóa staging trên một thư mục chứa dữ liệu do người dùng quản lý. Ví dụ này chỉ dành cho thư mục build được tạo riêng cho pipeline.
+Do not run the staging deletion command on a directory containing user-managed data. This example is meant strictly for a build directory created exclusively for the pipeline.
 
-## 8. Ví dụ chuẩn bị staging bằng Maven
+## 8. Example: Preparing Staging with Maven
 
-Có thể chạy build và thu thập dependency runtime theo thứ tự:
+You can run the build and collect runtime dependencies in sequence:
 
 ```powershell
 mvn clean package dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/jpackage-input
 ```
 
-Sau khi lệnh hoàn tất, copy JAR chính vào input nếu plugin chỉ mới copy dependency:
+After the command finishes, copy the main JAR into input if the plugin only copied dependencies:
 
 ```powershell
 Copy-Item -LiteralPath "target\inventory.jar" -Destination "target\jpackage-input\inventory.jar"
 ```
 
-Tên JAR chính cần khớp với artifact thực tế. Nếu Maven tạo file có tên `inventory-1.0.0.jar`, có thể dùng tên đó trong `--main-jar` hoặc chuẩn hóa tên khi copy sang staging.
+The main JAR name must match the actual artifact. If Maven creates a file named `inventory-1.0.0.jar`, you can use that name in `--main-jar` or normalize the filename when copying to staging.
 
-Nếu project dùng shaded/fat JAR, kiểm tra dependency đã nằm trong JAR chính chưa. Không copy thêm các JAR chứa cùng thư viện nếu không cần.
+If the project uses a shaded/fat JAR, check whether dependencies are already inside the main JAR. Do not copy extra JARs containing the same libraries if unnecessary.
 
-Với dự án Maven nhiều module, hãy chạy lệnh ở module tạo ứng dụng hoặc dùng cấu hình reactor phù hợp để bảo đảm dependency nội bộ đã được build. Không giả định dependency nội bộ đã có trong local repository nếu pipeline chưa cài hoặc build module đó.
+For multi-module Maven projects, run the command in the module that builds the application or use an appropriate reactor configuration to ensure internal dependencies are built. Do not assume internal dependencies already exist in the local repository if the pipeline has not installed or built those modules.
 
-## 9. Ví dụ chuẩn bị staging bằng Gradle
+## 9. Example: Preparing Staging with Gradle
 
-Gradle Application Plugin có thể tạo distribution qua `installDist`. Thư mục `build\install\<application-name>\lib` thường chứa JAR ứng dụng và runtime dependency:
+The Gradle Application Plugin can create a distribution via `installDist`. The `build\install\<application-name>\lib` directory typically contains the application JAR and runtime dependencies:
 
 ```powershell
 .\gradlew clean test installDist
 Get-ChildItem -File "build\install\inventory\lib"
 ```
 
-Nếu cấu trúc distribution đáp ứng yêu cầu của launcher và tất cả JAR cần thiết nằm trực tiếp trong thư mục `lib`, có thể dùng thư mục đó làm input:
+If the distribution layout meets the launcher's requirements and all required JARs sit directly inside the `lib` directory, you can use that directory as input:
 
 ```powershell
 jpackage --type app-image --name Inventory --input build\install\inventory\lib --main-jar inventory.jar --main-class com.example.inventory.Main --dest build\packages
 ```
 
-Tên JAR và tên application directory phụ thuộc cấu hình Gradle. Hãy kiểm tra output thật trước khi dùng. Resource bên ngoài JAR cần được thêm vào staging riêng hoặc cấu hình trong distribution; không mặc định `installDist` đã chứa mọi file nghiệp vụ.
+The JAR name and application directory name depend on the Gradle configuration. Check the actual output before using it. Resources outside the JAR need to be added to staging separately or configured in the distribution; do not assume `installDist` already contains every business file.
 
-## 10. Kiểm tra nội dung trước khi gọi jpackage
+## 10. Inspecting Contents Before Calling jpackage
 
-Có thể liệt kê staging đệ quy:
+You can list staging recursively:
 
 ```powershell
 Get-ChildItem -LiteralPath "target\jpackage-input" -Recurse -File | Select-Object FullName, Length
 ```
 
-Kiểm tra nhanh các loại file không nên xuất hiện:
+Quickly check for file types that should not appear:
 
 ```powershell
 Get-ChildItem -LiteralPath "target\jpackage-input" -Recurse -File | Where-Object { $_.Name -match '\.(java|log|tmp|dump|env)$' -or $_.Name -match '(-sources|-javadoc|-tests)\.jar$' } | Select-Object FullName
 ```
 
-Lệnh kiểm tra chỉ hiển thị các file đáng xem lại; pipeline nên xử lý kết quả theo chính sách dự án trước khi package. Không phải mọi file properties hoặc mọi file text đều không hợp lệ; cần xem nội dung và mục đích sử dụng.
+The check command only lists files worth reviewing; the pipeline should handle the results according to project policy before packaging. Not every properties file or text file is invalid; inspect its contents and intended purpose.
 
-Checklist trước đóng gói:
+Pre-packaging checklist:
 
-- [ ] Thư mục staging được tạo mới cho lần build hiện tại.
-- [ ] Có đúng một JAR chính hoặc đúng bộ module đầu vào.
-- [ ] Main class hoặc main module được xác định đúng.
-- [ ] Chỉ có runtime dependency cần thiết, không có test/compile-only dependency.
-- [ ] Không có nhiều phiên bản của cùng một thư viện.
-- [ ] Resource ngoài JAR được đặt đúng vị trí và ứng dụng biết cách đọc.
-- [ ] Không có mã nguồn, log, file tạm, secret hoặc dữ liệu người dùng.
-- [ ] Native library đúng hệ điều hành và kiến trúc đích.
-- [ ] Kích thước staging và danh sách file phù hợp với package dự kiến.
+- [ ] Staging directory is freshly created for the current build.
+- [ ] There is exactly one main JAR or the correct set of input modules.
+- [ ] Main class or main module is specified accurately.
+- [ ] Only necessary runtime dependencies are present, with no test/compile-only dependencies.
+- [ ] There are no multiple versions of the same library.
+- [ ] Resources outside the JAR are placed in the right location and the application knows how to read them.
+- [ ] No source code, logs, temporary files, secrets, or user data are present.
+- [ ] Native libraries match the target operating system and architecture.
+- [ ] Staging size and file list match the expected package.
 
-## 11. Lưu ý với ứng dụng modular và native library
+## 11. Notes on Modular Applications and Native Libraries
 
-Quy trình `--input` trong bài này dành cho ứng dụng non-modular chạy trên class path. Với ứng dụng modular, cần build module và chỉ định `--module-path` cùng `--module`. Không chuyển một thư mục module output sang `--input` rồi coi nó tương đương module path.
+The `--input` workflow in this lesson is for non-modular applications running on the classpath. For modular applications, build the modules and specify `--module-path` along with `--module`. Do not pass a module output directory to `--input` and treat it as equivalent to a module path.
 
-Nếu ứng dụng sử dụng JNI hoặc thư viện native, staging phải chứa đúng binary theo nền tảng và kiến trúc. Ví dụ:
+If the application uses JNI or native libraries, staging must contain the right binaries for the target platform and architecture. For example:
 
-| Nền tảng | Định dạng native library phổ biến |
+| Platform | Common Native Library Format |
 | --- | --- |
 | Windows | `.dll` |
 | Linux | `.so` |
 | macOS | `.dylib` |
 
-Một JAR có thể dùng chung giữa nhiều nền tảng, nhưng native library thường phải được build hoặc tải riêng cho từng OS/CPU. Tạo staging directory riêng cho từng target platform, không dùng chung một thư mục có DLL, SO và dylib của nhiều môi trường nếu ứng dụng không được thiết kế để lựa chọn chúng rõ ràng.
+A JAR may be shared across multiple platforms, but native libraries usually must be built or downloaded separately for each OS/CPU. Create a separate staging directory for each target platform; do not share a single directory containing DLLs, SOs, and dylibs from multiple environments unless the application is explicitly designed to select among them cleanly.
 
-## 12. Tạo application image và kiểm thử
+## 12. Creating the Application Image and Testing
 
-Sau khi kiểm tra staging, chạy `jpackage`:
+After inspecting staging, run `jpackage`:
 
 ```powershell
 jpackage --type app-image --name Inventory --input target\jpackage-input --main-jar inventory.jar --main-class com.example.inventory.Main --dest target\packages
 ```
 
-Sau đó chạy launcher trong application image trên máy build:
+Then run the launcher inside the application image on the build machine:
 
 ```powershell
 & "target\packages\Inventory\Inventory.exe"
 ```
 
-Đường dẫn launcher thay đổi theo nền tảng. Hãy chạy đúng launcher do `jpackage` tạo, không chỉ chạy lại JAR bằng JDK đã cài trên máy build. Kiểm tra các chức năng cần resource, dependency, file cấu hình và native library để phát hiện file bị thiếu.
+The launcher path varies by platform. Run the actual launcher created by `jpackage`, not just the JAR using the JDK installed on the build machine. Test features requiring resources, dependencies, configuration files, and native libraries to catch missing files.
 
-Cuối cùng, thử application image trên môi trường sạch gần với máy người dùng. Nếu ứng dụng chỉ chạy được trên máy build, hãy kiểm tra staging có bỏ sót dependency hoặc file cấu hình mà máy phát triển vô tình cung cấp qua working directory, class path hoặc environment variable hay không.
+Finally, test the application image in a clean environment close to a user's machine. If the application runs only on the build machine, check whether staging omitted a dependency or configuration file that the development machine happened to supply via the working directory, classpath, or environment variables.
 
-## 13. Các lỗi thường gặp khi chuẩn bị input
+## 13. Common Errors When Preparing Input
 
-| Triệu chứng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `ClassNotFoundException` | Thiếu dependency JAR trong input hoặc class path bị ghi đè | Thu thập runtime dependency và kiểm tra class path launcher |
-| `NoClassDefFoundError` | Có dependency khi test nhưng không có trong staging | Dùng runtime dependency, không dùng test classpath |
-| Không tìm thấy main JAR | `--main-jar` sai tên hoặc không tương đối với input | Kiểm tra file và đường dẫn tương đối |
-| Không tìm thấy template/config | Resource ngoài JAR chưa được copy hoặc đường dẫn runtime sai | Thêm resource vào payload và cấu hình đường dẫn rõ ràng |
-| Nạp nhầm phiên bản thư viện | Staging có nhiều JAR cùng artifact | Chỉ giữ phiên bản đã resolve |
-| Package quá lớn | Input chứa log, test report, cache hoặc file phát triển | Tạo staging directory mới và chỉ copy file cần thiết |
-| Lộ credential | File secret bị copy từ cấu hình máy build | Loại bỏ secret và cấp chúng tại môi trường chạy |
-| Lỗi nạp native library | Binary không đúng OS/CPU hoặc thiếu dependency native | Tạo staging riêng theo nền tảng và kiểm tra native dependency |
+| `ClassNotFoundException` | Missing dependency JAR in input or classpath overridden | Collect runtime dependencies and check launcher classpath |
+| `NoClassDefFoundError` | Dependency present during tests but missing from staging | Use runtime dependencies, not test classpath |
+| Main JAR not found | `--main-jar` has wrong name or is not relative to input | Check file and relative path |
+| Template/config not found | External resource not copied or runtime path is wrong | Add resource to payload and configure explicit path |
+| Wrong library version loaded | Staging contains multiple JARs for the same artifact | Keep only the resolved version |
+| Package too large | Input contains logs, test reports, caches, or dev files | Create a new staging directory and copy only required files |
+| Credential leak | Secret file copied from build machine configuration | Remove secrets and provide them at runtime |
+| Native library load failure | Binary does not match OS/CPU or missing native dependency | Create platform-specific staging and verify native dependencies |
 
-## Ghi nhớ
+## Key Takeaways
 
-**`--input` nên trỏ tới staging directory được tạo riêng cho một lần đóng gói và chỉ chứa JAR ứng dụng, runtime dependency cùng resource thật sự cần thiết.** Đặt JAR dependency trực tiếp ở thư mục gốc để launcher class path mặc định nhận được chúng; resource ngoài JAR được đóng gói nhưng phải được ứng dụng định vị riêng. Thu thập dependency runtime bằng Maven hoặc Gradle, loại bỏ test/source/log/secret, tránh nhiều phiên bản thư viện và kiểm tra danh sách file trước khi gọi `jpackage`. Với ứng dụng modular hoặc native dependency, chuẩn bị đầu vào riêng theo module và nền tảng đích.
+**`--input` should point to a staging directory created specifically for a single packaging run and containing only the application JARs, runtime dependencies, and genuinely required resources.** Place dependency JARs directly in the root directory so the default launcher classpath picks them up; resources outside the JAR are packaged but must be located separately by the application. Collect runtime dependencies with Maven or Gradle, exclude tests/sources/logs/secrets, avoid multiple versions of the same library, and inspect the file list before calling `jpackage`. For modular applications or native dependencies, prepare inputs separately per module setup and target platform.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)
 - [Oracle Java SE 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)

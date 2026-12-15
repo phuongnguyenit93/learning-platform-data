@@ -1,81 +1,81 @@
-# putIfAbsent, remove có điều kiện và replace có điều kiện
+# putIfAbsent, conditional remove, and conditional replace
 
-## 1. Vì sao cần gộp kiểm tra với cập nhật?
+## 1. Why combine checking with updating?
 
-Trong mã nhiều luồng, “kiểm tra thấy đúng rồi mới sửa” gồm hai lời gọi thường không tạo thành một thao tác nguyên tử. Ví dụ:
+In multi-threaded code, "check that something is true then modify" consisting of two calls usually does not form an atomic operation. For example:
 
 ```java
-// Minh hoa khong an toan neu can bao dam chi chen khi chua co.
+// Unsafe illustration if guaranteeing insertion only when absent is needed.
 if (!map.containsKey(key)) {
     map.put(key, candidate);
 }
 ```
 
-Hai luồng có thể cùng thấy khóa chưa tồn tại. Hoặc sau khi một luồng đọc giá trị cũ, luồng khác đã thay nó trước khi lệnh xóa hay ghi tiếp theo diễn ra.
+Two threads may both see the key does not exist yet. Or after one thread reads an old value, another thread has already replaced it before the subsequent delete or write occurs.
 
-Các thao tác có điều kiện của `ConcurrentMap` giải quyết một nhóm tình huống cụ thể: **kiểm tra điều kiện hiện tại và thực hiện thay đổi tương ứng trong cùng một thao tác nguyên tử**.
+The conditional operations of `ConcurrentMap` solve a specific group of scenarios: **checking the current condition and performing the corresponding modification in the same atomic operation**.
 
-Trong module skip list đồng thời, ta dùng chúng qua `ConcurrentNavigableMap` với triển khai `ConcurrentSkipListMap`. Thứ tự khóa vẫn được giữ, còn việc chèn, thay hay xóa có điều kiện tuân thủ hợp đồng đồng thời. Xem [ConcurrentMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
+In the concurrent skip list module, we use them via `ConcurrentNavigableMap` with the `ConcurrentSkipListMap` implementation. Key ordering is still preserved, while conditional insertion, replacement, or removal adheres to the concurrency contract. See [ConcurrentMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
 
-## 2. Bảng hợp đồng và giá trị trả về
+## 2. Contract and return value table
 
-Với `ConcurrentSkipListMap<K, V>`, khóa và giá trị lưu trong map không được null:
+With `ConcurrentSkipListMap<K, V>`, keys and values stored in the map cannot be null:
 
-| API | Điều kiện để thay đổi | Thay đổi | Kết quả trả về |
+| API | Condition to modify | Modification | Return value |
 | --- | --- | --- | --- |
-| `putIfAbsent(k, v)` | Chưa có ánh xạ cho k | Chèn `k -> v` | Giá trị trước đó, hoặc null nếu vừa chèn |
-| `remove(k, expected)` | Có khóa và giá trị hiện tại bằng expected | Xóa ánh xạ | true nếu đã xóa, false nếu không |
-| `replace(k, expected, replacement)` | Có khóa và giá trị hiện tại bằng expected | Thay bằng replacement | true nếu đã thay, false nếu không |
+| `putIfAbsent(k, v)` | No mapping for k yet | Insert `k -> v` | Previous value, or null if just inserted |
+| `remove(k, expected)` | Key exists and current value equals expected | Remove mapping | true if removed, false otherwise |
+| `replace(k, expected, replacement)` | Key exists and current value equals expected | Replace with replacement | true if replaced, false otherwise |
 
-So sánh giá trị mong đợi dùng ý nghĩa của `equals`, không yêu cầu hai biến trỏ đến cùng một đối tượng. Hợp đồng nguyên tử và kết quả từng phương thức được xác nhận tại [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
+Comparing the expected value uses the semantics of `equals`, without requiring two variables to point to the same object. The atomicity contract and result of each method are confirmed at [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
 
-Ba lời gọi không cùng kiểu kết quả. Đặc biệt `putIfAbsent` trả **V**, không trả boolean.
+The three calls do not have the same return type. In particular, `putIfAbsent` returns **V**, not boolean.
 
-### putIfAbsent không ghi đè giá trị đã có
+### putIfAbsent does not overwrite an existing value
 
-Nếu map chưa có khóa 1:
+If the map does not yet contain key 1:
 
 ```java
 State previous = states.putIfAbsent(1, candidate);
 boolean installed = previous == null;
 ```
 
-Trong ví dụ dùng `ConcurrentSkipListMap`, null nghĩa là lời gọi vừa chèn thành công. Nếu trả một giá trị khác null, map đã có ánh xạ; giá trị đó là kết quả cần xem xét thay vì giả định candidate đã được dùng.
+In the example using `ConcurrentSkipListMap`, null means the call just succeeded in inserting. If a non-null value is returned, the map already had a mapping; that value is the result to inspect instead of assuming candidate was used.
 
-### remove có điều kiện không xóa trạng thái mới hơn
+### Conditional remove does not delete a newer state
 
-Nếu đang đọc `RUNNING`, nhưng trước khi xóa đã có luồng đổi thành `DONE`, `remove(key, expectedRunning)` sẽ không xóa ánh xạ DONE nếu hai trạng thái không bằng nhau.
+If `RUNNING` was read, but before removing another thread changed it to `DONE`, `remove(key, expectedRunning)` will not remove the DONE mapping if the two states are not equal.
 
-Thay `remove(key, expected)` bằng `remove(key)` làm mất bước bảo vệ bằng giá trị mong đợi.
+Replacing `remove(key, expected)` with `remove(key)` loses the expected-value guard.
 
-### replace có điều kiện chỉ thay trạng thái còn khớp
+### Conditional replace only replaces a still-matching state
 
-`replace(key, expected, replacement)` thành công khi ánh xạ hiện tại vẫn bằng expected tại thao tác nguyên tử đó. Nếu đã đổi hoặc biến mất, trả false và giữ nguyên dữ liệu tại lời gọi thất bại ấy.
+`replace(key, expected, replacement)` succeeds when the current mapping still equals expected at that atomic operation. If it has changed or disappeared, it returns false and leaves the data untouched by that failed call.
 
-Không được bỏ qua boolean rồi tiếp tục xử lý như thể mình đã cập nhật thành công.
+Do not ignore the boolean and continue processing as though your update succeeded.
 
-## 3. Phân biệt hai overload của replace
+## 3. Distinguishing the two overloads of replace
 
-Ngoài overload ba đối số còn có:
+Besides the three-argument overload, there is also:
 
 ```java
 V replace(K key, V newValue);
 ```
 
-Overload hai đối số chỉ yêu cầu **khóa đang tồn tại**. Nó không kiểm tra giá trị cũ có đúng điều mà nơi gọi đã đọc trước đó hay không.
+The two-argument overload only requires **that the key currently exists**. It does not check whether the old value matches what the caller previously read.
 
-| Lời gọi | Điều kiện | Kết quả |
+| Call | Condition | Result |
 | --- | --- | --- |
-| `replace(k, newValue)` | k đang có ánh xạ | Trả giá trị cũ; null nếu không có ánh xạ |
-| `replace(k, expected, newValue)` | k có ánh xạ và giá trị khớp expected | Trả boolean |
+| `replace(k, newValue)` | k currently has a mapping | Returns old value; null if no mapping |
+| `replace(k, expected, newValue)` | k has a mapping and value matches expected | Returns boolean |
 
-Cả hai không tự chèn khi khóa vắng mặt. Nếu cần “chèn nếu chưa có”, đó là mục tiêu của `putIfAbsent`. Xem [các overload replace trong ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
+Neither inserts automatically when the key is absent. If you need "insert if absent", that is the purpose of `putIfAbsent`. See [replace overloads in ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
 
-## 4. Ví dụ đầy đủ: chuyển trạng thái và loại thao tác cũ
+## 4. Full example: state transition and rejecting stale operations
 
-Tệp `ConditionalMapUpdates.java` chạy trên Java 17+.
+The file `ConditionalMapUpdates.java` runs on Java 17+.
 
-Giá trị là một record bất biến gồm `phase` và `version`. Hai luồng cùng thử chuyển khóa 1 từ `NEW, phiên bản 0` sang `RUNNING, phiên bản 1`. Không có thao tác đặt lại NEW trong giai đoạn tranh chấp, nên chỉ một replace thành công.
+The value is an immutable record containing `phase` and `version`. Two threads simultaneously try to transition key 1 from `NEW, version 0` to `RUNNING, version 1`. There is no operation resetting to NEW during the contention phase, so only one replace succeeds.
 
 ```java
 import java.util.concurrent.ConcurrentNavigableMap;
@@ -156,14 +156,14 @@ public class ConditionalMapUpdates {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac -encoding UTF-8 ConditionalMapUpdates.java
 java ConditionalMapUpdates
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 first insertion=true
@@ -182,118 +182,118 @@ current version replace=true
 final state=State[phase=RUNNING, version=4]
 ```
 
-## 5. Diễn giải cơ chế của ví dụ
+## 5. Explaining the mechanics of the example
 
-### Chèn lần đầu và chèn trùng
+### First insertion and duplicate insertion
 
-Lần đầu chưa có khóa 1 nên chèn thành công. Lần hai đề nghị `OTHER,99` nhưng không ghi đè `NEW,0`; giá trị trả về cho biết ánh xạ đã tồn tại.
+The first time, key 1 is not present yet, so insertion succeeds. The second time proposes `OTHER,99` but does not overwrite `NEW,0`; the return value indicates the mapping already existed.
 
-Chỉ kiểm tra map cuối cùng có khóa là chưa đủ để biết lời gọi nào đã thắng. Chương trình kiểm tra trực tiếp kết quả của phương thức.
+Checking whether the final map contains the key is not enough to know which call won. The program inspects the method return value directly.
 
-### Hai luồng cạnh tranh một chuyển trạng thái
+### Two threads competing for one state transition
 
-Mỗi luồng tạo một đối tượng `new State("NEW", 0)` riêng làm expected. Chúng không dùng cùng tham chiếu với đối tượng đã lưu.
+Each thread creates its own `new State("NEW", 0)` object as expected. They do not share the same reference with the stored object.
 
-Record so sánh bằng nhau theo các thành phần, nên expected vẫn khớp `NEW,0`. Luồng thành công đầu tiên đổi thành `RUNNING,1`; luồng còn lại không còn thấy expected phù hợp và nhận false.
+Records compare equal by their components, so expected still matches `NEW,0`. The first successful thread changes it to `RUNNING,1`; the other thread no longer sees a matching expected value and receives false.
 
-Bảo đảm một lần chuyển đến từ phép replace nguyên tử. `CountDownLatch` chỉ phối hợp thời điểm cho các luồng bắt đầu, không thay thế cơ chế nguyên tử của map. `AtomicInteger` dùng để đếm kết quả từ hai luồng mà không làm bộ đếm tự có lỗi tranh chấp.
+The guarantee of a single transition comes from the atomic replace operation. `CountDownLatch` only coordinates the starting time for the threads, not replacing the map's atomicity mechanism. `AtomicInteger` is used to count results from both threads without introducing a race condition in the counter itself.
 
-Chương trình đợi cả hai luồng bằng `join()` trước khi in trạng thái và chạy các bước còn lại. Nó không phụ thuộc luồng A hay B được CPU chạy trước.
+The program waits for both threads using `join()` before printing state and running the remaining steps. It does not depend on whether thread A or B is scheduled first by the CPU.
 
-### Thao tác cũ không xóa trạng thái mới
+### Stale operations do not remove newer state
 
-Sau khi đã là RUNNING, xóa với expected NEW trả false. Sau khi chuyển sang DONE, xóa với expected RUNNING cũng trả false.
+After becoming RUNNING, removing with expected NEW returns false. After transitioning to DONE, removing with expected RUNNING also returns false.
 
-Lần xóa đúng DONE thành công; lần xóa lại khi đã vắng mặt trả false. Overload replace hai đối số trên khóa đã vắng mặt trả null, không chèn mới.
+Removing with the right DONE succeeds; removing again when already absent returns false. The two-argument replace overload on an absent key returns null without inserting a new entry.
 
-### Phiên bản giúp phân biệt hai lần cùng tên trạng thái
+### Versions help distinguish two occurrences of the same state name
 
-Khóa sau đó được đăng ký lại với `NEW,3`. Một thao tác cũ còn nhớ `NEW,0` không thay được trạng thái mới, dù tên phase cùng là NEW.
+The key is then re-registered with `NEW,3`. A stale operation still remembering `NEW,0` cannot replace the new state, even though the phase name is likewise NEW.
 
-Khi expected đúng `NEW,3`, phép chuyển sang RUNNING,4 thành công. Điều này cho thấy điều kiện `equals` phải chứa đủ thông tin mà quy tắc nghiệp vụ cần bảo vệ.
+When expected is the exact `NEW,3`, the transition to RUNNING,4 succeeds. This shows that the `equals` condition must contain enough information that the business rule needs to protect.
 
-## 6. Giới hạn của phép so sánh giá trị
+## 6. Limits of value comparison
 
-Nếu giá trị chỉ là String `"NEW"`, một lịch sử có thể là:
+If the value were only the String `"NEW"`, a history could be:
 
 ```text
 NEW -> RUNNING -> NEW
 ```
 
-Một luồng đọc NEW từ lần đầu rồi chậm lại. Khi nó thử `replace(key, "NEW", ...)`, giá trị hiện tại lại là NEW nên điều kiện có thể khớp. Phương thức chỉ xét giá trị hiện tại; nó không tự ghi nhớ lịch sử đã đi qua RUNNING.
+One thread reads NEW from the first occurrence and slows down. When it tries `replace(key, "NEW", ...)`, the current value is NEW again, so the condition can match. The method only checks the current value; it does not automatically remember the history of having passed through RUNNING.
 
-Đây thường được gọi là vấn đề trạng thái quay lại giá trị cũ (ABA). Trong mô hình có yêu cầu phân biệt các thế hệ, một giá trị bất biến kèm phiên bản hoặc mã thế hệ riêng giúp làm rõ điều kiện.
+This is commonly known as the ABA problem (state returning to an old value). In models that require distinguishing generations, an immutable value paired with a dedicated version or generation ID helps clarify the condition.
 
-Phiên bản không được map tự tăng. Ứng dụng phải bảo đảm quy tắc cấp phiên bản đúng, có trong phép bằng, và không tái sử dụng một phiên bản cũ theo cách làm mất sự phân biệt. Ví dụ dùng các số nhỏ cố định để minh họa; hệ thống thật còn phải xác định quy tắc khi tái tạo khóa, khởi động lại và hết miền giá trị.
+The version is not auto-incremented by the map. The application must ensure the version-issuing rule is correct, included in equality, and never reuses an old version in a way that breaks distinction. The example uses small fixed numbers for illustration; a real system must also define rules for key recreation, restarts, and value-range exhaustion.
 
-Không nên dùng đối tượng expected có các trường liên tục bị sửa ngoài map. Điều đó làm ý nghĩa của phép bằng khó kiểm soát và map không tự đồng bộ mọi thay đổi bên trong giá trị. Giá trị bất biến thường giúp suy luận các chuyển trạng thái rõ hơn.
+Do not use an expected object whose fields are continuously mutated outside the map. That makes the meaning of equality hard to control, and the map does not automatically synchronize internal changes to the value. Immutable values generally make reasoning about state transitions clearer.
 
-## 7. Thất bại có điều kiện là một nhánh bình thường
+## 7. Conditional failure is a normal branch
 
-Kết quả false có thể có nghĩa khóa đã vắng mặt hoặc giá trị hiện tại không còn khớp. Không suy ra chính xác trạng thái mới chỉ từ boolean.
+A false result can mean the key is absent or the current value no longer matches. Do not deduce the exact new state from the boolean alone.
 
-Nơi gọi thường cần chọn một trong những hướng sau theo nghiệp vụ:
+The caller usually needs to choose one of the following paths depending on business logic:
 
-- Dừng vì một luồng khác đã hoàn thành việc mong muốn.
-- Đọc lại trạng thái để hiển thị hoặc quyết định hành động tiếp.
-- Tính lại giá trị mới từ trạng thái vừa đọc rồi thử lại với điều kiện mới.
-- Báo xung đột hoặc chuyển sang cơ chế phối hợp rộng hơn.
+- Stop because another thread already completed the desired work.
+- Re-read the state to display or decide the next action.
+- Recompute a new value from the freshly read state and retry with the new condition.
+- Report a conflict or escalate to a broader coordination mechanism.
 
-Nếu thử lại, phải hiểu điều kiện được kiểm tra lại trên dữ liệu nào. Lặp mãi với cùng expected cũ không tự sửa được một xung đột đã xảy ra.
+If retrying, you must understand what data the condition is being re-checked against. Looping forever with the same stale expected value will not resolve a conflict that has already occurred.
 
-Không thực hiện một tác động bên ngoài khó hoàn tác rồi mới kiểm tra xem replace có thành công không. Khi dùng kết quả cập nhật để quyết định xử lý, chỉ đi theo nhánh thành công khi thực sự nhận true.
+Do not perform an external side effect that is hard to undo and only afterward check whether replace succeeded. When using the update result to decide processing, only follow the success branch when true is actually received.
 
-Tuy vậy, việc thắng một chuyển trạng thái trong map cũng không tự bảo đảm một quy trình ngoài map chạy đúng một lần qua mọi lỗi tiến trình. Yêu cầu phục hồi và tính bền vững là một lớp thiết kế khác.
+Even so, winning a state transition in the map does not by itself guarantee an off-map workflow runs exactly once across all process failures. Recovery and durability requirements belong to a separate layer of design.
 
-## 8. putIfAbsent không làm việc khởi tạo trở nên lười
+## 8. putIfAbsent does not make initialization lazy
 
-Trong lời gọi:
+In the call:
 
 ```java
-// Minh hoa: createValue() duoc danh gia truoc khi goi putIfAbsent.
+// Illustration: createValue() is evaluated before calling putIfAbsent.
 Value previous = map.putIfAbsent(key, createValue());
 ```
 
-Java phải tính đối số `createValue()` trước khi gọi phương thức. Vì vậy hai luồng vẫn có thể cùng tạo candidate, dù chỉ một candidate được chèn.
+Java must evaluate the `createValue()` argument before invoking the method. Thus two threads can still both construct candidate objects, even though only one candidate gets inserted.
 
-Nếu candidate nắm tài nguyên, cần xử lý tài nguyên của candidate thua theo hợp đồng sở hữu của ứng dụng. Đừng hiểu “chỉ một ánh xạ được chèn” thành “chỉ một lần khởi tạo diễn ra”.
+If a candidate holds resources, the losing candidate's resources must be handled according to the application's ownership contract. Do not interpret "only one mapping is inserted" as "only one initialization occurs".
 
-Các API như `computeIfAbsent` phục vụ một cách diễn đạt khác, nhưng hợp đồng gọi hàm phụ thuộc triển khai. Riêng `ConcurrentSkipListMap` không bảo đảm hàm được áp dụng đúng một lần một cách nguyên tử chỉ khi vắng mặt. Không chuyển các tác động không thể lặp tùy ý vào hàm rồi dựa trên một giả định sai. Xem [ConcurrentSkipListMap.computeIfAbsent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
+APIs such as `computeIfAbsent` serve a different expression, but the function-invocation contract depends on the implementation. Specifically, `ConcurrentSkipListMap` does not guarantee that the function is applied atomically exactly once only when absent. Do not move non-idempotent side effects into the function based on a wrong assumption. See [ConcurrentSkipListMap.computeIfAbsent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
 
-## 9. Những bảo đảm không được suy rộng
+## 9. Guarantees that must not be overgeneralized
 
-### Nguyên tử một ánh xạ không phải giao dịch nhiều khóa
+### Single-mapping atomicity is not a multi-key transaction
 
-Một `replace` thành công chỉ giải quyết chuyển đổi cụ thể cho một khóa. Chuỗi “trừ ở khóa A rồi cộng ở khóa B” không tự nguyên tử trên cả hai khóa.
+A successful `replace` only resolves a specific transition for one key. The sequence "subtract from key A then add to key B" is not automatically atomic across both keys.
 
-Tương tự, `get`, kiểm tra một điều kiện ngoài map rồi `replace` không biến mọi điều kiện liên quan thành một bước. Cần xác định dữ liệu nào nằm trong expected và dữ liệu nào vẫn nằm ngoài phép cập nhật nguyên tử.
+Similarly, `get`, checking a condition outside the map, then `replace` does not turn all related conditions into one step. You must identify which data lies inside expected and which data remains outside the atomic update.
 
-### Trả true không giữ trạng thái mãi mãi
+### Returning true does not lock the state forever
 
-Ngay sau một replace thành công, luồng khác có thể thực hiện một cập nhật hợp lệ tiếp theo. Kết quả true xác nhận lời gọi đã thực hiện thay đổi theo điều kiện của nó, không cấp quyền sở hữu vĩnh viễn đối với khóa.
+Immediately after a successful replace, another thread can perform a subsequent valid update. A true result confirms the call performed the modification according to its condition, not that it granted permanent ownership over the key.
 
-### Tính nguyên tử thuộc hợp đồng triển khai đồng thời
+### Atomicity belongs to the concurrent implementation contract
 
-Bài dùng `ConcurrentSkipListMap` qua giao diện đồng thời. Không áp dụng các bảo đảm ấy chỉ vì một map thường có phương thức cùng tên.
+This lesson uses `ConcurrentSkipListMap` through the concurrent interface. Do not assume those guarantees apply merely because a regular map has a method with the same name.
 
-Các default method trên `Map` không mặc định có cùng bảo đảm nguyên tử như hợp đồng của `ConcurrentMap`; triển khai giao diện đồng thời phải đáp ứng bảo đảm cần thiết. Xem [ConcurrentMap và các phương thức kế thừa](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
+Default methods on `Map` do not by default carry the same atomicity guarantees as the `ConcurrentMap` contract; a concurrent interface implementation must fulfill the required guarantees. See [ConcurrentMap and inherited methods](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
 
-### Null và thứ tự khóa
+### Null and key ordering
 
-`ConcurrentSkipListMap` không lưu khóa hoặc giá trị null. `putIfAbsent` không dùng null làm một giá trị candidate hợp lệ; replace cũng cần tuân theo các ràng buộc tham số của lớp.
+`ConcurrentSkipListMap` does not store null keys or null values. `putIfAbsent` does not accept null as a valid candidate value; replace must also obey the class's parameter constraints.
 
-Khóa phải so sánh được theo thứ tự tự nhiên hoặc comparator cấu hình. Tính nguyên tử của cập nhật không sửa được một comparator sai hay một khóa bị thay đổi các trường quyết định thứ tự trong khi còn nằm trong map.
+Keys must be comparable according to natural ordering or a configured comparator. Update atomicity cannot fix a broken comparator or a key whose ordering fields are mutated while still in the map.
 
-## 10. Kiểm thử và thực hành
+## 10. Testing and practice
 
-Bộ kiểm thử nên đánh giá cả kết quả trả về và ánh xạ sau thao tác:
+A test suite should evaluate both the return value and the mapping after the operation:
 
-1. Khóa vắng: `putIfAbsent` chèn; remove có điều kiện trả false; replace không tự chèn.
-2. Khóa có giá trị đúng expected: remove hoặc replace thành công.
-3. Khóa có giá trị khác expected: thao tác thất bại và không ghi đè giá trị mới.
-4. Hai đối tượng giá trị khác tham chiếu nhưng bằng nhau: điều kiện vẫn có thể khớp.
-5. Hai luồng cùng chuyển từ một trạng thái, không có bước đặt lại trạng thái ấy: chỉ một lần thành công.
-6. Cùng phase nhưng khác version: expected cũ không được phép sửa trạng thái thế hệ mới.
-7. Candidate được tạo nhưng không chèn: xác minh quy tắc sở hữu tài nguyên nếu có.
+1. Key absent: `putIfAbsent` inserts; conditional remove returns false; replace does not insert.
+2. Key has value matching expected: remove or replace succeeds.
+3. Key has value differing from expected: operation fails and does not overwrite the new value.
+4. Two value objects with different references but equal: condition can still match.
+5. Two threads simultaneously transitioning from one state, with no step resetting that state: only one succeeds.
+6. Same phase but different version: stale expected must not modify the newer-generation state.
+7. Candidate created but not inserted: verify resource ownership rules if applicable.
 
-Bài tập: thêm giai đoạn cho hai luồng cùng thử `remove(key, expected)` trên một ánh xạ cố định, không có luồng đăng ký lại trong giai đoạn ấy. Đếm số lần trả true và giải thích vì sao chỉ có một lần xóa thành công. Sau đó phân tích điều gì thay đổi nếu cho phép một luồng chèn lại cùng giá trị giữa hai lần remove.
+Exercise: add a phase where two threads concurrently attempt `remove(key, expected)` on a fixed mapping, with no thread re-registering during that phase. Count how many times true is returned and explain why only one removal succeeds. Then analyze what changes if a thread is allowed to re-insert the same value between the two remove attempts.

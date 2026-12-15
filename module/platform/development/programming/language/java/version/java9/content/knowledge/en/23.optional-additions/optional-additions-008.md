@@ -1,19 +1,19 @@
-# Kiểm thử trường hợp Optional có giá trị và trường hợp rỗng trong Java
+# Testing Present and Empty Optional Cases in Java
 
-## 1. Mục tiêu của kiểm thử Optional
+## 1. Goal of Testing `Optional`
 
-Optional biểu diễn một kết quả có thể có hoặc không có giá trị. Khi kiểm thử phương thức trả về Optional, cần xác nhận cả hai nhánh:
+`Optional` represents a result that may or may not have a value. When testing a method that returns an `Optional`, both branches must be verified:
 
-- **Có giá trị:** Optional chứa đúng đối tượng hoặc giá trị mà nghiệp vụ mong đợi.
-- **Rỗng:** Optional biểu diễn việc không có kết quả bằng Optional.empty(), không trả về null.
+- **Present:** the `Optional` contains the exact object or value expected by the business logic.
+- **Empty:** the `Optional` represents the absence of a result using `Optional.empty()`, rather than returning `null`.
 
-Một kiểm thử chỉ gọi isPresent() hoặc isEmpty() thường chưa đủ. Với trường hợp có giá trị, hãy xác nhận cả nội dung bên trong. Với trường hợp rỗng, hãy xác nhận nhánh xử lý khi không có dữ liệu hoạt động đúng.
+A test that only calls `isPresent()` or `isEmpty()` is usually insufficient. For the present case, verify the inner content as well. For the empty case, verify that the absent-data handling branch behaves properly.
 
-Optional là value-based class. Không so sánh hai Optional bằng toán tử == và không phụ thuộc vào việc Optional.empty() có trả về cùng một instance hay không. Dùng equals(), isPresent() hoặc isEmpty() để kiểm tra trạng thái.
+`Optional` is a value-based class. Do not compare two `Optional`s with the `==` operator and do not rely on whether `Optional.empty()` returns the same instance. Use `equals()`, `isPresent()`, or `isEmpty()` to check state.
 
-## 2. Chuẩn bị dữ liệu kiểm thử rõ ràng
+## 2. Preparing Clear Test Data
 
-Ví dụ một dịch vụ tra cứu tên người dùng theo mã:
+Example of a service that looks up usernames by ID:
 
 ~~~java
 import java.util.Map;
@@ -31,16 +31,16 @@ public class UserDirectory {
 }
 ~~~
 
-Phương thức trả về:
+The method returns:
 
-- Optional chứa tên khi mã tồn tại.
-- Optional.empty() khi mã không có trong Map.
+- An `Optional` containing the name when the ID exists.
+- `Optional.empty()` when the ID is not in the `Map`.
 
-Dữ liệu kiểm thử nên cố định và dễ hiểu. Tránh phụ thuộc vào cơ sở dữ liệu, thời gian thực, mạng hoặc trạng thái bên ngoài khi mục tiêu chỉ là kiểm tra cách xử lý Optional. Nếu phương thức cần repository hoặc API khác, có thể thay dependency bằng mock hoặc fake theo cấu trúc kiểm thử của dự án.
+Test data should be fixed and easy to understand. Avoid depending on databases, wall-clock time, network, or external state when the goal is solely to test `Optional` handling. If the method requires a repository or other API, replace dependencies with mocks or fakes according to the project's test structure.
 
-## 3. Kiểm thử trường hợp có giá trị
+## 3. Testing the Present Case
 
-Với mã tồn tại, kiểm thử nên xác nhận Optional không null, có giá trị và giá trị đó chính xác:
+For an existing ID, the test should verify that the `Optional` is non-null, holds a value, and has the exact expected value:
 
 ~~~java
 @Test
@@ -55,19 +55,19 @@ void findNameReturnsValueWhenIdExists() {
 }
 ~~~
 
-Có thể viết gọn bằng cách so sánh toàn bộ Optional:
+You can write this concisely by comparing the entire `Optional`:
 
 ~~~java
 assertEquals(Optional.of("An"), directory.findName(1));
 ~~~
 
-Cách so sánh này kiểm tra đồng thời trạng thái và nội dung. Trong bài kiểm thử dài, giữ cả assertTrue(isPresent()) và assertEquals(value, orElseThrow()) có thể giúp thông báo lỗi dễ hiểu hơn, nhưng không cần lặp lại các assertion nếu chúng không bổ sung thông tin.
+This comparison checks both state and content at the same time. In longer tests, keeping both `assertTrue(isPresent())` and `assertEquals(value, orElseThrow())` can make failure messages easier to read, though there is no need to repeat assertions if they add no information.
 
-Không gọi get() một cách vô điều kiện. Nếu kết quả bất ngờ rỗng, get() ném NoSuchElementException và thường khiến nguyên nhân kiểm thử khó đọc hơn. Sau khi xác nhận có giá trị, orElseThrow() thể hiện rõ ý định lấy kết quả bắt buộc phải có.
+Do not call `get()` unconditionally. If the result is unexpectedly empty, `get()` throws `NoSuchElementException`, which often makes the test failure reason harder to read. After confirming presence, `orElseThrow()` clearly expresses the intent to retrieve a required result.
 
-## 4. Kiểm thử trường hợp rỗng
+## 4. Testing the Empty Case
 
-Với mã không tồn tại, phương thức nên trả về Optional.empty():
+For a non-existent ID, the method should return `Optional.empty()`:
 
 ~~~java
 @Test
@@ -82,15 +82,15 @@ void findNameReturnsEmptyWhenIdDoesNotExist() {
 }
 ~~~
 
-isEmpty() có từ Java 11. Nếu dự án cần chạy trên Java 9 hoặc Java 10, dùng !isPresent() để kiểm tra nhánh rỗng.
+`isEmpty()` was added in Java 11. If the project needs to run on Java 9 or Java 10, use `!isPresent()` to check the empty branch.
 
-Assertion assertNotNull(actual) giúp phát hiện lỗi hợp đồng API: phương thức trả về Optional không nên trả về null thay cho Optional.empty(). Nếu actual là null, các lời gọi isEmpty() hoặc equals() không thể xác nhận trạng thái rỗng đúng cách.
+The `assertNotNull(actual)` assertion helps catch API contract bugs: a method returning `Optional` should not return `null` instead of `Optional.empty()`. If `actual` is `null`, calls to `isEmpty()` or `equals()` cannot verify the empty state properly.
 
-Không dùng assertSame(Optional.empty(), actual). Optional là value-based class; kiểm tra identity không phải hợp đồng cần xác nhận. Hãy dùng assertEquals(Optional.empty(), actual) hoặc assertTrue(actual.isEmpty()).
+Do not use `assertSame(Optional.empty(), actual)`. `Optional` is a value-based class; checking identity is not a contract to assert. Use `assertEquals(Optional.empty(), actual)` or `assertTrue(actual.isEmpty())`.
 
-## 5. Kiểm thử map và filter ở cả hai trạng thái
+## 5. Testing `map` and `filter` in Both States
 
-map biến đổi giá trị bên trong Optional khi có giá trị. Nếu Optional rỗng, mapper không được gọi và kết quả vẫn rỗng:
+`map` transforms the value inside an `Optional` when present. If the `Optional` is empty, the mapper is not invoked and the result remains empty:
 
 ~~~java
 @Test
@@ -107,7 +107,7 @@ void mapTransformsPresentValueAndPreservesEmpty() {
 }
 ~~~
 
-filter giữ giá trị nếu predicate đúng. Nếu predicate sai hoặc Optional ban đầu rỗng, kết quả là Optional.empty():
+`filter` keeps the value if the predicate is true. If the predicate is false or the initial `Optional` is empty, the result is `Optional.empty()`:
 
 ~~~java
 @Test
@@ -121,11 +121,11 @@ void filterKeepsMatchingValueAndEmptiesNonMatchingValue() {
 }
 ~~~
 
-Hai phép biến đổi này thường được dùng trong chuỗi xử lý Optional. Khi kiểm thử, hãy bao gồm cả nhánh có giá trị và nhánh rỗng để chắc rằng thao tác biến đổi không làm mất hoặc tạo ra dữ liệu ngoài ý muốn.
+These two transformations are commonly used in `Optional` processing chains. When testing, include both the present and empty branches to ensure the transformation neither loses nor fabricates unintended data.
 
-## 6. Kiểm thử giá trị mặc định và Supplier
+## 6. Testing Default Values and `Supplier`
 
-orElse trả về giá trị mặc định khi Optional rỗng. orElseGet nhận Supplier và chỉ gọi Supplier khi Optional rỗng.
+`orElse` returns a default value when the `Optional` is empty. `orElseGet` accepts a `Supplier` and calls the `Supplier` only when the `Optional` is empty.
 
 ~~~java
 @Test
@@ -150,13 +150,13 @@ void orElseGetCallsSupplierOnlyForEmptyResult() {
 }
 ~~~
 
-Điểm cần kiểm tra là Supplier không được gọi khi Optional có giá trị. Đây là khác biệt quan trọng vì biểu thức truyền vào orElse được đánh giá trước khi phương thức được gọi, còn Supplier của orElseGet chỉ chạy khi cần fallback.
+The key point to test is that the `Supplier` is not invoked when the `Optional` holds a value. This is an important distinction because an expression passed to `orElse` is evaluated before the method is called, whereas the `Supplier` of `orElseGet` runs only when a fallback is needed.
 
-Nếu fallback tạo đối tượng tốn tài nguyên hoặc có tác dụng phụ, kiểm thử số lần gọi Supplier giúp phát hiện việc thực thi thừa.
+If the fallback creates expensive objects or has side effects, testing the `Supplier` invocation count helps detect redundant execution.
 
-## 7. Kiểm thử orElseThrow và các factory method
+## 7. Testing `orElseThrow` and Factory Methods
 
-orElseThrow() không tham số trả về giá trị khi Optional có dữ liệu và ném NoSuchElementException khi rỗng:
+The no-argument `orElseThrow()` returns the value when the `Optional` has data and throws `NoSuchElementException` when empty:
 
 ~~~java
 @Test
@@ -170,10 +170,10 @@ void orElseThrowReturnsValueOrThrowsForEmpty() {
 }
 ~~~
 
-Cũng nên phân biệt hai cách tạo Optional từ dữ liệu có thể null:
+You should also distinguish the two ways of creating an `Optional` from possibly null data:
 
-- Optional.of(value) yêu cầu value khác null và ném NullPointerException nếu truyền null.
-- Optional.ofNullable(value) chấp nhận null và chuyển nó thành Optional.empty().
+- `Optional.of(value)` requires `value` to be non-null and throws `NullPointerException` if `null` is passed.
+- `Optional.ofNullable(value)` accepts `null` and converts it into `Optional.empty()`.
 
 ~~~java
 @Test
@@ -188,13 +188,13 @@ void factoriesHandleNullAsSpecified() {
 }
 ~~~
 
-Nếu một phương thức đã khai báo trả về Optional, nó nên luôn trả về một đối tượng Optional không null. Đừng dùng Optional.ofNullable(result) trong kiểm thử để che giấu việc phương thức trả về null; hãy assertNotNull(result) để phát hiện lỗi hợp đồng.
+If a method is declared to return `Optional`, it should always return a non-null `Optional` object. Do not use `Optional.ofNullable(result)` in tests to hide that the method returned `null`; use `assertNotNull(result)` to catch contract violations.
 
-## 8. Bộ kiểm thử JUnit Jupiter hoàn chỉnh
+## 8. Complete JUnit Jupiter Test Suite
 
-JUnit Jupiter cung cấp @Test và các assertion như assertEquals, assertTrue, assertNotNull, assertThrows. Ví dụ sau đặt lớp cần kiểm thử bên trong test class để có thể đọc và chạy độc lập trong một dự án đã cấu hình JUnit Jupiter.
+JUnit Jupiter provides `@Test` and assertions such as `assertEquals`, `assertTrue`, `assertNotNull`, and `assertThrows`. The following example places the class under test inside the test class so it can be read and run standalone in a project configured with JUnit Jupiter.
 
-**Tệp UserDirectoryTest.java:**
+**File `UserDirectoryTest.java`:**
 
 ~~~java
 import java.util.Map;
@@ -299,25 +299,25 @@ class UserDirectoryTest {
 }
 ~~~
 
-Chạy bằng Maven trong dự án đã khai báo JUnit Jupiter ở test scope:
+Run with Maven in a project that declares JUnit Jupiter in test scope:
 
 ~~~bash
 mvn test
 ~~~
 
-Hoặc chạy task test của Gradle nếu dự án dùng Gradle và đã cấu hình JUnit Platform:
+Or run the Gradle `test` task if the project uses Gradle and has configured JUnit Platform:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-JUnit Jupiter cần có trong test dependencies và test engine cần được bật theo cấu hình build của dự án. Không cần thêm dependency vào ứng dụng production chỉ để sử dụng các assertion trong test.
+JUnit Jupiter must be present in test dependencies and the test engine must be enabled according to the project's build configuration. There is no need to add dependencies to the production application just to use assertions in tests.
 
-## 9. Smoke test không cần framework
+## 9. Framework-Free Smoke Test
 
-Khi muốn xác minh nhanh hành vi Optional bằng JDK, có thể dùng một chương trình Java độc lập với assertion đơn giản:
+When you want to quickly verify `Optional` behavior using only the JDK, you can write a standalone Java program with simple assertions:
 
-**Tệp OptionalCasesDemo.java:**
+**File `OptionalCasesDemo.java`:**
 
 ~~~java
 import java.util.Map;
@@ -394,14 +394,14 @@ public class OptionalCasesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all OptionalCasesDemo.java
 java OptionalCasesDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 found present: true
@@ -416,37 +416,37 @@ orElseGet calls for empty: 1
 Optional.of(null): rejected
 ~~~
 
-Chương trình dùng check() để dừng ngay khi kết quả sai. Vì vậy output trên chỉ được in đầy đủ nếu các điều kiện kiểm thử đều đúng.
+The program uses `check()` to stop immediately when a result is wrong. Therefore, the output above is printed in full only if all test conditions pass.
 
-## 10. Những lỗi thường gặp khi viết test
+## 10. Common Mistakes When Writing Tests
 
-- **Chỉ kiểm tra isPresent():** trường hợp có giá trị vẫn có thể trả về sai nội dung. Hãy kiểm tra cả giá trị mong đợi.
-- **Dùng get() không kiểm tra:** nếu Optional rỗng, get() ném NoSuchElementException. Dùng orElseThrow() sau khi đã xác nhận trạng thái.
-- **So sánh bằng ==:** Optional là value-based class. Dùng equals(), isPresent() hoặc isEmpty().
-- **Chấp nhận phương thức trả về null:** một API trả Optional phải trả Optional.empty() khi không có kết quả. Dùng assertNotNull để kiểm tra hợp đồng.
-- **Bọc kết quả bằng ofNullable trong test:** thao tác này có thể biến lỗi trả về null thành Optional.empty() và che mất lỗi của phương thức.
-- **Chỉ kiểm thử nhánh có giá trị:** luôn có ca kiểm thử cho mã không tìm thấy, dữ liệu vắng mặt hoặc predicate không khớp.
-- **Không kiểm tra Supplier:** nếu fallback có tác dụng phụ hoặc chi phí cao, xác nhận orElseGet chỉ chạy khi Optional rỗng.
-- **Nhầm of và ofNullable:** of(null) ném NullPointerException; ofNullable(null) tạo Optional.empty().
-- **Kiểm thử phụ thuộc dữ liệu bên ngoài:** dùng dữ liệu cố định hoặc fake dependency để kết quả ổn định và dễ tái hiện.
+- **Checking only `isPresent()`:** the present case could still return the wrong content. Verify the expected value as well.
+- **Using `get()` without checking:** if the `Optional` is empty, `get()` throws `NoSuchElementException`. Use `orElseThrow()` after verifying the state.
+- **Comparing with `==`:** `Optional` is a value-based class. Use `equals()`, `isPresent()`, or `isEmpty()`.
+- **Accepting a method that returns `null`:** an API returning `Optional` must return `Optional.empty()` when there is no result. Use `assertNotNull` to verify the contract.
+- **Wrapping the result with `ofNullable` in tests:** doing so can turn a `null`-return bug into `Optional.empty()` and mask the method's bug.
+- **Testing only the present branch:** always include test cases for missing IDs, absent data, or non-matching predicates.
+- **Not verifying the `Supplier`:** if the fallback has side effects or high cost, verify that `orElseGet` runs only when the `Optional` is empty.
+- **Confusing `of` and `ofNullable`:** `of(null)` throws `NullPointerException`; `ofNullable(null)` creates `Optional.empty()`.
+- **Tests depending on external data:** use fixed data or fake dependencies so results are stable and reproducible.
 
-## 11. Checklist cho một bộ test Optional
+## 11. Checklist for an `Optional` Test Suite
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Có dữ liệu | Optional không null, present và chứa đúng giá trị |
-| Không có dữ liệu | Optional không null và empty |
-| map với present | Giá trị được biến đổi đúng |
-| map với empty | Kết quả vẫn empty |
-| filter khớp | Giá trị được giữ lại |
-| filter không khớp | Kết quả empty |
-| orElse/orElseGet | Fallback đúng với từng trạng thái |
-| orElseThrow | Giá trị được trả về hoặc exception được ném đúng |
-| of/ofNullable | null được xử lý đúng theo hợp đồng |
-| Supplier | Chỉ được gọi khi cần fallback |
+| Data present | `Optional` is non-null, present, and contains the exact value |
+| Data absent | `Optional` is non-null and empty |
+| `map` on present | Value is transformed properly |
+| `map` on empty | Result remains empty |
+| `filter` matches | Value is retained |
+| `filter` does not match | Result is empty |
+| `orElse`/`orElseGet` | Fallback matches each state |
+| `orElseThrow` | Value is returned or the right exception is thrown |
+| `of`/`ofNullable` | `null` is handled per contract |
+| `Supplier` | Invoked only when fallback is needed |
 
-Không phải mọi phương thức đều cần đủ tất cả các ca trên. Chọn test theo hành vi thực tế của phương thức đang kiểm tra. Với một phương thức tra cứu đơn giản, hai ca có giá trị và rỗng là nền tảng; thêm các ca biến đổi hoặc fallback khi phương thức sử dụng các thao tác đó.
+Not every method needs all of the cases above. Choose tests according to the actual behavior of the method under test. For a simple lookup method, the two cases (present and empty) form the foundation; add transformation or fallback cases when the method uses those operations.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Kiểm thử Optional phải xác nhận cả trạng thái và dữ liệu. Trường hợp có kết quả cần kiểm tra giá trị chính xác; trường hợp không có kết quả cần kiểm tra Optional.empty(), không phải null. Dùng JUnit Jupiter để viết test rõ ràng, dùng orElseThrow() khi cần lấy giá trị bắt buộc và kiểm tra Supplier nếu fallback có tác dụng phụ. Luôn bao gồm cả nhánh có giá trị và nhánh rỗng để bảo đảm hợp đồng của phương thức.
+Testing `Optional` must verify both state and data. When a result is present, verify the exact value; when there is no result, verify `Optional.empty()`, not `null`. Use JUnit Jupiter to write clear tests, use `orElseThrow()` when retrieving a required value, and test the `Supplier` if the fallback has side effects. Always include both present and empty branches to ensure the method's contract holds.

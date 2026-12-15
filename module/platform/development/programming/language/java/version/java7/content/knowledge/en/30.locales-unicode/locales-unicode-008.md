@@ -1,27 +1,27 @@
-# Java 7 — Locale và Unicode: Nhận diện script và duyệt văn bản theo code point
+# Java 7 — Locale and Unicode: Script Detection and Code-Point Text Iteration
 
-## 1. Mục tiêu bài học và phạm vi
+## 1. Lesson Objectives and Scope
 
-Java lưu `String` bằng một chuỗi **UTF-16 code units**; trong khi thao tác Unicode thường cần làm việc với **code points** và phân loại **script** (hệ chữ viết). Vì vậy, việc lặp `charAt(i)` trên từng ký tự `char` có thể phân tích sai những ký tự ngoài Basic Multilingual Plane, ví dụ emoji. Bài học giải quyết đúng đề bài **“Nhận diện script và duyệt văn bản theo code point”**, thuộc chủ đề **“Locale và Unicode”**.
+Java stores `String` as a sequence of **UTF-16 code units**, whereas Unicode processing often requires working with **code points** and **script** classification. Consequently, iterating with `charAt(i)` over `char` values can misparse characters outside the Basic Multilingual Plane, such as emoji. This lesson directly addresses **"Script Detection and Code-Point Text Iteration"** under the **"Locale and Unicode"** topic.
 
-Các API lõi đã có từ Java 7, chẳng hạn `Character.UnicodeScript` và `Character.codePointAt`, vẫn hữu dụng trên Java 17+. Bài dùng thêm các API hiện đại `String.codePoints()`, Java Stream `toList()`, `Locale.forLanguageTag`, `Normalizer`, Unicode-aware regular expressions theo Java 17; không dạy các cách xử lý mã hóa lỗi thời.
+Core APIs introduced in Java 7, such as `Character.UnicodeScript` and `Character.codePointAt`, remain useful in Java 17+. This lesson also uses modern APIs including `String.codePoints()`, Java Stream `toList()`, `Locale.forLanguageTag`, `Normalizer`, and Java 17 Unicode-aware regular expressions, avoiding outdated encoding practices.
 
-Kết quả mong đợi:
-1. Phân biệt UTF-16 `char`, Unicode code point, Unicode scalar value, grapheme cluster và glyph hiển thị.
-2. Duyệt `String` tiến/lùi đúng bằng `codePointAt`/`codePointBefore` cùng `Character.charCount`.
-3. Dùng `String.codePoints()` và biết khác `String.chars()`.
-4. Phân loại code point theo `Character.UnicodeScript.of(cp)`.
-5. Hiểu `COMMON`, `INHERITED`, `UNKNOWN` và những giới hạn của script property.
-6. Dùng `UnicodeScript.forName` cho tên/ISO 15924 aliases khi được hỗ trợ.
-7. Phân biệt script của code point với `Locale.getScript()` và `UnicodeBlock`.
-8. Không lẫn code points với ký tự người dùng nhìn thấy; biết `\X` và các yêu cầu grapheme segmentation.
-9. Dùng `String.offsetByCodePoints`, `String.codePointCount`, `Character.toChars` và `StringBuilder.appendCodePoint`.
-10. Phát hiện UTF-16 **unpaired surrogate** và không xem nó là một scalar value hợp lệ.
-11. Nhận biết normalization, combining marks và locale-sensitive case mapping.
-12. Đánh giá rủi ro mixed-script/visual spoofing mà không đưa ra tuyên bố bảo mật quá mức.
-13. Áp dụng Java 17 APIs còn được hỗ trợ, chạy được 18 ví dụ độc lập, với output đã xác minh.
+Expected outcomes:
+1. Distinguish UTF-16 `char`, Unicode code point, Unicode scalar value, grapheme cluster, and rendered glyph.
+2. Iterate `String` forward/backward accurately using `codePointAt`/`codePointBefore` with `Character.charCount`.
+3. Use `String.codePoints()` and understand how it differs from `String.chars()`.
+4. Classify code points via `Character.UnicodeScript.of(cp)`.
+5. Understand `COMMON`, `INHERITED`, `UNKNOWN`, and limitations of the script property.
+6. Use `UnicodeScript.forName` for script names and supported ISO 15924 aliases.
+7. Distinguish a code point's script from `Locale.getScript()` and `UnicodeBlock`.
+8. Avoid confusing code points with user-perceived characters; know `\X` and grapheme segmentation needs.
+9. Use `String.offsetByCodePoints`, `String.codePointCount`, `Character.toChars`, and `StringBuilder.appendCodePoint`.
+10. Detect UTF-16 **unpaired surrogates** and avoid treating them as valid scalar values.
+11. Recognize normalization, combining marks, and locale-sensitive case mapping.
+12. Assess mixed-script/visual spoofing risks without making overstated security claims.
+13. Apply supported Java 17 APIs across 18 runnable standalone examples with verified output.
 
-## 2. Năm tầng khác nhau của văn bản Unicode
+## 2. Five Distinct Layers of Unicode Text
 
 ```text
 Raw bytes (UTF-8, UTF-16BE, ...)
@@ -39,36 +39,36 @@ Grapheme segmentation / text layout
 Glyphs rendered by font and shaping engine
 ```
 
-Không được đánh đồng những tầng này:
+Never conflate these layers:
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 | --- | --- | --- |
-| Byte | Đơn vị trong encoding/storage | UTF-8 có số bytes biến đổi |
-| `char` / UTF-16 code unit | Số không dấu 16 bit trong Java | Emoji supplementary dùng hai `char` |
-| Code point | Giá trị U+0000..U+10FFFF trong Unicode coding space | `U+1F600` |
-| Unicode scalar value | Code point **ngoại trừ** vùng surrogate U+D800..U+DFFF | U+1F600 là scalar, U+D83D không phải |
-| Grapheme cluster | Một đơn vị ký tự nhìn/biên tập theo Unicode segmentation | `e` + combining acute accent |
-| Glyph | Hình hiển thị do font/shaping quyết định | Một cluster có thể có nhiều glyph hoặc một ligature |
+| Byte | Unit in encoding/storage | UTF-8 uses variable numbers of bytes |
+| `char` / UTF-16 code unit | Unsigned 16-bit value in Java | A supplementary emoji uses two `char`s |
+| Code point | Value in U+0000..U+10FFFF Unicode coding space | `U+1F600` |
+| Unicode scalar value | Code point **excluding** surrogate range U+D800..U+DFFF | U+1F600 is a scalar; U+D83D is not |
+| Grapheme cluster | Visual/editing character unit per Unicode segmentation | `e` + combining acute accent |
+| Glyph | Visual shape determined by font/shaping | One cluster can map to multiple glyphs or one ligature |
 
-**Bài học trực tiếp xử lý code point và script**, không tự nhận giải quyết mọi vấn đề grapheme segmentation hay rendering.
+**This lesson directly covers code points and scripts**, without claiming to solve all grapheme segmentation or rendering problems.
 
-### 2.1. Vì sao `String.length()` không phải số “ký tự Unicode”?
+### 2.1. Why Is `String.length()` Not the Count of "Unicode Characters"?
 
-`String.length()` đếm **UTF-16 code units**. Emoji ở `U+1F600` được mã hóa thành hai `char` (high và low surrogate), vì code point lớn hơn U+FFFF. Với chuỗi `"A"` + U+1F600 + `"漢"`: `length()==4` nhưng có **3 code points**.
+`String.length()` counts **UTF-16 code units**. Emoji `U+1F600` encodes as two `char`s (a high and a low surrogate) because its code point exceeds U+FFFF. In `"A"` + U+1F600 + `"漢"`, `length() == 4`, yet there are **3 code points**.
 
-### 2.2. `char` vẫn có ích khi nào?
+### 2.2. When Is `char` Still Useful?
 
-Khi cần xử lý giao thức/định dạng dựa trên UTF-16 units, thao tác với `char[]`, hoặc chỉ chấp nhận ASCII/BMP đã được validate, `char` có thể là lựa chọn phù hợp. Sai lầm nằm ở việc coi **mọi `char` đều là một Unicode character hoàn chỉnh**.
+When processing UTF-16-unit-based protocols/formats, working with `char[]`, or handling validated ASCII/BMP-only data, `char` can be appropriate. The mistake is assuming **every `char` is a complete Unicode character**.
 
-## 3. UTF-16: surrogate pair là gì?
+## 3. UTF-16: What Is a Surrogate Pair?
 
-Code points trong BMP (U+0000..U+FFFF, trừ các mã surrogate) thường chiếm **một `char`**. Những scalar values từ U+10000 đến U+10FFFF chiếm **hai `char`**:
+Code points in the BMP (U+0000..U+FFFF, excluding surrogates) occupy **one `char`**. Scalar values from U+10000 to U+10FFFF occupy **two `char`s**:
 
 - High surrogate: U+D800..U+DBFF.
 - Low surrogate: U+DC00..U+DFFF.
-- Một high đứng trước một low tạo ra **một supplementary code point**.
+- A high surrogate followed by a low surrogate encodes **one supplementary code point**.
 
-Ví dụ `U+1F600` trong Java:
+Example of `U+1F600` in Java:
 
 ```java
 String emoji = "\uD83D\uDE00";
@@ -77,19 +77,19 @@ System.out.println(emoji.codePoints().count());      // 1 code point
 System.out.println(emoji.codePointAt(0)==0x1F600);   // true
 ```
 
-Đây là **mảnh Java**, chưa có class `main` độc lập. Escape sequences `\uD83D\uDE00` biểu diễn surrogate pair trong Java source. Java compiler xử lý Unicode escapes sớm; trong examples này cặp surrogate tạo đúng string có một supplementary code point.
+This is a **Java fragment**, not a standalone `main` class. The escape sequences `\uD83D\uDE00` represent the surrogate pair in Java source. The Java compiler processes Unicode escapes early; in these examples the pair forms a valid string with one supplementary code point.
 
-### 3.1. Code point là `int`, không phải `char`
+### 3.1. A Code Point Is an `int`, Not a `char`
 
-Java trả code point qua `int` để biểu diễn đầy đủ U+0000..U+10FFFF. Không cast `int cp` sang `char` để lưu emoji; cast sẽ chỉ giữ 16 bit thấp, mất thông tin.
+Java returns code points as `int` to cover the full U+0000..U+10FFFF range. Never cast `int cp` to `char` to store an emoji; casting keeps only the low 16 bits and loses data.
 
-### 3.2. Không tự cộng index bằng 1
+### 3.2. Do Not Increment the Index by 1
 
-Một vòng lặp code point cần tăng index `i` bằng `Character.charCount(cp)` (1 hoặc 2 cho các code points được biểu diễn qua UTF-16 bình thường), không phải luôn `i++`.
+A code-point loop must advance index `i` by `Character.charCount(cp)` (1 or 2 for normal UTF-16 code points), rather than unconditionally doing `i++`.
 
-## 4. Character.UnicodeScript: nhận diện hệ chữ viết của code point
+## 4. Character.UnicodeScript: Detecting a Code Point's Script
 
-`Character.UnicodeScript` là một `enum` chứa các tên scripts theo dữ liệu Unicode trong JDK. Dùng:
+`Character.UnicodeScript` is an `enum` listing script names from the JDK's Unicode data. Usage:
 
 ```java
 Character.UnicodeScript script =
@@ -97,11 +97,11 @@ Character.UnicodeScript script =
 System.out.println(script);  // CYRILLIC
 ```
 
-Đây là mảnh minh họa. Phương thức `of(int codePoint)` có thể ném `IllegalArgumentException` khi input nằm ngoài giới hạn code-point value.
+This is an illustrative fragment. `of(int codePoint)` throws `IllegalArgumentException` if the input lies outside the valid code-point range.
 
-Ví dụ phân loại phổ biến:
+Common classification examples:
 
-| Code point | Mô tả | `UnicodeScript.of` |
+| Code point | Description | `UnicodeScript.of` |
 | --- | --- | --- |
 | U+0041 | Latin capital A | `LATIN` |
 | U+0416 | Cyrillic capital Zhe | `CYRILLIC` |
@@ -112,9 +112,9 @@ Ví dụ phân loại phổ biến:
 | U+0301 | Combining acute accent | `INHERITED` |
 | U+0035 | Digit 5 | `COMMON` |
 
-**Không suy** từ `LATIN` rằng văn bản là tiếng Anh, từ `HAN` rằng văn bản là tiếng Trung hay từ `ARABIC` rằng mọi ký tự đều thuộc tiếng Ả Rập. **Script là thuộc tính của code point; language là thuộc tính/ngữ cảnh khác.**
+**Never infer** from `LATIN` that text is English, from `HAN` that text is Chinese, or from `ARABIC` that every character belongs to the Arabic language. **Script is a code-point property; language is a different property/context.**
 
-## 5. Chương trình 1 — ScriptPropertyDemo.java
+## 5. Program 1 — ScriptPropertyDemo.java
 
 ```java
 import java.util.Locale;
@@ -134,14 +134,14 @@ public final class ScriptPropertyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ScriptPropertyDemo.java
 java ScriptPropertyDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 U+0041=LATIN
@@ -154,25 +154,25 @@ U+0301=INHERITED
 U+0035=COMMON
 ```
 
-`String.format(Locale.ROOT,...)` cố định locale khi format đầu ra demo; nó không thay đổi `UnicodeScript.of`. Các scripts có thể có tên enum/độ bao phủ dữ liệu khác nhau khi JDK nâng phiên bản Unicode; hãy test với JDK đích, không hardcode giả định Unicode database luôn bất biến.
+`String.format(Locale.ROOT,...)` pins the locale when formatting demo output; it does not affect `UnicodeScript.of`. Script enum constants and coverage may expand as the JDK updates its Unicode version; test on your target JDK rather than hardcoding assumptions that the Unicode database never changes.
 
-## 6. COMMON, INHERITED và UNKNOWN không có nghĩa “bị lỗi”
+## 6. COMMON, INHERITED, and UNKNOWN Do Not Mean "Broken"
 
-Ba giá trị này cần hiểu chính xác:
+Understand these three values accurately:
 
-- **`COMMON`**: các code points không gắn riêng với một hệ chữ viết, ví dụ nhiều chữ số, dấu câu và emoji.
-- **`INHERITED`**: các code points như combining marks, có script phụ thuộc vào ngữ cảnh surrounding text.
-- **`UNKNOWN`**: code points chưa được gán script trong Unicode version của JDK hoặc không có script được xác định, ví dụ một code point unassigned.
+- **`COMMON`**: code points not tied to a single writing system, such as many digits, punctuation marks, and emoji.
+- **`INHERITED`**: code points such as combining marks, whose script inherits from surrounding context.
+- **`UNKNOWN`**: code points not yet assigned a script in the JDK's Unicode version or lacking a specific script, such as unassigned code points.
 
-Đừng bỏ qua các marks `INHERITED` khi chuẩn hóa văn bản; chúng có thể ảnh hưởng việc hiển thị, so khớp, diacritic và security. Cũng đừng tự gán mọi `COMMON` cho script của ký tự bên trái: Unicode có **Script_Extensions** và quy tắc segmentation phức tạp hơn.
+Do not ignore `INHERITED` marks when normalizing text; they can affect rendering, matching, diacritics, and security. Also avoid blindly assigning every `COMMON` character to the preceding character's script: Unicode defines **Script_Extensions** and more nuanced segmentation rules.
 
-### 6.1. Script_Extensions khác Script
+### 6.1. Script_Extensions Differ from Script
 
-`UnicodeScript.of(cp)` trả property **Script** cơ bản, không phải đầy đủ tập giá trị `Script_Extensions` của mỗi ký tự. Một dấu câu hoặc mark có thể hợp lệ trong nhiều ngữ cảnh script. Muốn xây bộ phân tích mixed-script/identifier theo Unicode TR39 cần thuật toán hoàn chỉnh, không thể chỉ dùng một `EnumSet` và `of`.
+`UnicodeScript.of(cp)` returns the basic **Script** property, not the full `Script_Extensions` set for each character. A punctuation mark or combining mark can be valid across multiple script contexts. Building a full mixed-script/identifier analyzer per Unicode TR39 requires the full algorithm, not just an `EnumSet` and `of`.
 
-## 7. Duyệt tiến từng code point bằng codePointAt
+## 7. Forward Code-Point Iteration with codePointAt
 
-Pattern chuẩn cho `String`:
+Standard pattern for `String`:
 
 ```java
 for (int i=0; i<text.length();) {
@@ -182,18 +182,18 @@ for (int i=0; i<text.length();) {
 }
 ```
 
-Đây là **mảnh minh họa** dùng biến `String text`. `i` luôn tính bằng **UTF-16 offset**. `cp` là một `int` code point. Với surrogate pair hợp lệ, `charCount(cp)==2`, nhảy qua cả high/low surrogate.
+This is an **illustrative fragment** using `String text`. `i` is always a **UTF-16 offset**. `cp` is an `int` code point. For a valid surrogate pair, `charCount(cp) == 2`, advancing past both high and low surrogates.
 
-### 7.1. Dùng String.codePointAt hay Character.codePointAt?
+### 7.1. Use String.codePointAt or Character.codePointAt?
 
-Có nhiều overload:
+Several overloads exist:
 - `String.codePointAt(int index)`.
 - `Character.codePointAt(CharSequence seq,int index)`.
-- `Character.codePointAt(char[] a,int index)` và overload giới hạn index.
+- `Character.codePointAt(char[] a,int index)` and range-bounded overloads.
 
-Với `String`, instance method ngắn gọn. Với API nhận một `CharSequence` bất kỳ, `Character.codePointAt(sequence,index)` có thể phù hợp. Chú ý `CharSequence` mutable: nếu thay đổi song song khi đang duyệt, logic có thể sai. Dùng immutable `String` hoặc snapshot nếu cần.
+For `String`, the instance method is concise. For APIs accepting an arbitrary `CharSequence`, `Character.codePointAt(sequence,index)` fits well. Beware mutable `CharSequence`s: concurrent mutation during iteration breaks offset logic. Use immutable `String` or take a snapshot if needed.
 
-## 8. Chương trình 2 — ForwardCodePointDemo.java
+## 8. Program 2 — ForwardCodePointDemo.java
 
 ```java
 import java.util.Locale;
@@ -216,14 +216,14 @@ public final class ForwardCodePointDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ForwardCodePointDemo.java
 java ForwardCodePointDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 utf16Length=4
@@ -233,11 +233,11 @@ index=1 cp=U+1F600
 index=3 cp=U+6F22
 ```
 
-**Giải thích:** index 1 là vị trí high surrogate của emoji. `codePointAt(1)` ghép cặp và trả `0x1F600`; `Character.charCount` trả 2 nên index mới là 3, bỏ qua low surrogate ở index 2. Chữ Hán cuối cùng dùng một UTF-16 code unit.
+**Explanation:** index 1 holds the emoji's high surrogate. `codePointAt(1)` combines the pair and returns `0x1F600`; `Character.charCount` returns 2 so the next index is 3, skipping the low surrogate at index 2. The final Han character uses one UTF-16 code unit.
 
-## 9. Duyệt ngược bằng codePointBefore
+## 9. Backward Iteration with codePointBefore
 
-Nếu cần quét chuỗi từ phải sang trái theo code points:
+To scan a string right-to-left by code points:
 
 ```java
 for(int i=text.length();i>0;) {
@@ -247,11 +247,11 @@ for(int i=text.length();i>0;) {
 }
 ```
 
-Đây là **mảnh minh họa**, cần biến `String text`. `codePointBefore(i)` đọc code point **ngay trước** index `i`. Index bắt đầu từ `length()`, trừ đi số UTF-16 units của code point được đọc.
+This is an **illustrative fragment** requiring `String text`. `codePointBefore(i)` reads the code point **immediately before** index `i`. Starting at `length()`, subtract the UTF-16 unit count of the code point just read.
 
-**Đừng** làm `i--` đơn lẻ rồi xử lý `charAt(i)`, vì bạn sẽ tách một surrogate pair thành hai phần không hợp lệ.
+**Never** just do `i--` and inspect `charAt(i)`, as that splits a surrogate pair into invalid halves.
 
-## 10. Chương trình 3 — BackwardCodePointDemo.java
+## 10. Program 3 — BackwardCodePointDemo.java
 
 ```java
 import java.util.Locale;
@@ -270,14 +270,14 @@ public final class BackwardCodePointDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BackwardCodePointDemo.java
 java BackwardCodePointDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 index=3 cp=U+4E2D
@@ -285,26 +285,26 @@ index=1 cp=U+1F4A1
 index=0 cp=U+0041
 ```
 
-`U+1F4A1` là supplementary code point cần hai units. Khi quay lại từ index 3, codePointBefore ghép đúng cặp ở offsets 1 và 2 rồi giảm index đi 2.
+`U+1F4A1` is a supplementary code point occupying two units. Stepping backward from index 3, `codePointBefore` pairs offsets 1 and 2 properly and reduces the index by 2.
 
-## 11. String.chars() khác String.codePoints()
+## 11. String.chars() vs. String.codePoints()
 
-Java có hai streams dễ nhầm:
+Java has two easily confused streams:
 
-| API | Dữ liệu trả về | Surrogate pair |
+| API | Returned data | Surrogate pair |
 | --- | --- | --- |
-| `String.chars()` | `IntStream` của **UTF-16 char values** | Hai ints tương ứng high và low |
-| `String.codePoints()` | `IntStream` của **Unicode code points** | Một int cho một cặp hợp lệ |
-| `String.length()` | Số UTF-16 code units | Tính 2 |
-| `String.codePointCount(0,length())` | Số code points trong khoảng UTF-16 | Tính 1 cho cặp hợp lệ |
+| `String.chars()` | `IntStream` of **UTF-16 char values** | Two ints corresponding to high and low |
+| `String.codePoints()` | `IntStream` of **Unicode code points** | One int for a valid pair |
+| `String.length()` | Number of UTF-16 code units | Counts as 2 |
+| `String.codePointCount(0,length())` | Number of code points in UTF-16 range | Counts as 1 for a valid pair |
 
-**Cực kỳ quan trọng:** `String.codePoints()` không bảo đảm đầu vào là UTF-16 well-formed. Nếu có surrogate không ghép được, stream phát ra giá trị surrogate code unit (int) thay vì ném lỗi. Phần tiếp theo xử lý giới hạn này.
+**Crucial note:** `String.codePoints()` does not guarantee that the input is well-formed UTF-16. If an unpaired surrogate is present, the stream emits that surrogate code unit value (`int`) instead of throwing an error. The next section addresses this limitation.
 
-### 11.1. Khi nào dùng stream?
+### 11.1. When to Use Streams?
 
-`s.codePoints().forEach(cp -> {...})` rất tiện cho thống kê/property checks hoặc transform stateless. Khi cần giữ **UTF-16 offsets để substring**, manual loop hay `offsetByCodePoints` phù hợp hơn. Không mặc định stream nhanh hơn; chọn theo readability, allocation và benchmark thực tế.
+`s.codePoints().forEach(cp -> {...})` is convenient for statistics, property checks, or stateless transforms. When you need **UTF-16 offsets for substrings**, a manual loop or `offsetByCodePoints` fits better. Never assume streams are automatically faster; choose based on readability, allocations, and actual benchmarks.
 
-## 12. Chương trình 4 — CharsVsCodePointsDemo.java
+## 12. Program 4 — CharsVsCodePointsDemo.java
 
 ```java
 import java.util.Arrays;
@@ -328,14 +328,14 @@ public final class CharsVsCodePointsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CharsVsCodePointsDemo.java
 java CharsVsCodePointsDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 charUnits=4
@@ -345,32 +345,32 @@ codePoints=[65, 128512, 769]
 scriptsByCodePoint=[LATIN, COMMON, INHERITED]
 ```
 
-`55357` và `56832` là hai surrogate code units của emoji; `128512` là code point hoàn chỉnh. `769` (U+0301) là combining acute accent, `INHERITED`.
+`55357` and `56832` are the two surrogate code units of the emoji; `128512` is the combined code point. `769` (U+0301) is the combining acute accent, `INHERITED`.
 
-## 13. Unpaired surrogate: giới hạn không thể bỏ qua
+## 13. Unpaired Surrogates: A Limitation You Cannot Ignore
 
-`String` Java có thể chứa một high surrogate đứng lẻ hoặc low surrogate đứng lẻ. Đây là **UTF-16 không well-formed** cho một chuỗi Unicode scalar values. Java `String.codePoints()` vẫn có quy tắc trả về một int đại diện surrogate code unit đó, không tự sửa thành `U+FFFD`.
+A Java `String` can hold an isolated high surrogate or isolated low surrogate. That is **ill-formed UTF-16** for a sequence of Unicode scalar values. `String.codePoints()` still emits an `int` representing that surrogate code unit, without replacing it with `U+FFFD`.
 
-Phân biệt kỹ:
+Distinguish carefully:
 
-- `Character.isValidCodePoint(0xD83D)` trả **true**, vì giá trị U+D83D nằm trong Unicode code point range U+0000..U+10FFFF.
-- Tuy nhiên U+D83D là **surrogate**, không phải **Unicode scalar value**.
-- Một token code point có giá trị surrogate **không được** dùng làm một scalar độc lập.
-- `String.codePoints()` có thể phát ra 0xD83D cho input ill-formed.
-- Trên văn bản phải là well-formed UTF-16, cần kiểm **unpaired surrogate**, không chỉ `isValidCodePoint`.
+- `Character.isValidCodePoint(0xD83D)` returns **true**, because U+D83D falls within the Unicode code point range U+0000..U+10FFFF.
+- However, U+D83D is a **surrogate**, not a **Unicode scalar value**.
+- A code point value in the surrogate range **must not** be used as a standalone scalar.
+- `String.codePoints()` can emit `0xD83D` on ill-formed input.
+- When text must be well-formed UTF-16, check explicitly for **unpaired surrogates**, not merely `isValidCodePoint`.
 
-### 13.1. Kiểm tra scalar values của String
+### 13.1. Checking That a String Contains Only Scalar Values
 
 ```java
 boolean allScalars=text.codePoints()
     .allMatch(cp -> cp < 0xD800 || cp > 0xDFFF);
 ```
 
-Đây là **mảnh minh họa** với `String text`. Vì int từ String.codePoints() luôn nằm trong phạm vi UTF-16/codepoint, loại mã surrogate là đủ để kiểm không có surrogate đứng lẻ; các surrogate đã ghép thành supplementary code point không nằm trong vùng D800..DFFF.
+This is an **illustrative fragment** using `String text`. Because ints from `String.codePoints()` always lie in the UTF-16/code-point range, excluding the surrogate block suffices to verify no unpaired surrogates exist; properly paired surrogates decode to supplementary code points outside D800..DFFF.
 
-Lưu ý `Normalizer`/encoding errors có thể thay thế hoặc xử lý input khác nhau, nên nếu policy cần **từ chối** malformed text, validate ở đúng boundary, tránh thay thế silent rồi đánh mất nguyên nhân.
+Note that `Normalizer` and encoding steps may replace or handle malformed inputs differently; if policy requires **rejecting** malformed text, validate at the boundary instead of silently replacing and masking the cause.
 
-## 14. Chương trình 5 — SurrogateValidationDemo.java
+## 14. Program 5 — SurrogateValidationDemo.java
 
 ```java
 public final class SurrogateValidationDemo {
@@ -398,14 +398,14 @@ public final class SurrogateValidationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SurrogateValidationDemo.java
 java SurrogateValidationDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 unpairedLength=1
@@ -417,16 +417,16 @@ pairedCodePoints=1
 pairedAllUnicodeScalars=true
 ```
 
-**Điểm bất ngờ có chủ ý:** `Character.isValidCodePoint` kiểm **code point range**, không kiểm **scalar value**. Nếu bảo mật/serialization yêu cầu text well-formed, cần validation khác.
+**Intentional surprise:** `Character.isValidCodePoint` checks **code point range**, not **scalar value**. When security or serialization requires well-formed text, additional validation is needed.
 
-## 15. Code-point offsets so với UTF-16 offsets
+## 15. Code-Point Offsets vs. UTF-16 Offsets
 
-`String.substring(start,end)`, `charAt(index)` và `String.length()` sử dụng **UTF-16 offsets**. Để đi đến code point thứ N, dùng:
+`String.substring(start,end)`, `charAt(index)`, and `String.length()` use **UTF-16 offsets**. To step to the Nth code point, use:
 
 - `String.offsetByCodePoints(index,offset)`.
 - `String.codePointCount(beginIndex,endIndex)`.
 
-Không làm `substring(0,n)` nếu `n` là **số code points**, vì có thể cắt đôi một surrogate pair.
+Never call `substring(0,n)` when `n` is a **code-point count**, as it can slice through the middle of a surrogate pair.
 
 ```text
 String: A + U+1F600 + B
@@ -441,7 +441,7 @@ Code-point indices: 0=A, 1=emoji, 2=B, end=3
 offsetByCodePoints(0,2) => UTF-16 index 3
 ```
 
-## 16. Chương trình 6 — OffsetByCodePointsDemo.java
+## 16. Program 6 — OffsetByCodePointsDemo.java
 
 ```java
 public final class OffsetByCodePointsDemo {
@@ -464,14 +464,14 @@ public final class OffsetByCodePointsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 OffsetByCodePointsDemo.java
 java OffsetByCodePointsDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 lengthUtf16=4
@@ -482,19 +482,19 @@ codePointAtSecondIsEmoji=true
 lastCodePointStartsAt=3
 ```
 
-`substring(0,3)` giữ A + emoji thành **3 UTF-16 units = 2 code points**. Với thao tác cắt chuỗi theo số ký tự người dùng hiển thị, offsetByCodePoints vẫn có thể chưa đủ nếu grapheme cluster chứa nhiều code points.
+`substring(0,3)` keeps `A` + emoji as **3 UTF-16 units = 2 code points**. When truncating by user-perceived characters, `offsetByCodePoints` may still be insufficient if grapheme clusters contain multiple code points.
 
-## 17. UnicodeScript.forName: đọc tên hoặc alias
+## 17. UnicodeScript.forName: Reading Names or Aliases
 
-`Character.UnicodeScript.forName(String)` có thể trả enum value tương ứng với tên script hoặc một alias Unicode/ISO 15924 được triển khai, ví dụ `Latn`, `Cyrl`, `Hani`.
+`Character.UnicodeScript.forName(String)` returns the enum constant matching a script name or a supported Unicode/ISO 15924 alias, such as `Latn`, `Cyrl`, or `Hani`.
 
-Không tự tin rằng **mọi** chuỗi đầu vào là tên script hợp lệ:
-- Alias không tồn tại có thể ném `IllegalArgumentException`.
-- Phải validate/handle khi dữ liệu đến từ config/user.
-- Không dùng `UnicodeScript.valueOf("Latn")` để tra ISO aliases; `valueOf` dùng enum constant name, còn `forName` có quy tắc aliases.
-- Khi lưu config cross-platform, dùng canonical identifiers và kiểm trên JDK được hỗ trợ.
+Never assume **every** input string is a valid script name:
+- Unrecognized aliases throw `IllegalArgumentException`.
+- Validate/handle errors when input comes from configuration or users.
+- Do not use `UnicodeScript.valueOf("Latn")` to look up ISO aliases; `valueOf` expects exact enum constant names, whereas `forName` handles aliases.
+- When persisting cross-platform config, use canonical identifiers and test on supported JDKs.
 
-## 18. Chương trình 7 — ScriptAliasDemo.java
+## 18. Program 7 — ScriptAliasDemo.java
 
 ```java
 public final class ScriptAliasDemo {
@@ -519,14 +519,14 @@ public final class ScriptAliasDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ScriptAliasDemo.java
 java ScriptAliasDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 Latn=LATIN
@@ -536,30 +536,30 @@ Cyrl=CYRILLIC
 invalidAliasRejected=true
 ```
 
-## 19. UnicodeScript khác Locale.getScript()
+## 19. UnicodeScript Differs from Locale.getScript()
 
-Một `Locale` mô tả các convention liên quan **ngôn ngữ, vùng và script subtag**. Ví dụ BCP 47:
-- `en-Latn-US`: English với script subtag Latn.
-- `sr-Cyrl-RS`: Serbian với script subtag Cyrl.
-- `ja-JP`: không có explicit script subtag, `Locale.getScript()` có thể là chuỗi trống.
+A `Locale` describes conventions tied to **language, region, and script subtags**. For example in BCP 47:
+- `en-Latn-US`: English with script subtag `Latn`.
+- `sr-Cyrl-RS`: Serbian with script subtag `Cyrl`.
+- `ja-JP`: no explicit script subtag; `Locale.getScript()` is an empty string.
 
-`Character.UnicodeScript.of('A')` lại nhìn **thuộc tính của ký tự cụ thể**; nó **không nhận Locale**.
+By contrast, `Character.UnicodeScript.of('A')` inspects the **property of a specific character**; it **does not take a Locale**.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Câu hỏi | API |
+| Question | API |
 | --- | --- |
-| Code point này thuộc script nào theo Unicode database? | `UnicodeScript.of(cp)` |
-| Locale được khai báo dùng script subtag nào? | `locale.getScript()` |
-| Văn bản là tiếng gì? | Không có câu trả lời từ riêng hai API trên |
-| Cần quy tắc viết hoa/thường cho ngôn ngữ? | `toLowerCase(locale)`/`toUpperCase(locale)` với locale phù hợp |
-| Cần tokenization/word-break thực tế? | Phụ thuộc segmentation/language rules, không chỉ script |
+| Which script does this code point belong to per the Unicode database? | `UnicodeScript.of(cp)` |
+| Which script subtag is declared on this Locale? | `locale.getScript()` |
+| What natural language is the text written in? | Neither API alone answers this |
+| Need upper/lower casing rules for a language? | `toLowerCase(locale)`/`toUpperCase(locale)` with the right locale |
+| Need real tokenization/word breaking? | Depends on segmentation/language rules, not script alone |
 
-### 19.1. Một script có thể dùng cho nhiều ngôn ngữ
+### 19.1. One Script Can Serve Many Languages
 
-Latin script được dùng bởi nhiều ngôn ngữ, không chỉ English. Han characters xuất hiện trong nhiều hệ chữ viết/ngữ cảnh của Đông Á. Script detection là **một tín hiệu**, không phải language identification.
+Latin script is used by many languages, not just English. Han characters appear in multiple East Asian writing systems and contexts. Script detection is **one signal**, not language identification.
 
-## 20. Chương trình 8 — ScriptVsLocaleDemo.java
+## 20. Program 8 — ScriptVsLocaleDemo.java
 
 ```java
 import java.util.Locale;
@@ -586,14 +586,14 @@ public final class ScriptVsLocaleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ScriptVsLocaleDemo.java
 java ScriptVsLocaleDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 localeEnglishScript=Latn
@@ -604,29 +604,29 @@ characterCyrillicScript=CYRILLIC
 localeScriptIsMetadataNotDetection=true
 ```
 
-**Không được** suy rằng `locale.getScript().isEmpty()` nghĩa script UNKNOWN: nó chỉ nói Locale **không khai báo script subtag**.
+**Never** assume `locale.getScript().isEmpty()` means `UNKNOWN` script: it merely indicates that the Locale **did not declare a script subtag**.
 
-## 21. Combining marks và Unicode normalization
+## 21. Combining Marks and Unicode Normalization
 
-Hai String **trông giống** nhau có thể có số code points khác nhau:
+Two `String`s that **look identical** can differ in code-point count:
 
-- `"\u00E9"` là U+00E9 (precomposed Latin small e with acute).
-- `"e\u0301"` là U+0065 + U+0301 (Latin e + combining acute accent).
+- `"\u00E9"` is U+00E9 (precomposed Latin small e with acute).
+- `"e\u0301"` is U+0065 + U+0301 (Latin e + combining acute accent).
 
-Chúng thường có hình thức tương tự khi render, nhưng:
+They usually look identical when rendered, yet:
 - Composed: 1 code point.
 - Decomposed: 2 code points.
-- U+0065 có `UnicodeScript.LATIN`.
-- U+0301 có `UnicodeScript.INHERITED`.
-- Java String `equals` không mặc nhiên coi hai chuỗi có canonical equivalence là bằng nhau.
+- U+0065 has `UnicodeScript.LATIN`.
+- U+0301 has `UnicodeScript.INHERITED`.
+- Java's `String.equals` does not automatically treat canonically equivalent strings as equal.
 
-`java.text.Normalizer` cung cấp `NFC`, `NFD`, `NFKC`, `NFKD`. Khi cần canonical equivalence, hãy chọn policy normalize nhất quán ở system boundaries, ví dụ NFC cho nhiều use cases. **Không** chọn compatibility normalization/NFKC cho dữ liệu nhạy cảm một cách tùy tiện: nó có thể thay đổi biểu diễn/ý nghĩa theo các quy tắc rộng hơn.
+`java.text.Normalizer` provides `NFC`, `NFD`, `NFKC`, and `NFKD`. When canonical equivalence matters, enforce a consistent normalization policy at system boundaries, such as NFC for many use cases. **Never** choose compatibility normalization/NFKC arbitrarily on sensitive data: it applies broader transformations that can alter representation or meaning.
 
-### 21.1. Script của combining mark không thể đoán chỉ từ visual
+### 21.1. A Combining Mark's Script Cannot Be Judged Visually Alone
 
-Vì combining mark được phân loại `INHERITED`, một kiểm tra "chỉ Latin letters" bằng cách đòi **tất cả** code points đều `LATIN` sẽ từ chối nhiều chuỗi Latin dùng dấu hợp lệ. Ngược lại, tự bỏ qua mọi marks cũng có thể tạo lỗ hổng confusable/spoofing nếu không có policy đầy đủ.
+Because combining marks are classified as `INHERITED`, a "Latin letters only" check requiring **every** code point to be `LATIN` will reject many valid accented Latin strings. Conversely, ignoring all marks opens confusable/spoofing gaps unless governed by a complete policy.
 
-## 22. Chương trình 9 — CombiningNormalizationDemo.java
+## 22. Program 9 — CombiningNormalizationDemo.java
 
 ```java
 import java.text.Normalizer;
@@ -660,14 +660,14 @@ public final class CombiningNormalizationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CombiningNormalizationDemo.java
 java CombiningNormalizationDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 decomposedCodePoints=2
@@ -678,33 +678,33 @@ nfdEqualsDecomposed=true
 markTypeNonSpacing=true
 ```
 
-Cách đọc chuẩn xác: NFC/NFD mang lại kết quả tương đương cho cặp ví dụ này. Không suy mọi visual confusables đều là canonical equivalents; nhiều ký tự trông giống nhau vẫn **khác code points, scripts và normalization result**.
+Accurate interpretation: NFC/NFD yield equivalence for this example pair. Do not assume all visual confusables are canonical equivalents; many lookalike characters still **differ in code points, scripts, and normalization results**.
 
-## 23. Code point không đồng nghĩa grapheme cluster
+## 23. Code Points Are Not Grapheme Clusters
 
-Grapheme cluster cố gắng mô tả một đơn vị ký tự người dùng thường coi là một khối khi di chuyển cursor, xóa/backspace hoặc hiển thị:
+Grapheme clusters aim to model a character unit as a user perceives it when moving a cursor, pressing backspace, or reading text:
 
-- `e` + U+0301: 2 code points nhưng thường 1 grapheme cluster.
-- Emoji có skin-tone modifier/variation selector có thể chứa nhiều code points.
-- Emoji ZWJ sequences, regional-indicator flags có thể gồm nhiều code points.
-- Text shaping có thể còn liên quan tới ligatures, font và context.
+- `e` + U+0301: 2 code points, normally 1 grapheme cluster.
+- Emoji with skin-tone modifiers or variation selectors can comprise multiple code points.
+- Emoji ZWJ sequences and regional-indicator flags comprise multiple code points.
+- Text shaping can also involve ligatures, fonts, and context.
 
-Java 17 `java.util.regex.Pattern` hỗ trợ `\X` cho Unicode extended grapheme cluster matching. Dùng `Matcher` để đếm clusters trong ví dụ, nhưng **Unicode segmentation implementation và phiên bản dữ liệu** có thể thay đổi giữa JDKs. Nếu ứng dụng cần đầy đủ thuật toán Unicode UAX #29 mới nhất, đặc biệt emoji sequences và text editing, hãy kiểm phiên bản JDK/Unicode và cân nhắc thư viện chuyên dụng như ICU4J (khi được phép).
+Java 17 `java.util.regex.Pattern` supports `\X` for Unicode extended grapheme cluster matching. Use `Matcher` to count clusters in examples, remembering that **Unicode segmentation implementations and data versions** can vary across JDKs. If an application requires full up-to-date Unicode UAX #29 algorithms—especially for emoji sequences and text editing—check JDK/Unicode versions and consider specialized libraries like ICU4J (where permitted).
 
-### 23.1. Nhu cầu nào dùng code point, nhu cầu nào dùng grapheme?
+### 23.1. When to Use Code Points vs. Graphemes?
 
-| Yêu cầu | Đơn vị |
+| Requirement | Unit |
 | --- | --- |
-| Đọc UnicodeScript hoặc Character category | Code point |
-| Tính số UTF-16 units theo Java indexing | `char` / UTF-16 offset |
-| Xử lý mỗi Unicode scalar trong analyzer | Code point + validation |
-| Đếm/cắt theo ký tự người dùng nhìn thấy | Grapheme cluster |
-| Render, line-break, font fallback | Text layout/shaping engine |
-| Byte limit cho network/database | Encoded byte length theo Charset |
+| Reading `UnicodeScript` or `Character` category | Code point |
+| Computing UTF-16 offsets for Java indexing | `char` / UTF-16 offset |
+| Processing every Unicode scalar in an analyzer | Code point + validation |
+| Counting/truncating by user-perceived characters | Grapheme cluster |
+| Rendering, line breaking, font fallback | Text layout/shaping engine |
+| Byte limits for network/database | Encoded byte length per Charset |
 
-Không viết validation “username tối đa 20 ký tự” dựa hoàn toàn `String.length()` mà không làm rõ đơn vị. Cũng không tự khẳng định codePointCount đúng với ý nghĩa "20 chữ người dùng" trong mọi script.
+Never implement "username max 20 characters" solely with `String.length()` without defining the unit. Nor should you assume `codePointCount` matches "20 user characters" across every script.
 
-## 24. Chương trình 10 — GraphemeClusterDemo.java
+## 24. Program 10 — GraphemeClusterDemo.java
 
 ```java
 import java.util.regex.*;
@@ -726,14 +726,14 @@ public final class GraphemeClusterDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 GraphemeClusterDemo.java
 java GraphemeClusterDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 utf16Units=3
@@ -742,27 +742,27 @@ graphemeClusters=2
 codePointsNotUserCharacters=true
 ```
 
-Dù `s.length()==3` và `codePoints().count()==3`, regex `\X` nhóm `e` + combining acute thành **một** cluster, còn `X` là cluster thứ hai. Điều này không mâu thuẫn với việc U+0301 có script `INHERITED`.
+Even though `s.length() == 3` and `codePoints().count() == 3`, regex `\X` groups `e` + combining acute into **one** cluster, and `X` is the second cluster. This does not contradict U+0301 having script `INHERITED`.
 
-## 25. Mixed-script: một tín hiệu cảnh báo, không phải giải pháp security hoàn chỉnh
+## 25. Mixed-Script: A Warning Signal, Not a Complete Security Solution
 
-Một số chữ **nhìn tương tự nhau** nhưng ở scripts khác:
+Some characters **look very similar** while belonging to different scripts:
 - Latin `a`: U+0061, `LATIN`.
 - Cyrillic small a: U+0430, `CYRILLIC`.
 
-Ví dụ một username/trade name trộn Latin và Cyrillic có thể trông giống từ toàn Latin. Một heuristic đơn giản là duyệt code points và thu thập scripts khác `COMMON`/`INHERITED`/`UNKNOWN`. Nếu có hơn một script, có thể yêu cầu review/tăng mức validation.
+For instance, a username or brand name mixing Latin and Cyrillic can look identical to pure Latin. A simple heuristic iterates code points and collects scripts other than `COMMON`/`INHERITED`/`UNKNOWN`. If more than one script appears, it can trigger review or stricter validation.
 
-Nhưng **giới hạn rất lớn**:
-- Nhiều identifier hợp lệ dùng nhiều scripts.
-- Có confusables **trong cùng script**.
-- `COMMON`/`INHERITED` vẫn có thể tham gia trick với joiners/marks.
-- Unicode `Script_Extensions` và `TR39` quy định các mô hình restriction/confusability phức tạp hơn.
-- Chỉ kiểm script không phát hiện mọi spoofing, directionality/bidi hay normalization issues.
-- Tránh dùng heuristic để kết luận “người dùng độc hại” hoặc tự động loại mọi tên đa script.
+However, **there are major limitations**:
+- Many legitimate identifiers use multiple scripts.
+- Confusables exist **within the same script**.
+- `COMMON`/`INHERITED` characters can still participate in joiner/mark tricks.
+- Unicode `Script_Extensions` and `TR39` define far more sophisticated restriction and confusability models.
+- Script checking alone misses many spoofing, directionality/bidi, and normalization issues.
+- Avoid using a simple heuristic to label users "malicious" or blindly block all multi-script names.
 
-Muốn bảo vệ domain names/identifiers thật, áp dụng một **identifier policy** rõ, chuẩn phù hợp (UTS #39, IDNA theo ứng dụng) và thư viện/implementation được kiểm thử, không xem `UnicodeScript.of` là validator hoàn chỉnh.
+To protect real domain names or identifiers, adopt an explicit **identifier policy**, appropriate standards (UTS #39, IDNA as applicable), and tested implementations rather than treating `UnicodeScript.of` as a complete validator.
 
-## 26. Chương trình 11 — MixedScriptPolicyDemo.java
+## 26. Program 11 — MixedScriptPolicyDemo.java
 
 ```java
 import java.util.*;
@@ -795,14 +795,14 @@ public final class MixedScriptPolicyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 MixedScriptPolicyDemo.java
 java MixedScriptPolicyDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 asciiOnlySingleScript=true
@@ -810,24 +810,24 @@ lookalikeLatinCyrillicMixed=true
 mixedNotCompleteSpoofDetection=true
 ```
 
-`"p\u0430ypal"` có Cyrillic U+0430 ở vị trí chữ a đầu tiên. **Kết quả chỉ là tín hiệu** hỗn hợp scripts, không phải verdict về quyền truy cập hay độ an toàn của toàn chuỗi. Ví dụ cố ý dùng `EnumSet` để không phải lưu raw user identifier trong logs.
+`"p\u0430ypal"` contains Cyrillic U+0430 in the first `a` position. **The result is merely a mixed-script signal**, not a verdict on authorization or overall string safety. The example intentionally avoids logging raw user identifiers.
 
-## 27. Locale-sensitive case mapping có thể đổi số code points
+## 27. Locale-Sensitive Case Mapping Can Change Code-Point Count
 
-Việc viết hoa/thường không luôn one-to-one:
-- Một ký tự có thể tạo hai code points sau full case mapping.
-- Kết quả có thể phụ thuộc `Locale`.
-- `Character.toLowerCase(int)` là simple code point mapping, không thay thế đầy đủ `String.toLowerCase(Locale)` trong mọi trường hợp.
+Case conversion is not always one-to-one:
+- A single character can expand into two code points after full case mapping.
+- Results can depend on `Locale`.
+- `Character.toLowerCase(int)` is a simple code-point mapping and does not substitute for `String.toLowerCase(Locale)` in all cases.
 
-Ví dụ U+0130 (LATIN CAPITAL LETTER I WITH DOT ABOVE):
-- `toLowerCase(Locale.ROOT)` có thể tạo `i` + U+0307.
-- `toLowerCase(Locale.forLanguageTag("tr-TR"))` tạo `i`.
+Example U+0130 (LATIN CAPITAL LETTER I WITH DOT ABOVE):
+- `toLowerCase(Locale.ROOT)` can produce `i` + U+0307.
+- `toLowerCase(Locale.forLanguageTag("tr-TR"))` produces `i`.
 
-### 27.1. Tại sao liên quan script?
+### 27.1. Why Does This Relate to Script?
 
-Sau case mapping, số code points/marks có thể thay đổi. Nếu chỉ phân tích script trước/ sau theo một quy tắc thiếu normalization/context, kết quả validation/search có thể lệch. Cần chọn thứ tự xử lý Unicode và locale-sensitive case mapping nhất quán.
+After case mapping, code-point counts and combining marks can change. Analyzing scripts only before or after under a rule lacking normalization/context can skew validation or search. Establish a consistent order for Unicode processing and locale-sensitive case mapping.
 
-## 28. Chương trình 12 — LocaleCaseMappingDemo.java
+## 28. Program 12 — LocaleCaseMappingDemo.java
 
 ```java
 import java.util.Locale;
@@ -854,14 +854,14 @@ public final class LocaleCaseMappingDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 LocaleCaseMappingDemo.java
 java LocaleCaseMappingDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 sourceCodePoints=1
@@ -871,13 +871,13 @@ rootHasCombiningDot=true
 turkishIsAsciiI=true
 ```
 
-Ví dụ chỉ minh họa sự khác biệt theo locale, **không** kết luận toàn bộ Unicode case folding có thể thực hiện đúng bằng một call `toLowerCase`. Các use cases so khớp không phân biệt hoa/thường cho security/identifiers cần policy chặt chẽ hơn.
+This example only illustrates locale-dependent differences; do **not** conclude full Unicode case folding can be done properly by a single `toLowerCase` call. Case-insensitive matching for security/identifiers requires stricter policies.
 
-## 29. UnicodeScript khác UnicodeBlock
+## 29. UnicodeScript Differs from UnicodeBlock
 
-`Character.UnicodeBlock.of(cp)` nói code point thuộc **khối vị trí mã Unicode** nào, ví dụ `BASIC_LATIN`, `COMBINING_DIACRITICAL_MARKS`, `EMOTICONS`.
+`Character.UnicodeBlock.of(cp)` tells which **Unicode code-point allocation block** a code point lies in, such as `BASIC_LATIN`, `COMBINING_DIACRITICAL_MARKS`, or `EMOTICONS`.
 
-`Character.UnicodeScript.of(cp)` nói **hệ chữ viết** theo Script property. Đây là hai thuộc tính khác nhau:
+`Character.UnicodeScript.of(cp)` tells the **writing system** per the Script property. These are two distinct properties:
 
 ```text
 U+0041:
@@ -893,9 +893,9 @@ U+1F600:
     UnicodeScript = COMMON
 ```
 
-**Không** dùng `UnicodeBlock` như thay thế trực tiếp `UnicodeScript` để phân loại language/script. Một block có thể liên quan tới multiple scripts, và script có thể được phân bố trên nhiều blocks.
+**Do not** use `UnicodeBlock` as a direct replacement for `UnicodeScript` when classifying languages or scripts. A single block can span multiple scripts, and a single script can be scattered across multiple blocks.
 
-## 30. Chương trình 13 — BlockVsScriptDemo.java
+## 30. Program 13 — BlockVsScriptDemo.java
 
 ```java
 public final class BlockVsScriptDemo {
@@ -916,14 +916,14 @@ public final class BlockVsScriptDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BlockVsScriptDemo.java
 java BlockVsScriptDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 latinBlock=BASIC_LATIN
@@ -934,19 +934,19 @@ emojiBlock=EMOTICONS
 emojiScript=COMMON
 ```
 
-## 31. UNKNOWN và code point ngoài miền hợp lệ
+## 31. UNKNOWN and Out-of-Range Code Points
 
-`UnicodeScript.of(cp)` yêu cầu `cp` trong phạm vi code point U+0000..U+10FFFF. Nếu `cp` âm hoặc lớn hơn U+10FFFF, method ném `IllegalArgumentException`.
+`UnicodeScript.of(cp)` requires `cp` to be in the code-point range U+0000..U+10FFFF. If `cp` is negative or greater than U+10FFFF, the method throws `IllegalArgumentException`.
 
-Một code point **unassigned** như U+0378 trong dữ liệu Unicode mà Java 17 dùng có `Character.getType(cp)==Character.UNASSIGNED` và `UnicodeScript.of(cp)==UNKNOWN`.
+An **unassigned** code point such as U+0378 in the Unicode data used by Java 17 has `Character.getType(cp) == Character.UNASSIGNED` and `UnicodeScript.of(cp) == UNKNOWN`.
 
-Cẩn thận:
-- `UNKNOWN` khác `IllegalArgumentException`.
-- Một code point hợp lệ về **giá trị số** chưa chắc đã được Unicode gán ký tự.
-- Vùng surrogate U+D800..U+DFFF nằm trong code point range nhưng không phải Unicode scalar values.
-- Không kết luận text “bị lỗi” chỉ vì có UNKNOWN, đặc biệt với các JDK hỗ trợ Unicode versions khác nhau; cần policy cụ thể.
+Be careful:
+- `UNKNOWN` differs from `IllegalArgumentException`.
+- A numerically valid code point is not guaranteed to be an assigned Unicode character.
+- The surrogate range U+D800..U+DFFF lies inside the code-point range yet is not Unicode scalar values.
+- Do not assume text is "corrupted" merely because `UNKNOWN` appears, especially across JDKs with different Unicode versions; define an explicit policy.
 
-## 32. Chương trình 14 — UnknownScriptDemo.java
+## 32. Program 14 — UnknownScriptDemo.java
 
 ```java
 public final class UnknownScriptDemo {
@@ -980,14 +980,14 @@ public final class UnknownScriptDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 UnknownScriptDemo.java
 java UnknownScriptDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 unassignedCharacter=true
@@ -996,11 +996,11 @@ negativeRejected=true
 tooLargeRejected=true
 ```
 
-Đừng dùng `Character.UnicodeScript.of` với giá trị integer chưa kiểm phạm vi khi dữ liệu bên ngoài có thể chứa số tùy ý. Với text từ `String.codePoints()`, values nằm trong phạm vi nhưng có thể còn unpaired surrogates như đã giải thích.
+Do not call `Character.UnicodeScript.of` on unchecked integers when external input may contain arbitrary numbers. With values from `String.codePoints()`, integers stay within range, though unpaired surrogates can still occur as explained earlier.
 
-## 33. Thống kê số code points theo script
+## 33. Counting Code Points per Script
 
-Khi cần tìm phân bố scripts trong văn bản, có thể dùng `String.codePoints()` cộng `EnumMap<UnicodeScript,Integer>`:
+When gathering script distribution in text, combine `String.codePoints()` with `EnumMap<UnicodeScript,Integer>`:
 
 ```text
 "Hi "  -> Latin 2, Common 1
@@ -1012,9 +1012,9 @@ Total 6 code points
 LATIN 2, CYRILLIC 1, HAN 1, COMMON 2
 ```
 
-Một map thống kê cho phép báo cáo hoặc policy checks, nhưng **không tự phát hiện ngôn ngữ hoặc độ an toàn của identifier**. Unicode scripts có thể chia sẻ marks/punctuation, và một token nhiều scripts có thể là hợp lệ.
+A statistics map supports reporting or policy checks, yet **does not automatically detect language or identifier safety**. Unicode scripts share marks/punctuation, and a multi-script token can be legitimate.
 
-## 34. Chương trình 15 — ScriptCountsDemo.java
+## 34. Program 15 — ScriptCountsDemo.java
 
 ```java
 import java.util.*;
@@ -1044,14 +1044,14 @@ public final class ScriptCountsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ScriptCountsDemo.java
 java ScriptCountsDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 codePoints=6
@@ -1061,20 +1061,20 @@ HAN=1
 COMMON=2
 ```
 
-`EnumMap` phù hợp vì keys là enum. Ở production, nếu thống kê texts lớn cần cân nhắc giới hạn input length, memory, lazy streams và privacy; không log raw identifiers chứa thông tin cá nhân.
+`EnumMap` fits well because keys are enum values. In production, when profiling large texts, bound input length and consider memory, lazy streams, and privacy; avoid logging raw identifiers containing personal data.
 
-## 35. Dựng String từ code points an toàn
+## 35. Safely Building Strings from Code Points
 
-Khi đã có một `int` scalar value và muốn thêm vào String:
+When you have an `int` scalar value and want to append it to a String:
 
-- `Character.toChars(cp)` trả `char[]` gồm 1 hoặc 2 units.
-- `StringBuilder.appendCodePoint(cp)` thêm đúng UTF-16 representation.
-- `Character.charCount(cp)` cho biết số code units.
-- `Character.isSupplementaryCodePoint(cp)` giúp xác định supplementary code point.
+- `Character.toChars(cp)` returns a `char[]` of 1 or 2 units.
+- `StringBuilder.appendCodePoint(cp)` appends the proper UTF-16 representation.
+- `Character.charCount(cp)` gives the number of code units.
+- `Character.isSupplementaryCodePoint(cp)` checks whether a code point is supplementary.
 
-**Không** viết `(char)cp` cho U+1F600; nó sẽ cắt bỏ phần high bits. Khi input là một integer external, validate range và **surrogate scalar exclusion** trước khi chèn nếu hệ thống yêu cầu well-formed Unicode text.
+**Never** write `(char)cp` for U+1F600; that truncates the upper bits. When input comes as an external integer, validate range and **exclude surrogate scalars** before inserting if well-formed Unicode text is required.
 
-## 36. Chương trình 16 — AppendCodePointDemo.java
+## 36. Program 16 — AppendCodePointDemo.java
 
 ```java
 public final class AppendCodePointDemo {
@@ -1098,14 +1098,14 @@ public final class AppendCodePointDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 AppendCodePointDemo.java
 java AppendCodePointDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 emojiUtf16Units=2
@@ -1115,20 +1115,20 @@ lastCodePointCorrect=true
 isSupplementary=true
 ```
 
-**Điểm cần nhớ:** StringBuilder có một `char` cho A và hai `char` cho emoji; code point count là hai.
+**Key takeaway:** StringBuilder holds one `char` for `A` and two `char`s for the emoji; code-point count is two.
 
-## 37. Regex script properties khi cần lọc văn bản
+## 37. Regex Script Properties for Filtering Text
 
-Java 17 `java.util.regex.Pattern` hỗ trợ các thuộc tính script trong regex như:
-- `\p{sc=Latin}` — thuộc Unicode Script Latin.
-- `\p{IsHan}` — Unicode script Han.
-- `\X` — extended grapheme cluster matching (khác script property).
+Java 17 `java.util.regex.Pattern` supports script properties in regexes such as:
+- `\p{sc=Latin}` — matches Unicode Script Latin.
+- `\p{IsHan}` — matches Unicode Script Han.
+- `\X` — extended grapheme cluster matching (distinct from script property).
 
-Lưu ý Java String cần **escape dấu gạch chéo**: regex `\p{sc=Latin}+` viết trong Java source là `"\\p{sc=Latin}+"`.
+Remember to **escape backslashes** in Java strings: regex `\p{sc=Latin}+` is written in Java source as `"\\p{sc=Latin}+"`.
 
-**Không** coi regex script match là bộ kiểm tra tiếng Anh, tiếng Trung hay detector chống homograph hoàn chỉnh. Nếu policy yêu cầu Unicode Script_Extensions, identifier restriction levels và confusables, `Pattern` script property đơn giản chưa đủ.
+**Do not** treat a regex script match as an English detector, Chinese detector, or complete homograph detector. When policies require Unicode `Script_Extensions`, identifier restriction levels, and confusables, simple `Pattern` script properties are insufficient.
 
-## 38. Chương trình 17 — RegexScriptPropertyDemo.java
+## 38. Program 17 — RegexScriptPropertyDemo.java
 
 ```java
 import java.util.regex.Pattern;
@@ -1152,14 +1152,14 @@ public final class RegexScriptPropertyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 RegexScriptPropertyDemo.java
 java RegexScriptPropertyDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 latinWord=true
@@ -1168,19 +1168,19 @@ hanCharacter=true
 regexScriptIsNotLanguage=true
 ```
 
-Regex `\p{sc=Latin}+` match toàn bộ chuỗi `Java` nhưng không match ký tự Cyrillic U+0416; `\p{IsHan}+` match một code point Han. Pattern matches chạy toàn chuỗi theo `Matcher.matches()`.
+Regex `\p{sc=Latin}+` matches the whole string `Java` while rejecting Cyrillic U+0416; `\p{IsHan}+` matches a Han code point. `Matcher.matches()` evaluates the entire string.
 
-## 39. Sai lầm khi phân loại script bằng charAt
+## 39. Pitfall: Classifying Script with charAt
 
-Với chuỗi chỉ chứa supplementary emoji U+1F600:
+Given a string containing only supplementary emoji U+1F600:
 - `length() == 2`.
-- `charAt(0)` là high surrogate, `charAt(1)` là low surrogate.
-- `UnicodeScript.of(s.charAt(0))` nhìn giá trị 16-bit surrogate, có thể trả `UNKNOWN`.
-- `UnicodeScript.of(s.codePointAt(0))` nhìn đúng U+1F600 và trả `COMMON`.
+- `charAt(0)` is the high surrogate; `charAt(1)` is the low surrogate.
+- `UnicodeScript.of(s.charAt(0))` inspects the 16-bit surrogate value and returns `UNKNOWN`.
+- `UnicodeScript.of(s.codePointAt(0))` inspects U+1F600 properly and returns `COMMON`.
 
-Như vậy **lặp char rồi gọi UnicodeScript.of(char)** có thể tạo báo cáo giả “UNKNOWN script” cho emoji, trong khi code point hợp lệ là COMMON.
+Thus, **looping over `char` and calling `UnicodeScript.of(char)`** produces a false `"UNKNOWN script"` result for emojis, when the actual code point is `COMMON`.
 
-## 40. Chương trình 18 — CharLoopPitfallDemo.java
+## 40. Program 18 — CharLoopPitfallDemo.java
 
 ```java
 public final class CharLoopPitfallDemo {
@@ -1205,14 +1205,14 @@ public final class CharLoopPitfallDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CharLoopPitfallDemo.java
 java CharLoopPitfallDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 charLoopIterations=2
@@ -1223,24 +1223,24 @@ wholeCodePointScript=COMMON
 firstCharScript=UNKNOWN
 ```
 
-Đây là lỗi cốt lõi cần tránh trong đề bài: **UnicodeScript phải nhận full code point từ code-point iteration**, không phải arbitrary UTF-16 code unit.
+This is the core mistake to avoid in this lesson: **`UnicodeScript` must receive a full code point from code-point iteration**, never an arbitrary UTF-16 code unit.
 
-## 41. Quy trình xử lý Unicode string theo mục đích
+## 41. Processing Unicode Strings by Goal
 
-Trước khi viết code kiểm tra văn bản, trả lời lần lượt:
+Before writing text-inspection code, answer in sequence:
 
-1. Input bytes được decode bằng Charset nào? Đã xử lý lỗi decoding chưa?
-2. `String` có thể chứa unpaired surrogate không? Nếu không được phép, validate.
-3. Có cần canonical normalization hay giữ nguyên raw input?
-4. Cần phân tích **script của code points** hay **Locale metadata**?
-5. `COMMON`/`INHERITED` được xử lý theo policy nào?
-6. Có cần Script_Extensions, grapheme boundaries, BiDi hoặc confusables?
-7. Kết quả dùng để **thống kê**, **hiển thị**, **search**, hay **security enforcement**?
-8. Có cần giữ UTF-16 offsets để highlight/cắt chuỗi?
-9. Có rủi ro user-input gây excessive CPU/memory không?
-10. Bộ quy tắc Unicode/JDK version có cần đồng nhất giữa services không?
+1. Which Charset decodes the input bytes? Are decoding errors handled?
+2. Can the `String` contain unpaired surrogates? If disallowed, validate.
+3. Is canonical normalization needed, or must raw input be preserved?
+4. Do you need **code-point scripts** or **Locale metadata**?
+5. What is your policy for `COMMON`/`INHERITED`?
+6. Are `Script_Extensions`, grapheme boundaries, BiDi, or confusables needed?
+7. Is the result for **statistics**, **display**, **search**, or **security enforcement**?
+8. Must UTF-16 offsets be kept for highlighting/slicing?
+9. Is there a risk of user input causing excessive CPU/memory usage?
+10. Must Unicode rules/JDK versions match across services?
 
-### 41.1. Một pipeline phân tích gợi ý
+### 41.1. A Suggested Analysis Pipeline
 
 ```text
 Input bytes
@@ -1262,257 +1262,257 @@ Apply script-specific analysis or collect statistics
 If UI editing/visual length needed: grapheme segmentation separately
 ```
 
-**Đừng** âm thầm normalize hoặc lowercase trước khi xác định business/storage/security policy. Ví dụ mật khẩu, source code hoặc legal text có thể cần giữ nguyên bytes/characters theo chuẩn riêng.
+**Never** silently normalize or lowercase before finalizing business, storage, and security policies. Passwords, source code, or legal text may require preserving exact bytes/characters per specific standards.
 
-## 42. UTF-16 offsets, byte offsets và grapheme boundaries
+## 42. UTF-16 Offsets, Byte Offsets, and Grapheme Boundaries
 
-Đây là điểm dễ gây lỗi khi xây editor, search/highlight hoặc API:
+This is a frequent source of bugs in editors, search/highlighting, and APIs:
 
-| Đơn vị offset | Dùng ở đâu | Cảnh báo |
+| Offset unit | Where used | Warning |
 | --- | --- | --- |
-| UTF-16 unit offset | `String.charAt`, `substring`, regex match indices | Có thể nằm giữa surrogate pair |
-| Code-point offset | `offsetByCodePoints`, semantic Unicode processing | Có thể nằm giữa grapheme cluster |
-| Grapheme-cluster offset | Cursor/backspace/visible character positions | Cần Unicode segmentation |
-| Byte offset | Database/network/file byte sequences | Phụ thuộc encoding, không bằng UTF-16 offset |
+| UTF-16 unit offset | `String.charAt`, `substring`, regex match indices | Can fall mid-surrogate pair |
+| Code-point offset | `offsetByCodePoints`, semantic Unicode processing | Can fall mid-grapheme cluster |
+| Grapheme-cluster offset | Cursor/backspace/visible character positions | Requires Unicode segmentation |
+| Byte offset | Database/network/file byte sequences | Encoding-dependent; does not equal UTF-16 offset |
 
-Một hệ thống có backend Java, frontend JavaScript và service Python cần thỏa thuận **đơn vị offset** trước khi truyền vị trí giữa các hệ thống. Java String và JavaScript String chủ yếu dùng UTF-16 indexing; Python `str` thường indexing theo Unicode code points nhưng vẫn không phải grapheme clusters. Không giả định cùng số “ký tự” giữa các platform.
+A system spanning a Java backend, JavaScript frontend, and Python service must agree on **offset units** before exchanging positions. Java `String` and JavaScript `String` primarily use UTF-16 indexing; Python `str` indexes by Unicode code points, yet still not grapheme clusters. Never assume "character counts" match across platforms.
 
-### 42.1. Search/highlight ví dụ
+### 42.1. Search/Highlight Example
 
-Nếu dùng một regex `Matcher.start()` trên Java String, index thường là **UTF-16 offsets**. Để tính số code points trước một match:
+When using regex `Matcher.start()` on a Java `String`, indices are **UTF-16 offsets**. To compute the number of code points before a match:
 
 ```java
 int codePointsBeforeMatch=
     text.codePointCount(0, matcher.start());
 ```
 
-Đây là **mảnh minh họa** cần `String text` và `Matcher matcher` đang có match. Không dùng `matcher.start()` như “số ký tự Unicode” nếu văn bản có supplementary code points.
-
-## 43. Unicode data version và khả năng di động
-
-`Character.UnicodeScript` dùng dữ liệu Unicode được tích hợp theo từng JDK version. Một code point mới được Unicode bổ sung sau version mà JDK cũ biết có thể được phân loại khác khi nâng JDK.
-
-Những điều nên làm:
-- Chạy tests trên **Java runtime thực tế** dùng ở production.
-- Nếu business/security policy phụ thuộc scripts chính xác, định nghĩa version/compatibility và review khi nâng JDK.
-- Không hardcode một danh sách “mọi scripts đã tồn tại” từ một bài học cũ.
-- `UNKNOWN` trên JDK cũ không có nghĩa code point sẽ vĩnh viễn UNKNOWN.
-- `Locale` script subtags, regex Unicode properties và `Character` data có thể dùng các nguồn/phiên bản cập nhật riêng; cần kiểm tiêu chuẩn deployment.
-- Nếu cần bộ dữ liệu Unicode cập nhật độc lập với JDK, chọn thư viện chuyên dụng có phiên bản rõ.
-
-Để bảo đảm kết quả giống nhau giữa JVMs, nên **kiểm thử các code points yêu cầu**, thay vì suy code point property từ tên language.
+This is an **illustrative fragment** requiring `String text` and a matched `Matcher matcher`. Never treat `matcher.start()` as "number of Unicode characters" when text contains supplementary code points.
+
+## 43. Unicode Data Versions and Portability
+
+`Character.UnicodeScript` uses the Unicode data bundled with each JDK version. A newly added Unicode code point beyond what an older JDK knew can be classified differently upon upgrading the JDK.
+
+Recommended practices:
+- Run tests on the **actual Java runtime** used in production.
+- When business/security policies depend on exact scripts, specify version/compatibility and review on JDK upgrades.
+- Never hardcode a list of "all existing scripts" from an old tutorial.
+- `UNKNOWN` on an older JDK does not mean a code point stays `UNKNOWN` forever.
+- `Locale` script subtags, regex Unicode properties, and `Character` data may come from distinct datasets/versions; verify deployment standards.
+- If you need Unicode datasets updated independently of the JDK, choose a dedicated versioned library.
+
+To ensure consistent behavior across JVMs, **test the required code points directly** rather than inferring code-point properties from language names.
 
-## 44. Performance và quản lý tài nguyên
+## 44. Performance and Resource Management
 
-`String.codePoints()` thuận tiện và thường đủ cho phân tích script. Với cực nhiều văn bản, hiệu năng phụ thuộc:
-- Số code points.
-- Memory allocations của `Stream`/boxing/lambda capture.
-- Normalization và regex complexity.
-- Input length và nguồn dữ liệu không tin cậy.
-- Việc có cần giữ offsets hay không.
-- Unicode property lookups và caching.
+`String.codePoints()` is convenient and usually fast enough for script analysis. On very large texts, performance depends on:
+- Code-point count.
+- Memory allocations from `Stream`/boxing/lambda captures.
+- Normalization and regex complexity.
+- Input length and untrusted input sources.
+- Whether offsets must be retained.
+- Unicode property lookups and caching.
 
-Một manual loop `codePointAt(i);i+=charCount(cp)` có thể tiện và ít overhead khi cần offsets; nhưng không tự khẳng định nó nhanh hơn streams trong mọi trường hợp. Benchmark với JMH nếu performance là yêu cầu quan trọng.
+A manual `codePointAt(i);i+=charCount(cp)` loop can be handy with lower overhead when offsets are needed; still, do not claim it is faster than streams in every case. Benchmark with JMH if performance is critical.
 
-### 44.1. CodePointCount và offsets trong chuỗi dài
+### 44.1. codePointCount and Offsets in Long Strings
 
-`codePointCount(begin,end)` có thể cần quét phạm vi để đếm các surrogate pairs. Không gọi lặp đi lặp lại trong loop theo cách tạo thuật toán O(n²) nếu có thể xử lý một lần.
+`codePointCount(begin,end)` may scan the slice to count surrogate pairs. Do not call it repeatedly inside a loop in a way that creates an $O(n^2)$ algorithm when a single pass suffices.
 
-### 44.2. Bộ nhớ và giới hạn đầu vào
+### 44.2. Memory and Input Limits
 
-Nếu dữ liệu từ người dùng có thể rất dài, hãy giới hạn bytes/codepoints/graphemes theo đúng nghiệp vụ và bảo vệ memory. Không map toàn bộ text thành nhiều boxed `Character` objects khi có thể dùng `IntStream` primitive hoặc loop đơn giản.
+If user-provided data can be very long, bound bytes/code points/graphemes per business rules and protect memory. Avoid boxing an entire text into `Character` objects when primitive `IntStream` or a simple loop works.
 
-## 45. Các lỗi lập trình thường gặp
+## 45. Common Programming Mistakes
 
-1. Nghĩ `char` của Java là một Unicode scalar value hoàn chỉnh.
-2. Dùng `String.length()` làm số code points.
-3. Dùng `s.chars()` để nhận diện script của emoji.
-4. Dùng `UnicodeScript.of(s.charAt(i))` trên string có supplementary symbols.
-5. Tăng `i++` thay vì `i+=Character.charCount(cp)`.
-6. Duyệt ngược bằng từng char mà quên surrogate pair.
-7. Dùng `substring(0,n)` với n là số code points.
-8. Nghĩ `codePointAt` luôn trả một scalar value ngay cả khi input có lone surrogate.
-9. Nghĩ `Character.isValidCodePoint` từ chối surrogate values.
-10. Không validate unpaired surrogates khi encoding/storage yêu cầu well-formed text.
-11. Cast `int codePoint` sang `char` để lưu emoji.
-12. Dùng `UnicodeScript.of` để suy language duy nhất.
-13. Từ `UnicodeScript.LATIN` kết luận text tiếng Anh.
-14. Từ `UnicodeScript.HAN` kết luận text tiếng Trung.
-15. Dùng `Locale.getScript()` như automatic content script detector.
-16. Coi Locale không có script subtag là unknown Unicode Script.
-17. Dùng `UnicodeBlock` thay `UnicodeScript`.
-18. Bỏ qua hoàn toàn `COMMON`/`INHERITED` trong identifier security.
-19. Coi mọi mixed-script identifier là độc hại.
-20. Tin script detection đầy đủ để ngăn confusables/homograph.
-21. Quên Script_Extensions và Unicode TR39 khi có security requirements.
-22. Nghĩ combining mark là một grapheme riêng trong mọi trường hợp.
-23. Dùng codePointCount làm length theo grapheme cluster.
-24. Dùng regex `\X` nhưng không kiểm Unicode version/emoji behavior.
-25. Dùng `String.toLowerCase()` không truyền Locale khi xử lý locale-specific data.
-26. Giả định case conversion một code point ra một code point.
-27. Giả định text nhìn giống nhau luôn có cùng `String.equals`.
-28. Chọn NFKC/NFKD tùy tiện khi dữ liệu cần giữ nguyên bản.
-29. Dùng UnicodeScript.forName với unvalidated input mà không bắt `IllegalArgumentException`.
-30. Dùng `valueOf("Latn")` rồi mong hiểu ISO script alias.
-31. Gọi `UnicodeScript.of(-1)` hay ngoài U+10FFFF mà không kiểm lỗi.
-32. Dùng `UNKNOWN` làm dấu hiệu duy nhất của malformed input.
-33. Dùng code point integer U+D83D như một scalar value hợp lệ.
-34. Đánh đồng UTF-8 byte length với Java UTF-16 String length.
-35. Dùng regex Matcher.start làm code-point offset trực tiếp.
-36. Không quy định đơn vị offset khi frontend/backend trao đổi positions.
-37. Không test surrogate pair, combining mark, mixed scripts, lone surrogate.
-38. Giả định Unicode property data giống nhau trên mọi JDK.
-39. Ghi raw suspicious usernames vào logs mà không redaction policy.
-40. Tự triển khai script confusable/security validation bằng một EnumSet đơn giản.
-41. Coi script detection là font availability/rendering guarantee.
-42. Không giới hạn kích thước input Unicode trước một pipeline tốn kém.
-43. Không xử lý null/empty input ở application boundary.
-44. Dùng Unicode normalization để thay thế authentication và canonical identifier policy.
-45. Tự khẳng định API Java 7 có String.codePoints() dù method được thêm vào Java 8; bài này sử dụng Java 17 hiện hành.
+1. Thinking Java's `char` is a complete Unicode scalar value.
+2. Using `String.length()` as the code-point count.
+3. Using `s.chars()` to detect the script of an emoji.
+4. Calling `UnicodeScript.of(s.charAt(i))` on strings containing supplementary symbols.
+5. Incrementing `i++` instead of `i+=Character.charCount(cp)`.
+6. Iterating backward one `char` at a time and breaking surrogate pairs.
+7. Calling `substring(0,n)` when `n` is a code-point count.
+8. Assuming `codePointAt` always returns a scalar value even on lone surrogates.
+9. Assuming `Character.isValidCodePoint` rejects surrogate values.
+10. Skipping unpaired-surrogate validation when encoding/storage requires well-formed text.
+11. Casting `int codePoint` to `char` to store an emoji.
+12. Using `UnicodeScript.of` to deduce a single natural language.
+13. Concluding text is English from `UnicodeScript.LATIN`.
+14. Concluding text is Chinese from `UnicodeScript.HAN`.
+15. Treating `Locale.getScript()` as an automatic content script detector.
+16. Treating a Locale without a script subtag as `UNKNOWN` Unicode script.
+17. Using `UnicodeBlock` instead of `UnicodeScript`.
+18. Completely ignoring `COMMON`/`INHERITED` in identifier security.
+19. Treating every mixed-script identifier as malicious.
+20. Trusting script detection alone to stop all confusables/homographs.
+21. Forgetting `Script_Extensions` and Unicode TR39 when security requirements exist.
+22. Thinking a combining mark is always a standalone grapheme.
+23. Using `codePointCount` as grapheme-cluster length.
+24. Using regex `\X` without checking Unicode version/emoji behavior.
+25. Calling no-arg `String.toLowerCase()` when processing locale-specific data.
+26. Assuming case conversion maps one code point to one code point.
+27. Assuming visually identical strings satisfy `String.equals`.
+28. Picking NFKC/NFKD arbitrarily when original text must be preserved.
+29. Calling `UnicodeScript.forName` on unvalidated input without catching `IllegalArgumentException`.
+30. Calling `valueOf("Latn")` expecting ISO script alias resolution.
+31. Calling `UnicodeScript.of(-1)` or above U+10FFFF without range checking.
+32. Treating `UNKNOWN` as the sole indicator of malformed input.
+33. Treating integer code point U+D83D as a valid scalar value.
+34. Equating UTF-8 byte length with Java UTF-16 `String` length.
+35. Using regex `Matcher.start` directly as a code-point offset.
+36. Failing to specify offset units when frontend/backend exchange positions.
+37. Skipping tests for surrogate pairs, combining marks, mixed scripts, and lone surrogates.
+38. Assuming Unicode property data is identical across every JDK.
+39. Logging raw suspicious usernames without a redaction policy.
+40. Implementing script confusable/security checks with just a simple `EnumSet`.
+41. Treating script detection as a guarantee of font availability or rendering.
+42. Failing to bound Unicode input size before an expensive pipeline.
+43. Skipping null/empty input handling at application boundaries.
+44. Using Unicode normalization as a substitute for authentication and canonical identifier policies.
+45. Claiming Java 7 had `String.codePoints()` when it was added in Java 8; this lesson uses current Java 17.
 
-## 46. Bài tập tự kiểm tra kèm đáp án
+## 46. Self-Check Exercises with Answers
 
-**1.** `String.length()` đếm gì? **UTF-16 code units**.
+**1.** What does `String.length()` count? **UTF-16 code units**.
 
-**2.** `String.codePoints().count()` đếm gì? **Code points theo cách Java duyệt UTF-16, gồm lone surrogate units nếu có**.
+**2.** What does `String.codePoints().count()` count? **Code points per Java's UTF-16 iteration, including lone surrogate units if present**.
 
-**3.** Emoji U+1F600 cần bao nhiêu `char` trong UTF-16? **2**.
+**3.** How many `char`s does emoji U+1F600 require in UTF-16? **2**.
 
-**4.** Emoji U+1F600 là bao nhiêu code points? **1**.
+**4.** How many code points is emoji U+1F600? **1**.
 
-**5.** Một combining mark có thể được phân loại script gì? **INHERITED**.
+**5.** Which script classification can a combining mark have? **INHERITED**.
 
-**6.** ASCII `'A'` có script gì? **LATIN**.
+**6.** Which script does ASCII `'A'` have? **LATIN**.
 
-**7.** Cyrillic U+0416 có script gì? **CYRILLIC**.
+**7.** Which script does Cyrillic U+0416 have? **CYRILLIC**.
 
-**8.** Han U+6F22 có script gì? **HAN**.
+**8.** Which script does Han U+6F22 have? **HAN**.
 
-**9.** Emoji U+1F600 có script gì? **COMMON**.
+**9.** Which script does emoji U+1F600 have? **COMMON**.
 
-**10.** UnicodeScript.of('5') cho kết quả? **COMMON**.
+**10.** What does `UnicodeScript.of('5')` return? **COMMON**.
 
-**11.** Loop code points tăng index bằng gì? **Character.charCount(cp)**.
+**11.** By what amount should a code-point loop advance the index? **`Character.charCount(cp)`**.
 
-**12.** Duyệt ngược dùng method nào? **codePointBefore(index)**.
+**12.** Which method is used for backward iteration? **`codePointBefore(index)`**.
 
-**13.** `chars()` khác `codePoints()`? **Duyệt UTF-16 units thay vì ghép surrogate pairs**.
+**13.** How does `chars()` differ from `codePoints()`? **Iterates UTF-16 units instead of pairing surrogate pairs**.
 
-**14.** `s.codePointAt(i)` trả kiểu Java gì? **int**.
+**14.** What Java type does `s.codePointAt(i)` return? **`int`**.
 
-**15.** `String.offsetByCodePoints(0,n)` trả gì? **UTF-16 index sau n code points, nếu hợp lệ**.
+**15.** What does `String.offsetByCodePoints(0,n)` return? **The UTF-16 index after `n` code points, if valid**.
 
-**16.** `substring` nhận UTF-16 hay code-point offsets? **UTF-16**.
+**16.** Does `substring` take UTF-16 or code-point offsets? **UTF-16**.
 
-**17.** U+D83D đứng một mình có phải Unicode scalar value không? **Không**.
+**17.** Is a lone U+D83D a Unicode scalar value? **No**.
 
-**18.** `Character.isValidCodePoint(0xD83D)` trả? **true, chỉ kiểm numerical range**.
+**18.** What does `Character.isValidCodePoint(0xD83D)` return? **`true`; it checks only numerical range**.
 
-**19.** `String.codePoints()` có ném lỗi vì lone surrogate không? **Không, có thể emit surrogate code unit as int**.
+**19.** Does `String.codePoints()` throw on a lone surrogate? **No, it can emit the surrogate code unit as an `int`**.
 
-**20.** Cách đơn giản kiểm lone surrogate qua stream? **Reject values trong U+D800..U+DFFF**.
+**20.** What is a simple way to check for lone surrogates via a stream? **Reject values in U+D800..U+DFFF**.
 
-**21.** `UnicodeScript.forName("Latn")` trả? **LATIN**.
+**21.** What does `UnicodeScript.forName("Latn")` return? **LATIN**.
 
-**22.** `UnicodeScript.forName("Hani")` trả? **HAN**.
+**22.** What does `UnicodeScript.forName("Hani")` return? **HAN**.
 
-**23.** Alias không hợp lệ gây exception nào? **IllegalArgumentException**.
+**23.** Which exception is thrown for an invalid alias? **`IllegalArgumentException`**.
 
-**24.** Locale `"en-Latn-US"` có `getScript`? **Latn**.
+**24.** What does `getScript` return for Locale `"en-Latn-US"`? **`Latn`**.
 
-**25.** Locale không có explicit script subtag có script property Unknown không? **Không; nó chỉ thiếu metadata**.
+**25.** Does a Locale without an explicit script subtag have script property `Unknown`? **No; it simply lacks metadata**.
 
-**26.** `UnicodeScript.of` có xác định ngôn ngữ tự nhiên không? **Không**.
+**26.** Does `UnicodeScript.of` identify natural language? **No**.
 
-**27.** `UnicodeBlock` và `UnicodeScript` có giống nhau? **Không**.
+**27.** Are `UnicodeBlock` and `UnicodeScript` the same? **No**.
 
-**28.** `e\u0301` có bao nhiêu code points? **2**.
+**28.** How many code points are in `e\u0301`? **2**.
 
-**29.** `\u00E9` có bao nhiêu code points? **1**.
+**29.** How many code points are in `\u00E9`? **1**.
 
-**30.** NFC của `e\u0301` có thể trùng `\u00E9` không? **Có, theo ví dụ kiểm thử**.
+**30.** Can NFC of `e\u0301` match `\u00E9`? **Yes, as shown in the test example**.
 
-**31.** Một grapheme cluster có thể gồm nhiều code points không? **Có**.
+**31.** Can a grapheme cluster contain multiple code points? **Yes**.
 
-**32.** Java regex `\X` dùng làm gì? **Match một extended grapheme cluster**.
+**32.** What is Java regex `\X` used for? **Matching an extended grapheme cluster**.
 
-**33.** Mixed-script detector có bắt được mọi spoofing không? **Không**.
+**33.** Does a mixed-script detector catch every spoofing attempt? **No**.
 
-**34.** Nhận diện script không cần Script_Extensions cho mọi use case? **Đúng với thống kê đơn giản; không đủ cho các chính sách phức tạp**.
+**34.** Does script detection always require `Script_Extensions` for every use case? **No for simple statistics; insufficient for complex policies**.
 
-**35.** `toLowerCase(Locale.ROOT)` luôn giữ nguyên số code points? **Không**.
+**35.** Does `toLowerCase(Locale.ROOT)` always keep the same code-point count? **No**.
 
-**36.** Script `INHERITED` thường xuất hiện ở đâu? **Combining marks và một số ký tự dùng theo context**.
+**36.** Where does script `INHERITED` typically appear? **Combining marks and certain context-dependent characters**.
 
-**37.** `UNKNOWN` có nghĩa code point ngoài miền không? **Không; value nằm trong miền nhưng chưa gán script**.
+**37.** Does `UNKNOWN` mean an out-of-range code point? **No; the value is in range, yet unassigned a script**.
 
-**38.** `UnicodeScript.of(0x110000)`? **Ném IllegalArgumentException**.
+**38.** What does `UnicodeScript.of(0x110000)` do? **Throws `IllegalArgumentException`**.
 
-**39.** `StringBuilder.appendCodePoint(0x1F600)` thêm bao nhiêu UTF-16 units? **2**.
+**39.** How many UTF-16 units does `StringBuilder.appendCodePoint(0x1F600)` append? **2**.
 
-**40.** `(char)0x1F600` có tạo một emoji đúng không? **Không, làm mất thông tin**.
+**40.** Does `(char)0x1F600` produce a valid emoji? **No, it loses information**.
 
-**41.** `\p{sc=Latin}` trong Java String literal viết sao? **"\\p{sc=Latin}"**.
+**41.** How is `\p{sc=Latin}` written inside a Java `String` literal? **`"\\p{sc=Latin}"`**.
 
-**42.** `Matcher.start()` với Java String dùng offset nào? **UTF-16**.
+**42.** Which offset unit does `Matcher.start()` use on a Java `String`? **UTF-16**.
 
-**43.** Có thể dùng script để quyết định font render luôn thành công? **Không**.
+**43.** Can script alone guarantee successful font rendering? **No**.
 
-**44.** Có thể suy Python/Java/JavaScript indexing luôn cùng đơn vị không? **Không**.
+**44.** Can you assume Python, Java, and JavaScript always index strings by the same unit? **No**.
 
-**45.** Để hỗ trợ JDK nâng Unicode version cần gì? **Kiểm thử scripts/code points và policy compatibility**.
+**45.** What is needed to support JDK Unicode version upgrades? **Testing scripts/code points and compatibility policies**.
 
-**46.** Khi xử lý văn bản Việt Nam có dấu nên chú ý gì? **Combining mark, normalization, code points và grapheme boundaries**.
+**46.** What must be watched when processing accented Vietnamese text? **Combining marks, normalization, code points, and grapheme boundaries**.
 
-**47.** Khi làm UI giới hạn “20 ký tự” cần định nghĩa gì? **Đơn vị là UTF-16, code points, graphemes hay bytes**.
+**47.** When building a UI "20-character limit," what must be defined? **Whether the unit is UTF-16, code points, graphemes, or bytes**.
 
-**48.** Code-point iteration có tự làm sanitizer bảo mật không? **Không**.
+**48.** Does code-point iteration act as a security sanitizer on its own? **No**.
 
-## 47. Checklist cho code review Java 17+
+## 47. Java 17+ Code Review Checklist
 
-- [ ] Input đã được decode bằng Charset đúng và có lỗi decoding policy.
-- [ ] Đã phân biệt `char` vs Unicode code point.
-- [ ] Dùng `String.codePoints()` hoặc `codePointAt` với `charCount` đúng.
-- [ ] Không tự cắt surrogate pair qua substring với index code-point.
-- [ ] Nếu cần UTF-16 offset, dùng `offsetByCodePoints`.
-- [ ] Nếu cần duyệt ngược, dùng `codePointBefore`.
-- [ ] Bảo đảm các supplementary characters được test.
-- [ ] Nếu yêu cầu well-formed Unicode, từ chối lone surrogates.
-- [ ] Không chỉ dùng `isValidCodePoint` để validate scalar.
-- [ ] Không cast int code point thành char để tạo text.
-- [ ] Dùng `UnicodeScript.of(cp)` trên **full code point**.
-- [ ] Có cách xử lý `COMMON`, `INHERITED` và `UNKNOWN` đúng với use case.
-- [ ] Không đánh đồng Unicode script với Locale script/language.
-- [ ] Không dùng UnicodeBlock làm script detector.
-- [ ] Không coi mixed-script heuristic là chống spoofing đầy đủ.
-- [ ] Nếu security identifier, áp dụng policy TR39/IDNA đúng theo domain.
-- [ ] Nhớ Script_Extensions khi language/script policy đòi chính xác hơn.
-- [ ] Có normalization policy nhất quán nếu so khớp text tương đương.
-- [ ] Case mapping dùng Locale phù hợp và kiểm expansion.
-- [ ] Nếu UI needs user-perceived characters, dùng grapheme segmentation.
-- [ ] Có tests cho combining marks và ZWJ/emoji nếu ứng dụng có UI.
-- [ ] Không mặc định regex \X luôn đồng nhất Unicode version mọi JDK.
-- [ ] Không nhầm UTF-16 offsets với bytes/code-points/graphemes.
-- [ ] Có tests với invalid UnicodeScript aliases và code point out-of-range.
-- [ ] Đã cân nhắc JDK Unicode data version khi nâng runtime.
-- [ ] Không in dữ liệu người dùng nhạy cảm vào diagnostics.
-- [ ] Đã benchmark trước khi tối ưu stream/loop.
-- [ ] Code examples dùng Java SE 17+ API hiện hành, không private internals.
+- [ ] Input is decoded using an explicit Charset with a decoding-error policy.
+- [ ] `char` is clearly distinguished from Unicode code point.
+- [ ] `String.codePoints()` or `codePointAt` with proper `charCount` is used.
+- [ ] Surrogate pairs are never sliced by passing code-point indices to `substring`.
+- [ ] When UTF-16 offsets are needed, `offsetByCodePoints` is used.
+- [ ] When iterating backward, `codePointBefore` is used.
+- [ ] Supplementary characters are covered by tests.
+- [ ] When well-formed Unicode is required, lone surrogates are rejected.
+- [ ] `isValidCodePoint` alone is not treated as scalar validation.
+- [ ] `int` code points are never cast to `char` to construct text.
+- [ ] `UnicodeScript.of(cp)` is called on **full code points**.
+- [ ] `COMMON`, `INHERITED`, and `UNKNOWN` are handled appropriately for the use case.
+- [ ] Unicode scripts are never equated with Locale scripts or languages.
+- [ ] `UnicodeBlock` is not used as a script detector.
+- [ ] Mixed-script heuristics are not treated as complete anti-spoofing.
+- [ ] For security identifiers, proper TR39/IDNA policies apply per domain.
+- [ ] `Script_Extensions` is considered when language/script policies need higher precision.
+- [ ] A consistent normalization policy exists when matching equivalent text.
+- [ ] Case mapping uses the appropriate Locale and accounts for length expansion.
+- [ ] When the UI requires user-perceived characters, grapheme segmentation is used.
+- [ ] Tests cover combining marks and ZWJ/emoji if the app has a UI.
+- [ ] Regex `\X` is not assumed identical across every JDK Unicode version.
+- [ ] UTF-16 offsets are not confused with bytes/code points/graphemes.
+- [ ] Tests cover invalid `UnicodeScript` aliases and out-of-range code points.
+- [ ] JDK Unicode data versions are considered on runtime upgrades.
+- [ ] Sensitive user data is never printed into diagnostics.
+- [ ] Performance is benchmarked before optimizing stream vs. loop.
+- [ ] Code examples use current Java SE 17+ APIs, never private internals.
 
-## 48. Tài liệu Java SE 17 và tiêu chuẩn liên quan
+## 48. Java SE 17 Documentation and Related Standards
 
 - [`Character` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Character.html): `codePointAt`, `codePointBefore`, `charCount`, `toChars`, `isValidCodePoint`, `isSupplementaryCodePoint`, Unicode categories.
 - [`Character.UnicodeScript` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Character.UnicodeScript.html): `of(int)`, `forName(String)`, `COMMON`, `INHERITED`, `UNKNOWN`.
-- [`Character.UnicodeBlock` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Character.UnicodeBlock.html): Unicode blocks khác script.
+- [`Character.UnicodeBlock` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Character.UnicodeBlock.html): Unicode blocks vs. scripts.
 - [`String` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `length`, `charAt`, `codePointAt`, `codePointBefore`, `codePointCount`, `offsetByCodePoints`, `chars`, `codePoints`.
 - [`StringBuilder` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/StringBuilder.html): `appendCodePoint`, code-point methods.
 - [`Locale` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): `forLanguageTag`, `getScript`, locale-sensitive text.
 - [`Normalizer` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): NFC/NFD/NFKC/NFKD.
 - [`Pattern` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/Pattern.html): `\p{sc=...}`, `\p{Is...}`, `\X`.
-- [`IntStream` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/IntStream.html): primitive stream từ `String.codePoints`.
+- [`IntStream` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/IntStream.html): primitive stream from `String.codePoints`.
 - [Unicode Standard Annex #29](https://unicode.org/reports/tr29/): grapheme/word/sentence boundaries.
-- [Unicode Technical Standard #39](https://unicode.org/reports/tr39/): identifier security, confusables và mixed scripts.
+- [Unicode Technical Standard #39](https://unicode.org/reports/tr39/): identifier security, confusables, and mixed scripts.
 - [Unicode Standard Annex #15](https://unicode.org/reports/tr15/): Unicode normalization.
-- [Unicode Script Property](https://www.unicode.org/reports/tr24/): Script và Script_Extensions.
+- [Unicode Script Property](https://www.unicode.org/reports/tr24/): Script and Script_Extensions.
 
-**Tổng kết:** `Character.UnicodeScript.of(cp)` xác định **script property của một code point**, không phải ngôn ngữ hay font. Trong Java, duyệt text theo **Unicode code points** bằng `String.codePoints()` hoặc `codePointAt + Character.charCount`; không lặp `char` rồi giả định một `char` là một ký tự hoàn chỉnh. Hãy chú ý `COMMON`/`INHERITED`/`UNKNOWN`, surrogate đứng lẻ, normalization và sự khác biệt giữa script, Locale và grapheme cluster. Các API này hiện vẫn dùng tốt trên Java 17+, nhưng không tự cung cấp language detection, text rendering hay chống Unicode spoofing hoàn chỉnh.
+**Summary:** `Character.UnicodeScript.of(cp)` identifies the **script property of a code point**, not a natural language or font. In Java, iterate text by **Unicode code points** using `String.codePoints()` or `codePointAt + Character.charCount`; never loop over `char` assuming each `char` is a complete character. Pay attention to `COMMON`/`INHERITED`/`UNKNOWN`, unpaired surrogates, normalization, and the distinctions among script, `Locale`, and grapheme clusters. These APIs remain well supported on Java 17+, yet do not on their own provide language detection, text rendering, or complete Unicode spoofing protection.

@@ -1,21 +1,21 @@
-# Phân biệt JMOD với modular JAR
+# Distinguishing JMOD from Modular JAR
 
-Trong Java Platform Module System (JPMS), **modular JAR** và **JMOD** đều có thể đóng gói một module Java, nhưng phục vụ những giai đoạn khác nhau của quá trình build và triển khai. Modular JAR là dạng archive tiêu chuẩn để phân phối và chạy module. JMOD là định dạng đóng gói chuyên dụng của JDK, đặc biệt hữu ích khi tạo runtime image bằng công cụ **jlink**.
+In the Java Platform Module System (JPMS), both **modular JAR** and **JMOD** can package a Java module, but they serve different stages of the build and deployment process. A modular JAR is the standard archive format for distributing and running modules. JMOD is a specialized JDK packaging format that is especially useful when creating a runtime image with the **jlink** tool.
 
-Điểm cần nhớ: **dùng modular JAR khi ứng dụng cần nạp module lúc chạy; dùng JMOD khi cần đóng gói module cùng các thành phần bổ sung để công cụ JDK, đặc biệt là jlink, tạo runtime image.** JMOD không phải một modular JAR chỉ đổi phần mở rộng.
+Key takeaway: **use a modular JAR when an application needs to load modules at runtime; use JMOD when you need to package a module together with additional components for JDK tools, especially jlink, to create a runtime image.** A JMOD is not a modular JAR with a renamed file extension.
 
-## 1. Modular JAR là gì?
+## 1. What is a Modular JAR?
 
-Modular JAR là một tệp JAR tiêu chuẩn có chứa **module-info.class** ở thư mục gốc của archive. File này được biên dịch từ **module-info.java** và mô tả module: tên module, các module phụ thuộc, package được export, package được open, service được sử dụng hoặc cung cấp.
+A modular JAR is a standard JAR file that contains **module-info.class** at the root of the archive. This file is compiled from **module-info.java** and describes the module: module name, required modules, exported packages, opened packages, and services used or provided.
 
-Một modular JAR thường chứa:
+A modular JAR typically contains:
 
 - **module-info.class**.
-- Các class đã biên dịch.
-- Resource mà module cần khi chạy.
-- Metadata tiêu chuẩn của JAR, chẳng hạn manifest nếu dự án sử dụng.
+- Compiled classes.
+- Resources needed by the module at runtime.
+- Standard JAR metadata, such as a manifest if the project uses one.
 
-Ví dụ cấu trúc sau khi biên dịch:
+Example structure after compilation:
 
 ~~~text
 out/
@@ -26,70 +26,70 @@ out/
             └── Main.class
 ~~~
 
-Khi đóng gói toàn bộ nội dung của thư mục **out** thành JAR, **module-info.class** nằm ở gốc archive. Java có thể nhận diện JAR đó là một explicit module khi JAR nằm trên module path.
+When packaging the entire contents of the **out** directory into a JAR, **module-info.class** resides at the root of the archive. Java can recognize that JAR as an explicit module when the JAR is placed on the module path.
 
-Modular JAR được dùng trực tiếp trong các bước phổ biến:
+Modular JARs are used directly in common steps:
 
-- Biên dịch module phụ thuộc bằng **javac --module-path**.
-- Chạy ứng dụng theo module system bằng **java --module-path**.
-- Phân phối thư viện hoặc ứng dụng Java dưới dạng JAR.
-- Kiểm tra descriptor bằng **jar --describe-module**.
+- Compiling dependent modules with **javac --module-path**.
+- Running the application using the module system with **java --module-path**.
+- Distributing Java libraries or applications as JARs.
+- Inspecting the descriptor with **jar --describe-module**.
 
-Ví dụ chạy module từ thư mục **mods**:
+Example of running a module from the **mods** directory:
 
 ~~~bash
 java --module-path mods --module com.example.greeter/com.example.greeter.Main
 ~~~
 
-Ở đây **com.example.greeter** là tên module; phần sau dấu gạch chéo là lớp có phương thức **main**. Module được tìm thấy từ các artifact trên module path.
+Here **com.example.greeter** is the module name; the part after the slash is the class containing the **main** method. The module is located from the artifacts on the module path.
 
-**Lưu ý về JAR không có descriptor:** một JAR không chứa **module-info.class** vẫn có thể được đặt trên module path và được xử lý như automatic module theo quy tắc đặt tên của JPMS. Tuy nhiên, đó không phải explicit modular JAR. Nếu đặt một JAR lên classpath, **module-info.class** không được dùng để tạo module; các lớp của JAR thuộc unnamed module.
+**Note on JARs without a descriptor:** a JAR that does not contain **module-info.class** can still be placed on the module path and treated as an automatic module according to JPMS naming rules. However, it is not an explicit modular JAR. If a JAR is placed on the classpath, **module-info.class** is not used to create a module; the JAR's classes belong to the unnamed module.
 
-## 2. JMOD là gì?
+## 2. What is JMOD?
 
-JMOD là định dạng archive chuyên dụng do công cụ **jmod** của JDK quản lý. Một JMOD cũng đóng gói nội dung của module, nhưng ngoài class và resource, nó có thể chứa những thành phần mà JAR thông thường không có cấu trúc chuyên biệt để quản lý, ví dụ:
+JMOD is a specialized archive format managed by the JDK's **jmod** tool. A JMOD also packages a module's contents, but in addition to classes and resources, it can contain components that standard JARs lack a dedicated structure to manage, for example:
 
 - Native libraries.
-- Native command hoặc executable đi kèm module.
-- File cấu hình.
+- Native commands or executables accompanying the module.
+- Configuration files.
 - Header files.
 - Legal notices.
 - Man pages.
 
-JMOD có các section riêng cho những nhóm nội dung này. Section **classes** chứa class và resource của module; các section khác chỉ xuất hiện khi gói JMOD có các thành phần tương ứng. Vì vậy, JMOD phù hợp với cách đóng gói các module của JDK và các module cần thêm thành phần phục vụ việc tạo runtime image.
+JMOD has separate sections for these content groups. The **classes** section holds the module's classes and resources; other sections only appear when the JMOD package includes the corresponding components. Therefore, JMOD fits how JDK modules and modules requiring extra components for creating runtime images are packaged.
 
-Công cụ **jmod** hỗ trợ các thao tác chính:
+The **jmod** tool supports the main operations:
 
-- **jmod create**: tạo JMOD từ nội dung module.
-- **jmod describe**: xem descriptor và thông tin module.
-- **jmod list**: liệt kê nội dung archive.
-- **jmod extract**: giải nén nội dung JMOD.
-- **jmod hash**: ghi hash phụ thuộc module khi quy trình đóng gói cần dùng.
+- **jmod create**: creates a JMOD from module contents.
+- **jmod describe**: displays the descriptor and module information.
+- **jmod list**: lists the archive contents.
+- **jmod extract**: extracts JMOD contents.
+- **jmod hash**: records module dependency hashes when required by the packaging workflow.
 
-Các JDK hiện đại tiếp tục cung cấp thư mục **jmods** bên trong JDK distribution. Những JMOD này là đầu vào quan trọng khi **jlink** lắp ghép một runtime image tùy chỉnh.
+Modern JDKs continue to provide a **jmods** directory inside the JDK distribution. These JMODs are an essential input when **jlink** assembles a custom runtime image.
 
-JMOD chủ yếu phục vụ đóng gói và liên kết module trong toolchain. Java launcher không nạp tệp **.jmod** trực tiếp như một module runtime. Khi ứng dụng cần module để chạy, hãy cung cấp modular JAR hoặc runtime image đã được tạo bằng **jlink**.
+JMOD primarily serves module packaging and linking within the toolchain. The Java launcher does not load **.jmod** files directly as runtime modules. When an application needs modules to run, provide a modular JAR or a runtime image created with **jlink**.
 
-## 3. So sánh trực tiếp
+## 3. Direct Comparison
 
-| Tiêu chí | Modular JAR | JMOD |
+| Criterion | Modular JAR | JMOD |
 |---|---|---|
-| Phần mở rộng | **.jar** | **.jmod** |
-| Định dạng | JAR tiêu chuẩn | Định dạng đóng gói riêng do **jmod** quản lý |
-| Mô tả module | **module-info.class** ở gốc JAR | Descriptor nằm trong nội dung module của JMOD |
-| Nội dung chính | Class, resource và metadata JAR | Class, resource và các section bổ sung như native libraries, commands, config, headers, legal notices, man pages |
-| Mục đích điển hình | Phân phối thư viện/ứng dụng và nạp module khi chạy | Đóng gói module cho toolchain, đặc biệt là tạo runtime image |
-| Công cụ thường dùng | **jar**, **javac**, **java** | **jmod**, **jlink** |
-| Nạp trực tiếp bằng Java launcher | Có thể nạp từ runtime module path | Không nạp trực tiếp từ file JMOD |
-| Phù hợp với | Module Java thông thường cần phân phối hoặc chạy | Module cần mang thêm thành phần hệ thống hoặc được đóng gói để link |
+| File extension | **.jar** | **.jmod** |
+| Format | Standard JAR | Dedicated packaging format managed by **jmod** |
+| Module descriptor | **module-info.class** at the JAR root | Descriptor inside the JMOD's module contents |
+| Primary contents | Classes, resources, and JAR metadata | Classes, resources, and additional sections such as native libraries, commands, config, headers, legal notices, and man pages |
+| Typical purpose | Distributing libraries/applications and loading modules at runtime | Packaging modules for the toolchain, especially for creating runtime images |
+| Common tools | **jar**, **javac**, **java** | **jmod**, **jlink** |
+| Direct loading by Java launcher | Can be loaded from the runtime module path | Cannot be loaded directly from a JMOD file |
+| Suitable for | Standard Java modules that need to be distributed or run | Modules that need to carry additional system components or are packaged for linking |
 
-Cả hai đều có thể đại diện cho một module trong hệ sinh thái JPMS, nhưng không thể thay thế cho nhau ở mọi bước. Khác biệt quan trọng nhất là mục đích sử dụng và khả năng đóng gói thành phần bổ sung của JMOD.
+Both can represent a module in the JPMS ecosystem, but they are not interchangeable at every step. The most important difference lies in their intended purpose and JMOD's ability to package additional components.
 
-## 4. Hai luồng sử dụng khác nhau
+## 4. Two Different Usage Flows
 
-### 4.1. Modular JAR: phân phối và chạy module
+### 4.1. Modular JAR: Distributing and Running a Module
 
-Luồng phổ biến của một thư viện hoặc ứng dụng Java:
+Common flow for a Java library or application:
 
 ~~~text
 module-info.java + source code
@@ -104,14 +104,14 @@ modular JAR (.jar)
           |
           | java --module-path
           v
-Java application chạy theo JPMS
+Java application running on JPMS
 ~~~
 
-Modular JAR là lựa chọn phù hợp khi cần gửi một module cho ứng dụng khác, lưu trong kho artifact hoặc đưa trực tiếp lên module path để chạy.
+A modular JAR is the right choice when you need to deliver a module to another application, store it in an artifact repository, or place it directly on the module path to run.
 
-### 4.2. JMOD: đóng gói và tạo runtime image
+### 4.2. JMOD: Packaging and Creating a Runtime Image
 
-Luồng tạo runtime image tùy chỉnh:
+Flow for creating a custom runtime image:
 
 ~~~text
 module-info.java + source code
@@ -128,18 +128,18 @@ JMOD (.jmod)
           v
 Custom runtime image
           |
-          | java nằm trong image
+          | java inside the image
           v
-Ứng dụng chạy trên runtime image đó
+Application running on that runtime image
 ~~~
 
-**jlink** phân tích module và các phụ thuộc cần thiết, sau đó tạo một runtime image chứa những module được chọn cùng runtime cần thiết. JMOD là một đầu vào phù hợp cho bước link này, đặc biệt khi module có native libraries hoặc các section bổ sung.
+**jlink** analyzes the modules and required dependencies, then creates a runtime image containing the selected modules along with the necessary runtime. JMOD is a suitable input for this linking step, especially when the module has native libraries or additional sections.
 
-**jlink** cũng làm việc với module được cung cấp dưới dạng modular JAR hoặc exploded module khi phù hợp. Vì vậy, không phải mọi module đều bắt buộc chuyển thành JMOD. Chọn JMOD khi cần khả năng đóng gói bổ sung của định dạng này hoặc khi quy trình build/runtime image yêu cầu nó.
+**jlink** also works with modules provided as modular JARs or exploded modules when appropriate. Thus, not every module has to be converted into a JMOD. Choose JMOD when you need the additional packaging capabilities of this format or when the build/runtime image workflow requires it.
 
-## 5. Ví dụ: tạo modular JAR và JMOD từ cùng một module
+## 5. Example: Creating a Modular JAR and a JMOD from the Same Module
 
-Ví dụ dùng cú pháp JDK hiện đại (Java 17+). Giả sử source có cấu trúc:
+This example uses modern JDK syntax (Java 17+). Suppose the source has the following structure:
 
 ~~~text
 src/
@@ -150,14 +150,14 @@ src/
             └── Main.java
 ~~~
 
-Nội dung **src/module-info.java**:
+Contents of **src/module-info.java**:
 
 ~~~java
 module com.example.greeter {
 }
 ~~~
 
-Nội dung **src/com/example/greeter/Main.java**:
+Contents of **src/com/example/greeter/Main.java**:
 
 ~~~java
 package com.example.greeter;
@@ -169,105 +169,105 @@ public class Main {
 }
 ~~~
 
-### Bước 1: biên dịch module
+### Step 1: Compile the Module
 
-Tạo các thư mục **out**, **mods** và **jmods** trước khi chạy lệnh:
+Create the **out**, **mods**, and **jmods** directories before running the command:
 
 ~~~bash
 javac -d out src/module-info.java src/com/example/greeter/Main.java
 ~~~
 
-Sau khi biên dịch, thư mục **out** có **module-info.class** và class của **Main**.
+After compilation, the **out** directory contains **module-info.class** and the **Main** class.
 
-### Bước 2: tạo và chạy modular JAR
+### Step 2: Create and Run the Modular JAR
 
 ~~~bash
 jar --create --file mods/com.example.greeter.jar -C out .
 java --module-path mods --module com.example.greeter/com.example.greeter.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello from modular JAR!
 ~~~
 
-Có thể kiểm tra module descriptor:
+You can inspect the module descriptor:
 
 ~~~bash
 jar --describe-module --file mods/com.example.greeter.jar
 ~~~
 
-### Bước 3: tạo và kiểm tra JMOD
+### Step 3: Create and Inspect the JMOD
 
-Dùng chính nội dung đã biên dịch để tạo JMOD:
+Use the same compiled contents to create the JMOD:
 
 ~~~bash
 jmod create --class-path out jmods/com.example.greeter.jmod
 ~~~
 
-Xem descriptor và danh sách nội dung:
+View the descriptor and list of contents:
 
 ~~~bash
 jmod describe jmods/com.example.greeter.jmod
 jmod list jmods/com.example.greeter.jmod
 ~~~
 
-Các lệnh này cho thấy module được đóng gói trong JMOD và những entry có trong archive. JMOD vẫn chứa nội dung class/resource của module; định dạng này còn cho phép bổ sung các section khác khi quy trình đóng gói cần chúng.
+These commands show the module packaged in the JMOD and the entries present in the archive. The JMOD still contains the module's class/resource contents; this format also allows adding other sections when the packaging workflow requires them.
 
-### Bước 4: dùng JMOD để tạo runtime image
+### Step 4: Use the JMOD to Create a Runtime Image
 
-Module hệ thống của JDK nằm trong **$JAVA_HOME/jmods**. Thêm thư mục **jmods** chứa JMOD vừa tạo vào module path của **jlink**.
+JDK system modules are located in **$JAVA_HOME/jmods**. Add the **jmods** directory containing the newly created JMOD to **jlink**'s module path.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 jlink --module-path "$JAVA_HOME/jmods:jmods" --add-modules com.example.greeter --output runtime
 runtime/bin/java --module com.example.greeter/com.example.greeter.Main
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;jmods" --add-modules com.example.greeter --output runtime
 .\runtime\bin\java.exe --module com.example.greeter/com.example.greeter.Main
 ~~~
 
-Kết quả chạy ứng dụng từ runtime image:
+Output when running the application from the runtime image:
 
 ~~~text
 Hello from modular JAR!
 ~~~
 
-Trong ví dụ, JMOD là đầu vào cho **jlink**. Chương trình được chạy bằng Java launcher nằm trong runtime image đã tạo; launcher không chạy trực tiếp file **com.example.greeter.jmod**.
+In the example, the JMOD is an input to **jlink**. The program is run using the Java launcher inside the created runtime image; the launcher does not run the **com.example.greeter.jmod** file directly.
 
-## 6. Chọn định dạng nào?
+## 6. Which Format to Choose?
 
-Chọn **modular JAR** khi:
+Choose **modular JAR** when:
 
-- Bạn phát triển thư viện hoặc ứng dụng Java thông thường.
-- Artifact cần được phân phối qua kho Maven/Gradle hoặc chuyển cho ứng dụng khác.
-- Module cần được biên dịch và nạp lúc chạy qua module path.
-- Nội dung chủ yếu là class và resource Java.
+- You are developing a standard Java library or application.
+- The artifact needs to be distributed via a Maven/Gradle repository or handed off to another application.
+- The module needs to be compiled and loaded at runtime via the module path.
+- The contents are primarily Java classes and resources.
 
-Chọn **JMOD** khi:
+Choose **JMOD** when:
 
-- Bạn cần đóng gói module cùng native libraries, commands, configuration, header files hoặc các section bổ sung.
-- Bạn đang xây dựng một runtime image tùy chỉnh bằng **jlink**.
-- Quy trình đóng gói module của JDK hoặc toolchain yêu cầu JMOD.
+- You need to package a module along with native libraries, commands, configuration, header files, or additional sections.
+- You are building a custom runtime image with **jlink**.
+- The JDK or toolchain module packaging workflow requires JMOD.
 
-Nếu chỉ có class và resource Java, modular JAR thường là artifact phân phối đơn giản và phù hợp hơn. Không cần tạo JMOD cho mọi thư viện hoặc ứng dụng. Nếu JMOD chứa native code, các thành phần đó phải phù hợp với nền tảng đích của runtime image.
+If you only have Java classes and resources, a modular JAR is usually the simpler and more appropriate distribution artifact. There is no need to create a JMOD for every library or application. If a JMOD contains native code, those components must match the target platform of the runtime image.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-1. **Đổi tên file JAR thành .jmod không tạo ra JMOD.** JMOD có định dạng riêng và phải được tạo bằng **jmod**.
-2. **Không đưa JMOD vào runtime module path của ứng dụng.** Java launcher không nạp trực tiếp file JMOD; hãy dùng modular JAR hoặc chạy ứng dụng từ runtime image do **jlink** tạo.
-3. **Không phải JAR nào trên module path cũng là explicit modular JAR.** JAR không có **module-info.class** có thể được xử lý như automatic module; cần phân biệt với module có descriptor tường minh.
-4. **Không nhầm jmod với jlink.** **jmod** quản lý định dạng JMOD; **jlink** ghép các module và phụ thuộc để tạo runtime image.
-5. **Không giả định JMOD luôn cần thiết.** Modular JAR đáp ứng tốt phần lớn nhu cầu phân phối module Java thông thường.
+1. **Renaming a JAR file to .jmod does not create a JMOD.** JMOD has its own format and must be created with **jmod**.
+2. **Do not place a JMOD on the application's runtime module path.** The Java launcher does not load JMOD files directly; use a modular JAR or run the application from a runtime image created by **jlink**.
+3. **Not every JAR on the module path is an explicit modular JAR.** A JAR without **module-info.class** can be treated as an automatic module; distinguish it from a module with an explicit descriptor.
+4. **Do not confuse jmod with jlink.** **jmod** manages the JMOD format; **jlink** combines modules and dependencies to create a runtime image.
+5. **Do not assume JMOD is always necessary.** Modular JARs satisfy most standard Java module distribution needs.
 
-## 8. Kết luận
+## 8. Conclusion
 
-Modular JAR là dạng JAR tiêu chuẩn có module descriptor, phù hợp để phân phối và nạp module khi ứng dụng chạy. JMOD là định dạng đóng gói chuyên dụng của JDK, có thể mang thêm native code và các thành phần hệ thống, chủ yếu phục vụ toolchain và bước tạo runtime image bằng **jlink**.
+A modular JAR is a standard JAR containing a module descriptor, suited for distributing and loading modules when an application runs. JMOD is a specialized JDK packaging format that can carry native code and system components, primarily serving the toolchain and the runtime image creation step with **jlink**.
 
-Hãy quyết định theo nơi artifact được sử dụng: **module cần được ứng dụng nạp lúc chạy → modular JAR; module cần được đóng gói để link thành runtime image → cân nhắc JMOD.**
+Decide based on where the artifact is used: **module needs to be loaded by an application at runtime → modular JAR; module needs to be packaged for linking into a runtime image → consider JMOD.**

@@ -1,18 +1,18 @@
-# Ảnh hưởng của guard khi kiểm tra dominance và type coverage
+# Impact of guards when checking dominance and type coverage
 
-Trong Java 21, pattern matching for `switch` cho phép thêm guard bằng từ khóa `when` để chỉ chọn một nhánh khi pattern khớp và điều kiện bổ sung đúng. Guard ảnh hưởng đến hai kiểm tra tĩnh quan trọng của compiler: **dominance** (một nhãn có che khuất nhãn phía sau hay không) và **type coverage** (các nhãn đã bao phủ hết kiểu đầu vào hay chưa).
+In Java 21, pattern matching for `switch` allows adding a guard with the `when` keyword so that a branch is selected only when the pattern matches and an additional condition holds. Guards affect two important static compiler checks: **dominance** (whether one label shadows a subsequent label) and **type coverage** (whether the labels cover the entire input type).
 
-Điểm cốt lõi là compiler không thể giả định một guard thông thường sẽ trả về `true`. Vì guard có thể trả về `false` khi chạy, pattern có guard như vậy không được xem là bao phủ toàn bộ kiểu mà pattern nhận diện. Ngoại lệ là guard có giá trị là biểu thức hằng `true` theo quy tắc của Java.
+The core point is that the compiler cannot assume an ordinary guard will return `true`. Because a guard can evaluate to `false` at runtime, such a guarded pattern is not considered to cover the entire type recognized by the pattern. The exception is a guard whose value is the constant expression `true` under Java's rules.
 
-## 1. Guard được kiểm tra sau khi pattern khớp
+## 1. Guards are checked after the pattern matches
 
-Cấu trúc một case có guard trong Java 21:
+Structure of a guarded case in Java 21:
 
 ```java
 case String text when text.isBlank() -> "blank";
 ```
 
-Java kiểm tra giá trị có phải `String` trước. Chỉ khi pattern khớp, guard `text.isBlank()` mới được đánh giá. Nếu guard trả về `true`, nhánh được chọn; nếu trả về `false`, switch tiếp tục xét các nhãn sau.
+Java first checks whether the value is a `String`. Only when the pattern matches is the guard `text.isBlank()` evaluated. If the guard returns `true`, the branch is selected; if it returns `false`, the `switch` continues checking subsequent labels.
 
 ```java
 static String classify(Object value) {
@@ -24,18 +24,18 @@ static String classify(Object value) {
 }
 ```
 
-Với chuỗi trắng, nhánh đầu được chọn. Với chuỗi không trắng, pattern đầu khớp nhưng guard sai; nhãn `String` thứ hai tiếp tục xử lý giá trị. Đây là lý do nhãn guarded đứng trước nhãn không guard cùng kiểu có thể hợp lệ.
+For a blank string, the first branch is selected. For a non-blank string, the first pattern matches but the guard is false; the second `String` label then handles the value. This is why placing a guarded label before an unguarded label of the same type can be valid.
 
-## 2. Guard và quy tắc dominance
+## 2. Guards and dominance rules
 
-Dominance là kiểm tra lúc biên dịch để phát hiện một nhãn `case` phía sau chắc chắn không thể được chọn vì nhãn trước đã bao phủ mọi giá trị mà nó có thể nhận.
+Dominance is a compile-time check to detect when a later `case` label is guaranteed never to be selected because an earlier label already covers every value it could receive.
 
-Với các pattern tương thích, một nhãn pattern phía trước có thể dominate nhãn phía sau khi pattern phía trước bao phủ pattern phía sau và nhãn trước không có guard, hoặc guard của nó là biểu thức hằng có giá trị `true`.
+For compatible patterns, an earlier pattern label can dominate a later label when the earlier pattern covers the later pattern and the earlier label has no guard, or its guard is a constant expression with value `true`.
 
-Ví dụ, pattern không guard `String` bao phủ mọi giá trị `String`, nên nhãn guarded cùng kiểu phía sau bị dominate:
+For example, an unguarded `String` pattern covers every `String` value, so a guarded label of the same type after it is dominated:
 
 ```java
-// Không hợp lệ: nhãn String đầu tiên dominate nhãn thứ hai.
+// Invalid: the first String label dominates the second label.
 static String invalidOrder(Object value) {
     return switch (value) {
         case String text -> "text";
@@ -45,7 +45,7 @@ static String invalidOrder(Object value) {
 }
 ```
 
-Đảo thứ tự sẽ hợp lệ vì guard đầu tiên có thể sai. Khi đó nhãn `String` không guard phía sau nhận phần giá trị còn lại:
+Reversing the order is valid because the first guard can evaluate to false. Then the subsequent unguarded `String` label receives the remaining values:
 
 ```java
 static String validOrder(Object value) {
@@ -57,24 +57,24 @@ static String validOrder(Object value) {
 }
 ```
 
-Guard không phải biểu thức hằng `true` không làm nhãn trước dominate pattern rộng hơn tương thích phía sau. Compiler không chạy guard để chứng minh điều kiện đúng hay sai; nó dựa trên quy tắc tĩnh của ngôn ngữ.
+A guard that is not the constant expression `true` does not cause an earlier label to dominate a compatible broader pattern after it. The compiler does not execute guards to prove conditions true or false; it relies on the language's static rules.
 
-## 3. Guard hằng `true` được xử lý như pattern không bị giới hạn
+## 3. Constant `true` guards are treated as unconstrained patterns
 
-Java có thể xác định giá trị của biểu thức hằng ngay khi biên dịch. Nếu guard là biểu thức hằng có giá trị `true`, guard không loại trừ giá trị nào mà pattern có thể nhận. Vì vậy, trong các kiểm tra dominance và type coverage, nhãn đó được xem như pattern không có guard.
+Java can determine the value of a constant expression at compile time. If a guard is a constant expression with value `true`, the guard excludes no values that the pattern can accept. Therefore, in dominance and type coverage checks, that label is treated like an unguarded pattern.
 
 ```java
-// Không hợp lệ: guard true không giới hạn pattern String.
+// Invalid: guard true does not restrict the String pattern.
 static String constantTrueGuard(Object value) {
     return switch (value) {
         case String text when true -> "text";
-        // case String text -> "another text"; // bị dominate
+        // case String text -> "another text"; // dominated
         default -> "other";
     };
 }
 ```
 
-Ngược lại, một lời gọi phương thức dù trong thực tế luôn trả về `true` cũng không phải biểu thức hằng theo định nghĩa của Java:
+Conversely, a method call—even one that always returns `true` in practice—is not a constant expression under Java's definition:
 
 ```java
 static boolean alwaysTrue() {
@@ -90,15 +90,15 @@ static String methodGuard(Object value) {
 }
 ```
 
-Compiler không thực thi `alwaysTrue()` để phân tích dominance. Vì guard là lời gọi phương thức, nó có thể trả về `false` hoặc ném exception trong một lần chạy; do đó nhãn `String` thứ hai vẫn có thể được chọn và không bị dominate.
+The compiler does not execute `alwaysTrue()` to analyze dominance. Because the guard is a method call, it could return `false` or throw an exception during execution; thus the second `String` label can still be selected and is not dominated.
 
-## 4. Guard và type coverage
+## 4. Guards and type coverage
 
-Type coverage là cách compiler xác định những kiểu nào đã được các nhãn trong switch bao phủ. Nó được dùng để kiểm tra tính đầy đủ (exhaustiveness), đặc biệt với switch expression và switch statement sử dụng pattern labels.
+Type coverage is how the compiler determines which types are covered by the labels in a `switch`. It is used to check exhaustiveness, especially for switch expressions and switch statements that use pattern labels.
 
-Một pattern có guard chỉ đóng góp vào type coverage khi guard không có hoặc là biểu thức hằng có giá trị `true`. Guard thông thường không đóng góp type coverage vì nó có thể trả về `false`, khiến một phần giá trị thuộc kiểu đó chưa được xử lý.
+A pattern with a guard contributes to type coverage only when there is no guard or the guard is a constant expression with value `true`. An ordinary guard does not contribute type coverage because it can return `false`, leaving part of the values of that type unhandled.
 
-Ví dụ với sealed hierarchy:
+Example with a sealed hierarchy:
 
 ```java
 sealed interface Shape permits Circle, Rectangle {}
@@ -113,9 +113,9 @@ static String describe(Shape shape) {
 }
 ```
 
-Switch expression trên chưa exhaustive. `Circle` có thể có bán kính không lớn hơn 0, làm guard trả về `false`; không có nhãn nào khác xử lý các giá trị `Circle` đó. Nhãn guarded `Circle` không đóng góp type coverage cho toàn bộ kiểu `Circle`.
+The switch expression above is not exhaustive. A `Circle` can have a radius not greater than 0, making the guard return `false`; no other label handles those `Circle` values. The guarded `Circle` label does not contribute type coverage for the entire `Circle` type.
 
-Thêm một nhãn `Circle` không guard để xử lý phần còn lại:
+Add an unguarded `Circle` label to handle the remainder:
 
 ```java
 static String describeCompletely(Shape shape) {
@@ -127,11 +127,11 @@ static String describeCompletely(Shape shape) {
 }
 ```
 
-Giờ đây mọi `Circle` đều được xử lý: nếu guard đúng thì nhánh đầu chạy, nếu guard sai thì nhánh `Circle` không guard phía sau nhận giá trị. `Rectangle` được xử lý ở nhánh cuối, nên switch có đủ type coverage cho sealed hierarchy `Shape`.
+Now every `Circle` is handled: if the guard is true, the first branch runs; if the guard is false, the subsequent unguarded `Circle` branch receives the value. `Rectangle` is handled in the last branch, so the `switch` has complete type coverage for the sealed hierarchy `Shape`.
 
-## 5. Guard hằng `true` có thể đóng góp type coverage
+## 5. Constant `true` guards can contribute type coverage
 
-Vì guard hằng `true` không loại trừ giá trị nào, pattern đó có thể đóng góp type coverage như pattern không guard. Ví dụ, `case Circle c when true` bao phủ toàn bộ kiểu `Circle` theo kiểm tra tĩnh.
+Because a constant `true` guard excludes no values, such a pattern can contribute type coverage like an unguarded pattern. For example, `case Circle c when true` covers the entire `Circle` type under static checking.
 
 ```java
 static String describeWithConstantGuard(Shape shape) {
@@ -142,13 +142,13 @@ static String describeWithConstantGuard(Shape shape) {
 }
 ```
 
-Ví dụ này exhaustive đối với các kiểu con được khai báo trong `Shape`. Tuy nhiên, guard `when true` không đem lại điều kiện lọc hữu ích; trong mã ứng dụng, nên bỏ guard nếu không có lý do rõ ràng để giữ nó.
+This example is exhaustive with respect to the subtypes declared in `Shape`. However, `when true` provides no useful filtering condition; in application code, omit the guard unless there is a clear reason to keep it.
 
-## 6. Record pattern cũng phải bao phủ toàn bộ component
+## 6. Record patterns must also cover all components
 
-Type coverage không chỉ phụ thuộc guard. Một record pattern chỉ bao phủ toàn bộ kiểu record khi các component pattern của nó đều là total pattern đối với kiểu component tương ứng.
+Type coverage does not depend solely on guards. A record pattern covers an entire record type only when all of its component patterns are total patterns for their corresponding component types.
 
-Ví dụ `Pair` có hai component kiểu `Object`. Pattern `Pair(String left, String right)` chỉ khớp khi cả hai component đều là chuỗi, vì vậy nó không bao phủ mọi instance của `Pair`:
+For example, `Pair` has two components of type `Object`. The pattern `Pair(String left, String right)` matches only when both components are strings, so it does not cover every instance of `Pair`:
 
 ```java
 sealed interface Payload permits Pair, Text {}
@@ -163,9 +163,9 @@ static String read(Payload payload) {
 }
 ```
 
-Switch này chưa exhaustive: một `Pair` có component là `Integer`, `null` hoặc kiểu khác vẫn không khớp nhánh đầu. Nhánh `Text(var value)` là total cho `Text` vì `var` nhận mọi giá trị component thuộc kiểu đã khai báo.
+This `switch` is not exhaustive: a `Pair` with an `Integer`, `null`, or other component type still does not match the first branch. The `Text(var value)` branch is total for `Text` because `var` accepts every component value of its declared type.
 
-Đổi thành record pattern total để bao phủ mọi `Pair`:
+Change to a total record pattern to cover every `Pair`:
 
 ```java
 static String readCompletely(Payload payload) {
@@ -176,11 +176,11 @@ static String readCompletely(Payload payload) {
 }
 ```
 
-Các component pattern `var` đều total, vì vậy record pattern bao phủ mọi instance của `Pair`. Kết hợp với nhánh `Text`, switch có đủ type coverage cho `Payload`.
+The `var` component patterns are both total, so the record pattern covers every instance of `Pair`. Combined with the `Text` branch, the `switch` has full type coverage for `Payload`.
 
-## 7. Phân biệt type coverage với xử lý null
+## 7. Distinguishing type coverage from null handling
 
-`case null` xử lý giá trị null theo một nhãn riêng; nó không đóng góp type coverage cho một kiểu tham chiếu. `default` đóng vai trò nhánh bao phủ phần kiểu còn lại, nhưng theo quy tắc Java 21, `default` đơn lẻ không nhận selector `null`.
+`case null` handles the `null` value via a separate label; it does not contribute type coverage for a reference type. `default` serves as a branch covering remaining types, but under Java 21 rules, `default` alone does not accept a `null` selector.
 
 ```java
 static String describeNullable(Object value) {
@@ -193,49 +193,49 @@ static String describeNullable(Object value) {
 }
 ```
 
-Trong ví dụ này, `case null` xử lý null. Hai nhãn `String` xử lý toàn bộ các giá trị chuỗi: guard đầu tiên lọc chuỗi trắng, nhãn thứ hai nhận phần còn lại. `default` xử lý các kiểu khác.
+In this example, `case null` handles `null`. The two `String` labels handle all string values: the first guard filters blank strings, and the second label receives the remainder. `default` handles other types.
 
-Khi selector có thể null và ứng dụng cần hành vi rõ ràng, hãy khai báo `case null` hoặc gộp với `default` bằng `case null, default`. Không suy luận rằng switch đã exhaustive về kiểu thì tự động có nghĩa là null cũng được xử lý.
+When a selector can be `null` and the application needs explicit behavior, declare `case null` or combine it with `default` via `case null, default`. Do not infer that a `switch` that is type-exhaustive automatically handles `null`.
 
-## 8. Bảng tổng hợp quy tắc
+## 8. Summary table of rules
 
-| Case label | Có thể dominate pattern tương thích phía sau? | Đóng góp type coverage? |
+| Case label | Can it dominate a compatible later pattern? | Contributes type coverage? |
 |---|---|---|
-| Pattern không có guard | Có, nếu pattern trước bao phủ pattern sau | Có, theo phần kiểu mà pattern bao phủ |
-| Pattern có guard thông thường | Không dựa trên guard đó để dominate nhãn sau | Không |
-| Pattern có guard là biểu thức hằng `true` | Có, như pattern không guard | Có, như pattern không guard |
-| Pattern có guard là biểu thức hằng `false` | Không | Không |
-| `case null` | Không dominate pattern theo kiểu | Không; xử lý null riêng |
-| `default` | Là nhãn bao phủ phần còn lại theo quy tắc switch | Bao phủ phần type coverage còn lại |
+| Unguarded pattern | Yes, if the earlier pattern covers the later pattern | Yes, for the type portion covered by the pattern |
+| Pattern with an ordinary guard | Not based on that guard to dominate a later label | No |
+| Pattern with a constant `true` guard | Yes, like an unguarded pattern | Yes, like an unguarded pattern |
+| Pattern with a constant `false` guard | No | No |
+| `case null` | Does not dominate type-based patterns | No; handles `null` separately |
+| `default` | Serves as the catch-all label for remaining cases per switch rules | Covers the remaining type coverage |
 
-Với record pattern, phần type coverage còn phụ thuộc các component pattern có total cho kiểu component hay không. Vì vậy, không thể chỉ nhìn tên record trong nhãn để kết luận toàn bộ kiểu record đã được bao phủ.
+For record patterns, type coverage also depends on whether the component patterns are total for their component types. Therefore, you cannot simply look at the record name in a label and conclude that the entire record type is covered.
 
-## 9. Cách thiết kế switch có guard
+## 9. How to design a switch with guards
 
-Khi viết switch expression hoặc switch statement dùng pattern labels, hãy thực hiện các bước sau:
+When writing a switch expression or switch statement that uses pattern labels, follow these steps:
 
-1. Liệt kê các kiểu đầu vào có thể xuất hiện; với sealed hierarchy, xem đầy đủ các kiểu con được phép.
-2. Đặt các pattern cụ thể trước pattern tổng quát để tránh dominance ngoài ý muốn.
-3. Đặt guard cần lọc trước pattern không guard cùng kiểu; giữ nhánh không guard để nhận các giá trị guard từ chối nếu cần.
-4. Kiểm tra type coverage: mọi kiểu con cần có nhánh không guard, guard hằng `true`, hoặc một pattern total bao phủ chúng.
-5. Với record pattern, kiểm tra cả component pattern; một component pattern quá hẹp có thể làm record pattern không total.
-6. Xử lý `null` riêng nếu selector có thể null.
-7. Dùng compiler diagnostics để xác nhận dominance và exhaustiveness sau khi hoàn thiện các nhãn.
+1. List the input types that can occur; for a sealed hierarchy, inspect all permitted subtypes.
+2. Place specific patterns before general patterns to avoid unintended dominance.
+3. Place filtering guards before an unguarded pattern of the same type; keep the unguarded branch to catch values rejected by the guard if needed.
+4. Check type coverage: every subtype needs an unguarded branch, a constant `true` guard, or a total pattern covering it.
+5. For record patterns, check component patterns as well; an overly narrow component pattern can make the record pattern non-total.
+6. Handle `null` explicitly if the selector can be `null`.
+7. Use compiler diagnostics to verify dominance and exhaustiveness after finalizing the labels.
 
-Không dùng một guard có vẻ luôn đúng trong dữ liệu hiện tại để thay thế nhánh bao phủ. Compiler chỉ xem guard là hằng `true` khi nó là biểu thức hằng theo quy tắc của Java; kết quả quan sát được khi chạy không làm thay đổi type coverage.
+Do not use a guard that happens to be always true for current data as a substitute for a covering branch. The compiler treats a guard as constant `true` only when it is a constant expression according to Java's rules; runtime observations do not alter type coverage.
 
-## 10. Biên dịch với Java 21
+## 10. Compiling with Java 21
 
-Pattern Matching for `switch` được hoàn thiện trong Java 21 qua JEP 441. Guard sử dụng từ khóa `when`; các ví dụ trong bài không cần bật Preview.
+Pattern Matching for `switch` was finalized in Java 21 via JEP 441. Guards use the `when` keyword; the examples in this article do not require enabling Preview.
 
 ```bash
 javac --release 21 -d out src/SwitchCoverageDemo.java
 java -cp out SwitchCoverageDemo
 ```
 
-Đặt compiler release hoặc toolchain về Java 21 để compiler kiểm tra đúng các quy tắc của phiên bản này. Không thêm `--enable-preview` cho pattern switch đã final trong Java 21.
+Set the compiler release or toolchain to Java 21 so the compiler enforces the rules of this version accurately. Do not pass `--enable-preview` for pattern switches that are already final in Java 21.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
 - [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441)
 - [Java Language Specification, Java SE 21 — Switch Statements](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11)

@@ -1,55 +1,55 @@
-# Đọc hết, đóng hoặc hủy body để giải phóng tài nguyên
+# Draining, Closing, or Canceling Bodies to Release Resources
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vòng đời của response body trong `java.net.http.HttpClient`.
-- Chọn `BodyHandler` phù hợp với kích thước và cách xử lý dữ liệu.
-- Đọc và đóng `InputStream` đúng cách bằng try-with-resources.
-- Dùng `discarding()` khi không cần nội dung và phân biệt việc đọc hết với hủy luồng.
-- Quản lý backpressure và `Flow.Subscription` khi xử lý body dạng publisher.
-- Tránh giữ kết nối, stream hoặc bộ nhớ lâu hơn cần thiết, kể cả khi xử lý response lỗi hay request bất đồng bộ.
+- Explain the response body lifecycle in `java.net.http.HttpClient`.
+- Choose a `BodyHandler` suited to payload size and data processing requirements.
+- Read and close `InputStream` properly using try-with-resources.
+- Use `discarding()` when content is not needed and distinguish draining from stream cancellation.
+- Manage backpressure and `Flow.Subscription` when handling publisher-based bodies.
+- Avoid holding connections, streams, or memory longer than necessary, including on error responses or asynchronous requests.
 
-## 1. Vì sao response body phải được xử lý đến cùng?
+## 1. Why Must Response Bodies Be Handled to Completion?
 
-Java 11 đưa `java.net.http.HttpClient` vào Java SE. Đây là HTTP client chuẩn hiện hành của JDK, hỗ trợ HTTP/1.1, HTTP/2 và các kiểu xử lý body đồng bộ hoặc bất đồng bộ. Khi gửi request, ứng dụng nhận một `HttpResponse<T>`; kiểu `T` và vòng đời dữ liệu phụ thuộc vào `BodyHandler<T>` mà ứng dụng chọn.
+Java 11 introduced `java.net.http.HttpClient` into Java SE. It is the JDK's current standard HTTP client, supporting HTTP/1.1, HTTP/2, and both synchronous and asynchronous body processing. When sending a request, the application receives an `HttpResponse<T>`; the type `T` and data lifecycle depend on the `BodyHandler<T>` chosen by the application.
 
-`HttpClient`, `BodyHandlers` và các API `Flow` được dùng trong bài là API Java SE ổn định; không cần bật preview hoặc thêm module incubator để quản lý response body theo các cách này trên JDK 26.
+`HttpClient`, `BodyHandlers`, and the `Flow` APIs used here are stable Java SE APIs; no preview flags or incubator modules are required to manage response bodies in these ways on JDK 26.
 
-Body có thể giữ tài nguyên trong lúc dữ liệu đang được truyền hoặc chờ ứng dụng tiêu thụ. Tùy giao thức và cách triển khai, những tài nguyên liên quan có thể gồm:
+A body can hold onto resources while data is being transferred or waiting for the application to consume it. Depending on the protocol and implementation, associated resources may include:
 
-- Socket hoặc stream của kết nối HTTP.
-- Bộ đệm mạng và bộ đệm trong JVM.
-- Tài nguyên ghi file hoặc xử lý dữ liệu.
-- Vị trí trong connection pool mà client cần để tái sử dụng kết nối.
+- Sockets or streams of the HTTP connection.
+- Network buffers and JVM buffers.
+- File-writing or data-processing resources.
+- Slots in the connection pool needed by the client to reuse connections.
 
-Nếu ứng dụng lấy một `InputStream` nhưng không đọc hoặc đóng nó, việc tiêu thụ response có thể không kết thúc. Khi tải tăng, nhiều response bị bỏ dở có thể giữ tài nguyên lâu hơn dự kiến, làm giảm khả năng tái sử dụng kết nối và gây chậm hoặc cạn tài nguyên.
+If the application obtains an `InputStream` but neither reads nor closes it, response consumption may never finish. Under increased load, multiple abandoned responses can hold resources longer than intended, reducing connection reuse and causing slowdowns or resource exhaustion.
 
-Có ba cách kết thúc body thường gặp:
+There are three common ways to finish a body:
 
-1. **Đọc hết:** tiếp tục đọc đến EOF. Client biết toàn bộ nội dung đã được tiêu thụ.
-2. **Đóng:** đóng stream hoặc reader khi không cần đọc tiếp. Việc này kết thúc quyền sử dụng body của ứng dụng và cho phép client giải phóng tài nguyên liên quan.
-3. **Hủy subscription:** với body dạng reactive publisher, gọi `Flow.Subscription.cancel()` khi không cần nhận thêm dữ liệu.
+1. **Drain completely:** continue reading until EOF. The client knows all content has been consumed.
+2. **Close:** close the stream or reader when no further reading is needed. This ends the application's use of the body and lets the client release associated resources.
+3. **Cancel the subscription:** for reactive publisher bodies, call `Flow.Subscription.cancel()` when no further data is needed.
 
-Không phải response nào cũng cần ứng dụng tự đóng một stream. Một số `BodyHandler` đọc toàn bộ body trước khi trả kết quả; một số trả về stream để ứng dụng tự quản lý. Vì vậy, cần hiểu kiểu body được chọn thay vì chỉ nhìn vào `HttpResponse`.
+Not every response requires the application to close a stream manually. Some `BodyHandler`s read the entire body before returning a result; others return a stream for the application to manage. Therefore, you must understand the chosen body type rather than looking only at `HttpResponse`.
 
-## 2. Chọn BodyHandler theo cách sử dụng dữ liệu
+## 2. Choosing a BodyHandler Based on Data Usage
 
-`HttpResponse.BodyHandlers` cung cấp các handler phổ biến:
+`HttpResponse.BodyHandlers` provides common handlers:
 
-| BodyHandler | Kiểu body trả về | Cách kết thúc và lưu ý |
+| BodyHandler | Returned Body Type | Completion Behavior and Notes |
 |---|---|---|
-| `ofString(Charset)` | `String` | Đọc hết body trước khi response hoàn tất; toàn bộ nội dung nằm trong heap. |
-| `ofByteArray()` | `byte[]` | Đọc hết body vào mảng byte; phù hợp với payload nhỏ, có giới hạn kích thước. |
-| `ofFile(Path)` | `Path` | Ghi body vào file; thao tác ghi được quản lý bởi handler và hoàn tất trước khi body stage hoàn tất. Kiểm tra file đích và xử lý file dở dang khi lỗi. |
-| `ofInputStream()` | `InputStream` | Trả stream để ứng dụng đọc sau khi nhận response; ứng dụng phải đọc hết hoặc đóng stream. |
-| `ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Ứng dụng subscribe, yêu cầu dữ liệu theo nhu cầu và cancel nếu dừng sớm. |
-| `discarding()` | `Void` | Tiêu thụ và bỏ qua body khi không cần nội dung. |
+| `ofString(Charset)` | `String` | Reads the full body before the response completes; entire content resides in heap. |
+| `ofByteArray()` | `byte[]` | Reads the full body into a byte array; suited for small payloads with bounded size. |
+| `ofFile(Path)` | `Path` | Writes the body to a file; the write operation is managed by the handler and completes before the body stage finishes. Validate the target file and handle partial files on error. |
+| `ofInputStream()` | `InputStream` | Returns a stream for the application to read after receiving the response; the application must drain or close the stream. |
+| `ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | The application subscribes, requests data according to demand, and cancels if stopping early. |
+| `discarding()` | `Void` | Consumes and discards the body when content is unnecessary. |
 
-Các handler dạng `String` hoặc `byte[]` tiện lợi nhưng giữ toàn bộ body trong bộ nhớ. Không nên dùng chúng cho nội dung lớn hoặc kích thước không kiểm soát. Với file lớn, dùng `ofFile`; với xử lý theo từng phần, dùng `ofInputStream` hoặc `ofPublisher`.
+Handlers like `String` or `byte[]` are convenient but keep the entire body in memory. Do not use them for large payloads or unbounded sizes. For large files, use `ofFile`; for incremental processing, use `ofInputStream` or `ofPublisher`.
 
-Ví dụ, đọc JSON nhỏ thành chuỗi với charset được chỉ định:
+For example, reading small JSON into a string with an explicit charset:
 
 ~~~java
 HttpResponse<String> response = client.send(
@@ -61,13 +61,13 @@ int status = response.statusCode();
 String body = response.body();
 ~~~
 
-Khi `send` trả về, handler đã hoàn tất việc đọc body vào `String`. Không cần gọi `close()` trên `HttpResponse` hay trên chuỗi. Tuy nhiên, ứng dụng đã cấp phát bộ nhớ cho nội dung; hãy đặt giới hạn hợp lý cho response mà mình chấp nhận.
+When `send` returns, the handler has finished reading the body into a `String`. There is no need to call `close()` on `HttpResponse` or on the string. However, the application has allocated memory for the content; set reasonable limits on accepted responses.
 
-## 3. Đọc InputStream và luôn đóng bằng try-with-resources
+## 3. Reading InputStream and Always Closing with try-with-resources
 
-`BodyHandlers.ofInputStream()` hữu ích khi body lớn hoặc cần xử lý dữ liệu theo luồng. `send()` có thể trả về sau khi header và stream sẵn sàng, trong khi body vẫn còn dữ liệu đang được truyền.
+`BodyHandlers.ofInputStream()` is useful when the body is large or needs streaming processing. `send()` may return once headers and the stream are ready, while body bytes are still arriving.
 
-Ví dụ tải body xuống file mà không cần nạp toàn bộ vào heap:
+Example downloading the body to a file without loading the entire payload into heap:
 
 ~~~java
 HttpResponse<InputStream> response = client.send(
@@ -83,13 +83,13 @@ try (InputStream body = response.body();
 }
 ~~~
 
-Cần import các kiểu tương ứng từ `java.io`, `java.net.http`, `java.nio.file`. Đoạn code giả định file đích đã được chọn an toàn và có thể ghi. Nếu không muốn ghi đè file hiện có, hãy cấu hình việc tạo file bằng các `OpenOption` phù hợp hoặc kiểm tra đích trước khi tải.
+Import the corresponding types from `java.io`, `java.net.http`, and `java.nio.file`. This snippet assumes the destination file was chosen safely and is writable. If you do not want to overwrite an existing file, configure file creation with appropriate `OpenOption`s or check the target before downloading.
 
-Try-with-resources đảm bảo cả input stream và output stream đều được đóng, kể cả khi `transferTo` hoặc xử lý file ném exception. Khi đọc đến EOF, toàn bộ body đã được tiêu thụ. Nếu ứng dụng dừng trước EOF, đóng input stream sẽ kết thúc việc đọc và hủy phần body còn lại theo cơ chế của client.
+Try-with-resources ensures both the input stream and output stream are closed even if `transferTo` or file I/O throws an exception. Upon reaching EOF, the entire body has been consumed. If the application stops before EOF, closing the input stream ends reading and cancels the remaining body according to client mechanics.
 
-### Đọc theo từng khối để xử lý
+### Reading in Chunks for Processing
 
-Không cần sao chép toàn bộ body vào một mảng lớn. Có thể xử lý từng khối:
+There is no need to copy the entire body into a single large array. You can process chunk by chunk:
 
 ~~~java
 try (InputStream body = response.body()) {
@@ -101,13 +101,13 @@ try (InputStream body = response.body()) {
 }
 ~~~
 
-`processChunk` đại diện cho logic ứng dụng, ví dụ giải mã, kiểm tra định dạng hoặc ghi vào một bộ xử lý khác. Phải xử lý xong dữ liệu trong buffer trước khi ghi đè buffer ở lần đọc kế tiếp. Nếu logic xử lý thất bại, try-with-resources vẫn đóng stream.
+`processChunk` represents application logic such as decoding, format validation, or writing to another processor. Finish processing the data in the buffer before overwriting it on the next read. If processing logic fails, try-with-resources still closes the stream.
 
-Không dùng `InputStream.available()` để kết luận body đã đọc hết. Phương thức này chỉ ước lượng số byte có thể đọc mà không bị chặn; giá trị bằng 0 không đồng nghĩa với EOF.
+Do not use `InputStream.available()` to conclude that the body has been completely read. That method only estimates how many bytes can be read without blocking; returning 0 does not mean EOF.
 
-## 4. Đóng sớm khi chỉ cần một phần body
+## 4. Closing Early When Only Part of the Body Is Needed
 
-Có những trường hợp ứng dụng chỉ cần một đoạn đầu của body, ví dụ đọc phần đầu file để kiểm tra định dạng hoặc lấy một đoạn thông tin chẩn đoán. Khi đó, hãy giới hạn số byte đọc và đóng stream ngay khi đã đủ dữ liệu.
+In some cases, the application needs only the beginning of the body, such as reading a file header to check its format or capturing diagnostic data. In such cases, bound the bytes read and close the stream as soon as you have enough data.
 
 ~~~java
 byte[] prefix;
@@ -116,17 +116,17 @@ try (InputStream body = response.body()) {
     prefix = body.readNBytes(4096);
 }
 
-// Xử lý prefix sau khi stream đã đóng.
+// Process the prefix after the stream is closed.
 inspectHeader(prefix);
 ~~~
 
-Đóng sớm kết thúc việc tiêu thụ body ở phía ứng dụng. Phần dữ liệu còn lại sẽ không được ứng dụng đọc. Client có thể phải hủy stream hoặc loại bỏ kết nối tùy giao thức và trạng thái truyền; không nên giả định rằng một response bị đóng giữa chừng luôn giữ được kết nối để tái sử dụng.
+Closing early ends body consumption on the application side. The remaining data will not be read by the application. The client may have to cancel the stream or discard the connection depending on the protocol and transfer state; do not assume a response closed midway always preserves the connection for reuse.
 
-Nếu cần bảo đảm body được tái sử dụng kết nối theo đường đọc thông thường, hãy đọc đến EOF. Nếu không cần dữ liệu, dùng `discarding()` để client tiêu thụ body theo handler phù hợp thay vì lấy stream rồi bỏ quên nó.
+If you want to ensure normal connection reuse via standard reading, read to EOF. If no data is needed, use `discarding()` so the client consumes the body through the appropriate handler rather than obtaining a stream and neglecting it.
 
-## 5. Không cần nội dung: dùng discarding()
+## 5. Content Not Needed: Use discarding()
 
-Một số request chỉ cần status code hoặc header, ví dụ kiểm tra health endpoint hoặc gửi lệnh mà body phản hồi không có ý nghĩa với ứng dụng. Khi đó, dùng `BodyHandlers.discarding()`:
+Some requests only need the status code or headers, such as health-check endpoints or commands whose response body has no meaning to the application. In that case, use `BodyHandlers.discarding()`:
 
 ~~~java
 HttpResponse<Void> response = client.send(
@@ -135,21 +135,21 @@ HttpResponse<Void> response = client.send(
 );
 
 if (response.statusCode() == 200) {
-    // Xử lý kết quả dựa trên status/header.
+    // Handle outcome based on status/headers.
 }
 ~~~
 
-Handler này tiêu thụ và bỏ qua body, do đó ứng dụng không phải giữ một stream để tự đóng. Đây thường là lựa chọn rõ ràng hơn việc dùng `ofInputStream()` rồi không đọc body.
+This handler consumes and discards the body, so the application does not have to hold a stream to close itself. This is usually clearer than using `ofInputStream()` and leaving the body unread.
 
-Không nhầm `discarding()` với việc hủy request ngay lập tức: handler vẫn xử lý body để hoàn tất response. Nếu body rất lớn và ứng dụng thực sự muốn ngừng nhận dữ liệu ngay, hãy cân nhắc hủy stream hoặc subscription; việc đó có thể ảnh hưởng đến khả năng tái sử dụng kết nối.
+Do not confuse `discarding()` with immediately canceling the request: the handler still processes the body to complete the response. If the body is very large and the application truly wants to stop receiving data immediately, consider canceling the stream or subscription; doing so may affect connection reuse.
 
-## 6. Xử lý body trong publisher và Flow
+## 6. Handling Bodies with Publishers and Flow
 
-`BodyHandlers.ofPublisher()` trả về một `Flow.Publisher<List<ByteBuffer>>`. Đây là lựa chọn khi muốn điều khiển quá trình nhận body theo backpressure thay vì đọc qua một `InputStream`.
+`BodyHandlers.ofPublisher()` returns a `Flow.Publisher<List<ByteBuffer>>`. This is the choice when you want to control body reception via backpressure rather than reading through an `InputStream`.
 
-Subscriber nhận subscription trong `onSubscribe`, sau đó phải gọi `request(n)` để yêu cầu dữ liệu. Mỗi lần nhận `onNext`, subscriber xử lý các buffer rồi yêu cầu phần tiếp theo. Nếu không cần phần còn lại, gọi `cancel()`.
+The subscriber receives a subscription in `onSubscribe`, then must call `request(n)` to demand data. On each `onNext`, the subscriber processes the buffers and requests the next batch. If the rest is not needed, call `cancel()`.
 
-Ví dụ khung xử lý:
+Skeleton handler example:
 
 ~~~java
 HttpResponse<Flow.Publisher<List<ByteBuffer>>> response =
@@ -179,7 +179,7 @@ response.body().subscribe(new Flow.Subscriber<List<ByteBuffer>>() {
                 return;
             }
 
-            // Yêu cầu nhóm buffer tiếp theo sau khi xử lý xong nhóm hiện tại.
+            // Request the next batch of buffers after finishing the current batch.
             subscription.request(1);
         } catch (RuntimeException failure) {
             subscription.cancel();
@@ -200,23 +200,23 @@ response.body().subscribe(new Flow.Subscriber<List<ByteBuffer>>() {
 });
 ~~~
 
-Các hàm `processByte`, `shouldStop`, `handleFailure` và `handleComplete` là logic do ứng dụng định nghĩa. Trong code thực tế, chỉ gọi `request(1)` khi vẫn muốn nhận dữ liệu; nếu điều kiện xử lý đã đạt, gọi `cancel()` và không yêu cầu thêm.
+`processByte`, `shouldStop`, `handleFailure`, and `handleComplete` are application-defined methods. In real code, call `request(1)` only while you still want data; once the stop condition is met, call `cancel()` and stop requesting more.
 
-Lưu ý khi viết subscriber:
+Notes when writing a subscriber:
 
-- Phải phản hồi `onSubscribe` và yêu cầu dữ liệu nếu muốn body tiếp tục được phát.
-- Không yêu cầu lượng dữ liệu vô hạn nếu ứng dụng muốn kiểm soát bộ nhớ và tốc độ xử lý.
-- Xử lý exception trong `onNext`; nếu không thể tiếp tục, hủy subscription và ghi nhận lỗi.
-- Không giữ các buffer lâu hơn cần thiết; xử lý hoặc sao chép dữ liệu cần giữ theo đúng vòng đời.
-- Không giả định `onComplete` sẽ xảy ra sau khi đã gọi `cancel()`. Hủy là kết thúc luồng nhận dữ liệu theo yêu cầu của subscriber.
+- Must respond to `onSubscribe` and request data if the body is to continue flowing.
+- Do not request an unbounded amount of data if the application wants to control memory and processing rate.
+- Handle exceptions in `onNext`; if unable to continue, cancel the subscription and record the error.
+- Do not retain buffers longer than necessary; process or copy needed data within the proper lifecycle.
+- Do not assume `onComplete` will fire after calling `cancel()`. Canceling terminates the data stream at the subscriber's request.
 
-Với phần lớn ứng dụng, `ofInputStream()` dễ đọc và dễ quản lý hơn. Dùng publisher khi cần tích hợp với pipeline reactive hoặc cần kiểm soát backpressure theo từng phần dữ liệu.
+For most applications, `ofInputStream()` is easier to read and manage. Use a publisher when integrating with reactive pipelines or when per-chunk backpressure control is needed.
 
-## 7. Xử lý response lỗi cũng phải kết thúc body
+## 7. Error Responses Must Also Finish Their Bodies
 
-`HttpClient` không tự ném exception chỉ vì server trả status 400, 404 hoặc 500. Request có thể hoàn tất bình thường ở tầng HTTP và status được cung cấp qua `response.statusCode()`. Body lỗi vẫn cần được đọc, lưu hoặc bỏ qua.
+`HttpClient` does not throw an exception merely because the server returned status 400, 404, or 500. The request can complete normally at the HTTP layer, with the status provided via `response.statusCode()`. Error bodies still must be read, saved, or discarded.
 
-Ví dụ, khi cần thông báo lỗi ngắn, đọc tối đa một lượng byte giới hạn rồi đóng stream:
+For example, when a short error message is needed, read up to a bounded number of bytes and close the stream:
 
 ~~~java
 HttpResponse<InputStream> response = client.send(
@@ -236,15 +236,15 @@ if (response.statusCode() >= 200 && response.statusCode() < 300) {
 }
 ~~~
 
-`handleSuccess` và `logSafeError` là hàm minh họa của ứng dụng. Khi body lỗi dài hơn giới hạn, đóng stream sẽ kết thúc việc đọc phần còn lại. Trước khi ghi nội dung lỗi vào log, cần lọc token, cookie, dữ liệu cá nhân và thông tin nhạy cảm.
+`handleSuccess` and `logSafeError` are illustrative application methods. When an error body exceeds the limit, closing the stream ends reading the remainder. Before logging error contents, filter out tokens, cookies, personal data, and sensitive information.
 
-Nếu không cần nội dung lỗi, hãy dùng `discarding()` ngay từ đầu. Nếu cần cả body thành công lẫn body lỗi, chọn một handler phù hợp với kích thước và cách xử lý chung; đừng để nhánh status lỗi bỏ quên stream.
+If error content is never needed, use `discarding()` upfront. If both success and error bodies are needed, pick a handler suited to the overall size and processing model; never let the error status branch neglect the stream.
 
-## 8. Kết hợp với sendAsync
+## 8. Combining with sendAsync
 
-Với `sendAsync`, kiểu quản lý body không thay đổi. Nếu chọn `ofString`, future chỉ hoàn tất khi handler đã tạo xong chuỗi. Nếu chọn `ofInputStream`, future có thể hoàn tất khi stream sẵn sàng, còn việc đọc và đóng stream thuộc trách nhiệm của ứng dụng.
+With `sendAsync`, body management semantics do not change. If you choose `ofString`, the future completes only after the handler builds the string. If you choose `ofInputStream`, the future may complete once the stream is ready, leaving reading and closing the stream as the application's responsibility.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<HttpResponse<InputStream>> pending =
@@ -259,51 +259,51 @@ pending.thenAcceptAsync(response -> {
 }, bodyExecutor);
 ~~~
 
-`bodyExecutor`, `consumeBody` và `reportBodyFailure` do ứng dụng cung cấp. Nên dùng executor phù hợp với công việc đọc/giải mã body, tránh thực hiện xử lý blocking nặng trên executor dành cho các tác vụ khác.
+`bodyExecutor`, `consumeBody`, and `reportBodyFailure` are provided by the application. Use an executor suitable for body reading/decoding and avoid performing heavy blocking work on an executor reserved for other tasks.
 
-Hủy `CompletableFuture` sau khi future đã hoàn tất và đã trả về một `InputStream` không thay thế cho việc đóng stream đó. Khi ứng dụng đã nhận response, phải quản lý chính body theo handler đã chọn. Với publisher, hủy `Flow.Subscription`; với input stream, đóng stream.
+Canceling the `CompletableFuture` after the future has already completed and returned an `InputStream` does not substitute for closing that stream. Once the application receives the response, it must manage the body itself according to the chosen handler. For a publisher, cancel `Flow.Subscription`; for an input stream, close the stream.
 
-## 9. Ảnh hưởng đến kết nối và connection pool
+## 9. Impact on Connections and the Connection Pool
 
-HTTP client có thể tái sử dụng kết nối đã thiết lập cho các request tiếp theo khi điều kiện giao thức cho phép. Việc tiêu thụ body ảnh hưởng đến thời điểm một response được xem là hoàn tất và khả năng dùng lại tài nguyên truyền tải.
+The HTTP client can reuse established connections for subsequent requests when protocol conditions permit. Body consumption determines when a response is considered finished and whether transport resources can be reused.
 
-- **Đọc hết body:** client biết toàn bộ nội dung response đã được tiêu thụ. Kết nối có thể được tái sử dụng nếu giao thức, server và trạng thái kết nối cho phép.
-- **Đóng stream sớm:** ứng dụng ngừng đọc. Client giải phóng hoặc hủy tài nguyên body; kết nối HTTP/1.1 có thể phải bị loại bỏ nếu không thể đồng bộ tới cuối response. Với HTTP/2, stream có thể được hủy trong khi kết nối nền vẫn phục vụ các stream khác.
-- **Cancel publisher:** subscriber báo không cần thêm dữ liệu. Client có thể dừng việc truyền body cho stream đó theo cơ chế của giao thức.
-- **Discard body:** handler đọc và bỏ dữ liệu, cho phép hoàn tất quá trình tiêu thụ mà không lưu nội dung trong ứng dụng.
+- **Draining the body:** the client knows the entire response content has been consumed. The connection may be reused if the protocol, server, and connection state allow.
+- **Closing the stream early:** the application stops reading. The client releases or cancels body resources; an HTTP/1.1 connection may have to be discarded if it cannot synchronize to the end of the response. With HTTP/2, the stream can be canceled while the underlying connection continues serving other streams.
+- **Canceling a publisher:** the subscriber signals it needs no more data. The client can stop delivering body data for that stream according to protocol mechanics.
+- **Discarding the body:** the handler reads and drops data, allowing consumption to complete without storing content in the application.
 
-Đóng body không bảo đảm kết nối luôn được tái sử dụng. Server có thể đóng kết nối, response có thể yêu cầu đóng, lỗi mạng có thể xảy ra hoặc giao thức có thể cần hủy stream. Mục tiêu là kết thúc đúng vòng đời body để client có cơ hội quản lý tài nguyên một cách chính xác.
+Closing the body does not guarantee the connection will always be reused. The server might close the connection, the response might request closure, a network error might occur, or the protocol might need to cancel the stream. The goal is to terminate the body lifecycle properly so the client has the opportunity to manage resources accurately.
 
-Cũng cần phân biệt body với chính `HttpClient`: response body được quản lý theo `BodyHandler` và kiểu body trả về. `HttpResponse` không phải tài nguyên mà ứng dụng đóng bằng `response.close()`; không có API như vậy trong mô hình response này. Ở các JDK hiện hành, `HttpClient` có vòng đời riêng, nhưng đóng client khi ứng dụng kết thúc không thay thế việc đóng các body stream đang mở.
+Also distinguish the body from `HttpClient` itself: the response body is managed according to the `BodyHandler` and returned body type. `HttpResponse` is not a resource that the application closes via `response.close()`; no such API exists in this response model. In current JDKs, `HttpClient` has its own lifecycle, yet closing the client at application shutdown does not replace closing open body streams.
 
-## 10. Các lỗi thường gặp và cách sửa
+## 10. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả có thể xảy ra | Cách xử lý |
+| Mistake | Possible Consequence | Fix |
 |---|---|---|
-| Lấy `ofInputStream()` rồi bỏ qua body | Stream hoặc tài nguyên kết nối bị giữ lâu. | Đọc đến EOF hoặc đóng stream bằng try-with-resources. |
-| Đọc một phần rồi rời khỏi nhánh xử lý | Body còn dang dở. | Đóng stream trong mọi nhánh, kể cả khi xử lý lỗi. |
-| Dùng `ofString()` cho file rất lớn | Heap tăng cao, có thể gây áp lực GC hoặc `OutOfMemoryError`. | Dùng `ofFile()` hoặc xử lý streaming. |
-| Không subscribe hoặc không request dữ liệu từ publisher | Body không được tiêu thụ theo nhu cầu subscriber. | Subscribe, gọi `request(n)` và cancel khi dừng. |
-| Subscriber gặp lỗi nhưng không cancel | Luồng nhận dữ liệu có thể tiếp tục giữ tài nguyên. | Hủy subscription khi không thể tiếp tục và xử lý lỗi. |
-| Chỉ xử lý body khi status thành công | Response lỗi bị bỏ quên body. | Dùng handler phù hợp cho cả nhánh thành công và lỗi; đọc, đóng hoặc discard. |
-| Hủy future nhưng quên stream đã nhận | Body stream vẫn có vòng đời riêng. | Đóng stream sau khi response đã được giao cho ứng dụng. |
+| Obtaining `ofInputStream()` and ignoring the body | Stream or connection resources remain held for a long time. | Read to EOF or close the stream with try-with-resources. |
+| Reading partially and leaving the branch | Body remains unfinished. | Close the stream in every branch, including error handling. |
+| Using `ofString()` for very large files | Heap spikes, potential GC pressure or `OutOfMemoryError`. | Use `ofFile()` or streaming processing. |
+| Failing to subscribe or request data from a publisher | Body is not consumed according to subscriber demand. | Subscribe, call `request(n)`, and cancel when stopping. |
+| Subscriber fails without canceling | Data delivery flow may continue holding resources. | Cancel the subscription when unable to continue and handle the error. |
+| Handling body only on success status | Error response bodies are neglected. | Use an appropriate handler for both success and error branches; read, close, or discard. |
+| Canceling the future but forgetting the received stream | The body stream still has its own lifecycle. | Close the stream after the response has been delivered to the application. |
 
-## 11. Checklist trước khi đưa HTTP client vào production
+## 11. Checklist Before Putting HTTP Client Code into Production
 
-- [ ] Mỗi response body đều có cách kết thúc rõ ràng: đọc hết, đóng hoặc cancel.
-- [ ] Stream và reader được đặt trong try-with-resources.
-- [ ] Handler phù hợp với kích thước tối đa của payload.
-- [ ] Body lỗi cũng được xử lý, không chỉ body của status 2xx.
-- [ ] Nội dung log được lọc để không lộ thông tin nhạy cảm.
-- [ ] Publisher tuân thủ backpressure và hủy subscription khi dừng sớm.
-- [ ] Xử lý body bất đồng bộ dùng executor phù hợp.
-- [ ] Kiểm tra tải lặp lại để phát hiện tăng số kết nối, socket hoặc bộ nhớ theo thời gian.
+- [ ] Every response body has a clear termination path: drain completely, close, or cancel.
+- [ ] Streams and readers are placed in try-with-resources blocks.
+- [ ] The chosen handler matches the maximum payload size.
+- [ ] Error bodies are handled as well, not only 2xx status bodies.
+- [ ] Logged content is filtered so sensitive information is not exposed.
+- [ ] Publishers follow backpressure and cancel subscriptions when stopping early.
+- [ ] Asynchronous body processing uses an appropriate executor.
+- [ ] Repeated load tests are run to detect growth in connections, sockets, or memory over time.
 
-## Kết luận
+## Conclusion
 
-Trong `java.net.http.HttpClient`, vòng đời response body phụ thuộc vào `BodyHandler` được chọn. Handler tạo `String`, `byte[]`, file hoặc giá trị discard sẽ tự quản lý việc tiêu thụ body theo cách của nó; handler trả `InputStream` yêu cầu ứng dụng đọc hết hoặc đóng stream; handler trả publisher yêu cầu subscriber quản lý demand và cancel khi không cần dữ liệu nữa. Xử lý body đúng cách giúp giải phóng tài nguyên kịp thời, tránh giữ kết nối không cần thiết và duy trì khả năng phục vụ ổn định dưới tải.
+In `java.net.http.HttpClient`, the response body lifecycle depends on the selected `BodyHandler`. Handlers producing `String`, `byte[]`, a file, or a discarded value manage body consumption in their own way; handlers returning `InputStream` require the application to drain or close the stream; handlers returning a publisher require the subscriber to manage demand and cancel when data is no longer needed. Proper body handling releases resources promptly, avoids holding unnecessary connections, and maintains stable service under load.
 
-## Tài liệu tham khảo
+## References
 
 - [Java 26 API – HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Java 26 API – HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)

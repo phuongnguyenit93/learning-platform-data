@@ -1,34 +1,34 @@
-# Messager và thông báo gắn vào phần tử nguồn trong Annotation Processing (Java 17+)
+# Messager and Source-Element-Attached Diagnostics in Annotation Processing (Java 17+)
 
-## 1. Messager giải quyết vấn đề gì?
+## 1. What Problem Does Messager Solve?
 
-Trong **Java Annotation Processing**, processor kiểm tra mã nguồn thông qua mô hình `Element` và `AnnotationMirror`. Khi annotation không hợp lệ, nếu chỉ gọi `System.out.println(...)` hoặc ném một exception chung, developer khó biết **file nào, dòng nào, annotation hoặc giá trị nào** đang sai. Cơ chế chính thức dành cho việc báo lỗi là **`javax.annotation.processing.Messager`**.
+In **Java Annotation Processing**, a processor inspects source code through the `Element` and `AnnotationMirror` model. When an annotation is invalid, merely calling `System.out.println(...)` or throwing a generic exception makes it hard for developers to know **which file, line, annotation, or value** is wrong. The official reporting mechanism is **`javax.annotation.processing.Messager`**.
 
-`Messager` cho phép processor xuất **error**, **warning**, **mandatory warning** hoặc **note** theo định dạng mà công cụ biên dịch và IDE có thể tiếp nhận. Quan trọng hơn, processor có thể truyền **`Element`, `AnnotationMirror` và `AnnotationValue`** làm *gợi ý vị trí nguồn*, giúp thông báo gắn với khai báo, annotation hoặc thuộc tính trong annotation cụ thể.
+`Messager` lets a processor emit **errors**, **warnings**, **mandatory warnings**, or **notes** in a structured form that compiler tools and IDEs can consume. More importantly, a processor can pass **`Element`, `AnnotationMirror`, and `AnnotationValue`** as *source location hints*, attaching the diagnostic to the specific declaration, annotation, or annotation member.
 
-Ví dụ khai báo:
+Example declaration:
 
 ```java
 @Label("  ")
 class Sample {}
 ```
 
-Nếu `@Label.value()` không được để trống, một processor tốt cần chỉ vào giá trị chuỗi `"  "`, thay vì chỉ báo mơ hồ rằng “config is invalid”.
+If `@Label.value()` must not be blank, a good processor points directly to the string literal `"  "`, rather than vaguely reporting "config is invalid".
 
-**Ý chính:** `Messager` là một phần của **Annotation Processing API hiện vẫn được hỗ trợ trên Java 17+**. Processor nhận đối tượng từ `ProcessingEnvironment.getMessager()` và gọi trong quá trình `process(...)`. Thông báo có thể được javac in ra, IDE gạch chân hoặc Java Compiler API thu qua `DiagnosticListener`.
+**Key takeaway:** `Messager` is part of the **Annotation Processing API still supported in Java 17+**. The processor obtains it from `ProcessingEnvironment.getMessager()` and calls it inside `process(...)`. Messages may be printed by `javac`, underlined in an IDE, or collected via `DiagnosticListener` through the Java Compiler API.
 
-Mục tiêu:
-1. Phân biệt `Messager` với `System.out`, exception và `DiagnosticCollector`.
-2. Hiểu bốn overload `printMessage(...)` và độ chính xác vị trí.
-3. Phân biệt các loại `Diagnostic.Kind` và tác động của `ERROR`.
-4. Lấy `Element`, `AnnotationMirror` và `AnnotationValue` hợp lệ để báo lỗi trúng chỗ.
-5. Chạy ví dụ Java 17+ có **warning ở khai báo class** và **error tại giá trị annotation**.
-6. Tích hợp processor trong Gradle/Maven và kiểm thử diagnostics đáng tin.
+Objectives:
+1. Distinguish `Messager` from `System.out`, exceptions, and `DiagnosticCollector`.
+2. Understand the four `printMessage(...)` overloads and location precision.
+3. Distinguish `Diagnostic.Kind` severities and the impact of `ERROR`.
+4. Obtain valid `Element`, `AnnotationMirror`, and `AnnotationValue` references to report errors accurately.
+5. Run a Java 17+ example with a **warning on the class declaration** and an **error on the annotation value**.
+6. Integrate the processor into Gradle/Maven and test diagnostics reliably.
 
-## 2. Messager nằm ở đâu trong pipeline javac?
+## 2. Where Does Messager Sit in the javac Pipeline?
 
 ```text
-                Nguồn Java
+                Java Source
                     |
              JavaCompiler / javac
                     |
@@ -41,7 +41,7 @@ Mục tiêu:
               |             |
           Element           +-- NOTE / WARNING / ERROR
           AnnotationMirror       |
-          AnnotationValue        +-- vị trí source hint:
+          AnnotationValue        +-- source hint location:
                                   element / annotation / value
                                         |
                                  DiagnosticListener
@@ -50,20 +50,20 @@ Mục tiêu:
                             IDE, console, build log, CI
 ```
 
-Các kiểu cần biết:
+Types to know:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `AbstractProcessor` hoặc `Processor` | Điểm mở rộng xử lý annotation trong các **round** của compiler. |
-| `ProcessingEnvironment` | Cấp công cụ của processor, trong đó có `getMessager()`, `getElementUtils()`, `getTypeUtils()` và `getFiler()`. |
-| `Messager` | Báo lỗi/cảnh báo/ghi chú, có thể gắn *source position hint*. |
-| `Element` | Mô hình một khai báo, như class, method, field, parameter. |
-| `AnnotationMirror` | Mô hình một annotation áp dụng trên element. |
-| `AnnotationValue` | Mô hình giá trị thành phần của annotation. |
-| `Diagnostic.Kind` | Phân loại mức độ thông báo: `ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE`, `OTHER`. |
-| `DiagnosticCollector` | Công cụ **phía gọi compiler**, thu kết quả diagnostic từ compilation task. |
+| `AbstractProcessor` or `Processor` | Extension point for processing annotations across compiler **rounds**. |
+| `ProcessingEnvironment` | Provides processor tools, including `getMessager()`, `getElementUtils()`, `getTypeUtils()`, and `getFiler()`. |
+| `Messager` | Emits errors, warnings, or notes, optionally attached to a *source position hint*. |
+| `Element` | Model of a declaration such as a class, method, field, or parameter. |
+| `AnnotationMirror` | Model of an annotation applied to an element. |
+| `AnnotationValue` | Model of an annotation member's value. |
+| `Diagnostic.Kind` | Severity levels: `ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE`, `OTHER`. |
+| `DiagnosticCollector` | **Compiler-caller-side** utility collecting diagnostics from a compilation task. |
 
-Bên trong processor:
+Inside a processor:
 
 ```java
 Messager messager = processingEnv.getMessager();
@@ -73,22 +73,22 @@ messager.printMessage(
         element);
 ```
 
-Đây là **snippet**, không phải chương trình độc lập: `element` phải là `Element` đã lấy từ compiler round hiện tại. `processingEnv` do `AbstractProcessor` quản lý sau khi processor được khởi tạo qua `init(...)`; không cần tự tạo đối tượng `Messager`.
+This is a **snippet**, not a standalone program: `element` must be an `Element` obtained from the current compiler round. `processingEnv` is managed by `AbstractProcessor` after the processor is initialized via `init(...)`; you never instantiate `Messager` manually.
 
-Một công cụ compile dùng Java Compiler API có thể cung cấp `DiagnosticCollector<JavaFileObject>` trong `JavaCompiler.getTask(...)`. Khi processor gọi `Messager.printMessage(...)`, diagnostic trở thành một phần của kết quả compiler; không có hợp đồng bắt buộc rằng nội dung đó phải xuất hiện trực tiếp trên `System.err`.
+A compilation caller using the Java Compiler API can pass a `DiagnosticCollector<JavaFileObject>` to `JavaCompiler.getTask(...)`. When the processor invokes `Messager.printMessage(...)`, the diagnostic becomes part of the compiler output; there is no guarantee that the text must go directly to `System.err`.
 
-## 3. Bốn overload printMessage: chọn mức gắn vị trí
+## 3. Four printMessage Overloads: Choosing Location Granularity
 
-Java SE 17 và các bản Java mới vẫn cung cấp các overload này:
+Java SE 17 and newer Java releases provide these four overloads:
 
-| Overload | Gợi ý vị trí | Khi nào chọn |
+| Overload | Location Hint | When to Choose |
 | --- | --- | --- |
-| `printMessage(kind, msg)` | Không gắn khai báo cụ thể | Lỗi/cảnh báo chung của processor, cấu hình toàn cục. |
-| `printMessage(kind, msg, element)` | Khai báo của `Element` | Sai tên class, method, field hoặc cấu trúc của một phần tử. |
-| `printMessage(kind, msg, element, annotationMirror)` | Annotation nằm trên element | Sai annotation hoặc quan hệ giữa các annotation. |
-| `printMessage(kind, msg, element, annotationMirror, annotationValue)` | Giá trị cụ thể bên trong annotation | Sai chuỗi/số/enum/class trong thuộc tính của annotation. |
+| `printMessage(kind, msg)` | Not attached to a specific declaration | General processor errors/warnings or global configuration issues. |
+| `printMessage(kind, msg, element)` | Declaration of `Element` | Invalid class, method, field name, or element structure. |
+| `printMessage(kind, msg, element, annotationMirror)` | Annotation on the element | Invalid annotation usage or conflict between annotations. |
+| `printMessage(kind, msg, element, annotationMirror, annotationValue)` | Specific value inside the annotation | Invalid string, number, enum, or class value on an annotation member. |
 
-Các chữ ký thực tế:
+Actual signatures:
 
 ```java
 void printMessage(Diagnostic.Kind kind, CharSequence msg);
@@ -103,17 +103,17 @@ void printMessage(Diagnostic.Kind kind, CharSequence msg,
                   Element e, AnnotationMirror a, AnnotationValue v);
 ```
 
-Bốn dòng trên là **khai báo API**, không phải các phương thức tự viết trong cùng class.
+The four lines above are **API declarations**, not methods to write yourself in the same class.
 
-**Ràng buộc quan trọng:**
-- `e` phải mô tả phần tử thực sự liên quan đến lỗi.
-- `a` phải là annotation mirror được áp dụng trên chính `e`.
-- `v` phải là giá trị thuộc annotation `a`, không phải object `String` thông thường hoặc giá trị giả do ứng dụng tự dựng.
-- Các đối tượng đó nên được lấy từ **mô hình compiler đang xử lý**. Không giữ rồi tái sử dụng `Element`/`AnnotationMirror` từ một compilation task khác.
+**Important constraints:**
+- `e` must describe the element genuinely associated with the error.
+- `a` must be an annotation mirror applied to `e` itself.
+- `v` must be a value belonging to annotation `a`, not an arbitrary `String` object or fabricated value.
+- These objects should come from the **active compiler model being processed**. Never retain and reuse `Element`/`AnnotationMirror` handles from another compilation task.
 
-Độ chính xác là **gợi ý vị trí**, không phải bảo đảm tọa độ tuyệt đối. Theo API, công cụ có thể không tìm được vị trí hoặc chỉ định vị gần đúng, nhất là phần tử lấy từ compiled class, annotation được tổng hợp, giá trị mặc định không hiện trong source, hoặc các compiler/IDE khác nhau.
+Precision is a **location hint**, not an absolute coordinate guarantee. Per the API, tools may fail to locate the position or provide an approximate location, particularly for elements from compiled class files, synthesized annotations, defaulted values absent from source, or across different compilers/IDEs.
 
-Ví dụ cùng một lỗi:
+Example of reporting the same error at each level:
 
 ```java
 messager.printMessage(
@@ -129,41 +129,41 @@ messager.printMessage(
         Diagnostic.Kind.ERROR, "Invalid label", element, mirror, value);
 ```
 
-Đây là **snippet minh họa**: `messager`, `element`, `mirror` và `value` phải được lấy từ processor và phải chỉ đến cùng quan hệ element–annotation–value hợp lệ. Khi có thể, ưu tiên overload **chi tiết nhất phù hợp vấn đề**, vì IDE và compiler có thêm dữ liệu để trỏ đến vị trí nguồn.
+This is an **illustrative snippet**: `messager`, `element`, `mirror`, and `value` must come from the processor and refer to the same valid element–annotation–value relationship. Whenever possible, prefer the **most specific overload matching the issue**, giving IDEs and compilers maximum information to pinpoint the source location.
 
-## 4. Diagnostic.Kind: loại thông báo và tác động
+## 4. Diagnostic.Kind: Message Severities and Impact
 
-| Kind | Ý nghĩa | Cách dùng phù hợp |
+| Kind | Meaning | Appropriate Usage |
 | --- | --- | --- |
-| `ERROR` | Lỗi biên dịch do processor báo. | Annotation không đáp ứng ràng buộc bắt buộc; compilation phải thất bại. |
-| `WARNING` | Cảnh báo thông thường; biên dịch có thể tiếp tục. | Hành vi đáng ngờ hoặc cấu hình không khuyến khích nhưng chưa bắt buộc sửa. |
-| `MANDATORY_WARNING` | Cảnh báo phải được công cụ báo theo hợp đồng diagnostic. | Vấn đề được đánh dấu là cần thông báo bắt buộc theo quy tắc tool. Không dùng để thay `ERROR`. |
-| `NOTE` | Ghi chú/thông tin bổ trợ. | Thông tin ngắn, có ích khi debug; tránh quá nhiều dòng. |
-| `OTHER` | Thông báo không thuộc bốn nhóm trên. | Hiếm khi hữu ích cho validation nghiệp vụ; ưu tiên kind rõ nghĩa. |
+| `ERROR` | Compilation error emitted by the processor. | Annotation violates a mandatory constraint; compilation must fail. |
+| `WARNING` | Standard warning; compilation can proceed. | Questionable pattern or discouraged configuration not yet fatal. |
+| `MANDATORY_WARNING` | Warning that the tool is required to report per diagnostic contract. | Issue flagged as mandatory warning per tool rules. Do not use as a substitute for `ERROR`. |
+| `NOTE` | Informational note. | Brief helpful debug info; avoid excessive output. |
+| `OTHER` | Message outside the four groups above. | Rarely useful for domain validation; prefer explicit kinds. |
 
-Các nguyên tắc:
-- Gọi `messager.printMessage(Diagnostic.Kind.ERROR, "...", e)` **đánh dấu lỗi compiler**, thay vì cần ném exception để dừng processor. Processor nên tiếp tục an toàn để báo thêm lỗi có ích trong cùng lượt.
-- Một warning **không mặc định làm compilation thất bại**, nhưng cấu hình build như `-Werror` có thể nâng warning thành lỗi.
-- Lỗi có thể được IDE báo trực quan hoặc được tool thu lại; đừng đánh giá mức độ thành công bằng cách tìm kiếm chuỗi “error” trong console.
-- `NOTE` không nên chứa dữ liệu bí mật hoặc source người dùng có thông tin nhạy cảm. Build logs thường được lưu trên CI.
-- Không bắt buộc có đúng một diagnostic cho một lỗi logic, nhưng nên **tránh trùng** cùng thông báo qua nhiều round.
+Principles:
+- Calling `messager.printMessage(Diagnostic.Kind.ERROR, "...", e)` **marks a compiler error**, eliminating the need to throw an exception to halt the processor. The processor can continue safely to report additional useful errors in the same pass.
+- A warning **does not fail compilation by default**, though build flags like `-Werror` can promote warnings to errors.
+- Errors may be rendered visually by an IDE or captured programmatically; do not gauge success by searching console output for the string "error".
+- `NOTE` messages should not leak secrets or sensitive user source data. Build logs are often retained in CI.
+- There is no rule requiring a single diagnostic per logical error, though you should **avoid repeating** the same message across rounds.
 
-## 5. Lấy Element, AnnotationMirror và AnnotationValue đúng cách
+## 5. Obtaining Element, AnnotationMirror, and AnnotationValue Properly
 
-Thông thường, `process(...)` được truyền tập `TypeElement` đại diện annotation được xử lý và `RoundEnvironment`. Có thể lấy các phần tử liên quan bằng:
+Typically, `process(...)` receives a set of annotation `TypeElement`s to process along with `RoundEnvironment`. Relevant elements can be retrieved with:
 
 ```java
 for (TypeElement annotation : annotations) {
     for (Element element :
             roundEnv.getElementsAnnotatedWith(annotation)) {
-        // element là khai báo sử dụng annotation đó
+        // element is a declaration bearing that annotation
     }
 }
 ```
 
-Đây là snippet đặt trong phương thức `process(...)`. Không nên dùng reflection runtime như `Class.getAnnotation(...)` để phân tích source: annotation processor hoạt động trên **mô hình biên dịch**, bao gồm cả class chưa được tạo bytecode.
+This snippet belongs inside `process(...)`. Do not use runtime reflection such as `Class.getAnnotation(...)` to inspect source code: annotation processors operate on the **compile-time model**, including classes that do not yet have bytecode.
 
-Để tìm annotation cụ thể trên element:
+To locate a specific annotation on an element:
 
 ```java
 for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
@@ -171,39 +171,39 @@ for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
             .equals(annotation)) {
         continue;
     }
-    // mirror tương ứng với TypeElement của annotation đang xử lý
+    // mirror matches the TypeElement of the annotation being processed
 }
 ```
 
-Đoạn này cũng là snippet, biến `annotation` là `TypeElement` của annotation; `element` là khai báo trong compiler round hiện tại.
+This is also a snippet, where `annotation` is the annotation's `TypeElement` and `element` is a declaration in the current compiler round.
 
-Để lấy giá trị viết tường minh trong annotation:
+To retrieve values written explicitly in the annotation:
 
 ```java
 for (var entry : mirror.getElementValues().entrySet()) {
     if (entry.getKey().getSimpleName().contentEquals("value")) {
         AnnotationValue value = entry.getValue();
         Object raw = value.getValue();
-        // Kiểm tra raw theo kiểu tương ứng của annotation member.
+        // Validate raw according to the expected type of the annotation member.
     }
 }
 ```
 
-`getElementValues()` chỉ trả các giá trị **được ghi tường minh** trong annotation. Nếu muốn áp dụng cả default values, dùng `processingEnv.getElementUtils().getElementValuesWithDefaults(mirror)` để lấy kết quả logic hoàn chỉnh. Tuy vậy, default value **không xuất hiện ở source sử dụng annotation**, nên không thể kỳ vọng diagnostic trỏ vào một literal không tồn tại. Khi giá trị mặc định dẫn tới lỗi, hãy gắn lỗi vào annotation hoặc element.
+`getElementValues()` returns only values **explicitly written** in the annotation. If you also want default values applied, call `processingEnv.getElementUtils().getElementValuesWithDefaults(mirror)` to get the complete logical map. However, default values **do not appear at the annotation use site in source**, so you cannot expect a diagnostic to point to a non-existent literal. When a default value causes an error, attach the hint to the annotation or element.
 
-**Đừng ép tất cả `AnnotationValue` thành `String`.** Giá trị có thể là primitive, `String`, enum constant, `TypeMirror`, nested annotation hoặc list giá trị (array). Xử lý theo hợp đồng kiểu annotation, ví dụ dùng `instanceof String` khi member khai báo `String value()`.
+**Do not cast every `AnnotationValue` to `String`.** A value may be a primitive, `String`, enum constant, `TypeMirror`, nested annotation, or list of values (array). Handle it according to the annotation member's contract—for example, using `instanceof String` when the member is declared as `String value()`.
 
-## 6. Chương trình Java 17+ chạy được: diagnostic trỏ đến class và literal
+## 6. Runnable Java 17+ Program: Diagnostics Pointing to Class and Literal
 
-Ví dụ này nằm trong **một file** `MessagerDemo.java`. Nó:
-1. Tạo nguồn Java ảo chứa annotation `@Label("  ")` và class `Sample`.
-2. Dùng `JavaCompiler` gọi annotation processor trực tiếp bằng `task.setProcessors(...)`.
-3. Processor phát `WARNING` gắn với `Element` của class, và `ERROR` gắn với `AnnotationValue`.
-4. `DiagnosticCollector` thu diagnostic, chương trình in kiểu, số dòng và thông điệp.
+This example fits in a **single file**, `MessagerDemo.java`. It:
+1. Creates an in-memory Java source containing `@Label("  ")` and class `Sample`.
+2. Uses `JavaCompiler` to invoke the annotation processor directly via `task.setProcessors(...)`.
+3. Emits a `WARNING` attached to the class `Element`, and an `ERROR` attached to the `AnnotationValue`.
+4. Uses `DiagnosticCollector` to capture diagnostics and prints their kind, line number, and message.
 
-Cách này **không phụ thuộc processor discovery ngầm** và hoạt động trên JDK 17+. Chọn `--release 17` và `-proc:only` để chạy annotation processing mà không cần tạo `.class` cho source ví dụ.
+This approach **does not depend on implicit processor discovery** and works on JDK 17+. It passes `--release 17` and `-proc:only` to run annotation processing without emitting `.class` files for the sample source.
 
-### 6.1. Mã nguồn đầy đủ MessagerDemo.java
+### 6.1. Complete Source Code: MessagerDemo.java
 
 ```java
 import java.net.URI;
@@ -248,7 +248,7 @@ public final class MessagerDemo {
                 for (Element element :
                         round.getElementsAnnotatedWith(annotation)) {
 
-                    // Cảnh báo gắn vào khai báo class Sample.
+                    // Warning attached to the Sample class declaration.
                     messager.printMessage(
                             Diagnostic.Kind.WARNING,
                             "checking " + element.getSimpleName(),
@@ -270,7 +270,7 @@ public final class MessagerDemo {
                                             instanceof String value
                                     && value.isBlank()) {
 
-                                // Gắn lỗi vào literal "  " trong @Label.
+                                // Error attached to the "  " literal in @Label.
                                 messager.printMessage(
                                         Diagnostic.Kind.ERROR,
                                         "label must not be blank",
@@ -324,7 +324,7 @@ public final class MessagerDemo {
                     null,
                     List.of(source));
 
-            // Chỉ định processor chủ động, không dựa vào auto-discovery.
+            // Explicitly provide the processor rather than relying on auto-discovery.
             task.setProcessors(List.of(new CheckProcessor()));
 
             boolean compiled = Boolean.TRUE.equals(task.call());
@@ -346,16 +346,16 @@ public final class MessagerDemo {
 }
 ```
 
-### 6.2. Biên dịch, chạy và stdout
+### 6.2. Compilation, Execution, and Stdout
 
-Đứng trong thư mục chứa `MessagerDemo.java`, dùng **JDK 17 trở lên**:
+From the directory containing `MessagerDemo.java`, using **JDK 17 or newer**:
 
 ```bash
 javac MessagerDemo.java
 java MessagerDemo
 ```
 
-Với javac/JDK đã kiểm chứng, stdout chính xác:
+With the verified `javac`/JDK, exact stdout is:
 
 ```text
 success=false
@@ -363,39 +363,39 @@ WARNING line=4 message=checking Sample
 ERROR line=3 message=label must not be blank
 ```
 
-**Vì sao dòng 4 và dòng 3?**
-- Chuỗi `code` tạo source có dòng 1 là `package demo;`, dòng 2 là khai báo `@interface Label`, dòng 3 là `@Label("  ")` và dòng 4 là `class Sample {}`.
-- Overload nhận `Element` báo warning vào khai báo `Sample` ở **dòng 4**.
-- Overload nhận `Element, AnnotationMirror, AnnotationValue` báo lỗi vào **giá trị thuộc annotation ở dòng 3**.
-- `success=false` là hợp lý vì processor đã phát `Diagnostic.Kind.ERROR`; không phải vì Java source sai cú pháp.
-- `-proc:only` chạy processor mà không tạo class output của source `demo.Sample`. Nếu bỏ option này và dùng chế độ biên dịch đầy đủ, vẫn có thể nhận diagnostic, nhưng khi có `ERROR` task không thành công.
+**Why line 4 and line 3?**
+- The `code` string creates a source file where line 1 is `package demo;`, line 2 is `@interface Label`, line 3 is `@Label("  ")`, and line 4 is `class Sample {}`.
+- The overload taking `Element` attaches the warning to the `Sample` declaration on **line 4**.
+- The overload taking `Element, AnnotationMirror, AnnotationValue` attaches the error to the **annotation value on line 3**.
+- `success=false` is expected because the processor emitted `Diagnostic.Kind.ERROR`, not because of invalid Java syntax.
+- `-proc:only` runs the processor without generating class output for `demo.Sample`. If you omit this flag and use full compilation, diagnostics are still reported, and the task fails whenever `ERROR` is emitted.
 
-Thông báo, vị trí chính xác và thứ tự diagnostic có thể khác theo compiler/IDE, đặc biệt khi source được sinh hoặc vị trí không khả dụng. Output trên cố định cho **javac được dùng kiểm thử** với source này; ứng dụng production không nên so sánh nguyên văn toàn bộ câu chữ hoặc số dòng mà không kiểm soát compiler và source.
+Exact messages, locations, and diagnostic ordering may differ across compilers or IDEs, especially for generated sources or unavailable positions. The output above is fixed for the **tested `javac`** on this exact source; production applications should not perform verbatim string or line-number comparisons without controlling the compiler and source.
 
-### 6.3. Thử nghiệm thay đổi code
+### 6.3. Experimenting with Code Changes
 
-Để xem trường hợp **không lỗi**, thay dòng annotation trong chuỗi source từ:
+To observe the **error-free** case, change the annotation line in the source string from:
 
 ```java
 @Label("  ")
 ```
 
-thành:
+to:
 
 ```java
 @Label("valid")
 ```
 
-Hai dòng là snippet của **source bên trong text block**, không phải chương trình riêng. Khi chạy lại:
-- Processor vẫn báo `WARNING` từ ví dụ (vì dòng warning được gọi vô điều kiện cho class được annotate).
-- Không có `ERROR` “label must not be blank”.
-- `task.call()` trả `true` trong môi trường compiler hợp lệ, kể cả khi dùng `-proc:only`.
+These two snippets represent the **source inside the text block**, not standalone programs. When rerun:
+- The processor still emits the example `WARNING` (because the warning call is unconditional for annotated classes).
+- There is no `"label must not be blank"` `ERROR`.
+- `task.call()` returns `true` in a valid compiler environment, even with `-proc:only`.
 
-Trong processor dùng thực tế, chỉ báo `WARNING` khi có vấn đề thực sự và cân nhắc tránh phát warning ở mọi phần tử như bản demo minh họa.
+In real processors, emit `WARNING` only when an actual issue exists and avoid unconditionally warning on every element as the demo does.
 
-## 7. Báo lỗi vào annotation và annotation value một cách chính xác
+## 7. Pinpointing Diagnostics on Annotations and Annotation Values
 
-Giả sử annotation có hai thuộc tính:
+Suppose an annotation has two members:
 
 ```java
 @interface Route {
@@ -407,7 +407,7 @@ Giả sử annotation có hai thuộc tính:
 class Resource {}
 ```
 
-Khi kiểm tra `path` rỗng, nên tìm `AnnotationMirror` của `Route` và `AnnotationValue` tương ứng với `path`, rồi dùng overload bốn đối số:
+When validating that `path` is non-empty, locate the `AnnotationMirror` for `Route` and the `AnnotationValue` for `path`, then use the five-argument overload:
 
 ```java
 messager.printMessage(
@@ -418,18 +418,18 @@ messager.printMessage(
         pathAnnotationValue);
 ```
 
-Đây là **snippet minh họa**, không độc lập: `resourceElement`, `routeMirror` và `pathAnnotationValue` được lấy từ model của compilation task hiện tại. Không gắn mọi lỗi vào class nếu có thể định vị chính xác thuộc tính annotation gây lỗi.
+This is an **illustrative snippet**, not standalone: `resourceElement`, `routeMirror`, and `pathAnnotationValue` come from the current compilation task's model. Do not attach every error only to the class when you can pinpoint the offending annotation member.
 
-Nếu giá trị `method` sử dụng default `"GET"` và người viết chỉ ghi `@Route(path="/x")`, thì:
-- `routeMirror.getElementValues()` **không có** entry `method` do nó không được viết tường minh.
-- `Elements.getElementValuesWithDefaults(routeMirror)` có thể trả giá trị logic `"GET"`.
-- Nếu default đó là nguyên nhân phát sinh lỗi, không có literal `method = "GET"` trên source khai báo `Resource` để trỏ vào; hãy đặt hint lên annotation/class và trình bày rõ nguyên nhân trong message.
+If `method` uses its default `"GET"` and the author writes only `@Route(path="/x")`:
+- `routeMirror.getElementValues()` **does not contain** an entry for `method` because it was not explicitly written.
+- `Elements.getElementValuesWithDefaults(routeMirror)` returns the logical value `"GET"`.
+- If that default causes an error, there is no `method = "GET"` literal on `Resource` to point to; attach the hint to the annotation or class and state the cause clearly in the message.
 
-Với annotation repeatable, phần tử có thể hiển thị qua container annotation; processor cần hỗ trợ container và cấu trúc mô hình tương ứng. Không giả định `getAnnotationMirrors()` luôn trả annotation lặp theo đúng một hình dạng trong mọi tình huống.
+For repeatable annotations, elements may appear wrapped in a container annotation; the processor must handle the container and its model structure accordingly. Never assume `getAnnotationMirrors()` always presents repeated annotations in a single uniform shape across all cases.
 
-## 8. Tổ chức annotation processor thực tế
+## 8. Structuring an Annotation Processor in Practice
 
-Ví dụ một processor thường được đóng gói thành JAR riêng:
+In practice, a processor is usually packaged in its own JAR:
 
 ```text
 app/
@@ -442,14 +442,14 @@ checks-processor/
     javax.annotation.processing.Processor
 ```
 
-**Những điểm thiết kế quan trọng:**
-1. **Annotation API** và **processor implementation** là hai vai trò riêng. Code ứng dụng cần thấy annotation khi compile; bản processor chạy trong môi trường công cụ build.
-2. Đăng ký processor bằng file `META-INF/services/javax.annotation.processing.Processor` chứa **tên đầy đủ của class processor** theo SPI chuẩn; hoặc chỉ định processor rõ ràng bằng `-processor`/`CompilationTask.setProcessors`. Nếu dùng named module, có thể khai báo `provides javax.annotation.processing.Processor with ...` theo JPMS.
-3. Bộ build nên chọn **processor path/processor module path** riêng; không đặt processor tùy tiện vào runtime artifact.
-4. Trong Gradle, sử dụng cấu hình `annotationProcessor`; với Maven, khai báo processor theo cấu hình phiên bản plugin đang dùng thay vì dựa vào processor bất kỳ trên application classpath.
-5. Với JDK hiện đại, đặc biệt từ JDK 23 trở đi, **cấu hình annotation processing một cách tường minh** để tránh phụ thuộc vào cơ chế tự tìm processor ngầm. Nếu cần tắt hẳn processing, sử dụng `-proc:none`.
+**Important design points:**
+1. **Annotation API** and **processor implementation** have distinct roles. Application code needs the annotation on its compile classpath; the processor runs inside the build tool's environment.
+2. Register the processor via `META-INF/services/javax.annotation.processing.Processor` containing the **fully qualified processor class name** per standard SPI, or specify the processor explicitly via `-processor`/`CompilationTask.setProcessors`. When using named modules, declare `provides javax.annotation.processing.Processor with ...` per JPMS.
+3. Builds should configure a separate **processor path/processor module path**; avoid leaking processors onto the runtime artifact.
+4. In Gradle, use the `annotationProcessor` configuration; in Maven, configure processors according to your compiler plugin version rather than relying on arbitrary processors on the application classpath.
+5. On modern JDKs, especially JDK 23 and later, **configure annotation processing explicitly** rather than relying on implicit processor discovery. To disable processing altogether, pass `-proc:none`.
 
-Ví dụ phần dependency trong **Gradle Groovy DSL**, với các project đã khai báo đúng:
+Example dependency block in **Gradle Groovy DSL**, assuming projects are declared properly:
 
 ```groovy
 dependencies {
@@ -458,36 +458,36 @@ dependencies {
 }
 ```
 
-Đây là **snippet build.gradle**, không phải Java code. Khi annotation cần ở runtime, dùng dependency scope phù hợp với `@Retention` và runtime architecture; `compileOnly` chỉ là ví dụ cho annotation dùng ở compile time. Nếu processor trực tiếp phụ thuộc annotation API, bản processor cần khai báo và đóng gói dependency đúng phía **processor classpath** của Gradle.
+This is a **build.gradle snippet**, not Java code. When an annotation is needed at runtime, choose a dependency scope matching `@Retention` and runtime architecture; `compileOnly` is only an example for compile-time annotations. If the processor itself depends on the annotation API, the processor must declare and package that dependency on Gradle's **processor classpath**.
 
-Với **Maven**, dùng cấu hình rõ ràng để khai báo annotation processor và đường tìm kiếm của nó theo phiên bản Maven Compiler Plugin được chọn, đồng thời bảo đảm annotation API có mặt trên compile classpath. Kiểm chứng bằng lệnh build thực tế và log processor: không được kết luận rằng JAR processor đã nằm trong dependencies thì processor sẽ chắc chắn được thực thi.
+With **Maven**, configure annotation processors and their paths explicitly according to your Maven Compiler Plugin version, while ensuring the annotation API is present on the compile classpath. Verify with real build commands and processor logs: never assume that merely adding a processor JAR to `<dependencies>` guarantees execution.
 
-## 9. Khi nào dùng Messager, khi nào dùng exception hoặc logging?
+## 9. When to Use Messager vs. Exceptions or Logging
 
-| Nhu cầu | Công cụ phù hợp | Lý do |
+| Need | Appropriate Tool | Reason |
 | --- | --- | --- |
-| Người dùng khai báo annotation sai | `Messager.printMessage(ERROR, ..., element, mirror, value)` | Đây là lỗi **nguồn Java của consumer**; nên chỉ rõ chỗ cần sửa. |
-| Cảnh báo một field/method không tối ưu | `Messager.printMessage(WARNING, ..., element)` | IDE có thể gắn warning vào khai báo. |
-| Thông tin chung về cấu hình processor | `Messager.printMessage(NOTE, ...)` | Có thể hiển thị trong compiler/IDE mà không gắn vào source. |
-| Processor gặp lỗi môi trường không thể phục hồi | Exception có thông tin nguyên nhân; có thể thêm diagnostic thích hợp | Không phải mọi lỗi đều thuộc về annotation của người dùng. |
-| Theo dõi hiệu năng, telemetry nội bộ | Logger của môi trường build (cẩn trọng) | Logging không thay thế diagnostics gắn vào source. |
-| Ứng dụng gọi JavaCompiler muốn thu lỗi | `DiagnosticListener` hoặc `DiagnosticCollector` | Bên ngoài processor, lấy thông tin chuẩn về loại lỗi, file, line và message. |
+| User wrote an invalid annotation | `Messager.printMessage(ERROR, ..., element, mirror, value)` | This is an error in **consumer Java source**; point directly to what needs fixing. |
+| Warn about a suboptimal field/method | `Messager.printMessage(WARNING, ..., element)` | IDEs can attach the warning to the declaration. |
+| General info on processor configuration | `Messager.printMessage(NOTE, ...)` | Can appear in compiler/IDE output without tying to source. |
+| Processor hits an unrecoverable environment failure | Exception with root-cause info; optionally an appropriate diagnostic | Not every failure stems from a user annotation error. |
+| Performance tracing or internal telemetry | Build environment logger (used sparingly) | Logging is no substitute for source-attached diagnostics. |
+| Caller of `JavaCompiler` wants to collect errors | `DiagnosticListener` or `DiagnosticCollector` | Outside the processor, receives structured kind, file, line, and message. |
 
-Tránh lạm dụng `System.out.println` trong processor: stdout có thể không được IDE định tuyến thành lỗi, không có vị trí gắn nguồn, khó machine-read và làm nhiễu logs. Cũng tránh dùng `throw new IllegalArgumentException(...)` cho mỗi lỗi khai báo của developer: exception thường làm thất bại processor mà không gắn chính xác nguồn, thậm chí ngăn báo các lỗi khác.
+Avoid overusing `System.out.println` inside a processor: stdout may not be routed as errors by IDEs, lacks source locations, is hard to parse reliably, and clutters logs. Also avoid throwing `IllegalArgumentException` for every developer declaration mistake: exceptions abort the processor without accurate source hints and prevent reporting subsequent errors.
 
-## 10. Annotation processing có nhiều round
+## 10. Multi-Round Annotation Processing
 
-Processor có thể được gọi nhiều lần trong một compilation task. Khi processor sinh source mới bằng `Filer`, compiler có thể mở thêm round; cuối quá trình có round hoàn tất với `roundEnv.processingOver() == true`.
+A processor may be invoked multiple times within one compilation task. When a processor generates new sources via `Filer`, the compiler opens additional rounds; at the end, a final round runs with `roundEnv.processingOver() == true`.
 
-Vì vậy:
-- Với thông báo gắn vào element, chỉ duyệt và báo lỗi cho các phần tử liên quan trong round hiện tại.
-- Đừng giữ reference `Element` và `AnnotationMirror` cho các compilation task khác; đây là model của compiler environment.
-- Cân nhắc việc mỗi round nhận các phần tử mới hay cũ, tránh lặp cùng một message cho cùng điều kiện.
-- Trong final round, tránh cố tạo source mới khi processing sắp kết thúc; hãy tổng hợp diagnostic thật cần thiết.
-- `roundEnv.errorRaised()` cho biết liệu một round trước đã có error được báo; processor có thể cân nhắc tránh phát sinh thêm output khi compilation đã không hợp lệ.
-- Giá trị trả về của `process(...)` nói processor có **claim** các annotation đang xử lý hay không, không phải boolean compile success. **`return true` không thay thế `Messager(ERROR,...)`**, và `return false` không tự làm compilation thất bại.
+Therefore:
+- For element-attached diagnostics, inspect and report only for relevant elements in the current round.
+- Do not hold references to `Element` or `AnnotationMirror` across separate compilation tasks; they belong to a single compiler environment.
+- Pay attention to whether each round delivers new or previously seen elements to avoid emitting duplicate messages for the same condition.
+- In the final round, avoid creating new sources as processing ends; summarize only truly needed diagnostics.
+- `roundEnv.errorRaised()` tells you whether an error was raised in a previous round; a processor can skip emitting further generated artifacts once compilation is already invalid.
+- The boolean return value of `process(...)` indicates whether the processor **claims** the processed annotations, not compilation success. **`return true` does not replace `Messager(ERROR, ...)`**, and `return false` does not fail compilation by itself.
 
-Đoạn tham khảo:
+Reference snippet:
 
 ```java
 @Override
@@ -505,11 +505,11 @@ public boolean process(
 }
 ```
 
-Đây là snippet của một subclass `AbstractProcessor` có cấu hình annotation types phù hợp. Phần chú thích mô tả chỗ đặt logic validation, không phải processor đầy đủ.
+This is a snippet of an `AbstractProcessor` subclass configured with matching annotation types. The comment marks where validation logic belongs; it is not a complete processor.
 
-## 11. Kiểm thử diagnostics đúng cách
+## 11. Testing Diagnostics Properly
 
-Chỉ gọi `javac` và tìm dòng có từ “error” là không đủ cho test compiler integration. Hãy kiểm tra bằng `JavaCompiler` và `DiagnosticCollector` hoặc một thư viện kiểm thử compiler phù hợp (nếu dự án đã dùng), dựa trên các thuộc tính có cấu trúc:
+Merely invoking `javac` and grepping for the word "error" is insufficient for compiler integration tests. Verify using `JavaCompiler` and `DiagnosticCollector` (or an established compile-testing library if your project already uses one) based on structured fields:
 
 ```java
 boolean hasExpectedError = diagnostics.getDiagnostics()
@@ -520,80 +520,80 @@ boolean hasExpectedError = diagnostics.getDiagnostics()
                         .contains("label must not be blank"));
 ```
 
-Đây là **snippet** khi biến `diagnostics` đã tồn tại trong test. Kiểm tra thêm `task.call() == false` với validation error. Khi kiểm soát chính xác source string và compiler, có thể kiểm tra `getLineNumber()`, `getColumnNumber()` và `getSource()`; nhưng đừng giả định mọi compiler/IDE luôn trả cùng vị trí hoặc cùng định dạng message.
+This is a **snippet** assuming `diagnostics` is already populated in a test. Also assert `task.call() == false` for validation errors. When you control both the exact source string and the compiler, you can inspect `getLineNumber()`, `getColumnNumber()`, and `getSource()`; however, never assume every compiler/IDE returns identical positions or message formatting.
 
-Một bộ kiểm thử tốt nên có:
-- **Valid annotation**: không có `ERROR` và compilation thành công.
-- **Invalid literal**: có `ERROR` đúng text, tốt nhất gắn `AnnotationValue` của member sai.
-- **Sai khai báo element**: cảnh báo/lỗi gắn với `Element`.
-- **Default value**: lỗi được mô tả đúng dù giá trị không được ghi tường minh trên source.
-- **Nhiều lỗi trong cùng file**: processor không dừng ở lỗi đầu tiên, tránh diagnostic trùng bất ngờ.
-- **Nhiều rounds**: tránh báo trùng hoặc sinh source sau final round.
-- **Compiler/build integration**: processor thực sự chạy trên Java toolchain mục tiêu, kể cả khi cấu hình processor paths khác nhau.
+A solid test suite should cover:
+- **Valid annotation**: no `ERROR` diagnostics and compilation succeeds.
+- **Invalid literal**: `ERROR` with the expected text, ideally attached to the offending member's `AnnotationValue`.
+- **Invalid element declaration**: warning/error attached to the `Element`.
+- **Default value**: error clearly described even when no literal exists in source.
+- **Multiple errors in one file**: processor does not abort on the first error and avoids unexpected duplicate diagnostics.
+- **Multiple rounds**: avoids duplicate reports or generating sources after the final round.
+- **Compiler/build integration**: processor actually runs on the target Java toolchain, including across different processor path setups.
 
-Có thể dùng kiểm thử với **`-Werror`** để bảo đảm CI từ chối warning, nhưng không áp dụng máy móc: một demo như `MessagerDemo` cố tình có warning, vì vậy khi bật `-Werror` có thể thay đổi trạng thái compilation. Cần thống nhất chính sách cảnh báo của dự án.
+You can test with **`-Werror`** to ensure CI rejects warnings, though do not apply it mechanically: a demo like `MessagerDemo` intentionally emits a warning, so enabling `-Werror` changes its compilation outcome. Align on your project's warning policy.
 
-## 12. Phân tích lỗi phổ biến
+## 12. Common Pitfalls Analysis
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Processor chạy nhưng chỉ có dòng chung không trỏ source | Gọi `printMessage(kind,msg)` không có `Element` | Gắn `Element` hoặc annotation/value phù hợp. |
-| Error chỉ vào class thay vì literal annotation | Dùng overload 3 đối số trong khi có `AnnotationValue` | Lấy `AnnotationMirror` và member value, dùng overload chi tiết nhất. |
-| Chọn overload 5 đối số nhưng vị trí vẫn gần đúng | Không có mapping nguồn chính xác, element đến từ classfile hoặc default value | Chấp nhận giới hạn API, mô tả context rõ trong message. |
-| `getElementValues()` không thấy member có default | API chỉ trả member được ghi tường minh | Dùng `getElementValuesWithDefaults(...)` khi cần. |
-| Processor không chạy | Chưa cấu hình processor path/module path, service provider hoặc processor explicit | Dùng `-processor` hoặc `task.setProcessors`; cấu hình Gradle/Maven tường minh. |
-| `ERROR` làm build fail | Đây là hành vi đúng khi điều kiện validation bắt buộc bị vi phạm | Sửa annotation trong code người dùng; không bỏ qua lỗi. |
-| Warning biến thành build failure | Build bật `-Werror` | Quyết định policy hoặc sửa warning, không đánh đổi bằng cách nuốt diagnostic. |
-| Một lỗi bị báo nhiều lần | Logic chạy ở nhiều round hoặc duyệt chồng lặp | Giới hạn kiểm tra theo round/element; theo dõi trường hợp đã báo nếu cần. |
-| Processor báo “class not found” với source chưa compile | Dùng reflection thay vì annotation model API | Dùng `TypeElement`/`TypeMirror` và `Elements`/`Types` của compile environment. |
-| Dùng `System.out` thấy trong terminal nhưng IDE không đánh dấu | Không phải compiler diagnostic | Chuyển sang `Messager`. |
-| Test fail vì message/line thay đổi giữa JDK | So khớp output javac quá cứng | Kiểm tra `Kind` và thông điệp do bạn kiểm soát; pin compiler khi cần kiểm tra vị trí chi tiết. |
+| Processor runs but emits only unlocated messages | Called `printMessage(kind, msg)` without `Element` | Pass the appropriate `Element` or annotation/value. |
+| Error points to class instead of annotation literal | Used 3-argument overload even though `AnnotationValue` is available | Extract `AnnotationMirror` and member value; use the most specific overload. |
+| 5-argument overload still yields approximate position | No exact source mapping, element came from a class file, or defaulted value | Accept API limitations and state full context in the message. |
+| `getElementValues()` omits defaulted members | API returns only explicitly written members | Use `getElementValuesWithDefaults(...)` when defaults matter. |
+| Processor never executes | Missing processor path/module path, service provider, or explicit processor flag | Pass `-processor` or `task.setProcessors`; configure Gradle/Maven explicitly. |
+| `ERROR` fails the build | Expected behavior when a mandatory validation constraint is violated | Fix the annotation in user code; do not suppress the error. |
+| Warning turns into a build failure | Build enables `-Werror` | Fix the warning or adjust policy; never swallow diagnostics. |
+| Same error reported multiple times | Logic runs across rounds or loops redundantly | Scope checks per round/element; track already-reported cases if needed. |
+| Processor throws "class not found" for uncompiled source | Used reflection instead of the annotation model API | Use `TypeElement`/`TypeMirror` and `Elements`/`Types` from the compile environment. |
+| `System.out` shows in terminal but IDE shows no marker | Not a compiler diagnostic | Switch to `Messager`. |
+| Test fails because message/line varies across JDKs | Overly rigid `javac` output string matching | Assert `Kind` and processor-controlled text; pin compiler if testing exact positions. |
 
-## 13. Bảo đảm an toàn và hiệu quả của processor
+## 13. Keeping Processors Safe and Effective
 
-1. **Xác minh logic model, không dựng lại AST bằng chuỗi:** sử dụng `Element`/`AnnotationMirror`/`AnnotationValue` thay cho regex quét source.
-2. **Message ngắn và hành động được:** nêu điều kiện sai, tên annotation/member và cách sửa khi có thể. Ví dụ “@Label.value must be nonblank”.
-3. **Không tiết lộ dữ liệu nhạy cảm:** nếu annotation chứa secret, tránh đưa literal thật vào `Messager` vì compiler/CI logs có thể lưu dài hạn.
-4. **Chọn mức độ đúng:** `ERROR` cho constraint bắt buộc; `WARNING` cho vấn đề có thể tiếp tục; `NOTE` cho thông tin cần thiết.
-5. **Kiểm soát source location hint:** chỉ truyền mirror/value thuộc element được xử lý; không giả định line/column được hỗ trợ cho mọi model.
-6. **Không lạm dụng exception để báo lỗi người dùng:** dùng `Messager` để compiler và IDE thấy vị trí gắn nguồn.
-7. **Cấu hình processor rõ ràng ở build:** đóng gói đúng processor JAR, processor path; kiểm thử trên compiler thực, tránh phụ thuộc discovery không kiểm soát.
-8. **Thiết kế cho nhiều round:** không báo trùng, không giữ reference model lâu hơn compilation task, hiểu ý nghĩa `processingOver()` và `errorRaised()`.
-9. **Không coi annotation processor là sandbox:** processor là Java code thực thi trong compiler/build process và có thể đọc/ghi tài nguyên theo quyền tiến trình; chỉ sử dụng processor từ nguồn đáng tin.
-10. **Giữ tương thích phiên bản:** khai báo `@SupportedSourceVersion` phù hợp compiler target. Processor biên dịch bằng JDK mới cần được kiểm thử trên toolchain mà dự án thực tế sử dụng.
+1. **Validate the model, not string-parsed ASTs:** use `Element`/`AnnotationMirror`/`AnnotationValue` instead of regex scanning source files.
+2. **Keep messages concise and actionable:** state the violated rule, annotation/member name, and how to fix it when possible—e.g., `"@Label.value must be nonblank"`.
+3. **Never expose sensitive data:** if an annotation holds secrets, avoid echoing raw literals into `Messager` since compiler/CI logs persist.
+4. **Choose the right severity:** `ERROR` for mandatory constraints; `WARNING` for non-fatal issues; `NOTE` for essential informational output.
+5. **Validate source location hints:** only pass mirrors/values belonging to the element being processed; never assume line/column numbers are always available.
+6. **Do not abuse exceptions for user errors:** use `Messager` so compilers and IDEs get accurate source attachments.
+7. **Configure processors explicitly in builds:** package the processor JAR and processor path properly; test on the real compiler instead of relying on uncontrolled discovery.
+8. **Design for multiple rounds:** avoid duplicate reports, do not retain model references beyond the compilation task, and respect `processingOver()` and `errorRaised()`.
+9. **Never treat annotation processors as sandboxed:** processors are Java code executing inside the compiler/build process with the process's file/network privileges; use only trusted processors.
+10. **Maintain version compatibility:** declare `@SupportedSourceVersion` matching your compiler target. Processors compiled on newer JDKs must be tested on the project's actual toolchain.
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-**Câu 1.** Sự khác nhau giữa `printMessage(ERROR,"bad")` và `printMessage(ERROR,"bad", element)` là gì?
+**Question 1.** What is the difference between `printMessage(ERROR, "bad")` and `printMessage(ERROR, "bad", element)`?
 
-**Đáp án:** Cả hai đều báo lỗi, nhưng overload nhận `Element` cung cấp gợi ý để định vị lỗi ở khai báo nguồn liên quan.
+**Answer:** Both emit errors, but the overload taking `Element` provides a hint to attach the error to the related source declaration.
 
-**Câu 2.** Muốn đánh dấu literal của `@Label("  ")`, phải dùng overload nào?
+**Question 2.** To highlight the literal inside `@Label("  ")`, which overload should you call?
 
-**Đáp án:** `printMessage(kind, msg, element, annotationMirror, annotationValue)` với giá trị thuộc annotation mirror của chính element đó.
+**Answer:** `printMessage(kind, msg, element, annotationMirror, annotationValue)` using the value belonging to that exact element's annotation mirror.
 
-**Câu 3.** `getElementValues()` có trả member đang dùng giá trị default nhưng không được viết trong annotation không?
+**Question 3.** Does `getElementValues()` return members using default values that were omitted in source?
 
-**Đáp án:** Không. Muốn lấy giá trị logic kèm default, dùng `Elements.getElementValuesWithDefaults(...)`; với default không có literal ở nơi sử dụng, vị trí gắn có thể không cụ thể.
+**Answer:** No. To obtain logical values including defaults, use `Elements.getElementValuesWithDefaults(...)`; since defaults lack a literal at the use site, the location hint may be less specific.
 
-**Câu 4.** Vì sao demo in `success=false` dù Java source `Sample` không sai cú pháp?
+**Question 4.** Why does the demo print `success=false` even though `Sample` has no Java syntax errors?
 
-**Đáp án:** Processor cố ý phát `Diagnostic.Kind.ERROR` khi giá trị label chỉ có khoảng trắng; compiler đánh dấu compilation không thành công.
+**Answer:** The processor intentionally emitted `Diagnostic.Kind.ERROR` because the label value contained only whitespace; the compiler marks the compilation as failed.
 
-**Câu 5.** `process(...)` trả `false` có đồng nghĩa báo lỗi không?
+**Question 5.** Does returning `false` from `process(...)` signal a validation error?
 
-**Đáp án:** Không. Giá trị đó nói về việc processor có nhận xử lý/claim annotations hay không; muốn báo validation error dùng `Messager`.
+**Answer:** No. That boolean states whether the processor claims the annotations; to report validation errors, use `Messager`.
 
-**Câu 6.** Lời gọi `System.err.println("error")` bên trong processor có tương đương `Messager.ERROR` không?
+**Question 6.** Is `System.err.println("error")` inside a processor equivalent to `Messager.ERROR`?
 
-**Đáp án:** Không. In text thường không tạo compiler diagnostic có `Kind` và thông tin vị trí để IDE/test thu nhận.
+**Answer:** No. Plain text printing does not produce a compiler diagnostic with a `Kind` or source location for IDEs or test harnesses.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- [Java SE 17 — Messager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/Messager.html): bốn overload và quy tắc location hint.
-- [Java SE 17 — ProcessingEnvironment](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): cách processor nhận `Messager`, `Filer`, `Elements` và `Types`.
+- [Java SE 17 — Messager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/Messager.html): four overloads and location-hint rules.
+- [Java SE 17 — ProcessingEnvironment](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): how processors obtain `Messager`, `Filer`, `Elements`, and `Types`.
 - [Java SE 17 — AbstractProcessor](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): processor implementation.
-- [Java SE 17 — RoundEnvironment](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): các round và truy cập annotation trên elements.
-- [Java SE 17 — AnnotationMirror](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/lang/model/element/AnnotationMirror.html): `getElementValues()` và xử lý annotation model.
-- [Java SE 17 — Diagnostic](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/Diagnostic.html): `Kind`, vị trí và message.
-- [JDK 25 — javac tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `-processor`, `--processor-path`, `-proc:only` và cách cấu hình processing hiện đại.
+- [Java SE 17 — RoundEnvironment](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): rounds and accessing element annotations.
+- [Java SE 17 — AnnotationMirror](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/lang/model/element/AnnotationMirror.html): `getElementValues()` and working with the annotation model.
+- [Java SE 17 — Diagnostic](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/Diagnostic.html): `Kind`, locations, and messages.
+- [JDK 25 — javac tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `-processor`, `--processor-path`, `-proc:only`, and modern processing configuration.

@@ -1,228 +1,228 @@
-# Phân tích mẫu thực thi cùng sự kiện GC, cấp phát, khóa và I/O
+# Analyzing Execution Samples Alongside GC, Allocation, Lock, and I/O Events
 
-Khi một service Java chậm, nhìn riêng CPU hoặc heap thường chưa đủ để tìm nguyên nhân. Thread có thể đang chạy code tốn CPU, chờ garbage collection, tranh chấp monitor, bị park trong hàng đợi, hoặc đợi database, network hay file. **Java Flight Recorder (JFR)** ghi lại các sự kiện của JVM và ứng dụng theo dòng thời gian. Khi kết hợp **mẫu stack thực thi** với các event về GC, cấp phát, khóa và I/O trong cùng khoảng thời gian, ta có thể hình thành giả thuyết bottleneck và kiểm chứng bằng dữ liệu.
+When a Java service runs slowly, inspecting CPU or heap alone is rarely enough to locate the root cause. Threads may be executing CPU-heavy code, waiting on garbage collection, contending on monitors, parked on queues, or waiting on databases, networks, or files. **Java Flight Recorder (JFR)** captures JVM and application events along a shared timeline. Combining **execution stack samples** with GC, allocation, lock, and I/O events within the same window lets you form bottleneck hypotheses and verify them with data.
 
-Bài thuộc chương **Lấy mẫu JFR** của module **JAVA_VERSION_JAVA25**. Nội dung sử dụng JDK 25 và các khả năng JFR còn phù hợp hiện nay, đặc biệt **JEP 518 — JFR Cooperative Sampling**, cùng các event tiêu chuẩn như `jdk.ExecutionSample`, `jdk.ObjectAllocationSample`, `jdk.GarbageCollection`, `jdk.JavaMonitorEnter`, `jdk.ThreadPark`, `jdk.SocketRead` và `jdk.FileRead`. Bài tập trung vào phân tích mẫu thực thi cùng sự kiện GC, cấp phát, khóa và I/O; không dùng công cụ profiler cũ hoặc event legacy làm quy trình mặc định.
+This lesson belongs to the **JFR Sampling** chapter of the **JAVA_VERSION_JAVA25** module. It uses JDK 25 and currently applicable JFR capabilities—especially **JEP 518 — JFR Cooperative Sampling**—alongside standard events such as `jdk.ExecutionSample`, `jdk.ObjectAllocationSample`, `jdk.GarbageCollection`, `jdk.JavaMonitorEnter`, `jdk.ThreadPark`, `jdk.SocketRead`, and `jdk.FileRead`. It focuses on analyzing execution samples together with GC, allocation, lock, and I/O events; legacy profilers or legacy events are not used as the default workflow.
 
-> **Nguyên tắc đọc dữ liệu:** sample là quan sát thống kê tại những thời điểm được chọn, không phải bản ghi mọi lần gọi method hoặc mọi object allocation. Duration event ghi lại khoảng thời gian của một hoạt động được instrument. Hai loại dữ liệu trả lời hai câu hỏi khác nhau; cần đọc chúng cùng timeline và cùng workload.
+> **Data reading principle:** samples are statistical observations at chosen instants, not logs of every method invocation or object allocation. Duration events capture the elapsed time of instrumented operations. Both types of data answer different questions; read them together on the same timeline and workload.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích JFR recording, event, stack trace và sampling khác nhau như thế nào.
-2. Nêu vai trò của JEP 518 trong cơ chế cooperative sampling của HotSpot trên JDK 25.
-3. Dùng `jdk.ExecutionSample` để tìm method và call path tiêu tốn CPU.
-4. Dùng `jdk.ObjectAllocationSample` để tìm nơi tạo nhiều object và kết hợp với GC events.
-5. Đọc `jdk.GarbageCollection`, `jdk.GCPhasePause` và `jdk.GCHeapSummary` để phân tích chu kỳ GC và pause.
-6. Phân biệt monitor contention, Object.wait và park/lock contention qua các event phù hợp.
-7. Dùng `jdk.SocketRead`, `jdk.SocketWrite`, `jdk.FileRead` và `jdk.FileWrite` để tìm thời gian chờ I/O.
-8. Bắt đầu, kiểm tra, dump và dừng recording bằng `jcmd`; tóm tắt và lọc recording bằng `jfr`.
-9. Ghép các event theo timestamp, duration, thread và stack trace để kiểm tra giả thuyết.
-10. Chọn profile, event threshold và thời lượng recording phù hợp với mức overhead và mục tiêu vận hành.
-11. Nhận biết giới hạn của sampling, mất event, dữ liệu nhạy cảm và sai lệch do workload.
-12. Xây dựng quy trình điều tra hiệu năng có thể lặp lại cho ứng dụng Java/Spring Boot.
+1. Explain how JFR recordings, events, stack traces, and sampling differ.
+2. Describe the role of JEP 518 in HotSpot's cooperative sampling mechanism on JDK 25.
+3. Use `jdk.ExecutionSample` to find CPU-consuming methods and call paths.
+4. Use `jdk.ObjectAllocationSample` to locate high object allocation sites and correlate with GC events.
+5. Read `jdk.GarbageCollection`, `jdk.GCPhasePause`, and `jdk.GCHeapSummary` to analyze GC cycles and pauses.
+6. Distinguish monitor contention, `Object.wait`, and park/lock contention via appropriate events.
+7. Use `jdk.SocketRead`, `jdk.SocketWrite`, `jdk.FileRead`, and `jdk.FileWrite` to identify I/O wait times.
+8. Start, check, dump, and stop recordings with `jcmd`; summarize and filter recordings with `jfr`.
+9. Correlate events by timestamp, duration, thread, and stack trace to test hypotheses.
+10. Choose profiles, event thresholds, and recording durations aligned with overhead and operational goals.
+11. Recognize sampling limits, event loss, sensitive data, and workload-induced skew.
+12. Establish a repeatable performance investigation workflow for Java/Spring Boot applications.
 
-## 2. JFR ghi lại điều gì?
+## 2. What Does JFR Record?
 
-JFR là hệ thống ghi nhận sự kiện trong JVM. Mỗi event có thể chứa timestamp, duration, thread, payload và stack trace tùy loại event cũng như cấu hình recording. JFR lưu dữ liệu vào file nhị phân `.jfr`, có thể phân tích bằng Java Mission Control (JMC) hoặc công cụ dòng lệnh `jfr`.
+JFR is an event recording system inside the JVM. Each event can include a timestamp, duration, thread, payload, and stack trace depending on event type and recording configuration. JFR writes data to a binary `.jfr` file, analyzable via Java Mission Control (JMC) or the `jfr` CLI tool.
 
-Các event có thể đến từ:
+Events originate from:
 
-- HotSpot/JVM: GC, class loading, safepoint, thread, compilation và các hoạt động runtime.
-- Java runtime/library: socket, file I/O, monitor, exception và các thao tác khác được instrument.
-- Ứng dụng: custom JFR events do nhóm phát triển định nghĩa để ghi mốc nghiệp vụ có ích.
+- HotSpot/JVM: GC, class loading, safepoints, threads, compilation, and runtime activity.
+- Java runtime/libraries: socket, file I/O, monitors, exceptions, and other instrumented operations.
+- Application: custom JFR events defined by developers to mark useful business milestones.
 
-JFR không chỉ là CPU profiler. Nó cho phép đặt nhiều loại dữ liệu lên cùng timeline để tìm mối liên hệ giữa một triệu chứng và hoạt động của JVM.
+JFR is more than a CPU profiler. It puts multiple data categories onto a single timeline so you can link a symptom to JVM behavior.
 
-### 2.1. Phân biệt sample với duration event
+### 2.1. Distinguishing Samples from Duration Events
 
-| Loại dữ liệu | Cách ghi | Câu hỏi trả lời | Ví dụ |
+| Data Type | How Recorded | Question Answered | Examples |
 |---|---|---|---|
-| Execution sample | Lấy mẫu stack tại các thời điểm | Thread thường đang thực thi method nào? | `jdk.ExecutionSample` |
-| Allocation sample | Lấy mẫu các hoạt động cấp phát | Kiểu object và call path nào tạo nhiều allocation? | `jdk.ObjectAllocationSample` |
-| Duration event | Ghi thời điểm bắt đầu/kết thúc hoặc thời lượng | Thread đã chờ bao lâu cho một hoạt động? | `jdk.SocketRead`, `jdk.JavaMonitorEnter` |
-| GC event | Ghi chu kỳ và các pha GC | GC bắt đầu lúc nào, pause bao lâu, heap thay đổi ra sao? | `jdk.GarbageCollection`, `jdk.GCPhasePause` |
-| Periodic event | Ghi giá trị theo chu kỳ | CPU load hoặc thread statistics thay đổi thế nào? | `jdk.CPULoad`, `jdk.ThreadCPULoad` |
+| Execution sample | Stack sampled at instants | Which method is the thread typically executing? | `jdk.ExecutionSample` |
+| Allocation sample | Sampling of allocation events | Which object types and call paths drive allocations? | `jdk.ObjectAllocationSample` |
+| Duration event | Records start/end timestamps or duration | How long did a thread wait for an activity? | `jdk.SocketRead`, `jdk.JavaMonitorEnter` |
+| GC event | Records GC cycles and phases | When did GC start, how long did pauses last, how did heap change? | `jdk.GarbageCollection`, `jdk.GCPhasePause` |
+| Periodic event | Records values on a recurring interval | How do CPU load or thread statistics evolve? | `jdk.CPULoad`, `jdk.ThreadCPULoad` |
 
-**Sample không phải census.** Nếu recording có 1.000 execution samples ở một method, điều đó không có nghĩa method được gọi đúng 1.000 lần. Một method ngắn có thể chạy hàng triệu lần nhưng hiếm khi trùng thời điểm lấy mẫu; một method chạy lâu có thể xuất hiện trong nhiều sample.
+**Samples are not a census.** Having 1,000 execution samples in a method does not mean the method was called exactly 1,000 times. A brief method may run millions of times while rarely hitting a sample instant; a long-running method may appear in many samples.
 
-**Duration event không phải CPU time.** Một `SocketRead` kéo dài 200 ms thường cho biết thread bị chặn/chờ trong thao tác đọc trong khoảng đó. Nó không có nghĩa CPU đã chạy liên tục 200 ms cho thao tác này.
+**Duration events are not CPU time.** A 200 ms `SocketRead` usually indicates the thread was blocked/waiting on a read operation for that span. It does not mean the CPU ran continuously for 200 ms on that operation.
 
-### 2.2. Vì sao phải xem các event cùng nhau?
+### 2.2. Why Inspect Events Together?
 
-Ví dụ một endpoint có latency tăng:
+Consider an endpoint experiencing rising latency:
 
-- `jdk.ExecutionSample` cho thấy method xử lý JSON có nhiều sample.
-- `jdk.ObjectAllocationSample` cho thấy serializer tạo nhiều object trung gian.
-- `jdk.GCPhasePause` cho thấy GC pause tăng sau các đợt allocation.
-- `jdk.SocketRead` cho thấy một số request còn đợi database hoặc service bên ngoài.
+- `jdk.ExecutionSample` shows JSON processing methods appearing in many samples.
+- `jdk.ObjectAllocationSample` shows the serializer allocating many intermediate objects.
+- `jdk.GCPhasePause` shows GC pauses rising after allocation bursts.
+- `jdk.SocketRead` shows some requests also waiting on a database or external service.
 
-Chỉ nhìn một event có thể dẫn tới kết luận sai. Đọc timeline sẽ giúp xác định vấn đề chính nằm ở CPU, allocation/GC, lock hay I/O, và chúng có cùng xảy ra trong request chậm hay không.
+Looking at only one event type can mislead. Reading the shared timeline clarifies whether the primary bottleneck is CPU, allocation/GC, locks, or I/O, and whether they overlap with slow requests.
 
-## 3. JEP 518: JFR Cooperative Sampling trong Java 25
+## 3. JEP 518: JFR Cooperative Sampling in Java 25
 
-**JEP 518 — JFR Cooperative Sampling** cải thiện cách HotSpot lấy mẫu stack của các thread. Cơ chế sampling truyền thống có những thách thức khi phải đọc stack ở thời điểm thread đang chạy tùy ý: stack có thể chưa ở vị trí an toàn để walk, gây rủi ro và ảnh hưởng độ tin cậy. Nếu chỉ lấy mẫu tại safepoint, profile có thể bị **safepoint bias** vì các điểm dừng không phân bố đồng đều theo thời gian thực thi.
+**JEP 518 — JFR Cooperative Sampling** improves how HotSpot samples thread stacks. Traditional sampling faces difficulties when reading stacks at arbitrary execution points: stacks may not be in a safe state to walk, risking instability and reduced reliability. Sampling only at safepoints can introduce **safepoint bias** because safepoints are not distributed uniformly across execution time.
 
-Cooperative sampling cho phép sampler và thread được lấy mẫu phối hợp tạo một sample đại diện cho vị trí thực thi. Thiết kế hướng tới hai mục tiêu:
+Cooperative sampling lets the sampler and the sampled thread collaborate to produce a sample representing the execution location. Its design targets two goals:
 
-- Chỉ walk stack tại các vị trí mà JVM có thể mô tả và xử lý an toàn.
-- Giảm sai lệch do chỉ lấy mẫu tại safepoint, để dữ liệu phản ánh chương trình tốt hơn.
+- Walk stacks only at points the JVM can safely describe and handle.
+- Reduce bias from sampling solely at safepoints so data reflects program execution more faithfully.
 
-Đây là thay đổi ở cơ chế nội bộ HotSpot. Khi phân tích ứng dụng, người dùng vẫn đọc các event JFR quen thuộc như `jdk.ExecutionSample`; không cần tự cài một sampler hoặc viết code điều khiển thread để dùng tính năng này.
+This is an internal HotSpot mechanism change. When analyzing applications, you still read familiar JFR events like `jdk.ExecutionSample`; no custom sampler or thread-control code is required.
 
-### 3.1. Cooperative sampling không biến profile thành bản ghi đầy đủ
+### 3.1. Cooperative Sampling Does Not Make Profiles Exhaustive
 
-JEP 518 cải thiện cách lấy mẫu, nhưng sampling vẫn là kỹ thuật thống kê:
+JEP 518 improves how samples are collected, yet sampling remains statistical:
 
-- Không ghi lại mọi method invocation.
-- Không bảo đảm mọi instruction hoặc mọi thread đều có sample ở từng khoảng thời gian.
-- Không thay thế duration events cho I/O, monitor hoặc park.
-- Không cho biết chính xác số object được cấp phát chỉ từ số sample.
-- Vẫn phụ thuộc sampling period, recording settings, workload và thời lượng thu thập.
+- Does not record every method invocation.
+- Does not guarantee every instruction or thread is sampled in every interval.
+- Does not replace duration events for I/O, monitors, or parking.
+- Does not report exact counts of allocated objects from sample counts alone.
+- Still depends on sampling period, recording settings, workload, and collection duration.
 
-Do đó, không kết luận “method không xuất hiện trong profile thì chắc chắn không tốn thời gian”. Có thể method ngắn, ít được gọi, chưa chạy trong cửa sổ recording hoặc stack trace/event không được bật.
+Therefore, never conclude "a method absent from the profile must take zero time." It may be brief, infrequently called, inactive during the recording window, or its events/stack traces may be disabled.
 
-### 3.2. JFR và các loại profiler khác
+### 3.2. JFR and Other Profilers
 
-JFR có thể hoạt động trong môi trường production với cấu hình phù hợp và thường được dùng cho recording liên tục hoặc điều tra sự cố. Tuy vậy, mọi recording đều có chi phí CPU, memory và I/O nhất định. Profiler instrumentation, async profiler hoặc tracing agent có thể trả lời câu hỏi khác, nhưng không cần thay JFR làm nguồn dữ liệu đầu tiên nếu JFR đã ghi được event cần thiết.
+JFR can run in production with appropriate settings and is widely used for continuous recording or incident diagnostics. Still, every recording carries some CPU, memory, and I/O cost. Instrumenting profilers, async-profiler, or tracing agents can answer different questions, but there is no need to bypass JFR as the initial data source if JFR already records the needed events.
 
-## 4. Các event cần biết trong bài
+## 4. Key Events to Know in This Lesson
 
-| Nhóm | Event tiêu biểu | Dùng để xem |
+| Group | Representative Events | What to Inspect |
 |---|---|---|
-| CPU / execution | `jdk.ExecutionSample` | Stack của thread tại thời điểm sample |
-| CPU load | `jdk.CPULoad`, `jdk.ThreadCPULoad` | Mức tải CPU toàn máy/JVM/thread theo chu kỳ |
-| Allocation | `jdk.ObjectAllocationSample` | Loại object, stack và trọng số allocation sample |
-| GC | `jdk.GarbageCollection` | Chu kỳ GC, collector/cause và thời lượng |
-| GC pause | `jdk.GCPhasePause` | Pha dừng ứng dụng và thời gian pause |
-| Heap | `jdk.GCHeapSummary` | Heap trước/sau GC theo event |
-| Monitor contention | `jdk.JavaMonitorEnter` | Thời gian chờ vào synchronized monitor |
-| Monitor wait | `jdk.JavaMonitorWait` | Thời gian thread chờ qua `Object.wait()` |
-| Park | `jdk.ThreadPark` | Thread bị park, thường liên quan LockSupport/AQS |
-| Socket I/O | `jdk.SocketRead`, `jdk.SocketWrite` | Thời gian và thông tin đọc/ghi socket |
-| File I/O | `jdk.FileRead`, `jdk.FileWrite` | Thời gian và thông tin đọc/ghi file |
-| Virtual threads | `jdk.VirtualThreadStart`, `jdk.VirtualThreadEnd`, `jdk.VirtualThreadPinned` | Vòng đời và một số tình huống pinning |
+| CPU / execution | `jdk.ExecutionSample` | Thread stack at sampling instant |
+| CPU load | `jdk.CPULoad`, `jdk.ThreadCPULoad` | Periodic machine/JVM/thread CPU utilization |
+| Allocation | `jdk.ObjectAllocationSample` | Object type, stack, and allocation sample weight |
+| GC | `jdk.GarbageCollection` | GC cycle, collector/cause, and duration |
+| GC pause | `jdk.GCPhasePause` | Application pause phases and pause durations |
+| Heap | `jdk.GCHeapSummary` | Heap before/after GC per event |
+| Monitor contention | `jdk.JavaMonitorEnter` | Wait time to acquire a synchronized monitor |
+| Monitor wait | `jdk.JavaMonitorWait` | Time a thread waited via `Object.wait()` |
+| Park | `jdk.ThreadPark` | Parked threads, often tied to LockSupport/AQS |
+| Socket I/O | `jdk.SocketRead`, `jdk.SocketWrite` | Duration and metadata of socket reads/writes |
+| File I/O | `jdk.FileRead`, `jdk.FileWrite` | Duration and metadata of file reads/writes |
+| Virtual threads | `jdk.VirtualThreadStart`, `jdk.VirtualThreadEnd`, `jdk.VirtualThreadPinned` | Lifecycle and pinning occurrences |
 
-Event có sẵn và cấu hình mặc định có thể phụ thuộc JDK distribution, runtime và recording template. Có thể liệt kê event/metadata của runtime bằng `jfr metadata` hoặc dùng JMC để xem event types trong file.
+Available events and default settings depend on the JDK distribution, runtime, and recording template. List your runtime's events and metadata using `jfr metadata` or inspect event types in JMC.
 
-## 5. Bắt đầu recording bằng JFR
+## 5. Starting a JFR Recording
 
-Có hai cách thông dụng: bật recording khi khởi chạy JVM hoặc attach vào JVM đang chạy bằng `jcmd`.
+Two common approaches exist: enabling recording at JVM startup or attaching to a running JVM with `jcmd`.
 
-### 5.1. Ghi ngay từ lúc khởi động
+### 5.1. Recording from Startup
 
-Ví dụ ghi profile trong hai phút:
+Example recording a two-minute profile:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=app-startup.jfr,settings=profile,duration=2m -jar app.jar
 ~~~
 
-Các tham số quan trọng:
+Important parameters:
 
-- `filename`: file recording sẽ được ghi ra.
-- `settings=profile`: dùng template profile, thường ghi nhiều dữ liệu hơn default.
-- `duration=2m`: giới hạn thời lượng recording.
+- `filename`: output recording file.
+- `settings=profile`: uses the profile template, typically collecting richer data than default.
+- `duration=2m`: bounds recording duration.
 
-Đối với service chạy lâu, có thể dùng `settings=default` để thu thập nhẹ hơn trong thời gian dài rồi dùng profile recording ngắn khi điều tra sâu. Hãy xác nhận cấu hình template của JDK đang dùng thay vì giả định mọi template giống nhau.
+For long-running services, use `settings=default` for lighter long-term collection and run short profile recordings during deep investigations. Verify your JDK's template configurations instead of assuming all templates are identical.
 
-### 5.2. Attach vào JVM đang chạy
+### 5.2. Attaching to a Running JVM
 
-Liệt kê Java processes:
+List Java processes:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Bắt đầu recording cho process có PID:
+Start a recording for the target PID:
 
 ~~~bash
 jcmd <pid> JFR.start name=incident settings=profile duration=2m filename=incident.jfr
 ~~~
 
-Kiểm tra recording:
+Check active recordings:
 
 ~~~bash
 jcmd <pid> JFR.check
 ~~~
 
-Dump dữ liệu trong khi recording vẫn tiếp tục:
+Dump data while keeping the recording active:
 
 ~~~bash
 jcmd <pid> JFR.dump name=incident filename=incident-snapshot.jfr
 ~~~
 
-Dừng recording theo tên:
+Stop a recording by name:
 
 ~~~bash
 jcmd <pid> JFR.stop name=incident
 ~~~
 
-`JFR.dump` ghi phần dữ liệu đã thu được ra file nhưng không nhất thiết dừng recording. `JFR.stop` kết thúc recording. Nếu `JFR.start` đã có `duration`, JVM có thể tự kết thúc recording sau khoảng thời gian đó.
+`JFR.dump` writes collected data to a file without necessarily stopping the recording. `JFR.stop` terminates the recording. If `JFR.start` specified a `duration`, the JVM stops the recording automatically once that time elapses.
 
-### 5.3. Điều kiện để jcmd attach thành công
+### 5.3. Prerequisites for Successful jcmd Attach
 
-`jcmd` thường cần chạy trên cùng máy với JVM đích và cùng user/effective identity đã khởi chạy process. Trong container, cần thực thi ở đúng namespace/container và bảo đảm công cụ có thể nhìn thấy JVM. Nếu attach thất bại, kiểm PID, quyền, container boundary và JDK tool tương ứng.
+`jcmd` normally must run on the same host as the target JVM and under the same user/effective identity that started the process. In containers, execute in the matching namespace/container and ensure the tool can see the JVM. If attach fails, verify PID, permissions, container boundaries, and matching JDK tooling.
 
-## 6. Tóm tắt và lọc file JFR
+## 6. Summarizing and Filtering JFR Files
 
-Sau khi có `incident.jfr`, đừng bắt đầu bằng cách in toàn bộ file ra terminal. Trước tiên xem summary:
+Once you have `incident.jfr`, do not start by dumping the whole file to the terminal. Check the summary first:
 
 ~~~bash
 jfr summary incident.jfr
 ~~~
 
-Lệnh này cho biết thời lượng recording, số lượng event theo loại và các thông tin tổng quan. Sau đó lọc nhóm cần phân tích:
+This command shows recording duration, event counts per type, and overall metadata. Next, filter the specific groups under investigation:
 
 ~~~bash
 jfr print --events jdk.ExecutionSample,jdk.ObjectAllocationSample incident.jfr
 ~~~
 
-Lọc GC:
+Filter GC events:
 
 ~~~bash
 jfr print --events jdk.GarbageCollection,jdk.GCPhasePause,jdk.GCHeapSummary incident.jfr
 ~~~
 
-Lọc monitor, park và I/O:
+Filter monitor, park, and I/O events:
 
 ~~~bash
 jfr print --events jdk.JavaMonitorEnter,jdk.JavaMonitorWait,jdk.ThreadPark,jdk.SocketRead,jdk.SocketWrite,jdk.FileRead,jdk.FileWrite incident.jfr
 ~~~
 
-Có thể tăng độ sâu stack trace:
+You can adjust stack trace depth:
 
 ~~~bash
 jfr print --stack-depth 20 --events jdk.ExecutionSample incident.jfr
 ~~~
 
-`jfr print` có thể xuất JSON hoặc XML để phân tích tự động:
+`jfr print` can export JSON or XML for automated processing:
 
 ~~~bash
 jfr print --json --events jdk.ExecutionSample incident.jfr
 ~~~
 
-### 6.1. Dùng Java Mission Control
+### 6.1. Using Java Mission Control
 
-JMC là công cụ đồ họa để mở file `.jfr`. Các góc nhìn hữu ích gồm:
+JMC is a GUI tool for inspecting `.jfr` files. Useful views include:
 
-- **Method Profiling / Hot Methods:** method xuất hiện thường xuyên trong execution samples.
-- **Flame Graph:** quan sát call stacks và nơi thời gian thực thi tập trung.
-- **Memory / Allocations:** loại object và stack cấp phát.
-- **Garbage Collections:** số chu kỳ, pause và thay đổi heap.
-- **Threads / Locks:** monitor contention, park và trạng thái thread.
-- **I/O:** socket/file operations và duration.
-- **Timeline:** đặt các event trên cùng trục thời gian để xem chúng có trùng với đợt latency tăng hay không.
+- **Method Profiling / Hot Methods:** methods appearing frequently in execution samples.
+- **Flame Graph:** visualizes call stacks and where execution concentrates.
+- **Memory / Allocations:** object types and allocation stacks.
+- **Garbage Collections:** cycle counts, pauses, and heap changes.
+- **Threads / Locks:** monitor contention, parking, and thread states.
+- **I/O:** socket/file operations and durations.
+- **Timeline:** places events on one time axis to see whether they coincide with latency spikes.
 
-JMC có thể hiển thị tỷ trọng sample; hãy đọc đó là **tỷ trọng trong mẫu thu được**, không phải phần trăm thời gian wall-clock chính xác cho mọi loại hoạt động.
+JMC displays sample percentages; read them as **shares of captured samples**, not exact wall-clock percentages for every activity type.
 
-## 7. Phân tích mẫu thực thi: tìm nơi CPU đang làm việc
+## 7. Analyzing Execution Samples: Finding Where the CPU Works
 
-`jdk.ExecutionSample` là điểm bắt đầu khi nghi ngờ CPU-bound. Event thường có stack trace của thread tại thời điểm được lấy mẫu. Gom các sample theo top frame hoặc call tree để xem method nào xuất hiện nhiều.
+`jdk.ExecutionSample` is the starting point when CPU-bound behavior is suspected. Each event typically includes the thread's stack trace at the sample instant. Group samples by top frame or call tree to see which methods appear most often.
 
-### 7.1. Cách đọc một execution profile
+### 7.1. Reading an Execution Profile
 
-Giả sử một profile cho thấy:
+Suppose a profile shows:
 
 ~~~text
 com.example.order.PriceCalculator.calculate
@@ -230,287 +230,287 @@ com.example.order.OrderService.buildSummary
 com.example.order.OrderController.getSummary
 ~~~
 
-Nếu `PriceCalculator.calculate` xuất hiện trong nhiều stack sample, nó là một ứng viên đáng kiểm tra. Tiếp tục xem:
+If `PriceCalculator.calculate` appears in many stack samples, it is a candidate worth inspecting. Check further:
 
-1. Method có thực sự nằm trong đường xử lý request chậm không?
-2. Nó dùng CPU để tính toán, parse/serialize hay lặp qua dữ liệu lớn?
-3. Các caller có lặp cùng một phép tính không?
-4. Có allocation lớn trong cùng call path không?
-5. Có event GC hoặc I/O trùng thời gian không?
+1. Is the method actually on the slow request's execution path?
+2. Is it using CPU for computation, parsing/serialization, or iterating over large datasets?
+3. Are callers repeating the same calculation redundantly?
+4. Are there heavy allocations on the same call path?
+5. Do GC or I/O events coincide in time?
 
-Không tối ưu method chỉ vì tên nó xuất hiện nhiều. Một method có thể xuất hiện nhiều vì nó là code dùng chung nhưng mỗi lần chạy rất nhanh. Cần đối chiếu với throughput, latency và stack context.
+Do not optimize a method solely because its name appears frequently. A shared utility method might appear often yet execute very quickly each time. Correlate with throughput, latency, and stack context.
 
-### 7.2. CPU cao và CPU thấp có ý nghĩa khác nhau
+### 7.2. High CPU vs. Low CPU Carry Different Meanings
 
-| Quan sát | Giả thuyết ban đầu |
+| Observation | Initial Hypothesis |
 |---|---|
-| CPU process cao, nhiều execution samples tập trung ở một call tree | CPU-bound hoặc tính toán lặp |
-| CPU thấp, request chậm, nhiều `SocketRead` | Chờ remote service/database |
-| CPU thấp, nhiều `JavaMonitorEnter`/`ThreadPark` duration dài | Contention hoặc worker queue |
-| CPU dao động theo các GC pauses | Allocation pressure/GC có thể góp phần |
-| CPU cao nhưng sample phân tán nhiều method | Nhiều luồng tính toán hoặc bottleneck rộng |
+| High process CPU, execution samples clustered in one call tree | CPU-bound or repetitive computation |
+| Low CPU, slow requests, long `SocketRead` events | Waiting on remote service/database |
+| Low CPU, long `JavaMonitorEnter`/`ThreadPark` durations | Lock contention or worker queue wait |
+| CPU fluctuates alongside GC pauses | Allocation pressure/GC may be contributing |
+| High CPU with samples scattered across many methods | Multiple concurrent compute paths or broad bottleneck |
 
-`jdk.ExecutionSample` chủ yếu cho biết code được lấy mẫu khi thread đang thực thi. Thread bị block trong I/O không tiếp tục chạy application code trong thời gian chờ, vì vậy cần đọc thêm duration events để hiểu wall-clock latency.
+`jdk.ExecutionSample` primarily captures code sampled while threads are actively executing. Threads blocked on I/O do not run application code during the wait, so inspect duration events to understand wall-clock latency.
 
-### 7.3. Sampling period và độ ổn định
+### 7.3. Sampling Period and Stability
 
-Tăng tần suất sampling có thể làm profile chi tiết hơn nhưng cũng tăng lượng dữ liệu và overhead. Không chọn period nhỏ nhất chỉ vì muốn “chính xác nhất”. Hãy bắt đầu bằng `settings=profile`, thu một cửa sổ đủ dài, rồi chỉ thay period khi câu hỏi điều tra yêu cầu.
+Increasing sampling frequency can provide finer detail but increases data volume and overhead. Do not pick the smallest period just to feel "most accurate." Start with `settings=profile`, record a sufficiently long window, and change period only when required by the investigation.
 
-## 8. Kết hợp allocation samples với GC events
+## 8. Combining Allocation Samples with GC Events
 
-Một ứng dụng có thể CPU-bound do tính toán, nhưng cũng có thể tốn thời gian vì tạo quá nhiều object khiến GC làm việc thường xuyên. JFR giúp nối hai phía: **nơi cấp phát** và **hậu quả GC**.
+An application can be CPU-bound due to computation, or spend excessive time allocating objects and triggering frequent GC. JFR connects both sides: **allocation sites** and **GC consequences**.
 
 ### 8.1. jdk.ObjectAllocationSample
 
-Event này lấy mẫu các allocation để chỉ ra loại object và stack liên quan. Đây là công cụ tốt để tìm:
+This event samples allocations to reveal object types and associated stacks. It works well for finding:
 
-- Serializer tạo nhiều object trung gian.
-- Boxing hoặc chuyển đổi collection lặp lại.
-- Tạo chuỗi/byte array quá nhiều.
-- Object tạm được tạo trong vòng lặp nóng.
-- Một request path có allocation cao bất thường.
+- Serializers creating many temporary objects.
+- Repeated boxing or collection conversions.
+- Excessive string or byte array creation.
+- Temporary objects allocated inside hot loops.
+- A request path with abnormally high allocation.
 
-Allocation sample không phải một event cho mọi object. Một số trường có thể biểu diễn trọng số allocation ước tính. Đọc weight và semantics của event trong JMC/JFR metadata; **không đếm số sample rồi coi đó là tổng số object đã tạo**.
+Allocation samples do not emit an event for every single object. Certain fields represent estimated allocation weights. Check event weights and semantics in JMC/JFR metadata; **do not count samples and treat them as total objects allocated**.
 
 ### 8.2. jdk.GarbageCollection, jdk.GCPhasePause, jdk.GCHeapSummary
 
-Ba event hỗ trợ các câu hỏi khác nhau:
+These three events answer distinct questions:
 
-- `jdk.GarbageCollection`: một chu kỳ GC, collector/cause và duration.
-- `jdk.GCPhasePause`: thời gian của các pha pause liên quan GC.
-- `jdk.GCHeapSummary`: thông tin heap tại các mốc GC được ghi nhận.
+- `jdk.GarbageCollection`: a GC cycle, collector/cause, and duration.
+- `jdk.GCPhasePause`: duration of GC-related application pause phases.
+- `jdk.GCHeapSummary`: heap statistics at recorded GC milestones.
 
-Khi phân tích, xem:
+When analyzing, check:
 
-1. GC xảy ra bao nhiêu lần trong cửa sổ recording?
-2. Tổng thời gian và pause dài nhất là bao nhiêu?
-3. Heap sau GC giảm đáng kể hay vẫn giữ mức cao?
-4. Allocation samples tập trung vào loại object/call path nào?
-5. Request latency có tăng cùng thời điểm GC pause hay không?
+1. How many GC cycles occurred in the recording window?
+2. What were the total pause time and longest single pause?
+3. Did post-GC heap drop significantly or remain elevated?
+4. Which object types and call paths dominate allocation samples?
+5. Did request latency spike at the same timestamps as GC pauses?
 
-### 8.3. Đọc một tình huống allocation pressure
+### 8.3. Reading an Allocation Pressure Scenario
 
-Giả sử cùng một cửa sổ 60 giây có:
+Suppose within one 60-second window:
 
-| Dấu hiệu | Quan sát minh họa |
+| Signal | Illustrative Observation |
 |---|---|
-| Allocation samples | Nhiều sample ở `JsonMapper.toTree()` |
-| GC events | Minor collections xuất hiện dày hơn khi tải tăng |
-| GC pauses | Pause tăng trong cùng khoảng thời gian |
-| Heap summary | Heap sau GC giảm mạnh nhưng nhanh chóng tăng lại |
-| Execution samples | Mapper và object conversion xuất hiện nhiều |
+| Allocation samples | Heavy sampling in `JsonMapper.toTree()` |
+| GC events | Minor collections become more frequent as load rises |
+| GC pauses | Pause durations increase in the same window |
+| Heap summary | Post-GC heap drops sharply then climbs rapidly again |
+| Execution samples | Mapper and object conversion appear prominently |
 
-Giả thuyết hợp lý là serializer tạo lượng object tạm lớn. Bước tiếp theo là đo allocation/request, xem cấu trúc dữ liệu, kiểm tra copy/boxing và đánh giá khả năng streaming. Chưa đủ dữ liệu để kết luận chỉ cần tăng heap; heap lớn hơn có thể trì hoãn GC nhưng không loại bỏ allocation churn.
+A sound hypothesis is that the serializer produces excessive temporary object churn. Next steps include measuring allocation per request, inspecting data structures, checking copies/boxing, and evaluating streaming parsers. Evidence does not yet justify simply enlarging the heap; a larger heap may delay collections without fixing allocation churn.
 
-### 8.4. Không nhầm allocation với memory leak
+### 8.4. Do Not Confuse High Allocation with a Memory Leak
 
-Allocation rate cao có thể là churn: object tạo ra rồi được thu gom nhanh. Memory leak thường liên quan object còn reachable và giữ lại lâu hơn dự kiến.
+High allocation rates can simply be churn: objects allocated and quickly reclaimed. Memory leaks involve reachable objects retained longer than intended.
 
-- Allocation samples giúp tìm **nơi tạo object**.
-- Heap dump/old object analysis giúp xem **object còn được giữ bởi ai**.
-- GC/heap summary giúp quan sát **heap trước/sau collection**.
+- Allocation samples locate **where objects are created**.
+- Heap dumps / old object analysis reveal **what retains objects alive**.
+- GC/heap summaries show **heap usage before and after collections**.
 
-Đừng kết luận memory leak chỉ từ việc thấy nhiều allocation. Cần kiểm tra retained objects, dominator tree hoặc old object samples theo tình huống.
+Do not diagnose a memory leak solely from high allocation rates. Inspect retained heap, dominator trees, or old object samples as appropriate.
 
-## 9. Phân tích GC theo timeline
+## 9. Analyzing GC Along the Timeline
 
-GC không phải lúc nào cũng là nguyên nhân gốc. Một đợt GC pause có thể chỉ là hệ quả của allocation tăng, heap sizing không phù hợp hoặc workload thay đổi.
+GC is not always the root cause. A GC pause spike may simply be a symptom of rising allocation, unsuitable heap sizing, or a workload shift.
 
-### 9.1. Đọc event GC
+### 9.1. Reading GC Events
 
-Lọc:
+Filter:
 
 ~~~bash
 jfr print --events jdk.GarbageCollection,jdk.GCPhasePause,jdk.GCHeapSummary incident.jfr
 ~~~
 
-Các trường cần quan sát tùy event/collector:
+Fields to inspect depending on event/collector:
 
-- Thời điểm bắt đầu và duration.
-- GC ID và loại/cause.
-- Pause time.
-- Heap used trước/sau GC.
-- Các pha GC có thời lượng lớn.
-- Khoảng cách giữa các chu kỳ.
+- Start timestamp and duration.
+- GC ID and type/cause.
+- Pause times.
+- Heap used before and after GC.
+- GC phases with significant duration.
+- Spacing between cycles.
 
-### 9.2. Kết hợp GC với request latency
+### 9.2. Correlating GC with Request Latency
 
-Nếu hệ thống có metrics latency theo giây hoặc trace spans, hãy đối chiếu timestamp với JFR:
+If you have per-second latency metrics or trace spans, align timestamps with JFR:
 
-- Request chậm đúng lúc stop-the-world pause: GC có thể trực tiếp góp phần vào latency.
-- Request chậm nhưng không có GC pause, đồng thời `SocketRead` kéo dài: ưu tiên điều tra remote dependency.
-- GC xuất hiện dày nhưng pause ngắn: có thể ảnh hưởng throughput/CPU, nhưng chưa chắc là nguyên nhân P99.
-- Heap sau GC liên tục cao: xem retained heap, cache không giới hạn hoặc object graph giữ tham chiếu.
+- Slow requests matching stop-the-world pauses: GC may directly contribute to latency.
+- Slow requests with no GC pause alongside long `SocketRead`: prioritize investigating remote dependencies.
+- Frequent GCs with brief pauses: may affect throughput/CPU, yet may not drive P99 latency.
+- Post-GC heap steadily high: inspect retained heap, unbounded caches, or reference-holding graphs.
 
-**Không dùng `System.gc()` để tạo một GC event cho dễ quan sát** trong benchmark production. Nó thay đổi hành vi hệ thống và không đại diện cho workload tự nhiên.
+**Do not call `System.gc()` to force observable GC events** in production benchmarks. It alters system behavior and misrepresents natural workloads.
 
-## 10. Phân tích khóa và thread waiting
+## 10. Analyzing Locks and Thread Waiting
 
-Một service có thể có CPU thấp nhưng latency cao vì nhiều thread chờ cùng một tài nguyên. JFR cung cấp các event giúp phân biệt các loại chờ.
+A service can show low CPU yet high latency when threads wait on a shared resource. JFR offers events to differentiate wait causes.
 
 ### 10.1. jdk.JavaMonitorEnter
 
-Event này liên quan thread chờ lấy intrinsic monitor, thường do khối `synchronized`. Xem:
+This event tracks threads waiting to enter an intrinsic monitor, typically from `synchronized` blocks. Inspect:
 
-- Duration chờ.
-- Thread bị chặn.
-- Monitor/class liên quan nếu có.
-- Stack trace tại vị trí contention.
+- Wait duration.
+- Blocked thread.
+- Associated monitor/class if present.
+- Stack trace at contention.
 
-Nếu nhiều request thread cùng chờ một monitor, một critical section quá dài hoặc lock quá thô có thể giới hạn throughput.
+If many request threads contend on one monitor, an overly long critical section or coarse lock can cap throughput.
 
 ### 10.2. jdk.JavaMonitorWait
 
-Event này phản ánh thread chờ thông qua `Object.wait()`. Đây là cơ chế wait/notify, khác với thời gian chờ lấy monitor ở `JavaMonitorEnter`.
+This event reflects threads waiting via `Object.wait()`. This is wait/notify coordination, distinct from monitor acquisition contention in `JavaMonitorEnter`.
 
 ### 10.3. jdk.ThreadPark
 
-Event này thường hữu ích với các cơ chế dựa trên `LockSupport.park`, ví dụ nhiều cấu trúc trong `java.util.concurrent`, lock/condition và executor. Một thread parked có thể đang chờ công việc hoặc chờ đồng bộ hóa; không phải mọi park đều là lỗi.
+This event is helpful for synchronization built on `LockSupport.park`, including much of `java.util.concurrent`, locks/conditions, and executors. A parked thread may simply be idle waiting for work or synchronization; not every park indicates a bug.
 
-| Event | Câu hỏi |
+| Event | Question |
 |---|---|
-| `jdk.JavaMonitorEnter` | Thread chờ vào synchronized monitor bao lâu? |
-| `jdk.JavaMonitorWait` | Thread ở trạng thái wait bao lâu? |
-| `jdk.ThreadPark` | Thread bị park trong cơ chế đồng bộ/queue nào? |
-| `jdk.ThreadSleep` | Thread ngủ chủ động bao lâu? |
+| `jdk.JavaMonitorEnter` | How long did a thread wait to acquire a synchronized monitor? |
+| `jdk.JavaMonitorWait` | How long was a thread in a wait state? |
+| `jdk.ThreadPark` | In which synchronization primitive or queue was the thread parked? |
+| `jdk.ThreadSleep` | How long did a thread sleep explicitly? |
 
-### 10.4. Tình huống lock contention
+### 10.4. Lock Contention Scenario
 
-Giả sử `jdk.JavaMonitorEnter` ghi nhiều event duration dài và stack cùng đi qua `CacheRegistry.lookup()`. Điều tra:
+Suppose `jdk.JavaMonitorEnter` logs many long-duration events with stacks passing through `CacheRegistry.lookup()`. Investigate:
 
-1. Monitor có bảo vệ một map toàn cục không?
-2. Critical section có gọi database hoặc HTTP bên trong không?
-3. Có thể rút ngắn vùng synchronized hoặc chuyển sang concurrent data structure không?
-4. Có thể giảm mức chia sẻ hoặc phân vùng lock không?
-5. Event có tập trung ở một vài thread hay toàn bộ worker pool?
+1. Does the monitor guard a global map?
+2. Does the critical section call a database or HTTP endpoint inside the lock?
+3. Can the synchronized block be narrowed or replaced with a concurrent data structure?
+4. Can sharing be reduced or locks partitioned/striped?
+5. Is contention confined to a few threads or the entire worker pool?
 
-Không đổi `synchronized` thành `ReentrantLock` chỉ vì muốn dùng API khác. Nếu logic vẫn khóa cùng một vùng tài nguyên trong cùng thời gian, contention có thể không thay đổi.
+Do not swap `synchronized` for `ReentrantLock` merely to use a different API. If the logic still locks the same resource for the same duration, contention may remain unchanged.
 
-### 10.5. Virtual threads
+### 10.5. Virtual Threads
 
-Với virtual threads, xem thêm:
+With virtual threads, also inspect:
 
-- `jdk.VirtualThreadStart` và `jdk.VirtualThreadEnd` để hiểu vòng đời.
-- `jdk.VirtualThreadPinned` khi nghi ngờ virtual thread bị pin vào carrier thread.
-- `jdk.ThreadPark` và các event monitor để xem chờ/đồng bộ.
+- `jdk.VirtualThreadStart` and `jdk.VirtualThreadEnd` for lifecycle behavior.
+- `jdk.VirtualThreadPinned` when carrier-thread pinning is suspected.
+- `jdk.ThreadPark` and monitor events to observe waiting/synchronization.
 
-Đừng diễn giải một lượng lớn `ThreadPark` là lỗi ngay lập tức. Virtual threads thường park trong lúc chờ I/O hoặc đồng bộ hóa; cần xem duration, stack và ảnh hưởng tới throughput. Khi có pinning, xác định đoạn code/native interaction gây pinning theo JDK version và runtime behavior hiện hành.
+Do not treat high `ThreadPark` counts as immediate failures. Virtual threads routinely park while waiting on I/O or synchronization; check durations, stacks, and throughput impact. When pinning occurs, identify the pinning code or native interaction based on your current JDK version and runtime behavior.
 
-## 11. Phân tích I/O: socket và file
+## 11. Analyzing I/O: Sockets and Files
 
-Nếu thread dành nhiều thời gian chờ dữ liệu, execution samples có thể không thể hiện phần thời gian wall-clock đó. Dùng duration events:
+When threads spend substantial time waiting on data, execution samples may not capture that wall-clock time. Use duration events:
 
 - `jdk.SocketRead`
 - `jdk.SocketWrite`
 - `jdk.FileRead`
 - `jdk.FileWrite`
 
-Các event này giúp phân tích thời gian chờ, số byte và thông tin liên quan đến thao tác I/O.
+These events help examine wait times, byte counts, and I/O operation details.
 
-### 11.1. Socket read/write
+### 11.1. Socket Read/Write
 
-Các câu hỏi cần đặt:
+Questions to ask:
 
-- Thread chờ response từ remote host bao lâu?
-- Có host/port nào chiếm phần lớn thời gian?
-- Số byte đọc/ghi có bất thường không?
-- Một số request có chờ read lâu hơn các request khác?
-- Thời gian chờ nằm ở database, service nội bộ hay external API?
+- How long did threads wait for responses from remote hosts?
+- Does a specific host/port dominate wait time?
+- Are bytes read/written unusually large?
+- Do certain requests wait much longer on reads than others?
+- Is waiting concentrated on a database, internal service, or external API?
 
-Không thể chỉ nhìn `SocketRead` và khẳng định database chậm: cần biết remote endpoint và stack/call path tương ứng. Nếu event không có thông tin đủ chi tiết, đối chiếu application logs, database metrics và distributed tracing.
+You cannot conclude a database is slow from `SocketRead` alone: identify the remote endpoint and corresponding stack/call path. If event fields lack detail, correlate with application logs, database metrics, and distributed tracing.
 
-### 11.2. File read/write
+### 11.2. File Read/Write
 
-Các event file I/O giúp tìm:
+File I/O events help detect:
 
-- Đọc/ghi file cấu hình hoặc template trong request path.
-- Ghi log hoặc export file đồng bộ.
-- Truy cập storage chậm.
-- Đọc file lớn hoặc lặp lại cùng file.
-- Thread chờ filesystem trong khi xử lý request.
+- Reading/writing configuration or template files on request paths.
+- Synchronous logging or file exports.
+- Slow underlying storage.
+- Reading huge files or repeatedly reading the same file.
+- Threads blocked on filesystem operations during request handling.
 
-### 11.3. Threshold mặc định và việc thu nhiều event hơn
+### 11.3. Default Thresholds and Capturing More Events
 
-Oracle JDK 25 troubleshooting guide lưu ý các event file/socket I/O thường chỉ ghi những thao tác vượt ngưỡng duration mặc định (20 ms trong cấu hình được mô tả). Hạ threshold có thể giúp thấy các thao tác ngắn hơn nhưng làm tăng số event, dung lượng recording và overhead.
+The Oracle JDK 25 troubleshooting guide notes that file/socket I/O events typically record only operations exceeding a default duration threshold (20 ms in documented configurations). Lowering the threshold reveals shorter operations at the expense of more events, larger recordings, and higher overhead.
 
-Có thể cấu hình threshold riêng khi bắt đầu recording:
+You can set custom thresholds when starting a recording:
 
 ~~~bash
 jcmd <pid> JFR.start name=io-investigation settings=profile duration=2m filename=io.jfr jdk.SocketRead#threshold=10ms jdk.SocketWrite#threshold=10ms jdk.FileRead#threshold=10ms jdk.FileWrite#threshold=10ms
 ~~~
 
-Đây là cấu hình điều tra có mục tiêu. Không hạ threshold cho tất cả event trong mọi production recording. Bắt đầu với profile mặc định, xem event có bị thiếu do threshold hay không, rồi chỉ điều chỉnh nhóm liên quan.
+This is a targeted investigative setting. Do not lower thresholds across all events for all production recordings. Start with default profiles, verify whether events are filtered out by thresholds, and tune only the relevant group.
 
-## 12. Ghép execution samples với GC, allocation, lock và I/O
+## 12. Correlating Execution Samples with GC, Allocation, Locks, and I/O
 
-Đây là kỹ năng trọng tâm: **đừng phân tích từng tab JFR như những báo cáo tách biệt**. Chọn cùng một cửa sổ thời gian và ghép các event theo timestamp, duration, thread và stack trace.
+This is the core skill: **do not read JFR tabs as isolated reports**. Select one time window and join events by timestamp, duration, thread, and stack trace.
 
 ~~~mermaid
 flowchart TD
-    A["Triệu chứng: latency / throughput / CPU"] --> B["Chọn recording window"]
-    B --> C["ExecutionSample<br/>Thread đang chạy code nào?"]
-    B --> D["Allocation + GC<br/>Tạo object gì? GC pause lúc nào?"]
-    B --> E["Monitor + Park<br/>Thread chờ lock/queue nào?"]
-    B --> F["Socket + File I/O<br/>Thread chờ tài nguyên nào?"]
-    C --> G["Đặt các event lên cùng timeline"]
+    A["Symptom: latency / throughput / CPU"] --> B["Select recording window"]
+    B --> C["ExecutionSample<br/>Which code are threads running?"]
+    B --> D["Allocation + GC<br/>What objects? When do GC pauses occur?"]
+    B --> E["Monitor + Park<br/>Which locks/queues are threads waiting on?"]
+    B --> F["Socket + File I/O<br/>Which resources are threads waiting on?"]
+    C --> G["Align events on the same timeline"]
     D --> G
     E --> G
     F --> G
-    G --> H["Đối chiếu metrics/traces và hình thành giả thuyết"]
-    H --> I["Thử thay đổi có kiểm soát"]
-    I --> J["Record lại và so sánh"]
+    G --> H["Correlate metrics/traces and form hypothesis"]
+    H --> I["Apply a controlled change"]
+    I --> J["Re-record and compare"]
 ~~~
 
-### 12.1. Ma trận chẩn đoán
+### 12.1. Diagnostic Matrix
 
-| Dấu hiệu kết hợp | Giả thuyết | Kiểm tra tiếp theo |
+| Combined Signals | Hypothesis | Next Check |
 |---|---|---|
-| CPU load cao + ExecutionSample tập trung một call tree | CPU-bound | Xem thuật toán, vòng lặp, parse/serialize |
-| Allocation samples tập trung + GC dày + pause tăng | Allocation pressure | Tìm object churn, copy, boxing, collection |
-| JavaMonitorEnter duration dài + CPU thấp | Monitor contention | Xem critical section và lock scope |
-| ThreadPark duration dài + worker queue backlog | Thread chờ queue/lock | Xem executor, pool size, downstream saturation |
-| SocketRead kéo dài + CPU thấp | Remote dependency chậm | Đối chiếu DB/API metrics và timeout |
-| SocketWrite kéo dài | Remote peer/network backpressure | Xem network, client buffer, server receive rate |
-| FileRead/FileWrite kéo dài | Filesystem/storage bottleneck | Xem đường dẫn, kích thước, storage latency |
-| GC pause trùng P99 spikes | GC góp phần vào tail latency | Xem pause, allocation, heap before/after |
-| CPU cao và SocketRead dài ở các khoảng khác nhau | Nhiều bottleneck theo thời điểm | Chia timeline, không gộp thành một nguyên nhân |
+| High CPU load + ExecutionSample clustered in one call tree | CPU-bound | Review algorithms, loops, parsing/serialization |
+| Clustered allocation samples + frequent GC + rising pauses | Allocation pressure | Look for object churn, copies, boxing, collections |
+| Long JavaMonitorEnter durations + low CPU | Monitor contention | Inspect critical sections and lock scope |
+| Long ThreadPark durations + worker queue backlog | Threads waiting on queue/lock | Check executor, pool size, downstream saturation |
+| Long SocketRead + low CPU | Slow remote dependency | Correlate DB/API metrics and timeouts |
+| Long SocketWrite | Remote peer/network backpressure | Inspect network, client buffers, server receive rate |
+| Long FileRead/FileWrite | Filesystem/storage bottleneck | Check paths, sizes, storage latency |
+| GC pauses aligning with P99 spikes | GC contributes to tail latency | Inspect pauses, allocations, heap before/after |
+| High CPU and long SocketRead in separate intervals | Multiple bottlenecks over time | Split timeline rather than merging into one cause |
 
-### 12.2. Ví dụ điều tra endpoint chậm
+### 12.2. Example Investigating a Slow Endpoint
 
-Một endpoint `GET /orders/summary` tăng P99 từ 150 ms lên 900 ms. Trong cùng một recording window:
+An endpoint `GET /orders/summary` sees P99 latency rise from 150 ms to 900 ms. In one recording window:
 
-- CPU load không cao.
-- `jdk.ExecutionSample` không cho thấy một method CPU-bound nổi bật.
-- `jdk.SocketRead` từ database kéo dài 500–700 ms trên các thread xử lý request.
-- `jdk.JavaMonitorEnter` ngắn, không có contention lớn.
-- GC pauses nhỏ và không trùng với các request chậm.
+- CPU load is modest.
+- `jdk.ExecutionSample` shows no dominant CPU-bound method.
+- `jdk.SocketRead` to the database lasts 500–700 ms on request-handling threads.
+- `jdk.JavaMonitorEnter` durations are brief with no major contention.
+- GC pauses are small and do not align with slow requests.
 
-Giả thuyết ưu tiên là thời gian chờ database/network, không phải JVM CPU hoặc GC. Bước tiếp theo là kiểm tra query plan, pool saturation, network latency, DB wait events và timeout. Tăng heap hoặc tối ưu loop Java chưa chắc giải quyết được nguyên nhân.
+The primary hypothesis is database/network wait time, not JVM CPU or GC. Next steps are inspecting query plans, pool saturation, network latency, DB wait events, and timeouts. Increasing heap or tuning Java loops will unlikely fix the root cause.
 
-### 12.3. Ví dụ allocation/GC làm tăng latency
+### 12.3. Example Where Allocation/GC Drives Latency
 
-Một endpoint khác có CPU load cao, `ObjectAllocationSample` tập trung vào `OrderMapper.toDto()`, GC events xuất hiện dày và P99 spikes trùng với `GCPhasePause`. Lúc này giả thuyết allocation churn có cơ sở hơn.
+Another endpoint exhibits high CPU load, `ObjectAllocationSample` clusters in `OrderMapper.toDto()`, GC events fire frequently, and P99 spikes align with `GCPhasePause`. Here, an allocation churn hypothesis is well-supported.
 
-Kiểm tra mapper có tạo nhiều bản sao list/string, có chuyển đổi qua nhiều DTO trung gian hoặc serialize lại cùng dữ liệu hay không. Thay đổi từng yếu tố, rồi record lại cùng workload để xác nhận allocation rate và GC pause giảm.
+Check whether the mapper copies lists/strings repeatedly, converts across multiple intermediate DTOs, or re-serializes identical data. Change one factor at a time, then re-record under the same workload to verify allocation rate and GC pauses decrease.
 
-## 13. Cấu hình recording theo mục tiêu
+## 13. Configuring Recordings by Goal
 
-Không phải lúc nào cũng nên bật mọi event với threshold bằng zero. Chọn template và event settings theo câu hỏi.
+Never enable every event with a zero threshold unconditionally. Select templates and event settings to fit the question.
 
-| Mục tiêu | Recording gợi ý | Event trọng tâm |
+| Goal | Suggested Recording | Focus Events |
 |---|---|---|
-| Theo dõi nền lâu dài | `default` | JVM health và các event mặc định ít overhead |
-| Điều tra CPU ngắn hạn | `profile` | `jdk.ExecutionSample`, CPU load |
-| Allocation/GC | `profile` + kiểm event allocation/GC | `jdk.ObjectAllocationSample`, `jdk.GarbageCollection`, `jdk.GCPhasePause` |
+| Long-term baseline monitoring | `default` | JVM health and low-overhead default events |
+| Short-term CPU investigation | `profile` | `jdk.ExecutionSample`, CPU load |
+| Allocation/GC | `profile` + check allocation/GC events | `jdk.ObjectAllocationSample`, `jdk.GarbageCollection`, `jdk.GCPhasePause` |
 | Lock contention | `profile` + monitor/park settings | `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`, `jdk.ThreadPark` |
-| I/O chậm | `profile` + threshold có mục tiêu | `jdk.SocketRead/Write`, `jdk.FileRead/Write` |
-| Điều tra nhiều nhóm cùng lúc | Recording ngắn, có kế hoạch | Execution, allocation, GC, lock, I/O |
+| Slow I/O | `profile` + targeted thresholds | `jdk.SocketRead/Write`, `jdk.FileRead/Write` |
+| Multi-area investigation | Short, planned recording | Execution, allocation, GC, locks, I/O |
 
-### 13.1. Event settings
+### 13.1. Event Settings
 
-JFR cho phép bật/tắt event và cấu hình `period`, `threshold`, stack trace. Có thể dùng `jfr configure` để tạo custom `.jfc`, hoặc cấu hình trực tiếp bằng `jcmd JFR.start`.
+JFR lets you enable/disable events and configure `period`, `threshold`, and stack traces. Use `jfr configure` to create a custom `.jfc`, or configure directly via `jcmd JFR.start`.
 
-Ví dụ trong Java JFR API, setting map có thể chứa:
+In the Java JFR API, a settings map might contain:
 
 ~~~java
 Map<String, String> settings = new HashMap<>();
@@ -519,51 +519,51 @@ settings.put("jdk.SocketRead#threshold", "10 ms");
 recording.setSettings(settings);
 ~~~
 
-Các event/setting phải được runtime hỗ trợ. Có thể xem setting descriptors bằng JFR API hoặc `jfr metadata`; không hard-code tên event mà chưa kiểm tra JDK đích.
+Events and settings must be supported by the runtime. Inspect setting descriptors via the JFR API or `jfr metadata`; do not hardcode event names without checking the target JDK.
 
-### 13.2. Sampling period ngắn hơn không phải lúc nào cũng tốt hơn
+### 13.2. Shorter Sampling Periods Are Not Always Better
 
-Tần suất cao hơn có thể thu được nhiều sample hơn nhưng đồng thời:
+Higher frequencies capture more samples yet also:
 
-- Tăng overhead của sampler và ghi event.
-- Tăng kích thước file.
-- Làm khó phân tích do nhiều dữ liệu hơn.
-- Tăng ảnh hưởng đến workload cần đo.
+- Increase sampler and event-recording overhead.
+- Inflate file sizes.
+- Complicate analysis with excessive data.
+- Increase perturbation on the measured workload.
 
-Chọn period dựa trên thời gian của method và độ dài recording. Nếu method thực thi trong vài microsecond, tăng sampling frequency không bảo đảm bạn sẽ thấy từng lần gọi.
+Choose `period` based on method duration and recording length. If a method executes in microseconds, raising sampling frequency still does not guarantee catching every call.
 
-## 14. JFR trong ứng dụng production: overhead, dữ liệu và quyền truy cập
+## 14. JFR in Production Applications: Overhead, Data, and Permissions
 
-JFR được thiết kế cho quan sát JVM với overhead thấp khi dùng cấu hình phù hợp, nhưng **không có recording nào miễn phí**. Chi phí phụ thuộc số event, stack traces, threshold, period, thời lượng và workload.
+JFR is built for low-overhead JVM observability with proper settings, yet **no recording is free**. Cost depends on event counts, stack traces, thresholds, periods, duration, and workload.
 
-### 14.1. Giảm overhead
+### 14.1. Reducing Overhead
 
-- Bắt đầu với template `default` cho recording dài hạn.
-- Dùng `profile` trong cửa sổ điều tra ngắn.
-- Chỉ bật thêm event khi có câu hỏi cụ thể.
-- Không hạ mọi threshold xuống mức thấp nhất.
-- Giới hạn duration, file size và nơi lưu recording.
-- Đo overhead trên staging/canary trước khi áp dụng cấu hình nặng trong production.
+- Start with the `default` template for long-term recordings.
+- Use `profile` only for short investigation windows.
+- Enable extra events only for specific questions.
+- Avoid lowering all thresholds to minimum values.
+- Bound duration, file size, and storage location.
+- Measure overhead in staging/canary before applying heavy settings in production.
 
-### 14.2. Bảo vệ file recording
+### 14.2. Protecting Recording Files
 
-JFR có thể chứa thông tin nhạy cảm hoặc giúp suy ra cấu trúc hệ thống, ví dụ:
+JFR recordings can contain sensitive data or reveal system architecture, such as:
 
-- Class/method/package names và stack traces.
-- Hostname, địa chỉ remote, đường dẫn file.
-- System properties, environment details hoặc command-line arguments tùy event/settings.
-- Custom event fields do ứng dụng tự ghi.
-- Thông tin vận hành về thời gian và tần suất truy cập.
+- Class/method/package names and stack traces.
+- Hostnames, remote addresses, file paths.
+- System properties, environment details, or command-line arguments depending on events/settings.
+- Custom event fields emitted by the application.
+- Operational details regarding traffic timing and frequency.
 
-Không ghi password, token, session cookie, raw request body hoặc secret vào custom JFR events. Bảo vệ file `.jfr` như dữ liệu vận hành nội bộ: giới hạn quyền đọc, thời hạn lưu, kênh chuyển giao và scrub trước khi chia sẻ ra ngoài.
+Never write passwords, tokens, session cookies, raw request bodies, or secrets into custom JFR events. Treat `.jfr` files as sensitive internal operational data: restrict read permissions, enforce retention limits, secure transfer channels, and scrub before external sharing.
 
-### 14.3. Tránh custom event có cardinality cao
+### 14.3. Avoid High-Cardinality Custom Events
 
-Nếu thêm custom event để gắn business operation với JFR, dùng các trường có giá trị chẩn đoán như operation type, outcome hoặc bounded category. Tránh ghi mọi user ID, email, token hoặc request payload; dữ liệu có cardinality rất cao vừa khó phân tích vừa có rủi ro riêng tư.
+When adding custom events to tie business operations into JFR, use fields with diagnostic value like operation type, outcome, or bounded categories. Avoid logging individual user IDs, emails, tokens, or request payloads; very high-cardinality data is both harder to analyze and poses privacy risks.
 
-## 15. Phân tích bằng JFR API khi cần tự động hóa
+## 15. Automating Analysis with the JFR API
 
-Ngoài JMC và CLI, Java SE có package `jdk.jfr.consumer` để đọc recording. Ví dụ sau đếm các top-frame method xuất hiện trong `jdk.ExecutionSample`.
+Beyond JMC and the CLI, Java SE provides `jdk.jfr.consumer` to read recordings programmatically. The following example counts top-frame methods in `jdk.ExecutionSample`.
 
 ~~~java
 // File: ExecutionSampleSummary.java
@@ -612,146 +612,146 @@ public class ExecutionSampleSummary {
 }
 ~~~
 
-**Lưu ý về ví dụ:** đây là bộ đếm số sample theo top frame, không phải bộ đếm invocation hay CPU time tuyệt đối. Nó dùng `readAllEvents()` nên phù hợp recording nhỏ/vừa; với file lớn, cân nhắc đọc tuần tự bằng `RecordingFile.readEvent()` và xử lý từng event để giảm bộ nhớ. Trong JDK 25, `List.getFirst()` có sẵn; nếu muốn hỗ trợ source release cũ hơn, dùng `get(0)` và kiểm tra danh sách rỗng.
+**Note on the example:** this counts samples by top frame, not invocation counts or absolute CPU time. It uses `readAllEvents()`, making it suitable for small/medium recordings; for large files, read sequentially with `RecordingFile.readEvent()` to reduce memory footprint. In JDK 25, `List.getFirst()` is available; for older source releases, use `get(0)` with an emptiness check.
 
-Biên dịch với module JFR:
+Compile with the JFR module:
 
 ~~~bash
 javac --release 25 --add-modules jdk.jfr ExecutionSampleSummary.java
 java --add-modules jdk.jfr ExecutionSampleSummary incident.jfr
 ~~~
 
-### 15.1. Không cộng mọi sample thành một con số thời gian
+### 15.1. Do Not Add Different Sample Types into One Time Metric
 
-Một histogram sample có thể hữu ích để xếp hạng method trong cùng recording. Nhưng nếu muốn ước tính CPU time, cần hiểu sampling period, thread states, event semantics và cách tool xây flame graph. Không cộng duration event, allocation weights và execution sample counts vào cùng một chỉ số.
+A sample histogram helps rank methods within a recording. However, estimating CPU time requires understanding sampling period, thread states, event semantics, and how tools construct flame graphs. Never sum duration events, allocation weights, and execution sample counts into a single number.
 
-## 16. Troubleshooting khi dữ liệu không như mong đợi
+## 16. Troubleshooting When Data Looks Unexpected
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không thấy `jdk.ExecutionSample` | Recording template không bật event hoặc workload không có thread chạy Java code | Kiểm settings và thời gian recording |
-| Sample tập trung ở một method nhưng CPU thấp | Method được gọi nhiều nhưng không nhất thiết là bottleneck CPU toàn process | Đối chiếu CPU load, sample weight/period và latency |
-| Không thấy allocation events | Event chưa enabled hoặc template/provider khác | Kiểm `jfr metadata`, JMC event settings |
-| Allocation sample ít nhưng heap tăng | Sample không phải census; object giữ lâu có thể quan trọng hơn | Kiểm GC/heap và dùng heap analysis khi cần |
-| GC pause không trùng latency | GC có thể không phải nguyên nhân P99 | Đối chiếu socket/lock và request traces |
-| Không thấy monitor contention | Lock dùng AQS/park thay vì intrinsic monitor, hoặc threshold chưa phù hợp | Xem `jdk.ThreadPark` và settings |
-| Nhiều `ThreadPark` | Thread chờ queue/condition có thể là bình thường | Đọc duration, stack và queue backlog |
-| Không thấy socket/file events ngắn | Duration dưới threshold | Hạ threshold riêng cho event liên quan |
-| File JFR quá lớn | Recording dài, nhiều event/stack traces hoặc threshold thấp | Dùng template phù hợp, giới hạn duration/size |
-| `jcmd` không attach được | Sai PID, user, container boundary hoặc JVM khác | Chạy đúng host/container và identity |
-| JFR mất event | Buffer overflow hoặc recorder bị quá tải | Kiểm `jdk.DataLoss`, giảm event volume/stack depth |
-| Flame graph thiếu method | Method quá ngắn, ít sample hoặc stack trace không có | Tăng thời lượng recording và kiểm workload |
-| Event thread không khớp log thread name | Thread pool reuse, virtual threads hoặc mapping khác | Đối chiếu timestamp, thread ID/name và request trace |
-| Recording chứa dữ liệu nhạy cảm | Event/custom payload ghi quá nhiều thông tin | Scrub, hạn chế quyền và giảm field |
+| No `jdk.ExecutionSample` visible | Recording template disabled event or no threads ran Java code | Check settings and recording window |
+| Samples cluster on a method yet CPU is low | Method called often without bottlenecking overall process CPU | Cross-check CPU load, sample weight/period, and latency |
+| No allocation events visible | Event not enabled or differing template/provider | Inspect `jfr metadata` and JMC event settings |
+| Few allocation samples yet heap grows | Samples are not a census; long-lived retained objects may dominate | Check GC/heap and run heap analysis if needed |
+| GC pauses do not match latency | GC may not drive P99 latency | Inspect socket/lock events and request traces |
+| No monitor contention visible | Locks use AQS/park instead of intrinsic monitors, or threshold too high | Inspect `jdk.ThreadPark` and settings |
+| Many `ThreadPark` events | Threads waiting on queues/conditions may be normal | Read durations, stacks, and queue backlogs |
+| Short socket/file events missing | Duration fell below threshold | Lower threshold specifically for relevant events |
+| JFR file too large | Long recording, many events/stack traces, or low threshold | Choose proper template, cap duration/size |
+| `jcmd` cannot attach | Wrong PID, user, container boundary, or another JVM | Run on matching host/container and identity |
+| JFR dropped events | Buffer overflow or recorder overloaded | Check `jdk.DataLoss`, cut event volume/stack depth |
+| Flame graph misses a method | Method too brief, few samples, or stack trace disabled | Extend recording duration and verify workload |
+| Event thread mismatches log thread name | Thread pool reuse, virtual threads, or differing naming | Correlate timestamps, thread IDs/names, and request traces |
+| Recording holds sensitive data | Events/custom payloads recorded too much detail | Scrub, lock down permissions, trim fields |
 
-### 16.1. Kiểm tra data loss
+### 16.1. Checking for Data Loss
 
-Nếu recording có event `jdk.DataLoss`, cần xem lượng dữ liệu bị mất và khoảng thời gian liên quan. Recording có data loss có thể làm kết luận sampling/event count thiếu tin cậy. Không bỏ qua cảnh báo này khi so sánh hai file.
+If a recording contains `jdk.DataLoss` events, check how much data was lost and during which intervals. Recordings with data loss can make sampling/event counts unreliable. Never ignore this warning when comparing two recordings.
 
-### 16.2. Đọc event metadata trước khi tự động hóa
+### 16.2. Inspect Event Metadata Before Automating
 
-Danh sách event và field có thể thay đổi theo JDK release. Dùng:
+Event lists and fields can change across JDK releases. Run:
 
 ~~~bash
 jfr metadata incident.jfr
 jfr summary incident.jfr
 ~~~
 
-để kiểm tra recording thực tế. Script phân tích nên chịu được event/field không tồn tại thay vì giả định mọi JVM có cấu hình giống nhau.
+to verify the actual recording. Analysis scripts should tolerate missing events or fields instead of assuming identical configurations across every JVM.
 
-## 17. Quy trình điều tra hiệu năng có thể lặp lại
+## 17. Repeatable Performance Investigation Workflow
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Ghi triệu chứng:** endpoint nào chậm, thời điểm nào, latency percentile nào, CPU/GC/DB metrics ra sao.
-2. **Chọn cửa sổ recording:** bắt đầu trước hoặc trong lúc triệu chứng xảy ra và dừng sau khi đã quan sát đủ.
-3. **Dùng profile phù hợp:** `default` cho nền dài hạn; `profile` cho điều tra ngắn; thêm event/threshold theo câu hỏi.
-4. **Xem summary và data loss:** xác nhận file có thời lượng, event types và chất lượng dữ liệu mong muốn.
-5. **Đọc execution samples:** tìm call tree CPU đáng chú ý.
-6. **Đọc allocation/GC:** xác định object churn và pause có trùng với latency hay không.
-7. **Đọc lock/park:** xác định thread chờ monitor, condition hoặc queue.
-8. **Đọc socket/file I/O:** xác định thời gian chờ remote hoặc filesystem.
-9. **Đối chiếu metrics/traces/logs:** ghép theo timestamp và request/operation context.
-10. **Đưa ra một giả thuyết cụ thể:** nêu bằng chứng, giới hạn và cách kiểm chứng.
-11. **Thay đổi một yếu tố:** tránh sửa đồng thời nhiều cấu hình.
-12. **Record lại cùng workload:** so sánh latency, throughput, CPU, allocation, GC và waiting time.
+1. **Record symptoms:** which endpoint is slow, when it happens, which latency percentiles spike, and what CPU/GC/DB metrics show.
+2. **Choose a recording window:** start before or during symptoms and stop after capturing sufficient evidence.
+3. **Select the right profile:** `default` for long-term baseline; `profile` for short investigations; add events/thresholds for specific questions.
+4. **Check summary and data loss:** confirm the file covers expected duration, event types, and data integrity.
+5. **Read execution samples:** find notable CPU call trees.
+6. **Read allocation/GC:** determine whether object churn and pauses coincide with latency.
+7. **Read locks/parks:** find threads waiting on monitors, conditions, or queues.
+8. **Read socket/file I/O:** measure wait times on remote calls or filesystems.
+9. **Correlate metrics/traces/logs:** align by timestamp and request/operation context.
+10. **Formulate a concrete hypothesis:** state supporting evidence, limits, and validation plan.
+11. **Change one factor:** avoid altering multiple settings at once.
+12. **Re-record under identical workload:** compare latency, throughput, CPU, allocation, GC, and wait times.
 
 ~~~mermaid
 flowchart TD
-    A["Triệu chứng đã xác định"] --> B["Thu JFR có kiểm soát"]
-    B --> C["Kiểm recording + data loss"]
+    A["Symptoms identified"] --> B["Capture controlled JFR"]
+    B --> C["Check recording + data loss"]
     C --> D["CPU samples"]
     C --> E["Allocation + GC"]
     C --> F["Locks + parks"]
     C --> G["Socket + file I/O"]
-    D --> H["Ghép timeline với metrics/traces"]
+    D --> H["Align timeline with metrics/traces"]
     E --> H
     F --> H
     G --> H
-    H --> I["Giả thuyết có bằng chứng"]
-    I --> J["Thay đổi một yếu tố"]
-    J --> K["Record và benchmark lại"]
+    H --> I["Evidence-backed hypothesis"]
+    I --> J["Change one variable"]
+    J --> K["Re-record and re-benchmark"]
 ~~~
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-**Bài 1 — Tạo recording:** chạy một ứng dụng Java hoặc Spring Boot trong vài phút với `settings=profile`. Dùng `jfr summary` để liệt kê event types và thời lượng.
+**Exercise 1 — Create a recording:** run a Java or Spring Boot application for a few minutes with `settings=profile`. Use `jfr summary` to list event types and duration.
 
-**Bài 2 — Execution samples:** tạo một workload tính toán CPU-bound. Dùng JMC hoặc `jfr print --events jdk.ExecutionSample` để tìm method có nhiều sample. Giải thích vì sao số sample không phải số lần gọi.
+**Exercise 2 — Execution samples:** create a CPU-bound workload. Use JMC or `jfr print --events jdk.ExecutionSample` to locate the method with the most samples. Explain why sample count is not call count.
 
-**Bài 3 — Allocation pressure:** tạo workload tạo nhiều object tạm trong vòng lặp. Xem `jdk.ObjectAllocationSample`, GC events và heap summary. Đề xuất một thay đổi giảm allocation churn.
+**Exercise 3 — Allocation pressure:** build a workload generating many temporary objects in a loop. Inspect `jdk.ObjectAllocationSample`, GC events, and heap summaries. Propose one change to reduce allocation churn.
 
-**Bài 4 — GC correlation:** ghi recording trong lúc tăng tải. Đối chiếu `jdk.GCPhasePause` với latency metrics. Xác định pause nào trùng với request chậm và pause nào không có ảnh hưởng rõ.
+**Exercise 4 — GC correlation:** capture a recording while ramping load. Align `jdk.GCPhasePause` with latency metrics. Identify which pauses coincide with slow requests and which have no visible impact.
 
-**Bài 5 — Monitor contention:** tạo một critical section được nhiều threads truy cập. Dùng `jdk.JavaMonitorEnter` để tìm stack và duration chờ. Rút ngắn critical section rồi record lại.
+**Exercise 5 — Monitor contention:** create a critical section accessed by multiple threads. Use `jdk.JavaMonitorEnter` to inspect stacks and wait durations. Shorten the critical section and re-record.
 
-**Bài 6 — Park/queue:** tạo worker pool có queue hoặc lock. Dùng `jdk.ThreadPark` để phân biệt thread chờ công việc với thread đang chạy CPU.
+**Exercise 6 — Park/queue:** build a worker pool with a queue or lock. Use `jdk.ThreadPark` to distinguish threads waiting for work from threads executing on CPU.
 
-**Bài 7 — Socket I/O:** gọi một test server có độ trễ có kiểm soát. Ghi `jdk.SocketRead`/`jdk.SocketWrite`, sau đó điều chỉnh threshold và so sánh số event/dung lượng file.
+**Exercise 7 — Socket I/O:** call a test server with controlled latency. Capture `jdk.SocketRead`/`jdk.SocketWrite`, adjust thresholds, and compare event counts and file sizes.
 
-**Bài 8 — File I/O:** đọc một file lớn hoặc ghi file đồng bộ trong request path. Tìm `jdk.FileRead`/`jdk.FileWrite` và đề xuất cách giảm thời gian chờ.
+**Exercise 8 — File I/O:** read a large file or write files synchronously on a request path. Locate `jdk.FileRead`/`jdk.FileWrite` and propose ways to cut wait times.
 
-**Bài 9 — Ghép nhiều nhóm:** tạo một workload có allocation, lock contention và socket delay ở các khoảng thời gian riêng. Xác định nhóm event nào chỉ ra bottleneck của từng giai đoạn.
+**Exercise 9 — Multi-signal correlation:** build a workload exhibiting allocation, lock contention, and socket delays in separate phases. Identify which event group pinpoints each phase's bottleneck.
 
-**Bài 10 — JFR API:** viết chương trình đọc `jdk.ExecutionSample` bằng `jdk.jfr.consumer`, in top 10 top-frame methods và ghi rõ đó là sample counts.
+**Exercise 10 — JFR API:** write a program reading `jdk.ExecutionSample` via `jdk.jfr.consumer`, printing the top 10 top-frame methods and explicitly labeling them as sample counts.
 
-**Bài 11 — Recording production:** thiết kế cấu hình JFR nền và một profile recording ngắn cho incident. Nêu cách giới hạn duration, file size, quyền truy cập và scrub dữ liệu.
+**Exercise 11 — Production recording:** design a baseline JFR setup and a short incident profile recording. Specify how to bound duration, file size, access permissions, and data scrubbing.
 
-**Bài 12 — Đánh giá JEP 518:** giải thích cooperative sampling giải quyết vấn đề an toàn stack walking và safepoint bias như thế nào, đồng thời nêu giới hạn vẫn còn của kỹ thuật sampling.
+**Exercise 12 — Evaluate JEP 518:** explain how cooperative sampling addresses stack-walking safety and safepoint bias, while noting remaining limitations of sampling.
 
-## 19. Checklist hoàn thành
+## 19. Completion Checklist
 
-- [ ] Hiểu JFR ghi event theo timeline và có thể chứa timestamp, duration, payload, thread, stack trace.
-- [ ] Phân biệt execution sample, allocation sample, duration event và periodic event.
-- [ ] Nêu vai trò JEP 518 Cooperative Sampling trong JDK 25.
-- [ ] Không coi số `jdk.ExecutionSample` là số lần gọi method hoặc CPU time chính xác.
-- [ ] Dùng `jdk.ExecutionSample` để tìm call tree cần kiểm tra.
-- [ ] Dùng `jdk.ObjectAllocationSample` để tìm allocation hot paths.
-- [ ] Đọc `jdk.GarbageCollection`, `jdk.GCPhasePause` và `jdk.GCHeapSummary`.
-- [ ] Phân biệt `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait` và `jdk.ThreadPark`.
-- [ ] Dùng `jdk.SocketRead/Write` và `jdk.FileRead/Write` để phân tích I/O duration.
-- [ ] Ghép event theo timestamp, duration, thread và stack trace.
-- [ ] Biết bắt đầu/kiểm tra/dump/dừng recording bằng `jcmd`.
-- [ ] Biết dùng `jfr summary`, `jfr print`, `jfr metadata` và JMC.
-- [ ] Hiểu event threshold và sampling period ảnh hưởng lượng dữ liệu/overhead.
-- [ ] Kiểm tra `jdk.DataLoss` trước khi đưa ra kết luận.
-- [ ] Bảo vệ file `.jfr` và không ghi secret vào custom event.
-- [ ] Đo lại sau thay đổi với cùng workload và điều kiện.
-- [ ] Không coi JFR là hệ thống distributed tracing hoặc profiler census.
+- [ ] Understand JFR records events along a timeline with timestamps, durations, payloads, threads, and stack traces.
+- [ ] Distinguish execution samples, allocation samples, duration events, and periodic events.
+- [ ] Explain JEP 518 Cooperative Sampling's role in JDK 25.
+- [ ] Never treat `jdk.ExecutionSample` counts as exact method call counts or CPU time.
+- [ ] Use `jdk.ExecutionSample` to find call trees to inspect.
+- [ ] Use `jdk.ObjectAllocationSample` to find allocation hot paths.
+- [ ] Read `jdk.GarbageCollection`, `jdk.GCPhasePause`, and `jdk.GCHeapSummary`.
+- [ ] Distinguish `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`, and `jdk.ThreadPark`.
+- [ ] Use `jdk.SocketRead/Write` and `jdk.FileRead/Write` to analyze I/O durations.
+- [ ] Correlate events by timestamp, duration, thread, and stack trace.
+- [ ] Know how to start/check/dump/stop recordings with `jcmd`.
+- [ ] Know how to use `jfr summary`, `jfr print`, `jfr metadata`, and JMC.
+- [ ] Understand how event thresholds and sampling periods impact data volume and overhead.
+- [ ] Check `jdk.DataLoss` before drawing conclusions.
+- [ ] Protect `.jfr` files and never write secrets into custom events.
+- [ ] Re-measure after changes under identical workloads and conditions.
+- [ ] Never treat JFR as a distributed tracing system or census profiler.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): thiết kế cooperative sampling, stack walking an toàn và giảm safepoint bias.
-- [Java SE 25 — JFR package](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event, settings, period, threshold và cách cấu hình Flight Recorder.
-- [Java SE 25 — JFR consumer package](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): đọc event từ recording bằng Java API.
-- [Oracle JDK 25 — jcmd command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): `JFR.start`, `JFR.check`, `JFR.dump`, `JFR.stop` và event settings.
-- [Oracle JDK 25 — jfr command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `summary`, `print`, `metadata`, filter và định dạng output.
-- [Oracle JDK 25 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): ghép execution, GC, lock và I/O events để tìm bottleneck.
-- [JDK Mission Control](https://www.oracle.com/java/technologies/jdk-mission-control.html): phân tích recording, timeline và flame graphs.
-- [JEP 509 — JFR CPU-Time Profiling](https://openjdk.org/jeps/509): bối cảnh bổ sung về profiling CPU time trong JDK 25.
+- [JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): design of cooperative sampling, safe stack walking, and reducing safepoint bias.
+- [Java SE 25 — JFR package](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): events, settings, periods, thresholds, and configuring Flight Recorder.
+- [Java SE 25 — JFR consumer package](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): reading recording events via the Java API.
+- [Oracle JDK 25 — jcmd command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): `JFR.start`, `JFR.check`, `JFR.dump`, `JFR.stop`, and event settings.
+- [Oracle JDK 25 — jfr command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `summary`, `print`, `metadata`, filters, and output formats.
+- [Oracle JDK 25 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): combining execution, GC, lock, and I/O events to find bottlenecks.
+- [JDK Mission Control](https://www.oracle.com/java/technologies/jdk-mission-control.html): analyzing recordings, timelines, and flame graphs.
+- [JEP 509 — JFR CPU-Time Profiling](https://openjdk.org/jeps/509): additional context on CPU-time profiling in JDK 25.
 
-## Kết luận
+## Conclusion
 
-**JFR hiệu quả nhất khi mẫu thực thi được đọc cùng các event mô tả thời gian chờ và hoạt động của JVM.** `jdk.ExecutionSample` giúp tìm code đang chạy; `jdk.ObjectAllocationSample` chỉ ra allocation hot paths; GC events cho biết pause và heap behavior; monitor/park events cho biết thread đang chờ đồng bộ; socket/file events cho biết thời gian chờ I/O.
+**JFR is most effective when execution samples are analyzed alongside events describing wait times and JVM activity.** `jdk.ExecutionSample` reveals running code; `jdk.ObjectAllocationSample` pinpoints allocation hot paths; GC events show pauses and heap behavior; monitor/park events reveal threads waiting on synchronization; socket/file events measure I/O wait times.
 
-Trong Java 25, JEP 518 cải thiện nền tảng lấy mẫu bằng cooperative sampling, nhưng sample vẫn là dữ liệu thống kê. Hãy thu recording có mục tiêu, kiểm tra data loss, ghép các event trong cùng timeline, đối chiếu với metrics/traces và benchmark lại sau thay đổi. Khi phân biệt rõ **CPU execution, allocation/GC, lock waiting và I/O waiting**, bạn có thể tìm bottleneck bằng bằng chứng thay vì suy đoán từ một chỉ số đơn lẻ.
+In Java 25, JEP 518 strengthens the sampling foundation with cooperative sampling, yet samples remain statistical data. Capture targeted recordings, check for data loss, align events on a shared timeline, correlate with metrics/traces, and re-benchmark after changes. By clearly separating **CPU execution, allocation/GC, lock waiting, and I/O waiting**, you can locate bottlenecks with evidence instead of guessing from a single metric.

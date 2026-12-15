@@ -1,27 +1,27 @@
-# Phân biệt annotation runtime với annotation processor
+# Distinguishing runtime annotations from annotation processors
 
-Java annotation có thể phục vụ hai thời điểm rất khác nhau. Một annotation runtime được giữ lại để ứng dụng đọc bằng Reflection khi chạy. Annotation processor là chương trình được compiler gọi trong lúc biên dịch để kiểm tra khai báo, báo lỗi hoặc sinh thêm source/resource. Hai cơ chế có thể dùng cùng một annotation, nhưng chúng không phải một tính năng và cũng không thay thế lẫn nhau.
+Java annotations can serve two very different points in time. A runtime annotation is retained so the application can read it via Reflection while running. An annotation processor is a program invoked by the compiler at compile time to inspect declarations, report errors, or generate additional sources/resources. Both mechanisms can use the same annotation, but they are not the same feature and do not replace each other.
 
-Để chọn đúng cơ chế, cần tách hai câu hỏi:
+To choose the right mechanism, separate two questions:
 
-1. **Annotation được giữ lại đến đâu?** `RetentionPolicy` quyết định annotation chỉ tồn tại trong source, được ghi vào class file hay được giữ để Reflection đọc ở runtime.
-2. **Ai xử lý annotation và khi nào?** Reflection được ứng dụng gọi khi chạy; annotation processor được `javac` gọi trong compile-time processing rounds.
+1. **How long is the annotation retained?** `RetentionPolicy` determines whether an annotation exists only in source, is recorded in the class file, or is retained for Reflection to read at runtime.
+2. **Who processes the annotation and when?** Reflection is called by the application at runtime; an annotation processor is called by `javac` during compile-time processing rounds.
 
-Các API trong bài là API chuẩn của JDK 27. `java.lang.annotation` và Reflection thuộc Java SE; `javax.annotation.processing` và `javax.lang.model` thuộc module `java.compiler`. Annotation processing không phải preview và không cần `--enable-preview`.
+The APIs in this article are standard JDK 27 APIs. `java.lang.annotation` and Reflection belong to Java SE; `javax.annotation.processing` and `javax.lang.model` belong to the `java.compiler` module. Annotation processing is not preview and does not require `--enable-preview`.
 
-## 1. Retention policy: SOURCE, CLASS và RUNTIME
+## 1. Retention policy: SOURCE, CLASS, and RUNTIME
 
-`@Retention` là meta-annotation dùng để chọn chính sách lưu annotation. Java có ba giá trị `RetentionPolicy`:
+`@Retention` is a meta-annotation used to choose the annotation storage policy. Java has three `RetentionPolicy` values:
 
-| Chính sách | Sau khi biên dịch | Reflection runtime | Có thể dùng ở compile-time |
+| Policy | After compilation | Runtime Reflection | Usable at compile time |
 | --- | --- | --- | --- |
-| `SOURCE` | Compiler loại annotation khỏi binary class file | Không đọc được bằng Reflection | Processor có thể đọc annotation trên source đang được biên dịch |
-| `CLASS` | Annotation được ghi vào class file | JVM không bắt buộc giữ để Reflection đọc; API Reflection thông thường không trả về annotation này | Processor có thể đọc annotation trong source hoặc class file đầu vào có lưu annotation |
-| `RUNTIME` | Annotation được ghi vào class file và giữ lại cho runtime | Có thể đọc bằng Reflection | Processor cũng có thể xử lý trong lúc biên dịch |
+| `SOURCE` | The compiler discards the annotation from the binary class file | Cannot be read via Reflection | A processor can read the annotation on sources being compiled |
+| `CLASS` | The annotation is recorded in the class file | The JVM is not required to retain it for Reflection; normal Reflection APIs do not return this annotation | A processor can read the annotation in source or input class files that store the annotation |
+| `RUNTIME` | The annotation is recorded in the class file and retained for runtime | Can be read via Reflection | A processor can also process it at compile time |
 
-Nếu không ghi `@Retention`, chính sách mặc định là **`CLASS`**. Đây là điểm dễ nhầm: annotation không có `@Retention(RUNTIME)` không có nghĩa là compiler loại bỏ nó khỏi class file.
+If `@Retention` is omitted, the default policy is **`CLASS`**. This is an easy point to confuse: an annotation without `@Retention(RUNTIME)` does not mean the compiler strips it from the class file.
 
-Ví dụ ba annotation:
+Example of three annotations:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -47,23 +47,23 @@ import java.lang.annotation.Target;
 class SampleService {}
 ```
 
-Sau khi biên dịch:
+After compilation:
 
-- `SourceTag` không được ghi vào binary class file.
-- `ClassTag` được ghi vào class file nhưng không được Java Reflection cung cấp ở runtime.
-- `RuntimeTag` được ghi vào class file và có thể đọc qua Reflection.
+- `SourceTag` is not recorded in the binary class file.
+- `ClassTag` is recorded in the class file but is not exposed by Java Reflection at runtime.
+- `RuntimeTag` is recorded in the class file and can be read via Reflection.
 
-Có thể quan sát phần metadata bằng lệnh:
+You can inspect the metadata section with the command:
 
 ```bash
 javap -v SampleService.class
 ```
 
-Thông thường `javap -v` hiển thị annotation `RUNTIME` trong `RuntimeVisibleAnnotations` và annotation `CLASS` trong `RuntimeInvisibleAnnotations`. Tên `RuntimeInvisibleAnnotations` là tên attribute trong class file; nó không có nghĩa annotation bị xóa khỏi file. Annotation `SOURCE` không xuất hiện trong các attribute đó.
+Typically `javap -v` displays `RUNTIME` annotations under `RuntimeVisibleAnnotations` and `CLASS` annotations under `RuntimeInvisibleAnnotations`. The name `RuntimeInvisibleAnnotations` is the attribute name in the class file; it does not mean the annotation was deleted from the file. `SOURCE` annotations do not appear in those attributes.
 
-## 2. Đọc annotation runtime bằng Reflection
+## 2. Reading runtime annotations via Reflection
 
-Reflection làm việc với metadata mà JVM giữ lại khi chạy. Muốn truy cập annotation bằng các API như `getAnnotation`, `getDeclaredAnnotation` hoặc `getAnnotationsByType`, annotation cần có `RetentionPolicy.RUNTIME`.
+Reflection works with metadata that the JVM retains at runtime. To access annotations with APIs such as `getAnnotation`, `getDeclaredAnnotation`, or `getAnnotationsByType`, the annotation must have `RetentionPolicy.RUNTIME`.
 
 ```java
 import java.lang.annotation.ElementType;
@@ -100,30 +100,30 @@ public class ReadRuntimeAnnotation {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 payment-service
 charge
 ```
 
-Một số phương thức Reflection thường dùng:
+Some commonly used Reflection methods:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getAnnotation(A.class)` | Lấy annotation kiểu `A` nếu annotation hiện diện theo quy tắc của element; với class annotation có thể xét `@Inherited` |
-| `getDeclaredAnnotation(A.class)` | Chỉ lấy annotation khai báo trực tiếp trên element đó |
-| `getAnnotations()` | Lấy các annotation hiện diện theo quy tắc của element |
-| `getDeclaredAnnotations()` | Lấy các annotation khai báo trực tiếp |
-| `getAnnotationsByType(A.class)` | Lấy các annotation kiểu `A`, bao gồm trường hợp repeatable annotation được chứa trong container |
+| `getAnnotation(A.class)` | Gets the annotation of type `A` if present according to the element's rules; for class annotations, `@Inherited` may apply |
+| `getDeclaredAnnotation(A.class)` | Gets only the annotation declared directly on that element |
+| `getAnnotations()` | Gets the annotations present according to the element's rules |
+| `getDeclaredAnnotations()` | Gets the annotations declared directly |
+| `getAnnotationsByType(A.class)` | Gets annotations of type `A`, including repeatable annotations contained in a container |
 
-`@Inherited` chỉ ảnh hưởng đến annotation khai báo trên class và việc tra cứu ở subclass. Nó không làm annotation trên method, field hoặc interface tự động được kế thừa. Nếu cần annotation khai báo trực tiếp trên một method, dùng `getDeclaredAnnotation` trên `Method`.
+`@Inherited` affects only annotations declared on a class and lookup on subclasses. It does not cause annotations on methods, fields, or interfaces to be automatically inherited. If you need an annotation declared directly on a method, use `getDeclaredAnnotation` on `Method`.
 
-Reflection phù hợp khi ứng dụng cần quyết định hành vi tại runtime, ví dụ framework đọc `@Route`, `@Transactional`, `@JsonProperty` hoặc annotation cấu hình để tạo router, proxy hay serializer. Annotation phải có retention `RUNTIME`; đồng thời code phải gọi Reflection hoặc framework phải thực hiện việc đó. Chỉ thêm `@Retention(RUNTIME)` không tự làm cho annotation có hành vi.
+Reflection is suitable when an application needs to decide behavior at runtime—for example, a framework reading `@Route`, `@Transactional`, `@JsonProperty`, or configuration annotations to build routers, proxies, or serializers. The annotation must have `RUNTIME` retention, and the code must invoke Reflection or the framework must perform that lookup. Merely adding `@Retention(RUNTIME)` does not automatically give an annotation behavior.
 
-### Vì sao SOURCE và CLASS không đọc được bằng Reflection?
+### Why can't SOURCE and CLASS be read via Reflection?
 
-Đoạn kiểm tra sau chỉ tìm thấy `RuntimeTag`:
+The following check finds only `RuntimeTag`:
 
 ```java
 System.out.println(SampleService.class.isAnnotationPresent(SourceTag.class));
@@ -131,7 +131,7 @@ System.out.println(SampleService.class.isAnnotationPresent(ClassTag.class));
 System.out.println(SampleService.class.isAnnotationPresent(RuntimeTag.class));
 ```
 
-Kết quả:
+Output:
 
 ```text
 false
@@ -139,74 +139,74 @@ false
 true
 ```
 
-`CLASS` vẫn hữu ích khi metadata cần tồn tại trong artifact để công cụ bytecode, compiler hoặc công cụ phân tích class file đọc sau này, nhưng không cần ứng dụng runtime truy cập. `SOURCE` phù hợp với chỉ dẫn chỉ có ý nghĩa trong source/compile-time, chẳng hạn marker cho processor hoặc kiểm tra code generation.
+`CLASS` is still useful when metadata needs to exist in the artifact for bytecode tools, compilers, or class-file analyzers to read later, without needing runtime application access. `SOURCE` is suited for directives meaningful only in source/compile time, such as markers for processors or code generation checks.
 
-## 3. Annotation processor là gì?
+## 3. What is an annotation processor?
 
-Annotation processor là một thành phần chạy trong tiến trình compiler. Với `javac`, API chuẩn nằm trong:
+An annotation processor is a component that runs inside the compiler process. For `javac`, the standard APIs reside in:
 
 - `javax.annotation.processing`: `Processor`, `AbstractProcessor`, `ProcessingEnvironment`, `RoundEnvironment`, `Filer`, `Messager`.
-- `javax.lang.model`: mô hình phần tử khai báo, kiểu và annotation trong chương trình đang biên dịch.
-- `javax.lang.model.element`: `Element`, `TypeElement`, `ExecutableElement`, `VariableElement` và các phần tử ngôn ngữ khác.
-- `javax.lang.model.type` và `javax.lang.model.util`: mô hình kiểu và tiện ích phân tích kiểu/phần tử.
+- `javax.lang.model`: the model of declarations, types, and annotations in the program being compiled.
+- `javax.lang.model.element`: `Element`, `TypeElement`, `ExecutableElement`, `VariableElement`, and other language elements.
+- `javax.lang.model.type` and `javax.lang.model.util`: type model and utilities for analyzing types/elements.
 
-Processor không đợi ứng dụng khởi động. Compiler tạo processor, gọi `init(...)`, cung cấp `ProcessingEnvironment`, sau đó gọi `process(...)` theo từng vòng xử lý. Processor có thể:
+A processor does not wait for the application to start. The compiler instantiates the processor, calls `init(...)`, supplies `ProcessingEnvironment`, and then calls `process(...)` across processing rounds. A processor can:
 
-- Kiểm tra annotation và cấu trúc khai báo, báo lỗi hoặc cảnh báo qua `Messager`.
-- Sinh source file mới bằng `Filer.createSourceFile(...)` để compiler xử lý ở vòng tiếp theo.
-- Sinh class file hoặc resource bằng các phương thức tương ứng của `Filer`.
-- Đọc mô hình khai báo và kiểu qua `Element`, `TypeMirror`, `Elements`, `Types`.
+- Inspect annotations and declaration structure, reporting errors or warnings via `Messager`.
+- Generate new source files using `Filer.createSourceFile(...)` for the compiler to process in the next round.
+- Generate class files or resources using the corresponding methods of `Filer`.
+- Read the declaration and type model via `Element`, `TypeMirror`, `Elements`, and `Types`.
 
-Processor không phải cơ chế Reflection runtime. Nó làm việc trên mô hình chương trình trong compilation environment, trước khi ứng dụng chạy. `javac` cũng không yêu cầu annotation phải có retention `RUNTIME` để processor xử lý annotation trên source đang biên dịch.
+A processor is not a runtime Reflection mechanism. It operates on the program model in the compilation environment, before the application runs. `javac` also does not require an annotation to have `RUNTIME` retention for a processor to handle annotations on sources being compiled.
 
-## 4. Retention policy ảnh hưởng thế nào đến processor?
+## 4. How does retention policy affect a processor?
 
-Retention và annotation processing là hai trục độc lập:
+Retention and annotation processing are two independent axes:
 
-| Tình huống | Processor có thể đọc? | Reflection runtime có thể đọc? |
+| Situation | Can a processor read it? | Can runtime Reflection read it? |
 | --- | --- | --- |
-| `SOURCE` trên source đang được biên dịch | Có | Không |
-| `SOURCE` chỉ còn được nhắc đến trong một class file đã biên dịch | Không, vì annotation đã bị loại khỏi binary | Không |
-| `CLASS` trên source đang biên dịch hoặc class file đầu vào có annotation | Có | Không qua Java Reflection thông thường |
-| `RUNTIME` trên source đang biên dịch hoặc class file đầu vào có annotation | Có | Có |
+| `SOURCE` on source being compiled | Yes | No |
+| `SOURCE` only referenced in an already-compiled class file | No, because the annotation was stripped from the binary | No |
+| `CLASS` on source being compiled or an input class file containing the annotation | Yes | No via normal Java Reflection |
+| `RUNTIME` on source being compiled or an input class file containing the annotation | Yes | Yes |
 
-Processor thường được dùng để xử lý annotation trên source. Khi compiler nhận class file làm đầu vào, processor cũng có thể quan sát annotation `CLASS` hoặc `RUNTIME` được lưu trong class file. Annotation `SOURCE` không thể khôi phục từ class file đã biên dịch vì nó không được ghi vào binary.
+Processors are commonly used to handle annotations in source files. When the compiler receives class files as input, a processor can also observe `CLASS` or `RUNTIME` annotations stored in the class file. `SOURCE` annotations cannot be recovered from an already-compiled class file because they are not written to the binary.
 
-Vì vậy:
+Therefore:
 
-- Một annotation `SOURCE` vẫn có thể kích hoạt code generation trong lúc biên dịch.
-- Một annotation `CLASS` có thể phục vụ công cụ build hoặc bytecode analyzer mà không cần Reflection runtime.
-- Một annotation `RUNTIME` có thể phục vụ cả compile-time processor lẫn framework runtime.
-- Một annotation `RUNTIME` không tự động có processor; compiler chỉ chạy processor khi được cấu hình và tìm thấy processor phù hợp.
+- A `SOURCE` annotation can still trigger code generation at compile time.
+- A `CLASS` annotation can serve build tools or bytecode analyzers without needing runtime Reflection.
+- A `RUNTIME` annotation can serve both a compile-time processor and a runtime framework.
+- A `RUNTIME` annotation does not automatically have a processor; the compiler only runs processors when configured and matching processors are found.
 
-## 5. Vòng đời xử lý annotation của `javac`
+## 5. The annotation processing lifecycle of `javac`
 
-Annotation processing diễn ra theo nhiều *round*:
+Annotation processing occurs in multiple *rounds*:
 
-1. **Khởi tạo:** compiler tìm processor được cấu hình, tạo instance qua constructor không tham số và gọi `init(ProcessingEnvironment)` một lần.
-2. **Đọc cấu hình:** compiler lấy danh sách annotation processor hỗ trợ, tùy chọn processor hỗ trợ và source version hỗ trợ.
-3. **Round đầu:** `RoundEnvironment` cung cấp root elements ban đầu và annotation có mặt trên các phần tử đó.
-4. **Xử lý:** compiler gọi `process(annotations, roundEnv)`. Processor có thể kiểm tra phần tử, báo diagnostic và tạo source/resource mới bằng `Filer`.
-5. **Round tiếp theo:** nếu processor tạo source mới, compiler đọc source đó và tiếp tục xử lý. Các processor đã được gọi trước đó tiếp tục được gọi ở các round sau.
-6. **Round cuối:** khi không còn source mới, compiler gọi processor lần cuối với `roundEnv.processingOver() == true` để processor hoàn tất công việc.
-7. **Biên dịch:** trừ khi dùng `-proc:only`, compiler biên dịch source ban đầu cùng source được sinh ra.
+1. **Initialization:** the compiler locates configured processors, instantiates each via its no-argument constructor, and calls `init(ProcessingEnvironment)` once.
+2. **Configuration lookup:** the compiler retrieves the supported annotation types, supported processor options, and supported source version.
+3. **First round:** `RoundEnvironment` provides the initial root elements and the annotations present on those elements.
+4. **Processing:** the compiler calls `process(annotations, roundEnv)`. The processor can inspect elements, report diagnostics, and create new sources/resources using `Filer`.
+5. **Subsequent rounds:** if a processor creates new sources, the compiler reads those sources and continues processing. Processors that were previously invoked continue to be called in subsequent rounds.
+6. **Final round:** when no new sources remain, the compiler calls the processor one last time with `roundEnv.processingOver() == true` so the processor can finalize its work.
+7. **Compilation:** unless `-proc:only` is used, the compiler compiles the original sources along with the generated sources.
 
-Một processor instance được tái sử dụng qua các round trong cùng một lần chạy compiler, không tạo instance mới ở mỗi round. Vì thế, có thể giữ trạng thái cần thiết giữa các round trong field của processor, nhưng cần tránh giả định thứ tự hoặc sự phụ thuộc giữa các processor khác nhau.
+A single processor instance is reused across rounds within a single compiler invocation; a new instance is not created for each round. Hence, necessary state can be kept between rounds in processor fields, though you should avoid assuming any execution order or dependency between different processors.
 
-### Ý nghĩa giá trị trả về của `process`
+### Meaning of the return value of `process`
 
-`process(...)` trả về `boolean`:
+`process(...)` returns a `boolean`:
 
-- `true`: processor nhận xử lý các annotation interface được truyền vào; processor khác sẽ không được hỏi xử lý các annotation interface đó trong round này.
-- `false`: processor không claim chúng; processor khác vẫn có thể được hỏi xử lý.
+- `true`: the processor claims the passed annotation interfaces; other processors will not be asked to process those annotation interfaces in this round.
+- `false`: the processor does not claim them; other processors may still be asked to process them.
 
-Không nên trả `true` một cách tùy tiện nếu processor chỉ quan sát hoặc kiểm tra bổ sung. Với processor chuyên xử lý annotation của chính nó và sinh code tương ứng, trả `true` thường là hợp lý.
+Do not return `true` arbitrarily if the processor is only observing or performing additional checks. For a processor dedicated to handling its own annotations and generating corresponding code, returning `true` is usually appropriate.
 
-## 6. Ví dụ processor tối thiểu: sinh class từ annotation SOURCE
+## 6. Minimal processor example: generating a class from a SOURCE annotation
 
-Ví dụ này dùng annotation `@GenerateInfo` có retention `SOURCE`. Khi compiler gặp một class được đánh dấu, processor sinh thêm class `<TênClass>Generated` có phương thức trả về tên kiểu nguồn.
+This example uses an annotation `@GenerateInfo` with `SOURCE` retention. When the compiler encounters an annotated class, the processor generates an additional class `<ClassName>Generated` with a method returning the source type name.
 
-### 6.1. Định nghĩa annotation
+### 6.1. Define the annotation
 
 File `src/processor/demo/GenerateInfo.java`:
 
@@ -223,9 +223,9 @@ import java.lang.annotation.Target;
 public @interface GenerateInfo {}
 ```
 
-Annotation chỉ cần tồn tại trong source để processor nhận biết; class file của ứng dụng không cần lưu annotation này.
+The annotation only needs to exist in source for the processor to recognize it; the application's class files do not need to store this annotation.
 
-### 6.2. Viết processor
+### 6.2. Write the processor
 
 File `src/processor/demo/GenerateInfoProcessor.java`:
 
@@ -265,7 +265,7 @@ public final class GenerateInfoProcessor extends AbstractProcessor {
             if (!(element instanceof TypeElement type)) {
                 processingEnv.getMessager().printMessage(
                         Diagnostic.Kind.ERROR,
-                        "@GenerateInfo chỉ áp dụng cho type",
+                        "@GenerateInfo applies only to types",
                         element);
                 continue;
             }
@@ -299,7 +299,7 @@ public final class GenerateInfoProcessor extends AbstractProcessor {
             } catch (IOException ex) {
                 processingEnv.getMessager().printMessage(
                         Diagnostic.Kind.ERROR,
-                        "Không thể sinh " + generatedQualifiedName
+                        "Unable to generate " + generatedQualifiedName
                                 + ": " + ex.getMessage(),
                         element);
             }
@@ -310,16 +310,16 @@ public final class GenerateInfoProcessor extends AbstractProcessor {
 }
 ```
 
-Các thành phần chính:
+Key components:
 
-- `@SupportedAnnotationTypes` khai báo annotation processor nhận xử lý.
-- `getSupportedSourceVersion()` khai báo source version processor hỗ trợ; `latestSupported()` theo JDK đang chạy.
-- `RoundEnvironment` tìm các element có `@GenerateInfo` trong round hiện tại.
-- `ProcessingEnvironment.getElementUtils()` đọc package và tên kiểu từ language model.
-- `Filer.createSourceFile()` tạo source file mới và liên kết file được sinh với element nguồn.
-- `Messager` gửi lỗi gắn với element để compiler hiển thị vị trí phù hợp.
+- `@SupportedAnnotationTypes` declares the annotations the processor handles.
+- `getSupportedSourceVersion()` declares the source version supported by the processor; `latestSupported()` follows the running JDK.
+- `RoundEnvironment` finds elements annotated with `@GenerateInfo` in the current round.
+- `ProcessingEnvironment.getElementUtils()` reads package and type names from the language model.
+- `Filer.createSourceFile()` creates a new source file and associates the generated file with the originating element.
+- `Messager` emits errors attached to an element so the compiler displays the appropriate location.
 
-### 6.3. Sử dụng annotation trong ứng dụng
+### 6.3. Using the annotation in an application
 
 File `src/app/demo/OrderService.java`:
 
@@ -334,7 +334,7 @@ public class OrderService {
 }
 ```
 
-Processor sinh ra source tương đương:
+The processor generates source equivalent to:
 
 ```java
 package demo;
@@ -346,11 +346,11 @@ public final class OrderServiceGenerated {
 }
 ```
 
-File được sinh ra trong compile-time; developer không phải tự viết `OrderServiceGenerated.java`.
+The file is generated at compile time; developers do not have to write `OrderServiceGenerated.java` manually.
 
-### 6.4. Biên dịch và chạy trên JDK 27
+### 6.4. Compiling and running on JDK 27
 
-Tạo các thư mục output trước, sau đó biên dịch annotation và processor riêng. Dùng `-proc:none` ở bước này để không chạy processor khác ngoài ý muốn khi đang build processor:
+Create the output directories first, then compile the annotation and processor separately. Use `-proc:none` in this step so no other unintended processors run while building the processor:
 
 ```powershell
 New-Item -ItemType Directory -Force build\processor-classes, build\classes, build\generated | Out-Null
@@ -360,7 +360,7 @@ javac -proc:none -d build\processor-classes `
   src\processor\demo\GenerateInfoProcessor.java
 ```
 
-Tiếp theo, compile ứng dụng và chỉ định processor cần chạy:
+Next, compile the application and specify the processor to run:
 
 ```powershell
 javac `
@@ -372,103 +372,103 @@ javac `
   src\app\demo\OrderService.java
 ```
 
-Trong đó:
+Where:
 
-- `-classpath` giúp source ứng dụng nhìn thấy kiểu annotation `GenerateInfo`.
-- `--processor-path` chỉ vị trí chứa processor và dependency của processor.
-- `-processor` chỉ định chính xác processor được phép chạy.
-- `-s` là thư mục chứa source được sinh bởi processor.
-- `-d` là thư mục chứa class file được biên dịch, bao gồm class được sinh.
+- `-classpath` allows the application source to see the `GenerateInfo` annotation type.
+- `--processor-path` points to the location containing the processor and its dependencies.
+- `-processor` specifies the exact processor allowed to run.
+- `-s` is the directory for source files generated by the processor.
+- `-d` is the directory for compiled class files, including generated classes.
 
-Chạy ứng dụng:
+Run the application:
 
 ```powershell
 java -cp build\classes demo.OrderService
 ```
 
-Kết quả:
+Output:
 
 ```text
 demo.OrderService
 ```
 
-Không cần `--enable-preview`. Annotation `GenerateInfo` có retention `SOURCE`, nên không cần đưa annotation đó vào runtime classpath của ứng dụng.
+`--enable-preview` is not needed. The `GenerateInfo` annotation has `SOURCE` retention, so there is no need to include that annotation on the application's runtime classpath.
 
-## 7. Thay đổi quan trọng từ JDK 23: phải cấu hình annotation processing tường minh
+## 7. Important change starting in JDK 23: annotation processing must be explicitly configured
 
-Trước JDK 23, `javac` có thể tự tìm processor trên classpath và chạy annotation processing ngay cả khi người dùng chưa cấu hình rõ. Từ **JDK 23**, hành vi mặc định này đã thay đổi: chỉ có processor nằm trên classpath không còn đủ để tự động kích hoạt annotation processing.
+Before JDK 23, `javac` could automatically locate processors on the classpath and run annotation processing even when the user did not configure it explicitly. Starting in **JDK 23**, this default behavior changed: merely having a processor on the classpath is no longer sufficient to automatically trigger annotation processing.
 
-JDK 27 yêu cầu có cấu hình tường minh, ví dụ:
+JDK 27 requires explicit configuration, for example:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| `-processor A,B` | Chỉ định rõ processor cần chạy; bỏ qua bước discovery mặc định |
-| `--processor-path path` | Chỉ định đường dẫn tìm processor trên classpath-style path; processor có thể được phát hiện qua service provider file |
-| `--processor-module-path path` | Chỉ định module path dùng để tìm processor dạng module |
-| `-proc:full` | Bật annotation processing và biên dịch trong cùng lần gọi `javac` |
-| `-proc:only` | Chỉ chạy annotation processing, không biên dịch source sau đó |
-| `-proc:none` | Tắt annotation processing |
+| `-processor A,B` | Explicitly specifies processors to run; bypasses default discovery |
+| `--processor-path path` | Specifies the path to search for processors on a classpath-style path; processors can be discovered via a service provider file |
+| `--processor-module-path path` | Specifies the module path used to locate modular processors |
+| `-proc:full` | Enables annotation processing and compilation in the same `javac` invocation |
+| `-proc:only` | Runs only annotation processing without compiling sources afterward |
+| `-proc:none` | Disables annotation processing |
 
-Ví dụ ở phần trước dùng `--processor-path` và `-processor`, do đó processor được chỉ định rõ. Nếu muốn dựa trên service discovery, đóng gói file sau trong processor JAR:
+The example in the previous section used `--processor-path` and `-processor`, so the processor was explicitly specified. If you want to rely on service discovery, package the following file in the processor JAR:
 
 ```text
 META-INF/services/javax.annotation.processing.Processor
 ```
 
-Nội dung file là tên đầy đủ của processor, mỗi dòng một class:
+The file contents are the fully qualified names of processors, one class per line:
 
 ```text
 demo.GenerateInfoProcessor
 ```
 
-Sau đó cấu hình `--processor-path` để `javac` tìm JAR đó. Nếu dùng `-proc:full`, compiler sẽ thực hiện processing cùng compile và discovery theo đường dẫn processor được cấu hình.
+Then configure `--processor-path` so `javac` finds that JAR. If `-proc:full` is used, the compiler performs processing alongside compilation and discovers processors on the configured processor path.
 
-Thay đổi từ JDK 23 giúp tránh việc một thư viện vô tình nằm trên classpath âm thầm chạy processor trong quá trình build. Đây cũng là lý do nên chỉ định processor được tin cậy, thay vì quét một classpath rộng chứa nhiều plugin không liên quan. Với build tool, hãy khai báo annotation processor trong cấu hình processor riêng của Maven/Gradle thay vì chỉ thêm nó như dependency runtime thông thường.
+The change starting in JDK 23 prevents a library incidentally sitting on the classpath from silently running a processor during the build. This is also why trusted processors should be specified explicitly instead of scanning a wide classpath containing unrelated plugins. With build tools, declare annotation processors in the dedicated processor configuration of Maven/Gradle rather than just adding them as ordinary runtime dependencies.
 
-## 8. Khi nào dùng Reflection runtime, khi nào dùng processor?
+## 8. When to use runtime Reflection, and when to use a processor?
 
-| Nhu cầu | Cơ chế phù hợp | Retention thường dùng |
+| Need | Suitable mechanism | Typical retention |
 | --- | --- | --- |
-| Framework đọc route, transaction, serialization khi ứng dụng chạy | Reflection hoặc framework runtime | `RUNTIME` |
-| Tạo mã adapter, builder, mapper hoặc metadata source trong lúc compile | Annotation processor | Thường `SOURCE`; có thể `CLASS`/`RUNTIME` nếu cần lưu trong binary |
-| Kiểm tra quy tắc khai báo và báo lỗi ngay khi compile | Annotation processor | `SOURCE` hoặc retention phù hợp với loại input |
-| Công cụ bytecode đọc marker sau khi compile nhưng ứng dụng không cần đọc | Class-file/bytecode tool | `CLASS` |
-| Cùng một annotation vừa dùng để sinh code vừa dùng để cấu hình runtime | Processor và Reflection | `RUNTIME` |
-| Annotation chỉ phục vụ tài liệu, không cần code runtime hay processor | Compiler/documentation tool phù hợp | Tùy công cụ; không mặc định chọn `RUNTIME` |
+| Framework reads routes, transactions, or serialization while the application runs | Reflection or runtime framework | `RUNTIME` |
+| Generate adapter, builder, mapper, or metadata source code at compile time | Annotation processor | Usually `SOURCE`; can be `CLASS`/`RUNTIME` if needed in the binary |
+| Validate declaration rules and report errors immediately at compile time | Annotation processor | `SOURCE` or a retention matching the input type |
+| Bytecode tool reads markers after compilation without the application needing to read them | Class-file/bytecode tool | `CLASS` |
+| Same annotation used both to generate code and to configure runtime | Processor and Reflection | `RUNTIME` |
+| Annotation only for documentation, needing neither runtime code nor a processor | Appropriate compiler/documentation tool | Depends on the tool; do not default to `RUNTIME` |
 
-Không cần chọn duy nhất một cơ chế cho toàn bộ dự án. Ví dụ `@Entity` có thể được processor dùng để sinh metamodel trong compile-time và framework ORM đọc bằng Reflection khi runtime; nếu cần cả hai, annotation phải có `RUNTIME` retention và build phải cấu hình processor rõ ràng.
+You do not need to pick a single mechanism for the entire project. For example, `@Entity` can be used by a processor to generate a metamodel at compile time and read by an ORM framework via Reflection at runtime; if both are needed, the annotation must have `RUNTIME` retention and the build must explicitly configure the processor.
 
-## 9. Những điểm cần tránh
+## 9. Things to avoid
 
-- **Không dùng `RUNTIME` chỉ vì annotation được processor đọc.** Processor có thể đọc annotation `SOURCE` trên source đang compile; hãy chọn retention theo nhu cầu lưu metadata sau biên dịch.
-- **Không nghĩ `CLASS` đồng nghĩa với `SOURCE`.** `CLASS` được lưu trong class file; `SOURCE` bị loại khỏi binary.
-- **Không nghĩ `RUNTIME` tự chạy processor.** Processor vẫn cần được `javac` cấu hình và phát hiện.
-- **Không dựa vào cơ chế tự quét classpath cũ trước JDK 23.** Hãy chỉ định processor/path hoặc cấu hình `-proc` phù hợp.
-- **Không dùng API nội bộ của `javac`.** Dùng `javax.annotation.processing` và `javax.lang.model`; tránh phụ thuộc các package nội bộ như `com.sun.tools.javac.*` vì không phải API Java SE ổn định.
-- **Không sửa trực tiếp source đầu vào trong processor.** Dùng `Filer` để tạo source/resource mới; compiler quản lý các round tiếp theo.
-- **Không sinh trùng cùng một file ở nhiều round.** Theo dõi element đã xử lý nếu processor có khả năng gặp lại đầu vào; `Filer` sẽ báo lỗi nếu cố tạo lại file đã tồn tại.
-- **Không claim annotation không thuộc trách nhiệm của processor.** Trả về `false` nếu chỉ quan sát để processor khác có thể xử lý tiếp.
+- **Do not use `RUNTIME` just because an annotation is read by a processor.** Processors can read `SOURCE` annotations on sources being compiled; choose retention based on the need to store metadata after compilation.
+- **Do not assume `CLASS` means `SOURCE`.** `CLASS` is stored in the class file; `SOURCE` is stripped from the binary.
+- **Do not assume `RUNTIME` automatically runs a processor.** A processor still needs to be configured and discovered by `javac`.
+- **Do not rely on the legacy pre-JDK 23 classpath auto-scanning mechanism.** Specify the processor/path or configure `-proc` appropriately.
+- **Do not use internal `javac` APIs.** Use `javax.annotation.processing` and `javax.lang.model`; avoid depending on internal packages like `com.sun.tools.javac.*` because they are not stable Java SE APIs.
+- **Do not directly modify input sources inside a processor.** Use `Filer` to create new sources/resources; the compiler manages subsequent rounds.
+- **Do not generate the same file repeatedly across rounds.** Track already-processed elements if the processor could encounter the same input again; `Filer` will throw an error if you attempt to recreate an existing file.
+- **Do not claim annotations outside the processor's responsibility.** Return `false` if only observing so other processors can continue processing them.
 
-## 10. Trạng thái API và tài liệu tham khảo
+## 10. API status and references
 
-| Thành phần | Trạng thái trên JDK 27 |
+| Component | Status on JDK 27 |
 | --- | --- |
-| `RetentionPolicy`, `@Retention`, Reflection annotation APIs | Java SE API ổn định |
-| `javax.annotation.processing` | API chuẩn trong module `java.compiler` |
-| `javax.lang.model` | API chuẩn trong module `java.compiler` |
-| `AbstractProcessor`, `Filer`, `Messager`, `RoundEnvironment` | API chuẩn cho annotation processing |
-| JDK 23+ javac processor discovery | Cần cấu hình tường minh; không tự bật chỉ vì processor nằm trên classpath |
+| `RetentionPolicy`, `@Retention`, Reflection annotation APIs | Stable Java SE APIs |
+| `javax.annotation.processing` | Standard API in module `java.compiler` |
+| `javax.lang.model` | Standard API in module `java.compiler` |
+| `AbstractProcessor`, `Filer`, `Messager`, `RoundEnvironment` | Standard APIs for annotation processing |
+| JDK 23+ javac processor discovery | Requires explicit configuration; does not auto-enable merely because a processor is on the classpath |
 
-- [RetentionPolicy — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/RetentionPolicy.html) — ý nghĩa `SOURCE`, `CLASS`, `RUNTIME` và mặc định `CLASS`.
-- [Retention — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/Retention.html) — meta-annotation quy định retention policy.
-- [AnnotatedElement — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AnnotatedElement.html) — API đọc annotation bằng Reflection.
-- [Processor — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Processor.html) — vòng đời processor và giao thức xử lý rounds.
-- [AbstractProcessor — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html) — lớp cơ sở để triển khai processor.
-- [RoundEnvironment — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html) — root elements, trạng thái round và truy vấn annotation.
-- [Filer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Filer.html) — tạo source, class và resource file.
-- [Messager — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Messager.html) — báo diagnostic từ processor.
-- [The javac Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — cấu hình processor, `-proc`, processor path, module path và processing rounds.
-- [JDK 23 Release Notes: Annotation processing in javac disabled by default](https://www.oracle.com/java/technologies/javase/23all-relnotes.html) — thay đổi hành vi mặc định từ JDK 23.
-- [Quality Outreach Heads-up — JDK 23 annotation processing policy](https://inside.java/2024/06/18/quality-heads-up/) — giải thích lý do và cách chuyển sang cấu hình tường minh.
+- [RetentionPolicy — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/RetentionPolicy.html) — meaning of `SOURCE`, `CLASS`, `RUNTIME`, and the `CLASS` default.
+- [Retention — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/Retention.html) — meta-annotation specifying the retention policy.
+- [AnnotatedElement — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AnnotatedElement.html) — API for reading annotations via Reflection.
+- [Processor — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Processor.html) — processor lifecycle and round processing protocol.
+- [AbstractProcessor — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html) — base class for implementing processors.
+- [RoundEnvironment — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html) — root elements, round state, and querying annotations.
+- [Filer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Filer.html) — creating source, class, and resource files.
+- [Messager — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Messager.html) — reporting diagnostics from a processor.
+- [The javac Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — processor configuration, `-proc`, processor path, module path, and processing rounds.
+- [JDK 23 Release Notes: Annotation processing in javac disabled by default](https://www.oracle.com/java/technologies/javase/23all-relnotes.html) — default behavior change starting in JDK 23.
+- [Quality Outreach Heads-up — JDK 23 annotation processing policy](https://inside.java/2024/06/18/quality-heads-up/) — explains the rationale and how to transition to explicit configuration.
 
-Hãy quyết định retention theo nơi cần dùng metadata, sau đó quyết định processor theo công việc cần hoàn thành trước khi chạy ứng dụng. Reflection cần annotation được giữ ở `RUNTIME`; annotation processor cần được compiler cấu hình và có thể làm việc với annotation `SOURCE`, `CLASS` hoặc `RUNTIME` tùy loại đầu vào. Hai cơ chế có thể cùng tồn tại trong một dự án nhưng cần được thiết kế và cấu hình riêng.
+Decide retention based on where the metadata is needed, then decide on a processor based on the work that must be completed before running the application. Reflection requires annotations to be kept at `RUNTIME`; annotation processors need to be configured with the compiler and can work with `SOURCE`, `CLASS`, or `RUNTIME` annotations depending on the input type. Both mechanisms can coexist in a project, but they must be designed and configured separately.

@@ -1,181 +1,181 @@
-# Cấu hình --add-exports có phạm vi hẹp khi cần truy cập API bị đóng gói
+# Configuring Narrowly Scoped --add-exports When Access to Encapsulated APIs Is Needed
 
-> **Chương:** Đóng gói JDK  
-> **Phạm vi:** Hiểu khi nào cần dùng --add-exports, cách xác định module nguồn, package và module đích, cách cấu hình ở bước biên dịch và runtime, cùng các giới hạn của quyền export. Đây là biện pháp tương thích có phạm vi hẹp cho trường hợp dependency chưa thể loại bỏ ngay; API nội bộ vẫn không trở thành hợp đồng ổn định của Java.
+> **Chapter:** JDK Encapsulation  
+> **Scope:** Understand when `--add-exports` is needed, how to identify the source module, package, and target module, how to configure it at compile time and runtime, and the limits of export permissions. This is a narrowly scoped compatibility measure when a dependency cannot be eliminated immediately; internal APIs still do not become stable Java contracts.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích --add-exports làm thay đổi quyền truy cập nào trong hệ thống module.
-2. Viết đúng cú pháp source.module/package=target.module.
-3. Chỉ định module đích cụ thể thay vì mở cho toàn bộ unnamed modules khi có thể.
-4. Cấu hình quyền export ở cả compile time và runtime khi cần.
-5. Phân biệt --add-exports, --add-opens, exports và opens.
-6. Nhận biết trường hợp cần --add-reads hoặc quyền khác.
-7. Đánh giá rủi ro và đặt thời hạn gỡ cờ sau khi nâng dependency.
+1. Explain which access permissions `--add-exports` changes in the module system.
+2. Write the syntax `source.module/package=target.module` accurately.
+3. Specify a concrete target module instead of opening to all unnamed modules whenever possible.
+4. Configure export permissions at both compile time and runtime when needed.
+5. Distinguish `--add-exports`, `--add-opens`, `exports`, and `opens`.
+6. Recognize cases requiring `--add-reads` or other permissions.
+7. Assess risk and set a deadline to remove the flag after upgrading dependencies.
 
-## 1. Vì sao package bị đóng gói?
+## 1. Why are packages encapsulated?
 
-Từ Java 9, JDK được tổ chức thành các module. Một module chỉ công khai các package mà nó export. Package không được export không thể được module khác sử dụng như API trực tiếp, kể cả khi class bên trong có modifier public.
+Since Java 9, the JDK has been organized into modules. A module only exposes packages that it exports. Unexported packages cannot be used by other modules as direct APIs, even if classes inside carry the `public` modifier.
 
-Ví dụ, một class có thể được khai báo public nhưng nằm trong package không được module chứa nó export. Modifier public của class không tự vượt qua ranh giới module.
+For example, a class may be declared public yet reside in a package not exported by its containing module. A class's `public` modifier does not automatically cross module boundaries.
 
-Java 16 đặt strong encapsulation làm mặc định theo JEP 396. Java 17 tiếp tục siết chặt theo JEP 403; tùy chọn --illegal-access không còn là cách mở lại quyền truy cập trên JDK 17 trở lên.
+Java 16 made strong encapsulation the default per JEP 396. Java 17 tightened this further per JEP 403; the `--illegal-access` option is no longer a way to reopen access on JDK 17 and later.
 
-Trong một số tình huống chuyển tiếp, dependency cũ có thể cần gọi public type trong package mà module JDK không export. --add-exports cho phép bổ sung một export có mục tiêu cụ thể ở thời điểm chạy hoặc biên dịch.
+In some transitional scenarios, a legacy dependency may need to call public types in a package that a JDK module does not export. `--add-exports` allows adding a specifically targeted export at runtime or compile time.
 
-Đây là quyền truy cập kỹ thuật. Nó không biến package nội bộ thành API Java SE được bảo đảm tương thích qua các phiên bản JDK.
+This is a technical access permission. It does not turn an internal package into a Java SE API guaranteed compatible across JDK releases.
 
-## 2. --add-exports cấp quyền gì?
+## 2. What permission does --add-exports grant?
 
-Cú pháp tổng quát:
+General syntax:
 
 ```text
 --add-exports source.module/package=target.module
 ```
 
-Trong đó:
+Where:
 
-- source.module: module sở hữu package cần export.
-- package: tên package đầy đủ, dùng dấu chấm và không có dấu / ở đầu.
-- target.module: module được phép truy cập package đó.
-- ALL-UNNAMED: đại diện cho tất cả unnamed modules, thường là các thư viện và ứng dụng chạy trên classpath.
+- source.module: the module owning the package to export.
+- package: full package name, dot-separated and without a leading `/`.
+- target.module: the module permitted to access that package.
+- ALL-UNNAMED: represents all unnamed modules, typically libraries and applications running on the classpath.
 
-Ví dụ cấu hình cho một thư viện trên classpath cần truy cập package sun.nio.ch trong java.base:
+Example configuration for a library on the classpath needing access to package `sun.nio.ch` in `java.base`:
 
 ```bash
 java --add-exports=java.base/sun.nio.ch=ALL-UNNAMED -jar app.jar
 ```
 
-Đây là ví dụ về cú pháp cho một tình huống tương thích. sun.nio.ch là package triển khai nội bộ; việc export nó không tạo cam kết rằng các class hoặc hành vi trong đó sẽ được giữ nguyên ở JDK tương lai.
+This is a syntax example for a compatibility scenario. `sun.nio.ch` is an internal implementation package; exporting it makes no commitment that classes or behaviors inside will remain unchanged in future JDKs.
 
-### Quyền được cấp có giới hạn
+### Granted permissions are limited
 
---add-exports cho phép module đích truy cập các type và member public trong package được chỉ định theo quy tắc truy cập Java. Nó không:
+`--add-exports` allows the target module to access public types and members in the specified package according to Java access rules. It does not:
 
-- Export tất cả package trong module nguồn.
-- Cấp quyền truy cập vào package khác.
-- Làm class hoặc member không public trở thành public.
-- Cho phép deep reflection vào private field hoặc private method.
-- Làm API nội bộ trở thành API Java SE ổn định.
-- Tự động thay thế mọi yêu cầu về readability giữa các module.
+- Export all packages in the source module.
+- Grant access to other packages.
+- Make non-public classes or members public.
+- Allow deep reflection into private fields or private methods.
+- Turn an internal API into a stable Java SE API.
+- Automatically replace readability requirements between modules.
 
-Chỉ định chính xác một package và một module đích là phần quan trọng của cấu hình có phạm vi hẹp.
+Specifying an exact package and an exact target module is an essential part of narrowly scoped configuration.
 
-## 3. Xác định đúng module nguồn và package
+## 3. Identifying the right source module and package
 
-Không đoán module chỉ từ tên class. Trước tiên cần xác định package và module sở hữu nó.
+Do not guess the module solely from a class name. First identify the package and the module owning it.
 
-Có thể dùng:
+You can use:
 
-- Thông báo lỗi biên dịch hoặc runtime để lấy tên module/package.
-- Tài liệu API và module descriptor của JDK mục tiêu.
-- jdeps để phân tích tham chiếu tĩnh trong bytecode.
-- jar --describe-module để xem module descriptor của một JAR.
-- Tài liệu của dependency để biết package nào nó cần truy cập.
+- Compile or runtime error messages to obtain module/package names.
+- API documentation and module descriptors of the target JDK.
+- `jdeps` to analyze static references in bytecode.
+- `jar --describe-module` to view a JAR's module descriptor.
+- Dependency documentation to see which package it needs to access.
 
-Ví dụ lỗi có thể cho biết package sun.nio.ch thuộc module java.base nhưng không được export cho module gọi. Từ đó xác định dạng cấu hình cần đánh giá là:
+For example, an error may state that package `sun.nio.ch` belongs to module `java.base` yet is not exported to the calling module. From there, determine the configuration form to evaluate:
 
 ```text
 --add-exports java.base/sun.nio.ch=target.module
 ```
 
-Không mở cả java.base chỉ vì một package bị chặn. Module java.base chứa rất nhiều API và package khác nhau; export một package cụ thể giới hạn phạm vi quyền hơn nhiều.
+Do not open all of `java.base` just because one package is blocked. The `java.base` module contains many different APIs and packages; exporting one specific package restricts scope much better.
 
-### Kiểm tra module của JAR
+### Checking a JAR's module
 
-Với JAR có module descriptor:
+For a JAR with a module descriptor:
 
 ```bash
 jar --describe-module --file library.jar
 ```
 
-Nếu JAR không có module descriptor tường minh, nó có thể được xử lý như automatic module trên module path hoặc unnamed module trên classpath, tùy cách ứng dụng khởi chạy.
+If a JAR lacks an explicit module descriptor, it may be treated as an automatic module on the module path or an unnamed module on the classpath, depending on how the application is launched.
 
-Đừng nhầm tên artifact Maven/Gradle với tên module Java. Tên module có thể khác tên artifact.
+Do not confuse Maven/Gradle artifact names with Java module names. A module name can differ from the artifact name.
 
-## 4. Chọn module đích cụ thể
+## 4. Choosing a specific target module
 
 ### Named module
 
-Nếu ứng dụng chạy trên module path và module đích có tên com.example.app, có thể cấu hình:
+If the application runs on the module path and the target module is named `com.example.app`, you can configure:
 
 ```bash
 java --add-exports=java.base/sun.nio.ch=com.example.app -m com.example.app/com.example.Main
 ```
 
-Quyền chỉ được cấp cho module com.example.app. Các module khác trong tiến trình không tự động nhận quyền đó.
+Permission is granted only to module `com.example.app`. Other modules in the process do not automatically receive that permission.
 
-Nếu module đích có tên khác với package hoặc tên JAR, dùng đúng tên module được runtime nhận diện.
+If the target module has a different name from the package or JAR filename, use the exact module name recognized by the runtime.
 
 ### Unnamed module
 
-Nếu ứng dụng hoặc dependency chạy trên classpath, module đích là unnamed module. Khi đó dùng:
+If the application or dependency runs on the classpath, the target module is an unnamed module. In that case use:
 
 ```bash
 java --add-exports=java.base/sun.nio.ch=ALL-UNNAMED -cp "app.jar:lib/*" com.example.Main
 ```
 
-ALL-UNNAMED áp dụng cho tất cả unnamed modules trong tiến trình, không chỉ một JAR. Nếu có thể chuyển dependency sang named module và chỉ định module đích cụ thể, phạm vi sẽ dễ kiểm soát hơn.
+`ALL-UNNAMED` applies to all unnamed modules in the process, not just one JAR. If the dependency can be moved to a named module and a concrete target module specified, scope becomes much easier to control.
 
-### Không dùng ALL-UNNAMED theo thói quen
+### Do not use ALL-UNNAMED out of habit
 
-Chỉ dùng ALL-UNNAMED khi dependency thực sự chạy trong unnamed module và không có cách chỉ định module đích hẹp hơn. Cờ này mở quyền cho toàn bộ code trên classpath trong tiến trình, kể cả thư viện không liên quan.
+Use `ALL-UNNAMED` only when the dependency actually runs in an unnamed module and there is no narrower target module to specify. This flag opens permission to all code on the classpath in the process, including unrelated libraries.
 
-## 5. Cấu hình ở bước biên dịch
+## 5. Configuring at the compile step
 
-Nếu mã nguồn trực tiếp tham chiếu public type trong package chưa export, compiler cũng cần biết quyền export.
+If source code directly references public types in an unexported package, the compiler also needs to know about the export permission.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```bash
 javac --add-exports=java.base/sun.nio.ch=ALL-UNNAMED -d out src/com/example/Main.java
 ```
 
-Khi compile với named module, thay ALL-UNNAMED bằng tên module đích phù hợp:
+When compiling with a named module, replace `ALL-UNNAMED` with the appropriate target module name:
 
 ```bash
 javac --add-exports=java.base/sun.nio.ch=com.example.app --module-path mods -d out src/module-info.java src/com/example/Main.java
 ```
 
-Cú pháp và tập nguồn thực tế phụ thuộc cấu trúc dự án. Nếu compiler báo module đích không đọc module nguồn, cần kiểm tra quan hệ readability và khai báo requires phù hợp; --add-exports chỉ giải quyết quyền export package, không nên được xem là cách thay thế toàn bộ module graph.
+Actual syntax and source sets depend on project structure. If the compiler reports that the target module does not read the source module, check readability relationships and declare `requires` appropriately; `--add-exports` only resolves package export permission and should not be treated as a replacement for the entire module graph.
 
-### Runtime cũng phải có quyền
+### Runtime must also have permission
 
-Cấu hình ở bước biên dịch không tự động đảm bảo runtime có cùng quyền. Nếu bytecode vẫn truy cập package đó khi chạy, truyền tùy chọn tương ứng cho lệnh java:
+Configuration at compile time does not automatically guarantee the runtime has the same permission. If bytecode still accesses that package while running, pass the corresponding option to the `java` command:
 
 ```bash
 java --add-exports=java.base/sun.nio.ch=ALL-UNNAMED -cp "out:lib/*" com.example.Main
 ```
 
-Trong CI, hãy cấu hình cả compile job và test/runtime job. Nếu chỉ cấu hình compiler, chương trình có thể biên dịch thành công nhưng thất bại khi chạy.
+In CI, configure both the compile job and the test/runtime job. If configured only for the compiler, the program may compile cleanly yet fail when executed.
 
-## 6. Phân biệt exports với opens
+## 6. Distinguishing exports from opens
 
-Hai cơ chế giải quyết hai loại truy cập khác nhau.
+Two mechanisms address two distinct types of access.
 
-| Cơ chế | Mục đích | Dùng khi |
+| Mechanism | Purpose | When to Use |
 | --- | --- | --- |
-| exports trong module-info.java | Công khai package cho module khác gọi public API | Module do ứng dụng sở hữu |
-| --add-exports | Bổ sung quyền truy cập public type/member của package cho module đích | Cần tương thích với package chưa export |
-| opens trong module-info.java | Cho phép deep reflection vào package của module ứng dụng | Framework cần reflection vào DTO/entity của ứng dụng |
-| --add-opens | Mở package tại runtime cho deep reflection | Framework cần truy cập member không public |
+| exports in module-info.java | Expose package for other modules to call public APIs | Module owned by the application |
+| --add-exports | Supplement access to public types/members of a package for a target module | Compatibility needed with an unexported package |
+| opens in module-info.java | Allow deep reflection into an application module package | Framework needs reflection into application DTOs/entities |
+| --add-opens | Open a package at runtime for deep reflection | Framework needs access to non-public members |
 
-Ví dụ: code gọi trực tiếp một public class trong package chưa export là trường hợp cần xem xét --add-exports. Framework dùng reflection để gọi setAccessible trên private field là trường hợp cần xem xét --add-opens.
+For example: code directly calling a public class in an unexported package is a case to evaluate `--add-exports`. A framework using reflection to call `setAccessible` on private fields is a case to evaluate `--add-opens`.
 
---add-exports không phải cách sửa lỗi InaccessibleObjectException khi nguyên nhân là deep reflection. Ngược lại, --add-opens không làm cho code nguồn có thể import và gọi trực tiếp một public type ở package chưa export tại compile time.
+`--add-exports` is not a fix for `InaccessibleObjectException` when the cause is deep reflection. Conversely, `--add-opens` does not allow source code to directly import and call a public type in an unexported package at compile time.
 
-## 7. Không nhầm quyền export với quyền readability
+## 7. Do not confuse export permission with readability
 
-Trong hệ thống module có hai câu hỏi riêng:
+In the module system, there are two separate questions:
 
-1. Module đích có đọc module nguồn không?
-2. Module nguồn có export package cho module đích không?
+1. Does the target module read the source module?
+2. Does the source module export the package to the target module?
 
---add-exports giải quyết câu hỏi thứ hai. Với named module, quan hệ readability thường được khai báo bằng requires trong module-info.java.
+`--add-exports` solves the second question. For named modules, readability relationships are normally declared via `requires` in `module-info.java`.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.app {
@@ -183,152 +183,151 @@ module com.example.app {
 }
 ```
 
-Nếu cần bổ sung readability tạm thời cho một module cụ thể trong quá trình chuyển đổi, có tùy chọn --add-reads. Chỉ dùng khi thông báo lỗi và module graph chứng minh đó là vấn đề; không thêm cờ này một cách máy móc cùng với --add-exports.
+If temporary readability must be supplemented for a specific module during migration, the `--add-reads` option exists. Use it only when error messages and the module graph prove that is the issue; do not add this flag mechanically alongside `--add-exports`.
 
-Trước khi cấu hình, phân loại chính xác lỗi: package chưa export, module chưa readable, hay cần deep reflection. Mỗi nguyên nhân có cơ chế giải quyết riêng.
+Before configuring, classify the error accurately: unexported package, unreadable module, or deep reflection required. Each cause has its own resolution mechanism.
 
-## 8. Cấu hình trong script và môi trường triển khai
+## 8. Configuring in scripts and deployment environments
 
-Đặt cờ tại nơi khởi chạy ứng dụng để có thể review cùng cấu hình deployment.
+Place flags where the application is launched so they can be reviewed alongside deployment configuration.
 
-Ví dụ script Linux:
+Linux script example:
 
 ```bash
 #!/usr/bin/env bash
 exec java --add-exports=java.base/sun.nio.ch=com.example.app -m com.example.app/com.example.Main
 ```
 
-Với container hoặc service manager, đặt cờ trong cấu hình command/entrypoint của đúng service. Tránh đặt cờ toàn cục cho mọi tiến trình Java trên máy vì những ứng dụng khác không nhất thiết cần quyền này.
+With containers or service managers, place flags in the command/entrypoint configuration of the exact service. Avoid setting global flags for every Java process on the machine because other applications do not necessarily need that permission.
 
-Không dựa vào JAVA_TOOL_OPTIONS để cấp quyền rộng cho mọi tiến trình nếu chỉ một ứng dụng cần. Biến môi trường đó có thể ảnh hưởng cả công cụ build, agent hoặc tiến trình Java khác trong cùng môi trường.
+Do not rely on `JAVA_TOOL_OPTIONS` to grant broad permissions to all processes when only one application needs them. That environment variable can affect build tools, agents, or other Java processes in the same environment.
 
-## 9. Kiểm tra cấu hình có tác dụng đúng phạm vi
+## 9. Verifying configuration takes effect with the right scope
 
-Sau khi thêm cờ, kiểm thử ba tình huống:
+After adding the flag, test three scenarios:
 
-1. Dependency hoặc module cần truy cập hoạt động đúng.
-2. Module không được chỉ định không nhận thêm quyền ngoài ý muốn.
-3. Ứng dụng vẫn hoạt động khi bỏ cờ sau khi nâng dependency hoặc thay code.
+1. The dependency or module needing access works properly.
+2. Unspecified modules do not gain unintended extra permissions.
+3. The application still works when the flag is removed after upgrading the dependency or changing code.
 
-Giữ log đầy đủ của lệnh khởi chạy. Với named module, xác minh tên module đích thực tế. Với classpath, nhớ rằng ALL-UNNAMED rộng hơn một thư viện đơn lẻ.
+Keep full logs of the launch command. For named modules, verify the actual target module name. For the classpath, remember that `ALL-UNNAMED` is broader than a single library.
 
-Không chỉ kiểm tra rằng lỗi đã biến mất. Cần xác nhận quyền đã được cấp cho đúng package và đúng target module.
+Do not merely check that the error vanished. Confirm permission was granted to the right package and the right target module.
 
-## 10. Rủi ro khi dùng API nội bộ
+## 10. Risks of using internal APIs
 
---add-exports thay đổi quyền truy cập, không thay đổi cam kết tương thích của API.
+`--add-exports` changes access permissions, not the API's compatibility commitments.
 
-Một package nội bộ có thể:
+An internal package may:
 
-- Đổi tên class hoặc method.
-- Thay đổi chữ ký và kiểu dữ liệu.
-- Thay đổi semantics hoặc invariant.
-- Chuyển sang package khác.
-- Bị loại bỏ hoặc không còn được cung cấp ở runtime mới.
+- Rename classes or methods.
+- Change signatures and data types.
+- Change semantics or invariants.
+- Move to a different package.
+- Be removed or no longer provided in newer runtimes.
 
-Vì vậy, cờ export nên được ghi nhận như một khoản nợ kỹ thuật. Mỗi cờ cần có dependency sở hữu, lý do, người phụ trách, phiên bản thay thế dự kiến và thời hạn review/gỡ.
+Therefore, an export flag should be tracked as technical debt. Each flag needs an owning dependency, reason, responsible owner, expected replacement version, and review/removal deadline.
 
-Nếu ứng dụng mới cần một tính năng tương tự, hãy tìm API Java SE hoặc API được nhà cung cấp công bố hỗ trợ trước khi chọn package nội bộ.
+If a new application needs a similar capability, look for a Java SE API or vendor-supported published API before choosing an internal package.
 
-## 11. Quy trình xử lý có kiểm soát
+## 11. Controlled handling workflow
 
-1. **Tái hiện lỗi:** giữ nguyên stack trace và lệnh khởi chạy thực tế.
-2. **Xác định package:** lấy tên module nguồn và package từ lỗi hoặc phân tích bytecode.
-3. **Xác định caller:** tìm module đích và dependency sở hữu lời gọi.
-4. **Phân loại quyền:** direct access tới public type, deep reflection hay readability.
-5. **Ưu tiên sửa dependency:** kiểm tra phiên bản đã hỗ trợ JDK mục tiêu.
-6. **Nếu cần cầu nối:** thêm một --add-exports cho đúng package và module đích.
-7. **Cấu hình cả compile/runtime:** khi code trực tiếp tham chiếu package đó.
-8. **Kiểm thử:** chạy test trên đúng JDK/vendor và đúng cách đóng gói production.
-9. **Lập kế hoạch gỡ:** nâng hoặc thay dependency, bỏ cờ và chạy lại test.
-10. **Giữ kiểm soát trong CI:** rà soát cờ JVM và tham chiếu nội bộ sau mỗi lần nâng JDK.
+1. **Reproduce the error:** preserve the stack trace and actual launch command.
+2. **Identify the package:** extract source module and package names from the error or bytecode analysis.
+3. **Identify the caller:** locate the target module and dependency owning the call.
+4. **Classify permission:** direct access to public types, deep reflection, or readability.
+5. **Prioritize fixing the dependency:** check for a version supporting the target JDK.
+6. **If a bridge is needed:** add one `--add-exports` for the exact package and target module.
+7. **Configure both compile/runtime:** when code directly references that package.
+8. **Test:** run tests on the exact JDK/vendor and production packaging style.
+9. **Plan removal:** upgrade or replace the dependency, remove the flag, and re-run tests.
+10. **Maintain control in CI:** audit JVM flags and internal references after every JDK upgrade.
 
-### Sơ đồ lựa chọn
+### Decision flowchart
 
 ```mermaid
 flowchart TD
-    A["Gặp lỗi truy cập package"] --> B{"Cần gọi public type trực tiếp?"}
-    B -->|Có| C{"Package đã được export?"}
-    C -->|Có| D["Kiểm tra module readability"]
-    C -->|Không| E["Ưu tiên nâng/thay dependency"]
-    E --> F{"Chưa thể loại bỏ ngay?"}
-    F -->|Có| G["Cấu hình --add-exports hẹp"]
-    F -->|Không| H["Dùng API công khai"]
-    B -->|Không| I{"Cần deep reflection?"}
-    I -->|Có| J["Đánh giá --add-opens hoặc opens"]
-    I -->|Không| K["Kiểm tra nguyên nhân khác"]
-    G --> L["Test compile và runtime"]
+    A["Encountered package access error"] --> B{"Need to call public type directly?"}
+    B -->|Yes| C{"Is package already exported?"}
+    C -->|Yes| D["Check module readability"]
+    C -->|No| E["Prioritize upgrading/replacing dependency"]
+    E --> F{"Cannot remove immediately?"}
+    F -->|Yes| G["Configure narrow --add-exports"]
+    F -->|No| H["Use public API"]
+    B -->|No| I{"Need deep reflection?"}
+    I -->|Yes| J["Evaluate --add-opens or opens"]
+    I -->|No| K["Check other causes"]
+    G --> L["Test compile and runtime"]
     D --> L
     H --> L
     J --> L
     K --> L
-    L --> M["Ghi owner và hạn gỡ quyền tạm thời"]
+    L --> M["Record owner and temporary permission deadline"]
 ```
 
-## 12. Những lỗi thường gặp
+## 12. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Compiler vẫn báo package không được export | Chỉ thêm cờ ở runtime | Thêm quyền ở bước javac nếu source trực tiếp cần |
-| Biên dịch thành công nhưng runtime lỗi | Runtime chưa nhận cờ tương ứng | Thêm cờ vào lệnh khởi chạy đúng service |
-| --add-exports không sửa được InaccessibleObjectException | Framework cần deep reflection | Xem xét cập nhật framework hoặc mở package phù hợp bằng --add-opens |
-| IllegalAccessError vẫn xuất hiện | Export sai module nguồn, package hoặc target | Đọc thông báo lỗi và xác minh module graph |
-| Dùng ALL-UNNAMED nhưng code chạy trên module path | Module đích là named module | Dùng đúng tên module đích |
-| Dùng tên JAR làm target module | Tên artifact khác tên module | Kiểm tra module name bằng jar --describe-module |
-| Cờ hoạt động trên JDK này nhưng lỗi sau nâng cấp | API nội bộ thay đổi hoặc bị loại bỏ | Thay dependency/API; không tăng số package mở |
-| Thêm --add-exports nhưng reflection vẫn thất bại | Export không cấp deep reflection | Phân biệt public access và reflective access |
+| Compiler still reports package not exported | Flag added only at runtime | Add permission at the javac step if source directly needs it |
+| Compilation succeeds yet runtime fails | Runtime did not receive matching flag | Add flag to launch command of the exact service |
+| `--add-exports` does not fix `InaccessibleObjectException` | Framework needs deep reflection | Consider updating framework or opening appropriate package with `--add-opens` |
+| `IllegalAccessError` still occurs | Exported wrong source module, package, or target | Read error message and verify module graph |
+| Used `ALL-UNNAMED` yet code runs on module path | Target module is a named module | Use exact target module name |
+| Used JAR name as target module | Artifact name differs from module name | Check module name with `jar --describe-module` |
+| Flag works on this JDK yet fails after upgrade | Internal API changed or removed | Replace dependency/API; do not increase opened packages |
+| Added `--add-exports` yet reflection still fails | Export does not grant deep reflection | Distinguish public access and reflective access |
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-release checklist
 
-| Hạng mục | Câu hỏi xác nhận |
+| Item | Verification Question |
 | --- | --- |
-| Nguồn | Đã xác định module nguồn và package chính xác chưa? |
-| Target | Đã dùng tên module đích cụ thể khi có thể chưa? |
-| Classpath | Nếu dùng ALL-UNNAMED, có thực sự cần áp dụng cho mọi unnamed module không? |
-| Loại quyền | Đã phân biệt public access, deep reflection và readability chưa? |
-| Compile | Compiler có cần nhận --add-exports không? |
-| Runtime | Lệnh chạy production có cờ tương ứng khi cần không? |
-| Dependency | Đã kiểm tra bản thư viện tương thích JDK mục tiêu chưa? |
-| API | Đã đánh giá API công khai thay thế chưa? |
-| Phạm vi | Chỉ export một package cần thiết, không mở cả module chưa? |
-| Theo dõi | Có owner, lý do và thời hạn gỡ cờ không? |
-| Kiểm thử | Đã chạy test trên đúng JDK/vendor và cách đóng gói chưa? |
-| Cleanup | Có kế hoạch chứng minh ứng dụng chạy được sau khi bỏ cờ không? |
+| Source | Have exact source module and package been identified? |
+| Target | Has a concrete target module name been used whenever possible? |
+| Classpath | If using `ALL-UNNAMED`, is applying to all unnamed modules truly required? |
+| Permission type | Have public access, deep reflection, and readability been distinguished? |
+| Compile | Does the compiler need to receive `--add-exports`? |
+| Runtime | Does the production launch command carry the matching flag when needed? |
+| Dependency | Has a library version compatible with the target JDK been checked? |
+| API | Have replacement public APIs been evaluated? |
+| Scope | Was only the needed package exported rather than opening the whole module? |
+| Tracking | Are owner, reason, and flag removal deadline recorded? |
+| Testing | Have tests run on the exact JDK/vendor and packaging style? |
+| Cleanup | Is there a plan proving the app runs after removing the flag? |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài 1 — Đọc cú pháp
+### Exercise 1 — Reading syntax
 
-Với --add-exports=java.base/sun.nio.ch=com.example.app, xác định module nguồn, package và module đích. Giải thích vì sao tên sun.nio.ch không chứng minh đây là API Java SE.
+For `--add-exports=java.base/sun.nio.ch=com.example.app`, identify the source module, package, and target module. Explain why the name `sun.nio.ch` does not prove it is a Java SE API.
 
-### Bài 2 — Named module và unnamed module
+### Exercise 2 — Named module and unnamed module
 
-Viết hai lệnh khởi chạy: một ứng dụng trên module path với target com.example.app, và một ứng dụng trên classpath dùng ALL-UNNAMED. So sánh phạm vi quyền được cấp.
+Write two launch commands: an application on the module path with target `com.example.app`, and an application on the classpath using `ALL-UNNAMED`. Compare the scope of permissions granted.
 
-### Bài 3 — Compile và runtime
+### Exercise 3 — Compile and runtime
 
-Tạo ví dụ thử nghiệm tham chiếu một public type trong package không export. Cấp quyền ở bước biên dịch, sau đó chạy không có cờ và có cờ runtime. Ghi nhận khác biệt.
+Create a small test referencing a public type in an unexported package. Grant permission at compile time, then run without the runtime flag and with the runtime flag. Record the difference.
 
-### Bài 4 — Phân biệt exports và opens
+### Exercise 4 — Distinguishing exports and opens
 
-Tạo tình huống code gọi public member và tình huống framework truy cập private field. Chọn --add-exports hoặc --add-opens, giải thích vì sao hai quyền không thay thế nhau.
+Create a scenario where code calls a public member and a scenario where a framework accesses a private field. Choose `--add-exports` or `--add-opens`, explaining why the two permissions do not replace each other.
 
-### Bài 5 — Tìm target module
+### Exercise 5 — Finding the target module
 
-Dùng jar --describe-module để xác định tên module của một thư viện. So sánh tên module với tên artifact và cấu hình đúng target.
+Use `jar --describe-module` to determine a library's module name. Compare the module name with the artifact name and configure the right target.
 
-### Bài 6 — Gỡ cờ
+### Exercise 6 — Removing the flag
 
-Chọn một dependency đang cần --add-exports. Tìm bản nâng cấp hoặc API thay thế, chạy test khi bỏ cờ và ghi bằng chứng rằng cấu hình có thể được loại bỏ.
+Pick a dependency currently needing `--add-exports`. Find an upgrade or replacement API, run tests with the flag removed, and record evidence that the configuration can be eliminated.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) — strong encapsulation mặc định trên Java 16.
-- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — quy tắc đóng gói trên Java 17 trở lên.
-- [Java SE 25 — java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — cú pháp --add-exports, --add-opens và các tùy chọn module.
-- [Java SE 25 — javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — tùy chọn export package khi biên dịch.
-- [Java SE 25 — Module](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html) — exports, opens và trạng thái module.
-- [Java SE 25 — jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html) — phân tích phụ thuộc và tham chiếu JDK internals.
+- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) — default strong encapsulation in Java 16.
+- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — encapsulation rules in Java 17 and later.
+- [Java SE 25 — java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — `--add-exports`, `--add-opens`, and module options syntax.
+- [Java SE 25 — javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — options for exporting packages at compile time.
+- [Java SE 25 — Module](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html) — exports, opens, and module state.
+- [Java SE 25 — jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html) — dependency analysis and JDK internals references.
 
-**Nguyên tắc áp dụng:** Chỉ dùng --add-exports khi đã xác định package và module đích, cần truy cập public type trong package chưa export và chưa thể loại bỏ dependency ngay. Cấp quyền hẹp ở đúng bước compile/runtime, ghi nhận thời hạn gỡ và thay API nội bộ bằng API công khai được hỗ trợ càng sớm càng tốt.
-
+**Guiding principle:** Only use `--add-exports` when the exact package and target module are identified, public type access in an unexported package is needed, and the dependency cannot be removed immediately. Grant narrow permission at the right compile/runtime stages, record a removal deadline, and replace internal APIs with supported public APIs as soon as possible.

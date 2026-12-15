@@ -1,36 +1,36 @@
-# Text block rỗng và nội dung chỉ có một dòng (Java 15+)
+# Empty and Single-Line Text Blocks (Java 15+)
 
-## 1. Bản chất và quy tắc cú pháp
+## 1. Nature and Syntax Rules
 
-**Text block** là cách viết một giá trị `java.lang.String` bằng cặp dấu phân định `"""`. Tính năng này đã chính thức có từ **Java 15** và vẫn được hỗ trợ trong các bản Java hiện đại. Text block thường giúp trình bày chuỗi nhiều dòng dễ đọc, nhưng cũng biểu diễn được **chuỗi rỗng** hoặc **chuỗi chỉ có một dòng nội dung**.
+A **text block** is a way to write a `java.lang.String` value using triple double-quote delimiters `"""`. This feature has been official since **Java 15** and continues to be supported in modern Java releases. Text blocks are typically used to make multi-line strings easier to read, but they can also represent an **empty string** or a **string with just a single line of content**.
 
-Cú pháp có hai quy tắc cần nhớ:
+There are two syntax rules to remember:
 
-- Sau **ba dấu nháy kép mở** `"""` bắt buộc phải có ký tự xuống dòng của mã nguồn (có thể có khoảng trắng trước ký tự xuống dòng). Không đặt nội dung ngay trên dòng chứa dấu mở.
-- **Ba dấu nháy kép đóng** `"""` có thể đứng ngay sau ký tự cuối cùng của nội dung hoặc trên một dòng riêng. Vị trí này quyết định có giữ ký tự xuống dòng cuối trong chuỗi hay không.
+- After the **opening triple double quotes** `"""`, a source-code line terminator is mandatory (optional whitespace may precede the line terminator). Do not place content on the same line as the opening delimiter.
+- The **closing triple double quotes** `"""` can be placed right after the last character of content or on a separate line. This placement determines whether a trailing newline is kept in the string.
 
-Ví dụ sau **sai cú pháp** (chỉ để nhận diện lỗi, không đặt vào chương trình chạy):
+The following example is **syntactically invalid** (shown only to recognize the error; do not put it in a runnable program):
 
 ~~~java
-String invalid = """Xin chào!"""; // Lỗi: thiếu xuống dòng sau dấu mở
+String invalid = """Xin chào!"""; // Error: missing newline after opening delimiter
 ~~~
 
-Dòng xuống dòng *ngay sau dấu mở* chỉ phục vụ cú pháp và **không tự tạo ra** ký tự `\n` đầu chuỗi.
+The line break *immediately after the opening delimiter* serves only as syntax and **does not automatically produce** a leading `\n` character in the string.
 
-## 2. Text block rỗng: giá trị chính xác là `""`
+## 2. Empty Text Block: Exact Value Is `""`
 
 ~~~java
 String empty = """
         """;
 ~~~
 
-Dấu đóng nằm ở đầu dòng nội dung đầu tiên; sau khi Java xử lý thụt lề, giữa hai dấu phân định không có ký tự nào. Vì vậy:
+The closing delimiter sits at the start of the first content line; after Java processes indentation, there are no characters between the delimiters. Therefore:
 
-- `empty.equals("")` trả về `true`.
-- `empty.length()` bằng `0`.
-- `empty.isEmpty()` trả về `true`.
+- `empty.equals("")` returns `true`.
+- `empty.length()` equals `0`.
+- `empty.isEmpty()` returns `true`.
 
-Không nhầm **chuỗi rỗng** với một chuỗi chứa ký tự xuống dòng. Chỉ cần thêm **một dòng trống bên trong text block** như ví dụ dưới đây, kết quả đã khác:
+Do not confuse an **empty string** with a string containing a newline character. Simply adding **one blank line inside the text block** as shown below produces a different result:
 
 ~~~java
 String onlyNewline = """
@@ -38,28 +38,28 @@ String onlyNewline = """
         """;
 ~~~
 
-Giá trị của `onlyNewline` là `"\n"`: `length() == 1`, `isEmpty() == false`, nhưng `isBlank() == true`. Trong mã nguồn, có một dòng trống giữa dấu mở và dấu đóng; ký tự xuống dòng kết thúc dòng trống đó thuộc về nội dung.
+The value of `onlyNewline` is `"\n"`: `length() == 1`, `isEmpty() == false`, yet `isBlank() == true`. In the source code, there is one blank line between the opening and closing delimiters; the line terminator ending that blank line belongs to the content.
 
-## 3. Nội dung chỉ có một dòng, không có `\n` cuối
+## 3. Single-Line Content with No Trailing `\n`
 
 ~~~java
 String oneLine = """
         Xin chào!""";
 ~~~
 
-Đây là một text block hợp lệ, dù giá trị Java chỉ có một dòng. Nó hoàn toàn tương đương với:
+This is a valid text block, even though the Java string value has only one line. It is completely equivalent to:
 
 ~~~java
 String oneLine = "Xin chào!";
 ~~~
 
-Dấu đóng đặt **ngay sau dấu chấm than** nên không có ký tự xuống dòng cuối chuỗi. Phần thụt lề dùng để căn chỉnh mã nguồn được Java loại bỏ theo quy tắc *incidental indentation*. Kết quả `oneLine.equals("Xin chào!")` là `true`.
+Because the closing delimiter is placed **immediately after the exclamation mark**, there is no trailing newline in the string. Indentation used to align the source code is stripped by Java according to *incidental indentation* rules. `oneLine.equals("Xin chào!")` evaluates to `true`.
 
-**Phân biệt số dòng của mã nguồn và số dòng của giá trị:** dù text block phải trải qua ít nhất hai dòng trong tệp `.java`, nội dung `String` thu được vẫn có thể có một dòng hoặc không có dòng nào.
+**Distinguishing source line count from value line count:** even though a text block must span at least two lines in a `.java` file, the resulting `String` content can still have one line or zero lines.
 
-## 4. Một dòng nội dung nhưng có xuống dòng cuối
+## 4. Single-Line Content with a Trailing Newline
 
-So sánh với cách đặt dấu đóng trên dòng riêng:
+Compare with placing the closing delimiter on its own line:
 
 ~~~java
 String withFinalNewline = """
@@ -67,20 +67,20 @@ String withFinalNewline = """
         """;
 ~~~
 
-Giá trị tương đương là `"Xin chào!\n"`, **khác** với `"Xin chào!"`. Dòng chứa dấu đóng không tự thêm nội dung; chính ký tự xuống dòng **sau** `Xin chào!` và **trước** dấu đóng trở thành `\n` cuối chuỗi.
+The equivalent value is `"Xin chào!\n"`, which **differs** from `"Xin chào!"`. The line containing the closing delimiter does not add content by itself; it is the newline **after** `Xin chào!` and **before** the closing delimiter that becomes the trailing `\n`.
 
-| Trường hợp | Giá trị `String` | Độ dài/ký tự cần chú ý |
+| Case | `String` value | Length / characters to note |
 | --- | --- | --- |
-| Dấu đóng ngay sau dấu mở trên dòng nội dung kế tiếp | `""` | 0 ký tự |
-| Một dòng `Xin chào!`, dấu đóng ngay cuối nội dung | `"Xin chào!"` | Không có `\n` cuối |
-| Một dòng `Xin chào!`, dấu đóng ở dòng sau | `"Xin chào!\n"` | Có một `\n` cuối |
-| Một dòng trống giữa dấu mở và dấu đóng | `"\n"` | Một ký tự xuống dòng |
+| Closing delimiter right after opening delimiter on the next content line | `""` | 0 characters |
+| Single line `Xin chào!`, closing delimiter right at end of content | `"Xin chào!"` | No trailing `\n` |
+| Single line `Xin chào!`, closing delimiter on the next line | `"Xin chào!\n"` | Has one trailing `\n` |
+| One blank line between opening and closing delimiters | `"\n"` | One newline character |
 
-Trong text block, Java chuẩn hóa các ký tự kết thúc dòng của mã nguồn thành **LF (`\n`)**, kể cả khi tệp được lưu với CRLF trên Windows. Vì vậy, khi so sánh chuỗi hoặc viết bài kiểm thử, hãy chú ý đến `\n` thực sự có trong giá trị.
+In text blocks, Java normalizes source line terminators to **LF (`\n`)**, even if the file is saved with CRLF on Windows. Therefore, when comparing strings or writing tests, pay attention to the actual `\n` characters present in the value.
 
-## 5. Chương trình chạy được: kiểm chứng cả bốn trường hợp
+## 5. Runnable Program: Verifying All Four Cases
 
-Lưu thành tệp **`TextBlockOneLineDemo.java`** (Java 15 trở lên):
+Save as **`TextBlockOneLineDemo.java`** (Java 15 or later):
 
 ~~~java
 public class TextBlockOneLineDemo {
@@ -109,14 +109,14 @@ public class TextBlockOneLineDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 TextBlockOneLineDemo.java
 java TextBlockOneLineDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 empty.length = 0
@@ -125,19 +125,19 @@ withFinalNewline.equals = true
 onlyNewline.equals = true
 ~~~
 
-Những phép so sánh bằng `equals` cho thấy chính xác nội dung chuỗi, kể cả ký tự xuống dòng khó nhìn thấy khi chỉ gọi `println`. Ví dụ đã được biên dịch và chạy với JDK 24; ngữ nghĩa ở đây áp dụng từ Java 15 trở đi, không cần cờ kích hoạt tính năng thử nghiệm.
+These `equals` comparisons reveal the exact string content, including newline characters that are hard to see when calling `println` alone. The example was compiled and run on JDK 24; the semantics here apply from Java 15 onward, without requiring any preview feature flag.
 
-## 6. Lưu ý khi áp dụng và lỗi thường gặp
+## 6. Practical Notes and Common Errors
 
-1. **Viết nội dung ngay sau dấu mở:** `"""Hello"""` không hợp lệ. Luôn xuống dòng ngay sau dấu mở.
-2. **Quên ký tự xuống dòng cuối:** `"""` đóng trên dòng riêng thường giữ lại `\n` của dòng nội dung cuối; khi cần giá trị một dòng không có `\n`, đặt dấu đóng ngay sau nội dung như ở mục 3.
-3. **Nhầm rỗng với chỉ chứa khoảng trắng/xuống dòng:** `isEmpty()` kiểm tra độ dài bằng 0; `isBlank()` kiểm tra chuỗi toàn ký tự khoảng trắng, nên `"\n"` là blank nhưng không empty.
-4. **Tưởng khoảng trắng thụt lề luôn được giữ nguyên:** Java tự loại bỏ mức thụt lề phụ trợ và thường bỏ khoảng trắng cuối dòng. Nếu cần dữ liệu có khoảng trắng chính xác, kiểm tra bằng `equals` hoặc mã ký tự; khi cần cố ý giữ một dấu cách cuối dòng, có thể dùng escape `\s`.
-5. **Lạm dụng text block cho chuỗi rất ngắn:** nếu chỉ cần `""` hoặc `"Xin chào!"` trong mã ứng dụng, string literal thông thường thường ngắn và dễ hiểu hơn. Text block hữu ích nhất khi chuỗi nhiều dòng, cần trình bày đúng bố cục, hoặc đang làm việc nhất quán với mẫu text block.
+1. **Writing content right after the opening delimiter:** `"""Hello"""` is invalid. Always add a line break right after the opening delimiter.
+2. **Forgetting the trailing newline:** a closing `"""` on its own line normally retains the `\n` of the last content line; when a single-line value without `\n` is needed, place the closing delimiter right after the content as in Section 3.
+3. **Confusing empty with whitespace/newline-only:** `isEmpty()` checks for length 0; `isBlank()` checks whether a string contains only whitespace characters, so `"\n"` is blank but not empty.
+4. **Assuming indentation whitespace is always preserved:** Java automatically strips incidental indentation and normally strips trailing whitespace on lines. If data requires exact whitespace, verify using `equals` or character codes; when you intentionally need to preserve a trailing space, you can use the `\s` escape.
+5. **Overusing text blocks for very short strings:** if you only need `""` or `"Xin chào!"` in application code, a standard string literal is usually shorter and clearer. Text blocks are most useful when strings are multi-line, require layout fidelity, or follow a consistent text block template style.
 
-**Tự kiểm tra:** nếu một text block đang trả về `"OK\n"`, muốn đổi thành `"OK"` mà không thêm thao tác xử lý chuỗi, hãy đưa dấu đóng `"""` lên cùng dòng và ngay sau `OK`.
+**Self-check:** if a text block currently evaluates to `"OK\n"` and you want to change it to `"OK"` without adding string-manipulation calls, move the closing `"""` onto the same line immediately after `OK`.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Oracle, *Text Blocks* (Java 25): https://docs.oracle.com/en/java/javase/25/language/text-blocks.html
-- OpenJDK, *JEP 378: Text Blocks* (tính năng chuẩn từ Java 15): https://openjdk.org/jeps/378
+- OpenJDK, *JEP 378: Text Blocks* (standard feature since Java 15): https://openjdk.org/jeps/378

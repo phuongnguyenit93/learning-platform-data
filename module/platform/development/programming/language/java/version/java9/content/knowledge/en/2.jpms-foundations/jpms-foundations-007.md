@@ -1,69 +1,69 @@
-# Phân biệt đóng gói mạnh với cơ chế cô lập mã không đáng tin cậy
+# Distinguishing Strong Encapsulation from Untrusted-Code Isolation
 
-## Mục tiêu
+## Objectives
 
-Trong Java Platform Module System (JPMS), **đóng gói mạnh (strong encapsulation)** kiểm soát package và thành viên nào của một module được module khác truy cập. **Cô lập mã không đáng tin cậy (untrusted-code isolation)** kiểm soát những tác động mà chương trình có thể gây ra lên hệ điều hành, dữ liệu và tài nguyên của máy chạy.
+In the Java Platform Module System (JPMS), **strong encapsulation** controls which packages and members of a module can be accessed by other modules. **Untrusted-code isolation** controls the effects a program can have on the operating system, data, and resources of the host machine.
 
-Hai cơ chế giải quyết hai bài toán khác nhau. JPMS giúp thiết kế API và ranh giới kiến trúc rõ ràng trong một JVM. Muốn chạy mã có thể độc hại, cần một ranh giới thực thi ở cấp tiến trình/hệ điều hành, thường được củng cố bằng container hoặc máy ảo.
+The two mechanisms solve two different problems. JPMS helps design clean APIs and architectural boundaries within a single JVM. To run potentially malicious code, you need an execution boundary at the process/OS level, typically reinforced by containers or virtual machines.
 
-## 1. Đóng gói mạnh trong JPMS
+## 1. Strong Encapsulation in JPMS
 
-Một module khai báo trong `module-info.java` những module nó phụ thuộc và những package nó cung cấp ra bên ngoài. Với module thông thường:
+A module declares in `module-info.java` which modules it depends on and which packages it exposes externally. For a regular module:
 
-- `requires` khai báo phụ thuộc và thiết lập quan hệ đọc giữa các module.
-- `exports` công khai package cho module khác. Module nhận được quyền truy cập ở thời điểm biên dịch và chạy đối với các kiểu cùng thành viên `public`/ `protected` trong package được xuất, theo quy tắc truy cập Java.
-- `opens` cho phép truy cập phản chiếu (reflection) ở thời điểm chạy. Package được mở không vì thế trở thành package có thể import và dùng trực tiếp ở thời điểm biên dịch.
-- `exports p to m` và `opens p to m` giới hạn quyền cho module đích được nêu. Đây là cách ưu tiên khi chỉ một framework hoặc module cụ thể cần API hay reflection.
-- `open module` mở tất cả package cho reflection ở thời điểm chạy. Chỉ dùng khi có nhu cầu rõ ràng vì phạm vi mở rộng hơn.
+- `requires` declares dependencies and establishes readability relationships between modules.
+- `exports` exposes a package to other modules. Receiving modules gain compile-time and runtime access to `public`/`protected` types and members in the exported package, under Java access rules.
+- `opens` permits reflective access at runtime. An opened package does not thereby become a package that can be imported and used directly at compile time.
+- `exports p to m` and `opens p to m` restrict permissions to the named target module. This is the preferred approach when only a specific framework or module needs API or reflection access.
+- `open module` opens all packages for runtime reflection. Use only when there is a clear need because its scope is broader.
 
-Sự khác biệt giữa `exports` và `opens` rất quan trọng. `exports` công khai API; `opens` cho phép framework hoặc thư viện dùng reflection sâu, kể cả với thành viên private. Một package có thể được mở mà không được xuất.
+The distinction between `exports` and `opens` is crucial. `exports` exposes an API; `opens` allows frameworks or libraries to use deep reflection, including on private members. A package can be opened without being exported.
 
-### Strong encapsulation của các API nội bộ JDK
+### Strong Encapsulation of JDK Internal APIs
 
-Từ JDK 17, các thành phần nội bộ của JDK được đóng gói mạnh mặc định. Mã ứng dụng không nên phụ thuộc vào lớp, phương thức hoặc trường nội bộ của JDK vì chúng không phải API ổn định. Tùy chọn `--illegal-access` đã lỗi thời và không còn nới lỏng quyền truy cập. `--add-opens` vẫn có thể mở một package cụ thể cho reflection trong tình huống tương thích, nhưng nên xem đây là biện pháp chuyển tiếp có phạm vi hẹp, không phải cấu hình mặc định của ứng dụng.
+Since JDK 17, JDK internals are strongly encapsulated by default. Application code should not depend on internal JDK classes, methods, or fields because they are not stable APIs. The `--illegal-access` option is obsolete and no longer relaxes access. `--add-opens` can still open a specific package for reflection in compatibility situations, but should be treated as a narrowly scoped transitional measure, not a default application configuration.
 
-Khi cần reflection, API `AccessibleObject.trySetAccessible()` cho biết liệu quyền truy cập có thể được bật hay không. Phương thức trả về `false` khi module chứa lớp đích không mở package phù hợp cho module gọi. Cách này giúp xử lý trường hợp không được phép mà không cần dựa vào việc bỏ qua lỗi truy cập.
+When reflection is needed, the `AccessibleObject.trySetAccessible()` API indicates whether access can be enabled. The method returns `false` when the module containing the target class does not open the appropriate package to the calling module. This lets you handle unauthorized cases without relying on ignoring access exceptions.
 
-## 2. Cô lập mã không đáng tin cậy
+## 2. Untrusted-Code Isolation
 
-Mã không đáng tin cậy có thể cố đọc hoặc sửa tệp, kết nối mạng, tạo tiến trình, kết thúc JVM, tiêu thụ CPU/bộ nhớ, tạo nhiều luồng hoặc khai thác thư viện mà tiến trình chủ có quyền sử dụng. Bài toán cô lập phải giới hạn những hành động và tài nguyên đó.
+Untrusted code may attempt to read or modify files, open network connections, spawn processes, terminate the JVM, consume CPU/memory, create excessive threads, or exploit libraries that the host process has permission to use. The isolation problem must restrict those actions and resources.
 
-Các module trong cùng JVM vẫn chạy trong cùng tiến trình, cùng không gian bộ nhớ và cùng danh tính/quyền của tiến trình ở cấp hệ điều hành. Module không có user ID riêng, không có filesystem riêng, không có network namespace riêng và không có quota CPU/bộ nhớ độc lập. Một module có thể gọi các API công khai mà tiến trình được phép dùng. Vì vậy, việc không export package hoặc chặn reflection không ngăn được mã độc thực hiện các hành động hệ điều hành thông qua những API mà nó vẫn truy cập được.
+Modules in the same JVM still run in the same process, the same memory space, and with the same OS-level process identity and privileges. A module has no separate user ID, no separate filesystem, no separate network namespace, and no independent CPU/memory quotas. A module can call public APIs that the process is permitted to use. Therefore, omitting package exports or blocking reflection does not stop malicious code from performing OS actions via APIs it can still access.
 
-Một thiết kế hiện đại thường thực hiện các bước sau:
+A modern design typically performs the following steps:
 
-1. **Chạy mã trong tiến trình riêng.** Dịch vụ chủ nhận yêu cầu, khởi chạy worker riêng và giao tiếp qua IPC có giao thức hẹp. Lỗi hoặc việc kết thúc worker không làm sập JVM chính.
-2. **Giảm quyền của worker.** Dùng tài khoản hệ điều hành riêng, không có quyền quản trị, chỉ cấp quyền đọc/ghi đúng thư mục cần thiết. Không đưa credential, token, biến môi trường nhạy cảm, socket quản trị hoặc mount của máy chủ vào worker.
-3. **Giới hạn tài nguyên.** Đặt giới hạn CPU, bộ nhớ, số tiến trình/luồng, dung lượng lưu trữ và thời gian chạy. Khi hết hạn, chấm dứt worker.
-4. **Giới hạn truy cập hệ thống.** Tắt mạng nếu không cần; nếu cần thì chỉ cho phép đích cụ thể. Dùng filesystem chỉ đọc và thư mục tạm riêng. Có thể bổ sung seccomp, AppArmor hoặc SELinux tùy hệ điều hành.
-5. **Dùng container hoặc máy ảo phù hợp với mức rủi ro.** Container được cấu hình chặt giúp cô lập filesystem, namespace và tài nguyên, nhưng vẫn dùng chung kernel với host. Với mã có khả năng đối kháng cao hoặc cần ranh giới mạnh hơn, cân nhắc VM/microVM hoặc dịch vụ sandbox chuyên dụng.
-6. **Giữ IPC tối giản.** Chỉ gửi dữ liệu cần thiết; kiểm tra kiểu, kích thước và định dạng đầu vào/đầu ra. Đặt timeout, giới hạn kích thước kết quả và không tin dữ liệu trả về.
+1. **Run code in a separate process.** The host service receives requests, launches an isolated worker, and communicates over IPC with a narrow protocol. A worker crash or termination does not bring down the main JVM.
+2. **Drop worker privileges.** Use a dedicated OS account with no administrative privileges, granting read/write access only to necessary directories. Do not pass credentials, tokens, sensitive environment variables, admin sockets, or host mounts to the worker.
+3. **Limit resources.** Set limits on CPU, memory, process/thread count, storage space, and execution time. Upon timeout, terminate the worker.
+4. **Restrict system access.** Disable networking if unnecessary; if needed, allow only specific destinations. Use a read-only filesystem and a dedicated temporary directory. Add seccomp, AppArmor, or SELinux depending on the OS.
+5. **Use containers or virtual machines appropriate to the risk level.** Properly configured containers isolate filesystems, namespaces, and resources, though they still share a kernel with the host. For highly adversarial code or where stronger boundaries are required, consider VMs/microVMs or dedicated sandbox services.
+6. **Keep IPC minimal.** Send only needed data; validate types, sizes, and input/output formats. Enforce timeouts, cap result sizes, and do not trust returned data.
 
-Chạy một tiến trình con dưới cùng tài khoản, với cùng quyền filesystem và network, chưa đủ để tạo sandbox. Ranh giới tiến trình chỉ có ý nghĩa khi quyền và tài nguyên của tiến trình đó được giới hạn ở cấp hệ điều hành.
+Running a child process under the same user account, with the same filesystem and network permissions, is not enough to create a sandbox. A process boundary is meaningful only when that process's privileges and resources are restricted at the OS level.
 
-## 3. Vì sao JPMS không phải sandbox
+## 3. Why JPMS Is Not a Sandbox
 
-| Tiêu chí | Đóng gói mạnh JPMS | Cô lập mã không đáng tin cậy |
+| Criterion | JPMS Strong Encapsulation | Untrusted-Code Isolation |
 |---|---|---|
-| Ranh giới chính | Module/package trong một JVM | Tiến trình và cơ chế bảo vệ của hệ điều hành hoặc máy ảo |
-| Mục đích | Kiểm soát API, phụ thuộc và truy cập reflection | Hạn chế tác động lên host, dữ liệu và tài nguyên |
-| Cơ chế | `requires`, `exports`, `opens`, quy tắc truy cập Java | Tài khoản riêng, quyền hệ điều hành, namespace, quota, container/VM |
-| Phạm vi tài nguyên | Không tạo quota hoặc filesystem riêng cho module | Có thể giới hạn CPU, bộ nhớ, tiến trình, filesystem và network |
-| Mã độc chạy cùng host | Vẫn có thể dùng API công khai mà tiến trình được phép dùng | Có thể bị giới hạn bởi quyền và ranh giới thực thi |
+| Primary boundary | Modules/packages inside one JVM | Process and OS or virtual machine protections |
+| Purpose | Control APIs, dependencies, and reflective access | Limit impact on host, data, and resources |
+| Mechanism | `requires`, `exports`, `opens`, Java access rules | Dedicated account, OS permissions, namespaces, quotas, container/VM |
+| Resource scope | Does not create separate quotas or filesystems per module | Can limit CPU, memory, processes, filesystem, and network |
+| Malicious code on same host | Can still call public APIs that the process is permitted to use | Can be constrained by privileges and execution boundaries |
 
-Một số nhầm lẫn cần tránh:
+Several misconceptions to avoid:
 
-- **Không export package không đồng nghĩa với chặn mọi hành động.** Nó ngăn module khác truy cập kiểu trong package theo quy tắc JPMS; nó không thu hồi quyền đọc tệp hoặc kết nối mạng của cả tiến trình.
-- **Không mở package không đồng nghĩa với vô hiệu hóa reflection hoàn toàn.** Quyền reflection còn phụ thuộc module, package và ngữ cảnh gọi. Mã trong cùng module có quyền khác với mã bên ngoài.
-- **ClassLoader không phải ranh giới bảo mật.** ClassLoader hữu ích cho việc nạp lớp và quản lý namespace, nhưng không tạo danh tính hệ điều hành hoặc giới hạn tài nguyên độc lập.
-- **`--add-opens` không tạo sandbox.** Tùy chọn này mở package cho reflection; dùng rộng rãi còn làm giảm hiệu quả đóng gói.
-- **Không thiết kế sandbox mới dựa trên Security Manager.** Từ JDK 24, Security Manager đã bị vô hiệu hóa vĩnh viễn: JVM không cho bật ở lúc khởi động hoặc cài đặt một Security Manager tùy chỉnh lúc chạy. Các API liên quan đang được tiến tới loại bỏ.
+- **Not exporting a package does not mean blocking all actions.** It prevents other modules from accessing types in the package under JPMS rules; it does not revoke file-read or network privileges of the entire process.
+- **Not opening a package does not mean disabling reflection completely.** Reflection permissions also depend on module, package, and calling context. Code in the same module has different rights from external code.
+- **ClassLoader is not a security boundary.** A ClassLoader is useful for loading classes and managing namespaces, but creates neither an OS identity nor independent resource limits.
+- **`--add-opens` does not create a sandbox.** This option opens packages for reflection; broad use also weakens encapsulation.
+- **Do not design new sandboxes around Security Manager.** Since JDK 24, the Security Manager has been permanently disabled: the JVM disallows enabling it at startup or installing a custom Security Manager at runtime. Related APIs are being removed.
 
-## 4. Ví dụ: `exports` và `opens` có tác dụng khác nhau
+## 4. Example: `exports` and `opens` Have Different Effects
 
-Ví dụ có hai module. Module `com.example.secret` chỉ xuất package API, giữ lớp `Credential` trong package nội bộ và mở package đó cho đúng module consumer để minh họa deep reflection.
+The example has two modules. Module `com.example.secret` exports only the API package, keeps the `Credential` class in an internal package, and opens that package specifically to the consumer module to illustrate deep reflection.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 src/
@@ -77,7 +77,7 @@ src/
     └── com/example/consumer/Main.java
 ```
 
-**Module secret — module-info.java**
+**Secret module — `module-info.java`**
 
 ```java
 module com.example.secret {
@@ -86,7 +86,7 @@ module com.example.secret {
 }
 ```
 
-**API được xuất — CredentialFactory.java**
+**Exported API — `CredentialFactory.java`**
 
 ```java
 package com.example.secret.api;
@@ -102,7 +102,7 @@ public final class CredentialFactory {
 }
 ```
 
-**Kiểu nội bộ — Credential.java**
+**Internal type — `Credential.java`**
 
 ```java
 package com.example.secret.internal;
@@ -116,7 +116,7 @@ public final class Credential {
 }
 ```
 
-**Module consumer — module-info.java**
+**Consumer module — `module-info.java`**
 
 ```java
 module com.example.consumer {
@@ -124,7 +124,7 @@ module com.example.consumer {
 }
 ```
 
-**Mã consumer — Main.java**
+**Consumer code — `Main.java`**
 
 ```java
 package com.example.consumer;
@@ -146,63 +146,63 @@ public class Main {
 }
 ```
 
-Biên dịch từ thư mục chứa thư mục `src`:
+Compile from the directory containing the `src` directory:
 
 ```bash
 javac --module-source-path src -d out -m com.example.secret,com.example.consumer
 ```
 
-Chạy module consumer:
+Run the consumer module:
 
 ```bash
 java --module-path out -m com.example.consumer/com.example.consumer.Main
 ```
 
-Stdout khi có dòng `opens com.example.secret.internal to com.example.consumer;`:
+Stdout when `opens com.example.secret.internal to com.example.consumer;` is present:
 
 ```text
 vault-key-123
 ```
 
-Để kiểm tra giới hạn, xóa dòng `opens` khỏi `module-info.java` của `com.example.secret`, biên dịch lại vào thư mục output mới rồi chạy lại. Kết quả:
+To test the restriction, remove the `opens` line from `com.example.secret`'s `module-info.java`, recompile into a fresh output directory, and run again. Output:
 
 ```text
 Deep reflection is not permitted
 ```
 
-Ví dụ cho thấy:
+The example shows:
 
-- Consumer biên dịch và gọi được `CredentialFactory` vì package API được `exports`.
-- Package nội bộ không được `exports`, nên consumer không thể import và tham chiếu trực tiếp kiểu `Credential`.
-- Khi package nội bộ được `opens` có giới hạn cho consumer, consumer có thể dùng reflection sâu ở thời điểm chạy.
-- Bỏ `opens` khiến `trySetAccessible()` trả về `false`; API công khai vẫn hoạt động.
+- Consumer compiles and calls `CredentialFactory` because the API package is `exports`ed.
+- The internal package is not `exports`ed, so consumer cannot import and directly reference the `Credential` type.
+- When the internal package is qualified-`opens`ed to consumer, consumer can use deep reflection at runtime.
+- Removing `opens` causes `trySetAccessible()` to return `false`; the public API still works.
 
-Đây chỉ là ví dụ về quyền truy cập module và reflection. Nó không chứng minh rằng consumer bị cô lập khỏi filesystem, network, CPU, bộ nhớ hoặc các API công khai khác của JVM.
+This is only an example of module access and reflection permissions. It does not demonstrate that consumer is isolated from the filesystem, network, CPU, memory, or other public JVM APIs.
 
-## 5. Cách chọn cơ chế
+## 5. Choosing Mechanisms
 
-- **Thiết kế thư viện hoặc ứng dụng modular:** dùng JPMS để khai báo phụ thuộc, xuất đúng API cần thiết và giữ package triển khai ở trạng thái đóng.
-- **Framework cần truy cập private member:** chỉ mở package cần thiết cho đúng module framework; tránh mở toàn bộ module nếu không có yêu cầu cụ thể.
-- **Tương thích với thư viện cũ cần reflection:** xác định package thực sự cần mở và dùng `--add-opens` có phạm vi hẹp trong thời gian chuyển đổi; ưu tiên cập nhật thư viện để bỏ phụ thuộc vào internals.
-- **Chạy plugin do bên thứ ba cung cấp hoặc mã do người dùng gửi:** chạy trong worker riêng với tài khoản hệ điều hành ít quyền, giới hạn tài nguyên, filesystem và network; chọn container hoặc VM theo mức độ tin cậy.
-- **Chạy mã đối kháng hoặc xử lý dữ liệu nhạy cảm:** ưu tiên sandbox/VM chuyên dụng, không chia sẻ secret hay quyền quản trị với tiến trình thực thi.
+- **Designing a modular library or application:** use JPMS to declare dependencies, export only necessary APIs, and keep implementation packages closed.
+- **Framework needing access to private members:** open only necessary packages to the exact framework module; avoid opening the entire module unless specifically required.
+- **Compatibility with legacy libraries needing reflection:** identify packages that genuinely need opening and use narrowly scoped `--add-opens` during transition; prefer updating the library to drop reliance on internals.
+- **Running third-party plugins or user-submitted code:** run in a separate worker with a low-privilege OS account, resource limits, and filesystem/network restrictions; pick containers or VMs according to trust level.
+- **Running adversarial code or handling sensitive data:** prefer a dedicated sandbox/VM, without sharing secrets or admin privileges with the execution process.
 
-Có thể kết hợp JPMS với sandbox: JPMS giúp worker có API nội bộ gọn và rõ; sandbox cấp tiến trình giới hạn những gì worker có thể làm trên máy. Hai lớp này bổ sung cho nhau nhưng không thay thế nhau.
+JPMS can be combined with a sandbox: JPMS gives the worker clean, well-defined internal APIs; process-level sandboxing limits what the worker can do on the machine. These two layers complement each other but do not replace each other.
 
-## 6. Kiểm tra nhanh trước khi triển khai
+## 6. Pre-Deployment Quick Check
 
-- [ ] Package nào là API công khai đã được liệt kê rõ trong `exports`?
-- [ ] Package nào thực sự cần deep reflection và đã giới hạn bằng `opens ... to ...`?
-- [ ] Có thể loại bỏ `open module` hoặc `--add-opens` diện rộng không?
-- [ ] Mã không tin cậy có chạy trong tiến trình riêng không?
-- [ ] Worker có tài khoản riêng, quyền filesystem/network tối thiểu và quota tài nguyên không?
-- [ ] Worker có bị tách khỏi credential, socket quản trị và mount nhạy cảm của host không?
-- [ ] IPC có giới hạn kích thước, kiểm tra dữ liệu và timeout không?
-- [ ] Có cơ chế dừng worker và dọn tài nguyên khi hết thời gian hoặc phát hiện bất thường không?
+- [ ] Have all public API packages been explicitly listed in `exports`?
+- [ ] Which packages genuinely need deep reflection, and have they been restricted with `opens ... to ...`?
+- [ ] Can `open module` or broad `--add-opens` be eliminated?
+- [ ] Does untrusted code run in a separate process?
+- [ ] Does the worker have its own account, minimal filesystem/network privileges, and resource quotas?
+- [ ] Is the worker isolated from host credentials, admin sockets, and sensitive mounts?
+- [ ] Does IPC enforce size limits, data validation, and timeouts?
+- [ ] Is there a mechanism to stop the worker and clean up resources upon timeout or anomaly?
 
-## Tài liệu tham khảo
+## References
 
-1. [Java Language Specification, Java SE 25 — Chapter 7: Packages and Modules](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html), đặc biệt §7.7 và §7.7.2 về module, package được export và package được open.
-2. [Java SE 25 API — AccessibleObject](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html), mô tả `trySetAccessible()`, `setAccessible()` và điều kiện mở package.
-3. [Oracle Java SE 25 Security Developer's Guide — The Security Manager Is Permanently Disabled](https://docs.oracle.com/en/java/javase/25/security/security-manager-is-permanently-disabled.html), xác nhận trạng thái từ JDK 24.
-4. [Oracle — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html), phần Strong Encapsulation in the JDK về thay đổi từ JDK 17.
+1. [Java Language Specification, Java SE 25 — Chapter 7: Packages and Modules](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html), especially §7.7 and §7.7.2 on modules, exported packages, and open packages.
+2. [Java SE 25 API — AccessibleObject](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html), describing `trySetAccessible()`, `setAccessible()`, and package opening conditions.
+3. [Oracle Java SE 25 Security Developer's Guide — The Security Manager Is Permanently Disabled](https://docs.oracle.com/en/java/javase/25/security/security-manager-is-permanently-disabled.html), confirming the status since JDK 24.
+4. [Oracle — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html), section Strong Encapsulation in the JDK on changes since JDK 17.

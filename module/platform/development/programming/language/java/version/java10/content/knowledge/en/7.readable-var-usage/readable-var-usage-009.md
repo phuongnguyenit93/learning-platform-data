@@ -1,58 +1,58 @@
-# Kiểm tra ảnh hưởng của `var` đến nạp chồng và khả năng thay thế triển khai
+# Checking the Impact of `var` on Overloading and Implementation Swapping
 
-**Chủ đề:** Sử dụng `var` rõ ràng — Java 10 trở lên. Mục tiêu của bài là nhận biết khi nào suy luận kiểu cục bộ giúp mã dễ đọc và khi nào nó khiến mã phụ thuộc vào kiểu triển khai cụ thể, đặc biệt trong lời gọi phương thức **nạp chồng** (*overloading*) và khi đổi một implementation sang implementation khác. Quy tắc vẫn áp dụng với Java hiện đại; các ví dụ hoàn chỉnh được kiểm tra bằng `javac --release 10` và chạy trên JDK hiện đại.
+**Topic:** Readable `var` usage — Java 10 and later. This lesson aims to recognize when local-variable type inference improves readability and when it couples code to a concrete implementation type, especially in **overloaded** method calls and when swapping one implementation for another. The rules still apply to modern Java; complete examples are checked with `javac --release 10` and run on modern JDKs.
 
-## 1. `var` giữ kiểu tĩnh của biểu thức khởi tạo
+## 1. `var` Preserves the Static Type of the Initializer Expression
 
-Với khai báo:
+With the declaration:
 
 ~~~java
 var names = new ArrayList<String>();
 ~~~
 
-trình biên dịch xác định kiểu tĩnh của `names` là **`ArrayList<String>`**. Từ khóa `var` chỉ tiết kiệm việc viết tên kiểu ở bên trái; nó **không có nghĩa** `names` là một biến kiểu động, kiểu `Object` hoặc kiểu interface `List<String>`.
+the compiler determines the static type of `names` as **`ArrayList<String>`**. The `var` keyword only saves writing the type name on the left; it **does not mean** `names` is dynamically typed, typed as `Object`, or typed as the `List<String>` interface.
 
-Trong khi đó:
+Meanwhile, in:
 
 ~~~java
 List<String> names = new ArrayList<>();
 ~~~
 
-kiểu tĩnh của biến là **`List<String>`**, dù đối tượng được tạo ra cũng là `ArrayList<String>`. Đây là khác biệt về **hợp đồng mà mã gọi có thể thấy khi biên dịch**.
+the variable's static type is **`List<String>`**, even though the instantiated object is also `ArrayList<String>`. This difference defines **the contract visible to calling code at compile time**.
 
-| Cách khai báo | Kiểu tĩnh của biến | Có thể gán lại một `LinkedList<String>`? | Có thể gọi API riêng `ArrayList`? |
+| Declaration Style | Variable's Static Type | Can reassign a `LinkedList<String>`? | Can call `ArrayList`-specific APIs? |
 | --- | --- | --- | --- |
-| `var list = new ArrayList<String>();` | `ArrayList<String>` | Không | Có, nếu method khả dụng trên `ArrayList` |
-| `ArrayList<String> list = new ArrayList<>();` | `ArrayList<String>` | Không | Có |
-| `List<String> list = new ArrayList<>();` | `List<String>` | Có | Không, nếu method không thuộc `List` |
-| `var list = List.of("a", "b");` | `List<String>` | Có thể gán một `List<String>` khác | Không có API riêng của `ArrayList` |
+| `var list = new ArrayList<String>();` | `ArrayList<String>` | No | Yes, if the method is available on `ArrayList` |
+| `ArrayList<String> list = new ArrayList<>();` | `ArrayList<String>` | No | Yes |
+| `List<String> list = new ArrayList<>();` | `List<String>` | Yes | No, if the method is not on `List` |
+| `var list = List.of("a", "b");` | `List<String>` | Can assign another `List<String>` | No `ArrayList`-specific APIs |
 
-Một khai báo `var` **không tự động chọn kiểu trừu tượng nhất**. Nếu initializer trả về kiểu interface như `List.of(...)` thì `var` có thể suy luận kiểu interface; nếu initializer có kiểu implementation như `new ArrayList<String>()` thì nó suy luận kiểu implementation. Muốn biết chắc, hãy xem **kiểu tĩnh của biểu thức ở vế phải**.
+A `var` declaration **does not automatically pick the most abstract type**. If the initializer returns an interface type like `List.of(...)`, `var` infers the interface type; if the initializer has an implementation type like `new ArrayList<String>()`, it infers the implementation type. To know for certain, inspect the **static type of the right-hand expression**.
 
-## 2. Nạp chồng khác với ghi đè
+## 2. Overloading Differs from Overriding
 
-Trước khi xem tác động của `var`, cần phân biệt hai cơ chế:
+Before looking at `var`'s impact, distinguish two mechanisms:
 
-- **Nạp chồng (*overloading*):** Có nhiều phương thức cùng tên nhưng danh sách tham số khác nhau. Trình biên dịch chọn một chữ ký phù hợp tại **thời điểm biên dịch**, xét tên phương thức, kiểu tĩnh của đối số, chuyển đổi kiểu cho phép, mức độ đặc hiệu và các quy tắc JLS `15.12`. `varargs`, boxing và suy luận generic cũng có thể tham gia tùy lời gọi.
-- **Ghi đè (*overriding*):** Một implementation cung cấp cách thực thi khác cho cùng hợp đồng phương thức của lớp cha hoặc interface. Với lời gọi phương thức instance cho phép dynamic dispatch, **implementation thực thi** được chọn theo đối tượng thực tế lúc chạy sau khi chữ ký phương thức đã được xác định.
+- **Overloading:** Multiple methods share the same name with different parameter lists. The compiler selects a matching signature at **compile time**, considering method name, static types of arguments, allowed type conversions, specificity, and JLS `15.12` rules. `varargs`, boxing, and generic inference may also participate depending on the call.
+- **Overriding:** An implementation provides a different body for the same method contract from a superclass or interface. For instance method calls subject to dynamic dispatch, **the executed implementation** is chosen at runtime based on the actual object after the method signature has been determined.
 
-`var` có thể làm **khác kiểu tĩnh** so với cách khai báo `List<String>`, nên có thể thay đổi **overload được chọn**. Nhưng `var` không sửa thuật toán overload, cũng không tắt cơ chế overriding hay dynamic dispatch.
+`var` can produce a **different static type** than declaring `List<String>`, and therefore can change **which overload is selected**. However, `var` does not alter the overload resolution algorithm, nor does it disable overriding or dynamic dispatch.
 
-### Ví dụ minh họa cùng tên phương thức
+### Illustrative Example with Overloaded Methods
 
 ~~~java
-static void inspect(List<String> values) { /* xử lý tổng quát */ }
-static void inspect(ArrayList<String> values) { /* xử lý đặc thù ArrayList */ }
-static void inspect(LinkedList<String> values) { /* xử lý đặc thù LinkedList */ }
+static void inspect(List<String> values) { /* general handling */ }
+static void inspect(ArrayList<String> values) { /* ArrayList-specific handling */ }
+static void inspect(LinkedList<String> values) { /* LinkedList-specific handling */ }
 ~~~
 
-Ba overload này hợp lệ vì kiểu tham số sau khi xét erasure vẫn khác nhau (`List`, `ArrayList`, `LinkedList`). Với `var a = new ArrayList<String>();`, overload `inspect(ArrayList<String>)` là ứng viên đặc hiệu nhất. Với `List<String> a = new ArrayList<>();`, lời gọi `inspect(a)` chỉ dựa trên kiểu tĩnh `List<String>` để xác định overload, nên chọn `inspect(List<String>)`.
+These three overloads are valid because their parameter types remain distinct after erasure (`List`, `ArrayList`, `LinkedList`). With `var a = new ArrayList<String>();`, the `inspect(ArrayList<String>)` overload is the most specific candidate. With `List<String> a = new ArrayList<>();`, the call `inspect(a)` relies solely on the static type `List<String>` to resolve the overload, so it picks `inspect(List<String>)`.
 
-**Không dựa vào việc đối tượng thực tế “vốn là `ArrayList`” để dự đoán overload.** Khi mã đã đi qua biến khai báo là `List<String>`, phương thức overload đặc thù `ArrayList` không được chọn chỉ vì runtime object thuộc `ArrayList`.
+**Do not rely on the runtime object "actually being an `ArrayList`" to predict overload selection.** Once code goes through a variable declared as `List<String>`, the `ArrayList`-specific overload is not chosen just because the runtime object is an `ArrayList`.
 
-## 3. Ví dụ chạy được: đổi implementation làm thay đổi overload
+## 3. Runnable Example: Changing Implementation Alters Overload Selection
 
-Lưu chương trình sau thành **`VarOverloadDemo.java`**:
+Save the following program as **`VarOverloadDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -91,14 +91,14 @@ public class VarOverloadDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK hỗ trợ mục tiêu Java 10:
+Compile and run with a JDK supporting target Java 10:
 
 ~~~bash
 javac --release 10 VarOverloadDemo.java
 java VarOverloadDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 overload=ArrayList
@@ -108,45 +108,45 @@ overload=List
 inferred=hello
 ~~~
 
-Phân tích từng lời gọi:
+Breakdown of each call:
 
-1. `concreteA` có kiểu tĩnh `ArrayList<String>`, nên `inspect(concreteA)` chọn overload `ArrayList`.
-2. `concreteB` có kiểu tĩnh `LinkedList<String>`, nên lời gọi cùng tên chọn overload `LinkedList`.
-3. `abstraction` có kiểu tĩnh `List<String>`, nên ngay cả khi đối tượng được tạo bằng `new ArrayList<>()`, phương thức được chọn vẫn là `inspect(List<String>)`.
-4. Sau `abstraction = new LinkedList<>();`, kiểu của biến vẫn là `List<String>`. Overload được chọn **không đổi**.
-5. `inferred` từ `new ArrayList<>()` không có ngữ cảnh phần tử rõ ràng sẽ có kiểu `ArrayList<Object>`. Các lời gọi thêm một `Object` sau đó không khiến trình biên dịch suy luận lại thành `ArrayList<String>`.
+1. `concreteA` has static type `ArrayList<String>`, so `inspect(concreteA)` picks the `ArrayList` overload.
+2. `concreteB` has static type `LinkedList<String>`, so the same-named call picks the `LinkedList` overload.
+3. `abstraction` has static type `List<String>`, so even though the object was created via `new ArrayList<>()`, the selected method is still `inspect(List<String>)`.
+4. After `abstraction = new LinkedList<>();`, the variable's type remains `List<String>`. The selected overload **does not change**.
+5. `inferred` from `new ArrayList<>()` without clear element context gets type `ArrayList<Object>`. Later calls adding an `Object` do not make the compiler re-infer `ArrayList<String>`.
 
-**Ý nghĩa thực tế:** Nếu các overload chứa logic khác nhau, thay `new ArrayList<>()` bằng `new LinkedList<>()` trong một khai báo `var` có thể đổi **hành vi được chọn ngay từ biên dịch**. Dùng một kiểu interface tường minh để bảo vệ mã gọi khỏi sự thay đổi overload khi muốn thay implementation mà vẫn giữ hợp đồng.
+**Practical implication:** If overloads contain different logic, replacing `new ArrayList<>()` with `new LinkedList<>()` in a `var` declaration can alter **compile-time behavior selection**. Use an explicit interface type to shield callers from overload shifts when swapping implementations under a stable contract.
 
-## 4. `var` làm thay đổi mức độ gắn kết với implementation
+## 4. `var` Changes Coupling to the Implementation
 
-Giả sử cần chuyển từ `ArrayList` sang `LinkedList` do đặc điểm của workload hoặc quyết định thiết kế.
+Suppose you need to switch from `ArrayList` to `LinkedList` due to workload characteristics or a design decision.
 
-### Trường hợp khai báo theo implementation
+### Case: Declared by Implementation
 
 ~~~java
 var queue = new ArrayList<String>();
 queue.add("A");
-// queue = new LinkedList<String>(); // KHÔNG BIÊN DỊCH
+// queue = new LinkedList<String>(); // DOES NOT COMPILE
 ~~~
 
-Kiểu của `queue` đã cố định là `ArrayList<String>`. `LinkedList<String>` không kế thừa `ArrayList<String>`; cả hai cùng triển khai các interface như `List`, nhưng điều đó **không làm chúng gán trực tiếp cho nhau được**.
+The type of `queue` is fixed as `ArrayList<String>`. `LinkedList<String>` does not extend `ArrayList<String>`; both implement interfaces like `List`, yet that **does not make them directly assignable to one another**.
 
-Nếu sửa initializer thành `new LinkedList<String>()`, bản thân mã có thể biên dịch khi chỉ dùng các API chung, nhưng **kiểu tĩnh được suy luận lại thành `LinkedList<String>`**. Khi đó overload đã dùng `ArrayList` có thể đổi sang overload `LinkedList` hoặc `List`. Các method riêng của `ArrayList` cũng có thể không còn dùng được.
+If you edit the initializer to `new LinkedList<String>()`, the code itself may still compile when only using shared APIs, yet **the inferred static type changes to `LinkedList<String>`**. An overload that previously matched `ArrayList` may switch to `LinkedList` or `List`. Methods specific to `ArrayList` can also stop compiling.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 var values = new ArrayList<String>();
-values.ensureCapacity(100); // method của ArrayList
+values.ensureCapacity(100); // ArrayList method
 
-// Nếu đổi riêng constructor thành new LinkedList<String>(),
-// câu gọi ensureCapacity(100) không còn biên dịch.
+// If you change only the constructor to new LinkedList<String>(),
+// the ensureCapacity(100) call no longer compiles.
 ~~~
 
-Đây là **đoạn minh họa trong phương thức**, không có `main` độc lập.
+This is an **illustrative snippet inside a method**, without a standalone `main`.
 
-### Trường hợp khai báo theo hợp đồng interface
+### Case: Declared by Interface Contract
 
 ~~~java
 List<String> queue = new ArrayList<>();
@@ -155,15 +155,15 @@ queue = new LinkedList<>();
 queue.add("B");
 ~~~
 
-Mã gọi chỉ dựa vào hợp đồng `List<String>`. Cả hai implementation đều phù hợp với kiểu khai báo, nên việc đổi instance là hợp lệ. Các overload nhận `List<String>` cũng được chọn nhất quán qua biến này.
+Calling code relies only on the `List<String>` contract. Both implementations satisfy the declared type, so swapping instances is valid. Overloads accepting `List<String>` are also chosen consistently through this variable.
 
-**Giới hạn của khả năng thay thế:** Cùng triển khai `List` không có nghĩa mọi implementation đều giống nhau về hiệu năng, thứ tự xử lý trong mọi trường hợp, mutability hoặc những đặc tính ngoài hợp đồng. Ví dụ `List.of(...)` tạo danh sách không thể thêm/xóa; `ArrayList` và `LinkedList` ở ví dụ trên cho phép `add`. Cần kiểm tra cả **hợp đồng hành vi**, không chỉ việc biên dịch.
+**Limits of substitutability:** Implementing `List` does not mean every implementation has identical performance, ordering behavior in all cases, mutability, or extra-contractual traits. For example, `List.of(...)` creates a list that forbids adding/removing; `ArrayList` and `LinkedList` above permit `add`. You must check **behavioral contracts**, not just compilation.
 
-## 5. `var` và kiểu đối số cũng có thể ảnh hưởng overload
+## 5. `var` and Argument Types Also Affect Overloads
 
-Overload được chọn dựa vào **kiểu tĩnh của đối số**, kể cả đối số là biến `var`. Điều này không giới hạn ở collections.
+Overload selection depends on the **static type of arguments**, including `var` variables. This is not limited to collections.
 
-Chương trình **`VarStaticTypeDemo.java`**:
+Program **`VarStaticTypeDemo.java`**:
 
 ~~~java
 public class VarStaticTypeDemo {
@@ -193,7 +193,7 @@ public class VarStaticTypeDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 VarStaticTypeDemo.java
@@ -208,13 +208,13 @@ type=CharSequence
 sum=7
 ~~~
 
-`concrete` được suy luận là `String`, nên chọn overload `view(String)`; `general` có kiểu tĩnh `CharSequence` nên chọn `view(CharSequence)`, dù cả hai cùng tham chiếu đến chuỗi Java ở runtime.
+`concrete` is inferred as `String`, so it selects `view(String)`; `general` has static type `CharSequence`, so it selects `view(CharSequence)`, even though both reference a Java string at runtime.
 
-Trong ví dụ cuối, `var primitive = 5;` suy luận ra `int`, không phải `Integer`. Khi overload có phiên bản primitive, boxed và các phương thức với kiểu số khác nhau, **phân biệt kiểu primitive và wrapper** có thể quan trọng. Hãy xét kiểu tĩnh trước khi dự đoán kết quả nạp chồng.
+In the last snippet, `var primitive = 5;` infers `int`, not `Integer`. When overloads include primitive, boxed, and differently sized numeric parameters, **distinguishing primitives from wrappers** can matter. Check the static type before predicting overload results.
 
-## 6. Overriding vẫn phụ thuộc implementation thực tế
+## 6. Overriding Still Depends on the Actual Implementation
 
-Để không nhầm với overload, xét một interface có cùng chữ ký phương thức được implement khác nhau. Đây là chương trình độc lập **`VarDispatchDemo.java`**:
+To avoid confusing overriding with overloading, consider an interface whose method signature is implemented differently across classes. Here is a standalone program **`VarDispatchDemo.java`**:
 
 ~~~java
 public class VarDispatchDemo {
@@ -250,42 +250,42 @@ public class VarDispatchDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 VarDispatchDemo.java
 java VarDispatchDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 dispatch=[java]
 dispatch=JAVA
 ~~~
 
-Phương thức được gọi luôn là **`Formatter.format(String)` theo hợp đồng**, nhưng implementation thực thi tương ứng là `Brackets` rồi `Uppercase`. Đó là *dynamic dispatch* của phương thức được override.
+The invoked method is always **`Formatter.format(String)` by contract**, yet the actual implementation executed is `Brackets` and then `Uppercase`. That is *dynamic dispatch* of an overridden method.
 
-So sánh:
+Comparison:
 
-| Câu hỏi | Overloading | Overriding |
+| Question | Overloading | Overriding |
 | --- | --- | --- |
-| “Trong các phương thức cùng tên, chữ ký nào được gọi?” | Phân giải chủ yếu tại biên dịch theo kiểu tĩnh và quy tắc áp dụng phương thức | Không phải câu hỏi cốt lõi của overriding |
-| “Cách thực thi của chữ ký instance đã chọn nằm ở lớp nào?” | Overload resolution không tự quyết định runtime implementation | Có thể quyết định khi chạy theo đối tượng thực tế |
-| `var` ảnh hưởng ở đâu? | Có thể làm đối số/receiver có kiểu tĩnh cụ thể hơn so với khai báo interface tường minh | Không thay đổi các quy tắc dynamic dispatch hiện có |
+| "Among same-named methods, which signature is called?" | Resolved primarily at compile time using static types and applicability rules | Not the core question of overriding |
+| "In which class does the implementation of the selected instance signature reside?" | Overload resolution does not determine runtime implementation | Determined at runtime based on the actual object |
+| Where does `var` have an effect? | Can give an argument/receiver a more concrete static type than an explicit interface declaration | Does not alter existing dynamic dispatch rules |
 
-Trong thiết kế API, tránh sử dụng overload cho các implementation cụ thể nếu người dùng kỳ vọng mọi `List` có cùng cách xử lý. Khi muốn đa hình theo implementation, interface với phương thức override là cơ chế rõ ràng hơn.
+In API design, avoid overloading on concrete implementations if callers expect every `List` to behave uniformly. When you want implementation-based polymorphism, an interface with overridden methods is the clearer mechanism.
 
-## 7. Kiểm tra kiểu suy luận của generics trước khi gọi overload
+## 7. Check Inferred Generic Types Before Calling Overloads
 
-`var` kết hợp với toán tử diamond `<>` có thể tạo kiểu khác ý định:
+`var` combined with the diamond operator `<>` can yield an unintended type:
 
 ~~~java
 var names = new ArrayList<>();  // ArrayList<Object>
 names.add("An");
 ~~~
 
-Giả sử có phương thức:
+Suppose there is a method:
 
 ~~~java
 static void consume(List<String> names) {
@@ -293,95 +293,95 @@ static void consume(List<String> names) {
 }
 ~~~
 
-Thì `consume(names)` **không biên dịch**: `ArrayList<Object>` không phải `List<String>`. Thêm một chuỗi sau khai báo không thay đổi đối số kiểu generic đã được suy luận. Điều này cũng có thể khiến một overload mong muốn không áp dụng được, hoặc khiến một overload tổng quát hơn được chọn, tùy bộ overload cụ thể.
+Then `consume(names)` **does not compile**: `ArrayList<Object>` is not a `List<String>`. Adding a string after the declaration does not alter the already inferred generic type argument. This can also prevent an intended overload from applying, or cause a more general overload to be chosen, depending on the overload set.
 
-Muốn giữ kiểu phần tử `String` và công khai hợp đồng chung, chọn:
+To preserve the `String` element type and expose the general contract, choose:
 
 ~~~java
 List<String> names = new ArrayList<>();
 consume(names);
 ~~~
 
-Nếu vẫn muốn `var` thì cung cấp đối số kiểu từ initializer:
+If you still want `var`, supply the type argument on the initializer:
 
 ~~~java
 var names = new ArrayList<String>();
 consume(names);
 ~~~
 
-**Đặc biệt lưu ý:** không thể nạp chồng hai phương thức chỉ khác đối số generic như `consume(List<String>)` và `consume(List<Integer>)`, vì cả hai có cùng *erasure* của tham số (`List`). Khi thiết kế overload, phương thức phải có chữ ký phân biệt hợp lệ; việc dùng `var` ở nơi gọi không loại bỏ ràng buộc này.
+**Special note:** you cannot overload two methods that differ only in generic type arguments, such as `consume(List<String>)` and `consume(List<Integer>)`, because both have the same parameter *erasure* (`List`). When designing overloads, methods must have validly distinct erased signatures; using `var` at call sites does not remove this restriction.
 
-## 8. `var` không cung cấp target type cho một lambda đứng riêng
+## 8. `var` Does Not Supply a Target Type for a Standalone Lambda
 
-Khai báo dưới đây **không biên dịch**:
+The following declaration **does not compile**:
 
 ~~~java
-// var operation = value -> value.trim(); // LỖI: lambda cần target functional interface
+// var operation = value -> value.trim(); // ERROR: lambda needs a target functional interface
 ~~~
 
-Với lambda, kiểu tĩnh của biểu thức cần được xác định qua **functional interface đích**. `var` ở khai báo biến cục bộ không tự cung cấp một target type để suy luận tham số lambda. Có thể viết:
+With a lambda, its static type must be determined via a **target functional interface**. `var` on a local variable declaration does not supply a target type to infer lambda parameter types. Instead, write:
 
 ~~~java
 java.util.function.Function<String, String> operation = value -> value.trim();
 ~~~
 
-Cần phân biệt tình huống này với `var result = someMethod(...)`: trong lời gọi method, bộ overload và quy tắc của biểu thức đối số đã xác định kiểu trả về của initializer theo ngữ cảnh áp dụng; `var` tiếp nhận kiểu kết quả đó. Không nên suy luận rằng thay một khai báo tường minh bằng `var` **luôn luôn** giữ nguyên target typing cho mọi loại biểu thức khởi tạo, nhất là các biểu thức *poly* như lambda và method reference.
+Distinguish this case from `var result = someMethod(...)`: in a method call, overload resolution and argument expression rules already determine the initializer's return type in context; `var` receives that result type. Never assume replacing an explicit declaration with `var` **always** preserves target typing for every kind of initializer, especially *poly* expressions like lambdas and method references.
 
-Một nguyên tắc an toàn khi refactor:
+A safe rule when refactoring:
 
-1. Nếu initializer là một đối tượng cụ thể, xác định chính xác kiểu suy luận của `var`.
-2. Nếu initializer phụ thuộc ngữ cảnh kiểu đích, kiểm tra cú pháp có còn hợp lệ và compiler còn chọn cùng overload hay không.
-3. Không đổi `List<String> names = new ArrayList<>();` thành `var names = new ArrayList<>();` rồi giả định generic vẫn là `String`.
+1. If the initializer creates a concrete object, determine the exact inferred type of `var`.
+2. If the initializer depends on target-type context, check whether the syntax remains valid and whether the compiler still picks the same overload.
+3. Never change `List<String> names = new ArrayList<>();` to `var names = new ArrayList<>();` and assume the generic type stays `String`.
 
-## 9. Bảng kiểm tra khi thay implementation
+## 9. Checklist When Swapping Implementations
 
-Giả sử yêu cầu là “đổi từ `ArrayList` sang `LinkedList` mà không thay đổi hợp đồng sử dụng”. Kiểm tra các điểm sau:
+Suppose the requirement is "switch from `ArrayList` to `LinkedList` without changing the usage contract." Check these points:
 
-| Cần kiểm tra | Rủi ro khi dùng `var` | Cách xử lý |
+| Item to Check | Risk with `var` | How to Handle |
 | --- | --- | --- |
-| Kiểu biến sau initializer | Có thể là lớp triển khai cụ thể | Dùng kiểu interface tường minh như `List<String>` nếu đó là hợp đồng cần giữ |
-| Overload được chọn | Đổi `ArrayList` sang `LinkedList` có thể khiến một overload khác phù hợp hơn | Đảm bảo lời gọi đi qua kiểu interface chung; xem lại overload của API |
-| Các method riêng implementation | `ensureCapacity` chỉ có ở `ArrayList` | Hạn chế gọi API riêng nếu muốn thay thế implementation |
-| Generic type argument | `new ArrayList<>()` sau `var` có thể suy luận `Object` | Ghi rõ kiểu generic hoặc dùng type target tường minh |
-| Khả năng gán lại | `var x = new ArrayList<String>();` không gán được `LinkedList<String>` | Khai báo `List<String> x` từ đầu |
-| Runtime behavior | Đổi implementation có thể đổi đặc tính bộ nhớ, thao tác, hỗ trợ thay đổi hoặc hiệu năng | Kiểm tra yêu cầu nghiệp vụ và hiệu năng thực tế của từng implementation |
-| Kiểm thử | Chỉ nhìn code compile không chứng minh overload chọn đúng và hành vi giữ nguyên | Dùng thử nghiệm/kiểm thử trên trường hợp có các overload gần nhau |
+| Variable type from initializer | May be a concrete implementation class | Use an explicit interface type like `List<String>` if that is the contract to keep |
+| Selected overload | Switching `ArrayList` to `LinkedList` may make another overload match | Ensure calls pass through a common interface type; review API overloads |
+| Implementation-specific methods | `ensureCapacity` exists only on `ArrayList` | Avoid implementation-specific APIs when implementation swapping is desired |
+| Generic type arguments | `new ArrayList<>()` after `var` may infer `Object` | State the generic type explicitly or use an explicit target type |
+| Reassignability | `var x = new ArrayList<String>();` cannot be assigned `LinkedList<String>` | Declare `List<String> x` from the start |
+| Runtime behavior | Swapping implementations can change memory traits, operations, mutability support, or performance | Verify business requirements and actual performance of each implementation |
+| Testing | Compiling alone does not prove the right overload was chosen and behavior stayed intact | Write tests covering closely matched overloads |
 
-### Quy trình review thực tế
+### Practical Review Workflow
 
-- Tìm các biến `var` được khởi tạo bởi `new SomeImplementation<...>()` và các phương thức nhận các biến này làm đối số.
-- Trong IDE, xem **kiểu suy luận** của biến và **chữ ký overload thực sự được chọn**. Khi cần, dùng các phép gán tường minh hoặc tạo chương trình nhỏ để kiểm tra với `javac`.
-- Kiểm tra API được gọi có overload khác biệt theo implementation (`List` so với `ArrayList`/`LinkedList`) không.
-- Nếu implementation là chi tiết nội bộ và hợp đồng là interface, thay khai báo bằng kiểu interface rõ ràng; kiểm tra lại compilation, test hành vi và các thao tác runtime quan trọng.
-- Không thay đổi kiểu khai báo máy móc chỉ để bỏ `var`: nếu initializer đã trả về interface thích hợp và kiểu suy luận rõ ràng, `var` vẫn là lựa chọn tốt.
+- Locate `var` variables initialized with `new SomeImplementation<...>()` and methods receiving those variables as arguments.
+- In the IDE, inspect **the inferred type** of the variable and **the overload signature actually selected**. When needed, use explicit typed assignments or a small test program to verify with `javac`.
+- Check whether called APIs have distinct overloads by implementation (`List` vs. `ArrayList`/`LinkedList`).
+- If the implementation is an internal detail and the contract is an interface, replace the declaration with a clear interface type; re-check compilation, behavioral tests, and key runtime operations.
+- Do not change declarations mechanically just to eliminate `var`: if the initializer already returns an appropriate interface and the inferred type is clear, `var` remains a good choice.
 
-## 10. Các lỗi hay gặp và cách nhận diện
+## 10. Common Errors and How to Spot Them
 
-**Lỗi 1 — Cho rằng `var` giống `Object` hoặc một kiểu cha tùy ý.** Thực tế Java chọn kiểu suy luận cụ thể theo initializer. `var list = new ArrayList<String>();` tương đương về kiểu biến với `ArrayList<String> list = new ArrayList<>();`.
+**Error 1 — Assuming `var` acts like `Object` or an arbitrary supertype.** In fact, Java selects a concrete inferred type from the initializer. `var list = new ArrayList<String>();` is equivalent in variable type to `ArrayList<String> list = new ArrayList<>();`.
 
-**Lỗi 2 — Tưởng overload được chọn theo runtime implementation.** Với `List<String> list = new ArrayList<>();`, overload nhận `ArrayList<String>` không tự được ưu tiên. Overload được phân giải dựa vào kiểu tĩnh `List<String>`.
+**Error 2 — Thinking overload resolution uses the runtime implementation.** With `List<String> list = new ArrayList<>();`, an overload accepting `ArrayList<String>` is not automatically preferred. Overloads are resolved from the static type `List<String>`.
 
-**Lỗi 3 — Tưởng thay implementation chỉ ảnh hưởng hiệu năng.** Với biến `var`, thay initializer có thể đổi kiểu tĩnh, overload áp dụng và khả năng truy cập method. Những thay đổi này có thể ảnh hưởng compilation hoặc kết quả khi chạy.
+**Error 3 — Assuming swapping implementations only affects performance.** With a `var` variable, changing the initializer can alter static type, overload selection, and method accessibility. Those changes can affect compilation or runtime outcomes.
 
-**Lỗi 4 — Nhầm overload với override.** Cùng tên `inspect(List)` và `inspect(ArrayList)` là hai overload; cùng `Formatter.format(String)` với hai implementation là override/dynamic dispatch.
+**Error 4 — Confusing overloading with overriding.** Same-named `inspect(List)` and `inspect(ArrayList)` are two overloads; the same `Formatter.format(String)` across two implementations is overriding/dynamic dispatch.
 
-**Lỗi 5 — Dùng `var` với diamond rỗng mà bỏ mất generic.** `var x = new ArrayList<>();` có thể suy luận `ArrayList<Object>`, khiến lời gọi cần `List<String>` không hợp lệ.
+**Error 5 — Using `var` with an empty diamond and losing generics.** `var x = new ArrayList<>();` can infer `ArrayList<Object>`, making calls requiring `List<String>` invalid.
 
-**Lỗi 6 — Nghĩ `var` chỉ đổi cú pháp, nên refactor không cần kiểm tra.** `var` không thay đổi ngữ nghĩa nếu nó giữ đúng cùng **kiểu tĩnh**, nhưng thay thế một khai báo interface tường minh bằng `var` thường **không giữ cùng kiểu** khi vế phải là lớp triển khai cụ thể.
+**Error 6 — Thinking `var` is purely syntactic, so refactors need no checks.** `var` does not change semantics when it preserves the exact same **static type**, yet replacing an explicit interface declaration with `var` often **fails to preserve the same type** when the right-hand side is a concrete implementation class.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Với `var items = new ArrayList<String>();` và hai overload `handle(List<String>)`, `handle(ArrayList<String>)`, overload nào được chọn khi gọi `handle(items)`?
-2. Nếu đổi sang `List<String> items = new ArrayList<>();` thì overload nào được chọn?
-3. Khi `List<String> items` được gán lại từ `ArrayList` sang `LinkedList`, overload được chọn có thay đổi theo runtime class không?
-4. Vì sao `var items = new ArrayList<String>(); items = new LinkedList<String>();` không biên dịch?
-5. Trong ví dụ `VarDispatchDemo`, tại sao `formatter.format("java")` cho hai kết quả khác nhau dù biến đều khai báo là `Formatter`?
-6. Vì sao `var names = new ArrayList<>();` không phù hợp với một method yêu cầu `List<String>`?
-7. Khi nào nên ưu tiên kiểu interface tường minh thay cho `var`?
+1. Given `var items = new ArrayList<String>();` and two overloads `handle(List<String>)`, `handle(ArrayList<String>)`, which overload is chosen by `handle(items)`?
+2. If you change it to `List<String> items = new ArrayList<>();`, which overload is chosen?
+3. When `List<String> items` is reassigned from `ArrayList` to `LinkedList`, does the selected overload change with the runtime class?
+4. Why does `var items = new ArrayList<String>(); items = new LinkedList<String>();` fail to compile?
+5. In `VarDispatchDemo`, why does `formatter.format("java")` produce two different outputs even though the variable is declared as `Formatter`?
+6. Why is `var names = new ArrayList<>();` unsuitable for a method requiring `List<String>`?
+7. When should an explicit interface type be preferred over `var`?
 
-**Đáp án:** (1) `handle(ArrayList<String>)`; (2) `handle(List<String>)`; (3) không, overload dựa vào kiểu tĩnh `List<String>`; (4) `var` suy luận `ArrayList<String>`, không gán được `LinkedList<String>`; (5) dynamic dispatch chọn implementation override của đối tượng thực; (6) suy luận thành `ArrayList<Object>` vì thiếu thông tin generic; (7) khi cần ổn định hợp đồng, hỗ trợ thay thế implementation hoặc tránh làm lộ các method/overload gắn với lớp cụ thể.
+**Answers:** (1) `handle(ArrayList<String>)`; (2) `handle(List<String>)`; (3) no, overload selection uses static type `List<String>`; (4) `var` infers `ArrayList<String>`, to which `LinkedList<String>` cannot be assigned; (5) dynamic dispatch selects the overridden implementation of the actual runtime object; (6) it infers `ArrayList<Object>` due to missing generic info; (7) when you need a stable contract, support for swapping implementations, or to avoid exposing methods/overloads tied to a concrete class.
 
-## 12. Tài liệu đối chiếu hiện hành
+## 12. Current Reference Materials
 
 - **JEP 286 — Local-Variable Type Inference (Java 10):** https://openjdk.org/jeps/286
 - **Java Language Specification `14.4 — Local Variable Declarations:** https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4
@@ -389,4 +389,4 @@ Giả sử yêu cầu là “đổi từ `ArrayList` sang `LinkedList` mà khôn
 - **Java Language Specification `8.4.9 — Overloading:** https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.9
 - **Java Language Specification `8.4.8.1 — Overriding:** https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.1
 
-Các khái niệm này là các quy tắc ngôn ngữ hiện còn được dùng trong Java; khi áp dụng vào dự án cụ thể, luôn kiểm tra mức source Java và các overload thực sự có trong API của dự án.
+These concepts are active language rules currently used in Java; when applying them to a specific project, always check the Java source level and the actual overloads present in the project's APIs.

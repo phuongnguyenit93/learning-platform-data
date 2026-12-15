@@ -1,14 +1,14 @@
-# Static method và phạm vi gắn với interface trong Java
+# Static Methods and Interface-Scoped Ownership in Java
 
-## 1. Mục tiêu và ý tưởng cốt lõi
+## 1. Objectives and Core Idea
 
-Kể từ Java 8, một interface có thể khai báo phương thức **`static` có thân triển khai**, bên cạnh phương thức abstract và `default`. Static method thuộc về **chính interface khai báo nó**, không thuộc về từng đối tượng của lớp triển khai. Đây là cách tổ chức các tiện ích, factory method và hành vi hỗ trợ có liên quan trực tiếp đến hợp đồng của interface mà không phải tạo thêm lớp tiện ích riêng.
+Since Java 8, an interface can declare **`static` methods with an implementation body**, alongside abstract and `default` methods. A static method belongs to **the interface that declares it**, not to individual objects of implementing classes. This provides a way to organize utilities, factory methods, and helper behaviors directly tied to the interface's contract without creating a separate utility class.
 
-Ví dụ ngắn:
+Short example:
 
 ~~~java
 interface TextRule {
-    boolean test(String text); // Phương thức chức năng (SAM)
+    boolean test(String text); // Functional method (SAM)
 
     static boolean hasText(String text) {
         return text != null && !text.isBlank();
@@ -16,26 +16,26 @@ interface TextRule {
 }
 ~~~
 
-Trong một phương thức khác, cách gọi đúng là:
+In another method, the right way to invoke it is:
 
 ~~~java
 boolean valid = TextRule.hasText("Java");
 ~~~
 
-`TextRule.hasText` thuộc interface `TextRule`; một đối tượng đang triển khai `TextRule` **không tự nhận được** static method này như instance method. Đặc biệt, Java **không kế thừa các static method của interface** xuống subinterface hay lớp `implements` interface đó.
+`TextRule.hasText` belongs to the `TextRule` interface; an object implementing `TextRule` **does not automatically receive** this static method as an instance method. In particular, Java **does not inherit interface static methods** down to subinterfaces or classes that `implements` that interface.
 
-Ví dụ trên dùng `String.isBlank()` có từ Java 11, phù hợp với Java 17+. Chính cú pháp static method trong interface đã tồn tại từ Java 8 và vẫn được hỗ trợ hiện nay.
+The example above uses `String.isBlank()` from Java 11, fitting Java 17+. The interface static method syntax itself has existed since Java 8 and remains supported today.
 
-Bốn điểm cần nhớ:
+Four points to remember:
 
-1. **Khai báo:** `static ReturnType methodName(...)` kèm thân trong interface.
-2. **Phạm vi gọi:** thường dùng `TenInterface.methodName(...)`.
-3. **Không kế thừa:** `extends` và `implements` không làm static interface method trở thành method được kế thừa của kiểu con.
-4. **Không override:** static interface method không tham gia dynamic dispatch của instance method; một method cùng tên ở kiểu khác là khai báo riêng.
+1. **Declaration:** `static ReturnType methodName(...)` with a body inside an interface.
+2. **Call scope:** normally invoked as `InterfaceName.methodName(...)`.
+3. **Not inherited:** `extends` and `implements` do not make an interface static method an inherited method of subtypes.
+4. **Not overridden:** interface static methods do not participate in dynamic dispatch of instance methods; a same-named method in another type is a separate declaration.
 
-## 2. Cú pháp và phạm vi truy cập
+## 2. Syntax and Access Scope
 
-Trong một interface, khai báo:
+Inside an interface, declare:
 
 ~~~java
 interface TemperatureRules {
@@ -49,7 +49,7 @@ interface TemperatureRules {
 }
 ~~~
 
-Các phương thức trên là **public static** dù không viết từ khóa `public`. Java cho phép viết tường minh:
+The methods above are **public static** even without writing the `public` keyword. Java allows writing it explicitly:
 
 ~~~java
 interface TemperatureRules {
@@ -59,33 +59,33 @@ interface TemperatureRules {
 }
 ~~~
 
-Hai cách có cùng mức truy cập. Các đoạn ví dụ trong phần này là **mảnh mã minh họa**, không phải hai khai báo được phép đặt đồng thời với cùng tên `TemperatureRules` trong một tệp; chọn một biến thể khi thử.
+Both forms have the same access level. The examples in this section are **illustrative code snippets**, not two declarations allowed side by side with the same name `TemperatureRules` in one file; pick one variant when testing.
 
-### Phạm vi truy cập được hỗ trợ
+### Supported Access Modifiers
 
-| Khai báo | Hợp lệ? | Giải thích |
+| Declaration | Valid? | Explanation |
 | --- | --- | --- |
-| `static int code() { ... }` | Có | Trong interface, mặc định là `public static` |
-| `public static int code() { ... }` | Có | Viết tường minh modifier public |
-| `private static int code() { ... }` | Có, Java 9+ | Helper nội bộ của interface |
-| `protected static int code() { ... }` | Không | Interface method không dùng `protected` |
-| `abstract static int code();` | Không | `static` phải có thân, không đồng thời là `abstract` |
-| `static int code();` | Không | Thiếu thân cho static method |
-| `final static int code() { ... }` | Không | Không dùng `final` như một modifier hợp lệ của interface method |
+| `static int code() { ... }` | Yes | In an interface, defaults to `public static` |
+| `public static int code() { ... }` | Yes | Explicitly specifies the public modifier |
+| `private static int code() { ... }` | Yes, Java 9+ | Internal helper of the interface |
+| `protected static int code() { ... }` | No | Interface methods cannot use `protected` |
+| `abstract static int code();` | No | `static` must have a body and cannot simultaneously be `abstract` |
+| `static int code();` | No | Missing body for static method |
+| `final static int code() { ... }` | No | `final` is not a valid modifier for an interface method |
 
-**Lưu ý phiên bản:** `private static` method trong interface là tính năng từ Java 9, tiếp tục dùng tốt trong Java 17+. Nếu dự án có yêu cầu biên dịch nguyên văn trên Java 8, chỉ có public static method ở phạm vi bài này; không dùng private static helper ngay trong interface.
+**Version note:** `private static` methods in interfaces are a Java 9+ feature and work cleanly in Java 17+. If a project requires compiling strictly on Java 8, only public static methods are available in scope; do not use private static helpers directly inside the interface.
 
-### Interface là chủ sở hữu của static method
+### The Interface Owns the Static Method
 
-Với một public static method:
+With a public static method:
 
 ~~~java
 boolean cold = TemperatureRules.isFreezing(-3); // true
 ~~~
 
-Không cần tạo `new TemperatureRules()` (interface cũng không thể được khởi tạo trực tiếp), và không cần bất kỳ lớp nào `implements TemperatureRules` để gọi phương thức. Public static method có thể được các lớp khác gọi thông qua tên interface, miễn mã được phép truy cập kiểu/interface đó.
+There is no need to create `new TemperatureRules()` (nor can an interface be instantiated directly), and no class needs to `implements TemperatureRules` to invoke the method. A public static method can be called by other classes through the interface name, provided the code is permitted to access that type/interface.
 
-Khi viết code bên trong **chính interface khai báo method**, có thể gọi nó bằng tên đơn giản hoặc bằng tên interface nếu không gây nhầm lẫn:
+When writing code inside **the interface that declares the method**, you can call it by its simple name or via the interface name if unambiguous:
 
 ~~~java
 interface TemperatureRules {
@@ -99,17 +99,17 @@ interface TemperatureRules {
 }
 ~~~
 
-Tại đây `isFreezing(value)` là lời gọi static method ở cùng interface. Từ bên ngoài, dùng `TemperatureRules.describe(...)`.
+Here `isFreezing(value)` calls the static method in the same interface. From outside, use `TemperatureRules.describe(...)`.
 
-## 3. Vì sao static method không phải instance method?
+## 3. Why Is a Static Method Not an Instance Method?
 
-Static method không gắn với một đối tượng cụ thể. Nó không có receiver instance kiểu `this`, không tham gia override theo đối tượng và không trực tiếp truy cập trạng thái instance như một default method có thể làm.
+A static method is not attached to a specific object. It has no `this` receiver instance, does not participate in object-based overriding, and cannot directly access instance state the way a default method can.
 
-Trong class, static method cũng không có `this`. Với interface, khác biệt còn rõ hơn vì interface **không khai báo field instance**; các field được khai báo trong interface mặc nhiên là `public static final`.
+In classes, static methods also lack `this`. In interfaces, the distinction is even clearer because an interface **cannot declare instance fields**; fields declared in an interface are implicitly `public static final`.
 
 ~~~java
 interface Thresholds {
-    int MIN = 0; // Ngầm định public static final
+    int MIN = 0; // Implicitly public static final
 
     static boolean valid(int value) {
         return value >= MIN;
@@ -117,21 +117,21 @@ interface Thresholds {
 }
 ~~~
 
-Việc đọc `MIN` hợp lệ do nó là static field. Nhưng static method không có một object đại diện cho “interface instance hiện tại” để gọi `this.someMethod()`.
+Reading `MIN` is valid because it is a static field. However, a static method has no object representing the "current interface instance" on which to call `this.someMethod()`.
 
-Ví dụ **cố ý không biên dịch**:
+Example that **intentionally fails to compile**:
 
 ~~~java
 interface InvalidRule {
     boolean accepts(String value);
 
     static boolean invalid(String value) {
-        return this.accepts(value); // Lỗi: không có this trong static context
+        return this.accepts(value); // Error: no 'this' in static context
     }
 }
 ~~~
 
-Để dùng instance behavior, hãy truyền một đối tượng theo tham số:
+To use instance behavior, pass an object as a parameter:
 
 ~~~java
 interface TextRule {
@@ -144,13 +144,13 @@ interface TextRule {
 }
 ~~~
 
-`evaluate` vẫn là static method: nó không ngầm có `this`, mà nhận `rule` tường minh. Đoạn này là mảnh mã minh họa; các ví dụ đầy đủ ở phần sau sẽ chỉ rõ tệp và cách chạy.
+`evaluate` remains a static method: it does not implicitly have `this`, but receives `rule` explicitly. This snippet is illustrative; complete examples in later sections specify exact files and run commands.
 
-## 4. Static method trong interface không được kế thừa
+## 4. Interface Static Methods Are Not Inherited
 
-Đây là khác biệt quan trọng nhất cần hiểu về “phạm vi gắn với interface”.
+This is the single most important difference to understand about "interface-scoped ownership."
 
-Giả sử:
+Suppose:
 
 ~~~java
 interface ParentTools {
@@ -166,25 +166,25 @@ class Worker implements ChildTools {
 }
 ~~~
 
-Lời gọi hợp lệ:
+Valid call:
 
 ~~~java
 System.out.println(ParentTools.help()); // parent
 ~~~
 
-Các lời gọi **cố ý không biên dịch**:
+Calls that **intentionally fail to compile**:
 
 ~~~java
-ChildTools.help();      // Lỗi: static method không kế thừa qua extends
-Worker.help();          // Lỗi: static method không kế thừa qua implements
-new Worker().help();    // Lỗi: không có instance method help được kế thừa
+ChildTools.help();      // Error: static method is not inherited via extends
+Worker.help();          // Error: static method is not inherited via implements
+new Worker().help();    // Error: no inherited instance method help
 ~~~
 
-Mặc dù `ChildTools` kế thừa các nghĩa vụ instance phù hợp của `ParentTools`, nó **không** kế thừa static method `help`. `Worker` cũng không được tự động sở hữu `help`.
+Although `ChildTools` inherits qualifying instance obligations of `ParentTools`, it **does not** inherit the static method `help`. `Worker` likewise does not automatically acquire `help`.
 
-### “Không kế thừa” khác với “không thể khai báo trùng tên”
+### "Not Inherited" Differs from "Cannot Redeclare the Same Name"
 
-Subinterface hoặc lớp triển khai có thể khai báo một static method riêng có cùng tên và chữ ký tương thích; việc này không biến method đó thành bản override của `ParentTools.help`. Mỗi method vẫn được chọn theo **tên kiểu dùng tại lời gọi**.
+A subinterface or implementing class can declare its own static method with the same name and compatible signature; doing so does not turn that method into an override of `ParentTools.help`. Each method is still chosen by **the type name used at the call site**.
 
 ~~~java
 interface ParentTools {
@@ -206,13 +206,13 @@ class Worker implements ChildTools {
 }
 ~~~
 
-Các định nghĩa trên là mảnh mã minh họa cho một ví dụ cùng tồn tại. Nếu gọi `ParentTools.label()`, `ChildTools.label()`, `Worker.label()`, ta lần lượt nhận `parent`, `child`, `worker`.
+The definitions above are illustrative snippets for a coexisting example. Calling `ParentTools.label()`, `ChildTools.label()`, and `Worker.label()` yields `parent`, `child`, and `worker` respectively.
 
-Không gọi đó là **override** hoặc **dynamic dispatch**. Method được chọn tĩnh bằng kiểu xuất hiện trước dấu chấm. `@Override` không áp dụng cho static interface method.
+Do not call this **overriding** or **dynamic dispatch**. The method is statically selected by the type appearing before the dot. `@Override` does not apply to interface static methods.
 
-## 5. Ví dụ Java hoàn chỉnh 1: chứng minh phạm vi gắn với interface
+## 5. Complete Java Example 1: Proving Interface-Scoped Ownership
 
-Tạo tệp **InterfaceStaticScopeDemo.java**:
+Create the file **InterfaceStaticScopeDemo.java**:
 
 ~~~java
 public class InterfaceStaticScopeDemo {
@@ -251,14 +251,14 @@ public class InterfaceStaticScopeDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+ (toàn bộ cấu trúc của chương trình này tương thích Java 8):
+Compile and run with JDK 17+ (all constructs in this program are Java 8–compatible):
 
 ~~~bash
 javac InterfaceStaticScopeDemo.java
 java InterfaceStaticScopeDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 parent
@@ -268,17 +268,17 @@ only-parent
 true
 ~~~
 
-Vì sao kết quả như vậy?
+Why does it produce this output?
 
-1. `ParentTools.label()` gọi phương thức được khai báo tại `ParentTools`; không xét đối tượng `Worker`.
-2. `ChildTools.label()` gọi phương thức riêng tại `ChildTools`, không phải một override của `ParentTools.label()`.
-3. `Worker.label()` gọi phương thức riêng được khai báo trong lớp `Worker`.
-4. `ParentTools.parentOnly()` hoạt động. Nếu thay bằng `ChildTools.parentOnly()` hoặc `Worker.parentOnly()`, lỗi biên dịch xuất hiện vì method đó không được kế thừa.
-5. `worker instanceof ChildTools` là `true` do `Worker` triển khai interface. **Quan hệ kiểu instance này không khiến static method của interface trở thành instance method.**
+1. `ParentTools.label()` calls the method declared on `ParentTools`; the `Worker` object is not involved.
+2. `ChildTools.label()` calls `ChildTools`'s own method, not an override of `ParentTools.label()`.
+3. `Worker.label()` calls the separate method declared in class `Worker`.
+4. `ParentTools.parentOnly()` works. Replacing it with `ChildTools.parentOnly()` or `Worker.parentOnly()` causes a compile error because that method is not inherited.
+5. `worker instanceof ChildTools` is `true` because `Worker` implements the interface. **This instance type relationship does not turn interface static methods into instance methods.**
 
-### Đặt cạnh default method để thấy khác biệt
+### Placing Beside Default Methods to See the Difference
 
-Default method thuộc hợp đồng instance và có thể được thừa hưởng, override theo quy tắc Java:
+Default methods belong to the instance contract and can be inherited and overridden under Java rules:
 
 ~~~java
 interface HasName {
@@ -295,7 +295,7 @@ class NamedItem implements HasName {
 }
 ~~~
 
-Mảnh mã minh họa:
+Illustrative snippet:
 
 ~~~java
 NamedItem item = new NamedItem();
@@ -304,11 +304,11 @@ System.out.println(item.name());    // default
 System.out.println(HasName.category()); // tools
 ~~~
 
-`item.name()` hoạt động vì `name` là instance default method. `item.category()` và `NamedItem.category()` **không hợp lệ** nếu lớp không tự khai báo phương thức riêng cùng tên. Dùng `HasName.category()`.
+`item.name()` works because `name` is an instance default method. `item.category()` and `NamedItem.category()` are **invalid** unless the class declares its own same-named method. Use `HasName.category()`.
 
-## 6. Static method không ảnh hưởng số lượng SAM
+## 6. Static Methods Do Not Affect the SAM Count
 
-Một **functional interface** phải có một hợp đồng phương thức abstract phù hợp. Thêm các phương thức static có thân **không tạo abstract method mới**, nên interface vẫn có thể nhận lambda hoặc method reference.
+A **functional interface** must have a single matching abstract method contract. Adding static methods with bodies **creates no new abstract methods**, so the interface can still accept lambdas or method references.
 
 ~~~java
 @FunctionalInterface
@@ -321,9 +321,9 @@ interface NameRule {
 }
 ~~~
 
-`NameRule.longerThan(3)` trả về một đối tượng `NameRule` (được cài đặt bởi lambda); static factory method **không phải** phương thức chức năng thứ hai.
+`NameRule.longerThan(3)` returns a `NameRule` object (implemented by a lambda); the static factory method is **not** a second functional method.
 
-Mảnh mã minh họa:
+Illustrative snippet:
 
 ~~~java
 NameRule rule = NameRule.longerThan(3);
@@ -332,11 +332,11 @@ System.out.println(rule.accepts("Java")); // true
 System.out.println(rule.accepts("Go"));   // false
 ~~~
 
-Đây là một hướng thiết kế API rất hữu ích: interface **cung cấp hợp đồng instance** và **các factory/helper static liên quan đến chính hợp đồng đó**. Không phải vì static method tạo một lớp đối tượng mới có thể override; nó chỉ đóng vai trò tạo hoặc hỗ trợ hành vi.
+This is a very useful API design direction: the interface **provides the instance contract** and **static factories/helpers related to that very contract**. It is not because static methods create a new overridable object type; they simply serve to construct or assist behavior.
 
-### Phương thức static có thể trả về chính interface
+### Static Methods Can Return the Interface Itself
 
-Ví dụ:
+Example:
 
 ~~~java
 @FunctionalInterface
@@ -349,11 +349,11 @@ interface IntegerRule {
 }
 ~~~
 
-Caller có thể viết `IntegerRule.atLeast(10)` để nhận predicate tùy biến. Không phải tạo class riêng cho mỗi ngưỡng. Nếu API cần hệ sinh thái `IntPredicate` chuẩn, có thể chọn trực tiếp `java.util.function.IntPredicate`; tạo interface riêng chỉ khi thật sự có ý nghĩa về tên, hợp đồng hay tính năng.
+Callers can write `IntegerRule.atLeast(10)` to obtain a custom predicate without creating a separate class for every threshold. If an API fits the standard `IntPredicate` ecosystem, you can use `java.util.function.IntPredicate` directly; create a dedicated interface only when the name, contract, or features genuinely add meaning.
 
-## 7. Ví dụ Java hoàn chỉnh 2: static factory, SAM và default method
+## 7. Complete Java Example 2: Static Factory, SAM, and Default Method
 
-Tạo tệp **InterfaceStaticFactoryDemo.java**:
+Create the file **InterfaceStaticFactoryDemo.java**:
 
 ~~~java
 import java.util.Objects;
@@ -362,7 +362,7 @@ public class InterfaceStaticFactoryDemo {
 
     @FunctionalInterface
     interface TextRule {
-        boolean accepts(String value); // SAM duy nhất
+        boolean accepts(String value); // Sole SAM
 
         static boolean hasText(String value) {
             return value != null && !value.isBlank();
@@ -402,14 +402,14 @@ public class InterfaceStaticFactoryDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+; vì dùng `String.isBlank` (Java 11+), không biên dịch nguyên văn bằng Java 8:
+Compile and run with JDK 17+; because it uses `String.isBlank` (Java 11+), it will not compile verbatim on Java 8:
 
 ~~~bash
 javac InterfaceStaticFactoryDemo.java
 java InterfaceStaticFactoryDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 false
@@ -421,21 +421,21 @@ false
 true
 ~~~
 
-Giải thích chi tiết:
+Detailed explanation:
 
-1. `TextRule.hasText` là static method của interface: `null` và chuỗi toàn khoảng trắng không có nội dung theo `String.isBlank()`.
-2. `TextRule.minLength(4)` là factory static trả một `TextRule`. Giá trị `minimum` được lambda capture; không thay đổi sau khi tạo nên thỏa `effectively final`.
-3. `startsWithJ` là lambda tương thích với SAM `boolean accepts(String)`.
-4. `minFour.and(startsWithJ)` gọi **default instance method** `and` trên đối tượng `minFour`, tạo quy tắc hợp cả hai điều kiện.
-5. `combined.accepts("Java")` và `combined.accepts("John")` đều đúng vì dài ít nhất 4 và bắt đầu bằng chữ `J`.
-6. `combined.accepts("Jo")` sai vì chỉ có 2 ký tự; `combined.accepts(null)` sai do kiểm tra `hasText` trả false trước, có short-circuit.
-7. `minLength(0).accepts("x")` đúng vì `"x"` không blank và có độ dài ít nhất 0. Chính sách này không chấp nhận chuỗi rỗng khi minimum=0; đây là quyết định nghiệp vụ của factory, không phải hành vi mặc định của Java.
+1. `TextRule.hasText` is an interface static method: `null` and whitespace-only strings have no text according to `String.isBlank()`.
+2. `TextRule.minLength(4)` is a static factory returning a `TextRule`. The value `minimum` is captured by the lambda; it does not change after creation and is thus `effectively final`.
+3. `startsWithJ` is a lambda compatible with the SAM `boolean accepts(String)`.
+4. `minFour.and(startsWithJ)` invokes the **default instance method** `and` on `minFour`, building a rule combining both conditions.
+5. `combined.accepts("Java")` and `combined.accepts("John")` are both true because length is at least 4 and they start with `J`.
+6. `combined.accepts("Jo")` is false because it is only 2 characters; `combined.accepts(null)` is false because `hasText` returns false first via short-circuiting.
+7. `minLength(0).accepts("x")` is true because `"x"` is non-blank and has length at least 0. This policy rejects empty strings when minimum=0; that is a business decision of the factory, not Java's default behavior.
 
-**Thiết kế liên quan:** `minimum < 0` được kiểm tra ngay khi gọi static factory. Điều này giúp API từ chối tham số không hợp lệ tại thời điểm cấu hình rule thay vì đợi đến lần gọi `accepts` sau này.
+**Related design:** `minimum < 0` is validated eagerly when calling the static factory. This allows the API to reject invalid arguments when configuring the rule instead of waiting until a later `accepts` call.
 
-## 8. Private static helper trong interface từ Java 9
+## 8. Private Static Helpers in Interfaces Since Java 9
 
-Java 9 cho phép interface chứa **private method**, gồm cả `private static`. Đây là cách chia sẻ logic nội bộ giữa các static method mà không đưa helper ra public API.
+Java 9 allows interfaces to contain **private methods**, including `private static`. This lets you share internal logic among static methods without exposing helpers in the public API.
 
 ~~~java
 interface SlugRules {
@@ -461,23 +461,23 @@ interface SlugRules {
 }
 ~~~
 
-Ở đây `acceptable` là public static method; `hasAllowedCharacters` là private static helper. Caller bên ngoài chỉ dùng `SlugRules.acceptable(text)`, **không** gọi được `SlugRules.hasAllowedCharacters(text)`.
+Here `acceptable` is a public static method; `hasAllowedCharacters` is a private static helper. External callers only use `SlugRules.acceptable(text)` and **cannot** call `SlugRules.hasAllowedCharacters(text)`.
 
-### Vì sao không chỉ tạo thêm public static method?
+### Why Not Just Create Another Public Static Method?
 
-Khi helper chỉ tồn tại để phục vụ triển khai, biến nó thành `public` sẽ mở rộng API không cần thiết. Một khi nhiều thành phần bên ngoài sử dụng public method, việc đổi tên/chữ ký có thể trở thành thay đổi gây vỡ tương thích. `private static` giữ phần triển khai ở đúng phạm vi, hỗ trợ refactor.
+When a helper exists solely to support internal implementation, making it `public` expands the API unnecessarily. Once external components rely on a public method, renaming or changing its signature becomes a breaking change. `private static` keeps implementation details properly scoped and supports refactoring.
 
-### Đối chiếu `private` và `private static`
+### Comparing `private` and `private static`
 
-- `private static`: không cần instance; dùng được bởi các method phù hợp trong cùng interface, đặc biệt để dùng chung cho nhiều static method.
-- `private` **instance method** (Java 9+) có receiver instance; hỗ trợ chia sẻ logic giữa các default method hoặc những method instance khác ở trong interface.
-- Cả hai không được kế thừa như public/default instance method để lớp triển khai override.
+- `private static`: requires no instance; usable by qualifying methods within the same interface, especially shared across multiple static methods.
+- `private` **instance method** (Java 9+) has an instance receiver; supports sharing logic among default methods or other instance methods inside the interface.
+- Neither is inherited like public/default instance methods for implementing classes to override.
 
-Trong JDK 17+, đây là cách tổ chức code hoàn toàn bình thường. Nếu dự án vẫn chạy Java 8 và không thể nâng phiên bản, cần chuyển helper riêng sang cách triển khai khác phù hợp mục tiêu tương thích, thay vì dùng cú pháp `private static` không được JDK 8 hiểu.
+In JDK 17+, this is completely standard code organization. If a project still runs Java 8 and cannot upgrade versions, move private helpers to another implementation approach fitting compatibility targets rather than using `private static` syntax unknown to JDK 8.
 
-## 9. Ví dụ Java hoàn chỉnh 3: giới hạn public/private của static interface method
+## 9. Complete Java Example 3: Public/Private Scope of Interface Static Methods
 
-Tạo tệp **InterfacePrivateStaticDemo.java**:
+Create the file **InterfacePrivateStaticDemo.java**:
 
 ~~~java
 public class InterfacePrivateStaticDemo {
@@ -514,14 +514,14 @@ public class InterfacePrivateStaticDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+ (`private static` trong interface cần Java 9+):
+Compile and run with JDK 17+ (`private static` in interfaces requires Java 9+):
 
 ~~~bash
 javac InterfacePrivateStaticDemo.java
 java InterfacePrivateStaticDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -531,20 +531,20 @@ false
 false
 ~~~
 
-- `java_17` chỉ chứa chữ cái thường ASCII, chữ số và gạch dưới nên hợp lệ.
-- `Java` có chữ `J` hoa; ví dụ này cố ý **không** cho phép chữ hoa.
-- `java-17` có dấu gạch ngang `-` bị loại.
-- Chuỗi rỗng và `null` bị loại trước khi vào helper.
-- Helper được gọi bên trong interface nhưng không phải public API.
+- `java_17` contains only lowercase ASCII letters, digits, and underscores, so it is valid.
+- `Java` has an uppercase `J`; this example intentionally **disallows** uppercase letters.
+- `java-17` has a hyphen `-` and is rejected.
+- Empty string and `null` are rejected before entering the helper.
+- The helper is called inside the interface and is not part of the public API.
 
-**Phân biệt yêu cầu nghiệp vụ:** đây là quy tắc slug minh họa, không phải một validator chung cho mọi URL, identifier hoặc Unicode. Khi áp dụng thực tế, cần xác định chính xác bộ ký tự và cách chuẩn hóa mong muốn.
+**Distinguishing business requirements:** this is an illustrative slug rule, not a general validator for all URLs, identifiers, or Unicode. In real applications, define the exact character set and normalization rules desired.
 
-## 10. Static method có generic riêng nhưng không dùng kiểu tham số instance của interface
+## 10. Static Methods Can Have Their Own Generics, Not the Interface's Instance Type Parameter
 
-Vì static method không gắn với một instance thuộc `Box<T>`, nó **không thể tham chiếu trực tiếp `T` là type parameter khai báo ở interface**:
+Because a static method is not bound to an instance of `Box<T>`, it **cannot directly reference `T` declared as a type parameter on the interface**:
 
 ~~~java
-// Cố ý KHÔNG biên dịch:
+// Intentionally FAILS to compile:
 interface Box<T> {
     static T echo(T value) {
         return value;
@@ -552,9 +552,9 @@ interface Box<T> {
 }
 ~~~
 
-`T` thuộc về khai báo generic của interface và chỉ có ý nghĩa theo một lần dùng kiểu `Box<T>`; static method không có instance/type argument `T` tương ứng.
+`T` belongs to the interface's generic declaration and only has meaning for a specific parameterized use `Box<T>`; a static method has no corresponding instance/type argument `T`.
 
-Giải pháp là khai báo **type parameter của chính static method**:
+The solution is to declare **the static method's own type parameter**:
 
 ~~~java
 interface Box<T> {
@@ -566,16 +566,16 @@ interface Box<T> {
 }
 ~~~
 
-Khi gọi:
+When called:
 
 ~~~java
 String s = Box.echo("Java");
 Integer n = Box.echo(42);
 ~~~
 
-Trình biên dịch suy luận `U` từ đối số và kiểu đích, nhưng static method vẫn gắn với **`Box`**, không gắn với một `Box<String>` hay `Box<Integer>` cụ thể. Đừng viết `Box<String>.echo("Java")` như thể static call được xác định bằng một đối tượng generic; hãy dùng `Box.echo(...)`.
+The compiler infers `U` from the argument and target type, while the static method remains bound to **`Box`**, not to a specific `Box<String>` or `Box<Integer>`. Do not write `Box<String>.echo("Java")` as if a static call were determined by a generic type instantiation; use `Box.echo(...)`.
 
-### Generics với static factory trả functional interface
+### Generics with Static Factories Returning Functional Interfaces
 
 ~~~java
 interface Mapper<I, O> {
@@ -587,18 +587,18 @@ interface Mapper<I, O> {
 }
 ~~~
 
-Mảnh mã minh họa:
+Illustrative snippet:
 
 ~~~java
 Mapper<String, String> same = Mapper.identity();
 System.out.println(same.apply("Java")); // Java
 ~~~
 
-`identity` là generic static factory, còn `Mapper.apply` là instance abstract method. Hai thứ không nhầm lẫn nhau. Các interface chuẩn `Function`, `Predicate` và `Comparator` cũng có các static factory/helper phù hợp mục tiêu sử dụng của chúng.
+`identity` is a generic static factory, while `Mapper.apply` is an instance abstract method. Do not confuse the two. Standard interfaces `Function`, `Predicate`, and `Comparator` also provide static factories/helpers suited to their use cases.
 
-## 11. Static method reference và method resolution
+## 11. Static Method References and Method Resolution
 
-Có thể truyền một static method của interface làm **method reference**:
+An interface static method can be passed as a **method reference**:
 
 ~~~java
 interface Validators {
@@ -608,7 +608,7 @@ interface Validators {
 }
 ~~~
 
-Mảnh mã trong phương thức:
+Snippet inside a method:
 
 ~~~java
 java.util.function.Predicate<String> valid =
@@ -618,13 +618,13 @@ System.out.println(valid.test("Java")); // true
 System.out.println(valid.test("  "));   // false
 ~~~
 
-`Validators::nonBlank` không cần receiver instance. `Predicate<String>` cung cấp target type có descriptor `(String) -> boolean`; Java so khớp nó với static method `boolean nonBlank(String)`.
+`Validators::nonBlank` requires no receiver instance. `Predicate<String>` provides the target type with descriptor `(String) -> boolean`; Java matches it with the static method `boolean nonBlank(String)`.
 
-Khác với `someObject::instanceMethod`, không có biểu thức đối tượng ở bên trái `::` cần được đánh giá và kiểm tra null lúc tạo. Phần thân method `nonBlank` chỉ chạy khi predicate được gọi.
+Unlike `someObject::instanceMethod`, there is no object expression on the left of `::` to evaluate and null-check at creation time. The `nonBlank` method body runs only when the predicate is invoked.
 
-### Quá tải phương thức
+### Method Overloading
 
-Một interface có thể overload static method nếu chữ ký hợp lệ:
+An interface can overload static methods if their signatures are valid:
 
 ~~~java
 interface Formatters {
@@ -638,7 +638,7 @@ interface Formatters {
 }
 ~~~
 
-Ở nơi dùng:
+At the call site:
 
 ~~~java
 java.util.function.IntFunction<String> number =
@@ -648,79 +648,79 @@ java.util.function.Function<String, String> text =
         Formatters::format;
 ~~~
 
-Hai target types giúp chọn overload thích hợp. Cần tránh các overload gây mơ hồ với lambda/method reference tại nơi gọi; thông báo biên dịch lúc này thường liên quan khả năng chọn kiểu, không phải “thiếu kế thừa”.
+The two target types select the matching overload. Avoid overloads that create ambiguity with lambdas or method references at call sites; compiler diagnostics here usually relate to type inference/selection, not "missing inheritance."
 
-## 12. Đối chiếu static interface method với các loại method khác
+## 12. Comparing Interface Static Methods with Other Method Kinds
 
-| Đặc tính | Abstract | Default | Public static | Private static |
+| Property | Abstract | Default | Public static | Private static |
 | --- | --- | --- | --- | --- |
-| Có thân ngay trong interface | Không | Có | Có | Có |
-| Gắn với instance | Có | Có | Không | Không |
-| Lớp triển khai có thể override | Có, để triển khai | Có, theo quy tắc Java | Không | Không |
-| Có thể được kế thừa qua `extends` | Có, tùy xung đột | Có, tùy xung đột | Không | Không |
-| Cách gọi thông thường | `object.method()` | `object.method()` | `Interface.method()` | Chỉ từ code được phép bên trong interface |
-| Được tính là SAM abstract contract | Có thể | Không | Không | Không |
-| Phiên bản | Từ trước Java 8 | Java 8+ | Java 8+ | Java 9+ |
+| Has body in interface | No | Yes | Yes | Yes |
+| Bound to an instance | Yes | Yes | No | No |
+| Implementing class can override | Yes, to implement | Yes, per Java rules | No | No |
+| Inherited via `extends` | Yes, subject to conflicts | Yes, subject to conflicts | No | No |
+| Typical call syntax | `object.method()` | `object.method()` | `Interface.method()` | Only from permitted code inside the interface |
+| Counted as SAM abstract contract | Possibly | No | No | No |
+| Version | Pre–Java 8 | Java 8+ | Java 8+ | Java 9+ |
 
-**Lưu ý:** bảng tóm tắt tình huống thông thường. Các quy tắc kế thừa instance/default method có thể liên quan xung đột giữa nhiều interface, method của class cha, và quy tắc override phức tạp. Điều đó không đổi quy tắc riêng: **static method của interface không được thừa hưởng như static method của class**.
+**Note:** the table summarizes common cases. Instance/default method inheritance rules can involve conflicts across multiple interfaces, superclass methods, and complex override rules. That does not alter the separate rule: **interface static methods are not inherited the way class static methods are**.
 
-### Static method của class khác thế nào?
+### How Do Class Static Methods Differ?
 
-Trong **class**, static method có thể được kế thừa và bị *hide* (che tên) bởi static method ở subclass theo các quy tắc của Java. Với **interface**, static method **không được kế thừa** bởi subinterface hoặc lớp triển khai; do đó không dùng các lập luận về hiding của class để giải thích các method riêng `ParentTools.label`, `ChildTools.label`, `Worker.label`.
+In a **class**, a static method can be inherited and *hidden* by a static method in a subclass under Java's rules. In an **interface**, static methods **are not inherited** by subinterfaces or implementing classes; therefore, do not apply class hiding arguments to explain separate methods `ParentTools.label`, `ChildTools.label`, and `Worker.label`.
 
-Tránh hướng dẫn người khác gọi static method qua object chỉ vì một số static **class** method có thể được gọi bằng cú pháp instance (một thói quen kém rõ ràng). Với static **interface** method, hãy gọi bằng tên interface khai báo nó.
+Avoid teaching people to invoke static methods via objects just because some **class** static methods allow instance-syntax calls (a poor, unclear habit). For **interface** static methods, always call via the declaring interface name.
 
-## 13. Khi nào nên đặt static method vào interface?
+## 13. When Should a Static Method Be Placed in an Interface?
 
-Dùng static method trong interface khi hành vi mang ý nghĩa **gắn tự nhiên với hợp đồng interface**:
+Use static methods in an interface when the behavior **belongs naturally to the interface contract**:
 
-1. **Factory tạo đối tượng triển khai:** `Rule.of(...)`, `Rule.alwaysTrue()`, hoặc một công thức tạo rule trả về interface.
-2. **Định nghĩa thuật toán/tiện ích chung cho hợp đồng:** xác định hoặc chuẩn hóa dữ liệu chung mà các implementation sẽ sử dụng.
-3. **Tổ chức API khám phá được:** người dùng viết `InterfaceName.methodName` và thấy tập method liên quan.
-4. **Static generic factory:** tạo hành vi có kiểu mà không bắt người dùng tự viết lambda lặp lại.
-5. **Helper nội bộ (Java 9+):** `private static` hỗ trợ các public static hoặc logic khác trong interface mà không làm phình public API.
+1. **Factories creating implementing objects:** `Rule.of(...)`, `Rule.alwaysTrue()`, or a recipe building a rule that returns the interface.
+2. **Defining shared algorithms/utilities for the contract:** validating or normalizing shared data that implementations use.
+3. **Organizing discoverable APIs:** users type `InterfaceName.methodName` and discover related operations.
+4. **Static generic factories:** constructing typed behavior without forcing users to repeat boilerplate lambdas.
+5. **Internal helpers (Java 9+):** `private static` supporting public static or other logic inside the interface without bloating the public API.
 
-Ví dụ trong thư viện chuẩn Java:
+Examples in the Java standard library:
 
-- `java.util.Comparator.comparing(...)` là static factory tạo `Comparator` từ một key extractor.
-- `java.util.function.Predicate.isEqual(...)` là static factory tạo `Predicate` kiểm tra bình đẳng.
-- `java.util.function.Function.identity()` là static factory tạo hàm đồng nhất.
-- `java.util.function.Predicate.not(...)` là static factory phủ định được thêm từ Java 11.
+- `java.util.Comparator.comparing(...)` is a static factory building a `Comparator` from a key extractor.
+- `java.util.function.Predicate.isEqual(...)` is a static factory creating an equality-checking `Predicate`.
+- `java.util.function.Function.identity()` is a static factory returning the identity function.
+- `java.util.function.Predicate.not(...)` is a negating static factory added in Java 11.
 
-Chúng thể hiện mô hình hiện đại: **interface mô tả khả năng**, còn static method cung cấp cách tạo/kết hợp một hành vi thỏa khả năng đó.
+They embody a modern model: **the interface describes a capability**, while static methods provide ways to construct or combine behaviors fulfilling that capability.
 
-### Khi nào không nên?
+### When Should You Not?
 
-- Chỉ vì một method “có liên quan chung chung” đến interface không có nghĩa phải chuyển tất cả logic nghiệp vụ vào đó.
-- Nếu method phụ thuộc trạng thái của mỗi instance và cần polymorphism, hãy dùng abstract/default instance method.
-- Nếu logic cần dependency injection, cấu hình môi trường, database, HTTP client hoặc resource lifecycle phức tạp, tách sang service/class riêng sẽ dễ kiểm thử hơn.
-- Nếu private helper ngày càng nhiều và interface trở thành một triển khai đồ sộ, cân nhắc tách thành class hỗ trợ hoặc module riêng theo trách nhiệm.
-- Không giấu mutable global state trong static field của interface để “chia sẻ” giữa implementation. Interface field phải là `public static final`; `final` cố định reference chứ không tự biến trạng thái object thành bất biến/an toàn đồng thời.
+- Just because a method is "vaguely related" to an interface does not mean all business logic belongs there.
+- If a method depends on per-instance state and requires polymorphism, use an abstract or default instance method.
+- If logic requires dependency injection, environment configuration, databases, HTTP clients, or complex resource lifecycles, separating it into a dedicated service/class makes it easier to test.
+- If private helpers proliferate and the interface becomes a massive implementation, consider extracting a helper class or separate module by responsibility.
+- Do not hide mutable global state inside static interface fields to "share" across implementations. Interface fields must be `public static final`; `final` fixes the reference without automatically making mutable object state immutable or thread-safe.
 
-### Tránh tạo API gây bất ngờ
+### Avoiding Surprising APIs
 
-Public static method xuất hiện như một phần API của interface. Tên như `from`, `of`, `empty`, `alwaysTrue`, `isValid` có thể rất rõ nếu hợp đồng và trường hợp biên được mô tả. Cần ghi lại chính sách `null`, tính mutable, ngoại lệ, và liệu kết quả là object mới hay object được dùng lại. Static method không tự động làm API trở nên thread-safe hoặc không tác dụng phụ.
+Public static methods appear as part of the interface's API. Names like `from`, `of`, `empty`, `alwaysTrue`, and `isValid` can be very clear when contracts and edge cases are documented. Document `null` policies, mutability, exceptions, and whether results are new or reused objects. Being `static` does not automatically make an API thread-safe or side-effect-free.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common Mistakes and Fixes
 
-| Lỗi/quan niệm | Vấn đề | Cách xử lý |
+| Error / misconception | Problem | Fix |
 | --- | --- | --- |
-| `ChildInterface.utility()` gọi static method từ interface cha | Không kế thừa static interface method | Dùng `ParentInterface.utility()` |
-| `Implementation.utility()` gọi static method của interface | `implements` không kế thừa method đó | Dùng `InterfaceName.utility()` |
-| `object.utility()` với static method chỉ có trong interface | Không phải instance method được kế thừa | Dùng `InterfaceName.utility()` |
-| Coi static method như override/hành vi đa hình | Static method không nhận dispatch theo instance | Dùng abstract/default instance method khi cần đa hình |
-| `@Override` trên static method | Không có quan hệ override ở đây | Bỏ annotation; thiết kế lại mục tiêu |
-| Dùng `this` trong static method | Static context không có instance receiver | Truyền object tường minh hoặc đổi sang instance method |
-| Dùng `static T` với `T` của `interface Foo<T>` | Static context không dùng type parameter của interface | Khai báo `static <U> ...` cho method |
-| Thêm abstract static method | `abstract` và `static` không tương thích | Chọn abstract instance method hoặc static có thân |
-| Dùng `private static` rồi biên dịch dưới Java 8 | Java 8 không hỗ trợ private interface method | Cần Java 9+ hoặc thay tổ chức helper |
-| Public helper chứa chi tiết nội bộ | Khó thay đổi API về sau | Dùng private static Java 9+ |
-| Giả định static method làm functional interface mất tính functional | Static không thêm abstract contract | Kiểm tra một SAM, dùng `@FunctionalInterface` |
-| Suy rằng static field `final` luôn bất biến sâu | `final` không đóng băng object mutable | Ưu tiên immutable data, tránh mutable shared state |
+| `ChildInterface.utility()` calling a parent interface's static method | Interface static methods are not inherited | Use `ParentInterface.utility()` |
+| `Implementation.utility()` calling an interface's static method | `implements` does not inherit that method | Use `InterfaceName.utility()` |
+| `object.utility()` for a static method defined only in an interface | Not an inherited instance method | Use `InterfaceName.utility()` |
+| Treating static methods as overrides/polymorphic behavior | Static methods do not dispatch on instances | Use abstract/default instance methods when polymorphism is needed |
+| `@Override` on a static method | No override relationship exists here | Remove the annotation; revisit the design goal |
+| Using `this` inside a static method | Static context has no instance receiver | Pass an object explicitly or switch to an instance method |
+| Using `static T` with `T` from `interface Foo<T>` | Static context cannot use the interface's type parameter | Declare `static <U> ...` on the method |
+| Adding an `abstract static` method | `abstract` and `static` are incompatible | Choose an abstract instance method or a static method with a body |
+| Using `private static` and compiling under Java 8 | Java 8 does not support private interface methods | Require Java 9+ or organize helpers differently |
+| Public helpers exposing internal details | Harder to evolve the API later | Use Java 9+ `private static` |
+| Assuming static methods break functional interface status | Static methods add no abstract contract | Verify a single SAM and use `@FunctionalInterface` |
+| Inferring `final` static fields are deeply immutable | `final` does not freeze mutable objects | Prefer immutable data and avoid mutable shared state |
 
-## 15. Bài tập tự luyện
+## 15. Practice Exercises
 
-**Bài 1 — Đọc đúng scope.** Cho:
+**Exercise 1 — Reading scope accurately.** Given:
 
 ~~~java
 interface A {
@@ -732,15 +732,15 @@ class C implements B {
 }
 ~~~
 
-Trong một phương thức khác, hãy xác định biểu thức nào hợp lệ: `A.name()`, `B.name()`, `C.name()`, `new C().name()`. Đáp án: chỉ `A.name()`; method static của interface không được kế thừa.
+In another method, determine which expressions are valid: `A.name()`, `B.name()`, `C.name()`, `new C().name()`. Answer: only `A.name()`; interface static methods are not inherited.
 
-**Bài 2 — Static hay default?** Thiết kế interface `DiscountRule` có phương thức abstract `int apply(int amount)`, một static factory `percentage(int rate)` trả `DiscountRule`, và một default method `andThen(DiscountRule other)`. Phân biệt cách gọi `DiscountRule.percentage(10)` với `rule.andThen(other)`. Xác định cách xử lý biên như `rate < 0`, `rate > 100`, overflow khi tính toán.
+**Exercise 2 — Static or default?** Design `interface DiscountRule` with an abstract method `int apply(int amount)`, a static factory `percentage(int rate)` returning `DiscountRule`, and a default method `andThen(DiscountRule other)`. Distinguish calling `DiscountRule.percentage(10)` from `rule.andThen(other)`. Decide how to handle edge cases such as `rate < 0`, `rate > 100`, and arithmetic overflow.
 
-**Bài 3 — Refactor helper.** Trong JDK 17, hai static method public `isCode` và `isTag` cùng sử dụng logic kiểm tra chữ cái/chữ số. Hãy tách một private static method trong interface để dùng chung. Giải thích vì sao nên giữ helper private nếu client không cần sử dụng.
+**Exercise 3 — Refactoring helpers.** In JDK 17, two public static methods `isCode` and `isTag` share alphanumeric checking logic. Extract a `private static` method inside the interface for reuse. Explain why keeping the helper private is better if clients do not need it.
 
-**Bài 4 — Static generic.** Đoán vì sao `interface Container<T> { static T identity(T x) { return x; } }` không hợp lệ. Viết lại bằng method type parameter `<U>`, rồi gọi nó với `String` và `Integer`.
+**Exercise 4 — Generic static methods.** Predict why `interface Container<T> { static T identity(T x) { return x; } }` is invalid. Rewrite it using a method type parameter `<U>`, then invoke it with `String` and `Integer`.
 
-**Bài 5 — SAM có thay đổi không?** Cho:
+**Exercise 5 — Does SAM change?** Given:
 
 ~~~java
 @FunctionalInterface
@@ -757,26 +757,26 @@ interface Check {
 }
 ~~~
 
-Giải thích vì sao đây vẫn là functional interface, và xác định thời điểm `startsWith(prefix)` kiểm tra điều kiện (tạo rule hay gọi `test`). Nếu `prefix` null, `String.startsWith(null)` có thể ném NPE khi test một chuỗi không null; hãy thiết kế kiểm tra `Objects.requireNonNull(prefix)` ở factory nếu muốn từ chối sớm.
+Explain why this remains a functional interface, and determine when `startsWith(prefix)` checks conditions (when creating the rule vs. when calling `test`). If `prefix` is null, `String.startsWith(null)` can throw an NPE when testing a non-null string; add an `Objects.requireNonNull(prefix)` check in the factory if you want eager rejection.
 
-**Bài 6 — Thiết kế API.** Một interface `FileValidator` cần kiểm tra một `Path` theo quy tắc của từng implementation, đồng thời có factory tạo các validator chuẩn. Hãy quyết định method nào cần abstract, method nào nên static factory, helper nào private static, và các kiểm tra `null`, I/O error được xử lý ở đâu. Nhớ rằng `Predicate.test` chuẩn không khai báo checked exception.
+**Exercise 6 — API design.** An interface `FileValidator` needs to validate a `Path` according to each implementation's rule, while offering factories for standard validators. Decide which methods should be abstract, which should be static factories, which helpers should be `private static`, and where `null` checks and I/O errors are handled. Remember that standard `Predicate.test` does not declare checked exceptions.
 
-## 16. Checklist trước khi đưa static method vào interface
+## 16. Checklist Before Adding a Static Method to an Interface
 
-- Method có thật sự là **hành vi chung của hợp đồng interface** hay đang lẫn trách nhiệm của service?
-- Nó có cần **receiver instance/polymorphism** không? Nếu có, static không phù hợp.
-- Call site có được viết là **`InterfaceName.methodName(...)`** không?
-- Có ai đang kỳ vọng **subinterface/class implementing** được kế thừa method? Nếu có, cần sửa kỳ vọng hoặc thiết kế.
-- Nếu interface generic, method static có khai báo **type parameter riêng** khi cần không?
-- Helper có thực sự cần public? JDK hiện tại có hỗ trợ **`private static`** không?
-- Tham số `null`, giới hạn số, giá trị rỗng, exception và thread safety đã được nêu rõ chưa?
-- Method static có làm tăng abstract contract/SAM không? Không; hãy kiểm tra riêng abstract method.
-- Code đã có test chứng minh lời gọi đúng theo interface khai báo, thay vì ngẫu nhiên dựa vào hành vi của class static method chưa?
+- Is the method truly **shared behavior belonging to the interface contract**, or is it mixing in service responsibilities?
+- Does it need an **instance receiver/polymorphism**? If so, `static` is inappropriate.
+- Are call sites written as **`InterfaceName.methodName(...)`**?
+- Does anyone expect **subinterfaces or implementing classes** to inherit the method? If so, adjust expectations or redesign.
+- If the interface is generic, does the static method declare its **own type parameter** when needed?
+- Does the helper genuinely need to be public? Does the current JDK support **`private static`**?
+- Are `null` parameters, numeric bounds, empty values, exceptions, and thread safety clearly documented?
+- Does the static method increase the abstract contract/SAM count? No; verify abstract methods separately.
+- Does the code have tests verifying calls via the declaring interface rather than accidentally relying on class static method behavior?
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Static method của interface** được khai báo bằng `static` với thân triển khai; public static có từ Java 8 và private static có từ Java 9.
-- **Scope** của method thuộc **interface khai báo**, nên gọi bằng `TenInterface.staticMethod(...)`. Không gọi qua đối tượng thực thi và không giả định subinterface hay class `implements` kế thừa được method.
-- Static interface method **không override, không dynamic dispatch**; những method cùng tên ở interface con hoặc lớp khác là những khai báo độc lập.
-- Static method không có `this`, không truy cập trực tiếp instance state, và không làm tăng số lượng abstract method của functional interface.
-- Static factory, generic method và private static helper là những cách dùng hiện đại và có ích, nhưng vẫn phải thiết kế API, điều kiện biên và trách nhiệm rõ ràng.
+- **Interface static methods** are declared using `static` with an implementation body; `public static` has existed since Java 8 and `private static` since Java 9.
+- **Scope** belongs to **the declaring interface**, so invoke via `InterfaceName.staticMethod(...)`. Do not call via implementing objects and do not assume subinterfaces or `implements` classes inherit the method.
+- Interface static methods **do not override and have no dynamic dispatch**; same-named methods in subinterfaces or other classes are independent declarations.
+- Static methods have no `this`, cannot directly access instance state, and do not increase a functional interface's abstract method count.
+- Static factories, generic methods, and `private static` helpers are modern, useful patterns, provided APIs, edge cases, and responsibilities are cleanly designed.

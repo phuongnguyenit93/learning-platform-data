@@ -1,48 +1,48 @@
-# Tương quan request ID, trace ID và tên task thay vì phụ thuộc carrier
+# Correlating Request ID, Trace ID, and Task Name Instead of Depending on the Carrier
 
-Trong ứng dụng Java 21, đặc biệt khi dùng virtual threads, không nên dùng carrier thread làm định danh chính để nối các log thuộc cùng một request. Một virtual thread có thể được mount và unmount trên các carrier khác nhau trong suốt vòng đời; carrier là chi tiết lập lịch của JVM, không phải danh tính của request hoặc task nghiệp vụ.
+In Java 21 applications, especially when using virtual threads, you should not use the carrier thread as the primary identifier to link logs belonging to the same request. A virtual thread can be mounted and unmounted on different carriers throughout its lifecycle; the carrier is a JVM scheduling detail, not the identity of a request or business task.
 
-Hãy ghi các định danh có ý nghĩa ở cấp ứng dụng như `requestId`, `traceId`, `spanId` và `taskName` trong log, trace và context của công việc. Tên thread, thread ID và trạng thái virtual/platform vẫn hữu ích cho chẩn đoán, nhưng chỉ nên là metadata bổ sung. Cách làm này cũng hữu ích với platform thread pool, nơi một worker thread có thể xử lý nhiều request khác nhau theo thời gian.
+Record meaningful application-level identifiers such as `requestId`, `traceId`, `spanId`, and `taskName` in logs, traces, and work contexts. Thread name, thread ID, and virtual/platform status remain useful for diagnostics, but should only serve as supplementary metadata. This approach is also beneficial with platform thread pools, where a worker thread can process many different requests over time.
 
-## 1. Phân biệt các định danh
+## 1. Distinguishing the identifiers
 
-Các trường sau giải quyết các câu hỏi khác nhau:
+The following fields answer different questions:
 
-| Trường | Phạm vi và mục đích | Có nên dùng làm correlation chính? |
+| Field | Scope and purpose | Should it be used as primary correlation? |
 | --- | --- | --- |
-| `requestId` | Định danh một request hoặc một đơn vị nghiệp vụ trong phạm vi hệ thống. Có thể được tạo ở ingress hoặc nhận từ gateway sau khi xác thực/kiểm tra. | Có, để tìm log của cùng request. |
-| `traceId` | Định danh toàn bộ distributed trace, có thể đi qua nhiều service và nhiều process. | Có, để liên kết các span trong cùng một luồng xử lý phân tán. |
-| `spanId` | Định danh một operation/span cụ thể bên trong trace; span con có parent span ID. | Có, để xác định operation đang phát sinh log. |
-| `taskName` | Tên nghiệp vụ hoặc bước thực thi, ví dụ `load-customer`, `authorize-payment`, `write-response`. | Có, để hiểu log thuộc bước nào; không thay thế ID duy nhất. |
-| `threadName` | Tên thread JVM, thường hữu ích khi xem log hoặc thread dump. | Chỉ bổ sung để chẩn đoán. |
-| `threadId` | ID của đối tượng `Thread` trong JVM. | Chỉ bổ sung; không đại diện request hoặc trace. |
-| Carrier thread | Platform thread tạm thời thực thi virtual thread. | Không dùng làm định danh request/task. |
+| `requestId` | Identifies a request or business unit within the system's scope. May be generated at ingress or received from a gateway after authentication/validation. | Yes, to find logs for the same request. |
+| `traceId` | Identifies the entire distributed trace, which may span multiple services and multiple processes. | Yes, to link spans within the same distributed processing flow. |
+| `spanId` | Identifies a specific operation/span inside a trace; child spans have a parent span ID. | Yes, to identify the operation emitting the log. |
+| `taskName` | Business name or execution step, such as `load-customer`, `authorize-payment`, `write-response`. | Yes, to understand which step a log belongs to; does not replace a unique ID. |
+| `threadName` | JVM thread name, often useful when inspecting logs or thread dumps. | Supplementary for diagnostics only. |
+| `threadId` | ID of the `Thread` object in the JVM. | Supplementary only; does not represent a request or trace. |
+| Carrier thread | Platform thread temporarily executing a virtual thread. | Do not use as a request/task identifier. |
 
-Một request có thể tạo nhiều task và span. Nhiều request cũng có thể lần lượt chạy trên cùng một platform worker. Một trace có thể đi qua nhiều service, mỗi service có request ID nội bộ khác nhau. Vì vậy, không đồng nhất các trường này với nhau.
+One request can spawn multiple tasks and spans. Multiple requests can also run sequentially on the same platform worker. A trace can pass through multiple services, each with its own internal request ID. Therefore, do not conflate these fields with one another.
 
-## 2. Vì sao carrier không phải định danh ổn định?
+## 2. Why isn't the carrier a stable identifier?
 
-Virtual thread là thread do JVM quản lý. Khi virtual thread thực hiện thao tác blocking tương thích, JVM có thể unmount nó khỏi carrier để carrier xử lý công việc khác. Khi virtual thread tiếp tục chạy, JVM có thể mount nó lên một carrier khác.
+A virtual thread is a thread managed by the JVM. When a virtual thread performs a compatible blocking operation, the JVM can unmount it from its carrier so the carrier can handle other work. When the virtual thread resumes execution, the JVM can mount it onto a different carrier.
 
 ```text
 Request R-42 / Virtual thread V-17
        |
-       +-- xử lý bước A trên carrier C-3
+       +-- processes step A on carrier C-3
        |
-       +-- blocking I/O: virtual thread unmount
+       +-- blocking I/O: virtual thread unmounts
        |
-       +-- tiếp tục bước B trên carrier C-8
+       +-- continues step B on carrier C-8
        |
-       +-- xử lý bước C trên carrier C-3 hoặc carrier khác
+       +-- processes step C on carrier C-3 or another carrier
 ```
 
-Đây là sơ đồ khái niệm; việc chọn carrier do JVM quyết định. Cùng một request và virtual thread có thể xuất hiện trên các carrier khác nhau. Ngược lại, một carrier có thể lần lượt thực thi nhiều virtual thread.
+This is a conceptual diagram; carrier selection is decided by the JVM. The same request and virtual thread can appear on different carriers. Conversely, a single carrier can sequentially execute many virtual threads.
 
-Nếu log chỉ ghi tên hoặc ID của carrier, các dòng của cùng một request có thể bị tách thành nhiều nhóm, còn các request khác nhau có thể bị trộn vào cùng nhóm carrier. Dùng `requestId`/`traceId` để tương quan; ghi `threadName`, `threadId` và `Thread.currentThread().isVirtual()` như thông tin chẩn đoán phụ.
+If logs only record the carrier's name or ID, lines from the same request may be split across multiple groups, while different requests may be mixed into the same carrier group. Use `requestId`/`traceId` for correlation; record `threadName`, `threadId`, and `Thread.currentThread().isVirtual()` as secondary diagnostic information.
 
-## 3. Tạo context có định danh ở cấp ứng dụng
+## 3. Creating a context with application-level identifiers
 
-Một cách đơn giản là gom context cần thiết vào một kiểu dữ liệu bất biến rồi truyền theo các lời gọi và task:
+A simple approach is to group the needed context into an immutable data type and pass it through calls and tasks:
 
 ```java
 record CorrelationContext(
@@ -62,13 +62,13 @@ record CorrelationContext(
 }
 ```
 
-`requestId` được giữ nguyên trong phạm vi request. `traceId` được giữ nguyên trong cùng trace. Khi bắt đầu một operation/span con, hệ thống tracing tạo `spanId` mới và context của task được cập nhật tương ứng. `taskName` mô tả operation đang thực hiện.
+`requestId` stays constant within the request scope. `traceId` stays constant within the same trace. When starting a child operation/span, the tracing system creates a new `spanId` and the task context is updated accordingly. `taskName` describes the operation being performed.
 
-Không tự tạo `spanId` mới chỉ bằng một chuỗi tùy ý nếu đang dùng OpenTelemetry hoặc một tracing SDK. Hãy để tracing SDK quản lý quan hệ parent-child, sampling và propagation; record trên minh họa cấu trúc context có thể được ghi vào log.
+Do not generate a new `spanId` using just an arbitrary string if you are using OpenTelemetry or a tracing SDK. Let the tracing SDK manage parent-child relationships, sampling, and propagation; the record above illustrates the context structure that can be written to logs.
 
-## 4. Ghi log với correlation fields và metadata thread
+## 4. Logging with correlation fields and thread metadata
 
-Trong Java 21 có thể dùng `System.Logger` để minh họa cách ghi các trường context cùng metadata thread. Ứng dụng production thường dùng logging framework hỗ trợ structured logging để lưu chúng thành các field riêng thay vì ghép thành một chuỗi khó truy vấn.
+In Java 21, `System.Logger` can be used to illustrate logging context fields alongside thread metadata. Production applications typically use a logging framework that supports structured logging to store them as separate fields rather than concatenating them into a hard-to-query string.
 
 ```java
 public final class CorrelatedLogging {
@@ -97,7 +97,7 @@ public final class CorrelatedLogging {
 }
 ```
 
-Ví dụ output:
+Example output:
 
 ```text
 INFO requestId=req-42 traceId=4bf92f3577b34da6a3ce929d0e0e4736 \
@@ -105,11 +105,11 @@ spanId=00f067aa0ba902b7 task=load-customer \
 threadName=request-vt-17 threadId=91 virtual=true message=customer loaded
 ```
 
-Trong Java 21, `Thread.threadId()` là API hiện hành để lấy ID thread; `Thread.getId()` đã deprecated. `Thread.isVirtual()` cho biết thread hiện tại có phải virtual thread hay không. Hai giá trị này hữu ích để phân tích runtime nhưng không nên dùng thay cho request ID hoặc trace ID.
+In Java 21, `Thread.threadId()` is the current API for retrieving a thread ID; `Thread.getId()` is deprecated. `Thread.isVirtual()` indicates whether the current thread is a virtual thread. Both values are useful for runtime analysis, but should not be used in place of a request ID or trace ID.
 
-## 5. Đặt tên task và virtual thread
+## 5. Naming tasks and virtual threads
 
-Tên task nên mô tả công việc nghiệp vụ hoặc operation kỹ thuật ổn định, ví dụ:
+A task name should describe a stable business job or technical operation, for example:
 
 - `validate-order`
 - `load-customer`
@@ -117,9 +117,9 @@ Tên task nên mô tả công việc nghiệp vụ hoặc operation kỹ thuật
 - `publish-event`
 - `write-http-response`
 
-Tránh đặt task name theo nội dung tùy ý do người dùng gửi. Tên task không nên chứa email, token, số tài khoản hoặc dữ liệu cá nhân. Nếu có nhiều loại task, dùng một tập tên có kiểm soát để log và metric có thể phân tích được.
+Avoid naming tasks from arbitrary user-supplied content. Task names should not contain emails, tokens, account numbers, or personal data. If there are many task types, use a controlled set of names so logs and metrics remain analyzable.
 
-Java 21 cho phép đặt tên virtual thread bằng `Thread.Builder`:
+Java 21 allows naming virtual threads with `Thread.Builder`:
 
 ```java
 Thread.ofVirtual()
@@ -127,7 +127,7 @@ Thread.ofVirtual()
         .start(() -> loadCustomer());
 ```
 
-Với executor tạo một virtual thread cho mỗi task, có thể dùng thread factory đặt prefix và số thứ tự:
+With an executor that creates one virtual thread per task, you can use a thread factory that sets a prefix and sequence number:
 
 ```java
 import java.util.concurrent.Executors;
@@ -139,11 +139,11 @@ try (var executor = Executors.newThreadPerTaskExecutor(
 }
 ```
 
-Prefix giúp nhận diện loại thread trong thread dump. Tuy nhiên, `request-vt-17` vẫn chỉ là tên thread runtime, không phải request ID; context của request vẫn nên được ghi riêng. Nếu một virtual thread thực hiện nhiều bước, hãy ghi `taskName` theo từng operation thay vì đổi tên thread liên tục.
+Prefixes help identify thread categories in thread dumps. However, `request-vt-17` is still just a runtime thread name, not a request ID; the request context should still be recorded separately. If a single virtual thread performs multiple steps, log `taskName` per operation rather than continuously renaming the thread.
 
-## 6. Truyền context tường minh qua task
+## 6. Passing context explicitly across tasks
 
-Truyền context qua tham số là cách dễ kiểm tra nhất vì ranh giới dữ liệu được thể hiện trong chữ ký phương thức. Nó không phụ thuộc task chạy trên platform thread, virtual thread hay carrier nào.
+Passing context through parameters is the easiest approach to verify because data boundaries are explicit in method signatures. It does not depend on which platform thread, virtual thread, or carrier a task runs on.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -180,23 +180,23 @@ public class ContextPropagationExample {
 }
 ```
 
-ID trong ví dụ chỉ là dữ liệu minh họa. Trong ứng dụng tracing thật, `traceId` và `spanId` phải được lấy từ tracing context đang hoạt động, không hard-code hoặc tự tăng chuỗi trong code nghiệp vụ.
+The IDs in the example are illustrative only. In a real tracing application, `traceId` and `spanId` must come from the active tracing context, not be hard-coded or incremented as strings in business code.
 
-Nếu dùng `CompletableFuture`, executor callback có thể là một thread khác. Hãy capture context trước khi tạo callback và truyền nó vào callback, hoặc dùng instrumentation/context-propagation library đã tích hợp với framework. Không giả định lambda tự mang theo mọi ThreadLocal của thread đã tạo nó.
+If using `CompletableFuture`, a callback's executor may be a different thread. Capture the context before creating the callback and pass it into the callback, or use an instrumentation/context-propagation library integrated with your framework. Do not assume lambdas automatically carry all `ThreadLocal` values from the creating thread.
 
-## 7. ThreadLocal, MDC và context propagation
+## 7. ThreadLocal, MDC, and context propagation
 
-Nhiều logging framework cung cấp MDC (Mapped Diagnostic Context) để thêm `requestId`, `traceId` hoặc `spanId` vào log mà không phải truyền từng trường vào mọi lệnh log. Nhiều triển khai MDC dựa trên ThreadLocal. Điều này có một số hệ quả:
+Many logging frameworks provide an MDC (Mapped Diagnostic Context) to add `requestId`, `traceId`, or `spanId` to logs without passing every field to every log statement. Many MDC implementations rely on `ThreadLocal`. This has several consequences:
 
-- Với virtual thread, ThreadLocal gắn với virtual thread, không phải carrier. Khi virtual thread unmount và mount sang carrier khác, context thuộc virtual thread vẫn đi cùng virtual thread.
-- Khi task được chuyển sang một thread khác, chẳng hạn callback của executor hoặc `CompletableFuture`, MDC không tự động được sao chép trong mọi trường hợp.
-- Với platform thread pool, nếu đặt MDC nhưng không xóa trong `finally`, request tiếp theo có thể nhìn thấy dữ liệu cũ trên worker được tái sử dụng.
-- Một số framework hoặc instrumentation cung cấp cơ chế capture/restore context; hành vi phụ thuộc thư viện và cấu hình, không phải bảo đảm chung của Java SE.
+- For virtual threads, `ThreadLocal` is attached to the virtual thread, not the carrier. When a virtual thread unmounts and remounts onto another carrier, context belonging to the virtual thread stays with the virtual thread.
+- When a task is handed off to another thread, such as an executor callback or `CompletableFuture`, MDC is not automatically copied in all cases.
+- For platform thread pools, if MDC is set without clearing it in `finally`, the next request may see stale data on a reused worker.
+- Some frameworks or instrumentations provide context capture/restore mechanisms; behavior depends on the library and configuration, not a general Java SE guarantee.
 
-Ví dụ về quy tắc cleanup khi dùng MDC của một logging framework:
+Example of the cleanup rule when using a logging framework's MDC:
 
 ```java
-// Ví dụ khái niệm với MDC của logging framework.
+// Conceptual example with a logging framework's MDC.
 MDC.put("requestId", context.requestId());
 MDC.put("traceId", context.traceId());
 try {
@@ -207,101 +207,101 @@ try {
 }
 ```
 
-`MDC` không thuộc Java SE 21; ví dụ trên chỉ áp dụng nếu ứng dụng dùng logging framework có API MDC tương ứng. Với task chạy qua executor, hãy dùng wrapper capture/restore của framework hoặc truyền context tường minh. Không dùng `InheritableThreadLocal` như giải pháp tổng quát cho thread pool: giá trị được kế thừa khi tạo thread, không phải mỗi lần submit task vào một worker đã tồn tại.
+`MDC` is not part of Java SE 21; the example above applies only if the application uses a logging framework with a corresponding MDC API. For tasks running through an executor, use the framework's capture/restore wrapper or pass context explicitly. Do not use `InheritableThreadLocal` as a general solution for thread pools: values are inherited when creating a thread, not each time a task is submitted to an existing worker.
 
-## 8. Trace ID, span ID và W3C Trace Context
+## 8. Trace ID, span ID, and W3C Trace Context
 
-Trong distributed tracing, `traceId` định danh toàn bộ trace; `spanId` định danh một span trong trace. Khi một service gọi service khác, span client của service gọi trở thành parent của span server ở service nhận. Các span thường chia sẻ trace ID nhưng có span ID riêng.
+In distributed tracing, `traceId` identifies the entire trace; `spanId` identifies a single span within the trace. When one service calls another, the caller's client span becomes the parent of the receiver's server span. Spans typically share the trace ID while having distinct span IDs.
 
-W3C Trace Context định nghĩa header `traceparent` với cấu trúc tổng quát:
+W3C Trace Context defines the `traceparent` header with the general structure:
 
 ```text
 version-trace-id-parent-id-trace-flags
 ```
 
-Ví dụ:
+Example:
 
 ```text
 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Trong ví dụ, trace ID có 32 ký tự hex, parent ID có 16 ký tự hex và flags có 2 ký tự hex. Khi tạo outbound request, tracing instrumentation tạo span client và inject `traceparent` với parent ID phù hợp. Không sao chép nguyên header inbound sang outbound nếu điều đó làm mất quan hệ parent-child của span.
+In this example, the trace ID is 32 hex characters, the parent ID is 16 hex characters, and the flags are 2 hex characters. When making an outbound request, tracing instrumentation creates a client span and injects `traceparent` with the appropriate parent ID. Do not copy the inbound header verbatim to the outbound request if doing so breaks the parent-child span relationship.
 
-Java `HttpClient` không tự động triển khai distributed tracing hoặc tự tạo `traceparent` chỉ vì request có URI. Có thể dùng OpenTelemetry Java agent/instrumentation hoặc thư viện tương thích để tạo span và inject/extract context. Nếu tự triển khai propagation, phải tuân thủ W3C Trace Context và xác thực cú pháp; không nối chuỗi header tùy tiện.
+Java `HttpClient` does not automatically implement distributed tracing or generate `traceparent` simply because a request has a URI. You can use the OpenTelemetry Java agent/instrumentation or a compatible library to create spans and inject/extract context. If implementing propagation manually, adhere to W3C Trace Context and validate syntax; do not concatenate header strings arbitrarily.
 
-`requestId` và `traceId` có thể cùng xuất hiện trong log nhưng không nhất thiết có cùng giá trị:
+`requestId` and `traceId` may appear together in logs, though they do not necessarily share the same value:
 
-- `requestId` thường phục vụ tra cứu request ở một ứng dụng hoặc gateway.
-- `traceId` liên kết các operation phân tán, có thể bao gồm nhiều request nội bộ và retry.
-- `spanId` giúp xác định operation cụ thể đang phát sinh log.
+- `requestId` typically serves request lookup in a single application or gateway.
+- `traceId` links distributed operations, which may encompass multiple internal requests and retries.
+- `spanId` helps identify the specific operation emitting the log.
 
-## 9. Không dùng request ID hoặc trace ID làm metric label có cardinality cao
+## 9. Do not use request ID or trace ID as high-cardinality metric labels
 
-Correlation ID rất hữu ích trong log và trace, nhưng thường không phù hợp làm label/tag của metric. Mỗi request có thể tạo một request ID và trace ID mới; nếu đưa chúng vào label của counter hoặc histogram, số lượng time series có thể tăng gần theo số request, gây tốn bộ nhớ và làm hệ thống metrics quá tải.
+Correlation IDs are very useful in logs and traces, but are usually unsuitable as metric labels/tags. Every request can generate a new request ID and trace ID; putting them into counter or histogram labels can make the number of time series grow nearly linearly with request count, consuming memory and overloading the metrics system.
 
-Với metrics, ưu tiên dimension có tập giá trị hữu hạn hoặc được giới hạn, ví dụ:
+For metrics, prefer dimensions with a finite or bounded value set, for example:
 
 - HTTP method: `GET`, `POST`, `PUT`.
-- Route template: `/orders/{id}` thay vì URL có ID thật.
+- Route template: `/orders/{id}` rather than a URL with a concrete ID.
 - Operation: `authorize-payment`, `load-customer`.
 - Status class: `2xx`, `4xx`, `5xx`.
-- Service name và deployment environment.
+- Service name and deployment environment.
 
-Giữ `requestId`, `traceId`, `spanId` trong log/trace để tra cứu chi tiết; dùng metric label có cardinality kiểm soát để theo dõi xu hướng và SLO.
+Keep `requestId`, `traceId`, and `spanId` in logs/traces for detailed lookup; use cardinality-controlled metric labels to track trends and SLOs.
 
-## 10. An toàn khi ghi và nhận correlation fields
+## 10. Safety when logging and receiving correlation fields
 
-Correlation fields có thể đến từ request header hoặc hệ thống bên ngoài. Không nên ghi trực tiếp mọi giá trị không tin cậy vào log:
+Correlation fields may originate from request headers or external systems. Do not log arbitrary untrusted values directly:
 
-- Giới hạn độ dài và định dạng `requestId`; từ chối hoặc thay thế giá trị chứa ký tự điều khiển như CR/LF.
-- Không dùng token, session ID, email, số điện thoại hoặc dữ liệu cá nhân làm correlation ID.
-- Không ghi access token, cookie, authorization header hoặc nội dung nhạy cảm vào baggage/log.
-- Nếu gateway gửi request ID, quyết định rõ tin cậy gateway nào và có cần tạo ID nội bộ mới hay không.
-- Với `traceparent`, dùng parser/instrumentation tuân thủ W3C thay vì tự tin mọi chuỗi header đều hợp lệ.
-- Không cho phép client tùy ý tạo task name hoặc span name có cardinality không giới hạn.
+- Limit the length and format of `requestId`; reject or replace values containing control characters such as CR/LF.
+- Do not use tokens, session IDs, emails, phone numbers, or personal data as correlation IDs.
+- Do not record access tokens, cookies, authorization headers, or sensitive payloads in baggage/logs.
+- If a gateway sends a request ID, decide clearly which gateways are trusted and whether a new internal ID should be generated.
+- For `traceparent`, use a W3C-compliant parser/instrumentation instead of assuming every header string is valid.
+- Do not allow clients to arbitrarily generate task names or span names with unbounded cardinality.
 
-Trace ID không phải bí mật xác thực. Biết trace ID không cấp quyền truy cập request; vẫn cần kiểm soát quyền truy cập log và trace backend theo chính sách bảo mật.
+A trace ID is not an authentication secret. Knowing a trace ID does not grant access to a request; access to log and trace backends still needs to be controlled according to security policies.
 
-## 11. Quy trình tương quan khi điều tra một request
+## 11. Correlation workflow when investigating a request
 
-1. Bắt đầu từ request ID hoặc trace ID ở log ingress.
-2. Tìm tất cả log có cùng `requestId`; dùng `traceId` để đi qua service và process khác.
-3. Nhóm các log theo `spanId` để xác định operation cụ thể.
-4. Đọc `taskName` để biết bước nghiệp vụ đang thực hiện.
-5. Chỉ sau đó mới dùng `threadName`, `threadId` và cờ `virtual=true` để xem task đang chạy trên loại thread nào.
-6. Nếu cần xem scheduler/carrier hoặc trạng thái mount/unmount, dùng công cụ chẩn đoán JVM phù hợp; không suy ra quan hệ request chỉ từ tên carrier.
-7. Với lỗi qua executor boundary, kiểm tra context propagation/capture-restore và cleanup MDC ở cả task thành công lẫn task thất bại.
+1. Start from the request ID or trace ID in the ingress log.
+2. Find all logs with the same `requestId`; use `traceId` to follow across other services and processes.
+3. Group logs by `spanId` to identify the specific operation.
+4. Read `taskName` to see which business step is executing.
+5. Only then use `threadName`, `threadId`, and the `virtual=true` flag to see what kind of thread the task ran on.
+6. If you need to inspect scheduler/carrier or mount/unmount status, use appropriate JVM diagnostic tools; do not infer request relationships solely from carrier names.
+7. For failures across executor boundaries, check context propagation/capture-restore and MDC cleanup in both successful and failed tasks.
 
-## 12. Lỗi thường gặp
+## 12. Common pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Các log của cùng request xuất hiện dưới nhiều carrier thread | Virtual thread có thể được mount lên carrier khác nhau. | Tương quan bằng `requestId`/`traceId`; giữ carrier chỉ là metadata chẩn đoán. |
-| Nhiều request khác nhau có cùng thread name | Thread pool tái sử dụng worker cho nhiều task. | Ghi request ID và task name trong từng log event. |
-| Log trong callback thiếu trace ID | Callback chạy trên thread khác và context không được capture/propagate. | Truyền context tường minh hoặc dùng instrumentation hỗ trợ context propagation. |
-| Request sau nhận MDC của request trước | Worker thread được tái sử dụng nhưng MDC không được xóa. | Capture/restore MDC và cleanup trong `finally`. |
-| Dùng thread ID làm request ID | Thread có thể xử lý nhiều request; request có thể đi qua nhiều thread. | Tạo request ID ở ingress và giữ nó qua các task. |
-| Dùng một trace ID cho mọi span nhưng không có span ID riêng | Không thể phân biệt các operation trong cùng trace. | Tạo span riêng cho từng operation bằng tracing SDK. |
-| Dùng request ID làm metric label | Cardinality tăng theo số request. | Đưa ID vào log/trace, giữ metric dimensions có giới hạn. |
-| Copy nguyên `traceparent` inbound sang outbound | Parent-child relationship có thể sai vì outbound cần client span mới. | Dùng tracing instrumentation để tạo span và inject header đúng cách. |
+| Logs of the same request appear under multiple carrier threads | Virtual threads can be mounted onto different carriers. | Correlate using `requestId`/`traceId`; keep carrier as diagnostic metadata only. |
+| Different requests share the same thread name | Thread pools reuse workers across multiple tasks. | Record request ID and task name in every log event. |
+| Logs inside a callback lack a trace ID | Callback ran on another thread and context was not captured/propagated. | Pass context explicitly or use instrumentation supporting context propagation. |
+| Subsequent request receives previous request's MDC | Worker thread was reused without clearing MDC. | Capture/restore MDC and clean up in `finally`. |
+| Using thread ID as request ID | A thread can handle many requests; a request can span many threads. | Generate request ID at ingress and preserve it across tasks. |
+| Using one trace ID for all spans without distinct span IDs | Cannot distinguish operations within the same trace. | Create distinct spans per operation using the tracing SDK. |
+| Using request ID as a metric label | Cardinality grows with request count. | Keep IDs in logs/traces; keep metric dimensions bounded. |
+| Copying inbound `traceparent` verbatim to outbound | Parent-child relationship may break because outbound needs a new client span. | Use tracing instrumentation to create spans and inject headers properly. |
 
-## 13. Checklist thiết kế
+## 13. Design checklist
 
-1. Sinh hoặc xác thực `requestId` tại ranh giới ingress.
-2. Dùng tracing SDK để quản lý `traceId`, `spanId`, parent-child và W3C propagation.
-3. Ghi `taskName` theo operation nghiệp vụ ổn định.
-4. Truyền correlation context qua tham số hoặc cơ chế context propagation đã được hỗ trợ.
-5. Ghi thread name, thread ID và `isVirtual()` như metadata chẩn đoán, không làm khóa liên kết chính.
-6. Nếu dùng MDC/ThreadLocal, capture/restore qua executor boundary và cleanup trong `finally`.
-7. Giữ request/trace IDs trong log và trace; tránh đưa chúng vào metric labels có cardinality cao.
-8. Kiểm tra log injection, dữ liệu cá nhân và thông tin xác thực trước khi ghi log.
-9. Kiểm thử cả platform thread pool lẫn virtual threads nếu ứng dụng hỗ trợ cả hai mô hình.
+1. Generate or validate `requestId` at the ingress boundary.
+2. Use a tracing SDK to manage `traceId`, `spanId`, parent-child relationships, and W3C propagation.
+3. Log `taskName` using stable business operation names.
+4. Pass correlation context via parameters or a supported context propagation mechanism.
+5. Record thread name, thread ID, and `isVirtual()` as diagnostic metadata, not as primary linking keys.
+6. If using MDC/ThreadLocal, capture/restore across executor boundaries and clean up in `finally`.
+7. Keep request/trace IDs in logs and traces; avoid placing them in high-cardinality metric labels.
+8. Check for log injection, personal data, and credentials before logging.
+9. Test with both platform thread pools and virtual threads if the application supports both models.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): mô hình virtual thread, mount/unmount, carrier threads và ThreadLocal.
-- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): `threadId()`, `getName()`, `isVirtual()` và virtual-thread builders.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng `traceparent`, `tracestate` và propagation giữa các hệ thống.
-- [OpenTelemetry Context](https://opentelemetry.io/docs/specs/otel/context/): context propagation và quan hệ giữa context với tracing.
-- [OpenTelemetry Java Instrumentation](https://opentelemetry.io/docs/zero-code/java/agent/): tự động tạo span và propagation cho các thư viện được hỗ trợ.
-- [Java SE 21 API — `System.Logger`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.Logger.html): logging API chuẩn của Java.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual thread model, mount/unmount, carrier threads, and ThreadLocal.
+- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): `threadId()`, `getName()`, `isVirtual()`, and virtual-thread builders.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`, `tracestate`, and propagation across systems.
+- [OpenTelemetry Context](https://opentelemetry.io/docs/specs/otel/context/): context propagation and relationship between context and tracing.
+- [OpenTelemetry Java Instrumentation](https://opentelemetry.io/docs/zero-code/java/agent/): automatic span creation and propagation for supported libraries.
+- [Java SE 21 API — `System.Logger`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.Logger.html): Java's standard logging API.

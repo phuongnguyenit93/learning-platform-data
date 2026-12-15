@@ -1,50 +1,50 @@
-# `Selector.select(Consumer<SelectionKey>)` — xử lý sự kiện I/O bằng callback (Java 11+)
+# `Selector.select(Consumer<SelectionKey>)` — handling I/O events with callbacks (Java 11+)
 
-## 1. Bài toán: biết khi nào channel sẵn sàng đọc/ghi
+## 1. The problem: knowing when a channel is ready to read/write
 
-Trong Java NIO, một `Selector` giám sát nhiều `SelectableChannel`. Thay vì tạo một thread chờ riêng cho từng kết nối, chương trình thường đăng ký các hoạt động muốn theo dõi, chờ hệ điều hành báo **readiness**, rồi xử lý channel phù hợp. Mỗi đăng ký được đại diện bởi một `SelectionKey`.
+In Java NIO, a `Selector` monitors multiple `SelectableChannel` instances. Instead of creating a separate waiting thread for each connection, a program typically registers the operations it wants to track, waits for the operating system to report **readiness**, and then handles the appropriate channel. Each registration is represented by a `SelectionKey`.
 
-Từ **Java 11**, `java.nio.channels.Selector` bổ sung overload:
+Since **Java 11**, `java.nio.channels.Selector` adds the overload:
 
 ~~~java
 int select(java.util.function.Consumer<SelectionKey> action)
         throws IOException;
 ~~~
 
-Phương thức này cho phép đưa logic xử lý key vào **callback** (`Consumer<SelectionKey>`). Khi một channel sẵn sàng cho ít nhất một hoạt động thuộc `interestOps` của key, selector gọi `action.accept(key)`. Đó là cơ chế **dispatch sự kiện sẵn sàng I/O**; callback vẫn chạy trên **thread đang gọi `select`**, không tự mở thread hay biến `read`/`write` thành tác vụ nền.
+This method lets you pass key-handling logic as a **callback** (`Consumer<SelectionKey>`). When a channel is ready for at least one operation in the key's `interestOps`, the selector invokes `action.accept(key)`. This is an **I/O readiness event dispatch** mechanism; the callback still runs on **the thread calling `select`**, and does not automatically spawn threads or turn `read`/`write` into background tasks.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 selector.select(key -> {
     if (key.isValid() && key.isReadable()) {
-        // Đọc dữ liệu từ channel tương ứng.
+        // Read data from the corresponding channel.
     }
 });
 ~~~
 
-Đây là **đoạn minh họa**, chưa phải chương trình độc lập; cần tạo selector, đăng ký channel non-blocking, xử lý IOException và đóng tài nguyên.
+This is an **illustrative snippet**, not a standalone program; you still need to create the selector, register a non-blocking channel, handle `IOException`, and close resources.
 
-Hàm `select(Consumer)` vẫn được hỗ trợ trên các Java hiện hành. Nó là lựa chọn API cùng tồn tại với `select()` và `selectedKeys()` truyền thống; việc dùng callback **không làm thay đổi bản chất non-blocking của channel hay yêu cầu quản lý vòng đời**.
+The `select(Consumer)` method remains supported in current Java releases. It is an API option that coexists with traditional `select()` and `selectedKeys()`; using callbacks **does not change the non-blocking nature of channels or lifecycle management requirements**.
 
-## 2. Những thành phần trong một lần chọn và xử lý
+## 2. Components in a selection and handling cycle
 
-Các lớp/khái niệm chính:
+Key classes and concepts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Selector` | Theo dõi các channel đã đăng ký, thực hiện chọn key sẵn sàng |
-| `SelectableChannel` | Channel có thể đăng ký với selector, ví dụ `SocketChannel`, `ServerSocketChannel`, `DatagramChannel` hoặc `Pipe.SourceChannel` |
-| `SelectionKey` | Liên kết một channel với selector, lưu `interestOps`, `readyOps` và dữ liệu `attachment` tùy chọn |
-| `Consumer<SelectionKey>` | Callback được gọi với key được chọn |
-| `interestOps` | Những hoạt động chương trình đang quan tâm, như `OP_READ`, `OP_WRITE`, `OP_CONNECT`, `OP_ACCEPT` |
-| `readyOps` | Những hoạt động được ghi nhận sẵn sàng trong kết quả lựa chọn hiện tại |
-| `wakeup()` | Yêu cầu một phép select đang chặn, hoặc phép select kế tiếp, trả về sớm theo hợp đồng |
+| `Selector` | Monitors registered channels and selects ready keys |
+| `SelectableChannel` | A channel that can be registered with a selector, such as `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, or `Pipe.SourceChannel` |
+| `SelectionKey` | Associates a channel with a selector, storing `interestOps`, `readyOps`, and an optional `attachment` object |
+| `Consumer<SelectionKey>` | Callback invoked with a selected key |
+| `interestOps` | Operations the program is interested in, such as `OP_READ`, `OP_WRITE`, `OP_CONNECT`, `OP_ACCEPT` |
+| `readyOps` | Operations reported ready in the current selection result |
+| `wakeup()` | Requests a blocking select call, or the next select call, to return early according to contract |
 
-Một chu trình thông dụng:
+A typical cycle:
 
 ~~~text
-Mở Selector và SelectableChannel
+Open Selector and SelectableChannel
               |
               v
 Channel.configureBlocking(false)
@@ -56,24 +56,24 @@ channel.register(selector, interestOps, attachment)
 selector.select(key -> { ... })
               |
               v
-Callback nhận SelectionKey có readyOps phù hợp
+Callback receives SelectionKey with matching readyOps
               |
               v
-Kiểm tra key.isValid(), key.isReadable()/isWritable() ...
+Check key.isValid(), key.isReadable()/isWritable() ...
               |
               v
-Đọc/ghi trên channel; quản lý buffer và interestOps
+Read/write on channel; manage buffers and interestOps
               |
               v
-Quay lại select khi còn tiếp tục phục vụ
+Loop back to select while continuing to serve
               |
               v
-Đóng channel và selector ở cuối vòng đời
+Close channel and selector at the end of lifecycle
 ~~~
 
-**Điều kiện đăng ký:** một `SelectableChannel` cần ở **non-blocking mode** để đăng ký với selector. `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, `Pipe.SourceChannel` là ví dụ; `FileChannel` thông thường **không phải** `SelectableChannel` và không thể đăng ký với selector.
+**Registration requirement:** a `SelectableChannel` must be in **non-blocking mode** to register with a selector. `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, and `Pipe.SourceChannel` are examples; a standard `FileChannel` is **not** a `SelectableChannel` and cannot be registered with a selector.
 
-## 3. Hợp đồng chính xác của `select(Consumer)`
+## 3. Exact contract of `select(Consumer)`
 
 API:
 
@@ -81,59 +81,59 @@ API:
 int count = selector.select(key -> handle(key));
 ~~~
 
-Những điểm quan trọng:
+Important points:
 
-1. **Blocking:** `select(action)` chờ cho đến khi có ít nhất một channel được chọn, có `wakeup()`, thread bị interrupt hoặc selector bị đóng/điều kiện khác theo hợp đồng. Không có timeout mặc định; với môi trường cần giới hạn thời gian, dùng `select(action, timeout)`.
-2. **Lựa chọn theo interest set:** selector kiểm tra readiness của các hoạt động đã đăng ký trong `key.interestOps()`, rồi chuyển key cho callback. Không tự xử lý dữ liệu ứng dụng.
-3. **Callback có thể được gọi hơn một lần cho cùng một key trong một lần select:** nếu một channel sẵn sàng cho nhiều hoạt động, implementation được phép chia các hoạt động thành những tập `readyOps` khác nhau và gọi callback nhiều lần cho cùng key. Các tập này không lặp các bit đã được callback nhận trước đó trong cùng lần chọn.
-4. **Giá trị trả về là số key phân biệt được xử lý**, có thể bằng 0, **không nhất thiết là số lần callback được gọi**. Không dùng giá trị trả về như byte count hoặc số message.
-5. **Readiness là tín hiệu về khả năng I/O, không bảo đảm tiến độ cụ thể:** non-blocking `read` có thể trả 0, đọc ít byte hơn yêu cầu hoặc trả -1 khi peer đóng đầu ghi; non-blocking `write` có thể ghi một phần hoặc 0. Cần xử lý các kết quả thực tế của operation.
-6. **Ngoại lệ từ callback được chuyển ra caller.** `Consumer.accept` không khai báo checked `IOException`, nên code callback phải tự bắt và quyết định xử lý, chẳng hạn bọc vào `UncheckedIOException` hoặc lưu lỗi để xử lý ngoài callback.
-7. **Callback được gọi khi selector và selected-key set đang được đồng bộ.** Tránh công việc dài/blocking, tránh khóa theo thứ tự có thể gây deadlock; **không gọi lại `select` trên cùng selector bên trong callback**, vì reentrant selection không được đặc tả nhất quán.
+1. **Blocking:** `select(action)` waits until at least one channel is selected, `wakeup()` is called, the thread is interrupted, or the selector is closed / another contract condition is met. There is no default timeout; when a time limit is needed, use `select(action, timeout)`.
+2. **Selection by interest set:** the selector checks readiness for the operations registered in `key.interestOps()`, then passes the key to the callback. It does not process application data itself.
+3. **The callback may be invoked more than once for the same key in a single selection:** if a channel is ready for multiple operations, the implementation is allowed to split the operations into distinct `readyOps` sets and invoke the callback multiple times for the same key. These sets do not repeat bits already received by the callback earlier in the same selection.
+4. **The return value is the number of distinct keys handled**, which may be 0, and is **not necessarily the number of times the callback was invoked**. Do not treat the return value as a byte count or message count.
+5. **Readiness is a hint about I/O capability, not a guarantee of specific progress:** a non-blocking `read` may return 0, read fewer bytes than requested, or return -1 when the peer closes its write side; a non-blocking `write` may write partially or 0. You must handle the actual results of the operation.
+6. **Exceptions from the callback are propagated to the caller.** `Consumer.accept` does not declare checked `IOException`, so callback code must catch and decide how to handle it, such as wrapping it in `UncheckedIOException` or storing the error to handle outside the callback.
+7. **The callback is invoked while synchronized on the selector and its selected-key set.** Avoid long or blocking work and avoid lock ordering that could cause deadlock; **do not call `select` again on the same selector inside the callback**, because reentrant selection is not consistently specified.
 
-Đối với hệ thống có nhiều thread, key có thể đã bị hủy hoặc interest set thay đổi trước khi callback được gọi. Tài liệu API cho phép một số tình huống phụ thuộc implementation, kể cả callback nhận **key không còn valid**. Vì vậy hãy kiểm tra `key.isValid()` trước khi gọi `isReadable()`, `isWritable()` hoặc `readyOps()` nếu ứng dụng có thể hủy key đồng thời.
+In multi-threaded systems, a key may have been cancelled or its interest set modified before the callback is invoked. The API documentation permits certain implementation-dependent scenarios, including invoking the callback with **a key that is no longer valid**. Therefore, check `key.isValid()` before calling `isReadable()`, `isWritable()`, or `readyOps()` if the application can cancel keys concurrently.
 
-### Callback được kích hoạt, nhưng có tự chạy song song không?
+### The callback is triggered, but does it run in parallel automatically?
 
-Không. `Consumer<SelectionKey>` là **hàm được gọi đồng bộ trong selection operation**, không phải một `Executor`. Tính năng này giúp viết event loop gọn hơn, nhưng không tự giải quyết concurrency, backpressure hay phân phối tải CPU. Nếu callback thực hiện xử lý CPU dài hoặc I/O blocking trên tài nguyên khác, cả luồng selector có thể bị chậm.
+No. `Consumer<SelectionKey>` is **a function invoked synchronously within the selection operation**, not an `Executor`. This feature makes event loops cleaner to write, but does not by itself solve concurrency, backpressure, or CPU load distribution. If a callback performs heavy CPU processing or blocking I/O on another resource, the entire selector thread can be delayed.
 
-## 4. Ba overload callback trong Java 11+
+## 4. The three callback overloads in Java 11+
 
-| Phương thức | Blocking | Hành vi khi chưa có channel sẵn sàng |
+| Method | Blocking | Behavior when no channel is ready |
 | --- | --- | --- |
-| `select(Consumer<SelectionKey> action)` | Có, không đặt timeout | Chờ readiness, `wakeup`, interrupt hoặc điều kiện đánh thức theo API |
-| `select(Consumer<SelectionKey> action, long timeout)` | Có giới hạn nếu `timeout > 0` | Chờ xấp xỉ số millisecond đã cung cấp; `timeout == 0` nghĩa là chờ vô hạn |
-| `selectNow(Consumer<SelectionKey> action)` | Không | Trả về ngay, số key có thể là 0 |
+| `select(Consumer<SelectionKey> action)` | Yes, no timeout set | Waits for readiness, `wakeup`, interrupt, or API wake condition |
+| `select(Consumer<SelectionKey> action, long timeout)` | Bounded if `timeout > 0` | Waits approximately the given milliseconds; `timeout == 0` means wait indefinitely |
+| `selectNow(Consumer<SelectionKey> action)` | No | Returns immediately; key count may be 0 |
 
-Ví dụ dùng khi xây event loop:
+Example usage when building an event loop:
 
 ~~~java
-// Chờ tối đa khoảng 2 giây.
+// Wait up to about 2 seconds.
 int processed = selector.select(this::handleKey, 2_000L);
 
-// Chỉ kiểm tra những channel sẵn sàng ngay lúc này.
+// Check only channels that are ready right now.
 int immediate = selector.selectNow(this::handleKey);
 
-// Chờ vô hạn cho đến khi có sự kiện/được đánh thức.
+// Wait indefinitely until an event occurs or woken up.
 int blocking = selector.select(this::handleKey);
 ~~~
 
-Ba dòng trên là **mã minh họa** cho một lớp có phương thức `handleKey(SelectionKey)` và đối tượng `selector` hợp lệ. `this::handleKey` là **method reference** tương đương truyền một `Consumer<SelectionKey>` phù hợp.
+The three lines above are **illustrative code** for a class that has a `handleKey(SelectionKey)` method and a valid `selector` object. `this::handleKey` is a **method reference** equivalent to passing a matching `Consumer<SelectionKey>`.
 
-Giới hạn cần nhớ:
+Limits to remember:
 
-- `timeout > 0` được tính bằng **milli giây**, có thể trả về trước do `wakeup`, interrupt hoặc readiness. Đây **không phải bảo đảm thời gian thực chính xác**.
-- `timeout == 0` là **chờ vô hạn**, không phải polling.
-- `timeout < 0` ném `IllegalArgumentException`.
-- `selectNow(action)` không chặn; lời gọi này cũng làm hết hiệu lực của những `wakeup()` trước đó chưa được tiêu thụ theo hợp đồng.
-- Dù chọn overload nào, nếu không có key được xử lý, kết quả có thể là **0**; đừng xem mọi `0` như lỗi.
-- `select(action)` nên đặt trong vòng đời có cách dừng rõ ràng nếu dùng cho server, thường thông qua biến trạng thái và `wakeup()`/`close()` phối hợp.
+- `timeout > 0` is measured in **milliseconds**, and may return early due to `wakeup`, interrupt, or readiness. This is **not a hard real-time guarantee**.
+- `timeout == 0` means **wait indefinitely**, not polling.
+- `timeout < 0` throws `IllegalArgumentException`.
+- `selectNow(action)` is non-blocking; this call also clears the effect of any previous unconsumed `wakeup()` per contract.
+- Regardless of which overload is chosen, if no key is processed, the result can be **0**; do not treat every `0` as an error.
+- `select(action)` should be placed in a lifecycle with a clear shutdown mechanism when used in a server, typically via a state flag combined with `wakeup()`/`close()`.
 
-## 5. Ví dụ hoàn chỉnh: nhận dữ liệu từ `Pipe` bằng callback
+## 5. Complete example: receiving data from a `Pipe` using a callback
 
-Ví dụ dùng **một `Pipe` nội bộ** thay vì network socket, nên không cần mở port hay phụ thuộc server bên ngoài. `Pipe.SourceChannel` hỗ trợ `OP_READ`, đủ để minh họa selector xử lý readiness và đọc byte.
+The example uses **an internal `Pipe`** instead of a network socket, so there is no need to open ports or depend on an external server. `Pipe.SourceChannel` supports `OP_READ`, which is sufficient to demonstrate the selector handling readiness and reading bytes.
 
-Tạo file **SelectorConsumerDemo.java**:
+Create the file **SelectorConsumerDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -189,14 +189,14 @@ public class SelectorConsumerDemo {
 }
 ~~~
 
-Biên dịch với JDK hỗ trợ Java 11:
+Compile with a JDK supporting Java 11:
 
 ~~~bash
 javac --release 11 SelectorConsumerDemo.java
 java SelectorConsumerDemo
 ~~~
 
-**Stdout của chương trình trên môi trường đã kiểm thử** (JDK 24, default NIO provider):
+**Program stdout in the tested environment** (JDK 24, default NIO provider):
 
 ~~~text
 attachment=demoPipe
@@ -205,24 +205,24 @@ selected=1
 afterDrain=0
 ~~~
 
-Để phần ví dụ chạy ổn định: chỉ đăng ký **một** `SourceChannel` cho `OP_READ`, viết một payload nhỏ `PING` vào `SinkChannel` **trước khi** gọi `select`, rồi đọc hết payload bằng callback. `selectNow` sau đó kiểm tra lần hai và không tìm thấy thêm dữ liệu đang chờ.
+To make the example run reliably: register only **one** `SourceChannel` for `OP_READ`, write a small `PING` payload into `SinkChannel` **before** calling `select`, and read the full payload in the callback. `selectNow` then checks a second time and finds no more pending data.
 
-**Diễn giải từng bước:**
+**Step-by-step explanation:**
 
-1. `Pipe.open()` tạo hai đầu: `sink` để ghi và `source` để đọc.
-2. `source.configureBlocking(false)` chuyển source sang non-blocking trước khi `register`; nếu giữ blocking mode, `register` không hợp lệ.
-3. `source.register(selector, OP_READ, "demoPipe")` đăng ký theo dõi đọc, kèm `attachment` để callback biết ngữ cảnh.
-4. Vòng `while (payload.hasRemaining())` ghi đủ bốn byte; không giả định một lời gọi `write` luôn ghi hết mọi byte cho mọi channel.
-5. `selector.select(key -> {...})` chờ readiness rồi gọi lambda. Callback kiểm tra tính hợp lệ và `isReadable()`, đọc bytes từ channel bằng `ByteBuffer` và giải mã UTF-8.
-6. `bytesRead > 0` đảm bảo không xử lý buffer như một message mới khi non-blocking read trả 0 hoặc EOF -1.
-7. Kết quả `selected=1` là số **key phân biệt được xử lý** trong lần chọn này, không phải số byte. `afterDrain=0` cho thấy lần chọn không chặn ngay sau khi đọc hết payload không có key sẵn sàng nữa trong môi trường thử nghiệm.
-8. `try-with-resources` đóng `source`, `sink` và `selector` ở cuối; callback không đóng selector trong khi đang chạy.
+1. `Pipe.open()` creates two ends: `sink` for writing and `source` for reading.
+2. `source.configureBlocking(false)` switches the source to non-blocking before `register`; if left in blocking mode, `register` is invalid.
+3. `source.register(selector, OP_READ, "demoPipe")` registers read interest, along with an `attachment` so the callback has context.
+4. The `while (payload.hasRemaining())` loop writes all four bytes; do not assume a single `write` call always writes all bytes for every channel.
+5. `selector.select(key -> {...})` waits for readiness and invokes the lambda. The callback checks validity and `isReadable()`, reads bytes from the channel using `ByteBuffer`, and decodes UTF-8.
+6. `bytesRead > 0` ensures the buffer is not treated as a new message when a non-blocking read returns 0 or EOF -1.
+7. The result `selected=1` is the number of **distinct keys handled** in this selection, not the byte count. `afterDrain=0` shows that the immediate non-blocking selection right after draining the payload finds no ready keys in the test environment.
+8. `try-with-resources` closes `source`, `sink`, and `selector` at the end; the callback does not close the selector while running.
 
-Ví dụ có một payload ngắn để minh họa cơ chế. **Trong ứng dụng mạng thực tế**, một lần `read` không bảo đảm nhận trọn một message: cần vòng đọc, bộ đệm tích lũy, giải mã đúng encoding và giao thức phân khung thông điệp. Không coi một lần callback là một message ứng dụng.
+The example uses a short payload to illustrate the mechanism. **In real network applications**, a single `read` is not guaranteed to receive a full message: you need a read loop, accumulation buffers, proper encoding decoding, and message framing protocols. Do not treat one callback invocation as one application message.
 
-## 6. So với `select()` và `selectedKeys()`
+## 6. Comparison with `select()` and `selectedKeys()`
 
-Trước khi có overload callback, cách viết thông dụng là gọi `select()`, duyệt các key từ `selectedKeys()` và **xóa từng key đã xử lý khỏi tập** để tránh lưu lại trong selected-key set:
+Before the callback overloads existed, the common pattern was to call `select()`, iterate over keys from `selectedKeys()`, and **remove each handled key from the set** so it would not remain in the selected-key set:
 
 ~~~java
 int selected = selector.select();
@@ -231,112 +231,112 @@ if (selected > 0) {
             selector.selectedKeys().iterator();
     while (iter.hasNext()) {
         SelectionKey key = iter.next();
-        iter.remove(); // Loại khỏi selected-key set sau khi lấy key.
+        iter.remove(); // Remove from selected-key set after retrieving the key.
         if (key.isValid() && key.isReadable()) {
-            // Xử lý channel của key.
+            // Handle the key's channel.
         }
     }
 }
 ~~~
 
-Đây là **đoạn minh họa**, có thể đặt trong code đã tạo selector và đăng ký channel; phần I/O cụ thể cần bổ sung.
+This is an **illustrative snippet**, which can be placed in code that already created a selector and registered channels; specific I/O handling must be added.
 
-Với callback Java 11+:
+With Java 11+ callbacks:
 
 ~~~java
 int selected = selector.select(key -> {
     if (key.isValid() && key.isReadable()) {
-        // Xử lý trực tiếp key vừa được chọn.
+        // Handle the newly selected key directly.
     }
 });
 ~~~
 
-**Điểm khác biệt chính:** Theo hợp đồng `Selector`, các phương thức `select(action)`, `select(action, timeout)` và `selectNow(action)` **thực hiện action mà không thêm các key được chọn vào selected-key set**. Chương trình thường không phải tự duyệt rồi `iterator.remove()` cho những key do phép chọn callback cung cấp.
+**Main difference:** According to the `Selector` contract, `select(action)`, `select(action, timeout)`, and `selectNow(action)` **perform the action without adding the selected keys to the selected-key set**. Applications generally do not need to iterate manually and call `iterator.remove()` for keys delivered by callback-based selection.
 
-**Lưu ý implementation:** Java cho phép implementation mặc định của một số overload callback **dùng selected-key set như bước trung gian** và tài liệu nêu rằng tập này **có thể còn hoặc không còn phần tử lúc lời gọi kết thúc**. Hơn nữa, nếu chương trình đã dùng các phương thức `select()` truyền thống trước đó thì tập selected key có thể sẵn nội dung. Vì vậy:
+**Implementation note:** Java allows the default implementation of some callback overloads to **use the selected-key set as an intermediate step**, and the documentation states that this set **may or may not be empty when the call completes**. Moreover, if the program previously used traditional `select()` methods, the selected-key set might already contain entries. Therefore:
 
-- **Không dựa vào `selector.selectedKeys().isEmpty()` để suy ra callback đã hoặc chưa được gọi**.
-- Không coi selected-key set là nhật ký toàn bộ callback.
-- Khi dùng cả hai kiểu API trong cùng selector, cần hiểu và quản lý trạng thái selected-key set theo hợp đồng cụ thể.
-- Các phương thức `select()` truyền thống vẫn được hỗ trợ và có giá trị khi ứng dụng muốn chủ động quản lý selected-key set. Đừng coi chúng là API đã bị loại bỏ.
+- **Do not rely on `selector.selectedKeys().isEmpty()` to infer whether callbacks were or were not invoked**.
+- Do not treat the selected-key set as a log of all callbacks.
+- When mixing both API styles on the same selector, understand and manage selected-key set state according to the exact contract.
+- Traditional `select()` methods remain supported and valuable when an application wants active control over the selected-key set. Do not treat them as removed APIs.
 
-## 7. `SelectionKey`: kiểm tra và xử lý đúng hoạt động
+## 7. `SelectionKey`: checking and handling operations properly
 
-Tùy loại channel, key có thể quan tâm:
+Depending on the channel type, a key can be interested in:
 
-| Bit hoạt động | Ý nghĩa | Channel ví dụ |
+| Operation bit | Meaning | Example channels |
 | --- | --- | --- |
-| `SelectionKey.OP_ACCEPT` | Server socket có kết nối đến có thể accept | `ServerSocketChannel` |
-| `SelectionKey.OP_CONNECT` | Kết nối non-blocking có thể hoàn tất | `SocketChannel` |
-| `SelectionKey.OP_READ` | Channel có thể đọc | `SocketChannel`, `Pipe.SourceChannel`, `DatagramChannel` |
-| `SelectionKey.OP_WRITE` | Channel có thể ghi | `SocketChannel`, `Pipe.SinkChannel`, `DatagramChannel` |
+| `SelectionKey.OP_ACCEPT` | Server socket has an incoming connection ready to accept | `ServerSocketChannel` |
+| `SelectionKey.OP_CONNECT` | Non-blocking connection can complete | `SocketChannel` |
+| `SelectionKey.OP_READ` | Channel is ready for reading | `SocketChannel`, `Pipe.SourceChannel`, `DatagramChannel` |
+| `SelectionKey.OP_WRITE` | Channel is ready for writing | `SocketChannel`, `Pipe.SinkChannel`, `DatagramChannel` |
 
-**Không phải channel nào cũng hỗ trợ mọi bit.** Phải kiểm tra bằng `channel.validOps()` hoặc dùng đúng loại channel. Khi đăng ký operation không hỗ trợ, `register` có thể ném `IllegalArgumentException`. Khi channel còn ở blocking mode, đăng ký với selector ném `IllegalBlockingModeException`.
+**Not every channel supports every bit.** Check with `channel.validOps()` or use the appropriate channel type. Registering an unsupported operation may throw `IllegalArgumentException`. Registering a channel still in blocking mode throws `IllegalBlockingModeException`.
 
-Trong callback:
+Inside the callback:
 
 ~~~java
 selector.select(key -> {
     if (!key.isValid()) return;
     if (key.isAcceptable()) {
-        // Accept kết nối trên ServerSocketChannel.
+        // Accept connection on ServerSocketChannel.
     }
     if (key.isConnectable()) {
-        // Hoàn tất kết nối trên SocketChannel khi cần.
+        // Finish connection on SocketChannel when needed.
     }
     if (key.isReadable()) {
-        // Đọc từng phần và quản lý EOF.
+        // Read incrementally and handle EOF.
     }
     if (key.isWritable()) {
-        // Ghi từng phần, giữ lại buffer chưa viết hết.
+        // Write incrementally, retaining unwritten buffer data.
     }
 });
 ~~~
 
-Đây là **mẫu dispatch**, không phải code runnable độc lập. Các thao tác thực tế phải dựa trên loại channel, có xử lý checked `IOException` và kiểm tra vòng đời của key.
+This is a **dispatch pattern**, not standalone runnable code. Actual operations depend on the channel type, with checked `IOException` handling and key lifecycle checks.
 
-`key.interestOps()` là những điều ta muốn giám sát; `key.readyOps()` và các hàm `isReadable()`, `isWritable()` biểu thị những hoạt động readiness đã được chọn. **Readiness không giống khả năng hoàn thành hết công việc.** Khi callback đọc mà không còn dữ liệu, hoặc ghi mà buffer chưa hết, cần quản lý trạng thái và chờ sự kiện tiếp theo.
+`key.interestOps()` represents what we want to monitor; `key.readyOps()` and `isReadable()`/`isWritable()` indicate which readiness operations were selected. **Readiness is not the same as ability to finish all work.** When a callback reads and no more data is available, or writes and buffer data remains, manage state and wait for the next event.
 
-### Attachment giúp callback phân biệt kết nối
+### Attachments help callbacks distinguish connections
 
-`SelectionKey` có `attach(Object)` / `attachment()`. Ví dụ có thể gắn một object giữ `ByteBuffer`, ID phiên, trạng thái protocol hoặc ngữ cảnh của connection:
+`SelectionKey` provides `attach(Object)` / `attachment()`. For example, you can attach an object holding a `ByteBuffer`, session ID, protocol state, or connection context:
 
 ~~~java
 SelectionKey key = channel.register(
         selector, SelectionKey.OP_READ, connectionState);
 
-// Trong Consumer:
+// Inside Consumer:
 Object state = key.attachment();
 ~~~
 
-Đoạn này là **mã minh họa**: `channel` và `connectionState` cần được tạo hợp lệ. Nếu làm server có nhiều kết nối, attachment giúp callback truy cập trạng thái mà không cần map riêng chỉ để tra cứu từng key. Nhưng object gắn vào vẫn cần được quản lý an toàn khi nhiều thread cùng truy cập.
+This snippet is **illustrative code**: `channel` and `connectionState` must be validly created. When building a server with many connections, attachments let the callback access state without needing a separate map just to look up each key. However, the attached object must still be safely managed when accessed by multiple threads.
 
-## 8. Quản lý interest set để tránh vòng lặp bận
+## 8. Managing the interest set to avoid busy loops
 
-Với `SocketChannel`, `OP_WRITE` thường được báo ready khi buffer hệ điều hành còn chỗ, kể cả ứng dụng **không có dữ liệu muốn gửi**. Đăng ký `OP_WRITE` mọi lúc dễ khiến event loop quay liên tục và tiêu tốn CPU.
+For `SocketChannel`, `OP_WRITE` is often reported ready whenever the OS send buffer has space, even when the application **has no data to send**. Keeping `OP_WRITE` registered at all times can easily cause the event loop to spin continuously and waste CPU.
 
-Một chính sách thường dùng:
+A common policy:
 
-1. Chỉ quan tâm `OP_WRITE` khi thực sự còn dữ liệu chờ ghi trong buffer/hàng đợi.
-2. Khi callback `isWritable()`, ghi được bao nhiêu thì ghi, giữ nguyên phần còn lại nếu chưa xong.
-3. Khi buffer đã cạn, bỏ bit `OP_WRITE` khỏi `interestOps`.
-4. Khi có dữ liệu mới từ thread khác, cập nhật interest set theo thiết kế đồng bộ hóa rồi gọi `selector.wakeup()` khi cần để vòng chọn nhận thay đổi.
+1. Only express interest in `OP_WRITE` when there is actually data waiting to be written in a buffer or queue.
+2. When the callback sees `isWritable()`, write as much as possible and keep the remaining data if unfinished.
+3. Once the buffer is drained, clear the `OP_WRITE` bit from `interestOps`.
+4. When new data arrives from another thread, update the interest set according to your synchronization design and call `selector.wakeup()` as needed so the selection loop picks up the change.
 
-Ví dụ thay đổi interest set:
+Example of updating the interest set:
 
 ~~~java
 if (key.isValid()) {
     key.interestOps(key.interestOps() | SelectionKey.OP_WRITE);
 }
-// Khi đã gửi xong:
+// When done sending:
 if (key.isValid()) {
     key.interestOps(key.interestOps() & ~SelectionKey.OP_WRITE);
 }
 ~~~
 
-Đây là **đoạn minh họa**, chỉ hợp lệ khi channel hỗ trợ `OP_WRITE`; tránh chạy nó cho `Pipe.SourceChannel` ví dụ ở phần 5. `interestOps` được thay đổi trong một lần selection có thể chỉ được phản ánh ở **lần selection tiếp theo**, vì hệ điều hành được hỏi readiness theo interest set ở thời điểm thao tác bắt đầu.
+This is an **illustrative snippet**, valid only when the channel supports `OP_WRITE`; avoid running it on the `Pipe.SourceChannel` from section 5. Changes to `interestOps` made during a selection operation may only take effect on **the next selection operation**, because the OS is queried for readiness based on the interest set at the time the operation started.
 
-Đừng thiết kế vòng:
+Do not design a loop like:
 
 ~~~java
 while (running) {
@@ -344,112 +344,112 @@ while (running) {
 }
 ~~~
 
-mà không có cơ chế chờ/giới hạn vòng quay; gọi `selectNow` liên tục có thể tiêu tốn CPU khi không có sự kiện. Trong event loop dài hạn, thường kết hợp `select(action)` hoặc `select(action, timeout)` với trạng thái dừng và `wakeup`.
+without a wait or throttling mechanism; calling `selectNow` continuously can burn CPU when no events occur. In long-running event loops, combine `select(action)` or `select(action, timeout)` with a stop flag and `wakeup`.
 
-## 9. Lỗi và tình huống đặc biệt cần xử lý
+## 9. Errors and special cases to handle
 
-### 9.1 Callback ném ngoại lệ
+### 9.1 Callback throws an exception
 
-`Consumer.accept` không khai báo `throws IOException`. Nếu đọc channel trong callback, phải tự lựa chọn cách xử lý:
+`Consumer.accept` does not declare `throws IOException`. If you read from a channel inside the callback, you must choose how to handle it:
 
 ~~~java
 selector.select(key -> {
     try {
-        handleIO(key); // Giả sử handleIO throws IOException.
+        handleIO(key); // Suppose handleIO throws IOException.
     } catch (IOException e) {
         throw new java.io.UncheckedIOException(e);
     }
 });
 ~~~
 
-Đây là **mã minh họa**, `handleIO` cần do ứng dụng cung cấp. Nếu callback ném exception, phép chọn chuyển exception đến caller. Đừng âm thầm bỏ lỗi I/O, bởi việc đó có thể để lại một kết nối lỗi đang liên tục báo ready.
+This is **illustrative code**; `handleIO` must be provided by the application. If the callback throws an exception, the selection operation propagates the exception to the caller. Do not silently swallow I/O errors, because doing so can leave a broken connection continuously reporting ready.
 
-Khi cần ứng dụng tiếp tục phục vụ các kết nối khác, thiết kế chiến lược riêng: ghi log đủ ngữ cảnh, hủy key/đóng channel bị lỗi ở thời điểm thích hợp và quản lý lỗi theo connection. **Không assume** một callback ném ngoại lệ sẽ tự dọn tất cả channel.
+When the application needs to keep serving other connections, design an explicit strategy: log with sufficient context, cancel the key / close the broken channel at the right time, and manage errors per connection. **Do not assume** a callback throwing an exception will automatically clean up all channels.
 
-### 9.2 Key không valid hoặc bị cancel
+### 9.2 Invalid or cancelled key
 
-`key.cancel()` hủy đăng ký; `channel.close()` cũng làm đăng ký liên quan bị hủy. Key đã cancel có thể chưa được loại khỏi mọi tập cho đến lần selection tiếp theo. Callback cần kiểm tra `isValid()` nếu có khả năng bị hủy đồng thời.
+`key.cancel()` cancels registration; `channel.close()` also causes related registrations to be cancelled. A cancelled key may not be removed from all sets until the next selection operation. Callbacks should check `isValid()` if concurrent cancellation is possible.
 
 ~~~java
 if (!key.isValid()) return;
-// Sau đó mới dùng isReadable()/readyOps(), có kiểm soát race nếu đa luồng.
+// Only then use isReadable()/readyOps(), handling races if multi-threaded.
 ~~~
 
-Chỉ kiểm tra một lần **không xóa hoàn toàn race** khi thread khác có thể đóng channel ngay sau đó. Bảo vệ trạng thái kết nối và xử lý ngoại lệ tại điểm I/O.
+Checking once **does not completely eliminate races** when another thread can close the channel immediately afterward. Protect connection state and handle exceptions at the I/O point.
 
-### 9.3 `wakeup()`, interrupt và close
+### 9.3 `wakeup()`, interrupt, and close
 
-- `selector.wakeup()` cho phép làm một lời gọi `select` đang đợi trả về sớm. Lời gọi `select` có thể trả về **0** mà không hề gọi callback; đây không nhất thiết là lỗi.
-- Thread đang chờ bị `interrupt()` cũng có thể khiến selector được đánh thức; cần quản lý trạng thái interrupt phù hợp.
-- `selector.close()` kết thúc vòng đời selector, làm các key liên quan mất hiệu lực/hủy đăng ký, **không tự đóng mọi channel đã đăng ký**. Chủ sở hữu channel vẫn phải quản lý việc đóng riêng.
-- Nếu callback tự đóng selector, sau khi action hoàn tất `select(Consumer)` có thể ném `ClosedSelectorException` theo tài liệu. Thiết kế nên để vòng điều phối bên ngoài quyết định khi nào đóng.
-- Không gọi `select` lồng nhau trên cùng selector ngay trong callback; tài liệu quy định hành vi reentrant selection là **implementation-specific**, không cung cấp hợp đồng portable.
+- `selector.wakeup()` causes a waiting `select` call to return early. The `select` call may return **0** without ever invoking the callback; this is not necessarily an error.
+- Calling `interrupt()` on the waiting thread can also wake the selector; manage interrupt status appropriately.
+- `selector.close()` ends the selector's lifecycle and invalidates/cancels associated keys, **without automatically closing all registered channels**. Channel owners must still manage closing channels separately.
+- If the callback closes the selector itself, after the action finishes `select(Consumer)` may throw `ClosedSelectorException` according to the documentation. Your design should let the outer orchestration loop decide when to close.
+- Do not make nested `select` calls on the same selector inside a callback; the documentation specifies reentrant selection behavior as **implementation-specific**, with no portable contract.
 
-### 9.4 Đồng bộ hóa và nghẽn callback
+### 9.4 Synchronization and callback stalls
 
-`select(action)` thực hiện callback khi đang đồng bộ trên selector và selected-key set. Công việc chờ khóa hoặc I/O blocking lâu trong callback có thể khóa hoạt động của selector, trì hoãn các kết nối khác. Nếu muốn chuyển công việc nặng sang executor, nên sao chép/đóng gói ngữ cảnh cần thiết và quản lý đăng ký/interestOps theo thiết kế thread-safe; không giữ `SelectionKey` rồi sử dụng trạng thái readiness cũ vô thời hạn như một sự kiện bất biến.
+`select(action)` executes the callback while synchronized on the selector and the selected-key set. Waiting on locks or performing long blocking I/O inside the callback can stall selector operations and delay other connections. If you want to offload heavy work to an executor, copy or encapsulate the needed context and manage registration/`interestOps` in a thread-safe design; do not hold onto a `SelectionKey` and rely on stale readiness state indefinitely as an immutable event.
 
-Với `readyOps`, các giá trị có thể bị cập nhật ở lần chọn kế tiếp. Không dùng dữ liệu này như bằng chứng rằng một channel **vẫn** ready vào lúc thread xử lý khác thực thi.
+Regarding `readyOps`, values may be updated on the next selection. Do not use this data as proof that a channel is **still** ready by the time another worker thread runs.
 
-## 10. Khi nào nên dùng callback và khi nào nên dùng kiểu duyệt set?
+## 10. When to use callbacks vs. iterating the key set?
 
-**`select(Consumer)` phù hợp khi:**
+**`select(Consumer)` fits well when:**
 
-- Logic event loop đã được tổ chức thành handler nhận `SelectionKey`.
-- Muốn xử lý trực tiếp key sẵn sàng và tránh quản lý thủ công iterator của `selectedKeys()` cho sự kiện trong lần chọn callback.
-- Cần gắn trạng thái với key bằng attachment và dispatch `OP_ACCEPT`/`OP_READ`/`OP_WRITE` rõ ràng.
-- Đang dùng Java 11+ và muốn viết code tập trung vào hành vi xử lý readiness.
+- Event loop logic is already organized as a handler accepting `SelectionKey`.
+- You want to handle ready keys directly and avoid manually managing the `selectedKeys()` iterator for events in callback-based selection.
+- You want to attach state to a key via attachment and dispatch `OP_ACCEPT`/`OP_READ`/`OP_WRITE` cleanly.
+- You are on Java 11+ and want code focused on readiness handling behavior.
 
-**`select()` + `selectedKeys()` phù hợp khi:**
+**`select()` + `selectedKeys()` fits well when:**
 
-- Thiết kế hiện tại cần thu thập key theo tập và xử lý theo một pha điều phối riêng.
-- Framework hoặc code hiện có đã quản lý selected-key set đúng hợp đồng.
-- Cần kiểm soát thời điểm duyệt và loại key theo chiến lược của ứng dụng.
+- The current design needs to collect keys as a set and process them in a separate dispatch phase.
+- Existing frameworks or code already manage the selected-key set according to contract.
+- You need control over iteration timing and key removal according to application strategy.
 
-Cả hai nhóm API **đều hiện hành và được hỗ trợ**. Chọn theo kiến trúc và rõ ràng về trạng thái; không chuyển đổi máy móc giữa hai kiểu mà bỏ qua quy tắc selected-key set và lỗi I/O.
+Both API families **are current and supported**. Choose based on architecture and state clarity; do not mechanically convert between styles while ignoring selected-key set rules and I/O error handling.
 
-## 11. Checklist kỹ thuật và lỗi phổ biến
+## 11. Technical checklist and common mistakes
 
-| Lỗi/ngộ nhận | Hệ quả | Cách sửa |
+| Mistake / misconception | Consequence | Fix |
 | --- | --- | --- |
-| Đăng ký channel khi còn blocking | `IllegalBlockingModeException` | Gọi `configureBlocking(false)` trước `register` |
-| Dùng `FileChannel` với selector | Không phải `SelectableChannel` | Dùng loại channel hỗ trợ selection hoặc API file I/O phù hợp |
-| Cho rằng `select(Consumer)` chạy callback ở thread nền | Xử lý nặng gây chặn selector | Giữ handler ngắn, điều phối công việc nặng riêng |
-| Gọi `selector.select(...)` trong chính callback | Hành vi reentrant không được bảo đảm | Hoàn tất callback rồi select lại từ event loop |
-| Coi `selected` là số lần lambda chạy hoặc số byte | Sai số liệu xử lý | Nhớ đó là **số key phân biệt được xử lý** |
-| Cho rằng mỗi key chỉ callback đúng một lần | Sai khi nhiều loại readiness | Handler phải chịu được việc cùng key nhận nhiều lượt callback |
-| Không kiểm tra `key.isValid()` | Có thể gặp `CancelledKeyException`/race | Kiểm tra valid, xử lý cancellation và concurrency |
-| Hiểu `isReadable()` là đã nhận trọn message | Cắt thiếu frame/network payload | Đọc/ghi theo vòng, buffer, protocol framing |
-| Giữ `OP_WRITE` liên tục | CPU spin do channel thường xuyên ghi được | Chỉ bật khi còn dữ liệu chờ, tắt khi đã gửi xong |
-| Coi `selectNow(action)` là lời gọi có chờ | Vòng polling bận | Chọn blocking select/timeout hoặc cơ chế chờ |
-| Coi `timeout == 0` là polling | Có thể block vô hạn | Dùng `selectNow(action)` nếu cần trả về ngay |
-| Dùng `selectedKeys().isEmpty()` như tín hiệu callback | Phụ thuộc lịch sử/implementation | Dựa vào kết quả action và trạng thái ứng dụng |
-| Callback ném `IOException` trực tiếp | Không biên dịch vì `Consumer.accept` không khai báo checked exception | Bắt/đóng gói lỗi, ví dụ `UncheckedIOException` |
-| Đóng selector rồi nghĩ mọi socket cũng đã đóng | Rò rỉ tài nguyên channel | Quản lý vòng đời selector và channel riêng |
-| Không có lối dừng cho blocking select | Thread chờ không cần thiết | Trạng thái dừng phối hợp `wakeup()/close()` |
+| Registering a channel while still blocking | `IllegalBlockingModeException` | Call `configureBlocking(false)` before `register` |
+| Using `FileChannel` with a selector | Not a `SelectableChannel` | Use a selectable channel type or suitable file I/O API |
+| Assuming `select(Consumer)` runs callbacks on a background thread | Heavy work blocks the selector | Keep handlers short; offload heavy work separately |
+| Calling `selector.select(...)` inside the callback itself | Reentrant behavior is not guaranteed | Finish callback, then select again from event loop |
+| Treating `selected` as lambda invocation count or byte count | Wrong processing metrics | Remember it is the **number of distinct keys handled** |
+| Assuming each key gets at most one callback | Breaks when multiple readiness types occur | Handler must tolerate multiple callback calls for the same key |
+| Skipping `key.isValid()` check | May hit `CancelledKeyException` / race | Check validity, handle cancellation and concurrency |
+| Interpreting `isReadable()` as having received a full message | Truncated frames / network payloads | Read/write in loops, buffer, and frame protocol messages |
+| Keeping `OP_WRITE` enabled continuously | CPU spin since channel is usually writable | Enable only when data awaits sending; disable when done |
+| Treating `selectNow(action)` as a waiting call | Busy polling loop | Choose blocking select/timeout or a wait mechanism |
+| Treating `timeout == 0` as polling | Can block indefinitely | Use `selectNow(action)` if immediate return is needed |
+| Using `selectedKeys().isEmpty()` as a callback signal | Depends on history / implementation | Rely on action results and application state |
+| Throwing `IOException` directly from callback | Fails to compile because `Consumer.accept` declares no checked exception | Catch/wrap errors, e.g., `UncheckedIOException` |
+| Closing selector and assuming all sockets are closed | Channel resource leak | Manage selector and channel lifecycles separately |
+| No exit mechanism for blocking select | Thread waits unnecessarily | Use stop state coordinated with `wakeup()/close()` |
 
-**Checklist khi review mã:**
+**Code review checklist:**
 
-1. Channel có thể chọn và đã chuyển non-blocking trước `register` chưa?
-2. Đã đăng ký đúng `interestOps` tương ứng với `validOps()` của channel chưa?
-3. Selector và channel có `try-with-resources` hoặc chiến lược đóng rõ ràng không?
-4. Callback có kiểm tra valid key và dùng đúng readiness bit không?
-5. Đã xử lý `read() == 0`, `read() == -1` và ghi từng phần khi cần chưa?
-6. Callback có công việc chặn quá lâu hoặc gọi select lồng nhau không?
-7. Có xử lý lỗi callback, `IOException`, cancel và shutdown/wakeup không?
-8. Đã hiểu `select(action, 0)` block vô hạn còn `selectNow(action)` không block chưa?
-9. Có nhầm selected-key set với số callback hoặc danh sách sự kiện đã xử lý không?
-10. Với server thật, đã kiểm soát OP_WRITE, buffer, backpressure và thread-safety chưa?
+1. Is the channel selectable and switched to non-blocking before `register`?
+2. Are the registered `interestOps` valid according to the channel's `validOps()`?
+3. Do the selector and channels use `try-with-resources` or an explicit closing strategy?
+4. Does the callback check key validity and use the right readiness bits?
+5. Are `read() == 0`, `read() == -1`, and partial writes handled when needed?
+6. Does the callback perform long blocking work or nested select calls?
+7. Are callback errors, `IOException`, cancellation, and shutdown/wakeup handled?
+8. Is it clear that `select(action, 0)` blocks indefinitely while `selectNow(action)` does not block?
+9. Is the selected-key set confused with callback count or processed event list?
+10. For real servers, are `OP_WRITE`, buffering, backpressure, and thread-safety controlled?
 
-**Ghi nhớ:** `Selector.select(Consumer<SelectionKey>)` là API **Java 11+** dùng callback để xử lý key có channel sẵn sàng ngay trong thao tác selection. Callback được gọi đồng bộ, có thể gọi nhiều lần cho một key, và kết quả trả về là **số key phân biệt**. Dù không phải tự duyệt `selectedKeys()` cho sự kiện callback, ứng dụng vẫn phải quản lý non-blocking I/O, vòng đời channel/selector, lỗi và đồng bộ hóa.
+**Key takeaway:** `Selector.select(Consumer<SelectionKey>)` is a **Java 11+** API that uses callbacks to handle keys with ready channels directly during the selection operation. Callbacks are invoked synchronously, may be called multiple times for one key, and the return value is the **number of distinct keys**. Even without manually iterating `selectedKeys()` for callback events, applications must still manage non-blocking I/O, channel/selector lifecycles, errors, and synchronization.
 
-## Tài liệu tham khảo chính thức, còn áp dụng
+## Official and current references
 
-- [Oracle Java SE 11 — `Selector`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Selector.html): chữ ký các overload `select(Consumer)` và `selectNow(Consumer)`, `Since: 11`, selection semantics và callback constraints.
-- [Oracle Java SE 25 — `Selector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html): tài liệu API hiện hành về callback, selected-key set, blocking và concurrency.
-- [Oracle Java SE 25 — `SelectionKey`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SelectionKey.html): `interestOps`, `readyOps`, valid key, attachment và các operation bits.
-- [Oracle Java SE 25 — `SelectableChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SelectableChannel.html): `configureBlocking(false)` và đăng ký channel.
-- [Oracle Java SE 25 — `Pipe`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Pipe.html): `SourceChannel`/`SinkChannel` dùng trong ví dụ.
-- [Oracle Java SE 25 — `Consumer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Consumer.html): giao diện hàm được sử dụng làm callback.
+- [Oracle Java SE 11 — `Selector`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Selector.html): signatures for `select(Consumer)` and `selectNow(Consumer)` overloads, `Since: 11`, selection semantics, and callback constraints.
+- [Oracle Java SE 25 — `Selector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html): current API documentation on callbacks, selected-key set, blocking, and concurrency.
+- [Oracle Java SE 25 — `SelectionKey`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SelectionKey.html): `interestOps`, `readyOps`, key validity, attachments, and operation bits.
+- [Oracle Java SE 25 — `SelectableChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SelectableChannel.html): `configureBlocking(false)` and channel registration.
+- [Oracle Java SE 25 — `Pipe`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Pipe.html): `SourceChannel`/`SinkChannel` used in the examples.
+- [Oracle Java SE 25 — `Consumer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Consumer.html): functional interface used as the callback.
 
-Bài học sử dụng API từ Java 11 vẫn được duy trì và phân biệt rõ hợp đồng chuẩn của `Selector` với hành vi phụ thuộc provider.
+This lesson uses APIs introduced in Java 11 that remain maintained, clearly distinguishing the standard `Selector` contract from provider-dependent behavior.

@@ -1,77 +1,77 @@
-# Tái cấu trúc interface, generic và khối đóng tài nguyên trong Java 9+
+# Refactoring Interfaces, Generics, and Resource-Closing Blocks in Java 9+
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Goals
 
-Giả sử một ứng dụng Java phải đọc các dòng dữ liệu từ file, chuyển mỗi dòng thành đối tượng nghiệp vụ và đưa kết quả cho các thành phần khác. Qua nhiều phiên bản, mã nguồn có thể gặp ba vấn đề cùng lúc:
+Suppose a Java application reads lines from a file, parses each line into a domain object, and hands the results to downstream components. Over several releases, the codebase can suffer from three simultaneous issues:
 
-- **Interface phình to:** nhiều `default method` lặp logic đọc và chuyển đổi dòng; nếu đưa các phương thức hỗ trợ thành `public`, chúng vô tình trở thành một phần API mà người dùng thư viện có thể gọi.
-- **Generic chưa chặt chẽ:** dùng `List` raw type, ép kiểu ở runtime hoặc chỉ chấp nhận đúng `List<T>` khiến code khó tái sử dụng và thiếu an toàn kiểu dữ liệu.
-- **Vòng đời tài nguyên không rõ:** mở `BufferedReader` nhưng quên đóng khi gặp lỗi, hoặc tạo nhiều biến tham chiếu chỉ để ghi `try-with-resources`.
+- **Bloated interfaces:** multiple `default` methods duplicate line-reading and conversion logic; making shared helpers `public` accidentally turns them into part of the public API that library consumers can call directly.
+- **Weak generics:** using raw `List` types, casting at runtime, or accepting only exact `List<T>` parameters limits reuse and undermines type safety.
+- **Unclear resource lifecycles:** opening a `BufferedReader` and leaking it on error, or introducing redundant variables merely to write `try-with-resources`.
 
-Java 9 bổ sung **private method trong interface**, cho phép dùng **biến tài nguyên đã khai báo và effectively final** trực tiếp trong `try-with-resources`, đồng thời mở rộng **diamond `<>` cho anonymous class** khi kiểu suy luận phù hợp. Kết hợp các khả năng này với generic và wildcard hiện hành, ta có thể cải tổ cùng một bài toán mà không cần raw type hoặc cơ chế đóng file thủ công.
+Java 9 added **private interface methods**, allowed **already-declared effectively final variables** directly inside `try-with-resources`, and extended **the diamond operator `<>` to anonymous classes** when types can be inferred cleanly. Combining these features with modern generics and wildcards lets us refactor the entire design without raw types or manual resource cleanup.
 
-Bài học này là **một thực hành tổng hợp**: xuất phát từ dấu hiệu cần tái cấu trúc, xây dựng thiết kế mới, chạy ví dụ Java hoàn chỉnh, kiểm tra kết quả và giải thích những ranh giới an toàn của từng công cụ.
+This lesson is an **integrated practice**: starting from refactoring smells, designing the improved API, running a complete Java program, verifying outputs, and examining the safety boundaries of each feature.
 
-**Yêu cầu môi trường:** JDK 17+ được khuyến nghị để phát triển hiện nay. Các cú pháp trọng tâm đã có từ Java 9, nên ví dụ chính còn được kiểm tra bằng `javac --release 9`. Không sử dụng API đã lỗi thời hay thư viện bên ngoài.
+**Environment requirements:** JDK 17+ is recommended for modern development. Because the core syntax dates from Java 9, the primary example is also verified under `javac --release 9`. No deprecated APIs or external libraries are used.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt `abstract`, `default`, `static` và `private` trong interface.
-2. Tập trung mã dùng chung vào một private interface helper mà không làm lộ API không cần thiết.
-3. Thiết kế `RowParser<T>`, phương thức generic `<T>` và wildcard `? extends T` / `? super T` đúng vai trò.
-4. Viết `try (reader)` với biến effectively final, đồng thời xác định ai sở hữu và phải đóng tài nguyên.
-5. Hiểu thứ tự đóng và suppressed exception; tránh nuốt exception hoặc đọc lại tài nguyên đã đóng.
-6. Kiểm chứng refactor bằng output và bộ test hồi quy, không chỉ dựa vào việc code biên dịch.
+1. Distinguish `abstract`, `default`, `static`, and `private` methods in interfaces.
+2. Centralize shared logic in a private interface helper without exposing unnecessary public API surface.
+3. Design `RowParser<T>`, generic `<T>` methods, and `? extends T` / `? super T` wildcards appropriately.
+4. Write `try (reader)` with effectively final variables while establishing clear resource ownership.
+5. Understand reverse closing order and suppressed exceptions; avoid swallowing exceptions or reading from closed resources.
+6. Verify refactorings via concrete output and regression tests rather than relying solely on compilation.
 
-## 2. Mô hình trước khi tái cấu trúc
+## 2. Design Before Refactoring
 
-Một thiết kế thường gặp trong mã cần bảo trì có thể như sau:
+Legacy code needing cleanup often looks like this:
 
 ```java
-// Minh họa cấu trúc cần cải tiến, KHÔNG phải file hoàn chỉnh.
+// Illustrates structure needing improvement; NOT a complete file.
 interface TextImporter {
     List readAll(BufferedReader in) throws IOException;
     List readDistinct(BufferedReader in) throws IOException;
 }
 ```
 
-Có ba dấu hiệu:
+Three warning signs stand out:
 
-- `List` không mang type argument là **raw type**. Người gọi không biết chắc phần tử là `Item`, `Order` hay `String` và có thể bị `ClassCastException` muộn.
-- Hai phương thức cùng phải đọc từng dòng, bỏ dòng rỗng, parse và thêm kết quả. Nếu mỗi chỗ tự viết vòng lặp, dễ khác nhau về xử lý dòng, lỗi và duplicate.
-- Tên `in` không cho biết ai sẽ đóng `BufferedReader`. Interface không thể tự bảo đảm xử lý ownership chỉ qua tên tham số.
+- `List` without a type argument is a **raw type**. Callers cannot tell whether elements are `Item`, `Order`, or `String` and risk delayed `ClassCastException`s.
+- Both methods must read lines, skip blank lines, parse, and collect results. Duplicating loops across implementations easily diverges in line handling, error behavior, and deduplication.
+- Parameter name `in` gives no hint as to who closes the `BufferedReader`. An interface cannot enforce ownership through parameter naming alone.
 
-Nếu trong ứng dụng còn có các đoạn tương tự `open → while(readLine) → parse → close` rải rác, mục tiêu không phải chỉ giảm số dòng: **phải định nghĩa rõ hợp đồng kiểu, kết quả, ngoại lệ và quyền sở hữu tài nguyên**.
+When similar `open → while(readLine) → parse → close` blocks are scattered throughout an app, refactoring aims beyond reducing line count: **it defines clear contracts for types, results, exceptions, and resource ownership**.
 
-### Tiêu chí của bản sau refactor
+### Target criteria after refactoring
 
-| Vấn đề | Kết quả mong muốn |
+| Issue | Desired Outcome |
 | --- | --- |
-| Logic chung bị lặp | Một `private` helper dùng bởi các `default` method |
-| API bị lộ helper nội bộ | Helper không thể bị gọi từ code client/implementation |
-| `List` raw và ép kiểu | `RowParser<T>`, `List<T>` và hàm `<T>` không có unchecked cast |
-| Copy dữ liệu không linh hoạt | Dùng PECS: nguồn `? extends T`, đích `? super T` |
-| Đọc file dễ rò rỉ | `try-with-resources` đóng reader kể cả khi parse/lệnh đọc ném exception |
-| Dữ liệu trùng lặp | Có chế độ giữ nguyên tất cả hoặc lọc trùng với định nghĩa equality rõ |
-| Khó xác minh thay đổi | Test output, hành vi lỗi, thứ tự, resource closure và warning compiler |
+| Duplicated shared logic | One `private` helper invoked by `default` methods |
+| Internal helpers leaking into API | Helper cannot be called by client or implementation code |
+| Raw `List` and unsafe casts | `RowParser<T>`, `List<T>`, and `<T>` methods free of unchecked casts |
+| Rigid data copying | PECS wildcards: `? extends T` source, `? super T` target |
+| Leak-prone file reading | `try-with-resources` closes reader even when parsing or reading throws |
+| Duplicate entries | Modes for keeping all rows or deduplicating with explicit equality semantics |
+| Hard-to-verify changes | Verified output, error paths, ordering, resource closure, and zero compiler warnings |
 
-Cần giữ nguyên **hành vi nghiệp vụ dự kiến** khi refactor. Trong bài này, mọi dòng có dạng đơn giản `code,count`, dòng trống được bỏ qua, và chế độ distinct loại các dòng có cùng **code và count**. Đây là định nghĩa phục vụ bài tập, **không phải parser CSV tổng quát**.
+Expected **business behavior** must remain preserved during refactoring. In this lab, lines follow the simple `code,count` shape, blank lines are skipped, and distinct mode removes rows sharing both **code and count**. This specification serves the exercise and is **not a general-purpose CSV parser**.
 
-## 3. Tái cấu trúc interface bằng private method (Java 9)
+## 3. Refactoring Interfaces with Private Methods (Java 9)
 
-### 3.1. Vai trò các loại method trong interface
+### 3.1. Roles of interface method kinds
 
-| Loại method | Công dụng | Có là API công khai cho người triển khai/gọi không? |
+| Method Kind | Purpose | Part of Public API for Callers / Implementers? |
 | --- | --- | --- |
-| `T parse(String line);` | Hợp đồng trừu tượng để implementation cung cấp | Có; method trừu tượng của interface thông thường là `public` |
-| `default List<T> readAll(...)` | Cung cấp hành vi mặc định có thể được override | Có; method `default` là `public` |
-| `static ...` | Utility gắn với tên interface, không cần instance | Có khi khai báo `public static`; gọi qua tên interface |
-| `private List<T> collect(...)` | Helper có phần thân, chỉ gọi từ thân interface | **Không**; không được kế thừa/override hoặc gọi trực tiếp từ bên ngoài |
-| `private static ...` | Helper tĩnh chỉ dùng nội bộ trong interface | Không; không phụ thuộc instance |
+| `T parse(String line);` | Abstract contract for implementations to supply | Yes; abstract interface methods are implicitly `public` |
+| `default List<T> readAll(...)` | Default behavior that implementations may override | Yes; `default` methods are `public` |
+| `static ...` | Utility scoped to the interface type, requiring no instance | Yes when `public static`; invoked on the interface name |
+| `private List<T> collect(...)` | Concrete helper callable only inside the interface body | **No**; cannot be inherited, overridden, or called externally |
+| `private static ...` | Static helper used only internally within the interface | No; does not depend on an instance |
 
-Trong Java 9+, `private` interface method phải có phần thân, không được đồng thời là `abstract` hoặc `default`. Nó hữu ích khi **nhiều default methods cùng cần xử lý giống nhau**, nhưng việc công bố helper ra API chỉ làm tăng gánh nặng tương thích lâu dài.
+In Java 9+, `private` interface methods must have a body and cannot combine with `abstract` or `default`. They shine when **multiple `default` methods share non-trivial logic** whose exposure as public API would create unwanted long-term compatibility obligations.
 
-Ví dụ thiết kế:
+Design example:
 
 ```java
 interface RowParser<T> {
@@ -87,28 +87,28 @@ interface RowParser<T> {
 
     private List<T> collect(BufferedReader reader, boolean distinct)
             throws IOException {
-        // Thân dùng chung, triển khai chi tiết ở ví dụ đầy đủ.
+        // Shared implementation body; full version appears in the complete example.
         throw new UnsupportedOperationException("illustration only");
     }
 }
 ```
 
-**Đây chỉ là sơ đồ API minh họa**, chưa có import và thân helper thực tế. Phiên bản chạy được nằm ở mục 7. Hai `default` method cung cấp hai thao tác công khai; `collect` là chi tiết triển khai riêng tư của interface.
+**This is only an API sketch**, omitting imports and the real helper body; the runnable version is in Section 7. Both `default` methods expose public operations while `collect` stays an internal implementation detail.
 
-Lưu ý quan trọng:
+Key rules:
 
-- `collect` là **private instance method**, nên có thể gọi `parse(line)` và dùng tham số kiểu `T` của `RowParser<T>`.
-- Một `private static` method của interface không thể trực tiếp gọi `parse` vì nó không gắn với một instance, và không thể tham chiếu `T` của interface như một kiểu instance nếu không tự khai báo type parameter.
-- Private method không phải một hook mở rộng: implementation không thể override nó. Nếu một phần logic cần tùy biến, hãy đưa phần tùy biến vào method trừu tượng như `parse` hoặc thiết kế một strategy khác.
-- Thay đổi từ `public default` helper đã công bố thành `private` có thể phá source/binary compatibility của client. Chỉ ẩn helper vốn là chi tiết nội bộ hoặc chuẩn bị migration phù hợp; **refactor không mặc nhiên đồng nghĩa thay API public**.
+- `collect` is a **private instance method**, so it can invoke `parse(line)` and use `RowParser<T>`'s type parameter `T`.
+- A `private static` interface method cannot call `parse` directly (no instance receiver) and cannot reference the interface's instance-level `T` unless it declares its own type parameter.
+- A private method is not an extension hook: implementations cannot override it. Anything customizable belongs in an abstract method like `parse` or a dedicated strategy parameter.
+- Converting a previously published `public default` helper to `private` can break source and binary compatibility for clients. Only hide helpers that were meant to be internal or after proper deprecation/migration; **refactoring does not justify breaking public APIs**.
 
-### 3.2. Không lạm dụng private helper
+### 3.2. Avoid overusing private helpers
 
-Private method đúng chỗ khi đoạn xử lý **chỉ hỗ trợ các method của cùng interface**. Nếu logic có nhiều dependency, state phức tạp hoặc nhiều trách nhiệm I/O độc lập, cân nhắc tách sang một lớp chuyên trách. Không vì Java 9 có private interface methods mà chuyển tất cả service logic vào interface.
+Private interface methods belong where logic **strictly supports methods of that interface**. If processing accumulates heavy dependencies, complex state, or unrelated I/O concerns, extract it into a dedicated class instead. Do not pack application service logic into interfaces merely because Java 9 allows private interface methods.
 
-Ở ví dụ của bài học, `RowParser<T>` vẫn có **một** nhiệm vụ: từ các dòng ký tự thành danh sách phần tử kiểu `T`. Trách nhiệm **mở/đóng file** nằm ở một phương thức khác để làm rõ ownership.
+In our example, `RowParser<T>` retains **one** clear job: transforming character lines into a list of `T`. **Opening and closing the file** stays in a separate method to keep resource ownership explicit.
 
-## 4. Thiết kế generic an toàn: `T`, wildcard và PECS
+## 4. Designing Safe Generics: `T`, Wildcards, and PECS
 
 ### 4.1. Interface `RowParser<T>`
 
@@ -118,47 +118,47 @@ interface RowParser<T> {
 }
 ```
 
-`T` là kiểu **một dòng sau khi parse**, ví dụ `Item`. Phương thức `parse` có thể là lambda/method reference nếu chỉ còn một abstract method:
+`T` represents **one parsed row**, such as `Item`. `parse` can be implemented via a lambda or method reference whenever it remains the sole abstract method:
 
 ```java
 RowParser<Item> parser = Item::fromCsvRow;
 ```
 
-Đây là **đoạn minh họa**, giả sử lớp `Item` có method `static Item fromCsvRow(String)`. Mặc dù `RowParser<T>` có thêm các `default` và `private` methods ở bản hoàn chỉnh, nó vẫn là **functional interface** vì chỉ có một abstract method. Trong bài chạy, ta dùng anonymous class để minh họa thêm cú pháp Java 9.
+This is an **illustrative snippet**, assuming `Item` defines `static Item fromCsvRow(String)`. Even after adding `default` and `private` methods in the complete version, `RowParser<T>` remains a **functional interface** because it still has exactly one abstract method. In the runnable program, we use an anonymous class to demonstrate another Java 9 feature as well.
 
-### 4.2. Class generic và method generic khác nhau
+### 4.2. Generic interface vs. generic method
 
-- `interface RowParser<T>`: `T` thuộc về **mỗi kiểu RowParser** và được dùng trong khai báo `parse`, `readAll`, `readDistinct`.
-- `static <T> List<T> load(...)`: `<T>` thuộc về **mỗi lần gọi phương thức load**, compiler thường suy luận được từ `RowParser<T>` truyền vào.
-- `List<T>`: danh sách có phần tử kiểu `T`, tránh cast khi đọc ra.
-- `List<?>`: danh sách của một kiểu chưa biết; có thể đọc phần tử dưới dạng `Object` nhưng không thể thêm phần tử tùy ý ngoài `null`.
-- `List` raw: bỏ thông tin type safety; tránh trong code mới.
+- `interface RowParser<T>`: `T` belongs to **each `RowParser` type** and is used across `parse`, `readAll`, and `readDistinct`.
+- `static <T> List<T> load(...)`: `<T>` is scoped to **each invocation of `load`**, typically inferred by the compiler from the `RowParser<T>` argument.
+- `List<T>`: list of elements of type `T`, eliminating casts when reading items.
+- `List<?>`: list of an unknown type; elements read out as `Object`, and nothing except `null` can safely be added.
+- Raw `List`: discards compile-time type safety; avoid in new code.
 
 ```java
-// Sơ đồ chữ ký tổng quát.
+// Generic signature sketch.
 static <T> List<T> load(Path path, RowParser<T> parser, boolean distinct)
         throws IOException {
-    // Thân method thật sẽ mở/đóng reader và gọi parser.
+    // Real body opens/closes reader and invokes parser.
     throw new UnsupportedOperationException("illustration only");
 }
 ```
 
-**Không phải hàm chạy độc lập**. Nó diễn tả rằng `load` tái sử dụng được cho `RowParser<Item>`, `RowParser<Customer>`... mà vẫn giữ danh sách đúng kiểu. Trong code hoàn chỉnh, không cần `Object` hay unchecked cast.
+**Not a standalone runnable method.** It shows how `load` works across `RowParser<Item>`, `RowParser<Customer>`, and more while returning a accurately typed list without `Object` or unchecked casts.
 
-### 4.3. Invariance: `List<Item>` không phải `List<Object>`
+### 4.3. Invariance: `List<Item>` is not a `List<Object>`
 
-Java generic **invariant**. Dù `Item` là subtype của `Object`, gán `List<Item>` vào `List<Object>` là lỗi biên dịch:
+Java generics are **invariant**. Even though `Item` is a subtype of `Object`, assigning `List<Item>` to `List<Object>` fails compilation:
 
 ```java
 List<Item> items = new ArrayList<>();
-// List<Object> objects = items;  // LỖI biên dịch: generic invariant.
+// List<Object> objects = items;  // COMPILE ERROR: generic invariance.
 ```
 
-Nếu phép gán được phép, code khác có thể thêm `String` vào `objects`, phá giả định rằng `items` chỉ chứa `Item`. Khi cần **copy** giữa collection có kiểu rộng/hẹp hơn, dùng wildcard có chủ đích thay vì ép kiểu danh sách.
+If that assignment were legal, unrelated code could insert a `String` into `objects`, breaking the guarantee that `items` holds only `Item` instances. When **copying** between collections of narrower and wider element types, use wildcards intentionally rather than casting lists.
 
 ### 4.4. PECS: Producer Extends, Consumer Super
 
-Một hàm copy dùng được cho cả `List<Item> → List<Item>` và `List<Item> → List<Object>`:
+A copy utility supporting both `List<Item> → List<Item>` and `List<Item> → List<Object>`:
 
 ```java
 static <T> void copyInto(Iterable<? extends T> source,
@@ -169,119 +169,119 @@ static <T> void copyInto(Iterable<? extends T> source,
 }
 ```
 
-Đây là đoạn hoàn chỉnh **ở mức method**, cần được đặt trong class và import `java.lang.Iterable` (tự có trong `java.lang`) cùng `java.util.Collection`.
+This is a complete **method-level snippet**; place it inside a class and import `java.util.Collection` (`java.lang.Iterable` is imported automatically).
 
-- **`source` là producer:** cung cấp phần tử có kiểu `T` hoặc subtype của `T`, nên dùng `? extends T`. Không giả định có thể thêm `T` bất kỳ vào collection nguồn.
-- **`target` là consumer:** nhận `T` hoặc subtype của `T`, nên dùng `? super T`. Khi lấy phần tử từ target, kiểu an toàn chung chỉ là `Object`.
-- Không cần `@SuppressWarnings("unchecked")` và không có ép kiểu `(List<Object>)` gây nguy cơ runtime.
-- Dùng wildcard khi nó thật sự tăng khả năng tái sử dụng. Với method yêu cầu cùng một kiểu đầu vào/đầu ra chính xác, `T` thường rõ hơn.
+- **`source` is a producer:** yields elements of type `T` or a subtype of `T`, hence `? extends T`. You cannot assume arbitrary `T` values can be added to `source`.
+- **`target` is a consumer:** accepts `T` (or subtypes of `T`) via a supertype container, hence `? super T`. Reading back from `target` guarantees only `Object`.
+- Needs no `@SuppressWarnings("unchecked")` and no hazardous `(List<Object>)` casts.
+- Use wildcards where they genuinely improve API flexibility. When input and output require the exact same type, plain `T` is often clearer.
 
-### 4.5. Type erasure và equality
+### 4.5. Type erasure and equality
 
-Thông tin generic phần lớn được kiểm tra ở **compile time**; không được dựa vào runtime để kiểm tra `instanceof List<Item>`, vì kiểu tham số `Item` đã bị erasure trong biểu diễn runtime. Hãy giữ contract qua API và validation dữ liệu.
+Generic type arguments are enforced primarily at **compile time**; you cannot rely on runtime checks like `instanceof List<Item>` because the type argument `Item` is erased at runtime. Preserve invariants through well-typed APIs and input validation.
 
-Trong bài này, lọc trùng dùng `LinkedHashSet<T>`. Hai đối tượng được coi trùng khi `equals` trả `true` và `hashCode` nhất quán. Chọn `LinkedHashSet` giúp giữ thứ tự xuất hiện đầu tiên. Nếu business định nghĩa “trùng” chỉ theo `code` (bất kể `count`), cần sửa quy tắc đối chiếu hoặc key extraction; **không âm thầm thay nghĩa của distinct**.
+Here, deduplication uses `LinkedHashSet<T>`. Two elements count as equal when `equals` returns `true` and `hashCode` agrees. `LinkedHashSet` preserves first-seen order. If business rules define "duplicate" solely by `code` (ignoring `count`), adjust comparison or key-extraction logic rather than **silently altering what `distinct` means**.
 
-## 5. Khối đóng tài nguyên: `try-with-resources` Java 9
+## 5. Resource-Closing Blocks: Java 9 `try-with-resources`
 
-### 5.1. Vì sao cần automatic close?
+### 5.1. Why automatic closing matters
 
-`BufferedReader` giữ nguồn I/O bên dưới (file descriptor/stream). Nếu xử lý lỗi giữa chừng, một `reader.close()` đặt cuối method có thể bị bỏ qua. `try-with-resources` bảo đảm gọi `close()` khi rời block, kể cả khi thân block ném exception.
+`BufferedReader` holds underlying I/O handles (file descriptors/streams). If an exception occurs mid-loop, a manual `reader.close()` at the end of a method is skipped. `try-with-resources` guarantees `close()` runs upon exiting the block, normally or via exception.
 
-Cú pháp mở tài nguyên ngay trong `try` đã có từ trước:
+Declaring the resource inside `try` has existed since Java 7:
 
 ```java
 try (BufferedReader reader =
          Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-    // Dùng reader.
+    // Use reader.
 }
 ```
 
-Đây là **đoạn minh họa**, giả sử `path` được khai báo, import và exception được xử lý.
+This is an **illustrative snippet**, assuming `path` is declared, imports are present, and exceptions are handled.
 
-### 5.2. Java 9: dùng lại biến đã khai báo
+### 5.2. Java 9: reusing an already-declared variable
 
-Khi một resource **đã được khai báo**, là `final` hoặc **effectively final**, Java 9 cho phép dùng trực tiếp tên biến:
+When a resource variable is **already declared** and is `final` or **effectively final**, Java 9 allows referencing its name directly:
 
 ```java
 BufferedReader reader =
         Files.newBufferedReader(path, StandardCharsets.UTF_8);
 try (reader) {
-    // Dùng reader; Java tự close khi rời khối.
+    // Use reader; Java closes it automatically upon block exit.
 }
 ```
 
-**Điều kiện:** `reader` đã được definite assignment, là kiểu `AutoCloseable` và **không bị gán lại** sau khi khởi tạo. Effective final nghĩa là không cần viết từ khóa `final`, nhưng quy tắc gán biến tương đương một biến `final`.
+**Requirements:** `reader` must be definitely assigned, implement `AutoCloseable`, and **never be reassigned** after initialization. "Effectively final" means you don't have to write the `final` keyword, provided the variable obeys single-assignment semantics.
 
-Ví dụ sau **không hợp lệ** vì có gán lại `reader`:
+The following example is **invalid** because `reader` is reassigned:
 
 ```java
 BufferedReader reader = Files.newBufferedReader(firstPath, UTF_8);
 reader = Files.newBufferedReader(secondPath, UTF_8);
-// try (reader) { ... } // LỖI biên dịch: reader không effectively final.
+// try (reader) { ... } // COMPILE ERROR: reader is not effectively final.
 ```
 
-Đây là **anti-example minh họa**, không phải chương trình hợp lệ. Ngoài lỗi biên dịch, phép gán lại còn khiến reader cũ dễ bị bỏ quên không close. Hãy thiết kế một phạm vi quản lý riêng cho mỗi resource hoặc tạo biến mới thay vì đổi tham chiếu.
+This is an **illustrative anti-example**, not valid code. Beyond failing compilation, reassigning risks leaking the first reader without closing it. Keep each resource in its own narrow scope or variable instead of mutating references.
 
-### 5.3. Ai sở hữu resource?
+### 5.3. Who owns the resource?
 
-Trong ví dụ chính:
+In our main example:
 
-- `load(Path, parser, ...)` mở `BufferedReader` bằng `Files.newBufferedReader(...)`, nên **load chịu trách nhiệm đóng**.
-- `RowParser<T>.readAll(BufferedReader)` chỉ **mượn** reader, đọc và parse; nó **không đóng** reader.
-- Khi caller khác trực tiếp gọi `parser.readAll(reader)`, caller đó phải quyết định và bảo đảm vòng đời reader. Không tự ý close tài nguyên do người khác vẫn cần sử dụng, trừ khi API quy định bàn giao ownership rõ ràng.
+- `load(Path, parser, ...)` opens the `BufferedReader` via `Files.newBufferedReader(...)`, so **`load` owns and closes it**.
+- `RowParser<T>.readAll(BufferedReader)` merely **borrows** the reader to read and parse lines; it **does not close** it.
+- When another caller invokes `parser.readAll(reader)` directly, that caller decides and manages the reader's lifecycle. Never silently close a resource passed by a caller who may still need it, unless the API explicitly transfers ownership.
 
-Hợp đồng này giúp tái sử dụng `RowParser<T>` với reader từ file, network hoặc `StringReader` mà không áp đặt cơ chế mở/đóng cụ thể.
+This contract lets `RowParser<T>` work seamlessly with readers backed by files, network streams, or `StringReader` without imposing file-opening policy.
 
-### 5.4. Resource closure và exception
+### 5.4. Resource closure and exceptions
 
-- Các tài nguyên trong `try (a; b)` được đóng theo **thứ tự ngược**: `b` rồi `a`.
-- Nếu thân `try` ném lỗi và `close` cũng ném lỗi, exception chính từ thân block được giữ làm **primary**; exception khi close nằm trong `getSuppressed()`.
-- Nếu nhiều `close` ném lỗi, Java vẫn cố đóng các resource còn lại và xử lý suppression theo quy tắc try-with-resources.
-- Với một resource được mở bằng biến đã có `try (reader)`, **biến vẫn nằm trong scope** sau block nếu scope bao quanh cho phép, nhưng resource đã bị đóng. Đừng cố đọc tiếp.
-- `try-with-resources` không tự xử lý mọi lỗi đọc/parse: IOException/unchecked exception vẫn có thể cần catch hoặc truyền lên caller.
+- Resources declared in `try (a; b)` close in **reverse order**: `b`, then `a`.
+- If the `try` body throws an exception and `close()` also throws, the body exception stays the **primary** exception, while the close failure is attached via `getSuppressed()`.
+- If multiple `close()` calls throw, Java still attempts to close remaining resources and records suppressed exceptions per the `try-with-resources` specification.
+- With an externally declared variable `try (reader)`, **the variable remains in scope** after the block if the enclosing scope permits, yet the underlying resource is closed. Never attempt to read from it afterward.
+- `try-with-resources` does not handle parsing or read failures automatically: `IOException` and unchecked exceptions still propagate or require explicit handling.
 
-Chính sách tốt: khi ghi log lỗi I/O, cân nhắc cả `exception.getSuppressed()` để không mất thông tin về lỗi close. Đừng bắt mọi exception rồi trả một danh sách “thành công” chỉ chứa dữ liệu đã đọc được một nửa.
+Good practice: when logging I/O failures, inspect `exception.getSuppressed()` too so cleanup failures are never lost. Never catch all exceptions and return a "successful" list containing half-read partial data.
 
-## 6. Cải tiến thực tế: sơ đồ trách nhiệm
+## 6. Practical Improvement: Responsibility Diagram
 
 ```text
-Path (đường dẫn file)
+Path (file path)
   |
   v
-load(Path, RowParser<T>, distinct)        <- chủ sở hữu resource
-  | mở Files.newBufferedReader(UTF-8)
-  | try (reader)  [Java 9: biến effectively final]
+load(Path, RowParser<T>, distinct)        <- resource owner
+  | opens Files.newBufferedReader(UTF-8)
+  | try (reader)  [Java 9: effectively final variable]
   v
 RowParser<T>.readAll / readDistinct       <- public default methods
   |
   v
-private RowParser<T>.collect(reader, ...) <- code dùng chung, không lộ API
-  | gọi parse(line)                      <- điểm tùy biến type T
+private RowParser<T>.collect(reader, ...) <- shared code, hidden from API
+  | calls parse(line)                     <- type-T customization point
   v
-List<T>                                   <- kiểu dữ liệu chính xác
+List<T>                                   <- strongly typed result
   |
   v
 copyInto(Iterable<? extends T>,
-         Collection<? super T>)           <- tái sử dụng theo PECS
+         Collection<? super T>)           <- reusable via PECS
 ```
 
-**Ranh giới thiết kế:**
+**Design boundaries:**
 
-1. `RowParser` không phải file service; nó xử lý dòng và trả kết quả.
-2. `load` quản lý việc mở/đóng I/O và quyết định gọi chế độ all/distinct.
-3. `Item` là đối tượng miền dữ liệu, có quy tắc parse và equality.
-4. `copyInto` chỉ sao chép phần tử giữa các collection tương thích, không biết I/O.
+1. `RowParser` is not a file service; it transforms lines into results.
+2. `load` manages I/O open/close lifecycles and selects all vs. distinct mode.
+3. `Item` is the domain value object defining parsing and equality.
+4. `copyInto` copies elements across compatible collections with zero knowledge of I/O.
 
-Điểm dễ bị bỏ sót khi refactor là **thay đổi ownership tài nguyên**. Nếu trước đây một method trả reader vẫn mở để caller dùng tiếp, chuyển sang `try (reader)` sẽ khiến caller nhận tài nguyên đã đóng. Không áp dụng thay đổi đó mà không sửa lại hợp đồng và kiểm thử.
+A subtle pitfall when refactoring is **changing resource ownership**. If an existing method previously returned an open reader for callers to keep using, wrapping it in `try (reader)` would hand callers a closed resource. Never shift ownership without updating both contracts and tests.
 
-## 7. Chương trình hoàn chỉnh Java 9+: tích hợp ba kỹ thuật
+## 7. Complete Java 9+ Program: Combining All Three Techniques
 
-Đây là chương trình **tự chạy**, không cần dependency bên ngoài. Nó tạo một file tạm chứa ba dòng `A,2`, `B,3`, `A,2`, nạp cả ba, nạp lại với chế độ distinct rồi copy hai đối tượng sang `List<Object>`.
+This is a **self-contained runnable program** with zero external dependencies. It creates a temporary file with three lines (`A,2`, `B,3`, `A,2`), loads all rows, reloads in distinct mode, and copies the two distinct objects into a `List<Object>`.
 
-Hai dòng `A,2` trùng nhau theo equality của `Item`. File tạm được xóa trong `finally`; nếu chạy thành công, đường dẫn tạm không ảnh hưởng stdout.
+The two `A,2` lines are duplicates under `Item` equality. The temporary file is deleted in `finally`; on success, the temp path never affects stdout.
 
-Lưu thành **`RefactorDemo.java`**:
+Save as **`RefactorDemo.java`**:
 
 ```java
 import java.io.BufferedReader;
@@ -411,16 +411,16 @@ public class RefactorDemo {
 }
 ```
 
-### 7.1. Biên dịch và chạy
+### 7.1. Compiling and running
 
 ```bash
 javac --release 9 -Xlint:all RefactorDemo.java
 java RefactorDemo
 ```
 
-Dùng JDK 17+ có thể biên dịch target Java 9 bằng `--release 9`. Chương trình đã được kiểm tra với `javac --release 9 -Xlint:all` trên JDK 24: **exit code 0, không có warning**.
+On JDK 17+, `--release 9` targets Java 9 compatibility. The program was verified with `javac --release 9 -Xlint:all` on JDK 24: **exit code 0, zero warnings**.
 
-**Stdout chính xác**:
+**Exact stdout**:
 
 ```text
 all=[A:2, B:3, A:2]
@@ -428,78 +428,78 @@ distinct=[A:2, B:3]
 audit=[A:2, B:3]
 ```
 
-Nếu muốn biên dịch theo ngôn ngữ mặc định của JDK đang cài, lệnh `javac RefactorDemo.java` cũng hợp lệ. Trong dự án thực tế, dùng `--release` tương ứng với runtime thấp nhất bạn cam kết hỗ trợ; đừng nhầm version compiler với API có thể chạy trên máy khách.
+If you prefer compiling for the active JDK's default language level, `javac RefactorDemo.java` works too. In real projects, pass `--release` matching the lowest runtime you commit to support; never confuse compiler version with runtime API availability on client machines.
 
-### 7.2. Giải thích theo bước
+### 7.2. Step-by-step walkthrough
 
-**Bước 1 — Interface không bị lộ helper**
+**Step 1 — Interface hides its internal helper**
 
-`RowParser<T>` chỉ yêu cầu implementation cung cấp `parse(String)`. Hai `default` method `readAll` và `readDistinct` sử dụng cùng `private collect`. Không có mã vòng lặp đọc trùng ở hai public methods. Một class implement `RowParser<Item>` không thể gọi `parser.collect(...)` vì private method không thuộc contract công khai.
+`RowParser<T>` requires implementations to supply only `parse(String)`. Both `default` methods `readAll` and `readDistinct` share `private collect`. No duplicated reading loop exists across the public methods, and classes implementing `RowParser<Item>` cannot call `parser.collect(...)` because private methods are excluded from the public contract.
 
-**Bước 2 — Typed parser và diamond của Java 9**
+**Step 2 — Typed parser and Java 9 anonymous diamond**
 
-`RowParser<Item> parser = new RowParser<>() { ... };` dùng cú pháp diamond `<>` với **anonymous class**. Đây là một cải tiến Java 9 (với điều kiện kiểu được suy luận có thể biểu diễn trong Java, tức denotable type). Ở đây compiler suy luận `T = Item`. Không cần viết `new RowParser<Item>()` ở vế phải hoặc dùng raw `new RowParser()`.
+`RowParser<Item> parser = new RowParser<>() { ... };` uses the diamond operator `<>` with an **anonymous class**. Java 9 added this support (provided the inferred type is denotable in Java). Here the compiler infers `T = Item`, avoiding redundant `new RowParser<Item>()` or raw `new RowParser()`.
 
-Nếu không cần thân anonymous class, có thể viết ngắn hơn bằng method reference:
+When an anonymous class body isn't needed, a method reference is even shorter:
 
 ```java
 RowParser<Item> parser = Item::fromCsvRow;
 ```
 
-Đây là đoạn minh họa đặt trong `RefactorDemo`, không phải chương trình thứ hai. Việc dùng lambda/method reference không thay đổi contract generic của interface.
+This snippet assumes placement inside `RefactorDemo`, not a second standalone program. Switching to a lambda or method reference leaves the interface's generic contract unchanged.
 
-**Bước 3 — Private method có thể dùng `T`**
+**Step 3 — Private method accesses `T`**
 
-Trong `collect`, `T value = parse(line);` có kiểu chính xác là `Item` với parser đã tạo. Nếu chế độ distinct, `LinkedHashSet<T>` kiểm tra equality của phần tử. `Set` được tạo chỉ khi thực sự cần lọc trùng; khi distinct=false, điều kiện `!distinct` là `true` nên `seen.add` không được gọi.
+Inside `collect`, `T value = parse(line);` has exact type `Item` for our parser. In distinct mode, `LinkedHashSet<T>` enforces element equality. The `Set` is allocated only when deduplication is requested; when `distinct == false`, `!distinct` short-circuits to `true` so `seen.add` is never evaluated.
 
-**Bước 4 — Quản lý file rõ owner**
+**Step 4 — Clear file ownership**
 
-`load` nhận `Path`, mở `BufferedReader` với `UTF-8` và dùng `try (reader)`. Reader được gán đúng một lần, vì vậy **effectively final**. Mọi lối thoát khỏi block đều gọi `close`, bao gồm khi `readLine`, `parse` hoặc `Integer.parseInt` ném exception. Trách nhiệm đóng tài nguyên không bị đẩy cho `RowParser`.
+`load` takes a `Path`, opens a `UTF-8` `BufferedReader`, and wraps it in `try (reader)`. Because `reader` is assigned once, it is **effectively final**. Every exit path closes the reader, including exceptions from `readLine`, `parse`, or `Integer.parseInt`, without pushing closing responsibility into `RowParser`.
 
-**Bước 5 — Copy theo PECS**
+**Step 5 — PECS copying**
 
-`List<Item> distinct` là nguồn tương thích với `Iterable<? extends T>`; `List<Object> audit` là đích tương thích với `Collection<? super T>`. Với `T = Item`, compiler cho phép `copyInto(distinct, audit)` mà không phải ép `List<Item>` thành `List<Object>`.
+`List<Item> distinct` satisfies `Iterable<? extends T>`, and `List<Object> audit` satisfies `Collection<? super T>`. With `T = Item`, the compiler accepts `copyInto(distinct, audit)` without any unsafe cast from `List<Item>` to `List<Object>`.
 
-**Bước 6 — File tạm không làm bẩn workspace**
+**Step 6 — Temporary file keeps the workspace clean**
 
-`Files.createTempFile` tạo file tại thư mục tạm của hệ điều hành. `Files.write` ghi đúng ba dòng UTF-8. `finally` gọi `Files.deleteIfExists` để cố gắng dọn file cả khi xảy ra lỗi; resource I/O reader đã được `load` đóng. Ví dụ chỉ có ba dòng để output dễ tái lập.
+`Files.createTempFile` creates a file in the OS temporary directory. `Files.write` writes three UTF-8 lines. `finally` invokes `Files.deleteIfExists` to clean up even on error; `load` already closed the reader beforehand. Keeping the input to three lines makes output simple to verify.
 
-### 7.3. Giới hạn có chủ đích của parser
+### 7.3. Intentional parser limitations
 
-`split(",", -1)` chỉ xử lý dữ liệu đơn giản **hai cột không có dấu phẩy trong giá trị**, không hỗ trợ CSV chuẩn có quote/escape/newline trong một field. Nếu import CSV thật từ người dùng, hãy dùng parser CSV phù hợp với định dạng được đặc tả. `fromCsvRow` cũng không kiểm tra số âm, mã chứa whitespace hoặc chính sách giới hạn độ dài; những điều đó phải được xác định theo hợp đồng ứng dụng.
+`split(",", -1)` handles only simple **two-column lines without embedded commas**; it does not handle standard CSV quoting, escaping, or embedded newlines. When importing user-supplied CSV files, use a compliant CSV parser matching the specification. `fromCsvRow` also omits checks for negative counts, whitespace in codes, or length limits—enforce those per application contract.
 
-`readDistinct` xác định trùng dựa trên cả `code` và `count`. `A,2` và `A,3` được coi là **khác nhau**. Không thay đổi quy tắc này chỉ vì doanh nghiệp muốn “mỗi mã hàng một dòng” nếu chưa định nghĩa xử lý các bản ghi có số lượng khác nhau.
+`readDistinct` compares both `code` and `count`. `A,2` and `A,3` remain **distinct**. Never alter that rule silently just because someone wants "one row per item code" without specifying how differing counts should merge.
 
-## 8. Vì sao dùng `try-with-resources` thay cho `finally { close(); }`?
+## 8. Why Use `try-with-resources` Instead of `finally { close(); }`?
 
-### 8.1. Đường đi khi có lỗi
+### 8.1. Error paths
 
 ```text
 load(path, parser, distinct)
   |
-  | Files.newBufferedReader(...) thành công
+  | Files.newBufferedReader(...) succeeds
   v
 try (reader)
   |
-  +-- readLine bình thường -> parse -> List<T>
+  +-- normal readLine -> parse -> List<T>
   |
-  +-- IOException / lỗi parse -> thoát block
+  +-- IOException / parse error -> exit block
   |
   v
-reader.close() được gọi tự động
+reader.close() invoked automatically
   |
-  +-- nếu close lỗi: xử lý suppressed exception theo đặc tả
+  +-- if close throws: handled as suppressed exception per spec
   v
-trả kết quả hoặc truyền exception
+return result or propagate exception
 ```
 
-`try-with-resources` giúp code có thể chứng minh được rằng tài nguyên đã tạo trong `load` được đóng đúng lúc. Một `finally` viết tay vẫn có thể đóng đúng, nhưng dễ làm mất primary exception, quên điều kiện null, hoặc bỏ sót close khi nhiều tài nguyên liên quan.
+`try-with-resources` proves structurally that the resource opened inside `load` is closed promptly. A hand-written `finally` block can close a resource, yet easily masks the primary exception, misses null checks, or leaks when multiple resources interact.
 
-Vì `readAll` được thiết kế để mượn reader, nó không nên tự đóng reader ở cuối vòng lặp. Nếu cả hai tầng cùng đóng, code có thể khó suy luận ownership và một số loại resource không cho phép close lặp. Ghi rõ ownership trong tài liệu API.
+Because `readAll` borrows the reader, it should never close it after the loop. Having both layers close can confuse ownership and break resource types that dislike duplicate `close()` calls. Document ownership clearly in API Javadoc.
 
-### 8.2. Hai tài nguyên: đóng theo thứ tự ngược, giữ suppressed exception
+### 8.2. Two resources: reverse closing order and suppressed exceptions
 
-Lưu chương trình độc lập sau thành **`CloseDemo.java`**. Nó không cần file thật mà dùng một loại resource giả lập `AutoCloseable`:
+Save the following standalone program as **`CloseDemo.java`**. It needs no real files and uses a simulated `AutoCloseable` resource:
 
 ```java
 import java.io.IOException;
@@ -534,14 +534,14 @@ public class CloseDemo {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac --release 9 -Xlint:all CloseDemo.java
 java CloseDemo
 ```
 
-**Stdout chính xác đã kiểm tra trên JDK 24:**
+**Exact stdout verified on JDK 24:**
 
 ```text
 close=second
@@ -550,36 +550,36 @@ primary=body
 suppressed=close-second
 ```
 
-Giải thích:
+Explanation:
 
-1. Trong `try (first; second)`, Java đóng `second` **trước** `first`.
-2. `close` của `second` ném `IOException("close-second")`, nhưng `first.close()` vẫn được gọi.
-3. Lỗi chính của body `IOException("body")` được giữ nguyên. Lỗi đóng tài nguyên xuất hiện trong `ex.getSuppressed()`.
-4. Nếu chỉ log `ex.getMessage()` và bỏ qua suppressed exceptions, bạn có thể mất bằng chứng cho lỗi cleanup thứ cấp.
+1. In `try (first; second)`, Java closes `second` **before** `first`.
+2. `second.close()` throws `IOException("close-second")`, yet `first.close()` still executes.
+3. The primary body failure `IOException("body")` is preserved, and the close failure is attached to `ex.getSuppressed()`.
+4. Logging only `ex.getMessage()` while ignoring suppressed exceptions discards evidence of secondary cleanup failures.
 
-Vì biến `first`/`second` được khai báo trước `try` và không bị gán lại, `try (first; second)` dùng cú pháp Java 9. Điều kiện effectively final được compiler kiểm tra tĩnh, không phải chỉ là quy ước code review.
+Because `first` and `second` are declared prior to `try` and never reassigned, `try (first; second)` exercises the Java 9 syntax. The compiler enforces effective finality statically rather than leaving it to code-review convention.
 
-## 9. Kiểm thử refactor và các trường hợp biên
+## 9. Testing Refactorings and Edge Cases
 
-Một bài thực hành refactor được coi là hoàn thành khi **hành vi mới được chứng minh**, không chỉ khi vòng lặp đã được chuyển từ hai method về một private helper.
+A refactoring is complete only when **preserved behavior is verified**, not merely when two duplicated loops have been collapsed into a private helper.
 
-| Test case | Kết quả kỳ vọng | Lỗi được phát hiện |
+| Test Case | Expected Result | Bug Caught |
 | --- | --- | --- |
-| Ba dòng `A,2 / B,3 / A,2` với all | Giữ nguyên ba đối tượng theo thứ tự | Đọc sót hoặc đảo thứ tự |
-| Cùng dữ liệu với distinct | Còn `A:2, B:3` theo thứ tự đầu tiên | Equality/Set chọn sai |
-| Dữ liệu rỗng hoặc chỉ dòng trống | `List<T>` rỗng | Null, lỗi loop hoặc giả định luôn có một dòng |
-| Hai dòng `A,2` và `A,3` | Không bị gộp khi equality gồm cả `count` | Nhầm quy tắc duplicate |
-| Mã không hợp lệ hoặc số lượng không parse được | Exception rõ ràng; reader vẫn được đóng | Nuốt lỗi / trả partial result |
-| `load` với `RowParser<Item>` | Trả `List<Item>`, không raw/unchecked cast | Mất type safety |
-| `copyInto(List<Item>, List<Object>)` | Copy thành công, giữ thứ tự | Signature thiếu wildcard |
-| Resource từ `load` | Reader được đóng trước khi method trả | Rò rỉ handle khi có lỗi |
-| Hai resource trong `try` | Đóng theo thứ tự ngược | Hiểu sai vòng đời |
-| Lỗi trong body và lỗi khi close | Lỗi body chính, close lỗi suppressed | Mất nguyên nhân chính |
-| `javac --release 9 -Xlint:all` | Biên dịch không warning | Dùng nhầm API mới hơn hoặc raw type |
+| Three lines `A,2 / B,3 / A,2` with `all` | Preserves all three items in order | Dropped rows or scrambled ordering |
+| Same input with `distinct` | Keeps `A:2, B:3` in first-seen order | Broken equality or wrong `Set` type |
+| Empty input or blank lines only | Empty `List<T>` | Null returns, loop crashes, or assuming non-empty files |
+| `A,2` and `A,3` | Kept distinct when equality includes `count` | Wrong deduplication rule |
+| Invalid code or unparseable count | Clear exception thrown; reader still closed | Swallowed errors / partial results |
+| `load` with `RowParser<Item>` | Returns `List<Item>` without raw/unchecked casts | Lost type safety |
+| `copyInto(List<Item>, List<Object>)` | Copies cleanly preserving order | Overly strict signature lacking wildcards |
+| Resource opened in `load` | Reader closed before method returns | Leaked file handles on error |
+| Two resources in `try` | Closed in reverse order | Misunderstood lifecycle |
+| Failure in both body and `close()` | Body exception is primary; close failure suppressed | Masked root cause |
+| `javac --release 9 -Xlint:all` | Zero compiler warnings | Accidental post-9 APIs or raw types |
 
-### 9.1. Một ví dụ JUnit 5 ngắn
+### 9.1. A short JUnit 5 example
 
-Đoạn dưới là **test class cho dự án đã cấu hình JUnit Jupiter**, không có `main` riêng. Đặt trong cùng package với `RefactorDemo` để truy cập nested types không khai báo `private`:
+The snippet below is a **test class for projects configured with JUnit Jupiter**, without its own `main`. Place it in the same package as `RefactorDemo` so it can access non-private nested types:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -615,81 +615,81 @@ class RefactorDemoTest {
 }
 ```
 
-Bộ test này tập trung vào **hợp đồng dữ liệu** hơn là chi tiết cài đặt của `collect`; private method không cần public chỉ để test. Kiểm tra resource closure thực sự có thể dùng một `Reader` giả lập ghi nhận sự kiện `close()` ở tầng `load`/ownership; không ép test gọi private helper.
+These tests verify **data contracts** rather than reaching into `collect`'s internals; private methods do not need to become public just for testing. To verify actual resource closure in `load`, pass a mock `Reader` tracking `close()` at the ownership boundary rather than testing the private helper directly.
 
-### 9.2. Kiểm thử compile-time cũng quan trọng
+### 9.2. Compile-time checks matter too
 
-Generic có nhiều lỗi chỉ compiler mới bắt chính xác: raw type, signature variance, biến không effectively final và cú pháp Java 9. Trong CI, chạy `javac --release 9 -Xlint:all` cho mã đặt mục tiêu Java 9, hoặc cấu hình `--release` theo bản runtime tối thiểu. Đừng chỉ chạy test ở JDK mới nhất mà bỏ kiểm tra target compatibility khi sản phẩm còn hỗ trợ runtime thấp hơn.
+Many generic bugs are caught strictly at compile time: raw types, signature variance mistakes, non-effectively-final variables, and Java 9 syntax constraints. In CI, run `javac --release 9 -Xlint:all` for Java 9-targeted code, or set `--release` to your minimum supported runtime. Never rely exclusively on tests running on the newest JDK when older runtimes remain supported.
 
-**Khi nâng API:** Những thay đổi public method trong interface và thay đổi type parameter có thể ảnh hưởng binary/source compatibility, kể cả khi code implementation trước mắt đã compile. Cần kiểm tra client dự án và module phụ thuộc, không chỉ chính thư viện.
+**When evolving APIs:** changes to public interface methods or type parameters can break binary/source compatibility even if your own code compiles cleanly. Always verify client projects and downstream modules, not just the library itself.
 
-## 10. Các sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm đúng |
+| Mistake | Why It Is Dangerous | Correct Practice |
 | --- | --- | --- |
-| Đưa helper thành `default` chỉ để các default methods gọi được | Vô tình thêm public API và tạo khả năng override không mong muốn | Dùng `private` interface method khi helper là chi tiết nội bộ |
-| Nghĩ private method có thể override trong implementation | Private method không được kế thừa | Để điểm mở rộng ở method trừu tượng hoặc strategy |
-| Viết `private abstract` hoặc `private default` | Không phải tổ hợp modifier hợp lệ | Private interface method phải có body, không là default/abstract |
-| Dùng `List` raw type | Mất kiểm tra kiểu, dễ có warning và `ClassCastException` muộn | Khai báo `List<T>` và generic method đúng nghĩa |
-| Ép `(List<Object>) someListOfItem` | Bỏ qua invariance, có thể gây heap pollution | Dùng `? extends T` để đọc và `? super T` để ghi |
-| Cố thêm `T` tùy ý vào `List<? extends T>` | Không biết subtype thực tế của source | Đọc từ producer, ghi vào consumer phù hợp |
-| Quên `equals`/`hashCode` khi lọc trùng | `Set<T>` có thể không nhận diện duplicate nghiệp vụ | Định nghĩa equality hoặc key rõ |
-| Dùng `new RowParser()` | Raw anonymous class, mất generic type safety | `new RowParser<>() { ... }` (Java 9+) |
-| Gán lại biến trước `try (reader)` | Không effectively final, compiler từ chối | Gán đúng một lần hoặc khai báo resource trực tiếp trong `try` |
-| Đóng reader ở cả `load` và `RowParser` | Ownership không rõ, có nguy cơ double-close | Tầng mở resource chịu trách nhiệm đóng |
-| Quên đóng khi `parse` ném exception | Rò rỉ handle/file | Bao phạm vi sử dụng trong `try-with-resources` |
-| Chỉ ghi log primary exception | Mất thông tin lỗi close | Xem `getSuppressed()` khi chẩn đoán |
-| Dùng charset mặc định khi đọc file | Kết quả tùy môi trường | Chỉ rõ `StandardCharsets.UTF_8` hoặc charset giao thức |
-| Coi parser minh họa là CSV đầy đủ | Không xử lý quoted fields và dấu phẩy trong dữ liệu | Dùng parser CSV tuân thủ định dạng sản phẩm |
-| Biên dịch được nhưng hành vi thứ tự thay đổi | Refactor làm mất tính tương thích nghiệp vụ | Có test all/distinct và duy trì contract thứ tự |
+| Making a helper `default` just so other `default` methods can call it | Accidentally widens public API and allows unintended overrides | Use a `private` interface method for internal helpers |
+| Thinking implementations can override a `private` interface method | Private methods are not inherited | Put extension points in abstract methods or strategies |
+| Writing `private abstract` or `private default` | Illegal modifier combination | Private interface methods must have a body, never `default` or `abstract` |
+| Using raw `List` | Disables type checking, risks warnings and late `ClassCastException` | Parameterize `List<T>` and declare generic methods properly |
+| Casting `(List<Object>) someListOfItem` | Defeats invariance and risks heap pollution | Use `? extends T` to read and `? super T` to write |
+| Trying to add `T` to `List<? extends T>` | Actual subtype of source list is unknown | Read from producers, write to matching consumers |
+| Forgetting `equals`/`hashCode` when deduplicating | `Set<T>` fails to recognize domain duplicates | Define explicit equality or a key extractor |
+| Writing `new RowParser()` | Raw anonymous class loses generic type safety | Use `new RowParser<>() { ... }` (Java 9+) |
+| Reassigning variable before `try (reader)` | Not effectively final; rejected by compiler | Assign once or declare resource directly inside `try` |
+| Closing reader in both `load` and `RowParser` | Ambiguous ownership and risk of double-close | Let the resource-opening layer close it |
+| Leaking reader when `parse` throws | Leaks file handles | Enclose full usage scope inside `try-with-resources` |
+| Logging only the primary exception | Drops cleanup failure details | Inspect `getSuppressed()` during diagnostics |
+| Relying on default platform charset | File decoding varies across environments | Specify `StandardCharsets.UTF_8` or protocol charset |
+| Treating the demo parser as full CSV | Fails on quoted fields and embedded commas | Use a spec-compliant CSV parser |
+| Compiling cleanly while silently altering ordering | Refactoring breaks business expectations | Test both `all` and `distinct` and preserve ordering contracts |
 
-## 11. Quy trình refactor được khuyến nghị
+## 11. Recommended Refactoring Workflow
 
-1. **Ghi lại contract hiện tại.** Xác định input format, kết quả, thứ tự, duplicate, xử lý dòng trống, exception, resource ownership và yêu cầu runtime.
-2. **Viết test hồi quy trước khi đổi code.** Ít nhất có test cho all/distinct, dữ liệu lỗi, resource closure và generic call-site.
-3. **Tách policy khỏi mechanism.** Dùng `parse` làm điểm tùy biến, `private collect` làm mechanism xử lý dòng và `default` methods làm các thao tác công khai.
-4. **Giữ type safety.** Thay raw `List`/`Map` bằng generic đúng kiểu; dùng wildcard theo hướng dữ liệu thực tế. Bật `-Xlint:all` và giải quyết warning thay vì ẩn diện rộng.
-5. **Chốt ownership.** Ai mở resource là người đóng, trừ khi hợp đồng chuyển giao ghi rõ; đưa đóng tài nguyên vào một phạm vi `try-with-resources` duy nhất.
-6. **Áp dụng cú pháp Java 9 khi có lợi.** `private` interface helper, `try (existingEffectivelyFinalResource)`, anonymous diamond. Đừng dùng chỉ để thay đổi hình thức nếu làm người đọc khó hiểu hơn.
-7. **Chạy test/compile trên target.** Với bài này: `javac --release 9 -Xlint:all`, chạy hai chương trình và đối chiếu stdout. Trong sản phẩm, dùng compiler/target CI tương ứng môi trường hỗ trợ.
-8. **Đánh giá tác động public API.** Không tự xóa/ẩn method đã được client dùng; nếu thay hợp đồng, có migration guide và chiến lược versioning.
-9. **Đọc lại code từ góc nhìn người dùng.** Code call-site có suy luận `T` đúng không? Có mở file mà không đóng? Có đoạn helper bị lộ ra API không? Lỗi parse có bị biến thành “thành công một phần” không?
+1. **Document the current contract.** Capture input format, outputs, ordering, duplicate rules, blank-line handling, exceptions, resource ownership, and runtime version requirements.
+2. **Write regression tests before editing.** Cover `all`/`distinct`, malformed lines, resource closure, and generic call sites.
+3. **Separate policy from mechanism.** Make `parse` the customization point, `private collect` the shared line-processing mechanism, and `default` methods the public operations.
+4. **Enforce type safety.** Replace raw `List`/`Map` types with generics and direction-aware wildcards. Enable `-Xlint:all` and resolve warnings instead of suppressing them broadly.
+5. **Lock down ownership.** Whoever opens a resource closes it unless ownership transfer is explicitly documented; scope closure to a single `try-with-resources`.
+6. **Apply Java 9 syntax where beneficial.** Use `private` interface helpers, `try (existingEffectivelyFinalResource)`, and anonymous diamonds only when they clarify code.
+7. **Compile and test against the target release.** Here: `javac --release 9 -Xlint:all`, run both programs, and check stdout. In production, run your CI matrix against supported runtimes.
+8. **Audit public API impact.** Never drop or hide methods already used by clients; when changing contracts, publish a migration guide and follow versioning rules.
+9. **Review from a consumer's perspective.** Does `T` infer cleanly at call sites? Could any file remain unclosed? Did any internal helper leak into the API? Can parse errors masquerade as partial success?
 
-## 12. Bài tập mở rộng
+## 12. Extension Exercises
 
-**Bài A — Thêm kiểu dữ liệu khác.** Tạo `Customer` với `static Customer fromLine(String)`, sau đó dùng **chính `RowParser<T>` và `load(...)`**. Nếu phải copy/paste vòng lặp đọc file sang class mới, thiết kế chưa đạt mục tiêu tái sử dụng.
+**Exercise A — Adding another domain type.** Create `Customer` with `static Customer fromLine(String)` and reuse **the exact same `RowParser<T>` and `load(...)`**. If you have to copy/paste file-reading loops into the new class, the refactoring has not achieved reuse.
 
-**Bài B — Tách chính sách distinct.** Đổi yêu cầu nghiệp vụ: duplicate được xác định chỉ theo mã hàng. Thiết kế lại bằng cách truyền một hàm trích xuất key `Function<? super T, ? extends K>` hoặc strategy phù hợp; kiểm tra thứ tự xuất hiện. Đừng lạm dụng việc đổi `Item.equals` nếu equality toàn hệ thống còn có nghĩa khác.
+**Exercise B — Extracting deduplication policy.** Change the requirement so duplicates are keyed solely by item code. Redesign to accept a key extractor `Function<? super T, ? extends K>` or matching strategy, and verify first-seen ordering. Avoid warping `Item.equals` if system-wide equality relies on both fields.
 
-**Bài C — Mở rộng resource.** Giả sử đọc một input và đồng thời ghi lỗi parse ra output. Dùng hai resource trong cùng `try-with-resources`, xác minh thứ tự đóng và suppressed exception khi writer close lỗi.
+**Exercise C — Expanding resources.** Suppose you read an input file while writing parse errors to an output file. Manage both resources inside one `try-with-resources`, and verify reverse closing order plus suppressed exceptions if the writer fails on close.
 
-**Bài D — Đọc dữ liệu rất lớn.** `readAll` đang tích lũy toàn bộ `List<T>` trong RAM. Với hàng triệu dòng, thiết kế một callback/consumer hoặc streaming API để xử lý từng phần, nhưng phải đặc biệt chú ý **vòng đời reader còn mở trong lúc stream được tiêu thụ**. Không trả `Stream<T>` tham chiếu reader đã đóng.
+**Exercise D — Reading very large files.** `readAll` currently buffers the entire `List<T>` in memory. For millions of rows, design a callback/consumer or streaming API to process rows incrementally while carefully protecting **the reader's lifetime while the stream is consumed**. Never return a `Stream<T>` backed by a closed reader.
 
-**Bài E — Kiểm tra biến không effectively final.** Cố tình gán lại reader trước `try (reader)`, quan sát lỗi compile; sửa bằng cách tạo một resource mới và một `try` riêng. Không giải quyết bằng cách vô hiệu cảnh báo.
+**Exercise E — Testing non-effectively-final variables.** Intentionally reassign `reader` before `try (reader)`, observe the compiler error, then fix it by introducing a separate variable and `try` block rather than suppressing diagnostics.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. Vì sao `private` trong interface là công cụ refactor thực tế từ Java 9, thay vì chỉ thêm một `default` method khác?
-2. `RowParser<T>` có hai default methods và một private method thì có còn là functional interface không?
-3. Khi chuyển `List<Item>` sang `List<Object>`, vì sao gán trực tiếp bị từ chối nhưng `copyInto` vẫn hợp lệ?
-4. Trong `copyInto`, nguồn và đích tương ứng với vế nào của PECS?
-5. `try (reader)` khác gì so với `try (BufferedReader reader = ...)` và điều kiện biên dịch nào quan trọng?
-6. Nếu `parse(line)` ném `NumberFormatException`, có cần viết thêm `reader.close()` ở `catch` không?
-7. Với `try (first; second)`, tài nguyên nào được đóng trước và lỗi close được lưu ở đâu nếu body đã lỗi?
-8. Vì sao `LinkedHashSet<Item>` lọc đúng `A,2` nhưng không nhất thiết lọc `A,3`?
-9. Khi muốn hỗ trợ file CSV có ô chứa dấu phẩy và dấu ngoặc kép, nên sửa gì?
-10. Tại sao cần kiểm thử hành vi và hợp đồng public API bên cạnh việc chạy `javac`?
+1. Why is `private` in an interface a practical refactoring tool from Java 9 onward, compared to adding another `default` method?
+2. Does `RowParser<T>` remain a functional interface when it has two `default` methods and one `private` method?
+3. When copying `List<Item>` into `List<Object>`, why does direct assignment fail while `copyInto` compiles?
+4. In `copyInto`, which side of PECS do the source and target correspond to?
+5. How does `try (reader)` differ from `try (BufferedReader reader = ...)`, and what compiler condition must hold?
+6. If `parse(line)` throws `NumberFormatException`, do you need `reader.close()` in a `catch` block?
+7. In `try (first; second)`, which resource closes first, and where is a close exception stored if the body already threw?
+8. Why does `LinkedHashSet<Item>` deduplicate `A,2` while keeping `A,3` distinct?
+9. What should you change to support CSV files with quoted commas inside fields?
+10. Why must you test runtime behavior and public API contracts beyond checking that `javac` succeeds?
 
-**Đáp án ngắn:** (1) Giữ helper nội bộ và tránh mở rộng API public; (2) có, chỉ một abstract method là `parse`; (3) invariant nhưng wildcard cho phép đọc nguồn subtype và ghi vào consumer supertype; (4) nguồn extends, đích super; (5) Java 9 cho dùng biến hiện có final/effectively final; (6) không, `try-with-resources` đóng reader; (7) `second` rồi `first`, lỗi close suppressed nếu đã có primary; (8) equality gồm code và count; (9) dùng CSV parser theo chuẩn giao thức; (10) refactor còn ảnh hưởng logic, compatibility và ownership.
+**Short answers:** (1) Keeps helpers internal and avoids expanding the public API; (2) yes, only one abstract method (`parse`) exists; (3) generics are invariant, whereas wildcards let us read from subtypes and write to supertypes; (4) source uses `extends`, target uses `super`; (5) Java 9 lets you pass an existing `final` or effectively final variable; (6) no, `try-with-resources` closes the reader; (7) `second` then `first`, with the close exception recorded as suppressed when a primary exception exists; (8) equality compares both `code` and `count`; (9) adopt a spec-compliant CSV parser; (10) refactoring also impacts runtime logic, compatibility, and resource ownership.
 
-## 14. Tài liệu chính thức (API còn được hỗ trợ)
+## 14. Official Documentation (Currently Supported APIs)
 
-- [Oracle Java SE 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): các thay đổi Java 9, gồm private interface methods, anonymous-class diamond và try-with-resources với biến effectively final.
-- [Java Language Specification SE 25 — Interface Method Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4): quy tắc method trong interface, private/default/static.
-- [Java Language Specification SE 25 — The try Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20): resource specification, thứ tự đóng, exception và suppression.
-- [Java Language Specification SE 25 — Type Arguments and Generics](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5): parameterized types và nguyên tắc kiểm tra kiểu.
+- [Oracle Java SE 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): Java 9 language updates including private interface methods, anonymous-class diamond, and `try-with-resources` with effectively final variables.
+- [Java Language Specification SE 25 — Interface Method Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4): interface method rules (`private`/`default`/`static`).
+- [Java Language Specification SE 25 — The try Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20): resource specifications, closing order, exceptions, and suppression.
+- [Java Language Specification SE 25 — Type Arguments and Generics](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5): parameterized types and type-checking rules.
 - [Oracle Java SE 25 API — AutoCloseable](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html).
 - [Oracle Java SE 25 API — Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html).
 - [Oracle Java SE 25 API — LinkedHashSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashSet.html).
 
-**Kết luận:** Tái cấu trúc thành công không chỉ là “ít dòng code hơn”. Thiết kế tốt phân biệt **contract công khai của interface**, **kiểu dữ liệu và chiều đọc/ghi theo generic**, và **ai sở hữu tài nguyên**. Private interface helper, wildcard PECS và `try-with-resources` Java 9 giúp ba ranh giới này rõ ràng hơn, đồng thời duy trì mã dễ kiểm tra trên các JDK hiện hành.
+**Conclusion:** Successful refactoring is more than "fewer lines of code". Good design separates **an interface's public contract**, **generic types and read/write variance**, and **resource ownership**. Private interface helpers, PECS wildcards, and Java 9 `try-with-resources` sharpen these three boundaries while keeping code easy to test on modern JDKs.

@@ -1,46 +1,46 @@
-# Đánh giá độ trễ, băng thông và độ ổn định trước khi áp dụng Java heap trên thiết bị bộ nhớ
+# Evaluating Latency, Bandwidth, and Stability Before Adopting a Java Heap on a Memory Device
 
-> **Java 10 — Heap trên thiết bị bộ nhớ.** **JEP 316 — Heap Allocation on Alternative Memory Devices** cho phép HotSpot đặt **Java object heap** lên một thiết bị nhớ thay thế DRAM phù hợp, thông qua tùy chọn `-XX:AllocateHeapAt=<path>` và ánh xạ bộ nhớ. Tính năng này **vẫn được tài liệu Oracle JDK 25 mô tả**. Nhưng “có thể đặt heap lên thiết bị” **không đồng nghĩa ứng dụng chạy nhanh hơn, ổn định hơn hoặc dữ liệu Java tự phục hồi sau crash**. Trước khi triển khai, phải xác minh phần cứng/hệ điều hành/DAX tương thích, đo **độ trễ (đặc biệt tail latency)**, **băng thông đọc/ghi và throughput nghiệp vụ**, **GC**, **page faults**, **phân phối NUMA**, **độ tin cậy qua chạy dài và khởi động lại**, rồi ra quyết định có đối chứng. Chỉ sử dụng kiến thức còn áp dụng trên JDK hiện đại; không xem những sản phẩm phần cứng đã ngừng sản xuất là lựa chọn mua sắm mặc định.
+> **Java 10 — Heap on memory devices.** **JEP 316 — Heap Allocation on Alternative Memory Devices** allows HotSpot to place the **Java object heap** on a suitable alternative memory device to DRAM, via the `-XX:AllocateHeapAt=<path>` option and memory mapping. This feature **is still described in Oracle JDK 25 documentation**. However, "being able to place the heap on a device" **does not mean the application runs faster, is more stable, or automatically recovers Java data after a crash**. Before deploying, verify hardware/OS/DAX compatibility, measure **latency (especially tail latency)**, **read/write bandwidth and business throughput**, **GC**, **page faults**, **NUMA distribution**, and **reliability across long runs and restarts**, then make a controlled decision. Use only knowledge still applicable to modern JDKs; do not treat discontinued hardware products as default procurement choices.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích mục tiêu và giới hạn của **JEP 316** trong Java 10: đặt **object heap** ở bộ nhớ thay thế khi nó đáp ứng semantics phù hợp với DRAM, kể cả các atomic operations.
-2. Hiểu `-XX:AllocateHeapAt` đang được tài liệu hóa trên **Oracle Java SE 25** nhưng phụ thuộc **HotSpot, hệ điều hành và thiết bị**, không phải một Java SE API portable cho mọi JVM.
-3. Phân biệt **DRAM**, thiết bị nhớ truy cập như RAM, **DAX/fs-DAX** và một **SSD/filesystem thông thường**; không nhầm file-backed mapping nào cũng là persistent-memory direct access.
-4. Hiểu heap trên non-DRAM **vẫn là heap do GC quản lý**, không phải database bền vững hay snapshot có thể mở lại sau JVM crash.
-5. Đo riêng **memory-access latency**, **request/service latency p50/p95/p99/p99.9**, **bandwidth (GiB/s)**, **successful operations/second**, **GC pause** và **startup**, với công cụ phù hợp từng tầng.
-6. Phân biệt đo **độ trễ random dependent load** với **băng thông truy cập tuần tự**, read vs write, cache hit vs working-set vượt cache, và local vs remote NUMA.
-7. Thiết kế baseline DRAM và candidate alternative-memory trên **cùng JDK/GC/heap/CPU/workload**; kiểm tra heap thực sự được map đến đúng tier.
-8. Biết dùng **JMH** cho microbenchmark memory-access có kiểm soát, đồng thời dùng **end-to-end load test** để đánh giá SLO nghiệp vụ.
-9. Tránh các bẫy: JIT dead-code elimination, quá ít mẫu cho p99, coordinated omission, không warmup, benchmark bị cache che khuất, chỉ đo một run.
-10. Thiết lập cổng chấp nhận có tính đến **tail latency, bandwidth, throughput, lỗi dữ liệu, ổn định restart và lợi ích capacity/cost**.
-11. Chạy một lab **Java 17+** độc lập, dùng dữ liệu **giả định** với **29 dòng stdout chính xác**, minh họa cách quyết định “đủ điều kiện pilot” khác “có thể triển khai production”.
-12. Xây ma trận kiểm tra **chạy dài/soak, lỗi thiết bị, GC under pressure, restart, permissions, bảo mật file-backed memory và khả năng rollback**.
-13. Nhận biết giới hạn của dữ liệu từ **JFR, GC logs, Linux DAX, NUMA, perf, OS counters**, không tráo chúng cho số liệu nghiệp vụ.
-14. Tránh khuyến nghị phần cứng đời cũ đã **EOL** hoặc các công cụ/flag không còn thích hợp khi JDK/OS thay đổi.
+1. Explain the goal and boundaries of **JEP 316** in Java 10: placing the **object heap** in alternative memory when it satisfies DRAM-compatible semantics, including atomic operations.
+2. Understand that `-XX:AllocateHeapAt` is documented in **Oracle Java SE 25** yet depends on **HotSpot, OS, and device**, rather than being a portable Java SE API for every JVM.
+3. Distinguish **DRAM**, memory devices accessed like RAM, **DAX/fs-DAX**, and an **ordinary SSD/filesystem**; never mistake arbitrary file-backed mappings for persistent-memory direct access.
+4. Understand that a heap on non-DRAM **remains a GC-managed heap**, not a persistent database or snapshot reopenable after a JVM crash.
+5. Measure **memory-access latency**, **request/service latency p50/p95/p99/p99.9**, **bandwidth (GiB/s)**, **successful operations/second**, **GC pauses**, and **startup** separately using layer-appropriate tools.
+6. Distinguish measuring **random dependent load latency** from **sequential access bandwidth**, reads vs. writes, cache hits vs. cache-exceeding working sets, and local vs. remote NUMA.
+7. Design a DRAM baseline and an alternative-memory candidate on the **same JDK/GC/heap/CPU/workload**; verify the heap actually maps to the intended tier.
+8. Know how to use **JMH** for controlled memory-access microbenchmarks alongside **end-to-end load tests** to evaluate business SLOs.
+9. Avoid traps: JIT dead-code elimination, too few samples for p99, coordinated omission, missing warmup, cache-masked benchmarks, and single-run testing.
+10. Establish acceptance gates accounting for **tail latency, bandwidth, throughput, data errors, restart stability, and capacity/cost benefits**.
+11. Run a standalone **Java 17+** lab using **synthetic** data with **29 exact lines of stdout**, illustrating how "pilot-eligible" differs from "production-deployable".
+12. Build a verification matrix for **long-running/soak tests, device errors, GC under pressure, restarts, permissions, file-backed memory security, and rollback capability**.
+13. Recognize the limits of data from **JFR, GC logs, Linux DAX, NUMA, perf, and OS counters**, without substituting them for business metrics.
+14. Avoid recommending legacy **EOL** hardware or obsolete flags/tools when JDKs/OSes change.
 
-## 2. Điểm xuất phát: JEP 316 làm được gì và không làm được gì?
+## 2. Starting point: what can JEP 316 do and what can it NOT do?
 
-### 2.1. Mục tiêu của Heap Allocation on Alternative Memory Devices
+### 2.1. Goal of Heap Allocation on Alternative Memory Devices
 
-Trong JEP 316 (JDK 10), HotSpot hỗ trợ đặt **Java object heap** tại một vùng bộ nhớ do người vận hành chỉ định, thay vì luôn để OS cấp qua cơ chế DRAM thông thường. Ví dụ thực tế lịch sử là một vùng **NV-DIMM** được OS xuất hiện như filesystem hỗ trợ memory mapping phù hợp.
+In JEP 316 (JDK 10), HotSpot gained support for placing the **Java object heap** on an operator-specified memory region rather than always relying on OS allocation via regular DRAM. A historical practical example was an **NV-DIMM** region exposed by the OS as a filesystem supporting suitable memory mapping.
 
-Oracle JDK 25 `java` manpage vẫn mô tả `-XX:AllocateHeapAt=<path>`:
-- JVM nhận một **đường dẫn filesystem**.
-- VM dùng **memory mapping** để đưa **object heap** lên thiết bị memory thay thế.
-- Thiết bị phải có **ngữ nghĩa tương thích DRAM**, gồm **atomic operations** cần thiết.
-- **Code heap, metaspace và thread stacks** tiếp tục nằm ở **DRAM** theo mô tả cơ chế này.
-- Các tùy chọn heap và GC như `-Xms`, `-Xmx` vẫn hoạt động theo hợp đồng tương ứng.
+The Oracle JDK 25 `java` manpage still describes `-XX:AllocateHeapAt=<path>`:
+- The JVM accepts a **filesystem path**.
+- The VM uses **memory mapping** to place the **object heap** on an alternative memory device.
+- The device must have **DRAM-compatible semantics**, including required **atomic operations**.
+- **Code heap, metaspace, and thread stacks** continue residing in **DRAM** under this mechanism's description.
+- Heap and GC options like `-Xms` and `-Xmx` continue working under their contracts.
 
-**Không được hiểu** rằng flag sẽ di chuyển **mọi byte memory của tiến trình** lên thiết bị. JVM còn stack, metaspace, JIT code cache, native buffers, GC/OS data structures và mapped libraries; profile bộ nhớ tổng thể vẫn gồm các thành phần riêng.
+**Do not assume** the flag moves **every byte of process memory** onto the device. The JVM still has stacks, metaspace, JIT code cache, native buffers, GC/OS data structures, and mapped libraries; the overall memory profile still comprises separate components.
 
-### 2.2. DAX là gì?
+### 2.2. What is DAX?
 
-Linux **Direct Access (DAX)** giúp những filesystem và thiết bị có hỗ trợ có thể cung cấp **direct, memory-mapped access** đến vùng nhớ thích hợp **không phải qua bản sao page cache thông thường**. Kernel yêu cầu phần cứng/driver hỗ trợ địa chỉ hóa như bộ nhớ và có các điều kiện kỹ thuật về page size, file/inode DAX và thao tác mmap.
+Linux **Direct Access (DAX)** enables supporting filesystems and devices to provide **direct, memory-mapped access** to suitable memory regions **without going through the conventional page cache copy**. The kernel requires hardware/driver support for memory addressability as well as technical conditions on page sizes, file/inode DAX, and mmap operations.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
 Java object access
@@ -60,50 +60,50 @@ HotSpot-managed Java heap
         (appropriate filesystem/OS mapping semantics)
 ```
 
-**Đường dẫn là điều kiện cần, không phải bằng chứng đủ.** File trên ext4/XFS thông thường có thể là page-cache-backed; `tmpfs` dùng RAM; network filesystem không tự biến thành media có load/store atomic DRAM semantics; SSD block I/O thông thường **không phải** một vùng heap memory-addressable thích hợp chỉ vì tên thiết bị “non-volatile”.
+**A path is a necessary condition, not sufficient proof.** Files on regular ext4/XFS can be page-cache-backed; `tmpfs` uses RAM; a network filesystem does not turn into media with DRAM load/store atomic semantics; regular SSD block I/O **is not** a memory-addressable heap region merely because the device is called "non-volatile".
 
-### 2.3. Không có bảo đảm Java object trở thành persistent
+### 2.3. No guarantee that Java objects become persistent
 
-Dù một device có chữ “persistent”:
-- Java object graph do GC quản lý, có references, headers và metadata.
-- JVM có thể chuyển object, compact, cập nhật references, sử dụng GC/barriers theo thiết kế.
-- Cấu trúc runtime và metadata khác nằm ngoài device, có trạng thái chỉ hợp lệ trong process đang chạy.
-- JEP 316 **không cung cấp API phục hồi object graph sau khi JVM crash/restart**.
-- Không thể mở lại một file mapped heap cũ như một database transaction log có tính nhất quán.
-- Một số bytes có thể còn lại trên thiết bị sau crash; đó là **rủi ro bảo mật**, không phải hợp đồng persistence.
+Even if a device carries the word "persistent":
+- The Java object graph is GC-managed, with references, headers, and metadata.
+- The JVM may move objects, compact, update references, and use GC/barriers per its design.
+- Other runtime structures and metadata sit outside the device, with state valid only inside the running process.
+- JEP 316 **provides no API to recover the object graph after a JVM crash/restart**.
+- You cannot reopen an old mapped heap file like a consistent database transaction log.
+- Some bytes may remain on the device after a crash; that is a **security risk**, not a persistence contract.
 
-Nếu hệ thống cần dữ liệu bền vững hoặc crash consistency, phải sử dụng **database, log, filesystem, transactional storage hoặc API persistence** với các bảo đảm được thiết kế và kiểm thử riêng. Không dùng `AllocateHeapAt` thay cho hệ thống lưu trữ bền vững.
+If the system requires durable data or crash consistency, use a **database, log, filesystem, transactional storage, or persistence API** with separately designed and tested guarantees. Do not use `AllocateHeapAt` as a substitute for durable storage.
 
-### 2.4. Hệ sinh thái phần cứng hiện nay không giống năm 2018
+### 2.4. Today's hardware ecosystem differs from 2018
 
-JEP 316 được thiết kế trong bối cảnh bộ nhớ khác DRAM như NV-DIMM được quan tâm mạnh. Tuy nhiên **Intel đã ngừng phát triển dòng Optane**, và nhiều sản phẩm Optane Persistent Memory đã tới thời hạn EOL/EOIS theo thông báo của Intel. Vì vậy:
+JEP 316 was designed when non-DRAM memory such as NV-DIMM saw strong interest. However, **Intel discontinued the Optane product line**, and many Optane Persistent Memory products have reached EOL/EOIS per Intel announcements. Therefore:
 
-- Có thể học về NV-DIMM như **ví dụ kiến trúc lịch sử** để hiểu JEP.
-- **Không** xem Optane thế hệ cũ là phần cứng nên mua mới mặc định.
-- Với nền tảng memory tier hiện đại (chẳng hạn một số hệ thống dùng CXL), phải kiểm tra **thiết bị được OS xuất hiện theo chế độ nào**, cơ chế NUMA/tiering nào được hỗ trợ và liệu **JDK flag nêu trên có thực sự tương thích**.
-- **Không đồng nhất CXL memory mở rộng với một filesystem DAX**: một số CXL devices xuất hiện dưới dạng system RAM/NUMA nodes, một số cấu hình khác hẳn; `AllocateHeapAt` không tự đặt heap lên mọi dạng CXL.
-- Khả năng hỗ trợ phần cứng, firmware, kernel, Java distribution và chính sách vận hành là tiêu chí của **năm triển khai thật**, không thể kế thừa vô điều kiện từ ví dụ JDK 10.
+- You can study NV-DIMM as a **historical architectural example** to understand the JEP.
+- **Do not** treat legacy Optane as default hardware to procure new.
+- For modern memory-tier platforms (such as certain CXL-based systems), check **how the OS exposes the device**, which NUMA/tiering mechanisms are supported, and whether **the JVM flag above is actually compatible**.
+- **Do not equate CXL expansion memory with a DAX filesystem**: some CXL devices appear as system RAM/NUMA nodes, while other setups differ completely; `AllocateHeapAt` does not automatically place the heap on every form of CXL.
+- Hardware, firmware, kernel, Java distribution, and operational policy support must be evaluated for the **actual deployment year**, rather than unconditionally inherited from JDK 10 examples.
 
-**Điểm còn áp dụng:** định lượng latency, bandwidth, tail SLO, GC stability và device lifecycle trước khi đổi memory placement.
+**Still-applicable takeaway:** quantify latency, bandwidth, tail SLOs, GC stability, and device lifecycle before changing memory placement.
 
-## 3. Độ trễ: phải đo nhiều tầng và đuôi phân phối
+## 3. Latency: measure across multiple layers and distribution tails
 
-### 3.1. Memory-access latency ở tầng phần cứng
+### 3.1. Memory-access latency at the hardware layer
 
-Độ trễ khi một load phụ thuộc vào địa chỉ vừa đọc thường được đo bằng **nanoseconds trên mỗi truy cập** hoặc **CPU cycles trên mỗi truy cập**. Khi dữ liệu ở L1/L2/L3 cache, nó có thể được phục vụ từ cache, không phải tới memory device.
+Latency when a load depends on the address just read is often measured in **nanoseconds per access** or **CPU cycles per access**. When data sits in L1/L2/L3 cache, it can be served from cache without reaching the memory device.
 
-Bởi vậy một phép đo muốn so **DRAM và memory-like device** cần:
-- working set đủ lớn để đi qua các cache cần đánh giá;
-- chuỗi truy cập **phụ thuộc dữ liệu** (dependent pointer chasing) để hạn chế memory-level parallelism;
-- warmup page mappings và kiểm soát page faults nếu đang đo latency steady;
-- phân biệt local/remote NUMA;
-- báo kích thước working set (MiB/GiB), độ dài chuỗi và topology.
+Therefore, a measurement comparing **DRAM and a memory-like device** needs:
+- a working set large enough to exceed the caches being evaluated;
+- a **data-dependent** access chain (dependent pointer chasing) to limit memory-level parallelism;
+- warmed-up page mappings and controlled page faults when measuring steady latency;
+- distinction between local and remote NUMA;
+- reporting of working-set size (MiB/GiB), chain length, and topology.
 
-**Không lấy thời gian đọc một biến Java duy nhất trong vòng lặp rồi gọi đó là “memory latency của NVDIMM”**. JIT có thể giữ giá trị trong register, loại bỏ lệnh, hoặc dữ liệu đã ở cache.
+**Do not time reading a single Java variable in a loop and call it "NVDIMM memory latency".** The JIT can hold values in registers, eliminate instructions, or keep data in cache.
 
-### 3.2. Độ trễ request của ứng dụng mới là mục tiêu SLO
+### 3.2. Application request latency is the real SLO target
 
-Một request/service call đi qua nhiều giai đoạn:
+A request/service call passes through many stages:
 
 ```text
 client -> load balancer -> network -> queue -> Java app
@@ -116,163 +116,163 @@ client -> load balancer -> network -> queue -> Java app
                              response <- result
 ```
 
-Thay memory tier của heap có thể ảnh hưởng CPU stalls và GC, **nhưng không quyết định toàn bộ latency**. Nếu phần lớn request chờ DB/network, memory-device latency khác nhau có thể khó thấy ở end-to-end. Ngược lại, workload có nhiều truy cập random heap data lớn vượt LLC có thể nhạy đáng kể.
+Changing the heap's memory tier can affect CPU stalls and GC, **yet does not dictate total latency**. If most requests wait on DB/network, memory-device latency differences may barely show up end-to-end. Conversely, workloads performing heavy random access on a large heap exceeding LLC can be noticeably sensitive.
 
-Cần đo:
-- `p50`: trải nghiệm phổ biến;
-- `p95` và `p99`: phần đuôi quan trọng với dịch vụ;
-- `p99.9` hoặc maximum: sự kiện hiếm hơn, tùy mẫu và mục tiêu;
-- error/timeout rate, queueing và retry;
-- latency theo **loại request**, không chỉ trung bình toàn dịch vụ.
+Measure:
+- `p50`: typical experience;
+- `p95` and `p99`: critical tail for services;
+- `p99.9` or maximum: rarer events, depending on sample size and targets;
+- error/timeout rates, queueing, and retries;
+- latency broken down by **request type**, not just service-wide averages.
 
-**Không lấy mean latency làm cổng chấp nhận duy nhất.** Mean có thể giữ nguyên khi p99 tệ đi đáng kể.
+**Do not use mean latency as the sole acceptance gate.** Mean latency can stay flat while p99 degrades sharply.
 
-### 3.3. P99 là phân vị, không phải “tệ nhất”
+### 3.3. P99 is a percentile, not "worst case"
 
-Với `N` observations, percentile 99 theo phương pháp nearest-rank thường chọn observation tại vị trí `ceil(0.99*N)` sau khi sắp tăng. Nhưng các hệ thống có thể dùng interpolation hoặc streaming approximation; báo thuật toán/tolerance.
+Given `N` observations, the 99th percentile via the nearest-rank method typically picks the observation at index `ceil(0.99 * N)` after sorting ascending. Systems may also use interpolation or streaming approximations; report the algorithm/tolerance.
 
-Nếu có đúng 100 mẫu, `p99` nearest-rank là mẫu thứ 99, còn mẫu thứ 100 có thể cực kỳ chậm. Với 10 mẫu, `p99` nearest-rank lại thường chính là maximum. Hai trường hợp đều **không đủ** để tuyên bố rằng hệ thống hiếm khi có sự cố ở tỷ lệ 0,01%.
+With exactly 100 samples, nearest-rank `p99` is the 99th sample, while the 100th sample could be extremely slow. With 10 samples, nearest-rank `p99` is usually the maximum itself. Both cases are **insufficient** to claim incidents are rare at the 0.01% level.
 
-Để đánh giá p99.9 có ý nghĩa, cần **rất nhiều mẫu** ở nhiều trial và bảo đảm generator/harness không che request bị queue/timeout.
+Evaluating p99.9 meaningfully requires **very large sample counts** across multiple trials and ensuring the generator/harness does not hide queued/timed-out requests.
 
-### 3.4. Coordinated omission: bẫy của load generator
+### 3.4. Coordinated omission: a load-generator trap
 
-Nếu client chờ request trước hoàn tất rồi mới gửi request kế tiếp, các pause dài ở server có thể giảm số request mới được tạo. Tập quan sát có thể bỏ sót chính **thời gian chờ** mà người dùng thực sự chịu khi có spike.
+If a client waits for the prior request to complete before sending the next, long server pauses reduce how many new requests are generated. The collected dataset misses the very **wait time** real users actually experience during spikes.
 
-Với service cần SLO:
-- sử dụng generator có chính sách **arrival rate** rõ;
-- lưu queue wait, timeout và failed responses;
-- nếu cần, dùng workload mô phỏng open-loop hoặc cơ chế sửa coordinated omission phù hợp;
-- không tự loại 5xx/timeouts khỏi phân phối rồi báo p99 đẹp;
-- ghi cách thống kê latency cho request bị timeout.
+For SLO-bound services:
+- use a generator with a clear **arrival rate** policy;
+- record queue waits, timeouts, and failed responses;
+- where appropriate, use an open-loop workload or proper coordinated-omission correction;
+- do not strip 5xx/timeouts from the distribution and report a pretty p99;
+- document how latency is recorded for timed-out requests.
 
-**Một candidate có 0 request 5xx nhưng p99 20 ms** và một candidate có 3% timeout không thể so chỉ bằng p99 của các request thành công.
+**A candidate with 0 5xx responses and 20 ms p99** cannot be compared against one with 3% timeouts using only successful-request p99.
 
-### 3.5. Read vs write, sequential vs random
+### 3.5. Read vs. write, sequential vs. random
 
-| Loại truy cập | Đặc điểm | Thiết kế đo |
+| Access pattern | Characteristics | Measurement design |
 | --- | --- | --- |
-| Random dependent read | Nhạy memory latency, khó che bằng prefetch | Pointer chasing trên working set lớn |
-| Sequential read | Dễ prefetch, đo sustained bandwidth hơn là latency đơn lẻ | Duyệt buffer/array đủ lớn, đếm bytes/time |
-| Sequential write | Nhạy write bandwidth, cache eviction, dirty pages | Ghi dữ liệu mới và xác nhận kết quả |
-| Random write | Có thể nhạy write combining, atomicity, locality | Phân phối địa chỉ và concurrency đại diện |
-| Mixed read/write | Gần workload dịch vụ | Tỷ lệ read/write theo telemetry |
-| Object graph traversal | Cache miss, pointer chasing và layout object thực | Benchmark nghiệp vụ hoặc JMH mô phỏng dữ liệu thật |
-| GC object copy/scan | Đọc/ghi heap dưới các pha GC | JFR/GC logs, heap footprint và pause |
-| Initialization/cold mapping | Page faults, map/populate, first-touch | Đo startup/cold access riêng steady state |
+| Random dependent read | Sensitive to memory latency, hard to hide via prefetch | Pointer chasing over a large working set |
+| Sequential read | Prefetch-friendly, measures sustained bandwidth rather than single-load latency | Scan sufficiently large buffer/array, count bytes/time |
+| Sequential write | Sensitive to write bandwidth, cache eviction, dirty pages | Write fresh data and verify results |
+| Random write | Can be sensitive to write combining, atomicity, locality | Representative address distribution and concurrency |
+| Mixed read/write | Closer to service workloads | Read/write ratio per telemetry |
+| Object graph traversal | Cache misses, pointer chasing, real object layouts | Business benchmark or JMH simulating real data |
+| GC object copy/scan | Heap reads/writes across GC phases | JFR/GC logs, heap footprint, and pauses |
+| Initialization/cold mapping | Page faults, map/populate, first-touch | Measure startup/cold access separately from steady state |
 
-Đừng chỉ đo **sequential bandwidth cao** rồi kết luận một application dùng map/tree/graph với nhiều random reads cũng nhanh.
+Do not measure only **high sequential bandwidth** and conclude an application using maps/trees/graphs with many random reads will also be fast.
 
-## 4. Băng thông: khác độ trễ và khác thông lượng nghiệp vụ
+## 4. Bandwidth: distinct from latency and business throughput
 
-### 4.1. Định nghĩa và đơn vị
+### 4.1. Definitions and units
 
-Băng thông memory được diễn tả:
+Memory bandwidth is expressed as:
 
 \[
-\mathrm{Bandwidth}=\frac{\mathrm{bytes\ đã\ đọc/ghi}}{\mathrm{elapsed\ seconds}}
+\mathrm{Bandwidth}=\frac{\mathrm{bytes\ read/written}}{\mathrm{elapsed\ seconds}}
 \]
 
-Thường dùng **GiB/s** (2³⁰ bytes/s) hoặc **GB/s** (10⁹ bytes/s), phải ghi rõ. Ví dụ 26 **GiB/s** không bằng 26 **GB/s**.
+Usually **GiB/s** ($2^{30}$ bytes/s) or **GB/s** ($10^9$ bytes/s) is used and must be stated explicitly. For example, 26 **GiB/s** does not equal 26 **GB/s**.
 
-Thông lượng ứng dụng lại là:
+Application throughput is:
 
 \[
 \mathrm{Application\ throughput}=
 \frac{\mathrm{successful\ operations}}{\mathrm{seconds}}
 \]
 
-Hai metric không đồng nhất:
-- Memory bandwidth có thể tăng do làm **nhiều thao tác bộ nhớ hơn** nhưng ứng dụng xử lý ít request hơn.
-- Workload CPU-bound có thể không hưởng lợi từ bandwidth cao.
-- Service có thể đạt request/second tốt dù cần ít bandwidth và phần lớn chờ I/O.
-- GC có thể tiêu thụ memory bandwidth nhưng không tạo thêm successful business operations.
+The two metrics are not identical:
+- Memory bandwidth can rise from doing **more memory work** while the app processes fewer requests.
+- CPU-bound workloads may gain nothing from higher bandwidth.
+- A service may achieve good requests/second while needing little bandwidth and mostly waiting on I/O.
+- GC can consume memory bandwidth without producing additional successful business operations.
 
-### 4.2. Băng thông “peak” và “sustained under load”
+### 4.2. "Peak" vs. "sustained under load" bandwidth
 
-Một thiết bị có bandwidth lý thuyết 50 GiB/s không đồng nghĩa ứng dụng nhận được 50 GiB/s:
-- NUMA placement và interconnect có giới hạn.
-- Read/write mix khác nhau.
-- CPU/cache coherence tranh chấp băng thông.
-- GC threads, JIT và application threads cùng truy cập memory.
-- Thermal/power throttling, firmware error handling.
-- Memory-device wear/health, OS/kernel scheduling và tài nguyên dùng chung.
+A device rated at 50 GiB/s theoretical bandwidth does not mean the application receives 50 GiB/s:
+- NUMA placement and interconnects impose limits.
+- Read/write mixes differ.
+- CPU/cache coherence contends for bandwidth.
+- GC threads, JIT, and application threads access memory concurrently.
+- Thermal/power throttling and firmware error handling occur.
+- Memory-device wear/health, OS/kernel scheduling, and shared resources affect results.
 
-Báo cả:
-- read GiB/s và write GiB/s nếu tách được;
-- bandwidth ở một thread, nhiều threads, và mức saturation;
-- sustained bandwidth trong cửa sổ đủ dài;
-- throughput/p99 khi băng thông gần bão hòa;
-- thermal/power/error counters nếu có nguồn đáng tin.
+Report:
+- read GiB/s and write GiB/s separately if isolatable;
+- bandwidth at 1 thread, multiple threads, and saturation;
+- sustained bandwidth over a sufficiently long window;
+- throughput/p99 as bandwidth approaches saturation;
+- thermal/power/error counters from reliable sources if available.
 
-### 4.3. Tránh cache che đặc tính thiết bị
+### 4.3. Avoid caches masking device characteristics
 
-Nếu benchmark dùng một `int[1024]` lặp đi lặp lại, toàn bộ có thể ở cache. Việc chạy trên DRAM hay alternative-memory có thể cho kết quả gần giống vì các access **không chạm memory tier** thường xuyên.
+If a benchmark loops over an `int[1024]`, everything can fit in cache. Running on DRAM vs. alternative memory may look nearly identical because accesses **rarely touch the memory tier**.
 
-Dùng nhiều kích thước working set, ví dụ:
-- nhỏ hơn L3;
-- xấp xỉ L3;
-- lớn hơn L3 đáng kể;
-- gần footprint live-set của production.
+Test multiple working-set sizes, such as:
+- smaller than L3;
+- roughly equal to L3;
+- significantly larger than L3;
+- close to production live-set footprint.
 
-Đặt memory pressure và concurrency khác nhau để thấy ranh giới mà device bắt đầu ảnh hưởng. **Không ép tạo mảng quá lớn trong container sản xuất chỉ để stress test**, và không chạy load phá device ngoài môi trường thử nghiệm được phép.
+Vary memory pressure and concurrency to reveal where the device starts mattering. **Do not force oversized arrays inside production containers just to stress-test**, and do not run destructive device loads outside authorized test environments.
 
-### 4.4. Đơn vị so sánh xuyên tầng
+### 4.4. Cross-layer comparison units
 
-| Câu hỏi | Metric phù hợp | Không thay bằng |
+| Question | Appropriate metric | Do not substitute with |
 | --- | --- | --- |
-| Mỗi random dependent load tốn bao lâu? | ns/access, cycles/access | GB/s tối đa trên datasheet |
-| Copy/scan buffer lớn nhanh thế nào? | GiB/s sustained | p99 HTTP latency |
-| Code hot path xử lý được bao nhiêu công việc? | successful ops/s, CPU utilization | Một điểm băng thông read |
-| Người dùng có bị chậm đột biến? | p95/p99/p99.9 + timeout | Mean ns/access |
-| Heap đã bị page faults/cold misses? | major/minor faults, mapping stats | Bandwidth synthetic |
-| GC trên device có tốt không? | pause p99, cycles, allocation/stall rates | Chỉ một phép đọc ngẫu nhiên |
+| How long does each random dependent load take? | ns/access, cycles/access | Datasheet peak GB/s |
+| How fast are large buffers copied/scanned? | Sustained GiB/s | p99 HTTP latency |
+| How much work does hot-path code complete? | successful ops/s, CPU utilization | One read-bandwidth point |
+| Are users experiencing sudden slowdowns? | p95/p99/p99.9 + timeouts | Mean ns/access |
+| Is the heap hitting page faults/cold misses? | major/minor faults, mapping stats | Synthetic bandwidth |
+| Is GC performing well on the device? | pause p99, cycles, allocation/stall rates | A single random read test |
 
-## 5. Kiểm tra điều kiện nền tảng trước benchmark
+## 5. Checking baseline conditions before benchmarking
 
-### 5.1. Bốn lớp tương thích
+### 5.1. Four compatibility layers
 
-Một cấu hình “dùng heap trên memory device” chỉ hợp lệ khi kiểm chứng:
+A "heap on memory device" configuration is only valid once verified across:
 
-1. **Hardware/firmware:** thiết bị là memory-like, có CPU-addressable load/store semantics và atomic operations được JVM yêu cầu; có đủ capacity, ECC/error handling, nguồn hỗ trợ và khả năng bảo trì.
-2. **OS/kernel/filesystem:** driver và cơ chế memory mapping/DAX đúng; filesystem và inode hỗ trợ, không chỉ mount một thư mục bất kỳ rồi đặt flag.
-3. **JVM:** bản HotSpot/JDK phân phối thật sự hỗ trợ `AllocateHeapAt` trên OS/platform/GC đang dùng, không có cảnh báo bị ignore/fallback.
-4. **Application/workload:** heap size, live-set, classloading/native memory, GC, security, latency SLO và fallback đáp ứng.
+1. **Hardware/firmware:** device is memory-like with CPU-addressable load/store semantics and JVM-required atomic operations; sufficient capacity, ECC/error handling, support lifecycle, and maintainability.
+2. **OS/kernel/filesystem:** correct drivers and memory-mapping/DAX mechanisms; filesystem and inode support, rather than merely mounting an arbitrary folder and setting a flag.
+3. **JVM:** the HotSpot/JDK distribution genuinely supports `AllocateHeapAt` on the active OS/platform/GC, with no ignored/fallback warnings.
+4. **Application/workload:** heap size, live-set, classloading/native memory, GC, security, latency SLOs, and fallbacks are satisfied.
 
-Nếu một lớp không đạt thì **dừng trước khi benchmarking hiệu năng**, vì số liệu có thể đang đo nhầm DRAM/page cache hoặc cấu hình không được JVM hỗ trợ.
+If any layer fails, **stop before performance benchmarking**, as measurements may inadvertently measure DRAM/page cache or an unsupported JVM configuration.
 
-### 5.2. DAX phải được xác minh thật
+### 5.2. DAX must be genuinely verified
 
-Trên Linux:
-- Xác định đúng device, namespace, mountpoint và filesystem bằng công cụ OS như `findmnt` và `lsblk` (trong môi trường được phép).
-- Kiểm tra driver hỗ trợ DAX; có thể cần `ndctl`/`daxctl` hoặc công cụ platform tương ứng **khi thiết bị thực sự yêu cầu**, không mặc định mọi memory tier đều cần.
-- Với file-based DAX, xác minh trạng thái **S_DAX/STATX_ATTR_DAX** của file/inode theo Linux kernel docs, không chỉ xem tên thư mục.
-- Dùng OS mapping/NUMA diagnostics để xác nhận pages được thực sự đặt trên memory tier mong muốn.
-- Đảm bảo đủ dung lượng, đúng quyền đọc/ghi, ulimit/process resource và chính sách cleanup.
+On Linux:
+- Identify the exact device, namespace, mountpoint, and filesystem with OS tools like `findmnt` and `lsblk` (in authorized environments).
+- Check driver DAX support; `ndctl`/`daxctl` or corresponding platform tools may be needed **when the device specifically requires them**—do not assume every memory tier uses them.
+- For file-based DAX, verify the file/inode's **S_DAX/STATX_ATTR_DAX** state per Linux kernel docs, not merely directory names.
+- Use OS mapping/NUMA diagnostics to confirm pages actually land on the target memory tier.
+- Ensure sufficient capacity, proper read/write permissions, ulimit/process resources, and cleanup policies.
 
-**Không phải cứ mount XFS/ext4 thì DAX tự bật.** Kernel DAX có điều kiện từ filesystem, driver, inode và mount options. Một SSD NVMe thông thường không tự cho CPU load/store byte-addressable qua ánh xạ DAX heap.
+**Mounting XFS/ext4 does not automatically enable DAX.** Kernel DAX depends on filesystem, driver, inode, and mount options. A regular NVMe SSD does not automatically provide byte-addressable CPU loads/stores through DAX heap mapping.
 
-### 5.3. Kịch bản launch có điều kiện rõ ràng
+### 5.3. Launch scenario with clear preconditions
 
-**Template chỉ dùng sau khi phần cứng/OS/JDK đã được xác minh**, giả sử có ứng dụng `service.jar` và mount DAX phù hợp `/mnt/memory-tier`:
+**Template only for use after hardware/OS/JDK are verified**, assuming an application `service.jar` and a suitable DAX mount `/mnt/memory-tier`:
 
 ```bash
-# Baseline trên heap mặc định của runtime:
+# Baseline on the runtime's default heap:
 java -Xms2g -Xmx2g -jar service.jar
 
-# Candidate: cùng JDK, GC, heap, workload; thay CHỈ backing heap:
+# Candidate: same JDK, GC, heap, workload; change ONLY heap backing:
 java -Xms2g -Xmx2g \
      -XX:AllocateHeapAt=/mnt/memory-tier \
      -jar service.jar
 ```
 
-Đây là cú pháp **POSIX shell**; nối dòng bằng `\` không hoạt động như Bash trong Windows PowerShell. Những lệnh này **không chạy độc lập** vì cần `service.jar` thật, tài nguyên device phù hợp và OS/JVM hỗ trợ.
+This is **POSIX shell** syntax; backslash `\` line continuation does not work like Bash in Windows PowerShell. These commands **do not run standalone**, as they require a real `service.jar`, suitable device resources, and OS/JVM support.
 
-Không dùng đường dẫn thực tế `/mnt/memory-tier` nếu nó là một thư mục trên SSD/file cache bình thường rồi coi kết quả là non-DRAM heap. Phải xác nhận mapping.
+Do not use a real `/mnt/memory-tier` path if it points to a folder on an ordinary SSD/file cache and treat results as a non-DRAM heap. Verify the mapping.
 
-### 5.4. Kiểm tra flag và JVM thật
+### 5.4. Checking the flag and actual JVM
 
-Trên HotSpot JDK có hỗ trợ:
+On a supporting HotSpot JDK:
 
 ```bash
 java -version
@@ -280,104 +280,104 @@ java -XX:+PrintFlagsFinal -version
 java -Xlog:help
 ```
 
-Tìm giá trị `AllocateHeapAt` cùng flags heap/GC liên quan trong `PrintFlagsFinal` hoặc lệnh tương ứng trên JDK đang chạy. Cú pháp JDK 25 chính thức có `-XX:AllocateHeapAt=<path>`, nhưng **Java SE specification không bắt mọi JVM vendor phải hỗ trợ**.
+Check `AllocateHeapAt` along with related heap/GC flags in `PrintFlagsFinal` or the equivalent command on the active JDK. Official JDK 25 syntax includes `-XX:AllocateHeapAt=<path>`, yet **the Java SE specification does not require every JVM vendor to support it**.
 
-Ngoài ra, cần xem log startup của **candidate với path thật** để xác nhận:
-- VM không cảnh báo flag unsupported/ignored;
-- quá trình map thành công;
-- không fallback âm thầm sang DRAM;
-- GC tương thích;
-- process khởi động và hoạt động đúng.
+Additionally, inspect startup logs of the **candidate with the real path** to confirm:
+- the VM does not warn that the flag is unsupported/ignored;
+- mapping succeeds;
+- there is no silent fallback to DRAM;
+- GC is compatible;
+- the process starts and operates properly.
 
-**Không chỉ dùng việc JVM thoát với code 0** làm bằng chứng heap thực sự nằm trên device; kiểm tra process mappings/device tiers bằng OS diagnostics, vì mục tiêu benchmark là **memory placement thực**.
+**Do not treat the JVM exiting with code 0** as proof that the heap actually resides on the device; verify process mappings/device tiers with OS diagnostics, because the benchmark's goal is **real memory placement**.
 
-### 5.5. Không được bỏ qua các vùng DRAM còn lại
+### 5.5. Do not ignore the remaining DRAM regions
 
-Mô tả chính thức của `AllocateHeapAt` nói **code heap, metaspace và thread stacks** vẫn ở DRAM. Ứng dụng còn:
+The official description of `AllocateHeapAt` notes that **code heap, metaspace, and thread stacks** remain in DRAM. Applications also have:
 - direct buffers/native allocations;
-- mapped files khác;
+- other mapped files;
 - kernel/page cache;
 - GC/compiler working memory;
-- thread-local buffers và runtime structures.
+- thread-local buffers and runtime structures.
 
-Nếu thiết bị thay thế có capacity lớn hơn nhưng DRAM host quá ít cho phần còn lại, JVM vẫn có thể lỗi hoặc latency xấu. Đánh giá **tổng memory footprint** và không coi “heap đã được chuyển đi” là giải pháp tự động cho mọi OOM.
+If an alternative device has larger capacity yet host DRAM is too small for the rest, the JVM can still fail or suffer poor latency. Evaluate **total memory footprint** and do not treat "the heap was moved" as an automatic cure for every OOM.
 
-## 6. Baseline/candidate: đổi một yếu tố, giữ các yếu tố còn lại
+## 6. Baseline/candidate: change one variable, hold the rest constant
 
-### 6.1. Ma trận thí nghiệm tối thiểu
+### 6.1. Minimum experiment matrix
 
-| Run | Heap backing | Các điều kiện còn lại | Mục tiêu |
+| Run | Heap backing | Remaining conditions | Objective |
 | --- | --- | --- | --- |
-| A | DRAM/default heap | JDK/GC/Xms/Xmx/CPU/workload cố định | Baseline |
-| B | Thiết bị nhớ alternative đã xác minh | **Giữ như A**, chỉ thêm `AllocateHeapAt` | Tác động của memory placement |
-| C | Alternative nhưng khác NUMA placement (nếu hợp lệ) | Ghi rõ thay đổi topology | Điều tra locality, **không gộp vào so A/B** |
-| D | Thiết bị alternative với GC khác | Chỉ khi cần nghiên cứu tuning riêng | Không quy toàn bộ chênh lệch cho device |
+| A | DRAM/default heap | Fixed JDK/GC/Xms/Xmx/CPU/workload | Baseline |
+| B | Verified alternative memory device | **Same as A**, only adding `AllocateHeapAt` | Effect of memory placement |
+| C | Alternative with different NUMA placement (if valid) | Document topology change | Investigate locality; **do not merge into main A/B** |
+| D | Alternative device with different GC | Only when studying separate tuning | Do not attribute all differences to the device |
 
-**Một điều kiện phải đặc biệt thống nhất:** nếu candidate chứa live-set lớn gấp đôi baseline vì có thêm capacity thì bạn đã thay **cả kích thước dữ liệu**. So sánh ấy có thể hữu ích cho nghiệp vụ, nhưng không cô lập tác động hiệu năng của device. Cần hai vòng:
-1. **Same-footprint comparison:** dataset, heap size và request mix giống nhau.
-2. **Capacity-benefit comparison:** để candidate chạy workload lớn hơn (và ghi rõ baseline không đáp ứng quy mô ấy), đo value/cost/SLO tổng thể.
+**One rule must be strictly aligned:** if the candidate holds twice the live-set of the baseline because extra capacity is available, you changed the **dataset size too**. That comparison can be useful for business value, yet does not isolate device performance impact. Run two rounds:
+1. **Same-footprint comparison:** identical dataset, heap size, and request mix.
+2. **Capacity-benefit comparison:** allow the candidate to run a larger workload (noting baseline cannot fit that scale) and measure overall value/cost/SLO.
 
-### 6.2. Các biến phải khóa
+### 6.2. Variables that must be locked
 
 - JDK distribution, update/build, architecture, JVM flags, GC.
-- `-Xms`/`-Xmx` và heap region sizing nếu đã được cấu hình riêng.
+- `-Xms`/`-Xmx` and heap region sizing if explicitly configured.
 - Startup/classpath/application artifact, library versions.
-- CPU cores/quota/affinity, NUMA locality và mức nhiệt độ.
+- CPU cores/quota/affinity, NUMA locality, and thermal conditions.
 - OS/kernel, drivers, firmware, filesystem flags.
-- Workload input, dataset size, hot/cold proportions.
-- Load generator, arrival rate, concurrency và retry policy.
-- Chính sách page cache/page faults/warmup.
-- Số lần chạy, độ dài mỗi run và thời điểm lấy mẫu.
-- Cách định nghĩa successful operations/timeout/latency.
+- Workload inputs, dataset size, hot/cold proportions.
+- Load generator, arrival rate, concurrency, and retry policy.
+- Page cache/page fault/warmup policies.
+- Number of runs, duration per run, and sampling windows.
+- Definitions of successful operations/timeouts/latency.
 
-Nếu B chạy trên JDK 25 nhưng A chạy JDK 17, kết quả không đủ để kết luận lợi ích do memory device. Nếu A dùng G1 và B dùng ZGC, cũng không cô lập được memory tier.
+If B runs on JDK 25 while A runs on JDK 17, results cannot isolate the memory device's effect. If A uses G1 and B uses ZGC, the memory tier is not isolated either.
 
-### 6.3. Random hóa/đảo thứ tự và nhiều runs
+### 6.3. Randomize/alternate order and run multiple trials
 
-Chạy A rồi B đúng một lần có thể tạo **thứ tự bias**:
-- page cache/file mappings của run sau đã nóng;
-- GC/JIT đã warm ở trạng thái khác;
-- host CPU contention thay đổi;
-- device temperature/power state biến đổi;
-- NUMA placement của run sau may mắn hơn.
+Running A then B just once introduces **ordering bias**:
+- page cache/file mappings for the second run are already warm;
+- GC/JIT warmed in different states;
+- host CPU contention shifts;
+- device thermal/power state changes;
+- NUMA placement for the second run happens to be luckier.
 
-Nên lặp theo thứ tự xen kẽ/random như `A-B-B-A` qua nhiều trials, có reset/warmup policy được mô tả. Báo **median, p95 hoặc confidence interval** của từng chỉ số phù hợp, kèm số lượng samples/trials và số lần fail.
+Repeat in an interleaved/randomized order like `A-B-B-A` across multiple trials, with a documented reset/warmup policy. Report **median, p95, or confidence intervals** for each relevant metric, plus sample/trial counts and failure counts.
 
-**Không nên** coi “candidate tốt hơn 1,5% trong một run” là bằng chứng chắc chắn nếu độ nhiễu là ±5%.
+**Do not** treat "candidate was 1.5% faster in one run" as solid proof when noise is ±5%.
 
-### 6.4. Workload phải chạm heap thật
+### 6.4. Workloads must genuinely touch the heap
 
-Những workload quan trọng:
+Important workloads:
 - large object graph traversal, pointer-heavy structures;
-- in-memory indices, search, map/tree/graph;
-- write-intensive mutation và queues;
-- GC-intensive allocation/copy;
-- mixed read/write với concurrency production;
-- startup loading large dataset;
-- scan/batch với working set lớn hơn cache;
-- dịch vụ đầu cuối gồm DB/network để đánh giá lợi ích thật.
+- in-memory indices, search, maps/trees/graphs;
+- write-intensive mutation and queues;
+- GC-intensive allocation/copying;
+- mixed read/write with production concurrency;
+- startup loading large datasets;
+- scans/batches with working sets larger than cache;
+- end-to-end services including DB/network to assess real benefit.
 
-**Tránh chỉ benchmark phép cộng integer trong một vòng lặp**, vì không buộc VM truy cập memory tier. Tương tự, throughput của tệp SSD qua `fio` **không** thể thay cho heap memory-access latency; đó là một loại benchmark storage khác.
+**Avoid benchmarking only integer addition in a loop**, as it does not force the VM to touch the memory tier. Likewise, SSD file throughput via `fio` **cannot** substitute for heap memory-access latency; that is a different storage benchmark.
 
-## 7. Microbenchmark JMH: hiểu sức mạnh và giới hạn
+## 7. JMH microbenchmarks: understanding strengths and limits
 
-### 7.1. Tại sao không dùng một vòng lặp `nanoTime` tùy tiện?
+### 7.1. Why not use an ad-hoc `nanoTime` loop?
 
-Microbenchmark Java dễ sai vì:
-- JIT loại bỏ dead code.
-- Loop invariant bị chuyển ra ngoài vòng lặp.
-- Dữ liệu nằm trong CPU cache.
-- Escape analysis chuyển allocation ra khỏi heap.
-- Warmup chưa đủ nên đo interpreter/JIT compilation.
-- GC pause hoặc safepoint trộn vào mẫu.
-- Timer overhead quá lớn khi mỗi operation chỉ vài ns.
-- Không có process forks và trạng thái CPU/NUMA ổn định.
+Java microbenchmarks easily go wrong because:
+- JIT eliminates dead code.
+- Loop invariants get hoisted out of the loop.
+- Data sits in CPU caches.
+- Escape analysis eliminates heap allocations.
+- Insufficient warmup measures interpreter/JIT compilation.
+- GC pauses or safepoints mix into samples.
+- Timer overhead dominates when each operation takes only a few ns.
+- Missing process forks and unstable CPU/NUMA state.
 
-**JMH (Java Microbenchmark Harness)** là bộ công cụ của OpenJDK giúp quản lý forks, warmup, measurement modes, threading, result consumption và thống kê. **Nên dùng một project JMH được build riêng**, thay vì chép một benchmark vào `main` ứng dụng production.
+**JMH (Java Microbenchmark Harness)** is OpenJDK's toolkit managing forks, warmup, measurement modes, threading, result consumption, and statistics. **Use a separately built JMH project** rather than pasting a benchmark into production `main`.
 
-### 7.2. JMH ví dụ: dependent array reads
+### 7.2. JMH example: dependent array reads
 
-Đây là **class JMH**, cần các dependencies và annotation processing của JMH (ví dụ project Maven archetype theo README chính thức), **không** chạy được chỉ bằng `javac HeapPointerChase.java` trên JDK trống.
+This is a **JMH class** requiring JMH dependencies and annotation processing (e.g., Maven archetype per official README); it **cannot** be run with just `javac HeapPointerChase.java` on a bare JDK.
 
 ```java
 package bench;
@@ -403,8 +403,8 @@ import org.openjdk.jmh.annotations.Warmup;
 @Measurement(iterations = 8, time = 2)
 @Fork(3)
 public class HeapPointerChase {
-    // 4 MiB hoặc 128 MiB cho int[]; 128 MiB có thể vượt LLC
-    // nhưng phải kiểm tra cache thực của máy.
+    // 4 MiB or 128 MiB for int[]; 128 MiB may exceed LLC
+    // but actual machine cache must be checked.
     @Param({"1048576", "33554432"})
     public int elements;
 
@@ -425,302 +425,302 @@ public class HeapPointerChase {
     public int dependentReads() {
         int x = cursor;
         for (int i = 0; i < 4096; i++) {
-            x = next[x]; // Mỗi index phụ thuộc load trước.
+            x = next[x]; // Each index depends on prior load.
         }
         cursor = x;
-        return x;        // Dùng kết quả, hạn chế bị loại bỏ.
+        return x;        // Consume result to inhibit elimination.
     }
 }
 ```
 
-**Cách diễn giải đúng:**
-- Mỗi benchmark invocation chạy **4096 dependent array loads**, không phải một load.
-- JMH `ns/op` ở đây tính theo **một invocation**, không tự động là `ns/load`. Muốn ước tính `ns/load`, chia `ns/op` cho 4096, ghi đây là **ước lượng**, chưa trừ loop/benchmark overhead.
-- Dữ liệu 4 MiB có thể vừa vào cache, 128 MiB có thể vượt LLC; mức cache thực phải xem trên host.
-- Stride 8191 trên mảng lũy thừa hai tạo chu kỳ qua nhiều phần tử và tránh chỉ đọc một phần tử cố định. Nhưng working-set access/memory-tier coverage vẫn phải xác minh với profiler.
-- `@Fork(3)` là **ba JVM fork** dùng cờ JVM của cấu hình benchmark. Khi chạy candidate, cần truyền cờ `AllocateHeapAt` tới **JVM forks** của JMH, không chỉ đến launcher parent.
-- Benchmark này không đo write bandwidth hay service SLO; cần thêm test khác cho những yếu tố ấy.
+**Correct interpretation:**
+- Each benchmark invocation executes **4096 dependent array loads**, not one load.
+- JMH `ns/op` here is **per invocation**, not automatically `ns/load`. To estimate `ns/load`, divide `ns/op` by 4096, noting it as an **estimate** without subtracting loop/benchmark overhead.
+- 4 MiB of data may fit in cache, while 128 MiB may exceed LLC; actual cache sizes must be checked on the host.
+- Stride 8191 over a power-of-two array cycles through many elements and avoids repeatedly reading a single fixed element. However, working-set access/memory-tier coverage must still be verified with a profiler.
+- `@Fork(3)` means **three JVM forks** using the benchmark configuration's JVM flags. When running the candidate, pass `AllocateHeapAt` to JMH's **JVM forks**, not only to the parent launcher.
+- This benchmark does not measure write bandwidth or service SLOs; separate tests are needed for those.
 
-Để khởi tạo môi trường đúng, dùng hướng dẫn **OpenJDK JMH README** (Maven archetype) và build benchmark jar; truyền các VM flags qua cơ chế `jvmArgs`/CLI mà JMH bản đang dùng hỗ trợ. **Không ghi số kết quả cố định** vì giá trị hoàn toàn tùy CPU, memory tier, GC và dữ liệu.
+To set up the environment properly, follow the **OpenJDK JMH README** (Maven archetype) and build the benchmark jar; pass VM flags via `jvmArgs`/CLI mechanisms supported by your JMH version. **Do not record fixed expected numbers**, as values depend completely on CPU, memory tier, GC, and data.
 
-### 7.3. Benchmark băng thông cần thêm một bài khác
+### 7.3. Bandwidth benchmarks require a separate design
 
-Một bài JMH bandwidth hợp lý thường:
-- dùng arrays/buffers rất lớn so với cache mục tiêu;
-- thực hiện sequential read, sequential write và mixed copy riêng;
-- đếm **bytes thực sự đọc/ghi**, không tự nhân đôi khi JVM cache/write-combining tác động;
-- dùng state/object tránh bị tối ưu biến mất, và verify kết quả;
-- test nhiều thread counts để thấy saturation;
-- trả `GiB/s` ở cùng kích thước/iteration;
-- theo dõi GC allocation/timing, không biến benchmark thành phép đo object creation nếu mục tiêu là memory bandwidth.
+A sound JMH bandwidth benchmark typically:
+- uses arrays/buffers much larger than the target cache;
+- runs sequential read, sequential write, and mixed copy separately;
+- counts **bytes genuinely read/written**, without double-counting when JVM caching/write-combining takes effect;
+- uses state/objects to avoid dead-code elimination and verifies outputs;
+- tests multiple thread counts to observe saturation;
+- reports `GiB/s` at identical sizes/iterations;
+- tracks GC allocations/timing so the benchmark does not turn into an object-creation test when memory bandwidth is the goal.
 
-**Không** khẳng định `System.arraycopy`, một câu lệnh Java hay `fio` có thể đo chính xác băng thông của **mọi** memory-like devices. Native/OS profilers hoặc hardware counters có thể hữu ích để kiểm tra các kết luận ở lớp vật lý.
+**Do not** claim `System.arraycopy`, a single Java statement, or `fio` accurately measures bandwidth across **all** memory-like devices. Native/OS profilers or hardware counters help validate conclusions at the physical layer.
 
-## 8. End-to-end load test: cổng chấp nhận nằm ở SLO ứng dụng
+## 8. End-to-end load test: the acceptance gate sits at application SLOs
 
-### 8.1. SLO phải định nghĩa trước
+### 8.1. SLOs must be defined beforehand
 
-Ví dụ một service có:
-- `p99 request latency <= 10 ms` ở mức tải mục tiêu;
-- throughput **ít nhất 90%** baseline DRAM;
-- error rate không vượt ngưỡng dự án;
-- p99 GC pause không vượt giới hạn;
-- không có crash, dữ liệu sai hoặc restart failure trong soak test;
-- lợi ích capacity/cost đủ lớn để bù chi phí vận hành.
+For example, a service has:
+- `p99 request latency <= 10 ms` at target load;
+- throughput **at least 90%** of DRAM baseline;
+- error rate within project threshold;
+- p99 GC pause within limit;
+- zero crashes, data corruption, or restart failures during soak tests;
+- capacity/cost gains large enough to offset operational overhead.
 
-Các ngưỡng này chỉ là **minh họa cách đặt policy**, không phải tiêu chuẩn Java hoặc SLA chung của mọi ứng dụng.
+These thresholds are **illustrative policy examples**, not Java standards or universal SLAs for every application.
 
-### 8.2. Đo nhiều mức tải
+### 8.2. Measure across multiple load levels
 
-Không chỉ chọn một tải thấp. Hãy đo:
-1. Load thấp để quan sát baseline overhead.
-2. Load đại diện production.
-3. Load sát ngưỡng saturation.
-4. Burst/peak để quan sát queueing và GC.
-5. Soak workload có working set đầy, concurrency và read/write mix thực.
+Do not test only a low load. Measure:
+1. Low load to observe baseline overhead.
+2. Production-representative load.
+3. Load near saturation.
+4. Burst/peak load to observe queueing and GC.
+5. Soak workload with full working set, concurrency, and realistic read/write mix.
 
-Nếu mọi request chờ external DB trong test, khác biệt memory tier có thể bị che. Nhưng vẫn cần end-to-end test bởi SLO là trải nghiệm người dùng. Kết hợp microbenchmark và service-level metrics để hiểu nguyên nhân.
+If every request waits on an external DB during the test, memory-tier differences may be masked. End-to-end tests are still essential because SLOs reflect user experience. Combine microbenchmarks and service-level metrics to understand root causes.
 
-### 8.3. Latency và throughput phải đi cùng tỷ lệ lỗi
+### 8.3. Latency and throughput must be paired with error rates
 
-Giả sử candidate trả 39.000 successful ops/s nhưng bỏ qua 5% request do lỗi: số requests được **gửi** có thể cao nhưng chất lượng dịch vụ giảm. Báo:
+Suppose a candidate returns 39,000 successful ops/s yet drops 5% of requests to errors: **offered** requests/s may look high while service quality drops. Report:
 - offered requests/s;
 - successful completed requests/s;
 - non-2xx/error/timeout counts;
-- latency distributions của cả request thành công và thất bại theo quy ước;
-- queue wait và concurrency;
-- retry storm/backpressure.
+- latency distributions for both successful and failed requests per convention;
+- queue wait and concurrency;
+- retry storms/backpressure.
 
-Không tự bỏ failed requests khỏi mẫu để khiến candidate “nhanh hơn”.
+Do not strip failed requests from samples to make the candidate look "faster".
 
-### 8.4. GC là đường truy cập heap quan trọng
+### 8.4. GC is a critical heap access path
 
-GC có thể **đọc/ghi/quét/di chuyển object** ở những pattern khác mã nghiệp vụ. Vì vậy candidate memory tier có thể ảnh hưởng:
-- thời gian pause (p95/p99/p99.9);
+GC can **read/write/scan/move objects** in patterns different from business code. Thus a candidate memory tier can affect:
+- pause durations (p95/p99/p99.9);
 - concurrent marking/scanning overhead;
 - heap evacuation/copy bandwidth;
-- allocation stalls hoặc GC cycle duration;
-- CPU utilization và memory bandwidth consumed bởi GC;
-- process footprint và native memory.
+- allocation stalls or GC cycle duration;
+- CPU utilization and memory bandwidth consumed by GC;
+- process footprint and native memory.
 
-**Giữ cùng GC/heap/flags** ở vòng A/B đầu. Dùng GC khác là thí nghiệm tuning thứ hai, có báo riêng. Không áp một GC tối ưu cho DRAM vào device khác rồi kết luận mọi collector đều tệ như nhau; cũng không tùy tiện đổi GC trên candidate trong lúc đo “tác động device”.
+**Keep GC/heap/flags identical** in the first A/B round. Using a different GC is a second tuning experiment, reported separately. Do not apply a DRAM-tuned GC blindly to another device and conclude all collectors perform equally poorly; nor arbitrarily swap GC on the candidate while claiming to measure "device impact".
 
-### 8.5. JFR và GC logs: dùng đúng phạm vi
+### 8.5. JFR and GC logs: use within their proper scope
 
-Trên HotSpot JDK 25, có thể dùng Java Flight Recorder và unified logging để khảo sát hành vi JVM:
+On HotSpot JDK 25, Java Flight Recorder and unified logging can inspect JVM behavior:
 
 ```bash
-# Mẫu khởi động với GC log, yêu cầu service.jar thật:
+# Startup template with GC logging, requires a real service.jar:
 java -Xms2g -Xmx2g \
      -Xlog:gc*,safepoint=info:file=gc.log:time,uptime,level,tags \
      -jar service.jar
 
-# Chẩn đoán một JVM đang chạy (đúng PID/quyền attach):
+# Diagnose a running JVM (valid PID/attach permissions):
 jcmd <PID> JFR.start name=memorytest settings=profile duration=60s filename=memorytest.jfr
 jcmd <PID> GC.heap_info
 ```
 
-Đây là **template cho môi trường có JVM tương thích**, không phải lệnh chạy độc lập; `<PID>` phải thay bằng PID thật. Không chạy lệnh phá hủy workload khi đang đo production. JFR giúp xem GC, allocation, CPU, thread stalls; **nó không tự chứng minh memory tier của mỗi heap page**. Cần kết hợp OS/NUMA/DAX mapping.
+These are **templates for environments with a compatible JVM**, not standalone commands; `<PID>` must be replaced with the actual PID. Do not run workload-disrupting commands while measuring production. JFR reveals GC, allocations, CPU, and thread stalls; **it does not by itself prove which memory tier holds each heap page**. Combine with OS/NUMA/DAX mapping.
 
-Với latency microsecond/nanosecond, độ chi tiết logging/profiling cũng có overhead. Nên có hai pha:
-- **Benchmark chính:** cùng mức instrumentation, càng cân bằng càng tốt.
-- **Diagnostic run:** JFR/profiler/log chi tiết có thể dùng để giải thích, không dùng số liệu trộn lẫn vào A/B chính nếu overhead khác nhau.
+At microsecond/nanosecond latencies, heavy logging/profiling adds overhead too. Use two phases:
+- **Primary benchmark:** identical instrumentation levels, as balanced as possible.
+- **Diagnostic run:** detailed JFR/profiler/logs to explain findings, never mixing numbers into the primary A/B if instrumentation overhead differs.
 
-Oracle JDK 25 troubleshooting guide lưu ý bật **JFR Heap Statistics** có thể tạo old collections và ảnh hưởng pause. Đừng bật tính năng đó trong run chính nếu đang đánh giá tail GC latency.
+The Oracle JDK 25 troubleshooting guide notes that enabling **JFR Heap Statistics** can trigger old collections and affect pauses. Do not enable that feature during primary runs if evaluating tail GC latency.
 
-## 9. Page faults, NUMA và device placement: kiểm tra thực sự có thử đúng thứ cần thử không
+## 9. Page faults, NUMA, and device placement: verify you are testing the right thing
 
-### 9.1. First-touch và fault có thể ảnh hưởng thời gian ban đầu
+### 9.1. First-touch and faults can skew early timing
 
-Một `mmap` chưa chắc đã làm mọi page có physical backing và resident ngay. Truy cập lần đầu có thể phát sinh page faults/làm công việc mapping. Nếu chỉ đo một đợt rất ngắn, candidate có thể tệ do **cold faulting** chứ không đại diện steady-state memory latency.
+An `mmap` does not guarantee all pages immediately have physical backing and residency. First access can trigger page faults/mapping work. If you measure only a very short burst, the candidate may look bad due to **cold faulting** rather than steady-state memory latency.
 
-Báo **hai loại kết quả**:
-- **Cold start/first-touch:** từ launch hoặc mapping tới khi working set đã được chạm.
-- **Warm steady access:** sau warmup/memory residency phù hợp.
+Report **two sets of results**:
+- **Cold start/first-touch:** from launch or mapping until the working set has been touched.
+- **Warm steady access:** after warmup and appropriate memory residency.
 
-Không tráo chúng cho nhau. Với dịch vụ scale-to-zero hoặc batch ngắn, cold behavior là KPI rất quan trọng; với service chạy nhiều ngày, steady behavior cũng cần đo.
+Do not swap them for one another. For scale-to-zero services or short batches, cold behavior is a key KPI; for multi-day services, steady behavior matters too.
 
-### 9.2. Major vs minor faults
+### 9.2. Major vs. minor faults
 
-Linux/OS có thể báo major/minor page faults, nhưng cách phân loại phụ thuộc mapping/file/device và kernel. Một **minor fault** vẫn có chi phí page-table/mapping; một **major fault** có thể chờ I/O. DAX có semantics riêng nên không nên suy từ một counter duy nhất rằng “heap đã hoàn toàn trong DRAM” hay “DAX không hoạt động”.
+Linux/OSes report major/minor page faults, though classification depends on mapping/file/device and kernel. A **minor fault** still carries page-table/mapping cost; a **major fault** may wait on I/O. DAX has distinct semantics, so do not infer from one counter alone that "the heap is completely in DRAM" or "DAX is inactive".
 
-Cần xem `/proc/<PID>/stat` hoặc công cụ OS được cho phép, đồng thời kết hợp:
-- map file/device thật;
+Check `/proc/<PID>/stat` or authorized OS tools alongside:
+- actual file/device mappings;
 - DAX inode/mount state;
-- tier/NUMA page placement khi có số liệu;
+- tier/NUMA page placement metrics if available;
 - OS fault/latency counters;
-- JVM logs và application performance.
+- JVM logs and application performance.
 
-### 9.3. Local vs remote NUMA
+### 9.3. Local vs. remote NUMA
 
-Một heap được map trên một NUMA node xa CPU có thể chậm vì **interconnect latency**, dù memory type giống DRAM. Ngược lại, CPU affinity khác nhau có thể che tác động một device chậm hơn.
+A heap mapped on a NUMA node distant from the CPU can be slower due to **interconnect latency**, even for DRAM-like memory. Conversely, differing CPU affinity can mask a slower device.
 
-A/B phải ghi:
+A/B runs must record:
 - CPU affinity/cpuset;
 - NUMA topology;
 - memory tier/node placement;
-- thread pinning nếu dùng;
+- thread pinning if used;
 - OS automatic NUMA balancing/tiering/migration policy;
-- CPU frequency/power và node contention.
+- CPU frequency/power and node contention.
 
-Các công cụ Linux như `numactl --hardware`, `numastat -p <PID>` và `/proc/<PID>/numa_maps` có thể hỗ trợ, nhưng **không phải mọi loại DAX/devices đều được các công cụ đó hạch toán giống DRAM**. Không đặt quy tắc “numastat có số X => heap chắc chắn trên tier Y” mà không đối chiếu mapping/driver.
+Linux tools such as `numactl --hardware`, `numastat -p <PID>`, and `/proc/<PID>/numa_maps` can help, though **not every DAX/device type is accounted by these tools identically to DRAM**. Do not enforce a rule like "`numastat` shows X => heap is definitely on tier Y" without cross-checking mappings/drivers.
 
-### 9.4. Device health và thermal state
+### 9.4. Device health and thermal state
 
-Một thí nghiệm 30 giây có thể bỏ sót:
-- thermal throttling sau nhiều phút;
-- hiệu ứng khi device gần đầy;
+A 30-second experiment can miss:
+- thermal throttling after several minutes;
+- effects when the device nears full;
 - corrected/uncorrectable media errors;
-- degraded mode sau số lỗi tăng;
-- capacity/firmware wear và recoverability;
-- downtime do maintenance;
+- degraded modes after error counts rise;
+- capacity/firmware wear and recoverability;
+- maintenance downtime;
 - host memory pressure/hotplug events.
 
-Nếu thiết bị chỉ đạt p99 tốt khi rảnh/mát, nhưng tệ ở tải kéo dài, phải dùng **soak và stress tests có kiểm soát** trước khi triển khai production.
+If a device achieves good p99 only when idle/cool, yet degrades under sustained load, run **controlled soak and stress tests** before production deployment.
 
-## 10. Độ ổn định: kiểm thử như một nền tảng hạ tầng, không chỉ như một benchmark
+## 10. Stability: test like infrastructure, not just a benchmark
 
-### 10.1. Các nhóm rủi ro và bài test
+### 10.1. Risk categories and test scenarios
 
-| Nhóm | Kịch bản cần thử | Tiêu chí quan sát |
+| Category | Scenario to test | Observation criteria |
 | --- | --- | --- |
-| Startup/mount | Device path không tồn tại, sai quyền, filesystem không DAX | JVM fail rõ; không chạy nhầm backing khác |
-| Capacity | Không đủ vùng memory cho `-Xmx` và các allocations | Lỗi/limit rõ; không ảnh hưởng các process khác |
-| Long-running | 24h/72h hoặc thời lượng theo SLO, workload thực | Không crash, memory leak, error spike, latency drift |
-| High occupancy | Live set lớn gần capacity vận hành | Tail latency và GC vẫn đạt SLO |
-| Concurrency | Nhiều threads, nhiều JVM/containers cùng dùng tier | Bandwidth contention, fairness, throttling |
-| Restart | Khởi động/tắt service lặp lại bằng automation | Mọi lần restart thành công, cleanup và permission đúng |
-| Failure injection | Mất device hoặc lỗi I/O **trong môi trường staging chuyên dụng** | Hành vi lỗi/failover theo thiết kế; không mất dữ liệu nghiệp vụ |
-| Security | Residual bytes, ownership, access control, key management | Không lộ secrets, dọn artifact theo policy |
-| Observability | JVM log, OS metrics, device health counters | Có thể phát hiện/map lỗi nhanh |
-| Rollback | Khởi động lại trên DRAM baseline khi feature flag tắt | Service phục hồi và data source bền vững vẫn đúng |
+| Startup/mount | Missing device path, wrong permissions, non-DAX filesystem | JVM fails clearly; does not silently run on wrong backing |
+| Capacity | Insufficient memory region for `-Xmx` and allocations | Clear error/limit; does not harm other processes |
+| Long-running | 24h/72h or SLO duration, realistic workload | No crashes, memory leaks, error spikes, or latency drift |
+| High occupancy | Large live set near operational capacity | Tail latency and GC still meet SLO |
+| Concurrency | Many threads, multiple JVMs/containers sharing tier | Bandwidth contention, fairness, throttling |
+| Restart | Repeated automated service start/stop | Every restart succeeds; cleanup and permissions intact |
+| Failure injection | Device loss or I/O errors **in dedicated staging** | Error/failover behavior matches design; no business data loss |
+| Security | Residual bytes, ownership, access control, key management | No secret leaks; artifacts cleaned per policy |
+| Observability | JVM logs, OS metrics, device health counters | Failures detectable and attributable quickly |
+| Rollback | Restart on DRAM baseline when feature flag disabled | Service recovers and durable data sources stay intact |
 
-**Không thực hiện tháo thiết bị, format filesystem, mô phỏng lỗi điện hoặc gây fault trên production** để chứng minh tính ổn định. Dùng staging, test hosts và công cụ fault-injection được đội hạ tầng phê duyệt.
+**Do not yank devices, format filesystems, simulate power faults, or inject faults in production** to prove stability. Use staging, test hosts, and infrastructure-approved fault-injection tools.
 
-### 10.2. Soak test cần định nghĩa thời lượng và mẫu
+### 10.2. Soak tests must define duration and sampling
 
-Một job chạy 72 giờ mà chỉ ghi “không thấy lỗi” là **thông tin chưa đầy đủ**. Báo:
-- thời điểm bắt đầu/kết thúc;
+A 72-hour job reporting only "no errors seen" provides **incomplete information**. Report:
+- start/end timestamps;
 - successful operations, errors, timeouts;
-- p99/p99.9 theo **từng cửa sổ thời gian**, không chỉ một percentile tổng;
+- p99/p99.9 **per time window**, not only one aggregate percentile;
 - throughput, GC pauses, page fault rates, CPU stalls;
 - device temperature/health/firmware errors;
-- số restarts được thử, số thất bại;
-- mức dữ liệu/working set và read/write mix;
-- workload drift và trạng thái OS.
+- attempted restarts and failures;
+- data/working-set size and read/write mix;
+- workload drift and OS state.
 
-**0 lỗi trong 100.000 requests không chứng minh xác suất lỗi thật bằng 0**. Đây là một quan sát với độ bất định; yêu cầu xác suất lỗi rất nhỏ cần tập mẫu lớn và/hoặc thử nghiệm mạnh hơn, tùy rủi ro.
+**Zero errors in 100,000 requests does not prove the true error probability is 0.** It is a sample observation with statistical uncertainty; very low failure-rate requirements demand larger sample sizes and/or stronger testing depending on risk.
 
-### 10.3. Nguồn gốc/cleanup của mapped heap
+### 10.3. Origins/cleanup of a mapped heap
 
-Một filesystem-backed heap trên thiết bị persistent có thể để lại **residual data** hoặc tệp runtime tạm sau khi process crash tùy implementation/OS. Đây là chủ đề **bảo mật, compliance và disk hygiene**.
+A filesystem-backed heap on a persistent device can leave **residual data** or temporary runtime files after a process crashes depending on implementation/OS. This is a **security, compliance, and disk hygiene** concern.
 
-Cần:
-- mountpoint/device permissions đúng;
-- filesystem owner và access policy tối thiểu;
-- không cho users không tin cậy đọc/sửa nội dung mapped area;
-- mã hóa/secure erase hoặc lifecycle cleanup theo policy bảo mật, **không hứa rằng việc kill JVM đã xóa hết bytes vật lý**;
-- inventory nơi data có thể tồn tại, key rotation và kiểm tra hậu crash khi phù hợp;
-- tách business durability vào database/log được quản lý, không dựa vào memory image.
+Ensure:
+- proper mountpoint/device permissions;
+- least-privilege filesystem ownership and access policies;
+- untrusted users cannot read/modify mapped contents;
+- encryption/secure erase or lifecycle cleanup per security policy, **without promising that killing the JVM physically wipes all bytes**;
+- inventory of where data may remain, key rotation, and post-crash inspection when appropriate;
+- business durability separated into a managed database/log rather than relying on the memory image.
 
-**Lưu ý:** đây không phải hướng dẫn dùng heap file như một storage format có thể phục hồi; đó chính là điều JEP 316 **không bảo đảm**.
+**Note:** this is not guidance to treat heap files as a recoverable storage format; that is precisely what JEP 316 **does not guarantee**.
 
-### 10.4. Availability và fallback
+### 10.4. Availability and fallback
 
-Nếu service production phụ thuộc một mountpoint/device và nó không sẵn sàng, ứng dụng có thể không start. Thiết kế:
-- kiểm tra device health trước deploy;
-- readiness/health fail đúng khi JVM không dùng đúng memory tier;
-- có cấu hình rollback tới DRAM và runbook;
-- autoscaling/capacity planning nếu cluster thiếu node có device;
-- tránh fallback âm thầm làm tài nguyên DRAM thiếu chỗ hoặc che lỗi thiết bị;
-- ghi nguồn error, đường dẫn thiết bị, JDK build và trạng thái mapping để điều tra.
+If a production service depends on a mountpoint/device and it is unavailable, the application may fail to start. Design:
+- device health checks before deploy;
+- proper readiness/health failures when the JVM is not using the intended memory tier;
+- rollback configuration to DRAM and a runbook;
+- autoscaling/capacity planning if the cluster runs short of device-equipped nodes;
+- avoid silent fallback that starves DRAM or masks device failures;
+- record error source, device path, JDK build, and mapping status for investigation.
 
-Một lựa chọn được phép là **fail-fast** khi memory tier không đáp ứng yêu cầu compliance/performance; lựa chọn khác là **explicit fallback to DRAM** khi có headroom và chính sách chấp thuận. **Không** cho rằng JVM tự fallback theo cùng một cách trên mọi bản JDK.
+One valid choice is **fail-fast** when the memory tier fails compliance/performance requirements; another is **explicit fallback to DRAM** when headroom and policy allow. Do **not** assume the JVM falls back automatically the same way across every JDK release.
 
-## 11. Cổng quyết định trước pilot
+## 11. Decision gates before pilot
 
-### 11.1. Tách điều kiện bắt buộc và mục tiêu kinh tế
+### 11.1. Separate mandatory conditions from economic goals
 
-Đặt hai lớp kiểm tra:
+Set two verification tiers:
 
-**Lớp A — Điều kiện tối thiểu để thử pilot:**
-- Hardware/driver/DAX/JDK flags được xác minh.
-- GC/heap workload chạy đúng, không data corruption.
-- p99 request latency không vượt ngưỡng.
-- Throughput nghiệp vụ không giảm quá mức cho phép.
-- Memory bandwidth đáp ứng yêu cầu hot-path.
-- Error/restart/soak tests đạt điều kiện đã định trước.
-- Có observability, security policy và DRAM rollback.
+**Tier A — Minimum conditions to run a pilot:**
+- Hardware/driver/DAX/JDK flags verified.
+- GC/heap workload runs properly with zero data corruption.
+- p99 request latency within threshold.
+- Business throughput does not drop below permitted floor.
+- Memory bandwidth satisfies hot-path requirements.
+- Error/restart/soak tests pass predefined criteria.
+- Observability, security policies, and DRAM rollback in place.
 
-**Lớp B — Lợi ích để cân nhắc đầu tư:**
-- capacity nhiều hơn hoặc TCO/GiB thấp hơn ở SLO tương đương;
-- số node/replica hoặc in-memory live set tăng có giá trị;
-- tiết kiệm điện/DRAM footprint được đo sau khi tính device/OS cost;
-- giảm cước cloud/hạ tầng mà không tăng rủi ro vận hành không chấp nhận.
+**Tier B — Benefits justifying investment:**
+- higher capacity or lower TCO/GiB at equivalent SLO;
+- meaningful increase in per-node/replica capacity or in-memory live set;
+- measured power/DRAM footprint savings after accounting for device/OS costs;
+- lower cloud/infrastructure spend without unacceptable operational risk.
 
-**Không dùng capacity lớn làm lý do bỏ qua lỗi dữ liệu hoặc tail latency vượt SLO.**
+**Do not use large capacity as an excuse to ignore data errors or SLO-violating tail latency.**
 
-### 11.2. Mẫu policy giả định minh họa
+### 11.2. Illustrative hypothetical policy template
 
-Giả sử baseline DRAM và hai candidates thử nghiệm với dữ liệu **giả lập**:
+Suppose we have a DRAM baseline and two test candidates with **simulated** data:
 
 | Metric | DRAM baseline | Device A | Device B |
 | --- | ---: | ---: | ---: |
-| p99 service latency | 4,0 ms | 4,8 ms | 8,5 ms |
+| p99 service latency | 4.0 ms | 4.8 ms | 8.5 ms |
 | Sustained bandwidth | 30 GiB/s | 26 GiB/s | 21 GiB/s |
-| Successful throughput | 42.000 ops/s | 39.000 ops/s | 32.000 ops/s |
-| Errors / 100.000 requests | 0 | 0 | 5 |
+| Successful throughput | 42,000 ops/s | 39,000 ops/s | 32,000 ops/s |
+| Errors / 100,000 requests | 0 | 0 | 5 |
 | Successful restarts / 100 | 100 | 100 | 96 |
-| Capacity | 256 GiB | 512 GiB | 1.024 GiB |
+| Capacity | 256 GiB | 512 GiB | 1,024 GiB |
 
-**Policy minh họa**:
-- Candidate p99 ≤ baseline × **1,25** (≤ 5,0 ms).
-- Candidate bandwidth ≥ baseline × **0,80** (≥ 24,0 GiB/s).
-- Candidate successful throughput ≥ baseline × **0,90** (≥ 37.800 ops/s).
-- Candidate errors ≤ 1 trong ít nhất 100.000 requests.
-- Có ít nhất 100 restarts và **tất cả** thành công.
+**Illustrative policy**:
+- Candidate p99 ≤ baseline × **1.25** (≤ 5.0 ms).
+- Candidate bandwidth ≥ baseline × **0.80** (≥ 24.0 GiB/s).
+- Candidate successful throughput ≥ baseline × **0.90** (≥ 37,800 ops/s).
+- Candidate errors ≤ 1 in at least 100,000 requests.
+- At least 100 restarts and **all** succeed.
 - Capacity ≥ 2 × baseline.
-- Hardware/DAX/JVM validation, cost, security và rollback phải được **kiểm tra riêng** trước production.
+- Hardware/DAX/JVM validation, cost, security, and rollback must be **verified separately** before production.
 
-Kết luận từ bộ số **giả lập**:
-- **Device A đạt** các cổng định lượng nêu trên → **đủ điều kiện cân nhắc pilot có kiểm soát**.
-- **Device B không đạt** p99, bandwidth, throughput, reliability và restart dù có dung lượng gấp bốn → **không đạt pilot gate**.
-- **Cả hai đều chưa được “phê duyệt production”** chỉ vì một bảng số liệu chưa đo thật.
+Conclusions from the **simulated** dataset:
+- **Device A passes** the quantitative gates above → **eligible for controlled pilot consideration**.
+- **Device B fails** p99, bandwidth, throughput, reliability, and restarts despite 4x capacity → **fails the pilot gate**.
+- **Neither is "production approved"** solely from an unmeasured table of numbers.
 
-Ngưỡng `25% p99 increase`, `20% bandwidth drop` hay `10% throughput drop` được chọn **chỉ để luyện thiết kế chính sách**. Dịch vụ có SLO chặt có thể không chấp nhận bất kỳ sự suy giảm nào, và một hệ thống batch có thể coi capacity quan trọng hơn p99 request.
+Thresholds like `25% p99 increase`, `20% bandwidth drop`, or `10% throughput drop` were chosen **strictly to practice policy design**. Services with strict SLOs may tolerate zero degradation, while batch systems may value capacity over request p99.
 
-### 11.3. Đừng chờ tới sau benchmark mới chọn ngưỡng
+### 11.3. Do not wait until after benchmarking to pick thresholds
 
-Nếu ngưỡng được lựa chọn **sau khi đã xem kết quả**, đánh giá dễ bị thiên lệch: bạn có thể nới SLO để candidate qua cổng. Nên:
-1. Xác định SLO/guardrails với chủ hệ thống.
-2. Định nghĩa các metric/measurement windows.
-3. Xác định số samples/trials/soak duration, failure policy.
-4. Khóa baseline và test setup.
-5. Chạy và thu thập data.
-6. Áp policy bằng mã/automation.
-7. Tổ chức review về security/cost/fallback trước rollout.
+If thresholds are chosen **after seeing results**, evaluation is easily biased: you may relax SLOs just to let the candidate pass. Instead:
+1. Agree on SLOs/guardrails with system owners.
+2. Define metrics/measurement windows.
+3. Define sample counts/trials/soak duration and failure policies.
+4. Lock baseline and test setup.
+5. Execute and collect data.
+6. Apply policy via code/automation.
+7. Hold a review on security/cost/fallback prior to rollout.
 
-## 12. Java 17+ lab hoàn chỉnh: áp dụng cổng quyết định bằng dữ liệu giả lập
+## 12. Complete Java 17+ lab: applying decision gates with simulated data
 
-### 12.1. Mục tiêu
+### 12.1. Purpose
 
-`MemoryDeviceDecisionLab` **không** đo băng thông DRAM hoặc DAX thật, **không** khởi chạy với `AllocateHeapAt`, không đọc thiết bị và không chứng minh một candidate ngoài đời đạt SLO. Nó lấy **ba bản ghi synthetic** theo bảng trên rồi tính các điều kiện pass/fail một cách xác định.
+`MemoryDeviceDecisionLab` **does not** measure real DRAM or DAX bandwidth, **does not** launch with `AllocateHeapAt`, reads no devices, and does not prove a real-world candidate meets SLOs. It takes **three synthetic records** matching the table above and deterministically computes pass/fail gates.
 
-Điều này rất hữu ích để:
-- phân biệt **p99 threshold** với **mean latency**;
-- nhìn thấy vì sao bandwidth/throughput cần cả hai;
-- buộc kiểm tra reliability, restart và capacity;
-- không tự đưa một candidate vào production chỉ vì có capacity lớn.
+This is useful to:
+- distinguish **p99 threshold** from **mean latency**;
+- see why both bandwidth and throughput matter;
+- enforce reliability, restart, and capacity checks;
+- avoid pushing a candidate into production solely for large capacity.
 
-Chương trình chạy **Java 17+**, không cần thư viện, có **29 dòng stdout chính xác**.
+The program runs on **Java 17+**, requires no libraries, and produces **29 exact lines of stdout**.
 
-### 12.2. Mã `MemoryDeviceDecisionLab.java`
+### 12.2. Code `MemoryDeviceDecisionLab.java`
 
 ```java
 import java.util.Locale;
 
 public class MemoryDeviceDecisionLab {
-    // Dữ liệu báo cáo GIẢ LẬP: không phải phép đo phần cứng.
+    // SIMULATED reporting data: not hardware measurements.
     record Metrics(
             String name,
             double p99Ms,
@@ -876,18 +876,18 @@ public class MemoryDeviceDecisionLab {
 }
 ```
 
-### 12.3. Biên dịch và chạy
+### 12.3. Compile and run
 
-Dùng JDK 17+ đang được hỗ trợ:
+Use a currently supported JDK 17+:
 
 ```bash
 javac MemoryDeviceDecisionLab.java
 java MemoryDeviceDecisionLab
 ```
 
-Lab không cần thiết bị đặc biệt; không cài `-XX:AllocateHeapAt` và không stress memory. Có thể chạy trên Windows/Linux/macOS theo contract Java 17+.
+The lab needs no special device, does not set `-XX:AllocateHeapAt`, and does not stress memory. It can run on Windows/Linux/macOS under the Java 17+ contract.
 
-### 12.4. Stdout chính xác — 29 dòng
+### 12.4. Exact stdout — 29 lines
 
 ```text
 baseline p99 ms: 4.0
@@ -921,270 +921,270 @@ candidate B restarts: 96/100
 synthetic inputs, not benchmarks: true
 ```
 
-Đã kiểm thử bộ tính toán bằng **JDK hiện đại** với các fixtures trên. `Locale.ROOT` giúp dấu thập phân ổn định khi in số. Kết quả “pilot eligible: true” nghĩa là **chỉ vượt các ngưỡng synthetic mà lab đặt ra**, **không** là quyết định vận hành thực tế hay phát biểu về hiệu năng một thiết bị nhớ cụ thể.
+Verified on a **modern JDK** with the fixtures above. `Locale.ROOT` keeps decimal points consistent when formatting numbers. The result `pilot eligible: true` means **only that it passed the synthetic thresholds defined by the lab**—it is **not** a real operational decision or statement about any specific memory device's performance.
 
-### 12.5. Phân tích kết quả
+### 12.5. Result analysis
 
-**Device A — p99:** `4.8/4.0=1.20`, tức tăng 20%, vẫn dưới ngưỡng tăng 25%. Tuy nhiên một ứng dụng có `p99 <=4.5ms` thì candidate A sẽ bị loại. SLO phải được chọn trước.
+**Device A — p99:** `4.8 / 4.0 = 1.20`, a 20% increase, still under the 25% threshold. However, if an application had `p99 <= 4.5 ms`, candidate A would be rejected. SLOs must be chosen upfront.
 
-**Device A — bandwidth:** `26/30×100≈86.7%` baseline, cao hơn ngưỡng 80%. Không phải thiết bị A “nhanh hơn DRAM”; nó có thể **chậm hơn** về bandwidth nhưng đủ điều kiện cho một tradeoff capacity/cost.
+**Device A — bandwidth:** `26 / 30 × 100 ≈ 86.7%` of baseline, above the 80% threshold. Device A is not "faster than DRAM"; it can be **slower** in bandwidth yet qualify for a capacity/cost trade-off.
 
-**Device A — throughput:** `39000/42000×100≈92.9%`, đáp ứng ngưỡng ≥90% trong ví dụ.
+**Device A — throughput:** `39000 / 42000 × 100 ≈ 92.9%`, meeting the ≥ 90% threshold in the example.
 
-**Device A — reliability:** 0 lỗi trên 100.000 requests và 100/100 restart thành công theo fixture. Đó là một **quan sát giả lập**; kể cả dữ liệu thật với 0 lỗi cũng **không chứng minh rủi ro bằng 0**. Phải tiếp tục soak, fault-recovery, health, backup và monitoring.
+**Device A — reliability:** 0 errors in 100,000 requests and 100/100 successful restarts per fixture. That is a **simulated observation**; even real data with 0 errors **does not prove risk is 0**. Soak, fault-recovery, health, backup, and monitoring must still follow.
 
-**Device A — capacity:** 512 GiB so với baseline 256 GiB, ratio 2.0. Lợi ích kinh tế thật còn cần giá, bảo trì, điện, procurement, availability và DRAM còn dùng cho phần non-heap.
+**Device A — capacity:** 512 GiB vs. 256 GiB baseline, ratio 2.0. True economic benefit still requires checking pricing, maintenance, power, procurement, availability, and DRAM still used for non-heap regions.
 
-**Device B:** capacity 1.024 GiB vượt gấp bốn, nhưng p99, bandwidth, throughput, errors, restart đều không đạt → không vào pilot theo policy đó. Đây là cách tránh đánh đổi **data correctness/availability** chỉ để có nhiều memory hơn.
+**Device B:** 1,024 GiB capacity is 4x larger, yet p99, bandwidth, throughput, errors, and restarts all fail → fails the pilot under that policy. This is how you avoid trading away **data correctness/availability** merely for more memory.
 
-**Kết quả này không so sánh mọi device có thật.** Nó là bài học về ra quyết định có nhiều guardrails, không phải bảng xếp hạng DRAM/NVDIMM/CXL.
+**This result does not compare all real devices.** It is a lesson on multi-guardrail decision-making, not a ranking of DRAM/NVDIMM/CXL.
 
-## 13. Báo cáo thí nghiệm nên có cấu trúc nào?
+## 13. What structure should an experiment report have?
 
-### 13.1. Mẫu báo cáo
+### 13.1. Report template
 
-| Hạng mục | Cần ghi |
+| Item | What to record |
 | --- | --- |
-| Objective | Giảm chi phí/GiB hay tăng capacity mà không phá SLO |
+| Objective | Lower cost/GiB or increase capacity without breaking SLO |
 | JDK/runtime | Distribution, major/update/build, HotSpot flags, GC |
-| Device | Loại thiết bị, firmware, driver, DAX/NUMA mode, capacity, health |
-| Mapping verification | Bằng chứng heap thật ở đúng memory tier |
+| Device | Device type, firmware, driver, DAX/NUMA mode, capacity, health |
+| Mapping verification | Evidence the heap is genuinely on the intended memory tier |
 | Platform | OS/kernel, CPU/NUMA topology, container/cgroup settings |
-| Baseline | Heap DRAM, cùng `-Xms/-Xmx`, app artifact và workload |
-| Candidate | `-XX:AllocateHeapAt`, device path, same setup |
+| Baseline | DRAM heap, identical `-Xms/-Xmx`, app artifact, and workload |
+| Candidate | `-XX:AllocateHeapAt`, device path, identical setup |
 | Workload | Dataset size, object graph, read/write ratio, concurrency |
 | Measurement | JMH suite, service load test, GC logs/JFR, OS profiler |
-| Latency | access ns/op, service p50/p95/p99/p99.9, timeout |
-| Bandwidth | sustained read/write GiB/s và thread count |
-| Throughput | successful ops/s và error rate |
+| Latency | access ns/op, service p50/p95/p99/p99.9, timeouts |
+| Bandwidth | sustained read/write GiB/s and thread count |
+| Throughput | successful ops/s and error rate |
 | Memory/GC | resident footprint, heap usage, GC pause/cycle metrics |
 | Stability | soak hours, failed requests, device errors, restarts, rollback |
-| Statistics | number of runs, sample counts, variance/CI, A/B order |
+| Statistics | number of runs, sample counts, variance/CI, A/B ordering |
 | Cost & supply | price/usable GiB, warranty/firmware lifecycle, operations |
-| Decision | GO to pilot / HOLD / NO-GO, reasons, owner, next steps |
+| Decision | GO to pilot / HOLD / NO-GO, rationale, owner, next steps |
 
-Một báo cáo “heap trên device nhanh hơn DRAM 10%” nhưng không nói **metric nào**, dữ liệu nào, JDK/GC, sample size hay mapping verification thì **không đủ** để ra quyết định.
+A report saying "heap on device is 10% faster than DRAM" without stating **which metric**, data, JDK/GC, sample size, or mapping verification is **insufficient** for decision-making.
 
-### 13.2. Dùng đúng mốc thời gian
+### 13.2. Use proper time horizons
 
-Chỉ số startup:
+Startup metrics:
 - launch → JVM ready;
 - launch → application ready;
 - first successful request.
 
-Chỉ số steady:
-- warmup đủ để JIT/GC ổn định;
-- đo continuous load 5–30 phút hoặc thời lượng phù hợp;
-- latency/throughput/error theo cửa sổ;
-- đo nhiều lần, không tính training/setup vào từng request.
+Steady-state metrics:
+- sufficient warmup for JIT/GC stabilization;
+- measure continuous load for 5–30 minutes or an appropriate window;
+- per-window latency/throughput/errors;
+- multiple runs, excluding training/setup from per-request latency.
 
-Chỉ số stability:
-- soak 24/72 giờ hoặc theo yêu cầu;
-- memory occupancy thay đổi và device health;
-- restart/loss-of-mount staging;
-- failover và rollback.
+Stability metrics:
+- 24/72-hour soak or as required;
+- varying memory occupancy and device health;
+- staging restart/loss-of-mount tests;
+- failover and rollback.
 
-Các mốc này **không thay thế nhau**. Candidate có startup chậm hơn nhưng throughput cao hơn vẫn phải được đánh giá theo SLO thật.
+These horizons **do not substitute for each other**. A candidate with slower startup but higher throughput must still be evaluated against real SLOs.
 
-### 13.3. Tiêu chí về dữ liệu và tính toàn vẹn
+### 13.3. Data and integrity criteria
 
-Memory tier dùng cho Java heap phải duy trì **Java semantics** mà ứng dụng trông đợi:
-- đọc/ghi đúng, atomicity cần thiết;
-- không có silent corruption;
-- GC heap vẫn nhất quán;
-- sau lỗi phần cứng, service phát hiện và phản ứng đúng chính sách;
-- dữ liệu nghiệp vụ bền vững lưu ở hệ thống có contract rõ;
-- không leak residual secrets trong file/device.
+The memory tier used for the Java heap must preserve the **Java semantics** the application expects:
+- accurate reads/writes and required atomicity;
+- zero silent corruption;
+- GC heap remains consistent;
+- upon hardware errors, the service detects and responds per policy;
+- durable business data stored in a system with a clear contract;
+- no residual secret leaks in files/devices.
 
-**Không chọn thiết bị chỉ vì bảng bandwidth tốt**, nếu nó không thỏa điều kiện atomic operations hoặc error handling. Một Java application chạy pass unit tests vài phút chưa đủ xác nhận reliability trên hardware/mapping mới.
+**Do not choose a device solely for a good bandwidth chart** if it fails atomic operations or error-handling criteria. A Java application passing unit tests for a few minutes does not verify reliability on new hardware/mappings.
 
-## 14. Các lỗi/hiểu nhầm thường gặp
+## 14. Common errors/misconceptions
 
-| Nhận định sai | Vì sao sai | Cách làm đúng |
+| False claim | Why it is wrong | Right approach |
 | --- | --- | --- |
-| “`-XX:AllocateHeapAt` làm Java heap tự bền vững” | Không có object-graph recovery/persistence contract | Dùng database/log cho dữ liệu bền vững |
-| “Mọi SSD đều dùng làm mapped Java heap non-DRAM” | SSD block I/O ≠ memory-like DAX load/store semantics | Kiểm tra hardware, driver, inode DAX |
-| “Chỉ cần path tồn tại là heap đã dùng device” | Có thể map không đúng tier/không support | Verify startup log, OS mappings và placement |
-| “CXL memory luôn giống filesystem DAX” | CXL có nhiều mode memory topology khác nhau | Dựa vào OS exposure và JDK support |
-| “JDK 10 flag đã chắc bị xóa nên không cần xem JDK mới” | `AllocateHeapAt` vẫn được Oracle JDK 25 tài liệu hóa | Kiểm tra runtime hiện hành |
-| “Optane PMem là lựa chọn mua mới mặc định” | Dòng sản phẩm đã bị Intel ngừng phát triển/EOL | Xác minh hardware support/lifecycle hiện tại |
-| “Object heap ở device nghĩa metaspace/stacks cũng ở đó” | JDK manpage nêu những vùng ấy vẫn ở DRAM | Đo toàn bộ process RAM/NUMA |
-| “Sequential GiB/s cao nghĩa p99 tốt” | Bandwidth và random access latency khác | Đo cả hai và SLO end-to-end |
-| “Một `int[1024]` đủ benchmark device latency” | Dữ liệu có thể ở CPU cache | Working set vượt cache, dependent loads |
-| “Java `nanoTime` quanh một vòng lặp là benchmark chuẩn” | JIT/warmup/GC/timer overhead | Dùng JMH + profiler + service load test |
-| “JMH ns/op là ns/array access” | Một invocation có thể thực hiện nhiều loads | Đếm operations thực và mô tả normalization |
-| “Chạy B sau A một lần là đủ” | Cache, nhiệt độ, noise và thứ tự bias | Nhiều trials, đảo A/B |
-| “Không đo GC cũng kết luận device an toàn” | GC quét/copy object và có tail pauses | JFR/GC logs/allocations |
-| “Mean latency như nhau nên user experience không đổi” | Tail p99/p99.9 có thể xấu | Đo latency distribution |
-| “Bỏ timeouts khỏi latency khiến báo cáo chính xác” | Survival bias/coordinated omission | Báo cả failure/timeout, offered load |
-| “Tổng iostat throughput là Java heap bandwidth” | Block/file I/O counters khác load/store heap | Dùng memory benchmark và device-specific counters |
-| “Một `numastat` output đủ chứng minh DAX placement” | DAX/accounting có thể khác conventional pages | Dùng mapping/driver/inode evidence |
-| “DRAM cao hơn capacity nên candidate luôn tốt” | Tail latency, GC, lỗi và vận hành quan trọng | Predeclared gate và cost-benefit |
-| “Chỉ cần 0 lỗi trong một giờ là production ready” | Rare events cần samples/soak và fault tests | Đo đủ reliability và rollback |
-| “Kernel crash data còn đó nghĩa có thể restore Java heap” | Memory image không có Java persistence contract | Không dùng heap file như database |
-| “Đổi GC/JDK đồng thời không sao” | Confounding variables | Tách riêng từng thí nghiệm |
-| “Đưa tên path vào JDK command nghĩa flag cross-platform” | Flag là HotSpot/platform-dependent | Kiểm tra OS/JVM/GC support |
+| "`-XX:AllocateHeapAt` makes the Java heap automatically persistent" | No object-graph recovery/persistence contract | Use database/logs for durable data |
+| "Any SSD works as mapped non-DRAM Java heap" | SSD block I/O ≠ memory-like DAX load/store semantics | Check hardware, driver, inode DAX |
+| "As long as the path exists, the heap uses the device" | May map to wrong tier/lack support | Verify startup logs, OS mappings, and placement |
+| "CXL memory is always like filesystem DAX" | CXL has multiple memory topology modes | Rely on OS exposure and JDK support |
+| "The JDK 10 flag was surely removed, no need to check modern JDKs" | `AllocateHeapAt` remains documented in Oracle JDK 25 | Check current runtimes |
+| "Optane PMem is the default new purchase choice" | Product line was discontinued/EOL by Intel | Verify current hardware support/lifecycle |
+| "Object heap on device means metaspace/stacks live there too" | JDK manpage notes those regions stay in DRAM | Measure total process RAM/NUMA |
+| "High sequential GiB/s means good p99" | Bandwidth and random access latency differ | Measure both and end-to-end SLOs |
+| "One `int[1024]` suffices to benchmark device latency" | Data may fit in CPU cache | Working set exceeding cache, dependent loads |
+| "Java `nanoTime` around a loop is a standard benchmark" | JIT/warmup/GC/timer overhead | Use JMH + profiler + service load test |
+| "JMH ns/op equals ns/array access" | One invocation can execute many loads | Count actual ops and document normalization |
+| "Running B after A once is enough" | Cache, thermal, noise, and ordering bias | Multiple trials, reversed A/B |
+| "You can skip measuring GC and declare the device safe" | GC scans/copies objects and causes tail pauses | JFR/GC logs/allocations |
+| "Mean latency is unchanged so user experience is unchanged" | Tail p99/p99.9 may worsen | Measure latency distributions |
+| "Dropping timeouts from latency makes reporting accurate" | Survival bias/coordinated omission | Report failures/timeouts and offered load |
+| "Total iostat throughput is Java heap bandwidth" | Block/file I/O counters differ from heap loads/stores | Use memory benchmarks and device-specific counters |
+| "One `numastat` output suffices to prove DAX placement" | DAX/accounting can differ from conventional pages | Use mapping/driver/inode evidence |
+| "Higher capacity than DRAM means candidate is always better" | Tail latency, GC, errors, and operations matter | Predeclared gates and cost-benefit |
+| "Zero errors in one hour means production-ready" | Rare events need samples/soak and fault tests | Measure sufficient reliability and rollback |
+| "Kernel crash data remains so Java heap can be restored" | Memory image has no Java persistence contract | Do not use heap files like databases |
+| "Changing GC/JDK simultaneously is fine" | Confounding variables | Isolate each experiment |
+| "Putting a path in the JDK command means the flag is cross-platform" | Flag is HotSpot/platform-dependent | Check OS/JVM/GC support |
 
-## 15. Bài tập có đáp án
+## 15. Exercises with answers
 
-### Bài 1 — Mục tiêu JEP 316
+### Exercise 1 — Goal of JEP 316
 
-**Đề:** JEP 316 trong Java 10 được thiết kế để mọi object Java tự persist sau restart đúng không?
+**Prompt:** Was JEP 316 in Java 10 designed so all Java objects automatically persist across restarts?
 
-**Đáp án:** Không. JEP 316 cho phép **đặt object heap trên alternative memory device** với load/store semantics phù hợp. Không có contract phục hồi object graph và JVM state qua crash.
+**Answer:** No. JEP 316 enables **placing the object heap on an alternative memory device** with suitable load/store semantics. There is no contract to recover the object graph and JVM state across crashes.
 
-### Bài 2 — Tính phù hợp của filesystem
+### Exercise 2 — Filesystem suitability
 
-**Đề:** Bạn có một SSD NVMe chứa thư mục `/mnt/data`. Có thể gọi `java -XX:AllocateHeapAt=/mnt/data` và khẳng định đang đo non-DRAM memory-like device không?
+**Prompt:** You have an NVMe SSD containing `/mnt/data`. Can you run `java -XX:AllocateHeapAt=/mnt/data` and claim you are measuring a non-DRAM memory-like device?
 
-**Đáp án:** Không. Directory path không chứng minh device memory-addressable/DAX. Phải kiểm tra hardware/driver/filesystem/inode DAX và VM mapping.
+**Answer:** No. A directory path does not prove a memory-addressable/DAX device. You must verify hardware/driver/filesystem/inode DAX and VM mapping.
 
-### Bài 3 — Phân biệt latency và bandwidth
+### Exercise 3 — Distinguishing latency and bandwidth
 
-**Đề:** Candidate có sequential bandwidth 30 GiB/s gần DRAM, nhưng random read latency gấp đôi. Có mâu thuẫn không?
+**Prompt:** A candidate has 30 GiB/s sequential bandwidth close to DRAM, yet double the random read latency. Is that a contradiction?
 
-**Đáp án:** Không. Bandwidth khi nhiều requests/prefetch có thể lớn, trong khi latency dependent load vẫn cao. Workload pointer chasing có thể chịu tác động mạnh.
+**Answer:** No. Bandwidth with multiple requests/prefetching can be high while single dependent-load latency remains high. Pointer-chasing workloads can take a heavy hit.
 
-### Bài 4 — Chọn working set
+### Exercise 4 — Choosing working set
 
-**Đề:** Vì sao benchmark dùng 4 KiB array không thể mô tả hiệu năng memory device có dung lượng 512 GiB?
+**Prompt:** Why can't a benchmark using a 4 KiB array characterize a 512 GiB memory device?
 
-**Đáp án:** Array có thể nằm hoàn toàn trong cache. Muốn nhìn memory tier cần working set đủ lớn và xác minh actual memory accesses.
+**Answer:** The array can fit completely in cache. Seeing the memory tier requires a sufficiently large working set and verifying actual memory accesses.
 
-### Bài 5 — Tỷ lệ latency candidate A
+### Exercise 5 — Candidate A latency ratio
 
-**Đề:** p99 DRAM 4,0 ms, candidate A 4,8 ms. Tăng bao nhiêu %?
+**Prompt:** DRAM p99 is 4.0 ms, candidate A is 4.8 ms. What is the percentage increase?
 
-**Đáp án:** `(4,8−4,0)/4,0×100=20%`. Với gate tối đa tăng 25%, candidate A qua gate **trong ví dụ giả định**.
+**Answer:** `(4.8 − 4.0) / 4.0 × 100 = 20%`. With a max 25% increase gate, candidate A passes the gate **in the hypothetical example**.
 
-### Bài 6 — Tỷ lệ bandwidth candidate A
+### Exercise 6 — Candidate A bandwidth ratio
 
-**Đề:** DRAM 30 GiB/s, candidate A 26 GiB/s. Candidate còn bao nhiêu % baseline?
+**Prompt:** DRAM is 30 GiB/s, candidate A is 26 GiB/s. What percentage of baseline does the candidate retain?
 
-**Đáp án:** `26/30×100≈86,7%`, vượt gate ≥80% nhưng **không nhanh hơn DRAM** về metric này.
+**Answer:** `26 / 30 × 100 ≈ 86.7%`, exceeding the ≥ 80% gate, though **not faster than DRAM** on this metric.
 
-### Bài 7 — Throughput ứng dụng
+### Exercise 7 — Application throughput
 
-**Đề:** Baseline 42.000 successful ops/s và candidate A 39.000. Tỷ lệ còn lại?
+**Prompt:** Baseline 42,000 successful ops/s and candidate A 39,000. Remaining ratio?
 
-**Đáp án:** `39000/42000×100≈92,9%`, vượt gate ≥90%. Không gọi con số này là memory bandwidth.
+**Answer:** `39000 / 42000 × 100 ≈ 92.9%`, passing the ≥ 90% gate. Do not call this figure memory bandwidth.
 
-### Bài 8 — Dung lượng candidate B
+### Exercise 8 — Candidate B capacity
 
-**Đề:** Candidate B có capacity gấp bốn DRAM nhưng p99 8,5 ms, throughput 32.000 ops/s, 5 lỗi và 4 restart thất bại. Có đủ để vào pilot theo policy trên không?
+**Prompt:** Candidate B has 4x DRAM capacity, yet 8.5 ms p99, 32,000 ops/s throughput, 5 errors, and 4 failed restarts. Does it qualify for the pilot under the policy above?
 
-**Đáp án:** Không. Nó vượt capacity gate nhưng thất bại latency/bandwidth/throughput/reliability/restart. Không đánh đổi data correctness hoặc availability chỉ để có capacity.
+**Answer:** No. It passes the capacity gate but fails latency/bandwidth/throughput/reliability/restarts. Never trade away data correctness or availability merely for capacity.
 
-### Bài 9 — JMH ns/op
+### Exercise 9 — JMH ns/op
 
-**Đề:** JMH chạy 4096 dependent loads mỗi invocation. Nếu đo được 20.480 ns/op, có thể gọi đó là 20.480 ns cho mỗi load không?
+**Prompt:** JMH runs 4096 dependent loads per invocation. If 20,480 ns/op is measured, can that be called 20,480 ns per load?
 
-**Đáp án:** Không. Ước lượng `20480/4096=5 ns/load`, chưa trừ overhead và ảnh hưởng cache/JIT; cần ghi số loads thực và cách chuẩn hóa.
+**Answer:** No. The estimate is `20480 / 4096 = 5 ns/load`, before subtracting overhead and cache/JIT effects; report actual load counts and normalization method.
 
-### Bài 10 — Đo p99 bằng quá ít mẫu
+### Exercise 10 — Measuring p99 with too few samples
 
-**Đề:** 10 samples có một spike 100 ms. P99 tính ra 100 ms theo nearest-rank. Có đủ kết luận đây là p99 thực của service không?
+**Prompt:** 10 samples include one 100 ms spike. Nearest-rank p99 computes to 100 ms. Is that enough to conclude this is the service's true p99?
 
-**Đáp án:** Không. Quá ít mẫu để ước lượng tail dài hạn. Cần nhiều observations, trials, peak workload và failure accounting.
+**Answer:** No. Too few samples to estimate long-term tail behavior. Many observations, trials, peak workloads, and failure accounting are needed.
 
-### Bài 11 — GC effects
+### Exercise 11 — GC effects
 
-**Đề:** Request p50 gần như không đổi nhưng GC pause p99 tăng mạnh. Có thể bỏ qua GC nếu throughput tốt hơn không?
+**Prompt:** Request p50 barely changes, yet GC pause p99 spikes. Can GC be ignored if throughput looks better?
 
-**Đáp án:** Không nếu latency SLO nhạy với pause. Cần theo dõi p99/p99.9 service, GC logs/JFR và load mix tại peak.
+**Answer:** No if the latency SLO is pause-sensitive. Monitor service p99/p99.9, GC logs/JFR, and load mix at peak.
 
-### Bài 12 — CPU/NUMA confounding
+### Exercise 12 — CPU/NUMA confounding
 
-**Đề:** Baseline chạy trên NUMA-local CPUs, candidate chạy trên NUMA-remote CPUs và khác CPU quota. Có thể quy chênh lệch cho memory device không?
+**Prompt:** Baseline ran on NUMA-local CPUs, while the candidate ran on NUMA-remote CPUs with a different CPU quota. Can differences be attributed to the memory device?
 
-**Đáp án:** Không. Cần kiểm soát CPU affinity/NUMA/cgroup hoặc tách thí nghiệm riêng.
+**Answer:** No. Control CPU affinity/NUMA/cgroup or isolate in separate experiments.
 
-### Bài 13 — 0 lỗi không phải xác suất lỗi 0
+### Exercise 13 — 0 errors is not 0 error probability
 
-**Đề:** Trong 100.000 requests không thấy lỗi, có thể tuyên bố 100% không bao giờ lỗi không?
+**Prompt:** Zero errors appeared in 100,000 requests; can you declare 100% zero error risk forever?
 
-**Đáp án:** Không. Đó là một mẫu có độ bất định thống kê. Rare faults cần long-running tests, nhiều mẫu, fault injection an toàn và monitoring.
+**Answer:** No. That is one sample with statistical uncertainty. Rare faults require long-running tests, large samples, safe fault injection, and monitoring.
 
-### Bài 14 — File heap và dữ liệu nhạy cảm
+### Exercise 14 — Heap files and sensitive data
 
-**Đề:** Process đã exit; có thể coi mọi bytes nhạy cảm trên memory-like persistent device tự biến mất không?
+**Prompt:** The process exited; can you assume all sensitive bytes on a memory-like persistent device automatically disappeared?
 
-**Đáp án:** Không. Thiết bị có thể lưu residual bytes; cần access controls, data lifecycle và secure cleanup theo chính sách, không dựa vào process exit.
+**Answer:** No. The device can retain residual bytes; access controls, data lifecycle, and secure cleanup per policy are required, rather than relying on process exit.
 
-### Bài 15 — Phần còn ở DRAM
+### Exercise 15 — What remains in DRAM
 
-**Đề:** Dùng `-XX:AllocateHeapAt` có đưa thread stacks, metaspace và JIT code cache sang device không?
+**Prompt:** Does `-XX:AllocateHeapAt` move thread stacks, metaspace, and JIT code cache to the device?
 
-**Đáp án:** Theo mô tả Oracle JDK 25 của flag, **không**: những vùng ấy tiếp tục ở DRAM. Heap là thành phần được đặt lên memory device phù hợp.
+**Answer:** Per Oracle JDK 25's flag description, **no**: those regions remain in DRAM. The heap is the component placed on the suitable memory device.
 
-### Bài 16 — Khi nào GO?
+### Exercise 16 — When is it GO?
 
-**Đề:** Candidate A qua 6 ngưỡng giả lập trong lab. Có nghĩa phải đưa production ngay không?
+**Prompt:** Candidate A passed 6 simulated thresholds in the lab. Does that mean push straight to production?
 
-**Đáp án:** Không. Chỉ “đủ điều kiện cân nhắc pilot”. Trước production còn cần xác minh mapping, real benchmark, soak, error recovery, security, TCO, supply chain và rollback.
+**Answer:** No. It is only "eligible for pilot consideration". Before production, mapping verification, real benchmarks, soak tests, error recovery, security, TCO, supply chain, and rollback are still needed.
 
-### Bài 17 — Lỗi thiết bị
+### Exercise 17 — Device failure
 
-**Đề:** Để chứng minh device recovery, có nên tháo nguồn bộ nhớ của một node production đang phục vụ user không?
+**Prompt:** To prove device recovery, should you pull memory power on a production node serving users?
 
-**Đáp án:** Không. Fault injection phá hủy hoặc làm dữ liệu hỏng chỉ ở staging/test infrastructure có phép và runbook an toàn. Production cần chiến lược failover/rollback, không thao tác tùy tiện.
+**Answer:** No. Destructive or data-corrupting fault injection belongs only on authorized staging/test infrastructure with safe runbooks. Production needs failover/rollback strategies, not reckless actions.
 
-### Bài 18 — Dữ liệu JFR và placement
+### Exercise 18 — JFR data and placement
 
-**Đề:** JFR cho thấy CPU/GC p99 tốt. Đã đủ chứng minh Java heap được map lên đúng memory tier chưa?
+**Prompt:** JFR shows good CPU/GC p99. Is that enough to prove the Java heap is mapped to the right memory tier?
 
-**Đáp án:** Chưa. JFR là JVM activity/latency evidence, không tự xác nhận placement. Phải xác minh DAX/file/device/NUMA mappings bên OS.
+**Answer:** Not yet. JFR is JVM activity/latency evidence, not automatic placement confirmation. Verify DAX/file/device/NUMA mappings at the OS level.
 
-## 16. Checklist quyết định có nên áp dụng
+## 16. Adoption decision checklist
 
-- [ ] JDK/HotSpot distribution, update/build, OS và GC được xác minh hỗ trợ `AllocateHeapAt`.
-- [ ] Kiểm tra hardware load/store semantics, atomic operations, driver và firmware.
-- [ ] Device vẫn có nguồn hỗ trợ/maintenance; không mặc định mua hardware EOL.
-- [ ] DAX/file mapping được xác minh **thực sự**; không lấy sự tồn tại của directory làm bằng chứng.
-- [ ] Có bằng chứng heap nằm trên tier mong muốn, không fallback DRAM/page cache.
-- [ ] Có baseline DRAM đúng cùng JDK/GC/`-Xms`/`-Xmx`/CPU/dataset.
-- [ ] Phân biệt same-footprint và capacity-benefit workloads.
-- [ ] Benchmark random dependent latency, sequential read/write bandwidth, object traversal và GC.
-- [ ] Working set đủ lớn để không chỉ đo CPU cache.
-- [ ] Dùng JMH với forks/warmup/measurement; không cho phép dead-code elimination hoặc benchmark vô nghĩa.
-- [ ] Đếm đúng `ns/op` (per invocation) và bytes/s, không đổi đơn vị GiB/GB tùy ý.
-- [ ] Đo end-to-end successful ops/s và p95/p99/p99.9 request latency ở các mức offered load.
-- [ ] Báo timeouts/5xx, queue wait, retries; tránh coordinated omission và survival bias.
-- [ ] Thu thập GC pause/cycle, allocation, CPU stalls, page faults, NUMA placement.
-- [ ] Có cold-start/first-touch và warm steady-state kết quả riêng.
-- [ ] Kiểm soát CPU quota, affinity, thermal/load, page cache và NUMA.
-- [ ] Có nhiều trials, random/đảo A/B và báo độ biến thiên/confidence.
-- [ ] Có soak test đủ lâu, báo lỗi per-window và device health.
-- [ ] Có restart/failure-injection an toàn, không gây lỗi trên production.
-- [ ] Có security policy cho mapped heap bytes và bảo vệ secrets.
-- [ ] Không dùng memory heap như dữ liệu persistent có crash-recovery contract.
-- [ ] Có rollback rõ ràng sang DRAM và đủ DRAM headroom khi cần fallback.
-- [ ] Có cổng quyết định định trước gồm SLO + reliability + capacity/cost.
-- [ ] Không đưa một candidate vào production chỉ vì capacity lớn hơn.
-- [ ] Chạy `MemoryDeviceDecisionLab.java` và đối chiếu **29 dòng stdout giả lập**, không coi đó là benchmark thật.
+- [ ] JDK/HotSpot distribution, update/build, OS, and GC verified to support `AllocateHeapAt`.
+- [ ] Checked hardware load/store semantics, atomic operations, drivers, and firmware.
+- [ ] Device still has active support/maintenance; not buying EOL hardware by default.
+- [ ] DAX/file mapping verified **for real**; not taking directory existence as proof.
+- [ ] Evidence that heap resides on the intended tier without DRAM/page-cache fallback.
+- [ ] Proper DRAM baseline with identical JDK/GC/`-Xms`/`-Xmx`/CPU/dataset.
+- [ ] Separated same-footprint and capacity-benefit workloads.
+- [ ] Benchmarked random dependent latency, sequential read/write bandwidth, object traversal, and GC.
+- [ ] Working set large enough not to measure only CPU caches.
+- [ ] Used JMH with forks/warmup/measurement; disallowed dead-code elimination or meaningless loops.
+- [ ] Properly accounted `ns/op` (per invocation) and bytes/s without conflating GiB/GB units.
+- [ ] Measured end-to-end successful ops/s and p95/p99/p99.9 request latency across offered loads.
+- [ ] Reported timeouts/5xx, queue waits, retries; avoided coordinated omission and survival bias.
+- [ ] Collected GC pauses/cycles, allocations, CPU stalls, page faults, and NUMA placement.
+- [ ] Separate cold-start/first-touch and warm steady-state results.
+- [ ] Controlled CPU quotas, affinity, thermal/load, page cache, and NUMA.
+- [ ] Multiple trials, randomized/alternating A/B, variance/confidence reported.
+- [ ] Soak test long enough, reporting per-window errors and device health.
+- [ ] Safe restart/failure-injection tests without causing outages in production.
+- [ ] Security policy for mapped heap bytes and secret protection.
+- [ ] Not using memory heap as persistent data with a crash-recovery contract.
+- [ ] Clear rollback to DRAM and sufficient DRAM headroom if fallback is needed.
+- [ ] Predeclared decision gates covering SLO + reliability + capacity/cost.
+- [ ] Not promoting a candidate to production solely for larger capacity.
+- [ ] Ran `MemoryDeviceDecisionLab.java` and checked the **29 synthetic stdout lines**, without treating it as a real benchmark.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Đánh giá Java heap trên thiết bị bộ nhớ phải xuất phát từ tính tương thích và số liệu SLO, không chỉ từ khả năng cấu hình flag JVM.** JEP 316 từ Java 10 và `-XX:AllocateHeapAt=<path>` vẫn được mô tả trên Oracle JDK 25, nhưng cần **thiết bị memory-like đáp ứng semantics của DRAM**, OS/driver/DAX mapping phù hợp và xác minh heap placement thực tế.
+**Evaluating a Java heap on a memory device must start from compatibility and SLO measurements, not merely from being able to pass a JVM flag.** JEP 316 from Java 10 and `-XX:AllocateHeapAt=<path>` remain documented in Oracle JDK 25, yet require a **memory-like device meeting DRAM semantics**, suitable OS/driver/DAX mapping, and verification of actual heap placement.
 
-Trước khi áp dụng:
-1. **Đo memory-access latency và bandwidth theo nhiều kiểu truy cập**, tránh cache/JIT che mất device.
-2. **Đo tail latency, successful throughput và GC của ứng dụng thật** với cùng baseline DRAM.
-3. **Kiểm thử chạy dài, restart/failure recovery, bảo mật và rollback**, không xem số lỗi bằng 0 ở một run là bảo đảm tuyệt đối.
-4. **Đặt ngưỡng GO/HOLD/NO-GO trước khi chạy benchmark** và cân nhắc capacity/cost cùng chất lượng dịch vụ.
-5. **Không nhầm persistent device với persistent Java objects** và không dựa vào sản phẩm phần cứng đã EOL làm khuyến nghị mặc định.
+Before adopting:
+1. **Measure memory-access latency and bandwidth across multiple access patterns**, avoiding cache/JIT masking the device.
+2. **Measure tail latency, successful throughput, and GC of the real application** against an identical DRAM baseline.
+3. **Test long runs, restart/failure recovery, security, and rollback**, never treating 0 errors in a single run as an absolute guarantee.
+4. **Set GO/HOLD/NO-GO thresholds before running benchmarks** and weigh capacity/cost alongside service quality.
+5. **Never confuse a persistent device with persistent Java objects**, and never rely on EOL hardware products as default recommendations.
 
-Một candidate có thể có băng thông thấp hơn DRAM nhưng vẫn phù hợp một workload cần capacity lớn, **nếu** mọi SLO/reliability gate thực sự đạt. Một candidate có capacity vượt trội nhưng p99/GC/availability không đạt thì không nên triển khai. Đây là nguyên tắc vẫn đúng trên JDK hiện đại dù loại thiết bị và các cơ chế phân tầng bộ nhớ tiếp tục phát triển.
+A candidate may have lower bandwidth than DRAM yet still fit a workload needing large capacity **if** all SLO/reliability gates truly pass. A candidate with superior capacity that fails p99/GC/availability gates should not be deployed. This principle remains sound on modern JDKs as device types and memory-tiering mechanisms continue evolving.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official references
 
-- [OpenJDK JEP 316 — Heap Allocation on Alternative Memory Devices](https://openjdk.org/jeps/316): động cơ và giới hạn cơ chế HotSpot từ Java 10.
-- [Oracle Java SE 25 — The java Command, `-XX:AllocateHeapAt`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): tùy chọn heap allocation tới memory device, load/store semantics và những vùng vẫn ở DRAM.
-- [Linux Kernel — Direct Access for files (DAX)](https://docs.kernel.org/filesystems/dax.html): bypass page cache, DAX filesystem/inode flag và yêu cầu driver/hardware.
-- [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): cách thiết lập và chạy microbenchmark Java có forks/warmup/measurement.
-- [Oracle Java SE 25 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): latency, GC, CPU, contention và lưu ý chi phí event recording.
-- [Oracle Java SE 25 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/25/troubleshoot/diagnostic-tools.html): JFR, jcmd và một số kỹ thuật chẩn đoán hiệu năng.
-- [Oracle Java SE 25 — Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/25/gctuning/): cách đọc pause/throughput và cấu hình GC trên JDK hiện đại.
-- [Linux Kernel — Cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): giới hạn CPU/memory và các counters có thể ảnh hưởng benchmark.
-- [Intel Support — Customer Support Options for Discontinued Optane Products](https://www.intel.com/content/www/us/en/support/articles/000024320/technologies/memory-and-storage.html): trạng thái EOL/EOIS của nhiều dòng Optane, tránh khuyến nghị procurement đã lỗi thời.
-- [Intel Support — Optane Business Update](https://www.intel.com/content/www/us/en/support/articles/000091826/memory-and-storage.html): kế hoạch ngừng phát triển Optane và chính sách hỗ trợ sản phẩm đang tồn tại.
+- [OpenJDK JEP 316 — Heap Allocation on Alternative Memory Devices](https://openjdk.org/jeps/316): motivation and limits of the HotSpot mechanism from Java 10.
+- [Oracle Java SE 25 — The java Command, `-XX:AllocateHeapAt`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): heap allocation option to memory device, load/store semantics, and regions remaining in DRAM.
+- [Linux Kernel — Direct Access for files (DAX)](https://docs.kernel.org/filesystems/dax.html): bypassing page cache, DAX filesystem/inode flags, and driver/hardware requirements.
+- [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): setting up and running Java microbenchmarks with forks/warmup/measurement.
+- [Oracle Java SE 25 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): latency, GC, CPU, contention, and event-recording overhead notes.
+- [Oracle Java SE 25 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/25/troubleshoot/diagnostic-tools.html): JFR, jcmd, and performance diagnostic techniques.
+- [Oracle Java SE 25 — Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/25/gctuning/): reading pause/throughput metrics and configuring GC on modern JDKs.
+- [Linux Kernel — Cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): CPU/memory limits and counters that can affect benchmarks.
+- [Intel Support — Customer Support Options for Discontinued Optane Products](https://www.intel.com/content/www/us/en/support/articles/000024320/technologies/memory-and-storage.html): EOL/EOIS status of many Optane lines, avoiding outdated procurement recommendations.
+- [Intel Support — Optane Business Update](https://www.intel.com/content/www/us/en/support/articles/000091826/memory-and-storage.html): discontinuation of Optane development and support policy for existing products.

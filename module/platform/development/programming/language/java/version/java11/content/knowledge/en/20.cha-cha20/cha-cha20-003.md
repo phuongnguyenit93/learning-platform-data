@@ -1,43 +1,43 @@
-# ChaCha20 trong Java 11+: Cipher, SecretKey và lựa chọn provider
+# ChaCha20 in Java 11+: Cipher, SecretKey, and Provider Selection
 
-> **Chủ đề cha:** ChaCha20. Bài này giải thích ba lớp API quan trọng trong Java Cryptography Architecture (JCA/JCE): `javax.crypto.Cipher` để mã hóa/giải mã, `javax.crypto.SecretKey` để biểu diễn khóa bí mật, và `java.security.Provider` để chọn implementation. Mã chạy trên Java 11+ sử dụng ChaCha20 và ChaCha20-Poly1305 được đưa vào Oracle/OpenJDK từ JDK 11 (JEP 329). Các API này vẫn được hỗ trợ trên JDK hiện đại; không sử dụng các thuật toán stream cipher cũ hoặc kỹ thuật bỏ kiểm tra xác thực.
+> **Parent topic:** ChaCha20. This lesson explains three core API layers in the Java Cryptography Architecture (JCA/JCE): `javax.crypto.Cipher` for encryption/decryption, `javax.crypto.SecretKey` to represent secret keys, and `java.security.Provider` to select implementations. The code runs on Java 11+ using ChaCha20 and ChaCha20-Poly1305 introduced in Oracle/OpenJDK in JDK 11 (JEP 329). These APIs remain supported on modern JDKs; do not use legacy stream ciphers or techniques that bypass authentication checks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ChaCha20 thuần** (stream cipher, chỉ bảo mật nội dung) với **ChaCha20-Poly1305** (AEAD: mã hóa **và** kiểm tra tính toàn vẹn/xác thực dữ liệu).
-2. Tạo `Cipher` bằng `Cipher.getInstance("ChaCha20")` hoặc `Cipher.getInstance("ChaCha20-Poly1305")`, rồi `init` và `doFinal` đúng cách.
-3. Tạo khóa ChaCha20 256-bit bằng `KeyGenerator.getInstance("ChaCha20")`; biết khi nào dùng `SecretKeySpec` cho khóa đã được cung cấp an toàn.
-4. Cấu hình nonce 12 byte và counter 32-bit bằng `ChaCha20ParameterSpec` cho ChaCha20 thuần; dùng `IvParameterSpec` cho ChaCha20-Poly1305 trong SunJCE.
-5. Phân biệt **tên thuật toán Cipher**, **tên thuật toán khóa** và **tên provider**; không gọi nhầm `KeyGenerator.getInstance("ChaCha20-Poly1305")`.
-6. Để JCA/JCE chọn provider mặc định, kiểm provider thực sau `init`, và chỉ định provider rõ khi compliance/hardware/key material thực sự yêu cầu.
-7. Thực thi demo có khóa ngẫu nhiên, nonce ngẫu nhiên, AEAD round-trip, phát hiện sửa ciphertext/tag, và so sánh với ChaCha20 thuần.
-8. Thiết kế key/nonce lifecycle an toàn: không tái sử dụng cặp **(key, nonce)** cho các lần mã hóa khác nhau, không log key, không bỏ kiểm tra tag.
-9. Biết các lỗi `NoSuchAlgorithmException`, `InvalidKeyException`, `InvalidAlgorithmParameterException`, `AEADBadTagException` và cách QA bằng test matrix.
+1. Distinguish **raw ChaCha20** (a stream cipher, content confidentiality only) from **ChaCha20-Poly1305** (AEAD: encryption **and** data integrity/authenticity verification).
+2. Create a `Cipher` via `Cipher.getInstance("ChaCha20")` or `Cipher.getInstance("ChaCha20-Poly1305")`, then call `init` and `doFinal` properly.
+3. Generate a 256-bit ChaCha20 key with `KeyGenerator.getInstance("ChaCha20")`; know when to use `SecretKeySpec` for securely provisioned keys.
+4. Configure a 12-byte nonce and 32-bit counter using `ChaCha20ParameterSpec` for raw ChaCha20; use `IvParameterSpec` for ChaCha20-Poly1305 in SunJCE.
+5. Distinguish **Cipher algorithm names**, **key algorithm names**, and **provider names**; avoid erroneously calling `KeyGenerator.getInstance("ChaCha20-Poly1305")`.
+6. Let JCA/JCE select the default provider, inspect the actual provider after `init`, and explicitly specify a provider only when compliance/hardware/key material genuinely requires it.
+7. Run a demo with random keys, random nonces, AEAD round-trip, ciphertext/tag tampering detection, and comparison with raw ChaCha20.
+8. Design a safe key/nonce lifecycle: never reuse a **(key, nonce)** pair for different encryptions, never log keys, and never skip tag checks.
+9. Recognize `NoSuchAlgorithmException`, `InvalidKeyException`, `InvalidAlgorithmParameterException`, and `AEADBadTagException`, and perform QA using a test matrix.
 
-## 2. Cơ chế nền tảng: Cipher, Key, Parameters và Provider
+## 2. Core Mechanism: Cipher, Key, Parameters, and Provider
 
-Khi làm việc với ChaCha20, các đối tượng có nhiệm vụ khác nhau:
+When working with ChaCha20, each object has a distinct responsibility:
 
 ~~~text
-Tên transformation
+Transformation name
     |
     | Cipher.getInstance("ChaCha20-Poly1305")
     v
-Cipher (engine API JCE) --------------------------+
+Cipher (JCE engine API) --------------------------+
     |                                             |
-    | Cipher.init(ENCRYPT_MODE, key, params)       | Provider: SunJCE hoặc
-    v                                             | provider hợp lệ khác
+    | Cipher.init(ENCRYPT_MODE, key, params)      | Provider: SunJCE or
+    v                                             | another valid provider
 SecretKey (256-bit key)                           |
-    +--- KeyGenerator("ChaCha20")                  |
-    +--- hoặc SecretKeySpec(keyBytes, "ChaCha20")  |
+    +--- KeyGenerator("ChaCha20")                 |
+    +--- or SecretKeySpec(keyBytes, "ChaCha20")   |
                                                   |
 AlgorithmParameterSpec                            |
-    +--- IvParameterSpec(12-byte nonce)       <----+
+    +--- IvParameterSpec(12-byte nonce)       <---+
              |
              v
-       updateAAD(aad)  [chỉ khi AEAD]
+       updateAAD(aad)  [AEAD only]
              |
              v
        doFinal(plaintext)
@@ -46,104 +46,104 @@ AlgorithmParameterSpec                            |
     ciphertext || 16-byte authentication tag
 ~~~
 
-**Vai trò từng API:**
+**Role of each API:**
 
-| Thành phần | Câu hỏi nó trả lời | Không tự làm gì |
+| Component | Question it answers | What it does NOT do automatically |
 | --- | --- | --- |
-| `Cipher` | “Tôi mã hóa/giải mã bằng transformation nào?” | Không tự bảo đảm nonce duy nhất trong toàn hệ thống |
-| `SecretKey` | “Khóa bí mật nào sẽ được dùng?” | Không sinh nonce, không thực hiện mã hóa |
-| `KeyGenerator` | “Sinh một khóa ngẫu nhiên hợp lệ bằng cách nào?” | Không lưu/rotate key lâu dài cho bạn |
-| `SecretKeySpec` | “Bọc byte khóa đã có thành một Key object như thế nào?” | **Không** kiểm rằng byte đến từ nguồn ngẫu nhiên an toàn |
-| `ChaCha20ParameterSpec` | “Nonce và block counter cho ChaCha20 thuần là gì?” | Không phải tham số cho Poly1305 của SunJCE |
-| `IvParameterSpec` | “Nonce/IV nào được dùng cho ChaCha20-Poly1305?” | Không tự bảo đảm nonce chưa từng được sử dụng |
-| `Provider` | “Implementation của thuật toán ở đâu?” | Không tự chứng minh thuật toán được phê duyệt theo mọi compliance regime |
+| `Cipher` | "Which transformation do I use to encrypt/decrypt?" | Does not guarantee system-wide nonce uniqueness |
+| `SecretKey` | "Which secret key will be used?" | Does not generate nonces or perform encryption |
+| `KeyGenerator` | "How do I generate a valid random key?" | Does not store or rotate keys long-term for you |
+| `SecretKeySpec` | "How do I wrap existing key bytes into a Key object?" | **Does not** verify that bytes came from a secure random source |
+| `ChaCha20ParameterSpec` | "What are the nonce and block counter for raw ChaCha20?" | Is not the parameter class for SunJCE's Poly1305 |
+| `IvParameterSpec` | "Which nonce/IV is used for ChaCha20-Poly1305?" | Does not ensure the nonce has never been used before |
+| `Provider` | "Where does the algorithm implementation live?" | Does not prove the algorithm is approved under every compliance regime |
 
-**Điểm cần ghi nhớ:** `SecretKey` là interface, **không phải một kiểu khóa “khác nhau” cho mỗi chế độ**. Với Oracle/OpenJDK SunJCE, cùng khóa 256-bit có nhãn thuật toán `ChaCha20` được sử dụng cho ChaCha20 stream cipher **hoặc** ChaCha20-Poly1305; nhưng mỗi lần **mã hóa** phải có nonce mới, và nên quản lý purpose/key separation rõ ràng.
+**Key takeaway:** `SecretKey` is an interface, **not a "different" key type per mode**. With Oracle/OpenJDK SunJCE, the same 256-bit key labeled `ChaCha20` works for either the ChaCha20 stream cipher **or** ChaCha20-Poly1305; however, every **encryption** requires a fresh nonce, and purpose/key separation should be managed explicitly.
 
-## 3. Hai transformation cần phân biệt thật rõ
+## 3. Two Transformations to Distinguish Clearly
 
-### 3.1. ChaCha20: stream cipher không có authentication tag
+### 3.1. ChaCha20: Stream Cipher Without an Authentication Tag
 
 ~~~java
 Cipher raw = Cipher.getInstance("ChaCha20");
 ~~~
 
-ChaCha20 nhận:
+ChaCha20 takes:
 
-- **Key:** 256 bit = 32 byte.
-- **Nonce:** 96 bit = 12 byte.
-- **Initial block counter:** 32-bit integer, truyền trong `ChaCha20ParameterSpec`.
-- **Plaintext** và **ciphertext** có cùng số byte, vì đây là stream cipher không có padding theo block.
-- **Không có authentication tag.** Việc `Cipher.doFinal` giải mã ra byte **không chứng minh** ciphertext chưa bị chỉnh sửa.
+- **Key:** 256 bits = 32 bytes.
+- **Nonce:** 96 bits = 12 bytes.
+- **Initial block counter:** 32-bit integer, passed via `ChaCha20ParameterSpec`.
+- **Plaintext** and **ciphertext** have the exact same byte length, because this is a stream cipher with no block padding.
+- **No authentication tag.** `Cipher.doFinal` returning decrypted bytes **does not prove** the ciphertext was not modified.
 
-Cơ chế dùng keystream kết hợp XOR với plaintext. Nếu ai đó đổi một bit trong ciphertext, bit tương ứng của plaintext có thể bị thay đổi khi giải mã mà **không có exception**. Vì vậy, để bảo vệ dữ liệu ứng dụng một cách độc lập, **không chọn ChaCha20 thuần làm mặc định**.
+The mechanism XORs a keystream with the plaintext. If someone flips a bit in the ciphertext, the corresponding bit in the plaintext flips upon decryption **without any exception**. Therefore, to protect standalone application data, **do not choose raw ChaCha20 as the default**.
 
-### 3.2. ChaCha20-Poly1305: AEAD có kiểm tra toàn vẹn
+### 3.2. ChaCha20-Poly1305: AEAD with Integrity Verification
 
 ~~~java
 Cipher aead = Cipher.getInstance("ChaCha20-Poly1305");
 ~~~
 
-ChaCha20-Poly1305 kết hợp:
+ChaCha20-Poly1305 combines:
 
-- **ChaCha20** để mã hóa dữ liệu;
-- **Poly1305** để tính/kiểm authentication tag;
-- **AAD (Additional Authenticated Data)** nếu ứng dụng có metadata cần kiểm toàn vẹn nhưng **không cần mã hóa**.
+- **ChaCha20** to encrypt the data;
+- **Poly1305** to compute/verify an authentication tag;
+- **AAD (Additional Authenticated Data)** if the application has metadata that requires integrity protection **without encryption**.
 
-Với biến thể thông dụng trong SunJCE: **nonce 12 byte**, **tag 16 byte**. Kết quả `doFinal` khi mã hóa chứa `ciphertext || tag`. Khi giải mã, `doFinal` kiểm tag; nếu ciphertext, tag, AAD, key hoặc nonce không khớp, nó thường ném `AEADBadTagException`.
+In the standard SunJCE variant: **12-byte nonce**, **16-byte tag**. The `doFinal` encryption output contains `ciphertext || tag`. On decryption, `doFinal` verifies the tag; if ciphertext, tag, AAD, key, or nonce do not match, it typically throws `AEADBadTagException`.
 
-**Vì sao AEAD được khuyến nghị:** nhiều ứng dụng cần cả bảo mật nội dung và bảo đảm ciphertext không bị giả mạo. ChaCha20 thuần chỉ đáp ứng phần thứ nhất; tự gắn một MAC thủ công là thiết kế khó và dễ mắc lỗi về thứ tự, key separation, message format. Với dữ liệu mới, hãy ưu tiên **ChaCha20-Poly1305** (hoặc một AEAD được hệ thống/chính sách cho phép, ví dụ AES-GCM).
+**Why AEAD is recommended:** many applications require both content confidentiality and assurance that ciphertext has not been forged. Raw ChaCha20 only satisfies the first; manually bolting on a MAC is tricky and error-prone regarding ordering, key separation, and message framing. For new data, prefer **ChaCha20-Poly1305** (or another AEAD permitted by your system/policy, such as AES-GCM).
 
-### 3.3. Bảng đối chiếu
+### 3.3. Comparison Table
 
-| Thuộc tính | `ChaCha20` | `ChaCha20-Poly1305` |
+| Property | `ChaCha20` | `ChaCha20-Poly1305` |
 | --- | --- | --- |
-| Kiểu thuật toán | Stream cipher | AEAD |
+| Algorithm type | Stream cipher | AEAD |
 | Java Cipher name | `"ChaCha20"` | `"ChaCha20-Poly1305"` |
-| Key | 256 bit | 256 bit |
-| Nonce | 12 byte | 12 byte |
+| Key | 256 bits | 256 bits |
+| Nonce | 12 bytes | 12 bytes |
 | Java 11 SunJCE parameter | `ChaCha20ParameterSpec(nonce, counter)` | `IvParameterSpec(nonce)` |
-| Counter từ ứng dụng | Có, trong `ChaCha20ParameterSpec` | Không cấu hình trực tiếp; AEAD quản lý nội bộ |
-| Authentication tag | **Không có** | **16 byte** |
-| AAD | Không có | Có, qua `updateAAD` |
-| Giải mã khi dữ liệu bị sửa | Có thể trả plaintext sai và **không báo** | Kiểm tag và từ chối khi không hợp lệ |
-| Khuyến nghị cho lưu/truyền dữ liệu mới | Không dùng đơn độc nếu cần xác thực | Thường là lựa chọn phù hợp |
+| Application-supplied counter | Yes, in `ChaCha20ParameterSpec` | Not configured directly; AEAD manages it internally |
+| Authentication tag | **None** | **16 bytes** |
+| AAD | None | Yes, via `updateAAD` |
+| Decryption when data is modified | Can return bad plaintext **silently** | Verifies tag and rejects when invalid |
+| Recommendation for new stored/transmitted data | Do not use alone if authentication is needed | Usually an appropriate choice |
 
-**Tuyệt đối không nhầm** `ChaCha20` của JCE với cipher suite TLS có tên chứa `CHACHA20_POLY1305`. TLS là giao thức riêng, JSSE thương lượng cipher suites qua TLS handshake; không phải bạn tự dùng `Cipher.getInstance(...)` để bật một TLS cipher suite trên HTTP Client.
+**Never confuse** JCE's `ChaCha20` with a TLS cipher suite whose name contains `CHACHA20_POLY1305`. TLS is a separate protocol where JSSE negotiates cipher suites during the TLS handshake; you do not call `Cipher.getInstance(...)` manually to enable a TLS cipher suite on an HTTP Client.
 
-## 4. Lấy Cipher instance: chọn đúng tên transformation
+## 4. Obtaining a Cipher Instance: Choosing the Right Transformation Name
 
-### 4.1. Tên được Oracle/OpenJDK Java 11 hỗ trợ
+### 4.1. Names Supported by Oracle/OpenJDK Java 11
 
 ~~~java
 Cipher stream = Cipher.getInstance("ChaCha20");
 Cipher authenticated = Cipher.getInstance("ChaCha20-Poly1305");
 ~~~
 
-Đây là **hai lời gọi minh họa**, cần import `javax.crypto.Cipher` và khai báo/handle ngoại lệ theo `GeneralSecurityException`.
+These are **two illustrative calls**; `javax.crypto.Cipher` must be imported and exceptions declared/handled under `GeneralSecurityException`.
 
-Theo JEP 329 và tài liệu SunJCE, đây là những algorithm name thích hợp. SunJCE mô tả chúng tương ứng với `None/NoPadding` ở bảng transformation. Không tự suy diễn và viết `"ChaCha20/GCM/NoPadding"` hoặc `"ChaCha20/CBC/PKCS5Padding"`: GCM/CBC là các chế độ của những thuật toán khác, **không phải mode hợp lệ của ChaCha20**.
+Per JEP 329 and SunJCE documentation, these are the proper algorithm names. SunJCE lists them as corresponding to `None/NoPadding` in its transformation table. Do not guess and write `"ChaCha20/GCM/NoPadding"` or `"ChaCha20/CBC/PKCS5Padding"`: GCM/CBC are modes for other algorithms and **are not valid ChaCha20 modes**.
 
-Với hầu hết block cipher, Oracle khuyên chỉ định transformation đầy đủ để tránh mode/padding mặc định của provider. Riêng **`"ChaCha20"` và `"ChaCha20-Poly1305"` là algorithm name có ý nghĩa xác định** trong provider hỗ trợ, nên dùng đúng các tên này; không cần tự thêm một block cipher mode tùy ý.
+For most block ciphers, Oracle recommends specifying the full transformation to avoid provider-default modes/padding. Specifically for **`"ChaCha20"` and `"ChaCha20-Poly1305"`, they are algorithm names with well-defined semantics** in supporting providers, so use those exact names; do not append arbitrary block cipher modes.
 
-### 4.2. Cipher được tạo chưa sẵn sàng sử dụng
+### 4.2. A Newly Created Cipher Is Not Ready to Use
 
 ~~~java
 Cipher cipher = Cipher.getInstance("ChaCha20-Poly1305");
 
-// Chưa gọi init: không thể doFinal một payload thành công.
+// Not initialized yet: cannot call doFinal on a payload successfully.
 cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(nonce));
 
 byte[] result = cipher.doFinal(plaintext);
 ~~~
 
-Đây là **mã minh họa** trong method có `key`, `nonce` và `plaintext` đã được tạo an toàn.
+This is **illustrative code** inside a method where `key`, `nonce`, and `plaintext` have been safely created.
 
-`Cipher.getInstance` chỉ tìm implementation; `init` mới đặt mode, key và parameters; `doFinal` mới hoàn tất phép xử lý. Không cố gọi `doFinal` trên Cipher chưa init. Không dùng cùng `Cipher` như một singleton đa luồng: nó có **trạng thái nội bộ thay đổi**, không được xem là thread-safe.
+`Cipher.getInstance` only locates an implementation; `init` sets the mode, key, and parameters; `doFinal` finishes processing. Never try to call `doFinal` on an uninitialized `Cipher`. Never share a single `Cipher` as a multi-threaded singleton: it holds **mutable internal state** and must not be considered thread-safe.
 
-### 4.3. “Có Cipher” chưa đồng nghĩa “đã chọn đúng provider cuối”
+### 4.3. "Having a Cipher" Does Not Mean "Final Provider Selected"
 
-JCA có cơ chế provider lookup và **delayed provider selection** ở một số engine, trong đó có `Cipher`. Provider cuối cùng có thể chỉ được xác định khi `init` thấy kiểu `Key` thực tế. Vì vậy:
+JCA uses provider lookup and **delayed provider selection** in some engines, including `Cipher`. The final provider may only be decided when `init` inspects the actual `Key` object. Thus:
 
 ~~~java
 Cipher c = Cipher.getInstance("ChaCha20-Poly1305");
@@ -152,11 +152,11 @@ c.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(nonce));
 String selectedProvider = c.getProvider().getName();
 ~~~
 
-**Mã minh họa.** Đọc `getProvider()` **sau `init`** phản ánh provider đã chọn để dùng key/parameters. Theo tài liệu JDK Security Developer's Guide, gọi `getProvider()` trước init có thể làm JDK chọn provider sớm hơn cần thiết; với key dạng HSM/opaque, điều đó có thể dẫn tới incompatibility.
+**Illustrative code.** Reading `getProvider()` **after `init`** reflects the provider actually chosen to handle the key and parameters. Per the JDK Security Developer's Guide, calling `getProvider()` before `init` can force the JDK to pick a provider prematurely; for HSM/opaque keys, that can cause incompatibility.
 
-## 5. SecretKey: sinh khóa đúng, không tự dùng mật khẩu làm khóa
+## 5. SecretKey: Generating Keys Properly, Never Using Passwords Directly
 
-### 5.1. Cách ưu tiên: KeyGenerator("ChaCha20")
+### 5.1. Preferred Approach: KeyGenerator("ChaCha20")
 
 ~~~java
 KeyGenerator generator = KeyGenerator.getInstance("ChaCha20");
@@ -165,11 +165,11 @@ generator.init(256);
 SecretKey key = generator.generateKey();
 ~~~
 
-Đây là **mã minh họa**; cần import `KeyGenerator` và `SecretKey`. `256` là số **bit**, tức 32 byte. Với SunJCE, `KeyGenerator.getInstance("ChaCha20")` tạo key phù hợp cho **cả ChaCha20 và ChaCha20-Poly1305**.
+This is **illustrative code**; import `KeyGenerator` and `SecretKey`. `256` is the number of **bits**, i.e., 32 bytes. With SunJCE, `KeyGenerator.getInstance("ChaCha20")` produces a key suitable for **both ChaCha20 and ChaCha20-Poly1305**.
 
-Không đặt `KeyGenerator.getInstance("ChaCha20-Poly1305")` như mặc định: trong JDK, algorithm name chuẩn cho **key generator** là `"ChaCha20"`, dù Cipher có tên `"ChaCha20-Poly1305"`.
+Do not assume `KeyGenerator.getInstance("ChaCha20-Poly1305")` exists: in the JDK, the standard algorithm name for the **key generator** is `"ChaCha20"`, even though the `Cipher` is named `"ChaCha20-Poly1305"`.
 
-Nếu muốn kiểm soát nguồn ngẫu nhiên:
+To control the randomness source explicitly:
 
 ~~~java
 SecureRandom random = new SecureRandom();
@@ -180,12 +180,12 @@ generator.init(256, random);
 SecretKey key = generator.generateKey();
 ~~~
 
-`SecureRandom` tạo ngẫu nhiên có chất lượng mật mã theo provider. **Không dùng `java.util.Random`, thời gian hiện tại, UUID ngẫu nhiên rồi cắt ghép, hay chuỗi ASCII cố định** làm key production. Một key 256-bit cần đủ entropy; kích thước 32 byte **không tự làm** một khóa yếu thành mạnh.
+`SecureRandom` produces cryptographic-grade randomness per the provider. **Never use `java.util.Random`, current time, sliced/concatenated random UUIDs, or fixed ASCII strings** as production keys. A 256-bit key requires sufficient entropy; a 32-byte length **does not by itself make** a weak key strong.
 
-### 5.2. SecretKeySpec: khi đã có raw key bytes đúng cách
+### 5.2. SecretKeySpec: When You Already Have Proper Raw Key Bytes
 
 ~~~java
-byte[] keyBytes = loadKeyFromSecureStore(); // Helper do ứng dụng cung cấp.
+byte[] keyBytes = loadKeyFromSecureStore(); // Application-supplied helper.
 
 if (keyBytes.length != 32) {
     throw new IllegalArgumentException("Expected 32-byte ChaCha20 key");
@@ -194,37 +194,37 @@ if (keyBytes.length != 32) {
 SecretKey key = new SecretKeySpec(keyBytes, "ChaCha20");
 ~~~
 
-**Đoạn minh họa**, cần triển khai `loadKeyFromSecureStore()`, import `SecretKeySpec` và `SecretKey`. `SecretKeySpec` chỉ **bọc byte và tên thuật toán**; nó không lấy dữ liệu từ KMS/HSM, không tạo ngẫu nhiên, không xác thực rằng nguồn dữ liệu đáng tin và không bảo đảm key được lưu an toàn.
+**Illustrative snippet** requiring implementation of `loadKeyFromSecureStore()` and imports for `SecretKeySpec` and `SecretKey`. `SecretKeySpec` only **wraps bytes and an algorithm name**; it does not fetch from KMS/HSM, generate randomness, validate source trustworthiness, or ensure secure storage.
 
-**Không làm:**
+**Do NOT do this:**
 
 ~~~java
-// SAI: mật khẩu UTF-8 không phải key 256-bit ngẫu nhiên.
+// WRONG: UTF-8 password is not a random 256-bit key.
 byte[] keyBytes = password.getBytes(StandardCharsets.UTF_8);
 SecretKey wrong = new SecretKeySpec(keyBytes, "ChaCha20");
 ~~~
 
-Đoạn sai là ví dụ anti-pattern; `password` là biến giả định. Nếu phải mã hóa bằng mật khẩu người dùng, cần **password-based KDF** phù hợp chính sách, random salt, work factor và quản lý key. Không đổi mật khẩu trực tiếp thành key bằng cách `getBytes`/truncate/hash đơn giản rồi xem như an toàn.
+The bad snippet is an anti-pattern example; `password` is a hypothetical variable. If encrypting with a user password, use a policy-compliant **password-based KDF** with a random salt, work factor, and proper key management. Never convert a password straight into a key via `getBytes`, truncation, or a plain hash and consider it secure.
 
-### 5.3. Key.getAlgorithm() và getEncoded()
+### 5.3. Key.getAlgorithm() and getEncoded()
 
-`SecretKey` kế thừa `Key`:
+`SecretKey` extends `Key`:
 
-| API | Ý nghĩa | Điều cần cảnh giác |
+| API | Meaning | What to watch out for |
 | --- | --- | --- |
-| `key.getAlgorithm()` | Tên thuật toán, thường `ChaCha20` | Không cho biết key có được bảo vệ an toàn hay không |
-| `key.getFormat()` | Format biểu diễn key, nếu xuất khẩu được | Opaque/HSM key có thể không có format xuất khẩu |
-| `key.getEncoded()` | Byte key theo format hoặc `null` | Không log/in/đưa trực tiếp vào JSON/API response |
-| `key.getClass()` | Kiểu class của Key implementation | Không dùng để suy diễn luôn có raw bytes |
-| `KeyGenerator.getProvider()` | Provider tạo key | Có thể khác provider thực của `Cipher` khi key được chuyển qua hợp lệ |
+| `key.getAlgorithm()` | Algorithm name, typically `ChaCha20` | Does not indicate whether the key is securely protected |
+| `key.getFormat()` | Key encoding format, if exportable | Opaque/HSM keys may have no exportable format |
+| `key.getEncoded()` | Key bytes in that format or `null` | Never log, print, or expose directly in JSON/API responses |
+| `key.getClass()` | Class type of the Key implementation | Do not use to assume raw bytes are always available |
+| `KeyGenerator.getProvider()` | Provider that generated the key | May differ from `Cipher`'s actual provider when keys are validly passed across |
 
-Trong demo với software provider SunJCE, `getEncoded()` trả 32 byte. Trong production, **HSM/token key** có thể không cho xuất raw bytes, nên `getEncoded() == null` là tình huống có thật chứ không nhất thiết là lỗi.
+In demos with the software SunJCE provider, `getEncoded()` returns 32 bytes. In production, **HSM/token keys** may disallow exporting raw bytes, so `getEncoded() == null` is a real scenario rather than necessarily an error.
 
-**Quản lý key:** dùng KMS/HSM/keystore theo mức bảo vệ cần thiết; kiểm quyền truy cập, vòng đời, rotation, key ID, backup/recovery, key separation và xóa dữ liệu nhạy cảm khi có thể. Đừng serialize raw key vào file cạnh ciphertext chỉ để tiện giải mã.
+**Key management:** use a KMS/HSM/keystore matching the required protection level; enforce access control, lifecycle, rotation, key IDs, backup/recovery, key separation, and wipe sensitive data where possible. Do not serialize raw keys into a file next to the ciphertext just for decryption convenience.
 
-## 6. Parameters: nonce, counter và AAD là phần không thể bỏ qua
+## 6. Parameters: Nonce, Counter, and AAD Are Non-Negotiable
 
-### 6.1. ChaCha20 thuần: ChaCha20ParameterSpec
+### 6.1. Raw ChaCha20: ChaCha20ParameterSpec
 
 ~~~java
 byte[] nonce = new byte[12];
@@ -238,16 +238,16 @@ raw.init(Cipher.ENCRYPT_MODE, key, params);
 byte[] encrypted = raw.doFinal(plaintext);
 ~~~
 
-Đây là **đoạn minh họa**; cần import `ChaCha20ParameterSpec`, `Cipher`, `SecureRandom` và có `key`/`plaintext`.
+This is an **illustrative snippet**; import `ChaCha20ParameterSpec`, `Cipher`, `SecureRandom` and have `key`/`plaintext` ready.
 
-Theo API Java 11:
+Per the Java 11 API:
 
-- `nonce` phải **đúng 12 byte**; `ChaCha20ParameterSpec` từ chối chiều dài khác.
-- `counter` là số nguyên 32-bit (`int`). Trong ví dụ chọn **1**. Counter là **block counter**, không phải số message hay số nonce.
-- Provider SunJCE kiểm kiểu parameter cho ChaCha20. Không dùng `IvParameterSpec` thay thế `ChaCha20ParameterSpec` cho ChaCha20 thuần.
-- Đừng tự tăng `counter` để “tái sử dụng cùng nonce nhiều message” một cách tùy tiện: dễ làm các phần keystream trùng nhau, nhất là khi dữ liệu thay đổi kích thước. **Chiến lược an toàn hơn là mỗi lần mã hóa dùng nonce khác dưới cùng key**.
+- `nonce` must be **exactly 12 bytes**; `ChaCha20ParameterSpec` rejects other lengths.
+- `counter` is a 32-bit integer (`int`). The example uses **1**. Counter is the **block counter**, not a message count or nonce index.
+- SunJCE validates the parameter type for ChaCha20. Do not use `IvParameterSpec` instead of `ChaCha20ParameterSpec` for raw ChaCha20.
+- Do not increment `counter` arbitrarily to "reuse the same nonce across multiple messages": keystream regions can easily overlap, especially when payloads vary in length. **The safer strategy is using a distinct nonce per encryption under the same key**.
 
-`ChaCha20ParameterSpec.getNonce()` trả bản sao array. Nhưng việc API sao chép dữ liệu **không thay thế** việc thiết kế tính duy nhất của nonce. Một nonce không cần bí mật; một nonce **bị tái sử dụng với cùng key** có thể phá bảo mật.
+`ChaCha20ParameterSpec.getNonce()` returns a copy of the array. However, defensive copying in the API **does not replace** designing nonce uniqueness. A nonce does not need to be secret; a nonce **reused with the same key** can break security.
 
 ### 6.2. ChaCha20-Poly1305: IvParameterSpec
 
@@ -262,35 +262,35 @@ aead.updateAAD("header-v1".getBytes(StandardCharsets.UTF_8));
 byte[] sealed = aead.doFinal(plaintext);
 ~~~
 
-Đây là **đoạn minh họa**. Trong SunJCE, `ChaCha20-Poly1305` dùng **`IvParameterSpec` với nonce đúng 12 byte**; không dùng `ChaCha20ParameterSpec` (với counter) để init AEAD. Counter nội bộ theo thiết kế ChaCha20-Poly1305, ứng dụng **không phải** tự cung cấp.
+This is an **illustrative snippet**. In SunJCE, `ChaCha20-Poly1305` uses **`IvParameterSpec` with an exact 12-byte nonce**; do not use `ChaCha20ParameterSpec` (with counter) to initialize AEAD. The internal counter follows the ChaCha20-Poly1305 specification; applications **do not** supply it manually.
 
 **AAD** (Additional Authenticated Data):
 
-- Là dữ liệu **được xác thực nhưng không mã hóa**: ví dụ version, purpose, tenant ID hoặc record ID.
-- Bên nhận phải cung cấp **cùng dãy byte AAD** trước `doFinal` giải mã.
-- Nếu AAD khác, việc kiểm authentication tag thất bại.
-- Phải gọi `updateAAD(...)` **trước** khi xử lý plaintext/ciphertext qua `update(...)` hoặc `doFinal(...)`.
-- AAD không thay thế authentication/authorization của ứng dụng; nó bảo vệ sự gắn kết dữ liệu với metadata đã được xác định.
+- Is data that is **authenticated but not encrypted**: e.g., version, purpose, tenant ID, or record ID.
+- The receiver must supply the **exact same AAD byte sequence** before decryption `doFinal`.
+- If AAD differs, authentication tag verification fails.
+- `updateAAD(...)` must be called **before** processing plaintext/ciphertext via `update(...)` or `doFinal(...)`.
+- AAD does not replace application authentication/authorization; it protects the binding between data and explicit metadata.
 
-### 6.3. Nonce có phải một bí mật?
+### 6.3. Is a Nonce a Secret?
 
-**Không.** Nonce thường được lưu cạnh ciphertext. Tuy nhiên nó phải **không trùng cho mỗi lần mã hóa dưới một key**. Với nonce 96-bit ngẫu nhiên, xác suất va chạm rất nhỏ ở quy mô vừa phải nhưng **không bằng không** và tăng theo số lần mã hóa (birthday bound). Với khối lượng rất lớn, nhiều process hoặc key sống lâu, cân nhắc một nonce manager dựa trên counter/epoch được cấp phát và lưu bền vững, hoặc chính sách rotate key. Đừng tạo nonce bằng `System.currentTimeMillis()`, PID hoặc từ một bộ đếm bị reset khi restart.
+**No.** Nonces are commonly stored alongside ciphertext. However, a nonce must be **unique per encryption under a key**. With random 96-bit nonces, collision probability is very small at moderate scale, **but not zero**, and grows with encryption count (birthday bound). For very high volumes, multiple processes, or long-lived keys, consider a persistently allocated counter/epoch-based nonce manager or key rotation policy. Never derive nonces from `System.currentTimeMillis()`, PID, or a counter that resets on restart.
 
-**Key rotation không sửa được ciphertext cũ bị lộ do reuse nonce**. Đây là yêu cầu thiết kế trước khi đưa hệ thống vào vận hành.
+**Key rotation does not fix old ciphertexts exposed by nonce reuse**. This is a pre-deployment design requirement.
 
-## 7. Chương trình Java 11+ hoàn chỉnh, đã kiểm thử với JDK
+## 7. Complete Java 11+ Program, Tested with the JDK
 
-Bài demo sau kết nối đầy đủ ba nội dung **Cipher + SecretKey + Provider**:
+The following demo connects **Cipher + SecretKey + Provider** together:
 
-1. Sinh `SecretKey` ChaCha20 256-bit bằng `KeyGenerator`.
-2. Chọn `Cipher.getInstance("ChaCha20-Poly1305")` **không pin provider**.
-3. Mã hóa một nội dung text nhỏ với **nonce 12 byte + AAD** và kiểm ciphertext dài hơn plaintext 16 byte do tag.
-4. Giải mã và kiểm round-trip.
-5. Sửa một bit của tag, kiểm `AEADBadTagException`.
-6. Tạo nonce khác để mã hóa/giải mã ChaCha20 **thuần** bằng `ChaCha20ParameterSpec`; minh họa raw stream cipher **không tự phát hiện** ciphertext bị sửa.
-7. Ghi provider **sau init** để phản ánh implementation thực.
+1. Generates a 256-bit ChaCha20 `SecretKey` via `KeyGenerator`.
+2. Selects `Cipher.getInstance("ChaCha20-Poly1305")` **without pinning a provider**.
+3. Encrypts a small text payload with a **12-byte nonce + AAD** and checks that ciphertext is 16 bytes longer than plaintext due to the tag.
+4. Decrypts and checks the round-trip.
+5. Flips one bit of the tag and checks `AEADBadTagException`.
+6. Generates a different nonce to encrypt/decrypt **raw** ChaCha20 using `ChaCha20ParameterSpec`; shows that the raw stream cipher **does not automatically detect** modified ciphertext.
+7. Logs the provider **after `init`** to reflect the actual implementation.
 
-Tạo tệp **`ChaCha20ProviderDemo.java`**:
+Create **`ChaCha20ProviderDemo.java`**:
 
 ~~~java
 import javax.crypto.AEADBadTagException;
@@ -316,7 +316,7 @@ public class ChaCha20ProviderDemo {
         System.out.println("key.algorithm=" + key.getAlgorithm());
         System.out.println("key.bytes=" + key.getEncoded().length);
 
-        // Mỗi lần ENCRYPT dùng nonce mới; nonce không cần bí mật.
+        // Use a fresh nonce per ENCRYPT; nonce need not be secret.
         byte[] nonce = new byte[12];
         rng.nextBytes(nonce);
 
@@ -346,7 +346,7 @@ public class ChaCha20ProviderDemo {
         System.out.println("aead.roundTrip="
                 + Arrays.equals(clear, result));
 
-        // Thử sửa tag trong dữ liệu nhận được.
+        // Try tampering with the tag in the received data.
         byte[] tampered = sealed.clone();
         tampered[tampered.length - 1] ^= 1;
 
@@ -364,7 +364,7 @@ public class ChaCha20ProviderDemo {
 
         System.out.println("aead.tamperRejected=" + rejected);
 
-        // ChaCha20 THUẦN: dùng nonce KHÁC nonce của AEAD.
+        // RAW ChaCha20: use a DIFFERENT nonce from AEAD.
         byte[] nonce2 = new byte[12];
 
         do {
@@ -387,7 +387,7 @@ public class ChaCha20ProviderDemo {
                 + Arrays.equals(clear,
                         rawDecode.doFinal(rawCiphertext)));
 
-        // Sửa ciphertext thuần: không có tag để báo lỗi.
+        // Modify raw ciphertext: no tag to report an error.
         byte[] changed = rawCiphertext.clone();
         changed[0] ^= 1;
 
@@ -400,21 +400,21 @@ public class ChaCha20ProviderDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and Running
 
 ~~~bash
 javac ChaCha20ProviderDemo.java
 java ChaCha20ProviderDemo
 ~~~
 
-Có thể kiểm tính tương thích API Java 11 bằng JDK mới:
+Java 11 API compatibility can be verified on a newer JDK:
 
 ~~~bash
 javac --release 11 ChaCha20ProviderDemo.java
 java ChaCha20ProviderDemo
 ~~~
 
-**Stdout đã chạy kiểm chứng trên OpenJDK 24.0.2 có provider SunJCE:**
+**Verified stdout on OpenJDK 24.0.2 with SunJCE provider:**
 
 ~~~text
 key.algorithm=ChaCha20
@@ -428,22 +428,22 @@ raw.roundTrip=true
 raw.tamperingIsUndetected=true
 ~~~
 
-**Giải thích từng dòng:**
+**Line-by-line explanation:**
 
-1. `key.algorithm=ChaCha20`: đúng algorithm name của key generator.
-2. `key.bytes=32`: key từ **software SunJCE** trong demo có `getEncoded()` dài 32 byte; key không xuất khẩu được của HSM có thể trả `null` nên không dùng dòng in này như logic production tổng quát.
-3. `aead.provider=SunJCE`: provider của `Cipher` AEAD **sau init** trong môi trường thử. JVM có provider khác có thể in tên khác, không có nghĩa phép mã hóa khác chuẩn nếu implementation tuân thủ đặc tả.
-4. `aead.tagBytes=16`: ChaCha20-Poly1305 tạo tag 128-bit, ciphertext AEAD dài hơn plaintext 16 byte.
-5. `aead.roundTrip=true`: cùng key, nonce và AAD, giải mã nhận lại nội dung ban đầu. **Dùng lại nonce để DECRYPT chính ciphertext là bình thường**; điều bị cấm là dùng lại nonce để **ENCRYPT một message khác dưới cùng key**.
-6. `aead.tamperRejected=true`: đổi một bit trong tag khiến kiểm xác thực thất bại; `AEADBadTagException` được bắt đúng.
-7. `raw.provider=SunJCE` và `raw.roundTrip=true`: ChaCha20 thuần với nonce/counter giống nhau giữa một phép mã hóa và giải mã phục hồi plaintext.
-8. `raw.tamperingIsUndetected=true`: đổi một bit của ciphertext thuần làm plaintext giải mã khác bản gốc mà **không có tag để báo lỗi**. Điều này không có nghĩa sửa dữ liệu được cho phép; nó chứng minh không nên dùng raw ChaCha20 đơn độc cho dữ liệu cần tính toàn vẹn.
+1. `key.algorithm=ChaCha20`: correct key generator algorithm name.
+2. `key.bytes=32`: the key from **software SunJCE** in the demo has a 32-byte `getEncoded()`; non-exportable HSM keys can return `null`, so do not use this print statement as general production logic.
+3. `aead.provider=SunJCE`: the AEAD `Cipher` provider **after `init`** in the test environment. JVMs with different providers may print another name, which does not mean non-standard encryption if the implementation conforms to the spec.
+4. `aead.tagBytes=16`: ChaCha20-Poly1305 produces a 128-bit tag, so AEAD ciphertext is 16 bytes longer than plaintext.
+5. `aead.roundTrip=true`: with the same key, nonce, and AAD, decryption recovers the original content. **Reusing the nonce to DECRYPT the same ciphertext is normal**; what is forbidden is reusing the nonce to **ENCRYPT a different message under the same key**.
+6. `aead.tamperRejected=true`: flipping one bit in the tag causes authentication verification to fail; `AEADBadTagException` is caught properly.
+7. `raw.provider=SunJCE` and `raw.roundTrip=true`: raw ChaCha20 with matching nonce/counter between one encryption and decryption restores the plaintext.
+8. `raw.tamperingIsUndetected=true`: flipping one bit of raw ciphertext produces different decrypted plaintext with **no tag to signal an error**. This does not mean tampering is acceptable; it proves raw ChaCha20 should not be used alone for data needing integrity.
 
-**Phạm vi demo:** Các nonce được sinh ngẫu nhiên và không in ra để stdout ổn định. Ứng dụng thật cần lưu **nonce + ciphertext/tag + định dạng/phiên bản + key ID** an toàn để có thể giải mã sau khi restart; demo giữ tất cả trong một process. Hai lần giải mã khác nhau của cùng ciphertext trong demo **không tạo hai lần mã hóa mới**, do đó không vi phạm quy tắc nonce duy nhất của encryption.
+**Demo scope:** Nonces are randomly generated and omitted from stdout so output stays stable. Real applications must persist **nonce + ciphertext/tag + format/version + key ID** safely to decrypt across restarts; the demo keeps everything in one process. Decrypting the same ciphertext twice in the demo **does not create two new encryptions**, so it does not violate the encryption nonce-uniqueness rule.
 
-## 8. Lựa chọn provider theo JCA/JCE
+## 8. Provider Selection in JCA/JCE
 
-### 8.1. Mặc định: không pin tên provider
+### 8.1. Default: Do Not Pin a Provider Name
 
 ~~~java
 Cipher cipher = Cipher.getInstance("ChaCha20-Poly1305");
@@ -454,61 +454,61 @@ cipher.init(Cipher.ENCRYPT_MODE, key,
 System.out.println(cipher.getProvider().getName());
 ~~~
 
-Đây là **đoạn minh họa**. `Cipher.getInstance(transformation)` cho JCA chọn một provider có implementation phù hợp theo **thứ tự ưu tiên và khả năng nhận key**. Cấu hình provider có thể đến từ JDK, `java.security`, security policy, hoặc provider ngoài do ứng dụng cài đặt.
+This is an **illustrative snippet**. `Cipher.getInstance(transformation)` lets JCA pick a provider with a matching implementation based on **priority order and key compatibility**. Provider configuration can come from the JDK, `java.security`, security policy, or external providers installed by the application.
 
-Tài liệu Oracle cho biết **ứng dụng tổng quát không nên cố định provider** khi không có nhu cầu cụ thể, vì:
+Oracle documentation advises that **general-purpose applications should not hardcode a provider** without a specific need, because:
 
-- Ở JDK/vendor khác có thể không có provider đó;
-- Một provider mới có thể hỗ trợ hardware acceleration hoặc cấu hình chuyên dụng tốt hơn;
-- Key ở HSM/PKCS#11 có thể không xuất được và chỉ dùng được với một provider tương thích;
-- Pin `SunJCE` có thể làm code mất tính di động hoặc không dùng được hardware-backed key;
-- Dùng tên provider không đúng không tự làm thuật toán “an toàn hơn”.
+- Another JDK/vendor may lack that provider;
+- A newer provider might offer hardware acceleration or better specialized configuration;
+- HSM/PKCS#11 keys may be non-exportable and work only with a compatible provider;
+- Pinning `SunJCE` can hurt portability or prevent using hardware-backed keys;
+- Specifying an arbitrary provider name does not make an algorithm "more secure".
 
-**Khuyến nghị:** chỉ định **tên transformation đúng**, dùng key/params đúng, để JCA chọn provider rồi **ghi nhận provider thực sau init** khi cần chẩn đoán.
+**Recommendation:** specify the **correct transformation name**, pass the right key/params, let JCA select the provider, and **log the actual provider after `init`** when diagnostics are needed.
 
-### 8.2. SunJCE là gì?
+### 8.2. What Is SunJCE?
 
-Trong Oracle/OpenJDK phổ biến, `SunJCE` là provider JCE đi kèm JDK; tài liệu JDK 11 và JDK mới liệt kê:
+In common Oracle/OpenJDK builds, `SunJCE` is the JCE provider bundled with the JDK; JDK 11 and modern JDK docs list:
 
 - `Cipher`: `ChaCha20`, `ChaCha20-Poly1305`;
-- `KeyGenerator`: `ChaCha20`, key 256-bit;
-- Các thuật toán và ciphers khác của JCA/JCE.
+- `KeyGenerator`: `ChaCha20`, 256-bit keys;
+- Other JCA/JCE algorithms and ciphers.
 
-Tên `SunJCE` ở đây **mô tả implementation của một bản phân phối JDK**, không phải phần bắt buộc của một đoạn code chạy trên mọi Java runtime. Một máy có thể có provider FIPS, PKCS#11 hoặc provider doanh nghiệp khác.
+Here `SunJCE` **describes one JDK distribution's implementation**, not a mandatory requirement on every Java runtime. A host might use a FIPS provider, PKCS#11, or an enterprise provider.
 
-Không được kết luận “mọi provider có Cipher ChaCha20 đều có KeyGenerator ChaCha20” hoặc “mọi provider có cả hai Cipher đều nhận mọi dạng SecretKey”. **Khả năng sử dụng phụ thuộc service type, algorithm, key representation, parameter support và policy.**
+Do not assume "every provider with Cipher ChaCha20 also has KeyGenerator ChaCha20" or "every provider offering both Ciphers accepts every kind of SecretKey". **Usability depends on service type, algorithm, key representation, parameter support, and policy.**
 
-### 8.3. Khi nào mới nên chọn provider tường minh?
+### 8.3. When Should You Explicitly Select a Provider?
 
 ~~~java
 Cipher cipher = Cipher.getInstance(
         "ChaCha20-Poly1305", selectedProvider);
 ~~~
 
-**Đoạn minh họa**, `selectedProvider` là một `java.security.Provider` đã được chọn/kiểm chứng. Overload nhận đối tượng `Provider` không bắt buộc đối tượng phải nằm trong danh sách registry, nhưng provider phải triển khai thuật toán và chấp nhận key/params.
+**Illustrative snippet**, where `selectedProvider` is a selected/verified `java.security.Provider`. The overload taking a `Provider` object does not require it to be registered globally, though the provider must implement the algorithm and accept the key/params.
 
-Chỉ pin khi có **lý do rõ ràng**:
+Only pin when there is an **explicit reason**:
 
-- Compliance/FIPS hoặc certification yêu cầu một provider đã được chấp thuận;
-- Key thuộc HSM/token và implementation phải chạy bên trong provider của thiết bị;
-- Bài kiểm thử/benchmark cần so sánh **một implementation cụ thể**;
-- Có yêu cầu vận hành đã đánh giá về provider/version và compatibility.
+- Compliance/FIPS or certification mandates an approved provider;
+- The key resides in an HSM/token and execution must occur inside the device's provider;
+- Tests/benchmarks need to compare **a specific implementation**;
+- Evaluated operational requirements dictate provider/version compatibility.
 
-**Lưu ý FIPS:** không mặc định ChaCha20-Poly1305 được phép trong mọi môi trường FIPS/compliance. Việc provider có thuật toán **không đồng nghĩa** thuật toán/đường thực thi đó đã được chuẩn/chứng nhận của tổ chức cho phép. Nếu policy chỉ cho một tập thuật toán khác, phải chọn phương án được security team phê duyệt thay vì bypass policy.
+**FIPS note:** do not assume ChaCha20-Poly1305 is permitted in every FIPS/compliance environment. A provider implementing an algorithm **does not mean** that algorithm or execution path is approved by your organization's standards/certifications. If policy restricts algorithms, choose an option approved by the security team instead of bypassing policy.
 
-### 8.4. Chọn tên provider có rủi ro gì?
+### 8.4. Risks of Pinning by Provider Name
 
 ~~~java
-// Ví dụ chỉ hợp lệ khi provider có tên SunJCE đã được cài đặt.
+// Example valid only when a provider named SunJCE is installed.
 Cipher pinned = Cipher.getInstance(
         "ChaCha20-Poly1305", "SunJCE");
 ~~~
 
-Đoạn trên **không phải cách viết khuyến nghị mặc định**. Nếu provider đó không có, có thể nhận `NoSuchProviderException`; nếu provider tồn tại nhưng không hỗ trợ transformation thì có `NoSuchAlgorithmException` hoặc `NoSuchPaddingException` tùy yêu cầu.
+This is **not the recommended default style**. If that provider is absent, `NoSuchProviderException` may occur; if the provider exists but does not support the transformation, `NoSuchAlgorithmException` or `NoSuchPaddingException` may be thrown depending on the request.
 
-Nếu key không thuộc định dạng mà provider đã pin chấp nhận, có thể gặp `InvalidKeyException` tại `init`. Một provider có sẵn trong runtime **chưa bảo đảm** dùng được với key cụ thể.
+If the key is not in a format accepted by the pinned provider, `InvalidKeyException` can occur at `init`. A provider's presence at runtime **does not guarantee** compatibility with a specific key.
 
-### 8.5. Liệt kê provider phục vụ chẩn đoán
+### 8.5. Listing Providers for Diagnostics
 
 ~~~java
 for (Provider provider : Security.getProviders()) {
@@ -524,27 +524,27 @@ for (Provider provider : Security.getProviders()) {
 }
 ~~~
 
-**Mã minh họa** trong một method, cần import `java.security.Provider` và `Security`. Không có stdout cố định vì danh sách provider thay đổi theo JDK/vendor/cấu hình.
+**Illustrative code** inside a method; requires importing `java.security.Provider` and `Security`. There is no fixed stdout because the provider list varies by JDK, vendor, and configuration.
 
-Có thể dùng:
+You can also use:
 
 ~~~java
 Provider[] candidates =
         Security.getProviders("Cipher.ChaCha20-Poly1305");
 ~~~
 
-Đây là **đoạn minh họa**. `candidates` có thể là `null` khi không có provider đăng ký phù hợp; cần kiểm trước khi duyệt.
+This is an **illustrative snippet**. `candidates` can be `null` when no registered provider matches; check before iterating.
 
-**Quan trọng:** `getService(...) != null` chỉ cho thấy provider đăng ký service; vẫn phải thử `Cipher.init(...)` với **key và params thực** và test round-trip/authentication. Đó mới là cách kiểm khả năng tương thích của một provider trong ứng dụng.
+**Important:** `getService(...) != null` only shows that a provider registers the service; you must still test `Cipher.init(...)` with **real keys and params** and verify round-trip/authentication. That is how you confirm real provider compatibility in an application.
 
-## 9. Delayed provider selection và khả năng tương thích khóa
+## 9. Delayed Provider Selection and Key Compatibility
 
-JCA/JCE hỗ trợ lựa chọn provider muộn với một số engine như `Cipher`. Điều này đặc biệt hữu ích khi ứng dụng dùng khóa có nguồn gốc từ HSM.
+JCA/JCE supports delayed provider selection for certain engines like `Cipher`. This is especially helpful when the application uses HSM-originated keys.
 
-### Ví dụ tình huống
+### Scenario Example
 
 ~~~text
-KMS/HSM trả SecretKey (opaque, getEncoded() == null)
+KMS/HSM returns SecretKey (opaque, getEncoded() == null)
              |
              v
 Cipher.getInstance("ChaCha20-Poly1305")
@@ -552,25 +552,25 @@ Cipher.getInstance("ChaCha20-Poly1305")
              v
 Cipher.init(..., opaqueKey, params)
              |
-             +---- Provider A: chỉ nhận software raw key -> không phù hợp
+             +---- Provider A: only accepts software raw keys -> unsuitable
              |
-             +---- Provider B: quản lý khóa trong HSM -> có thể phù hợp
+             +---- Provider B: manages keys inside HSM -> potentially suitable
              |
              v
-getProvider() sau init -> provider đã được chọn thực tế
+getProvider() after init -> the actually selected provider
 ~~~
 
-Đây là **mô hình khái niệm**, không khẳng định một HSM cụ thể hỗ trợ ChaCha20-Poly1305.
+This is a **conceptual model**, not a claim that a specific HSM supports ChaCha20-Poly1305.
 
-**Rủi ro nếu gọi `getProvider()` quá sớm:** Security Developer's Guide mô tả việc gọi `getProvider()` trước `Cipher.init(...)` có thể thúc đẩy chọn một provider khi chưa có key để đánh giá, khiến khóa hardware-backed không tương thích. Vì thế:
+**Risk of calling `getProvider()` too early:** The Security Developer's Guide explains that calling `getProvider()` before `Cipher.init(...)` can force early provider selection before the key can be evaluated, making hardware-backed keys incompatible. Therefore:
 
-1. Lấy Cipher theo transformation, không pin provider nếu chưa có lý do.
-2. Cung cấp **SecretKey** và **nonce/params** tại `init`.
-3. Khi init thành công, đọc `cipher.getProvider()` để audit.
-4. Tạo Cipher instance mới nếu cần một ngữ cảnh khác hoặc provider có thể thay đổi theo key. Đừng dựa vào việc tự reselection khi reuse cùng object đã init.
-5. Không giải quyết bằng cách xuất private/raw key ra bộ nhớ nếu policy cấm. Hãy kiểm provider/algorithm support hoặc chọn thiết kế crypto phù hợp.
+1. Obtain `Cipher` by transformation, without pinning a provider unless justified.
+2. Provide the **`SecretKey`** and **nonce/params** at `init`.
+3. Once `init` succeeds, read `cipher.getProvider()` for auditing.
+4. Create a new `Cipher` instance if a different context is needed or the provider might vary by key. Do not rely on automatic reselection when reusing an already-initialized object.
+5. Do not work around this by exporting private/raw keys to memory if policy forbids it. Check provider/algorithm support or pick an appropriate cryptographic design.
 
-### KeyGenerator và Cipher có thể có provider khác
+### KeyGenerator and Cipher May Use Different Providers
 
 ~~~java
 KeyGenerator keygen = KeyGenerator.getInstance("ChaCha20");
@@ -584,45 +584,45 @@ System.out.println(keygen.getProvider().getName());
 System.out.println(cipher.getProvider().getName());
 ~~~
 
-**Mã minh họa**, cần khai báo `freshNonce` đúng 12 byte. Hai tên provider **có thể khác**. Không mặc định vì `KeyGenerator` đến từ provider X thì `Cipher` nhất thiết đến từ provider X.
+**Illustrative code**, requiring `freshNonce` to be declared with 12 bytes. The two provider names **may differ**. Do not assume that because `KeyGenerator` comes from provider X, `Cipher` must also come from provider X.
 
-## 10. Thiết kế định dạng dữ liệu mã hóa và giải mã an toàn
+## 10. Designing a Safe Data Format for Encryption and Decryption
 
-`Cipher.doFinal` không tự tạo file format có version, key ID hoặc lưu nonce vào nơi khác. Ứng dụng phải thiết kế **định dạng thông điệp** nếu muốn lưu ciphertext.
+`Cipher.doFinal` does not create a file format with version, key ID, or separate nonce storage. Applications must define a **message format** if they persist ciphertext.
 
-Ví dụ sơ đồ:
+Conceptual diagram:
 
 ~~~text
 +---------+------------------+----------------+---------------------+
 | version | key-id / context | nonce (12 B)   | ciphertext || tag   |
 +---------+------------------+----------------+---------------------+
-        metadata được kiểm qua AAD     phần mã hóa và gắn tag
+        metadata checked via AAD       encrypted and tagged payload
 ~~~
 
-Một format production tốt thường có:
+A sound production format typically includes:
 
-- **Version:** một giá trị/byte version để hỗ trợ migration giữa các thuật toán.
-- **Key ID:** tham chiếu đến khóa được lưu an toàn, **không phải raw key**.
-- **Nonce:** 12 byte công khai; giải mã cần cùng nonce.
-- **Ciphertext + tag:** phần đã mã hóa và xác thực.
-- **AAD:** gắn version/key-id/context với ciphertext nếu cần, theo một encoding duy nhất và được bảo đảm kiểm đúng phía giải mã.
-- **Length bounds:** từ chối dữ liệu quá lớn/format sai trước khi cấp phát.
-- **Canonical encoding:** các trường metadata có quy tắc encode độ dài rõ ràng để tránh nhập nhằng ghép chuỗi.
+- **Version:** a version byte/value to support algorithm migrations.
+- **Key ID:** a reference to a securely stored key, **never the raw key**.
+- **Nonce:** 12 public bytes; decryption needs the same nonce.
+- **Ciphertext + tag:** encrypted and authenticated payload.
+- **AAD:** binds version/key-id/context to the ciphertext where needed, using one unambiguous encoding and verified consistently on decryption.
+- **Length bounds:** reject oversized or malformed inputs prior to allocation.
+- **Canonical encoding:** metadata fields have explicit length-encoding rules to avoid string concatenation ambiguity.
 
-### Một ví dụ AAD hợp lý
+### A Reasonable AAD Example
 
-Nếu một bản ghi thuộc về tenant `tenant-42` và version `v1`:
+If a record belongs to tenant `tenant-42` and version `v1`:
 
 ~~~java
 byte[] aad = "v1|tenant-42"
         .getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Đây là **đoạn minh họa**. Trong thiết kế thật, không nên ghép delimiter mù quáng nếu tên tenant/key ID có thể chứa chính delimiter. Dùng encoding độ dài cố định, cấu trúc protobuf/CBOR có quy tắc canonical hoặc schema rõ ràng.
+This is an **illustrative snippet**. In real designs, do not blindly concatenate with a delimiter if tenant names or key IDs can contain that delimiter. Use fixed-length encoding, canonical protobuf/CBOR rules, or an explicit schema.
 
-**AAD không bị mã hóa.** Không đưa bí mật vào AAD rồi cho rằng nội dung đó đã được che. AAD giúp phát hiện việc sửa metadata nhưng không thay thế kiểm quyền xem bản ghi của tenant.
+**AAD is not encrypted.** Do not place secrets in AAD thinking they are hidden. AAD detects metadata tampering, but does not replace permission checks for viewing a tenant's record.
 
-### Giải mã và kiểm tag trước khi sử dụng plaintext
+### Decrypting and Verifying the Tag Before Using Plaintext
 
 ~~~java
 Cipher open = Cipher.getInstance("ChaCha20-Poly1305");
@@ -633,256 +633,256 @@ open.updateAAD(aad);
 byte[] plaintext = open.doFinal(ciphertextAndTag);
 ~~~
 
-Đây là đoạn minh họa. Với dữ liệu không tin cậy, chỉ **sử dụng/công bố plaintext sau khi `doFinal` xác thực thành công**. Không gửi plaintext chưa xác thực cho parser, logger, UI hoặc database khi tag chưa được kiểm.
+This is an illustrative snippet. With untrusted input, **use or expose plaintext only after `doFinal` succeeds authentication**. Never pass unauthenticated plaintext to parsers, loggers, UI, or databases before tag verification.
 
-**Không thay thế `AEADBadTagException` bằng fallback “cứ giải mã tiếp”**. Tag sai là lỗi bảo mật/tính toàn vẹn, không phải warning nhỏ.
+**Do not replace `AEADBadTagException` with a fallback to "decrypt anyway".** A bad tag is a security/integrity failure, not a minor warning.
 
-## 11. Reuse nonce là lỗi nghiêm trọng, không phải tối ưu hóa
+## 11. Nonce Reuse Is a Critical Error, Not an Optimization
 
-Nguyên tắc bất biến: **đối với mỗi key, nonce của hai phép mã hóa khác nhau phải khác nhau**.
+Invariant: **for each key, the nonces of two distinct encryptions must differ**.
 
-| Tình huống | Có chấp nhận? | Vì sao |
+| Scenario | Acceptable? | Why |
 | --- | --- | --- |
-| Encrypt message A với (key K, nonce N) | Có, nếu N mới | Một lần sử dụng cặp K,N |
-| Decrypt ciphertext của A với (K,N) | **Có** | Bên nhận phải dùng đúng key/nonce để xác thực/giải mã |
-| Encrypt message B khác với (K,N) | **Không** | Nonce reuse gây phá bảo mật |
-| Encrypt B với (K,N2) khác N | Có, nếu đảm bảo uniqueness và policy | Cặp key+nonce mới |
-| Encrypt B với (K2,N) khóa khác K | Có thể, nếu key separation đúng | Quy tắc uniqueness áp theo key |
-| Đổi mỗi initial counter với cùng K,N để encrypt B | Không nên làm tùy tiện | Có nguy cơ tái dùng/chồng lấp keystream, khó audit |
-| Sinh N từ thời gian hoặc một counter khởi động lại | Không an toàn | Có thể trùng nonce sau restart hoặc trên nhiều process |
-| Sinh ngẫu nhiên 96-bit nonce bằng SecureRandom | Thực dụng cho quy mô vừa phải | Có xác suất va chạm; hệ thống cần định lượng, theo dõi key lifetime |
-| Counter nonce duy nhất được phân phối/persist | Có thể phù hợp quy mô lớn | Cần tránh trùng khi failover/restart/sharding |
+| Encrypt message A with (key K, nonce N) | Yes, if N is fresh | Single use of pair K, N |
+| Decrypt ciphertext of A with (K, N) | **Yes** | Receiver must use the exact key/nonce to verify/decrypt |
+| Encrypt a different message B with (K, N) | **No** | Nonce reuse breaks security |
+| Encrypt B with (K, N2) different from N | Yes, if uniqueness and policy hold | Fresh key+nonce pair |
+| Encrypt B with (K2, N) under a different key K2 | Can be, with proper key separation | Uniqueness applies per key |
+| Changing only initial counter with same K, N to encrypt B | Should not be done ad hoc | Risks keystream reuse/overlap; hard to audit |
+| Generating N from time or a resettable counter | Unsafe | Can repeat nonces across restarts or processes |
+| Generating random 96-bit nonces with SecureRandom | Practical for moderate scale | Non-zero collision probability; system must quantify and bound key lifetime |
+| Persisted/distributed unique nonce counter | Can suit large scale | Must avoid duplicates across failover/restart/sharding |
 
-Một số provider có thể từ chối reuse nonce trên **cùng Cipher object** hoặc mode nhất định. Nhưng **đừng dựa vào provider phát hiện được nonce đã dùng bởi một Cipher object khác, process khác hoặc lần restart trước**. Quy tắc uniqueness là trách nhiệm của thiết kế ứng dụng.
+Some providers may reject nonce reuse on the **same `Cipher` object** or specific modes. However, **never rely on a provider to detect nonces already used by another `Cipher` object, another process, or before a restart**. Enforcing uniqueness is the application design's responsibility.
 
-### Khi ứng dụng dùng nhiều process
+### When the Application Runs Multiple Processes
 
-Mỗi worker độc lập gọi `new SecureRandom().nextBytes(nonce)` cho cùng một key là thiết kế có xác suất va chạm thấp ở quy mô vừa phải, nhưng không phải lời bảo đảm “unique tuyệt đối”. Với hàng tỷ message, backup/restore hoặc failover, hãy dùng một phương án cấp nonce/epoch đã được đánh giá và kiểm thử concurrency. Không đặt counter vào `String.format("%d", System.currentTimeMillis())` rồi xem là 12-byte nonce an toàn.
+Independent workers calling `new SecureRandom().nextBytes(nonce)` under a shared key have low collision probability at moderate scale, but it is not a guarantee of "absolute uniqueness". For billions of messages, backup/restore, or failover, use an evaluated and concurrency-tested nonce/epoch allocation scheme. Never put a counter into `String.format("%d", System.currentTimeMillis())` and treat it as a safe 12-byte nonce.
 
-## 12. Vòng đời Cipher và thao tác update/doFinal
+## 12. Cipher Lifecycle and update/doFinal Operations
 
-### 12.1. Cipher không phải đối tượng nên chia sẻ giữa các thread
+### 12.1. Cipher Is Not an Object to Share Across Threads
 
-Mỗi Cipher có internal state: mode, key, nonce/counter, lượng dữ liệu đã xử lý, AAD và auth state.
+Every `Cipher` holds internal state: mode, key, nonce/counter, processed byte count, AAD, and auth state.
 
-**Không nên:**
+**Do NOT do this:**
 
 ~~~java
-// Anti-pattern minh họa:
+// Illustrative anti-pattern:
 static final Cipher SHARED = Cipher.getInstance(
         "ChaCha20-Poly1305");
 
-// Sau đó nhiều thread cùng gọi init/update/doFinal trên SHARED.
+// Multiple threads later call init/update/doFinal on SHARED.
 ~~~
 
-Đây là **mã anti-pattern**, và khai báo static như trên cần xử lý checked exception nên không phải class chạy độc lập. Dù bạn có khóa đồng bộ, **mỗi phép encrypt phải có nonce mới**; có một Cipher singleton dễ dẫn tới state/reinit misuse.
+This is **anti-pattern code**, and a static initializer like this would need to handle checked exceptions, so it is not a standalone runnable class. Even with synchronization locks, **each encryption requires a fresh nonce**; a singleton `Cipher` easily leads to state/reinit misuse.
 
-**Nên:** tạo Cipher mới cho từng thao tác hoặc quản lý mỗi Cipher bằng lifecycle riêng rõ ràng; dùng `SecretKey` theo key management policy, nonce manager thread-safe và kiểm tài nguyên.
+**Instead:** create a fresh `Cipher` per operation or manage each `Cipher` under an explicit isolated lifecycle; handle `SecretKey` per key-management policy, use a thread-safe nonce manager, and bound resources.
 
-### 12.2. Tách updateAAD, update, doFinal theo đúng thứ tự
+### 12.2. Calling updateAAD, update, and doFinal in Order
 
 ~~~java
 Cipher seal = Cipher.getInstance("ChaCha20-Poly1305");
 seal.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(nonce));
 
-seal.updateAAD(aad);             // AAD TRƯỚC payload.
+seal.updateAAD(aad);             // AAD BEFORE payload.
 byte[] firstPart = seal.update(part1);
 byte[] lastPart = seal.doFinal(part2);
 ~~~
 
-Đoạn minh họa; với một số provider, `update` có thể trả mảng rỗng hoặc `null` tùy buffering. Không giả định số byte trả ở mỗi `update` bằng số byte đầu vào. Đối với AEAD, authentication tag được đưa vào output hoàn tất; xử lý đúng cách nếu dùng API nhiều phần.
+Illustrative snippet; with some providers, `update` may return an empty array or `null` depending on buffering. Never assume each `update` call outputs the exact number of input bytes provided. For AEAD, the authentication tag is included in the finalized output; handle multi-part results carefully.
 
-### 12.3. Đừng dùng CipherInputStream để “nuốt” lỗi tag
+### 12.3. Do Not Use CipherInputStream to "Swallow" Tag Errors
 
-Javadoc Java 11 của `CipherInputStream` cảnh báo lớp này có thể bắt lỗi `BadPaddingException`/kiểm toàn vẹn và **không chuyển tiếp** cho caller trong một số trường hợp. Vì vậy ứng dụng yêu cầu authenticated decryption nên cân nhắc **Cipher API trực tiếp** để bắt được lỗi tag.
+The Java 11 Javadoc for `CipherInputStream` warns that it can catch `BadPaddingException`/integrity exceptions and **fail to propagate them** to the caller in some cases. Applications requiring authenticated decryption should therefore use the **Cipher API directly** so tag errors are caught reliably.
 
-Với file lớn, có thể làm streaming theo format có cap và **quarantine plaintext chưa xác thực** cho tới khi `doFinal` thành công. Không publish file tạm hoặc stream plaintext đến người dùng khi kiểm tag chưa hoàn tất.
+For large files, stream with a bounded format and **quarantine unauthenticated plaintext** until `doFinal` succeeds. Do not publish temporary files or stream plaintext to users before tag verification completes.
 
-**Không có nghĩa mọi file lớn đều phải đọc toàn bộ vào RAM**: hãy dùng thiết kế streaming AEAD đúng với provider và hệ thống storage an toàn, giới hạn kích thước, xử lý exception/cleanup cụ thể.
+**This does not mean every large file must fit entirely into RAM**: use an AEAD streaming design suited to your provider and secure storage, enforce size bounds, and handle exceptions/cleanup explicitly.
 
-## 13. Khi có lỗi, phân loại đúng tầng
+## 13. Classifying Errors at the Proper Layer
 
-| Hiện tượng | Loại lỗi / nguyên nhân thường gặp | Điều nên làm |
+| Symptom | Common error type / cause | What to do |
 | --- | --- | --- |
-| `Cipher.getInstance("ChaCha20")` thất bại | `NoSuchAlgorithmException` hoặc `NoSuchPaddingException` (nếu transformation có padding) | Kiểm runtime/provider/transformation |
-| `Cipher.getInstance("ChaCha20-Poly1305","X")` thất bại | `NoSuchProviderException` hoặc algorithm unsupported | Bỏ pin không cần thiết hoặc cài/cấu hình provider phù hợp |
-| `KeyGenerator.getInstance("ChaCha20")` không tồn tại | `NoSuchAlgorithmException` | Kiểm provider/runtime và thuật toán được hỗ trợ |
-| Key sai chiều dài | `InvalidKeyException` tại `init` | Dùng key 32 byte từ KMS hoặc KeyGenerator |
-| Nonce AEAD sai 12 byte | `InvalidAlgorithmParameterException` với SunJCE | Chọn `IvParameterSpec` đúng 12 byte |
-| Nonce raw ChaCha20 sai 12 byte | `IllegalArgumentException` tại `ChaCha20ParameterSpec` | Validate nonce trước |
-| Dùng `ChaCha20ParameterSpec` cho AEAD | `InvalidAlgorithmParameterException` với SunJCE | Dùng `IvParameterSpec` |
-| Dùng `IvParameterSpec` cho raw | `InvalidAlgorithmParameterException` với SunJCE | Dùng `ChaCha20ParameterSpec` |
-| Cipher chưa `init` mà gọi `doFinal` | `IllegalStateException` | Khởi tạo mode/key/params trước |
-| Ciphertext/tag/AAD sai khi giải mã AEAD | `AEADBadTagException` / `BadPaddingException` theo provider | Từ chối dữ liệu; **không dùng plaintext** |
-| Chia sẻ Cipher giữa thread | State corruption / lỗi bất định | Mỗi operation có state riêng |
-| Provider ép cứng không nhận HSM key | `InvalidKeyException`/unsupported | Chọn provider tương thích với key |
-| Key không xuất được | `getEncoded()==null` | Dùng handle của HSM, không cố ép export |
-| Không lưu nonce cùng ciphertext | Không thể giải mã/kiểm tag sau restart | Lưu nonce/version/key-ID theo format có xác thực |
-| Dùng raw ChaCha20, ciphertext bị sửa | Có thể **không có exception** | Chọn AEAD để kiểm integrity |
-| Reuse nonce với cùng key | Lỗ hổng mật mã nghiêm trọng | Nonce manager/key rotation; kiểm thiết kế trước triển khai |
+| `Cipher.getInstance("ChaCha20")` fails | `NoSuchAlgorithmException` or `NoSuchPaddingException` (if transformation specifies padding) | Check runtime/provider/transformation |
+| `Cipher.getInstance("ChaCha20-Poly1305", "X")` fails | `NoSuchProviderException` or algorithm unsupported | Remove unnecessary pinning or install/configure appropriate provider |
+| `KeyGenerator.getInstance("ChaCha20")` not found | `NoSuchAlgorithmException` | Check provider/runtime and supported algorithms |
+| Wrong key length | `InvalidKeyException` on `init` | Use a 32-byte key from KMS or `KeyGenerator` |
+| AEAD nonce not 12 bytes | `InvalidAlgorithmParameterException` with SunJCE | Pass `IvParameterSpec` with exact 12 bytes |
+| Raw ChaCha20 nonce not 12 bytes | `IllegalArgumentException` in `ChaCha20ParameterSpec` | Validate nonce beforehand |
+| Passing `ChaCha20ParameterSpec` to AEAD | `InvalidAlgorithmParameterException` with SunJCE | Use `IvParameterSpec` |
+| Passing `IvParameterSpec` to raw ChaCha20 | `InvalidAlgorithmParameterException` with SunJCE | Use `ChaCha20ParameterSpec` |
+| Calling `doFinal` on uninitialized `Cipher` | `IllegalStateException` | Initialize mode/key/params first |
+| Bad ciphertext/tag/AAD on AEAD decryption | `AEADBadTagException` / `BadPaddingException` per provider | Reject data; **never use plaintext** |
+| Sharing `Cipher` across threads | State corruption / nondeterministic errors | Keep state isolated per operation |
+| Hardcoded provider rejects HSM key | `InvalidKeyException` / unsupported | Pick a provider compatible with the key |
+| Non-exportable key | `getEncoded() == null` | Use HSM key handle; do not force export |
+| Failing to store nonce with ciphertext | Cannot decrypt/verify tag after restart | Store nonce/version/key-ID in an authenticated format |
+| Raw ChaCha20 with modified ciphertext | May throw **no exception** | Use AEAD to verify integrity |
+| Nonce reuse with the same key | Severe cryptographic vulnerability | Nonce manager / key rotation; review design before deployment |
 
-**Lưu ý về exception message:** không assert nguyên văn thông điệp lỗi do JDK/provider tạo ra như một API ổn định; dùng **loại exception** và tình huống đã kiểm soát. Không log full key, plaintext, nonce reuse details nhạy cảm hay ciphertext tag thô để “debug”.
+**Note on exception messages:** do not assert on exact JDK/provider exception message text as a stable API; rely on **exception types** and controlled test scenarios. Never log full keys, plaintext, sensitive nonce-reuse details, or raw ciphertext tags to "debug".
 
-## 14. Kiểm thử tích hợp provider và tính đúng đắn
+## 14. Testing Provider Integration and Correctness
 
-Đừng chỉ test rằng `Cipher.getInstance(...)` trả đối tượng. Một implementation phải được kiểm với **key đúng, nonce đúng, AAD đúng, bad tag, và provider mục tiêu**.
+Do not merely test that `Cipher.getInstance(...)` returns an object. An implementation must be verified with **valid keys, valid nonces, valid AAD, bad tags, and the target provider**.
 
-### Ma trận test
+### Test Matrix
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| `KeyGenerator("ChaCha20")` 256-bit | Key đúng size, dùng được với cipher mục tiêu |
-| ChaCha20-Poly1305 round-trip | Plaintext phục hồi nguyên byte |
-| ChaCha20-Poly1305 đổi ciphertext | `AEADBadTagException` |
-| ChaCha20-Poly1305 đổi tag | `AEADBadTagException` |
-| ChaCha20-Poly1305 đổi AAD | `AEADBadTagException` |
-| ChaCha20-Poly1305 đổi nonce | Tag sai, giải mã bị từ chối |
-| ChaCha20-Poly1305 sai key | Tag sai, giải mã bị từ chối |
-| ChaCha20-Poly1305 empty plaintext | Vẫn có tag, test round-trip đúng |
-| ChaCha20 raw round-trip | Byte giải mã đúng với nonce/counter phù hợp |
-| ChaCha20 raw bị sửa ciphertext | Không được coi plaintext đã xác thực |
-| Key 16 byte | Bị từ chối với ChaCha20 256-bit |
-| Nonce 11 hoặc 13 byte | Bị từ chối theo đúng parameter spec/provider |
-| Provider không có Cipher service | Báo unsupported, không silent fallback sang thuật toán khác |
-| Explicit provider hỗ trợ nhưng key không hợp lệ | `init` thất bại có thể quan sát |
-| Key HSM không xuất được | Không phụ thuộc `getEncoded()`; dùng provider phù hợp |
-| Nhiều thread encrypt cùng key | Các nonce phải khác nhau, không chia sẻ Cipher state |
-| Restart/failover nonce manager | Không tái dùng cặp key+nonce cũ |
-| Test vector RFC chính thức | Ciphertext/tag khớp giá trị kỳ vọng của algorithm, tránh chỉ test tự encrypt/decrypt |
+| `KeyGenerator("ChaCha20")` 256-bit | Key has right size and works with target cipher |
+| ChaCha20-Poly1305 round-trip | Plaintext recovered byte-for-byte |
+| ChaCha20-Poly1305 modified ciphertext | `AEADBadTagException` |
+| ChaCha20-Poly1305 modified tag | `AEADBadTagException` |
+| ChaCha20-Poly1305 modified AAD | `AEADBadTagException` |
+| ChaCha20-Poly1305 modified nonce | Tag mismatch; decryption rejected |
+| ChaCha20-Poly1305 wrong key | Tag mismatch; decryption rejected |
+| ChaCha20-Poly1305 empty plaintext | Tag still produced; round-trip passes |
+| Raw ChaCha20 round-trip | Decrypted bytes match with matching nonce/counter |
+| Raw ChaCha20 modified ciphertext | Plaintext must never be treated as authenticated |
+| 16-byte key | Rejected for 256-bit ChaCha20 |
+| 11- or 13-byte nonce | Rejected per parameter spec/provider |
+| Provider lacking Cipher service | Reports unsupported; no silent fallback to another algorithm |
+| Explicit supported provider with invalid key | `init` fails observably |
+| Non-exportable HSM key | Does not depend on `getEncoded()`; uses compatible provider |
+| Multi-threaded encryption with same key | Nonces differ; no shared `Cipher` state |
+| Nonce manager restart/failover | Never reuses old key+nonce pairs |
+| Official RFC test vectors | Ciphertext/tag match algorithm expected values rather than self-round-trip only |
 
-### Vì sao cần official test vectors?
+### Why Official Test Vectors Matter
 
-Round-trip có thể **thành công cả khi cùng một provider có lỗi đối xứng trong cả encrypt/decrypt**. Khi đánh giá crypto implementation hoặc một provider mới, kiểm thêm **known-answer vectors** từ RFC 8439 và những case biên (nonce, counter, empty plaintext, AAD, tag), không chỉ tự round-trip.
+A round-trip can **succeed even when a provider has a symmetric bug in both encrypt and decrypt**. When evaluating a crypto implementation or new provider, test **known-answer vectors** from RFC 8439 and boundary cases (nonce, counter, empty plaintext, AAD, tag) rather than relying solely on self-round-trips.
 
-Các test bằng Java 11 nên chạy trên **cả JDK target và provider/cấu hình production thực**; không lấy kết quả SunJCE của một máy để suy đoán rằng HSM/FIPS provider khác đều có cùng behavior.
+Java 11 tests should run on **both the target JDK and the real production provider/configuration**; do not extrapolate from SunJCE on one machine to assume an HSM/FIPS provider behaves identically.
 
-### Unit test và integration test khác nhau
+### Unit Tests vs. Integration Tests
 
-- **Unit test**: kiểm validator length/format, nonce-manager, key-ID encoding, xử lý exception và không lộ dữ liệu.
-- **Integration test**: chạy `Cipher.init/doFinal` trên provider thật với key thật đã được cấp trong môi trường test; kiểm kết quả và bad tag.
-- **Security test**: kiểm không reuse nonce giữa nhiều node, không xuất key ngoài policy, không bypass tag, không pin provider ngoài chính sách.
-- **Regression test**: chạy lại sau khi JDK/provider được nâng cấp; một thay đổi ưu tiên provider có thể làm lộ lỗi tương thích với hardware key.
+- **Unit tests**: check length/format validators, nonce manager, key-ID encoding, exception handling, and absence of data leaks.
+- **Integration tests**: execute `Cipher.init/doFinal` against the real provider with real provisioned test keys; verify outputs and bad-tag rejections.
+- **Security tests**: verify no nonce reuse across nodes, no unauthorized key export, no tag bypass, and no out-of-policy provider pinning.
+- **Regression tests**: re-run after JDK/provider upgrades; a provider priority change can expose hardware key compatibility issues.
 
-## 15. Lựa chọn thực tế theo kịch bản
+## 15. Practical Choices by Scenario
 
-| Nhu cầu | Gợi ý |
+| Need | Recommendation |
 | --- | --- |
-| Ứng dụng Java 11+ mã hóa dữ liệu nhỏ theo khóa bí mật | `ChaCha20-Poly1305` với 256-bit SecretKey, nonce 12 byte duy nhất, AAD khi cần |
-| Muốn giải mã lại sau restart | Quản lý key và key-ID riêng, lưu nonce và ciphertext+tag theo versioned format |
-| Muốn kiểm provider đang dùng | `cipher.getProvider()` **sau init** |
-| Muốn portability across JVM | Dùng `Cipher.getInstance("ChaCha20-Poly1305")` không pin provider, kiểm support của runtime |
-| Dùng key trong HSM | Chọn provider phù hợp với key, không đòi `getEncoded()` |
-| Compliance bắt buộc provider cụ thể | Pin theo chính sách đã phê duyệt; test trên môi trường thật |
-| Hệ thống chỉ dùng TLS/HTTPS | Để JSSE/HTTP client thương lượng TLS; không tự dùng `Cipher` cho TLS record layer |
-| Chỉ cần XOR keystream mà không cần integrity | Hiểu hạn chế raw ChaCha20; trong ứng dụng mới thường vẫn chọn AEAD |
-| Mã hóa file rất lớn | Có stream processing có giới hạn, xác thực trước publish, cleanup tệp tạm |
-| Nhiều service cùng dùng một key | Thiết kế nonce cấp phát đa tiến trình và key separation, không dựa chỉ vào clock |
-| App phải chạy trên provider không hỗ trợ ChaCha20 | Chọn thuật toán AEAD được policy/runtime hỗ trợ (ví dụ AES-GCM) thay vì tự triển khai ChaCha20 |
+| Java 11+ app encrypting small data under a secret key | `ChaCha20-Poly1305` with 256-bit `SecretKey`, unique 12-byte nonce, AAD as needed |
+| Need to decrypt again after restart | Manage keys and key-IDs separately; store nonce and ciphertext+tag in a versioned format |
+| Inspect which provider is actually used | `cipher.getProvider()` **after `init`** |
+| Portability across JVMs | Use `Cipher.getInstance("ChaCha20-Poly1305")` without pinning provider; check runtime support |
+| Using HSM keys | Select a key-compatible provider; do not require `getEncoded()` |
+| Compliance mandates a specific provider | Pin per approved policy; test in the real environment |
+| System only needs TLS/HTTPS | Let JSSE/HTTP client negotiate TLS; do not manually use `Cipher` for TLS records |
+| Only need XOR keystream without integrity | Understand raw ChaCha20 limits; new apps usually still pick AEAD |
+| Encrypting very large files | Bounded streaming, authenticate before publishing, clean up temp files |
+| Multiple services sharing a key | Multi-process nonce allocator and key separation; do not rely solely on clocks |
+| App must run on a provider lacking ChaCha20 | Pick a policy/runtime-supported AEAD (e.g., AES-GCM) instead of writing ChaCha20 yourself |
 
-**Đừng tự chọn ChaCha20 chỉ vì “nhanh hơn AES”**: hiệu năng tùy CPU, provider, platform, dataset và khả năng tăng tốc phần cứng. Đo thực tế bằng benchmark phù hợp; ưu tiên security policy và tính tương thích trước.
+**Do not choose ChaCha20 just because it is "faster than AES"**: performance depends on CPU, provider, platform, dataset, and hardware acceleration. Measure with proper benchmarks; prioritize security policy and compatibility first.
 
-## 16. Sai lầm thường gặp khi code review
+## 16. Common Pitfalls in Code Review
 
-| Nhầm lẫn | Vì sao nguy hiểm/sai | Cách sửa |
+| Misconception | Why dangerous/wrong | How to fix |
 | --- | --- | --- |
-| “`Cipher.getInstance("ChaCha20")` đã có authentication.” | Không có MAC/tag | Chọn `ChaCha20-Poly1305` |
-| “`KeyGenerator` cũng dùng tên `ChaCha20-Poly1305`.” | KeyGenerator standard name là `ChaCha20` | Dùng đúng algorithm service |
-| “`SecretKeySpec` sinh key mạnh.” | Nó chỉ bọc byte có sẵn | `KeyGenerator`/KMS, entropy đủ |
-| “32 ký tự ASCII = key 256-bit mạnh.” | Entropy có thể thấp | Không dùng chuỗi/mật khẩu thô làm key |
-| “`getEncoded()` luôn trả raw key.” | HSM/token key có thể opaque | Dùng handle/provider tương thích |
-| “`getProvider()` trước `init` luôn phản ánh provider sẽ dùng.” | Delayed provider selection | Đọc sau `init` |
-| “Pin SunJCE ở mọi môi trường là an toàn nhất.” | Giảm portability, có thể phá HSM/compliance | Không pin trừ khi cần |
-| “Cipher AEAD dùng `ChaCha20ParameterSpec`.” | SunJCE yêu cầu `IvParameterSpec` | Tham số đúng theo transformation |
-| “ChaCha20 raw dùng `IvParameterSpec`.” | Raw cần nonce + counter | `ChaCha20ParameterSpec` |
-| “Nonce phải giấu như mật khẩu.” | Nonce không cần bí mật | Lưu cùng ciphertext, đảm bảo duy nhất |
-| “Mỗi lần encrypt dùng cùng nonce nếu plaintext khác.” | Dẫn đến nonce reuse | Cấp nonce mới cho mỗi lần encrypt |
-| “Thay mỗi counter trong cùng nonce là đủ.” | Có nguy cơ overlap keystream | Nonce duy nhất theo message |
-| “Poly1305 tag là dữ liệu có thể bỏ.” | Bỏ integrity/authenticity | Lưu và verify tag |
-| “Có AAD thì AAD được mã hóa.” | AAD chỉ authenticated, không encrypted | Không đặt bí mật vào AAD |
-| “Gặp AEADBadTagException thì cứ lấy plaintext.” | Dữ liệu chưa xác thực | Từ chối và cleanup |
-| “Raw ChaCha20 đổi bit sẽ tự báo BadPaddingException.” | Stream cipher không có tag | Dùng AEAD |
-| “Cipher là thread-safe singleton.” | Có state thay đổi | Mỗi operation có Cipher riêng |
-| “Kiểm round-trip là đủ đánh giá provider.” | Chưa phát hiện sai khác chuẩn | Test vectors + negative cases |
-| “CipherInputStream luôn báo lỗi tag.” | Javadoc cảnh báo có thể nuốt integrity exceptions | Dùng Cipher trực tiếp/thiết kế streaming đã xác thực |
-| “Một key dùng vô hạn message với random nonce chắc chắn không đụng.” | Collision probability tăng theo số lần dùng | Hạn mức/key rotation/nonce manager |
-| “Provider có tên SunJCE là compliant mọi nơi.” | Compliance phụ thuộc module/mode/chứng nhận | Kiểm policy và provider certification thực tế |
+| "`Cipher.getInstance("ChaCha20")` already includes authentication." | No MAC/tag | Choose `ChaCha20-Poly1305` |
+| "`KeyGenerator` also uses the name `ChaCha20-Poly1305`." | Standard KeyGenerator name is `ChaCha20` | Use the right service algorithm name |
+| "`SecretKeySpec` generates a strong key." | It only wraps existing bytes | `KeyGenerator`/KMS with sufficient entropy |
+| "32 ASCII characters = strong 256-bit key." | Entropy may be low | Never use raw strings/passwords as keys |
+| "`getEncoded()` always returns raw key bytes." | HSM/token keys can be opaque | Use handles and compatible providers |
+| "`getProvider()` before `init` always reflects the provider used." | Delayed provider selection | Read after `init` |
+| "Pinning SunJCE everywhere is safest." | Reduces portability; can break HSM/compliance | Do not pin unless required |
+| "AEAD Cipher uses `ChaCha20ParameterSpec`." | SunJCE requires `IvParameterSpec` | Match spec to transformation |
+| "Raw ChaCha20 uses `IvParameterSpec`." | Raw needs nonce + counter | `ChaCha20ParameterSpec` |
+| "Nonces must be hidden like passwords." | Nonce need not be secret | Store with ciphertext; ensure uniqueness |
+| "Every encrypt can reuse the same nonce if plaintext differs." | Causes nonce reuse | Allocate a fresh nonce per encryption |
+| "Changing only the counter with the same nonce is enough." | Risks keystream overlap | Unique nonce per message |
+| "Poly1305 tag is optional data that can be dropped." | Drops integrity/authenticity | Store and verify tag |
+| "Having AAD means AAD is encrypted." | AAD is authenticated only, not encrypted | Never put secrets in AAD |
+| "On `AEADBadTagException`, just take the plaintext." | Unauthenticated data | Reject and clean up |
+| "Raw ChaCha20 bit flips throw `BadPaddingException`." | Stream cipher has no tag | Use AEAD |
+| "`Cipher` is a thread-safe singleton." | Holds mutable state | Separate `Cipher` per operation |
+| "Testing round-trip is enough to validate a provider." | Misses standard conformance bugs | Test vectors + negative cases |
+| "`CipherInputStream` always propagates tag errors." | Javadoc warns it may swallow integrity exceptions | Use `Cipher` directly / authenticated streaming design |
+| "One key can encrypt unlimited messages with random nonces with zero collision risk." | Collision probability rises with usage count | Caps / key rotation / nonce manager |
+| "Any provider named SunJCE is compliant everywhere." | Compliance depends on module/mode/certification | Verify actual policy and provider certification |
 
-## 17. Checklist triển khai an toàn
+## 17. Secure Implementation Checklist
 
-- [ ] Chọn **ChaCha20-Poly1305** nếu ứng dụng cần cả secrecy và integrity.
-- [ ] Dùng tên transformation `"ChaCha20-Poly1305"` và `KeyGenerator("ChaCha20")` đúng chuẩn.
-- [ ] Key 256-bit từ nguồn đáng tin hoặc KMS/HSM; không lấy trực tiếp từ mật khẩu/string.
-- [ ] Mỗi lần encrypt dưới một key có nonce 12 byte **duy nhất**, kể cả khi chạy đa process.
-- [ ] Với AEAD dùng `IvParameterSpec`, gọi `updateAAD` trước payload nếu có AAD.
-- [ ] Với raw ChaCha20 dùng `ChaCha20ParameterSpec` và hiểu rõ nó **không có authentication tag**.
-- [ ] Lưu nonce, key-ID, version, ciphertext + tag theo format nhất quán.
-- [ ] Chỉ công bố plaintext khi `doFinal` decrypt AEAD đã verify tag thành công.
-- [ ] Không log key/plaintext/tag raw hoặc vô hiệu hóa error handling khi tag sai.
-- [ ] Không pin provider nếu không có lý do; đọc provider sau `init`.
-- [ ] Nếu pin provider, test thực tế cùng dạng key (software/PKCS#11/HSM), key policy và compliance.
-- [ ] Không gọi `getEncoded()` trên opaque key rồi coi `null` là lỗi mã hóa.
-- [ ] Không chia sẻ một Cipher state giữa nhiều thread.
-- [ ] Có giới hạn kích thước dữ liệu, thời gian và tài nguyên cho streaming/file.
-- [ ] Kiểm test vectors chuẩn và các negative cases: wrong key, wrong AAD, tampered ciphertext/tag.
-- [ ] Chạy regression test khi nâng JDK/provider và audit nonce/key lifecycle.
-- [ ] Code target Java 11 chỉ dùng API có trong Java 11 và kiến thức vẫn còn áp dụng.
+- [ ] Choose **ChaCha20-Poly1305** if the application needs both secrecy and integrity.
+- [ ] Use standard transformation `"ChaCha20-Poly1305"` and `KeyGenerator("ChaCha20")`.
+- [ ] Source 256-bit keys from a trusted CSPRNG or KMS/HSM; never directly from passwords/strings.
+- [ ] Every encryption under a key has a **unique** 12-byte nonce, even across multiple processes.
+- [ ] Use `IvParameterSpec` for AEAD, calling `updateAAD` before payload if AAD exists.
+- [ ] Use `ChaCha20ParameterSpec` for raw ChaCha20 and understand it has **no authentication tag**.
+- [ ] Store nonce, key-ID, version, and ciphertext + tag in a consistent format.
+- [ ] Expose plaintext only when AEAD decrypt `doFinal` has verified the tag successfully.
+- [ ] Never log raw keys/plaintext/tags or disable error handling on tag mismatch.
+- [ ] Do not pin a provider without justification; inspect provider after `init`.
+- [ ] If pinning a provider, test with actual key types (software/PKCS#11/HSM), key policies, and compliance rules.
+- [ ] Never call `getEncoded()` on an opaque key and treat `null` as an encryption failure.
+- [ ] Never share one `Cipher` state across threads.
+- [ ] Enforce data size, time, and resource limits for streaming/files.
+- [ ] Test standard test vectors and negative cases: wrong key, wrong AAD, tampered ciphertext/tag.
+- [ ] Run regression tests when upgrading JDK/providers and audit nonce/key lifecycles.
+- [ ] Code targeting Java 11 uses only Java 11 APIs and still-applicable practices.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-**Câu 1.** `Cipher.getInstance("ChaCha20")` khác `Cipher.getInstance("ChaCha20-Poly1305")` thế nào?
+**Question 1.** How does `Cipher.getInstance("ChaCha20")` differ from `Cipher.getInstance("ChaCha20-Poly1305")`?
 
-**Đáp án:** Cái đầu là **stream cipher không tự xác thực dữ liệu**; cái sau là **AEAD** có tag giúp phát hiện sửa dữ liệu và hỗ trợ AAD.
+**Answer:** The former is a **stream cipher that does not authenticate data**; the latter is **AEAD** with a tag to detect tampering and support for AAD.
 
-**Câu 2.** Tạo khóa cho ChaCha20-Poly1305 bằng `KeyGenerator.getInstance("ChaCha20-Poly1305")` đúng không?
+**Question 2.** Is generating a key for ChaCha20-Poly1305 via `KeyGenerator.getInstance("ChaCha20-Poly1305")` correct?
 
-**Không.** Algorithm name chuẩn cho KeyGenerator trong SunJCE là **`"ChaCha20"`** và key 256-bit dùng được cho cả hai Cipher transformations.
+**No.** The standard algorithm name for `KeyGenerator` in SunJCE is **`"ChaCha20"`**, and the 256-bit key works for both Cipher transformations.
 
-**Câu 3.** Nonce ChaCha20 có kích thước bao nhiêu trong Java 11, và raw mode truyền counter bằng gì?
+**Question 3.** How long is a ChaCha20 nonce in Java 11, and how does raw mode pass the counter?
 
-**12 byte**. Raw ChaCha20 dùng `new ChaCha20ParameterSpec(nonce, initialCounter)`, với counter 32-bit.
+**12 bytes**. Raw ChaCha20 uses `new ChaCha20ParameterSpec(nonce, initialCounter)`, with a 32-bit counter.
 
-**Câu 4.** Với AEAD, có dùng `ChaCha20ParameterSpec` để init thay `IvParameterSpec` không?
+**Question 4.** For AEAD, do you use `ChaCha20ParameterSpec` to initialize instead of `IvParameterSpec`?
 
-**Không trong SunJCE.** ChaCha20-Poly1305 dùng `IvParameterSpec` 12-byte nonce; counter được quản lý nội bộ.
+**Not in SunJCE.** ChaCha20-Poly1305 uses `IvParameterSpec` with a 12-byte nonce; the counter is managed internally.
 
-**Câu 5.** Vì sao không nên cố định `"SunJCE"` ở mọi chỗ?
+**Question 5.** Why shouldn't `"SunJCE"` be hardcoded everywhere?
 
-**Vì** có runtime/provider khác, HSM opaque key, compliance, hardware acceleration và delayed selection. Để JCA chọn provider nếu không có yêu cầu bắt buộc.
+**Because** of other runtimes/providers, HSM opaque keys, compliance, hardware acceleration, and delayed selection. Let JCA select the provider unless forced by a requirement.
 
-**Câu 6.** Muốn biết provider đã xử lý Cipher thật, đọc khi nào?
+**Question 6.** When should you inspect which provider actually handles the Cipher?
 
-**Sau `Cipher.init(...)`** bằng `cipher.getProvider().getName()`, đặc biệt khi có khóa opaque và delayed provider selection.
+**After `Cipher.init(...)`** using `cipher.getProvider().getName()`, especially with opaque keys and delayed provider selection.
 
-**Câu 7.** Encrypt A và decrypt A cùng key + nonce là nonce reuse bị cấm không?
+**Question 7.** Are encrypting A and decrypting A with the same key + nonce considered forbidden nonce reuse?
 
-**Không.** Decrypt phải dùng cùng key và nonce. Điều nguy hiểm là **encrypt hai message khác nhau** với cùng cặp key+nonce.
+**No.** Decryption must use the same key and nonce. What is dangerous is **encrypting two different messages** with the same key+nonce pair.
 
-**Câu 8.** Nếu đổi một bit của tag AEAD, có nên parse plaintext phía nhận không?
+**Question 8.** If one bit of the AEAD tag is flipped, should the receiver parse the plaintext?
 
-**Không.** `AEADBadTagException` cho biết dữ liệu không được xác thực; phải từ chối toàn bộ message và không release plaintext.
+**No.** `AEADBadTagException` indicates unauthenticated data; reject the entire message and do not release plaintext.
 
-**Câu 9.** SecretKeySpec có tạo key từ entropy tốt không?
+**Question 9.** Does `SecretKeySpec` create a key with good entropy?
 
-**Không.** Nó chỉ tạo object từ raw bytes có sẵn. Chất lượng key phụ thuộc nguồn byte và cách quản lý key.
+**No.** It only wraps existing raw bytes into an object. Key quality depends on the byte source and key management.
 
-**Câu 10.** Có thể dùng `CipherInputStream` một cách mặc định để giải mã AEAD file lớn và chắc chắn nhận lỗi tag?
+**Question 10.** Can `CipherInputStream` be used by default to decrypt large AEAD files and reliably receive tag errors?
 
-**Không.** Javadoc cảnh báo có thể không truyền tiếp integrity failure. Thiết kế giải mã nên sử dụng Cipher API trực tiếp và không publish plaintext cho đến khi kiểm tag hoàn tất.
+**No.** Its Javadoc warns it may not propagate integrity failures. Decryption designs should use the Cipher API directly and never publish plaintext until tag verification finishes.
 
-## 19. Tài liệu tham khảo chính thức — Java 11 và JDK hiện đại
+## 19. Official References — Java 11 and Modern JDKs
 
-- [Oracle JDK 11 Release Notes — JEP 329: ChaCha20 and Poly1305](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html): xác nhận `ChaCha20` và `ChaCha20-Poly1305` đã có từ JDK 11.
-- [Java SE 11 — `Cipher`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/Cipher.html): `getInstance`, `init`, `updateAAD`, `doFinal`, key/nonce uniqueness và exceptions.
-- [Java SE 11 — `KeyGenerator`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/KeyGenerator.html): tạo `SecretKey` và lựa chọn provider.
-- [Java SE 11 — `SecretKey`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/SecretKey.html): interface key bí mật.
-- [Java SE 11 — `SecretKeySpec`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/SecretKeySpec.html): bọc raw key material.
-- [Java SE 11 — `ChaCha20ParameterSpec`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/ChaCha20ParameterSpec.html): 12-byte nonce và 32-bit initial counter cho ChaCha20.
-- [Java SE 11 — `IvParameterSpec`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/IvParameterSpec.html): nonce cho ChaCha20-Poly1305 của SunJCE.
-- [Java SE 11 — `Provider`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/Provider.html) và [`Security`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/Security.html): liệt kê và chọn provider/service.
-- [Oracle JDK 11 — Providers Documentation](https://docs.oracle.com/en/java/javase/11/security/oracle-providers.html): SunJCE hỗ trợ ChaCha20/ChaCha20-Poly1305, thông tin tên algorithm và tham số.
-- [Oracle JDK 26 — Providers Documentation](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): xác minh các Cipher transformations vẫn được hỗ trợ; khuyến nghị **không pin provider** cho ứng dụng tổng quát.
-- [Oracle Java 11 — CipherInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/CipherInputStream.html): cảnh báo khi dùng với authenticated decryption.
-- [Java SE 11 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/11/docs/specs/security/standard-names.html): key generator và transformation names.
-- [RFC 8439 — ChaCha20 and Poly1305 for IETF Protocols](https://www.rfc-editor.org/rfc/rfc8439): thuật toán, định dạng nonce/tag, test vectors chính thức.
+- [Oracle JDK 11 Release Notes — JEP 329: ChaCha20 and Poly1305](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html): confirms `ChaCha20` and `ChaCha20-Poly1305` are available since JDK 11.
+- [Java SE 11 — `Cipher`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/Cipher.html): `getInstance`, `init`, `updateAAD`, `doFinal`, key/nonce uniqueness, and exceptions.
+- [Java SE 11 — `KeyGenerator`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/KeyGenerator.html): `SecretKey` generation and provider selection.
+- [Java SE 11 — `SecretKey`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/SecretKey.html): secret key interface.
+- [Java SE 11 — `SecretKeySpec`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/SecretKeySpec.html): wrapping raw key material.
+- [Java SE 11 — `ChaCha20ParameterSpec`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/ChaCha20ParameterSpec.html): 12-byte nonce and 32-bit initial counter for ChaCha20.
+- [Java SE 11 — `IvParameterSpec`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/spec/IvParameterSpec.html): nonce for SunJCE's ChaCha20-Poly1305.
+- [Java SE 11 — `Provider`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/Provider.html) and [`Security`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/Security.html): listing and selecting providers/services.
+- [Oracle JDK 11 — Providers Documentation](https://docs.oracle.com/en/java/javase/11/security/oracle-providers.html): SunJCE support for ChaCha20/ChaCha20-Poly1305, algorithm names, and parameter details.
+- [Oracle JDK 26 — Providers Documentation](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): confirms Cipher transformations remain supported; recommends **not pinning providers** for general applications.
+- [Oracle Java 11 — CipherInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/crypto/CipherInputStream.html): warning regarding authenticated decryption.
+- [Java SE 11 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/11/docs/specs/security/standard-names.html): key generator and transformation names.
+- [RFC 8439 — ChaCha20 and Poly1305 for IETF Protocols](https://www.rfc-editor.org/rfc/rfc8439): algorithms, nonce/tag formats, and official test vectors.
 
-**Ghi nhớ:** `Cipher` là API thao tác mật mã; `SecretKey` chứa/đại diện khóa bí mật; `Provider` quyết định implementation. Trong Java 11+, dùng **`KeyGenerator("ChaCha20")`** cho key 256-bit; ưu tiên **`Cipher.getInstance("ChaCha20-Poly1305")`** để bảo vệ cả bí mật và toàn vẹn; dùng **`IvParameterSpec`** cho AEAD và **`ChaCha20ParameterSpec`** cho ChaCha20 thuần. **Không reuse nonce khi encrypt bằng cùng key**, và **không ép SunJCE** nếu không có lý do security/hardware/compliance đã được đánh giá.
+**Remember:** `Cipher` is the cryptographic operation API; `SecretKey` holds/represents the secret key; `Provider` determines the implementation. In Java 11+, use **`KeyGenerator("ChaCha20")`** for 256-bit keys; prefer **`Cipher.getInstance("ChaCha20-Poly1305")`** to protect both confidentiality and integrity; use **`IvParameterSpec`** for AEAD and **`ChaCha20ParameterSpec`** for raw ChaCha20. **Never reuse a nonce when encrypting with the same key**, and **never force SunJCE** without an evaluated security/hardware/compliance reason.

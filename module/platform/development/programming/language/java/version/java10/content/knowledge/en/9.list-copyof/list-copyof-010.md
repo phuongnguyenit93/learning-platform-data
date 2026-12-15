@@ -1,8 +1,8 @@
-# So sánh hợp đồng của `List.copyOf`, `new ArrayList` và `Collections.unmodifiableList` (Java 10+)
+# Comparing the Contracts of `List.copyOf`, `new ArrayList`, and `Collections.unmodifiableList` (Java 10+)
 
-## 1. Ba API có ba mục đích khác nhau
+## 1. Three APIs Serving Three Different Purposes
 
-Khi có một collection nguồn và muốn tạo `List` để sử dụng ở một nơi khác, Java cung cấp nhiều cách. Ba cách sau **không có cùng hợp đồng**:
+When you have a source collection and want a `List` to use elsewhere, Java offers several approaches. These three approaches **do not share the same contract**:
 
 ```java
 List<String> source = new ArrayList<>(List.of("An", "Binh"));
@@ -12,35 +12,35 @@ var view = Collections.unmodifiableList(source);
 var snapshot = List.copyOf(source);
 ```
 
-Đoạn trên dùng các lớp `List`, `ArrayList` và `Collections` thuộc `java.util`; các dòng đặt trong một phương thức là mã minh họa, chưa phải chương trình độc lập.
+The snippet above uses `List`, `ArrayList`, and `Collections` from `java.util`; the lines inside a method are illustrative code, not yet a standalone program.
 
-- `new ArrayList<>(source)`: tạo **một danh sách mới, cho phép chỉnh sửa** và chép các tham chiếu phần tử của nguồn vào đó theo thứ tự duyệt.
-- `Collections.unmodifiableList(source)`: trả về **một view không cho sửa qua view** nhưng được **chống lưng bởi chính source**. Người giữ tham chiếu tới nguồn vẫn có thể sửa nó; thay đổi sẽ nhìn thấy qua view.
-- `List.copyOf(source)`: trả về **một danh sách không thể sửa đổi**, có **snapshot các phần tử** tại thời điểm tạo theo thứ tự duyệt. Sửa nguồn sau đó không làm thay đổi cấu trúc/nội dung vị trí phần tử trong kết quả.
+- `new ArrayList<>(source)`: creates **a new, editable list** and copies the source's element references into it in iteration order.
+- `Collections.unmodifiableList(source)`: returns **a view that cannot be modified through the view**, yet is **backed by `source` itself**. Anyone holding a reference to `source` can still modify it; changes will be visible through the view.
+- `List.copyOf(source)`: returns **an unmodifiable list**, holding **a snapshot of the elements** at creation time in iteration order. Modifying the source later does not change the structure or element slot contents of the result.
 
-**Đừng đồng nhất “unmodifiable” với “snapshot”.** Một view không cho sửa trực tiếp có thể vẫn thay đổi vì dữ liệu nền thay đổi. Cũng đừng đồng nhất “snapshot” với “deep copy”: cả `new ArrayList<>(source)` và `List.copyOf(source)` giữ **tham chiếu tới phần tử**, không sao chép sâu mọi đối tượng.
+**Do not equate "unmodifiable" with "snapshot."** A view that forbids direct modification can still change because the underlying data changes. Nor equate "snapshot" with "deep copy": both `new ArrayList<>(source)` and `List.copyOf(source)` hold **references to elements**, without deep-copying every object.
 
-`List.copyOf` được giới thiệu trong Java 10 và tiếp tục là API hiện hành. `new ArrayList<>(Collection)` và `Collections.unmodifiableList` cũng là API hiện hành, không phải cú pháp hay thư viện bị loại bỏ.
+`List.copyOf` was introduced in Java 10 and remains a current API. `new ArrayList<>(Collection)` and `Collections.unmodifiableList` are also current APIs, not removed syntax or deprecated libraries.
 
-## 2. Bảng so sánh hợp đồng
+## 2. Contract Comparison Table
 
-| Thuộc tính | `new ArrayList<>(source)` | `Collections.unmodifiableList(source)` | `List.copyOf(source)` |
+| Property | `new ArrayList<>(source)` | `Collections.unmodifiableList(source)` | `List.copyOf(source)` |
 | --- | --- | --- | --- |
-| Loại kết quả | Một `ArrayList` mới | Một view kiểu `List` không cho sửa trực tiếp | `List` không thể sửa đổi |
-| Thêm/xóa/đổi phần tử qua **kết quả** | Được | Không; các thao tác sửa ném `UnsupportedOperationException` | Không; các thao tác sửa ném `UnsupportedOperationException` |
-| Cấu trúc kết quả đổi khi sửa nguồn sau lúc tạo? | Không | **Có**, vì view dựa trên nguồn | **Không**, vì snapshot |
-| Chấp nhận phần tử `null` trong nguồn? | Có | Có, nếu nguồn cho phép `null` | **Không**; ném `NullPointerException` |
-| Chấp nhận chính nguồn là `null`? | Không; ném `NullPointerException` | Không; ném `NullPointerException` | Không; ném `NullPointerException` |
-| Sao chép sâu đối tượng phần tử? | Không | Không; dùng cùng nguồn | Không |
-| Giữ thứ tự phần tử? | Theo thứ tự iterator của nguồn lúc tạo | Theo thứ tự được thể hiện ở nguồn hiện tại | Theo thứ tự iterator của nguồn lúc tạo |
-| Có thể dựa vào việc mỗi lần gọi tạo identity khác? | Đối tượng `new ArrayList` là instance mới | Không nên dùng view làm cơ chế nhận diện/khóa thay thế | **Không**; instance value-based, có thể tái sử dụng |
-| Mục đích chính | Cần bản sao **có thể sửa** | Muốn công khai một **góc nhìn chỉ đọc, cập nhật theo nguồn** | Muốn **snapshot không sửa được**, độc lập thay đổi cấu trúc của nguồn |
+| Result kind | A new `ArrayList` | A `List` view that cannot be modified directly | An unmodifiable `List` |
+| Add/remove/replace elements via **result** | Allowed | No; mutating operations throw `UnsupportedOperationException` | No; mutating operations throw `UnsupportedOperationException` |
+| Does result structure change if source is edited after creation? | No | **Yes**, because the view is backed by source | **No**, because it is a snapshot |
+| Accepts `null` elements in source? | Yes | Yes, if source permits `null` | **No**; throws `NullPointerException` |
+| Accepts `null` source itself? | No; throws `NullPointerException` | No; throws `NullPointerException` | No; throws `NullPointerException` |
+| Deep-copies element objects? | No | No; uses the same source | No |
+| Preserves element order? | Follows source iterator order at creation time | Follows the order currently exhibited by source | Follows source iterator order at creation time |
+| Can you rely on each call creating a distinct identity? | `new ArrayList` is a new instance | Do not use a view as an identity/lock mechanism | **No**; value-based instance, may be reused |
+| Primary purpose | Need a **modifiable** copy | Want to expose a **read-only view that updates with the source** | Want an **unmodifiable snapshot**, independent of source structural changes |
 
-Phân biệt **khả năng sửa qua tham chiếu trả về** với **khả năng thay đổi do tác động bên ngoài** là mấu chốt của chủ đề này.
+Distinguishing **modifiability through the returned reference** from **changeability due to external mutations** is the crux of this topic.
 
-## 3. `new ArrayList<>(source)`: bản sao cấu trúc độc lập và sửa được
+## 3. `new ArrayList<>(source)`: Structurally Independent and Modifiable Copy
 
-Constructor `ArrayList(Collection<? extends E>)` tạo một danh sách có các phần tử theo thứ tự mà iterator của nguồn cung cấp. Đây là một object `ArrayList` mới, tách khỏi cấu trúc danh sách ban đầu:
+The constructor `ArrayList(Collection<? extends E>)` creates a list with elements in the order provided by the source's iterator. This is a new `ArrayList` object, detached from the original list's structure:
 
 ```java
 var source = new ArrayList<>(List.of("A", "B"));
@@ -51,37 +51,37 @@ source.add("C");     // source: [X, B, C]
 copy.add("D");       // copy: [A, B, D]
 ```
 
-Kết quả sau ba thao tác là:
+The state after those three operations is:
 
 ```text
 source = [X, B, C]
 copy   = [A, B, D]
 ```
 
-Những dòng `source = ...` ở trên là cách **trình bày trạng thái**, không phải output in ra từ đoạn Java trước đó. Constructor chỉ sao chép tập tham chiếu phần tử ở thời điểm gọi; sửa `source` không thay đổi cấu trúc `copy` và ngược lại.
+The `source = ...` lines above **show state**, not printed output from the preceding Java snippet. The constructor only copies the collection of element references at call time; editing `source` does not alter `copy`'s structure and vice versa.
 
-**Hợp đồng quan trọng:**
+**Key contract points:**
 
-- Kết quả có thể `add`, `remove`, `set`, `clear` và thực hiện các thao tác sửa hợp lệ khác.
-- `ArrayList` cho phép phần tử `null`. Constructor `new ArrayList<>(source)` chỉ từ chối khi chính collection nguồn là `null`.
-- Đây là **shallow copy**: nếu phần tử là một object mutable, cả nguồn lẫn bản sao đều có thể cùng tham chiếu đến object đó.
-- `ArrayList` không tự đồng bộ hóa các thao tác cho nhiều luồng; cần thiết kế concurrency riêng nếu cùng một bản sao có thể bị sửa đồng thời.
+- The result supports `add`, `remove`, `set`, `clear`, and other valid mutating operations.
+- `ArrayList` allows `null` elements. The `new ArrayList<>(source)` constructor rejects only when the source collection itself is `null`.
+- This is a **shallow copy**: if an element is a mutable object, both source and copy can reference that same object.
+- `ArrayList` does not automatically synchronize operations across threads; separate concurrency design is needed if the same copy can be modified concurrently.
 
-Chọn constructor này khi cần **làm việc trên bản sao**, ví dụ sắp xếp, loại phần tử hoặc bổ sung phần tử mà không ảnh hưởng danh sách ban đầu.
+Choose this constructor when you need to **work on a copy**, such as sorting, removing elements, or adding elements without affecting the original list.
 
-## 4. `Collections.unmodifiableList(source)`: view chỉ đọc nhưng *live*
+## 4. `Collections.unmodifiableList(source)`: Read-Only Yet *Live* View
 
-`Collections.unmodifiableList(source)` tạo một **unmodifiable view** của danh sách được truyền vào. Người dùng view không thể sửa danh sách thông qua view:
+`Collections.unmodifiableList(source)` creates an **unmodifiable view** of the passed-in list. View users cannot modify the list through the view:
 
 ```java
 var source = new ArrayList<>(List.of("A", "B"));
 var view = Collections.unmodifiableList(source);
 
-// view.add("C");  // chạy sẽ ném UnsupportedOperationException
-// view.set(0, "X"); // cũng ném UnsupportedOperationException
+// view.add("C");  // throws UnsupportedOperationException at runtime
+// view.set(0, "X"); // also throws UnsupportedOperationException
 ```
 
-Tuy nhiên, tham chiếu `source` vẫn có thể sửa:
+However, the `source` reference can still be modified:
 
 ```java
 source.set(0, "X");
@@ -89,15 +89,15 @@ source.add("C");
 System.out.println(view); // [X, B, C]
 ```
 
-**Cốt lõi:** view chỉ cấm thay đổi **qua chính view**. Nó **không khóa**, **không đóng băng**, **không ngăn** những người giữ `source` sửa backing list. Vì vậy, `view` theo dõi nội dung hiện tại của `source`.
+**Core point:** the view only forbids changes **through the view itself**. It **does not lock**, **does not freeze**, and **does not prevent** holders of `source` from modifying the backing list. Therefore, `view` tracks the current contents of `source`.
 
-Việc gọi `Collections.unmodifiableList` là hữu ích khi **cố ý công khai dữ liệu đang cập nhật** nhưng không muốn caller sửa trực tiếp. Ví dụ, một lớp có thể trả ra view của danh sách nội bộ và chỉ cho phép thay đổi bằng các phương thức quản lý được kiểm soát. Tuy nhiên, caller vẫn quan sát thấy trạng thái mới, và nếu nhiều luồng cùng truy cập thì cần cơ chế đồng bộ/công bố phù hợp.
+Calling `Collections.unmodifiableList` is useful when **intentionally exposing live-updating data** while preventing callers from mutating directly. For example, a class can return a view of an internal list and allow changes only through controlled management methods. Nevertheless, callers observe new states, and if multiple threads access it, appropriate synchronization/publication mechanisms are needed.
 
-**Không xem unmodifiable view như snapshot:** lấy view tại thời điểm T1 không bảo đảm nó giữ nội dung T1 khi backing list đổi ở T2.
+**Do not treat an unmodifiable view as a snapshot:** obtaining a view at time T1 does not guarantee it keeps T1 contents when the backing list changes at T2.
 
-## 5. `List.copyOf(source)`: snapshot không sửa và không chứa `null`
+## 5. `List.copyOf(source)`: Unmodifiable Snapshot That Rejects `null`
 
-`List.copyOf(Collection<? extends E>)` trả về một `List` không thể sửa đổi với các phần tử được duyệt từ collection nguồn ở thời điểm gọi:
+`List.copyOf(Collection<? extends E>)` returns an unmodifiable `List` containing the elements iterated from the source collection at call time:
 
 ```java
 var source = new ArrayList<>(List.of("A", "B"));
@@ -110,24 +110,24 @@ System.out.println(source);   // [X, B, C]
 System.out.println(snapshot); // [A, B]
 ```
 
-Không thể thay `snapshot` bằng cách gọi `add`, `remove` hoặc `set` trên nó. Mặt khác, sửa cấu trúc `source` sau khi tạo `snapshot` cũng không làm bản snapshot đổi.
+You cannot alter `snapshot` by calling `add`, `remove`, or `set` on it. Conversely, editing the structure of `source` after creating `snapshot` does not change the snapshot either.
 
-Những điều phải nhớ về hợp đồng:
+Things to remember about the contract:
 
-1. **Không có phần tử `null`:** nếu collection nguồn chứa một hay nhiều phần tử `null`, gọi `List.copyOf(source)` ném `NullPointerException`.
-2. **Không nhận collection `null`:** `List.copyOf(null)` ném `NullPointerException`.
-3. **Không sửa được:** các thao tác mutator trên kết quả ném `UnsupportedOperationException`.
-4. **Giữ các phần tử theo thứ tự duyệt của nguồn:** với List nguồn, thứ tự này chính là thứ tự List; các phần tử trùng nhau vẫn được giữ lại.
-5. **Không tự sao chép sâu phần tử:** các object phần tử có thể tiếp tục bị sửa qua tham chiếu khác.
-6. **Value-based:** không đặt logic lên identity của instance trả về; factory có thể tạo object mới hoặc tái sử dụng object có sẵn.
+1. **No `null` elements:** if the source collection contains one or more `null` elements, calling `List.copyOf(source)` throws `NullPointerException`.
+2. **No `null` collection:** `List.copyOf(null)` throws `NullPointerException`.
+3. **Unmodifiable:** mutator operations on the result throw `UnsupportedOperationException`.
+4. **Preserves elements in source iteration order:** with a List source, this order is the List order; duplicate elements are retained.
+5. **Does not automatically deep-copy elements:** element objects can continue to be modified through other references.
+6. **Value-based:** do not base logic on the identity of the returned instance; the factory may allocate a new object or reuse an existing one.
 
-Đặc biệt, nếu nguồn đã là một **unmodifiable List** phù hợp, implementation của `copyOf` **thường có thể tái sử dụng** cùng instance, không cần tạo một bản sao vật lý nữa. Do đó, gọi `copyOf` không hứa sẽ sinh ra object khác và không nên kiểm tra tính đúng đắn qua `original == snapshot`.
+In particular, if the source is already a suitable **unmodifiable List**, the `copyOf` implementation **can generally reuse** the same instance without allocating another physical copy. Hence, calling `copyOf` does not promise generating a distinct object and you should not verify correctness via `original == snapshot`.
 
-**Quan trọng:** khả năng tái sử dụng instance không làm mất hợp đồng snapshot. Nếu đầu vào là một **unmodifiable view vẫn phản ánh thay đổi của backing list**, kết quả `List.copyOf(view)` vẫn phải đáp ứng quy tắc **không phản ánh thay đổi sau đó của nguồn**. Không được suy luận “vì đầu vào không cho sửa qua view nên chắc chắn copyOf giữ nguyên view đó”.
+**Important:** the possibility of instance reuse does not waive the snapshot contract. If the input is an **unmodifiable view that still reflects backing list edits**, the result of `List.copyOf(view)` must still satisfy the rule of **not reflecting subsequent source changes**. Do not deduce "because the input forbids modification through the view, `copyOf` definitely keeps that view as-is."
 
-## 6. Thử thay đổi nguồn: ba kết quả khác nhau
+## 6. Trying Source Edits: Three Different Results
 
-Giả sử dữ liệu ban đầu:
+Suppose the initial data is:
 
 ```java
 var source = new ArrayList<>(List.of("An", "Binh"));
@@ -140,28 +140,28 @@ source.add("Dung");
 editable.add("Em");
 ```
 
-Sau khi thực hiện:
+After execution:
 
-| Tham chiếu | Nội dung | Vì sao? |
+| Reference | Contents | Why? |
 | --- | --- | --- |
-| `source` | `[Chi, Binh, Dung]` | Đã sửa trực tiếp danh sách nguồn. |
-| `editable` | `[An, Binh, Em]` | Bản sao tách cấu trúc khỏi nguồn, được thêm `Em` riêng. |
-| `view` | `[Chi, Binh, Dung]` | View đang nhìn trực tiếp vào backing `source`. |
-| `snapshot` | `[An, Binh]` | `List.copyOf` giữ trạng thái ở lúc tạo. |
+| `source` | `[Chi, Binh, Dung]` | Source list modified directly. |
+| `editable` | `[An, Binh, Em]` | Copy structurally detached from source, with `Em` added separately. |
+| `view` | `[Chi, Binh, Dung]` | View looking directly at backing `source`. |
+| `snapshot` | `[An, Binh]` | `List.copyOf` preserves state at creation time. |
 
-**Hành động nào gây lỗi?**
+**Which actions fail?**
 
 ```java
-view.add("X");      // UnsupportedOperationException khi chạy
-snapshot.add("X");  // UnsupportedOperationException khi chạy
-editable.add("X");  // hợp lệ
+view.add("X");      // UnsupportedOperationException at runtime
+snapshot.add("X");  // UnsupportedOperationException at runtime
+editable.add("X");  // valid
 ```
 
-Java cho phép **biên dịch** cả ba lời gọi vì kiểu khai báo là `List` hoặc `ArrayList` có phương thức `add`. Với hai đối tượng unmodifiable, hợp đồng runtime của implementation mới quyết định việc ném ngoại lệ. Đừng đánh đồng việc biên dịch được `add` với việc một List cụ thể cho phép sửa.
+Java allows **compiling** all three calls because the declared type is `List` or `ArrayList`, which has the `add` method. For the two unmodifiable objects, the runtime contract of the implementation is what determines throwing the exception. Do not equate compiling `add` with a specific List permitting modification.
 
-## 7. `null`: trường hợp chọn API làm thay đổi kết quả
+## 7. `null`: Where Choosing an API Changes the Outcome
 
-`ArrayList` cho phép phần tử `null`, và một unmodifiable view sẽ thể hiện đúng nội dung đó nếu backing chứa `null`. `List.copyOf` thì chủ động từ chối:
+`ArrayList` permits `null` elements, and an unmodifiable view exhibits that exact content if the backing list contains `null`. `List.copyOf`, however, actively rejects it:
 
 ```java
 var source = new ArrayList<String>();
@@ -173,18 +173,18 @@ var view = Collections.unmodifiableList(source); // [A, null]
 // var snapshot = List.copyOf(source);           // NullPointerException
 ```
 
-Trường hợp này rất quan trọng khi nhận dữ liệu từ một API có thể chứa `null`: đổi từ `new ArrayList<>(source)` sang `List.copyOf(source)` không chỉ thay **khả năng sửa**, mà còn đổi **hợp đồng chấp nhận dữ liệu**.
+This case is critical when receiving data from an API that might contain `null`: switching from `new ArrayList<>(source)` to `List.copyOf(source)` does not just change **mutability**, it also changes the **data acceptance contract**.
 
-Có hai hướng xử lý hợp lệ tùy nghiệp vụ:
+There are two valid approaches depending on the domain:
 
-- Nếu `null` là dữ liệu không hợp lệ: lọc, chuẩn hóa hoặc báo lỗi đầu vào trước khi tạo snapshot, rồi dùng `List.copyOf`.
-- Nếu `null` mang ý nghĩa thực sự và phải được giữ lại: cân nhắc một cấu trúc/hợp đồng khác. Chẳng hạn `Collections.unmodifiableList(new ArrayList<>(source))` có thể tạo **view không sửa** trên một bản sao có chứa `null`, miễn là backing copy không bị sửa/lộ qua đường khác. Đây không phải là instance `List.copyOf`, và không có cùng quy định value-based.
+- If `null` is invalid data: filter, normalize, or reject bad input before creating the snapshot, then use `List.copyOf`.
+- If `null` carries genuine meaning and must be preserved: consider another structure/contract. For example, `Collections.unmodifiableList(new ArrayList<>(source))` can create an **unmodifiable view** over a copy that contains `null`, provided the backing copy is not mutated or exposed through another path. This is not a `List.copyOf` instance and does not share the same value-based specification.
 
-Không nên âm thầm xóa hết `null` chỉ để dùng được `List.copyOf` nếu nghiệp vụ cần phân biệt giữa “không có phần tử” và “có phần tử mang giá trị null”.
+Do not silently delete all `null`s just to be able to use `List.copyOf` if the business logic needs to distinguish "no element" from "an element whose value is null."
 
-## 8. Cả bản sao và snapshot đều nông: phần tử mutable vẫn thay đổi
+## 8. Both Copy and Snapshot Are Shallow: Mutable Elements Still Change
 
-Sự độc lập của **cấu trúc danh sách** không bảo đảm trạng thái **đối tượng phần tử** độc lập.
+Independence of **list structure** does not guarantee independence of **element object state**.
 
 ```java
 var builder = new StringBuilder("draft");
@@ -202,15 +202,15 @@ System.out.println(snapshot); // [draft-done]
 System.out.println(view);     // [draft-done]
 ```
 
-Ở đây các danh sách đều chứa **cùng tham chiếu** đến một `StringBuilder`. Không có thao tác `add` hoặc `set` trên `snapshot`; ta chỉ sửa object phần tử từ bên ngoài. Vì vậy danh sách “không thể sửa” vẫn có thể **trông như thay đổi** khi in ra.
+Here all the lists hold **the same reference** to one `StringBuilder`. No `add` or `set` occurred on `snapshot`; we only mutated the element object from outside. Thus an "unmodifiable" list can still **appear to change** when printed.
 
-Muốn một snapshot **bất biến sâu theo ý nghĩa nghiệp vụ**, phải làm cho các phần tử cũng bất biến hoặc tạo bản sao phần tử theo quy tắc riêng trước khi đưa vào list. `List.copyOf` không thay thế việc thiết kế immutable value object.
+To achieve a snapshot that is **deeply immutable in business semantics**, either make the elements immutable as well or create element copies per custom rules before placing them into the list. `List.copyOf` does not substitute for designing immutable value objects.
 
-Với `String`, `Integer` và những kiểu bất biến thông dụng khác, việc giữ chung tham chiếu phần tử thường không gây vấn đề này. Nhưng cần kiểm tra bản chất của **từng kiểu phần tử**, không đánh giá tính bất biến chỉ dựa vào container.
+With `String`, `Integer`, and other common immutable types, sharing element references normally does not cause this issue. Still, inspect the nature of **each element type**, rather than judging immutability solely by the container.
 
-## 9. `List.copyOf(Collections.unmodifiableList(source))` không phải live view
+## 9. `List.copyOf(Collections.unmodifiableList(source))` Is Not a Live View
 
-Vì view không cho sửa trực tiếp, có người nhầm rằng gọi `copyOf` lên nó sẽ giữ nguyên việc phản ánh nguồn:
+Because a view does not allow direct modification, some mistakenly assume calling `copyOf` on it will keep reflecting the source:
 
 ```java
 var source = new ArrayList<>(List.of("A", "B"));
@@ -223,23 +223,23 @@ System.out.println(view);     // [A, B, C]
 System.out.println(snapshot); // [A, B]
 ```
 
-`List.copyOf` có **hợp đồng snapshot độc lập khỏi sửa đổi về sau ở collection đầu vào**, kể cả collection đó là unmodifiable view. Một lớp bao ngoài không cho phép sửa trực tiếp **không đồng nghĩa backing list không còn thay đổi**.
+`List.copyOf` has **a contract of a snapshot independent of subsequent modifications to the input collection**, even when that collection is an unmodifiable view. A wrapper forbidding direct modifications **does not mean the backing list no longer changes**.
 
-So sánh với:
+Compare with:
 
 ```java
 var first = List.of("A", "B");
 var second = List.copyOf(first);
-// Không dựa vào first == second để kiểm tra chương trình.
+// Do not rely on first == second to test the program.
 ```
 
-Với `List.of`, nguồn vốn đã là unmodifiable value-based list và có thể được reuse. Nhưng sự tái sử dụng này là **lựa chọn implementation**, không phải một cam kết identity để ứng dụng phụ thuộc vào.
+With `List.of`, the source is already an unmodifiable value-based list and may be reused. Yet this reuse is an **implementation choice**, not an identity guarantee for applications to rely on.
 
-**Quy tắc thiết kế:** dùng `List.copyOf` vì **ngữ nghĩa bản chụp không sửa được**, không phải vì kỳ vọng “luôn copy mới” hoặc “luôn cùng object”.
+**Design rule:** use `List.copyOf` for **unmodifiable snapshot semantics**, not because of an expectation of "always a new copy" or "always the same object."
 
-## 10. Khi nào dùng `Collections.unmodifiableList(new ArrayList<>(source))`?
+## 10. When to Use `Collections.unmodifiableList(new ArrayList<>(source))`?
 
-Đôi khi yêu cầu vừa **không sửa qua kết quả**, vừa **không phản ánh sửa đổi sau đó của nguồn**, nhưng dữ liệu **có thể chứa `null`**:
+Sometimes requirements demand both **no modification via the result** and **no reflection of subsequent source changes**, yet the data **can contain `null`**:
 
 ```java
 var source = new ArrayList<String>();
@@ -250,20 +250,20 @@ List<String> snapshotView =
         Collections.unmodifiableList(new ArrayList<>(source));
 ```
 
-Cách này tạo một `ArrayList` mới rồi trả về view không sửa trực tiếp trên bản sao đó. Nếu không giữ/lộ tham chiếu tới backing copy cho mã khác, phần **cấu trúc list** không bị bên ngoài sửa qua view. Các phần tử vẫn là shallow references; `null` vẫn được giữ lại.
+This creates a new `ArrayList` and returns a view that cannot be modified directly over that copy. As long as no reference to the backing copy is kept or leaked to other code, the **list structure** cannot be modified externally through the view. Elements remain shallow references; `null`s are preserved.
 
-Điểm khác với `List.copyOf`:
+Differences from `List.copyOf`:
 
-- Có thể chứa `null` theo hợp đồng của `ArrayList`.
-- Đây là **wrapper view** trên một backing list modifiable, không phải một `List.copyOf` value-based.
-- Có thêm lớp bao ngoài và một bản sao cấu trúc; không thể khẳng định chi phí luôn tốt hơn hay xấu hơn `List.copyOf` mà không dựa vào ngữ cảnh và benchmark.
-- Nếu vô tình giữ và công khai tham chiếu tới backing copy, snapshotView lại có thể đổi theo backing ấy.
+- Can contain `null` per the contract of `ArrayList`.
+- It is a **wrapper view** over a modifiable backing list, not a value-based `List.copyOf` instance.
+- Involves an extra wrapper layer and a structural copy; one cannot assert cost is always better or worse than `List.copyOf` without context and benchmarks.
+- If a reference to the backing copy is accidentally retained and exposed, `snapshotView` can change along with that backing list.
 
-Đây vẫn là cách dùng API hiện hành, không phải một giải pháp bị legacy. Nhưng khi **nguồn không chứa `null`**, muốn kết quả **không thể sửa và độc lập khỏi nguồn**, `List.copyOf(source)` thường diễn đạt ý định ngắn gọn, rõ nhất.
+This remains a valid, current API usage, not a legacy workaround. However, when **the source contains no `null`**, and you want an **unmodifiable result independent of the source**, `List.copyOf(source)` usually expresses intent more concisely and clearly.
 
-## 11. Sự khác biệt về danh tính, `equals` và chia sẻ giữa nhiều luồng
+## 11. Differences in Identity, `equals`, and Sharing Across Multiple Threads
 
-Ba danh sách có thể cùng nội dung mà vẫn có hợp đồng identity khác nhau:
+Three lists can have identical contents while carrying different identity contracts:
 
 ```java
 var source = new ArrayList<>(List.of("A", "B"));
@@ -275,26 +275,26 @@ System.out.println(copy.equals(view));     // true
 System.out.println(view.equals(snapshot)); // true
 ```
 
-`List.equals` so sánh **các phần tử theo thứ tự và theo giá trị**. `equals` là cách phù hợp để so sánh **nội dung**.
+`List.equals` compares **elements by order and by value**. `equals` is the right way to compare **contents**.
 
-Đối với `List.copyOf`, đặc tả gọi kết quả là **value-based**:
+For `List.copyOf`, the specification calls the result **value-based**:
 
-- Không dùng kết quả làm monitor trong `synchronized(snapshot)`.
-- Không phụ thuộc vào `==` hoặc `System.identityHashCode(snapshot)` để quản lý bản sắc nghiệp vụ.
-- Không mặc định mỗi lần `List.copyOf` trả về instance riêng; factory có quyền tái sử dụng.
+- Do not use the result as a monitor in `synchronized(snapshot)`.
+- Do not depend on `==` or `System.identityHashCode(snapshot)` to manage business identity.
+- Do not assume every `List.copyOf` call returns a separate instance; the factory is allowed to reuse.
 
-Đối với concurrency:
+Regarding concurrency:
 
-- `new ArrayList<>(source)` tạo list có thể sửa nhưng **không tự thread-safe**.
-- `Collections.unmodifiableList(source)` **không làm backing source thread-safe**. Nếu source bị sửa đồng thời trong lúc đọc/duyệt view mà không có phối hợp thích hợp, có thể gặp race condition, trạng thái không nhất quán hoặc ngoại lệ.
-- `List.copyOf(source)` tránh được những thay đổi **cấu trúc list** sau khi copy, nhưng việc **tạo snapshot từ một nguồn đang bị sửa đồng thời** phải được phối hợp phù hợp. Nó không phải một giao dịch/ảnh chụp nguyên tử của một backing list bất kỳ.
-- Không API nào tự biến **các đối tượng phần tử mutable** thành thread-safe. Sự an toàn khi chia sẻ còn phụ thuộc vào cách công bố tham chiếu và tính bất biến của phần tử.
+- `new ArrayList<>(source)` creates a modifiable list that is **not automatically thread-safe**.
+- `Collections.unmodifiableList(source)` **does not make the backing source thread-safe**. If the source is modified concurrently while reading/iterating the view without proper coordination, race conditions, inconsistent states, or exceptions can occur.
+- `List.copyOf(source)` prevents **list structural changes** after copying, but **creating a snapshot from a concurrently modified source** must be coordinated appropriately. It is not an atomic transaction/snapshot of an arbitrary backing list.
+- None of these APIs automatically make **mutable element objects** thread-safe. Sharing safety still depends on safe publication of references and element immutability.
 
-Nếu cần snapshot cấu hình nhiều luồng, thông thường nên tạo snapshot từ nguồn đã được phối hợp cập nhật, sau đó **công bố an toàn** (ví dụ qua trường `volatile` hoặc một cấu trúc có cơ chế đồng bộ thích hợp).
+If a multithreaded configuration snapshot is needed, typically build the snapshot from a source whose updates are coordinated, then **publish safely** (for example via a `volatile` field or a structure with proper synchronization).
 
-## 12. Ví dụ đầy đủ chạy trên Java 17+
+## 12. Complete Example Running on Java 17+
 
-Lưu chương trình sau vào tệp `CopyContractDemo.java`:
+Save the following program into `CopyContractDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -356,14 +356,14 @@ public class CopyContractDemo {
 }
 ```
 
-Lệnh chạy:
+Run command:
 
 ```bash
 javac CopyContractDemo.java
 java CopyContractDemo
 ```
 
-Đầu ra **chính xác**:
+**Exact** output:
 
 ```text
 source=[Chi, Binh, Dung]
@@ -380,30 +380,30 @@ view.after=[Chi, Binh, Dung, Giap]
 copyOfView.after=[Chi, Binh, Dung]
 ```
 
-Giải thích lần lượt:
+Step-by-step explanation:
 
-1. `source` bị thay phần tử đầu và thêm `Dung`, nên `liveView` quan sát cùng nội dung mới.
-2. `mutableCopy` giữ `An`/`Binh` từ lúc tạo và được thêm `Em` riêng, không phản ánh thay đổi cấu trúc của `source`.
-3. `snapshot` giữ đúng `[An, Binh]` dù source đổi.
-4. Hai lời gọi `add` qua `liveView` và `snapshot` đều ném `UnsupportedOperationException`.
-5. `ArrayList` và unmodifiable view giữ `null`, nhưng `List.copyOf` từ chối `null` bằng `NullPointerException`.
-6. Phần tử `StringBuilder` chung thay đổi làm cả snapshot chỉ đọc trông như đổi nội dung; nó không phải deep copy.
-7. `copyOfView` giữ `[Chi, Binh, Dung]` dù sau đó `source` thêm `Giap`; chứng tỏ gọi `copyOf` trên view vẫn cần tuân thủ hợp đồng snapshot.
+1. `source` has its first element replaced and `Dung` added, so `liveView` observes the same new contents.
+2. `mutableCopy` retains `An`/`Binh` from creation time and gets `Em` separately, without reflecting `source` structural changes.
+3. `snapshot` keeps `[An, Binh]` despite `source` changing.
+4. Both `add` calls through `liveView` and `snapshot` throw `UnsupportedOperationException`.
+5. `ArrayList` and the unmodifiable view preserve `null`, whereas `List.copyOf` rejects `null` with `NullPointerException`.
+6. Modifying the shared `StringBuilder` element makes even the read-only snapshot appear to change contents; it is not a deep copy.
+7. `copyOfView` keeps `[Chi, Binh, Dung]` even though `Giap` is later added to `source`; demonstrating that calling `copyOf` on a view still honors the snapshot contract.
 
-Ví dụ dùng `var` ở vị trí biến cục bộ, phù hợp từ Java 10; dùng `List.copyOf` cũng từ Java 10. Không dùng tính năng thử nghiệm, API lỗi thời hay phụ thuộc identity không được bảo đảm.
+The example uses `var` for local variables, valid since Java 10; `List.copyOf` is also from Java 10. It uses no experimental features, deprecated APIs, or unguaranteed identity dependencies.
 
-## 13. Chọn API theo nhu cầu thực tế
+## 13. Choosing an API Based on Real-World Needs
 
-| Nhu cầu | Lựa chọn khuyến nghị | Lý do |
+| Requirement | Recommended choice | Reason |
 | --- | --- | --- |
-| Cần danh sách riêng để thêm, xóa, sắp xếp | `new ArrayList<>(source)` | Bản sao cấu trúc độc lập, có thể sửa |
-| Cần caller không sửa trực tiếp nhưng quan sát dữ liệu thay đổi ở backing | `Collections.unmodifiableList(source)` | View live trên nguồn |
-| Cần xuất một bản chụp chỉ đọc, nguồn có thể thay đổi về sau | `List.copyOf(source)` | Unmodifiable snapshot; không cho `null` |
-| Cần snapshot chỉ đọc nhưng phải giữ `null` | `Collections.unmodifiableList(new ArrayList<>(source))` | Copy cấu trúc rồi bao view, miễn backing copy không bị lộ |
-| Cần snapshot bất biến sâu cho dữ liệu mutable | Sao chép/chuyển phần tử thành giá trị bất biến rồi dùng `List.copyOf` | Ba API trên không tự deep copy |
-| Cần collection chỉ đọc được chia sẻ cho nhiều luồng | Snapshot phù hợp + phần tử an toàn + safe publication | “Không sửa cấu trúc” không thay thế thiết kế concurrency |
+| Need a separate list to add, remove, sort | `new ArrayList<>(source)` | Structurally independent, modifiable copy |
+| Need callers not to modify directly while observing backing data changes | `Collections.unmodifiableList(source)` | Live view over source |
+| Need to publish a read-only snapshot when source may change later | `List.copyOf(source)` | Unmodifiable snapshot; disallows `null` |
+| Need a read-only snapshot that must preserve `null` | `Collections.unmodifiableList(new ArrayList<>(source))` | Copy structure then wrap in a view, as long as backing copy is not leaked |
+| Need a deeply immutable snapshot for mutable data | Copy/convert elements to immutable values then use `List.copyOf` | None of these three APIs automatically deep-copy |
+| Need a read-only collection shared across multiple threads | Appropriate snapshot + safe elements + safe publication | "Structurally unmodifiable" does not replace concurrency design |
 
-Khi thiết kế API của một lớp:
+When designing a class API:
 
 ```java
 final class Catalog {
@@ -423,24 +423,24 @@ final class Catalog {
 }
 ```
 
-Đây là **lớp minh họa**, cần import `java.util.List`, `ArrayList`, `Collections` và không được dùng đồng thời từ nhiều luồng nếu chưa có cơ chế đồng bộ. `snapshot()` cố ý trả dữ liệu cố định theo thời điểm gọi; `liveView()` cố ý trả góc nhìn phản ánh các lệnh `add` sau đó. Tên phương thức và tài liệu API nên diễn đạt **khác biệt này**, vì người gọi có thể phụ thuộc mạnh vào nó.
+This is an **illustrative class**; it requires importing `java.util.List`, `ArrayList`, and `Collections`, and must not be used concurrently from multiple threads without synchronization. `snapshot()` intentionally returns data fixed at call time; `liveView()` intentionally returns a view reflecting subsequent `add` calls. Method names and API documentation should express **this distinction**, as callers can depend heavily on it.
 
-## 14. Các lỗi phổ biến
+## 14. Common Mistakes
 
-| Hiểu sai | Điều đúng |
+| Misconception | Fact |
 | --- | --- |
-| “`Collections.unmodifiableList(source)` đóng băng `source`.” | Không, nó chỉ chặn sửa qua view. Bên nắm `source` vẫn sửa được. |
-| “`List.copyOf(source)` luôn tạo object mới.” | Không có cam kết identity; có thể tái sử dụng unmodifiable list phù hợp. |
-| “`new ArrayList<>(source)` và `List.copyOf(source)` có cùng quyền sửa.” | `ArrayList` sửa được; kết quả `copyOf` không sửa được. |
-| “`List.copyOf` nhận được list có `null` vì List nói chung nhận null.” | Không: `List.copyOf` ném `NullPointerException` nếu nguồn có `null`. |
-| “Nếu `snapshot` không sửa được, các đối tượng bên trong cũng bất biến.” | Sai: snapshot là shallow; phần tử mutable có thể đổi qua tham chiếu khác. |
-| “Đầu vào là unmodifiable view thì `List.copyOf` trở thành live view.” | Sai: kết quả `List.copyOf` không phản ánh thay đổi tiếp theo của collection nguồn. |
-| “Thấy `copyOf` bằng nhau theo `equals` nên có cùng monitor.” | `equals` so sánh giá trị; kết quả `copyOf` là value-based, không dùng cho synchronization theo identity. |
-| “View chỉ đọc là thread-safe.” | View không tự đồng bộ việc truy cập backing list hoặc phần tử mutable. |
+| "`Collections.unmodifiableList(source)` freezes `source`." | No, it only blocks modifications through the view. Anyone holding `source` can still modify it. |
+| "`List.copyOf(source)` always creates a new object." | No identity promise; it may reuse a suitable unmodifiable list. |
+| "`new ArrayList<>(source)` and `List.copyOf(source)` have the same edit permissions." | `ArrayList` is modifiable; the `copyOf` result is unmodifiable. |
+| "`List.copyOf` accepts lists with `null` because Lists generally allow null." | No: `List.copyOf` throws `NullPointerException` if the source has `null`. |
+| "If `snapshot` is unmodifiable, objects inside it are immutable too." | False: snapshot is shallow; mutable elements can change via another reference. |
+| "If the input is an unmodifiable view, `List.copyOf` becomes a live view." | False: the `List.copyOf` result does not reflect subsequent changes to the source collection. |
+| "Seeing `copyOf` equal under `equals` means they share the same monitor." | `equals` compares values; `copyOf` results are value-based, not for identity-based synchronization. |
+| "A read-only view is thread-safe." | A view does not synchronize access to the backing list or mutable elements. |
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-Giả sử các import cần thiết đã có:
+Assume the necessary imports are present:
 
 ```java
 var source = new ArrayList<>(List.of("A", "B"));
@@ -452,39 +452,39 @@ source.set(1, "X");
 a.add("C");
 ```
 
-**Câu 1:** Nội dung của `a`, `b`, `c` là gì?
+**Question 1:** What are the contents of `a`, `b`, and `c`?
 
-**Đáp án:** `a` là `[A, B, C]`, `b` là `[A, X]`, `c` là `[A, B]`. `a` tự quản lý cấu trúc, `b` phản ánh `source`, `c` giữ snapshot.
+**Answer:** `a` is `[A, B, C]`, `b` is `[A, X]`, and `c` is `[A, B]`. `a` manages its own structure, `b` reflects `source`, and `c` keeps the snapshot.
 
-**Câu 2:** Nếu gọi `b.clear()` hoặc `c.set(0, "Y")` thì sao?
+**Question 2:** What happens if `b.clear()` or `c.set(0, "Y")` is called?
 
-**Đáp án:** Hai thao tác ném `UnsupportedOperationException` vì cả hai kết quả không cho sửa qua tham chiếu trả về.
+**Answer:** Both operations throw `UnsupportedOperationException` because neither result allows modification through the returned reference.
 
-**Câu 3:** Nếu `source` chứa một `null` rồi tạo thêm `new ArrayList<>(source)`, `Collections.unmodifiableList(source)`, `List.copyOf(source)` thì sao?
+**Question 3:** If `source` contains a `null` and then `new ArrayList<>(source)`, `Collections.unmodifiableList(source)`, and `List.copyOf(source)` are created, what happens?
 
-**Đáp án:** Hai API đầu giữ `null`; `List.copyOf(source)` ném `NullPointerException`.
+**Answer:** The first two APIs preserve `null`; `List.copyOf(source)` throws `NullPointerException`.
 
-**Câu 4:** Vì sao `List.copyOf(Collections.unmodifiableList(source))` vẫn không phải live view?
+**Question 4:** Why is `List.copyOf(Collections.unmodifiableList(source))` still not a live view?
 
-**Đáp án:** Vì `copyOf` có hợp đồng không phản ánh sửa đổi sau đó ở collection đầu vào. Unmodifiable view có thể thay đổi qua backing, nhưng kết quả `copyOf` phải giữ các phần tử ở thời điểm tạo.
+**Answer:** Because `copyOf` has a contract not to reflect subsequent modifications in the input collection. An unmodifiable view can change via its backing list, whereas the `copyOf` result must preserve the elements from creation time.
 
-**Câu 5:** Nếu một phần tử là `StringBuilder` rồi nội dung của nó bị sửa, bản sao và snapshot có đổi phần tử hiển thị không?
+**Question 5:** If an element is a `StringBuilder` and its contents are edited, do the copy and snapshot show the changed element?
 
-**Đáp án:** Có thể có. Các API nêu trên không deep copy `StringBuilder`; danh sách chứa cùng tham chiếu. Muốn dữ liệu bất biến sâu, phải dùng phần tử bất biến hoặc tự sao chép phần tử.
+**Answer:** Potentially yes. The APIs listed above do not deep-copy `StringBuilder`; the lists hold the same reference. For deeply immutable data, you must use immutable elements or copy elements yourself.
 
-## Kết luận
+## Conclusion
 
-**Ba hợp đồng phải được lựa chọn theo mục tiêu:**
+**Three contracts must be chosen according to your goal:**
 
-- `new ArrayList<>(source)` — **copy độc lập cấu trúc, cho sửa**.
-- `Collections.unmodifiableList(source)` — **view không sửa trực tiếp, nhưng live theo backing**.
-- `List.copyOf(source)` — **snapshot không sửa được, không chứa `null`, không phụ thuộc thay đổi cấu trúc về sau của nguồn**.
+- `new ArrayList<>(source)` — **structurally independent, modifiable copy**.
+- `Collections.unmodifiableList(source)` — **view that cannot be modified directly, yet stays live with the backing list**.
+- `List.copyOf(source)` — **unmodifiable snapshot, free of `null`, independent of subsequent structural changes to the source**.
 
-Cả ba đều không thực hiện deep copy các phần tử. Muốn mã đáng tin cậy, hãy mô tả rõ liệu API trả về **bản sao để sửa**, **view chỉ đọc đang thay đổi**, hay **snapshot chỉ đọc**. Kiểm tra thêm chính sách `null`, vấn đề tham chiếu phần tử mutable và sự an toàn khi chia sẻ giữa các luồng.
+None of the three deep-copies elements. To write reliable code, make clear whether an API returns **a copy to edit**, **a live-changing read-only view**, or **a read-only snapshot**. Also check `null` policies, mutable element references, and safety when sharing across threads.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java SE 26 — `List.copyOf` và hợp đồng Unmodifiable Lists](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): quy định snapshot, `null`, value-based và khả năng reuse instance.
-- [Java SE 26 — `ArrayList(Collection)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayList.html#%3Cinit%3E(java.util.Collection)): tạo list mới theo thứ tự duyệt, cho phép `null` và sửa nội dung.
-- [Java SE 26 — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): view chỉ đọc trên backing list.
-- [Oracle Java Core Libraries — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/26/core/creating-immutable-lists-sets-and-maps.html): so sánh unmodifiable view và snapshot từ `copyOf`.
+- [Java SE 26 — `List.copyOf` and Unmodifiable Lists Contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): specifies snapshot, `null`, value-based properties, and potential instance reuse.
+- [Java SE 26 — `ArrayList(Collection)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayList.html#%3Cinit%3E(java.util.Collection)): creates a new list in iteration order, permitting `null` and content edits.
+- [Java SE 26 — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): read-only view over a backing list.
+- [Oracle Java Core Libraries — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/26/core/creating-immutable-lists-sets-and-maps.html): compares unmodifiable views and snapshots from `copyOf`.

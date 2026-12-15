@@ -1,64 +1,64 @@
-# MXBean: Thiết kế chỉ số, thao tác quản trị và giới hạn truy cập phù hợp
+# MXBean: Designing Metrics, Management Operations, and Appropriate Access Controls
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Một ứng dụng Java hoạt động lâu dài cần có dữ liệu quan sát về số yêu cầu, lỗi, lượng tác vụ đang xử lý, cấu hình hiện tại và một số thao tác bảo trì được kiểm soát. **JMX (Java Management Extensions)** và **MXBean** cung cấp khả năng xuất trạng thái và thao tác quản trị cho các công cụ giám sát.
+A long-running Java application needs observability into request counts, failures, in-flight work, current configuration, and controlled maintenance operations. **JMX (Java Management Extensions)** and **MXBeans** provide the capability to expose state and management operations to monitoring tools.
 
-Tuy nhiên, MXBean không tự tạo một hệ thống metric đầy đủ, không tự phân biệt counter với gauge, không tự bảo đảm snapshot đồng nhất và cũng không tự cấp quyền read-only cho người dùng chỉ vì tên interface có chữ Metrics. Thiết kế tốt cần kết hợp **ngữ nghĩa chỉ số**, **operation có validation** và **bảo vệ connector truy cập quản trị**.
+However, MXBeans do not automatically build a complete metrics system, distinguish counters from gauges, guarantee consistent snapshots, or grant read-only access simply because an interface has `Metrics` in its name. Sound design requires combining **metric semantics**, **validated operations**, and **secured management connector boundaries**.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Thiết kế counter, gauge, các đại lượng suy diễn, đơn vị, phạm vi, reset semantics và thời gian lấy mẫu.
-2. Tạo custom MXBean interface dùng **javax.management.MXBean** và các getters/operations tối thiểu.
-3. Tách giao diện metric chỉ đọc khỏi giao diện quản trị có thao tác thay đổi state.
-4. Dùng **javax.management.DescriptorKey** để gắn metadata **units** và **metricType** vào MBeanAttributeInfo.
-5. Hiểu vai trò của MBeanServer, ObjectName, MBeanInfo, MBeanServerConnection và Open Data.
-6. Tạo immutable record Snapshot và cập nhật qua AtomicReference để cung cấp một ảnh chụp nhất quán.
-7. Kiểm tra tham số operation, tránh side effects ngoài ý muốn và thiết kế idempotency, audit, rollback.
-8. Phân biệt việc tách MXBean theo ObjectName với việc **thực thi authentication/authorization thực sự**.
-9. Hiểu quyền readonly/readwrite của ready-to-use JMX agent và giới hạn của quyền readwrite quá rộng.
-10. Biết các rủi ro JMX remote qua RMI registry, TLS, mật khẩu file dạng clear text, giới hạn mạng và credential lifecycle.
-11. Dùng Java 17+ chạy một ví dụ đầy đủ với **hai MXBeans**, counter/gauge, descriptor metadata và operation hợp lệ/không hợp lệ.
-12. Kiểm thử security, concurrency, schema evolution, counter reset, cardinality và resource budgets.
+1. Design counters, gauges, derived quantities, units, scopes, reset semantics, and sampling cadence.
+2. Create custom MXBean interfaces using **`javax.management.MXBean`** with minimal getters and operations.
+3. Separate read-only metrics interfaces from administrative interfaces that mutate state.
+4. Use **`javax.management.DescriptorKey`** to attach **`units`** and **`metricType`** metadata to `MBeanAttributeInfo`.
+5. Understand the roles of `MBeanServer`, `ObjectName`, `MBeanInfo`, `MBeanServerConnection`, and Open Data.
+6. Build an immutable `Snapshot` record updated via `AtomicReference` to provide a consistent point-in-time view.
+7. Validate operation parameters, avoid unintended side effects, and design idempotency, auditing, and rollback.
+8. Distinguish separating MXBeans by `ObjectName` from **actually enforcing authentication and authorization**.
+9. Understand `readonly`/`readwrite` access in the ready-to-use JMX agent and the risks of overly broad `readwrite` roles.
+10. Recognize remote JMX risks involving the RMI registry, TLS, cleartext password files, network boundaries, and credential lifecycles.
+11. Run a complete Java 17+ example featuring **two MXBeans**, counters/gauges, descriptor metadata, and valid/invalid operations.
+12. Test security, concurrency, schema evolution, counter resets, cardinality, and resource budgets.
 
-**Phạm vi hiện hành:** Các APIs **javax.management**, **javax.management.openmbean** và module **java.management** vẫn còn trong Java 17 và Java SE 26. Ví dụ sử dụng record và Java 17 API, đã biên dịch với **javac --release 17** và chạy trên **OpenJDK 24.0.2**. Bài không dùng các cơ chế bảo mật Java đã lỗi thời.
+**Currency scope:** **`javax.management`**, **`javax.management.openmbean`**, and the **`java.management`** module remain present in Java 17 and Java SE 26. The example uses records and Java 17 APIs, compiled with **`javac --release 17`** and run on **OpenJDK 24.0.2**. This lesson uses no deprecated Java security mechanisms.
 
 ---
 
-## 2. Ba câu hỏi thiết kế cốt lõi
+## 2. Three core design questions
 
-### 2.1. Chỉ số dùng để ra quyết định gì?
+### 2.1. What decision does each metric inform?
 
-Đừng xuất tất cả fields của service một cách máy móc. Trước hết xác định người vận hành cần trả lời:
+Never mechanically export every field of a service. First identify what operators need to answer:
 
-- Dịch vụ có nhận và hoàn thành request hay không?
-- Có bao nhiêu yêu cầu thất bại trong cửa sổ thời gian vừa qua?
-- Bao nhiêu công việc đang xử lý và hàng đợi có tăng bất thường?
-- Có lỗi thuộc backend dependency hay lỗi do client gửi input?
-- Sau deploy hoặc restart, chỉ số reset có được phát hiện?
-- Bộ thu thập metrics đọc những trường nào, với tần suất nào?
+- Is the service receiving and completing requests?
+- How many requests failed during the recent window?
+- How much work is currently in flight, and is the queue growing abnormally?
+- Are errors caused by backend dependencies or invalid client input?
+- After a deploy or restart, are counter resets detectable?
+- Which fields do metric collectors read, and at what cadence?
 
-Những câu hỏi này quyết định metric name, type, scope, unit và update policy. Khi không thể giải thích chính xác ý nghĩa một metric, đừng công bố nó chỉ vì một getter đã có sẵn.
+These questions dictate metric names, types, scopes, units, and update policies. If you cannot explain precisely what a metric means, do not expose it just because a getter already exists.
 
-### 2.2. Operation nào thực sự cần từ xa?
+### 2.2. Which operations are genuinely needed remotely?
 
-Không phải hàm Java nào cũng nên trở thành management operation. Một operation có thể thay đổi cấu hình, xóa hàng đợi, giải phóng cache hoặc tạm dừng service. Mỗi operation cần rõ:
+Not every Java method belongs as a management operation. An operation can change configuration, clear queues, flush caches, or pause a service. Each operation must specify:
 
-- Mục đích, tác động và giới hạn phạm vi.
-- Quyền người gọi.
-- Kiểu tham số và min/max.
-- Kết quả trả về và error contract.
-- Có thể gọi lặp lại an toàn không.
-- Có cần audit, phê duyệt hoặc rollback không.
-- Có thể chạy lâu hay phải tách thành job không.
-- Tác động khi nhiều operators cùng gọi hoặc network bị ngắt.
+- Purpose, impact, and blast radius.
+- Authorized caller roles.
+- Parameter types and min/max bounds.
+- Return value and error contract.
+- Whether repeated calls are safe.
+- Whether auditing, approval, or rollback is needed.
+- Whether it could run long enough to require an async job instead.
+- Behavior when multiple operators call concurrently or the network drops.
 
-### 2.3. Ai được quyền đọc và ai được quyền sửa?
+### 2.3. Who is allowed to read and who is allowed to modify?
 
-Một caller có reference tới **MBeanServerConnection toàn quyền** có thể gọi các operations được expose, dù interface đó mang tên Admin hay Metrics. Việc đặt hai ObjectNames riêng chỉ tổ chức API, không tạo ACL. Quyền phải được thực thi tại JMX connector/server access boundary, kèm authentication và network security.
+A caller holding a reference to a **fully privileged `MBeanServerConnection`** can invoke any exposed operation, regardless of whether an interface is named `Admin` or `Metrics`. Using two distinct `ObjectName`s organizes the API, not an ACL. Permissions must be enforced at the JMX connector/server access boundary alongside authentication and network security.
 
 ~~~text
-                Ứng dụng Java
+                Java Application
                       │
                Application state
                       │
@@ -77,19 +77,19 @@ Một caller có reference tới **MBeanServerConnection toàn quyền** có th�
           ┌───────────┴───────────┐
           ▼                       ▼
       Observer               Operator
-      Đọc metrics           Chỉ thao tác
-      không mutate          được cấp quyền
+      Reads metrics          Invokes only
+      no mutation            authorized ops
 ~~~
 
-Sơ đồ thể hiện **chính sách cần thiết kế và kiểm thử**, không phải những quyền mà bản thân MXBean tự động cung cấp.
+This diagram illustrates the **policy you must design and test**, not permissions provided automatically by MXBeans themselves.
 
 ---
 
-## 3. Metric contract: counter, gauge và thống kê
+## 3. Metric contract: counters, gauges, and statistics
 
-### 3.1. Counter: giá trị tích lũy
+### 3.1. Counter: cumulative values
 
-Counter là một đại lượng tích lũy không giảm trong một vòng đời process/metric epoch, trừ trường hợp reset đã được định nghĩa rõ.
+A counter is a cumulative quantity that never decreases within a process/metric epoch, except upon an explicitly defined reset.
 
 ~~~text
 RequestsTotal        = 10234
@@ -98,19 +98,19 @@ JobsProcessedTotal   =  5520
 BytesSentTotal       = 89102
 ~~~
 
-**RequestsTotal** cần ghi rõ đếm request *bắt đầu*, *được chấp nhận* hay *đã hoàn thành*. **FailuresTotal** phải định nghĩa một request retry có được đếm thêm hay không, và lỗi do server với lỗi của client có tách nhau không.
+**`RequestsTotal`** must clearly state whether it counts *started*, *accepted*, or *completed* requests. **`FailuresTotal`** must define whether retried requests count multiple times, and whether server faults and client errors are tracked separately.
 
 ~~~java
-// MẢNH MINH HỌA management interface.
+// ILLUSTRATIVE SNIPPET of management interface.
 long getRequestsTotal();
 long getFailuresTotal();
 ~~~
 
-Nếu metric giảm đột ngột sau restart, hệ thống monitoring cần phát hiện counter reset để không tính rate âm. Nếu ứng dụng cho phép reset thủ công, tốt hơn là có metric window riêng thay vì phá contract của Total.
+When a metric drops abruptly after a restart, the monitoring system must detect the counter reset instead of computing a negative rate. If the application permits manual resets, prefer exposing a dedicated windowed metric rather than breaking the `Total` contract.
 
-### 3.2. Gauge: giá trị trạng thái hiện tại
+### 3.2. Gauge: current point-in-time state
 
-Gauge có thể tăng hoặc giảm:
+A gauge can go up or down:
 
 ~~~text
 InFlightRequests = 3
@@ -119,19 +119,19 @@ ActiveWorkers    = 8
 CacheEntries     = 120
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
-// MẢNH MINH HỌA.
+// ILLUSTRATIVE SNIPPET.
 int getInFlight();
 int getQueueDepth();
 ~~~
 
-Khi một request bắt đầu, InFlightRequests tăng. Khi request kết thúc, gauge giảm. Không dùng giá trị gauge cuối cùng để suy ra lượng request đã xử lý từ khi startup.
+When a request begins, `InFlightRequests` increments. When the request finishes, the gauge decrements. Never use the latest gauge reading to infer how many total requests were processed since startup.
 
-### 3.3. Rate và tỷ lệ lỗi không đồng nhất với total
+### 3.3. Rates and error ratios differ from lifetime totals
 
-Nếu monitoring thu hai mẫu cách nhau 30 giây:
+Suppose monitoring collects two samples 30 seconds apart:
 
 ~~~text
 T0: RequestsTotal=1000, FailuresTotal=40
@@ -141,62 +141,62 @@ requestsPerSecond = (1120 - 1000) / 30 = 4
 errorRatio         = (46 - 40) / (1120 - 1000) = 0.05
 ~~~
 
-Đây là ví dụ số học minh họa, không phải số liệu thật. **ErrorRatio 5% của 30 giây vừa qua** khác với chia toàn bộ FailuresTotal cho RequestsTotal của cả đời process.
+This is an illustrative arithmetic example, not live telemetry. **A 5% `ErrorRatio` over the last 30 seconds** is distinct from dividing lifetime `FailuresTotal` by lifetime `RequestsTotal`.
 
-Khi mẫu số bằng 0, lựa chọn biểu diễn **N/A** hoặc một giá trị thiếu có contract rõ. Đừng tự báo 0% lỗi như thể đã quan sát một lượng traffic có ý nghĩa.
+When the denominator is 0, choose an explicit representation like **N/A** or a clearly defined missing-value contract. Never report a 0% error rate as though meaningful traffic had been observed.
 
-### 3.4. Percentile latency và histogram
+### 3.4. Percentile latency and histograms
 
-P95 latency của một cửa sổ là phân vị 95 của các samples thuộc cửa sổ đó. Nó không được tính từ một average đơn lẻ. Nếu expose p95 qua MXBean:
+The P95 latency of a window is the 95th percentile of samples within that window. It cannot be derived from a single average. When exposing p95 via MXBean:
 
-- Chỉ định rõ thời gian cửa sổ.
-- Cho biết đơn vị: milliseconds hay microseconds.
-- Xác định missing/low-volume behavior.
-- Dùng bounded histogram/sketch được kiểm thử.
-- Không giữ danh sách không giới hạn mọi request để sort mỗi lần getter chạy.
-- Có policy cho process restart và sample rollover.
+- Specify the window duration explicitly.
+- State the unit: milliseconds or microseconds.
+- Define missing/low-volume behavior.
+- Use a tested bounded histogram or sketch.
+- Never keep an unbounded list of every request to sort on each getter call.
+- Define policies for process restarts and sample rollovers.
 
-Với hệ thống đo latency phức tạp, OpenTelemetry/Micrometer/Prometheus exporter có thể phù hợp hơn. MXBean vẫn hữu ích để xuất một giá trị tổng hợp có giới hạn.
+For complex latency measurement, an OpenTelemetry/Micrometer/Prometheus exporter may fit better. MXBeans remain useful for exposing bounded summary aggregates.
 
-### 3.5. Unit, scope, cadence và freshness
+### 3.5. Unit, scope, cadence, and freshness
 
-| Chỉ số | Java type | Unit | Scope | Hành vi |
+| Metric | Java type | Unit | Scope | Behavior |
 | --- | --- | --- | --- | --- |
-| RequestsTotal | long | requests | process instance | counter |
-| FailuresTotal | long | requests | process instance | counter |
-| InFlight | int | requests | process instance | gauge |
-| QueueDepth | int | items | queue instance | gauge |
-| BytesProcessedTotal | long | bytes | instance | counter |
-| SampleAgeMillis | long | milliseconds | last snapshot | gauge |
-| WindowSeconds | int | seconds | configuration | setting |
-| P95LatencyMillis | double | milliseconds | sample window | derived |
+| `RequestsTotal` | `long` | requests | process instance | counter |
+| `FailuresTotal` | `long` | requests | process instance | counter |
+| `InFlight` | `int` | requests | process instance | gauge |
+| `QueueDepth` | `int` | items | queue instance | gauge |
+| `BytesProcessedTotal` | `long` | bytes | instance | counter |
+| `SampleAgeMillis` | `long` | milliseconds | last snapshot | gauge |
+| `WindowSeconds` | `int` | seconds | configuration | setting |
+| `P95LatencyMillis` | `double` | milliseconds | sample window | derived |
 
-**WindowSeconds là cấu hình**, không phải số liệu đo traffic. Không gắn nhãn counter cho mọi con số.
+**`WindowSeconds` is configuration**, not traffic telemetry. Do not label every numeric attribute as a counter.
 
-Metadata nên ghi tên, đơn vị, scope, thời điểm cập nhật, khả năng reset và ý nghĩa null/NaN. Một metric được cache cách đây 10 phút không nên được hiển thị như thể vừa đo ngay lúc client đọc.
+Metadata should document name, unit, scope, update time, reset behavior, and null/`NaN` semantics. A metric cached 10 minutes ago must not be presented as freshly measured at read time.
 
-### 3.6. Kích thước và cardinality
+### 3.6. Size and cardinality
 
-Các attributes và ObjectNames quá nhiều có thể gây overhead CPU/GC, bộ nhớ và tải collector. **Không tạo một MBean hoặc metric riêng cho từng user, request, transaction, session hay IP ngẫu nhiên.**
+Too many attributes and `ObjectName`s drive up CPU/GC overhead, memory footprint, and collector load. **Never create a separate MBean or metric per user, request, transaction, session, or arbitrary IP.**
 
 ~~~text
-Phù hợp:
+Appropriate:
 demo.metrics:type=Requests,name=primary
 
-Không phù hợp:
-demo.metrics:type=Request,userId=<một-id-riêng-cho-mỗi-người>
+Inappropriate:
+demo.metrics:type=Request,userId=<a-unique-id-per-person>
 ~~~
 
-Thiết lập giới hạn cho số beans, số phần tử Map/List, chiều dài String, độ sâu CompositeData, số labels và tần suất polling. Tránh đưa PII vào ObjectName.
+Enforce bounds on bean counts, Map/List element counts, String lengths, `CompositeData` depth, label counts, and polling frequency. Keep PII out of `ObjectName`s.
 
 ---
 
-## 4. MXBean API và ranh giới trách nhiệm
+## 4. MXBean API and separation of responsibilities
 
-### 4.1. Interface quan sát chỉ chứa getters
+### 4.1. Read-only observability interface with getters only
 
 ~~~java
-// MẢNH MINH HỌA.
+// ILLUSTRATIVE SNIPPET.
 @MXBean
 public interface RequestMetrics {
     long getRequestsTotal();
@@ -206,14 +206,14 @@ public interface RequestMetrics {
 }
 ~~~
 
-**getRequestsTotal** trở thành JMX attribute **RequestsTotal**. **getSnapshot** trở thành attribute **Snapshot**. Interface chỉ có getters nên không khai báo custom management operation hay writable attribute.
+**`getRequestsTotal`** becomes JMX attribute **`RequestsTotal`**. **`getSnapshot`** becomes attribute **`Snapshot`**. Because the interface declares only getters, it exposes no custom management operations or writable attributes.
 
-Nhưng một getter vẫn chạy code application. Nếu getter query database, đợi lock hoặc tạo Map hàng triệu entries thì monitoring có thể làm giảm chất lượng dịch vụ. Hãy giữ getter nhẹ, side-effect-free và có kích thước kết quả được giới hạn.
+Yet a getter still executes application code. If a getter queries a database, blocks on locks, or builds a Map of millions of entries, monitoring can degrade service quality. Keep getters lightweight, side-effect-free, and size-bounded.
 
-### 4.2. Interface thao tác quản trị
+### 4.2. Administrative operations interface
 
 ~~~java
-// MẢNH MINH HỌA.
+// ILLUSTRATIVE SNIPPET.
 @MXBean
 public interface WindowControl {
     int getWindowSeconds();
@@ -221,63 +221,63 @@ public interface WindowControl {
 }
 ~~~
 
-Đây là hai thành phần:
+This has two elements:
 
-- **WindowSeconds**: read-only attribute cho cấu hình hiện tại.
-- **changeWindowSeconds(int)**: operation có side effect, chỉ nên chạy khi caller đã được cấp quyền tại connector boundary và tham số hợp lệ.
+- **`WindowSeconds`**: read-only attribute for current configuration.
+- **`changeWindowSeconds(int)`**: side-effecting operation, executable only when the caller is authorized at the connector boundary and the argument is valid.
 
-Một setter kiểu **setWindowSeconds** sẽ khiến **WindowSeconds** có thể trở thành writable attribute. Đó vẫn là API hợp lệ, nhưng phải bảo vệ thao tác ghi tương đương với một operation quản trị.
+A setter like **`setWindowSeconds`** would make **`WindowSeconds`** a writable attribute. That is valid API design, provided writes are protected identically to administrative operations.
 
-### 4.3. Không đưa mọi hành vi service vào JMX
+### 4.3. Do not expose arbitrary service behavior over JMX
 
-Không expose operations mơ hồ như:
+Never expose ambiguous operations such as:
 
 ~~~java
-// PHẢN VÍ DỤ: API nguy hiểm, không nên triển khai.
+// ANTI-PATTERN: dangerous API, do not implement.
 void executeCommand(String command);
 void writeAnyProperty(String key, Object value);
 void deleteAllData();
 ~~~
 
-Những methods này mở rộng attack surface, khó audit, khó kiểm tra giới hạn và có nguy cơ tạo một remote code execution/data-destruction surface.
+These methods expand the attack surface, resist auditing, defy bounds validation, and risk creating a remote code execution or data-destruction surface.
 
-Chỉ công bố operations cụ thể như **changeWindowSeconds**, **requestGracefulDrain** hoặc **reloadValidatedConfig**, với validation, authorization, audit và rollback plan.
+Expose only concrete, purposeful operations like **`changeWindowSeconds`**, **`requestGracefulDrain`**, or **`reloadValidatedConfig`**, backed by validation, authorization, auditing, and rollback plans.
 
-### 4.4. Tách hai ObjectNames nhưng không tự có ACL
+### 4.4. Separating two `ObjectName`s does not create an ACL
 
 ~~~text
 demo.metrics:type=Requests,name=primary
 demo.admin:type=Window,name=primary
 ~~~
 
-Sự phân tách giúp client dễ tìm đúng bean, kiểm thử interface, giảm nguy cơ một monitoring bean vô tình có operation thay đổi state. Nhưng **caller có MBeanServerConnection toàn quyền vẫn có thể invoke cả admin bean**.
+Separation helps clients locate the right bean, simplifies interface testing, and prevents a monitoring bean from accidentally carrying mutating operations. However, **a caller with a full-access `MBeanServerConnection` can still invoke the admin bean**.
 
-Một policy read-only cần được thực thi và test bằng **connector/server authorization**, không chỉ bằng class name hoặc UI ẩn nút.
+A read-only policy must be enforced and tested at **connector/server authorization**, not merely by class naming or hiding buttons in a UI.
 
-### 4.5. Open Data và generic client
+### 4.5. Open Data and generic clients
 
-MXBean dùng quy tắc mapping để dữ liệu có thể được đọc qua JMX Open Types chuẩn:
+MXBeans follow mapping rules so data can be read through standard JMX Open Types:
 
 | Server-side type | Raw JMX value |
 | --- | --- |
-| long / int | Long / Integer |
-| String | String |
-| enum | String |
-| List of String | String[] |
-| Map với kiểu hợp lệ | TabularData |
-| record phù hợp | CompositeData |
+| `long` / `int` | `Long` / `Integer` |
+| `String` | `String` |
+| `enum` | `String` |
+| `List` of `String` | `String[]` |
+| `Map` with valid types | `TabularData` |
+| Eligible `record` | `CompositeData` |
 
-Client dùng **MBeanServerConnection.getAttribute(name,"Snapshot")** sẽ nhận **CompositeData**, không cần có class record của service.
+A client calling **`MBeanServerConnection.getAttribute(name,"Snapshot")`** receives **`CompositeData`**, without needing the service's record class.
 
-**Không phụ thuộc model class** khác với **không cần schema**: client vẫn cần biết item names, units và semantics. Việc đổi field name/type có thể phá dashboard.
+**Model-class independence** differs from **schema independence**: clients still rely on item names, units, and semantics. Renaming fields or changing types can break dashboards.
 
 ---
 
-## 5. Descriptor metadata: units và metricType
+## 5. Descriptor metadata: `units` and `metricType`
 
-JMX định nghĩa **DescriptorKey** để gắn fields từ annotation lên MBean descriptors. Hai trường hữu ích cho metric là **units** và **metricType**, với metricType thường là **counter** hoặc **gauge**.
+JMX defines **`DescriptorKey`** to attach fields from annotations onto MBean descriptors. Two helpful metric fields are **`units`** and **`metricType`**, with `metricType` commonly set to **`counter`** or **`gauge`**.
 
-### 5.1. Định nghĩa annotation
+### 5.1. Defining the annotation
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -294,7 +294,7 @@ public @interface Metric {
 }
 ~~~
 
-Annotation này được gắn vào getter của management interface:
+This annotation attaches to getters on the management interface:
 
 ~~~java
 @Metric(units="requests",kind="counter")
@@ -304,12 +304,12 @@ long getRequestsTotal();
 int getInFlight();
 ~~~
 
-**JMX metadata không tự enforce metric semantics.** Nếu application decrement RequestsTotal, không có cơ chế mặc định trong DescriptorKey tự ngăn điều đó. Tests và implementation vẫn phải bảo đảm correctness.
+**JMX metadata does not enforce metric semantics.** If the application decrements `RequestsTotal`, nothing in `DescriptorKey` stops it automatically. Implementation correctness and tests remain essential.
 
-### 5.2. Đọc metadata
+### 5.2. Reading metadata
 
 ~~~java
-// MẢNH MINH HỌA: monitoring/name đã được định nghĩa.
+// ILLUSTRATIVE SNIPPET: monitoring/name are already defined.
 MBeanInfo info = monitoring.getMBeanInfo(metricsName);
 MBeanAttributeInfo counter = Arrays.stream(info.getAttributes())
         .filter(a -> a.getName().equals("RequestsTotal"))
@@ -319,36 +319,36 @@ Object units = counter.getDescriptor().getFieldValue("units");
 Object kind = counter.getDescriptor().getFieldValue("metricType");
 ~~~
 
-Ví dụ runnable đã kiểm chứng:
+Verified in the runnable example:
 
 ~~~text
 counterUnits=requests
 counterKind=counter
 ~~~
 
-Dù chuẩn Descriptor có field conventions, không phải mọi dashboard/collector tự hiểu custom metadata. Cần thêm tài liệu contract, integration test và conventions đồng nhất.
+Despite standard Descriptor field conventions, not every dashboard/collector automatically interprets custom metadata. Maintain contract docs, integration tests, and consistent conventions.
 
-### 5.3. Không nhầm OpenType metadata với quyền caller
+### 5.3. Do not confuse `OpenType` metadata with caller permissions
 
-**MBeanInfo** cho biết attribute/operation nào được công bố và kiểu gì. **MBeanAttributeInfo.isWritable** mô tả writable capability; **MBeanOperationInfo.getImpact** là thông tin mô tả tác động. Chúng **không phải một ACL** và không chứng minh một principal cụ thể được phép ghi/gọi.
+**`MBeanInfo`** reveals which attributes/operations exist and their types. **`MBeanAttributeInfo.isWritable`** describes writability capability; **`MBeanOperationInfo.getImpact`** describes operational impact. Neither is **an ACL**, nor proves a given principal has permission to write or invoke.
 
 ---
 
-## 6. Immutable snapshot và consistency
+## 6. Immutable snapshots and consistency
 
-### 6.1. Vấn đề của nhiều counters độc lập
+### 6.1. Problem with multiple independent counters
 
-Nếu requestsTotal và failuresTotal được cập nhật gần nhau nhưng không cùng boundary, một collector có thể đọc hai values từ hai thời điểm khác nhau:
+If `requestsTotal` and `failuresTotal` update close together without a shared boundary, a collector can observe two values from different moments in time:
 
 ~~~text
 T0: RequestsTotal=10
-T1: Request lỗi được ghi nhận
+T1: A failed request is recorded
 T2: FailuresTotal=3
 ~~~
 
-Đọc hai attributes riêng rẽ không tự tạo một transaction. Ngay cả hai AtomicLong riêng vẫn không nhất thiết cho một multi-field snapshot nhất quán.
+Reading two separate attributes does not form a transaction. Even two separate `AtomicLong`s cannot guarantee a consistent multi-field snapshot.
 
-### 6.2. Dùng record + AtomicReference
+### 6.2. Using `record` + `AtomicReference`
 
 ~~~java
 public record Snapshot(
@@ -361,7 +361,7 @@ private final AtomicReference<Snapshot> current =
         new AtomicReference<>(new Snapshot(10, 2, 3, 60));
 ~~~
 
-Một getter chỉ trả object hiện tại:
+The getter simply returns the current reference:
 
 ~~~java
 public Snapshot getSnapshot() {
@@ -369,12 +369,12 @@ public Snapshot getSnapshot() {
 }
 ~~~
 
-Mỗi update tạo một record mới và publish qua AtomicReference, nên **một lần lấy Snapshot** sẽ nhìn thấy bốn fields thuộc cùng immutable state.
+Each update allocates a new record and publishes it via `AtomicReference`, so **a single `Snapshot` read** observes all four fields from the same immutable state.
 
-### 6.3. Cập nhật nguyên tử mà không gây side effects trong CAS lambda
+### 6.3. Atomic updates without side effects in CAS lambdas
 
 ~~~java
-// MẢNH MINH HỌA:
+// ILLUSTRATIVE SNIPPET:
 current.updateAndGet(s -> new Snapshot(
         s.requestsTotal() + 1,
         s.failuresTotal(),
@@ -382,9 +382,9 @@ current.updateAndGet(s -> new Snapshot(
         s.windowSeconds()));
 ~~~
 
-**AtomicReference.updateAndGet có thể gọi update function nhiều lần khi CAS contention.** Vì vậy lambda phải là phép tính thuần, không gửi event/network request, không ghi log quan trọng hoặc thực hiện transaction trong lambda. Side effects cần được thực hiện ở boundary nghiệp vụ có idempotency phù hợp.
+**`AtomicReference.updateAndGet` can invoke the update function multiple times under CAS contention.** Therefore, the lambda must be a pure computation—never send events or network requests, write critical logs, or execute transactions inside it. Perform side effects at business boundaries with appropriate idempotency.
 
-### 6.4. Invariants cơ bản
+### 6.4. Basic invariants
 
 ~~~text
 requestsTotal >= 0
@@ -394,19 +394,19 @@ inFlight >= 0
 10 <= windowSeconds <= 3600
 ~~~
 
-Đây là invariants ví dụ của ứng dụng, **không phải ràng buộc JMX**.
+These are example application invariants, **not JMX constraints**.
 
-Demo bắt đầu với requestsTotal=10, failuresTotal=2, inFlight=3. Sau startRequest, InFlight thành 4. Sau completeRequest(true), RequestsTotal thành 11, FailuresTotal thành 3 và InFlight về 3.
+The demo starts at `requestsTotal=10`, `failuresTotal=2`, `inFlight=3`. After `startRequest`, `InFlight` becomes `4`. After `completeRequest(true)`, `RequestsTotal` becomes `11`, `FailuresTotal` becomes `3`, and `InFlight` returns to `3`.
 
-### 6.5. Giới hạn snapshot logic
+### 6.5. Logical limits of snapshots
 
-Immutable record không tự làm dữ liệu từ nhiều database/threads thành nhất quán. Nếu một field đọc từ DB và field khác đọc từ service khác mà không có coordination, tạo record sau đó vẫn chứa hai mẫu từ hai thời điểm.
+An immutable record does not automatically synchronize data coming from separate databases or threads. If one field comes from a DB and another from an uncoordinated service, constructing a record afterwards still mixes samples from two different times.
 
-Khi snapshot đòi hỏi consistency chặt chẽ, phải có atomic publication, transaction, lock hoặc một snapshot mechanism thực. Nếu chỉ là approximate metrics, mô tả rõ tính chất eventually consistent.
+When strict consistency is required, use atomic publication, transactions, locks, or a true snapshot mechanism. If metrics are approximate, document their eventual consistency explicitly.
 
-### 6.6. Không dựa vào nhiều getAttribute để có atomic read
+### 6.6. Do not rely on multiple `getAttribute` calls for atomic reads
 
-Một generic client có thể đọc:
+A generic client can read:
 
 ~~~java
 CompositeData data = (CompositeData)
@@ -416,15 +416,15 @@ long total = (Long) data.get("requestsTotal");
 long failures = (Long) data.get("failuresTotal");
 ~~~
 
-Đây là một lần đọc getter Snapshot. Hai lời gọi getAttribute khác nhau có thể lệch nhau do concurrent state updates; **getAttributes bulk cũng không được hiểu là transaction tổng quát**.
+This is a single getter read on `Snapshot`. Two separate `getAttribute` calls can drift due to concurrent state updates; **even bulk `getAttributes` is not a general transaction**.
 
 ---
 
-## 7. Thiết kế management operations an toàn
+## 7. Designing safe management operations
 
-### 7.1. Operation thay cấu hình có bounded input
+### 7.1. Configuration-changing operations with bounded input
 
-Operation minh họa:
+Illustrative operation:
 
 ~~~java
 public void changeWindow(int seconds) {
@@ -438,27 +438,27 @@ public void changeWindow(int seconds) {
 }
 ~~~
 
-Điểm cần nhớ: **đã có quyền admin không có nghĩa input được bỏ qua validation**. Một giá trị âm hoặc cực lớn có thể làm hỏng sampling, tăng memory, kéo dài timeout hoặc phá SLA.
+Remember: **holding admin privileges does not mean skipping input validation**. A negative or huge value can break sampling, exhaust memory, extend timeouts, or violate SLAs.
 
-### 7.2. Các lớp validation
+### 7.2. Validation layers
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 | --- | --- |
-| Type và encoding | Không nhận dữ liệu sai kiểu |
-| Min/max | Chống giá trị không thực tế |
-| Business precondition | Không đổi config ở trạng thái không cho phép |
-| Caller authorization | Chỉ người có quyền được invoke |
-| Rate/concurrency limit | Chống spam operations |
-| Time budget | Không block vô thời hạn |
-| Idempotency | Gọi lặp an toàn khi client retry |
-| Audit | Điều tra khi config thay đổi |
-| Rollback | Khôi phục sau operation thất bại |
+| Type and encoding | Reject malformed or mistyped inputs |
+| Min/max | Prevent unrealistic values |
+| Business precondition | Block config changes in disallowed states |
+| Caller authorization | Allow invocation only by authorized principals |
+| Rate/concurrency limit | Prevent operation flooding |
+| Time budget | Never block indefinitely |
+| Idempotency | Make client retries safe |
+| Audit | Enable investigation after config changes |
+| Rollback | Recover after failed operations |
 
-**Validation trong operation không thay authorization ở connector.** Connector authorization không thay bounds validation trong implementation.
+**Validation inside an operation does not replace connector authorization.** Connector authorization does not replace bounds validation inside the implementation.
 
-### 7.3. Operation result, retry và exception
+### 7.3. Operation results, retries, and exceptions
 
-Một raw caller có thể gọi:
+A raw caller can invoke:
 
 ~~~java
 monitoring.invoke(
@@ -468,21 +468,21 @@ monitoring.invoke(
         new String[]{"int"});
 ~~~
 
-JMX operation signature dùng Java method signature, nên parameter **int** có signature là **"int"**, không phải **"java.lang.Integer"**.
+JMX operation signatures use Java method signatures, so primitive **`int`** has signature **`"int"`**, not **`"java.lang.Integer"`**.
 
-Nếu implementation ném IllegalArgumentException, lời gọi local MBeanServer có thể bọc thành **RuntimeMBeanException**. Với remote connector còn có lỗi transport/auth/authorization riêng. Khi network timeout sau một operation có side effect, client không được mặc định server chưa thực hiện operation; cần idempotency và readback trạng thái sau timeout.
+If the implementation throws `IllegalArgumentException`, the local `MBeanServer` wraps it in **`RuntimeMBeanException`**. Remote connectors add transport/auth/authorization errors. After a network timeout on a side-effecting operation, clients must not assume the server never executed it; require idempotency and read back state after timeouts.
 
-### 7.4. Chọn set-to-value dễ an toàn hơn increment
+### 7.4. Prefer set-to-value over relative increments
 
-Operation **changeWindowSeconds(120)** mô tả target state. Nếu gọi hai lần, cuối cùng vẫn là 120 trong demo. Một operation như **increaseLimitBy(100)** không idempotent nếu retry hai lần.
+**`changeWindowSeconds(120)`** specifies the target state. Calling it twice leaves the value at `120` in the demo. An operation like **`increaseLimitBy(100)`** is not idempotent if retried twice.
 
-Tuy nhiên, ngay cả set-to-value cũng có thể gây side effects phụ (reload, reallocation, notification), cần xác định rõ hành vi khi gọi lặp. Nếu operation có chi phí lớn, cân nhắc request ID, duplicate suppression hoặc async job model.
+Even set-to-value operations can trigger secondary side effects (reloads, reallocations, notifications), so define repeat-call semantics carefully. For costly operations, consider request IDs, duplicate suppression, or an async job model.
 
-### 7.5. Operation chạy lâu
+### 7.5. Long-running operations
 
-Không nên đặt xóa hàng triệu items hoặc rebuild database trong một JMX invocation synchronous không có time budget.
+Never delete millions of items or rebuild a database inside a synchronous, unbounded JMX invocation.
 
-Một thiết kế thay thế:
+An alternative design:
 
 ~~~text
 invoke(startRebuild) -> jobId
@@ -490,22 +490,22 @@ getJobStatus(jobId)  -> bounded status
 invoke(cancelJob)    -> cancellation request
 ~~~
 
-Cần bảo đảm jobId không lộ thông tin nhạy cảm, có quyền truy cập phù hợp và không để stale jobs tích lũy không giới hạn. Nếu chuyển operation sang thread khác, đừng đánh mất context authorization/audit.
+Ensure `jobId` leaks no sensitive data, enforces proper authorization, and prevents stale jobs from accumulating indefinitely. When offloading work to another thread, preserve authorization and audit context.
 
 ---
 
-## 8. Ví dụ Java 17+ đầy đủ: Metrics MXBean và Admin MXBean
+## 8. Complete Java 17+ example: Metrics MXBean and Admin MXBean
 
-**File:** MxBeanMetricsAndAdminDemo.java
+**File:** `MxBeanMetricsAndAdminDemo.java`
 
-Ví dụ gồm hai public interfaces đánh dấu **@MXBean**:
+The example defines two public interfaces annotated with **`@MXBean`**:
 
-- **RequestMetrics**: RequestsTotal/FailuresTotal dạng counter, InFlight dạng gauge, Snapshot dạng record.
-- **WindowControl**: getter cấu hình và một operation **changeWindowSeconds**.
+- **`RequestMetrics`**: `RequestsTotal`/`FailuresTotal` as counters, `InFlight` as a gauge, `Snapshot` as a record.
+- **`WindowControl`**: configuration getter and operation **`changeWindowSeconds`**.
 
-Một State chung sử dụng **AtomicReference<Snapshot>**. Metadata metricType và units được gắn qua custom annotation. MBeanServer cục bộ được tạo bằng **MBeanServerFactory.newMBeanServer("example")** để thử nghiệm không cần remote port, database hay JMX connector.
+A shared `State` uses **`AtomicReference<Snapshot>`**. `metricType` and `units` metadata are attached via a custom annotation. A local `MBeanServer` is created via **`MBeanServerFactory.newMBeanServer("example")`** to test without remote ports, databases, or JMX connectors.
 
-### 8.1. Toàn bộ source
+### 8.1. Complete source
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -681,27 +681,27 @@ public final class MxBeanMetricsAndAdminDemo {
 }
 ~~~
 
-### 8.2. Cách biên dịch và chạy
+### 8.2. How to compile and run
 
-Dùng JDK 17 trở lên. Lưu source đúng tên **MxBeanMetricsAndAdminDemo.java** trong một thư mục trống và chạy:
+Use JDK 17 or newer. Save as **`MxBeanMetricsAndAdminDemo.java`** in an empty directory and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 MxBeanMetricsAndAdminDemo.java
 java MxBeanMetricsAndAdminDemo
 ~~~
 
-JMX API thuộc **module java.management**, có trong JDK; ví dụ chạy theo classpath không cần thêm thư viện Maven/Gradle. Với JPMS, module ứng dụng cần khai báo:
+The JMX API belongs to **module `java.management`**, included in the JDK; running on the classpath needs no Maven/Gradle libraries. Under JPMS, an application module declares:
 
 ~~~java
-// MẢNH MINH HỌA module-info.java cho project modular.
+// ILLUSTRATIVE SNIPPET module-info.java for a modular project.
 module com.example.management {
     requires java.management;
 }
 ~~~
 
-**Ví dụ này không mở JMX remote connector**, nên không cần cấu hình TLS/password/port; nó cũng **không thực hiện kiểm thử quyền JMX của các principal**. Local MBeanServer cho phép kiểm tra chính xác behavior MXBean mapping/validation mà không tăng attack surface.
+**This example opens no JMX remote connector**, so no TLS/password/port configuration is needed; consequently it **does not test JMX principal permissions**. A local `MBeanServer` accurately tests MXBean mapping/validation behavior without expanding the attack surface.
 
-### 8.3. Kết quả stdout đã kiểm chứng
+### 8.3. Verified stdout results
 
 ~~~text
 metricsRegistered=true
@@ -722,94 +722,94 @@ remoteConnectorOpened=false
 unregistered=true
 ~~~
 
-**Đã biên dịch bằng javac 24.0.2 với --release 17, chạy trên OpenJDK 24.0.2 và đối chiếu chính xác 16 dòng kết quả.** Không cần HTTP server, database, remote JMX hay dependency bên ngoài. Files thử nghiệm tạm thời đã được dọn.
+**Compiled with `javac 24.0.2 --release 17`, executed on OpenJDK 24.0.2, and matched all 16 lines of output exactly.** Requires no HTTP server, database, remote JMX, or external dependencies. Temporary test files were cleaned up.
 
-### 8.4. Phân tích kết quả chi tiết
+### 8.4. Detailed analysis of results
 
-**Đăng ký và metadata:**
-- metricsRegistered/adminRegistered true: hai ObjectNames có tồn tại.
-- metricsOperations=0: Metrics MXBean chỉ có getters.
-- counterUnits=requests: DescriptorKey units được JMX phản ánh.
-- counterKind=counter: DescriptorKey metricType được phản ánh.
+**Registration and metadata:**
+- `metricsRegistered`/`adminRegistered` true: both `ObjectName`s exist.
+- `metricsOperations=0`: the `Metrics` MXBean exposes getters only.
+- `counterUnits=requests`: `DescriptorKey` `units` is reflected by JMX.
+- `counterKind=counter`: `DescriptorKey` `metricType` is reflected by JMX.
 
-**Counters và gauge:**
-- Trước mô phỏng, tổng requests 10, failed 2, inFlight 3.
-- Khi startRequest, inFlight=4, counters chưa tăng.
-- Khi completeRequest(true), total=11, failed=3, inFlight=3.
-- Raw JMX getAttribute FailuresTotal trả Long bằng 3.
+**Counters and gauges:**
+- Initially: 10 total requests, 2 failed, 3 in flight.
+- On `startRequest`: `inFlight=4`, counters unchanged.
+- On `completeRequest(true)`: `total=11`, `failed=3`, `inFlight=3`.
+- Raw JMX `getAttribute` for `FailuresTotal` returns `Long` `3`.
 
-**Operation và validation:**
-- adminOperations=1: có operation changeWindowSeconds.
-- changeWindowSeconds(0) bị reject, cause là IllegalArgumentException, window vẫn bằng 60.
-- changeWindowSeconds(120) thành công; cả getter của admin bean và metrics snapshot đều thấy 120.
+**Operations and validation:**
+- `adminOperations=1`: exposes `changeWindowSeconds`.
+- `changeWindowSeconds(0)` is rejected, cause is `IllegalArgumentException`, window stays `60`.
+- `changeWindowSeconds(120)` succeeds; both the admin bean getter and the metrics snapshot see `120`.
 
 **Lifecycle:**
-- remoteConnectorOpened=false: không mở remote port.
-- unregistered=true: cuối chương trình đã unregister hai beans.
+- `remoteConnectorOpened=false`: no remote port opened.
+- `unregistered=true`: both beans are unregistered at program end.
 
-### 8.5. Phân biệt điều ví dụ chứng minh và điều chưa chứng minh
+### 8.5. Distinguishing what the example proves from what it does not prove
 
-| Điều đã kiểm chứng | Điều chưa kiểm chứng |
+| What was verified | What was NOT verified |
 | --- | --- |
-| Hai MXBeans đăng ký đúng | Remote TLS/auth được cấu hình |
-| Metadata counter/gauge/units có mặt | Collector tự diễn giải metadata đúng |
-| Immutable Snapshot có bốn fields | Tính nhất quán của mọi external data source |
-| Valid/invalid admin parameter | Một observer role bị từ chối invoke |
-| MBeanInfo liệt kê số operations đúng | ACL theo từng ObjectName |
-| Local MBeanServer cleanup | RMI registry đã được bảo vệ |
-| Biên dịch Java 17-compatible | Load test/concurrency production |
+| Both MXBeans register properly | Remote TLS/auth configuration |
+| Counter/gauge/units metadata present | Collectors interpreting metadata properly |
+| Immutable `Snapshot` has four fields | Consistency of arbitrary external data sources |
+| Valid/invalid admin parameters | An observer role being denied `invoke` |
+| `MBeanInfo` lists exact operation counts | Per-`ObjectName` ACLs |
+| Local `MBeanServer` cleanup | RMI registry security |
+| Java 17-compatible compilation | Production load/concurrency testing |
 
-Một bài test local là bước đầu để xác nhận API và dữ liệu. **Không dùng kết quả local để tuyên bố hệ thống remote JMX đã an toàn.**
+A local test is the first step to verify APIs and data structures. **Never use local test results to claim a remote JMX system is secure.**
 
-### 8.6. Những chi tiết cần cải thiện cho production
+### 8.6. Details to improve for production
 
-- Source demo đăng ký bean metrics trước bean admin, rồi mới vào try/finally. Nếu đăng ký bean admin lỗi, metrics bean có thể chưa được unregister; production nên có startup rollback cho **partial registration failures**.
-- Counter long có thể overflow nếu dùng rất lâu với tốc độ cực cao; có policy/monitoring theo epoch.
-- Một instance reset counters sau restart; expose process start time cho collector.
-- Getter chỉ tính toán trong memory; thực tế có thể cần bounded cache và sample timestamp.
-- Operation thay cấu hình theo AtomicReference nhưng chưa có audit principal, because không có remote auth context.
-- Không có separate admin role thật trong source; phải triển khai ở connector/server boundary.
-- Không có rate limiting; cần budget cho môi trường nhiều collectors.
+- The demo registers the metrics bean before the admin bean, then enters `try/finally`. If registering the admin bean fails, the metrics bean would remain registered; production code needs startup rollback for **partial registration failures**.
+- Long counters can overflow over extremely long runtimes at high rates; define epoch policies/monitoring.
+- An instance resets counters on restart; expose process start time for collectors.
+- Getters here read in-memory values; real systems may need bounded caches and sample timestamps.
+- The config operation updates `AtomicReference` without auditing a principal, since there is no remote auth context.
+- There is no real separate admin role in source; it must be enforced at the connector/server boundary.
+- There is no rate limiting; budget for environments with multiple collectors.
 
 ---
 
-## 9. Giới hạn truy cập JMX: ba tầng bảo vệ
+## 9. Restricting JMX access: three layers of defense
 
-### 9.1. Network và transport
+### 9.1. Network and transport
 
-JMX remote qua RMI có thể đưa bề mặt quản trị của JVM ra mạng. Khi mở remote connector, phải giới hạn:
+Remote JMX over RMI exposes the JVM's management surface over the network. When enabling a remote connector, restrict:
 
-- Mạng private/quản trị được phép.
-- Firewall ingress/egress.
-- TLS encryption và server identity verification.
-- Client authentication/certificates khi phù hợp.
-- RMI registry và connector endpoint; không chỉ một port.
-- Credential rotation, revocation và expiration.
-- Giới hạn số kết nối và timeouts.
-- Không public JMX endpoint ra Internet.
+- Authorized private/management networks only.
+- Ingress/egress firewalls.
+- TLS encryption and server identity verification.
+- Client authentication/certificates where appropriate.
+- Both the RMI registry and connector endpoint—not just a single port.
+- Credential rotation, revocation, and expiration.
+- Connection counts and timeouts.
+- Never expose a JMX endpoint to the public Internet.
 
-**Không đặt cấu hình tắt authentication hoặc TLS trên production** chỉ vì công cụ JConsole kết nối khó.
+**Never disable authentication or TLS in production** just because JConsole is inconvenient to configure.
 
-### 9.2. Authentication và Authorization
+### 9.2. Authentication and Authorization
 
-Ready-to-use JMX management agent có chính sách cơ bản dựa trên authentication và role access file. Theo Oracle Java SE 26 Monitoring and Management Guide, các mức thường gặp:
+The ready-to-use JMX management agent supports basic policy using authentication and a role access file. Per the Oracle Java SE 26 Monitoring and Management Guide, typical levels are:
 
-| Role/access | Hành vi cơ bản |
+| Role/access | Basic behavior |
 | --- | --- |
-| readonly | Đọc MBean attributes, nghe notifications; không được mutate |
-| readwrite | Đọc/ghi attributes và invoke operations, trong phạm vi policy tương ứng |
+| `readonly` | Read MBean attributes, listen to notifications; cannot mutate |
+| `readwrite` | Read/write attributes and invoke operations, within applicable policy scope |
 
-Đây là một mô hình quyền cơ bản. **readwrite có thể rộng hơn nhu cầu của một operator chỉ cần đổi WindowSeconds**, nên phải đánh giá cơ chế fine-grained authorization nếu có yêu cầu quyền tối thiểu.
+This is a coarse-grained permission model. **`readwrite` can be broader than needed for an operator who should only invoke `WindowSeconds` changes**, so evaluate fine-grained authorization when least privilege is required.
 
-Một connector custom có thể dùng **MBeanServerForwarder** hoặc lớp ủy quyền tương đương để kiểm soát ObjectName, operation và principal; việc triển khai phải kiểm tra mọi đường thao tác, không chỉ invoke mà cả setAttribute, register/unregister.
+A custom connector can use **`MBeanServerForwarder`** or an equivalent delegation layer to check `ObjectName`, operation, and principal; the implementation must guard every path—not just `invoke`, but also `setAttribute` and `register`/`unregister`.
 
-### 9.3. File password và cảnh báo hiện hành
+### 9.3. Password files and current warnings
 
-Oracle Java SE 26 ghi rõ **file-based password authentication của ready-to-use JMX agent lưu password dạng clear text và được xem là chỉ phù hợp development**. Với production, cân nhắc secure login configuration, certificate-based client authentication hoặc hạ tầng identity được thiết kế an toàn.
+Oracle Java SE 26 explicitly notes that **file-based password authentication in the ready-to-use JMX agent stores passwords in cleartext and is considered suitable only for development**. In production, use secure login configurations, certificate-based client authentication, or a properly secured identity infrastructure.
 
-Ngoài ra, tài liệu cảnh báo nguy cơ khi client lấy remote connector stub từ **RMI registry không an toàn**, kể cả khi một phần kết nối bật TLS. Đừng coi mỗi thiết lập ssl=true là đủ bảo vệ mọi endpoint. Bảo vệ registry, connector, credentials và network boundary đầy đủ.
+In addition, the documentation warns of risks when clients fetch remote connector stubs from an **unsecured RMI registry**, even if part of the connection uses TLS. Never assume `ssl=true` alone protects every endpoint. Secure the registry, connector, credentials, and network boundary completely.
 
-### 9.4. Fine-grained policy mong muốn
+### 9.4. Desired fine-grained policy
 
 ~~~text
 Observer:
@@ -828,53 +828,53 @@ Platform administrator:
   broader access with approved authentication, audit, TLS
 ~~~
 
-Sơ đồ này là **policy cần cấu hình và test**, không phải điều tự diễn ra vì tên domain có chữ metrics/admin. Nếu quyền readwrite của connector áp dụng quá rộng, lựa chọn an toàn có thể là **không expose operation nguy hiểm** qua JMX.
+This diagram shows **the policy you must configure and test**, not behavior that happens automatically just because domain names contain `metrics` or `admin`. If connector `readwrite` privileges are too coarse, the safer choice may be **not exposing dangerous operations over JMX at all**.
 
-### 9.5. Ba loại kiểm tra không thay thế nhau
+### 9.5. Three non-interchangeable checks
 
-1. **Transport security**: người ngoài không thể nghe lén/giả mạo kết nối.
-2. **Authorization**: caller được phép đọc/gọi đúng những thao tác nào.
-3. **Business validation**: dù caller hợp lệ, operation vẫn từ chối input nguy hiểm hoặc sai range.
+1. **Transport security**: outsiders cannot eavesdrop or spoof connections.
+2. **Authorization**: which exact reads/calls the caller is permitted to perform.
+3. **Business validation**: even for authorized callers, operations reject out-of-range or dangerous inputs.
 
-Một connector có TLS nhưng cho readwrite mọi operation vẫn có rủi ro; một operation validation tốt nhưng không auth vẫn có rủi ro; một role readonly không loại bỏ nhu cầu redaction nếu attributes chứa secret.
+A connector with TLS that grants `readwrite` to every operation remains risky; strict operation validation without auth remains risky; a `readonly` role does not eliminate redaction needs if attributes contain secrets.
 
-### 9.6. Operation impact metadata không phải ACL
+### 9.6. Operation impact metadata is not an ACL
 
-**MBeanOperationInfo.getImpact()** có thể là ACTION, INFO, ACTION_INFO hoặc UNKNOWN. Đây là metadata, **không tự thực thi quyền**. Tương tự, việc getOperations() thấy một operation tồn tại không có nghĩa client có quyền invoke nó.
+**`MBeanOperationInfo.getImpact()`** can return `ACTION`, `INFO`, `ACTION_INFO`, or `UNKNOWN`. That is descriptive metadata, **not access enforcement**. Likewise, `getOperations()` listing an operation does not mean a client is authorized to invoke it.
 
 ---
 
-## 10. Thiết kế và giới hạn thao tác quản trị
+## 10. Designing and bounding management operations
 
-### 10.1. Giới hạn tham số
+### 10.1. Parameter bounds
 
-Với changeWindowSeconds, demo nhận 10–3600. Production nên test ít nhất:
+For `changeWindowSeconds`, the demo accepts 10–3600. Production should test at least:
 
 | Input | Expected |
 | --- | --- |
-| -1 | Reject |
-| 0 | Reject |
-| 9 | Reject |
-| 10 | Accept |
-| 60 | Accept |
-| 120 | Accept |
-| 3600 | Accept |
-| 3601 | Reject |
-| Wrong Java signature | JMX lookup/ReflectionException |
-| Unauthenticated/unauthorized | Deny trước implementation |
-| Repeated 120 | Target state remains 120 |
+| `-1` | Reject |
+| `0` | Reject |
+| `9` | Reject |
+| `10` | Accept |
+| `60` | Accept |
+| `120` | Accept |
+| `3600` | Accept |
+| `3601` | Reject |
+| Wrong Java signature | JMX lookup / `ReflectionException` |
+| Unauthenticated/unauthorized | Deny before reaching implementation |
+| Repeated `120` | Target state remains `120` |
 
-Chương trình chính đã thực sự kiểm tra 0 và 120. Những inputs khác là **danh sách QA cần bổ sung**, không được gọi là đã chạy.
+The main program actually tested `0` and `120`. All other inputs form an **additional QA checklist**, not tests claimed as already run.
 
-### 10.2. Idempotency và timeout
+### 10.2. Idempotency and timeouts
 
-Một operation thay config theo target value thường an toàn hơn operation tăng/giảm tương đối. Nếu remote JMX timeout, client không thể suy rằng operation chưa chạy; phải đọc lại state, xác định retry semantics, tránh thay đổi lặp.
+An operation setting a config to a target value is generally safer than relative increments/decrements. If remote JMX times out, clients cannot assume the operation did not execute; read state back and define retry semantics to avoid duplicate mutations.
 
-Nếu operation có side effects phức tạp, cân nhắc requestId/idempotency key, một job status hoặc approval workflow thay vì gọi đồng bộ.
+For operations with complex side effects, consider a `requestId`/idempotency key, job status polling, or an approval workflow instead of a synchronous call.
 
-### 10.3. Audit cho admin calls
+### 10.3. Auditing admin calls
 
-Một audit event có thể có:
+An audit event can record:
 
 ~~~text
 event=jmx_operation
@@ -887,118 +887,118 @@ durationMs=...
 correlationId=...
 ~~~
 
-Đây là ví dụ định dạng, **không phải output của chương trình**. Không ghi raw password, session tokens, PII hoặc arbitrary body values. Với thao tác bị từ chối, cũng cần audit điều kiện và caller identity nếu đã xác minh.
+This is a format example, **not program output**. Never log raw passwords, session tokens, PII, or arbitrary payloads. Denied attempts must also be audited along with conditions and verified caller identity.
 
-### 10.4. Read-only monitoring không đồng nghĩa dữ liệu được công khai
+### 10.4. Read-only monitoring does not mean public data
 
-Ngay cả metrics getter cũng có thể rò:
+Even metric getters can leak:
 
-- Token/credential nếu expose nhầm.
-- Hostname, internal topology, socket addresses nhạy cảm.
-- User IDs trong ObjectName/Map keys.
-- Business secrets qua error message.
-- Transaction details nếu lộ ở Snapshot.
+- Accidental tokens or credentials.
+- Sensitive hostnames, internal topologies, or socket addresses.
+- User IDs in `ObjectName`s or Map keys.
+- Business secrets via error messages.
+- Transaction details leaked inside `Snapshot`.
 
-Chỉ export aggregate values đã được duyệt, kiểm soát retention của logs và cân nhắc query allowlist/size limits.
+Export only approved aggregates, control log retention, and enforce query allowlists/size limits.
 
-### 10.5. Rate limiting cho monitoring và admin
+### 10.5. Rate limiting monitoring and admin calls
 
-Mỗi lời gọi getAttribute có thể chạy code application. Dù readonly, một caller polling liên tục vẫn có thể gây CPU/GC pressure. Giới hạn access/collector frequency, getter latency, map size và số concurrent connections.
+Every `getAttribute` call executes application code. Even read-only, rapid polling from callers can create CPU/GC pressure. Bound collector frequency, getter latency, map sizes, and concurrent connections.
 
-Đối với admin operation, cần thêm operation-specific concurrency policy, chẳng hạn chỉ cho một reconfiguration đang chạy, có cancellation/rollback và timeout.
+For admin operations, add operation-specific concurrency controls, such as permitting only one active reconfiguration at a time with cancellation/rollback and timeouts.
 
 ---
 
-## 11. Kiểm thử metrics và schema
+## 11. Testing metrics and schemas
 
 ### 11.1. Metric semantics unit tests
 
 | Case | Expected |
 | --- | --- |
-| Initial state | requests=10, failed=2, active=3 |
-| startRequest | active=4, counters unchanged |
-| completeRequest(true) | requests=11, failed=3, active=3 |
-| completeRequest(false) | requests tăng, failures giữ nguyên |
-| No active request to complete | Fail, không giảm active âm |
-| Concurrent updates | Không mất increment |
-| Atomic snapshot read | Invariants trên một record giữ đúng |
-| Process reset | Collector nhận diện epoch thay đổi |
-| Counter overflow | Policy rõ, không âm bất ngờ |
-| GetSnapshot under load | Latency/size nằm trong budget |
+| Initial state | `requests=10`, `failed=2`, `active=3` |
+| `startRequest` | `active=4`, counters unchanged |
+| `completeRequest(true)` | `requests=11`, `failed=3`, `active=3` |
+| `completeRequest(false)` | `requests` increments, `failures` unchanged |
+| No active request to complete | Fails without driving `active` negative |
+| Concurrent updates | No lost increments |
+| Atomic snapshot read | Single-record invariants hold |
+| Process reset | Collector detects epoch change |
+| Counter overflow | Defined policy, no surprise negative values |
+| `getSnapshot` under load | Latency/size stay within budget |
 
-Không nên viết tests phụ thuộc vào lịch chạy thread không xác định. Với concurrency tests, dùng CountDownLatch và assert tổng số increments, không dựa vào order log.
+Avoid writing tests dependent on non-deterministic thread scheduling. For concurrency tests, use `CountDownLatch` and assert total increments rather than log ordering.
 
 ### 11.2. Metadata tests
 
-- Kiểm tra RequestMetrics đã được MXBean introspection nhận diện.
-- Kiểm tra **RequestsTotal** là read-only attribute.
-- Kiểm tra **metricsOperations=0** theo fixture.
-- Kiểm tra descriptor fields **units=requests**, **metricType=counter**.
-- Kiểm tra **InFlight** có kind=gauge.
-- Kiểm tra Snapshot được trả là **CompositeData** với bốn items.
-- Kiểm tra không có secret-bearing attribute.
-- Kiểm tra attribute names/types/units giữ tương thích khi đổi phiên bản.
+- Verify `RequestMetrics` is recognized by MXBean introspection.
+- Verify **`RequestsTotal`** is a read-only attribute.
+- Verify **`metricsOperations=0`** per the fixture.
+- Verify descriptor fields **`units=requests`** and **`metricType=counter`**.
+- Verify **`InFlight`** has `kind=gauge`.
+- Verify `Snapshot` returns **`CompositeData`** with four items.
+- Verify no attribute carries secrets.
+- Verify attribute names/types/units maintain compatibility across versions.
 
 ### 11.3. Operation tests
 
-- Gọi invalid input: ném exception và state unchanged.
-- Gọi valid input: state được cập nhật.
-- Gọi lại cùng target: final state giữ nguyên.
-- Gọi sai method name hoặc signature: lỗi có ngữ nghĩa rõ.
-- Gọi sau unregister: **InstanceNotFoundException**.
-- Đăng ký trùng ObjectName: **InstanceAlreadyExistsException**.
-- Lỗi khi register bean thứ hai: rollback bean thứ nhất.
-- Hai operators race: không mất hoặc ghi đè sai state theo contract.
-- Long-running operation timeout: không tạo orphan state.
-- Audit có principal, operation name và outcome.
+- Invalid input: throws exception and state stays unchanged.
+- Valid input: updates state.
+- Repeating the same target: final state stays unchanged.
+- Wrong method name or signature: clear semantic error.
+- Invoking after unregister: **`InstanceNotFoundException`**.
+- Duplicate `ObjectName` registration: **`InstanceAlreadyExistsException`**.
+- Failure registering second bean: rolls back first bean.
+- Two operators racing: no lost or corrupted state per contract.
+- Long-running operation timeout: leaves no orphan state.
+- Audit includes principal, operation name, and outcome.
 
-### 11.4. Security tests bắt buộc khi có remote connector
+### 11.4. Mandatory security tests when a remote connector is enabled
 
-Trong **môi trường test cô lập**:
+In an **isolated test environment**:
 
-1. Observer principal có thể đọc metric attributes được cấp quyền.
-2. Observer **không thể invoke** admin operation.
-3. Observer không thể set writable attribute nếu có.
-4. Operator có thể gọi đúng operation đã whitelist.
-5. Operator không thể gọi các unrelated destructive operations.
-6. Unauthenticated user không thể kết nối remote connector.
-7. TLS handshake với certificate/hostname sai bị từ chối.
-8. Firewall từ mạng ngoài phạm vi chặn management endpoints.
-9. RMI registry không bị spoofing/stub retrieval attack theo cấu hình.
-10. Denied access tạo audit phù hợp mà không lộ password.
-11. Gọi operation invalid từ admin vẫn bị business validation từ chối.
-12. Khi connection bị ngắt giữa operation, client không retry mù quáng.
+1. Observer principal can read authorized metric attributes.
+2. Observer **cannot invoke** admin operations.
+3. Observer cannot write writable attributes if any exist.
+4. Operator can invoke allowlisted operations.
+5. Operator cannot invoke unrelated destructive operations.
+6. Unauthenticated users cannot connect to the remote connector.
+7. TLS handshake with invalid certificate/hostname is rejected.
+8. Firewalls block management endpoints from unauthorized external networks.
+9. RMI registry is hardened against spoofing/stub retrieval attacks per config.
+10. Denied access generates appropriate audit records without leaking passwords.
+11. Invalid operation input from an authorized admin is still rejected by business validation.
+12. When a connection drops mid-operation, the client does not retry blindly.
 
-**Ví dụ Java 17+ không thực hiện những security tests này.** Nó kiểm chứng API/logic, không chứng minh remote JMX security.
+**The Java 17+ example does not execute these security tests.** It verifies APIs and logic, not remote JMX security.
 
 ### 11.5. Schema compatibility tests
 
-Một generic client không cần domain class vẫn phải biết item names/types. Nếu đổi Snapshot.requestsTotal thành Snapshot.completed, client cũ có thể hỏng. Hãy:
+Even without domain classes, a generic client depends on item names and types. Renaming `Snapshot.requestsTotal` to `Snapshot.completed` breaks older clients. Therefore:
 
-- Tránh rename types/attribute names âm thầm.
-- Không đổi units từ ms sang seconds khi giữ cùng tên.
-- Thêm fields với contract backward-compatible.
-- Có versioned ObjectName/interface khi breaking changes.
-- Test Java 17 client với runtime production.
-- Test enum/String conversions và nullability.
-- Đối chiếu các fields quan trọng của MBeanInfo, không so toàn bộ toString dễ bị thay đổi metadata thứ yếu.
+- Avoid silently renaming types or attribute names.
+- Never switch units from ms to seconds while keeping the same name.
+- Add fields only in backward-compatible ways.
+- Version `ObjectName`s/interfaces for breaking changes.
+- Test Java 17 clients against the production runtime.
+- Test enum/String conversions and nullability.
+- Compare critical `MBeanInfo` fields rather than full `toString()` dumps that vary in minor metadata.
 
 ---
 
-## 12. Concurrency và vòng đời của MXBean
+## 12. Concurrency and MXBean lifecycle
 
-### 12.1. Getter có thể bị gọi đồng thời
+### 12.1. Getters can be invoked concurrently
 
-Một JMX connector có thể phục vụ nhiều collectors/callers. Getters phải an toàn trước concurrent reads. Demo dùng **AtomicReference<Snapshot>**. Với dữ liệu phức tạp, dùng immutable publication hoặc synchronization đúng.
+A JMX connector may serve multiple collectors/callers simultaneously. Getters must be safe under concurrent reads. The demo uses **`AtomicReference<Snapshot>`**. For complex data, use immutable publication or proper synchronization.
 
-Không trả một Map mutable được internal service sử dụng rồi sửa trong lúc JMX đang serialize; tốt hơn tạo bounded immutable snapshot.
+Never return a mutable `Map` still being mutated by internal services while JMX serializes it; construct a bounded immutable snapshot instead.
 
 ### 12.2. Registration/unregistration lifecycle
 
-Dịch vụ cần register MBeans khi component khởi động thành công và unregister khi shutdown. **ObjectName** phải có convention ổn định và tránh collisions với MBeans khác.
+Services should register MBeans once the component starts cleanly and unregister on shutdown. **`ObjectName`** must follow a stable convention avoiding collisions with other MBeans.
 
 ~~~java
-// MẢNH MINH HỌA:
+// ILLUSTRATIVE SNIPPET:
 ObjectName name = new ObjectName(
         "demo.metrics:type=Requests,name=primary");
 server.registerMBean(new Metrics(state), name);
@@ -1009,144 +1009,144 @@ try {
 }
 ~~~
 
-Nếu register nhiều beans, phải xử lý **partial startup failure**. Không để bean đầu tiên sống sót nếu bean sau đăng ký lỗi và component đã được rollback.
+When registering multiple beans, handle **partial startup failures**. Never leave the first bean registered if a subsequent bean fails to register and component startup rolls back.
 
-### 12.3. Client không nên giữ trạng thái registry vĩnh viễn
+### 12.3. Clients should not assume eternal registry state
 
-MBean có thể bị unregister/re-register giữa **queryNames**, **getMBeanInfo** và **getAttribute**. Caller phải xử lý InstanceNotFoundException hoặc schema mismatch, có retry/backoff hạn chế nếu phù hợp. Cache metadata có thể cần refresh sau redeploy.
+An MBean can be unregistered/re-registered between **`queryNames`**, **`getMBeanInfo`**, and **`getAttribute`**. Callers must handle `InstanceNotFoundException` or schema mismatches, using bounded retry/backoff where suitable. Cached metadata may need refreshing after redeploys.
 
-### 12.4. Mỗi JVM là một metric scope
+### 12.4. Each JVM is a separate metric scope
 
-Hai JVMs có cùng ObjectName không chia sẻ số liệu; counter của mỗi instance khác nhau. Dashboard cluster phải gắn instance identity/epoch, nhận biết restart và có aggregation phù hợp.
+Two JVMs sharing the same `ObjectName` do not share metrics; each instance maintains its own counters. Cluster dashboards must tag instance identity/epoch, recognize restarts, and aggregate appropriately.
 
 ~~~text
 JVM A: RequestsTotal=100
 JVM B: RequestsTotal=70
 
-Nếu định nghĩa và khoảng đo khớp, tổng có thể =170.
-Nhưng gauge của replicated queue không được sum mù quáng.
+If definitions and windows align, sum can = 170.
+However, a replicated queue's gauge must not be blindly summed.
 ~~~
 
-OS/container networking và JMX connector exposure cũng cần được tính riêng cho từng instance. Không nhất thiết mở remote JMX cho mọi pod chỉ để lấy metrics; có thể dùng exporter/collector cục bộ theo mô hình bảo mật của platform.
+OS/container networking and JMX connector exposure must also be scoped per instance. You do not need to open remote JMX on every pod just to collect metrics; a local exporter/collector matching the platform's security model is often preferable.
 
-### 12.5. Tính sẵn sàng của ứng dụng chính quan trọng hơn dashboard
+### 12.5. Availability of the main application outweighs the dashboard
 
-Một monitoring getter thất bại không nên làm service chính dừng xử lý request. Một MXBean admin operation lỗi không được để lại cấu hình nửa chừng. Nếu endpoint quản trị down, core application vẫn cần failure isolation phù hợp. Đặt timeout, circuit breaker hoặc cache theo ngữ cảnh nếu getter buộc phụ thuộc remote data.
+A failing monitoring getter must never crash request processing in the main service. A failing MXBean admin operation must never leave half-applied configuration. If management endpoints fail, core application logic needs proper failure isolation. Apply timeouts, circuit breakers, or contextual caches if a getter must query remote data.
 
 ---
 
-## 13. Anti-pattern và khắc phục
+## 13. Anti-patterns and remedies
 
-| Sai lầm | Rủi ro | Hướng đúng |
+| Mistake | Risk | Proper approach |
 | --- | --- | --- |
-| Export tất cả service getters | Rò secrets/PII | Public management contract tối thiểu |
-| Counter bị decrement thường xuyên | Rate sai | Dùng gauge hoặc định nghĩa reset rõ |
-| Gauge bị dùng làm total | Chẩn đoán sai | Chọn metric type đúng |
-| Error ratio dùng totals cả đời nhưng gọi 5-minute ratio | Misleading | Window deltas |
-| Không ghi units | Dashboard nhầm ms/s | Descriptor và tài liệu |
-| Tưởng DescriptorKey ép metric behavior | Không có enforcement | Tests và business semantics |
-| Đọc nhiều Atomics riêng như một transaction | Snapshot lệch thời điểm | Immutable snapshot |
-| CAS lambda có side effects | Side effects có thể lặp | Pure update function |
-| Tạo MBean per user/request | Cardinality/PII bùng nổ | Aggregation/quotas |
-| Getter query DB lâu | Collector làm treo service | Cached/bounded getter |
-| Operation không check bounds | Config nguy hiểm | Validation |
-| Admin operation không có audit | Không truy vết | Audit + principal |
-| Operation retry không idempotent | Side effects nhân đôi | Set-target/check status |
-| Tách metrics/admin rồi tưởng readonly đã được cấp | Bypass quyền | Connector access controls |
-| Dựa vào operation impact metadata làm ACL | Unauthorized invoke | Authorization thật |
-| Mở JMX remote public | Attack surface lớn | Private network + TLS/auth |
-| RMI registry chưa bảo vệ | Stub/credential risk | Secure registry/connector |
-| Dùng file JMX password clear text làm production secret store | Lộ mật khẩu | Secure login/cert |
-| Readwrite quá rộng | Least-privilege violation | Fine-grained authorization |
-| Log tokens/PII trong JMX attributes | Sensitive data leakage | Aggregates/redaction |
-| Không test denied invoke | False assurance | Negative role test |
-| Không unregister MBeans | Leaks/stale registry | Lifecycle cleanup |
-| Partial registration failure | Leaked MBean | Rollback registrations |
-| Raw getAttribute cast sai OpenType | ClassCastException | CompositeData/OpenType |
-| Thay metric name/type/units không version | Dashboard hỏng | Compatibility tests |
-| Không kiểm thử restart | Negative deltas | Process epoch metrics |
-| MBean getter trả Map quá lớn | Out-of-memory/GC pressure | Bounded snapshots |
+| Exporting all service getters | Leaks secrets/PII | Minimal public management contract |
+| Frequently decrementing counters | Broken rates | Use gauges or explicit reset contracts |
+| Using gauges as totals | Wrong diagnostics | Pick the right metric type |
+| Computing 5-minute error ratio from lifetime totals | Misleading | Windowed deltas |
+| Omitting units | Dashboards confuse ms vs. s | Descriptors and docs |
+| Assuming `DescriptorKey` enforces metric behavior | No runtime enforcement | Tests and business semantics |
+| Reading separate Atomics as one transaction | Skewed snapshots | Immutable snapshot |
+| Side effects inside CAS lambdas | Duplicate side effects | Pure update functions |
+| Creating an MBean per user/request | Cardinality/PII explosion | Aggregation/quotas |
+| Getter running slow DB queries | Collector stalls service | Cached/bounded getters |
+| Unvalidated operation parameters | Dangerous configurations | Bounds validation |
+| Admin operations without audit logs | No traceability | Audit + principal |
+| Retrying non-idempotent operations | Double side effects | Set-target / status check |
+| Separating metrics/admin assuming read-only access | Authorization bypass | Connector access controls |
+| Using operation impact metadata as an ACL | Unauthorized invoke | Real authorization |
+| Opening remote JMX publicly | Large attack surface | Private network + TLS/auth |
+| Unsecured RMI registry | Stub/credential risk | Hardened registry/connector |
+| Cleartext JMX password files in production | Password exposure | Secure login / certificates |
+| Overly broad `readwrite` roles | Violates least privilege | Fine-grained authorization |
+| Exposing tokens/PII in JMX attributes | Sensitive data leakage | Aggregates/redaction |
+| Never testing denied invocations | False confidence | Negative role tests |
+| Not unregistering MBeans | Leaks / stale registry | Lifecycle cleanup |
+| Partial registration failure | Leaked MBean | Registration rollback |
+| Casting raw `getAttribute` to wrong OpenType | `ClassCastException` | `CompositeData`/`OpenType` |
+| Changing metric names/types/units without versioning | Broken dashboards | Compatibility tests |
+| Not testing restarts | Negative deltas | Process epoch metrics |
+| MBean getter returning oversized Maps | OOM / GC pressure | Bounded snapshots |
 
 ---
 
-## 14. Bài tập tự luyện
+## 14. Practice exercises
 
-1. Chạy chương trình, giải thích vì sao metricsOperations=0 và adminOperations=1.
-2. Tìm descriptor của InFlight và assert metricType=gauge.
-3. Thêm BytesProcessedTotal kiểu long, đơn vị bytes, type counter.
-4. Thêm QueueDepth gauge và cho nó tăng/giảm trong simulation.
-5. Thêm processStartEpochMillis để báo counter reset.
-6. Thêm sample timestamp, đo thời gian stale của Snapshot.
-7. Viết errorRatio cho cùng sample window, xử lý denominator=0.
-8. Thiết kế bounded latency histogram và expose P95LatencyMillis.
-9. Thử completeRequest(false); xác minh FailuresTotal không tăng.
-10. Thử completeRequest khi inFlight=0; đảm bảo reject.
-11. Gửi 1000 updates concurrent và assert counters không mất increments.
-12. Thử window=9, 10, 3600, 3601 và kiểm tra state invariants.
-13. Thay changeWindowSeconds bằng setter, quan sát writable attribute behavior.
-14. Đọc MBeanInfo và khẳng định Metrics không có operations.
-15. Đọc CompositeData Snapshot bằng generic client không có server record class.
-16. Đổi tên một record component và viết schema compatibility test.
-17. Thêm một metrics getter tốn CPU vào sandbox và đo polling overhead.
-18. Tạo fake collector có rate limit và backoff.
-19. Mô phỏng partial registration failure và rollback.
-20. Unregister MBean rồi thử getAttribute để xử lý InstanceNotFoundException.
-21. Tạo một operation không idempotent và thiết kế idempotency key.
-22. Thử wrong method signature trong JMX invoke.
-23. Thiết kế policy observer chỉ đọc metrics và operator chỉ được gọi changeWindowSeconds.
-24. Tạo remote connector bảo mật trong môi trường test, xác nhận observer bị deny khi invoke.
-25. Kiểm thử xác thực TLS/hostname và RMI registry policy.
-26. Tạo audit log cho valid/invalid/denied operation, không chứa credentials.
-27. Viết threat model cho remote JMX trong container/private network.
-28. Xây collector nhận biết counter reset sau restart.
-29. Test instance A/B aggregation và tránh sum gauge của replicated resource.
-30. So sánh MXBean với OpenTelemetry/Prometheus exporter trong workload có nhiều metrics.
+1. Run the program and explain why `metricsOperations=0` and `adminOperations=1`.
+2. Inspect the descriptor of `InFlight` and assert `metricType=gauge`.
+3. Add `long BytesProcessedTotal` with unit `bytes` and type `counter`.
+4. Add a `QueueDepth` gauge and make it rise and fall during simulation.
+5. Add `processStartEpochMillis` to signal counter resets.
+6. Add a sample timestamp and measure `Snapshot` staleness.
+7. Implement `errorRatio` for the same sample window, handling denominator `0`.
+8. Design a bounded latency histogram and expose `P95LatencyMillis`.
+9. Test `completeRequest(false)` and verify `FailuresTotal` does not increment.
+10. Test `completeRequest` when `inFlight=0` and verify rejection.
+11. Dispatch 1,000 concurrent updates and assert counters lose zero increments.
+12. Test `window=9`, `10`, `3600`, and `3601`, verifying state invariants.
+13. Replace `changeWindowSeconds` with a setter and observe writable attribute behavior.
+14. Inspect `MBeanInfo` and confirm `Metrics` exposes zero operations.
+15. Read `CompositeData` `Snapshot` from a generic client lacking the server record class.
+16. Rename a record component and write a schema compatibility test.
+17. Add a CPU-heavy metrics getter in a sandbox and measure polling overhead.
+18. Implement a mock collector with rate limiting and backoff.
+19. Simulate a partial registration failure and implement rollback.
+20. Unregister an MBean, then call `getAttribute` to handle `InstanceNotFoundException`.
+21. Create a non-idempotent operation and add an idempotency key.
+22. Test invoking with an incorrect method signature over JMX `invoke`.
+23. Design a policy allowing `observer` to read metrics only and `operator` to invoke only `changeWindowSeconds`.
+24. Stand up a secured remote connector in a test environment and confirm `observer` is denied on `invoke`.
+25. Test TLS/hostname verification and RMI registry policies.
+26. Emit audit logs for valid, invalid, and denied operations without credentials.
+27. Write a threat model for remote JMX inside a container/private network.
+28. Build a collector that detects counter resets after restarts.
+29. Test aggregating instances A and B without blindly summing gauges of replicated resources.
+30. Compare MXBeans against OpenTelemetry/Prometheus exporters under high-metric-volume workloads.
 
 ---
 
-## 15. Checklist production
+## 15. Production checklist
 
-- [ ] Có public MXBean interface đúng convention/annotation.
-- [ ] Management API chỉ expose các giá trị và thao tác thực sự cần thiết.
-- [ ] Counter/gauge/derived statistics được phân loại chính xác.
-- [ ] Mỗi metric có name/type/unit/scope/update/reset semantics.
-- [ ] Không coi descriptor metadata là runtime validation.
-- [ ] Counter không giảm vô ý, gauge không âm khi contract cấm âm.
-- [ ] Có immutable snapshot khi cần tính nhất quán đa fields.
-- [ ] CAS update lambda không có side effects.
-- [ ] Tránh high cardinality và maps/lists không giới hạn.
-- [ ] Getters nhẹ, bounded, side-effect-free.
-- [ ] Có latency/CPU/GC budget cho polling.
-- [ ] Phân tách metrics và admin operations theo trách nhiệm.
-- [ ] Không nghĩ ObjectName riêng tự tạo authorization.
-- [ ] Admin operations có min/max, preconditions, timeouts.
-- [ ] Operations có idempotency/retry/audit/rollback plan.
-- [ ] Chỉ trao quyền invoke/write cho principals được phép.
-- [ ] Khi cần least privilege, dùng fine-grained connector/server authorization.
-- [ ] MBeanOperationInfo impact không được dùng như ACL.
-- [ ] Remote JMX chỉ có trên quản trị network đã được phép.
-- [ ] TLS/authentication và RMI registry security được cấu hình, xác minh.
-- [ ] Không tắt TLS/auth để dùng production.
-- [ ] Không dùng password file cleartext như production secret store.
-- [ ] Không để metrics attrs chứa secrets/PII/raw tokens.
-- [ ] Kiểm thử observer role không thể invoke operation.
-- [ ] Kiểm thử operator không thể gọi unrelated destructive operations.
-- [ ] Kiểm thử valid/invalid parameters và state unchanged khi reject.
-- [ ] Kiểm thử concurrency, stale snapshot, restart và overflow.
-- [ ] Có schema versioning và compatibility tests.
-- [ ] Có register/unregister lifecycle và partial failure cleanup.
-- [ ] Tách local Java API tests khỏi remote security integration tests.
-- [ ] Triển khai API còn được hỗ trợ trên Java 17+.
+- [ ] Public MXBean interface follows naming convention or `@MXBean` annotation.
+- [ ] Management API exposes only genuinely needed values and operations.
+- [ ] Counters, gauges, and derived statistics are properly classified.
+- [ ] Every metric documents name, type, unit, scope, update cadence, and reset semantics.
+- [ ] Descriptor metadata is never mistaken for runtime validation.
+- [ ] Counters never decrement unintentionally; gauges never go negative when prohibited by contract.
+- [ ] Immutable snapshots are used when cross-field consistency is required.
+- [ ] CAS update lambdas contain zero side effects.
+- [ ] High cardinality and unbounded maps/lists are avoided.
+- [ ] Getters are lightweight, bounded, and side-effect-free.
+- [ ] Latency/CPU/GC budgets are defined for polling.
+- [ ] Metrics and admin operations are separated by responsibility.
+- [ ] Separate `ObjectName`s are never assumed to provide authorization.
+- [ ] Admin operations enforce min/max bounds, preconditions, and timeouts.
+- [ ] Operations define idempotency, retry, audit, and rollback plans.
+- [ ] Invoke/write privileges are granted only to authorized principals.
+- [ ] Fine-grained connector/server authorization is used when least privilege is required.
+- [ ] `MBeanOperationInfo` impact metadata is never used as an ACL.
+- [ ] Remote JMX is restricted to authorized management networks.
+- [ ] TLS/authentication and RMI registry security are configured and verified.
+- [ ] TLS/auth is never disabled in production.
+- [ ] Cleartext password files are never used as production secret stores.
+- [ ] Metric attributes never expose secrets, PII, or raw tokens.
+- [ ] Tests verify `observer` role cannot invoke operations.
+- [ ] Tests verify `operator` cannot invoke unrelated destructive operations.
+- [ ] Tests cover valid/invalid parameters and unchanged state upon rejection.
+- [ ] Tests cover concurrency, stale snapshots, restarts, and overflow.
+- [ ] Schema versioning and compatibility tests are in place.
+- [ ] Register/unregister lifecycle and partial failure cleanup are implemented.
+- [ ] Local Java API tests are kept distinct from remote security integration tests.
+- [ ] Uses APIs supported on Java 17+.
 
-## Kết luận
+## Conclusion
 
-Thiết kế MXBean đúng bắt đầu từ ba câu hỏi: **chỉ số có ý nghĩa gì, thao tác nào có tác động gì và ai được phép truy cập?** Metrics phải có đơn vị, scope, loại counter/gauge và chính sách reset/sampling rõ ràng. Với nhiều fields cần nhất quán, xuất một immutable snapshot qua boundary được đồng bộ. Operations phải kiểm tra input, giới hạn side effects và có audit/idempotency plan.
+Proper MXBean design begins with three questions: **what do the metrics mean, what impact do the operations have, and who is authorized to access them?** Metrics require explicit units, scopes, counter/gauge classifications, and reset/sampling policies. When multiple fields must align, publish an immutable snapshot across a synchronized boundary. Operations must validate inputs, bound side effects, and carry audit/idempotency plans.
 
-**Việc tách Metrics MXBean và Admin MXBean chỉ tạo phân chia hợp đồng phần mềm, không tự bảo đảm bảo mật.** Phân quyền phải được thực thi ở JMX connector/server access layer. Với remote JMX, cần private network, TLS, authentication, least privilege, RMI registry protection và negative authorization tests.
+**Separating `Metrics` MXBeans and `Admin` MXBeans only divides the software contract—it does not provide security.** Authorization must be enforced at the JMX connector/server access layer. Remote JMX demands private networks, TLS, authentication, least privilege, RMI registry protection, and negative authorization tests.
 
-Ví dụ Java 17+ trong bài đã kiểm chứng counter/gauge, DescriptorKey metadata, immutable CompositeData snapshot, validation của operation và unregister lifecycle với **16 dòng output chính xác**. Hãy kết hợp những tests chức năng này với một bộ security integration tests riêng trước khi mở đường truy cập quản trị thật.
+The Java 17+ example verified counters/gauges, `DescriptorKey` metadata, immutable `CompositeData` snapshots, operation validation, and unregistration lifecycles with **16 exact lines of output**. Pair these functional tests with dedicated security integration tests before enabling real management access.
 
-**Tài liệu chính thức và tiêu chuẩn hiện hành:**
+**Current authoritative documentation and standards:**
 
 - [MXBean — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MXBean.html)
 - [MXBean — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MXBean.html)

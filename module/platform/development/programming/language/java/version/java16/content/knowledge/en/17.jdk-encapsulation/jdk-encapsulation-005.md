@@ -1,19 +1,19 @@
-# Khác biệt giữa truy cập thông thường và deep reflection
+# Differences Between Ordinary Access and Deep Reflection
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Đóng gói JDK  
-**Áp dụng:** Java 16 trở lên; module system và reflection tiếp tục áp dụng trong các JDK hiện đại.
+**Chapter:** JDK Encapsulation  
+**Applies to:** Java 16 and later; the module system and reflection continue to apply in modern JDKs.
 
-Java module system phân biệt việc một module công khai API cho module khác sử dụng với việc cho phép framework truy cập sâu vào các thành viên không công khai bằng reflection. Hai cơ chế thường bị nhầm là `exports` và `opens`.
+The Java module system distinguishes between a module exposing an API for other modules to use and allowing frameworks to deeply access non-public members using reflection. Two mechanisms often confused are `exports` and `opens`.
 
-- **Truy cập thông thường:** tuân theo quy tắc truy cập Java. Module đích cần đọc module nguồn; package chứa kiểu public phải được export cho module đích.
-- **Deep reflection:** cho phép framework vượt qua kiểm tra truy cập Java thông thường để đọc hoặc gọi thành viên `private`, `protected` hoặc package-private. Package chứa thành viên phải được mở cho module gọi reflection, trừ trường hợp module gọi và module khai báo thành viên là cùng một module.
+- **Ordinary access:** follows Java access rules. The target module must be read by the calling module; the package containing the public type must be exported to the target module.
+- **Deep reflection:** allows frameworks to bypass ordinary Java access checks to read or invoke `private`, `protected`, or package-private members. The package containing the member must be open to the reflection-calling module, unless the calling module and the declaring module are the same module.
 
-Việc gọi `getDeclaredField()` hoặc `getDeclaredMethod()` chỉ tìm thấy thành viên được khai báo; bản thân thao tác này không tự cấp quyền truy cập vào thành viên private. Khi framework cần bỏ qua kiểm tra truy cập, module system và trạng thái encapsulation của package vẫn được áp dụng.
+Calling `getDeclaredField()` or `getDeclaredMethod()` only locates the declared member; that operation itself does not automatically grant access to private members. When a framework needs to suppress access checks, the module system and package encapsulation state still apply.
 
-## 1. Truy cập thông thường là gì?
+## 1. What is ordinary access?
 
-Truy cập thông thường sử dụng API mà module chủ động công khai. Ví dụ, một module thư viện export package API:
+Ordinary access uses APIs that a module actively exposes. For example, a library module exports an API package:
 
 ```java
 module com.example.domain {
@@ -21,7 +21,7 @@ module com.example.domain {
 }
 ```
 
-Module client có thể khai báo dependency:
+A client module can declare the dependency:
 
 ```java
 module com.example.client {
@@ -29,7 +29,7 @@ module com.example.client {
 }
 ```
 
-Sau đó sử dụng các kiểu public trong package đã export:
+Then use the public types in the exported package:
 
 ```java
 import com.example.domain.api.Customer;
@@ -41,18 +41,18 @@ public final class CustomerService {
 }
 ```
 
-Ở đây:
+Here:
 
-- Module `com.example.client` đọc module `com.example.domain` nhờ `requires`.
-- Package `com.example.domain.api` được export.
-- Kiểu và thành viên public có thể được truy cập theo quy tắc Java thông thường.
-- Thành viên `private` bên trong `Customer` vẫn được bảo vệ.
+- Module `com.example.client` reads module `com.example.domain` via `requires`.
+- Package `com.example.domain.api` is exported.
+- Public types and members can be accessed according to ordinary Java rules.
+- `private` members inside `Customer` remain protected.
 
-`exports` không biến mọi thành viên của package thành public. Nó chỉ làm package có thể được truy cập theo quy tắc truy cập thông thường; modifier `public`, `protected`, package-private và `private` vẫn có ý nghĩa.
+`exports` does not make every member in the package public. It only makes the package accessible according to ordinary access rules; `public`, `protected`, package-private, and `private` modifiers still retain their meaning.
 
-## 2. Reflection thông thường vẫn tuân theo kiểm tra truy cập
+## 2. Ordinary reflection still obeys access checks
 
-Reflection API có thể tìm và gọi public member mà không cần mở package cho deep reflection:
+The Reflection API can locate and invoke public members without needing the package to be open for deep reflection:
 
 ```java
 import java.lang.reflect.Method;
@@ -63,20 +63,20 @@ static Object callPublicMethod(Object target) throws ReflectiveOperationExceptio
 }
 ```
 
-`getMethod()` tìm public method, còn `Method.invoke()` vẫn thực hiện kiểm tra quyền truy cập. Nếu class và method public nằm trong package được export phù hợp, thao tác reflection thông thường có thể thực hiện mà không cần `setAccessible(true)`.
+`getMethod()` locates public methods, while `Method.invoke()` still performs access permission checks. If the public class and method reside in an appropriately exported package, ordinary reflection operations can proceed without `setAccessible(true)`.
 
-Điều này gần với việc gọi public method trực tiếp trong mã Java. Reflection thay đổi cách chương trình tìm và gọi thành viên ở runtime; nó không mặc định tắt module encapsulation.
+This is close to calling a public method directly in Java code. Reflection changes how a program looks up and invokes members at runtime; it does not disable module encapsulation by default.
 
-## 3. Deep reflection vượt qua kiểm tra truy cập như thế nào?
+## 3. How does deep reflection bypass access checks?
 
-Deep reflection thường được framework dùng khi cần:
+Deep reflection is commonly used by frameworks when they need to:
 
-- Đọc hoặc ghi field `private` để ánh xạ object.
-- Gọi constructor hoặc method không public.
-- Tạo object từ dữ liệu mà không gọi constructor/factory public.
-- Thực hiện serialization, dependency injection hoặc mapping dựa trên metadata nội bộ.
+- Read or write `private` fields for object mapping.
+- Invoke non-public constructors or methods.
+- Construct objects from data without calling public constructors/factories.
+- Perform serialization, dependency injection, or mapping based on internal metadata.
 
-Ví dụ một framework tìm field private:
+Example of a framework looking up a private field:
 
 ```java
 import java.lang.reflect.Field;
@@ -96,23 +96,23 @@ static Object readPrivateField(Object target, String fieldName)
 }
 ```
 
-`getDeclaredField()` tìm field do class khai báo, kể cả field không public. `trySetAccessible()` yêu cầu JVM cho phép bỏ qua kiểm tra truy cập. Chỉ khi thao tác này thành công thì framework mới có thể đọc field private theo cách trên.
+`getDeclaredField()` finds fields declared by the class, including non-public fields. `trySetAccessible()` asks the JVM for permission to suppress access checks. Only when this operation succeeds can the framework read the private field as shown above.
 
-Deep reflection là quyền được module system kiểm soát. Nó không phải cách truy cập tùy ý mọi field của mọi class trong JVM.
+Deep reflection is a permission controlled by the module system. It is not a way to arbitrarily access any field of any class in the JVM.
 
-## 4. Phân biệt exports và opens
+## 4. Distinguishing exports and opens
 
-`exports` và `opens` phục vụ hai mục đích khác nhau:
+`exports` and `opens` serve two different purposes:
 
-| Cơ chế | Truy cập thông thường | Deep reflection | Thời điểm áp dụng |
+| Mechanism | Ordinary Access | Deep Reflection | When Applied |
 | --- | --- | --- | --- |
-| `exports p` | Có, cho public/protected API theo quy tắc Java | Không tự cấp quyền truy cập private | Compile time và runtime |
-| `exports p to m` | Có, chỉ cho module `m` | Không tự cấp quyền truy cập private | Compile time và runtime |
-| `opens p` | Không cấp quyền truy cập Java thông thường khi package chưa export | Có, cho deep reflection từ các module khác | Runtime |
-| `opens p to m` | Không cấp quyền truy cập Java thông thường | Có, chỉ cho module `m` | Runtime |
-| `open module x` | Không tự export package cho mã Java khác | Mở tất cả package của module cho deep reflection | Runtime |
+| `exports p` | Yes, for public/protected APIs per Java rules | Does not automatically grant private access | Compile time and runtime |
+| `exports p to m` | Yes, only to module `m` | Does not automatically grant private access | Compile time and runtime |
+| `opens p` | Does not grant ordinary Java access when package is not exported | Yes, for deep reflection from other modules | Runtime |
+| `opens p to m` | Does not grant ordinary Java access | Yes, only to module `m` | Runtime |
+| `open module x` | Does not automatically export packages to other Java code | Opens all packages of the module for deep reflection | Runtime |
 
-Ví dụ module công khai API và chỉ mở một package nội bộ cho framework:
+Example of a module exposing an API and opening only an internal package to a framework:
 
 ```java
 module com.example.domain {
@@ -121,17 +121,17 @@ module com.example.domain {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Client Java thông thường sử dụng API trong `com.example.domain.api`.
-- Framework module `com.example.mapper` có thể dùng deep reflection trên các class trong `com.example.domain.internal`.
-- Các package khác vẫn được đóng kín đối với deep reflection từ module khác.
+- Ordinary Java clients use APIs in `com.example.domain.api`.
+- Framework module `com.example.mapper` can use deep reflection on classes in `com.example.domain.internal`.
+- Other packages remain closed to deep reflection from other modules.
 
-`opens` không thay thế `exports`. Nếu mã nguồn cần import và gọi trực tiếp một kiểu public từ package, package đó phải được export theo module graph. Ngược lại, nếu framework chỉ cần deep reflection tại runtime, mở đúng package là cơ chế phù hợp hơn export toàn package.
+`opens` does not replace `exports`. If source code needs to directly import and call a public type from a package, that package must be exported in the module graph. Conversely, if a framework only needs deep reflection at runtime, opening the exact package is more appropriate than exporting the entire package.
 
-## 5. Ví dụ module mở đúng package cho framework
+## 5. Example of a module opening the exact package to a framework
 
-Giả sử ứng dụng có hai module:
+Suppose an application has two modules:
 
 ```text
 com.example.domain
@@ -139,10 +139,10 @@ com.example.domain
   └── com.example.domain.internal
 
 com.example.mapper
-  └── framework ánh xạ object bằng reflection
+  └── framework mapping objects via reflection
 ```
 
-Module domain:
+Domain module:
 
 ```java
 module com.example.domain {
@@ -151,7 +151,7 @@ module com.example.domain {
 }
 ```
 
-Module framework đọc module domain để nhận các kiểu public API và object được chuyển qua API:
+The framework module reads the domain module to receive public API types and objects passed through the API:
 
 ```java
 module com.example.mapper {
@@ -159,7 +159,7 @@ module com.example.mapper {
 }
 ```
 
-Class nội bộ:
+Internal class:
 
 ```java
 package com.example.domain.internal;
@@ -173,7 +173,7 @@ public final class Account {
 }
 ```
 
-Framework trong module `com.example.mapper` nhận object `Account` qua một API hoặc callback, sau đó đọc field:
+The framework in module `com.example.mapper` receives an `Account` object via an API or callback, then reads the field:
 
 ```java
 package com.example.mapper;
@@ -192,22 +192,22 @@ public final class AccountMapper {
 }
 ```
 
-Package `com.example.domain.internal` không cần export chỉ để framework deep-reflect vào field private. Directive `opens ... to com.example.mapper` cấp đúng quyền reflection cho module được chỉ định.
+The `com.example.domain.internal` package does not need to be exported just so the framework can deep-reflect into private fields. The `opens ... to com.example.mapper` directive grants exact reflection permission to the specified module.
 
-Trong thiết kế thực tế, nếu framework cần tạo object, hãy cân nhắc constructor/factory public hoặc SPI trước. Deep reflection tạo coupling vào cấu trúc nội bộ của class; đổi tên field hoặc thay đổi constructor có thể phá cấu hình framework.
+In real designs, if a framework needs to construct objects, consider public constructors/factories or SPIs first. Deep reflection creates coupling to a class's internal structure; renaming a field or changing a constructor can break framework configuration.
 
-## 6. trySetAccessible, setAccessible và canAccess
+## 6. trySetAccessible, setAccessible, and canAccess
 
-Các API hiện hành nên dùng:
+Current APIs to use:
 
-| API | Hành vi |
+| API | Behavior |
 | --- | --- |
-| `trySetAccessible()` | Thử bỏ qua kiểm tra truy cập; trả `true` nếu thành công, `false` nếu module access không cho phép |
-| `setAccessible(true)` | Yêu cầu bỏ qua kiểm tra truy cập; có thể ném `InaccessibleObjectException` nếu không được phép |
-| `canAccess(target)` | Kiểm tra caller hiện có thể truy cập member trên target hay không |
-| `getDeclaredField()` / `getDeclaredMethod()` | Tìm member được khai báo, không tự bỏ qua kiểm tra truy cập |
+| `trySetAccessible()` | Attempts to suppress access checks; returns `true` on success, `false` if module access disallows it |
+| `setAccessible(true)` | Requests suppressing access checks; may throw `InaccessibleObjectException` if not permitted |
+| `canAccess(target)` | Checks whether the current caller can access the member on target |
+| `getDeclaredField()` / `getDeclaredMethod()` | Looks up declared members without suppressing access checks |
 
-Ví dụ xử lý `trySetAccessible()`:
+Example handling `trySetAccessible()`:
 
 ```java
 Field field = type.getDeclaredField("secret");
@@ -223,13 +223,13 @@ if (field.canAccess(instance)) {
 }
 ```
 
-Với static field hoặc constructor, đối số target của `canAccess()` phải là `null`. Với instance field hoặc method, truyền đúng object tương ứng. Truyền target không đúng loại hoặc dùng `null` cho instance member sẽ gây `IllegalArgumentException`.
+For static fields or constructors, the target argument to `canAccess()` must be `null`. For instance fields or methods, pass the corresponding object. Passing a mismatched target type or `null` for an instance member causes `IllegalArgumentException`.
 
-Không dựa vào `isAccessible()` trong code mới; API này đã deprecated từ Java 9 và không diễn đạt đúng câu hỏi “caller có thể truy cập member hay không”. Dùng `canAccess()` và `trySetAccessible()` để thể hiện ý định rõ ràng.
+Do not rely on `isAccessible()` in new code; this API has been deprecated since Java 9 and does not accurately answer "can the caller access this member". Use `canAccess()` and `trySetAccessible()` to express intent clearly.
 
-## 7. InaccessibleObjectException và cách xử lý
+## 7. InaccessibleObjectException and how to handle it
 
-Khi code gọi `setAccessible(true)` nhưng module không mở package cần thiết, JVM có thể ném `InaccessibleObjectException`:
+When code calls `setAccessible(true)` but the module has not opened the required package, the JVM may throw `InaccessibleObjectException`:
 
 ```java
 import java.lang.reflect.Field;
@@ -237,81 +237,81 @@ import java.lang.reflect.Field;
 static Object readStringInternals(String value)
         throws ReflectiveOperationException {
     Field field = String.class.getDeclaredField("value");
-    field.setAccessible(true); // Có thể ném InaccessibleObjectException.
+    field.setAccessible(true); // May throw InaccessibleObjectException.
     return field.get(value);
 }
 ```
 
-Ví dụ này chỉ nhằm minh họa hành vi bị chặn. Không dùng reflection vào field nội bộ của `String` trong ứng dụng production. Cấu trúc nội bộ của JDK không phải API ổn định; kiểu lưu trữ có thể thay đổi giữa các phiên bản.
+This example is only meant to illustrate blocked behavior. Do not use reflection into internal fields of `String` in production applications. Internal JDK structures are not stable APIs; storage types can change across versions.
 
-Khi gặp exception:
+When encountering this exception:
 
-1. Xác định class/module khai báo member.
-2. Xác định package chứa member.
-3. Xác định module gọi reflection.
-4. Kiểm tra package có được mở cho module gọi hay không.
-5. Ưu tiên API public hoặc cơ chế mở package có phạm vi nhỏ.
-6. Chỉ dùng `--add-opens` như biện pháp chuyển tiếp khi chưa thể sửa module descriptor hoặc thư viện.
+1. Identify the class/module declaring the member.
+2. Identify the package containing the member.
+3. Identify the module invoking reflection.
+4. Check whether the package is open to the calling module.
+5. Prefer public APIs or narrow package-opening mechanisms.
+6. Only use `--add-opens` as a transitional measure when the module descriptor or library cannot yet be modified.
 
-Không bắt `InaccessibleObjectException` rồi tiếp tục như thể field đã được đọc thành công. Nếu framework không thể hoạt động khi thiếu quyền reflection, báo lỗi cấu hình với tên module/package cần mở.
+Do not catch `InaccessibleObjectException` and continue as though the field were read successfully. If a framework cannot operate without reflection permission, report a configuration error naming the module/package that must be opened.
 
-## 8. Dùng --add-opens khi cần cấu hình lúc khởi chạy
+## 8. Using --add-opens when launch-time configuration is needed
 
-`--add-opens` mở một package của module nguồn cho module đích tại runtime:
+`--add-opens` opens a source module's package to a target module at runtime:
 
 ```sh
 java --add-opens com.example.domain/com.example.domain.internal=com.example.mapper \
      -m com.example.app/com.example.app.Main
 ```
 
-Nếu framework chạy trên classpath (thuộc unnamed module), có thể dùng target `ALL-UNNAMED`:
+If the framework runs on the classpath (belonging to the unnamed module), the target `ALL-UNNAMED` can be used:
 
 ```sh
 java --add-opens java.base/java.lang=ALL-UNNAMED \
      -jar legacy-app.jar
 ```
 
-Đối số có dạng:
+The argument has the form:
 
 `--add-opens source-module/package=target-module`
 
-Ví dụ trên mở `java.lang` trong `java.base` cho tất cả unnamed modules. Đây là quyền rộng; chỉ dùng khi thư viện cũ thực sự cần và có kế hoạch loại bỏ. Với ứng dụng module hóa, ưu tiên mở package cho đúng module framework thay vì `ALL-UNNAMED`.
+The example above opens `java.lang` in `java.base` to all unnamed modules. This is a broad permission; use it only when a legacy library genuinely needs it and there is a plan to remove it. For modular applications, prefer opening the package to the exact framework module instead of `ALL-UNNAMED`.
 
-`--add-opens` là tùy chọn runtime. Nó không làm package có thể được import trực tiếp trong mã nguồn như một package đã export.
+`--add-opens` is a runtime option. It does not make the package directly importable in source code like an exported package.
 
-## 9. Đừng nhầm --add-opens với --add-exports
+## 9. Do not confuse --add-opens with --add-exports
 
-Hai tùy chọn có mục đích khác nhau:
+The two options have different purposes:
 
-| Tùy chọn | Cấp quyền gì? | Có cho deep reflection private không? |
+| Option | What permission does it grant? | Does it allow private deep reflection? |
 | --- | --- | --- |
-| `--add-exports source/package=target` | Cho phép truy cập thông thường tới public types/members trong package | Không |
-| `--add-opens source/package=target` | Mở package cho deep reflection tại runtime | Có |
+| `--add-exports source/package=target` | Allows ordinary access to public types/members in the package | No |
+| `--add-opens source/package=target` | Opens the package for deep reflection at runtime | Yes |
 
-Ví dụ:
+Examples:
 
-- Một thư viện cần import public class trong package chưa export: xem xét `--add-exports` hoặc sửa module descriptor.
-- Một framework cần truy cập private field qua reflection: cần package được `opens` hoặc `--add-opens`.
+- A library needs to import a public class in an unexported package: consider `--add-exports` or updating the module descriptor.
+- A framework needs to access private fields via reflection: the package needs `opens` or `--add-opens`.
 
-Không dùng `--add-exports` để chữa `InaccessibleObjectException` khi framework cần truy cập private member. Tùy chọn này không mở package cho deep reflection.
+Do not use `--add-exports` to fix `InaccessibleObjectException` when a framework needs to access private members. That option does not open a package for deep reflection.
 
-## 10. Strong encapsulation của JDK hiện đại
+## 10. Strong encapsulation of modern JDKs
 
-Java 16 đặt strong encapsulation của các thành phần nội bộ JDK làm mặc định theo JEP 396. Java 17 tiếp tục mạnh hóa việc đóng gói các internal API theo JEP 403. Vì vậy, ứng dụng không nên dựa vào việc reflection có thể truy cập tùy ý các package nội bộ như `java.lang`, `java.util` hoặc các package implementation khác.
+Java 16 made strong encapsulation of JDK internal components the default per JEP 396. Java 17 continued strengthening encapsulation of internal APIs per JEP 403. Therefore, applications should not rely on reflection being able to arbitrarily access internal packages such as `java.lang`, `java.util`, or other implementation packages.
 
-Điểm cần nhớ:
+Points to remember:
 
-- Public API được tài liệu hóa là hợp đồng tương thích mà ứng dụng nên dùng.
-- Internal package/class không phải API ổn định dù có thể tìm thấy bằng reflection ở một runtime cụ thể.
-- `--add-opens` có thể hỗ trợ migration cho thư viện cũ, nhưng tạo phụ thuộc vào chi tiết implementation.
-- `--illegal-access` không còn là cách mở rộng quyền truy cập hữu ích trên JDK hiện đại; từ Java 17 tùy chọn này không khôi phục hành vi truy cập reflection cũ.
-- Một số API nội bộ đặc biệt vẫn được duy trì vì lý do tương thích, nhưng không nên xem đó là lời mời sử dụng internal API mới.
+- Documented public APIs are the compatibility contract applications should use.
+- Internal packages/classes are not stable APIs even if reachable via reflection on a specific runtime.
+- `--add-opens` can assist migration for legacy libraries, but creates dependencies on implementation details.
+- `--illegal-access` is no longer a useful way to widen access on modern JDKs; starting in Java 17 this option does not restore legacy reflection access behavior.
+- Certain special internal APIs remain maintained for compatibility reasons, but should not be treated as an invitation to adopt new internal API dependencies.
 
-Không xây kiến trúc mới dựa trên việc đọc field private của class thuộc JDK. Hãy tìm API public, API chuẩn thay thế hoặc nâng cấp framework đã hỗ trợ module system.
+Do not build new architectures around reading private fields of JDK classes. Look for public APIs, standard replacement APIs, or upgrade frameworks that already support the module system.
 
-## 11. Khi nào nên dùng opens trong module-info.java?
+## 11. When to use opens in module-info.java?
 
-Ưu tiên directive `opens` có phạm vi cụ thể khi module của bạn chủ động hỗ trợ framework:
+Prefer scoped `opens` directives when your module actively supports a framework:
 
 ```java
 module com.example.application {
@@ -322,9 +322,9 @@ module com.example.application {
 }
 ```
 
-Chỉ package `com.example.application.persistence` được mở cho `com.example.mapper`. Package API khác vẫn tuân theo export và modifier truy cập bình thường.
+Only the `com.example.application.persistence` package is open to `com.example.mapper`. Other API packages still follow normal export and access modifiers.
 
-Directive `open module` mở mọi package của module cho deep reflection:
+The `open module` directive opens every package of the module for deep reflection:
 
 ```java
 open module com.example.legacy {
@@ -332,48 +332,48 @@ open module com.example.legacy {
 }
 ```
 
-Cách này hữu ích trong một số ứng dụng legacy cần framework reflection trên nhiều package, nhưng phạm vi rộng hơn đáng kể. Với module mới, dùng `opens package to framework.module` cho từng package cần thiết để giữ encapsulation rõ ràng.
+This is useful in certain legacy applications requiring framework reflection across many packages, but its scope is substantially broader. For new modules, use `opens package to framework.module` for each needed package to keep encapsulation clear.
 
-Một module có `open` không tự động export package cho truy cập Java thông thường. Deep reflection và ordinary access vẫn là hai cơ chế riêng.
+An `open` module does not automatically export packages for ordinary Java access. Deep reflection and ordinary access remain two separate mechanisms.
 
-## 12. Chọn API thay thế deep reflection khi có thể
+## 12. Choosing alternatives to deep reflection when possible
 
-Deep reflection có chi phí bảo trì: framework phụ thuộc vào tên field, cấu trúc class và quyền mở package. Cân nhắc các lựa chọn:
+Deep reflection carries maintenance costs: frameworks depend on field names, class structures, and package-opening permissions. Consider these alternatives:
 
-| Nhu cầu | Lựa chọn nên ưu tiên |
+| Need | Preferred Option |
 | --- | --- |
-| Đọc dữ liệu object | Getter hoặc public accessor |
-| Tạo object | Constructor/factory public hoặc builder |
-| Tích hợp framework | SPI, annotation processor hoặc cấu hình mapping được hỗ trợ |
-| Truy cập private member có chủ đích trong cùng module | Reflection hoặc method handle với kiểm soát module rõ ràng |
-| Truy cập API của JDK | Public Java SE API được tài liệu hóa |
-| Kiểm tra phụ thuộc JDK internals | Phân tích dependency và nâng cấp thư viện |
+| Reading object data | Getters or public accessors |
+| Creating objects | Public constructors/factories or builders |
+| Framework integration | Supported SPIs, annotation processors, or mapping configurations |
+| Intentional private member access within the same module | Reflection or method handles with explicit module control |
+| Accessing JDK APIs | Documented public Java SE APIs |
+| Checking JDK internals dependencies | Dependency analysis and library upgrades |
 
-`MethodHandles.privateLookupIn()` cũng chịu quy tắc module access; nó không phải lối tắt để vượt qua package chưa được mở. Nếu dùng method handles cho deep access, package phải mở cho module gọi và module của caller phải đọc module khai báo class đích.
+`MethodHandles.privateLookupIn()` is also subject to module access rules; it is not a shortcut to bypass an unopened package. When using method handles for deep access, the package must be open to the calling module and the caller's module must read the module declaring the target class.
 
-## 13. Checklist chẩn đoán deep reflection
+## 13. Deep reflection diagnostic checklist
 
-1. Thành viên cần truy cập là public API hay chi tiết private implementation?
-2. Code đang dùng `getMethod()` hay `getDeclaredMethod()`/`getDeclaredField()`?
-3. Có đang nhầm việc tìm thấy member với việc được phép truy cập member không?
-4. Module nguồn đã export package cho ordinary access chưa?
-5. Package đã mở cho đúng module framework khi cần deep reflection chưa?
-6. `trySetAccessible()` trả về `false` hay `setAccessible(true)` ném `InaccessibleObjectException`?
-7. Có thể dùng getter, constructor, factory hoặc SPI thay deep reflection không?
-8. Nếu cần `--add-opens`, đã giới hạn đúng source package và target module chưa?
-9. Có đang dùng `ALL-UNNAMED` quá rộng không?
-10. Có nhầm `--add-exports` với `--add-opens` không?
-11. Framework đã được nâng cấp để hỗ trợ Java module system chưa?
-12. Ứng dụng có còn phụ thuộc JDK internal API không?
+1. Is the member to be accessed part of a public API or a private implementation detail?
+2. Is the code using `getMethod()` or `getDeclaredMethod()`/`getDeclaredField()`?
+3. Is locating a member being confused with having permission to access the member?
+4. Has the source module exported the package for ordinary access?
+5. Is the package opened to the exact framework module when deep reflection is needed?
+6. Does `trySetAccessible()` return `false` or does `setAccessible(true)` throw `InaccessibleObjectException`?
+7. Can getters, constructors, factories, or SPIs be used instead of deep reflection?
+8. If `--add-opens` is needed, have the exact source package and target module been scoped down?
+9. Is `ALL-UNNAMED` being used too broadly?
+10. Are `--add-exports` and `--add-opens` being confused?
+11. Has the framework been upgraded to support the Java module system?
+12. Does the application still depend on JDK internal APIs?
 
-**Ghi nhớ:** Truy cập thông thường dựa trên `requires`, `exports` và modifier Java; deep reflection cần package được mở bằng `opens` hoặc `--add-opens`. `getDeclaredField()` chỉ tìm member, không cấp quyền truy cập. Dùng `trySetAccessible()` để kiểm tra khả năng mở quyền, xử lý `InaccessibleObjectException` đúng nguyên nhân và ưu tiên API public. Trên JDK hiện đại, strong encapsulation là mặc định; đừng dựa vào reflection tới JDK internals hoặc tùy chọn `--illegal-access` đã lỗi thời.
+**Key takeaway:** Ordinary access relies on `requires`, `exports`, and Java modifiers; deep reflection requires packages to be opened with `opens` or `--add-opens`. `getDeclaredField()` only locates a member and does not grant access. Use `trySetAccessible()` to check access-enabling capability, handle `InaccessibleObjectException` at its root cause, and prefer public APIs. On modern JDKs, strong encapsulation is the default; do not rely on reflection into JDK internals or the obsolete `--illegal-access` option.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [JEP 261 — Module System: exports, opens và module access](https://openjdk.org/jeps/261).
+- [JEP 261 — Module System: exports, opens, and module access](https://openjdk.org/jeps/261).
 - [JEP 396 — Strongly Encapsulate JDK Internals by Default, Java 16](https://openjdk.org/jeps/396).
 - [JEP 403 — Strongly Encapsulate JDK Internals, Java 17](https://openjdk.org/jeps/403).
-- [Java SE 26 API — `AccessibleObject`, `trySetAccessible`, `canAccess` và `setAccessible`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
+- [Java SE 26 API — `AccessibleObject`, `trySetAccessible`, `canAccess`, and `setAccessible`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
 - [Java SE 26 API — `InaccessibleObjectException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/InaccessibleObjectException.html).
-- [Java SE 26 API — `Module`, `isExported` và `isOpen`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html).
+- [Java SE 26 API — `Module`, `isExported`, and `isOpen`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html).
 - [Java SE 26 API — `MethodHandles.privateLookupIn`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html#privateLookupIn(java.lang.Class,java.lang.invoke.MethodHandles.Lookup)).

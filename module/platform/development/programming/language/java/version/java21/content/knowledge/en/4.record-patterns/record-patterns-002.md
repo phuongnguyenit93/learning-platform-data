@@ -1,18 +1,18 @@
-# Kiểm tra kiểu và tách các component trong một lần matching
+# Type Checking and Extracting Components in a Single Match
 
-Record pattern (mẫu record) cho phép kiểm tra một giá trị có thuộc một kiểu record hay không, đồng thời lấy các component của record thành biến để sử dụng ngay. Thay vì kiểm tra kiểu, ép kiểu rồi gọi từng accessor, ta mô tả cấu trúc cần khớp ngay trong một pattern.
+A record pattern lets you test whether a value belongs to a record type while extracting the record's components into variables for immediate use. Instead of checking the type, casting, and calling each accessor one by one, you describe the structure to match directly in a single pattern.
 
-Trong Java 21, Record Patterns là tính năng chính thức theo JEP 440. Có thể sử dụng trong biểu thức `instanceof` và kết hợp với pattern matching cho `switch` mà không cần bật preview feature. Bài học này tập trung vào cú pháp Java 21 đã được chuẩn hóa.
+In Java 21, Record Patterns are a standard feature under JEP 440. They can be used in `instanceof` expressions and combined with pattern matching for `switch` without enabling preview features. This lesson focuses on the standardized Java 21 syntax.
 
-## Từ kiểm tra kiểu đến tách component
+## From Type Checking to Component Extraction
 
-Giả sử có record biểu diễn tọa độ:
+Suppose you have a record representing coordinates:
 
 ```java
 record Point(int x, int y) { }
 ```
 
-Nếu chỉ cần kiểm tra kiểu và giữ toàn bộ đối tượng, type pattern là đủ:
+If you only need to check the type and keep the whole object, a type pattern is enough:
 
 ```java
 static void describe(Object value) {
@@ -22,7 +22,7 @@ static void describe(Object value) {
 }
 ```
 
-Nếu cần cả hai component, record pattern thực hiện kiểm tra kiểu và tách component trong cùng một biểu thức:
+If you need both components, a record pattern performs the type check and extracts the components in the same expression:
 
 ```java
 static void describe(Object value) {
@@ -32,26 +32,26 @@ static void describe(Object value) {
 }
 ```
 
-Với `Point(int x, int y)`, Java thực hiện các bước sau:
+With `Point(int x, int y)`, Java performs the following steps:
 
-1. Kiểm tra `value` có phải là một đối tượng `Point` hay không.
-2. Gọi accessor tương ứng với component thứ nhất và khớp kết quả với pattern `int x`.
-3. Gọi accessor của component thứ hai và khớp kết quả với pattern `int y`.
-4. Chỉ khi toàn bộ pattern khớp, các biến `x` và `y` mới được khởi tạo và có thể sử dụng trong nhánh `if`.
+1. Check whether `value` is an instance of `Point`.
+2. Call the accessor for the first component and match the result against the pattern `int x`.
+3. Call the accessor for the second component and match the result against the pattern `int y`.
+4. Only when the entire pattern matches are the variables `x` and `y` initialized and available in the `if` branch.
 
-Danh sách component phải theo đúng thứ tự khai báo trong record. Với `record Point(int x, int y)`, `Point(int x, int y)` là đúng thứ tự; record pattern không chọn component theo tên và không cho phép đảo vị trí hai component.
+The component list must follow the exact declaration order in the record. Given `record Point(int x, int y)`, `Point(int x, int y)` is in the right order; a record pattern does not select components by name and does not allow swapping the positions of two components.
 
-| Cách viết | Kết quả |
+| Syntax | Result |
 |---|---|
-| `value instanceof Point p` | Kiểm tra kiểu và giữ đối tượng trong biến `p` |
-| `value instanceof Point(int x, int y)` | Kiểm tra kiểu, gọi accessor và lấy hai component vào `x`, `y` |
-| `value instanceof Point(var x, var y)` | Tương tự, nhưng để compiler suy luận kiểu của từng biến |
+| `value instanceof Point p` | Checks the type and holds the object in variable `p` |
+| `value instanceof Point(int x, int y)` | Checks the type, calls accessors, and extracts both components into `x` and `y` |
+| `value instanceof Point(var x, var y)` | Same behavior, while letting the compiler infer the type of each variable |
 
-Record pattern chỉ áp dụng cho record class. Với một class thông thường không khai báo dưới dạng record, không thể dùng cú pháp `SomeClass(...)` để tách các field hoặc thuộc tính của nó.
+A record pattern applies only to record classes. For an ordinary class not declared as a record, you cannot use the `SomeClass(...)` syntax to extract its fields or properties.
 
-## Kiểu component và `var`
+## Component Types and `var`
 
-Kiểu trong từng vị trí pattern phải tương thích với kiểu component tương ứng. Có thể ghi kiểu tường minh để thể hiện rõ dữ liệu:
+The type in each pattern position must be compatible with the corresponding component type. You can write explicit types to make the data clear:
 
 ```java
 record Employee(String name, int level, boolean active) { }
@@ -64,24 +64,24 @@ static void printEmployee(Object value) {
 }
 ```
 
-Hoặc dùng `var` để compiler suy luận kiểu từ khai báo record:
+Or use `var` so the compiler infers the types from the record declaration:
 
 ```java
 static void printEmployee(Object value) {
     if (value instanceof Employee(var name, var level, var active)) {
-        // name có kiểu String, level có kiểu int, active có kiểu boolean
+        // name has type String, level has type int, active has type boolean
         System.out.println(name + " - level " + level);
     }
 }
 ```
 
-`var` trong component pattern không làm mất thông tin kiểu. Nó lấy kiểu component đã khai báo trong record, vì vậy compiler vẫn kiểm tra kiểu khi sử dụng biến.
+`var` in a component pattern does not discard type information. It takes the component type declared in the record, so the compiler still performs type checking when the variables are used.
 
-Record pattern cần có một pattern cho mỗi component theo đúng thứ tự. Nếu không cần dùng giá trị của một component, có thể đặt tên biến như `var ignored` rồi không sử dụng biến đó. Cú pháp này vẫn thực hiện việc lấy và khớp component; Java 21 không có wildcard `_` ổn định để bỏ qua component trong record pattern.
+A record pattern must include one pattern for each component in exact order. If you do not need a component's value, you can name a variable such as `var ignored` and leave it unused. This syntax still extracts and matches the component; Java 21 does not have a stable `_` wildcard to omit a component in a record pattern.
 
-## Tách dữ liệu từ record lồng nhau
+## Extracting Data from Nested Records
 
-Một component của record có thể là một record khác. Ta có thể đặt record pattern bên trong record pattern để đi sâu vào cấu trúc dữ liệu mà không cần viết nhiều lần kiểm tra kiểu và gọi accessor.
+A component of a record can be another record. You can place a record pattern inside another record pattern to drill down into the data structure without writing multiple type checks and accessor calls.
 
 ```java
 record Address(String city, String district) { }
@@ -97,9 +97,9 @@ static void printCustomer(Object value) {
 }
 ```
 
-Pattern `Customer(...)` kiểm tra đối tượng ngoài. Component `address` tiếp tục được kiểm tra và tách bằng `Address(...)`. Nếu tất cả các cấp đều khớp, các biến `name`, `city` và `district` được sử dụng trực tiếp trong nhánh `if`.
+The pattern `Customer(...)` checks the outer object. The `address` component is then tested and extracted with `Address(...)`. If all levels match, the variables `name`, `city`, and `district` can be used directly inside the `if` branch.
 
-Có thể kết hợp record pattern với type pattern ở từng cấp. Ví dụ, record `SearchResult` có component `Object value`; chỉ xử lý khi component đó là `Customer`:
+You can combine record patterns with type patterns at each level. For example, suppose the `SearchResult` record has an `Object value` component and should only be processed when that component is a `Customer`:
 
 ```java
 record SearchResult(String source, Object value) { }
@@ -115,11 +115,11 @@ static void inspect(Object input) {
 }
 ```
 
-Ở ví dụ này, pattern `Customer(...)` vừa kiểm tra component `value` có phải `Customer` hay không, vừa tách tiếp các component của `Customer`.
+In this example, the `Customer(...)` pattern both checks whether the `value` component is a `Customer` and extracts the components of `Customer`.
 
-## Record pattern với record generic
+## Record Patterns with Generic Records
 
-Record pattern hỗ trợ record có tham số kiểu. Có thể ghi rõ kiểu tham số hoặc để compiler suy luận từ kiểu tĩnh của biểu thức được kiểm tra.
+Record patterns support records with type parameters. You can specify the type arguments explicitly or let the compiler infer them from the static type of the tested expression.
 
 ```java
 record Box<T>(T value) { }
@@ -131,22 +131,22 @@ static void printTextBox(Box<String> box) {
 }
 ```
 
-Vì `box` có kiểu `Box<String>`, compiler cũng có thể suy luận tham số kiểu và kiểu component:
+Because `box` has type `Box<String>`, the compiler can also infer the type argument and the component type:
 
 ```java
 static void printTextBox(Box<String> box) {
     if (box instanceof Box(var text)) {
-        // text được suy luận là String
+        // text is inferred as String
         System.out.println(text.toUpperCase());
     }
 }
 ```
 
-Việc suy luận kiểu cũng áp dụng cho record pattern lồng nhau. Tuy nhiên, pattern vẫn phải thỏa quy tắc tương thích kiểu của Java. Không thể dùng một kiểu tham số cụ thể nếu việc kiểm tra đòi hỏi unchecked conversion. Chẳng hạn, từ một biến raw type `Box`, không thể an toàn khẳng định component của nó là `String` chỉ bằng cách viết `Box<String>(String text)`.
+Type inference also applies to nested record patterns. However, the pattern must still satisfy Java's type compatibility rules. You cannot use a specific parameterized type if the check would require an unchecked conversion. For instance, given a raw-type variable `Box`, you cannot safely assert that its component is a `String` merely by writing `Box<String>(String text)`.
 
-## Dùng record pattern trong `switch`
+## Using Record Patterns in `switch`
 
-Java 21 hoàn thiện pattern matching cho `switch` theo JEP 441. Nhờ đó, mỗi nhánh có thể kiểm tra một kiểu record và tách component tương ứng.
+Java 21 finalized pattern matching for `switch` under JEP 441. As a result, each branch can test a record type and extract its corresponding components.
 
 ```java
 record Point(int x, int y) { }
@@ -162,19 +162,19 @@ static String classify(Object value) {
 }
 ```
 
-Mỗi nhánh `case Point(...)` vừa xác nhận kiểu record vừa lấy component. Mệnh đề `when` là guard (điều kiện bổ sung) của pattern trong `switch`; nó chỉ chạy sau khi record pattern khớp. Trong `if`, có thể kết hợp pattern với toán tử `&&` để kiểm tra điều kiện tương tự:
+Each `case Point(...)` branch both confirms the record type and extracts its components. The `when` clause is a pattern guard in `switch`; it runs only after the record pattern matches. In an `if` statement, you can combine a pattern with the `&&` operator to check a similar condition:
 
 ```java
 if (value instanceof Point(int x, int y) && x == y) {
-    System.out.println("Point nằm trên đường chéo y = x");
+    System.out.println("Point lies on the diagonal y = x");
 }
 ```
 
-Đặt các nhánh cụ thể trước nhánh tổng quát. Ví dụ `case Point(var x, var y)` khớp mọi `Point` không null, vì vậy nếu đặt trước một nhánh `Point(...)` hẹp hơn thì nhánh phía sau sẽ bị compiler xác định là unreachable (không thể đạt tới). Một pattern có guard như `when x == y` chỉ khớp khi điều kiện đúng, nên có thể đặt nhánh `Point(...)` tổng quát phía sau để xử lý các trường hợp còn lại.
+Place specific branches before general branches. For example, `case Point(var x, var y)` matches every non-null `Point`, so placing it before a narrower `Point(...)` branch causes the compiler to report the later branch as unreachable. A guarded pattern such as `when x == y` matches only when the condition is true, so a general `Point(...)` branch can be placed after it to handle the remaining cases.
 
-## Phạm vi của pattern variable
+## Scope of Pattern Variables
 
-Các biến được khai báo trong record pattern chỉ có thể được sử dụng tại nơi compiler xác định pattern đã khớp. Trong `if`, chúng có hiệu lực bên trong nhánh thành công và ở phần biểu thức bên phải của `&&` khi phần bên trái đã xác nhận pattern.
+Variables declared in a record pattern can only be used where the compiler determines that the pattern has matched. In an `if` statement, they are in scope inside the success branch and on the right-hand side of `&&` when the left-hand side has confirmed the pattern.
 
 ```java
 static int sumIfPoint(Object value) {
@@ -182,28 +182,28 @@ static int sumIfPoint(Object value) {
         return 0;
     }
 
-    // Nhánh không khớp đã return, vì vậy x và y đã được khởi tạo ở đây.
+    // The non-matching branch returned, so x and y are initialized here.
     return x + y;
 }
 ```
 
-Trong `switch`, các biến của record pattern chỉ có hiệu lực trong guard và phần thân của nhánh tương ứng. Không thể sử dụng `x`, `y` hoặc component variable của một nhánh ở nhánh `case` khác.
+In a `switch`, the variables of a record pattern are in scope only within the guard and the body of the corresponding branch. You cannot use `x`, `y`, or another branch's component variables inside a different `case` branch.
 
-## Xử lý `null`
+## Handling `null`
 
-Một record pattern ở cấp ngoài không khớp với `null`:
+A top-level record pattern does not match `null`:
 
 ```java
 Object value = null;
 
 if (value instanceof Point(int x, int y)) {
-    // Không chạy khi value là null.
+    // Does not run when value is null.
 }
 ```
 
-Với `switch`, nếu selector là `null`, cần có nhánh `case null` để xử lý. Nhánh `default` không tự động khớp với `null`; nếu không khai báo `case null`, việc switch trên giá trị null sẽ ném `NullPointerException`.
+With `switch`, if the selector is `null`, a `case null` branch is needed to handle it. The `default` branch does not automatically match `null`; if `case null` is omitted, switching on a null value throws `NullPointerException`.
 
-Đối với component kiểu tham chiếu, cần chú ý null ở từng cấp. `var` có thể nhận giá trị null, còn một record pattern lồng nhau không khớp với component null. Ví dụ:
+For reference-type components, pay attention to null at each level. `var` can accept a null value, whereas a nested record pattern does not match a null component. For example:
 
 ```java
 record Customer(String name, Address address) { }
@@ -211,7 +211,7 @@ record Customer(String name, Address address) { }
 static void inspectAddress(Object value) {
     if (value instanceof Customer(String name, var address)) {
         if (address == null) {
-            System.out.println(name + " chưa có địa chỉ");
+            System.out.println(name + " has no address yet");
         } else if (address instanceof Address(var city, var district)) {
             System.out.println(district + ", " + city);
         }
@@ -219,35 +219,35 @@ static void inspectAddress(Object value) {
 }
 ```
 
-Trong `Customer(String name, var address)`, `var address` nhận cả trường hợp component là null. Cách viết này hữu ích khi ứng dụng cho phép component tùy chọn. Ngược lại, `Customer(String name, Address(var city, var district))` yêu cầu component `address` phải là một `Address` không null để pattern lồng nhau khớp.
+In `Customer(String name, var address)`, `var address` also accepts the case where the component is null. This style is useful when an application allows optional components. Conversely, `Customer(String name, Address(var city, var district))` requires the `address` component to be a non-null `Address` for the nested pattern to match.
 
-Một type pattern dùng đúng kiểu hoặc kiểu cha tương thích với kiểu component được khai báo có thể là pattern vô điều kiện và vẫn khớp khi component có giá trị null. Nếu dùng một kiểu hẹp hơn kiểu khai báo của component, giá trị null không thể vượt qua phép kiểm tra kiểu đó. Vì vậy, không nên hiểu rằng toàn bộ component trong record pattern đều mặc định khác null; hãy xác định rõ component nào có thể null và kiểm tra phù hợp.
+A type pattern that uses the exact declared type of the component or a compatible supertype can be an unconditional pattern and will still match when the component's value is null. If a narrower type than the component's declared type is used, a null value cannot pass that type check. Therefore, do not assume that every component in a record pattern is non-null by default; identify which components may be null and check accordingly.
 
-## Những điểm cần nhớ khi áp dụng
+## Key Points to Remember in Practice
 
-| Tình huống | Hành vi |
+| Situation | Behavior |
 |---|---|
-| Giá trị ngoài không phải kiểu record được nêu | Pattern không khớp |
-| Giá trị ngoài là `null` | Record pattern không khớp |
-| Một component không khớp pattern tương ứng | Toàn bộ record pattern không khớp |
-| Component lồng nhau được kiểm tra bằng record pattern nhưng có giá trị `null` | Pattern lồng nhau không khớp |
-| Tất cả pattern ở mọi cấp đều khớp | Các pattern variable được khởi tạo |
-| Accessor của record ném exception khi được gọi | Quá trình matching kết thúc bằng `MatchException`, giữ exception gốc làm cause |
+| Outer value is not the named record type | Pattern does not match |
+| Outer value is `null` | Record pattern does not match |
+| A component does not match its corresponding pattern | Entire record pattern does not match |
+| Nested component tested by a record pattern has value `null` | Nested pattern does not match |
+| All patterns at every level match | Pattern variables are initialized |
+| Record accessor throws an exception when invoked | Matching terminates with `MatchException`, preserving the original exception as cause |
 
-Record pattern lấy component thông qua accessor method tương ứng, theo thứ tự component được khai báo. Nếu record có accessor được triển khai tường minh, logic của accessor vẫn được thực thi trong quá trình matching. Vì vậy, accessor nên trả về dữ liệu component ổn định và tránh side effect; không nên dựa vào record pattern để bỏ qua logic của accessor.
+A record pattern extracts components through the corresponding accessor methods, in the order the components are declared. If a record defines an explicit accessor, that accessor's logic is still executed during matching. Therefore, accessors should return stable component data and avoid side effects; do not rely on record patterns to bypass accessor logic.
 
-Record pattern cũng không tạo bản sao record và không thay đổi đối tượng ban đầu. Các biến pattern chỉ nhận giá trị trả về từ accessor để xử lý tiếp.
+A record pattern also does not create a copy of the record and does not mutate the original object. Pattern variables simply receive the values returned by the accessors for subsequent processing.
 
-Một số lưu ý về cú pháp và phiên bản:
+A few notes on syntax and versions:
 
-- Record Patterns được hoàn thiện trong Java 21; khi biên dịch mã nguồn Java 21 không cần `--enable-preview`.
-- Pattern matching cho `switch` cũng là tính năng chính thức từ Java 21; guard dùng từ khóa `when`.
-- Java 21 yêu cầu pattern cho từng component theo đúng thứ tự. Nếu không dùng một giá trị, đặt tên như `var ignored`.
-- Không dùng record pattern trong header của enhanced `for` như `for (Point(int x, int y) : points)`: cú pháp này không thuộc phiên bản Record Patterns được chuẩn hóa trong Java 21.
+- Record Patterns were finalized in Java 21; compiling Java 21 source code does not require `--enable-preview`.
+- Pattern matching for `switch` is also a standard feature starting in Java 21; guards use the `when` keyword.
+- Java 21 requires a pattern for each component in exact order. If a value is unused, give it a name such as `var ignored`.
+- Do not use a record pattern in the header of an enhanced `for` loop such as `for (Point(int x, int y) : points)`: that syntax is not part of the Record Patterns feature standardized in Java 21.
 
-## Ví dụ tổng hợp
+## Complete Example
 
-Ví dụ sau kết hợp `instanceof`, nested record pattern, generic record pattern và pattern matching trong `switch`:
+The following example combines `instanceof`, nested record patterns, generic record patterns, and pattern matching in `switch`:
 
 ```java
 public class RecordPatternDemo {
@@ -266,7 +266,7 @@ public class RecordPatternDemo {
         if (value instanceof Customer(
                 String name,
                 Address(var city, var district))) {
-            System.out.println(name + " sống tại " + district + ", " + city);
+            System.out.println(name + " lives in " + district + ", " + city);
         }
     }
 
@@ -299,16 +299,16 @@ public class RecordPatternDemo {
 }
 ```
 
-Có thể biên dịch bằng JDK 21 với:
+You can compile with JDK 21 using:
 
 ```bash
 javac --release 21 RecordPatternDemo.java
 java RecordPatternDemo
 ```
 
-Không cần bật preview feature. Khi đưa vào dự án Maven hoặc Gradle, đặt release mục tiêu là 21 và bảo đảm compiler đang dùng JDK có hỗ trợ Java 21.
+No preview flags are needed. When adding this to a Maven or Gradle project, set the target release to 21 and make sure the compiler uses a JDK that supports Java 21.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Oracle Java SE 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html)
 - [Oracle Java SE 21 — Java Language Changes](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html)

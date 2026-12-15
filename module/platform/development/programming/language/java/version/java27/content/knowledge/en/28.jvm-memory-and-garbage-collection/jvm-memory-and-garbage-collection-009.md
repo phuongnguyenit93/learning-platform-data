@@ -1,62 +1,62 @@
-# Giới hạn bộ nhớ container và phân bổ ngân sách cho toàn tiến trình trong Java 27
+# Container memory limits and process-wide budgeting in Java 27
 
-Một dịch vụ Java chạy trong Docker hoặc Kubernetes có thể bị dừng với trạng thái **`OOMKilled` dù biểu đồ heap vẫn chưa chạm `-Xmx`**. Ngược lại, ứng dụng có thể ném `java.lang.OutOfMemoryError: Java heap space` trong khi container còn nhiều bộ nhớ. Hai hiện tượng này không mâu thuẫn: **heap chỉ là một phần bộ nhớ của JVM**, còn giới hạn container áp dụng cho tài nguyên mà kernel tính vào cgroup.
+A Java service running in Docker or Kubernetes can be terminated with **`OOMKilled` even when the heap chart has not reached `-Xmx`**. Conversely, an application can throw `java.lang.OutOfMemoryError: Java heap space` while the container still has plenty of memory left. These two phenomena are not contradictory: **the heap is only part of the JVM's memory**, whereas the container limit applies to all resources the kernel charges to the cgroup.
 
-Trong **Java 27**, HotSpot có khả năng nhận diện tài nguyên container trên Linux theo mặc định, nhưng việc tự nhận diện **không tự lập ngân sách đầy đủ cho mọi thành phần**. Người vận hành cần tính cả Java heap, bộ nhớ JVM ngoài heap, NIO direct buffers, bộ nhớ native do thư viện cấp phát, các luồng, page cache và khoảng dự phòng.
+In **Java 27**, HotSpot detects Linux container resources by default, yet automatic detection **does not budget every component completely**. Operators must account for the Java heap, off-heap JVM memory, NIO direct buffers, native memory allocated by libraries, threads, page cache, and safety headroom.
 
-Bài thuộc chương **JVM, bộ nhớ và thu gom rác** của module **Java 27 và các kiến thức liên quan**. Nội dung tập trung vào API và công cụ HotSpot/JDK hiện hành cùng cơ chế Linux cgroup v2 và Kubernetes, không dựa vào cờ JVM đã bị loại bỏ hay hướng dẫn tùy chỉnh heap theo thói quen của JDK cũ.
+This lesson belongs to the **JVM, memory, and garbage collection** chapter of **Java 27 and related topics**. It focuses on current HotSpot/JDK APIs and tools alongside Linux cgroup v2 and Kubernetes mechanics, avoiding removed JVM flags or legacy JDK heap-sizing habits.
 
-## 1. Ba giới hạn khác nhau: heap, tiến trình và container
+## 1. Three distinct boundaries: heap, process, and container
 
-Xét một Pod có container chạy ứng dụng Java với:
+Consider a Pod running a Java container with:
 
 ```text
 Kubernetes memory limit:  2 GiB
-JVM maximum heap (-Xmx): 1 GiB
-Java heap đang used:      600 MiB
+JVM maximum heap (-Xmx):  1 GiB
+Current Java heap used:   600 MiB
 ```
 
-Không thể kết luận container chỉ dùng 600 MiB hay còn chính xác 1.400 MiB. Có ít nhất ba miền cần tách biệt:
+You cannot conclude the container is using only 600 MiB or has exactly 1,400 MiB free. At least three domains must be separated:
 
-1. **Giới hạn heap của JVM:** `-Xmx`, hoặc kích thước tối đa JVM tự chọn bằng ergonomics. Đây là giới hạn không gian dành cho **đối tượng Java trên heap**, không phải hard cap tổng tiến trình.
-2. **Bộ nhớ của tiến trình Java:** bao gồm heap **và** các vùng non-heap/native được tiến trình cấp phát, commit và sử dụng; ở mức OS thường theo dõi RSS/working set hoặc chỉ số tương đương.
-3. **Bộ nhớ được tính cho container/cgroup:** có thể gồm bộ nhớ của **nhiều tiến trình trong cùng cgroup**, anonymous pages, page cache, memory-backed volumes, một số bộ nhớ kernel và các thành phần khác theo quy tắc accounting.
+1. **JVM heap limit:** `-Xmx`, or the maximum size chosen automatically via JVM ergonomics. This caps space for **Java heap objects**, not the total process hard limit.
+2. **Java process memory:** includes heap **plus** non-heap/native regions allocated, committed, and used by the process; at the OS level, tracked via RSS/working set or equivalent metrics.
+3. **Container/cgroup-charged memory:** can include memory across **multiple processes in the same cgroup**, anonymous pages, page cache, memory-backed volumes, certain kernel memory, and other items per accounting rules.
 
-Sơ đồ tư duy:
+Mental diagram:
 
 ```text
 ┌────────────────────────── container / cgroup ──────────────────────────┐
 │  ┌────────────────────────── Java process ──────────────────────────┐  │
-│  │  ┌────────── Java heap ──────────┐                              │  │
-│  │  │ Objects, arrays, VT stack ... │                              │  │
-│  │  └───────────────────────────────┘                              │  │
-│  │  Metaspace, code cache, GC native, thread stacks, direct        │  │
-│  │  buffers, FFM/JNI allocations, libc/native libraries ...        │  │
+│  │  ┌────────── Java heap ──────────┐                               │  │
+│  │  │ Objects, arrays, VT stack ... │                               │  │
+│  │  └───────────────────────────────┘                               │  │
+│  │  Metaspace, code cache, GC native, thread stacks, direct         │  │
+│  │  buffers, FFM/JNI allocations, libc/native libraries ...         │  │
 │  └──────────────────────────────────────────────────────────────────┘  │
-│  Các tiến trình con (nếu có), cache được charge, tmpfs, kernel ...    │
-└───────────────────────────────────────────────────────────────────────┘
+│  Child processes (if any), charged page cache, tmpfs, kernel ...       │
+└────────────────────────────────────────────────────────────────────────┘
                          ↑
-          memory limit áp dụng ở cấp cgroup
+           memory limit enforced at cgroup level
 ```
 
-**Quy tắc cốt lõi:** `-Xmx=1g` **không có nghĩa** tiến trình Java tối đa 1 GiB, và `limit: 2Gi` **không có nghĩa** 2 GiB đều sẵn cho Java heap.
+**Core rule:** `-Xmx=1g` **does not mean** the Java process uses at most 1 GiB, and `limit: 2Gi` **does not mean** 2 GiB is available for the Java heap.
 
-## 2. Kubernetes memory request không phải memory limit
+## 2. Kubernetes memory request is not a memory limit
 
-Trong Kubernetes:
+In Kubernetes:
 
-| Cấu hình | Vai trò chính | Điều không nên suy ra |
+| Setting | Primary role | What not to infer |
 | --- | --- | --- |
-| `resources.requests.memory` | Tài nguyên yêu cầu để scheduler quyết định bố trí Pod; liên quan QoS/eviction | Không phải hard cap bộ nhớ của container |
-| `resources.limits.memory` | Giới hạn bộ nhớ được kernel/container runtime thực thi | Không phải giới hạn riêng cho Java heap |
-| `-Xmx` hoặc `-XX:MaxRAMPercentage` | Xác định trần Java heap theo JVM | Không chặn mọi vùng native |
-| `-XX:MaxDirectMemorySize` | Giới hạn một nhóm NIO direct-buffer allocations | Không giới hạn tất cả FFM/JNI/native memory |
+| `resources.requests.memory` | Requested resource for scheduler placement; affects QoS/eviction | Not a hard memory cap on the container |
+| `resources.limits.memory` | Memory limit enforced by kernel/container runtime | Not a heap-only limit |
+| `-Xmx` or `-XX:MaxRAMPercentage` | Sets the Java heap ceiling in the JVM | Does not cap native regions |
+| `-XX:MaxDirectMemorySize` | Caps a subset of NIO direct-buffer allocations | Does not cap all FFM/JNI/native memory |
 
-Một container có request 512 MiB và limit 2 GiB có thể sử dụng **hơn 512 MiB** nếu node và chính sách cho phép. Nhưng khi mức sử dụng chịu giới hạn cgroup, kernel có thể reclaim bộ nhớ; nếu áp lực không được giải quyết, container có thể bị **OOM kill**.
+A container with a 512 MiB request and 2 GiB limit can use **more than 512 MiB** if node resources and policies permit. Yet as usage nears the cgroup limit, the kernel may reclaim memory; if pressure persists, the container can be **OOM-killed**.
 
-Việc thực thi memory limit thường **mang tính phản ứng**: không nên mong container luôn thất bại đúng tại phép cấp phát vượt qua một con số không đổi. Kernel, page reclaim, swap policy và cgroup accounting quyết định lúc nào cần kill.
+Memory-limit enforcement is **reactive**: do not expect the container to fail predictably at the exact allocation crossing one static byte count. Kernel reclaim, swap policy, and cgroup accounting decide when to kill.
 
-### 2.1. Đơn vị phải được ghi rõ
+### 2.1. Units must be written explicitly
 
 ```yaml
 resources:
@@ -66,32 +66,32 @@ resources:
     memory: "2Gi"
 ```
 
-Đây là **đoạn YAML minh họa** trong phần `resources` của container, chưa phải một Deployment manifest đầy đủ.
+This is an **illustrative YAML snippet** inside a container's `resources` section, not a full Deployment manifest.
 
-Trong Kubernetes:
+In Kubernetes:
 
-- `1Gi` = 1.024 MiB (đơn vị nhị phân).
-- `1Mi` = 1.048.576 byte.
-- `M` và `G` là suffix đơn vị thập phân, **khác** `Mi` và `Gi`.
-- Không dùng một số MiB tính nhẩm với `M` rồi mong hai giới hạn đúng bằng nhau.
+- `1Gi` = 1,024 MiB (binary units).
+- `1Mi` = 1,048,576 bytes.
+- `M` and `G` are decimal suffixes, **different from** `Mi` and `Gi`.
+- Never convert MiB mentally using `M` and expect both limits to match.
 
-Tùy chính sách namespace như `LimitRange`, Kubernetes còn có thể bổ sung giá trị request/limit mặc định. Khi chẩn đoán, kiểm tra **cấu hình thực sự của Pod sau admission**, không chỉ file YAML ban đầu.
+Depending on namespace policies like `LimitRange`, Kubernetes can also inject default requests/limits. When troubleshooting, inspect **the Pod's effective configuration after admission**, not only the initial YAML file.
 
-## 3. Linux cgroup v2: nguồn sự thật về quota và mức sử dụng
+## 3. Linux cgroup v2: source of truth for quotas and usage
 
-Trên Linux với **cgroup v2**, các tệp thường dùng trong thư mục cgroup tương ứng là:
+On Linux with **cgroup v2**, commonly inspected files in the cgroup directory include:
 
-| Tệp | Ý nghĩa | Lưu ý |
+| File | Meaning | Notes |
 | --- | --- | --- |
-| `memory.max` | Hard memory limit; `max` nghĩa là không giới hạn tại mức cgroup này | Parent cgroup vẫn có thể đặt giới hạn |
-| `memory.current` | Mức bộ nhớ **đang được charge** cho cgroup và hậu duệ | Không đồng nghĩa RSS riêng JVM |
-| `memory.peak` | Mức sử dụng đỉnh nếu kernel hỗ trợ | Cần quan sát vòng đời counter |
-| `memory.events` | Các bộ đếm như `high`, `max`, `oom`, `oom_kill` | Có thể gồm sự kiện ở cgroup con tùy tệp |
-| `memory.events.local` | Bộ đếm sự kiện cục bộ của cgroup | Hữu ích khi cần phân biệt kế thừa |
-| `memory.stat` | Thống kê các loại bộ nhớ như `anon`, `file`, `kernel` | Không cộng mọi dòng một cách máy móc |
-| `memory.swap.max` | Chính sách giới hạn swap theo cgroup | Không thay `memory.max` |
+| `memory.max` | Hard memory limit; `max` means unlimited at this cgroup level | An ancestor cgroup may still enforce a limit |
+| `memory.current` | Memory **currently charged** to the cgroup and its descendants | Not synonymous with JVM-only RSS |
+| `memory.peak` | Peak usage if supported by the kernel | Check counter lifecycle |
+| `memory.events` | Counters such as `high`, `max`, `oom`, `oom_kill` | May include child cgroup events depending on file |
+| `memory.events.local` | Local event counters for this cgroup | Useful when isolating inheritance |
+| `memory.stat` | Breakdown of categories like `anon`, `file`, `kernel` | Do not mechanically sum every line |
+| `memory.swap.max` | Cgroup swap limit policy | Does not replace `memory.max` |
 
-Ví dụ kiểm tra bên trong một Linux container, **nếu đường dẫn root cgroup được mount tại vị trí phổ biến**:
+Example inspection inside a Linux container, **when the cgroup root is mounted at the common path**:
 
 ```sh
 cat /sys/fs/cgroup/memory.max
@@ -100,55 +100,55 @@ cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.stat
 ```
 
-Nếu `memory.max` trả về:
+If `memory.max` returns:
 
 ```text
 2147483648
 ```
 
-thì hard limit tương ứng 2 GiB (2.147.483.648 byte).
+then the hard limit equals 2 GiB (2,147,483,648 bytes).
 
-**Không mặc định** mọi container đều có đúng đường dẫn `/sys/fs/cgroup/memory.max`. Cần xác định cgroup của tiến trình, mount path, parent cgroups và môi trường cgroup v1/v2 đang sử dụng. Trên cgroup v1, các tệp và tên thống kê **khác**.
+**Do not assume** every container exposes `/sys/fs/cgroup/memory.max` at that exact path. Verify the process's cgroup, mount path, ancestor cgroups, and whether cgroup v1 or v2 is active. On cgroup v1, file names and stats **differ**.
 
-### 3.1. cgroup memory.current không phải “heap đang dùng”
+### 3.1. cgroup memory.current is not "heap in use"
 
-`memory.current` có thể bao gồm:
+`memory.current` can include:
 
-- Anonymous memory của tiến trình.
-- File-backed pages/page cache được charge cho cgroup.
-- Bộ nhớ trong filesystem dùng RAM, chẳng hạn `tmpfs`.
-- Một số thành phần kernel theo cơ chế accounting của Linux.
-- Các tiến trình con cùng cgroup hoặc hậu duệ được tính vào cgroup đó.
+- Anonymous memory of the process.
+- File-backed pages/page cache charged to the cgroup.
+- In-RAM filesystem data, such as `tmpfs`.
+- Kernel structures per Linux accounting rules.
+- Child or descendant processes billed to that cgroup.
 
-Do đó có thể xảy ra:
+Consequently, you can observe:
 
 ```text
-JVM heap used:       750 MiB
-JVM heap committed:  1.024 MiB
-Java process RSS:    1.350 MiB
-cgroup memory.current: 1.510 MiB
+JVM heap used:         750 MiB
+JVM heap committed:    1,024 MiB
+Java process RSS:      1,350 MiB
+cgroup memory.current: 1,510 MiB
 ```
 
-Các con số này là **ví dụ**, không phải quy luật phải giữ theo thứ tự như vậy. Chúng đo **những đại lượng khác nhau**. Page sharing, page cache, tiến trình con và cách kernel charge memory đều có thể tạo độ lệch.
+These numbers are **examples**, not a required ordering invariant. They measure **different quantities**. Page sharing, page cache, child processes, and kernel memory charging can all introduce gaps.
 
-### 3.2. Giới hạn của parent cgroup
+### 3.2. Ancestor cgroup limits
 
-Nếu cgroup tiến trình có `memory.max=max` nhưng một **ancestor cgroup** có hard limit, ứng dụng vẫn có thể chịu áp lực/giới hạn từ ancestor. Không kết luận “container không có giới hạn” chỉ từ một tệp ở cấp con nếu runtime tổ chức cgroup hierarchy khác với giả định.
+If a process's cgroup shows `memory.max=max` while an **ancestor cgroup** has a hard limit, the application still faces pressure/limits from the ancestor. Never conclude "the container has no limit" from a child-level file if the runtime arranges cgroup hierarchies differently.
 
-Kubernetes còn có ngữ nghĩa giới hạn theo container/Pod tùy cấu hình. **Sidecar trong container khác** thường có cgroup giới hạn riêng; không cộng RSS của sidecar vào **container limit** của Java như thể luôn cùng cgroup. Tuy nhiên, tổng tài nguyên ở **cấp Pod/node** vẫn cần được quản lý.
+Kubernetes also separates limits per container/Pod depending on configuration. **A sidecar in another container** typically gets its own cgroup limit; do not add a sidecar's RSS into the Java container's **container limit** as if they shared one cgroup. Still, total resources at the **Pod/node level** must be managed.
 
-## 4. Java 27 nhận diện container thế nào?
+## 4. How does Java 27 detect containers?
 
-Trên **HotSpot Linux**, `-XX:+UseContainerSupport` được **bật mặc định**. JVM có thể dùng thông tin container được hỗ trợ để suy ra lượng bộ nhớ và CPU có sẵn, từ đó lựa chọn heap size và một số nguồn lực của runtime.
+On **Linux HotSpot**, `-XX:+UseContainerSupport` is **enabled by default**. The JVM reads supported container limits to infer available memory and CPUs, sizing the heap and certain runtime thread pools accordingly.
 
-Điều này hữu ích nhưng có giới hạn:
+This helps, with clear limits:
 
-1. JVM phải chạy trên một bản build và nền tảng hỗ trợ cơ chế phát hiện container tương ứng.
-2. Các con số JVM quan sát được có thể khác giới hạn trong file YAML do cgroup hierarchy, việc không đặt limit, hoặc cấu hình môi trường.
-3. Container awareness giúp tính kích thước **mặc định**; nó **không phải bộ điều khiển tổng RSS**.
-4. Nếu người dùng đặt `-Xmx` cố định, JVM không tự hạ kích thước đó chỉ vì container hiện có limit thấp hơn.
+1. The JVM must run on a build and platform supporting the relevant container-detection mechanism.
+2. Observed JVM numbers can differ from YAML limits due to cgroup hierarchy, missing limits, or host configuration.
+3. Container awareness guides **default** sizing; it is **not a governor on total RSS**.
+4. If you set an explicit `-Xmx`, the JVM does not automatically shrink it simply because the container limit is lower.
 
-Có thể kiểm tra trong image Linux đang chạy:
+Inspect inside the running Linux image:
 
 ```sh
 java -version
@@ -157,60 +157,60 @@ java -XshowSettings:vm -version
 java -Xlog:os+container=trace -version
 ```
 
-- `-XshowSettings:system` hiển thị thông tin hệ thống/container (Linux).
-- `-XshowSettings:vm` hiển thị cài đặt JVM, gồm thông tin heap.
-- `-Xlog:os+container=trace` giúp chẩn đoán **cách HotSpot phát hiện** CPU/memory container; dùng mức trace khi điều tra, tránh log quá nhiều thường trực.
+- `-XshowSettings:system` prints system/container metrics (Linux).
+- `-XshowSettings:vm` prints VM settings, including heap values.
+- `-Xlog:os+container=trace` diagnoses **how HotSpot detects** container CPU/memory; use trace level during investigation rather than leaving excessive logging on permanently.
 
-Tùy container image, cgroup mounts và cấu hình quyền, không phải mọi lệnh giám sát bên trong image đều có sẵn. Không bật `-XX:-UseContainerSupport` chỉ để “sửa” heap mà chưa xác minh nguyên nhân: tắt nhận diện container có thể làm JVM tính theo host RAM và tăng rủi ro OOMKilled.
+Depending on container image, cgroup mounts, and permissions, not all diagnostic tools are present inside every image. Never pass `-XX:-UseContainerSupport` to "fix" heap sizing without identifying root cause: disabling container detection can make the JVM size against host RAM and increase `OOMKilled` risk.
 
-## 5. Heap ergonomics: `-Xmx` và `-XX:MaxRAMPercentage`
+## 5. Heap ergonomics: `-Xmx` and `-XX:MaxRAMPercentage`
 
-Khi **không đặt `-Xmx`**, HotSpot dùng các quy tắc *ergonomics* để tính maximum heap theo tài nguyên phát hiện được và các cờ liên quan.
+When **`-Xmx` is omitted**, HotSpot applies *ergonomics* rules to compute maximum heap from detected resources and related flags.
 
-Các cờ quan trọng:
+Key flags:
 
-| Cờ | Ý nghĩa | Ghi chú |
+| Flag | Meaning | Notes |
 | --- | --- | --- |
-| `-Xmx<size>` | Chỉ định kích thước tối đa của Java heap | Đặt theo ngân sách, không phải bằng nguyên container limit |
-| `-Xms<size>` | Chỉ định kích thước heap ban đầu/tối thiểu theo chính sách JVM | Kéo theo ảnh hưởng tới committed memory/GC |
-| `-XX:MaxRAMPercentage=<percent>` | Chọn trần heap theo tỷ lệ của bộ nhớ khả dụng mà JVM phát hiện, trước các ràng buộc ergonomics | Trên JDK 27 HotSpot, mặc định là 25% |
-| `-XX:InitialRAMPercentage=<percent>` | Tác động tới initial heap khi tính tự động | Đừng coi nó là giới hạn RSS |
-| `-XX:MinRAMPercentage=<percent>` | Dùng trong quy tắc sizing cho **heap nhỏ** | Không có nghĩa “kích thước heap tối thiểu” |
-| `-XX:MaxRAM=<size>` | Tham số ảnh hưởng mức RAM dùng bởi heap ergonomics | Không phải giới hạn bộ nhớ tiến trình ở OS |
+| `-Xmx<size>` | Sets maximum Java heap size | Size from full-process budget, not full container limit |
+| `-Xms<size>` | Sets initial/minimum heap size per JVM policy | Affects committed memory/GC |
+| `-XX:MaxRAMPercentage=<percent>` | Sets heap ceiling as a share of JVM-detected available memory, subject to ergonomics constraints | Defaults to 25% on JDK 27 HotSpot |
+| `-XX:InitialRAMPercentage=<percent>` | Influences auto-computed initial heap | Do not treat as an RSS cap |
+| `-XX:MinRAMPercentage=<percent>` | Used in sizing rules for **small heaps** | Does not mean "minimum heap size" |
+| `-XX:MaxRAM=<size>` | Affects RAM value used by heap ergonomics | Not an OS process memory limit |
 
-Ví dụ hai chiến lược thay thế nhau cho container có limit 2 GiB:
+Two alternative strategies for a 2 GiB container:
 
-**Chiến lược A: cố định rõ trần heap**
+**Strategy A: explicit fixed heap ceiling**
 
 ```sh
 java -Xms256m -Xmx1024m -jar app.jar
 ```
 
-**Chiến lược B: chọn tỷ lệ theo tài nguyên JVM nhận diện**
+**Strategy B: percentage of JVM-detected memory**
 
 ```sh
 java -XX:MaxRAMPercentage=50.0 -jar app.jar
 ```
 
-Nếu JVM thực sự thấy khoảng 2 GiB và các heuristic khác cho phép, tỷ lệ 50% sẽ **xấp xỉ** 1 GiB heap. Nhưng **không coi phép nhân này là bảo đảm kích thước chính xác** cho mọi collector, heap nhỏ, kiến trúc hoặc flag khác.
+If the JVM detects roughly 2 GiB and other heuristics allow, 50% yields **roughly** a 1 GiB heap. Still, **never treat this percentage multiplication as an exact guarantee** across all collectors, small heaps, architectures, or flag combinations.
 
-**Đừng dùng `-Xmx` và `MaxRAMPercentage` như hai trần độc lập cùng chia ngân sách.** Khi đã chỉ định `-Xmx`, đó là cấu hình trực tiếp của maximum heap; tỷ lệ sẽ không “giảm thêm” maximum heap lần nữa.
+**Never treat `-Xmx` and `MaxRAMPercentage` as two independent ceilings splitting a budget.** Once `-Xmx` is specified, it directly sets the maximum heap; percentage flags do not reduce it further.
 
-### 5.1. Mặc định 25% không phải khuyến nghị cho mọi service
+### 5.1. The 25% default is not optimal for every service
 
-Tài liệu lệnh `java` của JDK 27 mô tả mặc định `MaxRAMPercentage=25`. Điều này không có nghĩa 25% luôn là lựa chọn tốt nhất: ứng dụng heap-heavy có thể cần phần lớn RAM cho heap, trong khi ứng dụng dùng JNI/FFM/direct buffers có thể cần **tỷ lệ heap nhỏ hơn nhiều**.
+JDK 27 `java` documentation notes the default `MaxRAMPercentage=25`. That does not mean 25% fits every service: heap-heavy apps may need a larger share for heap, while apps heavy on JNI/FFM/direct buffers may need a **much smaller heap share**.
 
-Chọn dựa trên **live set, peak heap, GC behavior và non-heap/native memory thực đo**. Đừng thay mặc định bằng 80–90% chỉ vì service “chạy Java”.
+Choose based on **measured live set, peak heap, GC behavior, and off-heap/native memory**. Never blindly bump the default to 80–90% just because the service "runs Java."
 
-### 5.2. Tự động chọn collector không phải cách giải quyết OOM
+### 5.2. Automatic collector choice does not solve OOM
 
-Theo hướng dẫn GC JDK 27, HotSpot mặc định chọn **G1** nếu không cấu hình collector khác. G1, ZGC hay collector khác có điểm mạnh riêng nhưng **collector nào cũng cần tài nguyên ngoài payload ứng dụng**.
+Per JDK 27 GC guidance, HotSpot selects **G1** by default when no collector is specified. G1, ZGC, or others have their strengths, yet **every collector consumes resources beyond application payload**.
 
-Việc đổi collector có thể thay **native/GC overhead, mức commit và latency**, không tự biến container limit thành Java heap limit. Nên giữ collector mặc định trước khi tuning nếu không có bằng chứng cần thay.
+Switching collectors can shift **native/GC overhead, commit behavior, and latency**, without turning a container limit into a Java heap limit. Keep the default collector prior to tuning unless evidence calls for a change.
 
-## 6. Ngân sách bộ nhớ phải bao phủ toàn bộ tiến trình
+## 6. Memory budgets must cover the entire process
 
-Một mô hình lập kế hoạch thực dụng:
+A practical planning model:
 
 ```text
 M_limit
@@ -223,38 +223,38 @@ M_limit
    + M_safety_headroom
 ```
 
-Trong đó:
+Where:
 
-- `M_limit` là **giới hạn cgroup/container thực tế** cần tuân thủ.
-- `M_heap` nên đặt mục tiêu theo **heap có thể committed ở đỉnh**, không chỉ heap used sau GC.
-- `M_direct_buffers` là phần ngân sách cho NIO direct buffers và những vùng tương tự đã được kiểm kê.
-- `M_class_metadata_and_code` gồm metaspace, class metadata và JIT code cache.
-- `M_thread_stacks` là chi phí các platform thread stacks và thông tin thread liên quan.
-- `M_gc_and_other_native` gồm cấu trúc GC, compiler/runtime, malloc, native libraries, FFM/JNI allocations...
-- `M_extra_cgroup_charges` gồm những phần bị charge ngoài tiến trình Java khi có, như `tmpfs`, file cache, tiến trình con trong cgroup.
-- `M_safety_headroom` để hấp thụ burst, chênh lệch ước lượng và yêu cầu vận hành.
+- `M_limit` is the **effective cgroup/container limit** to respect.
+- `M_heap` should target **peak committed heap**, not just post-GC heap used.
+- `M_direct_buffers` budgets NIO direct buffers and similar inventoried regions.
+- `M_class_metadata_and_code` covers metaspace, class metadata, and JIT code cache.
+- `M_thread_stacks` covers platform thread stacks and related thread overhead.
+- `M_gc_and_other_native` covers GC structures, compiler/runtime, malloc, native libraries, FFM/JNI allocations...
+- `M_extra_cgroup_charges` covers charges outside the Java process when present, such as `tmpfs`, file cache, or child processes in the cgroup.
+- `M_safety_headroom` absorbs bursts, estimation error, and operational variance.
 
-**Đây là sơ đồ ngân sách, không phải công thức kế toán cộng trực tiếp các dashboard metrics.** Một số chỉ số có thể **chồng lấn** (ví dụ direct buffers đã nằm trong RSS hoặc trong một số thống kê native; heap committed cũng thuộc tổng NMT). Để tránh đếm đôi, xây dự toán từ **các nhóm không trùng nhau**, rồi xác minh bằng metric cấp tiến trình/cgroup.
+**This is a budgeting model, not an accounting formula for summing raw dashboard metrics.** Some metrics **overlap** (e.g., direct buffers already sit inside RSS and certain native stats; committed heap also appears in NMT totals). To avoid double-counting, build estimates from **non-overlapping groups**, then verify against process/cgroup metrics.
 
-## 7. Ví dụ phân bổ ngân sách cho container 2 GiB
+## 7. Example budget breakdown for a 2 GiB container
 
-Giả sử có **một Java service chính**, không có tiến trình native lớn, memory limit **2 GiB = 2.048 MiB**. Ta phác thảo một **ngân sách ban đầu để kiểm thử tải**, chưa phải cấu hình production đã được tối ưu:
+Assume **one primary Java service**, no large native helper processes, and a memory limit of **2 GiB = 2,048 MiB**. Here is an **initial budget for load testing**, not a finalized production tuning recipe:
 
-| Nhóm | Ngân sách minh họa |
+| Group | Illustrative budget |
 | --- | ---: |
-| Java heap tối đa | 1.024 MiB |
+| Maximum Java heap | 1,024 MiB |
 | NIO direct buffers | 192 MiB |
 | Class metadata/metaspace | 160 MiB |
-| JIT code cache và vùng liên quan | 96 MiB |
-| Platform thread stacks và thread-native | 128 MiB |
+| JIT code cache and related areas | 96 MiB |
+| Platform thread stacks and thread-native | 128 MiB |
 | GC structures, JVM runtime, JNI/FFM/other native | 128 MiB |
-| File cache, tmpfs hoặc tiến trình phụ được charge | 64 MiB |
-| **Dự phòng (headroom)** | **256 MiB** |
-| **Tổng ngân sách** | **2.048 MiB** |
+| File cache, tmpfs, or charged auxiliary processes | 64 MiB |
+| **Headroom** | **256 MiB** |
+| **Total budget** | **2,048 MiB** |
 
-Các con số trên được cộng để thể hiện **một phương pháp hoạch định theo nhóm**, không phải cấu hình mặc định của Java 27 hay một bảo đảm rằng từng nhóm bị giới hạn cứng ở con số đó.
+These numbers add up to demonstrate **group-based planning**, not Java 27 defaults or hard guarantees that each group stays capped at its figure.
 
-Một cấu hình JVM để **thử nghiệm** có thể là:
+A JVM configuration to **test** could be:
 
 ```sh
 java \
@@ -264,193 +264,193 @@ java \
   -jar app.jar
 ```
 
-Lưu ý:
+Notes:
 
-- Cờ `-Xmx1024m` đặt trần heap, `MaxDirectMemorySize=192m` giới hạn một nhóm NIO direct-buffer allocations.
-- **Không có cờ nào ở trên** đặt hard cap cho **tất cả** metaspace, thread stacks, GC overhead, FFM memory hoặc page cache.
-- Hàng “Metaspace 160 MiB” là **dự toán theo kiểm thử**, không phải lệnh `-XX:MaxMetaspaceSize=160m`. Nếu tùy tiện đặt cap quá thấp, có thể gây `OutOfMemoryError: Metaspace`.
-- Nếu peak RSS/cgroup usage vẫn tới sát 2 GiB, phải điều chỉnh ngân sách và concurrency chứ không giả định headroom trên giấy có thật.
+- `-Xmx1024m` caps the heap, and `MaxDirectMemorySize=192m` caps a class of NIO direct-buffer allocations.
+- **None of the flags above** puts a hard cap on **all** metaspace, thread stacks, GC overhead, FFM memory, or page cache.
+- The row "Metaspace 160 MiB" is a **test budget estimate**, not a command to set `-XX:MaxMetaspaceSize=160m`. Capping too low arbitrarily can trigger `OutOfMemoryError: Metaspace`.
+- If peak RSS/cgroup usage still nears 2 GiB, revise budgets and concurrency rather than assuming paper headroom holds.
 
-### 7.1. Cách tính ngược từ hạn mức
+### 7.1. Subtracting backward from the limit
 
-Một cách ra quyết định dễ dùng hơn:
+An easier decision pattern:
 
 ```text
-Giới hạn:                      2048 MiB
-Trừ non-heap/native/cache ước tính: 768 MiB
-Trừ headroom mong muốn:         256 MiB
+Limit:                                2048 MiB
+Minus estimated non-heap/native/cache: 768 MiB
+Minus desired headroom:                256 MiB
 ------------------------------------------------
-Ngân sách heap có thể thử:      1024 MiB
+Candidate heap budget to test:        1024 MiB
 ```
 
-Nếu đo thực tế cho thấy phần non-heap cần **1.050 MiB** ở peak, ngân sách heap 1.024 MiB sẽ không còn phù hợp. Cần thay cấu hình, giảm mức sử dụng, tăng giới hạn container hoặc đổi kiến trúc tác vụ.
+If real measurements show non-heap needs **1,050 MiB** at peak, a 1,024 MiB heap budget no longer fits. Adjust settings, cut usage, raise the container limit, or redesign task memory.
 
-### 7.2. Tỷ lệ heap là quyết định theo workload
+### 7.2. Heap ratio is a workload-driven decision
 
-| Workload | Khả năng cần cân nhắc |
+| Workload | What to consider |
 | --- | --- |
-| API đơn giản, nhiều Java objects, ít direct/native | Có thể dành tỷ lệ tương đối cao hơn cho heap |
-| Nhiều TLS/network direct buffers | Đặt dự toán direct/native rõ ràng, không để heap chiếm gần hết |
-| JNI, FFM, thư viện xử lý ảnh/media | Cần đo native memory riêng; `MaxDirectMemorySize` không kiểm soát toàn bộ |
-| Nhiều platform threads | Dự trù stacks và runtime overhead |
-| Nhiều virtual threads | Stack chunks chủ yếu ở heap, nhưng task-local objects, native I/O và downstream resources vẫn tốn memory |
-| Java agent, dynamic class loading, proxy/code generation | Theo dõi metaspace, code cache và class loaders |
-| Có `tmpfs` hoặc memory-backed `emptyDir` | Tính phần file-backed được charge vào container/cgroup |
+| Simple API, many Java objects, little direct/native | Can allocate a relatively higher share to heap |
+| Heavy TLS/network direct buffers | Reserve explicit direct/native budget; do not let heap take nearly everything |
+| JNI, FFM, image/media native libraries | Measure native memory separately; `MaxDirectMemorySize` does not govern it all |
+| Many platform threads | Budget stacks and runtime overhead |
+| Many virtual threads | Stack chunks live mainly on heap, yet task-local objects, native I/O, and downstream resources still cost memory |
+| Java agents, dynamic class loading, proxy/code gen | Monitor metaspace, code cache, and class loaders |
+| `tmpfs` or memory-backed `emptyDir` | Count file-backed pages charged to the container/cgroup |
 
-Không có “phần trăm heap tốt nhất” dùng cho mọi tình huống.
+There is no "best heap percentage" that works everywhere.
 
-## 8. Heap used, committed, maximum và RSS: không dùng thay nhau
+## 8. Heap used, committed, maximum, and RSS: do not use interchangeably
 
-Ở cấp JVM, các thông số có ý nghĩa khác nhau:
+At the JVM level, each metric has a specific meaning:
 
 ```text
-Heap used       = bộ nhớ đang được các Java objects chiếm theo thống kê JVM
-Heap committed  = phần dung lượng heap JVM đã commit từ hệ điều hành
-Heap max        = trần heap mà JVM có thể sử dụng
-Native reserved = khoảng địa chỉ ảo dành riêng, có thể chưa commit/đụng trang
-RSS             = các trang cư trú trong RAM được OS tính cho một tiến trình
+Heap used       = memory occupied by Java objects per JVM statistics
+Heap committed  = heap capacity the JVM has committed from the OS
+Heap max        = ceiling the JVM may use for heap
+Native reserved = virtual address range reserved, possibly uncommitted/untouched
+RSS             = pages resident in RAM billed to a process by the OS
 ```
 
-Ví dụ:
+Example:
 
 ```text
 Heap max:       1024 MiB
-Heap committed: 768 MiB
-Heap used:      420 MiB
-Process RSS:    990 MiB
+Heap committed:  768 MiB
+Heap used:       420 MiB
+Process RSS:     990 MiB
 ```
 
-Đây là bốn con số **không bắt buộc bằng nhau**. Heap committed không đồng nghĩa toàn bộ trang đều đang resident, và RSS có thể bao gồm **native, shared mappings và heap pages**.
+These four numbers **need not be equal**. Committed heap does not mean all pages are resident, and RSS can include **native, shared mappings, and heap pages**.
 
-### 8.1. Reserved không đồng nghĩa consumed memory
+### 8.1. Reserved does not mean consumed memory
 
-Native Memory Tracking (NMT) phân biệt **reserved** và **committed**:
+Native Memory Tracking (NMT) separates **reserved** from **committed**:
 
-- `reserved`: vùng **không gian địa chỉ ảo** được dành để có thể dùng sau.
-- `committed`: vùng được JVM cam kết sử dụng theo hệ thống cấp phát bộ nhớ của nó.
+- `reserved`: **virtual address space** set aside for potential use.
+- `committed`: memory the JVM has committed through its allocator.
 
-Không cộng mọi số `reserved` rồi kết luận tiến trình đã sử dụng chừng đó RAM thực. Ngược lại, committed cao cũng **không phải phép đo RSS tuyệt đối**: residency, sharing, page cache và memory mapping còn ảnh hưởng mức sử dụng thực tế.
+Never add up `reserved` numbers and claim the process used that much real RAM. Conversely, high committed **is not an exact RSS measure** either: residency, sharing, page cache, and memory mappings all affect actual physical memory.
 
-### 8.2. Dùng heap after GC để đánh giá live set
+### 8.2. Use post-GC heap to evaluate live set
 
-Nếu ứng dụng chạy GC thường xuyên nhưng **heap used sau GC** tăng dần theo thời gian, có thể có live data tăng thật hoặc memory retention. Nếu heap used ổn định mà container memory vẫn tăng, cần điều tra native, direct, page cache hoặc tiến trình phụ.
+If the app runs GC regularly yet **post-GC heap used** creeps upward over time, real live data or retention is growing. If heap used stays steady while container memory rises, investigate native, direct, page cache, or helper processes.
 
-Một lần đo duy nhất sau startup **không đủ**. Cần so sánh startup, warmup, steady state, peak và giai đoạn shutdown.
+A single measurement right after startup **is not enough**. Compare startup, warm-up, steady state, peak, and wind-down.
 
-## 9. Những phần bộ nhớ ngoài heap hay bị bỏ sót
+## 9. Off-heap memory components frequently overlooked
 
-| Thành phần | Ví dụ sử dụng | Quan sát/giới hạn |
+| Component | Usage example | Observation/limit |
 | --- | --- | --- |
-| Metaspace/class metadata | Classes, class loaders, framework proxies | NMT Class/Metaspace, class loading metrics; `MaxMetaspaceSize` nếu có lý do |
-| Code cache | JIT-compiled code | NMT Code, `jcmd Compiler.codecache` nếu được hỗ trợ |
-| GC native structures | Collector bookkeeping, marking/remset, worker state | NMT GC; phụ thuộc collector và heap |
-| Platform thread stacks | Request/worker/GC/JIT threads | NMT Thread, OS thread count; `-Xss` ảnh hưởng stack Java platform threads |
+| Metaspace/class metadata | Classes, class loaders, framework proxies | NMT Class/Metaspace, class loading metrics; `MaxMetaspaceSize` if justified |
+| Code cache | JIT-compiled code | NMT Code, `jcmd Compiler.codecache` where supported |
+| GC native structures | Collector bookkeeping, marking/remsets, worker state | NMT GC; depends on collector and heap |
+| Platform thread stacks | Request/worker/GC/JIT threads | NMT Thread, OS thread count; `-Xss` affects Java platform thread stacks |
 | Direct `ByteBuffer` | Networking, NIO, framework buffers | `BufferPoolMXBean`, `MaxDirectMemorySize` |
 | Memory-mapped files | `FileChannel.map`, native mappings | OS/process mappings, page cache, RSS/cgroup |
-| FFM/JNI/native allocations | `Arena.allocate`, C libraries | NMT chỉ nhìn phần JVM theo dõi; OS/native profiler cho thư viện ngoài |
-| Java agent/profiler | Instrumentation, tracing, sampling | Có thể tăng heap, metaspace hoặc native |
-| Process phụ | Shell helper, codec, CLI trong cùng cgroup | OS/cgroup metrics |
-| `tmpfs`/memory-backed volume | File tạm trên RAM | `memory.stat`, kích thước volume, quota |
+| FFM/JNI/native allocations | `Arena.allocate`, C libraries | NMT sees only JVM-tracked parts; OS/native profilers for external libs |
+| Java agents/profilers | Instrumentation, tracing, sampling | Can grow heap, metaspace, or native |
+| Auxiliary processes | Shell helpers, codecs, CLIs in same cgroup | OS/cgroup metrics |
+| `tmpfs`/memory-backed volume | Temp files in RAM | `memory.stat`, volume size, quotas |
 
-Một thực tế quan trọng: **không phải tất cả mục trong bảng đều có một JVM flag kiểm soát cứng**. Với native code bên thứ ba, có thể cần cấu hình thư viện hoặc cơ chế hạn chế ở tầng ứng dụng.
+An important reality: **not every item in this table has a hard-cap JVM flag**. For third-party native code, you may need library configuration or application-level bounds.
 
-## 10. Direct memory khác FFM/JNI memory
+## 10. Direct memory differs from FFM/JNI memory
 
-`-XX:MaxDirectMemorySize` được tài liệu JDK 27 mô tả là giới hạn tổng kích thước các **NIO direct-buffer allocations** do cơ chế `java.nio` liên quan quản lý.
+JDK 27 docs describe `-XX:MaxDirectMemorySize` as capping total size of **NIO direct-buffer allocations** managed through relevant `java.nio` mechanisms.
 
-Ví dụ:
+Example:
 
 ```sh
 java -Xmx1024m -XX:MaxDirectMemorySize=192m -jar app.jar
 ```
 
-Không suy ra giới hạn này chặn được:
+Do not assume this flag blocks:
 
-- Mọi vùng do `java.lang.foreign.Arena.allocate(...)` cấp phát.
-- Mọi `malloc` bên trong JNI/C libraries.
-- Memory mappings/file cache dưới mọi hình thức.
-- Metaspace, code cache và platform thread stacks.
+- Memory allocated via `java.lang.foreign.Arena.allocate(...)`.
+- `malloc` calls inside JNI/C libraries.
+- Memory mappings/file cache in all forms.
+- Metaspace, code cache, and platform thread stacks.
 
-Những vùng này có hợp đồng khác nhau. Nếu ứng dụng dùng FFM với nhiều native segments, **quản lý lifetime** (ví dụ confined/shared `Arena` được đóng đúng lúc) và hạn chế số tác vụ/khối dữ liệu đồng thời quan trọng hơn việc chỉ đặt một cờ cho NIO buffers.
+These areas have separate contracts. If an app uses FFM with many native segments, **lifetime management** (e.g., properly closing confined/shared `Arena`s) and bounding concurrent tasks/chunks matter more than setting a flag for NIO buffers.
 
-### 10.1. Direct buffer metric cũng không phải toàn bộ native memory
+### 10.1. Direct buffer metrics are not all native memory either
 
-`BufferPoolMXBean` có thể cung cấp `count`, `memoryUsed` và `totalCapacity` cho các buffer pools mà JVM quan sát được (như `direct` hoặc `mapped`).
+`BufferPoolMXBean` exposes `count`, `memoryUsed`, and `totalCapacity` for JVM-tracked buffer pools (such as `direct` or `mapped`).
 
-Nhưng:
+However:
 
-- Không phải mọi malloc/JNI/FFM allocation đều đi qua các buffer pools này.
-- `memoryUsed` và `totalCapacity` đo các đại lượng khác nhau.
-- Cần tránh cộng cả direct buffer memory vào một mục native memory vốn đã bao gồm nó khi lập bảng chi tiết.
+- Not every malloc/JNI/FFM allocation passes through these pools.
+- `memoryUsed` and `totalCapacity` measure different quantities.
+- Avoid adding direct buffer memory onto a native total that already includes it when building detailed breakdowns.
 
-## 11. Threads và stack memory: platform khác virtual
+## 11. Threads and stack memory: platform vs. virtual
 
 ### 11.1. Platform thread stacks
 
-Platform thread thường có stack gắn với luồng OS. Một ước lượng ban đầu:
+A platform thread normally has a stack backed by an OS thread. Initial estimate:
 
 ```text
 Stack budget ≈ number_of_platform_threads × per_thread_stack_footprint
 ```
 
-Nhưng **footprint thực** không nhất thiết bằng `-Xss` nhân số thread vì reserved, committed và RSS khác nhau; còn có guard pages, native thread metadata và overhead.
+Yet **actual footprint** does not necessarily equal `-Xss` times thread count because reserved, committed, and RSS differ; guard pages, native thread metadata, and overhead also exist.
 
-`-Xss` cho phép cấu hình kích thước stack Java thread theo HotSpot. **Giảm quá thấp** có thể khiến `StackOverflowError`; giữ nhiều thread sống vẫn có overhead. Khi tăng concurrency, theo dõi thread count và NMT Thread thay vì chỉ xem heap.
+`-Xss` configures HotSpot Java thread stack size. **Setting it too low** risks `StackOverflowError`; keeping many threads alive still carries overhead. When scaling concurrency, monitor thread counts and NMT Thread rather than heap alone.
 
-### 11.2. Virtual thread stacks không tính đơn giản như platform stack
+### 11.2. Virtual thread stacks cannot be calculated like platform stacks
 
-Virtual threads trong Java hiện đại lưu phần lớn **stack frames/stack chunks** dưới dạng đối tượng trên Java heap. Vì vậy không lấy `số virtual threads × -Xss` để suy ra native memory.
+Virtual threads in modern Java store most **stack frames/stack chunks** as objects on the Java heap. Therefore, do not multiply `virtual thread count × -Xss` to estimate native memory.
 
-Tuy nhiên, mỗi virtual thread vẫn có:
+Still, each virtual thread involves:
 
-- Thông tin về tác vụ, trạng thái, đối tượng và stack chunks.
-- Dữ liệu capture, `ThreadLocal`/context nếu ứng dụng dùng.
-- I/O state, futures, timeout, buffers hoặc thông tin framework.
-- Các tài nguyên downstream mà tác vụ đang giữ hoặc chờ.
+- Task metadata, state, objects, and stack chunks.
+- Captured data, `ThreadLocal`/contexts if used.
+- I/O state, futures, timeouts, buffers, or framework state.
+- Downstream resources held or awaited by the task.
 
-**Hàng chục nghìn virtual threads không miễn phí về bộ nhớ.** Nếu mỗi task giữ một buffer lớn hoặc đang chờ một connection, heap/native/cgroup memory vẫn có thể tăng nhanh.
+**Tens of thousands of virtual threads are not free in memory.** If every task holds a large buffer or awaits a connection, heap/native/cgroup memory can climb fast.
 
-## 12. Metaspace, class loading, JIT và GC overhead
+## 12. Metaspace, class loading, JIT, and GC overhead
 
-**Metaspace** quản lý class metadata bên ngoài Java heap. Một hệ thống dùng nhiều class loaders, dynamic proxies hoặc sinh bytecode có thể tăng metaspace ngay cả khi heap used ổn định.
+**Metaspace** manages class metadata outside the Java heap. Systems using many class loaders, dynamic proxies, or bytecode generation can grow metaspace even while heap used remains flat.
 
-`-XX:MaxMetaspaceSize=<size>` giới hạn metadata space theo contract HotSpot; đây là **tùy chọn có rủi ro** nếu đặt thấp hơn nhu cầu thực tế.
+`-XX:MaxMetaspaceSize=<size>` caps metadata space per HotSpot contract; this is a **risky option** if set below real needs.
 
-`-XX:MetaspaceSize` chủ yếu liên quan ngưỡng khởi đầu gây thu gom rác vì áp lực class metadata; **không phải hard cap** giống `MaxMetaspaceSize`.
+`-XX:MetaspaceSize` primarily relates to the threshold triggering garbage collection due to class metadata pressure; it **is not a hard cap** like `MaxMetaspaceSize`.
 
-**Code cache** lưu mã máy do JIT biên dịch. **GC native structures** phục vụ collector, có thể tăng/giảm theo heap layout và collector đang dùng.
+**Code cache** stores JIT-compiled machine code. **GC native structures** support the collector and can scale with heap layout and collector choice.
 
-Khi tính ngân sách:
+When budgeting:
 
-1. Đo metaspace/class loading ở steady state và sau giai đoạn warmup.
-2. Tính thêm khi ứng dụng có agent hoặc hot-reload/dynamic class loading.
-3. Theo dõi NMT Code và GC thay vì giả định mọi overhead là 10% của heap.
-4. Đừng tự hạ trần metaspace/code cache cực thấp để “tiết kiệm RAM” nếu chưa kiểm thử workload.
+1. Measure metaspace/class loading at steady state and after warm-up.
+2. Add margin if the app uses agents or hot-reload/dynamic class loading.
+3. Monitor NMT Code and GC instead of assuming overhead is always 10% of heap.
+4. Never set ultra-low metaspace/code cache caps to "save RAM" without testing your workload.
 
-## 13. Page cache, tmpfs và memory-backed volumes
+## 13. Page cache, tmpfs, and memory-backed volumes
 
-Container memory không chỉ phục vụ tiến trình Java:
+Container memory serves more than the Java process:
 
-- File-backed pages được kernel cache có thể được charge vào cgroup.
-- `tmpfs` hoặc memory-backed `emptyDir` trong Kubernetes có thể tiêu thụ bộ nhớ tính vào limit container/Pod theo quy tắc sử dụng.
-- Một chương trình tạo nhiều file tạm trong RAM có thể khiến `memory.current` tăng mà Java heap used gần như không thay đổi.
+- Kernel-cached file-backed pages can be charged to the cgroup.
+- `tmpfs` or memory-backed `emptyDir` in Kubernetes consumes memory counted against container/Pod limits per usage rules.
+- A program writing temporary files in RAM can push `memory.current` up while Java heap used barely moves.
 
-Điều này quan trọng với:
+This matters for:
 
-- HTTP upload/download có staging vào file tạm.
-- Giải nén archive, build artifacts, generated reports.
-- Xử lý ảnh, video hoặc machine learning có intermediate files.
-- Java service ghi heap dump, thread dump hoặc profiler output vào vùng filesystem dùng RAM.
+- HTTP uploads/downloads staging to temporary files.
+- Extracting archives, build artifacts, generated reports.
+- Image, video, or ML pipelines with intermediate files.
+- Java services writing heap dumps, thread dumps, or profiler outputs onto RAM-backed filesystems.
 
-Không coi “dùng file” là không chiếm memory. Nhưng cũng không coi **mọi page cache đều không thể reclaim**: kernel có thể giải phóng một phần cache dưới áp lực, tùy loại trang và chính sách.
+Never treat "using files" as zero memory cost. At the same time, do not treat **all page cache as non-reclaimable**: the kernel can reclaim some clean file cache under pressure depending on page types and policy.
 
-Nếu dùng `emptyDir.medium: Memory`, cân nhắc cấu hình `sizeLimit` và giám sát volume thực tế; một volume RAM lớn có thể làm container bị OOM ngay cả khi JVM heap chưa cao.
+When using `emptyDir.medium: Memory`, consider setting `sizeLimit` and monitoring volume usage; a large RAM volume can trigger container OOM even while JVM heap remains modest.
 
-## 14. Quan sát bộ nhớ từ bên trong Java bằng API chuẩn
+## 14. Observing memory from inside Java via standard APIs
 
-Để có phép đo nhẹ và tự chứa, dùng `MemoryMXBean` và `BufferPoolMXBean`. Hai interface này không đo toàn bộ cgroup, nhưng cung cấp bức tranh JVM có ích.
+For lightweight, self-contained telemetry, use `MemoryMXBean` and `BufferPoolMXBean`. Neither measures the entire cgroup, yet both provide a helpful JVM view.
 
-Tạo file `MemoryBudgetProbe.java`:
+Create `MemoryBudgetProbe.java`:
 
 ```java
 import java.lang.management.BufferPoolMXBean;
@@ -512,41 +512,41 @@ public final class MemoryBudgetProbe {
 }
 ```
 
-Biên dịch/chạy bằng JDK 27:
+Compile/run on JDK 27:
 
 ```sh
 javac -encoding UTF-8 MemoryBudgetProbe.java
 java -Xms128m -Xmx512m MemoryBudgetProbe
 ```
 
-**Kết quả phụ thuộc vào môi trường**, ví dụ `Runtime.maxMemory()` có thể gần 512 MiB, còn `heap committed` và `heap used` thường khác nhau. Không có output số cố định vì giá trị thay đổi theo JDK build, class loading, heap ergonomics và thời điểm chạy.
+**Output depends on the environment**; for example, `Runtime.maxMemory()` may be close to 512 MiB, while `heap committed` and `heap used` normally differ. No exact output is fixed because figures vary with JDK build, class loading, heap ergonomics, and runtime timing.
 
-### 14.1. Giới hạn của phép đo này
+### 14.1. Limitations of this measurement
 
-`MemoryMXBean` không bao phủ toàn bộ native allocations. `BufferPoolMXBean` không đo toàn bộ JNI/FFM memory. `Runtime.maxMemory()` không phải “bộ nhớ còn trống của container”. Vì vậy kết quả cần được so với:
+`MemoryMXBean` does not cover all native allocations. `BufferPoolMXBean` does not measure all JNI/FFM memory. `Runtime.maxMemory()` is not "free memory in the container." Compare these numbers against:
 
 - JVM NMT/GC metrics.
-- Process RSS và thread count ở hệ điều hành.
+- OS process RSS and thread counts.
 - cgroup `memory.current`, `memory.stat`, `memory.events`.
-- Kubernetes metrics/trạng thái Pod trong suốt vòng đời workload.
+- Kubernetes Pod metrics/states across the workload lifecycle.
 
-## 15. Native Memory Tracking (NMT): nhìn vào bên trong JVM
+## 15. Native Memory Tracking (NMT): looking inside the JVM
 
-**Native Memory Tracking** giúp HotSpot báo cáo những vùng bộ nhớ mà JVM theo dõi: Java heap, Class, Thread, Code, GC, Compiler và các phân loại khác.
+**Native Memory Tracking** lets HotSpot report JVM-tracked memory areas: Java Heap, Class, Thread, Code, GC, Compiler, and other categories.
 
-Bật khi khởi động để chẩn đoán:
+Enable at startup for diagnosis:
 
 ```sh
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ```
 
-Hoặc với yêu cầu phân tích sâu hơn:
+Or for deeper breakdown:
 
 ```sh
 java -XX:NativeMemoryTracking=detail -jar app.jar
 ```
 
-Khi tiến trình còn chạy, từ môi trường có công cụ `jcmd` và quyền attach phù hợp:
+While the process runs, from an environment with `jcmd` and attach permissions:
 
 ```sh
 jcmd -l
@@ -555,34 +555,34 @@ jcmd <pid> VM.native_memory baseline
 jcmd <pid> VM.native_memory summary.diff
 ```
 
-`<pid>` là placeholder để thay bằng PID Java thực tế. `summary.diff` so mức sử dụng với baseline. Cần lấy baseline ở thời điểm có ý nghĩa như **sau warmup** rồi so tại các mốc tải.
+`<pid>` is a placeholder for the actual Java PID. `summary.diff` compares current usage against the baseline. Capture the baseline at a meaningful point such as **after warm-up**, then compare across load milestones.
 
-**NMT không được bật mặc định.** Oracle ghi nhận NMT có thể gây overhead hiệu năng/metadata đáng kể (tài liệu nêu khoảng 5–10% trong trường hợp điển hình), nên cân nhắc bật ở môi trường điều tra thay vì luôn bật `detail` trong production.
+**NMT is off by default.** Oracle notes NMT can incur noticeable performance/metadata overhead (docs cite roughly 5–10% in typical cases), so reserve it for investigative environments rather than leaving `detail` always on in production.
 
-### 15.1. NMT không phải công cụ đo toàn bộ RSS
+### 15.1. NMT does not measure total RSS
 
-NMT theo dõi những vùng JVM quản lý và biết cách ghi nhận; nó **không quan sát đầy đủ** memory mà mã native bên thứ ba cấp phát ngoài JVM.
+NMT tracks areas the JVM manages and accounts for; it **does not fully observe** memory allocated by third-party native code outside the JVM.
 
-Nếu:
+If:
 
 ```text
-cgroup memory.current tăng
-NMT committed gần như không đổi
+cgroup memory.current climbs
+NMT committed stays nearly flat
 ```
 
-có thể cần kiểm tra thêm:
+check further for:
 
-- JNI/C libraries tự `malloc`.
-- Memory-mapped files và page cache.
-- `tmpfs`/memory-backed volume.
-- Tiến trình phụ.
-- Độ lệch giữa committed, resident và cgroup accounting.
+- JNI/C libraries calling `malloc`.
+- Memory-mapped files and page cache.
+- `tmpfs`/memory-backed volumes.
+- Child processes.
+- Divergence among committed, resident, and cgroup accounting.
 
-**Không lấy `NMT Total reserved` trừ `RSS` rồi coi chênh lệch đó là “memory leak”.** Hai số đo không cùng ngữ nghĩa.
+**Do not subtract `RSS` from `NMT Total reserved` and call the gap a "memory leak."** Those two figures have different semantics.
 
-## 16. Công cụ jcmd, GC log và JVM flags
+## 16. jcmd, GC logs, and JVM flags
 
-Một số lệnh chẩn đoán thường dùng với JDK 27:
+Common JDK 27 diagnostic commands:
 
 ```sh
 jcmd <pid> VM.version
@@ -591,53 +591,53 @@ jcmd <pid> GC.heap_info
 jcmd <pid> VM.native_memory summary
 ```
 
-Các lệnh này **phụ thuộc JVM/JDK, quyền attach và cấu hình image**. Có thể kiểm tra:
+These commands **depend on JVM/JDK, attach permissions, and image tooling**. You can inspect supported commands with:
 
 ```sh
 jcmd <pid> help
 ```
 
-Để xem những cờ mà HotSpot thực sự tính được trên **cùng image/container runtime**:
+To inspect flags HotSpot resolves inside **the same container image/runtime**:
 
 ```sh
 java -XX:+PrintFlagsFinal -version
 ```
 
-Trong output, tìm các cờ như `MaxHeapSize`, `InitialHeapSize`, `MaxRAMPercentage`, `UseContainerSupport`, `MaxDirectMemorySize`. Một số cờ có thể là giá trị được tự động suy ra hoặc chưa được đặt tường minh; diễn giải cùng mức container limit.
+In the output, check flags like `MaxHeapSize`, `InitialHeapSize`, `MaxRAMPercentage`, `UseContainerSupport`, and `MaxDirectMemorySize`. Some values are ergonomics-derived rather than explicitly passed; interpret them alongside container limits.
 
-### 16.1. GC log giúp giải thích áp lực heap
+### 16.1. GC logs explain heap pressure
 
-Ví dụ bật GC logging bằng Unified Logging hiện hành:
+Example enabling GC logging with current Unified Logging:
 
 ```sh
 java -Xlog:gc*:stdout:time,level,tags -Xmx1024m -jar app.jar
 ```
 
-Quan sát:
+Watch:
 
-- Heap used trước/sau các đợt GC.
-- Tần suất/chi phí của GC.
-- Heap occupancy ở peak.
-- Pause time/throughput và các cảnh báo liên quan.
+- Pre-GC and post-GC heap used.
+- GC frequency/cost.
+- Peak heap occupancy.
+- Pause times/throughput and relevant warnings.
 
-GC log **không thay** cgroup metrics: OOMKilled có thể xảy ra dù GC log không có `OutOfMemoryError`, và một JVM có thể báo heap OOME trước khi cgroup memory.max bị đụng tới.
+GC logs **do not replace** cgroup metrics: `OOMKilled` can occur with zero `OutOfMemoryError` in GC logs, and a JVM can throw heap OOME before hitting cgroup `memory.max`.
 
-## 17. Phân biệt Java OutOfMemoryError và container OOMKilled
+## 17. Distinguishing Java OutOfMemoryError from container OOMKilled
 
-Đây là hai đường lỗi quan trọng:
+These are two distinct failure modes:
 
-| Tín hiệu | Ý nghĩa thường gặp | Cần xem |
+| Signal | Typical meaning | Where to look |
 | --- | --- | --- |
-| `OutOfMemoryError: Java heap space` | Không thể cấp phát object trong giới hạn heap | Heap occupancy, GC, live set, `-Xmx` |
-| `OutOfMemoryError: Metaspace` | Không đủ không gian class metadata theo giới hạn/điều kiện | Class loaders, dynamic generation, metaspace budget |
-| `OutOfMemoryError: Direct buffer memory` | NIO direct-buffer allocation không đáp ứng yêu cầu | NIO buffer pools, direct cap, cleanup/references |
-| `unable to create native thread` hoặc lỗi native allocation | OS/native resource, thread/memory quota bị giới hạn | Thread count, stacks, ulimit, native budget |
-| Kubernetes `OOMKilled` | Kernel/container runtime báo tiến trình bị kill dưới áp lực cgroup memory | `kubectl describe pod`, container last state, cgroup events |
-| Exit code `137` | Thường tương ứng tiến trình chết bởi SIGKILL (128 + 9) | **Không đủ để kết luận nguyên nhân chắc chắn là OOM** |
+| `OutOfMemoryError: Java heap space` | Cannot allocate object within heap limit | Heap occupancy, GC, live set, `-Xmx` |
+| `OutOfMemoryError: Metaspace` | Insufficient class metadata space under limit/conditions | Class loaders, dynamic generation, metaspace budget |
+| `OutOfMemoryError: Direct buffer memory` | NIO direct-buffer allocation cannot be satisfied | NIO buffer pools, direct cap, cleanup/references |
+| `unable to create native thread` or native allocation error | OS/native resource, thread/memory quota hit | Thread count, stacks, ulimit, native budget |
+| Kubernetes `OOMKilled` | Kernel/runtime terminated process under cgroup memory pressure | `kubectl describe pod`, container last state, cgroup events |
+| Exit code `137` | Usually indicates termination by SIGKILL (128 + 9) | **Not sufficient alone to prove OOM** |
 
-**Java OOME** có thể được JVM ném dưới dạng exception; ứng dụng có thể ghi lại stack trace nếu còn khả năng. **Container OOM kill** là hành vi bên ngoài JVM: tiến trình có thể bị kết thúc đột ngột, **không có heap dump hay Java exception**.
+**Java OOME** may be thrown by the JVM as an exception; the app may log a stack trace if able. **Container OOM kill** happens outside the JVM: the process can vanish abruptly, **with no heap dump or Java exception**.
 
-### 17.1. Quy trình phân loại khi Pod restart
+### 17.1. Triage workflow when a Pod restarts
 
 ```sh
 kubectl get pod <pod-name> -n <namespace>
@@ -645,22 +645,22 @@ kubectl describe pod <pod-name> -n <namespace>
 kubectl logs <pod-name> -n <namespace> --previous
 ```
 
-Các placeholder trong dấu ngoặc nhọn cần được thay bằng tên thật khi chạy.
+Replace angle-bracket placeholders with real names when running.
 
-Đọc:
+Check:
 
-1. `Last State: Terminated` và `Reason: OOMKilled` có xuất hiện không?
-2. Memory limit/request thực tế của container là bao nhiêu?
-3. Memory usage/working set/peak trước restart là gì?
-4. JVM có log `OutOfMemoryError`, `GC overhead limit exceeded` hay lỗi native allocation không?
-5. Có file tạm, native memory, nhiều tasks hoặc child processes tăng mạnh không?
-6. Có thay đổi rollout, GC, thread/concurrency, thư viện native hoặc class loading ngay trước sự cố không?
+1. Do `Last State: Terminated` and `Reason: OOMKilled` appear?
+2. What are the container's effective memory limit and request?
+3. What were memory usage/working set/peak before restart?
+4. Did the JVM log `OutOfMemoryError`, `GC overhead limit exceeded`, or native allocation failures?
+5. Did temp files, native memory, task counts, or child processes spike?
+6. Did a rollout, GC change, thread/concurrency tweak, native library, or class loading shift just before the incident?
 
-Khi cần bằng chứng kernel-level, có thể dùng `memory.events` hoặc log node qua công cụ vận hành được cấp quyền. Không giả định container image nào cũng có `kubectl` hay có quyền đọc kernel log.
+When kernel-level proof is needed, inspect `memory.events` or node logs via authorized operations tooling. Do not assume every container image includes `kubectl` or permissions to read kernel logs.
 
-## 18. Heap dump và crash artifacts cũng tiêu thụ tài nguyên
+## 18. Heap dumps and crash artifacts also consume resources
 
-Các cờ hiện hành:
+Current flags:
 
 ```sh
 java \
@@ -669,157 +669,157 @@ java \
   -jar app.jar
 ```
 
-Heap dump có thể rất lớn, mang dữ liệu nhạy cảm và tiêu thụ disk hoặc memory-backed filesystem. Cần:
+Heap dumps can be huge, hold sensitive data, and consume disk or memory-backed filesystems. Always:
 
-- Chọn nơi lưu có dung lượng đủ và chính sách bảo vệ dữ liệu.
-- Không ghi vào `tmpfs` thiếu giới hạn rồi khiến cgroup bị memory pressure nặng hơn.
-- Không kỳ vọng dump luôn sinh được khi container bị kernel SIGKILL.
-- Cân nhắc kiểm soát retention và quyền truy cập.
+- Choose storage with sufficient capacity and data protection policies.
+- Never write dumps into an unbounded `tmpfs`, worsening cgroup memory pressure.
+- Never assume a dump is always written when the kernel sends SIGKILL.
+- Enforce retention and access controls.
 
-Cờ liên quan như `-XX:+ExitOnOutOfMemoryError` có thể hữu ích trong chính sách khởi động lại dịch vụ, nhưng **không phải cách chữa lỗi sử dụng bộ nhớ**. Khi thay đổi hành vi OOME, phải kiểm tra hợp đồng availability, restart policy và log/dump trong môi trường thực tế.
+Related flags like `-XX:+ExitOnOutOfMemoryError` help automated restart policies, though they **are not a cure for memory bugs**. When changing OOME behavior, verify availability contracts, restart policies, and logging/dumping in the real environment.
 
-## 19. Tối ưu bộ nhớ phải xem cả số tác vụ đồng thời
+## 19. Memory optimization must account for concurrency
 
-Một service có `-Xmx1024m` có thể chạy ổn ở 100 concurrent requests nhưng OOMKilled ở 20.000 requests. Nguyên nhân có thể là:
+A service with `-Xmx1024m` might run fine at 100 concurrent requests and get `OOMKilled` at 20,000 requests. Causes can include:
 
-- Mỗi request giữ buffer 64 KiB, session objects hoặc cached response.
-- Nhiều virtual threads đang chờ downstream I/O, giữ request body và task-local data.
-- NIO direct buffers tăng theo số kết nối.
-- Connection pool, TLS/session state hoặc native I/O tăng.
-- File tạm/stream buffering lớn trong `tmpfs`.
+- Each request holding a 64 KiB buffer, session objects, or cached responses.
+- Many virtual threads awaiting downstream I/O while retaining request bodies and task-local data.
+- NIO direct buffers scaling with connection counts.
+- Growing connection pools, TLS/session state, or native I/O.
+- Large temp files/stream buffers in `tmpfs`.
 
-Ví dụ sơ bộ:
+Rough illustration:
 
 ```text
-20.000 concurrent requests × 64 KiB buffered/request
-  = 1.250 MiB dữ liệu đệm lý thuyết
+20,000 concurrent requests × 64 KiB buffered/request
+  = 1,250 MiB of theoretical buffered data
 ```
 
-Con số trên **chỉ là phép tính dung lượng**, không tính object headers, metadata và các bản sao dữ liệu. Nó cho thấy điều chỉnh `-Xmx` đơn độc không giải quyết được mô hình concurrency giữ quá nhiều dữ liệu.
+This figure is **pure payload math**, excluding object headers, metadata, and copies. It shows why tweaking `-Xmx` alone cannot fix a concurrency model retaining too much data.
 
-Cách ứng phó:
+Countermeasures:
 
-1. Giới hạn kích thước request/response và buffering.
-2. Giới hạn concurrency theo **năng lực downstream** và ngân sách bộ nhớ.
-3. Dùng backpressure/admission control ở ranh giới tiếp nhận.
-4. Stream dữ liệu thay vì luôn giữ toàn bộ payload trong RAM khi phù hợp.
-5. Đóng tài nguyên native/FFM/files/connections đúng lifetime.
-6. Thử tải tại mức concurrent requests/queue depth tương đương production.
+1. Cap request/response sizes and buffering.
+2. Bound concurrency to **downstream capacity** and memory budget.
+3. Apply backpressure/admission control at ingress boundaries.
+4. Stream data rather than buffering whole payloads in RAM where suitable.
+5. Close native/FFM/file/connection resources on exact lifetimes.
+6. Load-test at production-like concurrent requests and queue depths.
 
-### 19.1. CPU quota cũng gián tiếp ảnh hưởng RAM
+### 19.1. CPU quota indirectly affects RAM too
 
-CPU bị giới hạn có thể khiến GC/worker threads tiến triển chậm, requests hoàn thành chậm hơn và tăng số công việc đang chờ. Vì vậy CPU throttling có thể làm **live objects và số in-flight tasks tăng**, dù mỗi request không dùng thêm bộ nhớ.
+Throttled CPUs can slow down GC/worker threads, delaying request completion and increasing in-flight work. Thus, CPU throttling can inflate **live objects and in-flight tasks**, even though each individual request uses no extra memory.
 
-Khi điều tra memory pressure, theo dõi cùng lúc CPU limit/throttling, request latency, queue depth, GC logs và downstream latency.
+When investigating memory pressure, correlate CPU limits/throttling, request latency, queue depth, GC logs, and downstream latency together.
 
-## 20. Chiến lược sizing theo hai lần đo
+## 20. Two-pass sizing strategy
 
-**Vòng đầu — lập ngân sách trước khi chạy:**
+**Pass 1 — budget before running:**
 
-1. Lấy memory limit/request thực của Pod/container.
-2. Xác nhận JDK 27 nhận diện container đúng.
-3. Chọn trần heap có để phần cho native/non-heap/cache.
-4. Liệt kê thành phần native đặc thù: direct buffers, FFM, JNI, stacks, agents.
-5. Chừa headroom cho peak và thay đổi khi deploy.
+1. Read the actual Pod/container memory limit and request.
+2. Verify JDK 27 container detection works properly.
+3. Pick a heap ceiling leaving room for native/non-heap/cache.
+4. Inventory native components: direct buffers, FFM, JNI, stacks, agents.
+5. Reserve headroom for peaks and rollout variance.
 
-**Vòng sau — kiểm chứng bằng dữ liệu tải:**
+**Pass 2 — validate under load measurements:**
 
-1. Chạy warmup tới khi class loading và JIT ổn định.
-2. Đo heap used/committed/max, NMT committed, direct buffers, RSS, cgroup memory.current.
-3. Đo peak ở tải dự kiến và burst; chạy nhiều thời điểm, không chỉ mẫu đơn lẻ.
-4. Theo dõi memory.events, GC latency, throughput và memory sau tải giảm.
-5. Nếu heap thiếu nhưng native còn nhiều, cân nhắc điều chỉnh heap. Nếu native/cgroup tăng, không chỉ tăng heap.
-6. Điều chỉnh container limit/requests và concurrency đồng thời; kiểm tra khả năng scheduling và chi phí.
-7. Lưu lại cấu hình, biểu đồ và điều kiện tải làm baseline cho lần rollout tiếp theo.
+1. Warm up until class loading and JIT stabilize.
+2. Measure heap used/committed/max, NMT committed, direct buffers, RSS, and cgroup `memory.current`.
+3. Measure peaks at target load and bursts across multiple intervals, not a single sample.
+4. Track `memory.events`, GC latency, throughput, and post-load memory recovery.
+5. If heap starves while native has plenty of spare room, consider adjusting heap. If native/cgroup climbs, do not just raise heap.
+6. Tune container limits/requests and concurrency together; check scheduling fit and cost.
+7. Save configurations, charts, and load conditions as baselines for future rollouts.
 
-Tối ưu đúng là **tìm một bộ giới hạn bền vững**, không chỉ làm ứng dụng chạy qua một lần benchmark.
+Proper tuning means **finding a sustainable set of limits**, not merely scraping through one benchmark run.
 
-## 21. Sơ đồ chẩn đoán khi bộ nhớ vượt dự kiến
+## 21. Diagnostic flowchart when memory exceeds expectations
 
 ```text
-Service chậm / restart / memory tăng
+Service slow / restarting / memory rising
               │
               ▼
-   Container có OOMKilled?
+   Container OOMKilled?
         ┌─────┴─────┐
-       Có          Không
+       Yes          No
         │            │
         ▼            ▼
- So cgroup peak   Có Java OOME?
- với limit         ┌─────┴─────┐
-        │         Có          Không
+ Compare cgroup   Java OOME?
+ peak vs limit     ┌─────┴─────┐
+        │         Yes          No
         ▼          │            │
- Heap cao?         ▼            ▼
- ├─ Có → GC,    Đọc loại    Đo heap, NMT,
- │  live set,   OOME        direct, RSS,
- │  Xmx         (heap,      cgroup trend
- └─ Không →     meta,           │
-    native,     direct...)       ▼
-    direct,       │        Tìm memory tăng
-    tmpfs,       ▼         theo throughput /
-    page cache,  Chọn      thời gian / tasks
-    child proc   đúng
+  Heap high?       ▼            ▼
+  ├─ Yes → GC,   Read OOME   Measure heap, NMT,
+  │  live set,   type        direct, RSS,
+  │  Xmx         (heap,      cgroup trend
+  └─ No →        meta,           │
+     native,     direct...)      ▼
+     direct,       │        Check growth vs
+     tmpfs,       ▼         throughput /
+     page cache, Pick       time / tasks
+     child proc  right
                  subsystem
 ```
 
-Bài toán cần đo **đúng miền bộ nhớ** trước khi thay cờ JVM. Nếu nguyên nhân là memory-backed file hay native allocation, tăng `-Xmx` thậm chí có thể làm container sớm OOMKilled hơn.
+Measure **the right memory domain** before changing JVM flags. If the culprit is memory-backed files or native allocations, raising `-Xmx` can even make the container get `OOMKilled` sooner.
 
-## 22. Những sai lầm thường gặp
+## 22. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đặt `-Xmx=limit container` | Không còn ngân sách cho JVM native/OS charges | Chừa non-heap, native và headroom |
-| Đọc `heap used` như RSS | Bỏ sót heap committed và vùng khác | Dùng JVM + OS + cgroup metrics |
-| Nghĩ `MaxRAMPercentage` giới hạn tổng tiến trình | Native allocation vẫn vượt ngân sách | Dùng công thức toàn tiến trình, đo cgroup |
-| Giả định `request.memory` là hard cap | Hiểu sai scheduler/QoS | Phân biệt request với limit |
-| Dùng `-XX:-UseContainerSupport` để “chữa” OOM | JVM có thể tính theo host | Xác nhận container detection đúng |
-| Mặc định mọi container có cgroup v2 path cố định | Script monitoring sai môi trường | Phát hiện mount/cgroup path thực tế |
-| Coi `memory.current` bằng RSS Java | Chênh do page cache/child process | Theo dõi memory.stat và process metrics |
-| Cộng NMT Total + RSS + direct memory | Đếm trùng bộ nhớ | Phân nhóm, dùng NMT để drill down |
-| Nhìn NMT reserved và coi đó là RAM đã dùng | Nhầm address space với RAM resident | Phân biệt reserved/committed/RSS |
-| Giả định NMT thấy toàn bộ JNI/native malloc | Bỏ sót external allocations | Kết hợp OS/native profiler |
-| Dùng `MaxDirectMemorySize` làm cap FFM | Off-heap ngoài NIO vẫn tăng | Quản lý Arena/native memory theo scope |
-| Nhầm `MaxMetaspaceSize` với `MetaspaceSize` | Chọn sai giới hạn | Đọc đúng mục đích cờ |
-| Giảm `-Xss` cực thấp cho mọi thread | StackOverflowError/khó debug | Đo platform threads; tuning có kiểm thử |
-| Nhân virtual threads × `-Xss` để dự đoán native stacks | Mô hình sai | Tính VT stack chunks và task data trên heap |
-| Tăng `-Xmx` khi memory.current đang sát limit | Tăng rủi ro OOMKilled | Tìm nguyên nhân native/cache và tăng limit nếu cần |
-| Kết luận exit 137 luôn là OOMKilled | Có thể do SIGKILL nguyên nhân khác | Xem Last State/cgroup events/node logs |
-| Chờ Java stack trace khi kernel OOM kill | Có thể không có exception/dump | Dùng kernel/cgroup/Kubernetes evidence |
-| Ghi heap dump vào tmpfs không kiểm soát | Có thể tiêu thụ giới hạn memory | Chọn nơi lưu và quota phù hợp |
-| Chỉ test một request, không test burst | Bỏ sót buffer/task memory peak | Load test theo concurrency thực |
-| Cho rằng GC collector nào cũng có overhead như nhau | Sai dự toán native/latency | Đo theo collector và JDK thực tế |
-| Dùng một tỷ lệ heap chung cho mọi service | Thiếu bộ nhớ native với workload đặc thù | Dựa trên memory profile từng service |
+| Setting `-Xmx=container limit` | Leaves zero budget for JVM native/OS charges | Reserve non-heap, native, and headroom |
+| Reading `heap used` as RSS | Misses committed heap and off-heap areas | Use JVM + OS + cgroup metrics |
+| Thinking `MaxRAMPercentage` caps whole process | Native allocations still exceed budget | Budget whole process; measure cgroup |
+| Assuming `request.memory` is a hard cap | Misunderstands scheduling/QoS | Distinguish request from limit |
+| Setting `-XX:-UseContainerSupport` to "cure" OOM | JVM may size against host RAM | Verify proper container detection |
+| Assuming every container has a fixed cgroup v2 path | Monitoring scripts fail across environments | Detect actual mount/cgroup path |
+| Equating `memory.current` with Java RSS | Misses page cache/child process differences | Inspect `memory.stat` and process metrics |
+| Summing NMT Total + RSS + direct memory | Double-counts memory | Group cleanly; use NMT for drill-down |
+| Reading NMT reserved as RAM consumed | Confuses virtual address space with resident RAM | Separate reserved/committed/RSS |
+| Assuming NMT sees all JNI/native malloc | Misses external allocations | Combine OS/native profilers |
+| Using `MaxDirectMemorySize` to cap FFM | Off-heap outside NIO keeps growing | Manage Arena/native memory by scope |
+| Confusing `MaxMetaspaceSize` with `MetaspaceSize` | Picks wrong limit | Read each flag's documented purpose |
+| Setting ultra-low `-Xss` for all threads | `StackOverflowError`/harder debugging | Measure platform threads; tune with tests |
+| Multiplying virtual threads × `-Xss` for native stacks | Wrong memory model | Count VT stack chunks and task data on heap |
+| Raising `-Xmx` while `memory.current` nears limit | Increases `OOMKilled` risk | Find native/cache cause and raise limit if needed |
+| Assuming exit 137 is always `OOMKilled` | Could be SIGKILL from another cause | Check Last State/cgroup events/node logs |
+| Expecting a Java stack trace on kernel OOM kill | May leave no exception or dump | Use kernel/cgroup/Kubernetes evidence |
+| Writing heap dumps into `tmpfs` carelessly | Can consume container memory budget | Pick safe storage and quotas |
+| Testing one request instead of bursts | Misses peak buffer/task memory | Load-test at realistic concurrency |
+| Assuming every GC collector has equal native overhead | Bad native/latency estimates | Measure per actual collector and JDK |
+| Using one fixed heap ratio for all services | Starves native memory on native-heavy apps | Base ratios on each service's memory profile |
 
-## 23. Checklist trước khi phát hành Java 27 trong container
+## 23. Checklist before releasing Java 27 in containers
 
-1. **Đã biết memory limit thực của container chưa?** Xem cấu hình Pod sau admission và cgroup limit.
-2. **JDK đã nhận diện container đúng chưa?** Kiểm tra `-XshowSettings:system` và HotSpot container logs.
-3. **Đang dùng `-Xmx` cố định hay percentage?** Không nhầm hai chiến lược.
-4. **Heap max bao nhiêu so với container limit?** Có còn không gian cho native/GC và headroom?
-5. **Đã ước tính metaspace, code cache, direct buffers, stacks chưa?** Đo thay vì đoán từ heap.
-6. **Ứng dụng dùng FFM/JNI hay mmap không?** Quản lý lifetime, đo OS metrics.
-7. **Có memory-backed volume hoặc process phụ không?** Tính phần charge tương ứng.
-8. **Số platform/virtual threads và concurrency đỉnh?** Theo dõi task-local buffers, queue và downstream.
-9. **Có GC log và NMT khi điều tra không?** Biết chi phí của NMT.
-10. **Cgroup memory.current, peak, events được thu thập không?** Đối chiếu cùng timestamps với JVM metrics.
-11. **Đã phân biệt Java OOME với kernel OOM kill?** Có playbook thu thập bằng chứng.
-12. **Heap dump/crash files có nơi lưu an toàn không?** Tránh tạo áp lực mới vào RAM.
-13. **Đã thử tải ở mức burst và sau warmup?** Peak memory có thể xuất hiện sau class loading/JIT.
-14. **Có headroom cho rollout, thay đổi workload và độ lệch đo lường không?** Không đặt kế hoạch sát limit.
-15. **Đã thử với đúng image/JDK/collector/container runtime?** Kết quả ở host không thay test trong container.
-16. **Có cảnh báo theo cả cgroup memory pressure lẫn heap occupancy?** Một dashboard heap đơn độc là không đủ.
+1. **Know the container's effective memory limit?** Check Pod config post-admission and cgroup limits.
+2. **Does JDK detect container limits properly?** Verify `-XshowSettings:system` and HotSpot container logs.
+3. **Using fixed `-Xmx` or percentage?** Do not mix the two strategies carelessly.
+4. **How does max heap compare to container limit?** Is room left for native/GC and headroom?
+5. **Estimated metaspace, code cache, direct buffers, and stacks?** Measure instead of guessing from heap.
+6. **Does the app use FFM/JNI or mmap?** Manage lifetimes and watch OS metrics.
+7. **Are there memory-backed volumes or helper processes?** Account for their charges.
+8. **What are peak platform/virtual thread counts and concurrency?** Monitor task-local buffers, queues, and downstream waits.
+9. **Are GC logs and NMT available when investigating?** Know NMT's overhead.
+10. **Are cgroup `memory.current`, `peak`, and `events` collected?** Align timestamps with JVM metrics.
+11. **Distinguished Java OOME from kernel OOM kill?** Have an evidence-collection playbook?
+12. **Do heap dumps/crash files go to safe storage?** Avoid adding memory pressure to RAM.
+13. **Tested under burst load and after warm-up?** Peak memory can appear after class loading/JIT.
+14. **Left headroom for rollouts, traffic shifts, and measurement variance?** Never plan right up against the limit.
+15. **Tested with the exact image/JDK/collector/container runtime?** Host tests do not replace container tests.
+16. **Alerting on both cgroup memory pressure and heap occupancy?** A heap-only dashboard is insufficient.
 
-**Kết luận:** Trong Java 27, giới hạn bộ nhớ của container là **ngân sách cho toàn bộ tài nguyên bị charge vào cgroup**, còn `-Xmx` chỉ kiểm soát **Java heap**. Quy trình đáng tin là: **xác nhận giới hạn cgroup → chọn heap hợp lý → dành chỗ cho native/non-heap và page cache → đo ở peak → giữ headroom**. Chỉ sau khi biết miền bộ nhớ nào tăng mới nên điều chỉnh GC hoặc các cờ JVM liên quan.
+**Conclusion:** In Java 27, a container's memory limit is a **budget for every resource charged to the cgroup**, whereas `-Xmx` controls only the **Java heap**. A reliable workflow is: **verify cgroup limit → pick sensible heap → reserve room for native/non-heap and page cache → measure at peak → keep headroom**. Only after knowing which memory domain grows should you tune GC or related JVM flags.
 
-## 24. Tài liệu chính thức và nguồn tham khảo
+## 24. Official documentation and references
 
 - [The `java` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xmx`, `-Xms`, `-XshowSettings:system`, `-XX:MaxRAMPercentage`, `-XX:+UseContainerSupport`, `-XX:MaxDirectMemorySize`, `-XX:MaxMetaspaceSize`, `-XX:NativeMemoryTracking`, container logs.
-- [Java SE 27 Garbage Collection Tuning Guide — Ergonomics](https://docs.oracle.com/en/java/javase/27/gctuning/ergonomics.html): lựa chọn collector/heap mặc định và nguyên tắc tuning theo hành vi.
-- [Java SE 27 Troubleshooting Guide — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): NMT categories, reserved/committed, `jcmd` và phân tích memory usage.
-- [Java SE 27 Troubleshoot Memory Leaks](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshooting-memory-leaks.html): bật NMT, baseline/summary.diff và giới hạn với allocations ngoài JVM.
-- [The `jcmd` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): các lệnh `VM.flags`, `GC.heap_info` và `VM.native_memory`.
+- [Java SE 27 Garbage Collection Tuning Guide — Ergonomics](https://docs.oracle.com/en/java/javase/27/gctuning/ergonomics.html): default collector/heap selection and behavior-based tuning principles.
+- [Java SE 27 Troubleshooting Guide — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): NMT categories, reserved/committed, `jcmd`, and memory usage analysis.
+- [Java SE 27 Troubleshoot Memory Leaks](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshooting-memory-leaks.html): enabling NMT, baseline/summary.diff, and limits regarding off-JVM allocations.
+- [The `jcmd` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `VM.flags`, `GC.heap_info`, and `VM.native_memory`.
 - [`java.lang.management.MemoryMXBean` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap/non-heap memory usage.
-- [`java.lang.management.BufferPoolMXBean` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/BufferPoolMXBean.html): NIO buffer pool count, memory used và capacity.
-- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests, limits, cgroup/OOM kill và page cache/tmpfs.
-- [Kubernetes — Assign Memory Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/): đơn vị Mi/Gi, scheduling và ví dụ OOMKilled.
-- [Linux kernel documentation — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `memory.max`, `memory.current`, `memory.stat`, `memory.events` và accounting theo cgroup.
+- [`java.lang.management.BufferPoolMXBean` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/BufferPoolMXBean.html): NIO buffer pool count, memory used, and capacity.
+- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests, limits, cgroup/OOM kills, and page cache/tmpfs.
+- [Kubernetes — Assign Memory Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/): Mi/Gi units, scheduling, and OOMKilled examples.
+- [Linux kernel documentation — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `memory.max`, `memory.current`, `memory.stat`, `memory.events`, and cgroup accounting.

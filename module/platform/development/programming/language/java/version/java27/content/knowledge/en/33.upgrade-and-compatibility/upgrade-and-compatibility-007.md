@@ -1,61 +1,61 @@
-# Kiểm tra thư viện đọc bytecode, agent và công cụ instrumentation
+# Verifying Bytecode-Reading Libraries, Agents, and Instrumentation Tools
 
-Khi nâng cấp một ứng dụng lên **Java 27**, không chỉ mã nguồn Java và JVM phải tương thích. Nhiều thư viện còn **đọc, sinh, kiểm tra hoặc sửa bytecode** khi build, chạy unit test, tạo proxy, mock đối tượng, đo coverage hoặc thu thập telemetry. Một parser đã cũ có thể từ chối file **.class** mà JVM Java 27 nạp được bình thường. Ngược lại, một agent có thể đọc được class file nhưng tạo bytecode không hợp lệ, xung đột với agent khác hoặc gặp giới hạn module.
+When upgrading an application to **Java 27**, it is not only Java source code and the JVM that must be compatible. Many libraries also **read, generate, inspect, or transform bytecode** during builds, unit tests, proxy generation, mocking, coverage measurement, or telemetry collection. An outdated parser can reject **`.class`** files that a Java 27 JVM loads normally. Conversely, an agent might parse the class file yet emit invalid bytecode, conflict with another agent, or hit module boundaries.
 
-Chủ đề này thuộc chương **Nâng cấp và tương thích Java 27** của mô-đun **Java 27 và các kiến thức liên quan**. Bài học tập trung vào những API và cơ chế **vẫn còn áp dụng trong Java 27**, không dựa vào workaround của các phiên bản Java cũ.
+This topic belongs to the **Java 27 Upgrade and Compatibility** chapter of the **Java 27 and Related Knowledge** module. This lesson focuses on APIs and mechanisms **still applicable in Java 27**, without relying on workarounds from older Java releases.
 
-Sau bài học, bạn có thể xác định class file version, kiểm tra công cụ **ASM, Byte Buddy, JaCoCo, PIT, Mockito**, nhận diện **shaded dependencies**, hiểu Java agents **premain/agentmain**, phân biệt **transform/retransform/redefine**, sử dụng **Class-File API** chính thức, và xây dựng một ma trận kiểm thử upgrade có thể lặp lại.
+After this lesson, you will be able to identify class-file versions, audit **ASM, Byte Buddy, JaCoCo, PIT, and Mockito**, detect **shaded dependencies**, understand **`premain`/`agentmain`** Java agents, distinguish **`transform`/`retransform`/`redefine`**, use the standard **Class-File API**, and build a repeatable upgrade test matrix.
 
-## 1. Vì sao upgrade JDK lại làm công cụ instrumentation lỗi?
+## 1. Why Does a JDK Upgrade Break Instrumentation Tools?
 
-Một file **.class** được biên dịch có định dạng nhị phân do **Java Virtual Machine Specification (JVMS)** quy định. Bytecode parser cần hiểu:
+A compiled **`.class`** file has a binary format defined by the **Java Virtual Machine Specification (JVMS)**. Bytecode parsers must understand:
 
-- Class file major/minor version và constant pool.
-- Access flags, fields, methods, attributes.
-- Stack map frames và quy tắc verification.
-- Các cấu trúc mới mà compiler có thể tạo ra.
-- Thuộc tính do compiler/framework sinh ra hoặc giữ lại.
+- Class-file major/minor versions and the constant pool.
+- Access flags, fields, methods, and attributes.
+- Stack map frames and verification rules.
+- New structures that compilers can emit.
+- Attributes generated or preserved by compilers and frameworks.
 
-Với **Java SE 27**, major version của class file thông thường là **71**. Một thư viện chỉ nhận tới Java 21 (major 65) có thể báo lỗi khi đọc file mới, cho dù JVM Java 27 chạy file đó bình thường.
+With **Java SE 27**, the standard class-file major version is **71**. A library supporting only up to Java 21 (major 65) can fail when reading new class files, even though a Java 27 JVM runs them without issue.
 
 ~~~mermaid
 flowchart TD
-    A["javac 27 tạo class file"]
+    A["javac 27 produces class file"]
     B["major version 71"]
-    C{"Thành phần đọc bytecode"}
-    D["JVM Java 27"]
+    C{"Bytecode-reading component"}
+    D["Java 27 JVM"]
     E["ASM / Byte Buddy / build plugin"]
     F["JaCoCo / Mockito / APM agent"]
-    G{"Có hỗ trợ định dạng và quy tắc JVM 27?"}
-    H["Đọc và xử lý thành công"]
-    I["Lỗi version, format, frames hoặc transform"]
+    G{"Supports JVM 27 format and rules?"}
+    H["Reads and processes successfully"]
+    I["Version, format, frame, or transform error"]
     A --> B --> C
     C --> D --> G
     C --> E --> G
     C --> F --> G
-    G -->|Có| H
-    G -->|Không| I
+    G -->|Yes| H
+    G -->|No| I
 ~~~
 
-Một lỗi upgrade có thể xuất hiện **trước khi main() chạy**, trong **compile/test**, hoặc chỉ khi framework tạo class động ở runtime. Do đó phải kiểm tra từng giai đoạn.
+An upgrade failure can surface **before `main()` starts**, during **compile/test**, or only when a framework generates classes dynamically at runtime. Therefore, every stage must be checked.
 
-## 2. Năm lớp tương thích khác nhau
+## 2. Five Distinct Compatibility Layers
 
-| Lớp | Cần xác minh | Dấu hiệu không tương thích |
+| Layer | What to Verify | Incompatibility Symptoms |
 |---|---|---|
-| **JVM/runtime** | Java runtime có thể nạp class file và module? | UnsupportedClassVersionError |
-| **Compiler/build** | javac, Gradle/Maven, compiler plugin hỗ trợ JDK/target? | Compile/build error |
-| **Bytecode reader/writer** | ASM, Byte Buddy, enhancer hiểu class file 71? | Unsupported class file major version 71 |
-| **Agent/instrumentation** | Agent cài đặt và biến đổi bytecode hợp lệ? | ClassFormatError, VerifyError, agent startup fail |
-| **Access/integrity** | JPMS, quyền attach, module access có cho phép? | InaccessibleObjectException, attach warning |
+| **JVM/runtime** | Can the Java runtime load class files and modules? | `UnsupportedClassVersionError` |
+| **Compiler/build** | Do `javac`, Gradle/Maven, and compiler plugins support the JDK/target? | Compile/build errors |
+| **Bytecode reader/writer** | Do ASM, Byte Buddy, and enhancers understand class file 71? | `Unsupported class file major version 71` |
+| **Agent/instrumentation** | Do agents install and emit valid transformed bytecode? | `ClassFormatError`, `VerifyError`, agent startup failure |
+| **Access/integrity** | Do JPMS, attach policies, and module access permit it? | `InaccessibleObjectException`, attach warnings |
 
-**Tương thích binary không đồng nghĩa đúng chức năng.** Một agent có thể chạy mà không xuất spans, một coverage agent có thể tạo report rỗng, hoặc một mocking engine chỉ lỗi ở final classes.
+**Binary compatibility does not imply functional correctness.** An agent may start without emitting spans, a coverage agent may produce an empty report, or a mocking engine may fail solely on `final` classes.
 
-Hãy phân biệt kết quả **khởi động thành công** với **tính năng instrumentation thực sự hoạt động**.
+Distinguish **successful startup** from **working instrumentation functionality**.
 
-## 3. Class file version của Java 27
+## 3. Java 27 Class-File Version
 
-Header của file **.class** bắt đầu bằng magic bytes **0xCAFEBABE**, tiếp theo là hai số **minor_version** và **major_version**.
+A **`.class`** file header starts with magic bytes **`0xCAFEBABE`**, followed by **`minor_version`** and **`major_version`**.
 
 | Release | Major version |
 |---|---:|
@@ -68,7 +68,7 @@ Header của file **.class** bắt đầu bằng magic bytes **0xCAFEBABE**, ti�
 | Java 26 | 70 |
 | **Java 27** | **71** |
 
-Ví dụ **Greeting.java**:
+Example **`Greeting.java`**:
 
 ~~~java
 public final class Greeting {
@@ -78,67 +78,67 @@ public final class Greeting {
 }
 ~~~
 
-Biên dịch với JDK 27:
+Compile with JDK 27:
 
 ~~~bash
 javac --release 27 Greeting.java
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 javap -verbose Greeting.class
 ~~~
 
-Các dòng mong đợi:
+Expected lines:
 
 ~~~text
 minor version: 0
 major version: 71
 ~~~
 
-### 3.1. Runtime version khác target version
+### 3.1. Runtime Version Differs from Target Version
 
-Lệnh:
+The command:
 
 ~~~bash
 javac --release 21 Greeting.java
 ~~~
 
-sử dụng ngôn ngữ, API và binary target của Java 21, nên thường tạo class file major **65**. Nhưng **build daemon**, **compiler plugin** và **test process** vẫn có thể đang chạy trên JDK 27 hoặc một JDK khác.
+uses Java 21 language, APIs, and binary targets, typically producing major version **65**. Yet the **build daemon**, **compiler plugin**, and **test process** may still run on JDK 27 or another JDK.
 
-Không lấy kết quả **java -version** trong terminal làm bằng chứng duy nhất rằng mọi process trong pipeline đều chạy cùng JDK.
+Never treat **`java -version`** output in a terminal as sole proof that every process in your pipeline runs the same JDK.
 
-### 3.2. Minor version và preview
+### 3.2. Minor Version and Preview Features
 
-Trên Java 27, class file thông thường có minor **0**. Class file **71.65535** biểu thị phụ thuộc preview feature của chính Java 27 và yêu cầu runtime cho phép preview.
+On Java 27, regular class files have minor **`0`**. Class file **`71.65535`** indicates reliance on preview features of Java 27 itself and requires a runtime configured to allow preview.
 
-Class preview của release khác không phải binary có thể nạp tùy tiện trên Java 27. Theo yêu cầu phạm vi bài này, **không sử dụng preview** để vượt qua lỗi tương thích.
+Preview classes from other releases are not binaries that can be arbitrarily loaded on Java 27. Within this lesson's scope, **do not use preview features** to bypass compatibility errors.
 
-### 3.3. Vì sao không sửa thủ công major version?
+### 3.3. Why Not Manually Patch the Major Version?
 
-Đổi hai byte header từ **71** sang **65** không thay đổi những instruction, attributes hoặc ngữ nghĩa Java 27 mà bytecode có thể sử dụng. File sau khi sửa có thể bị từ chối khi verify hoặc chạy sai.
+Changing two header bytes from **71** down to **65** does not remove Java 27 instructions, attributes, or semantics that the bytecode uses. The modified file can be rejected by the verifier or misbehave at runtime.
 
-Phải nâng **parser/transformer** hoặc biên dịch bằng **--release** thích hợp, không giả mạo class file header.
+Always upgrade the **parser/transformer** or compile with the proper **`--release`**, rather than spoofing class-file headers.
 
-## 4. API chuẩn java.lang.classfile trong Java 27
+## 4. Standard `java.lang.classfile` API in Java 27
 
-Từ **Java 24**, **Class-File API** chính thức có mặt trong **java.lang.classfile** (module **java.base**). Nó hỗ trợ đọc, xây dựng, biến đổi và kiểm tra class file mà không phải dựa vào các package nội bộ của JDK.
+Since **Java 24**, the **Class-File API** has been officially part of **`java.lang.classfile`** (module **`java.base`**). It supports reading, building, transforming, and verifying class files without relying on internal JDK packages.
 
-| API | Chức năng |
+| API | Role |
 |---|---|
-| **ClassFile.of()** | Tạo context đọc/sinh/transform class file |
-| **ClassFile.parse(Path)** | Phân tích file thành ClassModel |
-| **ClassModel.majorVersion()** | Đọc major version |
-| **ClassModel.minorVersion()** | Đọc minor version |
-| **ClassModel.thisClass()** | Metadata của lớp trong constant pool |
-| **ClassModel.fields()/methods()** | Danh sách field/method |
-| **ClassFile.verify(...)** | Kiểm tra và trả về các VerifyError |
-| **ClassFile.transformClass(...)** | Tạo class bytes mới bằng ClassTransform |
+| **`ClassFile.of()`** | Creates a context to parse/build/transform class files |
+| **`ClassFile.parse(Path)`** | Parses a file into a `ClassModel` |
+| **`ClassModel.majorVersion()`** | Reads the major version |
+| **`ClassModel.minorVersion()`** | Reads the minor version |
+| **`ClassModel.thisClass()`** | Class metadata from the constant pool |
+| **`ClassModel.fields()/methods()`** | List of fields/methods |
+| **`ClassFile.verify(...)`** | Validates and returns `VerifyError` instances |
+| **`ClassFile.transformClass(...)`** | Emits new class bytes using a `ClassTransform` |
 
-### 4.1. Ví dụ đọc file .class độc lập
+### 4.1. Standalone `.class` Reader Example
 
-Tạo tệp **ClassFileInspector.java**:
+Create **`ClassFileInspector.java`**:
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -181,125 +181,125 @@ public final class ClassFileInspector {
 }
 ~~~
 
-Chạy bằng JDK 27:
+Run with JDK 27:
 
 ~~~bash
 javac ClassFileInspector.java
 java ClassFileInspector Greeting.class
 ~~~
 
-Đối với Greeting.class được biên dịch bằng **--release 27**, major mong đợi là **71**.
+For `Greeting.class` compiled with **`--release 27`**, the expected major version is **71**.
 
-**ClassFile.parse** có thể đọc dữ liệu theo nhu cầu: một file malformed có thể tạo lỗi trong quá trình truy cập sâu vào model. **ClassFile.verify** là kiểm tra cấu trúc class file, không chứng minh các dependencies tồn tại, class loading thành công hay logic nghiệp vụ đúng.
+**`ClassFile.parse`** may decode elements lazily on demand: a malformed file can fail while traversing deeper into the model. **`ClassFile.verify`** checks class-file structure; it does not prove dependencies exist, class loading succeeds, or business logic is correct.
 
-### 4.2. Class-File API có thay ASM hoàn toàn không?
+### 4.2. Does the Class-File API Completely Replace ASM?
 
-Không nhất thiết. Class-File API là lựa chọn tốt cho công cụ mới **chỉ chạy trên JDK 24+**. Nhưng nếu library cần hỗ trợ **Java 17/21**, nó không thể gọi trực tiếp API này trên runtime không có package tương ứng.
+Not necessarily. The Class-File API is an excellent choice for new tools **running solely on JDK 24+**. However, if a library must support **Java 17/21**, it cannot call this API directly on runtimes lacking that package.
 
-Các framework có nhiều target JDK vẫn có thể cần ASM/Byte Buddy hoặc cơ chế đa phiên bản. Chọn công cụ theo **JDK tối thiểu, chức năng biến đổi, khả năng bảo trì và ma trận hỗ trợ**.
+Multi-target frameworks may still rely on ASM/Byte Buddy or multi-release mechanisms. Choose tools based on **minimum JDK, transformation capabilities, maintainability, and support matrices**.
 
-## 5. Nhận diện các công cụ phụ thuộc bytecode
+## 5. Identifying Bytecode-Dependent Tools
 
-| Nhóm công cụ | Ví dụ | Vì sao cần kiểm tra? |
+| Tool Group | Examples | Why Check? |
 |---|---|---|
-| Bytecode parser/writer | **ASM** | Parse/sinh class, stack map frames |
-| Runtime code generation | **Byte Buddy** | Proxy, advice, agent, dynamic classes |
-| Coverage | **JaCoCo** | Instrument class để đo test coverage |
-| Mocking | **Mockito** và backend | Inline mock, final class/record |
-| Mutation testing | **PIT** | Thay đổi bytecode và chạy test |
-| ORM/DI/framework | Proxy/enhancer/weaver | Sinh hoặc sửa classes ở runtime |
-| APM/tracing | Java agent của nhà cung cấp | Instrument HTTP, DB, framework |
-| Static analysis | Bytecode scanner | Đọc constant pool và class metadata |
-| Build-time enhancer | Maven/Gradle plugin | Sửa class trước khi đóng gói |
-| Security scanner | Class analyzer | Xử lý mọi class trong dependencies |
+| Bytecode parser/writer | **ASM** | Parse/generate classes, stack map frames |
+| Runtime code generation | **Byte Buddy** | Proxies, advice, agents, dynamic classes |
+| Coverage | **JaCoCo** | Instruments classes to measure test coverage |
+| Mocking | **Mockito** and backends | Inline mocks, `final` classes/records |
+| Mutation testing | **PIT** | Mutates bytecode and runs tests |
+| ORM/DI/framework | Proxies/enhancers/weavers | Generates or modifies classes at runtime |
+| APM/tracing | Vendor Java agents | Instruments HTTP, DB, frameworks |
+| Static analysis | Bytecode scanners | Reads constant pools and class metadata |
+| Build-time enhancer | Maven/Gradle plugins | Modifies classes prior to packaging |
+| Security scanner | Class analyzers | Scans every class across dependencies |
 
-Có thể lỗi chỉ xuất hiện trên một đường đi ít gặp, ví dụ chỉ khi mock final record, ORM lazy-load một entity hoặc APM instrument JDBC driver.
+Errors can appear only on uncommon paths — for instance, solely when mocking a `final` record, ORM lazy-loading an entity, or an APM instrumenting a JDBC driver.
 
-## 6. Kiểm tra các phiên bản bytecode libraries
+## 6. Checking Bytecode Library Versions
 
-Tại thời điểm xây dựng tài liệu Java 27 (cuối năm 2026), các tài liệu phát hành cho biết:
+At the time of writing Java 27 documentation (late 2026), published release records indicate:
 
-- **ASM 9.11.1** đã phát hành tháng **10/2026**.
-- **JaCoCo 0.8.16** (10/2026) công bố **hỗ trợ chính thức Java 27** và dựa vào **ASM 9.11.1**.
-- **Byte Buddy 1.18.x** có các bản cập nhật năm 2026, với **1.18.16** cập nhật ASM 9.11.1; release notes tháng 11/2026 ghi nhận **1.18.17**.
+- **ASM 9.11.1** was released in **October 2026**.
+- **JaCoCo 0.8.16** (10/2026) announced **official Java 27 support** and builds on **ASM 9.11.1**.
+- **Byte Buddy 1.18.x** received updates throughout 2026, with **1.18.16** updating ASM to 9.11.1; November 2026 release notes record **1.18.17**.
 
-**Các mốc version không phải giấy đảm bảo cho mọi framework.** Thư viện có thể đóng gói ASM cũ, dùng classloading đặc biệt hoặc bị hạn chế bởi module.
+**Version milestones are not blanket guarantees for every framework.** Libraries may embed older ASM versions, use custom classloading, or encounter module restrictions.
 
-Hãy ghi phiên bản **thực sự được resolved**, không chỉ phiên bản mà bạn muốn trong file cấu hình.
+Always record the **actually resolved** version, not merely the version desired in configuration files.
 
-### 6.1. Ví dụ dependency không hiển nhiên
+### 6.1. Non-Obvious Dependency Example
 
 ~~~text
 application
  +-- framework A
- |    +-- embedded bytecode parser cũ
+ |    +-- embedded older bytecode parser
  +-- mocking runtime
  |    +-- Byte Buddy
  +-- testing
  |    +-- JaCoCo
- +-- APM agent (JAR độc lập)
-      +-- ASM được shaded/relocated
+ +-- APM agent (standalone JAR)
+      +-- shaded/relocated ASM
 ~~~
 
-Nâng ASM ở project root **không tự nâng** ASM được nhúng trong một agent độc lập.
+Upgrading ASM in the root project **does not upgrade** ASM embedded inside a standalone agent.
 
-### 6.2. Kiểm tra bản tương thích có ba bước
+### 6.2. Three-Step Compatibility Verification
 
-1. **Đọc compatibility/release notes** chính thức của thành phần.
-2. **Xác nhận artifact/phiên bản được load** trong build/test/runtime.
-3. **Chạy canary** đọc, transform, mock và instrument class file version 71 thật.
+1. **Read official compatibility/release notes** for the component.
+2. **Confirm the loaded artifact/version** in build, test, and runtime.
+3. **Run a canary** that reads, transforms, mocks, and instruments real class-file version 71 bytecode.
 
-Thiếu bước thứ ba, một phiên bản được công bố tương thích vẫn có thể xung đột với tổ hợp công nghệ của bạn.
+Without step three, a version advertised as compatible can still collide with your technology stack.
 
-## 7. Kiểm tra dependencies trong Maven
+## 7. Checking Dependencies in Maven
 
-Xem dependency tree:
+Inspect the dependency tree:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Lọc những thành phần liên quan:
+Filter relevant components:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.ow2.asm:*,net.bytebuddy:*
 ~~~
 
-Tùy shell, cách truyền dấu * và dấu : có thể cần quoting. Cần phân biệt:
+Depending on your shell, `*` and `:` may require quoting. Distinguish among:
 
-- **Project dependencies** chạy trong ứng dụng.
-- **Test dependencies** chạy trong forked test JVM.
-- **Maven plugin dependencies** có classloader khác và không nhất thiết hiển thị cùng dependency tree.
+- **Project dependencies** running in the application.
+- **Test dependencies** running in the forked test JVM.
+- **Maven plugin dependencies**, which use separate classloaders and do not necessarily appear in the same dependency tree.
 
-Khi lỗi xảy ra trong plugin lúc build, hãy kiểm tra **phiên bản chính plugin đó** và dependencies mà nó đóng gói, không chỉ runtime libraries.
+When an error happens inside a build plugin, inspect **that plugin's own version** and bundled dependencies, not just runtime libraries.
 
-## 8. Kiểm tra dependencies trong Gradle
+## 8. Checking Dependencies in Gradle
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Với test:
+For tests:
 
 ~~~bash
 ./gradlew dependencies --configuration testRuntimeClasspath
 ~~~
 
-Xem lý do chọn Byte Buddy version:
+Inspect why a specific Byte Buddy version was chosen:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency byte-buddy --configuration testRuntimeClasspath
 ~~~
 
-Trong Windows PowerShell, dùng **gradlew.bat** và có thể đặt tham số trên một dòng.
+In Windows PowerShell, run **`gradlew.bat`** and place arguments on a single line if needed.
 
-**Gradle daemon Java**, **compiler toolchain Java** và **test JVM Java** không phải luôn là một. Cần ghi cả ba khi tái hiện lỗi.
+**Gradle daemon Java**, **compiler toolchain Java**, and **test JVM Java** are not always identical. Record all three when reproducing failures.
 
-Bản Gradle/plugin dùng để chạy daemon cũng phải hỗ trợ JDK 27; việc compiler toolchain nhận 27 không chứng minh build plugin đang dùng ASM tương thích.
+The Gradle/plugin version running the daemon must also support JDK 27; having a compiler toolchain accept 27 does not prove build plugins use a compatible ASM version.
 
-## 9. Shading và relocated libraries
+## 9. Shading and Relocated Libraries
 
-Một Java agent có thể mang:
+A Java agent may bundle:
 
 ~~~text
 agent-vendor.jar
@@ -307,72 +307,72 @@ agent-vendor.jar
   vendor/internal/bytecode/ClassWriter.class
 ~~~
 
-Đây có thể là ASM đã được relocate. Dependency tree thông thường sẽ không cho biết artifact ASM gốc.
+This may be relocated ASM. Standard dependency trees will not show the original ASM artifact.
 
-Kiểm tra nội dung JAR:
+Inspect JAR contents:
 
 ~~~bash
 jar --list --file agent-vendor.jar
 ~~~
 
-Kết hợp:
+Combine:
 
 - Manifest.
-- SBOM (nếu có).
+- SBOM (if available).
 - Release notes.
-- Thông tin dependency từ vendor.
-- Stack trace hoặc nguồn mã của plugin.
-- Kiểm thử class file 71 thực tế.
+- Vendor dependency disclosures.
+- Stack traces or plugin source.
+- Real class-file 71 testing.
 
-**Không suy đoán phiên bản chỉ từ tên package.** Một bản shaded có thể đổi tên lớp hoặc sửa mã nguồn nội bộ.
+**Never guess a version solely from package names.** A shaded build may rename classes or patch internal source code.
 
-### 9.1. Force version không sửa được shaded JAR
+### 9.1. Forcing a Version Does Not Fix Shaded JARs
 
-Thêm dependency ASM 9.11.1 mới vào project thường **không thay thế** những bytes ASM đã được đóng gói sẵn trong agent JAR.
+Adding a newer ASM 9.11.1 dependency to your project usually **does not override** ASM bytes embedded inside an agent JAR.
 
-Phải nâng **đúng vendor agent/plugin** hoặc thay bằng giải pháp được hỗ trợ.
+You must upgrade **the vendor agent/plugin itself** or switch to a supported alternative.
 
-## 10. Java agent và Instrumentation API
+## 10. Java Agents and the Instrumentation API
 
-Java có module **java.instrument**, cung cấp:
+Java provides module **`java.instrument`**, offering:
 
-- **Instrumentation**: đăng ký transformers, kiểm tra capabilities, hỗ trợ retransform/redefine theo giới hạn.
-- **ClassFileTransformer**: callback xử lý bytes của class trước khi class được định nghĩa hoặc khi class được biến đổi lại.
-- **ClassDefinition**: dữ liệu class bytes cho redefine.
-- **UnmodifiableClassException** và **IllegalClassFormatException**: những tình huống lỗi cụ thể.
+- **`Instrumentation`**: registers transformers, checks capabilities, and supports retransform/redefine within limits.
+- **`ClassFileTransformer`**: callback processing class bytes before definition or during retransformation.
+- **`ClassDefinition`**: class-byte payloads for redefinition.
+- **`UnmodifiableClassException`** and **`IllegalClassFormatException`**: specific error cases.
 
 ~~~mermaid
 flowchart TD
     A["java -javaagent:agent.jar"]
-    B["JVM đọc Premain-Class"]
-    C["Gọi premain(String, Instrumentation)"]
-    D["Agent đăng ký transformer"]
-    E["Class của ứng dụng được load"]
-    F["JVM gọi transform"]
-    G{"Transformer có sửa bytes?"}
-    H["return null: giữ nguyên"]
-    I["return byte[] mới: áp dụng transform"]
-    J["JVM verify và define class"]
+    B["JVM reads Premain-Class"]
+    C["Invokes premain(String, Instrumentation)"]
+    D["Agent registers transformer"]
+    E["Application class is loaded"]
+    F["JVM invokes transform"]
+    G{"Does transformer modify bytes?"}
+    H["return null: keep unchanged"]
+    I["return new byte[]: apply transform"]
+    J["JVM verifies and defines class"]
     A --> B --> C --> D --> E --> F --> G
-    G -->|Không| H --> J
-    G -->|Có| I --> J
+    G -->|No| H --> J
+    G -->|Yes| I --> J
 ~~~
 
-### 10.1. Startup agent và dynamic agent khác nhau
+### 10.1. Startup Agents vs. Dynamic Agents
 
-| Cơ chế | Thời điểm | Entry point/manifest |
+| Mechanism | Timing | Entry Point / Manifest |
 |---|---|---|
-| **-javaagent** | Khi JVM khởi động | **Premain-Class** và **premain** |
-| **Dynamic agent loading** | JVM đã chạy | **Agent-Class** và **agentmain** |
-| **Launcher-Agent-Class** | Agent đóng trong executable JAR theo launcher được hỗ trợ | **agentmain** trước application main |
+| **`-javaagent`** | At JVM startup | **`Premain-Class`** and **`premain`** |
+| **Dynamic agent loading** | Running JVM | **`Agent-Class`** and **`agentmain`** |
+| **`Launcher-Agent-Class`** | Agent bundled in executable JAR under supported launchers | **`agentmain`** before application `main` |
 
-Một agent có thể triển khai cả premain và agentmain, nhưng cách khởi tạo và quyền nạp vẫn phải được kiểm tra riêng.
+An agent can implement both `premain` and `agentmain`, though initialization paths and loading permissions must still be tested separately.
 
-## 11. Ví dụ agent chỉ quan sát class loading
+## 11. Example Agent That Only Observes Class Loading
 
-Đây là ví dụ đơn giản nhất để kiểm tra một agent startup có thể cài đặt transformer. Nó **không sửa bytecode**, vì mục tiêu là phân lập các vấn đề đóng gói và classloading.
+This is the simplest example verifying that a startup agent can install a transformer. It **does not modify bytecode**, isolating packaging and classloading issues from complex transformations.
 
-Tạo **demo/agent/LoggingAgent.java**:
+Create **`demo/agent/LoggingAgent.java`**:
 
 ~~~java
 package demo.agent;
@@ -414,7 +414,7 @@ public final class LoggingAgent {
 }
 ~~~
 
-Tạo **demo/app/Main.java**:
+Create **`demo/app/Main.java`**:
 
 ~~~java
 package demo.app;
@@ -426,15 +426,15 @@ public final class Main {
 }
 ~~~
 
-### 11.1. Đóng gói JAR
+### 11.1. Packaging the JAR
 
-Biên dịch trong một thư mục lab:
+Compile inside a lab directory:
 
 ~~~bash
 javac -d out demo/agent/LoggingAgent.java demo/app/Main.java
 ~~~
 
-Tạo file văn bản **agent.mf**:
+Create text file **`agent.mf`**:
 
 ~~~text
 Manifest-Version: 1.0
@@ -442,14 +442,14 @@ Premain-Class: demo.agent.LoggingAgent
 
 ~~~
 
-Có một dòng trống cuối file manifest. Sau đó:
+Ensure there is a trailing blank line in the manifest file. Then:
 
 ~~~bash
 jar --create --file logging-agent.jar --manifest agent.mf -C out demo/agent
 java -javaagent:logging-agent.jar -cp out demo.app.Main
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 [agent] installed
@@ -457,33 +457,33 @@ Kết quả minh họa:
 [app] hello Java 27
 ~~~
 
-Đây là output dự kiến của ví dụ, không phải kết quả chạy thực tế khi biên soạn bài.
+This is expected example output, not an actual execution capture from authoring this lesson.
 
-### 11.2. Bài test này xác minh điều gì?
+### 11.2. What Does This Test Verify?
 
-- JVM thấy **Premain-Class**.
-- Agent được khởi động trước main của ứng dụng.
-- Transformer quan sát class có **internal name** dùng dấu gạch chéo.
-- Trả **null** không sửa bytecode.
-- Lỗi manifest hoặc thiếu module có thể được tách khỏi lỗi parser/transformer phức tạp.
+- The JVM locates **`Premain-Class`**.
+- The agent starts before the application's `main`.
+- The transformer observes classes using slash-separated **internal names**.
+- Returning **`null`** leaves bytecode untouched.
+- Manifest or missing-module issues are isolated from complex parser/transformer bugs.
 
-Nó **chưa chứng minh** agent hỗ trợ mọi class hoặc có khả năng inject mã đúng. Cần phép thử riêng khi dùng transformer thật.
+It **does not prove** the agent supports every class or injects valid code. Separate tests are required for real transformers.
 
-## 12. Hợp đồng quan trọng của ClassFileTransformer
+## 12. Key Contract of `ClassFileTransformer`
 
-Một callback nhận module, classloader, class name, protection domain và bytes class. Khi **redefine/retransform**, nó còn có thông tin class đang được thay.
+The callback receives module, classloader, class name, protection domain, and class bytes. During **redefine/retransform**, it also receives the class being replaced.
 
-| Giá trị trả về | Ý nghĩa |
+| Return Value | Meaning |
 |---|---|
-| **null** | Không biến đổi class |
-| **byte[] mới và hợp lệ** | Thay class bytes theo hợp đồng |
-| **Ném ngoại lệ** | JVM có thể tiếp tục xử lý các transformer khác; không nên coi đó là cơ chế abort tin cậy |
+| **`null`** | Do not transform the class |
+| **Valid new `byte[]`** | Replace class bytes per contract |
+| **Thrown exception** | The JVM may proceed with subsequent transformers; do not treat exceptions as a reliable abort mechanism |
 
-**Không sửa trực tiếp mảng classfileBuffer đầu vào.** Javadoc yêu cầu trả một mảng byte mới nếu thực sự sửa class.
+**Never mutate the input `classfileBuffer` array in place.** Javadoc requires returning a newly allocated byte array if the class is actually transformed.
 
-Trong callback, tránh những thao tác nạp/resolve chính class đang được transform, vì có thể tạo **ClassCircularityError** hoặc **LinkageError** khó chẩn đoán.
+Inside the callback, avoid triggering loading/resolution of the class currently being transformed, which can produce hard-to-diagnose **`ClassCircularityError`** or **`LinkageError`**.
 
-### 12.1. Ví dụ filter transformer an toàn
+### 12.1. Safe Filter Transformer Example
 
 ~~~java
 @Override
@@ -499,48 +499,48 @@ public byte[] transform(
         return null;
     }
 
-    // Chỉ thực hiện transform khi scope đã được xác minh.
-    // Trả null nếu không cần thay bytes.
+    // Perform transformation only once scope is verified.
+    // Return null if no byte changes are needed.
     return null;
 }
 ~~~
 
-Đoạn trên là minh họa một method bên trong ClassFileTransformer, không phải một class độc lập.
+This snippet illustrates a method inside a `ClassFileTransformer`, not a standalone class.
 
-## 13. Nhiều agent: thứ tự biến đổi cần được test
+## 13. Multiple Agents: Transformation Order Must Be Tested
 
-Một ứng dụng có thể khởi động:
+An application may launch with:
 
 ~~~bash
 java -javaagent:coverage-agent.jar -javaagent:apm-agent.jar -jar app.jar
 ~~~
 
-Startup agent được gọi theo thứ tự xuất hiện trên launcher. Các transformers được áp dụng theo nhóm và thứ tự đăng ký. Khi một transformer trả bytes mới, transformer tiếp theo có thể nhận bytes đã biến đổi.
+Startup agents are invoked in launcher command-line order. Transformers are applied according to registration groups and order. When one transformer returns modified bytes, subsequent transformers can receive the already-transformed bytes.
 
-Các vấn đề thường gặp:
+Common issues:
 
-- JaCoCo và APM cùng sửa một method.
-- Agent A sinh helper class, Agent B lại instrument helper ấy.
-- Một tool giả định stack map frames không thay đổi.
-- Agent chạy trong startup nhưng lỗi khi có retransformation.
-- Agent mới xung đột với mocking backend của test.
+- JaCoCo and APM both instrument the same method.
+- Agent A generates a helper class and Agent B tries to instrument that helper.
+- A tool assumes stack map frames remain unchanged.
+- Agents work at startup yet fail during retransformation.
+- A new agent conflicts with the test mocking backend.
 
-Một vòng kiểm thử nên có:
+A test pass should cover:
 
-1. **Không agent**.
-2. **Chỉ coverage**.
-3. **Chỉ APM/tracing**.
-4. **Chỉ mocking/test instrumentation** theo use case.
-5. **Tổ hợp giống production**.
-6. **Hoán đổi thứ tự** chỉ để điều tra khi được phép, không mặc định thay thứ tự production.
+1. **No agents**.
+2. **Coverage only**.
+3. **APM/tracing only**.
+4. **Mocking/test instrumentation only**, per use case.
+5. **Production-equivalent combination**.
+6. **Reordered flags** solely for investigation when permitted, never changing production order blindly.
 
-## 14. Retransform và redefine có giới hạn
+## 14. Retransform and Redefine Have Limits
 
-**Instrumentation.retransformClasses(...)** tái áp dụng quy trình transformation lên class đã nạp. **Instrumentation.redefineClasses(...)** nhận class definitions thay thế theo hợp đồng JVM.
+**`Instrumentation.retransformClasses(...)`** reapplies the transformation pipeline to already-loaded classes. **`Instrumentation.redefineClasses(...)`** accepts replacement class definitions per JVM rules.
 
-Không thể tùy ý sử dụng chúng để thay toàn bộ cấu trúc lớp.
+They cannot be used arbitrarily to overhaul entire class schemas.
 
-Ví dụ khả năng cần hỏi:
+Example capability checks:
 
 ~~~java
 static void checkCapabilities(
@@ -556,7 +556,7 @@ static void checkCapabilities(
 }
 ~~~
 
-Manifest có thể khai báo:
+Manifest attributes can declare:
 
 ~~~text
 Premain-Class: demo.agent.LoggingAgent
@@ -565,20 +565,20 @@ Can-Redefine-Classes: true
 
 ~~~
 
-Đây chỉ là mẫu khi agent **cần và hỗ trợ** capabilities đó; không nên bật quyền không cần thiết.
+This is only a template when an agent **requires and supports** those capabilities; avoid enabling unnecessary privileges.
 
-### 14.1. Những thay đổi thường không được chấp nhận
+### 14.1. Changes Typically Disallowed
 
-Trong HotSpot thông thường, retransform/redefine không cho phép tự do:
+In standard HotSpot, retransform/redefine do not freely allow:
 
-- Thêm hoặc xóa fields.
-- Thêm hoặc xóa methods, đổi method signatures.
-- Thay superclass hoặc interfaces một cách không được hỗ trợ.
-- Đổi các ràng buộc schema của class mà JVM không cho phép.
+- Adding or removing fields.
+- Adding or removing methods, or changing method signatures.
+- Changing superclasses or interfaces in unsupported ways.
+- Altering class schema constraints disallowed by the JVM.
 
-Thay body method trong phạm vi hợp lệ vẫn cần đúng verifier, stack map frames và class semantics.
+Replacing method bodies within allowed limits must still preserve valid verification, stack map frames, and class semantics.
 
-### 14.2. Kiểm tra trước khi gọi
+### 14.2. Checking Before Calling
 
 ~~~java
 if (inst.isRetransformClassesSupported()
@@ -587,125 +587,125 @@ if (inst.isRetransformClassesSupported()
 }
 ~~~
 
-Các biến **inst** và **targetClass** là giá trị agent tự quản lý. Đoạn này cần xử lý ngoại lệ, lifecycle và quyền thích hợp trong chương trình thật.
+`inst` and `targetClass` are managed by the agent. Production code must add exception handling, lifecycle guards, and proper permissions.
 
-**Không** thử retransform mọi class đã nạp trên production chỉ để xem tính năng có hoạt động hay không.
+**Never** attempt to retransform every loaded class in production just to see if retransformation works.
 
-## 15. Dynamic attach và JEP 451
+## 15. Dynamic Attach and JEP 451
 
-Từ JDK 21, **JEP 451** chuẩn bị cho việc hạn chế nạp agent động. JVM có thể phát **warning khi agent được nạp sau startup**; hướng đi của nền tảng là chủ ứng dụng phải chủ động cho phép khả năng sửa bytecode runtime.
+Since JDK 21, **JEP 451** has prepared the platform to restrict dynamic agent loading. The JVM may emit **warnings when an agent attaches after startup**; the platform direction requires application owners to opt into runtime bytecode modification explicitly.
 
-Trong Java 27:
+In Java 27:
 
-- **-javaagent** tại startup tiếp tục là cơ chế chuẩn.
-- Dynamic agent loading còn được hỗ trợ ở môi trường cho phép, nhưng chịu cảnh báo/quyền theo cấu hình.
-- Kế hoạch **vô hiệu hóa mặc định trong một release tương lai** không có nghĩa mọi Java 27 JVM hiện đã mặc định cấm.
-- **-XX:+EnableDynamicAgentLoading** là lựa chọn bật rõ ràng quyền nạp động trên JVM hỗ trợ, nên chỉ dùng khi có yêu cầu và được quản trị.
+- **`-javaagent`** at startup remains the standard mechanism.
+- Dynamic agent loading still works where allowed, subject to configured warnings and controls.
+- Plans to **disallow it by default in a future release** do not mean every Java 27 JVM forbids it by default today.
+- **`-XX:+EnableDynamicAgentLoading`** explicitly enables dynamic loading on supporting JVMs and should be used only when required and governed.
 
-Một phép thử compatibility hướng tương lai:
+A forward-compatibility check:
 
 ~~~bash
 java -XX:-EnableDynamicAgentLoading -jar app.jar
 ~~~
 
-Nếu framework tự attach agent để mock hoặc instrument và không có phương án khác, test sẽ bộc lộ dependency đó.
+If a framework self-attaches an agent for mocking or instrumentation with no fallback, this test immediately exposes that dependency.
 
-**Không** bật tự động self-attach hoặc bỏ cơ chế kiểm soát integrity làm giải pháp mặc định. Nếu có thể, hãy cấu hình agent từ startup hoặc nâng thư viện lên bản có tích hợp được hỗ trợ.
+**Do not** enable automatic self-attach or disable integrity controls as a default fix. Whenever possible, configure agents at startup or upgrade libraries to supported integrations.
 
-## 16. Class-File API so với ASM và Byte Buddy
+## 16. Class-File API vs. ASM and Byte Buddy
 
-| Tiêu chí | Class-File API | ASM | Byte Buddy |
+| Criterion | Class-File API | ASM | Byte Buddy |
 |---|---|---|---|
-| Nằm trong JDK | Có, từ Java 24 | Không | Không |
-| Mức trừu tượng | Class model/build/transform | Bytecode visitor/tree | Codegen/agent/advice mức cao |
-| Dùng trực tiếp trên Java 17/21 | Không | Tùy bản | Tùy bản |
-| Phụ thuộc class file 71 | JDK 27 hỗ trợ | Cần ASM tương thích | Cần Byte Buddy và dependencies tương thích |
-| Use case | Công cụ chỉ dành JDK mới | Parser/transform chi tiết | Mocking, proxy, runtime agent |
+| Built into JDK | Yes, since Java 24 | No | No |
+| Abstraction level | Class model/build/transform | Bytecode visitor/tree | High-level codegen/agent/advice |
+| Usable directly on Java 17/21 | No | Version-dependent | Version-dependent |
+| Class-file 71 dependency | Supported by JDK 27 | Requires compatible ASM | Requires compatible Byte Buddy and deps |
+| Use case | Tools targeting modern JDKs only | Fine-grained parsing/transforms | Mocking, proxies, runtime agents |
 
-**Không phải mọi dự án nên thay ASM/Byte Buddy bằng Class-File API.** Chọn theo JDK tối thiểu phải hỗ trợ, tính ổn định API, nhu cầu framework và khả năng bảo trì.
+**Not every project should replace ASM/Byte Buddy with the Class-File API.** Decide based on minimum supported Java version, API stability, framework requirements, and maintainability.
 
-## 17. Test toolchain: Mockito, JaCoCo và PIT
+## 17. Test Toolchain: Mockito, JaCoCo, and PIT
 
-Java 27 có thể chạy unit tests thông thường nhưng một mock engine hoặc agent đo coverage thất bại riêng.
+Java 27 may run standard unit tests cleanly while a mock engine or coverage agent fails separately.
 
 ~~~text
 JUnit Jupiter tests
   |
   +-- Mockito / mock maker
   |     |
-  |     +-- Byte Buddy và instrumentation
+  |     +-- Byte Buddy and instrumentation
   |
   +-- JaCoCo agent
   |     |
-  |     +-- ASM và bytecode instrumentation
+  |     +-- ASM and bytecode instrumentation
   |
   +-- PIT mutation testing
         |
-        +-- Bytecode analysis và mutators
+        +-- Bytecode analysis and mutators
 ~~~
 
-### 17.1. Mockito và inline mock
+### 17.1. Mockito and Inline Mocks
 
-Một số use case của Mockito cần instrumentation để mock **final class**, **record** hoặc các phương thức mà kỹ thuật subclass truyền thống không xử lý như mong đợi.
+Some Mockito features rely on instrumentation to mock **`final` classes**, **`record` types**, or methods that traditional subclassing cannot handle as expected.
 
-Sau nâng cấp:
+After upgrading:
 
-1. Xác định version Mockito thực sự đang dùng.
-2. Xác định Byte Buddy và phần agent tương ứng.
-3. Chạy test mock **interface**, **class** và những final types được dự án sử dụng.
-4. Chạy dưới JDK 27 và chính sách dynamic-agent phù hợp.
-5. Nếu lỗi chỉ xuất hiện ở final type, kiểm tra inline mock maker/agent trước khi sửa mã nghiệp vụ.
+1. Identify the actual Mockito version resolved.
+2. Identify the resolved Byte Buddy and agent versions.
+3. Run tests mocking **interfaces**, **classes**, and `final` types actually used in the project.
+4. Run under JDK 27 and appropriate dynamic-agent policies.
+5. If failures occur only on `final` types, inspect the inline mock maker/agent before editing business code.
 
-Nên dùng constructor injection và test doubles qua interface khi phù hợp. Không bắt buộc dùng instrumentation cho mọi unit test.
+Prefer constructor injection and interface test doubles where appropriate. Instrumentation is not mandatory for every unit test.
 
 ### 17.2. JaCoCo
 
-**JaCoCo 0.8.16** đã công bố hỗ trợ chính thức class files Java 27. Khi cập nhật, cần kiểm tra:
+**JaCoCo 0.8.16** announced official support for Java 27 class files. When updating, check:
 
-- Version plugin/agent được nạp trong **JVM test thực tế**.
-- Test suite hoàn thành, không lỗi khi instrument class 71.
-- Report có dữ liệu lớp, nhánh và dòng phù hợp.
-- Lớp generated, record, lambda và code đã được transform có mặt đúng phạm vi.
-- Khi chạy cùng mocking/APM agent, report không bị rỗng hoặc mất class.
+- The plugin/agent version actually loaded inside the **test JVM**.
+- That the test suite completes without class-71 instrumentation failures.
+- That reports contain accurate class, branch, and line coverage.
+- That generated classes, records, lambdas, and transformed code appear properly scoped.
+- That running alongside mocking or APM agents does not yield empty reports or dropped classes.
 
-**Test PASS không đồng nghĩa coverage agent đã hoạt động.** Build có thể chạy test nhưng bỏ qua JaCoCo agent hoặc không thu được execution data.
+**Passing tests do not guarantee the coverage agent worked.** A build can pass tests while skipping the JaCoCo agent or failing to collect execution data.
 
-### 17.3. PIT mutation testing
+### 17.3. PIT Mutation Testing
 
-PIT tạo mutants bằng cách biến đổi bytecode rồi chạy các test liên quan. Điều này khiến PIT đặc biệt nhạy với **bytecode version** và **test runner adapter**.
+PIT creates mutants by transforming bytecode and re-running affected tests, making it particularly sensitive to **bytecode versions** and **test runner adapters**.
 
-Cần kiểm tra phiên bản PIT, plugin Maven/Gradle, adapter JUnit đang dùng và những thư viện nằm bên trong. Không tự suy ra bản PIT nào cũng hỗ trợ Java 27 chỉ vì JUnit tests có thể chạy.
+Verify PIT versions, Maven/Gradle plugins, JUnit adapters, and bundled libraries. Never assume any PIT release supports Java 27 merely because JUnit tests pass.
 
-Một smoke test nên có:
+A proper smoke check verifies:
 
-- Unit test trên bản gốc PASS.
-- Mutation engine tìm được mutants ở class mục tiêu.
-- Có mutants **KILLED/SURVIVED** thay vì một report rỗng vì scope sai.
-- Không có lỗi class format hoặc unsupported bytecode.
-- Thời gian thực thi và memory phù hợp CI.
+- Original unit tests PASS.
+- The mutation engine discovers mutants in target classes.
+- Mutants show **KILLED/SURVIVED** rather than an empty report due to misconfigured scope.
+- Zero class-format or unsupported-bytecode errors occur.
+- Runtime and memory usage fit CI budgets.
 
-## 18. Module access và strong encapsulation
+## 18. Module Access and Strong Encapsulation
 
-Java 27 tiếp tục áp dụng **Java Platform Module System (JPMS)**. Một agent/parser có thể hiểu class file 71 nhưng bị chặn khi reflect vào private fields hoặc internal JDK types.
+Java 27 continues enforcing the **Java Platform Module System (JPMS)**. An agent or parser may understand class file 71 yet still be blocked when reflecting on private fields or internal JDK types.
 
-Các thông điệp tiêu biểu:
+Typical messages:
 
 ~~~text
 java.lang.reflect.InaccessibleObjectException
 java.lang.IllegalAccessError
 ~~~
 
-Cần phân biệt:
+Distinguish:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| **exports** | Cho phép truy cập public types/members theo quy tắc module |
-| **opens** | Cho phép deep reflection vào package cho module được phép |
-| **--add-exports** | Thêm export trong cấu hình runtime được kiểm soát |
-| **--add-opens** | Thêm quyền reflective access có phạm vi |
-| **Instrumentation.redefineModule** | Agent được tin cậy có thể mở rộng quan hệ module theo hợp đồng |
+| **`exports`** | Allows access to public types/members per module rules |
+| **`opens`** | Allows deep reflection into a package for permitted modules |
+| **`--add-exports`** | Adds an export in controlled runtime settings |
+| **`--add-opens`** | Adds scoped reflective access |
+| **`Instrumentation.redefineModule`** | Trusted agents can expand module edges per contract |
 
-### 18.1. Ví dụ module do ứng dụng sở hữu
+### 18.1. Application-Owned Module Example
 
 ~~~java
 module demo.application {
@@ -714,81 +714,81 @@ module demo.application {
 }
 ~~~
 
-Đây là ví dụ cấu hình ý tưởng, không phải file hiện hữu của ứng dụng.
+This is a conceptual configuration example, not an existing application file.
 
-Nếu một thư viện chỉ cần public API, không mở private package chỉ để làm cho lỗi biến mất.
+If a library only needs public APIs, do not open private packages just to silence an error.
 
-Trong trường hợp migration tạm thời, có thể cân nhắc một tùy chọn **--add-opens** có phạm vi:
+For temporary migrations, consider a scoped **`--add-opens`** option:
 
 ~~~bash
 java --add-opens demo.application/demo.application.model=ALL-UNNAMED -jar app.jar
 ~~~
 
-Hãy ghi rõ lý do, package, nhóm quyền hưởng lợi và kế hoạch thay thế. **Không** mở toàn bộ các package JDK cho mọi module bằng một danh sách tùy chọn sao chép từ Internet.
+Document the reason, package, beneficiaries, and replacement plan. **Never** open all JDK packages to all modules using a flag list copied from the Internet.
 
-### 18.2. Vì sao không dùng --illegal-access?
+### 18.2. Why Not Use `--illegal-access`?
 
-Cờ **--illegal-access** phục vụ một giai đoạn chuyển tiếp cũ; trên Java 27, nó đã **obsolete** và không phải một cách hợp lệ để bỏ qua strong encapsulation. Nâng cấp thư viện hoặc cấu hình module có phạm vi là hướng đúng.
+The **`--illegal-access`** flag served a legacy transitional phase; in Java 27, it is **obsolete** and not a valid way to bypass strong encapsulation. Upgrading libraries or adding scoped module configuration is the right path.
 
-## 19. Phát hiện sử dụng API nội bộ với jdeps
+## 19. Detecting Internal API Usage with `jdeps`
 
-**jdeps** là công cụ chuẩn để phân tích sự phụ thuộc tĩnh của class files.
+**`jdeps`** is the standard tool for analyzing static class-file dependencies.
 
 ~~~bash
 jdeps --jdk-internals suspicious-library.jar
 ~~~
 
-Có thể kiểm tra module dependencies:
+Inspect module dependencies:
 
 ~~~bash
 jdeps --list-deps suspicious-library.jar
 ~~~
 
-Với dependencies khác trên classpath:
+With additional classpath dependencies:
 
 ~~~bash
 jdeps --class-path "libs/*" --jdk-internals suspicious-library.jar
 ~~~
 
-Kết quả giúp nhận diện các thành phần phụ thuộc vào internal JDK APIs.
+Output identifies components depending on internal JDK APIs.
 
-**Giới hạn:** jdeps chủ yếu phân tích liên kết tĩnh từ class files. Reflection sử dụng string, bytecode được tạo động hoặc native code có thể không xuất hiện đầy đủ. Vì vậy, jdeps không thay thế integration tests.
+**Limitation:** `jdeps` mainly analyzes static class-file links. String-based reflection, dynamically generated bytecode, or native calls may not fully appear. Thus, `jdeps` does not replace integration tests.
 
-Khi tìm được dependency tới **jdk.internal.*** hoặc API không có hợp đồng công khai:
+When finding dependencies on **`jdk.internal.*`** or non-public APIs:
 
-1. Kiểm tra nhà phát hành có phiên bản đã chuyển sang public APIs không.
-2. Ưu tiên nâng thư viện hoặc thay thế thành phần.
-3. Tách các trường hợp không thể nâng ngay thành rủi ro được quản lý.
-4. Không lấy quyền truy cập internal API như cam kết tương thích tương lai.
+1. Check whether the maintainer published a version migrated to public APIs.
+2. Prefer upgrading the library or replacing the component.
+3. Track un-upgradable cases as managed risks.
+4. Never treat internal API access as a future compatibility guarantee.
 
-## 20. Java 27 và custom runtime images
+## 20. Java 27 and Custom Runtime Images
 
-Ứng dụng dùng **jlink** có thể chạy trên một runtime image không chứa đầy đủ modules của JDK phát triển.
+Applications using **`jlink`** may run on a runtime image missing modules present in a full development JDK.
 
-Một số module đáng kiểm tra:
+Notable modules to check:
 
-| Module | Khi nào có thể cần |
+| Module | When It May Be Needed |
 |---|---|
-| **java.instrument** | Java instrumentation API |
-| **java.management** | Management APIs được agent/ứng dụng dùng |
-| **jdk.jfr** | JFR API và custom events |
-| **jdk.attach** | Attach API trong môi trường hỗ trợ |
-| **java.compiler / jdk.compiler** | Công cụ biên dịch hoặc compiler services nếu ứng dụng dùng |
-| Modules ứng dụng | Những module framework cần thực sự |
+| **`java.instrument`** | Java instrumentation API |
+| **`java.management`** | Management APIs used by agents/apps |
+| **`jdk.jfr`** | JFR APIs and custom events |
+| **`jdk.attach`** | Attach API in supported environments |
+| **`java.compiler` / `jdk.compiler`** | Compiler tools or compiler services if used by app |
+| Application modules | Modules actually required by frameworks |
 
-Kiểm tra:
+Check with:
 
 ~~~bash
 java --list-modules
 ~~~
 
-Không xem việc không có executable **jcmd** trong runtime image là bằng chứng JVM không hỗ trợ instrumentation hay JFR. Runtime image tối giản thường không mang mọi công cụ CLI của JDK đầy đủ.
+Do not treat the absence of the **`jcmd`** CLI binary in a runtime image as proof that the JVM lacks instrumentation or JFR support. Minimal runtime images typically omit developer CLI tools from the full JDK.
 
-**Không thêm toàn bộ JDK modules cho chắc**, vì có thể làm tăng kích thước image và phạm vi vận hành. Hãy xây image theo phụ thuộc thực tế và chạy smoke tests với đúng image phân phối.
+**Do not add all JDK modules "just to be safe,"** as that inflates image size and operational surface. Build images from real dependencies and smoke test the exact distributed image.
 
-## 21. Multi-release JAR
+## 21. Multi-Release JARs
 
-Một JAR có thể có nhiều biến thể của cùng một class:
+A JAR can hold multiple variants of the same class:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -799,100 +799,100 @@ META-INF/versions/21/demo/Example.class
 META-INF/versions/27/demo/Example.class
 ~~~
 
-Với manifest **Multi-Release: true**, runtime Java chọn class phù hợp theo quy tắc multi-release JAR. Một scanner chỉ đọc lớp base có thể không nhìn thấy class thực sự được Java 27 load.
+With manifest **`Multi-Release: true`**, the Java runtime selects the matching class according to multi-release JAR rules. A scanner reading only base classes may miss the class actually loaded by Java 27.
 
-Kiểm tra nội dung:
+Inspect contents:
 
 ~~~bash
 jar --list --file library.jar
 ~~~
 
-Dùng jdeps với lựa chọn phiên bản multi-release:
+Run `jdeps` targeting the multi-release version:
 
 ~~~bash
 jdeps --multi-release 27 library.jar
 ~~~
 
-Đó là lệnh phân tích, **không** chuyển đổi thư viện cũ thành thư viện hỗ trợ Java 27.
+That is an analysis command; it **does not** convert an old library into one supporting Java 27.
 
-Với JAR có class files từ nhiều phiên bản, cần kiểm tra:
+For JARs containing classes from multiple versions, verify:
 
-- Branch nào được JVM load.
-- Bytecode parser có đọc được branch được chọn không.
-- Code coverage có map về nguồn đúng không.
-- APM/agent có transform đúng phiên bản class không.
+- Which branch the JVM loads.
+- Whether the bytecode parser can read the selected branch.
+- Whether code coverage maps back to source accurately.
+- Whether APM/agents transform the right class version.
 
-## 22. Phân biệt những lỗi thường gặp
+## 22. Distinguishing Common Errors
 
-| Lỗi hoặc triệu chứng | Khả năng nguyên nhân | Điểm kiểm tra tiếp |
+| Error or Symptom | Likely Cause | Next Check |
 |---|---|---|
-| **Unsupported class file major version 71** | Parser ASM/Byte Buddy/build plugin cũ | Classpath, shaded JAR, release notes |
-| **UnsupportedClassVersionError** | JVM đang load class có binary version không hỗ trợ | JVM runtime, major version |
-| **ClassFormatError** | Class bytes malformed hoặc transformer tạo dữ liệu không hợp lệ | Original/transformed bytes, parser |
-| **VerifyError** | StackMapTable, control flow hoặc stack types không hợp lệ | Transformer/frames/verifier |
-| **ClassCircularityError** | Agent vô tình load class liên quan khi transform | Stack trace và callback |
-| **NoClassDefFoundError** | Class/dependency không thể load/link | Classpath, module path, dependency |
-| **NoSuchMethodError** | Binary API mismatch giữa versions | Resolved version và loaded classes |
-| **InaccessibleObjectException** | JPMS không cho deep reflection | Mở module có mục tiêu, nâng library |
-| **IllegalAccessError** | Không được phép liên kết member/type | Module access và bytecode |
-| **UnmodifiableClassException** | Class không được JVM cho phép sửa | isModifiableClass, capability |
-| **Agent failed to initialize** | Manifest, agent entry point hoặc dependency sai | Premain-Class, classpath, agent logs |
-| **Inline mock maker cannot initialize** | Byte Buddy/agent/attach policy không phù hợp | Mockito backend và agent config |
-| **Coverage report rỗng** | Test không có agent, agent crash hoặc report sai scope | Startup args, test JVM, execution data |
-| **APM không có spans** | Agent lỗi instrument hoặc không hỗ trợ framework | Logs, agent version, integration smoke |
-| **Chỉ lỗi khi bật nhiều agents** | Transform ordering hoặc helper classes xung đột | Chạy riêng từng agent rồi tổ hợp |
+| **`Unsupported class file major version 71`** | Outdated ASM/Byte Buddy/build plugin parser | Classpath, shaded JARs, release notes |
+| **`UnsupportedClassVersionError`** | JVM loading class with unsupported binary version | JVM runtime, major version |
+| **`ClassFormatError`** | Malformed class bytes or transformer emitted invalid data | Original/transformed bytes, parser |
+| **`VerifyError`** | Invalid `StackMapTable`, control flow, or stack types | Transformer/frames/verifier |
+| **`ClassCircularityError`** | Agent inadvertently loaded a related class during transform | Stack trace and callback |
+| **`NoClassDefFoundError`** | Class/dependency could not load/link | Classpath, module path, dependencies |
+| **`NoSuchMethodError`** | Binary API mismatch across versions | Resolved version and loaded classes |
+| **`InaccessibleObjectException`** | JPMS denies deep reflection | Targeted module `opens`, library upgrade |
+| **`IllegalAccessError`** | Unauthorized member/type linkage | Module access and bytecode |
+| **`UnmodifiableClassException`** | JVM forbids modifying the class | `isModifiableClass`, capabilities |
+| **`Agent failed to initialize`** | Wrong manifest, agent entry point, or dependencies | `Premain-Class`, classpath, agent logs |
+| **`Inline mock maker cannot initialize`** | Incompatible Byte Buddy/agent/attach policy | Mockito backend and agent configs |
+| **Empty coverage report** | Tests ran without agent, agent crashed, or wrong scope | Startup args, test JVM, execution data |
+| **APM emits no spans** | Agent failed to instrument or lacks framework support | Logs, agent version, integration smoke |
+| **Fails only with multiple agents enabled** | Transform ordering or helper class conflicts | Run each agent singly, then combined |
 
-### 22.1. Parser lỗi khác JVM load lỗi
+### 22.1. Parser Error vs. JVM Load Error
 
-Nếu stack trace cho thấy:
+If a stack trace shows:
 
 ~~~text
 org.objectweb.asm.ClassReader
 IllegalArgumentException: Unsupported class file major version 71
 ~~~
 
-lỗi có thể đến từ một **thư viện phân tích class file**.
+the error likely originates from a **class-file parsing library**.
 
-Nếu gặp:
+If you see:
 
 ~~~text
 java.lang.UnsupportedClassVersionError
 ~~~
 
-JVM có thể đang từ chối **nạp** file do một Java runtime cũ hơn không hỗ trợ version đó.
+the JVM itself may be refusing to **load** the file because an older Java runtime does not support that version.
 
-Hai loại lỗi có hướng xử lý khác nhau. Đừng chỉ đọc một dòng log cuối cùng; phải xác định **thành phần đầu tiên báo lỗi và class loader liên quan**.
+These two errors require different fixes. Never read only the last log line; identify **the first failing component and its class loader**.
 
-## 23. Quy trình điều tra một lỗi class file version 71
+## 23. Investigation Workflow for a Class-File Version 71 Error
 
-Khi nhận lỗi:
+When encountering:
 
 ~~~text
 Unsupported class file major version 71
 ~~~
 
-Hãy điều tra theo thứ tự:
+Investigate in order:
 
-1. Ghi **java -version** ở runtime thực tế.
-2. Ghi compiler JDK, Gradle daemon JDK và test process JDK.
-3. Dùng **javap -verbose** trên file bị báo lỗi.
-4. Tìm stack trace đầu tiên cho biết parser nào ném lỗi.
-5. Dùng Maven/Gradle dependency resolution trong **đúng configuration/classloader**.
-6. Kiểm tra agent JAR và shaded bytecode libraries.
-7. Đối chiếu release notes của phiên bản được load.
-8. Nâng đúng thư viện hoặc plugin, không force version mù quáng.
-9. Chạy test canary class version 71 và tính năng instrumentation thực.
-10. Chạy lại toàn bộ tổ hợp agents.
-11. So sánh coverage/telemetry, không chỉ startup status.
-12. Đánh giá tác động performance và chuẩn bị rollback.
+1. Record **`java -version`** of the actual runtime.
+2. Record compiler JDK, Gradle daemon JDK, and test process JDK.
+3. Run **`javap -verbose`** on the reported class file.
+4. Locate the first stack trace identifying which parser threw the error.
+5. Run Maven/Gradle dependency resolution in **the exact failing configuration/classloader**.
+6. Inspect agent JARs and shaded bytecode libraries.
+7. Cross-check release notes of the actually loaded version.
+8. Upgrade the exact library or plugin rather than forcing versions blindly.
+9. Run canary tests that read, transform, mock, and instrument real version-71 classes.
+10. Re-run the full agent combination.
+11. Compare coverage/telemetry outputs, not just startup status.
+12. Assess performance impact and prepare rollback.
 
-**Không nâng tất cả dependencies cùng một lần** nếu có thể cô lập lỗi để giảm rủi ro. Sau khi xác định nguồn, nâng theo nhóm có chủ đích và giữ kết quả đo trước/sau.
+**Do not upgrade every dependency at once** if you can isolate the failure to reduce risk. Once isolated, upgrade intentionally in groups with before/after measurements.
 
-## 24. Lập bộ canary classes
+## 24. Building a Canary Class Suite
 
-Một bộ test tương thích nên có đại diện cho những dạng class mà framework thật sự sẽ xử lý.
+A compatibility test suite should represent the actual class constructs your frameworks process.
 
-Ví dụ **CanaryOrder.java**:
+Example **`CanaryOrder.java`**:
 
 ~~~java
 package demo.canary;
@@ -909,99 +909,99 @@ public record CanaryOrder(
 }
 ~~~
 
-Ví dụ này dùng các tính năng ổn định:
+This example uses stable language features:
 
 - Record.
 - Generic type declaration.
 - Accessors.
-- Phần thân method với string concatenation.
+- Method body with string concatenation.
 
-Khi ứng dụng dùng chúng, có thể bổ sung:
+When your application uses them, also add:
 
 - Sealed classes.
-- Pattern matching ổn định.
-- Lambdas và method references.
-- Annotations và type-use annotations.
-- Những class bị proxy/mocked.
-- Custom classloaders và multi-release JARs.
+- Stable pattern matching.
+- Lambdas and method references.
+- Annotations and type-use annotations.
+- Classes that get proxied or mocked.
+- Custom classloaders and multi-release JARs.
 
-### 24.1. Canary cần xác minh nhiều thứ
+### 24.1. What Canaries Must Verify
 
-1. Biên dịch với **--release 27**.
-2. Xác nhận major 71.
-3. JVM Java 27 load class.
-4. Parser/tool đọc class không ném lỗi.
-5. Code generator sinh proxy/mock đúng.
-6. Coverage agent có dữ liệu.
-7. Agent APM ghi metric/span dự kiến.
-8. Nếu dùng retransform, capability và class scope hợp lệ.
-9. Kết quả vẫn đúng khi bật đủ agents và test concurrency.
+1. Compile with **`--release 27`**.
+2. Confirm major version 71.
+3. Java 27 JVM loads the class.
+4. Parsers/tools read the class without throwing.
+5. Code generators create valid proxies/mocks.
+6. Coverage agents capture execution data.
+7. APM agents record expected metrics/spans.
+8. If retransform is used, capabilities and class scopes are valid.
+9. Results stay accurate with all agents active under concurrency tests.
 
-Một bài test chỉ khởi tạo JVM thành công **chưa đủ**.
+A test that merely boots the JVM **is insufficient**.
 
-## 25. Ma trận kiểm thử upgrade
+## 25. Upgrade Test Matrix
 
-| Kiểm tra | Baseline JDK cũ | Java 27, không agent | Java 27, đủ agents |
+| Check | Old JDK Baseline | Java 27, No Agents | Java 27, Full Agents |
 |---|---|---|---|
-| Compile và unit tests | Ghi thực tế | Cần PASS | Cần PASS |
-| Load classes | Ghi thực tế | Cần PASS | Cần PASS |
-| Bytecode parser version 71 | Không áp dụng nếu chưa cần | Cần PASS | Cần PASS |
-| Runtime proxy/mock | Ghi thực tế | Cần PASS | Cần PASS |
-| JaCoCo execution data | Ghi thực tế | Theo test config | Cần PASS |
-| APM tracing/metrics | Ghi thực tế | N/A | Cần PASS |
-| Module access | Ghi thực tế | Cần PASS | Cần PASS |
-| Integration tests | Ghi thực tế | Cần PASS | Cần PASS |
-| p95/p99 và CPU overhead | Baseline | Mốc so sánh | Không vượt ngân sách |
-| Startup và shutdown | Ghi thực tế | Cần PASS | Cần PASS |
-| Recovery/rollback | Có hướng dẫn | Có hướng dẫn | Có hướng dẫn |
+| Compile and unit tests | Record actual | Must PASS | Must PASS |
+| Class loading | Record actual | Must PASS | Must PASS |
+| Version-71 bytecode parser | N/A unless needed | Must PASS | Must PASS |
+| Runtime proxies/mocks | Record actual | Must PASS | Must PASS |
+| JaCoCo execution data | Record actual | Per test config | Must PASS |
+| APM tracing/metrics | Record actual | N/A | Must PASS |
+| Module access | Record actual | Must PASS | Must PASS |
+| Integration tests | Record actual | Must PASS | Must PASS |
+| p95/p99 and CPU overhead | Baseline | Comparison mark | Within budget |
+| Startup and shutdown | Record actual | Must PASS | Must PASS |
+| Recovery/rollback | Runbook ready | Runbook ready | Runbook ready |
 
-**“Cần PASS” là điều kiện mục tiêu**, không phải kết quả đã thực thi cho một project cụ thể.
+**"Must PASS" is a target criterion**, not an observed execution result for a specific project.
 
-### 25.1. Chạy theo tầng
+### 25.1. Layered Execution
 
-- **Tầng 1:** JDK 27 và ứng dụng không agent để tách lỗi runtime.
-- **Tầng 2:** Bật một agent để xác định thành phần.
-- **Tầng 3:** Bật agent khác riêng lẻ.
-- **Tầng 4:** Bật toàn bộ agents đúng thứ tự production.
-- **Tầng 5:** Kiểm tra load test, latency, GC và correctness.
-- **Tầng 6:** Canary deployment và theo dõi production metrics.
+- **Tier 1:** JDK 27 and app with no agents to isolate runtime issues.
+- **Tier 2:** Enable one agent alone to isolate that component.
+- **Tier 3:** Enable each other agent individually.
+- **Tier 4:** Enable all agents in exact production order.
+- **Tier 5:** Verify load tests, latency, GC, and correctness.
+- **Tier 6:** Canary deployment and production metric monitoring.
 
-### 25.2. Điều kiện rollback
+### 25.2. Rollback Criteria
 
-Nên định nghĩa sớm:
+Define early:
 
-- Lỗi class loading hoặc exception startup lặp lại.
-- Mất một phần coverage/telemetry bắt buộc.
-- p99 latency tăng vượt ngưỡng đã thống nhất.
-- Tăng CPU/heap đáng kể do agent.
-- Không thể tắt agent lỗi hoặc không có cách quay về JDK cũ trong thời hạn cần thiết.
+- Repeated class-loading errors or startup exceptions.
+- Loss of mandatory coverage or telemetry data.
+- p99 latency breaching agreed thresholds.
+- Significant CPU/heap spikes caused by an agent.
+- Inability to disable a failing agent or revert to the old JDK within the required window.
 
-Không đợi tới khi lỗi xảy ra mới thiết kế rollback.
+Do not wait for an outage to design rollback.
 
-## 26. Kiểm kê startup arguments và môi trường thật
+## 26. Inventorying Startup Arguments and Live Environments
 
-Agent có thể đến từ nhiều nơi ngoài build files:
+Agents can enter from outside build files:
 
-- **-javaagent** trong lệnh khởi động.
-- **JAVA_TOOL_OPTIONS**.
-- **JDK_JAVA_OPTIONS**.
-- Container entrypoint và startup scripts.
-- Platform/APM injection.
-- Plugin build fork JVM test.
-- Cấu hình runtime của IDE hoặc CI.
+- **`-javaagent`** in the launch command.
+- **`JAVA_TOOL_OPTIONS`**.
+- **`JDK_JAVA_OPTIONS`**.
+- Container entrypoints and startup scripts.
+- Platform/APM auto-injection.
+- Build plugins forking test JVMs.
+- IDE or CI runtime configurations.
 
-Với JVM có quyền truy cập phù hợp:
+On a JVM with appropriate privileges:
 
 ~~~bash
 jcmd <pid> VM.command_line
 ~~~
 
-Thay **<pid>** bằng PID hợp lệ. Khi ghi lại command line, **che token, password và đường dẫn nhạy cảm**.
+Replace **`<pid>`** with a valid PID. When archiving command lines, **redact tokens, passwords, and sensitive paths**.
 
-Nên có bảng lưu:
+Maintain a summary sheet:
 
 ~~~text
-Application build:        commit hoặc release
+Application build:        commit or release
 JDK vendor/build:         Java 27 + patch version
 Build tool:               Gradle/Maven version
 Compile target:           --release 27
@@ -1012,67 +1012,67 @@ JVM flags/agent order:    secrets redacted
 Container image:          immutable image digest
 ~~~
 
-## 27. Bảo mật và integrity của Java agent
+## 27. Security and Integrity of Java Agents
 
-Agent có thể sửa bytecode, quan sát arguments và can thiệp runtime. Cần xem nó như một thành phần **quyền cao**, không phải một tiện ích vô hại.
+Agents can rewrite bytecode, inspect arguments, and alter runtime execution. Treat them as **high-privilege** components, not harmless utilities.
 
 Checklist:
 
-- Chỉ chấp nhận agent từ nguồn được phê duyệt.
-- Kiểm tra checksum/chữ ký khi phân phối.
-- Pin artifact version và khóa dependency khi có thể.
-- Không nhận URL agent JAR tùy ý từ người dùng.
-- Giới hạn người có thể sửa lệnh startup và môi trường chứa agent.
-- Không log plaintext credentials hoặc dữ liệu người dùng vào spans.
-- Quản lý những module đã mở và quyền native/attach.
-- Giám sát security advisories của ASM/Byte Buddy/agent vendor.
-- Kiểm thử update và có rollback cho agent độc lập.
+- Accept agents only from approved sources.
+- Verify checksums/signatures during distribution.
+- Pin artifact versions and lock dependencies wherever possible.
+- Never accept arbitrary agent JAR URLs from users.
+- Restrict who can modify launch commands and agent-bearing environments.
+- Never log plaintext credentials or user data into spans.
+- Govern opened modules and native/attach privileges.
+- Monitor security advisories for ASM/Byte Buddy/agent vendors.
+- Test updates and maintain independent rollback for agents.
 
-**Tương thích không chỉ là “không crash”.** Một agent phải an toàn, có nguồn gốc rõ và không phá chính sách truy cập dữ liệu.
+**Compatibility is not merely "doesn't crash."** An agent must be secure, traceable to a trusted source, and preserve data-access policies.
 
-## 28. Anti-patterns cần tránh
+## 28. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao nguy hiểm | Thay bằng |
+| Anti-Pattern | Why Dangerous | Replace With |
 |---|---|---|
-| Chỉ kiểm tra java -version | Không kiểm tra build plugins/agents | Ma trận process/JDK |
-| Sửa 2 byte header class file | Có thể tạo bytecode sai | Nâng parser hoặc compile đúng target |
-| Nâng ASM trực tiếp rồi coi xong | Shaded ASM vẫn cũ | Nâng vendor plugin/agent |
-| Dùng thư viện không công bố hỗ trợ Java 27 | Dễ lỗi khi parse/transform | Release notes + canary |
-| Không kiểm tra report coverage | Agent fail nhưng tests vẫn pass | Assert report có dữ liệu |
-| Bật mọi agent cùng lúc ở lượt đầu | Khó xác định nguồn lỗi | Test từng agent rồi tổ hợp |
-| Tắt warning dynamic agent | Che vấn đề integrity | Xác định nhu cầu attach |
-| Mở mọi package java.base | Mở rộng quyền không cần thiết | Public API/opens có phạm vi |
-| Dùng --illegal-access | Cơ chế đã obsolete | Nâng framework/module đúng |
-| Sửa input classfileBuffer tại chỗ | Vi phạm ClassFileTransformer contract | Trả byte[] mới |
-| Transform core JDK classes tùy tiện | Circularity/linkage error | Giới hạn class scope |
-| Giả định redefine thêm được field | JVM có giới hạn schema | Tuân thủ capability |
-| Bỏ qua multi-release JAR | Không thấy class Java 27 thực tế | Phân tích versions của JAR |
-| Chỉ kiểm tra dependency tree | Không phát hiện shaded/embedded libs | Kiểm tra vendor JAR/SBOM |
-| Không đo agent overhead | Có thể làm tail latency xấu | A/B với cùng workload |
-| Cài agent không xác minh nguồn | Rủi ro supply-chain | Chính sách artifact và checksum |
+| Checking only `java -version` | Misses build plugins and agents | Process/JDK matrix |
+| Editing 2 bytes of the class header | Can yield invalid bytecode | Upgrade parser or compile for target |
+| Upgrading ASM directly and stopping | Shaded ASM stays outdated | Upgrade vendor plugin/agent |
+| Using libraries without Java 27 support claims | Prone to parse/transform failures | Release notes + canary |
+| Skipping coverage report checks | Agent fails silently while tests pass | Assert non-empty coverage data |
+| Enabling all agents simultaneously first | Hard to isolate fault source | Test agents singly then combined |
+| Silencing dynamic-agent warnings | Masks integrity debt | Identify and eliminate self-attach |
+| Opening all `java.base` packages | Grants excessive access | Public APIs / scoped `opens` |
+| Using `--illegal-access` | Mechanism is obsolete | Upgrade framework/module config |
+| Mutating input `classfileBuffer` in place | Violates `ClassFileTransformer` contract | Return a fresh `byte[]` |
+| Transforming core JDK classes arbitrarily | Circularity/linkage errors | Narrow class filter scope |
+| Assuming `redefine` can add fields | JVM enforces schema limits | Respect JVM capabilities |
+| Ignoring multi-release JARs | Misses real Java 27 classes | Inspect JAR version branches |
+| Checking only dependency trees | Misses shaded/embedded libs | Inspect vendor JARs/SBOMs |
+| Not measuring agent overhead | Can degrade tail latency | A/B compare on identical load |
+| Installing unverified agents | Supply-chain risk | Artifact and checksum policy |
 
-## 29. Bài thực hành
+## 29. Practical Exercises
 
-### Bài A — Đọc class version
+### Exercise A — Inspect Class Versions
 
-1. Biên dịch **Greeting.java** bằng **javac --release 27**.
-2. Dùng **javap -verbose** đọc major/minor.
-3. Chạy **ClassFileInspector** và so sánh kết quả.
-4. Biên dịch lại cùng mã với **--release 21**.
-5. Giải thích vì sao 65 và 71 không chứng minh riêng một parser cũ đã hỗ trợ cả hai.
+1. Compile **`Greeting.java`** with **`javac --release 27`**.
+2. Run **`javap -verbose`** to read major/minor versions.
+3. Run **`ClassFileInspector`** and compare results.
+4. Recompile the same code with **`--release 21`**.
+5. Explain why observing 65 and 71 alone does not prove an older parser supports both.
 
-### Bài B — Java agent startup
+### Exercise B — Java Agent Startup
 
-1. Viết **LoggingAgent** và **Main** trong thư mục lab.
-2. Tạo manifest có **Premain-Class**.
-3. Đóng gói agent JAR và chạy **-javaagent**.
-4. Kiểm tra agent nhận **demo/app/Main** theo internal name.
-5. Chạy lại không agent để đối chiếu.
-6. Giải thích tại sao **return null** nghĩa là không transform.
+1. Write **`LoggingAgent`** and **`Main`** in a lab folder.
+2. Create a manifest with **`Premain-Class`**.
+3. Package the agent JAR and launch with **`-javaagent`**.
+4. Verify the agent observes **`demo/app/Main`** by internal name.
+5. Re-run without the agent to compare.
+6. Explain why **`return null`** means no transformation.
 
-### Bài C — Tìm dependency bị shaded
+### Exercise C — Locate Shaded Dependencies
 
-Giả sử hệ thống có:
+Suppose a system has:
 
 ~~~text
 Build plugin    -> ASM version A
@@ -1081,20 +1081,20 @@ Coverage agent  -> JaCoCo + ASM version C
 APM agent JAR   -> shaded ASM version D
 ~~~
 
-Hãy:
+Perform:
 
-1. Xem dependency tree.
-2. Kiểm tra JAR/manifest/release notes của APM agent.
-3. Lập bảng version và classfile 71 support.
-4. Xác nhận phiên bản JVM thực của build/test/runtime.
-5. Chạy một test record và final mocking.
-6. Chạy test với JaCoCo trước, APM sau.
-7. Đo report coverage/telemetry và p95.
-8. Xác định thành phần cần nâng và kế hoạch rollback.
+1. Inspect the dependency tree.
+2. Inspect the APM agent's JAR, manifest, and release notes.
+3. Build a table of versions and classfile-71 support.
+4. Confirm actual JVM versions for build, test, and runtime.
+5. Run a test mocking a record and a `final` class.
+6. Run tests with JaCoCo first, then with APM.
+7. Measure coverage/telemetry outputs and p95 latency.
+8. Identify components needing upgrades and draft a rollback plan.
 
-### Bài D — Phân tích ba lỗi
+### Exercise D — Analyze Three Errors
 
-Phân loại:
+Classify:
 
 ~~~text
 Unsupported class file major version 71
@@ -1102,55 +1102,55 @@ java.lang.reflect.InaccessibleObjectException
 java.lang.UnsupportedClassVersionError
 ~~~
 
-Với từng lỗi, ghi:
+For each error, document:
 
-- Thành phần nào có thể ném lỗi.
-- Dữ liệu cần thu thập.
-- Công cụ/chạy lệnh cần dùng.
-- Cách sửa an toàn.
-- Tín hiệu test đủ để kết luận đã khắc phục.
+- Which component can throw it.
+- What data to collect.
+- Which tools/commands to run.
+- Safe remediation.
+- Test signals sufficient to confirm resolution.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. Java 27 sử dụng class file major version nào?
-2. Vì sao JVM hiểu class 71 nhưng ASM cũ có thể không?
-3. **--release 21** khác chạy test bằng JDK 21 như thế nào?
-4. Class-File API chuẩn có từ Java version nào?
-5. Vì sao một ASM được shaded không hiện trong dependency tree?
-6. JaCoCo bản nào có xác nhận chính thức Java 27?
-7. **premain** và **agentmain** khác thời điểm nào?
-8. Java agent JAR cần manifest key nào cho **-javaagent**?
-9. ClassFileTransformer trả **null** có ý nghĩa gì?
-10. Vì sao không được sửa classfileBuffer đầu vào tại chỗ?
-11. Hai agents cùng transform một method có rủi ro gì?
-12. Retransform có tùy ý thêm field không?
-13. Cảnh báo dynamic agent loading từ JEP 451 có ý nghĩa gì?
-14. **--add-exports** khác **--add-opens** như thế nào?
-15. Vì sao **--illegal-access** không còn là cách sửa trên Java 27?
-16. **jdeps --jdk-internals** phát hiện gì, bỏ sót gì?
-17. Tại sao multi-release JAR cần kiểm tra riêng?
-18. Báo cáo JaCoCo rỗng có chứng minh test suite không chạy không?
-19. Cần test gì để khẳng định agent APM hoạt động đúng?
-20. Vì sao Java agent phải trải qua kiểm soát supply-chain?
+1. Which class-file major version does Java 27 use?
+2. Why can the JVM understand class 71 while an older ASM version cannot?
+3. How does **`--release 21`** differ from running tests on JDK 21?
+4. In which Java version did the standard Class-File API become available?
+5. Why does shaded ASM not show up in a normal dependency tree?
+6. Which JaCoCo release officially confirmed Java 27 support?
+7. How do **`premain`** and **`agentmain`** differ in timing?
+8. Which manifest key does a Java agent JAR need for **`-javaagent`**?
+9. What does returning **`null`** from `ClassFileTransformer` mean?
+10. Why must you never mutate the input `classfileBuffer` in place?
+11. What risks arise when two agents transform the same method?
+12. Can `retransform` arbitrarily add a field?
+13. What does the JEP 451 dynamic agent loading warning mean?
+14. How does **`--add-exports`** differ from **`--add-opens`**?
+15. Why is **`--illegal-access`** no longer a valid fix on Java 27?
+16. What does **`jdeps --jdk-internals`** detect, and what does it miss?
+17. Why do multi-release JARs require separate inspection?
+18. Does an empty JaCoCo report prove the test suite failed to run?
+19. What should you test to confirm an APM agent operates properly?
+20. Why must Java agents undergo supply-chain controls?
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-- Java 27 sử dụng class file **major 71**.
-- Kiểm tra đủ **JDK runtime, compiler/build, bytecode parser, agent và module access**.
-- **Class-File API** trong **java.lang.classfile** là API chuẩn có từ Java 24.
-- ASM, Byte Buddy, JaCoCo, PIT, Mockito và APM agents cần được đánh giá theo version **thực sự được nạp**.
-- **ASM 9.11.1**, **JaCoCo 0.8.16** và các bản **Byte Buddy 1.18.x** là các mốc cần đối chiếu với Java 27 cuối năm 2026.
-- **Shaded libraries** có thể không nằm trong dependency tree.
-- Startup agent **-javaagent** dùng **premain**; agent nạp động dùng **agentmain** theo cơ chế cho phép.
-- **JEP 451** cảnh báo về dynamic agent loading; không xem self-attach là quyền mặc định lâu dài.
-- **ClassFileTransformer** trả **null** để giữ nguyên bytes hoặc trả **byte[] mới hợp lệ** để transform.
-- **Retransform/redefine** có giới hạn, không cho sửa cấu trúc lớp tùy ý.
-- Lỗi parser, JVM class loading và JPMS encapsulation là những lớp lỗi khác nhau.
-- Dùng **javap**, **Class-File API**, **jdeps**, dependency inspection và smoke tests.
-- Xác minh **coverage, mocking, telemetry và tính đúng khi các agents cùng hoạt động**.
-- Kết luận nâng cấp chỉ được chấp nhận khi có **bằng chứng test, performance baseline và rollback**.
+- Java 27 uses class-file **major 71**.
+- Verify **JDK runtime, compiler/build, bytecode parsers, agents, and module access** altogether.
+- **Class-File API** in **`java.lang.classfile`** has been standard since Java 24.
+- Evaluate ASM, Byte Buddy, JaCoCo, PIT, Mockito, and APM agents by the version **actually loaded**.
+- **ASM 9.11.1**, **JaCoCo 0.8.16**, and **Byte Buddy 1.18.x** releases are key milestones to cross-check for Java 27 as of late 2026.
+- **Shaded libraries** may stay hidden from dependency trees.
+- Startup **`-javaagent`** uses **`premain`**; dynamically loaded agents use **`agentmain`** where permitted.
+- **JEP 451** warns about dynamic agent loading; do not assume self-attach remains unconditionally allowed long-term.
+- **`ClassFileTransformer`** returns **`null`** to keep bytes unchanged or a **valid new `byte[]`** to transform.
+- **Retransform/redefine** have strict limits and cannot alter class schemas arbitrarily.
+- Parser failures, JVM class-loading failures, and JPMS encapsulation failures are distinct error classes.
+- Use **`javap`**, **Class-File API**, **`jdeps`**, dependency inspection, and smoke tests.
+- Verify **coverage, mocking, telemetry, and correctness when agents run together**.
+- Sign off on an upgrade only with **test evidence, performance baselines, and rollback**.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 — JVM Specification, Class File Format](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html)
 - [Java SE 27 API — ClassFile](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html)

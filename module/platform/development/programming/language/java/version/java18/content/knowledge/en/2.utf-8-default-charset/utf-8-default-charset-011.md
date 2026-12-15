@@ -1,76 +1,76 @@
-# Phân biệt charset của `System.in`, `System.out`, `System.err` và charset mặc định khi làm việc với terminal
+# Distinguishing the Charsets of `System.in`, `System.out`, `System.err`, and the Default Charset When Working with Terminals
 
-## 1. Vì sao cần phân biệt các charset này?
+## 1. Why Must You Distinguish These Charsets?
 
-Một chương trình Java có thể chạy trong terminal tương tác, IDE, test runner, CI, container, service nền hoặc một pipeline có chuyển hướng đầu vào/đầu ra. Trong những môi trường đó, byte đi vào và đi ra tiến trình có thể được diễn giải theo các charset khác nhau.
+A Java program can run in an interactive terminal, IDE, test runner, CI, container, background service, or a pipeline with redirected input/output. In those environments, bytes entering and leaving the process may be interpreted using different charsets.
 
-Từ **JDK 18**, theo **JEP 400**, UTF-8 là default charset thông thường của các Java SE API phụ thuộc charset mặc định. Tuy nhiên, ba luồng chuẩn `System.in`, `System.out` và `System.err` **không dùng `Charset.defaultCharset()`**. Chúng có encoding riêng:
+Since **JDK 18**, under **JEP 400**, UTF-8 is the typical default charset for Java SE APIs that depend on the default charset. However, the three standard streams `System.in`, `System.out`, and `System.err` **do not use `Charset.defaultCharset()`**. They have their own encodings:
 
-- `stdin.encoding` cho `System.in`.
-- `stdout.encoding` cho `System.out`.
-- `stderr.encoding` cho `System.err`.
+- `stdin.encoding` for `System.in`.
+- `stdout.encoding` for `System.out`.
+- `stderr.encoding` for `System.err`.
 
-Các giá trị này được JDK thiết lập theo nền tảng và môi trường người dùng; chúng có thể khác `file.encoding`, `native.encoding` và `Charset.defaultCharset()`.
+These values are set by the JDK based on the platform and user environment; they can differ from `file.encoding`, `native.encoding`, and `Charset.defaultCharset()`.
 
-Bài học thuộc chương **UTF-8 mặc định** của `JAVA_VERSION_JAVA18`. Mục tiêu là hiểu chính xác byte được chuyển thành ký tự ở đầu vào như thế nào, ký tự được mã hóa thành byte ở đầu ra ra sao, và làm thế nào để chương trình hoạt động đúng cả khi có lẫn không có terminal.
+This lesson belongs to the **UTF-8 by Default** chapter of `JAVA_VERSION_JAVA18`. Its goal is to understand accurately how bytes are converted into characters on input, how characters are encoded into bytes on output, and how to make programs behave properly both with and without a terminal.
 
-## 2. Bốn khái niệm cần tách biệt
+## 2. Four Concepts to Keep Separate
 
-### 2.1. Default charset của JVM
+### 2.1. The JVM's Default Charset
 
-`Charset.defaultCharset()` trả về charset mặc định mà JVM chọn. Trong cấu hình thông thường của JDK 18 trở lên, kết quả là UTF-8.
+`Charset.defaultCharset()` returns the default charset chosen by the JVM. In standard configurations on JDK 18 and later, the result is UTF-8.
 
-Nhiều API sử dụng charset này nếu người gọi không truyền charset, ví dụ:
+Many APIs use this charset if the caller omits a charset, such as:
 
 - `new String(bytes)`.
 - `text.getBytes()`.
 - `new InputStreamReader(inputStream)`.
 - `new OutputStreamWriter(outputStream)`.
-- Một số constructor của `FileReader`, `FileWriter`, `Scanner`, `Formatter` và `PrintStream`.
+- Certain constructors of `FileReader`, `FileWriter`, `Scanner`, `Formatter`, and `PrintStream`.
 
-Default charset này phục vụ các API byte–ký tự thông thường. Nó không tự quyết định encoding của các luồng chuẩn.
+This default charset serves regular byte–character APIs. It does not automatically govern the encoding of standard streams.
 
-### 2.2. Charset của standard streams
+### 2.2. Charsets of Standard Streams
 
-| Luồng | Kiểu dữ liệu API | Thuộc tính encoding |
+| Stream | API data type | Encoding property |
 | --- | --- | --- |
-| `System.in` | `InputStream` — byte đầu vào | `stdin.encoding` |
-| `System.out` | `PrintStream` — ký tự được mã hóa thành byte đầu ra | `stdout.encoding` |
-| `System.err` | `PrintStream` — ký tự được mã hóa thành byte lỗi đầu ra | `stderr.encoding` |
+| `System.in` | `InputStream` — input bytes | `stdin.encoding` |
+| `System.out` | `PrintStream` — characters encoded to output bytes | `stdout.encoding` |
+| `System.err` | `PrintStream` — characters encoded to error output bytes | `stderr.encoding` |
 
-`System.in` là luồng byte. Nó không có phương thức `charset()` và không tự biến byte thành `String`. Ứng dụng phải bọc nó bằng `InputStreamReader`, `Scanner` hoặc một API đọc ký tự khác và chọn đúng charset.
+`System.in` is a byte stream. It has no `charset()` method and does not automatically turn bytes into `String`s. The application must wrap it with `InputStreamReader`, `Scanner`, or another character-reading API and choose the right charset.
 
-`System.out` và `System.err` là `PrintStream`. Chúng nhận chuỗi/ký tự và tự mã hóa ra byte bằng charset gắn với từng stream. Từ Java 18, có thể gọi `PrintStream.charset()` để xem charset của một đối tượng `PrintStream`.
+`System.out` and `System.err` are `PrintStream`s. They accept strings/characters and encode them to bytes using the charset bound to each stream. Since Java 18, you can call `PrintStream.charset()` to inspect a `PrintStream`'s charset.
 
-### 2.3. Charset của console
+### 2.3. Charset of the Console
 
-Nếu JVM có console tương tác, `System.console()` trả về đối tượng `Console`. Đọc và ghi qua `Console` sử dụng hai encoding tương ứng:
+If the JVM has an interactive console, `System.console()` returns a `Console` object. Reading and writing through `Console` use two corresponding encodings:
 
-- Đọc: `stdin.encoding`.
-- Ghi: `stdout.encoding`.
+- Read: `stdin.encoding`.
+- Write: `stdout.encoding`.
 
-`Console.charset()` trả về charset dùng cho thao tác ghi của console. Phương thức này có từ **JDK 17**; nó vẫn có sẵn trên Java 18 và các JDK hiện đại.
+`Console.charset()` returns the charset used for console write operations. This method has existed since **JDK 17**; it remains available on Java 18 and modern JDKs.
 
-### 2.4. Sơ đồ luồng dữ liệu
+### 2.4. Data Flow Diagram
 
 ```mermaid
 flowchart LR
-    A["Bàn phím / file / pipe"] --> B["System.in<br/>byte"]
+    A["Keyboard / file / pipe"] --> B["System.in<br/>byte"]
     B -->|"decode: stdin.encoding"| C["Reader / Scanner<br/>String"]
-    C --> D["Xử lý trong Java"]
+    C --> D["Processing in Java"]
     D --> E["System.out<br/>PrintStream"]
     D --> F["System.err<br/>PrintStream"]
     E -->|"encode: stdout.encoding"| G["Terminal / file / pipe"]
     F -->|"encode: stderr.encoding"| H["Terminal / file / pipe"]
 ```
 
-Sơ đồ nhấn mạnh rằng charset được chọn ở ranh giới byte–ký tự. Bên trong ứng dụng, dữ liệu đã trở thành chuỗi Java; khi xuất qua stream, nó lại được mã hóa thành byte theo charset của đích.
+The diagram emphasizes that charsets are chosen at byte–character boundaries. Inside the application, data is already Java strings; when emitted through a stream, it is encoded back to bytes according to the destination stream's charset.
 
-## 3. JEP 400 không đổi charset của standard streams
+## 3. JEP 400 Does Not Change Standard Stream Charsets
 
-JEP 400 chuẩn hóa default charset của các API phụ thuộc default charset thành UTF-8 từ JDK 18. Nhưng tài liệu Java quy định rõ standard streams không dùng default charset.
+JEP 400 standardizes the default charset of default-charset-dependent APIs to UTF-8 starting in JDK 18. Yet Java documentation clearly specifies that standard streams do not use the default charset.
 
-Ví dụ, trên một môi trường có thể quan sát:
+For example, in one environment you might observe:
 
 ```text
 Charset.defaultCharset() = UTF-8
@@ -79,22 +79,22 @@ stdout.encoding          = windows-1258
 stderr.encoding          = windows-1258
 ```
 
-Các giá trị trên chỉ là ví dụ minh họa; thực tế phụ thuộc nền tảng, terminal và cách khởi chạy tiến trình. Điều quan trọng là default charset UTF-8 không kéo theo việc ba luồng chuẩn cũng tự động dùng UTF-8.
+These values are illustrative only; actual values depend on the platform, terminal, and how the process was launched. The key takeaway is that a UTF-8 default charset does not imply the three standard streams also automatically use UTF-8.
 
-Điều này giải thích vì sao:
+This explains why:
 
-- `new String(bytes)` có thể giải mã bằng UTF-8.
-- `new InputStreamReader(System.in)` cũng dùng default charset nếu không truyền charset, nhưng có thể **khác** encoding thực tế của standard input.
-- `System.out.println(text)` dùng charset của `System.out`, không mặc nhiên dùng `Charset.defaultCharset()`.
-- `System.err.println(text)` dùng charset của `System.err`, có thể khác cả stdout lẫn default charset.
+- `new String(bytes)` may decode with UTF-8.
+- `new InputStreamReader(System.in)` also uses the default charset if no charset is passed, which can **differ** from the actual encoding of standard input.
+- `System.out.println(text)` uses `System.out`'s charset, not implicitly `Charset.defaultCharset()`.
+- `System.err.println(text)` uses `System.err`'s charset, which can differ from both stdout and the default charset.
 
-**Đừng dùng việc chữ hiển thị đúng trên terminal làm bằng chứng rằng mọi file hoặc payload của ứng dụng đều UTF-8.** Mỗi ranh giới dữ liệu cần tuân theo hợp đồng encoding riêng.
+**Do not treat text displaying properly on a terminal as proof that all files or payloads in the application are UTF-8.** Each data boundary must follow its own encoding contract.
 
-## 4. Kiểm tra charset của các luồng chuẩn
+## 4. Checking the Charsets of Standard Streams
 
-### 4.1. Đọc system properties
+### 4.1. Reading System Properties
 
-Có thể kiểm tra default charset và ba thuộc tính của standard streams:
+You can inspect the default charset and the three standard stream properties:
 
 ```java
 import java.nio.charset.Charset;
@@ -114,11 +114,11 @@ public class StandardStreamCharsets {
 }
 ```
 
-Các property standard stream được JDK thiết lập theo nền tảng và môi trường người dùng. Không ghi cứng một giá trị như Windows-1258 hoặc UTF-8 trong logic chỉ vì đã thấy nó trên máy phát triển.
+Standard stream properties are set by the JDK according to the platform and user environment. Do not hard-code a value like Windows-1258 or UTF-8 in logic merely because you observed it on a developer machine.
 
-### 4.2. Kiểm tra trực tiếp charset của các print stream
+### 4.2. Directly Inspecting the Charset of Print Streams
 
-Từ Java 18, `PrintStream.charset()` trả về charset dùng bởi đối tượng `PrintStream` đó:
+Since Java 18, `PrintStream.charset()` returns the charset used by that `PrintStream` instance:
 
 ```java
 import java.nio.charset.Charset;
@@ -131,13 +131,13 @@ System.err.println("System.err = "
         + System.err.charset().name());
 ```
 
-`System.out.charset()` và `System.err.charset()` giúp kiểm tra charset thực tế của hai print stream. Đây là API có từ Java 18, nên phù hợp để minh họa trực tiếp chủ đề của phiên bản này.
+`System.out.charset()` and `System.err.charset()` let you inspect the actual charset of the two print streams. Because this API was introduced in Java 18, it directly illustrates this release's topic.
 
-`System.in` không có API tương tự vì nó chỉ là luồng byte. Muốn giải mã dữ liệu đầu vào, ứng dụng phải chọn charset và tạo một reader/scanner tương ứng.
+`System.in` has no equivalent API because it is merely a byte stream. To decode input data, the application must choose a charset and create a corresponding reader or scanner.
 
-### 4.3. Kiểm tra charset của console khi có console
+### 4.3. Checking the Console Charset When a Console Exists
 
-`System.console()` có thể trả về `null` nếu tiến trình không có console tương tác. Khi console tồn tại, `Console.charset()` trả về charset dùng cho thao tác ghi:
+`System.console()` can return `null` if the process has no interactive console. When a console exists, `Console.charset()` returns the charset used for write operations:
 
 ```java
 import java.io.Console;
@@ -152,23 +152,23 @@ if (console != null) {
 }
 ```
 
-`Console.charset()` có từ JDK 17 và trên JDK hiện đại trả charset dùng cho thao tác ghi. Đọc qua `Console` dùng `stdin.encoding`, còn ghi dùng `stdout.encoding`. Hai giá trị này thường giống nhau trên terminal tương tác, nhưng không được giả định rằng luôn giống nhau.
+`Console.charset()` was introduced in JDK 17 and on modern JDKs returns the charset used for write operations. Reading via `Console` uses `stdin.encoding`, while writing uses `stdout.encoding`. These two values usually match on interactive terminals, but must not be assumed always identical.
 
-## 5. Đọc `System.in` đúng charset
+## 5. Reading `System.in` with the Right Charset
 
-### 5.1. `System.in` là byte stream
+### 5.1. `System.in` Is a Byte Stream
 
-`System.in` có kiểu `InputStream`. Khi cần đọc văn bản, phải chuyển byte thành ký tự bằng một decoder.
+`System.in` has type `InputStream`. When reading text, bytes must be converted to characters by a decoder.
 
-Không nên viết:
+Avoid writing:
 
 ```java
 var reader = new java.io.InputStreamReader(System.in);
 ```
 
-nếu chưa xác định rằng nguồn nhập thực sự dùng default charset. Constructor trên dùng `Charset.defaultCharset()`, trong khi tài liệu Java khuyến nghị dùng encoding được chỉ định bởi `stdin.encoding` cho standard input.
+if you have not verified that the input source actually uses the default charset. That constructor uses `Charset.defaultCharset()`, whereas Java documentation recommends using the encoding specified by `stdin.encoding` for standard input.
 
-Cách đọc theo charset của standard input:
+Reading using standard input's charset:
 
 ```java
 import java.io.BufferedReader;
@@ -178,7 +178,7 @@ import java.nio.charset.Charset;
 String inputEncoding = System.getProperty("stdin.encoding");
 if (inputEncoding == null) {
     throw new IllegalStateException(
-            "Runtime không cung cấp stdin.encoding");
+            "Runtime does not provide stdin.encoding");
 }
 
 Charset inputCharset = Charset.forName(inputEncoding);
@@ -188,13 +188,13 @@ BufferedReader reader = new BufferedReader(
 String line = reader.readLine();
 ```
 
-Ví dụ kiểm tra `null` để tránh truyền tên charset rỗng hoặc không tồn tại vào constructor. Trong ứng dụng có hợp đồng đầu vào riêng, có thể truyền charset theo hợp đồng thay vì phụ thuộc property của standard input.
+The example checks for `null` to avoid passing an empty or missing charset name to the constructor. In an application with its own input contract, pass the contract's charset instead of relying on standard input's property.
 
-**Sau khi đã bọc `System.in`, hãy tiếp tục đọc qua wrapper đó.** Không trộn việc đọc từ `reader` với việc đọc trực tiếp từ `System.in`; wrapper có thể buffer byte vượt quá phần ký tự vừa trả về, khiến hành vi đọc tiếp không xác định.
+**Once `System.in` is wrapped, continue reading through that wrapper.** Do not mix reading from `reader` with reading directly from `System.in`; the wrapper may buffer bytes past the returned characters, causing undefined behavior on subsequent reads.
 
-### 5.2. Nếu hợp đồng input quy định UTF-8
+### 5.2. If the Input Contract Specifies UTF-8
 
-Khi chương trình được thiết kế để nhận UTF-8 qua pipe hoặc stdin, có thể chỉ định UTF-8 trực tiếp:
+When a program is designed to receive UTF-8 via a pipe or stdin, you can specify UTF-8 directly:
 
 ```java
 import java.io.BufferedReader;
@@ -207,11 +207,11 @@ BufferedReader reader = new BufferedReader(
 String line = reader.readLine();
 ```
 
-Đoạn code này đúng khi bên tạo dữ liệu đầu vào gửi UTF-8. Nó không tự động đúng cho mọi terminal hoặc pipeline; charset phải khớp với byte thực tế được đưa vào tiến trình.
+This code is correct when the input producer sends UTF-8. It is not automatically correct for every terminal or pipeline; the charset must match the actual bytes fed into the process.
 
-### 5.3. Dùng `Scanner`
+### 5.3. Using `Scanner`
 
-Nếu muốn tách token hoặc đọc từng dòng, `Scanner` cũng có constructor nhận charset:
+If you want to tokenize or read line by line, `Scanner` also has a constructor accepting a charset:
 
 ```java
 import java.nio.charset.Charset;
@@ -231,38 +231,38 @@ try (Scanner scanner =
 }
 ```
 
-Ví dụ này dành cho chương trình sở hữu toàn bộ vòng đời đọc stdin. Đóng scanner cũng đóng luồng đầu vào bên dưới; nếu các thành phần khác còn cần `System.in`, hãy quản lý vòng đời wrapper ở cấp ứng dụng và tránh đóng quá sớm.
+This example is meant for a program that owns the entire stdin reading lifecycle. Closing the scanner also closes the underlying input stream; if other components still need `System.in`, manage the wrapper lifecycle at the application level and avoid closing prematurely.
 
-## 6. Ghi ra `System.out` và `System.err`
+## 6. Writing to `System.out` and `System.err`
 
-### 6.1. Mỗi stream dùng encoding riêng
+### 6.1. Each Stream Uses Its Own Encoding
 
-`System.out` và `System.err` là hai `PrintStream` độc lập. `System.out` thường dùng cho kết quả chính; `System.err` thường dùng cho lỗi hoặc thông báo cần tách khỏi output chính.
+`System.out` and `System.err` are two independent `PrintStream`s. `System.out` is typically used for primary results; `System.err` is typically used for errors or diagnostic messages that must be tracked separately even when stdout is redirected.
 
 ```java
 System.out.println("Kết quả: hoàn tất");
 System.err.println("Cảnh báo: có bản ghi bị bỏ qua");
 ```
 
-Khi shell chuyển hướng:
+When the shell redirects:
 
 ```bash
 java App > result.txt 2> error.txt
 ```
 
-byte ghi vào `result.txt` được tạo theo charset của `System.out`; byte ghi vào `error.txt` được tạo theo charset của `System.err`. Chương trình nhận các file này cần biết encoding tương ứng. Không mặc định rằng hai file đều UTF-8 chỉ vì JVM dùng default charset UTF-8.
+bytes written to `result.txt` are encoded using `System.out`'s charset; bytes written to `error.txt` are encoded using `System.err`'s charset. The program consuming those files must know their respective encodings. Do not assume both files are UTF-8 simply because the JVM's default charset is UTF-8.
 
-Nếu shell gộp hai luồng:
+If the shell merges both streams:
 
 ```bash
 java App > all.log 2>&1
 ```
 
-cả stdout và stderr cùng đi vào đích đã chuyển hướng. Nếu hai stream được cấu hình charset khác nhau, file kết quả có thể chứa byte theo hai encoding khác nhau. Khi cần log thống nhất, nên cấu hình hoặc tạo hệ thống ghi log có encoding được xác định rõ.
+both stdout and stderr go to the redirected target. If the two streams are configured with different charsets, the resulting file can contain byte segments in two different encodings. When a unified log is needed, configure or use a logging system with a single well-defined encoding.
 
-### 6.2. `System.out.println` không tự dùng default charset
+### 6.2. `System.out.println` Does Not Automatically Use the Default Charset
 
-`PrintStream` đã có charset riêng khi được JVM khởi tạo. Từ Java 18, có thể xem charset đó:
+`PrintStream` already has its own charset assigned when initialized by the JVM. Since Java 18, you can inspect that charset:
 
 ```java
 System.out.println("Output charset = "
@@ -271,7 +271,7 @@ System.err.println("Error charset = "
         + System.err.charset().name());
 ```
 
-Nếu cần tạo file UTF-8, hãy dùng API file có charset tường minh thay vì dựa vào `System.out` đã được thiết lập cho môi trường terminal:
+If you need to create a UTF-8 file, use a file API with an explicit charset instead of relying on `System.out` configured for the terminal environment:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -284,11 +284,11 @@ Files.writeString(
         StandardCharsets.UTF_8);
 ```
 
-### 6.3. Cẩn thận khi tự bọc `System.out`
+### 6.3. Be Careful When Wrapping `System.out` Yourself
 
-`new OutputStreamWriter(System.out)` không tự nhận biết charset của `System.out`. Constructor không truyền charset dùng default charset của JVM, có thể khác charset mà `System.out` đang dùng.
+`new OutputStreamWriter(System.out)` does not automatically inspect `System.out`'s charset. The charset-less constructor uses the JVM's default charset, which can differ from the charset `System.out` uses.
 
-Nếu có lý do cần bọc output stream, hãy truyền charset phù hợp với đích, chẳng hạn charset của print stream:
+If you have a reason to wrap an output stream, pass the charset matching the destination, such as the print stream's charset:
 
 ```java
 import java.io.OutputStreamWriter;
@@ -303,19 +303,19 @@ writer.write(System.lineSeparator());
 writer.flush();
 ```
 
-Khi đã dùng writer này, tránh ghi xen kẽ bằng `System.out` vì hai lớp có buffer và cách đồng bộ riêng. Với output thông thường, dùng trực tiếp `System.out.print/println` thường đơn giản hơn.
+Once using this writer, avoid interleaving writes with `System.out`, as the two classes have separate buffers and synchronization. For ordinary output, using `System.out.print/println` directly is usually simpler.
 
-## 7. Charset của `Console` và trường hợp không có console
+## 7. `Console` Charset and the No-Console Case
 
-`System.console()` trả về `Console` nếu JVM có console tương tác; nếu không, kết quả là `null`. Trường hợp không có console thường gặp khi chạy trong IDE, test runner, service nền, CI hoặc khi standard streams bị chuyển hướng.
+`System.console()` returns a `Console` if the JVM has an interactive console; otherwise, it returns `null`. The no-console case is common when running in an IDE, test runner, background service, CI, or when standard streams are redirected.
 
-Khi có console:
+When a console exists:
 
-- `console.readLine()` và `console.readPassword()` dùng charset đầu vào `stdin.encoding`.
-- `console.printf()`, `console.format()` và `console.writer()` dùng charset đầu ra `stdout.encoding`.
-- `console.charset()` trả về charset dùng cho thao tác ghi.
+- `console.readLine()` and `console.readPassword()` use the `stdin.encoding` input charset.
+- `console.printf()`, `console.format()`, and `console.writer()` use the `stdout.encoding` output charset.
+- `console.charset()` returns the charset used for write operations.
 
-Ví dụ:
+Example:
 
 ```java
 import java.io.Console;
@@ -323,7 +323,7 @@ import java.io.Console;
 Console console = System.console();
 
 if (console == null) {
-    System.err.println("Không có console tương tác.");
+    System.err.println("No interactive console.");
     return;
 }
 
@@ -333,44 +333,44 @@ if (name != null) {
 }
 ```
 
-Không có console **không đồng nghĩa không có standard streams**. `System.in`, `System.out` và `System.err` vẫn có thể kết nối với file, pipe hoặc một nguồn/đích khác. Khi console là `null`, ứng dụng cần xác định charset của input/output theo hợp đồng của nguồn/đích đó.
+Having no console **does not mean having no standard streams**. `System.in`, `System.out`, and `System.err` can still connect to files, pipes, or other sources/destinations. When `console` is `null`, the application must determine input/output charsets from those sources'/destinations' contracts.
 
-Đối với mật khẩu tương tác, chỉ dùng `Console.readPassword()` khi console có sẵn. Không thay thế bằng `Scanner(System.in)` nếu yêu cầu là ẩn ký tự khi nhập, vì scanner thông thường không tắt echo.
+For interactive passwords, use `Console.readPassword()` only when a console is available. Do not replace it with `Scanner(System.in)` if characters must be hidden during entry, because a regular scanner does not disable echo.
 
-## 8. Các thuộc tính standard stream có thể cấu hình thế nào?
+## 8. How Can Standard Stream Properties Be Configured?
 
-Tài liệu Java hiện hành cho phép khởi chạy JVM với các thuộc tính standard stream được đặt thành UTF-8:
+Current Java documentation permits launching the JVM with standard stream properties set to UTF-8:
 
 ```bash
 java -Dstdin.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar app.jar
 ```
 
-Đây là một dòng lệnh dùng được trong Windows Command Prompt, PowerShell, Linux và macOS; nếu tách thành nhiều dòng thì ký tự nối dòng phụ thuộc shell.
+This is a single-line command usable in Windows Command Prompt, PowerShell, Linux, and macOS; if split across multiple lines, the line-continuation character depends on the shell.
 
-Theo hợp đồng Java, JVM có thể được khởi chạy với các property này đặt thành `UTF-8`. Đặt chúng thành giá trị khác dẫn đến hành vi không được đặc tả; không dùng chúng như một cơ chế portable để ép tùy ý Windows-1258, ISO-8859-1 hoặc charset khác.
+Under Java's contract, the JVM can be launched with these properties set to `UTF-8`. Setting them to other values leads to unspecified behavior; do not use them as a portable mechanism to arbitrarily force Windows-1258, ISO-8859-1, or other charsets.
 
-Các property này cũng phải được truyền trong giai đoạn khởi động JVM. Gọi `System.setProperty("stdout.encoding", "UTF-8")` sau khi stream đã được khởi tạo không bảo đảm thay đổi charset của `System.out`.
+These properties must also be passed during JVM startup. Calling `System.setProperty("stdout.encoding", "UTF-8")` after streams have been initialized does not guarantee changing `System.out`'s charset.
 
-Nếu chỉ một file hoặc giao thức cần encoding riêng, truyền charset trực tiếp vào API tương ứng thay vì thay đổi cấu hình standard streams.
+If only a single file or protocol requires a specific encoding, pass the charset directly to the corresponding API instead of altering standard stream settings.
 
-## 9. So sánh nhanh các API và charset
+## 9. Quick Comparison of APIs and Charsets
 
-| API | Charset được sử dụng | Ghi chú |
+| API | Charset used | Notes |
 | --- | --- | --- |
-| `Charset.defaultCharset()` | Default charset của JVM | UTF-8 thông thường từ JDK 18+ |
-| `new InputStreamReader(System.in)` | Default charset | Có thể không khớp `stdin.encoding` |
-| `new InputStreamReader(System.in, Charset)` | Charset truyền vào | Dùng `stdin.encoding` hoặc charset của hợp đồng input |
-| `new Scanner(System.in)` | Default charset | Nên truyền charset rõ ràng cho stdin |
-| `System.out` | `stdout.encoding` | `PrintStream` có charset riêng |
-| `System.err` | `stderr.encoding` | Có thể khác stdout |
-| `System.out.charset()` | Charset của print stream | Có từ Java 18 |
-| `System.err.charset()` | Charset của print stream | Có từ Java 18 |
-| `Console.charset()` | Charset ghi của console | Có từ Java 17; thường theo `stdout.encoding` |
-| `Files.readString(path)` | UTF-8 cố định theo hợp đồng API | Không phụ thuộc default charset hoặc stream encoding |
+| `Charset.defaultCharset()` | JVM default charset | Typically UTF-8 from JDK 18+ |
+| `new InputStreamReader(System.in)` | Default charset | May not match `stdin.encoding` |
+| `new InputStreamReader(System.in, Charset)` | Passed charset | Use `stdin.encoding` or the input contract's charset |
+| `new Scanner(System.in)` | Default charset | Prefer passing an explicit charset for stdin |
+| `System.out` | `stdout.encoding` | `PrintStream` has its own charset |
+| `System.err` | `stderr.encoding` | May differ from stdout |
+| `System.out.charset()` | Print stream's charset | Available since Java 18 |
+| `System.err.charset()` | Print stream's charset | Available since Java 18 |
+| `Console.charset()` | Console write charset | Available since Java 17; usually follows `stdout.encoding` |
+| `Files.readString(path)` | Fixed UTF-8 by API contract | Independent of default charset or stream encodings |
 
-## 10. Ví dụ tổng hợp kiểm tra cả ba luồng
+## 10. Combined Example Inspecting All Three Streams
 
-Chương trình sau hiển thị default charset, charset của hai output stream và property của input stream. Nếu có console, nó còn hiển thị charset ghi của console:
+The following program displays the default charset, the charsets of the two output streams, and the input stream property. If a console is present, it also displays the console's write charset:
 
 ```java
 import java.io.Console;
@@ -404,73 +404,73 @@ public class TerminalEncodingProbe {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 TerminalEncodingProbe.java
 java TerminalEncodingProbe
 ```
 
-Thử chạy với chuyển hướng:
+Try running with redirection:
 
 ```bash
 java TerminalEncodingProbe < input.txt > output.txt 2> error.txt
 ```
 
-Khi đọc kết quả, đừng giả định output file là UTF-8. Hãy kiểm tra giá trị `stdout.encoding` và charset của đích nhận. Nếu hợp đồng của pipeline quy định UTF-8, có thể khởi chạy JVM với `-Dstdout.encoding=UTF-8` hoặc chủ động ghi payload UTF-8 qua API file/stream riêng.
+When reading the output, do not assume the output file is UTF-8. Check the `stdout.encoding` value and the receiving target's charset. If a pipeline contract specifies UTF-8, you can launch the JVM with `-Dstdout.encoding=UTF-8` or explicitly write UTF-8 payloads via separate file/stream APIs.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Đồng nhất `Charset.defaultCharset()` với encoding của terminal.** JEP 400 không đổi charset của standard streams.
-2. **Dùng `new InputStreamReader(System.in)` mà không kiểm tra `stdin.encoding`.** Constructor đó dùng default charset, không nhất thiết là charset của input.
-3. **Cho rằng `System.in` tự trả về chuỗi.** Đây là byte stream; ứng dụng phải giải mã byte.
-4. **Cho rằng stdout và stderr luôn cùng encoding.** Hai stream có property riêng.
-5. **Dùng `System.out.charset()` để giải mã input.** Đây là charset của output stream; input dùng `stdin.encoding`.
-6. **Dùng `Console.charset()` như charset đọc.** Phương thức trả charset cho thao tác ghi của console.
-7. **Cho rằng `System.console() == null` nghĩa là không có stdin/stdout.** Standard streams vẫn có thể nối với file hoặc pipe.
-8. **Tạo writer bọc `System.out` mà không truyền charset.** `OutputStreamWriter` không tự lấy charset từ `PrintStream` bên trong.
-9. **Gọi `System.setProperty` sau khi khởi động để đổi encoding stream.** Các stream đã được thiết lập; property thay đổi không bảo đảm cấu hình lại stream.
-10. **Giả định redirect luôn tạo file UTF-8.** Byte được ghi theo encoding của stream; chương trình nhận file cần biết encoding thực tế.
+1. **Equating `Charset.defaultCharset()` with the terminal's encoding.** JEP 400 does not change standard stream charsets.
+2. **Using `new InputStreamReader(System.in)` without checking `stdin.encoding`.** That constructor uses the default charset, not necessarily the input's charset.
+3. **Assuming `System.in` returns strings on its own.** It is a byte stream; the application must decode bytes.
+4. **Assuming stdout and stderr always share the same encoding.** The two streams have separate properties.
+5. **Using `System.out.charset()` to decode input.** That is an output stream's charset; input uses `stdin.encoding`.
+6. **Using `Console.charset()` as the read charset.** The method returns the charset for console write operations.
+7. **Assuming `System.console() == null` means there is no stdin/stdout.** Standard streams can still connect to files or pipes.
+8. **Creating a writer wrapping `System.out` without passing a charset.** `OutputStreamWriter` does not automatically pick up the underlying `PrintStream`'s charset.
+9. **Calling `System.setProperty` after startup to change stream encodings.** The streams are already initialized; changing properties does not guarantee reconfiguring streams.
+10. **Assuming redirection always produces UTF-8 files.** Bytes are written in the stream's encoding; consumers of the file must know the actual encoding.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1.** JDK 18+ có `Charset.defaultCharset()` là UTF-8. Điều đó có nghĩa `System.out` cũng bắt buộc dùng UTF-8 không?
+**Exercise 1.** JDK 18+ has `Charset.defaultCharset()` as UTF-8. Does that mean `System.out` must also use UTF-8?
 
-*Đáp án:* Không. `System.out` dùng `stdout.encoding`. Charset này được thiết lập riêng theo nền tảng và môi trường, có thể khác default charset.
+*Answer:* No. `System.out` uses `stdout.encoding`. This charset is configured separately by the platform and environment and may differ from the default charset.
 
-**Bài 2.** `System.in` có kiểu `InputStream`. Nếu muốn đọc tiếng Việt, nên dùng charset nào?
+**Exercise 2.** `System.in` has type `InputStream`. To read Vietnamese text, which charset should be used?
 
-*Đáp án:* Dùng `stdin.encoding` theo tài liệu Java cho standard input, hoặc charset được quy định rõ bởi hợp đồng của nguồn dữ liệu. Không mặc định dùng `Charset.defaultCharset()`.
+*Answer:* Use `stdin.encoding` per Java documentation for standard input, or the charset explicitly specified by the data source's contract. Do not blindly default to `Charset.defaultCharset()`.
 
-**Bài 3.** `System.out.charset()` và `System.err.charset()` có nhất thiết giống nhau không?
+**Exercise 3.** Must `System.out.charset()` and `System.err.charset()` necessarily be the same?
 
-*Đáp án:* Không. Chúng là hai print stream riêng, lần lượt theo `stdout.encoding` và `stderr.encoding`.
+*Answer:* No. They are two separate print streams following `stdout.encoding` and `stderr.encoding` respectively.
 
-**Bài 4.** Khi `System.console()` trả về `null`, chương trình có còn ghi được output không?
+**Exercise 4.** When `System.console()` returns `null`, can the program still write output?
 
-*Đáp án:* Có. `System.out` và `System.err` vẫn có thể nối với file, pipe hoặc đích do host cung cấp. Chỉ API `Console` không khả dụng.
+*Answer:* Yes. `System.out` and `System.err` can still be connected to files, pipes, or host-provided targets. Only the `Console` API is unavailable.
 
-**Bài 5.** Vì sao `new OutputStreamWriter(System.out)` có thể ghi sai tiếng Việt dù `System.out.println()` hiển thị đúng?
+**Exercise 5.** Why might `new OutputStreamWriter(System.out)` write corrupted Vietnamese text even though `System.out.println()` displays properly?
 
-*Đáp án:* `OutputStreamWriter` không truyền charset sẽ dùng default charset của JVM; `System.out` lại dùng `stdout.encoding`. Nếu hai charset khác nhau, byte do writer tạo có thể không khớp với đích nhận.
+*Answer:* `OutputStreamWriter` without a charset uses the JVM's default charset; `System.out` uses `stdout.encoding`. If those two charsets differ, bytes produced by the writer may not match the receiving target.
 
-**Bài 6.** Có thể đặt `-Dstdout.encoding=windows-1258` để ép output stream dùng Windows-1258 trên mọi JDK không?
+**Exercise 6.** Can you set `-Dstdout.encoding=windows-1258` to force the output stream to use Windows-1258 across all JDKs?
 
-*Đáp án:* Không. Tài liệu Java cho phép đặt property standard stream thành UTF-8 lúc khởi động; giá trị khác dẫn đến hành vi không được đặc tả. Nếu cần Windows-1258 cho một file, hãy tạo writer hoặc print stream riêng với charset đó.
+*Answer:* No. Java documentation permits setting standard stream properties to UTF-8 at startup; other values lead to unspecified behavior. If Windows-1258 is needed for a file, create a separate writer or print stream with that charset.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-`Charset.defaultCharset()` và charset của standard streams là hai nhóm cấu hình khác nhau. Từ JDK 18, default charset thông thường là UTF-8 theo JEP 400. Trong khi đó, `System.in`, `System.out` và `System.err` dùng lần lượt `stdin.encoding`, `stdout.encoding` và `stderr.encoding`.
+`Charset.defaultCharset()` and standard stream charsets are two separate configuration groups. Since JDK 18, the typical default charset is UTF-8 under JEP 400. Meanwhile, `System.in`, `System.out`, and `System.err` use `stdin.encoding`, `stdout.encoding`, and `stderr.encoding` respectively.
 
-`System.in` là byte stream nên cần giải mã theo charset của nguồn. `System.out` và `System.err` là print stream đã có charset riêng; từ Java 18, có thể kiểm tra bằng `PrintStream.charset()`. Khi có console, `Console` đọc bằng charset stdin và ghi bằng charset stdout; `Console.charset()` trả charset ghi.
+`System.in` is a byte stream and must be decoded using the source's charset. `System.out` and `System.err` are print streams with their own charsets; since Java 18, they can be inspected with `PrintStream.charset()`. When a console exists, `Console` reads using stdin's charset and writes using stdout's charset; `Console.charset()` returns the write charset.
 
-Khi làm việc với terminal, IDE, CI, container hoặc dữ liệu được chuyển hướng, hãy kiểm tra encoding thực tế của luồng và tuân thủ hợp đồng dữ liệu. Đối với file hoặc giao thức cần UTF-8, chỉ định UTF-8 tường minh tại điểm nhập xuất. Đây là cách tránh phụ thuộc vào môi trường và giữ văn bản tiếng Việt chính xác trên các JDK hiện đại.
+When working with terminals, IDEs, CI, containers, or redirected data, verify the actual stream encodings and adhere to data contracts. For files or protocols requiring UTF-8, specify UTF-8 explicitly at I/O points. This avoids environment dependencies and keeps Vietnamese text accurate on modern JDKs.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400).
-- [Oracle Java SE 26 — System: Standard input, output, error và các system properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html).
+- [Oracle Java SE 26 — System: Standard input, output, error, and system properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html).
 - [Oracle Java SE 26 — PrintStream.charset()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html).
-- [Oracle Java SE 26 — Console: charset và read/write operations](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Console.html).
+- [Oracle Java SE 26 — Console: charset and read/write operations](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Console.html).
 - [Oracle Java SE 27 — Supported Encodings: Standard stream charsets](https://docs.oracle.com/en/java/javase/27/intl/supported-encodings.html).
 - [Oracle Java SE 27 — Migration Guide: Be Aware of the Default Charset](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html).

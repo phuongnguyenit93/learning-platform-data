@@ -1,127 +1,127 @@
-# Điều chỉnh chu kỳ lấy mẫu, thời lượng ghi và chi phí quan sát
+# Adjusting Sampling Period, Recording Duration, and Observability Overhead
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Java Flight Recorder (JFR)** là hệ thống ghi nhận sự kiện và dữ liệu chẩn đoán được tích hợp trong HotSpot JVM. JFR có thể thu thập stack sample của thread, garbage collection, allocation, lock contention, file/socket I/O và các sự kiện do ứng dụng tự định nghĩa. Để dùng JFR hiệu quả trong môi trường thật, cần kiểm soát ba nhóm thông số khác nhau:
+**Java Flight Recorder (JFR)** is an event and diagnostic data recording system built into the HotSpot JVM. JFR can collect thread stack samples, garbage collection, allocations, lock contention, file/socket I/O, and application-defined events. To use JFR effectively in real environments, you need to control three distinct sets of parameters:
 
-- **Chu kỳ lấy mẫu (sampling period):** tần suất một loại sự kiện định kỳ được phát hoặc lấy mẫu.
-- **Thời lượng ghi (recording duration):** khoảng thời gian recording hoạt động trước khi tự dừng.
-- **Chi phí quan sát (observability overhead):** CPU, bộ nhớ, I/O và dung lượng dữ liệu phát sinh khi thu thập.
+- **Sampling period:** how frequently a periodic event type is emitted or sampled.
+- **Recording duration:** how long a recording runs before stopping automatically.
+- **Observability overhead:** CPU, memory, I/O, and storage volume generated during collection.
 
-Bài **Điều chỉnh chu kỳ lấy mẫu, thời lượng ghi và chi phí quan sát** thuộc chương **Lấy mẫu JFR** của module **JAVA_VERSION_JAVA25**. Nội dung dùng API và công cụ JFR hiện hành trong Java 25, tập trung vào cấu hình có thể kiểm chứng và vận hành an toàn.
+The lesson **Adjusting Sampling Period, Recording Duration, and Observability Overhead** belongs to the **JFR Sampling** chapter of the **JAVA_VERSION_JAVA25** module. It uses current JFR APIs and tools in Java 25, focusing on verifiable configurations and safe operations.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt sampling period, threshold, throttle và duration của recording.
-2. Chọn cấu hình `default.jfc`, `profile.jfc` hoặc JFC tùy chỉnh theo mục tiêu quan sát.
-3. Điều chỉnh chu kỳ của `jdk.ExecutionSample` và các periodic events mà không hiểu nhầm đây là lịch lấy mẫu thời gian thực tuyệt đối.
-4. Bắt đầu, kiểm tra, dump và dừng recording bằng JVM flags hoặc `jcmd`.
-5. Giới hạn thời gian và kích thước recording bằng `duration`, `maxage`, `maxsize`.
-6. Đo overhead bằng benchmark có baseline, thay đổi một nhóm setting mỗi lần và nhận diện dữ liệu bị thiếu do cấu hình quá thưa.
-7. Phân biệt JFR sampling thông thường với JFR CPU-time profiling thử nghiệm trên Linux trong Java 25.
+1. Distinguish sampling period, threshold, throttle, and recording duration.
+2. Select `default.jfc`, `profile.jfc`, or a custom JFC according to the observation goal.
+3. Adjust the period of `jdk.ExecutionSample` and periodic events without mistaking it for a strict real-time schedule.
+4. Start, check, dump, and stop recordings via JVM flags or `jcmd`.
+5. Bound recording duration and size using `duration`, `maxage`, and `maxsize`.
+6. Measure overhead with a baseline benchmark, change one setting group at a time, and detect missing data caused by overly sparse settings.
+7. Distinguish standard JFR sampling from experimental JFR CPU-time profiling on Linux in Java 25.
 
-> **Phiên bản:** JFR có sẵn trong HotSpot JDK hiện đại. Java 25 bao gồm các cải tiến JEP 518 (JFR Cooperative Sampling), JEP 520 (JFR Method Timing & Tracing) và JEP 509 (JFR CPU-Time Profiling, experimental). Các ví dụ chính sử dụng cấu hình JFR ổn định; tính năng CPU-time profiling được đánh dấu riêng là thử nghiệm và chỉ dành cho Linux. Không dùng tùy chọn đã lỗi thời hoặc cấu hình nội bộ của profiler bên thứ ba thay cho JFR API chính thức.
+> **Version note:** JFR is built into modern HotSpot JDKs. Java 25 includes JEP 518 (JFR Cooperative Sampling), JEP 520 (JFR Method Timing & Tracing), and JEP 509 (JFR CPU-Time Profiling, experimental). Main examples use stable JFR configurations; CPU-time profiling is explicitly marked experimental and Linux-only. Do not use deprecated options or internal third-party profiler configurations in place of official JFR APIs.
 
-## 1. Ba trục cấu hình cần tách biệt
+## 1. Three Configuration Axes to Separate
 
-Một nhầm lẫn phổ biến là coi “lấy mẫu 20 ms” đồng nghĩa recording chỉ chạy 20 ms. Thực tế, đây là hai thiết lập độc lập:
+A common misconception is treating "20 ms sampling" as meaning the recording only runs for 20 ms. In practice, these are independent settings:
 
-| Trục | Câu hỏi | Ví dụ cấu hình | Tác động chính |
+| Axis | Question | Configuration Example | Primary Impact |
 |---|---|---|---|
-| Sampling period | Mỗi loại event định kỳ được phát/lấy mẫu với khoảng nào? | `jdk.ExecutionSample#period=20ms` | Độ chi tiết và số sample |
-| Recording duration | Recording chạy trong bao lâu? | `duration=2m` | Khoảng thời gian được quan sát |
-| Retention | Giữ dữ liệu disk trong bao lâu/tối đa bao nhiêu? | `maxage=1h,maxsize=512M` | Dung lượng và lịch sử còn lại |
+| Sampling period | At what interval is each periodic event type emitted/sampled? | `jdk.ExecutionSample#period=20ms` | Granularity and sample count |
+| Recording duration | How long does the recording run? | `duration=2m` | Observed time window |
+| Retention | How long or how much disk data is kept? | `maxage=1h,maxsize=512M` | Storage size and retained history |
 
-Ví dụ, recording có thể chạy trong **10 phút**, lấy mẫu execution mỗi **20 ms**, đồng thời chỉ giữ tối đa **1 giờ** hoặc **512 MB** dữ liệu trên disk. Những thông số này không thay thế nhau.
+For instance, a recording can run for **10 minutes**, sample execution every **20 ms**, and retain at most **1 hour** or **512 MB** of data on disk. These parameters do not substitute for one another.
 
 ~~~mermaid
 flowchart TD
-    A["Chọn cấu hình event"] --> B["Sampling period / threshold / throttle"]
-    B --> C["Bắt đầu recording"]
-    C --> D["Thu thập event trong duration"]
-    D --> E["Giữ dữ liệu theo maxage / maxsize"]
-    E --> F["Dump file .jfr"]
-    F --> G["Phân tích bằng jfr / JDK Mission Control"]
+    A["Select event configuration"] --> B["Sampling period / threshold / throttle"]
+    B --> C["Start recording"]
+    C --> D["Collect events during duration"]
+    D --> E["Retain data per maxage / maxsize"]
+    E --> F["Dump .jfr file"]
+    F --> G["Analyze with jfr / JDK Mission Control"]
 ~~~
 
-JFR ghi nhận event theo thời điểm và cấu hình đã bật. Sampling period không bảo đảm cứ đúng mỗi N mili giây sẽ có một mẫu bất kể scheduler, tải CPU hay trạng thái thread. Hãy coi nó là **mức tần suất mục tiêu của event**, không phải đồng hồ real-time để đo deadline.
+JFR records events based on timestamps and enabled settings. Sampling period does not guarantee a sample every exact N milliseconds regardless of scheduler, CPU load, or thread state. Treat it as a **target event rate**, not a real-time deadline clock.
 
-## 2. Chọn cấu hình JFR phù hợp
+## 2. Choosing the Right JFR Configuration
 
-JDK cung cấp hai cấu hình có sẵn trong `$JAVA_HOME/lib/jfr` (Windows thường dùng `%JAVA_HOME%\\lib\\jfr`):
+The JDK ships two built-in configurations in `$JAVA_HOME/lib/jfr` (on Windows typically `%JAVA_HOME%\\lib\\jfr`):
 
-| Cấu hình | Mục đích | Cách dùng |
+| Configuration | Purpose | Usage |
 |---|---|---|
-| `default.jfc` | Ghi liên tục với tập event thiết yếu và overhead thấp | Production continuous recording |
-| `profile.jfc` | Thu thập nhiều thông tin hơn để điều tra chuyên sâu | Recording ngắn, có mục tiêu |
-| Custom `.jfc` | Điều chỉnh event, period, threshold, throttle theo câu hỏi chẩn đoán | Staging hoặc production có kiểm soát |
+| `default.jfc` | Continuous recording with essential events and low overhead | Production continuous recording |
+| `profile.jfc` | Collects richer information for deep investigation | Short, targeted recordings |
+| Custom `.jfc` | Tunes events, period, threshold, throttle per diagnostic question | Staging or controlled production |
 
-`default.jfc` là điểm bắt đầu phù hợp cho recording dài hạn. `profile.jfc` thu thập nhiều dữ liệu hơn và có thể tăng overhead, nên dùng trong khoảng thời gian ngắn khi cần phân tích sâu.
+`default.jfc` is the right starting point for long-term recordings. `profile.jfc` collects more data and can increase overhead, so use it over short windows when deep analysis is required.
 
-**Không sửa trực tiếp file `default.jfc` hoặc `profile.jfc` đi kèm JDK.** Hãy tạo một cấu hình mới từ file gốc để dễ review, version control và so sánh giữa các lần chạy.
+**Do not edit `default.jfc` or `profile.jfc` shipped with the JDK directly.** Create a new configuration from the original file for easy review, version control, and cross-run comparison.
 
-Ví dụ bắt đầu recording ngắn với profile:
+Example starting a short profiling recording:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=profile.jfr,settings=profile,duration=2m -jar app.jar
 ~~~
 
-Ví dụ ghi liên tục với cấu hình mặc định:
+Example continuous recording with the default configuration:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=continuous.jfr,settings=default,dumponexit=true -jar app.jar
 ~~~
 
-Recording thứ hai không có `duration`, vì vậy tiếp tục cho tới khi JVM dừng hoặc recording được dừng bằng công cụ chẩn đoán. Với recording liên tục trên production, cần giới hạn retention bằng `maxage` và `maxsize` khi ghi ra disk để tránh dữ liệu tăng không kiểm soát.
+The second recording has no `duration`, so it continues until the JVM stops or the recording is stopped via diagnostic tools. For continuous recordings in production, bound retention with `maxage` and `maxsize` when writing to disk to prevent unbounded growth.
 
-## 3. Hiểu đúng sampling period
+## 3. Understanding Sampling Period Properly
 
-Một **periodic event** được phát theo một khoảng định kỳ. Setting `period` chỉ có ý nghĩa đối với event hỗ trợ cơ chế này. Ví dụ trong Java 25:
+A **periodic event** is emitted at a recurring interval. The `period` setting applies only to events that support this mechanism. Examples in Java 25:
 
-- `jdk.ExecutionSample`: lấy mẫu stack của thread đang thực thi Java code.
-- `jdk.CPULoad`: ghi thông tin tải CPU theo chu kỳ.
-- `jdk.JavaThreadStatistics`: thống kê thread theo chu kỳ.
+- `jdk.ExecutionSample`: samples stacks of threads executing Java code.
+- `jdk.CPULoad`: periodically records CPU load metrics.
+- `jdk.JavaThreadStatistics`: periodically records thread statistics.
 
-Một số event khác không phải periodic sampling event; đặt `period` cho chúng không thay thế được `threshold` hoặc `throttle`.
+Other events are not periodic sampling events; setting `period` on them does not replace `threshold` or `throttle`.
 
-### 3.1. Chu kỳ nhỏ và chu kỳ lớn
+### 3.1. Short Periods vs. Long Periods
 
-Giả sử cùng một workload chạy trong 60 giây:
+Suppose the same workload runs for 60 seconds:
 
-| Chu kỳ | Số sample lý thuyết nếu phát đúng nhịp | Đặc điểm |
+| Period | Theoretical Sample Count If Emitted Exactly on Cadence | Characteristics |
 |---|---:|---|
-| 5 ms | 12.000 | Chi tiết hơn, số event và chi phí có thể tăng |
-| 10 ms | 6.000 | Mật độ mẫu cao |
-| 20 ms | 3.000 | Cân bằng thường dùng để bắt đầu thử nghiệm |
-| 50 ms | 1.200 | Ít dữ liệu hơn, có thể bỏ lỡ hotspot ngắn |
-| 100 ms | 600 | Phù hợp quan sát xu hướng thô, ít phù hợp phân tích hotspot ngắn |
+| 5 ms | 12,000 | Higher detail; event count and cost may increase |
+| 10 ms | 6,000 | High sample density |
+| 20 ms | 3,000 | Common balance for starting experiments |
+| 50 ms | 1,200 | Less data; may miss brief hotspots |
+| 100 ms | 600 | Suitable for coarse trends, poorly suited for brief hotspots |
 
-Các con số là **ước lượng toán học** từ thời lượng chia chu kỳ, không phải cam kết JFR sẽ ghi đúng số lượng đó. Sampling có thể chịu ảnh hưởng bởi lịch chạy thread, khả năng lấy stack và cách triển khai sampler.
+These numbers are **mathematical estimates** from duration divided by period, not a guarantee JFR will record that exact count. Sampling is influenced by thread scheduling, stack capture feasibility, and sampler implementation.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Giảm period khi cần tăng độ phân giải và đã xác định chi phí có thể chấp nhận.
-- Tăng period khi chỉ cần xu hướng hoặc recording phải chạy dài.
-- Không giảm period xuống mức rất nhỏ chỉ để “có nhiều dữ liệu hơn”; số sample lớn không tự động làm kết luận chính xác hơn.
-- Luôn đối chiếu kết quả với CPU, throughput, latency và tải nền của ứng dụng.
+- Shorten the period when higher resolution is needed and the cost is verified acceptable.
+- Lengthen the period when only coarse trends are needed or recordings must run long.
+- Do not shrink the period to tiny values just to "get more data"; larger sample counts do not automatically make conclusions more accurate.
+- Always correlate findings with CPU, throughput, latency, and background application load.
 
-### 3.2. Sampling không phải phép đo thời gian thực của từng method
+### 3.2. Sampling Is Not Real-Time Measurement of Individual Methods
 
-`jdk.ExecutionSample` chụp stack của thread đang thực thi Java code tại các thời điểm lấy mẫu. Những thread đang chờ I/O, chờ lock hoặc thực thi native code có thể không được phản ánh như một Java execution sample tương ứng.
+`jdk.ExecutionSample` captures stacks of threads executing Java code at sampling instants. Threads waiting on I/O, waiting on locks, or executing native code may not be reflected as corresponding Java execution samples.
 
-Nếu một method xuất hiện trong 40% sample, có thể diễn giải rằng method/stack đó chiếm tỷ lệ đáng kể trong tập mẫu quan sát được. Không được diễn giải rằng **chính xác 40% wall-clock time của mọi request** được tiêu tốn trong method đó.
+If a method appears in 40% of samples, you can interpret that the method/stack accounts for a significant share of observed samples. You must not interpret that **exactly 40% of wall-clock time for every request** was spent in that method.
 
-Để đo thời lượng của một thao tác cụ thể, hãy dùng event duration phù hợp, custom JFR event có `begin()/end()`, tracing hoặc metric Timer. Sampling là công cụ tìm vùng nóng, không thay thế phép đo latency nghiệp vụ.
+To measure the duration of a specific operation, use appropriate duration events, custom JFR events with `begin()/end()`, tracing, or timer metrics. Sampling locates hot regions; it does not replace business latency measurement.
 
-## 4. Điều chỉnh period cho event bằng JVM command line
+## 4. Adjusting Event Periods via the JVM Command Line
 
-JDK 25 cho phép ghi đè event setting ngay trên tùy chọn `-XX:StartFlightRecording`. Cú pháp chung:
+JDK 25 allows overriding event settings directly on `-XX:StartFlightRecording`. General syntax:
 
 ~~~text
 -XX:StartFlightRecording:<parameter>=<value>,<event-name>#<setting>=<value>
 ~~~
 
-Ví dụ lấy mẫu execution mỗi 20 ms trong 2 phút:
+Example sampling execution every 20 ms for 2 minutes:
 
 ~~~bash
 java \
@@ -129,7 +129,7 @@ java \
   -jar app.jar
 ~~~
 
-Để thử chu kỳ thưa hơn:
+To test a sparser period:
 
 ~~~bash
 java \
@@ -137,11 +137,11 @@ java \
   -jar app.jar
 ~~~
 
-Hai lần chạy cần dùng cùng JDK, artifact, heap options và workload. Chỉ thay period để so sánh số sample, kích thước file và overhead.
+Both runs must use the same JDK, artifact, heap options, and workload. Vary only the period to compare sample counts, file sizes, and overhead.
 
-### 4.1. Đặt period cho một periodic event khác
+### 4.1. Setting a Period on Another Periodic Event
 
-Ví dụ muốn ghi CPU load mỗi giây:
+For example, recording CPU load every second:
 
 ~~~bash
 java \
@@ -149,11 +149,11 @@ java \
   -jar app.jar
 ~~~
 
-Tên event và setting phải tồn tại trong JDK đang dùng. Dùng `jfr metadata` hoặc cấu hình JFC của đúng JDK để kiểm tra trước khi thêm event mới.
+Event names and settings must exist in the target JDK. Use `jfr metadata` or inspect that JDK's JFC files before adding new events.
 
-### 4.2. Tạo JFC tùy chỉnh bằng công cụ `jfr configure`
+### 4.2. Creating a Custom JFC Using `jfr configure`
 
-Cách dễ review là tạo một file settings riêng:
+A review-friendly approach is creating a dedicated settings file:
 
 ~~~bash
 jfr configure \
@@ -162,13 +162,13 @@ jfr configure \
   jdk.ExecutionSample#period=20ms
 ~~~
 
-Trên PowerShell, dùng đường dẫn tương ứng:
+On PowerShell, use the corresponding path:
 
 ~~~powershell
 jfr configure --input "$env:JAVA_HOME\lib\jfr\profile.jfc" --output profile-execution-20ms.jfc jdk.ExecutionSample#period=20ms
 ~~~
 
-Chạy recording với file mới:
+Run a recording with the new file:
 
 ~~~bash
 java \
@@ -176,112 +176,112 @@ java \
   -jar app.jar
 ~~~
 
-`jfr configure` có thể nhận nhiều event settings; các giá trị trên command line có thể ghi đè cấu hình trong JFC. Giữ file custom trong source control để nhóm vận hành có thể review và tái tạo kết quả.
+`jfr configure` accepts multiple event settings; command-line values can override settings inside the JFC. Keep custom files in source control so operations teams can review and reproduce results.
 
-## 5. Phân biệt period, threshold, throttle và stackTrace
+## 5. Distinguishing period, threshold, throttle, and stackTrace
 
-Bốn setting thường được dùng để điều khiển lượng dữ liệu nhưng có ý nghĩa khác nhau:
+Four settings commonly control data volume but have distinct meanings:
 
-| Setting | Ý nghĩa | Dùng cho | Ví dụ |
+| Setting | Meaning | Applies To | Example |
 |---|---|---|---|
-| `period` | Khoảng giữa các lần phát event định kỳ | Periodic events | `jdk.ExecutionSample#period=20ms` |
-| `threshold` | Chỉ ghi duration event nếu thời lượng đạt ngưỡng | Event có duration | `jdk.SocketRead#threshold=10ms` |
-| `throttle` | Giới hạn số event tối đa trong một đơn vị thời gian | Event có thể phát dày | `jdk.FileWrite#throttle=100/s` |
-| `stackTrace` | Bật/tắt stack trace cho event | Event hỗ trợ stack trace | `jdk.FileWrite#stackTrace=false` |
+| `period` | Interval between periodic event emissions | Periodic events | `jdk.ExecutionSample#period=20ms` |
+| `threshold` | Records duration events only if duration meets threshold | Duration events | `jdk.SocketRead#threshold=10ms` |
+| `throttle` | Caps maximum events emitted per unit of time | High-volume events | `jdk.FileWrite#throttle=100/s` |
+| `stackTrace` | Enables/disables stack traces for an event | Events supporting stack traces | `jdk.FileWrite#stackTrace=false` |
 
-### 5.1. Threshold không phải sampling period
+### 5.1. Threshold Is Not a Sampling Period
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=io.jfr,settings=default,jdk.SocketRead#threshold=10ms -jar app.jar
 ~~~
 
-Cấu hình này chỉ ghi các socket read có duration từ ngưỡng trở lên theo semantics của event. Nó không lấy mẫu mỗi 10 ms.
+This configuration records socket reads whose duration meets or exceeds the threshold per the event's semantics. It does not sample every 10 ms.
 
-### 5.2. Throttle không phải period
+### 5.2. Throttle Is Not a Period
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=io.jfr,settings=default,jdk.FileWrite#throttle=100/s -jar app.jar
 ~~~
 
-`100/s` là giới hạn tốc độ event tối đa, không phải yêu cầu phát một event đúng mỗi 10 ms. Nếu workload chỉ có vài lần ghi file, JFR không tạo thêm event giả để đủ 100 event/giây.
+`100/s` is a maximum event rate limit, not a request to emit an event every 10 ms. If the workload performs only a few file writes, JFR does not fabricate extra events to reach 100 events/sec.
 
-### 5.3. Stack trace làm tăng chi phí và dung lượng
+### 5.3. Stack Traces Increase Cost and Size
 
-Stack trace rất hữu ích để xác định call path nhưng làm event lớn hơn và tốn công thu thập hơn. Với event không cần truy nguyên caller, có thể tắt stack trace bằng cấu hình tương ứng:
+Stack traces are invaluable for identifying call paths, but make events larger and costlier to capture. For events where tracing callers is unnecessary, stack traces can be disabled via the setting:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=light.jfr,settings=default,jdk.FileWrite#stackTrace=false -jar app.jar
 ~~~
 
-Không tắt stack trace của mọi event chỉ để giảm dung lượng. Hãy xác định event nào cần stack trace để trả lời câu hỏi chẩn đoán, rồi đo lại overhead.
+Do not disable stack traces on all events merely to shrink files. Decide which events require stack traces to answer your diagnostic question, then re-measure overhead.
 
-## 6. Điều chỉnh thời lượng recording
+## 6. Adjusting Recording Duration
 
-Thời lượng recording được điều khiển bằng `duration`. Ví dụ:
+Recording duration is controlled with `duration`. Example:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=checkout.jfr,settings=profile,duration=90s -jar app.jar
 ~~~
 
-Các đơn vị thường dùng:
+Common units:
 
-- `30s`: 30 giây.
-- `5m`: 5 phút.
-- `1h`: 1 giờ.
-- `0`: không giới hạn thời gian.
+- `30s`: 30 seconds.
+- `5m`: 5 minutes.
+- `1h`: 1 hour.
+- `0`: unlimited duration.
 
-Một recording có duration hữu hạn sẽ tự dừng khi hết thời gian và ghi file theo cấu hình. `dumponexit=true` có ý nghĩa khi muốn dump recording đang chạy lúc JVM shutdown; với recording đã có duration và filename rõ ràng, vẫn nên kiểm tra file đầu ra sau khi hoàn tất.
+A recording with a finite duration stops automatically when time expires and writes the file as configured. `dumponexit=true` is useful when you want an active recording dumped on JVM shutdown; for recordings with explicit duration and filename, still inspect the output file once complete.
 
-### 6.1. Bắt đầu recording khi ứng dụng đang chạy bằng jcmd
+### 6.1. Starting a Recording on a Running Application with jcmd
 
-Không cần restart ứng dụng để tạo một recording ngắn. Dùng `jcmd`:
+No application restart is needed for a short recording. Use `jcmd`:
 
 ~~~bash
 jcmd -l
 jcmd 12345 JFR.start name=CheckoutProfile settings=profile duration=2m filename=/tmp/checkout-profile.jfr
 ~~~
 
-Thay `12345` bằng PID thật. `jcmd` phải chạy trên cùng máy với JVM và cùng effective user/group đã khởi chạy process. Với process trong container, cần thực thi `jcmd` ở đúng PID namespace/container hoặc dùng cơ chế chẩn đoán được nền tảng hỗ trợ.
+Replace `12345` with the real PID. `jcmd` must run on the same host as the JVM and under the same effective user/group that launched the process. For containerized processes, execute `jcmd` in the matching PID namespace/container or use a platform-supported diagnostic mechanism.
 
-Kiểm tra recording:
+Check recordings:
 
 ~~~bash
 jcmd 12345 JFR.check verbose=true
 ~~~
 
-Nếu cần dừng trước thời hạn:
+If you need to stop early:
 
 ~~~bash
 jcmd 12345 JFR.stop name=CheckoutProfile filename=/tmp/checkout-profile.jfr
 ~~~
 
-Nếu chỉ cần dump dữ liệu tại thời điểm hiện tại nhưng muốn recording tiếp tục:
+If you only want to dump current data while keeping the recording running:
 
 ~~~bash
 jcmd 12345 JFR.dump name=CheckoutProfile filename=/tmp/checkout-snapshot.jfr
 ~~~
 
-`JFR.dump` không dừng recording; dữ liệu tiếp tục được thu thập sau khi dump.
+`JFR.dump` does not stop the recording; data continues being collected after the dump.
 
-### 6.2. Chọn duration theo câu hỏi
+### 6.2. Choosing Duration by Question
 
-| Mục tiêu | Khoảng ghi gợi ý | Vì sao |
+| Goal | Suggested Recording Window | Why |
 |---|---|---|
-| Kiểm tra một request hoặc thao tác tái hiện được | 30–120 giây | Đủ bao quanh workload có kiểm soát |
-| Profiling ngắn trong staging | 2–5 phút | Thu đủ chu kỳ request và GC |
-| Điều tra spike không thường xuyên | Recording liên tục có retention giới hạn | Giữ được dữ liệu trước sự cố |
-| Theo dõi xu hướng JVM | Recording liên tục với `default.jfc` | Thu dữ liệu thiết yếu với overhead thấp |
-| Method profiling chi tiết | Thời lượng ngắn với `profile.jfc` | Thu nhiều event và stack hơn |
+| Inspect a single request or reproducible action | 30–120 seconds | Sufficient to wrap a controlled workload |
+| Short profiling in staging | 2–5 minutes | Captures enough request cycles and GC activity |
+| Investigating infrequent spikes | Continuous recording with bounded retention | Preserves data leading up to the incident |
+| Tracking JVM trends | Continuous recording with `default.jfc` | Collects essential metrics with low overhead |
+| Detailed method profiling | Short duration with `profile.jfc` | Collects richer events and stacks |
 
-Đây là khoảng thời gian khởi đầu, không phải quy tắc cứng. Nếu sự cố xảy ra mỗi 15 phút, recording 30 giây có thể bỏ lỡ nó. Nếu tải có chu kỳ theo giờ, cần ghi đủ một hoặc nhiều chu kỳ để so sánh.
+These are starting windows, not rigid rules. If an issue occurs every 15 minutes, a 30-second recording may miss it. If traffic follows hourly cycles, record one or more full cycles for comparison.
 
-## 7. Recording liên tục với maxage và maxsize
+## 7. Continuous Recordings with maxage and maxsize
 
-Một recording liên tục hữu ích khi chưa biết lúc nào sự cố xảy ra. JFR có thể giữ một cửa sổ dữ liệu gần đây, sau đó dump khi cần.
+A continuous recording is valuable when you do not know when an issue will happen. JFR can retain a rolling window of recent data and dump on demand.
 
 ~~~bash
 jcmd 12345 JFR.start \
@@ -291,14 +291,14 @@ jcmd 12345 JFR.start \
   maxsize=1G
 ~~~
 
-Ở đây:
+Here:
 
-- `settings=default`: cấu hình phù hợp cho continuous recording.
-- `maxage=6h`: giữ dữ liệu disk tối đa 6 giờ.
-- `maxsize=1G`: giới hạn dữ liệu disk tối đa 1 GB.
-- Không đặt `duration`: recording tiếp tục chạy cho tới khi được dừng hoặc JVM kết thúc.
+- `settings=default`: configuration suited for continuous recording.
+- `maxage=6h`: retains disk data for at most 6 hours.
+- `maxsize=1G`: limits disk data to at most 1 GB.
+- No `duration` specified: the recording runs until stopped or JVM termination.
 
-Khi có sự cố, dump khoảng 15 phút gần nhất:
+When an incident occurs, dump the last 15 minutes:
 
 ~~~bash
 jcmd 12345 JFR.dump \
@@ -307,75 +307,75 @@ jcmd 12345 JFR.dump \
   filename=/var/log/java/incident-last-15m.jfr
 ~~~
 
-Recording tiếp tục hoạt động sau khi dump. Khi không còn cần continuous recording:
+The recording keeps running after the dump. When the continuous recording is no longer needed:
 
 ~~~bash
 jcmd 12345 JFR.stop name=Continuous
 ~~~
 
-### 7.1. Vì sao cần cả maxage và maxsize?
+### 7.1. Why Set Both maxage and maxsize?
 
-- `maxage` giới hạn độ dài lịch sử.
-- `maxsize` giới hạn dung lượng trên disk.
-- Nếu một giới hạn đạt trước, JFR loại bỏ dữ liệu cũ để nhường chỗ cho dữ liệu mới.
-- Nếu không đặt giới hạn phù hợp, disk usage có thể tăng theo thời gian.
+- `maxage` bounds history length.
+- `maxsize` bounds disk footprint.
+- Whichever limit is reached first causes JFR to discard older data to make room for new data.
+- Without proper bounds, disk usage can grow over time.
 
-Không đặt retention theo cảm tính. Đo tốc độ sinh file của ứng dụng dưới tải đại diện, tính dung lượng dự kiến và để lại khoảng trống an toàn cho log, heap dump và file tạm.
+Do not guess retention values blindly. Measure the application's file generation rate under representative load, estimate expected disk use, and leave safe headroom for logs, heap dumps, and temp files.
 
-### 7.2. Phân biệt disk recording và buffer trong JVM
+### 7.2. Distinguishing Disk Recordings from JVM Buffers
 
-JFR dùng buffer nội bộ để thu event. Với disk recording, dữ liệu được ghi ra repository/file theo cơ chế chunk. Recording liên tục có thể giữ dữ liệu mới nhất và loại bỏ phần cũ theo giới hạn retention.
+JFR uses internal buffers to capture events. For disk recordings, data is flushed to a repository/file in chunks. Continuous recordings retain the newest data and evict older data according to retention limits.
 
-Không nên tăng buffer hoặc stack depth chỉ để cố “không mất event” mà chưa xác định nguyên nhân. Trước hết kiểm tra:
-- Event nào tạo lượng dữ liệu lớn.
-- Stack trace có thực sự cần không.
-- Period/threshold/throttle có phù hợp không.
-- Disk throughput và dung lượng repository.
-- Recording có bị giới hạn bởi maxage/maxsize hay không.
+Do not increase buffer sizes or stack depth just trying to "never drop events" before identifying the cause. First check:
+- Which event produces high data volume.
+- Whether stack traces are genuinely needed.
+- Whether period/threshold/throttle are appropriate.
+- Disk throughput and repository capacity.
+- Whether the recording is hitting maxage/maxsize limits.
 
-## 8. Đo và kiểm soát chi phí quan sát
+## 8. Measuring and Controlling Observability Overhead
 
-JFR được thiết kế cho chẩn đoán production với overhead thấp, nhưng **không có một con số overhead đúng cho mọi ứng dụng**. Chi phí phụ thuộc vào loại event, tần suất, stack trace, số thread, tốc độ event và storage.
+JFR is designed for low-overhead production diagnostics, yet **no single overhead figure holds for every application**. Cost depends on event types, frequency, stack traces, thread count, event rates, and storage.
 
-Các nguồn overhead chính:
+Primary sources of overhead:
 
-| Nguồn | Tác động | Cách kiểm soát |
+| Source | Impact | Control |
 |---|---|---|
-| Sampling period quá nhỏ | Tăng số sample và công việc lấy stack | Tăng period nếu cần giảm chi phí |
-| Nhiều event enabled | Tăng event generation và data volume | Chỉ bật event liên quan câu hỏi |
-| Stack trace | Tốn công thu thập, tăng kích thước event | Tắt ở event không cần stack |
-| Threshold quá thấp | Ghi nhiều duration event ngắn | Đặt threshold theo vấn đề cần phát hiện |
-| Throttle quá cao hoặc off | Event có thể phát rất dày | Đặt rate limit phù hợp |
-| Recording duration dài | Tăng lượng dữ liệu cần lưu | Giới hạn duration/maxage/maxsize |
-| Profile template | Nhiều thông tin hơn, overhead có thể cao hơn | Dùng thời gian ngắn |
-| Path to GC roots | Có thể gây pause để thu thập thông tin | Chỉ bật khi điều tra memory leak |
+| Overly small sampling period | Increases sample count and stack-walking work | Raise period to reduce cost |
+| Many enabled events | Increases event generation and data volume | Enable only events relevant to the question |
+| Stack traces | Costly to collect and increases event size | Disable on events not needing stacks |
+| Overly low threshold | Captures many brief duration events | Set threshold to match the issue being detected |
+| High or disabled throttle | Events can emit very densely | Apply an appropriate rate limit |
+| Long recording duration | Increases stored data volume | Limit duration/maxage/maxsize |
+| Profile template | Richer data, potentially higher overhead | Use for short windows |
+| Path to GC roots | Can cause pauses during collection | Enable only when investigating memory leaks |
 
-### 8.1. Default và profile khác nhau về chi phí
+### 8.1. Default vs. Profile Overhead Differences
 
-`default.jfc` được Oracle khuyến nghị cho continuous recording, với tập event ít tác động và phù hợp giám sát lâu dài. `profile.jfc` thu nhiều dữ liệu hơn và có thể có overhead lớn hơn; hãy dùng nó trong thời gian ngắn khi điều tra.
+Oracle recommends `default.jfc` for continuous recordings, offering a low-impact event set suitable for long-term monitoring. `profile.jfc` collects more data and may impose higher overhead; use it briefly during investigations.
 
-Không nên lấy một benchmark trên máy dev rồi khẳng định JFR luôn có overhead dưới một tỷ lệ cố định. Hãy đo trong môi trường gần production, với cùng workload, JDK, CPU, heap và storage.
+Do not extrapolate a developer-laptop benchmark to claim JFR always costs under a fixed percentage. Measure in a production-like environment with identical workload, JDK, CPU, heap, and storage.
 
-### 8.2. Quy trình đo overhead
+### 8.2. Overhead Measurement Procedure
 
-Thực hiện ba lần đo:
+Perform three runs:
 
-1. **Baseline:** chạy ứng dụng không có recording bổ sung hoặc với cấu hình giám sát hiện tại.
-2. **Low-overhead:** bật JFR với `default.jfc`.
-3. **Focused profile:** bật `profile.jfc` hoặc custom JFC với các event cần thiết trong khoảng ngắn.
+1. **Baseline:** run the application without extra recording or with existing baseline monitoring.
+2. **Low-overhead:** enable JFR with `default.jfc`.
+3. **Focused profile:** enable `profile.jfc` or a custom JFC with required events for a short window.
 
-Ghi nhận:
+Record:
 
-| Chỉ số | Baseline | Default | Focused profile |
+| Metric | Baseline | Default | Focused Profile |
 |---|---:|---:|---:|
-| Startup time | Đo | Đo | Đo |
-| CPU utilization | Đo | Đo | Đo |
-| Request throughput | Đo | Đo | Đo |
-| p50/p95/p99 latency | Đo | Đo | Đo |
-| File size / phút | — | Đo | Đo |
-| GC pause / allocation rate | Đo | Đo | Đo |
+| Startup time | Measure | Measure | Measure |
+| CPU utilization | Measure | Measure | Measure |
+| Request throughput | Measure | Measure | Measure |
+| p50/p95/p99 latency | Measure | Measure | Measure |
+| File size / minute | — | Measure | Measure |
+| GC pauses / allocation rate | Measure | Measure | Measure |
 
-Tính phần trăm thay đổi:
+Compute percentage change:
 
 \[
 \text{Overhead}_{CPU} =
@@ -383,33 +383,33 @@ Tính phần trăm thay đổi:
      {CPU_{\text{baseline}}} \times 100\%
 \]
 
-Với latency, throughput và dung lượng file cũng cần so sánh cùng cửa sổ workload. Nếu baseline gần 0, phần trăm có thể gây hiểu lầm; khi đó báo cáo cả giá trị tuyệt đối.
+Also compare latency, throughput, and file sizes over the same workload window. If baseline is near zero, percentages can mislead; report absolute values as well.
 
-**Không thay nhiều setting trong cùng một lần thử.** Nếu đồng thời đổi period, stackTrace, threshold và duration, bạn sẽ khó biết yếu tố nào gây ra thay đổi overhead.
+**Do not change multiple settings in a single experiment.** Changing period, stackTrace, threshold, and duration simultaneously makes it hard to tell which factor altered overhead.
 
-## 9. Java 25: những cải tiến JFR đáng chú ý
+## 9. Java 25: Notable JFR Enhancements
 
-Java 25 có ba cải tiến JFR cần nhận diện:
+Java 25 includes three JFR improvements worth recognizing:
 
-| JEP | Tính năng | Ý nghĩa khi vận hành |
+| JEP | Feature | Operational Significance |
 |---|---|---|
-| **JEP 518** | JFR Cooperative Sampling | Cải thiện độ ổn định khi JFR lấy mẫu stack bất đồng bộ; giảm safepoint bias bằng cách đi stack tại safepoint |
-| **JEP 520** | JFR Method Timing & Tracing | Bổ sung khả năng timing/tracing method qua bytecode instrumentation; cần chọn lọc vì có thể tăng dữ liệu và chi phí |
-| **JEP 509** | JFR CPU-Time Profiling (**Experimental**) | Thêm CPU-time sampling chính xác hơn trên Linux; không phải event mặc định dùng cho mọi nền tảng |
+| **JEP 518** | JFR Cooperative Sampling | Improves stability of asynchronous JFR stack sampling; reduces safepoint bias by walking stacks at safepoints |
+| **JEP 520** | JFR Method Timing & Tracing | Adds method timing/tracing via bytecode instrumentation; use selectively as it can increase data and cost |
+| **JEP 509** | JFR CPU-Time Profiling (**Experimental**) | Adds more accurate CPU-time sampling on Linux; not a default cross-platform event |
 
 ### 9.1. JFR Cooperative Sampling — JEP 518
 
-JEP 518 cải thiện độ ổn định của việc lấy mẫu stack bất đồng bộ. JFR đi stack ở safepoint nhưng giảm safepoint bias, nhằm tránh việc mẫu chỉ phản ánh những vị trí mà thread thường xuyên dừng tại safepoint.
+JEP 518 improves the stability of asynchronous stack sampling. JFR walks stacks at safepoints while reducing safepoint bias, preventing samples from skewing solely toward places where threads frequently hit safepoints.
 
-Đối với người vận hành, điều này giúp kết quả sampling ổn định hơn khi phân tích hotspot. Tuy nhiên, sample vẫn là sample; không biến nó thành phép đo chính xác thời gian từng method.
+For operators, this yields more reliable sampling results when analyzing hotspots. Still, samples remain samples; do not treat them as exact timing of every method.
 
 ### 9.2. CPU-Time Profiling — JEP 509
 
-`jdk.ExecutionSample` phản ánh thread đang thực thi Java code tại thời điểm lấy mẫu. Nó không trực tiếp cho biết CPU time thực tế trong native code hoặc mọi trạng thái chờ.
+`jdk.ExecutionSample` reflects threads running Java code at sampling instants. It does not directly measure actual CPU time in native code or all waiting states.
 
-JEP 509 thêm event `jdk.CPUTimeSample` cho CPU-time profiling trên Linux. Tính năng này được đánh dấu **experimental** trong Java 25 và không nên dùng như baseline bắt buộc cho mọi hệ điều hành/JDK vendor.
+JEP 509 introduces `jdk.CPUTimeSample` for CPU-time profiling on Linux. This feature is marked **experimental** in Java 25 and should not be treated as a mandatory baseline across all operating systems or JDK vendors.
 
-Có thể thử trong môi trường Linux tương thích:
+It can be tested on compatible Linux environments:
 
 ~~~bash
 java \
@@ -417,23 +417,23 @@ java \
   -jar app.jar
 ~~~
 
-Trước khi sử dụng, kiểm tra event có sẵn trong đúng bản JDK:
+Before using it, verify event availability in your exact JDK build:
 
 ~~~bash
 jfr metadata
 ~~~
 
-Nếu event không được hỗ trợ hoặc không có trên nền tảng hiện tại, không suy luận rằng JFR hỏng. Dùng `jdk.ExecutionSample` và các sự kiện CPU/thread phù hợp với nền tảng.
+If the event is unsupported or absent on your platform, do not assume JFR is broken. Use `jdk.ExecutionSample` and platform-appropriate CPU/thread events.
 
 ### 9.3. Method Timing & Tracing — JEP 520
 
-JEP 520 bổ sung khả năng ghi nhận timing/tracing method qua bytecode instrumentation. Đây là một hướng thu thập khác với việc chỉ lấy sample stack.
+JEP 520 adds method timing and tracing via bytecode instrumentation. This is a different collection approach from stack sampling.
 
-Không bật instrumentation cho hàng nghìn method trên production nếu chưa đo overhead và dung lượng. Chọn method hoặc package cần điều tra, giới hạn recording và so sánh với baseline. Khi mục tiêu là tìm vùng CPU nóng, sampling thường là bước đầu ít xâm lấn hơn; khi cần thời lượng method cụ thể, cân nhắc event timing có chọn lọc.
+Do not instrument thousands of methods in production without measuring overhead and disk volume first. Select specific methods or packages under investigation, bound recording duration, and compare against a baseline. When the goal is finding CPU hotspots, sampling is usually a less intrusive first step; when exact per-method durations are needed, consider selective timing events.
 
-## 10. Ví dụ điều chỉnh recording bằng JFR API
+## 10. Example Adjusting Recordings via the JFR API
 
-Ngoài command line và `jcmd`, Java 25 có thể tạo recording bằng `jdk.jfr.Recording`. Ví dụ:
+Beyond the command line and `jcmd`, Java 25 can create recordings via `jdk.jfr.Recording`. Example:
 
 ~~~java
 import java.nio.file.Path;
@@ -467,36 +467,36 @@ public final class RecordingPeriodExample {
     }
 
     private static void runRepresentativeWorkload() {
-        // Chạy workload cần quan sát trong ứng dụng thử nghiệm.
+        // Run the workload to observe in a test application.
     }
 }
 ~~~
 
-Ví dụ này tạo recording với hai periodic event và giới hạn dữ liệu lưu trên disk. Trong ứng dụng thật, workload phải được chạy giữa `start()` và `stop()`; không dùng một method rỗng rồi kết luận đã đo được hiệu năng.
+This example creates a recording with two periodic events and bounds data stored on disk. In real applications, the workload must run between `start()` and `stop()`; do not run an empty method and claim performance was measured.
 
-Các setting được cấu hình qua `Recording.enable(...)` và `EventSettings.withPeriod(...)`. API này phù hợp khi recording cần được điều khiển bởi chính ứng dụng hoặc test harness. Với vận hành production, `jcmd` thường tiện hơn vì không cần thêm logic quản lý recording vào code nghiệp vụ.
+Settings are configured via `Recording.enable(...)` and `EventSettings.withPeriod(...)`. This API fits scenarios where the application or test harness controls recordings itself. For production operations, `jcmd` is usually more convenient because no recording management logic is needed in business code.
 
-## 11. Phân tích file recording
+## 11. Analyzing Recording Files
 
-Sau khi có file `.jfr`, dùng JDK tool để kiểm tra tổng quan:
+Once you have a `.jfr` file, use JDK tools for an overview:
 
 ~~~bash
 jfr summary checkout.jfr
 ~~~
 
-Xem các event execution sample:
+Inspect execution sample events:
 
 ~~~bash
 jfr print --events jdk.ExecutionSample checkout.jfr
 ~~~
 
-Xem một số event cụ thể:
+Inspect specific events:
 
 ~~~bash
 jfr print --events jdk.CPULoad,jdk.GarbageCollection checkout.jfr
 ~~~
 
-Xem view có sẵn:
+List available views:
 
 ~~~bash
 jfr --help view
@@ -504,151 +504,151 @@ jfr view all-views checkout.jfr
 jfr view all-events checkout.jfr
 ~~~
 
-Sau khi xem danh sách, chọn một view được JDK hiện tại hỗ trợ bằng `jfr view <view-name> checkout.jfr`; cũng có thể dùng tên event làm view. Tên view và dữ liệu hiển thị phụ thuộc phiên bản JDK và nội dung recording. Có thể mở file `.jfr` bằng **JDK Mission Control (JMC)** để phân tích stack, method profiling, GC, lock, I/O và timeline. JMC là công cụ riêng, không nhất thiết được cài kèm JDK.
+After checking the list, choose a view supported by the current JDK via `jfr view <view-name> checkout.jfr`; event names can also act as view names. Available views and displayed data depend on the JDK version and recording contents. You can also open `.jfr` files in **JDK Mission Control (JMC)** to analyze stacks, method profiling, GC, locks, I/O, and timelines. JMC is a separate tool and not necessarily installed with the JDK.
 
-### 11.1. Xác minh setting thực tế
+### 11.1. Verifying Active Settings
 
-Đừng chỉ dựa vào lệnh bạn đã nhập. Kiểm tra cấu hình recording đang chạy:
+Do not rely solely on the command you typed. Inspect active recording settings:
 
 ~~~bash
 jcmd 12345 JFR.check verbose=true
 ~~~
 
-Thông tin verbose giúp xem các event settings đang áp dụng. Đối chiếu:
-- Event có enabled không?
-- Period có đúng giá trị không?
-- Threshold/throttle có đang lọc event không?
-- Recording có đang chạy hay đã stopped?
-- Duration còn lại và file output có đúng không?
+Verbose output shows active event settings. Verify:
+- Is the event enabled?
+- Is the period set to the expected value?
+- Are threshold/throttle filtering out events?
+- Is the recording still running or stopped?
+- Are remaining duration and output file correct?
 
-Khi dùng JFC, lưu file cấu hình cùng recording để người khác tái lập kết quả. Nếu có ghi đè từ command line, ghi lại cả lệnh đầy đủ trong báo cáo.
+When using a JFC file, archive the configuration alongside the recording so others can reproduce results. If settings were overridden on the command line, include the full command in your report.
 
-## 12. Chọn cấu hình theo tình huống
+## 12. Choosing Configurations by Scenario
 
-| Tình huống | Cấu hình khởi đầu | Mục tiêu |
+| Scenario | Starting Configuration | Goal |
 |---|---|---|
-| Theo dõi JVM production liên tục | `default.jfc`, maxage/maxsize có giới hạn | Giữ dữ liệu sự cố gần đây với overhead thấp |
-| CPU hotspot trong một workload ngắn | `profile.jfc`, ExecutionSample period có kiểm soát, duration hữu hạn | Tìm stack/method nóng |
-| CPU load theo xu hướng | `jdk.CPULoad#period=1s` | Quan sát biến động CPU |
-| Socket/file I/O chậm | Event tương ứng với threshold/throttle | Tìm thao tác I/O vượt ngưỡng |
-| Memory leak nghi ngờ | Profile có chọn lọc; chỉ bật path-to-GC-roots khi cần | Xác định object còn được giữ và GC roots |
-| CPU time trong native code trên Linux | Thử nghiệm JEP 509 nếu JDK hỗ trợ | Phân tích CPU time chính xác hơn |
-| Timing một method cụ thể | JEP 520 instrumentation có chọn lọc | Đo method duration với phạm vi hẹp |
+| Continuous production JVM monitoring | `default.jfc`, bounded maxage/maxsize | Retain recent incident data with low overhead |
+| CPU hotspot in a short workload | `profile.jfc`, controlled ExecutionSample period, finite duration | Find hot stacks/methods |
+| CPU load trend | `jdk.CPULoad#period=1s` | Observe CPU fluctuations |
+| Slow socket/file I/O | Corresponding events with threshold/throttle | Identify I/O operations exceeding thresholds |
+| Suspected memory leak | Selective profile; enable path-to-gc-roots only when needed | Identify retained objects and GC roots |
+| CPU time in native code on Linux | Experiment with JEP 509 if supported by JDK | More accurate CPU-time analysis |
+| Timing a specific method | Selective JEP 520 instrumentation | Measure method duration with narrow scope |
 
-Không dùng cùng một profile cho tất cả tình huống. Hãy bắt đầu bằng câu hỏi chẩn đoán, chọn event trả lời câu hỏi đó và chỉ thu dữ liệu bổ sung khi kết quả đầu tiên chưa đủ.
+Do not use the exact same profile for every situation. Start from the diagnostic question, pick events that answer it, and capture additional data only if initial results are inconclusive.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| File JFR quá lớn | Profile nhiều event, duration dài hoặc period quá ngắn | Giảm duration, tăng period, giới hạn maxsize/maxage |
-| Không thấy ExecutionSample | Event bị disable hoặc workload ít chạy Java code | Kiểm tra event settings và tạo workload phù hợp |
-| Không thấy native CPU hotspot | ExecutionSample chỉ phản ánh Java execution | Cân nhắc JEP 509 experimental trên Linux hoặc công cụ phù hợp |
-| Recording không dừng | Duration = 0 hoặc recording liên tục | Dùng duration hữu hạn hoặc JFR.stop |
-| File không được tạo | Sai filename path hoặc quyền ghi | Kiểm tra thư mục, user và JFR.stop filename |
-| Dump không làm recording kết thúc | JFR.dump chỉ ghi snapshot | Dùng JFR.stop nếu cần dừng |
-| Recording mất dữ liệu cũ | maxage/maxsize đã đạt giới hạn | Tăng retention có kiểm soát hoặc dump thường xuyên hơn |
-| Overhead tăng mạnh | Quá nhiều event/stack trace hoặc profile kéo dài | Chuyển default, giảm event, tăng period, đặt threshold/throttle |
-| Không thấy event ngắn | Threshold đặt quá cao | Giảm threshold hoặc bỏ threshold nếu cần |
-| Event I/O xuất hiện quá nhiều | Threshold thấp và throttle cao/off | Đặt threshold/throttle phù hợp với câu hỏi |
-| Không đọc được file JFR trong JMC | JMC quá cũ hoặc recording dùng event metadata mới | Cập nhật JMC tương thích với JDK/recording |
-| Kết quả sample không ổn định | Workload khác nhau, thời lượng ngắn hoặc CPU throttling | Lặp lại cùng workload, ghi đủ thời gian và theo dõi môi trường |
+| JFR file too large | Profile has many events, long duration, or overly short period | Shorten duration, lengthen period, bound maxsize/maxage |
+| No ExecutionSample visible | Event disabled or workload runs little Java code | Check event settings and drive an appropriate workload |
+| Native CPU hotspots missing | ExecutionSample reflects Java execution only | Consider experimental JEP 509 on Linux or native tools |
+| Recording does not stop | Duration = 0 or continuous recording | Use a finite duration or JFR.stop |
+| File not created | Invalid filename path or write permissions | Verify directory, user, and JFR.stop filename |
+| Dump does not end recording | JFR.dump only writes a snapshot | Use JFR.stop if stopping is intended |
+| Recording loses older data | maxage/maxsize limit reached | Raise retention cautiously or dump more frequently |
+| Overhead spikes sharply | Too many events/stack traces or extended profile | Switch to default, trim events, lengthen period, set threshold/throttle |
+| Short events missing | Threshold set too high | Lower threshold or remove threshold if needed |
+| Too many I/O events | Low threshold and high/disabled throttle | Set threshold/throttle suited to the question |
+| JMC cannot read JFR file | JMC too old or recording uses newer event metadata | Upgrade JMC to match JDK/recording version |
+| Unstable sample results | Varying workload, short duration, or CPU throttling | Repeat identical workload, record longer, monitor environment |
 
-### 13.1. Không dùng path-to-gc-roots như mặc định
+### 13.1. Do Not Enable path-to-gc-roots by Default
 
-`path-to-gc-roots=true` có thể hữu ích khi nghi ngờ memory leak, nhưng việc thu thập đường dẫn tới GC roots tốn thời gian và có thể làm ứng dụng pause trong một khoảng ngắn.
+`path-to-gc-roots=true` can help when investigating suspected memory leaks, but collecting paths to GC roots is expensive and can pause the application briefly.
 
-Chỉ bật khi có câu hỏi cụ thể về object còn được giữ. Không bật cho continuous recording thông thường.
+Enable it only for a targeted question about retained objects. Never enable it on routine continuous recordings.
 
-### 13.2. Stack depth lớn không miễn phí
+### 13.2. Large Stack Depths Are Not Free
 
-JFR có giới hạn stack depth mặc định. Tăng sâu hơn có thể làm suy giảm hiệu năng. Nếu stack bị cắt, trước tiên xem liệu call chain cần thiết đã được ghi lại chưa; chỉ thay đổi stack depth khi có bằng chứng và đã đo tác động.
+JFR has a default stack depth limit. Increasing it can degrade performance. If stacks are truncated, first verify whether the needed call chain is already captured; change stack depth only with evidence and after measuring its impact.
 
-## 14. Quy trình kiểm chứng overhead
+## 14. Overhead Verification Procedure
 
-Một bài thử có thể tái lập cần giữ cố định:
+A reproducible test must hold constant:
 
-- JDK vendor và version.
-- Application artifact và dependency.
+- JDK vendor and version.
+- Application artifact and dependencies.
 - Heap/GC/JVM options.
-- Số CPU, memory limit và container quota.
-- Dataset, request rate và thời gian warm-up.
-- Thời lượng recording và workload.
+- CPU count, memory limit, and container quotas.
+- Dataset, request rate, and warm-up time.
+- Recording duration and workload.
 
-Thực hiện:
+Steps:
 
-1. Chạy baseline không bật profiling bổ sung.
-2. Chạy cùng workload với `default.jfc`.
-3. Chạy lại với `profile.jfc`.
-4. Thay period của `jdk.ExecutionSample` từ 20 ms sang 50 ms (hoặc ngược lại).
-5. So sánh CPU, latency, throughput, file size và số sample.
-6. Lặp lại nhiều lần, báo median và độ phân tán.
-7. Chọn cấu hình đáp ứng câu hỏi chẩn đoán với chi phí chấp nhận được.
+1. Run a baseline without extra profiling.
+2. Run the same workload with `default.jfc`.
+3. Re-run with `profile.jfc`.
+4. Change `jdk.ExecutionSample` period from 20 ms to 50 ms (or vice versa).
+5. Compare CPU, latency, throughput, file size, and sample count.
+6. Repeat multiple times; report median and variance.
+7. Choose the configuration that answers the diagnostic question at acceptable cost.
 
-**Không kết luận overhead bằng một lần chạy.** Nếu biến động môi trường lớn hơn khác biệt do JFR, cần kiểm soát môi trường tốt hơn trước khi chọn cấu hình production.
+**Do not conclude overhead from a single run.** If environmental variance exceeds JFR's impact, stabilize the environment before selecting production settings.
 
-## 15. Ma trận thực hành nghiệm thu
+## 15. Acceptance Testing Matrix
 
-| Mã | Thao tác | Kết quả mong đợi |
+| ID | Action | Expected Result |
 |---|---|---|
-| J1 | Start recording với `settings=default` | Recording bắt đầu với tập event low-overhead |
-| J2 | Start recording với `settings=profile` và duration hữu hạn | Recording tự dừng sau khoảng thời gian đã đặt |
-| J3 | Đặt `jdk.ExecutionSample#period=20ms` | Event setting phản ánh period đã cấu hình |
-| J4 | Đổi period sang 50 ms với cùng workload | Số sample và file size thay đổi theo xu hướng phù hợp |
-| J5 | Đặt threshold cho SocketRead | Các event ngắn hơn threshold không được ghi theo setting |
-| J6 | Đặt throttle cho FileWrite | Rate event bị giới hạn |
-| J7 | Tắt stack trace cho event được chọn | Event không còn stack trace theo setting |
-| J8 | Dùng `JFR.check verbose=true` | Xác minh recording và settings đang chạy |
-| J9 | Dùng `JFR.dump` khi recording liên tục | File snapshot được tạo, recording tiếp tục |
-| J10 | Dùng `JFR.stop` | Recording dừng và file được ghi nếu chỉ định filename |
-| J11 | Đặt `maxage` và `maxsize` | Dữ liệu cũ bị loại bỏ theo retention limit |
-| J12 | So sánh default với profile | Xác định khác biệt về event volume và overhead |
-| J13 | Thử JEP 509 trên Linux JDK hỗ trợ | Kiểm tra event CPU-time experimental nếu khả dụng |
-| J14 | Mở file trong JMC hoặc dùng `jfr view` | Phân tích được stack, event và timeline |
-| J15 | Lặp lại benchmark nhiều lần | Có số liệu đủ tin cậy để chọn cấu hình |
+| J1 | Start recording with `settings=default` | Recording starts with a low-overhead event set |
+| J2 | Start recording with `settings=profile` and finite duration | Recording stops automatically after configured duration |
+| J3 | Set `jdk.ExecutionSample#period=20ms` | Event settings reflect configured period |
+| J4 | Change period to 50 ms on same workload | Sample count and file size shift consistently |
+| J5 | Set threshold on SocketRead | Events shorter than threshold are omitted per setting |
+| J6 | Set throttle on FileWrite | Event emission rate is capped |
+| J7 | Disable stack trace on a selected event | Event no longer includes stack traces per setting |
+| J8 | Run `JFR.check verbose=true` | Verifies active recording and settings |
+| J9 | Run `JFR.dump` during continuous recording | Snapshot file created; recording continues |
+| J10 | Run `JFR.stop` | Recording stops and writes file if filename specified |
+| J11 | Set `maxage` and `maxsize` | Old data is evicted per retention limits |
+| J12 | Compare default with profile | Quantifies difference in event volume and overhead |
+| J13 | Test JEP 509 on supported Linux JDK | Inspects experimental CPU-time events if available |
+| J14 | Open file in JMC or run `jfr view` | Analyzes stacks, events, and timeline |
+| J15 | Repeat benchmarks multiple times | Produces reliable metrics to pick configuration |
 
-## 16. Bài tập tổng hợp
+## 16. Comprehensive Exercise
 
-Bạn vận hành một dịch vụ Java có đỉnh CPU không ổn định vào giờ cao điểm. Log ứng dụng cho thấy request chậm, nhưng chưa biết nguyên nhân nằm ở code Java, GC hay I/O.
+You operate a Java service experiencing unstable CPU spikes during peak hours. Application logs show slow requests, yet it is unclear whether the cause lies in Java code, GC, or I/O.
 
-Thực hiện:
+Steps:
 
-1. Bật continuous recording với `default.jfc`, `maxage=4h`, `maxsize=512M`.
-2. Khi alert CPU tăng, dump 15 phút gần nhất.
-3. Phân tích CPU load, execution samples, GC pauses, thread states và I/O events.
-4. Tạo recording ngắn dùng `profile.jfc` trong staging với workload tái hiện.
-5. Thử period 20 ms và 50 ms; so sánh số sample, file size và CPU overhead.
-6. Chỉ bật event bổ sung khi đã có giả thuyết, ví dụ socket read chậm hoặc allocation tăng.
-7. Nếu nghi native CPU time trên Linux, đánh giá JEP 509 experimental trong môi trường kiểm thử.
-8. Viết báo cáo lựa chọn cấu hình cuối cùng, lý do, giới hạn dữ liệu và hướng dẫn rollback.
+1. Enable a continuous recording with `default.jfc`, `maxage=4h`, `maxsize=512M`.
+2. When a CPU alert triggers, dump the last 15 minutes.
+3. Analyze CPU load, execution samples, GC pauses, thread states, and I/O events.
+4. Capture a short recording using `profile.jfc` in staging with a reproducible workload.
+5. Test periods of 20 ms and 50 ms; compare sample count, file size, and CPU overhead.
+6. Enable additional events only once you have a hypothesis, such as slow socket reads or elevated allocation.
+7. If native CPU time on Linux is suspected, evaluate experimental JEP 509 in a test environment.
+8. Write a report stating your final configuration choice, rationale, data limitations, and rollback instructions.
 
-**Sản phẩm nghiệm thu:** file JFC tùy chỉnh, lệnh start/dump/stop, một file recording đã loại bỏ dữ liệu nhạy cảm nếu có, bảng benchmark và runbook thu JFR khi sự cố xảy ra.
+**Acceptance deliverables:** custom JFC file, start/dump/stop commands, a sanitized recording if sensitive data was present, benchmark comparison table, and an incident JFR collection runbook.
 
-## 17. Checklist vận hành
+## 17. Operational Checklist
 
-- Chọn `default.jfc` cho continuous recording và `profile.jfc` cho profiling ngắn.
-- Điều chỉnh period chỉ cho event hỗ trợ periodic setting.
-- Dùng threshold cho duration event và throttle để giới hạn event rate.
-- Đặt duration hữu hạn cho recording điều tra.
-- Giới hạn maxage/maxsize cho recording dài hạn.
-- Ghi lại JDK, JVM flags, JFC file và workload.
-- Dùng `JFR.check verbose=true` để xác minh settings thật.
-- Phân biệt JFR.dump (snapshot) với JFR.stop (kết thúc recording).
-- Đo overhead bằng baseline và workload có thể tái lập.
-- Không mặc định CPU-time profiling experimental có trên mọi OS.
-- Bảo vệ file JFR: recording có thể chứa tên lớp, method, đường dẫn, thông tin hệ thống và dữ liệu ứng dụng.
-- Xóa hoặc lưu trữ recording theo retention policy của tổ chức.
+- Choose `default.jfc` for continuous recordings and `profile.jfc` for short profiling.
+- Adjust `period` only on events supporting periodic settings.
+- Use `threshold` for duration events and `throttle` to cap event rates.
+- Set a finite `duration` for investigative recordings.
+- Bound long-running recordings with `maxage`/`maxsize`.
+- Record the JDK, JVM flags, JFC file, and workload.
+- Use `JFR.check verbose=true` to verify effective settings.
+- Distinguish `JFR.dump` (snapshot) from `JFR.stop` (terminates recording).
+- Measure overhead against a baseline with a reproducible workload.
+- Do not assume experimental CPU-time profiling is available on all OSes.
+- Protect JFR files: recordings can contain class/method names, paths, system info, and application data.
+- Delete or archive recordings per organizational retention policy.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Oracle Java SE 25 — Configure Events and Flight Recorder](https://docs.oracle.com/en/java/javase/25/jfapi/configuration.html): event settings, period, threshold, stack trace và cấu hình JFR.
-- [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:StartFlightRecording`, duration, settings, maxage và maxsize.
+- [Oracle Java SE 25 — Configure Events and Flight Recorder](https://docs.oracle.com/en/java/javase/25/jfapi/configuration.html): event settings, period, threshold, stack trace, and JFR configuration.
+- [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:StartFlightRecording`, duration, settings, maxage, and maxsize.
 - [Oracle Java SE 25 — The jcmd Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): `JFR.start`, `JFR.check`, `JFR.dump`, `JFR.stop`.
-- [Java SE 25 API — jdk.jfr](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event settings và định dạng `period`, `threshold`, `throttle`.
-- [Java SE 25 API — Recording](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): cấu hình và vòng đời recording bằng Java API.
+- [Java SE 25 API — jdk.jfr](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event settings and formats for `period`, `threshold`, `throttle`.
+- [Java SE 25 API — Recording](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): configuring and managing recording lifecycle via the Java API.
 - [Java SE 25 API — EventSettings](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withPeriod`, `withThreshold`, `withStackTrace`.
-- [Oracle Java SE 25 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/25/troubleshoot/diagnostic-tools.html): continuous recording, profiling và JDK Mission Control.
-- [JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): cải thiện độ ổn định khi lấy mẫu stack bất đồng bộ trong Java 25.
-- [JEP 509 — JFR CPU-Time Profiling (Experimental)](https://openjdk.org/jeps/509): CPU-time sampling thử nghiệm trên Linux.
-- [JEP 520 — JFR Method Timing & Tracing](https://openjdk.org/jeps/520): method timing và tracing bằng bytecode instrumentation.
-- [Oracle JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html): tổng quan các cải tiến JFR trong Java 25.
+- [Oracle Java SE 25 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/25/troubleshoot/diagnostic-tools.html): continuous recordings, profiling, and JDK Mission Control.
+- [JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): improving asynchronous stack sampling stability in Java 25.
+- [JEP 509 — JFR CPU-Time Profiling (Experimental)](https://openjdk.org/jeps/509): experimental CPU-time sampling on Linux.
+- [JEP 520 — JFR Method Timing & Tracing](https://openjdk.org/jeps/520): method timing and tracing via bytecode instrumentation.
+- [Oracle JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html): overview of JFR enhancements in Java 25.

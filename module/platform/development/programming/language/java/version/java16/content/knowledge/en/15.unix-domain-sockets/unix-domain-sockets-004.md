@@ -1,40 +1,40 @@
-# UnixDomainSocketAddress.of với Path hoặc String
+# UnixDomainSocketAddress.of with Path or String
 
-**UnixDomainSocketAddress** là kiểu địa chỉ dùng cho Unix-domain socket, được bổ sung trong Java 16 cùng hỗ trợ Unix-domain socket channels. Địa chỉ này đóng gói một đường dẫn file-system mà server dùng để bind và client dùng để connect. Hai factory method **of(Path)** và **of(String)** tạo cùng loại địa chỉ, nhưng khác nhau ở cách biểu diễn đầu vào và những lỗi có thể phát sinh.
+**UnixDomainSocketAddress** is the address type used for Unix-domain sockets, added in Java 16 alongside support for Unix-domain socket channels. This address encapsulates a file-system path that the server uses to bind and the client uses to connect. The two factory methods **of(Path)** and **of(String)** create the same kind of address, differing in how the input is represented and which errors may arise.
 
-Nên dùng **of(Path)** khi chương trình đã làm việc với **Path**, cần ghép thư mục và tên socket hoặc muốn chuẩn hóa đường dẫn trước khi tạo địa chỉ. Dùng **of(String)** khi đường dẫn đến từ cấu hình dạng chuỗi. Cả hai đều chỉ tạo đối tượng địa chỉ; chúng không tự tạo socket file, không mở channel và không xác nhận server đang tồn tại.
+Use **of(Path)** when the program is already working with **Path**, needs to combine a directory and socket filename, or wants to normalize the path before creating the address. Use **of(String)** when the path comes from string-based configuration. Both only create an address object; they do not create the socket file itself, open a channel, or verify that a server exists.
 
-## 1. UnixDomainSocketAddress biểu diễn điều gì?
+## 1. What Does UnixDomainSocketAddress Represent?
 
-Unix-domain socket hỗ trợ giao tiếp giữa các tiến trình trên cùng host. Khác với TCP socket thường được định danh bằng địa chỉ IP và port, Unix-domain socket được định danh bằng một filesystem pathname.
+Unix-domain sockets support communication between processes on the same host. Unlike TCP sockets, which are typically identified by an IP address and port, a Unix-domain socket is identified by a filesystem pathname.
 
-Ví dụ một ứng dụng có thể dùng socket path:
+For example, an application might use the socket path:
 
 ~~~text
 /run/order-service/orders.sock
 ~~~
 
-Server bind socket vào path này. Client dùng cùng path để kết nối tới server. Path phải được hiểu trong filesystem của máy đang chạy hai tiến trình.
+The server binds the socket to this path. The client uses the same path to connect to the server. The path must be resolved within the filesystem of the machine running both processes.
 
-Trong Java, kiểu địa chỉ là:
+In Java, the address type is:
 
 ~~~java
 java.net.UnixDomainSocketAddress
 ~~~
 
-Đây là subclass của **SocketAddress**, được giới thiệu từ Java 16. Nó cung cấp:
+This is a subclass of **SocketAddress**, introduced in Java 16. It provides:
 
-- **of(String pathname):** tạo địa chỉ từ chuỗi đường dẫn.
-- **of(Path path):** tạo địa chỉ từ Path.
-- **getPath():** lấy lại Path được địa chỉ đóng gói.
-- **equals()** và **hashCode():** so sánh địa chỉ dựa trên path.
-- **toString():** trả về biểu diễn chuỗi của path.
+- **of(String pathname):** creates an address from a path string.
+- **of(Path path):** creates an address from a Path.
+- **getPath():** retrieves the Path encapsulated by the address.
+- **equals()** and **hashCode():** compares addresses based on the path.
+- **toString():** returns the string representation of the path.
 
-**UnixDomainSocketAddress** chỉ mô tả địa chỉ. Để thực sự giao tiếp, vẫn cần **ServerSocketChannel** hoặc **SocketChannel** được mở với protocol family **UNIX**.
+**UnixDomainSocketAddress** only describes an address. To actually communicate, you still need a **ServerSocketChannel** or **SocketChannel** opened with the **UNIX** protocol family.
 
-## 2. Tạo địa chỉ bằng of(String)
+## 2. Creating an Address with of(String)
 
-Cách đơn giản nhất là truyền trực tiếp path dưới dạng chuỗi:
+The simplest way is passing the path directly as a string:
 
 ~~~java
 import java.net.UnixDomainSocketAddress;
@@ -43,12 +43,12 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of("/run/order-service/orders.sock");
 ~~~
 
-Chuỗi được chuyển thành **Path** bằng filesystem mặc định của JVM. API ném:
+The string is converted to a **Path** using the JVM's default filesystem. The API throws:
 
-- **NullPointerException** nếu pathname là null.
-- **InvalidPathException** nếu chuỗi không thể chuyển thành một Path hợp lệ theo filesystem mặc định.
+- **NullPointerException** if pathname is null.
+- **InvalidPathException** if the string cannot be converted into a valid Path according to the default filesystem.
 
-**of(String)** phù hợp khi path được đọc từ file cấu hình hoặc biến môi trường:
+**of(String)** is suitable when the path is read from a configuration file or environment variable:
 
 ~~~java
 String configuredPath = System.getenv("ORDER_SOCKET_PATH");
@@ -61,13 +61,13 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(configuredPath);
 ~~~
 
-Việc kiểm tra cấu hình rỗng ở ví dụ này là chính sách của ứng dụng. Bản thân API cho phép pathname rỗng, nên không nên nhầm quy tắc cấu hình của ứng dụng với điều kiện bắt buộc của factory method.
+Checking for a blank configuration in this example is an application policy. The API itself allows an empty pathname, so do not confuse an application configuration rule with a mandatory precondition of the factory method.
 
-Không nên ghép chuỗi đường dẫn bằng cách nối dấu slash hoặc backslash thủ công. Nếu cần ghép các thành phần, hãy dùng **Path** để filesystem mặc định xử lý dấu phân cách và quy tắc đường dẫn.
+Do not build path strings by manually concatenating slashes or backslashes. If you need to join components, use **Path** so the default filesystem handles separators and path rules.
 
-## 3. Tạo địa chỉ bằng of(Path)
+## 3. Creating an Address with of(Path)
 
-Khi đã có **Path**, truyền trực tiếp đối tượng đó:
+When you already have a **Path**, pass that object directly:
 
 ~~~java
 import java.net.UnixDomainSocketAddress;
@@ -80,9 +80,9 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(socketPath);
 ~~~
 
-**Path.of(...)** là cách tạo Path hiện đại từ Java 11. Dạng nhiều thành phần giúp ghép thư mục và tên file mà không phải tự xử lý separator.
+**Path.of(...)** is the modern way to create a Path since Java 11. The multi-part form lets you join a directory and filename without manually handling separators.
 
-Dùng **of(Path)** hữu ích khi ứng dụng cần xử lý path trước:
+Using **of(Path)** is helpful when the application needs to process the path beforehand:
 
 ~~~java
 Path socketPath = Path.of(
@@ -97,44 +97,44 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(normalizedPath);
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **toAbsolutePath()** chuyển path tương đối thành path tuyệt đối dựa trên working directory hiện tại.
-- **normalize()** loại bỏ các thành phần dư thừa theo quy tắc của filesystem, chẳng hạn dấu chấm và một số cặp tên với dấu chấm kép.
-- **of(Path)** đóng gói path đã chuẩn bị thành địa chỉ socket.
+- **toAbsolutePath()** converts a relative path to an absolute path based on the current working directory.
+- **normalize()** removes redundant name elements according to filesystem rules, such as single dots and certain name-with-double-dot pairs.
+- **of(Path)** wraps the prepared path into a socket address.
 
-**normalize()** là xử lý cú pháp path, không truy cập filesystem và không xác nhận file hoặc thư mục tồn tại. **toAbsolutePath()** cũng không tạo thư mục. Nếu ứng dụng cần thư mục cha, hãy tạo và kiểm tra thư mục riêng trước khi bind.
+**normalize()** is a syntactic path operation; it does not access the filesystem and does not verify whether a file or directory exists. **toAbsolutePath()** also does not create directories. If the application needs the parent directory, create and check the directory separately before binding.
 
-### Yêu cầu về filesystem của Path
+### Path Filesystem Requirement
 
-**Path** truyền vào **of(Path)** phải thuộc **system-default file system**. Nếu path đến từ một filesystem provider khác, chẳng hạn một filesystem trong ZIP, factory method ném **IllegalArgumentException**.
+The **Path** passed to **of(Path)** must belong to the **system-default file system**. If the path comes from another filesystem provider, such as a ZIP filesystem, the factory method throws **IllegalArgumentException**.
 
-Ví dụ, không thể lấy path từ ZIP filesystem rồi truyền thẳng vào địa chỉ Unix socket:
+For example, you cannot take a path from a ZIP filesystem and pass it directly into a Unix socket address:
 
 ~~~java
-// Path từ một filesystem provider khác không phù hợp
+// A Path from another filesystem provider is not suitable
 // UnixDomainSocketAddress.of(pathInsideZip);
 ~~~
 
-Lý do là Unix-domain socket gắn với filesystem của hệ điều hành, không phải một đường dẫn ảo trong provider tùy chỉnh.
+The reason is that Unix-domain sockets are tied to the operating system's filesystem, not a virtual path inside a custom provider.
 
-Nếu path được tạo bằng **Path.of(...)** hoặc **FileSystems.getDefault().getPath(...)**, nó thuộc filesystem mặc định và đáp ứng yêu cầu này.
+If the path is created with **Path.of(...)** or **FileSystems.getDefault().getPath(...)**, it belongs to the default filesystem and satisfies this requirement.
 
-## 4. So sánh hai overload
+## 4. Comparing the Two Overloads
 
-| Tiêu chí | of(String) | of(Path) |
+| Criterion | of(String) | of(Path) |
 | --- | --- | --- |
-| Đầu vào | Chuỗi pathname | Đối tượng Path |
-| Chuyển đổi path | Factory chuyển chuỗi thành Path | Dùng path đã có |
-| Kiểm tra null | NullPointerException | NullPointerException |
-| Lỗi riêng | InvalidPathException nếu chuỗi không hợp lệ | IllegalArgumentException nếu Path không thuộc filesystem mặc định |
-| Phù hợp khi | Đọc path từ config hoặc input chuỗi | Ghép, chuẩn hóa và quản lý path bằng NIO |
-| Tạo socket file | Không | Không |
-| Kết nối hoặc bind | Không | Không |
+| Input | Pathname string | Path object |
+| Path conversion | Factory converts string to Path | Uses existing path |
+| Null check | NullPointerException | NullPointerException |
+| Specific error | InvalidPathException if the string is invalid | IllegalArgumentException if Path is not from the default filesystem |
+| Suitable when | Reading path from config or string input | Joining, normalizing, and managing paths with NIO |
+| Creates socket file | No | No |
+| Connects or binds | No | No |
 
-Hai overload tạo cùng loại **UnixDomainSocketAddress**. Chọn overload theo dạng dữ liệu mà chương trình đang có, không phải vì một overload tạo ra loại socket khác hoặc có hiệu năng giao tiếp khác.
+Both overloads create the exact same type of **UnixDomainSocketAddress**. Choose the overload based on the data type the program already holds, not because one overload creates a different kind of socket or has different communication performance.
 
-Ví dụ cùng một path:
+Example with the same path:
 
 ~~~java
 Path path = Path.of("/run/order-service/orders.sock");
@@ -148,22 +148,22 @@ UnixDomainSocketAddress fromString =
 System.out.println(fromPath.equals(fromString)); // true
 ~~~
 
-Hai địa chỉ bằng nhau khi path mà chúng đóng gói bằng nhau theo quy tắc **Path.equals()**. Đây là so sánh path, không phải kiểm tra hai tên có chắc chắn trỏ tới cùng một filesystem object sau khi xét symbolic link hay không.
+Two addresses are equal when the paths they wrap are equal according to **Path.equals()**. This is a path comparison, not a check for whether two names actually point to the same filesystem object after resolving symbolic links.
 
-## 5. Path tương đối và tuyệt đối
+## 5. Relative and Absolute Paths
 
-Cả hai overload đều có thể tạo địa chỉ từ path tương đối. Tuy nhiên, với service chạy lâu dài, path tương đối dễ gây nhầm lẫn vì nó phụ thuộc working directory của process.
+Both overloads can create an address from a relative path. However, for long-running services, relative paths are error-prone because they depend on the process's working directory.
 
-Ví dụ:
+For example:
 
 ~~~java
 UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of("run/orders.sock");
 ~~~
 
-Nếu server và client được khởi chạy từ hai working directory khác nhau, chuỗi giống nhau có thể được diễn giải thành hai vị trí khác nhau. Kết nối sẽ không đi tới socket file mà server đã bind.
+If the server and client are launched from two different working directories, the same string may be interpreted as two different locations. Connections will not reach the socket file bound by the server.
 
-Đối với cấu hình service, thường nên dùng path tuyệt đối hoặc tạo path tuyệt đối từ một thư mục cấu hình đã xác định:
+For service configuration, it is usually best to use an absolute path or construct an absolute path from a well-defined configured directory:
 
 ~~~java
 Path socketPath = Path.of(
@@ -176,24 +176,24 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(socketPath);
 ~~~
 
-Cần nhớ **user.dir** phản ánh working directory của process. Nếu môi trường chạy thay đổi thư mục làm việc, kết quả cũng có thể thay đổi. Trong production, nên cấu hình rõ thư mục socket thay vì dựa vào vị trí khởi chạy ngẫu nhiên.
+Remember that **user.dir** reflects the process's working directory. If the execution environment changes the working directory, the result can change too. In production, configure the socket directory explicitly instead of relying on an arbitrary launch location.
 
-Không gọi **toRealPath()** chỉ để tạo địa chỉ cho socket chưa được bind: phương thức đó yêu cầu path tồn tại. Với socket file sẽ được tạo khi bind, hãy chuẩn bị thư mục cha và dùng **toAbsolutePath().normalize()** nếu cần.
+Do not call **toRealPath()** merely to build an address for an unbound socket: that method requires the path to exist. For a socket file that will be created upon binding, prepare the parent directory and use **toAbsolutePath().normalize()** if needed.
 
-## 6. Đường dẫn rỗng và unnamed address
+## 6. Empty Path and Unnamed Addresses
 
-API cho phép pathname rỗng:
+The API allows an empty pathname:
 
 ~~~java
 UnixDomainSocketAddress unnamed =
     UnixDomainSocketAddress.of("");
 ~~~
 
-Một **UnixDomainSocketAddress** có path rỗng biểu diễn địa chỉ unnamed. Đây không phải tên socket file thông thường để server và client cùng cấu hình kết nối.
+A **UnixDomainSocketAddress** with an empty path represents an unnamed address. This is not a standard socket filename for server and client to configure and connect to.
 
-Trong channel API, socket client được bind ngầm khi connect có thể có local address unnamed. Với server, gọi **bind(null)** yêu cầu hệ thống tự gán một địa chỉ socket; có thể lấy địa chỉ đã gán qua **getLocalAddress()**.
+In the channel API, a client socket bound implicitly during connect can have an unnamed local address. For a server, calling **bind(null)** asks the system to automatically assign a socket address; you can retrieve the assigned address via **getLocalAddress()**.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (var server =
@@ -209,13 +209,13 @@ try (var server =
 }
 ~~~
 
-Trường hợp tự động gán địa chỉ hữu ích khi ứng dụng không cần công bố một pathname cố định. Nếu client khác cần kết nối, ứng dụng phải cung cấp path được gán cho client theo một cơ chế phù hợp.
+Automatic address assignment is useful when the application does not need to advertise a fixed pathname. If other clients must connect, the application must communicate the assigned path to clients via an appropriate mechanism.
 
-Không thay **bind(null)** bằng cách mặc định truyền **UnixDomainSocketAddress.of("")** cho server. Hãy dùng đúng cơ chế bind tự động được mô tả trong **ServerSocketChannel**.
+Do not replace **bind(null)** by passing **UnixDomainSocketAddress.of("")** by default for a server. Use the proper automatic-binding mechanism described in **ServerSocketChannel**.
 
-## 7. Dùng địa chỉ tạo từ Path để bind server
+## 7. Using an Address Created from Path to Bind a Server
 
-Ví dụ sau tạo địa chỉ bằng **Path** và bind server channel:
+The example below creates an address from a **Path** and binds a server channel:
 
 ~~~java
 import java.io.IOException;
@@ -239,28 +239,28 @@ public class UnixServer {
             System.out.println("Listening at " + address);
 
             try (var client = server.accept()) {
-                // Đọc và ghi dữ liệu qua client channel.
+                // Read and write data via the client channel.
             }
         }
     }
 }
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. Chọn filesystem path dành cho socket.
-2. Tạo **UnixDomainSocketAddress** từ path.
-3. Mở **ServerSocketChannel** với **StandardProtocolFamily.UNIX**.
-4. Gọi **bind(address)** để gắn socket với pathname.
-5. Gọi **accept()** để nhận kết nối.
+1. Choose a filesystem path dedicated to the socket.
+2. Create a **UnixDomainSocketAddress** from the path.
+3. Open a **ServerSocketChannel** with **StandardProtocolFamily.UNIX**.
+4. Call **bind(address)** to bind the socket to the pathname.
+5. Call **accept()** to receive connections.
 
-Thư mục cha phải tồn tại và process phải có quyền phù hợp để tạo socket file. Nếu path đã được một socket khác sử dụng hoặc hệ điều hành từ chối thao tác, **bind** có thể thất bại với **IOException**.
+The parent directory must exist and the process must have proper permissions to create the socket file. If the path is already in use by another socket or the OS denies the operation, **bind** may fail with **IOException**.
 
-Việc tạo **UnixDomainSocketAddress** thành công không bảo đảm bước bind sẽ thành công. Factory method không kiểm tra quyền filesystem, path đã được dùng hay khả năng hỗ trợ của nền tảng.
+Successfully creating a **UnixDomainSocketAddress** does not guarantee binding will succeed. The factory method does not check filesystem permissions, whether the path is already taken, or platform support.
 
-## 8. Dùng địa chỉ tạo từ String để connect client
+## 8. Using an Address Created from String to Connect a Client
 
-Client có thể nhận pathname từ cấu hình và tạo địa chỉ bằng **of(String)**:
+A client can receive the pathname from configuration and create the address via **of(String)**:
 
 ~~~java
 import java.io.IOException;
@@ -280,21 +280,21 @@ public class UnixClient {
 
             client.connect(address);
 
-            // Gửi và nhận dữ liệu qua client channel.
+            // Send and receive data via the client channel.
         }
     }
 }
 ~~~
 
-**SocketChannel** phải được mở với protocol family **UNIX** để làm việc với Unix-domain socket. **connect(address)** thực hiện kết nối tới socket server đang lắng nghe tại path đó.
+**SocketChannel** must be opened with the **UNIX** protocol family to work with Unix-domain sockets. **connect(address)** establishes a connection to the socket server listening at that path.
 
-Nếu pathname không có socket server tương ứng, path sai hoặc quyền truy cập không phù hợp, thao tác connect có thể ném **IOException**. Factory method chỉ kiểm tra việc chuyển đổi chuỗi thành path, không kiểm tra server có đang lắng nghe hay không.
+If the pathname has no corresponding socket server, the path is wrong, or access permissions are insufficient, connecting may throw **IOException**. The factory method only checks conversion of the string to a path, not whether a server is listening.
 
-Có thể dùng **SocketChannel.open(address)** để mở channel và kết nối trực tiếp tới địa chỉ. Khi truyền **UnixDomainSocketAddress**, API thực hiện theo protocol family **UNIX**. Dạng mở channel tường minh như ví dụ trên giúp người đọc thấy rõ loại socket đang sử dụng.
+You can use **SocketChannel.open(address)** to open a channel and connect directly to the address. When passing a **UnixDomainSocketAddress**, the API uses the **UNIX** protocol family. Explicitly opening the channel as in the example above makes it clear to readers which socket type is being used.
 
-## 9. Lấy lại Path và so sánh địa chỉ
+## 9. Retrieving Path and Comparing Addresses
 
-Sau khi tạo địa chỉ, dùng **getPath()** để lấy path đã đóng gói:
+After creating an address, use **getPath()** to retrieve the encapsulated path:
 
 ~~~java
 Path path = Path.of("/run/order-service/orders.sock");
@@ -308,9 +308,9 @@ System.out.println(storedPath);
 System.out.println(address);
 ~~~
 
-**getPath()** trả về path của địa chỉ. **toString()** trả về biểu diễn chuỗi của path; nếu địa chỉ unnamed, chuỗi có thể rỗng.
+**getPath()** returns the address's path. **toString()** returns the string representation of the path; if the address is unnamed, the string may be empty.
 
-Có thể so sánh hai địa chỉ:
+Two addresses can be compared:
 
 ~~~java
 UnixDomainSocketAddress first =
@@ -326,17 +326,17 @@ if (first.equals(second)) {
 }
 ~~~
 
-**equals()** so sánh trường path. Không nên dùng phép so sánh này để kiểm tra socket server có tồn tại, đã bind hay có thể connect hay không. Muốn kiểm tra trạng thái kết nối, phải thực hiện thao tác channel tương ứng.
+**equals()** compares the path field. Do not use this comparison to check whether a socket server exists, is bound, or can be connected to. To verify connection status, you must perform the corresponding channel operations.
 
-## 10. Giới hạn độ dài và vòng đời socket file
+## 10. Length Limits and Socket File Lifecycle
 
-Độ dài pathname Unix-domain socket bị giới hạn bởi hệ điều hành và implementation. Giới hạn thường xấp xỉ 100 byte nhưng thay đổi theo nền tảng. Giới hạn này được kiểm tra khi channel bind, không phải khi gọi **UnixDomainSocketAddress.of(...)**.
+Unix-domain socket pathname length is limited by the operating system and implementation. The limit is typically around 100 bytes, though it varies across platforms. This limit is checked when the channel binds, not when calling **UnixDomainSocketAddress.of(...)**.
 
-Vì giới hạn tính theo byte và phụ thuộc hệ thống, không nên coi một số lượng ký tự cố định là hợp lệ trên mọi nền tảng. Path càng ngắn càng dễ triển khai giữa các môi trường khác nhau.
+Because the limit is measured in bytes and is system-dependent, do not assume a fixed character count is valid on every platform. Shorter paths are easier to deploy across different environments.
 
-Khi server bind vào một Unix-domain socket pathname, hệ điều hành tạo socket file tương ứng. File này vẫn tồn tại sau khi channel đóng; trước khi bind lại cùng tên, cần xóa socket file cũ.
+When a server binds to a Unix-domain socket pathname, the OS creates a corresponding socket file. This file persists after the channel closes; before re-binding the same name, the old socket file must be deleted.
 
-Ví dụ cleanup sau khi server đã dừng:
+Example cleanup after the server has stopped:
 
 ~~~java
 import java.nio.file.Files;
@@ -344,35 +344,35 @@ import java.nio.file.Path;
 
 Path socketPath = Path.of("/run/order-service/orders.sock");
 
-// Chỉ xóa sau khi xác nhận socket thuộc instance đã dừng.
+// Only delete after confirming the socket belongs to a stopped instance.
 Files.deleteIfExists(socketPath);
 ~~~
 
-Không xóa một pathname đang được server khác sử dụng. Trong ứng dụng thật, cleanup cần gắn với quyền sở hữu socket file và quy trình shutdown. Tránh xóa mù một path cấu hình có thể thuộc process khác.
+Do not delete a pathname currently used by another server. In a real application, cleanup must be tied to socket file ownership and the shutdown procedure. Avoid blindly deleting a configured path that might belong to another process.
 
-## 11. Lỗi thường gặp khi tạo và sử dụng địa chỉ
+## 11. Common Errors When Creating and Using Addresses
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| NullPointerException | Truyền null cho of(String) hoặc of(Path) | Kiểm tra cấu hình trước khi tạo địa chỉ |
-| InvalidPathException | Chuỗi không hợp lệ theo filesystem mặc định | Kiểm tra path đầu vào và separator |
-| IllegalArgumentException | Path thuộc filesystem provider không phải mặc định | Tạo Path bằng filesystem mặc định |
-| Tạo address thành công nhưng bind thất bại | Thư mục cha không tồn tại, quyền không đủ, path đã được dùng hoặc path quá dài | Kiểm tra filesystem, quyền, socket cũ và giới hạn nền tảng |
-| Client không connect được | Sai path, server chưa bind hoặc quyền truy cập không phù hợp | Xác minh server, path tuyệt đối và quyền filesystem |
-| Bind lại cùng path thất bại sau khi server đóng | Socket file cũ còn tồn tại | Xóa socket file cũ khi chắc chắn instance sở hữu đã dừng |
-| Server và client dùng cùng chuỗi nhưng không gặp nhau | Working directory khác nhau khiến path tương đối được diễn giải khác | Dùng path tuyệt đối đã cấu hình thống nhất |
-| Nền tảng không hỗ trợ UNIX protocol family | Provider hoặc hệ điều hành không hỗ trợ Unix-domain channel | Kiểm tra hỗ trợ runtime và xử lý UnsupportedOperationException |
+| NullPointerException | Passing null to of(String) or of(Path) | Validate configuration before creating the address |
+| InvalidPathException | String is invalid for the default filesystem | Check input path and separators |
+| IllegalArgumentException | Path belongs to a non-default filesystem provider | Create Path using the default filesystem |
+| Address created successfully, yet bind fails | Parent directory missing, insufficient permissions, path already in use, or path too long | Check filesystem, permissions, stale sockets, and platform limits |
+| Client cannot connect | Wrong path, server not yet bound, or insufficient permissions | Verify server, absolute path, and filesystem permissions |
+| Re-binding same path fails after server closes | Stale socket file still exists | Delete old socket file once certain the owning instance has stopped |
+| Server and client use the same string yet miss each other | Different working directories cause relative path to resolve differently | Use a consistently configured absolute path |
+| Platform does not support UNIX protocol family | Provider or OS lacks Unix-domain channel support | Check runtime support and handle UnsupportedOperationException |
 
-## 12. Nên chọn overload nào?
+## 12. Which Overload Should You Choose?
 
-Dùng **of(String)** khi giá trị đầu vào vốn là chuỗi, ví dụ cấu hình môi trường:
+Use **of(String)** when the input value is inherently a string, such as environment configuration:
 
 ~~~java
 UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(configuredSocketPath);
 ~~~
 
-Dùng **of(Path)** khi chương trình cần ghép, kiểm tra hoặc chuẩn hóa path bằng NIO:
+Use **of(Path)** when the program needs to join, inspect, or normalize paths via NIO:
 
 ~~~java
 Path socketPath = socketDirectory.resolve("orders.sock")
@@ -383,17 +383,17 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(socketPath);
 ~~~
 
-Trong ứng dụng có nhiều thành phần cùng dùng một socket, nên tạo **Path** một lần ở tầng cấu hình, xác định path tuyệt đối rồi truyền **UnixDomainSocketAddress** hoặc **Path** tới các thành phần cần dùng. Điều này giúp tránh việc server và client tự diễn giải chuỗi khác nhau.
+In an application where multiple components share one socket, create the **Path** once in the configuration layer, resolve the absolute path, and pass the **UnixDomainSocketAddress** or **Path** to the components that need it. This prevents the server and client from interpreting strings differently.
 
-Không có khác biệt về loại địa chỉ hay giao thức giữa hai overload. Sự khác biệt chỉ nằm ở kiểu dữ liệu đầu vào và các điều kiện kiểm tra tương ứng.
+There is no difference in address type or protocol between the two overloads. The difference lies solely in the input data type and the corresponding validation checks.
 
-## 13. Kết luận
+## 13. Conclusion
 
-**UnixDomainSocketAddress.of(String)** tạo địa chỉ từ chuỗi pathname, phù hợp với path đến từ cấu hình. **UnixDomainSocketAddress.of(Path)** dùng khi chương trình đã quản lý đường dẫn bằng NIO và cần ghép hoặc chuẩn hóa path. Cả hai đều có từ Java 16 và tạo đối tượng địa chỉ cho Unix-domain socket.
+**UnixDomainSocketAddress.of(String)** creates an address from a pathname string, fitting paths from configuration. **UnixDomainSocketAddress.of(Path)** is used when the program already manages paths with NIO and needs to join or normalize paths. Both have existed since Java 16 and create an address object for Unix-domain sockets.
 
-Hãy nhớ **of(Path)** chỉ nhận path thuộc filesystem mặc định; **of(String)** có thể ném **InvalidPathException** nếu chuỗi không hợp lệ. Path rỗng biểu diễn địa chỉ unnamed, path tương đối phụ thuộc working directory và giới hạn độ dài chỉ được xác minh khi bind. Tạo địa chỉ không tạo socket file hay kết nối tới server. Sau khi tạo, cần dùng channel với protocol family **UNIX** để bind hoặc connect, đồng thời quản lý quyền truy cập và vòng đời socket file.
+Remember that **of(Path)** accepts only paths belonging to the default filesystem; **of(String)** can throw **InvalidPathException** if the string is invalid. An empty path represents an unnamed address, relative paths depend on the working directory, and length limits are verified only on bind. Creating an address neither creates a socket file nor connects to a server. After creating it, use channels with the **UNIX** protocol family to bind or connect, while managing access permissions and socket file lifecycles.
 
-## Tài liệu tham khảo
+## References
 
 - [UnixDomainSocketAddress — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html)
 - [UnixDomainSocketAddress — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/UnixDomainSocketAddress.html)
@@ -402,4 +402,3 @@ Hãy nhớ **of(Path)** chỉ nhận path thuộc filesystem mặc định; **of
 - [SocketChannel — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html)
 - [java.nio.channels — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/package-summary.html)
 - [Path — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/file/Path.html)
-

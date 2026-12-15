@@ -1,34 +1,34 @@
-# String bất biến, so sánh nội dung và string pool
+# Immutable String, Content Comparison, and the String Pool
 
-Trong Java 27, **String** là kiểu tham chiếu đại diện cho một chuỗi ký tự. Nó xuất hiện ở gần như mọi ứng dụng: tên người dùng, thông điệp, mã định danh, dữ liệu từ tệp, nội dung HTTP và giá trị hiển thị. Để sử dụng String đúng, cần phân biệt ba vấn đề:
+In Java 27, **String** is a reference type representing a sequence of characters. It appears in nearly every application: usernames, messages, identifiers, file data, HTTP payloads, and display values. To use String properly, you need to distinguish three concerns:
 
-1. **String bất biến (immutable):** sau khi đối tượng String được tạo, nội dung của đối tượng đó không thay đổi.
-2. **So sánh nội dung:** dùng **equals()** để xác định hai chuỗi có cùng nội dung; toán tử **==** trên tham chiếu lại kiểm tra xem chúng có cùng một đối tượng không.
-3. **String pool:** Java duy trì cơ chế dùng chung các đối tượng String đã được intern, trong đó có các string literal và biểu thức hằng chuỗi.
+1. **Immutable String:** once a String object is created, the content of that object does not change.
+2. **Content comparison:** use **equals()** to determine whether two strings have the same content; the **==** operator on references checks whether they refer to the same object.
+3. **String pool:** Java maintains a mechanism for sharing interned String objects, including string literals and constant string expressions.
 
-Ba đặc tính này liên hệ với nhau nhưng **không đồng nghĩa**. String bất biến không có nghĩa mọi biến giữ chuỗi đều là final. Hai String bằng nội dung không nhất thiết là cùng một đối tượng. Và string pool không làm cho mọi String có cùng nội dung tự động dùng chung một tham chiếu.
+These three characteristics are related, yet **not synonymous**. An immutable String does not mean every variable holding a string is final. Two Strings equal in content are not necessarily the same object. And the string pool does not automatically cause every String with the same content to share a single reference.
 
-Bài học sử dụng cú pháp và API vẫn còn phù hợp với Java 27, không dựa vào các chi tiết triển khai JVM cũ hoặc API đã lỗi thời.
+This lesson uses syntax and APIs that remain applicable in Java 27, without relying on legacy JVM implementation details or deprecated APIs.
 
-## 1. String là gì?
+## 1. What Is a String?
 
-**java.lang.String** là một lớp **final** dùng để biểu diễn văn bản dưới dạng chuỗi các đơn vị mã UTF-16 (UTF-16 code units). Vì lớp này final, không thể tạo lớp con của String bằng **extends String**.
+**java.lang.String** is a **final** class used to represent text as a sequence of UTF-16 code units. Because the class is final, you cannot create a subclass of String using **extends String**.
 
-String không phải kiểu nguyên thủy như **int** hoặc **boolean**. Một biến String lưu **tham chiếu tới đối tượng**, hoặc có thể chứa **null** nếu chưa tham chiếu tới đối tượng nào.
+String is not a primitive type like **int** or **boolean**. A String variable stores a **reference to an object**, or it may hold **null** if it does not yet reference any object.
 
 ~~~java
-String greeting = "Xin chào";
+String greeting = "Hello";
 String empty = "";
 String nothing = null;
 ~~~
 
-Ở đây:
+Here:
 
-- **greeting** tham chiếu tới một String có nội dung **"Xin chào"**.
-- **empty** tham chiếu tới chuỗi rỗng, tức một chuỗi hợp lệ với độ dài bằng 0.
-- **nothing** có giá trị **null**, tức không tham chiếu tới String nào.
+- **greeting** references a String with the content **"Hello"**.
+- **empty** references the empty string, i.e., a valid string with length 0.
+- **nothing** has the value **null**, meaning it references no String.
 
-**Chuỗi rỗng không phải null.** Ví dụ:
+**An empty string is not null.** For example:
 
 ~~~java
 String empty = "";
@@ -38,9 +38,9 @@ System.out.println(empty.length());  // 0
 System.out.println(empty == null);   // false
 ~~~
 
-Việc gọi method trên một tham chiếu null như **nothing.length()** sẽ gây **NullPointerException**. Vì vậy, quy tắc xử lý null phải được xác định rõ ở ranh giới API.
+Calling a method on a null reference such as **nothing.length()** will throw a **NullPointerException**. Therefore, null-handling rules must be clearly defined at API boundaries.
 
-### Những cách tạo String thường gặp
+### Common Ways to Create a String
 
 ~~~java
 String literal = "Java";
@@ -49,19 +49,19 @@ String fromNumber = String.valueOf(27);
 String repeated = "Hi".repeat(3);
 ~~~
 
-**String.valueOf(27)** tạo biểu diễn văn bản của một giá trị **int**. Phương thức **repeat(3)** cho ra nội dung **"HiHiHi"**, nhưng không sửa String gốc.
+**String.valueOf(27)** creates a text representation of an **int** value. The **repeat(3)** method produces **"HiHiHi"**, without modifying the original String.
 
-Có thể tạo String bằng constructor, chẳng hạn:
+You can create a String using a constructor, for example:
 
 ~~~java
 String explicit = new String("Java");
 ~~~
 
-Tuy nhiên, cách này thường **không cần thiết** khi chỉ muốn có chuỗi **"Java"**. Literal đơn giản, dễ đọc và tận dụng cơ chế interning. Constructor **new String(...)** chỉ đáng cân nhắc khi có yêu cầu riêng về đối tượng hoặc API; không nên dùng nó như cách mặc định để viết chuỗi.
+However, this approach is usually **unnecessary** when you simply want the string **"Java"**. Literals are simple, readable, and take advantage of interning. The **new String(...)** constructor is only worth considering when there is a specific object-identity or API requirement; it should not be used as the default way to write strings.
 
-## 2. Bất biến nghĩa là gì?
+## 2. What Does Immutability Mean?
 
-Một đối tượng **String** không cho phép thay đổi trực tiếp nội dung của nó sau khi được tạo. Các method có vẻ như “sửa” chuỗi thực chất trả về một kết quả String khác về mặt giá trị khi cần thay đổi.
+A **String** object does not allow its content to be modified directly after creation. Methods that appear to "modify" a string actually return another String result in terms of value when a change is needed.
 
 ~~~java
 String name = "java";
@@ -71,9 +71,9 @@ name.toUpperCase();
 System.out.println(name); // java
 ~~~
 
-Lời gọi **toUpperCase()** không thay đổi nội dung của đối tượng mà **name** đang tham chiếu. Vì không lưu kết quả trả về, giá trị mà chương trình dùng sau đó vẫn là **"java"**.
+The **toUpperCase()** call does not change the content of the object that **name** references. Because the return value is not saved, the value the program uses afterward remains **"java"**.
 
-Muốn sử dụng kết quả biến đổi, hãy gán lại tham chiếu hoặc lưu vào biến khác:
+To use the transformed result, reassign the reference or store it in another variable:
 
 ~~~java
 String name = "java";
@@ -83,9 +83,9 @@ System.out.println(name);      // java
 System.out.println(upperName); // JAVA
 ~~~
 
-Biến **name** vẫn trỏ tới chuỗi có nội dung **"java"**. Biến **upperName** trỏ tới một kết quả String chứa **"JAVA"**.
+The **name** variable still points to the string with content **"java"**. The **upperName** variable points to a String result containing **"JAVA"**.
 
-### Thay đổi biến tham chiếu không phải thay đổi đối tượng
+### Changing a Reference Variable Is Not Changing the Object
 
 ~~~java
 String title = "Draft";
@@ -95,65 +95,65 @@ title = "Published";
 System.out.println(title); // Published
 ~~~
 
-Phép gán **title = "Published"** làm biến **title** tham chiếu tới chuỗi khác. Nó **không** biến đổi nội dung của đối tượng String chứa **"Draft"**.
+The assignment **title = "Published"** makes the **title** variable reference a different string. It **does not** mutate the content of the String object containing **"Draft"**.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
-Trước phép gán:  title ──> "Draft"
-Sau phép gán:    title ──> "Published"
+Before assignment:  title ──> "Draft"
+After assignment:   title ──> "Published"
 ~~~
 
-Đối tượng String cũ có thể vẫn được tham chiếu từ nơi khác. Việc nó còn tồn tại trong bộ nhớ bao lâu phụ thuộc vào khả năng tiếp cận đối tượng và quản lý bộ nhớ của JVM, không phải vào phép gán biến.
+The old String object may still be referenced from elsewhere. How long it remains in memory depends on object reachability and JVM memory management, not on the variable assignment.
 
-### String immutable khác final String
+### Immutable String Differs from final String
 
-**final** là ràng buộc đối với việc gán lại biến hoặc field; **immutable** là đặc tính không đổi của nội dung đối tượng.
+**final** is a constraint on reassigning a variable or field; **immutable** is the unchangeable property of an object's content.
 
 ~~~java
 String first = "A";
-first = "B"; // Hợp lệ: biến không final.
+first = "B"; // Valid: the variable is not final.
 
 final String second = "A";
-// second = "B"; // Lỗi biên dịch: không được gán lại biến final.
+// second = "B"; // Compile error: cannot reassign a final variable.
 ~~~
 
-Cả hai đối tượng String có nội dung **"A"** và **"B"** đều bất biến. Khác biệt là biến **first** được gán lại, còn biến **second** thì không.
+Both String objects with contents **"A"** and **"B"** are immutable. The difference is that the **first** variable can be reassigned, whereas the **second** variable cannot.
 
-Một **final String** không làm cho string pool hoạt động khác theo ý nghĩa “mọi biến final đều được intern”. Khả năng gộp thành biểu thức hằng lúc biên dịch còn phụ thuộc vào quy tắc **constant variable** của Java, được trình bày ở phần sau.
+A **final String** does not make the string pool behave differently in the sense that "every final variable is interned." Whether expressions are folded into a compile-time constant expression also depends on Java's **constant variable** rules, which are covered in a later section.
 
-### Không phải mọi thao tác đều tạo một đối tượng mới
+### Not Every Operation Creates a New Object
 
-Một phương thức String có thể trả lại chính đối tượng nhận lời gọi nếu kết quả không cần thay đổi, hoặc trả về đối tượng khác. Ví dụ, một thao tác **replace()** không tìm được ký tự cần thay có thể trả lại chuỗi ban đầu.
+A String method may return the receiver itself if no change is needed, or return another object. For example, a **replace()** operation that finds no character to replace may return the original string.
 
-Do đó, **không nên dựa vào toán tử == để suy đoán một thao tác xử lý chuỗi đã chạy hay chưa**, cũng không nên khẳng định mọi lời gọi String method luôn cấp phát một đối tượng mới. Điều quan trọng là **giá trị nội dung** và hợp đồng của method.
+Therefore, **do not rely on the == operator to infer whether a string operation executed**, nor assume that every String method call always allocates a new object. What matters is the **content value** and the method's contract.
 
-## 3. Vì sao String được thiết kế bất biến?
+## 3. Why Is String Designed to Be Immutable?
 
-Bất biến là một lựa chọn thiết kế quan trọng, đặc biệt khi String được dùng làm tên lớp, đường dẫn, khóa dữ liệu, tham số hệ thống hoặc nội dung dùng chung.
+Immutability is an important design choice, especially when Strings are used as class names, paths, data keys, system parameters, or shared content.
 
-Các lợi ích chính:
+Key benefits:
 
-- **Dễ chia sẻ:** nhiều biến có thể tham chiếu cùng một String mà không sợ một bên sửa nội dung làm thay đổi giá trị bên kia.
-- **Phù hợp làm khóa trong Map và phần tử trong Set:** nội dung dùng để tính **equals()** và **hashCode()** không thay đổi trong suốt vòng đời đối tượng.
-- **Hỗ trợ string pool:** việc dùng chung một đối tượng String đã intern là an toàn về mặt nội dung vì không ai có thể sửa đối tượng đó.
-- **Đơn giản hóa suy luận:** sau khi có một String, mã khác không thể thay đổi nội dung String thông qua tham chiếu đang chia sẻ.
-- **Thuận lợi khi dùng đồng thời:** bản thân giá trị String bất biến, dù thao tác trên biến, collection hoặc đối tượng chứa String vẫn có thể cần đồng bộ tùy thiết kế.
+- **Easy sharing:** multiple variables can reference the same String without worrying that one side might modify the content and alter the value seen by another side.
+- **Suitable as Map keys and Set elements:** the content used to compute **equals()** and **hashCode()** does not change throughout the object's lifetime.
+- **Supports the string pool:** sharing an interned String object is content-safe because no one can modify that object.
+- **Simplifies reasoning:** once you have a String, other code cannot change the String's content through a shared reference.
+- **Helpful for concurrency:** the String value itself is immutable, although operations on variables, collections, or objects containing Strings may still require synchronization depending on the design.
 
-Bất biến **không** có nghĩa mọi thao tác sử dụng String đều tự động thread-safe. Ví dụ, nhiều thread cùng cập nhật một biến tham chiếu String hoặc cùng sửa một **HashMap<String, ...>** vẫn cần được thiết kế đồng bộ phù hợp.
+Immutability **does not** mean every operation using Strings is automatically thread-safe. For example, multiple threads concurrently updating a String reference variable or modifying a **HashMap<String, ...>** still require proper synchronization.
 
-## 4. == và equals(): so sánh hai điều khác nhau
+## 4. == and equals(): Comparing Two Different Things
 
-Đây là nhầm lẫn phổ biến nhất khi làm việc với String.
+This is the most common source of confusion when working with Strings.
 
-| Cách so sánh | Ý nghĩa khi dùng với String | Khi nào sử dụng |
+| Comparison | Meaning when used with String | When to use |
 |---|---|---|
-| **a == b** | Hai tham chiếu có trỏ tới **cùng một đối tượng** không? | Kiểm tra danh tính đối tượng hoặc so sánh với null |
-| **a.equals(b)** | Hai String có **cùng chuỗi đơn vị mã UTF-16** không? | Kiểm tra nội dung có giống hệt nhau |
-| **a.equalsIgnoreCase(b)** | Nội dung có tương đương theo quy tắc so sánh bỏ qua phân biệt hoa/thường của Java không? | Trường hợp thực sự muốn so sánh không phân biệt hoa/thường theo hợp đồng method |
-| **a.compareTo(b)** | So sánh thứ tự từ điển theo các đơn vị mã UTF-16 của Java | Sắp xếp theo thứ tự tự nhiên của String, **không** phải quy tắc ngôn ngữ địa phương |
+| **a == b** | Do the two references point to **the same object**? | Checking object identity or comparing against null |
+| **a.equals(b)** | Do the two Strings have **the same sequence of UTF-16 code units**? | Checking whether content is identical |
+| **a.equalsIgnoreCase(b)** | Is the content equivalent according to Java's case-insensitive comparison rules? | When you genuinely want case-insensitive comparison per the method contract |
+| **a.compareTo(b)** | Lexicographical comparison by Java UTF-16 code units | Sorting in String's natural order, **not** locale-specific language rules |
 
-Ví dụ:
+Example:
 
 ~~~java
 String a = new String("Java");
@@ -163,9 +163,9 @@ System.out.println(a == b);      // false
 System.out.println(a.equals(b)); // true
 ~~~
 
-Hai biểu thức **new** tạo hai đối tượng riêng biệt. Do đó, **a == b** là false. Nhưng cả hai chứa cùng nội dung, nên **a.equals(b)** là true.
+The two **new** expressions create two separate objects. Therefore, **a == b** is false. But both contain the same content, so **a.equals(b)** is true.
 
-### String.equals() là phép so sánh theo giá trị chính xác
+### String.equals() Is an Exact Value Comparison
 
 ~~~java
 String expected = "Java";
@@ -176,9 +176,9 @@ System.out.println(expected.equals("Java ")); // false
 System.out.println(expected.equals("JAVA")); // false
 ~~~
 
-**equals()** phân biệt chữ hoa/chữ thường, khoảng trắng và từng đơn vị mã trong chuỗi. Nó không tự cắt khoảng trắng, chuyển chữ hoa/chữ thường hoặc chuẩn hóa Unicode trước khi so sánh.
+**equals()** is sensitive to case, whitespace, and every code unit in the string. It does not automatically trim whitespace, convert case, or normalize Unicode before comparing.
 
-### Không dùng == để so sánh nội dung nhập từ bên ngoài
+### Do Not Use == to Compare External Input
 
 ~~~java
 String userInput = new String("admin");
@@ -188,13 +188,13 @@ if (userInput.equals("admin")) {
 }
 ~~~
 
-Nếu viết **userInput == "admin"**, chương trình có thể trả false dù nội dung là **"admin"**. Nguồn của chuỗi (literal, dữ liệu đọc từ tệp, HTTP, database, kết quả nối chuỗi hoặc biến đổi văn bản) ảnh hưởng tới danh tính đối tượng; nội dung mới là thứ phần lớn logic nghiệp vụ cần so sánh.
+If you write **userInput == "admin"**, the program may return false even when the content is **"admin"**. A string's origin (literal, data read from a file, HTTP, database, concatenation result, or text transformation) affects object identity; content is what most business logic needs to compare.
 
-**Quy tắc thực hành:** khi muốn kiểm tra hai String có cùng nội dung hay không, hãy dùng **equals()**, không dùng **==**.
+**Practical rule:** when you want to check whether two Strings have the same content, use **equals()**, not **==**.
 
-## 5. So sánh an toàn khi có null
+## 5. Null-Safe Comparison
 
-Lời gọi **a.equals(b)** yêu cầu **a** không phải null. Nếu **a** là null, Java ném **NullPointerException**.
+Calling **a.equals(b)** requires **a** to be non-null. If **a** is null, Java throws a **NullPointerException**.
 
 ~~~java
 String input = null;
@@ -202,9 +202,9 @@ String input = null;
 // System.out.println(input.equals("ready")); // NullPointerException.
 ~~~
 
-Có ba cách thường gặp tùy hợp đồng:
+There are three common approaches depending on the contract:
 
-### Đặt hằng chuỗi ở bên trái
+### Put the String Constant on the Left
 
 ~~~java
 String input = null;
@@ -214,9 +214,9 @@ boolean ready = "ready".equals(input);
 System.out.println(ready); // false
 ~~~
 
-Literal **"ready"** không phải null, nên cách gọi này an toàn với **input** null.
+The literal **"ready"** is never null, so this call is safe when **input** is null.
 
-### Dùng Objects.equals()
+### Use Objects.equals()
 
 ~~~java
 import java.util.Objects;
@@ -228,11 +228,11 @@ System.out.println(Objects.equals(first, second)); // true
 System.out.println(Objects.equals(first, "Java")); // false
 ~~~
 
-**Objects.equals(a, b)** kiểm tra an toàn khi một hoặc cả hai tham chiếu là null. Khi cả hai cùng null, kết quả là true; khi một bên null và bên còn lại không null, kết quả là false; khi cả hai không null, phương thức dùng phép so sánh nội dung qua **equals()**.
+**Objects.equals(a, b)** checks safely when one or both references are null. When both are null, the result is true; when one is null and the other is non-null, the result is false; when both are non-null, the method performs content comparison via **equals()**.
 
-### Từ chối null ngay tại ranh giới API
+### Reject Null at the API Boundary
 
-Nếu đầu vào bắt buộc phải có String, nên kiểm tra rõ:
+If an input must have a String, check it explicitly:
 
 ~~~java
 import java.util.Objects;
@@ -243,11 +243,11 @@ static void process(String name) {
 }
 ~~~
 
-Khi null là giá trị không hợp lệ, việc từ chối sớm giúp phát hiện lỗi gần nơi phát sinh. Nếu null là một trạng thái hợp lệ của bài toán, hãy mô tả rõ điều đó trong hợp đồng và xử lý nhất quán.
+When null is an invalid value, rejecting early helps surface errors close to their origin. If null is a valid domain state, document that clearly in the contract and handle it consistently.
 
-## 6. equals(), hashCode() và khóa trong Map
+## 6. equals(), hashCode(), and Map Keys
 
-**String** ghi đè **equals()** và **hashCode()** theo nội dung. Nếu hai String **equals()** bằng nhau, chúng phải có cùng **hashCode()**. Tuy nhiên, **hashCode()** không phải định danh duy nhất: hai String khác nhau vẫn có thể trùng hash code.
+**String** overrides **equals()** and **hashCode()** based on content. If two Strings are equal according to **equals()**, they must have the same **hashCode()**. However, **hashCode()** is not a unique identifier: two different Strings can still have a hash code collision.
 
 ~~~java
 String a = new String("order-001");
@@ -257,7 +257,7 @@ System.out.println(a.equals(b));                  // true
 System.out.println(a.hashCode() == b.hashCode()); // true
 ~~~
 
-Điều này cho phép sử dụng String làm khóa trong những cấu trúc dữ liệu như **HashMap** hoặc phần tử trong **HashSet**:
+This allows Strings to be used as keys in data structures like **HashMap** or elements in **HashSet**:
 
 ~~~java
 import java.util.HashMap;
@@ -270,15 +270,15 @@ stock.put(new String("SKU-01"), 12);
 System.out.println(stock.get("SKU-01")); // 12
 ~~~
 
-Mặc dù khóa được tạo bằng **new String(...)** và việc tra cứu dùng literal, **HashMap** vẫn tìm đúng mục vì so sánh khóa theo hợp đồng hash/equality, không yêu cầu cùng tham chiếu.
+Even though the key was created with **new String(...)** and the lookup uses a literal, **HashMap** still finds the right entry because it compares keys according to the hash/equality contract, without requiring the same reference.
 
-**Không** nên tự xây logic tra cứu String bằng cách chỉ so sánh hash code, vì có thể xảy ra va chạm hash.
+You should **not** build your own String lookup logic by comparing hash codes alone, because hash collisions can occur.
 
-## 7. String pool là gì?
+## 7. What Is the String Pool?
 
-**String pool** là cơ chế quản lý các String đã được **intern** để những chuỗi bằng nội dung dùng chung một tham chiếu chuẩn (canonical reference) khi thích hợp.
+The **string pool** is a mechanism for managing **interned** Strings so that strings with equal content share a single canonical reference when appropriate.
 
-Java bảo đảm string literal có cùng nội dung được intern. Các chuỗi là biểu thức hằng tại thời điểm biên dịch cũng được intern theo quy tắc ngôn ngữ.
+Java guarantees that string literals with the same content are interned. Strings that are compile-time constant expressions are also interned according to language rules.
 
 ~~~java
 String first = "Java";
@@ -287,11 +287,11 @@ String second = "Java";
 System.out.println(first == second); // true
 ~~~
 
-Cả hai biến tham chiếu tới cùng một String đã được intern cho literal **"Java"**. Vì vậy, **==** trả true trong ví dụ này.
+Both variables reference the same interned String for the literal **"Java"**. Therefore, **==** returns true in this example.
 
-Tuy nhiên, **đây không phải lý do để thay equals() bằng ==**. Một String có cùng nội dung được tạo từ nguồn khác có thể là đối tượng khác và không cùng tham chiếu.
+However, **this is not a reason to replace equals() with ==**. A String with the same content created from another source may be a different object and not share the same reference.
 
-### String literal và new String khác nhau
+### String Literals and new String Differ
 
 ~~~java
 String literal = "Java";
@@ -301,11 +301,11 @@ System.out.println(literal == created);      // false
 System.out.println(literal.equals(created)); // true
 ~~~
 
-Biểu thức **new String("Java")** tạo một đối tượng String riêng. Literal **"Java"** được intern, còn đối tượng được tạo tường minh bằng **new** không tự trở thành chính đối tượng của literal.
+The expression **new String("Java")** creates a separate String object. The literal **"Java"** is interned, while the object explicitly created with **new** does not automatically become the same object as the literal.
 
-Không nên diễn giải ví dụ này thành một con số cố định về **bao nhiêu đối tượng đã được cấp phát trong toàn JVM**. Literal có thể đã tồn tại trong pool từ trước, JVM có thể tối ưu hóa và quản lý bộ nhớ theo triển khai. Hợp đồng cần ghi nhớ ở đây là danh tính của đối tượng tạo bằng **new** và đối tượng literal khác nhau, trong khi **equals()** vẫn đúng.
+Do not interpret this example as a fixed count of **how many objects were allocated across the entire JVM**. The literal may already exist in the pool beforehand, and the JVM can optimize and manage memory depending on the implementation. The contract to remember here is that the identity of the object created with **new** and the literal object differ, while **equals()** remains true.
 
-### Các literal giống nhau ở nhiều vị trí
+### Identical Literals Across Multiple Locations
 
 ~~~java
 class First {
@@ -319,13 +319,13 @@ class Second {
 System.out.println(First.LABEL == Second.LABEL); // true
 ~~~
 
-Trong ví dụ, cả hai biểu thức hằng dùng cùng nội dung đã được intern. Dù chương trình tổ chức literal ở nhiều lớp, quy tắc interning giúp các hằng chuỗi có cùng nội dung chia sẻ tham chiếu chuẩn.
+In this example, both constant expressions use the same interned content. Even when a program organizes literals across multiple classes, interning rules ensure that string constants with the same content share a canonical reference.
 
-Không cần gọi **intern()** thủ công đối với literal thông thường.
+There is no need to call **intern()** manually on ordinary literals.
 
-## 8. Biểu thức hằng được gộp khi biên dịch
+## 8. Constant Expressions Are Folded at Compile Time
 
-Java có khái niệm **constant expression**. Khi một phép nối chuỗi chỉ gồm các thành phần là hằng phù hợp, kết quả có thể được xác định ngay lúc biên dịch và được intern.
+Java has the concept of a **constant expression**. When a string concatenation consists solely of eligible constant components, the result can be determined at compile time and interned.
 
 ~~~java
 String left = "Java";
@@ -334,9 +334,9 @@ String right = "Ja" + "va";
 System.out.println(left == right); // true
 ~~~
 
-Biểu thức **"Ja" + "va"** là biểu thức hằng; Java xử lý nó như một chuỗi hằng có nội dung **"Java"**.
+The expression **"Ja" + "va"** is a constant expression; Java treats it as a constant string with the content **"Java"**.
 
-### final với giá trị hằng
+### final with a Constant Value
 
 ~~~java
 final String part = "Ja";
@@ -346,9 +346,9 @@ String combined = part + "va";
 System.out.println(combined == "Java"); // true
 ~~~
 
-Ở đây, **part** là một **constant variable**: biến final kiểu String, được khởi tạo bằng biểu thức hằng. Vì vậy, phép nối có thể là biểu thức hằng.
+Here, **part** is a **constant variable**: a final variable of type String initialized with a constant expression. Therefore, the concatenation can be a constant expression.
 
-Điều này **không** có nghĩa mọi biến final đều tạo ra biểu thức hằng:
+This **does not** mean every final variable produces a constant expression:
 
 ~~~java
 final String part = new String("Ja");
@@ -357,9 +357,9 @@ String combined = part + "va";
 System.out.println(combined.equals("Java")); // true
 ~~~
 
-Giá trị của **part** được tạo bằng **new**, không phải biểu thức hằng theo định nghĩa Java. Do đó, không nên suy diễn việc nối chuỗi này sẽ được intern chỉ vì biến được khai báo final.
+The value of **part** is created with **new**, which is not a constant expression by Java's definition. Therefore, do not infer that this concatenation will be interned merely because the variable is declared final.
 
-### Phép nối chuỗi tại thời điểm chạy
+### String Concatenation at Runtime
 
 ~~~java
 String prefix = "Ja";
@@ -369,25 +369,25 @@ System.out.println(result.equals("Java")); // true
 System.out.println(result == "Java");      // false
 ~~~
 
-Biến **prefix** không phải constant variable, nên biểu thức nối này không phải constant expression. Kết quả nối tại thời điểm chạy có thể bằng literal về **nội dung**, nhưng không phải cùng đối tượng literal đã intern.
+The **prefix** variable is not a constant variable, so this concatenation expression is not a constant expression. The runtime concatenation result can match the literal in **content**, but it is not the same interned literal object.
 
-Ngay cả khi JVM sử dụng những kỹ thuật tối ưu hóa khác nhau cho phép nối chuỗi, chương trình không được dựa vào danh tính của một String kết quả để suy ra nội dung hay độ tối ưu của thao tác.
+Even when the JVM applies different optimization techniques for string concatenation, a program must never rely on the identity of a resulting String to infer its content or how optimal the operation was.
 
-### Bảng ghi nhớ
+### Summary Reference Table
 
-| Tình huống | **equals("Java")** | **== "Java"** |
+| Scenario | **equals("Java")** | **== "Java"** |
 |---|---|---|
 | **"Java"** | true | true |
-| **"Ja" + "va"** (hằng) | true | true |
+| **"Ja" + "va"** (constant) | true | true |
 | **new String("Java")** | true | false |
-| **prefix + "va"**, với **prefix** là biến thường chứa **"Ja"** | true | false |
-| **part + "va"**, với **final String part = "Ja"** | true | true |
+| **prefix + "va"**, where **prefix** is a regular variable holding **"Ja"** | true | false |
+| **part + "va"**, where **final String part = "Ja"** | true | true |
 
-Bảng này minh họa các quy tắc trong mã được nêu cụ thể; đừng mở rộng nó thành quy tắc “cứ nối chuỗi là tạo mới” hoặc “cứ final là được intern”.
+This table illustrates the rules in the specific code shown; do not overgeneralize it into "concatenation always creates a new object" or "final is always interned."
 
-## 9. String.intern(): lấy chuỗi chuẩn trong pool
+## 9. String.intern(): Retrieving the Canonical String in the Pool
 
-Phương thức **intern()** trả về tham chiếu chuẩn tới String có cùng nội dung trong pool. Nếu pool đã có một String tương đương, kết quả là đối tượng đó; nếu chưa, cơ chế interning sẽ thiết lập một tham chiếu chuẩn cho nội dung tương ứng.
+The **intern()** method returns a canonical reference to a String with the same content in the pool. If the pool already contains an equivalent String, that object is returned; otherwise, the interning mechanism establishes a canonical reference for that content.
 
 ~~~java
 String literal = "Java";
@@ -397,35 +397,35 @@ System.out.println(generated == literal);          // false
 System.out.println(generated.intern() == literal); // true
 ~~~
 
-Lời gọi **generated.intern()** không biến đổi nội dung của **generated**. Nó trả về tham chiếu canonical cho nội dung **"Java"**.
+Calling **generated.intern()** does not mutate the content of **generated**. It returns the canonical reference for the content **"Java"**.
 
-### Có nên intern mọi String?
+### Should You Intern Every String?
 
-Không. **intern()** là cơ chế chuyên biệt, không phải cách mặc định để bảo đảm so sánh chuỗi đúng.
+No. **intern()** is a specialized mechanism, not the default way to ensure correct string comparison.
 
-Nên ưu tiên:
+Prefer:
 
 ~~~java
 if (actual.equals(expected)) {
-    // Nội dung bằng nhau.
+    // Contents are equal.
 }
 ~~~
 
-Thay vì:
+Instead of:
 
 ~~~java
 if (actual.intern() == expected.intern()) {
-    // Có thể cho ra cùng kết quả nội dung, nhưng không cần thiết.
+    // May yield the same content result, but unnecessary.
 }
 ~~~
 
-Việc intern số lượng lớn chuỗi động, đặc biệt chuỗi từ dữ liệu không kiểm soát, có thể tạo thêm chi phí quản lý pool và bộ nhớ. Chỉ cân nhắc khi có một mô hình dữ liệu lặp lại rõ ràng, đã đo đạc hiệu năng và hiểu chi phí của thiết kế.
+Interning large numbers of dynamic strings, especially strings from untrusted input, can add pool management and memory overhead. Only consider it when there is a clear repetitive data pattern, you have measured performance, and you understand the design's cost.
 
-**String pool khác với những kỹ thuật tối ưu hóa bộ nhớ bên trong JVM**, chẳng hạn cơ chế giảm trùng lặp dữ liệu lưu trữ String ở một số cấu hình. Cách JVM tổ chức mảng byte, bố trí bộ nhớ hay thực hiện tối ưu hóa không phải hợp đồng API dùng để so sánh chuỗi.
+**The string pool is distinct from internal JVM memory optimizations**, such as mechanisms that deduplicate String backing storage in certain configurations. How the JVM organizes byte arrays, lays out memory, or performs optimizations is not an API contract for comparing strings.
 
-## 10. Chuỗi trong text block và những cách tạo nội dung mới
+## 10. Strings in Text Blocks and Ways to Produce New Content
 
-**Text block** cho phép viết văn bản nhiều dòng dễ đọc bằng ba dấu nháy kép. Đây là một dạng string literal trong Java hiện đại:
+A **text block** lets you write readable multi-line text using triple double quotes. It is a form of string literal in modern Java:
 
 ~~~java
 String message = """
@@ -436,18 +436,18 @@ String message = """
 System.out.println(message);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello,
 Java!
 ~~~
 
-Text block giúp biểu diễn JSON, SQL hoặc nội dung nhiều dòng mà không phải liên tục nối các literal. Nó **vẫn là String bất biến**.
+Text blocks help represent JSON, SQL, or multi-line content without repeatedly concatenating literals. They are **still immutable Strings**.
 
-Lưu ý về ký tự xuống dòng, khoảng trắng đầu dòng và quy tắc loại bỏ thụt lề ngẫu nhiên của text block khi cần so sánh nội dung chính xác. Ví dụ, một ký tự xuống dòng ở cuối có thể làm **equals()** trả false so với chuỗi trông tương tự nhưng không có xuống dòng.
+Pay attention to trailing newline characters, leading spaces, and text block incidental-indentation stripping rules when exact content comparison is needed. For example, a trailing newline can cause **equals()** to return false compared to a similar-looking string without a newline.
 
-### Biến đổi bằng method
+### Transforming with Methods
 
 ~~~java
 String input = "  Java  ";
@@ -459,11 +459,11 @@ System.out.println(cleaned);                  // Java
 System.out.println(lower);                    // java
 ~~~
 
-**strip()** loại bỏ các ký tự khoảng trắng ở hai đầu theo quy tắc Unicode-aware của **Character.isWhitespace()**, khác với **trim()** vốn dùng tiêu chí ký tự có giá trị mã không vượt quá U+0020. Khi xử lý văn bản Unicode hiện đại, **strip()** thường diễn đạt đúng ý định hơn, nhưng không phải mọi ký tự người đọc cảm nhận là khoảng trắng đều được loại bỏ.
+**strip()** removes leading and trailing whitespace characters according to the Unicode-aware rules of **Character.isWhitespace()**, unlike **trim()**, which uses the criterion of characters with code values not exceeding U+0020. When processing modern Unicode text, **strip()** usually expresses intent better, though not every character a reader perceives as whitespace is removed.
 
-Các method phổ biến như **replace()**, **substring()**, **toLowerCase()**, **toUpperCase()** và **repeat()** không sửa nội dung String gốc. Chúng trả về kết quả theo hợp đồng tương ứng.
+Common methods such as **replace()**, **substring()**, **toLowerCase()**, **toUpperCase()**, and **repeat()** do not modify the original String's content. They return a result according to their respective contracts.
 
-### Nối chuỗi trong vòng lặp
+### Concatenating Strings in a Loop
 
 ~~~java
 StringBuilder builder = new StringBuilder();
@@ -480,11 +480,11 @@ String result = builder.toString();
 System.out.println(result); // 1, 2, 3
 ~~~
 
-**StringBuilder** là đối tượng **có thể thay đổi trạng thái**, phù hợp khi muốn xây dựng một chuỗi qua nhiều bước trong cùng luồng xử lý. Khi cần giá trị String, dùng **toString()** để thu được String bất biến.
+**StringBuilder** is a **mutable** object, well suited when you want to construct a string across multiple steps within the same flow. When you need a String value, call **toString()** to obtain an immutable String.
 
-Không phải mọi phép nối bằng toán tử **+** đều kém hiệu quả. Với vài phần cố định, phép nối thường ngắn gọn và JVM có thể tối ưu hiệu quả. Ưu tiên **StringBuilder** khi lặp ghép nhiều phần hoặc cần kiểm soát quá trình xây dựng chuỗi.
+Not every concatenation with the **+** operator is inefficient. With a few fixed parts, concatenation is often concise and the JVM can optimize it effectively. Prefer **StringBuilder** when iterating to assemble many parts or when you need explicit control over string construction.
 
-### String.join() cho cấu trúc đơn giản
+### String.join() for Simple Structures
 
 ~~~java
 String csv = String.join(",", "red", "green", "blue");
@@ -492,13 +492,13 @@ String csv = String.join(",", "red", "green", "blue");
 System.out.println(csv); // red,green,blue
 ~~~
 
-Với trường hợp chỉ nối các phần tử bằng dấu phân cách, **String.join()** diễn đạt trực tiếp hơn việc tự viết vòng lặp.
+When you only need to join elements with a delimiter, **String.join()** expresses intent more directly than writing a manual loop.
 
-## 11. UTF-16: length() không luôn là số ký tự người dùng nhìn thấy
+## 11. UTF-16: length() Is Not Always the Number of Visible Characters
 
-String trong Java được biểu diễn ở cấp API bằng chuỗi **UTF-16 code units**. Mỗi giá trị **char** là một đơn vị mã 16-bit, **không nhất thiết** tương ứng với một ký tự Unicode hoàn chỉnh mà người dùng nhìn thấy.
+Strings in Java are represented at the API level as sequences of **UTF-16 code units**. Each **char** value is a 16-bit code unit, which **does not necessarily** correspond to a complete Unicode character perceived by a user.
 
-### ASCII và ký tự phổ biến
+### ASCII and Common Characters
 
 ~~~java
 String word = "Java";
@@ -507,11 +507,11 @@ System.out.println(word.length()); // 4
 System.out.println(word.charAt(0)); // J
 ~~~
 
-Với chữ cái ASCII, một ký tự tương ứng một đơn vị mã UTF-16 nên **length()** và số ký tự nhìn thấy thường trùng nhau.
+For ASCII letters, one character corresponds to one UTF-16 code unit, so **length()** and the number of visible characters usually match.
 
-### Code point ngoài Basic Multilingual Plane
+### Code Points Outside the Basic Multilingual Plane
 
-Một số ký tự Unicode được biểu diễn bằng **surrogate pair** gồm hai đơn vị mã UTF-16.
+Some Unicode characters are represented using a **surrogate pair** consisting of two UTF-16 code units.
 
 ~~~java
 String rocket = "🚀";
@@ -520,9 +520,9 @@ System.out.println(rocket.length()); // 2
 System.out.println(rocket.codePointCount(0, rocket.length())); // 1
 ~~~
 
-Dù mắt người nhìn thấy một biểu tượng tên lửa, **length()** bằng 2 vì nó chiếm hai đơn vị mã UTF-16. **codePointCount()** cho biết một code point trong chuỗi này.
+Although a human sees one rocket symbol, **length()** equals 2 because it occupies two UTF-16 code units. **codePointCount()** reports one code point in this string.
 
-Có thể duyệt theo code point:
+You can iterate by code point:
 
 ~~~java
 "🚀A".codePoints().forEach(codePoint -> {
@@ -530,34 +530,34 @@ Có thể duyệt theo code point:
 });
 ~~~
 
-**codePoints()** trả về một **IntStream** của các giá trị code point được giải mã từ chuỗi UTF-16; cách này phù hợp hơn việc giả định mỗi **char** là một ký tự Unicode hoàn chỉnh.
+**codePoints()** returns an **IntStream** of code point values decoded from the UTF-16 sequence; this approach is more appropriate than assuming every **char** is a complete Unicode character.
 
-### Code point vẫn có thể khác ký tự hiển thị
+### A Code Point Can Still Differ from a Displayed Character
 
-Một ký tự người dùng cảm nhận có thể được tạo từ nhiều code point, chẳng hạn chữ **e** cùng dấu sắc kết hợp. Vì vậy:
+A user-perceived character can be composed of multiple code points, such as the letter **e** together with a combining acute accent. Therefore:
 
-- **length()** đo số đơn vị mã UTF-16.
-- **codePointCount()** đo số code point theo chuỗi UTF-16.
-- Số ký tự người dùng cảm nhận (*grapheme clusters*) có thể khác cả hai.
+- **length()** measures the number of UTF-16 code units.
+- **codePointCount()** measures the number of code points in the UTF-16 sequence.
+- The number of user-perceived characters (*grapheme clusters*) can differ from both.
 
-Khi cắt chuỗi cho giao diện, đếm ký tự nhập hoặc giới hạn nội dung hiển thị, cần xác định chính xác đơn vị cần đếm; không mặc định **substring()** theo chỉ số **char** luôn cắt đúng biên ký tự người dùng nhìn thấy.
+When truncating strings for a UI, counting input characters, or limiting display content, determine the exact unit to count; do not assume **substring()** by **char** index always cuts on user-visible character boundaries.
 
-## 12. Hai chuỗi nhìn giống nhau có thể không equals()
+## 12. Two Strings That Look Identical May Not Satisfy equals()
 
-Unicode có thể biểu diễn cùng một ký tự hiển thị bằng các dãy code point khác nhau. **String.equals()** chỉ kiểm tra chính xác nội dung các đơn vị mã UTF-16, không tự chuẩn hóa hai chuỗi theo quy tắc Unicode.
+Unicode can represent the same displayed character with different sequences of code points. **String.equals()** only checks exact UTF-16 code unit content and does not automatically normalize two strings according to Unicode rules.
 
-Ví dụ về chữ **é**:
+Example with the letter **é**:
 
 ~~~java
-String composed = "\u00E9";   // é: một code point.
-String decomposed = "e\u0301"; // e + dấu sắc kết hợp.
+String composed = "\u00E9";   // é: one code point.
+String decomposed = "e\u0301"; // e + combining acute accent.
 
 System.out.println(composed.equals(decomposed)); // false
 ~~~
 
-Hai chuỗi có thể hiển thị giống nhau, nhưng cách mã hóa nội dung khác nhau nên **equals()** trả false.
+The two strings may render identically, yet their underlying encoding differs, so **equals()** returns false.
 
-Nếu miền nghiệp vụ yêu cầu xem các biểu diễn Unicode tương đương về mặt chuẩn hóa là cùng giá trị, có thể chuẩn hóa trước khi so sánh:
+If the business domain requires canonically equivalent Unicode representations to be treated as the same value, you can normalize before comparing:
 
 ~~~java
 import java.text.Normalizer;
@@ -568,13 +568,13 @@ String right = Normalizer.normalize(decomposed, Normalizer.Form.NFC);
 System.out.println(left.equals(right)); // true
 ~~~
 
-**NFC** là một dạng Unicode normalization phổ biến. Quy tắc chuẩn hóa nào phù hợp còn tùy hệ thống: tên hiển thị, mã định danh, khóa tìm kiếm và dữ liệu ký điện tử có thể có yêu cầu khác nhau.
+**NFC** is a common Unicode normalization form. Which normalization rule is appropriate depends on the system: display names, identifiers, search keys, and digitally signed data may have different requirements.
 
-**Không tự ý chuẩn hóa mọi dữ liệu.** Nếu dữ liệu có ý nghĩa ở mức byte hoặc yêu cầu so khớp chính xác chuỗi gốc, thao tác biến đổi trước khi so sánh có thể phá vỡ ý nghĩa của dữ liệu. Hãy xác định hợp đồng từ đầu và dùng nhất quán tại nơi tạo, lưu và tra cứu.
+**Do not blindly normalize all data.** If data has byte-level significance or requires exact matching of the original string, transforming before comparison can corrupt the meaning of the data. Define the contract upfront and apply it consistently at creation, storage, and lookup points.
 
-## 13. So sánh không phân biệt hoa/thường và theo ngôn ngữ
+## 13. Case-Insensitive and Locale-Aware Comparison
 
-Phương thức **equalsIgnoreCase()** có thể phù hợp cho một số quy tắc so sánh văn bản không phân biệt chữ hoa/chữ thường:
+The **equalsIgnoreCase()** method can be suitable for certain case-insensitive text comparison rules:
 
 ~~~java
 String first = "JAVA";
@@ -583,11 +583,11 @@ String second = "java";
 System.out.println(first.equalsIgnoreCase(second)); // true
 ~~~
 
-Nhưng đây **không phải phép so sánh theo ngôn ngữ hoặc vùng miền (locale-aware)**, và không nên giả định nó đáp ứng mọi quy tắc chuyển đổi chữ hoa/chữ thường trên toàn Unicode.
+However, this **is not a language- or region-aware (locale-aware) comparison**, and you should not assume it covers every case-conversion rule across all of Unicode.
 
-Ví dụ, chữ thường/chữ hoa của một số ngôn ngữ có quy tắc đặc biệt. Với văn bản hiển thị cho người dùng, việc so sánh hoặc sắp xếp thường cần ngữ cảnh **Locale**.
+For example, lowercase/uppercase mappings in certain languages have special rules. For user-facing text, comparing or sorting often requires a **Locale** context.
 
-### Chuyển chữ hoa/thường có Locale rõ ràng
+### Explicit-Locale Case Conversion
 
 ~~~java
 import java.util.Locale;
@@ -598,19 +598,19 @@ System.out.println(input.toLowerCase(Locale.ROOT)); // java
 System.out.println(input.toUpperCase(Locale.ROOT)); // JAVA
 ~~~
 
-**Locale.ROOT** phù hợp khi muốn phép biến đổi nhất quán, không phụ thuộc locale mặc định của máy, trong các quy tắc xử lý văn bản trung tính với ngôn ngữ. Nó không tự thay thế việc thiết kế phép so sánh Unicode hoàn chỉnh cho mọi ngôn ngữ hoặc mã định danh.
+**Locale.ROOT** is suitable when you want consistent transformations independent of the machine's default locale in language-neutral text processing rules. It does not by itself replace designing complete Unicode comparison for all languages or identifiers.
 
-Nếu ngữ nghĩa là văn bản của một ngôn ngữ cụ thể, hãy truyền **Locale** thích hợp thay vì mặc định rằng mọi hệ thống đều dùng cùng một quy tắc.
+If the semantics involve text in a specific language, pass the appropriate **Locale** instead of assuming every system uses the same rules.
 
-### compareTo() không phải sắp xếp ngôn ngữ
+### compareTo() Is Not Linguistic Sorting
 
 ~~~java
 System.out.println("apple".compareTo("banana") < 0); // true
 ~~~
 
-**compareTo()** của String áp dụng thứ tự từ điển dựa trên giá trị các đơn vị mã UTF-16, phân biệt hoa/thường. Nó phù hợp khi cần một thứ tự tự nhiên xác định theo String, nhưng không phải thuật toán sắp xếp ngôn ngữ cho người dùng.
+String's **compareTo()** applies lexicographical order based on UTF-16 code unit values, which is case-sensitive. It is appropriate when you need a deterministic natural order on Strings, but it is not a linguistic sorting algorithm for users.
 
-Khi cần sắp xếp văn bản theo locale, có thể dùng **Collator**:
+When you need to sort text according to a locale, you can use **Collator**:
 
 ~~~java
 import java.text.Collator;
@@ -622,13 +622,13 @@ int comparison = collator.compare("An", "Bình");
 System.out.println(comparison);
 ~~~
 
-**Collator** hỗ trợ so sánh có xét đến quy tắc collation của locale. Cách cấu hình mức độ phân biệt dấu và chữ hoa/thường cần dựa trên mục tiêu của ứng dụng; không nên dùng kết quả collation để thay thế trực tiếp định danh chính xác trong mọi hệ thống.
+**Collator** supports comparisons that account for a locale's collation rules. Configuring sensitivity to accents and case should be based on application goals; collation results should not be used directly as a substitute for exact identifiers across all systems.
 
-## 14. So sánh nội dung trong switch và collection
+## 14. Content Comparison in switch and Collections
 
-### switch trên String
+### switch on String
 
-Trong Java, **switch** có thể dùng String làm selector. Các nhánh **case** so khớp theo **giá trị String**, không bắt buộc cùng danh tính đối tượng.
+In Java, **switch** can use a String as a selector. The **case** branches match by **String value**, without requiring the same object identity.
 
 ~~~java
 String command = new String("start");
@@ -640,17 +640,17 @@ switch (command) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Started
 ~~~
 
-Dù **command** được tạo bằng **new String(...)**, nội dung của nó khớp với case **"start"**. Không nên hiểu switch String như phép so sánh tham chiếu bằng **==**.
+Even though **command** was created using **new String(...)**, its content matches the **"start"** case. Do not think of String switch as a reference comparison using **==**.
 
-Lưu ý về null: một switch thông thường không có nhánh xử lý null phù hợp có thể ném **NullPointerException** nếu selector null. Nếu đầu vào có thể null, cần thiết kế xử lý rõ ràng thay vì ngầm mặc định rằng null tương đương chuỗi rỗng.
+Note on null: an ordinary switch without a suitable null-handling branch can throw a **NullPointerException** if the selector is null. If input can be null, design explicit handling rather than implicitly assuming null is equivalent to the empty string.
 
-### contains(), startsWith(), endsWith() là kiểm tra nội dung
+### contains(), startsWith(), and endsWith() Are Content Checks
 
 ~~~java
 String path = "reports/summary.csv";
@@ -660,29 +660,29 @@ System.out.println(path.endsWith(".csv"));       // true
 System.out.println(path.contains("summary"));    // true
 ~~~
 
-Những method này kiểm tra nội dung theo hợp đồng từng method; chúng không kiểm tra danh tính đối tượng.
+These methods inspect content according to each method's contract; they do not check object identity.
 
-Nếu bài toán là so khớp cấu trúc đường dẫn, định dạng hoặc quy tắc bảo mật, nên dùng API chuyên dụng cho miền đó thay vì tự suy diễn quá nhiều chỉ từ phép kiểm tra chuỗi.
+If the problem involves matching path structures, formats, or security rules, use a domain-specific API rather than over-inferring from plain string checks alone.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Hai String cùng nội dung nhưng **==** trả false | Hai tham chiếu trỏ tới đối tượng khác nhau | Dùng **equals()** để so sánh nội dung |
-| Đổi hoa/thường nhưng chuỗi gốc không đổi | String bất biến; method trả về kết quả | Lưu kết quả của **toUpperCase()**, **replace()**, **strip()**... |
-| **NullPointerException** khi gọi **equals()** | Biến nhận lời gọi có giá trị null | Dùng **Objects.equals()**, literal bên trái hoặc từ chối null sớm |
-| Hai literal **==** trả true nên tưởng mọi String bằng nhau đều cùng đối tượng | Literal được intern | Không dùng kết quả của pool làm quy tắc so sánh nghiệp vụ |
-| **final String** không được gán lại | **final** ràng buộc biến chứ không chỉ nội dung | Phân biệt biến final với đối tượng String bất biến |
-| Nối String trong vòng lặp gây nhiều kết quả tạm | Dùng **+** lặp lại để tích lũy nhiều phần | Cân nhắc **StringBuilder** khi xây chuỗi từng bước |
-| Một emoji có **length()** bằng 2 | UTF-16 dùng surrogate pair | Dùng API code point hoặc xử lý grapheme theo nhu cầu |
-| Hai đoạn văn nhìn như nhau nhưng **equals()** false | Khác dạng chuẩn hóa Unicode hoặc ký tự khoảng trắng | Xác định quy tắc chuẩn hóa/so sánh của miền nghiệp vụ |
-| **equalsIgnoreCase()** không cho kết quả mong đợi theo tiếng người dùng | Không phải collation locale-aware | Dùng quy tắc case mapping/collation theo **Locale** phù hợp |
-| Dùng **hashCode()** như định danh duy nhất | Hash có thể va chạm | Dùng **equals()** và cấu trúc dữ liệu tuân hợp đồng equality |
-| Gọi **intern()** trên mọi chuỗi đầu vào | Nhầm interning với so sánh nội dung | Ưu tiên **equals()**, chỉ intern khi có lý do và đã đo đạc |
+| Two Strings have the same content, but **==** returns false | The two references point to different objects | Use **equals()** to compare content |
+| Case was changed, but the original string did not change | String is immutable; methods return a result | Store the return value of **toUpperCase()**, **replace()**, **strip()**, etc. |
+| **NullPointerException** when calling **equals()** | The receiver variable is null | Use **Objects.equals()**, place the literal on the left, or reject null early |
+| Two literals return true for **==**, leading to the belief that all equal Strings are the same object | Literals are interned | Do not use pool behavior as a business comparison rule |
+| A **final String** cannot be reassigned | **final** constrains the variable, not just the content | Distinguish a final variable from an immutable String object |
+| Concatenating Strings in a loop produces many temporary results | Repeatedly using **+** to accumulate many parts | Consider **StringBuilder** when building strings step by step |
+| A single emoji has **length()** equal to 2 | UTF-16 uses a surrogate pair | Use code point APIs or grapheme handling as needed |
+| Two pieces of text look identical, yet **equals()** is false | Different Unicode normalization forms or whitespace characters | Define the business domain's normalization/comparison rules |
+| **equalsIgnoreCase()** does not give expected results for user language | Not locale-aware collation | Use case mapping/collation rules with the appropriate **Locale** |
+| Using **hashCode()** as a unique identifier | Hashes can collide | Use **equals()** and data structures honoring the equality contract |
+| Calling **intern()** on every input string | Confusing interning with content comparison | Prefer **equals()**, and intern only with good reason and benchmarks |
 
-## 16. Ví dụ tổng hợp có thể chạy trực tiếp
+## 16. Runnable End-to-End Example
 
-Ví dụ sau kết hợp bất biến, so sánh nội dung, string pool, hằng lúc biên dịch, **intern()**, xử lý khoảng trắng, Unicode và **HashSet**. Lưu vào tệp **StringSemanticsDemo.java**:
+The following example combines immutability, content comparison, the string pool, compile-time constants, **intern()**, whitespace handling, Unicode, and **HashSet**. Save it to **StringSemanticsDemo.java**:
 
 ~~~java
 import java.text.Normalizer;
@@ -692,19 +692,19 @@ import java.util.Set;
 
 public class StringSemanticsDemo {
     public static void main(String[] args) {
-        // 1. String literal và biểu thức hằng chia sẻ tham chiếu interned.
+        // 1. String literals and constant expressions share an interned reference.
         String literal = "Java";
         String folded = "Ja" + "va";
 
         System.out.println(literal == folded); // true
 
-        // 2. Đối tượng tạo bằng new khác tham chiếu, nhưng cùng nội dung.
+        // 2. An object created with new has a different reference, but the same content.
         String explicit = new String("Java");
 
         System.out.println(literal == explicit);      // false
         System.out.println(literal.equals(explicit)); // true
 
-        // 3. Phép nối runtime không phải biểu thức hằng.
+        // 3. Runtime concatenation is not a constant expression.
         String prefix = "Ja";
         String dynamic = prefix + "va";
 
@@ -712,21 +712,21 @@ public class StringSemanticsDemo {
         System.out.println(literal.equals(dynamic));     // true
         System.out.println(literal == dynamic.intern()); // true
 
-        // 4. Mỗi phép biến đổi trả về kết quả; không sửa chuỗi gốc.
+        // 4. Each transformation returns a result; it does not mutate the original string.
         String original = "  java  ";
         String normalized = original.strip().toUpperCase(Locale.ROOT);
 
         System.out.println(original.equals("  java  ")); // true
         System.out.println(normalized);                  // JAVA
 
-        // 5. Một emoji có thể chiếm hai đơn vị mã UTF-16.
+        // 5. An emoji can occupy two UTF-16 code units.
         String rocket = "🚀";
 
         System.out.println(rocket.length()); // 2
         System.out.println(
                 rocket.codePointCount(0, rocket.length())); // 1
 
-        // 6. Hai dạng Unicode nhìn giống nhau không tự equals().
+        // 6. Two identical-looking Unicode forms are not automatically equal under equals().
         String composed = "\u00E9";
         String decomposed = "e\u0301";
 
@@ -735,7 +735,7 @@ public class StringSemanticsDemo {
                 Normalizer.normalize(
                         decomposed, Normalizer.Form.NFC))); // true
 
-        // 7. Set dùng equality theo nội dung, không theo tham chiếu.
+        // 7. Set uses content equality, not reference equality.
         Set<String> identifiers = new HashSet<>();
         identifiers.add(new String("ticket-01"));
 
@@ -744,7 +744,7 @@ public class StringSemanticsDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
@@ -762,34 +762,34 @@ true
 true
 ~~~
 
-Những kết luận có thể rút ra từ ví dụ:
+Key takeaways from the example:
 
-1. Literal và biểu thức hằng chuỗi có thể trỏ cùng đối tượng interned.
-2. **new String(...)** tạo đối tượng khác dù nội dung vẫn bằng literal.
-3. **equals()** so sánh nội dung; **==** so sánh danh tính.
-4. **intern()** trả về tham chiếu chuẩn cho nội dung.
-5. **strip()** và **toUpperCase()** không biến đổi String gốc.
-6. **length()** đo đơn vị mã UTF-16, không mặc định là số ký tự nhìn thấy.
-7. Chuẩn hóa Unicode phải được thực hiện tường minh khi hợp đồng yêu cầu.
-8. **HashSet<String>** dùng quy tắc equality của String khi tra cứu phần tử.
+1. Literals and constant string expressions can point to the same interned object.
+2. **new String(...)** creates a different object even though the content equals the literal.
+3. **equals()** compares content; **==** compares identity.
+4. **intern()** returns the canonical reference for the content.
+5. **strip()** and **toUpperCase()** do not mutate the original String.
+6. **length()** measures UTF-16 code units, not necessarily the number of visible characters.
+7. Unicode normalization must be performed explicitly when the contract requires it.
+8. **HashSet<String>** uses String's equality rules when looking up elements.
 
-## 17. Checklist khi dùng String trong Java 27
+## 17. Checklist for Using String in Java 27
 
-Trước khi hoàn tất một đoạn mã xử lý chuỗi, hãy kiểm tra:
+Before finalizing a piece of string-handling code, check:
 
-- Khi so sánh **nội dung**, đã dùng **equals()** hoặc một chiến lược so sánh có hợp đồng rõ ràng chưa?
-- Đã tách bạch **null**, chuỗi rỗng và chuỗi chỉ chứa khoảng trắng chưa?
-- Nếu gọi **replace()**, **strip()** hoặc phương thức biến đổi khác, đã dùng kết quả trả về chưa?
-- Có đang dùng **==** chỉ vì kết quả thử nghiệm với hai literal đều là true không?
-- Có đang hiểu sai **final String** thành cơ chế sửa đổi đối tượng hoặc interning không?
-- Có đang tự gọi **intern()** khi chỉ cần so sánh bằng **equals()** không?
-- Nếu thao tác với Unicode, chỉ số **char** và độ dài **length()** có đúng đơn vị yêu cầu không?
-- Nếu muốn coi các dạng biểu diễn Unicode hoặc chữ hoa/thường là tương đương, đã xác định rõ normalization và locale chưa?
-- Nếu xây dựng chuỗi qua nhiều lần nối trong vòng lặp, **StringBuilder** hoặc **String.join()** có phù hợp hơn không?
-- Nếu dùng String làm khóa dữ liệu, đã dựa vào hợp đồng **equals()**/**hashCode()**, thay vì tham chiếu hoặc hash đơn lẻ, chưa?
+- When comparing **content**, did you use **equals()** or a comparison strategy with a clear contract?
+- Did you distinguish **null**, the empty string, and whitespace-only strings?
+- If you called **replace()**, **strip()**, or another transformation method, did you use the return value?
+- Are you using **==** just because a test with two literals returned true?
+- Are you mistaking **final String** for an object-mutation mechanism or interning guarantee?
+- Are you calling **intern()** yourself when you only need to compare with **equals()**?
+- When working with Unicode, are **char** indices and **length()** the right unit for your requirement?
+- If different Unicode representations or letter cases should be treated as equivalent, have you explicitly specified normalization and locale?
+- If building a string through repeated concatenations in a loop, are **StringBuilder** or **String.join()** more appropriate?
+- If using String as a data key, are you relying on the **equals()**/**hashCode()** contract rather than reference identity or hash alone?
 
-## Kết luận
+## Conclusion
 
-**String bất biến**, vì vậy thao tác biến đổi không sửa nội dung đối tượng đã tồn tại. **equals()** kiểm tra nội dung, còn **==** kiểm tra xem hai tham chiếu có cùng đối tượng hay không. **String pool** là cơ chế interning cho các chuỗi hằng và những chuỗi được intern tường minh; cơ chế này giúp chia sẻ tham chiếu trong những trường hợp xác định nhưng không thay thế phép so sánh nội dung.
+**String is immutable**, so transformation operations do not modify the content of an existing object. **equals()** checks content, while **==** checks whether two references point to the same object. The **string pool** is an interning mechanism for constant strings and explicitly interned strings; it enables reference sharing in defined cases, but does not replace content comparison.
 
-Trong Java 27, hãy chọn phép so sánh dựa trên **ngữ nghĩa của bài toán**, không dựa trên tình cờ hai biến cùng tham chiếu. Khi xử lý văn bản thực tế, cần quan tâm thêm tới null, các đơn vị mã UTF-16, Unicode normalization và locale để có kết quả chính xác, dễ đọc và dễ bảo trì.
+In Java 27, choose your comparison based on **problem semantics**, not on the coincidence that two variables share a reference. When processing real-world text, also account for null, UTF-16 code units, Unicode normalization, and locale to obtain accurate, readable, and maintainable results.

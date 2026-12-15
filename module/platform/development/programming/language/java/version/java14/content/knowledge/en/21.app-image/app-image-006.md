@@ -1,15 +1,15 @@
-# Bổ sung launcher cho các điểm vào khác nhau trong app image với `jpackage --add-launcher`
+# Adding Launchers for Different Entry Points in an App Image with `jpackage --add-launcher`
 
-## 1. Bài học này giải quyết vấn đề gì?
+## 1. What problem does this lesson solve?
 
-Một ứng dụng Java có thể có **nhiều điểm vào (*entry points*)**: mở giao diện chính, chạy báo cáo, thực hiện thao tác quản trị, kiểm tra dữ liệu, hoặc khởi động cùng một chương trình với **tham số mặc định khác nhau**. Thay vì phát hành nhiều runtime Java độc lập, công cụ **`jpackage`** có thể tạo một **application image (`app-image`)** chứa:
+A Java application may have **multiple entry points**: opening the main UI, running a report, performing administrative tasks, checking data, or launching the same program with **different default arguments**. Instead of shipping multiple standalone Java runtimes, the **`jpackage`** tool can create a single **application image (`app-image`)** containing:
 
-- **Launcher chính**: được định nghĩa bởi các tùy chọn `--name`, `--main-jar`/`--module`, `--main-class`, `--arguments`, `--java-options`.
-- **Một hoặc nhiều launcher bổ sung**: khai báo bằng **`--add-launcher launcherName=propertiesFile`**.
-- **Payload ứng dụng** và một **runtime image** đóng gói chung (tạo qua `jlink` hoặc cung cấp bằng `--runtime-image`).
-- Các executable/điểm khởi động theo **hệ điều hành đích**, mỗi launcher có cấu hình điểm vào riêng.
+- **The primary launcher**: defined by `--name`, `--main-jar`/`--module`, `--main-class`, `--arguments`, and `--java-options`.
+- **One or more additional launchers**: declared via **`--add-launcher launcherName=propertiesFile`**.
+- **The application payload** and one shared **runtime image** (generated via `jlink` or provided with `--runtime-image`).
+- Executables/entry points for the **target operating system**, each launcher having its own entry-point configuration.
 
-Ví dụ minh họa trên Windows sau khi đóng gói:
+Illustrative example on Windows after packaging:
 
 ```text
 out/
@@ -17,44 +17,44 @@ out/
     ├── LearningTools.exe    ← demo.AppMain
     ├── ReportTool.exe       ← demo.ReportMain
     ├── AdminTool.exe        ← demo.AdminMain
-    ├── app/                  ← dữ liệu ứng dụng đóng gói
-    └── runtime/              ← Java runtime dùng chung
+    ├── app/                  ← packaged application data
+    └── runtime/              ← shared Java runtime
 ```
 
-Đây là sơ đồ khái niệm của **app-image Windows**; các file cấu hình, thư mục phụ có thể khác theo phiên bản JDK. Tên và vị trí launcher trên Linux/macOS cũng khác, nên không copy đường dẫn `.exe` sang hai hệ điều hành đó.
+This is a conceptual diagram of a **Windows app-image**; configuration files and auxiliary subdirectories may vary by JDK version. Launcher names and locations on Linux/macOS also differ, so do not copy `.exe` paths onto those two operating systems.
 
-**Tính hiện hành:** `jpackage` lần đầu xuất hiện ở **JDK 14** với trạng thái *incubating* (JEP 343), tiếp tục incubating ở JDK 15 và trở thành công cụ **production-ready từ JDK 16** (JEP 392). Trong JDK hiện đại, module là `jdk.jpackage`, **không** dùng tên module incubator `jdk.incubator.jpackage` hoặc các lệnh dành riêng cho giai đoạn thử nghiệm. Bài sử dụng công cụ và cú pháp được duy trì trong Java 17+, Java 21+, Java 25/26.
+**Currency:** `jpackage` first appeared in **JDK 14** in *incubating* state (JEP 343), continued incubating in JDK 15, and became a **production-ready tool in JDK 16** (JEP 392). In modern JDKs, the module is `jdk.jpackage`; do **not** use the incubator module name `jdk.incubator.jpackage` or commands specific to the experimental phase. This lesson uses tools and syntax maintained in Java 17+, Java 21+, and Java 25/26.
 
-## 2. Phân biệt launcher, entry point, app image và installer
+## 2. Distinguishing launcher, entry point, app image, and installer
 
-| Khái niệm | Vai trò | Điều không nên nhầm |
+| Concept | Role | What not to confuse it with |
 | --- | --- | --- |
-| **Entry point** | Method `public static void main(String[] args)` của class, hoặc main class trong module | Đây là logic Java, **không** tự tạo file chạy native |
-| **Launcher** | Chương trình khởi động native do `jpackage` tạo, biết gọi Java entry point và truyền args/JVM options | Không phải một Java runtime riêng cho từng launcher |
-| **Launcher chính** | Được khai báo ngay trên command line `jpackage` | Không cần `--add-launcher` cho launcher chính |
-| **Launcher bổ sung** | Được khai báo qua `--add-launcher name=propertiesFile` | Không nhất thiết là một ứng dụng độc lập khác; có thể chỉ là một chế độ chạy khác |
-| **App image** | Thư mục ứng dụng với launcher, payload và runtime cần thiết | Không phải `.msi`/`.exe installer` chỉ vì trong thư mục có launcher executable |
-| **Installer native** | Gói cài đặt hệ điều hành như MSI/EXE, PKG/DMG, DEB/RPM | Được tạo bằng `jpackage` với loại package phù hợp, cần công cụ/điều kiện của host |
+| **Entry point** | A class's `public static void main(String[] args)` method, or a module's main class | This is Java logic, and does **not** automatically create a native executable |
+| **Launcher** | Native startup program generated by `jpackage` that knows how to invoke the Java entry point and pass args/JVM options | Not a separate Java runtime per launcher |
+| **Primary launcher** | Declared directly on the `jpackage` command line | Does not require `--add-launcher` for the primary launcher |
+| **Additional launcher** | Declared via `--add-launcher name=propertiesFile` | Not necessarily a separate independent app; it can just be a different run mode |
+| **App image** | Application directory containing launchers, payload, and required runtime | Not an `.msi`/`.exe installer` merely because the directory contains launcher executables |
+| **Native installer** | Operating system installer package such as MSI/EXE, PKG/DMG, DEB/RPM | Created by `jpackage` with the matching package type, requiring host tools/conditions |
 
-`jpackage --type app-image` tạo **thư mục ứng dụng có thể chạy**. Nếu muốn tạo bộ cài, có thể tạo một package native riêng từ cấu hình hoặc từ app image đã tạo theo khả năng của phiên bản JDK. **Không cần bộ cài** để thử ba launcher trong ví dụ.
+`jpackage --type app-image` creates a **runnable application directory**. If you want to create an installer, you can build a separate native package from the configuration or from the created app image depending on your JDK version's capabilities. **No installer is needed** to test the three launchers in the example.
 
-Điều cần nhớ: một `app-image` có thể có **nhiều launcher**, mỗi launcher chuyển tới một `main` khác nhau hoặc có arguments/JVM options riêng, nhưng thường **dùng chung payload và runtime**.
+Remember: a single `app-image` can contain **multiple launchers**, each targeting a different `main` or having its own arguments/JVM options, while typically **sharing the payload and runtime**.
 
-## 3. Cú pháp `--add-launcher` và cách hoạt động
+## 3. `--add-launcher` syntax and how it works
 
-Cú pháp tổng quát:
+General syntax:
 
 ```text
 jpackage ... --add-launcher launcher-name=path/to/launcher.properties
 ```
 
-- `launcher-name`: tên của launcher bổ sung; trong ví dụ Windows có tên `ReportTool`, kết quả là executable `ReportTool.exe`.
-- `path/to/launcher.properties`: **đường dẫn tới tệp Java properties** (có thể là tương đối hoặc tuyệt đối). File này cần **tồn tại lúc build**.
-- **Mỗi launcher bổ sung có một file properties** và một lần dùng `--add-launcher`.
-- Có thể **lặp `--add-launcher` nhiều lần** để thêm nhiều điểm vào.
-- `jpackage` tạo launcher chính từ **tùy chọn command line**, rồi dùng từng file properties để **kế thừa những tùy chọn chung, ghi đè các giá trị mà launcher phụ khai báo**.
+- `launcher-name`: name of the additional launcher; in the Windows example, `ReportTool` produces the executable `ReportTool.exe`.
+- `path/to/launcher.properties`: **path to a Java properties file** (can be relative or absolute). This file must **exist at build time**.
+- **Each additional launcher has one properties file** and one `--add-launcher` flag.
+- You can **repeat `--add-launcher` multiple times** to add multiple entry points.
+- `jpackage` builds the primary launcher from **command-line options**, then uses each properties file to **inherit shared options and override values declared by that secondary launcher**.
 
-Ví dụ:
+Example:
 
 ```text
 --name LearningTools
@@ -67,44 +67,44 @@ Ví dụ:
 --add-launcher AdminTool=admin.properties
 ```
 
-Launcher chính gọi `demo.AppMain`. Nếu `report.properties` có `main-class=demo.ReportMain`, `arguments=summary "North Region"` và `java-options=-Ddemo.mode=report`, launcher `ReportTool` chạy **`demo.ReportMain`**, không chạy `demo.AppMain`. Nếu launcher phụ **không chỉ định `main-jar`**, nó tiếp tục dùng JAR chính được khai báo từ command line.
+The primary launcher invokes `demo.AppMain`. If `report.properties` has `main-class=demo.ReportMain`, `arguments=summary "North Region"`, and `java-options=-Ddemo.mode=report`, the `ReportTool` launcher runs **`demo.ReportMain`**, not `demo.AppMain`. If the secondary launcher **does not specify `main-jar`**, it continues using the main JAR declared on the command line.
 
-### 3.1. Những khóa thường dùng trong properties file
+### 3.1. Commonly used keys in the properties file
 
-| Khóa | Ý nghĩa | Ví dụ |
+| Key | Meaning | Example |
 | --- | --- | --- |
-| `main-class` | Java class có điểm vào cần chạy | `main-class=demo.ReportMain` |
-| `main-jar` | JAR chính cho launcher classpath, relative với `--input` | `main-jar=reports.jar` |
-| `module` | Module/name của class chính cho ứng dụng modular | `module=com.example.reports/com.example.reports.Main` |
-| `arguments` | Tham số ứng dụng **mặc định**, dùng khi người dùng không đưa arguments lúc gọi launcher | `arguments=summary "North Region"` |
-| `java-options` | Tùy chọn JVM của launcher đó | `java-options=-Ddemo.mode=report` |
-| `icon` | Icon riêng của launcher nếu muốn và platform hỗ trợ | `icon=icons/report.ico` trên Windows |
-| `win-console` | Chọn launcher Windows dạng console | `win-console=true` |
+| `main-class` | Java class containing the entry point to run | `main-class=demo.ReportMain` |
+| `main-jar` | Main JAR for the launcher classpath, relative to `--input` | `main-jar=reports.jar` |
+| `module` | Module/main class name for modular applications | `module=com.example.reports/com.example.reports.Main` |
+| `arguments` | **Default** application arguments, used when the user passes no arguments when invoking the launcher | `arguments=summary "North Region"` |
+| `java-options` | JVM options for that launcher | `java-options=-Ddemo.mode=report` |
+| `icon` | Dedicated icon for the launcher if desired and supported by the platform | `icon=icons/report.ico` on Windows |
+| `win-console` | Select a Windows console-mode launcher | `win-console=true` |
 
-Theo tài liệu `jpackage` hiện hành, file properties còn có một số khóa như `description`, `launcher-as-service` và tùy chọn tạo menu/shortcut theo platform. **Không phải khóa nào cũng có mặt trên mọi JDK/platform**: xem tài liệu **của chính JDK dùng để đóng gói** và chọn các khóa thực sự cần thiết.
+According to current `jpackage` documentation, the properties file also supports keys such as `description`, `launcher-as-service`, and platform-specific menu/shortcut options. **Not every key is available on every JDK/platform**: consult the documentation **for the exact JDK used for packaging** and pick only the keys you actually need.
 
-Chú ý:
-- `main-class` dùng với cách đóng gói **`--main-jar`**, không dùng `--module` và `--main-jar` đồng thời.
-- `module` dành cho trường hợp đóng gói ứng dụng modular.
-- `arguments` không tương đương `java-options`: cái đầu truyền vào `main(String[] args)`, cái sau truyền cho JVM (ví dụ `-D` hoặc cấu hình heap).
-- `win-console` là cấu hình **chỉ áp dụng Windows**. Trên Linux/macOS, bỏ tùy chọn này và chọn launchers/GUI integration phù hợp.
-- File properties **không phải** nơi an toàn để lưu mật khẩu, token hoặc bí mật, vì cấu hình có thể hiện diện trong output/bundle và bị kiểm tra.
+Notes:
+- `main-class` is used with **`--main-jar`** packaging; do not use `--module` and `--main-jar` together.
+- `module` is for packaging modular applications.
+- `arguments` is not equivalent to `java-options`: the former is passed to `main(String[] args)`, while the latter is passed to the JVM (such as `-D` or heap configuration).
+- `win-console` is a **Windows-only** setting. On Linux/macOS, omit this option and use appropriate launcher/GUI integrations.
+- Properties files are **not** a safe place to store passwords, tokens, or secrets, because the configuration may be present in the output/bundle and inspected.
 
-## 4. Hai kiểu launcher bổ sung thường gặp
+## 4. Two common types of additional launchers
 
-### 4.1. Điểm vào khác class `main`
+### 4.1. Entry point in a different `main` class
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
 ```text
-demo.AppMain        → mở hoặc chạy chức năng chính
-demo.ReportMain     → tạo báo cáo
-demo.AdminMain      → công cụ quản trị/kiểm tra
+demo.AppMain        → open or run the main feature
+demo.ReportMain     → generate reports
+demo.AdminMain      → administration/inspection tool
 ```
 
-Cả ba class có thể nằm trong cùng `app.jar`. Launcher bổ sung chỉ cần khai báo **`main-class`** và những tùy chọn khác biệt; không bắt buộc phải tạo ba JAR riêng.
+All three classes can live inside the same `app.jar`. Additional launchers only need to declare **`main-class`** and the differing options; you do not have to build three separate JARs.
 
-Ví dụ `report.properties`:
+Example `report.properties`:
 
 ```properties
 main-class=demo.ReportMain
@@ -113,7 +113,7 @@ java-options=-Ddemo.mode=report
 win-console=true
 ```
 
-Ví dụ `admin.properties`:
+Example `admin.properties`:
 
 ```properties
 main-class=demo.AdminMain
@@ -122,33 +122,33 @@ java-options=-Ddemo.mode=admin
 win-console=true
 ```
 
-Trong cả hai file, **không** có `main-jar`, vì chúng kế thừa `app.jar` từ launcher chính. Điều kiện cần là các class `demo.ReportMain` và `demo.AdminMain` **thực sự nằm trong JAR đóng gói** và có method `main` hợp lệ.
+In both files, `main-jar` is **absent**, because they inherit `app.jar` from the primary launcher. The requirement is that `demo.ReportMain` and `demo.AdminMain` **actually exist in the packaged JAR** and have valid `main` methods.
 
-### 4.2. Cùng class `main` nhưng chế độ chạy khác
+### 4.2. Same `main` class but different run modes
 
-Đôi khi điểm vào **giữ nguyên một class** nhưng launcher có arguments khác nhau. Ví dụ class `demo.AppMain` phân tích `args[0]`:
+Sometimes the entry point **stays the same class**, yet the launchers carry different arguments. For example, `demo.AppMain` inspects `args[0]`:
 
 ```properties
 arguments=diagnose
 java-options=-Ddemo.mode=diagnostic
 ```
 
-Nếu không có `main-class` thì launcher phụ **kế thừa main class chính**; khi chạy launcher phụ không truyền args, Java main nhận `"diagnose"` thay vì `"home"`. Điều này phù hợp với các lối tắt “mở app thông thường”, “chạy công cụ chẩn đoán”, “chạy job định kỳ” có cùng codebase.
+If `main-class` is omitted, the secondary launcher **inherits the primary main class**; when running the secondary launcher without arguments, Java `main` receives `"diagnose"` instead of `"home"`. This fits shortcuts like "open standard app", "run diagnostics tool", or "run scheduled job" sharing the same codebase.
 
-Tuy nhiên, không nên lạm dụng việc dùng arguments để phân chia các quyền nghiệp vụ. **Tên launcher `AdminTool` không làm người dùng có đặc quyền quản trị**. Kiểm tra xác thực, ủy quyền và quy định bảo mật vẫn phải được thực thi trong logic Java và phía hệ thống.
+However, do not misuse arguments to split business permissions. **The launcher name `AdminTool` does not grant users administrative privileges**. Authentication, authorization, and security checks must still be enforced in Java logic and on the system side.
 
-## 5. Chuẩn bị dự án ví dụ hoàn chỉnh (Java 17+)
+## 5. Preparing a complete example project (Java 17+)
 
-Ví dụ này dùng **bốn file Java** trong package `demo`. Cả ba launcher sẽ:
+This example uses **four Java files** in package `demo`. All three launchers will:
 
-1. Ghi tên entry class đang chạy.
-2. Ghi arguments đã được launcher truyền vào.
-3. Ghi Java system property `demo.mode` để chứng minh `java-options` được áp dụng riêng.
-4. Ghi kết quả vào file nhỏ trong một **thư mục test độc lập** đã chỉ định qua environment variable `JPACKAGE_DEMO_OUTPUT`, đồng thời in stdout.
+1. Record the name of the running entry class.
+2. Record the arguments passed by the launcher.
+3. Record the Java system property `demo.mode` to demonstrate that `java-options` is applied individually.
+4. Write the result to a small file inside an **independent test directory** specified via the `JPACKAGE_DEMO_OUTPUT` environment variable, while also printing to stdout.
 
-Cách ghi ra thư mục test độc lập tránh yêu cầu app image phải có quyền ghi vào chính thư mục đã đóng gói.
+Writing to an independent test directory avoids requiring the app image to have write permissions inside its own packaged directory.
 
-Cấu trúc đầu vào:
+Input structure:
 
 ```text
 project/
@@ -160,11 +160,11 @@ project/
 │       └── AdminMain.java
 ├── report.properties
 ├── admin.properties
-├── classes/                ← được javac tạo
+├── classes/                ← created by javac
 ├── input/
-│   └── app.jar             ← được jar tạo
-├── out/                   ← được jpackage tạo
-└── logs/                  ← output chạy thử
+│   └── app.jar             ← created by jar
+├── out/                   ← created by jpackage
+└── logs/                  ← test run output
 ```
 
 ### 5.1. File `src/demo/DemoOutput.java`
@@ -189,9 +189,9 @@ public final class DemoOutput {
 }
 ```
 
-Method `record` nhận tên entry point, nối arguments bằng dấu `|` và đọc `-Ddemo.mode` từ JVM. `System.getenv("JPACKAGE_DEMO_OUTPUT")` **phải được đặt** trước khi chạy demo; nếu biến môi trường thiếu, đoạn minh họa có thể thất bại vì path không có giá trị. Phần hướng dẫn chạy ở mục 7 sẽ đặt biến này.
+The `record` method takes the entry point name, joins arguments with `|`, and reads `-Ddemo.mode` from the JVM. `System.getenv("JPACKAGE_DEMO_OUTPUT")` **must be set** before running the demo; if the environment variable is missing, the demo snippet may fail because the path has no value. The run instructions in section 7 will set this variable.
 
-Trong ứng dụng thật, không cần ép mọi launcher ghi log vào file như vậy; đây chỉ là cơ chế kiểm thử đầu ra **độc lập và dễ đối chiếu**.
+In real applications, you do not need to force every launcher to write logs to files like this; this is simply an **independent, easy-to-verify** test output mechanism.
 
 ### 5.2. File `src/demo/AppMain.java`
 
@@ -205,7 +205,7 @@ public class AppMain {
 }
 ```
 
-Đây là **entry point chính**. Khi chạy với launcher `LearningTools`, dự kiến nhận argument `home` và system property `demo.mode=primary`.
+This is the **primary entry point**. When run with the `LearningTools` launcher, it is expected to receive argument `home` and system property `demo.mode=primary`.
 
 ### 5.3. File `src/demo/ReportMain.java`
 
@@ -219,7 +219,7 @@ public class ReportMain {
 }
 ```
 
-Đây là **entry point báo cáo**. `report.properties` chỉ định `main-class=demo.ReportMain`, arguments mặc định gồm **hai phần tử** `summary` và `North Region`; dấu nháy kép trong properties bảo đảm nhóm thứ hai là **một argument có khoảng trắng**.
+This is the **report entry point**. `report.properties` specifies `main-class=demo.ReportMain`, and the default arguments consist of **two elements**, `summary` and `North Region`; the double quotes in the properties file ensure the second group is **a single argument containing a space**.
 
 ### 5.4. File `src/demo/AdminMain.java`
 
@@ -233,11 +233,11 @@ public class AdminMain {
 }
 ```
 
-Đây là entry point quản trị **chỉ về tên gọi và chức năng Java của ví dụ**; nó không tự yêu cầu hay tự cấp quyền nâng cao trên Windows.
+This is an administrative entry point **only in name and Java functionality for the example**; it does not automatically request or grant elevated privileges on Windows.
 
-## 6. File properties cho launcher báo cáo và launcher quản trị
+## 6. Properties files for the report and admin launchers
 
-Tạo hai file cùng cấp với thư mục `src`.
+Create two files alongside the `src` directory.
 
 **`report.properties`**:
 
@@ -257,17 +257,17 @@ java-options=-Ddemo.mode=admin
 win-console=true
 ```
 
-Các dòng `win-console=true` có ích cho **demo trên Windows**, vì các entry points in stdout. Với app GUI, có thể không muốn launcher console mở cửa sổ; với Linux/macOS hãy bỏ dòng `win-console`.
+The `win-console=true` lines are useful for **demos on Windows**, because the entry points print to stdout. For GUI apps, you may not want a console launcher opening a window; on Linux/macOS omit the `win-console` line.
 
-**Vì sao không cần `main-jar=app.jar` trong cả hai file?** `--add-launcher` tạo launcher thay thế dựa trên các tùy chọn của launcher chính. Chỉ `main-class`, `arguments` và `java-options` được ghi đè; `main-jar` được kế thừa nếu không chỉ định lại.
+**Why is `main-jar=app.jar` not needed in either file?** `--add-launcher` builds alternative launchers based on the primary launcher's options. Only `main-class`, `arguments`, and `java-options` are overridden; `main-jar` is inherited unless specified again.
 
-Các properties là dữ liệu **cấu hình build**. Không chép nguyên thông tin bí mật, mật khẩu cơ sở dữ liệu, token API vào `java-options=-Dsecret=...` vì người dùng có quyền đọc image có thể thấy các cài đặt đó.
+Properties are **build configuration data**. Do not paste secrets, database passwords, or API tokens into `java-options=-Dsecret=...` because anyone with read access to the image can inspect those settings.
 
-## 7. Biên dịch, tạo JAR và chạy `jpackage` (Windows PowerShell)
+## 7. Compiling, building the JAR, and running `jpackage` (Windows PowerShell)
 
-Ví dụ dùng **PowerShell** trên Windows, trong thư mục `project` nói ở mục 5. Trên Linux/macOS, cú pháp shell và đường dẫn executable khác, nhưng tư tưởng `--add-launcher` giống nhau.
+The example uses **PowerShell** on Windows in the `project` directory described in section 5. On Linux/macOS, shell syntax and executable paths differ, yet the `--add-launcher` concept is identical.
 
-### 7.1. Kiểm tra công cụ
+### 7.1. Verify tools
 
 ```powershell
 java -version
@@ -276,9 +276,9 @@ jar --version
 jpackage --version
 ```
 
-`jpackage` là **công cụ của JDK**, không phải một thư viện Maven dependency cần thêm vào Java source. Nên sử dụng JDK có `jpackage` hiện hành, tối thiểu từ Java 16 cho trạng thái production-ready, và đóng gói trên **chính loại hệ điều hành đích**. Ví dụ đã được kiểm chứng với JDK 24.0.2 trên Windows, trong khi mã Java được biên dịch với `--release 17` để tương thích API Java 17.
+`jpackage` is a **JDK tool**, not a Maven library dependency to add to Java source. Use a JDK with current `jpackage`—at least Java 16 for production-ready status—and package on the **exact target OS type**. The example was verified with JDK 24.0.2 on Windows, while Java code was compiled with `--release 17` for Java 17 API compatibility.
 
-### 7.2. Tạo thư mục và biên dịch tất cả entry points
+### 7.2. Create directories and compile all entry points
 
 ```powershell
 $dirs = @(".\src\demo", ".\classes", ".\input", ".\out", ".\logs")
@@ -294,7 +294,7 @@ jar --create --file .\input\app.jar -C .\classes .
 jar --list --file .\input\app.jar
 ```
 
-Kết quả `jar --list` có thể chứa metadata và những entry tương tự:
+The `jar --list` output may include metadata and entries similar to:
 
 ```text
 META-INF/
@@ -306,11 +306,11 @@ demo/DemoOutput.class
 demo/ReportMain.class
 ```
 
-**Điều kiện quan trọng:** trong `app.jar` phải có **tất cả** main classes mà các launcher phụ tham chiếu. Trong lệnh build phía dưới, `--main-jar app.jar` được hiểu là file `app.jar` **tương đối với `--input input`**, không phải một file cần được tìm trong thư mục `src`.
+**Important requirement:** `app.jar` must contain **all** main classes referenced by the secondary launchers. In the build command below, `--main-jar app.jar` is resolved as `app.jar` **relative to `--input input`**, not a file searched in `src`.
 
-JAR này được tạo không cần `Main-Class` trong manifest, vì `jpackage` sẽ được chỉ rõ `--main-class demo.AppMain` và từng launcher phụ có `main-class` riêng. Nếu một JAR có manifest khác, vẫn nên truyền cấu hình tường minh để tránh entry point bị xác định sai.
+This JAR is created without `Main-Class` in its manifest, because `jpackage` will be explicitly given `--main-class demo.AppMain` and each secondary launcher has its own `main-class`. If a JAR has a different manifest, it is still best to pass explicit configuration to avoid selecting the wrong entry point.
 
-### 7.3. Tạo một app image với ba launchers
+### 7.3. Create a single app image with three launchers
 
 ```powershell
 $jpackageArgs = @(
@@ -330,9 +330,9 @@ $jpackageArgs = @(
 jpackage @jpackageArgs
 ```
 
-Phần `@jpackageArgs` là **PowerShell argument splatting**, chỉ dùng để gửi các phần tử argument cho lệnh `jpackage`; không phải Java annotation hay một tùy chọn đặc biệt của `jpackage`. Có thể viết tất cả thành một dòng CLI tương đương nếu muốn.
+`@jpackageArgs` is **PowerShell argument splatting**, used solely to pass argument elements to `jpackage`; it is not a Java annotation or a special `jpackage` option. You can write everything on one equivalent CLI line if preferred.
 
-Kết quả trên Windows là thư mục `out\LearningTools` gồm các executables:
+The result on Windows is the `out\LearningTools` directory containing the executables:
 
 ```text
 LearningTools.exe
@@ -340,11 +340,11 @@ ReportTool.exe
 AdminTool.exe
 ```
 
-Các file `.exe` trên cùng dùng **runtime và payload được đóng gói trong app image**. Lệnh tạo image đã được chạy thành công trong môi trường test Windows/JDK 24.0.2; không cần cài đặt MSI hoặc WiX chỉ để tạo `--type app-image`.
+These `.exe` files share the **runtime and payload packaged inside the app image**. The image creation command ran successfully in the Windows/JDK 24.0.2 test environment; there is no need to install MSI or WiX just to build `--type app-image`.
 
-### 7.4. Chạy từng launcher và đối chiếu kết quả
+### 7.4. Run each launcher and compare results
 
-Trước khi chạy, đặt biến môi trường mà `DemoOutput` dùng để ghi file kiểm thử:
+Before running, set the environment variable used by `DemoOutput` to write test files:
 
 ```powershell
 $env:JPACKAGE_DEMO_OUTPUT = (Resolve-Path .\logs).Path
@@ -354,7 +354,7 @@ $env:JPACKAGE_DEMO_OUTPUT = (Resolve-Path .\logs).Path
 .\out\LearningTools\AdminTool.exe
 ```
 
-**Stdout đã kiểm chứng** khi chạy lần lượt:
+**Verified stdout** when run sequentially:
 
 ```text
 entry=AppMain
@@ -368,24 +368,24 @@ args=check
 mode=admin
 ```
 
-Đây là **ba khối output**, mỗi launcher có ba dòng. Đồng thời có các tệp `logs\AppMain.txt`, `logs\ReportMain.txt` và `logs\AdminMain.txt` chứa đúng các dòng tương ứng.
+These are **three output blocks**, three lines per launcher. Meanwhile, `logs\AppMain.txt`, `logs\ReportMain.txt`, and `logs\AdminMain.txt` contain the exact corresponding lines.
 
-Kết luận từ output:
+Conclusions from the output:
 
-1. **`LearningTools.exe` gọi `demo.AppMain`** với default argument `home`, JVM property `demo.mode=primary`.
-2. **`ReportTool.exe` gọi `demo.ReportMain`** với hai default arguments `summary` và `North Region`, property `demo.mode=report`.
-3. **`AdminTool.exe` gọi `demo.AdminMain`** với default argument `check`, property `demo.mode=admin`.
-4. Cả ba launcher nằm trong **cùng một app-image**. Chỉ đổi file launcher được chạy đã chọn một Java main class khác, không cần chuyển classpath thủ công tại runtime.
+1. **`LearningTools.exe` invokes `demo.AppMain`** with default argument `home` and JVM property `demo.mode=primary`.
+2. **`ReportTool.exe` invokes `demo.ReportMain`** with two default arguments `summary` and `North Region`, and property `demo.mode=report`.
+3. **`AdminTool.exe` invokes `demo.AdminMain`** with default argument `check` and property `demo.mode=admin`.
+4. All three launchers reside in **the same app-image**. Merely switching which launcher executable runs selects a different Java main class without manually switching classpaths at runtime.
 
-### 7.5. Tham số người dùng truyền trực tiếp có thể thay thế `arguments` mặc định
+### 7.5. User-supplied arguments can replace default `arguments`
 
-Theo tài liệu `jpackage`, default `--arguments` hoặc `arguments` trong properties chỉ được dùng **khi người dùng không truyền arguments vào launcher**. Ví dụ:
+According to `jpackage` documentation, default `--arguments` or `arguments` in properties are only used **when the user passes no arguments to the launcher**. For example:
 
 ```powershell
 .\out\LearningTools\ReportTool.exe custom
 ```
 
-**Kết quả đã kiểm chứng:**
+**Verified output:**
 
 ```text
 entry=ReportMain
@@ -393,239 +393,239 @@ args=custom
 mode=report
 ```
 
-Lần này `ReportMain` nhận **`custom`**, không phải `summary|North Region`. Điều đó không làm đổi main class hoặc JVM property: chỉ các arguments mặc định của ứng dụng bị thay bằng arguments được cung cấp ở lúc chạy.
+This time `ReportMain` receives **`custom`**, not `summary|North Region`. That does not alter the main class or JVM property: only the default application arguments were replaced by the arguments supplied at launch time.
 
-**Đừng nhầm:** arguments đi **sau** tên launcher là các **tham số ứng dụng**; `--java-options` là tùy chọn JVM đã cố định vào launcher khi build, không phải các flags có thể tùy ý thêm từ CLI của launcher đã đóng gói.
+**Do not confuse:** arguments **after** the launcher name are **application arguments**; `--java-options` are JVM options baked into the launcher at build time, not flags arbitrarily appended from the packaged launcher's CLI.
 
-## 8. Kế thừa và ghi đè cấu hình launcher
+## 8. Inheritance and overriding of launcher configuration
 
-`--add-launcher` tạo **alternative launchers** từ cấu hình chung của launcher chính, sau đó áp dụng các khóa riêng của file properties.
+`--add-launcher` creates **alternative launchers** from the primary launcher's shared configuration, then applies the keys from each properties file.
 
-| Thuộc tính | Launcher chính `LearningTools` | `ReportTool` | `AdminTool` |
+| Property | Primary launcher `LearningTools` | `ReportTool` | `AdminTool` |
 | --- | --- | --- | --- |
-| `main-jar` | `app.jar` | Kế thừa `app.jar` | Kế thừa `app.jar` |
+| `main-jar` | `app.jar` | Inherits `app.jar` | Inherits `app.jar` |
 | `main-class` | `demo.AppMain` | `demo.ReportMain` | `demo.AdminMain` |
 | Default `arguments` | `home` | `summary "North Region"` | `check` |
 | `java-options` | `-Ddemo.mode=primary` | `-Ddemo.mode=report` | `-Ddemo.mode=admin` |
 | Windows console | `--win-console` | `win-console=true` | `win-console=true` |
-| Runtime | Image của `LearningTools` | Chia sẻ | Chia sẻ |
+| Runtime | Image of `LearningTools` | Shared | Shared |
 
-Trong JDK đã thử, thiết lập `java-options=-Ddemo.mode=report` của `ReportTool` ghi đè tùy chọn JVM ở launcher chính đúng như hợp đồng. Nếu muốn **giữ các tùy chọn JVM chung và bổ sung tùy chọn riêng**, hãy thiết kế list `java-options` tương ứng một cách tường minh và kiểm tra thứ tự/độ ưu tiên, tránh mặc định rằng mọi giá trị được cộng dồn như bạn kỳ vọng.
+In the tested JDK, `ReportTool`'s `java-options=-Ddemo.mode=report` setting overrides the primary launcher's JVM option per contract. If you want to **keep shared JVM options and add launcher-specific ones**, design the corresponding `java-options` list explicitly and test order/precedence rather than assuming all values accumulate as you expect.
 
-### 8.1. Launcher khác cùng JAR so với launcher khác JAR
+### 8.1. Different launchers sharing a JAR vs. using different JARs
 
-**Trường hợp cùng JAR (demo):** tất cả main classes nằm trong `app.jar`; thêm properties chứa `main-class` là đủ.
+**Same-JAR case (demo):** all main classes reside in `app.jar`; adding properties containing `main-class` suffices.
 
-**Trường hợp nhiều JAR:** có thể đóng gói các JAR cần thiết vào `--input`, rồi đặt `main-jar=reports.jar` và `main-class=...` trong properties tương ứng nếu muốn launcher phụ có JAR chính khác. **Đừng** chỉ tham chiếu một `reports.jar` không có trong payload; launcher có thể được tạo nhưng sẽ không khởi động đúng nếu thiếu class/dependency. Phải xác minh classpath, các dependencies và chạy thử mọi launcher trên image thực.
+**Multi-JAR case:** you can package required JARs into `--input`, then set `main-jar=reports.jar` and `main-class=...` in the corresponding properties file if a secondary launcher needs a different main JAR. **Do not** reference a `reports.jar` missing from the payload; the launcher might be generated yet fail to start due to missing classes/dependencies. You must verify the classpath, dependencies, and test running every launcher on the real image.
 
-Không coi `--add-launcher` là cơ chế tự động tải dependency từ Maven Central. `jpackage` đóng gói **các tài nguyên/dependencies do build cung cấp**, không chạy Maven/Gradle để tự giải quyết phần thiếu.
+Do not treat `--add-launcher` as a mechanism to automatically fetch dependencies from Maven Central. `jpackage` packages **resources/dependencies provided by the build**, and does not run Maven/Gradle to resolve missing pieces.
 
-## 9. Trường hợp ứng dụng modular (`--module`)
+## 9. Modular application case (`--module`)
 
-Khi code là ứng dụng Java **module** có `module-info.java` và các module được build trước, điểm vào chính có thể được xác định bằng:
+When the code is a **modular** Java application with `module-info.java` and pre-built modules, the primary entry point can be specified with:
 
 ```text
 --module com.example.app/com.example.app.Main
 ```
 
-Một launcher phụ có thể dùng file properties:
+A secondary launcher can use a properties file:
 
 ```properties
 module=com.example.tools/com.example.tools.ReportMain
 arguments=summary
 ```
 
-Đây là **mẫu cấu hình minh họa**, không phải bản build runnable của chương trình 4 file ở mục 5 (mục 5 dùng non-modular JAR). Với modular app:
+This is an **illustrative configuration snippet**, not a runnable build of the 4-file program in section 5 (section 5 uses a non-modular JAR). For modular apps:
 
-- Dùng `--module-path`/`-p` chứa các module cần thiết.
-- **Không trộn `--module` và `--main-jar`** cho cùng cấu hình launcher.
-- Đảm bảo runtime image tạo bởi `jlink` có **cả module** chứa entry point phụ và dependencies của module đó. Khi cần, bổ sung modules qua `--add-modules` hoặc tạo runtime image thích hợp rồi dùng `--runtime-image`.
-- Kiểm tra các module path, tên main class có thể truy cập, và chạy thử launcher phụ trên đúng platform.
+- Use `--module-path`/`-p` containing the required modules.
+- **Do not mix `--module` and `--main-jar`** for the same launcher configuration.
+- Ensure the runtime image created by `jlink` includes **both the module** containing the secondary entry point and its dependencies. When needed, add modules via `--add-modules` or create a suitable runtime image and pass `--runtime-image`.
+- Check module paths, verify the main class is accessible, and test running the secondary launcher on the right platform.
 
-Điểm quan trọng: thêm `module=...` trong file launcher **không thể khôi phục** một module bị loại khỏi runtime image khi build. Nếu launcher phụ chạy vào module khác, phải bảo đảm runtime chứa các module tương ứng.
+Key point: adding `module=...` in a launcher file **cannot restore** a module omitted from the runtime image during build. If a secondary launcher targets another module, ensure the runtime contains the corresponding modules.
 
-## 10. App image trên Windows, Linux và macOS
+## 10. App images on Windows, Linux, and macOS
 
-`jpackage` hỗ trợ tạo output theo host, nhưng **không hỗ trợ cross-platform packaging trực tiếp**. Một build chạy trên Windows tạo image/bundle kiểu Windows; để tạo image cho Linux hoặc macOS, chạy `jpackage` trên hệ điều hành tương ứng.
+`jpackage` supports creating outputs for the host OS, yet **does not support direct cross-platform packaging**. A build run on Windows creates a Windows-style image/bundle; to create an image for Linux or macOS, run `jpackage` on the corresponding operating system.
 
-| Nền tảng | Launcher có hình thức phổ biến | Lưu ý |
+| Platform | Typical launcher form | Notes |
 | --- | --- | --- |
-| Windows | File `.exe` trong application image | `--win-console`/`win-console=true` có ích cho CLI; icon thường là `.ico` |
-| Linux | File executable dưới cấu trúc image của Linux | Quyền thực thi, library system, shortcut và package DEB/RPM phụ thuộc môi trường |
-| macOS | Launcher nằm trong bundle `.app` theo cấu trúc của macOS | Code signing/notarization và bundle metadata có thể quan trọng khi phân phối |
+| Windows | `.exe` file inside the application image | `--win-console`/`win-console=true` helps for CLI; icons are typically `.ico` |
+| Linux | Executable file under the Linux image layout | Execute permissions, system libraries, shortcuts, and DEB/RPM packaging depend on environment |
+| macOS | Launcher inside a `.app` bundle per macOS layout | Code signing/notarization and bundle metadata can be critical for distribution |
 
-**`--type app-image` khác `--type exe/msi/deb/rpm/pkg/dmg`.** App image cho phép kiểm thử **cả ba launcher ngay từ output folder** trước khi tạo installer. Cách này đặc biệt hữu ích để tránh phát hiện lỗi `main-class` hoặc `arguments` sau khi đã đưa package cho người dùng.
+**`--type app-image` differs from `--type exe/msi/deb/rpm/pkg/dmg`.** An app image lets you test **all three launchers right from the output folder** before creating an installer. This is especially useful to avoid discovering `main-class` or `arguments` errors after shipping a package to users.
 
-### 10.1. Windows console và GUI launcher
+### 10.1. Windows console and GUI launchers
 
-Ứng dụng dòng lệnh cần xem stdout/stderr thường dùng:
+Command-line apps needing stdout/stderr visibility typically use:
 
 ```text
 --win-console
 ```
 
-với launcher chính và:
+for the primary launcher and:
 
 ```properties
 win-console=true
 ```
 
-trong properties của launcher phụ. Với GUI JavaFX/Swing, có thể muốn launcher dạng GUI để không xuất hiện cửa sổ console. **Không sao chép `win-console` sang Linux/macOS.**
+in the secondary launcher's properties. For JavaFX/Swing GUIs, you may want GUI-mode launchers so no console window pops up. **Do not copy `win-console` to Linux/macOS.**
 
-### 10.2. App image có thể được phân phối theo thư mục
+### 10.2. App images can be distributed as directories
 
-Một app image thường được dùng để thử nội bộ, đóng gói lại hoặc tạo installer sau đó. Khi chuyển image sang máy khác, **giữ nguyên cấu trúc thư mục** và mọi file runtime/payload đi kèm; không copy riêng `ReportTool.exe` hoặc `AdminTool.exe` rồi kỳ vọng chúng hoạt động như standalone executable hoàn toàn độc lập.
+An app image is commonly used for internal testing, repackaging, or creating an installer afterward. When transferring the image to another machine, **preserve the directory structure** and all accompanying runtime/payload files; do not copy `ReportTool.exe` or `AdminTool.exe` alone expecting them to work as completely standalone executables.
 
-App-image không phải lời bảo đảm chạy được trên mọi phiên bản hệ điều hành/CPU: khả năng tương thích phụ thuộc **OS, kiến trúc, native libraries**, việc ký ứng dụng và chính môi trường đích. Test trên OS/architecture mục tiêu.
+An app-image does not guarantee execution across every OS version/CPU: compatibility depends on **OS, architecture, native libraries**, code signing, and the target environment itself. Test on the target OS/architecture.
 
-## 11. Các bước kiểm thử multi-launcher trước khi phát hành
+## 11. Multi-launcher testing steps before release
 
-Một bảng kiểm thử tối thiểu cho ví dụ:
+A minimal test matrix for the example:
 
-| Kiểm thử | Hành động | Kỳ vọng |
+| Test | Action | Expected |
 | --- | --- | --- |
-| **L1 — main launcher** | Chạy `LearningTools.exe` không args | `entry=AppMain`, `args=home`, `mode=primary` |
-| **L2 — report launcher** | Chạy `ReportTool.exe` không args | `entry=ReportMain`, `args=summary|North Region`, `mode=report` |
-| **L3 — admin launcher** | Chạy `AdminTool.exe` không args | `entry=AdminMain`, `args=check`, `mode=admin` |
-| **L4 — override mặc định** | Chạy `ReportTool.exe custom` | `entry=ReportMain`, `args=custom`, `mode=report` |
-| **L5 — đủ classes** | Kiểm tra `jar --list --file input\app.jar` | Có `demo/AppMain.class`, `demo/ReportMain.class`, `demo/AdminMain.class` |
-| **L6 — đủ native launchers** | Liệt kê file `.exe` trong app image | Có `LearningTools.exe`, `ReportTool.exe`, `AdminTool.exe` |
-| **L7 — không phụ thuộc JDK ngoài** | Chạy trên máy test tương thích chỉ có app image | Launcher dùng runtime đóng gói, không bắt người dùng tự cài JDK đầy đủ |
-| **L8 — lỗi thiếu file/dependency** | Thử bỏ một JAR cần thiết trong build thử nghiệm | Phát hiện sớm qua build/smoke test thay vì để lỗi tới production |
+| **L1 — main launcher** | Run `LearningTools.exe` with no args | `entry=AppMain`, `args=home`, `mode=primary` |
+| **L2 — report launcher** | Run `ReportTool.exe` with no args | `entry=ReportMain`, `args=summary\|North Region`, `mode=report` |
+| **L3 — admin launcher** | Run `AdminTool.exe` with no args | `entry=AdminMain`, `args=check`, `mode=admin` |
+| **L4 — default override** | Run `ReportTool.exe custom` | `entry=ReportMain`, `args=custom`, `mode=report` |
+| **L5 — all classes present** | Inspect `jar --list --file input\app.jar` | Contains `demo/AppMain.class`, `demo/ReportMain.class`, `demo/AdminMain.class` |
+| **L6 — all native launchers** | List `.exe` files in app image | Contains `LearningTools.exe`, `ReportTool.exe`, `AdminTool.exe` |
+| **L7 — no external JDK** | Run on a compatible test machine with only the app image | Launchers use bundled runtime, without requiring users to install a full JDK |
+| **L8 — missing file/dependency failure** | Try omitting a required JAR in a test build | Caught early by build/smoke tests instead of failing in production |
 
-**Quan sát đã kiểm chứng:** trên Windows/JDK 24.0.2, `javac --release 17` biên dịch 4 class, `jar` tạo `app.jar`, `jpackage --type app-image` tạo **3 file .exe**, các launcher chạy với exit code 0, và cả bốn case L1–L4 cho đúng class/args/JVM property.
+**Verified observation:** on Windows/JDK 24.0.2, `javac --release 17` compiled 4 classes, `jar` created `app.jar`, `jpackage --type app-image` produced **3 `.exe` files**, the launchers ran with exit code 0, and all four cases L1–L4 yielded the exact expected class/args/JVM property.
 
-### 11.1. Test exit code và kết quả ngoài stdout
+### 11.1. Testing exit codes and non-stdout results
 
-Với CLI, nên kiểm tra `$LASTEXITCODE` sau khi chạy từng executable trong PowerShell. Trong demo, 3 launchers và lần chạy override đều trả **0**. Đối với GUI app, stdout/exit code chưa chắc là dấu hiệu đủ: cần smoke test giao diện, kiểm tra log ứng dụng và các thư viện native/runtime tương ứng.
+For CLI apps, check `$LASTEXITCODE` after running each executable in PowerShell. In the demo, all 3 launchers and the override run returned **0**. For GUI apps, stdout/exit code may not be a sufficient signal: smoke test the UI, inspect application logs, and verify corresponding native/runtime libraries.
 
-### 11.2. Test quyền truy cập và tài nguyên ghi
+### 11.2. Testing permissions and writable resources
 
-App image/installer có thể được đặt ở thư mục **không có quyền ghi cho user thường**. Trong demo, các log được ghi theo đường dẫn `JPACKAGE_DEMO_OUTPUT` trỏ vào `logs` của thư mục test do user sở hữu; không ghi mặc định vào cạnh launcher. Trong production, hãy chọn user-data directory phù hợp với hệ điều hành, không giả định application directory có thể sửa được.
+An app image/installer may be placed in a directory **without write permissions for regular users**. In the demo, logs are written via `JPACKAGE_DEMO_OUTPUT` pointing to `logs` in a user-owned test directory; do not write next to the launcher by default. In production, choose an OS-appropriate user-data directory rather than assuming the application directory is writable.
 
-## 12. Lỗi thường gặp khi thêm launcher
+## 12. Common mistakes when adding launchers
 
-### Lỗi A — Chỉ tạo properties nhưng không dùng `--add-launcher`
+### Mistake A — Creating properties files without passing `--add-launcher`
 
-`report.properties` nằm trên disk không có nghĩa `jpackage` tự quét và tạo `ReportTool.exe`. Phải truyền `--add-launcher ReportTool=report.properties` lúc build.
+Having `report.properties` on disk does not make `jpackage` scan for it and create `ReportTool.exe`. You must pass `--add-launcher ReportTool=report.properties` at build time.
 
-### Lỗi B — Dùng một file properties cho hai entry points khác nhau
+### Mistake B — Using one properties file for two different entry points
 
-Mỗi alternative launcher có cấu hình của riêng nó. Nếu muốn một launcher chạy `demo.ReportMain` và launcher khác chạy `demo.AdminMain`, hãy tạo **hai file** và truyền **hai lần `--add-launcher`**.
+Each alternative launcher has its own configuration. If you want one launcher running `demo.ReportMain` and another running `demo.AdminMain`, create **two files** and pass **`--add-launcher` twice**.
 
-### Lỗi C — Gõ sai tên `main-class`
+### Mistake C — Mistyping `main-class`
 
-`main-class=ReportMain` không tương đương `main-class=demo.ReportMain` nếu class thực thuộc package `demo`. Java runtime có thể báo không tìm thấy main class hoặc lỗi khởi động. Xác nhận bằng `jar --list` và thử `java -cp input\app.jar demo.ReportMain` (với environment cho demo) trước khi gọi `jpackage`.
+`main-class=ReportMain` is not equivalent to `main-class=demo.ReportMain` when the class actually belongs to package `demo`. The Java runtime may report main class not found or fail to start. Verify with `jar --list` and test `java -cp input\app.jar demo.ReportMain` (with the demo environment set) before calling `jpackage`.
 
-### Lỗi D — Không đưa JAR/dependencies vào `--input`
+### Mistake D — Omitting JARs/dependencies from `--input`
 
-`--main-jar app.jar` tìm trong input directory. Nếu class phụ nằm trong JAR khác, phải đưa JAR/dependencies đó vào payload và chỉ định cách chạy tương ứng. `jpackage` không tự giải quyết dependency qua Maven/Gradle.
+`--main-jar app.jar` searches inside the input directory. If a secondary class lives in another JAR, include that JAR/dependencies in the payload and specify the corresponding configuration. `jpackage` does not resolve dependencies via Maven/Gradle.
 
-### Lỗi E — Nhầm `--arguments` với `--java-options`
+### Mistake E — Confusing `--arguments` with `--java-options`
 
-`arguments=summary` trở thành một phần của `String[] args` trong Java main. `java-options=-Ddemo.mode=report` thiết lập Java system property. Đưa `-D...` vào `arguments` chỉ làm Java main nhìn thấy một chuỗi, không tự định nghĩa system property.
+`arguments=summary` becomes part of `String[] args` in Java `main`. `java-options=-Ddemo.mode=report` sets a Java system property. Putting `-D...` into `arguments` merely passes a string to Java `main` without defining a system property.
 
-### Lỗi F — Tưởng arguments mặc định luôn được nối thêm
+### Mistake F — Assuming default arguments are always appended
 
-Nếu người dùng chạy `ReportTool.exe custom`, arguments mặc định của launcher có thể bị **thay thế** bằng `custom`, như kiểm thử L4. Không dựa vào `arguments=...` như cơ chế bắt buộc để ép user đi qua một nhánh nghiệp vụ nhạy cảm.
+If the user runs `ReportTool.exe custom`, the launcher's default arguments can be **replaced** by `custom`, as shown in test L4. Do not rely on `arguments=...` as an enforced mechanism to force users down a sensitive business branch.
 
-### Lỗi G — Dùng cấu hình `win-console` trên nền tảng không phải Windows
+### Mistake G — Using `win-console` on non-Windows platforms
 
-`win-console=true` là tùy chọn Windows. Giữ properties theo OS hoặc bỏ hẳn dòng này trên platform khác. Kiểm tra cả launcher chính và phụ nếu muốn xem stdout của ứng dụng CLI.
+`win-console=true` is a Windows option. Keep properties OS-specific or omit this line altogether on other platforms. Test both primary and secondary launchers if you need CLI stdout.
 
-### Lỗi H — Ghi đè launcher config nhưng quên những settings chung
+### Mistake H — Overriding launcher config and forgetting shared settings
 
-Một launcher có `java-options` khác có thể ghi đè tùy chọn ở launcher chính. Nếu cả hai cần `-Dfile.encoding` hoặc thiết lập JVM khác, kiểm tra cấu hình cuối cùng của từng launcher; không mặc định mọi option được kế thừa cộng dồn.
+A launcher with its own `java-options` can override the primary launcher's options. If both need `-Dfile.encoding` or other JVM settings, verify the final configuration of each launcher rather than assuming all options accumulate.
 
-### Lỗi I — Tạo launcher phụ chạy module bị loại khỏi runtime
+### Mistake I — Adding a secondary launcher targeting a module excluded from the runtime
 
-Với modular app, runtime do `jlink` tạo có thể không bao gồm module chỉ được dùng bởi launcher phụ. Bổ sung module khi build hoặc cung cấp runtime image phù hợp, rồi chạy smoke test để phát hiện `Module ... not found`.
+For modular apps, the runtime generated by `jlink` may omit a module used only by a secondary launcher. Add the module during the build or supply a matching runtime image, then run smoke tests to catch `Module ... not found`.
 
-### Lỗi J — Chỉ chuyển một file .exe ra ngoài image
+### Mistake J — Moving a single `.exe` file outside the image
 
-Native launcher của `jpackage` thường phụ thuộc runtime, JAR payload và các file cấu hình cùng image. Copy riêng executable sang thư mục khác dễ gây lỗi. Phân phối **toàn bộ app image** hoặc installer được tạo từ nó.
+`jpackage` native launchers normally depend on the runtime, JAR payload, and configuration files inside the same image. Copying the executable alone to another directory easily causes errors. Distribute the **entire app image** or an installer built from it.
 
-### Lỗi K — Dùng đường dẫn chứa dấu cách mà không quote
+### Mistake K — Using unquoted paths containing spaces
 
-Với file properties nằm ở `C:\Work Files\report.properties`, hãy truyền cả argument `name=path` thành **một đối số duy nhất**, ví dụ trong PowerShell `"ReportTool=C:\Work Files\report.properties"`. File properties cũng cần quote các default arguments có khoảng trắng theo cú pháp jpackage, ví dụ `arguments=summary "North Region"`.
+For a properties file at `C:\Work Files\report.properties`, pass the entire `name=path` argument as **one single argument**, e.g. in PowerShell `"ReportTool=C:\Work Files\report.properties"`. Properties files also need quotes around default arguments containing spaces per jpackage syntax, e.g. `arguments=summary "North Region"`.
 
-### Lỗi L — Nhầm native launcher với security boundary
+### Mistake L — Mistaking a native launcher for a security boundary
 
-`AdminTool.exe` chỉ mở một điểm vào do bạn đặt tên. Nó **không tự xác thực tài khoản**, **không cấp quyền administrator** và **không tách sandbox**. Vẫn phải kiểm soát các operations nhạy cảm trong code Java và dịch vụ backend.
+`AdminTool.exe` merely opens an entry point you named. It **does not authenticate accounts**, **does not grant administrator privileges**, and **does not create a sandbox**. Sensitive operations must still be controlled in Java code and backend services.
 
-### Lỗi M — Dùng hướng dẫn `jdk.incubator.jpackage` cũ
+### Mistake M — Following old `jdk.incubator.jpackage` guides
 
-Module `jdk.incubator.jpackage` thuộc giai đoạn incubator của Java 14–15. Java 16+ đã chuyển sang công cụ chuẩn `jdk.jpackage`; trong dự án hiện đại dùng `jpackage` có sẵn trong JDK, không chép lại các flags cũ từ hướng dẫn incubator mà chưa kiểm tra.
+The `jdk.incubator.jpackage` module belonged to the Java 14–15 incubator phase. Java 16+ moved to the standard `jdk.jpackage` tool; in modern projects use `jpackage` included in the JDK, rather than copying old flags from incubator guides without verification.
 
-### Lỗi N — Tưởng `--add-launcher` chạy được từ `java`
+### Mistake N — Thinking `--add-launcher` works from `java`
 
-`--add-launcher` là tùy chọn của **công cụ `jpackage` khi tạo package/image**, không phải của `java` và không phải argument cho executable sau khi đóng gói. Muốn thay launcher properties, **rebuild image/package** theo quy trình build, thay vì kỳ vọng file `report.properties` bên ngoài sẽ được launcher xử lý lại tùy ý sau phát hành.
+`--add-launcher` is an option of the **`jpackage` tool when creating a package/image**, not an option of `java` or an argument for the executable after packaging. To change launcher properties, **rebuild the image/package** via the build pipeline rather than expecting an external `report.properties` file to be re-read arbitrarily after release.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-assessment exercises
 
-**Câu 1.** Muốn một app image có 1 launcher chính và 2 launchers phụ, phải có bao nhiêu lần `--add-launcher`?
+**Q1.** To create an app image with 1 primary launcher and 2 secondary launchers, how many `--add-launcher` flags are needed?
 
-**Đáp án:** **Hai lần**. Launcher chính được xác định từ command line; mỗi launcher phụ cần một file properties và một lần `--add-launcher`.
+**Answer:** **Two**. The primary launcher is defined from the command line; each secondary launcher requires one properties file and one `--add-launcher` flag.
 
-**Câu 2.** `report.properties` chỉ có `main-class=demo.ReportMain`, trong khi command line dùng `--main-jar app.jar --main-class demo.AppMain`. Launcher phụ sẽ dùng JAR nào?
+**Q2.** `report.properties` contains only `main-class=demo.ReportMain`, while the command line uses `--main-jar app.jar --main-class demo.AppMain`. Which JAR will the secondary launcher use?
 
-**Đáp án:** Dùng **`app.jar`** được kế thừa; điểm vào được ghi đè thành `demo.ReportMain`, với điều kiện class này nằm trong JAR.
+**Answer:** It uses **`app.jar`**, inherited from the primary launcher; the entry point is overridden to `demo.ReportMain`, provided that class exists in the JAR.
 
-**Câu 3.** Muốn truyền `-Ddemo.mode=report` vào JVM, nên đặt trong `arguments` hay `java-options`?
+**Q3.** To pass `-Ddemo.mode=report` to the JVM, should it be placed in `arguments` or `java-options`?
 
-**Đáp án:** `java-options`. `arguments` được truyền cho `main(String[] args)`, còn `-Ddemo.mode=report` là system property của JVM.
+**Answer:** `java-options`. `arguments` are passed to `main(String[] args)`, whereas `-Ddemo.mode=report` is a JVM system property.
 
-**Câu 4.** Vì sao `arguments=summary "North Region"` có dấu nháy kép?
+**Q4.** Why does `arguments=summary "North Region"` have double quotes?
 
-**Đáp án:** Để giá trị `North Region` có khoảng trắng được truyền như **một** argument. Trong demo, `args` có hai phần tử: `summary` và `North Region`.
+**Answer:** So that `North Region`, which contains a space, is passed as **one** argument. In the demo, `args` has two elements: `summary` and `North Region`.
 
-**Câu 5.** Nếu chạy `ReportTool.exe custom`, Java main nhận những default arguments nào?
+**Q5.** If you run `ReportTool.exe custom`, which default arguments does Java `main` receive?
 
-**Đáp án:** Nhận **`custom`** thay cho các default arguments vì người dùng đã truyền arguments ở thời điểm chạy launcher. Demo xác nhận `args=custom`.
+**Answer:** It receives **`custom`** instead of the default arguments because the user supplied arguments when running the launcher. The demo confirmed `args=custom`.
 
-**Câu 6.** `--type app-image` và `--type msi` có giống nhau không?
+**Q6.** Are `--type app-image` and `--type msi` the same?
 
-**Đáp án:** Không. `app-image` là thư mục ứng dụng có thể chạy; MSI là **native installer** Windows, có thêm yêu cầu và workflow đóng gói riêng.
+**Answer:** No. `app-image` is a runnable application directory; MSI is a Windows **native installer**, which has additional packaging requirements and workflows.
 
-**Câu 7.** Có thể dùng `jpackage` trên Windows để trực tiếp tạo file `.app` macOS không?
+**Q7.** Can `jpackage` on Windows directly create a macOS `.app`?
 
-**Đáp án:** Không. Công cụ đóng gói theo nền tảng host, không hỗ trợ build package trực tiếp xuyên platform; cần chạy trên macOS để tạo bundle/app image cho macOS.
+**Answer:** No. The tool packages for the host platform and does not support direct cross-platform package builds; you must run on macOS to build a macOS bundle/app image.
 
-**Câu 8.** Nếu thêm launcher phụ gọi main class ở một module khác, điều gì cần kiểm tra?
+**Q8.** If adding a secondary launcher calling a main class in another module, what must be checked?
 
-**Đáp án:** Module đó và dependencies phải có trong module path/runtime image, đồng thời main class phải chạy được; `module=...` trong properties không tự làm xuất hiện module bị bỏ khỏi runtime.
+**Answer:** That module and its dependencies must be present in the module path/runtime image, and the main class must be runnable; `module=...` in properties will not automatically bring back a module excluded from the runtime.
 
-**Câu 9.** `AdminTool.exe` có tự nâng quyền quản trị hệ điều hành khi chạy không?
+**Q9.** Does `AdminTool.exe` automatically elevate OS administrator privileges when run?
 
-**Đáp án:** Không. Tên launcher không cấp quyền. Phải dùng cơ chế xác thực, ủy quyền và kiểm soát quyền chính thức của ứng dụng/hệ điều hành.
+**Answer:** No. A launcher name grants no privileges. You must use official application/OS authentication, authorization, and access control mechanisms.
 
-**Câu 10.** Vì sao nên chạy smoke test từng launcher ngay khi tạo `app-image`?
+**Q10.** Why should you smoke test every launcher right when creating `app-image`?
 
-**Đáp án:** Vì mỗi launcher có thể chứa lỗi main class, argument quoting, JVM options, missing dependency hoặc module riêng. Kiểm thử tại giai đoạn app-image phát hiện lỗi **trước khi tạo installer và phân phối**.
+**Answer:** Because each launcher can harbor its own main class, argument quoting, JVM options, missing dependency, or module errors. Testing at the app-image stage catches bugs **before creating an installer and distributing**.
 
-## 14. Checklist khi triển khai multi-launcher trong dự án
+## 14. Checklist for deploying multi-launcher setups in projects
 
-- [ ] Dùng JDK có `jpackage` chuẩn (**Java 16+**), ưu tiên JDK phù hợp pipeline phát hành; không dựa vào module incubator cũ.
-- [ ] Xác định rõ entry point chính và các entry points bổ sung; mọi class cần có `public static void main(String[] args)` hoặc module main hợp lệ.
-- [ ] Chọn đúng kiểu đóng gói: non-modular `--main-jar` hoặc modular `--module`, không trộn vô lý.
-- [ ] Gom đủ JAR, classes, resources và dependencies vào `--input`/module path.
-- [ ] Tạo **một properties file cho mỗi launcher phụ** và truyền **một `--add-launcher` tương ứng**.
-- [ ] Dùng `main-class` hoặc `module` để chỉ định điểm vào; dùng `arguments` để đặt default args, `java-options` để cấu hình JVM.
-- [ ] Kiểm tra tên launcher không trùng và có ý nghĩa; tránh phụ thuộc đường dẫn không được quote khi có khoảng trắng.
-- [ ] Đối với console app Windows, kiểm tra `--win-console` và `win-console=true`; không áp dụng khóa Windows trên hệ khác.
-- [ ] Nếu launcher phụ thuộc module khác hoặc JAR khác, kiểm tra runtime image và dependencies thực.
-- [ ] Tạo **`--type app-image`** trước để chạy mọi launcher; xác minh class/args/JVM options/exit code hoặc kết quả GUI.
-- [ ] Kiểm tra behavior khi có arguments do user cung cấp, vì có thể thay thế default `arguments`.
-- [ ] Không lưu bí mật trực tiếp trong launcher properties; không suy ra quyền bảo mật từ tên launcher.
-- [ ] Phân phối **đầy đủ thư mục app image** hoặc tạo installer từ output; không copy riêng executable.
-- [ ] Test trên từng OS/architecture mục tiêu; `jpackage` **không** build native package cross-platform.
-- [ ] Khi thay entry point/properties, rebuild image theo CI/CD và kiểm chứng lại tất cả launcher.
+- [ ] Use a JDK with standard `jpackage` (**Java 16+**), preferring a JDK matching your release pipeline; do not rely on the old incubator module.
+- [ ] Clearly define the primary entry point and additional entry points; every class needs `public static void main(String[] args)` or a valid module main.
+- [ ] Choose the right packaging mode: non-modular `--main-jar` or modular `--module`, without mixing them improperly.
+- [ ] Gather all JARs, classes, resources, and dependencies into `--input`/module path.
+- [ ] Create **one properties file per secondary launcher** and pass a corresponding **`--add-launcher`**.
+- [ ] Use `main-class` or `module` to specify the entry point; use `arguments` for default args and `java-options` for JVM settings.
+- [ ] Verify launcher names are unique and meaningful; avoid unquoted paths containing spaces.
+- [ ] For Windows console apps, verify `--win-console` and `win-console=true`; do not apply Windows keys on other systems.
+- [ ] If a secondary launcher depends on another module or JAR, check the runtime image and actual dependencies.
+- [ ] Build **`--type app-image`** first to run all launchers; verify class/args/JVM options/exit code or GUI behavior.
+- [ ] Test behavior when user-supplied arguments are passed, as they can replace default `arguments`.
+- [ ] Do not store secrets directly in launcher properties; do not infer security privileges from launcher names.
+- [ ] Distribute the **complete app image directory** or build an installer from the output; do not copy executables alone.
+- [ ] Test on each target OS/architecture; `jpackage` does **not** cross-build native packages.
+- [ ] When changing entry points/properties, rebuild the image in CI/CD and re-verify all launchers.
 
-## 15. Tài liệu chính thức còn áp dụng
+## 15. Current official documentation
 
-1. [Oracle Java SE 26 — Packaging Tool User's Guide](https://docs.oracle.com/en/java/javase/26/jpackage/index.html): hướng dẫn đóng gói app images, ứng dụng có nhiều launcher, tùy chỉnh môi trường và platform.
-2. [Oracle Java SE 25 — `jpackage` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): `--type app-image`, `--input`, `--main-jar`, `--main-class`, `--module`, `--add-launcher` và các khóa properties đang được hỗ trợ.
-3. [Oracle Java SE 21 — Support Application Requirements / Add Launchers](https://docs.oracle.com/en/java/javase/21/jpackage/support-application-features.html): ví dụ định nghĩa thêm launcher bằng properties và arguments khác nhau.
-4. [Oracle Java SE 27 — `jpackage` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html): đối chiếu cú pháp `--add-launcher` và danh sách option hiện hành.
-5. [Oracle JDK 16 Release Notes — JEP 392](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): `jpackage` chuyển từ incubating (JDK 14–15) sang production-ready (JDK 16), module đổi thành `jdk.jpackage`.
-6. [Oracle Java SE 17 — `jpackage` Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): hướng dẫn tương thích khi dùng JDK 17.
+1. [Oracle Java SE 26 — Packaging Tool User's Guide](https://docs.oracle.com/en/java/javase/26/jpackage/index.html): guide to packaging app images, multi-launcher apps, environment customization, and platforms.
+2. [Oracle Java SE 25 — `jpackage` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): `--type app-image`, `--input`, `--main-jar`, `--main-class`, `--module`, `--add-launcher`, and supported properties keys.
+3. [Oracle Java SE 21 — Support Application Requirements / Add Launchers](https://docs.oracle.com/en/java/javase/21/jpackage/support-application-features.html): examples of defining additional launchers via properties and different arguments.
+4. [Oracle Java SE 27 — `jpackage` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html): reference for current `--add-launcher` syntax and option list.
+5. [Oracle JDK 16 Release Notes — JEP 392](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): `jpackage` transitioning from incubating (JDK 14–15) to production-ready (JDK 16), module renamed to `jdk.jpackage`.
+6. [Oracle Java SE 17 — `jpackage` Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): compatibility guide when using JDK 17.

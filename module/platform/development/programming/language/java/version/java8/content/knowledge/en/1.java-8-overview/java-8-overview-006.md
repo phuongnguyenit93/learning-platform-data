@@ -1,22 +1,22 @@
-# Thực hành trên JDK được hỗ trợ với nền tảng có nguồn gốc Java 8
+# Practicing on a Supported JDK Using Java 8 Foundations
 
-## 1. Mục tiêu và nguyên tắc lựa chọn JDK
+## 1. Objectives and JDK Selection Principles
 
-Bài này thực hành các tính năng **xuất hiện trong Java 8 nhưng vẫn được sử dụng trong Java hiện đại**: biểu thức lambda, functional interface, Stream API, Optional, java.time và CompletableFuture. Mục tiêu là hiểu và chạy được chúng trên một **JDK đang được nhà cung cấp cập nhật**, đồng thời biết khi nào cần giữ tương thích ngược với Java 8.
+This lesson provides hands-on practice with features **introduced in Java 8 that remain widely used in modern Java**: lambda expressions, functional interfaces, the Stream API, `Optional`, `java.time`, and `CompletableFuture`. The goal is to understand and run them on a **vendor-supported JDK** while knowing when backward compatibility with Java 8 must be preserved.
 
-Tính đến tháng 11/2026, **Java 25 là phiên bản LTS mới nhất**; Java 21 vẫn thuộc dòng LTS có hỗ trợ. Bạn có thể chọn bản phân phối OpenJDK được duy trì hoặc JDK do tổ chức phê duyệt. Chính sách cập nhật bảo mật, giấy phép và thời hạn hỗ trợ khác nhau theo nhà cung cấp; việc dùng một bản LTS không thay thế trách nhiệm cài bản vá.
+As of November 2026, **Java 25 is the latest LTS release**; Java 21 remains a supported LTS line. You can choose a maintained OpenJDK distribution or an organization-approved JDK. Security update policies, licensing, and support windows vary by vendor; using an LTS release does not replace the responsibility of applying patches.
 
-**Phân biệt:**
-- *Nguồn gốc Java 8*: API hoặc cú pháp ra đời trong Java 8, vẫn hữu ích hiện nay.
-- *JDK dùng để phát triển*: bộ công cụ thực tế đang cài, ví dụ JDK 21/25.
-- *Phiên bản Java tối thiểu khi chạy*: hợp đồng tương thích của artifact, do dự án quyết định.
-- *Runtime được hỗ trợ*: bản phát hành cụ thể còn được cung cấp cập nhật, khác với việc một đoạn bytecode về lý thuyết chạy được.
+**Distinctions:**
+- *Java 8 origin*: APIs or syntax introduced in Java 8 that remain useful today.
+- *Development JDK*: the actual toolkit installed on your machine, e.g., JDK 21/25.
+- *Minimum runtime Java version*: the artifact's compatibility contract, decided by the project.
+- *Supported runtime*: a specific release still receiving updates, distinct from whether bytecode can theoretically run.
 
-Bài này ưu tiên API còn áp dụng hiện nay. Không dùng applet, Java Web Start, API nội bộ `sun.*` hoặc hướng dẫn triển khai đã lỗi thời.
+This lesson prioritizes APIs still relevant today. Do not use applets, Java Web Start, internal `sun.*` APIs, or obsolete deployment guides.
 
-### Chuẩn bị và kiểm tra
+### Setup and Verification
 
-Cài **JDK** thay vì chỉ cài runtime, rồi mở terminal PowerShell, Command Prompt hoặc shell Unix:
+Install a **JDK** rather than just a runtime, then open PowerShell, Command Prompt, or a Unix shell:
 
 ~~~text
 java -version
@@ -24,29 +24,29 @@ javac -version
 javac --help
 ~~~
 
-`java` khởi chạy JVM; `javac` biên dịch nguồn Java; `javac --help` cho biết các mức tương thích mà compiler hiện tại chấp nhận. Đừng mặc định hai lệnh trỏ đến cùng một phiên bản JDK: kiểm tra `JAVA_HOME`, `PATH`, JDK của IDE, toolchain của hệ build và CI nếu kết quả khác mong đợi. Chạy lại terminal sau khi sửa biến môi trường.
+`java` launches the JVM; `javac` compiles Java source; `javac --help` lists the compatibility levels accepted by the current compiler. Do not assume both commands point to the same JDK version: inspect `JAVA_HOME`, `PATH`, IDE JDK settings, build toolchains, and CI if results differ from expectations. Reopen the terminal after changing environment variables.
 
-## 2. Hiểu ba lớp tương thích
+## 2. Understanding Three Compatibility Layers
 
-| Lớp | Ý nghĩa | Ví dụ |
+| Layer | Meaning | Example |
 | --- | --- | --- |
-| Cú pháp nguồn | Compiler hiểu cấu trúc ngôn ngữ nào | Lambda `task -> task.priority` thuộc Java 8 |
-| API | Những lớp và phương thức được phép gọi | `LocalDate`, `Collectors.toList()` có từ Java 8; `Stream.toList()` có từ Java 16 |
-| Bytecode/JVM | File `.class` yêu cầu JVM tối thiểu nào | Java 8 là major version 52; Java 21 là 65; Java 25 là 69 |
+| Source syntax | Which language constructs the compiler understands | Lambda `task -> task.priority` belongs to Java 8 |
+| API | Which classes and methods may be called | `LocalDate`, `Collectors.toList()` are from Java 8; `Stream.toList()` is from Java 16 |
+| Bytecode/JVM | Minimum JVM version required by `.class` files | Java 8 is major version 52; Java 21 is 65; Java 25 is 69 |
 
-Khi dùng JDK hiện đại mà **cần tạo mã tương thích API/bytecode Java 8**, chọn:
+When using a modern JDK and **needing to produce Java 8 API/bytecode-compatible output**, use:
 
 ~~~text
 javac --release 8 Java8Practice.java
 ~~~
 
-`--release 8` kiểm tra cú pháp, API được phép và định dạng class của bản Java đích. Nó đáng tin cậy hơn việc chỉ kết hợp `-source 8 -target 8`, vì chỉ đặt source/target có thể bỏ sót việc vô tình gọi API mới. Giá trị `--release` được hỗ trợ tùy phiên bản compiler; kiểm tra `javac --help`.
+`--release 8` enforces target Java syntax, allowed APIs, and class file format. It is more reliable than combining `-source 8 -target 8`, because setting only source/target can miss accidental calls to newer APIs. Supported `--release` values depend on the compiler version; check `javac --help`.
 
-Điều này **không bảo đảm** thư viện bên thứ ba, JVM option, dữ liệu ngoài, hành vi hệ điều hành và mọi đường chạy thực sự tương thích. Muốn hỗ trợ runtime đích phải kiểm thử cả artifact và các phụ thuộc trên môi trường tương ứng. Nếu ứng dụng mới chỉ triển khai trên JDK 21/25, không cần hạ mục tiêu về Java 8 chỉ vì đang học các API ra đời từ Java 8.
+This **does not guarantee** that third-party libraries, JVM options, external data, OS behavior, and every execution path are compatible. Supporting a target runtime requires testing both the artifact and its dependencies in the corresponding environment. If a new application deploys exclusively on JDK 21/25, do not downgrade the target to Java 8 merely because you are studying Java 8–era APIs.
 
-## 3. Bài thực hành tích hợp chạy độc lập
+## 3. Standalone Integration Practice
 
-Tạo file **`Java8Practice.java`**. Chương trình xử lý danh sách công việc: lọc việc có độ ưu tiên từ 5, sắp theo hạn, lấy hạn gần nhất, tính khoảng cách ngày và thực thi phép tính bất đồng bộ.
+Create file **`Java8Practice.java`**. The program processes a task list: filters tasks with priority 5 or higher, sorts by deadline, finds the earliest deadline, computes the day span, and runs an asynchronous computation.
 
 ~~~java
 import java.time.LocalDate;
@@ -85,18 +85,18 @@ public class Java8Practice {
             .sorted(Comparator.comparing(task -> task.deadline))
             .map(task -> task.id)
             .collect(Collectors.toList());
-        System.out.println("Ưu tiên: " + String.join(", ", selected));
+        System.out.println("Priority: " + String.join(", ", selected));
 
         Optional<Task> nearest = tasks.stream()
             .min(Comparator.comparing(task -> task.deadline));
         String nearestId = nearest.map(task -> task.id)
-            .orElse("không có");
-        System.out.println("Gần nhất: " + nearestId);
+            .orElse("none");
+        System.out.println("Nearest: " + nearestId);
 
         long days = ChronoUnit.DAYS.between(
             LocalDate.parse("2026-11-10"),
             LocalDate.parse("2026-11-12"));
-        System.out.println("Số ngày: " + days);
+        System.out.println("Days: " + days);
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
@@ -108,15 +108,15 @@ public class Java8Practice {
                 ).thenApply(sum -> sum * 2);
 
             int doubled = result.join();
-            System.out.println("Điểm nhân đôi: " + doubled);
+            System.out.println("Doubled score: " + doubled);
 
             if (!selected.equals(Arrays.asList("B", "C"))
                     || !"A".equals(nearestId)
                     || days != 2
                     || doubled != 32) {
-                throw new AssertionError("Kết quả không đúng");
+                throw new AssertionError("Incorrect result");
             }
-            System.out.println("Kiểm tra: PASS");
+            System.out.println("Check: PASS");
         } finally {
             executor.shutdown();
         }
@@ -124,55 +124,55 @@ public class Java8Practice {
 }
 ~~~
 
-Biên dịch/chạy từ chính thư mục chứa file trên một JDK mới có hỗ trợ `--release 8`:
+Compile and run from the directory containing the file on a modern JDK supporting `--release 8`:
 
 ~~~text
 javac --release 8 -encoding UTF-8 Java8Practice.java
 java Java8Practice
 ~~~
 
-Nếu chương trình chỉ nhắm runtime của JDK đang cài, cũng có thể biên dịch `javac -encoding UTF-8 Java8Practice.java`. Tham số `-encoding UTF-8` bảo đảm đọc file nguồn tiếng Việt theo UTF-8; chú ý lưu file bằng chính encoding đó. Lệnh `java Java8Practice` giả định `Java8Practice.class` nằm trong thư mục hiện hành.
+If the program only targets the installed JDK runtime, you can also compile with `javac -encoding UTF-8 Java8Practice.java`. The `-encoding UTF-8` flag ensures the source file is read as UTF-8; be sure to save the file in that encoding. Running `java Java8Practice` assumes `Java8Practice.class` is in the current directory.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
-Ưu tiên: B, C
-Gần nhất: A
-Số ngày: 2
-Điểm nhân đôi: 32
-Kiểm tra: PASS
+Priority: B, C
+Nearest: A
+Days: 2
+Doubled score: 32
+Check: PASS
 ~~~
 
-### Giải thích theo từng bước
+### Step-by-Step Explanation
 
-**Lambda + Stream:** `filter` giữ B và C (priority 5 và 8). `sorted(Comparator.comparing(...))` sắp theo hạn: B (11/11) trước C (12/11); `map` biến đối tượng thành ID; `collect(Collectors.toList())` tạo danh sách kết quả. Stream có các bước trung gian thường thực thi lười; `collect` là thao tác kết thúc. Không tái sử dụng Stream đã bị tiêu thụ.
+**Lambda + Stream:** `filter` keeps B and C (priorities 5 and 8). `sorted(Comparator.comparing(...))` orders by deadline: B (Nov 11) before C (Nov 12); `map` extracts IDs; `collect(Collectors.toList())` builds the result list. Stream intermediate operations are typically lazy; `collect` is the terminal operation. Never reuse a consumed Stream.
 
-**Optional:** `min` trả `Optional<Task>` vì danh sách có thể rỗng. `nearest.map(...).orElse(...)` diễn đạt cả hai trường hợp. `get()` mà không kiểm tra `isPresent()` dễ ném `NoSuchElementException`; chỉ gọi `orElseThrow` khi vắng mặt là lỗi nghiệp vụ.
+**Optional:** `min` returns `Optional<Task>` because the list might be empty. `nearest.map(...).orElse(...)` handles both cases cleanly. Calling `get()` without checking `isPresent()` risks `NoSuchElementException`; use `orElseThrow` only when absence represents a business error.
 
-**java.time:** `LocalDate.parse` đọc ngày ISO-8601 và tạo kiểu ngày không gắn múi giờ. `ChronoUnit.DAYS.between` cho kết quả 2 ngày. Khi lưu mốc thời gian toàn cầu, dùng `Instant`; khi xử lý giờ địa phương theo vùng, chọn `ZoneId`/`ZonedDateTime`. Không quy đổi ngày lịch bằng cách tự chia mili-giây cho 86.400.000 khi có múi giờ/DST.
+**java.time:** `LocalDate.parse` reads ISO-8601 dates and creates a zone-less date type. `ChronoUnit.DAYS.between` returns 2 days. When storing global instants, use `Instant`; when handling local time in a region, choose `ZoneId`/`ZonedDateTime`. Avoid converting calendar days by dividing milliseconds by 86,400,000 when time zones or DST apply.
 
-**CompletableFuture:** `supplyAsync` chạy hàm trên executor đã chỉ định; `thenApply` áp phép biến đổi sau khi có kết quả; `join()` đợi và lấy giá trị. Tổng priority 3 + 8 + 5 = 16, nhân 2 = 32. `finally` đóng executor, tránh thread pool tồn tại sau chương trình.
+**CompletableFuture:** `supplyAsync` runs the function on the specified executor; `thenApply` applies the transformation once the result arrives; `join()` waits and retrieves the value. Priority sum 3 + 8 + 5 = 16, doubled = 32. `finally` shuts down the executor so the thread pool does not outlive the program.
 
-**Kiểm tra:** các điều kiện `if` ném `AssertionError` nếu sai, không phụ thuộc cấu hình bật/tắt JVM assertions. Trong ứng dụng thực tế, chuyển các kiểm tra này thành test JUnit và kiểm thử cả tình huống rỗng, dữ liệu lỗi, lỗi đồng thời.
+**Verification:** the `if` checks throw `AssertionError` on mismatch regardless of whether JVM assertions are enabled. In real applications, move such checks into JUnit tests and cover empty inputs, malformed data, and concurrency errors.
 
-## 4. Bài tập mở rộng có kết quả xác định
+## 4. Deterministic Extension Exercises
 
-### 4.1. Đếm việc ưu tiên
+### 4.1. Count High-Priority Tasks
 
-Thêm **bên trong `main`**, ngay trước khối tạo `executor`:
+Add **inside `main`**, right before the block creating `executor`:
 
 ~~~java
 long highPriorityCount = tasks.stream()
     .filter(task -> task.priority >= 5)
     .count();
-System.out.println("Số việc ưu tiên: " + highPriorityCount);
+System.out.println("High-priority count: " + highPriorityCount);
 ~~~
 
-Dòng mới phải là `Số việc ưu tiên: 2`. `count` là terminal operation; filter nên là predicate không có side effect.
+The new output line must be `High-priority count: 2`. `count` is a terminal operation; the filter predicate should have no side effects.
 
-### 4.2. Phân nhóm bằng Collector
+### 4.2. Partitioning with a Collector
 
-Thêm `import java.util.Map;` ở đầu file, rồi đặt đoạn sau trong `main`:
+Add `import java.util.Map;` at the top of the file, then place the following inside `main`:
 
 ~~~java
 Map<Boolean, Long> counts = tasks.stream()
@@ -180,49 +180,49 @@ Map<Boolean, Long> counts = tasks.stream()
         task -> task.priority >= 5,
         Collectors.counting()
     ));
-System.out.println("Nhóm ưu tiên: " + counts.get(true));
+System.out.println("Priority group: " + counts.get(true));
 ~~~
 
-Kết quả: `Nhóm ưu tiên: 2`. `partitioningBy` chia đúng hai nhóm true/false; khi khóa là ID/chủ đề thay vì điều kiện boolean, cân nhắc `groupingBy`. Đoạn mã này là **một phần bổ sung**, không phải file độc lập.
+Output: `Priority group: 2`. `partitioningBy` splits strictly into two groups (`true`/`false`); when keys are IDs or categories instead of a boolean condition, consider `groupingBy`. This snippet is an **addition**, not a standalone file.
 
-### 4.3. Trường hợp không có dữ liệu
+### 4.3. Empty Input Case
 
-Thay `tasks` bằng danh sách rỗng có kiểu phù hợp, `nearest` trở thành `Optional.empty()` và `nearestId` bằng `không có`. Tuy nhiên, các dòng in, kết quả đếm và kiểm tra cuối sẽ đổi theo; hãy cập nhật các điều kiện test tương ứng. Trong nghiệp vụ, dùng giá trị dự phòng chỉ khi thiếu dữ liệu là trạng thái hợp lệ; trường hợp bắt buộc phải tồn tại có thể dùng `orElseThrow(() -> new IllegalStateException("Không có tác vụ"))`.
+If you replace `tasks` with an appropriately typed empty list, `nearest` becomes `Optional.empty()` and `nearestId` becomes `none`. However, printed lines, counts, and the final check will change accordingly; update the test conditions to match. In business code, use a fallback value only when missing data is a valid state; when existence is mandatory, use `orElseThrow(() -> new IllegalStateException("No tasks"))`.
 
-### 4.4. Xử lý lỗi bất đồng bộ
+### 4.4. Asynchronous Error Handling
 
-Trong khối `try` khi `executor` còn sống, có thể minh họa cách biến lỗi thành giá trị dự phòng:
+Inside the `try` block while `executor` is active, you can demonstrate converting an exception into a fallback value:
 
 ~~~java
 CompletableFuture<Integer> safe = CompletableFuture
     .<Integer>supplyAsync(() -> {
-        throw new IllegalStateException("Nguồn dữ liệu lỗi");
+        throw new IllegalStateException("Data source error");
     }, executor)
     .exceptionally(error -> -1);
-System.out.println("Giá trị dự phòng: " + safe.join());
+System.out.println("Fallback value: " + safe.join());
 ~~~
 
-Dòng mới: `Giá trị dự phòng: -1`. Vì lambda chỉ ném lỗi, `<Integer>` cho biết kiểu dự kiến để `exceptionally` nhận đúng kiểu. Đây là **đoạn bổ sung vào chương trình**, không phải chương trình độc lập. Khi không có `exceptionally` hoặc `handle` xử lý, `join` báo `CompletionException` bao lấy nguyên nhân. Chọn fallback hay ném lỗi tiếp theo quy tắc nghiệp vụ; đừng che lỗi hệ thống bằng giá trị mặc định tùy tiện.
+New line: `Fallback value: -1`. Because the lambda only throws, `<Integer>` supplies the expected type so `exceptionally` receives the right type. This is a **snippet added to the program**, not a standalone program. Without `exceptionally` or `handle`, `join` throws `CompletionException` wrapping the cause. Choose a fallback or rethrow according to business rules; do not mask system failures with arbitrary defaults.
 
-## 5. Đặt target Java cho ứng dụng thực tế
+## 5. Setting the Java Target for Real Applications
 
-### Hai trường hợp cần tách bạch
+### Two Scenarios to Keep Separate
 
-**A. Ứng dụng mới dùng JDK 21/25:** dùng toolchain và `release` tương ứng với runtime triển khai. Các API Java 8 vẫn chạy trên JVM mới. Không hạn chế source về Java 8 khi sản phẩm không yêu cầu tương thích Java 8.
+**A. New application running on JDK 21/25:** use the toolchain and `release` matching your deployment runtime. Java 8 APIs continue to run on newer JVMs. Do not restrict source compatibility to Java 8 if the product does not require Java 8 support.
 
-**B. Thư viện/ứng dụng phải còn tương thích Java 8:** biên dịch theo `--release 8`, kiểm tra thư viện phụ thuộc cũng hỗ trợ runtime 8, kiểm tra class version và chạy test tích hợp trên runtime đích có hỗ trợ phù hợp. Đừng thử nghiệm trên một JVM cũ không được cập nhật trong môi trường production.
+**B. Library/application that must remain Java 8–compatible:** compile with `--release 8`, verify dependencies also support Java 8 runtime, check class file versions, and run integration tests on a properly supported target runtime. Do not test on an unpatched legacy JVM in production.
 
-Để xem bytecode được sinh ra:
+To inspect generated bytecode:
 
 ~~~text
 javap -verbose Java8Practice
 ~~~
 
-Tìm `major version: 52` khi đã dùng `--release 8`; đối với output mặc định của JDK 21, giá trị là 65, và mặc định JDK 25 là 69. Khác biệt này liên quan đến **mức runtime tối thiểu**, không nói rằng code hiện đại không thể dùng các API nguồn gốc Java 8.
+Look for `major version: 52` when compiled with `--release 8`; for default JDK 21 output, the value is 65, and for default JDK 25 it is 69. This difference indicates the **minimum runtime level**, not that modern code cannot use APIs originating in Java 8.
 
-### Cấu hình Gradle theo toolchain
+### Gradle Toolchain Configuration
 
-Trong `build.gradle` dùng plugin Java, với toolchain JDK 25 và mục tiêu Java 8, có thể dùng:
+In `build.gradle` with the Java plugin, using a JDK 25 toolchain and Java 8 target:
 
 ~~~groovy
 plugins {
@@ -240,57 +240,57 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Đoạn trên là cấu hình **Gradle Groovy DSL**, không phải mã Java. Nếu project dùng JDK 21, đặt toolchain 21. Bản Gradle đang dùng phải hỗ trợ JDK/toolchain chọn; kiểm tra ma trận tương thích của Gradle. Đối với dự án mới chạy runtime JDK 25, thay `options.release = 8` thành mức runtime dự kiến, chẳng hạn 25; không giữ 8 theo thói quen.
+This snippet is **Gradle Groovy DSL** configuration, not Java code. If your project uses JDK 21, set toolchain 21. Your Gradle version must support the chosen JDK/toolchain; check Gradle's compatibility matrix. For a new project running on JDK 25, change `options.release = 8` to your intended runtime level such as 25; do not leave it at 8 out of habit.
 
-Với Maven Compiler Plugin hiện hành, có thể đặt property dưới phần `<properties>` của `pom.xml`:
+With modern Maven Compiler Plugin, you can set a property under `<properties>` in `pom.xml`:
 
 ~~~xml
 <maven.compiler.release>8</maven.compiler.release>
 ~~~
 
-Đây là một phần tử cấu hình, không phải một file POM hoàn chỉnh. Giá trị 8 chỉ đúng khi dự án có hợp đồng tương thích 8; Maven, plugin và toolchain phải đủ mới để hỗ trợ JDK được chọn.
+This is a single configuration element, not a complete POM file. Value `8` is appropriate only when the project has a Java 8 compatibility contract; Maven, the plugin, and the toolchain must be recent enough to support the chosen JDK.
 
-## 6. Các lỗi dễ gặp và cách phân tích
+## 6. Common Errors and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Thao tác kiểm chứng |
+| Symptom | Likely Cause | Verification Step |
 | --- | --- | --- |
-| `javac` không được nhận diện | Chưa cài JDK hoặc PATH chưa đúng | Kiểm tra JDK và PATH, mở terminal mới |
-| `java` và `javac` khác phiên bản | Nhiều JDK trên máy | Kiểm tra đường dẫn thực thi, JAVA_HOME, cấu hình IDE/CI |
-| `UnsupportedClassVersionError` | JVM chạy cũ hơn bytecode được biên dịch | Kiểm tra runtime và major version, cấu hình release đúng |
-| `cannot find symbol` với `--release 8` | Mã gọi API xuất hiện sau Java 8 | Chọn API tương thích hoặc nâng target có chủ đích |
-| `NoSuchMethodError` lúc chạy | Version thư viện khi chạy khác khi biên dịch | Kiểm tra dependency tree và artifact thực thi |
-| Kết quả Stream không như dự kiến | Sai comparator, thứ tự dữ liệu hoặc side effect | Kiểm tra từng phép biến đổi bằng dữ liệu mẫu |
-| Ứng dụng không kết thúc | Executor không shutdown hoặc tác vụ đang treo | Đóng pool, áp timeout phù hợp, quan sát thread |
-| Lỗi class không tìm thấy khi nâng JDK | Phụ thuộc vào thành phần không còn nằm trong runtime | Chỉ định dependency được bảo trì và cập nhật cấu hình |
+| `javac` not recognized | JDK not installed or `PATH` misconfigured | Check JDK and `PATH`, open a new terminal |
+| `java` and `javac` show different versions | Multiple JDKs on the machine | Inspect executable paths, `JAVA_HOME`, IDE/CI config |
+| `UnsupportedClassVersionError` | Runtime JVM is older than compiled bytecode | Check runtime and major version, configure `release` properly |
+| `cannot find symbol` with `--release 8` | Code calls an API introduced after Java 8 | Pick a compatible API or deliberately raise the target |
+| `NoSuchMethodError` at runtime | Runtime library version differs from compile-time version | Inspect dependency tree and runtime artifact |
+| Unexpected Stream output | Wrong comparator, data order, or side effects | Test each transformation step with sample data |
+| Application fails to exit | Executor not shut down or task is hanging | Shut down pool, apply appropriate timeouts, inspect threads |
+| Class-not-found error after upgrading JDK | Depends on components removed from the runtime | Declare maintained dependencies and update configuration |
 
-Một chương trình chạy được trong IDE chưa đủ để khẳng định sản phẩm tương thích. Kiểm tra lệnh build sạch, dependency, unit/integration test và runtime chạy trong CI. Không tắt cơ chế kiểm tra mô-đun hoặc truy cập API nội bộ chỉ để bỏ qua lỗi khi nâng JDK.
+A program running inside an IDE is not enough to certify production compatibility. Verify clean build commands, dependencies, unit/integration tests, and the CI runtime. Do not disable module encapsulation checks or access internal APIs just to suppress errors during a JDK upgrade.
 
-## 7. Nguyên tắc sử dụng kiến thức Java 8 còn phù hợp hiện nay
+## 7. Principles for Using Java 8 Knowledge Still Relevant Today
 
-1. **Lambda là công cụ diễn đạt hành vi**, không phải mục tiêu làm code ngắn bằng mọi giá. Đặt tên biến và viết hàm có nghĩa; ưu tiên dễ đọc.
-2. **Stream phục vụ biến đổi dữ liệu rõ ràng.** Không dùng `parallelStream()` mặc định với hy vọng nhanh hơn: đo hiệu năng và xét common pool, khối lượng công việc, dữ liệu chia sẻ, I/O blocking.
-3. **Optional diễn đạt giá trị có thể vắng mặt.** Không thay toàn bộ field và tham số bằng Optional, và không dùng `get()` khi không kiểm tra.
-4. **java.time có ngữ nghĩa từng kiểu.** `LocalDate` cho ngày, `Instant` cho thời điểm, `ZonedDateTime` cho logic theo múi giờ. Xác định timezone khi nhập/xuất dữ liệu.
-5. **CompletableFuture cần quản lý lỗi và tài nguyên.** Xác định executor, chính sách timeout/cancel và logging; nó không tự bảo đảm retry, transaction hay hiệu năng cao hơn.
-6. **Tương thích có ba lớp.** Khi dùng API sau Java 8, ghi rõ mức Java yêu cầu; khi cần runtime cũ, kiểm tra cả dependencies và bytecode bằng build/test.
-7. **Giữ stack được hỗ trợ.** Cập nhật bản vá JDK, Gradle/Maven và thư viện; không sử dụng cơ chế triển khai và API đã lỗi thời.
-8. **Dùng test để xác minh.** Có ca dữ liệu rỗng, dữ liệu sai, ngày không hợp lệ, lỗi bất đồng bộ và build trên runtime thực tế.
+1. **Lambdas are a tool to express behavior**, not a goal to shorten code at all costs. Name variables and write meaningful functions; prioritize readability.
+2. **Streams serve clear data transformations.** Do not default to `parallelStream()` hoping for speed: measure performance and consider the common pool, workload size, shared data, and blocking I/O.
+3. **`Optional` expresses potentially absent values.** Do not turn all fields and parameters into `Optional`, and never call `get()` unchecked.
+4. **`java.time` carries type-specific semantics.** `LocalDate` for dates, `Instant` for instants, `ZonedDateTime` for time-zone logic. Specify time zones at data input/output boundaries.
+5. **`CompletableFuture` requires error and resource management.** Define executors, timeout/cancellation policies, and logging; it does not automatically provide retries, transactions, or higher throughput.
+6. **Compatibility has three layers.** When using post-Java 8 APIs, document the required Java level; when supporting older runtimes, verify both dependencies and bytecode via builds/tests.
+7. **Keep your stack supported.** Apply patches to your JDK, Gradle/Maven, and libraries; avoid obsolete deployment mechanisms and APIs.
+8. **Verify with tests.** Cover empty data, malformed input, invalid dates, async errors, and builds on the actual target runtime.
 
-## 8. Bài tự đánh giá
+## 8. Self-Assessment Exercises
 
-- Tạo thêm trường `owner` trong `Task`, dùng `groupingBy` đếm việc theo người phụ trách. Khi kiểm tra output, không phụ thuộc thứ tự duyệt `HashMap`.
-- Thử không có task và chứng minh `Optional` trả giá trị dự phòng thay vì lỗi. Viết lại điều kiện test theo trạng thái mới.
-- Đưa vào chuỗi ngày không hợp lệ, phân biệt lỗi parse với thiếu dữ liệu nghiệp vụ và chọn vị trí xác thực đầu vào.
-- Đổi xử lý bất đồng bộ thành trường hợp có lỗi; giải thích khi nào dùng `exceptionally`, `handle` hoặc cho exception lan lên.
-- Biên dịch cùng file một lần với target mặc định, một lần với `--release 8`; dùng `javap -verbose` xác minh major version và nêu hệ quả đối với JVM chạy.
+- Add an `owner` field to `Task` and use `groupingBy` to count tasks per owner. When asserting output, do not rely on `HashMap` iteration order.
+- Test with zero tasks and verify `Optional` returns a fallback instead of throwing. Rewrite assertions to match the new state.
+- Pass an invalid date string, distinguish a parse error from missing business data, and decide where input validation belongs.
+- Modify the async step to simulate a failure; explain when to use `exceptionally`, `handle`, or let the exception propagate.
+- Compile the same file once with the default target and once with `--release 8`; use `javap -verbose` to inspect the major version and state the consequence for the runtime JVM.
 
-**Đạt yêu cầu** khi bạn chạy chương trình trên JDK được duy trì, đầu ra khớp bản mẫu, giải thích được dữ liệu chảy qua Stream/Optional/CompletableFuture, xác định được API nào có sau Java 8 và biết chọn target phù hợp với runtime thực sự.
+**You have met the goal** when you can run the program on a maintained JDK, match the sample output, trace data flowing through Stream/`Optional`/`CompletableFuture`, identify which APIs came after Java 8, and pick a build target matching your actual runtime.
 
-## Nguồn chính thức để đối chiếu
+## Official Reference Sources
 
-- Lộ trình hỗ trợ Java SE: https://www.oracle.com/java/technologies/java-se-support-roadmap.html
-- Tài liệu theo từng phiên bản Java SE: https://docs.oracle.com/en/java/javase/
-- Trình biên dịch `javac` và tùy chọn `--release`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
-- Hướng dẫn nâng JDK: https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html
+- Java SE Support Roadmap: https://www.oracle.com/java/technologies/java-se-support-roadmap.html
+- Java SE Version-Specific Documentation: https://docs.oracle.com/en/java/javase/
+- `javac` Compiler and `--release` Option: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
+- JDK Migration Guide: https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html
 
-Tra cứu tài liệu của **chính phiên bản JDK và bản phân phối đang sử dụng** trước khi chọn API mới, nâng toolchain hoặc thay đổi target triển khai.
+Consult the documentation for the **exact JDK version and distribution you use** before adopting new APIs, upgrading toolchains, or changing deployment targets.

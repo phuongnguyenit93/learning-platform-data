@@ -1,46 +1,46 @@
-# Java 10 – Ảnh hưởng của collection rỗng đến kiểu suy luận của `var` và generics
+# Java 10 – Impact of Empty Collections on `var` and Generics Type Inference
 
-> **Phạm vi:** Java 10 → `var và generics` → `Ảnh hưởng của collection rỗng đến kiểu suy luận`. Tập trung vào quy tắc generics, diamond (`<>`), generic factory và local-variable type inference vẫn dùng trong Java 17+ và JDK hiện đại. `var` được bổ sung từ Java 10; `List.of`/`Set.of`/`Map.of` đã xuất hiện từ Java 9, `List.copyOf` từ Java 10, còn `Stream.toList` từ Java 16. Những ví dụ có phiên bản cao hơn đều được ghi rõ.
+> **Scope:** Java 10 → `var and generics` → `Impact of empty collections on type inference`. Focuses on generics rules, diamond (`<>`), generic factories, and local-variable type inference still used in Java 17+ and modern JDKs. `var` was added in Java 10; `List.of`/`Set.of`/`Map.of` appeared in Java 9, `List.copyOf` in Java 10, and `Stream.toList` in Java 16. Examples using higher versions are explicitly noted.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dự đoán đúng kiểu của `var list = new ArrayList<>();`, `var list = List.of();`, `var list = Collections.emptyList();` và các factory rỗng tương tự.
-2. Giải thích vì sao **collection rỗng** không cung cấp phần tử làm manh mối suy luận kiểu generic, và tại sao thiếu **target type** khi dùng `var` dễ dẫn đến `Object`.
-3. Phân biệt `List<Object>` với `List<String>`, `List<?>` và raw `List`; tránh việc kiểu quá rộng làm suy yếu kiểm tra compile time.
-4. Chỉ định kiểu mong muốn bằng khai báo tường minh, type argument ở constructor, **type witness** cho generic method, tham số đã có kiểu hoặc chữ ký phương thức.
-5. Nhận ra tính **rỗng**, tính **unmodifiable** và kiểu generic là ba khía cạnh độc lập.
-6. Áp dụng quy tắc cho `List`, `Set`, `Map`, `Optional`, `Stream`, mảng và một số collection đặc biệt.
-7. Biên dịch và chạy ví dụ Java 17+ để tự kiểm chứng kiểu suy luận, giá trị đầu ra và giới hạn của các API.
+1. Correctly predict the types of `var list = new ArrayList<>();`, `var list = List.of();`, `var list = Collections.emptyList();`, and similar empty factories.
+2. Explain why an **empty collection** provides no elements as clues for generic type inference, and why lacking a **target type** when using `var` easily leads to `Object`.
+3. Distinguish `List<Object>` from `List<String>`, `List<?>`, and raw `List`; avoid overly broad types that weaken compile-time checking.
+4. Specify the desired type using explicit declarations, constructor type arguments, **type witnesses** for generic methods, already-typed parameters, or method signatures.
+5. Recognize that **emptiness**, **unmodifiability**, and generic type are three independent aspects.
+6. Apply the rules to `List`, `Set`, `Map`, `Optional`, `Stream`, arrays, and certain special collections.
+7. Compile and run Java 17+ examples to independently verify inferred types, output values, and API limitations.
 
-## 2. Ý tưởng cốt lõi: không có phần tử thì lấy kiểu `T` từ đâu?
+## 2. Core Idea: Without Elements, Where Does Type `T` Come From?
 
-Xét hai khai báo:
+Consider two declarations:
 
 ~~~java
-var first = new ArrayList<>(List.of("Java")); // suy luận ArrayList<String>
-var second = new ArrayList<>();               // suy luận ArrayList<Object>
+var first = new ArrayList<>(List.of("Java")); // infers ArrayList<String>
+var second = new ArrayList<>();               // infers ArrayList<Object>
 ~~~
 
-Ở khai báo thứ nhất, tham số constructor là một collection mang thông tin `String`. Trình biên dịch có đủ ràng buộc để suy luận kiểu phần tử.
+In the first declaration, the constructor parameter is a collection carrying `String` information. The compiler has enough constraints to infer the element type.
 
-Ở khai báo thứ hai, chỉ thấy `new ArrayList<>()`: diamond `<>` không chứa type argument và constructor không nhận phần tử/collection có kiểu để ràng buộc `T`. Bên trái `var` cũng không đưa ra một target type cụ thể như `List<String>`. Với `ArrayList`, giới hạn của tham số kiểu là `Object`, nên kết quả thường gặp là `ArrayList<Object>`.
+In the second declaration, only `new ArrayList<>()` is seen: the diamond `<>` contains no type argument, and the constructor receives no elements or typed collection to constrain `T`. On the left of `var`, no specific target type such as `List<String>` is given either. For `ArrayList`, the type parameter's bound is `Object`, so the common result is `ArrayList<Object>`.
 
 ~~~java
 var elements = new ArrayList<>(); // ArrayList<Object>
-elements.add("A");                // hợp lệ vì String là Object
-elements.add(42);                 // cũng hợp lệ vì Integer là Object
+elements.add("A");                // valid because String is Object
+elements.add(42);                 // also valid because Integer is Object
 System.out.println(elements);    // [A, 42]
 ~~~
 
-**Sai lầm thường gặp:** Tin rằng lần gọi `elements.add("A")` đầu tiên sẽ khiến trình biên dịch suy ra `ArrayList<String>`. Suy luận đã hoàn thành **ở câu lệnh khai báo**; các lệnh sau không thay đổi kiểu của biến.
+**Common mistake:** Believing the first `elements.add("A")` call will cause the compiler to infer `ArrayList<String>`. Inference already finished **at the declaration statement**; subsequent statements do not change the variable's type.
 
-Một collection có kích thước 0 **không nhất thiết** mang kiểu phần tử `Object`. Nếu nơi tạo nó vẫn có thông tin kiểu (trong khai báo, type witness, constructor, phương thức hoặc đối số khác), kết quả vẫn có thể là `List<String>` hay `Set<Integer>`. Mấu chốt là **mất thông tin về `T` trong ngữ cảnh suy luận**, không phải bản thân việc collection rỗng.
+A collection of size 0 **does not necessarily** carry element type `Object`. If the creation site still has type information (in the declaration, type witness, constructor, method, or another argument), the result can still be `List<String>` or `Set<Integer>`. The key is **missing information about `T` in the inference context**, not the emptiness of the collection itself.
 
-## 3. `var` và target typing hoạt động thế nào?
+## 3. How Do `var` and Target Typing Work?
 
-### 3.1. Có target type: trình biên dịch suy luận từ vế trái
+### 3.1. With a target type: the compiler infers from the left-hand side
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -48,11 +48,11 @@ List<String> labels = List.of();
 List<String> cached = Collections.emptyList();
 ~~~
 
-Các khai báo này hợp lệ: vế trái đã nói rõ kiểu mong đợi là `List<String>`, vì vậy diamond và generic factory có **ngữ cảnh đích** để xác định type argument là `String`, dù danh sách ban đầu rỗng.
+These declarations are valid: the left-hand side explicitly states the expected type is `List<String>`, so diamond and generic factories have a **target context** to determine the type argument as `String`, even though the list is initially empty.
 
-Với diamond, có thể viết dài hơn `new ArrayList<String>()`, nhưng `new ArrayList<>()` rõ ràng và đủ khi vế trái đã cung cấp `List<String>`.
+With diamond, you could write the longer `new ArrayList<String>()`, but `new ArrayList<>()` is clear and sufficient when the left-hand side already supplies `List<String>`.
 
-### 3.2. Không có target type cụ thể: `var` dựa vào biểu thức standalone
+### 3.2. Without a concrete target type: `var` relies on a standalone expression
 
 ~~~java
 var names = new ArrayList<>();      // ArrayList<Object>
@@ -60,58 +60,58 @@ var labels = List.of();             // List<Object>
 var cached = Collections.emptyList(); // List<Object>
 ~~~
 
-Với khai báo `var`, biểu thức khởi tạo được định kiểu như một biểu thức độc lập theo quy tắc local-variable type inference. Không có vế trái dạng `List<String>` làm target type. Khi generic method/constructor không nhận được đủ ràng buộc từ đối số, compiler thường dùng giới hạn rộng nhất thích hợp, ví dụ `Object`.
+With a `var` declaration, the initializer expression is typed as a standalone expression according to local-variable type inference rules. There is no left-hand side like `List<String>` acting as a target type. When a generic method/constructor does not receive enough constraints from arguments, the compiler typically uses the broadest suitable bound, such as `Object`.
 
-Đối chiếu:
+Comparison:
 
-| Khai báo | Kiểu suy luận/kết quả | Điểm quyết định |
+| Declaration | Inferred Type / Result | Deciding Factor |
 | --- | --- | --- |
-| `List<String> a = new ArrayList<>();` | `List<String>`; instance `ArrayList<String>` | Target type ở vế trái |
-| `var a = new ArrayList<>();` | `ArrayList<Object>` | Không có target type hay đối số cung cấp `T` |
-| `var a = new ArrayList<String>();` | `ArrayList<String>` | Type argument được viết tường minh |
-| `List<String> a = List.of();` | `List<String>` | Generic factory nhận target type |
-| `var a = List.of();` | `List<Object>` | Factory không có phần tử và thiếu target type |
-| `var a = List.<String>of();` | `List<String>` | Type witness chỉ định `T` |
-| `var a = List.of("A");` | `List<String>` | Phần tử `"A"` cung cấp kiểu |
-| `var a = new ArrayList<>(List.of("A"));` | `ArrayList<String>` | Constructor nhận collection có phần tử `String` |
+| `List<String> a = new ArrayList<>();` | `List<String>`; instance `ArrayList<String>` | Target type on the left |
+| `var a = new ArrayList<>();` | `ArrayList<Object>` | No target type or argument providing `T` |
+| `var a = new ArrayList<String>();` | `ArrayList<String>` | Type argument written explicitly |
+| `List<String> a = List.of();` | `List<String>` | Generic factory receives target type |
+| `var a = List.of();` | `List<Object>` | Factory has no elements and lacks target type |
+| `var a = List.<String>of();` | `List<String>` | Type witness specifies `T` |
+| `var a = List.of("A");` | `List<String>` | Element `"A"` provides the type |
+| `var a = new ArrayList<>(List.of("A"));` | `ArrayList<String>` | Constructor receives collection with `String` elements |
 
-Lưu ý: Kiểu của biến khai báo bằng `var` có thể là implementation cụ thể, như `ArrayList<String>`, thay vì interface `List<String>`. Khi yêu cầu thiết kế là **phụ thuộc vào interface**, khai báo `List<String> a = ...` vẫn có giá trị.
+Note: The type of a variable declared with `var` can be a concrete implementation, such as `ArrayList<String>`, instead of the `List<String>` interface. When a design requires **depending on the interface**, a `List<String> a = ...` declaration remains valuable.
 
-### 3.3. Diamond không giống raw type
+### 3.3. Diamond is not the same as a raw type
 
-So sánh:
+Compare:
 
 ~~~java
-var typedBroad = new ArrayList<>(); // ArrayList<Object>, kiểu generic hợp lệ
-var raw = new ArrayList();          // raw ArrayList, bỏ type argument
+var typedBroad = new ArrayList<>(); // ArrayList<Object>, valid generic type
+var raw = new ArrayList();          // raw ArrayList, omits type argument
 ~~~
 
-`ArrayList<Object>` là parameterized type và vẫn được Java kiểm tra generic khi dùng trong API; raw `ArrayList` đánh mất nhiều kiểm tra kiểu và có thể gây cảnh báo `unchecked`. Việc suy luận `Object` đôi khi không đúng mục đích, nhưng **không đồng nghĩa** với sử dụng raw type. Tránh tạo raw collection mới trong code Java hiện đại.
+`ArrayList<Object>` is a parameterized type and is still checked generically by Java when used in APIs; raw `ArrayList` loses many type checks and can trigger `unchecked` warnings. Inferring `Object` may sometimes miss the intended purpose, yet it is **not synonymous** with using a raw type. Avoid creating new raw collections in modern Java code.
 
-## 4. Tại sao `List<Object>` không thể dùng thay `List<String>`?
+## 4. Why Cannot `List<Object>` Be Used in Place of `List<String>`?
 
-Java generics **invariant**: dù `String` là subtype của `Object`, `List<String>` không phải subtype của `List<Object>`, và `List<Object>` cũng không phải `List<String>`.
+Java generics are **invariant**: even though `String` is a subtype of `Object`, `List<String>` is not a subtype of `List<Object>`, and `List<Object>` is not `List<String>` either.
 
 ~~~java
 var items = new ArrayList<>();  // ArrayList<Object>
 
-// List<String> strings = items; // LỖI biên dịch
-// consumeStrings(items);        // LỖI nếu consumeStrings(List<String>)
+// List<String> strings = items; // Compile ERROR
+// consumeStrings(items);        // ERROR if consumeStrings(List<String>)
 
-List<Object> objects = items;   // HỢP LỆ
+List<Object> objects = items;   // VALID
 objects.add("hello");
 objects.add(10);
 ~~~
 
-Vì `items` là `ArrayList<Object>`, không thể truyền vào API yêu cầu `List<String>`, **dù hiện tại nó đang rỗng** hoặc bạn chỉ định thêm chuỗi. Kiểu static, không phải dữ liệu tại runtime, quyết định tính tương thích của lời gọi.
+Because `items` is `ArrayList<Object>`, it cannot be passed to an API requiring `List<String>`, **even if it is currently empty** or you only intend to add strings. Static type, not runtime data, determines call compatibility.
 
-Vì sao Java không tự coi `List<String>` là `List<Object>`? Nếu cho phép, code nhận `List<Object>` có thể thêm một `Integer` vào danh sách được caller tin là chỉ chứa `String`, gây mất an toàn kiểu.
+Why does Java not automatically treat `List<String>` as `List<Object>`? If allowed, code receiving `List<Object>` could add an `Integer` to a list the caller trusts to contain only `String`, breaking type safety.
 
-Nếu API chỉ cần **đọc** phần tử dưới dạng `Object`, có thể nhận tham số `List<?>` hoặc `List<? extends SomeBase>` phù hợp. Đây là lựa chọn thiết kế API, không phải lý do để biến mọi collection của dự án thành `List<Object>`. Với `List<?>`, không thể thêm phần tử không-null tùy ý vì kiểu phần tử thực tế chưa biết.
+If an API only needs to **read** elements as `Object`, it can accept an appropriate `List<?>` or `List<? extends SomeBase>` parameter. That is an API design choice, not a reason to turn every collection in a project into `List<Object>`. With `List<?>`, arbitrary non-null elements cannot be added because the actual element type is unknown.
 
-## 5. Cách giữ đúng kiểu cho collection rỗng
+## 5. Ways to Preserve the Right Type for Empty Collections
 
-### 5.1. Cách 1 — Khai báo vế trái rõ kiểu
+### 5.1. Approach 1 — Explicit left-hand declaration
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -119,9 +119,9 @@ Set<Integer> ids = new HashSet<>();
 Map<String, Integer> counters = new HashMap<>();
 ~~~
 
-Đây thường là lựa chọn đơn giản nhất cho một collection rỗng được tạo để thêm phần tử ở các câu lệnh sau. Vế trái vừa thể hiện **hợp đồng kiểu**, vừa cung cấp ngữ cảnh suy luận cho diamond.
+This is usually the simplest choice for an empty collection created to have elements added in subsequent statements. The left-hand side both expresses the **type contract** and supplies inference context for diamond.
 
-### 5.2. Cách 2 — Dùng `var` nhưng viết type argument ở constructor
+### 5.2. Approach 2 — Use `var` while writing the type argument in the constructor
 
 ~~~java
 var names = new ArrayList<String>();       // ArrayList<String>
@@ -129,13 +129,13 @@ var ids = new HashSet<Integer>();          // HashSet<Integer>
 var counters = new HashMap<String, Integer>(); // HashMap<String,Integer>
 ~~~
 
-Không có “mất type” ở đây: `var` suy luận từ biểu thức `new ArrayList<String>()` đã có type argument cụ thể. Chọn cách này khi kiểu implementation là điều bạn thực sự muốn dùng trong phạm vi cục bộ.
+There is no "type loss" here: `var` infers from the `new ArrayList<String>()` expression that already has a concrete type argument. Choose this approach when the implementation type is what you genuinely want to use locally.
 
-**Cẩn thận:** `var names = new ArrayList<String>();` có kiểu tĩnh `ArrayList<String>`, còn `List<String> names = new ArrayList<>();` có kiểu khai báo `List<String>`. Hai cách có thể dùng cùng một object và đều kiểm tra phần tử String, nhưng phạm vi phương thức mà biến nhìn thấy khác nhau.
+**Careful:** `var names = new ArrayList<String>();` has static type `ArrayList<String>`, while `List<String> names = new ArrayList<>();` has declared type `List<String>`. Both can hold the same object and both enforce `String` elements, yet the set of methods visible on the variable differs.
 
-### 5.3. Cách 3 — Type witness cho generic factory
+### 5.3. Approach 3 — Type witness for generic factories
 
-Dấu `<T>` đặt **trước tên phương thức** sau dấu chấm là cách viết rõ type argument cho phương thức generic:
+The `<T>` placed **before the method name** after the dot is the way to explicitly write type arguments for a generic method:
 
 ~~~java
 var names = List.<String>of();                   // List<String>
@@ -146,42 +146,42 @@ var stream = Stream.<String>empty();             // Stream<String>
 var optional = Optional.<String>empty();         // Optional<String>
 ~~~
 
-Dùng khi muốn `var` và factory rỗng nhưng vẫn giữ kiểu cụ thể. Dấu `<>` của diamond trong `new ArrayList<>()` và type witness `<String>` trong `List.<String>of()` có vai trò khác nhau: diamond **yêu cầu compiler suy luận type argument**, còn type witness **cung cấp type argument trực tiếp**.
+Use this when you want `var` and an empty factory while still retaining a concrete type. The `<>` of diamond in `new ArrayList<>()` and the `<String>` type witness in `List.<String>of()` serve different roles: diamond **asks the compiler to infer the type argument**, whereas a type witness **supplies the type argument directly**.
 
-Không nhầm `List.<String>of()` với `List<String>.of()`: cách thứ hai không phải cú pháp gọi static generic method hợp lệ.
+Do not confuse `List.<String>of()` with `List<String>.of()`: the second is not valid static generic method invocation syntax.
 
-### 5.4. Cách 4 — Truyền collection hoặc đối số đã có kiểu
+### 5.4. Approach 4 — Pass a typed collection or argument
 
 ~~~java
 var names = new ArrayList<>(List.of("An", "Binh")); // ArrayList<String>
 var emptyNames = new ArrayList<>(List.<String>of()); // ArrayList<String>
 ~~~
 
-Ở trường hợp thứ nhất, phần tử `String` ràng buộc kiểu. Ở trường hợp thứ hai, danh sách **vẫn rỗng** nhưng generic type của đối số đã được định rõ bằng type witness; vì vậy compiler có thể suy luận `ArrayList<String>`.
+In the first case, the `String` elements constrain the type. In the second case, the list **is still empty**, yet the argument's generic type was explicitly defined with a type witness; thus the compiler can infer `ArrayList<String>`.
 
-Có thể dùng biến trung gian:
+An intermediate variable can be used:
 
 ~~~java
 List<String> seed = List.of();
 var names = new ArrayList<>(seed); // ArrayList<String>
 ~~~
 
-Số lượng phần tử của `seed` không quan trọng đối với suy luận ở đây; `Collection<? extends String>` là thông tin kiểu có sẵn từ biến `seed`.
+The number of elements in `seed` does not matter for inference here; `Collection<? extends String>` is type information available from the `seed` variable.
 
-### 5.5. Cách 5 — Lấy kết quả từ phương thức có kiểu trả về tường minh
+### 5.5. Approach 5 — Receive the result from a method with an explicit return type
 
 ~~~java
 static List<String> loadNames() {
     return List.of();
 }
 
-// Trong phương thức khác:
-var names = loadNames(); // List<String>, dù loadNames() trả danh sách rỗng
+// In another method:
+var names = loadNames(); // List<String>, even though loadNames() returns an empty list
 ~~~
 
-`loadNames()` được khai báo trả `List<String>`; compiler biết kiểu trả về từ **chữ ký phương thức**, không cần xem lúc chạy có bao nhiêu phần tử. Đây là cách quan trọng khi lấy dữ liệu qua repository/service/API.
+`loadNames()` is declared to return `List<String>`; the compiler knows the return type from the **method signature**, without needing to see how many elements exist at runtime. This is an important pattern when fetching data through repositories/services/APIs.
 
-### 5.6. Capacity, độ dài và tên biến không quyết định `T`
+### 5.6. Capacity, length, and variable names do not determine `T`
 
 ~~~java
 var a = new ArrayList<>(0);        // ArrayList<Object>
@@ -189,11 +189,11 @@ var b = new ArrayList<String>(0);  // ArrayList<String>
 var c = new String[0];             // String[]
 ~~~
 
-Đối số `0` trong `new ArrayList<>(0)` chỉ chỉ định **dung lượng khởi tạo** cho ArrayList, không phải kiểu phần tử; vì vậy nó không cung cấp `T`. Với mảng `new String[0]`, component type `String` được ghi trực tiếp trong biểu thức tạo mảng nên `var` suy luận `String[]` dù độ dài bằng 0. Tên biến như `stringList` cũng không thể buộc compiler chọn `String`.
+The argument `0` in `new ArrayList<>(0)` only specifies the **initial capacity** for `ArrayList`, not the element type; therefore it does not supply `T`. With the array `new String[0]`, the component type `String` is written directly in the array creation expression, so `var` infers `String[]` even though the length is 0. A variable name like `stringList` cannot force the compiler to choose `String` either.
 
-## 6. Các generic factory rỗng thường gặp
+## 6. Common Empty Generic Factories
 
-### 6.1. `List.of()` và `Collections.emptyList()`
+### 6.1. `List.of()` and `Collections.emptyList()`
 
 ~~~java
 var a = List.of();                  // List<Object>
@@ -202,7 +202,7 @@ var c = List.<String>of();          // List<String>
 var d = Collections.<String>emptyList(); // List<String>
 ~~~
 
-Cả `List.of()` và `Collections.emptyList()` đều trả danh sách không thể sửa cấu trúc qua API danh sách. Mục đích của bài là **suy luận generic type**: `a` và `b` thiếu type argument, còn `c`/`d` có kiểu `String` nhờ type witness. Dùng `List<String> a = List.of();` cũng đủ để compiler suy luận `String` mà không cần type witness.
+Both `List.of()` and `Collections.emptyList()` return lists whose structure cannot be modified via the list API. The focus of this lesson is **generic type inference**: `a` and `b` lack type arguments, while `c`/`d` have type `String` thanks to type witnesses. Writing `List<String> a = List.of();` is also enough for the compiler to infer `String` without a type witness.
 
 ### 6.2. `Set.of()`
 
@@ -212,9 +212,9 @@ var names = Set.<String>of();       // Set<String>
 Set<String> target = Set.of();      // Set<String>
 ~~~
 
-`Set.of` không nhận phần tử null và không cam kết thứ tự duyệt. Với tập rỗng, những điều này không làm thay đổi vấn đề generic: thiếu target type thì tham số `E` thường suy luận `Object`.
+`Set.of` rejects `null` elements and makes no iteration order guarantee. For an empty set, these properties do not change the generic issue: without a target type, parameter `E` typically infers `Object`.
 
-### 6.3. `Map.of()` và `new HashMap<>()`
+### 6.3. `Map.of()` and `new HashMap<>()`
 
 ~~~java
 var emptyMap = Map.of();                    // Map<Object,Object>
@@ -225,7 +225,7 @@ var mutableMap = new HashMap<>();              // HashMap<Object,Object>
 var mutableTyped = new HashMap<String,Integer>(); // HashMap<String,Integer>
 ~~~
 
-`Map` cần **hai** type argument: `K` cho key và `V` cho value. Cần giữ cả hai loại đúng theo hợp đồng, nhất là khi truyền sang method yêu cầu `Map<String,Integer>`. Với `var mutableMap = new HashMap<>()`, thêm một cặp `("A", 1)` sau đó **không đổi** generic type `Object,Object`.
+`Map` requires **two** type arguments: `K` for keys and `V` for values. Keep both types accurate according to the contract, especially when passing to a method requiring `Map<String,Integer>`. With `var mutableMap = new HashMap<>()`, adding a `("A", 1)` entry later **does not change** the `Object,Object` generic types.
 
 ### 6.4. `Optional.empty()`
 
@@ -235,9 +235,9 @@ var known = Optional.<String>empty();     // Optional<String>
 Optional<String> expected = Optional.empty(); // Optional<String>
 ~~~
 
-`Optional` không phải collection, nhưng là ví dụ generic factory rỗng rất gần với vấn đề này. Không có giá trị bên trong để ràng buộc `T`, nên target type/type witness đặc biệt hữu ích. Trong API, nên công bố chữ ký trả `Optional<User>` thay vì để caller suy đoán từ dữ liệu lúc chạy.
+`Optional` is not a collection, yet it is a very similar empty generic factory example. With no inner value to constrain `T`, target types and type witnesses are especially useful. In APIs, publish a signature returning `Optional<User>` instead of letting callers guess from runtime data.
 
-### 6.5. `Stream.empty()` và pipeline rỗng
+### 6.5. `Stream.empty()` and empty pipelines
 
 ~~~java
 var stream = Stream.empty();                    // Stream<Object>
@@ -245,9 +245,9 @@ var typedStream = Stream.<String>empty();       // Stream<String>
 var values = Stream.<String>empty().toList();   // List<String>
 ~~~
 
-`Stream.toList()` xuất hiện từ Java 16 nên dùng được trong ví dụ Java 17+. Một stream rỗng tự nó không mang phần tử để ràng buộc `T`; việc chỉ định kiểu ở `Stream.<String>empty()` sẽ cho phép các thao tác sau nhận `String`. Kết quả `toList()` là danh sách không cho chỉnh sửa cấu trúc theo hợp đồng Java hiện đại.
+`Stream.toList()` was introduced in Java 16 and thus works in Java 17+ examples. An empty stream carries no elements on its own to constrain `T`; specifying the type in `Stream.<String>empty()` allows subsequent operations to accept `String`. The result of `toList()` is an unmodifiable list under the modern Java contract.
 
-### 6.6. Empty collection không có nghĩa luôn rơi về `Object`
+### 6.6. Empty collection does not mean it always falls back to `Object`
 
 ~~~java
 enum Level { LOW, HIGH }
@@ -255,51 +255,51 @@ var levels = EnumSet.noneOf(Level.class); // EnumSet<Level>
 var names = new String[0];                // String[]
 ~~~
 
-`EnumSet.noneOf(Level.class)` nhận một class token có đủ thông tin về kiểu enum, nên trả `EnumSet<Level>` mặc dù tập rỗng. `new String[0]` có component type tường minh. Với một generic method có giới hạn tham số kiểu khác `Object`, compiler cũng có thể suy luận giới hạn ấy thay vì `Object` khi thiếu ràng buộc khác. Do đó, không nên phát biểu máy móc rằng “mọi collection rỗng dưới `var` đều có kiểu `Object`”.
+`EnumSet.noneOf(Level.class)` takes a class token carrying sufficient enum type information, so it returns `EnumSet<Level>` despite the set being empty. `new String[0]` has an explicit component type. With a generic method whose type parameter bound is other than `Object`, the compiler can also infer that bound instead of `Object` when other constraints are absent. Hence, do not mechanically state that "every empty collection under `var` has type `Object`".
 
-## 7. Suy luận kiểu không phụ thuộc vào thao tác `add` trong tương lai
+## 7. Type Inference Does Not Depend on Future `add` Operations
 
-Ví dụ:
+Example:
 
 ~~~java
 var users = new ArrayList<>(); // ArrayList<Object>
 users.add("An");               // OK
 users.add("Binh");             // OK
-// users bây giờ vẫn là ArrayList<Object>
+// users is still ArrayList<Object> now
 ~~~
 
-Dù có hai phần tử đều là String, generic type đã chốt ở thời điểm **khai báo**. Nếu sau đó có:
+Even though there are two elements that are both `String`, the generic type was finalized at **declaration** time. If later there is:
 
 ~~~java
 void sendNames(List<String> names) {
-    // xử lý tên
+    // process names
 }
 ~~~
 
-thì `sendNames(users)` **không biên dịch**, vì `ArrayList<Object>` không chuyển được thành `List<String>`. Nói “danh sách hiện chỉ chứa String” không thay thế được hợp đồng kiểu. Để sửa, hãy thay câu lệnh khai báo ngay từ đầu bằng `List<String> users = new ArrayList<>();` hoặc `var users = new ArrayList<String>();`.
+then `sendNames(users)` **does not compile**, because `ArrayList<Object>` cannot be converted to `List<String>`. Saying "the list currently contains only Strings" cannot substitute for the type contract. To fix it, replace the declaration statement from the start with `List<String> users = new ArrayList<>();` or `var users = new ArrayList<String>();`.
 
-Cũng không nên sử dụng unchecked cast `(List<String>) (List<?>) users` chỉ để qua compiler. Cast kiểu này có thể che giấu dữ liệu không tương thích và dẫn đến lỗi khi phần tử được đọc như String. Chọn lại thiết kế kiểu đúng hoặc chuyển đổi từng phần tử với kiểm tra thực tế nếu đang xử lý nguồn dữ liệu không tin cậy.
+Do not use an unchecked cast `(List<String>) (List<?>) users` just to get past the compiler either. Such casts can hide incompatible data and lead to errors when elements are read as `String`. Fix the type design properly or convert elements with actual checks if handling untrusted data sources.
 
-## 8. Rỗng, không cho sửa và generic type là ba khái niệm khác nhau
+## 8. Empty, Unmodifiable, and Generic Type Are Three Distinct Concepts
 
-| Ví dụ | Kiểu tham chiếu theo khai báo | Có thể thêm phần tử qua list? | Ban đầu rỗng? |
+| Example | Reference type per declaration | Can add elements via list? | Initially empty? |
 | --- | --- | --- | --- |
-| `var a = new ArrayList<>();` | `ArrayList<Object>` | Có | Có |
-| `var a = new ArrayList<String>();` | `ArrayList<String>` | Có | Có |
-| `var a = List.of();` | `List<Object>` | Không | Có |
-| `var a = List.<String>of();` | `List<String>` | Không | Có |
-| `List<String> a = new ArrayList<>();` | `List<String>` | Có, nếu instance còn mutable | Có |
-| `List<String> a = Collections.emptyList();` | `List<String>` | Không | Có |
+| `var a = new ArrayList<>();` | `ArrayList<Object>` | Yes | Yes |
+| `var a = new ArrayList<String>();` | `ArrayList<String>` | Yes | Yes |
+| `var a = List.of();` | `List<Object>` | No | Yes |
+| `var a = List.<String>of();` | `List<String>` | No | Yes |
+| `List<String> a = new ArrayList<>();` | `List<String>` | Yes, if instance is mutable | Yes |
+| `List<String> a = Collections.emptyList();` | `List<String>` | No | Yes |
 
-`var a = List.of();` có kiểu `List<Object>` nhưng **không** có nghĩa `a.add("x")` hoạt động: lệnh `add` có thể vượt kiểm tra kiểu ở compile time (`String` là `Object`) nhưng sẽ ném `UnsupportedOperationException` ở runtime vì danh sách không cho sửa.
+`var a = List.of();` has type `List<Object>`, yet that **does not** mean `a.add("x")` succeeds: the `add` call can pass compile-time type checking (`String` is `Object`) but will throw `UnsupportedOperationException` at runtime because the list cannot be modified.
 
-Ngược lại, `var a = new ArrayList<String>();` có kiểu generic đúng `String` và cho phép thêm/bớt phần tử vì ArrayList mutable. **Generic type** kiểm soát kiểu phần tử, còn **mutability** do hợp đồng implementation/API quyết định.
+Conversely, `var a = new ArrayList<String>();` has the exact generic type `String` and allows adding/removing elements because `ArrayList` is mutable. **Generic type** controls element types, whereas **mutability** is governed by the implementation/API contract.
 
-Một collection có generic type đúng cũng không nhất thiết immutable sâu: `List<MutableUser>` có thể là unmodifiable list nhưng vẫn chứa đối tượng `MutableUser` có state sửa được. Không nhầm vấn đề này với type inference.
+A collection with the right generic type is not necessarily deeply immutable either: `List<MutableUser>` can be an unmodifiable list while still holding `MutableUser` objects whose state can be modified. Do not confuse this issue with type inference.
 
-## 9. Ví dụ hoàn chỉnh, biên dịch/chạy được với Java 17+
+## 9. Complete Example, Compilable/Runnable on Java 17+
 
-Lưu mã sau vào tệp **`EmptyCollectionsInference.java`**. Chương trình dùng các phép gán kiểm tra kiểu (`List<Object>`, `List<String>`, `Map<String,Integer>`) để trình biên dịch xác nhận suy luận; lời gọi `acceptStrings` chỉ chấp nhận danh sách phần tử String.
+Save the following code into **`EmptyCollectionsInference.java`**. The program uses type-checking assignments (`List<Object>`, `List<String>`, `Map<String,Integer>`) so the compiler confirms the inference; calls to `acceptStrings` only accept lists of `String` elements.
 
 ~~~java
 import java.util.ArrayList;
@@ -398,14 +398,14 @@ public class EmptyCollectionsInference {
 }
 ~~~
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the folder containing the file:
 
 ~~~bash
 javac --release 17 EmptyCollectionsInference.java
 java EmptyCollectionsInference
 ~~~
 
-**Stdout chính xác** khi chạy chương trình:
+**Exact stdout** when running the program:
 
 ~~~text
 mixed=[Java, 10]
@@ -429,75 +429,75 @@ arrayLength=0
 enumSetSize=0
 ~~~
 
-Các điểm cần quan sát:
+Points to observe:
 
-- `mixed` đã được suy luận `ArrayList<Object>`, nên phần tử String và Integer cùng được thêm; phép gán `List<Object> checkedMixed = mixed` biên dịch.
-- `emptyFactory` được kiểm chứng là `List<Object>` qua phép gán có kiểu tường minh, dù không có phần tử.
-- `typed`, `typedEmpty`, `typedFromCollections`, `seeded`, `blankSeed` và `fromMethod` đều đi qua `acceptStrings(List<String>)` mà không lỗi biên dịch. Các trường hợp này có nguồn thông tin kiểu rõ ràng.
-- `blankSeed` minh họa collection nguồn **rỗng** nhưng đã được chỉ định `String` bằng type witness, cho phép constructor suy luận `ArrayList<String>`.
-- `capacityZero` có kiểu `ArrayList<Integer>` vì constructor viết tường minh `Integer`, không phải vì dung lượng bằng 0.
-- `mixedMap` là `HashMap<Object,Object>`; `Map.<String,Integer>of()` trả Map có cặp kiểu xác định ngay cả khi rỗng.
-- `Optional.<String>empty()` và `Optional.empty()` khác nhau ở type argument mặc dù cả hai đều không chứa giá trị.
-- `Stream.<String>empty().toList()` tạo `List<String>` không cho sửa; `EnumSet.noneOf(Level.class)` và `new String[0]` cũng giữ kiểu cụ thể dù không có phần tử.
+- `mixed` was inferred as `ArrayList<Object>`, so both `String` and `Integer` elements are added; the assignment `List<Object> checkedMixed = mixed` compiles.
+- `emptyFactory` is verified to be `List<Object>` via the explicitly typed assignment, even though it has no elements.
+- `typed`, `typedEmpty`, `typedFromCollections`, `seeded`, `blankSeed`, and `fromMethod` all pass through `acceptStrings(List<String>)` without compile errors. These cases have a clear source of type information.
+- `blankSeed` illustrates an **empty** source collection that was explicitly typed as `String` via a type witness, allowing the constructor to infer `ArrayList<String>`.
+- `capacityZero` has type `ArrayList<Integer>` because the constructor explicitly writes `Integer`, not because the capacity is 0.
+- `mixedMap` is `HashMap<Object,Object>`; `Map.<String,Integer>of()` returns a `Map` with defined key/value types even when empty.
+- `Optional.<String>empty()` and `Optional.empty()` differ in their type argument even though neither holds a value.
+- `Stream.<String>empty().toList()` produces an unmodifiable `List<String>`; `EnumSet.noneOf(Level.class)` and `new String[0]` also preserve concrete types despite having no elements.
 
-Các biến tên `checked...` và phương thức `acceptStrings` là **kiểm chứng compile-time**, không dùng reflection để khẳng định type parameter khi chạy vì Java generics có type erasure.
+The `checked...` variables and the `acceptStrings` method are **compile-time verifications**, not using reflection to assert type parameters at runtime since Java generics undergo type erasure.
 
-## 10. Ví dụ lỗi biên dịch: ghi nhận rõ để tránh áp dụng sai
+## 10. Compile Error Examples: Clearly Noted to Avoid Misapplication
 
-Các đoạn sau là **minh họa có dòng lỗi**, không phải chương trình chạy độc lập. Dòng lỗi được comment và phần giải thích mô tả điều gì xảy ra nếu bỏ comment.
+The following snippets are **illustrations with erroneous lines**, not standalone runnable programs. Erroneous lines are commented out, and the explanations describe what happens if uncommented.
 
-### 10.1. Tưởng `List<Object>` được coi như `List<String>`
+### 10.1. Assuming `List<Object>` is treated like `List<String>`
 
 ~~~java
 var names = new ArrayList<>();         // ArrayList<Object>
-// List<String> typedNames = names;    // LỖI: incompatible types
+// List<String> typedNames = names;    // ERROR: incompatible types
 List<Object> typedObjects = names;     // OK
 ~~~
 
-Không có sự chuyển ngầm từ `List<Object>` sang `List<String>` vì generic invariant.
+There is no implicit conversion from `List<Object>` to `List<String>` because generics are invariant.
 
-### 10.2. Tưởng phần tử được thêm sẽ đổi generic type
+### 10.2. Assuming added elements change the generic type
 
 ~~~java
 var names = new ArrayList<>(); // ArrayList<Object>
 names.add("An");
-// acceptStrings(names);       // LỖI nếu acceptStrings yêu cầu List<String>
+// acceptStrings(names);       // ERROR if acceptStrings requires List<String>
 ~~~
 
-Dù `names` hiện chỉ có phần tử String, kiểu vẫn là `ArrayList<Object>`.
+Even though `names` currently contains only a `String` element, its type is still `ArrayList<Object>`.
 
-### 10.3. Tưởng factory unmodifiable có thể thêm phần tử
+### 10.3. Assuming an unmodifiable factory allows adding elements
 
 ~~~java
 var names = List.<String>of(); // List<String>
-// names.add("An");            // BIÊN DỊCH ĐƯỢC, nhưng runtime ném UnsupportedOperationException
+// names.add("An");            // COMPILES, yet throws UnsupportedOperationException at runtime
 ~~~
 
-Kiểu generic đúng không làm danh sách trở thành mutable.
+Having the right generic type does not make the list mutable.
 
-### 10.4. Tưởng diamond và raw type tương đương
+### 10.4. Assuming diamond and raw type are equivalent
 
 ~~~java
-var safe = new ArrayList<>(); // ArrayList<Object>, vẫn có generic checking
-var raw = new ArrayList();    // raw ArrayList, không ghi type argument
+var safe = new ArrayList<>(); // ArrayList<Object>, still has generic checking
+var raw = new ArrayList();    // raw ArrayList, omits type argument
 ~~~
 
-Raw type có thể tạo lời gọi unchecked trong các trường hợp chuyển sang parameterized type. Trong code mới, chỉ dùng kiểu có type argument cụ thể và tránh raw collection.
+A raw type can create unchecked calls when converted to a parameterized type. In new code, only use types with explicit type arguments and avoid raw collections.
 
-### 10.5. Tưởng `var` đoán kiểu từ tên biến hoặc phương thức sử dụng sau
+### 10.5. Assuming `var` guesses the type from the variable name or later methods
 
 ~~~java
-var stringList = new ArrayList<>(); // vẫn là ArrayList<Object>
-// saveStrings(stringList);          // lỗi nếu saveStrings nhận List<String>
+var stringList = new ArrayList<>(); // still ArrayList<Object>
+// saveStrings(stringList);          // error if saveStrings takes List<String>
 ~~~
 
-Tên `stringList` không được Java dùng làm đầu vào suy luận kiểu. Cần viết `List<String> stringList = new ArrayList<>();`, hoặc `var stringList = new ArrayList<String>();`.
+The name `stringList` is not used by Java as an input to type inference. You must write `List<String> stringList = new ArrayList<>();` or `var stringList = new ArrayList<String>();`.
 
-## 11. Áp dụng trong thiết kế API và công việc hằng ngày
+## 11. Applying This in API Design and Everyday Work
 
-### 11.1. Tạo danh sách để thu thập kết quả
+### 11.1. Creating a list to collect results
 
-Khi biết rõ kiểu phần tử sẽ lưu, ưu tiên:
+When the element type to be stored is clearly known, prefer:
 
 ~~~java
 List<String> errors = new ArrayList<>();
@@ -506,143 +506,143 @@ for (var errorCode : List.of("E01", "E02")) {
 }
 ~~~
 
-Hoặc nếu phạm vi cục bộ thật sự cần kiểu implementation:
+Or if local scope truly needs the implementation type:
 
 ~~~java
 var errors = new ArrayList<String>();
 ~~~
 
-Tránh `var errors = new ArrayList<>();` nếu muốn chắc chắn không thể thêm nhầm `Integer` hay truyền sai kiểu vào API yêu cầu `List<String>`.
+Avoid `var errors = new ArrayList<>();` if you want to guarantee that an `Integer` cannot be added by mistake or passed wrongly to an API expecting `List<String>`.
 
-### 11.2. Trả kết quả rỗng từ service/repository
+### 11.2. Returning an empty result from a service/repository
 
-API nên khai báo hợp đồng:
+The API should declare the contract:
 
 ~~~java
 public List<String> findNames() {
-    return List.of(); // target type của return là List<String>
+    return List.of(); // target type of return is List<String>
 }
 ~~~
 
 Caller:
 
 ~~~java
-var names = findNames(); // List<String>, kể cả khi kết quả hiện đang rỗng
+var names = findNames(); // List<String>, even when the result is currently empty
 ~~~
 
-Đây là tình huống `var` rất hợp lý: chữ ký phương thức thể hiện kiểu cụ thể, caller không cần lặp `List<String>`. Nên giữ generic type chính xác ở ranh giới module, tránh trả raw `List` hoặc `List<Object>` khi domain thực sự là `String`.
+This is where `var` is very reasonable: the method signature shows the concrete type, and the caller does not need to repeat `List<String>`. Keep generic types exact at module boundaries; avoid returning raw `List` or `List<Object>` when the domain is genuinely `String`.
 
-### 11.3. Khởi tạo empty constant hoặc giá trị mặc định
+### 11.3. Initializing empty constants or default values
 
 ~~~java
 private static final List<String> EMPTY_TAGS = List.of();
 private static final Map<String, Integer> EMPTY_COUNTS = Map.of();
 ~~~
 
-Với field, dùng kiểu khai báo tường minh vì Java **không hỗ trợ** `var` làm kiểu field. Dùng các immutable factory để cung cấp giá trị mặc định; khi cần collection mutable, hãy tạo `new ArrayList<>()` với kiểu mục tiêu rõ ràng.
+For fields, use explicit type declarations because Java **does not support** `var` for field types. Use immutable factories to supply default values; when a mutable collection is needed, create `new ArrayList<>()` with a clear target type.
 
-### 11.4. Chọn kiểu để nhận dữ liệu không đồng nhất
+### 11.4. Choosing a type to hold heterogeneous data
 
-`List<Object>` có chỗ dùng hợp lệ, ví dụ bộ dữ liệu thật sự chứa các loại phần tử khác nhau và API có xử lý phân biệt kiểu. Nhưng không nên vô tình nhận `Object` chỉ vì khai báo rỗng thiếu thông tin:
+`List<Object>` has valid uses, such as a dataset genuinely holding mixed element types where the API handles type discrimination. However, do not accidentally get `Object` merely because an empty declaration lacks information:
 
 ~~~java
-List<Object> mixedValues = new ArrayList<>(); // chủ động khai báo hỗn hợp
-List<String> userNames = new ArrayList<>();   // chủ động khai báo tên người
+List<Object> mixedValues = new ArrayList<>(); // intentionally declared mixed
+List<String> userNames = new ArrayList<>();   // intentionally declared user names
 ~~~
 
-Việc dùng `var` với factory rỗng mà không kiểm tra type thường làm lộ vấn đề khi tích hợp API ở bước sau, khó phát hiện hơn so với viết rõ hợp đồng ngay tại điểm khai báo.
+Using `var` with empty factories without checking the type often surfaces problems later during API integration, which are harder to diagnose than stating the contract clearly at the declaration point.
 
-### 11.5. Kiểm soát mutability độc lập với type inference
+### 11.5. Controlling mutability independently from type inference
 
-Chọn cấu trúc phù hợp mục đích:
+Choose the structure suited to the goal:
 
-- `List<String> collected = new ArrayList<>();`: danh sách có thể bổ sung.
-- `List<String> empty = List.of();`: danh sách rỗng không cho sửa.
-- `List<String> snapshot = List.copyOf(collected);`: tạo danh sách không cho sửa, giữ cấu trúc tại thời điểm sao chép từ nguồn có thể sửa.
-- `var snapshot = List.copyOf(collected);`: cũng có kiểu `List<String>` vì `collected` đã mang type parameter `String`.
+- `List<String> collected = new ArrayList<>();`: a list that can be appended to.
+- `List<String> empty = List.of();`: an unmodifiable empty list.
+- `List<String> snapshot = List.copyOf(collected);`: creates an unmodifiable list preserving the structure at copy time from a mutable source.
+- `var snapshot = List.copyOf(collected);`: also has type `List<String>` because `collected` already carries the `String` type parameter.
 
-Lưu ý `List.copyOf` không tạo deep copy của phần tử mutable; đây là vấn đề thiết kế tính bất biến, không làm thay đổi suy luận `String` của ví dụ trên.
+Note that `List.copyOf` does not create a deep copy of mutable elements; this is an immutability design concern and does not alter the `String` inference in the example above.
 
-### 11.6. Chỉ định kiểu cho stream/Optional ngay từ đầu nếu rỗng
+### 11.6. Specifying types for streams/Optionals upfront when empty
 
 ~~~java
 var noUsers = Optional.<String>empty();
 var noEvents = Stream.<String>empty().toList();
 ~~~
 
-Khi cần truyền kết quả vào API nhận `Optional<String>`/`List<String>`, type witness sẽ bảo đảm đúng generic type. Nếu đã có chữ ký phương thức trả các kiểu đó, target typing trong `return Optional.empty();` hay `return List.of();` cũng hoạt động.
+When needing to pass the result into an API accepting `Optional<String>`/`List<String>`, a type witness guarantees the right generic type. If there is already a method signature returning those types, target typing in `return Optional.empty();` or `return List.of();` also works.
 
-## 12. Bảng nhanh trước khi review pull request
+## 12. Quick Checklist Before Reviewing a Pull Request
 
-| Tình huống | Nên chọn | Lý do |
+| Situation | Recommended Choice | Reason |
 | --- | --- | --- |
-| Local collection rỗng để thêm String | `List<String> xs = new ArrayList<>();` | Có target type rõ, không cho thêm sai loại |
-| Muốn `var` và mutable ArrayList<String> | `var xs = new ArrayList<String>();` | Constructor cung cấp `T` |
-| Muốn `var` và empty List<String> unmodifiable | `var xs = List.<String>of();` | Factory có type witness |
-| Có nguồn `Collection<String>`, tạo bản copy mutable | `var xs = new ArrayList<>(source);` | Constructor nhận đủ kiểu từ nguồn |
-| Lấy List<String> từ method | `var xs = loadNames();` | Kiểu trả về method quyết định |
-| Empty Map key String/value Integer | `Map<String,Integer> map = new HashMap<>();` | Khóa và giá trị đều được ràng buộc |
-| Empty Set<String> | `Set<String> tags = Set.of();` | Target type và tính unmodifiable rõ |
-| Empty Optional<String> | `Optional<String> value = Optional.empty();` | Target type định rõ tham số generic |
-| Array dài 0 của String | `var xs = new String[0];` | Component type đã viết rõ |
-| Rỗng vì capacity = 0 | `var xs = new ArrayList<String>(0);` | Capacity không giúp suy luận generic |
-| Cần thật sự chứa nhiều loại object | `List<Object> xs = new ArrayList<>();` | Thể hiện chủ ý, không vô tình suy luận rộng |
+| Local empty collection to add `String`s | `List<String> xs = new ArrayList<>();` | Clear target type, prevents adding wrong kinds |
+| Want `var` and mutable `ArrayList<String>` | `var xs = new ArrayList<String>();` | Constructor supplies `T` |
+| Want `var` and empty unmodifiable `List<String>` | `var xs = List.<String>of();` | Factory has type witness |
+| Have a `Collection<String>` source, making a mutable copy | `var xs = new ArrayList<>(source);` | Constructor receives full type from source |
+| Getting `List<String>` from a method | `var xs = loadNames();` | Method return type decides |
+| Empty `Map` with `String` key / `Integer` value | `Map<String,Integer> map = new HashMap<>();` | Both key and value are constrained |
+| Empty `Set<String>` | `Set<String> tags = Set.of();` | Target type and unmodifiability are clear |
+| Empty `Optional<String>` | `Optional<String> value = Optional.empty();` | Target type defines the generic parameter |
+| Zero-length array of `String` | `var xs = new String[0];` | Component type is explicitly written |
+| Empty due to capacity = 0 | `var xs = new ArrayList<String>(0);` | Capacity does not aid generic inference |
+| Truly need to hold multiple object types | `List<Object> xs = new ArrayList<>();` | Shows intent, avoids accidental broad inference |
 
-## 13. Bài tập tự kiểm tra và đáp án
+## 13. Self-Check Exercises and Answers
 
-**Bài 1.** `var numbers = new ArrayList<>();` có kiểu gì? Thêm `numbers.add(10)` có biến nó thành `ArrayList<Integer>` không?
+**Exercise 1.** What type does `var numbers = new ArrayList<>();` have? Does adding `numbers.add(10)` turn it into `ArrayList<Integer>`?
 
-**Đáp án:** `ArrayList<Object>`. `add` không thay đổi type parameter; đây là thao tác trên object sau khi compiler đã chốt kiểu biến.
+**Answer:** `ArrayList<Object>`. `add` does not change the type parameter; it is an operation on the object after the compiler has finalized the variable's type.
 
-**Bài 2.** Vì sao `List<String> labels = List.of();` hợp lệ nhưng `var labels = List.of();` không suy luận `String`?
+**Exercise 2.** Why is `List<String> labels = List.of();` valid, yet `var labels = List.of();` does not infer `String`?
 
-**Đáp án:** Khai báo đầu có target type `List<String>`; khai báo `var` không đưa ra target type, factory rỗng thiếu phần tử để ràng buộc `T` và thường chọn `Object`.
+**Answer:** The first declaration has target type `List<String>`; the `var` declaration provides no target type, and the empty factory lacks elements to constrain `T`, usually choosing `Object`.
 
-**Bài 3.** `var labels = List.<String>of();` có kiểu gì? Có gọi `labels.add("A")` thành công không?
+**Exercise 3.** What type does `var labels = List.<String>of();` have? Will `labels.add("A")` succeed?
 
-**Đáp án:** `List<String>`. Lời gọi `add` có thể vượt kiểm tra kiểu nhưng runtime ném `UnsupportedOperationException` vì danh sách không cho sửa cấu trúc.
+**Answer:** `List<String>`. The `add` call can pass type checking, yet at runtime it throws `UnsupportedOperationException` because the list does not allow structural modification.
 
-**Bài 4.** `var labels = new ArrayList<>(List.of("A", "B"));` có kiểu gì?
+**Exercise 4.** What type does `var labels = new ArrayList<>(List.of("A", "B"));` have?
 
-**Đáp án:** `ArrayList<String>`. Phần tử chuỗi trong constructor argument cung cấp thông tin cho suy luận `T`.
+**Answer:** `ArrayList<String>`. The string elements in the constructor argument provide information to infer `T`.
 
-**Bài 5.** `var labels = new ArrayList<>(List.<String>of());` có thể thêm String không?
+**Exercise 5.** Can `var labels = new ArrayList<>(List.<String>of());` have `String`s added to it?
 
-**Đáp án:** Có. Đối số List rỗng đã được gắn `String`, nên constructor suy luận `ArrayList<String>`, là một mutable ArrayList.
+**Answer:** Yes. The empty `List` argument was already tagged with `String`, so the constructor infers `ArrayList<String>`, which is a mutable `ArrayList`.
 
-**Bài 6.** `var ids = new ArrayList<>(0);` có kiểu gì? Số 0 có nói rằng kiểu phần tử là `Integer` không?
+**Exercise 6.** What type does `var ids = new ArrayList<>(0);` have? Does the `0` indicate the element type is `Integer`?
 
-**Đáp án:** `ArrayList<Object>`. `0` là tham số initial capacity, không phải phần tử hay tham số kiểu.
+**Answer:** `ArrayList<Object>`. `0` is the initial capacity parameter, not an element or a type parameter.
 
-**Bài 7.** `var flags = Set.of();` và `var flags2 = Set.<String>of();` khác nhau ra sao?
+**Exercise 7.** How do `var flags = Set.of();` and `var flags2 = Set.<String>of();` differ?
 
-**Đáp án:** `flags: Set<Object>`; `flags2: Set<String>`. Cả hai đều rỗng và unmodifiable.
+**Answer:** `flags`: `Set<Object>`; `flags2`: `Set<String>`. Both are empty and unmodifiable.
 
-**Bài 8.** `var counters = new HashMap<>();` có kiểu gì và khắc phục thế nào nếu API cần `Map<String,Integer>`?
+**Exercise 8.** What type does `var counters = new HashMap<>();` have, and how do you fix it if an API needs `Map<String,Integer>`?
 
-**Đáp án:** `HashMap<Object,Object>`. Khai báo `Map<String,Integer> counters = new HashMap<>();` hoặc `var counters = new HashMap<String,Integer>();`.
+**Answer:** `HashMap<Object,Object>`. Declare `Map<String,Integer> counters = new HashMap<>();` or `var counters = new HashMap<String,Integer>();`.
 
-**Bài 9.** `var names = readNothing();` có kiểu gì nếu method `readNothing()` khai báo trả `List<String>` nhưng trả `List.of()`?
+**Exercise 9.** What type does `var names = readNothing();` have if method `readNothing()` is declared to return `List<String>` and returns `List.of()`?
 
-**Đáp án:** `List<String>`. Caller sử dụng kiểu trả về trong method signature; trong thân method, `return List.of();` có target type `List<String>`.
+**Answer:** `List<String>`. The caller uses the return type in the method signature; inside the method body, `return List.of();` has target type `List<String>`.
 
-**Bài 10.** `var names = new String[0];` có kiểu `Object[]` hay `String[]`?
+**Exercise 10.** Does `var names = new String[0];` have type `Object[]` or `String[]`?
 
-**Đáp án:** `String[]` vì biểu thức tạo mảng chỉ rõ component type String. Độ dài rỗng không làm mất thông tin đó.
+**Answer:** `String[]`, because the array creation expression explicitly specifies the `String` component type. Zero length does not erase that information.
 
-**Bài 11.** `var none = Optional.empty();` và `var noneString = Optional.<String>empty();` có khác nhau về giá trị không?
+**Exercise 11.** Do `var none = Optional.empty();` and `var noneString = Optional.<String>empty();` differ in value?
 
-**Đáp án:** Cả hai đều là Optional rỗng, nhưng kiểu suy luận lần lượt là `Optional<Object>` và `Optional<String>`. Khác biệt thể hiện khi giao tiếp với API đòi type parameter cụ thể.
+**Answer:** Both are empty `Optional`s, yet their inferred types are `Optional<Object>` and `Optional<String>`, respectively. The difference shows up when interacting with APIs requiring specific type parameters.
 
-**Bài 12.** Tại sao `var mixed = new ArrayList<>(); mixed.add("A");` không thể truyền an toàn cho `method(List<String>)`?
+**Exercise 12.** Why cannot `var mixed = new ArrayList<>(); mixed.add("A");` be safely passed to `method(List<String>)`?
 
-**Đáp án:** Vì `mixed` vẫn là `ArrayList<Object>`. Java không cho chuyển ngầm sang `List<String>`, dù dữ liệu thực tế hiện tại chỉ có String; generic type được kiểm tra tại compile time.
+**Answer:** Because `mixed` is still `ArrayList<Object>`. Java does not allow implicit conversion to `List<String>`, even though the current runtime data only contains `String`; generic types are checked at compile time.
 
-**Bài 13.** `EnumSet.noneOf(Level.class)` trả danh sách/tập rỗng, vậy `var levels = ...` có suy luận `EnumSet<Object>` không?
+**Exercise 13.** `EnumSet.noneOf(Level.class)` returns an empty set; does `var levels = ...` infer `EnumSet<Object>`?
 
-**Đáp án:** Không. Phương thức nhận `Level.class` làm thông tin kiểu, nên kết quả là `EnumSet<Level>`. Đây là phản ví dụ quan trọng đối với việc khái quát “collection rỗng luôn suy ra Object”.
+**Answer:** No. The method takes `Level.class` as type information, so the result is `EnumSet<Level>`. This is an important counterexample to generalizing "empty collections always infer Object".
 
-**Bài 14.** Hai dòng nào diễn đạt rõ mong muốn tạo List<String> mutable rỗng?
+**Exercise 14.** Which two lines clearly express the intent to create an empty mutable `List<String>`?
 
 ~~~java
 var a = new ArrayList<>();
@@ -650,17 +650,17 @@ List<String> b = new ArrayList<>();
 var c = new ArrayList<String>();
 ~~~
 
-**Đáp án:** `b` và `c`. `a` là ArrayList<Object> do không có target type hoặc đối số ràng buộc `String`.
+**Answer:** `b` and `c`. `a` is `ArrayList<Object>` due to having neither a target type nor arguments constraining `String`.
 
-## 14. Tài liệu chính thức để tra cứu
+## 14. Official References
 
-1. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): giải thích `var` và nguyên tắc initializer được định kiểu như biểu thức standalone.
-2. [OpenJDK – Style Guidelines for Local Variable Type Inference](https://openjdk.org/projects/amber/guides/lvti-style-guide): khuyến nghị tránh kết hợp `var` với diamond/generic factory khi thiếu thông tin kiểu, ví dụ `new ArrayList<>()` và `List.of()`.
-3. [Dev.java – Type Inference](https://dev.java/learn/generics/type-inference/): target type, diamond, generic method và type witness.
-4. [Java Language Specification – Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): quy tắc khai báo và suy luận kiểu cho local variable.
-5. [Java Language Specification – Type Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): quy tắc inference, type constraints và các ngữ cảnh của generic method/constructor.
-6. [Java SE API – List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `List.of`, `List.copyOf` và quy tắc unmodifiable.
-7. [Java SE API – Collections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html): `Collections.emptyList` và các utility collection.
-8. [Java SE API – Optional](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): `Optional.empty` và thao tác với Optional.
+1. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): explains `var` and the principle that the initializer is typed as a standalone expression.
+2. [OpenJDK – Style Guidelines for Local Variable Type Inference](https://openjdk.org/projects/amber/guides/lvti-style-guide): recommends avoiding combining `var` with diamond/generic factories when type info is missing, such as `new ArrayList<>()` and `List.of()`.
+3. [Dev.java – Type Inference](https://dev.java/learn/generics/type-inference/): target types, diamond, generic methods, and type witnesses.
+4. [Java Language Specification – Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): declaration and type inference rules for local variables.
+5. [Java Language Specification – Type Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): inference rules, type constraints, and contexts for generic methods/constructors.
+6. [Java SE API – List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `List.of`, `List.copyOf`, and unmodifiable rules.
+7. [Java SE API – Collections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html): `Collections.emptyList` and collection utilities.
+8. [Java SE API – Optional](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): `Optional.empty` and `Optional` operations.
 
-**Ghi nhớ:** Một collection rỗng không làm mất generic type một cách tự động. Điều gây ra kiểu quá rộng thường là **không đủ thông tin trong biểu thức khởi tạo và không có target type khi dùng `var`**. Hãy viết rõ `T` ở nơi có thể (khai báo, constructor, type witness, method signature hoặc đối số đã có kiểu) để API và compiler tiếp tục bảo vệ kiểu dữ liệu chính xác.
+**Key takeaway:** An empty collection does not automatically lose its generic type. What causes an overly broad type is usually **insufficient information in the initializer expression and the absence of a target type when using `var`**. Write `T` explicitly wherever possible (declaration, constructor, type witness, method signature, or typed arguments) so APIs and the compiler continue to enforce exact data types.

@@ -1,44 +1,44 @@
-# Charset.forName(), tên chuẩn, bí danh và lỗi UnsupportedCharsetException
+# Charset.forName(), Canonical Names, Aliases, and UnsupportedCharsetException
 
-> **Chương:** UTF-8 mặc định  
+> **Chapter:** UTF-8 by Default  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Tra cứu charset theo tên động, hiểu tên chuẩn và alias, kiểm tra charset có được runtime hỗ trợ hay không, xử lý đúng `IllegalCharsetNameException`, `UnsupportedCharsetException` và `NullPointerException`. Biết khi nào nên dùng `StandardCharsets` và khi nào nên dùng `Charset.forName()` trên JDK hiện đại.
+> **Goal:** Look up charsets dynamically by name, understand canonical names and aliases, check whether a charset is supported by the runtime, and handle `IllegalCharsetNameException`, `UnsupportedCharsetException`, and `NullPointerException` properly. Know when to use `StandardCharsets` and when to use `Charset.forName()` on modern JDKs.
 
-## 1. Vì sao cần tra cứu charset theo tên?
+## 1. Why Look Up a Charset by Name?
 
-Trong Java, nhiều API nhận một đối tượng `Charset` để chuyển đổi byte và ký tự. Có hai tình huống phổ biến:
+In Java, many APIs accept a `Charset` object to convert between bytes and characters. There are two common situations:
 
-- Ứng dụng biết trước encoding của định dạng dữ liệu, ví dụ UTF-8 trong một giao thức hoặc file format.
-- Ứng dụng nhận tên charset từ cấu hình, tham số dòng lệnh hoặc metadata bên ngoài và cần tra cứu lúc chạy.
+- The application knows the data format's encoding in advance, such as UTF-8 in a protocol or file format.
+- The application receives a charset name from configuration, command-line arguments, or external metadata and must look it up at runtime.
 
-Tình huống thứ nhất nên dùng hằng số chuẩn như `StandardCharsets.UTF_8`. Tình huống thứ hai có thể dùng `Charset.forName(name)` vì tên chỉ được biết khi chương trình chạy.
+The first situation should use standard constants like `StandardCharsets.UTF_8`. The second situation can use `Charset.forName(name)` because the name is only known when the program runs.
 
-Không nên xem `Charset.forName()` là cách viết dài hơn của `StandardCharsets.UTF_8`. Hai cách giải quyết hai yêu cầu khác nhau:
+Do not treat `Charset.forName()` as a longer way to write `StandardCharsets.UTF_8`. The two approaches solve different needs:
 
-- Hằng số trong `StandardCharsets` biểu diễn những charset Java bắt buộc phải hỗ trợ.
-- `Charset.forName()` tra cứu theo tên hoặc alias và có thể thất bại nếu tên sai hoặc runtime không có charset đó.
+- Constants in `StandardCharsets` represent charsets that Java is required to support.
+- `Charset.forName()` looks up by name or alias and can fail if the name is invalid or the runtime lacks that charset.
 
-JEP 400 làm UTF-8 trở thành default charset của Java từ JDK 18 theo cấu hình mặc định. Điều này không thay đổi quy tắc tra cứu tên charset: `Charset.forName("UTF-8")` vẫn là thao tác yêu cầu một charset theo tên; `Charset.defaultCharset()` mới là API hỏi default charset của JVM.
+JEP 400 makes UTF-8 Java's default charset starting in JDK 18 under default configuration. This does not change charset-name lookup rules: `Charset.forName("UTF-8")` remains a lookup requesting a charset by name; `Charset.defaultCharset()` is the API for querying the JVM's default charset.
 
-## 2. Charset, canonical name và alias
+## 2. Charset, Canonical Names, and Aliases
 
-### 2.1. Charset là gì?
+### 2.1. What Is a Charset?
 
-`Charset` đại diện cho một ánh xạ giữa chuỗi ký tự Unicode và chuỗi byte. Nó định nghĩa cách:
+A `Charset` represents a mapping between sequences of Unicode characters and sequences of bytes. It defines how to:
 
-- Encode ký tự thành byte.
-- Decode byte thành ký tự.
-- Xử lý dữ liệu không thể biểu diễn hoặc chuỗi byte không hợp lệ thông qua encoder/decoder và các chính sách lỗi tương ứng.
+- Encode characters into bytes.
+- Decode bytes into characters.
+- Handle unrepresentable data or malformed byte sequences via encoders/decoders and their corresponding error policies.
 
-Một charset có tên chuẩn và có thể có nhiều tên bí danh. Ví dụ, một runtime có thể nhận nhiều cách viết cho cùng một encoding. Những cách viết đó không phải các encoding khác nhau chỉ vì chuỗi tên khác nhau.
+A charset has one canonical name and may have multiple aliases. For instance, a runtime can accept multiple spellings for the same encoding. Those spellings are not different encodings just because the name strings differ.
 
-Các đối tượng `Charset` là immutable và thread-safe. Các encoder/decoder được tạo từ charset có trạng thái riêng; không suy ra rằng một `CharsetEncoder` hoặc `CharsetDecoder` đang được dùng đồng thời cũng thread-safe.
+`Charset` objects are immutable and thread-safe. Encoders/decoders created from a charset maintain their own state; do not assume a `CharsetEncoder` or `CharsetDecoder` used concurrently is also thread-safe.
 
-### 2.2. Tên chuẩn — canonical name
+### 2.2. Canonical Name
 
-`Charset.name()` trả về tên chuẩn của charset. Tên chuẩn là tên dùng để định danh charset trong API Java và được chuẩn hóa theo quy ước của charset tương ứng.
+`Charset.name()` returns the charset's canonical name. The canonical name is the identifier used in the Java API and standardized per the corresponding charset's conventions.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -51,21 +51,21 @@ public class CanonicalNameExample {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 UTF-8
 ~~~
 
-Tên đầu vào có thể viết thường, nhưng `name()` trả về tên chuẩn mà đối tượng charset công bố.
+The input name can be lowercase, yet `name()` returns the canonical name published by the charset object.
 
-Dùng `name()` khi cần ghi lại charset thực sự đã được chọn vào log hoặc metadata. Không dùng nguyên chuỗi người dùng nhập làm bằng chứng rằng runtime đã chọn đúng charset.
+Use `name()` when recording the charset actually selected in logs or metadata. Do not use the raw user-supplied string as proof that the runtime chose the right charset.
 
-### 2.3. Alias — tên bí danh
+### 2.3. Aliases
 
-`Charset.aliases()` trả về tập alias của charset. Alias là những tên khác mà runtime chấp nhận để tra cứu cùng charset.
+`Charset.aliases()` returns the set of aliases for a charset. Aliases are alternative names accepted by the runtime to look up the same charset.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -83,7 +83,7 @@ public class CharsetAliases {
 }
 ~~~
 
-Đầu ra có dạng:
+Output has the form:
 
 ~~~text
 canonical=UTF-8
@@ -91,13 +91,13 @@ alias=...
 alias=...
 ~~~
 
-Tập alias cụ thể phụ thuộc charset provider và JDK. Không copy một danh sách alias quan sát được trên một máy thành danh sách bắt buộc cho mọi vendor.
+The exact alias set depends on the charset provider and JDK. Do not copy an alias list observed on one machine as a mandatory list across all vendors.
 
-`aliases()` trả về tập không thể sửa đổi. Có thể duyệt, kiểm tra hoặc ghi log; không thể thêm alias vào tập này để thay đổi cách tra cứu của JVM.
+`aliases()` returns an unmodifiable set. You can iterate, inspect, or log it; you cannot add aliases to this set to alter how the JVM resolves names.
 
-### 2.4. Tên không phân biệt chữ hoa/chữ thường
+### 2.4. Names Are Case-Insensitive
 
-Tên charset không phân biệt chữ hoa/chữ thường khi tra cứu. Ví dụ các cách viết sau đều được nhận diện là UTF-8 trên JDK chuẩn:
+Charset names are case-insensitive during lookup. For example, all of the following spellings resolve to UTF-8 on a standard JDK:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -111,7 +111,7 @@ public class CharsetNameCase {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 UTF-8
@@ -119,51 +119,51 @@ UTF-8
 UTF-8
 ~~~
 
-Không cần tự chuyển tên sang chữ hoa để gọi API. Nếu muốn chuẩn hóa chuỗi cấu hình cho mục đích hiển thị, vẫn nên lấy tên đã chọn từ `Charset.name()`.
+There is no need to uppercase the name yourself before calling the API. If you want to normalize a configuration string for display, still take the resolved name from `Charset.name()`.
 
-### 2.5. Tên chuẩn không phải lúc nào cũng giống chuỗi người dùng nhập
+### 2.5. The Canonical Name Does Not Always Match the User-Provided String
 
-Khi nhận cấu hình `utf-8` hoặc một alias khác do runtime công bố, hãy lưu lại cả hai nếu cần chẩn đoán:
+When receiving `utf-8` or another alias published by the runtime in configuration, log both if diagnostics are needed:
 
-- Giá trị cấu hình ban đầu.
-- Canonical name từ `charset.name()`.
+- The original configured value.
+- The canonical name from `charset.name()`.
 
-Ví dụ log:
+Example log:
 
 ~~~text
 configuredCharset=utf-8
 resolvedCharset=UTF-8
 ~~~
 
-Điều này giúp phân biệt giá trị cấu hình với charset mà runtime thực sự đã resolve.
+This distinguishes the configured string from the charset the runtime actually resolved.
 
-## 3. Dùng Charset.forName()
+## 3. Using Charset.forName()
 
-### 3.1. Cú pháp và hành vi
+### 3.1. Syntax and Behavior
 
-Cú pháp:
+Syntax:
 
 ~~~java
 Charset charset = Charset.forName("UTF-8");
 ~~~
 
-`Charset.forName(String charsetName)` tìm charset theo tên hoặc alias. Nếu runtime hỗ trợ tên đó, phương thức trả về một đối tượng `Charset`.
+`Charset.forName(String charsetName)` looks up a charset by name or alias. If the runtime supports that name, the method returns a `Charset` object.
 
-Tên được tra cứu không phân biệt chữ hoa/chữ thường. Nếu không tìm thấy charset được hỗ trợ, phương thức ném `UnsupportedCharsetException`. Nếu tên không hợp lệ theo quy tắc đặt tên charset, phương thức ném `IllegalCharsetNameException`. Nếu truyền `null`, phương thức ném `NullPointerException`.
+Name lookup is case-insensitive. If no supported charset is found, the method throws `UnsupportedCharsetException`. If the name violates charset naming syntax rules, it throws `IllegalCharsetNameException`. Passing `null` throws `NullPointerException`.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Đầu vào | Kết quả |
+| Input | Result |
 |---|---|
-| Tên chuẩn được hỗ trợ, ví dụ `UTF-8` | Trả về charset |
-| Alias được runtime hỗ trợ | Trả về charset theo tên chuẩn |
-| Tên hợp lệ nhưng runtime không hỗ trợ | `UnsupportedCharsetException` |
-| Chuỗi không phải tên charset hợp lệ | `IllegalCharsetNameException` |
+| Supported canonical name, e.g., `UTF-8` | Returns the charset |
+| Runtime-supported alias | Returns the charset under its canonical name |
+| Syntactically valid name unsupported by the runtime | `UnsupportedCharsetException` |
+| String that is not a valid charset name | `IllegalCharsetNameException` |
 | `null` | `NullPointerException` |
 
-Không có cơ chế fallback tự động sang UTF-8 khi `forName()` thất bại. Nếu ứng dụng muốn fallback, ứng dụng phải định nghĩa chính sách đó một cách tường minh.
+There is no automatic fallback to UTF-8 when `forName()` fails. If an application wants a fallback, it must define that policy explicitly.
 
-### 3.2. Ví dụ tra cứu tên chuẩn
+### 3.2. Example Looking Up a Canonical Name
 
 ~~~java
 import java.nio.charset.Charset;
@@ -178,9 +178,9 @@ public class CharsetForName {
 }
 ~~~
 
-`name()` là tên chuẩn dùng để định danh. `displayName()` là tên hiển thị, có thể phụ thuộc locale và không nên dùng làm khóa cấu hình hoặc định danh giao thức.
+`name()` is the canonical name used for identification. `displayName()` is a human-readable display name that can depend on locale and should not be used as a configuration key or protocol identifier.
 
-### 3.3. Ví dụ tra cứu alias
+### 3.3. Example Looking Up Aliases
 
 ~~~java
 import java.nio.charset.Charset;
@@ -202,11 +202,11 @@ public class ResolveAlias {
 }
 ~~~
 
-Ví dụ dùng chính alias mà đối tượng charset công bố. Nó không giả định một alias cụ thể phải tồn tại trên mọi runtime.
+This example uses the exact aliases published by the charset object itself. It does not assume a specific alias must exist across all runtimes.
 
-### 3.4. Không so sánh object identity
+### 3.4. Do Not Compare Object Identity
 
-Khi so sánh hai charset, hãy dùng `equals()` hoặc canonical name:
+When comparing two charsets, use `equals()` or canonical names:
 
 ~~~java
 Charset first = Charset.forName("UTF-8");
@@ -216,27 +216,27 @@ System.out.println(first.equals(second));
 System.out.println(first.name().equals(second.name()));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
 true
 ~~~
 
-Không dùng `first == second` làm hợp đồng. Ứng dụng cần so sánh charset theo định danh, không dựa vào việc runtime có trả về cùng một object instance hay không.
+Do not rely on `first == second` as a contract. Applications should compare charsets by identity semantics (`equals` or name), not by assuming whether the runtime returns the exact same object instance.
 
-## 4. Tên charset hợp lệ và IllegalCharsetNameException
+## 4. Valid Charset Names and IllegalCharsetNameException
 
-### 4.1. Phân biệt tên sai cú pháp với charset không được hỗ trợ
+### 4.1. Distinguishing Syntactically Invalid Names from Unsupported Charsets
 
-Hai lỗi sau có ý nghĩa khác nhau:
+These two exceptions mean different things:
 
-- `IllegalCharsetNameException`: chuỗi không phải tên charset hợp lệ.
-- `UnsupportedCharsetException`: tên hợp lệ nhưng không có charset tương ứng được hỗ trợ trong runtime.
+- `IllegalCharsetNameException`: the string is not a valid charset name.
+- `UnsupportedCharsetException`: the name is valid, but no matching charset is supported in the runtime.
 
-Tên charset hợp lệ dùng các chữ cái ASCII, chữ số và một số dấu phân cách được API cho phép như `-`, `+`, `:`, `_` và `.`; ký tự đầu tiên phải là chữ cái hoặc chữ số. Ví dụ `UTF 8` không hợp lệ vì chứa khoảng trắng, trong khi `X-EXAMPLE-CHARSET` có hình thức tên hợp lệ dù runtime có thể không hỗ trợ.
+Valid charset names use ASCII letters, digits, and certain API-permitted punctuation characters such as `-`, `+`, `:`, `_`, and `.`; the first character must be a letter or digit. For example, `UTF 8` is invalid because it contains a space, whereas `X-EXAMPLE-CHARSET` is syntactically valid even though the runtime may not support it.
 
-Ví dụ chuỗi chứa khoảng trắng:
+Example with a string containing a space:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -254,20 +254,20 @@ public class InvalidCharsetName {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 IllegalCharsetNameException
 UTF 8
 ~~~
 
-Tên charset tuân theo quy tắc cú pháp do API quy định. Không tự sửa mọi ký tự lạ hoặc xóa dấu cách rồi tiếp tục mà không có quy tắc cấu hình rõ ràng.
+Charset names follow syntax rules defined by the API. Do not automatically strip arbitrary characters or spaces and proceed without explicit configuration rules.
 
-### 4.2. UnsupportedCharsetException là lỗi khác
+### 4.2. UnsupportedCharsetException Is a Different Error
 
-Một tên có cú pháp hợp lệ nhưng không có provider hỗ trợ sẽ dẫn đến `UnsupportedCharsetException`.
+A syntactically valid name with no supporting provider results in `UnsupportedCharsetException`.
 
-Ví dụ sau chỉ tạo ra kết quả này khi runtime không có provider đăng ký tên đó:
+The following example produces this output only when the runtime has no provider registered for that name:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -285,20 +285,20 @@ public class UnsupportedCharsetName {
 }
 ~~~
 
-Kết quả mong đợi trong runtime không có provider cho tên thử nghiệm:
+Expected output in a runtime without a provider for the test name:
 
 ~~~text
 UnsupportedCharsetException
 X-EXAMPLE-CHARSET-NOT-INSTALLED
 ~~~
 
-Đây là tên hợp lệ về mặt cú pháp nhưng không phải charset chuẩn bắt buộc. Một môi trường có provider tùy biến hoàn toàn có thể hỗ trợ tên đó; vì vậy không dùng nó làm test portable nếu không kiểm soát provider.
+This is a syntactically valid name but not a required standard charset. An environment with a custom provider could certainly support it; therefore, do not rely on it as a portable test unless you control the providers.
 
 ### 4.3. NullPointerException
 
-`Charset.forName(null)` không có ý nghĩa tra cứu và ném `NullPointerException`.
+`Charset.forName(null)` has no lookup meaning and throws `NullPointerException`.
 
-Nếu tên đến từ cấu hình hoặc API bên ngoài, kiểm tra null trước để trả lỗi cấu hình có ngữ nghĩa rõ ràng cho ứng dụng:
+If the name comes from configuration or an external API, check for null beforehand to raise a configuration error with clear application semantics:
 
 ~~~java
 static Charset resolveCharset(String configuredName) {
@@ -309,13 +309,13 @@ static Charset resolveCharset(String configuredName) {
 }
 ~~~
 
-Đây là chính sách của ứng dụng. Nó chuyển lỗi null thành `IllegalArgumentException` có thông điệp do ứng dụng định nghĩa; không thay đổi hợp đồng gốc của `Charset.forName()`.
+This is an application policy. It turns a null failure into an `IllegalArgumentException` with an application-defined message without changing `Charset.forName()`'s original contract.
 
-## 5. Dùng Charset.isSupported() khi chỉ cần kiểm tra khả năng hỗ trợ
+## 5. Using Charset.isSupported() When Only Checking Support
 
-`Charset.isSupported(String charsetName)` kiểm tra tên có được hỗ trợ bởi runtime hay không.
+`Charset.isSupported(String charsetName)` checks whether a name is supported by the runtime.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -328,36 +328,36 @@ public class CharsetSupportCheck {
 }
 ~~~
 
-Trong runtime không có provider cho tên thử nghiệm, kết quả:
+In a runtime without a provider for the test name, the output is:
 
 ~~~text
 true
 false
 ~~~
 
-Phân biệt:
+Distinction:
 
-- Dùng `isSupported()` khi chỉ cần hỏi runtime có hỗ trợ tên đó không.
-- Dùng `forName()` khi cần lấy đối tượng `Charset` để encode/decode.
+- Use `isSupported()` when you only need to ask whether the runtime supports that name.
+- Use `forName()` when you need the `Charset` object to encode/decode.
 
-`isSupported()` trả `false` với tên hợp lệ nhưng không được hỗ trợ. Tên sai cú pháp vẫn có thể ném `IllegalCharsetNameException`; truyền `null` ném `NullPointerException`. Không hiểu `false` là cách xử lý mọi loại input không hợp lệ.
+`isSupported()` returns `false` for valid but unsupported names. Syntactically invalid names can still throw `IllegalCharsetNameException`; passing `null` throws `NullPointerException`. Do not assume `false` handles every kind of invalid input.
 
-Không cần gọi `isSupported()` rồi `forName()` trong mọi trường hợp. Nếu cuối cùng chắc chắn cần đối tượng charset, gọi `forName()` một lần và xử lý exception thường rõ ràng hơn.
+There is no need to always call `isSupported()` before `forName()`. If you ultimately need the charset object anyway, calling `forName()` once and handling exceptions is usually cleaner.
 
-## 6. Các charset chuẩn được Java bảo đảm
+## 6. Standard Charsets Guaranteed by Java
 
-Java yêu cầu mọi implementation hỗ trợ các charset chuẩn được khai báo trong `StandardCharsets`:
+Java requires every implementation to support the standard charsets declared in `StandardCharsets`:
 
-| Hằng số | Tên chuẩn | Mô tả |
+| Constant | Canonical name | Description |
 |---|---|---|
-| `StandardCharsets.US_ASCII` | `US-ASCII` | ASCII 7-bit |
+| `StandardCharsets.US_ASCII` | `US-ASCII` | 7-bit ASCII |
 | `StandardCharsets.ISO_8859_1` | `ISO-8859-1` | Latin-1 |
-| `StandardCharsets.UTF_8` | `UTF-8` | Unicode Transformation Format 8-bit |
-| `StandardCharsets.UTF_16` | `UTF-16` | Unicode Transformation Format 16-bit |
-| `StandardCharsets.UTF_16BE` | `UTF-16BE` | UTF-16 big-endian |
-| `StandardCharsets.UTF_16LE` | `UTF-16LE` | UTF-16 little-endian |
+| `StandardCharsets.UTF_8` | `UTF-8` | 8-bit Unicode Transformation Format |
+| `StandardCharsets.UTF_16` | `UTF-16` | 16-bit Unicode Transformation Format |
+| `StandardCharsets.UTF_16BE` | `UTF-16BE` | Big-endian UTF-16 |
+| `StandardCharsets.UTF_16LE` | `UTF-16LE` | Little-endian UTF-16 |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -374,32 +374,32 @@ public class StandardCharsetsExample {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 UTF-8
 true
 ~~~
 
-Nếu encoding đã biết và thuộc danh sách chuẩn, ưu tiên hằng số `StandardCharsets`. Cách này:
+When the encoding is known and belongs to the standard set, prefer `StandardCharsets` constants. This approach:
 
-- Không phải tra cứu chuỗi cấu hình.
-- Không thể gặp `UnsupportedCharsetException` với charset chuẩn bắt buộc.
-- Thể hiện rõ định dạng dữ liệu mà code mong đợi.
-- Tránh lỗi chính tả trong tên charset.
+- Avoids string configuration lookups.
+- Cannot fail with `UnsupportedCharsetException` for required standard charsets.
+- Clearly expresses the data format expected by the code.
+- Eliminates typos in charset names.
 
-Không đồng nhất việc Java bắt buộc hỗ trợ UTF-8 với việc default charset luôn luôn được chọn bằng UTF-8 ở mọi chế độ. JEP 400 quy định default charset trên JDK 18+ theo cấu hình mặc định; `StandardCharsets.UTF_8` là hằng số charset explicit.
+Do not equate Java's mandatory support for UTF-8 with the default charset always being UTF-8 in every mode. JEP 400 governs the default charset on JDK 18+ in default configuration; `StandardCharsets.UTF_8` is an explicit charset constant.
 
-## 7. Charset.forName() và Charset.defaultCharset() giải quyết hai việc khác nhau
+## 7. Charset.forName() and Charset.defaultCharset() Solve Different Problems
 
-| API | Câu hỏi được trả lời | Dùng khi |
+| API | Question answered | When to use |
 |---|---|---|
-| `Charset.forName(name)` | Runtime có charset được chỉ định bằng tên này không? | Tên đến từ config hoặc metadata |
-| `Charset.isSupported(name)` | Runtime có hỗ trợ tên này không? | Kiểm tra capability |
-| `Charset.defaultCharset()` | Charset mặc định của JVM hiện tại là gì? | Chẩn đoán hoặc API phụ thuộc default charset |
-| `StandardCharsets.UTF_8` | Đối tượng UTF-8 chuẩn là gì? | Dữ liệu/giao thức quy định UTF-8 |
+| `Charset.forName(name)` | Does the runtime have the charset designated by this name? | Name comes from config or metadata |
+| `Charset.isSupported(name)` | Does the runtime support this name? | Capability check |
+| `Charset.defaultCharset()` | What is the JVM's current default charset? | Diagnostics or default-charset-dependent APIs |
+| `StandardCharsets.UTF_8` | What is the standard UTF-8 object? | Data/protocol mandates UTF-8 |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -418,7 +418,7 @@ public class CharsetChoice {
 }
 ~~~
 
-Trên JDK 18+ với cấu hình mặc định, kết quả thường là:
+On JDK 18+ with default configuration, the output is typically:
 
 ~~~text
 configured=UTF-8
@@ -427,13 +427,13 @@ same=true
 constant=UTF-8
 ~~~
 
-Nếu runtime dùng chế độ tương thích hoặc cấu hình startup khác, default charset có thể khác. `forName("UTF-8")` vẫn tra cứu UTF-8; nó không hỏi default charset.
+If the runtime uses compatibility mode or another startup configuration, the default charset may differ. `forName("UTF-8")` still looks up UTF-8; it does not query the default charset.
 
-## 8. Liệt kê charset runtime hỗ trợ
+## 8. Listing Charsets Supported by the Runtime
 
-`Charset.availableCharsets()` trả về map các canonical name và đối tượng charset mà runtime hiện tại hỗ trợ.
+`Charset.availableCharsets()` returns a map of canonical names to charset objects supported by the current runtime.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -446,29 +446,29 @@ public class AvailableCharsets {
 }
 ~~~
 
-Map được trả về là không thể sửa đổi và các khóa được sắp xếp theo thứ tự không phân biệt chữ hoa/chữ thường. Nó hữu ích cho công cụ chẩn đoán hoặc trang cấu hình cần hiển thị các charset khả dụng.
+The returned map is unmodifiable, and its keys are sorted in case-insensitive order. It is useful for diagnostic tools or configuration pages that need to display available charsets.
 
-Không nên:
+Do not:
 
-- Hard-code toàn bộ kết quả `availableCharsets()` làm expected output cho mọi vendor.
-- Giả định mọi runtime có cùng charset ngoài nhóm bắt buộc.
-- Dùng `displayName()` làm khóa định danh vì tên hiển thị có thể phụ thuộc locale.
-- Giả định mọi charset trong danh sách đều phù hợp với một giao thức cụ thể.
+- Hard-code the entire output of `availableCharsets()` as expected output across all vendors.
+- Assume every runtime has the exact same charsets beyond the mandatory group.
+- Use `displayName()` as an identifier key since display names can depend on locale.
+- Assume every charset in the list is appropriate for a specific protocol.
 
-Danh sách có thể phản ánh các charset được cung cấp qua provider trong runtime. Khi dùng charset bổ sung, cần ghi module/JAR/provider và cách runtime phát hiện provider đó.
+The list can reflect charsets supplied via providers in the runtime. When relying on additional charsets, document the module/JAR/provider and how the runtime discovers that provider.
 
-## 9. Charset provider và charset ngoài nhóm chuẩn
+## 9. Charset Providers and Charsets Outside the Standard Group
 
-Java có SPI `java.nio.charset.spi.CharsetProvider` để runtime có thể phát hiện charset provider bổ sung.
+Java provides the `java.nio.charset.spi.CharsetProvider` SPI so runtimes can discover additional charset providers.
 
-Một provider có thể cung cấp charset ngoài nhóm chuẩn. Điều đó có nghĩa:
+A provider can supply charsets outside the standard group. This means:
 
-- Một tên không được hỗ trợ trong runtime A có thể được hỗ trợ trong runtime B nếu B cài provider.
-- `Charset.availableCharsets()` có thể có thêm canonical name.
-- `Charset.forName(name)` có thể thành công trên một môi trường nhưng ném `UnsupportedCharsetException` trên môi trường khác.
-- Ứng dụng phụ thuộc charset provider phải khai báo và đóng gói provider như một dependency.
+- A name unsupported in runtime A may be supported in runtime B if B installs the provider.
+- `Charset.availableCharsets()` may include additional canonical names.
+- `Charset.forName(name)` may succeed in one environment yet throw `UnsupportedCharsetException` in another.
+- An application depending on a charset provider must declare and package the provider as a dependency.
 
-Với ứng dụng modular, provider cần được đóng gói và đăng ký theo cơ chế service của JPMS. Ví dụ descriptor module có thể khai báo:
+For modular applications, the provider must be packaged and registered via the JPMS service mechanism. For example, a module descriptor might declare:
 
 ~~~java
 module com.example.charset.provider {
@@ -477,24 +477,24 @@ module com.example.charset.provider {
 }
 ~~~
 
-Tên class trên là minh họa; provider thật phải triển khai SPI và cung cấp các charset hợp lệ. Khi triển khai, kiểm tra module/provider có mặt trong runtime image và được service mechanism phát hiện.
+The class name above is illustrative; an actual provider must implement the SPI and supply valid charsets. During deployment, verify the module/provider is present in the runtime image and discovered by the service mechanism.
 
-Không nhầm charset provider với việc thêm alias vào `Charset.aliases()`. Alias là tên khác của charset do provider công bố; người dùng ứng dụng không thể tự sửa alias set của một charset có sẵn.
+Do not confuse a charset provider with adding aliases to `Charset.aliases()`. Aliases are alternative names published by a provider for a charset; application users cannot mutate the alias set of an existing charset themselves.
 
-## 10. Xử lý tên charset lấy từ cấu hình
+## 10. Handling Charset Names Obtained from Configuration
 
-Tên charset thường đến từ:
+Charset names often come from:
 
-- File cấu hình.
-- Biến môi trường.
-- HTTP metadata hoặc content type.
-- Tham số dòng lệnh.
-- Cấu hình database/message broker.
-- Metadata của một file được nhập từ bên ngoài.
+- Configuration files.
+- Environment variables.
+- HTTP metadata or content types.
+- Command-line arguments.
+- Database/message broker configurations.
+- Metadata of an externally imported file.
 
-Đây là input cần validation. Không nên truyền trực tiếp mọi giá trị chưa kiểm tra vào API rồi để lỗi kỹ thuật lan ra ngoài giao diện người dùng.
+These are inputs requiring validation. Do not pass unvalidated values straight to APIs and let low-level exceptions leak to user interfaces.
 
-### 10.1. Hàm resolve có thông báo rõ ràng
+### 10.1. Resolution Helper with Clear Messages
 
 ~~~java
 import java.nio.charset.Charset;
@@ -532,29 +532,29 @@ Compile:
 javac --release 18 -d out CharsetConfig.java
 ~~~
 
-Chạy:
+Run:
 
 ~~~shell
 java -cp out CharsetConfig utf-8
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 UTF-8
 ~~~
 
-Ví dụ giữ nguyên giá trị cấu hình khi gọi `forName()`. Nếu format cấu hình cho phép khoảng trắng ở đầu/cuối, có thể trim trước nhưng phải quy định điều đó ở lớp parse cấu hình; không tự âm thầm thay đổi tên charset ở mọi nơi.
+The example passes the configured value as-is to `forName()`. If the configuration format permits leading/trailing whitespace, you may trim first, but define that rule in the config parsing layer; do not silently rewrite charset names everywhere.
 
-### 10.2. Chọn fallback có chủ đích
+### 10.2. Choosing an Intentional Fallback
 
-Một số ứng dụng có thể muốn fallback về UTF-8 nếu cấu hình thiếu. Chính sách đó nên phân biệt:
+Some applications may want to fall back to UTF-8 if configuration is missing. Such a policy should distinguish:
 
-- Không có cấu hình: dùng default do ứng dụng định nghĩa, thường là `StandardCharsets.UTF_8`.
-- Có cấu hình nhưng tên sai: báo lỗi cấu hình.
-- Có cấu hình hợp lệ nhưng runtime không hỗ trợ: báo dependency/provider bị thiếu hoặc yêu cầu cài đặt phù hợp.
+- Configuration absent: use an application-defined default, typically `StandardCharsets.UTF_8`.
+- Configuration present with an invalid name: report a configuration error.
+- Configuration valid but unsupported by the runtime: report missing dependency/provider or prompt for proper installation.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -568,27 +568,27 @@ static Charset configuredCharset(String name) {
 }
 ~~~
 
-Ở đây fallback chỉ áp dụng khi giá trị vắng mặt. Nếu tên đã được cung cấp nhưng sai, `forName()` vẫn báo lỗi. Cách này tránh việc typo như `UTF_8` bị âm thầm đổi sang UTF-8 và che khuất cấu hình sai.
+Here the fallback applies only when the value is absent. If a name was supplied and is wrong, `forName()` still fails. This prevents a typo like `UTF_8` from silently turning into UTF-8 and masking a misconfiguration.
 
-Không dùng `Charset.defaultCharset()` làm fallback cho một định dạng file/giao thức đã quy định UTF-8. Default charset là cấu hình JVM; định dạng dữ liệu cần encoding explicit.
+Do not use `Charset.defaultCharset()` as a fallback for a file/protocol format that specifies UTF-8. The default charset is a JVM setting; data formats need an explicit encoding.
 
-## 11. Những exception liên quan và cách xử lý
+## 11. Related Exceptions and How to Handle Them
 
-| Exception | Khi nào xảy ra | Cách xử lý |
+| Exception | When it occurs | How to handle |
 |---|---|---|
-| `IllegalCharsetNameException` | Tên không hợp lệ theo cú pháp charset | Kiểm tra input/config; không tự sửa âm thầm |
-| `UnsupportedCharsetException` | Tên hợp lệ nhưng runtime không hỗ trợ | Cài/đóng gói provider phù hợp hoặc báo cấu hình không được hỗ trợ |
-| `NullPointerException` | Tên truyền vào là `null` | Validate null ở biên ứng dụng |
-| `IllegalArgumentException` do ứng dụng | Lớp config chuyển lỗi lookup thành lỗi cấu hình | Giữ cause để chẩn đoán |
-| `UnsupportedOperationException` | Không phải lỗi tra cứu tên; có thể gặp ở API khác khi thao tác không được hỗ trợ | Xem contract của API thực sự được gọi |
+| `IllegalCharsetNameException` | Name violates charset syntax | Validate input/config; do not silently rewrite |
+| `UnsupportedCharsetException` | Name is valid, but runtime lacks support | Install/package the right provider or report unsupported configuration |
+| `NullPointerException` | Passed name is `null` | Validate null at the application boundary |
+| Application `IllegalArgumentException` | Config layer wraps lookup errors as config errors | Preserve the cause for diagnostics |
+| `UnsupportedOperationException` | Not a name-lookup error; may occur in other APIs when an operation is unsupported | Check the contract of the API actually called |
 
-`IllegalCharsetNameException` và `UnsupportedCharsetException` đều là các loại `IllegalArgumentException`, nhưng ý nghĩa khác nhau. Nếu cần đưa thông báo phù hợp cho người dùng, bắt riêng từng loại trước khi chuyển thành exception của tầng cấu hình.
+`IllegalCharsetNameException` and `UnsupportedCharsetException` are both subclasses of `IllegalArgumentException`, yet their meanings differ. To provide accurate user messages, catch each type individually before wrapping into a configuration-layer exception.
 
-Không bắt `Exception` chung quanh mọi thao tác charset rồi fallback sang UTF-8. Cách đó có thể che lỗi lập trình, lỗi I/O hoặc lỗi dữ liệu.
+Do not catch broad `Exception` around every charset operation and fall back to UTF-8. That can hide programming bugs, I/O errors, or data corruption.
 
-## 12. Kiểm thử tên chuẩn, alias và lỗi một cách portable
+## 12. Testing Canonical Names, Aliases, and Errors Portably
 
-### 12.1. Test charset chuẩn
+### 12.1. Standard Charset Test
 
 ~~~java
 import java.nio.charset.Charset;
@@ -609,9 +609,9 @@ public class StandardCharsetTest {
 }
 ~~~
 
-Đây là test portable vì UTF-8 là charset chuẩn bắt buộc.
+This test is portable because UTF-8 is a mandatory standard charset.
 
-### 12.2. Test aliases do runtime công bố
+### 12.2. Testing Aliases Published by the Runtime
 
 ~~~java
 import java.nio.charset.Charset;
@@ -631,9 +631,9 @@ public class CharsetAliasTest {
 }
 ~~~
 
-Test này không giả định alias list giống nhau giữa mọi JDK. Nó kiểm tra invariant: mỗi alias mà đối tượng hiện tại công bố phải resolve về cùng canonical name.
+This test does not assume identical alias lists across all JDKs. It verifies an invariant: every alias published by the current object must resolve back to the same canonical name.
 
-### 12.3. Test tên sai cú pháp
+### 12.3. Testing Syntactically Invalid Names
 
 ~~~java
 import java.nio.charset.Charset;
@@ -651,15 +651,15 @@ public class IllegalCharsetTest {
 }
 ~~~
 
-Đầu ra mong đợi:
+Expected output:
 
 ~~~text
 invalid-name
 ~~~
 
-### 12.4. Test charset không được hỗ trợ
+### 12.4. Testing Unsupported Charsets
 
-Test `UnsupportedCharsetException` chỉ portable khi test kiểm soát danh sách provider. Với runtime tiêu chuẩn không cài provider tên thử nghiệm:
+Testing `UnsupportedCharsetException` is portable only when the test controls the provider list. On a standard runtime without a provider installed for the test name:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -679,87 +679,87 @@ public class UnsupportedCharsetTest {
 }
 ~~~
 
-Đầu ra mong đợi trong điều kiện provider đã được kiểm soát:
+Expected output under controlled provider conditions:
 
 ~~~text
 unsupported-name
 ~~~
 
-Nếu test chạy trong runtime có provider bổ sung, test phải dùng tên fixture do chính test/provider kiểm soát hoặc xác minh capability trước. Không chọn một tên tùy tiện rồi giả định mọi máy đều không hỗ trợ nó.
+If a test runs in a runtime with extra providers, it must use a fixture name controlled by the test/provider or verify capabilities upfront. Do not pick an arbitrary name and assume every machine lacks support for it.
 
-## 13. Quy trình chẩn đoán khi charset lookup khác nhau giữa hai môi trường
+## 13. Diagnostic Workflow When Charset Lookup Differs Between Environments
 
-Khi `Charset.forName(name)` thành công trên máy phát triển nhưng ném `UnsupportedCharsetException` trên production:
+When `Charset.forName(name)` succeeds on a developer machine yet throws `UnsupportedCharsetException` in production:
 
-1. Ghi chính xác chuỗi cấu hình trước khi normalize.
-2. Ghi canonical name nếu lookup thành công.
-3. Ghi `java --version`, `java.vendor` và `java.runtime.version`.
-4. Kiểm tra `Charset.availableCharsets()` trên hai runtime.
-5. Kiểm tra JAR/module provider có được đóng gói ở cả hai môi trường không.
-6. Với modular app, kiểm tra module provider và service registration.
-7. Kiểm tra custom runtime image có giữ module/dependency cần thiết không.
-8. Tạo một chương trình tối thiểu chỉ gọi `Charset.forName(name)`.
-9. Không thay đổi tên cấu hình thành alias ngẫu nhiên để làm lỗi biến mất; xác minh tên đó có nằm trong tài liệu/provider.
-10. Ghi kết luận: input sai cú pháp, charset không được hỗ trợ hay provider không được triển khai.
+1. Record the exact configured string prior to normalization.
+2. Record the canonical name when lookup succeeds.
+3. Record `java --version`, `java.vendor`, and `java.runtime.version`.
+4. Compare `Charset.availableCharsets()` across both runtimes.
+5. Verify whether provider JARs/modules are packaged in both environments.
+6. For modular apps, check provider modules and service registration.
+7. Check whether a custom runtime image retains the required modules/dependencies.
+8. Create a minimal reproducer calling only `Charset.forName(name)`.
+9. Do not swap the configured name to a random alias to make the error disappear; verify whether the name is documented/supported by the provider.
+10. Document the conclusion: invalid input syntax, unsupported charset, or missing deployed provider.
 
-Thông tin môi trường nên được thu thập mà không làm lộ dữ liệu nhạy cảm trong config. Nếu tên charset lấy từ content type bên ngoài, log giá trị đã sanitize và giới hạn độ dài input.
+Environment information should be collected without exposing sensitive config values. If the charset name comes from an external content type, log a sanitized value and limit input length.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| `Charset.forName("UTF-8")` hỏi default charset | Nó tra cứu charset tên UTF-8; `defaultCharset()` mới hỏi default |
-| `UTF8` và `UTF-8` chắc chắn là hai charset | Một tên có thể là alias của canonical name; kiểm tra bằng `name()` |
-| Alias list giống nhau trên mọi JDK | Provider/vendor có thể công bố alias khác nhau |
-| `isSupported()` xử lý mọi input sai bằng `false` | Tên sai cú pháp có thể ném `IllegalCharsetNameException`; null ném NPE |
-| `UnsupportedCharsetException` nghĩa là tên sai cú pháp | Tên hợp lệ nhưng runtime không hỗ trợ |
-| `forName()` tự fallback sang UTF-8 | Không có fallback tự động |
-| Mọi charset ngoài UTF-8 đều lỗi thời | Java vẫn hỗ trợ nhiều charset chuẩn; chọn theo format/giao thức |
-| `displayName()` là canonical name | Dùng `name()` để lấy canonical name |
-| So sánh charset bằng `==` là hợp đồng | Dùng `equals()` hoặc so sánh canonical name |
-| `StandardCharsets.UTF_8` phụ thuộc default charset | Đây là hằng số explicit, không phụ thuộc default |
-| JEP 400 làm mọi I/O tự động UTF-8 | Chỉ thay default charset; nhiều API có quy tắc encoding riêng hoặc nhận charset tường minh |
+| `Charset.forName("UTF-8")` queries the default charset | It looks up the charset named UTF-8; `defaultCharset()` queries the default |
+| `UTF8` and `UTF-8` are definitely two distinct charsets | One name can be an alias of a canonical name; verify with `name()` |
+| Alias lists are identical across all JDKs | Providers/vendors may publish different aliases |
+| `isSupported()` handles all bad inputs by returning `false` | Syntactically invalid names can throw `IllegalCharsetNameException`; null throws NPE |
+| `UnsupportedCharsetException` means invalid syntax | The name is valid, but the runtime does not support it |
+| `forName()` automatically falls back to UTF-8 | There is no automatic fallback |
+| Every charset besides UTF-8 is obsolete | Java still supports many standard charsets; choose according to format/protocol |
+| `displayName()` is the canonical name | Use `name()` to retrieve the canonical name |
+| Comparing charsets with `==` is part of the contract | Use `equals()` or compare canonical names |
+| `StandardCharsets.UTF_8` depends on the default charset | It is an explicit constant, independent of the default |
+| JEP 400 makes all I/O automatically UTF-8 | It only changes the default charset; many APIs have their own encoding rules or take explicit charsets |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Chuẩn hóa tên charset
+### Exercise 1 — Normalizing Charset Names
 
-Gọi `Charset.forName()` với `UTF-8`, `utf-8` và `UtF-8`. In `name()` cho từng kết quả.
+Call `Charset.forName()` with `UTF-8`, `utf-8`, and `UtF-8`. Print `name()` for each result.
 
-**Tiêu chí đạt:** Giải thích được vì sao tên đầu vào khác chữ hoa/chữ thường nhưng canonical name thống nhất.
+**Passing criteria:** Explain why the inputs differ in letter case while the canonical name is uniform.
 
-### Bài 2 — Khám phá alias
+### Exercise 2 — Exploring Aliases
 
-Lấy `StandardCharsets.UTF_8.aliases()`, duyệt từng alias và resolve lại bằng `Charset.forName()`.
+Retrieve `StandardCharsets.UTF_8.aliases()`, iterate over each alias, and resolve it again with `Charset.forName()`.
 
-**Tiêu chí đạt:** Kiểm tra mọi alias do runtime công bố trỏ về cùng canonical name mà không hard-code danh sách alias.
+**Passing criteria:** Verify that every alias published by the runtime points to the same canonical name without hard-coding the alias list.
 
-### Bài 3 — Phân biệt hai loại lỗi
+### Exercise 3 — Distinguishing the Two Error Types
 
-Thử một tên không hợp lệ như `UTF 8` và một tên hợp lệ nhưng không được provider hỗ trợ.
+Test an invalid name like `UTF 8` and a valid name unsupported by providers.
 
-**Tiêu chí đạt:** Phân biệt `IllegalCharsetNameException` với `UnsupportedCharsetException`, nêu điều kiện để test unsupported có thể tái hiện.
+**Passing criteria:** Distinguish `IllegalCharsetNameException` from `UnsupportedCharsetException`, and state the condition required for the unsupported test to be reproducible.
 
-### Bài 4 — Kiểm tra charset provider
+### Exercise 4 — Checking Charset Providers
 
-Liệt kê `Charset.availableCharsets()` trên JDK đầy đủ và custom runtime image của dự án. Nếu có provider bổ sung, kiểm tra module/service configuration.
+List `Charset.availableCharsets()` on a full JDK and on your project's custom runtime image. If extra providers exist, inspect the module/service configuration.
 
-**Tiêu chí đạt:** Giải thích được vì sao hai runtime có thể có danh sách charset khác nhau.
+**Passing criteria:** Explain why two runtimes can have different charset lists.
 
-### Bài 5 — Thiết kế fallback
+### Exercise 5 — Designing a Fallback
 
-Viết hàm đọc tên charset từ config. Khi config vắng mặt, dùng UTF-8 explicit; khi tên sai hoặc không được hỗ trợ, trả lỗi cấu hình có cause.
+Write a function reading a charset name from config. When the config is absent, use explicit UTF-8; when the name is invalid or unsupported, throw a configuration error preserving the cause.
 
-**Tiêu chí đạt:** Không âm thầm fallback khi config đã cung cấp một tên sai.
+**Passing criteria:** Do not silently fall back when the config supplies an invalid name.
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-1. [Charset — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): `forName`, `isSupported`, `name`, `aliases`, `availableCharsets` và exception.
-2. [StandardCharsets — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset bắt buộc được hỗ trợ.
-3. [IllegalCharsetNameException — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/IllegalCharsetNameException.html): lỗi tên charset không hợp lệ.
-4. [UnsupportedCharsetException — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/UnsupportedCharsetException.html): lỗi charset không được runtime hỗ trợ.
-5. [CharsetProvider — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/spi/CharsetProvider.html): SPI cho provider charset bổ sung.
-6. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset từ JDK 18 và lưu ý tương thích.
-7. [JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): bối cảnh API baseline khi compile với release cũ.
+1. [Charset — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): `forName`, `isSupported`, `name`, `aliases`, `availableCharsets`, and exceptions.
+2. [StandardCharsets — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): required supported charsets.
+3. [IllegalCharsetNameException — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/IllegalCharsetNameException.html): invalid charset name error.
+4. [UnsupportedCharsetException — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/UnsupportedCharsetException.html): runtime-unsupported charset error.
+5. [CharsetProvider — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/spi/CharsetProvider.html): SPI for additional charset providers.
+6. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change in JDK 18 and compatibility notes.
+7. [JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): API baseline context when compiling for older releases.
 
-**Kết quả cần đạt:** Có thể nhận tên charset từ cấu hình, resolve đúng canonical name, kiểm tra alias, phân biệt tên sai cú pháp với charset không được hỗ trợ và chọn fallback theo chính sách ứng dụng. Khi dùng encoding cố định như UTF-8, ưu tiên `StandardCharsets.UTF_8`; khi cần tra cứu tên động, dùng `Charset.forName()` và xử lý lỗi theo đúng nguyên nhân.
+**Expected outcome:** Be able to accept charset names from configuration, resolve the proper canonical name, check aliases, distinguish syntax errors from unsupported charsets, and choose fallbacks per application policy. When using a fixed encoding like UTF-8, prefer `StandardCharsets.UTF_8`; when dynamic name lookup is needed, use `Charset.forName()` and handle errors according to their root cause.

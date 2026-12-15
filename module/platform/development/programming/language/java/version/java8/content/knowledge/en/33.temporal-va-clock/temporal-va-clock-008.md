@@ -1,14 +1,14 @@
-# Truyền Clock vào ứng dụng để kiểm thử xác định trong Java
+# Injecting Clock into Applications for Deterministic Testing in Java
 
-**Chủ đề:** Java 8 → Temporal và Clock → Truyền Clock vào ứng dụng để kiểm thử xác định.
+**Topic:** Java 8 → Temporal and Clock → Injecting Clock into Applications for Deterministic Testing.
 
-Trong ứng dụng Java, những dòng như **Instant.now()**, **LocalDate.now()**, **LocalDateTime.now()** và **ZonedDateTime.now()** thường rất tiện. Tuy nhiên, khi một service tự đọc đồng hồ hệ thống, kết quả phụ thuộc **thời điểm thực tế chạy chương trình** và đôi khi cả **múi giờ mặc định của máy chủ**. Vì vậy, một unit test có thể thành công vào buổi sáng nhưng thất bại lúc nửa đêm, hoặc chạy đúng ở máy phát triển nhưng sai trên CI.
+In Java applications, calls like **Instant.now()**, **LocalDate.now()**, **LocalDateTime.now()**, and **ZonedDateTime.now()** are very convenient. However, when a service reads the system clock directly, the result depends on the **actual execution time** and sometimes the **server's default time zone**. As a result, a unit test may pass in the morning yet fail at midnight, or work on a developer's laptop yet break on CI.
 
-Giải pháp hiện đại, có sẵn từ Java 8, là **truyền java.time.Clock vào lớp hoặc hàm cần biết thời điểm hiện tại**. Trong môi trường vận hành, Clock sử dụng đồng hồ hệ thống. Trong kiểm thử, Clock được thay bằng **Clock.fixed(...)** hoặc một Clock được xây dựng có chủ ý, giúp bài test có **mốc thời gian xác định, chạy nhanh và lặp lại được**, không cần ngủ chờ hay thay đổi thời gian hệ điều hành.
+The modern solution, built in since Java 8, is **passing java.time.Clock into any class or function that needs the current time**. In production, Clock uses the system clock. In tests, Clock is replaced by **Clock.fixed(...)** or another deliberately constructed Clock, giving tests a **deterministic point in time, fast execution, and repeatability** without sleeping or altering the OS clock.
 
 ~~~text
-Ứng dụng thực tế                    Unit test
-----------------                    ---------
+Production application               Unit test
+----------------------               ---------
 Clock.systemUTC()                    Clock.fixed(knownInstant, zone)
         │                                      │
         └───────── Constructor injection ─────┘
@@ -20,61 +20,61 @@ Clock.systemUTC()                    Clock.fixed(knownInstant, zone)
                      LocalDate.now(clock)
                              │
                              ▼
-                      Quy tắc nghiệp vụ
+                      Business rules
 
-BusinessService không cần biết Clock nào được truyền vào.
+BusinessService does not need to know which Clock was passed in.
 ~~~
 
-**Thông điệp chính:** thời gian hiện tại là **một dependency**, tương tự repository, client HTTP hoặc cấu hình. Hãy biến nó thành dependency rõ ràng để kiểm thử được.
+**Main message:** the current time is **a dependency**, just like a repository, HTTP client, or configuration. Make it an explicit dependency so it can be tested.
 
-Các ví dụ chạy độc lập với **Java 17+**; các API **Clock**, **Instant**, **Duration**, **LocalDate** đều có từ Java 8. Ví dụ dùng **record** được ghi rõ là cú pháp Java 17+, không phải tính năng Java 8 ban đầu.
+The examples run standalone on **Java 17+**; the **Clock**, **Instant**, **Duration**, and **LocalDate** APIs have existed since Java 8. Examples using **record** are noted as Java 17+ syntax, not an original Java 8 feature.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao các lệnh **now()** tĩnh làm bài test lệ thuộc đồng hồ thực.
-2. Thiết kế **constructor injection** với **private final Clock clock** và **Objects.requireNonNull(clock)**.
-3. Chọn **Clock.systemUTC()** hoặc **Clock.system(zone)** trong production, **Clock.fixed(...)** trong test.
-4. Dùng **Clock.offset(...)** để kiểm tra thời điểm trước, đúng tại và sau một deadline mà không sử dụng **Thread.sleep**.
-5. Hiểu **getZone()**, **withZone(...)**, **Clock.instant()**, **Clock.millis()**, **Instant.now(clock)** và **LocalDate.now(clock)**.
-6. Viết kiểm thử xác định cho TTL, hạn dùng, ngày hết hạn, múi giờ và DST.
-7. Tránh lỗi do **nhiều lần đọc thời gian** trong một thao tác hoặc do nhầm **Instant** với **ngày lịch**.
-8. Phân biệt **Clock.fixed**, **Clock.offset**, **Clock.tick** và các clock dựa vào thời gian hệ thống.
-9. Hiểu giới hạn: Clock không tự là scheduler, stopwatch, bảo đảm đồng hồ đồng bộ hoặc công cụ kiểm thử mọi side effect.
-10. Áp dụng nguyên tắc tương tự khi dự án dùng JUnit hoặc dependency injection framework.
+1. Explain why static **now()** calls make tests dependent on the real clock.
+2. Design **constructor injection** with **private final Clock clock** and **Objects.requireNonNull(clock)**.
+3. Choose **Clock.systemUTC()** or **Clock.system(zone)** in production, and **Clock.fixed(...)** in tests.
+4. Use **Clock.offset(...)** to test moments before, exactly at, and after a deadline without **Thread.sleep**.
+5. Understand **getZone()**, **withZone(...)**, **Clock.instant()**, **Clock.millis()**, **Instant.now(clock)**, and **LocalDate.now(clock)**.
+6. Write deterministic tests for TTL, expiration, due dates, time zones, and DST.
+7. Avoid bugs from **multiple time reads** within one operation or from confusing **Instant** with **calendar dates**.
+8. Distinguish **Clock.fixed**, **Clock.offset**, **Clock.tick**, and system-time clocks.
+9. Understand limitations: Clock is not itself a scheduler, stopwatch, clock-sync guarantee, or tool for testing arbitrary side effects.
+10. Apply the same principles when a project uses JUnit or a dependency injection framework.
 
-## 2. Vấn đề: hard-code thời gian hiện tại
+## 2. The Problem: Hard-Coding the Current Time
 
-Xét một service tính thời hạn của một token:
+Consider a service evaluating a token's validity window:
 
 ~~~java
-// Đoạn minh họa ANTI-PATTERN:
+// Illustrative ANTI-PATTERN:
 boolean isActive(Instant expiresAt) {
     return Instant.now().isBefore(expiresAt);
 }
 ~~~
 
-Logic tưởng như đúng, nhưng trong test:
+The logic looks right, yet in testing:
 
-- Không thể chỉ định chính xác **Instant.now()** sẽ trả giá trị nào.
-- Một kết quả gần thời điểm hết hạn có thể thay đổi giữa lần chạy.
-- Muốn kiểm tra "15 phút sau" bằng cách **Thread.sleep(15 phút)** là không thực tế.
-- Việc sửa đồng hồ máy test hoặc gọi mock các static method có thể ảnh hưởng tới test khác và làm test khó bảo trì.
-- Nếu code dùng thêm **LocalDate.now()**, ngày còn có thể phụ thuộc default ZoneId của JVM.
+- You cannot specify exactly what **Instant.now()** will return.
+- A result near expiration can flip between runs.
+- Trying to test "15 minutes later" with **Thread.sleep(15 minutes)** is impractical.
+- Changing the test machine's clock or mocking static methods can interfere with other tests and hurt maintainability.
+- If code also uses **LocalDate.now()**, the date can additionally depend on the JVM's default ZoneId.
 
-Một tình huống rủi ro khác:
+Another risky pattern:
 
 ~~~java
-// Mã minh họa, không phải class đầy đủ.
+// Illustrative snippet, not a full class.
 Instant createdAt = Instant.now();
-// Có các thao tác ở giữa.
+// Intermediate operations happen here.
 Instant updatedAt = Instant.now();
 ~~~
 
-Hai giá trị có thể khác nhau một chút mặc dù nghiệp vụ muốn "thời điểm tạo ban đầu" là một mốc duy nhất. Nguy cơ tăng khi chạy gần ranh giới hết hạn.
+The two values can differ slightly even when business logic expects "initial creation time" to be a single instant. The risk increases when running near an expiration boundary.
 
-**Sửa bằng cách đưa Clock ra ngoài:**
+**Fix by externalizing Clock:**
 
 ~~~java
 private final Clock clock;
@@ -84,11 +84,11 @@ public boolean isActive(Instant expiresAt) {
 }
 ~~~
 
-Đây là **đoạn mã thuộc một class có constructor nhận Clock**, không phải chương trình chạy độc lập. Service không tự quyết định lấy thời gian từ nguồn nào; ứng dụng cấp Clock thích hợp.
+This is a **code snippet belonging to a class whose constructor receives Clock**, not a standalone runnable program. The service does not decide where time comes from; the application supplies the appropriate Clock.
 
-### 2.1. Vì sao nên inject thay vì chỉ truyền Instant.now() từng nơi?
+### 2.1. Why Inject Clock Instead of Just Passing Instant.now() Everywhere?
 
-Truyền thẳng một **Instant cụ thể** là hợp lý khi một phương thức thuần cần kiểm tra tại **một thời điểm do caller xác định**:
+Passing a specific **Instant** directly makes sense when a pure method checks a condition at **a point in time determined by the caller**:
 
 ~~~java
 static boolean activeAt(Instant now, Instant expiresAt) {
@@ -96,27 +96,27 @@ static boolean activeAt(Instant now, Instant expiresAt) {
 }
 ~~~
 
-Đây là hàm minh họa có tính quyết định hoàn toàn. Nhưng nếu cả một service phải liên tục đọc thời gian trong nhiều phương thức, inject **Clock** sẽ giúp dùng chung chính sách thời gian, không phải truyền **now** xuyên suốt mọi lớp thủ công.
+This is a completely deterministic illustrative function. However, if an entire service must read time across many methods, injecting **Clock** shares a unified time policy without manually threading **now** through every layer.
 
-Hai cách tiếp cận có thể kết hợp:
+The two approaches combine cleanly:
 
-- **Service có Clock** để lấy thời gian tại ranh giới nghiệp vụ.
-- **Hàm thuần nhận Instant/LocalDate** để tính toán mà không cần đọc đồng hồ.
+- **Services hold Clock** to capture time at business boundaries.
+- **Pure functions accept Instant/LocalDate** to compute without touching a clock.
 
-Cách này khiến logic dễ kiểm thử và giảm số chỗ phụ thuộc thời gian thực.
+This keeps logic easy to test and minimizes places depending on real time.
 
-## 3. java.time.Clock là gì?
+## 3. What Is java.time.Clock?
 
-**Clock** là abstraction cung cấp:
+**Clock** is an abstraction providing:
 
-- **Instant instant()** — đọc điểm hiện tại trên timeline.
-- **ZoneId getZone()** — zone dùng khi cần diễn giải Instant thành ngày-giờ địa phương.
-- **Clock withZone(ZoneId)** — tạo Clock tương ứng với cùng nguồn thời gian nhưng dùng zone khác.
-- **long millis()** — epoch milliseconds (khi cần tương thích với API số).
+- **Instant instant()** — reads the current point on the timeline.
+- **ZoneId getZone()** — zone used when interpreting an Instant as local date-time.
+- **Clock withZone(ZoneId)** — creates an equivalent Clock with the same time source but a different zone.
+- **long millis()** — epoch milliseconds (when numeric API compatibility is needed).
 
-Clock **không phải** một **Instant**, **LocalDateTime** hay một **Temporal** chứa ngày giờ cụ thể. Nó là **nguồn cung cấp thời gian** để các đối tượng thời gian khác đọc.
+Clock is **not** an **Instant**, **LocalDateTime**, or **Temporal** holding a specific date-time. It is a **time source** read by other temporal types.
 
-Ví dụ:
+Example:
 
 ~~~java
 Clock clock = Clock.systemUTC();
@@ -128,50 +128,50 @@ LocalDate utcToday = LocalDate.now(clock);
 ZonedDateTime utcDateTime = ZonedDateTime.now(clock);
 ~~~
 
-Đây là **đoạn minh họa**, cần import các kiểu từ **java.time**.
+This is an **illustrative snippet** requiring imports from **java.time**.
 
-**Điểm quan trọng:** **clock.instant()** và **Instant.now(clock)** lấy Instant từ Clock. Với Clock dựa vào đồng hồ thực, gọi hai lần có thể cho **hai giá trị khác nhau** vì thời gian trôi qua; không suy ra hai lời gọi nhất thiết bằng nhau.
+**Key point:** **clock.instant()** and **Instant.now(clock)** read an Instant from Clock. With a real-time Clock, calling them twice can return **two different values** as time passes; do not assume two calls will always be equal.
 
-**clock.getZone()** không khiến Instant đổi giá trị. Nó chỉ quyết định **cách diễn giải ngày/giờ địa phương** khi dùng những API như LocalDate.now(clock).
+**clock.getZone()** does not change the Instant's value. It only determines **how local date/time is interpreted** when using APIs like LocalDate.now(clock).
 
-### 3.1. Những overload now(clock) phổ biến
+### 3.1. Common now(clock) Overloads
 
-| API | Dữ liệu trả về | Vai trò của Clock |
+| API | Returned Data | Role of Clock |
 |---|---|---|
-| **Instant.now(clock)** | Instant | Lấy điểm timeline từ Clock |
-| **LocalDate.now(clock)** | LocalDate | Lấy Instant và đổi sang ngày bằng zone của Clock |
-| **LocalTime.now(clock)** | LocalTime | Lấy giờ địa phương theo zone của Clock |
-| **LocalDateTime.now(clock)** | LocalDateTime | Lấy ngày giờ địa phương theo zone của Clock |
-| **ZonedDateTime.now(clock)** | ZonedDateTime | Lấy ngày giờ và zone/offset của Clock |
-| **OffsetDateTime.now(clock)** | OffsetDateTime | Lấy ngày giờ và offset hiện hành trong zone của Clock |
+| **Instant.now(clock)** | Instant | Obtains timeline point from Clock |
+| **LocalDate.now(clock)** | LocalDate | Obtains Instant and converts to date using Clock's zone |
+| **LocalTime.now(clock)** | LocalTime | Obtains local time using Clock's zone |
+| **LocalDateTime.now(clock)** | LocalDateTime | Obtains local date-time using Clock's zone |
+| **ZonedDateTime.now(clock)** | ZonedDateTime | Obtains date-time and Clock's zone/offset |
+| **OffsetDateTime.now(clock)** | OffsetDateTime | Obtains date-time and active offset in Clock's zone |
 
-Các phương thức này cho phép code không hard-code đồng hồ hệ thống vào business logic.
+These methods keep code from hard-coding the system clock into business logic.
 
-## 4. Các Clock factory quan trọng
+## 4. Important Clock Factories
 
-| Factory | Cơ chế | Nên dùng khi nào |
+| Factory | Mechanism | When to Use |
 |---|---|---|
-| **Clock.systemUTC()** | Đồng hồ hệ thống, zone UTC | Production khi cần Instant/audit timestamp |
-| **Clock.system(zone)** | Đồng hồ hệ thống, zone được chỉ định | Production khi service cần lịch địa phương |
-| **Clock.systemDefaultZone()** | Đồng hồ hệ thống, zone mặc định của JVM | Chỉ khi yêu cầu thật sự dùng default zone |
-| **Clock.fixed(instant, zone)** | Luôn trả **cùng một Instant** | Unit test xác định |
-| **Clock.offset(base, duration)** | Đọc base Clock rồi cộng một Duration | Test tương lai/quá khứ, hoặc biến thể nguồn thời gian |
-| **Clock.tick(base, duration)** | Chỉ báo thời điểm theo các bước thời gian đã cắt | Hiển thị/ứng dụng cần độ phân giải thô hơn |
-| **clock.withZone(zone)** | Giữ hành vi nguồn thời gian, thay zone diễn giải | Kiểm tra ngày địa phương ở nhiều vùng |
-| **Clock.tickSeconds(zone)** | Clock hệ thống theo giây nguyên | Trường hợp muốn độ phân giải tới giây, Java 9+ |
-| **Clock.tickMinutes(zone)** | Clock hệ thống theo phút nguyên | Trường hợp muốn độ phân giải tới phút, Java 9+ |
+| **Clock.systemUTC()** | System clock, UTC zone | Production when Instant/audit timestamps are needed |
+| **Clock.system(zone)** | System clock, specified zone | Production when service needs a local calendar |
+| **Clock.systemDefaultZone()** | System clock, JVM default zone | Only when truly wanting the host's default zone |
+| **Clock.fixed(instant, zone)** | Always returns **the exact same Instant** | Deterministic unit tests |
+| **Clock.offset(base, duration)** | Reads base Clock and adds a Duration | Testing future/past, or shifted time sources |
+| **Clock.tick(base, duration)** | Reports instants truncated to tick steps | Display/apps needing coarser resolution |
+| **clock.withZone(zone)** | Keeps time source behavior, changes interpretation zone | Testing local dates across multiple regions |
+| **Clock.tickSeconds(zone)** | System clock aligned to whole seconds | When second-level resolution is desired, Java 9+ |
+| **Clock.tickMinutes(zone)** | System clock aligned to whole minutes | When minute-level resolution is desired, Java 9+ |
 
-**Không nhầm tick với việc "tua thời gian".** Clock.tick chỉ làm cho các giá trị quan sát nằm tại những ranh giới tick; nó không tự tăng thời gian sau mỗi lần đọc và không kích hoạt scheduler.
+**Do not confuse tick with "fast-forwarding time".** Clock.tick only rounds observed values down to tick boundaries; it does not advance time on each read and does not trigger schedulers.
 
-### 4.1. Clock.systemUTC() không phải đồng hồ đứng yên
+### 4.1. Clock.systemUTC() Is Not a Frozen Clock
 
 ~~~java
 Clock realTime = Clock.systemUTC();
 ~~~
 
-Đây là clock **đang chạy theo nguồn thời gian hệ thống**, chỉ có zone UTC. Chọn nó giúp tránh phụ thuộc default zone khi chỉ cần Instant. Nó **không** làm bài test xác định.
+This clock **runs against the system time source**, merely using the UTC zone. Picking it avoids depending on the default zone when only an Instant is needed. It does **not** make tests deterministic.
 
-Để cố định thời điểm, cần:
+To freeze a point in time, use:
 
 ~~~java
 Clock testClock = Clock.fixed(
@@ -179,22 +179,22 @@ Clock testClock = Clock.fixed(
         ZoneOffset.UTC);
 ~~~
 
-**Đừng đặt Clock.fixed trong cấu hình production** trừ khi ứng dụng thật sự được thiết kế để có thời gian mô phỏng; mọi lần đọc sau đó sẽ vẫn thấy cùng timestamp.
+**Never put Clock.fixed in production configuration** unless the application is intentionally designed for simulated time; every subsequent read will see the exact same timestamp.
 
-### 4.2. Clock.system(zone) và mặc định JVM
+### 4.2. Clock.system(zone) and the JVM Default
 
 ~~~java
 Clock vietnam = Clock.system(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-Đây vẫn là **đồng hồ thật**, nhưng **LocalDate.now(vietnam)** là ngày theo zone Việt Nam. Không cần gọi **TimeZone.setDefault** hoặc thay zone toàn JVM để kiểm thử nghiệp vụ ở một vùng nhất định.
+This is still the **real clock**, yet **LocalDate.now(vietnam)** is the date in Vietnam's zone. There is no need to call **TimeZone.setDefault** or mutate the global JVM zone to test regional business logic.
 
-Dùng **Clock.systemDefaultZone()** khi sản phẩm thật sự muốn theo default zone của máy. Với backend đa vùng, vùng mặc định của container/CI thường không đại diện cho người dùng.
+Use **Clock.systemDefaultZone()** when the product genuinely intends to follow the machine's default zone. For multi-region backends, the container/CI default zone rarely represents the user.
 
-## 5. Constructor injection: mẫu thiết kế khuyến nghị
+## 5. Constructor Injection: Recommended Design Pattern
 
-Một class cần thời gian hiện tại nên nhận Clock qua constructor, lưu trong **private final** và kiểm tra null:
+A class needing the current time should accept Clock via its constructor, store it in a **private final** field, and check for null:
 
 ~~~java
 import java.time.Clock;
@@ -214,30 +214,30 @@ public final class TimeAwareService {
 }
 ~~~
 
-Đây là **class hợp lệ nhưng không có main()**; muốn chạy cần một chương trình khác tạo instance.
+This is a **valid class without main()**; running it requires another program to instantiate it.
 
-**Ưu điểm:**
+**Benefits:**
 
-1. Clock trở thành **dependency tường minh** và khó bị bỏ quên khi khởi tạo.
-2. Business logic không phụ thuộc static call tới system time.
-3. Unit test có thể truyền Clock.fixed mà không cần thao tác lên JVM global state.
-4. Mỗi service có thể dùng Clock khác nếu nghiệp vụ cần.
-5. Code dễ kiểm tra hơn vì chỗ nào phụ thuộc thời gian được nhìn thấy qua constructor.
+1. Clock becomes an **explicit dependency**, hard to overlook during instantiation.
+2. Business logic has no static calls to system time.
+3. Unit tests can supply Clock.fixed without mutating JVM global state.
+4. Different services can use different Clocks if business rules require it.
+5. Code is easier to audit because time dependencies are visible in the constructor.
 
-**Cách lắp ở ranh giới ứng dụng:**
+**Wiring at the application boundary:**
 
 ~~~java
-// Đoạn minh họa composition root:
+// Illustrative composition root snippet:
 Clock productionClock = Clock.systemUTC();
 
 TimeAwareService service =
         new TimeAwareService(productionClock);
 ~~~
 
-Trong test:
+In tests:
 
 ~~~java
-// Đoạn minh họa:
+// Illustrative snippet:
 Clock clock = Clock.fixed(
         Instant.parse("2026-04-01T10:00:00Z"),
         ZoneOffset.UTC);
@@ -246,41 +246,41 @@ TimeAwareService service =
         new TimeAwareService(clock);
 ~~~
 
-Không phải thay mã nguồn của TimeAwareService. Chỉ thay dependency.
+No changes to TimeAwareService source code are required—only swapping the dependency.
 
-### 5.1. Tại sao final và không tự tạo clock trong service?
+### 5.1. Why final and Why Never Create a Clock Inside the Service?
 
-**private final Clock clock** thể hiện dependency được cấp lúc khởi tạo. Nó giảm nguy cơ một test hoặc thread khác thay nguồn thời gian ngay trong lúc service chạy.
+**private final Clock clock** expresses a dependency fixed at construction time. It prevents tests or other threads from swapping the time source mid-flight.
 
-Tránh:
+Avoid:
 
 ~~~java
-// Anti-pattern: constructor nhận clock nhưng lại bỏ qua nó.
+// Anti-pattern: constructor accepts clock but ignores it.
 this.clock = Clock.systemUTC();
 ~~~
 
-Khi đó injection vô hiệu và test vẫn lệ thuộc thời gian thật.
+Doing so defeats injection and leaves tests tied to real time.
 
-Cũng tránh:
+Also avoid:
 
 ~~~java
-// Anti-pattern: mỗi phương thức tự lấy thời gian hệ thống.
+// Anti-pattern: each method reads system time directly.
 Instant time = Instant.now();
 ~~~
 
-Khi đã inject Clock, mọi lần đọc **thời gian hiện tại do service làm chủ** nên đi qua Clock đó (trừ phần mã cố ý dùng nguồn khác và đã được ghi rõ).
+Once Clock is injected, every read of **"current time" owned by the service** should go through that Clock (except code explicitly documented to use another source).
 
-## 6. Ví dụ đầy đủ: service phát hành quyền truy cập có TTL
+## 6. Complete Example: Access Pass Issuing Service with TTL
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Khi phát hành một quyền truy cập, lưu **issuedAt** và **expiresAt**.
-- TTL được cấu hình, ví dụ **15 phút**.
-- Quyền có hiệu lực khi **now < expiresAt**.
-- Đúng tại **expiresAt** hoặc sau đó: **không** còn hiệu lực.
-- Test cần kiểm tra mọi ranh giới trong vài mili-giây thực tế, không cần sleep.
+- When issuing an access pass, record **issuedAt** and **expiresAt**.
+- TTL is configurable, e.g., **15 minutes**.
+- Pass is active while **now < expiresAt**.
+- At **expiresAt** or later: **no longer** active.
+- Tests must verify all boundaries in a few real milliseconds without sleeping.
 
-Lưu thành **ClockInjectionDemo.java**:
+Save as **ClockInjectionDemo.java**:
 
 ~~~java
 import java.time.Clock;
@@ -371,51 +371,51 @@ javac -encoding UTF-8 ClockInjectionDemo.java
 java ClockInjectionDemo
 ~~~
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
-~~~text
+```text
 issued=2026-04-01T10:00:00Z
 expires=2026-04-01T10:15:00Z
 atIssue=true
 beforeExpiry=true
 atExpiry=false
 afterExpiry=false
-~~~
+```
 
-**Giải thích chi tiết:**
+**Detailed explanation:**
 
-- **Clock.fixed** làm cho start không đổi giữa các lần gọi.
-- **issue** đọc một lần **clock.instant()**, rồi tính expiresAt từ chính mốc đó.
-- **Clock.offset(base, ttl.minusNanos(1))** nhìn thấy thời gian **một nanosecond trước hạn**.
-- **Clock.offset(base, ttl)** nhìn thấy **đúng thời điểm hết hạn**; điều kiện isBefore trả false.
-- **Clock.offset(base, ttl.plusNanos(1))** thấy thời điểm sau hạn, cũng trả false.
-- Không có lệnh **Thread.sleep**, không phụ thuộc tốc độ CPU, không phải chờ 15 phút.
-- **Clock.offset** tạo Clock mới và **không sửa base**, nên các tình huống kiểm thử độc lập.
+- **Clock.fixed** keeps start unchanged across calls.
+- **issue** reads **clock.instant()** once and computes expiresAt from that exact instant.
+- **Clock.offset(base, ttl.minusNanos(1))** observes time **one nanosecond before expiration**.
+- **Clock.offset(base, ttl)** observes **the exact expiration instant**; isBefore returns false.
+- **Clock.offset(base, ttl.plusNanos(1))** observes a moment after expiration, also returning false.
+- Zero **Thread.sleep** calls, independent of CPU speed, no waiting 15 minutes.
+- **Clock.offset** creates a new Clock and **does not mutate base**, keeping test cases independent.
 
-**Quy ước biên:** Kết quả này áp dụng hợp đồng **[issuedAt, expiresAt)**, tức gồm đầu, loại cuối. Nếu sản phẩm muốn expiresAt còn hợp lệ đúng thời điểm bằng nhau, điều kiện phải được thiết kế khác và cần test rõ. Đừng tự suy ra quy tắc từ tên expiresAt.
+**Boundary convention:** This result follows the **[issuedAt, expiresAt)** contract, i.e., start-inclusive, end-exclusive. If a product wants expiresAt to remain valid at exact equality, the condition must be designed differently and tested explicitly. Never guess the rule from the field name expiresAt.
 
-### 6.1. Tại sao không dùng end.minusMillis(1)?
+### 6.1. Why Not Use end.minusMillis(1)?
 
-Nếu muốn "ngay trước deadline", hãy dùng một thời điểm cụ thể có độ phân giải mà nghiệp vụ xác định. Ví dụ trên dùng **minusNanos(1)** vì Instant có phần nano. Không mặc định database/REST giữ precision tới nano.
+If you want "immediately before the deadline", use an explicit instant at the resolution defined by the domain. The example uses **minusNanos(1)** because Instant has nanosecond resolution. Never assume databases or REST payloads preserve nanosecond precision.
 
-Quan trọng hơn: với logic **end-exclusive**, chỉ cần điều kiện **now.isBefore(end)**, không cần trừ một đơn vị vào end khi chạy production.
+More importantly: with **end-exclusive** logic, you only need **now.isBefore(end)**—no subtracting one unit from end in production.
 
-### 6.2. Dùng cùng một mốc now để tính các trường liên quan
+### 6.2. Using the Same `now` Snapshot for Related Fields
 
-Trong **issue**, chỉ đọc Clock một lần:
+In **issue**, Clock is read only once:
 
 ~~~java
 Instant now = clock.instant();
 Instant expiresAt = now.plus(ttl);
 ~~~
 
-Nếu gọi **clock.instant()** riêng cho issuedAt và expiresAt, hai mốc có thể lệch do thời gian trôi qua. Một Clock.fixed sẽ che giấu vấn đề ấy trong test, nhưng đồng hồ thật thì không. Khi một thao tác cần **một thời điểm logic chung**, đọc một lần và tái sử dụng biến now.
+If **clock.instant()** were called separately for issuedAt and expiresAt, the two instants could drift as time passes. A Clock.fixed would mask that bug in tests, whereas a real clock would expose it. When an operation needs **a single logical point in time**, read once and reuse the now variable.
 
-## 7. Test "hôm nay" theo múi giờ: Clock chứa cả Instant và ZoneId
+## 7. Testing "Today" Across Time Zones: Clock Holds Both Instant and ZoneId
 
-**Instant** biểu diễn một điểm timeline; **LocalDate** biểu diễn ngày lịch. Khi tính "hôm nay" cần chọn zone, vì cùng một Instant có thể là ngày khác nhau ở các vùng.
+**Instant** represents a point on the timeline; **LocalDate** represents a calendar date. Computing "today" requires choosing a zone, because the same Instant can correspond to different dates across regions.
 
-Ví dụ cùng thời điểm:
+Example at the same instant:
 
 ~~~text
 Instant: 2026-01-01T23:30:00Z
@@ -424,11 +424,11 @@ UTC:                  2026-01-01
 Asia/Ho_Chi_Minh:     2026-01-02
 ~~~
 
-Một lỗi phổ biến là service gọi **LocalDate.now()** không tham số trên server có default zone UTC trong khi quy tắc hạn nộp bài sử dụng ngày Việt Nam.
+A common bug is a service calling zero-arg **LocalDate.now()** on a server whose default zone is UTC while submission deadline rules use Vietnam dates.
 
-### 7.1. Clock.withZone không làm thay đổi Instant
+### 7.1. Clock.withZone Does Not Alter the Instant
 
-Lưu thành **ClockZoneDemo.java**:
+Save as **ClockZoneDemo.java**:
 
 ~~~java
 import java.time.Clock;
@@ -473,46 +473,46 @@ vietnamDate=2026-01-02
 sameInstant=true
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- Hai Clock cùng sử dụng **một Instant cố định**.
-- **getZone()** khác nhau, nên **LocalDate.now(clock)** có thể trả ngày khác.
-- **Instant.now(clock)** hoặc **clock.instant()** vẫn là cùng một điểm timeline.
-- **withZone** tạo Clock mới; không sửa Clock gốc.
+- Both Clocks share **one fixed Instant**.
+- **getZone()** differs, so **LocalDate.now(clock)** can return different dates.
+- **Instant.now(clock)** or **clock.instant()** still returns the same point on the timeline.
+- **withZone** creates a new Clock without modifying the original Clock.
 
-**Không nhầm** việc thay zone với việc cộng hay trừ giờ vào Instant. Chuyển zone để **diễn giải**, không làm dịch chuyển sự kiện.
+**Do not confuse** switching zones with adding or subtracting hours on an Instant. Switching zones is for **interpretation**, not shifting when an event occurred.
 
-### 7.2. Khi nào truyền thêm ZoneId riêng?
+### 7.2. When to Pass a Separate ZoneId?
 
-Có hai thiết kế hợp lệ tùy ranh giới trách nhiệm.
+Two valid designs exist depending on responsibility boundaries.
 
-**Thiết kế A: Clock mang zone nghiệp vụ.**
+**Design A: Clock carries the business zone.**
 
 ~~~java
 LocalDate today = LocalDate.now(clock);
 ~~~
 
-Phù hợp nếu service luôn phục vụ một vùng được cấu hình sẵn và Clock.getZone chính là vùng nghiệp vụ.
+Fits when a service always serves one preconfigured region and Clock.getZone is that business region.
 
-**Thiết kế B: Clock cung cấp Instant, ZoneId do nghiệp vụ quy định riêng.**
+**Design B: Clock provides the Instant, and business logic specifies ZoneId separately.**
 
 ~~~java
 Instant current = clock.instant();
 LocalDate today = current.atZone(userZone).toLocalDate();
 ~~~
 
-Đây là đoạn minh họa với userZone là ZoneId được cấp từ caller. Phù hợp nếu cùng một service phục vụ nhiều khách hàng ở nhiều múi giờ, hoặc khi Clock sản xuất luôn ở UTC để ghi audit còn ngày nghiệp vụ thuộc vùng riêng.
+This is an illustrative snippet where userZone is a ZoneId supplied by the caller. Fits when a single service serves customers across multiple time zones, or when the production Clock stays in UTC for audit logs while business dates belong to specific zones.
 
-**Không tự chọn thiết kế A hay B theo sự thuận tiện của server**. Hãy xác định xem "hôm nay" thuộc **zone của ai**.
+**Do not pick Design A or B out of server convenience**. Clarify **whose zone** defines "today".
 
-## 8. Ví dụ đầy đủ: hạn nộp theo ngày của khách hàng
+## 8. Complete Example: Due Date Based on Customer's Local Date
 
-Yêu cầu: Một hạn nộp **LocalDate 2026-01-02** trở thành **đến hạn** khi ngày địa phương hiện tại bằng hoặc sau ngày ấy. Dùng Clock cố định ở mốc **2026-01-01T23:30Z**:
+Requirement: A due date **LocalDate 2026-01-02** becomes **due** when the current local date equals or exceeds that date. Using a fixed Clock at **2026-01-01T23:30Z**:
 
-- Theo UTC, vẫn là **1/1**, chưa đến hạn.
-- Theo Việt Nam, đã là **2/1**, đến hạn.
+- In UTC, it is still **Jan 1**, not yet due.
+- In Vietnam, it is already **Jan 2**, due.
 
-Lưu thành **BusinessDateClockDemo.java**:
+Save as **BusinessDateClockDemo.java**:
 
 ~~~java
 import java.time.Clock;
@@ -585,13 +585,13 @@ vietnamToday=2026-01-02
 vietnamDue=true
 ~~~
 
-**Tại sao có cả Clock và ZoneId?** Clock cấp mốc thời gian có thể kiểm thử, còn businessZone là quy tắc nghiệp vụ. Nếu dùng **Clock.systemUTC()** trong production, kết quả vẫn đúng khi mỗi khách hàng có ZoneId riêng.
+**Why pass both Clock and ZoneId?** Clock supplies a testable point in time, while businessZone encodes the business rule. In production with **Clock.systemUTC()**, results remain accurate when each customer has their own ZoneId.
 
-**Lưu ý:** Trong ví dụ, **isDue** đọc clock một lần khi gọi today. Một service phức tạp hơn nên cân nhắc đọc một Instant duy nhất nếu nhiều phép so sánh trong cùng giao dịch phải nhất quán.
+**Note:** In this example, **isDue** reads the clock once when calling today. More complex services should consider reading a single Instant upfront if multiple comparisons within the same transaction must be consistent.
 
-## 9. Clock.offset để mô phỏng thời gian tiến hoặc lùi
+## 9. Clock.offset to Simulate Moving Time Forward or Backward
 
-**Clock.offset(baseClock, duration)** tạo một Clock mà mỗi lần đọc trả thời gian từ baseClock **cộng** Duration.
+**Clock.offset(baseClock, duration)** creates a Clock whose reads return baseClock's time **plus** Duration.
 
 ~~~java
 Clock base = Clock.fixed(
@@ -607,17 +607,17 @@ Clock past = Clock.offset(
         Duration.ofMinutes(-5));
 ~~~
 
-Đây là đoạn minh họa, cần import từ java.time.
+This is an illustrative snippet requiring imports from java.time.
 
-- **future.instant()** là **2026-04-01T10:30:00Z**.
-- **past.instant()** là **2026-04-01T09:55:00Z**.
-- **base** vẫn trỏ tới mốc **10:00Z**.
-- Không cần thay đồng hồ hệ thống.
-- Nếu base là Clock.systemUTC(), Clock.offset(base, ...) vẫn thay đổi theo thời gian thực, chỉ bị dịch một khoảng cố định. **Offset không làm một clock đang chạy trở thành clock fixed.**
+- **future.instant()** is **2026-04-01T10:30:00Z**.
+- **past.instant()** is **2026-04-01T09:55:00Z**.
+- **base** still points to **10:00Z**.
+- No need to modify the system clock.
+- If base is Clock.systemUTC(), Clock.offset(base, ...) continues ticking in real time, simply shifted by a fixed offset. **Offset does not turn a running clock into a fixed clock.**
 
-### 9.1. Offset không phải nút "advance" trên cùng object
+### 9.1. Offset Is Not an In-Place "Advance" Button
 
-Điều này không tiến hành:
+This does nothing to base:
 
 ~~~java
 Clock base = Clock.fixed(
@@ -626,22 +626,22 @@ Clock base = Clock.fixed(
 
 Clock.offset(base, Duration.ofMinutes(5));
 
-// base.instant() vẫn là 10:00Z
+// base.instant() is still 10:00Z
 ~~~
 
-**Clock.offset trả Clock mới**. Nếu muốn test các pha tuần tự, có thể dùng các instance service với Clock khác nhau, như ví dụ TTL, hoặc thiết kế một **test clock tùy chỉnh** hỗ trợ tiến thời gian.
+**Clock.offset returns a new Clock**. To test sequential phases, either instantiate the service with different Clocks (as in the TTL example) or design a **custom test clock** supporting advancing time.
 
-**Không vội viết custom Clock mutable** cho những trường hợp chỉ cần kiểm tra mốc trước/đúng/sau; Clock.fixed và Clock.offset đã đủ và đơn giản hơn.
+**Do not rush into writing a mutable custom Clock** when you only need to verify before/at/after points; Clock.fixed and Clock.offset are sufficient and simpler.
 
-## 10. Clock.tick: kiểm soát độ phân giải quan sát, không tua thời gian
+## 10. Clock.tick: Controlling Observation Resolution, Not Advancing Time
 
-**Clock.tick(base, tickDuration)** cung cấp thời gian theo những ranh giới tick. Ví dụ base Clock đang cố định tại **10:15:30.987Z**:
+**Clock.tick(base, tickDuration)** reports time aligned to tick boundaries. For example, with a base Clock fixed at **10:15:30.987Z**:
 
-- Tick theo giây: **10:15:30Z**.
-- Tick theo phút: **10:15:00Z**.
-- Offset thêm một giờ: **11:15:30.987Z**.
+- Ticking by seconds: **10:15:30Z**.
+- Ticking by minutes: **10:15:00Z**.
+- Offsetting by one hour: **11:15:30.987Z**.
 
-Lưu thành **ClockFactoryDemo.java**:
+Save as **ClockFactoryDemo.java**:
 
 ~~~java
 import java.time.Clock;
@@ -697,45 +697,45 @@ vietnamZone=Asia/Ho_Chi_Minh
 instantUnchanged=true
 ~~~
 
-**Những giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- Clock.tick làm **truncation theo nhịp**, không tự gọi sleep hay kích hoạt việc gì.
-- Với Clock.system(...) làm base, thời gian vẫn tiến theo hệ thống, nhưng quan sát có độ phân giải bị giới hạn.
-- Một số tick clock có thể **cache**; thời điểm bắt đầu một tick quan sát được có thể trễ so với nguồn gốc. Không dùng tick làm bằng chứng về timestamp chính xác tại ranh giới.
-- Tick duration phải phù hợp với ràng buộc API; duration âm hoặc một số chia nhỏ giây không hợp lệ có thể ném **IllegalArgumentException**.
-- **tickSeconds/tickMinutes/tickMillis** là factory tiện lợi được bổ sung trong các phiên bản Java sau 8; trên Java 17+ có thể dùng. Với code Java 8, **Clock.tick(base, Duration...)** là lựa chọn tương thích.
+- Clock.tick performs **stepwise truncation**, not sleeping or triggering anything.
+- With Clock.system(...) as base, time still advances per the system clock, yet observations are capped to the tick resolution.
+- Some tick clocks may **cache**; the start of an observed tick can lag slightly behind the underlying source. Do not use tick as proof of exact timestamps right at boundaries.
+- Tick duration must satisfy API constraints; negative durations or ones not evenly dividing seconds cleanly can throw **IllegalArgumentException**.
+- **tickSeconds/tickMinutes/tickMillis** are convenience factories added in Java releases after 8; usable on Java 17+. For Java 8 code, **Clock.tick(base, Duration...)** is the compatible option.
 
-## 11. Kiểm thử ranh giới deadline mà không cần chờ
+## 11. Testing Deadline Boundaries Without Waiting
 
-Ví dụ TTL ở mục 6 minh họa ba ranh giới:
+The TTL example in Section 6 illustrates three boundaries:
 
 ~~~text
 createdAt = 10:00
-TTL       = 15 phút
+TTL       = 15 minutes
 expiresAt = 10:15
 
-10:14:59.999999999 → còn hiệu lực
-10:15:00.000000000 → hết hiệu lực
-10:15:00.000000001 → hết hiệu lực
+10:14:59.999999999 → still active
+10:15:00.000000000 → expired
+10:15:00.000000001 → expired
 ~~~
 
-**Trong unit test, mỗi ranh giới được mô phỏng bằng Clock.fixed hoặc Clock.offset**, nên bài test chạy nhanh dù TTL ngoài thực tế là vài phút, vài ngày hoặc vài tháng.
+**In unit tests, each boundary is simulated with Clock.fixed or Clock.offset**, so tests run instantly even when real-world TTLs span minutes, days, or months.
 
-### 11.1. Chọn kiểu thời gian theo nghiệp vụ
+### 11.1. Choosing Time Types Based on Business Rules
 
-| Quy tắc | Dữ liệu và phép tính thích hợp |
+| Rule | Appropriate Data and Calculation |
 |---|---|
-| "Hết hạn đúng 15 phút sau" | **Instant + Duration** |
-| "Hết hạn đúng 24 giờ sau" | **Instant + Duration.ofHours(24)** |
-| "Hết hạn cuối ngày địa phương" | **LocalDate/ZoneId** và ranh giới ngày |
-| "Gia hạn một tháng lịch" | **Period/LocalDate/ZonedDateTime** |
-| "Hết hạn sau 3 ngày làm việc" | Quy tắc business calendar riêng |
-| "Ngày sinh đã qua chưa?" | **LocalDate** và Clock/ZoneId rõ nghĩa |
-| "Lệnh đến trước hay sau deadline?" | So **Instant** tại ranh giới |
+| "Expires exactly 15 minutes later" | **Instant + Duration** |
+| "Expires exactly 24 hours later" | **Instant + Duration.ofHours(24)** |
+| "Expires at end of local day" | **LocalDate/ZoneId** and day boundaries |
+| "Extend by one calendar month" | **Period/LocalDate/ZonedDateTime** |
+| "Expires after 3 working days" | Custom business calendar rule |
+| "Has birthday passed yet?" | **LocalDate** and explicit Clock/ZoneId |
+| "Did order arrive before or after deadline?" | Compare **Instant** at boundary |
 
-Clock cấp **nguồn thời gian**, không thay quyết định dùng Duration hay Period hoặc ngày lịch.
+Clock supplies the **time source**; it does not make the decision between Duration, Period, or calendar dates.
 
-### 11.2. Đừng dùng Thread.sleep trong test logic
+### 11.2. Do Not Use Thread.sleep in Logic Tests
 
 ~~~java
 // Anti-pattern:
@@ -743,20 +743,20 @@ Thread.sleep(1000);
 boolean expired = service.isExpired(token);
 ~~~
 
-Tại sao không nên?
+Why avoid it?
 
-- Test chậm và tăng thời gian CI.
-- Scheduler hệ điều hành có thể làm thời gian chờ dài/ngắn hơn dự kiến.
-- Tăng nguy cơ flaky khi chạy song song.
-- Không thể kiểm tra chính xác một nanosecond trước deadline.
+- Tests become slow and inflate CI times.
+- OS schedulers can make sleeps longer or shorter than expected.
+- Increases flakiness under parallel execution.
+- Cannot test precisely one nanosecond before a deadline.
 
-Dùng Clock.fixed/offset cho **logic dựa trên "now"**. Tuy vậy, nếu test đang kiểm tra **scheduler, hàng đợi hoặc timer thực**, chỉ inject Clock không đủ; test cần khả năng điều khiển scheduler hoặc môi trường thời gian của thành phần đó.
+Use Clock.fixed/offset for **logic based on "now"**. However, if testing an actual **scheduler, queue, or real timer**, injecting Clock alone is not enough; the test must control the scheduler or that component's time harness.
 
-## 12. Bài test tự chạy không cần JUnit
+## 12. Self-Running Test Without JUnit
 
-Trong môi trường học tập, có thể xây một test harness bằng **main** và ném **AssertionError**. Cách này không cần thư viện ngoài, không dựa vào cờ **-ea** của Java.
+In learning environments, you can build a test harness using **main** and throwing **AssertionError**. This needs no external libraries and does not depend on Java's **-ea** flag.
 
-Lưu thành **ClockDeterminismTest.java**:
+Save as **ClockDeterminismTest.java**:
 
 ~~~java
 import java.time.Clock;
@@ -834,13 +834,13 @@ PASS utc-day
 PASS vietnam-day
 ~~~
 
-**Ưu điểm:** Không cần thời gian hệ thống, không cần JUnit, không thay đổi timezone global, và test có stdout cố định. Nếu một điều kiện sai, **AssertionError** làm chương trình thất bại.
+**Advantages:** No system clock dependency, no JUnit required, no global time-zone changes, and deterministic stdout. If any condition fails, **AssertionError** fails the program.
 
-**Lưu ý:** Test **repeatable** chỉ xác minh Clock.fixed; nó không đủ để chứng minh một service không vô tình gọi thêm **Instant.now()** ở nơi khác. Để kiểm chứng sự tuân thủ injection, cần test các phương thức nghiệp vụ ở các ranh giới.
+**Note:** The **repeatable** test only verifies Clock.fixed; it does not prove a service never accidentally calls **Instant.now()** elsewhere. To verify adherence to injection, test the business methods at boundaries.
 
-## 13. Kết hợp với JUnit 5
+## 13. Combining with JUnit 5
 
-Trong dự án dùng JUnit Jupiter, mẫu tương tự có thể được kiểm thử bằng assertions. Ví dụ sau **phụ thuộc vào thư viện JUnit 5** trong build; nó không phải class tự chạy bằng javac thuần như các ví dụ trước.
+In projects using JUnit Jupiter, the same pattern can be tested with assertions. The example below **depends on the JUnit 5 library** in the build; it is not a standalone class runnable with plain javac like the previous examples.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -870,32 +870,32 @@ class DateClockTest {
 }
 ~~~
 
-**Giải thích:** Test đưa vào một Clock cố định, không mock static LocalDate.now, không sleep, và không phụ thuộc múi giờ của runner. Các khái niệm **Clock injection** cũng áp dụng với TestNG hoặc những framework khác; chỉ cách khai báo assertion/test annotation thay đổi.
+**Explanation:** The test supplies a fixed Clock, never mocks static LocalDate.now, never sleeps, and does not depend on the test runner's time zone. The **Clock injection** concept also applies to TestNG or other frameworks; only the assertion/test annotation syntax changes.
 
-**Không cần bắt buộc dùng mock framework để mock Clock.** Clock.fixed thường đơn giản, đáng tin và dễ đọc hơn.
+**You do not need a mocking framework to mock Clock.** Clock.fixed is usually simpler, more reliable, and easier to read.
 
-## 14. Test ngày nhuận và cuối tháng
+## 14. Testing Leap Days and End of Month
 
-Giả sử service cần biết "hôm nay có phải ngày cuối tháng không?".
+Suppose a service needs to check "is today the last day of the month?".
 
 ~~~java
-// Đoạn minh họa trong service có Clock:
+// Illustrative snippet inside a service holding Clock:
 LocalDate today = LocalDate.now(clock);
 boolean lastDay =
         today.getDayOfMonth() == today.lengthOfMonth();
 ~~~
 
-Với test, dùng hai Clock.fixed ở hai thời điểm được chọn theo zone nghiệp vụ, ví dụ **29/2/2024** và **28/2/2025** ở UTC.
+In tests, use two Clock.fixed instances at timestamps chosen in the business zone, e.g., **2024-02-29** and **2025-02-28** in UTC.
 
-Không cần thay ngày máy tính để thử năm nhuận hoặc cuối tháng. Một service khác có thể dùng **YearMonth.from(today).atEndOfMonth()** để tính ranh giới.
+No need to change the computer's date to test leap years or month-ends. Another service might use **YearMonth.from(today).atEndOfMonth()** to compute boundaries.
 
-**Lưu ý:** Nếu ngày nghiệp vụ thuộc một vùng khác UTC, Clock.fixed nên được gắn với đúng zone hoặc service phải nhận ZoneId riêng. Cố định Instant mà không cố định cách diễn giải zone có thể khiến test ngày khác mong đợi.
+**Note:** If the business date belongs to a zone other than UTC, Clock.fixed should carry that exact zone or the service must accept a separate ZoneId. Fixing the Instant without fixing zone interpretation can produce unexpected test dates.
 
-## 15. Kiểm thử DST bằng Clock cố định
+## 15. Testing DST with a Fixed Clock
 
-Mốc thời điểm tuyệt đối có thể **được diễn giải thành hai giờ đồng hồ** trước và sau bước nhảy DST. Clock injection giúp tạo những thời điểm lịch sử như thế mà không cần thay timezone của JVM.
+Absolute instants can **map to two different wall-clock times** before and after a DST jump. Clock injection lets you create such historical instants without altering the JVM time zone.
 
-Vào ngày **10/3/2024**, New York tiến giờ từ khoảng **01:59** sang **03:00**. Xét hai Instant cách nhau một giờ:
+On **2024-03-10**, New York advances clocks from around **01:59** to **03:00**. Consider two Instants one hour apart:
 
 ~~~text
 2024-03-10T06:30:00Z
@@ -905,7 +905,7 @@ Vào ngày **10/3/2024**, New York tiến giờ từ khoảng **01:59** sang **0
     → 2024-03-10T03:30-04:00[America/New_York]
 ~~~
 
-Lưu thành **ClockDstDemo.java**:
+Save as **ClockDstDemo.java**:
 
 ~~~java
 import java.time.Clock;
@@ -947,7 +947,7 @@ javac -encoding UTF-8 ClockDstDemo.java
 java ClockDstDemo
 ~~~
 
-**Stdout theo quy tắc lịch sử New York năm 2024:**
+**Stdout under New York 2024 historical rules:**
 
 ~~~text
 before=2024-03-10T01:30-05:00[America/New_York]
@@ -955,18 +955,18 @@ after=2024-03-10T03:30-04:00[America/New_York]
 elapsedHours=1
 ~~~
 
-**Giải thích:** Hai Clock cho cùng vùng nhưng hai Instant cách một giờ. Đồng hồ địa phương nhảy hai giờ vì DST. Nếu logic nghiệp vụ liên quan ngày giờ vùng, test cần chọn cả **Instant** lẫn **ZoneId** phù hợp.
+**Explanation:** Both Clocks use the same zone yet two Instants one hour apart. The local clock jumps two hours because of DST. If business logic involves zoned date-times, tests must select both the right **Instant** and **ZoneId**.
 
-**Clock không giải quyết chính sách gap/overlap cho lịch hẹn tương lai.** Khi chuyển **LocalDateTime + ZoneId → Instant** tại giờ bị lặp hoặc thiếu, ứng dụng vẫn phải có chính sách giải quyết thích hợp (có thể dùng ZoneRules, ZonedDateTime.ofStrict...).
+**Clock does not resolve gap/overlap policies for future appointments.** When converting **LocalDateTime + ZoneId → Instant** during a repeated or skipped hour, the application still needs an appropriate resolution policy (such as ZoneRules, ZonedDateTime.ofStrict, etc.).
 
-## 16. Một request nên đọc Clock bao nhiêu lần?
+## 16. How Many Times Should a Request Read the Clock?
 
-**Nguyên tắc thực tế:** Nếu một request cần một **thời điểm nhất quán** cho nhiều trường và nhiều phép kiểm tra, hãy lấy **clock.instant()** một lần rồi truyền Instant đó vào các hàm thuần.
+**Practical rule:** If a request needs a **consistent point in time** across multiple fields and checks, read **clock.instant()** once and pass that Instant to pure functions.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đoạn minh họa:
+// Illustrative snippet:
 Instant now = clock.instant();
 
 boolean expired = !now.isBefore(expiresAt);
@@ -975,18 +975,18 @@ LocalDate businessDate =
         now.atZone(businessZone).toLocalDate();
 ~~~
 
-Cả ba phép dùng cùng một thời điểm logic. Nếu mỗi dòng tự gọi clock.instant(), thời gian có thể trôi và thậm chí bước qua nửa đêm giữa các lệnh.
+All three operations share one logical instant. If each line called clock.instant() independently, time could advance and even cross midnight between statements.
 
-**Không tạo Instant ở constructor và dùng mãi:**
+**Do not capture Instant in the constructor and reuse it forever:**
 
 ~~~java
-// Anti-pattern trong service sống lâu:
+// Anti-pattern in long-lived services:
 this.now = clock.instant();
 ~~~
 
-Việc ấy chỉ chụp một snapshot tại lúc service khởi tạo; tất cả các request sau có thể dùng một timestamp cũ. **Inject Clock**, nhưng **đọc Instant trong thao tác đang xử lý**, không trong constructor nếu ý định là "thời điểm hiện tại của request".
+That freezes a snapshot at service startup; all subsequent requests would see a stale timestamp. **Inject Clock**, yet **read Instant during the operation being handled**, not in the constructor when the intent is "current request time".
 
-### 16.1. Một số hàm tốt nhất nên thuần
+### 16.1. Pure Functions Are Often Best
 
 ~~~java
 static boolean expiredAt(
@@ -997,16 +997,16 @@ static boolean expiredAt(
 }
 ~~~
 
-Khi hàm nhận cả hai Instant làm input, nó hoàn toàn xác định và test càng đơn giản. Clock nên được dùng ở **boundary** nơi cần chuyển "hiện tại" thành một giá trị đầu vào.
+When a function receives both Instants as inputs, it is completely deterministic and even simpler to test. Clock belongs at the **boundary** where "now" is converted into an input value.
 
-## 17. Tách business time khỏi audit time
+## 17. Separating Business Time from Audit Time
 
-Một hệ thống có thể có hai khái niệm thời gian:
+A system can have two time concepts:
 
-- **Audit timestamp:** một Instant biểu diễn thời điểm ghi nhận, có thể dùng Clock.systemUTC.
-- **Business date:** ngày thuộc lịch của người dùng hoặc tổ chức, cần ZoneId cụ thể.
+- **Audit timestamp:** an Instant recording when an event was logged, which can use Clock.systemUTC.
+- **Business date:** a date on the user's or organization's calendar, requiring a specific ZoneId.
 
-Ví dụ:
+Example:
 
 ~~~java
 Instant occurredAt = clock.instant();
@@ -1015,338 +1015,338 @@ LocalDate businessDate = occurredAt.atZone(
         ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
 ~~~
 
-Đây là đoạn minh họa với clock đã inject.
+This is an illustrative snippet with an injected clock.
 
-**Không dùng LocalDate.now() theo default timezone server rồi tự coi đó là ngày hóa đơn của khách hàng.** Trong hệ thống đa vùng, cùng request có thể có audit timestamp dạng UTC nhưng ngày hóa đơn phải theo một region zone.
+**Never call LocalDate.now() using the server's default time zone and treat it as the customer's invoice date.** In multi-region systems, the same request can carry a UTC audit timestamp while the invoice date follows a regional zone.
 
-Trong test, cố định Instant gần nửa đêm và thử những ZoneId khác nhau; đó là cách phát hiện lỗi lệch ngày mà test giữa trưa thường bỏ sót.
+In tests, fix an Instant near midnight and try different ZoneIds; that catches date-drift bugs that midday tests routinely miss.
 
-## 18. Clock injection không thay thế điều khiển scheduler
+## 18. Clock Injection Does Not Replace Scheduler Control
 
-Có hai nhóm logic cần phân biệt:
+Distinguish two categories of logic:
 
-1. **Logic đồng bộ hỏi "hiện tại là lúc nào?"**: Clock.fixed/offset rất phù hợp.
-2. **Logic chờ callback/timer/job chạy trong tương lai**: còn phụ thuộc scheduler, thread pool, queue, OS timer và cơ chế trigger.
+1. **Synchronous logic asking "what time is it now?"**: Clock.fixed/offset fits very well.
+2. **Logic waiting for callbacks/timers/jobs to run in the future**: also depends on schedulers, thread pools, queues, OS timers, and trigger mechanisms.
 
-Ví dụ một job dùng:
+For example, a job using:
 
 ~~~java
-// Mã minh họa:
+// Illustrative code:
 scheduler.schedule(task, delay, TimeUnit.SECONDS);
 ~~~
 
-Inject một Clock.fixed vào business service **không tự làm scheduler gọi task**. Nếu muốn test lịch chạy, cần cách điều khiển scheduler hoặc dùng fake scheduler/test scheduler thích hợp, ngoài việc điều khiển Clock.
+Injecting Clock.fixed into a business service **does not make the scheduler fire tasks**. To test scheduled execution, you need a way to control the scheduler or use an appropriate fake/test scheduler in addition to controlling Clock.
 
-**Clock cũng không phải Stopwatch.** Để đo elapsed time của một đoạn code trong cùng JVM, dùng **System.nanoTime()** hoặc công cụ đo thời gian phù hợp. Không chuyển System.nanoTime thành epoch Instant: giá trị tuyệt đối của nanoTime không có ý nghĩa timestamp.
+**Clock is not a Stopwatch either.** To measure elapsed time of code within a single JVM, use **System.nanoTime()** or an appropriate benchmarking tool. Never convert System.nanoTime into an epoch Instant: the absolute value of nanoTime has no timestamp meaning.
 
-### 18.1. Wall-clock và monotonic time
+### 18.1. Wall-Clock vs. Monotonic Time
 
-**Clock.systemUTC()** sử dụng nguồn thời gian hệ thống và có thể chịu ảnh hưởng của việc điều chỉnh đồng hồ. API không hứa Clock sẽ luôn tăng đều hoặc phản ánh đồng bộ toàn cầu giữa các máy.
+**Clock.systemUTC()** uses the system time source and can be affected by clock adjustments. The API does not guarantee Clock will always advance monotonically or reflect global synchronization across machines.
 
-- **Timestamps thực tế:** Instant/Clock.
-- **Elapsed-time measurement trong một JVM:** nanoTime.
-- **Thứ tự sự kiện trong hệ thống phân tán:** có thể cần thêm sequence, log offset hoặc cơ chế đồng bộ/logic clock.
+- **Real-world timestamps:** Instant/Clock.
+- **Elapsed-time measurement within one JVM:** nanoTime.
+- **Event ordering in distributed systems:** may also require sequence numbers, log offsets, or synchronization/logical clocks.
 
-Clock injection giúp kiểm thử code, **không tự giải quyết drift giữa các máy chủ**.
+Clock injection helps test code, **it does not solve clock drift across servers**.
 
-## 19. Factory nâng cao và những giới hạn cần nhớ
+## 19. Advanced Factories and Key Limitations
 
 ### 19.1. Clock.fixed
 
-**Clock.fixed(instant, zone)** trả cùng Instant trong mọi lần đọc. Đây là lựa chọn mặc định cho phần lớn unit test quy tắc thời gian.
+**Clock.fixed(instant, zone)** returns the same Instant on every read. It is the default choice for most time-rule unit tests.
 
-- Không tự tiến.
-- Không cần sleep.
-- Immutable, thread-safe theo hợp đồng.
-- Zone phục vụ việc diễn giải ngày-giờ.
-- **Không dùng làm clock production** nếu muốn thời gian thực luôn tiến.
+- Does not advance on its own.
+- No sleeping required.
+- Immutable and thread-safe by contract.
+- Zone is used for local date-time interpretation.
+- **Do not use as a production clock** when real time must advance.
 
 ### 19.2. Clock.offset
 
-**Clock.offset(base, duration)** bọc Clock khác và cộng Duration.
+**Clock.offset(base, duration)** wraps another Clock and adds Duration.
 
-- Với base fixed, kết quả vẫn fixed nhưng ở mốc khác.
-- Với base system, kết quả vẫn chạy, chỉ bị dịch.
-- Duration âm có thể mô phỏng quá khứ.
-- Không mutate base Clock.
-- Khi muốn kiểm tra nhiều boundary, tạo nhiều offset clocks từ cùng một base.
+- With a fixed base, the result stays fixed at the shifted point.
+- With a system base, the result keeps running, just shifted.
+- Negative durations can simulate the past.
+- Does not mutate the base Clock.
+- When testing multiple boundaries, create multiple offset clocks from one base.
 
 ### 19.3. Clock.tick
 
-**Clock.tick(base, tickDuration)** tạo thời gian quan sát theo tick, có thể cache. Nó dùng để giới hạn độ phân giải, không phải timer.
+**Clock.tick(base, tickDuration)** produces tick-aligned observed times and may cache internally. It limits resolution, rather than acting as a timer.
 
-- Dùng **Clock.tick(base, Duration.ofMinutes(1))** nếu thích hợp.
-- Không dùng tick để kiểm tra "sẽ chạy sau 1 phút" khi không có scheduler.
-- Tick không đảm bảo giá trị đổi đúng ngay tại ranh giới theo thời gian thực.
-- Chọn duration phù hợp với giới hạn API.
+- Use **Clock.tick(base, Duration.ofMinutes(1))** when appropriate.
+- Do not use tick to verify "runs after 1 minute" without a scheduler.
+- Tick does not guarantee values change right at real-time boundaries.
+- Choose durations within API limits.
 
 ### 19.4. Clock.withZone
 
-**clock.withZone(zone)** cho Clock tương ứng nhưng dùng zone khác. Với Clock.fixed, Instant không đổi; LocalDate/LocalTime.now(clock) có thể đổi.
+**clock.withZone(zone)** yields an equivalent Clock using a different zone. With Clock.fixed, Instant is unchanged; LocalDate/LocalTime.now(clock) can change.
 
-**withZone không phải phép cộng UTC offset**; nếu muốn mô phỏng tương lai, dùng **Clock.offset**.
+**withZone is not adding a UTC offset**; to simulate future time, use **Clock.offset**.
 
 ### 19.5. Clock.millis
 
-**clock.millis()** cho epoch milliseconds, có thể hữu ích khi tích hợp API cũ hoặc cần số nguyên. Tuy nhiên, nếu business logic cần timestamp, **Instant** biểu diễn giàu thông tin hơn và tránh nhầm seconds/milliseconds. Khi chuyển qua millis, có thể mất precision dưới một millisecond.
+**clock.millis()** gives epoch milliseconds, useful for integrating legacy APIs or needing a numeric primitive. However, if business logic needs timestamps, **Instant** is richer and avoids seconds/milliseconds confusion. Converting to millis can lose sub-millisecond precision.
 
-### 19.6. InstantSource trên Java 17+
+### 19.6. InstantSource in Java 17+
 
-Từ **Java 17**, **java.time.InstantSource** là một abstraction nhẹ hơn dành cho nơi **chỉ cần lấy Instant**, không cần ZoneId. Clock hiện đại triển khai InstantSource.
+Since **Java 17**, **java.time.InstantSource** is a lighter abstraction for places that **only need an Instant**, without needing a ZoneId. Modern Clock implements InstantSource.
 
-Nếu dự án hỗ trợ Java 17+ và một service chỉ cần timestamp tuyệt đối, **InstantSource** có thể là lựa chọn phù hợp. Nếu service còn tính **LocalDate.now(clock)** hoặc **ZonedDateTime.now(clock)**, Clock vẫn tiện vì mang ZoneId.
+If a project targets Java 17+ and a service only needs absolute timestamps, **InstantSource** can be a clean choice. If the service also computes **LocalDate.now(clock)** or **ZonedDateTime.now(clock)**, Clock remains convenient because it carries a ZoneId.
 
-**Quan trọng khi học module Java 8:** **InstantSource không có trong Java 8 ban đầu**, vì vậy không giới thiệu nó như API chạy được trên JDK 8. Kiến trúc constructor injection với Clock vẫn áp dụng cho cả Java 8 và các phiên bản hiện hành.
+**Important when studying the Java 8 module:** **InstantSource did not exist in original Java 8**, so do not treat it as a JDK 8 runnable API. The Clock constructor injection architecture applies to both Java 8 and modern releases.
 
-## 20. Khi nào cần custom Clock?
+## 20. When Do You Need a Custom Clock?
 
-Đối với đa số test:
+For most tests:
 
-- **Clock.fixed** kiểm tra một mốc.
-- **Clock.offset(fixed, duration)** kiểm tra các mốc tương đối.
-- **Clock.withZone** kiểm tra ngày giờ địa phương.
-- Tách các hàm thuần nhận Instant/LocalDate giúp phần lớn business logic không cần mock Clock phức tạp.
+- **Clock.fixed** checks a single instant.
+- **Clock.offset(fixed, duration)** checks relative instants.
+- **Clock.withZone** checks local dates/times.
+- Extracting pure functions taking Instant/LocalDate keeps most business logic free from complex Clock mocks.
 
-Nếu test mô phỏng **một service sống lâu** và cần tăng/giảm thời gian trong nhiều bước trên **cùng instance service**, một **mutable test clock** có thể hữu ích. Khi tự kế thừa Clock, phải triển khai **getZone()**, **instant()**, **withZone(...)** và đảm bảo thread safety; Clock là class dùng chung có thể được gọi từ nhiều thread.
+If a test simulates **a long-lived service** and must advance/rewind time across multiple steps on **the same service instance**, a **mutable test clock** can help. When subclassing Clock, implement **getZone()**, **instant()**, and **withZone(...)** and ensure thread safety; Clock is a shared class that can be called from multiple threads.
 
-**Không viết custom Clock bằng một trường Instant mutable không đồng bộ** khi test có thể chạy song song. Có thể sử dụng AtomicReference/đồng bộ phù hợp, nhưng cần giữ mối liên hệ giữa zone và time source. Nếu nhu cầu chỉ là kiểm tra vài deadline, ưu tiên factory có sẵn để giảm độ phức tạp.
+**Do not write a custom Clock with an unsynchronized mutable Instant field** when tests may run in parallel. Use AtomicReference or proper synchronization, and keep the relationship between zone and time source intact. If you only need to test a few deadlines, prefer built-in factories to reduce complexity.
 
-## 21. Dependency injection framework và cấu hình production
+## 21. Dependency Injection Frameworks and Production Setup
 
-Nguyên tắc không phụ thuộc framework:
+Framework-agnostic principles:
 
-1. Tại **composition root**, khởi tạo một Clock production phù hợp, thường là Clock.systemUTC().
-2. Inject Clock qua constructor vào mọi service cần nguồn thời gian.
-3. Trong unit test, thay Clock production bằng Clock.fixed hoặc Clock.offset.
-4. Nếu mỗi tenant có business zone khác nhau, truyền ZoneId theo tenant/địa điểm thay vì dùng timezone global.
-5. Không dùng **static final Instant NOW = Instant.now()** làm giá trị "hiện tại" dài hạn.
+1. At the **composition root**, create an appropriate production Clock, usually Clock.systemUTC().
+2. Constructor-inject Clock into every service needing a time source.
+3. In unit tests, replace the production Clock with Clock.fixed or Clock.offset.
+4. If each tenant has a different business zone, pass ZoneId per tenant/location rather than using a global time zone.
+5. Never use **static final Instant NOW = Instant.now()** as a long-lived "current" value.
 
-Một framework DI có thể đăng ký Clock là bean/dependency, nhưng ý tưởng là giống nhau. Không cần một thư viện ngoài nào để sử dụng Clock trong Java thuần.
+A DI framework can register Clock as a bean/dependency, yet the idea is identical. No external library is required to use Clock in plain Java.
 
-**Tránh constructor tạo mặc định Clock.systemUTC() một cách âm thầm** trong đường test chính. Một constructor mặc định có thể là tiện ích khi yêu cầu rõ, nhưng constructor nhận Clock nên là đường đi được dùng trong kiểm thử để mọi phụ thuộc thời gian luôn nhìn thấy.
+**Avoid silently defaulting a constructor to Clock.systemUTC()** along the main test path. A default constructor may be a convenience when explicitly required, yet the Clock-accepting constructor should be the primary path used in tests so every time dependency stays visible.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-### Lỗi 1 — Dùng Instant.now() bên trong service đã inject Clock
+### Mistake 1 — Using Instant.now() Inside a Service That Injects Clock
 
 ~~~java
-// Sai ý tưởng:
+// Wrong idea:
 Instant now = Instant.now();
 
-// Đúng:
+// Right:
 Instant now = clock.instant();
 ~~~
 
-Nếu vẫn gọi static now, test không còn điều khiển được tất cả đường đi.
+If static now is still called, tests lose control over all execution paths.
 
-### Lỗi 2 — Dùng LocalDate.now() không tham số
+### Mistake 2 — Using Zero-Arg LocalDate.now()
 
-Ngày bị phụ thuộc timezone của JVM. Dùng **LocalDate.now(clock)** nếu Clock mang đúng zone, hoặc **clock.instant().atZone(businessZone).toLocalDate()**.
+The date depends on the JVM's time zone. Use **LocalDate.now(clock)** if Clock carries the right zone, or **clock.instant().atZone(businessZone).toLocalDate()**.
 
-### Lỗi 3 — Tưởng Clock.systemUTC() là Clock cố định
+### Mistake 3 — Thinking Clock.systemUTC() Is a Fixed Clock
 
-Nó là Clock hệ thống đang chạy. Cố định thì dùng **Clock.fixed**.
+It is a running system clock. To freeze time, use **Clock.fixed**.
 
-### Lỗi 4 — Tạo Clock trong service thay vì nhận qua constructor
+### Mistake 4 — Creating Clock Inside the Service Instead of Injecting via Constructor
 
-**Clock.systemUTC()** bên trong service hard-code nguồn thời gian, làm test khó kiểm soát. Chuyển factory này ra composition root.
+**Clock.systemUTC()** inside the service hard-codes the time source, making tests hard to control. Move that factory out to the composition root.
 
-### Lỗi 5 — Dùng Thread.sleep để kiểm tra token hết hạn
+### Mistake 5 — Using Thread.sleep to Test Token Expiration
 
-Test chậm và flaky. Dùng fixed/offset clocks để kiểm tra ranh giới.
+Makes tests slow and flaky. Use fixed/offset clocks to test boundaries.
 
-### Lỗi 6 — Đọc Clock nhiều lần trong một giao dịch cần cùng mốc
+### Mistake 6 — Reading Clock Multiple Times in One Operation Needing One Instant
 
-Có thể tạo createdAt/updatedAt khác nhau hoặc bước qua midnight. Lấy một Instant rồi tái sử dụng cho những trường có cùng thời điểm logic.
+Can produce differing createdAt/updatedAt or straddle midnight. Capture one Instant and reuse it for fields sharing the same logical instant.
 
-### Lỗi 7 — Lấy Instant một lần ở constructor rồi dùng mãi
+### Mistake 7 — Capturing Instant Once in the Constructor and Reusing It Forever
 
-Giá trị "hiện tại" bị đóng băng ngoài ý muốn trong service sống lâu. Inject Clock, đọc khi xử lý từng request.
+The "current" value freezes unintentionally in a long-lived service. Inject Clock, and read it when handling each request.
 
-### Lỗi 8 — Dùng Clock.offset(fixed, duration) nhưng không giữ kết quả
+### Mistake 8 — Calling Clock.offset(fixed, duration) Without Keeping the Result
 
-Factory trả Clock mới, không mutate. Nếu không gán/truyền Clock trả về, service vẫn nhìn thấy Clock cũ.
+The factory returns a new Clock and does not mutate. If you do not assign or pass the returned Clock, the service still sees the old Clock.
 
-### Lỗi 9 — Dùng withZone để mô phỏng tiến thời gian
+### Mistake 9 — Using withZone to Simulate Advancing Time
 
-withZone chỉ đổi vùng diễn giải, không đổi Instant. Dùng Clock.offset hoặc một Clock test phù hợp để tiến thời gian.
+withZone changes only the interpretation zone, not the Instant. Use Clock.offset or a suitable test Clock to advance time.
 
-### Lỗi 10 — Dùng tick như một scheduler
+### Mistake 10 — Treating tick Like a Scheduler
 
-Tick cắt độ phân giải và có thể cache. Không tự kích hoạt job, không thức dậy sau mỗi tick.
+Tick truncates resolution and may cache. It does not trigger jobs or wake up after each tick.
 
-### Lỗi 11 — Bỏ qua zone khi kiểm tra "hôm nay"
+### Mistake 11 — Ignoring Zone When Checking "Today"
 
-Một Instant có thể là ngày khác ở UTC và Việt Nam. Test phải ghi rõ business ZoneId.
+One Instant can be different dates in UTC and Vietnam. Tests must specify the business ZoneId.
 
-### Lỗi 12 — Dùng Duration cố định cho ngày lịch có DST
+### Mistake 12 — Using a Fixed Duration for Calendar Days Across DST
 
-Một ngày địa phương có thể dài 23/25 giờ. Nếu nghiệp vụ là "ngày mai cùng giờ", dùng số học lịch với ZoneId thay vì Duration.ofHours(24).
+A local day can be 23 or 25 hours long. If the business rule is "tomorrow at the same local time", use calendar arithmetic with ZoneId instead of Duration.ofHours(24).
 
-### Lỗi 13 — Không test đúng tại deadline
+### Mistake 13 — Failing to Test Right at the Deadline
 
-Chỉ test trước và sau mà không test **now.equals(expiresAt)** dễ bỏ sót lỗi **<** và **<=**. Quy định end-exclusive hoặc end-inclusive và kiểm tra đúng biên.
+Testing only before and after without testing **now.equals(expiresAt)** easily misses **<** vs. **<=** bugs. Specify end-exclusive or end-inclusive and test the exact boundary.
 
-### Lỗi 14 — Dùng assert thường mà quên bật -ea
+### Mistake 14 — Using Plain assert and Forgetting to Enable -ea
 
-Java assertions dạng **assert condition;** có thể bị vô hiệu mặc định. Dùng JUnit assertion hoặc ném AssertionError trực tiếp trong test harness chạy thuần.
+Java **assert condition;** statements may be disabled by default. Use JUnit assertions or throw AssertionError directly in standalone test harnesses.
 
-### Lỗi 15 — Tưởng Clock làm test tự động kiểm soát scheduler
+### Mistake 15 — Thinking Clock Automatically Controls Real Schedulers
 
-Clock chỉ cấp time source. Nếu một scheduler thực vẫn chạy theo OS time, cần test scheduler riêng.
+Clock provides only a time source. If a real scheduler still runs against OS time, test the scheduler separately.
 
-### Lỗi 16 — Giả định Clock trả thời gian luôn tăng
+### Mistake 16 — Assuming Clock Always Moves Forward
 
-System clock có thể bị điều chỉnh. Khi đo elapsed time trong một JVM, dùng nanoTime phù hợp.
+System clocks can be adjusted. When measuring elapsed time in one JVM, use nanoTime instead.
 
-### Lỗi 17 — Tưởng timestamp đủ xác định thứ tự giữa mọi máy
+### Mistake 17 — Assuming Timestamps Alone Establish Total Order Across Machines
 
-Clock không bảo đảm đồng bộ tuyệt đối giữa các node. Có thể cần ID, sequence hoặc log offsets.
+Clock does not guarantee strict synchronization across nodes. You may need IDs, sequences, or log offsets.
 
-### Lỗi 18 — Dùng Clock.fixed làm cấu hình production
+### Mistake 18 — Using Clock.fixed in Production Configuration
 
-Thời gian không tiến khiến TTL, audit và hạn dùng sai nghiêm trọng. Chỉ sử dụng cho môi trường test/mô phỏng được chủ động cấu hình.
+Time never advances, severely breaking TTLs, audits, and expiration logic. Use only in deliberately configured test/simulation environments.
 
-### Lỗi 19 — Không validate Clock/null/TTL
+### Mistake 19 — Failing to Validate Null Clock/TTL
 
-Dùng **Objects.requireNonNull(clock)** và kiểm tra Duration hợp lệ. Với TTL <= 0, ứng dụng nên định nghĩa rõ hành vi: từ chối hoặc chấp nhận theo nghiệp vụ.
+Use **Objects.requireNonNull(clock)** and validate Duration. For TTL <= 0, the application should define clear behavior: reject or accept per business rules.
 
-### Lỗi 20 — Test ngày hôm nay nhưng dùng ngày cứng trong production
+### Mistake 20 — Testing Today Yet Using a Hard-Coded Date in Production
 
-Clock.fixed chỉ là test fixture. Production phải dùng nguồn thời gian thật được cấp tại ranh giới ứng dụng.
+Clock.fixed is strictly a test fixture. Production must receive the real time source wired at the application boundary.
 
-### Lỗi 21 — Dùng clock test ngoài ý muốn trong cấu hình bảo mật
+### Mistake 21 — Accidentally Leaving a Test Clock in Security Configuration
 
-Việc phát hành/kiểm tra token trong production cần nguồn thời gian đáng tin và chính sách bảo mật phù hợp. Clock injection giúp test, nhưng không tự bảo vệ chống điều chỉnh clock hoặc giả mạo thời gian nếu cấu hình bị thay đổi.
+Issuing/verifying tokens in production requires a trustworthy time source and sound security policy. Clock injection enables testing, yet does not protect against clock tampering or spoofing if configuration is altered.
 
-### Lỗi 22 — Tự viết mutable Clock không thread-safe
+### Mistake 22 — Writing a Non-Thread-Safe Mutable Clock
 
-Clock có thể được chia sẻ giữa thread. Nếu thật sự cần custom Clock, phải tuân thủ yêu cầu thread-safety của API; nếu không cần, dùng built-in fixed/offset.
+Clocks may be shared across threads. If a custom Clock is truly needed, obey the API's thread-safety contract; otherwise use built-in fixed/offset.
 
-## 23. Checklist kiểm thử cho ứng dụng thời gian
+## 23. Testing Checklist for Time-Dependent Applications
 
-| Test case | Clock setup | Điều cần xác minh |
+| Test Case | Clock Setup | What to Verify |
 |---|---|---|
-| Khởi tạo bản ghi | fixed T0 | createdAt chính xác T0 |
-| TTL vừa cấp | fixed T0 | Còn hiệu lực |
-| Ngay trước expiry | offset(T0, ttl−1ns) | Còn hiệu lực |
-| Đúng expiry | offset(T0, ttl) | Hết hiệu lực với end-exclusive |
-| Sau expiry | offset(T0, ttl+1ns) | Hết hiệu lực |
-| Một request nhiều timestamp | fixed hoặc hàm thuần nhận now | Các trường dùng cùng thời điểm logic |
-| Zone UTC | fixed 23:30Z với UTC | Ngày lịch tại UTC |
-| Zone Việt Nam | Cùng Instant, zone HCM | Ngày hôm sau |
-| DST gap/overlap | fixed các Instant biên, zone New York | Thời gian địa phương đúng |
-| End-of-month | fixed ngày 31 và calendar logic | Không tự giả định 30 ngày/tháng |
-| Ngày nhuận | fixed cuối tháng 2/2024 | Ngày 29/2 hợp lệ |
-| Zero/negative TTL | fixed, TTL không hợp lệ | Constructor từ chối theo chính sách |
-| Clock trong test chạy song song | fixed riêng từng test | Không thay state global |
-| Dữ liệu persistence | injected Clock + repository fake | Timestamp được ghi nhất quán |
-| Scheduler | fake/controlled scheduler ngoài Clock | Callback được kích hoạt đúng |
-| Production wiring | systemUTC hoặc system(zone) | Không vô tình dùng fixed clock |
-| Quan sát tick | fixed base + tick | Truncation và precision đúng |
-| InstantSource nếu Java17+ | dependency chỉ cần Instant | Không vô ý phụ thuộc timezone |
+| Record creation | fixed T0 | createdAt is exact T0 |
+| Newly issued TTL | fixed T0 | Active |
+| Just before expiry | offset(T0, ttl−1ns) | Active |
+| Exactly at expiry | offset(T0, ttl) | Expired under end-exclusive |
+| After expiry | offset(T0, ttl+1ns) | Expired |
+| One request with multiple timestamps | fixed or pure function taking now | Fields share the same logical instant |
+| UTC zone | fixed 23:30Z with UTC | Calendar date in UTC |
+| Vietnam zone | Same Instant, HCM zone | Next calendar day |
+| DST gap/overlap | fixed boundary Instants, New York zone | Correct local times |
+| End-of-month | fixed day 31 and calendar logic | Never assumes 30 days/month |
+| Leap day | fixed late Feb 2024 | Feb 29 valid |
+| Zero/negative TTL | fixed, invalid TTL | Constructor rejects per policy |
+| Parallel tests using Clock | separate fixed per test | No global state mutation |
+| Persistence data | injected Clock + fake repository | Timestamps recorded consistently |
+| Scheduler | fake/controlled scheduler beyond Clock | Callbacks triggered properly |
+| Production wiring | systemUTC or system(zone) | No accidental fixed clock |
+| Tick observation | fixed base + tick | Truncation and precision correct |
+| InstantSource if Java 17+ | dependency needing only Instant | No accidental time-zone coupling |
 
-### 23.1. Những câu hỏi cần trả lời trước khi thiết kế
+### 23.1. Questions to Answer Before Designing
 
-1. Nghiệp vụ cần một **Instant**, **LocalDate** hay **ZonedDateTime**?
-2. "Hôm nay" thuộc **zone của ai**?
-3. Cần **một now cho cả request** hay đọc nhiều lần có chủ đích?
-4. Deadline gồm hay không gồm thời điểm bằng nhau?
-5. TTL tính theo **Duration** hay theo ngày/tháng lịch?
-6. Service có cần Clock hay chỉ cần nhận một Instant ở phương thức thuần?
-7. Test có thể dùng Clock.fixed/offset thay vì sleep không?
-8. Scheduler/timer có phải dependency khác cần điều khiển không?
-9. Hệ thống chạy trên nhiều máy có yêu cầu đồng bộ clock/sequence không?
-10. Cấu hình production có cách bảo đảm không dùng nhầm clock mô phỏng không?
+1. Does the domain need an **Instant**, **LocalDate**, or **ZonedDateTime**?
+2. Whose **zone** defines "today"?
+3. Need **one now for the entire request** or deliberately separate reads?
+4. Does the deadline include or exclude exact equality?
+5. Is TTL measured by **Duration** or calendar days/months?
+6. Does the service need Clock, or just an Instant passed to pure methods?
+7. Can tests use Clock.fixed/offset instead of sleeping?
+8. Is a scheduler/timer a separate dependency needing control?
+9. Does a multi-machine system require clock sync or sequencing?
+10. Does production configuration guard against accidental simulated clocks?
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Vì sao lời gọi Instant.now() trực tiếp trong service có thể làm unit test không xác định?
+**Q1.** Why can direct Instant.now() calls inside a service make unit tests non-deterministic?
 
-**Câu 2.** Clock.systemUTC() có luôn trả cùng một Instant không?
+**Q2.** Does Clock.systemUTC() always return the same Instant?
 
-**Câu 3.** Clock.fixed(instant, zone) trả giá trị nào khi gọi instant() nhiều lần?
+**Q3.** What does Clock.fixed(instant, zone) return when instant() is called multiple times?
 
-**Câu 4.** Hai Clock.fixed cùng Instant nhưng khác ZoneId có cho LocalDate.now(clock) giống nhau không?
+**Q4.** Do two Clock.fixed instances with the same Instant and different ZoneIds produce the same LocalDate.now(clock)?
 
-**Câu 5.** Clock.offset(base, Duration.ofMinutes(15)) có tự thay đổi base hay không?
+**Q5.** Does Clock.offset(base, Duration.ofMinutes(15)) mutate base?
 
-**Câu 6.** Clock.tick(base, Duration.ofMinutes(1)) có kích hoạt job mỗi phút không?
+**Q6.** Does Clock.tick(base, Duration.ofMinutes(1)) trigger a job every minute?
 
-**Câu 7.** Một phiên có expiresAt=10:15 và quy tắc now < expiresAt. Tại đúng 10:15, phiên còn hiệu lực không?
+**Q7.** A session has expiresAt=10:15 and rule now < expiresAt. At exactly 10:15, is the session active?
 
-**Câu 8.** Có nên dùng Thread.sleep(15 phút) để test TTL 15 phút không?
+**Q8.** Should you use Thread.sleep(15 minutes) to test a 15-minute TTL?
 
-**Câu 9.** Khi test tại 2026-01-01T23:30Z, ngày theo UTC và Asia/Ho_Chi_Minh là ngày nào?
+**Q9.** When testing at 2026-01-01T23:30Z, what are the dates in UTC and Asia/Ho_Chi_Minh?
 
-**Câu 10.** Tại sao nên đọc Clock một lần để khởi tạo createdAt và expiresAt từ cùng sự kiện?
+**Q10.** Why read Clock once to populate createdAt and expiresAt for the same event?
 
-**Câu 11.** Vì sao dùng Clock.fixed ngay trong production là rủi ro?
+**Q11.** Why is using Clock.fixed directly in production risky?
 
-**Câu 12.** Chuyển Clock.withZone(newZone) có làm Instant thay đổi không?
+**Q12.** Does Clock.withZone(newZone) change the Instant?
 
-**Câu 13.** Khi nghiệp vụ là "ngày mai cùng giờ địa phương" qua DST, Duration.ofHours(24) có luôn đúng không?
+**Q13.** When the business requirement is "tomorrow at the same local time" across DST, is Duration.ofHours(24) always right?
 
-**Câu 14.** Inject Clock có khiến một scheduler thật chạy các job khi test tua Clock không?
+**Q14.** Does injecting Clock cause a real scheduler to execute jobs when tests advance the Clock?
 
-**Câu 15.** Đo hiệu năng của một đoạn code bằng Instant.now() hay System.nanoTime() phù hợp hơn?
+**Q15.** To benchmark code performance, is Instant.now() or System.nanoTime() more suitable?
 
-**Câu 16.** Ở Java 17+, nếu service chỉ cần Instant mà không cần ZoneId, abstraction nào có thể dùng ngoài Clock?
+**Q16.** In Java 17+, if a service only needs Instant and not ZoneId, which abstraction can be used besides Clock?
 
-**Câu 17.** Một fake Clock tùy chỉnh có cần thread-safe không?
+**Q17.** Does a custom fake Clock need to be thread-safe?
 
-**Câu 18.** Trong JUnit, có nhất thiết mock static Instant.now() để kiểm tra service đã inject Clock không?
+**Q18.** In JUnit, is it necessary to mock static Instant.now() to test a service that injects Clock?
 
-**Câu 19.** Làm thế nào kiểm thử được một ngày nhuận mà không thay đổi clock hệ điều hành?
+**Q19.** How can you test a leap day without changing the operating system clock?
 
-**Câu 20.** Clock injection có tự bảo đảm đồng hồ nhiều server luôn đồng bộ tuyệt đối không?
+**Q20.** Does Clock injection guarantee clocks across multiple servers stay strictly synchronized?
 
-### Đáp án
+### Answers
 
-1. Vì nó đọc thời gian hệ thống thật, thay đổi theo lúc chạy và không kiểm soát được trong test.
-2. **Không.** systemUTC là system clock đang chạy, chỉ dùng UTC zone.
-3. **Cùng một Instant**.
-4. **Không nhất thiết.** Cùng Instant có thể là ngày khác ở các múi giờ khác nhau.
-5. **Không.** Clock.offset trả Clock mới, không mutate base.
-6. **Không.** Tick chỉ giới hạn nhịp/độ phân giải quan sát.
-7. **Không**, vì điều kiện isBefore là false khi bằng nhau.
-8. **Không nên.** Dùng Clock.fixed/offset để test ngay các boundary.
-9. **UTC: 2026-01-01; Việt Nam: 2026-01-02**.
-10. Để các field dựa trên cùng một mốc thời gian logic, tránh thời gian trôi giữa hai lời gọi.
-11. Clock fixed không tiến, khiến hạn dùng/audit/time-based logic sai trong vận hành thực tế.
-12. **Không** với cùng time source; chỉ zone diễn giải thay đổi.
-13. **Không.** Ngày địa phương có DST có thể dài 23/25 giờ.
-14. **Không.** Cần điều khiển scheduler/test environment riêng.
-15. **System.nanoTime()** cho elapsed-time trong một JVM; Instant dùng cho timestamp.
-16. **InstantSource** (có từ Java 17).
-17. **Có**, nếu viết custom Clock có thể chia sẻ nhiều thread; theo hợp đồng Clock phải thread-safe.
-18. **Không.** Clock.fixed thường đủ, dễ đọc và ít brittle.
-19. Inject Clock.fixed tại Instant/ZoneId tương ứng ngày 29/2/2024, rồi kiểm tra LocalDate.now(clock).
-20. **Không.** Cần cơ chế đồng bộ và các công cụ giải quyết thứ tự khi cần.
+1. Because it reads real system time, which varies at runtime and cannot be controlled in tests.
+2. **No.** systemUTC is a running system clock, simply using the UTC zone.
+3. **The exact same Instant**.
+4. **Not necessarily.** The same Instant can be different dates in different time zones.
+5. **No.** Clock.offset returns a new Clock without mutating base.
+6. **No.** Tick only limits observation cadence/resolution.
+7. **No**, because isBefore is false on equality.
+8. **No.** Use Clock.fixed/offset to test boundaries immediately.
+9. **UTC: 2026-01-01; Vietnam: 2026-01-02**.
+10. So all fields derive from one logical instant, avoiding time drift between calls.
+11. A fixed clock does not advance, breaking expirations, audits, and time-based logic in live operation.
+12. **No** for the same time source; only the interpretation zone changes.
+13. **No.** A local day with DST can be 23 or 25 hours.
+14. **No.** You need separate control of the scheduler/test environment.
+15. **System.nanoTime()** for elapsed time within one JVM; Instant is for timestamps.
+16. **InstantSource** (available since Java 17).
+17. **Yes**, if writing a custom Clock that may be shared across threads; per contract Clock must be thread-safe.
+18. **No.** Clock.fixed is usually sufficient, clearer, and less brittle.
+19. Inject Clock.fixed at an Instant/ZoneId corresponding to 2024-02-29, then verify LocalDate.now(clock).
+20. **No.** Synchronization mechanisms and ordering tools are needed when required.
 
-## 25. Tổng kết
+## 25. Summary
 
-**Truyền Clock vào ứng dụng là cách tách business logic khỏi đồng hồ thực**. Nó giúp unit test **nhanh, ổn định, xác định và không lệ thuộc thời điểm chạy**.
+**Injecting Clock into an application decouples business logic from the real clock**. It makes unit tests **fast, stable, deterministic, and independent of when they run**.
 
-Những nguyên tắc nên mang vào dự án:
+Key principles to carry into projects:
 
-- **Constructor inject Clock** vào service cần "now"; đừng hard-code Instant.now()/LocalDate.now() không tham số trong business logic.
-- **Production:** Clock.systemUTC() khi chủ yếu dùng Instant, hoặc Clock.system(zone) khi cần zone nghiệp vụ cụ thể.
-- **Test:** Clock.fixed(instant, zone) cho mốc xác định; Clock.offset để kiểm tra tương lai/quá khứ và deadline.
-- **Clock.withZone** thay múi giờ diễn giải, không thay điểm thời gian; kiểm thử near-midnight và DST với zone cụ thể.
-- **Clock.tick** giới hạn độ phân giải quan sát, không phải scheduler hoặc cơ chế tua thời gian.
-- **Clock và Instant đều không thay việc thiết kế lịch nghiệp vụ:** TTL theo Duration khác hạn dùng theo ngày lịch/ZoneId.
-- **Đọc Clock một lần trong một thao tác cần thời điểm chung**, rồi truyền Instant cho các hàm thuần.
-- **Không dùng Thread.sleep hoặc thay đồng hồ JVM** để test những quy tắc đồng bộ dựa vào thời gian.
-- **Clock không bảo đảm đồng bộ nhiều máy hoặc thời gian luôn tăng đều**; khi cần đo elapsed time, dùng System.nanoTime, và khi cần thứ tự sự kiện tuyệt đối còn cần cơ chế khác.
-- **Trong Java 17+** có thêm InstantSource cho các service chỉ cần một nguồn Instant, nhưng Clock vẫn là giải pháp từ Java 8 phù hợp khi cần cả zone.
+- **Constructor-inject Clock** into services needing "now"; never hard-code zero-arg Instant.now()/LocalDate.now() inside business logic.
+- **Production:** Clock.systemUTC() when primarily working with Instant, or Clock.system(zone) when a specific business zone is needed.
+- **Tests:** Clock.fixed(instant, zone) for a deterministic instant; Clock.offset to verify past/future and deadlines.
+- **Clock.withZone** changes the interpretation zone without changing the timeline point; test near-midnight and DST with explicit zones.
+- **Clock.tick** limits observation resolution, not a scheduler or time-forwarding mechanism.
+- **Neither Clock nor Instant replaces business calendar design:** Duration-based TTLs differ from calendar-date/ZoneId expirations.
+- **Read Clock once per operation needing a shared timestamp**, then pass Instant into pure functions.
+- **Do not use Thread.sleep or mutate the JVM clock** to test synchronous time-based rules.
+- **Clock does not guarantee multi-machine synchronization or strict monotonicity**; measure elapsed time with System.nanoTime, and use additional mechanisms when strict event ordering is needed.
+- **Java 17+** adds InstantSource for services needing only an Instant source, while Clock remains the Java 8-compatible choice when a zone is also needed.
 
-### Tài liệu chính thức (áp dụng với Java hiện hành)
+### Official Documentation (Applicable to Modern Java)
 
 - [Clock — Oracle Java SE 26: dependency injection, fixed, offset, tick, withZone, systemUTC](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html)
 - [Instant — Oracle Java SE 26: now(Clock), timeline, equals, isBefore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)
-- [LocalDate — Oracle Java SE 26: now(Clock), ngày cục bộ](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html)
-- [ZonedDateTime — Oracle Java SE 26: now(Clock), zone rules và DST](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
-- [Duration — Oracle Java SE 26: lượng thời gian chính xác](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
-- [ZoneId — Oracle Java SE 26: timezone vùng và quy tắc](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
-- [InstantSource — Oracle Java SE 26: nguồn Instant (Java 17+)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/InstantSource.html)
+- [LocalDate — Oracle Java SE 26: now(Clock), local date](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html)
+- [ZonedDateTime — Oracle Java SE 26: now(Clock), zone rules and DST](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
+- [Duration — Oracle Java SE 26: exact time amounts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
+- [ZoneId — Oracle Java SE 26: region time zones and rules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
+- [InstantSource — Oracle Java SE 26: Instant source (Java 17+)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/InstantSource.html)

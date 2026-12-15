@@ -1,12 +1,12 @@
-# List.ofLazy và Map.ofLazy trong nhóm API lazy constant preview
+# List.ofLazy and Map.ofLazy in the lazy constant preview API group
 
-Một số ứng dụng biết trước cấu trúc của một tập hợp nhưng không cần tạo ngay tất cả phần tử. Ví dụ, một màn hình có 200 ô dữ liệu nhưng người dùng chỉ mở vài ô; một ứng dụng hỗ trợ 12 locale nhưng mỗi lần chạy chỉ dùng một hoặc hai locale; hoặc một bảng tra cứu có tập khóa cố định nhưng giá trị được dựng từ cấu hình tốn thời gian.
+Some applications know the structure of a collection in advance, yet do not need to create all elements immediately. For example, a screen has 200 data cells but the user only opens a few; an application supports 12 locales but each run only uses one or two; or a lookup table has a fixed set of keys whose values are expensive to build from configuration.
 
-Java 26 bổ sung `List.ofLazy()` và `Map.ofLazy()` để biểu diễn các tập hợp như vậy. Hai factory tạo collection không thể sửa, giữ trước cấu trúc hoặc tập khóa, rồi tính từng phần tử hoặc giá trị ở lần truy cập đầu tiên. Chúng thuộc nhóm API preview của JEP 526, cùng hướng thiết kế với `LazyConstant<T>`.
+Java 26 adds `List.ofLazy()` and `Map.ofLazy()` to represent such collections. These two factories create unmodifiable collections that preserve the structure or key set up front, and then compute each element or value on its first access. They belong to the preview API group of JEP 526, following the same design direction as `LazyConstant<T>`.
 
-## 1. Hai factory giải quyết bài toán gì?
+## 1. What problem do the two factories solve?
 
-Collection thông thường thường tính các giá trị trước khi đưa chúng vào collection:
+Regular collections typically compute values before placing them into the collection:
 
 ```java
 List<Report> reports = new ArrayList<>();
@@ -15,20 +15,20 @@ for (int i = 0; i < 100; i++) {
 }
 ```
 
-Đoạn code trên gọi `loadReport()` đủ 100 lần ngay khi tạo danh sách, kể cả khi phần lớn report không được dùng. Nếu việc tạo mỗi report tốn I/O, bộ nhớ hoặc CPU, chi phí khởi tạo sẽ tăng theo toàn bộ số phần tử.
+The code above calls `loadReport()` all 100 times right when creating the list, even when most reports are never used. If creating each report costs I/O, memory, or CPU, the initialization cost scales with the entire element count.
 
-Với `List.ofLazy()`, ứng dụng khai báo kích thước và hàm tạo phần tử. Một phần tử chỉ được tính khi có thao tác cần giá trị tại index đó. Với `Map.ofLazy()`, ứng dụng khai báo tập khóa hợp lệ và hàm tạo value; value chỉ được tính khi được truy cập lần đầu theo key.
+With `List.ofLazy()`, the application declares the size and an element-computing function. An element is computed only when an operation needs the value at that index. With `Map.ofLazy()`, the application declares the set of valid keys and a value-computing function; a value is computed only when first accessed by key.
 
-| API | Khai báo trước | Tính lười theo | Kiểu hàm tính |
+| API | Declared up front | Lazily computed by | Computing function type |
 |---|---|---|---|
-| `List.ofLazy(size, computingFunction)` | Kích thước và vị trí index | Index | `IntFunction<? extends E>` |
-| `Map.ofLazy(keys, computingFunction)` | Tập khóa | Key | `Function<? super K, ? extends V>` |
+| `List.ofLazy(size, computingFunction)` | Size and index positions | Index | `IntFunction<? extends E>` |
+| `Map.ofLazy(keys, computingFunction)` | Key set | Key | `Function<? super K, ? extends V>` |
 
-Hai collection đều không thể thêm, xóa hoặc thay thế phần tử/mapping. Chúng không phải cache có thể thay đổi tùy ý; mỗi vị trí hoặc key có một kết quả được tính và giữ lại sau khi khởi tạo thành công.
+Both collections are unmodifiable—elements or mappings cannot be added, removed, or replaced. They are not arbitrarily mutable caches; each position or key has a single result that is computed and retained after successful initialization.
 
-## 2. List.ofLazy: tính phần tử theo index
+## 2. List.ofLazy: computing elements by index
 
-Chữ ký API trên JDK 26:
+API signature on JDK 26:
 
 ```java
 static <E> List<E> ofLazy(
@@ -36,11 +36,11 @@ static <E> List<E> ofLazy(
         IntFunction<? extends E> computingFunction)
 ```
 
-`size` là kích thước cố định của danh sách. `computingFunction` nhận index bắt đầu từ `0` và trả về phần tử tại index đó. Việc tạo danh sách không gọi hàm tính phần tử.
+`size` is the fixed size of the list. `computingFunction` takes a `0`-based index and returns the element at that index. Creating the list does not invoke the element-computing function.
 
-`computingFunction` phải khác `null`; nếu `size` âm, factory ném `IllegalArgumentException`. List rỗng với `size == 0` là hợp lệ và hàm tính không được gọi.
+`computingFunction` must be non-`null`; if `size` is negative, the factory throws `IllegalArgumentException`. An empty list with `size == 0` is valid and the computing function is not invoked.
 
-### 2.1. Ví dụ: tạo báo cáo khi người dùng mở
+### 2.1. Example: creating reports when opened by the user
 
 ```java
 import java.util.List;
@@ -58,19 +58,19 @@ final class ReportStore {
     }
 
     private static Report loadReport(int index) {
-        // Thay bằng truy vấn hoặc xử lý thực tế.
+        // Replace with actual query or processing.
         return new Report(index, "Report " + index);
     }
 }
 ```
 
-Khi lớp `ReportStore` được khởi tạo, `REPORTS` có kích thước 100 nhưng chưa tạo report nào. Lần đầu `reportAt(7)` được gọi, hàm tính nhận `7` và tạo report tại index đó. Lần truy cập sau vào index `7` nhận lại cùng phần tử đã được tính; các index khác vẫn chưa cần tạo.
+When the `ReportStore` class is initialized, `REPORTS` has a size of 100, yet no report has been created. The first time `reportAt(7)` is called, the computing function receives `7` and creates the report at that index. Subsequent accesses to index `7` return the same already-computed element; the other indexes still do not need to be created.
 
-Kích thước và index hợp lệ được xác định ngay từ lúc tạo list. Nếu `size` âm, `List.ofLazy()` ném `IllegalArgumentException`. Truy cập index ngoài phạm vi vẫn ném `IndexOutOfBoundsException` theo hợp đồng của `List`.
+The size and valid indexes are determined right at list creation time. If `size` is negative, `List.ofLazy()` throws `IllegalArgumentException`. Accessing an out-of-range index still throws `IndexOutOfBoundsException` per the `List` contract.
 
-### 2.2. Tạo đối tượng theo vị trí
+### 2.2. Creating objects by position
 
-Một trường hợp phù hợp khác là tập đối tượng có vị trí xác định, ví dụ bộ xử lý theo shard hoặc cấu hình cho các tab:
+Another suitable case is a set of positionally indexed objects, such as per-shard processors or tab configurations:
 
 ```java
 private static final int SHARD_COUNT = 16;
@@ -83,13 +83,13 @@ static ShardReader readerFor(int shardId) {
 }
 ```
 
-Mỗi index có một `ShardReader` riêng, được tạo khi shard đó lần đầu được dùng. Nếu `ShardReader` mở file hoặc tạo cấu trúc dữ liệu lớn, việc trì hoãn này có thể giảm chi phí startup.
+Each index has its own `ShardReader`, created when that shard is first used. If `ShardReader` opens files or builds large data structures, deferring creation can reduce startup cost.
 
-Không dùng mẫu này để tạo pool có số lượng phần tử thay đổi liên tục. Kích thước của lazy list là cố định; nếu số shard thay đổi theo cấu hình, hãy xác định kích thước trước khi tạo list hoặc dùng một cấu trúc khác phù hợp với vòng đời dữ liệu.
+Do not use this pattern to create a pool whose element count changes continuously. The size of a lazy list is fixed; if the shard count varies by configuration, determine the size before creating the list or use another structure suited to the data lifecycle.
 
-## 3. Map.ofLazy: tính value theo key
+## 3. Map.ofLazy: computing values by key
 
-Chữ ký API trên JDK 26:
+API signature on JDK 26:
 
 ```java
 static <K, V> Map<K, V> ofLazy(
@@ -97,11 +97,11 @@ static <K, V> Map<K, V> ofLazy(
         Function<? super K, ? extends V> computingFunction)
 ```
 
-Tập khóa được xác định ngay lúc tạo map; hàm tính nhận key và trả về value. Các khóa này tồn tại trong map ngay từ đầu, nhưng value tương ứng chỉ được tính khi cần.
+The key set is determined at map creation time; the computing function accepts a key and returns a value. These keys exist in the map from the start, while the corresponding values are computed only when needed.
 
-Đối số `keys` và `computingFunction` phải khác `null`; tập khóa không được chứa `null`. Nếu cần một tập map rỗng, truyền `Set.of()`; khi đó hàm tính không được gọi.
+The arguments `keys` and `computingFunction` must be non-`null`; the key set must not contain `null`. If an empty map is needed, pass `Set.of()`; in that case the computing function is not invoked.
 
-### 3.1. Ví dụ: tải cấu hình theo locale
+### 3.1. Example: loading configuration by locale
 
 ```java
 import java.util.Locale;
@@ -125,19 +125,19 @@ final class MessageCatalog {
     }
 
     private static Messages loadMessages(Locale locale) {
-        // Có thể thay bằng đọc resource bundle hoặc cấu hình.
+        // Can be replaced with reading a resource bundle or configuration.
         return new Messages("Welcome (" + locale + ")", "Goodbye");
     }
 }
 ```
 
-Khi `MessageCatalog` được khởi tạo, map đã biết bốn locale hợp lệ nhưng chưa tải bộ thông điệp nào. Lần đầu gọi `forLocale(Locale.FRANCE)`, `loadMessages()` chỉ chạy cho key đó. Truy cập cùng key về sau nhận lại value đã lưu. Những locale chưa được dùng vẫn chưa phải tải.
+When `MessageCatalog` is initialized, the map already knows the four valid locales, yet no message bundle has been loaded. On the first call to `forLocale(Locale.FRANCE)`, `loadMessages()` runs only for that key. Later accesses to the same key return the stored value. Unused locales still do not need to be loaded.
 
-`Map.ofLazy()` chỉ tạo mapping cho những key nằm trong `keys`. Gọi `get()` với key không có trong tập này trả về `null`, giống hợp đồng thông thường của `Map` khi không có mapping. Nếu ứng dụng cần báo lỗi khi locale không được hỗ trợ, hãy kiểm tra rõ kết quả hoặc tập key ở tầng nghiệp vụ.
+`Map.ofLazy()` creates mappings only for keys present in `keys`. Calling `get()` with a key not in this set returns `null`, matching the standard `Map` contract when no mapping exists. If the application needs to report an error for unsupported locales, explicitly validate the result or key set at the business layer.
 
-### 3.2. Dùng key enum cho bảng xử lý
+### 3.2. Using enum keys for a handler table
 
-Khi tập key là enum, `Map.ofLazy()` giúp mô tả tập tác vụ được hỗ trợ:
+When the key set is an enum, `Map.ofLazy()` helps express the supported set of tasks:
 
 ```java
 import java.util.Map;
@@ -167,17 +167,17 @@ final class ParserRegistry {
 }
 ```
 
-Mỗi parser chỉ được tạo khi loại tài liệu tương ứng lần đầu được yêu cầu. Tập key cố định giúp registry thể hiện rõ những loại tài liệu được hỗ trợ. Nếu thêm loại tài liệu mới, cập nhật tập key và hàm tạo cùng nhau.
+Each parser is created only when the corresponding document kind is requested for the first time. A fixed key set makes the registry explicitly show which document kinds are supported. When adding a new document kind, update both the key set and the factory method together.
 
-## 4. Bảo đảm đồng thời và cách xử lý lỗi
+## 4. Concurrency guarantees and error handling
 
-Hai factory được thiết kế để dùng an toàn giữa nhiều thread. Với cùng một index của list hoặc cùng một key của map, hàm tính được gọi thành công tối đa một lần. Nếu nhiều thread cùng yêu cầu một phần tử đang được tính, các thread cạnh tranh sẽ chờ cho đến khi phần tử được tạo xong hoặc hàm tính kết thúc bất thường.
+Both factories are designed for safe concurrent use across multiple threads. For the same list index or the same map key, the computing function is invoked successfully at most once. If multiple threads simultaneously request an element currently being computed, competing threads wait until the element finishes being created or the computing function terminates abnormally.
 
-Điều này giúp tránh việc hai request đồng thời tạo hai bản sao thành công của cùng một phần tử. Tuy nhiên, việc tính phần tử vẫn chạy trên thread thực hiện truy cập đầu tiên; các thread khác có thể bị block trong lúc chờ. Đây không phải API xử lý bất đồng bộ và không tự cung cấp timeout.
+This prevents two concurrent requests from creating two successful copies of the same element. However, element computation still executes on the thread performing the first access; other threads may block while waiting. This is not an asynchronous processing API and does not provide built-in timeouts.
 
-### 4.1. Hàm tính ném exception
+### 4.1. Computing function throws an exception
 
-Trên JDK 26, nếu hàm tính ném exception, exception được truyền lại cho thread gọi đầu tiên và không có value nào được ghi nhận cho index/key đó. Một lần truy cập sau có thể gọi lại hàm tính. Vì vậy, hàm tính cần an toàn khi thử lại và nên dọn dẹp tài nguyên nếu thất bại giữa chừng.
+On JDK 26, if the computing function throws an exception, the exception is propagated to the first calling thread and no value is recorded for that index/key. A subsequent access can invoke the computing function again. Therefore, the computing function must be safe to retry and should clean up resources if it fails partway through.
 
 ```java
 List<Configuration> CONFIGS = List.ofLazy(4, index -> {
@@ -189,13 +189,13 @@ List<Configuration> CONFIGS = List.ofLazy(4, index -> {
 });
 ```
 
-`IntFunction` và `Function` không khai báo checked exception, nên cần chuyển lỗi checked thành unchecked exception phù hợp hoặc xử lý ngay trong hàm tính. Không tạo side effect không thể đảo ngược trước khi hàm có thể thất bại, vì lần truy cập sau có thể thử lại.
+`IntFunction` and `Function` do not declare checked exceptions, so checked errors must be wrapped in an appropriate unchecked exception or handled inside the computing function. Avoid irreversible side effects before points where the function can fail, because a later access may retry it.
 
-### 4.2. Không cho phép null
+### 4.2. Nulls are not allowed
 
-Giống các collection được tạo bằng `List.of()` và `Map.of()`, lazy list không cho phép phần tử `null`; lazy map không cho phép key hoặc value `null`. Nếu hàm tính trả về `null`, thao tác truy cập ném `NullPointerException` và giá trị đó không được ghi nhận.
+Like collections created with `List.of()` and `Map.of()`, a lazy list does not allow `null` elements, and a lazy map does not allow `null` keys or values. If the computing function returns `null`, the access operation throws `NullPointerException` and that value is not recorded.
 
-Nếu cần biểu diễn kết quả có thể vắng mặt, dùng `Optional` làm phần tử/value:
+If you need to represent an absent result, use `Optional` as the element/value type:
 
 ```java
 List<Optional<User>> USERS = List.ofLazy(
@@ -207,16 +207,16 @@ Map<String, Optional<Feature>> FEATURES = Map.ofLazy(
         name -> Optional.ofNullable(loadFeature(name)));
 ```
 
-`Optional.empty()` là một object hợp lệ, khác với việc trả `null`.
+`Optional.empty()` is a valid object, unlike returning `null`.
 
-### 4.3. Tránh khởi tạo đệ quy cùng vị trí
+### 4.3. Avoiding recursive initialization of the same slot
 
-Nếu hàm tính của list truy cập lại chính list tại cùng index đang được tính, hoặc hàm tính của map gọi lại cùng key đang tính, API ném `IllegalStateException`. Đây là dấu hiệu có vòng phụ thuộc trong đồ thị khởi tạo.
+If a list computing function accesses the same list at the index currently being computed, or a map computing function requests the same key currently being computed, the API throws `IllegalStateException`. This indicates a dependency cycle in the initialization graph.
 
-Ví dụ thiết kế không an toàn:
+Example of an unsafe design:
 
 ```java
-// Minh họa lỗi phụ thuộc vòng, không dùng trong ứng dụng.
+// Illustrates a circular dependency error; do not use in applications.
 final class CircularValues {
     private static List<String> values;
 
@@ -226,82 +226,82 @@ final class CircularValues {
 }
 ```
 
-Hàm tính phải tạo value từ dữ liệu độc lập hoặc từ các dependency khác không dẫn ngược về chính vị trí/key đang tính. Hãy thiết kế đồ thị phụ thuộc theo một chiều để tránh vòng lặp.
+The computing function must produce a value from independent data or from other dependencies that do not loop back to the position/key currently being computed. Design the dependency graph to be acyclic (one-way) to avoid cycles.
 
-## 5. Các thao tác có thể kích hoạt tính lười
+## 5. Operations that can trigger lazy evaluation
 
-Tạo collection, đọc kích thước hoặc kiểm tra tập key không nhất thiết phải tạo tất cả value. Tuy nhiên, các thao tác cần nội dung có thể kích hoạt hàm tính.
+Creating the collection, reading its size, or inspecting the key set does not necessarily create all values. However, operations that require the contents can trigger the computing function.
 
-Với list, `get(index)` tạo phần tử ở index đó. Các view như `subList()` và `reversed()` vẫn giữ hành vi lazy. Những thao tác phải duyệt hoặc so sánh phần tử có thể làm khởi tạo nhiều index; riêng `equals()`, `hashCode()` và `toString()` được API nêu rõ là có thể kích hoạt một hoặc nhiều phần tử.
+For a list, `get(index)` creates the element at that index. Views such as `subList()` and `reversed()` preserve lazy behavior. Operations that must traverse or compare elements can initialize multiple indexes; specifically, `equals()`, `hashCode()`, and `toString()` are explicitly documented by the API as potentially triggering initialization of one or more elements.
 
-Với map, `get(key)` tạo value của key đó. Các view `values()` và `entrySet()` cũng giữ hành vi lazy khi đọc value. Những thao tác cần duyệt value hoặc so sánh toàn map có thể làm nhiều value được tính; `equals()`, `hashCode()` và `toString()` được API nêu rõ là có thể kích hoạt khởi tạo.
+For a map, `get(key)` computes the value for that key. The `values()` and `entrySet()` views also preserve lazy behavior when reading values. Operations that traverse values or compare the entire map can cause multiple values to be computed; `equals()`, `hashCode()`, and `toString()` are explicitly documented by the API as potentially triggering initialization.
 
-Ví dụ, log trực tiếp toàn bộ collection có thể vô tình xóa bỏ lợi ích trì hoãn:
+For example, logging the entire collection directly can unintentionally negate the benefit of laziness:
 
 ```java
-System.out.println(REPORTS); // toString() có thể yêu cầu nhiều report.
-System.out.println(CATALOG); // toString() có thể yêu cầu nhiều value.
+System.out.println(REPORTS); // toString() may request many reports.
+System.out.println(CATALOG); // toString() may request many values.
 ```
 
-Khi chỉ muốn quan sát trạng thái, log kích thước, tập key hoặc các thông tin metadata thay vì gọi `toString()` trên toàn bộ collection. Không nên giả định một thao tác debug luôn không gây side effect.
+When you only want to observe state, log the size, the key set, or metadata instead of calling `toString()` on the whole collection. Never assume a debugging operation is always side-effect-free.
 
-## 6. Collection không thể sửa không có nghĩa phần tử bất biến
+## 6. Unmodifiable collection does not mean immutable elements
 
-`List.ofLazy()` trả về list không thể thêm, xóa hoặc thay thế phần tử. `Map.ofLazy()` trả về map không thể thêm, xóa key hoặc cập nhật mapping. Nhưng tính bất biến này chỉ áp dụng cấu trúc collection.
+`List.ofLazy()` returns a list where elements cannot be added, removed, or replaced. `Map.ofLazy()` returns a map where keys cannot be added or removed and mappings cannot be updated. However, this immutability applies only to the collection structure.
 
-Nếu phần tử hoặc value là object mutable, code vẫn có thể thay đổi trạng thái của object đó:
+If an element or value is a mutable object, code can still mutate that object's state:
 
 ```java
 List<StringBuilder> buffers = List.ofLazy(
         2,
         index -> new StringBuilder("buffer-" + index));
 
-buffers.get(0).append("-updated"); // Collection không đổi, object bên trong đổi.
+buffers.get(0).append("-updated"); // The collection is unchanged; the inner object changes.
 ```
 
-Nếu cần dữ liệu bất biến, hãy trả về kiểu immutable, record với thành phần bất biến hoặc bản sao không thể sửa. Nếu phần tử cần thay đổi, hãy xác định rõ ai sở hữu trạng thái và cách đồng bộ khi nhiều thread dùng chung object.
+If immutable data is required, return an immutable type, a record with immutable components, or an unmodifiable copy. If elements must be mutable, clearly define state ownership and how synchronization works when multiple threads share the object.
 
-Các list và map được tạo bởi factory này cũng là *value-based*: không dùng identity của instance làm hợp đồng, không so sánh bằng `==` để suy ra chúng là cùng collection, và không dùng chính collection làm monitor cho `synchronized`. Hãy dùng `equals()` khi cần so sánh giá trị; tuy nhiên cần nhớ `equals()` có thể kích hoạt việc tính các phần tử/value.
+Lists and maps created by these factories are also *value-based*: do not rely on instance identity as part of a contract, do not compare with `==` to infer they are the same collection, and do not use the collection itself as a monitor for `synchronized`. Use `equals()` when value comparison is needed; however, remember that `equals()` may trigger computation of elements/values.
 
-## 7. Vòng đời, bộ nhớ và giới hạn
+## 7. Lifecycle, memory, and limitations
 
-- **Hàm tính được giữ lại khi còn phần tử chưa khởi tạo.** Collection cần giữ function để tạo các giá trị còn thiếu. Lambda capture một object lớn có thể giữ cả object graph đó sống lâu hơn dự kiến. Sau khi mọi phần tử/value được khởi tạo thành công, implementation của JDK có thể bỏ tham chiếu mạnh đến function.
-- **Không hỗ trợ serialization.** Lazy list và lazy map được tạo bởi hai factory này không triển khai `Serializable`. Nếu cần lưu trữ hoặc truyền dữ liệu, hãy materialize thành collection thông thường sau khi đã quyết định cần những phần tử nào.
-- **Map không cam kết thứ tự lặp.** `Map.ofLazy()` trả về `Map`; thứ tự duyệt mapping không được bảo đảm. Không dùng nó nếu thuật toán phụ thuộc thứ tự insertion hoặc thứ tự sắp xếp.
-- **Tập hợp có kích thước hữu hạn.** List cần biết size và map cần biết toàn bộ keys lúc tạo. Đây không phải cấu trúc phù hợp cho key phát sinh vô hạn hoặc cache có eviction.
-- **Không thay thế cache mutable.** Không có API để xóa một phần tử đã tính, thay value, đặt TTL hoặc giới hạn số phần tử đã tạo.
-- **Không phải async loading.** Thread gọi lần đầu thực hiện computation; thread khác cần cùng phần tử có thể chờ. Nếu cần tải nền, cancellation hoặc timeout, dùng cơ chế tác vụ/cache bất đồng bộ phù hợp.
-- **Không bảo đảm tiết kiệm nếu cuối cùng dùng hết.** Nếu mọi phần tử đều được truy cập, tất cả vẫn được tính và collection còn có chi phí giữ function trong giai đoạn chưa hoàn tất.
+- **The computing function is retained while uninitialized elements remain.** The collection must retain the function to create missing values. A lambda that captures a large object can keep that entire object graph alive longer than expected. Once all elements/values have been successfully initialized, the JDK implementation may drop the strong reference to the function.
+- **Serialization is not supported.** Lazy lists and lazy maps created by these two factories do not implement `Serializable`. If persistence or transmission is needed, materialize into a regular collection after deciding which elements are required.
+- **Map does not guarantee iteration order.** `Map.ofLazy()` returns a `Map`; the traversal order of mappings is not guaranteed. Do not use it if an algorithm depends on insertion order or sorted order.
+- **The collection has a finite size.** A list requires knowing the size and a map requires knowing all keys at creation time. This is not an appropriate structure for unbounded dynamically generated keys or caches with eviction.
+- **Does not replace a mutable cache.** There is no API to remove a computed element, replace a value, set a TTL, or bound the number of created elements.
+- **Not asynchronous loading.** The thread making the first call performs the computation; other threads needing the same element may wait. If background loading, cancellation, or timeouts are required, use an appropriate asynchronous task/cache mechanism.
+- **No savings guaranteed if everything is eventually used.** If every element is accessed, all of them are still computed and the collection also incurs the overhead of holding the function while incomplete.
 
-## 8. So sánh với các collection và cache thông thường
+## 8. Comparison with regular collections and caches
 
-| Nhu cầu | API/cấu trúc phù hợp | Điểm khác biệt |
+| Need | Suitable API/structure | Key difference |
 |---|---|---|
-| Danh sách nhỏ, giá trị đã có sẵn | `List.of(...)` | Tính giá trị trước khi gọi factory; list không thể sửa |
-| Sao chép dữ liệu hiện có thành list không thể sửa | `List.copyOf(...)` | Copy cấu trúc và các tham chiếu phần tử tại thời điểm gọi |
-| Danh sách có thể thêm, xóa, thay thế | `ArrayList` | Mutable, phù hợp khi kích thước hoặc nội dung thay đổi |
-| Tập key cố định, value đắt và chỉ một phần được dùng | `Map.ofLazy(...)` | Key biết trước, value được tính theo lần truy cập |
-| Map thay đổi theo request hoặc cần xóa/evict | `HashMap` hoặc cache chuyên dụng | Hỗ trợ cập nhật, xóa và chính sách vòng đời phù hợp |
-| Tính một giá trị lazy độc lập | `LazyConstant<T>` | Một nội dung được thiết lập tối đa một lần |
+| Small list, values already available | `List.of(...)` | Computes values before calling factory; list is unmodifiable |
+| Copy existing data into an unmodifiable list | `List.copyOf(...)` | Copies structure and element references at call time |
+| List supporting add, remove, replace | `ArrayList` | Mutable, suitable when size or contents change |
+| Fixed key set, expensive values, only a subset used | `Map.ofLazy(...)` | Keys known up front, values computed on access |
+| Map changing per request or needing removal/eviction | `HashMap` or dedicated cache | Supports updates, removals, and appropriate lifecycle policies |
+| Computing a single independent lazy value | `LazyConstant<T>` | Single content set at most once |
 
-Chọn `List.ofLazy()` khi có một dãy index cố định và mỗi vị trí có thể được yêu cầu độc lập. Chọn `Map.ofLazy()` khi miền key đã biết và chỉ cần tính value cho những key thực sự được dùng. Nếu dữ liệu thay đổi theo thời gian, số lượng không cố định hoặc cần eviction, dùng collection/cache có khả năng cập nhật.
+Choose `List.ofLazy()` when there is a fixed index range and each position can be requested independently. Choose `Map.ofLazy()` when the key domain is known and values only need to be computed for keys actually used. If data changes over time, the count is not fixed, or eviction is needed, use an updatable collection or cache.
 
-## 9. Trạng thái preview và cách bật trên JDK 26
+## 9. Preview status and how to enable it on JDK 26
 
-`List.ofLazy()` và `Map.ofLazy()` được bổ sung từ JDK 26 và là preview API trong JEP 526 (*Lazy Constants, Second Preview*). Chúng không phải API Java SE final. JEP 526 cũng thay đổi đáng kể thiết kế so với JEP 502 (*Stable Values*, preview đầu tiên ở JDK 25); khi viết code cho JDK 26, phải dùng đúng chữ ký `List.ofLazy(int, IntFunction)` và `Map.ofLazy(Set, Function)` trong Java SE 26 API Specification.
+`List.ofLazy()` and `Map.ofLazy()` were added in JDK 26 and are preview APIs in JEP 526 (*Lazy Constants, Second Preview*). They are not final Java SE APIs. JEP 526 also changed the design significantly compared to JEP 502 (*Stable Values*, first preview in JDK 25); when writing code for JDK 26, use the exact signatures `List.ofLazy(int, IntFunction)` and `Map.ofLazy(Set, Function)` in the Java SE 26 API Specification.
 
-Biên dịch và chạy với JDK 26, bật preview ở cả hai bước:
+Compile and run with JDK 26, enabling preview in both steps:
 
 ```bash
 javac --release 26 --enable-preview LazyCollectionsDemo.java
 java --enable-preview LazyCollectionsDemo
 ```
 
-Nếu dùng Maven hoặc Gradle, bật preview cho compiler và JVM chạy test/app. Chỉ bật ở bước biên dịch là chưa đủ. Preview của JDK 26 gắn với chính release 26; bytecode dùng preview không phải cam kết chạy được trên JDK 25 hoặc JDK 27. Khi nâng JDK, đọc lại JEP và API Specification của phiên bản đích, rồi biên dịch và kiểm tra lại mã nguồn.
+If using Maven or Gradle, enable preview for both the compiler and the JVM running tests/apps. Enabling it only at compile time is not sufficient. JDK 26 preview features are tied specifically to release 26; bytecode using preview features is not guaranteed to run on JDK 25 or JDK 27. When upgrading the JDK, re-read the JEP and API Specification of the target version, then recompile and re-test the source code.
 
-Nếu dự án yêu cầu API ổn định không preview, có thể tạo collection thông thường bằng `List.of()`, `List.copyOf()`, `Map.of()` hoặc `Map.copyOf()` sau khi tính dữ liệu; nếu cần trì hoãn việc tính thì triển khai lazy holder/cache bằng API ổn định phù hợp với chính sách vòng đời và đồng thời của ứng dụng. Không đưa `ofLazy()` vào hợp đồng thư viện công khai nếu người dùng thư viện không thể chấp nhận ràng buộc preview của JDK 26.
+If the project requires stable non-preview APIs, you can create regular collections with `List.of()`, `List.copyOf()`, `Map.of()`, or `Map.copyOf()` after computing data; if deferred computation is needed, implement a lazy holder/cache using stable APIs suited to the application's lifecycle and concurrency policies. Do not expose `ofLazy()` in a public library contract if library consumers cannot accept JDK 26 preview constraints.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 526: Lazy Constants (Second Preview)](https://openjdk.org/jeps/526)
 - [Java SE 26 API: List.ofLazy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#ofLazy(int,java.util.function.IntFunction))

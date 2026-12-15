@@ -1,101 +1,101 @@
-# Rủi ro dùng collection dựa trên giá trị làm khóa đồng bộ (Java 10+)
+# Risks of Using Value-Based Collections as Synchronization Locks (Java 10+)
 
-## 1. Vấn đề cần hiểu
+## 1. The Problem to Understand
 
-Các collection không cho sửa đổi được tạo bởi những factory như `List.of(...)`, `Set.of(...)`, `Map.of(...)` và `List.copyOf(...)` là lựa chọn thuận tiện để lưu dữ liệu chỉ đọc. Tuy nhiên, các collection do nhóm factory này tạo ra được Java API quy định là **value-based** (dựa trên giá trị). **Không được dùng chúng làm khóa đồng bộ cho `synchronized`.**
+Unmodifiable collections created by factories such as `List.of(...)`, `Set.of(...)`, `Map.of(...)`, and `List.copyOf(...)` are convenient choices for storing read-only data. However, collections produced by this factory group are specified by the Java API as **value-based**. **Do not use them as synchronization locks for `synchronized`.**
 
 ```java
 var permissions = List.of("read", "write");
 
-// KHÔNG NÊN LÀM:
+// DO NOT DO THIS:
 synchronized (permissions) {
-    // cập nhật trạng thái dùng chung
+    // update shared state
 }
 ```
 
-Đoạn trên là mã minh họa trong một phương thức, cần `import java.util.List;`. Java có thể cho phép biên dịch và chạy dạng `synchronized (permissions)` trên một số JDK hiện nay, nhưng tài liệu API chính thức cảnh báo rằng đồng bộ hóa trên instance value-based có thể dẫn tới hành vi khó dự đoán; khả năng đồng bộ trên những instance đó cũng có thể thay đổi trong các bản Java về sau.
+The snippet above is illustrative code inside a method, requiring `import java.util.List;`. Java may allow compiling and running `synchronized (permissions)` on some current JDKs, yet the official API documentation warns that synchronizing on a value-based instance can lead to unpredictable behavior; the ability to synchronize on such instances may also change in future Java releases.
 
-**Tách bạch hai thuộc tính:**
+**Separating two properties:**
 
-- **Không thể sửa đổi collection qua API**: `add`, `remove`, `put`, `set`... không được hỗ trợ. Đây là tính chất của nội dung cấu trúc collection.
-- **Danh tính đối tượng phù hợp để khóa**: `synchronized` phải dựa vào **cùng một đối tượng monitor có danh tính ổn định và được các bên phối hợp sở hữu**. Các instance value-based không cung cấp hợp đồng danh tính kiểu đó.
+- **Collection unmodifiable through its API**: `add`, `remove`, `put`, `set`, etc. are unsupported. This is a property of the collection's structural content.
+- **Object identity suitable for locking**: `synchronized` must rely on **the exact same monitor object with a stable identity owned by the coordinating parties**. Value-based instances provide no such identity contract.
 
-Collection chỉ đọc rất hữu ích để truyền dữ liệu; nó không tự động trở thành một khóa đồng bộ an toàn.
+A read-only collection is very useful for passing data; it does not automatically become a safe synchronization lock.
 
-## 2. Value-based là gì và áp dụng cho những collection nào?
+## 2. What Does Value-Based Mean and Which Collections Does It Apply To?
 
-Một đối tượng **value-based** được sử dụng theo **giá trị** thay vì theo danh tính riêng biệt của từng lần tạo. Với các instance loại này, Java API yêu cầu người dùng coi các instance `equals` nhau là có thể thay thế được trong các thao tác mang ngữ nghĩa giá trị. Các factory có quyền tạo object mới hoặc tái sử dụng instance có sẵn; **không hứa mỗi lần gọi sẽ có một identity khác**, cũng không hứa cùng nội dung sẽ luôn trả về **cùng identity**.
+A **value-based** object is used by **value** rather than by the distinct identity of each instantiation. For instances of this kind, the Java API requires users to treat `equals`-equivalent instances as interchangeable in operations with value semantics. Factories are free to create new objects or reuse existing instances; they **do not promise a different identity on each call**, nor do they promise that identical contents always return **the same identity**.
 
-Những trường hợp quan trọng còn áp dụng trong Java hiện đại:
+Important cases still applicable in modern Java:
 
-| Cách tạo | Kết quả | Điều cần nhớ |
+| Creation method | Result | Things to remember |
 | --- | --- | --- |
-| `List.of("A", "B")` | List không sửa đổi được, value-based | Không đồng bộ bằng chính instance trả về |
-| `List.copyOf(collection)` | List không sửa đổi được, value-based | Có thể tái sử dụng một list đã phù hợp, không bảo đảm tạo object mới |
-| `Set.of("A", "B")`, `Set.copyOf(source)` | Set không sửa đổi được, value-based | Thứ tự duyệt Set không phải cơ sở để khóa |
-| `Map.of("a", 1)`, `Map.ofEntries(...)`, `Map.copyOf(source)` | Map không sửa đổi được, value-based | Không dùng instance Map làm monitor |
-| `Map.entry("a", 1)` | Map.Entry không sửa đổi được, value-based | Không dùng entry làm khóa đồng bộ |
+| `List.of("A", "B")` | Unmodifiable, value-based List | Do not synchronize using the returned instance itself |
+| `List.copyOf(collection)` | Unmodifiable, value-based List | May reuse an already suitable list; no guarantee of creating a new object |
+| `Set.of("A", "B")`, `Set.copyOf(source)` | Unmodifiable, value-based Set | Set iteration order is not a basis for locking |
+| `Map.of("a", 1)`, `Map.ofEntries(...)`, `Map.copyOf(source)` | Unmodifiable, value-based Map | Do not use the Map instance as a monitor |
+| `Map.entry("a", 1)` | Unmodifiable, value-based Map.Entry | Do not use the entry as a synchronization lock |
 
-`List.copyOf`, `Set.copyOf` và `Map.copyOf` có từ Java 10; những quy tắc value-based này **vẫn áp dụng**. `List.of`, `Set.of` và `Map.of` được giới thiệu sớm hơn nhưng vẫn là API hiện hành và liên quan trực tiếp tới collection chỉ đọc.
+`List.copyOf`, `Set.copyOf`, and `Map.copyOf` have existed since Java 10; these value-based rules **still apply**. `List.of`, `Set.of`, and `Map.of` were introduced earlier yet remain current APIs directly related to read-only collections.
 
-**Không khái quát nhầm:** không phải mọi đối tượng triển khai `List`, `Set` hay `Map` đều value-based. Ví dụ `new ArrayList<>()` là một collection thông thường, còn `Collections.unmodifiableList(backingList)` là **view không cho sửa trực tiếp** trên một backing list và không có cùng hợp đồng value-based như nhóm `List.of`/`copyOf`. Dù dùng loại nào, cho người ngoài nhìn thấy đối tượng dùng làm monitor vẫn có rủi ro phối hợp và tranh chấp khóa; khóa chuyên dụng do lớp sở hữu thường là cách dễ kiểm soát hơn.
+**Do not overgeneralize:** not every `List`, `Set`, or `Map` implementation is value-based. For instance, `new ArrayList<>()` is a regular collection, while `Collections.unmodifiableList(backingList)` is a **view disallowing direct edits** over a backing list and does not share the same value-based contract as `List.of`/`copyOf`. Regardless of type, exposing an object used as a monitor to outsiders carries coordination and lock-contention risks; a dedicated lock owned by the class is usually easier to control.
 
-## 3. `synchronized` dựa trên danh tính monitor, không dựa trên `equals`
+## 3. `synchronized` Relies on Monitor Identity, Not `equals`
 
-Trong Java, mỗi thao tác `synchronized (lock)` được tổ chức quanh **monitor của đối tượng thực tế** mà tham chiếu `lock` trỏ tới. Muốn hai luồng loại trừ lẫn nhau đối với cùng một trạng thái, chúng phải đồng bộ trên **cùng một monitor**.
+In Java, every `synchronized (lock)` operation is organized around **the monitor of the actual object** pointed to by the `lock` reference. For two threads to mutually exclude one another over the same state, they must synchronize on **the same monitor**.
 
 ```java
 var a = List.of("A", "B");
 var b = List.of("A", "B");
 
 boolean sameValue = a.equals(b); // true
-// Không suy luận a == b là true hoặc false!
-// Không dùng a và b làm khóa để thử "chứng minh" chúng cùng monitor.
+// Do not infer a == b is true or false!
+// Do not use a and b as locks to try to "prove" they share a monitor.
 ```
 
-Hai danh sách cùng nội dung theo `equals`, nhưng **bằng nhau về giá trị không đồng nghĩa được bảo đảm có chung identity**. Factory có thể tạo hai object khác nhau hoặc dùng chung object theo lựa chọn của implementation. Mã nguồn không được dựa vào bất kỳ kết quả cụ thể nào của `a == b`.
+Both lists have identical contents under `equals`, yet **equality by value does not guarantee shared identity**. The factory may create two distinct objects or share an object at the implementation's discretion. Source code must not depend on any specific outcome of `a == b`.
 
-Do đó, cả hai cách suy luận sau đều sai:
+Consequently, both of the following lines of reasoning are wrong:
 
-- “Hai collection có cùng phần tử nên `synchronized(a)` sẽ chặn `synchronized(b)`.”
-- “Tôi gọi `List.of(...)` hai lần nên chắc chắn nhận được hai monitor độc lập.”
+- "Both collections have the same elements, so `synchronized(a)` will block `synchronized(b)`."
+- "I called `List.of(...)` twice, so I definitely received two independent monitors."
 
-Ngay cả khi quan sát thấy một kết quả trên JDK đang chạy, đó không phải một bảo đảm để xây dựng cơ chế đồng bộ lâu dài.
+Even if you observe one result on the running JDK, that is not a guarantee on which to build a long-lived synchronization mechanism.
 
-## 4. Các rủi ro cụ thể khi lấy value-based collection làm khóa
+## 4. Specific Risks of Using a Value-Based Collection as a Lock
 
-### 4.1. Không khóa cùng một monitor như dự định
+### 4.1. Failing to Lock the Intended Same Monitor
 
-Giả sử hai thành phần độc lập cùng muốn bảo vệ một biến dùng chung, mỗi thành phần tự tạo một “khóa” dựa trên giá trị:
+Suppose two independent components both want to protect a shared variable, each creating its own value-based "lock":
 
 ```java
-// Thành phần A
+// Component A
 synchronized (List.of("order", 42)) {
     updateSharedState();
 }
 
-// Thành phần B
+// Component B
 synchronized (List.of("order", 42)) {
     updateSharedState();
 }
 ```
 
-Đây là **mã giả minh họa**, giả định `updateSharedState()` đã được định nghĩa. Cả hai biểu thức có thể tạo các instance `equals` nhau nhưng **không chắc dùng cùng monitor**, nên không bảo đảm loại trừ lẫn nhau. Một lần chạy tình cờ đồng bộ thành công không biến việc dựa vào identity của factory thành thiết kế hợp lệ.
+This is **illustrative pseudocode**, assuming `updateSharedState()` is already defined. Both expressions can produce `equals`-equivalent instances that **are not guaranteed to share the same monitor**, so mutual exclusion is not guaranteed. A single run that happens to synchronize successfully does not turn relying on factory identity into a valid design.
 
-### 4.2. Vô tình tranh chấp khóa với code không liên quan
+### 4.2. Unintentional Lock Contention with Unrelated Code
 
-Trường hợp ngược lại cũng nguy hiểm: nếu factory tái sử dụng instance, những phần mã tưởng dùng “khóa riêng” có thể đang đồng bộ trên cùng một object. Điều đó có thể gây **tranh chấp ngoài ý muốn**, chờ lâu hoặc phụ thuộc vào đường thực thi của các thành phần khác.
+The opposite scenario is also dangerous: if the factory reuses instances, pieces of code believing they hold "private locks" may be synchronizing on the exact same object. That can cause **unintended contention**, long waits, or coupling to execution paths of unrelated components.
 
-Hợp đồng value-based không yêu cầu factory luôn chia sẻ instance; rủi ro ở đây là **ứng dụng không kiểm soát được danh tính dùng để phối hợp**.
+The value-based contract does not require factories to always share instances; the risk here is that **the application does not control the identity used for coordination**.
 
-### 4.3. Thay snapshot làm thay đổi monitor
+### 4.3. Replacing a Snapshot Changes the Monitor
 
-Khi dùng collection chỉ đọc để biểu diễn các phiên bản cấu hình, một biến có thể được gán snapshot mới:
+When using read-only collections to represent configuration versions, a variable may be assigned a new snapshot:
 
 ```java
 private List<String> currentRules = List.of("read");
 
-// KHÔNG NÊN: khóa phụ thuộc vào giá trị snapshot đang được trỏ tới
+// DO NOT DO THIS: the lock depends on the snapshot value currently pointed to
 void update() {
     synchronized (currentRules) {
         currentRules = List.copyOf(List.of("read", "write"));
@@ -103,24 +103,24 @@ void update() {
 }
 ```
 
-Đoạn trên thuộc **một lớp minh họa**, cần `import java.util.List;`. Ngoài vấn đề value-based, đọc và đổi `currentRules` ở các luồng khác nhau có thể khiến luồng sau khóa **một tham chiếu khác** luồng trước. Khi monitor thay đổi, việc loại trừ lẫn nhau không được bảo đảm. Cần dùng một object khóa **ổn định**, đồng thời thiết kế quy tắc đọc/ghi và công bố snapshot phù hợp.
+The snippet above belongs to **an illustrative class**, requiring `import java.util.List;`. Beyond the value-based issue, reading and replacing `currentRules` across threads can cause a later thread to lock **a different reference** from an earlier thread. When the monitor changes, mutual exclusion is not guaranteed. A **stable** lock object is needed, along with proper read/write rules and snapshot publication.
 
-### 4.4. Mã hôm nay có vẻ chạy được nhưng không có bảo đảm API
+### 4.4. Code That Seems to Work Today Has No API Guarantee
 
-Tài liệu Java API ghi rõ các instance value-based **không nên** được dùng để synchronization, và hành vi đồng bộ trong tương lai có thể thay đổi. Không nên dựa vào việc một bản JDK hiện tại có cho phép thao tác monitor hay không để khẳng định mã sẽ luôn đúng.
+The Java API documentation explicitly states that value-based instances **should not** be used for synchronization, and synchronization behavior may change in the future. Do not rely on whether a current JDK release permits monitor operations to claim the code will always be correct.
 
-Các cơ chế phụ thuộc vào identity khác cũng nên tránh khi xử lý collection value-based, như:
+Other identity-dependent mechanisms should also be avoided when working with value-based collections, such as:
 
-- Dùng `==` thay `equals` để so sánh nội dung.
-- Dùng `System.identityHashCode(...)` làm mã nhận diện bền vững.
-- Dùng chúng làm khóa của `IdentityHashMap` khi nghiệp vụ thực sự cần nhận diện theo **giá trị**.
-- Phụ thuộc vào `wait()`/`notify()` trên chính instance value-based.
+- Using `==` instead of `equals` to compare contents.
+- Using `System.identityHashCode(...)` as a durable identifier.
+- Using them as keys in an `IdentityHashMap` when business logic actually requires **value**-based identification.
+- Relying on `wait()`/`notify()` on the value-based instance itself.
 
-Những thao tác trên dựa vào identity, trong khi hợp đồng của value-based khuyến khích sử dụng giá trị và không bảo đảm identity theo cách code đó giả định.
+These operations rely on identity, whereas the value-based contract encourages value usage and does not guarantee identity in the way that code assumes.
 
-## 5. Thiết kế đúng: khóa riêng, ổn định và do thành phần sở hữu
+## 5. Proper Design: Private, Stable Lock Owned by the Component
 
-Khi cần bảo vệ trạng thái dùng chung trong một object, sử dụng một monitor riêng:
+When shared state inside an object needs protection, use a dedicated private monitor:
 
 ```java
 final class Counter {
@@ -141,22 +141,22 @@ final class Counter {
 }
 ```
 
-Đây là lớp Java độc lập về mặt khai báo, có thể được gọi từ chương trình khác.
+This is a syntactically standalone Java class declaration that can be called from another program.
 
-**Vì sao an toàn hơn?**
+**Why is this safer?**
 
-1. `lock` được tạo riêng bằng `new Object()` và lưu vào trường `private final`: code bên ngoài không truy cập được, không có factory value-based quyết định tái sử dụng identity.
-2. Mọi phương thức bảo vệ `count` cùng khóa trên **một object ổn định**.
-3. Việc thêm hoặc thay collection chỉ đọc không ảnh hưởng tới monitor.
-4. Quyền sở hữu khóa được thể hiện rõ trong lớp, tránh code bên ngoài vô tình giữ khóa quá lâu.
+1. `lock` is privately created with `new Object()` and stored in a `private final` field: external code cannot access it, and no value-based factory decides to reuse its identity.
+2. Every method protecting `count` locks on **one stable object**.
+3. Adding or replacing read-only collections does not affect the monitor.
+4. Lock ownership is explicitly encapsulated within the class, preventing external code from accidentally holding the lock too long.
 
-Không viết `synchronized (new Object())` mỗi lần gọi vì mỗi lần là một object mới, các luồng không phối hợp được. Cũng không nên tạo một `Object` mới cục bộ trong từng phương thức nếu chúng phải bảo vệ **cùng** trạng thái.
+Do not write `synchronized (new Object())` on every call, because each call creates a new object and threads cannot coordinate. Nor should you create a local `Object` inside each method when they must protect **the same** state.
 
-Một biến thể hữu ích khi ứng dụng có nhiều trạng thái độc lập là tạo khóa riêng **cho mỗi đối tượng quản lý trạng thái**. Không dùng một khóa `static` toàn cục nếu các instance không cần chặn lẫn nhau.
+A useful variant when an application has multiple independent states is creating a separate lock **per state-managing object**. Do not use a single global `static` lock if instances do not need to block each other.
 
-## 6. Nếu không cần block nhiều lệnh, dùng công cụ đồng thời chuyên dụng
+## 6. When Multi-Statement Blocks Aren't Needed, Use Dedicated Concurrency Utilities
 
-Với một biến đếm đơn giản, `AtomicInteger` là lựa chọn ngắn gọn:
+For a simple counter, `AtomicInteger` is a concise choice:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -174,46 +174,46 @@ final class AtomicCounter {
 }
 ```
 
-`AtomicInteger` cung cấp phép tăng nguyên tử với cơ chế đồng thời do thư viện quản lý; không cần chọn bất kỳ collection nào làm monitor.
+`AtomicInteger` provides atomic increments with library-managed concurrency; there is no need to pick any collection as a monitor.
 
-Với cấu trúc cần cập nhật nhiều bước dưới cùng một bất biến, có thể dùng `synchronized` trên khóa riêng hoặc `ReentrantLock` (kèm `unlock()` trong `finally`). Với map được nhiều luồng cập nhật độc lập, `ConcurrentHashMap` có thể phù hợp, tùy bài toán. Đây là các công cụ hiện hành; lựa chọn phụ thuộc vào **trạng thái cần bảo vệ**, không phụ thuộc việc ta đang có sẵn một collection chỉ đọc.
+For structures requiring multi-step updates under one invariant, you can use `synchronized` on a private lock or `ReentrantLock` (with `unlock()` in `finally`). For maps updated independently by multiple threads, `ConcurrentHashMap` can fit depending on the problem. These are current tools; the choice depends on **the state needing protection**, not on whether you happen to have a read-only collection at hand.
 
-## 7. Collection không sửa được không đồng nghĩa toàn bộ dữ liệu đều thread-safe
+## 7. An Unmodifiable Collection Does Not Make All Data Thread-Safe
 
-Một danh sách do `List.of` tạo ra không cho thay đổi cấu trúc trực tiếp, nhưng **đối tượng phần tử có thể là mutable**:
+A list created by `List.of` disallows direct structural modification, yet **element objects can be mutable**:
 
 ```java
 var buffer = new StringBuilder("A");
-var list = List.of(buffer); // không được add/remove phần tử
-buffer.append("B");         // đối tượng phần tử vẫn có thể thay đổi
+var list = List.of(buffer); // cannot add/remove elements
+buffer.append("B");         // element object can still change
 System.out.println(list.get(0)); // AB
 ```
 
-Đây là ví dụ trong phương thức, cần `import java.util.List;`. Nếu nhiều luồng truy cập và thay đổi `StringBuilder` đồng thời, việc list không thể sửa cấu trúc **không tự bảo vệ trạng thái của StringBuilder**.
+This is an example inside a method, requiring `import java.util.List;`. If multiple threads access and mutate `StringBuilder` concurrently, the list being structurally unmodifiable **does not automatically protect `StringBuilder`'s state**.
 
-Tương tự, `List.copyOf` chụp lại các tham chiếu phần tử ở thời điểm tạo và không phản chiếu việc **thêm/xóa phần tử** trong collection nguồn về sau, nhưng không thực hiện deep copy mọi object phần tử. Cần thiết kế độc lập cơ chế an toàn luồng cho các phần tử mutable.
+Similarly, `List.copyOf` captures element references at creation time and does not reflect subsequent **element additions/removals** in the source collection, yet does not deep-copy every element object. Thread safety for mutable elements must be designed independently.
 
-Tính *unmodifiable*, khả năng **công bố snapshot an toàn** (safe publication) và **đồng bộ truy cập trạng thái dùng chung** là những vấn đề riêng biệt. Một snapshot có thể đọc được mà không khóa nếu thiết kế dữ liệu và cách công bố phù hợp; điều đó không biến bản thân snapshot thành một monitor đáng tin cậy.
+*Unmodifiability*, **safe publication** of a snapshot, and **synchronizing access to shared state** are separate concerns. A snapshot can be read lock-free if data and publication are designed appropriately; that does not turn the snapshot itself into a reliable monitor.
 
-## 8. `copyOf` có thể dùng lại instance: không dựa vào identity của bản sao
+## 8. `copyOf` May Reuse Instances: Do Not Rely on the Copy's Identity
 
-Khi dùng `List.copyOf`, đừng mặc định “copy” đồng nghĩa với “có object mới”:
+When using `List.copyOf`, do not assume "copy" means "a new object":
 
 ```java
 var original = List.of("A", "B");
 var copy = List.copyOf(original);
 
 System.out.println(original.equals(copy)); // true
-// Không suy đoán hoặc kiểm tra một lần rồi phụ thuộc original == copy.
+// Do not deduce or test once and then rely on original == copy.
 ```
 
-Theo implementation note của `List.copyOf`, nếu đầu vào vốn là một List không cho sửa đổi, việc gọi `copyOf` **thường không tạo bản sao mới**. Dù vậy, đây không phải lời hứa identity trên mọi lần gọi hoặc mọi phiên bản JDK. `Set.copyOf` và `Map.copyOf` cũng không nên được dùng theo cách dựa vào danh tính instance.
+Per the implementation note on `List.copyOf`, if the input is already an unmodifiable List, calling `copyOf` **generally does not create a new copy**. Even so, this is not an identity promise across all calls or all JDK versions. `Set.copyOf` and `Map.copyOf` should also not be used in ways that rely on instance identity.
 
-**Không dùng cả `original` lẫn `copy` làm các khóa được kỳ vọng độc lập hay được kỳ vọng giống nhau.** Dùng đối tượng riêng do chính thành phần tạo ra để phối hợp các luồng.
+**Do not use either `original` or `copy` as locks expected to be independent or expected to be identical.** Use a dedicated object created by the component itself for thread coordination.
 
-## 9. Chương trình đầy đủ: snapshot chỉ đọc và khóa riêng (Java 17+)
+## 9. Complete Program: Read-Only Snapshot and Private Lock (Java 17+)
 
-Lưu mã sau vào `ValueBasedLockDemo.java`:
+Save the following code to `ValueBasedLockDemo.java`:
 
 ```java
 import java.util.List;
@@ -269,14 +269,14 @@ public class ValueBasedLockDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ValueBasedLockDemo.java
 java ValueBasedLockDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 permissions=[read, write]
@@ -285,40 +285,40 @@ equal=true
 copy=[read, write]
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `Counter.permissions` là danh sách chỉ đọc dùng để biểu diễn **dữ liệu**. Không phương thức nào đồng bộ trên danh sách đó.
-- `Counter.lock` là một instance `Object` riêng, ổn định, chỉ được lớp sở hữu.
-- Hai luồng mỗi luồng gọi `increment()` đúng 1.000 lần. `join()` bảo đảm luồng chính chỉ đọc kết quả sau khi hai luồng kết thúc; `synchronized(lock)` bảo vệ phép `value++` nên kết quả là `2000`.
-- Hai danh sách `fromFactory` và `copied` được so sánh theo `equals`, nên kết quả là `true`. Chương trình **cố ý không so sánh `==`** và không dùng chúng như khóa.
+- `Counter.permissions` is a read-only list used to represent **data**. No method synchronizes on that list.
+- `Counter.lock` is a private, stable `Object` instance owned solely by the class.
+- Two threads each call `increment()` exactly 1,000 times. `join()` ensures the main thread reads the result only after both threads finish; `synchronized(lock)` protects `value++`, so the result is `2000`.
+- `fromFactory` and `copied` are compared using `equals`, so the result is `true`. The program **intentionally avoids `==` comparison** and does not use them as locks.
 
-Cần lưu ý: ví dụ này chứng minh một **thiết kế có khóa riêng** và cách sử dụng collection theo giá trị, không cố tình tạo một race condition để quan sát. Lỗi đồng bộ do sai identity thường phụ thuộc lịch chạy của luồng và lựa chọn implementation, nên một vài lần chạy thành công không chứng minh cách khóa sai là an toàn.
+Note: this example demonstrates a **design with a private lock** and value-based collection usage; it does not intentionally trigger an observable race condition. Synchronization bugs from wrong identity often depend on thread scheduling and implementation choices, so a few successful runs do not prove an unsafe locking approach is safe.
 
-## 10. Phân biệt khóa dữ liệu với khóa điều phối
+## 10. Distinguishing Data Containers from Coordination Locks
 
-Bảng sau giúp chọn đúng đối tượng:
+The following table helps choose the right object:
 
-| Đối tượng | Vai trò nên dùng | Có nên dùng làm monitor? |
+| Object | Recommended role | Should it be used as a monitor? |
 | --- | --- | --- |
-| `List.of(...)`, `List.copyOf(...)` | Dữ liệu list chỉ đọc, so sánh theo `equals` | **Không**: value-based |
-| `Set.of(...)`, `Set.copyOf(...)` | Tập giá trị không cho sửa | **Không**: value-based |
-| `Map.of(...)`, `Map.copyOf(...)` | Ánh xạ không cho sửa | **Không**: value-based |
-| `Collections.unmodifiableList(backing)` | View không cho sửa trực tiếp, có thể phản chiếu thay đổi từ backing list | Không nên tận dụng làm khóa công khai; chọn lock riêng |
-| `private final Object lock = new Object();` | Monitor dành riêng cho trạng thái của một instance | **Có**, khi mọi truy cập cần bảo vệ thống nhất dùng monitor này |
-| `AtomicInteger` | Biến đếm với thao tác nguyên tử | Không cần monitor bên ngoài cho các thao tác nguyên tử riêng của nó |
-| `ReentrantLock` | Điều phối critical section theo hợp đồng `Lock` | Dùng `lock()`/`unlock()` đúng cách, không lấy collection làm lock |
+| `List.of(...)`, `List.copyOf(...)` | Read-only list data, compared by `equals` | **No**: value-based |
+| `Set.of(...)`, `Set.copyOf(...)` | Unmodifiable set of values | **No**: value-based |
+| `Map.of(...)`, `Map.copyOf(...)` | Unmodifiable mappings | **No**: value-based |
+| `Collections.unmodifiableList(backing)` | View disallowing direct edits, can reflect changes from backing list | Should not be exploited as a public lock; choose a private lock |
+| `private final Object lock = new Object();` | Dedicated monitor for an instance's state | **Yes**, when all accesses needing protection consistently use this monitor |
+| `AtomicInteger` | Counter with atomic operations | No external monitor needed for its own atomic operations |
+| `ReentrantLock` | Coordinating critical sections per `Lock` contract | Use `lock()`/`unlock()` properly; do not use a collection as a lock |
 
-Một `ArrayList` thông thường về kỹ thuật có thể được dùng trong `synchronized` vì có danh tính đối tượng, nhưng dùng một collection làm khóa cũng có thể khiến các phần mã khác đồng bộ trên nó ngoài ý muốn. Một `private final Object` độc lập thường giúp phạm vi và quyền sở hữu rõ ràng hơn.
+A regular `ArrayList` can technically be used in `synchronized` because it has object identity, yet using a collection as a lock can also cause other code to synchronize on it unintentionally. A standalone `private final Object` usually makes scope and ownership clearer.
 
-## 11. Tình huống thực tế: cấu hình chỉ đọc được thay phiên bản
+## 11. Real-World Scenario: Versioned Read-Only Configuration
 
-Giả sử có cấu hình quyền truy cập gồm danh sách action. Ứng dụng cần:
+Suppose an access-control configuration contains a list of actions. The application needs to:
 
-- Công bố các snapshot list chỉ đọc để người tiêu thụ đọc.
-- Tăng số lần cập nhật cấu hình.
-- Tránh để việc thay list làm thay đổi khóa bảo vệ bộ đếm.
+- Publish read-only list snapshots for consumers to read.
+- Increment the configuration update count.
+- Prevent replacing the list from changing the lock protecting the counter.
 
-Một thiết kế phù hợp:
+A suitable design:
 
 ```java
 import java.util.List;
@@ -348,27 +348,27 @@ final class Configuration {
 }
 ```
 
-Đây là lớp minh họa có thể biên dịch khi đặt trong tệp Java phù hợp. Trường `actions` được công bố qua `volatile` để các luồng đọc nhận được tham chiếu snapshot mới; điều này phù hợp khi bản thân danh sách có các phần tử được quản lý an toàn. `lock` giữ nguyên identity khi `actions` thay đổi và bảo vệ cập nhật `updates`. Nếu cần một thao tác đọc **đồng thời, nhất quán giữa cả `actions` và `updates`**, phải đọc cả hai dưới cùng một khóa hoặc dùng một đối tượng snapshot kết hợp; hai getter độc lập không cung cấp snapshot nguyên tử của cặp giá trị.
+This is an illustrative class that compiles when placed in an appropriate Java file. The `actions` field is published via `volatile` so reader threads receive the new snapshot reference; this works well when the list's elements themselves are safely managed. `lock` keeps the same identity when `actions` changes and protects updating `updates`. If a **simultaneous, mutually consistent read of both `actions` and `updates`** is needed, read both under the same lock or use a combined snapshot object; two independent getters do not provide an atomic snapshot of the pair of values.
 
-Lưu ý: đây là ví dụ về bảo vệ bộ đếm và công bố tham chiếu snapshot. Nếu phần tử trong `input` là object có trạng thái mutable, `List.copyOf` không biến chúng thành immutable.
+Note: this is an example of protecting a counter and publishing a snapshot reference. If elements in `input` are objects with mutable state, `List.copyOf` does not turn them into immutable objects.
 
-## 12. Checklist kiểm tra mã đồng bộ
+## 12. Checklist for Reviewing Synchronization Code
 
-Khi gặp `synchronized (expression)`, hãy tự hỏi:
+When encountering `synchronized (expression)`, ask yourself:
 
-1. **`expression` đang trả về loại object gì?** Nếu là kết quả `List.of`/`copyOf`, `Set.of`/`copyOf`, `Map.of`/`copyOf`, không dùng làm monitor.
-2. **Mọi luồng cần phối hợp có chắc đang dùng đúng cùng một object không?** Bằng nhau theo `equals` chưa đủ.
-3. **Khóa có bị thay khi dữ liệu được cập nhật hoặc tạo snapshot mới không?** Nếu có, tách khóa thành một trường `private final`.
-4. **Khóa có bị lộ ra ngoài API không?** Nếu có, code không liên quan có thể giữ hoặc tranh chấp khóa; nên giới hạn quyền sở hữu.
-5. **Cơ chế nào thực sự bảo vệ trạng thái?** `List.of` không làm phép tăng `count++` trở thành nguyên tử.
-6. **Có thể thay bằng primitive đồng thời chuẩn không?** Với bộ đếm, cân nhắc `AtomicInteger`; với map cập nhật nhiều luồng, cân nhắc `ConcurrentHashMap`; với nhiều bước phải nguyên tử, dùng khóa chuyên dụng.
-7. **Có đang dựa vào kết quả `==`, `identityHashCode` hay hành vi cụ thể của một JDK không?** Nếu có, bỏ giả định identity.
+1. **What kind of object does `expression` return?** If it is a result of `List.of`/`copyOf`, `Set.of`/`copyOf`, or `Map.of`/`copyOf`, do not use it as a monitor.
+2. **Are all coordinating threads guaranteed to use the exact same object?** Equality under `equals` is not enough.
+3. **Does the lock get replaced when data is updated or a new snapshot is created?** If yes, separate the lock into a `private final` field.
+4. **Is the lock exposed outside the API?** If yes, unrelated code can hold or contend on the lock; restrict ownership.
+5. **What mechanism actually protects the state?** `List.of` does not make `count++` atomic.
+6. **Can it be replaced by standard concurrency primitives?** For counters, consider `AtomicInteger`; for maps updated by multiple threads, consider `ConcurrentHashMap`; for multi-step atomic operations, use a dedicated lock.
+7. **Does it rely on `==`, `identityHashCode`, or JDK-specific behavior?** If yes, remove the identity assumption.
 
-Một vài công cụ kiểm tra của JDK có thể cảnh báo việc đồng bộ trên **một số** lớp value-based (tham khảo JEP 390), nhưng **không nên xem việc thiếu cảnh báo là bằng chứng collection nào đó an toàn làm khóa**. Chữ ký API và hợp đồng của factory mới là căn cứ quan trọng.
+Some JDK diagnostic tools can warn about synchronizing on **certain** value-based classes (see JEP 390), yet **the absence of a warning must not be treated as proof that a collection is safe as a lock**. API signatures and factory contracts are the authoritative basis.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-### Câu 1
+### Question 1
 
 ```java
 var a = List.of("X");
@@ -377,11 +377,11 @@ System.out.println(a.equals(b));
 // System.out.println(a == b);
 ```
 
-Có thể kết luận điều gì?
+What can be concluded?
 
-**Đáp án:** `a.equals(b)` là `true`. Không thể dựa vào API để kết luận `a == b` sẽ là `true` hay `false` trên mọi JDK/lần gọi. Hai instance không phải khóa đồng bộ đáng tin cậy.
+**Answer:** `a.equals(b)` is `true`. You cannot rely on the API to conclude whether `a == b` will be `true` or `false` across all JDKs/calls. Neither instance is a reliable synchronization lock.
 
-### Câu 2
+### Question 2
 
 ```java
 private final Object lock = new Object();
@@ -394,24 +394,24 @@ void replace(List<String> next) {
 }
 ```
 
-Tại sao cách này tốt hơn `synchronized(rules)`?
+Why is this better than `synchronized(rules)`?
 
-**Đáp án:** Mọi lần cập nhật đều sử dụng cùng đối tượng `lock` do lớp tạo và sở hữu; thay snapshot không đổi monitor. Nếu các luồng khác đọc `rules`, cần có quy tắc đọc dưới `lock` hoặc cơ chế công bố phù hợp, chứ không tự coi List chỉ đọc là đã đủ để đảm bảo toàn bộ trạng thái thread-safe.
+**Answer:** Every update uses the exact same `lock` object created and owned by the class; replacing the snapshot does not change the monitor. If other threads read `rules`, there must be rules for reading under `lock` or an appropriate publication mechanism, rather than assuming a read-only List alone suffices for full thread safety.
 
-### Câu 3
+### Question 3
 
-Một phương thức gọi `List.copyOf(alreadyUnmodifiable)`. Có nên dùng danh sách kết quả làm “khóa mới độc lập” không?
+A method calls `List.copyOf(alreadyUnmodifiable)`. Should the resulting list be used as a "new independent lock"?
 
-**Đáp án:** Không. `List.copyOf` có thể tái sử dụng một instance unmodifiable đã có. Bên cạnh đó, kết quả value-based không cung cấp bảo đảm identity phục vụ synchronization.
+**Answer:** No. `List.copyOf` may reuse an already unmodifiable instance. In addition, value-based results do not provide identity guarantees suitable for synchronization.
 
-## Kết luận
+## Conclusion
 
-**Collection value-based phục vụ dữ liệu theo giá trị; monitor phục vụ phối hợp luồng theo danh tính đối tượng.** Hai mục đích này có hợp đồng khác nhau. Khi dùng các collection không sửa được từ `List.of`/`copyOf`, `Set.of`/`copyOf` hoặc `Map.of`/`copyOf`, hãy sử dụng chúng để lưu, truyền và so sánh dữ liệu theo `equals`; nếu cần khóa, tạo một monitor `private final Object` hoặc chọn cấu trúc đồng thời thích hợp.
+**Value-based collections serve data by value; monitors serve thread coordination by object identity.** These two purposes have different contracts. When using unmodifiable collections from `List.of`/`copyOf`, `Set.of`/`copyOf`, or `Map.of`/`copyOf`, use them to store, pass, and compare data with `equals`; when a lock is needed, create a `private final Object` monitor or choose an appropriate concurrent structure.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java SE 26 — `java.util.List`, mục Unmodifiable Lists](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): `List.of`/`List.copyOf` trả về instance value-based và khuyến cáo không dùng chúng cho synchronization.
-- [Java SE 26 — `java.util.Set`, mục Unmodifiable Sets](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html): hợp đồng tương tự cho `Set.of`/`Set.copyOf`.
-- [Java SE 26 — `java.util.Map`, mục Unmodifiable Maps](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html): hợp đồng value-based và identity cho `Map.of`/`Map.copyOf`; `Map.entry` cũng value-based.
-- [OpenJDK JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): nền tảng của các collection factory.
-- [OpenJDK JEP 390 — Warnings for Value-Based Classes](https://openjdk.org/jeps/390): cảnh báo khi lạm dụng identity/synchronization ở các lớp value-based.
+- [Java SE 26 — `java.util.List`, Unmodifiable Lists section](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): `List.of`/`List.copyOf` return value-based instances and advise against using them for synchronization.
+- [Java SE 26 — `java.util.Set`, Unmodifiable Sets section](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html): similar contract for `Set.of`/`Set.copyOf`.
+- [Java SE 26 — `java.util.Map`, Unmodifiable Maps section](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html): value-based and identity contract for `Map.of`/`Map.copyOf`; `Map.entry` is also value-based.
+- [OpenJDK JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): foundation of the collection factories.
+- [OpenJDK JEP 390 — Warnings for Value-Based Classes](https://openjdk.org/jeps/390): warnings when misusing identity/synchronization on value-based classes.

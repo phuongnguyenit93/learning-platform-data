@@ -1,42 +1,42 @@
-# Chống phát lại khi ứng dụng cần bảo vệ tính mới (Java 15+)
+# Replay Protection When an Application Requires Freshness (Java 15+)
 
-## 1. Vì sao chữ ký hợp lệ vẫn có thể bị phát lại?
+## 1. Why Can a Valid Signature Still Be Replayed?
 
-Khi tích hợp chữ ký số vào một API hoặc hệ thống xử lý sự kiện, Java có thể dùng `java.security.Signature` cùng thuật toán **Ed25519** hoặc **Ed448** để xác minh nội dung và khóa ký. Nhưng một chữ ký đã xác minh thành công **không có nghĩa thông điệp mới xuất hiện lần đầu**.
+When integrating digital signatures into an API or event-processing system, Java can use `java.security.Signature` with **Ed25519** or **Ed448** to verify content and the signing key. Yet a successfully verified signature **does not mean the message is appearing for the first time**.
 
-Ví dụ client ký một lệnh thanh toán `POST /payments`. Kẻ tấn công ghi lại nguyên request, gồm body và chữ ký hợp lệ, rồi gửi lại. Vì **bytes không thay đổi**, `Signature.verify` có thể vẫn trả `true`. Nếu server thực thi thanh toán lần nữa, tác động nghiệp vụ bị lặp dù việc xác minh mật mã không hề sai.
+For example, a client signs a payment command `POST /payments`. An attacker captures the raw request—including body and valid signature—and resends it. Because **the bytes are unchanged**, `Signature.verify` still returns `true`. If the server executes the payment again, the business effect is duplicated even though cryptographic verification worked properly.
 
-Đây là **replay attack** (tấn công phát lại). Cơ chế chống phát lại (*anti-replay*) kiểm tra rằng thông điệp còn trong thời hạn hợp lệ và chưa bị sử dụng trong phạm vi được quy định.
+This is a **replay attack**. An *anti-replay* mechanism verifies that a message is within its valid time window and has not already been consumed within the defined scope.
 
-Một giải pháp phù hợp khi ứng dụng thực sự cần bảo vệ **tính mới (*freshness*)** thường kết hợp:
+An appropriate solution when an application truly needs **freshness** protection typically combines:
 
-1. **Chữ ký hoặc MAC** bao phủ các thành phần quan trọng của request.
-2. **Timestamp/expiration** giới hạn thời gian chữ ký có thể được dùng.
-3. **Nonce/request ID/sequence** phân biệt các lần ký.
-4. **Replay store nguyên tử** lưu dấu một request đã dùng; các lần gửi trùng bị từ chối.
-5. **Kiểm soát side effect/idempotency** để tránh nhân đôi nghiệp vụ khi client retry, mạng lỗi hoặc server crash.
+1. **A signature or MAC** covering the critical parts of the request.
+2. **Timestamp/expiration** limiting how long the signature may be accepted.
+3. **Nonce/request ID/sequence** distinguishing individual signings.
+4. **An atomic replay store** recording that a request has been consumed; duplicate submissions are rejected.
+5. **Side-effect/idempotency controls** to avoid duplicating business actions on client retries, network errors, or server crashes.
 
-Các nguyên tắc này vẫn áp dụng trong Java hiện đại. Ví dụ dùng những API tiêu chuẩn đã có từ Java 15, không dùng cơ chế legacy và không cần thư viện ngoài JDK.
+These principles remain current in modern Java. The examples use standard APIs available since Java 15, avoiding legacy mechanisms and third-party dependencies.
 
-## 2. Đừng nhầm authenticity, freshness và idempotency
+## 2. Do Not Confuse Authenticity, Freshness, and Idempotency
 
-| Thuộc tính | Câu hỏi cần trả lời | Cơ chế |
+| Property | Question answered | Mechanism |
 | --- | --- | --- |
-| **Authenticity** | Request được ký bởi khóa tin cậy cho chủ thể này? | `Signature.verify` + trusted key registry và authorization. |
-| **Integrity** | Những trường được ký có thay đổi? | Kiểm tra chữ ký trên cùng canonical bytes. |
-| **Freshness** | Request còn hạn và nonce chưa dùng? | Timestamp/expiry + nonce + replay store. |
-| **Idempotency** | Retry cùng nghiệp vụ có gây side effect thêm lần nữa? | Business idempotency key + lưu trạng thái/kết quả. |
-| **Exactly-once effect** | Side effect được commit tối đa một lần? | Transaction, unique constraint, outbox/inbox và reconciliation theo hệ thống. |
+| **Authenticity** | Was the request signed by a trusted key for this principal? | `Signature.verify` + trusted key registry and authorization. |
+| **Integrity** | Have the signed fields been altered? | Verifying the signature over the exact canonical bytes. |
+| **Freshness** | Is the request still valid and its nonce unused? | Timestamp/expiry + nonce + replay store. |
+| **Idempotency** | Does retrying the same business operation trigger another side effect? | Business idempotency key + persisted state/result. |
+| **Exactly-once effect** | Is the side effect committed at most once? | Transactions, unique constraints, outbox/inbox, and system reconciliation. |
 
-`Signature.verify(...) == true` **chỉ là một điều kiện**, không thay thế việc kiểm tra thời gian, trạng thái nonce hoặc quyền thực hiện giao dịch.
+`Signature.verify(...) == true` **is only one condition**; it does not replace checking timestamps, nonce state, or transaction authorization.
 
-Ví dụ: nếu thanh toán đã commit nhưng server mất response, client có thể cần retry. Anti-replay có thể **từ chối gửi lại đúng signed request cũ** (nonce cũ), trong khi hệ thống idempotency cho phép **request mới được ký bằng nonce mới** giữ cùng business idempotency key và trả kết quả cũ **mà không thanh toán lại**.
+For example, if a payment committed but the server response was lost, the client may need to retry. Anti-replay may **reject resending the exact old signed request** (old nonce), while the idempotency layer lets a **newly signed request with a fresh nonce** carry the same business idempotency key and return the stored result **without charging again**.
 
-Vì vậy, không nên xem anti-replay và idempotency là từ đồng nghĩa.
+Therefore, do not treat anti-replay and idempotency as synonyms.
 
-## 3. Những thành phần nên được ký trong một yêu cầu
+## 3. Which Components Should Be Signed in a Request?
 
-Một protocol envelope có thể có các trường:
+A protocol envelope might contain these fields:
 
 ~~~text
 version         = request-signature:v1
@@ -50,63 +50,63 @@ body_bytes      = exact_application_payload
 signature       = Ed25519.Sign(privateKey, canonical_fields)
 ~~~
 
-**Mọi trường có ảnh hưởng đến quyền, ý nghĩa, thời hạn hoặc tính duy nhất của thao tác đều phải được ký hoặc được ràng buộc mật mã đúng cách.** Đặc biệt:
+**Every field affecting permissions, semantics, validity window, or operation uniqueness must be signed or properly cryptographically bound.** Specifically:
 
-- `tenant` và `key_id` xác định **người ký và phạm vi sử dụng khóa**.
-- `method` và `path/query` xác định **operation** được cấp quyền.
-- `body` hoặc digest đã kiểm tra ràng buộc **nội dung nghiệp vụ**.
-- `created` và `nonce` phải được ký để người khác không thể tự sửa chúng nhằm kéo dài hạn hoặc tránh replay cache.
-- `version` / domain separator tránh dùng chữ ký của một giao thức ở giao thức khác.
+- `tenant` and `key_id` identify the **signer and key usage scope**.
+- `method` and `path/query` identify the authorized **operation**.
+- `body` or a verified digest binds the **business content**.
+- `created` and `nonce` must be signed so others cannot modify them to extend lifetime or bypass the replay cache.
+- `version` / domain separator prevents using a signature from one protocol in another.
 
-**Không bao giờ** chấp nhận public key bất kỳ do client gửi như một nguồn xác thực danh tính. Server phải tra public key theo `tenant/key_id` trong registry/certificate trust policy của mình và xác minh khóa có quyền với operation ấy.
+**Never** accept an arbitrary client-supplied public key as identity proof. The server must look up the public key by `tenant/key_id` in its trusted registry or certificate trust policy and confirm the key is authorized for that operation.
 
-Sau xác minh, server phải so sánh method/path/body/tenant đã ký với **request thực sự** và quyết định nghiệp vụ thực sự. Nếu một header không được ký quyết định tài khoản thụ hưởng, attacker có thể sửa header đó mà chữ ký các trường khác vẫn hợp lệ.
+After verification, the server must compare the signed method/path/body/tenant against the **actual request** and the actual business action. If an unsigned header determines the beneficiary account, an attacker can alter that header while the signature over the remaining fields still passes.
 
-### 3.1. Canonicalization phải nhất quán
+### 3.1. Canonicalization must be consistent
 
-Một rủi ro của việc tự ghép chuỗi là nhập nhằng:
+Naive string concatenation risks ambiguity:
 
 ~~~text
 "A" + "|" + "B|C" -> A|B|C
 "A|B" + "|" + "C" -> A|B|C
 ~~~
 
-Hai bộ trường khác nhau tạo cùng chuỗi. Ví dụ Java bên dưới sử dụng **length-prefix**: ghi độ dài byte UTF-8 rồi mới ghi giá trị; timestamp ghi bằng `DataOutputStream.writeLong`. Đây là **protocol minh họa tự định nghĩa**, không phải mã hóa chuẩn cho HTTP Message Signatures.
+Two distinct sets of fields produce the exact same string. The Java example below uses **length-prefixing**: writing the UTF-8 byte length before the value, and writing timestamps with `DataOutputStream.writeLong`. This is a **custom illustrative protocol**, not standard encoding for HTTP Message Signatures.
 
-Nếu triển khai chữ ký cho HTTP thực tế, cần quy tắc về normalization của URL, query string, repeated headers, body bytes, reverse proxy, HTTP/1.1–HTTP/2. **RFC 9421 (HTTP Message Signatures)** mô tả các thành phần được ký, signature base và tham số `nonce`, `created`, `expires`. Nên dùng thư viện hiện hành triển khai đúng RFC khi cần tương thích giữa các hệ thống, thay vì tùy tiện đưa bytes của request vào `String` rồi ký.
+When implementing signatures for real HTTP traffic, you need normalization rules for URLs, query strings, repeated headers, body bytes, reverse proxies, and HTTP/1.1–HTTP/2. **RFC 9421 (HTTP Message Signatures)** defines covered components, the signature base, and parameters such as `nonce`, `created`, and `expires`. Use a maintained RFC-compliant library for cross-system interoperability instead of stuffing request bytes into an ad-hoc `String` to sign.
 
-## 4. Timestamp: giới hạn độ mới theo thời gian
+## 4. Timestamps: Limiting Freshness by Time
 
-Một ví dụ policy:
+An example policy:
 
-- Cửa sổ quá khứ: **5 phút**.
-- Sai lệch thời gian tương lai tối đa: **30 giây**.
-- Thời gian hiện tại do **server** cung cấp qua `Clock`.
+- Past window: **5 minutes**.
+- Maximum future clock skew: **30 seconds**.
+- Current time supplied by the **server** via `Clock`.
 
-Với `age = now - created`:
+With `age = now - created`:
 
 ~~~text
 -30_000 milliseconds <= age < 300_000 milliseconds
 ~~~
 
-Nghĩa là request cũ quá 5 phút bị loại, request có timestamp vượt tương lai quá 30 giây cũng bị loại. Giá trị **5 phút/30 giây chỉ là ví dụ**, phải điều chỉnh theo latency, clock synchronization và threat model.
+That is, requests older than 5 minutes are rejected, and requests with timestamps more than 30 seconds in the future are also rejected. **5 minutes / 30 seconds are merely examples** and must be tuned for network latency, clock synchronization, and the threat model.
 
-**Timestamp đơn lẻ không chống replay trong cửa sổ còn hạn.** Một thông điệp được ký lúc 10:00 có thể bị gửi lại nhiều lần đến 10:04:59 nếu server không có replay state. Vì vậy, với thao tác có side effect mà ứng dụng muốn tiếp nhận tối đa một lần, cần thêm nonce/counter/challenge và kiểm tra trạng thái đã dùng.
+**A timestamp alone does not prevent replay within the validity window.** A message signed at 10:00 can be replayed repeatedly until 10:04:59 if the server keeps no replay state. Thus, for side-effecting operations meant to be accepted at most once, add a nonce/counter/challenge and track consumed state.
 
-### 4.1. Quy tắc thời gian nên được xác định chính xác
+### 4.1. Time rules should be defined precisely
 
-- Thống nhất **UTC/epoch**, tránh phụ thuộc múi giờ.
-- Server không dùng giá trị `now` do client cung cấp thay cho đồng hồ của nó.
-- Đồng bộ đồng hồ giữa các node và xem xét độ trễ hàng đợi.
-- Ràng buộc `created` (và `expires` nếu có) trong chữ ký.
-- Chọn điều kiện biên rõ ràng, ví dụ `age >= WINDOW_MS` bị từ chối.
-- Trạng thái nonce phải được giữ **ít nhất cho đến khi signed request không còn được phép chấp nhận**. TTL không được hết quá sớm so với policy hiệu lực chữ ký.
+- Standardize on **UTC/epoch**, avoiding timezone dependencies.
+- Never let the server substitute a client-supplied `now` for its own clock.
+- Synchronize clocks across nodes and account for queuing delays.
+- Bind `created` (and `expires`, if present) inside the signature.
+- Choose clear boundary conditions, e.g., `age >= WINDOW_MS` is rejected.
+- Retain nonce state **at least until the signed request can no longer be accepted**. TTL must never expire before the signature validity policy ends.
 
-Nếu client được phép tạo timestamp ở tương lai trong một khoảng skew, việc tính expiry phải bao phủ khoảng đó và sự khác biệt đồng hồ giữa các instance. Một số giao thức có thêm `expires` được ký để nêu hạn sử dụng cụ thể; verifier phải kiểm tra cả các ràng buộc liên quan.
+If clients may generate timestamps slightly in the future within a skew allowance, expiry calculations must account for that skew and inter-instance clock differences. Some protocols include a signed `expires` field stating an explicit expiration; the verifier must enforce all related bounds.
 
-## 5. Nonce: giá trị duy nhất cho một signed request
+## 5. Nonce: A Unique Value per Signed Request
 
-Một nonce tốt phải đáp ứng threat model. Với client tự sinh nonce, cách thông dụng là dùng **128 bit ngẫu nhiên từ `SecureRandom`** và gửi dưới dạng Base64URL:
+A good nonce must satisfy the threat model. When clients generate nonces, a common approach is **128 random bits from `SecureRandom`**, sent as Base64URL:
 
 ~~~java
 import java.security.SecureRandom;
@@ -121,86 +121,86 @@ String nonce = Base64.getUrlEncoder()
         .encodeToString(bytes);
 ~~~
 
-Đoạn này là **mã minh họa trong một phương thức**. Không dùng `java.util.Random` hoặc chỉ timestamp làm nonce mật mã. Cũng không nên chỉ dựa vào `UUID`/request ID nếu chưa xác định nguồn sinh và phạm vi uniqueness.
+This is **illustrative code inside a method**. Never use `java.util.Random` or timestamps alone as cryptographic nonces. Nor should you rely blindly on `UUID`/request IDs without verifying their generator and uniqueness scope.
 
-**Nonce phải được ký.** Nếu gửi nonce trong một trường riêng **không được bảo vệ**, người phát lại có thể thay nonce khác để đi qua replay store.
+**The nonce must be signed.** If transmitted in a separate **unprotected** field, a replayer can swap in a different nonce to bypass the replay store.
 
-### 5.1. Replay key phải có phạm vi rõ ràng
+### 5.1. Replay keys must be clearly scoped
 
-Một replay store có thể dùng khóa:
+A replay store can key on:
 
 ~~~text
 tenant + authenticated_key_id + nonce
 ~~~
 
-với các thành phần được xác minh và chuẩn hóa. Tùy protocol, có thể cần audience, session, endpoint namespace hoặc signer identity. **Không dùng phạm vi quá hẹp** khiến một nonce trùng được chấp nhận ở nhiều endpoint trái ý định, cũng **không dùng quá rộng** làm tenant không liên quan chặn lẫn nhau.
+using verified and normalized components. Depending on the protocol, you may also include audience, session, endpoint namespace, or signer identity. **Do not make the scope too narrow**, which would let the same nonce be accepted across unintended endpoints, nor **too broad**, which could let unrelated tenants collide and block each other.
 
-Đặc biệt, nếu chính sách quy định “một nonce chỉ được dùng một lần”, **đừng tự thêm body hash vào replay key**: request mới được ký với cùng nonce nhưng body khác có thể lách uniqueness vì hash khác nhau.
+In particular, if policy mandates that "a nonce may be used only once", **do not include a body hash in the replay key**: a newly signed request with the same nonce and a different body would bypass uniqueness because the hash differs.
 
-Một `requestId` hoặc monotonic sequence có thể thay nonce ngẫu nhiên khi protocol đã định nghĩa cụ thể cách xác thực, uniqueness, lưu trạng thái và xử lý out-of-order. Không có một lựa chọn phù hợp cho mọi hệ thống.
+A `requestId` or monotonic sequence can replace a random nonce when the protocol explicitly defines validation, uniqueness, state retention, and out-of-order handling. No single choice fits every system.
 
-### 5.2. Nonce do client sinh hay challenge do server sinh?
+### 5.2. Client-generated nonce vs. server-issued challenge
 
-**Client-generated nonce:** client sinh giá trị khó đoán và server ghi nhận khi dùng. Nó chặn request đã được chấp nhận, nhưng kẻ tấn công giữ một signed request có thể gửi bản sao **trước** request chính thức. Chính sách “first accepted wins” có thể ưu tiên bản sao tới trước (*preplay/race*).
+**Client-generated nonce:** the client generates an unpredictable value and the server records it upon use. This blocks replays of already accepted requests, though an attacker holding a signed request could submit a copy **before** the legitimate request arrives. A "first accepted wins" policy can favor the copy that arrives first (*preplay/race*).
 
-**Server-issued challenge:** server phát nonce một lần, có hạn dùng, ràng buộc principal/session/action. Client ký request có challenge; server tiêu thụ challenge bằng thao tác atomic. Cách này bổ sung round trip và trạng thái, nhưng phù hợp khi cần ràng buộc mạnh với một thử thách mới được server cấp.
+**Server-issued challenge:** the server issues a single-use, expiring nonce bound to a principal/session/action. The client signs the request containing the challenge; the server consumes the challenge atomically. This adds a round trip and server state, yet fits scenarios requiring strong binding to a fresh server-issued challenge.
 
-Dù dùng lựa chọn nào, HTTPS/TLS, bảo vệ private key, authorization, rate limiting và các biện pháp bảo mật tầng transport vẫn cần thiết. Chữ ký **không cung cấp confidentiality**.
+Whichever option you choose, HTTPS/TLS, private key protection, authorization, rate limiting, and transport security remain essential. Signatures **do not provide confidentiality**.
 
-## 6. Replay store phải hỗ trợ đánh dấu nguyên tử
+## 6. Replay Store Must Support Atomic Claiming
 
-Một trình tự tiếp nhận phù hợp:
+An appropriate acceptance sequence:
 
 ~~~text
-A. Parse và giới hạn input.
-B. Tìm khóa công khai đã đăng ký, kiểm tra signer/tenant/audience.
-C. Kiểm tra created/expires theo đồng hồ server.
-D. Xác minh Signature trên đúng canonical bytes của request.
-E. Tính replay key (signer scope, nonce).
-F. Atomic insert-if-absent / consume-once với TTL.
-G. Nếu đã tồn tại: từ chối REPLAY.
-H. Nếu claim thành công: tiếp tục kiểm tra/ghi nghiệp vụ.
+A. Parse and enforce input bounds.
+B. Look up registered public key; check signer/tenant/audience.
+C. Check created/expires against the server clock.
+D. Verify Signature over exact canonical request bytes.
+E. Compute replay key (signer scope, nonce).
+F. Atomic insert-if-absent / consume-once with TTL.
+G. If already present: reject as REPLAY.
+H. If claim succeeds: proceed with business checks/writes.
 ~~~
 
-**Không ghi nonce vào replay store trước khi verify chữ ký**: attacker có thể gửi chữ ký giả với nonce của request thật và cố tình làm request thật bị từ chối (cache poisoning/DoS).
+**Never record a nonce in the replay store before verifying the signature**: an attacker could send a forged signature carrying a legitimate request's nonce and intentionally cause the real request to be rejected (cache poisoning/DoS).
 
-### 6.1. Lỗi check-then-put
+### 6.1. The check-then-put bug
 
 ~~~java
-// BUG: minh hoa cach KHONG nen dung.
+// BUG: illustrates what NOT to do.
 if (!used.containsKey(nonce)) {
     used.put(nonce, expiry);
     processPayment();
 }
 ~~~
 
-Hai thread có thể cùng nhìn thấy nonce chưa tồn tại, cùng ghi và cùng thực hiện side effect. Trong hệ thống nhiều server, mỗi JVM có cache riêng sẽ làm tình huống này nghiêm trọng hơn.
+Two threads can both observe the nonce as absent, both insert it, and both execute the side effect. In multi-server deployments, per-JVM caches make this problem even worse.
 
-Thay bằng **phép claim nguyên tử**:
+Replace with an **atomic claim operation**:
 
-- `ConcurrentHashMap.compute` hoặc `putIfAbsent` chỉ hiệu quả **trong một JVM**.
-- **Redis**: `SET key value NX EX seconds` hoặc thao tác tương đương với TTL atomically.
-- **Database**: unique constraint trên replay scope và một `INSERT` có xử lý duplicate, tốt nhất đặt cùng transaction với state nghiệp vụ khi cần.
-- **Server challenge store**: API consume-once có consistency và durability phù hợp.
+- `ConcurrentHashMap.compute` or `putIfAbsent` works **only within a single JVM**.
+- **Redis**: `SET key value NX EX seconds` or an equivalent atomic TTL operation.
+- **Database**: a unique constraint on the replay scope with an `INSERT` handling duplicates, ideally in the same transaction as business state when applicable.
+- **Server challenge store**: a consume-once API with appropriate consistency and durability.
 
-Không dùng chuỗi `GET` rồi `SET` rời nhau khi nhiều request có thể chạy song song.
+Never execute separate `GET` followed by `SET` when concurrent requests can arrive.
 
-### 6.2. Replay store cần TTL và quản lý capacity
+### 6.2. Replay stores need TTL and capacity management
 
-- Mỗi nonce được lưu ít nhất tới thời điểm signed request hết hiệu lực.
-- Store phải dùng **chung cho các instance** đang xử lý cùng phạm vi.
-- Đánh giá replication, failover, cache eviction, data loss và tính nhất quán; nếu trạng thái nonce mất trước hạn, replay có thể được chấp nhận.
-- Hạn chế length nonce, số request và kích thước body để tránh tấn công tiêu hao bộ nhớ/CPU.
-- Theo dõi metric số nonce trùng, chữ ký sai, timestamp expired/future và lỗi cache.
-- Với thao tác rủi ro cao, nếu replay store không có sẵn, thường cần **fail closed** (không xử lý side effect) thay vì bỏ qua kiểm tra.
+- Retain each nonce at least until the signed request expires.
+- The store must be **shared across all instances** handling that scope.
+- Evaluate replication, failover, cache eviction, data loss, and consistency; if nonce state disappears before expiry, replays can succeed.
+- Bound nonce length, request rates, and body size to prevent memory/CPU exhaustion attacks.
+- Track metrics for duplicate nonces, invalid signatures, expired/future timestamps, and cache errors.
+- For high-risk operations, if the replay store is unavailable, usually **fail closed** (refuse side effects) rather than skipping the check.
 
-### 6.3. Anti-replay không tự tạo exactly-once side effect
+### 6.3. Anti-replay does not automatically yield exactly-once side effects
 
-Giả sử server đánh dấu nonce thành công rồi **crash trước khi commit thanh toán**: retry cùng nonce bị từ chối, nhưng thanh toán chưa xảy ra. Nếu thanh toán được thực thi **trước claim**, hai request đồng thời có thể thực thi hai lần.
+Suppose the server marks the nonce as used and then **crashes before committing the payment**: a retry with the same nonce is rejected, yet the payment never happened. Conversely, if the payment executes **before claiming**, two concurrent requests can execute twice.
 
-Với nghiệp vụ nhạy cảm, hãy đặt **nonce state và nghiệp vụ trong một transaction** khi cùng database, hoặc sử dụng durable state machine/outbox/idempotency khi side effect nằm ngoài database.
+For sensitive business operations, place **nonce state and business state in a single transaction** when sharing a database, or use a durable state machine/outbox/idempotency pattern when side effects occur externally.
 
-Ví dụ ý tưởng SQL (không phải script chạy độc lập):
+Conceptual SQL example (not a standalone script):
 
 ~~~sql
 BEGIN;
@@ -209,31 +209,31 @@ INSERT INTO replay_nonce (tenant, key_id, nonce, expires_at)
 VALUES (:tenant, :key_id, :nonce, :expires_at)
 ON CONFLICT (tenant, key_id, nonce) DO NOTHING;
 
--- BẮT BUỘC kiểm tra có đúng một dòng vừa được insert.
--- Nếu nonce đã có, KHÔNG thực hiện giao dịch.
+-- MUST verify that exactly one row was inserted.
+-- If the nonce already existed, DO NOT execute the transaction.
 
 INSERT INTO payment_ledger (business_id, amount)
 VALUES (:business_id, :amount);
--- business_id cần ràng buộc uniqueness/idempotency tương ứng.
+-- business_id needs corresponding uniqueness/idempotency constraints.
 
 COMMIT;
 ~~~
 
-Với database thật phải xử lý rollback, isolation, unique constraints và kết quả insert chính xác. Nếu có **HTTP call tới cổng thanh toán bên ngoài**, transaction nội bộ không thể bảo đảm bên ngoài chỉ thực hiện một lần; cần gửi idempotency key mà đối tác hiểu, phối hợp outbox/reconciliation và quản lý trạng thái.
+In a real database, handle rollbacks, isolation levels, unique constraints, and exact insert row counts. When making an **external HTTP call to a payment gateway**, a local transaction cannot guarantee at-most-once execution externally; pass an idempotency key understood by the partner, combined with outbox/reconciliation and state management.
 
-## 7. Ví dụ Java hoàn chỉnh: Ed25519 + Clock + nonce + concurrency
+## 7. Complete Java Example: Ed25519 + Clock + Nonce + Concurrency
 
-Ví dụ độc lập dưới đây áp dụng:
+The standalone example below demonstrates:
 
-- Ed25519 sinh key pair, ký và xác minh bằng `Signature`.
-- Nonce 128-bit từ `SecureRandom`.
-- Canonical signing bytes có length-prefix, domain separator, tenant/key/method/path/timestamp/nonce/body.
-- Time window 5 phút, future skew 30 giây.
-- `ConcurrentHashMap.compute` claim một nonce tối đa một lần trong một JVM.
-- `Clock.fixed` cho kết quả kiểm thử không phụ thuộc giờ máy.
-- 8 thread cùng gọi một request: đúng một lần chấp nhận.
+- Generating an Ed25519 key pair, signing, and verifying via `Signature`.
+- 128-bit nonces from `SecureRandom`.
+- Canonical signing bytes with length-prefixing, domain separator, and tenant/key/method/path/timestamp/nonce/body.
+- A 5-minute window and 30-second future skew.
+- `ConcurrentHashMap.compute` claiming a nonce at most once within one JVM.
+- `Clock.fixed` for deterministic, machine-clock-independent tests.
+- 8 threads concurrently submitting the same request: exactly one succeeds.
 
-**Đây là demo nội bộ một process**, không thay thế distributed replay store, HTTP canonicalization hoặc transaction khi chạy production.
+**This is a single-process in-memory demo**; it does not replace a distributed replay store, HTTP canonicalization, or production transactions.
 
 ### 7.1. File `ReplayProtectionDemo.java`
 
@@ -445,16 +445,16 @@ public class ReplayProtectionDemo {
 }
 ~~~
 
-### 7.2. Biên dịch và kiểm tra đầu ra
+### 7.2. Compile and check output
 
-Chạy từ thư mục chứa tệp bằng JDK hỗ trợ Ed25519:
+Run from the directory containing the file using a JDK that supports Ed25519:
 
 ~~~bash
 javac --release 15 -encoding UTF-8 ReplayProtectionDemo.java
 java ReplayProtectionDemo
 ~~~
 
-**Đầu ra đã kiểm chứng trên JDK 24 với `--release 15`:**
+**Verified output on JDK 24 with `--release 15`:**
 
 ~~~text
 tampered=false
@@ -467,152 +467,152 @@ wrongTenant=false
 concurrentAccepted=1
 ~~~
 
-Giải thích từng trường hợp:
+Explanation of each case:
 
-- **`tampered=false`:** body sau khi ký bị thay từ `amount=42` thành `43`; chữ ký bị từ chối. Vì verify xảy ra **trước claim nonce**, request giả không chiếm nonce hợp lệ.
-- **`first=true`:** request có chữ ký đúng, timestamp còn hạn và nonce chưa dùng được tiếp nhận.
-- **`replay=false`:** gửi lại cùng request, nonce đã claim nên từ chối.
-- **`freshNonce=true`:** request mới với nonce khác và chữ ký tương ứng có thể được chấp nhận.
-- **`stale=false`:** created quá cũ so với cửa sổ 5 phút.
-- **`future=false`:** created vượt sai lệch 30 giây về tương lai.
-- **`wrongTenant=false`:** request cho `tenantA` không được dùng như request của `tenantB`.
-- **`concurrentAccepted=1`:** 8 thread cùng claim một nonce; chỉ một thread được chấp nhận nhờ phép `compute` nguyên tử trong map.
+- **`tampered=false`:** the signed body was changed from `amount=42` to `43`; signature is rejected. Because verification happens **before claiming the nonce**, the forged request does not consume a valid nonce.
+- **`first=true`:** request has a valid signature, fresh timestamp, and unused nonce, so it is accepted.
+- **`replay=false`:** resubmitting the same request is rejected because the nonce was already claimed.
+- **`freshNonce=true`:** a new request with a different nonce and corresponding signature is accepted.
+- **`stale=false`:** `created` is older than the 5-minute window.
+- **`future=false`:** `created` exceeds the 30-second future skew allowance.
+- **`wrongTenant=false`:** a request for `tenantA` cannot be used as a request for `tenantB`.
+- **`concurrentAccepted=1`:** 8 threads attempt to claim the same nonce simultaneously; only one succeeds thanks to atomic `compute` on the map.
 
-`Clock.fixed` làm thời gian kiểm thử ổn định; nonce và cặp khóa được sinh ngẫu nhiên nhưng các kiểm tra không dựa vào giá trị cụ thể của chúng.
+`Clock.fixed` keeps test timestamps deterministic; nonces and key pairs are randomly generated, yet none of the assertions depend on their specific values.
 
-### 7.3. Giới hạn của mã mẫu, không được bỏ qua khi triển khai thật
+### 7.3. Sample code limitations — do not overlook in production
 
-`ReplayGuard` là **mô phỏng single-process**, nên:
+`ReplayGuard` is a **single-process simulation**, so:
 
-- Map chỉ thuộc **một JVM** và mất dữ liệu khi restart.
-- `removeExpired()` phải được gọi theo cơ chế dọn nếu muốn giữ map không tăng vô hạn; demo không cài scheduler. Production nên dùng TTL store có quản lý capacity.
-- `Clock.fixed` chỉ dùng cho test; production dùng đồng hồ máy chủ đáng tin, ví dụ `Clock.systemUTC()`.
-- Phương thức `accept` nhận `trustedKey` đã được caller chọn; production phải truy xuất khóa từ nguồn tin cậy, kiểm tra authorization và key rotation.
-- Cấu trúc `Request` chứa method/path/body; adapter HTTP thật cần gắn đúng những dữ liệu đã xác thực vào operation đang thực thi, kể cả query và proxy transformations.
-- Mã chưa kiểm soát request size, rate limits, API errors, phân quyền phức tạp, distributed consistency và transaction.
-- **`accept=true` không có nghĩa nghiệp vụ đã commit exactly once**. Chỉ khi kết hợp transaction/idempotency và durable state mới có thể đưa ra bảo đảm phù hợp.
+- The map exists in **a single JVM** and is lost on restart.
+- `removeExpired()` must be invoked by a cleanup mechanism to prevent unbounded map growth; the demo omits a scheduler. Production should use a TTL store with capacity management.
+- `Clock.fixed` is for tests only; production uses a trusted server clock such as `Clock.systemUTC()`.
+- `accept` takes a caller-supplied `trustedKey`; production must retrieve the key from a trusted source and check authorization and key rotation.
+- `Request` includes method/path/body; a real HTTP adapter must bind the exact authenticated data—including query parameters and proxy transformations—to the executed operation.
+- The code omits request size limits, rate limits, API error responses, complex authorization, distributed consistency, and transactions.
+- **`accept=true` does not mean the business operation committed exactly once**. Only combining transactions/idempotency with durable state provides that guarantee.
 
-Việc `used.compute` có thể giải phóng entry sau expiration không có nghĩa JVM tự loại bỏ mọi entry hết hạn; phần dọn TTL phải được thiết kế trong triển khai thực tế.
+Calling `used.compute` may free an entry after expiration, but the JVM does not automatically purge all expired entries; TTL cleanup must be designed into real deployments.
 
-## 8. Retry sau lỗi: chống replay phải phối hợp idempotency
+## 8. Retries After Errors: Anti-Replay Must Coordinate with Idempotency
 
-Giả sử:
+Suppose:
 
 ~~~text
-1. Client gửi POST /payments (nonce=N), chữ ký hợp lệ.
-2. Server claim N và commit thanh toán.
-3. Response bị mất trên đường truyền.
-4. Client không biết giao dịch đã thành công, gửi lại cùng request N.
-5. Server từ chối N vì replay.
+1. Client sends POST /payments (nonce=N) with a valid signature.
+2. Server claims N and commits the payment.
+3. Response is lost on the network.
+4. Client does not know whether the transaction succeeded and resends the same request N.
+5. Server rejects N as a replay.
 ~~~
 
-Điều này bảo đảm **signed request không được dùng lần hai**, nhưng chưa cho client biết kết quả nghiệp vụ. Giải pháp thích hợp là tách:
+This ensures **the signed request is never executed twice**, yet fails to tell the client the business outcome. The proper solution separates:
 
-- **Transport nonce:** duy nhất cho mỗi lần yêu cầu được ký.
-- **Business idempotency key:** duy nhất cho nghiệp vụ thanh toán, giữ nguyên khi client retry.
-- **Operation record:** lưu trạng thái `PENDING/COMPLETED/FAILED` và kết quả có thể tra cứu.
+- **Transport nonce:** unique per signed request attempt.
+- **Business idempotency key:** unique per payment operation, kept identical across client retries.
+- **Operation record:** stores `PENDING/COMPLETED/FAILED` state and a queryable result.
 
-Client có thể tạo **request mới** với nonce và timestamp mới, ký lại, nhưng giữ cùng **business idempotency key** đã ký. Server tra operation record/unique constraint, trả kết quả đã lưu mà không tạo payment thứ hai.
+The client can construct a **new request** with a fresh nonce and timestamp, re-sign it, while preserving the same signed **business idempotency key**. The server checks the operation record / unique constraint and returns the saved result without creating a second payment.
 
-Nếu business idempotency key không được ký, kẻ tấn công có thể sửa key để đánh lừa cách de-duplicate. Nếu API có retry, cần công bố rõ khi nào trả `409 Conflict`, `401/403`, response trạng thái cũ hay error khác theo semantic của endpoint; không chọn status HTTP tùy tiện rồi coi nó là yêu cầu của thuật toán.
+If the business idempotency key is unsigned, an attacker can alter it to defeat deduplication. If an API supports retries, clearly document when it returns `409 Conflict`, `401/403`, the previous result, or another error per endpoint semantics; never pick HTTP status codes arbitrarily and claim the algorithm requires them.
 
-## 9. So sánh các lựa chọn thiết kế
+## 9. Comparing Design Options
 
-| Giải pháp | Phù hợp | Giới hạn |
+| Option | Best suited for | Limitations |
 | --- | --- | --- |
-| **Timestamp đơn lẻ** | Giảm thời gian dùng chữ ký đã lộ. | Vẫn replay được trong khoảng còn hạn. |
-| **Random nonce + replay store** | Lệnh độc lập cần nhận tối đa một lần trong cửa sổ. | Cần state atomic/durable, TTL, policy failure và chống race. |
-| **Server challenge + consume-once** | Tính mới gắn với phiên/action do server chủ động cấp. | Tăng round trip, phải tiêu thụ challenge nguyên tử. |
-| **Monotonic counter** | Thiết bị/session có thứ tự thông điệp rõ. | Xử lý out-of-order, reset và đồng bộ phức tạp. |
-| **Idempotency key** | Retry nghiệp vụ không gây side effect trùng. | Không tự xác minh chữ ký, key scope và freshness. |
-| **RFC 9421 HTTP Message Signatures** | Các hệ thống ký thành phần HTTP chuẩn hóa. | Verifier vẫn phải kiểm tra signature coverage, thời gian, nonce và replay policy. |
+| **Timestamp only** | Limiting exposure window of a leaked signature. | Still replayable within the active window. |
+| **Random nonce + replay store** | Independent commands accepted at most once per window. | Needs atomic/durable state, TTL, failure policy, and race protection. |
+| **Server challenge + consume-once** | Freshness tied to a server-issued session/action. | Extra round trip; must consume challenges atomically. |
+| **Monotonic counter** | Devices/sessions with strict message ordering. | Complex out-of-order, reset, and synchronization handling. |
+| **Idempotency key** | Business retries without duplicate side effects. | Does not verify signatures, key scope, or freshness alone. |
+| **RFC 9421 HTTP Message Signatures** | Systems signing standardized HTTP components. | Verifier must still check signature coverage, time, nonce, and replay policy. |
 
-Không cần ép mọi endpoint dùng nonce một lần. Một số thao tác **GET chỉ đọc, không side effect** có thể sử dụng authentication và HTTPS phù hợp mà không cần replay store riêng. Ngược lại, các operation **chuyển tiền, duyệt quyền, đặt hàng, thực thi job hoặc nhận sự kiện có tác động** cần threat model và ràng buộc replay/idempotency rõ ràng.
+Not every endpoint needs single-use nonces. Read-only **GET** operations with no side effects can rely on appropriate authentication and HTTPS without a dedicated replay store. Conversely, **money transfers, approvals, orders, job executions, or state-changing webhooks** require an explicit threat model and clear replay/idempotency enforcement.
 
-## 10. Lỗi phổ biến cần tránh
+## 10. Common Pitfalls to Avoid
 
-| Lỗi | Hậu quả | Cách làm đúng |
+| Pitfall | Consequence | Right practice |
 | --- | --- | --- |
-| Chỉ gọi `Signature.verify` rồi xử lý. | Signed request cũ vẫn có thể được chấp nhận. | Thêm freshness và duplicate state khi cần. |
-| Timestamp hoặc nonce không nằm trong chữ ký. | Attacker sửa metadata để tránh TTL/cache. | Ký toàn bộ trường ảnh hưởng đến quyết định. |
-| Bỏ method/path/tenant ra khỏi chữ ký. | Dễ tái sử dụng chữ ký khác ngữ cảnh. | Ràng buộc operation, signer, audience và body. |
-| Chỉ dùng timestamp. | Replay trong cửa sổ vẫn được xử lý. | Nonce/counter/challenge với claim một lần. |
-| Sinh nonce từ timestamp/`Random`. | Có thể đoán/trùng. | `SecureRandom` đủ entropy. |
-| Store key là nonce trên toàn bộ tenant. | Trùng giữa các chủ thể gây chặn lẫn nhau. | Scope identity/key/namespace phù hợp. |
-| Store key gồm body hash nhưng policy yêu cầu nonce duy nhất. | Cùng nonce + body khác có thể qua cache. | Xác định uniqueness trước khi chọn key. |
-| Claim nonce trước verify chữ ký. | Fake request chiếm nonce thật. | Verify/authorization trước atomic claim. |
-| `containsKey` rồi `put`. | Hai thread cùng chấp nhận. | Atomic claim hoặc database unique insert. |
-| Replay cache riêng ở từng pod. | Replay qua node khác. | Store chung cho toàn hệ thống. |
-| TTL ngắn hơn signed request validity. | Nonce bị xóa sớm khi chữ ký còn hiệu lực. | Retain đến khi request không còn được chấp nhận. |
-| Replay store lỗi thì bỏ qua. | Hệ thống có thể xử lý trùng. | Fail closed với operation nhạy cảm. |
-| Ghi nonce và side effect không có transaction. | Crash gây từ chối nhầm hoặc nhân đôi side effect. | Business state/idempotency/transaction phù hợp. |
-| Tin public key do attacker tự gửi. | Tự ký rồi tự xác minh không chứng minh principal. | Trusted key registry + authorization. |
-| Dùng nối chuỗi không canonical. | Ambiguous signature base hoặc false reject. | Length-prefix chuẩn hóa hoặc RFC 9421. |
-| Xem anti-replay là bảo vệ bí mật. | Dữ liệu vẫn có thể bị lộ khi transport yếu. | Tiếp tục dùng HTTPS/TLS và bảo vệ khóa. |
+| Only calling `Signature.verify` and proceeding. | Old signed requests can still be accepted. | Add freshness and duplicate state checks where needed. |
+| Leaving timestamp or nonce outside the signature. | Attackers alter metadata to bypass TTL/cache. | Sign all decision-affecting fields. |
+| Omitting method/path/tenant from the signature. | Signatures reused across contexts. | Bind operation, signer, audience, and body. |
+| Using timestamps alone. | Replays succeed inside the window. | Nonce/counter/challenge with single-use claim. |
+| Generating nonces from timestamps/`Random`. | Predictable or colliding values. | `SecureRandom` with sufficient entropy. |
+| Keying store by nonce globally across tenants. | Collisions between principals block each other. | Scope properly by identity/key/namespace. |
+| Including body hash in store key when policy requires unique nonce. | Same nonce + different body bypasses cache. | Define uniqueness rules before choosing store key. |
+| Claiming nonce before verifying signature. | Forged requests occupy legitimate nonces. | Verify/authorize before atomic claim. |
+| `containsKey` followed by `put`. | Two threads both accept. | Atomic claim or database unique insert. |
+| Per-pod in-memory replay cache. | Replays succeed via another node. | Shared store across all instances. |
+| TTL shorter than signed request validity. | Nonce evicted while signature is still valid. | Retain until the request can no longer be accepted. |
+| Ignoring replay store errors. | System may process duplicates. | Fail closed for sensitive operations. |
+| Persisting nonce and side effect without a transaction. | Crashes cause false rejections or duplicate side effects. | Coordinate business state/idempotency/transactions. |
+| Trusting attacker-supplied public keys. | Self-signed verification proves no principal. | Trusted key registry + authorization. |
+| Using non-canonical string concatenation. | Ambiguous signature base or false rejections. | Standardized length-prefixing or RFC 9421. |
+| Treating anti-replay as confidentiality protection. | Data still exposed over weak transport. | Continue using HTTPS/TLS and key protection. |
 
-## 11. Checklist đưa vào production
+## 11. Production Readiness Checklist
 
-1. **Xác định dữ liệu và side effect cần bảo vệ**: thanh toán, approval, webhook, event, session, hay request thao tác?
-2. **Định nghĩa principal/tenant/audience và khóa tin cậy**; không tin public key tùy ý trong request.
-3. **Xác định chính xác signature base**: method, path/query, body, nonce, timestamps, key ID, protocol version và business ID.
-4. **Công bố encoding/canonicalization** cho JSON, URL, UTF-8, proxy và HTTP headers; hai bên phải ký/xác minh cùng byte.
-5. **Chọn freshness window và skew có căn cứ**, quan sát thời gian server thực tế.
-6. **Quy định nonce source/entropy, scope và policy re-use**; dùng server challenge nếu threat model cần.
-7. **Dùng shared atomic replay store** có TTL, durability và failover đúng mức.
-8. **Thiết kế transaction/idempotency** cho crash, timeout, duplicate concurrency, external side effect.
-9. **Fail closed ở operation rủi ro cao** khi không xác định được nonce đã dùng hay chưa.
-10. **Kiểm thử âm và concurrency**: tampered payload, wrong endpoint/tenant, invalid key, stale/future, replay, 8+ concurrent duplicates, failover, restart, retry sau commit.
-11. **Giám sát và giới hạn tài nguyên**: signature verification cost, replay cache size, abnormal nonce volume và tỉ lệ từ chối.
-12. **Kiểm tra trên đúng JDK/provider triển khai**; Java 15 hỗ trợ Ed25519 nhưng policy và trạng thái hệ thống là trách nhiệm ứng dụng.
+1. **Identify protected data and side effects**: payments, approvals, webhooks, events, sessions, or state-changing requests.
+2. **Define principals/tenants/audiences and trusted keys**; never trust arbitrary request-supplied public keys.
+3. **Define the exact signature base**: method, path/query, body, nonce, timestamps, key ID, protocol version, and business ID.
+4. **Publish encoding/canonicalization rules** for JSON, URLs, UTF-8, proxies, and HTTP headers; both sides must sign/verify the exact same bytes.
+5. **Select justified freshness windows and skew** while monitoring real server clock behavior.
+6. **Specify nonce source/entropy, scope, and reuse policy**; use server challenges if required by the threat model.
+7. **Deploy a shared atomic replay store** with proper TTL, durability, and failover.
+8. **Design transactions/idempotency** for crashes, timeouts, concurrent duplicates, and external side effects.
+9. **Fail closed on high-risk operations** whenever nonce usage status cannot be determined.
+10. **Write negative and concurrency tests**: tampered payload, wrong endpoint/tenant, invalid key, stale/future timestamps, replays, 8+ concurrent duplicates, failover, restarts, and post-commit retries.
+11. **Monitor and bound resources**: signature verification cost, replay cache size, abnormal nonce rates, and rejection ratios.
+12. **Validate on the target JDK/provider**; Java 15 supports Ed25519, while policy and system state remain the application's responsibility.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-**Câu 1.** Vì sao chữ ký Ed25519 hợp lệ không chứng minh request là mới?
+**Question 1.** Why does a valid Ed25519 signature not prove a request is fresh?
 
-**Đáp án:** Signature xác minh dữ liệu và khóa, không lưu lịch sử. Gửi lại nguyên request cũ vẫn tạo cùng kết quả xác minh.
+**Answer:** `Signature` verifies data and key, without tracking history. Resending the exact old request produces the same verification result.
 
-**Câu 2.** Timestamp được ký với hạn 5 phút có đủ ngăn replay không?
+**Question 2.** Is a signed timestamp with a 5-minute window enough to prevent replay?
 
-**Đáp án:** Không. Trong 5 phút, request có thể được gửi lại. Cần nonce/counter/challenge và trạng thái đã dùng nếu muốn chấp nhận một lần.
+**Answer:** No. Within those 5 minutes, the request can be replayed. You need a nonce/counter/challenge and consumed-state tracking if it should be accepted only once.
 
-**Câu 3.** Vì sao phải ký nonce và method/path?
+**Question 3.** Why must nonce and method/path be signed?
 
-**Đáp án:** Nếu nonce không được ký, attacker có thể thay nonce để tránh replay cache. Nếu method/path không được ký, chữ ký có thể dùng sai operation.
+**Answer:** If the nonce is unsigned, an attacker can swap nonces to evade the replay cache. If method/path are unsigned, the signature can be redirected to the wrong operation.
 
-**Câu 4.** `ConcurrentHashMap.compute` có đủ cho 10 pod không?
+**Question 4.** Is `ConcurrentHashMap.compute` sufficient for 10 pods?
 
-**Đáp án:** Không. Nó nguyên tử **trong một JVM**. Các pod phải chia sẻ state store có atomic claim và TTL phù hợp.
+**Answer:** No. It is atomic **only within a single JVM**. Pods must share a state store with atomic claims and appropriate TTLs.
 
-**Câu 5.** Ghi nonce trước khi verify có thể gây gì?
+**Question 5.** What happens if you record the nonce before verifying the signature?
 
-**Đáp án:** Request giả chiếm nonce của request thật, gây từ chối dịch vụ. Cần xác minh chữ ký trước khi đánh dấu.
+**Answer:** A forged request can claim a legitimate request's nonce, causing denial of service. Verify the signature before marking the nonce.
 
-**Câu 6.** Client cần retry payment sau khi response thất lạc thì xử lý thế nào?
+**Question 6.** How should a client retry a payment after the response is lost?
 
-**Đáp án:** Tạo signed request mới với nonce mới nhưng giữ business idempotency key; server dùng record nghiệp vụ để không chuyển tiền lần nữa và trả kết quả đã commit.
+**Answer:** Create a newly signed request with a fresh nonce while keeping the same business idempotency key; the server uses the business record to avoid charging again and returns the committed result.
 
-**Câu 7.** Nonce tự sinh có bảo đảm attacker không thể gửi bản sao đến trước client không?
+**Question 7.** Does a client-generated nonce prevent an attacker from submitting a captured copy before the client's request arrives?
 
-**Đáp án:** Không. “First accepted wins” không ngăn kẻ có sẵn signed request đua trước. Cần bảo vệ transport/private key và cân nhắc challenge do server phát khi cần freshness nghiêm ngặt.
+**Answer:** No. "First accepted wins" does not prevent someone holding a signed request from racing ahead. Protect transport/private keys and consider server-issued challenges when strict freshness is required.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Chữ ký số xác minh tính xác thực/toàn vẹn, không tự bảo vệ tính mới.**
-- **Timestamp giới hạn thời hạn; nonce + store nguyên tử chặn tái sử dụng trong cửa sổ.**
-- **Ký đầy đủ metadata liên quan tới quyền, operation, body, timestamp và nonce.**
-- **Replay state phải dùng chung nhiều instance, giữ TTL đủ dài và có thao tác claim atomic.**
-- **Verify trước claim, nhưng exactly-once side effect cần transaction/idempotency.**
-- **Idempotency không đồng nghĩa anti-replay**; thiết kế cả hai theo tình huống retry thực tế.
-- **Java demo chạy trong một process để minh họa**, không thay giải pháp production.
-- **RFC 9421 và các Java 15+ APIs được dùng vẫn hiện hành**, không cần cơ chế deprecated để xử lý bài toán.
+- **Digital signatures verify authenticity/integrity, not freshness.**
+- **Timestamps bound validity windows; nonces + atomic stores block reuse within the window.**
+- **Sign all metadata affecting authorization, operation, body, timestamps, and nonces.**
+- **Replay state must be shared across instances, retain TTLs long enough, and perform atomic claims.**
+- **Verify before claiming, yet rely on transactions/idempotency for exactly-once side effects.**
+- **Idempotency is not a synonym for anti-replay**; design both for real retry scenarios.
+- **The single-process Java demo illustrates concepts** and does not replace production infrastructure.
+- **RFC 9421 and the Java 15+ APIs used remain current**, requiring no deprecated mechanisms.
 
-### Tài liệu tham khảo còn áp dụng
+### Current Reference Documentation
 
-- [RFC 9421 – HTTP Message Signatures, `7.2.2 Signature Replay](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2): các rủi ro phát lại và nonce, created/expires.
-- [RFC 9421 – Signature Base](https://www.rfc-editor.org/rfc/rfc9421.html#section-2): các quy tắc tạo signature base cho HTTP.
-- [Oracle Java 15 – Signature](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/Signature.html): API ký/xác minh.
-- [Oracle Java 25 – SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html): ngẫu nhiên an toàn.
-- [Oracle Java 25 – Clock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html): đồng hồ có thể tiêm vào để test.
-- [Oracle Java 25 – ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): `compute` và tính nguyên tử trong JVM.
-- [JEP 339 – Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA được hỗ trợ từ Java 15.
-- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): kiểm tra authorization và bảo mật REST APIs.
+- [RFC 9421 – HTTP Message Signatures, `7.2.2 Signature Replay`](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2): replay risks and `nonce`, `created`/`expires`.
+- [RFC 9421 – Signature Base](https://www.rfc-editor.org/rfc/rfc9421.html#section-2): rules for constructing HTTP signature bases.
+- [Oracle Java 15 – Signature](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/Signature.html): signing/verification API.
+- [Oracle Java 25 – SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html): cryptographically strong randomness.
+- [Oracle Java 25 – Clock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html): injectable clock for testing.
+- [Oracle Java 25 – ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): `compute` and intra-JVM atomicity.
+- [JEP 339 – Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA supported since Java 15.
+- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): authorization checks and securing REST APIs.

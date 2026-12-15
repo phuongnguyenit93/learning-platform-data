@@ -1,54 +1,54 @@
-# Ngân sách timeout xuyên nhiều bước của một request
+# Cross-Step Timeout Budgets for a Single Request
 
-Một request thường đi qua nhiều bước: xác thực, đọc dữ liệu, gọi dịch vụ khác, ghi database và dựng response. Nếu mỗi bước tự đặt timeout tối đa giống nhau, tổng thời gian xử lý có thể vượt xa thời gian mà client hoặc gateway chờ đợi. Cách phù hợp là cấp cho request một **ngân sách thời gian (timeout budget)** duy nhất, biểu diễn bằng một deadline, rồi truyền deadline đó qua các bước.
+A request typically goes through multiple steps: authentication, reading data, calling another service, writing to a database, and building the response. If each step sets the same maximum timeout independently, total processing time can far exceed how long the client or gateway is willing to wait. The right approach is to give the request a single **timeout budget**, represented as a deadline, and propagate that deadline across steps.
 
-Trong Java 21, có thể triển khai cách làm này bằng `System.nanoTime()`, `Duration`, các API timeout của thư viện I/O và các API chờ kết quả như `Future.get(timeout, unit)`. Virtual thread giúp tổ chức mỗi request theo luồng xử lý đồng bộ dễ đọc, nhưng không tự tạo ra timeout xuyên suốt và cũng không tự hủy mọi thao tác khi deadline hết hạn.
+In Java 21, this can be implemented using `System.nanoTime()`, `Duration`, I/O library timeout APIs, and result-waiting APIs like `Future.get(timeout, unit)`. Virtual threads help organize each request into readable synchronous control flow, but they do not automatically create end-to-end timeouts or cancel all operations when a deadline expires.
 
-## 1. Vì sao cần một timeout budget chung?
+## 1. Why is a shared timeout budget needed?
 
-Giả sử một request có ngân sách 2 giây và thực hiện tuần tự ba bước:
+Suppose a request has a 2-second budget and performs three steps sequentially:
 
-| Bước | Timeout riêng |
+| Step | Individual timeout |
 |---|---:|
-| Đọc hồ sơ người dùng | 2 giây |
-| Gọi dịch vụ đơn hàng | 2 giây |
-| Ghi kết quả | 2 giây |
+| Read user profile | 2 seconds |
+| Call order service | 2 seconds |
+| Write result | 2 seconds |
 
-Nếu mỗi bước đều được phép dùng hết timeout riêng, tổng thời gian có thể lên tới 6 giây, chưa kể thời gian xử lý nội bộ. Client hoặc API gateway có thể đã timeout sau 2 giây, trong khi backend vẫn tiếp tục làm việc.
+If each step is allowed to consume its full individual timeout, total time can reach 6 seconds, excluding internal processing. The client or API gateway may have already timed out after 2 seconds while the backend keeps working.
 
-Một timeout budget chung giải quyết vấn đề bằng cách tính thời gian còn lại sau mỗi bước. Nếu request bắt đầu với 2 giây và bước đầu tiêu thụ 600 ms, bước tiếp theo chỉ còn tối đa khoảng 1.4 giây. Các bước sau tiếp tục dùng phần ngân sách còn lại.
+A shared timeout budget solves this by calculating remaining time after each step. If the request starts with 2 seconds and the first step consumes 600 ms, the next step only has at most roughly 1.4 seconds left. Subsequent steps continue using the remaining budget.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Timeout của một bước:** thời gian tối đa mà một thao tác cụ thể được phép chờ.
-- **Deadline của request:** thời điểm cuối cùng mà toàn bộ request cần hoàn thành.
-- **Remaining budget:** khoảng thời gian còn lại từ hiện tại đến deadline.
+- **Step timeout:** maximum time a specific operation is allowed to wait.
+- **Request deadline:** final point in time by which the entire request must finish.
+- **Remaining budget:** duration left from now until the deadline.
 
-Timeout của từng bước nên là giá trị nhỏ hơn giữa giới hạn riêng của bước và ngân sách còn lại của request.
+Each step's timeout should be the lesser of the step's own limit and the request's remaining budget.
 
-## 2. Dùng System.nanoTime để đo thời gian đã trôi qua
+## 2. Using System.nanoTime to measure elapsed time
 
-Để quản lý deadline trong cùng một JVM, nên dùng `System.nanoTime()` thay vì `System.currentTimeMillis()` hoặc `Instant.now()`.
+To manage deadlines within a single JVM, use `System.nanoTime()` instead of `System.currentTimeMillis()` or `Instant.now()`.
 
-`System.nanoTime()` cung cấp đồng hồ đơn điệu (monotonic clock), phù hợp để đo khoảng thời gian. Giá trị trả về không phải thời gian lịch và không có ý nghĩa để chuyển thành ngày giờ thực tế. Điều quan trọng là hiệu số giữa hai lần đọc.
+`System.nanoTime()` provides a monotonic clock suitable for measuring elapsed intervals. Its return value is not wall-clock time and has no meaning for converting to calendar date/time. What matters is the difference between two readings.
 
-Ngược lại, đồng hồ lịch như `System.currentTimeMillis()` có thể thay đổi do đồng bộ thời gian hệ thống hoặc điều chỉnh đồng hồ. Nếu dùng nó để đo timeout, thay đổi đồng hồ có thể làm thời gian còn lại bị tính sai.
+Conversely, wall clocks like `System.currentTimeMillis()` can shift due to system time synchronization or clock adjustments. Using it to measure timeouts can cause remaining time to be miscalculated if the clock changes.
 
-Ví dụ:
+Example:
 
 ```java
 long startedAt = System.nanoTime();
 
-// Thực hiện một công việc.
+// Perform some work.
 
 long elapsedNanos = System.nanoTime() - startedAt;
 ```
 
-Cách tính bằng phép trừ phù hợp với đặc tính của `nanoTime()`, kể cả khi bộ đếm nội bộ tràn số, miễn là khoảng thời gian cần đo nhỏ hơn khoảng biểu diễn hợp lệ của hiệu số. Với timeout của request, các khoảng thời gian thực tế thường nhỏ hơn rất nhiều giới hạn đó.
+Subtracting readings matches `nanoTime()`'s contract, even across internal counter wrap-around, provided the measured interval fits within the valid signed difference range. For request timeouts, real intervals are far smaller than that limit.
 
-## 3. Biểu diễn deadline dùng chung
+## 3. Representing a shared deadline
 
-Có thể tạo một lớp nhỏ giữ deadline theo đơn vị nanosecond. Lớp này cung cấp thời gian còn lại và giới hạn timeout cho từng bước.
+You can create a small class holding a deadline in nanoseconds. This class provides remaining time and caps step timeouts.
 
 ```java
 import java.time.Duration;
@@ -68,7 +68,7 @@ public final class Deadline {
         long nanos = budget.toNanos();
         if (nanos <= 0) {
             throw new IllegalArgumentException(
-                    "Budget phải lớn hơn 0");
+                    "Budget must be greater than 0");
         }
 
         return new Deadline(System.nanoTime() + nanos);
@@ -78,7 +78,7 @@ public final class Deadline {
         long nanos = deadlineNanos - System.nanoTime();
 
         if (nanos <= 0) {
-            throw new TimeoutException("Request deadline đã hết");
+            throw new TimeoutException("Request deadline expired");
         }
 
         return Duration.ofNanos(nanos);
@@ -90,7 +90,7 @@ public final class Deadline {
 
         if (stepLimit.isZero() || stepLimit.isNegative()) {
             throw new IllegalArgumentException(
-                    "Step limit phải lớn hơn 0");
+                    "Step limit must be greater than 0");
         }
 
         Duration left = remaining();
@@ -101,7 +101,7 @@ public final class Deadline {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 Deadline deadline = Deadline.after(Duration.ofSeconds(2));
@@ -113,15 +113,15 @@ Duration orderTimeout =
         deadline.cap(Duration.ofSeconds(1));
 ```
 
-Phương thức `remaining()` trả về ngân sách còn lại. Phương thức `cap(stepLimit)` chọn giới hạn nhỏ hơn giữa timeout riêng của bước và thời gian còn lại của request.
+`remaining()` returns the remaining budget. `cap(stepLimit)` picks the smaller bound between the step's own timeout and the request's remaining time.
 
-Lớp ví dụ giả định budget là một khoảng thời gian thực tế, dương và đủ nhỏ để chuyển sang nanosecond bằng `Duration.toNanos()`. Với cấu hình timeout do người dùng hoặc hệ thống khác cung cấp, cần kiểm tra giới hạn đầu vào và xử lý `ArithmeticException` nếu duration quá lớn để biểu diễn bằng long nanosecond.
+This example class assumes the budget is a practical, positive duration small enough to convert to nanoseconds via `Duration.toNanos()`. For timeout configurations supplied by users or external systems, validate input bounds and handle `ArithmeticException` if a duration is too large to represent as long nanoseconds.
 
-## 4. Truyền deadline qua các bước tuần tự
+## 4. Propagating the deadline through sequential steps
 
-Không nên truyền lại timeout ban đầu cho mỗi phương thức. Hãy truyền cùng một deadline hoặc remaining budget để mỗi bước biết request còn bao nhiêu thời gian.
+Do not pass the initial timeout repeatedly to each method. Pass the same deadline or remaining budget so every step knows how much time the request has left.
 
-Ví dụ mô hình xử lý:
+Example processing flow:
 
 ```java
 Response handleRequest(String userId) throws Exception {
@@ -137,21 +137,21 @@ Response handleRequest(String userId) throws Exception {
             deadline.cap(Duration.ofMillis(900))
     );
 
-    deadline.remaining(); // Kiểm tra request vẫn còn thời gian.
+    deadline.remaining(); // Check that the request still has time left.
 
     return Response.from(user, order);
 }
 ```
 
-Mỗi service nhận timeout riêng đã được giới hạn theo ngân sách request. Nếu bước đọc user mất 500 ms, bước lấy order không còn được dùng 900 ms đầy đủ nếu deadline chỉ còn ít hơn khoảng đó.
+Each service receives an individual timeout capped by the request budget. If loading the user took 500 ms, loading the order will not get the full 900 ms if less than that remains before the deadline.
 
-Trong thiết kế lớn hơn, nên truyền đối tượng deadline xuyên qua các lớp nội bộ thay vì truyền một giá trị timeout ban đầu. Như vậy, mọi bước đều tính remaining budget tại thời điểm thực thi và không vô tình khởi động lại đồng hồ.
+In larger designs, pass the deadline object through internal layers instead of passing an initial timeout value. That way every step computes remaining budget at execution time without accidentally restarting the clock.
 
-Không nên tạo một deadline mới trong mỗi service nếu đó vẫn là cùng một request. Làm như vậy sẽ reset ngân sách và phá vỡ giới hạn thời gian tổng thể.
+Do not create a new deadline inside each service for the same request. Doing so resets the budget and breaks the overall time limit.
 
-## 5. Áp dụng deadline cho HTTP Client
+## 5. Applying deadlines to HTTP Client
 
-Java 21 cung cấp `java.net.http.HttpClient`. Có thể đặt timeout cho một request bằng `HttpRequest.Builder.timeout(Duration)`. Khi gửi request, hãy lấy remaining budget ngay trước khi tạo request.
+Java 21 provides `java.net.http.HttpClient`. You can set a timeout for a request using `HttpRequest.Builder.timeout(Duration)`. When sending a request, fetch the remaining budget right before constructing the request.
 
 ```java
 import java.net.URI;
@@ -186,19 +186,19 @@ class RemoteProfileClient {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `connectTimeout` giới hạn thời gian thiết lập kết nối theo cấu hình của HttpClient.
-- `HttpRequest.timeout` đặt giới hạn cho request cụ thể.
-- `deadline.cap(...)` đảm bảo timeout của request không vượt quá ngân sách còn lại hoặc giới hạn riêng của bước.
+- `connectTimeout` limits connection-establishment time per HttpClient configuration.
+- `HttpRequest.timeout` sets the limit for the specific request.
+- `deadline.cap(...)` ensures the request timeout does not exceed either the remaining budget or the step's own cap.
 
-Timeout kết nối và timeout request có phạm vi khác nhau. Không nên coi `connectTimeout` là timeout tổng của toàn bộ request. Khi cần deadline xuyên suốt, hãy đặt timeout cho từng request theo remaining budget; đồng thời cấu hình timeout kết nối phù hợp với chính sách của client.
+Connect timeout and request timeout have different scopes. Do not treat `connectTimeout` as the total timeout for the entire request. When an end-to-end deadline is needed, set each request's timeout from the remaining budget while also configuring a connect timeout matching client policy.
 
-Khi timeout xảy ra, API có thể ném `HttpTimeoutException`, là một loại `IOException`. Ứng dụng cần phân biệt lỗi timeout với lỗi kết nối hoặc lỗi xử lý response để quyết định retry hay trả lỗi cho caller.
+When a timeout occurs, the API may throw `HttpTimeoutException`, which is a subtype of `IOException`. Applications should distinguish timeout errors from connection or response-handling errors to decide whether to retry or return an error to the caller.
 
-## 6. Áp dụng deadline khi chờ Future
+## 6. Applying deadlines when waiting on Future
 
-Một tác vụ có thể chạy qua `ExecutorService` và trả về `Future`. Phương thức `Future.get(timeout, unit)` giới hạn thời gian chờ kết quả. Cần truyền remaining budget thay vì timeout ban đầu.
+A task can run via `ExecutorService` and return a `Future`. `Future.get(timeout, unit)` bounds how long to wait for the result. Pass the remaining budget rather than the initial timeout.
 
 ```java
 import java.util.concurrent.*;
@@ -221,17 +221,17 @@ String loadWithDeadline(
 }
 ```
 
-Khi deadline hết hạn, `get` ném `TimeoutException`; gọi `cancel(true)` yêu cầu task đang chạy dừng bằng cách gửi interrupt. Đây là yêu cầu hủy, không phải bảo đảm rằng công việc đã dừng ngay lập tức.
+When the deadline expires, `get` throws `TimeoutException`; calling `cancel(true)` requests that the running task stop by sending an interrupt. This is a cancellation request, not a guarantee that the work stopped immediately.
 
-Task phải hợp tác với interruption. Nếu code bỏ qua interrupt hoặc đang gọi thư viện không hỗ trợ hủy đúng cách, công việc có thể tiếp tục chạy sau khi caller đã timeout. Với HTTP, database hoặc driver, cần hiểu chính sách timeout/cancel riêng của thư viện đang dùng.
+The task must cooperate with interruption. If code ignores interrupts or calls a library that does not support cancellation properly, work may continue running after the caller timed out. For HTTP, databases, or drivers, understand the specific timeout/cancel behavior of the library in use.
 
-Virtual thread không thay đổi nguyên tắc này. Nó giúp việc chờ blocking có chi phí thấp hơn, nhưng timeout và hủy vẫn phải được truyền xuống đúng API thực hiện I/O.
+Virtual threads do not change this principle. They make blocking waits cheaper, but timeouts and cancellation still must be propagated to the actual I/O APIs.
 
-## 7. Ngân sách khi gọi nhiều dịch vụ song song
+## 7. Budgets when calling multiple services in parallel
 
-Khi request gọi nhiều dịch vụ song song, tất cả nhánh vẫn phải chia sẻ cùng deadline. Không cấp lại toàn bộ timeout ban đầu cho từng nhánh.
+When a request calls multiple services in parallel, all branches must still share the same deadline. Never allocate the full initial timeout again to each branch.
 
-Ví dụ một request có 1.5 giây để gọi song song dịch vụ hồ sơ và dịch vụ quyền truy cập. Hai thao tác bắt đầu gần như cùng lúc, vì vậy tổng thời gian chờ thường gần với nhánh hoàn thành chậm hơn, không phải tổng thời gian của hai nhánh. Tuy nhiên, cả hai vẫn phải dừng hoặc trả kết quả theo cùng deadline.
+For example, a request has 1.5 seconds to call both a profile service and a permissions service in parallel. Since both start nearly simultaneously, total wait time is roughly determined by the slower branch, not the sum of both branches. Still, both must stop or return within the same deadline.
 
 ```java
 import java.util.concurrent.*;
@@ -273,34 +273,34 @@ CombinedData loadBoth(
 }
 ```
 
-Trong ví dụ, mỗi lần chờ Future đều tính lại remaining budget. Nếu nhánh profile đã dùng gần hết thời gian, nhánh permissions chỉ còn phần ngân sách thực tế còn lại.
+In this example, each Future wait recalculates the remaining budget. If the profile branch consumed nearly all the time, the permissions branch only gets whatever budget actually remains.
 
-Với xử lý song song, nên cân nhắc chờ các kết quả theo deadline chung và hủy các nhánh còn lại khi request không thể hoàn thành. Nếu cần xử lý nhiều task theo nhóm và quản lý vòng đời theo cấu trúc, có thể xem xét các API concurrency phù hợp với phiên bản JDK triển khai; không nên dùng preview API Java 21 làm hợp đồng mặc định cho ứng dụng ổn định.
+For parallel processing, consider awaiting results under a shared deadline and canceling remaining branches when the request cannot complete. If you need structured lifecycle management across a group of tasks, evaluate concurrency APIs appropriate for your deployed JDK version; do not rely on Java 21 preview APIs as a default contract for stable applications.
 
-## 8. Retry và backoff cũng tiêu thụ ngân sách
+## 8. Retries and backoff also consume budget
 
-Retry không được khởi động lại timeout tổng. Mỗi lần thử và thời gian backoff đều tiêu thụ ngân sách của request.
+Retries must never restart the overall timeout. Every attempt and backoff sleep consumes the request's budget.
 
-Ví dụ request có deadline 3 giây:
+Example for a request with a 3-second deadline:
 
-| Hoạt động | Thời gian đã dùng | Ngân sách còn lại |
+| Activity | Time spent | Remaining budget |
 |---|---:|---:|
-| Bắt đầu | 0 ms | 3000 ms |
-| Lần gọi đầu | 700 ms | 2300 ms |
+| Start | 0 ms | 3000 ms |
+| First call | 700 ms | 2300 ms |
 | Backoff | 200 ms | 2100 ms |
-| Lần gọi thứ hai | 900 ms | 1200 ms |
-| Backoff tiếp | 300 ms | 900 ms |
+| Second call | 900 ms | 1200 ms |
+| Next backoff | 300 ms | 900 ms |
 
-Trước mỗi lần retry, phải kiểm tra remaining budget. Nếu thời gian còn lại không đủ cho một lần thử có ý nghĩa, nên dừng và trả lỗi thay vì bắt đầu thêm một request chắc chắn vượt deadline.
+Before each retry, check the remaining budget. If remaining time is too short for a meaningful attempt, stop and return an error instead of starting another request certain to miss the deadline.
 
-Ví dụ:
+Example:
 
 ```java
 String callWithRetry(Deadline deadline) throws Exception {
     int attempts = 0;
 
     while (attempts < 3) {
-        deadline.remaining(); // Dừng ngay nếu request đã hết ngân sách.
+        deadline.remaining(); // Stop immediately if request is out of budget.
 
         try {
             return callRemote(
@@ -316,105 +316,105 @@ String callWithRetry(Deadline deadline) throws Exception {
             Duration backoff = Duration.ofMillis(150);
             if (deadline.remaining().compareTo(backoff) <= 0) {
                 throw new TimeoutException(
-                        "Không còn đủ ngân sách để retry");
+                        "Insufficient budget remaining for retry");
             }
 
             Thread.sleep(backoff);
         }
     }
 
-    throw new IllegalStateException("Không thể tới đây");
+    throw new IllegalStateException("Unreachable");
 }
 ```
 
-Ví dụ trên minh họa nguyên tắc. Trong code thực tế, cần phân biệt lỗi tạm thời có thể retry với lỗi không thể retry; đồng thời backoff nên bị giới hạn bởi remaining budget. Nếu dùng `Thread.sleep`, phải xử lý `InterruptedException` và giữ nguyên trạng thái interrupt nếu không thể truyền exception lên caller.
+This example illustrates the principle. In real code, distinguish transient retryable errors from non-retryable errors; also cap backoff by the remaining budget. If using `Thread.sleep`, handle `InterruptedException` and preserve interrupt status if you cannot propagate the exception to the caller.
 
-## 9. Chuyển deadline qua ranh giới service
+## 9. Passing deadlines across service boundaries
 
-Trong cùng một JVM, có thể truyền trực tiếp đối tượng deadline dựa trên `System.nanoTime()`. Không được gửi giá trị `deadlineNanos` sang một process hoặc máy khác rồi so sánh với `System.nanoTime()` tại đó.
+Within the same JVM, you can pass a `System.nanoTime()`-based deadline object directly. Never send a `deadlineNanos` value to another process or machine and compare it against `System.nanoTime()` there.
 
-Lý do: origin của `System.nanoTime()` không phải mốc thời gian chung giữa các process hoặc host. Giá trị tuyệt đối của nó chỉ có ý nghĩa trong JVM hiện tại để tính hiệu số.
+Reason: `System.nanoTime()`'s origin is not shared across processes or hosts. Its absolute value is only meaningful within the current JVM for computing elapsed differences.
 
-Khi gọi service khác qua HTTP hoặc messaging, có thể truyền:
+When calling another service over HTTP or messaging, you can propagate:
 
-- **Remaining timeout:** khoảng thời gian còn lại tại thời điểm gửi, dưới dạng đơn vị rõ ràng như milliseconds.
-- **Absolute wall-clock deadline:** mốc UTC, ví dụ một timestamp, nếu các hệ thống có chính sách đồng bộ clock và xử lý clock skew.
+- **Remaining timeout:** the time left at send time, in an explicit unit such as milliseconds.
+- **Absolute wall-clock deadline:** a UTC instant, such as a timestamp, when systems enforce clock synchronization and account for clock skew.
 
-Remaining timeout thường dễ áp dụng trong một request chain: mỗi service nhận thời gian còn lại và tiếp tục trừ phần thời gian tiêu thụ tại service đó. Tuy nhiên, thời gian truyền mạng cũng tiêu thụ ngân sách; caller nên gửi giá trị đã tính tại thời điểm gần gửi nhất và service nhận không nên reset về timeout mặc định ban đầu.
+Remaining timeout is usually easier to apply in a request chain: each service receives remaining time and subtracts the time consumed locally. However, network transit time also consumes budget; callers should compute and send the value as close to dispatch as possible, and receiving services must not reset to a default initial timeout.
 
-Không gửi giá trị nanosecond thô từ `System.nanoTime()` qua mạng. Không có bảo đảm hai JVM có cùng origin hoặc cùng thang đo tuyệt đối cho giá trị đó.
+Never send raw nanosecond values from `System.nanoTime()` across the network. There is no guarantee two JVMs share an origin or absolute scale for those values.
 
-## 10. Timeout không đồng nghĩa với hủy công việc
+## 10. Timeout does not mean work is canceled
 
-Khi caller hết thời gian chờ, điều đó không có nghĩa mọi hoạt động phía dưới tự động dừng. Một timeout có thể chỉ khiến caller ngừng chờ kết quả; task hoặc thao tác I/O vẫn tiếp tục nếu API không hỗ trợ cancellation hoặc code không phản hồi interrupt.
+When a caller runs out of wait time, that does not mean all underlying activity automatically stops. A timeout may only stop the caller from waiting; the task or I/O operation keeps running if the API lacks cancellation or code ignores interrupts.
 
-Cần phân biệt:
+Distinguish among:
 
-| Hành động | Ý nghĩa |
+| Action | Meaning |
 |---|---|
-| Đặt timeout | Giới hạn thời gian chờ của một API |
-| Caller timeout | Caller không chờ kết quả thêm và nhận lỗi timeout |
-| Cancel Future | Gửi yêu cầu hủy task; có thể gửi interrupt |
-| Dừng I/O | Phụ thuộc API, driver, socket và khả năng cancellation |
-| Deadline propagation | Cho các bước phía dưới biết thời gian còn lại |
+| Set timeout | Bound how long an API waits |
+| Caller timeout | Caller stops waiting for the result and receives a timeout error |
+| Cancel Future | Request task cancellation; may send an interrupt |
+| Stop I/O | Depends on API, driver, socket, and cancellation support |
+| Deadline propagation | Inform downstream steps how much time remains |
 
-Để tránh công việc mồ côi sau khi request đã timeout:
+To avoid orphaned work after a request times out:
 
-- Truyền remaining budget xuống tầng HTTP/database.
-- Dùng API có timeout/cancel phù hợp.
-- Kiểm tra interruption trong các vòng lặp hoặc tác vụ dài.
-- Hủy các task song song còn lại khi request thất bại.
-- Đóng tài nguyên bằng try-with-resources.
-- Không retry nếu deadline đã hết.
+- Propagate remaining budget down to HTTP/database layers.
+- Use APIs with proper timeout/cancel support.
+- Check interruption inside loops or long-running tasks.
+- Cancel remaining parallel tasks when a request fails.
+- Close resources with try-with-resources.
+- Do not retry once the deadline has expired.
 
-## 11. Chọn timeout cho từng tầng
+## 11. Choosing timeouts per layer
 
-Một hệ thống có thể có nhiều timeout khác nhau. Chúng nên được cấu hình theo quan hệ cha-con, trong đó timeout của thao tác con không vượt quá ngân sách còn lại của request.
+A system can have many different timeouts. Configure them in a parent-child relationship where a child operation's timeout never exceeds the request's remaining budget.
 
-| Tầng | Ví dụ timeout | Vai trò |
+| Layer | Timeout example | Role |
 |---|---|---|
-| Client/API gateway | Tổng thời gian chờ request | Giới hạn trải nghiệm đầu cuối |
-| Server request handler | Request deadline | Ngân sách chung trong ứng dụng |
-| HTTP connect | Thời gian thiết lập kết nối | Giới hạn bước mở kết nối |
-| HTTP request | Thời gian chờ response | Giới hạn lần gọi service |
-| Database query | Query timeout của statement/driver | Giới hạn truy vấn |
-| Future/task | Thời gian chờ kết quả | Giới hạn caller chờ task |
-| Retry/backoff | Phần ngân sách còn lại | Tránh retry vượt deadline |
+| Client/API gateway | Total request wait time | Bounds end-to-end experience |
+| Server request handler | Request deadline | Shared in-application budget |
+| HTTP connect | Connection setup time | Bounds opening the connection |
+| HTTP request | Response wait time | Bounds the service call |
+| Database query | Statement/driver query timeout | Bounds the query |
+| Future/task | Result wait time | Bounds caller waiting on task |
+| Retry/backoff | Remaining budget share | Prevents retries past deadline |
 
-Không nên đặt timeout của backend dài hơn timeout của gateway một cách vô tình. Nếu gateway timeout sau 2 giây nhưng backend vẫn làm việc 10 giây, hệ thống có thể tiếp tục tiêu thụ thread, connection và tài nguyên cho request mà caller đã bỏ cuộc.
+Do not accidentally configure backend timeouts longer than the gateway timeout. If the gateway times out after 2 seconds while the backend keeps working for 10 seconds, the system continues consuming threads, connections, and resources for a request the caller already abandoned.
 
-Đồng thời, không nên đặt tất cả timeout giống hệt nhau mà không xét overhead. Cần dành một phần ngân sách cho serialize response, ghi log cần thiết, cleanup và truyền response về caller.
+At the same time, do not set all timeouts identically without accounting for overhead. Reserve part of the budget for response serialization, necessary logging, cleanup, and returning the response to the caller.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-| Lỗi thiết kế | Hậu quả | Cách xử lý |
+| Design mistake | Consequence | Fix |
 |---|---|---|
-| Mỗi bước dùng lại timeout ban đầu | Tổng thời gian request có thể vượt giới hạn | Truyền một deadline chung |
-| Dùng `currentTimeMillis()` để đo elapsed time | Clock adjustment có thể làm sai phép đo | Dùng `System.nanoTime()` trong cùng JVM |
-| Tạo deadline mới ở mỗi service nội bộ | Ngân sách bị reset sau mỗi bước | Truyền cùng deadline hoặc remaining budget |
-| Gọi Future.get với timeout ban đầu ở mỗi lần chờ | Tổng thời gian chờ có thể vượt deadline | Tính remaining trước mỗi lần get |
-| Retry không tính backoff | Retry tiếp tục sau khi request đã hết thời gian | Trừ thời gian backoff vào ngân sách |
-| Cho rằng TimeoutException tự dừng task | Task có thể tiếp tục chạy nền | Hủy task và bảo đảm code/API phản hồi cancellation |
-| Truyền nanoTime qua network | Các host không có chung origin monotonic clock | Truyền remaining duration hoặc deadline UTC có kiểm soát |
-| Cấu hình connect timeout nhưng bỏ request timeout | Kết nối thành công nhưng chờ response quá lâu | Cấu hình cả timeout theo đúng phạm vi |
-| Dùng timeout quá nhỏ mà không xét độ phân giải API | Một số API chỉ nhận đơn vị giây hoặc có semantics riêng | Kiểm tra độ phân giải và hành vi của driver/API |
+| Reusing initial timeout at each step | Total request time can exceed the limit | Propagate one shared deadline |
+| Using `currentTimeMillis()` for elapsed time | Clock adjustments can skew measurements | Use `System.nanoTime()` within the same JVM |
+| Creating a new deadline in every internal service | Budget resets at every step | Pass the same deadline or remaining budget |
+| Calling Future.get with initial timeout on every wait | Total wait time can exceed the deadline | Compute remaining time before each get |
+| Retrying without counting backoff | Retries continue after request time expires | Subtract backoff duration from the budget |
+| Assuming TimeoutException stops the task | Task can keep running in the background | Cancel the task and ensure code/APIs honor cancellation |
+| Sending nanoTime over the network | Hosts lack a shared monotonic clock origin | Pass remaining duration or controlled UTC deadline |
+| Setting connect timeout without request timeout | Connect succeeds, then response waits too long | Configure both timeouts for their proper scopes |
+| Using tiny timeouts without checking API granularity | Some APIs only accept seconds or have specific semantics | Verify driver/API resolution and behavior |
 
-## 13. Quy trình áp dụng trong Java 21
+## 13. Implementation workflow in Java 21
 
-Khi thiết kế request có nhiều bước, hãy thực hiện theo trình tự:
+When designing a multi-step request, follow this sequence:
 
-1. Xác định ngân sách đầu cuối dựa trên timeout của caller hoặc SLA.
-2. Tạo một deadline ngay khi bắt đầu xử lý request bằng `System.nanoTime()`.
-3. Truyền deadline qua các bước nội bộ, không tạo lại timeout đầy đủ.
-4. Trước mỗi I/O hoặc lần chờ, lấy remaining budget và áp dụng giới hạn riêng của bước.
-5. Tính cả thời gian retry, backoff và xử lý song song vào ngân sách chung.
-6. Khi deadline hết, dừng nhận thêm công việc, hủy task còn lại khi có thể và trả lỗi timeout phù hợp.
-7. Đảm bảo các API I/O và driver có timeout riêng; không giả định timeout của caller tự dừng mọi thao tác.
-8. Ghi nhận timeout theo từng tầng để xác định bước nào thường xuyên tiêu thụ hết ngân sách.
+1. Determine the end-to-end budget based on caller timeout or SLA.
+2. Create one deadline as soon as request handling begins using `System.nanoTime()`.
+3. Propagate the deadline across internal steps; do not recreate the full timeout.
+4. Before each I/O call or wait, read remaining budget and apply the step's own cap.
+5. Account for retries, backoff, and parallel execution within the shared budget.
+6. When the deadline expires, stop accepting more work, cancel remaining tasks where possible, and return an appropriate timeout error.
+7. Ensure I/O APIs and drivers have explicit timeouts; do not assume caller timeouts halt all underlying work.
+8. Record per-layer timeouts to identify which steps routinely exhaust the budget.
 
-Ngân sách timeout xuyên request giúp các tầng trong ứng dụng cùng tuân theo một giới hạn thời gian đầu cuối. Trong Java 21, kết hợp deadline đơn điệu, `Duration`, timeout của HTTP/Future và cơ chế cancellation phù hợp giúp request có hành vi dễ dự đoán hơn. Virtual thread làm mô hình thread-per-request thuận tiện, nhưng chính sách deadline, giới hạn tài nguyên và hủy tác vụ vẫn cần được thiết kế rõ ràng.
+Cross-request timeout budgets align all layers in an application under a single end-to-end time limit. In Java 21, combining a monotonic deadline, `Duration`, HTTP/Future timeouts, and proper cancellation makes request behavior far more predictable. Virtual threads make thread-per-request convenient, yet deadline policies, resource limits, and task cancellation still require explicit design.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 API — System.nanoTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime())
 - [Oracle Java SE 21 API — Duration](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Duration.html)

@@ -1,64 +1,64 @@
-# JLayer và LayerUI trong ứng dụng Swing desktop còn được duy trì
+# JLayer and LayerUI in Maintained Swing Desktop Applications
 
-## 1. Khi nào JLayer vẫn có giá trị?
+## 1. When Is JLayer Still Valuable?
 
-`javax.swing.JLayer` và `javax.swing.plaf.LayerUI` là API chính thức của Swing, được bổ sung từ Java 7 và **vẫn tồn tại, hoạt động trong các JDK hiện đại** như Java 17, 21 và 25. Trong ứng dụng desktop xây dựng bằng Swing, chúng cho phép thêm lớp trình bày và nhận thông báo sự kiện cho **cả một vùng giao diện gồm nhiều component** mà không phải sửa riêng từng `JButton`, `JTextField` hay `JPanel`.
+`javax.swing.JLayer` and `javax.swing.plaf.LayerUI` are official Swing APIs introduced in Java 7 that **still exist and work in modern JDKs** such as Java 17, 21, and 25. In desktop applications built with Swing, they allow adding a presentation layer and receiving event notifications for **an entire UI region composed of multiple components** without having to modify each `JButton`, `JTextField`, or `JPanel` individually.
 
-Các nhu cầu thực tế vẫn phù hợp:
-- Vẽ viền nổi bật, cảnh báo, biểu tượng hướng dẫn hoặc lớp trạng thái phía trên một biểu mẫu.
-- Theo dõi chuyển động chuột, focus hoặc một nhóm sự kiện AWT trong một cây component cụ thể.
-- Bổ sung trạng thái như “đang tải”, “cần kiểm tra dữ liệu” cho giao diện đã có, trong khi vẫn giữ cấu trúc và listener sẵn có.
-- Đóng gói hiệu ứng giao diện tái sử dụng trong một lớp `LayerUI`.
+Practical use cases that remain suitable:
+- Drawing highlight borders, warnings, guidance icons, or status overlays above a form.
+- Tracking mouse movement, focus, or a group of AWT events within a specific component tree.
+- Adding states such as "loading" or "validation required" to an existing UI while preserving its existing structure and listeners.
+- Encapsulating reusable UI effects inside a `LayerUI` class.
 
-**Giới hạn phạm vi:** `JLayer` là công cụ *trang trí và quan sát sự kiện của Swing*; không phải một cửa sổ riêng, không tự động khóa tương tác và không thay thế quy tắc kiểm tra dữ liệu hay phân quyền ở tầng ứng dụng. Chủ đề này chỉ dùng các khả năng còn được hỗ trợ trong `java.desktop`, không dựa vào cơ chế desktop đã bị loại bỏ.
+**Scope limitation:** `JLayer` is a Swing *decoration and event-observation tool*; it is not a separate window, does not automatically lock interaction, and does not replace application-layer validation or authorization rules. This topic uses only capabilities still supported in `java.desktop`, without relying on removed desktop mechanisms.
 
-## 2. Hai lớp phối hợp như thế nào?
+## 2. How Do the Two Classes Work Together?
 
-Mô hình cơ bản:
+Basic model:
 
 ```text
 JFrame
-  └── JLayer<JPanel>                   ← lớp bao của một vùng giao diện
-        ├── view: JPanel               ← form thật và các component con
+  └── JLayer<JPanel>                   ← wrapper for a UI region
+        ├── view: JPanel               ← actual form and child components
         │     ├── JButton
         │     └── JLabel
         └── UI delegate: LayerUI<JPanel>
-              ├── paint(...)           ← vẽ lớp bổ sung
-              ├── installUI(...)       ← đăng ký loại sự kiện cần quan sát
-              ├── process...Event(...) ← nhận thông báo sự kiện
-              └── uninstallUI(...)     ← hoàn nguyên thiết lập
+              ├── paint(...)           ← draws the additional layer
+              ├── installUI(...)       ← registers event types to observe
+              ├── process...Event(...) ← receives event notifications
+              └── uninstallUI(...)     ← reverts the setup
 ```
 
-- **`JLayer<V extends Component>`** là component bao một `view`. Tạo bằng `new JLayer<>(view, layerUI)`, hoặc đặt `view` / `LayerUI` bằng `setView` / `setUI`. Bạn vẫn gắn `JLayer` vào bố cục Swing như một `JComponent` bình thường.
-- **`LayerUI<V extends Component>`** là đối tượng quyết định cách vẽ và cách tiếp nhận thông báo sự kiện của `JLayer`. Tạo lớp con khi cần hiệu ứng riêng.
-- **`paint(Graphics, JComponent)`** được gọi khi `JLayer` vẽ. Cách thường dùng: `super.paint(g, c)` để vẽ giao diện gốc, sau đó vẽ overlay. Nếu bỏ `super.paint`, nội dung thật có thể biến mất.
-- **`setLayerEventMask(long)`** chọn nhóm sự kiện được chuyển đến `LayerUI`. Mặc định mask là `0`, nghĩa là không nhận thông báo sự kiện qua cơ chế này.
-- **`installUI`/`uninstallUI`** là nơi thiết lập và dọn event mask. Luôn gọi phiên bản `super` để giữ vòng đời UI delegate đúng chuẩn.
+- **`JLayer<V extends Component>`** is a component that wraps a `view`. Create it with `new JLayer<>(view, layerUI)`, or set `view` / `LayerUI` using `setView` / `setUI`. You still add `JLayer` into a Swing layout like a normal `JComponent`.
+- **`LayerUI<V extends Component>`** is the object that determines how `JLayer` paints and how it receives event notifications. Subclass it when a custom effect is needed.
+- **`paint(Graphics, JComponent)`** is called when `JLayer` paints. Common pattern: call `super.paint(g, c)` to paint the original UI, then paint the overlay. If you omit `super.paint`, the actual content may disappear.
+- **`setLayerEventMask(long)`** selects the group of events forwarded to `LayerUI`. By default the mask is `0`, meaning no event notifications are received through this mechanism.
+- **`installUI`/`uninstallUI`** are where the event mask is configured and cleaned up. Always call the `super` version to maintain the standard UI delegate lifecycle.
 
-`JLayer` là lớp `final`; không cần và không thể kế thừa nó để trang trí giao diện. Bạn thường kế thừa **`LayerUI`** rồi cung cấp đối tượng đó cho `JLayer`. `JLayer` tự quản lý bố cục phần `view` và `glassPane`; không cài `LayoutManager` tùy ý trực tiếp lên `JLayer`.
+`JLayer` is a `final` class; you neither need to nor can subclass it to decorate a UI. You normally subclass **`LayerUI`** and supply that object to `JLayer`. `JLayer` manages the layout of its `view` and `glassPane` itself; do not install an arbitrary `LayoutManager` directly on `JLayer`.
 
-### JLayer khác gì các lớp giao diện tương tự?
+### How Does JLayer Differ from Similar UI Classes?
 
-| Công cụ | Dùng khi | Phạm vi |
+| Tool | When to use | Scope |
 | --- | --- | --- |
-| `JLayer + LayerUI` | Cần overlay hoặc nhận thông báo sự kiện của cả vùng component đang có | Một cây component được bao bởi `JLayer` |
-| `JPanel.paintComponent(...)` | Tự sở hữu một panel và chỉ cần vẽ nội dung của panel ấy | Chính panel |
-| `JLayeredPane` | Cần sắp xếp các component thật thành những tầng với thứ tự chồng lên nhau | Vùng `JLayeredPane` |
-| `JRootPane` / glass pane của `JFrame` | Cần phủ hoặc tương tác ở cấp cửa sổ | Phần root pane tương ứng |
+| `JLayer + LayerUI` | Need an overlay or event notifications for an entire existing component region | A component tree wrapped by `JLayer` |
+| `JPanel.paintComponent(...)` | You own a panel and only need to paint that panel's own content | That panel itself |
+| `JLayeredPane` | Need to arrange real components into layers with overlapping z-order | The `JLayeredPane` region |
+| `JRootPane` / `JFrame` glass pane | Need window-level coverage or interaction | The corresponding root pane area |
 
-Các công cụ này có nhiệm vụ khác nhau; chọn `JLayer` khi bạn muốn **gắn thêm hiệu ứng cho component hiện hữu** và giữ logic của component đó.
+These tools serve different responsibilities; choose `JLayer` when you want to **attach effects onto existing components** while preserving their logic.
 
-## 3. Ví dụ Java 17+: overlay và theo dõi chuyển động chuột
+## 3. Java 17+ Example: Overlay and Mouse Movement Tracking
 
-Chương trình sau minh họa đầy đủ các điểm cần học:
+The following program fully demonstrates the key points to learn:
 
-1. Bao `JPanel` có `JButton` và `JLabel` bằng `JLayer<JPanel>`.
-2. `PointerLayerUI.paint` vẽ thanh xanh bán trong suốt phía trên form.
-3. `installUI` đăng ký `AWTEvent.MOUSE_MOTION_EVENT_MASK`; `processMouseMotionEvent` cập nhật tọa độ khi trỏ chuột đi qua các component bên trong layer.
-4. `JButton` vẫn nhận `ActionEvent` thông thường; lớp overlay chỉ vẽ và quan sát.
-5. Chế độ `--check` xác minh đăng ký/hủy event mask **không cần mở cửa sổ đồ họa**.
+1. Wrap a `JPanel` containing a `JButton` and a `JLabel` with `JLayer<JPanel>`.
+2. `PointerLayerUI.paint` draws a semi-transparent blue bar above the form.
+3. `installUI` registers `AWTEvent.MOUSE_MOTION_EVENT_MASK`; `processMouseMotionEvent` updates coordinates as the mouse pointer moves across components inside the layer.
+4. `JButton` still receives `ActionEvent` normally; the overlay layer only paints and observes.
+5. The `--check` mode verifies registering/clearing the event mask **without opening a graphical window**.
 
-Tạo tệp tên **`JLayerDemo.java`** bằng UTF-8:
+Create a file named **`JLayerDemo.java`** in UTF-8:
 
 ```java
 import java.awt.AWTEvent;
@@ -80,7 +80,7 @@ import javax.swing.plaf.LayerUI;
 
 public class JLayerDemo {
     private static final class PointerLayerUI extends LayerUI<JPanel> {
-        private String caption = "Di chuyển chuột trong khung";
+        private String caption = "Move mouse inside the frame";
 
         @Override
         public void paint(Graphics g, JComponent c) {
@@ -115,7 +115,7 @@ public class JLayerDemo {
                     || e.getID() == MouseEvent.MOUSE_DRAGGED) {
                 Point p = SwingUtilities.convertPoint(
                         e.getComponent(), e.getPoint(), layer);
-                caption = "Chuột: x=" + p.x + ", y=" + p.y;
+                caption = "Mouse: x=" + p.x + ", y=" + p.y;
                 layer.repaint();
             }
         }
@@ -125,9 +125,9 @@ public class JLayerDemo {
         JPanel view = new JPanel(new BorderLayout(12, 12));
         view.setBorder(BorderFactory.createEmptyBorder(56, 16, 16, 16));
 
-        JLabel status = new JLabel("Nút trong JLayer vẫn hoạt động.");
-        JButton button = new JButton("Nhấn thử");
-        button.addActionListener(e -> status.setText("JButton đã nhận ActionEvent."));
+        JLabel status = new JLabel("Button inside JLayer still works.");
+        JButton button = new JButton("Click me");
+        button.addActionListener(e -> status.setText("JButton received ActionEvent."));
         view.add(button, BorderLayout.NORTH);
         view.add(status, BorderLayout.CENTER);
 
@@ -158,125 +158,125 @@ public class JLayerDemo {
 }
 ```
 
-Biên dịch bằng JDK 17 trở lên:
+Compile with JDK 17 or later:
 
 ```bash
 javac --release 17 -encoding UTF-8 JLayerDemo.java
 java JLayerDemo --check
 ```
 
-Kết quả `--check` (không cần màn hình):
+Output of `--check` (no display required):
 
 ```text
 Event mask active: true
 Event mask cleared: true
 ```
 
-Để xem cửa sổ Swing, chạy trên máy có desktop GUI:
+To view the Swing window, run on a machine with a desktop GUI:
 
 ```bash
 java JLayerDemo
 ```
 
-**Hành vi giao diện:** thanh xanh ở phía trên hiển thị vị trí trỏ chuột trong vùng được bọc; bấm **Nhấn thử** làm `JLabel` chuyển sang “JButton đã nhận ActionEvent.”. Chế độ GUI không quy định một chuỗi stdout cố định. Kết quả `--check` ở trên là stdout xác định đã được kiểm tra.
+**UI behavior:** the blue bar at the top displays the mouse pointer position within the wrapped region; clicking **Click me** changes `JLabel` to “JButton received ActionEvent.”. GUI mode does not prescribe a fixed stdout string. The `--check` output above is the deterministic stdout that has been verified.
 
-## 4. Giải thích chính xác vòng đời của ví dụ
+## 4. Exact Explanation of the Example's Lifecycle
 
-### Bước 1 — Vẽ giao diện gốc rồi mới vẽ overlay
+### Step 1 — Paint the Original UI First, Then Paint the Overlay
 
-`LayerUI.paint(...)` gọi `super.paint(g,c)` trước, để `JLayer` và các component con xuất hiện bình thường. Sau đó:
-- `(Graphics2D) g.create()` tạo bản sao trạng thái đồ họa riêng cho lớp trang trí.
-- Màu `new Color(25, 75, 135, 220)` có alpha 220/255, tạo hiệu ứng có độ trong suốt.
-- `fillRoundRect` và `drawString` vẽ thêm vùng chú thích; `dispose()` giải phóng bản sao `Graphics2D`, không đóng `Graphics` do Swing cung cấp.
+`LayerUI.paint(...)` calls `super.paint(g,c)` first so that `JLayer` and its child components appear normally. Then:
+- `(Graphics2D) g.create()` creates a separate copy of the graphics state for the decoration layer.
+- The color `new Color(25, 75, 135, 220)` has an alpha of 220/255, creating a translucent effect.
+- `fillRoundRect` and `drawString` paint the additional caption area; `dispose()` releases the `Graphics2D` copy without closing the `Graphics` provided by Swing.
 
-Không giữ `Graphics` trong field để dùng ở lần repaint sau; mỗi lần Swing gọi `paint` phải vẽ lại từ trạng thái hiện tại. Với hiệu ứng phụ thuộc kích thước, đọc `c.getWidth()`/`c.getHeight()` khi paint, thay vì giả định kích thước cố định.
+Do not store `Graphics` in a field to reuse on a later repaint; each time Swing calls `paint`, it must redraw from the current state. For size-dependent effects, read `c.getWidth()`/`c.getHeight()` during painting instead of assuming a fixed size.
 
-### Bước 2 — Bật đúng nhóm sự kiện
+### Step 2 — Enable Only the Right Event Group
 
-`installUI(JComponent c)` được gọi khi `LayerUI` được cài lên `JLayer`. Đoạn:
+`installUI(JComponent c)` is called when `LayerUI` is installed on `JLayer`. The line:
 
 ```java
 ((JLayer<?>) c).setLayerEventMask(AWTEvent.MOUSE_MOTION_EVENT_MASK);
 ```
 
-chỉ đăng ký thông báo di chuyển/kéo chuột. Nếu cần thêm sự kiện nhấn/thả chuột, có thể kết hợp `AWTEvent.MOUSE_EVENT_MASK` bằng toán tử bit `|`. Không nên bật tất cả mask chỉ để “phòng khi cần”.
+registers only mouse move/drag notifications. If you also need mouse press/release events, you can combine `AWTEvent.MOUSE_EVENT_MASK` using the bitwise `|` operator. You should not enable all masks just "in case they are needed."
 
-**Điều kiện rất quan trọng:** những sự kiện mà `LayerUI` nhận qua `eventDispatched` được chuyển khi `JLayer` **đã displayable** (nằm trong cây giao diện được hiện thực hóa). Tạo `JLayer` trong bộ nhớ chưa đủ để thử nhận sự kiện chuột. Vì thế chế độ `--check` chỉ kiểm tra cấu hình mask, không giả vờ kiểm thử tương tác chuột thật.
+**Very important condition:** events received by `LayerUI` via `eventDispatched` are forwarded when `JLayer` **is displayable** (part of a realized UI tree). Constructing a `JLayer` in memory is not enough to test receiving real mouse events. Therefore, `--check` mode only verifies the mask configuration and does not pretend to test real mouse interaction.
 
-### Bước 3 — Nhận sự kiện từ các component con
+### Step 3 — Receive Events from Child Components
 
-Mặc định, `LayerUI.eventDispatched(AWTEvent, JLayer)` phân loại sự kiện và gọi các phương thức `process...Event` thích hợp. Ví dụ override `processMouseMotionEvent` với đúng generic `JLayer<? extends JPanel>`.
+By default, `LayerUI.eventDispatched(AWTEvent, JLayer)` classifies events and invokes the appropriate `process...Event` methods. For example, override `processMouseMotionEvent` with the exact generic `JLayer<? extends JPanel>`.
 
-Một `MouseEvent` sinh ra từ `JButton` chứa tọa độ cục bộ của nút, khác tọa độ của layer. Vì vậy:
+A `MouseEvent` originating from `JButton` contains coordinates local to the button, which differ from the layer's coordinates. Therefore:
 
 ```java
 Point p = SwingUtilities.convertPoint(
         e.getComponent(), e.getPoint(), layer);
 ```
 
-chuyển tọa độ từ component nguồn sang `JLayer` trước khi hiển thị. Sau khi đổi `caption`, gọi `layer.repaint()` để Swing lên lịch vẽ overlay mới. Không gọi `paint` trực tiếp và không tạo `Graphics` từ bên ngoài vòng đời painting chỉ để cập nhật chuột.
+converts coordinates from the source component to `JLayer` before displaying them. After updating `caption`, call `layer.repaint()` so Swing schedules painting the new overlay. Do not call `paint` directly and do not create a `Graphics` object outside the painting lifecycle just to update mouse coordinates.
 
-### Bước 4 — Gỡ UI delegate sạch sẽ
+### Step 4 — Cleanly Uninstall the UI Delegate
 
-Khi `LayerUI` được gỡ/thay, `uninstallUI` đặt mask về `0` rồi gọi `super.uninstallUI(c)`. Trong `--check`, `layer.setUI(null)` được sử dụng có chủ đích để kích hoạt gỡ UI delegate và chứng minh mask được dọn. **Không gỡ UI của layer đang dùng trong cửa sổ** trừ khi bạn thật sự muốn bỏ phần trang trí.
+When `LayerUI` is uninstalled or replaced, `uninstallUI` sets the mask to `0` and then calls `super.uninstallUI(c)`. In `--check`, `layer.setUI(null)` is used intentionally to trigger UI delegate removal and demonstrate that the mask is cleared. **Do not clear the UI of a layer in active window use** unless you genuinely want to remove the decoration.
 
-## 5. Các quy tắc thực hành trong Swing hiện nay
+## 5. Practical Rules in Modern Swing
 
-### Giữ thao tác UI trên Event Dispatch Thread (EDT)
+### Keep UI Operations on the Event Dispatch Thread (EDT)
 
-Swing yêu cầu phần lớn thao tác tạo, đọc và cập nhật trạng thái component chạy trên **EDT**. `SwingUtilities.invokeLater(JLayerDemo::showWindow)` tạo cửa sổ trên EDT; `ActionListener` và việc xử lý sự kiện chuột cũng hoạt động trong cơ chế dispatch của AWT/Swing. Đừng chặn EDT bằng truy vấn mạng, ngủ luồng hoặc xử lý file lớn. Với việc lâu, dùng `SwingWorker` hoặc cơ chế chạy nền phù hợp rồi cập nhật UI trên EDT.
+Swing requires most component creation, reading, and state updates to run on the **EDT**. `SwingUtilities.invokeLater(JLayerDemo::showWindow)` creates the window on the EDT; `ActionListener` and mouse event handling also run within AWT/Swing dispatch. Do not block the EDT with network queries, thread sleeps, or large file processing. For long-running work, use `SwingWorker` or an appropriate background mechanism, then update the UI on the EDT.
 
-### Overlay hiển thị không đồng nghĩa khóa điều khiển
+### A Visible Overlay Does Not Mean Controls Are Locked
 
-Một lớp màu xám/vòng xoay vẽ bởi `paint` chỉ là **hình ảnh**. Nó không tự chặn bấm nút, nhập liệu hay phím tắt. Khi muốn chặn thao tác trong lúc lưu dữ liệu, phải điều khiển trạng thái `setEnabled(false)` của các nút/trường liên quan hoặc triển khai cơ chế điều khiển tương tác có chủ đích, đồng thời khôi phục chúng khi hoàn tất. Không dựa vào overlay để bảo vệ nghiệp vụ.
+A gray layer or spinner drawn by `paint` is only **visual**. It does not automatically block button clicks, text input, or keyboard shortcuts. When you want to block interaction while saving data, you must control `setEnabled(false)` on the relevant buttons/fields or implement an intentional interaction-control mechanism, and restore them upon completion. Do not rely on an overlay to protect business logic.
 
-### Trạng thái và tái sử dụng LayerUI
+### State and Reusing LayerUI
 
-Trong ví dụ, `caption` là trạng thái riêng của **một** `PointerLayerUI` gắn vào **một** `JLayer`. Nếu dùng chung một `LayerUI` có field thay đổi cho nhiều layer, trạng thái có thể ảnh hưởng lẫn nhau. Với UI delegate chia sẻ, hãy thiết kế theo kiểu không có trạng thái thay đổi hoặc lưu trạng thái riêng cho mỗi layer; với UI delegate có state, thường tạo từng instance.
+In the example, `caption` is private state of **one** `PointerLayerUI` attached to **one** `JLayer`. If a single `LayerUI` with mutable fields is shared across multiple layers, state can interfere across them. For shared UI delegates, design them without mutable state or store state per layer; for stateful UI delegates, usually create a separate instance per layer.
 
-Với hiệu ứng diễn tiến theo thời gian, có thể dùng `javax.swing.Timer` để cập nhật trạng thái rồi `repaint` trên EDT. Không tạo vòng lặp vô hạn hoặc gọi `Thread.sleep` trong `paint`.
+For time-progressing effects, you can use `javax.swing.Timer` to update state and call `repaint` on the EDT. Do not create infinite loops or call `Thread.sleep` inside `paint`.
 
-### Tương tác với Look and Feel
+### Interaction with Look and Feel
 
-`LayerUI` là UI delegate tùy biến **độc lập với Look and Feel**; nó không tự được thay bằng delegate mới khi hệ thống đổi Look and Feel như nhiều Swing component thông thường. Nếu ứng dụng cho phép đổi theme lúc chạy, hãy kiểm tra lại màu tương phản, font, kích thước overlay và cách các component con render sau khi cập nhật theme.
+`LayerUI` is a custom UI delegate **independent of Look and Feel**; it is not automatically replaced by a new delegate when the system changes Look and Feel like many standard Swing components. If the application allows runtime theme switching, recheck color contrast, fonts, overlay dimensions, and how child components render after the theme update.
 
-### Giữ hiệu năng và phạm vi quan sát hợp lý
+### Keep Performance and Observation Scope Reasonable
 
-- Chỉ bọc vùng thực sự cần hiệu ứng. `JLayer` nhận sự kiện từ cả cây con đã đăng ký và việc repaint quá nhiều có thể tốn công.
-- Tránh làm phép tính, truy cập file hay gọi network trong `paint` hoặc `processMouseMotionEvent`; các lời gọi này có thể xảy ra liên tục.
-- Bật mask cụ thể, tắt mask khi gỡ UI; không giữ listener hoặc tham chiếu tới cửa sổ đã đóng.
-- Khi vẽ, tránh che nội dung quan trọng; kiểm tra font, kích thước cửa sổ nhỏ, scaling/HiDPI và các Look and Feel được hỗ trợ.
+- Wrap only the region that actually needs the effect. `JLayer` receives events from the entire registered subtree, and excessive repaints can be costly.
+- Avoid heavy computation, file access, or network calls in `paint` or `processMouseMotionEvent`; these calls can occur continuously.
+- Enable specific masks and clear them when uninstalling the UI; do not retain listeners or references to closed windows.
+- When painting, avoid obscuring important content; test with different fonts, small window sizes, scaling/HiDPI, and supported Look and Feels.
 
-## 6. Lỗi thường gặp và cách kiểm tra
+## 6. Common Errors and How to Verify
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible Cause | How to Check / Fix |
 | --- | --- | --- |
-| Mở GUI nhưng không thấy view bên dưới | Override `paint` mà quên `super.paint(g,c)` | Vẽ view trước, sau đó overlay |
-| Layer không nhận sự kiện di chuyển | Mask chưa đăng ký, đăng ký sai nhóm hoặc layer chưa displayable | `setLayerEventMask(AWTEvent.MOUSE_MOTION_EVENT_MASK)` trong `installUI` và thử bằng cửa sổ thật |
-| Tọa độ trỏ chuột sai khi hover nút con | `e.getPoint()` là tọa độ của component nguồn | Dùng `SwingUtilities.convertPoint(..., layer)` |
-| Nhãn overlay không đổi | Chỉ sửa field nhưng chưa yêu cầu repaint | Gọi `layer.repaint()` sau khi đổi trạng thái |
-| Nút vẫn nhận click dưới lớp phủ | Painting chỉ thay đổi hình ảnh | Vô hiệu hóa điều khiển hoặc thiết kế kiểm soát tương tác riêng |
-| Component con bị lag khi rê chuột | Xử lý quá nặng hoặc repaint cả vùng quá thường xuyên | Giữ callback ngắn, giới hạn vùng repaint khi cần |
-| Mask vẫn bật sau khi thay UI | Thiếu cleanup trong `uninstallUI` | Đặt mask về `0`, gọi `super.uninstallUI` |
-| Overlay của nhiều vùng hiển thị sai trạng thái | Chia sẻ một `LayerUI` có state giữa nhiều layer | Tạo instance riêng hoặc thiết kế stateless |
+| GUI opens but underlying view is not visible | Overrode `paint` and forgot `super.paint(g,c)` | Paint the view first, then the overlay |
+| Layer does not receive motion events | Mask not registered, wrong group registered, or layer not displayable | `setLayerEventMask(AWTEvent.MOUSE_MOTION_EVENT_MASK)` in `installUI` and test with a real window |
+| Wrong pointer coordinates when hovering a child button | `e.getPoint()` is in the source component's coordinates | Use `SwingUtilities.convertPoint(..., layer)` |
+| Overlay label does not update | Modified field without requesting repaint | Call `layer.repaint()` after updating state |
+| Button still receives clicks underneath the overlay | Painting only changes visuals | Disable controls or design dedicated interaction control |
+| Child components lag when moving mouse | Heavy work or repainting the whole region too frequently | Keep callbacks short, limit repaint region when needed |
+| Mask remains active after replacing UI | Missing cleanup in `uninstallUI` | Reset mask to `0`, call `super.uninstallUI` |
+| Overlays of multiple regions show wrong state | Sharing one stateful `LayerUI` across multiple layers | Create separate instances or make it stateless |
 
-**Bài kiểm thử thủ công cho chế độ cửa sổ:**
+**Manual test plan for windowed mode:**
 
-1. Chạy `java JLayerDemo`, xác nhận có tiêu đề thanh xanh và nội dung form.
-2. Di chuyển chuột trên phần nền, nút và nhãn; tọa độ trong thanh xanh phải thay đổi.
-3. Bấm **Nhấn thử**, xác nhận label đổi nội dung, chứng minh overlay không chiếm mất `ActionEvent`.
-4. Đổi kích thước cửa sổ và quan sát overlay vẫn được vẽ lại theo chiều rộng hiện tại.
-5. Chạy `java JLayerDemo --check` và xác nhận cả hai dòng `true`.
+1. Run `java JLayerDemo` and confirm the blue title bar and form content are visible.
+2. Move the mouse over the background, button, and label; the coordinates in the blue bar must change.
+3. Click **Click me** and verify the label text changes, proving the overlay does not intercept `ActionEvent`.
+4. Resize the window and observe that the overlay redraws to match the current width.
+5. Run `java JLayerDemo --check` and confirm both lines output `true`.
 
-## 7. Ghi nhớ
+## 7. Key Takeaways
 
-- Trong các ứng dụng desktop Swing được duy trì, `JLayer` vẫn là cách chính thức để **bao một vùng component**, còn `LayerUI` bổ sung **painting** và **thông báo sự kiện** cho vùng đó.
-- Gọi `super.paint` trước khi vẽ thêm; tạo/bỏ bản sao `Graphics2D` cẩn thận.
-- Sự kiện chỉ được nhận khi đăng ký mask phù hợp; cơ chế chuyển sự kiện cần `JLayer` displayable và phải dọn mask ở `uninstallUI`.
-- Giao diện Swing làm việc trên EDT; dùng `repaint` để cập nhật, dùng listener và trạng thái component để điều khiển tương tác.
-- Overlay không thay thế listener, validation hoặc cơ chế chặn thao tác; thiết kế chức năng theo đúng mục đích.
+- In maintained Swing desktop applications, `JLayer` remains the official way to **wrap a component region**, while `LayerUI` adds **painting** and **event notifications** for that region.
+- Call `super.paint` before drawing additions; create and dispose the `Graphics2D` copy carefully.
+- Events are received only when the appropriate mask is registered; event delivery requires `JLayer` to be displayable, and the mask must be cleared in `uninstallUI`.
+- Swing UIs operate on the EDT; use `repaint` to update visuals, and use listeners and component state to control interaction.
+- Overlays do not replace listeners, validation, or interaction-blocking mechanisms; design each feature for its intended purpose.
 
-### API chính thức còn được hỗ trợ
+### Official Supported APIs
 
 - [Java SE 25: `javax.swing.JLayer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/JLayer.html)
 - [Java SE 25: `javax.swing.plaf.LayerUI`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/plaf/LayerUI.html)

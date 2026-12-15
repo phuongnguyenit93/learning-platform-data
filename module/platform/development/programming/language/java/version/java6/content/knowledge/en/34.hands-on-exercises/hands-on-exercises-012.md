@@ -1,16 +1,16 @@
-# Thực hành Java: Quan sát chỉ số bằng MXBean và phân tích khóa bằng ThreadMXBean
+# Java Hands-On Practice: Observing Metrics with MXBeans and Analyzing Locks with ThreadMXBean
 
-## 1. Bài toán: từ chỉ số JVM đến nguyên nhân tranh chấp khóa
+## 1. Problem Statement: From JVM Metrics to Lock Contention Root Causes
 
-Giả sử một dịch vụ Java bắt đầu chậm. Dashboard cho thấy số luồng tăng, heap usage nhích lên, thời gian xử lý request kéo dài. Chỉ nhìn một chỉ số “nhiều threads” không đủ kết luận CPU quá tải hoặc deadlock. Ta cần kết hợp hai lớp quan sát:
+Suppose a Java service starts slowing down. Dashboards show thread count rising, heap usage creeping up, and request latencies stretching. Looking solely at "high thread count" is not enough to conclude CPU saturation or deadlock. We need to combine two observability layers:
 
-1. **MXBeans** cung cấp các chỉ số và trạng thái có cấu trúc của JVM hoặc ứng dụng: heap, class loading, runtime uptime, garbage collection, số platform threads và counters nghiệp vụ.
-2. **ThreadMXBean** cho phép lấy snapshot của các **platform threads**, xem luồng nào `BLOCKED`, nó đang chờ object nào, ai sở hữu monitor, thread sở hữu đang làm gì ở stack, đồng thời phân biệt **object monitor** và **ownable synchronizer** như `ReentrantLock`.
+1. **MXBeans** expose structured metrics and status of the JVM or application: heap, class loading, runtime uptime, garbage collection, platform thread counts, and business counters.
+2. **`ThreadMXBean`** captures snapshots of **platform threads**, revealing which threads are `BLOCKED`, which object they are waiting on, who owns the monitor, what the owner thread is doing on its stack, and distinguishing **object monitors** from **ownable synchronizers** such as `ReentrantLock`.
 
-Mục tiêu cuối là nối những câu hỏi:
+The ultimate goal connects these questions:
 
 ~~~text
-                     Service latency tăng
+                     Service latency rising
                               |
          +--------------------+--------------------+
          |                                         |
@@ -23,61 +23,61 @@ Mục tiêu cuối là nối những câu hỏi:
          |                                         |
          +--------------------+--------------------+
                               |
-                 Giả thuyết có căn cứ
-                 - contention monitor
-                 - ownable synchronizer
-                 - lock owner đang chờ I/O
-                 - queue/backpressure/DB latency
+                  Evidence-backed hypotheses
+                  - monitor contention
+                  - ownable synchronizer
+                  - lock owner blocked on I/O
+                  - queue/backpressure/DB latency
                               |
-                    Kiểm chứng bằng
+                        Verify with
                 metrics + JFR + application traces
 ~~~
 
-Bài thực hành gồm **ba chương trình hoàn chỉnh**:
+This hands-on exercise includes **three complete programs**:
 
-- **`JvmMxbeanMetricsDemo.java` (Java 17+):** đọc các platform MXBeans, đọc thuộc tính qua JMX `MBeanServer`/`CompositeData` và đăng ký/quan sát một MXBean ứng dụng tùy biến.
-- **`ThreadLockInspectionDemo.java` (Java 21+):** tạo tranh chấp có thể giải phóng, chụp `ThreadInfo[]`, tìm `MonitorInfo`, `LockInfo`, vị trí monitor acquisition trên stack và thread owner, rồi dọn toàn bộ threads.
-- **`VirtualSchedulerMxbeanDemo.java` (Java 24+):** theo dõi scheduler bằng `VirtualThreadSchedulerMXBean` hiện hành, đồng thời chứng minh virtual threads không nằm trong phạm vi `ThreadMXBean`.
+- **`JvmMxbeanMetricsDemo.java` (Java 17+):** reads platform MXBeans, reads attributes via JMX `MBeanServer`/`CompositeData`, and registers/observes a custom application MXBean.
+- **`ThreadLockInspectionDemo.java` (Java 21+):** creates releasable lock contention, captures `ThreadInfo[]`, inspects `MonitorInfo`, `LockInfo`, monitor acquisition stack frames, and lock owners, then cleans up all threads.
+- **`VirtualSchedulerMxbeanDemo.java` (Java 24+):** monitors the scheduler via current `VirtualThreadSchedulerMXBean`, while demonstrating that virtual threads sit outside `ThreadMXBean`'s scope.
 
-Cả ba đã được thử nghiệm bằng **OpenJDK 24.0.2** tương ứng với `javac --release 17`, `--release 21` và `--release 24`. Bài chỉ sử dụng APIs **còn áp dụng tới Java SE 25**; không hướng dẫn cơ chế quản lý JVM đã bị loại bỏ.
+All three were tested on **OpenJDK 24.0.2** targeting `javac --release 17`, `--release 21`, and `--release 24`. This lesson uses only APIs **still applicable in Java SE 25** and avoids removed JVM management mechanisms.
 
-## 2. MXBean là gì? Quan sát khác điều khiển như thế nào?
+## 2. What Is an MXBean? Observation vs Control
 
-**JMX (Java Management Extensions)** cung cấp `MBeanServer`, `ObjectName`, interface management và khả năng kết nối quan sát. **MXBean** là một kiểu management bean có **quy tắc ánh xạ dữ liệu sang Open Types** để một client JMX không phải biết chính xác implementation class bên server.
+**JMX (Java Management Extensions)** provides `MBeanServer`, `ObjectName`, management interfaces, and remote/local inspection. An **MXBean** is a management bean following **Open Types mapping rules** so a JMX client does not need server-side implementation classes on its classpath.
 
-Ví dụ, `MemoryMXBean.getHeapMemoryUsage()` trả một `MemoryUsage` khi gọi trực tiếp từ Java; nhưng cùng thuộc tính `HeapMemoryUsage` đọc qua `MBeanServer.getAttribute(...)` được biểu diễn dưới dạng `CompositeData`. Một client dùng typed proxy có thể nhận lại object Java theo mapping của MXBean.
+For instance, `MemoryMXBean.getHeapMemoryUsage()` returns a `MemoryUsage` object when called directly in Java; yet reading `HeapMemoryUsage` through `MBeanServer.getAttribute(...)` yields `CompositeData`. A client using a typed proxy can transparently convert it back via MXBean mapping.
 
-### Phân biệt các vai trò
+### Distinguishing Roles
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ManagementFactory` | Entry point lấy platform MXBeans trong JVM |
-| `MemoryMXBean` | Heap/non-heap memory, GC notification support |
-| `ThreadMXBean` | Metrics, snapshot và deadlock diagnostics của **platform threads** |
+| `ManagementFactory` | Entry point to retrieve JVM platform MXBeans |
+| `MemoryMXBean` | Heap/non-heap memory and GC notification support |
+| `ThreadMXBean` | Metrics, snapshots, and deadlock diagnostics for **platform threads** |
 | `ClassLoadingMXBean` | Loaded/unloaded class counts |
-| `RuntimeMXBean` | JVM name/vendor/version, uptime và start time |
-| `OperatingSystemMXBean` | Available processors, OS name/load average khi hỗ trợ |
-| `GarbageCollectorMXBean` | Số lần/thời gian GC do provider báo |
-| `MemoryPoolMXBean` | Usage/threshold support theo từng memory pool |
-| `MBeanServer` | Registry và đường truy cập thuộc tính/operation qua `ObjectName` |
-| `JMX.newMXBeanProxy` | Typed proxy truy cập MXBean qua MBeanServerConnection |
-| `ApplicationMetricsMXBean` | Interface tự định nghĩa cho các counters nghiệp vụ trong demo |
-| `VirtualThreadSchedulerMXBean` | JDK 24+ extension cho **virtual-thread scheduler**, không phải mọi virtual thread stack |
+| `RuntimeMXBean` | JVM name/vendor/version, uptime, and start time |
+| `OperatingSystemMXBean` | Available processors, OS name/load average where supported |
+| `GarbageCollectorMXBean` | GC counts and times reported by provider |
+| `MemoryPoolMXBean` | Usage and threshold support per memory pool |
+| `MBeanServer` | Registry and attribute/operation access via `ObjectName` |
+| `JMX.newMXBeanProxy` | Typed proxy accessing an MXBean over `MBeanServerConnection` |
+| `ApplicationMetricsMXBean` | Custom interface for business counters in the demo |
+| `VirtualThreadSchedulerMXBean` | JDK 24+ extension for the **virtual-thread scheduler**, not per-virtual-thread stacks |
 
-**Không nhầm MXBean với một hệ thống monitoring hoàn chỉnh.** Một MXBean cung cấp chỉ số tại thời điểm đọc và có thể cho phép các operations quản trị, nhưng nó không tự ghi dữ liệu time-series, không tự lưu traces và không cung cấp alerting/SLO. Để quan sát liên tục cần exporter/collector, polling được giới hạn, storage và ngữ cảnh nghiệp vụ.
+**Do not mistake MXBeans for a complete monitoring system.** An MXBean exposes point-in-time metrics and optional management operations, yet does not record time series, store traces, or provide alerting/SLOs. Continuous observability requires exporters/collectors, bounded polling intervals, storage, and business context.
 
-### Các module
+### Modules
 
-- `java.lang.management.*` nằm trong module `java.management`;
-- `javax.management.*` cũng nằm trong module `java.management`;
-- `jdk.management.VirtualThreadSchedulerMXBean` là extension trong module `jdk.management`, **có từ Java 24**;
-- `java.util.concurrent.locks.ReentrantLock` và `Thread` thuộc `java.base`.
+- `java.lang.management.*` lives in module `java.management`;
+- `javax.management.*` also lives in module `java.management`;
+- `jdk.management.VirtualThreadSchedulerMXBean` is an extension in module `jdk.management`, **available since Java 24**;
+- `java.util.concurrent.locks.ReentrantLock` and `Thread` belong to `java.base`.
 
-Các ví dụ chạy với JDK thông thường qua classpath, không cần dependency ngoài. Nếu ứng dụng triển khai custom runtime bằng `jlink`, phải bảo đảm runtime chứa những modules cần thiết. Không giả định mọi JVM khác nhau đều hỗ trợ tất cả khả năng nâng cao.
+All examples run on a standard JDK classpath with zero external dependencies. When packaging a custom runtime via `jlink`, ensure required modules are included. Never assume every JVM vendor supports all optional capabilities.
 
-## 3. Các platform MXBeans nên đo và ý nghĩa từng giá trị
+## 3. Platform MXBeans to Measure and What Each Value Means
 
-### 3.1. Heap memory
+### 3.1. Heap Memory
 
 ~~~java
 MemoryMXBean memory = ManagementFactory.getMemoryMXBean();
@@ -87,16 +87,16 @@ long committed = heap.getCommitted();
 long max = heap.getMax();
 ~~~
 
-Đây là **snippet trong method**, cần import `MemoryMXBean`, `MemoryUsage`, `ManagementFactory`.
+This is an **in-method snippet** requiring imports `MemoryMXBean`, `MemoryUsage`, and `ManagementFactory`.
 
-- `used`: bộ nhớ đang sử dụng, đo theo snapshot, không đồng nghĩa lượng memory leak.
-- `committed`: memory đã được JVM cam kết có thể sử dụng; thường ≥ `used`.
-- `max`: giới hạn tối đa nếu biết; **có thể bằng -1** nếu không xác định.
-- `getNonHeapMemoryUsage()`: vùng non-heap theo JVM provider; không thay thế RSS/container memory.
+- `used`: currently used memory as a point-in-time snapshot; high usage does not automatically imply a memory leak.
+- `committed`: memory guaranteed available to the JVM by the OS; typically ≥ `used`.
+- `max`: maximum limit if defined; **can be -1** if undefined.
+- `getNonHeapMemoryUsage()`: JVM-provider non-heap regions; does not replace OS RSS or container memory limits.
 
-Không tính `used/max` khi `max==-1`, và không coi `used` cao tại một thời điểm là lỗi. GC thường khiến usage theo thời gian dao động. Khi phân tích memory leak, cần trend sau GC, allocations, heap dump/JFR và các giới hạn container.
+Never compute `used/max` when `max==-1`, and never treat a single high `used` sample as a bug. Normal GC activity creates sawtooth usage patterns. Diagnosing leaks requires post-GC trends, allocation rates, heap dumps/JFR, and container limits.
 
-### 3.2. Runtime và class loading
+### 3.2. Runtime and Class Loading
 
 ~~~java
 RuntimeMXBean runtime = ManagementFactory.getRuntimeMXBean();
@@ -105,22 +105,22 @@ long uptimeMillis = runtime.getUptime();
 int loaded = classes.getLoadedClassCount();
 ~~~
 
-Đây là snippet trong method, cần imports. `RuntimeMXBean.getUptime` đo thời gian JVM đã chạy, không phải thời gian user request; `getLoadedClassCount` là số class hiện đang loaded, không phải số request hoặc số class load callbacks.
+In-method snippet requiring imports. `RuntimeMXBean.getUptime` measures how long the JVM has been running, not user request latency; `getLoadedClassCount` counts currently loaded classes, not requests or class-load callbacks.
 
-### 3.3. Garbage collection
+### 3.3. Garbage Collection
 
 ~~~java
 for (GarbageCollectorMXBean gc :
         ManagementFactory.getGarbageCollectorMXBeans()) {
     long collections = gc.getCollectionCount();
     long totalMillis = gc.getCollectionTime();
-    // Giá trị -1 nghĩa là VM không định nghĩa được metric này.
+    // -1 means the VM does not define this metric.
 }
 ~~~
 
-Đây là snippet trong method, cần import `GarbageCollectorMXBean`. Danh sách collectors, tên và counters **phụ thuộc runtime/GC configuration**. `getCollectionCount`/`getCollectionTime` có thể trả -1 nếu số liệu không có; không hardcode một collector bắt buộc tồn tại.
+In-method snippet importing `GarbageCollectorMXBean`. Collector lists, names, and counters **depend on runtime and GC configuration**. `getCollectionCount`/`getCollectionTime` may return -1 if unavailable; never hardcode a specific collector name.
 
-### 3.4. ThreadMXBean: số luồng và CPU
+### 3.4. `ThreadMXBean`: Thread Counts and CPU Time
 
 ~~~java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
@@ -132,23 +132,23 @@ if (supportsCpu && bean.isThreadCpuTimeEnabled()) {
 }
 ~~~
 
-Đây là snippet trong method. **ThreadMXBean theo contract Java SE 25 chỉ theo dõi platform threads.** Số lượng platform threads không đại diện cho tổng lượng virtual threads đang tồn tại. CPU time có **nanosecond precision, không có bảo đảm nanosecond accuracy**; provider có thể không hỗ trợ hoặc mặc định tắt. Tham số/điều kiện không phù hợp có thể trả **-1**; code phải kiểm capability và enabled state.
+In-method snippet. **Per the Java SE 25 contract, `ThreadMXBean` tracks platform threads only.** Platform thread counts do not reflect total live virtual threads. CPU time has **nanosecond precision without nanosecond accuracy guarantees**; providers may not support it or may disable it by default. Unsupported or invalid queries can return **-1**; always check capability and enabled flags first.
 
-`ThreadMXBean` còn có khả năng theo dõi contention, nhưng **đừng tự bật trên production chỉ để chạy một biểu đồ** vì có overhead và ảnh hưởng chính sách toàn JVM.
+`ThreadMXBean` also supports contention monitoring, yet **never toggle it on in production solely for a chart**, as it adds overhead and alters JVM-wide state.
 
-### 3.5. OperatingSystemMXBean và provider-specific extensions
+### 3.5. `OperatingSystemMXBean` and Provider Extensions
 
-`java.lang.management.OperatingSystemMXBean.getAvailableProcessors()` là API chung. Một số metric CPU/memory chuyên sâu nằm trong JDK-specific `com.sun.management.OperatingSystemMXBean` và có thể khác theo VM/provider. Đừng cast không kiểm tra type rồi coi đó là Java API portable, và không dùng các method provider-specific đã deprecated để làm nền tảng bài học mới.
+`java.lang.management.OperatingSystemMXBean.getAvailableProcessors()` is the standard portable API. Deeper CPU/memory metrics reside in JDK-specific `com.sun.management.OperatingSystemMXBean` and vary by VM/provider. Never cast blindly assuming portable standard Java APIs, and avoid deprecated provider-specific methods in new code.
 
-## 4. Đọc MXBean qua MBeanServer và Open Types
+## 4. Reading MXBeans via `MBeanServer` and Open Types
 
-Có ba cách phổ biến:
+Three common access paths:
 
 1. **Direct**: `ManagementFactory.getMemoryMXBean()`.
 2. **JMX attribute**: `MBeanServerConnection.getAttribute(ObjectName,attribute)`.
-3. **Typed proxy**: `JMX.newMXBeanProxy(...)`, hoặc `ManagementFactory.newPlatformMXBeanProxy(...)` cho platform beans.
+3. **Typed proxy**: `JMX.newMXBeanProxy(...)`, or `ManagementFactory.newPlatformMXBeanProxy(...)` for platform beans.
 
-Ví dụ thuộc tính memory:
+Memory attribute example:
 
 ~~~java
 MBeanServer server = ManagementFactory.getPlatformMBeanServer();
@@ -159,27 +159,27 @@ CompositeData cd = (CompositeData)
 long used = (Long) cd.get("used");
 ~~~
 
-Đây là snippet trong method có imports `MBeanServer`, `ObjectName`, `CompositeData`. `ManagementFactory.MEMORY_MXBEAN_NAME` tương ứng `java.lang:type=Memory`. Các fields của Open Type như `used`, `committed`, `init` và `max` có kiểu và quy tắc tương ứng `MemoryUsage`.
+In-method snippet importing `MBeanServer`, `ObjectName`, and `CompositeData`. `ManagementFactory.MEMORY_MXBEAN_NAME` corresponds to `java.lang:type=Memory`. Open Type fields `used`, `committed`, `init`, and `max` map to `MemoryUsage` getters.
 
-**Không gửi toàn bộ dữ liệu JMX qua endpoint không xác thực.** MBeanServer chứa rất nhiều thông tin nội bộ JVM, và một số beans có operations có thể thay đổi trạng thái. Bài chỉ sử dụng MBeanServer **trong cùng JVM**; nó **không** bật một cổng JMX remote.
+**Never expose full JMX data over unauthenticated endpoints.** `MBeanServer` exposes rich JVM internals, and several beans offer state-mutating operations. This lesson uses `MBeanServer` **strictly inside the same JVM** without opening any remote JMX port.
 
-## 5. Tự tạo MXBean nghiệp vụ để bổ sung chỉ số JVM
+## 5. Creating Custom Business MXBeans Alongside JVM Metrics
 
-Một service thực tế thường cần metrics như:
-- Số jobs đã **được nhận**;
-- Số jobs **bị từ chối** do overload;
-- Số jobs **đã xử lý xong**;
-- Queue capacity có cấu hình.
+Production services often track metrics such as:
+- Jobs **accepted**;
+- Jobs **rejected** due to overload;
+- Jobs **processed**;
+- Configured queue capacity.
 
-Có thể định nghĩa public management interface tên kết thúc bằng `MXBean` (hoặc dùng annotation `@MXBean`). MBeanServer sẽ ánh xạ các getters sang JMX attributes. Một implementation có thể sử dụng `AtomicLong` để đọc/ghi counters an toàn giữa threads.
+Define a public management interface ending in `MXBean` (or annotated with `@MXBean`). `MBeanServer` exposes its getters as JMX attributes. Implementations can use `AtomicLong` for thread-safe counter updates and reads.
 
-**Đặc biệt:** các số `Accepted` và `Processed` có semantics khác nhau. Accepted là queue admission; Processed phải là outcome cuối cùng mà application định nghĩa. Một counter tự tăng không thay thế transactional acknowledgment.
+**Note:** `Accepted` and `Processed` carry distinct semantics. Accepted tracks queue admission; Processed should reflect final application-defined completion. Incrementing an in-memory counter does not replace transactional acknowledgment.
 
-Ví dụ 1 dưới đây đăng ký MXBean tùy chỉnh trên platform MBeanServer, đọc bằng **typed proxy** và **attribute lookup**, rồi **unregister trong finally** để không để lại resource quản trị thừa.
+Example 1 below registers a custom MXBean on the platform `MBeanServer`, reads it via both **typed proxy** and **attribute lookup**, and **unregisters in `finally`** to leave no stray management beans behind.
 
-## 6. Chương trình 1 (Java 17+): chỉ số JVM + custom MXBean
+## 6. Program 1 (Java 17+): JVM Metrics + Custom MXBean
 
-**File `JvmMxbeanMetricsDemo.java` — toàn bộ source code:**
+**File `JvmMxbeanMetricsDemo.java` — complete source code:**
 
 ~~~java
 import java.lang.management.ClassLoadingMXBean;
@@ -290,14 +290,14 @@ public final class JvmMxbeanMetricsDemo {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa file:
+Compile and run from the directory containing the file:
 
 ~~~bash
 javac --release 17 JvmMxbeanMetricsDemo.java
 java JvmMxbeanMetricsDemo
 ~~~
 
-**Stdout chính xác** đã thử trên **OpenJDK 24.0.2** (biên dịch `--release 17`):
+**Exact stdout** verified on **OpenJDK 24.0.2** (compiled `--release 17`):
 
 ~~~text
 heap usage available: true
@@ -319,26 +319,26 @@ JMX attribute capacity=2: true
 application MXBean unregistered: true
 ~~~
 
-### Diễn giải kết quả mà không hardcode số liệu VM
+### Interpreting Results Without Hardcoding VM Metrics
 
-- `heap usage available` và `committed heap >= used` xác nhận snapshot có giá trị hợp lệ mà **không hardcode** lượng heap vì mỗi máy/JDK khác nhau.
-- `runtime uptime nonnegative`: thời gian JVM chạy là một số không âm, nhưng không có nghĩa ứng dụng khỏe mạnh.
-- `loaded class count positive`: JVM đã load class, không cho biết có memory leak hay không.
-- `platform thread count positive`: JVM đang có platform threads; **không bao gồm virtual-thread totals**.
-- `processors positive`: CPU có sẵn >0, nhưng không suy ra tỷ lệ CPU utilization hay throughput.
-- `CPU feature gated before read`: chương trình chỉ đọc CPU time nếu runtime hỗ trợ **và** chức năng đã bật; không tự ý thay policy JVM.
-- `GC bean list available`: chỉ kiểm danh sách được cung cấp, **không giả** JVM buộc có một collector/tên collector cụ thể.
-- `platform memory MXBean registered` và `JMX heap CompositeData used numeric` chứng minh access qua JMX khác direct Java call nhưng giữ dữ liệu theo MXBean mapping.
-- `application MXBean recognized`: interface nested public có suffix MXBean đúng convention.
-- Các dòng `proxy sees...` xác nhận typed JMX proxy đọc được counters mà application cập nhật bằng `AtomicLong`.
-- `JMX attribute capacity=2` chứng minh accessor `getQueueCapacity()` được phơi qua JMX dưới tên thuộc tính `QueueCapacity`.
-- `unregistered` chứng minh lifecycle kết thúc đúng, không giữ bean demo trong platform registry.
+- `heap usage available` and `committed heap >= used` verify valid snapshot ranges without **hardcoding** heap sizes, which differ across machines and JDKs.
+- `runtime uptime nonnegative`: JVM uptime is non-negative, which says nothing on its own about service health.
+- `loaded class count positive`: JVM loaded classes; does not indicate whether classloader leaks exist.
+- `platform thread count positive`: JVM has platform threads; **excludes virtual thread totals**.
+- `processors positive`: available CPUs > 0; says nothing about CPU utilization or throughput.
+- `CPU feature gated before read`: reads CPU time only if supported **and** enabled, without mutating JVM-wide policies.
+- `GC bean list available`: verifies the list is returned without assuming a specific collector name.
+- `platform memory MXBean registered` and `JMX heap CompositeData used numeric` prove JMX attribute access yields Open Types matching MXBean mapping rules.
+- `application MXBean recognized`: public nested interface ending in `MXBean` satisfies convention.
+- `proxy sees...` confirms a typed JMX proxy reads counters updated via `AtomicLong`.
+- `JMX attribute capacity=2` confirms `getQueueCapacity()` maps to JMX attribute `QueueCapacity`.
+- `unregistered` confirms clean lifecycle teardown leaving no leftover demo bean in the platform registry.
 
-**Giới hạn:** đây là console demo synchronous, không mở JMX remote, không có monitoring backend. Trong production, không nên tạo/unregister MXBean mỗi request; thường đăng ký một bean ở application startup rồi hủy ở shutdown, exporters được quản lý bằng lifecycle rõ ràng.
+**Limitations:** this is a synchronous console demo with no remote JMX and no monitoring backend. In production, do not register/unregister MXBeans per request; register once at startup and unregister on shutdown with managed exporters.
 
-## 7. ThreadMXBean: từ số lượng threads tới snapshot có khóa
+## 7. `ThreadMXBean`: From Thread Counts to Lock-Bearing Snapshots
 
-Đọc tổng số platform threads:
+Reading platform thread counts:
 
 ~~~java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
@@ -347,9 +347,9 @@ int peak = bean.getPeakThreadCount();
 long[] ids = bean.getAllThreadIds();
 ~~~
 
-Đây là snippet trong method với imports đúng. `getPeakThreadCount` có thể được reset qua operation quản trị; tuyệt đối không coi đó là lịch sử đầy đủ qua JVM restarts. `getAllThreadIds` là snapshot platform-thread IDs, không chứa virtual thread IDs.
+In-method snippet with proper imports. `getPeakThreadCount` can be reset by management operations; never treat it as an immutable lifetime record across restarts. `getAllThreadIds` returns a snapshot of platform thread IDs, excluding virtual threads.
 
-### Capability phải được kiểm tra trước khi yêu cầu ownership
+### Check Capabilities Before Requesting Lock Ownership
 
 ~~~java
 boolean monitors = bean.isObjectMonitorUsageSupported();
@@ -360,47 +360,47 @@ if (monitors && ownables) {
 }
 ~~~
 
-Đây là snippet trong method có hai IDs. Hai booleans trong `getThreadInfo(ids,true,true)` lần lượt là **lấy locked monitors** và **lấy locked ownable synchronizers**, **không phải** “bật trace và đếm số threads”. Nếu VM không hỗ trợ mà vẫn yêu cầu `true`, có thể nhận `UnsupportedOperationException`; chọn `false` cho phần không được hỗ trợ nếu muốn thu partial snapshot.
+In-method snippet with two IDs. The two booleans in `getThreadInfo(ids,true,true)` request **locked monitors** and **locked ownable synchronizers**, **not** "enable tracing and count threads." Passing `true` when the VM lacks support throws `UnsupportedOperationException`; pass `false` for unsupported flags if you still want partial snapshots.
 
-**Không dùng `getThreadInfo(threadId)` rồi kết luận thread không giữ khóa** chỉ vì `getLockedMonitors()`/`getLockedSynchronizers()` rỗng; overload đơn giản không yêu cầu lấy ownership arrays.
+**Never call `getThreadInfo(threadId)` and conclude a thread holds no locks** just because `getLockedMonitors()`/`getLockedSynchronizers()` are empty; the basic overload does not request lock ownership arrays.
 
-## 8. Đọc ThreadInfo: trạng thái, blocked object và owner
+## 8. Reading `ThreadInfo`: State, Blocked Lock, and Owner
 
-`ThreadInfo` là **snapshot quan sát**, không phải lock controller. Các trường quan trọng:
+`ThreadInfo` is an **observational snapshot**, not a lock controller. Key fields:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getThreadId()/getThreadName()` | ID/tên platform thread trong snapshot |
-| `getThreadState()` | `RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING`, v.v. |
-| `getStackTrace()` | Current call stack tại thời điểm snapshot |
-| `getLockInfo()` | Đối tượng thread **đang đợi**, nếu có |
-| `getLockOwnerId()/getLockOwnerName()` | Chủ sở hữu của lock đang đợi, nếu biết; ID có thể -1 |
-| `getLockedMonitors()` | Những object monitors thread **đang sở hữu** |
-| `getLockedSynchronizers()` | Những ownable synchronizers thread **đang sở hữu** |
-| `getBlockedCount()/getWaitedCount()` | Số sự kiện blocking/waiting theo management metrics |
-| `getBlockedTime()/getWaitedTime()` | Accumulated elapsed time khi contention monitoring enabled; có thể -1 |
-| `isInNative()/isDaemon()` | Metadata điều tra bổ sung |
+| `getThreadId()/getThreadName()` | Platform thread ID/name in the snapshot |
+| `getThreadState()` | `RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING`, etc. |
+| `getStackTrace()` | Current call stack at snapshot time |
+| `getLockInfo()` | Lock object the thread is **waiting to acquire**, if any |
+| `getLockOwnerId()/getLockOwnerName()` | Current owner of the awaited lock, if known; ID can be `-1` |
+| `getLockedMonitors()` | Object monitors the thread **currently holds** |
+| `getLockedSynchronizers()` | Ownable synchronizers the thread **currently holds** |
+| `getBlockedCount()/getWaitedCount()` | Count of blocked/waiting events per management metrics |
+| `getBlockedTime()/getWaitedTime()` | Accumulated elapsed time when contention monitoring is enabled; can be `-1` |
+| `isInNative()/isDaemon()` | Additional diagnostic metadata |
 
-**Khác biệt quan trọng:** khóa mà thread *đang chờ* và các khóa mà nó *đang giữ* là hai tập khác nhau. Một thread có thể giữ monitor A và ReentrantLock B, trong khi lại đang chờ một latch C.
+**Crucial distinction:** the lock a thread is *waiting on* and the locks it *holds* are two separate sets. A thread can hold monitor A and `ReentrantLock` B while waiting on latch C.
 
-### RUNNABLE, BLOCKED và WAITING không đồng nghĩa CPU usage
+### `RUNNABLE`, `BLOCKED`, and `WAITING` Do Not Equate to CPU Usage
 
-- `BLOCKED`: thường thread đang đợi vào monitor của `synchronized`.
-- `WAITING`: có thể đợi `Object.wait`, `LockSupport.park`, `CountDownLatch.await` hoặc `Condition.await`.
-- `TIMED_WAITING`: đang chờ có timeout, như timed wait/sleep/park.
-- `RUNNABLE`: có thể thực thi Java hoặc đang trong native code/I/O theo provider; **không tự chứng minh CPU 100%**.
+- `BLOCKED`: typically waiting to enter a `synchronized` monitor.
+- `WAITING`: may be waiting in `Object.wait`, `LockSupport.park`, `CountDownLatch.await`, or `Condition.await`.
+- `TIMED_WAITING`: waiting with a timeout, such as timed wait/sleep/park.
+- `RUNNABLE`: executing Java or blocked inside native code/I/O per provider; **does not prove 100% CPU usage**.
 
-ReentrantLock thường làm contenders park nên chúng có thể ở `WAITING/TIMED_WAITING` thay vì `BLOCKED`. Chỉ đếm `Thread.State.BLOCKED` sẽ bỏ sót nhiều tình huống chờ lock.
+`ReentrantLock` parks contenders, so they normally appear as `WAITING`/`TIMED_WAITING` rather than `BLOCKED`. Filtering only on `Thread.State.BLOCKED` misses many lock contention bottlenecks.
 
-## 9. MonitorInfo: object monitor đang giữ và vị trí acquisition trên stack
+## 9. `MonitorInfo`: Held Object Monitors and Stack Acquisition Sites
 
-Khi một platform thread vào `synchronized(lock)`, nó sở hữu object monitor cho tới khi rời block hoặc method (trừ khi gọi `Object.wait` **trên chính monitor ấy** theo contract).
+When a platform thread enters `synchronized(lock)`, it owns that object monitor until leaving the block/method (unless calling `Object.wait` **on that same monitor** per contract).
 
-`ThreadInfo.getLockedMonitors()` trả `MonitorInfo[]`. `MonitorInfo extends LockInfo` và có thêm:
+`ThreadInfo.getLockedMonitors()` returns `MonitorInfo[]`. `MonitorInfo extends LockInfo` and adds:
 
-- `getLockedStackDepth()`: **index vào `ThreadInfo.getStackTrace()`** ở nơi monitor được chiếm; không phải số monitors đang giữ.
-- `getLockedStackFrame()`: `StackTraceElement` tương ứng; có thể null nếu không có thông tin.
-- `getClassName()` và `getIdentityHashCode()` kế thừa `LockInfo`.
+- `getLockedStackDepth()`: **index into `ThreadInfo.getStackTrace()`** where the monitor was acquired; not the count of held monitors.
+- `getLockedStackFrame()`: corresponding `StackTraceElement`; may be `null` if unavailable.
+- `getClassName()` and `getIdentityHashCode()` inherited from `LockInfo`.
 
 ~~~java
 for (MonitorInfo monitor : ownerInfo.getLockedMonitors()) {
@@ -415,21 +415,21 @@ for (MonitorInfo monitor : ownerInfo.getLockedMonitors()) {
 }
 ~~~
 
-Đây là snippet trong method có `ThreadInfo ownerInfo`. Nếu depth âm hoặc frame null, **không** index mảng. Giới hạn stack depth, provider và thời điểm snapshot đều có thể ảnh hưởng availability.
+In-method snippet with `ThreadInfo ownerInfo`. If depth is negative or frame is `null`, **do not** index the array. Stack depth limits, providers, and snapshot timing can affect availability.
 
-### Identity hash không phải ID duy nhất tuyệt đối
+### Identity Hash Is Not an Absolute Unique ID
 
-`LockInfo.getIdentityHashCode()` liên hệ `System.identityHashCode(object)`. Nó hữu ích để correlation **trong cùng JVM và snapshot**, nhưng hash có thể va chạm giữa objects và không bền vững qua restart. Không dùng nó làm khóa business, mật mã hoặc định danh duy nhất xuyên hệ thống.
+`LockInfo.getIdentityHashCode()` relates to `System.identityHashCode(object)`. It helps correlate objects **within the same JVM and snapshot**, yet hashes can collide across objects and do not persist across restarts. Never use it as a business key, cryptographic token, or cross-system unique ID.
 
-## 10. LockInfo và ReentrantLock: không có acquisition stack frame
+## 10. `LockInfo` and `ReentrantLock`: No Acquisition Stack Frame
 
-`ThreadInfo.getLockedSynchronizers()` trả `LockInfo[]` cho **ownable synchronizers** đang sở hữu; ví dụ internal AQS synchronizer của `ReentrantLock` hoặc `ReentrantReadWriteLock.WriteLock`.
+`ThreadInfo.getLockedSynchronizers()` returns `LockInfo[]` for held **ownable synchronizers**, such as the internal AQS synchronizer of `ReentrantLock` or `ReentrantReadWriteLock.WriteLock`.
 
-- `LockInfo` cho **className** và **identityHashCode**.
-- Nó **không** có `getLockedStackDepth()` hoặc `getLockedStackFrame()` như `MonitorInfo`.
-- Tên class có thể là implementation-specific internal type; không hardcode `ReentrantLock$NonfairSync`.
-- `ReentrantReadWriteLock.ReadLock` là shared, không nằm trong danh mục ownable synchronizer độc quyền theo contract này.
-- Semaphore permits, latch, StampedLock hoặc custom synchronization mechanisms không được biểu diễn đầy đủ bởi mảng ownable synchronizers.
+- `LockInfo` exposes **`className`** and **`identityHashCode`**.
+- It does **not** have `getLockedStackDepth()` or `getLockedStackFrame()` like `MonitorInfo`.
+- The class name can be an implementation-internal type; never hardcode `ReentrantLock$NonfairSync`.
+- `ReentrantReadWriteLock.ReadLock` is shared, so it is not included as an exclusive ownable synchronizer under this contract.
+- `Semaphore` permits, latches, `StampedLock`, and custom synchronizers are not fully represented in `getLockedSynchronizers()`.
 
 ~~~java
 for (LockInfo lock : ownerInfo.getLockedSynchronizers()) {
@@ -438,17 +438,17 @@ for (LockInfo lock : ownerInfo.getLockedSynchronizers()) {
 }
 ~~~
 
-Đây là snippet trong method với `ThreadInfo ownerInfo`. **Đừng ép kiểu một `LockInfo` của ReentrantLock thành `MonitorInfo`** để gọi phương thức stack frame. Nếu muốn biết nơi gọi `ReentrantLock.lock()` ở thời điểm trước đó, cần instrumentation/tracing/JFR và application context, bởi current stack có thể đã ở method khác từ lâu.
+In-method snippet with `ThreadInfo ownerInfo`. **Never cast a `ReentrantLock`'s `LockInfo` to `MonitorInfo`** expecting stack frames. To know where `ReentrantLock.lock()` was called earlier, use instrumentation, tracing, or JFR with application context, because the thread's current stack may have moved far elsewhere.
 
-## 11. Thực hành số 2: chẩn đoán monitor và ownable synchronizer
+## 11. Exercise 2: Diagnosing Monitors and Ownable Synchronizers
 
-Hai platform threads được chủ động điều phối:
+Two platform threads are explicitly coordinated:
 
 ~~~text
 "diagnostic-owner"
   acquires ReentrantLock DATABASE_LOCK
   enters synchronized(GATE)
-  calls CountDownLatch.await()           <-- WAITING nhưng vẫn GIỮ hai locks
+  calls CountDownLatch.await()           <-- WAITING yet STILL HOLDS both locks
        |
        +--> ThreadMXBean snapshot
                lockedMonitors(): GATE
@@ -461,14 +461,14 @@ Hai platform threads được chủ động điều phối:
        +--> BLOCKED
             getLockInfo(): GATE
             getLockOwnerId(): diagnostic-owner threadId
-            getLockedMonitors(): KHÔNG có GATE (chưa acquire)
+            getLockedMonitors(): does NOT contain GATE (not acquired yet)
 ~~~
 
-Bài dùng `Thread.ofPlatform()` và `Thread.threadId()` nên yêu cầu **Java 21+**; đây là cách tạo/định danh platform thread hiện hành. Không dùng `Thread.getId()` đã deprecated trong code mới.
+The code uses `Thread.ofPlatform()` and `Thread.threadId()`, requiring **Java 21+** — the modern way to create and identify platform threads. Avoid deprecated `Thread.getId()` in new code.
 
-**Không cố tình tạo deadlock vĩnh viễn.** Owner đợi latch trong synchronized block; main luôn `release.countDown()` ở `finally`, sau đó join hai threads, nên chương trình có đường dọn dẹp đáng tin cậy.
+**Never create a permanent deadlock.** The owner waits on a latch inside `synchronized`; `main` always calls `release.countDown()` in `finally` and joins both threads, ensuring reliable cleanup.
 
-### File ThreadLockInspectionDemo.java — toàn bộ code
+### File `ThreadLockInspectionDemo.java` — Complete Code
 
 ~~~java
 import java.lang.management.LockInfo;
@@ -616,14 +616,14 @@ public final class ThreadLockInspectionDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 21 ThreadLockInspectionDemo.java
 java ThreadLockInspectionDemo
 ~~~
 
-**Stdout chính xác** trên **OpenJDK 24.0.2**:
+**Exact stdout** on **OpenJDK 24.0.2**:
 
 ~~~text
 monitor ownership supported: true
@@ -643,60 +643,60 @@ our two threads not deadlocked: true
 both workers terminated: true
 ~~~
 
-### Diễn giải kết quả
+### Interpreting the Output
 
-**`monitor ownership supported` / `ownable synchronizer supported`:** runtime đã thử nghiệm hỗ trợ cả hai khả năng. Nếu VM khác trả false, demo báo skipped và không bắt đầu workers; tool production có thể lấy partial snapshot bằng flags tương ứng.
+**`monitor ownership supported` / `ownable synchronizer supported`:** the tested runtime supports both features. On another VM returning `false`, the demo reports skipped without starting workers; production tools can request partial snapshots via flags.
 
-**`platform workers visible`:** `getAllThreadIds()` cho thấy hai threads đang sống, vì cả hai được tạo bằng `Thread.ofPlatform`. Đây không phải API để liệt kê mọi virtual threads.
+**`platform workers visible`:** `getAllThreadIds()` shows both live threads because both were created via `Thread.ofPlatform`. This API does not enumerate virtual threads.
 
-**`owner is WAITING yet holds monitor`:** owner đang đợi `CountDownLatch.await()` nhưng **chưa thoát synchronized block**, nên vẫn giữ monitor. Điều này khác `Object.wait()` **gọi trên đúng monitor**, vốn nhả monitor ấy khi chờ.
+**`owner is WAITING yet holds monitor`:** the owner is waiting on `CountDownLatch.await()` without **exiting the `synchronized` block**, so it retains the monitor. Contrast this with `Object.wait()` **called on that monitor**, which releases that monitor while waiting.
 
-**`target monitor found` / `monitor acquisition frame matches stack`:** `MonitorInfo` chứa identity của `GATE` và frame ở method `holdBoth`. `getLockedStackDepth()` là vị trí trong mảng `holdingInfo.getStackTrace()`, **không** phải nested locking depth.
+**`target monitor found` / `monitor acquisition frame matches stack`:** `MonitorInfo` carries `GATE`'s identity and the frame inside `holdBoth`. `getLockedStackDepth()` is an index into `holdingInfo.getStackTrace()`, **not** nested locking depth.
 
-**`owner holds ReentrantLock synchronizer`:** ownable synchronizer của `ReentrantLock` xuất hiện trong `LockInfo[]`. Code chỉ kiểm class name có `ReentrantLock` vì tên implementation cụ thể phụ thuộc runtime. **LockInfo không có acquisition frame**, không dùng stack của `MonitorInfo` để nhận nhầm nơi `ReentrantLock.lock()` đã chạy.
+**`owner holds ReentrantLock synchronizer`:** the ownable synchronizer of `ReentrantLock` appears in `LockInfo[]`. The code checks only that the class name contains `ReentrantLock` since internal implementation names vary by runtime. **`LockInfo` has no acquisition frame**; never confuse it with `MonitorInfo` stack frames to guess where `ReentrantLock.lock()` ran.
 
-**`contender is BLOCKED` / `owner id matches`:** contender chưa vào synchronized block vì `GATE` có owner. `getLockInfo()` của contender là lock **nó chờ**, `getLockedMonitors()` không chứa `GATE` vì contender **chưa sở hữu**.
+**`contender is BLOCKED` / `owner id matches`:** the contender cannot enter `synchronized` because `GATE` is owned. `getLockInfo()` reports the lock **it awaits**, while `getLockedMonitors()` excludes `GATE` because the contender **does not own it yet**.
 
-**`basic snapshot omits lock ownership arrays`:** `getThreadInfo(ownerId)` không thu ownership arrays. Không đánh giá thread “không giữ lock” chỉ vì dữ liệu không được request.
+**`basic snapshot omits lock ownership arrays`:** `getThreadInfo(ownerId)` omits ownership arrays. Never declare a thread "holds no locks" without requesting lock info.
 
-**`our two threads not deadlocked`:** program tạo contention có thể tháo được, **không có vòng chờ A→B→A**. Dù `findDeadlockedThreads` có thể phát hiện deadlocks khác trong JVM, test chỉ kiểm hai thread ID do nó tạo.
+**`our two threads not deadlocked`:** the program creates releasable contention with **no A→B→A wait cycle**. Even if `findDeadlockedThreads` detects unrelated deadlocks elsewhere in the JVM, the test verifies only the two thread IDs it created.
 
-**`both workers terminated`:** `finally` giải phóng latch và join threads. Không sinh thread bị treo hoặc tạo deadlock vĩnh viễn để minh họa.
+**`both workers terminated`:** `finally` releases the latch and joins both threads, leaving no hanging threads or permanent deadlocks.
 
-## 12. Contention monitoring và CPU time: tùy chọn có chi phí
+## 12. Contention Monitoring and CPU Time: Optional Features with Overhead
 
-Ngoài trạng thái/stack, `ThreadMXBean` cung cấp:
-- `getBlockedCount()` và `getWaitedCount()`;
-- `getBlockedTime()` và `getWaitedTime()`;
-- CPU time ở mỗi platform thread nếu runtime hỗ trợ.
+Beyond state and stack, `ThreadMXBean` provides:
+- `getBlockedCount()` and `getWaitedCount()`;
+- `getBlockedTime()` and `getWaitedTime()`;
+- Per-platform-thread CPU time when supported.
 
-**Phân biệt count và time:** blocked count là số lần thread bị block để vào monitor; blocked time là **tổng thời gian ước lượng** chỉ khi thread contention monitoring được bật. Khi disabled, `getBlockedTime()` trả **-1**. Đừng đưa -1 vào biểu đồ như “âm 1 ms”; đó là sentinel không có dữ liệu. `getWaitedTime()` cũng có sentinel tương tự.
+**Distinguish count vs time:** blocked count counts how many times a thread blocked entering a monitor; blocked time is the **accumulated approximate elapsed time** only when thread contention monitoring is enabled. When disabled, `getBlockedTime()` returns **-1**. Never plot -1 on a chart as "negative 1 ms"; it is the unavailable sentinel. `getWaitedTime()` follows the same convention.
 
-Capability check trước khi đọc:
+Check capability before reading:
 
 ~~~java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
 if (bean.isThreadContentionMonitoringSupported()) {
     boolean alreadyEnabled = bean.isThreadContentionMonitoringEnabled();
-    // Chỉ thay đổi trạng thái nếu monitoring policy của JVM cho phép.
-    // Trong công cụ production, ưu tiên không bật/tắt thay cho owner khác.
+    // Only toggle state if JVM monitoring policy permits.
+    // In production tools, avoid toggling on/off over another owner.
 }
 if (bean.isThreadCpuTimeSupported()
         && bean.isThreadCpuTimeEnabled()) {
     long cpuNanos = bean.getThreadCpuTime(targetPlatformThreadId);
     if (cpuNanos >= 0) {
-        // Metric là thời gian CPU, không phải wall-clock duration.
+        // Metric is CPU time, not wall-clock duration.
     }
 }
 ~~~
 
-Đây là snippet trong method có biến `targetPlatformThreadId`. `setThreadContentionMonitoringEnabled(true)` có thể ảnh hưởng **toàn JVM**, làm tăng overhead và reset thống kê khi re-enabled; chỉ bật trong một controlled diagnostic window với quyền owner và khôi phục chính sách nếu bạn là thành phần duy nhất điều khiển state. Không biến monitoring tool thành nơi âm thầm thay cấu hình của các công cụ khác.
+In-method snippet assuming `targetPlatformThreadId`. `setThreadContentionMonitoringEnabled(true)` affects the **entire JVM**, adds overhead, and resets counters when re-enabled; enable only inside controlled diagnostic windows if you own the state and restore it cleanly. Never let a monitoring library silently flip settings owned by another agent.
 
-**CPU ≠ blocked duration:** thread chờ monitor có thể dùng rất ít CPU nhưng wall-clock latency tăng cao; do đó phải phân tích `ThreadInfo` và blocked time, không chỉ CPU counters.
+**CPU ≠ blocked duration:** a thread waiting on a monitor consumes negligible CPU while wall-clock latency spikes; inspect `ThreadInfo` and blocked time rather than CPU counters alone.
 
-## 13. Phân tích deadlock đúng giới hạn API
+## 13. Deadlock Analysis Within API Boundaries
 
-`ThreadMXBean.findMonitorDeadlockedThreads()` tìm deadlock cycles giữa **object monitors**. `findDeadlockedThreads()` mở rộng tới **object monitors và ownable synchronizers** khi capability phù hợp. Cả hai chỉ áp dụng trong phạm vi **platform threads** được quản lý bởi ThreadMXBean, không phát hiện mọi loại deadlock ở database, I/O, distributed locks, semaphore permits hoặc virtual threads.
+`ThreadMXBean.findMonitorDeadlockedThreads()` finds deadlock cycles involving **object monitors**. `findDeadlockedThreads()` extends detection to **both object monitors and ownable synchronizers** when supported. Both apply strictly to **platform threads** tracked by `ThreadMXBean`, and do not detect deadlocks across databases, I/O, distributed locks, semaphore permits, or virtual threads.
 
 ~~~java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
@@ -707,16 +707,16 @@ if (bean.isSynchronizerUsageSupported()) {
         boolean synchronizers = bean.isSynchronizerUsageSupported();
         ThreadInfo[] details = bean.getThreadInfo(
                 deadlocked, monitors, synchronizers);
-        // Lưu/hiển thị thông tin owner, waiting lock và stack có giới hạn.
+        // Log/display owner, waiting lock, and bounded stack info.
     }
 }
 ~~~
 
-Đây là snippet trong method có imports. `null` có thể có nghĩa **không có deadlock phát hiện**; một JVM khác không hỗ trợ capability có thể có hành vi khác nên phải kiểm API docs/provider. Không dùng `findDeadlockedThreads()==null` để khẳng định cả hệ thống hoàn toàn không gặp liveness issue.
+In-method snippet with imports. `null` can mean **no deadlock detected**; another JVM lacking support may behave differently, so check API docs/provider. Never equate `findDeadlockedThreads()==null` with "zero liveness issues anywhere in the system."
 
-**Đừng tạo deadlock không thể dọn** chỉ để học. Demo thứ hai dùng latch có `finally` để đóng an toàn. Nếu cần test `findDeadlockedThreads` bằng một vòng chờ thật, nên chạy **trong process con cô lập, có timeout/kill và log capture**, không tạo threads bị kẹt mãi trong ứng dụng đang phục vụ traffic.
+**Never create unrecoverable deadlocks** just to demonstrate. Demo 2 uses a latch with `finally` to shut down cleanly. If you ever need to test `findDeadlockedThreads` with a genuine cycle, run it **inside an isolated child process with a timeout/kill and log capture**, never leaving permanently wedged threads inside a live traffic-serving app.
 
-### Nhìn owner và contention thành một chuỗi
+### Viewing Owner and Contention as One Chain
 
 ~~~text
 Contender BLOCKED on monitor M
@@ -730,34 +730,34 @@ Contender BLOCKED on monitor M
   -> Observe P's CPU/blocked time/JFR traces, not just one snapshot
 ~~~
 
-Với ReentrantLock, contender thường `WAITING` do park; owner có thể được suy từ AQS/JMX information nếu runtime cung cấp, nhưng **không** giả rằng một `LockInfo` đang sở hữu có stack acquisition frame. Cần kết hợp logging/tracing hoặc instrumentation riêng nếu cần lịch sử ai lock tại dòng nào.
+For `ReentrantLock`, contenders are typically `WAITING` due to parking; the owner can often be inferred via AQS/JMX if supported by the runtime, yet **never** expect an owned `LockInfo` to carry an acquisition stack frame. Pair with logging, tracing, or instrumentation when you need to know who locked it and at which line.
 
-## 14. Sự thật quan trọng ở Java 21+: ThreadMXBean không đo virtual threads
+## 14. Important Java 21+ Fact: `ThreadMXBean` Does Not Measure Virtual Threads
 
-Theo Java SE 25 Javadoc, **`java.lang.management.ThreadMXBean` chỉ theo dõi platform threads**. Cụ thể:
-- `getThreadCount()/getPeakThreadCount()/getAllThreadIds()` liên quan platform threads.
-- `getThreadInfo(new long[]{virtualThreadId},...)` trả **null** cho virtual thread ID.
-- `dumpAllThreads(...)` không liệt kê virtual threads.
-- Một `null` trong kết quả getThreadInfo còn có thể do thread kết thúc hoặc nonexistent, vì vậy phải biết thread kind/lifetime trước khi kết luận.
-- Không vì thread MXBean count thấp mà khẳng định service có ít concurrent tasks khi app dùng virtual threads.
+Per the Java SE 25 Javadoc, **`java.lang.management.ThreadMXBean` tracks platform threads only**. Specifically:
+- `getThreadCount()/getPeakThreadCount()/getAllThreadIds()` cover platform threads only.
+- `getThreadInfo(new long[]{virtualThreadId},...)` returns **`null`** for a virtual thread ID.
+- `dumpAllThreads(...)` omits virtual threads.
+- A `null` element in `getThreadInfo` can also mean the thread finished or never existed, so know the thread kind and lifecycle before drawing conclusions.
+- Never conclude a service has few concurrent tasks from a low `ThreadMXBean` thread count when virtual threads are in use.
 
-**API khác đang áp dụng hiện nay:** từ **JDK 24**, `jdk.management.VirtualThreadSchedulerMXBean` cho biết **scheduler's target parallelism**, kích thước platform-thread pool và ước lượng mounted/queued virtual threads. Đây là **scheduler aggregate**, **không** cung cấp stack/locked monitors của từng virtual thread qua `ThreadMXBean`.
+**Current alternative API:** starting in **JDK 24**, `jdk.management.VirtualThreadSchedulerMXBean` reports the **scheduler's target parallelism**, platform-thread pool size, and estimates of mounted and queued virtual threads. These are **scheduler aggregates**, **not** per-virtual-thread stacks or locked monitors through `ThreadMXBean`.
 
-### Điều kiện hỗ trợ và sentinel
+### Support Conditions and Sentinels
 
-| API JDK 24+ | Ý nghĩa |
+| JDK 24+ API | Meaning |
 | --- | --- |
-| `getParallelism()` | Target parallelism scheduler, không phải total live virtual threads |
-| `getPoolSize()` | Số platform threads của scheduler đã tạo và còn sống; có thể -1 nếu unknown |
-| `getMountedVirtualThreadCount()` | Estimate số virtual threads đang mounted; có thể -1 nếu unknown |
-| `getQueuedVirtualThreadCount()` | Estimate queued virtual threads; có thể -1 nếu unknown |
-| `setParallelism(int)` | Operation **đổi cấu hình scheduler**, không nên gọi khi chỉ quan sát |
+| `getParallelism()` | Scheduler target parallelism, not total live virtual threads |
+| `getPoolSize()` | Live platform threads created by scheduler; may be `-1` if unknown |
+| `getMountedVirtualThreadCount()` | Estimated mounted virtual threads; may be `-1` if unknown |
+| `getQueuedVirtualThreadCount()` | Estimated queued virtual threads; may be `-1` if unknown |
+| `setParallelism(int)` | **Mutates scheduler configuration**; never invoke during read-only monitoring |
 
-Các metrics này **ước lượng** và có thể overestimate, không phải transactionally consistent snapshot. Ứng dụng monitoring nên đọc chúng như gauges có timestamp, không dùng để quyết định quyền truy cập/lock synchronization.
+These metrics are **estimates** and may overestimate; they are not transactionally consistent snapshots. Read them as timestamped gauges, never as synchronization or access-control inputs.
 
-## 15. Thực hành số 3: VirtualThreadSchedulerMXBean từ JDK 24
+## 15. Exercise 3: `VirtualThreadSchedulerMXBean` in JDK 24+
 
-**File `VirtualSchedulerMxbeanDemo.java`**, yêu cầu JDK 24+ do import `jdk.management.VirtualThreadSchedulerMXBean`. Đây là API JDK hiện hành, nhưng **không có trên Java 17/21**.
+**File `VirtualSchedulerMxbeanDemo.java`**, requires JDK 24+ because it imports `jdk.management.VirtualThreadSchedulerMXBean`. This is a current JDK API, **not available on Java 17/21**.
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -834,14 +834,14 @@ public final class VirtualSchedulerMxbeanDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 24 VirtualSchedulerMxbeanDemo.java
 java VirtualSchedulerMxbeanDemo
 ~~~
 
-**Stdout chính xác** đã kiểm thử trên OpenJDK 24.0.2:
+**Exact stdout** verified on OpenJDK 24.0.2:
 
 ~~~text
 virtual scheduler MXBean available: true
@@ -856,33 +856,33 @@ platform dump excludes virtual ID: true
 virtual worker terminated: true
 ~~~
 
-**Đọc kết quả:** scheduler MXBean được đăng ký ở `jdk.management:type=VirtualThreadScheduler` và gauges có values hợp lệ. Program **không** thay đổi `setParallelism` hay JVM settings. Một virtual thread được giữ sống bằng latch, nhưng `ThreadMXBean.getThreadInfo` trả null và `dumpAllThreads` không liệt kê nó — **đúng theo phạm vi API**, không phải thiếu quyền hay do virtual thread đã chết.
+**Interpreting the output:** the scheduler MXBean is registered under `jdk.management:type=VirtualThreadScheduler` with valid gauge values. The program **never** alters `setParallelism` or JVM settings. A virtual thread is kept alive via a latch, yet `ThreadMXBean.getThreadInfo` returns `null` and `dumpAllThreads` omits it — **strictly matching the API scope**, not missing permissions or a dead thread.
 
-Các giá trị `getPoolSize()`, `getMountedVirtualThreadCount()` và `getQueuedVirtualThreadCount()` có thể khác nhau theo workload, vì thế demo chỉ xác minh chúng không nhỏ hơn -1, **không hardcode** một số threads. Một implementation có thể trả -1 cho unknown; dashboard không nên gán -1 thành giá trị âm thực.
+`getPoolSize()`, `getMountedVirtualThreadCount()`, and `getQueuedVirtualThreadCount()` vary with workload, so the demo verifies only `>= -1` without **hardcoding** thread numbers. Implementations may return `-1` for unknown; dashboards must never chart `-1` as a real negative thread count.
 
-**Không dùng JDK 24 extension để suy ra mỗi virtual thread đang giữ ReentrantLock nào.** Scheduler MXBean quan sát mức scheduler. Để điều tra individual virtual threads, hãy dùng **JDK diagnostic commands hỗ trợ virtual-thread dumps**, JFR và application tracing thích hợp.
+**Never use this JDK 24 extension to infer which `ReentrantLock` each virtual thread holds.** The scheduler MXBean exposes scheduler aggregates only. To inspect individual virtual threads, use **JDK diagnostic commands supporting virtual-thread dumps**, JFR, and application tracing.
 
-## 16. Quan sát sự cố theo quy trình: metric → thread dump → hypothesis
+## 16. Incident Investigation Workflow: Metric → Thread Dump → Hypothesis
 
-Một ví dụ điển hình:
+Typical example:
 
-**Tình huống:** `application.request_latency_p99` tăng, `ThreadMXBean.getThreadCount` tăng, heap usage vẫn ổn. Đừng vội kết luận “CPU quá tải” — có thể các platform threads đang chờ cùng một monitor và CPU thấp.
+**Scenario:** `application.request_latency_p99` rises, `ThreadMXBean.getThreadCount` rises, while heap stays flat. Do not jump to "CPU overloaded" — platform threads may be piling up on one monitor with low CPU.
 
-### Bước 1. Xác nhận tín hiệu và ngữ cảnh
+### Step 1. Confirm Signals and Context
 
-Thu các gauges theo cùng timestamp:
-- `RuntimeMXBean.getUptime` và JDK/build/version;
-- `ThreadMXBean.getThreadCount/getPeakThreadCount`;
+Collect gauges with matching timestamps:
+- `RuntimeMXBean.getUptime` and JDK/build/version;
+- `ThreadMXBean.getThreadCount`/`getPeakThreadCount`;
 - `MemoryMXBean.getHeapMemoryUsage`;
-- App MXBean `Accepted/Rejected/Processed/QueueCapacity`;
-- CPU feature support/enabled và CPU metrics nếu có;
-- JFR/GC metrics nếu hiện tượng trùng GC pause.
+- Custom app MXBean `Accepted`/`Rejected`/`Processed`/`QueueCapacity`;
+- CPU feature support/enabled flags and CPU metrics if available;
+- JFR/GC metrics if spikes align with GC pauses.
 
-Nếu **Accepted tăng nhanh, Processed tăng chậm, Rejected tăng**, đó có thể là backlog/overload chứ không nhất thiết lock contention. Nếu counters bình thường nhưng nhiều threads bị BLOCKED, mới ưu tiên lock analysis.
+If **`Accepted` climbs fast, `Processed` lags, and `Rejected` climbs**, suspect backlog/overload rather than lock contention. If counters look normal yet many threads are `BLOCKED`, prioritize lock inspection.
 
-### Bước 2. Chọn đúng platform-thread IDs
+### Step 2. Select Target Platform-Thread IDs
 
-Trong incident có thể lấy `getAllThreadIds()` hoặc chọn IDs từ thread dump đã thu. Ưu tiên **một nhóm nghi vấn** thay vì quét toàn bộ JVM mỗi vài mili-giây. Gọi:
+During an incident, obtain `getAllThreadIds()` or pick suspected IDs from a thread dump. Prefer **a suspected subset** instead of scanning the entire JVM every few milliseconds. Call:
 
 ~~~java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
@@ -892,232 +892,232 @@ ThreadInfo[] snapshots = bean.getThreadInfo(
         suspectedPlatformThreadIds, monitor, ownable);
 ~~~
 
-Đây là snippet trong method có mảng `suspectedPlatformThreadIds`. `ThreadInfo[]` có thể chứa **null** nếu thread ID không tồn tại/đã kết thúc/virtual; handle nullable entries.
+In-method snippet with `suspectedPlatformThreadIds`. `ThreadInfo[]` may contain **`null`** if an ID does not exist, exited, or is virtual; handle nullable entries safely.
 
-### Bước 3. Phân loại bị chặn và giữ khóa
+### Step 3. Classify Blocked vs Lock-Holding Threads
 
-Với từng snapshot:
-- `getThreadState` là BLOCKED, WAITING hay TIMED_WAITING?
-- `getLockInfo` chỉ ra blocker/lock đang chờ?
-- `getLockOwnerId` có owner ID hay -1?
-- Owner `getLockedMonitors` chứa object identity tương ứng?
-- Nếu là monitor: `MonitorInfo.getLockedStackFrame` cho acquisition location?
-- Owner `getLockedSynchronizers` cho biết có những exclusively owned AQS locks nào?
-- Current stack của owner nằm ở I/O, latch, DB call, logging hoặc synchronized region?
+For each snapshot:
+- Is `getThreadState` `BLOCKED`, `WAITING`, or `TIMED_WAITING`?
+- Does `getLockInfo` identify an awaited blocker/lock?
+- Does `getLockOwnerId` yield an owner ID or `-1`?
+- Does the owner's `getLockedMonitors` contain the matching object identity?
+- For monitors: does `MonitorInfo.getLockedStackFrame` identify the acquisition site?
+- Does the owner's `getLockedSynchronizers` reveal exclusive AQS locks held?
+- Is the owner's current stack inside I/O, a latch, a DB call, logging, or a synchronized region?
 
-**Không đánh đồng WAITING với không giữ khóa**; demo 2 cho owner đang WAITING mà sở hữu cả monitor và ownable synchronizer.
+**Never equate `WAITING` with "holds no locks"**; Demo 2 shows a `WAITING` owner holding both a monitor and an ownable synchronizer.
 
-### Bước 4. Lặp snapshot và đo thời gian
+### Step 4. Take Multiple Snapshots and Measure Duration
 
-Một snapshot là dữ liệu **thoáng qua**, không đủ xác định contention kéo dài. Có thể thu thêm 2–3 snapshots với khoảng cách hợp lý và giới hạn overhead, so:
-- Số threads đợi cùng một lock;
-- Owner giữ/nhả monitor;
-- `getBlockedCount` tăng;
-- `getBlockedTime` tăng khi contention monitoring được owner bật;
-- Application request latency, queue wait và JFR lock events.
+A single snapshot is **transient** and cannot prove sustained contention. Capture 2–3 additional snapshots at reasonable intervals with bounded overhead, comparing:
+- Number of threads waiting on the same lock;
+- Whether the owner stays stuck holding the monitor;
+- Whether `getBlockedCount` increases;
+- Whether `getBlockedTime` increases when contention monitoring is enabled by its owner;
+- Request latency, queue wait time, and JFR lock events.
 
-Không áp một threshold “blockedCount>0” là lỗi; một lần tranh monitor ngắn trong code đúng cũng có thể tăng counter. Tìm **thời gian, ảnh hưởng SLO và pattern**.
+Never treat `blockedCount > 0` as a bug; brief contention in healthy code increments it too. Look for **duration, SLO impact, and patterns**.
 
-### Bước 5. Kết hợp JFR và thread dumps hiện đại
+### Step 5. Combine with JFR and Modern Thread Dumps
 
-JFR hữu ích cho CPU samples, allocations, blocked events, GC và tình huống cần timeline. HotSpot `jcmd` có thể xuất thread dump để xem **nhiều virtual threads** (tùy JDK/options). `ThreadMXBean.dumpAllThreads` chỉ chụp platform threads; **hai nguồn dữ liệu không có cùng phạm vi**, vì thế không dùng số thread của chúng để đối chiếu tuyệt đối.
+JFR excels for CPU sampling, allocations, lock events, GC, and timelines. HotSpot `jcmd` can emit thread dumps showing **virtual threads** (depending on JDK/flags). `ThreadMXBean.dumpAllThreads` captures platform threads only; **the two tools have different scopes**, so never expect identical thread counts between them.
 
-## 17. Lưu ý đọc lock metrics chính xác
+## 17. Reading Lock Metrics Accurately
 
-### “Không có monitors” chưa chắc thread không giữ monitor
+### "No Monitors Reported" Does Not Prove No Monitors Held
 
-Khi gọi `ThreadMXBean.getThreadInfo(id)` hoặc overload không bật `lockedMonitors`, `ThreadInfo.getLockedMonitors()` trả mảng rỗng **cả khi thread đang giữ khóa**. Muốn biết ownership phải yêu cầu overload phù hợp và kiểm runtime capability.
+Calling `ThreadMXBean.getThreadInfo(id)` or any overload with `lockedMonitors=false` returns empty `ThreadInfo.getLockedMonitors()` **even if the thread holds monitors**. Request the proper overload after capability checks.
 
-### Contender có getLockInfo nhưng không có locked monitor đó
+### Contenders Have `getLockInfo`, Not That Locked Monitor
 
-Một thread `BLOCKED` chờ monitor chưa acquire thì `getLockInfo()` mô tả đối tượng nó **đang đợi**, còn `getLockedMonitors()` chỉ mô tả những monitors **đang sở hữu**. Dùng mảng owned để tìm owner; dùng waiting lock/owner ID để nối quan hệ.
+A `BLOCKED` thread waiting on a monitor has not acquired it yet: `getLockInfo()` describes what it **waits on**, while `getLockedMonitors()` lists monitors **already owned**. Search owned arrays to locate the owner; use waiting lock and owner ID to trace the dependency edge.
 
-### Synchronizer có thể là implementation nội bộ của ReentrantLock
+### Synchronizer Names May Reflect Internal `ReentrantLock` Classes
 
-`LockInfo.getClassName()` có thể hiển thị internal AQS synchronizer, không đơn giản là `java.util.concurrent.locks.ReentrantLock`. Đừng hardcode tên internal class; lọc theo ngữ cảnh và theo contract.
+`LockInfo.getClassName()` often displays an internal AQS synchronizer rather than literally `java.util.concurrent.locks.ReentrantLock`. Never hardcode internal class names; match contextually per contract.
 
-### MonitorInfo có acquisition frame; LockInfo không có
+### `MonitorInfo` Has Acquisition Frame; `LockInfo` Does Not
 
-`MonitorInfo.getLockedStackFrame()` cho stack frame liên quan khi monitor được acquire nếu JVM có thông tin. `LockInfo` của ownable synchronizer không có method ấy. Muốn biết ReentrantLock được gọi ở đâu trong quá khứ, cần telemetry instrumentation hoặc logging riêng chứ không gán bừa current top stack.
+`MonitorInfo.getLockedStackFrame()` reports the stack frame where the monitor was acquired if available. Ownable synchronizer `LockInfo` lacks that method. Knowing where `ReentrantLock.lock()` ran previously requires instrumentation or logging rather than blaming the current top stack frame.
 
-### Object.wait khác CountDownLatch.await trong synchronized
+### `Object.wait` vs `CountDownLatch.await` Inside `synchronized`
 
-`Object.wait()` nhả monitor của chính object được wait (trong thời gian chờ), còn `CountDownLatch.await()` **không nhả monitor bên ngoài**. Code giữ monitor trong khi chờ một latch có thể gây contention lan rộng — đúng tình huống demo dùng để quan sát.
+`Object.wait()` releases the monitor of the object waited upon (while waiting), whereas `CountDownLatch.await()` **never releases an enclosing monitor**. Waiting on a latch while holding a monitor can stall every thread needing that monitor — precisely what Demo 2 illustrates.
 
-### JMX snapshot không phải synchronization control
+### JMX Snapshots Are Not Synchronization Controls
 
-`ThreadInfo` được thiết kế cho **monitoring**, không phải để ra quyết định “thread nào được phép acquire lock”. Thread state/owner có thể thay đổi ngay sau snapshot. Không dùng `getThreadState()==BLOCKED` làm signal liveness để điều khiển logic nghiệp vụ.
+`ThreadInfo` exists for **monitoring**, not for deciding "which thread may acquire a lock." Thread states and owners can change immediately after taking a snapshot. Never use `getThreadState()==BLOCKED` as a liveness signal to drive business logic.
 
-## 18. Chi phí quan sát và bảo mật
+## 18. Observation Overhead and Security
 
-### Tránh full thread dumps quá thường xuyên
+### Avoid Excessive Full Thread Dumps
 
-`ThreadMXBean.getThreadInfo(ids,true,true)` và `dumpAllThreads(true,true,maxDepth)` có chi phí phụ thuộc JVM và số platform threads. Nếu bật contention monitoring, overhead có thể tăng. Trên production:
-- Chọn IDs nghi vấn hoặc sampling có cadence;
-- Giới hạn stack depth khi không cần acquisition frame đầy đủ;
-- Chụp full dump trong incident window;
-- Đừng kích hoạt monitoring liên tục ở hot path mỗi request;
-- Đo overhead của chính collector/JMX exporter.
+`ThreadMXBean.getThreadInfo(ids,true,true)` and `dumpAllThreads(true,true,maxDepth)` carry cost scaling with JVM activity and platform thread counts. Enabling contention monitoring adds further overhead. In production:
+- Target suspected IDs or sample at measured cadences;
+- Cap stack depth when full acquisition frames are unneeded;
+- Take full dumps selectively during incident windows;
+- Never invoke monitoring calls on every hot-path request;
+- Measure the overhead of your collector/JMX exporter itself.
 
-### Cẩn trọng với remote JMX
+### Be Careful with Remote JMX
 
-Bài chỉ dùng **local MBeanServer**. Nếu triển khai remote access, có nguy cơ lộ class/method names, runtime arguments, heap/thread internals hoặc các operations thay đổi trạng thái:
-- Giới hạn network, TLS, authentication, authorization và allowed operations;
-- Không mở public JMX port bằng một cấu hình thiếu kiểm soát;
-- Không log secrets hoặc raw payloads trong attributes;
-- Dùng MBean ObjectName có domain phù hợp, không trùng beans của thư viện khác;
-- Có lifecycle register/unregister;
-- Xem security policy và audit trước khi expose các setters/operations.
+This lesson uses the **local `MBeanServer` only**. Exposing remote JMX risks leaking class/method names, runtime flags, heap/thread internals, or state-changing operations:
+- Enforce network isolation, TLS, authentication, authorization, and restricted operations;
+- Never open an unsecured public JMX port;
+- Never expose secrets or raw payloads via MBean attributes;
+- Namespace MBean `ObjectName` domains to avoid collisions with libraries;
+- Implement explicit register/unregister lifecycles;
+- Audit security policies before exposing setters or management operations.
 
-### Export thành dashboards
+### Exporting to Dashboards
 
-Một dashboard không nên vẽ `getBlockedTime==-1` thành thời gian âm, hoặc chia `MemoryUsage.getMax()==-1`. Thiết kế biểu đồ với:
-- Đồng nhất units (bytes, milliseconds, nanoseconds);
-- Tags có cardinality giới hạn; tránh dùng thread ID làm metric label cho mọi thời điểm;
-- Recording timestamp và build/runtime version;
-- Các counters nghiệp vụ có định nghĩa success/failure rõ;
-- Monotonic counters nếu không reset và gauges có thể dao động;
-- Alert theo SLO/tín hiệu kéo dài, không theo một điểm sample.
+Dashboards must never chart `getBlockedTime==-1` as negative duration or divide by `MemoryUsage.getMax()==-1`. Design charts with:
+- Consistent units (bytes, milliseconds, nanoseconds);
+- Bounded tag cardinality — never use thread IDs as permanent metric labels;
+- Recording timestamps and build/runtime versions;
+- Clear success/failure definitions for business counters;
+- Monotonic counters vs fluctuating gauges;
+- Alerts grounded in SLOs and sustained signals rather than single-sample spikes.
 
-## 19. Một số lỗi phổ biến
+## 19. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi mọi JMX bean là MXBean | Mapping types không giống | Xác định interface, Open Types |
-| Thấy `HeapMemoryUsage` qua JMX mà cast `MemoryUsage` | Attribute là `CompositeData` | Cast CompositeData hoặc typed proxy |
-| Hardcode heap usage/GC count trong test | Khác theo runtime | Kiểm invariants và sentinel |
-| Chia cho `MemoryUsage.getMax()==-1` | Ratio sai | Guard unknown |
-| Coi `getThreadCount` là tất cả virtual threads | Thiếu phạm vi | ThreadMXBean chỉ platform |
-| Dùng `getThreadInfo(id)` để đo ownership | Không yêu cầu lock arrays | `getThreadInfo(ids,true,true)` |
-| Không kiểm `isObjectMonitorUsageSupported` | UnsupportedOperationException | Capability check |
-| Không kiểm `isSynchronizerUsageSupported` | UnsupportedOperationException | Capability check |
-| Coi `WAITING` là không giữ monitor | Thread có thể chờ latch khi vẫn giữ monitor | Đọc getLockedMonitors |
-| Coi `BLOCKED` là mọi ReentrantLock contention | AQS dùng park và WAITING | Phân biệt monitor/ownable lock |
-| Nhầm `getLockInfo` là khóa đang sở hữu | Đây là khóa đang đợi | Đọc getLockedMonitors/getLockedSynchronizers |
-| Ép `LockInfo` thành `MonitorInfo` | Ownable lock không có acquisition frame | Xem đúng contract |
-| Không kiểm lockedStackDepth âm | ArrayIndexOutOfBoundsException | Guard depth/frame |
-| Coi identityHashCode là ID duy nhất | Có va chạm, không bền qua restart | Correlation kèm context |
-| Gọi `findDeadlockedThreads()==null` là không có mọi deadlock | Không bao phủ DB/I/O/virtual | JFR/app traces/other diagnostics |
-| Dùng code tự tạo deadlock không có timeout | Treo JVM/CI | Isolated process hoặc controlled contention |
-| Tự bật contention monitoring ở mọi service | Chi phí và policy race | Chỉ khi cần và có owner |
-| Coi CPU nanoseconds là wall clock | Tính latency sai | Tách CPU và elapsed time |
-| Coi `getBlockedTime==-1` là thời gian âm | Sentinel không có dữ liệu | Hiển thị unavailable |
-| Hardcode tên ReentrantLock sync nội bộ | JVM implementation khác | Match có ngữ cảnh |
-| Không handle null `ThreadInfo[]` | NPE do terminated/virtual IDs | Null checks |
-| Tưởng scheduler MXBean là per-virtual stack profiler | Chỉ aggregate scheduler | JFR/jcmd |
-| Compile JDK24 extension trên JDK17 | Không có package/API | Tách target `--release` |
-| Đưa full thread dump vào API công khai | Lộ code/state nhạy cảm | AuthN/AuthZ, retention, redaction |
-| Đăng ký custom MBean rồi không unregister | Resource/namespace leak | finally/shutdown lifecycle |
-| Dùng MBeanServer snapshot để điều khiển threads | Race | Chỉ observability |
-| Poll cả JVM mỗi 1ms | Overhead | Có budget và incident-triggered sampling |
+| Treating every JMX bean as an MXBean | Different type mapping | Follow MXBean interface / Open Types |
+| Casting `HeapMemoryUsage` via JMX to `MemoryUsage` | Attribute is `CompositeData` | Cast to `CompositeData` or use typed proxy |
+| Hardcoding heap usage/GC counts in tests | Varies across runtimes | Assert invariants and sentinels |
+| Dividing by `MemoryUsage.getMax()==-1` | Wrong ratios | Guard against undefined `-1` |
+| Treating `getThreadCount` as total virtual threads | Incomplete view | `ThreadMXBean` tracks platform threads only |
+| Using `getThreadInfo(id)` to check lock ownership | Omits lock arrays | Use `getThreadInfo(ids,true,true)` |
+| Skipping `isObjectMonitorUsageSupported` | `UnsupportedOperationException` | Check capability first |
+| Skipping `isSynchronizerUsageSupported` | `UnsupportedOperationException` | Check capability first |
+| Assuming `WAITING` means zero monitors held | Thread may await a latch holding a monitor | Inspect `getLockedMonitors` |
+| Expecting `BLOCKED` for all `ReentrantLock` contention | AQS parks into `WAITING` | Distinguish monitors vs ownable locks |
+| Confusing `getLockInfo` with held locks | It is the awaited lock | Read `getLockedMonitors`/`getLockedSynchronizers` |
+| Casting `LockInfo` to `MonitorInfo` | Ownable locks lack acquisition frames | Follow contract |
+| Skipping negative `lockedStackDepth` check | `ArrayIndexOutOfBoundsException` | Bounds-check depth and frame |
+| Treating `identityHashCode` as a unique ID | Collides, not durable across restarts | Correlate with context |
+| Treating `findDeadlockedThreads()==null` as deadlock-free | Misses DB/I/O/virtual deadlocks | Combine JFR, app traces, other diagnostics |
+| Running unguarded deadlocks in tests | Hangs JVM/CI | Isolated process or controlled contention |
+| Enabling contention monitoring globally everywhere | Overhead and policy conflicts | Enable only when needed with clear owner |
+| Treating CPU nanoseconds as wall time | Wrong latency math | Separate CPU time from elapsed time |
+| Plotting `getBlockedTime==-1` as negative time | Unavailable sentinel | Display as unavailable |
+| Hardcoding internal `ReentrantLock` sync class names | Varies across JVMs | Match contextually |
+| Ignoring `null` elements in `ThreadInfo[]` | NPE on terminated/virtual IDs | Null-check entries |
+| Treating scheduler MXBean as a per-virtual-thread profiler | Scheduler aggregate only | Use JFR/`jcmd` |
+| Compiling JDK 24 extension on JDK 17 | Missing package/API | Separate `--release` targets |
+| Exposing raw full thread dumps on public APIs | Leaks code/state | Enforce AuthN/AuthZ, retention, redaction |
+| Registering custom MBean without unregistering | Resource/namespace leak | `finally`/shutdown lifecycle |
+| Using `MBeanServer` snapshots to control threads | Races | Keep strictly read-only observability |
+| Polling the entire JVM every 1 ms | High overhead | Budgeted/incident-triggered sampling |
 
-## 20. Checklist thực hành/kiểm thử
+## 20. Practice and Testing Checklist
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Heap usage read | used≥0, committed≥used |
-| Memory max unknown | Chấp nhận -1 |
-| ClassLoading bean | Loaded count dương |
-| Runtime bean | Uptime không âm |
-| OS bean | Available processors >0 |
-| GC beans | Danh sách có thể thay đổi theo GC/JVM |
-| CPU measurement disabled | Guard, không ép đọc hay bật bừa |
-| Platform MBeanServer | Built-in memory bean đã đăng ký |
-| JMX HeapMemoryUsage attribute | Mapped CompositeData |
-| Custom MXBean interface | Public, tên kết thúc MXBean |
-| Custom MXBean registration | ObjectName trong namespace riêng |
-| Custom getter | Proxy và getAttribute trả số đã cập nhật |
-| MXBean unregister | Không còn trong registry |
-| Object monitor support | Capability được kiểm |
-| Ownable sync support | Capability được kiểm |
-| Platform owner/contender IDs | Có trong ThreadMXBean |
-| Owner WAITING trong synchronized | Monitor vẫn owned |
-| MonitorInfo | Đúng identity và lockedStackFrame |
-| Stack depth | Index vào ThreadInfo stack |
-| ReentrantLock | LockInfo trong owned synchronizers |
-| Contender BLOCKED | getLockOwnerId trỏ owner |
-| Contender chưa acquire monitor | Không xuất hiện trong owned monitors |
-| Basic getThreadInfo(id) | Owned-lock arrays trống |
-| Controlled contention | Không tạo deadlock cycle |
-| Cleanup | Latch release, threads join thành công |
-| findDeadlockedThreads | Xử lý null/unsupported, không overclaim |
-| Virtual thread đang sống | ThreadMXBean getThreadInfo null |
-| dumpAllThreads | Không liệt kê virtual ID |
-| JDK24 VirtualThreadSchedulerMXBean | Scheduler gauges và ObjectName hợp lệ |
-| Scheduler unknown estimate | Chấp nhận -1 |
-| Thread snapshot nhiều lần | Không assume atomic business state |
-| JMX remote | Không mở ngoài policy |
-| Metrics backend | Có timestamp/units/sampling/cardinality |
+| Heap usage read | `used >= 0`, `committed >= used` |
+| Undefined max memory | Accepts `-1` |
+| ClassLoading bean | Loaded count positive |
+| Runtime bean | Uptime non-negative |
+| OS bean | Available processors > 0 |
+| GC beans | List may vary by GC/JVM |
+| CPU measurement disabled | Gated cleanly; never forced or silently toggled |
+| Platform `MBeanServer` | Built-in memory bean registered |
+| JMX `HeapMemoryUsage` attribute | Mapped `CompositeData` |
+| Custom MXBean interface | Public, named `*MXBean` |
+| Custom MXBean registration | `ObjectName` in dedicated namespace |
+| Custom getters | Proxy and `getAttribute` reflect updated counts |
+| MXBean unregistration | Removed from registry |
+| Object monitor support | Capability checked |
+| Ownable sync support | Capability checked |
+| Platform owner/contender IDs | Visible in `ThreadMXBean` |
+| Owner `WAITING` inside `synchronized` | Monitor still owned |
+| `MonitorInfo` | Correct identity and `lockedStackFrame` |
+| Stack depth | Valid index into `ThreadInfo` stack |
+| `ReentrantLock` | `LockInfo` in owned synchronizers |
+| Contender `BLOCKED` | `getLockOwnerId` points to owner |
+| Contender before acquiring monitor | Absent from its owned monitors |
+| Basic `getThreadInfo(id)` | Empty owned-lock arrays |
+| Controlled contention | No deadlock cycle created |
+| Cleanup | Latch released, threads join cleanly |
+| `findDeadlockedThreads` | Handles `null`/unsupported without overclaiming |
+| Live virtual thread | `ThreadMXBean.getThreadInfo` returns `null` |
+| `dumpAllThreads` | Omits virtual thread ID |
+| JDK 24 `VirtualThreadSchedulerMXBean` | Valid scheduler gauges and `ObjectName` |
+| Unknown scheduler estimate | Accepts `-1` |
+| Multiple thread snapshots | Never assumed to reflect atomic business state |
+| Remote JMX | Not opened outside policy |
+| Metrics backend | Includes timestamps, units, sampling, bounded cardinality |
 
-## 21. Tự kiểm tra kiến thức
+## 21. Knowledge Self-Check
 
-1. **MXBean dùng làm gì?** — Cung cấp interface quản lý/giám sát, hỗ trợ Open Type mapping.
-2. **Lấy platform MBeanServer?** — `ManagementFactory.getPlatformMBeanServer()`.
-3. **MemoryMXBean ObjectName là gì?** — `java.lang:type=Memory`.
-4. **ThreadMXBean ObjectName?** — `java.lang:type=Threading`.
-5. **`HeapMemoryUsage` qua MBeanServer có kiểu gì?** — `CompositeData`.
-6. **Typed MXBean proxy được tạo bằng gì?** — `JMX.newMXBeanProxy`.
-7. **Một custom MXBean cần gì?** — Public interface theo MXBean naming/annotation, compliant implementation và registerMBean.
-8. **Có nên mở remote JMX mặc định?** — Không.
-9. **Heap max có thể bằng -1 không?** — Có, unknown.
-10. **GC collection time có thể -1 không?** — Có, unsupported.
-11. **RuntimeMXBean uptime đo gì?** — JVM elapsed uptime.
-12. **getLoadedClassCount là số requests không?** — Không.
-13. **getThreadCount gồm virtual threads không?** — Không.
-14. **ThreadMXBean theo dõi loại threads nào?** — Platform threads.
-15. **Muốn nhận locked monitors từ ThreadInfo?** — Yêu cầu overload `getThreadInfo(ids,true,true)` với capability.
-16. **getLockedMonitors trả kiểu gì?** — `MonitorInfo[]`.
-17. **getLockedSynchronizers trả kiểu gì?** — `LockInfo[]`.
-18. **getLockInfo của contender mô tả gì?** — Lock nó đang chờ, không phải đang giữ.
-19. **getLockOwnerId có thể trả gì khi không biết owner?** — -1.
-20. **MonitorInfo.getLockedStackDepth là gì?** — Index trong ThreadInfo.getStackTrace.
-21. **LockInfo của ReentrantLock có getLockedStackFrame không?** — Không.
-22. **Một thread WAITING có thể vẫn giữ monitor?** — Có.
-23. **CountDownLatch.await có tự nhả synchronized monitor không?** — Không.
-24. **Object.wait trên đúng monitor có nhả monitor khi chờ không?** — Có.
-25. **BLOCKED và WAITING của AQS lock giống nhau không?** — Không.
-26. **Thread state có phản ánh exact CPU usage không?** — Không.
-27. **Blocked time -1 có nghĩa gì?** — Chưa bật/không có dữ liệu theo contract.
-28. **Có nên bật contention monitoring không xin phép owner JVM?** — Không.
-29. **Có thể suy từ một snapshot ra deadlock mọi hệ thống không?** — Không.
-30. **Sao không tạo deadlock vô thời hạn trong test?** — JVM/CI có thể treo, không dọn.
-31. **VirtualThreadSchedulerMXBean xuất hiện từ Java nào?** — Java 24.
-32. **Nó có cho per-virtual stack không?** — Không.
-33. **ThreadMXBean.getThreadInfo(virtualId) trả gì?** — Null.
-34. **getQueuedVirtualThreadCount có thể -1 không?** — Có, unknown estimate.
-35. **ThreadMXBean CPU time có cần support/enable flags không?** — Có.
-36. **Custom MXBean getter có nên phơi secrets không?** — Không.
-37. **Làm sao tránh MBean namespace collision?** — Domain/ObjectName riêng, register/unregister lifecycle.
-38. **Làm sao đánh giá lock contention kéo dài?** — Lặp snapshot có giới hạn + metrics/JFR.
-39. **Có thể dùng `isObjectMonitorUsageSupported` làm lock ownership proof không?** — Không, chỉ capability.
-40. **Nếu thread đã chết giữa lúc lấy ID và snapshot?** — Handle null, không retry vô hạn.
-41. **Có nên dùng MXBean để điều khiển việc acquire lock?** — Không.
-42. **Tại sao phân biệt LockInfo và MonitorInfo?** — Chỉ MonitorInfo có acquisition stack location.
-43. **Vì sao metric Count và Time khác nhau?** — Frequency vs duration; time cần bật monitoring.
-44. **MemoryMXBean và RuntimeMXBean thay profiler được không?** — Không, chỉ metrics/snapshots.
-45. **Khi nào xem JFR?** — Cần timeline/performance, locks, GC, allocations.
-46. **Một custom MXBean có đủ làm alerting chưa?** — Chưa, cần collector/storage/alerts.
-47. **Mục tiêu cuối khi thấy nhiều BLOCKED?** — Tìm lock owner và code path, xác định ảnh hưởng SLO và root cause.
+1. **What is an MXBean used for?** — Exposing management/monitoring interfaces with Open Type mapping.
+2. **How do you obtain the platform `MBeanServer`?** — `ManagementFactory.getPlatformMBeanServer()`.
+3. **What is `MemoryMXBean`'s `ObjectName`?** — `java.lang:type=Memory`.
+4. **What is `ThreadMXBean`'s `ObjectName`?** — `java.lang:type=Threading`.
+5. **What type does `HeapMemoryUsage` return via `MBeanServer`?** — `CompositeData`.
+6. **How is a typed MXBean proxy created?** — `JMX.newMXBeanProxy`.
+7. **What does a custom MXBean require?** — A public MXBean-compliant interface/annotation, compliant implementation, and `registerMBean`.
+8. **Should remote JMX be opened by default?** — No.
+9. **Can heap max equal -1?** — Yes, when undefined.
+10. **Can GC collection time equal -1?** — Yes, when unsupported.
+11. **What does `RuntimeMXBean` uptime measure?** — JVM elapsed uptime.
+12. **Does `getLoadedClassCount` measure request count?** — No.
+13. **Does `getThreadCount` include virtual threads?** — No.
+14. **Which threads does `ThreadMXBean` monitor?** — Platform threads.
+15. **How do you request locked monitors from `ThreadInfo`?** — Use `getThreadInfo(ids,true,true)` after checking capabilities.
+16. **What type does `getLockedMonitors` return?** — `MonitorInfo[]`.
+17. **What type does `getLockedSynchronizers` return?** — `LockInfo[]`.
+18. **What does a contender's `getLockInfo` describe?** — The lock it is waiting on, not locks it holds.
+19. **What can `getLockOwnerId` return when the owner is unknown?** — `-1`.
+20. **What is `MonitorInfo.getLockedStackDepth`?** — An index into `ThreadInfo.getStackTrace`.
+21. **Does a `ReentrantLock`'s `LockInfo` provide `getLockedStackFrame`?** — No.
+22. **Can a `WAITING` thread still hold a monitor?** — Yes.
+23. **Does `CountDownLatch.await` release an enclosing `synchronized` monitor?** — No.
+24. **Does `Object.wait` on that monitor release it while waiting?** — Yes.
+25. **Are `BLOCKED` and `WAITING` on an AQS lock the same?** — No.
+26. **Does thread state reflect exact CPU usage?** — No.
+27. **What does blocked time -1 mean?** — Disabled or unavailable per contract.
+28. **Should you enable contention monitoring without coordinating with the JVM owner?** — No.
+29. **Can a single snapshot prove zero deadlocks across an entire system?** — No.
+30. **Why avoid creating permanent deadlocks in tests?** — Hangs the JVM/CI and prevents cleanup.
+31. **Which Java version introduced `VirtualThreadSchedulerMXBean`?** — Java 24.
+32. **Does it return per-virtual-thread stacks?** — No.
+33. **What does `ThreadMXBean.getThreadInfo(virtualId)` return?** — `null`.
+34. **Can `getQueuedVirtualThreadCount` return -1?** — Yes, when unknown.
+35. **Does `ThreadMXBean` CPU time require checking support and enabled flags?** — Yes.
+36. **Should custom MXBean getters expose secrets?** — No.
+37. **How do you avoid MBean namespace collisions?** — Dedicated domain/`ObjectName` and register/unregister lifecycles.
+38. **How do you confirm sustained lock contention?** — Bounded repeated snapshots + metrics/JFR.
+39. **Is `isObjectMonitorUsageSupported` proof of lock ownership?** — No, only a capability check.
+40. **What if a thread exits between collecting its ID and taking a snapshot?** — Handle `null`; do not retry infinitely.
+41. **Should MXBeans be used to control lock acquisition?** — No.
+42. **Why distinguish `LockInfo` from `MonitorInfo`?** — Only `MonitorInfo` carries the acquisition stack frame.
+43. **Why do Count and Time metrics differ?** — Frequency vs duration; time requires contention monitoring enabled.
+44. **Do `MemoryMXBean` and `RuntimeMXBean` replace a profiler?** — No, only high-level metrics/snapshots.
+45. **When should you inspect JFR?** — When timelines, lock events, GC, or allocation profiles are needed.
+46. **Is a custom MXBean alone an alerting system?** — No; you need collectors, storage, and alert rules.
+47. **What is the ultimate goal when seeing many `BLOCKED` threads?** — Identify the lock owner and code path, quantify SLO impact, and fix the root cause.
 
-## 22. Tài liệu chính thức còn áp dụng
+## 22. Current Official Documentation
 
-- [Java SE 25 — ManagementFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ManagementFactory.html): các platform MXBeans, `getPlatformMBeanServer` và registered ObjectNames.
-- [Java SE 25 — MemoryMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap/nonheap usage và management.
-- [Java SE 25 — MemoryUsage](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryUsage.html): used/committed/max và undefined -1.
-- [Java SE 25 — RuntimeMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/RuntimeMXBean.html): uptime/start time và JVM identity.
+- [Java SE 25 — ManagementFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ManagementFactory.html): platform MXBeans, `getPlatformMBeanServer`, and registered `ObjectName`s.
+- [Java SE 25 — MemoryMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap/non-heap usage and management.
+- [Java SE 25 — MemoryUsage](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryUsage.html): `used`/`committed`/`max` and `-1` undefined sentinel.
+- [Java SE 25 — RuntimeMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/RuntimeMXBean.html): uptime/start time and JVM identity.
 - [Java SE 25 — ClassLoadingMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ClassLoadingMXBean.html): loaded/unloaded class counts.
 - [Java SE 25 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): GC count/time.
-- [Java SE 25 — ThreadMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ThreadMXBean.html): platform threads, ownership capabilities, thread CPU/blocked time và deadlock detection.
-- [Java SE 25 — ThreadInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ThreadInfo.html): thread state, waiting lock/owner, owned locks và stack.
-- [Java SE 25 — MonitorInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MonitorInfo.html): lockedStackDepth/lockedStackFrame.
-- [Java SE 25 — LockInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/LockInfo.html): class identity của locks/ownable synchronizers.
-- [Java SE 25 — JMX](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/JMX.html): `isMXBeanInterface` và `newMXBeanProxy`.
-- [Java SE 25 — MBeanServer](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/MBeanServer.html): register/unregister, getAttribute.
-- [Java SE 25 — Using the Platform MBean Server and Platform MXBeans](https://docs.oracle.com/en/java/javase/25/management/using-platform-mbean-server-and-platform-mxbeans.html): direct, proxy và indirect access.
-- [Java SE 25 — VirtualThreadSchedulerMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html): JDK24+ scheduler parallelism/pool/mounted/queued virtual-thread estimates.
-- [Java SE 25 — Thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html): `Thread.ofPlatform`, `Thread.ofVirtual`, `threadId` và trạng thái.
-- [Java SE 25 — java.lang.management package](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/package-summary.html): chuẩn MXBeans/Open Types.
-- [Java SE 25 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event recording và runtime observability.
-- [OpenJDK — JEP 444 Virtual Threads](https://openjdk.org/jeps/444): virtual threads chính thức từ Java 21.
+- [Java SE 25 — ThreadMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ThreadMXBean.html): platform threads, ownership capabilities, CPU/blocked time, and deadlock detection.
+- [Java SE 25 — ThreadInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ThreadInfo.html): thread state, waiting lock/owner, owned locks, and stack.
+- [Java SE 25 — MonitorInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MonitorInfo.html): `lockedStackDepth`/`lockedStackFrame`.
+- [Java SE 25 — LockInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/LockInfo.html): class identity of locks/ownable synchronizers.
+- [Java SE 25 — JMX](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/JMX.html): `isMXBeanInterface` and `newMXBeanProxy`.
+- [Java SE 25 — MBeanServer](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/MBeanServer.html): register/unregister, `getAttribute`.
+- [Java SE 25 — Using the Platform MBean Server and Platform MXBeans](https://docs.oracle.com/en/java/javase/25/management/using-platform-mbean-server-and-platform-mxbeans.html): direct, proxy, and indirect access.
+- [Java SE 25 — VirtualThreadSchedulerMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html): JDK 24+ scheduler parallelism/pool/mounted/queued virtual-thread estimates.
+- [Java SE 25 — Thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html): `Thread.ofPlatform`, `Thread.ofVirtual`, `threadId`, and states.
+- [Java SE 25 — java.lang.management package](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/package-summary.html): MXBeans/Open Types standard.
+- [Java SE 25 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event recording and runtime observability.
+- [OpenJDK — JEP 444 Virtual Threads](https://openjdk.org/jeps/444): virtual threads standard since Java 21.
 
-**Kết luận:** Quan sát chỉ số JVM bằng `ManagementFactory` và JMX MXBeans cho biết heap, uptime, loaded classes, GC, số platform threads và counters nghiệp vụ; nhưng metrics tổng hợp không tự chỉ ra ai giữ khóa. Để phân tích contention, dùng `ThreadMXBean.getThreadInfo(ids,true,true)` sau capability checks, đọc **khóa đang chờ** bằng `getLockInfo/getLockOwnerId` và **khóa đang giữ** bằng `getLockedMonitors/getLockedSynchronizers`; với `MonitorInfo` có thể truy về acquisition stack frame. Mọi kết quả đều là snapshot chứ không phải synchronization control. Đặc biệt, `ThreadMXBean` không bao phủ virtual threads; JDK 24+ bổ sung `VirtualThreadSchedulerMXBean` cho scheduler aggregates. Muốn production-grade observability, cần ghép snapshots với metrics có units/timestamps, JFR, context-aware tracing, sampling, giới hạn overhead và bảo mật quyền truy cập JMX.
+**Conclusion:** Observing JVM metrics via `ManagementFactory` and JMX MXBeans exposes heap, uptime, loaded classes, GC, platform thread counts, and business counters — yet aggregate metrics alone never reveal who holds a lock. To diagnose contention, call `ThreadMXBean.getThreadInfo(ids,true,true)` after capability checks, inspect **awaited locks** via `getLockInfo`/`getLockOwnerId` and **held locks** via `getLockedMonitors`/`getLockedSynchronizers`; `MonitorInfo` can trace back to the acquisition stack frame. All results are point-in-time snapshots, never synchronization controls. Notably, `ThreadMXBean` excludes virtual threads; JDK 24+ adds `VirtualThreadSchedulerMXBean` for scheduler aggregates. Production-grade observability pairs snapshots with timestamped unit-consistent metrics, JFR, context-aware tracing, bounded sampling, overhead budgets, and secured JMX access.

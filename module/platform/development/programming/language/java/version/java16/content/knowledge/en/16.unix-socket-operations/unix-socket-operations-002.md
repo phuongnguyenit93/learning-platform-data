@@ -1,23 +1,23 @@
-# Dọn socket pathname sau khi server đóng và xử lý tệp còn sót
+# Cleaning Up Socket Pathnames After Server Close and Handling Leftover Files
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Vận hành socket  
-**Áp dụng:** Java 16 trở lên; ví dụ pathname và quyền filesystem tập trung vào Linux/POSIX hiện đại.
+**Chapter:** Socket Operations  
+**Applies to:** Java 16 and later; pathname and filesystem permission examples focus on modern Linux/POSIX.
 
-Unix-domain socket dùng pathname trong filesystem để các tiến trình tìm thấy endpoint IPC. Khi server bind một `ServerSocketChannel` vào `UnixDomainSocketAddress` có đường dẫn, hệ điều hành tạo một socket file tương ứng. **Đóng channel không tự xóa socket file này.** File vẫn tồn tại và lần bind tiếp theo vào cùng pathname sẽ thất bại cho đến khi entry cũ được xóa.
+Unix-domain sockets use a filesystem pathname for processes to locate the IPC endpoint. When a server binds a `ServerSocketChannel` to a `UnixDomainSocketAddress` with a path, the operating system creates a corresponding socket file. **Closing the channel does not automatically delete this socket file.** The file remains, and the next bind to the same pathname will fail until the old entry is deleted.
 
-Vì vậy, vòng đời một server pathname socket có hai phần độc lập:
+Therefore, the lifecycle of a pathname socket server has two independent parts:
 
-1. Đóng channel để ngừng lắng nghe và giải phóng socket đang mở.
-2. Xóa pathname sau khi channel đã đóng để giải phóng tên trong filesystem.
+1. Close the channel to stop listening and release the open socket.
+2. Delete the pathname after the channel has closed to free the name in the filesystem.
 
-Ứng dụng cần xử lý cả shutdown bình thường lẫn trường hợp JVM hoặc máy chủ dừng đột ngột khiến socket file còn sót. Việc dọn file cũ phải dựa trên quyền sở hữu và trạng thái tiến trình; không xóa mù quáng một pathname chỉ vì bind gặp lỗi.
+Applications must handle both normal shutdown and cases where the JVM or host stops unexpectedly, leaving a leftover socket file. Cleaning up old files must be based on ownership and process state; never blindly delete a pathname just because a bind failed.
 
-## 1. Vì sao socket file vẫn còn sau khi đóng channel?
+## 1. Why does the socket file remain after closing the channel?
 
-Với TCP, đóng socket giải phóng endpoint mạng để có thể bind lại theo các quy tắc TCP/IP. Với Unix-domain socket dùng pathname, socket file là một entry riêng trong filesystem. Nó tồn tại độc lập với vòng đời của channel.
+With TCP, closing a socket releases the network endpoint so it can be bound again according to TCP/IP rules. With pathname Unix-domain sockets, the socket file is a separate entry in the filesystem. It exists independently of the channel's lifecycle.
 
-Ví dụ:
+Example:
 
 ```java
 import java.io.IOException;
@@ -32,20 +32,20 @@ static void startAndCloseServer() throws IOException {
     try (ServerSocketChannel server =
              ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
         server.bind(UnixDomainSocketAddress.of(socketPath));
-        // Phục vụ client...
+        // Serve clients...
     }
 
-    // Channel đã đóng, nhưng pathname vẫn còn trong filesystem.
+    // The channel is closed, but the pathname still remains in the filesystem.
 }
 ```
 
-Sau khi khối `try-with-resources` kết thúc, channel được đóng. Tuy nhiên, pathname `/run/myapp/service.sock` vẫn cần được xóa rõ ràng. Nếu server khởi động lại và bind cùng pathname khi entry này còn tồn tại, thao tác bind có thể thất bại với lỗi I/O như “address already in use” hoặc lỗi tương đương tùy hệ điều hành.
+After the `try-with-resources` block finishes, the channel is closed. However, the pathname `/run/myapp/service.sock` still needs to be deleted explicitly. If the server restarts and binds the same pathname while this entry still exists, the bind operation may fail with an I/O error such as "address already in use" or an equivalent error depending on the operating system.
 
-Quy tắc này áp dụng cả khi server dùng `bind(null)` để được hệ thống cấp một pathname tạm tự động. Địa chỉ được cấp cũng có socket file và file đó vẫn tồn tại sau khi channel đóng.
+This rule also applies when the server uses `bind(null)` to have the system automatically assign a temporary pathname. The assigned address also has a socket file, and that file still remains after the channel closes.
 
-## 2. Đóng channel trước, xóa pathname sau
+## 2. Close the channel first, delete the pathname afterward
 
-Với pathname cố định do ứng dụng quản lý, có thể dùng cờ để chỉ dọn file nếu lần bind của chính tiến trình đã thành công:
+For a fixed pathname managed by the application, you can use a flag to clean up the file only if this process's own bind succeeded:
 
 ```java
 import java.io.IOException;
@@ -72,40 +72,40 @@ static void runServer(Path socketPath) throws IOException {
 }
 
 static void serve(ServerSocketChannel server) throws IOException {
-    // Vòng lặp accept và xử lý kết nối của ứng dụng.
+    // Application's accept loop and connection handling.
 }
 ```
 
-Thứ tự ở đây rất quan trọng:
+The order here is critical:
 
-1. `bind` thành công, server sở hữu pathname.
-2. Server phục vụ client.
-3. Khi thoát khỏi khối `try-with-resources`, Java đóng `ServerSocketChannel`.
-4. Khối `finally` chạy sau khi resource đã đóng và gọi `Files.deleteIfExists`.
+1. `bind` succeeds, and the server owns the pathname.
+2. The server serves clients.
+3. Upon exiting the `try-with-resources` block, Java closes `ServerSocketChannel`.
+4. The `finally` block runs after the resource has closed and calls `Files.deleteIfExists`.
 
-Cờ `bound` ngăn ứng dụng xóa một pathname cũ nếu `bind` thất bại. Nếu pathname đã tồn tại trước khi server chạy, lỗi bind không chứng minh file đó thuộc tiến trình hiện tại.
+The `bound` flag prevents the application from deleting a pre-existing pathname if `bind` fails. If the pathname already existed before the server ran, a bind error does not prove that the file belongs to the current process.
 
-`Files.deleteIfExists` trả về `false` nếu file không còn tồn tại và `true` nếu xóa được. Phương thức có thể ném `IOException` hoặc `SecurityException` nếu không thể xóa. Trong code production, cần ghi nhận lỗi cleanup; nếu cả xử lý server và xóa file đều thất bại, hãy giữ lỗi chính và gắn lỗi cleanup bằng `Throwable.addSuppressed` thay vì vô tình che mất nguyên nhân ban đầu.
+`Files.deleteIfExists` returns `false` if the file no longer exists and `true` if it was deleted. The method can throw `IOException` or `SecurityException` if deletion is not possible. In production code, log cleanup errors; if both server handling and file deletion fail, preserve the primary error and attach the cleanup error using `Throwable.addSuppressed` instead of accidentally masking the original cause.
 
-## 3. Xử lý lỗi trong quá trình khởi tạo và shutdown
+## 3. Handling errors during startup and shutdown
 
-Không phải mọi lần chạy đều đi đến trạng thái server đã bind:
+Not every run reaches the state where the server has bound:
 
-| Tình huống | Có nên xóa pathname? | Lý do |
+| Situation | Should the pathname be deleted? | Reason |
 | --- | --- | --- |
-| `bind` thất bại vì pathname đã tồn tại | Không tự xóa | Pathname có thể thuộc server khác hoặc một file không liên quan. |
-| `bind` thành công, server dừng bình thường | Có, sau khi đóng channel | Đây là pathname do instance hiện tại tạo. |
-| `bind` thành công, xử lý request ném exception | Có, trong cleanup sau khi đóng channel | Cần giải phóng pathname của instance hiện tại. |
-| JVM bị kill cưỡng bức hoặc máy mất điện | Cleanup trong Java có thể không chạy | Cần quy trình khôi phục stale pathname khi khởi động lại. |
-| Xóa pathname thất bại do quyền hoặc filesystem | Không giả định đã sạch | Ghi log/alert và xử lý trước lần bind tiếp theo. |
+| `bind` fails because the pathname already exists | Do not delete automatically | The pathname may belong to another server or an unrelated file. |
+| `bind` succeeds, server stops normally | Yes, after closing the channel | This is the pathname created by the current instance. |
+| `bind` succeeds, request handling throws an exception | Yes, in cleanup after closing the channel | Must release the current instance's pathname. |
+| JVM is forcibly killed or machine loses power | Java cleanup may not run | A stale pathname recovery procedure is needed on restart. |
+| Deleting the pathname fails due to permissions or filesystem | Do not assume it is clean | Log/alert and resolve before the next bind. |
 
-Đóng channel và xóa pathname là hai thao tác riêng. Đóng channel không xóa file; xóa file cũng không thay thế việc đóng channel. Nếu xóa pathname khi server vẫn đang chạy, client mới có thể không còn tìm được endpoint qua tên đó, dù channel vẫn mở và các kết nối đã thiết lập có thể tiếp tục tồn tại.
+Closing the channel and deleting the pathname are two separate operations. Closing the channel does not delete the file; deleting the file also does not replace closing the channel. If the pathname is deleted while the server is still running, new clients may no longer find the endpoint by that name, even though the channel remains open and established connections may continue to exist.
 
-Khi server quản lý các channel client đã accept, cần đóng hoặc drain chúng theo chính sách shutdown riêng. Đóng server channel chỉ dừng listener; không tự động thay thế quy trình kết thúc mọi phiên client do ứng dụng quản lý.
+When the server manages accepted client channels, close or drain them according to a separate shutdown policy. Closing the server channel only stops the listener; it does not automatically replace the procedure for terminating all application-managed client sessions.
 
-## 4. Xóa socket file khi dùng bind(null)
+## 4. Deleting the socket file when using bind(null)
 
-`ServerSocketChannel.bind(null)` yêu cầu hệ thống tự chọn một pathname duy nhất trong thư mục tạm. Lấy địa chỉ thực tế bằng `getLocalAddress()` để biết file cần xóa:
+`ServerSocketChannel.bind(null)` asks the system to choose a unique pathname automatically in a temporary directory. Retrieve the actual address using `getLocalAddress()` to know which file to delete:
 
 ```java
 import java.io.IOException;
@@ -138,26 +138,26 @@ static void runWithAutomaticPath() throws IOException {
 }
 ```
 
-Đường dẫn thư mục dùng cho socket tự động có thể được cấu hình bằng networking property `jdk.net.unixdomain.tmpdir` trong `conf/net.properties` hoặc system property cùng tên khi khởi chạy JVM. Nếu không cấu hình, JVM chọn vị trí tạm theo quy tắc của nền tảng và có thể dùng `java.io.tmpdir` làm phương án tiếp theo. Đường dẫn thực tế phải được lấy từ `getLocalAddress()`, không tự ghép tên file để đoán.
+The directory path used for automatic sockets can be configured via the `jdk.net.unixdomain.tmpdir` networking property in `conf/net.properties` or a system property of the same name when launching the JVM. If not configured, the JVM selects a temporary location according to platform rules and may fall back to `java.io.tmpdir`. The actual path must be obtained from `getLocalAddress()`, not by constructing a filename to guess.
 
-Client `SocketChannel` kết nối mà không gọi `bind` trước thường có socket cục bộ unnamed, không có pathname file để dọn. Quy trình cleanup pathname chủ yếu áp dụng cho server đã bind vào địa chỉ có tên và client nào chủ động bind vào pathname.
+A client `SocketChannel` that connects without calling `bind` first typically has an unnamed local socket, with no file pathname to clean up. The pathname cleanup procedure primarily applies to servers bound to a named address and any client that explicitly binds to a pathname.
 
-## 5. Vì sao không nên xóa mù quáng pathname còn sót?
+## 5. Why shouldn't leftover pathnames be deleted blindly?
 
-Giả sử server mới gặp lỗi bind vì `service.sock` đã tồn tại. Không thể kết luận file đó chắc chắn là socket cũ:
+Suppose a new server encounters a bind error because `service.sock` already exists. You cannot conclude that the file is definitely an old socket:
 
-- Một instance service khác có thể vẫn đang chạy và sử dụng pathname đó.
-- Pathname có thể là regular file, directory, FIFO hoặc symbolic link do thao tác sai hoặc tiến trình khác tạo.
-- Một tiến trình khác có thể thay thế entry giữa lúc ứng dụng kiểm tra và lúc xóa.
-- Nhiều instance có thể cùng khởi động, cùng kiểm tra pathname và cùng cố dọn.
+- Another service instance may still be running and using that pathname.
+- The pathname may be a regular file, directory, FIFO, or symbolic link created by mistake or by another process.
+- Another process may replace the entry between the time the application checks and the time it deletes.
+- Multiple instances may start simultaneously, inspect the same pathname, and attempt to clean it up at the same time.
 
-Nếu xóa pathname của server đang hoạt động, endpoint sẽ mất tên trong filesystem. Các client mới không thể kết nối theo pathname cũ; instance đang chạy có thể vẫn giữ socket mở nhưng không còn được tìm thấy qua tên đó.
+If you delete the pathname of a running server, the endpoint loses its name in the filesystem. New clients cannot connect via the old pathname; the running instance may still keep the socket open but can no longer be reached by that name.
 
-**Nguyên tắc:** chỉ xóa pathname mà tiến trình hiện tại đã bind thành công và sở hữu trong vòng đời của nó. Với file còn sót từ lần chạy trước, phải có cơ chế xác minh và phối hợp instance trước khi xóa.
+**Rule:** only delete a pathname that the current process successfully bound and owns during its lifecycle. For leftover files from a previous run, there must be a verification and instance coordination mechanism before deletion.
 
-## 6. Kiểm tra file còn sót mà không đi theo symbolic link
+## 6. Inspecting leftover files without following symbolic links
 
-Khi cần điều tra pathname tồn tại trước khi khởi động, hãy đọc thuộc tính mà không follow symbolic link:
+When you need to inspect an existing pathname before startup, read attributes without following symbolic links:
 
 ```java
 import java.io.IOException;
@@ -188,28 +188,28 @@ static void inspectExistingPath(Path socketPath) throws IOException {
     }
 
     if (attributes.isOther()) {
-        // Đây là một loại file đặc biệt; cần xác minh sâu hơn
-        // bằng metadata phù hợp với hệ điều hành trước khi xóa.
+        // This is a special file type; verify further
+        // using OS-appropriate metadata before deleting.
     }
 }
 ```
 
-`BasicFileAttributes.isOther()` chỉ cho biết entry không phải regular file, directory hoặc symbolic link. Nó không phải một phép kiểm tra portable để khẳng định entry đó chắc chắn là Unix-domain socket; FIFO và một số loại special file khác cũng có thể thuộc nhóm này.
+`BasicFileAttributes.isOther()` only indicates that the entry is not a regular file, directory, or symbolic link. It is not a portable check to confirm the entry is definitely a Unix-domain socket; FIFOs and some other special file types can also belong to this group.
 
-Java NIO chuẩn không cung cấp một phương thức portable tên như `isSocketFile()` cho mọi filesystem. Nếu cần xác minh loại socket file stale, dùng metadata đặc thù nền tảng hoặc công cụ quản trị phù hợp. Trên Unix-like system, có thể kiểm tra file type qua công cụ hệ điều hành; không lấy kết quả `isOther()` làm lý do duy nhất để xóa.
+Standard Java NIO does not provide a portable method like `isSocketFile()` across all filesystems. If you need to verify the type of a stale socket file, use platform-specific metadata or appropriate administrative tools. On Unix-like systems, you can check the file type via operating system tools; do not use the `isOther()` result as the sole reason for deletion.
 
-Có thể kiểm tra owner bằng `Files.getOwner(path, NOFOLLOW_LINKS)` và so sánh với service account mong đợi. Tuy nhiên, owner đúng vẫn chưa chứng minh socket không còn được một process sống sử dụng. Cần kết hợp kiểm tra owner, thư mục cha, trạng thái instance và cơ chế khóa/điều phối.
+You can check the owner using `Files.getOwner(path, NOFOLLOW_LINKS)` and compare it with the expected service account. However, a matching owner still does not prove the socket is no longer used by a live process. You must combine checks on the owner, parent directory, instance state, and a locking/coordination mechanism.
 
-## 7. Dùng thư mục runtime riêng và khóa instance
+## 7. Use a dedicated runtime directory and an instance lock
 
-Một cách giảm rủi ro race khi cleanup là đặt socket trong thư mục runtime riêng:
+One way to reduce cleanup race risks is to place the socket in a dedicated runtime directory:
 
-- Thư mục do service account sở hữu.
-- User không tin cậy không có quyền tạo, xóa hoặc đổi tên entry trong thư mục.
-- Socket pathname cố định chỉ được một instance quản lý tại một thời điểm.
-- Quy trình startup/shutdown cùng tuân thủ một cơ chế khóa.
+- The directory is owned by the service account.
+- Untrusted users do not have permission to create, delete, or rename entries in the directory.
+- A fixed socket pathname is managed by only one instance at a time.
+- Startup/shutdown procedures adhere to the same locking mechanism.
 
-Với nhiều tiến trình có thể khởi động cùng lúc, có thể dùng file lock trên một lock file riêng trong thư mục runtime:
+When multiple processes might start simultaneously, you can use a file lock on a separate lock file inside the runtime directory:
 
 ```java
 import java.io.IOException;
@@ -230,102 +230,102 @@ static void runAsSingleInstance(Path lockPath) throws IOException {
             throw new IOException("Another service instance holds the lock");
         }
 
-        // Chỉ instance giữ lock mới được kiểm tra/dọn stale path,
-        // bind socket, phục vụ request và cleanup pathname.
+        // Only the instance holding the lock may check/clean up stale paths,
+        // bind the socket, serve requests, and clean up the pathname.
     }
 }
 ```
 
-`FileLock` là khóa ở mức hệ điều hành và thường được dùng để phối hợp các process cùng tuân thủ quy ước khóa. Nó không phải cơ chế ngăn mọi process không hợp tác truy cập pathname. `tryLock()` cũng có thể ném `OverlappingFileLockException` nếu cùng JVM đã giữ khóa chồng lấn.
+`FileLock` is an operating-system-level lock and is commonly used to coordinate processes that follow a locking convention. It is not a mechanism that prevents uncooperative processes from accessing the pathname. `tryLock()` can also throw `OverlappingFileLockException` if the same JVM already holds an overlapping lock.
 
-Không xóa lock file trong khi khóa còn được giữ. Việc xóa và tạo lại lock file có thể khiến các process khóa những file object khác nhau dù pathname giống nhau. Giữ lock file ổn định trong thư mục runtime; chỉ quản lý vòng đời thư mục khi chắc chắn không còn instance sử dụng.
+Do not delete the lock file while the lock is still held. Deleting and recreating the lock file can cause processes to lock different file objects even though the pathname is the same. Keep the lock file stable in the runtime directory; only manage the directory's lifecycle when certain no instance is using it.
 
-Nếu dùng service manager có khả năng tạo và dọn runtime directory theo vòng đời service, hãy tận dụng cơ chế đó thay cho tự xây dựng một quy trình phức tạp. Dù vậy, ứng dụng vẫn cần hiểu pathname socket tồn tại độc lập với channel và không giả định close tự xóa file.
+If you use a service manager capable of creating and cleaning up a runtime directory according to the service lifecycle, leverage that mechanism instead of building a complex procedure yourself. Even so, the application still needs to understand that the socket pathname exists independently of the channel and not assume close automatically deletes the file.
 
-## 8. Cẩn thận với race giữa kiểm tra, bind và delete
+## 8. Watch out for races between check, bind, and delete
 
-Một chuỗi thao tác kiểu sau không an toàn trong thư mục mà user khác có quyền ghi:
+A sequence like the following is unsafe in a directory where other users have write permission:
 
-1. Kiểm tra pathname tồn tại.
-2. Xác định file có vẻ là socket cũ.
-3. Xóa pathname.
-4. Bind socket mới.
+1. Check whether the pathname exists.
+2. Determine the file appears to be an old socket.
+3. Delete the pathname.
+4. Bind a new socket.
 
-Một process khác có thể thay thế entry giữa bước kiểm tra và bước xóa. Đây là dạng time-of-check to time-of-use (*TOCTOU*). `NOFOLLOW_LINKS` giúp không đi theo symbolic link khi đọc thuộc tính, nhưng không biến cả chuỗi kiểm tra và xóa thành một thao tác nguyên tử.
+Another process can replace the entry between the check step and the delete step. This is a time-of-check to time-of-use (*TOCTOU*) issue. `NOFOLLOW_LINKS` avoids following symbolic links when reading attributes, but it does not turn the entire check-and-delete sequence into an atomic operation.
 
-Giảm rủi ro bằng cách:
+Reduce the risk by:
 
-- Giữ thư mục cha chỉ cho service account hoặc quản trị viên tin cậy ghi.
-- Khóa single-instance trước khi kiểm tra và dọn.
-- Không dùng pathname trong thư mục dùng chung có quyền ghi rộng.
-- Chỉ xóa entry đã xác minh theo quy tắc của nền tảng.
-- Không cho client group quyền quản lý entry trong thư mục chứa socket.
+- Keeping the parent directory writable only by the service account or trusted administrators.
+- Acquiring a single-instance lock before checking and cleaning up.
+- Avoiding pathnames in shared directories with broad write permissions.
+- Deleting only entries verified according to platform rules.
+- Not granting the client group permission to manage entries in the socket directory.
 
-Nếu không thể chứng minh pathname là stale và thuộc service, dừng khởi động với lỗi rõ ràng để quản trị viên xử lý. Dừng an toàn tốt hơn xóa nhầm endpoint của process khác.
+If you cannot prove the pathname is stale and belongs to the service, halt startup with a clear error for an administrator to handle. Failing safely is better than accidentally deleting another process's endpoint.
 
-## 9. Shutdown hook và crash recovery
+## 9. Shutdown hooks and crash recovery
 
-Có thể đăng ký shutdown hook để yêu cầu server đóng channel và xóa pathname khi JVM shutdown bình thường. Nhưng shutdown hook không được bảo đảm chạy trong mọi tình huống:
+You can register a shutdown hook to request the server to close the channel and delete the pathname during normal JVM shutdown. However, shutdown hooks are not guaranteed to run in every scenario:
 
-- Process bị kill cưỡng bức.
-- JVM crash hoặc native process crash.
-- Máy mất điện hoặc kernel dừng đột ngột.
-- Container bị dừng theo cách không cho JVM đủ thời gian shutdown.
+- The process is forcibly killed.
+- The JVM crashes or a native process crashes.
+- The machine loses power or the kernel halts unexpectedly.
+- A container is stopped in a way that does not give the JVM enough time to shut down.
 
-Vì thế, shutdown hook chỉ là lớp cleanup bổ sung. Không dựa duy nhất vào hook hoặc `deleteOnExit` để xử lý stale socket. Startup vẫn phải có quy trình nhận diện trạng thái cũ và xác minh quyền sở hữu trước khi dọn.
+Therefore, a shutdown hook is only a supplemental cleanup layer. Do not rely solely on hooks or `deleteOnExit` to handle stale sockets. Startup must still have a procedure to identify old state and verify ownership before cleaning up.
 
-Nếu service chạy dưới systemd hoặc một service manager tương tự, có thể cấu hình runtime directory được quản lý theo vòng đời service. Điều này giúp dọn cả thư mục khi service dừng theo quy trình quản lý, nhưng cần cấu hình rõ quyền owner/group và bảo đảm thư mục không chứa dữ liệu khác cần giữ lại.
+If the service runs under systemd or a similar service manager, you can configure a runtime directory managed according to the service lifecycle. This helps clean up the whole directory when the service stops through the management procedure, but you must explicitly configure owner/group permissions and ensure the directory does not contain other data that must be retained.
 
-## 10. Giới hạn và trường hợp đặc biệt của pathname
+## 10. Pathname limits and edge cases
 
-Một số điểm cần nhớ khi quản lý socket file:
+Several points to remember when managing socket files:
 
-- Độ dài pathname Unix-domain socket bị giới hạn theo hệ điều hành; giới hạn thường xấp xỉ 100 byte nhưng khác nhau theo nền tảng. Thư mục tạm quá dài có thể khiến bind tự động thất bại.
-- `bind(null)` tạo địa chỉ tự động cho server; lấy đường dẫn từ `getLocalAddress()` để cleanup.
-- Client kết nối không bind local pathname thường là unnamed, không có socket file cục bộ cần xóa.
-- File socket có thể còn sau khi process dừng đột ngột; lần bind tiếp theo vào tên đó không tự ghi đè file cũ.
-- Việc xóa pathname cần quyền trên thư mục cha, không chỉ quyền trên socket file.
-- Filesystem, container mount và namespace có thể ảnh hưởng đến pathname mà server nhìn thấy.
+- Unix-domain socket pathname length is limited by the operating system; the limit is typically around 100 bytes but varies by platform. An overly long temporary directory can cause automatic binding to fail.
+- `bind(null)` creates an automatic address for the server; retrieve the path from `getLocalAddress()` for cleanup.
+- Clients connecting without binding a local pathname are typically unnamed and have no local socket file to delete.
+- A socket file may remain after a process stops abruptly; the next bind to that name does not automatically overwrite the old file.
+- Deleting a pathname requires permission on the parent directory, not just permission on the socket file.
+- Filesystems, container mounts, and namespaces can affect the pathname seen by the server.
 
-Đối với pathname cố định, nên đặt socket trong thư mục runtime chuyên dụng với đường dẫn ngắn và quyền hạn chế. Tránh đặt socket sâu trong cây thư mục dài không cần thiết.
+For a fixed pathname, place the socket in a dedicated runtime directory with a short path and restricted permissions. Avoid placing sockets deep inside an unnecessarily long directory tree.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Common misconceptions to avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| Đóng `ServerSocketChannel` tự xóa socket file. | **Sai** | Pathname vẫn tồn tại sau khi channel đóng. |
-| Chỉ cần gọi `Files.deleteIfExists` trước khi đóng channel. | **Sai** | Phải đóng channel trước rồi mới xóa pathname. |
-| Bind thất bại nghĩa là pathname cũ chắc chắn là socket stale. | **Sai** | Có thể là server đang hoạt động hoặc file khác loại. |
-| `bind(null)` không tạo file cần cleanup. | **Sai** | Server được tự động bind vào pathname tạm và file vẫn tồn tại sau close. |
-| `BasicFileAttributes.isOther()` chứng minh file là Unix socket. | **Sai** | Nó chỉ phân loại chung các special file. |
-| Shutdown hook luôn chạy khi process kết thúc. | **Sai** | Crash hoặc kill cưỡng bức có thể bỏ qua cleanup. |
-| Thư mục runtime riêng và single-instance lock giảm race khi cleanup. | **Đúng** | Chúng giới hạn quyền thay thế pathname và phối hợp các instance hợp tác. |
-| Xóa socket pathname khi listener vẫn chạy là vô hại. | **Sai** | Client mới có thể mất khả năng tìm endpoint theo tên. |
+| Closing `ServerSocketChannel` automatically deletes the socket file. | **False** | The pathname remains after the channel closes. |
+| Just call `Files.deleteIfExists` before closing the channel. | **False** | You must close the channel first and then delete the pathname. |
+| A failed bind means the old pathname is definitely a stale socket. | **False** | It could be a running server or a file of another type. |
+| `bind(null)` does not create a file needing cleanup. | **False** | The server is automatically bound to a temporary pathname and the file remains after close. |
+| `BasicFileAttributes.isOther()` proves the file is a Unix socket. | **False** | It only generally classifies special files. |
+| Shutdown hooks always run when a process terminates. | **False** | Crashes or forced kills can bypass cleanup. |
+| A dedicated runtime directory and single-instance lock reduce cleanup races. | **True** | They limit permissions to replace the pathname and coordinate cooperative instances. |
+| Deleting the socket pathname while the listener is still running is harmless. | **False** | New clients may lose the ability to find the endpoint by name. |
 
-## 12. Checklist dọn socket pathname
+## 12. Socket pathname cleanup checklist
 
-1. Server đã bind pathname cố định hay dùng `bind(null)`?
-2. Đã lưu chính xác pathname sau khi bind, kể cả địa chỉ tự động chưa?
-3. Channel có được đóng trước khi gọi `Files.deleteIfExists` không?
-4. Chỉ cleanup khi bind của instance hiện tại đã thành công không?
-5. Nếu bind thất bại, có tránh xóa pathname chưa xác minh không?
-6. Startup có kiểm tra file hiện có mà không follow symbolic link không?
-7. Có phân biệt `isOther()` với xác nhận socket file thật không?
-8. Owner và quyền của thư mục cha có giới hạn process có thể thay pathname không?
-9. Nhiều instance có được phối hợp bằng lock hoặc service manager không?
-10. Cleanup có xử lý lỗi mà không che mất exception ban đầu không?
-11. Có quy trình recovery khi JVM crash hoặc máy dừng đột ngột không?
-12. Có tránh dựa duy nhất vào shutdown hook hoặc `deleteOnExit` không?
+1. Does the server bind a fixed pathname or use `bind(null)`?
+2. Is the exact pathname saved after binding, including automatic addresses?
+3. Is the channel closed before calling `Files.deleteIfExists`?
+4. Does cleanup run only when the current instance's bind succeeded?
+5. If binding fails, does it avoid deleting an unverified pathname?
+6. Does startup inspect existing files without following symbolic links?
+7. Is `isOther()` distinguished from confirming an actual socket file?
+8. Do the parent directory's owner and permissions restrict which processes can replace the pathname?
+9. Are multiple instances coordinated via a lock or service manager?
+10. Does cleanup handle errors without masking the original exception?
+11. Is there a recovery procedure when the JVM crashes or the machine stops abruptly?
+12. Do you avoid relying solely on shutdown hooks or `deleteOnExit`?
 
-**Ghi nhớ:** Socket pathname tồn tại sau khi `ServerSocketChannel` đóng và phải được xóa riêng trước lần bind tiếp theo. Khi shutdown bình thường, đóng channel rồi mới xóa pathname do instance đã bind thành công. Khi khởi động và gặp file cũ, xác minh loại file, owner, thư mục cha và trạng thái instance; dùng thư mục runtime riêng cùng cơ chế single-instance để tránh race. Không xóa mù quáng một pathname có thể thuộc server đang chạy.
+**Key takeaway:** A socket pathname persists after `ServerSocketChannel` closes and must be deleted separately before the next bind. On normal shutdown, close the channel first and then delete the pathname that the instance successfully bound. When starting up and encountering an old file, verify the file type, owner, parent directory, and instance state; use a dedicated runtime directory along with a single-instance mechanism to avoid races. Do not blindly delete a pathname that may belong to a running server.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 26 API — `ServerSocketChannel.bind`, pathname socket tồn tại sau khi channel đóng](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html).
+- [Java SE 26 API — `ServerSocketChannel.bind`, pathname sockets persist after channel close](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html).
 - [Java SE 26 API — `SocketChannel`, Unix-domain socket file lifecycle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html).
 - [Java SE 26 API — `Files.deleteIfExists`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#deleteIfExists(java.nio.file.Path)).
 - [Java SE 26 API — `BasicFileAttributes`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html).
 - [Java SE 26 API — `FileLock`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileLock.html).
-- [Java SE 26 Networking Properties — `jdk.net.unixdomain.tmpdir` và tự động bind server socket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html).
+- [Java SE 26 Networking Properties — `jdk.net.unixdomain.tmpdir` and automatic server socket binding](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html).
 - [JEP 380 — Unix-Domain Socket Channels, Java 16](https://openjdk.org/jeps/380).
 - [Inside.java — JEP 380: Unix domain socket channels, lifecycle and pathname cleanup](https://inside.java/2021/02/03/jep380-unix-domain-sockets-channels/).

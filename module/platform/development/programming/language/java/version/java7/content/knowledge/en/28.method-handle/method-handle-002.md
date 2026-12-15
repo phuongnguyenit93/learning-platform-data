@@ -1,10 +1,10 @@
-# MethodType: mô tả chữ ký tham số và kiểu kết quả của MethodHandle
+# MethodType: Describing Parameter Signatures and Return Type of a MethodHandle
 
-## 1. MethodType là gì?
+## 1. What is MethodType?
 
-Trong Java, **java.lang.invoke.MethodType** biểu diễn **kiểu của một lời gọi phương thức**: một **kiểu trả về** và một **danh sách có thứ tự các kiểu tham số**. Một **MethodHandle** có đúng một MethodType mô tả loại đối số mà nó nhận và kết quả mà nó tạo ra. JVM sử dụng thông tin này để kiểm tra tính tương thích của lời gọi, đặc biệt với **invokeExact**, **invoke** và cơ chế liên kết lời gọi động.
+In Java, **java.lang.invoke.MethodType** represents **the type of a method invocation**: a **return type** and an **ordered list of parameter types**. A **MethodHandle** has exactly one MethodType describing the kinds of arguments it accepts and the result it produces. The JVM uses this information to verify call compatibility, especially for **invokeExact**, **invoke**, and dynamic call-site linkage.
 
-Ví dụ, phương thức Java:
+For example, the Java method:
 
 ~~~java
 static int add(int left, int right) {
@@ -12,7 +12,7 @@ static int add(int left, int right) {
 }
 ~~~
 
-có chữ ký kiểu:
+has the type signature:
 
 ~~~java
 MethodType signature =
@@ -20,25 +20,25 @@ MethodType signature =
 System.out.println(signature); // (int,int)int
 ~~~
 
-Hai đoạn trên chỉ để minh họa: ví dụ thứ hai cần import **java.lang.invoke.MethodType** và nằm trong thân một phương thức. Ý nghĩa biểu diễn **(int,int)int** là nhận **hai int**, trả về **một int**. **Kiểu kết quả được đặt trước** trong lời gọi factory **methodType(returnType, parameterTypes...)**, còn biểu diễn chuỗi đặt kiểu trả về **sau dấu ngoặc**.
+The two snippets above are illustrative only: the second example requires importing **java.lang.invoke.MethodType** and placing it inside a method body. The notation **(int,int)int** means it accepts **two ints** and returns **one int**. **The return type comes first** in the factory call **methodType(returnType, parameterTypes...)**, whereas the string representation places the return type **after the closing parenthesis**.
 
-**MethodType không chứa mã thực thi**, không lưu tên phương thức, tên tham số, annotation, visibility hoặc thông tin throws. Nó là một **type descriptor**, không phải đối tượng phản chiếu đầy đủ về phương thức. Để gọi code, cần **MethodHandle** hoặc cơ chế liên kết phù hợp; tự tạo MethodType không tự tìm hay tạo phương thức.
+**MethodType contains no executable code**, and does not store method names, parameter names, annotations, visibility, or throws declarations. It is a **type descriptor**, not a full reflective method object. To invoke code, you need a **MethodHandle** or an appropriate linkage mechanism; creating a MethodType alone does not locate or generate a method.
 
-### Phân biệt những đối tượng dễ nhầm
+### Distinguishing commonly confused types
 
-| Đối tượng | Nó đại diện cho điều gì? |
+| Object | What does it represent? |
 | --- | --- |
-| **java.lang.invoke.MethodType** | Các **Class** của tham số theo thứ tự và **Class** của kiểu kết quả |
-| **java.lang.invoke.MethodHandle** | Lời gọi/operation có thể thực thi; **handle.type()** cho biết MethodType thực tế |
-| **java.lang.reflect.Method** | Metadata về một phương thức khai báo trong lớp, gồm tên, modifier, kiểu tham số/trả về, annotations... |
-| **java.lang.Class<?>** | Một kiểu Java đơn lẻ; không đủ để mô tả toàn bộ danh sách tham số và kết quả |
-| **Chuỗi descriptor của JVM** | Dạng ký hiệu mã hóa một MethodType, ví dụ **(II)I** |
+| **java.lang.invoke.MethodType** | The ordered **Class** objects of parameters and the **Class** of the return type |
+| **java.lang.invoke.MethodHandle** | An executable invocation/operation; **handle.type()** reveals its actual MethodType |
+| **java.lang.reflect.Method** | Metadata about a method declared in a class, including name, modifiers, parameter/return types, annotations, etc. |
+| **java.lang.Class<?>** | A single Java type; insufficient by itself to describe a full parameter list and return type |
+| **JVM descriptor string** | Symbolic encoding of a MethodType, such as **(II)I** |
 
-Ví dụ **(String,int)boolean** và **(int,String)boolean** khác nhau vì **thứ tự tham số là một phần của chữ ký**. **(int)int** và **(int)long** cũng khác nhau: MethodType luôn xét kiểu kết quả. Trong mã nguồn Java, không thể khai báo hai overload chỉ khác kiểu trả về, nhưng descriptor ở cấp JVM và MethodType vẫn bao gồm kiểu trả về.
+For example, **(String,int)boolean** and **(int,String)boolean** are different because **parameter order is part of the signature**. **(int)int** and **(int)long** are also different: MethodType always includes the return type. In Java source code, you cannot declare two overloads that differ only in return type, yet JVM-level descriptors and MethodType still include the return type.
 
-## 2. Tạo MethodType với methodType(...)
+## 2. Creating a MethodType with methodType(...)
 
-Phương thức factory phổ biến là **MethodType.methodType(Class<?> returnType, Class<?>... parameterTypes)**; các overload khác cho phép truyền danh sách **List<Class<?>>**, mảng Class hoặc sao chép các tham số từ MethodType khác.
+The most common factory method is **MethodType.methodType(Class<?> returnType, Class<?>... parameterTypes)**; other overloads accept a **List<Class<?>>**, an array of `Class` objects, or copy parameters from another MethodType.
 
 ~~~java
 import java.lang.invoke.MethodType;
@@ -61,33 +61,33 @@ MethodType sameParametersDifferentReturn =
 // (String,long)Object
 ~~~
 
-Đây là các **đoạn minh họa đặt trong phương thức**, không phải chương trình độc lập. Chuỗi comment mô tả **toString()** của MethodType tương ứng.
+These are **illustrative snippets placed inside a method**, not a standalone program. The comments show **toString()** of the corresponding MethodType.
 
-Quy tắc khi khai báo kiểu:
+Rules when declaring types:
 
-- **Kiểu trả về** có thể là primitive (**int.class**, **boolean.class**), reference (**String.class**, **List.class**) hoặc **void.class** cho phương thức không trả giá trị.
-- **Kiểu tham số không được là void.class**. Không thể có đối số mang kiểu void. Nếu cần không có tham số, truyền **chỉ returnType**, ví dụ **methodType(void.class)**.
-- **null** không phải đối tượng Class hợp lệ cho kiểu trả về hay tham số; factory sẽ từ chối dữ liệu không hợp lệ.
-- **int.class** khác **Integer.class**; **String[].class** khác **String.class**; **void.class** khác **Void.class**. Đây là những kiểu thực sự khác nhau khi kiểm tra chữ ký.
-- **Generic type arguments** không xuất hiện trong Class runtime theo cách mô tả này: **List<String>** được thể hiện bởi **List.class**. MethodType lưu kiểu đã xóa, không lưu **String** của tham số generic.
-- Danh sách tham số có thứ tự, có thể rỗng; chỉ số truy cập tham số bắt đầu từ **0**.
+- **Return type** may be primitive (**int.class**, **boolean.class**), reference (**String.class**, **List.class**), or **void.class** for methods returning no value.
+- **Parameter types must not be void.class**. An argument cannot have type void. For zero parameters, pass **only returnType**, e.g., **methodType(void.class)**.
+- **null** is not a valid Class object for a return type or parameter; the factory rejects invalid inputs.
+- **int.class** differs from **Integer.class**; **String[].class** differs from **String.class**; **void.class** differs from **Void.class**. These are genuinely distinct types during signature checks.
+- **Generic type arguments** do not appear in runtime Class objects in this representation: **List<String>** is represented by **List.class**. MethodType stores erased types, not the **String** generic argument.
+- The parameter list is ordered and may be empty; parameter indices start at **0**.
 
-Ví dụ **MethodType.methodType(int.class, void.class)** gây **IllegalArgumentException** vì void là kiểu tham số không hợp lệ. Giới hạn số slot tham số ở cấp JVM cũng áp dụng; tham số **long/double** dùng hai slot, khác với các kiểu còn lại thường dùng một slot. Một MethodType quá lớn sẽ bị từ chối. Trong ứng dụng thực tế không nên thiết kế lời gọi có hàng trăm tham số; gom dữ liệu vào object phù hợp khi có thể.
+For example, **MethodType.methodType(int.class, void.class)** throws **IllegalArgumentException** because void is invalid as a parameter type. JVM parameter-slot limits also apply; **long/double** parameters occupy two slots, unlike other types that occupy one slot. An excessively large MethodType is rejected. In real applications, avoid designing calls with hundreds of parameters; group data into an appropriate object when possible.
 
-## 3. Đọc chữ ký: tham số và kiểu kết quả
+## 3. Reading a Signature: Parameters and Return Type
 
-Các API chính:
+Key APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| **returnType()** | Trả về **Class<?>** biểu diễn kiểu kết quả |
-| **parameterCount()** | Số tham số, **không** phải số slot JVM |
-| **parameterType(index)** | Kiểu tham số tại vị trí **index** (bắt đầu 0) |
-| **parameterArray()** | Mảng Class của các tham số |
-| **parameterList()** | Danh sách Class của các tham số |
-| **lastParameterType()** | Kiểu của tham số cuối, nếu có |
-| **toString()** | Dạng dễ đọc như **(int,String)boolean** |
-| **toMethodDescriptorString()** | Descriptor dạng JVM như **(ILjava/lang/String;)Z** |
+| **returnType()** | Returns **Class<?>** representing the return type |
+| **parameterCount()** | Number of parameters, **not** JVM slot count |
+| **parameterType(index)** | Parameter type at zero-based **index** |
+| **parameterArray()** | Array of parameter `Class` objects |
+| **parameterList()** | List of parameter `Class` objects |
+| **lastParameterType()** | Type of the last parameter, if present |
+| **toString()** | Human-readable form such as **(int,String)boolean** |
+| **toMethodDescriptorString()** | JVM descriptor form such as **(ILjava/lang/String;)Z** |
 
 ~~~java
 MethodType type = MethodType.methodType(
@@ -102,20 +102,20 @@ System.out.println(type.toMethodDescriptorString());
 // (IZ)Ljava/lang/String;
 ~~~
 
-Đoạn trên cần import **MethodType** và chạy bên trong một phương thức. **parameterType(2)** sẽ vượt phạm vi vì chỉ có index **0** và **1**, dẫn tới **IndexOutOfBoundsException**. Tránh gọi **lastParameterType()** khi danh sách tham số rỗng nếu chưa kiểm tra; phương thức này trả về **void.class** khi không có tham số (đây là ký hiệu sentinel, không có nghĩa tham số void hợp lệ).
+The snippet above requires importing **MethodType** and running inside a method. **parameterType(2)** is out of bounds because only indices **0** and **1** exist, causing **IndexOutOfBoundsException**. Avoid calling **lastParameterType()** on an empty parameter list without checking first; this method returns **void.class** when there are no parameters (this is a sentinel value, not an indication that a void parameter is valid).
 
-**toString()** là định dạng để đọc và debug; **toMethodDescriptorString()** dùng quy ước JVM. Các ký hiệu descriptor thường gặp: **I=int**, **J=long**, **Z=boolean**, **V=void**, **[** cho mảng, và **Lpackage/Class;** cho reference. Chẳng hạn:
+**toString()** is formatted for reading and debugging; **toMethodDescriptorString()** follows JVM conventions. Common descriptor symbols: **I=int**, **J=long**, **Z=boolean**, **V=void**, **[** for arrays, and **Lpackage/Class;** for reference types. For instance:
 
 - **(int,int)int** ↔ **(II)I**
 - **()void** ↔ **()V**
 - **(String)boolean** ↔ **(Ljava/lang/String;)Z**
 - **(String[],int)long** ↔ **([Ljava/lang/String;I)J**
 
-Có thể dựng MethodType từ một chuỗi descriptor hợp lệ bằng **MethodType.fromMethodDescriptorString(descriptor, classLoader)**; các kiểu reference cần được class loader nhìn thấy. **toMethodDescriptorString** không phải một cách kiểm tra tính hợp lệ tuyệt đối của mọi descriptor trong mọi class loader: hai lớp cùng tên nhưng đến từ class loader khác nhau có thể là hai Class khác nhau.
+You can construct a MethodType from a valid descriptor string via **MethodType.fromMethodDescriptorString(descriptor, classLoader)**; reference types must be visible to that class loader. **toMethodDescriptorString** is not a guarantee of universal validity across all class loaders: two classes with the same name loaded by different class loaders can be two distinct `Class` objects.
 
-### Equality và tính bất biến
+### Equality and Immutability
 
-MethodType **immutable**. Các thao tác biến đổi chữ ký tạo hoặc tìm một MethodType khác, không sửa chữ ký gốc. **equals(...)** so sánh cấu trúc kiểu trả về và tham số theo đúng Class tương ứng; không so sánh theo tên phương thức. Cùng tên class được nạp bởi các class loader khác nhau vẫn có thể là **Class khác nhau**.
+MethodType is **immutable**. Signature-transforming operations create or look up another MethodType without modifying the original. **equals(...)** structurally compares the return type and parameters by their exact `Class` objects; it does not compare method names. The same class name loaded by different class loaders still results in **different `Class` objects**.
 
 ~~~java
 MethodType first = MethodType.methodType(int.class, int.class);
@@ -127,13 +127,13 @@ System.out.println(first);                 // (int)int
 System.out.println(changed);               // (int)long
 ~~~
 
-Không cần dựa vào so sánh **first == second** để xác định hai chữ ký có cùng ý nghĩa. Factory có thể tái sử dụng instance; hãy dùng **equals(...)** khi kiểm tra nội dung.
+Do not rely on **first == second** to determine whether two signatures have the same meaning. The factory may reuse instances; use **equals(...)** when comparing contents.
 
-## 4. MethodType gắn với MethodHandle như thế nào?
+## 4. How MethodType Connects to MethodHandle
 
-Tạo MethodType là bước **mô tả** chữ ký. Một lời gọi **MethodHandles.Lookup.findStatic** hoặc **findVirtual** dùng chữ ký để tìm thành viên; **MethodHandle.type()** trả lại chữ ký thực tế của handle đã tạo.
+Creating a MethodType is the step of **describing** the signature. Calling **MethodHandles.Lookup.findStatic** or **findVirtual** uses that signature to locate a member; **MethodHandle.type()** returns the actual signature of the created handle.
 
-### Static method: chữ ký handle giống chữ ký phương thức
+### Static method: handle signature matches method signature
 
 ~~~java
 MethodType maxType = MethodType.methodType(
@@ -146,11 +146,11 @@ int value = (int) max.invokeExact(3, 8);
 System.out.println(value);       // 8
 ~~~
 
-Đoạn minh họa cần import **MethodType**, **MethodHandle**, **MethodHandles**, đặt trong phương thức khai báo **throws Throwable** (hoặc xử lý ngoại lệ). Java có overload **Math.max** cho nhiều kiểu, nên chữ ký **(int,int)int** giúp tìm đúng overload. Nếu yêu cầu sai kiểu, **findStatic** có thể ném **NoSuchMethodException**; nếu không có quyền truy cập, nó có thể ném **IllegalAccessException**.
+This illustrative snippet requires importing **MethodType**, **MethodHandle**, and **MethodHandles**, placed in a method declaring **throws Throwable** (or handling exceptions). Java overloads **Math.max** for multiple types, so the **(int,int)int** signature selects the right overload. If an incorrect type is requested, **findStatic** may throw **NoSuchMethodException**; if access is not permitted, it may throw **IllegalAccessException**.
 
-### Instance method: handle có thêm receiver ở vị trí đầu
+### Instance method: handle prepends the receiver at index 0
 
-Phương thức **String.substring(int, int)** nhận hai tham số int và trả String. Khi **Lookup.findVirtual** tìm phương thức, MethodType truyền vào là **(int,int)String**, tức chữ ký của thành viên **không có receiver**. Nhưng MethodHandle nhận được có chữ ký **(String,int,int)String** vì receiver của lời gọi instance trở thành **tham số đầu tiên**.
+The method **String.substring(int, int)** takes two `int` parameters and returns `String`. When **Lookup.findVirtual** looks up the method, the MethodType passed in is **(int,int)String**, the member's signature **without the receiver**. However, the returned MethodHandle has signature **(String,int,int)String** because the instance receiver becomes the **first parameter**.
 
 ~~~java
 MethodType memberType = MethodType.methodType(
@@ -166,19 +166,19 @@ String part = (String) substring.invokeExact("MethodType", 0, 6);
 System.out.println(part); // Method
 ~~~
 
-Nếu gọi **substring.bindTo("MethodType")**, receiver được gắn sẵn và chữ ký handle giảm thành **(int,int)String**. Kết quả của **substring.type()** luôn mô tả **đối số thực tế mà chính handle đó nhận**, nên rất hữu ích khi chuẩn bị **invokeExact** hoặc biến đổi handle.
+If you call **substring.bindTo("MethodType")**, the receiver is pre-bound and the handle signature shrinks to **(int,int)String**. The result of **substring.type()** always describes **the actual arguments accepted by that handle itself**, making it very useful when preparing **invokeExact** or adapting a handle.
 
-### Constructor: chữ ký tìm kiếm khác chữ ký handle kết quả
+### Constructor: lookup signature differs from resulting handle signature
 
-Với **Lookup.findConstructor(StringBuilder.class, MethodType.methodType(void.class, String.class))**, kiểu tra cứu của constructor là **(String)void** theo quy ước JVM đối với **<init>**. Handle được trả về lại có kiểu **(String)StringBuilder**, vì khi gọi nó sẽ tạo và trả object. Đây là hành vi đặc biệt có chủ đích của constructor lookup; không coi tất cả handle đều giữ nguyên returnType được truyền vào lookup.
+With **Lookup.findConstructor(StringBuilder.class, MethodType.methodType(void.class, String.class))**, the constructor lookup type is **(String)void** following JVM convention for **<init>**. The returned handle, however, has type **(String)StringBuilder**, because invoking it allocates and returns the object. This is intentional special behavior for constructor lookups; do not assume all handles preserve the returnType passed into lookup.
 
-### Chữ ký không thay thế kiểm tra quyền truy cập
+### Signatures do not replace access checks
 
-**MethodType** tự nó không cấp quyền gọi thành viên private hoặc protected. **Lookup** mang ngữ cảnh kiểm tra quyền truy cập; một chữ ký khớp vẫn có thể không lấy được MethodHandle nếu thành viên không thể truy cập. Tránh dùng reflection hoặc lookup đặc biệt để vượt quyền module/package; khi thiết kế API hãy công khai điểm truy cập thích hợp.
+**MethodType** by itself grants no permission to call private or protected members. **Lookup** carries the access-checking context; a matching signature still cannot obtain a MethodHandle if the member is inaccessible. Avoid using reflection or special lookups to circumvent module/package boundaries; when designing APIs, expose appropriate access points.
 
-## 5. invokeExact: chữ ký của call site phải khớp hoàn toàn
+## 5. invokeExact: Call-Site Signature Must Match Completely
 
-**MethodHandle.invokeExact(...)** là phương thức **signature-polymorphic**: JVM biết chữ ký từ **kiểu tĩnh của các đối số** và **kiểu kết quả được yêu cầu tại vị trí gọi**. Cả danh sách tham số lẫn kiểu trả về phải khớp **handle.type()**.
+**MethodHandle.invokeExact(...)** is a **signature-polymorphic** method: the JVM infers the signature from **the static types of the arguments** and **the expected return type at the call site**. Both the parameter list and the return type must match **handle.type()**.
 
 ~~~java
 MethodHandle max = MethodHandles.lookup().findStatic(
@@ -187,25 +187,25 @@ MethodHandle max = MethodHandles.lookup().findStatic(
 
 int correct = (int) max.invokeExact(3, 8); // OK: (int,int)int
 
-// Dòng sau CÓ THỂ BIÊN DỊCH nhưng thất bại tại runtime:
+// The following line MAY COMPILE but fails at runtime:
 // long wrong = (long) max.invokeExact(3, 8);
-// Call-site yêu cầu (int,int)long, khác kết quả int của handle.
+// Call-site requests (int,int)long, differing from the handle's int return.
 ~~~
 
-Đoạn trên giả định import thích hợp và phương thức khai báo **throws Throwable**. Ngay cả khi hai tham số đều là int, **đọc kết quả như long** khiến chữ ký trở thành **(int,int)long** và có thể ném **WrongMethodTypeException**. Tương tự:
+The snippet above assumes proper imports and a method declaring **throws Throwable**. Even though both arguments are `int`, **reading the result as long** makes the call-site signature **(int,int)long** and throws **WrongMethodTypeException**. Similarly:
 
-- **Integer a = (Integer) max.invokeExact(3, 8)** không khớp vì kết quả của handle là **int**, không phải **Integer**.
-- **int a = (int) max.invokeExact(3L, 8L)** không khớp vì tham số là **long**, không phải **int**.
-- Lời gọi **max.invokeExact(3, 8)** như một statement bỏ qua kết quả có call-site return type **void**, cũng không khớp với handle trả int.
-- Dùng cast ngoài lời gọi đúng cách: **(int) max.invokeExact(3, 8)** mô tả kiểu kết quả mà call-site yêu cầu.
+- **Integer a = (Integer) max.invokeExact(3, 8)** mismatches because the handle returns **int**, not **Integer**.
+- **int a = (int) max.invokeExact(3L, 8L)** mismatches because the arguments are **long**, not **int**.
+- Calling **max.invokeExact(3, 8)** as a statement that discards the result gives a call-site return type of **void**, which also mismatches a handle returning `int`.
+- Using an external cast works properly: **(int) max.invokeExact(3, 8)** specifies the return type required by the call site.
 
-Khi thiết kế API động, **luôn kiểm tra handle.type()** thay vì đoán chữ ký từ tên phương thức. Nếu chỉ cần gọi trực tiếp một method đã biết tại compile time, cú pháp gọi thông thường thường đơn giản hơn; MethodHandle hữu ích khi xây dựng dispatcher, adapter, runtime linkage hoặc thư viện framework.
+When designing dynamic APIs, **always inspect handle.type()** instead of guessing the signature from the method name. If you only need to call a method known at compile time directly, normal call syntax is usually simpler; MethodHandle is useful when building dispatchers, adapters, runtime linkage, or framework libraries.
 
-## 6. invoke, asType và biến đổi chữ ký cho phù hợp
+## 6. invoke, asType, and Adapting Signatures Appropriately
 
-**invoke(...)** có thể chấp nhận lời gọi không exact bằng cơ chế adaptation tương đương **asType(...)** nếu conversion hợp lệ. Không phải mọi chuyển đổi giữa primitive, wrapper, reference hay arity đều được phép. Nếu không thể tạo sự tương thích, có thể gặp **WrongMethodTypeException**; khi conversion cast tại runtime thất bại, có thể gặp **ClassCastException**. Unboxing null có thể gây **NullPointerException**.
+**invoke(...)** can accept non-exact calls via an adaptation mechanism equivalent to **asType(...)** if the conversions are valid. Not every conversion across primitives, wrappers, references, or arity is allowed. If compatibility cannot be established, **WrongMethodTypeException** may occur; if a runtime cast conversion fails, **ClassCastException** may occur. Unboxing null can cause **NullPointerException**.
 
-### asType: thay đổi cách handle chấp nhận/giao kết quả
+### asType: changing how a handle accepts/returns values
 
 ~~~java
 MethodType ints = MethodType.methodType(
@@ -225,11 +225,11 @@ Integer result = (Integer) boxedMax.invokeExact(
 System.out.println(result);          // 9
 ~~~
 
-Đây là ví dụ minh họa đặt trong phương thức **throws Throwable**. **asType** tạo một **adapter handle**: đối số Integer sẽ được unbox sang int và kết quả int được box thành Integer. **max** gốc vẫn giữ chữ ký cũ. Khi gặp null ở vị trí cần unbox, adapter không thể tự biến nó thành int có giá trị hợp lệ.
+This is an illustrative example placed in a method declaring **throws Throwable**. **asType** creates an **adapter handle**: `Integer` arguments are unboxed to `int` and the `int` result is boxed into `Integer`. The original **max** retains its old signature. If `null` is passed where unboxing is needed, the adapter cannot convert it into a valid `int`.
 
-### Thay đổi số tham số cần combinator, không chỉ sửa MethodType
+### Changing parameter count requires combinators, not just modifying MethodType
 
-**asType** không tùy tiện thêm/bớt số lượng tham số. Nếu muốn một handle có thêm đối số được bỏ qua, có thể dùng **MethodHandles.dropArguments**:
+**asType** does not arbitrarily add or remove parameters. If you want a handle that accepts an extra ignored argument, you can use **MethodHandles.dropArguments**:
 
 ~~~java
 MethodHandle taggedMax =
@@ -240,24 +240,24 @@ int biggest = (int) taggedMax.invokeExact("tag", 3, 8);
 // biggest = 8
 ~~~
 
-Ở đây **max** là handle **(int,int)int** đã có từ đoạn trước. **dropArguments** tạo adapter có thêm tham số String ở đầu nhưng không chuyển String cho Math.max. Đối với argument được gắn sẵn, có **bindTo** hoặc **MethodHandles.insertArguments**; khi cần gom/trải mảng có các adapter tương ứng như **asCollector** và **asSpreader**. Những adapter này biến đổi **handle thực sự**, khác việc chỉ tạo ra một MethodType mới.
+Here **max** is the **(int,int)int** handle from the previous snippet. **dropArguments** builds an adapter with an extra leading `String` parameter without passing that `String` to `Math.max`. For pre-bound arguments, there are **bindTo** or **MethodHandles.insertArguments**; for collecting or spreading arrays, there are corresponding adapters such as **asCollector** and **asSpreader**. These adapters transform **the actual handle**, unlike merely creating a new MethodType.
 
-## 7. Biến đổi MethodType mà không sửa phương thức/handle
+## 7. Transforming MethodType Without Modifying Methods or Handles
 
-MethodType là immutable; các phương thức sau chỉ thao tác trên **bản mô tả chữ ký**:
+MethodType is immutable; the following methods operate solely on **the signature descriptor**:
 
-| API | Biến đổi |
+| API | Transformation |
 | --- | --- |
-| **changeReturnType(newType)** | Thay kiểu kết quả |
-| **changeParameterType(index, newType)** | Thay một kiểu tham số |
-| **insertParameterTypes(position, types...)** | Chèn tham số ở vị trí zero-based |
-| **appendParameterTypes(types...)** | Nối tham số vào cuối |
-| **dropParameterTypes(start, end)** | Bỏ tham số ở khoảng **[start, end)** |
-| **wrap()** | Biến primitive thành wrapper, **void → Void** |
-| **unwrap()** | Biến wrapper thành primitive, **Void → void** trong vị trí return |
-| **erase()** | Thay reference type bằng Object, giữ primitive/void |
-| **generic()** | Thay mọi kiểu tham số và kết quả thành Object |
-| **genericMethodType(count)** | Tạo chữ ký count tham số Object, kết quả Object |
+| **changeReturnType(newType)** | Replaces the return type |
+| **changeParameterType(index, newType)** | Replaces one parameter type |
+| **insertParameterTypes(position, types...)** | Inserts parameters at a zero-based position |
+| **appendParameterTypes(types...)** | Appends parameters to the end |
+| **dropParameterTypes(start, end)** | Drops parameters in the range **[start, end)** |
+| **wrap()** | Converts primitives to wrappers, **void → Void** |
+| **unwrap()** | Converts wrappers to primitives, **Void → void** in return position |
+| **erase()** | Replaces reference types with Object, keeping primitives/void |
+| **generic()** | Replaces all parameter and return types with Object |
+| **genericMethodType(count)** | Creates a signature with `count` Object parameters and Object return |
 
 ~~~java
 MethodType original = MethodType.methodType(
@@ -285,16 +285,16 @@ MethodType boxed = original.wrap();
 MethodType generic = original.generic();
 // (Object,Object)Object
 
-System.out.println(original); // (int,long)int: không đổi
+System.out.println(original); // (int,long)int: unchanged
 ~~~
 
-Mỗi khai báo trên là **một MethodType mới về mặt ngữ nghĩa**, không tác động đến phương thức thật hay một MethodHandle đã tồn tại. Chỉ số **changeParameterType** và **dropParameterTypes** là **0-based**, và giới hạn cuối của drop là **exclusive**. Nếu type mới có tham số **void** hoặc sai phạm vi, API sẽ báo lỗi; không thể chỉ đổi MethodType rồi dùng **invokeExact** trên handle cũ với chữ ký mới.
+Each declaration above produces **a semantically new MethodType**, without affecting any real method or existing MethodHandle. Indices in **changeParameterType** and **dropParameterTypes** are **0-based**, and the end bound of drop is **exclusive**. If the resulting type contains a **void** parameter or an out-of-bounds range, the API throws an exception; you cannot simply change a MethodType and then use **invokeExact** on the old handle with the new signature.
 
-**Lưu ý về generic():** nó chuyển mọi kiểu thành **Object**, kể cả primitive được boxing trong mô tả type; không có nghĩa Java thực hiện bất kỳ adapter nào chỉ vì tạo ra MethodType mới.
+**Note on generic():** it turns every type into **Object**, including primitives that would be boxed in the type descriptor; it does not mean Java builds any adapter merely by creating the new MethodType.
 
-## 8. Chương trình Java 17+ chạy được: các chữ ký và kết quả thực tế
+## 8. Runnable Java 17+ Program: Signatures and Actual Output
 
-Tệp **MethodTypeSignatureDemo.java** dùng hoàn toàn API chuẩn của JDK, không cần thư viện bên ngoài.
+The file **MethodTypeSignatureDemo.java** uses only standard JDK APIs, requiring no external libraries.
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -362,7 +362,7 @@ public class MethodTypeSignatureDemo {
 
         try {
             long wrong = (long) maximum.invokeExact(3, 8);
-            System.out.println(wrong); // Không tới đây nếu không khớp chữ ký.
+            System.out.println(wrong); // Not reached when signature mismatches.
         } catch (WrongMethodTypeException expected) {
             System.out.println("wrongType=WrongMethodTypeException");
         }
@@ -370,14 +370,14 @@ public class MethodTypeSignatureDemo {
 }
 ~~~
 
-Chạy trên **JDK 17+**:
+Run on **JDK 17+**:
 
 ~~~bash
 javac MethodTypeSignatureDemo.java
 java MethodTypeSignatureDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 type=(int,int)int
@@ -399,55 +399,55 @@ constructed=ok
 wrongType=WrongMethodTypeException
 ~~~
 
-Giải thích từng nhóm kết quả:
+Explanation of each output group:
 
-1. **type/count/parameter/return/descriptor** cho thấy MethodType mô tả chính xác danh sách tham số có thứ tự và kiểu kết quả của **Math.max(int,int)**.
-2. **findVirtual** tạo handle có receiver **String** ở tham số đầu; **bindTo** gắn receiver vào handle nên còn hai tham số int.
-3. **asType** thích nghi **(int,int)int** sang **(Integer,Integer)Integer** bằng boxing/unboxing theo các conversion được phép.
-4. **dropArguments** cho phép thêm đối số **tag** ở bên ngoài nhưng giữ nguyên phép tính Math.max.
-5. **findConstructor** nhận type tra cứu **(String)void** và trả handle **(String)StringBuilder**.
-6. **invokeExact** với kiểu kết quả **long** thay vì **int** gây **WrongMethodTypeException**, cho thấy return type là một phần bắt buộc của call-site signature.
+1. **type/count/parameter/return/descriptor** show that MethodType accurately describes the ordered parameter list and return type of **Math.max(int,int)**.
+2. **findVirtual** creates a handle with the **String** receiver as its first parameter; **bindTo** binds the receiver into the handle, leaving two `int` parameters.
+3. **asType** adapts **(int,int)int** to **(Integer,Integer)Integer** via permitted boxing/unboxing conversions.
+4. **dropArguments** allows adding an external **tag** argument while keeping the `Math.max` computation intact.
+5. **findConstructor** takes lookup type **(String)void** and returns handle **(String)StringBuilder**.
+6. **invokeExact** with return type **long** instead of **int** triggers **WrongMethodTypeException**, showing that return type is a mandatory part of the call-site signature.
 
-Chương trình không dùng reflection sâu, quyền truy cập đặc biệt hoặc API đã lỗi thời. **main throws Throwable** vì **MethodHandle.invokeExact** có thể truyền nguyên ngoại lệ từ mục tiêu; với ứng dụng thực, cần có chính sách xử lý ngoại lệ thay vì ném thẳng khỏi main.
+The program uses no deep reflection, special privileges, or deprecated APIs. **main throws Throwable** because **MethodHandle.invokeExact** can propagate arbitrary exceptions from the target; in real applications, establish an exception-handling policy instead of throwing directly out of `main`.
 
-## 9. Các lỗi hay gặp và cách khắc phục
+## 9. Common Mistakes and Fixes
 
-| Lỗi hoặc hiểu nhầm | Nguyên nhân | Cách giải quyết |
+| Mistake or misconception | Cause | Resolution |
 | --- | --- | --- |
-| Tạo **methodType(int.class, int.class)** rồi nghĩ có hai tham số | Đối số Class đầu tiên là **returnType** | Đọc factory theo thứ tự **return, params...** |
-| Dùng **methodType(void.class, void.class)** | void hợp lệ cho kết quả, không hợp lệ cho tham số | Dùng **methodType(void.class)** cho không tham số |
-| Bỏ qua kiểu kết quả khi **invokeExact** | JVM kiểm tra cả return type của call-site | Cast/đọc kết quả với đúng kiểu hoặc dùng adapter phù hợp |
-| Dùng **Integer.class** thay **int.class** mà không adapt | Primitive khác wrapper ở MethodType | Chọn exact type hoặc **asType** cho conversion được phép |
-| Dùng type đã đổi bằng **changeReturnType** để gọi handle cũ | Đổi descriptor không đổi handle | Tạo adapter MethodHandle hoặc lấy lại handle phù hợp |
-| Gọi instance handle thiếu receiver | **findVirtual** trả handle có receiver ở đầu | Truyền receiver hoặc dùng **bindTo** |
-| Thêm receiver vào type truyền **findVirtual** | Lookup type của member không chứa receiver | Cung cấp chữ ký member; đọc **handle.type()** sau lookup |
-| Giả định constructor handle trả **void** | Chỉ type tra cứu <init> trả void, handle trả object | Đọc **constructorHandle.type()** |
-| Nhầm chỉ số tham số với chỉ số tham số SQL/JDBC | MethodType dùng chỉ số **0-based** | Truy cập **parameterType(0)** cho tham số đầu |
-| Dùng **invoke** và tưởng mọi conversion đều hợp lệ | asType chỉ hỗ trợ tập conversion nhất định | Kiểm tra **WrongMethodTypeException**, ClassCastException và conversion rules |
-| Nhầm **List<String>** và **List<Integer>** là MethodType khác nhau | Type erasure khiến cả hai là **List.class** | Đặt kiểm tra generic riêng, không dựa vào MethodType |
-| Coi **toString()** là bytecode descriptor | toString dạng dễ đọc, không phải cú pháp JVM | Dùng **toMethodDescriptorString()** khi cần descriptor |
-| So sánh type theo tên class thay vì Class identity | Class loader khác nhau có thể tạo Class khác nhau | Dùng MethodType.equals và bảo đảm class loader đúng |
-| **NoSuchMethodException** bị coi là WrongMethodTypeException | Lỗi tra cứu khác với lỗi gọi handle | Kiểm tra member name, return/params, quyền truy cập tại bước lookup |
+| Creating **methodType(int.class, int.class)** expecting two parameters | The first Class argument is **returnType** | Read the factory order as **return, params...** |
+| Using **methodType(void.class, void.class)** | void is valid for return, invalid for parameters | Use **methodType(void.class)** for zero parameters |
+| Ignoring return type in **invokeExact** | JVM also checks the call-site return type | Cast/consume the result with the exact type or use an appropriate adapter |
+| Using **Integer.class** instead of **int.class** without adapting | Primitives differ from wrappers in MethodType | Choose the exact type or use **asType** for allowed conversions |
+| Using a type changed via **changeReturnType** to invoke the old handle | Changing the descriptor does not change the handle | Create an adapted MethodHandle or look up a matching handle |
+| Invoking an instance handle without a receiver | **findVirtual** returns a handle with a leading receiver | Pass the receiver or use **bindTo** |
+| Including the receiver in the type passed to **findVirtual** | Member lookup type does not include the receiver | Supply the member signature; inspect **handle.type()** after lookup |
+| Assuming a constructor handle returns **void** | Only the `<init>` lookup type returns void; the handle returns the object | Inspect **constructorHandle.type()** |
+| Confusing parameter index with SQL/JDBC parameter indexing | MethodType uses **0-based** indexing | Access **parameterType(0)** for the first parameter |
+| Using **invoke** assuming all conversions are valid | `asType` only supports a specific set of conversions | Check **WrongMethodTypeException**, ClassCastException, and conversion rules |
+| Assuming **List<String>** and **List<Integer>** have different MethodTypes | Type erasure makes both **List.class** | Add separate generic checks rather than relying on MethodType |
+| Treating **toString()** as a bytecode descriptor | `toString` is human-readable, not JVM syntax | Use **toMethodDescriptorString()** when a JVM descriptor is needed |
+| Comparing types by class name instead of Class identity | Different class loaders can produce distinct `Class` objects | Use `MethodType.equals` and ensure the right class loader |
+| Mistaking **NoSuchMethodException** for WrongMethodTypeException | Lookup error differs from invocation error | Check member name, return/parameter types, and access rights at lookup time |
 
-### Cách tự kiểm tra trước khi gọi một MethodHandle
+### Self-check before invoking a MethodHandle
 
-- **handle.type()** có trả đúng returnType, parameterCount và thứ tự parameterType như call-site mong muốn?
-- Nếu handle được tạo từ **findVirtual**, đã tính tham số receiver ở vị trí đầu chưa?
-- Với **invokeExact**, đối số primitive/wrapper và kiểu kết quả từ cast/bối cảnh biểu thức đã **khớp tuyệt đối** chưa?
-- Nếu cần conversion, **asType** có hỗ trợ và xử lý được null/unboxing không?
-- Nếu thêm/bớt đối số hoặc gắn sẵn receiver, đã **tạo adapter handle** chứ không chỉ sửa MethodType chưa?
-- Đã phân biệt lỗi **lookup** (không tìm thấy/không truy cập) với lỗi **invocation** (chữ ký sai hoặc mục tiêu ném lỗi) chưa?
+- Does **handle.type()** return the exact `returnType`, `parameterCount`, and `parameterType` order expected by the call site?
+- If the handle came from **findVirtual**, have you accounted for the receiver parameter at index 0?
+- For **invokeExact**, do primitive/wrapper arguments and the return type from the cast/expression context **match strictly**?
+- If conversions are needed, does **asType** support them and handle null/unboxing safely?
+- If adding/removing arguments or pre-binding a receiver, did you **create an adapter handle** rather than just editing a MethodType?
+- Have you separated **lookup** errors (not found/access denied) from **invocation** errors (signature mismatch or target exception)?
 
-## 10. Tổng kết kiến thức cần giữ
+## 10. Key Takeaways
 
-- **MethodType** định nghĩa **kiểu trả về + danh sách Class tham số theo thứ tự**; đối số factory đầu tiên là return type.
-- **MethodType** bất biến, hỗ trợ đọc và biến đổi mô tả type. Nó không tự chứa phương thức hay thay đổi một MethodHandle.
-- **MethodHandle.type()** là nguồn đáng tin để biết chữ ký invocation thực tế. Với instance handle thường có **receiver đầu tiên**; constructor handle trả về instance mới.
-- **invokeExact** yêu cầu **exact call-site signature**, bao gồm kiểu trả về; **invoke** và **asType** cho phép những chuyển đổi đã được API hỗ trợ.
-- **String/array, primitive/wrapper, void/Void, thứ tự tham số, class loader** đều có thể làm hai chữ ký khác nhau.
-- Dùng **toMethodDescriptorString()** để lấy descriptor JVM khi thật sự làm việc với bytecode hoặc runtime linkage. Với business code chỉ cần gọi method tĩnh thông thường, không nhất thiết dùng MethodHandle.
+- **MethodType** defines **return type + ordered list of parameter Classes**; the first factory argument is the return type.
+- **MethodType** is immutable and supports reading and transforming type descriptors. It does not contain a method itself or mutate a MethodHandle.
+- **MethodHandle.type()** is the reliable source of truth for the actual invocation signature. Instance handles typically have a **leading receiver**; constructor handles return the newly created instance.
+- **invokeExact** requires an **exact call-site signature**, including return type; **invoke** and **asType** allow conversions supported by the API.
+- **String/array, primitive/wrapper, void/Void, parameter order, and class loaders** can all make two signatures unequal.
+- Use **toMethodDescriptorString()** to obtain JVM descriptors when actually working with bytecode or runtime linkage. For business code that merely calls ordinary static/known methods, MethodHandle is usually unnecessary.
 
-**Tài liệu chuẩn để tra cứu:**
+**Official reference documentation:**
 
 - [Oracle Java SE 25 — MethodType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html)
 - [Oracle Java SE 25 — MethodHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html)

@@ -1,99 +1,99 @@
-# So sánh độ trễ, thông lượng và hành vi khi mất kết nối
+# Comparing Latency, Throughput, and Disconnection Behavior
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Bài thực hành này xây dựng một phép đo có thể lặp lại cho `java.net.http.HttpClient` trên JDK 26 trở lên, tập trung vào ba câu hỏi:
+This hands-on guide builds a repeatable benchmark for `java.net.http.HttpClient` on JDK 26 or later, focusing on three questions:
 
-1. Một request mất bao lâu từ lúc gửi đến khi đọc xong response?
-2. Khi tăng số request đồng thời, client hoàn thành được bao nhiêu request mỗi giây và độ trễ đuôi thay đổi thế nào?
-3. Client phản ứng ra sao khi server chậm, kết nối bị ngắt, timeout xảy ra hoặc server trả mã lỗi HTTP?
+1. How long does a single request take from sending until the response is completely read?
+2. As concurrency increases, how many requests per second does the client complete and how does tail latency change?
+3. How does the client behave when the server is slow, a connection is dropped, a timeout occurs, or the server returns HTTP error codes?
 
-HTTP/3 được đưa vào HttpClient tích hợp trong JDK từ Java 26 qua JEP 517. Trong JDK 27, API HTTP/3 vẫn là API chính thức. Bài dùng các API ổn định: `HttpClient`, `HttpRequest`, `HttpResponse`, `CompletableFuture` và `HttpOption.H3_DISCOVERY`. Không cần bật preview hoặc thêm module incubator.
+HTTP/3 was added to the JDK's built-in HttpClient in Java 26 via JEP 517. In JDK 27, the HTTP/3 API remains an official API. This guide uses stable APIs: `HttpClient`, `HttpRequest`, `HttpResponse`, `CompletableFuture`, and `HttpOption.H3_DISCOVERY`. No preview flags or incubator modules are needed.
 
-Mọi phép đo cần chạy trên endpoint thử nghiệm mà bạn kiểm soát. Không dùng benchmark để tạo tải lớn lên dịch vụ bên ngoài hoặc production khi chưa có giới hạn tải được phê duyệt.
+Run all measurements against a test endpoint that you control. Never use benchmarks to generate heavy load against external or production services without approved load limits.
 
-## 2. Những yếu tố cần phân biệt trước khi đo
+## 2. Factors to Distinguish Before Measuring
 
-### 2.1. Độ trễ, thông lượng và độ trễ đuôi
+### 2.1. Latency, Throughput, and Tail Latency
 
-| Chỉ số | Ý nghĩa | Cách đọc |
+| Metric | Meaning | How to Read |
 |---|---|---|
-| Latency | Thời gian của một request từ lúc bắt đầu đến khi nhận và xử lý xong response body theo BodyHandler đang dùng. | Đơn vị ms. |
-| p50 | 50% request hoàn thành trong hoặc dưới giá trị này. | Đại diện mức điển hình. |
-| p95 | 95% request hoàn thành trong hoặc dưới giá trị này. | Cho thấy nhóm request chậm. |
-| p99 | 99% request hoàn thành trong hoặc dưới giá trị này. | Quan trọng với trải nghiệm tail latency. |
-| Throughput | Số request hoàn thành trong một đơn vị thời gian. | Request/second (req/s). |
-| Goodput | Lượng dữ liệu hữu ích được chuyển trong một đơn vị thời gian. | Byte/s hoặc MiB/s; phải biết kích thước body. |
-| Error rate | Tỷ lệ request không tạo ra kết quả nghiệp vụ thành công. | Cần tách lỗi HTTP và lỗi truyền tải. |
+| Latency | Duration of one request from start until the response body is received and processed per the `BodyHandler` used. | Measured in ms. |
+| p50 | 50% of requests finish at or below this value. | Represents typical performance. |
+| p95 | 95% of requests finish at or below this value. | Highlights the slower request group. |
+| p99 | 99% of requests finish at or below this value. | Critical for tail latency experience. |
+| Throughput | Number of requests completed per unit time. | Requests/second (req/s). |
+| Goodput | Useful payload data transferred per unit time. | Bytes/s or MiB/s; requires knowing the body size. |
+| Error rate | Fraction of requests failing to produce a successful business outcome. | Separate HTTP errors from transport failures. |
 
-Một phép đo chỉ có thời gian trung bình là chưa đủ. Ví dụ, hai cấu hình cùng đạt 500 req/s nhưng cấu hình A có p99 là 120 ms, cấu hình B có p99 là 2.000 ms. Cấu hình B có thể gây timeout ở người dùng dù throughput tổng thể có vẻ tốt.
+An average duration alone is insufficient. For example, two configurations may both reach 500 req/s, yet configuration A has a p99 of 120 ms while configuration B has a p99 of 2,000 ms. Configuration B can cause user-facing timeouts even though aggregate throughput looks good.
 
-Phân biệt các nhóm kết quả:
+Distinguish outcome categories:
 
-- **HTTP response:** server đã trả về response. Mã 404, 429 hoặc 503 vẫn là response hợp lệ ở tầng HTTP; chúng không tự động biến thành exception của `HttpClient`.
-- **Transport failure:** không nhận được response do DNS, kết nối, TLS, reset, timeout, lỗi giao thức hoặc sự cố mạng.
-- **Application failure:** response thành công ở tầng HTTP nhưng nội dung hoặc kết quả nghiệp vụ không đạt yêu cầu.
+- **HTTP response:** the server returned a response. Codes 404, 429, or 503 are still valid responses at the HTTP layer; they do not automatically become `HttpClient` exceptions.
+- **Transport failure:** no response was received due to DNS, connection, TLS, reset, timeout, protocol error, or network fault.
+- **Application failure:** the response succeeded at the HTTP layer, but the payload or business result failed validation.
 
-### 2.2. HTTP/1.1, HTTP/2 và HTTP/3 có đặc điểm khác nhau
+### 2.2. HTTP/1.1, HTTP/2, and HTTP/3 Have Different Characteristics
 
-| Giao thức | Đặc điểm ảnh hưởng đến phép đo | Điều cần kiểm chứng |
+| Protocol | Characteristics Affecting Measurements | What to Verify |
 |---|---|---|
-| HTTP/1.1 | Kết nối keep-alive có thể được tái sử dụng; song song thường cần nhiều kết nối TCP. | Số kết nối, thời gian bắt tay và khả năng tái sử dụng. |
-| HTTP/2 | Nhiều stream có thể dùng chung một kết nối TCP; giảm số lần thiết lập kết nối khi có nhiều request. Mất gói TCP có thể ảnh hưởng việc truyền dữ liệu trên toàn kết nối. | ALPN/upgrade có thành công không, giới hạn stream và tình trạng TCP. |
-| HTTP/3 | Nhiều stream chạy trên QUIC/UDP; cơ chế mất gói được xử lý theo stream ở tầng QUIC. TLS 1.3 tích hợp với quá trình bắt tay QUIC. | Server có QUIC, mạng cho phép UDP, giao thức thực tế và thời gian thiết lập kết nối. |
+| HTTP/1.1 | Keep-alive connections can be reused; parallelism typically requires multiple TCP connections. | Connection count, handshake time, and reuse effectiveness. |
+| HTTP/2 | Multiple streams can share one TCP connection; reduces connection setups under many requests. TCP packet loss can affect transfer across the entire connection. | Whether ALPN/upgrade succeeded, stream limits, and TCP health. |
+| HTTP/3 | Multiple streams run over QUIC/UDP; packet loss is handled per stream at the QUIC layer. TLS 1.3 is integrated into the QUIC handshake. | Server QUIC support, network UDP allowance, actual protocol, and connection setup time. |
 
-Không có kết luận chung rằng HTTP/3 luôn nhanh hơn HTTP/2 hoặc HTTP/1.1. Mạng LAN, WAN, RTT, mất gói, kích thước response, số request đồng thời, khả năng server và việc kết nối đã được làm nóng đều có thể làm thay đổi kết quả.
+There is no universal rule that HTTP/3 is always faster than HTTP/2 or HTTP/1.1. LAN vs. WAN, RTT, packet loss, response size, concurrency level, server capacity, and whether connections are warmed up can all alter the outcome.
 
-### 2.3. Tái sử dụng HttpClient là điều kiện quan trọng
+### 2.3. Reusing HttpClient Is a Crucial Prerequisite
 
-Một `HttpClient` thường quản lý pool kết nối riêng và tái sử dụng các kết nối khi phù hợp. Pool giữa các instance thường không được chia sẻ. Nếu tạo client mới cho từng request, bạn thường mất lợi ích tái sử dụng kết nối và phép đo sẽ phản ánh chi phí tạo kết nối nhiều hơn hành vi steady-state.
+An `HttpClient` generally manages its own connection pool and reuses connections when appropriate. Pools are generally not shared across instances. If you create a new client for every request, you usually forfeit connection reuse and your measurement reflects connection setup overhead rather than steady-state behavior.
 
-Do đó:
+Therefore:
 
-- Tạo một client cho mỗi cấu hình giao thức.
-- Dùng lại client đó cho nhiều request và nhiều luồng.
-- Không tạo một client mới trong vòng lặp gửi request.
-- Đo riêng request đầu tiên và giai đoạn steady-state sau warm-up.
+- Create one client per protocol configuration.
+- Reuse that client across many requests and threads.
+- Never create a new client inside the request-sending loop.
+- Measure the first request separately from steady-state after warm-up.
 
-## 3. Thiết kế phép đo công bằng
+## 3. Designing a Fair Benchmark
 
-Chọn một endpoint HTTPS thử nghiệm có thể phục vụ cùng nội dung qua các giao thức cần so sánh. Với HTTP/3, server phải nhận QUIC tại đúng host và port của URI nếu dùng chế độ kiểm tra nghiêm ngặt.
+Pick an HTTPS test endpoint capable of serving the same content over the protocols being compared. For HTTP/3, the server must accept QUIC on the URI's exact host and port when using strict test mode.
 
-Giữ các yếu tố sau giống nhau giữa các lượt đo:
+Keep these factors identical across measurement runs:
 
-- Cùng máy client, server, DNS, route mạng và proxy policy.
-- Cùng URI, method, headers, authentication và kích thước request/response.
-- Cùng chính sách timeout, redirect và xử lý body.
-- Cùng số request, concurrency và thời gian warm-up.
-- Không chạy benchmark khác đồng thời trên cùng máy hoặc server.
-- Chạy nhiều lượt và luân phiên thứ tự giao thức để giảm ảnh hưởng của tải nền.
+- Same client machine, server, DNS, network route, and proxy policy.
+- Same URI, method, headers, authentication, and request/response sizes.
+- Same timeout, redirect, and body-handling policies.
+- Same request count, concurrency, and warm-up duration.
+- Do not run other benchmarks concurrently on the same machine or server.
+- Run multiple rounds and alternate protocol order to reduce background load bias.
 
-Nên tách hai loại phép đo:
+Separate two types of measurements:
 
-**Cold/first-request:** tạo client mới và đo request đầu tiên. Kết quả bao gồm DNS lookup nếu chưa có cache, thiết lập kết nối, TLS/QUIC handshake, thương lượng giao thức và thời gian server xử lý.
+**Cold/first-request:** create a new client and measure the first request. The result includes DNS lookup if uncached, connection setup, TLS/QUIC handshake, protocol negotiation, and server processing time.
 
-**Warm/steady-state:** giữ nguyên client, gửi warm-up, sau đó đo một tập request có concurrency cố định. Kết quả phản ánh tốt hơn chi phí request khi kết nối có thể được tái sử dụng.
+**Warm/steady-state:** keep the same client, run a warm-up pass, then measure a batch of requests at fixed concurrency. This better reflects per-request cost when connections can be reused.
 
-Không trộn hai loại kết quả vào cùng một percentile. Request đầu tiên có thể chậm hơn đáng kể vì chưa có kết nối được tái sử dụng.
+Do not mix both measurement types into the same percentile distribution. The first request can be substantially slower because no reusable connection exists yet.
 
-### 3.1. Chọn phiên bản giao thức và xác minh phiên bản thực tế
+### 3.1. Choosing the Protocol Version and Verifying the Actual Version
 
-`HttpClient.Builder.version(...)` và `HttpRequest.Builder.version(...)` đặt phiên bản ưu tiên. Chúng không phải bằng chứng rằng response đã dùng đúng phiên bản đó. Luôn kiểm tra `HttpResponse.version()`.
+`HttpClient.Builder.version(...)` and `HttpRequest.Builder.version(...)` set the preferred version. They are not proof that the response actually used that version. Always check `HttpResponse.version()`.
 
-Đối với HTTP/3, JDK không chọn HTTP/3 mặc định. Khi muốn đo HTTP/3 thuần, dùng `HTTP_3_URI_ONLY` để chỉ thử QUIC tại authority trong URI. Cách này không dùng Alternative Services và sẽ thất bại nếu server không nghe HTTP/3 tại đúng host/port. Nếu dùng `ANY`, JDK có thể thiết lập cả QUIC và TLS/TCP rồi sử dụng kết nối thành công trước; response có thể là HTTP/1.1, HTTP/2 hoặc HTTP/3.
+For HTTP/3, the JDK does not choose HTTP/3 by default. When measuring pure HTTP/3, use `HTTP_3_URI_ONLY` to attempt QUIC only at the URI's authority. This avoids Alternative Services and fails if the server is not listening for HTTP/3 at that exact host and port. With `ANY`, the JDK may race both QUIC and TLS/TCP and use whichever connects first; the response could be HTTP/1.1, HTTP/2, or HTTP/3.
 
-Implementation HttpClient tích hợp trong JDK không sử dụng HTTP/3 khi proxy được chọn cho URI. Nếu cần so sánh trực tiếp HTTP/3, phải kiểm thử trên đường mạng trực tiếp được cho phép và ghi lại route đó. Không so sánh một lượt HTTP/1.1 qua proxy với một lượt HTTP/3 đi trực tiếp rồi kết luận khác biệt chỉ do giao thức.
+The JDK's built-in HttpClient implementation does not use HTTP/3 when a proxy is selected for the URI. If you need a direct HTTP/3 comparison, test over an authorized direct network path and document that route. Do not compare an HTTP/1.1 run through a proxy against a direct HTTP/3 run and attribute the difference solely to the protocol.
 
-## 4. Mã benchmark tối thiểu
+## 4. Minimal Benchmark Code
 
-Ví dụ sau chạy trên JDK 26/27. Chương trình:
+The following example runs on JDK 26/27. The program:
 
-- Nhận URI HTTPS, số request và concurrency từ command line.
-- Tạo một HttpClient cho mỗi giao thức và tái sử dụng client.
-- Đo request đầu tiên riêng, sau đó warm-up.
-- Giới hạn số request đang chạy bằng Semaphore.
-- Thu thập latency của các response, mã HTTP, lỗi truyền tải và phiên bản giao thức thực tế.
-- Tính p50/p95/p99 và throughput.
+- Accepts an HTTPS URI, request count, and concurrency from the command line.
+- Creates one HttpClient per protocol and reuses it.
+- Measures the first request separately, then warms up.
+- Bounds in-flight requests using a Semaphore.
+- Collects response latencies, HTTP status codes, transport errors, and actual protocol versions.
+- Computes p50/p95/p99 and throughput.
 
 ```java
 import java.net.URI;
@@ -334,18 +334,18 @@ public class HttpClientBenchmark {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```text
 javac HttpClientBenchmark.java
 java HttpClientBenchmark https://your-controlled-origin.example/benchmark 1000 32
 ```
 
-Chương trình dùng `NO_PROXY` để tạo phép đo trực tiếp có thể kiểm soát. Chỉ chạy như vậy khi chính sách mạng cho phép truy cập trực tiếp. Nếu cần đo qua proxy, bỏ cấu hình này và ghi nhận rằng lượt HTTP/3 trong HttpClient JDK không thể được dùng qua proxy.
+The program uses `NO_PROXY` to establish a controllable direct measurement. Run it this way only when network policy allows direct access. If you need to measure through a proxy, remove this setting and note that HTTP/3 runs in the JDK HttpClient cannot be used over a proxy.
 
-### 4.1. Đọc kết quả benchmark
+### 4.1. Reading Benchmark Output
 
-Giả sử output có dạng:
+Suppose the output looks like:
 
 ```text
 preferred=HTTP_2 attempts=1000 responses=998 2xx=990 non2xx=8 transportFailures=2
@@ -353,78 +353,78 @@ attempts/s=420.0 successful/s=415.8 p50=42.10ms p95=95.40ms p99=180.20ms
 actualProtocols={HTTP_2=998} failureTypes={HttpTimeoutException=2}
 ```
 
-Đây chỉ là ví dụ minh họa cách đọc, không phải kết quả benchmark tham chiếu.
+This is only an illustrative example of how to read the output, not a reference benchmark result.
 
-- `preferred` là giao thức được yêu cầu.
-- `actualProtocols` cho biết response thực tế được nhận qua giao thức nào.
-- `attempts/s` tính cả request có lỗi truyền tải.
-- `successful/s` chỉ tính response 2xx.
-- p50/p95/p99 được tính trên các response nhận được, gồm cả mã HTTP không phải 2xx; lỗi không có response được đếm riêng.
-- `non2xx` là response HTTP không nằm trong khoảng 200–299. Cần đọc status cụ thể ở hệ thống quan sát server nếu muốn phân biệt 3xx, 4xx và 5xx.
+- `preferred` is the requested protocol.
+- `actualProtocols` shows which protocol actually carried the responses.
+- `attempts/s` includes requests that encountered transport failures.
+- `successful/s` counts only 2xx responses.
+- p50/p95/p99 are computed across received responses, including non-2xx HTTP codes; failures without a response are counted separately.
+- `non2xx` represents HTTP responses outside 200–299. Inspect exact status codes in server observability if you need to distinguish 3xx, 4xx, and 5xx.
 
-Nếu `preferred=HTTP_3` nhưng `actualProtocols` có HTTP/2 hoặc HTTP/1.1, kiểm tra lại cách tạo request và discovery mode. Mã mẫu dùng `HTTP_3_URI_ONLY`, nên thông thường sẽ thất bại thay vì fallback khi không thể tạo HTTP/3. Nếu bạn đổi sang `ANY`, response có thể dùng giao thức khác và phải được báo cáo đúng theo `response.version()`.
+If `preferred=HTTP_3` yet `actualProtocols` contains HTTP/2 or HTTP/1.1, re-check request construction and discovery mode. The sample code uses `HTTP_3_URI_ONLY`, so it normally fails rather than falling back when HTTP/3 cannot be established. If you switch to `ANY`, responses may use another protocol and must be reported accurately per `response.version()`.
 
-## 5. Đọc đúng latency và throughput
+## 5. Interpreting Latency and Throughput Properly
 
-### 5.1. Đo request đầu tiên riêng
+### 5.1. Measuring the First Request Separately
 
-Request đầu tiên có thể gồm:
+The first request may include:
 
 - DNS resolution.
-- Thiết lập TCP hoặc QUIC.
-- TLS handshake hoặc QUIC/TLS handshake.
-- Thương lượng ALPN và phiên bản HTTP.
-- Xử lý request tại server.
-- Truyền toàn bộ response body theo BodyHandler.
+- TCP or QUIC setup.
+- TLS handshake or QUIC/TLS handshake.
+- ALPN and HTTP version negotiation.
+- Server-side request processing.
+- Full response body transfer according to the BodyHandler.
 
-Đoạn mã dùng `System.nanoTime()` để đo khoảng thời gian. Đây là đồng hồ đơn điệu phù hợp để đo elapsed time; không dùng `System.currentTimeMillis()` để benchmark latency ngắn.
+The code uses `System.nanoTime()` to measure elapsed intervals. It is the appropriate monotonic clock for elapsed time; do not use `System.currentTimeMillis()` to benchmark short latencies.
 
-### 5.2. Đo steady-state
+### 5.2. Measuring Steady State
 
-Sau warm-up, một kết nối có thể được tái sử dụng. Điều này loại bỏ phần lớn chi phí tạo kết nối khỏi nhiều request tiếp theo. Với HTTP/2 và HTTP/3, nhiều request có thể chạy đồng thời trên các stream của một kết nối. Với HTTP/1.1, client thường cần nhiều kết nối hơn để đạt cùng concurrency.
+After warm-up, connections can be reused. This removes most connection setup overhead from subsequent requests. With HTTP/2 and HTTP/3, multiple requests can run concurrently across streams on one connection. With HTTP/1.1, the client generally needs more connections to achieve the same concurrency.
 
-Đừng chỉ tăng concurrency cho đến khi throughput cao nhất. Khi concurrency vượt khả năng server hoặc client, hàng đợi tăng và p95/p99 thường xấu đi. Hãy chạy một dải concurrency, ví dụ 1, 4, 8, 16, 32, 64, rồi tìm điểm cân bằng giữa throughput, tail latency và error rate.
+Do not simply raise concurrency until throughput peaks. Once concurrency exceeds server or client capacity, queues grow and p95/p99 usually degrade. Run a sweep of concurrencies—such as 1, 4, 8, 16, 32, 64—and find the balance between throughput, tail latency, and error rate.
 
-### 5.3. Đo payload lớn
+### 5.3. Measuring Large Payloads
 
-Mã benchmark dùng `BodyHandlers.discarding()` để không giữ response body trong bộ nhớ. Nó phù hợp khi mục tiêu là đo thời gian hoàn tất request với một response cố định. Nếu muốn đo goodput dữ liệu, phải biết số byte đã truyền và dùng payload có kích thước xác định.
+The benchmark code uses `BodyHandlers.discarding()` to avoid retaining response bodies in memory. That fits when measuring request completion time for a fixed response. To measure data goodput, you must know the exact bytes transferred and use a payload of known size.
 
-Với body lớn:
+For large bodies:
 
-- `BodyHandlers.ofByteArray()` giữ toàn bộ body trong một mảng byte; không phù hợp với payload rất lớn nếu bộ nhớ bị giới hạn.
-- `BodyHandlers.ofFile(path)` ghi body ra file.
-- `BodyHandlers.ofInputStream()` cho phép đọc theo luồng; phải đóng stream bằng try-with-resources.
-- BodyPublisher/BodySubscriber tùy chỉnh cho phép điều khiển luồng dữ liệu và backpressure.
+- `BodyHandlers.ofByteArray()` holds the entire body in a byte array; unsuitable for very large payloads under bounded memory.
+- `BodyHandlers.ofFile(path)` writes the body to a file.
+- `BodyHandlers.ofInputStream()` allows streaming reads; close the stream with try-with-resources.
+- Custom BodyPublisher/BodySubscriber implementations allow data flow control and backpressure.
 
-Không bỏ dở response stream. Nếu dùng streaming handler, phải đọc đến hết, đóng hoặc hủy stream/subscription. Nếu không, request có thể chưa hoàn tất và tài nguyên liên quan đến kết nối/client có thể không được giải phóng đúng lúc.
+Do not abandon response streams. When using a streaming handler, drain to completion, close, or cancel the stream/subscription. Otherwise, the request may remain unfinished and connection/client resources may not be released promptly.
 
-## 6. Thực hành kiểm thử khi mất kết nối
+## 6. Practicing Disconnection and Fault Testing
 
-Tạo một staging endpoint hoặc mock server mà nhóm kiểm thử kiểm soát. Chuẩn bị các hành vi sau và chạy từng kịch bản với HTTP/1.1, HTTP/2 và HTTP/3 nếu endpoint hỗ trợ:
+Set up a staging endpoint or mock server controlled by the test team. Prepare the following behaviors and run each scenario under HTTP/1.1, HTTP/2, and HTTP/3 if supported by the endpoint:
 
-| Kịch bản | Hành vi server/mạng | Quan sát ở client |
+| Scenario | Server/Network Behavior | Client-Side Observation |
 |---|---|---|
-| Phản hồi bình thường | Trả 200 cùng payload cố định. | Latency, throughput, giao thức thực tế. |
-| Chậm trước headers | Chờ lâu hơn request timeout rồi mới gửi headers. | `HttpTimeoutException` hoặc lỗi timeout tương ứng. |
-| Chậm trong body | Gửi headers sớm, sau đó truyền body theo từng đoạn với khoảng nghỉ. | Thời gian hoàn tất body và request timeout của JDK. |
-| Trả 503 | Server gửi HTTP 503 bình thường. | Nhận được HttpResponse; không coi 503 là IOException. |
-| Ngắt TCP sau khi nhận request | Server đóng/reset kết nối trước khi trả response. | IOException hoặc retry kết nối theo implementation; kết quả nghiệp vụ có thể chưa rõ. |
-| Chặn UDP | Firewall staging chặn UDP đến endpoint QUIC. | HTTP/3 strict có thể timeout hoặc lỗi kết nối; HTTP/1.1 và HTTP/2 qua TCP vẫn có thể hoạt động. |
-| DNS không phân giải | Dùng hostname staging không tồn tại hoặc DNS test có kiểm soát. | UnknownHostException hoặc lỗi phân giải tên trong cause chain. |
-| Hết hạn kết nối | Dùng địa chỉ test không phản hồi hoặc firewall drop gói SYN. | HttpConnectTimeoutException nếu timeout thiết lập kết nối hết hạn. |
+| Normal response | Returns 200 with a fixed payload. | Latency, throughput, actual protocol. |
+| Slow before headers | Delays longer than request timeout before sending headers. | `HttpTimeoutException` or corresponding timeout error. |
+| Slow during body | Sends headers early, then streams the body in chunks with pauses. | Body completion time and JDK request timeout behavior. |
+| Returns 503 | Server sends HTTP 503 normally. | Receives HttpResponse; 503 is not treated as an IOException. |
+| TCP drop after receiving request | Server closes/resets the connection before sending a response. | IOException or implementation-level connection retry; business outcome may be ambiguous. |
+| UDP blocked | Staging firewall blocks UDP to the QUIC endpoint. | Strict HTTP/3 may time out or fail to connect; HTTP/1.1 and HTTP/2 over TCP can still work. |
+| Unresolvable DNS | Use a nonexistent staging hostname or controlled test DNS. | UnknownHostException or name resolution error in the cause chain. |
+| Connect timeout | Use an unresponsive test address or firewall dropping SYN packets. | HttpConnectTimeoutException if connection setup timeout expires. |
 
-Không giả định mọi tình huống mất mạng đều tạo cùng một exception. Kết quả phụ thuộc thời điểm lỗi, protocol, retry nội bộ, proxy, timeout và việc server đã nhận hoặc xử lý request hay chưa.
+Do not assume every network failure produces the exact same exception. The outcome depends on failure timing, protocol, internal retries, proxies, timeouts, and whether the server already received or processed the request.
 
-### 6.1. Phân biệt connect timeout và request timeout
+### 6.1. Distinguishing Connect Timeout and Request Timeout
 
-Hai timeout giải quyết hai giai đoạn khác nhau:
+The two timeouts address different phases:
 
-| Cấu hình | Phạm vi | Khi hết hạn |
+| Setting | Scope | On Expiration |
 |---|---|---|
-| `HttpClient.Builder.connectTimeout(Duration)` | Thời gian thiết lập một kết nối mới; implementation JDK bao gồm TLS handshake. | `HttpConnectTimeoutException`. Không có tác dụng nếu request tái sử dụng kết nối đã có. |
-| `HttpRequest.Builder.timeout(Duration)` | Thời gian thực hiện request. Trong implementation JDK, bộ đếm dừng khi response body subscriber hoàn tất. | `HttpTimeoutException`. |
+| `HttpClient.Builder.connectTimeout(Duration)` | Time to establish a new connection; JDK implementation includes TLS handshake. | `HttpConnectTimeoutException`. Has no effect when reusing an existing connection. |
+| `HttpRequest.Builder.timeout(Duration)` | Request execution time. In the JDK implementation, the timer stops when the response body subscriber completes. | `HttpTimeoutException`. |
 
-Ví dụ cấu hình cả hai:
+Example configuring both:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -438,11 +438,11 @@ HttpRequest request = HttpRequest.newBuilder()
         .build();
 ```
 
-`connectTimeout` không thay thế request timeout. Một kết nối đã được tái sử dụng có thể không cần thiết lập lại, nhưng request vẫn có thể treo khi server xử lý hoặc truyền response. Nếu không đặt request timeout, thời hạn mặc định có hiệu lực như một khoảng thời gian vô hạn.
+`connectTimeout` does not replace request timeout. A reused connection may require no new setup, yet the request can still hang while the server processes or transmits the response. If no request timeout is set, the default limit acts effectively as an infinite wait.
 
-### 6.2. Xử lý lỗi với send và sendAsync
+### 6.2. Handling Errors with send and sendAsync
 
-Với `send`, lời gọi đồng bộ có thể ném `IOException` hoặc `InterruptedException`. `HttpTimeoutException` và `HttpConnectTimeoutException` thuộc nhánh `IOException`.
+With `send`, the synchronous call can throw `IOException` or `InterruptedException`. `HttpTimeoutException` and `HttpConnectTimeoutException` belong to the `IOException` hierarchy.
 
 ```java
 try {
@@ -458,18 +458,18 @@ try {
         System.err.println("HTTP status: " + response.statusCode());
     }
 } catch (java.net.http.HttpConnectTimeoutException e) {
-    System.err.println("Hết thời gian thiết lập kết nối: " + e.getMessage());
+    System.err.println("Connection setup timed out: " + e.getMessage());
 } catch (java.net.http.HttpTimeoutException e) {
-    System.err.println("Request hết thời gian: " + e.getMessage());
+    System.err.println("Request timed out: " + e.getMessage());
 } catch (java.io.IOException e) {
-    System.err.println("Lỗi truyền tải: " + e.getMessage());
+    System.err.println("Transport error: " + e.getMessage());
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
     throw e;
 }
 ```
 
-Với `sendAsync`, lỗi thường xuất hiện dưới dạng exceptional completion của `CompletableFuture`. Cần mở cause chain để phân loại nguyên nhân:
+With `sendAsync`, errors typically surface as exceptional completions of `CompletableFuture`. Unwrap the cause chain to classify the root cause:
 
 ```java
 client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
@@ -503,102 +503,102 @@ client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
         });
 ```
 
-Không chỉ ghi `error.getMessage()`. Hãy ghi exception type, cause, host, method, giao thức thực tế nếu có response, timeout cấu hình và correlation ID. Không ghi access token, cookie hoặc nội dung nhạy cảm vào log.
+Do not log only `error.getMessage()`. Log the exception type, cause, host, method, actual protocol if a response exists, configured timeouts, and correlation ID. Never log access tokens, cookies, or sensitive payloads.
 
-## 7. Retry, interruption và cancellation
+## 7. Retries, Interruption, and Cancellation
 
-### 7.1. Không retry mọi lỗi giống nhau
+### 7.1. Do Not Retry Every Error Identically
 
-Retry là một quyết định nghiệp vụ. Một kết nối bị ngắt sau khi client gửi POST có thể khiến client không biết server đã xử lý dữ liệu hay chưa. Nếu gửi lại POST, giao dịch có thể bị thực hiện hai lần.
+Retrying is a business decision. A connection dropped after the client sent a POST can leave the client unsure whether the server processed the data. Resending the POST could execute the transaction twice.
 
-| Trường hợp | Hướng xử lý |
+| Case | Handling Strategy |
 |---|---|
-| DNS hoặc connect failure trước khi request được gửi | Có thể retry có giới hạn sau khi kiểm tra nguyên nhân và deadline. |
-| Timeout sau khi gửi request | Kết quả có thể chưa rõ; chỉ retry nếu thao tác an toàn hoặc có idempotency key. |
-| HTTP 429 | Tôn trọng `Retry-After` nếu có, giới hạn số lần thử và tổng thời gian chờ. |
-| HTTP 500, 502, 503, 504 | Có thể là lỗi tạm thời; quyết định retry dựa trên method, nghiệp vụ và chính sách server. |
-| HTTP 400, 401, 403, 404 hoặc lỗi validation | Thường cần sửa request hoặc quyền truy cập, không retry mù quáng. |
-| TLS certificate/hostname failure | Sửa cấu hình tin cậy hoặc chứng chỉ; không retry liên tục. |
+| DNS or connect failure before the request is sent | May retry with bounds after checking the cause and deadline. |
+| Timeout after sending the request | Outcome may be unknown; retry only if the operation is safe or uses an idempotency key. |
+| HTTP 429 | Honor `Retry-After` if present, cap attempt count and total wait time. |
+| HTTP 500, 502, 503, 504 | May be transient; base retry decisions on method, business logic, and server policy. |
+| HTTP 400, 401, 403, 404, or validation errors | Usually require fixing the request or permissions; do not retry blindly. |
+| TLS certificate/hostname failure | Fix trust store or certificate configuration; do not retry continuously. |
 
-Nếu cần retry ở tầng ứng dụng:
+When implementing application-level retries:
 
-- Chỉ retry các thao tác idempotent hoặc các thao tác được server bảo vệ bằng idempotency key.
-- Dùng exponential backoff có jitter; đặt số lần thử tối đa và deadline tổng.
-- Không giữ request trong hàng đợi vô hạn.
-- Tôn trọng `Retry-After` của server.
-- Ghi lại attempt number, nguyên nhân retry và kết quả cuối cùng.
+- Retry only idempotent operations or operations protected on the server by an idempotency key.
+- Use exponential backoff with jitter; enforce maximum attempts and an overall deadline.
+- Do not hold requests in an unbounded queue.
+- Honor the server's `Retry-After` header.
+- Record the attempt number, retry reason, and final outcome.
 
-### 7.2. Retry nội bộ của JDK không thay thế chính sách ứng dụng
+### 7.2. JDK Internal Retries Do Not Replace Application Policy
 
-Module `java.net.http` của JDK liệt kê một số system properties của implementation tích hợp, trong đó `jdk.httpclient.disableRetryConnect` điều khiển retry kết nối và mặc định là `false`; `jdk.httpclient.enableAllMethodRetry` mặc định là `false` và điều khiển việc cho phép retry tự động các method không idempotent.
+The JDK's `java.net.http` module lists several system properties for its built-in implementation, including `jdk.httpclient.disableRetryConnect` (controlling connection retries, defaulting to `false`) and `jdk.httpclient.enableAllMethodRetry` (defaulting to `false`, controlling automatic retries of non-idempotent methods).
 
-Đây là thuộc tính của implementation JDK, không phải API retry portable mà mọi implementation HttpClient đều phải hỗ trợ. Không dựa vào retry nội bộ để bảo đảm một lệnh nghiệp vụ chỉ được thực hiện một lần. Cũng không thay đổi các thuộc tính này như một cách chữa lỗi chung mà chưa kiểm thử phiên bản JDK, method và hành vi server.
+These are JDK implementation properties, not a portable retry API that all HttpClient implementations must support. Do not rely on internal retries to ensure a business command executes only once. Likewise, do not toggle these properties as a blanket workaround without testing the specific JDK version, HTTP method, and server behavior.
 
-### 7.3. Cancellation không bảo đảm server dừng xử lý
+### 7.3. Cancellation Does Not Guarantee the Server Stops Processing
 
-Với `send`, khi thread bị interrupt, implementation mặc định cố gắng hủy HTTP exchange và ném `InterruptedException`. Với `sendAsync`, ứng dụng có thể hủy future. Tuy nhiên, cancellation là best-effort: request có thể đã được gửi và server có thể đã bắt đầu xử lý. Không dùng cancellation làm bằng chứng rằng giao dịch đã bị rollback.
+With `send`, when the thread is interrupted, the default implementation attempts to cancel the HTTP exchange and throws `InterruptedException`. With `sendAsync`, the application can cancel the future. However, cancellation is best-effort: the request may already have been sent and the server may already have begun processing it. Do not treat cancellation as proof that the transaction was rolled back.
 
-Khi hủy request, cần ghi nhận trạng thái nghiệp vụ là chưa xác định nếu chưa có xác nhận từ server. Với thao tác ghi dữ liệu, dùng idempotency key hoặc API tra cứu trạng thái để xác minh trước khi gửi lại.
+When canceling a request, record the business state as indeterminate if no confirmation was received from the server. For write operations, use idempotency keys or status lookup APIs to verify state before resending.
 
-## 8. Quan sát và chẩn đoán HttpClient
+## 8. Observing and Diagnosing HttpClient
 
-### 8.1. Ghi giao thức và thời gian ở tầng ứng dụng
+### 8.1. Recording Protocol and Timing at the Application Layer
 
-Mỗi lần gọi nên ghi tối thiểu:
+Each call should log at minimum:
 
-- Tên endpoint hoặc route đã chuẩn hóa, không ghi query chứa secret.
-- HTTP method và mã trạng thái.
-- `response.version()` nếu nhận được response.
-- Thời gian request, timeout, số lần retry và concurrency.
-- Số byte request/response nếu ứng dụng có thể đo chính xác.
-- Exception type và cause khi thất bại.
+- Normalized endpoint or route name, omitting queries containing secrets.
+- HTTP method and status code.
+- `response.version()` when a response is received.
+- Request duration, timeout, retry count, and concurrency.
+- Request/response byte counts if the application can measure them accurately.
+- Exception type and cause on failure.
 
-Dùng `System.nanoTime()` để đo thời lượng trong tiến trình. Dùng tracing/metrics để liên kết thời gian client với thời gian xử lý ở server; chênh lệch có thể nằm ở DNS, kết nối, proxy, mạng, hàng đợi hoặc đọc body.
+Use `System.nanoTime()` for in-process duration measurements. Use tracing/metrics to correlate client timing with server processing time; discrepancies may lie in DNS, connection setup, proxies, network transit, queuing, or body reading.
 
-### 8.2. Bật log chẩn đoán có mục tiêu
+### 8.2. Enabling Targeted Diagnostic Logging
 
-Implementation JDK cung cấp logger `jdk.httpclient.HttpClient` qua Platform Logging API. Có thể bật log trong môi trường kiểm thử bằng system property:
+The JDK implementation exposes the `jdk.httpclient.HttpClient` logger through the Platform Logging API. You can enable logging in test environments via a system property:
 
 ```text
 -Djdk.httpclient.HttpClient.log=errors,requests,ssl,trace,channel
 ```
 
-Khi chẩn đoán HTTP/3/QUIC, JDK 27 liệt kê thêm các nhóm log `http3` và `quic`. Ví dụ:
+When diagnosing HTTP/3/QUIC, JDK 27 additionally lists the `http3` and `quic` log categories. For example:
 
 ```text
 -Djdk.httpclient.HttpClient.log=errors,requests,http3,quic:control:retransmit
 ```
 
-Log mức thấp có thể rất nhiều và có thể chứa thông tin request/headers tùy lựa chọn. Chỉ bật có thời hạn trong môi trường thử nghiệm; rà soát dữ liệu nhạy cảm trước khi lưu hoặc chia sẻ log.
+Low-level logging can be very verbose and may include request details or headers depending on options chosen. Enable it temporarily in test environments only; review for sensitive data before saving or sharing logs.
 
-### 8.3. Kiểm tra keep-alive
+### 8.3. Checking Keep-Alive
 
-JDK 27 có các system properties cho thời gian giữ kết nối nhàn rỗi trong pool:
+JDK 27 provides system properties for how long idle connections remain in the pool:
 
-- `jdk.httpclient.keepalive.timeout`: mặc định 30 giây, áp dụng cho HTTP/1.1, HTTP/2 và HTTP/3.
-- `jdk.httpclient.keepalive.timeout.h2`: thời gian riêng cho HTTP/2; nếu không đặt hoặc giá trị âm thì dùng giá trị chung.
-- `jdk.httpclient.keepalive.timeout.h3`: thời gian riêng cho HTTP/3; nếu không đặt hoặc giá trị âm thì dùng giá trị HTTP/2.
+- `jdk.httpclient.keepalive.timeout`: defaults to 30 seconds, applying to HTTP/1.1, HTTP/2, and HTTP/3.
+- `jdk.httpclient.keepalive.timeout.h2`: dedicated duration for HTTP/2; if unset or negative, falls back to the general value.
+- `jdk.httpclient.keepalive.timeout.h3`: dedicated duration for HTTP/3; if unset or negative, falls back to the HTTP/2 value.
 
-Đây là cấu hình implementation của JDK. Thay đổi keep-alive có thể ảnh hưởng số lần bắt tay, số kết nối nhàn rỗi và tải lên server. Hãy đo với mô hình traffic thật trước khi điều chỉnh. Không đặt timeout bằng 0 với giả định rằng nó có nghĩa là giữ kết nối vô hạn; trong JDK, giá trị 0 khiến kết nối bị đóng khi trở thành idle.
+These are JDK implementation settings. Changing keep-alive affects handshake frequency, idle connection counts, and server load. Measure against realistic traffic patterns before tuning. Do not set timeout to 0 assuming it means infinite retention; in the JDK, a value of 0 causes connections to close as soon as they become idle.
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercise
 
-Dùng cùng một staging endpoint và thực hiện lần lượt:
+Using the same staging endpoint, perform the following steps in order:
 
-1. Chạy HTTP/1.1, HTTP/2 và HTTP/3 strict với 1.000 request, concurrency 1.
-2. Lặp lại với concurrency 8, 32 và 64.
-3. Chạy mỗi cấu hình ít nhất năm lượt, ghi lại p50, p95, p99, successful req/s, non-2xx, transport failures và giao thức thực tế.
-4. So sánh request đầu tiên với steady-state sau warm-up.
-5. Chạy lại với response body nhỏ và body lớn. Với body lớn, so sánh streaming ra file và đọc toàn bộ vào bộ nhớ.
-6. Tạo endpoint chậm trước headers và endpoint truyền body chậm; kiểm tra request timeout.
-7. Ngắt kết nối trong lúc request đang chạy; ghi lại exception và kiểm tra server có nhận request hay chưa.
-8. Trả HTTP 503 và HTTP 429; xác minh client nhận được response và áp dụng chính sách retry đúng.
-9. Chặn UDP trong staging rồi chạy HTTP/3 strict; ghi lại lỗi và xác minh HTTP/1.1/HTTP/2 qua TCP vẫn hoạt động.
-10. Thử cancellation khi request đang xử lý; kiểm tra trạng thái dữ liệu phía server để chứng minh cancellation không tự động rollback nghiệp vụ.
+1. Run HTTP/1.1, HTTP/2, and strict HTTP/3 with 1,000 requests at concurrency 1.
+2. Repeat with concurrencies 8, 32, and 64.
+3. Run each configuration at least five times, recording p50, p95, p99, successful req/s, non-2xx, transport failures, and actual protocol.
+4. Compare the first request against steady-state after warm-up.
+5. Re-run with small and large response bodies. For large bodies, compare streaming to file against reading entirely into memory.
+6. Create an endpoint slow before headers and an endpoint streaming the body slowly; verify request timeout behavior.
+7. Drop the connection while a request is in flight; record the exception and verify whether the server received the request.
+8. Return HTTP 503 and HTTP 429; verify the client receives the response and applies the proper retry policy.
+9. Block UDP in staging and run strict HTTP/3; record the error and confirm HTTP/1.1 and HTTP/2 over TCP continue working.
+10. Test cancellation while a request is processing; inspect server-side data state to demonstrate cancellation does not automatically roll back business operations.
 
-Tạo bảng kết quả:
+Create a results table:
 
-| Protocol được yêu cầu | Protocol thực tế | Concurrency | p50 (ms) | p95 (ms) | p99 (ms) | 2xx/s | Non-2xx | Transport failure |
+| Requested Protocol | Actual Protocol | Concurrency | p50 (ms) | p95 (ms) | p99 (ms) | 2xx/s | Non-2xx | Transport Failures |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | HTTP/1.1 | | 1 | | | | | | |
 | HTTP/2 | | 1 | | | | | | |
@@ -607,23 +607,23 @@ Tạo bảng kết quả:
 | HTTP/2 | | 32 | | | | | | |
 | HTTP/3 | | 32 | | | | | | |
 
-Sau khi đo, trả lời:
+After measuring, answer:
 
-- Giao thức nào có latency p50 thấp nhất? Giao thức nào có p99 ổn định nhất?
-- Khi tăng concurrency, throughput tăng đến mức nào trước khi tail latency hoặc error rate tăng mạnh?
-- Request đầu tiên khác steady-state ra sao? Chênh lệch có đến từ handshake hay warm-up của server/JIT không?
-- Khi chặn UDP, HTTP/3 strict thất bại như thế nào? HTTP/2/HTTP/1.1 có tiếp tục hoạt động không?
-- Khi server trả 503, client nhận response hay exception? Vì sao cần phân biệt hai loại lỗi?
-- Khi request timeout sau khi gửi POST, có đủ thông tin để gửi lại an toàn không? Server có hỗ trợ idempotency key không?
-- Kích thước response body và cách xử lý body ảnh hưởng latency, memory và goodput ra sao?
+- Which protocol had the lowest p50 latency? Which had the most stable p99?
+- As concurrency increased, up to what point did throughput scale before tail latency or error rate spiked?
+- How did the first request differ from steady-state? Did the difference come from handshakes or server/JIT warm-up?
+- When UDP was blocked, how did strict HTTP/3 fail? Did HTTP/2 and HTTP/1.1 continue working?
+- When the server returned 503, did the client receive a response or an exception? Why is it important to distinguish the two?
+- When a request timed out after sending a POST, is there enough information to safely resend it? Does the server support idempotency keys?
+- How did response body size and body-handling strategy affect latency, memory, and goodput?
 
-## 10. Kết luận khi chọn cấu hình
+## 10. Conclusions When Choosing a Configuration
 
-Chọn giao thức dựa trên số liệu của môi trường triển khai. HTTP/2 thường hữu ích khi nhiều request cần chia sẻ kết nối TCP; HTTP/3 có thể cải thiện hành vi trên mạng có mất gói hoặc RTT cao nhờ QUIC, nhưng phải kiểm tra khả năng UDP và server. HTTP/1.1 vẫn có thể là lựa chọn phù hợp cho endpoint, proxy hoặc hạ tầng chưa hỗ trợ giao thức mới.
+Select the protocol based on metrics from your deployment environment. HTTP/2 is often beneficial when many requests can share a TCP connection; HTTP/3 may improve behavior on lossy or high-RTT networks thanks to QUIC, provided UDP and server support are verified. HTTP/1.1 can still be the right choice for endpoints, proxies, or infrastructure that do not support newer protocols.
 
-Với JDK HttpClient, hãy tái sử dụng client, đặt timeout kết nối và timeout request theo ngân sách thời gian, tiêu thụ hoặc đóng response body, ghi nhận giao thức thực tế và thiết kế retry theo tính idempotent của nghiệp vụ. Không chọn giao thức chỉ từ một con số benchmark hoặc một lần chạy.
+With the JDK HttpClient, reuse clients, set connect and request timeouts according to your time budget, consume or close response bodies, log the actual negotiated protocol, and design retries around business idempotency. Do not choose a protocol based on a single benchmark number or a single run.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JEP 517: HTTP/3 for the HTTP Client API](https://openjdk.org/jeps/517)
 - [HttpClient — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html)
@@ -634,4 +634,3 @@ Với JDK HttpClient, hãy tái sử dụng client, đặt timeout kết nối v
 - [java.net.http module summary and system properties — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/module-summary.html)
 - [HttpTimeoutException — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpTimeoutException.html)
 - [HttpConnectTimeoutException — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpConnectTimeoutException.html)
-

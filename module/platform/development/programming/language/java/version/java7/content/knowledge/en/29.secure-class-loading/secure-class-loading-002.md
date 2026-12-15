@@ -1,46 +1,46 @@
-# Giải phóng tệp JAR bằng `URLClassLoader.close()` trong Java
+# Releasing JAR Files with `URLClassLoader.close()` in Java
 
-## 1. Khi nào phải giải phóng một tệp JAR?
+## 1. When Must a JAR File Be Released?
 
-Một ứng dụng Java có thể nạp plugin từ JAR trong lúc JVM đang chạy, thay vì đưa mọi library vào application classpath lúc khởi động. `java.net.URLClassLoader` cho phép tạo một class loader với URL search path trỏ tới các JAR/thư mục; loader đó tìm classes và resources khi ứng dụng cần.
+A Java application can load plugins from a JAR while the JVM is running, instead of putting every library on the application classpath at startup. `java.net.URLClassLoader` lets you create a class loader with a URL search path pointing to JARs/directories; that loader locates classes and resources when the application needs them.
 
-Điểm dễ quên: việc nạp classes/resources có thể khiến loader **mở tệp JAR và giữ handles**. Nếu một server thay phiên bản plugin nhiều lần mà không quản lý loaders đã cũ, các tệp có thể còn bị mở lâu hơn cần thiết:
+An easy-to-miss detail: loading classes/resources can cause the loader to **open JAR files and hold handles**. If a server swaps plugin versions multiple times without managing old loaders, files can stay open longer than necessary:
 
-- Trên Windows, thao tác thay thế/xóa/đổi tên JAR đang được giữ có thể thất bại.
-- Trên Linux/macOS, tệp có thể unlink được dù handles vẫn mở, không có nghĩa tài nguyên đã được giải phóng.
-- Nhiều reload liên tiếp có thể tăng số open file descriptors/handles.
-- Metadata, classes và object graphs có thể vẫn ở trong memory khi có references tới class loader, không chỉ do file handles.
-- Các workers đang chạy trong plugin có thể nạp classes mới **đúng lúc** một thread khác đóng loader, tạo race không có kết quả được đảm bảo.
+- On Windows, replacing/deleting/renaming a held JAR can fail.
+- On Linux/macOS, the file can be unlinked even while handles remain open, which does not mean the resource has been released.
+- Multiple consecutive reloads can increase the count of open file descriptors/handles.
+- Metadata, classes, and object graphs can remain in memory when references to the class loader exist, not solely because of file handles.
+- Workers running inside the plugin could load new classes **at the exact moment** another thread closes the loader, creating a race with no guaranteed outcome.
 
-Từ Java 7, `URLClassLoader` triển khai `java.io.Closeable` và có phương thức `void close() throws IOException`. API này **vẫn còn được hỗ trợ trên Java SE 21 và các JDK hiện đại**. Đó là cách chuẩn để kết thúc vòng đời tài nguyên JAR do loader quản lý, không cần reflection vào JDK internals hoặc trông chờ garbage collector.
+Since Java 7, `URLClassLoader` implements `java.io.Closeable` and has the method `void close() throws IOException`. This API **is still supported on Java SE 21 and modern JDKs**. It is the standard way to end the lifecycle of JAR resources managed by the loader, without reflecting into JDK internals or waiting on the garbage collector.
 
-Bài học này giải quyết đề bài **“Giải phóng tệp JAR bằng URLClassLoader.close”** trong nhóm **“Nạp lớp an toàn”**.
+This lesson addresses the topic **“Releasing JAR Files with URLClassLoader.close”** in the **“Secure Class Loading”** group.
 
-**Special Note của module:** chỉ dùng kiến thức còn áp dụng hiện nay, không hướng dẫn cách làm lỗi thời. Nội dung dưới đây sử dụng Java 21, `try-with-resources`, `URLClassLoader.close`, `Files` và `JarOutputStream`; **không** dùng finalizer, `Unsafe` hay hack đóng những `JarFile` nội bộ. Các vấn đề security, lifecycle và quyền sở hữu tài nguyên được giải thích riêng.
+**Module Special Note:** use only knowledge that still applies today; do not teach obsolete approaches. The content below uses Java 21, `try-with-resources`, `URLClassLoader.close`, `Files`, and `JarOutputStream`; it does **not** use finalizers, `Unsafe`, or hacks to close internal `JarFile` instances. Security, lifecycle, and resource ownership issues are explained separately.
 
-### Sau khi học, bạn sẽ biết
+### After Studying, You Will Know How To
 
-1. Tạo một `URLClassLoader` để đọc một JAR cụ thể.
-2. Đóng loader bằng `try-with-resources` hoặc `close()`.
-3. Hiểu thứ gì **không còn nạp được** sau close.
-4. Hiểu vì sao classes đã nạp hoặc parent classes có thể vẫn truy cập được sau close.
-5. Phân biệt đóng JAR/file handles với class unloading, object cleanup và xóa JAR trên disk.
-6. Quản lý `InputStream` khi đọc resource.
-7. Xử lý `IOException`/suppressed exceptions và repeated close.
-8. Ngăn race giữa `loadClass` và `close`.
-9. Dừng plugin có thứ tự: stop admission, drain, cleanup, close, release references.
-10. Chạy Java 21 demo tự tạo JAR, nạp class/resource rồi close và xóa file thử.
+1. Create a `URLClassLoader` to read a specific JAR.
+2. Close the loader using `try-with-resources` or `close()`.
+3. Understand what **can no longer be loaded** after close.
+4. Understand why already-loaded classes or parent classes may still remain accessible after close.
+5. Distinguish closing JAR/file handles from class unloading, object cleanup, and deleting the JAR on disk.
+6. Manage `InputStream` when reading resources.
+7. Handle `IOException`/suppressed exceptions and repeated close.
+8. Prevent races between `loadClass` and `close`.
+9. Stop a plugin in order: stop admission, drain, cleanup, close, release references.
+10. Run a Java 21 demo that builds its own JAR, loads a class/resource, then closes and deletes the test file.
 
-## 2. Hiểu đúng `URLClassLoader`
+## 2. Understanding `URLClassLoader` Properly
 
-`URLClassLoader` là subclass của `SecureClassLoader` và implements `Closeable`. Một instance của nó nhận search path bằng `URL[]`, thường chứa:
+`URLClassLoader` is a subclass of `SecureClassLoader` and implements `Closeable`. An instance of it takes a search path via `URL[]`, typically containing:
 
-- URL `file:` trỏ tới một thư mục (path URL kết thúc bằng dấu `/`).
-- URL `file:` trỏ tới một tệp JAR thông thường.
-- URL `jar:` theo cú pháp `jar:file:/.../plugin.jar!/entry` trong các trường hợp thích hợp.
-- Các URLs có protocol được handler hỗ trợ, nhưng việc thực thi remote dynamic code cần chính sách an toàn riêng.
+- A `file:` URL pointing to a directory (path URL ending with `/`).
+- A `file:` URL pointing to an ordinary JAR file.
+- A `jar:` URL following the `jar:file:/.../plugin.jar!/entry` syntax in appropriate cases.
+- URLs with protocols supported by handlers, though executing remote dynamic code requires a separate security policy.
 
-Ví dụ tạo loader từ JAR path:
+Example creating a loader from a JAR path:
 
 ~~~java
 Path jarPath = Path.of("plugins", "plugin.jar");
@@ -48,99 +48,99 @@ URL jarUrl = jarPath.toUri().toURL();
 try (URLClassLoader loader = new URLClassLoader(
         new URL[] {jarUrl}, ClassLoader.getPlatformClassLoader())) {
     Class<?> pluginType = loader.loadClass("plugin.Entry");
-    // Dùng plugin khi loader còn mở.
+    // Use the plugin while the loader is still open.
 }
 ~~~
 
-Đây là **snippet minh họa**, chưa phải chương trình độc lập: cần imports, tệp `plugins/plugin.jar` và `plugin.Entry` thực sự tồn tại. `ClassLoader.getPlatformClassLoader()` là API Java 9+, còn bài chạy đầy đủ dùng JDK 21 và tự tạo JAR nên không cần file chuẩn bị trước.
+This is an **illustrative snippet**, not a standalone program: it requires imports, and the `plugins/plugin.jar` file and `plugin.Entry` must actually exist. `ClassLoader.getPlatformClassLoader()` is a Java 9+ API, while the full runnable lesson uses JDK 21 and builds its own JAR so no pre-made file is needed.
 
-### 2.1. Parent delegation và nguồn gốc class
+### 2.1. Parent Delegation and Class Origin
 
-Thông thường `loadClass` hỏi parent trước khi tự tìm class từ URLs của loader. Vì vậy một class trùng tên ở parent có thể được parent định nghĩa, dù JAR con cũng chứa nó. Khi muốn xác minh class thuộc loader plugin:
+Normally `loadClass` asks the parent before looking up a class from the loader's URLs. Therefore, a class with the same name in the parent can be defined by the parent, even if the child JAR also contains it. When you want to verify a class belongs to the plugin loader:
 
 ~~~java
 boolean ownedByPluginLoader = pluginType.getClassLoader() == loader;
 ~~~
 
-Đây là snippet minh họa với `pluginType` và `loader` đã khai báo. Nếu parent load class trước, phép so sánh có thể false. Không nên tưởng mọi class trong JAR đều chắc chắn được định nghĩa bởi loader con.
+This is an illustrative snippet with `pluginType` and `loader` already declared. If the parent loads the class first, the comparison can be false. Do not assume every class inside the JAR is guaranteed to be defined by the child loader.
 
-Một class có **binary name + defining class loader** làm định danh kiểu trong JVM; cùng tên class từ hai loaders khác nhau không nhất thiết cast được cho nhau. Đây là rủi ro riêng của plugin architectures và version switches.
+A class has **binary name + defining class loader** as its type identity in the JVM; the same class name from two different loaders is not necessarily castable across them. This is a distinct risk of plugin architectures and version switches.
 
-### 2.2. Load “khi cần”, không load toàn bộ JAR ngay
+### 2.2. Lazy Loading “On Demand,” Not Loading the Whole JAR at Once
 
-`new URLClassLoader(...)` không hứa sẽ đọc hết các entries hoặc load mọi class ngay trong constructor. Search có thể mở JAR khi cần tìm `loadClass`, `getResource` hoặc `getResourceAsStream`. Do đó `close` đóng các tệp **do loader đã mở**, không tự quét cả filesystem để tìm bất kỳ JAR nào trùng tên.
+`new URLClassLoader(...)` does not promise to read all entries or load every class inside the constructor. Searching may open the JAR when needed for `loadClass`, `getResource`, or `getResourceAsStream`. Thus `close` closes files **opened by the loader**, rather than scanning the entire filesystem for any JAR with the same name.
 
-Nếu code sau đó tham chiếu một dependency chưa load, JVM có thể phải thực hiện thêm class loading. Điều này rất quan trọng khi quyết định thời điểm close.
+If code later references an unloaded dependency, the JVM may have to perform additional class loading. This is crucial when deciding when to close.
 
-### 2.3. Cần nạp class đáng tin cậy
+### 2.3. Trusted Class Loading Is Required
 
-`URLClassLoader` chỉ quản lý cách tìm và định nghĩa classes; **nó không phải sandbox**. Nạp và chạy classes từ JAR chưa được kiểm soát có thể cho code đó thực thi trong JVM với quyền của process. Trước khi load, cần kiểm tra source, integrity, dependencies, trust policy; với code không tin cậy, cần isolation ở mức process/OS thay vì chỉ class loader.
+`URLClassLoader` only manages how classes are found and defined; **it is not a sandbox**. Loading and running classes from an uncontrolled JAR can let that code execute inside the JVM with the process's privileges. Before loading, check source, integrity, dependencies, and trust policy; for untrusted code, process/OS-level isolation is required rather than just a class loader.
 
-## 3. `URLClassLoader.close()` làm chính xác những gì?
+## 3. What Does `URLClassLoader.close()` Do Exactly?
 
-Javadoc Java SE 21 mô tả:
+The Java SE 21 Javadoc describes:
 
-**Một:** Sau `close()`, loader không còn dùng để tìm/nạp các classes và resources **mới** do chính loader định nghĩa từ URL search path của nó.
+**One:** After `close()`, the loader can no longer be used to find/load **new** classes and resources defined by the loader itself from its URL search path.
 
-**Hai:** Classes/resources đã được load và những classes/resources thuộc parent hierarchy **vẫn có thể truy cập**. `close` không hủy `Class<?>`, không xóa plugin instances và không thu hồi quyền chạy code đã nạp.
+**Two:** Already-loaded classes/resources and classes/resources belonging to the parent hierarchy **remain accessible**. `close` does not destroy `Class<?>`, does not delete plugin instances, and does not revoke execution rights of already-loaded code.
 
-**Ba:** Với `jar:` và `file:` URLs, loader thực hiện best effort để đóng các tệp nó đã mở. Nếu gặp nhiều `IOException`, những lỗi thứ hai trở đi có thể được gắn làm suppressed exceptions.
+**Three:** For `jar:` and `file:` URLs, the loader makes a best effort to close the files it opened. If multiple `IOException`s occur, the second and subsequent errors may be attached as suppressed exceptions.
 
-**Bốn:** Nếu một thread đang `loadClass` đúng lúc thread khác `close`, kết quả của load là **undefined** theo Javadoc. Đây không phải API có safe concurrent load/close guarantee.
+**Four:** If one thread is in `loadClass` at the exact time another thread calls `close`, the result of the load is **undefined** per the Javadoc. This is not an API with a safe concurrent load/close guarantee.
 
-**Năm:** Gọi `close()` trên một loader đã closed **không có tác dụng**. Do đó repeated close là idempotent.
+**Five:** Calling `close()` on an already-closed loader **has no effect**. Therefore, repeated close is idempotent.
 
-### 3.1. Trạng thái trước/sau đóng
+### 3.1. State Before/After Closing
 
-| Thành phần/thao tác | Trước close | Sau close |
+| Component/Operation | Before close | After close |
 | --- | --- | --- |
-| `loadClass("plugin.A")` chưa từng load | Có thể load từ JAR | Không thể mới load từ search path của loader đã đóng |
-| `Class<?>` của `plugin.B` đã load | Accessible | Vẫn accessible khi còn references |
-| Method của `plugin.B` đã load | Có thể gọi | Có thể gọi nếu không cần thêm class/resource |
-| `java.lang.String` từ parent/bootstrap | Accessible | Vẫn accessible |
-| `getResource("config/info.txt")` chỉ có trong JAR con | Có thể tìm thấy | Không còn tìm mới từ JAR loader con |
-| `getResourceAsStream` được loader quản lý | Có thể giữ stream đọc | Các resources đã mở qua method này bị close khi loader close |
-| File handles do loader mở | Có thể còn mở | Loader cố đóng |
-| Object plugin đang chạy | Không tự dừng | **Vẫn không tự dừng** |
-| Tệp JAR trên disk | Còn tồn tại | **Không tự bị xóa** |
-| Class metadata trong JVM | JVM quản lý | **Không tự unload ngay** |
+| `loadClass("plugin.A")` never loaded yet | Can load from JAR | Cannot newly load from the closed loader's search path |
+| Already-loaded `Class<?>` of `plugin.B` | Accessible | Remains accessible while references exist |
+| Method of already-loaded `plugin.B` | Callable | Callable if no additional classes/resources are needed |
+| `java.lang.String` from parent/bootstrap | Accessible | Remains accessible |
+| `getResource("config/info.txt")` only in child JAR | Findable | Can no longer be newly found from child loader JAR |
+| `getResourceAsStream` managed by loader | Can keep a read stream | Resources opened via this method are closed when the loader closes |
+| File handles opened by loader | May remain open | Loader attempts to close them |
+| Running plugin objects | Do not stop automatically | **Still do not stop automatically** |
+| JAR file on disk | Exists | **Not automatically deleted** |
+| Class metadata in JVM | Managed by JVM | **Not immediately unloaded** |
 
-**Chú ý:** close rồi vẫn gọi được method của class đã load **không có nghĩa mọi lời gọi mãi mãi đều thành công**. Nếu method có lazy resolution của một class khác trong cùng JAR chưa được load, việc thực thi có thể thất bại (ví dụ `NoClassDefFoundError`). Trong production, nên kết thúc active plugin work trước khi close.
+**Note:** still being able to call a method on an already-loaded class after close **does not mean every call will forever succeed**. If the method triggers lazy resolution of another unloaded class in the same JAR, execution can fail (e.g., `NoClassDefFoundError`). In production, active plugin work should finish before closing.
 
-### 3.2. Đối tượng loader vẫn tồn tại sau close
+### 3.2. The Loader Object Still Exists After Close
 
-`close` không đặt biến `loader` thành null, không xóa mảng từ `getURLs()`, cũng không ép GC. Ví dụ:
+`close` does not set the `loader` variable to null, does not clear the array from `getURLs()`, and does not force GC. For example:
 
 ~~~java
 loader.close();
 URL[] oldSearchPath = loader.getURLs();
 ~~~
 
-Đây là đoạn minh họa khi caller sở hữu loader. Việc `getURLs` còn trả URL **không cho biết tệp JAR vẫn mở** hoặc các URLs ấy có thể tiếp tục load classes mới. Nó là thông tin đường dẫn, không phải phép thử lifecycle tài nguyên.
+This is an illustrative snippet when the caller owns the loader. That `getURLs` still returns URLs **does not indicate the JAR file is still open** or that those URLs can continue loading new classes. It is path information, not a resource lifecycle test.
 
-### 3.3. Parent vẫn có thể cung cấp class/resource
+### 3.3. Parent Can Still Provide Classes/Resources
 
-Nếu `loader.loadClass("java.lang.String")` sau close vẫn hoạt động, đây là hành vi hợp lệ do class `String` đến từ bootstrap/platform hierarchy, không có nghĩa JAR plugin đã bị mở lại. Tương tự, một resource có sẵn ở parent có thể còn tìm thấy qua child loader đã closed.
+If `loader.loadClass("java.lang.String")` still works after close, that is valid behavior because `String` comes from the bootstrap/platform hierarchy, not because the plugin JAR was reopened. Similarly, a resource available in the parent can still be found through the closed child loader.
 
-## 4. `try-with-resources` để đóng đúng scope
+## 4. `try-with-resources` to Close in the Right Scope
 
-`URLClassLoader implements Closeable` nên có thể dùng try-with-resources:
+`URLClassLoader implements Closeable`, so try-with-resources can be used:
 
 ~~~java
 try (URLClassLoader loader = new URLClassLoader(
         new URL[] {jarPath.toUri().toURL()},
         ClassLoader.getPlatformClassLoader())) {
     Class<?> entry = loader.loadClass("plugin.Entry");
-    // Sử dụng trong phạm vi này.
+    // Use within this scope.
 }
-// Loader được gọi close() khi rời block.
+// loader.close() is called when leaving the block.
 ~~~
 
-Đây là snippet minh họa với `jarPath`/`plugin.Entry` do ứng dụng cung cấp. Nếu body throw, Java vẫn thử `close()` theo contract của try-with-resources. Nếu cả body và close đều throw, lỗi close thường trở thành **suppressed exception** trên lỗi chính của body, không bị im lặng làm mất dấu.
+This is an illustrative snippet with `jarPath`/`plugin.Entry` supplied by the application. If the body throws, Java still attempts `close()` per the try-with-resources contract. If both the body and close throw, the close error typically becomes a **suppressed exception** on the body's primary error, rather than silently losing track of it.
 
-### 4.1. Trường hợp plugin dùng lâu dài
+### 4.1. Long-Lived Plugin Case
 
-**Phản ví dụ về lifetime:**
+**Lifetime anti-example:**
 
 ~~~java
 Object createPlugin(Path jarPath) throws Exception {
@@ -153,33 +153,33 @@ Object createPlugin(Path jarPath) throws Exception {
 }
 ~~~
 
-Đây là snippet chưa độc lập và **không nên dùng nếu host sẽ tiếp tục sử dụng plugin về sau**. Factory đã close loader trước khi caller sử dụng object được trả về. Plugin có thể gọi một dependency/resource mới sau đó và thất bại.
+This is a non-standalone snippet and **should not be used if the host will continue using the plugin afterward**. The factory closed the loader before the caller uses the returned object. The plugin may need to invoke a new dependency/resource later and fail.
 
-**Phương án đúng:** host quản lý một holder/resource bundle gồm plugin instance **và** loader, giữ loader mở trong thời gian plugin ACTIVE, rồi stop/drain/plugin-owned cleanup và close loader đúng lúc.
+**Right approach:** the host manages a holder/resource bundle containing the plugin instance **and** the loader, keeps the loader open while the plugin is ACTIVE, then stops/drains/runs plugin-owned cleanup and closes the loader at the proper time.
 
-### 4.2. Owner chịu trách nhiệm đóng
+### 4.2. The Owner Is Responsible for Closing
 
-Component tạo loader thường chịu trách nhiệm đóng. Nếu một API nhận loader từ code khác, nó không nên tự đóng loader không thuộc quyền mình. Việc đóng loader đang được nhiều plugin tasks chia sẻ có thể chặn những loads hợp lệ của các tasks đó.
+The component that creates the loader is usually responsible for closing it. If an API receives a loader from other code, it should not close a loader it does not own. Closing a loader shared by multiple plugin tasks can block valid loads by those tasks.
 
-Trong class loader hierarchy, không đóng parent loader của JVM chỉ vì bạn sở hữu một `URLClassLoader` con.
+In the class loader hierarchy, do not close a parent loader of the JVM just because you own a child `URLClassLoader`.
 
-### 4.3. Nếu phải đóng thủ công
+### 4.3. If Closing Manually
 
-Code dài hạn có thể giữ loader làm field và implement `AutoCloseable`:
+Long-lived code can hold the loader as a field and implement `AutoCloseable`:
 
 ~~~java
 @Override
 public void close() throws IOException {
-    // Chỉ khi đã quiesce/drain mọi hoạt động đang dùng loader.
+    // Only once all activities using the loader have quiesced/drained.
     loader.close();
 }
 ~~~
 
-Đây là snippet minh họa, chưa khai báo class/field. Trước khi đóng, component nên ngừng admission; đảm bảo cleanup không bỏ qua loader nếu plugin-specific shutdown ném exception (dùng `finally` hoặc aggregation phù hợp).
+This is an illustrative snippet without class/field declarations. Before closing, the component should stop admission; ensure cleanup does not skip the loader if plugin-specific shutdown throws an exception (use `finally` or appropriate aggregation).
 
-## 5. Quản lý resource streams bên trong JAR
+## 5. Managing Resource Streams Inside a JAR
 
-`URLClassLoader.getResourceAsStream(name)` có thể trả `InputStream`, hoặc `null` nếu resource không có.
+`URLClassLoader.getResourceAsStream(name)` can return an `InputStream`, or `null` if the resource is absent.
 
 ~~~java
 try (InputStream in = loader.getResourceAsStream("config/info.txt")) {
@@ -190,129 +190,129 @@ try (InputStream in = loader.getResourceAsStream("config/info.txt")) {
 }
 ~~~
 
-Đây là snippet minh họa, cần imports và loader đang mở. `readAllBytes` phù hợp dữ liệu nhỏ; với resource không kiểm soát kích thước, cần streaming và byte budget để tránh giữ payload lớn trong heap.
+This is an illustrative snippet requiring imports and an open loader. `readAllBytes` fits small data; for resources of uncontrolled size, use streaming and a byte budget to avoid holding large payloads on the heap.
 
-**Hai lớp ownership:**
+**Two layers of ownership:**
 
-- Người gọi sở hữu `InputStream` của một tác vụ, nên đóng sớm bằng try-with-resources.
-- Owner của `URLClassLoader` chịu trách nhiệm đóng loader sau toàn bộ lifecycle plugin.
+- The caller owns the `InputStream` of a task and should close it early with try-with-resources.
+- The owner of the `URLClassLoader` is responsible for closing the loader after the entire plugin lifecycle.
 
-Javadoc nêu rằng nếu loader được close, những resources mở qua `URLClassLoader.getResourceAsStream` cũng sẽ được đóng. Tuy nhiên điều đó **không có nghĩa** mọi stream mở bằng `getResource(name).openStream()` hay mọi `JarFile` do các components khác tạo đều do loader quản lý. Đóng từng resource theo đúng owner.
+The Javadoc states that if the loader is closed, resources opened via `URLClassLoader.getResourceAsStream` will also be closed. However, that **does not mean** every stream opened with `getResource(name).openStream()` or every `JarFile` created by other components is managed by the loader. Close each resource according to its proper owner.
 
-### 5.1. Resource đã trả về URL trước close
+### 5.1. Resource URL Returned Before Close
 
-Giả sử bạn giữ `URL url = loader.getResource("config/info.txt")`, rồi close loader. Giá trị `url` không bị tự động biến mất; nếu bạn tự gọi `url.openStream()` sau đó, nó có thể mở một connection **riêng** không do loader cũ sở hữu và chịu cache/locking behavior khác. Vì vậy **không dùng một URL đã lưu** để chứng minh loader vẫn active, cũng không bỏ qua closing streams mở trực tiếp.
+Suppose you hold onto `URL url = loader.getResource("config/info.txt")`, then close the loader. The `url` value does not automatically vanish; if you manually call `url.openStream()` afterward, it may open a **separate** connection not owned by the old loader and subject to different caching/locking behavior. Therefore, **do not use a saved URL** to prove the loader is still active, nor skip closing directly opened streams.
 
-### 5.2. Nếu stream đang được đọc khi close
+### 5.2. If a Stream Is Being Read During Close
 
-Không nên giả định việc đọc sẽ hoàn tất bình thường hoặc luôn có cùng loại exception. Nếu plugin workers đang đọc stream/JAR mà loader bị close, kết quả phụ thuộc đường đọc và resource state. Nên dừng nhận work mới và drain các streams/loads đang dùng trước khi close.
+Do not assume reading will complete normally or always raise the same exception type. If plugin workers are reading streams/JARs when the loader is closed, the outcome depends on the read path and resource state. Stop accepting new work and drain active streams/loads before closing.
 
-### 5.3. JAR mở riêng cần đóng riêng
+### 5.3. Separately Opened JARs Must Be Closed Separately
 
 ~~~java
 try (JarFile jar = new JarFile(jarPath.toFile())) {
-    // Inspect entries do code này sở hữu.
+    // Inspect entries owned by this code.
 }
 ~~~
 
-Đây là snippet minh họa với `jarPath` và imports. Một `JarFile` mở **ngoài** loader có ownership độc lập. `loader.close()` không được xem là “đóng toàn bộ JarFile trong JVM”. Tương tự, `ZipFile`, `FileSystems.newFileSystem`, `Files.newInputStream`, native libraries và custom URLConnections có lifecycle riêng.
+This is an illustrative snippet with `jarPath` and imports. A `JarFile` opened **outside** the loader has independent ownership. `loader.close()` must not be treated as “closing every JarFile in the JVM.” Similarly, `ZipFile`, `FileSystems.newFileSystem`, `Files.newInputStream`, native libraries, and custom URLConnections have their own lifecycles.
 
-## 6. Close không phải unload class hoặc dừng plugin
+## 6. Close Is Not Class Unloading or Stopping the Plugin
 
-Không có public `ClassLoader.unloadClass(...)` để gọi thay `close`. JVM có thể unload classes khi defining loader và các classes/instances không còn reachable; đó là quyết định của GC/runtime, không phải kết quả tức thì của close.
+There is no public `ClassLoader.unloadClass(...)` to call instead of `close`. The JVM can unload classes when the defining loader and its classes/instances are no longer reachable; that is a GC/runtime decision, not an immediate consequence of close.
 
-Những tham chiếu có thể giữ một plugin loader sống lâu:
+References that can keep a plugin loader alive:
 
-- Plugin instances được host giữ trong registry/cache.
-- `Class<?>`, `Method`, `MethodHandle` hoặc reflection artifacts được lưu ở host.
-- Listeners/callbacks vẫn đăng ký với event bus.
-- Threads do plugin tạo vẫn sống.
-- Thread context class loader (`Thread.currentThread().getContextClassLoader()`) còn trỏ tới plugin loader.
-- `ThreadLocal` hoặc static fields/caches vẫn liên kết đến objects của plugin.
-- Futures, scheduled tasks, native callbacks hoặc service registry references.
+- Plugin instances held by the host in a registry/cache.
+- `Class<?>`, `Method`, `MethodHandle`, or reflection artifacts stored in the host.
+- Listeners/callbacks still registered with an event bus.
+- Threads created by the plugin still alive.
+- Thread context class loader (`Thread.currentThread().getContextClassLoader()`) still pointing to the plugin loader.
+- `ThreadLocal` or static fields/caches still linked to plugin objects.
+- Futures, scheduled tasks, native callbacks, or service registry references.
 
-**Quy trình đúng:** stop admission → drain/cancel jobs có policy → unregister listeners → close plugin-owned resources → close loader → bỏ strong references → cho JVM thu hồi khi có thể.
+**Proper procedure:** stop admission → drain/cancel jobs per policy → unregister listeners → close plugin-owned resources → close loader → drop strong references → allow JVM reclamation when possible.
 
-`System.gc()` không bảo đảm unload classes hay giải phóng JAR ngay. Không khuyên dùng `finalize()` hoặc hack JDK-internal reflection để đóng JAR — những cách này không phù hợp Special Note về API hiện hành.
+`System.gc()` does not guarantee immediate class unloading or JAR release. `finalize()` or JDK-internal reflection hacks to close JARs are not recommended — those approaches violate the Special Note on current APIs.
 
-### 6.1. Close không thu hồi quyền thực thi
+### 6.1. Close Does Not Revoke Execution Rights
 
-Code plugin đã nạp vẫn có thể tiếp tục chạy nếu còn thread/instance; close không revoke permission, không dừng CPU, không tự rollback DB writes hoặc I/O side effects. Trong kiến trúc plugin, cần contract `start/stop` hoặc `AutoCloseable` riêng của plugin.
+Already-loaded plugin code can keep running if threads/instances remain; close does not revoke permissions, stop the CPU, or roll back DB writes or I/O side effects. In a plugin architecture, a separate plugin `start/stop` or `AutoCloseable` contract is needed.
 
-### 6.2. Giới hạn của “already loaded can still work”
+### 6.2. Limits of “Already Loaded Can Still Work”
 
-Nếu class `plugin.First` đã load và method `message()` chỉ trả literal, gọi sau close có thể thành công. Nếu method tham chiếu `plugin.Helper` chưa load và loader cần đọc thêm JAR thì có thể phát sinh linkage error. Đây là lý do không để production requests tiếp tục dùng một plugin đã retired chỉ vì một demo gọi method sau close thành công.
+If class `plugin.First` is already loaded and method `message()` only returns a literal, calling it after close can succeed. If the method references an unloaded `plugin.Helper` and the loader needs to read more from the JAR, a linkage error can occur. This is why production requests must not continue using a retired plugin just because a demo succeeded in calling a method after close.
 
-### 6.3. Class unloading metrics
+### 6.3. Class Unloading Metrics
 
-Muốn kiểm tra classloader leak, dùng JFR/heap dump/JVM classloading metrics và theo dõi số loaders/classes retained qua nhiều reload cycles. **Đừng chỉ kiểm tra Files.delete trên Linux**, vì unlink semantics không cho biết còn giữ open handles hay không.
+To check for classloader leaks, use JFR/heap dumps/JVM classloading metrics and track the number of retained loaders/classes across multiple reload cycles. **Do not just check Files.delete on Linux**, because unlink semantics do not tell you whether open handles remain held.
 
-## 7. Concurrent `loadClass` với `close` là race không được hỗ trợ
+## 7. Concurrent `loadClass` with `close` Is an Unsupported Race
 
-Oracle Javadoc nói: nếu một thread đang load class khi close được gọi, **kết quả load undefined**.
+Oracle Javadoc states: if a thread is loading a class when close is called, **the result of the load is undefined**.
 
 ~~~text
 Worker A                             Shutdown B
 --------                             ----------
 loader.loadClass("plugin.Helper")
-    | (đang tra cứu JAR)
+    | (looking up in JAR)
     |                                 loader.close()
     +-------------- RACE -------------+
 ~~~
 
-Không được giả định A chắc chắn thành công hay luôn ném `ClassNotFoundException`. Cần điều phối lifecycle ở tầng ứng dụng.
+Do not assume A is guaranteed to succeed or always throw `ClassNotFoundException`. Lifecycle coordination is needed at the application layer.
 
-### 7.1. Một state machine rõ ràng
+### 7.1. A Clear State Machine
 
 ~~~text
 ACTIVE
-  | - nhận requests/classes mới
+  | - accept new requests/classes
   v
 STOPPING
-  | - từ chối admission mới, chuyển traffic sang version khác
+  | - reject new admission, route traffic to another version
   v
 DRAINING
-  | - đợi active tasks/in-flight class loads hoàn tất tới deadline
+  | - wait for active tasks/in-flight class loads to finish until deadline
   v
 CLOSING
-  | - dừng plugin, đóng resource/streams/executors do plugin sở hữu
+  | - stop plugin, close plugin-owned resources/streams/executors
   | - loader.close()
   v
 CLOSED
-  | - dọn JAR cũ khi không còn owner khác giữ
+  | - clean up old JAR when no other owners hold it
   v
 RELEASED
 ~~~
 
-Đây là **state machine do ứng dụng thiết kế**, không phải trạng thái tự động của `URLClassLoader`. Nếu check `active=true` và tăng số leases là hai thao tác tách biệt không atomic, request có thể lọt vào sau khi shutdown vừa thấy in-flight count bằng 0. Cần lock hoặc admission protocol đồng bộ khi quyết định “accept request” và “bắt đầu STOPPING”.
+This is an **application-designed state machine**, not an automatic state of `URLClassLoader`. If checking `active=true` and incrementing leases are two separate non-atomic operations, a request can slip in right after shutdown observes an in-flight count of 0. A lock or synchronized admission protocol is needed when deciding to “accept request” and “enter STOPPING.”
 
-### 7.2. Deadline của việc dừng
+### 7.2. Shutdown Deadlines
 
-Nếu tasks không kết thúc trong khoảng thời gian cho phép, không nên cứ chờ vô hạn. Phải có cancellation/retry/error policy cụ thể và xác định liệu tasks có đang trong native I/O hoặc đoạn code không thể interrupt không. `Thread.interrupt()` không bảo đảm stop tức thì. `URLClassLoader.close` không phải cách cancel tasks; đừng gọi close trong lúc threads đang load classes chỉ để ép chúng dừng.
+If tasks do not finish within the allowed timeframe, do not wait indefinitely. There must be a concrete cancellation/retry/error policy and an assessment of whether tasks are in native I/O or uninterruptible code. `Thread.interrupt()` does not guarantee immediate stop. `URLClassLoader.close` is not a way to cancel tasks; do not call close while threads are loading classes just to force them to stop.
 
-### 7.3. Hot reload qua hai đường dẫn versioned
+### 7.3. Hot Reload via Two Versioned Paths
 
-Tạo loader mới từ `plugin-v2.jar`, validate plugin v2, chuyển traffic/route sang v2, rồi drain và close loader của `plugin-v1.jar`. Giữ **đường dẫn JAR riêng cho từng version** giúp giảm nhu cầu overwrite file đang mở và hỗ trợ rollback. Nếu initialization v2 fail, phải đóng loader v2 trong error path.
+Create a new loader from `plugin-v2.jar`, validate plugin v2, switch traffic/routing to v2, then drain and close the loader of `plugin-v1.jar`. Keeping **separate JAR paths per version** reduces the need to overwrite an open file and supports rollback. If v2 initialization fails, the v2 loader must be closed in the error path.
 
-## 8. Tệp JAR sau khi close: Windows vs POSIX
+## 8. The JAR File After Close: Windows vs POSIX
 
-### 8.1. Tại sao `Files.delete` cần close trên Windows?
+### 8.1. Why Does `Files.delete` Need Close on Windows?
 
-Trên Windows, một tệp đang mở có thể không thể xóa hoặc rename do file sharing/locking rules. `URLClassLoader.close()` đóng file handles mà loader đã mở, giúp giải phóng file đúng vòng đời. **Tuy nhiên**, antivirus/indexers, một `JarFile` khác hoặc một process khác vẫn có thể giữ file. Do vậy close không tự bảo đảm thao tác delete sẽ luôn thành công.
+On Windows, an open file may not be deletable or renamable due to file sharing/locking rules. `URLClassLoader.close()` closes file handles opened by the loader, helping release the file at the proper point in its lifecycle. **However**, antivirus/indexers, another `JarFile`, or another process can still hold the file. Therefore, close does not by itself guarantee deletion will always succeed.
 
-### 8.2. Xóa được trên Linux không chứng minh loader đã close
+### 8.2. Successful Deletion on Linux Does Not Prove the Loader Closed
 
-POSIX filesystems có thể cho unlink một filename dù file descriptors vẫn mở; dữ liệu sẽ chỉ được giải phóng khi handles cuối cùng đóng. Vì vậy chỉ in `Files.delete()==success` không đủ để kết luận mọi resources đã được release. Dùng đúng lifecycle, kiểm tra open descriptors và ứng dụng references.
+POSIX filesystems can allow unlinking a filename even while file descriptors remain open; data is only freed when the last handle closes. Thus merely printing `Files.delete()==success` is insufficient to conclude all resources have been released. Follow the proper lifecycle, inspect open descriptors, and verify application references.
 
-### 8.3. JAR vẫn nằm trên disk sau close
+### 8.3. The JAR Remains on Disk After Close
 
-`URLClassLoader.close()` **không tự xóa file JAR**. Cleanup file là trách nhiệm deployment code sau khi xác minh không còn resource owners. Mẫu Java bên dưới tạo JAR **tạm** thuộc chính chương trình nên nó chủ động xóa; code production không được xóa JAR người dùng chỉ vì loader của một component đã close.
+`URLClassLoader.close()` **does not automatically delete the JAR file**. File cleanup is the responsibility of deployment code after verifying no resource owners remain. The Java sample below creates a **temporary** JAR belonging to the program itself, so it actively deletes it; production code must not delete user JARs just because one component's loader has closed.
 
-### 8.4. Tại sao `getURLs()` không phải test open-file state?
+### 8.4. Why Is `getURLs()` Not a Test of Open-File State?
 
-`getURLs()` trả search path URL từng được cấu hình, không phải danh sách file descriptors hiện đang mở. Một loader đã close có thể vẫn trả URL cũ. Không dùng số URLs hoặc một `URL` còn sống để kết luận file lock chưa được giải phóng.
+`getURLs()` returns the configured search path URLs, not the list of currently open file descriptors. A closed loader can still return old URLs. Do not use the count of URLs or a surviving `URL` to conclude file locks have not been released.
 
-## 9. Ngoại lệ từ `close` và try-with-resources
+## 9. Exceptions from `close` and try-with-resources
 
 Contract:
 
@@ -320,80 +320,80 @@ Contract:
 public void close() throws IOException
 ~~~
 
-Đây là chữ ký minh họa của public method.
+This is the illustrative signature of the public method.
 
-- Loader cố gắng đóng tất cả các tệp nó đã mở.
-- Nó bắt các `IOException` nội bộ khi đóng từng file để thử những file còn lại.
-- Nếu chỉ một IOException, nó ném lại lỗi đó.
-- Nếu nhiều lỗi, lỗi thứ hai và các lỗi tiếp theo được thêm vào `getSuppressed()` của lỗi đầu.
-- Unchecked exceptions và errors **không nhất thiết** bị bắt bởi cơ chế best-effort này.
-- Lần close tiếp theo khi đã closed là no-op.
+- The loader attempts to close all files it has opened.
+- It catches `IOException`s internally while closing each file so it can attempt the remaining files.
+- If there is only one IOException, it rethrows that error.
+- If there are multiple errors, the second and subsequent errors are added to `getSuppressed()` on the first error.
+- Unchecked exceptions and errors **are not necessarily** caught by this best-effort mechanism.
+- Subsequent close calls when already closed are a no-op.
 
-### 9.1. Khi body cũng lỗi
+### 9.1. When the Body Also Throws
 
-Với try-with-resources, nếu code trong body throw, exception đóng resource từ `close` thường được gắn làm suppressed exception của lỗi body. Đây là một tầng suppressed khác với nhiều IOException được gom bên trong riêng `URLClassLoader.close`. Khi xử lý incident, kiểm tra primary exception, `getCause()` và `getSuppressed()` thay vì chỉ log message đầu.
+With try-with-resources, if code in the body throws, the resource-closing exception from `close` is usually attached as a suppressed exception on the body error. This is a different suppression layer from multiple IOExceptions aggregated internally within `URLClassLoader.close` alone. When handling incidents, inspect the primary exception, `getCause()`, and `getSuppressed()` instead of logging only the first message.
 
-### 9.2. Không nuốt lỗi I/O khi cleanup
+### 9.2. Do Not Swallow I/O Errors During Cleanup
 
-Nếu close lỗi, nên ghi nhận version/path của plugin, exception và suppressed exceptions trong log phù hợp. Tránh dùng file URL chứa secrets trong log công khai. Nếu vẫn có file lock, deployment nên trì hoãn retry/xóa file với backoff policy, không lập tức overwrite. **Không gọi GC** như một biện pháp chữa file handle lock.
+If close fails, record the plugin's version/path, exception, and suppressed exceptions in appropriate logs. Avoid putting file URLs containing secrets in public logs. If a file lock remains, deployment should defer retry/file deletion with a backoff policy rather than immediately overwriting. **Do not call GC** as a cure for file handle locks.
 
-### 9.3. Close lặp
+### 9.3. Repeated Close
 
-`URLClassLoader.close()` có tính idempotent. Bài test bên dưới gọi close lần hai chỉ để xác minh. Code bình thường chỉ cần một owner đóng một lần; redundant repeated close không phải kỹ thuật tăng độ chắc chắn.
+`URLClassLoader.close()` is idempotent. The test below calls close a second time solely to verify this. Normal code only needs one owner to close once; redundant repeated closes are not a technique for increasing robustness.
 
-## 10. An toàn thực thi: không dùng URLClassLoader làm sandbox
+## 10. Execution Safety: Do Not Use URLClassLoader as a Sandbox
 
-Chủ đề cha “Nạp lớp an toàn” còn liên quan đến **nguồn và quyền của code**. Một class loader cho phép tìm/nạp classes, không biến những classes đó thành code được cách ly khỏi JVM host.
+The parent topic “Secure Class Loading” also concerns **the origin and privileges of code**. A class loader allows locating/loading classes; it does not turn those classes into code isolated from the host JVM.
 
-Không cho input chưa tin cậy quyết định tùy ý `JAR URL` và class name để host nạp/thực thi. Đối với plugins:
+Do not let untrusted input arbitrarily determine a `JAR URL` and class name for the host to load/execute. For plugins:
 
-1. Chỉ đọc từ deployment allowlist/trust store.
-2. Kiểm tra integrity/signature/checksum theo threat model.
-3. Pin/scan các dependencies và quy định version.
-4. Chạy service với quyền OS tối thiểu.
-5. Không lộ handles đến privileged service, secrets hoặc process-wide registries cho plugins không tin cậy.
-6. Nếu thật sự phải chạy mã không đáng tin, dùng process/container sandbox và IPC interface riêng.
+1. Read only from a deployment allowlist/trust store.
+2. Verify integrity/signatures/checksums per the threat model.
+3. Pin/scan dependencies and enforce version rules.
+4. Run the service with least OS privileges.
+5. Do not expose handles to privileged services, secrets, or process-wide registries to untrusted plugins.
+6. If untrusted code genuinely must be run, use a process/container sandbox and a separate IPC interface.
 
-**Không dùng SecurityManager policy theo hướng dẫn cũ để xây sandbox Java mới.** SecurityManager bị deprecated và bị vô hiệu hóa trên JDK hiện đại; `SecureClassLoader` trong inheritance tree của `URLClassLoader` không tự tạo ra boundary an toàn. Đóng loader không thu hồi capabilities của code đã load.
+**Do not use SecurityManager policies from legacy guides to build a new Java sandbox.** SecurityManager is deprecated and disabled on modern JDKs; `SecureClassLoader` in `URLClassLoader`'s inheritance tree does not create a security boundary by itself. Closing a loader does not revoke capabilities of already-loaded code.
 
-### 10.1. URL không phải chỉ là local file
+### 10.1. URLs Are Not Only Local Files
 
-`URLClassLoader` nhận URL và có thể liên hệ với nhiều protocols/handlers. Nếu một endpoint cho client gửi URL tùy ý, ứng dụng có thể phát sinh network/file access không mong muốn, thậm chí nạp code attacker. Hạn chế source, scheme, path traversal và chính sách version trước khi tạo loader.
+`URLClassLoader` accepts URLs and can interact with various protocols/handlers. If an endpoint lets clients send arbitrary URLs, the application can incur unwanted network/file access, or even load attacker code. Restrict sources, schemes, path traversal, and version policies before creating a loader.
 
-### 10.2. Parent/class identity
+### 10.2. Parent/Class Identity
 
-Nếu host và plugin dùng interface chung, nên để API chung được định nghĩa bởi parent loader và chỉ để code riêng của plugin trong child loader. Nếu cùng tên `PluginApi` được định nghĩa bởi hai loaders, type identities khác và có thể `ClassCastException` khi tích hợp. `close` không sửa được vấn đề architecture này.
+If host and plugin share a common interface, the shared API should be defined by the parent loader while plugin-specific code stays in the child loader. If the same `PluginApi` name is defined by two loaders, type identities differ and `ClassCastException` can occur upon integration. `close` cannot fix this architectural issue.
 
-## 11. Java 9+ và những trường hợp không dùng URLClassLoader
+## 11. Java 9+ and Cases Where URLClassLoader Should Not Be Used
 
-`URLClassLoader` vẫn phù hợp cho **classpath-style JARs** trên Java 17/21 và hỗ trợ multi-release JAR theo runtime rules. Nhưng nếu yêu cầu nạp **named modules** với readability/exports/opens của JPMS, cần xem `ModuleFinder`/`ModuleLayer` hoặc một module-aware framework; `URLClassLoader` không tự là module resolver đầy đủ.
+`URLClassLoader` remains suitable for **classpath-style JARs** on Java 17/21 and supports multi-release JARs per runtime rules. However, if loading **named modules** with JPMS readability/exports/opens is required, examine `ModuleFinder`/`ModuleLayer` or a module-aware framework; `URLClassLoader` is not itself a full module resolver.
 
-`ClassLoader` base class không triển khai `Closeable`, nên các custom loaders có thể cần lifecycle methods riêng. Không gọi close lên mọi class loader bằng cast mù quáng.
+The `ClassLoader` base class does not implement `Closeable`, so custom loaders may need their own lifecycle methods. Do not blindly call close on every class loader via casts.
 
-Nếu một plugin có JNI/native libraries, chúng có lifecycle/locking riêng; `URLClassLoader.close` không hứa unload native libraries hoặc giải phóng mọi DLL/file handle do JNI tạo.
+If a plugin has JNI/native libraries, they have their own lifecycle/locking; `URLClassLoader.close` does not promise to unload native libraries or release every DLL/file handle created by JNI.
 
-## 12. Chương trình Java 21 đầy đủ: tạo JAR, nạp, close và dọn
+## 12. Full Java 21 Program: Create JAR, Load, Close, and Clean Up
 
-Đây là một demo **tự chứa**, không cần JDBC/network/third-party JAR. Nó tạo thư mục tạm, ghi hai source files cho `plugin.First` và `plugin.Second`, dùng `JavaCompiler` của JDK để compile thành classes, tạo JAR bằng `JarOutputStream`, rồi dùng `URLClassLoader` để nạp class và resource.
+This is a **self-contained** demo needing no JDBC/network/third-party JARs. It creates a temporary directory, writes two source files for `plugin.First` and `plugin.Second`, uses the JDK's `JavaCompiler` to compile them into classes, builds a JAR using `JarOutputStream`, and then uses `URLClassLoader` to load a class and resource.
 
-Chương trình cố ý:
+The program intentionally:
 
-- Nạp `plugin.First` và gọi method `message()` **trước** close.
-- Đọc `config/info.txt` từ JAR, đóng `InputStream` riêng.
-- Close loader bằng `try (loader)`.
-- Gọi lại method của class đã nạp để chứng minh object/class vẫn truy cập được.
-- `loadClass("plugin.First")` trả lại class đã nạp, không yêu cầu đọc JAR mới.
-- Truy cập parent class `java.lang.String`.
-- Thử nạp `plugin.Second` **lần đầu sau close**, nhận `ClassNotFoundException`.
-- Xác minh resource chỉ có trong JAR con không còn được tìm mới sau close.
-- Gọi close lại để kiểm chứng idempotence.
-- Xóa JAR tạm sau close và dọn toàn bộ thư mục trong `finally`.
+- Loads `plugin.First` and calls `message()` **before** close.
+- Reads `config/info.txt` from the JAR, closing the `InputStream` separately.
+- Closes the loader with `try (loader)`.
+- Calls the already-loaded class's method again to prove the object/class remains accessible.
+- `loadClass("plugin.First")` returns the already-loaded class without needing to read from the JAR anew.
+- Accesses parent class `java.lang.String`.
+- Attempts to load `plugin.Second` **for the first time after close**, receiving `ClassNotFoundException`.
+- Verifies the resource present only in the child JAR can no longer be newly located after close.
+- Calls close again to verify idempotence.
+- Deletes the temporary JAR after close and cleans up the entire directory in `finally`.
 
-**Chú ý về nền tảng:** Dòng kết quả xóa JAR là kết quả của **môi trường kiểm thử**, không phải bảo đảm tệp có thể xóa trên mọi OS nếu antivirus/process khác giữ lock. Chương trình dùng `JavaCompiler` nên phải chạy bằng **full JDK 21**, không phải runtime thiếu compiler.
+**Platform note:** The JAR deletion output line reflects the **test environment**, not a guarantee that the file can be deleted on every OS if antivirus/another process holds a lock. The program uses `JavaCompiler` so it must run with a **full JDK 21**, not a runtime missing the compiler.
 
-### 12.1. File Java độc lập
+### 12.1. Standalone Java File
 
-Tạo `src/main/java/demo/UrlClassLoaderCloseExample.java`:
+Create `src/main/java/demo/UrlClassLoaderCloseExample.java`:
 
 ~~~java
 package demo;
@@ -522,18 +522,18 @@ public final class UrlClassLoaderCloseExample {
 }
 ~~~
 
-### 12.2. Biên dịch và chạy
+### 12.2. Compiling and Running
 
-Đặt file ở đường dẫn trên, đứng tại thư mục chứa `src` và dùng JDK 21:
+Place the file at the path above, stand in the directory containing `src`, and use JDK 21:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/UrlClassLoaderCloseExample.java
 java -cp out demo.UrlClassLoaderCloseExample
 ~~~
 
-Đây là một chương trình đầy đủ chỉ dùng JDK; `javac` tạo output ở `out`, còn bản thân demo tạo JAR thử nghiệm trong temporary directory và dọn sau khi chạy. Nếu cần kiểm tra trong CI, có thể chạy ở máy có full JDK 21 và quyền ghi vào temporary directory.
+This is a complete program using only the JDK; `javac` produces output in `out`, while the demo itself creates the test JAR in a temporary directory and cleans up after running. If checking in CI, run on a machine with a full JDK 21 and write permission to the temporary directory.
 
-### 12.3. Stdout chính xác trong lần kiểm thử
+### 12.3. Exact Stdout During Testing
 
 ~~~text
 owned-by-url-loader=true
@@ -548,201 +548,201 @@ repeated-close-ok=true
 jar-removed-after-close=true
 ~~~
 
-### 12.4. Giải thích theo đầu ra
+### 12.4. Output Breakdown
 
-| Dòng | Điều được kiểm chứng |
+| Line | What Is Verified |
 | --- | --- |
-| `owned-by-url-loader=true` | Class `plugin.First` được định nghĩa bởi loader con |
-| `before-close=FIRST-OK` | Class từ JAR được khởi tạo/gọi khi loader còn mở |
-| `resource-before-close=HELLO-RESOURCE` | Resource trong JAR đọc được, InputStream được đóng |
-| `already-loaded-after-close=FIRST-OK` | Class/instance đã load vẫn có thể hoạt động khi không cần thêm class |
-| `loaded-class-still-known=true` | Sau close vẫn trả class đã load trước đó |
-| `parent-class-still-available=true` | Parent/bootstrap class vẫn accessible |
-| `new-class-blocked=true` | Không thể mới load `plugin.Second` chỉ có trong JAR con đã đóng |
-| `new-resource-unavailable=true` | Resource riêng của JAR con không còn tìm mới qua loader |
-| `repeated-close-ok=true` | `close` lần hai là no-op |
-| `jar-removed-after-close=true` | Trong môi trường test, xóa thành công file JAR tạm sau close |
+| `owned-by-url-loader=true` | Class `plugin.First` was defined by the child loader |
+| `before-close=FIRST-OK` | Class from the JAR was instantiated/invoked while loader was open |
+| `resource-before-close=HELLO-RESOURCE` | Resource in the JAR was read, InputStream was closed |
+| `already-loaded-after-close=FIRST-OK` | Already-loaded class/instance can still run when no extra classes are needed |
+| `loaded-class-still-known=true` | After close, still returns the previously loaded class |
+| `parent-class-still-available=true` | Parent/bootstrap class remains accessible |
+| `new-class-blocked=true` | Cannot newly load `plugin.Second` present only in the closed child JAR |
+| `new-resource-unavailable=true` | Child JAR's own resource can no longer be newly located through the loader |
+| `repeated-close-ok=true` | Second `close` is a no-op |
+| `jar-removed-after-close=true` | In the test environment, temporary JAR file was successfully deleted after close |
 
-### 12.5. Tại sao demo chỉ load class First trước close?
+### 12.5. Why Does the Demo Load Only Class First Before Close?
 
-Nếu đã nạp cả First và Second trước khi close, việc nạp lại Second có thể trả class đã cached và không chứng minh loader chặn **new load**. Demo cố ý đưa `plugin.Second` vào JAR nhưng chưa hề gọi `loadClass("plugin.Second")` cho tới sau close; đó mới là phép kiểm tra phân biệt rõ.
+If both First and Second had been loaded before close, loading Second again could return the cached class and fail to prove the loader blocks **new loads**. The demo intentionally places `plugin.Second` in the JAR without ever calling `loadClass("plugin.Second")` until after close; only then is the test clearly distinguishing.
 
-### 12.6. Vì sao resource name được chọn đặc biệt?
+### 12.6. Why Was That Resource Name Chosen Specifically?
 
-`config/info.txt` chỉ có trong JAR mà demo tự tạo, không có ở parent platform loader. Nếu dùng một resource phổ biến có sẵn trong parent, `loader.getResource` có thể vẫn tìm thấy nó sau close và gây hiểu lầm. Vì vậy các test về resource cần đảm bảo **nguồn resource thuộc loader con**.
+`config/info.txt` exists only in the JAR created by the demo, not in the parent platform loader. Using a common resource already available in the parent could let `loader.getResource` still find it after close and cause misunderstanding. Therefore, resource tests must ensure **the resource origin belongs to the child loader**.
 
-### 12.7. Tại sao không dùng `System.gc()` để test?
+### 12.7. Why Not Use `System.gc()` for Testing?
 
-GC không bảo đảm lịch unload class hoặc đóng file. Demo kiểm tra semantics trực tiếp của `URLClassLoader.close`: new load bị chặn, loaded class còn gọi được và file do loader sở hữu có thể được dọn trên test host. Đây là kiểm thử hợp lý hơn so với ép GC và mong một kết quả ngẫu nhiên.
+GC does not guarantee a schedule for class unloading or file closing. The demo directly tests the semantics of `URLClassLoader.close`: new loads are blocked, loaded classes remain callable, and the file owned by the loader can be cleaned up on the test host. This is a more reasonable test than forcing GC and hoping for a random outcome.
 
-## 13. Vòng đời plugin/hot reload trong production
+## 13. Plugin/Hot Reload Lifecycle in Production
 
-Một workflow thường là:
+A typical workflow is:
 
 ~~~text
-Plugin version A đang ACTIVE
+Plugin version A is ACTIVE
       |
-      |-- khởi tạo loader version B từ JAR đường dẫn mới
-      |-- validate plugin B và các dependencies
-      |-- chuyển routing sang plugin B khi B sẵn sàng
+      |-- initialize version B loader from new JAR path
+      |-- validate plugin B and its dependencies
+      |-- switch routing to plugin B once B is ready
       |
 Plugin version A -> STOPPING
       |
-      |-- từ chối requests mới tới A
-      |-- đợi tasks đang chạy trên A hoàn tất hoặc cancel có policy
-      |-- gọi pluginA.stop()/close()
+      |-- reject new requests to A
+      |-- wait for running tasks on A to finish or cancel per policy
+      |-- call pluginA.stop()/close()
       |-- unregister listeners/ThreadLocal/context loader
-      |-- close loaderA, xử lý IOException
-      |-- drop references tới A và loaderA
+      |-- close loaderA, handle IOException
+      |-- drop references to A and loaderA
       |
       v
-Cleanup A.jar khi không còn owners khác
+Clean up A.jar when no other owners remain
 ~~~
 
-Điểm quan trọng: nếu new plugin initialization fail, đóng loader mới tạo trong `finally`/try-with-resources; nếu shutdown callback của A fail, vẫn cố đóng các resources khác nhưng giữ báo cáo lỗi. **Không overwrite trực tiếp JAR version A đang được sử dụng** nếu có thể chọn path versioned.
+Key point: if new plugin initialization fails, close the newly created loader in `finally`/try-with-resources; if A's shutdown callback fails, still attempt to close other resources while preserving error reporting. **Do not directly overwrite the version A JAR currently in use** if a versioned path can be chosen.
 
-### 13.1. Request admission phải đồng bộ với shutdown
+### 13.1. Request Admission Must Synchronize with Shutdown
 
-Một volatile flag `accepting=true` mà request check trước khi tăng active count có thể race với thread shutdown. Shutdown có thể thấy active count=0 rồi đóng loader trong khi request mới bắt đầu load class. Cần một protocol đồng bộ check-then-acquire lease hoặc lock bảo đảm không xuất hiện new work sau khi bước drain đã xác định hoàn tất.
+A volatile flag `accepting=true` that requests check before incrementing an active count can race with the shutdown thread. Shutdown may see active count=0 and close the loader just as a new request starts loading a class. A synchronized check-then-acquire lease protocol or lock is needed to ensure no new work appears after the drain step determines completion.
 
-### 13.2. Retained classloaders do host
+### 13.2. Retained Classloaders Held by the Host
 
-Ngay cả sau close, nếu host cache `Class<?>`, `MethodHandle`, `ServiceLoader`, callback từ plugin hoặc thread contextClassLoader vẫn trỏ tới loader cũ, JVM có thể không unload classes. Do đó file-handle cleanup và heap/class metadata cleanup phải được quan sát **riêng**.
+Even after close, if the host caches `Class<?>`, `MethodHandle`, `ServiceLoader`, callbacks from the plugin, or a thread contextClassLoader still points to the old loader, the JVM may not unload classes. Therefore, file-handle cleanup and heap/class metadata cleanup must be observed **separately**.
 
-### 13.3. Một loader không phải một security boundary
+### 13.3. A Loader Is Not a Security Boundary
 
-Nếu JAR do kẻ tấn công kiểm soát, việc đóng loader sau 1 giây **không** ngăn plugin code đã được thực thi đọc secrets trong thời gian ấy. Thực thi code không tin cậy cần process isolation và giới hạn quyền OS; đóng loader chỉ là resource management.
+If a JAR is attacker-controlled, closing the loader after 1 second **does not** prevent already-executed plugin code from reading secrets during that window. Running untrusted code requires process isolation and OS privilege limits; closing a loader is solely resource management.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách làm đúng |
+| Mistake | Risk | Proper Practice |
 | --- | --- | --- |
-| Tạo `URLClassLoader` rồi không close | File handles/JAR còn mở quá lâu | Try-with-resources hoặc lifecycle close |
-| Mở resource stream rồi không đóng | Stream/file resource bị giữ | Đóng InputStream theo scope |
-| Nghĩ close tự xóa JAR | Tệp vẫn nằm trên disk | Deployment cleanup riêng |
-| Nghĩ close hủy mọi plugin instance | Instances vẫn có references | Stop plugin, bỏ registry refs |
-| Nghĩ close unload Class ngay | JVM không có guarantee đó | Drop references, quan sát GC/JFR |
-| Close trong lúc worker load class | Undefined result | Quiesce/drain trước close |
-| Trả plugin instance sau khi loader đã close | Lazy class/resource loads có thể fail | Giữ loader mở suốt lifecycle plugin |
-| Bỏ qua `IOException` khi close | Che leak/lock và suppressed errors | Report/log lỗi và cleanup best effort |
-| Gọi `System.gc()` để giải phóng file | Không có guarantee | `loader.close()` theo owner |
-| Dùng JDK-internal reflection/Unsafe | Nonportable, lỗi thời | Public API `close` |
-| Chỉ thử Files.delete trên POSIX để chứng minh close | Unlink vẫn có thể thành công khi file mở | Quan sát open handles/lifecycle |
-| Nghĩ close bảo đảm delete trên mọi OS | Other processes có thể giữ file | Kiểm tra lỗi thực |
-| Dùng `getURLs` để kiểm tra open/closed | Chỉ là search path metadata | State machine do ứng dụng quản lý |
-| Nghĩ parent classes ngừng hoạt động sau close | Parent không bị đóng | Phân biệt child và parent |
-| Dùng loader như sandbox untrusted plugin | Code có quyền JVM process | Trusted JAR + OS/process isolation |
-| Giữ contextClassLoader trỏ loader cũ | Classloader leak | Restore context loader và release refs |
-| Trộn duplicated API classes ở parent/child | ClassCastException/type identity | Shared API ở parent theo architecture |
-| Dùng classloader để load named module và giả định đầy đủ JPMS | Module rules không tự áp | ModuleFinder/ModuleLayer phù hợp |
+| Creating `URLClassLoader` and not closing it | File handles/JAR stay open too long | Try-with-resources or lifecycle close |
+| Opening resource stream and not closing it | Stream/file resource stays held | Close InputStream per scope |
+| Thinking close automatically deletes the JAR | File remains on disk | Separate deployment cleanup |
+| Thinking close destroys all plugin instances | Instances still have references | Stop plugin, drop registry refs |
+| Thinking close immediately unloads Class | JVM makes no such guarantee | Drop references, observe GC/JFR |
+| Closing while worker loads class | Undefined result | Quiesce/drain before close |
+| Returning plugin instance after loader closed | Lazy class/resource loads may fail | Keep loader open throughout plugin lifecycle |
+| Ignoring `IOException` on close | Hides leaks/locks and suppressed errors | Report/log errors and best-effort cleanup |
+| Calling `System.gc()` to release files | No guarantee | `loader.close()` by owner |
+| Using JDK-internal reflection/Unsafe | Nonportable, obsolete | Public `close` API |
+| Testing only Files.delete on POSIX to prove close | Unlink can succeed while file is open | Inspect open handles/lifecycle |
+| Thinking close guarantees delete on all OSes | Other processes can hold file | Check actual errors |
+| Using `getURLs` to check open/closed | Only search path metadata | Application-managed state machine |
+| Thinking parent classes stop working after close | Parent is not closed | Distinguish child and parent |
+| Using loader as sandbox for untrusted plugin | Code has JVM process privileges | Trusted JAR + OS/process isolation |
+| Leaving contextClassLoader pointing to old loader | Classloader leak | Restore context loader and release refs |
+| Mixing duplicate API classes in parent/child | ClassCastException/type identity | Shared API in parent by architecture |
+| Using classloader to load named module assuming full JPMS | Module rules do not auto-apply | Appropriate ModuleFinder/ModuleLayer |
 
-## 15. Câu hỏi tự kiểm tra (có lời giải)
+## 15. Self-Check Questions (with Answers)
 
-**Câu 1.** `URLClassLoader.close()` có từ Java nào?  
-**Đáp án:** Java 7 và vẫn được hỗ trợ trên Java hiện đại.
+**Q1.** Since which Java version has `URLClassLoader.close()` existed?  
+**Answer:** Java 7 and still supported on modern Java.
 
-**Câu 2.** Nó đóng những tệp nào?  
-**Đáp án:** Những tệp/JAR do loader đã mở cho URL search path của nó, theo best effort; không phải mọi JAR của JVM.
+**Q2.** Which files does it close?  
+**Answer:** Files/JARs opened by the loader for its URL search path, on a best-effort basis; not every JAR in the JVM.
 
-**Câu 3.** `ClassLoader` base có `close` không?  
-**Đáp án:** Không; `URLClassLoader implements Closeable`.
+**Q3.** Does the base `ClassLoader` have `close`?  
+**Answer:** No; `URLClassLoader implements Closeable`.
 
-**Câu 4.** Vì sao nên dùng try-with-resources?  
-**Đáp án:** Tự gọi close cả trong đường thành công và khi body throw, giữ suppressed errors nếu có.
+**Q4.** Why should try-with-resources be used?  
+**Answer:** Automatically calls close on both the success path and when the body throws, preserving suppressed errors if any.
 
-**Câu 5.** `loadClass` class chưa load sau close có còn được đọc từ JAR con?  
-**Đáp án:** Không, loader đã đóng không còn new loads từ chính URLs của mình.
+**Q5.** Can `loadClass` on an unloaded class still read from the child JAR after close?  
+**Answer:** No, a closed loader no longer performs new loads from its own URLs.
 
-**Câu 6.** Class đã load trước close còn dùng được không?  
-**Đáp án:** Có thể, nếu không phải resolve/load dependency mới từ closed loader.
+**Q6.** Can a class already loaded before close still be used?  
+**Answer:** Possibly, if it does not have to resolve/load new dependencies from the closed loader.
 
-**Câu 7.** Parent class sau close?  
-**Đáp án:** Vẫn accessible theo delegation.
+**Q7.** What about parent classes after close?  
+**Answer:** Still accessible via delegation.
 
-**Câu 8.** Close có unload classes ngay?  
-**Đáp án:** Không. Cần reachability/GC, không có guarantee thời điểm.
+**Q8.** Does close immediately unload classes?  
+**Answer:** No. Reachability/GC is required, with no timing guarantee.
 
-**Câu 9.** Close có dừng plugin threads?  
-**Đáp án:** Không; phải stop/await tasks riêng.
+**Q9.** Does close stop plugin threads?  
+**Answer:** No; tasks must be stopped/awaited separately.
 
-**Câu 10.** Khi một thread load class, thread khác close?  
-**Đáp án:** Kết quả load undefined theo Javadoc, cần tránh race.
+**Q10.** What happens when one thread loads a class while another closes?  
+**Answer:** The load result is undefined per Javadoc; the race must be avoided.
 
-**Câu 11.** `close()` có thể throw?  
-**Đáp án:** Có `IOException`, với nhiều errors có thể có suppressed exceptions.
+**Q11.** Can `close()` throw?  
+**Answer:** Yes, `IOException`, and with multiple errors there may be suppressed exceptions.
 
-**Câu 12.** Close hai lần?  
-**Đáp án:** Lần hai no-op.
+**Q12.** What about closing twice?  
+**Answer:** The second call is a no-op.
 
-**Câu 13.** `getResourceAsStream` có phải đóng?  
-**Đáp án:** Có. Dùng try-with-resources cho stream, dù loader cũng quản lý resources mở qua method này.
+**Q13.** Does `getResourceAsStream` need to be closed?  
+**Answer:** Yes. Use try-with-resources for the stream, even though the loader also manages resources opened via this method.
 
-**Câu 14.** `JarFile` mở ngoài loader có bị close theo không?  
-**Đáp án:** Không; mỗi owner đóng resource của mình.
+**Q14.** Is a `JarFile` opened outside the loader closed along with it?  
+**Answer:** No; each owner closes its own resources.
 
-**Câu 15.** Xóa JAR thành công trên Linux có chứng minh close?  
-**Đáp án:** Không, POSIX có thể unlink file đang mở.
+**Q15.** Does successful JAR deletion on Linux prove close?  
+**Answer:** No, POSIX can unlink an open file.
 
-**Câu 16.** Đóng loader xong thì xóa JAR chắc chắn thành công mọi nơi?  
-**Đáp án:** Không; permissions/other file holders có thể cản.
+**Q16.** After closing the loader, is JAR deletion guaranteed to succeed everywhere?  
+**Answer:** No; permissions/other file holders can block it.
 
-**Câu 17.** Vì sao dùng JAR path theo version khi hot reload?  
-**Đáp án:** Tránh overwrite file đang mở và hỗ trợ rollback/deployment rõ ràng.
+**Q17.** Why use versioned JAR paths during hot reload?  
+**Answer:** Avoids overwriting an open file and supports clear rollback/deployment.
 
-**Câu 18.** TLR/GC hay finalize giúp giải phóng JAR?  
-**Đáp án:** Không nên dùng finalizer hoặc GC làm cơ chế close; gọi `URLClassLoader.close`.
+**Q18.** Do TLR/GC or finalize help release JARs?  
+**Answer:** Do not use finalizers or GC as a close mechanism; call `URLClassLoader.close`.
 
-**Câu 19.** URLClassLoader có đủ để sandbox code không tin cậy?  
-**Đáp án:** Không; cần trusted source và process/OS isolation.
+**Q19.** Is URLClassLoader sufficient to sandbox untrusted code?  
+**Answer:** No; trusted sources and process/OS isolation are needed.
 
-**Câu 20.** Vì sao JAR test có First và Second?  
-**Đáp án:** First load trước close; Second chưa load để chứng minh new load bị chặn.
+**Q20.** Why does the test JAR have both First and Second?  
+**Answer:** First is loaded before close; Second is unloaded to prove new loads are blocked.
 
-**Câu 21.** Nếu plugin class được host giữ trong static cache?  
-**Đáp án:** Loader/class có thể còn reachable và không unload dù đã close.
+**Q21.** What if a plugin class is held by the host in a static cache?  
+**Answer:** The loader/class may remain reachable and fail to unload despite close.
 
-**Câu 22.** Vì sao phải khôi phục thread contextClassLoader?  
-**Đáp án:** Thread pool sống lâu có thể giữ loader cũ, gây retained classes.
+**Q22.** Why must thread contextClassLoader be restored?  
+**Answer:** Long-lived thread pools can retain the old loader, causing retained classes.
 
-**Câu 23.** `getURLs()` sau close trả URL thì loader còn mở không?  
-**Đáp án:** Không thể kết luận; đó chỉ là cấu hình search path.
+**Q23.** If `getURLs()` returns URLs after close, is the loader still open?  
+**Answer:** Cannot conclude that; it is just the search path configuration.
 
-**Câu 24.** Với JPMS named modules, URLClassLoader có tự resolve module graph không?  
-**Đáp án:** Không; cần module-aware APIs như `ModuleFinder`/`ModuleLayer`.
+**Q24.** With JPMS named modules, does URLClassLoader automatically resolve the module graph?  
+**Answer:** No; module-aware APIs like `ModuleFinder`/`ModuleLayer` are required.
 
-## 16. Checklist đưa vào dự án
+## 16. Project Adoption Checklist
 
-- [ ] Biết rõ source JAR, parent loader và owner của `URLClassLoader`.
-- [ ] Chỉ nạp trusted/allowlisted JARs, kiểm tra integrity theo security policy.
-- [ ] Dùng `Path.toUri().toURL()` để trỏ JAR local, không ghép URL tùy tiện.
-- [ ] Khi scope ngắn, dùng try-with-resources cho loader.
-- [ ] Khi plugin sống lâu, giữ loader mở suốt thời gian plugin ACTIVE.
-- [ ] Không trả plugin instance từ factory đã đóng loader quá sớm.
-- [ ] Đóng `InputStream`/`JarFile`/`ZipFile`/connection riêng theo ownership.
-- [ ] Quản lý plugin threads, listeners, contextClassLoader, caches và resource lifecycle.
-- [ ] Ngăn new submissions và class loads trước khi close.
-- [ ] Dùng drain/lease protocol đồng bộ để tránh concurrent load/close.
-- [ ] Áp deadline và cancellation policy nếu tasks chưa dừng.
-- [ ] Close loader bằng `close` và xử lý `IOException`/suppressed errors.
-- [ ] Không dùng `System.gc`/finalizer/JDK-internal hacks thay close.
-- [ ] Không giả định close tự unload class hoặc xóa JAR.
-- [ ] Không giả định xóa JAR thành công trên mọi OS sau close.
-- [ ] Với hot reload, ưu tiên versioned JAR paths và chuyển traffic trước khi retire old plugin.
-- [ ] Theo dõi open file handles, active plugin tasks và classloader retention.
-- [ ] Không dùng URLClassLoader làm sandbox và không phụ thuộc SecurityManager kiểu cũ.
-- [ ] Nếu cần JPMS named modules, dùng module-aware lifecycle phù hợp.
-- [ ] Áp dụng API Java hiện hành và tuân thủ đầy đủ Special Note.
+- [ ] Know the JAR source, parent loader, and owner of `URLClassLoader`.
+- [ ] Load only trusted/allowlisted JARs; verify integrity per security policy.
+- [ ] Use `Path.toUri().toURL()` to point to local JARs; do not construct URLs arbitrarily.
+- [ ] When scope is short, use try-with-resources for the loader.
+- [ ] When the plugin is long-lived, keep the loader open while the plugin is ACTIVE.
+- [ ] Do not return a plugin instance from a factory that closed the loader prematurely.
+- [ ] Close `InputStream`/`JarFile`/`ZipFile`/connections separately per ownership.
+- [ ] Manage plugin threads, listeners, contextClassLoader, caches, and resource lifecycles.
+- [ ] Block new submissions and class loads before close.
+- [ ] Use a synchronized drain/lease protocol to prevent concurrent load/close.
+- [ ] Apply a deadline and cancellation policy if tasks have not stopped.
+- [ ] Close the loader with `close` and handle `IOException`/suppressed errors.
+- [ ] Do not use `System.gc`/finalizers/JDK-internal hacks instead of close.
+- [ ] Do not assume close automatically unloads classes or deletes JARs.
+- [ ] Do not assume JAR deletion succeeds on every OS after close.
+- [ ] For hot reload, prefer versioned JAR paths and switch traffic before retiring the old plugin.
+- [ ] Monitor open file handles, active plugin tasks, and classloader retention.
+- [ ] Do not use URLClassLoader as a sandbox and do not rely on legacy SecurityManager.
+- [ ] If JPMS named modules are needed, use an appropriate module-aware lifecycle.
+- [ ] Apply current Java APIs and fully follow the Special Note.
 
-## 17. Tài liệu chính thức
+## 17. Official Documentation
 
-- [Oracle Java SE 21 — URLClassLoader](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLClassLoader.html): hợp đồng `close()`, các tài nguyên đã mở, delegation, stream và races.
-- [Oracle Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): chứng cứ API tiếp tục hỗ trợ trên JDK mới.
-- [Oracle Java SE 21 — ClassLoader](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html): `loadClass`, parent delegation và resource lookup.
-- [Oracle Java SE 21 — Closeable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Closeable.html): close và tài nguyên.
-- [Oracle Java SE 21 — JarFile](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/jar/JarFile.html): owner và cleanup khi mở JAR trực tiếp.
-- [Oracle Java SE 21 — JarOutputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/jar/JarOutputStream.html): xây JAR tạm trong ví dụ.
-- [Oracle Java SE 21 — Files](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): tạo temp files và xóa JAR sau close.
-- [Oracle Java SE 21 — JavaCompiler](https://docs.oracle.com/en/java/javase/21/docs/api/java.compiler/javax/tools/JavaCompiler.html): biên dịch classes của JAR trong demo.
-- [Oracle Java SE 21 — ModuleLayer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ModuleLayer.html): lifecycle named modules của JPMS.
+- [Oracle Java SE 21 — URLClassLoader](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLClassLoader.html): `close()` contract, opened resources, delegation, streams, and races.
+- [Oracle Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): evidence the API continues to be supported on newer JDKs.
+- [Oracle Java SE 21 — ClassLoader](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html): `loadClass`, parent delegation, and resource lookup.
+- [Oracle Java SE 21 — Closeable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Closeable.html): close and resources.
+- [Oracle Java SE 21 — JarFile](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/jar/JarFile.html): owner and cleanup when opening JARs directly.
+- [Oracle Java SE 21 — JarOutputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/jar/JarOutputStream.html): building the temporary JAR in the example.
+- [Oracle Java SE 21 — Files](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): creating temp files and deleting the JAR after close.
+- [Oracle Java SE 21 — JavaCompiler](https://docs.oracle.com/en/java/javase/21/docs/api/java.compiler/javax/tools/JavaCompiler.html): compiling JAR classes in the demo.
+- [Oracle Java SE 21 — ModuleLayer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ModuleLayer.html): lifecycle of JPMS named modules.
 
-**Kết luận:** `URLClassLoader.close()` là API chuẩn giúp **giải phóng các JAR/file handles do loader mở và ngăn nạp classes/resources mới từ loader ấy**. Nó không xóa JAR, không unload classes ngay, không stop threads và không tạo security sandbox. Mẫu an toàn là **xác định owner → stop new loads → drain active work → cleanup plugin → close loader → bỏ references → dọn JAR khi được phép**. Đây là kiến thức còn được hỗ trợ trên Java hiện đại, không cần thủ thuật lỗi thời.
+**Conclusion:** `URLClassLoader.close()` is the standard API that **releases JAR/file handles opened by the loader and prevents loading new classes/resources from that loader**. It does not delete the JAR, does not immediately unload classes, does not stop threads, and does not create a security sandbox. The safe pattern is **identify owner → stop new loads → drain active work → clean up plugin → close loader → drop references → clean up JAR when permitted**. This is knowledge still supported on modern Java, without needing obsolete tricks.

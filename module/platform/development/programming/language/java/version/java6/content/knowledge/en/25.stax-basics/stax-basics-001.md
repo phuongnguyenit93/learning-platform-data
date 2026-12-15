@@ -1,98 +1,98 @@
-# JSR 173 và xử lý XML theo mô hình pull với StAX (Java 17+)
+# JSR 173 and Pull-Based XML Processing with StAX (Java 17+)
 
-## 1. StAX giải quyết vấn đề gì?
+## 1. What Problem Does StAX Solve?
 
-Khi làm việc với XML, ứng dụng có thể cần duyệt một tài liệu lớn nhưng chỉ lấy vài phần tử như mã sản phẩm, giá, tên sách hoặc một tập các giao dịch. Nếu luôn dựng toàn bộ cây DOM trước khi tìm dữ liệu, chương trình có thể dùng nhiều bộ nhớ không cần thiết. Nếu dùng SAX, parser liên tục **đẩy callbacks** tới application, khiến việc điều khiển luồng xử lý đôi khi khó theo dõi.
+When working with XML, an application may need to traverse a large document while extracting only a few elements such as product codes, prices, book titles, or a set of transactions. If you always build the entire DOM tree before looking up data, the program can consume unnecessary amounts of memory. If you use SAX, the parser continuously **pushes callbacks** to the application, which can sometimes make control flow difficult to follow.
 
-**StAX — Streaming API for XML** — cung cấp mô hình **pull parsing**: chính application gọi `next()` / `nextEvent()` để yêu cầu sự kiện XML tiếp theo, quyết định lúc nào đọc, cần giữ trạng thái nào, và khi nào có thể dừng. StAX cũng hỗ trợ **ghi XML tuần tự** bằng XMLStreamWriter hoặc XMLEventWriter.
+**StAX — Streaming API for XML** — provides a **pull parsing** model: the application itself calls `next()` / `nextEvent()` to request the next XML event, deciding when to read, what state to keep, and when to stop. StAX also supports **sequential XML writing** using `XMLStreamWriter` or `XMLEventWriter`.
 
-StAX ra đời từ **JSR 173**, được phê duyệt năm 2004. JSR 173 có trạng thái **Withdrawn** trong JCP từ năm 2016 **vì không tiếp tục phân phối bản StAX standalone độc lập** sau khi công nghệ đã ổn định và được tích hợp vào nền tảng Java SE. Điều này **không có nghĩa API StAX bị loại bỏ hoặc deprecated**. Trong Java 17+ và Java SE 25, StAX vẫn nằm trong **module `java.xml`** và package **`javax.xml.stream`**, dùng bình thường mà không cần tải JAR StAX standalone đời cũ. JSR mang ý nghĩa **nguồn gốc và thiết kế API**; khi lập trình hiện tại, hãy theo **Javadoc Java SE**.
+StAX originated from **JSR 173**, approved in 2004. JSR 173 has held **Withdrawn** status in the JCP since 2016 **because standalone StAX distributions ceased to be maintained separately** after the technology stabilized and was integrated into the Java SE platform. This **does not mean the StAX API was removed or deprecated**. In Java 17+ and Java SE 25, StAX remains in the **`java.xml` module** and **`javax.xml.stream`** package, usable directly without downloading legacy standalone StAX JARs. The JSR represents the **origin and API design**; when programming today, follow the **Java SE Javadoc**.
 
-Những tình huống StAX phù hợp:
+Situations where StAX is a good fit:
 
-- Đọc nhiều phần tử lặp lại từ XML mà không cần giữ cả cây.
-- Trích xuất một số trường và xử lý tuần tự theo thứ tự văn bản.
-- Viết XML từ dữ liệu domain object theo thứ tự.
-- Xử lý luồng XML theo nhu cầu ứng dụng: đọc một item, validate, xử lý/đưa sang consumer rồi đọc item tiếp.
-- Tích hợp với `StAXSource`/`StAXResult` của JAXP hoặc thư viện hỗ trợ StAX.
-- Kiểm soát parser và external resource policy trước khi parse dữ liệu không tin cậy.
+- Reading many repeating elements from XML without retaining the whole tree.
+- Extracting selected fields and processing sequentially in document order.
+- Writing XML sequentially from domain object data.
+- Processing an XML stream on demand by the application: read one item, validate, process/pass to a consumer, then read the next item.
+- Integrating with JAXP's `StAXSource`/`StAXResult` or libraries that support StAX.
+- Controlling parser and external resource policies before parsing untrusted data.
 
-**Ba phân biệt cốt lõi:** StAX là **pull** (ứng dụng lấy event), SAX là **push** (parser gọi handler), DOM là **tree model** (cấu trúc document đã materialize). StAX không phải ORM, không phải XML schema validator mặc định, và không tự bảo vệ khỏi XXE nếu factory/driver hoặc XML resolver được cấu hình không phù hợp.
+**Three core distinctions:** StAX is **pull** (the application fetches events), SAX is **push** (the parser invokes handlers), and DOM is a **tree model** (a materialized document structure). StAX is not an ORM, is not an XML schema validator by default, and does not automatically protect against XXE if the factory/driver or XML resolver is improperly configured.
 
-## 2. Pull so với DOM và SAX
+## 2. Pull vs. DOM and SAX
 
-| Thuộc tính | DOM | SAX | StAX |
+| Property | DOM | SAX | StAX |
 | --- | --- | --- | --- |
-| Mô hình | Tạo cây `Document`/`Node` | Parser phát callbacks `ContentHandler` | Application yêu cầu event bằng `next` |
-| Ai điều khiển event tiếp theo? | Không duyệt luồng trực tiếp; đã có cây | Parser chủ động gọi callback | **Application chủ động pull** |
-| Bộ nhớ | Tỉ lệ với cây XML đã tạo | Thường nhỏ nếu handler không tích lũy | Thường nhỏ nếu caller xử lý/loại bỏ events |
-| Random access / sửa node | Thuận tiện | Không, cần tự giữ trạng thái | Không, luồng tiến về phía trước |
-| Đọc một phần rồi dừng | Có thể sau khi đã parse toàn bộ | Cần thiết kế abort callback | Có thể ngừng gọi `next()`, đóng reader/source |
-| Kết hợp với business loop | Duyệt cây có sẵn | Code business chia vào callbacks | Dễ viết vòng `while` hoặc helper đọc sub-element |
-| Bảo mật | Phụ thuộc DOM parser factory | Phụ thuộc SAX parser factory | Phụ thuộc StAX input factory và resolver |
-| Ghi XML | DOM+Transformer, DOM APIs | SAX event producer/Result | `XMLStreamWriter` / `XMLEventWriter` |
-| Chi phí bộ nhớ thực | Cây + dữ liệu | Parser + dữ liệu handler lưu | Parser + dữ liệu application tích lũy |
+| Model | Builds a `Document`/`Node` tree | Parser emits `ContentHandler` callbacks | Application requests events via `next` |
+| Who drives the next event? | No direct stream traversal; tree already built | Parser actively invokes callbacks | **Application actively pulls** |
+| Memory | Proportional to the created XML tree | Typically small if handler does not accumulate | Typically small if caller processes/discards events |
+| Random access / node modification | Convenient | No, must track state manually | No, forward-only stream |
+| Read partially and stop | Possible only after parsing the whole document | Requires designing an abort callback | Can stop calling `next()` and close reader/source |
+| Integration with business loop | Traverse existing tree | Business code split across callbacks | Easy to write a `while` loop or sub-element helper |
+| Security | Depends on DOM parser factory | Depends on SAX parser factory | Depends on StAX input factory and resolver |
+| Writing XML | DOM+Transformer, DOM APIs | SAX event producer/Result | `XMLStreamWriter` / `XMLEventWriter` |
+| Actual memory cost | Tree + data | Parser + data retained by handler | Parser + data accumulated by application |
 
-**Không tuyên bố StAX luôn O(1) bộ nhớ trong mọi ứng dụng.** Nếu parser ở chế độ stream và application chỉ giữ một số trạng thái nhỏ, memory thường gần với độ sâu XML/các buffer; nhưng nếu gọi `getElementText()` trên phần tử chứa hàng trăm MB text, hoặc đưa tất cả parsed objects vào `ArrayList`, bộ nhớ vẫn tăng. DTD/entity expansion, driver buffering và provider implementation cũng ảnh hưởng. Phải đặt giới hạn input và đo bằng workload thật.
+**Do not claim StAX is always O(1) memory in every application.** If the parser is in streaming mode and the application keeps only small state, memory is typically close to XML depth/buffers; however, calling `getElementText()` on an element containing hundreds of MB of text, or adding all parsed objects into an `ArrayList`, still increases memory usage. DTD/entity expansion, driver buffering, and provider implementations also affect memory. You must enforce input limits and measure against real workloads.
 
-### Dòng xử lý pull
+### The Pull Processing Flow
 
 ~~~text
-Nguồn XML (Reader / InputStream)
+XML Source (Reader / InputStream)
          │
          ▼
-XMLInputFactory đã cấu hình
+Configured XMLInputFactory
          │
          ▼
-XMLStreamReader  (đang ở START_DOCUMENT)
+XMLStreamReader  (positioned at START_DOCUMENT)
          │
          ├── app: hasNext()?
          ├── app: next() -> START_ELEMENT <book>
-         ├── app: đọc localName, namespace, attributes
+         ├── app: read localName, namespace, attributes
          ├── app: next() -> CHARACTERS / START_ELEMENT ...
-         ├── app: xử lý một bản ghi
-         └── app: tiếp tục hoặc dừng và close()
+         ├── app: process one record
+         └── app: continue or stop and close()
 ~~~
 
-**Lợi thế về cấu trúc code:** trạng thái parse có thể ở trong biến cục bộ hoặc một state machine tuần tự, không bắt buộc trải ra các callback methods. Nhưng bạn phải chủ động xử lý nested elements, whitespace, namespaces, DTD/security và kết thúc stream — parser không tự chuyển XML tùy ý thành domain object.
+**Code structure advantage:** parse state can live in local variables or a sequential state machine without being scattered across callback methods. However, you must actively handle nested elements, whitespace, namespaces, DTD/security, and stream termination — the parser does not automatically convert arbitrary XML into domain objects.
 
-## 3. Các interface StAX còn dùng trong Java 17+
+## 3. StAX Interfaces Still Used in Java 17+
 
-| Loại | Java API | Vai trò |
+| Category | Java API | Role |
 | --- | --- | --- |
-| Factory đọc | `XMLInputFactory` | Tạo stream/event readers từ nguồn XML |
-| Cursor reader | `XMLStreamReader` | API forward-only, truy cập **current event** qua các getters |
-| Event reader | `XMLEventReader` | API iterator trả các `XMLEvent` objects |
-| Factory ghi | `XMLOutputFactory` | Tạo stream/event writers |
-| Cursor writer | `XMLStreamWriter` | Ghi document, elements, attributes, namespaces, text |
-| Event writer | `XMLEventWriter` | Thêm `XMLEvent` events vào output |
-| Event models | `XMLEvent`, `StartElement`, `EndElement`, `Characters`, `Attribute` | Object mô tả các sự kiện XML |
-| Event factory | `XMLEventFactory` | Tạo events để đưa cho `XMLEventWriter` |
+| Input factory | `XMLInputFactory` | Creates stream/event readers from an XML source |
+| Cursor reader | `XMLStreamReader` | Forward-only API, accesses the **current event** via getters |
+| Event reader | `XMLEventReader` | Iterator API returning `XMLEvent` objects |
+| Output factory | `XMLOutputFactory` | Creates stream/event writers |
+| Cursor writer | `XMLStreamWriter` | Writes document, elements, attributes, namespaces, text |
+| Event writer | `XMLEventWriter` | Adds `XMLEvent` objects to the output |
+| Event models | `XMLEvent`, `StartElement`, `EndElement`, `Characters`, `Attribute` | Objects describing XML events |
+| Event factory | `XMLEventFactory` | Creates events to pass to `XMLEventWriter` |
 | Common constants | `XMLStreamConstants` | `START_DOCUMENT`, `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT`, ... |
-| Failure | `XMLStreamException` | Lỗi parsing, XML không well-formed, unsupported constraints |
-| Resolver | `XMLResolver` | Quy định cách resolve XML resources; phải kiểm soát external access |
-| Warning reporter | `XMLReporter` | Callback báo các non-fatal errors/warnings theo provider |
+| Failure | `XMLStreamException` | Parsing errors, non-well-formed XML, unsupported constraints |
+| Resolver | `XMLResolver` | Defines how XML resources are resolved; must restrict external access |
+| Warning reporter | `XMLReporter` | Callback reporting non-fatal errors/warnings per provider |
 
-Các API này nằm trong `java.xml`, không phải một `javax.xml.stream` library ngoại vi cần thêm từ Maven cho ứng dụng Java 17+ thông thường. Tên package **`javax.xml.stream` vẫn đúng trong Java SE 25**; không đổi máy móc sang `jakarta.xml.stream`.
+These APIs reside in `java.xml`, not an external `javax.xml.stream` library that needs to be added from Maven for typical Java 17+ applications. The package name **`javax.xml.stream` remains valid in Java SE 25**; do not mechanically rename it to `jakarta.xml.stream`.
 
-Factory minh họa:
+Illustrative factory usage:
 
 ~~~java
 XMLInputFactory inputFactory = XMLInputFactory.newFactory();
 XMLStreamReader stream = inputFactory.createXMLStreamReader(reader);
 ~~~
 
-Đây là đoạn **trong method** với `java.io.Reader reader` đã mở, cần import `javax.xml.stream.*` và xử lý `XMLStreamException`. **Không dùng factory mặc định này cho XML không tin cậy mà chưa cấu hình security**. Trong ví dụ chạy đầy đủ bên dưới, ta dùng factory có policy explicit: disable DTD, external entities và external DTD access.
+This is an **in-method snippet** with an already-open `java.io.Reader reader`; it requires importing `javax.xml.stream.*` and handling `XMLStreamException`. **Do not use this default factory for untrusted XML without security configuration.** In the complete runnable example below, we use a factory with an explicit policy: disabling DTD, external entities, and external DTD access.
 
-### `newFactory()` và `newDefaultFactory()`
+### `newFactory()` and `newDefaultFactory()`
 
-`XMLInputFactory.newFactory()` có thể chọn implementation qua JAXP lookup/service provider rules, phù hợp khi application cho phép một StAX provider khác ngoài JDK. `XMLInputFactory.newDefaultFactory()` yêu cầu implementation mặc định built-in của JDK, tránh phụ thuộc provider discovery khi muốn đường đi rõ hơn. Cả hai là cách tạo API factory hiện đại, nhưng **không phải một giấy chứng nhận parser đã an toàn**; application vẫn phải cấu hình và kiểm tra chính xác những properties cần thiết.
+`XMLInputFactory.newFactory()` can select an implementation via JAXP lookup/service provider rules, which is suitable when the application allows a StAX provider other than the JDK's. `XMLInputFactory.newDefaultFactory()` requests the JDK's built-in default implementation, avoiding provider discovery dependencies when a clearer path is desired. Both are modern factory creation APIs, but **neither certifies that the parser is already secure**; the application must still configure and verify the exact properties required.
 
-Tương tự, `XMLOutputFactory.newFactory()` và `newDefaultFactory()` dùng để tạo writer factory. Không hardcode class nội bộ `com.sun.xml.internal.*` hoặc cố tải StAX standalone JAR lỗi thời: các class internal không phải public contract được hỗ trợ.
+Similarly, `XMLOutputFactory.newFactory()` and `newDefaultFactory()` are used to create writer factories. Do not hardcode internal `com.sun.xml.internal.*` classes or attempt to download outdated standalone StAX JARs: internal classes are not a supported public contract.
 
-## 4. Cursor API: `XMLStreamReader` và current event
+## 4. Cursor API: `XMLStreamReader` and the Current Event
 
-Với `XMLStreamReader`, reader mới tạo thường ở sự kiện **`START_DOCUMENT`**. Hầu hết thông tin được hỏi từ **current event**; lời gọi `next()` chuyển sang event kế tiếp và trả loại của event đó.
+With `XMLStreamReader`, a newly created reader is typically positioned at the **`START_DOCUMENT`** event. Most information is queried from the **current event**; calling `next()` advances to the next event and returns its event type.
 
 ~~~java
 XMLStreamReader xml = factory.createXMLStreamReader(reader);
@@ -111,7 +111,7 @@ try {
             case XMLStreamConstants.END_ELEMENT -> {
                 System.out.println("/" + xml.getLocalName());
             }
-            default -> { /* Có thể là COMMENT, PI, DTD, SPACE... */ }
+            default -> { /* May be COMMENT, PI, DTD, SPACE... */ }
         }
     }
 } finally {
@@ -119,45 +119,45 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa trong method** với `factory` đã cấu hình và `reader` còn mở, không phải file Java độc lập. Reader chỉ tiến về phía trước; bạn không thể `previous()` để quay về event cũ.
+This is an **in-method illustrative snippet** with a configured `factory` and an open `reader`, not a standalone Java file. The reader only moves forward; you cannot call `previous()` to go back to an earlier event.
 
-**Trạng thái trước và sau `next()`:** khi gọi `xml.next()`, current event đã thay đổi. Các getter như `getLocalName()` hoặc `getAttributeCount()` chỉ hợp lệ ở các event types phù hợp; gọi chúng khi đứng ở `CHARACTERS` có thể ném `IllegalStateException`. Khi muốn đọc attributes, xử lý **ngay ở START_ELEMENT**, trước khi gọi next lần nữa.
+**State before and after `next()`:** when `xml.next()` is called, the current event changes. Getters such as `getLocalName()` or `getAttributeCount()` are valid only on appropriate event types; calling them while positioned at `CHARACTERS` may throw `IllegalStateException`. When reading attributes, process them **immediately at `START_ELEMENT`**, before calling `next()` again.
 
-### Những event types cơ bản
+### Basic Event Types
 
-| Event | Khi xuất hiện | Nên đọc gì? |
+| Event | When It Occurs | What to Read |
 | --- | --- | --- |
-| `START_DOCUMENT` | Bắt đầu văn bản | Encoding/version nếu được provider cung cấp |
-| `START_ELEMENT` | Thẻ mở `<book>` | `getName`, `getLocalName`, `getNamespaceURI`, attributes |
-| `CHARACTERS` | Text giữa các tags | `getText`, `isWhiteSpace` |
-| `SPACE` | Whitespace được báo riêng khi phù hợp | Có thể bỏ qua nếu schema cho phép |
-| `CDATA` | Một CDATA section, tùy coalescing/parser | `getText` |
-| `END_ELEMENT` | Thẻ đóng `</book>` | `getLocalName`, namespace |
-| `COMMENT` | XML comment | Chỉ xử lý nếu nghiệp vụ cần |
-| `PROCESSING_INSTRUCTION` | Processing instruction | Chỉ chấp nhận nếu cần và được validate |
-| `DTD` | DTD declaration | Thường **từ chối** cho XML untrusted |
-| `ENTITY_REFERENCE` | Tham chiếu entity (tùy cấu hình) | Không tự resolve external entities |
-| `END_DOCUMENT` | Cuối tài liệu | Kết thúc parse |
+| `START_DOCUMENT` | Start of the document | Encoding/version if provided by the provider |
+| `START_ELEMENT` | Opening tag `<book>` | `getName`, `getLocalName`, `getNamespaceURI`, attributes |
+| `CHARACTERS` | Text between tags | `getText`, `isWhiteSpace` |
+| `SPACE` | Whitespace reported separately when applicable | May be ignored if allowed by schema |
+| `CDATA` | A CDATA section, depending on coalescing/parser | `getText` |
+| `END_ELEMENT` | Closing tag `</book>` | `getLocalName`, namespace |
+| `COMMENT` | XML comment | Process only if business logic requires |
+| `PROCESSING_INSTRUCTION` | Processing instruction | Accept only if needed and validated |
+| `DTD` | DTD declaration | Usually **rejected** for untrusted XML |
+| `ENTITY_REFERENCE` | Entity reference (depends on configuration) | Do not resolve external entities automatically |
+| `END_DOCUMENT` | End of document | Terminate parsing |
 
-Trên một số implementations, adjacent text có thể được chia thành nhiều sự kiện `CHARACTERS`; không giả định “mỗi element luôn có đúng một CHARACTERS event”. `XMLInputFactory.IS_COALESCING` có thể thay hành vi gộp text/CDATA, nhưng **không thay** việc element có nested children hay attribute/namespace.
+On some implementations, adjacent text may be split across multiple `CHARACTERS` events; never assume "each element always has exactly one `CHARACTERS` event." `XMLInputFactory.IS_COALESCING` can change text/CDATA merging behavior, but it **does not change** whether an element has nested children or attributes/namespaces.
 
-### `getElementText()` cho phần tử chỉ chứa text
+### `getElementText()` for Text-Only Elements
 
-Khi current event là `START_ELEMENT` của một element không chứa nested element, có thể gọi:
+When the current event is `START_ELEMENT` of an element containing no nested elements, you can call:
 
 ~~~java
 if (xml.getEventType() == XMLStreamConstants.START_ELEMENT
         && "title".equals(xml.getLocalName())) {
     String title = xml.getElementText();
-    // Current event bây giờ ở END_ELEMENT của <title>.
+    // Current event is now at END_ELEMENT of <title>.
 }
 ~~~
 
-`getElementText()` đọc nội dung text và gộp các text sections thành một `String`. Nó **yêu cầu current event là START_ELEMENT**; sau lời gọi thành công, reader đứng tại **END_ELEMENT tương ứng**. Nếu bên trong có nested START_ELEMENT, method sẽ ném `XMLStreamException` vì element không còn text-only. Nếu text quá lớn, `getElementText()` materialize cả nội dung vào String; khi cần giới hạn memory, duyệt `CHARACTERS` theo chunks với limit.
+`getElementText()` reads the text content and combines text sections into a single `String`. It **requires the current event to be `START_ELEMENT`**; after a successful call, the reader stands at the **corresponding `END_ELEMENT`**. If there is a nested `START_ELEMENT` inside, the method throws `XMLStreamException` because the element is no longer text-only. If the text is very large, `getElementText()` materializes the entire content into a `String`; when memory must be bounded, iterate over `CHARACTERS` in chunks with a limit.
 
-**Bẫy điều khiển cursor:** không gọi thêm `next()` vô điều kiện sau `getElementText()` nếu vòng lặp bên ngoài cũng sẽ tự next; bạn có thể bỏ qua sự kiện quan trọng. Trong ví dụ đầy đủ, helper loop đã biết `getElementText()` tiêu thụ đến END_ELEMENT và sau đó tiếp tục đúng chỗ.
+**Cursor control trap:** do not unconditionally call `next()` after `getElementText()` if the outer loop also calls `next()` on its own; you may skip an important event. In the complete example, the helper loop accounts for `getElementText()` consuming through `END_ELEMENT` and continues from the right place afterward.
 
-### `nextTag()` khác `next()`
+### How `nextTag()` Differs from `next()`
 
 ~~~java
 int type = xml.nextTag();
@@ -166,11 +166,11 @@ if (type == XMLStreamConstants.START_ELEMENT) {
 }
 ~~~
 
-`nextTag()` bỏ qua whitespace text, comment và processing instruction được phép để tìm **START_ELEMENT** hoặc **END_ELEMENT** kế tiếp. Nếu gặp text **không phải whitespace** (nội dung hỗn hợp), nó có thể ném `XMLStreamException`; không dùng `nextTag()` cho mọi vị trí khi XML có free-form prose.
+`nextTag()` skips allowed whitespace text, comments, and processing instructions to find the next **`START_ELEMENT`** or **`END_ELEMENT`**. If it encounters **non-whitespace** text (mixed content), it may throw `XMLStreamException`; do not use `nextTag()` everywhere when the XML contains free-form prose.
 
-`next()` tổng quát hơn, dùng khi phải đọc text/CDATA/processing instructions, hoặc khi cần tự kiểm tra DTD. Cả `next()` và `nextTag()` đều có thể chạm lỗi XML malformed hoặc disallowed external content khi parser đọc thêm.
+`next()` is more general and is used when reading text/CDATA/processing instructions, or when you need to inspect DTD events yourself. Both `next()` and `nextTag()` can encounter malformed XML errors or disallowed external content as the parser reads further.
 
-### Attributes chỉ đọc trên START_ELEMENT
+### Attributes Are Read Only on `START_ELEMENT`
 
 ~~~java
 if (xml.getEventType() == XMLStreamConstants.START_ELEMENT) {
@@ -182,11 +182,11 @@ if (xml.getEventType() == XMLStreamConstants.START_ELEMENT) {
 }
 ~~~
 
-Đây là đoạn minh họa trong method có `xml`. `getAttributeValue(null, "id")` lấy attribute **không thuộc namespace** có local name `id`; nó **không phải** nội dung `<id>...</id>`. Với attribute có namespace, truyền đúng URI namespace. Một default namespace khai báo cho element **không tự áp vào unprefixed attributes** theo XML Namespaces.
+This is an in-method illustrative snippet with `xml`. `getAttributeValue(null, "id")` retrieves an attribute **not belonging to a namespace** with local name `id`; it is **not** the content of `<id>...</id>`. For a namespaced attribute, pass the exact namespace URI. A default namespace declared on an element **does not automatically apply to unprefixed attributes** under XML Namespaces.
 
-## 5. Namespace và XML name: prefix không phải identity
+## 5. Namespaces and XML Names: Prefix Is Not Identity
 
-Giả sử:
+Suppose we have:
 
 ~~~xml
 <catalog xmlns="urn:demo:catalog">
@@ -196,16 +196,16 @@ Giả sử:
 </catalog>
 ~~~
 
-Với namespace-aware parser:
+With a namespace-aware parser:
 
-- `getLocalName()` trên `<book>` là `"book"`.
-- `getNamespaceURI()` là `"urn:demo:catalog"`.
-- `getPrefix()` thường là `""` hoặc thông tin prefix tương ứng.
-- `getAttributeValue(null, "id")` trả `"b1"` vì attribute `id` không thuộc namespace.
-- Text của title khi parse ra là `"Java & XML"`; entity predefined `&amp;` đã biến thành ký tự `&`.
-- Không kiểm tra namespace bằng cách so prefix literal `c` hay `ns1`: prefix có thể khác mà XML semantics vẫn tương đương.
+- `getLocalName()` on `<book>` is `"book"`.
+- `getNamespaceURI()` is `"urn:demo:catalog"`.
+- `getPrefix()` is typically `""` or the corresponding prefix string.
+- `getAttributeValue(null, "id")` returns `"b1"` because the `id` attribute has no namespace.
+- The parsed text of `title` is `"Java & XML"`; the predefined entity `&amp;` has been converted to the `&` character.
+- Do not check namespaces by comparing literal prefixes like `c` or `ns1`: prefixes can vary while XML semantics remain equivalent.
 
-Nếu XML được viết lại:
+If the XML is rewritten as:
 
 ~~~xml
 <c:catalog xmlns:c="urn:demo:catalog">
@@ -213,13 +213,13 @@ Nếu XML được viết lại:
 </c:catalog>
 ~~~
 
-Application nên nhận ra cùng cấu trúc khi **localName + namespace URI** khớp, dù prefix thay đổi. `QName` biểu diễn tên có namespace; đối với StAX event API dùng `StartElement.getName()` để nhận `QName`.
+The application should recognize the same structure when **localName + namespace URI** match, even if the prefix changes. `QName` represents a namespace-qualified name; for the StAX event API, use `StartElement.getName()` to obtain a `QName`.
 
-**Không** tắt namespace-awareness chỉ để tiện so tên `"book"` nếu dữ liệu có namespaces quan trọng. Một payload có cùng localName nhưng namespace độc hại/khác business schema có thể không hợp lệ.
+**Do not** disable namespace-awareness merely for the convenience of matching the name `"book"` if namespaces matter in the data. A payload with the same `localName` but a malicious or different business schema namespace could be invalid.
 
-### Cây đơn giản nhưng có child elements lồng nhau
+### Simple Tree with Nested Child Elements
 
-Với XML:
+Given the XML:
 
 ~~~xml
 <book xmlns="urn:demo:catalog">
@@ -227,11 +227,11 @@ Với XML:
 </book>
 ~~~
 
-`getElementText()` **không phù hợp** để đọc title vì có child `<em>`. Cần một state machine theo **độ sâu phần tử**, hoặc một parser hỗ trợ mixed content. Không bắt `XMLStreamException` rồi bỏ qua nested children nếu yêu cầu nghiệp vụ phải giữ đúng nội dung văn bản.
+`getElementText()` is **not suitable** for reading `title` because it contains a child element `<em>`. You need a state machine tracking **element depth**, or a parser supporting mixed content. Do not catch `XMLStreamException` and ignore nested children if business requirements demand preserving the exact text content.
 
-## 6. `XMLEventReader`: pull events như các objects
+## 6. `XMLEventReader`: Pulling Events as Objects
 
-Bên cạnh cursor API, `XMLEventReader` trả từng `XMLEvent`:
+Alongside the cursor API, `XMLEventReader` returns each `XMLEvent`:
 
 ~~~java
 XMLEventReader events = factory.createXMLEventReader(reader);
@@ -248,44 +248,44 @@ try {
 }
 ~~~
 
-Đây là đoạn minh họa trong method cần import `XMLEventReader`, `XMLEvent`, `StartElement` và có `factory` đã harden, `Reader reader` còn mở. Các event objects cho phép code chuyển event sang consumer khác hoặc kiểm tra thêm metadata như namespace/attribute khi đúng event type.
+This is an in-method illustrative snippet requiring imports for `XMLEventReader`, `XMLEvent`, `StartElement`, a hardened `factory`, and an open `Reader reader`. Event objects allow code to pass events to other consumers or inspect additional metadata such as namespaces/attributes when the event type matches.
 
-### Cursor API và event API khác gì?
+### How Do the Cursor API and Event API Differ?
 
 | `XMLStreamReader` | `XMLEventReader` |
 | --- | --- |
-| Getter nhìn vào **current event** của parser | `nextEvent()` trả object biểu diễn event |
+| Getters inspect the parser's **current event** | `nextEvent()` returns an object representing the event |
 | `getEventType()`/`next()` | `peek()`, `nextEvent()`, `nextTag()` |
-| Thường ít object allocation hơn với cursor style | Thường dễ truyền event object qua layers |
-| Phải đọc attributes/text trước khi reader chuyển current event | Có thể thao tác event đã lấy theo contract của event object |
-| Hợp loop hiệu năng cao và state machine | Hợp event processing, filtering/transform pipelines |
+| Typically fewer object allocations with cursor style | Typically easier to pass event objects across layers |
+| Must read attributes/text before the reader moves past the current event | Can inspect the retrieved event according to the event object contract |
+| Suited for high-performance loops and state machines | Suited for event processing, filtering/transform pipelines |
 
-Không khẳng định event API “bao giờ cũng chậm hơn đúng N lần”: phụ thuộc implementation và workload. Lựa chọn theo độ rõ code và phép đo thật.
+Do not claim the event API is "always exactly N times slower": it depends on the implementation and workload. Choose based on code clarity and real measurements.
 
-### `peek()` và `nextEvent()`
+### `peek()` and `nextEvent()`
 
-`peek()` cho phép nhìn **next event** mà chưa consume, hữu ích khi muốn quyết định parse tiếp. `nextEvent()` consume và trả event; `hasNext()` kiểm tra sự kiện còn lại. `XMLEventReader.nextTag()` bỏ qua một số ignorable events và trả next start/end element, nhưng vẫn có thể ném XMLStreamException khi gặp non-whitespace text.
+`peek()` lets you inspect the **next event** without consuming it, which is useful when deciding how to continue parsing. `nextEvent()` consumes and returns the event; `hasNext()` checks whether more events remain. `XMLEventReader.nextTag()` skips certain ignorable events and returns the next start/end element, but can still throw `XMLStreamException` if it encounters non-whitespace text.
 
-Với `XMLEventReader`, `event.asStartElement().getAttributeByName(new QName("id"))` có thể đọc attribute `id`. `new QName("id")` tạo QName không có namespace; nếu attribute có namespace, phải chỉ định namespace URI. `event.asCharacters().getData()` lấy text của một `Characters` event; nhiều text events liên tiếp vẫn có thể cần ghép có kiểm soát.
+With `XMLEventReader`, `event.asStartElement().getAttributeByName(new QName("id"))` can read the `id` attribute. `new QName("id")` creates a QName with no namespace; if the attribute has a namespace, you must specify the namespace URI. `event.asCharacters().getData()` retrieves the text of a `Characters` event; multiple consecutive text events may still need controlled concatenation.
 
-### Khi chọn mô hình nào?
+### When to Choose Which Model?
 
-Nếu chỉ muốn stream qua hàng triệu `<record>`, dùng `XMLStreamReader` thường dễ tránh nhiều allocations. Nếu cần chuyển/ghi events, tạo pipeline hoặc kết hợp `XMLEventWriter`, `XMLEventReader` hữu ích. **Hai API đều là pull**, không phải SAX callbacks.
+If you only need to stream through millions of `<record>` elements, `XMLStreamReader` usually makes it easier to avoid excess allocations. If you need to pass/write events, build pipelines, or integrate with `XMLEventWriter`, `XMLEventReader` is useful. **Both APIs are pull-based**, not SAX callbacks.
 
-## 7. Chương trình Java 17+ hoàn chỉnh: đọc, ghi, round-trip và chặn DTD
+## 7. Complete Java 17+ Program: Read, Write, Round-Trip, and Block DTD
 
-Ví dụ sau là **một file Java chạy được** chỉ với JDK 17+; không cần Maven, database, mạng hoặc thư viện XML bên ngoài. Chương trình dùng:
+The following example is **a single runnable Java file** requiring only JDK 17+; no Maven, database, network, or external XML libraries are needed. The program uses:
 
-1. `XMLInputFactory.newDefaultFactory()` với namespace-aware, `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, `ACCESS_EXTERNAL_DTD=""`, và resolver từ chối external XML resources.
-2. `XMLStreamReader` duyệt catalog XML, đọc `book`/`title`/`price`, lấy thuộc tính `id`/`currency` và chuyển `BigDecimal`.
-3. `XMLEventReader` đếm số `book` START_ELEMENT events.
-4. `XMLOutputFactory.newDefaultFactory()` và `XMLStreamWriter` ghi lại XML, escape `&` đúng quy tắc, khai báo namespace.
-5. Đọc lại XML vừa ghi và xác nhận giá trị domain objects không đổi.
-6. Thử một payload có `DOCTYPE`/external entity; parser cấu hình an toàn hoặc kiểm tra DTD event sẽ từ chối.
+1. `XMLInputFactory.newDefaultFactory()` with namespace-awareness enabled, `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, `ACCESS_EXTERNAL_DTD=""`, and a resolver that rejects external XML resources.
+2. `XMLStreamReader` traversing the XML catalog, reading `book`/`title`/`price`, extracting the `id`/`currency` attributes, and converting to `BigDecimal`.
+3. `XMLEventReader` counting the number of `book` `START_ELEMENT` events.
+4. `XMLOutputFactory.newDefaultFactory()` and `XMLStreamWriter` writing XML back out, properly escaping `&` and declaring namespaces.
+5. Re-reading the written XML and verifying that the domain object values are unchanged.
+6. Testing a payload containing `DOCTYPE`/external entity; the securely configured parser or DTD event check rejects it.
 
-**Hạn chế của demo:** input XML là trusted literal trong source, nên không cần reader giới hạn kích thước. Đối với untrusted input production phải có **payload-size, nesting-depth, item-count và text-length limits**; ví dụ không chứng minh mọi parser provider đều có cơ chế chặn DTD y hệt, chỉ kiểm chứng built-in provider của JDK đã chạy. Mọi xử lý XML outside JDK boundaries phải kiểm tra thêm.
+**Demo limitations:** the XML input is a trusted literal in source code, so no size-limiting reader is needed. For untrusted input in production, you must enforce **payload-size, nesting-depth, item-count, and text-length limits**; the example does not prove that every parser provider implements identical DTD-blocking behavior, only verifying the built-in JDK provider that was run. Any XML processing outside JDK boundaries must be tested separately.
 
-Tạo file **`StaxPullDemo.java`** với mã Java 17 sau:
+Create the file **`StaxPullDemo.java`** with the following Java 17 code:
 
 ~~~java
 import java.io.StringReader;
@@ -469,14 +469,14 @@ public final class StaxPullDemo {
 }
 ~~~
 
-Lệnh biên dịch/chạy, trong thư mục có `StaxPullDemo.java`:
+Compile and run commands in the directory containing `StaxPullDemo.java`:
 
 ~~~bash
 javac --release 17 StaxPullDemo.java
 java StaxPullDemo
 ~~~
 
-**Stdout chính xác**, đã biên dịch và chạy bằng **OpenJDK 24.0.2** với target `--release 17`:
+**Exact stdout**, compiled and run with **OpenJDK 24.0.2** targeting `--release 17`:
 
 ~~~text
 stream books: 2
@@ -489,27 +489,27 @@ writer round-trip: true
 DOCTYPE blocked: true
 ~~~
 
-### Giải thích kết quả và tài nguyên
+### Explaining the Output and Resources
 
-- Parser đọc hai phần tử `book`, nên `stream books: 2`. `record Book` dùng Java record hỗ trợ từ Java 16, hợp lệ với Java 17+.
-- `first title: Java & XML` chứng minh `getElementText()` đọc văn bản từ `&amp;` thành `&`.
-- `second unicode exact: true` kiểm tra Java `String.equals` với tiếng Việt và emoji U+1F600, không phụ thuộc terminal có hiển thị glyph đúng không.
-- `event reader books: 2` xác nhận event API duyệt cùng nội dung mà không dùng DOM.
-- `escaped ampersand: true` xác nhận XMLStreamWriter escape `&` khi ghi text; không nối raw XML.
-- `writer round-trip: true` chứng minh danh sách record sau khi ghi/đọc lại vẫn bằng danh sách ban đầu. Đây là phép thử **giá trị application**, không phải so raw bytes hay XML declaration.
-- `DOCTYPE blocked: true` xác nhận payload DTD được từ chối ở **đường code chạy trên JDK được kiểm thử**. Parser do ứng dụng cấu hình không cho external resource, đồng thời code từ chối event DTD.
-- `XMLStreamReader.close()` và `XMLEventReader.close()` giải phóng tài nguyên **bên trong reader**, nhưng **không bảo đảm đóng `Reader`/`InputStream` bên ngoài**. Ví dụ dùng `try (StringReader source = ...)` để sở hữu cả nguồn.
-- `XMLStreamWriter.close()` đóng writer StAX; nguồn `StringWriter` được giữ lại để đọc kết quả. Với `OutputStream`/`Writer` thật, ownership/flush/close của underlying stream cần làm rõ.
-- Fake XML không có network và không cần SQL; kiểm thử production phải giới hạn input size/depth và cùng StAX provider đang triển khai.
-- `new BigDecimal(reader.getElementText())` trong ví dụ có thể ném `NumberFormatException` nếu price không hợp lệ. Production cần validate numeric format, range, currency và biến lỗi thành phản hồi có ngữ cảnh mà không rò rỉ dữ liệu XML nhạy cảm.
+- The parser reads two `book` elements, so `stream books: 2`. `record Book` uses Java records supported since Java 16, valid on Java 17+.
+- `first title: Java & XML` proves `getElementText()` decodes `&amp;` in text to `&`.
+- `second unicode exact: true` verifies Java `String.equals` with Vietnamese characters and emoji U+1F600, independent of whether the terminal renders the glyph properly.
+- `event reader books: 2` confirms the event API traverses the same content without using DOM.
+- `escaped ampersand: true` confirms `XMLStreamWriter` escapes `&` when writing text instead of concatenating raw XML.
+- `writer round-trip: true` proves the record list after writing and re-reading equals the original list. This tests **application values**, not raw byte or XML declaration comparison.
+- `DOCTYPE blocked: true` confirms the DTD payload is rejected on the **code path run on the tested JDK**. The application-configured parser disallows external resources, and the code also rejects `DTD` events.
+- `XMLStreamReader.close()` and `XMLEventReader.close()` release resources **internal to the reader**, but **do not guarantee closing the external `Reader`/`InputStream`**. The example uses `try (StringReader source = ...)` to own the source itself.
+- `XMLStreamWriter.close()` closes the StAX writer; the `StringWriter` source is retained to read the result. With real `OutputStream`/`Writer` instances, ownership/flush/close of the underlying stream must be made explicit.
+- Fake XML involves no network and requires no SQL; production testing must enforce input size/depth limits against the actual StAX provider being deployed.
+- `new BigDecimal(reader.getElementText())` in the example can throw `NumberFormatException` if the price is invalid. Production code must validate numeric format, range, and currency, and turn errors into contextual responses without leaking sensitive XML data.
 
-**Giới hạn quan trọng của parser này:** Khi gặp một `<book>` lồng nhiều levels hoặc unexpected children, vòng lặp inner này chưa phải một strict schema validator và không kiểm tra maximum depth, duplicate IDs, nhiều title/price hoặc content model. Đây là ví dụ StAX cơ bản, không phải parser cho XML tùy ý/độc hại. Một hệ thống thật phải xác thực namespaces, element order, multiplicity và schema/domain constraints.
+**Important limitation of this parser:** When encountering a deeply nested `<book>` or unexpected children, this inner loop is not a strict schema validator and does not check maximum depth, duplicate IDs, multiple titles/prices, or the content model. This is a basic StAX example, not a parser for arbitrary or malicious XML. A real system must validate namespaces, element ordering, multiplicity, and schema/domain constraints.
 
-## 8. StAX writer và `XMLOutputFactory`
+## 8. StAX Writer and `XMLOutputFactory`
 
-StAX không chỉ đọc pull; nó còn cung cấp API **ghi XML có cấu trúc**. `XMLStreamWriter` giúp tạo elements, attributes, namespaces, character data và comment/processing instruction khi cần.
+StAX does not just perform pull reading; it also provides an API for **structured XML writing**. `XMLStreamWriter` helps create elements, attributes, namespaces, character data, and comments/processing instructions when needed.
 
-Ví dụ tách nhỏ:
+Focused example:
 
 ~~~java
 XMLStreamWriter writer = outputFactory.createXMLStreamWriter(output);
@@ -528,11 +528,11 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa trong method** với `outputFactory` và `output` đã được cung cấp, cần imports và xử lý `XMLStreamException`. `writeCharacters` escape các ký tự đặc biệt trong text, còn `writeAttribute` escape nội dung attribute theo XML rules của writer. **Không nối các giá trị user input trực tiếp thành chuỗi XML markup**.
+This is an **in-method illustrative snippet** with `outputFactory` and `output` already provided, requiring imports and `XMLStreamException` handling. `writeCharacters` escapes special characters in text, while `writeAttribute` escapes attribute values according to the writer's XML rules. **Never concatenate user input values directly into raw XML markup strings.**
 
-### Namespace khi ghi XML
+### Namespaces When Writing XML
 
-StAX writer có nhiều overload:
+StAX writers provide several overloads:
 
 ~~~java
 writer.setPrefix("c", "urn:demo:catalog");
@@ -541,11 +541,11 @@ writer.writeNamespace("c", "urn:demo:catalog");
 writer.writeEndElement();
 ~~~
 
-Như trong demo, code **khai báo namespace** cho prefix dùng trong element. `setPrefix` thiết lập mapping trên writer, còn `writeNamespace` ghi XML namespace declaration vào output theo API. Không giả định việc đặt prefix trong internal namespace context luôn tự in `xmlns:c` theo mọi writer/configuration. `XMLOutputFactory.IS_REPAIRING_NAMESPACES` là property liên quan namespace repair; nếu bật, writer có thể tự tạo/bổ sung declarations tùy implementation. Không dựa vào prefix textual cố định để xác minh XML semantics sau serialize: kiểm tra URI và local name khi parse lại.
+As in the demo, the code **declares the namespace** for the prefix used on the element. `setPrefix` establishes the mapping on the writer, while `writeNamespace` writes the XML namespace declaration to the output per the API. Do not assume that setting a prefix in the internal namespace context automatically prints `xmlns:c` across every writer/configuration. `XMLOutputFactory.IS_REPAIRING_NAMESPACES` is the property related to namespace repair; if enabled, the writer may automatically generate/add declarations depending on the implementation. Do not rely on fixed textual prefixes to verify XML semantics after serialization: inspect the URI and local name when re-parsing.
 
-### `XMLEventWriter` và `XMLEventFactory`
+### `XMLEventWriter` and `XMLEventFactory`
 
-Khi application đã có các `XMLEvent` objects, có thể viết bằng event writer:
+When the application already has `XMLEvent` objects, it can write them using the event writer:
 
 ~~~java
 XMLEventFactory eventFactory = XMLEventFactory.newFactory();
@@ -562,19 +562,19 @@ try {
 }
 ~~~
 
-Đoạn này là **minh họa** với `outputFactory`/`output` hợp lệ và imports tương ứng. `XMLEventWriter.add(XMLEventReader)` cũng hữu ích cho một số event-copy pipelines, nhưng phải chú ý ownership readers/writers, namespaces, external entities và event filters. Chuyển nguyên events từ XML không tin cậy sang output **không tự làm sạch dữ liệu nghiệp vụ hoặc bảo đảm policy XML**.
+This is an **illustrative snippet** with a valid `outputFactory`/`output` and corresponding imports. `XMLEventWriter.add(XMLEventReader)` is also useful for certain event-copy pipelines, but you must pay attention to reader/writer ownership, namespaces, external entities, and event filters. Copying raw events from untrusted XML straight to output **does not automatically sanitize business data or enforce XML policies**.
 
-### Serialization không đồng nghĩa canonicalization
+### Serialization Is Not Canonicalization
 
-`XMLStreamWriter` có thể thay đổi XML declaration, quote style, whitespace hoặc namespace prefixes mà vẫn biểu diễn cùng dữ liệu XML. Không so serialized bytes bằng `String.equals` nếu yêu cầu là semantics; hãy parse lại và so XML structure/text/QNames. Nếu XML được **ký số**, cần một canonical XML algorithm và XML signature security model được thiết kế riêng; `XMLStreamWriter` không phải một công cụ canonicalization tự động.
+`XMLStreamWriter` may vary the XML declaration, quote style, whitespace, or namespace prefixes while still representing the same XML data. Do not compare serialized bytes with `String.equals` if semantic equality is required; re-parse and compare XML structure/text/QNames. If the XML is **digitally signed**, you need a dedicated canonical XML algorithm and XML signature security model; `XMLStreamWriter` is not an automatic canonicalization tool.
 
-## 9. Bảo mật StAX hiện đại: DTD, XXE, SSRF và giới hạn tài nguyên
+## 9. Modern StAX Security: DTD, XXE, SSRF, and Resource Limits
 
-**XML parse là một boundary bảo mật.** XML từ upload, request, message queue, database hoặc filesystem có thể chứa references tới tài nguyên khác. Nếu external entity resolution không bị hạn chế, parser có thể đọc local files hoặc gửi requests tới mạng nội bộ (XXE/SSRF).
+**XML parsing is a security boundary.** XML from uploads, requests, message queues, databases, or filesystems may contain references to external resources. If external entity resolution is not restricted, the parser can read local files or send requests to internal networks (XXE/SSRF).
 
-### Tạo input factory với policy rõ ràng
+### Creating an Input Factory with an Explicit Policy
 
-Trong ví dụ runnable:
+In the runnable example:
 
 ~~~java
 XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
@@ -587,54 +587,54 @@ factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ~~~
 
-Các lựa chọn:
+The choices:
 
-- `SUPPORT_DTD=false`: không cho provider xử lý DTD theo policy của factory. Một số providers vẫn có thể báo DTD event hoặc throw lỗi khi gặp DTD.
-- `IS_SUPPORTING_EXTERNAL_ENTITIES=false`: tắt việc hỗ trợ external parsed entities.
-- `XMLConstants.ACCESS_EXTERNAL_DTD=""`: không cho phép protocol ngoài cho DTD/external entities. Trong JAXP hiện đại đây là property cần hỗ trợ; thiết lập rõ ràng để tránh phụ thuộc defaults.
-- `XMLResolver`: resolver tùy chỉnh ở ví dụ **ném exception nếu bị yêu cầu resolve**, ngăn application cung cấp external content.
-- Ở vòng `next()`/`nextEvent()`, ứng dụng kiểm tra và từ chối `XMLStreamConstants.DTD` như một **defense in depth**.
+- `SUPPORT_DTD=false`: instructs the provider not to process DTDs per factory policy. Some providers may still emit a DTD event or throw an error upon encountering a DTD.
+- `IS_SUPPORTING_EXTERNAL_ENTITIES=false`: disables support for external parsed entities.
+- `XMLConstants.ACCESS_EXTERNAL_DTD=""`: disallows external protocols for DTDs/external entities. In modern JAXP this is a property that should be supported; set it explicitly to avoid relying on defaults.
+- `XMLResolver`: the custom resolver in the example **throws an exception if asked to resolve**, preventing the application from supplying external content.
+- In the `next()`/`nextEvent()` loop, the application checks for and rejects `XMLStreamConstants.DTD` as **defense in depth**.
 
-Nếu provider ném `IllegalArgumentException` vì không hỗ trợ một security property cần thiết, **fail closed**: từ chối parse XML không tin cậy, không catch rồi dùng parser chưa harden. Hãy kiểm thử với StAX provider/version mà sản phẩm triển khai; việc chọn `newDefaultFactory` giúp ví dụ dùng implementation mặc định, không bảo đảm phù hợp mọi third-party provider.
+If a provider throws `IllegalArgumentException` because it does not support a required security property, **fail closed**: reject parsing untrusted XML rather than catching the exception and continuing with an unhardened parser. Test with the exact StAX provider and version deployed in production; choosing `newDefaultFactory` ensures the example uses the default implementation, which does not guarantee identical behavior across all third-party providers.
 
-**Không** coi riêng `SUPPORT_DTD=false` là bằng chứng mọi đường external resource đã bị vô hiệu hóa. Security posture phải xét cả external entities, XMLResolver và system/JAXP policy. Trong các hệ thống có resource catalogs được quản lý, resolver có thể cung cấp nội dung ngoại lai được allowlist; chính resolver cần có policy rõ.
+**Do not** treat `SUPPORT_DTD=false` alone as proof that every external resource path has been disabled. Security posture must account for external entities, `XMLResolver`, and system/JAXP policies. In systems with managed resource catalogs, a resolver may serve allowlisted external content; the resolver itself must enforce an explicit policy.
 
-### Vì sao `FEATURE_SECURE_PROCESSING` không phải cài đặt chính của StAX?
+### Why `FEATURE_SECURE_PROCESSING` Is Not the Primary StAX Setting
 
-Các parser DOM/SAX hoặc JAXP Transformer có `XMLConstants.FEATURE_SECURE_PROCESSING`; **StAX XMLInputFactory không có cơ chế tương đương bắt buộc cùng cách đó**. Hãy dùng các **StAX properties đúng** như `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES` và `ACCESS_EXTERNAL_DTD`. Nếu ứng dụng dùng cả DOM, SAX, XSLT và StAX, hãy cấu hình từng loại factory riêng, không copy-paste một option rồi nghĩ tất cả parsers an toàn.
+DOM/SAX parsers and JAXP Transformers use `XMLConstants.FEATURE_SECURE_PROCESSING`; **StAX `XMLInputFactory` does not have an equivalent mechanism enforced in the same way**. Use the **proper StAX properties** such as `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, and `ACCESS_EXTERNAL_DTD`. If an application uses DOM, SAX, XSLT, and StAX together, configure each factory type separately rather than copy-pasting one option and assuming all parsers are safe.
 
-StAX cho phép XMLInputFactory tạo parser ở bước đầu; **cần khóa trước khi tạo XMLStreamReader/XMLEventReader**. Nếu một thư viện nhận XMLInputFactory từ bên ngoài hoặc trả XMLStreamReader đã tạo sẵn, việc cấu hình một factory khác sau đó không “sửa lại” parser đã parse.
+StAX lets `XMLInputFactory` create parsers upfront; **you must lock it down before creating `XMLStreamReader`/`XMLEventReader`**. If a library receives an `XMLInputFactory` from outside or returns an already-created `XMLStreamReader`, configuring another factory afterward will not retroactively fix a parser that has already started parsing.
 
-### Giới hạn kích thước và tài nguyên
+### Size and Resource Limits
 
-Ngay cả khi XML không có DTD, input vẫn có thể làm chương trình hao RAM/CPU:
+Even when XML has no DTD, input can still exhaust RAM or CPU:
 
-- XML rất dài hoặc một text node có kích thước lớn khiến `getElementText()` tạo một String khổng lồ.
-- XML lồng nhau rất sâu, gây độ sâu trạng thái lớn hoặc lỗi khi xử lý nested content.
-- Hàng triệu `<book>` khiến `ArrayList<Book>` chiếm RAM, dù parser xử lý từng event nhỏ.
-- Tên element, attributes hoặc namespace declarations cực lớn có thể tiêu tốn bộ nhớ.
-- Input compressed (zip/gzip) có thể mở rộng vượt giới hạn sau giải nén.
-- XML có DTD/entity expansion có thể gây entity bomb nếu parser chưa khóa.
-- Parser có thể đọc dữ liệu từ network streams; request deadline và cancellation phải phối hợp với I/O timeout.
+- Very long XML or a huge text node causes `getElementText()` to allocate a massive `String`.
+- Very deep XML nesting causes large state depth or errors when processing nested content.
+- Millions of `<book>` elements cause `ArrayList<Book>` to consume RAM even though the parser processes small events one by one.
+- Extremely long element names, attributes, or namespace declarations can consume memory.
+- Compressed inputs (zip/gzip) can expand beyond limits after decompression.
+- XML with DTD/entity expansion can cause an entity bomb if the parser is not locked down.
+- The parser may read from network streams; request deadlines and cancellation must coordinate with I/O timeouts.
 
-Production cần đặt **giới hạn byte/character count ở input boundary**, giới hạn **số elements**, **độ sâu**, **số attributes**, **độ dài text**, **số domain records**, và có **deadline**. Oracle JAXP Security Guide mô tả thêm implementation limits và system properties; dùng những hạn mức theo JDK/provider đang chạy và không trông chờ mọi provider hỗ trợ cùng tên property.
+Production systems must enforce **byte/character count limits at the input boundary**, limits on **element count**, **depth**, **attribute count**, **text length**, **domain record count**, and **deadlines**. The Oracle JAXP Security Guide describes additional implementation limits and system properties; apply limits appropriate to the running JDK/provider without assuming every provider supports the exact same property names.
 
-### Không tin dữ liệu đã qua StAX là hợp lệ nghiệp vụ
+### Do Not Trust StAX-Parsed Data to Be Business-Valid
 
-StAX là streaming XML parser, không phải XSD validator mặc định. Nó có thể xác nhận document well-formed khi đọc đến hết và báo lỗi parsing, nhưng **không** mặc nhiên xác nhận:
+StAX is a streaming XML parser, not an XSD validator by default. It can verify that a document is well-formed once read to completion and report parsing errors, but it does **not** automatically verify that:
 
-- Document hợp với XSD/schema mong muốn.
-- Có đúng một root theo business contract, đúng namespace/version.
-- Trường tiền nằm trong khoảng hợp lệ, currency thuộc danh sách được phép.
-- IDs không trùng, không thiếu required children.
-- Không có phần tử lạ hoặc một `<book>` bị nested theo cách business không chấp nhận.
-- Không có nội dung HTML/script gây XSS khi dữ liệu XML được đưa lên web.
+- The document conforms to the expected XSD/schema.
+- There is a single root matching the business contract with the right namespace/version.
+- Monetary fields fall within valid ranges and currencies belong to the allowed list.
+- IDs are unique and no required children are missing.
+- No unexpected elements appear or a `<book>` is nested in a way the business rejects.
+- No HTML/script content causing XSS is present when XML data is rendered on the web.
 
-Muốn XSD validation, dùng `SchemaFactory`/`Validator` theo JAXP với security policy phù hợp, hoặc một **streaming validation pipeline** đã kiểm chứng. Đừng nhầm `XMLInputFactory.IS_VALIDATING` với cam kết mọi StAX provider hỗ trợ XML Schema validation; JSR 173 không đặt validation API thành mục tiêu.
+For XSD validation, use `SchemaFactory`/`Validator` from JAXP with an appropriate security policy, or a verified **streaming validation pipeline**. Do not mistake `XMLInputFactory.IS_VALIDATING` for a guarantee that every StAX provider supports XML Schema validation; JSR 173 did not make a validation API a goal.
 
-## 10. Dùng StAX với nguồn dữ liệu thật
+## 10. Using StAX with Real Data Sources
 
-### Đọc file có encoding rõ ràng
+### Reading a File with Explicit Encoding
 
 ~~~java
 try (InputStream input = Files.newInputStream(Path.of("catalog.xml"))) {
@@ -643,7 +643,7 @@ try (InputStream input = Files.newInputStream(Path.of("catalog.xml"))) {
     try {
         while (xml.hasNext()) {
             int type = xml.next();
-            // Xử lý START_ELEMENT, CHARACTERS, END_ELEMENT...
+            // Handle START_ELEMENT, CHARACTERS, END_ELEMENT...
         }
     } finally {
         xml.close();
@@ -651,11 +651,11 @@ try (InputStream input = Files.newInputStream(Path.of("catalog.xml"))) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong method** cần `Files`, `Path`, `InputStream` và `secureInputFactory()` có sẵn, xử lý `IOException`/`XMLStreamException`. Khi dùng `InputStream`, parser xử lý **XML declaration / BOM / XML encoding** theo chuẩn XML và provider; phù hợp cho file có XML declaration encoding rõ ràng. Với `Reader`, việc decode bytes đã diễn ra trước parser, vì vậy application phải chọn đúng charset khi tạo Reader. Không ép mọi file XML thành UTF-8 bằng một Reader nếu XML declaration và actual bytes không khớp.
+This is an **in-method illustrative snippet** requiring `Files`, `Path`, `InputStream`, and an available `secureInputFactory()`, handling `IOException`/`XMLStreamException`. When using `InputStream`, the parser handles the **XML declaration / BOM / XML encoding** per the XML standard and provider; this suits files with explicit XML encoding declarations. With `Reader`, byte decoding occurs before the parser sees the data, so the application must choose the correct charset when creating the `Reader`. Do not force every XML file to UTF-8 via a `Reader` if the XML declaration and actual bytes do not match.
 
-**Quan trọng:** `XMLStreamReader.close()` không có nghĩa underlying `InputStream` đã được đóng; hãy để try-with-resources sở hữu stream gốc. Nếu app lấy stream từ HTTP upload, cũng cần giới hạn kích thước đọc, timeout và không cho URI/systemId tùy ý từ input kích hoạt network access.
+**Important:** `XMLStreamReader.close()` does not mean the underlying `InputStream` has been closed; let try-with-resources own the underlying stream. If the app reads a stream from an HTTP upload, also enforce read size limits, timeouts, and prevent arbitrary URI/`systemId` values from input from triggering network access.
 
-### Đọc từ String/Reader
+### Reading from `String`/`Reader`
 
 ~~~java
 try (StringReader input = new StringReader(xmlText)) {
@@ -669,21 +669,21 @@ try (StringReader input = new StringReader(xmlText)) {
 }
 ~~~
 
-Đây là đoạn minh họa; `xmlText` là Java String đã được tạo an toàn. XML text dạng String đã được materialize trong RAM, nên **không** phải streaming end-to-end từ network. Nếu XML lớn, nhận byte/char stream trực tiếp từ nguồn đáng tin với bounded reader để giảm một bản sao bộ nhớ.
+This is an illustrative snippet; `xmlText` is a safely constructed Java `String`. XML text in a `String` is already materialized in RAM, so it is **not** end-to-end streaming from the network. For large XML, consume a byte/char stream directly from a trusted source with a bounded reader to avoid an extra memory copy.
 
-### StAX và JDBC SQLXML
+### StAX and JDBC `SQLXML`
 
-Nếu database hỗ trợ `SQLXML`, `SQLXML.getSource(StAXSource.class)` có thể trả một `StAXSource` chứa `XMLStreamReader` hoặc `XMLEventReader`. Nhưng **driver có thể đã tạo parser trước khi application nhận reader**; với XML untrusted, cần kiểm tra security policy của driver hoặc lấy raw `SQLXML.getCharacterStream()`/`getBinaryStream()` và tạo parser đã harden, nếu JDBC driver hỗ trợ. `SQLXML` thường là one-shot và phải `free()` đúng transaction lifetime. Đây là một điểm tích hợp giữa StAX và JDBC, **không làm thay đổi** nguyên tắc JSR 173 là pull parsing.
+If the database supports `SQLXML`, `SQLXML.getSource(StAXSource.class)` can return a `StAXSource` wrapping an `XMLStreamReader` or `XMLEventReader`. However, **the driver may have created the parser before the application receives the reader**; for untrusted XML, check the driver's security policy or obtain the raw `SQLXML.getCharacterStream()`/`getBinaryStream()` and construct a hardened parser if the JDBC driver supports it. `SQLXML` is typically one-shot and must have `free()` called within the transaction lifetime. This is an integration point between StAX and JDBC, **not a change** to JSR 173's pull-parsing principle.
 
-### StAX với network và message queues
+### StAX with Networks and Message Queues
 
-Khi nguồn là `InputStream` từ HTTP/S3/object storage hoặc queue payload, application có thể dừng giữa stream để hạn chế parsing khi đã đủ dữ liệu. Nhưng thực tế kết nối mạng, buffering, close và cancellation thuộc transport; StAX không tự lập HTTP request deadlines. Đặt max input bytes, read timeout, quota và cancellation tại **nguồn**; không để parser giữ connection vô thời hạn sau khi đã hoàn thành business decision.
+When the source is an `InputStream` from HTTP, S3/object storage, or a queue payload, the application can stop mid-stream to avoid unnecessary parsing once it has enough data. In practice, however, network connections, buffering, closing, and cancellation belong to the transport layer; StAX does not set HTTP request deadlines on its own. Enforce max input bytes, read timeouts, quotas, and cancellation at the **source**; never let the parser hold a connection open indefinitely after a business decision has already been made.
 
-## 11. Xử lý lỗi và resource lifecycle
+## 11. Error Handling and Resource Lifecycle
 
-### `XMLStreamException` và vị trí lỗi
+### `XMLStreamException` and Error Location
 
-Các parse operations thường ném `XMLStreamException`. Tùy provider, exception có `getLocation()` (line/column/systemId) và cause. Khi XML không well-formed, xử lý như **validation failure** ở input boundary; đừng trả một domain object nửa vời làm như thành công.
+Parse operations commonly throw `XMLStreamException`. Depending on the provider, the exception carries `getLocation()` (line/column/`systemId`) and a cause. When XML is not well-formed, treat it as a **validation failure** at the input boundary; never return a half-populated domain object as if parsing succeeded.
 
 ~~~java
 try {
@@ -698,42 +698,42 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa trong method** cần `consumeXml()` và imports `XMLStreamException`/`Location`. Production logging không nên in nguyên XML payload, URI chứa secrets, access token hoặc full PII; chỉ ghi correlation ID, loại lỗi, vị trí và metadata đã sanitize.
+This is an **in-method illustrative snippet** requiring `consumeXml()` and imports for `XMLStreamException`/`Location`. Production logging should not print raw XML payloads, URIs containing secrets, access tokens, or full PII; log only a correlation ID, error category, location, and sanitized metadata.
 
-### Error taxonomy
+### Error Taxonomy
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | Remediation |
 | --- | --- | --- |
-| Factory `setProperty` thất bại | Provider không hỗ trợ security property | Fail closed với untrusted XML, đổi provider/cấu hình |
-| `XMLStreamException` khi `next()` | XML malformed, DTD bị cấm, external access bị từ chối | Báo lỗi dữ liệu, không tiếp tục với partial object |
-| `IllegalStateException` ở `getAttributeCount` | Current event không phải `START_ELEMENT` | Kiểm tra `getEventType` trước khi đọc |
-| `getElementText` báo nested element | Element không phải text-only | Duyệt state machine/stack và child nodes |
-| `NumberFormatException` từ BigDecimal | Text money không hợp lệ | Validate giá trị, biến thành domain input error |
-| `getLocalName` khớp nhưng sai business record | Namespace URI khác | So cả URI + localName |
-| Không đọc được XML nhiều namespace prefixes | So prefix literal thay cho QName | Dùng `QName`/namespace URI |
-| Text bị tách nhiều event | Parser không coalescing / mixed content | Ghép chunks có giới hạn hoặc dùng getElementText khi hợp lệ |
-| `nextTag` ném exception | Gặp non-whitespace text | Dùng `next` và xử lý text |
-| XML output thiếu `xmlns` | Chưa khai báo prefix namespace | `writeNamespace`/namespace repairing policy |
-| XML output có `&amp;amp;` | Tự escape trước `writeCharacters` | Truyền raw Java text vào writer |
-| Output XML invalid / thiếu close tags | Quên `writeEndElement`/`writeEndDocument` | Kiểm tra cân bằng events/round-trip |
-| Leak stream/file descriptors | Close StAX reader nhưng không đóng InputStream | Sở hữu underlying stream bằng try-with-resources |
-| OOM dù dùng StAX | App giữ List lớn hoặc getElementText dài | Process incrementally, limits và backpressure |
-| XML DTD trỏ file/http được mở | Factory/resolver chưa khóa | Disable DTD/external entities/access, test XXE |
-| Test chỉ assert XML serialized bytes | Prefix/declaration/whitespace khác | Assert semantic round-trip, namespaces và text |
+| Factory `setProperty` fails | Provider does not support the security property | Fail closed for untrusted XML, switch provider/configuration |
+| `XMLStreamException` on `next()` | Malformed XML, forbidden DTD, external access denied | Report data error, do not continue with partial objects |
+| `IllegalStateException` on `getAttributeCount` | Current event is not `START_ELEMENT` | Check `getEventType` before reading |
+| `getElementText` reports nested element | Element is not text-only | Traverse with a state machine/stack and child nodes |
+| `NumberFormatException` from `BigDecimal` | Invalid monetary text | Validate value and convert to a domain input error |
+| `getLocalName` matches but wrong business record | Different namespace URI | Compare both URI + `localName` |
+| Fails to read XML with different namespace prefixes | Comparing literal prefixes instead of `QName` | Use `QName`/namespace URI |
+| Text split across multiple events | Non-coalescing parser / mixed content | Concatenate chunks with limits or use `getElementText` when valid |
+| `nextTag` throws exception | Encountered non-whitespace text | Use `next` and handle text |
+| XML output missing `xmlns` | Namespace prefix not declared | Use `writeNamespace` / namespace repairing policy |
+| XML output contains `&amp;amp;` | Manually pre-escaped before `writeCharacters` | Pass raw Java text to the writer |
+| Invalid XML output / missing closing tags | Forgot `writeEndElement`/`writeEndDocument` | Verify balanced events / round-trip |
+| Leaked streams / file descriptors | Closed StAX reader without closing `InputStream` | Own the underlying stream via try-with-resources |
+| OOM despite using StAX | App keeps a large `List` or huge `getElementText` | Process incrementally with limits and backpressure |
+| XML DTD pointing to file/http gets opened | Factory/resolver not locked down | Disable DTD/external entities/access and test XXE |
+| Test asserts only serialized XML bytes | Prefix/declaration/whitespace differs | Assert semantic round-trip, namespaces, and text |
 
-### Tính đồng thời (concurrency)
+### Concurrency
 
-`XMLStreamReader`/`XMLEventReader` là cursor/iterator có trạng thái; **không chia sẻ một reader cho nhiều threads** đang gọi `next`. Với mỗi request/stream, tạo reader riêng và đóng đúng lúc. `XMLInputFactory` là mutable object với các properties và provider-specific thread safety behavior; không sửa properties đồng thời với việc tạo readers nếu chưa biết thread-safety contract. Một cách thận trọng là cấu hình factory ở initialization rồi tạo reader trong một scope rõ, và test provider; nếu API/provider không bảo đảm thread safety, cân nhắc factory per task hoặc synchronization phù hợp.
+`XMLStreamReader`/`XMLEventReader` are stateful cursors/iterators; **do not share a single reader across multiple threads** calling `next`. Create a dedicated reader per request/stream and close it promptly. `XMLInputFactory` is a mutable object with properties and provider-specific thread-safety behavior; do not mutate properties concurrently with reader creation unless the thread-safety contract is known. A cautious approach is configuring the factory during initialization, creating readers within a clear scope, and testing the provider; if the API/provider does not guarantee thread safety, consider a factory per task or appropriate synchronization.
 
-### Chỉ xử lý một phần XML có an toàn không?
+### Is Processing Only Part of an XML Document Safe?
 
-Nếu dừng sau khi đọc vài records, bạn **chưa xác nhận phần còn lại của tài liệu well-formed**. Với một nguồn untrusted mà business contract yêu cầu **toàn document hợp lệ**, cần parse đến END_DOCUMENT (hoặc dùng một validation pass) trước khi coi dữ liệu là hợp lệ. Early stop có thể phù hợp khi chỉ cần một prefix event stream trong ứng dụng tin cậy, nhưng phải có ranh giới trust và semantics rõ.
+If you stop after reading a few records, you **have not verified that the rest of the document is well-formed**. For an untrusted source where the business contract requires **the entire document to be valid**, you must parse through `END_DOCUMENT` (or run a validation pass) before treating the data as valid. Early stopping can be appropriate when only an event-stream prefix is needed in a trusted application, provided trust boundaries and semantics are explicit.
 
-Đừng làm các side effects không thể rollback (gửi email, thanh toán, ghi sang hệ ngoài) ngay khi vừa đọc record đầu của XML chưa được validate toàn bộ. Nếu parse ở record thứ 100 lỗi, những 99 side effects trước đó có thể không thể thu hồi; nên validate trước hoặc thiết kế staging/transaction/outbox.
+Do not trigger non-rollbackable side effects (sending emails, processing payments, writing to external systems) immediately upon reading the first record of an unvalidated XML document. If parsing fails at the 100th record, the previous 99 side effects may be impossible to undo; validate upfront or use staging/transactions/outbox patterns.
 
-## 12. Quy trình production: pull một bản ghi và xử lý an toàn
+## 12. Production Workflow: Pull One Record and Process Safely
 
-Một pipeline khái niệm:
+A conceptual pipeline:
 
 ~~~text
 InputStream (bounded, authenticated source)
@@ -758,7 +758,7 @@ Commit staged work / publish safely
 Close XMLStreamReader + underlying InputStream
 ~~~
 
-Ứng dụng có thể dùng callback consumer riêng:
+An application can use a dedicated consumer callback:
 
 ~~~java
 @FunctionalInterface
@@ -767,144 +767,144 @@ interface RecordConsumer {
 }
 ~~~
 
-Đây là một interface minh họa, `Book` là record của domain. Khi consumer có side effects, cần **chính sách lỗi và transaction** rõ ràng: nếu consumer ném exception ở item thứ 100, 99 items trước đã được xử lý như thế nào? Khi untrusted XML cần toàn tài liệu đúng, staging rồi commit hoặc validation pass trước khi commit an toàn hơn.
+This is an illustrative interface, where `Book` is the domain record. When the consumer has side effects, you need an explicit **error and transaction policy**: if the consumer throws an exception on item 100, how were the preceding 99 items handled? When untrusted XML requires whole-document validity, staging followed by commit or a validation pass before commit is safer.
 
-Thêm validation trong parser production:
+Additional validation in a production parser:
 
-- Nhận đúng root/namespace/version; từ chối unexpected elements.
-- Không chấp nhận duplicate IDs/fields khi domain cấm; giới hạn số lượng records.
-- Giới hạn max depth, maximum text length, total bytes, max attributes và wall-clock deadline.
-- Kiểm tra tên phần tử/text/price/currency ở đúng schema path.
-- Không cho XML entity/Dtd fetch tài nguyên ngoài.
-- Dừng sạch nếu consumer quá chậm; không giữ connection/streams mãi.
-- Nếu cần bảo đảm all-or-nothing, staging và transaction commit đúng ranh giới.
-- Có test Unicode, namespaces, CDATA, whitespace, malformed XML và XXE.
+- Accept only the expected root/namespace/version; reject unexpected elements.
+- Reject duplicate IDs/fields when disallowed by the domain; bound the number of records.
+- Limit max depth, maximum text length, total bytes, max attributes, and wall-clock deadline.
+- Verify element names/text/price/currency at the exact schema path.
+- Prevent XML entities/DTDs from fetching external resources.
+- Stop cleanly if the consumer is too slow; do not hold connections/streams open indefinitely.
+- If all-or-nothing guarantees are required, enforce staging and transaction commit boundaries.
+- Test Unicode, namespaces, CDATA, whitespace, malformed XML, and XXE.
 
-**StAX cho phép pull lúc bạn muốn, không tự cung cấp HTTP backpressure hoặc transaction management**. Một Java app phải kết nối các tầng này bằng thiết kế pipeline hợp lý.
+**StAX lets you pull when you want; it does not automatically provide HTTP backpressure or transaction management.** A Java application must connect these layers through proper pipeline design.
 
-## 13. Kiểm thử StAX: từ unit đến integration
+## 13. Testing StAX: From Unit to Integration
 
-### Ma trận dữ liệu
+### Data Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected Behavior |
 | --- | --- |
-| Root `<catalog>` và namespace chính xác | Được parse, namespace URI đúng |
-| Root cùng localName nhưng URI khác | Bị domain parser từ chối |
-| Hai `<book>` | Cursor/event readers đếm đúng 2 |
-| Một `<book>` thiếu title | Domain validation báo lỗi |
-| Attribute `id` không có namespace | `getAttributeValue(null, "id")` đúng |
-| XML default namespace đổi sang prefix `c:` | Domain result không đổi nếu URI/localName giống |
-| Text `Java &amp; XML` | `getElementText` trả `Java & XML` |
-| Unicode tiếng Việt + emoji | `String.equals` giữ chính xác code points |
-| CDATA/text chia thành nhiều events | Parser xử lý/ghép đúng mà không bỏ sót |
-| Title có nested `<em>` | `getElementText` ném hoặc domain parser xử lý mixed content |
-| Whitespace/indentation | Không tạo record rác |
-| `nextTag` gặp nonwhitespace text | Hành vi XMLStreamException phù hợp |
-| XML malformed | `XMLStreamException`, no partial commit |
-| `DOCTYPE`/external entity | Bị từ chối, không đọc file hoặc SSRF |
-| Entity expansion/nesting extreme | Resource limits hoạt động |
-| Output XML chứa `&` | `writeCharacters` escape, parse round-trip |
-| Output namespaces | `xmlns` hợp lệ, URI/localName khớp sau parse |
-| Output schema/encoding/declaration | Đúng policy, không dựa byte identity nếu không cần |
-| Dừng sớm | Reader/source được đóng, semantics ứng dụng rõ |
-| Concurrency | Mỗi parse có reader riêng, không share mutable state |
-| Big input | Đo memory/CPU và bounded buffering |
+| Root `<catalog>` and exact namespace | Parsed properly, namespace URI matches |
+| Root with same `localName` but different URI | Rejected by domain parser |
+| Two `<book>` elements | Cursor/event readers both count 2 |
+| One `<book>` missing title | Domain validation reports an error |
+| Unnamespaced `id` attribute | `getAttributeValue(null, "id")` succeeds |
+| XML default namespace changed to prefix `c:` | Domain result unchanged if URI/`localName` match |
+| Text `Java &amp; XML` | `getElementText` returns `Java & XML` |
+| Vietnamese Unicode + emoji | `String.equals` preserves exact code points |
+| CDATA/text split into multiple events | Parser handles/concatenates properly without dropping data |
+| Title with nested `<em>` | `getElementText` throws or domain parser handles mixed content |
+| Whitespace/indentation | Does not produce junk records |
+| `nextTag` encounters non-whitespace text | Appropriate `XMLStreamException` behavior |
+| Malformed XML | `XMLStreamException`, no partial commit |
+| `DOCTYPE`/external entity | Rejected, no file read or SSRF |
+| Extreme entity expansion/nesting | Resource limits take effect |
+| Output XML containing `&` | `writeCharacters` escapes it, round-trip parses cleanly |
+| Output namespaces | Valid `xmlns`, URI/`localName` match after parsing |
+| Output schema/encoding/declaration | Complies with policy, without requiring byte identity unnecessarily |
+| Early stop | Reader/source closed, application semantics clear |
+| Concurrency | Dedicated reader per parse, no shared mutable state |
+| Large input | Measure memory/CPU and bounded buffering |
 
-### Các assertions trong demo
+### Assertions in the Demo
 
-Kết quả trong phần 7 xác minh:
-- `XMLStreamReader` và `XMLEventReader` thấy cùng số items.
-- `getElementText` giải entity predefined đúng.
-- `XMLStreamWriter` tạo output well-formed với namespace.
-- Read-after-write giữ domain values.
-- Parser/config reject DTD trong JDK đang dùng.
+The results in section 7 verify:
+- `XMLStreamReader` and `XMLEventReader` observe the same item count.
+- `getElementText` decodes predefined entities properly.
+- `XMLStreamWriter` produces well-formed output with namespaces.
+- Read-after-write preserves domain values.
+- The parser/configuration rejects DTDs in the active JDK.
 
-**Demo không thay thế** việc đo parser throughput, size limits và correctness với XML production. Với tài liệu quá lớn, thay vì trả `List<Book>`, một production reader có thể đọc từng `Book`, validate rồi phát sang bounded consumer (có staging/transaction policy).
+**The demo does not replace** measuring parser throughput, size limits, and correctness on production XML. For very large documents, instead of returning `List<Book>`, a production reader can read each `Book`, validate it, and emit it to a bounded consumer (with a staging/transaction policy).
 
-### Đo performance đúng
+### Measuring Performance Properly
 
-Đừng benchmark chỉ thời gian parse một XML 50 bytes rồi kết luận parser nào tốt nhất. Hãy dùng data sizes/structures thực tế, warm-up phù hợp, đo allocations, resident heap, GC pauses, latency, throughput và số domain objects giữ lại. Một `XMLStreamReader` thường giảm số event object allocations so với `XMLEventReader` nhưng khác biệt phụ thuộc JAXP provider và logic application; độ phức tạp code đôi khi quan trọng hơn tốc độ.
+Do not benchmark solely the parse time of a 50-byte XML snippet and declare which parser is best. Use realistic data sizes and structures, proper warm-up, and measure allocations, resident heap, GC pauses, latency, throughput, and retained domain objects. `XMLStreamReader` generally reduces event-object allocations compared to `XMLEventReader`, but the difference depends on the JAXP provider and application logic; code complexity sometimes matters more than raw speed.
 
-Nếu code dùng `getElementText()` cho một text node lớn, memory tăng dù cursor API vẫn là “streaming”. Nếu code dùng XMLInputFactory từ một thư viện bên ngoài hoặc JAXP provider thay thế, hãy chạy đầy đủ security tests trước deployment.
+If code uses `getElementText()` on a large text node, memory grows even though the cursor API is "streaming." If code obtains `XMLInputFactory` from an external library or an alternate JAXP provider, run full security tests before deployment.
 
-## 14. Những nhầm lẫn phổ biến
+## 14. Common Misconceptions
 
-| Nhận định sai | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “JSR 173 Withdrawn nên StAX bị xóa khỏi Java.” | JSR standalone kết thúc; **StAX vẫn là Java SE API**, `java.xml` |
-| “Java 17 phải thêm StAX standalone JAR cũ.” | Thông thường không, module `java.xml` đã chứa API |
-| “`javax.xml.stream` phải đổi sang `jakarta.xml.stream`.” | Java SE hiện hành vẫn dùng `javax.xml.stream` |
-| “StAX là SAX với tên mới.” | SAX push callbacks; StAX caller pull events |
-| “StAX giống DOM, có thể sửa bất cứ node nào.” | StAX là forward streaming, không có random-access document tree |
-| “StAX luôn O(1) RAM.” | Caller có thể giữ List hoặc text rất lớn; parser cũng có buffers |
-| “`hasNext()` tự chuyển reader sang event tiếp.” | `next()` mới di chuyển current event |
-| “`getAttributeValue` gọi ở CHARACTERS cũng hợp lệ.” | Attributes thuộc START_ELEMENT |
-| “`getElementText` đọc được mọi nested XML.” | Chỉ text-only element, ném nếu có nested START_ELEMENT |
-| “Sau `getElementText` cursor vẫn đứng START_ELEMENT.” | Cursor đã ở END_ELEMENT |
-| “`nextTag` luôn dùng thay `next` được.” | Non-whitespace text có thể gây exception |
-| “Một element luôn đúng một CHARACTERS event.” | Text có thể được chia thành nhiều events |
-| “Prefix khác nghĩa XML khác.” | Namespace URI + localName xác định expanded name |
-| “Default namespace áp cả cho unprefixed attributes.” | Không, attribute id không có namespace |
-| “StAX mặc định chặn hết XXE.” | Phải cấu hình factory, external access và resolver, kiểm thử provider |
-| “FEATURE_SECURE_PROCESSING là StAX property chung.” | StAX dùng SUPPORT_DTD/external entity/EAP properties |
-| “Chỉ set SUPPORT_DTD=false là đủ cho mọi provider.” | Phải kiểm soát external entities, resolver, resource limits và fail closed |
-| “Parser tự xác nhận XSD/schema của app.” | StAX không phải schema validator mặc định |
-| “`XMLStreamReader.close()` chắc chắn đóng InputStream.” | Không bảo đảm; owner đóng underlying stream |
-| “`writeCharacters` nhận raw XML markup để inject vào document.” | Nó ghi **text** với XML escaping; dùng element methods cho markup |
-| “Output XML phải byte-identical mới đúng.” | Namespace prefix/whitespace/declaration có thể khác nhưng semantic-equivalent |
-| “Dừng sau hai items nghĩa là XML hoàn toàn well-formed.” | Phần còn lại chưa được parse/validate |
-| “Mỗi request chia sẻ một XMLStreamReader cho nhẹ.” | Reader có cursor mutable, không thread-safe theo thiết kế |
-| “Tăng số event loops là tự có transaction/backpressure.” | Cần tích hợp deadline, bounded queues, staging, transaction |
-| “XML có chữ Việt/emoji cần encode lại thủ công trong String.” | Java String là Unicode; chỉ phải chọn charset đúng khi bytes↔characters |
+| "JSR 173 is Withdrawn, so StAX was removed from Java." | The standalone JSR ended; **StAX remains a Java SE API** in `java.xml` |
+| "Java 17 requires adding an old standalone StAX JAR." | Usually no; the `java.xml` module already includes the API |
+| "`javax.xml.stream` must be changed to `jakarta.xml.stream`." | Current Java SE still uses `javax.xml.stream` |
+| "StAX is just SAX with a new name." | SAX pushes callbacks; StAX callers pull events |
+| "StAX is like DOM and can edit any node." | StAX is forward streaming with no random-access document tree |
+| "StAX is always O(1) RAM." | Callers can hold huge Lists or text; parsers also buffer |
+| "`hasNext()` automatically advances the reader to the next event." | `next()` advances the current event |
+| "Calling `getAttributeValue` on `CHARACTERS` is valid." | Attributes belong to `START_ELEMENT` |
+| "`getElementText` reads any nested XML." | Only text-only elements; throws on nested `START_ELEMENT` |
+| "After `getElementText`, the cursor stays at `START_ELEMENT`." | The cursor is at `END_ELEMENT` |
+| "`nextTag` can always replace `next`." | Non-whitespace text can cause an exception |
+| "An element always produces exactly one `CHARACTERS` event." | Text may be split across multiple events |
+| "Different prefixes mean different XML." | Namespace URI + `localName` define the expanded name |
+| "Default namespace applies to unprefixed attributes too." | No; attribute `id` has no namespace |
+| "StAX blocks all XXE by default." | You must configure the factory, external access, and resolver, and test the provider |
+| "`FEATURE_SECURE_PROCESSING` is a universal StAX property." | StAX uses `SUPPORT_DTD`, external entity, and external access properties |
+| "Setting `SUPPORT_DTD=false` alone suffices on all providers." | You must control external entities, resolver, resource limits, and fail closed |
+| "The parser automatically validates the app's XSD/schema." | StAX is not a schema validator by default |
+| "`XMLStreamReader.close()` definitely closes `InputStream`." | Not guaranteed; the owner closes the underlying stream |
+| "`writeCharacters` accepts raw XML markup to inject into the document." | It writes **text** with XML escaping; use element methods for markup |
+| "Output XML must be byte-identical to be correct." | Namespace prefixes/whitespace/declarations may differ while remaining semantically equivalent |
+| "Stopping after two items means the whole XML is well-formed." | The remainder has not been parsed/validated |
+| "Sharing one `XMLStreamReader` per request is lightweight." | The reader holds mutable cursor state and is not thread-safe by design |
+| "Adding more event loops automatically gives transactions/backpressure." | You must integrate deadlines, bounded queues, staging, and transactions |
+| "XML with Vietnamese/emoji needs manual re-encoding inside `String`." | Java `String` is Unicode; you only need the right charset at bytes↔characters boundaries |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **StAX từ JSR nào?** JSR 173 — Streaming API for XML.
-2. **JSR 173 Withdrawn có làm API StAX lỗi thời không?** Không; các API được tích hợp và vẫn nằm trong Java SE hiện hành.
-3. **StAX là push hay pull?** Pull: application gọi `next()`/`nextEvent()`.
-4. **StAX thuộc module và package nào?** `java.xml` và `javax.xml.stream`.
-5. **Hai reader API chính?** `XMLStreamReader` (cursor) và `XMLEventReader` (event objects).
-6. **Sự khác nhau giữa SAX và StAX?** SAX parser gọi callback, StAX caller yêu cầu event.
-7. **Reader mới bắt đầu ở event nào?** Thông thường `START_DOCUMENT` với XMLStreamReader.
-8. **`hasNext()` có consume một event không?** Không, `next()` mới chuyển.
-9. **`getElementText()` có thể dùng khi nào?** Đang ở START_ELEMENT của phần tử text-only.
-10. **Sau `getElementText()` reader đứng đâu?** Tại END_ELEMENT tương ứng.
-11. **`nextTag()` có bỏ qua text không-whitespace không?** Không; thường ném XMLStreamException.
-12. **Đọc attribute `id` khi nào?** Ở START_ELEMENT; dùng `getAttributeValue(null, "id")` nếu id không có namespace.
-13. **Namespace đúng nên so theo gì?** Namespace URI + localName, không so literal prefix.
-14. **Dữ liệu text `Java &amp; XML` đọc thành gì?** Java `"Java & XML"`.
-15. **Tại sao không gọi `getElementText` trên `<title><em>Java</em></title>`?** Có nested element, không phải text-only.
-16. **Dùng `writeCharacters("A & B")` có cần tự escape `&` trước không?** Không; writer escape theo XML rules.
-17. **`newDefaultFactory` dùng để làm gì?** Chọn built-in default provider thay vì lookup provider ngoài.
-18. **Ba cài đặt StAX chống XXE chính?** Disable DTD, disable external entities, restrict ACCESS_EXTERNAL_DTD; kiểm soát resolver và limits.
-19. **StAX có tự validate XSD không?** Không, cần bước validation riêng theo policy.
-20. **Vì sao Reader/Stream vẫn phải được đóng?** `XMLStreamReader.close` không bảo đảm đóng nguồn bên ngoài.
-21. **Nếu dừng parse sớm, có biết XML đoạn còn lại well-formed không?** Không.
-22. **`XMLEventReader.peek` khác `nextEvent` thế nào?** Peek không consume, nextEvent consume.
-23. **`XMLStreamWriter` và `XMLEventWriter` khác nhau thế nào?** Một bên ghi qua method từng cấu trúc, bên kia nhận events.
-24. **InputFactory được chia sẻ giữa requests có chắc thread-safe không?** Không mặc định; tránh mutation concurrent, xem provider contract.
-25. **Tại sao test round-trip bằng domain values tốt hơn so raw XML String?** Serializer có thể đổi prefix/whitespace/escaping mà nghĩa không đổi.
-26. **StAX giúp xử lý tệp rất lớn luôn an toàn không?** Chỉ khi ứng dụng không tích lũy dữ liệu không giới hạn và có limits.
-27. **Khi đọc XML từ SQLXML, có cần xem driver parser security không?** Có, driver có thể tạo parser trước khi app can thiệp.
-28. **Vì sao không dùng text-only getElementText cho XML mixed content?** Nó không xử lý nested child elements.
-29. **Exception chuẩn khi StAX parse lỗi?** `XMLStreamException`, có thể có `Location`.
-30. **Nếu writer không khai báo namespace thì sao?** XML có thể thiếu `xmlns`/prefix mapping; dùng writeNamespace/repairing policy.
-31. **Nếu XML chứa external DTD dù business không cần, xử lý thế nào?** Từ chối DTD, không fetch external resources.
-32. **JSR 173 có cung cấp XML schema validation API không?** Không phải mục tiêu của JSR; validation là layer riêng.
+1. **Which JSR introduced StAX?** JSR 173 — Streaming API for XML.
+2. **Does JSR 173 being Withdrawn make the StAX API obsolete?** No; the APIs were integrated and remain in current Java SE.
+3. **Is StAX push or pull?** Pull: the application calls `next()`/`nextEvent()`.
+4. **Which module and package contain StAX?** `java.xml` and `javax.xml.stream`.
+5. **What are the two main reader APIs?** `XMLStreamReader` (cursor) and `XMLEventReader` (event objects).
+6. **What is the difference between SAX and StAX?** A SAX parser invokes callbacks; a StAX caller requests events.
+7. **What event does a new `XMLStreamReader` start at?** Typically `START_DOCUMENT`.
+8. **Does `hasNext()` consume an event?** No, `next()` advances it.
+9. **When can `getElementText()` be used?** When positioned at `START_ELEMENT` of a text-only element.
+10. **Where is the reader positioned after `getElementText()`?** At the matching `END_ELEMENT`.
+11. **Does `nextTag()` skip non-whitespace text?** No; it typically throws `XMLStreamException`.
+12. **When should you read the `id` attribute?** At `START_ELEMENT`; use `getAttributeValue(null, "id")` if `id` has no namespace.
+13. **What should namespaces be compared by?** Namespace URI + `localName`, not literal prefixes.
+14. **What does the text `Java &amp; XML` read as?** Java `"Java & XML"`.
+15. **Why can't you call `getElementText` on `<title><em>Java</em></title>`?** It has a nested element and is not text-only.
+16. **When using `writeCharacters("A & B")`, do you need to escape `&` beforehand?** No; the writer escapes according to XML rules.
+17. **What is `newDefaultFactory` used for?** Selecting the built-in default provider instead of looking up external providers.
+18. **What are the three main anti-XXE StAX settings?** Disable DTD, disable external entities, restrict `ACCESS_EXTERNAL_DTD`; plus control the resolver and limits.
+19. **Does StAX automatically validate XSD?** No, a separate validation step is needed per policy.
+20. **Why must the `Reader`/`Stream` still be closed?** `XMLStreamReader.close` does not guarantee closing external sources.
+21. **If you stop parsing early, do you know whether the rest of the XML is well-formed?** No.
+22. **How does `XMLEventReader.peek` differ from `nextEvent`?** `peek` does not consume; `nextEvent` consumes.
+23. **How do `XMLStreamWriter` and `XMLEventWriter` differ?** One writes structural parts via methods; the other accepts event objects.
+24. **Is an `InputFactory` shared across requests guaranteed thread-safe?** Not by default; avoid concurrent mutation and check the provider contract.
+25. **Why is testing round-trips by domain values better than raw XML `String`?** Serializers may change prefixes, whitespace, or escaping without changing semantics.
+26. **Does StAX make processing huge files always safe?** Only if the application does not accumulate unbounded data and enforces limits.
+27. **When reading XML from `SQLXML`, should you check driver parser security?** Yes, the driver may instantiate the parser before the app intervenes.
+28. **Why shouldn't text-only `getElementText` be used for mixed-content XML?** It does not handle nested child elements.
+29. **What is the standard exception for StAX parsing errors?** `XMLStreamException`, which may include a `Location`.
+30. **What happens if a writer does not declare a namespace?** The XML may lack `xmlns`/prefix mappings; use `writeNamespace` or a namespace-repairing policy.
+31. **If XML contains an external DTD that business logic doesn't need, how should it be handled?** Reject the DTD and do not fetch external resources.
+32. **Did JSR 173 provide an XML schema validation API?** That was not a goal of the JSR; validation is a separate layer.
 
-## 16. Nguồn chính thức còn áp dụng
+## 16. Official Current Sources
 
-- [JCP — JSR 173: Streaming API for XML](https://jcp.org/en/jsr/detail?id=173): lịch sử, mục đích pull parser và lý do chấm dứt phân phối standalone JSR, **không có nghĩa API Java SE bị loại bỏ**.
-- [Java SE 25 — javax.xml.stream package](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/package-summary.html): các factory, readers/writers và XMLStreamException còn trong `java.xml`.
-- [Java SE 25 — XMLInputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): `newFactory`, `newDefaultFactory`, `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, `IS_COALESCING` và external-access property.
+- [JCP — JSR 173: Streaming API for XML](https://jcp.org/en/jsr/detail?id=173): history, pull parser purpose, and reason for ending standalone JSR distribution, **which does not mean the Java SE API was removed**.
+- [Java SE 25 — javax.xml.stream package](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/package-summary.html): factories, readers/writers, and `XMLStreamException` in `java.xml`.
+- [Java SE 25 — XMLInputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): `newFactory`, `newDefaultFactory`, `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, `IS_COALESCING`, and external-access properties.
 - [Java SE 25 — XMLStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): `next`, `nextTag`, `getElementText`, event state, namespaces, attributes.
 - [Java SE 25 — XMLEventReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): `nextEvent`, `peek`, `nextTag`.
-- [Java SE 25 — XMLStreamWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): elements, attributes, namespaces và escaping.
-- [Java SE 25 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html): tạo `XMLStreamWriter`/`XMLEventWriter` và namespace repair properties.
-- [Java SE 25 — XMLEventFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLEventFactory.html): tạo XMLEvents để ghi.
+- [Java SE 25 — XMLStreamWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): elements, attributes, namespaces, and escaping.
+- [Java SE 25 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html): creating `XMLStreamWriter`/`XMLEventWriter` and namespace repair properties.
+- [Java SE 25 — XMLEventFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLEventFactory.html): creating `XMLEvent`s for writing.
 - [Java SE 25 — XMLStreamConstants](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamConstants.html): event type constants.
-- [Java SE 25 — XMLConstants](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/XMLConstants.html): `ACCESS_EXTERNAL_DTD` và các XML security properties.
-- [Java SE 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): giới hạn external access, entity processing và resource limits.
-- [W3C — Namespaces in XML 1.0](https://www.w3.org/TR/xml-names/): URI/localName vs prefix, unprefixed attributes và expanded names.
+- [Java SE 25 — XMLConstants](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/XMLConstants.html): `ACCESS_EXTERNAL_DTD` and XML security properties.
+- [Java SE 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): restricting external access, entity processing, and resource limits.
+- [W3C — Namespaces in XML 1.0](https://www.w3.org/TR/xml-names/): URI/`localName` vs. prefix, unprefixed attributes, and expanded names.
 
-**Tổng kết:** JSR 173 giới thiệu **StAX**, và dù quá trình duy trì **standalone specification** đã kết thúc, **StAX pull model vẫn là Java SE API hiện hành**. Lập trình viên chủ động kéo XML events bằng `XMLStreamReader` hoặc `XMLEventReader`, xử lý tuần tự thay vì dựng DOM hoặc nhận SAX callbacks. Muốn code đúng và an toàn, phải giữ current-event invariants, xử lý text/nested structure/namespaces, đóng cả reader lẫn nguồn dữ liệu, cấu hình DTD/XXE restrictions **trước khi parse** và thiết lập input/resource limits cho XML không tin cậy.
+**Summary:** JSR 173 introduced **StAX**, and although maintenance of the **standalone specification** has ended, the **StAX pull model remains a current Java SE API**. Developers actively pull XML events using `XMLStreamReader` or `XMLEventReader`, processing sequentially instead of building a DOM or receiving SAX callbacks. To write correct and secure code, preserve current-event invariants, handle text/nested structures/namespaces properly, close both the reader and the data source, configure DTD/XXE restrictions **before parsing**, and enforce input/resource limits on untrusted XML.

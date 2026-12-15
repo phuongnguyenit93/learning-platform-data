@@ -1,71 +1,71 @@
-# Kiểm thử biên dịch thành công, thất bại và thiếu dependency
+# Testing Compilation Success, Failure, and Missing Dependencies
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chủ đề **Biên dịch trong bộ nhớ**, chương trình Java có thể gửi một `String` chứa mã nguồn cho `JavaCompiler`, nhận kết quả và diagnostics mà không phải ghi tệp nguồn `.java` ra đĩa. Bài này tập trung vào **kiểm thử hành vi biên dịch** thay vì chỉ gọi compiler một lần.
+In the **In-Memory Compilation** topic, a Java program can pass a `String` containing source code to `JavaCompiler` and receive results and diagnostics without writing `.java` source files to disk. This lesson focuses on **testing compilation behavior** rather than simply calling the compiler once.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết các phép kiểm tra độc lập cho **source hợp lệ**, **source sai cú pháp** và **source thiếu dependency**.
-- Thu kết quả từ `JavaCompiler.CompilationTask.call()` và lỗi từ `DiagnosticCollector<JavaFileObject>`, không phụ thuộc nguyên văn thông báo lỗi.
-- Kiểm soát classpath, output và từng compilation task để tránh phép thử bị ảnh hưởng bởi file `.class` hay thư viện còn sót lại.
-- Xác nhận lỗi thiếu dependency bằng phép đối chứng: giữ nguyên source consumer, cung cấp bytecode thư viện còn thiếu, rồi biên dịch lại thành công.
-- Biết phân biệt lỗi mã nguồn với compiler không sẵn có, tham số sai, vấn đề I/O và rủi ro khi xử lý code của người dùng.
+- Write independent tests for **valid source**, **syntax-broken source**, and **source with a missing dependency**.
+- Capture outcomes from `JavaCompiler.CompilationTask.call()` and errors from `DiagnosticCollector<JavaFileObject>`, without relying on verbatim error message text.
+- Control classpath, output, and per-task isolation so tests are not polluted by leftover `.class` files or libraries.
+- Confirm a missing-dependency error with a control check: keep the consumer source unchanged, provide the missing library bytecode, and recompile successfully.
+- Distinguish source code errors from missing compiler, invalid arguments, I/O failures, and risks of handling user-supplied code.
 
-Các API dưới đây thuộc `javax.tools`, vẫn được hỗ trợ trong **Java hiện đại**. Ví dụ đầy đủ dùng Java 17+ và đã được kiểm tra trên JDK 24; không sử dụng cơ chế Java cũ đã lỗi thời.
+The APIs below belong to `javax.tools` and remain supported in **modern Java**. The full example uses Java 17+ and was verified on JDK 24; no deprecated legacy Java mechanisms are used.
 
-## 1. Vì sao một bộ test biên dịch cần kiểm tra cả ca thất bại?
+## 1. Why Should a Compilation Test Suite Cover Failure Cases Too?
 
-Một ứng dụng IDE, hệ thống chấm bài, công cụ sinh mã hoặc dịch vụ kiểm tra source cần xác định không chỉ khi nào compiler tạo ra bytecode, mà còn khi nào compiler **phải từ chối** một đơn vị nguồn.
+An IDE, grading system, code generator, or source validation service must determine not only when the compiler produces bytecode, but also when the compiler **must reject** a source unit.
 
 ```text
 Source String
     |
     v
-JavaFileObject (Kind.SOURCE, URI ảo)
+JavaFileObject (Kind.SOURCE, virtual URI)
     |
     v
 JavaCompiler.getTask(...).call()
     |
-    +-- true  --> không có lỗi nghiêm trọng --> output theo file manager
+    +-- true  --> no fatal errors --> output per file manager
     |
-    +-- false --> tra DiagnosticCollector --> lỗi source/dependency
+    +-- false --> inspect DiagnosticCollector --> source/dependency error
 ```
 
-Tuy nhiên, `false` chưa đủ để phân loại nguyên nhân. Một source sai cú pháp và một source đúng nhưng thiếu lớp thư viện đều có thể cho `call() == false` và một hoặc nhiều `Diagnostic.Kind.ERROR`. Cần cố ý tạo **fixture** và môi trường riêng cho từng ca.
+However, `false` alone is not enough to classify the cause. Both a syntactically invalid source and a valid source missing a library class can yield `call() == false` and one or more `Diagnostic.Kind.ERROR` diagnostics. You must intentionally construct dedicated **fixtures** and environments for each case.
 
-| Ca kiểm thử | Nội dung | Classpath dành cho dependency ứng dụng | Kỳ vọng |
+| Test case | Content | Classpath for application dependencies | Expectation |
 | --- | --- | --- | --- |
-| Thành công | `demo.Hello` với phương thức trả `42` | Thư mục rỗng | `call() == true`, không `ERROR`, có `Hello.class` |
-| Sai cú pháp | `demo.Broken` chứa `int x = ;` | Thư mục rỗng | `call() == false`, có `ERROR` |
-| Thiếu dependency | `app.UseHelper` gọi `lib.Helper.say()` | Thư mục rỗng | `call() == false`, có `ERROR` |
-| Khắc phục thiếu dependency | **Cùng source `app.UseHelper`** | Có `lib/Helper.class` | `call() == true`, không `ERROR`, có `UseHelper.class` |
+| Success | `demo.Hello` with method returning `42` | Empty directory | `call() == true`, no `ERROR`, `Hello.class` exists |
+| Syntax error | `demo.Broken` containing `int x = ;` | Empty directory | `call() == false`, has `ERROR` |
+| Missing dependency | `app.UseHelper` calls `lib.Helper.say()` | Empty directory | `call() == false`, has `ERROR` |
+| Fixing missing dependency | **Exact same `app.UseHelper` source** | Contains `lib/Helper.class` | `call() == true`, no `ERROR`, `UseHelper.class` exists |
 
-Ca cuối là phép thử đối chứng quyết định: nếu source không đổi và chỉ cung cấp dependency đúng cách, sự chuyển đổi từ lỗi sang thành công chứng minh vấn đề về khả năng tìm dependency. Đừng chỉ nhận diện “missing dependency” bằng một đoạn text lỗi tiếng Anh.
+The last case is the decisive control test: if the source stays unchanged and only the dependency is supplied properly, transitioning from failure to success proves the issue was dependency visibility. Do not attempt to identify "missing dependency" solely by matching an English error string.
 
-## 2. Công cụ kiểm thử của Java Compiler API
+## 2. Testing Tools in the Java Compiler API
 
-| API | Tác dụng |
+| API | Purpose |
 | --- | --- |
-| `ToolProvider.getSystemJavaCompiler()` | Lấy compiler hệ thống, có thể trả `null` nếu runtime không có compiler. |
-| `JavaCompiler.getTask(...)` | Tạo nhiệm vụ biên dịch với các compilation units, options, file manager và diagnostics. |
-| `CompilationTask.call()` | **Thực sự chạy biên dịch**, trả `Boolean` biểu diễn thành công/thất bại. |
-| `SimpleJavaFileObject` | Lớp nền thuận tiện để đưa source đang nằm trong `String` cho compiler. |
-| `JavaFileObject.Kind.SOURCE` | Đánh dấu đối tượng là mã nguồn Java, khác `Kind.CLASS` cho bytecode. |
-| `getCharContent(boolean)` | Trả nội dung mã nguồn từ `String`. |
-| `StandardJavaFileManager` | Quản lý các file/dependency/output theo cơ chế chuẩn. |
-| `DiagnosticCollector<JavaFileObject>` | Nhận errors, warnings và notes dưới dạng đối tượng có cấu trúc. |
-| `Diagnostic.Kind.ERROR` | Nhãn lỗi dùng để kiểm tra outcome mà không cần so khớp nguyên văn message. |
+| `ToolProvider.getSystemJavaCompiler()` | Obtains the system compiler; may return `null` if the runtime lacks a compiler. |
+| `JavaCompiler.getTask(...)` | Creates a compilation task with specified compilation units, options, file manager, and diagnostics. |
+| `CompilationTask.call()` | **Actually executes compilation**, returning a `Boolean` indicating success/failure. |
+| `SimpleJavaFileObject` | Convenient base class for feeding source stored in a `String` to the compiler. |
+| `JavaFileObject.Kind.SOURCE` | Marks the object as Java source code, distinct from `Kind.CLASS` for bytecode. |
+| `getCharContent(boolean)` | Returns source content from a `String`. |
+| `StandardJavaFileManager` | Manages files, dependencies, and outputs using standard mechanisms. |
+| `DiagnosticCollector<JavaFileObject>` | Captures errors, warnings, and notes as structured objects. |
+| `Diagnostic.Kind.ERROR` | Error kind used to assert outcomes without matching verbatim messages. |
 
-**Cần phân biệt:** thiếu compiler là lỗi **môi trường**, không phải source bị từ chối hợp lệ. Nếu `ToolProvider.getSystemJavaCompiler()` trả `null`, một số runtime image rút gọn có thể đã không chứa triển khai `jdk.compiler`. Phải báo lỗi cấu hình thay vì chấm mã nguồn là sai.
+**Important distinction:** lacking a compiler is an **environment** failure, not a valid source rejection. If `ToolProvider.getSystemJavaCompiler()` returns `null`, a trimmed runtime image may omit the `jdk.compiler` implementation. Report a configuration error rather than grading the source code as invalid.
 
-Một compilation task có thể ném exception khi cấu hình option sai hoặc file manager gặp lỗi. Trường hợp này không đồng nghĩa với kết quả compiler đã chạy và trả `false` vì source có lỗi.
+A compilation task can throw an exception when given invalid options or when the file manager hits an error. That is distinct from the compiler running normally and returning `false` due to source errors.
 
-## 3. Ví dụ Java 17+ chạy độc lập: bốn phép thử
+## 3. Standalone Java 17+ Example: Four Verification Cases
 
-Ví dụ tạo các `JavaFileObject` từ chuỗi, biên dịch nhiều lần với **classpath và output riêng**, thu diagnostics và dùng một hàm `check` để **thực sự fail** nếu kỳ vọng sai. `check` chủ động ném `AssertionError`, nên không phụ thuộc Java `assert` có được bật qua `-ea` hay không.
+The example creates `JavaFileObject` instances from strings, compiles multiple times with **separate classpaths and outputs**, collects diagnostics, and uses a `check` helper to **genuinely fail** if any expectation is violated. `check` explicitly throws `AssertionError`, so it does not depend on whether Java `assert` is enabled via `-ea`.
 
-Tạo tệp **`CompileCasesDemo.java`** với toàn bộ nội dung:
+Create file **`CompileCasesDemo.java`** with the following full contents:
 
 ```java
 import java.net.URI;
@@ -188,16 +188,16 @@ public class CompileCasesDemo {
 }
 ```
 
-### Biên dịch và thực thi
+### Compile and Execute
 
-Từ thư mục chứa `CompileCasesDemo.java`, sử dụng **JDK 17+ có `javac`**:
+From the directory containing `CompileCasesDemo.java`, using **JDK 17+ with `javac`**:
 
 ```bash
 javac CompileCasesDemo.java
 java CompileCasesDemo
 ```
 
-**Đầu ra đã kiểm tra trên JDK 24:**
+**Verified output on JDK 24:**
 
 ```text
 Success: true
@@ -211,41 +211,41 @@ After classpath fix: true
 Restored class exists: true
 ```
 
-Đây không chỉ là các thông báo tham khảo. Mỗi dòng chỉ được in khi điều kiện của `check` thỏa mãn; nếu có điều kiện sai, `AssertionError` làm chương trình kiểm thử kết thúc với lỗi. Không cần thêm thư viện kiểm thử nào ngoài API chuẩn Java.
+These are not merely informational messages. Each line is printed only when the `check` condition holds; if any condition is false, `AssertionError` terminates the test program with a failure. No external testing library is required beyond the standard Java API.
 
-Ứng dụng tạo `root` tạm, các thư mục `empty`, `deps`, `valid`, `syntax`, `missing` và `fixed` rồi dọn trong `finally`. Source `Hello`, `Broken`, `UseHelper` và `Helper` chỉ tồn tại dưới dạng `String`; bytecode của các ca thành công được standard file manager ghi vào thư mục tạm.
+The application creates a temporary `root` and subdirectories `empty`, `deps`, `valid`, `syntax`, `missing`, and `fixed`, then cleans up in `finally`. The sources `Hello`, `Broken`, `UseHelper`, and `Helper` exist only as `String`s; bytecode for successful cases is written by the standard file manager to the temporary directories.
 
-## 4. Giải thích những lựa chọn thiết kế trong demo
+## 4. Explaining Design Choices in the Demo
 
-### 4.1. Tại sao `StringSource` dùng URI ảo?
+### 4.1. Why Does `StringSource` Use a Virtual URI?
 
-Một đơn vị Java source trong bộ nhớ cần được mô tả bằng `JavaFileObject`. `StringSource` kế thừa `SimpleJavaFileObject`, khởi tạo với:
+An in-memory Java source unit must be described by a `JavaFileObject`. `StringSource` extends `SimpleJavaFileObject`, initialized with:
 
 ```java
 URI.create("string:///" +
         binaryName.replace('.', '/') + Kind.SOURCE.extension)
 ```
 
-Với `app.UseHelper`, URI ảo là `string:///app/UseHelper.java`. Nó phản ánh tên package và public top-level class. `getCharContent(...)` trả source từ `String`; compiler không cần tệp `app/UseHelper.java` nằm trên đĩa.
+For `app.UseHelper`, the virtual URI is `string:///app/UseHelper.java`. It reflects the package and public top-level class name. `getCharContent(...)` returns the source from a `String`; the compiler does not need `app/UseHelper.java` on disk.
 
-URI chỉ là **định danh** để compiler và diagnostics gắn lỗi vào source; nó không có nghĩa Java đang gửi request network tới một URL `string` hay tự lưu source xuống filesystem. Không sử dụng `Kind.CLASS` cho compilation units đầu vào chứa source.
+The URI is only an **identifier** so the compiler and diagnostics can attach errors to the source; it does not mean Java sends a network request to a `string` URL or writes the source to the filesystem. Never use `Kind.CLASS` for input compilation units containing source.
 
-### 4.2. Tại sao có `record Result`?
+### 4.2. Why Have `record Result`?
 
-`Result` giữ hai thông tin:
+`Result` holds two pieces of information:
 
-- `success` được suy ra từ `Boolean.TRUE.equals(task.call())`;
-- `hasError` là kết quả duyệt `DiagnosticCollector.getDiagnostics()` để tìm `Diagnostic.Kind.ERROR`.
+- `success`, derived from `Boolean.TRUE.equals(task.call())`;
+- `hasError`, the result of scanning `DiagnosticCollector.getDiagnostics()` for `Diagnostic.Kind.ERROR`.
 
-Một ca test **thành công** cần `success == true` và không có lỗi; một ca test **thất bại theo chủ đích** cần `success == false` và có lỗi. Trong ứng dụng thực, nên giữ danh sách diagnostics đầy đủ để hiển thị source, dòng/cột và giải thích lỗi. Demo thu gọn để stdout có thể kiểm tra lặp lại qua nhiều máy.
+A **passing** test case needs `success == true` and zero errors; an **intended failure** test case needs `success == false` and at least one error. In a real application, keep the full list of diagnostics to display source, line/column, and error explanations. The demo summarizes so stdout is reliably testable across machines.
 
-### 4.3. Tại sao mỗi phép thử tạo file manager mới?
+### 4.3. Why Create a New File Manager for Each Test?
 
-`StandardJavaFileManager` quản lý đầu vào, dependency và output. Demo tạo instance trong `try-with-resources` ở mỗi lần gọi `compile(...)` rồi đóng lại. Cách này giúp vòng đời tài nguyên và phạm vi một test rõ ràng; thực tế API cho phép tái sử dụng standard file manager cho nhiều compilation tasks **tuần tự** khi được quản lý đúng.
+`StandardJavaFileManager` manages inputs, dependencies, and outputs. The demo creates an instance inside `try-with-resources` on each call to `compile(...)` and closes it afterward. This keeps resource lifecycles and individual test scopes clean; in practice the API allows reusing a standard file manager across multiple **sequential** compilation tasks when managed properly.
 
-**Không chạy lại `call()` trên cùng task** để thử nguồn/cấu hình khác. Tạo task mới cho từng trường hợp, đặc biệt khi muốn thay classpath. Đồng thời không dùng chung một file manager trong nhiều luồng nếu chưa xác minh rõ thread safety của cách triển khai.
+**Do not call `call()` again on the same task** to test a different source or configuration. Create a new task for each case, especially when changing the classpath. Also, never share one file manager across multiple threads without explicitly verifying thread safety of the implementation.
 
-### 4.4. Ý nghĩa các compiler options
+### 4.4. Meaning of the Compiler Options
 
 ```java
 List.of(
@@ -255,18 +255,18 @@ List.of(
     "-d", output.toString())
 ```
 
-- `--release 17`: yêu cầu biên dịch theo ngôn ngữ, API nền và bytecode target phù hợp Java 17 khi JDK hiện hành hỗ trợ release đó. Không phải cơ chế tự cung cấp thư viện bên thứ ba.
-- `-proc:none`: vô hiệu hóa annotation processing cho fixture; tránh các annotation processors không liên quan can thiệp kết quả. Không đồng nghĩa trình biên dịch trở thành sandbox an toàn.
-- `-classpath <dir>`: chỉ ra root nơi compiler tìm lớp/thư viện **ứng dụng**. `root/empty` không có `lib.Helper`; `root/deps` có `lib/Helper.class`.
-- `-d <dir>`: đặt nơi output `.class` được ghi. Package tương ứng với thư mục con, ví dụ `app.UseHelper` thành `app/UseHelper.class`.
+- `--release 17`: requests compilation targeting Java 17 language, platform APIs, and bytecode when supported by the current JDK. It is not a mechanism for automatically supplying third-party libraries.
+- `-proc:none`: disables annotation processing for the fixture; prevents unrelated annotation processors from interfering with results. It does not turn the compiler into a security sandbox.
+- `-classpath <dir>`: specifies the root where the compiler looks for **application** classes/libraries. `root/empty` lacks `lib.Helper`; `root/deps` contains `lib/Helper.class`.
+- `-d <dir>`: specifies where `.class` outputs are written. Packages map to subdirectories, e.g. `app.UseHelper` becomes `app/UseHelper.class`.
 
-Danh sách options gồm các phần tử riêng biệt, **không nối thành một chuỗi dòng lệnh**. Với classpath có nhiều entries, sử dụng `File.pathSeparator` phù hợp nền tảng thay vì hard-code dấu `;` hay `:`.
+The options list consists of separate elements, **not concatenated into a single command-line string**. For classpaths with multiple entries, use the platform-appropriate `File.pathSeparator` rather than hard-coding `;` or `:`.
 
-Một classpath ứng dụng rỗng **không loại bỏ `java.base`** và API nền của Java; source chỉ dùng Java chuẩn vẫn có thể biên dịch. Mục tiêu ở đây là giới hạn nơi compiler tìm các lớp **tự viết**.
+An empty application classpath **does not remove `java.base`** or Java platform APIs; sources using only standard Java still compile. The goal here is to restrict where the compiler finds **user-written** classes.
 
-## 5. Ca thành công: không chỉ nhìn `call() == true`
+## 5. Success Case: Do Not Check Only `call() == true`
 
-Source hợp lệ là:
+The valid source is:
 
 ```java
 package demo;
@@ -277,7 +277,7 @@ public class Hello {
 }
 ```
 
-Demo khẳng định:
+The demo asserts:
 
 ```java
 check("Success", ok.success() && !ok.hasError());
@@ -285,15 +285,15 @@ check("Success class exists",
         Files.exists(root.resolve("valid/demo/Hello.class")));
 ```
 
-Kiểm tra `success` xác nhận compiler task hoàn tất theo contract. Kiểm tra `!hasError` xác nhận không có `ERROR`. Kiểm tra file `.class` giúp phát hiện trường hợp output đi sai nơi được cấu hình, hoặc file manager không sinh artifact như ứng dụng mong đợi.
+Checking `success` confirms the compiler task completed per contract. Checking `!hasError` confirms there were no `ERROR` diagnostics. Checking the `.class` file detects cases where outputs go to an unintended location or the file manager fails to produce the expected artifact.
 
-**Đừng chỉ kiểm tra `Files.exists(...)` nếu dùng một output directory đã có từ lần chạy trước.** Bytecode cũ có thể làm phép thử dương tính giả dù task mới không thành công. Demo dùng thư mục output mới trong cây tạm duy nhất để tránh nhiễu.
+**Do not check `Files.exists(...)` alone if reusing an output directory from an earlier run.** Stale bytecode can give a false positive even when the new task failed. The demo uses a fresh output directory inside a unique temporary tree to prevent cross-contamination.
 
-Nếu dùng custom output manager ghi bytecode vào RAM, hãy thay điều kiện `Files.exists` bằng việc kiểm tra map bytecode có entry đúng tên lớp và dữ liệu hợp lệ. Đó là một hình thức full in-memory output khác với demo này.
+If using a custom output manager writing bytecode to RAM, replace the `Files.exists` check with checking that the bytecode map contains an entry under the right class name with valid data. That is a full in-memory output variant distinct from this demo.
 
-## 6. Ca sai cú pháp: một test pass khi compiler trả thất bại
+## 6. Syntax Error Case: A Test That Passes When the Compiler Reports Failure
 
-Source được cố ý làm sai:
+The intentionally broken source:
 
 ```java
 package demo;
@@ -302,22 +302,22 @@ public class Broken {
 }
 ```
 
-`int x = ;` không chứa một biểu thức Java hợp lệ. Khi gọi `compile(...)`, compiler không thể tạo thành công compilation unit đó. Hai assertion:
+`int x = ;` does not contain a valid Java expression. When calling `compile(...)`, the compiler cannot successfully compile this unit. Two assertions:
 
 ```java
 check("Syntax failure", !syntax.success());
 check("Syntax ERROR diagnostic", syntax.hasError());
 ```
 
-**Ý nghĩa:** một compilation failure trong ca kiểm thử âm tính không khiến **bộ test** thất bại. Ngược lại, nếu compiler bất ngờ chấp nhận source này, `check` mới ném `AssertionError`.
+**Meaning:** a compilation failure in a negative test case does not make the **test suite** fail. Conversely, if the compiler unexpectedly accepted this source, `check` would throw `AssertionError`.
 
-Không nên xác nhận bằng cách so sánh một câu thông báo như “illegal start of expression” nguyên văn. Thông báo lỗi, locale và compiler version có thể khác nhau. `Diagnostic.Kind.ERROR` cùng source fixture cố định là bằng chứng ổn định hơn.
+Do not assert by comparing a phrase like "illegal start of expression" verbatim. Error wording, locale, and compiler version can vary. `Diagnostic.Kind.ERROR` together with a fixed source fixture is far more reliable evidence.
 
-Trong ứng dụng giao diện người dùng, vẫn có thể lấy toàn bộ `getMessage(Locale)` để hiển thị. Chỉ không nên dùng câu chữ tùy biến của compiler làm nền tảng logic kiểm thử độc lập với phiên bản JDK.
+In a user-facing application, you can still retrieve the full `getMessage(Locale)` for display. Just do not make variable compiler wording the basis of JDK-independent test assertions.
 
-## 7. Ca thiếu dependency: kiểm soát đúng classpath
+## 7. Missing Dependency Case: Controlling the Classpath Properly
 
-Source consumer:
+Consumer source:
 
 ```java
 package app;
@@ -328,9 +328,9 @@ public class UseHelper {
 }
 ```
 
-Mã trên **đúng cú pháp**, nhưng dựa vào một lớp khác: `lib.Helper`. Lúc thử ca thiếu dependency, compiler chỉ nhận `consumer` và classpath trỏ tới thư mục `root/empty`.
+This code is **syntactically valid**, yet depends on another class: `lib.Helper`. When testing the missing-dependency case, the compiler receives only `consumer` and a classpath pointing to `root/empty`.
 
-Kết quả mong đợi:
+Expected result:
 
 ```java
 Result missing = compile(compiler, empty, root.resolve("missing"), consumer);
@@ -338,19 +338,19 @@ check("Missing dependency fails", !missing.success());
 check("Missing dependency ERROR diagnostic", missing.hasError());
 ```
 
-Vì sao `-classpath` phải **tường minh**?
+Why must `-classpath` be **explicit**?
 
-- Khi không được chỉ định, compiler có thể dùng classpath mặc định của môi trường hoặc thư mục làm việc.
-- Nếu một bản `lib.Helper.class` tình cờ nằm ở đó, ca thiếu dependency lại biên dịch thành công và test trở nên vô nghĩa.
-- Nếu compiler thấy một source `Helper.java` ở source path khác, nó có thể phân giải và biên dịch phụ trợ, cũng làm nhiễu phép thử.
+- When omitted, the compiler may fall back to the environment's default classpath or current working directory.
+- If a copy of `lib.Helper.class` happens to reside there, the missing-dependency case compiles successfully and the test becomes meaningless.
+- If the compiler finds a `Helper.java` source on another source path, it can resolve and implicitly compile it, also invalidating the test.
 
-Fixture tốt phải **chủ động làm dependency vắng mặt**, không chỉ hy vọng máy test chưa từng có thư viện đó. Với project dùng modules, ngoài classpath còn phải kiểm soát `--module-path`, `--module-source-path` và `requires` khi thích hợp.
+A good fixture must **actively ensure the dependency is absent**, rather than hoping the test machine lacks the library. In modular projects, besides classpath you must also control `--module-path`, `--module-source-path`, and `requires` as appropriate.
 
-Một diagnostic “cannot find symbol” có thể do nhiều nguyên nhân: chưa thêm JAR, khai báo sai package, sai tên phương thức hoặc source viết nhầm. Muốn chứng minh thiếu dependency là nguyên nhân, hãy làm phép thử đối chứng ngay sau đây.
+A "cannot find symbol" diagnostic can have many causes: missing JAR, wrong package declaration, misspelled method name, or typo in the source. To prove a missing dependency is the cause, perform the control test immediately afterward.
 
-## 8. Thêm dependency, chạy lại đúng source ban đầu
+## 8. Adding the Dependency and Re-Running the Exact Original Source
 
-Dependency hợp lệ:
+Valid dependency:
 
 ```java
 package lib;
@@ -361,7 +361,7 @@ public class Helper {
 }
 ```
 
-Demo tạo `new StringSource("lib.Helper", ...)` và biên dịch vào `root/deps`. Sau đó truyền **thư mục root `deps`** vào `-classpath` khi compile lại `consumer`:
+The demo constructs `new StringSource("lib.Helper", ...)` and compiles it into `root/deps`. Then it passes the **root directory `deps`** to `-classpath` when recompiling `consumer`:
 
 ```java
 Result lib = compile(compiler, empty, dependencies, helper);
@@ -373,18 +373,18 @@ check("Restored class exists",
         Files.exists(root.resolve("fixed/app/UseHelper.class")));
 ```
 
-Lưu ý **không thay đổi source `consumer`** giữa hai lần compile. Sự thay đổi có chủ đích là nơi tìm dependency. File `deps/lib/Helper.class` đáp ứng tham chiếu `lib.Helper.say()`. Compiler lấy được class trên classpath nên `UseHelper` trở thành hợp lệ về kiểu.
+Notice **`consumer`'s source is unchanged** between the two compilations. The deliberate change is where dependencies are searched. `deps/lib/Helper.class` satisfies the reference `lib.Helper.say()`. The compiler locates the class on the classpath, so `UseHelper` becomes type-valid.
 
-Classpath entry cho một class trong package là **thư mục gốc chứa package hierarchy**, tức `deps`, chứ không phải đường dẫn trực tiếp đến `deps/lib/Helper.class`. Nếu dependency được đóng trong JAR, classpath entry có thể là đường dẫn tới JAR.
+A classpath entry for classes in packages is **the root directory containing the package hierarchy**, i.e. `deps`, not the direct path to `deps/lib/Helper.class`. If the dependency is packaged in a JAR, the classpath entry is the path to the JAR.
 
-**Đây là cách kiểm thử quan hệ nguyên nhân–kết quả:** ca thiếu library thất bại; library được cung cấp; cùng consumer thành công. Không thay nguồn consumer chỉ để khiến ca cuối xanh.
+**This tests cause and effect:** the missing-library case fails; the library is supplied; the exact same consumer succeeds. Never alter the consumer source just to make the final case green.
 
-## 9. Đọc `DiagnosticCollector` trong test thực tế
+## 9. Reading `DiagnosticCollector` in Real Tests
 
-Với IDE hoặc nền tảng chấm bài, một boolean `hasError` không đủ để chỉ ra file và dòng lỗi. Có thể giữ danh sách `Diagnostic` rồi trích các trường:
+For an IDE or grading platform, a boolean `hasError` is not enough to identify the offending file and line. You can inspect the `Diagnostic` list and extract fields:
 
 ```java
-// Đoạn minh họa bên trong phương thức có diagnostics collector.
+// Illustrative snippet inside a method with a diagnostics collector.
 for (Diagnostic<? extends JavaFileObject> d
         : diagnostics.getDiagnostics()) {
     String sourceId = d.getSource() == null
@@ -401,155 +401,155 @@ for (Diagnostic<? extends JavaFileObject> d
 }
 ```
 
-Đây là **đoạn sử dụng bổ sung**, không phải một chương trình `main` độc lập. Cần các import `javax.tools.Diagnostic`, `javax.tools.JavaFileObject` và `java.util.Locale` như ví dụ chính.
+This is an **additional usage snippet**, not a standalone `main` program. It requires the imports `javax.tools.Diagnostic`, `javax.tools.JavaFileObject`, and `java.util.Locale` as in the main example.
 
-- `getKind()` có thể là `ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE`...
-- `getSource()` có thể `null` khi diagnostic không gắn với một đơn vị nguồn cụ thể.
-- `getLineNumber()` và `getColumnNumber()` có thể bằng `Diagnostic.NOPOS` nếu không có tọa độ.
-- `getCode()` có thể giúp phân tích sâu cho một compiler nhất định, nhưng đừng mặc định mã đó chuẩn hóa giống nhau giữa mọi compiler.
-- `getMessage(Locale)` dành cho người đọc, nên có thể khác theo môi trường hoặc phiên bản.
+- `getKind()` can be `ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE`, etc.
+- `getSource()` can be `null` when a diagnostic is not tied to a specific source unit.
+- `getLineNumber()` and `getColumnNumber()` can equal `Diagnostic.NOPOS` when no coordinates exist.
+- `getCode()` can help with deeper analysis for a specific compiler, though do not assume codes are standardized across all compilers.
+- `getMessage(Locale)` is for human readers and may vary by environment or version.
 
-`DiagnosticCollector` nhận những thông báo mà compiler phát qua diagnostic listener. Một số thông báo không thể biểu diễn thành `Diagnostic` có thể đi qua luồng văn bản riêng; nếu sản phẩm cần nhật ký đầy đủ, quản lý cả writer của task.
+`DiagnosticCollector` receives messages emitted by the compiler through the diagnostic listener. Some messages that cannot be represented as a `Diagnostic` may go through the task's text writer; if a product needs full logs, manage the task's `Writer` as well.
 
-### Có nên phân loại syntax error và missing dependency bằng `getMessage`?
+### Should Syntax Errors and Missing Dependencies Be Classified by `getMessage`?
 
-Chỉ nên dùng thông báo như dữ liệu **để hiển thị hoặc hỗ trợ chẩn đoán**, không phải cách duy nhất khẳng định nguyên nhân trong bộ test. Source bị sai cú pháp được tạo rõ ràng; source thiếu dependency là source cố định mà kết quả thay đổi theo classpath. Đây là hai phép thử độc lập có ý nghĩa ngay cả khi compiler thay đổi wording lỗi.
+Use messages only as data **for display or diagnostic assistance**, not as the sole proof of root cause in test suites. A syntax-broken source is constructed explicitly; a missing-dependency source is a fixed fixture whose outcome changes with classpath. Those are two independent tests that remain meaningful even if the compiler changes error wording.
 
-## 10. Phân biệt lỗi source với lỗi hạ tầng
+## 10. Distinguishing Source Errors from Infrastructure Errors
 
-Một thiết kế bộ test đáng tin nên phân loại:
+A reliable test suite design should classify:
 
-| Trạng thái | Ví dụ | Có được kết luận source sai không? |
+| Status | Example | Should the source be blamed? |
 | --- | --- | --- |
-| Không có compiler | `getSystemJavaCompiler() == null` | Không. Đây là vấn đề runtime/toolchain. |
-| Option không được hỗ trợ | Compiler từ chối tham số `--release` hoặc option khác | Không. Đây là cấu hình compiler. |
-| File manager lỗi | Không thể tạo output, thiếu quyền I/O, dependency path không truy cập được | Chưa thể. Cần sửa môi trường và thử lại. |
-| Task chạy và báo `ERROR` cho source sai | `int x = ;` | Có căn cứ cho lỗi syntax fixture. |
-| Task chạy và báo `ERROR` vì không tìm thấy thư viện | `lib.Helper` vắng trên classpath đã kiểm soát | Có căn cứ cho thiếu dependency. |
-| Cùng consumer thành công khi thư viện được thêm | `UseHelper` compile được với `deps` | Củng cố kết luận thiếu dependency trước đó. |
+| No compiler available | `getSystemJavaCompiler() == null` | No. This is a runtime/toolchain issue. |
+| Unsupported option | Compiler rejects `--release` or another flag | No. This is compiler configuration. |
+| File manager error | Cannot create output, missing I/O permissions, inaccessible dependency path | Not yet. Fix the environment and retry. |
+| Task runs and emits `ERROR` for broken source | `int x = ;` | Grounded evidence of a syntax fixture error. |
+| Task runs and emits `ERROR` because library is absent | `lib.Helper` absent from controlled classpath | Grounded evidence of a missing dependency. |
+| Exact same consumer succeeds when library is added | `UseHelper` compiles with `deps` | Confirms the earlier missing-dependency diagnosis. |
 
-`JavaCompiler.getTask(...)` tạo task; `call()` mới thực hiện biên dịch. Không gọi lại cùng một task với kỳ vọng nó tự chạy lại theo classpath mới; tạo task mới.
+`JavaCompiler.getTask(...)` creates a task; `call()` executes compilation. Never re-invoke the same task expecting it to run again with a new classpath; create a new task.
 
-Nếu compiler hoặc một file manager do ứng dụng cung cấp gặp lỗi nghiêm trọng, API có thể ném exception. Không nên catch mọi exception rồi đổi thành `Result(false, true)`, vì điều đó làm sai ý nghĩa diagnostic và che giấu sự cố thật.
+If the compiler or an application-provided file manager hits a severe failure, the API may throw an exception. Do not catch all exceptions and turn them into `Result(false, true)`, because doing so misrepresents diagnostics and hides real faults.
 
-## 11. Tính cô lập của phép thử biên dịch trong bộ nhớ
+## 11. Isolating In-Memory Compilation Tests
 
-Các biện pháp dưới đây làm test tái lập tốt hơn:
+The following practices make tests reproducible:
 
-1. **Tạo thư mục tạm mới cho mỗi bộ test.** Khi fixture khác dùng chung nơi chứa class, bytecode cũ có thể bị compiler nhận nhầm là dependency có sẵn.
-2. **Dùng output riêng cho từng lần biên dịch.** Điều này giúp kiểm tra artifact mới mà không dính `.class` của lần trước.
-3. **Truyền classpath tường minh.** Không dựa vào `CLASSPATH` môi trường hoặc cấu hình IDE một cách tình cờ.
-4. **Kiểm soát source path.** Khi có tệp `.java` trên đĩa, compiler có thể tìm thêm source tùy cách cấu hình; với bộ test của bài này, mọi source mục tiêu nằm trong các `StringSource` rõ ràng.
-5. **Dùng collector mới cho từng task.** Không gộp lỗi của ca syntax vào ca dependency vì cùng một collector còn dữ liệu.
-6. **Đóng file manager.** `try-with-resources` giữ tài nguyên rõ ràng; về lâu dài có thể tối ưu bằng tái sử dụng manager cho các tác vụ tuần tự nếu phù hợp.
-7. **Giữ nguyên source ở phép đối chứng.** Nếu thay nội dung cùng lúc với classpath thì không còn chứng minh dependency là nguyên nhân.
-8. **Không parse message theo một ngôn ngữ duy nhất.** Hãy dựa vào `Kind`, source, vị trí và fixture.
-9. **Cấu hình release rõ ràng.** Ví dụ chọn `--release 17`; runtime JDK dùng để chạy compiler phải hỗ trợ target đó.
-10. **Dọn artifact trong `finally`.** Tránh bồi thêm file trên máy chạy CI sau nhiều lần test.
+1. **Create a fresh temporary directory per test suite.** When different fixtures share a class directory, old bytecode can accidentally be picked up as an available dependency.
+2. **Use a dedicated output directory per compilation.** This ensures you verify new artifacts without stale `.class` files from prior runs.
+3. **Pass an explicit classpath.** Do not rely accidentally on an ambient `CLASSPATH` environment variable or IDE configuration.
+4. **Control the source path.** When `.java` files exist on disk, the compiler can discover additional sources depending on configuration; in this lesson's test suite, all target sources are explicit `StringSource`s.
+5. **Use a new collector per task.** Do not carry syntax errors into dependency tests because the same collector still holds old entries.
+6. **Close the file manager.** `try-with-resources` keeps resource lifetimes explicit; long-term, you can optimize by reusing a manager across sequential tasks where appropriate.
+7. **Keep the source identical in control tests.** Changing source content alongside the classpath no longer proves the dependency caused the difference.
+8. **Do not parse messages in a single language.** Rely on `Kind`, source, position, and fixture setup.
+9. **Specify the release explicitly.** For example, `--release 17`; the runtime JDK running the compiler must support that target.
+10. **Clean up artifacts in `finally`.** Avoid accumulating files on CI runners over many test runs.
 
-Với unit test đa luồng, không dùng chung một đường output hoặc classpath động đang bị luồng khác ghi. Hạn chế việc biên dịch nhiều request không kiểm soát tài nguyên, đặc biệt với mã nguồn do người dùng cung cấp.
+In multithreaded unit tests, do not share a single output directory or a dynamic classpath being mutated by another thread. Limit uncontrolled concurrent compilation requests, especially for user-supplied source code.
 
-## 12. Source trong RAM không đồng nghĩa output cũng trong RAM
+## 12. Source in RAM Does Not Mean Output in RAM
 
-Trong chương trình chạy đầy đủ:
+In the full runnable program:
 
-- Các source Java là `String`.
-- `StringSource` tạo `JavaFileObject.Kind.SOURCE` với URI ảo.
-- `JavaCompiler` nhận các units này và thực hiện task.
-- `StandardJavaFileManager` ghi `.class` ra thư mục được chỉ định qua `-d`.
+- Java sources are `String`s.
+- `StringSource` creates `JavaFileObject.Kind.SOURCE` with a virtual URI.
+- `JavaCompiler` takes these units and executes the task.
+- `StandardJavaFileManager` writes `.class` files to the directory specified via `-d`.
 
-Nếu muốn cả bytecode `.class` ở RAM:
+If you want `.class` bytecode in RAM too:
 
-1. Dùng một output `JavaFileObject` loại `CLASS` chứa buffer ghi bytes.
-2. Dùng `ForwardingJavaFileManager` hoặc file manager tương đương để override `getJavaFileForOutput(...)`.
-3. Thu thập bytes theo tên lớp thay vì kiểm tra `Files.exists(...)`.
-4. Khi kiểm thử thiếu dependency, cung cấp bytecode đó cho file manager/classpath theo cách có kiểm soát.
-5. Nếu có yêu cầu chạy class đã tạo, cần bước class loading/execution riêng. `JavaCompiler` không tự thực thi `main` của class được biên dịch.
+1. Use an output `JavaFileObject` of kind `CLASS` backed by a byte-writing buffer.
+2. Use `ForwardingJavaFileManager` or an equivalent file manager to override `getJavaFileForOutput(...)`.
+3. Collect bytes keyed by class name instead of checking `Files.exists(...)`.
+4. When testing missing dependencies, supply that bytecode to the file manager/classpath in a controlled manner.
+5. If generated classes must be executed, add a separate class loading/execution step. `JavaCompiler` does not automatically run `main` of compiled classes.
 
-Test logic success/failure/dependency vẫn giữ nguyên. Chỉ cách **kiểm chứng và cung cấp output** thay đổi.
+The success/failure/dependency test logic stays identical. Only how **outputs are verified and supplied** changes.
 
-## 13. Những tình huống mở rộng nên kiểm tra trong sản phẩm
+## 13. Extended Scenarios Worth Testing in Production
 
-| Nhóm | Gợi ý phép thử |
+| Category | Test suggestion |
 | --- | --- |
-| Nhiều source trong cùng một task | `List.of(apiSource, implSource)` để compiler phân giải type giữa các compilation units. |
-| Dependency đóng trong JAR | Đưa JAR vào classpath và xác nhận consumer compile thành công. |
-| Dependency đúng tên nhưng sai phiên bản | Lớp tồn tại nhưng thiếu method/signature: đó là lỗi khác hoàn toàn với thiếu class. |
-| Sai package hoặc public class name | Xác nhận URI nguồn phải tương thích tên lớp; không nhầm lỗi tên file với lỗi dependency. |
-| Named modules | Dùng `--module-path`, `requires` và `module-info.java` nếu project thực sự sử dụng JPMS. |
-| Compiler không khả dụng | Tách lỗi runtime, không quy thành lỗi bài học viên. |
-| Tạo nhiều diagnostics | Kiểm tra ứng dụng lưu được kind/source/line/column cho từng lỗi thay vì một boolean tổng. |
-| Nguồn Unicode | Đảm bảo quá trình bytes → String có charset đúng trước khi tạo `StringSource`. |
-| Build đồng thời | Không dùng chung output root hoặc file manager thiếu kiểm soát; kiểm tra cleanup. |
-| Annotation processing | Nếu không cần thì `-proc:none`; nếu cần thì chọn processor và đường dẫn đáng tin. |
+| Multiple sources in one task | `List.of(apiSource, implSource)` so the compiler resolves types across compilation units. |
+| Dependency packaged in a JAR | Place the JAR on the classpath and verify the consumer compiles cleanly. |
+| Right dependency name, wrong version | Class exists yet lacks a method/signature: a completely different error from missing class. |
+| Wrong package or public class name | Verify the source URI must match the class name; do not confuse filename errors with dependency errors. |
+| Named modules | Use `--module-path`, `requires`, and `module-info.java` if the project actually uses JPMS. |
+| Unavailable compiler | Separate runtime error instead of attributing it as a student code error. |
+| Multiple diagnostics | Verify the application preserves kind/source/line/column for every error rather than a single boolean. |
+| Unicode source | Ensure bytes → String decoding uses the right charset before constructing `StringSource`. |
+| Concurrent builds | Avoid shared output roots or uncoordinated file managers; verify cleanup. |
+| Annotation processing | Use `-proc:none` if unneeded; if needed, select trusted processors and paths. |
 
-Không nhất thiết dùng JUnit để hiểu bài: helper `check` là một phép kiểm thử tự động tối thiểu. Khi chuyển vào một dự án có framework test, thay nó bằng assertion framework tương ứng và giữ nguyên cách thiết lập fixture, classpath, diagnostics cùng output.
+You do not need JUnit to follow this lesson: the `check` helper provides a minimal automated check. When moving into a project with a test framework, replace it with the framework's assertions while keeping the same fixture, classpath, diagnostic, and output isolation.
 
-## 14. Các sai lầm thường gặp
+## 14. Common Pitfalls
 
-**Sai lầm 1 — Chỉ nhìn `call() == false`.** Lỗi có thể do syntax, thiếu class, compiler option, hoặc file manager. Kiểm tra diagnostics và môi trường rõ ràng.
+**Pitfall 1 — Checking only `call() == false`.** Failures can stem from syntax, missing classes, compiler options, or the file manager. Inspect diagnostics and environment explicitly.
 
-**Sai lầm 2 — Không tạo classpath rỗng thật sự.** Compiler có thể tình cờ thấy dependency từ máy chạy test và trả thành công. Truyền `-classpath` trỏ một thư mục rỗng riêng.
+**Pitfall 2 — Failing to create a truly empty classpath.** The compiler may accidentally find the dependency on the test machine and pass. Point `-classpath` to a dedicated empty directory.
 
-**Sai lầm 3 — Dùng lại output cũ.** `Files.exists(...class)` có thể đúng vì artifact trước đó. Tạo output theo request và dọn sau test.
+**Pitfall 3 — Reusing old output.** `Files.exists(...class)` can pass because of a prior artifact. Isolate output per request and clean up after tests.
 
-**Sai lầm 4 — Thay cả source lẫn dependency.** Ca sửa classpath không còn chứng minh nguyên nhân. Dùng lại chính `consumer` đã thất bại.
+**Pitfall 4 — Changing both source and dependency.** The classpath-fix case no longer proves causality. Reuse the exact `consumer` that failed earlier.
 
-**Sai lầm 5 — Hard-code câu lỗi.** Message có thể khác giữa các JDK/locale. Dùng `Diagnostic.Kind.ERROR` và hoàn cảnh fixture, chỉ dùng message cho người đọc.
+**Pitfall 5 — Hard-coding error strings.** Messages vary across JDKs and locales. Use `Diagnostic.Kind.ERROR` and fixture setup, reserving messages for human display.
 
-**Sai lầm 6 — Dùng Java `assert` mà quên `-ea`.** Assertions trong Java có thể không được bật. Dùng framework assertion hoặc tự ném `AssertionError` như `check(...)`.
+**Pitfall 6 — Using Java `assert` and forgetting `-ea`.** Java assertions may be disabled. Use a test framework's assertions or explicitly throw `AssertionError` like `check(...)`.
 
-**Sai lầm 7 — Nghĩ mã nguồn ở RAM nghĩa là không hề ghi đĩa.** `StringSource` chỉ làm source ở RAM; standard file manager vẫn có thể ghi bytecode theo `-d`.
+**Pitfall 7 — Assuming in-memory source writes nothing to disk.** `StringSource` only keeps source in RAM; the standard file manager still writes bytecode per `-d`.
 
-**Sai lầm 8 — Nghĩ `-proc:none` hoặc `--release` là sandbox.** Các lựa chọn này phục vụ điều khiển compilation và phiên bản; không thay thế cơ chế cô lập mã không đáng tin cậy.
+**Pitfall 8 — Thinking `-proc:none` or `--release` is a sandbox.** These options control compilation and target version; they do not substitute for isolating untrusted code.
 
-## 15. An toàn và giới hạn khi kiểm thử mã không đáng tin cậy
+## 15. Security and Limits When Testing Untrusted Code
 
-Một hệ thống nhận Java source bên ngoài phải phân biệt **biên dịch** và **chạy bytecode**. Dù `CompilationTask.call()` không tự gọi `main` của output, quá trình compile vẫn tiêu thụ CPU, bộ nhớ và I/O, có thể gặp source rất lớn hoặc dependency graph khó kiểm soát.
+A system accepting external Java source must distinguish **compiling** from **running bytecode**. Although `CompilationTask.call()` does not invoke `main` of the output, compilation still consumes CPU, memory, and I/O, and can encounter huge sources or hard-to-bound dependency graphs.
 
-- Đặt giới hạn kích thước source, số lượng compilation units, thời gian, bộ nhớ, tài nguyên đĩa và mức concurrency.
-- Không cho người dùng tùy ý thiết lập processor path, classpath hoặc output directory của JVM có quyền cao.
-- Trong fixture này dùng `-proc:none` để loại annotation processing; nếu chủ động kích hoạt processors/plugins, cần hiểu chúng có thể chạy mã trong giai đoạn compile.
-- Cân nhắc thực hiện compile trong tiến trình/container được cô lập khi input không đáng tin và có nguy cơ ảnh hưởng dịch vụ.
-- Không trực tiếp chạy hoặc nạp class vừa sinh vào JVM phục vụ request người dùng. Chạy code là một bài toán riêng với yêu cầu bảo vệ nghiêm ngặt.
-- Đừng coi việc compiler trả `true` là chứng minh đoạn mã vừa biên dịch an toàn hay không có lỗi runtime.
+- Bound source size, number of compilation units, time, memory, disk usage, and concurrency.
+- Never let users arbitrarily specify processor paths, classpaths, or output directories in a privileged JVM.
+- This fixture uses `-proc:none` to disable annotation processing; if you deliberately enable processors/plugins, understand they can execute code during compilation.
+- Consider running compilation in an isolated process/container when inputs are untrusted and could affect service stability.
+- Do not directly load or execute newly generated classes in a JVM serving user requests. Running code is a separate problem with strict containment requirements.
+- Never treat the compiler returning `true` as proof that the compiled code is safe or free of runtime faults.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Source `demo.Hello` hợp lệ; chỉ cần kiểm tra file `Hello.class` là đủ để test pass?**
+**1. Source `demo.Hello` is valid; is checking that `Hello.class` exists enough for the test to pass?**
 
-Không. File có thể còn từ lượt trước. Hãy kiểm tra đồng thời `call() == true`, diagnostics phù hợp và artifact trong output đã được cô lập.
+No. The file could be left over from an earlier run. Verify `call() == true`, appropriate diagnostics, and the artifact inside an isolated output directory.
 
-**2. Compiler từ chối source `int x = ;`. Đây là một test fail?**
+**2. The compiler rejects source `int x = ;`. Is that a test failure?**
 
-Không. Nếu bạn chủ động kiểm tra compiler phải từ chối mã sai cú pháp, `call() == false` cùng `ERROR` chính là kết quả kiểm thử **thành công**.
+No. When intentionally testing that the compiler rejects invalid syntax, `call() == false` with an `ERROR` is a **passing** test outcome.
 
-**3. Làm thế nào chứng minh một source thiếu dependency thay vì sai cú pháp?**
+**3. How do you prove a source is missing a dependency rather than having a syntax error?**
 
-Đưa một source hợp lệ về cú pháp nhưng tham chiếu lớp đã biết, compile với classpath không chứa lớp đó, rồi compile lại **cùng source** sau khi thêm đúng dependency; kỳ vọng thất bại rồi thành công.
+Use a syntactically valid source referencing a known class, compile it with a classpath lacking that class, then recompile **the exact same source** after adding that dependency; expect failure followed by success.
 
-**4. Tại sao phải truyền root `deps` vào classpath, không phải file `deps/lib/Helper.class`?**
+**4. Why pass the root `deps` to the classpath instead of the file `deps/lib/Helper.class`?**
 
-Classpath chứa các thư mục root của package hierarchy hoặc các JAR. Compiler tự tra `lib/Helper.class` dưới một root.
+Classpaths take root directories of package hierarchies or JAR files. The compiler resolves `lib/Helper.class` beneath a root automatically.
 
-**5. Vì sao `Diagnostic.Kind.ERROR` thường phù hợp hơn việc so sánh message lỗi nguyên văn?**
+**5. Why is `Diagnostic.Kind.ERROR` usually better than matching verbatim error messages?**
 
-`Kind` là một phần của API chuẩn; lời văn message có thể thay đổi theo compiler/JDK/locale. Còn nguyên nhân kiểm thử phải được củng cố bằng source fixture và thay đổi classpath có kiểm soát.
+`Kind` is part of the standard API; message phrasing can change across compilers, JDKs, and locales. Test causality should be backed by fixtures and controlled classpath changes.
 
-**6. `--release 17` có tự cung cấp `lib.Helper` không?**
+**6. Does `--release 17` automatically supply `lib.Helper`?**
 
-Không. Nó giới hạn target ngôn ngữ, bytecode và API nền Java. Dependency ứng dụng vẫn phải được cung cấp bằng compilation units hoặc classpath/module path phù hợp.
+No. It constrains target language, bytecode, and Java platform APIs. Application dependencies must still be supplied via compilation units or an appropriate classpath/module path.
 
-**7. Nếu `getSystemJavaCompiler() == null`, có nên trả lỗi “source bị sai” không?**
+**7. If `getSystemJavaCompiler() == null`, should you return "invalid source"?**
 
-Không. Đây là lỗi môi trường/khả năng compiler. Cần xử lý và báo cấu hình JDK hoặc runtime image thiếu `jdk.compiler`.
+No. That is an environment/compiler availability error. Handle and report that the JDK or runtime image is missing `jdk.compiler`.
 
-## Tài liệu chính thức còn hiệu lực
+## Current Official Documentation
 
-- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): gọi `getTask`, `call`, diagnostics và standard file manager.
-- [Java SE 26 — `SimpleJavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/SimpleJavaFileObject.html): nguồn mã Java dưới dạng String và URI ảo.
-- [Java SE 26 — `DiagnosticCollector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): thu thập thông báo có cấu trúc.
-- [Java SE 26 — `StandardJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): quản lý dependency và output.
-- [Java SE 26 — `javac`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `--class-path`, `-d`, `--release`, `-proc:none` và cách tìm các lớp phụ thuộc.
+- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): invoking `getTask`, `call`, diagnostics, and standard file managers.
+- [Java SE 26 — `SimpleJavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/SimpleJavaFileObject.html): Java source as a String and virtual URIs.
+- [Java SE 26 — `DiagnosticCollector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): collecting structured diagnostics.
+- [Java SE 26 — `StandardJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): managing dependencies and outputs.
+- [Java SE 26 — `javac`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `--class-path`, `-d`, `--release`, `-proc:none`, and how dependent classes are located.
 
-**Ghi nhớ:** Kiểm thử biên dịch trong bộ nhớ phải kiểm soát **source, classpath, diagnostics và output**. Ba ca cốt lõi là **thành công**, **thất bại vì source sai** và **thất bại vì thiếu dependency**; để khẳng định ca cuối, hãy thêm dependency rồi biên dịch lại **chính source ban đầu**. Test âm tính vẫn pass khi compiler từ chối input theo đúng kỳ vọng.
+**Key takeaway:** Testing in-memory compilation requires controlling **source, classpath, diagnostics, and output**. The three core cases are **success**, **failure due to invalid source**, and **failure due to missing dependency**; to confirm the last case, add the dependency and recompile **the exact original source**. A negative test passes when the compiler rejects the input as expected.

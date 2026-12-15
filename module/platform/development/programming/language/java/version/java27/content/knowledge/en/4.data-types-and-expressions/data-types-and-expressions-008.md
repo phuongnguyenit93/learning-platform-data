@@ -1,39 +1,39 @@
-# Mảng một chiều, nhiều chiều và thao tác bằng Arrays
+# One-Dimensional Arrays, Multidimensional Arrays, and Operations with Arrays
 
-Mảng (array) là cấu trúc dữ liệu dùng để lưu một số lượng phần tử có kiểu xác định, truy cập từng phần tử bằng chỉ số. Trong Java, mảng là đối tượng có độ dài cố định sau khi được tạo. Mỗi phần tử có cùng kiểu thành phần; kiểu đó có thể là kiểu nguyên thủy, kiểu tham chiếu hoặc chính một kiểu mảng khác.
+An array is a data structure used to store a fixed number of elements of a defined type, with each element accessed by index. In Java, an array is an object with a fixed length once created. Every element has the same component type; that type can be a primitive type, a reference type, or another array type.
 
-Mảng phù hợp khi số lượng phần tử đã biết hoặc cần một vùng dữ liệu có cấu trúc đơn giản, truy cập nhanh theo chỉ số, chẳng hạn danh sách điểm, dãy số đo, bảng dữ liệu hoặc dữ liệu đầu vào/đầu ra của API. Java cung cấp lớp tiện ích **java.util.Arrays** để sắp xếp, tìm kiếm, sao chép, so sánh, điền giá trị và chuyển mảng thành Stream hoặc List view.
+Arrays are well-suited when the number of elements is known or when you need a simple data region with fast index-based access, such as a list of scores, a sequence of measurements, a data table, or API input/output data. Java provides the utility class **java.util.Arrays** to sort, search, copy, compare, fill values, and convert arrays into a Stream or List view.
 
-Bài viết áp dụng cho Java 27 và chỉ sử dụng các cú pháp, API còn được hỗ trợ. Các quy tắc ngôn ngữ được đối chiếu với [Java Language Specification 27 – Chapter 10: Arrays](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-10.html); các phương thức tiện ích được đối chiếu với [Java SE 27 API – java.util.Arrays](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Arrays.html).
+This article applies to Java 27 and uses only supported syntax and APIs. Language rules are cross-checked against [Java Language Specification 27 – Chapter 10: Arrays](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-10.html); utility methods are cross-checked against [Java SE 27 API – java.util.Arrays](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Arrays.html).
 
-## 1. Đặc điểm và cách khai báo mảng
+## 1. Characteristics and how to declare arrays
 
-### 1.1. Mảng là một đối tượng có độ dài cố định
+### 1.1. An array is an object with a fixed length
 
-Khai báo biến mảng chỉ tạo ra một biến tham chiếu. Mảng thực tế được tạo khi dùng biểu thức khởi tạo hoặc cú pháp tạo mảng:
+Declaring an array variable creates only a reference variable. The actual array is created when using an initializer expression or array creation syntax:
 
 ~~~~java
-int[] scores;                 // Chỉ khai báo biến tham chiếu
-scores = new int[5];          // Tạo mảng gồm 5 phần tử int
+int[] scores;                 // Only declares a reference variable
+scores = new int[5];          // Creates an array of 5 int elements
 
-int[] ages = new int[3];      // Khai báo và tạo mảng
+int[] ages = new int[3];      // Declares and creates an array
 String[] names = new String[4];
 ~~~~
 
-Độ dài được xác định khi tạo mảng và không thể thay đổi. Muốn có nhiều hoặc ít phần tử hơn, chương trình phải tạo một mảng khác, thường sao chép dữ liệu cần giữ sang mảng mới. Vì thế, không thể gọi một phương thức kiểu add để tăng trực tiếp độ dài của mảng.
+The length is fixed when the array is created and cannot be changed. To have more or fewer elements, the program must create another array, typically copying over the data to keep. Therefore, you cannot call an `add`-style method to directly grow an array's length.
 
-Mỗi mảng có trường **length** để lấy số phần tử:
+Every array has a **length** field to get the number of elements:
 
 ~~~~java
 int[] scores = new int[5];
 System.out.println(scores.length); // 5
 ~~~~
 
-Đây là trường, không phải phương thức: dùng **scores.length**, không dùng **scores.length()**. Mảng rỗng có thể có độ dài bằng 0, ví dụ **new int[0]**; trường hợp này khác với biến mảng đang mang giá trị **null**.
+This is a field, not a method: use **scores.length**, not **scores.length()**. An empty array can have length 0, for example **new int[0]**; this case differs from an array variable holding **null**.
 
-### 1.2. Cú pháp khai báo và khởi tạo
+### 1.2. Declaration and initialization syntax
 
-Nên đặt cặp dấu ngoặc vuông cạnh kiểu dữ liệu để dễ đọc:
+Place square brackets next to the data type for readability:
 
 ~~~~java
 int[] quantities;
@@ -44,36 +44,36 @@ int[] primeNumbers = {2, 3, 5, 7, 11};
 String[] weekdays = {"Monday", "Tuesday", "Wednesday"};
 ~~~~
 
-Cũng có thể dùng cú pháp tạo mảng tường minh:
+You can also use explicit array creation syntax:
 
 ~~~~java
 int[] values = new int[] {10, 20, 30};
 ~~~~
 
-Khi đã có khai báo biến, có thể gán một biểu thức tạo mảng mới:
+When a variable is already declared, you can assign a new array creation expression:
 
 ~~~~java
 int[] values;
 values = new int[] {10, 20, 30};
 ~~~~
 
-Initializer trong dấu ngoặc nhọn tự xác định độ dài dựa trên số biểu thức khởi tạo. Các giá trị phải tương thích với kiểu phần tử của mảng. Dấu phẩy sau phần tử cuối cùng được phép dùng.
+An initializer in curly braces automatically determines the length from the number of initializer expressions. The values must be compatible with the array's element type. A trailing comma after the last element is permitted.
 
-Tránh trộn hai kiểu đặt dấu ngoặc trong cùng một khai báo như **int values[]** và **int[] values**. Cả hai đều hợp lệ, nhưng cách đặt ngoặc sau kiểu dữ liệu thường làm rõ kiểu của từng biến hơn, nhất là khi khai báo nhiều biến cùng dòng.
+Avoid mixing the two bracket placement styles in the same declaration, such as **int values[]** and **int[] values**. Both are valid, but placing brackets after the data type generally makes each variable's type clearer, especially when declaring multiple variables on one line.
 
-### 1.3. Giá trị mặc định của phần tử
+### 1.3. Default values of elements
 
-Khi tạo mảng bằng từ khóa **new** mà không cung cấp initializer, Java tự gán giá trị mặc định cho tất cả phần tử:
+When creating an array with **new** without providing an initializer, Java automatically assigns default values to all elements:
 
-| Kiểu phần tử | Giá trị mặc định |
+| Element type | Default value |
 | --- | --- |
 | byte, short, int, long | 0 |
 | float, double | 0.0 |
-| char | Ký tự NUL, mã Unicode U+0000 |
+| char | NUL character, Unicode code U+0000 |
 | boolean | false |
-| Kiểu tham chiếu như String, Integer, đối tượng hoặc mảng con | null |
+| Reference types such as String, Integer, objects, or subarrays | null |
 
-Ví dụ:
+Example:
 
 ~~~~java
 import java.util.Arrays;
@@ -85,11 +85,11 @@ System.out.println(Arrays.toString(counts)); // [0, 0, 0]
 System.out.println(Arrays.toString(labels)); // [null, null]
 ~~~~
 
-Giá trị mặc định giúp mảng luôn có phần tử được khởi tạo hợp lệ theo quy tắc của kiểu dữ liệu, nhưng với mảng tham chiếu, **null** có nghĩa là chưa có đối tượng được gán. Trước khi gọi phương thức trên một phần tử tham chiếu, cần bảo đảm phần tử đó không null.
+Default values ensure the array always has elements validly initialized under the data type's rules, but for a reference array, **null** means no object has been assigned yet. Before invoking a method on a reference element, ensure that element is non-null.
 
-### 1.4. Kiểu phần tử nguyên thủy và kiểu tham chiếu
+### 1.4. Primitive and reference element types
 
-Mảng kiểu nguyên thủy lưu trực tiếp giá trị của kiểu tương ứng:
+Primitive-type arrays store values of the corresponding type directly:
 
 ~~~~java
 int[] measurements = {12, 18, 25};
@@ -97,16 +97,16 @@ double[] ratios = {0.25, 0.5, 0.75};
 boolean[] flags = {true, false, true};
 ~~~~
 
-Mảng kiểu tham chiếu lưu các tham chiếu đến đối tượng:
+Reference-type arrays store references to objects:
 
 ~~~~java
 String[] cities = {"Hanoi", "Da Nang", "Ho Chi Minh City"};
 Integer[] retryCounts = {1, 2, 3};
 ~~~~
 
-Mảng đối tượng không tự tạo các đối tượng ở từng vị trí. Ví dụ, **new String[3]** tạo một mảng có ba tham chiếu đang là null; chương trình phải gán từng đối tượng String trước khi sử dụng chúng.
+An object array does not automatically create objects at each slot. For example, **new String[3]** creates an array with three references currently set to `null`; the program must assign each String object before using them.
 
-Mảng có thể khai báo với kiểu interface hoặc lớp trừu tượng:
+Arrays can be declared with an interface or abstract class type:
 
 ~~~~java
 CharSequence[] messages = {
@@ -115,13 +115,13 @@ CharSequence[] messages = {
 };
 ~~~~
 
-Mỗi phần tử có thể là null hoặc một đối tượng thuộc kiểu tương thích với kiểu phần tử đã khai báo.
+Each element can be `null` or an object of a type compatible with the declared element type.
 
-## 2. Truy cập, cập nhật và duyệt mảng một chiều
+## 2. Accessing, updating, and iterating one-dimensional arrays
 
-### 2.1. Chỉ số bắt đầu từ 0
+### 2.1. Zero-based indexing
 
-Mảng Java đánh chỉ số từ 0. Nếu mảng có độ dài n, chỉ số hợp lệ nằm trong khoảng từ 0 đến n - 1:
+Java arrays are zero-indexed. If an array has length `n`, valid indices range from `0` to `n - 1`:
 
 ~~~~java
 int[] scores = {75, 82, 91, 68};
@@ -133,11 +133,11 @@ scores[1] = 88;
 System.out.println(scores[1]); // 88
 ~~~~
 
-Biểu thức truy cập phần tử có dạng **array[index]**. Kiểu của chỉ số là int sau khi áp dụng chuyển đổi số học đơn nguyên; chỉ số long không được chấp nhận. Nếu chỉ số âm hoặc lớn hơn hay bằng độ dài, JVM ném **ArrayIndexOutOfBoundsException** tại thời điểm chạy.
+The element access expression has the form **array[index]**. The index type is `int` after unary numeric promotion; `long` indices are not accepted. If the index is negative or greater than or equal to the length, the JVM throws **ArrayIndexOutOfBoundsException** at runtime.
 
-### 2.2. Duyệt bằng for
+### 2.2. Iterating with for
 
-Vòng lặp for truyền thống phù hợp khi cần chỉ số, cập nhật theo vị trí hoặc duyệt một đoạn của mảng:
+A traditional `for` loop is suitable when you need the index, want to update by position, or want to traverse a slice of the array:
 
 ~~~~java
 int[] scores = {75, 82, 91, 68};
@@ -147,11 +147,11 @@ for (int i = 0; i < scores.length; i++) {
 }
 ~~~~
 
-Điều kiện thường dùng là **i < array.length**. Không dùng **i <= array.length**, vì chỉ số bằng length đã nằm ngoài mảng.
+The standard condition is **i < array.length**. Do not use **i <= array.length**, because an index equal to `length` is already out of bounds.
 
-### 2.3. Duyệt bằng enhanced for
+### 2.3. Iterating with enhanced for
 
-Khi chỉ cần đọc từng phần tử và không cần chỉ số, enhanced for giúp mã ngắn gọn:
+When you only need to read each element and do not need the index, enhanced `for` keeps the code concise:
 
 ~~~~java
 int[] scores = {75, 82, 91, 68};
@@ -168,16 +168,16 @@ double average = scores.length == 0
 System.out.println("Average: " + average);
 ~~~~
 
-Biến vòng lặp nhận giá trị của từng phần tử. Với mảng kiểu nguyên thủy, thay đổi biến vòng lặp không cập nhật ngược lại phần tử trong mảng. Nếu cần thay đổi mảng, hãy dùng for với chỉ số hoặc một API nhận chỉ số.
+The loop variable receives the value of each element. With primitive arrays, modifying the loop variable does not update the element back in the array. If you need to modify the array, use an index-based `for` loop or an API that takes an index.
 
-### 2.4. Kiểm tra và xử lý mảng null, rỗng
+### 2.4. Checking and handling null or empty arrays
 
-Hai trạng thái này khác nhau:
+These two states are distinct:
 
-- **null**: biến không tham chiếu đến đối tượng mảng nào.
-- **Mảng rỗng**: đã có đối tượng mảng nhưng **length == 0**.
+- **null**: the variable does not reference any array object.
+- **Empty array**: an array object exists, but **length == 0**.
 
-Trước khi truy cập length hoặc phần tử, có thể kiểm tra:
+Before accessing `length` or elements, you can check:
 
 ~~~~java
 if (scores == null) {
@@ -189,15 +189,15 @@ if (scores == null) {
 }
 ~~~~
 
-Một API nhận mảng nên xác định rõ cách xử lý null: từ chối bằng NullPointerException hoặc chủ động chấp nhận null như trường hợp không có dữ liệu. Không nên để hành vi phụ thuộc vào một lần truy cập mảng tình cờ gây lỗi ở sâu bên trong chương trình.
+An API accepting an array should clearly define how `null` is handled: reject it with `NullPointerException` or intentionally accept `null` as representing no data. Do not let behavior depend on an accidental array access failing deep inside the program.
 
-## 3. Mảng nhiều chiều và mảng răng cưa
+## 3. Multidimensional arrays and jagged arrays
 
-### 3.1. Bản chất của mảng nhiều chiều
+### 3.1. Nature of multidimensional arrays
 
-Trong Java, mảng hai chiều là mảng mà mỗi phần tử có kiểu là mảng một chiều; mảng ba chiều là mảng chứa các mảng hai chiều, và cứ tiếp tục như vậy. Vì vậy, mảng nhiều chiều là các mảng lồng nhau, không phải một khối dữ liệu nhiều chiều bắt buộc có mọi hàng và cột bằng nhau.
+In Java, a two-dimensional array is an array whose every element has a one-dimensional array type; a three-dimensional array is an array containing two-dimensional arrays, and so on. Thus, multidimensional arrays are nested arrays, rather than a single multidimensional block guaranteed to have equal row and column sizes.
 
-Khai báo một số kiểu thường gặp:
+Common declarations:
 
 ~~~~java
 int[][] matrix;
@@ -205,11 +205,11 @@ double[][][] cube;
 String[][] table;
 ~~~~
 
-Số cặp ngoặc vuông cho biết số cấp lồng nhau. Ví dụ, **int[][]** là mảng chứa các phần tử kiểu **int[]**; **int[][][]** là mảng chứa các phần tử kiểu **int[][]**.
+The number of bracket pairs indicates the nesting depth. For instance, **int[][]** is an array containing elements of type **int[]**; **int[][][]** is an array containing elements of type **int[][]**.
 
-### 3.2. Tạo ma trận có số hàng và cột cố định
+### 3.2. Creating a matrix with fixed rows and columns
 
-Để tạo một ma trận 3 hàng, mỗi hàng có 4 cột:
+To create a matrix of 3 rows, each with 4 columns:
 
 ~~~~java
 int[][] matrix = new int[3][4];
@@ -219,14 +219,14 @@ matrix[0][1] = 20;
 matrix[1][2] = 30;
 matrix[2][3] = 40;
 
-System.out.println(matrix.length);       // 3 hàng
-System.out.println(matrix[0].length);    // 4 cột ở hàng đầu tiên
+System.out.println(matrix.length);       // 3 rows
+System.out.println(matrix[0].length);    // 4 columns in the first row
 System.out.println(matrix[1][2]);        // 30
 ~~~~
 
-**matrix.length** là số hàng của mảng ngoài. **matrix[row].length** là số phần tử của hàng tương ứng. Với ma trận chữ nhật được tạo bằng **new int[3][4]**, các hàng đều có 4 phần tử.
+**matrix.length** is the number of rows in the outer array. **matrix[row].length** is the number of elements in the corresponding row. For a rectangular matrix created with **new int[3][4]**, all rows have 4 elements.
 
-Có thể khởi tạo trực tiếp dữ liệu:
+You can initialize data directly:
 
 ~~~~java
 int[][] matrix = {
@@ -236,11 +236,11 @@ int[][] matrix = {
 };
 ~~~~
 
-Mỗi cặp dấu ngoặc nhọn bên trong khởi tạo một mảng con. Số phần tử của từng mảng con quyết định số cột thực tế của hàng đó.
+Each inner pair of curly braces initializes a subarray. The number of elements in each subarray determines the actual column count of that row.
 
-### 3.3. Mảng răng cưa (jagged array)
+### 3.3. Jagged arrays
 
-Do mỗi hàng là một mảng riêng, các hàng có thể có độ dài khác nhau:
+Because each row is a separate array, rows can have different lengths:
 
 ~~~~java
 int[][] triangle = {
@@ -255,9 +255,9 @@ for (int row = 0; row < triangle.length; row++) {
 }
 ~~~~
 
-Mảng như vậy được gọi là mảng răng cưa. Nó hữu ích khi mỗi nhóm dữ liệu có số phần tử khác nhau, ví dụ danh sách các môn học theo từng lớp, lịch làm việc theo ngày hoặc các dòng dữ liệu có độ dài không đồng nhất.
+Such an array is called a jagged array. It is useful when each data group has a different number of elements, such as lists of subjects per class, daily schedules, or data lines of uneven length.
 
-Có thể tạo mảng ngoài trước, rồi tạo từng hàng sau:
+You can create the outer array first, then create each row later:
 
 ~~~~java
 int[][] data = new int[3][];
@@ -270,11 +270,11 @@ data[1][3] = 40;
 data[2][0] = 50;
 ~~~~
 
-Ở đây chỉ mảng ngoài được tạo ban đầu. Các phần tử của nó là tham chiếu mảng con và có giá trị mặc định null cho đến khi được gán. Truy cập **data[0][0]** trước khi gán **data[0]** sẽ gây NullPointerException.
+Here only the outer array is created initially. Its elements are subarray references defaulting to `null` until assigned. Accessing **data[0][0]** before assigning **data[0]** will cause a `NullPointerException`.
 
-### 3.4. Duyệt mảng nhiều chiều an toàn
+### 3.4. Safe traversal of multidimensional arrays
 
-Với ma trận chữ nhật, có thể dùng hai vòng lặp for. Với mảng răng cưa, phải lấy độ dài của từng hàng:
+For a rectangular matrix, you can use nested `for` loops. For a jagged array, you must read the length of each row:
 
 ~~~~java
 int[][] values = {
@@ -291,7 +291,7 @@ for (int row = 0; row < values.length; row++) {
 }
 ~~~~
 
-Nếu hàng có thể là null, hãy kiểm tra trước khi đọc length:
+If a row can be `null`, check before reading `length`:
 
 ~~~~java
 for (int[] row : values) {
@@ -305,13 +305,13 @@ for (int[] row : values) {
 }
 ~~~~
 
-Không giả định **values[row].length** bằng **values[0].length** trừ khi chương trình đã bảo đảm ma trận có hình chữ nhật và mọi hàng đều khác null.
+Do not assume **values[row].length** equals **values[0].length** unless the program has guaranteed the matrix is rectangular and every row is non-null.
 
-## 4. Những quy tắc kiểu dữ liệu quan trọng của mảng
+## 4. Important array data-type rules
 
-### 4.1. Mảng kiểu tham chiếu có tính tương thích theo kiểu phần tử
+### 4.1. Reference-type arrays are covariant in element types
 
-Mảng kiểu tham chiếu có thể gán cho biến mảng của kiểu cha tương thích. Ví dụ:
+A reference-type array can be assigned to an array variable of a compatible supertype. Example:
 
 ~~~~java
 class Animal {
@@ -324,18 +324,18 @@ Animal[] animals = new Dog[2];
 animals[0] = new Dog();
 ~~~~
 
-Phép gán hợp lệ vì Dog là Animal. Tuy nhiên, đối tượng mảng thật vẫn có kiểu runtime là **Dog[]**. Nếu gán một Animal không phải Dog vào mảng này, JVM sẽ ném ArrayStoreException:
+The assignment is valid because `Dog` is an `Animal`. However, the actual array object still has runtime type **Dog[]**. If you assign an `Animal` that is not a `Dog` into this array, the JVM throws `ArrayStoreException`:
 
 ~~~~java
 Animal[] animals = new Dog[2];
-animals[0] = new Animal(); // ArrayStoreException khi chạy
+animals[0] = new Animal(); // ArrayStoreException at runtime
 ~~~~
 
-Đây là hệ quả của tính hiệp biến (covariance) của mảng tham chiếu và kiểm tra kiểu phần tử tại runtime. Không nên dựa vào biến kiểu mảng cha để lưu tùy ý các đối tượng thuộc lớp cha khi đối tượng mảng thật được tạo từ một mảng lớp con.
+This is a consequence of reference array covariance and runtime element type checking. Do not rely on a supertype array variable to arbitrarily store superclass objects when the underlying array object was created as a subclass array.
 
-### 4.2. So sánh tham chiếu và so sánh nội dung
+### 4.2. Reference comparison and content comparison
 
-Toán tử **==** trên hai biến mảng kiểm tra chúng có tham chiếu đến cùng một đối tượng hay không. Nó không so sánh các phần tử:
+The **==** operator on two array variables checks whether they reference the same object. It does not compare elements:
 
 ~~~~java
 int[] first = {1, 2, 3};
@@ -344,13 +344,13 @@ int[] second = {1, 2, 3};
 System.out.println(first == second); // false
 ~~~~
 
-Để so sánh nội dung mảng một chiều, dùng **Arrays.equals**:
+To compare the contents of one-dimensional arrays, use **Arrays.equals**:
 
 ~~~~java
 System.out.println(Arrays.equals(first, second)); // true
 ~~~~
 
-Với mảng nhiều chiều, cần hiểu sâu hơn về cách so sánh. **Arrays.equals** trên mảng ngoài chỉ so sánh các phần tử trực tiếp; nếu các phần tử đó lại là mảng con, phép so sánh mặc định giữa hai mảng con vẫn là so sánh tham chiếu. Dùng **Arrays.deepEquals** khi muốn so sánh đệ quy nội dung của các mảng lồng nhau:
+For multidimensional arrays, deeper care is needed when comparing. **Arrays.equals** on an outer array compares only direct elements; if those elements are subarrays, the default comparison between two subarrays is still reference comparison. Use **Arrays.deepEquals** when you want recursive content comparison of nested arrays:
 
 ~~~~java
 int[][] left = {{1, 2}, {3, 4}};
@@ -360,11 +360,11 @@ System.out.println(Arrays.equals(left, right));     // false
 System.out.println(Arrays.deepEquals(left, right)); // true
 ~~~~
 
-Tương tự, dùng **Arrays.deepHashCode** khi cần mã băm dựa trên nội dung nhiều cấp; **Arrays.hashCode** phù hợp cho nội dung của một mảng ở cấp hiện tại. Khi triển khai equals và hashCode cho một lớp chứa mảng, cần chọn cặp phương thức nhất quán với cấu trúc dữ liệu của lớp.
+Similarly, use **Arrays.deepHashCode** when you need a hash code based on multi-level contents; **Arrays.hashCode** is suitable for the contents of an array at the current level. When implementing `equals` and `hashCode` for a class containing an array, pick a matching pair consistent with the class's data structure.
 
-### 4.3. Sao chép mảng là sao chép nông hay sâu?
+### 4.3. Is copying an array shallow or deep?
 
-Phép gán chỉ sao chép tham chiếu:
+Assignment only copies the reference:
 
 ~~~~java
 int[] source = {1, 2, 3};
@@ -374,7 +374,7 @@ alias[0] = 99;
 System.out.println(source[0]); // 99
 ~~~~
 
-Để tạo mảng một chiều độc lập, có thể dùng **clone** hoặc **Arrays.copyOf**:
+To create an independent one-dimensional array, use **clone** or **Arrays.copyOf**:
 
 ~~~~java
 int[] source = {1, 2, 3};
@@ -384,17 +384,17 @@ copy[0] = 99;
 System.out.println(source[0]); // 1
 ~~~~
 
-Với mảng nhiều chiều, **clone** hoặc **Arrays.copyOf** chỉ tạo mảng ngoài mới; các mảng con vẫn được dùng chung. Đây là sao chép nông (shallow copy):
+For multidimensional arrays, **clone** or **Arrays.copyOf** creates only a new outer array; the subarrays remain shared. This is a shallow copy:
 
 ~~~~java
 int[][] source = {{1, 2}, {3, 4}};
 int[][] shallowCopy = source.clone();
 
 shallowCopy[0][0] = 99;
-System.out.println(source[0][0]); // 99: hàng đầu tiên vẫn được chia sẻ
+System.out.println(source[0][0]); // 99: the first row is still shared
 ~~~~
 
-Nếu cần bản sao độc lập cho mảng hai chiều gồm các hàng nguyên thủy, hãy sao chép từng hàng:
+If you need an independent copy of a two-dimensional array of primitive rows, copy each row:
 
 ~~~~java
 int[][] source = {{1, 2}, {3, 4}};
@@ -406,28 +406,28 @@ deepCopy[0][0] = 99;
 System.out.println(source[0][0]); // 1
 ~~~~
 
-Ví dụ này tạo một mảng ngoài mới và một mảng mới cho từng hàng khác null. Với mảng chứa đối tượng, sao chép từng hàng vẫn chỉ sao chép tham chiếu đến đối tượng; nếu cần đối tượng cũng độc lập, chương trình phải xác định và thực hiện chiến lược sao chép đối tượng phù hợp.
+This example creates a new outer array and a new array for each non-null row. For arrays containing objects, copying each row still only copies object references; if the objects themselves must be independent, the program must define and execute an appropriate object-copying strategy.
 
-## 5. Lớp tiện ích java.util.Arrays
+## 5. The java.util.Arrays utility class
 
-**Arrays** là lớp tiện ích có các phương thức static để thao tác với mảng. Import lớp khi sử dụng:
+**Arrays** is a utility class with static methods for working with arrays. Import the class when using it:
 
 ~~~~java
 import java.util.Arrays;
 ~~~~
 
-Các phương thức dưới đây được mô tả theo API Java SE 27. Phần lớn phương thức nhận mảng null sẽ ném NullPointerException, trừ các trường hợp API ghi rõ hành vi khác.
+The methods below are described according to the Java SE 27 API. Most methods throw `NullPointerException` when passed a `null` array, except where the API explicitly specifies otherwise.
 
-### 5.1. Chuyển nội dung mảng thành chuỗi để hiển thị
+### 5.1. Converting array contents to a string for display
 
-Không nên dùng phép nối chuỗi trực tiếp với biến mảng để xem nội dung, vì kết quả thường là thông tin định danh đối tượng. Dùng **Arrays.toString** cho mảng một chiều:
+Do not use direct string concatenation on an array variable to inspect its contents, because the result is typically object identity information. Use **Arrays.toString** for one-dimensional arrays:
 
 ~~~~java
 int[] scores = {75, 82, 91};
 System.out.println(Arrays.toString(scores)); // [75, 82, 91]
 ~~~~
 
-Với mảng nhiều chiều, **Arrays.deepToString** hiển thị nội dung lồng nhau:
+For multidimensional arrays, **Arrays.deepToString** displays nested contents:
 
 ~~~~java
 int[][] matrix = {
@@ -439,11 +439,11 @@ System.out.println(Arrays.deepToString(matrix));
 // [[1, 2, 3], [4, 5, 6]]
 ~~~~
 
-**Arrays.toString(Object[])** không tự đi sâu vào các mảng con; hãy dùng deepToString để đọc cấu trúc nhiều chiều. Các phương thức này hữu ích khi ghi log hoặc gỡ lỗi, nhưng không phải định dạng serialization ổn định để lưu dữ liệu lâu dài.
+**Arrays.toString(Object[])** does not recurse into subarrays; use `deepToString` to inspect multidimensional structures. These methods are useful for logging or debugging, but are not a stable serialization format for long-term data storage.
 
-### 5.2. Điền giá trị bằng fill
+### 5.2. Filling values with fill
 
-**Arrays.fill** gán cùng một giá trị cho mọi phần tử hoặc một đoạn của mảng. Đoạn chỉ số có điểm bắt đầu inclusive và điểm kết thúc exclusive:
+**Arrays.fill** assigns the same value to every element or a range of the array. The index range has an inclusive start and an exclusive end:
 
 ~~~~java
 int[] seats = new int[8];
@@ -456,7 +456,7 @@ System.out.println(Arrays.toString(seats));
 // [1, 1, 0, 0, 0, 1, 1, 1]
 ~~~~
 
-Với mảng tham chiếu, fill ghi cùng một tham chiếu vào mọi vị trí:
+For reference arrays, `fill` writes the same reference into every slot:
 
 ~~~~java
 StringBuilder shared = new StringBuilder("start");
@@ -464,11 +464,11 @@ StringBuilder[] buffers = new StringBuilder[3];
 Arrays.fill(buffers, shared);
 ~~~~
 
-Ba phần tử trên cùng tham chiếu đến một StringBuilder. Nếu thay đổi đối tượng qua một phần tử, khi đọc qua phần tử khác cũng thấy thay đổi. Nếu muốn mỗi vị trí có một đối tượng riêng, hãy tạo đối tượng riêng cho từng vị trí bằng vòng lặp hoặc **Arrays.setAll**.
+All three elements above reference the same `StringBuilder`. Modifying the object through one element makes the change visible through the other elements. If each slot needs its own object, create a separate object per slot using a loop or **Arrays.setAll**.
 
-### 5.3. Tạo hoặc cập nhật phần tử bằng setAll
+### 5.3. Generating or updating elements with setAll
 
-**Arrays.setAll** nhận một hàm tạo giá trị từ chỉ số. Phương thức này phù hợp khi giá trị của phần tử phụ thuộc vào vị trí:
+**Arrays.setAll** takes a generator function mapping an index to a value. This method fits when an element's value depends on its position:
 
 ~~~~java
 int[] squares = new int[6];
@@ -481,11 +481,11 @@ StringBuilder[] buffers = new StringBuilder[3];
 Arrays.setAll(buffers, index -> new StringBuilder("slot-" + index));
 ~~~~
 
-Có overload cho mảng nguyên thủy int, long, double và mảng tham chiếu. **Arrays.parallelSetAll** thực hiện phép gán theo hướng song song. Chỉ dùng dạng song song khi hàm tạo giá trị độc lập theo chỉ số, không dựa vào thứ tự thực thi và không ghi vào trạng thái dùng chung không được đồng bộ. Với mảng nhỏ, vòng lặp hoặc setAll thường dễ hiểu hơn; song song không mặc nhiên nhanh hơn.
+Overloads exist for `int`, `long`, `double` primitive arrays and reference arrays. **Arrays.parallelSetAll** performs assignments in parallel. Only use the parallel variant when the generator function is independent per index, does not rely on execution order, and does not write to unsynchronized shared state. For small arrays, a loop or `setAll` is usually clearer; parallel is not automatically faster.
 
-### 5.4. Sắp xếp bằng sort
+### 5.4. Sorting with sort
 
-**Arrays.sort** sắp xếp trực tiếp mảng được truyền vào:
+**Arrays.sort** sorts the passed array in place:
 
 ~~~~java
 int[] scores = {91, 75, 82, 68};
@@ -494,7 +494,7 @@ System.out.println(Arrays.toString(scores));
 // [68, 75, 82, 91]
 ~~~~
 
-Với mảng đối tượng, có thể dùng thứ tự tự nhiên của phần tử hoặc cung cấp Comparator:
+For object arrays, you can use elements' natural ordering or provide a `Comparator`:
 
 ~~~~java
 import java.util.Arrays;
@@ -510,7 +510,7 @@ Arrays.sort(names, Comparator.comparingInt(String::length));
 System.out.println(Arrays.toString(names));
 ~~~~
 
-Sắp xếp theo Comparator cho phép định nghĩa thứ tự theo nhiều thuộc tính:
+Sorting with a `Comparator` lets you define order across multiple properties:
 
 ~~~~java
 import java.util.Arrays;
@@ -533,9 +533,9 @@ class StudentSortingDemo {
 }
 ~~~~
 
-Đoạn mã trên xếp điểm giảm dần, sau đó tên tăng dần. Các phần tử của vùng được sắp xếp phải có thể so sánh theo Comparable hoặc Comparator tương ứng. Sắp xếp mảng đối tượng bằng Arrays.sort là ổn định: các phần tử có thứ tự so sánh bằng nhau giữ nguyên thứ tự tương đối trước đó.
+The code above sorts by score descending, then by name ascending. Elements in the sorted range must be mutually comparable according to `Comparable` or the given `Comparator`. Object array sorting via `Arrays.sort` is stable: elements considered equal retain their prior relative order.
 
-Có thể sắp xếp một đoạn từ **fromIndex** đến trước **toIndex**:
+You can sort a range from **fromIndex** to before **toIndex**:
 
 ~~~~java
 int[] values = {9, 5, 8, 2, 7, 1};
@@ -544,9 +544,9 @@ System.out.println(Arrays.toString(values));
 // [9, 2, 5, 7, 8, 1]
 ~~~~
 
-### 5.5. Sắp xếp song song bằng parallelSort
+### 5.5. Parallel sorting with parallelSort
 
-**Arrays.parallelSort** có overload cho các kiểu nguyên thủy và mảng đối tượng. API chia công việc sắp xếp thành các phần có thể xử lý song song, sau đó ghép kết quả. Với mảng nhỏ, phương thức có thể chuyển sang cách sắp xếp tuần tự; chi phí điều phối song song có thể lớn hơn lợi ích.
+**Arrays.parallelSort** has overloads for primitive types and object arrays. The API splits the sorting work into parts that can be processed in parallel, then merges the results. For small arrays, the method may fall back to sequential sorting; parallel coordination overhead can outweigh the benefit.
 
 ~~~~java
 int[] values = {9, 5, 8, 2, 7, 1};
@@ -555,11 +555,11 @@ System.out.println(Arrays.toString(values));
 // [1, 2, 5, 7, 8, 9]
 ~~~~
 
-Không nên thay tất cả lệnh sort bằng parallelSort theo thói quen. Hãy đo hiệu năng trên kích thước dữ liệu và tải thực tế của ứng dụng; parallelSort sử dụng ForkJoin common pool và có thể cạnh tranh tài nguyên với các tác vụ song song khác.
+Do not replace every `sort` call with `parallelSort` out of habit. Benchmark performance on your application's actual data sizes and workloads; `parallelSort` uses the ForkJoin common pool and can contend for resources with other parallel tasks.
 
-### 5.6. Tìm kiếm bằng binarySearch
+### 5.6. Searching with binarySearch
 
-**Arrays.binarySearch** tìm một giá trị trong mảng đã được sắp xếp theo đúng thứ tự tìm kiếm. Nếu mảng chưa được sắp xếp hoặc được sắp xếp theo một Comparator khác với Comparator dùng để tìm, kết quả không được bảo đảm.
+**Arrays.binarySearch** searches for a value in an array already sorted in the matching search order. If the array is unsorted or was sorted with a different `Comparator` than the one used to search, the result is undefined.
 
 ~~~~java
 int[] values = {10, 20, 30, 40, 50};
@@ -571,9 +571,9 @@ int missingIndex = Arrays.binarySearch(values, 35);
 System.out.println(missingIndex); // -4
 ~~~~
 
-Khi không tìm thấy, phương thức trả về một số âm theo công thức **-(insertionPoint) - 1**. Insertion point là vị trí mà khóa cần tìm có thể được chèn vào để giữ nguyên thứ tự tăng dần. Trong ví dụ, 35 sẽ được chèn tại chỉ số 3, nên kết quả là -4.
+When not found, the method returns a negative number following the formula **-(insertionPoint) - 1**. The insertion point is the index at which the key would be inserted to maintain ascending order. In the example, 35 would be inserted at index 3, so the result is -4.
 
-Với mảng đối tượng có Comparator:
+For object arrays with a `Comparator`:
 
 ~~~~java
 import java.util.Arrays;
@@ -583,11 +583,11 @@ String[] names = {"An", "Binh", "Lan", "Minh"};
 int index = Arrays.binarySearch(names, "Lan", Comparator.naturalOrder());
 ~~~~
 
-Nếu sắp xếp bằng Comparator riêng, phải truyền cùng quy tắc so sánh khi tìm kiếm. Với dữ liệu chưa sắp xếp, dùng vòng lặp tuyến tính hoặc sắp xếp trước khi tìm kiếm nhị phân.
+If sorted using a custom `Comparator`, pass the same comparison rule when searching. For unsorted data, use a linear loop or sort before binary searching.
 
-### 5.7. Sao chép bằng copyOf và copyOfRange
+### 5.7. Copying with copyOf and copyOfRange
 
-**Arrays.copyOf** tạo mảng mới với độ dài chỉ định. Nếu độ dài mới nhỏ hơn, dữ liệu cuối bị cắt; nếu lớn hơn, các vị trí thêm vào nhận giá trị mặc định của kiểu phần tử:
+**Arrays.copyOf** creates a new array with the specified length. If the new length is smaller, trailing data is truncated; if larger, added slots receive the default value of the element type:
 
 ~~~~java
 int[] original = {10, 20, 30};
@@ -601,7 +601,7 @@ System.out.println(Arrays.toString(shorter));
 // [10, 20]
 ~~~~
 
-**Arrays.copyOfRange** sao chép một đoạn có điểm bắt đầu inclusive và điểm kết thúc exclusive:
+**Arrays.copyOfRange** copies a range with an inclusive start and an exclusive end:
 
 ~~~~java
 int[] original = {10, 20, 30, 40, 50};
@@ -611,18 +611,18 @@ System.out.println(Arrays.toString(middle));
 // [20, 30, 40]
 ~~~~
 
-Với mảng đối tượng, các phương thức này sao chép tham chiếu phần tử, không tự sao chép sâu đối tượng. Với mảng nhiều chiều, chúng cũng chỉ sao chép các tham chiếu đến mảng con.
+For object arrays, these methods copy element references and do not automatically deep-copy objects. For multidimensional arrays, they likewise copy only references to subarrays.
 
-### 5.8. So sánh nội dung bằng equals và deepEquals
+### 5.8. Comparing contents with equals and deepEquals
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| Arrays.equals(a, b) | So sánh độ dài và từng phần tử ở cấp hiện tại |
-| Arrays.deepEquals(a, b) | So sánh đệ quy nội dung của các mảng lồng nhau |
-| Arrays.hashCode(a) | Tạo mã băm dựa trên các phần tử ở cấp hiện tại |
-| Arrays.deepHashCode(a) | Tạo mã băm dựa trên nội dung lồng nhau |
+| Arrays.equals(a, b) | Compares length and each element at the current level |
+| Arrays.deepEquals(a, b) | Recursively compares contents of nested arrays |
+| Arrays.hashCode(a) | Computes a hash code based on elements at the current level |
+| Arrays.deepHashCode(a) | Computes a hash code based on nested contents |
 
-Ví dụ:
+Example:
 
 ~~~~java
 int[][] first = {{1, 2}, {3, 4}};
@@ -634,28 +634,28 @@ System.out.println(Arrays.deepHashCode(first)
         == Arrays.deepHashCode(second));               // true
 ~~~~
 
-Không dùng mã băm để kết luận hai mảng bằng nhau. Hai giá trị có thể có cùng hash code mà nội dung khác nhau; hãy dùng equals hoặc deepEquals để xác định tính bằng nhau.
+Do not use hash codes to conclude two arrays are equal. Two values can share the same hash code while having different contents; use `equals` or `deepEquals` to determine equality.
 
-### 5.9. So sánh thứ tự và tìm vị trí khác biệt
+### 5.9. Lexicographical comparison and finding differences
 
-Java SE cung cấp **Arrays.compare** và **Arrays.mismatch** để so sánh mảng:
+Java SE provides **Arrays.compare** and **Arrays.mismatch** for comparing arrays:
 
-- **compare** so sánh từ điển (lexicographical). Kết quả âm nếu mảng thứ nhất đứng trước, bằng 0 nếu bằng nhau theo quy tắc so sánh, dương nếu đứng sau.
-- **mismatch** trả về chỉ số đầu tiên mà hai mảng khác nhau; trả về -1 nếu không có khác biệt.
+- **compare** compares lexicographically. The result is negative if the first array precedes the second, 0 if equal under the comparison rule, and positive if it follows.
+- **mismatch** returns the first index where two arrays differ; returns -1 if there is no mismatch.
 
 ~~~~java
 int[] a = {1, 3, 5, 7};
 int[] b = {1, 3, 6, 7};
 
-System.out.println(Arrays.compare(a, b));  // Số âm
+System.out.println(Arrays.compare(a, b));  // Negative number
 System.out.println(Arrays.mismatch(a, b)); // 2
 ~~~~
 
-Các overload theo đoạn cũng dùng điểm cuối exclusive. Với mảng đối tượng, có thể truyền Comparator để định nghĩa phép so sánh. Những phương thức này hữu ích khi kiểm tra phiên bản dữ liệu, so sánh kết quả xử lý hoặc tìm phần tử đầu tiên khiến hai dãy khác nhau.
+Range overloads also use an exclusive end index. For object arrays, a `Comparator` can be passed to define the comparison. These methods are useful when checking data versions, comparing processing outputs, or finding the first element where two sequences diverge.
 
-### 5.10. Tính tổng lũy kế bằng parallelPrefix
+### 5.10. Prefix accumulation with parallelPrefix
 
-**Arrays.parallelPrefix** thay đổi mảng tại chỗ bằng cách tính giá trị tích lũy từ trái sang phải. Ví dụ dùng phép cộng:
+**Arrays.parallelPrefix** modifies an array in place by computing cumulative values from left to right. Example using addition:
 
 ~~~~java
 int[] values = {2, 1, 0, 3};
@@ -665,11 +665,11 @@ System.out.println(Arrays.toString(values));
 // [2, 3, 3, 6]
 ~~~~
 
-Phép toán được truyền vào phải có tính kết hợp (associative) và không tạo tác dụng phụ, vì các phần có thể được tính song song. Với số thực dấu phẩy động, phép cộng không hoàn toàn có tính kết hợp do sai số làm tròn, nên kết quả có thể khác cách cộng tuần tự. Hãy chọn phép toán phù hợp với yêu cầu chính xác của dữ liệu.
+The supplied operator must be associative and free of side effects, because subranges may be computed in parallel. For floating-point numbers, addition is not strictly associative due to rounding errors, so results may differ from sequential addition. Choose operators suited to the data's precision requirements.
 
-### 5.11. Chuyển mảng thành Stream
+### 5.11. Converting an array to a Stream
 
-**Arrays.stream** tạo Stream từ mảng đối tượng và các primitive stream tương ứng cho int, long, double:
+**Arrays.stream** creates a `Stream` from an object array and corresponding primitive streams for `int`, `long`, and `double`:
 
 ~~~~java
 int[] scores = {75, 82, 91, 68, 82};
@@ -683,7 +683,7 @@ System.out.println(average);
 System.out.println(passed);
 ~~~~
 
-Với mảng đối tượng:
+For object arrays:
 
 ~~~~java
 import java.util.List;
@@ -695,11 +695,11 @@ List<String> longNames = Arrays.stream(names)
         .toList();
 ~~~~
 
-Stream phù hợp với các phép lọc, biến đổi, tổng hợp và pipeline dữ liệu. Nếu cần cập nhật trực tiếp phần tử theo chỉ số, vòng lặp hoặc setAll thường rõ ràng hơn.
+Streams fit filtering, transforming, aggregating, and data pipelines. If you need to update elements directly by index, a loop or `setAll` is usually clearer.
 
-### 5.12. Chuyển mảng đối tượng thành List bằng asList
+### 5.12. Converting an object array to a List with asList
 
-**Arrays.asList** tạo một List có kích thước cố định và được hỗ trợ bởi mảng gốc:
+**Arrays.asList** creates a fixed-size `List` backed by the original array:
 
 ~~~~java
 String[] names = {"An", "Binh", "Lan"};
@@ -709,16 +709,16 @@ view.set(1, "Bao");
 System.out.println(names[1]); // Bao
 ~~~~
 
-Có thể thay phần tử bằng **set**, và thay đổi qua mảng cũng được nhìn thấy qua List. Tuy nhiên, các thao tác làm thay đổi kích thước như **add** hoặc **remove** không được hỗ trợ và sẽ ném UnsupportedOperationException.
+You can replace elements via **set**, and changes made through the array are visible through the `List`. However, size-changing operations such as **add** or **remove** are unsupported and throw `UnsupportedOperationException`.
 
-Lưu ý với mảng kiểu nguyên thủy:
+Note regarding primitive arrays:
 
 ~~~~java
 int[] numbers = {1, 2, 3};
 List<int[]> oneElementList = Arrays.asList(numbers);
 ~~~~
 
-Do phương thức nhận tham số varargs kiểu tham chiếu, mảng int được truyền như một đối tượng duy nhất; kết quả là List có một phần tử kiểu int[], không phải List<Integer> gồm ba phần tử. Nếu cần List<Integer>, có thể dùng:
+Because the method takes a reference-type varargs parameter, the `int` array is passed as a single object; the result is a `List` containing one element of type `int[]`, not a `List<Integer>` of three elements. If you need `List<Integer>`, use:
 
 ~~~~java
 List<Integer> boxedNumbers = Arrays.stream(numbers)
@@ -726,11 +726,11 @@ List<Integer> boxedNumbers = Arrays.stream(numbers)
         .toList();
 ~~~~
 
-**Stream.toList()** trả về List không sửa đổi được. Nếu cần List có thể thêm hoặc xóa phần tử, hãy tạo một ArrayList mới từ dữ liệu đã chuyển đổi.
+**Stream.toList()** returns an unmodifiable `List`. If you need a `List` where elements can be added or removed, construct a new `ArrayList` from the converted data.
 
-## 6. Ví dụ tổng hợp: xử lý điểm và ma trận dữ liệu
+## 6. Comprehensive example: processing scores and data matrices
 
-Ví dụ sau kết hợp mảng một chiều, mảng nhiều chiều và các phương thức Arrays thường dùng:
+The following example combines one-dimensional arrays, multidimensional arrays, and common `Arrays` methods:
 
 ~~~~java
 import java.util.Arrays;
@@ -740,25 +740,25 @@ public class ArrayOperationsDemo {
     public static void main(String[] args) {
         int[] scores = {82, 75, 91, 68, 82};
 
-        // Sắp xếp mảng tại chỗ.
+        // Sort the array in place.
         Arrays.sort(scores);
         System.out.println("Sorted: " + Arrays.toString(scores));
 
-        // Tìm kiếm nhị phân trên mảng đã sắp xếp.
+        // Binary search on the sorted array.
         int index = Arrays.binarySearch(scores, 82);
         System.out.println("Index of 82: " + index);
 
-        // Tạo bản sao độc lập và điền các vị trí mới.
+        // Create an independent copy and fill new slots.
         int[] expanded = Arrays.copyOf(scores, scores.length + 2);
         Arrays.fill(expanded, scores.length, expanded.length, 0);
         System.out.println("Expanded: " + Arrays.toString(expanded));
 
-        // Tính tổng lũy kế.
+        // Compute prefix sums.
         int[] cumulative = {10, 20, 15, 5};
         Arrays.parallelPrefix(cumulative, Integer::sum);
         System.out.println("Cumulative: " + Arrays.toString(cumulative));
 
-        // Mảng nhiều chiều với các hàng có độ dài khác nhau.
+        // Multidimensional array with rows of differing lengths.
         int[][] monthlySales = {
             {120, 150, 130},
             {90, 110},
@@ -778,81 +778,81 @@ public class ArrayOperationsDemo {
         }
         System.out.println("Total sales: " + totalSales);
 
-        // Sắp xếp mảng đối tượng theo độ dài tên rồi theo tên.
+        // Sort object array by name length then alphabetically.
         String[] names = {"Minh", "An", "Binh", "Lan"};
         Arrays.sort(names,
                 Comparator.comparingInt(String::length)
                         .thenComparing(Comparator.naturalOrder()));
         System.out.println("Names: " + Arrays.toString(names));
 
-        // Tạo Stream từ mảng số nguyên để tính trung bình.
+        // Create a Stream from the integer array to compute the average.
         double average = Arrays.stream(scores).average().orElse(0.0);
         System.out.println("Average score: " + average);
     }
 }
 ~~~~
 
-Trong ví dụ:
+In the example:
 
-1. sort thay đổi thứ tự phần tử trong mảng scores.
-2. binarySearch chỉ được gọi sau khi scores đã được sắp xếp.
-3. copyOf tạo mảng mới, còn fill cập nhật một đoạn có điểm cuối không bao gồm.
-4. parallelPrefix cập nhật trực tiếp mảng cumulative.
-5. monthlySales là mảng răng cưa; vòng lặp lấy độ dài riêng của từng hàng.
-6. Comparator xác định thứ tự sắp xếp của mảng String.
-7. Arrays.stream tạo IntStream để tính trung bình.
+1. `sort` changes the element order in the `scores` array.
+2. `binarySearch` is called only after `scores` has been sorted.
+3. `copyOf` creates a new array, while `fill` updates a range with an exclusive end index.
+4. `parallelPrefix` updates the `cumulative` array directly in place.
+5. `monthlySales` is a jagged array; the loop reads each row's individual length.
+6. `Comparator` defines the sort order for the `String` array.
+7. `Arrays.stream` creates an `IntStream` to compute the average.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common errors and how to handle them
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Situation | Cause | How to handle |
 | --- | --- | --- |
-| ArrayIndexOutOfBoundsException | Chỉ số âm hoặc bằng/lớn hơn length | Kiểm tra giới hạn vòng lặp và chỉ số trước khi truy cập |
-| NullPointerException khi đọc mảng nhiều chiều | Mảng ngoài đã tạo nhưng một hàng chưa được khởi tạo | Tạo mảng con trước khi truy cập hoặc kiểm tra hàng null |
-| ArrayStoreException | Gán đối tượng không đúng kiểu runtime của mảng tham chiếu | Bảo đảm đối tượng gán tương thích với kiểu phần tử thực tế |
-| In kết quả dạng mã định danh như [I@... | Nối chuỗi trực tiếp với mảng | Dùng Arrays.toString hoặc Arrays.deepToString |
-| Hai mảng có dữ liệu giống nhau nhưng == trả false | == so sánh tham chiếu, không so sánh nội dung | Dùng Arrays.equals hoặc Arrays.deepEquals |
-| Arrays.equals cho mảng hai chiều trả false ngoài dự kiến | Phần tử trực tiếp là các mảng con, phép so sánh chỉ ở cấp hiện tại | Dùng Arrays.deepEquals và deepHashCode |
-| binarySearch trả kết quả âm | Không tìm thấy khóa; kết quả mã hóa insertion point | Kiểm tra kết quả >= 0 trước khi xem là chỉ số; hoặc giải mã vị trí chèn |
-| binarySearch cho kết quả không mong đợi | Mảng chưa sắp xếp hoặc dùng Comparator không giống lúc sắp xếp | Sắp xếp và tìm kiếm bằng cùng thứ tự |
-| asList không cho add/remove | List view có kích thước cố định và gắn với mảng | Tạo ArrayList mới nếu cần thay đổi kích thước |
-| Arrays.asList(intArray) chỉ có một phần tử | Mảng nguyên thủy được truyền như một đối tượng vào varargs | Dùng Arrays.stream(intArray).boxed().toList() |
-| Thay đổi bản sao hai chiều làm đổi dữ liệu gốc | copyOf hoặc clone chỉ sao chép mảng ngoài | Sao chép từng hàng; với đối tượng cần chiến lược sao chép sâu riêng |
+| ArrayIndexOutOfBoundsException | Negative index or index greater than or equal to length | Check loop bounds and indices before accessing |
+| NullPointerException when reading a multidimensional array | Outer array created, but a row has not been initialized | Create the subarray before access or check for null rows |
+| ArrayStoreException | Assigning an object incompatible with the reference array's runtime type | Ensure assigned objects are compatible with the actual element type |
+| Printing an identifier-like string such as [I@... | Direct string concatenation with an array | Use `Arrays.toString` or `Arrays.deepToString` |
+| Two arrays have identical data but == returns false | == compares references, not contents | Use `Arrays.equals` or `Arrays.deepEquals` |
+| Arrays.equals on a 2D array unexpectedly returns false | Direct elements are subarrays; comparison only checks the current level | Use `Arrays.deepEquals` and `deepHashCode` |
+| binarySearch returns a negative result | Key not found; result encodes insertion point | Check result >= 0 before treating it as an index, or decode insertion point |
+| binarySearch gives unexpected results | Array is unsorted or uses a different Comparator than when sorted | Sort and search using the same ordering |
+| asList disallows add/remove | The List view is fixed-size and backed by the array | Create a new ArrayList if resizing is required |
+| Arrays.asList(intArray) has only one element | Primitive array is passed as a single object to varargs | Use `Arrays.stream(intArray).boxed().toList()` |
+| Modifying a 2D copy alters the original data | `copyOf` or `clone` only copies the outer array | Copy each row; for objects, apply a dedicated deep-copy strategy |
 
-Khi xử lý lỗi truy cập mảng, hãy kiểm tra cả giá trị chỉ số và trạng thái tham chiếu của từng cấp. Trong mảng nhiều chiều, một chỉ số hàng hợp lệ không bảo đảm hàng đó đã được khởi tạo hoặc chỉ số cột hợp lệ.
+When troubleshooting array access errors, check both index values and the reference state at each level. In multidimensional arrays, a valid row index does not guarantee that the row has been initialized or that the column index is valid.
 
-## 8. Khi nào nên dùng mảng?
+## 8. When should you use arrays?
 
-Mảng phù hợp khi:
+Arrays are appropriate when:
 
-- Số phần tử được xác định trước hoặc thay đổi không thường xuyên.
-- Cần truy cập phần tử trực tiếp bằng chỉ số.
-- Cần lưu dữ liệu kiểu nguyên thủy mà không phải đóng gói từng giá trị thành đối tượng.
-- Cần truyền dữ liệu đến API, thư viện hoặc giao diện tương tác yêu cầu kiểu mảng.
-- Cấu trúc dữ liệu có dạng hàng/cột hoặc các nhóm con với kích thước đã biết.
+- The number of elements is known in advance or changes infrequently.
+- Direct element access by index is needed.
+- Primitive data needs to be stored without boxing each value into an object.
+- Data must be passed to APIs, libraries, or interfaces requiring array types.
+- The data structure has rows/columns or subgroups with known sizes.
 
-Nếu kích thước cần tăng giảm thường xuyên, có thao tác thêm/xóa phần tử ở nhiều vị trí hoặc cần nhiều tiện ích của Collections Framework, hãy cân nhắc một cấu trúc Collection phù hợp. Mảng vẫn hữu ích làm biểu diễn dữ liệu nền, còn Collection cung cấp giao diện thao tác linh hoạt hơn khi yêu cầu của ứng dụng cần điều đó.
+If the size needs to grow and shrink frequently, requires inserting/removing elements at arbitrary positions, or benefits from Collections Framework utilities, consider an appropriate Collection structure. Arrays remain useful as an underlying data representation, while Collections provide a more flexible manipulation interface when application requirements call for it.
 
-Không nên chọn mảng nhiều chiều chỉ vì dữ liệu được trình bày dưới dạng bảng. Cần xác định dữ liệu có thật sự cần các hàng có cùng số cột hay không. Nếu độ dài mỗi hàng khác nhau, mô hình mảng răng cưa phản ánh đúng cấu trúc. Nếu cần một ma trận chữ nhật, hãy kiểm tra kích thước hàng khi nhận dữ liệu từ nguồn bên ngoài.
+Do not choose a multidimensional array merely because data is presented in tabular form. Determine whether the data truly requires all rows to have the same column count. If each row's length varies, the jagged array model reflects the structure accurately. If a rectangular matrix is required, validate row sizes when receiving data from external sources.
 
-## 9. Tổng kết API Arrays cần nhớ
+## 9. Summary of essential Arrays API methods
 
-| Nhu cầu | Phương thức |
+| Need | Method |
 | --- | --- |
-| In mảng một chiều | Arrays.toString |
-| In mảng nhiều chiều | Arrays.deepToString |
-| Điền một giá trị | Arrays.fill |
-| Tạo giá trị theo chỉ số | Arrays.setAll |
-| Sắp xếp tăng dần hoặc theo Comparator | Arrays.sort |
-| Sắp xếp song song cho dữ liệu phù hợp | Arrays.parallelSort |
-| Tìm kiếm trong mảng đã sắp xếp | Arrays.binarySearch |
-| Sao chép hoặc đổi độ dài | Arrays.copyOf |
-| Sao chép một đoạn | Arrays.copyOfRange |
-| So sánh nội dung một cấp | Arrays.equals |
-| So sánh nội dung mảng lồng nhau | Arrays.deepEquals |
-| So sánh thứ tự từ điển | Arrays.compare |
-| Tìm vị trí khác biệt đầu tiên | Arrays.mismatch |
-| Tính tổng lũy kế | Arrays.parallelPrefix |
-| Tạo Stream từ mảng | Arrays.stream |
-| Tạo List view cố định kích thước | Arrays.asList |
+| Print a one-dimensional array | Arrays.toString |
+| Print a multidimensional array | Arrays.deepToString |
+| Fill with a single value | Arrays.fill |
+| Generate values by index | Arrays.setAll |
+| Sort ascending or by Comparator | Arrays.sort |
+| Parallel sort for suitable data | Arrays.parallelSort |
+| Search in a sorted array | Arrays.binarySearch |
+| Copy or resize | Arrays.copyOf |
+| Copy a range | Arrays.copyOfRange |
+| Compare one-level contents | Arrays.equals |
+| Compare nested array contents | Arrays.deepEquals |
+| Lexicographical comparison | Arrays.compare |
+| Find first mismatch index | Arrays.mismatch |
+| Compute cumulative prefix | Arrays.parallelPrefix |
+| Create a Stream from an array | Arrays.stream |
+| Create a fixed-size List view | Arrays.asList |
 
-Hiểu rõ mảng là đối tượng có độ dài cố định, cách mảng nhiều chiều được tạo từ các mảng con, và sự khác nhau giữa sao chép nông với sao chép sâu sẽ giúp tránh phần lớn lỗi khi xử lý dữ liệu. Kết hợp các phương thức trong Arrays với vòng lặp, Comparator và Stream giúp chương trình ngắn gọn, dễ đọc và bám sát API Java hiện hành.
+Understanding that arrays are fixed-length objects, how multidimensional arrays are composed of subarrays, and the difference between shallow and deep copying avoids most data-handling bugs. Combining methods in `Arrays` with loops, `Comparator`, and `Stream` keeps programs concise, readable, and aligned with current Java APIs.

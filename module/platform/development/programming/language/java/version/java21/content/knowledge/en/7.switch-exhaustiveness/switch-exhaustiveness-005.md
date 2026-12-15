@@ -1,16 +1,16 @@
-# Exhaustiveness với record pattern lồng nhau và record generic
+# Exhaustiveness with nested record patterns and generic records
 
-## Mục tiêu
+## Objectives
 
-Trong Java 21, compiler có thể kiểm tra tính đầy đủ (*exhaustiveness*) của switch expression có pattern. Khi viết switch trên sealed hierarchy hoặc record, việc kiểm tra này có thể đi sâu vào record pattern lồng nhau để xác định một nhánh đã bao phủ toàn bộ trường hợp của kiểu dữ liệu hay chưa.
+In Java 21, the compiler can check the *exhaustiveness* of a switch expression that uses patterns. When writing a `switch` over a sealed hierarchy or record, this check can descend into nested record patterns to determine whether a branch covers every possible case of the data type.
 
-Với record generic, compiler còn cần xét kiểu tĩnh của selector và suy luận kiểu component khi record pattern không ghi tường minh type argument. Vì vậy, một switch có vẻ đã liệt kê đủ các kiểu record vẫn có thể chưa exhaustive nếu pattern lồng nhau chỉ khớp một phần dữ liệu.
+With generic records, the compiler also needs to consider the static type of the selector and infer component types when a record pattern does not explicitly write type arguments. As a result, a `switch` that appears to list all record types may still not be exhaustive if nested patterns match only a subset of the data.
 
-Bài học này tập trung vào cách xác định pattern nào bao phủ toàn bộ giá trị, cách kết hợp nested record patterns với sealed types và cách dùng generic record patterns trong switch expression Java 21.
+This lesson focuses on determining which patterns cover all values, combining nested record patterns with sealed types, and using generic record patterns in Java 21 switch expressions.
 
-## 1. Exhaustiveness là gì?
+## 1. What is exhaustiveness?
 
-Một switch expression phải xử lý mọi trường hợp mà compiler xem là có thể xảy ra đối với kiểu selector. Nếu thiếu trường hợp, compiler báo lỗi ngay khi biên dịch. Ví dụ switch trên một sealed interface:
+A switch expression must handle every case that the compiler considers possible for the selector type. If a case is missing, the compiler reports an error immediately at compile time. Example of switching over a sealed interface:
 
 ```java
 sealed interface Payment permits CashPayment, CardPayment {
@@ -25,22 +25,22 @@ record CardPayment(String lastFourDigits) implements Payment {
 class PaymentDescription {
     static String describe(Payment payment) {
         return switch (payment) {
-            case CashPayment cash -> "Tiền mặt: " + cash.amount();
-            case CardPayment card -> "Thẻ: " + card.lastFourDigits();
+            case CashPayment cash -> "Cash: " + cash.amount();
+            case CardPayment card -> "Card: " + card.lastFourDigits();
         };
     }
 }
 ```
 
-`Payment` là sealed interface và chỉ cho phép hai kiểu triển khai đã khai báo. Hai nhãn `case` bao phủ cả `CashPayment` và `CardPayment`, nên switch expression đầy đủ mà không cần `default`.
+`Payment` is a sealed interface and permits only the two declared implementing types. The two `case` labels cover both `CashPayment` and `CardPayment`, so the switch expression is exhaustive without `default`.
 
-Nếu thêm một kiểu triển khai mới vào danh sách `permits`, switch này phải được xem xét lại. Khi biên dịch lại, compiler có thể báo thiếu nhánh cho kiểu mới. Đây là lợi ích quan trọng của sealed hierarchy kết hợp với switch: thay đổi mô hình dữ liệu có thể được phát hiện ngay trong quá trình biên dịch.
+If a new implementing type is added to the `permits` list, this `switch` must be revisited. Upon recompilation, the compiler can report a missing branch for the new type. This is a key benefit of combining sealed hierarchies with `switch`: data model changes can be caught right during compilation.
 
-## 2. Record pattern có thể bao phủ toàn bộ một record
+## 2. A record pattern can cover an entire record
 
-Một record pattern kiểm tra kiểu record và tiếp tục matching các component theo thứ tự khai báo. Pattern chỉ bao phủ toàn bộ record khi các component pattern bên trong đều bao phủ mọi giá trị có thể của component tương ứng.
+A record pattern checks the record type and continues matching components in declaration order. A pattern covers an entire record only when the inner component patterns each cover all possible values of the corresponding component.
 
-Ví dụ:
+Example:
 
 ```java
 record Point(int x, int y) {
@@ -55,9 +55,9 @@ class PointDescription {
 }
 ```
 
-`Point(var x, var y)` deconstruct cả hai component. `var` pattern nhận mọi giá trị của component tương ứng, vì vậy pattern này bao phủ toàn bộ các giá trị `Point` không-null. Switch expression chỉ có một nhánh nhưng vẫn exhaustive đối với kiểu selector `Point`.
+`Point(var x, var y)` deconstructs both components. A `var` pattern accepts every value of the corresponding component, so this pattern covers all non-null `Point` values. The switch expression has only one branch yet is still exhaustive for the selector type `Point`.
 
-Có thể dùng type pattern cho component nếu muốn giới hạn trường hợp khớp. Tuy nhiên, một pattern giới hạn như vậy không nhất thiết bao phủ toàn bộ record. Ví dụ, với component tham chiếu có thể là `null`, type pattern `String text` không khớp giá trị `null`.
+You can use a type pattern for a component when you want to restrict which cases match. However, such a restricted pattern does not necessarily cover the entire record. For example, for a reference component that may be `null`, the type pattern `String text` does not match `null`.
 
 ```java
 record Message(String text) {
@@ -66,20 +66,20 @@ record Message(String text) {
 class MessageDescription {
     static String describe(Message message) {
         return switch (message) {
-            case Message(String text) -> "Nội dung: " + text;
-            case Message(var text) -> text == null ? "Không có nội dung" : text;
+            case Message(String text) -> "Content: " + text;
+            case Message(var text) -> text == null ? "No content" : text;
         };
     }
 }
 ```
 
-Nhánh đầu xử lý component `text` là chuỗi không-null. Nhánh sau dùng `var` để bao phủ phần còn lại, bao gồm trường hợp component là `null`. Vì thế, hai pattern kết hợp bao phủ toàn bộ các giá trị `Message` không-null.
+The first branch handles cases where the `text` component is a non-null string. The second branch uses `var` to cover the remainder, including when the component is `null`. Thus, the two patterns combined cover all non-null `Message` values.
 
-Lưu ý: `case null` của switch xử lý selector là `null`; `Message(var text)` xử lý một đối tượng `Message` không-null có component `text` là `null`. Đây là hai vị trí khác nhau trong đồ thị dữ liệu.
+Note: `case null` on the `switch` handles a `null` selector; `Message(var text)` handles a non-null `Message` object whose `text` component is `null`. These are two different positions in the data graph.
 
-## 3. Exhaustiveness phải xét cả nested record pattern
+## 3. Exhaustiveness must examine nested record patterns too
 
-Khi record chứa một record khác, compiler cần xét pattern ở từng cấp. Việc bao phủ record ngoài chưa đủ nếu pattern lồng bên trong chỉ khớp một phần component.
+When a record contains another record, the compiler must check patterns at each level. Covering the outer record is not enough if a nested pattern inside matches only part of the component's values.
 
 ```java
 record Point(int x, int y) {
@@ -89,17 +89,17 @@ record Rectangle(Point topLeft, Point bottomRight) {
 }
 ```
 
-Pattern sau chỉ khớp với `Rectangle` có cả hai component là `Point`:
+The following pattern matches only a `Rectangle` whose two components are both `Point` instances:
 
 ```java
 case Rectangle(
         Point(var leftX, var topY),
-        Point(var rightX, var bottomY)) -> "Hình chữ nhật";
+        Point(var rightX, var bottomY)) -> "Rectangle";
 ```
 
-Nếu `topLeft` hoặc `bottomRight` là `null`, nested `Point(...)` không khớp. Do đó, không thể chỉ nhìn thấy tên `Rectangle` ở nhãn `case` rồi kết luận pattern đó bao phủ mọi `Rectangle`.
+If `topLeft` or `bottomRight` is `null`, the nested `Point(...)` does not match. Therefore, you cannot merely see the name `Rectangle` in the `case` label and conclude that the pattern covers every `Rectangle`.
 
-Nếu cần xử lý riêng trường hợp cả hai component đều là `Point`, đồng thời vẫn bao phủ mọi `Rectangle`, có thể thêm một record pattern tổng quát hơn:
+If you need to handle the case where both components are `Point` instances separately while still covering every `Rectangle`, you can add a more general record pattern:
 
 ```java
 class RectangleDescription {
@@ -108,20 +108,20 @@ class RectangleDescription {
             case Rectangle(
                     Point(var leftX, var topY),
                     Point(var rightX, var bottomY)) ->
-                    "Tọa độ: " + leftX + ", " + topY + " đến "
+                    "Coordinates: " + leftX + ", " + topY + " to "
                             + rightX + ", " + bottomY;
             case Rectangle(var topLeft, var bottomRight) ->
-                    "Rectangle có component chưa đủ dữ liệu Point";
+                    "Rectangle with incomplete Point components";
         };
     }
 }
 ```
 
-Pattern đầu xử lý trường hợp cụ thể. Pattern thứ hai dùng `var` cho hai component nên bao phủ các trường hợp `Rectangle` còn lại, kể cả khi một trong hai component là `null`. Nhờ đó switch expression đầy đủ cho kiểu selector `Rectangle`.
+The first pattern handles the specific case. The second pattern uses `var` for both components and therefore covers the remaining `Rectangle` cases, even when one of the components is `null`. As a result, the switch expression is exhaustive for the selector type `Rectangle`.
 
-## 4. Kết hợp nested record patterns với sealed hierarchy
+## 4. Combining nested record patterns with sealed hierarchies
 
-Một sealed hierarchy có thể gồm các record chứa những kiểu dữ liệu khác. Để switch expression exhaustive, cần bao phủ mọi subtype được phép và bảo đảm các record pattern cho từng subtype không bỏ sót trường hợp.
+A sealed hierarchy can consist of records that contain other data types. For a switch expression to be exhaustive, every permitted subtype must be covered and the record patterns for each subtype must not leave out any cases.
 
 ```java
 import java.util.Objects;
@@ -152,19 +152,19 @@ class ExpressionEvaluator {
 }
 ```
 
-Switch trên `Expression` bao phủ hai subtype được phép:
+The `switch` on `Expression` covers the two permitted subtypes:
 
-- `Literal(var value)` là record pattern tổng quát cho `Literal`.
-- `Addition(Literal(...), Literal(...))` xử lý trường hợp hai toán hạng đều là literal.
-- `Addition(var left, var right)` xử lý mọi trường hợp `Addition` còn lại, bao gồm các biểu thức lồng nhau.
+- `Literal(var value)` is a general record pattern for `Literal`.
+- `Addition(Literal(...), Literal(...))` handles the case where both operands are literals.
+- `Addition(var left, var right)` handles all remaining `Addition` cases, including nested expressions.
 
-Hai component `left` và `right` được kiểm tra không-null trong compact constructor của `Addition`, phù hợp với giả định của hàm `evaluate`. Nếu mô hình cho phép component null, cần quy định cách xử lý null trong logic nghiệp vụ; tính exhaustive của switch trên kiểu selector không thay thế cho việc xác thực dữ liệu bên trong record.
+The two components `left` and `right` are checked to be non-null in the compact constructor of `Addition`, matching the assumption of `evaluate`. If the model allows null components, you must define how null is handled in business logic; switch exhaustiveness on the selector type does not replace validating data inside records.
 
-Ví dụ trên cũng cho thấy nested record pattern có thể giúp tối ưu một trường hợp cấu trúc cụ thể, trong khi pattern tổng quát hơn giữ cho switch đầy đủ.
+The example above also illustrates how a nested record pattern can optimize a specific structural case while a more general pattern keeps the `switch` exhaustive.
 
-## 5. Pattern có guard không tự bao phủ toàn bộ kiểu
+## 5. Guarded patterns do not automatically cover an entire type
 
-Guard `when` bổ sung điều kiện sau khi pattern khớp. Một pattern có guard chỉ bao phủ các giá trị thỏa điều kiện guard, nên không thể mặc định coi nó là pattern tổng quát cho kiểu đó.
+A `when` guard adds a condition after a pattern matches. A guarded pattern covers only the values that satisfy the guard condition, so it cannot be assumed by default to be a general pattern for that type.
 
 ```java
 record Score(int value) {
@@ -173,44 +173,44 @@ record Score(int value) {
 class ScoreDescription {
     static String describe(Score score) {
         return switch (score) {
-            case Score(var value) when value >= 50 -> "Đạt";
-            case Score(var value) -> "Chưa đạt";
+            case Score(var value) when value >= 50 -> "Pass";
+            case Score(var value) -> "Fail";
         };
     }
 }
 ```
 
-Pattern `Score(var value)` đầu tiên có guard chỉ xử lý điểm từ 50 trở lên. Khi guard trả về `false`, switch xét nhánh tiếp theo. Nhánh thứ hai không có guard nên bao phủ mọi `Score` còn lại và làm switch exhaustive.
+The first `Score(var value)` pattern has a guard and handles only scores of 50 or higher. When the guard returns `false`, the `switch` evaluates the next branch. The second branch is unguarded, so it covers all remaining `Score` values and makes the `switch` exhaustive.
 
-Nếu chỉ có nhánh `case Score(var value) when value >= 50`, switch expression vẫn thiếu các trường hợp điểm dưới 50. Compiler không thể giả định guard luôn đúng, ngay cả khi điều kiện có vẻ đơn giản.
+If only the `case Score(var value) when value >= 50` branch were present, the switch expression would still miss scores below 50. The compiler cannot assume a guard is always true, even if the condition looks simple.
 
-Khi một guard chứa logic phức tạp hoặc gọi method, càng cần một nhánh không guard hoặc một `default` thích hợp để bảo đảm mọi trường hợp đều được xử lý.
+When a guard contains complex logic or method calls, it is even more important to have an unguarded branch or an appropriate `default` to guarantee every case is handled.
 
-## 6. Record generic và suy luận kiểu component
+## 6. Generic records and component type inference
 
-Record có thể khai báo type parameter như class thông thường:
+A record can declare type parameters just like a regular class:
 
 ```java
 record Box<T>(T value) {
 }
 ```
 
-Khi selector có kiểu `Box<String>`, compiler có thể suy luận kiểu component từ kiểu tĩnh của selector. Ví dụ:
+When the selector has type `Box<String>`, the compiler can infer the component type from the static type of the selector. Example:
 
 ```java
 class GenericRecordPattern {
     static String describe(Box<String> box) {
         return switch (box) {
             case Box(var value) ->
-                    value == null ? "Không có nội dung" : value.toUpperCase();
+                    value == null ? "No content" : value.toUpperCase();
         };
     }
 }
 ```
 
-Trong method này, kiểu component `T` được suy luận là `String`, vì selector có kiểu `Box<String>`. Do đó, biến `value` có thể gọi `toUpperCase()` mà không cần ép kiểu. `var` pattern cũng nhận trường hợp component là `null`, nên một nhánh này bao phủ mọi giá trị `Box<String>` không-null.
+In this method, the component type `T` is inferred as `String` because the selector has type `Box<String>`. Hence, `value` can call `toUpperCase()` without casting. The `var` pattern also accepts a `null` component value, so this single branch covers all non-null `Box<String>` values.
 
-Với record có nhiều type parameter, việc suy luận được thực hiện cho từng component:
+For records with multiple type parameters, inference is performed for each component:
 
 ```java
 record Pair<L, R>(L left, R right) {
@@ -220,19 +220,19 @@ class GenericPairPattern {
     static String describe(Pair<String, Integer> pair) {
         return switch (pair) {
             case Pair(var left, var right) ->
-                    left + " có số lượng " + right;
+                    left + " has count " + right;
         };
     }
 }
 ```
 
-Trong ví dụ, `left` có kiểu tĩnh `String`, còn `right` có kiểu tĩnh `Integer`, dựa trên kiểu tham số của selector. Record pattern không cần lặp lại type argument nếu compiler có đủ thông tin để suy luận.
+In this example, `left` has static type `String` and `right` has static type `Integer`, based on the selector's type arguments. The record pattern does not need to repeat the type arguments when the compiler has enough information to infer them.
 
-## 7. Type erasure và giới hạn khi kiểm tra generic ở runtime
+## 7. Type erasure and limits of runtime generic checks
 
-Java dùng type erasure cho generic. Thông tin tham số kiểu như `String` hoặc `Integer` không được giữ như một kiểu runtime riêng cho từng đối tượng `Box<T>`. Vì vậy, không thể dùng type pattern thông thường để kiểm tra một đối tượng bất kỳ có chính xác kiểu generic `Box<String>` chỉ dựa trên runtime type.
+Java uses type erasure for generics. Type argument information such as `String` or `Integer` is not preserved as a distinct runtime type for each `Box<T>` instance. Therefore, a regular type pattern cannot check whether an arbitrary object has the exact generic type `Box<String>` based solely on its runtime type.
 
-Ví dụ, khi nhận `Object`, pattern `Box(var value)` có thể xác định đối tượng là một `Box` và lấy component, nhưng không tự chứng minh component đó là `String`:
+For example, when receiving an `Object`, the pattern `Box(var value)` can determine that the object is a `Box` and extract the component, but it cannot by itself prove that the component is a `String`:
 
 ```java
 class UnknownGenericRecord {
@@ -240,35 +240,35 @@ class UnknownGenericRecord {
         return switch (candidate) {
             case Box(var value) -> String.valueOf(value);
             case null -> "null";
-            default -> "Không phải Box";
+            default -> "Not a Box";
         };
     }
 }
 ```
 
-Trong ngữ cảnh selector là `Object`, không nên giả định `value` có kiểu `String`. Nếu nghiệp vụ cần dữ liệu chuỗi, hãy kiểm tra component sau khi deconstruct:
+When the selector is `Object`, do not assume `value` has type `String`. If business logic requires string data, check the component after deconstruction:
 
 ```java
 class ValidateGenericRecord {
     static String describe(Object candidate) {
         return switch (candidate) {
             case Box(var value) when value instanceof String text ->
-                    "Chuỗi: " + text;
-            case Box(var value) -> "Giá trị khác: " + value;
+                    "String: " + text;
+            case Box(var value) -> "Other value: " + value;
             case null -> "null";
-            default -> "Không phải Box";
+            default -> "Not a Box";
         };
     }
 }
 ```
 
-Guard `when` kiểm tra kiểu component ở runtime và chỉ dùng biến `text` sau khi điều kiện `instanceof` thành công. Nhánh `Box(var value)` tiếp theo xử lý các component khác. Đây là cách tách biệt giữa suy luận kiểu tĩnh của generic record và xác thực dữ liệu thực tế nhận từ nguồn không tin cậy.
+The `when` guard checks the component type at runtime and uses the `text` variable only after `instanceof` succeeds. The next `Box(var value)` branch handles other components. This separates static type inference for generic records from validating actual data received from untrusted sources.
 
-Không nên dùng raw type như `Box` trong thiết kế mới nếu có thể giữ được thông tin generic. Raw type làm mất lợi ích kiểm tra kiểu ở compile time và thường khiến code phải ép kiểu hoặc xác thực lại nhiều hơn.
+Avoid raw types such as `Box` in new designs if generic type information can be preserved. Raw types lose compile-time type checking benefits and often require extra casting or re-validation.
 
-## 8. Generic record lồng nhau
+## 8. Nested generic records
 
-Một record generic có thể chứa record generic khác. Khi pattern lồng nhau, compiler suy luận kiểu theo kiểu tĩnh của selector và cấu trúc component:
+A generic record can contain another generic record. When patterns are nested, the compiler infers types from the selector's static type and the component structure:
 
 ```java
 record Box<T>(T value) {
@@ -281,66 +281,66 @@ class NestedGenericRecordPattern {
     static String describe(Pair<Box<String>, Box<Integer>> pair) {
         return switch (pair) {
             case Pair(Box(var name), Box(var count)) ->
-                    (name == null ? "(không tên)" : name)
+                    (name == null ? "(unnamed)" : name)
                             + ": " + count;
         };
     }
 }
 ```
 
-Kiểu tĩnh của selector cho biết component `left` là `Box<String>` và `right` là `Box<Integer>`. Các nested record pattern tiếp tục deconstruct từng `Box`; vì vậy `name` có kiểu `String` và `count` có kiểu `Integer`.
+The selector's static type indicates that component `left` is `Box<String>` and `right` is `Box<Integer>`. The nested record patterns continue deconstructing each `Box`; therefore `name` has type `String` and `count` has type `Integer`.
 
-`var` được dùng ở component bên trong để chấp nhận cả giá trị null của component. Nếu thay bằng type pattern như `String name`, pattern lồng nhau chỉ khớp khi component tương ứng không-null và có kiểu tương thích. Khi đó, cần thêm pattern bao phủ trường hợp còn lại nếu muốn switch exhaustive.
+`var` is used on the inner components so that `null` component values are also accepted. If replaced with a type pattern such as `String name`, the nested pattern matches only when the corresponding component is non-null and has a compatible type. In that case, an additional pattern covering the remaining case would be needed to make the `switch` exhaustive.
 
-## 9. Null ở selector và null trong component
+## 9. Null in the selector and null in a component
 
-Có hai tình huống cần phân biệt:
+Two situations must be distinguished:
 
-| Vị trí null | Ví dụ | Cách xử lý |
+| Null location | Example | How to handle |
 |---|---|---|
-| Selector của switch | `box == null` | Dùng `case null` nếu muốn switch xử lý giá trị null; nếu không, switch trên reference selector null sẽ ném `NullPointerException` |
-| Component của record | `new Box<String>(null)` | Dùng `var` pattern để bind component, hoặc thêm nhánh phù hợp nếu nested type pattern không khớp null |
+| Switch selector | `box == null` | Use `case null` if the switch should handle `null`; otherwise switching on a `null` reference selector throws `NullPointerException` |
+| Record component | `new Box<String>(null)` | Use a `var` pattern to bind the component, or add an appropriate branch if a nested type pattern does not match `null` |
 
-Ví dụ:
+Example:
 
 ```java
 class NullLocations {
     static String describe(Box<String> box) {
         return switch (box) {
-            case null -> "Selector null";
+            case null -> "Null selector";
             case Box(String text) -> "Component: " + text;
-            case Box(var value) -> "Component null: " + value;
+            case Box(var value) -> "Null component: " + value;
         };
     }
 }
 ```
 
-`case null` xử lý khi chính `box` không tồn tại. `case Box(String text)` chỉ xử lý `Box` không-null có component chuỗi không-null. `case Box(var value)` xử lý `Box` còn lại, bao gồm trường hợp component null. Như vậy, switch thể hiện rõ hai tầng null khác nhau.
+`case null` handles when `box` itself does not exist. `case Box(String text)` handles only a non-null `Box` with a non-null string component. `case Box(var value)` handles the remaining `Box` instances, including when the component is `null`. Thus, the `switch` clearly expresses the two different layers of nullability.
 
-## 10. Exhaustiveness khi sealed hierarchy thay đổi
+## 10. Exhaustiveness when a sealed hierarchy changes
 
-Compiler xác định các subtype được phép của sealed hierarchy dựa trên khai báo mà nó nhìn thấy khi biên dịch. Một switch exhaustive không có `default` có thể được biên dịch thành bytecode với nhánh dự phòng ném `MatchException` nếu khi chạy xuất hiện subtype mà bản biên dịch chưa biết.
+The compiler determines the permitted subtypes of a sealed hierarchy based on the declarations visible during compilation. An exhaustive `switch` without `default` can be compiled into bytecode with a fallback branch that throws `MatchException` if a subtype unknown at compile time appears at runtime.
 
-Tình huống này có thể xảy ra khi thư viện định nghĩa sealed hierarchy được cập nhật độc lập với ứng dụng sử dụng nó. Sau khi thư viện thêm một permitted subtype, ứng dụng cần được biên dịch và kiểm tra lại để xử lý subtype mới. Nhánh dự phòng của compiler giúp chương trình thất bại rõ ràng thay vì tiếp tục với một trường hợp không được xử lý.
+This situation can happen when a library defining a sealed hierarchy is updated independently of the application using it. After the library adds a permitted subtype, the application needs to be recompiled and retested to handle the new subtype. The compiler-generated fallback branch causes the program to fail clearly rather than continuing with an unhandled case.
 
-Với API sealed thuộc quyền kiểm soát của ứng dụng, nên biên dịch lại các module phụ thuộc sau khi thay đổi danh sách `permits`. Nếu cần một fallback nghiệp vụ ổn định khi kiểu mới xuất hiện, có thể thêm `default`, nhưng điều đó làm compiler không còn buộc người viết liệt kê từng subtype mới.
+For sealed APIs under your application's control, recompile dependent modules after modifying the `permits` list. If you need a stable business fallback when new types appear, you can add `default`, though doing so means the compiler will no longer force you to list each new subtype.
 
-`MatchException` là tình huống khác với `NullPointerException`: trường hợp đầu biểu thị switch được xem là exhaustive khi biên dịch nhưng không có nhánh phù hợp lúc chạy; trường hợp sau thường xảy ra khi selector là null mà không có `case null`.
+`MatchException` is distinct from `NullPointerException`: the former indicates a `switch` was considered exhaustive at compile time but had no matching branch at runtime; the latter typically occurs when the selector is `null` without `case null`.
 
-## 11. Checklist thiết kế switch exhaustive
+## 11. Checklist for designing an exhaustive switch
 
-Khi viết switch expression có record pattern, hãy kiểm tra:
+When writing a switch expression with record patterns, check:
 
-1. Selector có phải sealed hierarchy hoặc record type mà compiler có thể xác định các trường hợp cần bao phủ không?
-2. Với sealed hierarchy, mọi permitted subtype có nhánh tương ứng chưa?
-3. Với mỗi record pattern, các component pattern có bao phủ mọi giá trị của component tương ứng không?
-4. Nested record pattern có thể thất bại khi component là null hoặc có subtype khác không?
-5. Các pattern có guard `when` đã có nhánh không guard hoặc fallback cho trường hợp guard trả về false chưa?
-6. Với generic record, selector có giữ đủ thông tin type argument để compiler suy luận kiểu component không?
-7. Có đang giả định type erasure cho phép kiểm tra `Box<String>` trực tiếp ở runtime không?
-8. Selector null và component null đã được phân biệt và xử lý theo hợp đồng dữ liệu chưa?
-9. Khi sealed hierarchy thay đổi, các module phụ thuộc có được biên dịch và kiểm tra lại không?
+1. Is the selector a sealed hierarchy or record type for which the compiler can determine the cases to cover?
+2. For a sealed hierarchy, does every permitted subtype have a corresponding branch?
+3. For each record pattern, do the component patterns cover every value of the corresponding components?
+4. Can a nested record pattern fail when a component is `null` or has another subtype?
+5. Do patterns with a `when` guard have an unguarded branch or fallback for when the guard returns `false`?
+6. For generic records, does the selector preserve enough type argument information for the compiler to infer component types?
+7. Are you assuming type erasure allows checking `Box<String>` directly at runtime?
+8. Are a `null` selector and a `null` component distinguished and handled according to the data contract?
+9. When a sealed hierarchy changes, are dependent modules recompiled and retested?
 
-## Kết luận
+## Conclusion
 
-Exhaustiveness của switch trong Java 21 phụ thuộc vào khả năng bao phủ toàn bộ các trường hợp của selector. Với sealed hierarchy, cần xử lý mọi permitted subtype; với record pattern, cần xét cả từng component và pattern lồng nhau. `var` pattern thường hữu ích khi cần một nhánh tổng quát bao phủ component, kể cả null. Với generic record, compiler suy luận kiểu component từ kiểu tĩnh của selector, trong khi type erasure giới hạn việc kiểm tra tham số generic ở runtime. Hãy phân biệt null ở selector với null trong component và bổ sung fallback phù hợp để switch vừa exhaustive vừa phản ánh đúng hợp đồng dữ liệu.
+Switch exhaustiveness in Java 21 depends on covering all cases of the selector. With sealed hierarchies, every permitted subtype must be handled; with record patterns, each component and nested pattern must be examined. A `var` pattern is often useful when a general branch covering a component—including `null`—is needed. With generic records, the compiler infers component types from the selector's static type, while type erasure limits checking generic arguments at runtime. Distinguish `null` in the selector from `null` in components and add appropriate fallbacks so the `switch` is both exhaustive and faithful to the data contract.

@@ -1,39 +1,39 @@
-# Ghép nhiều yêu cầu bất đồng bộ có giới hạn đồng thời (Java 11+)
+# Composing Multiple Asynchronous Requests with Bounded Concurrency (Java 11+)
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Giả sử ứng dụng cần lấy dữ liệu của 8 tài nguyên qua HTTP. Từng yêu cầu độc lập, có thời gian phản hồi khác nhau. Nếu khởi động tất cả cùng lúc, ứng dụng có thể gây quá tải dịch vụ đích, vượt hạn mức kết nối hoặc làm tăng số tác vụ đang chờ. Nếu gửi tuần tự, tổng thời gian lại quá dài.
+Suppose an application needs to fetch data for 8 resources over HTTP. Each request is independent and has a different response time. Starting all of them simultaneously can overload the target service, exceed connection limits, or inflate the number of pending tasks. Sending them sequentially makes the total latency too long.
 
-Ta muốn **cho tối đa 3 yêu cầu đang được xử lý cùng lúc (in-flight)**, nhưng ngay khi một yêu cầu hoàn tất thì khởi động yêu cầu kế tiếp; cuối cùng ghép kết quả **đúng thứ tự đầu vào**. Một lỗi mạng hay HTTP 503 của một tài nguyên cần được xử lý rõ ràng, không làm mất kết quả các tài nguyên khác.
+We want to **allow at most 3 in-flight requests at the same time**, starting the next request as soon as one finishes, and finally assembling the results **in the original input order**. A network error or HTTP 503 on one resource must be handled cleanly without losing results for the other resources.
 
-Đây là bài toán *bounded concurrency* (giới hạn đồng thời), khác với *rate limiting* (giới hạn số yêu cầu trong một giây). Giới hạn 3 yêu cầu đồng thời **không tự động** bảo đảm tối đa 3 yêu cầu/giây.
+This is a *bounded concurrency* problem, which differs from *rate limiting* (capping requests per second). Limiting concurrency to 3 requests **does not automatically** guarantee at most 3 requests/second.
 
-**Kiến thức sử dụng:** `java.net.http.HttpClient` và `sendAsync` (có từ Java 11), `CompletableFuture`, `thenCompose`, `handle`, `allOf`, các kiểu atomic của `java.util.concurrent`. Đây là các API hiện hành, không cần thư viện bất đồng bộ cũ hay cú pháp đã lỗi thời.
+**Knowledge used:** `java.net.http.HttpClient` and `sendAsync` (available since Java 11), `CompletableFuture`, `thenCompose`, `handle`, `allOf`, and atomic types from `java.util.concurrent`. These are current standard APIs, requiring no legacy async libraries or obsolete syntax.
 
-## 2. Ghép bất đồng bộ và giới hạn đồng thời là hai việc khác nhau
+## 2. Asynchronous Composition and Concurrency Limiting Are Two Different Concerns
 
-- **`thenCompose`:** dùng khi bước B phụ thuộc kết quả bước A; B trả về một `CompletableFuture`, và `thenCompose` nối chúng thành một luồng bất đồng bộ, tránh `CompletableFuture<CompletableFuture<T>>`.
-- **`thenCombine`:** ghép kết quả của hai `CompletableFuture` độc lập khi cả hai hoàn thành. Tự nó không giới hạn số tác vụ đã khởi chạy.
-- **`CompletableFuture.allOf`:** tạo điểm đợi để biết tất cả các future đã hoàn tất; nó **không tự khởi chạy hay giới hạn** request. Nếu tạo 1.000 lời gọi `sendAsync` trước rồi đưa vào `allOf`, 1.000 lời gọi vẫn đã được khởi tạo.
-- **Giới hạn đồng thời:** phải đặt **ngay tại điểm bắt đầu request**. Ta quản lý `K` “làn” (slot/worker logic). Mỗi làn khởi chạy tối đa một `sendAsync`; khi future đó hoàn tất, làn lấy đầu việc tiếp theo.
+- **`thenCompose`:** used when step B depends on the result of step A; B returns a `CompletableFuture`, and `thenCompose` chains them into a single async pipeline, avoiding `CompletableFuture<CompletableFuture<T>>`.
+- **`thenCombine`:** combines the results of two independent `CompletableFuture`s once both complete. By itself, it does not limit how many tasks were launched.
+- **`CompletableFuture.allOf`:** creates a join point to know when all futures have finished; it **does not launch or throttle** requests on its own. If you initiate 1,000 `sendAsync` calls first and pass them to `allOf`, all 1,000 calls have already been started.
+- **Concurrency limiting:** must be enforced **at the point where requests are initiated**. We manage `K` "lanes" (logical workers/slots). Each lane launches at most one `sendAsync`; when that future completes, the lane picks up the next item.
 
-Không nên chỉ đặt `Executors.newFixedThreadPool(3)` cho callback rồi cho rằng HTTP sẽ có tối đa 3 request in-flight: giới hạn số thread callback không đồng nghĩa với giới hạn số request mạng đã gửi.
+Do not merely pass `Executors.newFixedThreadPool(3)` for callbacks and assume HTTP has at most 3 requests in flight: limiting callback threads does not mean limiting how many network requests have been dispatched.
 
-## 3. Thuật toán “cửa sổ trượt” tối đa K yêu cầu
+## 3. Sliding-Window Algorithm for at Most K Requests
 
-1. Chép danh sách URI đầu vào để giữ thứ tự cố định. Kiểm tra `K >= 1`.
-2. Khởi động `min(K, N)` làn. Mỗi làn lấy chỉ số kế tiếp bằng `AtomicInteger.getAndIncrement()`, nên không làn nào lấy trùng công việc.
-3. Làn tạo `HttpRequest` rồi gọi `HttpClient.sendAsync(...)`. Nó **không** gọi `get()` hay `join()` trong khi đợi mạng.
-4. `handle` ghi kết quả của vị trí vừa xong, kể cả khi request lỗi, rồi `thenCompose` nối sang đầu việc kế tiếp của chính làn đó.
-5. Sau khi mọi làn kết thúc, `allOf` hoàn tất. Đọc các kết quả theo chỉ số ban đầu để ghép thành danh sách có thứ tự.
+1. Copy the input URI list to preserve a fixed order. Validate `K >= 1`.
+2. Start `min(K, N)` lanes. Each lane claims the next index via `AtomicInteger.getAndIncrement()`, so no two lanes pick the same item.
+3. A lane builds an `HttpRequest` and calls `HttpClient.sendAsync(...)`. It **does not** call `get()` or `join()` while waiting on the network.
+4. `handle` records the outcome at the completed index, even if the request failed, and then `thenCompose` chains to the next task for that same lane.
+5. Once all lanes finish, `allOf` completes. Read outcomes by their original indices to assemble an ordered list.
 
-**Bất biến:** ban đầu chỉ có nhiều nhất `K` request đang chạy. Mỗi làn chỉ gửi request tiếp theo sau khi future của request trước đã hoàn thành. Bởi vậy tại mọi thời điểm số request in-flight không thể vượt `K`. Khi một request chậm, các làn khác vẫn có thể tiếp tục; khác với cách gom thành các đợt K phần tử rồi đợi hết cả đợt (*batch barrier*), vốn có thể để các slot trống.
+**Invariant:** initially at most `K` requests are running. Each lane sends the next request only after the previous request's future completes. Thus, at any instant, the number of in-flight requests cannot exceed `K`. When one request is slow, the other lanes can keep progressing—unlike grouping into fixed batches of K and waiting for an entire batch (*batch barrier*), which can leave slots idle.
 
-## 4. Ví dụ chạy được: 8 HTTP request, tối đa 3 đang chạy
+## 4. Runnable Example: 8 HTTP Requests, Maximum 3 In-Flight
 
-Ví dụ dùng HTTP server cục bộ của JDK chỉ để mô phỏng API, không phụ thuộc Internet. Lớp `BoundedAsyncHttpDemo` chứa cả client và server kiểm thử. Server trả `200` với dữ liệu bình thường, riêng mục số 5 trả `503`. Client ghi kết quả theo thứ tự 1 đến 8 dù thứ tự hoàn thành có thể khác nhau.
+The example uses the JDK's local HTTP server solely to simulate an API, with no Internet dependency. `BoundedAsyncHttpDemo` contains both the client and test server. The server returns `200` for normal items, except item 5 which returns `503`. The client outputs results in order 1 through 8 even though completion order may differ.
 
-Lưu toàn bộ mã sau vào **`BoundedAsyncHttpDemo.java`**:
+Save all of the following code to **`BoundedAsyncHttpDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -184,14 +184,14 @@ public class BoundedAsyncHttpDemo {
 }
 ```
 
-Biên dịch bằng JDK 11 trở lên (mã đã được kiểm tra với tùy chọn đích Java 11):
+Compile with JDK 11 or later (code has been tested targeting Java 11):
 
 ```bash
 javac --release 11 BoundedAsyncHttpDemo.java
 java BoundedAsyncHttpDemo
 ```
 
-Kết quả mẫu (8 dòng dữ liệu có thứ tự cố định; server chạy trên cổng ngẫu nhiên nhưng cổng không được in ra):
+Sample output (8 ordered lines; the server binds a random port which is not printed):
 
 ```text
 1: HTTP 200, ok-1
@@ -205,39 +205,39 @@ Kết quả mẫu (8 dòng dữ liệu có thứ tự cố định; server chạ
 Peak <= 3: true
 ```
 
-`Thread.sleep(80)` chỉ nằm trong **server giả lập** để tạo độ trễ. Client dùng `sendAsync` và không ngủ, không chặn thread khi chờ một request. `join()` chỉ xuất hiện một lần ở ranh giới `main`, khi chương trình thử nghiệm cần in kết quả cuối.
+`Thread.sleep(80)` only lives in the **simulated server** to introduce latency. The client uses `sendAsync` and neither sleeps nor blocks threads while waiting on a request. `join()` appears only once at the `main` boundary, where the test program needs to print the final result.
 
-## 5. Tại sao cách ghép này đúng?
+## 5. Why Is This Composition Correct?
 
-- **Đúng giới hạn:** có đúng `min(K, N)` làn ban đầu; mỗi làn có tối đa một future HTTP đang chờ. `inFlight` tăng ngay trước `sendAsync` và giảm trong `handle` khi future hoàn thành; `peak` đo đỉnh số lời gọi chưa xử lý xong.
-- **Không mất hoặc lặp đầu việc:** `AtomicInteger` cấp phát mỗi chỉ số một lần. Khi hết chỉ số, làn trả về `completedFuture(null)`.
-- **Kết quả đúng thứ tự:** từng `Outcome` được ghi vào ô `results[index]`; chỉ sau `allOf` mới đọc từ 0 tới N−1. Vì vậy thời gian hoàn thành không quyết định thứ tự trả về.
-- **Lỗi từng request:** `handle` biến lỗi hoàn thành bất thường của future HTTP thành `Outcome(-1, tên_lỗi)` và tiếp tục lấy việc mới. Trong khi đó HTTP 503 vẫn là **phản hồi HTTP hợp lệ ở tầng giao thức** với `statusCode() == 503`, không tự biến thành exception. Ứng dụng phải tự xác định status nào là thành công.
-- **Danh sách rỗng:** tạo 0 làn; `allOf` với mảng rỗng hoàn thành ngay và trả danh sách rỗng. `limit < 1` bị từ chối sớm.
+- **Enforces the limit:** initially there are `min(K, N)` lanes; each lane has at most one pending HTTP future. `inFlight` increments right before `sendAsync` and decrements inside `handle` when the future completes; `peak` tracks the high-water mark of unresolved calls.
+- **No dropped or duplicated items:** `AtomicInteger` assigns each index once. Once indices are exhausted, the lane returns `completedFuture(null)`.
+- **Ordered results:** each `Outcome` is stored at `results[index]`; only after `allOf` completes are indices 0 through N−1 read. Thus completion timing does not dictate return order.
+- **Per-request errors:** `handle` turns exceptional completion of an HTTP future into `Outcome(-1, error_name)` and keeps claiming new work. Meanwhile HTTP 503 is still a **valid protocol-level HTTP response** with `statusCode() == 503`, and does not automatically become an exception. The application must define which status codes count as success.
+- **Empty list:** creates 0 lanes; `allOf` on an empty array completes immediately and returns an empty list. `limit < 1` is rejected early.
 
-**Độ phức tạp:** tối đa `K` request HTTP in-flight; bộ nhớ lưu input/result là `O(N)`. Ví dụ dùng chuỗi future được nối tiếp cho từng làn, phù hợp tập công việc hữu hạn. Với luồng hàng triệu mục hoặc các future liên tục hoàn tất đồng bộ, nên dùng bộ lập lịch dạng vòng lặp/hàng đợi giới hạn và điều phối callback trên executor được quản lý để tránh chuỗi phụ thuộc quá dài hoặc đệ quy sâu.
+**Complexity:** at most `K` in-flight HTTP requests; memory for inputs/results is `O(N)`. The example uses a chained future pipeline per lane, well suited for finite batches. For streams of millions of items or futures that continuously complete synchronously, use a loop/bounded-queue scheduler and dispatch callbacks on a managed executor to avoid overly long dependency chains or deep recursion.
 
-## 6. Áp dụng vào dịch vụ thật
+## 6. Applying to Real Services
 
-1. **Dùng lại một `HttpClient`** cho nhiều request; không tạo client mới cho mỗi URI. Thay server giả lập bằng endpoint thực, truyền header xác thực khi cần, và chỉ gửi đến URI đáng tin cậy.
-2. **Tách timeout:** `connectTimeout` là thời gian thiết lập kết nối; `HttpRequest.timeout` là hạn chờ request. Tùy yêu cầu nghiệp vụ, thêm deadline tổng cho cả lô. `join()` của lô sẽ đợi mọi làn kết thúc.
-3. **Chọn chính sách lỗi:** ví dụ giữ cả HTTP 503 trong kết quả để không mất các mục thành công. Khi cần fail-fast, có thể hoàn thành future tổng theo lỗi đầu tiên và chủ động quản lý/cancel các future con; chỉ `cancel` future tổng **không đảm bảo** mọi HTTP request đang chạy tự dừng.
-4. **Đặt giới hạn theo hệ thống thực:** thử với `K=1`, `K=3`, `K=5`; đo latency p95, số lỗi/timeout, HTTP 429 và tải của dịch vụ. Nếu API có quota theo giây, kết hợp bộ giới hạn tốc độ riêng. Nhiều instance ứng dụng cần quota chung nếu giới hạn ở phía dịch vụ đích tính toàn hệ thống.
-5. **Retry có kiểm soát:** chỉ retry lỗi phù hợp (chẳng hạn timeout tạm thời, 429 hoặc 503 khi chính sách API cho phép), dùng exponential backoff kèm jitter, tôn trọng `Retry-After` và giới hạn số lần thử. Mỗi lần retry phải **chiếm lại một slot**; tránh tạo request retry vượt `K`. Với POST/ghi dữ liệu, cân nhắc tính idempotent trước khi retry.
-6. **Khi cần kết quả ngay khi có:** ví dụ hiện tại cố ý ghép thành danh sách sau `allOf`. Nếu cần streaming kết quả đến người dùng, đẩy mỗi `Outcome` tới consumer ngay trong callback nhưng vẫn duy trì giới hạn in-flight và đồng bộ hóa consumer nếu cần.
+1. **Reuse one `HttpClient`** across multiple requests; do not create a new client per URI. Replace the mock server with real endpoints, supply auth headers when required, and send requests only to trusted URIs.
+2. **Separate timeouts:** `connectTimeout` bounds establishing the connection; `HttpRequest.timeout` bounds request wait time. Depending on business needs, add an overall batch deadline. Calling `join()` on the batch waits for all lanes to finish.
+3. **Choose an error policy:** for instance, retaining HTTP 503 in results avoids losing successful items. When fail-fast behavior is needed, you can complete the aggregate future on the first error and explicitly track/cancel child futures; simply calling `cancel` on the aggregate future **does not guarantee** all active HTTP requests abort automatically.
+4. **Tune limits to the real system:** test with `K=1`, `K=3`, `K=5`; measure p95 latency, error/timeout rates, HTTP 429s, and target service load. If the API enforces a per-second quota, combine with a dedicated rate limiter. Multiple application instances need a shared quota if the target service enforces a system-wide limit.
+5. **Controlled retries:** only retry appropriate failures (such as transient timeouts, 429, or 503 when permitted by the API policy), using exponential backoff with jitter, honoring `Retry-After`, and capping attempts. Each retry must **re-acquire a slot**; avoid launching retry requests that exceed `K`. For POST/writes, verify idempotency before retrying.
+6. **When results are needed as soon as they arrive:** the current example intentionally collects a list after `allOf`. If you need to stream results to consumers immediately, push each `Outcome` to the consumer inside the callback while still preserving the in-flight bound and synchronizing the consumer if necessary.
 
-## 7. Lỗi thường gặp và cách kiểm chứng
+## 7. Common Mistakes and Verification
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Gọi `sendAsync` cho toàn bộ danh sách rồi mới `allOf` | Không có giới hạn in-flight | Cấp K làn; bắt đầu việc kế tiếp khi làn hoàn thành |
-| Chia danh sách thành từng đợt K rồi đợi cả đợt | Một request chậm làm các slot khác đứng rỗi | Dùng cửa sổ trượt như `runLane` |
-| Gọi `Semaphore.acquire()` hoặc `join()` ngay trong callback bất đồng bộ | Có thể giữ/chặn thread xử lý callback | Dùng `thenCompose` và bộ lập lịch không chặn |
-| Tưởng HTTP 429/500 sẽ luôn đi vào nhánh exception | Bỏ sót lỗi nghiệp vụ từ status code | Kiểm tra `response.statusCode()` |
-| `thenApply` trả về một future khác | Sinh `CompletableFuture<CompletableFuture<T>>` | Dùng `thenCompose` cho bước phụ thuộc bất đồng bộ |
-| Ghi kết quả theo thứ tự callback hoàn thành | Kết quả bị đảo so với input | Lưu theo chỉ số và chỉ ghép khi đã xong |
-| Chỉ tăng kích thước thread pool để giới hạn HTTP | Số request đã gửi vẫn có thể vượt dự kiến | Đặt quota tại chỗ khởi động request |
+| Calling `sendAsync` for the whole list and then `allOf` | No concurrency limit | Allocate K lanes; start next task when a lane finishes |
+| Splitting list into batches of K and waiting for each batch | One slow request leaves other slots idle | Use a sliding window like `runLane` |
+| Calling `Semaphore.acquire()` or `join()` inside an async callback | Can hold/block callback threads | Use `thenCompose` and a non-blocking scheduler |
+| Assuming HTTP 429/500 always enters the exception branch | Misses business errors signaled by status code | Inspect `response.statusCode()` |
+| Returning another future from `thenApply` | Produces `CompletableFuture<CompletableFuture<T>>` | Use `thenCompose` for dependent async steps |
+| Recording results in callback completion order | Results are scrambled relative to input | Store by index and assemble only when done |
+| Increasing thread pool size thinking it caps HTTP concurrency | Dispatched requests can still exceed expectations | Enforce the quota at request launch time |
 
-**Bài tự kiểm tra:** đổi giới hạn thành 1, 2, 5, 8 rồi kiểm tra `peakInFlight <= limit`; tăng số URL nhưng giữ `limit=3`; sửa server trả 503 ở nhiều mục và xác nhận kết quả còn đủ N mục, đúng vị trí. Thử lỗi mạng thực (server dừng giữa chừng) và quan sát `status=-1` cho request bị lỗi.
+**Self-test:** change the limit to 1, 2, 5, 8 and verify `peakInFlight <= limit`; increase the number of URLs while keeping `limit=3`; modify the server to return 503 for multiple items and confirm the output still has all N items in the right slots. Simulate a real network failure (stop the server partway through) and observe `status=-1` for failed requests.
 
-**Ranh giới cần nhớ:** giải pháp thực hành này quản lý số future HTTP đồng thời trong **một lần gọi hàm, một tiến trình**. Một hệ thống có nhiều request handler hoặc nhiều instance phải chia sẻ bộ giới hạn phù hợp nếu cần một trần toàn cục. Để xử lý tải rất lớn, bổ sung hàng đợi có giới hạn/bộ phát theo nhu cầu (backpressure), quan sát metric và quản lý hủy tác vụ rõ ràng.
+**Boundary to remember:** this hands-on solution bounds concurrent HTTP futures within **a single method call in a single process**. A system with multiple request handlers or multiple instances must share an appropriate limiter if a global ceiling is required. To handle very high load, add a bounded queue/demand-driven publisher (backpressure), metric observability, and explicit task cancellation management.

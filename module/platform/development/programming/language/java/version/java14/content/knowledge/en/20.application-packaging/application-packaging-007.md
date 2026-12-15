@@ -1,42 +1,42 @@
-# Phân biệt đóng gói ứng dụng với việc biên dịch mã Java thành mã máy
+# Distinguishing Application Packaging from Ahead-of-Time Compilation to Machine Code
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi triển khai Java, các cụm từ **“đóng gói thành EXE”**, **“build JAR”**, **“compile Java”** và **“tạo native executable”** rất dễ bị dùng lẫn. Chúng mô tả **những thao tác khác nhau** trong chu trình phát triển và phân phối phần mềm. Đặc biệt, `jpackage` có thể tạo ứng dụng có trình khởi chạy `.exe` trên Windows, nhưng điều đó **không có nghĩa mã Java của ứng dụng đã được biên dịch trước thành mã máy của CPU**.
+When deploying Java, phrases like **"package into an EXE"**, **"build a JAR"**, **"compile Java"**, and **"create a native executable"** are easily confused. They describe **different operations** in the software development and distribution lifecycle. In particular, `jpackage` can produce an application with an `.exe` launcher on Windows, but that **does not mean the application's Java code has been ahead-of-time compiled into CPU machine code**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **biên dịch Java source sang bytecode**, **đóng gói lớp/thư viện thành JAR**, **tạo application image/bộ cài bằng `jpackage`**, và **biên dịch ahead-of-time (AOT) thành native executable**.
-2. Giải thích vai trò của `javac`, `jar`, `java`, JVM/JIT, `jlink`, `jpackage` và GraalVM `native-image` mà không nhầm tên công cụ với kết quả đầu ra.
-3. Biết vì sao có launcher nền tảng riêng và Java runtime đi kèm **không biến bytecode ứng dụng thành mã máy sẵn có trong một file độc lập**.
-4. Xây dựng một ví dụ Java 17+ bằng `javac` và `jar`, chạy bằng `java -jar`, rồi tạo application image với `jpackage` để kiểm chứng.
-5. Biết trường hợp nào nên chọn phân phối JAR, bộ ứng dụng đóng gói runtime, installer hệ điều hành hoặc native-image AOT.
-6. Nhận diện các giới hạn về hệ điều hành, module, phụ thuộc, bảo mật, khả năng tương thích và hiệu năng khi đóng gói.
+1. Distinguish **compiling Java source to bytecode**, **packaging classes/libraries into a JAR**, **creating an application image/installer with `jpackage`**, and **ahead-of-time (AOT) compiling into a native executable**.
+2. Explain the roles of `javac`, `jar`, `java`, JVM/JIT, `jlink`, `jpackage`, and GraalVM `native-image` without confusing tool names with output artifacts.
+3. Understand why having a platform-specific launcher and a bundled Java runtime **does not convert application bytecode into pre-compiled machine code inside a standalone file**.
+4. Build a Java 17+ example with `javac` and `jar`, run it with `java -jar`, and then create an application image with `jpackage` to verify.
+5. Know when to choose JAR distribution, a runtime-bundled app package, an OS installer, or AOT `native-image`.
+6. Identify operating system, module, dependency, security, compatibility, and performance trade-offs when packaging.
 
-**Phạm vi hiện hành:** `jpackage` là công cụ chuẩn của JDK, ổn định từ **Java 16** và tiếp tục được duy trì trong các JDK hiện đại. Các bước ví dụ dùng **JDK 17 trở lên**; không sử dụng `jpackage` ở trạng thái incubator, lệnh preview hoặc cơ chế Java đã lỗi thời. Khái niệm GraalVM Native Image được trình bày theo tài liệu hiện hành và chỉ là **lựa chọn bổ sung**, không được giả định có sẵn trong mọi JDK.
+**Current scope:** `jpackage` is a standard JDK tool, stable since **Java 16** and maintained across modern JDKs. Example steps use **JDK 17 or later**; do not use incubating `jpackage`, preview flags, or deprecated Java mechanisms. GraalVM Native Image concepts are presented according to current documentation and are **optional**, not assumed to be included in every JDK.
 
-## 1. Bốn thao tác rất khác nhau
+## 1. Four Very Different Operations
 
-| Hoạt động | Công cụ thường dùng | Đầu vào | Đầu ra chính | Đã chuyển code Java thành mã máy trước khi chạy? |
+| Activity | Common Tools | Input | Primary Output | Converts Java code to machine code before running? |
 | --- | --- | --- | --- | --- |
-| Biên dịch nguồn Java | `javac` | Tệp `.java` | Bytecode trong `.class` | **Chưa**; `.class` là bytecode cho JVM |
-| Gom lớp và tài nguyên | `jar`, Maven/Gradle | `.class`, resource, thư viện | File `.jar` | **Chưa**; JAR là định dạng lưu trữ, không phải mã máy ứng dụng |
-| Đóng gói để phân phối | `jpackage` | JAR/module và runtime image | Application image, launcher, installer theo OS | **Không** biên dịch ứng dụng thành native machine code; có native launcher và runtime |
-| Biên dịch AOT sang native | GraalVM `native-image` | Bytecode, metadata, thư viện | Native executable cho OS/CPU đích | **Có**, phần code cần thiết được biên dịch thành executable trước khi chạy |
+| Compiling Java source | `javac` | `.java` files | Bytecode in `.class` | **No**; `.class` is bytecode for the JVM |
+| Bundling classes and resources | `jar`, Maven/Gradle | `.class`, resources, libraries | `.jar` file | **No**; a JAR is an archive format, not application machine code |
+| Packaging for distribution | `jpackage` | JAR/modules and runtime image | Application image, launcher, OS installer | **Does not** compile the app into native machine code; includes a native launcher and runtime |
+| AOT compiling to native | GraalVM `native-image` | Bytecode, metadata, libraries | Native executable for target OS/CPU | **Yes**, reachable code is compiled into an executable ahead of run time |
 
-Đây là sự khác biệt quan trọng nhất:
+This is the most important distinction:
 
-- **`javac`** là compiler Java thông thường. Nó tạo bytecode `.class`, có thể chạy trên JVM tương thích với target bytecode.
-- **`jar`** chỉ tổ chức nhiều file vào một archive (về định dạng dựa trên ZIP) cùng manifest/metadata. Việc cho JAR một `Main-Class` khiến `java -jar` biết điểm vào, **không đổi bản chất bytecode**.
-- **`jpackage`** tạo **bộ phân phối ứng dụng**: launcher hợp với OS, các file ứng dụng, một runtime Java được tạo/cung cấp và tài nguyên liên quan. Có file native launcher nhưng lớp Java trong ứng dụng vẫn chạy trên JVM đi kèm.
-- **`native-image`** của GraalVM là công cụ **biên dịch AOT**; nó phân tích bytecode và tạo binary chạy trực tiếp theo môi trường OS/CPU mục tiêu, sử dụng các thành phần runtime đã đưa vào binary, **không cần khởi động một JVM Java thông thường ở máy đích**. Nó có các giới hạn và yêu cầu cấu hình riêng, đặc biệt với reflection, dynamic proxies, JNI và resource.
+- **`javac`** is the standard Java compiler. It produces `.class` bytecode runnable on any JVM compatible with the target bytecode.
+- **`jar`** merely organizes multiple files into an archive (ZIP-based in format) with a manifest/metadata. Giving a JAR a `Main-Class` tells `java -jar` the entry point; it **does not change the nature of bytecode**.
+- **`jpackage`** produces an **application distribution**: an OS-appropriate launcher, application files, a generated/supplied Java runtime, and related resources. Even with a native launcher file, the application's Java classes still execute on the bundled JVM.
+- **`native-image`** from GraalVM is an **AOT compilation** tool; it analyzes bytecode and creates a binary that runs directly on the target OS/CPU using runtime components embedded in the binary, **without starting a traditional Java JVM on the target machine**. It has its own limitations and configuration requirements, especially for reflection, dynamic proxies, JNI, and resources.
 
-Dùng đúng danh từ giúp nhóm phát triển tránh cam kết sai cho người dùng cuối, ví dụ “ứng dụng này hoàn toàn không cần JVM” khi thực tế chỉ là bộ cài đã **đóng kèm JVM**.
+Using precise terminology prevents development teams from making false promises to end users—such as claiming "this app needs no JVM at all" when the installer simply **bundles a JVM**.
 
-## 2. Luồng xử lý từ .java đến người dùng cuối
+## 2. Flow from `.java` to the End User
 
 ```text
-                Mã nguồn HelloApp.java
+                Source HelloApp.java
                         |
                         v
                 javac --release 17
@@ -49,7 +49,7 @@ Dùng đúng danh từ giúp nhóm phát triển tránh cam kết sai cho ngư�
             |                              |
             v                              v
         java -cp ...                  jar --create ...
-       (JVM chạy bytecode)                 |
+      (JVM runs bytecode)                  |
                                            v
                                       hello-app.jar
                                            |
@@ -59,85 +59,85 @@ Dùng đúng danh từ giúp nhóm phát triển tránh cam kết sai cho ngư�
                        java -jar                           jpackage
                            |                                   |
                            v                                   v
-                JVM nạp và chạy bytecode              app image / installer
-                (có interpreter/JIT)                  + launcher hệ điều hành
-                           |                          + JAR chứa bytecode
-                           |                          + runtime Java đi kèm
+                JVM loads & runs bytecode              app image / installer
+                 (interpreter / JIT)                   + OS launcher
+                           |                           + JAR containing bytecode
+                           |                           + bundled Java runtime
                            v                                   |
-                  mã máy ở runtime                             v
-                                                    chạy launcher -> JVM kèm theo
-                                                         nạp bytecode/JIT
+                  machine code at runtime                      v
+                                                     run launcher -> bundled JVM
+                                                         loads bytecode/JIT
 
-               NHÁNH RIÊNG: hello-app.jar
+               SEPARATE BRANCH: hello-app.jar
                            |
                            v
                    GraalVM native-image
-                   (phân tích và AOT compile)
+                   (analyze and AOT compile)
                            |
                            v
                    Native executable
-                   cho OS/CPU đích
+                   for target OS/CPU
 ```
 
-`jpackage` và `native-image` đều có thể mang lại một file người dùng nhấp để mở, nhưng **cơ chế thực thi** khác nhau. Chỉ nhìn phần mở rộng `.exe`, icon hay tên tệp không đủ để xác định ứng dụng đã được AOT compile.
+Both `jpackage` and `native-image` can yield a file users double-click to launch, but their **execution mechanisms** differ. Looking only at the `.exe` extension, icon, or filename is not enough to tell whether an application was AOT-compiled.
 
-### Bytecode và machine code khác nhau thế nào?
+### How Do Bytecode and Machine Code Differ?
 
-Bytecode là lệnh trung gian của nền tảng Java, ví dụ có các thao tác tương tự `getstatic`, `invokestatic` hoặc `invokevirtual`. Những lệnh này **không phải** instruction set của x86-64 hay ARM64. JVM là thành phần nạp, kiểm tra và thực thi bytecode; JVM có thể giải thích lệnh và/hoặc dùng JIT để tạo machine code trong lúc chương trình chạy.
+Bytecode consists of intermediate instructions for the Java platform, with operations such as `getstatic`, `invokestatic`, or `invokevirtual`. These instructions are **not** the x86-64 or ARM64 instruction set. The JVM is the component that loads, verifies, and executes bytecode; the JVM can interpret instructions and/or use JIT compilation to produce machine code while the program runs.
 
-Machine code là các lệnh dành cho **kiến trúc CPU thực**, được hệ điều hành/processor nạp và chạy. Native executable được tạo trước cho một target nhất định thường không có tính di động cùng cách với Java bytecode.
+Machine code consists of instructions for a **real CPU architecture**, loaded and executed by the operating system/processor. A native executable pre-built for a specific target typically does not have the same portability as Java bytecode.
 
-### JIT cũng biên dịch thành mã máy — nhưng ở thời điểm khác
+### JIT Also Compiles to Machine Code — But at a Different Time
 
-**Just-in-time compilation (JIT)** có thể dịch những phần bytecode phù hợp thành mã máy **trong quá trình chương trình thực thi**. Mục đích là tối ưu hiệu năng dựa trên thông tin runtime; quá trình này không đồng nghĩa `javac` đã xuất một `.exe` chứa mã máy của toàn bộ ứng dụng.
+**Just-in-time compilation (JIT)** can translate hot/suitable bytecode into machine code **while the program is executing**. Its purpose is to optimize performance using runtime profiling; this does not mean `javac` emitted an `.exe` containing machine code for the whole app.
 
-Nếu chương trình được phát hành bằng `jpackage`, JVM đóng kèm vẫn có thể dùng JIT như khi chạy `java -jar`. Vì vậy phân biệt đúng là:
+If a program is distributed with `jpackage`, the bundled JVM still uses JIT just as when running `java -jar`. Therefore, the accurate distinction is:
 
-- **JIT:** quá trình dịch/tối ưu tại runtime bên trong JVM.
-- **AOT Native Image:** tạo binary đã biên dịch trước thời điểm người dùng chạy.
-- **`jpackage`:** chuẩn bị artifact phân phối; không phải trình AOT compiler cho code Java.
+- **JIT:** runtime translation/optimization inside the JVM.
+- **AOT Native Image:** creating a pre-compiled binary before the user runs it.
+- **`jpackage`:** preparing a distribution artifact; not an AOT compiler for Java code.
 
-## 3. Đóng gói bằng jpackage thực sự tạo ra cái gì?
+## 3. What Does Packaging with jpackage Actually Produce?
 
-`jpackage` là công cụ JDK dùng để tạo **self-contained Java application**. Với một ứng dụng JAR, image thường có:
+`jpackage` is a JDK tool for creating a **self-contained Java application**. For a JAR application, the image typically contains:
 
-- **Ứng dụng:** tệp `.jar`, các JAR phụ thuộc và tài nguyên khác được đưa vào input directory.
-- **Launcher:** chương trình khởi chạy phù hợp với nền tảng, ví dụ `HelloBytecode.exe` trên Windows hoặc file executable trong `bin/` trên Linux.
-- **Runtime:** bản Java runtime image được tạo/cung cấp để chạy ứng dụng mà không yêu cầu người dùng cài **Java runtime riêng ở hệ thống**.
-- **Cấu hình:** thông tin app, main class/JAR, JVM options hoặc arguments; có thể bổ sung icon, shortcuts và installer metadata.
+- **Application:** the `.jar` file, dependency JARs, and other resources copied from the input directory.
+- **Launcher:** a platform-appropriate launcher executable, such as `HelloBytecode.exe` on Windows or an executable inside `bin/` on Linux.
+- **Runtime:** a generated or supplied Java runtime image so the app runs without requiring users to install a **separate system Java runtime**.
+- **Configuration:** app metadata, main class/JAR, JVM options or arguments; optionally icons, shortcuts, and installer metadata.
 
-`jpackage` có thể tự dùng **`jlink`** tạo runtime khi bạn không cung cấp `--runtime-image`. `jlink` liên kết các module của **Java runtime** để tạo runtime image, **không** phải công cụ biên dịch lớp Java của ứng dụng thành mã máy.
+`jpackage` can automatically invoke **`jlink`** to build the runtime when you do not pass `--runtime-image`. `jlink` links **Java runtime** modules into a runtime image; it is **not** a tool that compiles application Java classes into machine code.
 
-Một application image có thể trông như:
+An application image can look like:
 
 ```text
-Linux (mô tả khái quát):
+Linux (conceptual):
 HelloBytecode/
   bin/HelloBytecode
   lib/
     app/hello-app.jar
     runtime/...
 
-Windows (mô tả khái quát):
+Windows (conceptual):
 HelloBytecode/
   HelloBytecode.exe
   app/hello-app.jar
   runtime/...
 
-macOS (mô tả khái quát):
+macOS (conceptual):
 HelloBytecode.app/
   Contents/MacOS/HelloBytecode
   Contents/app/hello-app.jar
   Contents/runtime/...
 ```
 
-Các thư mục và tên file nội bộ có thể khác theo JDK, cách cấu hình và hệ điều hành; không dựa vào layout nội bộ này như một API ổn định. Điểm bất biến về ý tưởng là **một native launcher có thể khởi động ứng dụng Java chạy trên runtime đã đóng gói**.
+Internal directories and filenames can vary by JDK, configuration, and OS; do not rely on this internal layout as a stable API. The conceptual invariant is **a native launcher that starts a Java application running on the bundled runtime**.
 
-**Quan trọng:** Có một file launcher native ở kết quả `jpackage` **không chứng minh mã ứng dụng trong JAR đã biến thành machine code**. Một file cài đặt `.msi`/`.exe` hoặc `.dmg` là **native package/installer theo OS**, không tự đồng nghĩa ứng dụng là *native-image AOT*.
+**Important:** Seeing a native launcher file in `jpackage` output **does not prove the application code inside the JAR turned into machine code**. An `.msi`/`.exe` or `.dmg` installation file is an **OS native package/installer**, not automatically an AOT *native-image*.
 
-## 4. Ví dụ Java 17+ hoàn chỉnh: từ source đến bytecode
+## 4. Complete Java 17+ Example: From Source to Bytecode
 
-Giả sử bạn tạo thư mục dự án với cấu trúc:
+Suppose you create a project directory with this layout:
 
 ```text
 packaging-demo/
@@ -145,12 +145,12 @@ packaging-demo/
     lesson/
       packaging/
         HelloApp.java
-  classes/      (tạo trong bước biên dịch)
-  input/        (chứa JAR để jpackage đọc)
-  dist/         (chứa app image)
+  classes/      (created during compilation)
+  input/        (holds the JAR for jpackage to read)
+  dist/         (holds the app image)
 ```
 
-Tạo file **`src/lesson/packaging/HelloApp.java`**:
+Create **`src/lesson/packaging/HelloApp.java`**:
 
 ```java
 package lesson.packaging;
@@ -170,32 +170,32 @@ public final class HelloApp {
 }
 ```
 
-Chương trình sử dụng các API Java chuẩn trong module `java.base`. Nó không phụ thuộc GUI, network, thời gian, môi trường hoặc số ngẫu nhiên, nên stdout được kỳ vọng ổn định ở cả những cách chạy hợp lệ sau đây.
+The program uses standard Java APIs in the `java.base` module. It does not depend on GUI, network, time, environment, or random numbers, so stdout is expected to be deterministic across all valid execution methods below.
 
-### Bước A — Chuẩn bị các thư mục
+### Step A — Prepare Directories
 
-Trong terminal tại `packaging-demo/`:
+In a terminal inside `packaging-demo/`:
 
 ```bash
-# Linux hoặc macOS:
+# Linux or macOS:
 mkdir -p classes input dist
 ```
 
-Với **Windows PowerShell** có thể dùng:
+With **Windows PowerShell**, you can use:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path classes,input,dist | Out-Null
 ```
 
-Hãy tạo file nguồn đúng đường dẫn ở trên (bằng IDE hoặc editor) trước khi biên dịch; các lệnh ví dụ không tự sinh nội dung file `HelloApp.java`.
+Create the source file at the exact path above (using an IDE or editor) before compiling; the example commands do not generate `HelloApp.java` themselves.
 
-### Bước B — javac: biên dịch thành bytecode
+### Step B — javac: Compile to Bytecode
 
 ```bash
 javac --release 17 -encoding UTF-8 -d classes src/lesson/packaging/HelloApp.java
 ```
 
-`--release 17` yêu cầu compiler tạo bytecode/API tương thích Java 17. `-d classes` chỉ định thư mục đích, còn package `lesson.packaging` quyết định đường dẫn của class. Sau khi chạy thành công, có:
+`--release 17` tells the compiler to produce Java 17-compatible bytecode/APIs. `-d classes` specifies the destination directory, while package `lesson.packaging` determines the class path structure. After a successful run, you get:
 
 ```text
 classes/
@@ -204,154 +204,154 @@ classes/
       HelloApp.class
 ```
 
-Đây là tệp **Java bytecode**, **không** phải executable native `HelloApp.exe`. Để chứng minh bằng công cụ JDK:
+This is a **Java bytecode** file, **not** a native executable `HelloApp.exe`. To verify using a JDK tool:
 
 ```bash
 javap -c -classpath classes lesson.packaging.HelloApp
 ```
 
-`javap -c` hiển thị các **bytecode instructions** từ class file. Đầu ra cụ thể là disassembly, không phải một bộ mã máy của CPU. Bạn có thể kiểm tra target class version bằng `javap -verbose` nếu cần.
+`javap -c` displays the **bytecode instructions** from the class file. That output is disassembly, not CPU machine code. You can check the target classfile version with `javap -verbose` if needed.
 
-Chạy class trực tiếp bằng JVM:
+Run the class directly with the JVM:
 
 ```bash
 java -cp classes lesson.packaging.HelloApp
 ```
 
-**Stdout mong đợi chính xác:**
+**Expected exact stdout:**
 
 ```text
 message=Hello from Java
 sum=12
 ```
 
-Ở bước này, **chưa có JAR, chưa có installer và chưa có native-image AOT**. JVM đang nạp class bytecode rồi thực thi.
+At this step, **there is no JAR, no installer, and no AOT native-image**. The JVM loads the class bytecode and executes it.
 
-## 5. Bước tiếp theo: jar gom bytecode nhưng không đổi định dạng lệnh
+## 5. Next Step: `jar` Bundles Bytecode Without Changing Instruction Format
 
-Tạo JAR có `Main-Class` trong manifest:
+Create a JAR with `Main-Class` in the manifest:
 
 ```bash
 jar --create --file input/hello-app.jar --main-class lesson.packaging.HelloApp -C classes .
 ```
 
-Giải thích:
+Explanation:
 
-- `--create`: tạo một archive JAR mới.
-- `--file input/hello-app.jar`: chỉ định file đầu ra.
-- `--main-class lesson.packaging.HelloApp`: đưa điểm vào ứng dụng vào manifest, để `java -jar` biết chạy class nào.
-- `-C classes .`: chuyển vào thư mục `classes` khi đóng gói, đảm bảo đường dẫn `lesson/packaging/HelloApp.class` nằm đúng bên trong archive.
+- `--create`: creates a new JAR archive.
+- `--file input/hello-app.jar`: specifies the output file.
+- `--main-class lesson.packaging.HelloApp`: records the entry point in the manifest so `java -jar` knows which class to run.
+- `-C classes .`: changes into `classes` while archiving, ensuring `lesson/packaging/HelloApp.class` sits at the proper path inside the archive.
 
-Kiểm tra các mục trong JAR:
+Inspect the entries in the JAR:
 
 ```bash
 jar --list --file input/hello-app.jar
 ```
 
-Bạn sẽ thấy file `.class` và manifest trong archive (thứ tự hiển thị có thể khác); **không** thấy mã máy của ứng dụng chỉ vì đóng JAR.
+You will see the `.class` file and manifest inside the archive (listing order may vary); you will **not** see application machine code merely because it was packaged as a JAR.
 
-Chạy:
+Run it:
 
 ```bash
 java -jar input/hello-app.jar
 ```
 
-**Stdout mong đợi y hệt khi chạy class:**
+**Expected stdout identical to running the class:**
 
 ```text
 message=Hello from Java
 sum=12
 ```
 
-Lệnh `java -jar` yêu cầu một Java runtime tương thích có mặt ở môi trường đang chạy. Một JAR ứng dụng đơn giản không tự chứa runtime Java, trừ khi bạn sử dụng một quy trình phân phối khác.
+`java -jar` requires a compatible Java runtime on the running environment. A plain application JAR does not bundle a Java runtime unless you use another distribution workflow.
 
-**JAR không phải “exe Java” theo nghĩa native:** nó là archive. `Main-Class` giúp launcher Java chọn chương trình khởi đầu, nhưng mã nguồn không được chuyển thành CPU instructions khi `jar` chạy.
+**A JAR is not a "Java exe" in the native sense:** it is an archive. `Main-Class` tells the Java launcher which program to start, but source code is not converted to CPU instructions when `jar` runs.
 
-## 6. jpackage: tạo application image có launcher và runtime đi kèm
+## 6. jpackage: Creating an Application Image with a Launcher and Bundled Runtime
 
-Sau khi có `input/hello-app.jar`, dùng **một** trong hai cách sau tùy hệ điều hành. Các lệnh không nên chạy đè trên cùng thư mục output từ lần trước nếu chưa chủ động tạo đích mới.
+Once `input/hello-app.jar` is ready, use **one** of the following two commands depending on your OS. Do not overwrite the output directory from a previous run without intentionally picking a new destination.
 
-### Trên Linux hoặc macOS
+### On Linux or macOS
 
 ```bash
 jpackage --type app-image --name HelloBytecode --input input --main-jar hello-app.jar --dest dist
 ```
 
-### Trên Windows, khi muốn xem output trong console
+### On Windows, When You Want to View Output in a Console
 
 ```powershell
 jpackage --type app-image --name HelloBytecode --input input --main-jar hello-app.jar --dest dist --win-console
 ```
 
-`--win-console` chỉ dành cho Windows và phù hợp với bài demo console. Không truyền tùy chọn đó trên Linux/macOS. Với chương trình GUI, cách tổ chức launcher/console sẽ khác.
+`--win-console` is Windows-only and appropriate for console demos. Do not pass it on Linux/macOS. For GUI applications, launcher/console setup differs.
 
-**Giải thích các tùy chọn:**
+**Option explanations:**
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `--type app-image` | Tạo thư mục/bundle ứng dụng có thể chạy, **chưa phải installer OS** |
-| `--name HelloBytecode` | Tên ứng dụng/launcher trong kết quả |
-| `--input input` | Thư mục chứa file ứng dụng cần mang vào image |
-| `--main-jar hello-app.jar` | Tên file JAR trong `--input`, có manifest `Main-Class` |
-| `--dest dist` | Vị trí ghi application image |
-| `--win-console` | Trên Windows: tạo launcher hỗ trợ tương tác console |
+| `--type app-image` | Creates a runnable application directory/bundle, **not yet an OS installer** |
+| `--name HelloBytecode` | Application/launcher name in the output |
+| `--input input` | Directory containing application files to place into the image |
+| `--main-jar hello-app.jar` | JAR filename inside `--input`, with manifest `Main-Class` |
+| `--dest dist` | Location to write the application image |
+| `--win-console` | On Windows: creates a launcher supporting console interaction |
 
-Do `hello-app.jar` có `Main-Class`, không cần thêm `--main-class` ở đây. Nếu JAR không có main class trong manifest, bạn có thể thêm `--main-class lesson.packaging.HelloApp` để chỉ rõ.
+Because `hello-app.jar` has `Main-Class`, `--main-class` is not needed here. If a JAR lacks a main class in its manifest, you can add `--main-class lesson.packaging.HelloApp` to specify it explicitly.
 
-Nếu không cung cấp `--runtime-image`, `jpackage` thường dùng `jlink` để tạo Java runtime image cần thiết theo cấu hình JDK và loại ứng dụng. Với ứng dụng **non-modular JAR**, tập module runtime được chọn theo quy tắc của phiên bản JDK dùng đóng gói; không suy rằng runtime được tự động rút gọn thành duy nhất `java.base` trong mọi bản JDK.
+If `--runtime-image` is omitted, `jpackage` typically uses `jlink` to create the required Java runtime image based on the JDK configuration and app type. For a **non-modular JAR**, the runtime module set is chosen per the packaging JDK's rules; do not assume the runtime is automatically trimmed down to only `java.base` in every JDK version.
 
-### Chạy application image
+### Running the Application Image
 
-Trên Linux, đường dẫn launcher thường là:
+On Linux, the launcher path is typically:
 
 ```bash
 ./dist/HelloBytecode/bin/HelloBytecode
 ```
 
-Trên macOS:
+On macOS:
 
 ```bash
 ./dist/HelloBytecode.app/Contents/MacOS/HelloBytecode
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 & ".\dist\HelloBytecode\HelloBytecode.exe"
 ```
 
-**Stdout mong đợi khi launcher được chạy trong console phù hợp:**
+**Expected stdout when the launcher runs in an appropriate console:**
 
 ```text
 message=Hello from Java
 sum=12
 ```
 
-Đường dẫn launcher cụ thể cần xác nhận trên image do hệ điều hành/JDK thực tế tạo ra. Trong bản dùng Windows, `--win-console` giúp quan sát stdout trong console. Với desktop bundle khởi động bằng thao tác nhấp chuột, có thể không có cửa sổ console để nhìn thấy output dù chương trình vẫn chạy.
+The exact launcher path should be confirmed on the image produced by your OS/JDK. In the Windows build, `--win-console` makes stdout observable in the console. For a desktop bundle started by double-clicking, there may be no console window to show output even while the program runs.
 
-### Điều gì đã thay đổi sau jpackage?
+### What Changed After `jpackage`?
 
-Đã thay đổi **cách phân phối**: người dùng nhận được launcher, JAR và runtime đi kèm. Máy đích thường **không cần cài một JDK hoặc JRE riêng** để chạy ứng dụng từ image này.
+What changed is the **distribution method**: users receive a launcher, JAR, and bundled runtime. The target machine typically **does not need a separate JDK or JRE installed** to run the application from this image.
 
-**Không** thay đổi bản chất code Java của `HelloApp`: file `.class` vẫn tồn tại trong JAR, và runtime Java đóng kèm vẫn thực thi bytecode. Việc có một launcher `.exe` trên Windows **không** chứng minh body của method `total(...)` đã được đóng thành native machine instructions bên trong `HelloBytecode.exe`.
+What did **not** change is the nature of `HelloApp`'s Java code: the `.class` file still resides in the JAR, and the bundled Java runtime still executes bytecode. Having a `.exe` launcher on Windows does **not** prove the body of `total(...)` was compiled into native machine instructions inside `HelloBytecode.exe`.
 
-### Lưu ý khi thư viện phụ thuộc nhiều
+### Notes When External Library Dependencies Grow
 
-Nếu chương trình phụ thuộc JAR khác, cần đưa những dependency/resource cần thiết vào `--input` và bảo đảm cấu hình class path/module path đúng. `jpackage` **không tự suy ra và tải dependency từ Maven Central**, cũng không tự sửa lỗi class loading chỉ vì tạo launcher thành công.
+If the program depends on other JARs, place all needed dependencies/resources into `--input` and ensure the classpath/module path configuration is right. `jpackage` **does not automatically resolve and download dependencies from Maven Central**, nor does it fix class-loading errors just because creating the launcher succeeded.
 
-Kiểm thử phải dùng chính image trên một máy/VM có cấu hình OS đích. Với ứng dụng desktop hay module phức tạp, hãy xem thêm native libraries, permissions, services, font, locale, certificate store và drivers.
+Testing must use the image itself on a machine/VM matching the target OS configuration. For complex desktop or modular apps, also check native libraries, permissions, services, fonts, locales, certificate stores, and drivers.
 
-## 7. Đóng gói thành installer là một bước khác
+## 7. Packaging as an Installer Is a Separate Step
 
-`--type app-image` tạo **application image**: một cấu trúc có thể chạy/di chuyển được theo điều kiện của OS. Nếu muốn một **bộ cài tương thích hệ điều hành**, `jpackage` còn hỗ trợ:
+`--type app-image` creates an **application image**: a runnable/portable directory subject to OS constraints. If you want an **OS-compatible installer**, `jpackage` also supports:
 
-| Hệ điều hành dùng để build | Định dạng installer thường dùng |
+| Build OS | Common Installer Formats |
 | --- | --- |
 | Windows | `--type exe`, `--type msi` |
 | macOS | `--type dmg`, `--type pkg` |
 | Linux | `--type deb`, `--type rpm` |
 
-Ví dụ chạy **trên chính OS tương ứng**:
+Example commands run **on the corresponding OS itself**:
 
 ```bash
 # Windows:
@@ -360,200 +360,200 @@ jpackage --type msi --name HelloBytecode --input input --main-jar hello-app.jar 
 # macOS:
 jpackage --type dmg --name HelloBytecode --input input --main-jar hello-app.jar --dest dist
 
-# Linux Debian/Ubuntu, nếu có công cụ đóng gói cần thiết:
+# Debian/Ubuntu Linux, when required packaging tools are installed:
 jpackage --type deb --name HelloBytecode --input input --main-jar hello-app.jar --dest dist
 ```
 
-Các dòng trên là **lựa chọn minh họa cho từng nền tảng**, không chạy tuần tự tất cả trên một máy. Định dạng yêu cầu bộ công cụ bổ trợ khác nhau theo OS/JDK (ví dụ WiX trên Windows hoặc các công cụ build package trên Linux). Xem `jpackage --help` trên môi trường thực để kiểm tra tùy chọn và prerequisites.
+These lines are **illustrative options per platform**, not all executed sequentially on one machine. Each format requires different auxiliary tools per OS/JDK (such as WiX on Windows or package-building tools on Linux). Check `jpackage --help` in the real environment for options and prerequisites.
 
-**Không có hỗ trợ đóng gói cross-platform trực tiếp**: bạn phải build gói tương thích trên hệ điều hành đích. Tạo Windows MSI trên Linux bằng đúng `jpackage` không phải một tính năng chuẩn được công cụ hứa hẹn.
+**There is no direct cross-platform packaging support**: build compatible packages on the target OS itself. Producing a Windows MSI on Linux directly with `jpackage` is not a standard promised feature.
 
-Installer có thể cài shortcut, tích hợp menu, cung cấp thông tin app, hoặc thực hiện các bước cài đặt/hủy cài đặt của OS. Đây là **tính năng phân phối**, không phải một phép chuyển Java bytecode sang native machine code.
+An installer can install shortcuts, add menu integration, supply app metadata, or run OS install/uninstall steps. This is a **distribution feature**, not a conversion of Java bytecode into native machine code.
 
-## 8. jlink tạo runtime — không biên dịch ứng dụng thành mã máy
+## 8. `jlink` Builds a Runtime — It Does Not Compile the App to Machine Code
 
-Một nhầm lẫn khác: vì `jpackage` gọi `jlink`, có người nghĩ `jlink` là compiler AOT. Điều đó không chính xác.
+Another misconception: because `jpackage` invokes `jlink`, some people assume `jlink` is an AOT compiler. That is incorrect.
 
-`jlink` tạo **custom Java runtime image** bằng cách ghép các module đã chọn cùng các thành phần Java runtime cần thiết. Một ứng dụng đơn giản chỉ dùng `java.base` có thể dùng:
+`jlink` creates a **custom Java runtime image** by assembling selected modules along with required Java runtime components. A simple application using only `java.base` can use:
 
 ```bash
 jlink --add-modules java.base --output custom-runtime
 ```
 
-Sau đó dùng runtime này cho `jpackage` nếu phù hợp:
+Then pass that runtime to `jpackage` if appropriate:
 
 ```bash
 jpackage --type app-image --name HelloBytecode --input input --main-jar hello-app.jar --runtime-image custom-runtime --dest dist
 ```
 
-**Không chạy câu lệnh `jpackage` thứ hai này vào cùng thư mục `dist/HelloBytecode` đã có từ mục 6** nếu chưa chọn đích riêng hoặc dọn có chủ đích. Hãy dùng một thư mục output khác khi muốn so sánh hai biến thể.
+**Do not run this second `jpackage` command into the existing `dist/HelloBytecode` directory from Section 6** without picking a separate destination or intentionally cleaning first. Use a different output directory when comparing variants.
 
-Cần nhớ:
+Keep in mind:
 
-- `--runtime-image` yêu cầu runtime image **phù hợp OS/CPU đích**.
-- Các module được thêm phải bao phủ nhu cầu thực của ứng dụng, thư viện phụ thuộc và service providers. Với ứng dụng lớn, phân tích module bằng `jdeps` và test đầy đủ trên chính image.
-- `jlink` không chuyển `lesson.packaging.HelloApp` thành machine code trước khi chạy; class vẫn nằm trong JAR.
-- Cách `jpackage` tự tạo runtime và cơ chế service bindings có thể thay đổi theo phiên bản JDK. Ví dụ, từ JDK 25, runtime image tự tạo bởi `jpackage` không tự ràng buộc toàn bộ service providers như trước; các ứng dụng dùng `ServiceLoader` nên kiểm tra rõ module/provider và cấu hình `--jlink-options --bind-services` khi cần. Đây là lưu ý hiện hành, **không** phải yêu cầu bắt buộc cho ví dụ `HelloApp` chỉ dùng `java.base`.
+- `--runtime-image` requires a runtime image **matching the target OS/CPU**.
+- Added modules must cover the real needs of the application, dependent libraries, and service providers. For larger apps, analyze modules with `jdeps` and test thoroughly on the image itself.
+- `jlink` does not turn `lesson.packaging.HelloApp` into machine code ahead of run time; classes remain in the JAR.
+- How `jpackage` automatically builds a runtime and handles service bindings can change across JDK versions. For example, starting in JDK 25, a runtime image auto-created by `jpackage` does not automatically bind all service providers as before; apps using `ServiceLoader` should explicitly verify modules/providers and configure `--jlink-options --bind-services` when needed. This is a current note, **not** a requirement for the `HelloApp` example that uses only `java.base`.
 
-`jdeps --print-module-deps input/hello-app.jar` có thể dùng để kiểm tra module dependency tĩnh. Tuy nhiên, với reflection, service loading hoặc optional features, phân tích tĩnh **chưa chắc nhận diện hết** nhu cầu runtime. Kiểm thử ứng dụng đã đóng gói vẫn rất quan trọng.
+`jdeps --print-module-deps input/hello-app.jar` can check static module dependencies. However, with reflection, service loading, or optional features, static analysis **may not detect every runtime need**. Testing the packaged app remains essential.
 
-## 9. Biên dịch native AOT là một con đường khác: GraalVM Native Image
+## 9. AOT Native Compilation Is a Different Path: GraalVM Native Image
 
-Nếu yêu cầu thực tế là **mã Java được biên dịch trước thành một native executable**, công cụ phù hợp có thể là **GraalVM Native Image**, không phải `jpackage`.
+If the real requirement is **Java code compiled ahead of time into a native executable**, the appropriate tool may be **GraalVM Native Image**, not `jpackage`.
 
-Với một GraalVM có công cụ `native-image` và native toolchain đầy đủ, bạn có thể thử từ JAR có `Main-Class` đã tạo:
+With a GraalVM installation including `native-image` and a complete native toolchain, you can try from the JAR that already has `Main-Class`:
 
 ```bash
 native-image -jar input/hello-app.jar hello-native
 ```
 
-Đây là **bước tùy chọn**, **không** có sẵn chỉ vì JDK 17 chuẩn được cài. Cú pháp và các prerequisites cần kiểm tra theo bản GraalVM mà bạn dùng. Sau khi build thành công, thường có `hello-native` trên Linux/macOS hoặc `hello-native.exe` trên Windows.
+This is an **optional step**, **not** included simply because a standard JDK 17 is installed. Check syntax and prerequisites against the GraalVM version you use. After a successful build, you typically get `hello-native` on Linux/macOS or `hello-native.exe` on Windows.
 
-Khi chạy executable được tạo từ ví dụ đơn giản, **stdout nghiệp vụ mong đợi vẫn là**:
+When running the executable built from this simple example, the **expected business stdout is still**:
 
 ```text
 message=Hello from Java
 sum=12
 ```
 
-Nhưng bên dưới, executable đã được Native Image **phân tích và biên dịch AOT** từ bytecode cùng các lớp/runtime cần thiết cho target. Nó không chạy bằng cách nạp JAR vào một JVM HotSpot đi kèm như bundle `jpackage`. Binary vẫn có thể phụ thuộc hệ điều hành và các thư viện native của môi trường, vì thế “native” **không tự có nghĩa hoàn toàn static hoặc chạy trên mọi OS**.
+Under the hood, however, Native Image **analyzed and AOT-compiled** the bytecode along with required classes/runtime support for the target. It does not run by loading a JAR into a bundled HotSpot JVM like a `jpackage` bundle. The binary can still depend on the OS and environment native libraries, so "native" **does not automatically mean completely static or runnable on every OS**.
 
-### Đừng xem AOT là lựa chọn luôn tốt hơn
+### Do Not Assume AOT Is Always Better
 
-GraalVM Native Image có thể giúp giảm thời gian khởi động hoặc bộ nhớ trong nhiều kịch bản, nhưng kết quả phụ thuộc ứng dụng và cấu hình. Quá trình build có thể tốn thời gian và RAM hơn; một số khả năng động của Java như reflection, dynamic class loading, proxy, resource access, JNI và khởi tạo tĩnh cần metadata hoặc cấu hình riêng.
+GraalVM Native Image can reduce startup time or memory footprint in many scenarios, but results depend on the application and configuration. Builds can consume more time and RAM; dynamic Java features such as reflection, dynamic class loading, proxies, resource access, JNI, and static initialization require explicit metadata or configuration.
 
-Ngược lại, ứng dụng chạy trên JVM có JIT có thể tối ưu tốt cho workload dài hạn. **Không suy ra một lựa chọn luôn nhanh hơn** chỉ vì nó chứa hay không chứa một file `.exe`; nên benchmark cold start, throughput, peak memory và latency dưới workload thực.
+Conversely, applications running on a JVM with JIT can optimize heavily for long-running workloads. **Do not assume one choice is always faster** simply because it does or does not have an `.exe` file; benchmark cold start, throughput, peak memory, and latency under realistic workloads.
 
-### Bảng tổng hợp
+### Summary Table
 
-| Đặc điểm | JAR chạy bằng JVM | Image/installer từ `jpackage` | Executable từ Native Image |
+| Feature | JAR Run on JVM | Image/Installer from `jpackage` | Executable from Native Image |
 | --- | --- | --- | --- |
-| Code ứng dụng chính | Bytecode `.class` | Bytecode trong JAR/module | Machine code được AOT compile |
-| Cơ chế chạy | JVM có sẵn | Runtime Java/JVM đi kèm | Native binary với runtime components của Native Image |
-| Cần cài Java riêng trên máy đích? | Thông thường **có** runtime phù hợp | **Không**, runtime được đóng kèm | **Không** cần JVM Java riêng, nhưng có thể cần thư viện OS |
-| Có launcher theo OS? | Không bắt buộc | **Có** | Executable native chính là điểm chạy |
-| Có thể tạo installer OS? | Cần công cụ khác hoặc quy trình bổ sung | **Có**, là mục đích của `jpackage` | Có thể đóng installer riêng; Native Image chủ yếu tạo binary |
-| Portability của artifact | Bytecode tương đối độc lập OS nếu dependencies không native | Image/installer đặc thù OS/kiến trúc | Binary đặc thù OS/kiến trúc |
-| Biên dịch app thành mã máy tại build? | **Không** | **Không** | **Có** |
-| Có thể dùng JIT trong runtime JVM? | **Có** | **Có** | Không chạy theo mô hình HotSpot/JIT thông thường |
+| Main app code | `.class` bytecode | Bytecode inside JAR/module | AOT-compiled machine code |
+| Execution mechanism | Pre-installed JVM | Bundled Java runtime/JVM | Native binary with Native Image runtime components |
+| Separate Java needed on target machine? | Typically **yes**, a compatible runtime | **No**, runtime is bundled | **No** separate Java JVM needed, though OS libraries may be required |
+| OS-specific launcher? | Not required | **Yes** | The native executable itself is the entry point |
+| Can create OS installer? | Requires other tools or steps | **Yes**, that is `jpackage`'s purpose | Can be wrapped in an installer separately; Native Image primarily builds the binary |
+| Artifact portability | Bytecode is relatively OS-independent if no native deps | Image/installer is OS/architecture-specific | Binary is OS/architecture-specific |
+| Compiled to machine code at build time? | **No** | **No** | **Yes** |
+| Can use JIT in a JVM runtime? | **Yes** | **Yes** | Does not run on the traditional HotSpot/JIT model |
 
-“Có runtime đi kèm” khác với “không cần runtime”. Image từ `jpackage` vẫn chạy **một Java runtime**, chỉ là runtime đã được phân phối cùng sản phẩm. Native Image cũng mang theo thành phần hỗ trợ thực thi riêng, nên tránh phát biểu quá đà rằng nó “không có runtime nào”.
+"Has a bundled runtime" differs from "needs no runtime." An image from `jpackage` still runs **a Java runtime**—just one distributed alongside the product. Native Image also carries its own runtime support components, so avoid overclaiming that it has "no runtime at all."
 
-## 10. Những kiểm chứng nên làm thay vì nhìn phần mở rộng file
+## 10. Verifications to Perform Instead of Looking at File Extensions
 
-### Kiểm tra JAR vẫn chứa class bytecode
+### Verify the JAR Still Contains Class Bytecode
 
 ```bash
 jar --list --file input/hello-app.jar
 javap -c -classpath input/hello-app.jar lesson.packaging.HelloApp
 ```
 
-Kết quả `javap` sẽ cho thấy JVM bytecode instructions. `jpackage` không sửa `.class` thành máy mã CPU trong JAR. Bạn có thể xem payload app trong image phù hợp để xác minh JAR vẫn hiện diện; đường dẫn cụ thể là chi tiết bố cục của phiên bản công cụ.
+`javap` output reveals JVM bytecode instructions. `jpackage` does not rewrite `.class` files into CPU machine code inside the JAR. You can inspect the app payload inside an image to confirm the JAR is still present; exact subpaths are layout details of the tool version.
 
-### Kiểm tra image chứa runtime
+### Verify the Image Contains a Runtime
 
-Mở thư mục image và tìm vùng chứa runtime Java; các layout điển hình ở mục 3 minh họa ý tưởng. Hãy thử chạy image **trên máy thử không cài Java riêng** nhưng cùng OS/architecture phù hợp: launcher vẫn có thể chạy nhờ runtime đi kèm (nếu các dependencies hệ điều hành khác đầy đủ).
+Open the image directory and locate the Java runtime area; typical layouts in Section 3 illustrate the idea. Try running the image **on a test machine without a separate Java installation** matching the OS/architecture: the launcher can still run thanks to the bundled runtime (assuming other OS dependencies are satisfied).
 
-### Kiểm tra Native Image thực sự là native binary
+### Verify Native Image Is Truly a Native Binary
 
-Dùng lệnh `native-image` để tạo binary rồi thử chạy **mà không gọi `java -jar` hay JVM launcher**. Trên Linux có thể dùng công cụ phân tích file native (`file`, `ldd` nếu phù hợp); trên Windows có thể xem PE metadata; trên macOS có thể kiểm tra định dạng Mach-O. Đây là bước điều tra artifact, không phải lý do bỏ kiểm thử nghiệp vụ.
+Use `native-image` to build a binary, then run it **without calling `java -jar` or a JVM launcher**. On Linux you can use native file inspection tools (`file`, `ldd` where appropriate); on Windows check PE metadata; on macOS inspect Mach-O format. This is an artifact-inspection check, not a substitute for business-logic testing.
 
-### Kiểm tra hiệu năng bằng số liệu
+### Verify Performance with Metrics
 
-Đo startup time, RSS/peak memory, warmup, throughput, kích thước bản phân phối và build time. So sánh cùng workload và target OS/CPU. **Đừng kết luận “EXE thì nhanh hơn JAR”** khi hai tệp có thể đều khởi động cùng JVM, hoặc khi kết quả đo chủ yếu phản ánh disk cache và antivirus.
+Measure startup time, RSS/peak memory, warmup, throughput, distribution size, and build time. Compare under identical workloads and target OS/CPU. **Never conclude "EXE is faster than JAR"** when both files may boot the same JVM, or when timings mainly reflect disk cache and antivirus scanning.
 
-## 11. Những lỗi thiết kế và kỳ vọng phổ biến
+## 11. Common Design Errors and Misplaced Expectations
 
-**1. “`jpackage` dịch Java sang mã máy.”** Không đúng. `jpackage` chuẩn bị launcher, runtime và ứng dụng để phân phối; `javac` đã tạo bytecode trước đó. Có native launcher không đồng nghĩa phần code nghiệp vụ đã AOT compile.
+**1. "`jpackage` compiles Java to machine code."** False. `jpackage` prepares a launcher, runtime, and application for distribution; `javac` already produced bytecode earlier. Having a native launcher does not mean business code was AOT-compiled.
 
-**2. “`jar` tạo chương trình chạy độc lập mà không cần Java.”** Không đúng. Manifest `Main-Class` chỉ định điểm vào cho `java -jar`; JVM vẫn cần ở máy chạy, trừ khi đóng runtime cùng ứng dụng bằng cách khác.
+**2. "`jar` creates a standalone program that needs no Java."** False. Manifest `Main-Class` indicates the entry point for `java -jar`; a JVM is still needed on the host unless a runtime is bundled separately.
 
-**3. “`javac` luôn biên dịch thành instruction của x86/ARM.”** Không đúng. `javac` thường tạo Java class bytecode. JIT có thể tạo machine code sau khi JVM bắt đầu chạy.
+**3. "`javac` always compiles to x86/ARM instructions."** False. `javac` produces Java class bytecode. JIT may produce machine code after the JVM starts running.
 
-**4. “Không phải cài JRE nghĩa là chương trình không dùng JVM.”** Không đúng. App image từ `jpackage` có thể chứa Java runtime/JVM riêng, nên người dùng không phải tự cài.
+**4. "Not having to install a JRE means the program doesn't use a JVM."** False. A `jpackage` app image can contain its own Java runtime/JVM so users do not install one separately.
 
-**5. “File `.exe` nào cũng là native-compiled Java.”** Không đúng. Installer, launcher và binary AOT có thể cùng mang phần mở rộng `.exe` nhưng chức năng khác nhau.
+**5. "Any `.exe` file is native-compiled Java."** False. Installers, launchers, and AOT binaries can all carry the `.exe` extension while serving different roles.
 
-**6. “Có thể build gói installer cho mọi OS trên một máy bằng `jpackage`.”** Không đúng theo cách công cụ chính thức hỗ trợ: build các format của mỗi nền tảng trên chính nền tảng đó, với toolchain tương ứng.
+**6. "You can build installers for every OS on one machine with `jpackage`."** False under official tool support: build each platform's formats on that platform itself with the matching toolchain.
 
-**7. “`jlink` tạo mã máy cho ứng dụng.”** Không đúng. `jlink` tạo custom Java runtime từ module; nó không chuyển toàn bộ logic của JAR thành native executable.
+**7. "`jlink` creates machine code for the application."** False. `jlink` creates a custom Java runtime from modules; it does not turn a JAR's logic into a native executable.
 
-**8. “Đóng gói giúp che giấu bytecode và tài sản trí tuệ hoàn toàn.”** Không đúng. Bytecode trong JAR vẫn có thể được giải nén và phân tích bằng công cụ JDK hoặc decompiler. Signing, obfuscation, kiểm soát quyền và threat model là những chủ đề riêng.
+**8. "Packaging completely hides bytecode and intellectual property."** False. Bytecode inside JARs can still be extracted and analyzed with JDK tools or decompilers. Signing, obfuscation, access control, and threat modeling are separate topics.
 
-**9. “Chỉ cần một JAR là đủ mọi dependency.”** Không đúng. Phải đóng đúng JAR phụ thuộc, native libraries, resources và cấu hình cần thiết. Một bản dựng thành công không chứng minh ứng dụng có đủ mọi tài nguyên runtime.
+**9. "One JAR automatically covers every dependency."** False. Required dependency JARs, native libraries, resources, and configs must be packaged properly. A successful build does not prove all runtime resources are present.
 
-**10. “Native Image luôn chạy nhanh hơn JVM.”** Không đúng như một định luật. Nó có ưu thế trong một số chỉ tiêu, còn JVM/JIT có thể thuận lợi ở workload khác; kiểm chứng bằng benchmark thực tế.
+**10. "Native Image always runs faster than the JVM."** False as a blanket rule. It excels in certain metrics, whereas JVM/JIT can win on other workloads; verify with real benchmarks.
 
-**11. “Installer được sinh ra là đã được ký số.”** Không đúng. Việc tạo installer không tự đảm bảo code signing, notarization, chính sách cập nhật, chứng nhận phát hành hoặc nguồn tải đáng tin. Cần một quy trình phát hành có kiểm soát.
+**11. "A generated installer is already code-signed."** False. Creating an installer does not automatically provide code signing, notarization, update policies, release certificates, or trusted download provenance. A controlled release pipeline is required.
 
-**12. “App image thay đổi được trên mọi OS chỉ bằng rename launcher.”** Không đúng. Runtime, native launcher, thư viện và installer gắn với OS/architecture. `HelloBytecode.exe` trên Windows không biến thành binary Linux khi đổi tên file.
+**12. "An app image works on any OS just by renaming the launcher."** False. Runtimes, native launchers, libraries, and installers are bound to OS/architecture. `HelloBytecode.exe` on Windows does not become a Linux binary when renamed.
 
-## 12. Khi nào chọn phương án nào?
+## 12. When to Choose Which Option?
 
-### Phát hành JAR
+### Distributing a JAR
 
-Chọn khi máy chủ hoặc môi trường đích **đã có Java runtime do tổ chức quản lý**, ứng dụng được triển khai qua container/orchestrator, hoặc pipeline đã có tooling quản lý JVM. Đây là lựa chọn phổ biến cho backend; Java bytecode không bị khóa vào một installer desktop riêng.
+Choose this when target servers or environments **already have an organization-managed Java runtime**, the app deploys via containers/orchestrators, or pipelines already manage the JVM. This is common for backends; Java bytecode is not locked into a desktop-specific installer.
 
-### Phát hành app image/installer với jpackage
+### Distributing an App Image / Installer with `jpackage`
 
-Chọn khi cần **người dùng desktop cài và khởi chạy thuận tiện** mà không tự quản lý Java runtime: icon, shortcut, installer OS và runtime đi kèm. Người dùng có thể thấy ứng dụng như một app thông thường nhưng ứng dụng vẫn chạy trên Java runtime đã đóng gói.
+Choose this when **desktop users need convenient installation and launching** without managing a Java runtime themselves: icons, shortcuts, OS installers, and a bundled runtime. Users perceive it as a regular app, even though it still runs on the bundled Java runtime.
 
-### Dùng GraalVM Native Image
+### Using GraalVM Native Image
 
-Cân nhắc khi có yêu cầu cụ thể về **cold start**, footprint, triển khai native binary hoặc môi trường runtime. Đầu tư kiểm tra tương thích reflection/resources/native libraries và đo hiệu năng thực. Không chọn chỉ vì muốn có `.exe`, bởi `jpackage` đã giải quyết bài toán tạo launcher/installer mà không cần AOT.
+Consider this when there are specific requirements around **cold start**, footprint, native binary deployment, or runtime constraints. Invest in verifying reflection/resources/native library compatibility and measuring real performance. Do not pick it just to get an `.exe`, since `jpackage` already solves launcher/installer creation without AOT.
 
-### Dùng jlink
+### Using `jlink`
 
-Dùng khi cần tự tạo một **Java runtime image gọn theo module**, có thể đóng chung với ứng dụng. Nó bổ sung cho `jpackage`; không phải đối thủ thay thế native-image AOT.
+Use when you want to assemble a **module-trimmed Java runtime image** to bundle alongside an application. It complements `jpackage`; it is not a competitor replacing AOT `native-image`.
 
-## 13. Bài thực hành có tiêu chí QA
+## 13. Practice Exercises with QA Criteria
 
-### Bài 1 — Ba cách chạy cùng bytecode
+### Exercise 1 — Three Ways to Run the Same Bytecode
 
-Từ `HelloApp.java`, thực hiện `javac`, tạo JAR có manifest, chạy bằng `java -cp` và `java -jar`. So sánh hai stdout; chúng phải cùng là:
+From `HelloApp.java`, run `javac`, create a JAR with a manifest, and run with `java -cp` and `java -jar`. Compare both stdouts; they must match:
 
 ```text
 message=Hello from Java
 sum=12
 ```
 
-Giải thích vì sao cả hai cách chạy đều sử dụng JVM dù command-line khác nhau.
+Explain why both runs still use the JVM despite different command-line invocations.
 
-### Bài 2 — Tạo application image
+### Exercise 2 — Creating an Application Image
 
-Dùng `jpackage --type app-image` tương ứng OS. Kiểm tra image có launcher, payload app và runtime; chạy launcher trên máy tương thích. Giải thích vì sao xuất hiện một file `.exe` hoặc executable launcher **không chứng minh toàn bộ ứng dụng đã AOT compile**.
+Use `jpackage --type app-image` for your OS. Verify the image contains a launcher, app payload, and runtime; run the launcher on a compatible machine. Explain why the appearance of an `.exe` file or executable launcher **does not prove the entire application was AOT-compiled**.
 
-### Bài 3 — Nhận diện JAR chứa bytecode
+### Exercise 3 — Identifying Bytecode Inside the JAR
 
-Dùng `jar --list` và `javap -c` trên JAR nguồn. Liệt kê ít nhất ba loại bytecode instruction hoặc thành phần JVM class bạn tìm thấy. Đặt câu hỏi: “Có lệnh nào từ `jar` hoặc `jpackage` đã dịch `HelloApp.total(...)` thành x86/ARM machine code chưa?”
+Run `jar --list` and `javap -c` on the source JAR. List at least three kinds of bytecode instructions or JVM class components you observe. Answer: "Did any command from `jar` or `jpackage` translate `HelloApp.total(...)` into x86/ARM machine code?"
 
-### Bài 4 — Native Image là lựa chọn độc lập
+### Exercise 4 — Native Image as an Independent Option
 
-Nếu có GraalVM Native Image, thử `native-image -jar input/hello-app.jar hello-native`. Ghi lại OS/architecture mục tiêu và các điều kiện build. So sánh artifact và runtime với app image từ `jpackage`. Nếu công cụ không được cài, chỉ cần mô tả đúng pipeline; không đánh dấu “đã build binary” giả.
+If GraalVM Native Image is available, try `native-image -jar input/hello-app.jar hello-native`. Record the target OS/architecture and build prerequisites. Compare the artifact and runtime against the `jpackage` app image. If the tool is not installed, accurately describe the pipeline without falsely marking "binary built."
 
-### Bài 5 — Installer hệ điều hành
+### Exercise 5 — Operating System Installer
 
-Trên OS phù hợp và với các prerequisites đã cài, tạo một gói installer (`msi`, `dmg`, `deb` hoặc `rpm`). Phân biệt launcher, app image và installer. Kiểm tra quy trình cài/gỡ ứng dụng, shortcut và quyền thay vì chỉ kiểm tra một file xuất hiện.
+On a matching OS with prerequisites installed, build an installer (`msi`, `dmg`, `deb`, or `rpm`). Distinguish launcher, app image, and installer. Test install/uninstall flows, shortcuts, and permissions instead of merely verifying a file appeared.
 
-### Bài 6 — Đọc hiểu một phát biểu sai
+### Exercise 6 — Evaluating an Incorrect Statement
 
-Đánh giá phát biểu: “Đã dùng `jpackage` xuất Windows EXE, vì vậy mã Java đã thành mã máy và ứng dụng không còn JVM.” Phân tích thành **hai khẳng định độc lập**: (a) việc có launcher EXE, (b) cơ chế thực thi bytecode và runtime. Đưa ra giải thích đúng, ngắn gọn.
+Evaluate the statement: "We used `jpackage` to output a Windows EXE, so the Java code is now machine code and the app no longer has a JVM." Break it down into **two independent claims**: (a) having an EXE launcher, and (b) bytecode and runtime execution mechanics. Provide a concise, accurate explanation.
 
-### Bài 7 — Hệ thống thực tế
+### Exercise 7 — Real-World System
 
-Giả sử một ứng dụng dùng `ServiceLoader`, JDBC driver và resource files. Lập checklist dependency khi đóng gói; kiểm tra runtime image/modules, service bindings, class path và resource loading. Giải thích vì sao việc tạo installer thành công không bảo đảm mọi nhánh chức năng chạy đúng.
+Suppose an application uses `ServiceLoader`, a JDBC driver, and resource files. Write a packaging dependency checklist covering runtime image/modules, service bindings, class path, and resource loading. Explain why a successful installer build does not guarantee all functional branches run correctly.
 
-**Tiêu chí hoàn thành:** Người học phải chỉ ra được **đầu vào, đầu ra, thời điểm biên dịch và cơ chế chạy** của từng công cụ, tự chạy được Java class/JAR/app image và không đồng nhất “đóng gói theo OS” với “biên dịch AOT thành mã máy”.
+**Completion criteria:** Learners must accurately state the **input, output, compilation timing, and execution mechanism** of each tool, be able to run a Java class/JAR/app image themselves, and never equate "OS packaging" with "AOT compilation to machine code."
 
-## 14. Tài liệu đối chiếu chính thức và hiện hành
+## 14. Official and Current References
 
-- [Oracle Java SE 17 — javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): biên dịch Java source thành class bytecode, tùy chọn `--release` và `-d`.
-- [Oracle Java SE 17 — jar](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): tạo archive, manifest và main class.
-- [Oracle Java SE 17 — jpackage](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): `--type app-image`, `--input`, `--main-jar`, `--runtime-image`, định dạng installer.
-- [Oracle Java SE 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html): cấu trúc application image, yêu cầu runtime, giới hạn build theo OS và cách tự tạo runtime với jlink.
-- [Oracle Java SE 17 — jlink](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html): tạo custom runtime image từ modules.
-- [Oracle Java SE 17 — java](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): chạy class, JAR và module bằng Java launcher.
-- [Oracle JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html): JAR là archive và manifest `Main-Class`.
-- [GraalVM Native Image — Reference Manual](https://www.graalvm.org/latest/reference-manual/native-image/): AOT từ bytecode thành native binary, runtime components và yêu cầu reachability metadata.
+- [Oracle Java SE 17 — javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): compiling Java source to class bytecode, `--release` and `-d` options.
+- [Oracle Java SE 17 — jar](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): creating archives, manifests, and main classes.
+- [Oracle Java SE 17 — jpackage](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): `--type app-image`, `--input`, `--main-jar`, `--runtime-image`, installer formats.
+- [Oracle Java SE 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html): application image structure, runtime requirements, per-OS build constraints, and building custom runtimes with `jlink`.
+- [Oracle Java SE 17 — jlink](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html): creating custom runtime images from modules.
+- [Oracle Java SE 17 — java](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): running classes, JARs, and modules with the Java launcher.
+- [Oracle JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html): JAR archive format and `Main-Class` manifest attribute.
+- [GraalVM Native Image — Reference Manual](https://www.graalvm.org/latest/reference-manual/native-image/): AOT from bytecode to native binary, runtime components, and reachability metadata requirements.
 
-**Ghi nhớ:** **`javac` tạo bytecode; `jar` lưu bytecode; `jpackage` phân phối ứng dụng cùng launcher và Java runtime; `native-image` mới là một công cụ AOT tạo native executable từ bytecode.** Một ứng dụng có thể có icon, installer và file `.exe` mà **mã Java vẫn chạy trên JVM đóng kèm**. Hãy phân biệt *đóng gói* với *biên dịch thành mã máy* bằng cách kiểm tra artifact và cơ chế chạy, không dựa vào phần mở rộng file.
+**Key takeaway:** **`javac` creates bytecode; `jar` packages bytecode; `jpackage` distributes an app with a launcher and Java runtime; `native-image` is an AOT tool that builds a native executable from bytecode.** An application can have an icon, an installer, and an `.exe` file while **Java code still runs on a bundled JVM**. Distinguish *packaging* from *compiling to machine code* by inspecting the artifact and execution mechanism, not by looking at file extensions.

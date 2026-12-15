@@ -1,40 +1,40 @@
-# Foreign Function and Memory API và trường hợp sử dụng trong Java 27
+# Foreign Function and Memory API and Use Cases in Java 27
 
-**Foreign Function and Memory API (FFM API)** cho phép chương trình Java truy cập những vùng nhớ bên trong hoặc bên ngoài Java heap và tương tác với các hàm trong thư viện native, chẳng hạn thư viện C. Trong Java 27, các thành phần chính nằm ở package **`java.lang.foreign`** của module `java.base`.
+The **Foreign Function and Memory API (FFM API)** allows a Java program to access memory regions inside or outside the Java heap and interact with functions in native libraries, such as C libraries. In Java 27, the core components reside in the **`java.lang.foreign`** package of the `java.base` module.
 
-FFM API được chuẩn hóa từ Java 22 (JEP 454); đây là một API hiện hành, không phải API incubator hoặc preview cần bật `--enable-preview`. Tuy nhiên, **một số thao tác liên kết/gọi mã native bị giới hạn quyền** vì có thể làm hỏng bộ nhớ hoặc khiến JVM gặp sự cố. Phải phân biệt các thao tác vùng nhớ thông thường với các thao tác native access bị hạn chế.
+The FFM API has been standardized since Java 22 (JEP 454); it is a current, stable API, not an incubator or preview API requiring `--enable-preview`. However, **certain native linking/invocation operations are restricted** because they can corrupt memory or cause the JVM to crash. Ordinary memory-region operations must be distinguished from restricted native-access operations.
 
-Bài thuộc chương **Bộ nhớ ngoài heap và mã native** trong lộ trình **Java 27 và các kiến thức liên quan**, tập trung vào điều kiện sử dụng, các khái niệm cốt lõi, ví dụ Java có thể chạy và những rủi ro phải kiểm soát. Chỉ sử dụng những cơ chế vẫn phù hợp với Java hiện đại.
+This lesson belongs to the **Off-Heap Memory and Native Code** chapter in the **Java 27 and Related Knowledge** track, focusing on usage conditions, core concepts, runnable Java examples, and risks that must be controlled. Only mechanisms that remain suitable for modern Java are used.
 
-## 1. FFM API giải quyết bài toán gì?
+## 1. What Problems Does the FFM API Solve?
 
-Trong một ứng dụng Java thông thường, đối tượng và mảng Java nằm trên heap do garbage collector (GC) quản lý. Nhưng có những tình huống cần làm việc trực tiếp với bộ nhớ native hoặc thư viện được viết bằng C/C++:
+In a typical Java application, Java objects and arrays reside on the heap managed by the garbage collector (GC). However, there are situations where working directly with native memory or libraries written in C/C++ is necessary:
 
-- Thư viện số học, đồ họa, nén, cơ sở dữ liệu, codec hoặc thư viện phần cứng cung cấp API dạng C.
-- Hệ thống lưu trữ dữ liệu nhị phân có layout cố định gồm các trường, offset và alignment.
-- Đọc những vùng dữ liệu lớn được ánh xạ trực tiếp từ tệp (*memory-mapped file*).
-- Chia sẻ các vùng nhớ native với mã ở bên ngoài JVM, theo một giao thức rõ ràng.
-- Tối ưu đường đi dữ liệu giữa mã Java và API native khi chi phí chuyển đổi đối tượng là đáng kể.
+- Numerical, graphics, compression, database, codec, or hardware libraries that expose C-style APIs.
+- Systems storing binary data with a fixed layout consisting of fields, offsets, and alignment.
+- Reading large data regions mapped directly from files (*memory-mapped files*).
+- Sharing native memory regions with code outside the JVM according to a clear protocol.
+- Optimizing the data path between Java code and native APIs when object conversion overhead is significant.
 
-FFM API kết hợp **hai khả năng độc lập nhưng bổ trợ nhau**:
+The FFM API combines **two independent yet complementary capabilities**:
 
-| Nhánh | Mục đích | Thành phần tiêu biểu |
+| Branch | Purpose | Representative Components |
 |---|---|---|
-| Foreign memory | Cấp phát, đọc, ghi, mô tả và quản lý vòng đời vùng nhớ | `MemorySegment`, `Arena`, `MemoryLayout`, `ValueLayout` |
-| Foreign function | Tìm hàm native, mô tả chữ ký ABI, gọi từ Java hoặc cho native gọi lại Java | `Linker`, `SymbolLookup`, `FunctionDescriptor`, `MethodHandle` |
+| Foreign memory | Allocate, read, write, describe, and manage the lifecycle of memory regions | `MemorySegment`, `Arena`, `MemoryLayout`, `ValueLayout` |
+| Foreign function | Look up native functions, describe ABI signatures, call from Java, or allow native code to call back into Java | `Linker`, `SymbolLookup`, `FunctionDescriptor`, `MethodHandle` |
 
-Một chương trình chỉ cần buffer off-heap có thể dùng **nhánh memory** mà không cần gọi một hàm C nào. Ngược lại, khi gọi hàm C nhận con trỏ, thường phải dùng cả hai nhánh để tạo và quản lý đối số trong native memory.
+A program that only needs off-heap buffers can use the **memory branch** without calling any C function. Conversely, when calling a C function that accepts a pointer, both branches are usually needed to create and manage arguments in native memory.
 
-### 1.1. FFM không đồng nghĩa với “tắt GC”
+### 1.1. FFM Does Not Mean "Disabling GC"
 
-Vùng nhớ native được cấp phát bởi `Arena` nằm ngoài Java heap, nhưng các **đối tượng Java mô tả vùng nhớ** vẫn tồn tại trên heap và GC vẫn hoạt động. FFM không làm mất nhu cầu quản lý tài nguyên; chỉ chuyển phần việc quản lý vòng đời vùng nhớ sang một cơ chế tường minh hơn.
+Native memory allocated by an `Arena` lies outside the Java heap, but the **Java objects describing those memory regions** still exist on the heap and the GC remains active. FFM does not eliminate the need for resource management; it simply shifts memory lifecycle management to a more explicit mechanism.
 
-Giảm áp lực heap trong một số workload không có nghĩa tổng bộ nhớ tiến trình giảm. Bộ nhớ off-heap vẫn chiếm RAM/virtual memory và có thể gây **out-of-memory ở mức hệ điều hành** nếu ứng dụng cấp phát quá mức.
+Reducing heap pressure in certain workloads does not mean total process memory decreases. Off-heap memory still consumes RAM/virtual memory and can cause an **operating-system-level out-of-memory** condition if the application over-allocates.
 
-### 1.2. Sơ đồ tổng quan
+### 1.2. Overview Diagram
 
 ~~~text
-          Ứng dụng Java 27
+          Java 27 Application
                   |
              java.lang.foreign
                   |
@@ -48,65 +48,65 @@ Giảm áp lực heap trong một số workload không có nghĩa tổng bộ nh
         |                    |
    MemoryLayout        FunctionDescriptor
         |                    |
-   đọc / ghi bytes      MethodHandle downcall
+   read / write bytes  MethodHandle downcall
         |                    |
         +----------+---------+
                    |
              Native memory
-              / thư viện C
+              / C library
 ~~~
 
-## 2. On-heap, off-heap và memory-mapped memory
+## 2. On-Heap, Off-Heap, and Memory-Mapped Memory
 
-Trước khi sử dụng FFM, cần phân biệt nơi lưu dữ liệu.
+Before using FFM, it is necessary to distinguish where data is stored.
 
-| Loại | Ví dụ | Ai quản lý vòng đời? | Trường hợp phù hợp |
+| Type | Example | Who Manages the Lifecycle? | Suitable Use Cases |
 |---|---|---|---|
-| On-heap | `byte[]`, `int[]`, object thông thường | JVM/GC | Phần lớn dữ liệu nghiệp vụ |
-| Heap-backed MemorySegment | `MemorySegment.ofArray(array)` | Mảng Java được giữ sống theo scope | Truy cập dữ liệu Java qua API segment |
-| Off-heap MemorySegment | `Arena.ofConfined().allocate(...)` | Arena và lifecycle do ứng dụng xác định | Buffer native, tương tác với API C |
-| Memory-mapped segment | `FileChannel.map(..., arena)` | File mapping gắn với scope của arena | Tệp nhị phân lớn, truy cập ngẫu nhiên |
-| Direct ByteBuffer | `ByteBuffer.allocateDirect(...)` | Cơ chế quản lý buffer trực tiếp | NIO/I/O và API hiện có dùng ByteBuffer |
+| On-heap | `byte[]`, `int[]`, ordinary objects | JVM/GC | Most business data |
+| Heap-backed MemorySegment | `MemorySegment.ofArray(array)` | Java array kept alive by scope | Accessing Java data via the segment API |
+| Off-heap MemorySegment | `Arena.ofConfined().allocate(...)` | Arena and lifecycle defined by the application | Native buffers, interacting with C APIs |
+| Memory-mapped segment | `FileChannel.map(..., arena)` | File mapping bound to the arena's scope | Large binary files, random access |
+| Direct ByteBuffer | `ByteBuffer.allocateDirect(...)` | Direct buffer management mechanism | NIO/I/O and existing APIs using ByteBuffer |
 
-**MemorySegment là mô hình truy cập**, không đồng nghĩa lúc nào cũng off-heap. Một `MemorySegment` có thể trỏ tới mảng nằm trên heap hoặc một vùng native bên ngoài heap. Đặc tính truy cập và tương tác native phụ thuộc nguồn tạo segment.
+**MemorySegment is an access model**, not synonymous with always being off-heap. A `MemorySegment` can point to an array on the heap or a native region outside the heap. Access characteristics and native interoperability depend on the segment's creation source.
 
-### 2.1. Tại sao không chỉ dùng byte[] hoặc ByteBuffer?
+### 2.1. Why Not Just Use byte[] or ByteBuffer?
 
-Mảng Java đơn giản, an toàn và thường là lựa chọn tốt nhất nếu dữ liệu chỉ phục vụ mã Java.
+Java arrays are simple, safe, and usually the best choice if the data only serves Java code.
 
-`ByteBuffer` vẫn là API hiện hành và phù hợp với nhiều thư viện NIO. FFM hữu ích hơn khi cần:
+`ByteBuffer` remains a current API and fits many NIO libraries. FFM is more useful when you need to:
 
-- Mô tả một cấu trúc dữ liệu phức tạp theo `MemoryLayout`.
-- Kiểm soát thời gian thu hồi vùng nhớ native bằng `Arena`.
-- Tương tác với con trỏ và hàm C bằng `Linker`.
-- Truy cập cùng loại dữ liệu thông qua heap/native segments với API tương đồng.
-- Sử dụng con trỏ hoặc hàm callback native có hợp đồng rõ ràng.
+- Describe a complex data structure using `MemoryLayout`.
+- Control when native memory is reclaimed using `Arena`.
+- Interact with pointers and C functions using `Linker`.
+- Access the same kind of data through heap/native segments with a uniform API.
+- Use native pointers or callbacks with a clear contract.
 
-Không nên đổi mọi `byte[]` sang off-heap chỉ vì cho rằng mã native luôn nhanh hơn. Trước tiên cần đo lường và xem xét chi phí cấp phát, copy, bounds checking, cleanup và complexity.
+Do not convert every `byte[]` to off-heap merely assuming native code is always faster. First measure and evaluate allocation, copying, bounds checking, cleanup, and complexity costs.
 
-## 3. Các kiểu dữ liệu chính trong java.lang.foreign
+## 3. Core Types in java.lang.foreign
 
-| API | Chức năng |
+| API | Function |
 |---|---|
-| `Arena` | Cấp phát native memory, kiểm soát phạm vi sống và thread ownership |
-| `MemorySegment` | Đại diện vùng byte liên tục, hỗ trợ đọc/ghi, slicing, copy, so sánh |
-| `MemorySegment.Scope` | Mô tả lifetime/khả năng truy cập theo scope |
-| `MemoryLayout` | Mô tả kích thước, alignment và cấu trúc vùng nhớ |
-| `ValueLayout` | Mô tả giá trị đơn như int, long, float, địa chỉ |
-| `SequenceLayout` | Nhiều phần tử cùng layout |
-| `StructLayout`, `UnionLayout` | Mô tả tổng hợp kiểu struct và union |
-| `PaddingLayout` | Mô tả khoảng đệm, thường dùng để đảm bảo alignment |
-| `AddressLayout` | Mô tả giá trị địa chỉ/con trỏ native |
-| `Linker` | Chuyển chữ ký hàm native thành method handle (downcall) hoặc upcall stub |
-| `SymbolLookup` | Tìm địa chỉ hàm hoặc biến được export bởi thư viện |
-| `FunctionDescriptor` | Mô tả tham số và kiểu trả về của hàm theo ABI |
-| `MethodHandle` | Đại diện một lời gọi hàm; thuộc `java.lang.invoke` |
+| `Arena` | Allocates native memory, controls lifetime scope and thread ownership |
+| `MemorySegment` | Represents a contiguous region of bytes, supporting read/write, slicing, copying, comparison |
+| `MemorySegment.Scope` | Describes lifetime/accessibility according to scope |
+| `MemoryLayout` | Describes size, alignment, and structure of a memory region |
+| `ValueLayout` | Describes a single value such as int, long, float, address |
+| `SequenceLayout` | Multiple elements of the same layout |
+| `StructLayout`, `UnionLayout` | Composite descriptions of struct and union types |
+| `PaddingLayout` | Describes padding space, typically used to ensure alignment |
+| `AddressLayout` | Describes a native address/pointer value |
+| `Linker` | Converts a native function signature into a method handle (downcall) or upcall stub |
+| `SymbolLookup` | Finds the address of a function or variable exported by a library |
+| `FunctionDescriptor` | Describes parameters and return type of a function according to the ABI |
+| `MethodHandle` | Represents a function invocation; belongs to `java.lang.invoke` |
 
-FFM không cần một dependency bên ngoài để dùng các API lõi. Với module Java tự khai báo, `java.lang.foreign` nằm trong `java.base` nên không cần thêm `requires` riêng cho FFM.
+FFM does not require an external dependency to use the core APIs. For modular Java applications, `java.lang.foreign` resides in `java.base`, so no separate `requires` directive is needed for FFM.
 
-## 4. Ví dụ đầu tiên: cấp phát và truy cập mảng int off-heap
+## 4. First Example: Allocating and Accessing an Off-Heap int Array
 
-Đây là ví dụ **chạy hoàn chỉnh** chỉ dùng nhánh foreign memory, không cần load thư viện native hoặc gọi downcall.
+This is a **complete runnable** example using only the foreign memory branch, without needing to load a native library or make a downcall.
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -136,71 +136,71 @@ public class OffHeapIntegers {
                 sum += numbers.getAtIndex(ValueLayout.JAVA_INT, i);
             }
 
-            System.out.println("Số byte = " + numbers.byteSize());
-            System.out.println("Tổng = " + sum);
-        } // Arena đóng và native memory được giải phóng.
+            System.out.println("Byte count = " + numbers.byteSize());
+            System.out.println("Sum = " + sum);
+        } // Arena closes and native memory is freed.
     }
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Số byte = 40
-Tổng = 450
+Byte count = 40
+Sum = 450
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `ValueLayout.JAVA_INT.byteSize()` là 4 byte; mười số nguyên dùng 40 byte.
-2. `Math.multiplyExact` giúp phát hiện tràn số ở phép tính kích thước thay vì âm thầm cấp phát sai.
-3. `Arena.ofConfined()` tạo scope được sở hữu bởi thread hiện tại.
-4. `arena.allocate(bytes, alignment)` trả một segment native được căn chỉnh theo layout yêu cầu.
-5. `setAtIndex` và `getAtIndex` dùng **chỉ số phần tử**, không phải offset byte.
-6. Khi thoát try-with-resources, arena đóng, mọi segment do arena quản lý không còn được truy cập hợp lệ.
+1. `ValueLayout.JAVA_INT.byteSize()` is 4 bytes; ten integers use 40 bytes.
+2. `Math.multiplyExact` helps detect integer overflow in size calculations instead of silently allocating the wrong size.
+3. `Arena.ofConfined()` creates a scope owned by the current thread.
+4. `arena.allocate(bytes, alignment)` returns a native segment aligned to the requested layout.
+5. `setAtIndex` and `getAtIndex` use **element indices**, not byte offsets.
+6. Upon exiting try-with-resources, the arena closes and any segment managed by the arena can no longer be validly accessed.
 
-### 4.1. Lệnh biên dịch/chạy
+### 4.1. Compile/Run Commands
 
 ~~~shell
 javac --release 27 -encoding UTF-8 OffHeapIntegers.java
 java OffHeapIntegers
 ~~~
 
-Ví dụ này không gọi restricted native methods nên **không cần `--enable-native-access`** chỉ để cấp phát và truy cập off-heap segment qua `Arena`.
+This example does not call restricted native methods, so **`--enable-native-access` is not required** merely to allocate and access off-heap segments via `Arena`.
 
-**Lưu ý:** Nếu đang sử dụng một JDK thấp hơn 27 để chạy thử độc lập, hãy chọn `--release` phù hợp với JDK thực tế. Các API FFM ổn định đã có từ Java 22.
+**Note:** If you are using a JDK earlier than 27 to run standalone tests, choose `--release` matching your actual JDK. Stable FFM APIs have been available since Java 22.
 
-## 5. Arena: chủ sở hữu vòng đời native memory
+## 5. Arena: Lifecycle Owner of Native Memory
 
-`Arena` kết hợp hai trách nhiệm: **cấp phát** và **giữ cho vùng nhớ hợp lệ trong một phạm vi sống nhất định**. Bốn loại arena quan trọng trong Java 27:
+`Arena` combines two responsibilities: **allocating** and **keeping memory valid within a defined lifetime scope**. Four important arena types in Java 27:
 
-| Loại arena | Có thể đóng thủ công? | Nhiều thread cùng truy cập? | Vòng đời |
+| Arena Type | Can Be Closed Manually? | Concurrent Multi-Thread Access? | Lifecycle |
 |---|---|---|---|
-| `Arena.ofConfined()` | Có | Không, chỉ owner thread | Đến khi owner đóng |
-| `Arena.ofShared()` | Có | Có | Đến khi đóng sau khi hoàn tất truy cập |
-| `Arena.ofAuto()` | Không | Có | Do GC quản lý, thời điểm thu hồi không xác định |
-| `Arena.global()` | Không | Có | Tồn tại đến hết vòng đời tiến trình |
+| `Arena.ofConfined()` | Yes | No, owner thread only | Until closed by owner |
+| `Arena.ofShared()` | Yes | Yes | Until closed after access completes |
+| `Arena.ofAuto()` | No | Yes | Managed by GC, indeterminate reclamation time |
+| `Arena.global()` | No | Yes | Lives for the lifetime of the process |
 
-### 5.1. Confined arena: ưu tiên cho công việc cục bộ
+### 5.1. Confined Arena: Preferred for Local Work
 
 ~~~java
 try (Arena arena = Arena.ofConfined()) {
     MemorySegment segment = arena.allocate(1024);
     segment.set(ValueLayout.JAVA_BYTE, 0, (byte) 42);
 }
-// Vùng nhớ đã được giải phóng, không dùng segment nữa.
+// Memory has been freed; do not use segment anymore.
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Vòng đời rõ ràng.
-- Được dùng cùng try-with-resources.
-- Không có tranh chấp truy cập giữa nhiều thread.
-- Kiểm soát thời điểm thu hồi dễ hiểu.
+- Clear lifecycle.
+- Works with try-with-resources.
+- No cross-thread access contention.
+- Easy-to-reason-about reclamation timing.
 
-Đây thường là điểm khởi đầu phù hợp khi một tác vụ đơn luồng cần buffer native tạm.
+This is usually the right starting point when a single-threaded task needs a temporary native buffer.
 
-### 5.2. Shared arena: dùng được giữa các thread, nhưng không tự đồng bộ dữ liệu
+### 5.2. Shared Arena: Usable Across Threads, but Does Not Automatically Synchronize Data
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -220,7 +220,7 @@ public class SharedArenaExample {
                     segment.set(ValueLayout.JAVA_LONG, 0, 123L)
             );
 
-            // join tạo thứ tự hoàn thành/visibility cho ví dụ này.
+            // join establishes completion order/visibility for this example.
             writer.join();
 
             System.out.println(
@@ -231,40 +231,40 @@ public class SharedArenaExample {
 }
 ~~~
 
-Shared arena cho phép các thread khác nhau truy cập segment và có thể đóng từ thread bất kỳ, nhưng **không tự tạo mutual exclusion hoặc làm các phép đọc/ghi cạnh tranh trở nên có thứ tự**.
+A shared arena allows different threads to access a segment and can be closed from any thread, but it **does not automatically provide mutual exclusion or order competing reads/writes**.
 
-Nếu hai thread cùng thực hiện read-modify-write trên một vị trí, cần thiết kế memory ordering/atomicity phù hợp, chẳng hạn dùng `VarHandle` với các access mode thích hợp, lock hoặc phân vùng dữ liệu. Với native memory, còn phải chú ý những yêu cầu memory ordering của thư viện native; thông thường Java Memory Model cho dữ liệu trên heap không tự bảo đảm mọi tương tác với mã C.
+If two threads perform read-modify-write on the same location, you must design appropriate memory ordering/atomicity, such as using a `VarHandle` with suitable access modes, locks, or data partitioning. With native memory, you must also observe the memory-ordering requirements of native libraries; typically, the Java Memory Model for heap data does not automatically guarantee all interactions with C code.
 
-### 5.3. Automatic arena: GC quản lý, không có thời điểm giải phóng xác định
+### 5.3. Automatic Arena: GC-Managed, Without Deterministic Release Time
 
 ~~~java
 MemorySegment segment = Arena.ofAuto().allocate(4096);
 segment.set(ValueLayout.JAVA_BYTE, 0, (byte) 7);
 ~~~
 
-Arena tự động có thể được thu hồi sau khi arena và những segment liên quan không còn reachable. **Không dựa vào thời điểm GC cụ thể** để quyết định khi nào bộ nhớ đã được giải phóng.
+An automatic arena can be reclaimed after the arena and its associated segments become unreachable. **Do not rely on a specific GC timing** to decide when memory has been released.
 
-Vì không được đóng thủ công, automatic arena không phù hợp nếu cần bảo đảm giải phóng ngay cuối request hoặc transaction.
+Because it cannot be closed manually, an automatic arena is unsuitable if you must guarantee immediate release at the end of a request or transaction.
 
-### 5.4. Global arena: không dùng cho cấp phát lặp lại không giới hạn
+### 5.4. Global Arena: Do Not Use for Unbounded Repeated Allocations
 
 ~~~java
 MemorySegment segment = Arena.global().allocate(256);
 ~~~
 
-Vùng nhớ được cấp phát qua global arena **không được giải phóng bằng việc đóng arena** và tồn tại cho đến hết vòng đời tiến trình. Chỉ phù hợp cho tài nguyên cần tồn tại toàn chương trình với kích thước đã kiểm soát.
+Memory allocated through the global arena **is not freed by closing the arena** and persists for the lifetime of the process. It is only suitable for resources that need to exist for the entire program with a controlled size.
 
-**Không dùng global arena làm vùng cấp phát mặc định cho mỗi HTTP request**, vì sẽ tích lũy bộ nhớ native theo thời gian.
+**Do not use the global arena as the default allocator for every HTTP request**, as native memory will accumulate over time.
 
-## 6. Ba bảo đảm truy cập: bounds, lifetime và confinement
+## 6. Three Access Guarantees: Bounds, Lifetime, and Confinement
 
-FFM bảo vệ những thao tác Java trực tiếp qua `MemorySegment` bằng các kiểm tra:
+FFM protects direct Java operations through `MemorySegment` with these checks:
 
-1. **Spatial safety (bounds):** offset hoặc độ dài truy cập không được vượt khỏi phạm vi segment.
-2. **Temporal safety (lifetime):** không được truy cập vùng nhớ sau khi scope đã đóng.
-3. **Thread confinement:** segment thuộc confined arena chỉ cho phép owner thread truy cập.
+1. **Spatial safety (bounds):** the offset or access length must not exceed the segment's range.
+2. **Temporal safety (lifetime):** memory must not be accessed after the scope has closed.
+3. **Thread confinement:** a segment belonging to a confined arena only permits the owner thread to access it.
 
-### 6.1. Truy cập quá biên
+### 6.1. Out-of-Bounds Access
 
 ~~~java
 try (Arena arena = Arena.ofConfined()) {
@@ -272,15 +272,15 @@ try (Arena arena = Arena.ofConfined()) {
 
     segment.set(ValueLayout.JAVA_INT, 0, 42);
 
-    // Thao tác sau vượt quá kích thước segment:
+    // The following operation exceeds the segment size:
     // segment.get(ValueLayout.JAVA_INT, 4);
     // -> IndexOutOfBoundsException
 }
 ~~~
 
-Một `int` cần 4 byte. Với segment dài 4 byte, offset 0 là hợp lệ; offset 4 sẽ yêu cầu đọc các byte ở ngoài đoạn [0, 4).
+An `int` requires 4 bytes. For a 4-byte segment, offset 0 is valid; offset 4 would attempt to read bytes outside the `[0, 4)` range.
 
-### 6.2. Use-after-close bị ngăn ở lớp MemorySegment
+### 6.2. Use-After-Close Is Prevented at the MemorySegment Layer
 
 ~~~java
 MemorySegment segment;
@@ -292,15 +292,15 @@ try (Arena arena = Arena.ofConfined()) {
 
 try {
     segment.get(ValueLayout.JAVA_INT, 0);
-    throw new AssertionError("Không được truy cập sau close");
+    throw new AssertionError("Must not access after close");
 } catch (IllegalStateException expected) {
-    System.out.println("Segment đã hết thời gian sống");
+    System.out.println("Segment lifetime has ended");
 }
 ~~~
 
-Kiểm tra này có giá trị cho các thao tác segment hợp lệ của Java. Nó **không đảm bảo một thư viện native sẽ tôn trọng** chiều dài hay lifetime của con trỏ được trao cho nó.
+This check applies to valid Java segment operations. It **does not guarantee that a native library will respect** the length or lifetime of a pointer handed to it.
 
-### 6.3. Truy cập sai thread
+### 6.3. Wrong-Thread Access
 
 ~~~java
 try (Arena arena = Arena.ofConfined()) {
@@ -310,7 +310,7 @@ try (Arena arena = Arena.ofConfined()) {
         try {
             segment.get(ValueLayout.JAVA_LONG, 0);
         } catch (java.lang.WrongThreadException expected) {
-            System.out.println("Sai owner thread");
+            System.out.println("Wrong owner thread");
         }
     });
 
@@ -318,15 +318,15 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ~~~
 
-Ví dụ này cần đặt trong phương thức có thể khai báo `throws InterruptedException`. Khi một thread khác truy cập segment thuộc confined arena, API kiểm tra và có thể ném `WrongThreadException`.
+This example must be placed inside a method that can declare `throws InterruptedException`. When another thread accesses a segment belonging to a confined arena, the API checks and can throw `WrongThreadException`.
 
-**Điểm giới hạn an toàn:** một khi vùng nhớ native đã được trao cho một hàm C, mã C có thể làm sai con trỏ, vượt biên, ghi vào vùng đã giải phóng hoặc crash JVM. Do đó, FFM cải thiện an toàn ở ranh giới Java nhưng **không làm mã native trở nên memory-safe**.
+**Safety boundary:** once native memory has been handed to a C function, C code can corrupt pointers, go out of bounds, write into freed memory, or crash the JVM. Therefore, FFM improves safety at the Java boundary but **does not make native code memory-safe**.
 
-## 7. ValueLayout: đọc, ghi, alignment và byte order
+## 7. ValueLayout: Reading, Writing, Alignment, and Byte Order
 
-`ValueLayout` mô tả kiểu giá trị, kích thước, alignment và thứ tự byte. Ví dụ:
+`ValueLayout` describes a value's type, size, alignment, and byte order. Examples:
 
-| Layout | Carrier Java | Số byte |
+| Layout | Java Carrier | Byte Count |
 |---|---|---|
 | `JAVA_BYTE` | `byte` | 1 |
 | `JAVA_SHORT` | `short` | 2 |
@@ -334,11 +334,11 @@ Ví dụ này cần đặt trong phương thức có thể khai báo `throws Int
 | `JAVA_LONG` | `long` | 8 |
 | `JAVA_FLOAT` | `float` | 4 |
 | `JAVA_DOUBLE` | `double` | 8 |
-| `ADDRESS` | `MemorySegment` | Phụ thuộc kiến trúc, thường 8 trên 64-bit |
+| `ADDRESS` | `MemorySegment` | Architecture-dependent, typically 8 on 64-bit |
 
-Các hằng layout Java dùng **native byte order** theo nền tảng. Không được suy rằng mọi file/network protocol dùng cùng byte order với máy.
+Java layout constants use the platform's **native byte order**. Do not assume every file or network protocol uses the same byte order as the machine.
 
-### 7.1. Phân biệt byte offset và index
+### 7.1. Distinguishing Byte Offset from Index
 
 ~~~java
 try (Arena arena = Arena.ofConfined()) {
@@ -356,9 +356,9 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ~~~
 
-`getAtIndex(..., 1)` truy cập phần tử thứ hai; `get(..., 4)` truy cập offset 4 byte. Nhầm hai hệ tọa độ sẽ gây lỗi dữ liệu hoặc truy cập ngoài biên.
+`getAtIndex(..., 1)` accesses the second element; `get(..., 4)` accesses byte offset 4. Confusing the two coordinate systems causes data errors or out-of-bounds access.
 
-### 7.2. Chọn byte order tường minh cho định dạng nhị phân
+### 7.2. Choosing Explicit Byte Order for Binary Formats
 
 ~~~java
 import java.nio.ByteOrder;
@@ -382,19 +382,19 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ~~~
 
-Với network protocol, metadata từ file hay thiết bị, **endianness phải theo đặc tả của dữ liệu**, không theo máy đang chạy.
+For network protocols, file metadata, or devices, **endianness must follow the data specification**, not the host machine.
 
-### 7.3. Alignment không phải tùy chọn hình thức
+### 7.3. Alignment Is Not Cosmetic
 
-`ValueLayout.JAVA_INT` có alignment 4 byte. Một truy cập kiểu int ở địa chỉ/offset không đáp ứng alignment có thể bị từ chối ngay từ API Java. Khi dữ liệu trên wire cố ý đóng gói không căn chỉnh, có thể sử dụng layout `JAVA_INT_UNALIGNED` hoặc layout được cấu hình thích hợp, nhưng cần hiểu hiệu quả và ràng buộc kiến trúc.
+`ValueLayout.JAVA_INT` has a 4-byte alignment. An int access at an address/offset that does not satisfy alignment may be rejected directly by the Java API. When wire data is intentionally packed unaligned, you can use `JAVA_INT_UNALIGNED` or an appropriately configured layout, but you need to understand performance and architecture constraints.
 
-Không tự đặt alignment thấp cho một struct C chỉ để làm code chạy được; phải theo ABI chính xác của thư viện native.
+Do not arbitrarily lower alignment for a C struct just to make the code run; you must follow the exact ABI of the native library.
 
-## 8. MemoryLayout: mô tả array, struct và padding
+## 8. MemoryLayout: Describing Arrays, Structs, and Padding
 
-Một `MemoryLayout` nói rõ cách các trường nằm trong vùng nhớ. Điều này đặc biệt hữu ích khi trao đổi cấu trúc nhị phân cố định hoặc ánh xạ C struct.
+A `MemoryLayout` specifies how fields are arranged in memory. This is especially useful when exchanging fixed binary structures or mapping C structs.
 
-### 8.1. SequenceLayout cho mảng đồng nhất
+### 8.1. SequenceLayout for Homogeneous Arrays
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -425,9 +425,9 @@ public class SequenceLayoutDemo {
 }
 ~~~
 
-### 8.2. StructLayout và padding
+### 8.2. StructLayout and Padding
 
-Xét cấu trúc C trên **ABI có sizeof(int) = 4 và alignof(int) = 4**:
+Consider a C struct on an **ABI where sizeof(int) = 4 and alignof(int) = 4**:
 
 ~~~c
 struct Record {
@@ -436,17 +436,17 @@ struct Record {
 };
 ~~~
 
-Một layout thông dụng của ABI này là:
+A common layout for this ABI is:
 
 ~~~text
-Offset  Size  Trường
+Offset  Size  Field
 0       1     kind
 1       3     padding
 4       4     value
-Tổng    8 byte
+Total   8 bytes
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -485,13 +485,13 @@ public class StructLayoutDemo {
 }
 ~~~
 
-**Không phải mọi C ABI đều có cùng padding.** Trên nền tảng khác, cách căn chỉnh một struct có thể thay đổi. Khi làm việc với thư viện C thực tế, layout phải khớp chính xác compiler, ABI, kiến trúc, packing và kiểu dữ liệu của thư viện.
+**Not all C ABIs have the same padding.** On another platform, struct alignment may change. When working with an actual C library, the layout must precisely match the library's compiler, ABI, architecture, packing, and data types.
 
-Không nên suy đoán dựa trên Java primitive size nếu C struct sử dụng kiểu như `long`, `size_t`, bitfield, packed struct hoặc union.
+Do not guess based on Java primitive sizes if a C struct uses types like `long`, `size_t`, bitfields, packed structs, or unions.
 
-### 8.3. Layout path và VarHandle
+### 8.3. Layout Paths and VarHandle
 
-`MemoryLayout` cho phép tìm offset và tạo `VarHandle` để thao tác một field theo tên:
+`MemoryLayout` allows finding offsets and creating a `VarHandle` to manipulate a field by name:
 
 ~~~java
 var valueHandle = recordLayout.varHandle(
@@ -503,13 +503,13 @@ int result = (int) valueHandle.get(record, 0L);
 System.out.println(result); // 500
 ~~~
 
-Đoạn này dùng các biến `recordLayout` và `record` từ ví dụ trước, trong khi arena còn sống. `0L` là offset cơ sở của struct. Đối với layout lồng nhau hoặc sequence layout, tọa độ của VarHandle có thể có thêm index; cần đọc method type và layout path thay vì đoán thứ tự đối số.
+This snippet uses the `recordLayout` and `record` variables from the previous example while the arena is still alive. `0L` is the base offset of the struct. For nested layouts or sequence layouts, the VarHandle's coordinates may include additional indices; inspect the method type and layout path instead of guessing argument order.
 
-## 9. Slice, copy và view của MemorySegment
+## 9. MemorySegment Slices, Copies, and Views
 
-Các thao tác trên segment cho phép làm việc với một phần của vùng nhớ mà không nhất thiết tạo thêm native allocation.
+Segment operations let you work with a portion of memory without necessarily creating another native allocation.
 
-### 9.1. asSlice tạo view, không sở hữu bộ nhớ riêng
+### 9.1. asSlice Creates a View, Not Separate Memory Ownership
 
 ~~~java
 try (Arena arena = Arena.ofConfined()) {
@@ -527,9 +527,9 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ~~~
 
-Slice dùng chung backing region và scope với segment gốc. Nếu arena đóng, **slice cũng hết hiệu lực**. Đừng trả slice ra ngoài phương thức khi arena bị đóng ở cuối phương thức, rồi kỳ vọng caller vẫn có thể truy cập.
+A slice shares the backing region and scope with the original segment. If the arena closes, **the slice also becomes invalid**. Do not return a slice from a method whose arena is closed at the end of the method and expect the caller to still access it.
 
-### 9.2. Copy dữ liệu giữa các segment
+### 9.2. Copying Data Between Segments
 
 ~~~java
 try (Arena arena = Arena.ofConfined()) {
@@ -546,9 +546,9 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ~~~
 
-`MemorySegment.copy` cần cả nguồn và đích hợp lệ, đủ phạm vi và không vi phạm thread-confinement. Việc copy byte không tự giải quyết chuyện **data race** nếu có thread khác đồng thời sửa dữ liệu.
+`MemorySegment.copy` requires both source and target to be valid, within bounds, and free of thread-confinement violations. Copying bytes does not automatically resolve **data races** if another thread concurrently modifies the data.
 
-### 9.3. Heap segment không nhất thiết copy mảng
+### 9.3. Heap Segments Do Not Necessarily Copy Arrays
 
 ~~~java
 int[] values = {10, 20, 30};
@@ -559,22 +559,22 @@ heapSegment.setAtIndex(ValueLayout.JAVA_INT, 1, 99);
 System.out.println(values[1]); // 99
 ~~~
 
-Segment này là **view trên mảng Java**, không phải buffer native mới được cấp phát. Thay đổi qua segment tác động lên mảng và ngược lại.
+This segment is a **view over the Java array**, not a newly allocated native buffer. Modifications through the segment affect the array and vice versa.
 
-### 9.4. Tương tác với ByteBuffer
+### 9.4. Interoperating with ByteBuffer
 
-FFM có `MemorySegment.ofBuffer(buffer)` và `segment.asByteBuffer()` để tích hợp với mã sử dụng NIO. Tuy nhiên cần chú ý:
+FFM provides `MemorySegment.ofBuffer(buffer)` and `segment.asByteBuffer()` to integrate with NIO-based code. However, note:
 
-- Một segment xuất phát từ `ByteBuffer` có thể là heap hoặc native tùy backing buffer.
-- Segment được tạo từ buffer tuân theo vị trí `position`/`limit` tại lúc tạo.
-- Khi tạo ByteBuffer view từ segment, lifetime của segment vẫn quan trọng; đừng truy cập buffer sau khi arena đóng.
-- Tránh giả định mọi segment có thể biểu diễn bằng một ByteBuffer nếu kích thước vượt giới hạn của API ByteBuffer.
+- A segment derived from a `ByteBuffer` can be heap or native depending on the backing buffer.
+- A segment created from a buffer respects its `position`/`limit` at the time of creation.
+- When creating a ByteBuffer view from a segment, the segment's lifetime still matters; do not access the buffer after the arena closes.
+- Avoid assuming every segment can be represented as a ByteBuffer if its size exceeds the ByteBuffer API's limit.
 
-## 10. Memory-mapped file: ánh xạ dữ liệu từ tệp vào một segment
+## 10. Memory-Mapped Files: Mapping File Data into a Segment
 
-Trong các ứng dụng phân tích tệp nhị phân, việc đọc bằng `Files.readAllBytes(...)` có thể không phù hợp nếu tệp rất lớn. Java 27 hỗ trợ ánh xạ một phần tệp thành `MemorySegment` thông qua `FileChannel.map(..., Arena)`.
+In applications that parse binary files, reading via `Files.readAllBytes(...)` may be unsuitable if the file is very large. Java 27 supports mapping a portion of a file into a `MemorySegment` via `FileChannel.map(..., Arena)`.
 
-Ví dụ **chạy độc lập** này ánh xạ một tệp nhỏ để minh họa cú pháp:
+This **standalone runnable** example maps a small file to demonstrate the syntax:
 
 ~~~java
 import java.io.IOException;
@@ -624,51 +624,51 @@ public class MappedFileDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 First = 1
 Last  = 8
 ~~~
 
-Ánh xạ file cho phép truy cập một vùng dữ liệu như bộ nhớ; hệ điều hành có thể nạp các trang vào RAM theo nhu cầu. **Không có nghĩa toàn bộ dữ liệu được nạp sẵn hoặc không còn I/O**.
+File mapping lets you access a data region like memory; the operating system can page data into RAM on demand. **It does not mean all data is preloaded or that no I/O occurs.**
 
-### 10.1. Khi nào nên dùng file mapping?
+### 10.1. When Should File Mapping Be Used?
 
-Phù hợp để cân nhắc khi:
+Worth considering when:
 
-- Tệp rất lớn, cần truy cập ngẫu nhiên đến các record theo offset.
-- Có nhiều lượt đọc trên cùng một vùng dữ liệu.
-- Muốn đọc header/index/record nhị phân mà không tự xây dựng lớp đệm quá phức tạp.
+- The file is very large and random access to records by offset is needed.
+- There are multiple read passes over the same data region.
+- You want to read binary headers/indices/records without building an overly complex buffering layer.
 
-Không nhất thiết phù hợp khi:
+Not necessarily suitable when:
 
-- Chỉ đọc tuần tự một lần trên tệp nhỏ.
-- Dữ liệu đến từ một network stream, không phải file.
-- Cần logic transaction/locking phức tạp mà file mapping không cung cấp.
-- Tệp có thể bị sửa/truncate đồng thời bởi tiến trình khác.
+- Only doing a single sequential read on a small file.
+- Data comes from a network stream rather than a file.
+- Complex transaction/locking logic is required that file mapping does not provide.
+- The file may be concurrently modified or truncated by another process.
 
-Nếu mapping có quyền ghi, cần hiểu rõ `force()`, flush, độ bền dữ liệu, thời điểm đóng scope và tính nhất quán với thay đổi từ tiến trình khác. Memory mapping không tự biến thao tác cập nhật thành transaction.
+If the mapping is writable, you must understand `force()`, flushing, durability, scope closing time, and consistency with changes from other processes. Memory mapping does not automatically turn updates into transactions.
 
-### 10.2. Quy tắc vòng đời
+### 10.2. Lifecycle Rules
 
-Mapped segment gắn với arena truyền vào `FileChannel.map(...)`. Khi arena đóng, mapping liên quan không còn hợp lệ cho truy cập Java. Không giữ tham chiếu segment để sử dụng sau khi đóng.
+A mapped segment is tied to the arena passed into `FileChannel.map(...)`. When the arena closes, the associated mapping is no longer valid for Java access. Do not keep segment references to use after closing.
 
-Cần phối hợp vòng đời với file handle, tài nguyên hệ điều hành và những thread đang truy cập segment. Tệp có thể bị thu nhỏ hoặc thay đổi ngoài JVM; FFM bounds check không phải cơ chế khóa tệp thay cho ứng dụng.
+Coordinate the lifecycle with file handles, OS resources, and threads accessing the segment. Files can be shrunk or modified outside the JVM; FFM bounds checks are not a file-locking mechanism for the application.
 
-## 11. Từ Java gọi hàm native: downcall
+## 11. Calling Native Functions from Java: Downcall
 
-**Downcall** là lời gọi từ Java sang một hàm trong thư viện native.
+A **downcall** is a call from Java to a function in a native library.
 
-Các bước:
+Steps:
 
-1. Tạo `Linker` cho ABI của nền tảng.
-2. Tìm symbol bằng `SymbolLookup`.
-3. Xác định chính xác chữ ký hàm C qua `FunctionDescriptor`.
-4. Tạo `MethodHandle` bằng `Linker.downcallHandle(...)`.
-5. Chuẩn bị các tham số native, thường là `MemorySegment`.
-6. Gọi `MethodHandle` với carrier Java tương ứng.
-7. Giải phóng tài nguyên theo vòng đời arena và hợp đồng thư viện C.
+1. Obtain a `Linker` for the platform ABI.
+2. Look up the symbol using `SymbolLookup`.
+3. Specify the exact C function signature via `FunctionDescriptor`.
+4. Create a `MethodHandle` using `Linker.downcallHandle(...)`.
+5. Prepare native arguments, typically as `MemorySegment`.
+6. Invoke the `MethodHandle` with the corresponding Java carriers.
+7. Release resources according to the arena's lifecycle and the C library's contract.
 
 ~~~text
 Java method
@@ -689,23 +689,23 @@ MethodHandle.invokeExact(...)
 C ABI / native function
 ~~~
 
-### 11.1. FunctionDescriptor mô tả kiểu native, không chỉ kiểu Java
+### 11.1. FunctionDescriptor Describes Native Types, Not Just Java Types
 
-Hàm C:
+The C function:
 
 ~~~c
 size_t strlen(const char *s);
 ~~~
 
-có một tham số con trỏ và trả về `size_t`. Để tạo downcall, cần mô tả **ABI type** của `size_t` và của con trỏ. Trên ABI 64-bit phổ biến, `size_t` tương ứng một giá trị 64-bit, còn con trỏ dùng `ValueLayout.ADDRESS`.
+has one pointer parameter and returns `size_t`. To create a downcall, you must describe the **ABI type** of `size_t` and of the pointer. On common 64-bit ABIs, `size_t` corresponds to a 64-bit value, and a pointer uses `ValueLayout.ADDRESS`.
 
-Điểm quan trọng: **C `long` không phải lúc nào cũng có kích thước như Java `long`**. Ví dụ trên Windows 64-bit, `long` trong mô hình dữ liệu thông dụng dài 32 bit, trong khi Java `long` là 64 bit. Đừng map tất cả C `long` sang `ValueLayout.JAVA_LONG` chỉ vì tên giống nhau.
+Crucial point: **C `long` is not always the same size as Java `long`**. For example, on 64-bit Windows, `long` in the common data model is 32 bits, whereas Java `long` is 64 bits. Do not map every C `long` to `ValueLayout.JAVA_LONG` just because the names match.
 
-`Linker.canonicalLayouts()` cung cấp những layout tương ứng với các kiểu C thông dụng của ABI hiện tại, chẳng hạn `size_t`, `long` và `int`. Hãy sử dụng metadata ABI thay vì đoán khi xây binding thư viện có tính di động.
+`Linker.canonicalLayouts()` provides layouts corresponding to common C types for the current ABI, such as `size_t`, `long`, and `int`. Use ABI metadata instead of guessing when building portable library bindings.
 
-## 12. Ví dụ hoàn chỉnh: gọi C strlen từ Java 27
+## 12. Complete Example: Calling C strlen from Java 27
 
-Ví dụ sau phù hợp với các nền tảng **64-bit có hàm `strlen` xuất hiện trong default symbol lookup của native linker**. Đây là một minh họa downcall tương tự ví dụ trong tài liệu JDK; khả năng tìm được symbol và chi tiết ABI vẫn phụ thuộc OS/JDK.
+The following example applies to **64-bit platforms where the `strlen` function appears in the native linker's default symbol lookup**. This is a downcall illustration similar to the JDK documentation example; symbol availability and ABI details still depend on the OS/JDK.
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -723,7 +723,7 @@ public class NativeStrlenDemo {
         SymbolLookup symbols = linker.defaultLookup();
         MemorySegment function = symbols.findOrThrow("strlen");
 
-        // Chữ ký minh họa cho ABI 64-bit:
+        // Illustrative signature for a 64-bit ABI:
         // size_t strlen(const char *text);
         FunctionDescriptor signature = FunctionDescriptor.of(
                 ValueLayout.JAVA_LONG,
@@ -736,36 +736,36 @@ public class NativeStrlenDemo {
         );
 
         try (Arena arena = Arena.ofConfined()) {
-            // UTF-8 và byte kết thúc NUL.
+            // UTF-8 and NUL terminator byte.
             MemorySegment text = arena.allocateFrom("Hello FFM");
 
             long length = (long) strlen.invokeExact(text);
 
-            System.out.println("Số byte = " + length);
+            System.out.println("Byte count = " + length);
         }
     }
 }
 ~~~
 
-Kết quả mong đợi trên nền tảng phù hợp:
+Expected output on a matching platform:
 
 ~~~text
-Số byte = 9
+Byte count = 9
 ~~~
 
-Giải thích:
+Explanation:
 
-- `Linker.nativeLinker()` dùng ABI native của hệ thống.
-- `defaultLookup()` tìm trong tập thư viện phổ biến mà linker công bố, không có cam kết mọi symbol đều xuất hiện trên mọi OS.
-- `findOrThrow("strlen")` trả một **symbol address** ở dạng segment; nếu không tìm được, nó ném ngoại lệ.
-- `FunctionDescriptor.of(JAVA_LONG, ADDRESS)` mô tả kiểu trả về 64-bit và tham số con trỏ trong ABI được minh họa.
-- `downcallHandle` tạo một method handle gọi hàm native; đây là **restricted method**.
-- `arena.allocateFrom("Hello FFM")` tạo chuỗi C null-terminated theo UTF-8.
-- `invokeExact(text)` gọi native function với chữ ký chính xác, trả về Java `long`.
+- `Linker.nativeLinker()` uses the system's native ABI.
+- `defaultLookup()` searches in a common set of libraries exposed by the linker, without guaranteeing every symbol appears on every OS.
+- `findOrThrow("strlen")` returns a **symbol address** as a segment; if not found, it throws an exception.
+- `FunctionDescriptor.of(JAVA_LONG, ADDRESS)` describes a 64-bit return type and a pointer parameter in the illustrated ABI.
+- `downcallHandle` creates a method handle that invokes the native function; this is a **restricted method**.
+- `arena.allocateFrom("Hello FFM")` creates a UTF-8 null-terminated C string.
+- `invokeExact(text)` calls the native function with the exact signature, returning a Java `long`.
 
-**Lưu ý Unicode:** `strlen` đếm **byte trước NUL**, không đếm code point hay ký tự Java. Nếu truyền một chuỗi tiếng Việt UTF-8, số byte có thể lớn hơn `String.length()`. Nếu chuỗi Java chứa ký tự NUL ở giữa, C `strlen` chỉ nhìn phần trước byte NUL đầu tiên.
+**Unicode note:** `strlen` counts **bytes before NUL**, not code points or Java characters. If you pass a UTF-8 Vietnamese string, the byte count can exceed `String.length()`. If a Java string contains an embedded NUL character, C `strlen` only sees the portion before the first NUL byte.
 
-### 12.1. Biên dịch và chạy với quyền native access
+### 12.1. Compiling and Running with Native Access Permission
 
 ~~~shell
 javac --release 27 -encoding UTF-8 NativeStrlenDemo.java
@@ -773,17 +773,17 @@ javac --release 27 -encoding UTF-8 NativeStrlenDemo.java
 java --enable-native-access=ALL-UNNAMED NativeStrlenDemo
 ~~~
 
-`ALL-UNNAMED` cho phép những class chạy trên **class path** gọi restricted native methods. Khi triển khai ứng dụng dưới dạng named module, nên cấp quyền hạn chế hơn theo tên module:
+`ALL-UNNAMED` allows classes running on the **class path** to call restricted native methods. When deploying an application as a named module, grant narrower permission by module name:
 
 ~~~shell
 java --enable-native-access=com.example.ffi --module-path mods --module com.example.ffi/com.example.ffi.Main
 ~~~
 
-Lệnh module là cú pháp minh họa cho một ứng dụng modular đã được đóng gói sẵn; nó không dùng trực tiếp class `NativeStrlenDemo` ở default package.
+The module command illustrates syntax for an already packaged modular application; it does not directly use the `NativeStrlenDemo` class in the default package.
 
-**Không cần `--enable-preview` để dùng FFM API ổn định.** Quyền native access và bật preview là hai cơ chế hoàn toàn khác nhau.
+**`--enable-preview` is not needed to use the stable FFM API.** Native access permission and enabling preview are two completely different mechanisms.
 
-### 12.2. Khác biệt giữa byte count và character count
+### 12.2. Difference Between Byte Count and Character Count
 
 ~~~java
 String text = "Việt Nam";
@@ -797,20 +797,20 @@ System.out.println(javaUnits);
 System.out.println(utf8Bytes);
 ~~~
 
-Số lượng UTF-16 code units và số byte UTF-8 có thể khác nhau. Việc ứng dụng truyền chuỗi cho C cần tuân thủ **encoding và kiểu chuỗi mà API native yêu cầu**: không phải thư viện C nào cũng nhận UTF-8 null-terminated.
+The number of UTF-16 code units and UTF-8 bytes can differ. Applications passing strings to C must follow the **encoding and string representation required by the native API**: not every C library accepts null-terminated UTF-8.
 
-## 13. Portability: ABI và symbol phải khớp nền tảng
+## 13. Portability: ABI and Symbols Must Match the Platform
 
-Một binding native có thể chạy trên Linux x64 nhưng không chạy trên Windows x64 hoặc ARM64 nếu:
+A native binding might run on Linux x64 yet fail on Windows x64 or ARM64 if:
 
-- Tên thư viện và quy tắc load khác nhau.
-- Tên symbol thay đổi hoặc thư viện không export symbol.
-- Kiểu C `long`, `size_t`, `wchar_t` có kích thước khác.
-- Struct có padding, bitfield, alignment khác.
-- Calling convention, variadic arguments hoặc C++ name mangling khác.
-- Native library được biên dịch với compiler/runtime không tương thích.
+- Library names and loading rules differ.
+- Symbol names change or the library does not export the symbol.
+- C types `long`, `size_t`, and `wchar_t` have different sizes.
+- Structs have different padding, bitfields, or alignment.
+- Calling conventions, variadic arguments, or C++ name mangling differ.
+- The native library was compiled with an incompatible compiler/runtime.
 
-### 13.1. Kiểm tra canonical layout theo linker
+### 13.1. Inspecting Canonical Layouts via the Linker
 
 ~~~java
 import java.lang.foreign.Linker;
@@ -834,11 +834,11 @@ public class NativeLayoutInfo {
 }
 ~~~
 
-Khi xây `FunctionDescriptor`, cần dùng layout đúng carrier Java theo ABI. `MethodHandle.invokeExact` kiểm tra **method type chính xác**; nếu carrier không trùng, có thể gặp `WrongMethodTypeException` hoặc lỗi tạo handle.
+When building a `FunctionDescriptor`, use layouts with the correct Java carriers for the ABI. `MethodHandle.invokeExact` checks the **exact method type**; if carriers do not match, you may get `WrongMethodTypeException` or handle creation errors.
 
-Với thư viện C phức tạp, đừng viết mọi binding bằng tay chỉ dựa trên header đọc lướt. Cần kiểm tra đúng header phiên bản, ABI, macro, struct layout và symbol thực tế.
+For complex C libraries, do not write all bindings by hand just by skimming headers. Verify the exact header version, ABI, macros, struct layouts, and actual symbols.
 
-### 13.2. Library lookup theo tên hoặc path
+### 13.2. Library Lookup by Name or Path
 
 ~~~java
 try (Arena arena = Arena.ofConfined()) {
@@ -850,42 +850,42 @@ try (Arena arena = Arena.ofConfined()) {
     MemorySegment address =
             lookup.findOrThrow("example_function");
 
-    // Cần FunctionDescriptor chính xác trước khi downcall.
+    // An accurate FunctionDescriptor is needed before downcall.
 }
 ~~~
 
-Đây là đoạn minh họa API: tên thư viện và symbol chỉ là placeholder. `libraryLookup` là **restricted method**; cách phân giải tên thư viện do OS/JDK quyết định. Đừng cho input không tin cậy trực tiếp kiểm soát tên/path thư viện sẽ load.
+This is an API illustration snippet: the library name and symbol are placeholders only. `libraryLookup` is a **restricted method**; how the library name is resolved depends on the OS/JDK. Do not let untrusted input directly control the name/path of the library to be loaded.
 
-Một overload khác nhận `Path` để trỏ đến một file thư viện cụ thể; nếu dùng, phải kiểm tra đường dẫn nguồn gốc thư viện, chữ ký/checksum, quyền file và kiến trúc tương thích.
+Another overload accepts a `Path` pointing to a specific library file; if used, verify the library's source path, signature/checksum, file permissions, and compatible architecture.
 
-### 13.3. defaultLookup, libraryLookup và loaderLookup khác nhau
+### 13.3. defaultLookup, libraryLookup, and loaderLookup Differ
 
-| Lookup | Nguồn symbol |
+| Lookup | Symbol Source |
 |---|---|
-| `linker.defaultLookup()` | Tập thư viện native phổ biến mà linker công bố |
-| `SymbolLookup.libraryLookup(name/path, arena)` | Thư viện chỉ định, được load và gắn lifetime với arena |
-| `SymbolLookup.loaderLookup()` | Những thư viện đã được load thông qua JNI và liên kết với class loader của caller |
+| `linker.defaultLookup()` | Set of common native libraries exposed by the linker |
+| `SymbolLookup.libraryLookup(name/path, arena)` | Specified library, loaded and bound in lifetime to the arena |
+| `SymbolLookup.loaderLookup()` | Libraries loaded via JNI and associated with the caller's class loader |
 
-Không giả định một thư viện được load bởi `libraryLookup` sẽ tự động xuất hiện trong `loaderLookup`. `libraryLookup` và `loaderLookup` có phạm vi và vòng đời khác nhau.
+Do not assume a library loaded via `libraryLookup` will automatically appear in `loaderLookup`. `libraryLookup` and `loaderLookup` have different scopes and lifecycles.
 
-## 14. Restricted methods và --enable-native-access
+## 14. Restricted Methods and --enable-native-access
 
-Một số thao tác FFM có thể khiến JVM mất tính toàn vẹn nếu người gọi cung cấp thông tin sai. Vì vậy, Java 27 áp dụng cơ chế **restricted native access** cho những phương thức quan trọng.
+Certain FFM operations can compromise JVM integrity if the caller supplies incorrect information. Therefore, Java 27 enforces a **restricted native access** mechanism for critical methods.
 
-Ví dụ:
+Examples:
 
-- `Linker.downcallHandle(...)`: tạo entry point để gọi một hàm native.
-- `Linker.upcallStub(...)`: tạo callback function pointer cho native gọi Java.
-- `SymbolLookup.libraryLookup(...)`: load thư viện native.
-- `MemorySegment.reinterpret(...)`: thay đổi cách hiểu phạm vi/vòng đời con trỏ.
-- `AddressLayout.withTargetLayout(...)`: cho phép dereference con trỏ theo target layout.
-- `System.load(...)` và `System.loadLibrary(...)` cũng liên quan đến cơ chế kiểm soát native access.
+- `Linker.downcallHandle(...)`: creates an entry point to call a native function.
+- `Linker.upcallStub(...)`: creates a callback function pointer for native code to call Java.
+- `SymbolLookup.libraryLookup(...)`: loads a native library.
+- `MemorySegment.reinterpret(...)`: changes how a pointer's bounds/lifetime are interpreted.
+- `AddressLayout.withTargetLayout(...)`: allows dereferencing a pointer according to a target layout.
+- `System.load(...)` and `System.loadLibrary(...)` are also subject to the native access control mechanism.
 
-Ngược lại, các thao tác thông thường như `Arena.ofConfined()`, `arena.allocate(...)`, `MemorySegment.get(...)`, `set(...)`, `asSlice(...)` **không phải cứ dùng là cần bật native access**.
+By contrast, ordinary operations such as `Arena.ofConfined()`, `arena.allocate(...)`, `MemorySegment.get(...)`, `set(...)`, and `asSlice(...)` **do not require enabling native access merely to use them**.
 
-### 14.1. Bật quyền một cách có chủ đích
+### 14.1. Granting Permission Deliberately
 
-Chương trình trên class path:
+Program on the class path:
 
 ~~~shell
 java --enable-native-access=ALL-UNNAMED NativeStrlenDemo
@@ -897,40 +897,40 @@ Named module:
 java --enable-native-access=com.example.ffi --module-path mods --module com.example.ffi
 ~~~
 
-Ưu tiên cấp quyền cho **module cụ thể** thay vì `ALL-UNNAMED` nếu có thể. Đây là một hàng rào tin cậy: FFM restricted methods cho phép tương tác với mã native bên ngoài các bảo đảm an toàn thông thường của Java.
+Prefer granting permission to **specific modules** rather than `ALL-UNNAMED` whenever possible. This is a trust boundary: FFM restricted methods allow interacting with native code outside Java's normal safety guarantees.
 
-### 14.2. Hành vi khi không cấp quyền
+### 14.2. Behavior When Permission Is Not Granted
 
-Tài liệu Java SE 27 mô tả `--illegal-native-access` với các chế độ:
+Java SE 27 documentation describes `--illegal-native-access` with these modes:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `allow` | Cho phép thao tác không được cấp quyền, không cảnh báo |
-| `warn` | Cho phép nhưng cảnh báo; là chế độ mặc định được tài liệu Java 27 công bố |
-| `deny` | Không cho thao tác; có thể ném `IllegalCallerException` |
+| `allow` | Permits ungranted operations without warning |
+| `warn` | Permits but warns; the documented default mode in Java 27 |
+| `deny` | Disallows the operation; may throw `IllegalCallerException` |
 
-`deny` được dự kiến trở thành mặc định ở một bản JDK sau này. **Không viết ứng dụng dựa trên việc cảnh báo có nghĩa thao tác sẽ luôn được cho phép.** Trong build và triển khai, cấp native access rõ ràng cho code thực sự cần và có thể thử với:
+`deny` is planned to become the default in a future JDK release. **Do not write applications assuming that a warning means the operation will always remain permitted.** In builds and deployments, explicitly grant native access to code that truly needs it, and test with:
 
 ~~~shell
 java --illegal-native-access=deny --enable-native-access=ALL-UNNAMED NativeStrlenDemo
 ~~~
 
-Đây là cách kiểm tra ứng dụng đã liệt kê đầy đủ những vùng code cần quyền native hay chưa, không phải lời khuyên bật `ALL-UNNAMED` cho mọi ứng dụng.
+This checks whether the application has listed all code areas needing native access, not a recommendation to enable `ALL-UNNAMED` for every application.
 
-### 14.3. Bật quyền không khiến native code an toàn
+### 14.3. Granting Permission Does Not Make Native Code Safe
 
-`--enable-native-access` là **cho phép sử dụng khả năng rủi ro**, không phải chế độ bảo vệ bộ nhớ. Khi một thư viện C nhận con trỏ không hợp lệ, ghi vượt vùng nhớ hoặc dùng sai ABI, ứng dụng vẫn có thể:
+`--enable-native-access` is **permission to use risky capabilities**, not a memory-protection mode. When a C library receives an invalid pointer, writes out of bounds, or uses the wrong ABI, the application can still:
 
-- Crash toàn JVM.
-- Ghi hỏng native heap hoặc dữ liệu trong tiến trình.
-- Thực thi hành vi ngoài dự kiến.
-- Rò rỉ địa chỉ/buffer có dữ liệu nhạy cảm.
+- Crash the entire JVM.
+- Corrupt the native heap or process data.
+- Execute unintended behavior.
+- Leak addresses/buffers containing sensitive data.
 
-Chỉ load thư viện từ nguồn được tin cậy và có quy trình phát hành/kiểm định phù hợp. Với code native không tin cậy, phân tách tiến trình (process isolation) có thể là biện pháp bảo vệ mạnh hơn so với chỉ kiểm tra trong một JVM.
+Only load libraries from trusted sources with proper release/verification processes. For untrusted native code, process isolation can be a stronger safeguard than relying solely on checks within one JVM.
 
-## 15. Upcall: cho mã native gọi lại Java
+## 15. Upcall: Allowing Native Code to Call Back into Java
 
-**Upcall** là chiều ngược với downcall: mã native nhận một function pointer trỏ tới đoạn mã Java thông qua một **upcall stub** do `Linker` tạo.
+An **upcall** is the reverse direction of a downcall: native code receives a function pointer pointing to Java code via an **upcall stub** created by `Linker`.
 
 ~~~text
                    Downcall
@@ -939,21 +939,21 @@ Java <-------------------------------- Native callback
                    Upcall
 ~~~
 
-Tình huống:
+Scenarios:
 
-- Thư viện C hỗ trợ callback xử lý từng record.
-- Hàm native nhận comparator như `qsort`.
-- API native báo tiến độ hoặc sự kiện cho Java.
+- A C library supports a callback to process each record.
+- A native function accepts a comparator such as `qsort`.
+- A native API reports progress or events back to Java.
 
-### 15.1. Tạo stub cho hàm comparator
+### 15.1. Creating a Stub for a Comparator Function
 
-Ví dụ khái niệm, minh họa chữ ký:
+Conceptual example illustrating the signature:
 
 ~~~c
 int compare(const int *left, const int *right);
 ~~~
 
-Java có thể tạo callback với `MethodHandle` và `FunctionDescriptor` tương thích. Ví dụ này chỉ **tạo stub**, không giả định thư viện nào đã gọi nó:
+Java can create a callback with a compatible `MethodHandle` and `FunctionDescriptor`. This example only **creates the stub**, without assuming any library has invoked it:
 
 ~~~java
 import java.lang.foreign.AddressLayout;
@@ -1013,229 +1013,229 @@ public class NativeCallbackExample {
                     + callbackPointer.address()
             );
 
-            // Thực tế sẽ truyền callbackPointer cho hàm C.
-            // Không cho native giữ con trỏ sau khi arena đóng.
+            // In practice, callbackPointer would be passed to a C function.
+            // Do not let native code retain the pointer after the arena closes.
         }
     }
 }
 ~~~
 
-Chạy cần cấp native access do `upcallStub` và `withTargetLayout` bị hạn chế:
+Running requires native access permission because `upcallStub` and `withTargetLayout` are restricted:
 
 ~~~shell
 javac --release 27 -encoding UTF-8 NativeCallbackExample.java
 java --enable-native-access=ALL-UNNAMED NativeCallbackExample
 ~~~
 
-Những lưu ý nghiêm trọng:
+Critical caveats:
 
-- Cần dùng **đúng ABI** và descriptor cho callback.
-- Upcall có thể được thực thi bởi một thread do thư viện native tạo; shared arena cho phép truy cập stub từ nhiều thread nhưng không làm trạng thái trong callback tự thread-safe.
-- Nếu callback Java ném ngoại lệ không được xử lý, **JVM có thể chấm dứt đột ngột** theo hợp đồng của `Linker.upcallStub`.
-- Callback cần bắt lỗi, biến lỗi thành giá trị kết quả hoặc trạng thái mà native API hiểu, không để exception thoát sang C.
-- Không đóng arena trước khi chắc chắn native library không còn giữ hoặc gọi function pointer.
+- You must use the **exact ABI** and descriptor for the callback.
+- An upcall can be executed by a thread created by the native library; a shared arena permits accessing the stub from multiple threads, but does not make state inside the callback thread-safe.
+- If a Java callback throws an unhandled exception, **the JVM may terminate abruptly** per the `Linker.upcallStub` contract.
+- The callback must catch errors and turn them into return values or statuses understood by the native API, never letting exceptions escape to C.
+- Do not close the arena until you are sure the native library no longer retains or invokes the function pointer.
 
-Ví dụ tạo stub **không phải** hướng dẫn dùng comparator này trực tiếp cho mọi C library; cần đối chiếu typedef callback và alignment/kiểu dữ liệu thực tế.
+This stub-creation example is **not** a guide to using this comparator directly for every C library; check the actual callback typedef and data alignment/types.
 
-## 16. Con trỏ native và trách nhiệm quản lý ownership
+## 16. Native Pointers and Ownership Responsibilities
 
-Trong C API, một hàm có thể:
+In a C API, a function may:
 
-1. Nhận con trỏ nhưng **chỉ đọc** trong khi lời gọi chưa kết thúc.
-2. Giữ con trỏ lại để xử lý **bất đồng bộ sau khi hàm trả về**.
-3. Cấp phát một vùng nhớ và trả con trỏ cho caller.
-4. Yêu cầu caller trả vùng nhớ bằng một hàm giải phóng riêng.
-5. Trả con trỏ tới dữ liệu thuộc sở hữu của thư viện, **không được tự free**.
+1. Receive a pointer and **only read** from it before the call finishes.
+2. Retain the pointer for **asynchronous processing after the function returns**.
+3. Allocate a memory region and return a pointer to the caller.
+4. Require the caller to free the memory using a dedicated release function.
+5. Return a pointer to library-owned internal data that **must not be freed by the caller**.
 
-Đây là các hợp đồng **khác nhau**, không thể suy ra từ kiểu `MemorySegment` đơn thuần.
+These are **different contracts** and cannot be inferred from the `MemorySegment` type alone.
 
-### 16.1. Ownership matrix
+### 16.1. Ownership Matrix
 
-| C API | Ownership | Điều ứng dụng Java cần làm |
+| C API | Ownership | What the Java Application Must Do |
 |---|---|---|
-| Hàm chỉ dùng buffer trong lời gọi | Caller giữ buffer | Arena phải sống đến khi downcall trả về |
-| Hàm giữ pointer để xử lý async | Caller hoặc thư viện theo hợp đồng | Giữ arena còn sống tới khi native xác nhận hoàn tất |
-| Hàm trả pointer do malloc cấp phát | Có thể caller phải free | Gọi đúng hàm native giải phóng, không tự đoán |
-| Hàm trả pointer tới bộ nhớ nội bộ | Thư viện sở hữu | Không free; không dùng sau khi thư viện hủy/đổi dữ liệu |
-| Hàm giữ callback pointer | Stub do Java tạo | Giữ arena và callback state sống đến khi unregister thành công |
+| Function uses buffer only during the call | Caller holds buffer | Arena must remain alive until the downcall returns |
+| Function retains pointer for async work | Caller or library per contract | Keep arena alive until native code confirms completion |
+| Function returns malloc-allocated pointer | Caller may have to free | Call the exact native free function; do not guess |
+| Function returns pointer to internal memory | Library owns it | Do not free; do not use after library destroys/mutates data |
+| Function retains callback pointer | Stub created by Java | Keep arena and callback state alive until unregister succeeds |
 
-Một lỗi điển hình là trả địa chỉ của một segment trong confined arena cho native code và đóng arena ngay khi lời gọi Java kết thúc, trong khi native vẫn đang lưu pointer. **FFM không có phép màu đảm bảo an toàn cho con trỏ mà mã C giữ lại.**
+A classic bug is passing the address of a segment in a confined arena to native code and closing the arena as soon as the Java call returns while native code still holds the pointer. **FFM has no magic to keep a pointer safe if C code retains it.**
 
-### 16.2. Reinterpret không phải phép xác thực con trỏ
+### 16.2. Reinterpret Is Not Pointer Validation
 
-Symbol address, con trỏ từ native function hoặc callback pointer có thể là segment dài 0 byte. Một số API cho phép dùng `reinterpret` hoặc `AddressLayout.withTargetLayout` để tạo khả năng dereference theo kích thước được khai báo.
+A symbol address, pointer from a native function, or callback pointer can be a 0-byte segment. Some APIs allow `reinterpret` or `AddressLayout.withTargetLayout` to enable dereferencing with a declared size.
 
-Đây là **restricted operation** vì Java không thể kiểm chứng pointer đó thực sự trỏ tới vùng nhớ hợp lệ hoặc có đủ kích thước. Không dùng `reinterpret(Long.MAX_VALUE)` hoặc mở rộng con trỏ theo metadata không tin cậy để “bỏ kiểm tra bounds”.
+This is a **restricted operation** because Java cannot verify that the pointer actually points to valid memory of sufficient size. Do not use `reinterpret(Long.MAX_VALUE)` or expand pointers using untrusted metadata to "bypass bounds checks."
 
-Trước khi dereference pointer, phải biết rõ:
+Before dereferencing a pointer, you must know:
 
-- Nó có thể là NULL không?
-- Vùng nhớ dài bao nhiêu byte?
-- Alignment và byte order nào?
-- Ai sở hữu vùng nhớ và khi nào giải phóng?
-- Một thread khác có thể sửa/giải phóng cùng lúc không?
+- Can it be NULL?
+- How many bytes long is the region?
+- What are the alignment and byte order?
+- Who owns the memory and when is it freed?
+- Can another thread modify or free it concurrently?
 
-## 17. FFM so với JNI và các lựa chọn Java thuần
+## 17. FFM Compared to JNI and Pure Java Alternatives
 
-`Java Native Interface (JNI)` vẫn là công nghệ được hỗ trợ, không nên khẳng định JNI đã bị loại bỏ. FFM giải quyết nhiều khó khăn thường gặp khi xây binding mới, đặc biệt với thư viện cung cấp **C ABI**.
+`Java Native Interface (JNI)` remains a supported technology; it should not be claimed that JNI has been removed. FFM addresses many common difficulties when writing new bindings, especially for libraries providing a **C ABI**.
 
-| Tiêu chí | FFM API | JNI |
+| Criterion | FFM API | JNI |
 |---|---|---|
-| Định nghĩa lời gọi C từ Java | `Linker` và `FunctionDescriptor` | Hàm native và lớp cầu nối JNI |
-| Mã “glue” C tự viết | Nhiều trường hợp không cần | Thường cần |
-| Kiểm soát off-heap memory | `Arena` và `MemorySegment` | Có thể qua mã C/JNI, DirectByteBuffer |
-| Cấu trúc binary phức tạp | `MemoryLayout` / `VarHandle` | Định nghĩa theo mã Java/C riêng |
-| Truy cập Java object tùy ý từ C | Không tự thay thế mọi khả năng JNI | JNI thiết kế riêng cho trường hợp này |
-| Rủi ro sai con trỏ/ABI | Vẫn có | Vẫn có |
-| Phân phối native dependency | Vẫn cần | Vẫn cần |
-| Quyền native access trong Java hiện đại | Một số thao tác restricted | Những thao tác JNI tương ứng cũng chịu native access policy |
+| Defining C calls from Java | `Linker` and `FunctionDescriptor` | `native` methods and JNI bridge layer |
+| Hand-written C "glue" code | Unnecessary in many cases | Often required |
+| Off-heap memory control | `Arena` and `MemorySegment` | Possible via C/JNI code, DirectByteBuffer |
+| Complex binary structures | `MemoryLayout` / `VarHandle` | Defined via custom Java/C code |
+| Arbitrary Java object access from C | Does not replace all JNI capabilities | JNI is designed specifically for this |
+| Pointer/ABI mismatch risk | Still present | Still present |
+| Distributing native dependencies | Still required | Still required |
+| Native access permission in modern Java | Some operations restricted | Corresponding JNI operations are also subject to native access policy |
 
-Nếu ứng dụng chỉ làm việc trên `List`, `Map`, `byte[]` và I/O Java thông thường, **không cần FFM**. Chỉ chọn khi có yêu cầu native memory hoặc foreign function rõ ràng.
+If the application only works on `List`, `Map`, `byte[]`, and standard Java I/O, **FFM is unnecessary**. Choose it only when there is a clear requirement for native memory or foreign functions.
 
-Nếu thư viện có API C++ với class, template, exception và name mangling, `Linker` không tự hiểu toàn bộ mô hình C++. Một **C-compatible facade** hoặc binding chuyên dụng có thể vẫn cần thiết.
+If a library has a C++ API with classes, templates, exceptions, and name mangling, `Linker` does not automatically understand the full C++ model. A **C-compatible facade** or specialized binding may still be necessary.
 
-## 18. Các trường hợp sử dụng phù hợp
+## 18. Suitable Use Cases
 
-### 18.1. Tận dụng thư viện C đã được kiểm chứng
+### 18.1. Leveraging Proven C Libraries
 
-Một tổ chức có thư viện C ổn định cho phép toán đặc thù, codec hoặc thiết bị phần cứng. FFM có thể tạo downcall trực tiếp thay vì viết lớp glue JNI riêng cho từng hàm.
+An organization has a stable C library for specialized math, codecs, or hardware devices. FFM can create downcalls directly instead of writing separate JNI glue layers for every function.
 
-**Điều kiện:** có C ABI ổn định, header chuẩn, phiên bản thư viện được quản lý và quy tắc ownership rõ ràng.
+**Conditions:** stable C ABI, standard headers, managed library versions, and clear ownership rules.
 
-### 18.2. Đọc cấu trúc nhị phân hoặc giao tiếp phần cứng
+### 18.2. Reading Binary Structures or Interfacing with Hardware
 
-Với file hoặc buffer chứa các record có offset và alignment cố định, `MemoryLayout` và `VarHandle` làm code dễ kiểm tra hơn so với liên tục tính offset thủ công.
+For files or buffers containing records with fixed offsets and alignments, `MemoryLayout` and `VarHandle` make code easier to verify than scattering manual offset arithmetic.
 
-**Điều kiện:** định dạng dữ liệu được mô tả rõ, kiểm soát endianness, padding, số lượng record và byte range.
+**Conditions:** well-specified data format, controlled endianness, padding, record count, and byte range.
 
-### 18.3. Truy cập tệp dữ liệu lớn qua memory mapping
+### 18.3. Accessing Large Data Files via Memory Mapping
 
-Ứng dụng phân tích dữ liệu có thể map một vùng file và đọc các record theo offset mà không phải đưa toàn bộ tệp lên `byte[]`.
+Data-processing applications can map a file region and read records by offset without loading the entire file into a `byte[]`.
 
-**Điều kiện:** truy cập có lợi từ mapping, đủ tài nguyên hệ điều hành, không có sửa đổi file không đồng bộ và có chính sách cleanup rõ ràng.
+**Conditions:** access benefits from mapping, sufficient OS resources, no unsynchronized file modifications, and a clear cleanup policy.
 
-### 18.4. Buffer tạm cho một native call
+### 18.4. Temporary Buffers for a Native Call
 
-Một phương thức Java cần tạo C string hoặc cấu trúc tham số, gọi native function, đọc kết quả rồi giải phóng ngay.
+A Java method needs to create a C string or parameter struct, call a native function, read the result, and free immediately.
 
-**Mẫu ưu tiên:** `try (Arena arena = Arena.ofConfined())` cùng downcall trong scope. Cần xác nhận native không giữ pointer sau khi hàm trả về.
+**Preferred pattern:** `try (Arena arena = Arena.ofConfined())` with the downcall inside the scope. Confirm native code does not retain the pointer after returning.
 
-### 18.5. Callback từ thư viện native
+### 18.5. Callbacks from a Native Library
 
-Một thư viện C yêu cầu callback để báo sự kiện, thống kê tiến độ hoặc comparator.
+A C library requires a callback to report events, progress statistics, or serve as a comparator.
 
-**Điều kiện:** callback ABI đúng, lifetime stub đủ dài, xử lý exception ngay trong Java callback, đồng bộ state và unregister trước khi đóng arena.
+**Conditions:** exact callback ABI, sufficient stub lifetime, handling exceptions inside the Java callback, synchronizing state, and unregistering before closing the arena.
 
-## 19. Các trường hợp không nên vội dùng FFM
+## 19. When Not to Rush into Using FFM
 
-- **Dữ liệu nghiệp vụ thông thường**: `record`, collection, array và object Java thường đơn giản và an toàn hơn.
-- **Chỉ gửi/nhận network**: `HttpClient`, `SocketChannel` hoặc Netty/framework phù hợp không nhất thiết cần off-heap tự quản.
-- **Chỉ đọc file nhỏ**: `Files.readAllBytes` hoặc `InputStream` thường đủ.
-- **Cần phân lập mã không tin cậy**: gọi thư viện native trong cùng JVM có thể crash toàn tiến trình; cân nhắc tách process.
-- **Không có C ABI rõ**: đoán descriptor có thể gây corruption, không nên triển khai từ tên hàm.
-- **Không có lợi ích hiệu năng đã đo**: chi phí FFM và native boundary có thể khiến giải pháp phức tạp hơn mà không nhanh hơn.
-- **Thư viện thay đổi ABI thường xuyên**: phải cân nhắc công cụ sinh binding và quy trình kiểm tra thích hợp.
+- **Ordinary business data**: `record`, collections, arrays, and Java objects are usually simpler and safer.
+- **Plain network send/receive**: `HttpClient`, `SocketChannel`, or Netty/suitable frameworks do not necessarily need self-managed off-heap memory.
+- **Reading small files**: `Files.readAllBytes` or `InputStream` usually suffices.
+- **Isolating untrusted code**: calling a native library in the same JVM can crash the entire process; consider process isolation.
+- **No clear C ABI**: guessing descriptors can cause corruption and should not be implemented from function names alone.
+- **No measured performance benefit**: FFM and native boundary overhead can make a solution more complex without being faster.
+- **Libraries with frequently changing ABIs**: consider binding-generation tools and appropriate verification processes.
 
-Không nên dùng FFM như một con đường “bỏ qua” giới hạn an toàn của Java. Những thao tác native đặc quyền cần đánh giá bảo mật và kiểm tra nguồn gốc thư viện trước khi triển khai.
+Do not use FFM as a shortcut to "bypass" Java safety boundaries. Privileged native operations require security review and library provenance checks before deployment.
 
-## 20. Hiệu năng và chi phí vận hành
+## 20. Performance and Operational Costs
 
-FFM có thể giảm nhu cầu viết mã JNI glue hoặc chi phí chuyển đổi dữ liệu ở một số đường đi, nhưng **không mặc định nhanh hơn mã Java thuần**.
+FFM can reduce the need for JNI glue code or data conversion overhead in certain paths, but it is **not faster than pure Java code by default**.
 
-Các chi phí cần đánh giá:
+Costs to evaluate:
 
-| Chi phí | Ví dụ |
+| Cost | Example |
 |---|---|
-| Cấp phát/giải phóng native | Tạo nhiều arena nhỏ hoặc allocate theo từng record |
-| Kiểm tra segment | Bounds, lifetime, thread-confinement |
-| Chuyển đổi dữ liệu | Java String sang UTF-8 C string; struct layout; copy heap → native |
-| Native boundary | Chi phí chuyển điều khiển Java ↔ C |
-| Quản lý cache/TLB | Truy cập bộ nhớ ngẫu nhiên lớn |
-| File mapping và page fault | Trang dữ liệu chưa nằm trong bộ nhớ vật lý |
-| Đồng bộ | Shared arena, nhiều thread đọc/ghi một vùng |
-| Biến động thư viện | ABI, cách compiler tối ưu và phiên bản dependency |
+| Native allocation/deallocation | Creating many small arenas or allocating per record |
+| Segment checks | Bounds, lifetime, thread-confinement |
+| Data conversion | Java String to UTF-8 C string; struct layout; heap → native copy |
+| Native boundary | Java ↔ C control-transfer overhead |
+| Cache/TLB management | Large random memory accesses |
+| File mapping and page faults | Data pages not yet resident in physical memory |
+| Synchronization | Shared arena, multiple threads reading/writing one region |
+| Library variance | ABI, compiler optimizations, and dependency versions |
 
-### 20.1. Đừng đo chi phí gọi native bằng một vòng lặp vô nghĩa
+### 20.1. Do Not Measure Native Call Cost with a Meaningless Loop
 
-Một benchmark nhỏ chạy một lần có thể bị nhiễu bởi warm-up, JIT, GC, page fault, tốc độ CPU và số lượng dữ liệu. Nếu cần đo FFM so với Java, dùng benchmark chuyên dụng như **JMH**, với workload thật và kết quả được tiêu thụ để tránh phép tối ưu loại bỏ công việc.
+A tiny single-run microbenchmark can be skewed by warm-up, JIT, GC, page faults, CPU scaling, and data volume. If you need to compare FFM against Java, use a dedicated benchmarking tool like **JMH**, with realistic workloads and consumed results to prevent dead-code elimination.
 
-Nên so sánh theo **nhiệm vụ tương đương**:
+Compare **equivalent tasks**:
 
-- Java native arrays với FFM memory segment.
-- Java parser với native parser cộng cả chi phí chuyển dữ liệu.
-- `FileChannel`/`ByteBuffer` với mapped `MemorySegment` trên cùng tập dữ liệu.
-- Thời gian thao tác và tổng mức sử dụng bộ nhớ, không chỉ latency của một lệnh.
+- Java arrays against FFM memory segments.
+- A Java parser against a native parser including data-transfer costs.
+- `FileChannel`/`ByteBuffer` against a mapped `MemorySegment` on the same dataset.
+- Operation duration and total memory consumption, not just single-call latency.
 
-### 20.2. Đo tổng bộ nhớ tiến trình, không chỉ -Xmx
+### 20.2. Measure Total Process Memory, Not Only -Xmx
 
-`-Xmx` giới hạn Java heap, **không phải tổng RAM của JVM**. Process còn sử dụng metaspace, thread stacks, code cache, direct/native buffers và vùng nhớ cấp phát bằng FFM.
+`-Xmx` caps the Java heap, **not total JVM RAM**. The process also uses metaspace, thread stacks, code cache, direct/native buffers, and memory allocated via FFM.
 
-Khi dùng FFM với bộ nhớ lớn, theo dõi:
+When using FFM with large memory volumes, monitor:
 
-- Resident set size / working set của tiến trình.
-- Mức cấp phát và thu hồi off-heap.
-- Số arena đang sống.
-- Mức sử dụng virtual memory/address space.
-- Page fault, I/O và độ trễ file mapping.
-- Số native callback/downcall lỗi và timeout.
+- Process resident set size / working set.
+- Off-heap allocation and reclamation rates.
+- Number of live arenas.
+- Virtual memory / address space usage.
+- Page faults, I/O, and file-mapping latency.
+- Failed or timed-out native callbacks/downcalls.
 
-Một chương trình có heap nhỏ vẫn có thể bị hệ điều hành chấm dứt nếu off-heap allocation quá lớn.
+A program with a small heap can still be terminated by the operating system if off-heap allocations grow too large.
 
-## 21. Giải phóng tài nguyên khi gọi native bị lỗi
+## 21. Resource Cleanup When Native Calls Fail
 
-Ví dụ dùng confined arena thường an toàn nhất ở tầng lifecycle Java:
+Using a confined arena is usually safest at the Java lifecycle level:
 
 ~~~java
 try (Arena arena = Arena.ofConfined()) {
     MemorySegment buffer = arena.allocate(1024);
 
-    // Gọi native API với buffer.
-    // Nếu phía Java ném ngoại lệ, arena vẫn được close.
+    // Call native API with buffer.
+    // If Java throws an exception, the arena is still closed.
 }
 ~~~
 
-Tuy nhiên, cần phân biệt:
+However, distinguish carefully:
 
-- **Ngoại lệ Java thông thường**: try-with-resources bảo đảm `Arena.close()` được gọi khi rời khối.
-- **Native code crash JVM**: `finally`/try-with-resources không thể được xem là cơ chế phục hồi một tiến trình đã crash.
-- **Native API giữ pointer**: đóng arena khi native còn sử dụng pointer gây rủi ro, dù mã Java trông hợp lệ.
-- **Native API yêu cầu một cleanup function riêng**: đóng arena cấp phát Java không tự gọi hàm giải phóng do thư viện C quy định cho vùng nhớ do thư viện cấp phát.
-- **Upcall stub được native lưu lại**: không được đóng arena trước khi hủy đăng ký callback và bảo đảm mọi native call liên quan đã kết thúc.
+- **Ordinary Java exceptions**: try-with-resources guarantees `Arena.close()` is called on block exit.
+- **Native code crashing the JVM**: `finally`/try-with-resources cannot be treated as a recovery mechanism for a crashed process.
+- **Native API retaining pointers**: closing the arena while native code still uses the pointer creates risk, even if the Java code looks syntactically valid.
+- **Native API requiring a dedicated cleanup function**: closing a Java-allocated arena does not automatically call a C library's free function for memory allocated by the library itself.
+- **Upcall stub retained by native code**: do not close the arena before unregistering the callback and ensuring all related native calls have completed.
 
-Trong thiết kế production, định nghĩa rõ một **ownership protocol**: ai cấp phát, ai giải phóng, thời điểm hợp lệ, cơ chế đồng bộ và phản ứng khi thao tác thất bại.
+In production designs, define an explicit **ownership protocol**: who allocates, who frees, valid lifetime, synchronization mechanism, and failure handling.
 
-## 22. Native error và errno
+## 22. Native Errors and errno
 
-Không phải mọi hàm C đều báo lỗi qua exception. Một hàm có thể:
+Not all C functions report errors via exceptions. A function may:
 
-- Trả về giá trị đặc biệt, chẳng hạn `-1` hoặc `NULL`.
-- Ghi chi tiết lỗi vào `errno` (trong nhiều C/POSIX API).
-- Ghi mã lỗi vào tham số con trỏ.
-- Sử dụng trạng thái riêng của thư viện.
+- Return a sentinel value such as `-1` or `NULL`.
+- Write error details into `errno` (in many C/POSIX APIs).
+- Write an error code into a pointer parameter.
+- Use library-specific internal state.
 
-FFM không tự biến mọi mã lỗi của C thành `IOException` hoặc Java exception. Caller phải **kiểm tra quy ước trả lỗi được tài liệu hóa của từng hàm**.
+FFM does not automatically turn C error codes into `IOException` or Java exceptions. Callers must **check each function's documented error-reporting convention**.
 
-Đối với một số ABI, `Linker.Option.captureCallState(...)` cho phép thu trạng thái lỗi của native call, chẳng hạn `errno`, theo lựa chọn linker hỗ trợ. Đây là phần nâng cao: tên state và quy tắc thu phụ thuộc ABI/nền tảng.
+For some ABIs, `Linker.Option.captureCallState(...)` allows capturing native call error state, such as `errno`, as supported by the linker. This is an advanced feature: state names and capture rules depend on the ABI/platform.
 
-Không giả định rằng đọc `errno` từ một lời gọi native khác sau đó sẽ còn phản ánh chính xác lỗi gốc; nhiều thao tác native khác có thể thay đổi trạng thái lỗi của thread.
+Do not assume that reading `errno` from a subsequent native call still reflects the original error; many other native operations can overwrite thread error state.
 
-## 23. Công cụ hỗ trợ và phát hành native dependency
+## 23. Supporting Tools and Packaging Native Dependencies
 
-### 23.1. jextract và sinh binding
+### 23.1. jextract and Binding Generation
 
-Với thư viện C lớn, viết thủ công hàng trăm `FunctionDescriptor` và `MemoryLayout` dễ sai. **jextract** là công cụ thuộc hệ sinh thái OpenJDK để sinh mã Java binding từ C headers phù hợp với FFM.
+For large C libraries, manually writing hundreds of `FunctionDescriptor` and `MemoryLayout` definitions is error-prone. **jextract** is a tool in the OpenJDK ecosystem for generating Java bindings from C headers compatible with FFM.
 
-Cần lưu ý:
+Keep in mind:
 
-- jextract không phải một class của `java.lang.foreign`.
-- Không được mặc định rằng mọi bản JDK 27 đều đóng gói sẵn một file thực thi jextract.
-- Phiên bản công cụ sinh binding phải tương thích JDK mục tiêu.
-- Mã sinh ra vẫn phải được review, đặc biệt về ownership, callback lifetime, ABI và native library loading.
-- Không dùng thư viện/binding sinh ra mà bỏ qua kiểm tra rủi ro đầu vào không tin cậy.
+- `jextract` is not a class in `java.lang.foreign`.
+- Do not assume every JDK 27 distribution bundles an executable `jextract` binary.
+- The binding generator version must be compatible with the target JDK.
+- Generated code still requires review, especially regarding ownership, callback lifetimes, ABI, and native library loading.
+- Do not use generated libraries/bindings while neglecting untrusted-input risk checks.
 
-### 23.2. Đóng gói native library
+### 23.2. Packaging Native Libraries
 
-Một ứng dụng có thể cần phân phối:
+An application may need to distribute:
 
 ~~~text
 app/
@@ -1249,189 +1249,189 @@ app/
         └── example.dll
 ~~~
 
-Cấu trúc là minh họa, không phải quy ước được JDK tự áp dụng. Ứng dụng cần chọn đúng thư viện theo OS/architecture, kiểm tra nguồn gốc và truyền path phù hợp vào `SymbolLookup.libraryLookup(...)` hoặc dùng chính sách native loading đã thiết kế.
+This structure is illustrative, not a convention automatically enforced by the JDK. The application must select the right library per OS/architecture, verify provenance, and pass the appropriate path to `SymbolLookup.libraryLookup(...)` or use a designed native-loading policy.
 
-Không tự download rồi chạy bất kỳ native library nào chỉ dựa trên tên thư viện do client cung cấp. Native library có thể thực thi mã ngay khi được load (ví dụ qua initialization hook), trước khi ứng dụng thực hiện downcall cụ thể.
+Do not automatically download and run arbitrary native libraries based solely on a client-supplied library name. A native library can execute code as soon as it is loaded (for instance via initialization hooks) before the application executes any specific downcall.
 
-### 23.3. Module và quyền native
+### 23.3. Modules and Native Permissions
 
-Trong ứng dụng JPMS:
+In a JPMS application:
 
-- Nhánh FFM API nằm trong `java.base` nên không yêu cầu `requires java.lang.foreign`.
-- Nếu module gọi **restricted FFM methods**, cấp `--enable-native-access=<module-name>`.
-- Chỉ module chứa code thực sự gọi restricted methods cần quyền tương ứng; không cấp quyền rộng cho toàn bộ module graph một cách mặc định.
-- Kiểm tra runtime image và native library được đóng gói đầy đủ cho nền tảng triển khai.
+- The FFM API resides in `java.base`, so `requires java.lang.foreign` is not needed.
+- If a module calls **restricted FFM methods**, grant `--enable-native-access=<module-name>`.
+- Only modules containing code that actually invokes restricted methods need the permission; do not grant broad permission across the entire module graph by default.
+- Verify that the runtime image and native libraries are fully packaged for the target deployment platform.
 
-## 24. Các lỗi thường gặp
+## 24. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `IndexOutOfBoundsException` khi `get/set` | Offset hoặc độ dài vượt segment | Dùng `byteSize`, tính toán offset an toàn |
-| `IllegalStateException` sau khi close | Sử dụng segment đã hết scope | Không để segment thoát lifetime của arena |
-| `WrongThreadException` | Truy cập confined segment từ thread khác | Giữ trong owner thread hoặc dùng shared arena có đồng bộ |
-| `IllegalCallerException` ở downcall/linker | Restricted native access bị từ chối | Cấp `--enable-native-access` đúng module |
-| Cảnh báo illegal native access | Chưa cấp quyền nhưng runtime đang ở chế độ warn | Cấu hình quyền tường minh; kiểm tra với deny |
-| `NoSuchElementException` khi findOrThrow | Thư viện không export symbol yêu cầu | Kiểm tra thư viện/tên symbol và platform |
-| `WrongMethodTypeException` từ invokeExact | Carrier Java không khớp method handle | Dựa vào `FunctionDescriptor` và method type |
-| `IllegalArgumentException` tạo downcall | ABI/layout không được hỗ trợ hoặc option sai | Kiểm tra C signature, canonical layout |
-| Kết quả số nguyên sai | Nhầm endianness, alignment, offset hoặc C type size | Đọc header/ABI, kiểm tra byte order |
-| JVM crash khi gọi native | Pointer sai, native bug, ABI mismatch hoặc use-after-free | Kiểm tra native code, ownership, dụng cụ chẩn đoán |
-| Native callback crash tiến trình | Callback Java ném ngoại lệ ra ngoài upcall | Catch toàn bộ exception, trả mã lỗi hợp lệ |
-| Rò rỉ RAM ngoài heap | Không đóng arena hoặc lạm dụng global arena | Dùng confined/shared arena và try-with-resources |
-| File mapping đọc dữ liệu bất thường | File bị thay đổi/truncate đồng thời | Quy định đồng bộ và vòng đời mapped region |
-| `OutOfMemoryError` hoặc tiến trình bị kill | Native memory vượt ngân sách | Giới hạn allocation, theo dõi RSS/quota |
-| Thư viện chạy máy này nhưng không chạy máy kia | Khác OS/CPU/ABI/dependency | Đóng gói đúng native build, kiểm tra portability |
+| `IndexOutOfBoundsException` on `get/set` | Offset or length exceeds segment | Use `byteSize`, compute offsets safely |
+| `IllegalStateException` after close | Using a segment whose scope has ended | Do not let segments escape the arena's lifetime |
+| `WrongThreadException` | Accessing a confined segment from another thread | Keep on owner thread or use a synchronized shared arena |
+| `IllegalCallerException` on downcall/linker | Restricted native access denied | Grant `--enable-native-access` to the right module |
+| Illegal native access warning | Permission not granted while runtime is in warn mode | Configure permissions explicitly; test with deny |
+| `NoSuchElementException` on findOrThrow | Library does not export requested symbol | Check library/symbol name and platform |
+| `WrongMethodTypeException` from invokeExact | Java carrier does not match method handle | Rely on `FunctionDescriptor` and exact method type |
+| `IllegalArgumentException` creating downcall | Unsupported ABI/layout or invalid option | Check C signature, canonical layouts |
+| Incorrect integer results | Wrong endianness, alignment, offset, or C type size | Check headers/ABI, inspect byte order |
+| JVM crash during native call | Bad pointer, native bug, ABI mismatch, or use-after-free | Inspect native code, ownership, diagnostic tools |
+| Native callback crashes process | Java callback threw an exception out of an upcall | Catch all exceptions, return a valid error code |
+| Off-heap RAM leak | Failing to close arenas or overusing global arena | Use confined/shared arenas and try-with-resources |
+| File mapping reads abnormal data | File concurrently modified/truncated | Define synchronization and mapped region lifecycle |
+| `OutOfMemoryError` or process killed | Native memory exceeds budget | Cap allocations, monitor RSS/quotas |
+| Library works on one machine but not another | Different OS/CPU/ABI/dependencies | Package proper native builds, verify portability |
 
-### 24.1. Lộ trình gỡ lỗi downcall
+### 24.1. Downcall Debugging Path
 
 ~~~text
-Không gọi được C function?
+Cannot invoke C function?
        |
        v
-Có đúng native library cho OS/CPU?
+Right native library for OS/CPU?
        |
        v
-Library được load thành công?
+Library loaded successfully?
        |
        v
-Symbol có được export đúng tên?
+Symbol exported with exact name?
        |
        v
-FunctionDescriptor khớp header và ABI?
+FunctionDescriptor matches header and ABI?
        |
        v
-Đã cấp quyền native access cho module?
+Native access permission granted to module?
        |
        v
-Đối số pointer hợp lệ, đủ size, còn sống?
+Pointer arguments valid, sized, alive?
        |
        v
-Native API có yêu cầu ownership/cleanup?
+Does native API require ownership/cleanup?
        |
        v
-Kiểm tra mã trả lỗi và log chẩn đoán
+Check error return codes and diagnostic logs
 ~~~
 
-Khi nghi ngờ memory corruption, chạy trong môi trường test riêng và sử dụng công cụ phân tích native phù hợp. **Đừng tự động retry một hàm native đang làm crash JVM trong cùng tiến trình**, vì bộ nhớ có thể đã hỏng.
+When suspecting memory corruption, run in an isolated test environment and use suitable native analysis tools. **Do not automatically retry a native function that is crashing the JVM within the same process**, as memory may already be corrupted.
 
-## 25. Thiết kế an toàn: các nguyên tắc thực hành
+## 25. Safe Design: Practical Principles
 
-1. **Ưu tiên API Java thuần** nếu nó đã đáp ứng yêu cầu rõ ràng.
-2. **Giới hạn native access** chỉ cho module cần thiết.
-3. **Chọn đúng arena**: confined cho công việc cục bộ, shared khi thật sự cần truy cập đa luồng.
-4. **Đóng arena đúng thời điểm**, không để con trỏ native dùng sau khi đã đóng.
-5. **Không lạm dụng global arena** để cấp phát hàng loạt.
-6. **Tính toán kích thước bằng long và kiểm tra tràn số** trước khi allocate.
-7. **Giới hạn dung lượng** nhận từ input, kể cả số record và độ sâu cấu trúc.
-8. **Mô tả byte order và alignment tường minh** khi trao đổi với file/thiết bị.
-9. **Định nghĩa ownership của C pointer** theo từng API.
-10. **Kiểm tra chữ ký ABI**, không ánh xạ kiểu C theo tên một cách máy móc.
-11. **Không để exception Java thoát từ upcall** sang mã native.
-12. **Bảo vệ state đồng thời** khi dùng shared arena hoặc callback multi-thread.
-13. **Xác minh native dependency**, quản lý phiên bản, checksum/chữ ký phù hợp.
-14. **Theo dõi off-heap RSS và quota**, đừng chỉ xem heap.
-15. **Benchmark với workload thật**, không cho rằng native luôn nhanh hơn.
+1. **Prefer pure Java APIs** if they clearly meet the requirements.
+2. **Restrict native access** only to modules that require it.
+3. **Choose the right arena**: confined for local work, shared when multi-threaded access is genuinely needed.
+4. **Close arenas at the right time**, without leaving native pointers in use after closing.
+5. **Do not abuse the global arena** for bulk allocations.
+6. **Compute sizes in `long` and check for overflow** before allocating.
+7. **Cap capacities** derived from inputs, including record counts and structure depth.
+8. **Specify byte order and alignment explicitly** when exchanging data with files/devices.
+9. **Define C pointer ownership** per API.
+10. **Verify ABI signatures**, rather than mechanically mapping C types by name.
+11. **Do not let Java exceptions escape an upcall** into native code.
+12. **Protect concurrent state** when using shared arenas or multi-threaded callbacks.
+13. **Verify native dependencies**, manage versions, and check appropriate checksums/signatures.
+14. **Monitor off-heap RSS and quotas**, not just heap usage.
+15. **Benchmark with realistic workloads**; do not assume native is always faster.
 
-## 26. Bảng quyết định: có nên chọn FFM API?
+## 26. Decision Table: Should You Choose the FFM API?
 
-| Câu hỏi | Nếu câu trả lời là… | Hướng làm |
+| Question | If the Answer Is… | Approach |
 |---|---|---|
-| Chỉ cần xử lý object/mảng Java? | Có | Tiếp tục dùng Java heap và API collection |
-| Có cần gọi thư viện C với ABI ổn định? | Có | Cân nhắc FFM downcall |
-| Có cần native callback? | Có | Upcall stub với lifetime và exception policy rõ |
-| Có cần buffer off-heap quản lý theo scope? | Có | `Arena` + `MemorySegment` |
-| Có cần đọc file nhị phân lớn theo offset? | Có | Cân nhắc memory-mapped segment |
-| Có cần tích hợp NIO đang dùng ByteBuffer? | Có | Xem `MemorySegment.ofBuffer`/`asByteBuffer` |
-| Có cần C++ class ABI trực tiếp? | Có | Xem C-compatible wrapper/binding phù hợp |
-| Có yêu cầu chạy mã native không tin cậy? | Có | Phân lập process thay vì nạp vào JVM |
-| Không có đội ngũ kiểm tra ABI, ownership và bảo mật? | Có | Ưu tiên phương án Java thuần hoặc binding đã được kiểm chứng |
-| Chưa đo được lợi ích hiệu năng? | Có | Benchmark trước khi tăng độ phức tạp |
+| Only processing Java objects/arrays? | Yes | Continue using Java heap and collection APIs |
+| Need to call a C library with a stable ABI? | Yes | Consider FFM downcall |
+| Need native callbacks? | Yes | Upcall stub with clear lifetime and exception policy |
+| Need scope-managed off-heap buffers? | Yes | `Arena` + `MemorySegment` |
+| Need to read large binary files by offset? | Yes | Consider memory-mapped segments |
+| Need to integrate with NIO using ByteBuffer? | Yes | Look at `MemorySegment.ofBuffer`/`asByteBuffer` |
+| Need direct C++ class ABI? | Yes | Consider a C-compatible wrapper/appropriate binding |
+| Need to run untrusted native code? | Yes | Isolate in a separate process instead of loading into JVM |
+| No team capacity to verify ABI, ownership, and security? | Yes | Prefer pure Java or a vetted binding |
+| Performance benefit not yet measured? | Yes | Benchmark before adding complexity |
 
-## 27. Bài tập thực hành
+## 27. Hands-On Exercises
 
-### Bài 1: Array off-heap
+### Exercise 1: Off-Heap Array
 
-Tạo một confined arena, cấp phát đủ chỗ cho 100 số `long` và ghi giá trị `i * 3` vào phần tử thứ `i`. Tính tổng và kiểm tra kết quả.
+Create a confined arena, allocate space for 100 `long` values, and write `i * 3` to the `i`-th element. Compute the sum and verify the result.
 
-**Câu hỏi:** Vì sao nên dùng `Math.multiplyExact` hoặc cơ chế kiểm tra kích thước khi số lượng phần tử được nhận từ input?
+**Question:** Why should you use `Math.multiplyExact` or a size-checking mechanism when the element count comes from input?
 
-### Bài 2: Endianness
+### Exercise 2: Endianness
 
-Tạo một segment 8 byte, ghi số `0x01020304` bằng `JAVA_INT.withOrder(BIG_ENDIAN)`, sau đó đọc từng byte và xác nhận thứ tự.
+Create an 8-byte segment, write `0x01020304` using `JAVA_INT.withOrder(BIG_ENDIAN)`, then read each byte individually and verify the order.
 
-**Câu hỏi:** Vì sao dùng `JAVA_INT` mặc định có thể cho thứ tự byte khác giữa các kiến trúc?
+**Question:** Why can using the default `JAVA_INT` produce different byte orders across architectures?
 
-### Bài 3: Struct và padding
+### Exercise 3: Struct and Padding
 
-Mô tả C struct gồm `char kind` và `int value` trên ABI thông dụng có `sizeof(int)=4` và `alignof(int)=4`. Sử dụng `MemoryLayout.structLayout`, `paddingLayout` và `byteOffset`.
+Describe a C struct containing `char kind` and `int value` on a common ABI where `sizeof(int)=4` and `alignof(int)=4`. Use `MemoryLayout.structLayout`, `paddingLayout`, and `byteOffset`.
 
-**Câu hỏi:** Vì sao không được dùng layout giả định 8 byte này cho mọi compiler/ABI mà không kiểm tra?
+**Question:** Why must you not assume this 8-byte layout applies to every compiler/ABI without checking?
 
-### Bài 4: Native strlen
+### Exercise 4: Native strlen
 
-Chạy `NativeStrlenDemo` trên máy 64-bit có symbol `strlen` được công bố bởi default lookup. Thử hai chuỗi ASCII và Unicode, so sánh:
+Run `NativeStrlenDemo` on a 64-bit machine where the `strlen` symbol is exposed by default lookup. Test an ASCII string and a Unicode string, comparing:
 
 - `String.length()`.
-- Số byte khi encode UTF-8.
-- Kết quả downcall `strlen`.
+- Byte count when UTF-8 encoded.
+- Result of the `strlen` downcall.
 
-**Câu hỏi:** Tại sao ba đại lượng có thể khác nhau?
+**Question:** Why can these three quantities differ?
 
-### Bài 5: Arena lifetime
+### Exercise 5: Arena Lifetime
 
-Tạo segment trong confined arena, truy cập trước khi close và thử truy cập sau close; quan sát `IllegalStateException`. Tiếp tục tạo shared arena và thử truy cập từ thread khác.
+Create a segment in a confined arena, access it before close, and try accessing it after close; observe `IllegalStateException`. Next, create a shared arena and try accessing it from another thread.
 
-**Câu hỏi:** Shared arena cho phép đa luồng, nhưng tại sao vẫn cần đồng bộ khi nhiều thread cùng cập nhật một vùng nhớ?
+**Question:** A shared arena allows multi-threading, so why is synchronization still required when multiple threads update the same memory region?
 
-### Bài 6: Native access policy
+### Exercise 6: Native Access Policy
 
-Biên dịch/downcall như ví dụ, so sánh cách chạy:
+Compile/run the downcall example and compare:
 
 ~~~shell
 java --enable-native-access=ALL-UNNAMED NativeStrlenDemo
 java --illegal-native-access=deny NativeStrlenDemo
 ~~~
 
-Lệnh thứ hai minh họa việc thiếu quyền native khi chuyển sang chế độ deny; hành vi cụ thể còn tùy code đã được cấp quyền qua cấu hình khác hay chưa.
+The second command illustrates missing native access permission when switched to deny mode; exact behavior depends on whether the code has been granted access through another configuration.
 
-**Câu hỏi:** `--enable-preview` có thay thế `--enable-native-access` không?
+**Question:** Does `--enable-preview` replace `--enable-native-access`?
 
-## 28. Checklist trước khi đưa FFM vào sản phẩm
+## 28. Pre-Production FFM Checklist
 
-- [ ] Bài toán thật sự cần native memory hoặc native function?
-- [ ] Java API thuần/ByteBuffer hiện có có thể đáp ứng đơn giản hơn không?
-- [ ] Đã kiểm tra API FFM trên đúng JDK mục tiêu chưa?
-- [ ] Đã dùng package `java.lang.foreign` ổn định, không dựa vào API incubator cũ?
-- [ ] Đã xác định chính xác ABI và signature từ header thư viện?
-- [ ] Đã kiểm tra kích thước, padding và byte order?
-- [ ] Có giới hạn byte để tránh cấp phát vô hạn?
-- [ ] Arena được quản lý qua scope và try-with-resources?
-- [ ] Có kiểm tra thread ownership và không chia sẻ confined segment sai quy tắc?
-- [ ] Có đồng bộ đúng với shared segment và callbacks?
-- [ ] Native library có giữ pointer sau khi lời gọi trả về không?
-- [ ] Có biết ai chịu trách nhiệm free từng con trỏ?
-- [ ] Upcall có bắt toàn bộ exception và bảo toàn callback lifetime không?
-- [ ] Đã cấp native access đúng module, không bật rộng vô cớ?
-- [ ] Có chính sách nguồn gốc và phiên bản thư viện native?
-- [ ] Có đo tổng RAM native/RSS và mức tiêu thụ CPU thực tế?
-- [ ] Có test trên các OS/CPU/JDK được hỗ trợ?
-- [ ] Có phương án xử lý crash native và bảo vệ dữ liệu nghiệp vụ?
-- [ ] Có test lỗi, timeout, cancellation và cleanup khi cần?
-- [ ] Đã ghi nhận trade-off về bảo trì và khả năng deploy?
+- [ ] Does the problem truly require native memory or native functions?
+- [ ] Can existing pure Java APIs / ByteBuffer solve it more simply?
+- [ ] Have you tested the FFM API on the exact target JDK?
+- [ ] Are you using the stable `java.lang.foreign` package rather than old incubator APIs?
+- [ ] Have you determined the exact ABI and signature from the library header?
+- [ ] Have you verified sizes, padding, and byte order?
+- [ ] Is there a byte limit to prevent unbounded allocations?
+- [ ] Are arenas managed via scopes and try-with-resources?
+- [ ] Have you verified thread ownership and avoided improperly sharing confined segments?
+- [ ] Is synchronization properly implemented for shared segments and callbacks?
+- [ ] Does the native library retain any pointers after calls return?
+- [ ] Do you know who is responsible for freeing every pointer?
+- [ ] Do upcalls catch all exceptions and preserve callback lifetimes?
+- [ ] Has native access been granted only to the right modules, without unnecessarily broad permissions?
+- [ ] Is there a provenance and versioning policy for native libraries?
+- [ ] Have you measured total native RAM/RSS and actual CPU consumption?
+- [ ] Have you tested on all supported OS/CPU/JDK combinations?
+- [ ] Is there a plan for handling native crashes and protecting business data?
+- [ ] Have you tested errors, timeouts, cancellation, and cleanup as needed?
+- [ ] Have maintenance and deployment trade-offs been documented?
 
-## 29. Tóm tắt
+## 29. Summary
 
-- **FFM API** là cơ chế hiện hành của Java để làm việc với vùng nhớ và hàm ngoài JVM, đã ổn định từ Java 22 và tiếp tục phù hợp với Java 27.
-- `MemorySegment` mô hình hóa vùng nhớ **on-heap hoặc off-heap**; không phải mọi segment đều là native.
-- `Arena` quản lý native memory theo thời gian sống; confined/shared cho phép giải phóng có kiểm soát.
-- `MemoryLayout` và `ValueLayout` mô tả kích thước, offset, alignment và byte order.
-- `Linker`, `SymbolLookup` và `FunctionDescriptor` tạo **downcall** sang hàm C; `upcallStub` tạo callback cho native gọi Java.
-- Đối chiếu **ABI, C types, padding, ownership và lifetime** là bắt buộc; FFM không tự làm mã native an toàn.
-- Những phương thức restricted phải được cấp quyền với `--enable-native-access`. Việc thiếu quyền hiện có thể tạo cảnh báo, nhưng chính sách dự kiến sẽ nghiêm ngặt hơn ở những JDK tương lai.
-- FFM hữu ích khi cần thư viện C, cấu trúc nhị phân, mapped file hoặc off-heap buffer, **không phải lựa chọn mặc định cho mọi dữ liệu Java**.
-- Luôn quản lý vòng đời, giới hạn tài nguyên, kiểm tra lỗi, đánh giá bảo mật và benchmark trước khi đưa vào production.
+- The **FFM API** is Java's current mechanism for working with memory and functions outside the JVM, stabilized in Java 22 and remaining applicable in Java 27.
+- `MemorySegment` models **on-heap or off-heap** memory regions; not every segment is native.
+- `Arena` manages native memory by lifetime; confined/shared arenas allow controlled deallocation.
+- `MemoryLayout` and `ValueLayout` describe size, offset, alignment, and byte order.
+- `Linker`, `SymbolLookup`, and `FunctionDescriptor` create **downcalls** to C functions; `upcallStub` creates callbacks for native code to call Java.
+- Verifying **ABI, C types, padding, ownership, and lifetime** is mandatory; FFM does not automatically make native code safe.
+- Restricted methods must be granted access with `--enable-native-access`. Missing permission may currently produce a warning, but policy is expected to become stricter in future JDKs.
+- FFM is useful when C libraries, binary structures, mapped files, or off-heap buffers are needed—**not as the default choice for all Java data**.
+- Always manage lifecycles, cap resources, check errors, assess security, and benchmark before going to production.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [java.lang.foreign — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/package-summary.html)
 - [Arena — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html)

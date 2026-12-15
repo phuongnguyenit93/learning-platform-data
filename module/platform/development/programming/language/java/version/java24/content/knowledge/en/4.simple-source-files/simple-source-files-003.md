@@ -1,25 +1,25 @@
-# Trường, phương thức và lớp được khai báo ngầm trong simple source file
+# Fields, Methods, and Implicitly Declared Classes in Simple Source Files
 
-> **Chương:** Tệp nguồn đơn giản — `JAVA_VERSION_JAVA24`. Bài này đi sâu vào cách Java hiểu **field (trường)**, **method (phương thức)** và **implicitly declared class (lớp được khai báo ngầm)** khi tệp mã nguồn không có khai báo `class` bao ngoài. Nội dung thuộc nền tảng ngôn ngữ để học và thử nghiệm Java 24, trước khi áp dụng các khả năng khác của JDK mới như Stream Gatherers, Class-File API hay virtual threads.
+> **Chapter:** Simple Source Files — `JAVA_VERSION_JAVA24`. This lesson delves into how Java understands **fields**, **methods**, and **implicitly declared classes** when a source file has no enclosing `class` declaration. This content belongs to the language fundamentals for learning and experimenting with Java 24, before applying other new JDK capabilities such as Stream Gatherers, the Class-File API, or virtual threads.
 
-**Mốc phiên bản phải phân biệt:** Trong **JDK 24**, tính năng có tên *Simple Source Files and Instance Main Methods*, thuộc **JEP 495 — Fourth Preview**. Từ **Java 25**, tính năng đã **chuẩn hóa** theo **JEP 512**, với tên *Compact Source Files and Instance Main Methods*. Cấu trúc trường, phương thức và lớp ngầm được mô tả dưới đây vẫn áp dụng cho Java hiện đại; khác biệt về cờ chạy và thư viện `IO` được ghi rõ để tránh phụ thuộc cú pháp chỉ đúng ở bản preview.
+**Version milestones to distinguish:** In **JDK 24**, the feature is named *Simple Source Files and Instance Main Methods*, under **JEP 495 — Fourth Preview**. Starting in **Java 25**, the feature was **standardized** under **JEP 512**, named *Compact Source Files and Instance Main Methods*. The field, method, and implicit class structure described below still applies to modern Java; differences in run flags and the `IO` library are noted clearly to avoid relying on syntax valid only in preview.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết một `simple source file` và giải thích vì sao Java vẫn có lớp dù mã nguồn không chứa khai báo `class`.
-2. Khai báo, khởi tạo và sử dụng **trường instance**, **trường static**, **phương thức instance**, **phương thức static** trực tiếp trong tệp.
-3. Hiểu quan hệ giữa `void main()`, đối tượng do launcher tạo, từ khóa `this` và vòng đời trạng thái.
-4. Phân biệt **thành viên của lớp ngầm** với **biến cục bộ trong phương thức**.
-5. Nêu đúng các giới hạn của lớp ngầm, nhận diện lỗi thường gặp và chuyển ví dụ sang lớp có tên khi dự án phát triển.
-6. Chạy ví dụ với **JDK 24 có bật preview** và với **JDK 25 trở lên đã chuẩn hóa**.
+1. Recognize a `simple source file` and explain why Java still has a class even though the source code contains no `class` declaration.
+2. Declare, initialize, and use **instance fields**, **static fields**, **instance methods**, and **static methods** directly in the file.
+3. Understand the relationship between `void main()`, the object created by the launcher, the `this` keyword, and state lifecycle.
+4. Distinguish **members of the implicit class** from **local variables inside a method**.
+5. State the limitations of the implicit class, recognize common errors, and migrate an example to a named class as a project grows.
+6. Run examples with **JDK 24 with preview enabled** and with **standardized JDK 25 and later**.
 
-**Kiến thức trước đó:** Cần biết biến, kiểu dữ liệu, phương thức, cách chạy tệp `.java` trong terminal. Không cần tạo package, module, công cụ build hay IDE.
+**Prerequisites:** Basic knowledge of variables, data types, methods, and running a `.java` file in the terminal. No need to create packages, modules, build tools, or an IDE.
 
-## 2. Một tệp không ghi class vẫn được biên dịch thành class
+## 2. A File Without Writing `class` Is Still Compiled into a Class
 
-Xét tệp `Greeting.java` dưới đây:
+Consider the `Greeting.java` file below:
 
 ~~~java
 String greeting = "Xin chào";
@@ -33,20 +33,20 @@ void main() {
 }
 ~~~
 
-Không có `public class Greeting { ... }`, nhưng chương trình vẫn có cấu trúc của một đối tượng:
+There is no `public class Greeting { ... }`, yet the program still has an object's structure:
 
-- `greeting` là **trường instance**, lưu dữ liệu của đối tượng.
-- `message(String name)` là **phương thức instance**, sử dụng trường `greeting`.
-- `main()` cũng là **phương thức instance**, được Java launcher chọn để bắt đầu chương trình.
-- Trình biên dịch **khai báo ngầm một lớp** chứa cả ba thành viên.
+- `greeting` is an **instance field**, storing the object's data.
+- `message(String name)` is an **instance method**, using the `greeting` field.
+- `main()` is also an **instance method**, selected by the Java launcher to start the program.
+- The compiler **implicitly declares a class** containing all three members.
 
-Kết quả khi chạy:
+Output when run:
 
 ~~~text
 Xin chào, Java!
 ~~~
 
-Có thể hình dung *tương đương về ý tưởng* với lớp tường minh sau (tên `GreetingConcept` chỉ phục vụ minh họa):
+You can think of it as *conceptually equivalent* to the following explicit class (the name `GreetingConcept` is for illustration only):
 
 ~~~java
 final class GreetingConcept {
@@ -62,69 +62,69 @@ final class GreetingConcept {
 }
 ~~~
 
-Đoạn tương đương này **không phải mã do trình biên dịch tạo ra nguyên văn** và không được dùng như một API thực tế. Tên của lớp ngầm được hệ thống xác định, không thể tham chiếu tên đó trong mã nguồn Java của simple source file, ngay cả khi file `.class` được lưu với tên dựa trên tệp nguồn.
+This equivalent snippet is **not verbatim compiler-generated code** and cannot be used as an actual API. The name of the implicit class is determined by the system and cannot be referenced in the Java source code of the simple source file, even if the `.class` file is saved under a name derived from the source file.
 
 ~~~mermaid
 flowchart TD
-    A["Greeting.java<br/>Trường + các phương thức"] --> B["Trình biên dịch<br/>tạo lớp ngầm"]
-    B --> C["Lớp final<br/>thuộc unnamed package"]
-    C --> D["Java launcher<br/>tạo một instance"]
-    D --> E["Gọi instance main()"]
-    E --> F["message() đọc<br/>trường greeting"]
+    A["Greeting.java<br/>Fields + methods"] --> B["Compiler<br/>creates implicit class"]
+    B --> C["Final class<br/>in unnamed package"]
+    C --> D["Java launcher<br/>creates an instance"]
+    D --> E["Calls instance main()"]
+    E --> F["message() reads<br/>greeting field"]
 ~~~
 
-### Cách chạy theo phiên bản
+### Running by Version
 
-Xác minh JDK đang hoạt động:
+Verify the active JDK:
 
 ~~~shell
 java --version
 javac --version
 ~~~
 
-Nếu dùng **đúng JDK 24**, hãy chạy từ thư mục chứa `Greeting.java`:
+If using **exact JDK 24**, run from the directory containing `Greeting.java`:
 
 ~~~shell
 java --enable-preview --source 24 Greeting.java
 ~~~
 
-`--enable-preview` bật JEP 495 và `--source 24` xác định mức ngôn ngữ phù hợp. Nếu muốn biên dịch tách biệt, dùng:
+`--enable-preview` enables JEP 495 and `--source 24` specifies the matching language level. To compile separately, use:
 
 ~~~shell
 javac --enable-preview --release 24 Greeting.java
 ~~~
 
-Khi chạy class file biên dịch từ preview, JVM cùng phiên bản cũng phải được bật `--enable-preview`. Để học từ mã nguồn, nên ưu tiên cách chạy trực tiếp `Greeting.java` phía trên vì không phải dựa vào tên triển khai của lớp ngầm.
+When running class files compiled from preview, the JVM of the same version must also have `--enable-preview` enabled. For learning from source, prefer running `Greeting.java` directly as above because you do not rely on the implementation name of the implicit class.
 
-Nếu dùng **JDK 25 trở lên**, cú pháp này đã là tính năng chuẩn:
+If using **JDK 25 or later**, this syntax is already a standard feature:
 
 ~~~shell
 java Greeting.java
 ~~~
 
-**Đừng nhầm hai khái niệm:** `java Something.java` (*source-file mode*) đã tồn tại từ Java 11 và hoạt động cả với các lớp có tên thông thường. Khả năng viết **trường và phương thức mà không có khai báo lớp bao ngoài** mới là tính năng preview trong JDK 24, sau đó được chuẩn hóa ở JDK 25.
+**Do not confuse two concepts:** `java Something.java` (*source-file mode*) has existed since Java 11 and works with normally named classes as well. What was a preview feature in JDK 24—and then standardized in JDK 25—is the ability to write **fields and methods without an enclosing class declaration**.
 
-## 3. Khai báo trường: dữ liệu được giữ trong đối tượng
+## 3. Declaring Fields: Data Held in the Object
 
-Trường được khai báo ngoài các phương thức nhưng vẫn nằm trong lớp ngầm. Chúng có quy tắc tương tự trường của lớp Java tường minh:
+Fields are declared outside methods yet still reside in the implicit class. They follow the same rules as fields in an explicit Java class:
 
-| Cách viết | Loại thành viên | Phạm vi và đặc điểm |
+| Declaration | Member kind | Scope and characteristics |
 |---|---|---|
-| `int total = 0;` | Trường instance | Mỗi instance có một bản dữ liệu của riêng nó. |
-| `private String label = "Java";` | Trường instance `private` | Chỉ mã bên trong lớp ngầm có thể trực tiếp truy cập. |
-| `static int shared = 0;` | Trường static | Thuộc về lớp ngầm, không gắn riêng với từng instance. |
-| `private static final int MAX = 10;` | Trường static cố định | Khai báo hằng thường dùng làm cấu hình cho các phương thức. |
-| `int count;` | Trường instance không khởi tạo tường minh | Java đặt giá trị mặc định của `int` là `0`. |
+| `int total = 0;` | Instance field | Each instance has its own copy of the data. |
+| `private String label = "Java";` | `private` instance field | Only code inside the implicit class can access it directly. |
+| `static int shared = 0;` | Static field | Belongs to the implicit class, not tied to individual instances. |
+| `private static final int MAX = 10;` | Constant static field | Commonly declares constants used as configuration by methods. |
+| `int count;` | Uninitialized instance field | Java sets the default value of `int` to `0`. |
 
-**Không viết `class` không có nghĩa là mọi biến biến thành biến cục bộ.** Chỉ những biến được khai báo *trong thân phương thức* mới là biến cục bộ.
+**Omitting `class` does not turn every variable into a local variable.** Only variables declared *inside a method body* are local variables.
 
-Ví dụ:
+Example:
 
 ~~~java
-int count = 0; // Trường instance, duy trì trong suốt đời đối tượng
+int count = 0; // Instance field, persists for the object's lifetime
 
 void increase() {
-    int step = 2; // Biến cục bộ, chỉ tồn tại trong lần gọi phương thức
+    int step = 2; // Local variable, exists only during the method call
     count += step;
 }
 
@@ -135,19 +135,19 @@ void main() {
 }
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 4
 ~~~
 
-Hai lần gọi `increase()` tác động lên **cùng trường `count`** của đối tượng mà launcher đã tạo. Trái lại, `step` được khởi tạo lại khi mỗi lần gọi `increase()` bắt đầu.
+Both calls to `increase()` act on **the same `count` field** of the object created by the launcher. In contrast, `step` is reinitialized each time a call to `increase()` starts.
 
-**Phạm vi truy cập:** Không ghi `public`/`private` cho trường hoặc phương thức nghĩa là thành viên có mức truy cập *package-private* theo mặc định. Có thể thêm `private`, `public` hoặc `static` cho các thành viên khi thích hợp; nhưng lớp ngầm **không có tên để các lớp khác gọi qua tên lớp** như một API công khai. Vì thế, `public` ở đây không biến simple source file thành kiểu thư viện dễ tái sử dụng.
+**Access scope:** Omitting `public`/`private` on a field or method means the member has *package-private* access by default. You can add `private`, `public`, or `static` to members when appropriate; however, the implicit class **has no name that other classes can call via a class name** as a public API. Therefore, `public` here does not turn a simple source file into an easily reusable library type.
 
-## 4. Phương thức instance và phương thức static
+## 4. Instance Methods and Static Methods
 
-Vì các phương thức trực tiếp trong simple source file là **thành viên của lớp ngầm**, quy tắc `static` vẫn áp dụng bình thường.
+Because methods placed directly in a simple source file are **members of the implicit class**, `static` rules apply normally.
 
 ~~~java
 private static final int MULTIPLIER = 2;
@@ -166,30 +166,30 @@ void main() {
 }
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 6
 ~~~
 
-- `doubleOf` là phương thức `static`, dùng dữ liệu truyền vào và trường `static` `MULTIPLIER`.
-- `calculate` là phương thức **instance**, đọc trường `current` của đối tượng hiện tại.
-- `main()` cũng là phương thức **instance**, vì thế có thể gọi `calculate()` mà không cần tự tạo đối tượng.
-- Từ khóa `this` vẫn hợp lệ trong phương thức instance; viết `this.current` giúp nhấn mạnh dữ liệu đang thuộc đối tượng đang chạy.
+- `doubleOf` is a `static` method, using its passed argument and the `static` field `MULTIPLIER`.
+- `calculate` is an **instance** method, reading the `current` field of the current object.
+- `main()` is also an **instance** method, so it can call `calculate()` without manually instantiating an object.
+- The `this` keyword remains valid inside instance methods; writing `this.current` emphasizes that the data belongs to the running object.
 
-### Lỗi khi trộn static với instance
+### Error When Mixing `static` with Instance
 
-Ví dụ **không hợp lệ**:
+**Invalid** example:
 
 ~~~java
 int total = 5;
 
 static void main() {
-    System.out.println(total); // Lỗi: tham chiếu trường instance từ static
+    System.out.println(total); // Error: referencing an instance field from static context
 }
 ~~~
 
-`static main()` không có đối tượng hiện tại (không có `this`), nên không thể đọc trực tiếp `total` là trường instance. Với bài toán cần giữ trạng thái trong lớp ngầm, cách sửa tự nhiên là đổi thành `void main()`:
+`static main()` has no current object (no `this`), so it cannot directly read the instance field `total`. For problems that need to maintain state in the implicit class, the natural fix is changing it to `void main()`:
 
 ~~~java
 int total = 5;
@@ -199,11 +199,11 @@ void main() {
 }
 ~~~
 
-Không nên sửa bằng cách gắn `static` vào mọi trường và phương thức chỉ để vượt qua lỗi: điều đó làm thay đổi ý nghĩa của trạng thái và có thể khiến mã khó mở rộng về sau.
+Do not fix this by slapping `static` on every field and method just to get past the error: doing so changes the meaning of state and can make code harder to extend later.
 
-## 5. Bài thực hành hoàn chỉnh: bảng điểm có trạng thái
+## 5. Complete Practice Exercise: Stateful Score Report
 
-Tạo tệp `ScoreReport.java`:
+Create the file `ScoreReport.java`:
 
 ~~~java
 private static final int MAX_SCORE = 10;
@@ -234,19 +234,19 @@ void main() {
 }
 ~~~
 
-Chạy trên **JDK 24**:
+Run on **JDK 24**:
 
 ~~~shell
 java --enable-preview --source 24 ScoreReport.java
 ~~~
 
-Hoặc trên **JDK 25+**:
+Or on **JDK 25+**:
 
 ~~~shell
 java ScoreReport.java
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Số điểm: 2
@@ -254,19 +254,19 @@ Tổng điểm: 18
 Trung bình: 9.0
 ~~~
 
-Diễn giải theo vòng đời:
+Lifecycle walkthrough:
 
-1. Launcher nạp lớp ngầm và chọn `main()` hợp lệ.
-2. Do `main()` là phương thức instance, launcher tạo một instance bằng **constructor mặc định không tham số**.
-3. Các trường instance `count`, `sum` được khởi tạo thành `0`; trường `static final MAX_SCORE` có giá trị `10`.
-4. `main()` gọi `addScore` hai lần trên cùng đối tượng, nên các trường instance cộng dồn.
-5. `average()` đọc trạng thái hiện tại; ép kiểu `(double)` giúp tránh phép chia nguyên.
+1. The launcher loads the implicit class and selects the valid `main()`.
+2. Because `main()` is an instance method, the launcher creates an instance using the **default no-argument constructor**.
+3. The instance fields `count` and `sum` are initialized to `0`; the `static final MAX_SCORE` field has the value `10`.
+4. `main()` calls `addScore` twice on the same object, so the instance fields accumulate.
+5. `average()` reads the current state; casting `(double)` avoids integer division.
 
-Mỗi lần chạy lại bằng một lệnh `java ...` là một lượt khởi chạy mới với trạng thái mới; **trường instance không tự ghi dữ liệu xuống đĩa và không được giữ lại giữa các lần chạy chương trình**.
+Each rerun with a `java ...` command is a fresh launch with fresh state; **instance fields do not automatically persist to disk and are not retained across program runs**.
 
-### Thực hành mở rộng
+### Extended Practice
 
-Hãy thử thay điểm thứ hai bằng `11`. Chương trình ném `IllegalArgumentException` do kiểm tra giá trị đầu vào. Sau đó sửa `void main()` thành `void main(String[] args)` và lấy điểm đầu tiên từ `args[0]`:
+Try changing the second score to `11`. The program throws `IllegalArgumentException` due to input validation. Next, change `void main()` to `void main(String[] args)` and read the first score from `args[0]`:
 
 ~~~java
 void main(String[] args) {
@@ -277,7 +277,7 @@ void main(String[] args) {
 }
 ~~~
 
-Đoạn này thay thế **chỉ phương thức `main`** trong `ScoreReport.java`, giữ nguyên các trường và phương thức khác. Chạy:
+This snippet replaces **only the `main` method** in `ScoreReport.java`, keeping the other fields and methods unchanged. Run:
 
 ~~~shell
 # JDK 24
@@ -289,28 +289,28 @@ java --enable-preview --source 24 ScoreReport.java 6
 java ScoreReport.java 6
 ~~~
 
-Đầu ra sẽ là `Trung bình: 8.0`. Nếu đối số không phải số nguyên, `Integer.parseInt` ném `NumberFormatException`; một ứng dụng thực tế cần hướng dẫn lại người dùng hoặc xử lý lỗi nhập liệu.
+The output will be `Trung bình: 8.0`. If the argument is not an integer, `Integer.parseInt` throws `NumberFormatException`; a real-world application should guide the user or handle input errors.
 
-## 6. Lớp được khai báo ngầm có những đặc điểm nào?
+## 6. What Are the Characteristics of an Implicitly Declared Class?
 
-Tệp có phương thức không nằm trong một khai báo lớp tường minh được xem là simple source file ở JDK 24. Compiler tạo **một lớp top-level ngầm** theo các quy tắc sau:
+A file with methods outside an explicit class declaration is treated as a simple source file in JDK 24. The compiler generates **an implicit top-level class** according to these rules:
 
-| Tính chất | Hành vi |
+| Property | Behavior |
 |---|---|
-| Tên lớp | Được môi trường triển khai xác định; không thể tham chiếu bằng tên từ chính mã nguồn Java. |
-| Kiểu lớp | Là lớp top-level, mặc định **`final`**, không trừu tượng. |
-| Vị trí | Nằm trong **unnamed package** và **unnamed module**. |
-| Kế thừa | Kế thừa trực tiếp `java.lang.Object`, không khai báo `extends`/`implements` riêng cho lớp ngầm. |
-| Khởi tạo | Có constructor mặc định không tham số; không được khai báo thêm constructor tường minh. |
-| Thành viên | Các trường, phương thức, lớp/kiểu lồng và interface khai báo trong tệp là thành viên của lớp ngầm. |
-| Điểm vào | Phải có phương thức `main` hợp lệ để chạy. |
-| Khối khởi tạo | Không khai báo trực tiếp `static { ... }` hoặc `{ ... }` như khối khởi tạo của lớp; vẫn có thể khởi tạo trường bằng biểu thức. |
+| Class name | Determined by the implementation environment; cannot be referenced by name from the Java source code itself. |
+| Class kind | Top-level class, **`final`** by default, non-abstract. |
+| Location | Resides in the **unnamed package** and **unnamed module**. |
+| Inheritance | Directly extends `java.lang.Object`; cannot declare its own `extends`/`implements`. |
+| Instantiation | Has a default no-argument constructor; cannot declare additional explicit constructors. |
+| Members | Fields, methods, nested classes/types, and interfaces declared in the file are members of the implicit class. |
+| Entry point | Must have a valid `main` method to run. |
+| Initializer blocks | Cannot directly declare `static { ... }` or `{ ... }` as class initializer blocks; can still initialize fields with expressions. |
 
-**Hệ quả thực tế:** Không thể viết `new ScoreReport()` trong tệp simple source chỉ vì tệp có tên `ScoreReport.java`. Tên tệp dùng để lưu và chạy; tên lớp ngầm không phải tên khai báo có thể dùng trong biểu thức Java. `this` vẫn dùng được bên trong phương thức instance vì launcher đã tạo đối tượng.
+**Practical consequence:** You cannot write `new ScoreReport()` inside the simple source file merely because the file is named `ScoreReport.java`. The file name is for saving and launching; the implicit class name is not a declared identifier usable in Java expressions. `this` still works inside instance methods because the launcher already created the object.
 
-### Vẫn được khai báo kiểu lồng có tên
+### Named Nested Types Can Still Be Declared
 
-Một simple source file có thể chứa một khai báo `record` như một **kiểu thành viên của lớp ngầm**. Ví dụ tệp `RecordExample.java`:
+A simple source file can contain a `record` declaration as a **member type of the implicit class**. For example, `RecordExample.java`:
 
 ~~~java
 record Course(String name, int score) {}
@@ -321,25 +321,25 @@ void main() {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Java: 9
 ~~~
 
-Ở đây `Course` là kiểu **được khai báo tường minh và có tên**, được phép gọi `new Course(...)`. Còn lớp bao ngoài được khai báo ngầm thì không thể được tham chiếu theo tên. `record` là cú pháp Java đã chuẩn hóa từ trước JDK 24; chỉ cách đặt một khai báo kiểu thành viên trong simple source file mới thuộc phạm vi JEP 495 của JDK 24.
+Here `Course` is an **explicitly declared, named type**, so calling `new Course(...)` is allowed. The enclosing implicitly declared class, however, cannot be referenced by name. `record` was already standardized Java syntax prior to JDK 24; only placing a member type declaration directly in a simple source file falls under JDK 24's JEP 495.
 
-## 7. Java launcher chọn phương thức main thế nào?
+## 7. How Does the Java Launcher Select the `main` Method?
 
-JDK 24 cho phép `main` hợp lệ ở nhiều hình thức hơn cú pháp truyền thống. Với bài học này, cần biết:
+JDK 24 permits more valid `main` forms than traditional syntax. For this lesson, you need to know:
 
-- `void main()`: instance, không tham số — **hợp lệ**.
-- `void main(String[] args)`: instance, nhận đối số — **hợp lệ**.
-- `static void main()`: static, không tham số — **hợp lệ**.
-- `public static void main(String[] args)`: cú pháp truyền thống — **hợp lệ**.
-- `private void main()`: **không được chọn làm điểm vào**; nếu không có `main` hợp lệ khác, compiler báo lỗi.
+- `void main()`: instance, no parameters — **valid**.
+- `void main(String[] args)`: instance, accepts arguments — **valid**.
+- `static void main()`: static, no parameters — **valid**.
+- `public static void main(String[] args)`: traditional syntax — **valid**.
+- `private void main()`: **not selected as an entry point**; if no other valid `main` exists, the compiler reports an error.
 
-Nếu tồn tại cả `main(String[] args)` và `main()` hợp lệ, launcher **ưu tiên bản có tham số `String[]`**, kể cả khi không có đối số nào được truyền. Ví dụ:
+If both valid `main(String[] args)` and `main()` exist, the launcher **prefers the version with the `String[]` parameter**, even when no arguments are passed. Example:
 
 ~~~java
 void main() {
@@ -351,59 +351,59 @@ void main(String[] args) {
 }
 ~~~
 
-Chạy source file này với tùy chọn đúng phiên bản sẽ in:
+Running this source file with the proper version flags prints:
 
 ~~~text
 Có mảng args, số phần tử = 0
 ~~~
 
-Một chương trình nhỏ thông thường nên chỉ khai báo **một** phương thức `main` rõ ràng để giảm nhầm lẫn.
+A typical small program should declare only **one** clear `main` method to reduce confusion.
 
-## 8. Các lỗi thường gặp
+## 8. Common Errors
 
-| Mã hoặc hiện tượng | Giải thích | Cách xử lý |
+| Error or symptom | Explanation | Solution |
 |---|---|---|
-| JDK 24 báo preview feature disabled | Đã dùng lớp ngầm nhưng chưa bật preview | Dùng `java --enable-preview --source 24 File.java` hoặc `javac --enable-preview --release 24 File.java`. |
-| `int x = 1;` nằm độc lập trong tệp, không có bất kỳ phương thức nào | Simple source file phải chứa ít nhất một phương thức và có `main` có thể chạy | Thêm phương thức `void main()` hợp lệ. |
-| Có lệnh `System.out.println("Hi");` trực tiếp ngoài phương thức | Đó là **statement**, không phải khai báo thành viên | Đưa statement vào `main()` hoặc một phương thức thích hợp. |
-| `static void main()` dùng trực tiếp trường instance | Ngữ cảnh static không có `this` | Dùng instance `main()` hoặc thiết kế lại việc truyền dữ liệu. |
-| Viết constructor theo tên tệp nguồn | Lớp ngầm không có tên sử dụng được trong mã | Dùng constructor mặc định do launcher gọi; cần constructor riêng thì chuyển sang lớp tường minh. |
-| Viết `package demo;` đầu simple source file | Loại compilation unit này thuộc unnamed package | Chuyển các thành viên vào lớp có tên và tạo cấu trúc package thực sự. |
-| `private void main()` là phương thức `main` duy nhất | `private` không phải mức truy cập cho launchable main | Bỏ `private` khỏi `main`. |
-| Dùng `println("Hi")` trên JDK 25+ rồi lỗi không tìm thấy phương thức | Cơ chế import tĩnh tự động `java.io.IO` của JDK 24 đã thay đổi khi chuẩn hóa | Dùng `System.out.println("Hi")` hoặc `IO.println("Hi")` trên JDK 25+. |
-| Chạy preview `.class` biên dịch từ JDK 24 trên JVM đời khác | Bytecode preview phụ thuộc phiên bản phát hành | Biên dịch lại trên JDK đích; không coi class file preview là artifact tương thích lâu dài. |
+| JDK 24 reports preview feature disabled | Used an implicit class without enabling preview | Use `java --enable-preview --source 24 File.java` or `javac --enable-preview --release 24 File.java`. |
+| `int x = 1;` sits alone in the file with no methods at all | A simple source file must contain at least one method and have a launchable `main` | Add a valid `void main()` method. |
+| Statement `System.out.println("Hi");` placed directly outside any method | That is a **statement**, not a member declaration | Move the statement inside `main()` or an appropriate method. |
+| `static void main()` directly uses an instance field | Static context has no `this` | Use an instance `main()` or redesign how data is passed. |
+| Writing a constructor using the source file name | The implicit class has no name usable in code | Use the default constructor invoked by the launcher; if you need custom constructors, move to an explicit class. |
+| Writing `package demo;` at the top of a simple source file | This compilation unit belongs to the unnamed package | Move members into a named class and create a real package structure. |
+| `private void main()` is the only `main` method | `private` is not an eligible access level for a launchable main | Remove `private` from `main`. |
+| Using `println("Hi")` on JDK 25+ gives a method-not-found error | JDK 24's automatic static import of `java.io.IO` changed upon standardization | Use `System.out.println("Hi")` or `IO.println("Hi")` on JDK 25+. |
+| Running a preview `.class` compiled on JDK 24 on another JVM generation | Preview bytecode is tied to its release version | Recompile on the target JDK; do not treat preview class files as long-term compatible artifacts. |
 
-## 9. Thay đổi quan trọng từ Java 24 sang Java 25 trở lên
+## 9. Key Changes from Java 24 to Java 25 and Later
 
-Do module này nghiên cứu các cơ chế của **Java 24**, bạn cần hiểu lịch sử tính năng nhưng viết mã theo hướng còn hữu ích hiện nay.
+Because this module studies **Java 24** mechanics, you need to understand the feature's history while writing code that stays useful today.
 
-| Nội dung | JDK 24 — JEP 495 | JDK 25+ — JEP 512 |
+| Aspect | JDK 24 — JEP 495 | JDK 25+ — JEP 512 |
 |---|---|---|
-| Tên chính thức | *Simple Source Files and Instance Main Methods* | *Compact Source Files and Instance Main Methods* |
-| Tình trạng | **Fourth Preview** | **Tính năng chuẩn** |
-| Chạy tệp với `void main()` | `java --enable-preview --source 24 File.java` | `java File.java` |
-| Trường/phương thức nằm ngoài khai báo `class` | Thuộc lớp ngầm | Vẫn thuộc lớp ngầm |
-| Import các kiểu từ `java.base` | Tự động trong simple source file | Tiếp tục tự động trong compact source file |
-| Hàm xuất console ngắn gọn | Có `println(...)` được import tĩnh tự động từ `java.io.IO` | `IO` chuyển sang `java.lang.IO`; phải viết `IO.println(...)` hoặc tự import tĩnh |
-| `System.out.println(...)` | Hợp lệ | Hợp lệ |
+| Official name | *Simple Source Files and Instance Main Methods* | *Compact Source Files and Instance Main Methods* |
+| Status | **Fourth Preview** | **Standard feature** |
+| Running a file with `void main()` | `java --enable-preview --source 24 File.java` | `java File.java` |
+| Fields/methods outside `class` declaration | Belong to the implicit class | Still belong to the implicit class |
+| Importing types from `java.base` | Automatic in simple source files | Continues automatically in compact source files |
+| Short console output helper | Has `println(...)` implicitly static-imported from `java.io.IO` | `IO` moved to `java.lang.IO`; must write `IO.println(...)` or add explicit static import |
+| `System.out.println(...)` | Valid | Valid |
 
-Ví dụ **chỉ nên dùng để hiểu JDK 24 preview**:
+Example **only to understand JDK 24 preview**:
 
 ~~~java
 void main() {
-    println("Xin chào"); // JDK 24: static import ngầm java.io.IO
+    println("Xin chào"); // JDK 24: implicit static import of java.io.IO
 }
 ~~~
 
-Cách viết tương đương **trên Java 25 trở lên**:
+Equivalent code **on Java 25 and later**:
 
 ~~~java
 void main() {
-    IO.println("Xin chào"); // java.lang.IO; không import các static method ngầm
+    IO.println("Xin chào"); // java.lang.IO; static methods are not implicitly imported
 }
 ~~~
 
-Cách viết dễ chuyển giữa các phiên bản là:
+The most portable style across versions is:
 
 ~~~java
 void main() {
@@ -411,13 +411,13 @@ void main() {
 }
 ~~~
 
-Chính vì thế, các ví dụ chính trong bài dùng `System.out.println`. Chúng tránh phụ thuộc vào thay đổi riêng của `IO` trong quá trình chuẩn hóa. Khi phát triển dự án mới, nên ưu tiên **JDK còn được hỗ trợ** và cú pháp đã chuẩn hóa; JDK 24 phù hợp khi bạn cần tìm hiểu hoặc kiểm tra hành vi theo phiên bản đó.
+That is why the main examples in this lesson use `System.out.println`. They avoid depending on the specific `IO` changes during standardization. When developing new projects, prefer a **supported JDK** and standardized syntax; JDK 24 is suitable when you need to learn or verify behavior for that release.
 
-## 10. Khi nào chuyển sang lớp có tên?
+## 10. When to Move to a Named Class?
 
-Simple/compact source file tiện cho bài tập, script, minh họa thuật toán và chương trình một tệp. Khi cần API được các lớp khác dùng, package tường minh, constructor có tham số, interface, mô hình đối tượng nhiều lớp hoặc hệ thống build phức tạp, nên chuyển các thành viên thành **lớp có tên**.
+Simple/compact source files are convenient for exercises, scripts, algorithm demos, and single-file programs. When you need an API used by other classes, an explicit package, parameterized constructors, interfaces, multi-class object models, or complex build systems, convert the members into a **named class**.
 
-Ví dụ chuyển bài `ScoreReport` thành mã Java tường minh, chạy được cả trên các JDK cũ phổ biến hỗ trợ cú pháp này:
+Example converting `ScoreReport` into explicit Java code that runs even on widely supported older JDKs:
 
 ~~~java
 public class ScoreReport {
@@ -442,32 +442,32 @@ public class ScoreReport {
 }
 ~~~
 
-Vì lớp giờ được khai báo tường minh là `ScoreReport` nên có thể gọi `new ScoreReport()`. `main` truyền thống `public static void main(String[] args)` phù hợp khi cần tương thích với nhiều môi trường Java và công cụ hơn.
+Because the class is now explicitly declared as `ScoreReport`, you can call `new ScoreReport()`. The traditional `public static void main(String[] args)` suits cases needing broader compatibility across Java environments and tools.
 
-Chạy:
+Run:
 
 ~~~shell
 javac ScoreReport.java
 java ScoreReport
 ~~~
 
-Đây là quy trình `javac` → `java` thông dụng cho chương trình có lớp đặt tên, **không cần cờ preview** của simple source file.
+This is the standard `javac` → `java` workflow for programs with named classes, **without requiring the simple source file preview flags**.
 
-## 11. Bài tập tự đánh giá
+## 11. Self-Assessment Exercises
 
-1. **Trường và biến cục bộ:** Viết tệp `Visits.java` có trường `int visits = 0;` và phương thức `visit()` tăng `visits`. Gọi ba lần trong `main()`; giải thích vì sao kết quả bằng `3`.
-2. **Static và instance:** Thêm `static final int LIMIT = 5;` và phương thức instance `boolean canVisit()` trả về `visits < LIMIT`. Chỉ ra thành viên nào dùng `this` được.
-3. **Phân biệt lớp ngầm:** Tạo `record Item(String name) {}` trong cùng tệp, khởi tạo `new Item("Sách")` ở `main`, rồi giải thích tại sao không thể khởi tạo lớp ngầm theo tên tệp.
-4. **Kiểm tra điểm vào:** Định nghĩa cả `void main()` lẫn `void main(String[] args)` rồi quan sát phương thức được gọi.
-5. **Di chuyển phiên bản:** Dùng `System.out.println` để chương trình có cùng mã nguồn trên JDK 24 preview và JDK 25+ chuẩn; đổi chỉ **cách khởi chạy**, đối chiếu kết quả.
-6. **Chuyển thành lớp tường minh:** Đặt các trường và phương thức của `Visits.java` vào `class Visits`, tạo `public static void main(String[] args)` rồi chạy bằng `javac` và `java`.
+1. **Fields vs. local variables:** Write `Visits.java` with a field `int visits = 0;` and a method `visit()` that increments `visits`. Call it three times in `main()`; explain why the result is `3`.
+2. **Static vs. instance:** Add `static final int LIMIT = 5;` and an instance method `boolean canVisit()` returning `visits < LIMIT`. Identify which members can use `this`.
+3. **Distinguishing the implicit class:** Declare `record Item(String name) {}` in the same file, instantiate `new Item("Sách")` in `main`, and explain why you cannot instantiate the implicit class using the file name.
+4. **Testing entry points:** Define both `void main()` and `void main(String[] args)` and observe which method is invoked.
+5. **Version migration:** Use `System.out.println` so the program has identical source code on JDK 24 preview and standardized JDK 25+; change only the **launch command**, and compare the output.
+6. **Converting to an explicit class:** Wrap the fields and methods of `Visits.java` inside `class Visits`, add `public static void main(String[] args)`, and run with `javac` and `java`.
 
-Bạn nắm vững bài khi có thể xác định **mỗi khai báo thuộc về đối tượng, lớp hay phương thức**, giải thích nguồn gốc của lớp ngầm, và biết phiên bản nào cần bật preview mà không đánh đồng mọi cú pháp ngắn gọn với một tính năng đã ổn định trên JDK 24.
+You have mastered this lesson when you can determine whether **each declaration belongs to the object, the class, or a method**, explain the origin of the implicit class, and know which versions require enabling preview without conflating every concise syntax with a feature already finalized in JDK 24.
 
-## Tài liệu tham khảo
+## References
 
-1. Oracle, [Simple Source Files and Instance Main Methods — Java 24](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html) — mô tả lớp ngầm, trường/phương thức, `main` và `java.io.IO` trong bản preview.
-2. Oracle, [Java 24 — Preview JLS: Simple Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/24/docs/specs/simple-source-files-instance-main-methods-jls.html) — đặc tả về compilation unit và lớp được khai báo ngầm.
-3. Oracle, [Preview Features — Java 24](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — cờ `--enable-preview`, `--release`/`--source`.
-4. Oracle, [Compact Source Files and Instance Main Methods — Java 25](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — dạng tính năng chuẩn và cách sử dụng `java.lang.IO`.
-5. Oracle, [Java Language Changes by Release — Java 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — xác nhận JEP 512 được chuẩn hóa, so sánh thay đổi từ JDK 24.
+1. Oracle, [Simple Source Files and Instance Main Methods — Java 24](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html) — describes implicit classes, fields/methods, `main`, and `java.io.IO` in the preview release.
+2. Oracle, [Java 24 — Preview JLS: Simple Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/24/docs/specs/simple-source-files-instance-main-methods-jls.html) — specification for compilation units and implicitly declared classes.
+3. Oracle, [Preview Features — Java 24](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — `--enable-preview`, `--release`/`--source` flags.
+4. Oracle, [Compact Source Files and Instance Main Methods — Java 25](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — standard feature form and usage of `java.lang.IO`.
+5. Oracle, [Java Language Changes by Release — Java 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — confirms JEP 512 standardization and compares changes from JDK 24.
